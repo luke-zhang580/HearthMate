@@ -20,15 +20,17 @@
 //! | `active_secrets` | `fireSecretTrigger` 把 `[...keys()]` 存进 `pending_secret_elims`；`secretVM` 按插入序建候选集合数组 |
 //! | `my_deck_debited` / `opp_deck_debited` | `replayDeckHistory` 按集合序逐个 `dec`，顺序影响「先扣哪张同名牌」 |
 //! | `recent_discovers` | 超出上限时删**最早**插入的那条 |
-//! | `opp_entries` | `oppVM.deck` 与 `oppDeckSig` 按插入序遍历 |
+//! | `opp_deck` | `oppVM.deck` 与 `oppDeckSig` 按插入序遍历（[`DeckIndex`] 内部是有序表） |
 //! | `heroes` / `fatigue` / `corpses` / … | `resolveOppPid` 无候选时按插入序吸收 |
+
+use std::collections::VecDeque;
 
 use indexmap::{IndexMap, IndexSet};
 
 use crate::events::{DiscoverChoice, PlayResolution, PlayTargetObservation};
 use crate::types::{DeckKnownSource, DeckPosition, GameVM, OppHandOrigin};
 
-use super::model::{DeckEntry, EffectEntry, GraveEntry, PlayTimeline};
+use super::model::{DeckIndex, EffectEntry, GraveEntry, PlayTimeline};
 
 /// 对手手牌一条（TS `OppHandRec`）。
 #[derive(Debug, Clone, PartialEq, Default)]
@@ -432,8 +434,9 @@ pub fn board_entity_state(
 #[derive(Debug, Clone, Default)]
 pub struct ConstructedSession {
     pub my_player_id: i64,
-    pub pending: Vec<crate::events::PowerEvent>,
-    pub pending_head: usize,
+    /// localPlayer 未解析时暂存的对局事件（TS `pending` 环形缓冲）：满 `MAX_PENDING` 再进就丢最旧，
+    /// 解析出 localPlayer 后按原序重放。
+    pub pending: VecDeque<crate::events::PowerEvent>,
     pub created: IndexMap<String, i64>,
     pub my_played: IndexMap<String, i64>,
     pub opp_played: IndexMap<String, i64>,
@@ -446,9 +449,9 @@ pub struct ConstructedSession {
     pub entity_pos: IndexMap<i64, i64>,
     /// 牌库序号可先于身份到达，单独保存，避免混用手牌 / 场上站位。
     pub deck_positions: IndexMap<i64, (i64, i64)>,
-    pub opp_entries: IndexMap<i64, DeckEntry>,
-    /// cardId → 对手导入卡组 dbf（`None` 值 = 负缓存）；`opp_entries` 变更时须清空（T-08）。
-    pub opp_dbf_by_card_id: IndexMap<String, Option<i64>>,
+    /// 对手导入的卡组（TS `oppEntries` + `oppDbfByCardId`）：条目与 `cardId → dbf` 记忆化表同在
+    /// [`DeckIndex`] 一处，条目变了缓存随之清空（T-08）；是否已导入看 `opp_deck_imported`。
+    pub opp_deck: DeckIndex,
     pub opp_deck_imported: bool,
     pub opp_deck_model_tainted: bool,
     /// 我方牌库整体变形 / 送进虚空（B2-16）：逐张剩余不再可信，`DeckVM.modelTainted` 让界面降级。
@@ -774,7 +777,7 @@ pub struct ConstructedSession {
     pub secret_triggers: IndexMap<i64, IndexMap<String, i64>>,
     /// 当前解析会话内的触发块去重；重连时不恢复块序号。
     pub secret_trigger_blocks: IndexSet<i64>,
-    pub pending_drop_warned: bool,
+    /// 事件缓冲丢过事件：本局视图可能不完整（`GameVM.pendingOverflow`，P3-25）。
     pub pending_overflowed: bool,
     pub my_grave: IndexMap<String, GraveEntry>,
     pub opp_grave: IndexMap<String, GraveEntry>,

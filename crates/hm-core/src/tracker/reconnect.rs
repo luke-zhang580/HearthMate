@@ -31,10 +31,10 @@ use indexmap::{IndexMap, IndexSet};
 use super::session::{BgSession, ConstructedSession};
 use super::Tracker;
 
-/// 重连快照的会话 / 时间印记（T-03）。
+/// 重连快照的时间印记（T-03）。TS 还随手存了会话键 `logSessionKey`，但从没有读点（有效期只看墙钟），不收。
+/// 快照有意跨日志会话使用（崩溃重连会换会话键，`reset_session` 先存快照再换键），不要加会话键检查。
 #[derive(Debug, Clone, PartialEq, Default)]
 pub struct ReconnectStamp {
-    pub log_session_key: String,
     pub wall: i64,
 }
 
@@ -171,7 +171,8 @@ pub struct ReconnectHistory {
     // ── 深拷贝（TS `RECONNECT_HISTORY_DEEP_KEYS`）──
     pub my_grave: IndexMap<String, super::model::GraveEntry>,
     pub opp_grave: IndexMap<String, super::model::GraveEntry>,
-    pub opp_entries: IndexMap<i64, super::model::DeckEntry>,
+    /// 对手导入的卡组（TS `oppEntries`）：连同 `cardId → dbf` 记忆化表整份带走，恢复时按 T-08 重查。
+    pub opp_deck: super::model::DeckIndex,
     pub opp_hand: IndexMap<i64, super::session::OppHandRec>,
     pub opp_summoned: IndexMap<String, super::session::OppSummonedRec>,
     pub opp_hand_buffs: IndexMap<i64, IndexMap<i64, String>>,
@@ -329,7 +330,7 @@ pub fn capture_reconnect_history(cs: &ConstructedSession) -> ReconnectHistory {
         secret_manual_excluded: cs.secret_manual_excluded.clone(),
         my_grave: cs.my_grave.clone(),
         opp_grave: cs.opp_grave.clone(),
-        opp_entries: cs.opp_entries.clone(),
+        opp_deck: cs.opp_deck.clone(),
         opp_hand: cs.opp_hand.clone(),
         opp_summoned: cs.opp_summoned.clone(),
         opp_hand_buffs: cs.opp_hand_buffs.clone(),
@@ -430,9 +431,9 @@ pub fn restore_reconnect_history(cs: &mut ConstructedSession, h: &ReconnectHisto
     cs.secret_manual_excluded = h.secret_manual_excluded.clone();
     cs.my_grave = h.my_grave.clone();
     cs.opp_grave = h.opp_grave.clone();
-    cs.opp_entries = h.opp_entries.clone();
-    // opp_entries 变更须清 dbf 缓存（T-08 单写端约定）
-    cs.opp_dbf_by_card_id.clear();
+    cs.opp_deck = h.opp_deck.clone();
+    // 快照里的 `cardId → dbf` 记忆化表是断线前那份卡库下算的，整表换新后作废（T-08 单写端约定）
+    cs.opp_deck.invalidate_lookup();
     cs.opp_summoned = h.opp_summoned.clone();
     cs.opp_hand_buffs = h.opp_hand_buffs.clone();
     cs.opp_hand_cost_delta = h.opp_hand_cost_delta.clone();
@@ -493,16 +494,12 @@ fn capture_deck_state(cs: &ConstructedSession) -> ReconnectDeckState {
 #[must_use]
 pub fn capture_reconnect_snapshot(
     cs: &ConstructedSession,
-    log_session_key: &str,
     wall: i64,
     active_code: Option<&str>,
     deck_remaining: &IndexMap<i64, i64>,
 ) -> ReconnectSnapshot {
     ReconnectSnapshot {
-        stamp: ReconnectStamp {
-            log_session_key: log_session_key.to_string(),
-            wall,
-        },
+        stamp: ReconnectStamp { wall },
         opp_deck_model_tainted: cs.opp_deck_model_tainted,
         my_deck_model_tainted: cs.my_deck_model_tainted,
         history: capture_reconnect_history(cs),
@@ -611,7 +608,6 @@ impl Tracker {
     pub fn seed_reconnect_identity(&mut self, identity: GameIdentity) {
         self.reconnect_snapshot = Some(ReconnectSnapshot {
             stamp: ReconnectStamp {
-                log_session_key: self.log_session_key.clone(),
                 wall: self.now_ms(),
             },
             match_source_key: identity.match_source_key,
@@ -652,7 +648,7 @@ mod tests {
         }
         let before = cs.mulligan_capture.hands();
         assert!(before.is_some(), "用例前提：有起手");
-        let snap = capture_reconnect_snapshot(&cs, "sess", 0, None, &IndexMap::new());
+        let snap = capture_reconnect_snapshot(&cs, 0, None, &IndexMap::new());
 
         let mut fresh = ConstructedSession::default();
         let _ = restore_reconnect_snapshot(&mut fresh, &snap, None);
@@ -699,7 +695,7 @@ mod tests {
             // 未来的时光流汇（第十二轮 L4b）：召唤它的随从可能已离场，快照重放推不回来
             conflux_latest_summon: _, conflux_hand_guess: _,
             opp_deck_generated: _, stolen_hand: _, my_stolen_hand: _, secret_manual_excluded: _,
-            my_grave: _, opp_grave: _, opp_entries: _, opp_summoned: _, opp_hand_buffs: _,
+            my_grave: _, opp_grave: _, opp_deck: _, opp_summoned: _, opp_hand_buffs: _,
             opp_hand_cost_delta: _,
             my_deck_known: _, opp_deck_known: _, deck_positions: _,
             // IR-A-03 补收
@@ -718,9 +714,9 @@ mod tests {
             pending_deck_exit: _, my_deck_creator: _,
             // ── 快照顶层：变形污染标记；held oracle 在手实体 ──
             opp_deck_model_tainted: _, my_deck_model_tainted: _,
-            // ── 恢复的落点（由快照写入，本身不被采集）与派生缓存 ──
+            // ── 恢复的落点（由快照写入，本身不被采集）──
             reconnect_held_replay: _, reconnect_opp_hand_replay: _,
-            reconnect_my_hand_gained_replay: _, reconnect_board_replay: _, opp_dbf_by_card_id: _,
+            reconnect_my_hand_gained_replay: _, reconnect_board_replay: _,
             // ── 不进快照：重连的全量实体快照会把实体 / 玩家标签与区位重放一遍，由它重建 ──
             // （`game.my_turn` 例外：快照顶层单独收，见 `ReconnectSnapshot::my_turn`，IR2-I2-01；
             // `my_hand` 收实体与身份作抽牌基线，见 `ReconnectSnapshot::my_hand_entities`，IR2-I2-02）
@@ -765,7 +761,7 @@ mod tests {
             // ── 不进快照：重连 / 中途接入所在的回合看不全，重连时置为未知 ──
             opp_hero_damaged_on_my_turn: _, unobserved_turn: _,
             // ── 不进快照：流水线与会话基础设施（来源键由 Tracker 另存进快照）──
-            pending: _, pending_head: _, pending_drop_warned: _, pending_overflowed: _,
+            pending: _, pending_overflowed: _,
             local_heuristic: _, local_heuristic_conflict: _, recent_discovers: _, discover: _,
             pending_secret_elims: _, match_source_key: _,
         } = &cs;
@@ -802,7 +798,7 @@ mod tests {
         cs.opp_think_ms = 34_000;
         cs.my_watch_posts_summoned = 3;
         cs.opp_watch_posts_summoned = 2;
-        let snap = capture_reconnect_snapshot(&cs, "sess", 0, None, &IndexMap::new());
+        let snap = capture_reconnect_snapshot(&cs, 0, None, &IndexMap::new());
 
         let mut fresh = ConstructedSession::default();
         let _ = restore_reconnect_snapshot(&mut fresh, &snap, None);
@@ -827,7 +823,7 @@ mod tests {
         let mut cs = ConstructedSession::default();
         cs.opp_hand_cost_delta.insert(32, -5);
         cs.opp_hand_cost_delta.insert(31, -4);
-        let snap = capture_reconnect_snapshot(&cs, "sess", 0, None, &IndexMap::new());
+        let snap = capture_reconnect_snapshot(&cs, 0, None, &IndexMap::new());
 
         let mut fresh = ConstructedSession::default();
         let _ = restore_reconnect_snapshot(&mut fresh, &snap, None);
@@ -871,7 +867,7 @@ mod tests {
             school: Some("FIRE".into()),
             observation: observation.clone(),
         });
-        let snap = capture_reconnect_snapshot(&cs, "sess", 0, None, &IndexMap::new());
+        let snap = capture_reconnect_snapshot(&cs, 0, None, &IndexMap::new());
         observation.seal(true);
 
         let mut fresh = ConstructedSession::default();
@@ -979,7 +975,7 @@ mod tests {
         cs.conflux_latest_summon.insert(50, (7, "DRAGON_Y".into()));
         cs.conflux_hand_guess.insert(61, "DRAGON_X".into());
         cs.conflux_hand_guess.insert(63, "DRAGON_Y".into());
-        let snap = capture_reconnect_snapshot(&cs, "sess", 0, None, &IndexMap::new());
+        let snap = capture_reconnect_snapshot(&cs, 0, None, &IndexMap::new());
 
         let mut fresh = ConstructedSession::default();
         let _ = restore_reconnect_snapshot(&mut fresh, &snap, None);
@@ -995,7 +991,7 @@ mod tests {
         cs.created.insert("P_3".into(), 1);
         cs.my_deck_origin.insert(16, "P_3".into());
         cs.my_deck_creator.insert(16, "ICC_215".into());
-        let snap = capture_reconnect_snapshot(&cs, "sess", 0, Some("CODE"), &IndexMap::new());
+        let snap = capture_reconnect_snapshot(&cs, 0, Some("CODE"), &IndexMap::new());
 
         let mut same = ConstructedSession::default();
         let restored = restore_reconnect_snapshot(&mut same, &snap, Some("CODE"));
@@ -1014,10 +1010,7 @@ mod tests {
 
     #[test]
     fn snapshot_ttl_gate() {
-        let stamp = ReconnectStamp {
-            log_session_key: "s".into(),
-            wall: 1000,
-        };
+        let stamp = ReconnectStamp { wall: 1000 };
         assert!(reconnect_snapshot_usable(
             Some(&stamp),
             1000 + RECONNECT_SNAPSHOT_TTL_MS,

@@ -490,9 +490,11 @@ pub enum ReplayPath {
     Fallback,
 }
 
-/// 我方卡组条目 + `cardId → dbf` 记忆化表的单写端（TS `DeckIndex`，T-08）。
+/// 一副卡组的条目 + `cardId → dbf` 记忆化表的单写端（TS `DeckIndex`，T-08）：我方绑定的卡组
+/// （`Tracker::deck`）与对手导入的卡组（`ConstructedSession::opp_deck`）各持一份。
 ///
 /// 不变量：条目成员变化（`add` / `clear`）必然清缓存；卡库变化（`invalidate_lookup`）只清缓存。
+/// 条目按插入序保存（`oppVM.deck` / `oppDeckSig` 按插入序遍历）。
 #[derive(Debug, Clone, Default)]
 pub struct DeckIndex {
     map: IndexMap<i64, DeckEntry>,
@@ -530,9 +532,30 @@ impl DeckIndex {
         self.map.values()
     }
 
+    /// 逐条可变遍历（回溯恢复时把剩余张数复位成初始张数）；条目成员不变，不动缓存。
+    pub(super) fn values_mut(&mut self) -> impl Iterator<Item = &mut DeckEntry> {
+        self.map.values_mut()
+    }
+
     /// 追加 `count` 张（同 dbf 合并）。
     pub fn add(&mut self, dbf: i64, count: i64) {
-        add_deck_entry(&mut self.map, dbf, count);
+        match self.map.get_mut(&dbf) {
+            Some(cur) => {
+                cur.initial += count;
+                cur.remaining += count;
+            }
+            None => {
+                self.map.insert(
+                    dbf,
+                    DeckEntry {
+                        dbf_id: dbf,
+                        initial: count,
+                        remaining: count,
+                        premium: None,
+                    },
+                );
+            }
+        }
         self.by_card_id.clear();
     }
 
@@ -546,12 +569,20 @@ impl DeckIndex {
         self.by_card_id.clear();
     }
 
-    /// 记忆化的 `cardId → dbf`（TS `dbfOf`）。
+    /// 记忆化的 `cardId → dbf`（TS `dbfOf`；`None` 值是负缓存）。
     ///
     /// TS 把 `lookup` 作为闭包参数传进来；Rust 侧直接吃 [`CardsDb`]，
     /// 免得同时可变借 `DeckIndex`、不可变借闭包里的 `DeckIndex::entries`。
     pub fn dbf_of(&mut self, cards: &dyn CardsDb, card_id: &str) -> Option<i64> {
-        cached_dbf_of(&mut self.by_card_id, cards, card_id, &self.map)
+        if card_id.is_empty() {
+            return None;
+        }
+        if let Some(cached) = self.by_card_id.get(card_id) {
+            return *cached;
+        }
+        let found = lookup_dbf_in(cards, card_id, &self.map);
+        self.by_card_id.insert(card_id.to_string(), found);
+        found
     }
 
     /// `cardId` 对应的卡组条目（TS `entryOf`）。
@@ -559,45 +590,6 @@ impl DeckIndex {
         let dbf = self.dbf_of(cards, card_id)?;
         self.map.get_mut(&dbf)
     }
-}
-
-/// 卡组条目追加 `count` 张（同 dbf 合并）；对手侧的条目表也走这里，条目变了由调用方清它的 `cardId → dbf` 缓存。
-pub(super) fn add_deck_entry(entries: &mut IndexMap<i64, DeckEntry>, dbf: i64, count: i64) {
-    match entries.get_mut(&dbf) {
-        Some(cur) => {
-            cur.initial += count;
-            cur.remaining += count;
-        }
-        None => {
-            entries.insert(
-                dbf,
-                DeckEntry {
-                    dbf_id: dbf,
-                    initial: count,
-                    remaining: count,
-                    premium: None,
-                },
-            );
-        }
-    }
-}
-
-/// 记忆化的 `cardId → dbf`（`None` 值是负缓存）：条目或卡库变了，调用方要先清 `cache`。
-pub(super) fn cached_dbf_of(
-    cache: &mut IndexMap<String, Option<i64>>,
-    cards: &dyn CardsDb,
-    card_id: &str,
-    entries: &IndexMap<i64, DeckEntry>,
-) -> Option<i64> {
-    if card_id.is_empty() {
-        return None;
-    }
-    if let Some(cached) = cache.get(card_id) {
-        return *cached;
-    }
-    let found = lookup_dbf_in(cards, card_id, entries);
-    cache.insert(card_id.to_string(), found);
-    found
 }
 
 /// 卡组条目查找：优先 dbfId，变体按名字兜底（TS `CsOps.lookupDbfIn`）。

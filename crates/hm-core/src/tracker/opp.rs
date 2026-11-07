@@ -2,8 +2,6 @@
 //!
 //! 对手手牌与牌库的事件维护在 [`super::constructed`]；这里只读会话状态组装视图。
 
-use indexmap::IndexMap;
-
 use crate::cards_db::CardData;
 use crate::collate::compare_card_name;
 use crate::markers::{
@@ -15,7 +13,7 @@ use crate::types::{
     PossibleCardVM,
 };
 
-use super::model::{add_deck_entry, deck_known_vms, replay_deck_history, DeckEntry};
+use super::model::{deck_known_vms, replay_deck_history, DeckIndex};
 use super::{hand_age_rounds, Tracker};
 impl Tracker {
     /// 导入对手卡组码（TS `importOpponentDeck`）；失败返回 `Err("invalid")`。
@@ -26,10 +24,9 @@ impl Tracker {
         let Ok(def) = self.deckstring.decode(&code) else {
             return Err("invalid");
         };
-        self.cs.opp_entries.clear();
-        self.cs.opp_dbf_by_card_id.clear();
+        self.cs.opp_deck.clear();
         for (dbf, count) in &def.cards {
-            add_deck_entry(&mut self.cs.opp_entries, *dbf, *count);
+            self.cs.opp_deck.add(*dbf, *count);
         }
         // 备牌区并入牌库（Commander Beatrix 的 10 张复制，B2-02）：与我方同口径按主牌条目记账
         for sb in &def.sideboards {
@@ -39,11 +36,9 @@ impl Tracker {
             else {
                 continue;
             };
-            add_deck_entry(
-                &mut self.cs.opp_entries,
-                sb.card,
-                sb.count.saturating_mul(copies),
-            );
+            self.cs
+                .opp_deck
+                .add(sb.card, sb.count.saturating_mul(copies));
         }
         self.cs.opp_deck_imported = true;
         self.opp_deck_revision = self.opp_deck_revision.wrapping_add(1);
@@ -54,24 +49,20 @@ impl Tracker {
 
     /// TS `clearOpponentDeck`。
     pub fn clear_opponent_deck(&mut self) {
-        self.cs.opp_entries.clear();
-        self.cs.opp_dbf_by_card_id.clear();
+        self.cs.opp_deck.clear();
         self.cs.opp_deck_imported = false;
         self.opp_deck_revision = self.opp_deck_revision.wrapping_add(1);
         self.fire_change();
     }
 
     /// 回溯恢复时沿用检查点之后用户导入（或清除）的卡组：条目照旧，剩余按恢复后的历史重算。
-    pub(super) fn reapply_opponent_deck(
-        &mut self,
-        mut entries: IndexMap<i64, DeckEntry>,
-        imported: bool,
-    ) {
-        for e in entries.values_mut() {
+    pub(super) fn reapply_opponent_deck(&mut self, mut deck: DeckIndex, imported: bool) {
+        for e in deck.values_mut() {
             e.remaining = e.initial;
         }
-        self.cs.opp_entries = entries;
-        self.cs.opp_dbf_by_card_id.clear();
+        self.cs.opp_deck = deck;
+        // 整表换新：条目换了，`cardId → dbf` 记忆化表按 T-08 一律重查（沿用原行为，不假定它一定过期）
+        self.cs.opp_deck.invalidate_lookup();
         self.cs.opp_deck_imported = imported;
         if imported {
             self.debit_opp_deck_history();
@@ -347,7 +338,7 @@ impl Tracker {
         if self.cs.opp_deck_imported {
             deck = self
                 .cs
-                .opp_entries
+                .opp_deck
                 .values()
                 .map(|e| {
                     let card = self.cards.get_by_dbf(e.dbf_id);
@@ -429,14 +420,6 @@ impl Tracker {
                 }
             }
         }
-        let imported_remaining: i64 = deck.iter().map(|c| c.remaining).sum();
-        // 与我方 `DeckVM.modelTainted` 不是同一口径：对手的条目只来自导入的卡组码，剩余还得与日志里的
-        // 牌库张数对得上才可信；对手侧也没有卡库解析不出的未扣账抽牌
-        let deck_model_reliable = self.cs.opp_deck_imported
-            && !self.cs.opp_deck_model_tainted
-            && imported_remaining == self.cs.counts.opp_deck
-            && !self.cs.pending_deck_exit.values().any(|p| !p.mine);
-
         OppVM {
             klass,
             name: self.cs.opp_name.clone(),
@@ -448,7 +431,8 @@ impl Tracker {
             mulligan_count: self.cs.mulligan_count,
             deck,
             deck_imported: self.cs.opp_deck_imported,
-            deck_model_reliable,
+            // 与我方 `DeckVM.modelTainted` 不是同一口径，按侧各一个判定（`pools.rs`）
+            deck_model_reliable: self.opp_deck_model_reliable(),
             // 对手牌库里身份已知的牌（L3）
             deck_known: deck_known_vms(
                 &self.cs.opp_deck_known,

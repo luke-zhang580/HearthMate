@@ -158,6 +158,79 @@ Player EntityID=3 PlayerID=2 GameAccountId=[hi=1 lo=3]
     assert_eq!(t.game_vm().local_unresolved, None);
 }
 
+/// localPlayer 未解析时的事件缓冲（TS `pending` 环形缓冲，P3-25）：满 `MAX_PENDING` 再进一条就丢最旧的
+/// 一条、保序；丢过就置 `GameVM.pendingOverflow`，本局内不再清；localPlayer 到达后剩下的按原序重放。
+#[test]
+fn pending_buffer_drops_the_oldest_past_max_pending_and_replays_the_rest_in_order() {
+    use hm_core::tracker::model::MAX_PENDING;
+    let turn = |n: usize| PowerEvent::Turn {
+        turn: n as i64,
+        current_player_id: 1,
+    };
+    let game_start = || PowerEvent::GameStart {
+        synthesized: None,
+        reconnect: None,
+        log_time: None,
+    };
+    let turns = |n: usize| (1..=n).map(turn).collect::<Vec<_>>();
+
+    // 刚好满：一条不丢、不置位
+    let mut full = tracker(vec![]);
+    full.feed_power_events(&[game_start()], false, true);
+    full.feed_power_events(&turns(MAX_PENDING), false, true);
+    assert_eq!(full.cs.my_player_id, 0, "前提：本地玩家仍未解析");
+    assert_eq!(full.cs.pending.len(), MAX_PENDING);
+    assert_eq!(
+        full.cs.pending.front(),
+        Some(&turn(1)),
+        "满而未溢：第一条还在"
+    );
+    assert!(!full.cs.pending_overflowed);
+    assert_eq!(full.game_vm().pending_overflow, None);
+    assert_eq!(full.game_vm().local_unresolved, Some(true));
+
+    // 多进 3 条：从头丢 3 条，尾部是最新的
+    let extra = 3;
+    let mut t = tracker(vec![]);
+    t.feed_power_events(&[game_start()], false, true);
+    t.feed_power_events(&turns(MAX_PENDING + extra), false, true);
+    assert_eq!(
+        t.cs.pending.len(),
+        MAX_PENDING,
+        "缓冲只留最近 MAX_PENDING 条"
+    );
+    assert_eq!(
+        t.cs.pending.front(),
+        Some(&turn(extra + 1)),
+        "最旧的几条被丢"
+    );
+    assert_eq!(t.cs.pending.back(), Some(&turn(MAX_PENDING + extra)));
+    assert!(t.cs.pending_overflowed);
+    assert_eq!(t.game_vm().pending_overflow, Some(true));
+
+    t.feed_power_events(
+        &[PowerEvent::LocalPlayer {
+            player_id: 1,
+            name: Some("Me#1".into()),
+        }],
+        false,
+        true,
+    );
+    assert_eq!(t.cs.my_player_id, 1);
+    assert!(t.cs.pending.is_empty(), "重放后缓冲清空");
+    assert_eq!(
+        t.cs.game.turn,
+        (MAX_PENDING + extra) as i64,
+        "按原序重放：最后生效的是尾部那条"
+    );
+    assert_eq!(t.game_vm().local_unresolved, None);
+    assert_eq!(
+        t.game_vm().pending_overflow,
+        Some(true),
+        "丢过事件的警示本局内保留"
+    );
+}
+
 #[test]
 fn coin_in_opening_hand_means_going_second() {
     let mut t = tracker(vec![minion("A", "甲", 1)]);

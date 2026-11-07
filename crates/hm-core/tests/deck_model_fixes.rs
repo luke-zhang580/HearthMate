@@ -1195,8 +1195,8 @@ fn b2_02_beatrix_copies_join_imported_opp_deck() {
     t.deckstring = Box::new(FakeCodec(beatrix_deck()));
     t.import_opponent_deck("code").expect("导入对手卡组");
     let bruiser =
-        t.cs.opp_entries
-            .get(&126618)
+        t.cs.opp_deck
+            .get(126618)
             .expect("对手卡组里有 Bruiser 这一行");
     assert_eq!((bruiser.initial, bruiser.remaining), (10, 10));
 }

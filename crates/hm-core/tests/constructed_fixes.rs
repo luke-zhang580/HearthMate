@@ -8,7 +8,6 @@ use hm_core::events::PowerEvent;
 use hm_core::log::power::PowerLogParser;
 use hm_core::test_support::scenario::{self, dealt, header};
 use hm_core::test_support::{MapCardsDb, SecretPoolRule};
-use hm_core::tracker::model::DeckEntry;
 use hm_core::tracker::Tracker;
 use hm_core::types::OppHandOrigin;
 
@@ -142,16 +141,12 @@ fn feed(t: &mut Tracker, evs: &[PowerEvent]) {
 /// 对手导入了一副含 `card_id` ×2 的卡组。
 fn import_opp_deck(t: &mut Tracker, dbf_id: i64) {
     t.cs.opp_deck_imported = true;
-    t.cs.opp_dbf_by_card_id.clear();
-    t.cs.opp_entries.insert(
-        dbf_id,
-        DeckEntry {
-            dbf_id,
-            initial: 2,
-            remaining: 2,
-            premium: None,
-        },
-    );
+    t.cs.opp_deck.add(dbf_id, 2);
+}
+
+/// 对手导入卡组里 `dbf_id` 那一行的剩余张数（没有这一行即用例失败）。
+fn opp_remaining(t: &Tracker, dbf_id: i64) -> i64 {
+    t.cs.opp_deck.get(dbf_id).expect("对手卡组条目").remaining
 }
 
 /* ─────────────── CR-47 ─────────────── */
@@ -240,7 +235,7 @@ fn cr13_control_change_of_generated_opp_deck_card_keeps_opp_remaining() {
             zone: "DECK".into(),
         }],
     );
-    assert_eq!(t.cs.opp_entries[&11].remaining, 2, "生成牌不占原卡组");
+    assert_eq!(opp_remaining(&t, 11), 2, "生成牌不占原卡组");
 }
 
 /// CR-13：已扣过账的实体换控不再二次扣。
@@ -250,7 +245,7 @@ fn cr13_control_change_does_not_double_debit() {
     import_opp_deck(&mut t, 11);
     t.cs.opp_deck_origin.insert(31, "A".into());
     t.cs.opp_deck_debited.insert(31);
-    t.cs.opp_entries.get_mut(&11).expect("条目").remaining = 1;
+    t.cs.opp_deck.get_mut(11).expect("条目").remaining = 1;
     feed(
         &mut t,
         &[PowerEvent::ControlChange {
@@ -261,7 +256,7 @@ fn cr13_control_change_does_not_double_debit() {
             zone: "DECK".into(),
         }],
     );
-    assert_eq!(t.cs.opp_entries[&11].remaining, 1);
+    assert_eq!(opp_remaining(&t, 11), 1);
 }
 
 /// CR-13 对照：原卡组牌换控照常扣一次。
@@ -279,7 +274,7 @@ fn cr13_control_change_of_original_opp_deck_card_debits_once() {
             zone: "DECK".into(),
         }],
     );
-    assert_eq!(t.cs.opp_entries[&11].remaining, 1);
+    assert_eq!(opp_remaining(&t, 11), 1);
 }
 
 /* ─────────────── CR-49 ─────────────── */
@@ -293,7 +288,7 @@ fn cr49_my_hidden_deck_card_played_by_opp_debits_my_side() {
     log(&mut t, &mut p, "~40 \n:p=2\n:z=HAND");
     assert!(t.cs.pending_deck_exit.contains_key(&40), "前置：挂账");
     log(&mut t, &mut p, &format!("~40 A\n:z=HAND\n{}", play(40)));
-    assert_eq!(t.cs.opp_entries[&11].remaining, 2, "对手卡组剩余不动");
+    assert_eq!(opp_remaining(&t, 11), 2, "对手卡组剩余不动");
     assert!(!t.cs.opp_deck_debited.contains(&40));
     assert!(t.cs.my_deck_debited.contains(&40), "我方那本账销掉");
     assert!(!t.cs.pending_deck_exit.contains_key(&40));

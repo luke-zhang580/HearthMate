@@ -1189,7 +1189,7 @@ impl Tracker {
             }
         }
         if self.cs.opp_deck_imported {
-            for e in self.cs.opp_entries.values() {
+            for e in self.cs.opp_deck.values() {
                 if let Some(c) = self.cards.get_by_dbf(e.dbf_id) {
                     out.push(SynergyCard::from(c));
                 }

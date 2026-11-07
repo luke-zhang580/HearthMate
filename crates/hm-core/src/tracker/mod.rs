@@ -700,7 +700,6 @@ impl Tracker {
             .collect();
         let mut snapshot = reconnect::capture_reconnect_snapshot(
             &self.cs,
-            &self.log_session_key,
             self.now_ms(),
             self.active_code.as_deref(),
             &deck_remaining,
@@ -798,7 +797,7 @@ impl Tracker {
 
     fn rebuild_card_lookups(&mut self) {
         self.deck.invalidate_lookup();
-        self.cs.opp_dbf_by_card_id.clear();
+        self.cs.opp_deck.invalidate_lookup();
         self.reconcile_unresolved_draws();
     }
 
@@ -898,10 +897,10 @@ impl Tracker {
         }
     }
 
-    /// TS `enqueuePending`。
+    /// TS `enqueuePending`：缓冲满 [`MAX_PENDING`] 再进一条就丢最旧的一条。
     fn enqueue_pending(&mut self, ev: PowerEvent) {
-        self.cs.pending.push(ev);
-        let buffered = self.cs.pending.len() - self.cs.pending_head;
+        self.cs.pending.push_back(ev);
+        let buffered = self.cs.pending.len();
         // localPlayer 迟迟不解析时，每积累一批就试一次 tracker 侧弱启发（L-23）
         if buffered.is_multiple_of(LOCAL_GUESS_EVERY) && self.try_guess_local_player() {
             return;
@@ -909,14 +908,9 @@ impl Tracker {
         if buffered <= MAX_PENDING {
             return;
         }
-        self.cs.pending_head += 1;
+        self.cs.pending.pop_front();
         // 已丢事件：本局视图可能不完整，置位供 GameVM 警示（P3-25）
         self.cs.pending_overflowed = true;
-        self.cs.pending_drop_warned = true;
-        if self.cs.pending_head >= MAX_PENDING {
-            self.cs.pending.drain(..self.cs.pending_head);
-            self.cs.pending_head = 0;
-        }
     }
 
     /// TS `tryGuessLocalPlayer`（L-23）。
@@ -925,7 +919,7 @@ impl Tracker {
             return false;
         }
         let mut tally: IndexMap<i64, i64> = IndexMap::new();
-        for ev in &self.cs.pending[self.cs.pending_head..] {
+        for ev in &self.cs.pending {
             let controller = match ev {
                 PowerEvent::Zone {
                     to,
@@ -1173,10 +1167,8 @@ impl Tracker {
             self.cs.my_name = name;
         }
         let buffered = std::mem::take(&mut self.cs.pending);
-        let head = self.cs.pending_head;
-        self.cs.pending_head = 0;
         // turn 也可能早于 localPlayer；必须重新走完整分派。
-        for ev in &buffered[head..] {
+        for ev in &buffered {
             self.on_power(ev);
         }
     }
@@ -1609,7 +1601,7 @@ impl Tracker {
             self.resolve_opp_pid(None)
         };
         let local_unresolved = self.cs.game.in_game
-            && ((self.cs.my_player_id == 0 && self.cs.pending.len() - self.cs.pending_head > 0)
+            && ((self.cs.my_player_id == 0 && !self.cs.pending.is_empty())
                 || self.cs.local_heuristic_conflict);
         let mut vm = self.cs.game.clone();
         // 局类型与赛制只记在 cs.meta 一处

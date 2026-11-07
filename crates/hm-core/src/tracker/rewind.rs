@@ -44,7 +44,7 @@ impl Tracker {
         let manual_excluded = std::mem::take(&mut self.cs.secret_manual_excluded);
         let opp_import = (self.opp_deck_revision != saved.opp_deck_revision).then(|| {
             (
-                std::mem::take(&mut self.cs.opp_entries),
+                std::mem::take(&mut self.cs.opp_deck),
                 self.cs.opp_deck_imported,
             )
         });
@@ -63,8 +63,8 @@ impl Tracker {
         if self.cards_generation != saved.cards_generation {
             self.rebuild_card_lookups();
         }
-        if let Some((entries, imported)) = opp_import {
-            self.reapply_opponent_deck(entries, imported);
+        if let Some((deck, imported)) = opp_import {
+            self.reapply_opponent_deck(deck, imported);
         }
     }
 }
@@ -113,7 +113,7 @@ mod tests {
     }
 
     fn opp_remaining(t: &Tracker) -> Vec<(i64, i64, i64)> {
-        t.cs.opp_entries
+        t.cs.opp_deck
             .values()
             .map(|e| (e.dbf_id, e.initial, e.remaining))
             .collect()
@@ -159,7 +159,7 @@ mod tests {
         t.clear_opponent_deck();
         feed(&mut t, &[rollback()]);
         assert!(!t.cs.opp_deck_imported);
-        assert!(t.cs.opp_entries.is_empty());
+        assert!(t.cs.opp_deck.is_empty());
         assert!(t.opp_vm().deck.is_empty());
     }
 

@@ -29,8 +29,7 @@ use crate::types::{
 };
 
 use super::model::{
-    cached_dbf_of, grave_key, is_hs_secret_card, is_hs_secret_zone_quest,
-    is_non_board_occupancy_type,
+    grave_key, is_hs_secret_card, is_hs_secret_zone_quest, is_non_board_occupancy_type,
 };
 use super::rules_api::{PlayerCounterTagKind, SecretTrigger, SecretTriggerCtx};
 use super::session::{
@@ -5049,17 +5048,12 @@ impl Tracker {
         self.deck.dbf_of(&*self.cards, card_id)
     }
 
-    /// TS `oppDbfOf`。
+    /// TS `oppDbfOf`：没导入对手卡组时一律 `None`。
     pub fn opp_dbf_of(&mut self, card_id: &str) -> Option<i64> {
         if !self.cs.opp_deck_imported {
             return None;
         }
-        cached_dbf_of(
-            &mut self.cs.opp_dbf_by_card_id,
-            &*self.cards,
-            card_id,
-            &self.cs.opp_entries,
-        )
+        self.cs.opp_deck.dbf_of(&*self.cards, card_id)
     }
 
     /// TS `oppDecRemaining`。
@@ -5067,7 +5061,7 @@ impl Tracker {
         let Some(dbf) = self.opp_dbf_of(card_id) else {
             return;
         };
-        if let Some(e) = self.cs.opp_entries.get_mut(&dbf) {
+        if let Some(e) = self.cs.opp_deck.get_mut(dbf) {
             if e.remaining > 0 {
                 e.remaining -= 1;
             }
@@ -5079,7 +5073,7 @@ impl Tracker {
         let Some(dbf) = self.opp_dbf_of(card_id) else {
             return;
         };
-        if let Some(e) = self.cs.opp_entries.get_mut(&dbf) {
+        if let Some(e) = self.cs.opp_deck.get_mut(dbf) {
             if e.remaining < e.initial {
                 e.remaining += 1;
             }

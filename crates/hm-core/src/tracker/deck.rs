@@ -455,11 +455,9 @@ impl Tracker {
             runes,
             record: None,
             // 匿名离库或新卡尚未完成扣账时，remaining 只是上界，不能显示精确抽牌概率。
-            // 由当前挂账推导，身份补齐后自动恢复，不把暂时未知变成整局污染。
-            model_tainted: (self.cs.my_deck_model_tainted
-                || self.cs.pending_deck_exit.values().any(|p| p.mine)
-                || !self.cs.my_unresolved_draws.is_empty())
-            .then_some(true),
+            // 由当前挂账推导，身份补齐后自动恢复，不把暂时未知变成整局污染（判定在 `pools.rs`，
+            // 与对手侧的 `OppVM.deckModelReliable` 口径不同、按侧各一个）。
+            model_tainted: self.my_deck_model_tainted().then_some(true),
             // 联动键 / 概率列 / 来源注记由帧装配叠（`crate::deck_panel`，WASM 批 4 O-01）
             ..DeckVM::default()
         })

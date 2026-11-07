@@ -339,22 +339,20 @@ impl Tracker {
         !(self.active_source == DeckSource::None && self.deck.is_empty())
     }
 
-    fn opp_related_deck_reliable(&self) -> bool {
+    /// 对手卡组模型可信（`OppVM.deckModelReliable`，也是对手侧关联池的判据）。与我方的
+    /// [`Self::my_deck_model_tainted`] 不是同一口径：对手的条目只来自导入的卡组码，剩余还得与日志里的
+    /// 牌库张数对得上才可信；对手侧也没有卡库解析不出的未扣账抽牌。
+    pub(super) fn opp_deck_model_reliable(&self) -> bool {
         self.cs.opp_deck_imported
             && !self.cs.opp_deck_model_tainted
             && !self.cs.pending_deck_exit.values().any(|p| !p.mine)
-            && self
-                .cs
-                .opp_entries
-                .values()
-                .map(|e| e.remaining)
-                .sum::<i64>()
+            && self.cs.opp_deck.values().map(|e| e.remaining).sum::<i64>()
                 == self.cs.counts.opp_deck
     }
 
     /// 整副变形、挂账的匿名离库或卡库查不到的抽牌：我方卡组模型的 `remaining`
-    /// 只是上界（与 `DeckVM.model_tainted` 同一口径）。
-    fn my_deck_model_tainted(&self) -> bool {
+    /// 只是上界（`DeckVM.modelTainted` 与我方关联池同一口径）。
+    pub(super) fn my_deck_model_tainted(&self) -> bool {
         self.cs.my_deck_model_tainted
             || self.cs.pending_deck_exit.values().any(|p| p.mine)
             || !self.cs.my_unresolved_draws.is_empty()
@@ -383,9 +381,9 @@ impl Tracker {
         if !self.deck_count_observed(side) {
             return None;
         }
-        if self.opp_related_deck_reliable() {
+        if self.opp_deck_model_reliable() {
             return Some(remaining_draw_pool_cards(
-                self.cs.opp_entries.values(),
+                self.cs.opp_deck.values(),
                 &*self.cards,
                 &DrawPoolFilter::default(),
             ));
@@ -417,9 +415,9 @@ impl Tracker {
             }
             return self.unknown_in_deck_count();
         }
-        let known = if self.opp_related_deck_reliable() {
+        let known = if self.opp_deck_model_reliable() {
             self.cs
-                .opp_entries
+                .opp_deck
                 .values()
                 .filter(|e| self.cards.get_by_dbf(e.dbf_id).is_some())
                 .map(|e| e.remaining.max(0))
@@ -1422,7 +1420,7 @@ impl Tracker {
     fn start_deck(&self, side: MatchSide) -> Option<StartDeck> {
         let entries: Vec<&super::model::DeckEntry> = match side {
             MatchSide::Me => self.deck.values().collect(),
-            MatchSide::Opp if self.cs.opp_deck_imported => self.cs.opp_entries.values().collect(),
+            MatchSide::Opp if self.cs.opp_deck_imported => self.cs.opp_deck.values().collect(),
             MatchSide::Opp => Vec::new(),
         };
         if entries.is_empty() {
