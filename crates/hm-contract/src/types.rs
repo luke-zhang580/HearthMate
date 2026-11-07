@@ -2466,9 +2466,10 @@ contract! {
         /// [`HsVM::http_overlay_error`]）/ true=已监听
         #[serde(skip_serializing_if = "Option::is_none")]
         pub http_overlay_ready: Option<bool>,
-        /// OBS 浏览器源 HTTP 服务启动失败（端口被占用等）的错误原文；功能关闭、启动中、已监听时缺省
+        /// OBS 浏览器源 HTTP 服务启动失败的原因；功能关闭、启动中、已监听时缺省。
+        /// i18n: status.httpOverlay.reason.*
         #[serde(skip_serializing_if = "Option::is_none")]
-        pub http_overlay_error: Option<String>,
+        pub http_overlay_error: Option<HttpOverlayErrorVM>,
         /// http-overlay.token 曾持久化但本机解不开而被重新生成。i18n: status.httpOverlay.tokenReset
         #[serde(skip_serializing_if = "Option::is_none")]
         pub http_overlay_token_reset: Option<bool>,
@@ -2592,6 +2593,34 @@ contract! {
         pub conflicts_with: Option<String>,
     }
 }
+
+/// `HttpOverlayErrorVM.kind`：浏览器源监听失败的分类。
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default, Serialize, Deserialize)]
+#[cfg_attr(feature = "ts-export", derive(ts_rs::TS))]
+#[serde(rename_all = "camelCase")]
+pub enum HttpOverlayErrorKind {
+    /// 端口已被占用（`AddrInUse` / WSAEADDRINUSE）
+    PortInUse,
+    /// 其余失败（权限、地址不可用等），看 `detail`
+    #[default]
+    Other,
+}
+
+contract! {
+    /// OBS 浏览器源 HTTP 服务启动失败的原因（`HsVM.httpOverlayError`）。状态页按 `kind` 取本地化的句子，
+    /// 不复述宿主语言的整句。
+    pub struct HttpOverlayErrorVM {
+        pub kind: HttpOverlayErrorKind,
+        /// 没监听上的端口；`portInUse` 时给
+        #[serde(skip_serializing_if = "Option::is_none")]
+        pub port: Option<u16>,
+        /// 系统给的错误原文（`other` 的句子里复述；`portInUse` 只进悬停提示）
+        pub detail: String,
+    }
+}
+
+// 宿主的集成状态快照按值比较（`derive(Eq)`），三个字段都满足全等。
+impl Eq for HttpOverlayErrorVM {}
 
 contract! {
     /// 数据源网络状况（`HsVM.netHealth`，WP-4F / F1-08）。

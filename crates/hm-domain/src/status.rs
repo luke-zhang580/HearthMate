@@ -224,9 +224,9 @@ mod tests {
     use crate::status_page::StatusPageSettings;
     use hm_core::types::{
         ArenaDeckFrameStat, ArenaSeasonModeVM, ArenaSeasonVM, CardsDbRelatedError, CardsDbStatus,
-        CardsDbVM, GameVM, HotkeyRegisterFailure, HsWindowMode, HsWindowVM, IngestIssue,
-        LoopHealthVM, MemReaderVM, NetHealthVM, PendingMatchWritesVM, RestoreNoticeKind,
-        RestoreNoticeVM, SecretIssueKind, StoreIssue,
+        CardsDbVM, GameVM, HotkeyRegisterFailure, HsWindowMode, HsWindowVM, HttpOverlayErrorKind,
+        HttpOverlayErrorVM, IngestIssue, LoopHealthVM, MemReaderVM, NetHealthVM,
+        PendingMatchWritesVM, RestoreNoticeKind, RestoreNoticeVM, SecretIssueKind, StoreIssue,
     };
 
     /// 一切正常的底：找到炉石与日志目录、炉石在跑、卡库就绪、悬浮层开着没锁、四个可选集成全关。
@@ -525,7 +525,11 @@ mod tests {
         flags.obs_enabled = true;
         flags.twitch_enabled = true;
         flags.http_overlay_enabled = true;
-        hs.http_overlay_error = Some("HTTP 覆盖页监听 127.0.0.1:9666 失败：address in use".into());
+        hs.http_overlay_error = Some(HttpOverlayErrorVM {
+            kind: HttpOverlayErrorKind::PortInUse,
+            port: Some(9666),
+            detail: "address in use".into(),
+        });
         let h = status_health(&input(&hs, &db, &game, flags));
         assert_eq!(
             ids(&h),

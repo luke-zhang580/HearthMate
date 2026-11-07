@@ -39,6 +39,7 @@ use hm_contract::settings_ui::{
     SettingGroupSchema, SettingNormalWhen, SettingRowMode, SettingRowSchema, SettingsUiSchema,
 };
 use hm_contract::skin::SkinIssueVM;
+use hm_contract::types::{HttpOverlayErrorKind, HttpOverlayErrorVM};
 use leptos::prelude::*;
 use leptos::task::spawn_local;
 use serde_json::{Map, Value};
@@ -67,8 +68,8 @@ pub(crate) struct HsBits {
     pub(crate) version: String,
     /// HTTP 浏览器源已在监听
     pub(crate) http_ready: bool,
-    /// HTTP 浏览器源启动失败的宿主原文（开关开着、没在监听时才有）
-    pub(crate) http_error: Option<String>,
+    /// HTTP 浏览器源启动失败的原因（开关开着、没在监听时才有）
+    pub(crate) http_error: Option<HttpOverlayErrorVM>,
 }
 
 /// 设置页上下文（IMPL-BRIEF-r12 §3：`provide_context(SettingsCtx { schema, … })`，计数器 / 皮肤两包以
@@ -860,8 +861,8 @@ fn streamer_tail(env: SettingsCtx) -> impl IntoView {
     }
 }
 
-/// 主播组浏览器源地址一格的（类名, 文案）：开着且没在监听时，宿主给了错误原文是「启动失败：{err}」（错误样式），
-/// 没给是「启动中」（普通样式）；在监听且拉到地址显示脱敏地址，其余「—」。
+/// 主播组浏览器源地址一格的（类名, 文案）：开着且没在监听时，宿主给了失败原因是那句原因（错误样式，
+/// [`http_overlay_reason`]），没给是「启动中」（普通样式）；在监听且拉到地址显示脱敏地址，其余「—」。
 fn http_overlay_cell(
     tr: Tr,
     enabled: bool,
@@ -869,17 +870,28 @@ fn http_overlay_cell(
     url: Option<&str>,
 ) -> (&'static str, String) {
     if enabled && !hs.http_ready {
-        return match hs.http_error.as_deref().filter(|e| !e.is_empty()) {
-            Some(err) => (
-                "v err",
-                tr.fmt("status.httpOverlay.failed", &[("err", err)]),
-            ),
+        return match &hs.http_error {
+            Some(err) => ("v err", http_overlay_reason(tr, err)),
             None => ("v", tr.get("status.httpOverlay.starting")),
         };
     }
     match url.filter(|_| enabled) {
         Some(url) => ("v ok", masked_http_overlay_url(url)),
         None => ("v", String::new()),
+    }
+}
+
+/// 浏览器源启动失败的那句原因（与状态页同两条键）：端口被占说出端口，其余复述系统原文。
+fn http_overlay_reason(tr: Tr, err: &HttpOverlayErrorVM) -> String {
+    match (err.kind, err.port) {
+        (HttpOverlayErrorKind::PortInUse, Some(port)) => tr.fmt(
+            "status.httpOverlay.reason.portInUse",
+            &[("port", port.to_string().as_str())],
+        ),
+        _ => tr.fmt(
+            "status.httpOverlay.reason.other",
+            &[("detail", err.detail.as_str())],
+        ),
     }
 }
 
@@ -958,37 +970,49 @@ mod port_tests;
 mod http_overlay_cell_tests {
     use super::{http_overlay_cell, HsBits};
     use crate::test_support::tr_with;
+    use hm_contract::types::{HttpOverlayErrorKind, HttpOverlayErrorVM};
 
-    /// 浏览器源地址一格与状态页同一套三态：开着且没在监听时，宿主没给错误原文是「启动中」（普通样式），给了是
-    /// 「启动失败：{err}」（错误样式，原文照填）；在监听且拉到地址显示脱敏地址；地址还没拉到或开关关着写「—」。
+    /// 浏览器源地址一格与状态页同一套三态：开着且没在监听时，宿主没给失败原因是「启动中」（普通样式），给了是
+    /// 那句原因（错误样式：端口被占说出端口，其余复述系统原文）；在监听且拉到地址显示脱敏地址；地址还没拉到或
+    /// 开关关着写「—」。
     #[test]
     fn starting_failed_and_running() {
-        const ERR: &str = "HTTP 覆盖页监听 127.0.0.1:9666 失败：address in use";
         let tr = tr_with(&[
             ("status.httpOverlay.starting", "启动中"),
-            ("status.httpOverlay.failed", "启动失败：{err}"),
+            (
+                "status.httpOverlay.reason.portInUse",
+                "端口 {port} 已被占用",
+            ),
+            ("status.httpOverlay.reason.other", "无法启动：{detail}"),
         ]);
         let url = Some("http://127.0.0.1:9666/deck?token=abcdef123456");
         assert_eq!(
             http_overlay_cell(tr, true, &HsBits::default(), None),
             ("v", "启动中".to_owned())
         );
-        let blank = HsBits {
-            http_error: Some(String::new()),
-            ..HsBits::default()
-        };
-        assert_eq!(
-            http_overlay_cell(tr, true, &blank, None),
-            ("v", "启动中".to_owned()),
-            "空原文不算启动失败"
-        );
         let failed = HsBits {
-            http_error: Some(ERR.to_owned()),
+            http_error: Some(HttpOverlayErrorVM {
+                kind: HttpOverlayErrorKind::PortInUse,
+                port: Some(9666),
+                detail: "address in use".to_owned(),
+            }),
             ..HsBits::default()
         };
         assert_eq!(
             http_overlay_cell(tr, true, &failed, None),
-            ("v err", format!("启动失败：{ERR}"))
+            ("v err", "端口 9666 已被占用".to_owned())
+        );
+        let denied = HsBits {
+            http_error: Some(HttpOverlayErrorVM {
+                kind: HttpOverlayErrorKind::Other,
+                port: None,
+                detail: "拒绝访问".to_owned(),
+            }),
+            ..HsBits::default()
+        };
+        assert_eq!(
+            http_overlay_cell(tr, true, &denied, None),
+            ("v err", "无法启动：拒绝访问".to_owned())
         );
         let running = HsBits {
             http_ready: true,

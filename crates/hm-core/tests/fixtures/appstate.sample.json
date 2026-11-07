@@ -605,7 +605,11 @@
     "twitchSecretIssue": "backend-error",
     "obsRemoteBlocked": true,
     "httpOverlayReady": true,
-    "httpOverlayError": "HTTP 覆盖页监听 127.0.0.1:9666 失败：address in use",
+    "httpOverlayError": {
+      "kind": "portInUse",
+      "port": 9666,
+      "detail": "address in use"
+    },
     "httpOverlayTokenReset": false,
     "cloudStatsUpdatedAt": 1758268800000,
     "cloudStatsFetchedAt": 1758268800100,

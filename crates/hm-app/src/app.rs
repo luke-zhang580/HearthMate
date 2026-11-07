@@ -3429,7 +3429,11 @@ mod tests {
                     twitch_connected: true,
                     twitch_auth_error: Some("Login authentication failed".to_string()),
                     http_overlay_ready: true,
-                    http_overlay_error: Some("端口被占用".to_string()),
+                    http_overlay_error: Some(hm_core::types::HttpOverlayErrorVM {
+                        kind: hm_core::types::HttpOverlayErrorKind::PortInUse,
+                        port: Some(9666),
+                        detail: "address in use".to_string(),
+                    }),
                     http_overlay_token_reset: true,
                 },
                 extra_deck_window_ready: true,

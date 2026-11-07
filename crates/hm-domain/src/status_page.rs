@@ -21,7 +21,7 @@
 //!
 //! - 本地化格式化：时间（`toLocaleString`）、时钟、字节数（[`UiTextFormat`]）；
 //! - 浏览器源地址：`get-http-overlay-url` 拉取（地址带 token，不进广播帧）——`#st-http-overlay` 就绪时宿主给
-//!   `info` + 「—」，渲染层拉到地址后改写成 `ok` + `maskedHttpOverlayUrl(url)`（两档都不计入汇总）；
+//!   `info` + 空文案，渲染层拉到地址前收起这一行，拉到后改写成 `ok` + `maskedHttpOverlayUrl(url)`（不计入汇总）；
 //! - 结论条按钮的排版（≤3 颗平铺、溢出不止一颗才进「更多」）、toast 按 `id` 去重的会话记忆。
 
 use std::sync::LazyLock;
@@ -30,12 +30,12 @@ use hm_core::jsfmt::js_to_fixed;
 pub use hm_core::jsfmt::js_trim;
 use hm_core::types::{
     CardsDbRelatedError, CardsDbStatus, CardsDbVM, CatchupPhase, GameVM, HotkeyFailureReason,
-    HotkeyRegisterFailure, HsVM, HsWindowMode, IngestIssue, IngestIssueKind, MemReaderVM,
-    RankDetail, RankMedal, RankTier, RestoreNoticeKind, SecretIssueKind, SessionBgBucket,
-    SessionRecapVM, StatusActionKind, StatusActionVM, StatusGroup, StatusHealthVM, StatusHeroVM,
-    StatusPageGroupVM, StatusPageRowVM, StatusPageVM, StatusPreviewVM, StatusRowKind,
-    StatusSessionMetricVM, StatusSessionVM, StatusToastVM, StatusTone, StoreIssue, StoreIssueKind,
-    StoreKind, UiMode, UiText, UiTextFormat,
+    HotkeyRegisterFailure, HsVM, HsWindowMode, HttpOverlayErrorKind, HttpOverlayErrorVM,
+    IngestIssue, IngestIssueKind, MemReaderVM, RankDetail, RankMedal, RankTier, RestoreNoticeKind,
+    SecretIssueKind, SessionBgBucket, SessionRecapVM, StatusActionKind, StatusActionVM,
+    StatusGroup, StatusHealthVM, StatusHeroVM, StatusPageGroupVM, StatusPageRowVM, StatusPageVM,
+    StatusPreviewVM, StatusRowKind, StatusSessionMetricVM, StatusSessionVM, StatusToastVM,
+    StatusTone, StoreIssue, StoreIssueKind, StoreKind, UiMode, UiText, UiTextFormat,
 };
 use regex::Regex;
 
@@ -1261,25 +1261,40 @@ fn twitch_line(hs: &HsVM, f: StatusFlags) -> Option<Line> {
     })
 }
 
-/// 浏览器源行：就绪时地址由渲染层拉取，宿主给拉取中的占位（info +「—」，见模块头）；没就绪时宿主给了错误原文是
-/// 启动失败（err，原文照填；多半端口被占，去端口那一行），没给是还在启动（info：不用处理，不计入汇总、不给动作）。
+/// 浏览器源行：就绪时地址由渲染层拉取，宿主只给 info + 空文案（拉到地址前渲染层收起这一行，见模块头）；没就绪时
+/// 宿主给了失败原因是启动失败（err，去端口那一行），没给是还在启动（info：不用处理，不计入汇总、不给动作）。
 fn http_overlay_line(hs: &HsVM, f: StatusFlags) -> Option<Line> {
     if !f.http_overlay_enabled {
         return None;
     }
     if flag_on(hs.http_overlay_ready) {
-        return Some(Line::new(StatusTone::Info, UiText::raw("—")));
+        return Some(Line::new(StatusTone::Info, UiText::default()));
     }
-    Some(
-        match hs.http_overlay_error.as_deref().filter(|e| !e.is_empty()) {
-            Some(err) => Line::new(
-                StatusTone::Err,
-                UiText::with_vars("status.httpOverlay.failed", [("err", UiText::raw(err))]),
-            )
-            .act(go("act.goSettings", "set-http-overlay-port")),
-            None => Line::new(StatusTone::Info, k("status.httpOverlay.starting")),
-        },
-    )
+    Some(match &hs.http_overlay_error {
+        Some(err) => {
+            http_overlay_failed_line(err).act(go("act.goSettings", "set-http-overlay-port"))
+        }
+        None => Line::new(StatusTone::Info, k("status.httpOverlay.starting")),
+    })
+}
+
+/// 浏览器源启动失败的那句：端口被占说出端口（系统原文进悬停提示），其余复述系统原文。
+fn http_overlay_failed_line(err: &HttpOverlayErrorVM) -> Line {
+    let detail = UiText::raw(err.detail.as_str());
+    match (err.kind, err.port) {
+        (HttpOverlayErrorKind::PortInUse, Some(port)) => Line::new(
+            StatusTone::Err,
+            UiText::with_vars(
+                "status.httpOverlay.reason.portInUse",
+                [("port", UiText::raw(port.to_string()))],
+            ),
+        )
+        .tip((!err.detail.is_empty()).then_some(detail)),
+        _ => Line::new(
+            StatusTone::Err,
+            UiText::with_vars("status.httpOverlay.reason.other", [("detail", detail)]),
+        ),
+    }
 }
 
 /// 浏览器源 token 重生成（`app.ts`，M-28）。
@@ -3649,25 +3664,30 @@ mod tests {
         );
     }
 
-    /// 浏览器源行只在开关开着时露出，分三态：已就绪给拉取地址前的占位（info +「—」）；未就绪、宿主没给错误原文是
-    /// 「启动中」（info：不计入汇总、没有动作）；带错误原文是「启动失败：{err}」（err，原文照填，动作去端口那一行）。
+    /// 浏览器源行只在开关开着时露出，分三态：已就绪给空文案（渲染层拉到地址前收起）；未就绪、宿主没给失败原因是
+    /// 「启动中」（info：不计入汇总、没有动作）；带原因是启动失败（err，动作去端口那一行）——端口被占说出端口、
+    /// 系统原文进悬停提示，其余复述系统原文。
     #[test]
     fn http_overlay_row_starting_failed_running() {
-        const ERR: &str = "HTTP 覆盖页监听 127.0.0.1:9666 失败：address in use";
         let mut fx = Fx::healthy();
         fx.hs.http_overlay_ready = Some(false);
-        fx.hs.http_overlay_error = Some(ERR.into());
+        fx.hs.http_overlay_error = Some(HttpOverlayErrorVM {
+            kind: HttpOverlayErrorKind::PortInUse,
+            port: Some(9666),
+            detail: "address in use".into(),
+        });
         assert!(fx.row("st-http-overlay").is_none(), "开关关着不出这一行");
 
         fx.flags.http_overlay_enabled = true;
         let row = fx.row("st-http-overlay").expect("浏览器源开着");
         assert_eq!(
-            (render(&row.text), row.tone),
+            (render(&row.text).as_str(), row.tone),
             (
-                format!("status.httpOverlay.failed|err={ERR}"),
+                "status.httpOverlay.reason.portInUse|port=9666",
                 StatusTone::Err
             )
         );
+        assert_eq!(tip(&row), "address in use");
         assert_eq!(
             labels(&row.actions),
             vec![(
@@ -3694,19 +3714,28 @@ mod tests {
         );
         assert!(row.actions.is_empty(), "启动中不给「去设置」");
         assert!(fx.vm().health.rows.is_empty(), "启动中不计入汇总");
-        fx.hs.http_overlay_error = Some(String::new());
+
+        fx.hs.http_overlay_error = Some(HttpOverlayErrorVM {
+            kind: HttpOverlayErrorKind::Other,
+            port: None,
+            detail: "拒绝访问".into(),
+        });
+        let row = fx.row("st-http-overlay").expect("浏览器源开着");
         assert_eq!(
-            fx.text("st-http-overlay"),
-            "status.httpOverlay.starting",
-            "空原文不算启动失败"
+            (render(&row.text).as_str(), row.tone),
+            (
+                "status.httpOverlay.reason.other|detail=拒绝访问",
+                StatusTone::Err
+            )
         );
+        assert!(row.tip_raw.is_none(), "原文已在句子里");
 
         fx.hs.http_overlay_error = None;
         fx.hs.http_overlay_ready = Some(true);
         let row = fx.row("st-http-overlay").expect("浏览器源开着");
         assert_eq!(
-            (render(&row.text).as_str(), row.tone),
-            ("—", StatusTone::Info)
+            (&row.text, row.tone),
+            (&UiText::default(), StatusTone::Info)
         );
         assert!(row.actions.is_empty());
     }

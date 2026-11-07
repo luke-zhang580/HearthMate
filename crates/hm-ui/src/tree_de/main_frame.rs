@@ -4,8 +4,8 @@
 //! 有效字段与 derive 同值，缺失或错误字段立即拒收；多处出错按字段声明顺序报告。
 
 use hm_contract::types::{
-    CounterModes, CounterSideModes, DeckRecord, HotkeyRegisterFailure, LostMatchesVM,
-    SpecialCounterId, StatusPillVM,
+    CounterModes, CounterSideModes, DeckRecord, HotkeyRegisterFailure, HttpOverlayErrorVM,
+    LostMatchesVM, SpecialCounterId, StatusPillVM,
 };
 use serde::de::{Error as _, Unexpected};
 use serde_json::{Error, Value};
@@ -189,7 +189,7 @@ fn main_hs(v: &Value) -> Result<MainHs, Error> {
         update_available: f.opt("updateAvailable")?,
         update_source_configured: f.req("updateSourceConfigured")?,
         http_overlay_ready: f.opt("httpOverlayReady")?,
-        http_overlay_error: f.opt("httpOverlayError")?,
+        http_overlay_error: f.opt_with("httpOverlayError", http_overlay_error)?,
         arena_season: f.opt_with("arenaSeason", super::arena::season)?,
         arena_offer: f.opt_with("arenaOffer", super::cards::arena_offer)?,
         card_sets_degraded: f.opt("cardSetsDegraded")?,
@@ -208,6 +208,15 @@ fn hotkey_failure(v: &Value) -> Result<HotkeyRegisterFailure, Error> {
         accel: f.req("accel")?,
         reason: f.opt_with("reason", enums::hotkey_failure_reason)?,
         conflicts_with: f.opt("conflictsWith")?,
+    })
+}
+
+fn http_overlay_error(v: &Value) -> Result<HttpOverlayErrorVM, Error> {
+    let f = Fields::of(v, "HttpOverlayErrorVM")?;
+    Ok(HttpOverlayErrorVM {
+        kind: f.req("kind")?,
+        port: f.opt("port")?,
+        detail: f.req("detail")?,
     })
 }
 

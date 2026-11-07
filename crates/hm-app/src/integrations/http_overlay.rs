@@ -41,7 +41,7 @@ use axum::{
     routing::get,
     Router,
 };
-use hm_core::types::{DeckVM, Lang};
+use hm_core::types::{DeckVM, HttpOverlayErrorKind, HttpOverlayErrorVM, Lang};
 use serde::{Deserialize, Serialize};
 use sha2::{Digest, Sha256};
 use subtle::ConstantTimeEq as _;
@@ -572,8 +572,8 @@ impl HttpOverlayConfig {
 pub struct HttpOverlayStatus {
     /// `hs.httpOverlayReady`
     pub ready: bool,
-    /// 上一次启动失败（端口被占用等）的错误原文；启动成功、停机或还没启动过时为 `None`
-    pub error: Option<String>,
+    /// 上一次启动失败的原因（[`listen_error_vm`]）；启动成功、停机或还没启动过时为 `None`
+    pub error: Option<HttpOverlayErrorVM>,
     /// 带 token 的完整地址；未就绪时 `None`。**不进广播**，只给
     /// `get-http-overlay-url` 命令与设置页（后者由渲染层 `shared/settingsMeta.ts:maskedHttpOverlayUrl` 掩码）
     pub url: Option<String>,
@@ -841,7 +841,7 @@ impl HttpOverlayIntegration {
         Ok(())
     }
 
-    /// 绑定 / 注册监听失败：错误原文记进 `idle`（状态页据此显示「启动失败：原因」，与「启动中」区分），
+    /// 绑定 / 注册监听失败：分类后的原因记进 `idle`（状态页据此显示「启动失败：原因」，与「启动中」区分），
     /// 「旧地址已失效」提示位照旧保留。
     fn listen_failed(
         &mut self,
@@ -849,10 +849,11 @@ impl HttpOverlayIntegration {
         token_reset: bool,
         source: std::io::Error,
     ) -> Result<(), IntegrationError> {
+        let error = listen_error_vm(port, &source);
         let err = IntegrationError::HttpOverlayListen { port, source };
         tracing::warn!(error = %err, "HTTP 覆盖页监听失败");
         self.idle = HttpOverlayStatus {
-            error: Some(err.to_string()),
+            error: Some(error),
             token_reset,
             ..HttpOverlayStatus::default()
         };
@@ -920,6 +921,24 @@ impl HttpOverlayIntegration {
 #[must_use]
 pub fn deck_url(port: u16, token: &str) -> String {
     format!("http://127.0.0.1:{port}/deck?token={token}")
+}
+
+/// Windows 的 WSAEADDRINUSE。
+const WSAEADDRINUSE: i32 = 10048;
+
+/// 监听失败 → `hs.httpOverlayError`：端口被占单列（带端口），其余归 `other`；两种都带系统原文。
+fn listen_error_vm(port: u16, source: &std::io::Error) -> HttpOverlayErrorVM {
+    let in_use = source.kind() == std::io::ErrorKind::AddrInUse
+        || source.raw_os_error() == Some(WSAEADDRINUSE);
+    HttpOverlayErrorVM {
+        kind: if in_use {
+            HttpOverlayErrorKind::PortInUse
+        } else {
+            HttpOverlayErrorKind::Other
+        },
+        port: in_use.then_some(port),
+        detail: source.to_string(),
+    }
 }
 
 /// accept 失败后等多久再接：对端在握手途中断开这类连接级错误只影响那一条，立即重试（`None`）；其他错误
@@ -1061,16 +1080,16 @@ mod tests {
         body::Body,
         http::{Request, StatusCode},
     };
-    use hm_core::types::Lang;
+    use hm_core::types::{HttpOverlayErrorKind, HttpOverlayErrorVM, Lang};
     use tower::ServiceExt as _;
 
     use super::super::{test_host::StubHost, IntegrationError, IntegrationHost};
     use super::{
         accept_backoff, build_deck_html, build_router, deck_url, escape_html,
         http_overlay_listen_port, http_overlay_token_needs_persist, http_overlay_url_if_ready,
-        is_allowed_host_header, new_token, normalize_or_new_token, token_is_well_formed,
-        token_matches, AcceptErrorLog, AcceptLog, HttpOverlayConfig, HttpOverlayIntegration,
-        HttpOverlayStatus, Ipv4Addr, OverlayDeckCardJson, OverlayDeckJson,
+        is_allowed_host_header, listen_error_vm, new_token, normalize_or_new_token,
+        token_is_well_formed, token_matches, AcceptErrorLog, AcceptLog, HttpOverlayConfig,
+        HttpOverlayIntegration, HttpOverlayStatus, Ipv4Addr, OverlayDeckCardJson, OverlayDeckJson,
         OverlaySideboardCardJson, OverlaySideboardJson, OverlayState, DEFAULT_HTTP_OVERLAY_PORT,
         HTTP_OVERLAY_READY_POLL_MS,
     };
@@ -1600,11 +1619,18 @@ mod tests {
         ));
         let st = svc.status();
         assert!(!st.ready && st.url.is_none());
-        assert_eq!(st.error, Some(err.to_string()), "带上确切的错误原文");
-        assert!(st
-            .error
-            .as_deref()
-            .is_some_and(|e| e.contains(&busy.to_string())));
+        let IntegrationError::HttpOverlayListen { source, .. } = &err else {
+            unreachable!()
+        };
+        assert_eq!(
+            st.error,
+            Some(HttpOverlayErrorVM {
+                kind: HttpOverlayErrorKind::PortInUse,
+                port: Some(busy),
+                detail: source.to_string(),
+            }),
+            "端口被占单列、带端口与系统原文"
+        );
 
         // 端口腾出来后重启成功：错误清掉；停机后也不留错误（与「启动失败」区分）
         drop(squatter);
@@ -1613,6 +1639,36 @@ mod tests {
         assert!(st.ready && st.error.is_none());
         svc.stop();
         assert_eq!(svc.status().error, None);
+    }
+
+    /// 监听失败分类：`AddrInUse` 与 Windows 原始码 10048 都算端口被占（带端口）；其余归 `other`、不带端口；
+    /// 两种都带系统原文。
+    #[test]
+    fn listen_errors_split_port_in_use_from_other() {
+        use std::io::{Error, ErrorKind};
+        let by_kind = listen_error_vm(9666, &Error::new(ErrorKind::AddrInUse, "in use"));
+        assert_eq!(
+            by_kind,
+            HttpOverlayErrorVM {
+                kind: HttpOverlayErrorKind::PortInUse,
+                port: Some(9666),
+                detail: "in use".to_owned(),
+            }
+        );
+        let raw = listen_error_vm(9666, &Error::from_raw_os_error(10048));
+        assert_eq!(
+            (raw.kind, raw.port),
+            (HttpOverlayErrorKind::PortInUse, Some(9666))
+        );
+        let denied = listen_error_vm(80, &Error::new(ErrorKind::PermissionDenied, "denied"));
+        assert_eq!(
+            denied,
+            HttpOverlayErrorVM {
+                kind: HttpOverlayErrorKind::Other,
+                port: None,
+                detail: "denied".to_owned(),
+            }
+        );
     }
 
     /// 同一份配置重复 `start` 不重启服务（TS `configure` 的 `changed` 判断）。

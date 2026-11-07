@@ -338,8 +338,8 @@ pub struct IntegrationsFrame {
     /// Twitch 登录失败原文（截断 200 字符）
     pub twitch_auth_error: Option<String>,
     pub http_overlay_ready: bool,
-    /// 覆盖页启动失败的错误原文；`None` 且未就绪 = 启动中
-    pub http_overlay_error: Option<String>,
+    /// 覆盖页启动失败的原因；`None` 且未就绪 = 启动中
+    pub http_overlay_error: Option<hm_core::types::HttpOverlayErrorVM>,
     pub http_overlay_token_reset: bool,
 }
 

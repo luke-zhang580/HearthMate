@@ -17,8 +17,8 @@
 use hm_contract::skin::SkinSettings;
 use hm_contract::types::{
     ArenaOfferVM, ArenaRedraftVM, ArenaSeasonVM, CardsDbStatus, CloudArenaClassesVM, CounterModes,
-    HotkeyRegisterFailure, LostMatchesVM, SkinBase, SkinBgFit, SkinBgMode, SkinClassScheme,
-    SkinSemanticScheme, UiMode,
+    HotkeyRegisterFailure, HttpOverlayErrorVM, LostMatchesVM, SkinBase, SkinBgFit, SkinBgMode,
+    SkinClassScheme, SkinSemanticScheme, UiMode,
 };
 use serde::Deserialize;
 
@@ -368,8 +368,8 @@ pub struct MainHs {
     pub update_source_configured: bool,
     /// 状态页 HTTP 浏览器源地址（`pages/status_page.rs:274`）、设置页同一行（`pages/settings/mod.rs:146`）
     pub http_overlay_ready: Option<bool>,
-    /// 设置页浏览器源地址一行的「启动失败：原因」（`pages/settings/mod.rs` 的 `http_overlay_cell`）
-    pub http_overlay_error: Option<String>,
+    /// 设置页浏览器源地址一行的失败原因（`pages/settings/mod.rs` 的 `http_overlay_cell`）
+    pub http_overlay_error: Option<HttpOverlayErrorVM>,
     /// 竞技场页本赛季摘要（`pages/arena.rs:142`）
     pub arena_season: Option<ArenaSeasonVM>,
     /// 竞技场页三选一评分（`pages/arena.rs:140`）

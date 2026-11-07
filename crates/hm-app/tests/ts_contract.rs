@@ -299,6 +299,9 @@ fn modules() -> Vec<Module> {
                 IngestIssue,
                 HotkeyFailureReason,
                 HotkeyRegisterFailure,
+                // OBS 浏览器源 HTTP 服务启动失败的原因
+                HttpOverlayErrorKind,
+                HttpOverlayErrorVM,
                 HsVM,
                 CardsDbStatus,
                 CardsDbSource,

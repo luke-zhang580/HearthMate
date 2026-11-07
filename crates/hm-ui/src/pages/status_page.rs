@@ -4,8 +4,8 @@
 //! 数据全读宿主 `StatusVM.page`（`StatusPageVM`，宿主契约 `impl/r9/reports/w2-host-status.md` §1.3）：每行说哪句、
 //! 什么色档、显不显、给什么动作、结论条复述哪行、会话条三格看哪个桶，宿主都判定好了——这里**只排版**，不重判。
 //! 渲染层自己做的只有宿主报告 §7 列明的几件：
-//! - `st-http-overlay` 就绪时宿主给 info +「—」（地址带 token、不进广播帧）：这里拉 `get-http-overlay-url`，拿到后
-//!   改写成 ok + 脱敏地址（TS `maybeRefetchHttpOverlayUrl` + `maskedHttpOverlayUrl`）；
+//! - `st-http-overlay` 就绪时宿主给 info + 空文案（地址带 token、不进广播帧）：这里拉 `get-http-overlay-url`，拉到前
+//!   这一行收起，拿到后改写成 ok + 脱敏地址（TS `maybeRefetchHttpOverlayUrl` + `maskedHttpOverlayUrl`）；
 //! - 结论条「≤3 颗平铺、溢出不止一颗才进『更多』」与常驻四颗（预览 / 刷新 / 日志 / 诊断）的排版；
 //! - 首启卡的会话记忆（`pages::onboarding`）、恢复通知 toast 的去重（`sidebar`）。
 //!
@@ -27,6 +27,7 @@ mod sidebar;
 use hm_contract::ipc::IpcReply;
 use hm_contract::types::{
     StatusActionVM, StatusGroup, StatusHealthKind, StatusPageRowVM, StatusPageVM, StatusTone,
+    UiText,
 };
 use leptos::prelude::*;
 use leptos::task::spawn_local;
@@ -247,8 +248,16 @@ enum RowState {
     Shown(RowModel),
 }
 
+/// 浏览器源就绪、地址还没拉到：宿主给的是 info + 空文案，这一行先收起（同「VM 没给的行」）。
+fn awaiting_http_url(row: &StatusPageRowVM, http_url: Option<&str>) -> bool {
+    row.id == HTTP_OVERLAY_ROW
+        && row.tone == StatusTone::Info
+        && row.text == UiText::default()
+        && http_url.is_none()
+}
+
 fn row_model(tr: Tr, row: &StatusPageRowVM, lang: &str, http_url: Option<&str>) -> RowModel {
-    // 宿主报告 §7.1：就绪时宿主给 info +「—」，地址拉到后渲染层改写成 ok + 脱敏地址（不计入汇总）
+    // 就绪时地址拉到后渲染层改写成 ok + 脱敏地址（不计入汇总）
     if let (HTTP_OVERLAY_ROW, StatusTone::Info, Some(url)) = (row.id.as_str(), row.tone, http_url) {
         let text = model::masked_http_overlay_url(url);
         return RowModel {
@@ -348,6 +357,7 @@ fn row_view(
         page.with(|p| match p {
             None => RowState::Pending,
             Some(p) => match p.rows.iter().find(|r| r.id == spec.v_id) {
+                Some(r) if awaiting_http_url(r, url.as_deref()) => RowState::Hidden,
                 Some(r) => RowState::Shown(row_model(tr, r, &lang, url.as_deref())),
                 None => RowState::Hidden,
             },
@@ -834,7 +844,7 @@ pub fn StatusPage() -> impl IntoView {
 mod tests {
     use std::collections::HashSet;
 
-    use hm_contract::types::{StatusActionKind, UiText};
+    use hm_contract::types::StatusActionKind;
 
     use super::*;
     use crate::test_support::tr_with;
@@ -921,38 +931,39 @@ mod tests {
         }
     }
 
-    /// 浏览器源就绪（info +「—」）拉到地址后改写成 ok + 脱敏地址；启动中（info，没在监听就不拉地址）与启动失败（err）
-    /// 照宿主文案
+    /// 浏览器源就绪（info + 空文案）拉到地址前收起、拉到后改写成 ok + 脱敏地址；启动中（info，没在监听就不拉地址）
+    /// 与启动失败（err）照宿主文案
     #[test]
     fn http_overlay_row_is_rewritten_only_when_ready() {
         let tr = tr_with(&[
             ("status.httpOverlay.starting", "启动中"),
-            ("status.httpOverlay.failed", "启动失败：{err}"),
+            (
+                "status.httpOverlay.reason.portInUse",
+                "端口 {port} 已被占用",
+            ),
         ]);
-        let ready = vm_row(HTTP_OVERLAY_ROW, StatusTone::Info, UiText::raw("—"));
+        let ready = vm_row(HTTP_OVERLAY_ROW, StatusTone::Info, UiText::default());
         let url = "http://127.0.0.1:8765/overlay?token=abcdef123456";
+        assert!(!awaiting_http_url(&ready, Some(url)));
         let m = row_model(tr, &ready, "zh-CN", Some(url));
         assert_eq!(m.tone, StatusTone::Ok);
         assert_eq!(m.text, "http://127.0.0.1:8765/overlay?token=••••••123456");
         assert_eq!(m.tip, m.text);
-        let pending = row_model(tr, &ready, "zh-CN", None);
-        assert_eq!(
-            (pending.tone, pending.text.as_str()),
-            (StatusTone::Info, "—")
-        );
+        assert!(awaiting_http_url(&ready, None), "地址没拉到先收起");
         let starting = vm_row(
             HTTP_OVERLAY_ROW,
             StatusTone::Info,
             UiText::key("status.httpOverlay.starting"),
         );
+        assert!(!awaiting_http_url(&starting, None));
         let m = row_model(tr, &starting, "zh-CN", None);
         assert_eq!((m.tone, m.text.as_str()), (StatusTone::Info, "启动中"));
         let mut failed = vm_row(
             HTTP_OVERLAY_ROW,
             StatusTone::Err,
             UiText::with_vars(
-                "status.httpOverlay.failed",
-                [("err", UiText::raw("address in use"))],
+                "status.httpOverlay.reason.portInUse",
+                [("port", UiText::raw("9666"))],
             ),
         );
         failed.actions.push(StatusActionVM {
@@ -964,7 +975,7 @@ mod tests {
         let m = row_model(tr, &failed, "zh-CN", Some(url));
         assert_eq!(
             (m.tone, m.text.as_str()),
-            (StatusTone::Err, "启动失败：address in use")
+            (StatusTone::Err, "端口 9666 已被占用")
         );
         assert_eq!(m.actions.len(), 1);
     }

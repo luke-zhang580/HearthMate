@@ -121,14 +121,16 @@ fn appstate_nullable_fields_serialize_as_null() {
     }
 }
 
-/// 7.5：`hs.httpOverlayError` 是纯增量的可选字段——饱和样本带着它往返（上面那条），缺省时不写出、
-/// 旧帧没有这个键照样读得回。
+/// `hs.httpOverlayError` 是可选的结构化字段（`kind` / `port` / `detail`）——饱和样本带着它往返（上面那条），
+/// 缺省时不写出、没有这个键的帧照样读得回。
 #[test]
 fn http_overlay_error_is_an_optional_hs_field() {
     let original: Value = serde_json::from_str(SAMPLE).expect("夹具不是合法 JSON");
+    let error = &original["hs"]["httpOverlayError"];
+    assert_eq!(error["kind"], "portInUse", "饱和样本要带上它：{error}");
     assert!(
-        original["hs"]["httpOverlayError"].is_string(),
-        "饱和样本要带上它"
+        error["port"].is_u64() && error["detail"].is_string(),
+        "{error}"
     );
     assert!(serde_field_names::<HsVM>().contains(&"httpOverlayError"));
     let absent = serde_json::to_value(HsVM::default()).expect("序列化");

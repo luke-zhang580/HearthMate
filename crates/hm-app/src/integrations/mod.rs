@@ -370,7 +370,7 @@ pub struct IntegrationsHsFields {
     pub twitch_connected: Option<bool>,
     pub twitch_auth_error: Option<String>,
     pub http_overlay_ready: Option<bool>,
-    pub http_overlay_error: Option<String>,
+    pub http_overlay_error: Option<hm_core::types::HttpOverlayErrorVM>,
     pub http_overlay_token_reset: Option<bool>,
 }
 
@@ -389,7 +389,7 @@ impl IntegrationsFrame {
             twitch_connected: enabled.twitch.then_some(self.twitch_connected),
             twitch_auth_error: self.twitch_auth_error.clone().filter(|_| enabled.twitch),
             http_overlay_ready: enabled.http_overlay.then_some(self.http_overlay_ready),
-            // 7.5：启动失败的原文（开关开着才下发）；没有它而 `ready = false` 即「启动中」
+            // 启动失败的原因（开关开着才下发）；没有它而 `ready = false` 即「启动中」
             http_overlay_error: self
                 .http_overlay_error
                 .clone()
@@ -627,6 +627,14 @@ mod tests {
         integrations.stop_all();
     }
 
+    fn other_error() -> hm_core::types::HttpOverlayErrorVM {
+        hm_core::types::HttpOverlayErrorVM {
+            kind: hm_core::types::HttpOverlayErrorKind::Other,
+            port: None,
+            detail: "拒绝访问".to_owned(),
+        }
+    }
+
     /// C1-01：进帧的那一份不带地址（带 token），覆盖页「就绪」= 没失败且有地址（TS
     /// `httpOverlayListenReady`）；OBS 认证错误折成一位。
     #[test]
@@ -649,10 +657,10 @@ mod tests {
             "带 token 的地址不得进帧"
         );
         assert_eq!(frame.http_overlay_error, None);
-        st.http_overlay.error = Some("端口被占用".to_owned());
+        st.http_overlay.error = Some(other_error());
         let failed = st.frame();
         assert!(!failed.http_overlay_ready, "监听失败不算就绪");
-        assert_eq!(failed.http_overlay_error.as_deref(), Some("端口被占用"));
+        assert_eq!(failed.http_overlay_error, Some(other_error()));
         st.http_overlay.error = None;
         st.http_overlay.url = None;
         let starting = st.frame();
@@ -660,7 +668,7 @@ mod tests {
         assert_eq!(starting.http_overlay_error, None, "启动中不是失败");
     }
 
-    /// 7.5：`hs.httpOverlayError` 只在开关开着且启动失败时下发，原文照搬；启动中（未就绪、无错误）不下发。
+    /// `hs.httpOverlayError` 只在开关开着且启动失败时下发，原样照搬；启动中（未就绪、无错误）不下发。
     #[test]
     fn http_overlay_error_follows_the_switch() {
         let on = super::IntegrationsEnabled {
@@ -668,15 +676,12 @@ mod tests {
             ..super::IntegrationsEnabled::default()
         };
         let failed = super::IntegrationsFrame {
-            http_overlay_error: Some("HTTP 覆盖页监听 127.0.0.1:9666 失败：拒绝访问".to_owned()),
+            http_overlay_error: Some(other_error()),
             ..super::IntegrationsFrame::default()
         };
         let hs = failed.hs_fields(on);
         assert_eq!(hs.http_overlay_ready, Some(false));
-        assert_eq!(
-            hs.http_overlay_error.as_deref(),
-            Some("HTTP 覆盖页监听 127.0.0.1:9666 失败：拒绝访问")
-        );
+        assert_eq!(hs.http_overlay_error, Some(other_error()));
         let off = failed.hs_fields(super::IntegrationsEnabled::default());
         assert_eq!(
             (off.http_overlay_ready, off.http_overlay_error),
@@ -897,12 +902,15 @@ mod tests {
             Some(IntegrationError::HttpOverlayListen { .. })
         ));
         assert!(report.failure(IntegrationKind::HttpOverlay).is_none());
-        let error = integrations.status().http_overlay.error;
-        assert!(
-            error
-                .as_deref()
-                .is_some_and(|e| e.contains(&port.to_string())),
-            "经 hs 字段呈现原文：{error:?}"
+        let error = integrations
+            .status()
+            .http_overlay
+            .error
+            .expect("记下失败原因");
+        assert_eq!(
+            (error.kind, error.port),
+            (hm_core::types::HttpOverlayErrorKind::PortInUse, Some(port)),
+            "经 hs 字段呈现：{error:?}"
         );
         integrations.stop_all();
     }
