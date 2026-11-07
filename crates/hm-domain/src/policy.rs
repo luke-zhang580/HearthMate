@@ -328,11 +328,6 @@ pub fn overlay_placement_matches(geom: &OverlayGeom, placement: &OverlayPlacemen
 
 /* ───────────────────────────── 穿透 ───────────────────────────── */
 
-/// 前端上报的可交互矩形（`overlay-set-ignore` 的新入参，见 hm-app `ipc` 模块头注释）。
-///
-/// 逻辑像素、相对悬浮层左上角。
-pub type InteractiveRect = OverlayRectVM;
-
 /// 60 fps 命中测试的结论：光标落在任一可交互矩形里就**不**忽略鼠标。
 ///
 /// `rects` 为空（前端还没上报 / 面板全收起）时一律忽略——这正是「透明层不该吃掉点击」的缺省。
@@ -346,7 +341,7 @@ pub type InteractiveRect = OverlayRectVM;
 pub fn click_through_should_ignore(
     locked: bool,
     alt_down: bool,
-    rects: &[InteractiveRect],
+    rects: &[OverlayRectVM],
     cursor: Option<(f64, f64)>,
 ) -> bool {
     if locked && !alt_down {
@@ -415,7 +410,7 @@ pub fn click_through_decision(
     geom: Option<&OverlayGeom>,
     locked: bool,
     alt_down: bool,
-    rects: &[InteractiveRect],
+    rects: &[OverlayRectVM],
     cursor_physical: Option<(f64, f64)>,
 ) -> Option<bool> {
     let geom = geom.filter(|g| g.visible)?;
@@ -1507,7 +1502,7 @@ mod tests {
         exit_request_plan, lost_window_rebuild_allowed, main_window_close_should_hide,
         next_deck_code, overlay_scene_flags, overlay_should_show, overlay_target_bounds,
         window_visibility_action, DisplaySig, DisplayWatch, ExitRequestInput, ExitRequestPlan,
-        ExtraPanel, InteractiveRect, LostWindowRebuildGate, OverlayShowInput, RebuildDecision,
+        ExtraPanel, LostWindowRebuildGate, OverlayRectVM, OverlayShowInput, RebuildDecision,
         WindowVisibilityAction, EXTRA_PANELS, OVERLAY_HOTKEY_BINDINGS,
     };
     use hm_core::types::{DipRect, HsWindowVM};
@@ -1606,7 +1601,7 @@ mod tests {
     #[test]
     fn click_through_decision_uses_cached_geometry_only() {
         use super::{click_through_decision, OverlayGeom};
-        let rects = [InteractiveRect {
+        let rects = [OverlayRectVM {
             x: 100.0,
             y: 50.0,
             w: 200.0,
@@ -1880,13 +1875,13 @@ mod tests {
     #[test]
     fn click_through_hit_test() {
         let rects = [
-            InteractiveRect {
+            OverlayRectVM {
                 x: 0.0,
                 y: 0.0,
                 w: 100.0,
                 h: 50.0,
             },
-            InteractiveRect {
+            OverlayRectVM {
                 x: 200.0,
                 y: 200.0,
                 w: 10.0,
@@ -2037,7 +2032,7 @@ mod tests {
     #[test]
     fn locked_alt_peek_state_machine() {
         use super::{alt_peek_active, overlay_ignore_from_request};
-        let rects = [InteractiveRect {
+        let rects = [OverlayRectVM {
             x: 0.0,
             y: 0.0,
             w: 100.0,

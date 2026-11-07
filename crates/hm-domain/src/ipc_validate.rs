@@ -15,12 +15,13 @@
 
 use hm_contract::ipc::{MATCH_PAGE_DEFAULT_LIMIT, MATCH_PAGE_MAX_LIMIT};
 use hm_contract::match_sort::MatchSort;
+use hm_contract::overlay::OverlayRectVM;
 use hm_contract::skin::MAX_SKIN_JSON_BYTES;
 use hm_contract::types::ArenaMode;
 use hm_core::deck_rules;
+use hm_core::deckstring::{DeckDefinition, SideboardCard};
 use serde_json::{json, Map, Value};
 
-use crate::policy::InteractiveRect;
 use crate::text::decode_file_url;
 
 pub const MAX_IPC_FILTER_STR: usize = 100;
@@ -113,14 +114,14 @@ pub fn parse_overlay_ignore(raw: Option<&Value>) -> bool {
 pub const MAX_OVERLAY_RECTS: usize = 64;
 
 #[must_use]
-pub fn parse_overlay_rects(raw: Option<&Value>) -> Vec<InteractiveRect> {
+pub fn parse_overlay_rects(raw: Option<&Value>) -> Vec<OverlayRectVM> {
     let Some(list) = raw.and_then(Value::as_array) else {
         return Vec::new();
     };
     list.iter()
         .filter_map(|r| {
             let f = |k: &str| r.get(k)?.as_f64().filter(|v| v.is_finite());
-            Some(InteractiveRect {
+            Some(OverlayRectVM {
                 x: f("x")?,
                 y: f("y")?,
                 w: f("w").filter(|v| *v > 0.0)?,
@@ -529,13 +530,13 @@ fn positive_int(v: Option<&Value>) -> Option<i64> {
     Some(n as i64)
 }
 
-/// TS `parseEncodeDeck`：任何一处不合法就整条拒收（卡组码不容半份）。
+/// TS `parseEncodeDeck`：任何一处不合法就整条拒收（卡组码不容半份），合法时即编码器的入参。
 ///
 /// 卡种 / 单种张数上限取 [`deck_rules::ENCODE_MAX_KINDS`] / [`deck_rules::ENCODE_MAX_COPIES`]：组卡器编码前的
 /// 本地预检（`deck_rules::encode_problem`）用的是同一对常量（M-05 单源）。备牌区条目上限与卡种上限同值
 /// （TS 两处都写 120），共用同一常量。
 #[must_use]
-pub fn parse_encode_deck(raw: Option<&Value>) -> Option<Value> {
+pub fn parse_encode_deck(raw: Option<&Value>) -> Option<DeckDefinition> {
     let o = obj(raw)?;
     let format = o.get("format").and_then(Value::as_f64)?;
     if !format.is_finite() || format <= 0.0 {
@@ -558,7 +559,7 @@ pub fn parse_encode_deck(raw: Option<&Value>) -> Option<Value> {
         let pair = row.as_array().filter(|p| p.len() >= 2)?;
         let id = positive_int(pair.first())?;
         let count = positive_int(pair.get(1)).filter(|c| *c <= deck_rules::ENCODE_MAX_COPIES)?;
-        cards.push(json!([id, count]));
+        cards.push((id, count));
     }
     let mut sideboards = Vec::new();
     if let Some(sb) = o.get("sideboards") {
@@ -567,19 +568,20 @@ pub fn parse_encode_deck(raw: Option<&Value>) -> Option<Value> {
             .filter(|l| l.len() <= deck_rules::ENCODE_MAX_KINDS)?;
         for row in list {
             let r = row.as_object()?;
-            sideboards.push(json!({
-                "card": positive_int(r.get("card"))?,
-                "owner": positive_int(r.get("owner"))?,
-                "count": positive_int(r.get("count"))?,
-            }));
+            sideboards.push(SideboardCard {
+                card: positive_int(r.get("card"))?,
+                owner: positive_int(r.get("owner"))?,
+                count: positive_int(r.get("count"))?,
+            });
         }
     }
-    Some(json!({
-        "format": format,
-        "heroes": heroes,
-        "cards": cards,
-        "sideboards": sideboards,
-    }))
+    Some(DeckDefinition {
+        // 只判正有限数、截断取整：(0, 1) 截成 0，由编码器拒（回 `error` 而非 `baddata`）
+        format: format as i64,
+        heroes,
+        cards,
+        sideboards,
+    })
 }
 
 fn parse_tags(raw: Option<&Value>) -> Vec<String> {
@@ -593,49 +595,72 @@ fn parse_tags(raw: Option<&Value>) -> Vec<String> {
         .collect()
 }
 
+/// [`parse_deck_lib_save`] 的产物。
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct DeckLibSavePayload {
+    /// 已 trim；空串时命令体补默认名。
+    pub name: String,
+    /// 非空、不 trim：命令体再从中抽卡组码。
+    pub code: String,
+    pub tags: Vec<String>,
+    pub notes: String,
+}
+
 /// TS `parseDeckLibSave`：没有 `code` 就拒收。
 #[must_use]
-pub fn parse_deck_lib_save(raw: Option<&Value>) -> Option<Value> {
+pub fn parse_deck_lib_save(raw: Option<&Value>) -> Option<DeckLibSavePayload> {
     let o = obj(raw)?;
     let code = bounded_string(o.get("code"), MAX_IPC_DECK_TEXT);
     if code.is_empty() {
         return None;
     }
-    Some(json!({
-        "name": bounded_string(o.get("name"), MAX_IPC_NAME).trim(),
-        "code": code,
-        "tags": parse_tags(o.get("tags")),
-        "notes": bounded_string(o.get("notes"), MAX_IPC_NOTE),
-    }))
+    Some(DeckLibSavePayload {
+        name: bounded_string(o.get("name"), MAX_IPC_NAME)
+            .trim()
+            .to_string(),
+        code,
+        tags: parse_tags(o.get("tags")),
+        notes: bounded_string(o.get("notes"), MAX_IPC_NOTE),
+    })
 }
 
-/// TS `parseDeckLibUpdate`：patch 里只保留登记过的五个字段，且**只在出现时**保留
+/// [`parse_deck_lib_update`] 的产物：可改的五个字段 `None` = 不改。
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct DeckLibUpdatePayload {
+    pub id: String,
+    pub name: Option<String>,
+    pub code: Option<String>,
+    pub klass: Option<String>,
+    pub tags: Option<Vec<String>>,
+    pub notes: Option<String>,
+}
+
+/// TS `parseDeckLibUpdate`：patch 里只认登记过的五个字段，且**只在出现且类型对时**取用
 /// （缺省 ≠ 空串：缺省是「不改」，空串是「改成空」）。
 #[must_use]
-pub fn parse_deck_lib_update(raw: Option<&Value>) -> Option<Value> {
+pub fn parse_deck_lib_update(raw: Option<&Value>) -> Option<DeckLibUpdatePayload> {
     let o = obj(raw)?;
     let id = bounded_string(o.get("id"), MAX_IPC_ID);
     if id.is_empty() {
         return None;
     }
-    let src = o.get("patch").and_then(Value::as_object);
-    let mut patch = Map::new();
-    if let Some(p) = src {
-        for (key, max) in [
-            ("name", MAX_IPC_NAME),
-            ("notes", MAX_IPC_NOTE),
-            ("code", MAX_IPC_DECK_TEXT),
-            ("klass", MAX_IPC_FILTER_STR),
-        ] {
-            if p.get(key).is_some_and(Value::is_string) {
-                patch.insert(key.to_string(), json!(bounded_string(p.get(key), max)));
-            }
-        }
-        if p.get("tags").is_some_and(Value::is_array) {
-            patch.insert("tags".to_string(), json!(parse_tags(p.get("tags"))));
-        }
-    }
-    Some(json!({ "id": id, "patch": patch }))
+    let patch = o.get("patch").and_then(Value::as_object);
+    let field = |key: &str| patch?.get(key);
+    let text = |key: &str, max: usize| {
+        field(key)
+            .filter(|v| v.is_string())
+            .map(|v| bounded_string(Some(v), max))
+    };
+    Some(DeckLibUpdatePayload {
+        id,
+        name: text("name", MAX_IPC_NAME),
+        code: text("code", MAX_IPC_DECK_TEXT),
+        klass: text("klass", MAX_IPC_FILTER_STR),
+        tags: field("tags")
+            .filter(|v| v.is_array())
+            .map(|v| parse_tags(Some(v))),
+        notes: text("notes", MAX_IPC_NOTE),
+    })
 }
 
 /* ───────────────────────────── 分享图 / 皮肤 ───────────────────────────── */
@@ -1439,13 +1464,34 @@ mod tests {
 
     #[test]
     fn encode_deck_rejects_any_bad_entry() {
-        let good = parse_encode_deck(Some(&json!({
-            "format": 2, "heroes": [7], "cards": [[1, 2], [3, 1]],
-            "sideboards": [{"card": 5, "owner": 3, "count": 1}]
-        })))
-        .expect("合法");
-        assert_eq!(good["cards"], json!([[1, 2], [3, 1]]));
-        assert_eq!(good["sideboards"][0]["owner"], json!(3));
+        use hm_core::deckstring::{DeckDefinition, SideboardCard};
+        let def = |format, sideboards| DeckDefinition {
+            format,
+            heroes: vec![7],
+            cards: vec![(1, 2), (3, 1)],
+            sideboards,
+        };
+        assert_eq!(
+            parse_encode_deck(Some(&json!({
+                "format": 2, "heroes": [7], "cards": [[1, 2], [3, 1]],
+                "sideboards": [{"card": 5, "owner": 3, "count": 1}]
+            }))),
+            Some(def(
+                2,
+                vec![SideboardCard {
+                    card: 5,
+                    owner: 3,
+                    count: 1
+                }]
+            ))
+        );
+        // format 截断取整；整值浮点照收；牌行多出的元素不看
+        assert_eq!(
+            parse_encode_deck(Some(&json!({
+                "format": 1.9, "heroes": [7.0], "cards": [[1, 2, 9], [3.0, 1]]
+            }))),
+            Some(def(1, Vec::new()))
+        );
         // 逐条非法输入
         assert!(parse_encode_deck(Some(&json!({"heroes": [7], "cards": []}))).is_none());
         assert!(
@@ -1476,11 +1522,27 @@ mod tests {
             "format": 2, "heroes": [1], "cards": [], "sideboards": [{"card": 1, "owner": 0, "count": 1}]
         })))
         .is_none());
-        // sideboards 省略时为空数组（与 TS 同）
+        // 好条目里混一条坏的：整条拒收，不滤掉坏条目照编
+        for bad in [
+            json!({"format": 2, "heroes": [1, 0], "cards": []}),
+            json!({"format": 2, "heroes": [1], "cards": [[1, 2], [3]]}),
+            json!({"format": 2, "heroes": [1], "cards": [[1, 2], "x"]}),
+            json!({"format": 2, "heroes": [1], "cards": [], "sideboards": null}),
+            json!({"format": 2, "heroes": [1], "cards": [], "sideboards": [
+                {"card": 1, "owner": 2, "count": 1}, {"card": 1, "owner": 2}
+            ]}),
+            json!({"format": 2, "heroes": [1], "cards": [], "sideboards": [
+                {"card": 1, "owner": 2, "count": 1}, 5
+            ]}),
+        ] {
+            assert_eq!(parse_encode_deck(Some(&bad)), None, "{bad}");
+        }
+        // sideboards 省略时为空（与 TS 同）
         assert_eq!(
             parse_encode_deck(Some(&json!({"format": 1, "heroes": [1], "cards": []})))
-                .expect("合法")["sideboards"],
-            json!([])
+                .expect("合法")
+                .sideboards,
+            Vec::new()
         );
     }
 
@@ -1518,32 +1580,146 @@ mod tests {
         assert!(deck(1, ENCODE_MAX_COPIES + 1).is_none());
     }
 
+    /// 存卡组：`code` 按上限截断、不 trim，空即拒收；`name` 先截后 trim；非字符串的 `name` / `notes` 当空串，
+    /// `tags` 只收字符串项（非数组当空表）。
     #[test]
-    fn deck_lib_save_and_update() {
-        assert!(
-            parse_deck_lib_save(Some(&json!({"name": "n"}))).is_none(),
-            "没 code 就拒"
-        );
-        let s = parse_deck_lib_save(Some(&json!({
-            "code": "AAEC", "name": " n ", "tags": ["a", 1, "b"], "notes": "x"
-        })))
-        .expect("合法");
-        assert_eq!(s["name"], json!("n"));
-        assert_eq!(s["tags"], json!(["a", "b"]));
-
-        assert!(parse_deck_lib_update(Some(&json!({"patch": {}}))).is_none());
-        let u = parse_deck_lib_update(Some(&json!({
-            "id": "1", "patch": {"name": "n", "evil": 1, "tags": ["t"], "code": 5}
-        })))
-        .expect("合法");
-        assert_eq!(u["patch"]["name"], json!("n"));
-        assert_eq!(u["patch"]["tags"], json!(["t"]));
-        assert!(u["patch"].get("evil").is_none());
-        assert!(u["patch"].get("code").is_none(), "类型不符不进 patch");
-        // 没有 patch 时是空对象（「什么都不改」）
+    fn deck_lib_save_normalizes_fields() {
+        let parse = |raw: serde_json::Value| {
+            parse_deck_lib_save(Some(&raw)).map(|s| (s.name, s.code, s.tags, s.notes))
+        };
+        let owned = |v: &[&str]| v.iter().map(|s| (*s).to_owned()).collect::<Vec<_>>();
+        for bad in [
+            json!({"name": "n"}),
+            json!({"code": ""}),
+            json!({"code": 5}),
+            json!("AAEC"),
+        ] {
+            assert_eq!(parse(bad.clone()), None, "{bad}");
+        }
         assert_eq!(
-            parse_deck_lib_update(Some(&json!({"id": "1"}))).expect("合法")["patch"],
-            json!({})
+            parse(json!({"code": "AAEC", "name": " n ", "tags": ["a", 1, "b"], "notes": "x"})),
+            Some((
+                "n".to_owned(),
+                "AAEC".to_owned(),
+                owned(&["a", "b"]),
+                "x".to_owned()
+            ))
+        );
+        assert_eq!(
+            parse(json!({"code": " AAEC ", "name": 5, "tags": "a", "notes": 7})),
+            Some((
+                String::new(),
+                " AAEC ".to_owned(),
+                Vec::new(),
+                String::new()
+            ))
+        );
+        let long = parse(json!({
+            "code": "c".repeat(super::MAX_IPC_DECK_TEXT + 1),
+            "name": format!(" {}", "名".repeat(super::MAX_IPC_NAME)),
+            "tags": (0..=super::MAX_IPC_TAGS)
+                .map(|i| json!(format!("{i}{}", "t".repeat(super::MAX_IPC_TAG_LEN))))
+                .collect::<Vec<_>>(),
+            "notes": "x".repeat(super::MAX_IPC_NOTE + 1),
+        }))
+        .expect("合法");
+        assert_eq!(
+            long.0.chars().count(),
+            super::MAX_IPC_NAME - 1,
+            "先截后 trim"
+        );
+        assert_eq!(long.1.len(), super::MAX_IPC_DECK_TEXT);
+        assert_eq!(long.2.len(), super::MAX_IPC_TAGS);
+        assert!(long
+            .2
+            .iter()
+            .all(|t| t.chars().count() == super::MAX_IPC_TAG_LEN));
+        assert_eq!(long.3.len(), super::MAX_IPC_NOTE);
+    }
+
+    /// 改卡组：`id` 截断不 trim、空即拒收；五个字段只在类型对时出现（缺省 = 不改，空串 / 空表 = 改成空），
+    /// 文本不 trim；`patch` 不是对象时什么都不改。
+    #[test]
+    fn deck_lib_update_keeps_only_well_typed_fields() {
+        type Fields = (
+            String,
+            Option<String>,
+            Option<String>,
+            Option<String>,
+            Option<Vec<String>>,
+            Option<String>,
+        );
+        let parse = |raw: serde_json::Value| -> Option<Fields> {
+            parse_deck_lib_update(Some(&raw))
+                .map(|u| (u.id, u.name, u.code, u.klass, u.tags, u.notes))
+        };
+        let unchanged = |id: &str| -> Fields { (id.to_owned(), None, None, None, None, None) };
+        for bad in [
+            json!({"patch": {"name": "n"}}),
+            json!({"id": "", "patch": {"name": "n"}}),
+            json!({"id": 5}),
+            json!("1"),
+        ] {
+            assert_eq!(parse(bad.clone()), None, "{bad}");
+        }
+        assert_eq!(parse(json!({"id": "1"})), Some(unchanged("1")));
+        assert_eq!(
+            parse(json!({"id": " 1 ", "patch": "x"})),
+            Some(unchanged(" 1 "))
+        );
+        assert_eq!(
+            parse(json!({"id": "1", "patch": {
+                "name": " n ", "evil": 1, "tags": ["t", 2], "code": 5, "klass": "MAGE", "notes": ""
+            }})),
+            Some((
+                "1".to_owned(),
+                Some(" n ".to_owned()),
+                None,
+                Some("MAGE".to_owned()),
+                Some(vec!["t".to_owned()]),
+                Some(String::new()),
+            ))
+        );
+        assert_eq!(
+            parse(json!({"id": "1", "patch": {"code": "AAEC", "tags": [], "notes": 3}})),
+            Some((
+                "1".to_owned(),
+                None,
+                Some("AAEC".to_owned()),
+                None,
+                Some(Vec::new()),
+                None,
+            ))
+        );
+        assert_eq!(
+            parse(json!({"id": "1", "patch": {"tags": "t", "klass": null}})),
+            Some(unchanged("1"))
+        );
+        let long = parse(json!({
+            "id": "i".repeat(super::MAX_IPC_ID + 1),
+            "patch": {
+                "name": "n".repeat(super::MAX_IPC_NAME + 1),
+                "code": "c".repeat(super::MAX_IPC_DECK_TEXT + 1),
+                "klass": "k".repeat(super::MAX_IPC_FILTER_STR + 1),
+                "notes": "x".repeat(super::MAX_IPC_NOTE + 1),
+            },
+        }))
+        .expect("合法");
+        assert_eq!(
+            (
+                long.0.len(),
+                long.1.map(|s| s.len()),
+                long.2.map(|s| s.len()),
+                long.3.map(|s| s.len()),
+                long.5.map(|s| s.len()),
+            ),
+            (
+                super::MAX_IPC_ID,
+                Some(super::MAX_IPC_NAME),
+                Some(super::MAX_IPC_DECK_TEXT),
+                Some(super::MAX_IPC_FILTER_STR),
+                Some(super::MAX_IPC_NOTE),
+            )
         );
     }
 

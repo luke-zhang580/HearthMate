@@ -632,8 +632,9 @@ mod tests {
 
     use super::cursor_position;
     use crate::context::AppContext;
-    use crate::policy::{InteractiveRect, OverlayGeom, CLICK_THROUGH_POLL_MS};
+    use crate::policy::{OverlayGeom, CLICK_THROUGH_POLL_MS};
     use crate::test_support::mock_app_with_ctx;
+    use hm_core::overlay_vm::OverlayRectVM;
 
     /// 几何缓存：原点 (0, 0)、100 × 100、缩放 1（物理 = 逻辑）。
     fn set_geom(ctx: &AppContext, visible: bool) {
@@ -822,7 +823,7 @@ mod tests {
         let ctx = app.state::<AppContext>();
         set_geom(&ctx, true);
         ctx.with(|c| {
-            c.overlay_rects = vec![InteractiveRect {
+            c.overlay_rects = vec![OverlayRectVM {
                 x: 10.0,
                 y: 10.0,
                 w: 20.0,

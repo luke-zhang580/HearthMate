@@ -267,8 +267,7 @@ fn deck_lib_save_blocking(
     let Some(parsed) = validate::parse_deck_lib_save(payload.as_ref()) else {
         return IpcResult::failure("badcode");
     };
-    let raw = parsed["code"].as_str().unwrap_or("");
-    let Some(code) = hm_core::deckstring::extract_deckstring(raw) else {
+    let Some(code) = hm_core::deckstring::extract_deckstring(&parsed.code) else {
         return IpcResult::failure("badcode");
     };
     let stores = ctx.stores();
@@ -281,17 +280,13 @@ fn deck_lib_save_blocking(
         });
     let patch = hm_data::decklib::DeckPatch {
         name: Some(hm_data::decklib::deck_lib_display_name(
-            parsed["name"].as_str(),
+            Some(parsed.name.as_str()),
             &deck_default_name(crate::logging::now_ms(), hm_data::clock::LocalTz::System),
         )),
         code: Some(code),
         klass,
-        tags: parsed["tags"].as_array().map(|a| {
-            a.iter()
-                .filter_map(|v| v.as_str().map(str::to_owned))
-                .collect()
-        }),
-        notes: parsed["notes"].as_str().map(str::to_owned),
+        tags: Some(parsed.tags),
+        notes: Some(parsed.notes),
     };
     match stores.with_deck_lib_mut(|lib| lib.save(&patch)) {
         Ok(_) => IpcResult::success(),
@@ -353,23 +348,16 @@ fn deck_lib_update_blocking(
     let Some(parsed) = validate::parse_deck_lib_update(payload.as_ref()) else {
         return IpcResult::failure("notfound");
     };
-    let id = parsed["id"].as_str().unwrap_or("").to_string();
-    let p = &parsed["patch"];
-    // 缺省 ≠ 空串：缺省是「不改」，空串是「改成空」
     let patch = hm_data::decklib::DeckPatch {
-        name: p.get("name").and_then(Value::as_str).map(str::to_owned),
-        code: p.get("code").and_then(Value::as_str).map(str::to_owned),
-        klass: p.get("klass").and_then(Value::as_str).map(str::to_owned),
-        tags: p.get("tags").and_then(Value::as_array).map(|a| {
-            a.iter()
-                .filter_map(|v| v.as_str().map(str::to_owned))
-                .collect()
-        }),
-        notes: p.get("notes").and_then(Value::as_str).map(str::to_owned),
+        name: parsed.name,
+        code: parsed.code,
+        klass: parsed.klass,
+        tags: parsed.tags,
+        notes: parsed.notes,
     };
     match ctx
         .stores()
-        .with_deck_lib_mut(|lib| lib.update(&id, &patch))
+        .with_deck_lib_mut(|lib| lib.update(&parsed.id, &patch))
     {
         Ok(Some(_)) => IpcResult::success(),
         Ok(None) => IpcResult::failure("notfound"),
@@ -492,10 +480,7 @@ fn encode_deck_blocking(window: &Window, payload: Option<&Value>) -> EncodeDeckR
 /// 载荷不合法 `baddata`，编码失败 `error`。
 #[must_use]
 pub(crate) fn encode_reply(payload: Option<&Value>) -> EncodeDeckReply {
-    let Some(parsed) = validate::parse_encode_deck(payload) else {
-        return EncodeDeckReply::failed("baddata");
-    };
-    let Some(def) = encode_input(&parsed) else {
+    let Some(def) = validate::parse_encode_deck(payload) else {
         return EncodeDeckReply::failed("baddata");
     };
     match hm_core::deckstring::encode_deckstring(&def) {
@@ -507,48 +492,6 @@ pub(crate) fn encode_reply(payload: Option<&Value>) -> EncodeDeckReply {
         }
         Ok(code) => EncodeDeckReply::encoded(code),
     }
-}
-
-/// `validate::parse_encode_deck` 的输出 → `hm_core::deckstring::DeckDefinition`。
-fn encode_input(parsed: &Value) -> Option<hm_core::deckstring::DeckDefinition> {
-    let format = parsed.get("format")?.as_f64()?;
-    let format = format as i64;
-    let heroes: Vec<i64> = parsed
-        .get("heroes")?
-        .as_array()?
-        .iter()
-        .filter_map(Value::as_i64)
-        .collect();
-    let cards: Vec<(i64, i64)> = parsed
-        .get("cards")?
-        .as_array()?
-        .iter()
-        .filter_map(|p| {
-            let a = p.as_array()?;
-            Some((a.first()?.as_i64()?, a.get(1)?.as_i64()?))
-        })
-        .collect();
-    let sideboards: Vec<hm_core::deckstring::SideboardCard> = parsed
-        .get("sideboards")
-        .and_then(Value::as_array)
-        .map(|list| {
-            list.iter()
-                .filter_map(|r| {
-                    Some(hm_core::deckstring::SideboardCard {
-                        card: r.get("card")?.as_i64()?,
-                        owner: r.get("owner")?.as_i64()?,
-                        count: r.get("count")?.as_i64()?,
-                    })
-                })
-                .collect()
-        })
-        .unwrap_or_default();
-    Some(hm_core::deckstring::DeckDefinition {
-        format,
-        heroes,
-        cards,
-        sideboards,
-    })
 }
 
 /// 通道 `decode-deck`：组卡器载入已有卡组码。
@@ -843,6 +786,58 @@ mod tests {
         for bad in [json!(null), json!("x"), json!({ "format": 2 })] {
             assert_eq!(
                 wire(&super::encode_reply(Some(&bad))),
+                r#"{"ok":false,"error":"baddata"}"#,
+                "{bad}"
+            );
+        }
+    }
+
+    /// `encode-deck` 按入参逐条锁住线上字节：`format` 只认正有限数、截断取整（`2.7` 编成 2；`0.5` 截成 0
+    /// 后编码器拒、回 `error`）；英雄 / 牌 / 备牌的数值只认正整数（`637.0` 这类整值浮点照收），牌行多出的元素
+    /// 不看；任一条不合法（含 `sideboards: null`）整条回 `baddata`。
+    #[test]
+    fn encode_deck_reply_bytes_follow_the_payload_rules() {
+        use hm_core::deckstring::{encode_deckstring, DeckDefinition, SideboardCard};
+        let encoded = |format, sideboards| {
+            let code = encode_deckstring(&DeckDefinition {
+                format,
+                heroes: vec![637],
+                cards: vec![(315, 2), (316, 1)],
+                sideboards,
+            })
+            .expect("编码");
+            format!(r#"{{"ok":true,"error":null,"code":"{code}"}}"#)
+        };
+        let reply = |payload: Value| wire(&super::encode_reply(Some(&payload)));
+        let with_sideboard = json!({ "format": 2, "heroes": [637], "cards": [[315, 2], [316, 1]],
+            "sideboards": [{ "card": 315, "owner": 316, "count": 2 }] });
+        let sideboard = SideboardCard {
+            card: 315,
+            owner: 316,
+            count: 2,
+        };
+        assert_eq!(reply(with_sideboard), encoded(2, vec![sideboard]));
+        assert_eq!(
+            reply(json!({ "format": 2.7, "heroes": [637.0], "cards": [[315, 2.0, 9], [316, 1]] })),
+            encoded(2, Vec::new())
+        );
+        assert_eq!(
+            reply(json!({ "format": 0.5, "heroes": [637], "cards": [[315, 2], [316, 1]] })),
+            r#"{"ok":false,"error":"error"}"#
+        );
+        for bad in [
+            json!({ "format": "2", "heroes": [637], "cards": [] }),
+            json!({ "format": -1, "heroes": [637], "cards": [] }),
+            json!({ "format": 2, "heroes": [637, 0], "cards": [] }),
+            json!({ "format": 2, "heroes": [637], "cards": [[315, 2], [316]] }),
+            json!({ "format": 2, "heroes": [637], "cards": [[315, 2], [316, 41]] }),
+            json!({ "format": 2, "heroes": [637], "cards": [[315, 2]], "sideboards": null }),
+            json!({ "format": 2, "heroes": [637], "cards": [[315, 2]], "sideboards": [
+                { "card": 315, "owner": 316, "count": 2 }, { "card": 315, "owner": 316 }
+            ] }),
+        ] {
+            assert_eq!(
+                reply(bad.clone()),
                 r#"{"ok":false,"error":"baddata"}"#,
                 "{bad}"
             );

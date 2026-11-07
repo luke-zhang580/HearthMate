@@ -27,7 +27,6 @@ use std::sync::{Arc, Mutex, MutexGuard};
 use serde_json::{Map, Value};
 
 use crate::logging::LogHandle;
-use crate::policy::InteractiveRect;
 use crate::settings::SettingsStore;
 use crate::state::Broadcaster;
 use crate::supervise::lock_recover;
@@ -126,7 +125,7 @@ pub struct ShellState {
     /// 所以未显示时只更新期望值，show 之后再补一次真正的下发。
     pub overlay_ignoring_applied: Option<bool>,
     /// 前端上报的可交互矩形（`overlay-set-ignore`）
-    pub overlay_rects: Vec<InteractiveRect>,
+    pub overlay_rects: Vec<hm_core::overlay_vm::OverlayRectVM>,
     /// 前台窗口是本进程的悬浮层 / 独立面板（UI-01；写：跟窗采样，Windows 上每拍比对前台句柄）
     pub own_overlay_foreground: bool,
 
