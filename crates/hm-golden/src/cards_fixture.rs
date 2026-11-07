@@ -1,18 +1,19 @@
-//! 金标对拍用的内存卡库（**仅测试**）。
+//! 金标对拍用的卡库（**仅测试**）：种子类 case 的内存卡库 [`FixtureCardsDb`]，以及把快照直接注入
+//! **生产卡库**（`hm_data::cards::CardsDb`）的入口。
 //!
-//! 正式实现是 `hm_data::cards`；这里只把 `archive/electron-ts:src/main/cards.ts` 里
-//! 被 tracker / 战棋用到的那一面照搬，好让 `vm.json` 能在没有 hm-data 的情况下重放。
-//!
-//! 已**统一成这一份**：原战棋包的 `cards.rs`（`GoldenCardsDb`，只实现
-//! 战棋三项、构筑面留空）与本文件功能重叠，已删除；`tests/tracker_vm.rs`、
-//! 生产 Tracker 的金标重放使用 [`FixtureCardsDb`]。
+//! [`FixtureCardsDb`] 只把 `archive/electron-ts:src/main/cards.ts` 里被 tracker / 战棋用到的那一面照搬；
+//! 它存在的理由是 `"fake"` case 的卡表是导出器录下的**种子操作序列**，生产库没有对应的注入点。
+//! 原战棋包的 `cards.rs`（`GoldenCardsDb`，只实现战棋三项、构筑面留空）与本文件功能重叠，已删除。
 //!
 //! 两种来源，对应 `fixtures/golden/power/<case>/meta.json` 的 `cardsDb`：
 //!
 //! | `meta.cardsDb` | 来源 | 构造 |
 //! | --- | --- | --- |
 //! | `"fake"` | 同目录 `cards.json`（**可重放的种子操作序列**） | [`FixtureCardsDb::from_seed_file`] |
-//! | `"snapshot"` | 固定历史 `fixtures/golden/cards/cards-snapshot-255026.json.gz` | [`FixtureCardsDb::from_snapshot`] |
+//! | `"snapshot"` | 固定历史 `fixtures/golden/cards/cards-snapshot-255026.json.gz` | 生产卡库 [`replay_production_db`] |
+//!
+//! [`FixtureCardsDb::from_snapshot`] 仍在：`tests/cards_db_parity.rs` 用它与生产库逐项对拍（夹具若被简化过头，
+//! 那条测试先红），`tests/rules.rs` 用它核对规则表里的卡 id。
 //!
 //! 种子操作只有两种（导出器录的就是这两个注入点）：
 //! `loadFromArray(cards[])` 与 `loadFirestonePack({ related, groups, … })`。
@@ -131,8 +132,9 @@ impl FixtureCardsDb {
         Ok(db)
     }
 
-    /// 从 zhCN 快照文件建库，并叠加 `hm_data` 机制补充表里该 build 的条目。金标
-    /// `meta.cardsDb == "snapshot"` 用固定历史快照（[`crate::replay_snapshot`]），对拍也读随包快照。
+    /// 从 zhCN 快照文件建库，并叠加 `hm_data` 机制补充表里该 build 的条目。喂的是随包快照：
+    /// `tests/cards_db_parity.rs` 拿它与生产库逐项对拍，`tests/rules.rs` 拿它核对规则表里的卡 id；
+    /// 金标 `meta.cardsDb == "snapshot"` 的重放走生产库 [`replay_production_db`]。
     pub fn from_snapshot(path: &Path) -> Result<Self, String> {
         let bytes = std::fs::read(path).map_err(|e| format!("{}: {e}", path.display()))?;
         let mut gz = flate2::read::GzDecoder::new(&bytes[..]);
@@ -302,8 +304,8 @@ impl FixtureCardsDb {
 
 /// 用 **hm-data 的生产卡库**读 `snapshot_path` 这份卡库快照建库。只认路径，不分随包与固定历史：
 /// [`bundled_production_db`] 与 `tests/rule_tables.rs` 喂随包 `data/cards-snapshot-{zhCN,enUS}.json.gz`，
-/// `tests/cards_db_parity.rs::production_db_replays_bg_golden` 喂固定历史快照
-/// （[`crate::replay_snapshot`]，`meta.cardsDb == "snapshot"` 的另一条路）。
+/// [`replay_production_db`] 与 `tests/cards_db_parity.rs::production_db_replays_bg_golden` 喂固定历史快照
+/// （[`crate::replay_snapshot`]）。
 ///
 /// [`FixtureCardsDb`] 只照搬了 tracker / 战棋用得到的那一面；`hm_data::cards::CardsDb`
 /// 是完整实现（磁盘缓存、build 探测、系列派生、Firestone 解包…）。两者喂同一份随包
@@ -334,8 +336,21 @@ pub fn production_snapshot_db(
     Ok(db)
 }
 
+/// [`production_snapshot_db`] 读随仓库入库的快照 `snapshot`；缓存目录取一个不存在的临时路径（只读，
+/// 回落内置系列白名单），`tag` 区分各份库的目录名。
+///
+/// # Panics
+/// 快照缺失或解码失败时 panic（随仓库入库，缺失不能当作通过）。
+#[cfg(feature = "test-support")]
+fn production_db_from(snapshot: &Path, tag: &str) -> hm_data::cards::CardsDb {
+    crate::require_file(snapshot);
+    let cache = std::env::temp_dir().join(format!("hm-golden-{tag}-{}", std::process::id()));
+    production_snapshot_db(snapshot, &cache)
+        .unwrap_or_else(|e| panic!("生产卡库读快照 {} 失败：{e}", snapshot.display()))
+}
+
 /// 随包 zhCN 快照（`data/cards-snapshot-zhCN.json.gz`）建的生产卡库，进程内只建一次，
-/// 各用例拿到的是同一份 `Arc`。缓存目录取一个不存在的临时路径（只读，回落内置系列白名单）。
+/// 各用例拿到的是同一份 `Arc`。
 ///
 /// # Panics
 /// 随包快照缺失或解码失败时 panic（随仓库入库，缺失不能当作通过）。
@@ -344,13 +359,38 @@ pub fn production_snapshot_db(
 pub fn bundled_production_db() -> Arc<hm_data::cards::CardsDb> {
     static CELL: OnceLock<Arc<hm_data::cards::CardsDb>> = OnceLock::new();
     let db = CELL.get_or_init(|| {
-        let snapshot = crate::repo_root().join("data/cards-snapshot-zhCN.json.gz");
-        crate::require_file(&snapshot);
-        let cache = std::env::temp_dir().join(format!("hm-golden-db-{}", std::process::id()));
-        Arc::new(
-            production_snapshot_db(&snapshot, &cache)
-                .unwrap_or_else(|e| panic!("生产卡库读随包快照失败：{e}")),
-        )
+        Arc::new(production_db_from(
+            &crate::repo_root().join("data/cards-snapshot-zhCN.json.gz"),
+            "db",
+        ))
+    });
+    Arc::clone(db)
+}
+
+/// 金标重放用的固定历史快照（[`crate::replay_snapshot`]，build 255026）建的生产卡库，进程内只建一次，
+/// 各用例拿到的是同一份 `Arc`：`meta.cardsDb == "snapshot"` 的 power case（`tests/tracker_vm.rs`）、
+/// 真实战棋日志（`tests/real_bg.rs`）与本机片段重放（`tests/replay_turns.rs`）都喂它。
+///
+/// 奥秘池按宿主的口径预热：trait 的 `secrets_of_class` 拿不到规则表，同名多版本只能「先到先得」；宿主在
+/// 卡库就绪时先用 `secrets_of_class_ruled` 把每个组卡器职业 × 标准 / 狂野的池填进缓存（两条路共用同一份
+/// 缓存，先调哪条哪条的结果被缓存）。这里照做，标准 / 狂野局重放出的奥秘候选才是产品里的那一版（宿主也只预热这两档，
+/// 竞技场 / 经典局两边都走无规则表的 trait 路径）。
+///
+/// # Panics
+/// 快照缺失或解码失败时 panic（随仓库入库，缺失不能当作通过）。
+#[cfg(feature = "test-support")]
+#[must_use]
+pub fn replay_production_db() -> Arc<hm_data::cards::CardsDb> {
+    static CELL: OnceLock<Arc<hm_data::cards::CardsDb>> = OnceLock::new();
+    let db = CELL.get_or_init(|| {
+        let db = production_db_from(&crate::replay_snapshot(), "replay-db");
+        let rules = crate::shared_rules();
+        for klass in hm_contract::deck_rules::BUILDER_CLASSES {
+            for format in [CardPoolFormat::Standard, CardPoolFormat::Wild] {
+                let _ = db.secrets_of_class_ruled(klass, format, rules);
+            }
+        }
+        Arc::new(db)
     });
     Arc::clone(db)
 }

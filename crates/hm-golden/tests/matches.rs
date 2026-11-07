@@ -33,26 +33,6 @@ fn cases_dir() -> std::path::PathBuf {
     hm_golden::golden_root().join("matches")
 }
 
-/// `normalizeIssues`（TS `goldenDomains.ts`）：剥掉墙钟 `ts`，把 `backup` 归一为 `hasBackup`。
-fn normalize_issues(store: &MatchStore) -> Value {
-    let rows: Vec<Value> = store
-        .issues()
-        .iter()
-        .map(|issue| {
-            let mut obj = serde_json::to_value(issue)
-                .ok()
-                .and_then(|v| v.as_object().cloned())
-                .unwrap_or_default();
-            obj.remove("ts");
-            if obj.remove("backup").is_some() {
-                obj.insert("hasBackup".into(), json!(true));
-            }
-            Value::Object(obj)
-        })
-        .collect();
-    Value::Array(rows)
-}
-
 fn to_value<T: serde::Serialize>(value: &T) -> Value {
     serde_json::to_value(value).expect("序列化金标产物失败")
 }
@@ -122,7 +102,7 @@ fn replay_case(case: &Path) -> Value {
         "summary": to_value(&store.summary(None, false)),
         "summary_ranked": to_value(&store.summary(Some(&ranked), false)),
         "summary_with_archive": to_value(&store.summary(None, true)),
-        "issues": normalize_issues(&store),
+        "issues": hm_golden::normalize_issues(&store.issues()),
     })
 }
 

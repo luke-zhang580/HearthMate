@@ -11,13 +11,9 @@
 use hm_core::events::PowerEvent;
 use hm_core::tracker::mulligan::{MulliganCapture, MulliganHands};
 
-fn case_dir(name: &str) -> std::path::PathBuf {
-    hm_golden::require_golden().join("power").join(name)
-}
-
 /// 按 tracker 口径跑一遍状态机：取流里第一个 `LocalPlayer` 的 id，从头喂。
 fn capture_of(name: &str) -> MulliganCapture {
-    let events = hm_golden::case_events(&case_dir(name))
+    let events = hm_golden::case_events(&hm_golden::power_case_dir(name))
         .unwrap_or_else(|e| panic!("{name} 读事件失败：{e}"));
     let me = events
         .iter()

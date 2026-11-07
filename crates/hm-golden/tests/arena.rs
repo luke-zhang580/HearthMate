@@ -38,27 +38,6 @@ fn cases_dir() -> std::path::PathBuf {
     hm_golden::golden_root().join("arena")
 }
 
-/// `normalizeIssues`（TS `goldenDomains.ts`）：剥掉墙钟 `ts`，`backup` 归一为 `hasBackup`。
-fn normalize_issues(store: &ArenaStore) -> Value {
-    Value::Array(
-        store
-            .issues()
-            .iter()
-            .map(|issue| {
-                let mut obj = serde_json::to_value(issue)
-                    .ok()
-                    .and_then(|v| v.as_object().cloned())
-                    .unwrap_or_default();
-                obj.remove("ts");
-                if obj.remove("backup").is_some() {
-                    obj.insert("hasBackup".into(), json!(true));
-                }
-                Value::Object(obj)
-            })
-            .collect(),
-    )
-}
-
 /// `normalizeArenaRunIds`（TS `goldenPower.ts`）：按时间序把每个 id 换成 `run-<序号>`，
 /// 递归替换整棵 JSON 里出现的同一串。
 fn normalize_run_ids(value: &Value, ids: &[String]) -> Value {
@@ -135,7 +114,7 @@ fn replay_events(events: &[ArenaEvent], now_ms: i64) -> Value {
         "runs": runs,
         "current": store.current().map_or(Value::Null, |r| serde_json::to_value(r).unwrap_or(Value::Null)),
         "draftMode": store.draft_mode().map_or(Value::Null, |m| json!(m)),
-        "issues": normalize_issues(&store),
+        "issues": hm_golden::normalize_issues(&store.issues()),
         "nowMs": now_ms,
     });
     normalize_run_ids(&payload, &ids)

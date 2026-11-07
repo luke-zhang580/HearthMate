@@ -9,40 +9,24 @@
 //! | `real-arena-underground-2026-09-10` | 地下竞技场，后手（coin），12 个日志回合，胜 |
 //! | `real-bg-36393` | 战棋单人（HearthSim CC0），12 轮，第 4 名 |
 
-use std::path::PathBuf;
-use std::sync::{Arc, OnceLock};
-
 use hm_core::replay::{replay_power_lines, replay_report};
 use hm_core::tracker::game_round;
 use hm_core::types::{MatchReplayVM, MatchSide};
-use hm_golden::cards_fixture::FixtureCardsDb;
+use hm_golden::cards_fixture::replay_production_db;
+use hm_golden::power_case_dir;
 use serde_json::Value;
 
-fn snapshot_db() -> Arc<FixtureCardsDb> {
-    static CELL: OnceLock<Arc<FixtureCardsDb>> = OnceLock::new();
-    CELL.get_or_init(|| {
-        let path = hm_golden::replay_snapshot();
-        hm_golden::require_file(&path);
-        Arc::new(FixtureCardsDb::from_snapshot(&path).expect("读 zhCN 快照"))
-    })
-    .clone()
-}
-
-fn case_dir(case: &str) -> PathBuf {
-    hm_golden::require_golden().join("power").join(case)
-}
-
 fn read_json(case: &str, name: &str) -> Value {
-    let text = hm_golden::read_case_text(&case_dir(case), name)
+    let text = hm_golden::read_case_text(&power_case_dir(case), name)
         .unwrap_or_else(|e| panic!("{case}/{name}: {e}"));
     serde_json::from_str(&text).unwrap_or_else(|e| panic!("{case}/{name} 不是 JSON：{e}"))
 }
 
 fn replay(case: &str) -> MatchReplayVM {
-    let text = hm_golden::read_case_text(&case_dir(case), "input.log")
+    let text = hm_golden::read_case_text(&power_case_dir(case), "input.log")
         .unwrap_or_else(|e| panic!("{case}: {e}"));
     let lines = hm_golden::split_log(&text);
-    replay_power_lines(lines.iter().copied(), Box::new(snapshot_db()))
+    replay_power_lines(lines.iter().copied(), Box::new(replay_production_db()))
 }
 
 fn card_ids(list: &Value) -> Vec<String> {

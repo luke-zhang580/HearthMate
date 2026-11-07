@@ -15,42 +15,19 @@
 //! 检查点用**原始行号**（1 起，按 `\n` 切，含空行）——与日志文本、`gt.py` 的输出同一口径。
 
 use std::collections::HashMap;
-use std::path::PathBuf;
 use std::sync::{Arc, Mutex, OnceLock};
 
 use hm_core::bg::BgSession;
 use hm_core::log::power::PowerLogParser;
 use hm_core::log::tail::{CatchupLineSplitter, MAX_CATCHUP_LINE_CHARS};
-use hm_core::rules::RuleSet;
 use hm_core::tracker::deckstring_impl::HmDeckstring;
 use hm_core::tracker::Tracker;
 use hm_core::types::{BgOfferKind, BgPoolVM, BgVM, GameVM, MatchRecord, OppVM};
-use hm_golden::cards_fixture::FixtureCardsDb;
+use hm_golden::cards_fixture::replay_production_db;
+use hm_golden::{power_case_dir, shared_rules};
 
 /// 金标墙钟（`MANIFEST.nowMs`）。
 const NOW_MS: i64 = 1_789_819_200_000;
-
-fn rule_set() -> &'static Arc<RuleSet> {
-    static CELL: OnceLock<Arc<RuleSet>> = OnceLock::new();
-    CELL.get_or_init(|| Arc::new(RuleSet::load(&hm_golden::rules_dir())))
-}
-
-fn snapshot_db() -> Arc<FixtureCardsDb> {
-    static CELL: OnceLock<Arc<FixtureCardsDb>> = OnceLock::new();
-    CELL.get_or_init(|| {
-        let path = hm_golden::replay_snapshot();
-        Arc::new(
-            FixtureCardsDb::from_snapshot(&path)
-                .expect("读 zhCN 快照")
-                .with_rules(Arc::clone(rule_set())),
-        )
-    })
-    .clone()
-}
-
-fn case_dir(case: &str) -> PathBuf {
-    hm_golden::golden_root().join("power").join(case)
-}
 
 /// 生产 `PowerLogParser` + `Tracker` + `BgOps`，按原始行号分段喂。
 struct Replay {
@@ -64,7 +41,7 @@ struct Replay {
 
 impl Replay {
     fn open(case: &str) -> Self {
-        let text = hm_golden::read_case_text(&case_dir(case), "input.log")
+        let text = hm_golden::read_case_text(&power_case_dir(case), "input.log")
             .unwrap_or_else(|e| panic!("{case}: {e}"));
         let lines = text
             .split('\n')
@@ -79,9 +56,9 @@ impl Replay {
         let on_reset = Arc::clone(&parser);
         let records: Arc<Mutex<Vec<MatchRecord>>> = Arc::new(Mutex::new(Vec::new()));
         let sink = Arc::clone(&records);
-        let mut tracker = Tracker::new(Box::new(snapshot_db()))
+        let mut tracker = Tracker::new(Box::new(replay_production_db()))
             .with_now(Box::new(|| NOW_MS))
-            .with_rules(Box::new(rule_set().as_ref().clone()))
+            .with_rules(Box::new(shared_rules().as_ref().clone()))
             .with_bg(Box::new(hm_core::bg::BgOps::new()))
             .with_deckstring(Box::new(HmDeckstring))
             .with_power_reset(Box::new(move || {
@@ -331,7 +308,7 @@ fn catchup_split(text: &str) -> (Vec<String>, u64) {
 fn catchup_holds_unterminated_last_line_until_crlf_arrives() {
     // 缺金标目录一律失败，不当作通过（C3-01）
     let _ = hm_golden::require_golden();
-    let text = hm_golden::read_case_text(&case_dir("real-bg-139963"), "input.log")
+    let text = hm_golden::read_case_text(&power_case_dir("real-bg-139963"), "input.log")
         .unwrap_or_else(|e| panic!("real-bg-139963: {e}"));
     let tail = &text[text.rfind('\n').expect("多行日志") + 1..];
     assert_eq!(tail.len(), 103, "末行未终结：{tail:?}");

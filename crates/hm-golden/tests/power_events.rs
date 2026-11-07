@@ -8,7 +8,7 @@ use std::path::{Path, PathBuf};
 use hm_core::log::power::PowerLogParser;
 use serde_json::Value;
 
-use hm_golden::split_log;
+use hm_golden::{bless_requested, split_log};
 
 /// 一个 case 的重放结果。
 struct Replayed {
@@ -68,19 +68,10 @@ fn power_cases() -> Vec<PathBuf> {
     out
 }
 
-/// 重写逐事件金标的开关（与 `tracker_vm` 同一个 `HM_GOLDEN_BLESS=1`）。
-///
-/// 解析器事件口径变动（B3-01 起战棋英雄的 `PLAYER_ID` 另发事件、攻击块不再要求 Target）
-/// 没有第二个实现可以重跑，只能把当前产出写回；`events.jsonl` 不在 JSON 逐路径比对范围内，
-/// 提交时须在 `BLESS.allow` 写 `raw` 行放行。
-fn bless_requested() -> bool {
-    matches!(
-        std::env::var("HM_GOLDEN_BLESS").as_deref(),
-        Ok("1" | "true")
-    )
-}
-
 /// 事件流 → `events.jsonl` 文本（每行一条 canonical JSON，末尾换行）。
+///
+/// 解析器事件口径变动时没有第二个实现可以重跑，只能按 [`bless_requested`]（与 `tracker_vm` 同一个开关）把当前
+/// 产出写回；`events.jsonl` 不在 JSON 逐路径比对范围内，提交时须在 `BLESS.allow` 写 `raw` 行放行。
 fn events_text(events: &[Value]) -> String {
     let mut out = String::new();
     for ev in events {

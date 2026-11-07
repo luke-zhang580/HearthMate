@@ -12,27 +12,9 @@
 use hm_core::rules::pools::{card_matches_draw_pool, DrawPoolCard};
 use hm_core::rules::secrets::{SecretConditionRule, SecretTrigger, SecretTriggerCtx};
 use hm_core::rules::special_counters::bg_pool_base_id;
-use hm_core::rules::RuleSet;
 use hm_core::tracker::rules_api::{RulesProvider, COUNTER_TABLES_ALL};
-use hm_golden::{assert_json_eq, read_golden, rules_dir};
+use hm_golden::{as_str, assert_json_eq, checked_rules as rules, read_golden};
 use serde_json::{json, Map, Value};
-
-fn rules() -> RuleSet {
-    let set = RuleSet::load(&rules_dir());
-    assert!(
-        set.rule_data_issues().is_empty(),
-        "规则表载入有问题：{:?}",
-        set.rule_data_issues()
-    );
-    set
-}
-
-fn as_str(v: &Value, key: &str) -> String {
-    v.get(key)
-        .and_then(Value::as_str)
-        .unwrap_or_default()
-        .to_owned()
-}
 
 /// 金标里的 `ctxMatrix`：`[{ label, ctx }]` → `[(label, ctx)]`。
 fn ctx_matrix(doc: &Value) -> Vec<(String, SecretTriggerCtx)> {

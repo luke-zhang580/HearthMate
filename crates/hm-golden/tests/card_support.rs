@@ -1,3 +1,5 @@
+//! 全卡支持的集中行为回归（单文件；自设体积上限由本文件的 `size_budget` 用例核对）。
+
 #![cfg(test)]
 
 use hm_core::test_support::scenario::*;

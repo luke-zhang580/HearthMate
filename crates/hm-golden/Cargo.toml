@@ -21,102 +21,22 @@ hm-data = { path = "../hm-data" }
 # 仓库根宏 `hm_contract::repo_root!`（`repo_root()` 与各测试共用）
 hm-contract.workspace = true
 serde_json.workspace = true
+# 库本体只拿 `serde::Serialize` 作泛型约束（`normalize_issues` 把各存储层的 issues 序列化成金标形状）；
+# tests/ 下的对拍另用 derive(Deserialize) 读夹具
+serde.workspace = true
 indexmap.workspace = true
-# gzip：金标用例 `*.gz` 的读写（`lib.rs` 读用例文本 / 定标写回）；`FixtureCardsDb::from_snapshot` 解压卡库快照
-# （对拍读随包 `data/cards-snapshot-zhCN.json.gz`，金标重放读固定历史 `fixtures/golden/cards/cards-snapshot-255026.json.gz`）；
-# `tests/rule_tables.rs` 读随包 enUS 快照。
+# gzip：金标用例 `*.gz` 的读写（`lib.rs` 读用例文本 / 定标写回）；`FixtureCardsDb::from_snapshot` 解压随包卡库快照
+# `data/cards-snapshot-zhCN.json.gz`（`tests/cards_db_parity.rs` / `tests/rules.rs`）；`tests/rule_tables.rs` 读随包 enUS 快照。
+# 金标重放读的固定历史快照 `fixtures/golden/cards/cards-snapshot-255026.json.gz` 走生产卡库（`cards_fixture::read_snapshot`）。
 flate2.workspace = true
 
 [dev-dependencies]
 hm-memory = { path = "../hm-memory", features = ["test-support"] }
 hm-core = { path = "../hm-core", features = ["test-support"] }
 hm-golden = { path = ".", features = ["test-support"] }
-# 只有 tests/ 下的对拍用 derive(Deserialize) 读夹具（TD-04）；库本体只用 serde_json::Value
-serde.workspace = true
 tempfile.workspace = true
 # 规则表逐表校验（tests/rule_tables.rs，B2-10）按 RuleExpect 的正则源码核对卡名 / 卡文
 regex.workspace = true
 
-[[test]]
-name = "golden"
-path = "tests/golden.rs"
-
-[[test]]
-name = "deckstring"
-path = "tests/deckstring.rs"
-
-[[test]]
-name = "counters"
-path = "tests/counters.rs"
-
-[[test]]
-name = "rules"
-path = "tests/rules.rs"
-
-# 规则表 × HSJSON 夹具逐表校验与奥秘池覆盖检查（C-12 在 Rust 侧重建，B2-10）
-[[test]]
-name = "rule_tables"
-path = "tests/rule_tables.rs"
-
-[[test]]
-name = "time_vectors"
-path = "tests/time_vectors.rs"
-
-[[test]]
-name = "power_events"
-path = "tests/power_events.rs"
-
-[[test]]
-name = "tracker_vm"
-path = "tests/tracker_vm.rs"
-
-[[test]]
-name = "matches"
-path = "tests/matches.rs"
-
-[[test]]
-name = "arena"
-path = "tests/arena.rs"
-
-# W1-cards-cloud 的三组对拍
-[[test]]
-name = "cloud_parse"
-path = "tests/cloud_parse.rs"
-
-[[test]]
-name = "cards_snapshot"
-path = "tests/cards_snapshot.rs"
-
-[[test]]
-name = "archetypes"
-path = "tests/archetypes.rs"
-
-# 集成时补：生产卡库（hm-data）与夹具卡库的口径对拍
-[[test]]
-name = "cards_db_parity"
-path = "tests/cards_db_parity.rs"
-
-# 全卡支持的集中行为回归（单文件；自设体积上限由该文件的 size_budget 用例核对）
-[[test]]
-name = "card_support"
-path = "tests/card_support.rs"
-
-# B1-13：「无法识别行」计数在全部金标输入上为 0（防误报）
-[[test]]
-name = "parse_errors"
-path = "tests/parse_errors.rs"
-
-# B3-18：真实战棋日志（HearthSim/hsreplay-test-data，CC0）的语义断言
-[[test]]
-name = "real_bg"
-path = "tests/real_bg.rs"
-
-# WP-4B（F1-02）：调度记录状态机在金标事件流上的取数（真实日志 + 合成 mulligan-* case）
-[[test]]
-name = "mulligan"
-path = "tests/mulligan.rs"
-
-# WP-4E / F1-10：本机片段重放（hm_core::replay）在真实日志上的逐回合快照与文字战报
-[[test]]
-name = "replay_turns"
-path = "tests/replay_turns.rs"
+# tests/ 下的集成测试由 cargo 自动发现（文件名即测试二进制名），不另列 [[test]]；
+# 每个文件的用途见其 `//!` 头注释。

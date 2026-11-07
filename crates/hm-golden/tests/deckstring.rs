@@ -12,8 +12,7 @@
 //!
 //! ```text
 //! HM_GOLDEN_BLESS=1 cargo test -p hm-golden --test deckstring -j2        # 重写
-//! node scripts/golden-diff-check.mjs --dir fixtures/golden/deckstring \
-//!   'changed:vectors[*].reencoded' 'changed:cases[*].code'               # 核对 diff
+//! cargo xtask golden-diff                                                # 核对 diff
 //! cargo test -p hm-golden --test deckstring -j2                          # 重写后必须全绿
 //! ```
 //!
@@ -25,16 +24,8 @@ use hm_core::deckstring::{
     extract_deckstring, hero_dbf_for_class, preferred_deckstring, DeckDefinition,
     BASIC_HERO_CARD_ID,
 };
-use hm_golden::{assert_json_eq, read_golden};
+use hm_golden::{as_str, assert_json_eq, bless_requested, read_golden};
 use serde_json::{json, Value};
-
-/// 重写金标的开关（`HM_GOLDEN_BLESS=1`，同 `tests/tracker_vm.rs`）。
-fn bless_requested() -> bool {
-    matches!(
-        std::env::var("HM_GOLDEN_BLESS").as_deref(),
-        Ok("1" | "true")
-    )
-}
 
 /// bless：把改过的金标以 canonical JSON 写回 `fixtures/golden/<rel>`。
 fn write_golden(rel: &str, value: &Value) {
@@ -103,13 +94,6 @@ fn b64(bytes: &[u8]) -> String {
         });
     }
     out
-}
-
-fn as_str(v: &Value, key: &str) -> String {
-    v.get(key)
-        .and_then(Value::as_str)
-        .unwrap_or_default()
-        .to_owned()
 }
 
 #[test]

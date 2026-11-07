@@ -12,8 +12,9 @@
 #![deny(missing_debug_implementations)]
 
 use std::path::{Path, PathBuf};
+use std::sync::{Arc, OnceLock};
 
-/// 金标重放用的内存卡库（`FixtureCardsDb`，两份对拍共用）。
+/// 金标重放用的卡库：种子类 case 的内存卡库 `FixtureCardsDb`，与只给测试开的生产卡库入口。
 pub mod cards_fixture;
 
 /// Read a repository JSON input without altering its contents.
@@ -314,6 +315,79 @@ pub fn repo_root() -> PathBuf {
 #[must_use]
 pub fn rules_dir() -> PathBuf {
     repo_root().join("data").join("rules")
+}
+
+/// 仓库规则表（[`rules_dir`]），载入后断言没有数据问题：规则表坏了所有对拍都会连带失真，先在这里红。
+///
+/// # Panics
+/// `RuleSet::rule_data_issues` 非空时 panic（测试语义）。
+#[must_use]
+pub fn checked_rules() -> hm_core::rules::RuleSet {
+    let set = hm_core::rules::RuleSet::load(&rules_dir());
+    assert!(
+        set.rule_data_issues().is_empty(),
+        "规则表载入有问题：{:?}",
+        set.rule_data_issues()
+    );
+    set
+}
+
+/// [`checked_rules`] 的进程内共享份：`RuleSet` 只读，全部 case 共用、只载一次。
+#[must_use]
+pub fn shared_rules() -> &'static Arc<hm_core::rules::RuleSet> {
+    static CELL: OnceLock<Arc<hm_core::rules::RuleSet>> = OnceLock::new();
+    CELL.get_or_init(|| Arc::new(checked_rules()))
+}
+
+/// 重写金标的开关：`HM_GOLDEN_BLESS=1`（或 `true`）。
+///
+/// 金标是 Rust 自己的回归快照，契约加字段 / 口径变动时没有第二个实现可以重跑，只能把当前产出写回；
+/// bless 因此是有意为之的一次性动作，由人核对 diff（`cargo xtask golden-diff`），不在 CI 里跑。
+/// 不设时各对拍的行为一字不变。
+#[must_use]
+pub fn bless_requested() -> bool {
+    matches!(
+        std::env::var("HM_GOLDEN_BLESS").as_deref(),
+        Ok("1" | "true")
+    )
+}
+
+/// `fixtures/golden/power/<case>` 目录；金标目录缺失直接失败（[`require_golden`]）。
+#[must_use]
+#[track_caller]
+pub fn power_case_dir(case: &str) -> PathBuf {
+    require_golden().join("power").join(case)
+}
+
+/// JSON 对象的字符串字段；缺省或不是字符串时为空串。
+#[must_use]
+pub fn as_str(v: &serde_json::Value, key: &str) -> String {
+    v.get(key)
+        .and_then(serde_json::Value::as_str)
+        .unwrap_or_default()
+        .to_owned()
+}
+
+/// 存储层 `issues()` 的金标形状（初版导出器的 `normalizeIssues`）：剥掉墙钟 `ts`，`backup` 归一为
+/// `hasBackup: true`。序列化不出对象的条目记作空对象。
+#[must_use]
+pub fn normalize_issues<T: serde::Serialize>(issues: &[T]) -> serde_json::Value {
+    serde_json::Value::Array(
+        issues
+            .iter()
+            .map(|issue| {
+                let mut obj = serde_json::to_value(issue)
+                    .ok()
+                    .and_then(|v| v.as_object().cloned())
+                    .unwrap_or_default();
+                obj.remove("ts");
+                if obj.remove("backup").is_some() {
+                    obj.insert("hasBackup".into(), serde_json::Value::Bool(true));
+                }
+                serde_json::Value::Object(obj)
+            })
+            .collect(),
+    )
 }
 
 /// canonical JSON 文本，与 `archive/electron-ts:src/main/tools/canonicalJson.ts` **逐字节**同口径。

@@ -15,7 +15,8 @@
 //!
 //! | 依赖 | 本测试注入的 |
 //! | --- | --- |
-//! | 规则表 | [`RuleSet::load`] 读仓库 `data/rules`（`impl RulesProvider for RuleSet`） |
+//! | 卡库 | `meta.cardsDb == "fake"` 重放种子操作序列（[`FixtureCardsDb::from_seed_file`]）；`"snapshot"` 走生产卡库读固定历史快照（[`replay_production_db`]） |
+//! | 规则表 | [`hm_golden::shared_rules`] 读仓库 `data/rules`（`impl RulesProvider for RuleSet`） |
 //! | 战棋 | [`hm_core::bg::BgOps`]（`impl BgOps for BgOps`，见 `tracker::bg_impl`） |
 //! | 解析器 | [`PowerLogParser`]：`input.log` 的行现场解析成事件，不读 `events.jsonl` |
 //! | Decks.log | [`DecksLogParser`]（`impl DecksSource for DecksLogParser`） |
@@ -70,7 +71,7 @@
 //!
 //! ```text
 //! HM_GOLDEN_BLESS=1 cargo test -p hm-golden --test tracker_vm -j2   # 重写
-//! node scripts/golden-diff-check.mjs deck.hand                      # 核对 diff
+//! cargo xtask golden-diff                                           # 核对 diff
 //! cargo test -p hm-golden --test tracker_vm -j2                     # 重写后必须全绿
 //! ```
 //!
@@ -83,33 +84,19 @@
 
 use std::collections::BTreeSet;
 use std::path::{Path, PathBuf};
-use std::sync::{Arc, Mutex, OnceLock};
+use std::sync::{Arc, Mutex};
 
 use hm_core::counters::badges::{counter_badges, BadgeInput, BadgeSettings};
 use hm_core::deck_panel::{attach_deck_panel, DeckPanelSettings, MetaTables};
 use hm_core::log::decks::DecksLogParser;
 use hm_core::log::power::PowerLogParser;
 use hm_core::log::time::LocalOffset;
-use hm_core::rules::RuleSet;
 use hm_core::tracker::deckstring_impl::HmDeckstring;
 use hm_core::tracker::Tracker;
 use hm_core::types::{AppState, MatchRecord};
-use hm_golden::cards_fixture::FixtureCardsDb;
-use hm_golden::split_log;
+use hm_golden::cards_fixture::{replay_production_db, FixtureCardsDb};
+use hm_golden::{bless_requested, shared_rules, split_log};
 use serde_json::{json, Value};
-
-/// 重写金标的开关（`HM_GOLDEN_BLESS=1`）。
-///
-/// TS 导出器（`archive/electron-ts` 的 `goldenDomains.ts`，已随主进程归档）归档后金标就只剩 **Rust 的回归快照**：
-/// 契约加字段时没有第二个实现可以重跑，只能把当前 Rust 产出写回去。
-/// 因此 bless 是**有意为之的一次性动作**，必须人工核对 diff（见
-/// `scripts/golden-diff-check.mjs`），不在 CI 里跑。
-fn bless_requested() -> bool {
-    matches!(
-        std::env::var("HM_GOLDEN_BLESS").as_deref(),
-        Ok("1" | "true")
-    )
-}
 
 /// power case 数；扫描面塌了要红（§9.1：零匹配不算通过）。导出时 421，B3-18 加 6 个真实战棋 case、
 /// 退役 89 + 2 个合成战棋 case（见 fixtures/golden/README.md）。
@@ -187,34 +174,6 @@ fn golden_deck_panel_settings() -> DeckPanelSettings {
     }
 }
 
-/// 仓库内规则表，全部 case 共用一份（`RuleSet` 只读）。
-fn rule_set() -> &'static Arc<RuleSet> {
-    static CELL: OnceLock<Arc<RuleSet>> = OnceLock::new();
-    CELL.get_or_init(|| {
-        let dir = hm_golden::repo_root().join("data").join("rules");
-        let rules = RuleSet::load(&dir);
-        assert!(
-            rules.rule_data_issues().is_empty(),
-            "仓库规则表载入有问题，对拍会连带失真：{:?}",
-            rules.rule_data_issues()
-        );
-        Arc::new(rules)
-    })
-}
-
-/// zhCN 快照只建一次（36022 张；109 个 snapshot case 各建一份要几秒）。
-fn snapshot_db() -> Arc<FixtureCardsDb> {
-    static CELL: OnceLock<Arc<FixtureCardsDb>> = OnceLock::new();
-    CELL.get_or_init(|| {
-        let path = hm_golden::replay_snapshot();
-        let db = FixtureCardsDb::from_snapshot(&path)
-            .expect("读 zhCN 快照")
-            .with_rules(Arc::clone(rule_set()));
-        Arc::new(db)
-    })
-    .clone()
-}
-
 /// 跑一个 case，返回它的 VM 快照与战绩（金标口径：UTC、墙钟 = `meta.nowMs`）。
 fn run_case(dir: &Path, meta: &CaseMeta) -> Result<(Value, Vec<MatchRecord>), String> {
     run_case_with(dir, meta, LocalOffset::utc(), meta.now_ms, None)
@@ -250,12 +209,12 @@ fn run_case_with(
     now_ms: i64,
     session: Option<InjectedSession>,
 ) -> Result<(Value, Vec<(MatchRecord, bool)>), String> {
-    let rules = rule_set();
+    let rules = shared_rules();
     let cards: Box<dyn hm_core::CardsDb> = match meta.cards_db.as_str() {
         "fake" => Box::new(
             FixtureCardsDb::from_seed_file(&dir.join("cards.json"))?.with_rules(Arc::clone(rules)),
         ),
-        "snapshot" => Box::new(snapshot_db()),
+        "snapshot" => Box::new(replay_production_db()),
         other => return Err(format!("未知 cardsDb 口径 {other}")),
     };
 

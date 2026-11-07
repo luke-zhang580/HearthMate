@@ -22,6 +22,7 @@ use hm_contract::repo_root;
 use hm_core::rules::gen_pool::GenPoolFilter;
 use hm_core::rules::meta::{RuleExpect, RuleTable};
 use hm_core::rules::RuleSet;
+use hm_golden::checked_rules as rules;
 use indexmap::IndexMap;
 use regex::Regex;
 use serde::Deserialize;
@@ -51,10 +52,6 @@ struct Fixture {
     cards: Vec<RuleCard>,
 }
 
-fn rules_dir() -> PathBuf {
-    repo_root!().join("data").join("rules")
-}
-
 fn fixture_path() -> PathBuf {
     repo_root!()
         .join("fixtures")
@@ -66,16 +63,6 @@ fn fixture() -> IndexMap<String, RuleCard> {
     let text = std::fs::read_to_string(fixture_path()).expect("读 fixtures/rules/rule-cards.json");
     let doc: Fixture = serde_json::from_str(&text).expect("rule-cards.json 不是合法夹具");
     doc.cards.into_iter().map(|c| (c.id.clone(), c)).collect()
-}
-
-fn rules() -> RuleSet {
-    let set = RuleSet::load(&rules_dir());
-    assert!(
-        set.rule_data_issues().is_empty(),
-        "规则表载入有问题：{:?}",
-        set.rule_data_issues()
-    );
-    set
 }
 
 fn tables(set: &RuleSet) -> Vec<RuleTable> {

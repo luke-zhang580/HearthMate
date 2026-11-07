@@ -4,10 +4,10 @@
 //!
 //! | 实现 | 出处 | 用途 |
 //! | --- | --- | --- |
-//! | [`FixtureCardsDb`] | `hm-golden/src/cards_fixture.rs` | 金标重放（`bg_vm` / `tracker_vm`） |
-//! | `hm_data::cards::CardsDb` | hm-data | 生产卡库，hm-app 真正用的那个 |
+//! | [`FixtureCardsDb`] | `hm-golden/src/cards_fixture.rs` | `meta.cardsDb == "fake"` 的金标 case（重放导出器录下的种子操作序列） |
+//! | `hm_data::cards::CardsDb` | hm-data | 生产卡库，hm-app 真正用的那个；`"snapshot"` 的金标 case 也喂它 |
 //!
-//! 金标对拍跑的是夹具库，于是「夹具库过了金标」并不等于「生产库过了金标」——
+//! 种子类 case 跑的是夹具库，于是「夹具库过了金标」并不等于「生产库过了金标」——
 //! 夹具是照着 `archive/electron-ts:src/main/cards.ts` 手抄的子集，抄漏一条没人会发现。本文件逐项比：
 //!
 //! 1. **战棋随从池**：两库都读随包 `data/cards-snapshot-zhCN.json.gz`，`bg_minions_by_tier()`
@@ -15,7 +15,7 @@
 //! 2. **战棋 VM**：抽 20 个 `bg != null` 的快照 case，**生产库**读与金标同源的固定历史快照
 //!    （[`hm_golden::replay_snapshot`]）重放，与金标 `vm.json` 的 `bg` / `bgPool` 比对（走生产 Tracker，整棵比对）；
 //! 3. **构筑 VM**：抽 20 个快照 case，两个库都读随包快照各重放一遍，11 个 VM 的 JSON 必须逐字节相等。
-//!    这里比的是 Rust↔Rust：夹具↔金标的那一档由 `tests/tracker_vm.rs` 锁住（全部 power case 的 `vm.json`）。
+//!    这里比的是 Rust↔Rust：生产库↔金标的那一档由 `tests/tracker_vm.rs` 锁住（`"snapshot"` case 的 `vm.json`；`"fake"` case 仍走夹具库）。
 //!
 //! 抽样是**确定性**的：case 目录名排序后按固定步长取，不用随机数。
 //!
