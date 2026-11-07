@@ -30,7 +30,8 @@
 //! # 战棋随从池
 //!
 //! [`CardData`] 已含 `races` / `tech_level` / `bg_pool` / `attack` / `health`，战棋单卡直接查
-//! `get` 再投影成 [`BgCard`]（[`CardData::to_bg_card`]）。trait 上只留 `bg_minions_by_tier`：
+//! `get`、就地借字段（不先投影成 [`BgCard`]，免得多一次克隆）；[`CardData::to_bg_card`] 只在分桶建池时用。
+//! trait 上只留 `bg_minions_by_tier`：
 //! 它要按酒馆等级分桶、按 `cost → 卡名` 排序，还要缓存（调用方按 [`BgMinionPool`] 的 `Arc`
 //! 身份判缓存命中），没法从单卡查询推出来。
 
@@ -467,9 +468,9 @@ pub trait CardsDb: Send + Sync {
 /// 共享的卡库（`Arc`）照样当卡库用：宿主与金标把同一份卡库同时交给 [`crate::tracker::Tracker`]
 /// 和别的读者。
 ///
-/// 每个方法都转发，带默认实现的也一样：`collectible_pool_unknown` / `assemble_card_pool` /
-/// `mechanic_facts` 的默认实现只适合卡面即事实的测试替身，走默认会把生产卡库的未知当成已知；
-/// `bg_minions_by_tier` 返回的 `Arc` 身份是战棋池缓存的判据。
+/// 每个方法都转发，带默认实现的也一样：`collectible_pool_unknown` / `mechanic_facts` 的默认实现只适合
+/// 卡面即事实的测试替身，漏转发会把生产卡库的未知当成已知；`assemble_card_pool` 默认回 `None`，漏转发
+/// 会让拼装观测统计整个消失；`bg_minions_by_tier` 返回的 `Arc` 身份是战棋池缓存的判据。
 impl<T: CardsDb + ?Sized> CardsDb for Arc<T> {
     fn get(&self, card_id: &str) -> Option<&CardData> {
         T::get(self, card_id)
