@@ -23,6 +23,7 @@
 //! | [`deck_affect`] | `hs/deckAffect.ts` |
 //! | [`deck_model`] | （Rust 新增，WP-1B）备牌区类型 / 牌库整体变形 / 开局拆分 |
 //! | [`once_per_game`] | （Rust 新增，U-8）每局一次 |
+//! | [`start_deck`] | （Rust 新增，Q24）起始牌库同组 |
 //! | [`meta`] | `hs/ruleMeta.ts` + `hs/ruleTables.ts` |
 //!
 //! # 查询函数的落点
@@ -51,6 +52,7 @@ pub mod oracles;
 pub mod pools;
 pub mod secrets;
 pub mod special_counters;
+pub mod start_deck;
 
 use std::path::{Path, PathBuf};
 
@@ -64,6 +66,7 @@ use oracles::{OracleKind, OracleTables};
 use pools::{DrawPoolFilter, PoolKind, PoolTables};
 use secrets::{SecretTables, SecretTrigger, SecretTriggerCtx, SecretTriggerInfo};
 use special_counters::SpecialCounterTables;
+use start_deck::StartDeckTables;
 
 use crate::card_id::strip_set_prefix;
 
@@ -73,7 +76,7 @@ type RuleTableRows = fn(&RuleSet, &str) -> Vec<Result<RuleTable, RuleMetaError>>
 /// 每份规则文件与它登记的表；数组顺序就是 [`RuleSet::rule_tables`] 的登记顺序。
 ///
 /// 写成字面量的三个文件名必须与 `pools` / `deck_affect` / `assemble` 模块私有的 `FILE` 相同。
-const RULE_FILES: [(&str, RuleTableRows); 9] = [
+const RULE_FILES: [(&str, RuleTableRows); 10] = [
     ("poolRules.json", |s, build| s.pools.rule_tables(build)),
     (gen_pool::FILE, |s, build| s.gen_pool.rule_tables(build)),
     (oracles::FILE, |s, build| s.oracles.rule_tables(build)),
@@ -89,6 +92,7 @@ const RULE_FILES: [(&str, RuleTableRows); 9] = [
     (once_per_game::FILE, |s, build| {
         s.once_per_game.rule_tables(build)
     }),
+    (start_deck::FILE, |s, build| s.start_deck.rule_tables(build)),
 ];
 
 /// 全部外置规则表的装载结果。
@@ -105,6 +109,7 @@ pub struct RuleSet {
     deck_model: DeckModelTables,
     assemble: assemble::AssembleTables,
     once_per_game: OncePerGameTables,
+    start_deck: StartDeckTables,
     game_build: String,
     /// 各份文件头自己的 `gameBuild`（IR-A2-08：逐表登记取各自文件头）。
     file_builds: indexmap::IndexMap<String, String>,
@@ -147,6 +152,7 @@ impl RuleSet {
         let deck_model = DeckModelTables::load(loader);
         let assemble = assemble::AssembleTables::load(loader);
         let once_per_game = OncePerGameTables::load(loader);
+        let start_deck = StartDeckTables::load(loader);
         let mut set = Self {
             secrets,
             pools,
@@ -157,6 +163,7 @@ impl RuleSet {
             deck_model,
             assemble,
             once_per_game,
+            start_deck,
             game_build: loader.rule_game_build().to_owned(),
             file_builds: loader.file_game_builds().clone(),
             issues: loader.issues().to_vec(),
@@ -238,6 +245,12 @@ impl RuleSet {
     #[must_use]
     pub fn once_per_game(&self) -> &OncePerGameTables {
         &self.once_per_game
+    }
+
+    /// 起始牌库同组表（Q24）。
+    #[must_use]
+    pub fn start_deck(&self) -> &StartDeckTables {
+        &self.start_deck
     }
 
     /// 牌库 / 手牌联动表。
@@ -496,6 +509,25 @@ mod tests {
         assert_eq!(rules.oracles().rules().len(), 10);
         // U-8：HSJSON 256589 卡文带“每局一次”的 7 张
         assert_eq!(rules.once_per_game().rules().len(), 7);
+        // `card-support-questions.md` Q24：CardDefs 256589 七组的可收藏成员，与 Firestone 19.3.2 逐张相同
+        let groups: Vec<(&str, usize)> = rules
+            .start_deck()
+            .groups()
+            .iter()
+            .map(|(key, g)| (key.as_str(), g.ids.len()))
+            .collect();
+        assert_eq!(
+            groups,
+            [
+                ("CTHUN", 31),
+                ("GALAKROND", 23),
+                ("IMBUE", 19),
+                ("HERALD", 21),
+                ("ZERG", 17),
+                ("PROTOSS", 17),
+                ("TERRAN", 14)
+            ]
+        );
         // 37.0 黑暗帝国的统治：BE_008 / BE_094 / BE_566 / BE_728 / BE_993（15 → 20）；
         // R18 补给线增益半张 CATA_820t2（→ 21）；R21a 牌库高亮 7 条（→ 28）；
         // `card-support-questions.md` Q16 不分减费 / 加成的“受影响的牌”3 条（→ 31）；`card-support-questions.md` Q14 给牌库里“其他”牌加成的 3 条（→ 34）

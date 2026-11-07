@@ -22576,6 +22576,42 @@
       "text": "Whenever your opponent draws a card, add a copy to your hand that costs (1)."
     },
     {
+      "id": "SC_000",
+      "name": "Spawning Pool",
+      "type": "LOCATION",
+      "cost": 1,
+      "classes": [
+        "DEATHKNIGHT",
+        "HUNTER",
+        "WARLOCK",
+        "DEMONHUNTER"
+      ],
+      "mechanics": [
+        "DEATHRATTLE"
+      ],
+      "referencedTags": [
+        "RUSH"
+      ],
+      "rarity": "COMMON",
+      "set": "SPACE",
+      "collectible": true,
+      "text": "Get a 1/1 Zergling. Deathrattle: Your Zerg minions have Rush this turn."
+    },
+    {
+      "id": "SC_001",
+      "name": "Baneling Barrage",
+      "type": "SPELL",
+      "cost": 1,
+      "cardClass": "DEATHKNIGHT",
+      "referencedTags": [
+        "DEATHRATTLE"
+      ],
+      "rarity": "COMMON",
+      "set": "SPACE",
+      "collectible": true,
+      "text": "Get a 1/1 Baneling that explodes. If you control a Zerg minion, get another Baneling."
+    },
+    {
       "id": "SC_002",
       "name": "Infestor",
       "type": "MINION",
@@ -22597,6 +22633,119 @@
       "cardClass": "DEATHKNIGHT",
       "set": "SPACE",
       "text": "For the rest of the game, your Zerg have +1 Attack."
+    },
+    {
+      "id": "SC_003",
+      "name": "Hive Queen",
+      "type": "MINION",
+      "cost": 3,
+      "classes": [
+        "DEATHKNIGHT",
+        "HUNTER",
+        "WARLOCK",
+        "DEMONHUNTER"
+      ],
+      "mechanics": [
+        "TRIGGER_VISUAL"
+      ],
+      "rarity": "COMMON",
+      "set": "SPACE",
+      "collectible": true,
+      "text": "At the end of your turn, get a Larva that transforms into random Zerg minions."
+    },
+    {
+      "id": "SC_004",
+      "name": "Kerrigan, Queen of Blades",
+      "type": "HERO",
+      "cost": 7,
+      "classes": [
+        "DEATHKNIGHT",
+        "HUNTER",
+        "WARLOCK",
+        "DEMONHUNTER"
+      ],
+      "mechanics": [
+        "BATTLECRY"
+      ],
+      "rarity": "LEGENDARY",
+      "set": "SPACE",
+      "collectible": true,
+      "text": "Battlecry: Summon two 2/5 Hive Queens. Deal 3 damage to all enemies."
+    },
+    {
+      "id": "SC_008",
+      "name": "Hydralisk",
+      "type": "MINION",
+      "cost": 3,
+      "cardClass": "HUNTER",
+      "mechanics": [
+        "BATTLECRY"
+      ],
+      "rarity": "RARE",
+      "set": "SPACE",
+      "collectible": true,
+      "text": "Battlecry: Deal 2 damage to a random enemy. Repeat for each other Zerg minion you control."
+    },
+    {
+      "id": "SC_009",
+      "name": "Lurker",
+      "type": "MINION",
+      "cost": 4,
+      "cardClass": "DEMONHUNTER",
+      "mechanics": [
+        "TRIGGER_VISUAL"
+      ],
+      "rarity": "RARE",
+      "set": "SPACE",
+      "collectible": true,
+      "text": "After a friendly minion attacks, deal 1 damage to a random enemy (or 2 if your minion is a Zerg) ."
+    },
+    {
+      "id": "SC_010",
+      "name": "Zergling",
+      "type": "MINION",
+      "cost": 1,
+      "classes": [
+        "DEATHKNIGHT",
+        "HUNTER",
+        "WARLOCK",
+        "DEMONHUNTER"
+      ],
+      "mechanics": [
+        "BATTLECRY"
+      ],
+      "rarity": "RARE",
+      "set": "SPACE",
+      "collectible": true,
+      "text": "Battlecry: Summon a 1/1 Zergling."
+    },
+    {
+      "id": "SC_011",
+      "name": "Creep Tumor",
+      "type": "SPELL",
+      "cost": 2,
+      "cardClass": "DEMONHUNTER",
+      "referencedTags": [
+        "RUSH"
+      ],
+      "rarity": "COMMON",
+      "set": "SPACE",
+      "collectible": true,
+      "text": "Your Zerg minions have +1 Attack and Rush . Lasts 3 turns."
+    },
+    {
+      "id": "SC_012",
+      "name": "Roach",
+      "type": "MINION",
+      "cost": 2,
+      "cardClass": "HUNTER",
+      "mechanics": [
+        "BATTLECRY"
+      ],
+      "rarity": "RARE",
+      "set": "SPACE",
+      "collectible": true,
+      "text": "When you draw this, get a copy of it. Battlecry: If you control another Zerg minion, gain +1/+2."
     },
     {
       "id": "SC_013",
@@ -22625,6 +22774,94 @@
       "set": "SPACE",
       "collectible": true,
       "text": "Draw two Zerg cards. They cost (1) less."
+    },
+    {
+      "id": "SC_018",
+      "name": "Viper",
+      "type": "MINION",
+      "cost": 4,
+      "cardClass": "DEATHKNIGHT",
+      "mechanics": [
+        "BATTLECRY"
+      ],
+      "referencedTags": [
+        "REBORN"
+      ],
+      "rarity": "RARE",
+      "set": "SPACE",
+      "collectible": true,
+      "text": "Battlecry: Summon a minion from your opponent's hand. Your other Zerg minions gain Reborn and attack it."
+    },
+    {
+      "id": "SC_019",
+      "name": "Ultralisk Cavern",
+      "type": "LOCATION",
+      "cost": 3,
+      "cardClass": "WARLOCK",
+      "mechanics": [
+        "DEATHRATTLE"
+      ],
+      "referencedTags": [
+        "RUSH"
+      ],
+      "rarity": "COMMON",
+      "set": "SPACE",
+      "collectible": true,
+      "text": "Deal 1 damage to all enemies. Deathrattle: Summon an 8/8 Ultralisk with Rush ."
+    },
+    {
+      "id": "SC_020",
+      "name": "Consume",
+      "type": "SPELL",
+      "cost": 1,
+      "cardClass": "WARLOCK",
+      "mechanics": [
+        "ImmuneToSpellpower"
+      ],
+      "rarity": "RARE",
+      "set": "SPACE",
+      "collectible": true,
+      "text": "Remove 1 Durability from a friendly location to restore #8 Health to your hero."
+    },
+    {
+      "id": "SC_021",
+      "name": "Evolution Chamber",
+      "type": "SPELL",
+      "cost": 2,
+      "cardClass": "HUNTER",
+      "rarity": "COMMON",
+      "set": "SPACE",
+      "collectible": true,
+      "text": "Give your minions +1 Attack. Give your Zerg an extra +1/+1."
+    },
+    {
+      "id": "SC_022",
+      "name": "Mutalisk",
+      "type": "MINION",
+      "cost": 4,
+      "cardClass": "DEMONHUNTER",
+      "mechanics": [
+        "TRIGGER_VISUAL"
+      ],
+      "rarity": "RARE",
+      "set": "SPACE",
+      "collectible": true,
+      "text": "Also damages minions next to whomever this attacks (and the enemy hero if a neighbor is missing) ."
+    },
+    {
+      "id": "SC_023",
+      "name": "Spine Crawler",
+      "type": "MINION",
+      "cost": 2,
+      "cardClass": "WARLOCK",
+      "mechanics": [
+        "CANT_ATTACK",
+        "TAUNT"
+      ],
+      "rarity": "COMMON",
+      "set": "SPACE",
+      "collectible": true,
+      "text": "Taunt . Can't attack. Has +3 Attack if you control a location."
     },
     {
       "id": "SC_400",
@@ -22955,6 +23192,28 @@
       "set": "SPACE",
       "collectible": true,
       "text": "Deal $3 damage. If this kills a minion, your Protoss minions cost (1) less this game."
+    },
+    {
+      "id": "SC_754",
+      "name": "Artanis",
+      "type": "HERO",
+      "cost": 7,
+      "classes": [
+        "DRUID",
+        "MAGE",
+        "PRIEST",
+        "ROGUE"
+      ],
+      "mechanics": [
+        "BATTLECRY"
+      ],
+      "referencedTags": [
+        "CHARGE"
+      ],
+      "rarity": "LEGENDARY",
+      "set": "SPACE",
+      "collectible": true,
+      "text": "Battlecry: Summon two 3/4 Zealots with Charge . Your Protoss minions cost (2) less this game."
     },
     {
       "id": "SC_755",

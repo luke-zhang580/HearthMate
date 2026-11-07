@@ -1,0 +1,240 @@
+{
+  "schema": "hearthmate.rules.startDeckGroups/1",
+  "gameBuild": "256589",
+  "generatedAt": "2026-11-07",
+  "src": "Firestone 19.3.2 libs/game-state/src/lib/related-cards/dynamic-pools.ts canIncludeStarcraftFaction / canIncludeCthun / canIncludeGalakrond / canIncludeImbue / canIncludeHerald (installed bundle unpacked by thread G, 2026-11-07); members = hsdata CardDefs 256589 collectible cards with tag 3633 (C'Thun group), 3623 (Galakrond group) plus DRG_099 (Firestone GALAKROND mechanic), IMBUE 3626 / HERALD 4309 (Tag or ReferencedTag), ZERG 3457 / PROTOSS 3469 / TERRAN 3458, equal to the collectible members in Firestone 19.3.2 reference data; generatable exceptions SC_405 / SC_406 / SC_409 per Firestone (https://x.com/RidiculousHat/status/1880304533978661025)",
+  "verified": "2026-11-07",
+  "alwaysGeneratable": [
+    "SC_405",
+    "SC_406",
+    "SC_409"
+  ],
+  "groups": {
+    "CTHUN": {
+      "gate": "cthun",
+      "unknownDeck": "never",
+      "unlistedDeckCard": "unlocks",
+      "ids": [
+        "OG_096",
+        "OG_131",
+        "OG_162",
+        "OG_188",
+        "OG_255",
+        "OG_280",
+        "OG_281",
+        "OG_282",
+        "OG_283",
+        "OG_284",
+        "OG_286",
+        "OG_293",
+        "OG_301",
+        "OG_302",
+        "OG_303",
+        "OG_321",
+        "OG_334",
+        "OG_339",
+        "WON_010",
+        "WON_075",
+        "WON_111",
+        "WON_124",
+        "WON_125",
+        "WON_127",
+        "WON_131",
+        "WON_134",
+        "WON_135",
+        "WON_144",
+        "WON_304",
+        "WON_313",
+        "WON_322"
+      ]
+    },
+    "GALAKROND": {
+      "gate": "galakrond",
+      "unknownDeck": "never",
+      "unlistedDeckCard": "unlocks",
+      "ids": [
+        "DRG_019",
+        "DRG_021",
+        "DRG_027",
+        "DRG_030",
+        "DRG_050",
+        "DRG_099",
+        "DRG_202",
+        "DRG_203",
+        "DRG_217",
+        "DRG_218",
+        "DRG_242",
+        "DRG_246",
+        "DRG_247",
+        "DRG_248",
+        "DRG_249",
+        "DRG_250",
+        "DRG_300",
+        "DRG_303",
+        "DRG_600",
+        "DRG_610",
+        "DRG_620",
+        "DRG_650",
+        "DRG_660"
+      ]
+    },
+    "IMBUE": {
+      "gate": "imbue",
+      "unknownDeck": {
+        "exceptClasses": [
+          "DEMONHUNTER",
+          "WARLOCK",
+          "WARRIOR"
+        ]
+      },
+      "unlistedDeckCard": "skipped",
+      "ids": [
+        "EDR_226",
+        "EDR_227",
+        "EDR_231",
+        "EDR_264",
+        "EDR_449",
+        "EDR_451",
+        "EDR_518",
+        "EDR_519",
+        "EDR_800",
+        "EDR_845",
+        "EDR_852",
+        "EDR_860",
+        "EDR_871",
+        "EDR_888",
+        "EDR_970",
+        "END_000",
+        "END_001",
+        "END_003",
+        "FIR_921"
+      ]
+    },
+    "HERALD": {
+      "gate": "herald",
+      "unknownDeck": {
+        "classes": [
+          "DEATHKNIGHT",
+          "DEMONHUNTER",
+          "ROGUE",
+          "SHAMAN",
+          "WARLOCK",
+          "WARRIOR"
+        ]
+      },
+      "unlistedDeckCard": "skipped",
+      "ids": [
+        "CATA_150",
+        "CATA_151",
+        "CATA_153",
+        "CATA_154",
+        "CATA_155",
+        "CATA_156",
+        "CATA_158",
+        "CATA_160",
+        "CATA_190h",
+        "CATA_492",
+        "CATA_497",
+        "CATA_525",
+        "CATA_530",
+        "CATA_561",
+        "CATA_565",
+        "CATA_580",
+        "CATA_722",
+        "CATA_725",
+        "CATA_726",
+        "CATA_780",
+        "CATA_785"
+      ]
+    },
+    "ZERG": {
+      "gate": "starcraft",
+      "unknownDeck": {
+        "classes": [
+          "DEATHKNIGHT",
+          "DEMONHUNTER",
+          "HUNTER",
+          "WARLOCK"
+        ]
+      },
+      "unlistedDeckCard": "unlocks",
+      "ids": [
+        "SC_000",
+        "SC_001",
+        "SC_002",
+        "SC_003",
+        "SC_004",
+        "SC_008",
+        "SC_009",
+        "SC_010",
+        "SC_011",
+        "SC_012",
+        "SC_015",
+        "SC_018",
+        "SC_019",
+        "SC_020",
+        "SC_021",
+        "SC_022",
+        "SC_023"
+      ]
+    },
+    "PROTOSS": {
+      "gate": "starcraft",
+      "unknownDeck": {
+        "classes": [
+          "DRUID",
+          "MAGE",
+          "PRIEST",
+          "ROGUE"
+        ]
+      },
+      "unlistedDeckCard": "unlocks",
+      "ids": [
+        "SC_750",
+        "SC_751",
+        "SC_752",
+        "SC_753",
+        "SC_754",
+        "SC_755",
+        "SC_756",
+        "SC_757",
+        "SC_758",
+        "SC_759",
+        "SC_760",
+        "SC_761",
+        "SC_762",
+        "SC_763",
+        "SC_764",
+        "SC_765",
+        "SC_783"
+      ]
+    },
+    "TERRAN": {
+      "gate": "starcraft",
+      "unknownDeck": {
+        "classes": [
+          "WARRIOR",
+          "PALADIN",
+          "SHAMAN"
+        ]
+      },
+      "unlistedDeckCard": "unlocks",
+      "ids": [
+        "SC_400",
+        "SC_401",
+        "SC_403",
+        "SC_404",
+        "SC_405",
+        "SC_406",
+        "SC_407",
+        "SC_408",
+        "SC_409",
+        "SC_410",
+        "SC_411",
+        "SC_412",
+        "SC_413",
+        "SC_414"
+      ]
+    }
+  }
+}

@@ -40,6 +40,7 @@ use crate::rules::pools::{
     card_matches_draw_pool, draw_pool_card_of, draw_pool_depends_on_facts, is_supplement_mechanic,
     select_draw_pool, DrawPoolFilter,
 };
+use crate::rules::start_deck::StartDeck;
 use crate::types::{
     AssemblePoolVM, CardLiteVM, DeckSource, DynamicRelatedBranchVM, DynamicRelatedKind,
     DynamicRelatedVM, GraveKind, GraveVM, MatchSide, OracleKind, PoolSource,
@@ -1093,8 +1094,14 @@ impl Tracker {
             klass.unwrap_or_default()
         };
         let pool_klass = (!pool_klass.is_empty()).then_some(pool_klass);
+        // 起始牌库看生成方：对手职业池的 `source_side` 是对手
+        let gen_side = if source == GenPoolSource::OppClass {
+            other_side(source_side)
+        } else {
+            source_side
+        };
         let get_pool = |klass| {
-            if source == GenPoolSource::Past {
+            let cards = if source == GenPoolSource::Past {
                 self.cards.past_pool(&filter.without_source(), klass)
             } else {
                 let filter = filter.without_source();
@@ -1102,7 +1109,8 @@ impl Tracker {
                 // 成员在补充事实上拿不准（CDB-2）：整块不出，也不当空池去回退
                 (self.cards.collectible_pool_unknown(&filter, format, klass) == 0)
                     .then(|| self.cards.collectible_pool(&filter, format, klass))
-            }
+            };
+            cards.map(|cards| self.start_deck_admitted(cards, gen_side))
         };
         let cards = get_pool(pool_klass)?;
         if root && cards.is_empty() && discover_class_fallback_applies(filter) {
@@ -1111,6 +1119,35 @@ impl Tracker {
             }
         }
         Some(cards)
+    }
+
+    /// 起始牌库同组（`card-support-questions.md` Q24，按 Firestone）：生成方起始牌库里没有同组的牌时，
+    /// 克苏恩、迦拉克隆、灌注、兆示、星际派系的牌不进普通随机生成池；起始牌库未知时按生成方职业猜。
+    fn start_deck_admitted(&self, mut cards: Vec<CardData>, side: MatchSide) -> Vec<CardData> {
+        let Some(tables) = self.rules.start_deck() else {
+            return cards;
+        };
+        let klass = self.class_of_player(self.related_player_id(side));
+        let open = tables.open(self.start_deck(side).as_ref(), klass.as_deref());
+        cards.retain(|c| tables.admits(&open, &c.id));
+        cards
+    }
+
+    /// 生成方的起始牌库：我方取绑定卡组码的初始牌表（含并进主牌的备牌区），对手不知道。
+    fn start_deck(&self, side: MatchSide) -> Option<StartDeck> {
+        if side == MatchSide::Opp || self.deck.is_empty() {
+            return None;
+        }
+        let mut deck = StartDeck::default();
+        for entry in self.deck.values().filter(|e| e.initial > 0) {
+            match self.cards.get_by_dbf(entry.dbf_id) {
+                Some(card) => {
+                    deck.ids.insert(card.id.clone());
+                }
+                None => deck.unlisted = true,
+            }
+        }
+        Some(deck)
     }
 
     /// Discover 的本职业池为空时改用来源卡的唯一职业（HDT DiscoverPoolCard）；

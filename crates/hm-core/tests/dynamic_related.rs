@@ -1567,3 +1567,61 @@ fn ir2_i2_03_wild_and_arena_generate_from_the_wild_pool() {
         "卡组里带来的奥秘仍按本赛季竞技场池"
     );
 }
+
+/// `card-support-questions.md` Q24（按 Firestone 19.3.2）：克苏恩、迦拉克隆、灌注、兆示与星际派系的牌，
+/// 生成方起始牌库里有同组的牌才进普通随机生成池；起始牌库未知时按职业猜。`BOT_101` 的池是任意职业随从。
+#[test]
+fn start_deck_groups_gate_random_generation() {
+    let mut cards = vec![
+        card("HERO_08", 637, "Mage", 0, "HERO"),
+        card("BOT_101", 61_000, "BOT_101", 3, "SPELL"),
+    ];
+    for (i, id) in [
+        "M_1", "OG_280", "OG_162", "EDR_226", "CATA_156", "SC_000", "SC_750", "SC_405",
+    ]
+    .iter()
+    .enumerate()
+    {
+        cards.push(card(id, 61_001 + i as i64, id, 2, "MINION"));
+    }
+    let mut t = Tracker::new(Box::new(tiny_db(cards)))
+        .with_rules(Box::new(repo_rules()))
+        .with_deckstring(Box::new(HmDeckstring));
+    start(&mut t);
+    t.feed_power_events(
+        &[PowerEvent::Hero {
+            player_id: 1,
+            hero_card_id: "HERO_08".into(),
+            card_class: None,
+        }],
+        false,
+        true,
+    );
+    let pool = |t: &Tracker| {
+        let vm = t.dynamic_related("BOT_101").expect("BOT_101");
+        let mut got: Vec<String> = names(&vm).into_iter().map(str::to_owned).collect();
+        got.sort_unstable();
+        got
+    };
+    assert_eq!(
+        pool(&t),
+        ["EDR_226", "M_1", "SC_405", "SC_750"],
+        "没绑卡组的法师：灌注、星灵按职业放行，克苏恩组一律不出，兆示、异虫不放行，SC_405 永远可生成"
+    );
+    import_deck(&mut t, &[(61_003, 1), (61_005, 2)]);
+    assert_eq!(
+        pool(&t),
+        ["CATA_156", "M_1", "OG_162", "OG_280", "SC_405"],
+        "起始牌库有克苏恩组与兆示的牌：这两组放行，灌注、星灵不再按职业猜"
+    );
+    let opp = t
+        .dynamic_related_for("BOT_101", hm_core::types::MatchSide::Opp, None)
+        .expect("对手侧");
+    let mut got = names(&opp);
+    got.sort_unstable();
+    assert_eq!(
+        got,
+        ["M_1", "SC_405"],
+        "对手起始牌库与职业都未知：各组都不放行"
+    );
+}

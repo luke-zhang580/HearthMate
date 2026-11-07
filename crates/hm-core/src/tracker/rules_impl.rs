@@ -183,6 +183,10 @@ impl RulesProvider for RuleSet {
         Some(RuleSet::assemble(self))
     }
 
+    fn start_deck(&self) -> Option<&crate::rules::start_deck::StartDeckTables> {
+        Some(RuleSet::start_deck(self))
+    }
+
     fn once_per_game_of(
         &self,
         card_id: &str,

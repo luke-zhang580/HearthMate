@@ -561,6 +561,11 @@ pub trait RulesProvider: Send + Sync {
         None
     }
 
+    /// 起始牌库同组（Q24）。默认实现返回 `None` = 「没有这张表」，生成池不按起始牌库裁剪。
+    fn start_deck(&self) -> Option<&crate::rules::start_deck::StartDeckTables> {
+        None
+    }
+
     /// 每局一次（U-8）：查询卡的规则。默认实现返回 `None` = 「没有这张表」。
     fn once_per_game_of(
         &self,
