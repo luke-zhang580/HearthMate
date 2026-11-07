@@ -169,6 +169,12 @@ fn stored_tag_name(tag: &str, bg: bool) -> &str {
         "4573" => "CRAFTABLE_SECOND_HALF_DBID",
         "418" => "NUM_RESOURCES_SPENT_THIS_GAME",
         "4288" => "LEYLINE_EFFECT_INCREASE",
+        "4283" => "LEYLINE_EXTRA_TRIGGER",
+        "4629" => "EXTRA_ANIMAL_COMPANION",
+        "3559" => "ASTEROID_EXTRA_DAMAGE",
+        "4830" => "HIDDEN_SCRIPT_DATA_4",
+        "4831" => "HIDDEN_SCRIPT_DATA_5",
+        "4832" => "HIDDEN_SCRIPT_DATA_6",
         "534" => "QUEST_PROGRESS",
         "535" => "QUEST_PROGRESS_TOTAL",
         "4914" => "BACON_OLD_GOD_ATTACK",
@@ -176,6 +182,14 @@ fn stored_tag_name(tag: &str, bg: bool) -> &str {
         name => name,
     }
 }
+
+/// 挂在实体上、按该实体 CONTROLLER 记到玩家名下的计数（HDT 同口径：只认正值）。定义块里的值等
+/// 收尾再发，那时 CONTROLLER 才就位。
+const CONTROLLER_COUNTER_TAGS: [&str; 3] = [
+    "LEYLINE_EFFECT_INCREASE",
+    "LEYLINE_EXTRA_TRIGGER",
+    "EXTRA_ANIMAL_COMPANION",
+];
 
 /// WP-1C 新转发标签的规范名（名字或数值写法 → 名字）；不认领的返回 `None`。
 ///
@@ -571,8 +585,9 @@ struct PendingEntityDefinition {
     ctrl: Option<PendingCtrl>,
     /// 以最终身份 / 区域发出一次，保留日志标签顺序。
     combat_tags: IndexSet<String>,
-    /// Only values received in this definition; do not replay an older entity's cached counter.
-    leyline_effect_increase: Option<i64>,
+    /// [`CONTROLLER_COUNTER_TAGS`] values received in this definition, last value per tag;
+    /// do not replay an older entity's cached counter.
+    controller_counters: Vec<(String, i64)>,
     count_dirty: bool,
     /// Full definition (player / `FULL_ENTITY` / `SHOW_ENTITY` / `CHANGE_ENTITY` with a
     /// card id) while [`PowerLogParser::live_definitions`] holds: the client prints every
@@ -2100,10 +2115,20 @@ impl PowerLogParser {
         }
         if let Some(frame) = self.play_stack.pop() {
             if let Some((player_id, spent)) = frame.payment {
-                if self.tag_of(frame.entity_id, "CARDTYPE") == Some("MINION") {
+                let card_type = self.tag_of(frame.entity_id, "CARDTYPE");
+                let minion = card_type == Some("MINION");
+                let played_card = !self.is_bg() && card_type.is_some_and(|ct| ct != "HERO_POWER");
+                if minion {
                     self.emit(PowerEvent::PlayerTag {
                         player_id,
                         tag: crate::events::MINION_MANA_SPENT_TAG.to_owned(),
+                        value: spent,
+                    });
+                }
+                if played_card {
+                    self.emit(PowerEvent::PlayerTag {
+                        player_id,
+                        tag: crate::events::PLAY_MANA_SPENT_TAG.to_owned(),
                         value: spent,
                     });
                 }
@@ -2543,14 +2568,8 @@ impl PowerLogParser {
 
         match tag {
             "CARD_TARGET" => self.note_play_target(id, value),
-            "LEYLINE_EFFECT_INCREASE" => {
-                if let Some(value) = strict_int(value).filter(|v| *v > 0) {
-                    if let Some(definition) = self.pending_entity.as_mut().filter(|d| d.id == id) {
-                        definition.leyline_effect_increase = Some(value);
-                    } else {
-                        self.forward_leyline_effect_increase(id, value);
-                    }
-                }
+            _ if CONTROLLER_COUNTER_TAGS.contains(&tag) => {
+                self.note_controller_counter(id, tag, value);
             }
             "NUM_RESOURCES_SPENT_THIS_GAME" => {
                 if !silent_zone && !self.is_entity_definition(id) {
@@ -2699,6 +2718,10 @@ impl PowerLogParser {
                         value: int_or_zero(value),
                     });
                 }
+            }
+            "ASTEROID_EXTRA_DAMAGE" => self.forward_asteroid_extra_damage(id, value),
+            "HIDDEN_SCRIPT_DATA_4" | "HIDDEN_SCRIPT_DATA_5" | "HIDDEN_SCRIPT_DATA_6" => {
+                self.forward_hidden_script_data(id, tag, value);
             }
             // 合计法伤只认玩家实体：手里的法术牌也带这个标签，那是单张牌的数值。
             // SPELLPOWER_DOUBLE 生效时这里仍是未翻倍的合计。
@@ -3971,14 +3994,47 @@ impl PowerLogParser {
         self.pending_entity.as_ref().is_some_and(|d| d.id == id)
     }
 
-    fn forward_leyline_effect_increase(&mut self, id: i64, value: i64) {
-        // HDT LeylineEffectIncreaseCounter reads CONTROLLER and ignores zero.
-        // Missing/invalid values cannot establish an unmodified six-cost pool.
+    fn note_controller_counter(&mut self, id: i64, tag: &str, value: &str) {
+        let Some(value) = strict_int(value).filter(|v| *v > 0) else {
+            return;
+        };
+        if let Some(definition) = self.pending_entity.as_mut().filter(|d| d.id == id) {
+            definition.controller_counters.retain(|(t, _)| t != tag);
+            definition.controller_counters.push((tag.to_owned(), value));
+        } else {
+            self.forward_controller_counter(id, tag, value);
+        }
+    }
+
+    /// 玩家实体优先、CONTROLLER 兜底；0 也是有效观测（HDT 不跳过 0），读不成非负整数就不发。
+    fn forward_asteroid_extra_damage(&mut self, id: i64, value: &str) {
+        let mut pid = self.player_id_of_entity(id);
+        if pid == 0 {
+            pid = self.tag_int(id, "CONTROLLER");
+        }
+        if let Some(value) = strict_int(value).filter(|n| pid != 0 && *n >= 0) {
+            self.emit(PowerEvent::PlayerTag {
+                player_id: pid,
+                tag: "ASTEROID_EXTRA_DAMAGE".to_owned(),
+                value,
+            });
+        }
+    }
+
+    /// 读不成整数就不发；不按卡过滤，哪些卡的数值有意义由 tracker 判断。
+    fn forward_hidden_script_data(&mut self, id: i64, tag: &str, value: &str) {
+        if strict_int(value).is_some() {
+            self.emit_entity_tag(id, tag, value);
+        }
+    }
+
+    /// Missing/invalid values cannot establish an unmodified baseline (e.g. a six-cost pool).
+    fn forward_controller_counter(&mut self, id: i64, tag: &str, value: i64) {
         let player_id = self.tag_int(id, "CONTROLLER");
         if !self.is_bg() && player_id > 0 && value > 0 {
             self.emit(PowerEvent::PlayerTag {
                 player_id,
-                tag: "LEYLINE_EFFECT_INCREASE".to_owned(),
+                tag: tag.to_owned(),
                 value,
             });
         }
@@ -3996,7 +4052,7 @@ impl PowerLogParser {
             zone,
             ctrl,
             combat_tags,
-            leyline_effect_increase,
+            controller_counters,
             count_dirty,
             ..
         }) = self.pending_entity.take()
@@ -4031,8 +4087,8 @@ impl PowerLogParser {
                     .then_some(controller);
             }
         }
-        if let Some(value) = leyline_effect_increase {
-            self.forward_leyline_effect_increase(id, value);
+        for (tag, value) in controller_counters {
+            self.forward_controller_counter(id, &tag, value);
         }
         let not_secret =
             self.tag_of(id, "CARDTYPE") == Some("ENCHANTMENT") || self.is_quest_entity(id);
@@ -6036,6 +6092,254 @@ Info[0] = [entityName=X id=77 zone=HAND zonePos=1 cardId=BG_X player=1]
                 "chunk {chunk}"
             );
         }
+    }
+
+    /// 合成行脚本按逐行与整批两种喂法各跑一遍（各自新开解析器），返回两份事件流。
+    fn run_both_ways(script: &str) -> [Vec<PowerEvent>; 2] {
+        use crate::test_support::scenario;
+        let lines: Vec<String> = script.lines().map(scenario::expand).collect();
+        [1, usize::MAX].map(|chunk| {
+            let mut p = scenario::effect_parser();
+            let mut events = Vec::new();
+            for batch in lines.chunks(chunk) {
+                for line in batch {
+                    scenario::parse(&mut p, &mut events, "Power", line);
+                }
+                p.end_batch_into(&mut events);
+            }
+            events
+        })
+    }
+
+    fn player_tags<'a>(events: &'a [PowerEvent], tags: &[&str]) -> Vec<(i64, &'a str, i64)> {
+        events
+            .iter()
+            .filter_map(|e| match e {
+                PowerEvent::PlayerTag {
+                    player_id,
+                    tag,
+                    value,
+                } if tags.contains(&tag.as_str()) => Some((*player_id, tag.as_str(), *value)),
+                _ => None,
+            })
+            .collect()
+    }
+
+    /// Q17：4283 / 4629 按挂载实体的 CONTROLLER 记到玩家名下，只发正值；定义块里的值收尾才发，
+    /// 同一定义里后写的覆盖先写的。
+    #[test]
+    fn controller_counters_forward_positive_values_to_the_controller() {
+        const SCRIPT: &str = "+100 CARD_A
+:t=M
+:4283=2
+:4629=1
+:4283=3
+:p=2
+:z=PLAY
+@100 4283=0
+@100 4629=-1
+@100 4283=x
+@100 EXTRA_ANIMAL_COMPANION=4
+@100 LEYLINE_EXTRA_TRIGGER=5";
+        for (mode, events) in run_both_ways(SCRIPT).iter().enumerate() {
+            assert_eq!(
+                player_tags(events, &["LEYLINE_EXTRA_TRIGGER", "EXTRA_ANIMAL_COMPANION"]),
+                [
+                    (2, "EXTRA_ANIMAL_COMPANION", 1),
+                    (2, "LEYLINE_EXTRA_TRIGGER", 3),
+                    (2, "EXTRA_ANIMAL_COMPANION", 4),
+                    (2, "LEYLINE_EXTRA_TRIGGER", 5),
+                ],
+                "mode {mode}"
+            );
+        }
+    }
+
+    /// Q17：3559 玩家实体优先、CONTROLLER 兜底；0 照发，负值与畸形值不发。
+    #[test]
+    fn asteroid_extra_damage_forwards_non_negative_values() {
+        const SCRIPT: &str = "@2 3559=0
+@2 3559=2
+@2 3559=-1
+@2 3559=x
++100 CARD_A
+:t=M
+:p=2
+:z=PLAY
+@100 ASTEROID_EXTRA_DAMAGE=1";
+        for (mode, events) in run_both_ways(SCRIPT).iter().enumerate() {
+            assert_eq!(
+                player_tags(events, &["ASTEROID_EXTRA_DAMAGE"]),
+                [
+                    (1, "ASTEROID_EXTRA_DAMAGE", 0),
+                    (1, "ASTEROID_EXTRA_DAMAGE", 2),
+                    (2, "ASTEROID_EXTRA_DAMAGE", 1),
+                ],
+                "mode {mode}"
+            );
+        }
+    }
+
+    /// Q17：4830–4832 归一成 `HIDDEN_SCRIPT_DATA_4..6` 原样转发（定义块内也发）；畸形值不发。
+    #[test]
+    fn hidden_script_data_forwards_as_entity_tags() {
+        const SCRIPT: &str = "+100 CARD_A
+:t=M
+:p=1
+:z=PLAY
+:4830=3
+@100 4831=7
+@100 HIDDEN_SCRIPT_DATA_6=-2
+@100 4830=bad";
+        for (mode, events) in run_both_ways(SCRIPT).iter().enumerate() {
+            let hidden: Vec<(i64, &str, i64)> = events
+                .iter()
+                .filter_map(|e| match e {
+                    PowerEvent::EntityTag {
+                        entity_id,
+                        tag,
+                        value,
+                        ..
+                    } if tag.starts_with("HIDDEN_SCRIPT_DATA_") => {
+                        Some((*entity_id, tag.as_str(), *value))
+                    }
+                    _ => None,
+                })
+                .collect();
+            assert_eq!(
+                hidden,
+                [
+                    (100, "HIDDEN_SCRIPT_DATA_4", 3),
+                    (100, "HIDDEN_SCRIPT_DATA_5", 7),
+                    (100, "HIDDEN_SCRIPT_DATA_6", -2),
+                ],
+                "mode {mode}"
+            );
+        }
+    }
+
+    /// Q17：真实夹具里英雄技能（变形）付了费不发实付；随后对手打出英雄牌（AV_205，5 费）发 5。
+    #[test]
+    fn play_mana_spent_skips_hero_powers_in_a_real_log() {
+        const LOG: &str =
+            include_str!("../../tests/fixtures/power-log/armor-absorb-2026-11-01.log");
+        let lines: Vec<&str> = LOG.lines().collect();
+        for chunk in [1, usize::MAX] {
+            let mut p = PowerLogParser::new();
+            let mut events = Vec::new();
+            for batch in lines.chunks(chunk) {
+                for line in batch {
+                    p.handle_line_into(line, &mut events);
+                }
+                p.end_batch_into(&mut events);
+            }
+            assert_eq!(
+                player_tags(
+                    &events,
+                    &[
+                        crate::events::PLAY_MANA_SPENT_TAG,
+                        crate::events::MINION_MANA_SPENT_TAG
+                    ]
+                ),
+                [(2, crate::events::PLAY_MANA_SPENT_TAG, 5)],
+                "chunk {chunk}"
+            );
+        }
+    }
+
+    /// Q17：被奥秘反制的打出照样发实付，排在推迟发出的入场之后。
+    #[test]
+    fn play_mana_spent_is_published_for_countered_plays() {
+        use crate::events::{PlayResolution, PlayTarget, PLAY_MANA_SPENT_TAG};
+        const SCRIPT: &str = "@1 STEP=MAIN_READY
++40 CS2_029
+:t=S
+:p=1
+:z=HAND
++66 EX1_287
+:t=S
+:p=2
+:z=SECRET
+@2 NUM_RESOURCES_SPENT_THIS_GAME=3
+>PLAY 40 0
+@2 NUM_RESOURCES_SPENT_THIS_GAME=7
+@40 z=PLAY
+>TRIGGER 66 0
+@40 CANT_PLAY=1
+.
+.";
+        for (mode, events) in run_both_ways(SCRIPT).iter().enumerate() {
+            let zone = events
+                .iter()
+                .position(
+                    |e| matches!(e, PowerEvent::Zone { entity_id: 40, to, .. } if to == "PLAY"),
+                )
+                .expect("入场");
+            let PowerEvent::Zone {
+                block_ctx: Some(ctx),
+                ..
+            } = &events[zone]
+            else {
+                panic!("入场带块上下文");
+            };
+            assert_eq!(
+                ctx.play_target.resolution(),
+                PlayResolution::Sealed {
+                    target: PlayTarget::NoTarget,
+                    countered: true
+                },
+                "mode {mode}"
+            );
+            let spent = events
+                .iter()
+                .position(|e| {
+                    matches!(e, PowerEvent::PlayerTag { tag, .. } if tag == PLAY_MANA_SPENT_TAG)
+                })
+                .expect("实付");
+            assert!(zone < spent, "mode {mode}");
+            assert_eq!(
+                player_tags(events, &[PLAY_MANA_SPENT_TAG]),
+                [(1, PLAY_MANA_SPENT_TAG, 4)],
+                "mode {mode}"
+            );
+        }
+    }
+
+    /// Q17：战棋不发实付——买随从、升级酒馆被打出的是操作实体，不是牌；同一段脚本在构筑里照发。
+    #[test]
+    fn play_mana_spent_is_not_published_in_battlegrounds() {
+        use crate::events::PLAY_MANA_SPENT_TAG;
+        use crate::test_support::scenario;
+        const SCRIPT: &str = "@1 STEP=MAIN_READY
++40 TB_BaconShop_DragBuy
+:t=MOVE_MINION_HOVER_TARGET
+:p=1
+:z=HAND
+@2 NUM_RESOURCES_SPENT_THIS_GAME=3
+>PLAY 40 0
+@2 NUM_RESOURCES_SPENT_THIS_GAME=5
+.";
+        let spent_in = |game_type: &str| {
+            let mut p = PowerLogParser::new();
+            let mut events = scenario::header(&mut p);
+            scenario::parse(
+                &mut p,
+                &mut events,
+                "Game",
+                &format!("GameType={game_type}"),
+            );
+            events.extend(run_lines(&mut p, SCRIPT));
+            player_tags(&events, &[PLAY_MANA_SPENT_TAG])
+                .into_iter()
+                .map(|(player_id, _, value)| (player_id, value))
+                .collect::<Vec<_>>()
+        };
+        assert_eq!(spent_in("GT_RANKED"), [(1, 2)], "构筑照发");
+        assert_eq!(
+            spent_in("GT_BATTLEGROUNDS"),
+            Vec::<(i64, i64)>::new(),
+            "战棋不发"
+        );
     }
 
     /// 任一回溯来源之后的定义不再按“缺席 ⇒ 0”补零。

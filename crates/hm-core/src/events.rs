@@ -550,6 +550,17 @@ impl Eq for PlayTargetObservation {}
 /// 解析器在随从 PLAY 块内由累计资源标签算出的实际耗蓝增量；不是客户端 GameTag。
 pub const MINION_MANA_SPENT_TAG: &str = "HM_MINION_MANA_SPENT";
 
+/// 解析器合成的一次打出的实际耗蓝；不是客户端 GameTag。
+///
+/// - 发出条件：PLAY 块结束时，块内打出者的 `NUM_RESOURCES_SPENT_THIS_GAME` 累计增加过（值为本块
+///   增量之和，恒 >0），且被打出实体的 CARDTYPE 已知、不是 `HERO_POWER`。CARDTYPE 未知不发；
+///   被奥秘反制的打出照样发（资源已经付掉）。
+/// - 先后：在该 PLAY 块推迟发出的区移动（`Zone`）之后、随从的 [`MINION_MANA_SPENT_TAG`] 之后，
+///   与 `BLOCK_END` 同一行发出，逐行与整批喂入一致。
+/// - `player_id` 是付费的玩家。战棋不发：那里被打出的是操作实体（买随从 `TB_BaconShop_DragBuy`、
+///   升级酒馆按钮），不是牌。
+pub const PLAY_MANA_SPENT_TAG: &str = "HM_PLAY_MANA_SPENT";
+
 /// `PowerEvent::Discover` 的一个候选（TS 的内联对象 `{ entityId, cardId }`）。
 #[derive(Debug, Clone, PartialEq, Default, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
