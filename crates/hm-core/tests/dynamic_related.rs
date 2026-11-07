@@ -294,6 +294,33 @@ fn mountain_map_offers_minions_with_unplayed_types() {
     assert!(t.dynamic_related("TLC_464").is_none());
 }
 
+/// `card-support-questions.md` Q8：维伦只触发本局使用过的其他德莱尼里有战吼或亡语的，没有这两种效果的不列。
+#[test]
+fn velen_lists_only_draenei_with_battlecry_or_deathrattle() {
+    let draenei = |id: &str, dbf: i64| CardData {
+        races: Some(vec!["DRAENEI".to_owned()]),
+        ..card(id, dbf, id, 3, "MINION")
+    };
+    let mut t = tracker_with(vec![
+        with_mechanic(draenei("DR_BC", 994), "BATTLECRY"),
+        with_mechanic(draenei("DR_DR", 995), "DEATHRATTLE"),
+        draenei("DR_NO", 996),
+        with_mechanic(draenei("GDB_131", 997), "DEATHRATTLE"),
+    ]);
+    start(&mut t);
+    for id in ["DR_BC", "DR_DR", "DR_NO", "GDB_131"] {
+        t.cs.my_played.insert(id.into(), 1);
+    }
+    let vm = t.dynamic_related("GDB_131").expect("应出候选池");
+    let mut got = names(&vm);
+    got.sort_unstable();
+    assert_eq!(
+        got,
+        vec!["DR_BC", "DR_DR"],
+        "排除维伦自己与没有战吼 / 亡语的德莱尼"
+    );
+}
+
 /// TRK-08（U-7）：备牌区主人的类型没在 deckModel 里登记时，不知道备牌怎么取用，
 /// 和卡组面板一样不列出。
 #[test]

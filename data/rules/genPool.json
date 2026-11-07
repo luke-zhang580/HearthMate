@@ -1191,9 +1191,27 @@
         "branches": [{"label": "hand", "filter": {"source": "hand", "anyClass": true, "excludeSelf": false, "any": [{"mechanic": "CORRUPT"}, {"mechanic": "CORRUPTED_CARD"}]}}, {"label": "deck", "filter": {"source": "deck", "anyClass": true, "excludeSelf": false, "any": [{"mechanic": "CORRUPT"}, {"mechanic": "CORRUPTED_CARD"}]}}]
       },
       "GIL_820": {"source": "played", "anyClass": true, "mechanic": "BATTLECRY"},
-      "GDB_131": { "source": "played", "anyClass": true, "race": "DRAENEI" },
+      "GDB_131": {
+        "source": "played",
+        "anyClass": true,
+        "race": "DRAENEI",
+        "any": [{ "mechanic": "BATTLECRY" }, { "mechanic": "DEATHRATTLE" }]
+      },
       "TOY_378": { "source": "cast", "anyClass": true, "type": "SPELL", "excludeSelf": false },
-      "AV_200": { "source": "cast", "anyClass": true, "type": "SPELL" },
+      "AV_200": {
+        "source": "cast",
+        "anyClass": true,
+        "type": "SPELL",
+        "any": [
+          { "spellSchool": "ARCANE" },
+          { "spellSchool": "FEL" },
+          { "spellSchool": "FIRE" },
+          { "spellSchool": "FROST" },
+          { "spellSchool": "HOLY" },
+          { "spellSchool": "NATURE" },
+          { "spellSchool": "SHADOW" }
+        ]
+      },
       "DAL_558": { "source": "cast", "anyClass": true, "playedThisTurn": true, "type": "SPELL" },
       "TLC_430": {
         "source": "cast",

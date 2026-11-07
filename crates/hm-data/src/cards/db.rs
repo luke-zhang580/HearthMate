@@ -2540,13 +2540,30 @@ fn read_cache_meta_at(meta_path: &Path) -> Option<CardsCacheMeta> {
 
 /// 随包的拼装统计快照（`card-support-questions.md` Q3）；读不到或形状不对时为空，拼装候选回落到卡面规则。
 fn load_assemble_pools(dir: &Path) -> AssemblePools {
-    let Ok(file) = std::fs::File::open(dir.join(assemble_pools::SNAPSHOT_FILE)) else {
-        return AssemblePools::default();
+    let path = dir.join(assemble_pools::SNAPSHOT_FILE);
+    let file = match std::fs::File::open(&path) {
+        Ok(file) => file,
+        Err(err) => {
+            if err.kind() != std::io::ErrorKind::NotFound {
+                tracing::warn!(
+                    "[cards] assemble pools snapshot unreadable: {} {err}",
+                    path.display()
+                );
+            }
+            return AssemblePools::default();
+        }
     };
     let reader = flate2::read::GzDecoder::new(std::io::BufReader::new(file));
-    serde_json::from_reader::<_, Value>(reader)
-        .map(|raw| AssemblePools::from_snapshot(&raw))
-        .unwrap_or_default()
+    match serde_json::from_reader::<_, Value>(reader) {
+        Ok(raw) => AssemblePools::from_snapshot(&raw),
+        Err(err) => {
+            tracing::warn!(
+                "[cards] assemble pools snapshot unreadable: {} {err}",
+                path.display()
+            );
+            AssemblePools::default()
+        }
+    }
 }
 
 /// 只看随包快照的 build 号（B4-09）：解压开头 4 KB、找头部的 `"locale"` 与 `"build"`，

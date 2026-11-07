@@ -996,6 +996,23 @@ mod tests {
         assert_eq!(ids("AV_113").len(), 9);
     }
 
+    /// `card-support-questions.md` Q8：魔导师晨拥只重施有派系的法术，七个构筑派系各一支。
+    #[test]
+    fn magister_dawngrasp_keeps_only_spells_with_a_school() {
+        let rules = RuleSet::load(&repo_rules_dir());
+        let schools: Vec<String> = rules
+            .gen_pool_of("AV_200")
+            .and_then(|f| f.any.clone())
+            .unwrap_or_default()
+            .into_iter()
+            .filter_map(|leaf| leaf.spell_school)
+            .collect();
+        assert_eq!(
+            schools,
+            ["ARCANE", "FEL", "FIRE", "FROST", "HOLY", "NATURE", "SHADOW"]
+        );
+    }
+
     /// 卡面写“其他 / 另一 / 不同的”排除同名复制；没写这类限定词的对局内来源不排除。
     #[test]
     fn same_name_copies_follow_the_card_wording() {
