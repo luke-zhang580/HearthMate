@@ -23,7 +23,7 @@
 //!
 //! `--run` 会编译并跑整套测试，属重型任务：共享开发机上先 `export HM_HEAVY=<全机锁脚本>`，每套 cargo test
 //! 各自经它排一次锁；或整条命令经它跑。Windows 上 `--run` 先把正在运行的 `<target>/<profile>/xtask.exe`
-//! 改名挪开（见 [`move_exe_aside`]），否则 workspace 套重新链接 xtask 时覆盖不了它。
+//! 改名挪开（见 [`move_exe_aside`]），否则 workspace 套重新链接 xtask 时覆盖不了它；跑完由 [`settle_moved_exe`] 收尾。
 //!
 //! 退出码：0 = 达标；1 = 有问题（逐条打印）；2 = 参数错。
 
@@ -357,12 +357,56 @@ fn move_exe_aside(exe: &Path, pid: u32) -> crate::Result<Option<MovedAside>> {
     }))
 }
 
-/// cargo 没在原位置重新产出（编译失败等）就挪回去，免得下一次 `cargo xtask` 找不到。
-fn restore_if_missing(moved: &MovedAside) -> crate::Result<()> {
-    if !moved.exe.exists() {
-        std::fs::rename(&moved.aside, &moved.exe)?;
+/// 挪开的 exe 跑完之后的去向（[`settle_moved_exe`]）。
+#[derive(Debug, PartialEq)]
+enum Settled {
+    /// cargo 没在原位置重新产出（编译失败、这几套没重链 xtask），旧份挪回原位
+    Restored,
+    /// cargo 重新产出了，旧份已删
+    Removed,
+    /// cargo 重新产出了，旧份删不掉（说明）；留给下一轮的 [`move_exe_aside`]
+    Kept(String),
+    /// 没重新产出，挪回也失败了（问题）
+    RestoreFailed(String),
+}
+
+/// 跑完当场收尾：cargo 在原位置重新产出了就删掉旧份，没产出就挪回去，免得下一次 `cargo xtask` 找不到。
+/// 旧份通常就是本进程（经 pre-push 跑时还有 pre-push 进程）的映像：Windows 只许改名、不许删正在运行的 exe，
+/// 这时删不掉，只记一句、不算问题。
+fn settle_moved_exe(moved: &MovedAside) -> Settled {
+    if moved.exe.exists() {
+        return match std::fs::remove_file(&moved.aside) {
+            Ok(()) => Settled::Removed,
+            Err(err) => Settled::Kept(format!(
+                "挪开的 {} 本次删不掉（{err}），下次 --run 时清",
+                moved.aside.display()
+            )),
+        };
     }
-    Ok(())
+    match std::fs::rename(&moved.aside, &moved.exe) {
+        Ok(()) => Settled::Restored,
+        Err(err) => Settled::RestoreFailed(format!(
+            "把 {} 挪回 {} 失败：{err}",
+            moved.aside.display(),
+            moved.exe.display()
+        )),
+    }
+}
+
+/// 最终的问题清单：测试结果在前；跑测试中途出错（cargo 起不来等）记一条接在后面，已判出的测试问题照样保留；
+/// 挪回失败另起一条排在最后。两者都失败时都看得到，谁也不盖掉谁。
+fn final_problems(
+    mut problems: Vec<String>,
+    judged: crate::Result<()>,
+    settled: Option<Settled>,
+) -> Vec<String> {
+    if let Err(err) = judged {
+        problems.push(format!("跑测试中途出错：{err}"));
+    }
+    if let Some(Settled::RestoreFailed(problem)) = settled {
+        problems.push(problem);
+    }
+    problems
 }
 
 fn summary_line(suite: &Suite, t: &Tally) -> String {
@@ -512,10 +556,11 @@ pub fn run(args: &[String]) -> crate::Result<ExitCode> {
         None
     };
     let judged = judge_suites(&root, &picked, args.log.as_deref(), &mut problems);
-    if let Some(moved) = &moved {
-        restore_if_missing(moved)?;
+    let settled = moved.as_ref().map(settle_moved_exe);
+    if let Some(Settled::Kept(note)) = &settled {
+        println!("[min-tests] {note}");
     }
-    judged?;
+    let problems = final_problems(problems, judged, settled);
     if problems.is_empty() {
         println!("[min-tests] ok");
         return Ok(ExitCode::SUCCESS);
@@ -695,7 +740,7 @@ test result: ok. 0 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; fini
     }
 
     /// 只挪 cargo 产出目录里的那份：改名到 `<名>.<pid>.old`、删掉上一轮留下的旧份、别的文件不动；
-    /// cargo 没重新产出时挪回；拷到产出目录之外的 runner 不动。
+    /// 跑完 cargo 没重新产出就挪回，重新产出了就当场删掉旧份；拷到产出目录之外的 runner 不动。
     #[test]
     fn running_exe_is_moved_aside_only_in_cargo_output_dirs() {
         let base = std::env::temp_dir().join(format!("hm-min-tests-aside-{}", std::process::id()));
@@ -718,27 +763,105 @@ test result: ok. 0 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; fini
             "上一轮的旧份删掉"
         );
         assert!(profile.join("xtask.pdb").exists() && profile.join("other.exe.1.old").exists());
-        restore_if_missing(&moved).unwrap();
+        assert_eq!(settle_moved_exe(&moved), Settled::Restored);
         assert_eq!(
             std::fs::read_to_string(&exe).unwrap(),
             "xtask.exe",
             "没重新产出就挪回"
         );
+        assert!(!moved.aside.exists());
 
         let moved = move_exe_aside(&exe, 43).unwrap().unwrap();
         std::fs::write(&exe, "relinked").unwrap();
-        restore_if_missing(&moved).unwrap();
+        assert_eq!(settle_moved_exe(&moved), Settled::Removed);
         assert_eq!(
             std::fs::read_to_string(&exe).unwrap(),
             "relinked",
             "重新产出的不覆盖"
         );
+        assert!(!moved.aside.exists(), "重新产出了就当场删掉旧份");
 
         let runner = base.join("xtask-5cd97574.exe");
         std::fs::write(&runner, "runner").unwrap();
         assert!(move_exe_aside(&runner, 44).unwrap().is_none());
         assert!(runner.exists());
         std::fs::remove_dir_all(&base).unwrap();
+    }
+
+    /// 旧份删不掉（这里用非空目录代替仍在运行的映像）只记一句、两份都留着；没重新产出、旧份又不在了就是挪回失败。
+    #[test]
+    fn unsettled_moved_exe_is_kept_or_reported() {
+        let base = std::env::temp_dir().join(format!("hm-min-tests-settle-{}", std::process::id()));
+        let exe = base.join("xtask.exe");
+        let aside = base.join("xtask.exe.7.old");
+        std::fs::create_dir_all(&aside).unwrap();
+        std::fs::write(aside.join("busy"), "busy").unwrap();
+        std::fs::write(&exe, "relinked").unwrap();
+        let moved = MovedAside {
+            exe: exe.clone(),
+            aside: aside.clone(),
+        };
+        match settle_moved_exe(&moved) {
+            Settled::Kept(note) => {
+                assert!(
+                    note.contains("xtask.exe.7.old") && note.contains("下次 --run 时清"),
+                    "{note}"
+                );
+            }
+            other => panic!("删不掉的旧份应只记一句：{other:?}"),
+        }
+        assert!(exe.exists() && aside.exists());
+
+        std::fs::remove_file(&exe).unwrap();
+        std::fs::remove_dir_all(&aside).unwrap();
+        match settle_moved_exe(&moved) {
+            Settled::RestoreFailed(problem) => {
+                assert!(
+                    problem.contains("xtask.exe.7.old") && problem.contains("挪回"),
+                    "{problem}"
+                );
+            }
+            other => panic!("旧份不在时挪回应失败：{other:?}"),
+        }
+        std::fs::remove_dir_all(&base).unwrap();
+    }
+
+    /// 测试结果在前；中途出错与挪回失败各占一条、排在后面，两者同时出现时都在；旧份删不掉不算问题。
+    #[test]
+    fn final_problems_keep_test_results_first() {
+        let tests = vec!["ws：1 个用例失败".to_string()];
+        assert_eq!(
+            final_problems(
+                tests.clone(),
+                Err("cargo 起不来".into()),
+                Some(Settled::RestoreFailed("把 a 挪回 b 失败".into()))
+            ),
+            [
+                "ws：1 个用例失败",
+                "跑测试中途出错：cargo 起不来",
+                "把 a 挪回 b 失败"
+            ]
+        );
+        assert_eq!(
+            final_problems(
+                tests.clone(),
+                Ok(()),
+                Some(Settled::RestoreFailed("把 a 挪回 b 失败".into()))
+            ),
+            ["ws：1 个用例失败", "把 a 挪回 b 失败"]
+        );
+        assert_eq!(
+            final_problems(Vec::new(), Ok(()), Some(Settled::Kept("删不掉".into()))),
+            Vec::<String>::new()
+        );
+        assert_eq!(
+            final_problems(tests.clone(), Ok(()), Some(Settled::Removed)),
+            tests
+        );
+        assert_eq!(
+            final_problems(Vec::new(), Ok(()), None),
+            Vec::<String>::new()
+        );
     }
 
     /// 仓库里的下限文件合法：两套（根工作区 / hm-ui 原生）都登记了，口径自洽。
