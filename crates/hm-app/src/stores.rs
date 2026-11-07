@@ -569,6 +569,9 @@ pub struct Stores {
     /// 设置 `cnCardsFallback`（[`Stores::apply_proxy`] 同步）。
     cn_fallback_enabled: AtomicBool,
     save_replay_snippets: AtomicBool,
+    /// 持着广播锁做的竞技场轮次视图重建次数（回归测试断言 O(轮次) 的构建不在广播锁内）。
+    #[cfg(test)]
+    arena_builds_locked: std::sync::atomic::AtomicU64,
 }
 
 /// 用户可编辑 / 可被截断的文本文件：字节读 + 退避重试 + 有损解码（B4-13）。
@@ -1017,6 +1020,8 @@ impl Stores {
             cn_fallback: CnCardsFallback::new(),
             cn_fallback_enabled: AtomicBool::new(settings.cn_cards_fallback),
             save_replay_snippets: AtomicBool::new(true),
+            #[cfg(test)]
+            arena_builds_locked: std::sync::atomic::AtomicU64::new(0),
         })
     }
 
@@ -2189,12 +2194,15 @@ impl Stores {
             ArenaRunsRequest::Cached(view) => return view,
             ArenaRunsRequest::Build(work) => work,
         };
+        #[cfg(test)]
+        if under_broadcast_lock() {
+            self.arena_builds_locked.fetch_add(1, Ordering::Relaxed);
+        }
         let rows = &matches.arena;
         self.arena.finish_runs_view(
             work,
             rows,
             &arena_view_builder(cards, &cloud.state, cloud_enabled),
-            under_broadcast_lock(),
         )
     }
 
@@ -2257,11 +2265,11 @@ impl Stores {
     }
     #[cfg(test)]
     pub(crate) fn arena_runs_builds_locked(&self) -> u64 {
-        self.arena.cache_counts().2
+        self.arena_builds_locked.load(Ordering::Relaxed)
     }
     #[cfg(test)]
     pub(crate) fn arena_offer_builds(&self) -> u64 {
-        self.arena.cache_counts().3
+        self.arena.cache_counts().2
     }
 
     /* ─────────────────── 清除战绩 ─────────────────── */
@@ -2543,12 +2551,6 @@ fn arena_stat_bundle(
 #[cfg(test)]
 fn under_broadcast_lock() -> bool {
     crate::lock_order::held_ranks().contains(&LockRank::Broadcaster)
-}
-
-/// 生产构建不记账。
-#[cfg(not(test))]
-fn under_broadcast_lock() -> bool {
-    false
 }
 
 /// 写盘退避（B4-11）：下次允许尝试的时刻。

@@ -643,7 +643,7 @@ mod tests {
                     classes_normal: None,
                     classes_underground: None,
                 };
-                service.finish_runs_view(work, &[], &builder, false)
+                service.finish_runs_view(work, &[], &builder)
             }
         };
         (view.payload().len(), view.season.games)

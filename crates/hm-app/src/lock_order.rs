@@ -31,7 +31,8 @@ pub enum LockRank {
     /// 广播水位 + 串行化锁（`AppContext::broadcast`，AR-14；IR2-A-08 入秩）：帧装配持着它采数据面
     /// （全部存储锁）、引擎、`Ctx`、FrameHub；**持着任何存储锁 / 引擎 / `Ctx` 都不得取它**
     Broadcaster,
-    /// 引擎夹具交换闸（仅测试）。生产引擎为专用线程单写者，不取这把锁。
+    /// 引擎夹具交换闸（测试借出引擎时串行化）。生产引擎为专用线程单写者，没有这把锁。
+    #[cfg(test)]
     Engine,
     DeckLib,
     /// 品质档案的落盘串行闸（C1-06）：持着它短持 `quality` 取作业、锁外写盘、再短持 `quality` 记账
@@ -60,7 +61,8 @@ pub enum LockRank {
 }
 
 impl LockRank {
-    /// 全部秩，按取锁顺序。
+    /// 全部秩，按取锁顺序（自检用例据此核对声明顺序与字段名唯一）。
+    #[cfg(test)]
     pub const ALL: [LockRank; 17] = [
         LockRank::SettingsSerial,
         LockRank::SettingsIo,
@@ -88,6 +90,7 @@ impl LockRank {
             LockRank::SettingsSerial => "settings_serial",
             LockRank::SettingsIo => "settings_io",
             LockRank::Broadcaster => "broadcast",
+            #[cfg(test)]
             LockRank::Engine => "engine",
             LockRank::DeckLib => "deck_lib",
             LockRank::QualityIo => "quality_io",

@@ -43,7 +43,6 @@ pub(super) struct ArenaCache {
     rows: Option<Arc<ArenaRowCache>>,
     builds: u64,
     scored: u64,
-    builds_locked: u64,
     offer: Option<(String, Option<hm_core::types::ArenaOfferVM>)>,
     offer_builds: u64,
 }
@@ -104,7 +103,6 @@ impl ArenaService {
         work: ArenaRunsBuild,
         matches: &[ArenaMatchRow],
         builder: &ArenaViewBuilder<'_>,
-        under_broadcast: bool,
     ) -> Arc<ArenaRunsView> {
         let built_rows = build_rows(
             &work.runs,
@@ -137,7 +135,6 @@ impl ArenaService {
                 return Arc::clone(view);
             }
         }
-        cache.builds_locked += u64::from(under_broadcast);
         cache.runs = Some((work.key, Arc::clone(&built)));
         cache.rows = Some(Arc::new(rows_cache));
         cache.builds += 1;
@@ -199,12 +196,12 @@ impl ArenaService {
         offer
     }
 
-    /// 既有集成性能断言共享服务计数；不暴露可变缓存。
+    /// 既有集成性能断言共享服务计数（轮次视图重建、逐轮评分、三选一评分）；不暴露可变缓存。
     #[cfg(any(test, feature = "test-support"))]
     #[doc(hidden)]
-    pub fn cache_counts(&self) -> (u64, u64, u64, u64) {
+    pub fn cache_counts(&self) -> (u64, u64, u64) {
         let c = lock(&self.cache);
-        (c.builds, c.scored, c.builds_locked, c.offer_builds)
+        (c.builds, c.scored, c.offer_builds)
     }
 }
 

@@ -383,25 +383,24 @@ impl ClipboardWatch {
 
 /* ───────────────────────────── 设置到达序 ───────────────────────────── */
 
-/// 可注入的墙钟（C1-09）。生产恒为系统时钟；测试经 `AppContext::set_clock` 钉到固定时刻。
+/// 测试钉住的墙钟（C1-09）：`AppContext::set_clock` 写入，[`AppContext::now_ms`] 钉住时读它。
 ///
 /// 全原子、锁外：编排层每拍都要问一次「现在」，不值得为它加锁。
+#[cfg(test)]
 #[derive(Debug, Default)]
 struct ClockCell {
     pinned: AtomicBool,
     fixed_ms: AtomicI64,
 }
 
+#[cfg(test)]
 impl ClockCell {
-    fn now_ms(&self) -> i64 {
-        if self.pinned.load(Ordering::Acquire) {
-            self.fixed_ms.load(Ordering::Acquire)
-        } else {
-            hm_data::clock::system_now_ms()
-        }
+    fn pinned_ms(&self) -> Option<i64> {
+        self.pinned
+            .load(Ordering::Acquire)
+            .then(|| self.fixed_ms.load(Ordering::Acquire))
     }
 
-    #[cfg(test)]
     fn set(&self, clock: hm_data::clock::Clock) {
         match clock {
             hm_data::clock::Clock::System => self.pinned.store(false, Ordering::Release),
@@ -430,7 +429,8 @@ pub struct AppContext {
     inner: crate::lock_order::OrderedMutex<ShellState>,
     /// 对局引擎的有界命令入口与发布快照。生产调用不借出引擎，不等待窗口或设置锁。
     engine: Arc<crate::engine_host::EngineHost>,
-    /// 墙钟（C1-09：编排层的「现在」从这里取，测试可钉住）。
+    /// 测试钉住的墙钟（C1-09）。
+    #[cfg(test)]
     clock: ClockCell,
     /// 广播水位 + **串行化锁**（AR-14）。
     ///
@@ -545,6 +545,7 @@ impl AppContext {
                 },
             ),
             engine,
+            #[cfg(test)]
             clock: ClockCell::default(),
             broadcast: crate::lock_order::OrderedMutex::new(
                 crate::lock_order::LockRank::Broadcaster,
@@ -620,10 +621,14 @@ impl AppContext {
         &self.engine
     }
 
-    /// 编排层的「现在」（epoch ms，C1-09：生产是系统时钟，测试可经 `AppContext::set_clock` 钉住）。
+    /// 编排层的「现在」（epoch ms，C1-09：系统时钟；测试可经 `AppContext::set_clock` 钉住）。
     #[must_use]
     pub fn now_ms(&self) -> i64 {
-        self.clock.now_ms()
+        #[cfg(test)]
+        if let Some(ms) = self.clock.pinned_ms() {
+            return ms;
+        }
+        hm_data::clock::system_now_ms()
     }
 
     /// 换时钟源（测试钉固定时刻；`Clock::System` 复原）。
