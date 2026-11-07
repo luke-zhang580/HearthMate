@@ -22,7 +22,13 @@ version 的读类符号，没有 `WriteProcessMemory` / `VirtualAllocEx` / `Crea
 [unityspy](https://github.com/hackf5/unityspy)（MIT）的 AssemblyImageFactory / MonoLibraryOffsets，
 竞技场读取参考 Zero to Heroes 以 MIT 开源的 [unity-spy-.net4.5](https://github.com/Zero-to-Heroes/unity-spy-.net4.5)
 中 `HearthstoneLib/ArenaInfoReader` 的游戏字段路径与偏移值，为独立 Rust 实现，不包含 Firestone 应用本体代码。
-来源与许可全文见根目录 `NOTICE`、`THIRD-PARTY-NOTICES.txt`。
+另两处参照（都只对照字段路径与读取顺序，代码同为独立实现，未逐行移植）：对局中的拼装界面读取
+（`hs/assemble.rs`）对照 [Hearthstone Deck Tracker](https://github.com/HearthSim/Hearthstone-Deck-Tracker) v1.59.8 的
+`AssembleStateWatcher` / `GetAssembleChoice`；`hs.rs` 里若干游戏对象字段路径（如 `m_entityDef.m_cardIdInternal`、
+`m_netCache.valueSlots`）参照 HearthSim 的 HearthMirror。**HDT 源码公开但未附开源许可证**（仓库 README：
+「Copyright © HearthSim. All Rights Reserved.」，2026-11-07 查）；HearthMirror 的 HearthSim 仓库 2026-11-07 查已不可访问
+（404），许可证无法核对——二者与 Firestone 同列公开发行前须核实或取得许可的参照来源。
+来源与许可全文见根目录 `NOTICE`（第 4、5 节）、`THIRD-PARTY-NOTICES.txt`。
 
 ## 架构
 

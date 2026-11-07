@@ -26,6 +26,35 @@
   `package-lock.json` 记的 integrity 为
   `sha512-6uylO+T4gVLuaOOkFBnvGUSX9YTpMcDcVzC56InEYIgC5HuYp2m8aOtLrG+SpZvfUDT91RsXVGHa/adLfqg/LQ==`。
 
+**许可与署名**：`@firestone-hs/reference-data` 以 MIT 许可证发布——这是包 `package.json` 的 `license`
+字段所声明的；3.0.211 的 tarball 与上游仓库 `Zero-to-Heroes/hs-reference-data` 都**没有附** LICENSE 文件或
+版权行（2026-11-07 查）。本夹具是该包 `dist/enums/race.js` 的原样固化，属 MIT 要求保留声明的"substantial
+portion"，因此在此按发布方署名并附许可原文；它只用于测试对拍，不进安装包（根目录 `NOTICE` 第 5 节同口径）。
+
+```text
+MIT License
+
+Copyright (c) Zero to Heroes (publisher of @firestone-hs/reference-data; the package carries no copyright line)
+
+Permission is hereby granted, free of charge, to any person obtaining a copy
+of this software and associated documentation files (the "Software"), to deal
+in the Software without restriction, including without limitation the rights
+to use, copy, modify, merge, publish, distribute, sublicense, and/or sell
+copies of the Software, and to permit persons to whom the Software is
+furnished to do so, subject to the following conditions:
+
+The above copyright notice and this permission notice shall be included in all
+copies or substantial portions of the Software.
+
+THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR
+IMPLIED, INCLUDING BUT NOT LIMITED TO THE WARRANTIES OF MERCHANTABILITY,
+FITNESS FOR A PARTICULAR PURPOSE AND NONINFRINGEMENT. IN NO EVENT SHALL THE
+AUTHORS OR COPYRIGHT HOLDERS BE LIABLE FOR ANY CLAIM, DAMAGES OR OTHER
+LIABILITY, WHETHER IN AN ACTION OF CONTRACT, TORT OR OTHERWISE, ARISING FROM,
+OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE
+SOFTWARE.
+```
+
 **什么时候刷新**：游戏加了新的战棋部落（`BG_TRIBE_RACES` 要加名字），或 Firestone 发布了新的
 reference-data、`Race` 枚举有变化时。**不会自动更新**：夹具不刷新，对拍就一直停在旧版本上。
 
