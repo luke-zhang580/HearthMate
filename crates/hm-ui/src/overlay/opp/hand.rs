@@ -311,7 +311,7 @@ fn aged_text(tr: Tr, c: &OppHandCardVM) -> Option<String> {
 fn hand_marks(tr: Tr, c: &OppHandCardVM) -> Vec<(&'static str, String)> {
     let on = |v: Option<bool>| v == Some(true);
     let buffs = c.buffs.as_deref().unwrap_or_default().len();
-    let source = c.source_kind.unwrap_or_default();
+    let source = c.source_kind;
     let mut marks: Vec<(&'static str, String)> = Vec::new();
     match source {
         OppHandSource::Created if c.opening_coin != Some(true) => {
@@ -349,7 +349,7 @@ fn hand_tip_rows(
     turn: OppHandTurnKind,
     pool: Option<&str>,
 ) -> Vec<(String, String)> {
-    let source = c.source_kind.unwrap_or_default();
+    let source = c.source_kind;
     let source_key = if c.opening_coin == Some(true) {
         "overlay.oppHandCoinSource"
     } else {
@@ -541,7 +541,7 @@ mod tests {
             name: Some(name.to_owned()),
             cost: Some(cost),
             known: Some(true),
-            source_kind: Some(OppHandSource::Drawn),
+            source_kind: OppHandSource::Drawn,
             origin: OppHandOrigin::Drawn,
             turn_label: turn(1),
             ..OppHandCardVM::default()
@@ -564,7 +564,7 @@ mod tests {
         let tr = zh();
         let start = OppHandCardVM {
             turn_label: Some(OppHandTurnLabelVM::default()),
-            source_kind: Some(OppHandSource::Start),
+            source_kind: OppHandSource::Start,
             ..known("A", "火球术", 4)
         };
         assert_eq!(hand_row(tr, &start).right, "起手");
@@ -581,7 +581,7 @@ mod tests {
             .contains(&("抽到".to_owned(), "由 奥术智慧 抽到".to_owned())));
         assert_eq!(drawn_row.card_id.as_deref(), Some("B"));
         let created = OppHandCardVM {
-            source_kind: Some(OppHandSource::Created),
+            source_kind: OppHandSource::Created,
             turn_label: turn(4),
             creator_name: Some("砰砰博士".to_owned()),
             ..OppHandCardVM::default()
@@ -614,7 +614,7 @@ mod tests {
         assert!(k.marks.is_empty());
 
         let created = OppHandCardVM {
-            source_kind: Some(OppHandSource::Created),
+            source_kind: OppHandSource::Created,
             turn_label: turn(4),
             creator_name: Some("砰砰博士".to_owned()),
             ..OppHandCardVM::default()
@@ -684,7 +684,7 @@ mod tests {
     fn many_marks_overflow_into_more() {
         let tr = zh();
         let card = OppHandCardVM {
-            source_kind: Some(OppHandSource::Created),
+            source_kind: OppHandSource::Created,
             forged: Some(true),
             gift: Some(true),
             buffs: Some(vec![
@@ -725,7 +725,7 @@ mod tests {
         let tr = zh();
         let card = OppHandCardVM {
             prepared: Some(true),
-            source_kind: Some(OppHandSource::Drawn),
+            source_kind: OppHandSource::Drawn,
             turn_label: turn(2),
             ..OppHandCardVM::default()
         };
@@ -741,7 +741,7 @@ mod tests {
     fn pool_tag_label_and_fallback() {
         let tr = zh();
         let card = OppHandCardVM {
-            source_kind: Some(OppHandSource::Created),
+            source_kind: OppHandSource::Created,
             turn_label: turn(2),
             pool_key: Some("CONCOCTIONS".to_owned()),
             ..OppHandCardVM::default()
@@ -762,7 +762,7 @@ mod tests {
     fn markers_and_stolen_source() {
         let tr = zh();
         let card = OppHandCardVM {
-            source_kind: Some(OppHandSource::Stolen),
+            source_kind: OppHandSource::Stolen,
             markers: Some(vec![TrackedMechanic::Taunt, TrackedMechanic::Deathrattle]),
             ..known("S", "石化蜥蜴", 2)
         };
@@ -801,7 +801,7 @@ mod tests {
     #[test]
     fn only_unknown_cards_without_pools_are_packed() {
         let unknown = OppHandCardVM {
-            source_kind: Some(OppHandSource::Drawn),
+            source_kind: OppHandSource::Drawn,
             turn_label: turn(2),
             ..OppHandCardVM::default()
         };
@@ -839,7 +839,7 @@ mod tests {
     fn chip_keeps_turn_source_and_tip() {
         let tr = zh();
         let created = OppHandCardVM {
-            source_kind: Some(OppHandSource::Created),
+            source_kind: OppHandSource::Created,
             turn_label: turn(4),
             creator_name: Some("砰砰博士".to_owned()),
             aged: Some(true),
@@ -852,7 +852,7 @@ mod tests {
         assert_eq!(chip.text, "回合 4");
         assert_eq!(chip.kv, hand_row(tr, &created).kv);
         let start = OppHandCardVM {
-            source_kind: Some(OppHandSource::Start),
+            source_kind: OppHandSource::Start,
             turn_label: Some(OppHandTurnLabelVM::default()),
             ..OppHandCardVM::default()
         };

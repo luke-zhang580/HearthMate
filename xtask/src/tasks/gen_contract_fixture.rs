@@ -619,7 +619,7 @@ const STATE_TEMPLATE: &str = r##"{
         },
         "meta": {
           "line": {
-            "key": "status.row.text",
+            "key": "status.health.errors",
             "vars": {
               "n": {
                 "num": 2.5
@@ -632,10 +632,10 @@ const STATE_TEMPLATE: &str = r##"{
             "raw": "raw",
             "parts": [
               {
-                "key": "misc.part"
+                "key": "misc.other"
               }
             ],
-            "sepKey": "misc.sep",
+            "sepKey": "list.sep",
             "sep": " · ",
             "format": "clock",
             "num": 1.5
@@ -686,7 +686,7 @@ const STATE_TEMPLATE: &str = r##"{
             },
             "meta": {
               "line": {
-                "key": "status.row.text",
+                "key": "status.health.errors",
                 "vars": {
                   "n": {
                     "num": 2.5
@@ -699,10 +699,10 @@ const STATE_TEMPLATE: &str = r##"{
                 "raw": "raw",
                 "parts": [
                   {
-                    "key": "misc.part"
+                    "key": "misc.other"
                   }
                 ],
-                "sepKey": "misc.sep",
+                "sepKey": "list.sep",
                 "sep": " · ",
                 "format": "clock",
                 "num": 1.5
@@ -751,7 +751,7 @@ const STATE_TEMPLATE: &str = r##"{
         "sourceKind": "stolen",
         "costDelta": "down",
         "turnLabel": {
-          "key": "status.row.text",
+          "key": "status.health.errors",
           "vars": {
             "n": {
               "num": 2.5
@@ -764,10 +764,10 @@ const STATE_TEMPLATE: &str = r##"{
           "raw": "raw",
           "parts": [
             {
-              "key": "misc.part"
+              "key": "misc.other"
             }
           ],
-          "sepKey": "misc.sep",
+          "sepKey": "list.sep",
           "sep": " · ",
           "format": "clock",
           "num": 1.5
@@ -784,7 +784,7 @@ const STATE_TEMPLATE: &str = r##"{
         },
         "keywords": [
           {
-            "key": "marker.CORRUPTED_CARD",
+            "key": "overlay.oppHandAged",
             "vars": {
               "n": {
                 "num": 2.5
@@ -797,10 +797,10 @@ const STATE_TEMPLATE: &str = r##"{
             "raw": "raw",
             "parts": [
               {
-                "key": "misc.part"
+                "key": "misc.other"
               }
             ],
-            "sepKey": "misc.sep",
+            "sepKey": "list.sep",
             "sep": " · ",
             "format": "clock",
             "num": 1.5
@@ -816,7 +816,7 @@ const STATE_TEMPLATE: &str = r##"{
     "record": {
       "w": 7,
       "l": 3,
-      "rate": 0.7,
+      "rate": 70,
       "rateTone": "wr-high"
     },
     "topKnown": [
@@ -836,7 +836,7 @@ const STATE_TEMPLATE: &str = r##"{
         "source": "dredge",
         "position": "top",
         "sourceText": {
-          "key": "status.row.text",
+          "key": "status.health.errors",
           "vars": {
             "n": {
               "num": 2.5
@@ -849,16 +849,16 @@ const STATE_TEMPLATE: &str = r##"{
           "raw": "raw",
           "parts": [
             {
-              "key": "misc.part"
+              "key": "misc.other"
             }
           ],
-          "sepKey": "misc.sep",
+          "sepKey": "list.sep",
           "sep": " · ",
           "format": "clock",
           "num": 1.5
         },
         "positionText": {
-          "key": "status.row.text",
+          "key": "status.health.errors",
           "vars": {
             "n": {
               "num": 2.5
@@ -871,10 +871,10 @@ const STATE_TEMPLATE: &str = r##"{
           "raw": "raw",
           "parts": [
             {
-              "key": "misc.part"
+              "key": "misc.other"
             }
           ],
-          "sepKey": "misc.sep",
+          "sepKey": "list.sep",
           "sep": " · ",
           "format": "clock",
           "num": 1.5
@@ -898,7 +898,7 @@ const STATE_TEMPLATE: &str = r##"{
         "source": "joust",
         "position": 3,
         "sourceText": {
-          "key": "status.row.text",
+          "key": "status.health.errors",
           "vars": {
             "n": {
               "num": 2.5
@@ -911,16 +911,16 @@ const STATE_TEMPLATE: &str = r##"{
           "raw": "raw",
           "parts": [
             {
-              "key": "misc.part"
+              "key": "misc.other"
             }
           ],
-          "sepKey": "misc.sep",
+          "sepKey": "list.sep",
           "sep": " · ",
           "format": "clock",
           "num": 1.5
         },
         "positionText": {
-          "key": "status.row.text",
+          "key": "status.health.errors",
           "vars": {
             "n": {
               "num": 2.5
@@ -933,10 +933,10 @@ const STATE_TEMPLATE: &str = r##"{
           "raw": "raw",
           "parts": [
             {
-              "key": "misc.part"
+              "key": "misc.other"
             }
           ],
-          "sepKey": "misc.sep",
+          "sepKey": "list.sep",
           "sep": " · ",
           "format": "clock",
           "num": 1.5
@@ -950,7 +950,7 @@ const STATE_TEMPLATE: &str = r##"{
     "oddsColumn": true,
     "metaNotes": {
       "sample": {
-        "key": "status.row.text",
+        "key": "status.health.errors",
         "vars": {
           "n": {
             "num": 2.5
@@ -963,16 +963,16 @@ const STATE_TEMPLATE: &str = r##"{
         "raw": "raw",
         "parts": [
           {
-            "key": "misc.part"
+            "key": "misc.other"
           }
         ],
-        "sepKey": "misc.sep",
+        "sepKey": "list.sep",
         "sep": " · ",
         "format": "clock",
         "num": 1.5
       },
       "cloud": {
-        "key": "status.row.text",
+        "key": "status.health.errors",
         "vars": {
           "n": {
             "num": 2.5
@@ -985,16 +985,16 @@ const STATE_TEMPLATE: &str = r##"{
         "raw": "raw",
         "parts": [
           {
-            "key": "misc.part"
+            "key": "misc.other"
           }
         ],
-        "sepKey": "misc.sep",
+        "sepKey": "list.sep",
         "sep": " · ",
         "format": "clock",
         "num": 1.5
       },
       "cloudUnsliced": {
-        "key": "status.row.text",
+        "key": "status.health.errors",
         "vars": {
           "n": {
             "num": 2.5
@@ -1007,10 +1007,10 @@ const STATE_TEMPLATE: &str = r##"{
         "raw": "raw",
         "parts": [
           {
-            "key": "misc.part"
+            "key": "misc.other"
           }
         ],
-        "sepKey": "misc.sep",
+        "sepKey": "list.sep",
         "sep": " · ",
         "format": "clock",
         "num": 1.5
@@ -1135,7 +1135,7 @@ const STATE_TEMPLATE: &str = r##"{
         },
         "meta": {
           "line": {
-            "key": "status.row.text",
+            "key": "status.health.errors",
             "vars": {
               "n": {
                 "num": 2.5
@@ -1148,10 +1148,10 @@ const STATE_TEMPLATE: &str = r##"{
             "raw": "raw",
             "parts": [
               {
-                "key": "misc.part"
+                "key": "misc.other"
               }
             ],
-            "sepKey": "misc.sep",
+            "sepKey": "list.sep",
             "sep": " · ",
             "format": "clock",
             "num": 1.5
@@ -1169,8 +1169,6 @@ const STATE_TEMPLATE: &str = r##"{
     "archetype": {
       "name": "奥秘法",
       "matchedCount": 12,
-      "confidence": 0.82,
-      "ambiguous": false,
       "historyGames": 9,
       "cloudKey": "secret-mage",
       "cloudWr": {
@@ -1220,7 +1218,7 @@ const STATE_TEMPLATE: &str = r##"{
         "source": "reveal",
         "position": "bottom",
         "sourceText": {
-          "key": "status.row.text",
+          "key": "status.health.errors",
           "vars": {
             "n": {
               "num": 2.5
@@ -1233,16 +1231,16 @@ const STATE_TEMPLATE: &str = r##"{
           "raw": "raw",
           "parts": [
             {
-              "key": "misc.part"
+              "key": "misc.other"
             }
           ],
-          "sepKey": "misc.sep",
+          "sepKey": "list.sep",
           "sep": " · ",
           "format": "clock",
           "num": 1.5
         },
         "positionText": {
-          "key": "status.row.text",
+          "key": "status.health.errors",
           "vars": {
             "n": {
               "num": 2.5
@@ -1255,10 +1253,10 @@ const STATE_TEMPLATE: &str = r##"{
           "raw": "raw",
           "parts": [
             {
-              "key": "misc.part"
+              "key": "misc.other"
             }
           ],
-          "sepKey": "misc.sep",
+          "sepKey": "list.sep",
           "sep": " · ",
           "format": "clock",
           "num": 1.5
@@ -1355,7 +1353,7 @@ const STATE_TEMPLATE: &str = r##"{
     "streamerMaskUntil": 1758268020000,
     "myHeroKeywords": [
       {
-        "key": "marker.CORRUPTED_CARD",
+        "key": "overlay.oppHandAged",
         "vars": {
           "n": {
             "num": 2.5
@@ -1368,10 +1366,10 @@ const STATE_TEMPLATE: &str = r##"{
         "raw": "raw",
         "parts": [
           {
-            "key": "misc.part"
+            "key": "misc.other"
           }
         ],
-        "sepKey": "misc.sep",
+        "sepKey": "list.sep",
         "sep": " · ",
         "format": "clock",
         "num": 1.5
@@ -1379,7 +1377,7 @@ const STATE_TEMPLATE: &str = r##"{
     ],
     "oppHeroKeywords": [
       {
-        "key": "marker.CORRUPTED_CARD",
+        "key": "overlay.oppHandAged",
         "vars": {
           "n": {
             "num": 2.5
@@ -1392,10 +1390,10 @@ const STATE_TEMPLATE: &str = r##"{
         "raw": "raw",
         "parts": [
           {
-            "key": "misc.part"
+            "key": "misc.other"
           }
         ],
-        "sepKey": "misc.sep",
+        "sepKey": "list.sep",
         "sep": " · ",
         "format": "clock",
         "num": 1.5
@@ -1607,7 +1605,7 @@ const STATE_TEMPLATE: &str = r##"{
         },
         "keywords": [
           {
-            "key": "marker.CORRUPTED_CARD",
+            "key": "overlay.oppHandAged",
             "vars": {
               "n": {
                 "num": 2.5
@@ -1620,10 +1618,10 @@ const STATE_TEMPLATE: &str = r##"{
             "raw": "raw",
             "parts": [
               {
-                "key": "misc.part"
+                "key": "misc.other"
               }
             ],
-            "sepKey": "misc.sep",
+            "sepKey": "list.sep",
             "sep": " · ",
             "format": "clock",
             "num": 1.5
@@ -1681,7 +1679,7 @@ const STATE_TEMPLATE: &str = r##"{
         },
         "keywords": [
           {
-            "key": "marker.CORRUPTED_CARD",
+            "key": "overlay.oppHandAged",
             "vars": {
               "n": {
                 "num": 2.5
@@ -1694,10 +1692,10 @@ const STATE_TEMPLATE: &str = r##"{
             "raw": "raw",
             "parts": [
               {
-                "key": "misc.part"
+                "key": "misc.other"
               }
             ],
-            "sepKey": "misc.sep",
+            "sepKey": "list.sep",
             "sep": " · ",
             "format": "clock",
             "num": 1.5
@@ -1724,7 +1722,7 @@ const STATE_TEMPLATE: &str = r##"{
         "cooldown": 1,
         "uses": 2,
         "atkDurability": {
-          "key": "status.row.text",
+          "key": "status.health.errors",
           "vars": {
             "n": {
               "num": 2.5
@@ -1737,10 +1735,10 @@ const STATE_TEMPLATE: &str = r##"{
           "raw": "raw",
           "parts": [
             {
-              "key": "misc.part"
+              "key": "misc.other"
             }
           ],
-          "sepKey": "misc.sep",
+          "sepKey": "list.sep",
           "sep": " · ",
           "format": "clock",
           "num": 1.5
@@ -1758,7 +1756,7 @@ const STATE_TEMPLATE: &str = r##"{
         },
         "keywords": [
           {
-            "key": "marker.CORRUPTED_CARD",
+            "key": "overlay.oppHandAged",
             "vars": {
               "n": {
                 "num": 2.5
@@ -1771,10 +1769,10 @@ const STATE_TEMPLATE: &str = r##"{
             "raw": "raw",
             "parts": [
               {
-                "key": "misc.part"
+                "key": "misc.other"
               }
             ],
-            "sepKey": "misc.sep",
+            "sepKey": "list.sep",
             "sep": " · ",
             "format": "clock",
             "num": 1.5
@@ -1804,7 +1802,7 @@ const STATE_TEMPLATE: &str = r##"{
         "cooldown": 0,
         "uses": 1,
         "atkDurability": {
-          "key": "status.row.text",
+          "key": "status.health.errors",
           "vars": {
             "n": {
               "num": 2.5
@@ -1817,10 +1815,10 @@ const STATE_TEMPLATE: &str = r##"{
           "raw": "raw",
           "parts": [
             {
-              "key": "misc.part"
+              "key": "misc.other"
             }
           ],
-          "sepKey": "misc.sep",
+          "sepKey": "list.sep",
           "sep": " · ",
           "format": "clock",
           "num": 1.5
@@ -1838,7 +1836,7 @@ const STATE_TEMPLATE: &str = r##"{
         },
         "keywords": [
           {
-            "key": "marker.CORRUPTED_CARD",
+            "key": "overlay.oppHandAged",
             "vars": {
               "n": {
                 "num": 2.5
@@ -1851,10 +1849,10 @@ const STATE_TEMPLATE: &str = r##"{
             "raw": "raw",
             "parts": [
               {
-                "key": "misc.part"
+                "key": "misc.other"
               }
             ],
-            "sepKey": "misc.sep",
+            "sepKey": "list.sep",
             "sep": " · ",
             "format": "clock",
             "num": 1.5
@@ -2178,7 +2176,7 @@ const STATE_TEMPLATE: &str = r##"{
       "firstWarn": "st-cards",
       "firstUnknown": "st-mem",
       "pill": {
-        "key": "status.pill.err",
+        "key": "status.health.pending",
         "n": 1,
         "plural": false
       }
@@ -2191,7 +2189,7 @@ const STATE_TEMPLATE: &str = r##"{
           "group": "game",
           "tone": "err",
           "text": {
-            "key": "status.row.text",
+            "key": "status.health.errors",
             "vars": {
               "n": {
                 "num": 2.5
@@ -2204,16 +2202,16 @@ const STATE_TEMPLATE: &str = r##"{
             "raw": "raw",
             "parts": [
               {
-                "key": "misc.part"
+                "key": "misc.other"
               }
             ],
-            "sepKey": "misc.sep",
+            "sepKey": "list.sep",
             "sep": " · ",
             "format": "clock",
             "num": 1.5
           },
           "tipRaw": {
-            "key": "status.row.text",
+            "key": "status.health.errors",
             "vars": {
               "n": {
                 "num": 2.5
@@ -2226,10 +2224,10 @@ const STATE_TEMPLATE: &str = r##"{
             "raw": "raw",
             "parts": [
               {
-                "key": "misc.part"
+                "key": "misc.other"
               }
             ],
-            "sepKey": "misc.sep",
+            "sepKey": "list.sep",
             "sep": " · ",
             "format": "clock",
             "num": 1.5
@@ -2237,9 +2235,9 @@ const STATE_TEMPLATE: &str = r##"{
           "actions": [
             {
               "kind": "deepLink",
-              "labelKey": "status.fix.open",
+              "labelKey": "act.manualPath",
               "anchor": "set-hspath",
-              "messageKey": "status.fix.done"
+              "messageKey": "status.localUnresolved.why"
             }
           ]
         }
@@ -2248,7 +2246,7 @@ const STATE_TEMPLATE: &str = r##"{
         {
           "group": "game",
           "text": {
-            "key": "status.row.text",
+            "key": "status.health.errors",
             "vars": {
               "n": {
                 "num": 2.5
@@ -2261,10 +2259,10 @@ const STATE_TEMPLATE: &str = r##"{
             "raw": "raw",
             "parts": [
               {
-                "key": "misc.part"
+                "key": "misc.other"
               }
             ],
-            "sepKey": "misc.sep",
+            "sepKey": "list.sep",
             "sep": " · ",
             "format": "clock",
             "num": 1.5
@@ -2274,7 +2272,7 @@ const STATE_TEMPLATE: &str = r##"{
       "hero": {
         "tone": "err",
         "lead": {
-          "key": "status.row.text",
+          "key": "status.health.errors",
           "vars": {
             "n": {
               "num": 2.5
@@ -2287,10 +2285,10 @@ const STATE_TEMPLATE: &str = r##"{
           "raw": "raw",
           "parts": [
             {
-              "key": "misc.part"
+              "key": "misc.other"
             }
           ],
-          "sepKey": "misc.sep",
+          "sepKey": "list.sep",
           "sep": " · ",
           "format": "clock",
           "num": 1.5
@@ -2298,15 +2296,15 @@ const STATE_TEMPLATE: &str = r##"{
         "fixes": [
           {
             "kind": "recheck",
-            "labelKey": "status.recheck",
+            "labelKey": "act.retry",
             "anchor": "st-hspath",
-            "messageKey": "status.recheck.done"
+            "messageKey": "status.localUnresolved.why"
           }
         ]
       },
       "session": {
         "value": {
-          "key": "status.row.text",
+          "key": "status.health.errors",
           "vars": {
             "n": {
               "num": 2.5
@@ -2319,16 +2317,16 @@ const STATE_TEMPLATE: &str = r##"{
           "raw": "raw",
           "parts": [
             {
-              "key": "misc.part"
+              "key": "misc.other"
             }
           ],
-          "sepKey": "misc.sep",
+          "sepKey": "list.sep",
           "sep": " · ",
           "format": "clock",
           "num": 1.5
         },
         "sub": {
-          "key": "status.row.text",
+          "key": "status.health.errors",
           "vars": {
             "n": {
               "num": 2.5
@@ -2341,10 +2339,10 @@ const STATE_TEMPLATE: &str = r##"{
           "raw": "raw",
           "parts": [
             {
-              "key": "misc.part"
+              "key": "misc.other"
             }
           ],
-          "sepKey": "misc.sep",
+          "sepKey": "list.sep",
           "sep": " · ",
           "format": "clock",
           "num": 1.5
@@ -2352,14 +2350,14 @@ const STATE_TEMPLATE: &str = r##"{
         "bucket": "solo",
         "metrics": [
           {
-            "metric": "games",
-            "labelKey": "status.session.games",
+            "metric": "bgAvg",
+            "labelKey": "session.metric.bgAvg",
             "value": "3"
           }
         ]
       },
       "preview": {
-        "labelKey": "status.preview",
+        "labelKey": "btn.overlayPreview.off",
         "on": false
       },
       "footerTip": true,
@@ -2367,7 +2365,7 @@ const STATE_TEMPLATE: &str = r##"{
         "id": 1,
         "tone": "info",
         "text": {
-          "key": "status.row.text",
+          "key": "status.health.errors",
           "vars": {
             "n": {
               "num": 2.5
@@ -2380,10 +2378,10 @@ const STATE_TEMPLATE: &str = r##"{
           "raw": "raw",
           "parts": [
             {
-              "key": "misc.part"
+              "key": "misc.other"
             }
           ],
-          "sepKey": "misc.sep",
+          "sepKey": "list.sep",
           "sep": " · ",
           "format": "clock",
           "num": 1.5
@@ -2399,7 +2397,7 @@ const STATE_TEMPLATE: &str = r##"{
           "err": true,
           "loading": false,
           "text": {
-            "key": "status.row.text",
+            "key": "status.health.errors",
             "vars": {
               "n": {
                 "num": 2.5
@@ -2412,19 +2410,19 @@ const STATE_TEMPLATE: &str = r##"{
             "raw": "raw",
             "parts": [
               {
-                "key": "misc.part"
+                "key": "misc.other"
               }
             ],
-            "sepKey": "misc.sep",
+            "sepKey": "list.sep",
             "sep": " · ",
             "format": "clock",
             "num": 1.5
           },
           "action": {
             "kind": "repickHsPath",
-            "labelKey": "onboard.pick",
+            "labelKey": "onboard.act.manualPath",
             "anchor": "set-hspath",
-            "messageKey": "onboard.picked"
+            "messageKey": "status.localUnresolved.why"
           }
         }
       ],
@@ -2525,7 +2523,7 @@ const STATE_TEMPLATE: &str = r##"{
           "trusted": true,
           "tone": "keep",
           "advice": {
-            "key": "status.row.text",
+            "key": "status.health.errors",
             "vars": {
               "n": {
                 "num": 2.5
@@ -2538,16 +2536,16 @@ const STATE_TEMPLATE: &str = r##"{
             "raw": "raw",
             "parts": [
               {
-                "key": "misc.part"
+                "key": "misc.other"
               }
             ],
-            "sepKey": "misc.sep",
+            "sepKey": "list.sep",
             "sep": " · ",
             "format": "clock",
             "num": 1.5
           },
           "keepText": {
-            "key": "status.row.text",
+            "key": "status.health.errors",
             "vars": {
               "n": {
                 "num": 2.5
@@ -2560,16 +2558,16 @@ const STATE_TEMPLATE: &str = r##"{
             "raw": "raw",
             "parts": [
               {
-                "key": "misc.part"
+                "key": "misc.other"
               }
             ],
-            "sepKey": "misc.sep",
+            "sepKey": "list.sep",
             "sep": " · ",
             "format": "clock",
             "num": 1.5
           },
           "wrText": {
-            "key": "status.row.text",
+            "key": "status.health.errors",
             "vars": {
               "n": {
                 "num": 2.5
@@ -2582,16 +2580,16 @@ const STATE_TEMPLATE: &str = r##"{
             "raw": "raw",
             "parts": [
               {
-                "key": "misc.part"
+                "key": "misc.other"
               }
             ],
-            "sepKey": "misc.sep",
+            "sepKey": "list.sep",
             "sep": " · ",
             "format": "clock",
             "num": 1.5
           },
           "sample": {
-            "key": "status.row.text",
+            "key": "status.health.errors",
             "vars": {
               "n": {
                 "num": 2.5
@@ -2604,16 +2602,16 @@ const STATE_TEMPLATE: &str = r##"{
             "raw": "raw",
             "parts": [
               {
-                "key": "misc.part"
+                "key": "misc.other"
               }
             ],
-            "sepKey": "misc.sep",
+            "sepKey": "list.sep",
             "sep": " · ",
             "format": "clock",
             "num": 1.5
           },
           "tip": {
-            "key": "status.row.text",
+            "key": "status.health.errors",
             "vars": {
               "n": {
                 "num": 2.5
@@ -2626,10 +2624,10 @@ const STATE_TEMPLATE: &str = r##"{
             "raw": "raw",
             "parts": [
               {
-                "key": "misc.part"
+                "key": "misc.other"
               }
             ],
-            "sepKey": "misc.sep",
+            "sepKey": "list.sep",
             "sep": " · ",
             "format": "clock",
             "num": 1.5
@@ -2638,7 +2636,7 @@ const STATE_TEMPLATE: &str = r##"{
       ],
       "withHead": true,
       "miss": {
-        "key": "overlay.mullMissCloud",
+        "key": "deck.matchupSample",
         "vars": {
           "n": {
             "num": 2.5
@@ -2651,10 +2649,10 @@ const STATE_TEMPLATE: &str = r##"{
         "raw": "raw",
         "parts": [
           {
-            "key": "misc.part"
+            "key": "misc.other"
           }
         ],
-        "sepKey": "misc.sep",
+        "sepKey": "list.sep",
         "sep": " · ",
         "format": "clock",
         "num": 1.5
@@ -2665,7 +2663,7 @@ const STATE_TEMPLATE: &str = r##"{
       "chips": [
         {
           "turn": {
-            "key": "status.row.text",
+            "key": "status.health.errors",
             "vars": {
               "n": {
                 "num": 2.5
@@ -2678,10 +2676,10 @@ const STATE_TEMPLATE: &str = r##"{
             "raw": "raw",
             "parts": [
               {
-                "key": "misc.part"
+                "key": "misc.other"
               }
             ],
-            "sepKey": "misc.sep",
+            "sepKey": "list.sep",
             "sep": " · ",
             "format": "clock",
             "num": 1.5
@@ -2703,7 +2701,7 @@ const STATE_TEMPLATE: &str = r##"{
       "side": "mine",
       "tone": "resource",
       "label": {
-        "key": "status.row.text",
+        "key": "status.health.errors",
         "vars": {
           "n": {
             "num": 2.5
@@ -2716,16 +2714,16 @@ const STATE_TEMPLATE: &str = r##"{
         "raw": "raw",
         "parts": [
           {
-            "key": "misc.part"
+            "key": "misc.other"
           }
         ],
-        "sepKey": "misc.sep",
+        "sepKey": "list.sep",
         "sep": " · ",
         "format": "clock",
         "num": 1.5
       },
       "text": {
-        "key": "status.row.text",
+        "key": "status.health.errors",
         "vars": {
           "n": {
             "num": 2.5
@@ -2738,16 +2736,16 @@ const STATE_TEMPLATE: &str = r##"{
         "raw": "raw",
         "parts": [
           {
-            "key": "misc.part"
+            "key": "misc.other"
           }
         ],
-        "sepKey": "misc.sep",
+        "sepKey": "list.sep",
         "sep": " · ",
         "format": "clock",
         "num": 1.5
       },
       "tip": {
-        "key": "status.row.text",
+        "key": "status.health.errors",
         "vars": {
           "n": {
             "num": 2.5
@@ -2760,10 +2758,10 @@ const STATE_TEMPLATE: &str = r##"{
         "raw": "raw",
         "parts": [
           {
-            "key": "misc.part"
+            "key": "misc.other"
           }
         ],
-        "sepKey": "misc.sep",
+        "sepKey": "list.sep",
         "sep": " · ",
         "format": "clock",
         "num": 1.5
@@ -2829,7 +2827,7 @@ const STATE_TEMPLATE: &str = r##"{
           "cardId": "CS2_029",
           "recommended": true,
           "tip": {
-            "key": "status.row.text",
+            "key": "status.health.errors",
             "vars": {
               "n": {
                 "num": 2.5
@@ -2842,16 +2840,16 @@ const STATE_TEMPLATE: &str = r##"{
             "raw": "raw",
             "parts": [
               {
-                "key": "misc.part"
+                "key": "misc.other"
               }
             ],
-            "sepKey": "misc.sep",
+            "sepKey": "list.sep",
             "sep": " · ",
             "format": "clock",
             "num": 1.5
           },
           "sample": {
-            "key": "status.row.text",
+            "key": "status.health.errors",
             "vars": {
               "n": {
                 "num": 2.5
@@ -2864,10 +2862,10 @@ const STATE_TEMPLATE: &str = r##"{
             "raw": "raw",
             "parts": [
               {
-                "key": "misc.part"
+                "key": "misc.other"
               }
             ],
-            "sepKey": "misc.sep",
+            "sepKey": "list.sep",
             "sep": " · ",
             "format": "clock",
             "num": 1.5
@@ -2875,7 +2873,7 @@ const STATE_TEMPLATE: &str = r##"{
           "stats": [
             {
               "label": {
-                "key": "status.row.text",
+                "key": "status.health.errors",
                 "vars": {
                   "n": {
                     "num": 2.5
@@ -2888,10 +2886,10 @@ const STATE_TEMPLATE: &str = r##"{
                 "raw": "raw",
                 "parts": [
                   {
-                    "key": "misc.part"
+                    "key": "misc.other"
                   }
                 ],
-                "sepKey": "misc.sep",
+                "sepKey": "list.sep",
                 "sep": " · ",
                 "format": "clock",
                 "num": 1.5
@@ -2905,7 +2903,7 @@ const STATE_TEMPLATE: &str = r##"{
       ],
       "withHead": true,
       "note": {
-        "key": "status.row.text",
+        "key": "status.health.errors",
         "vars": {
           "n": {
             "num": 2.5
@@ -2918,16 +2916,16 @@ const STATE_TEMPLATE: &str = r##"{
         "raw": "raw",
         "parts": [
           {
-            "key": "misc.part"
+            "key": "misc.other"
           }
         ],
-        "sepKey": "misc.sep",
+        "sepKey": "list.sep",
         "sep": " · ",
         "format": "clock",
         "num": 1.5
       },
       "redraft": {
-        "key": "status.row.text",
+        "key": "status.health.errors",
         "vars": {
           "n": {
             "num": 2.5
@@ -2940,16 +2938,16 @@ const STATE_TEMPLATE: &str = r##"{
         "raw": "raw",
         "parts": [
           {
-            "key": "misc.part"
+            "key": "misc.other"
           }
         ],
-        "sepKey": "misc.sep",
+        "sepKey": "list.sep",
         "sep": " · ",
         "format": "clock",
         "num": 1.5
       },
       "miss": {
-        "key": "status.row.text",
+        "key": "status.health.errors",
         "vars": {
           "n": {
             "num": 2.5
@@ -2962,10 +2960,10 @@ const STATE_TEMPLATE: &str = r##"{
         "raw": "raw",
         "parts": [
           {
-            "key": "misc.part"
+            "key": "misc.other"
           }
         ],
-        "sepKey": "misc.sep",
+        "sepKey": "list.sep",
         "sep": " · ",
         "format": "clock",
         "num": 1.5
@@ -2974,7 +2972,7 @@ const STATE_TEMPLATE: &str = r##"{
     "list": {
       "kind": "offer",
       "sub": {
-        "key": "status.row.text",
+        "key": "status.health.errors",
         "vars": {
           "n": {
             "num": 2.5
@@ -2987,16 +2985,16 @@ const STATE_TEMPLATE: &str = r##"{
         "raw": "raw",
         "parts": [
           {
-            "key": "misc.part"
+            "key": "misc.other"
           }
         ],
-        "sepKey": "misc.sep",
+        "sepKey": "list.sep",
         "sep": " · ",
         "format": "clock",
         "num": 1.5
       },
       "waiting": {
-        "key": "status.row.text",
+        "key": "status.health.errors",
         "vars": {
           "n": {
             "num": 2.5
@@ -3009,16 +3007,16 @@ const STATE_TEMPLATE: &str = r##"{
         "raw": "raw",
         "parts": [
           {
-            "key": "misc.part"
+            "key": "misc.other"
           }
         ],
-        "sepKey": "misc.sep",
+        "sepKey": "list.sep",
         "sep": " · ",
         "format": "clock",
         "num": 1.5
       },
       "statsMiss": {
-        "key": "status.row.text",
+        "key": "status.health.errors",
         "vars": {
           "n": {
             "num": 2.5
@@ -3031,10 +3029,10 @@ const STATE_TEMPLATE: &str = r##"{
         "raw": "raw",
         "parts": [
           {
-            "key": "misc.part"
+            "key": "misc.other"
           }
         ],
-        "sepKey": "misc.sep",
+        "sepKey": "list.sep",
         "sep": " · ",
         "format": "clock",
         "num": 1.5
@@ -3043,7 +3041,7 @@ const STATE_TEMPLATE: &str = r##"{
         {
           "cardId": "CS2_029",
           "right": {
-            "key": "status.row.text",
+            "key": "status.health.errors",
             "vars": {
               "n": {
                 "num": 2.5
@@ -3056,16 +3054,16 @@ const STATE_TEMPLATE: &str = r##"{
             "raw": "raw",
             "parts": [
               {
-                "key": "misc.part"
+                "key": "misc.other"
               }
             ],
-            "sepKey": "misc.sep",
+            "sepKey": "list.sep",
             "sep": " · ",
             "format": "clock",
             "num": 1.5
           },
           "pct": {
-            "key": "status.row.text",
+            "key": "status.health.errors",
             "vars": {
               "n": {
                 "num": 2.5
@@ -3078,16 +3076,16 @@ const STATE_TEMPLATE: &str = r##"{
             "raw": "raw",
             "parts": [
               {
-                "key": "misc.part"
+                "key": "misc.other"
               }
             ],
-            "sepKey": "misc.sep",
+            "sepKey": "list.sep",
             "sep": " · ",
             "format": "clock",
             "num": 1.5
           },
           "tip": {
-            "key": "status.row.text",
+            "key": "status.health.errors",
             "vars": {
               "n": {
                 "num": 2.5
@@ -3100,16 +3098,16 @@ const STATE_TEMPLATE: &str = r##"{
             "raw": "raw",
             "parts": [
               {
-                "key": "misc.part"
+                "key": "misc.other"
               }
             ],
-            "sepKey": "misc.sep",
+            "sepKey": "list.sep",
             "sep": " · ",
             "format": "clock",
             "num": 1.5
           },
           "package": {
-            "key": "status.row.text",
+            "key": "status.health.errors",
             "vars": {
               "n": {
                 "num": 2.5
@@ -3122,10 +3120,10 @@ const STATE_TEMPLATE: &str = r##"{
             "raw": "raw",
             "parts": [
               {
-                "key": "misc.part"
+                "key": "misc.other"
               }
             ],
-            "sepKey": "misc.sep",
+            "sepKey": "list.sep",
             "sep": " · ",
             "format": "clock",
             "num": 1.5
@@ -3134,7 +3132,7 @@ const STATE_TEMPLATE: &str = r##"{
       ],
       "redraft": {
         "sub": {
-          "key": "status.row.text",
+          "key": "status.health.errors",
           "vars": {
             "n": {
               "num": 2.5
@@ -3147,10 +3145,10 @@ const STATE_TEMPLATE: &str = r##"{
           "raw": "raw",
           "parts": [
             {
-              "key": "misc.part"
+              "key": "misc.other"
             }
           ],
-          "sepKey": "misc.sep",
+          "sepKey": "list.sep",
           "sep": " · ",
           "format": "clock",
           "num": 1.5
@@ -3159,7 +3157,7 @@ const STATE_TEMPLATE: &str = r##"{
           {
             "cardId": "CS2_033",
             "right": {
-              "key": "status.row.text",
+              "key": "status.health.errors",
               "vars": {
                 "n": {
                   "num": 2.5
@@ -3172,16 +3170,16 @@ const STATE_TEMPLATE: &str = r##"{
               "raw": "raw",
               "parts": [
                 {
-                  "key": "misc.part"
+                  "key": "misc.other"
                 }
               ],
-              "sepKey": "misc.sep",
+              "sepKey": "list.sep",
               "sep": " · ",
               "format": "clock",
               "num": 1.5
             },
             "pct": {
-              "key": "status.row.text",
+              "key": "status.health.errors",
               "vars": {
                 "n": {
                   "num": 2.5
@@ -3194,16 +3192,16 @@ const STATE_TEMPLATE: &str = r##"{
               "raw": "raw",
               "parts": [
                 {
-                  "key": "misc.part"
+                  "key": "misc.other"
                 }
               ],
-              "sepKey": "misc.sep",
+              "sepKey": "list.sep",
               "sep": " · ",
               "format": "clock",
               "num": 1.5
             },
             "tip": {
-              "key": "status.row.text",
+              "key": "status.health.errors",
               "vars": {
                 "n": {
                   "num": 2.5
@@ -3216,10 +3214,10 @@ const STATE_TEMPLATE: &str = r##"{
               "raw": "raw",
               "parts": [
                 {
-                  "key": "misc.part"
+                  "key": "misc.other"
                 }
               ],
-              "sepKey": "misc.sep",
+              "sepKey": "list.sep",
               "sep": " · ",
               "format": "clock",
               "num": 1.5
@@ -3234,7 +3232,7 @@ const STATE_TEMPLATE: &str = r##"{
       {
         "kind": "archetype",
         "text": {
-          "key": "status.row.text",
+          "key": "status.health.errors",
           "vars": {
             "n": {
               "num": 2.5
@@ -3247,10 +3245,10 @@ const STATE_TEMPLATE: &str = r##"{
           "raw": "raw",
           "parts": [
             {
-              "key": "misc.part"
+              "key": "misc.other"
             }
           ],
-          "sepKey": "misc.sep",
+          "sepKey": "list.sep",
           "sep": " · ",
           "format": "clock",
           "num": 1.5
@@ -3259,7 +3257,7 @@ const STATE_TEMPLATE: &str = r##"{
       }
     ],
     "subTip": {
-      "key": "status.row.text",
+      "key": "status.health.errors",
       "vars": {
         "n": {
           "num": 2.5
@@ -3272,16 +3270,16 @@ const STATE_TEMPLATE: &str = r##"{
       "raw": "raw",
       "parts": [
         {
-          "key": "misc.part"
+          "key": "misc.other"
         }
       ],
-      "sepKey": "misc.sep",
+      "sepKey": "list.sep",
       "sep": " · ",
       "format": "clock",
       "num": 1.5
     },
     "handCount": {
-      "key": "status.row.text",
+      "key": "status.health.errors",
       "vars": {
         "n": {
           "num": 2.5
@@ -3294,16 +3292,16 @@ const STATE_TEMPLATE: &str = r##"{
       "raw": "raw",
       "parts": [
         {
-          "key": "misc.part"
+          "key": "misc.other"
         }
       ],
-      "sepKey": "misc.sep",
+      "sepKey": "list.sep",
       "sep": " · ",
       "format": "clock",
       "num": 1.5
     },
     "mulligan": {
-      "key": "status.row.text",
+      "key": "status.health.errors",
       "vars": {
         "n": {
           "num": 2.5
@@ -3316,10 +3314,10 @@ const STATE_TEMPLATE: &str = r##"{
       "raw": "raw",
       "parts": [
         {
-          "key": "misc.part"
+          "key": "misc.other"
         }
       ],
-      "sepKey": "misc.sep",
+      "sepKey": "list.sep",
       "sep": " · ",
       "format": "clock",
       "num": 1.5
@@ -3334,7 +3332,7 @@ const STATE_TEMPLATE: &str = r##"{
     "guessInferred": true,
     "secrets": {
       "title": {
-        "key": "status.row.text",
+        "key": "status.health.errors",
         "vars": {
           "n": {
             "num": 2.5
@@ -3347,16 +3345,16 @@ const STATE_TEMPLATE: &str = r##"{
         "raw": "raw",
         "parts": [
           {
-            "key": "misc.part"
+            "key": "misc.other"
           }
         ],
-        "sepKey": "misc.sep",
+        "sepKey": "list.sep",
         "sep": " · ",
         "format": "clock",
         "num": 1.5
       },
       "possible": {
-        "key": "status.row.text",
+        "key": "status.health.errors",
         "vars": {
           "n": {
             "num": 2.5
@@ -3369,10 +3367,10 @@ const STATE_TEMPLATE: &str = r##"{
         "raw": "raw",
         "parts": [
           {
-            "key": "misc.part"
+            "key": "misc.other"
           }
         ],
-        "sepKey": "misc.sep",
+        "sepKey": "list.sep",
         "sep": " · ",
         "format": "clock",
         "num": 1.5
@@ -3384,7 +3382,7 @@ const STATE_TEMPLATE: &str = r##"{
       {
         "tone": "unknown",
         "text": {
-          "key": "status.row.text",
+          "key": "status.health.errors",
           "vars": {
             "n": {
               "num": 2.5
@@ -3397,10 +3395,10 @@ const STATE_TEMPLATE: &str = r##"{
           "raw": "raw",
           "parts": [
             {
-              "key": "misc.part"
+              "key": "misc.other"
             }
           ],
-          "sepKey": "misc.sep",
+          "sepKey": "list.sep",
           "sep": " · ",
           "format": "clock",
           "num": 1.5
@@ -3411,7 +3409,7 @@ const STATE_TEMPLATE: &str = r##"{
       {
         "tone": "err",
         "text": {
-          "key": "status.row.text",
+          "key": "status.health.errors",
           "vars": {
             "n": {
               "num": 2.5
@@ -3424,10 +3422,10 @@ const STATE_TEMPLATE: &str = r##"{
           "raw": "raw",
           "parts": [
             {
-              "key": "misc.part"
+              "key": "misc.other"
             }
           ],
-          "sepKey": "misc.sep",
+          "sepKey": "list.sep",
           "sep": " · ",
           "format": "clock",
           "num": 1.5
@@ -3437,7 +3435,7 @@ const STATE_TEMPLATE: &str = r##"{
     "guessTip": [
       {
         "key": {
-          "key": "status.row.text",
+          "key": "status.health.errors",
           "vars": {
             "n": {
               "num": 2.5
@@ -3450,16 +3448,16 @@ const STATE_TEMPLATE: &str = r##"{
           "raw": "raw",
           "parts": [
             {
-              "key": "misc.part"
+              "key": "misc.other"
             }
           ],
-          "sepKey": "misc.sep",
+          "sepKey": "list.sep",
           "sep": " · ",
           "format": "clock",
           "num": 1.5
         },
         "value": {
-          "key": "status.row.text",
+          "key": "status.health.errors",
           "vars": {
             "n": {
               "num": 2.5
@@ -3472,10 +3470,10 @@ const STATE_TEMPLATE: &str = r##"{
           "raw": "raw",
           "parts": [
             {
-              "key": "misc.part"
+              "key": "misc.other"
             }
           ],
-          "sepKey": "misc.sep",
+          "sepKey": "list.sep",
           "sep": " · ",
           "format": "clock",
           "num": 1.5
@@ -3488,7 +3486,7 @@ const STATE_TEMPLATE: &str = r##"{
       {
         "tone": "unknown",
         "text": {
-          "key": "status.row.text",
+          "key": "status.health.errors",
           "vars": {
             "n": {
               "num": 2.5
@@ -3501,10 +3499,10 @@ const STATE_TEMPLATE: &str = r##"{
           "raw": "raw",
           "parts": [
             {
-              "key": "misc.part"
+              "key": "misc.other"
             }
           ],
-          "sepKey": "misc.sep",
+          "sepKey": "list.sep",
           "sep": " · ",
           "format": "clock",
           "num": 1.5
@@ -3513,7 +3511,7 @@ const STATE_TEMPLATE: &str = r##"{
     ],
     "session": {
       "face": {
-        "key": "status.row.text",
+        "key": "status.health.errors",
         "vars": {
           "n": {
             "num": 2.5
@@ -3526,10 +3524,10 @@ const STATE_TEMPLATE: &str = r##"{
         "raw": "raw",
         "parts": [
           {
-            "key": "misc.part"
+            "key": "misc.other"
           }
         ],
-        "sepKey": "misc.sep",
+        "sepKey": "list.sep",
         "sep": " · ",
         "format": "clock",
         "num": 1.5
@@ -3543,7 +3541,7 @@ const STATE_TEMPLATE: &str = r##"{
       ]
     },
     "think": {
-      "key": "status.row.text",
+      "key": "status.health.errors",
       "vars": {
         "n": {
           "num": 2.5
@@ -3556,16 +3554,16 @@ const STATE_TEMPLATE: &str = r##"{
       "raw": "raw",
       "parts": [
         {
-          "key": "misc.part"
+          "key": "misc.other"
         }
       ],
-      "sepKey": "misc.sep",
+      "sepKey": "list.sep",
       "sep": " · ",
       "format": "clock",
       "num": 1.5
     },
     "turnNo": {
-      "key": "status.row.text",
+      "key": "status.health.errors",
       "vars": {
         "n": {
           "num": 2.5
@@ -3578,10 +3576,10 @@ const STATE_TEMPLATE: &str = r##"{
       "raw": "raw",
       "parts": [
         {
-          "key": "misc.part"
+          "key": "misc.other"
         }
       ],
-      "sepKey": "misc.sep",
+      "sepKey": "list.sep",
       "sep": " · ",
       "format": "clock",
       "num": 1.5
@@ -3592,7 +3590,7 @@ const STATE_TEMPLATE: &str = r##"{
       {
         "tone": "err",
         "text": {
-          "key": "status.row.text",
+          "key": "status.health.errors",
           "vars": {
             "n": {
               "num": 2.5
@@ -3605,10 +3603,10 @@ const STATE_TEMPLATE: &str = r##"{
           "raw": "raw",
           "parts": [
             {
-              "key": "misc.part"
+              "key": "misc.other"
             }
           ],
-          "sepKey": "misc.sep",
+          "sepKey": "list.sep",
           "sep": " · ",
           "format": "clock",
           "num": 1.5
@@ -3619,7 +3617,7 @@ const STATE_TEMPLATE: &str = r##"{
       {
         "kind": "turn",
         "text": {
-          "key": "status.row.text",
+          "key": "status.health.errors",
           "vars": {
             "n": {
               "num": 2.5
@@ -3632,10 +3630,10 @@ const STATE_TEMPLATE: &str = r##"{
           "raw": "raw",
           "parts": [
             {
-              "key": "misc.part"
+              "key": "misc.other"
             }
           ],
-          "sepKey": "misc.sep",
+          "sepKey": "list.sep",
           "sep": " · ",
           "format": "clock",
           "num": 1.5
@@ -3644,7 +3642,7 @@ const STATE_TEMPLATE: &str = r##"{
       }
     ],
     "goldTip": {
-      "key": "status.row.text",
+      "key": "status.health.errors",
       "vars": {
         "n": {
           "num": 2.5
@@ -3657,10 +3655,10 @@ const STATE_TEMPLATE: &str = r##"{
       "raw": "raw",
       "parts": [
         {
-          "key": "misc.part"
+          "key": "misc.other"
         }
       ],
-      "sepKey": "misc.sep",
+      "sepKey": "list.sep",
       "sep": " · ",
       "format": "clock",
       "num": 1.5
@@ -3668,7 +3666,7 @@ const STATE_TEMPLATE: &str = r##"{
     "env": {
       "tribes": {
         "label": {
-          "key": "status.row.text",
+          "key": "status.health.errors",
           "vars": {
             "n": {
               "num": 2.5
@@ -3681,16 +3679,16 @@ const STATE_TEMPLATE: &str = r##"{
           "raw": "raw",
           "parts": [
             {
-              "key": "misc.part"
+              "key": "misc.other"
             }
           ],
-          "sepKey": "misc.sep",
+          "sepKey": "list.sep",
           "sep": " · ",
           "format": "clock",
           "num": 1.5
         },
         "tip": {
-          "key": "status.row.text",
+          "key": "status.health.errors",
           "vars": {
             "n": {
               "num": 2.5
@@ -3703,10 +3701,10 @@ const STATE_TEMPLATE: &str = r##"{
           "raw": "raw",
           "parts": [
             {
-              "key": "misc.part"
+              "key": "misc.other"
             }
           ],
-          "sepKey": "misc.sep",
+          "sepKey": "list.sep",
           "sep": " · ",
           "format": "clock",
           "num": 1.5
@@ -3716,7 +3714,7 @@ const STATE_TEMPLATE: &str = r##"{
           {
             "race": "MURLOC",
             "text": {
-              "key": "status.row.text",
+              "key": "status.health.errors",
               "vars": {
                 "n": {
                   "num": 2.5
@@ -3729,10 +3727,10 @@ const STATE_TEMPLATE: &str = r##"{
               "raw": "raw",
               "parts": [
                 {
-                  "key": "misc.part"
+                  "key": "misc.other"
                 }
               ],
-              "sepKey": "misc.sep",
+              "sepKey": "list.sep",
               "sep": " · ",
               "format": "clock",
               "num": 1.5
@@ -3748,7 +3746,7 @@ const STATE_TEMPLATE: &str = r##"{
           "want": true,
           "pin": "race",
           "tip": {
-            "key": "status.row.text",
+            "key": "status.health.errors",
             "vars": {
               "n": {
                 "num": 2.5
@@ -3761,10 +3759,10 @@ const STATE_TEMPLATE: &str = r##"{
             "raw": "raw",
             "parts": [
               {
-                "key": "misc.part"
+                "key": "misc.other"
               }
             ],
-            "sepKey": "misc.sep",
+            "sepKey": "list.sep",
             "sep": " · ",
             "format": "clock",
             "num": 1.5
@@ -3772,7 +3770,7 @@ const STATE_TEMPLATE: &str = r##"{
         }
       ],
       "oppMmr": {
-        "key": "status.row.text",
+        "key": "status.health.errors",
         "vars": {
           "n": {
             "num": 2.5
@@ -3785,10 +3783,10 @@ const STATE_TEMPLATE: &str = r##"{
         "raw": "raw",
         "parts": [
           {
-            "key": "misc.part"
+            "key": "misc.other"
           }
         ],
-        "sepKey": "misc.sep",
+        "sepKey": "list.sep",
         "sep": " · ",
         "format": "clock",
         "num": 1.5
@@ -3798,7 +3796,7 @@ const STATE_TEMPLATE: &str = r##"{
       "minePoints": "0,2 100,5.6",
       "oppPoints": "0,2 100,9.2",
       "mineLegend": {
-        "key": "status.row.text",
+        "key": "status.health.errors",
         "vars": {
           "n": {
             "num": 2.5
@@ -3811,16 +3809,16 @@ const STATE_TEMPLATE: &str = r##"{
         "raw": "raw",
         "parts": [
           {
-            "key": "misc.part"
+            "key": "misc.other"
           }
         ],
-        "sepKey": "misc.sep",
+        "sepKey": "list.sep",
         "sep": " · ",
         "format": "clock",
         "num": 1.5
       },
       "oppLegend": {
-        "key": "status.row.text",
+        "key": "status.health.errors",
         "vars": {
           "n": {
             "num": 2.5
@@ -3833,17 +3831,17 @@ const STATE_TEMPLATE: &str = r##"{
         "raw": "raw",
         "parts": [
           {
-            "key": "misc.part"
+            "key": "misc.other"
           }
         ],
-        "sepKey": "misc.sep",
+        "sepKey": "list.sep",
         "sep": " · ",
         "format": "clock",
         "num": 1.5
       },
       "tip": {
         "title": {
-          "key": "status.row.text",
+          "key": "status.health.errors",
           "vars": {
             "n": {
               "num": 2.5
@@ -3856,10 +3854,10 @@ const STATE_TEMPLATE: &str = r##"{
           "raw": "raw",
           "parts": [
             {
-              "key": "misc.part"
+              "key": "misc.other"
             }
           ],
-          "sepKey": "misc.sep",
+          "sepKey": "list.sep",
           "sep": " · ",
           "format": "clock",
           "num": 1.5
@@ -3867,7 +3865,7 @@ const STATE_TEMPLATE: &str = r##"{
         "rows": [
           {
             "key": {
-              "key": "status.row.text",
+              "key": "status.health.errors",
               "vars": {
                 "n": {
                   "num": 2.5
@@ -3880,16 +3878,16 @@ const STATE_TEMPLATE: &str = r##"{
               "raw": "raw",
               "parts": [
                 {
-                  "key": "misc.part"
+                  "key": "misc.other"
                 }
               ],
-              "sepKey": "misc.sep",
+              "sepKey": "list.sep",
               "sep": " · ",
               "format": "clock",
               "num": 1.5
             },
             "value": {
-              "key": "status.row.text",
+              "key": "status.health.errors",
               "vars": {
                 "n": {
                   "num": 2.5
@@ -3902,10 +3900,10 @@ const STATE_TEMPLATE: &str = r##"{
               "raw": "raw",
               "parts": [
                 {
-                  "key": "misc.part"
+                  "key": "misc.other"
                 }
               ],
-              "sepKey": "misc.sep",
+              "sepKey": "list.sep",
               "sep": " · ",
               "format": "clock",
               "num": 1.5
@@ -3919,7 +3917,7 @@ const STATE_TEMPLATE: &str = r##"{
         "heroCardId": "TB_BaconShop_HERO_01",
         "name": "英雄",
         "stat": {
-          "key": "status.row.text",
+          "key": "status.health.errors",
           "vars": {
             "n": {
               "num": 2.5
@@ -3932,10 +3930,10 @@ const STATE_TEMPLATE: &str = r##"{
           "raw": "raw",
           "parts": [
             {
-              "key": "misc.part"
+              "key": "misc.other"
             }
           ],
-          "sepKey": "misc.sep",
+          "sepKey": "list.sep",
           "sep": " · ",
           "format": "clock",
           "num": 1.5
@@ -3945,7 +3943,7 @@ const STATE_TEMPLATE: &str = r##"{
     "offer": {
       "kind": "darkGift",
       "title": {
-        "key": "status.row.text",
+        "key": "status.health.errors",
         "vars": {
           "n": {
             "num": 2.5
@@ -3958,16 +3956,16 @@ const STATE_TEMPLATE: &str = r##"{
         "raw": "raw",
         "parts": [
           {
-            "key": "misc.part"
+            "key": "misc.other"
           }
         ],
-        "sepKey": "misc.sep",
+        "sepKey": "list.sep",
         "sep": " · ",
         "format": "clock",
         "num": 1.5
       },
       "hint": {
-        "key": "status.row.text",
+        "key": "status.health.errors",
         "vars": {
           "n": {
             "num": 2.5
@@ -3980,10 +3978,10 @@ const STATE_TEMPLATE: &str = r##"{
         "raw": "raw",
         "parts": [
           {
-            "key": "misc.part"
+            "key": "misc.other"
           }
         ],
-        "sepKey": "misc.sep",
+        "sepKey": "list.sep",
         "sep": " · ",
         "format": "clock",
         "num": 1.5
@@ -3992,7 +3990,7 @@ const STATE_TEMPLATE: &str = r##"{
         {
           "cardId": "BG_A",
           "label": {
-            "key": "status.row.text",
+            "key": "status.health.errors",
             "vars": {
               "n": {
                 "num": 2.5
@@ -4005,16 +4003,16 @@ const STATE_TEMPLATE: &str = r##"{
             "raw": "raw",
             "parts": [
               {
-                "key": "misc.part"
+                "key": "misc.other"
               }
             ],
-            "sepKey": "misc.sep",
+            "sepKey": "list.sep",
             "sep": " · ",
             "format": "clock",
             "num": 1.5
           },
           "cloud": {
-            "key": "status.row.text",
+            "key": "status.health.errors",
             "vars": {
               "n": {
                 "num": 2.5
@@ -4027,16 +4025,16 @@ const STATE_TEMPLATE: &str = r##"{
             "raw": "raw",
             "parts": [
               {
-                "key": "misc.part"
+                "key": "misc.other"
               }
             ],
-            "sepKey": "misc.sep",
+            "sepKey": "list.sep",
             "sep": " · ",
             "format": "clock",
             "num": 1.5
           },
           "mine": {
-            "key": "status.row.text",
+            "key": "status.health.errors",
             "vars": {
               "n": {
                 "num": 2.5
@@ -4049,10 +4047,10 @@ const STATE_TEMPLATE: &str = r##"{
             "raw": "raw",
             "parts": [
               {
-                "key": "misc.part"
+                "key": "misc.other"
               }
             ],
-            "sepKey": "misc.sep",
+            "sepKey": "list.sep",
             "sep": " · ",
             "format": "clock",
             "num": 1.5
@@ -4066,7 +4064,7 @@ const STATE_TEMPLATE: &str = r##"{
         "place": {
           "tone": "top4",
           "tip": {
-            "key": "status.row.text",
+            "key": "status.health.errors",
             "vars": {
               "n": {
                 "num": 2.5
@@ -4079,10 +4077,10 @@ const STATE_TEMPLATE: &str = r##"{
             "raw": "raw",
             "parts": [
               {
-                "key": "misc.part"
+                "key": "misc.other"
               }
             ],
-            "sepKey": "misc.sep",
+            "sepKey": "list.sep",
             "sep": " · ",
             "format": "clock",
             "num": 1.5
@@ -4094,7 +4092,7 @@ const STATE_TEMPLATE: &str = r##"{
           "lastUpRound": 6,
           "tip": {
             "title": {
-              "key": "status.row.text",
+              "key": "status.health.errors",
               "vars": {
                 "n": {
                   "num": 2.5
@@ -4107,10 +4105,10 @@ const STATE_TEMPLATE: &str = r##"{
               "raw": "raw",
               "parts": [
                 {
-                  "key": "misc.part"
+                  "key": "misc.other"
                 }
               ],
-              "sepKey": "misc.sep",
+              "sepKey": "list.sep",
               "sep": " · ",
               "format": "clock",
               "num": 1.5
@@ -4118,7 +4116,7 @@ const STATE_TEMPLATE: &str = r##"{
             "rows": [
               {
                 "key": {
-                  "key": "status.row.text",
+                  "key": "status.health.errors",
                   "vars": {
                     "n": {
                       "num": 2.5
@@ -4131,16 +4129,16 @@ const STATE_TEMPLATE: &str = r##"{
                   "raw": "raw",
                   "parts": [
                     {
-                      "key": "misc.part"
+                      "key": "misc.other"
                     }
                   ],
-                  "sepKey": "misc.sep",
+                  "sepKey": "list.sep",
                   "sep": " · ",
                   "format": "clock",
                   "num": 1.5
                 },
                 "value": {
-                  "key": "status.row.text",
+                  "key": "status.health.errors",
                   "vars": {
                     "n": {
                       "num": 2.5
@@ -4153,10 +4151,10 @@ const STATE_TEMPLATE: &str = r##"{
                   "raw": "raw",
                   "parts": [
                     {
-                      "key": "misc.part"
+                      "key": "misc.other"
                     }
                   ],
-                  "sepKey": "misc.sep",
+                  "sepKey": "list.sep",
                   "sep": " · ",
                   "format": "clock",
                   "num": 1.5
@@ -4167,7 +4165,7 @@ const STATE_TEMPLATE: &str = r##"{
         },
         "cloud": {
           "text": {
-            "key": "status.row.text",
+            "key": "status.health.errors",
             "vars": {
               "n": {
                 "num": 2.5
@@ -4180,16 +4178,16 @@ const STATE_TEMPLATE: &str = r##"{
             "raw": "raw",
             "parts": [
               {
-                "key": "misc.part"
+                "key": "misc.other"
               }
             ],
-            "sepKey": "misc.sep",
+            "sepKey": "list.sep",
             "sep": " · ",
             "format": "clock",
             "num": 1.5
           },
           "tip": {
-            "key": "status.row.text",
+            "key": "status.health.errors",
             "vars": {
               "n": {
                 "num": 2.5
@@ -4202,10 +4200,10 @@ const STATE_TEMPLATE: &str = r##"{
             "raw": "raw",
             "parts": [
               {
-                "key": "misc.part"
+                "key": "misc.other"
               }
             ],
-            "sepKey": "misc.sep",
+            "sepKey": "list.sep",
             "sep": " · ",
             "format": "clock",
             "num": 1.5
@@ -4218,7 +4216,7 @@ const STATE_TEMPLATE: &str = r##"{
             {
               "index": 1,
               "label": {
-                "key": "status.row.text",
+                "key": "status.health.errors",
                 "vars": {
                   "n": {
                     "num": 2.5
@@ -4231,10 +4229,10 @@ const STATE_TEMPLATE: &str = r##"{
                 "raw": "raw",
                 "parts": [
                   {
-                    "key": "misc.part"
+                    "key": "misc.other"
                   }
                 ],
-                "sepKey": "misc.sep",
+                "sepKey": "list.sep",
                 "sep": " · ",
                 "format": "clock",
                 "num": 1.5
@@ -4242,7 +4240,7 @@ const STATE_TEMPLATE: &str = r##"{
             }
           ],
           "encounters": {
-            "key": "status.row.text",
+            "key": "status.health.errors",
             "vars": {
               "n": {
                 "num": 2.5
@@ -4255,10 +4253,10 @@ const STATE_TEMPLATE: &str = r##"{
             "raw": "raw",
             "parts": [
               {
-                "key": "misc.part"
+                "key": "misc.other"
               }
             ],
-            "sepKey": "misc.sep",
+            "sepKey": "list.sep",
             "sep": " · ",
             "format": "clock",
             "num": 1.5
@@ -4283,7 +4281,7 @@ const STATE_TEMPLATE: &str = r##"{
         {
           "side": "oppTeammate",
           "title": {
-            "key": "status.row.text",
+            "key": "status.health.errors",
             "vars": {
               "n": {
                 "num": 2.5
@@ -4296,10 +4294,10 @@ const STATE_TEMPLATE: &str = r##"{
             "raw": "raw",
             "parts": [
               {
-                "key": "misc.part"
+                "key": "misc.other"
               }
             ],
-            "sepKey": "misc.sep",
+            "sepKey": "list.sep",
             "sep": " · ",
             "format": "clock",
             "num": 1.5
@@ -4310,7 +4308,7 @@ const STATE_TEMPLATE: &str = r##"{
     "session": {
       "bucket": "duo",
       "text": {
-        "key": "status.row.text",
+        "key": "status.health.errors",
         "vars": {
           "n": {
             "num": 2.5
@@ -4323,10 +4321,10 @@ const STATE_TEMPLATE: &str = r##"{
         "raw": "raw",
         "parts": [
           {
-            "key": "misc.part"
+            "key": "misc.other"
           }
         ],
-        "sepKey": "misc.sep",
+        "sepKey": "list.sep",
         "sep": " · ",
         "format": "clock",
         "num": 1.5
@@ -4354,7 +4352,7 @@ const STATE_TEMPLATE: &str = r##"{
         {
           "race": "MECHANICAL",
           "text": {
-            "key": "status.row.text",
+            "key": "status.health.errors",
             "vars": {
               "n": {
                 "num": 2.5
@@ -4367,10 +4365,10 @@ const STATE_TEMPLATE: &str = r##"{
             "raw": "raw",
             "parts": [
               {
-                "key": "misc.part"
+                "key": "misc.other"
               }
             ],
-            "sepKey": "misc.sep",
+            "sepKey": "list.sep",
             "sep": " · ",
             "format": "clock",
             "num": 1.5

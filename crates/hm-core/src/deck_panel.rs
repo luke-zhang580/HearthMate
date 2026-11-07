@@ -605,7 +605,7 @@ fn decorate_known(card: &mut DeckKnownCardVM) {
 
 /// 我方手牌一张的来源档 / 费用档 / 入手回合文案（TS `ownHandSource` / `ownHandCostDelta` / `ownHandTurnLabel`）。
 fn decorate_hand(card: &mut OwnHandCardVM) {
-    card.source_kind = Some(own_hand_source(card));
+    card.source_kind = own_hand_source(card);
     card.cost_delta = cost_delta(card.cost, card.base_cost);
     card.turn_label = card.turn.map(|turn| {
         if turn <= 0 {
@@ -1557,7 +1557,7 @@ mod tests {
             }),
         ]);
         let s = attached(state_with(d), odds_on());
-        let kinds: Vec<Option<OwnHandSourceKind>> = deck(&s)
+        let kinds: Vec<OwnHandSourceKind> = deck(&s)
             .hand
             .iter()
             .flatten()
@@ -1566,10 +1566,10 @@ mod tests {
         assert_eq!(
             kinds,
             vec![
-                Some(OwnHandSourceKind::Drawn),
-                Some(OwnHandSourceKind::Gained),
-                Some(OwnHandSourceKind::Created),
-                Some(OwnHandSourceKind::Stolen),
+                OwnHandSourceKind::Drawn,
+                OwnHandSourceKind::Gained,
+                OwnHandSourceKind::Created,
+                OwnHandSourceKind::Stolen,
             ]
         );
         // 费用变化：没给 baseCost 或与当前费用相同都不算

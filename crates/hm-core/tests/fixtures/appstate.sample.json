@@ -830,7 +830,7 @@
         },
         "meta": {
           "line": {
-            "key": "status.row.text",
+            "key": "status.health.errors",
             "vars": {
               "n": {
                 "num": 2.5
@@ -843,10 +843,10 @@
             "raw": "raw",
             "parts": [
               {
-                "key": "misc.part"
+                "key": "misc.other"
               }
             ],
-            "sepKey": "misc.sep",
+            "sepKey": "list.sep",
             "sep": " · ",
             "format": "clock",
             "num": 1.5
@@ -897,7 +897,7 @@
             },
             "meta": {
               "line": {
-                "key": "status.row.text",
+                "key": "status.health.errors",
                 "vars": {
                   "n": {
                     "num": 2.5
@@ -910,10 +910,10 @@
                 "raw": "raw",
                 "parts": [
                   {
-                    "key": "misc.part"
+                    "key": "misc.other"
                   }
                 ],
-                "sepKey": "misc.sep",
+                "sepKey": "list.sep",
                 "sep": " · ",
                 "format": "clock",
                 "num": 1.5
@@ -962,7 +962,7 @@
         "sourceKind": "stolen",
         "costDelta": "down",
         "turnLabel": {
-          "key": "status.row.text",
+          "key": "status.health.errors",
           "vars": {
             "n": {
               "num": 2.5
@@ -975,10 +975,10 @@
           "raw": "raw",
           "parts": [
             {
-              "key": "misc.part"
+              "key": "misc.other"
             }
           ],
-          "sepKey": "misc.sep",
+          "sepKey": "list.sep",
           "sep": " · ",
           "format": "clock",
           "num": 1.5
@@ -995,7 +995,7 @@
         },
         "keywords": [
           {
-            "key": "marker.CORRUPTED_CARD",
+            "key": "overlay.oppHandAged",
             "vars": {
               "n": {
                 "num": 2.5
@@ -1008,10 +1008,10 @@
             "raw": "raw",
             "parts": [
               {
-                "key": "misc.part"
+                "key": "misc.other"
               }
             ],
-            "sepKey": "misc.sep",
+            "sepKey": "list.sep",
             "sep": " · ",
             "format": "clock",
             "num": 1.5
@@ -1027,7 +1027,7 @@
     "record": {
       "w": 7,
       "l": 3,
-      "rate": 0.7,
+      "rate": 70,
       "rateTone": "wr-high"
     },
     "topKnown": [
@@ -1047,7 +1047,7 @@
         "source": "dredge",
         "position": "top",
         "sourceText": {
-          "key": "status.row.text",
+          "key": "status.health.errors",
           "vars": {
             "n": {
               "num": 2.5
@@ -1060,16 +1060,16 @@
           "raw": "raw",
           "parts": [
             {
-              "key": "misc.part"
+              "key": "misc.other"
             }
           ],
-          "sepKey": "misc.sep",
+          "sepKey": "list.sep",
           "sep": " · ",
           "format": "clock",
           "num": 1.5
         },
         "positionText": {
-          "key": "status.row.text",
+          "key": "status.health.errors",
           "vars": {
             "n": {
               "num": 2.5
@@ -1082,10 +1082,10 @@
           "raw": "raw",
           "parts": [
             {
-              "key": "misc.part"
+              "key": "misc.other"
             }
           ],
-          "sepKey": "misc.sep",
+          "sepKey": "list.sep",
           "sep": " · ",
           "format": "clock",
           "num": 1.5
@@ -1109,7 +1109,7 @@
         "source": "joust",
         "position": 3,
         "sourceText": {
-          "key": "status.row.text",
+          "key": "status.health.errors",
           "vars": {
             "n": {
               "num": 2.5
@@ -1122,16 +1122,16 @@
           "raw": "raw",
           "parts": [
             {
-              "key": "misc.part"
+              "key": "misc.other"
             }
           ],
-          "sepKey": "misc.sep",
+          "sepKey": "list.sep",
           "sep": " · ",
           "format": "clock",
           "num": 1.5
         },
         "positionText": {
-          "key": "status.row.text",
+          "key": "status.health.errors",
           "vars": {
             "n": {
               "num": 2.5
@@ -1144,10 +1144,10 @@
           "raw": "raw",
           "parts": [
             {
-              "key": "misc.part"
+              "key": "misc.other"
             }
           ],
-          "sepKey": "misc.sep",
+          "sepKey": "list.sep",
           "sep": " · ",
           "format": "clock",
           "num": 1.5
@@ -1161,7 +1161,7 @@
     "oddsColumn": true,
     "metaNotes": {
       "sample": {
-        "key": "status.row.text",
+        "key": "status.health.errors",
         "vars": {
           "n": {
             "num": 2.5
@@ -1174,16 +1174,16 @@
         "raw": "raw",
         "parts": [
           {
-            "key": "misc.part"
+            "key": "misc.other"
           }
         ],
-        "sepKey": "misc.sep",
+        "sepKey": "list.sep",
         "sep": " · ",
         "format": "clock",
         "num": 1.5
       },
       "cloud": {
-        "key": "status.row.text",
+        "key": "status.health.errors",
         "vars": {
           "n": {
             "num": 2.5
@@ -1196,16 +1196,16 @@
         "raw": "raw",
         "parts": [
           {
-            "key": "misc.part"
+            "key": "misc.other"
           }
         ],
-        "sepKey": "misc.sep",
+        "sepKey": "list.sep",
         "sep": " · ",
         "format": "clock",
         "num": 1.5
       },
       "cloudUnsliced": {
-        "key": "status.row.text",
+        "key": "status.health.errors",
         "vars": {
           "n": {
             "num": 2.5
@@ -1218,10 +1218,10 @@
         "raw": "raw",
         "parts": [
           {
-            "key": "misc.part"
+            "key": "misc.other"
           }
         ],
-        "sepKey": "misc.sep",
+        "sepKey": "list.sep",
         "sep": " · ",
         "format": "clock",
         "num": 1.5
@@ -1346,7 +1346,7 @@
         },
         "meta": {
           "line": {
-            "key": "status.row.text",
+            "key": "status.health.errors",
             "vars": {
               "n": {
                 "num": 2.5
@@ -1359,10 +1359,10 @@
             "raw": "raw",
             "parts": [
               {
-                "key": "misc.part"
+                "key": "misc.other"
               }
             ],
-            "sepKey": "misc.sep",
+            "sepKey": "list.sep",
             "sep": " · ",
             "format": "clock",
             "num": 1.5
@@ -1429,7 +1429,7 @@
         "source": "reveal",
         "position": "bottom",
         "sourceText": {
-          "key": "status.row.text",
+          "key": "status.health.errors",
           "vars": {
             "n": {
               "num": 2.5
@@ -1442,16 +1442,16 @@
           "raw": "raw",
           "parts": [
             {
-              "key": "misc.part"
+              "key": "misc.other"
             }
           ],
-          "sepKey": "misc.sep",
+          "sepKey": "list.sep",
           "sep": " · ",
           "format": "clock",
           "num": 1.5
         },
         "positionText": {
-          "key": "status.row.text",
+          "key": "status.health.errors",
           "vars": {
             "n": {
               "num": 2.5
@@ -1464,10 +1464,10 @@
           "raw": "raw",
           "parts": [
             {
-              "key": "misc.part"
+              "key": "misc.other"
             }
           ],
-          "sepKey": "misc.sep",
+          "sepKey": "list.sep",
           "sep": " · ",
           "format": "clock",
           "num": 1.5
@@ -1564,7 +1564,7 @@
     "streamerMaskUntil": 1758268020000,
     "myHeroKeywords": [
       {
-        "key": "marker.CORRUPTED_CARD",
+        "key": "overlay.oppHandAged",
         "vars": {
           "n": {
             "num": 2.5
@@ -1577,10 +1577,10 @@
         "raw": "raw",
         "parts": [
           {
-            "key": "misc.part"
+            "key": "misc.other"
           }
         ],
-        "sepKey": "misc.sep",
+        "sepKey": "list.sep",
         "sep": " · ",
         "format": "clock",
         "num": 1.5
@@ -1588,7 +1588,7 @@
     ],
     "oppHeroKeywords": [
       {
-        "key": "marker.CORRUPTED_CARD",
+        "key": "overlay.oppHandAged",
         "vars": {
           "n": {
             "num": 2.5
@@ -1601,10 +1601,10 @@
         "raw": "raw",
         "parts": [
           {
-            "key": "misc.part"
+            "key": "misc.other"
           }
         ],
-        "sepKey": "misc.sep",
+        "sepKey": "list.sep",
         "sep": " · ",
         "format": "clock",
         "num": 1.5
@@ -1816,7 +1816,7 @@
         },
         "keywords": [
           {
-            "key": "marker.CORRUPTED_CARD",
+            "key": "overlay.oppHandAged",
             "vars": {
               "n": {
                 "num": 2.5
@@ -1829,10 +1829,10 @@
             "raw": "raw",
             "parts": [
               {
-                "key": "misc.part"
+                "key": "misc.other"
               }
             ],
-            "sepKey": "misc.sep",
+            "sepKey": "list.sep",
             "sep": " · ",
             "format": "clock",
             "num": 1.5
@@ -1890,7 +1890,7 @@
         },
         "keywords": [
           {
-            "key": "marker.CORRUPTED_CARD",
+            "key": "overlay.oppHandAged",
             "vars": {
               "n": {
                 "num": 2.5
@@ -1903,10 +1903,10 @@
             "raw": "raw",
             "parts": [
               {
-                "key": "misc.part"
+                "key": "misc.other"
               }
             ],
-            "sepKey": "misc.sep",
+            "sepKey": "list.sep",
             "sep": " · ",
             "format": "clock",
             "num": 1.5
@@ -2248,7 +2248,7 @@
         "cooldown": 1,
         "uses": 2,
         "atkDurability": {
-          "key": "status.row.text",
+          "key": "status.health.errors",
           "vars": {
             "n": {
               "num": 2.5
@@ -2261,10 +2261,10 @@
           "raw": "raw",
           "parts": [
             {
-              "key": "misc.part"
+              "key": "misc.other"
             }
           ],
-          "sepKey": "misc.sep",
+          "sepKey": "list.sep",
           "sep": " · ",
           "format": "clock",
           "num": 1.5
@@ -2282,7 +2282,7 @@
         },
         "keywords": [
           {
-            "key": "marker.CORRUPTED_CARD",
+            "key": "overlay.oppHandAged",
             "vars": {
               "n": {
                 "num": 2.5
@@ -2295,10 +2295,10 @@
             "raw": "raw",
             "parts": [
               {
-                "key": "misc.part"
+                "key": "misc.other"
               }
             ],
-            "sepKey": "misc.sep",
+            "sepKey": "list.sep",
             "sep": " · ",
             "format": "clock",
             "num": 1.5
@@ -2328,7 +2328,7 @@
         "cooldown": 0,
         "uses": 1,
         "atkDurability": {
-          "key": "status.row.text",
+          "key": "status.health.errors",
           "vars": {
             "n": {
               "num": 2.5
@@ -2341,10 +2341,10 @@
           "raw": "raw",
           "parts": [
             {
-              "key": "misc.part"
+              "key": "misc.other"
             }
           ],
-          "sepKey": "misc.sep",
+          "sepKey": "list.sep",
           "sep": " · ",
           "format": "clock",
           "num": 1.5
@@ -2362,7 +2362,7 @@
         },
         "keywords": [
           {
-            "key": "marker.CORRUPTED_CARD",
+            "key": "overlay.oppHandAged",
             "vars": {
               "n": {
                 "num": 2.5
@@ -2375,10 +2375,10 @@
             "raw": "raw",
             "parts": [
               {
-                "key": "misc.part"
+                "key": "misc.other"
               }
             ],
-            "sepKey": "misc.sep",
+            "sepKey": "list.sep",
             "sep": " · ",
             "format": "clock",
             "num": 1.5
@@ -2702,7 +2702,7 @@
       "firstWarn": "st-cards",
       "firstUnknown": "st-mem",
       "pill": {
-        "key": "status.pill.err",
+        "key": "status.health.pending",
         "n": 1,
         "plural": false
       }
@@ -2715,7 +2715,7 @@
           "group": "game",
           "tone": "err",
           "text": {
-            "key": "status.row.text",
+            "key": "status.health.errors",
             "vars": {
               "n": {
                 "num": 2.5
@@ -2728,16 +2728,16 @@
             "raw": "raw",
             "parts": [
               {
-                "key": "misc.part"
+                "key": "misc.other"
               }
             ],
-            "sepKey": "misc.sep",
+            "sepKey": "list.sep",
             "sep": " · ",
             "format": "clock",
             "num": 1.5
           },
           "tipRaw": {
-            "key": "status.row.text",
+            "key": "status.health.errors",
             "vars": {
               "n": {
                 "num": 2.5
@@ -2750,10 +2750,10 @@
             "raw": "raw",
             "parts": [
               {
-                "key": "misc.part"
+                "key": "misc.other"
               }
             ],
-            "sepKey": "misc.sep",
+            "sepKey": "list.sep",
             "sep": " · ",
             "format": "clock",
             "num": 1.5
@@ -2761,9 +2761,9 @@
           "actions": [
             {
               "kind": "deepLink",
-              "labelKey": "status.fix.open",
+              "labelKey": "act.manualPath",
               "anchor": "set-hspath",
-              "messageKey": "status.fix.done"
+              "messageKey": "status.localUnresolved.why"
             }
           ]
         }
@@ -2772,7 +2772,7 @@
         {
           "group": "game",
           "text": {
-            "key": "status.row.text",
+            "key": "status.health.errors",
             "vars": {
               "n": {
                 "num": 2.5
@@ -2785,10 +2785,10 @@
             "raw": "raw",
             "parts": [
               {
-                "key": "misc.part"
+                "key": "misc.other"
               }
             ],
-            "sepKey": "misc.sep",
+            "sepKey": "list.sep",
             "sep": " · ",
             "format": "clock",
             "num": 1.5
@@ -2798,7 +2798,7 @@
       "hero": {
         "tone": "err",
         "lead": {
-          "key": "status.row.text",
+          "key": "status.health.errors",
           "vars": {
             "n": {
               "num": 2.5
@@ -2811,10 +2811,10 @@
           "raw": "raw",
           "parts": [
             {
-              "key": "misc.part"
+              "key": "misc.other"
             }
           ],
-          "sepKey": "misc.sep",
+          "sepKey": "list.sep",
           "sep": " · ",
           "format": "clock",
           "num": 1.5
@@ -2822,15 +2822,15 @@
         "fixes": [
           {
             "kind": "recheck",
-            "labelKey": "status.recheck",
+            "labelKey": "act.retry",
             "anchor": "st-hspath",
-            "messageKey": "status.recheck.done"
+            "messageKey": "status.localUnresolved.why"
           }
         ]
       },
       "session": {
         "value": {
-          "key": "status.row.text",
+          "key": "status.health.errors",
           "vars": {
             "n": {
               "num": 2.5
@@ -2843,16 +2843,16 @@
           "raw": "raw",
           "parts": [
             {
-              "key": "misc.part"
+              "key": "misc.other"
             }
           ],
-          "sepKey": "misc.sep",
+          "sepKey": "list.sep",
           "sep": " · ",
           "format": "clock",
           "num": 1.5
         },
         "sub": {
-          "key": "status.row.text",
+          "key": "status.health.errors",
           "vars": {
             "n": {
               "num": 2.5
@@ -2865,10 +2865,10 @@
           "raw": "raw",
           "parts": [
             {
-              "key": "misc.part"
+              "key": "misc.other"
             }
           ],
-          "sepKey": "misc.sep",
+          "sepKey": "list.sep",
           "sep": " · ",
           "format": "clock",
           "num": 1.5
@@ -2876,14 +2876,14 @@
         "bucket": "solo",
         "metrics": [
           {
-            "metric": "games",
-            "labelKey": "status.session.games",
+            "metric": "bgAvg",
+            "labelKey": "session.metric.bgAvg",
             "value": "3"
           }
         ]
       },
       "preview": {
-        "labelKey": "status.preview",
+        "labelKey": "btn.overlayPreview.off",
         "on": false
       },
       "footerTip": true,
@@ -2891,7 +2891,7 @@
         "id": 1,
         "tone": "info",
         "text": {
-          "key": "status.row.text",
+          "key": "status.health.errors",
           "vars": {
             "n": {
               "num": 2.5
@@ -2904,10 +2904,10 @@
           "raw": "raw",
           "parts": [
             {
-              "key": "misc.part"
+              "key": "misc.other"
             }
           ],
-          "sepKey": "misc.sep",
+          "sepKey": "list.sep",
           "sep": " · ",
           "format": "clock",
           "num": 1.5
@@ -2923,7 +2923,7 @@
           "err": true,
           "loading": false,
           "text": {
-            "key": "status.row.text",
+            "key": "status.health.errors",
             "vars": {
               "n": {
                 "num": 2.5
@@ -2936,19 +2936,19 @@
             "raw": "raw",
             "parts": [
               {
-                "key": "misc.part"
+                "key": "misc.other"
               }
             ],
-            "sepKey": "misc.sep",
+            "sepKey": "list.sep",
             "sep": " · ",
             "format": "clock",
             "num": 1.5
           },
           "action": {
             "kind": "repickHsPath",
-            "labelKey": "onboard.pick",
+            "labelKey": "onboard.act.manualPath",
             "anchor": "set-hspath",
-            "messageKey": "onboard.picked"
+            "messageKey": "status.localUnresolved.why"
           }
         }
       ],
@@ -3049,7 +3049,7 @@
           "trusted": true,
           "tone": "keep",
           "advice": {
-            "key": "status.row.text",
+            "key": "status.health.errors",
             "vars": {
               "n": {
                 "num": 2.5
@@ -3062,16 +3062,16 @@
             "raw": "raw",
             "parts": [
               {
-                "key": "misc.part"
+                "key": "misc.other"
               }
             ],
-            "sepKey": "misc.sep",
+            "sepKey": "list.sep",
             "sep": " · ",
             "format": "clock",
             "num": 1.5
           },
           "keepText": {
-            "key": "status.row.text",
+            "key": "status.health.errors",
             "vars": {
               "n": {
                 "num": 2.5
@@ -3084,16 +3084,16 @@
             "raw": "raw",
             "parts": [
               {
-                "key": "misc.part"
+                "key": "misc.other"
               }
             ],
-            "sepKey": "misc.sep",
+            "sepKey": "list.sep",
             "sep": " · ",
             "format": "clock",
             "num": 1.5
           },
           "wrText": {
-            "key": "status.row.text",
+            "key": "status.health.errors",
             "vars": {
               "n": {
                 "num": 2.5
@@ -3106,16 +3106,16 @@
             "raw": "raw",
             "parts": [
               {
-                "key": "misc.part"
+                "key": "misc.other"
               }
             ],
-            "sepKey": "misc.sep",
+            "sepKey": "list.sep",
             "sep": " · ",
             "format": "clock",
             "num": 1.5
           },
           "sample": {
-            "key": "status.row.text",
+            "key": "status.health.errors",
             "vars": {
               "n": {
                 "num": 2.5
@@ -3128,16 +3128,16 @@
             "raw": "raw",
             "parts": [
               {
-                "key": "misc.part"
+                "key": "misc.other"
               }
             ],
-            "sepKey": "misc.sep",
+            "sepKey": "list.sep",
             "sep": " · ",
             "format": "clock",
             "num": 1.5
           },
           "tip": {
-            "key": "status.row.text",
+            "key": "status.health.errors",
             "vars": {
               "n": {
                 "num": 2.5
@@ -3150,10 +3150,10 @@
             "raw": "raw",
             "parts": [
               {
-                "key": "misc.part"
+                "key": "misc.other"
               }
             ],
-            "sepKey": "misc.sep",
+            "sepKey": "list.sep",
             "sep": " · ",
             "format": "clock",
             "num": 1.5
@@ -3162,7 +3162,7 @@
       ],
       "withHead": true,
       "miss": {
-        "key": "overlay.mullMissCloud",
+        "key": "deck.matchupSample",
         "vars": {
           "n": {
             "num": 2.5
@@ -3175,10 +3175,10 @@
         "raw": "raw",
         "parts": [
           {
-            "key": "misc.part"
+            "key": "misc.other"
           }
         ],
-        "sepKey": "misc.sep",
+        "sepKey": "list.sep",
         "sep": " · ",
         "format": "clock",
         "num": 1.5
@@ -3189,7 +3189,7 @@
       "chips": [
         {
           "turn": {
-            "key": "status.row.text",
+            "key": "status.health.errors",
             "vars": {
               "n": {
                 "num": 2.5
@@ -3202,10 +3202,10 @@
             "raw": "raw",
             "parts": [
               {
-                "key": "misc.part"
+                "key": "misc.other"
               }
             ],
-            "sepKey": "misc.sep",
+            "sepKey": "list.sep",
             "sep": " · ",
             "format": "clock",
             "num": 1.5
@@ -3227,7 +3227,7 @@
       "side": "mine",
       "tone": "resource",
       "label": {
-        "key": "status.row.text",
+        "key": "status.health.errors",
         "vars": {
           "n": {
             "num": 2.5
@@ -3240,16 +3240,16 @@
         "raw": "raw",
         "parts": [
           {
-            "key": "misc.part"
+            "key": "misc.other"
           }
         ],
-        "sepKey": "misc.sep",
+        "sepKey": "list.sep",
         "sep": " · ",
         "format": "clock",
         "num": 1.5
       },
       "text": {
-        "key": "status.row.text",
+        "key": "status.health.errors",
         "vars": {
           "n": {
             "num": 2.5
@@ -3262,16 +3262,16 @@
         "raw": "raw",
         "parts": [
           {
-            "key": "misc.part"
+            "key": "misc.other"
           }
         ],
-        "sepKey": "misc.sep",
+        "sepKey": "list.sep",
         "sep": " · ",
         "format": "clock",
         "num": 1.5
       },
       "tip": {
-        "key": "status.row.text",
+        "key": "status.health.errors",
         "vars": {
           "n": {
             "num": 2.5
@@ -3284,10 +3284,10 @@
         "raw": "raw",
         "parts": [
           {
-            "key": "misc.part"
+            "key": "misc.other"
           }
         ],
-        "sepKey": "misc.sep",
+        "sepKey": "list.sep",
         "sep": " · ",
         "format": "clock",
         "num": 1.5
@@ -3353,7 +3353,7 @@
           "cardId": "CS2_029",
           "recommended": true,
           "tip": {
-            "key": "status.row.text",
+            "key": "status.health.errors",
             "vars": {
               "n": {
                 "num": 2.5
@@ -3366,16 +3366,16 @@
             "raw": "raw",
             "parts": [
               {
-                "key": "misc.part"
+                "key": "misc.other"
               }
             ],
-            "sepKey": "misc.sep",
+            "sepKey": "list.sep",
             "sep": " · ",
             "format": "clock",
             "num": 1.5
           },
           "sample": {
-            "key": "status.row.text",
+            "key": "status.health.errors",
             "vars": {
               "n": {
                 "num": 2.5
@@ -3388,10 +3388,10 @@
             "raw": "raw",
             "parts": [
               {
-                "key": "misc.part"
+                "key": "misc.other"
               }
             ],
-            "sepKey": "misc.sep",
+            "sepKey": "list.sep",
             "sep": " · ",
             "format": "clock",
             "num": 1.5
@@ -3399,7 +3399,7 @@
           "stats": [
             {
               "label": {
-                "key": "status.row.text",
+                "key": "status.health.errors",
                 "vars": {
                   "n": {
                     "num": 2.5
@@ -3412,10 +3412,10 @@
                 "raw": "raw",
                 "parts": [
                   {
-                    "key": "misc.part"
+                    "key": "misc.other"
                   }
                 ],
-                "sepKey": "misc.sep",
+                "sepKey": "list.sep",
                 "sep": " · ",
                 "format": "clock",
                 "num": 1.5
@@ -3429,7 +3429,7 @@
       ],
       "withHead": true,
       "note": {
-        "key": "status.row.text",
+        "key": "status.health.errors",
         "vars": {
           "n": {
             "num": 2.5
@@ -3442,16 +3442,16 @@
         "raw": "raw",
         "parts": [
           {
-            "key": "misc.part"
+            "key": "misc.other"
           }
         ],
-        "sepKey": "misc.sep",
+        "sepKey": "list.sep",
         "sep": " · ",
         "format": "clock",
         "num": 1.5
       },
       "redraft": {
-        "key": "status.row.text",
+        "key": "status.health.errors",
         "vars": {
           "n": {
             "num": 2.5
@@ -3464,16 +3464,16 @@
         "raw": "raw",
         "parts": [
           {
-            "key": "misc.part"
+            "key": "misc.other"
           }
         ],
-        "sepKey": "misc.sep",
+        "sepKey": "list.sep",
         "sep": " · ",
         "format": "clock",
         "num": 1.5
       },
       "miss": {
-        "key": "status.row.text",
+        "key": "status.health.errors",
         "vars": {
           "n": {
             "num": 2.5
@@ -3486,10 +3486,10 @@
         "raw": "raw",
         "parts": [
           {
-            "key": "misc.part"
+            "key": "misc.other"
           }
         ],
-        "sepKey": "misc.sep",
+        "sepKey": "list.sep",
         "sep": " · ",
         "format": "clock",
         "num": 1.5
@@ -3498,7 +3498,7 @@
     "list": {
       "kind": "offer",
       "sub": {
-        "key": "status.row.text",
+        "key": "status.health.errors",
         "vars": {
           "n": {
             "num": 2.5
@@ -3511,16 +3511,16 @@
         "raw": "raw",
         "parts": [
           {
-            "key": "misc.part"
+            "key": "misc.other"
           }
         ],
-        "sepKey": "misc.sep",
+        "sepKey": "list.sep",
         "sep": " · ",
         "format": "clock",
         "num": 1.5
       },
       "waiting": {
-        "key": "status.row.text",
+        "key": "status.health.errors",
         "vars": {
           "n": {
             "num": 2.5
@@ -3533,16 +3533,16 @@
         "raw": "raw",
         "parts": [
           {
-            "key": "misc.part"
+            "key": "misc.other"
           }
         ],
-        "sepKey": "misc.sep",
+        "sepKey": "list.sep",
         "sep": " · ",
         "format": "clock",
         "num": 1.5
       },
       "statsMiss": {
-        "key": "status.row.text",
+        "key": "status.health.errors",
         "vars": {
           "n": {
             "num": 2.5
@@ -3555,10 +3555,10 @@
         "raw": "raw",
         "parts": [
           {
-            "key": "misc.part"
+            "key": "misc.other"
           }
         ],
-        "sepKey": "misc.sep",
+        "sepKey": "list.sep",
         "sep": " · ",
         "format": "clock",
         "num": 1.5
@@ -3567,7 +3567,7 @@
         {
           "cardId": "CS2_029",
           "right": {
-            "key": "status.row.text",
+            "key": "status.health.errors",
             "vars": {
               "n": {
                 "num": 2.5
@@ -3580,16 +3580,16 @@
             "raw": "raw",
             "parts": [
               {
-                "key": "misc.part"
+                "key": "misc.other"
               }
             ],
-            "sepKey": "misc.sep",
+            "sepKey": "list.sep",
             "sep": " · ",
             "format": "clock",
             "num": 1.5
           },
           "pct": {
-            "key": "status.row.text",
+            "key": "status.health.errors",
             "vars": {
               "n": {
                 "num": 2.5
@@ -3602,16 +3602,16 @@
             "raw": "raw",
             "parts": [
               {
-                "key": "misc.part"
+                "key": "misc.other"
               }
             ],
-            "sepKey": "misc.sep",
+            "sepKey": "list.sep",
             "sep": " · ",
             "format": "clock",
             "num": 1.5
           },
           "tip": {
-            "key": "status.row.text",
+            "key": "status.health.errors",
             "vars": {
               "n": {
                 "num": 2.5
@@ -3624,16 +3624,16 @@
             "raw": "raw",
             "parts": [
               {
-                "key": "misc.part"
+                "key": "misc.other"
               }
             ],
-            "sepKey": "misc.sep",
+            "sepKey": "list.sep",
             "sep": " · ",
             "format": "clock",
             "num": 1.5
           },
           "package": {
-            "key": "status.row.text",
+            "key": "status.health.errors",
             "vars": {
               "n": {
                 "num": 2.5
@@ -3646,10 +3646,10 @@
             "raw": "raw",
             "parts": [
               {
-                "key": "misc.part"
+                "key": "misc.other"
               }
             ],
-            "sepKey": "misc.sep",
+            "sepKey": "list.sep",
             "sep": " · ",
             "format": "clock",
             "num": 1.5
@@ -3658,7 +3658,7 @@
       ],
       "redraft": {
         "sub": {
-          "key": "status.row.text",
+          "key": "status.health.errors",
           "vars": {
             "n": {
               "num": 2.5
@@ -3671,10 +3671,10 @@
           "raw": "raw",
           "parts": [
             {
-              "key": "misc.part"
+              "key": "misc.other"
             }
           ],
-          "sepKey": "misc.sep",
+          "sepKey": "list.sep",
           "sep": " · ",
           "format": "clock",
           "num": 1.5
@@ -3683,7 +3683,7 @@
           {
             "cardId": "CS2_033",
             "right": {
-              "key": "status.row.text",
+              "key": "status.health.errors",
               "vars": {
                 "n": {
                   "num": 2.5
@@ -3696,16 +3696,16 @@
               "raw": "raw",
               "parts": [
                 {
-                  "key": "misc.part"
+                  "key": "misc.other"
                 }
               ],
-              "sepKey": "misc.sep",
+              "sepKey": "list.sep",
               "sep": " · ",
               "format": "clock",
               "num": 1.5
             },
             "pct": {
-              "key": "status.row.text",
+              "key": "status.health.errors",
               "vars": {
                 "n": {
                   "num": 2.5
@@ -3718,16 +3718,16 @@
               "raw": "raw",
               "parts": [
                 {
-                  "key": "misc.part"
+                  "key": "misc.other"
                 }
               ],
-              "sepKey": "misc.sep",
+              "sepKey": "list.sep",
               "sep": " · ",
               "format": "clock",
               "num": 1.5
             },
             "tip": {
-              "key": "status.row.text",
+              "key": "status.health.errors",
               "vars": {
                 "n": {
                   "num": 2.5
@@ -3740,10 +3740,10 @@
               "raw": "raw",
               "parts": [
                 {
-                  "key": "misc.part"
+                  "key": "misc.other"
                 }
               ],
-              "sepKey": "misc.sep",
+              "sepKey": "list.sep",
               "sep": " · ",
               "format": "clock",
               "num": 1.5
@@ -3758,7 +3758,7 @@
       {
         "kind": "archetype",
         "text": {
-          "key": "status.row.text",
+          "key": "status.health.errors",
           "vars": {
             "n": {
               "num": 2.5
@@ -3771,10 +3771,10 @@
           "raw": "raw",
           "parts": [
             {
-              "key": "misc.part"
+              "key": "misc.other"
             }
           ],
-          "sepKey": "misc.sep",
+          "sepKey": "list.sep",
           "sep": " · ",
           "format": "clock",
           "num": 1.5
@@ -3783,7 +3783,7 @@
       }
     ],
     "subTip": {
-      "key": "status.row.text",
+      "key": "status.health.errors",
       "vars": {
         "n": {
           "num": 2.5
@@ -3796,16 +3796,16 @@
       "raw": "raw",
       "parts": [
         {
-          "key": "misc.part"
+          "key": "misc.other"
         }
       ],
-      "sepKey": "misc.sep",
+      "sepKey": "list.sep",
       "sep": " · ",
       "format": "clock",
       "num": 1.5
     },
     "handCount": {
-      "key": "status.row.text",
+      "key": "status.health.errors",
       "vars": {
         "n": {
           "num": 2.5
@@ -3818,16 +3818,16 @@
       "raw": "raw",
       "parts": [
         {
-          "key": "misc.part"
+          "key": "misc.other"
         }
       ],
-      "sepKey": "misc.sep",
+      "sepKey": "list.sep",
       "sep": " · ",
       "format": "clock",
       "num": 1.5
     },
     "mulligan": {
-      "key": "status.row.text",
+      "key": "status.health.errors",
       "vars": {
         "n": {
           "num": 2.5
@@ -3840,10 +3840,10 @@
       "raw": "raw",
       "parts": [
         {
-          "key": "misc.part"
+          "key": "misc.other"
         }
       ],
-      "sepKey": "misc.sep",
+      "sepKey": "list.sep",
       "sep": " · ",
       "format": "clock",
       "num": 1.5
@@ -3858,7 +3858,7 @@
     "guessInferred": true,
     "secrets": {
       "title": {
-        "key": "status.row.text",
+        "key": "status.health.errors",
         "vars": {
           "n": {
             "num": 2.5
@@ -3871,16 +3871,16 @@
         "raw": "raw",
         "parts": [
           {
-            "key": "misc.part"
+            "key": "misc.other"
           }
         ],
-        "sepKey": "misc.sep",
+        "sepKey": "list.sep",
         "sep": " · ",
         "format": "clock",
         "num": 1.5
       },
       "possible": {
-        "key": "status.row.text",
+        "key": "status.health.errors",
         "vars": {
           "n": {
             "num": 2.5
@@ -3893,10 +3893,10 @@
         "raw": "raw",
         "parts": [
           {
-            "key": "misc.part"
+            "key": "misc.other"
           }
         ],
-        "sepKey": "misc.sep",
+        "sepKey": "list.sep",
         "sep": " · ",
         "format": "clock",
         "num": 1.5
@@ -3908,7 +3908,7 @@
       {
         "tone": "unknown",
         "text": {
-          "key": "status.row.text",
+          "key": "status.health.errors",
           "vars": {
             "n": {
               "num": 2.5
@@ -3921,10 +3921,10 @@
           "raw": "raw",
           "parts": [
             {
-              "key": "misc.part"
+              "key": "misc.other"
             }
           ],
-          "sepKey": "misc.sep",
+          "sepKey": "list.sep",
           "sep": " · ",
           "format": "clock",
           "num": 1.5
@@ -3935,7 +3935,7 @@
       {
         "tone": "err",
         "text": {
-          "key": "status.row.text",
+          "key": "status.health.errors",
           "vars": {
             "n": {
               "num": 2.5
@@ -3948,10 +3948,10 @@
           "raw": "raw",
           "parts": [
             {
-              "key": "misc.part"
+              "key": "misc.other"
             }
           ],
-          "sepKey": "misc.sep",
+          "sepKey": "list.sep",
           "sep": " · ",
           "format": "clock",
           "num": 1.5
@@ -3961,7 +3961,7 @@
     "guessTip": [
       {
         "key": {
-          "key": "status.row.text",
+          "key": "status.health.errors",
           "vars": {
             "n": {
               "num": 2.5
@@ -3974,16 +3974,16 @@
           "raw": "raw",
           "parts": [
             {
-              "key": "misc.part"
+              "key": "misc.other"
             }
           ],
-          "sepKey": "misc.sep",
+          "sepKey": "list.sep",
           "sep": " · ",
           "format": "clock",
           "num": 1.5
         },
         "value": {
-          "key": "status.row.text",
+          "key": "status.health.errors",
           "vars": {
             "n": {
               "num": 2.5
@@ -3996,10 +3996,10 @@
           "raw": "raw",
           "parts": [
             {
-              "key": "misc.part"
+              "key": "misc.other"
             }
           ],
-          "sepKey": "misc.sep",
+          "sepKey": "list.sep",
           "sep": " · ",
           "format": "clock",
           "num": 1.5
@@ -4012,7 +4012,7 @@
       {
         "tone": "unknown",
         "text": {
-          "key": "status.row.text",
+          "key": "status.health.errors",
           "vars": {
             "n": {
               "num": 2.5
@@ -4025,10 +4025,10 @@
           "raw": "raw",
           "parts": [
             {
-              "key": "misc.part"
+              "key": "misc.other"
             }
           ],
-          "sepKey": "misc.sep",
+          "sepKey": "list.sep",
           "sep": " · ",
           "format": "clock",
           "num": 1.5
@@ -4037,7 +4037,7 @@
     ],
     "session": {
       "face": {
-        "key": "status.row.text",
+        "key": "status.health.errors",
         "vars": {
           "n": {
             "num": 2.5
@@ -4050,10 +4050,10 @@
         "raw": "raw",
         "parts": [
           {
-            "key": "misc.part"
+            "key": "misc.other"
           }
         ],
-        "sepKey": "misc.sep",
+        "sepKey": "list.sep",
         "sep": " · ",
         "format": "clock",
         "num": 1.5
@@ -4067,7 +4067,7 @@
       ]
     },
     "think": {
-      "key": "status.row.text",
+      "key": "status.health.errors",
       "vars": {
         "n": {
           "num": 2.5
@@ -4080,16 +4080,16 @@
       "raw": "raw",
       "parts": [
         {
-          "key": "misc.part"
+          "key": "misc.other"
         }
       ],
-      "sepKey": "misc.sep",
+      "sepKey": "list.sep",
       "sep": " · ",
       "format": "clock",
       "num": 1.5
     },
     "turnNo": {
-      "key": "status.row.text",
+      "key": "status.health.errors",
       "vars": {
         "n": {
           "num": 2.5
@@ -4102,10 +4102,10 @@
       "raw": "raw",
       "parts": [
         {
-          "key": "misc.part"
+          "key": "misc.other"
         }
       ],
-      "sepKey": "misc.sep",
+      "sepKey": "list.sep",
       "sep": " · ",
       "format": "clock",
       "num": 1.5
@@ -4116,7 +4116,7 @@
       {
         "tone": "err",
         "text": {
-          "key": "status.row.text",
+          "key": "status.health.errors",
           "vars": {
             "n": {
               "num": 2.5
@@ -4129,10 +4129,10 @@
           "raw": "raw",
           "parts": [
             {
-              "key": "misc.part"
+              "key": "misc.other"
             }
           ],
-          "sepKey": "misc.sep",
+          "sepKey": "list.sep",
           "sep": " · ",
           "format": "clock",
           "num": 1.5
@@ -4143,7 +4143,7 @@
       {
         "kind": "turn",
         "text": {
-          "key": "status.row.text",
+          "key": "status.health.errors",
           "vars": {
             "n": {
               "num": 2.5
@@ -4156,10 +4156,10 @@
           "raw": "raw",
           "parts": [
             {
-              "key": "misc.part"
+              "key": "misc.other"
             }
           ],
-          "sepKey": "misc.sep",
+          "sepKey": "list.sep",
           "sep": " · ",
           "format": "clock",
           "num": 1.5
@@ -4168,7 +4168,7 @@
       }
     ],
     "goldTip": {
-      "key": "status.row.text",
+      "key": "status.health.errors",
       "vars": {
         "n": {
           "num": 2.5
@@ -4181,10 +4181,10 @@
       "raw": "raw",
       "parts": [
         {
-          "key": "misc.part"
+          "key": "misc.other"
         }
       ],
-      "sepKey": "misc.sep",
+      "sepKey": "list.sep",
       "sep": " · ",
       "format": "clock",
       "num": 1.5
@@ -4192,7 +4192,7 @@
     "env": {
       "tribes": {
         "label": {
-          "key": "status.row.text",
+          "key": "status.health.errors",
           "vars": {
             "n": {
               "num": 2.5
@@ -4205,16 +4205,16 @@
           "raw": "raw",
           "parts": [
             {
-              "key": "misc.part"
+              "key": "misc.other"
             }
           ],
-          "sepKey": "misc.sep",
+          "sepKey": "list.sep",
           "sep": " · ",
           "format": "clock",
           "num": 1.5
         },
         "tip": {
-          "key": "status.row.text",
+          "key": "status.health.errors",
           "vars": {
             "n": {
               "num": 2.5
@@ -4227,10 +4227,10 @@
           "raw": "raw",
           "parts": [
             {
-              "key": "misc.part"
+              "key": "misc.other"
             }
           ],
-          "sepKey": "misc.sep",
+          "sepKey": "list.sep",
           "sep": " · ",
           "format": "clock",
           "num": 1.5
@@ -4240,7 +4240,7 @@
           {
             "race": "MURLOC",
             "text": {
-              "key": "status.row.text",
+              "key": "status.health.errors",
               "vars": {
                 "n": {
                   "num": 2.5
@@ -4253,10 +4253,10 @@
               "raw": "raw",
               "parts": [
                 {
-                  "key": "misc.part"
+                  "key": "misc.other"
                 }
               ],
-              "sepKey": "misc.sep",
+              "sepKey": "list.sep",
               "sep": " · ",
               "format": "clock",
               "num": 1.5
@@ -4272,7 +4272,7 @@
           "want": true,
           "pin": "race",
           "tip": {
-            "key": "status.row.text",
+            "key": "status.health.errors",
             "vars": {
               "n": {
                 "num": 2.5
@@ -4285,10 +4285,10 @@
             "raw": "raw",
             "parts": [
               {
-                "key": "misc.part"
+                "key": "misc.other"
               }
             ],
-            "sepKey": "misc.sep",
+            "sepKey": "list.sep",
             "sep": " · ",
             "format": "clock",
             "num": 1.5
@@ -4296,7 +4296,7 @@
         }
       ],
       "oppMmr": {
-        "key": "status.row.text",
+        "key": "status.health.errors",
         "vars": {
           "n": {
             "num": 2.5
@@ -4309,10 +4309,10 @@
         "raw": "raw",
         "parts": [
           {
-            "key": "misc.part"
+            "key": "misc.other"
           }
         ],
-        "sepKey": "misc.sep",
+        "sepKey": "list.sep",
         "sep": " · ",
         "format": "clock",
         "num": 1.5
@@ -4322,7 +4322,7 @@
       "minePoints": "0,2 100,5.6",
       "oppPoints": "0,2 100,9.2",
       "mineLegend": {
-        "key": "status.row.text",
+        "key": "status.health.errors",
         "vars": {
           "n": {
             "num": 2.5
@@ -4335,16 +4335,16 @@
         "raw": "raw",
         "parts": [
           {
-            "key": "misc.part"
+            "key": "misc.other"
           }
         ],
-        "sepKey": "misc.sep",
+        "sepKey": "list.sep",
         "sep": " · ",
         "format": "clock",
         "num": 1.5
       },
       "oppLegend": {
-        "key": "status.row.text",
+        "key": "status.health.errors",
         "vars": {
           "n": {
             "num": 2.5
@@ -4357,17 +4357,17 @@
         "raw": "raw",
         "parts": [
           {
-            "key": "misc.part"
+            "key": "misc.other"
           }
         ],
-        "sepKey": "misc.sep",
+        "sepKey": "list.sep",
         "sep": " · ",
         "format": "clock",
         "num": 1.5
       },
       "tip": {
         "title": {
-          "key": "status.row.text",
+          "key": "status.health.errors",
           "vars": {
             "n": {
               "num": 2.5
@@ -4380,10 +4380,10 @@
           "raw": "raw",
           "parts": [
             {
-              "key": "misc.part"
+              "key": "misc.other"
             }
           ],
-          "sepKey": "misc.sep",
+          "sepKey": "list.sep",
           "sep": " · ",
           "format": "clock",
           "num": 1.5
@@ -4391,7 +4391,7 @@
         "rows": [
           {
             "key": {
-              "key": "status.row.text",
+              "key": "status.health.errors",
               "vars": {
                 "n": {
                   "num": 2.5
@@ -4404,16 +4404,16 @@
               "raw": "raw",
               "parts": [
                 {
-                  "key": "misc.part"
+                  "key": "misc.other"
                 }
               ],
-              "sepKey": "misc.sep",
+              "sepKey": "list.sep",
               "sep": " · ",
               "format": "clock",
               "num": 1.5
             },
             "value": {
-              "key": "status.row.text",
+              "key": "status.health.errors",
               "vars": {
                 "n": {
                   "num": 2.5
@@ -4426,10 +4426,10 @@
               "raw": "raw",
               "parts": [
                 {
-                  "key": "misc.part"
+                  "key": "misc.other"
                 }
               ],
-              "sepKey": "misc.sep",
+              "sepKey": "list.sep",
               "sep": " · ",
               "format": "clock",
               "num": 1.5
@@ -4443,7 +4443,7 @@
         "heroCardId": "TB_BaconShop_HERO_01",
         "name": "英雄",
         "stat": {
-          "key": "status.row.text",
+          "key": "status.health.errors",
           "vars": {
             "n": {
               "num": 2.5
@@ -4456,10 +4456,10 @@
           "raw": "raw",
           "parts": [
             {
-              "key": "misc.part"
+              "key": "misc.other"
             }
           ],
-          "sepKey": "misc.sep",
+          "sepKey": "list.sep",
           "sep": " · ",
           "format": "clock",
           "num": 1.5
@@ -4469,7 +4469,7 @@
     "offer": {
       "kind": "darkGift",
       "title": {
-        "key": "status.row.text",
+        "key": "status.health.errors",
         "vars": {
           "n": {
             "num": 2.5
@@ -4482,16 +4482,16 @@
         "raw": "raw",
         "parts": [
           {
-            "key": "misc.part"
+            "key": "misc.other"
           }
         ],
-        "sepKey": "misc.sep",
+        "sepKey": "list.sep",
         "sep": " · ",
         "format": "clock",
         "num": 1.5
       },
       "hint": {
-        "key": "status.row.text",
+        "key": "status.health.errors",
         "vars": {
           "n": {
             "num": 2.5
@@ -4504,10 +4504,10 @@
         "raw": "raw",
         "parts": [
           {
-            "key": "misc.part"
+            "key": "misc.other"
           }
         ],
-        "sepKey": "misc.sep",
+        "sepKey": "list.sep",
         "sep": " · ",
         "format": "clock",
         "num": 1.5
@@ -4516,7 +4516,7 @@
         {
           "cardId": "BG_A",
           "label": {
-            "key": "status.row.text",
+            "key": "status.health.errors",
             "vars": {
               "n": {
                 "num": 2.5
@@ -4529,16 +4529,16 @@
             "raw": "raw",
             "parts": [
               {
-                "key": "misc.part"
+                "key": "misc.other"
               }
             ],
-            "sepKey": "misc.sep",
+            "sepKey": "list.sep",
             "sep": " · ",
             "format": "clock",
             "num": 1.5
           },
           "cloud": {
-            "key": "status.row.text",
+            "key": "status.health.errors",
             "vars": {
               "n": {
                 "num": 2.5
@@ -4551,16 +4551,16 @@
             "raw": "raw",
             "parts": [
               {
-                "key": "misc.part"
+                "key": "misc.other"
               }
             ],
-            "sepKey": "misc.sep",
+            "sepKey": "list.sep",
             "sep": " · ",
             "format": "clock",
             "num": 1.5
           },
           "mine": {
-            "key": "status.row.text",
+            "key": "status.health.errors",
             "vars": {
               "n": {
                 "num": 2.5
@@ -4573,10 +4573,10 @@
             "raw": "raw",
             "parts": [
               {
-                "key": "misc.part"
+                "key": "misc.other"
               }
             ],
-            "sepKey": "misc.sep",
+            "sepKey": "list.sep",
             "sep": " · ",
             "format": "clock",
             "num": 1.5
@@ -4590,7 +4590,7 @@
         "place": {
           "tone": "top4",
           "tip": {
-            "key": "status.row.text",
+            "key": "status.health.errors",
             "vars": {
               "n": {
                 "num": 2.5
@@ -4603,10 +4603,10 @@
             "raw": "raw",
             "parts": [
               {
-                "key": "misc.part"
+                "key": "misc.other"
               }
             ],
-            "sepKey": "misc.sep",
+            "sepKey": "list.sep",
             "sep": " · ",
             "format": "clock",
             "num": 1.5
@@ -4618,7 +4618,7 @@
           "lastUpRound": 6,
           "tip": {
             "title": {
-              "key": "status.row.text",
+              "key": "status.health.errors",
               "vars": {
                 "n": {
                   "num": 2.5
@@ -4631,10 +4631,10 @@
               "raw": "raw",
               "parts": [
                 {
-                  "key": "misc.part"
+                  "key": "misc.other"
                 }
               ],
-              "sepKey": "misc.sep",
+              "sepKey": "list.sep",
               "sep": " · ",
               "format": "clock",
               "num": 1.5
@@ -4642,7 +4642,7 @@
             "rows": [
               {
                 "key": {
-                  "key": "status.row.text",
+                  "key": "status.health.errors",
                   "vars": {
                     "n": {
                       "num": 2.5
@@ -4655,16 +4655,16 @@
                   "raw": "raw",
                   "parts": [
                     {
-                      "key": "misc.part"
+                      "key": "misc.other"
                     }
                   ],
-                  "sepKey": "misc.sep",
+                  "sepKey": "list.sep",
                   "sep": " · ",
                   "format": "clock",
                   "num": 1.5
                 },
                 "value": {
-                  "key": "status.row.text",
+                  "key": "status.health.errors",
                   "vars": {
                     "n": {
                       "num": 2.5
@@ -4677,10 +4677,10 @@
                   "raw": "raw",
                   "parts": [
                     {
-                      "key": "misc.part"
+                      "key": "misc.other"
                     }
                   ],
-                  "sepKey": "misc.sep",
+                  "sepKey": "list.sep",
                   "sep": " · ",
                   "format": "clock",
                   "num": 1.5
@@ -4691,7 +4691,7 @@
         },
         "cloud": {
           "text": {
-            "key": "status.row.text",
+            "key": "status.health.errors",
             "vars": {
               "n": {
                 "num": 2.5
@@ -4704,16 +4704,16 @@
             "raw": "raw",
             "parts": [
               {
-                "key": "misc.part"
+                "key": "misc.other"
               }
             ],
-            "sepKey": "misc.sep",
+            "sepKey": "list.sep",
             "sep": " · ",
             "format": "clock",
             "num": 1.5
           },
           "tip": {
-            "key": "status.row.text",
+            "key": "status.health.errors",
             "vars": {
               "n": {
                 "num": 2.5
@@ -4726,10 +4726,10 @@
             "raw": "raw",
             "parts": [
               {
-                "key": "misc.part"
+                "key": "misc.other"
               }
             ],
-            "sepKey": "misc.sep",
+            "sepKey": "list.sep",
             "sep": " · ",
             "format": "clock",
             "num": 1.5
@@ -4742,7 +4742,7 @@
             {
               "index": 1,
               "label": {
-                "key": "status.row.text",
+                "key": "status.health.errors",
                 "vars": {
                   "n": {
                     "num": 2.5
@@ -4755,10 +4755,10 @@
                 "raw": "raw",
                 "parts": [
                   {
-                    "key": "misc.part"
+                    "key": "misc.other"
                   }
                 ],
-                "sepKey": "misc.sep",
+                "sepKey": "list.sep",
                 "sep": " · ",
                 "format": "clock",
                 "num": 1.5
@@ -4766,7 +4766,7 @@
             }
           ],
           "encounters": {
-            "key": "status.row.text",
+            "key": "status.health.errors",
             "vars": {
               "n": {
                 "num": 2.5
@@ -4779,10 +4779,10 @@
             "raw": "raw",
             "parts": [
               {
-                "key": "misc.part"
+                "key": "misc.other"
               }
             ],
-            "sepKey": "misc.sep",
+            "sepKey": "list.sep",
             "sep": " · ",
             "format": "clock",
             "num": 1.5
@@ -4807,7 +4807,7 @@
         {
           "side": "oppTeammate",
           "title": {
-            "key": "status.row.text",
+            "key": "status.health.errors",
             "vars": {
               "n": {
                 "num": 2.5
@@ -4820,10 +4820,10 @@
             "raw": "raw",
             "parts": [
               {
-                "key": "misc.part"
+                "key": "misc.other"
               }
             ],
-            "sepKey": "misc.sep",
+            "sepKey": "list.sep",
             "sep": " · ",
             "format": "clock",
             "num": 1.5
@@ -4834,7 +4834,7 @@
     "session": {
       "bucket": "duo",
       "text": {
-        "key": "status.row.text",
+        "key": "status.health.errors",
         "vars": {
           "n": {
             "num": 2.5
@@ -4847,10 +4847,10 @@
         "raw": "raw",
         "parts": [
           {
-            "key": "misc.part"
+            "key": "misc.other"
           }
         ],
-        "sepKey": "misc.sep",
+        "sepKey": "list.sep",
         "sep": " · ",
         "format": "clock",
         "num": 1.5
@@ -4878,7 +4878,7 @@
         {
           "race": "MECHANICAL",
           "text": {
-            "key": "status.row.text",
+            "key": "status.health.errors",
             "vars": {
               "n": {
                 "num": 2.5
@@ -4891,10 +4891,10 @@
             "raw": "raw",
             "parts": [
               {
-                "key": "misc.part"
+                "key": "misc.other"
               }
             ],
-            "sepKey": "misc.sep",
+            "sepKey": "list.sep",
             "sep": " · ",
             "format": "clock",
             "num": 1.5

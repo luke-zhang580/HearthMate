@@ -66,7 +66,7 @@ fn hand_right(tr: Tr, lang: &str, c: &OwnHandCardVM) -> String {
 
 /// 手牌行的键值表（TS `deckHandTipRows`）：来源必给；创建者、费用变化、入手回合、久持各一行（有才给）。
 fn hand_tip_rows(tr: Tr, lang: &str, c: &OwnHandCardVM) -> Vec<(String, String)> {
-    let source = c.source_kind.unwrap_or_default();
+    let source = c.source_kind;
     let mut rows = vec![(tr.get("overlay.oppHandSource"), tr.get(source_key(source)))];
     if let Some(name) = c.creator_name.as_deref().filter(|n| !n.is_empty()) {
         rows.push((
@@ -98,7 +98,7 @@ fn hand_tip_rows(tr: Tr, lang: &str, c: &OwnHandCardVM) -> Vec<(String, String)>
 
 /// 手牌一行（TS `buildDeckHandSection` 的 `mkRow`）：宝石 = 当前费用（变过费的走角标），marks = 来源 + 锻造。
 pub(super) fn hand_row(tr: Tr, lang: &str, c: &OwnHandCardVM) -> CardRowData {
-    let source = c.source_kind.unwrap_or_default();
+    let source = c.source_kind;
     let mut marks = Vec::with_capacity(2);
     if let Some(icon) = source_icon(source) {
         marks.push(RowMark {
@@ -325,7 +325,7 @@ mod tests {
             creator_name: Some("奥术智慧".to_owned()),
             forged: Some(true),
             turns_in_hand: Some(2),
-            source_kind: Some(OwnHandSourceKind::Created),
+            source_kind: OwnHandSourceKind::Created,
             cost_delta: Some(HandCostDelta::Down),
             turn_label: Some(UiText::with_vars("overlay.turn", [("n", UiText::raw("3"))])),
             ..OwnHandCardVM::default()

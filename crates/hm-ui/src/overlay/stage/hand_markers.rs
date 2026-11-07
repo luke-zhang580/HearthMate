@@ -658,7 +658,7 @@ fn chip_tip_rows(tr: Tr, c: &OppHandCardVM, chip: &OppHandMarkerChipVM) -> Vec<(
         tr.get(if c.opening_coin == Some(true) {
             "overlay.oppHandCoinSource"
         } else {
-            source_key(c.source_kind.unwrap_or_default())
+            source_key(c.source_kind)
         }),
     )];
     if let Some(round) = chip.round {
@@ -956,11 +956,11 @@ mod tests {
         OppHandCardVM {
             turn,
             origin,
-            source_kind: Some(match origin {
+            source_kind: match origin {
                 OppHandOrigin::Start => OppHandSource::Start,
                 OppHandOrigin::Drawn => OppHandSource::Drawn,
                 OppHandOrigin::Created => OppHandSource::Created,
-            }),
+            },
             ..OppHandCardVM::default()
         }
     }
@@ -997,7 +997,7 @@ mod tests {
         let mut d = card(9, OppHandOrigin::Drawn);
         d.pos = Some(4);
         d.stolen = Some(true);
-        d.source_kind = Some(OppHandSource::Stolen);
+        d.source_kind = OppHandSource::Stolen;
         d.card_id = Some("D".to_owned());
         d.name = Some("奥术飞弹".to_owned());
         d.cost = Some(1);

@@ -163,9 +163,9 @@ contract! {
         /// 从对手手上偷来
         #[serde(skip_serializing_if = "Option::is_none")]
         pub stolen: Option<bool>,
-        /// 来源档（WASM 批 4 O-01）：标记位图标与键值表「来源」行
-        #[serde(skip_serializing_if = "Option::is_none")]
-        pub source_kind: Option<crate::deck_panel::OwnHandSourceKind>,
+        /// 来源档（WASM 批 4 O-01）：标记位图标与键值表「来源」行。宿主在帧装配时（`attach_deck_panel`）写入；
+        /// tracker 原始 `deck_vm()` 里的值不对外。
+        pub source_kind: crate::deck_panel::OwnHandSourceKind,
         /// 费用变化档（WASM 批 4 O-01）：有变化时右端写「现费←原费」；无变化时缺省
         #[serde(skip_serializing_if = "Option::is_none")]
         pub cost_delta: Option<crate::deck_panel::HandCostDelta>,
@@ -429,8 +429,7 @@ contract! {
         // ── WASM 批 4 O-02：宿主口径（TS `shared/overlay/panel.ts` 的 oppHandSource / oppHandKnown / oppHandAged /
         //    oppHandTurnLabel），tracker 组装时填 ──
         /// 来源四分类：从我方偷走的优先于 origin
-        #[serde(default, skip_serializing_if = "Option::is_none")]
-        pub source_kind: Option<crate::opp_panel::OppHandSource>,
+        pub source_kind: crate::opp_panel::OppHandSource,
         /// 身份已知：cardId 与卡名都有（卡库查不到名字的按未知画）；只写 true
         #[serde(default, skip_serializing_if = "Option::is_none")]
         pub known: Option<bool>,

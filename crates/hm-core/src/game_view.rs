@@ -61,7 +61,7 @@ fn opp_hand_turn_label(source: OppHandSource, turn: i64) -> OppHandTurnLabelVM {
 pub fn decorate_opp_hand(hand: &mut [OppHandCardVM]) {
     for card in hand {
         let source = opp_hand_source(card.origin, card.stolen == Some(true));
-        card.source_kind = Some(source);
+        card.source_kind = source;
         card.known = opp_hand_known(card.card_id.as_deref(), card.name.as_deref()).then_some(true);
         card.aged = opp_hand_aged(card.turns_in_hand).then_some(true);
         card.turn_label = Some(opp_hand_turn_label(source, card.turn));
@@ -353,13 +353,13 @@ mod tests {
             got,
             vec![
                 (
-                    Some(OppHandSource::Start),
+                    OppHandSource::Start,
                     Some(true),
                     None,
                     Some(OppHandTurnLabelVM::default())
                 ),
                 (
-                    Some(OppHandSource::Drawn),
+                    OppHandSource::Drawn,
                     Some(true),
                     Some(true),
                     Some(OppHandTurnLabelVM {
@@ -368,7 +368,7 @@ mod tests {
                     })
                 ),
                 (
-                    Some(OppHandSource::Stolen),
+                    OppHandSource::Stolen,
                     None,
                     None,
                     Some(OppHandTurnLabelVM {
