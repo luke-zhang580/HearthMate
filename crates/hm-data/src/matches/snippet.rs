@@ -51,7 +51,8 @@ use hm_core::tracker::match_::match_source_key_for_session;
 use serde::{Deserialize, Serialize};
 
 use crate::fs::{
-    cleanup_stale_temp_files, write_file_atomic, AtomicWriteOptions, FsError, StaleTempOptions,
+    cleanup_stale_temp_files, remove_file_logged, write_file_atomic, AtomicWriteOptions, FsError,
+    StaleTempOptions,
 };
 
 /// 片段目录名（`<userData>/replays`）。
@@ -566,7 +567,7 @@ pub fn prune_snippets(dir: &Path, max_files: usize, max_bytes: u64) -> Vec<Strin
             bytes = bytes.saturating_add(len);
             continue;
         }
-        if std::fs::remove_file(dir.join(&name)).is_ok() {
+        if remove_file_logged(&dir.join(&name), "[replay] 淘汰旧片段") {
             removed.push(name);
         }
     }

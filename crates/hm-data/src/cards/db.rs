@@ -2557,7 +2557,7 @@ fn read_cards_cache_body(
     match serde_json::from_str::<Vec<CardDataWire>>(&text) {
         Ok(cards) if super::valid_wire_cards(&cards) => Some((cards, hash)),
         _ => {
-            let _ = std::fs::remove_file(cache);
+            crate::fs::remove_file_logged(cache, "[cards] 删除读不懂的卡库缓存");
             None
         }
     }

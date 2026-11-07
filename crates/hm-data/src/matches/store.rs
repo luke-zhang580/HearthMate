@@ -95,8 +95,9 @@ use crate::fs::atomic::{parent_dir, StaleTempOptions};
 use crate::fs::backup_verify::WalLineClass;
 use crate::fs::{
     cleanup_stale_temp_files, copy_exclusive, is_not_found_error, read_json_array_safe,
-    remove_file_with_retry, split_jsonl_lines, to_json_bytes, write_file_atomic, write_json_atomic,
-    ArrayReadOptions, AtomicWriteOptions, FsError, JsonCorruptKind,
+    removal_logged, remove_file_logged, remove_file_with_retry, split_jsonl_lines, to_json_bytes,
+    write_file_atomic, write_json_atomic, ArrayReadOptions, AtomicWriteOptions, FsError,
+    JsonCorruptKind,
 };
 
 /// WAL 累计到这么多条就压缩快照（TS `MAX_WAL_OPS`）。
@@ -936,15 +937,6 @@ const CLEAR_PHASE_COMMITTED: &str = "committed";
 /// journal 阶段：中断 / 失败的清空已全部回滚、只剩清理（IR-G-03）。启动时见到与 committed 同样
 /// 只删残留、绝不再回滚。
 const CLEAR_PHASE_ROLLED_BACK: &str = "rolled-back";
-
-/// 删一个清理对象（带退避重试，IR-G-03）；不存在算成功，其余失败记 warn（C3-12：不再 `let _ =` 静默吞掉）。
-fn remove_file_logged(path: &Path, what: &str) {
-    if let Err(error) = remove_file_with_retry(path) {
-        if !is_not_found_error(&error) {
-            tracing::warn!("[matches] 删除{what}失败（{}）：{error}", base_name(path));
-        }
-    }
-}
 
 fn match_clear_journal_path(file: &Path) -> PathBuf {
     parent_dir(file).join("matches.clear-journal.json")
@@ -2795,7 +2787,10 @@ impl MatchStore {
             self.archive_cache = None;
             self.archive_index_cache = None;
             // 索引残留会在下次 archive_index() 时重建
-            let _ = fs::remove_file(match_archive_index_path(&self.archive_file));
+            remove_file_logged(
+                &match_archive_index_path(&self.archive_file),
+                "[matches] 删除归档索引",
+            );
         }
         if !changed_keys.is_empty() {
             let prev = std::mem::replace(&mut self.records, records);
@@ -3313,15 +3308,24 @@ impl MatchStore {
 
     /// 已提交 / 已回滚清空的收尾：删恢复副本、再删 journal；删不掉只记日志（C3-03：journal 已是
     /// committed / rolled-back，下次启动照样只清理不回滚）。
+    /// 刚写完的文件常被杀软 / 索引器短暂占住，所以删除带退避重试。
     fn cleanup_committed_clear(&self, journal_file: &Path, copies: &[PathBuf]) {
         #[cfg(test)]
         if self.skip_clear_cleanup_for_test {
             return;
         }
         for extra in copies {
-            remove_file_logged(extra, "清空恢复副本");
+            removal_logged(
+                extra,
+                "[matches] 删除清空恢复副本",
+                remove_file_with_retry(extra),
+            );
         }
-        remove_file_logged(journal_file, "清空事务日志");
+        removal_logged(
+            journal_file,
+            "[matches] 删除清空事务日志",
+            remove_file_with_retry(journal_file),
+        );
     }
 
     /// 写入前的闸门（A3-03）：清空中断后的还原没做完就先重试；还原成功则从盘上重载后放行，
@@ -3474,7 +3478,10 @@ impl MatchStore {
                 self.archive_cache = None;
                 self.archive_index_cache = None;
                 // 索引残留会在下次 archive_index() 因 size 不符而重建
-                let _ = fs::remove_file(match_archive_index_path(&self.archive_file));
+                remove_file_logged(
+                    &match_archive_index_path(&self.archive_file),
+                    "[matches] 删除归档索引",
+                );
                 self.bump_revision(None);
                 // inner 已持久化 committed；副本 / journal 删不掉也不能再回滚成功的清空。
                 self.cleanup_committed_clear(&journal_file, &restore_copies);

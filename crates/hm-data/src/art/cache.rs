@@ -325,7 +325,8 @@ impl CardArtCache {
         let doomed = card_art_evictions_by_size(&entries, self.max_files, self.max_bytes);
         let mut removed = 0usize;
         for name in &doomed {
-            if std::fs::remove_file(self.root.join(name)).is_ok() {
+            let file = self.root.join(name);
+            if crate::fs::remove_file_logged(&file, "[card-art] 淘汰缓存卡图") {
                 removed += 1;
             }
         }

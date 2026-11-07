@@ -23,8 +23,9 @@ use std::path::{Path, PathBuf};
 
 pub use atomic::{
     cleanup_stale_temp_files, is_not_found_error, read_bytes_with_retry, read_text_file_with_retry,
-    remove_file_with_retry, rename_with_retry, split_jsonl_lines, to_json_bytes, write_file_atomic,
-    write_json_atomic, AtomicWriteOptions, LossyText, StaleTempOptions, STALE_TEMP_MAX_AGE_MS,
+    removal_logged, remove_file_logged, remove_file_with_retry, rename_with_retry,
+    split_jsonl_lines, to_json_bytes, write_file_atomic, write_json_atomic, AtomicWriteOptions,
+    LossyText, StaleTempOptions, STALE_TEMP_MAX_AGE_MS,
 };
 pub use backup_quota::{
     backup_usage, delete_backup_packages, enforce_backup_quota, list_backup_packages, BackupKind,

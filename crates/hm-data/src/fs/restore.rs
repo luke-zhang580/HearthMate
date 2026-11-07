@@ -61,7 +61,7 @@ use hm_contract::ipc::{
 };
 use serde::{Deserialize, Serialize};
 
-use super::atomic::{write_json_atomic, AtomicWriteOptions, STALE_TEMP_MAX_AGE_MS};
+use super::atomic::{removal_logged, write_json_atomic, AtomicWriteOptions, STALE_TEMP_MAX_AGE_MS};
 use super::backup::{
     backup_copy_user_data_files, backup_copy_user_data_tree, backup_join, backups_dir,
     publish_backup, remove_dir_via_tomb, sweep_backup_leftovers, sweep_tombs,
@@ -956,7 +956,11 @@ pub fn apply_pending_restore(user_data: &Path) -> Result<RestoreOutcome, FsError
                 return Err(e);
             }
             // 撤销后只剩空目录；只删空目录，万一还有东西就留给下次换入前落包
-            let _ = fs::remove_dir(&rollback);
+            removal_logged(
+                &rollback,
+                "[restore] 撤销换入后删除回滚目录",
+                fs::remove_dir(&rollback),
+            );
             return Ok(defer(user_data, marker, e.to_string()));
         }
     };

@@ -431,7 +431,7 @@ impl CloudStatsService {
         self.read_envelope(name).map(|env| env.fetched_at)
     }
 
-    /// 清理废弃缓存文件（D-07）。返回删除的文件名；失败静默。
+    /// 清理废弃缓存文件，返回删掉的文件名；删不掉的记一条 warn，不算进返回值。
     ///
     /// `now_ms` 是**文件系统墙钟**（mtime 同源），与注入的逻辑时钟不同源。
     pub fn prune_cache(&self, max_age_ms: f64, now_ms: f64) -> Vec<String> {
@@ -459,7 +459,7 @@ impl CloudStatsService {
             if now_ms - mtime <= max_age_ms {
                 continue;
             }
-            if std::fs::remove_file(entry.path()).is_ok() {
+            if crate::fs::remove_file_logged(&entry.path(), "[cloud] 删除过期的统计缓存") {
                 removed.push(name);
             }
         }

@@ -111,6 +111,33 @@ pub fn remove_file_with_retry(path: &Path) -> Result<(), io::Error> {
     )
 }
 
+/// 「有就删」的删除结果记日志后丢弃：删掉返回 `true`；不存在算无事可做，返回 `false`、不记；
+/// 其余失败记一条 warn（`{what}失败（文件名）：错误`）后返回 `false`。
+/// `what` 带模块前缀与动作，如 `"[cards] 删除坏缓存"`。
+///
+/// 删法由调用方定（带重试、删目录、只删空目录），结果交给这里；只删一个文件、不重试的用
+/// [`remove_file_logged`]。
+pub fn removal_logged(path: &Path, what: &str, result: Result<(), io::Error>) -> bool {
+    match result {
+        Ok(()) => true,
+        Err(error) if is_not_found_error(&error) => false,
+        Err(error) => {
+            let name = path.file_name().map_or_else(
+                || path.display().to_string(),
+                |name| name.to_string_lossy().into_owned(),
+            );
+            tracing::warn!("{what}失败（{name}）：{error}");
+            false
+        }
+    }
+}
+
+/// 删一个文件（不重试），删不掉只记日志：临时文件、坏缓存、过期留底这类失败了也没有别的路
+/// 可走的清理。返回口径同 [`removal_logged`]。
+pub fn remove_file_logged(path: &Path, what: &str) -> bool {
+    removal_logged(path, what, fs::remove_file(path))
+}
+
 /// 启动期清理：不属于本进程、且超过此年龄的 `.tmp` 残留才删
 /// （避免误删并行进程正在写的文件）。TS `STALE_TEMP_MAX_AGE_MS`。
 pub const STALE_TEMP_MAX_AGE_MS: i64 = 60 * 60 * 1000;
@@ -286,7 +313,7 @@ pub fn write_file_atomic(
     let tmp = temp_path(file)?;
     let result = write_file_atomic_inner(file, &tmp, data, opts);
     if result.is_err() {
-        let _ = fs::remove_file(&tmp);
+        remove_file_logged(&tmp, "[atomic] 删除写失败留下的临时文件");
     }
     result
 }
@@ -499,7 +526,7 @@ pub fn cleanup_stale_temp_files(dir: &Path, opts: &StaleTempOptions<'_>) -> Vec<
         if now - mtime_ms < STALE_TEMP_MAX_AGE_MS {
             continue;
         }
-        if fs::remove_file(&full).is_ok() {
+        if remove_file_logged(&full, "[atomic] 清理过期临时文件") {
             removed.push(name.to_string());
         }
     }
@@ -522,6 +549,19 @@ mod tests {
             String::from_utf8_lossy(&bytes),
             "{\n \"a\": [],\n \"b\": {}\n}"
         );
+    }
+
+    /// 只有真删掉才返回 `true`：不存在算无事可做；删不掉（这里拿目录当文件删）只记日志、不算删掉。
+    #[test]
+    fn remove_file_logged_counts_only_real_removals() {
+        let dir = tempfile::tempdir().expect("临时目录");
+        let file = dir.path().join("x.tmp");
+        fs::write(&file, b"x").expect("写");
+        assert!(remove_file_logged(&file, "[test] 删除临时文件"));
+        assert!(!file.exists());
+        assert!(!remove_file_logged(&file, "[test] 删除临时文件"));
+        assert!(!remove_file_logged(dir.path(), "[test] 删除目录"));
+        assert!(dir.path().is_dir());
     }
 
     /// B4-12：重试之间按 10 / 40 / 160 ms 退避（旧实现连续重试不 sleep，杀软占用 10–100 ms

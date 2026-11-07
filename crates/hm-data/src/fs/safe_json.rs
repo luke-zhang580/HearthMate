@@ -34,7 +34,10 @@ use std::path::{Path, PathBuf};
 use serde::Serialize;
 use serde_json::{Map, Value};
 
-use super::atomic::{parent_dir, read_text_file_with_retry, write_json_atomic, AtomicWriteOptions};
+use super::atomic::{
+    parent_dir, read_text_file_with_retry, remove_file_logged, write_json_atomic,
+    AtomicWriteOptions,
+};
 use crate::clock::Clock;
 
 /// 同一目标最多保留的 `.corrupt-*` 备份数；超出删最旧（TS `CORRUPT_BACKUP_KEEP`）。
@@ -385,7 +388,7 @@ pub fn prune_corrupt_backups(file: &Path, keep: usize) -> Vec<String> {
     let mut idx = 0usize;
     while backups.len() - idx > keep {
         let (_, name) = &backups[idx];
-        if fs::remove_file(dir.join(name)).is_ok() {
+        if remove_file_logged(&dir.join(name), "[fs] 轮转删除旧的损坏留底") {
             removed.push(name.clone());
         }
         idx += 1;
