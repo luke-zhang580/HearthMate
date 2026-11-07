@@ -526,7 +526,7 @@ fn opt_num(value: Option<i64>) -> Value {
 pub fn match_identity_payload(record: &MatchRecord) -> String {
     let played = |rows: &Option<Vec<MatchPlayedCard>>| -> Value {
         rows.as_ref().map_or(Value::Null, |v| {
-            serde_json::to_value(v).unwrap_or(Value::Null)
+            serde_json::to_value(v).expect("出牌记录是契约结构体")
         })
     };
     let payload = Value::Array(vec![
@@ -677,7 +677,8 @@ pub fn stable_stringify(value: &Value) -> String {
 /// WAL 检查点的全量快照哈希（TS `recordsSnapshotHash`）：每次压缩写一个，开档重放遇到检查点时算一次对照。
 #[must_use]
 pub fn records_snapshot_hash(records: &[MatchRecord]) -> String {
-    let value = serde_json::to_value(records).unwrap_or(Value::Null);
+    // 给 `null` 会让任意两份快照的哈希相同，检查点对照形同虚设
+    let value = serde_json::to_value(records).expect("MatchRecord 是契约结构体");
     sha256_hex(&stable_stringify(&value))
 }
 

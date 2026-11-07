@@ -382,7 +382,7 @@ pub fn ui_mode_plan(current: &Map<String, Value>, req: &SetUiModeRequest) -> UiM
     let modes = ui_mode_counter_modes(req.mode, read);
     changes.push((
         "counterModes".to_string(),
-        serde_json::to_value(modes).unwrap_or(Value::Null),
+        serde_json::to_value(modes).expect("计数器模式表的键是字符串、值是枚举"),
     ));
     // 被改动键的旧值进 `mode` 快照：首启不含 `uiMode`（`app.ts:954-955`），设置页含（`snapshotOf(s, keys(patch))`）
     let mut body = Map::new();

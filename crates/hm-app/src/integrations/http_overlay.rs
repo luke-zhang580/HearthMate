@@ -433,9 +433,9 @@ fn deck_html_text(lang: Lang) -> DeckHtmlText {
     }
 }
 
-/// JSON 字符串字面量（`JSON.stringify(s)` 的等价）。失败时退回空串字面量。
+/// JSON 字符串字面量（`JSON.stringify(s)` 的等价）。
 fn js_string(s: &str) -> String {
-    serde_json::to_string(s).unwrap_or_else(|_| "\"\"".to_owned())
+    serde_json::to_string(s).expect("字符串序列化不会失败")
 }
 
 /// 生成 OBS 浏览器源用的自包含 HTML（`httpOverlay.ts:187 buildDeckHtml`）。
@@ -449,7 +449,7 @@ pub fn build_deck_html(deck: Option<&OverlayDeckJson>, token: &str, lang: Lang) 
 
     // `JSON.stringify(deck).replace(/</g, '\\u003c')`：内嵌进 <script> 时不能出现 `</`
     let safe_json = serde_json::to_string(deck)
-        .unwrap_or_else(|_| "{}".to_owned())
+        .expect("覆盖页卡组 JSON 只有字符串、整数与数组字段")
         .replace('<', "\\u003c");
 
     let rows = if deck.cards.is_empty() {
@@ -670,7 +670,7 @@ async fn deck_json_handler(
         return plain(StatusCode::UNAUTHORIZED, "unauthorized");
     }
     let deck = state.deck().unwrap_or_default();
-    let body = serde_json::to_string(&deck).unwrap_or_else(|_| "{}".to_owned());
+    let body = serde_json::to_string(&deck).expect("覆盖页卡组 JSON 只有字符串、整数与数组字段");
     // 不设 Access-Control-Allow-Origin：页面与接口同源，无需跨域放行
     (
         StatusCode::OK,

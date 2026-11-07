@@ -1609,9 +1609,9 @@ impl Engine {
             self.bg_pool_shard = None;
             return match pool {
                 // 给不出身份（不应发生）：退回按内容取指纹
-                Some(p) => ShardValue::by_content(
-                    serde_json::to_value(p).unwrap_or(serde_json::Value::Null),
-                ),
+                Some(p) => {
+                    ShardValue::by_content(serde_json::to_value(p).expect("BgPoolVM 是契约结构体"))
+                }
                 None => ShardValue::versioned(0, Arc::new(serde_json::Value::Null)),
             };
         };
@@ -1620,7 +1620,8 @@ impl Engine {
                 return shard.clone();
             }
         }
-        let value = serde_json::to_value(pool).unwrap_or(serde_json::Value::Null);
+        // 给 `null` 会让这一局的随从池在界面上整片消失，直到池身份再变
+        let value = serde_json::to_value(pool).expect("BgPoolVM 是契约结构体");
         let shard = ShardValue::versioned(id, Arc::new(value));
         self.bg_pool_shard = Some((id, shard.clone()));
         shard

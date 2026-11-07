@@ -329,7 +329,7 @@ impl MatchService {
                         keep.push(item);
                         continue;
                     };
-                    let value = serde_json::to_value(&medal).unwrap_or(Value::Null);
+                    let value = serde_json::to_value(&medal).expect("RankMedal 是契约结构体");
                     self.with_store(|m| m.patch_missing_sidecar(&item.key, None, Some(&value)))
                 }
             };
@@ -885,11 +885,9 @@ impl MatchService {
                     .map(|item| &item.record),
             ) {
                 // spill 可能来自旧版本；只有合法且实际可重投的对局才进入清除集合。
-                if let Some(record) = serde_json::to_value(record)
-                    .ok()
-                    .as_ref()
-                    .and_then(sanitize_match_record)
-                {
+                if let Some(record) = sanitize_match_record(
+                    &serde_json::to_value(record).expect("MatchRecord 是契约结构体"),
+                ) {
                     boundary.remember(&record);
                 }
             }

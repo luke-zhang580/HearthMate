@@ -576,7 +576,7 @@ fn maybe_replay(app: &AppHandle) {
         println!(
             "{}{}",
             crate::smoke::REPLAY_STATE_PREFIX,
-            serde_json::to_string(&state).unwrap_or_default()
+            serde_json::to_string(&state).expect("AppState 是契约结构体，与状态帧同一份序列化")
         );
     }
 }
@@ -1254,7 +1254,7 @@ pub fn compose_frame(
     // 引擎侧已按池身份给出分片；直接构造的输入（测试）按内容取指纹
     let bg_pool = snapshot.bg_pool.take();
     let bg_pool_shard = bg_pool_shard.unwrap_or_else(|| {
-        ShardValue::by_content(serde_json::to_value(&bg_pool).unwrap_or(Value::Null))
+        ShardValue::by_content(serde_json::to_value(&bg_pool).expect("BgPoolVM 是契约结构体"))
     });
     // `hs` / `cardsDb` 由契约类型序列化（C1-01）：字段集就是 `HsVM` / `CardsDbVM` 的字段集
     snapshot.hs = shell.hs;

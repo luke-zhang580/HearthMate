@@ -621,7 +621,7 @@ pub async fn export_match_replay(
         "exportedAt": crate::logging::now_ms(),
         "record": record,
     });
-    let text = serde_json::to_string_pretty(&body).unwrap_or_else(|_| "{}".to_string());
+    let text = serde_json::to_string_pretty(&body).expect("serde_json::Value 序列化不会失败");
     crate::ipc::blocking(app, move |_app| {
         match hm_data::fs::write_file_atomic(
             &path,
@@ -925,6 +925,15 @@ pub(crate) fn apply_backup_quota(
     reply.with_quota(report.over_cap, pruned)
 }
 
+/// 单元枚举的 serde 名（改名后的字符串）：这类枚举只会序列化成 JSON 字符串，失败不了；给空串或 `None`
+/// 会把真实的种类 / 原因静默抹掉。
+fn serde_name<T: serde::Serialize>(value: T) -> String {
+    match serde_json::to_value(value).expect("单元枚举序列化不会失败") {
+        Value::String(name) => name,
+        other => unreachable!("单元枚举序列化成 JSON 字符串，不会是 {other}"),
+    }
+}
+
 /// 统计 → 契约 [`BackupUsage`]（清单新的在前；`kind` 取 hm-data `BackupKind` 自己的 serde 名）。
 pub(crate) fn backup_usage_of(user_data: &std::path::Path, cap_bytes: u64) -> BackupUsage {
     use hm_data::fs::backup_quota as bq;
@@ -932,10 +941,7 @@ pub(crate) fn backup_usage_of(user_data: &std::path::Path, cap_bytes: u64) -> Ba
     let mut packages: Vec<BackupPackageInfo> = bq::list_backup_packages(user_data)
         .into_iter()
         .map(|p| BackupPackageInfo {
-            kind: serde_json::to_value(p.kind)
-                .ok()
-                .and_then(|v| v.as_str().map(str::to_owned))
-                .unwrap_or_default(),
+            kind: serde_name(p.kind),
             bytes: p.bytes,
             created_at: p.created_at,
             name: p.name,
@@ -1253,10 +1259,7 @@ pub(crate) fn clear_matches_reply(
     ClearMatchesReply {
         ok: out.ok,
         cleared: out.cleared,
-        error: out
-            .error
-            .and_then(|e| serde_json::to_value(e).ok())
-            .and_then(|v| v.as_str().map(str::to_owned)),
+        error: out.error.map(serde_name),
         backup_path: out.backup_path.map(path_text),
         backups: out
             .backups

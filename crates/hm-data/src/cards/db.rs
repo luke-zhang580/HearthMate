@@ -1175,9 +1175,11 @@ impl CardsDb {
         klass: Option<&str>,
         past: bool,
     ) -> GenPoolEntry {
+        // 给固定的占位键会让不同筛选条件共用一份缓存
         let key = format!(
             "{}|{}|{past}|{}",
-            serde_json::to_string(filter).unwrap_or_else(|_| "#unkeyed".to_string()),
+            serde_json::to_string(filter)
+                .expect("生成池筛选条件是派生 Serialize 的结构体，没有非字符串键"),
             klass.unwrap_or(""),
             pool_format_key(format)
         );
