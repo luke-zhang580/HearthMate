@@ -197,6 +197,30 @@ impl Tracker {
         if let Some(rule) = self.rules.deck_list_of(card_id) {
             return self.deck_list_related(card_id, side, rule);
         }
+        // 对手的牌库通常拿不全：“抽本局打出过的牌的另一份复制”在对手侧改列对手本局打出过的牌，
+        // 标题“本局打出过的”，不当成抽牌池（`card-support-questions.md` Q8）
+        if side == MatchSide::Opp
+            && self
+                .rules
+                .draw_pool_of(card_id)
+                .is_some_and(|f| f.played_this_game == Some(true))
+        {
+            let played = GenPoolFilter {
+                source: Some(GenPoolSource::Played),
+                any_class: Some(true),
+                exclude_self: Some(false),
+                ..GenPoolFilter::default()
+            };
+            return self
+                .related_filter(card_id, &played, side, entity_id)
+                .map(|mut vm| {
+                    let mut seen = std::collections::HashSet::new();
+                    vm.cards
+                        .retain(|c| seen.insert(strip_set_prefix(&c.card_id).to_owned()));
+                    vm.title_key = Some("pop.genPoolPlayed".to_owned());
+                    vm
+                });
+        }
         // 手牌减费 / 牌库加成 / 抽牌池（命中即 return，哪怕是「隐藏」）
         if let Some(hit) = self.deck_affect_related(card_id, side) {
             return hit.map(|r| DynamicRelatedVM {
@@ -449,15 +473,9 @@ impl Tracker {
         let Some(filter) = draw.or_else(|| rule.map(|r| &r.filter)) else {
             return Some(None);
         };
-        let Some(mut cards) = self.related_deck_cards(MatchSide::Opp) else {
+        let Some(cards) = self.related_deck_cards(MatchSide::Opp) else {
             return Some(None);
         };
-        if filter.played_this_game == Some(true) {
-            let Some(played) = self.played_this_game(MatchSide::Opp) else {
-                return Some(None);
-            };
-            cards.retain(|c| played.contains(&strip_set_prefix(&c.id)));
-        }
         // 补充事实未知的牌在不在池里说不准（CDB-2）：整块不出
         if draw_pool_depends_on_facts(card_id, filter, &cards, &|c| self.facts_unknown(c)) {
             return Some(None);
@@ -2319,12 +2337,14 @@ mod tests {
         assert_eq!(t.query_draw_pool("TIME_103", &filter), None);
     }
 
-    /// 复审 H-78：对手的克罗米同样只列对手牌库里本局打出过同名的牌，打出记录有缺口时整块不出。
+    /// `card-support-questions.md` Q8：对手的牌库通常拿不全，对手的克罗米不当抽牌池算，列对手本局打出过的牌
+    /// （剥前缀去重，标题“本局已打出”，不管牌库里还有没有）；打出记录有缺口时整块不出。
     #[test]
-    fn played_this_game_draw_pool_applies_to_the_opponent() {
+    fn played_this_game_lists_the_opponent_plays() {
         let cards = vec![
             card("TIME_103", "MINION", "NEUTRAL"),
             card("X", "MINION", "MAGE"),
+            card("CORE_X", "MINION", "MAGE"),
             card("Y", "SPELL", "MAGE"),
         ];
         let files = [(
@@ -2333,31 +2353,22 @@ mod tests {
                 "drawPool": { "rules": { "TIME_103": { "playedThisGame": true } } } }),
         )];
         let mut t = tracker(cards, &files);
-        t.cs.opp_deck_imported = true;
-        for id in ["X", "Y"] {
-            let dbf_id = t.cards.get(id).map(|c| c.dbf_id).expect(id);
-            t.cs.opp_entries.insert(
-                dbf_id,
-                crate::tracker::model::DeckEntry {
-                    dbf_id,
-                    initial: 1,
-                    remaining: 1,
-                    premium: None,
-                },
-            );
-        }
-        let counts: IndexMap<String, i64> = [("1".to_owned(), 0), ("2".to_owned(), 2)]
-            .into_iter()
-            .collect();
-        send(
-            &mut t,
-            &[E::Counts {
-                hand: counts.clone(),
-                deck: counts,
-            }],
-        );
         t.cs.opp_played.insert("X".into(), 1);
-        assert_eq!(pool(&t, "TIME_103", MatchSide::Opp), want(&["X"]));
+        t.cs.opp_played.insert("Y".into(), 2);
+        t.cs.opp_played.insert("CORE_X".into(), 1);
+        let vm = t
+            .dynamic_related_for("TIME_103", MatchSide::Opp, None)
+            .expect("应列出对手打出过的牌");
+        assert_eq!(vm.kind, crate::types::DynamicRelatedKind::Genpool);
+        assert_eq!(vm.pool_source, Some(crate::types::PoolSource::Played));
+        assert_eq!(vm.title_key.as_deref(), Some("pop.genPoolPlayed"));
+        let mut got: Vec<&str> = vm
+            .cards
+            .iter()
+            .map(|c| crate::card_id::strip_set_prefix(&c.card_id))
+            .collect();
+        got.sort_unstable();
+        assert_eq!(got, ["X", "Y"], "X 与 CORE_X 是同一张，只列一次");
         t.cs.play_timeline.mark_history_gap();
         assert_eq!(pool(&t, "TIME_103", MatchSide::Opp), None);
     }

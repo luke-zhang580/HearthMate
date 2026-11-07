@@ -486,6 +486,17 @@ fn pick_slots<'a>(
         if eligible.iter().any(|&i| slots[i].cards.len() > 1) {
             return None;
         }
+        // 同一张牌的 `CORE_X` 与 `X` 两种写法都在时，游戏算不算重复没有证据（`card-support-questions.md` Q16）
+        let mut forms: IndexMap<&str, &str> = IndexMap::new();
+        for &i in &eligible {
+            let id = slots[i].cards[0].id.as_str();
+            if forms
+                .insert(strip_set_prefix(id), id)
+                .is_some_and(|other| other != id)
+            {
+                return None;
+            }
+        }
         let mut copies: IndexMap<&str, i64> = IndexMap::new();
         for &i in &eligible {
             *copies
@@ -1206,22 +1217,29 @@ mod tests {
             .collect()
     }
 
-    /// “有重复”按剥前缀后的身份合并张数；单卡条件与排除同名照常。
+    /// “有重复”数的是同一张牌的张数；同一张牌的 `CORE_X` 与 `X` 都在时拿不准算不算重复，整块不出
+    /// （`card-support-questions.md` Q16）；单卡条件与排除同名照常。
     #[test]
-    fn deck_list_counts_duplicates_across_prefixes() {
+    fn deck_list_duplicates_hide_when_both_prefix_forms_are_in_the_deck() {
         use super::select_deck_list;
+        let dupes = DrawPoolFilter {
+            duplicates: Some(true),
+            ..DrawPoolFilter::default()
+        };
+        let plain = deck(&[
+            ("M1", "MINION", 1, 2),
+            ("S2", "SPELL", 2, 1),
+            ("CORE_S3", "SPELL", 3, 2),
+        ]);
+        let got = select_deck_list("LOE_011", &dupes, &plain);
+        assert_eq!(got.as_deref().map(ids), Some(vec!["M1", "CORE_S3"]));
         let d = deck(&[
             ("M1", "MINION", 1, 2),
             ("S2", "SPELL", 2, 1),
             ("CORE_S2", "SPELL", 2, 1),
             ("M3", "MINION", 3, 1),
         ]);
-        let dupes = DrawPoolFilter {
-            duplicates: Some(true),
-            ..DrawPoolFilter::default()
-        };
-        let got = select_deck_list("LOE_011", &dupes, &d);
-        assert_eq!(got.as_deref().map(ids), Some(vec!["M1", "S2", "CORE_S2"]));
+        assert_eq!(select_deck_list("LOE_011", &dupes, &d), None);
         let minions = DrawPoolFilter {
             card_type: Some("MINION".to_owned()),
             ..DrawPoolFilter::default()
