@@ -2288,8 +2288,33 @@ html[data-locked='true']:not([data-peek='true']) .panel-counters {
 
 /* 手牌行的久持档：只压暗右端那枚「入手回合」胶囊，卡名与卡图照常
    ——久持是补充信息，不是「这张牌不可用」，不能整行按 .depleted 压掉。 */
+.row .cnt.age-old,
 .row.age-old .cnt {
   color: var(--hm-text-3);
+}
+
+/* 对手手牌的压缩行：身份未知、没有候选池的牌每张一枚胶囊，排不下时换行，行高跟着长 */
+.row.opp-pack {
+  height: auto;
+  min-height: calc(var(--row-h) * var(--body-zoom, 1));
+  padding-block: 3px;
+}
+.opp-pack .name {
+  flex: none;
+}
+.opp-pack .chips {
+  flex: 1;
+  min-width: 0;
+  display: flex;
+  flex-wrap: wrap;
+  justify-content: flex-end;
+  row-gap: 3px;
+}
+.opp-pack .cnt .ic {
+  width: 12px;
+  height: 12px;
+  margin-right: 2px;
+  color: var(--hm-mark);
 }
 
 /* 职业色表（wow / frame / 浅色深化）与职业点 .klass-dot 全在 tokens.css E 段；

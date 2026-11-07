@@ -88,7 +88,8 @@ const LOCK_PROBE_JS: &str = r#"(() => {
 })();"#;
 
 /// 对手面板行探针（`__hmOppRows(lang)`）：手牌 / 已使用行的行键（种类 + 卡牌 id）、文本与提示属性，区头文本，手牌行
-/// 右端 `.cnt` 是否都是该语言的「起手」/「回合 N」，手牌区头与「已使用」区头是否是该语言的词。
+/// 右端 `.cnt` 与压缩行胶囊（`.cnt[data-opp-hand]`）是否都是该语言的「起手」/「回合 N」，手牌区头与「已使用」区头是否
+/// 是该语言的词。压缩行里一枚胶囊算一行。
 const OPP_PROBE_JS: &str = r#"(() => {
   const norm = (s) => (s || '').replace(/\s+/g, ' ').trim();
   const esc = (s) => s.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
@@ -108,7 +109,7 @@ const OPP_PROBE_JS: &str = r#"(() => {
     const heads = [...body.querySelectorAll('.sep, .placeholder')].map((h) => norm(h.textContent));
     const start = d['overlay.oppHandStart'];
     const turn = new RegExp(`^${esc(d['overlay.turn'] || '{n}').replace('\\{n\\}', '\\d+')}$`);
-    const cnts = [...body.querySelectorAll('[data-opp-hand] .cnt')].map((c) => norm(c.textContent));
+    const cnts = [...body.querySelectorAll('[data-opp-hand] .cnt, .cnt[data-opp-hand]')].map((c) => norm(c.textContent));
     return {
       rows,
       heads,
@@ -323,8 +324,9 @@ impl Smoke {
     }
 
     /// A10-W-22（L5 对手面板切语言；A10 L5 删的 `lists_are_keyed_and_track_the_dictionary`，#84）：第 27 帧对手面板
-    /// （手牌 8 行 + 已使用 4 行）中文快照 A → 推帧切英文得 B：行键序列同 A（一行不丢不多），手牌行右端 `.cnt` 都是英文的
-    /// 「Opening / Turn N」、每行文本都变了，手牌区头 / 已使用区头是英文 → 清空两张表再放回（行全新建）得 B0，须与 B 逐字相同
+    /// （手牌 8 张，整行加压缩行胶囊 + 已使用 4 行）中文快照 A → 推帧切英文得 B：行键序列同 A（一行不丢不多），手牌行右端
+    /// `.cnt` 与胶囊都是英文的「Opening / Turn N」、每行文本都变了，手牌区头 / 已使用区头是英文 → 清空两张表再放回（行全新建）
+    /// 得 B0，须与 B 逐字相同
     ///（原位换语言 = 当场重建）→ 切回中文得 C，须与 A 逐字相同。
     pub(super) async fn w22(&self) -> R<Outcome> {
         let (zh, en) = dicts(&self.repo)?;

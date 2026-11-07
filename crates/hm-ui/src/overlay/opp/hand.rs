@@ -7,6 +7,9 @@
 //! 行不走 `CardRow`：隐藏身份的牌按牌背画（`.gem.r-unknown.back`）、具名池的 `.pool-tag` 要插在 `.cnt` 之前，`CardRow`
 //! 两样都没有通道（报告「缺口」一节）。槽位与 `CardRow` / TS `buildCardRow` 相同：
 //! `[.shade][.gem][.name > span][.marks][.pool-tag][.cnt]`。
+//!
+//! 身份未知、也没有候选池或具名池的牌不各占一行，合成压缩行 `.row.unknown.opp-pack`：牌背宝石 + 「×N」+ `.chips` 里
+//! 逐张一枚 `.cnt` 胶囊（入手回合、来源图标、久持字色、悬停键值表）；每枚胶囊仍带 `data-opp-hand`，一枚对应一张牌。
 
 use hm_contract::opp_panel::{OppHandSource, OppHandTurnKind};
 use hm_contract::types::OppHandCardVM;
@@ -32,19 +35,39 @@ pub(super) fn HandSection() -> impl IntoView {
             .with(|o| o.as_ref().map_or(0, |o| o.hand.len()))
     });
     let has = Memo::new(move |_| len.get() > 0);
-    // 按实体编号移动行；同名牌或未知牌离手时，不把旧行复用给下一张。
-    let keys = Memo::new(move |_| {
-        ctx.frame.opp.with(|o| {
-            let Some(o) = o else { return Vec::new() };
-            let mut keys = index_keys(o.hand.len());
-            for (key, card) in keys.iter_mut().zip(&o.hand) {
-                if let Some(id) = card.entity_id {
-                    *key = (id.to_string(), 0);
+    // 整行与压缩行胶囊各一份行键：按实体编号移动；同名牌或未知牌离手时，不把旧行复用给下一张。
+    let keys_for = move |side: bool| {
+        Memo::new(move |_| {
+            ctx.frame.opp.with(|o| {
+                let Some(o) = o else { return Vec::new() };
+                let cards: Vec<&OppHandCardVM> =
+                    o.hand.iter().filter(|c| packed(c) == side).collect();
+                let mut keys = index_keys(cards.len());
+                for (key, card) in keys.iter_mut().zip(&cards) {
+                    if let Some(id) = card.entity_id {
+                        *key = (id.to_string(), 0);
+                    }
                 }
-            }
-            keys
+                keys
+            })
         })
-    });
+    };
+    let row_keys = keys_for(false);
+    let chip_keys = keys_for(true);
+    let pick_from = move |side: bool| {
+        move |i: usize| {
+            ctx.frame.opp.with(|o| {
+                o.as_ref()?
+                    .hand
+                    .iter()
+                    .filter(|c| packed(c) == side)
+                    .nth(i)
+                    .cloned()
+            })
+        }
+    };
+    let pack_len = Memo::new(move |_| chip_keys.with(Vec::len));
+    let has_pack = Memo::new(move |_| pack_len.get() > 0);
     // 「共 N 张」：逐张列表漏了牌才有（IR2-F-19）；「调度换 N 张」：真换过才有
     let count = Memo::new(move |_| {
         ctx.frame
@@ -71,7 +94,23 @@ pub(super) fn HandSection() -> impl IntoView {
             .get()
             .map(|m| view! { <span class="sample-tag">{m}</span> })
     };
-    let pick = move |i: usize| ctx.frame.opp.with(|o| o.as_ref()?.hand.get(i).cloned());
+    // 压缩行只随「有没有」整块挂卸；张数变化只改计数，胶囊照行键增删
+    let pack_view = move || {
+        has_pack.get().then(|| {
+            view! {
+                <div class="row unknown opp-pack" data-opp-hand-pack="1" style:order={order::HAND}>
+                    <div class="shade"></div>
+                    <div class="gem r-unknown back"></div>
+                    <div class="name">
+                        <span>{move || format!("×{}", pack_len.get())}</span>
+                    </div>
+                    <div class="chips">
+                        {keyed_rows(tr, chip_keys, pick_from(true), hand_chip_view)}
+                    </div>
+                </div>
+            }
+        })
+    };
     move || {
         has.get().then(|| {
             view! {
@@ -86,10 +125,80 @@ pub(super) fn HandSection() -> impl IntoView {
                     {count_view}
                     {mulligan_view}
                 </div>
-                {keyed_rows(tr, keys, pick, hand_row_view)}
+                {keyed_rows(tr, row_keys, pick_from(false), hand_row_view)}
+                {pack_view}
             }
         })
     }
+}
+
+/// 收进压缩行的牌：身份未知，也没有候选池或具名池（有池的要整行写池名、悬停展开候选）；幸运币没有入手回合可写，照旧整行。
+pub(super) fn packed(c: &OppHandCardVM) -> bool {
+    c.known != Some(true)
+        && c.opening_coin != Some(true)
+        && c.possible_cards.as_ref().is_none_or(Vec::is_empty)
+        && c.pool_key.as_deref().is_none_or(str::is_empty)
+}
+
+/// 压缩行里一枚胶囊的渲染数据：每张牌仍单独给出入手回合、来源与悬停详情。
+#[derive(Clone, Debug, Default, PartialEq)]
+pub(super) struct HandChip {
+    /// `cnt`，久持再加 `age-old`（只压一档字色）
+    pub class: &'static str,
+    /// 标记里的第一枚图标；久持已由字色表达，不占图标位
+    pub icon: Option<&'static str>,
+    /// 入手回合 / 「起手」
+    pub text: String,
+    /// 与整行相同的键值提示
+    pub kv: Vec<(String, String)>,
+}
+
+pub(super) fn hand_chip(tr: Tr, c: &OppHandCardVM) -> HandChip {
+    let row = hand_row(tr, c);
+    HandChip {
+        class: if c.aged == Some(true) {
+            "cnt age-old"
+        } else {
+            "cnt"
+        },
+        icon: row
+            .marks
+            .iter()
+            .map(|(id, _)| *id)
+            .find(|id| *id != "i-hourglass"),
+        text: row.right,
+        kv: row.kv,
+    }
+}
+
+fn hand_chip_view(tr: Tr, c: &OppHandCardVM) -> AnyView {
+    let HandChip {
+        class,
+        icon,
+        text,
+        kv,
+    } = hand_chip(tr, c);
+    let (kv_json, kv_title) = tip_kv_attrs(&kv).unzip();
+    let icon = icon.map(|id| {
+        view! {
+            <svg class="ic" aria-hidden="true">
+                <use href=format!("#{id}")></use>
+            </svg>
+        }
+    });
+    view! {
+        <span
+            class=class
+            data-opp-hand="1"
+            data-entity-id=c.entity_id.map(|id| id.to_string())
+            data-tip-kv=kv_json
+            title=kv_title
+        >
+            {icon}
+            {text}
+        </span>
+    }
+    .into_any()
 }
 
 /// 一张对手手牌行的渲染数据（TS `buildOppHandSection` 循环体）。
@@ -337,7 +446,7 @@ fn marks_view(marks: Vec<(&'static str, String)>) -> impl IntoView {
 }
 
 /// 一行对手手牌（按值建；行数据变了由行级闭包原位重建，tachys 只写变了的文本 / 属性）。
-fn hand_row_view(tr: Tr, c: &OppHandCardVM) -> impl IntoView {
+fn hand_row_view(tr: Tr, c: &OppHandCardVM) -> AnyView {
     let HandRow {
         class,
         card_id,
@@ -381,6 +490,7 @@ fn hand_row_view(tr: Tr, c: &OppHandCardVM) -> impl IntoView {
             {right}
         </div>
     }
+    .into_any()
 }
 
 #[cfg(test)]
@@ -685,6 +795,78 @@ mod tests {
             marks_split(&[m("a", ""), m("b", ""), m("c", "")]),
             (1, Some(("+2".to_owned(), None)))
         );
+    }
+
+    /// 压缩行只收身份未知、没有候选池与具名池的牌；已知牌、带池的生成牌、幸运币照旧整行。
+    #[test]
+    fn only_unknown_cards_without_pools_are_packed() {
+        let unknown = OppHandCardVM {
+            source_kind: Some(OppHandSource::Drawn),
+            turn_label: turn(2),
+            ..OppHandCardVM::default()
+        };
+        assert!(packed(&unknown));
+        assert!(!packed(&known("A", "火球术", 4)));
+        let with_pool = OppHandCardVM {
+            pool_key: Some("CONCOCTIONS".to_owned()),
+            ..unknown.clone()
+        };
+        assert!(!packed(&with_pool));
+        let with_candidates = OppHandCardVM {
+            possible_cards: Some(vec![PossibleCardVM {
+                card_id: "X".to_owned(),
+                name: "某牌".to_owned(),
+                cost: 2,
+            }]),
+            ..unknown.clone()
+        };
+        assert!(!packed(&with_candidates));
+        let empty_lists = OppHandCardVM {
+            possible_cards: Some(Vec::new()),
+            pool_key: Some(String::new()),
+            ..unknown.clone()
+        };
+        assert!(packed(&empty_lists), "空池等于没有池");
+        let coin = OppHandCardVM {
+            opening_coin: Some(true),
+            ..unknown
+        };
+        assert!(!packed(&coin));
+    }
+
+    /// 胶囊：入手回合照整行右端写，来源图标取第一枚标记（沙漏不占位），久持只加 `age-old`，键值表与整行一致。
+    #[test]
+    fn chip_keeps_turn_source_and_tip() {
+        let tr = zh();
+        let created = OppHandCardVM {
+            source_kind: Some(OppHandSource::Created),
+            turn_label: turn(4),
+            creator_name: Some("砰砰博士".to_owned()),
+            aged: Some(true),
+            turns_in_hand: Some(5),
+            ..OppHandCardVM::default()
+        };
+        let chip = hand_chip(tr, &created);
+        assert_eq!(chip.class, "cnt age-old");
+        assert_eq!(chip.icon, Some("i-sparkle"));
+        assert_eq!(chip.text, "回合 4");
+        assert_eq!(chip.kv, hand_row(tr, &created).kv);
+        let start = OppHandCardVM {
+            source_kind: Some(OppHandSource::Start),
+            turn_label: Some(OppHandTurnLabelVM::default()),
+            ..OppHandCardVM::default()
+        };
+        let chip = hand_chip(tr, &start);
+        assert_eq!(
+            (chip.class, chip.icon, chip.text.as_str()),
+            ("cnt", None, "起手")
+        );
+        let aged_only = OppHandCardVM {
+            aged: Some(true),
+            turns_in_hand: Some(6),
+            ..start
+        };
+        assert_eq!(hand_chip(tr, &aged_only).icon, None);
     }
 
     /// 候选池三项透传到行（交给 `#card-pop` 的候选池）。
