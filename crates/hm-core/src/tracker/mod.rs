@@ -144,8 +144,8 @@ pub mod match_;
 pub mod model;
 /// 调度记录的取数状态机与调度建议（WP-4B，F1-02）。
 pub mod mulligan;
-pub mod opp;
 mod once_per_game;
+pub mod opp;
 mod origin;
 pub mod pools;
 pub mod reconnect;
