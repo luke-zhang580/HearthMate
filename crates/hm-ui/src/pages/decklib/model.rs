@@ -1050,10 +1050,13 @@ mod tests {
         tr_with(&[
             (
                 "metaDecks.note",
-                "来源：Firestone（{rank} · {window}），{games} 场，胜率 {wr}%；未获授权、仅供个人使用",
+                "来源：Firestone 环境统计（{rank} · {window}），{games} 场，胜率 {wr}%。",
             ),
             ("metaDecks.stats", "{games} 场 · 胜率 {wr}%"),
-            ("metaDecks.updated", "数据更新于 {time}（{rank} · {window}）"),
+            (
+                "metaDecks.updated",
+                "数据更新于 {time}（{rank} · {window}）",
+            ),
             ("slice.legend-diamond", "传说–钻石"),
             ("slice.last-patch", "本补丁"),
             ("class.WARRIOR", "战士"),
@@ -1133,7 +1136,7 @@ mod tests {
         let data = meta_data();
         assert_eq!(
             meta_deck_import_note(tr, &data.decks[1], &data),
-            "来源：Firestone（传说–钻石 · 本补丁），14817 场，胜率 58.0%；未获授权、仅供个人使用"
+            "来源：Firestone 环境统计（传说–钻石 · 本补丁），14817 场，胜率 58.0%。"
         );
         assert!(meta_deck_import_note(tr, &data.decks[0], &data).contains("17123 场，胜率 59.6%"));
     }
