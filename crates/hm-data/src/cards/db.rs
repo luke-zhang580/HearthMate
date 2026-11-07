@@ -717,20 +717,23 @@ impl CardsDb {
     /* ---------------- 路径 ---------------- */
 
     fn cache_path(&self, locale: &str) -> PathBuf {
-        self.cache_dir.join(format!("cards-{locale}-v7.json"))
+        self.cache_dir
+            .join(format!("cards-{locale}-v{CARDS_CACHE_VERSION}.json"))
     }
 
     fn meta_path(&self, locale: &str) -> PathBuf {
-        self.cache_dir.join(format!("cards-{locale}-v7.meta.json"))
+        self.cache_dir
+            .join(format!("cards-{locale}-v{CARDS_CACHE_VERSION}.meta.json"))
     }
 
     fn card_sets_path(&self) -> PathBuf {
         self.cache_dir.join("card-sets-v1.json")
     }
 
-    /// 该语言是否已有本地缓存。
+    /// 该语言是否已有当前版本的本地缓存。看本地路径时删掉同语言旧版本（复审 H-82）。
     #[must_use]
     pub fn has_cache(&self, locale: &str) -> bool {
+        prune_stale_cache_versions(&self.cache_dir, locale);
         self.cache_path(locale).exists()
     }
 
@@ -786,8 +789,9 @@ impl CardsDb {
         load_cards_phased(&cell, http, locale, force_download, progress);
     }
 
-    /// 分段加载的第一步（锁内、纯内存）：记下目标语言，取一份路径与超时配置。
+    /// 分段加载的第一步（锁内、纯内存）：记下目标语言，取一份路径与超时配置；顺手删同语言旧版本缓存。
     fn begin_load(&mut self, locale: &str) -> CardsLoadPlan {
+        prune_stale_cache_versions(&self.cache_dir, locale);
         self.locale = locale.to_string();
         CardsLoadPlan {
             locale: locale.to_string(),
@@ -2086,9 +2090,45 @@ enum Comparison {
 /// 卡表下载的条数劣化闸门（B4-19）：新卡表不足当前同语言卡库的这个比例即拒收、保留旧库。
 pub const CARDS_DOWNLOAD_MIN_RATIO: f64 = 0.9;
 
+/// 卡表缓存文件名里的版本号；卡表形态变了就加一（v7：`card-support-questions.md` Q21 的 `elite`）。
+const CARDS_CACHE_VERSION: u32 = 7;
+
+/// 同语言旧版本的卡表缓存（`cards-<locale>-v<N>.json` 与 `.meta.json`，N 不是 [`CARDS_CACHE_VERSION`]）不会再被读，
+/// 读本地时删掉；缓存能重新下载，不留 `.corrupt-*` 备份（复审 H-82）。
+fn prune_stale_cache_versions(dir: &Path, locale: &str) {
+    let Ok(entries) = std::fs::read_dir(dir) else {
+        return;
+    };
+    let prefix = format!("cards-{locale}-v");
+    for entry in entries.flatten() {
+        let name = entry.file_name();
+        let Some(name) = name.to_str() else {
+            continue;
+        };
+        let Some(rest) = name
+            .strip_prefix(&prefix)
+            .and_then(|r| r.strip_suffix(".json"))
+        else {
+            continue;
+        };
+        let version = rest.strip_suffix(".meta").unwrap_or(rest);
+        if version
+            .parse::<u32>()
+            .is_ok_and(|v| v != CARDS_CACHE_VERSION)
+        {
+            if let Err(err) = std::fs::remove_file(entry.path()) {
+                tracing::debug!("[cards] stale cache {name} not removed: {err}");
+            }
+        }
+    }
+}
+
 impl CardsLoadPlan {
-    /// 读本地数据（**无锁**）：损坏的缓存文件就地删除（自愈），与旧 `load_local_data` 同序。
+    /// 读本地数据（**无锁**）：损坏的缓存文件就地删除（自愈），与旧 `load_local_data` 同序；同语言旧版本的缓存一并删掉。
     fn read_local(&self) -> Option<LocalCardsRead> {
+        if let Some(dir) = self.cache.parent() {
+            prune_stale_cache_versions(dir, &self.locale);
+        }
         if let Some(cached) = read_cached_cards(&self.cache, read_cache_meta_at(&self.meta), |b| {
             self.sources.hsjson_build_cards_url(b, &self.locale)
         }) {
@@ -5272,20 +5312,27 @@ mod tests {
         let _ = std::fs::remove_dir_all(&dir);
     }
 
-    /// `cards-<locale>-v6.json` 不是缓存（加 `elite` 字段时升到 v7，旧缓存里没有这个字段，`card-support-questions.md` Q21）：
-    /// 不算已有缓存、离线与只读缓存都不读它，下载落盘后也不删。
+    /// `cards-<locale>-v6.json` 与它的 meta 不是缓存（加 `elite` 字段时升到 v7，旧缓存里没有这个字段，
+    /// `card-support-questions.md` Q21）：不算已有缓存、离线与只读缓存都不读它，读本地时删掉（复审 H-82）；
+    /// 别的语言的旧缓存等那个语言读本地时再删。
     #[test]
-    fn v6_cache_file_is_neither_read_nor_deleted() {
+    fn stale_cache_versions_are_never_read_and_get_removed() {
         let dir = tmp_dir("v6-orphan");
         let v6 = dir.join("cards-zhCN-v6.json");
+        let v6_meta = dir.join("cards-zhCN-v6.meta.json");
+        let other_locale = dir.join("cards-enUS-v6.json");
         std::fs::write(
             &v6,
             json!([{ "id": "OLD_1", "dbfId": 1, "name": "旧", "cost": 1 }]).to_string(),
         )
         .expect("写 v6");
+        std::fs::write(&v6_meta, json!({ "v": 1, "build": 1 }).to_string()).expect("写 v6 meta");
+        std::fs::write(&other_locale, "[]").expect("写 enUS v6");
         let mut db = db_in(&dir);
         assert!(!db.has_cache("zhCN"));
         assert!(!db.load_cache_only("zhCN"));
+        assert!(!v6.exists() && !v6_meta.exists(), "读本地时删掉旧版本");
+        assert!(other_locale.exists());
         db.load(&StubHttpClient::new(), "zhCN", false); // 全部 404 = 离线
         assert_eq!(db.status, CardsDbStatus::Error);
         assert!(db.get("OLD_1").is_none());
@@ -5303,7 +5350,7 @@ mod tests {
         assert_eq!(db.source, Some(CardsDbSource::Network));
         assert!(db.get("NEW_1").is_some());
         assert!(dir.join("cards-zhCN-v7.json").exists());
-        assert!(v6.exists(), "v6 文件原样留着");
+        assert!(!v6.exists());
         let _ = std::fs::remove_dir_all(&dir);
     }
 
