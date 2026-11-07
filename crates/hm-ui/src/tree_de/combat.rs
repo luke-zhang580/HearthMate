@@ -92,7 +92,6 @@ fn board_minion(v: &Value) -> Result<OvlBoardMinion, Error> {
         play_index: f.req("playIndex")?,
         titan_used: f.opt("titanUsed")?,
         titan_max: f.opt("titanMax")?,
-        marks: f.opt("marks")?,
         atk_hp: f.opt("atkHp")?,
         keywords: f.opt("keywords")?,
     })

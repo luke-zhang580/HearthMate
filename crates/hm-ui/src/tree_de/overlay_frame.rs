@@ -135,7 +135,6 @@ fn deck(v: &Value) -> Result<OvlDeck, Error> {
         created_cards: f.req_with("createdCards", super::cards::created_cards)?,
         unknown_count: f.req("unknownCount")?,
         sideboards: f.req_with("sideboards", super::cards::sideboards)?,
-        hand: f.opt_with("hand", super::cards::own_hands)?,
         runes: f.opt("runes")?,
         record: f.opt("record")?,
         top_known: f.req_with("topKnown", super::cards::deck_known_cards)?,

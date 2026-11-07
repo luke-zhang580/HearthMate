@@ -23,12 +23,11 @@
 //! 传进面板函数（类型不同，编不过）。
 
 use hm_contract::deck_panel::MetaNotesVM;
-use hm_contract::opp_panel::BoardKeywordMark;
 use hm_contract::types::{
     AppSettings, ArenaPackageHintVM, BgBoardCardVM, BgBoardSnapVM, BgCardRefVM, BgDuoBoardsVM,
     CardVM, CoinPlay, CreatedCardVM, DeckKnownCardVM, DeckRecord, DeckRunes, OppCardVM,
     OppGuessCardVM, OppHandCardVM, OppSummonedVM, OverlayPixelPos, OverlayRatioPos, OverlaySize,
-    OwnHandCardVM, SideboardGroupVM, UiMode, WrTone,
+    SideboardGroupVM, UiMode, WrTone,
 };
 use serde::Deserialize;
 
@@ -267,8 +266,6 @@ pub struct OvlDeck {
     pub unknown_count: i64,
     /// 备牌区：`deck`、`deck/rows`
     pub sideboards: Vec<SideboardGroupVM>,
-    /// 我方手牌：`deck`、`deck/hand`
-    pub hand: Option<Vec<OwnHandCardVM>>,
     /// DK 符文：`deck/header`
     pub runes: Option<DeckRunes>,
     /// 战绩 chip：`deck/header`
@@ -391,8 +388,6 @@ pub struct OvlBoardMinion {
     /// 技能总数（古神 4；缺省按泰坦 3，F1-01）
     #[serde(default)]
     pub titan_max: Option<i64>,
-    #[serde(default)]
-    pub marks: Option<Vec<BoardKeywordMark>>,
     #[serde(default)]
     pub atk_hp: Option<String>,
     #[serde(default)]

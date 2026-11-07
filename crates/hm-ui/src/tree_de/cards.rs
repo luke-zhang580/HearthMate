@@ -4,7 +4,7 @@ use hm_contract::types::{
     ArenaOfferCard, ArenaOfferVM, ArenaPackageHintVM, AssembleComponentVM, AssemblePoolVM,
     CardDetailVM, CardDynamicPartVM, CardLiteVM, CardVM, CreatedCardVM, DeckKnownCardVM,
     DeckPosition, DeckPositionNamed, DynamicRelatedBranchVM, DynamicRelatedVM, OppCardVM,
-    OppGuessCardVM, OppHandCardVM, OppSummonedVM, OwnHandCardVM, PossibleCardVM, SideboardGroupVM,
+    OppGuessCardVM, OppHandCardVM, OppSummonedVM, PossibleCardVM, SideboardGroupVM,
 };
 use serde_json::{Error, Value};
 
@@ -256,37 +256,6 @@ pub(super) fn card(v: &Value) -> Result<CardVM, Error> {
 
 pub(super) fn cards(v: &Value) -> Result<Vec<CardVM>, Error> {
     seq_with(v, card)
-}
-
-pub(super) fn own_hand(v: &Value) -> Result<OwnHandCardVM, Error> {
-    let f = Fields::of(v, "OwnHandCardVM")?;
-    let entity_id = f.opt("entityId")?;
-    let assemble = f.opt_with("assemble", assemble_component)?;
-    let (card_id, name, cost) = card_head(&f)?;
-    Ok(OwnHandCardVM {
-        entity_id,
-        assemble,
-        card_id,
-        name,
-        cost,
-        pos: f.opt("pos")?,
-        turn: f.opt("turn")?,
-        base_cost: f.opt("baseCost")?,
-        gained: f.opt("gained")?,
-        creator_card_id: f.opt("creatorCardId")?,
-        creator_name: f.opt("creatorName")?,
-        turns_in_hand: f.opt("turnsInHand")?,
-        forged: f.opt("forged")?,
-        stolen: f.opt("stolen")?,
-        source_kind: f.req("sourceKind")?,
-        cost_delta: f.opt("costDelta")?,
-        turn_label: f.opt("turnLabel")?,
-        keywords: f.opt("keywords")?,
-    })
-}
-
-pub(super) fn own_hands(v: &Value) -> Result<Vec<OwnHandCardVM>, Error> {
-    seq_with(v, own_hand)
 }
 
 pub(super) fn opp_hand(v: &Value) -> Result<OppHandCardVM, Error> {

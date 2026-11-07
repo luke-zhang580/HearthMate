@@ -431,12 +431,6 @@ html:root .row.excluded .name > span {
   font-variant-numeric: tabular-nums;
 }
 
-.sep .sep-count.gained {
-  color: var(--hm-ok-text);
-  border-color: var(--hm-ok-line);
-  background: var(--hm-ok-soft);
-}
-
 /* 分区标题里的次级小字（「调度换 3 张」）：tokens.css 那条是 .81em 裸写，`.sep` 自身又是 .81em，
    屏上只剩 8.5px、缩放 0.8 时 6.8px，跌破 §2.2「悬浮层任何字 ≥9px」（IR2-F-11）。面板里补上兜底公式，
    字色提到二级字（三级字小字像素实测不到 4.5:1）。主窗那份不动 */

@@ -1039,7 +1039,7 @@ async fn subscribe_channel(sink: &FrameSink, audience: Option<&str>) -> bool {
 /// 窗口 label 定受众。回落到事件时不起作用（全局事件没法按窗口给不同载荷）。
 ///
 /// 先走每窗 Channel（原始字节 → [`decode_frame_bytes`]，不再过一遍 JS 对象）；没有 `core.Channel`
-/// （D2 / cascade 替身）或订阅失败时回落 `event.listen`（载荷是 JS 对象，先 `JSON.stringify` 再
+/// （冒烟替身场景设 `noChannel: true`）或订阅失败时回落 `event.listen`（载荷是 JS 对象，先 `JSON.stringify` 再
 /// `serde_json`），与 TS `tauri/api.ts` 的 `subscribeStateStreams` 同口径。两条路产出同样的 [`FrameMsg`]。
 pub async fn subscribe_frames(
     audience: Option<&str>,

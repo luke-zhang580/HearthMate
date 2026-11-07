@@ -297,7 +297,6 @@ mod tests {
             play_index,
             titan_used,
             titan_max,
-            marks,
             atk_hp,
             keywords,
         })
@@ -379,7 +378,6 @@ mod tests {
             created_cards,
             unknown_count,
             sideboards,
-            hand,
             runes,
             record,
             top_known,

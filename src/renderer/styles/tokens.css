@@ -886,44 +886,6 @@ html[data-base='light']:not([data-class-scheme='frame']) [data-klass='ROGUE'] {
 .marks .ic.q-3 {
   color: var(--hm-q-signature);
 }
-/* 费用变化（通道 ③）：宝石 2px 外环 + 6px 角标；宝石底与数字色都不换（UI-08：
-   数字换成 --hm-cost-up 后压在传说宝石的金渐变上只有 1.01:1，根本读不出来）。
-   外环走 outline 而不是 box-shadow：品质内圈（.gem.q-*）已占了 box-shadow，两者叠加互不覆盖；
-   outline-offset 取负值让环画在宝石盒内，行首宝石贴面板左缘也不会被裁掉。 */
-.cost-down > .gem,
-.gem.cost-down {
-  outline: 2px solid var(--hm-cost-down);
-  outline-offset: -2px;
-}
-.cost-up > .gem,
-.gem.cost-up {
-  outline: 2px solid var(--hm-cost-up);
-  outline-offset: -2px;
-}
-.cost-down > .gem::before,
-.gem.cost-down::before {
-  content: '';
-  position: absolute;
-  right: 2px;
-  bottom: 2px;
-  width: 0;
-  height: 0;
-  border-left: 3px solid transparent;
-  border-right: 3px solid transparent;
-  border-top: 6px solid var(--hm-cost-down);
-}
-.cost-up > .gem::before,
-.gem.cost-up::before {
-  content: '';
-  position: absolute;
-  right: 2px;
-  top: 2px;
-  width: 0;
-  height: 0;
-  border-left: 3px solid transparent;
-  border-right: 3px solid transparent;
-  border-bottom: 6px solid var(--hm-cost-up);
-}
 /* DK 符文 chip 14px */
 .rune-chip {
   display: inline-flex;

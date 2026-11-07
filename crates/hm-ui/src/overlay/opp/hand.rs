@@ -755,7 +755,7 @@ mod tests {
         assert_eq!(hand_row(tr, &known("H", "火球术", 4)).pool, None);
     }
 
-    /// 已揭示手牌的机制标记以空格连接进键值表；偷来的牌挂 `i-steal`，来源一格写「偷来」。
+    /// 已揭示手牌的机制标记以「 · 」连接进键值表；偷来的牌挂 `i-steal`，来源一格写「偷来」。
     #[test]
     fn markers_and_stolen_source() {
         let tr = zh();

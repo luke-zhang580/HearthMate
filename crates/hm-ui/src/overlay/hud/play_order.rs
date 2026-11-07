@@ -1,9 +1,9 @@
 //! 场上随从入场序区块（TS `overlayHud.ts` `playOrderSection` 276–306；亡语触发顺序近似）。
 //!
-//! 只读宿主：关键词短标（`BoardMinionVM.marks`，固定顺序）与身材「攻/血」（`BoardMinionVM.atkHp`，宿主只写已知的那项、两项都缺不给）由
-//! `hm_core::opp_panel::decorate_board_minion` 给；这里只取关键词文案（TS `BOARD_MARK_I18N`）、拼「身材 #序号」。
+//! 只读宿主：关键词（`BoardMinionVM.keywords`，宿主拼好的文案；只知道一部分时宿主不给，这里就不出）与身材「攻/血」
+//! （`BoardMinionVM.atkHp`，宿主只写已知的那项、两项都缺不给）由 `hm_core::opp_panel::decorate_board_minion` 给；
+//! 这里只拼「身材 #序号」。
 
-use hm_contract::opp_panel::BoardKeywordMark;
 use hm_contract::overlay::OverlayFoldKey;
 use leptos::prelude::*;
 
@@ -26,26 +26,8 @@ fn title_key(side: Side) -> &'static str {
     }
 }
 
-/// 关键词短标的文案键（TS `BOARD_MARK_I18N`）。
-const fn board_mark_key(mark: BoardKeywordMark) -> &'static str {
-    match mark {
-        BoardKeywordMark::Taunt => "overlay.boardTaunt",
-        BoardKeywordMark::Shield => "overlay.boardShield",
-        BoardKeywordMark::Poison => "overlay.boardPoison",
-        BoardKeywordMark::Reborn => "overlay.boardReborn",
-        BoardKeywordMark::Windfury => "overlay.boardWindfury",
-        BoardKeywordMark::Stealth => "overlay.boardStealth",
-        BoardKeywordMark::Frozen => "overlay.boardFrozen",
-        BoardKeywordMark::Dormant => "overlay.boardDormant",
-        BoardKeywordMark::Lifesteal => "overlay.boardLifesteal",
-        BoardKeywordMark::Silence => "overlay.boardSilence",
-        BoardKeywordMark::Immune => "overlay.boardImmune",
-        BoardKeywordMark::CantAttack => "overlay.boardCantAttack",
-    }
-}
-
-/// 一行入场序（TS `playOrderSection` 的行）：右端「身材 #序号」+ 泰坦技能数 + 关键词，以空格连；有关键词或泰坦时
-/// 整串以 ` · ` 连成行说明。
+/// 一行入场序（TS `playOrderSection` 的行）：右端「身材 #序号」+ 泰坦技能数 + 关键词，超过 4 项截成 4 项加「+n」；
+/// 有关键词、泰坦或拼装文案时整串（拼装文案接在最后）以 ` · ` 连成行说明。
 pub(super) fn play_order_row(tr: Tr, m: &BoardMinionVM) -> HudRowData {
     let index = format!("#{}", m.play_index);
     // TS `playOrderRight(playIndex, atkHp)`
@@ -65,15 +47,11 @@ pub(super) fn play_order_row(tr: Tr, m: &BoardMinionVM) -> HudRowData {
             )
         })
         .and_then(non_empty);
-    let marks: Vec<String> = match m.keywords.as_deref() {
-        Some(labels) => tr.keyword_labels(labels),
-        None => m
-            .marks
-            .iter()
-            .flatten()
-            .map(|k| tr.get(board_mark_key(*k)))
-            .collect(),
-    };
+    let marks = m
+        .keywords
+        .as_deref()
+        .map(|labels| tr.keyword_labels(labels))
+        .unwrap_or_default();
     let has_extra = !marks.is_empty() || titan.is_some() || m.assemble.is_some();
     let mut bits = vec![first];
     if let Some(titan) = titan {
@@ -187,56 +165,35 @@ mod tests {
         let rich = BoardMinionVM {
             atk_hp: Some("3/5".to_owned()),
             titan_used: Some(1),
-            marks: Some(vec![BoardKeywordMark::Taunt, BoardKeywordMark::Shield]),
+            keywords: Some(vec![
+                hm_contract::types::UiText::key("marker.TAUNT"),
+                hm_contract::types::UiText::key("marker.ELUSIVE"),
+            ]),
             ..minion("C", 2)
         };
         let row = play_order_row(tr, &rich);
         let titan = tr.fmt("overlay.titanAbilities", &[("n", "1"), ("max", "3")]);
-        let taunt = tr.get("overlay.boardTaunt");
-        let shield = tr.get("overlay.boardShield");
-        assert_eq!(row.right, format!("3/5 #2 {titan} {taunt} {shield}"));
+        let taunt = tr.get("marker.TAUNT");
+        let elusive = tr.get("marker.ELUSIVE");
+        assert_eq!(row.right, format!("3/5 #2 {titan} {taunt} {elusive}"));
         assert_eq!(
             row.tip.as_deref(),
-            Some(format!("3/5 #2 · {titan} · {taunt} · {shield}").as_str())
-        );
-        let current = BoardMinionVM {
-            keywords: Some(vec![hm_contract::types::UiText::key("marker.ELUSIVE")]),
-            ..rich
-        };
-        let row = play_order_row(tr, &current);
-        assert!(row.right.contains(&tr.get("marker.ELUSIVE")));
-        assert!(
-            !row.right.contains(&taunt),
-            "current tags replace the compact marks"
+            Some(format!("3/5 #2 · {titan} · {taunt} · {elusive}").as_str())
         );
     }
 
-    /// 文案键表与 TS `BOARD_MARK_I18N` 逐项一致，且字典里都有（缺键会回显键名）。
+    /// H-96：重连后宿主只知道一部分关键词时不给 `keywords`，入场序就不出关键词（不拿别的来源补，U-7）。
     #[test]
-    fn board_mark_keys_exist_in_dict() {
+    fn partial_keywords_after_reconnect_show_none() {
         let tr = zh();
-        let all = [
-            BoardKeywordMark::Taunt,
-            BoardKeywordMark::Shield,
-            BoardKeywordMark::Poison,
-            BoardKeywordMark::Reborn,
-            BoardKeywordMark::Windfury,
-            BoardKeywordMark::Stealth,
-            BoardKeywordMark::Frozen,
-            BoardKeywordMark::Dormant,
-            BoardKeywordMark::Lifesteal,
-            BoardKeywordMark::Silence,
-            BoardKeywordMark::Immune,
-            BoardKeywordMark::CantAttack,
-        ];
-        for mark in all {
-            let key = board_mark_key(mark);
-            assert_ne!(tr.get(key), key, "字典缺 {key}");
-        }
-        assert_eq!(
-            board_mark_key(BoardKeywordMark::CantAttack),
-            "overlay.boardCantAttack"
-        );
+        let partial = BoardMinionVM {
+            atk_hp: Some("3/5".to_owned()),
+            keywords: None,
+            ..minion("C", 2)
+        };
+        let row = play_order_row(tr, &partial);
+        assert_eq!(row.right, "3/5 #2");
+        assert_eq!(row.tip, None);
     }
 
     /// F1-01：古神写 `titanMax = 4`，分母跟着变；缺省按泰坦 3。

@@ -600,10 +600,11 @@ pub(crate) fn premium_u8(premium: Option<i64>) -> u8 {
     premium.and_then(|p| u8::try_from(p).ok()).unwrap_or(0)
 }
 
-/// 悬浮层 `CardRow` 行根上 TS 事后补的属性：定位标记 `(属性名, 值)`（`data-deck-main` / `data-my-hand` /
-/// `data-deck-known` / `data-deck-gained` / `data-opp-played` / `data-opp-deck` / `data-opp-package`；没有时值 `None`
-/// 即不出属性）、flex `order`（空串 = 不写）、行级单句提示 `data-tip`、生成牌的候选池锚点 `data-possible-pool`（只有
-/// 对手面板给；候选本身不进 DOM，卡牌大图按行身份回查当前帧）。
+/// 悬浮层 `CardRow` 行根上 TS 事后补的属性：实体 id `data-entity-id`（有才写；卡牌大图按它向宿主查这张实体的详情、
+/// 并核对锚点仍是同一张牌）、定位标记 `(属性名, 值)`（`data-deck-main` / `data-deck-known` / `data-deck-gained` /
+/// `data-opp-played` / `data-opp-deck` / `data-opp-package`；没有时值 `None` 即不出属性）、flex `order`（空串 = 不写）、
+/// 行级单句提示 `data-tip`、生成牌的候选池锚点 `data-possible-pool`（只有对手面板给；候选本身不进 DOM，卡牌大图按行
+/// 身份回查当前帧）。
 #[derive(Clone, Debug, Default, PartialEq)]
 pub(crate) struct RowExtra {
     pub entity_id: Option<i64>,

@@ -661,15 +661,6 @@ mod tests {
         check_keys(&card, super::super::cards::card, true, "卡组卡牌");
         let sideboard = json!({"ownerCardId": "OWNER", "ownerName": "Owner", "cards": [card]});
         check_keys(&sideboard, super::super::cards::sideboard, true, "备选牌组");
-        let own_hand = json!({
-            "entityId": 31, "assemble": assemble,
-            "cardId": "CARD", "name": "Card", "cost": 2, "pos": 1, "turn": 4,
-            "baseCost": 3, "gained": true, "creatorCardId": "CREATOR", "creatorName": "Creator",
-            "turnsInHand": 2, "forged": true, "stolen": false, "sourceKind": "created",
-            "costDelta": "down", "turnLabel": {"raw": "Turn 4"},
-            "keywords": [{"key": "marker.CHARGE"}]
-        });
-        check_keys(&own_hand, super::super::cards::own_hand, true, "我方手牌");
         let opp_hand = json!({
             "assemble": assemble, "entityId": 32, "openingCoin": false,
             "turn": 4, "origin": "created", "pos": 1, "cardId": "CARD", "name": "Card", "cost": 3,

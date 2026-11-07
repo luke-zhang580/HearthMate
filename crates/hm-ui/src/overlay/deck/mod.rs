@@ -14,7 +14,7 @@
 //! # 更新粒度（台账批 4 ⚑：帧应用 p95 ≤ 2 ms、每帧 DOM 变更数 ≤ TS）
 //!
 //! TS 的结构 / 数值两级指纹 + `patchDeckPanelValues` 在细粒度信号下改写成：
-//! - **结构 Memo**（[`DeckShape`]：主列表可见行的下标、手牌张数、已知牌段长度、备牌组、衍生 / 未知）——它变了对应列表
+//! - **结构 Memo**（[`DeckShape`]：主列表可见行的下标、已知牌段长度、备牌组、衍生 / 未知）——它变了对应列表
 //!   按键增删（带键 `<For>`：只增删 / 挪动变了的那几行，不整段新建 + 卸旧，w4-parity-audit-b §8 R1）；
 //! - **行级 Memo**（每行一份 `CardRowData`，内容不变不通知）——结构没变时只有数据变了的那几行原位重建，tachys 按值比较，
 //!   只改真正变了的文本 / 属性（TS 的原位 patch 每帧对每行都写 `textContent`）。
@@ -30,7 +30,6 @@
 //! 给对手面板复用（墓地 / 持续物常驻宿主）。
 
 mod footer;
-mod hand;
 mod header;
 pub(super) mod known;
 mod rows;
@@ -55,7 +54,6 @@ use crate::overlay::frame::OvlDeck as DeckVM;
 use crate::ui_text;
 
 use self::footer::DeckFooter;
-use self::hand::HandSection;
 use self::header::{header_memo, DeckSubRow, DeckTitleRow};
 use self::known::KnownSection;
 use self::rows::{Gained, MainRows, Sideboards};
@@ -120,8 +118,6 @@ pub(super) struct DeckShape {
     pub has_cards: bool,
     /// 主列表可见行在 `deck.cards` 里的下标（宿主 `CardVM.hidden` 已按「显示已抽」两档滤过）
     pub main: Vec<usize>,
-    /// 我方手牌张数
-    pub hand: usize,
     /// 牌库顶 / 底已知牌张数
     pub top: usize,
     pub bottom: usize,
@@ -159,7 +155,6 @@ pub(super) fn deck_shape(deck: Option<&DeckVM>, expert: bool) -> DeckShape {
             .filter(|(_, c)| c.hidden != Some(true))
             .map(|(i, _)| i)
             .collect(),
-        hand: d.hand.as_ref().map_or(0, Vec::len),
         top: d.top_known.len(),
         bottom: d.bottom_known.len(),
         spare: d
@@ -175,9 +170,8 @@ pub(super) fn deck_shape(deck: Option<&DeckVM>, expert: bool) -> DeckShape {
     }
 }
 
-/// 卡组面板正文用到的折叠族（我方手牌、备牌组、奥秘退路、我方持续物 / 入场序）。
-const DECK_FOLD_FAMILIES: [OverlayFoldKey; 5] = [
-    OverlayFoldKey::MyHand,
+/// 卡组面板正文用到的折叠族（备牌组、奥秘退路、我方持续物 / 入场序）。
+const DECK_FOLD_FAMILIES: [OverlayFoldKey; 4] = [
     OverlayFoldKey::Spare,
     OverlayFoldKey::Secrets,
     OverlayFoldKey::FxMine,
@@ -224,7 +218,6 @@ pub(crate) fn DeckPanel() -> AnyView {
     });
     let has_cards = Memo::new(move |_| shape.with(|s| s.has_cards));
     let main_keys = Memo::new(move |_| shape.with(|s| s.main.clone()));
-    let hand_n = Memo::new(move |_| shape.with(|s| s.hand));
     let top_n = Memo::new(move |_| shape.with(|s| s.top));
     let bottom_n = Memo::new(move |_| shape.with(|s| s.bottom));
     let spare_keys = Memo::new(move |_| shape.with(|s| s.spare.clone()));
@@ -267,7 +260,6 @@ pub(crate) fn DeckPanel() -> AnyView {
             };
             view! {
                 <StageSections env=env/>
-                <HandSection env=env count=hand_n/>
                 {main}
                 <SectionHost kind=SecKind::Grave side=Side::Mine order="8" live=live/>
             }
@@ -417,7 +409,7 @@ pub(crate) fn AlertLine(
 
 #[cfg(test)]
 mod tests {
-    use hm_contract::types::{CardVM, CreatedCardVM, OwnHandCardVM, SideboardGroupVM};
+    use hm_contract::types::{CardVM, CreatedCardVM, SideboardGroupVM};
 
     use super::*;
 
@@ -437,7 +429,6 @@ mod tests {
     fn shape_skips_hidden_rows_and_counts_sections() {
         let deck = DeckVM {
             cards: vec![card("A", 2, false), card("B", 0, true), card("C", 1, false)],
-            hand: Some(vec![OwnHandCardVM::default(), OwnHandCardVM::default()]),
             sideboards: vec![SideboardGroupVM {
                 owner_card_id: "ETC_080".to_owned(),
                 ..SideboardGroupVM::default()
@@ -449,7 +440,6 @@ mod tests {
         let s = deck_shape(Some(&deck), false);
         assert!(s.has_cards);
         assert_eq!(s.main, vec![0, 2]);
-        assert_eq!(s.hand, 2);
         assert_eq!(s.spare, vec!["ETC_080".to_owned()]);
         assert_eq!(
             s.gained,
@@ -528,7 +518,6 @@ mod tests {
             got,
             [
                 ("fxMine", true),
-                ("myHand", true),
                 ("poMine", false),
                 ("secrets", true),
                 ("spare:ETC_080", false),

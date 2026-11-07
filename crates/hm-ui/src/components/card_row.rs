@@ -5,9 +5,9 @@
 //! 时出现）；样式表原样复用，卡图铺法全在 CSS（`tokens.css` 的 `.shade { --art-w }` 与贴右等比、主窗
 //! `main.css` 的 `.deck-row` 按行宽 cover），这里只写 `background-image`（CSSOM，CSP 安全）。
 //!
-//! 语义五通道（同在 §3.3）的落位与 TS 相同：① 关联 `.linked` + `i-link` 标记；② 品质 `.q-N`（行与宝石）+
-//! marks 槽同色图标；③ 费用变化 `.gem.cost-down / .cost-up`；④ 不可用 `.depleted / .excluded / .guessSeen`；
-//! ⑤ 焦点 `.arena-offer-best` + `.cnt.best`。marks 槽优先级：
+//! 语义五通道（同在 §3.3）里本组件出四个，落位与 TS 相同：① 关联 `.linked` + `i-link` 标记；② 品质 `.q-N`（行与宝石）+
+//! marks 槽同色图标；④ 不可用 `.depleted / .excluded / .guessSeen`；⑤ 焦点 `.arena-offer-best` + `.cnt.best`。
+//! ③ 费用变化不由本组件出（原先只有已撤的我方手牌行用），对手手牌的费用修正另画、用同一组色令牌。marks 槽优先级：
 //! 品质 > 关联 > 来源，超过两枚时只画 1 枚 + 「+n」（IR-H2-06）。
 //!
 //! 与 TS 的差异（报告里逐条列出）：卡图背景同步写入（TS 列表构建期可挂 IntersectionObserver 懒加载，
@@ -30,16 +30,6 @@ pub struct RowMark {
     pub quality: Option<u8>,
     /// 悬停说明（`data-tip` + `title`）
     pub label: Option<String>,
-}
-
-/// 通道 ③ 费用变化（TS `costDelta: 'down' | 'up'`）：宝石数字色 + 角标，宝石底不换色。TS 里只有悬浮层传
-/// （我方手牌行，WASM 批 4 w4-deck）；主窗页面不用。
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub enum CostDelta {
-    /// 减费（`cost-down`）
-    Down,
-    /// 加费（`cost-up`）
-    Up,
 }
 
 /// 一行卡牌的数据（字段对照 TS `CardRowOpts`；`tip_title` / `tip_kv` 对照调用方事后挂的 `setTipKv(row, kv, title)`）。
@@ -75,8 +65,6 @@ pub struct CardRowData {
     pub guess_seen: bool,
     /// 通道 ⑤：焦点行 → `.arena-offer-best` + `.cnt.best`
     pub best: bool,
-    /// 通道 ③：费用变化
-    pub cost_delta: Option<CostDelta>,
     /// 来源标记（品质 / 关联由本组件按优先级自动前置）
     pub marks: Vec<RowMark>,
     /// 行级键值 tip 的标题（`data-tip-title`；只在 `tip_kv` 非空时写）
@@ -171,8 +159,8 @@ fn row_class(style_class: &str, extra: &str, d: &CardRowData) -> String {
     cls
 }
 
-/// `.gem` 的 class（TS：`'gem' + rarityClass + q-N + cost-down/up`）。
-fn gem_class(rarity: Option<&str>, premium: u8, cost_delta: Option<CostDelta>) -> String {
+/// `.gem` 的 class（TS：`'gem' + rarityClass + q-N`）。
+fn gem_class(rarity: Option<&str>, premium: u8) -> String {
     let mut cls = String::from("gem");
     if let Some(r) = rarity.filter(|r| RARITIES.contains(r)) {
         cls.push_str(" r-");
@@ -180,11 +168,6 @@ fn gem_class(rarity: Option<&str>, premium: u8, cost_delta: Option<CostDelta>) -
     }
     if premium > 0 {
         cls.push_str(&format!(" q-{premium}"));
-    }
-    match cost_delta {
-        Some(CostDelta::Down) => cls.push_str(" cost-down"),
-        Some(CostDelta::Up) => cls.push_str(" cost-up"),
-        None => {}
     }
     cls
 }
@@ -390,7 +373,7 @@ pub fn CardRow(
             }
         }
     });
-    let gem = gem_class(d.rarity.as_deref(), p, d.cost_delta);
+    let gem = gem_class(d.rarity.as_deref(), p);
     // 组件体不在追踪上下文里（`untrack_with_diagnostics`）：字典按快照读（`now()`，不订阅），与改前取到的值相同，只是
     // 不再走追踪读——debug 构建里每次行重建都会打一条「outside a reactive tracking context」（r15：300 帧回放 200 ms）。
     let i18n = tr.now();
@@ -499,20 +482,13 @@ mod tests {
     }
 
     #[test]
-    fn gem_class_whitelists_rarity_and_adds_quality_and_cost_delta() {
-        assert_eq!(gem_class(None, 0, None), "gem");
+    fn gem_class_whitelists_rarity_and_adds_quality() {
+        assert_eq!(gem_class(None, 0), "gem");
         // C2-17：拼小写 r-legendary（传说宝石星标的 CSS 只认小写）
-        assert_eq!(gem_class(Some("LEGENDARY"), 0, None), "gem r-legendary");
-        assert_eq!(gem_class(Some("MYTHIC"), 0, None), "gem");
-        assert_eq!(gem_class(Some("legendary"), 0, None), "gem");
-        assert_eq!(
-            gem_class(Some("EPIC"), 1, Some(CostDelta::Down)),
-            "gem r-epic q-1 cost-down"
-        );
-        assert_eq!(
-            gem_class(Some("FREE"), 0, Some(CostDelta::Up)),
-            "gem r-free cost-up"
-        );
+        assert_eq!(gem_class(Some("LEGENDARY"), 0), "gem r-legendary");
+        assert_eq!(gem_class(Some("MYTHIC"), 0), "gem");
+        assert_eq!(gem_class(Some("legendary"), 0), "gem");
+        assert_eq!(gem_class(Some("EPIC"), 1), "gem r-epic q-1");
     }
 
     #[test]

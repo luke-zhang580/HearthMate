@@ -634,7 +634,7 @@ fn pool_key_label(tr: Tr, key: &str) -> String {
 }
 
 /// 胶囊的悬停键值表（TS `chipTipRows`，锁定穿透时按住 Alt 由坐标唤出）。行序同 TS：来源 → 入手回合 → 生成者 →
-/// 在手 → 增益 → 预备 → 生成池 → 候选 N → 机制标记。
+/// 在手 → 增益 → 预备 → 生成池 → 候选 N → 机制标记（标签同对手面板行提示的「标记」）。
 ///
 /// 「在手」行：宿主 `turnsInHand` 已是游戏回合（契约与 `hm_core::opp_panel` 注释），这里原样写；TS 胶囊提示又过了
 /// 一次 `gameRound`（折半）——与对手面板行（不折半）两套单位，见报告「偏离」。
@@ -701,7 +701,7 @@ fn chip_tip_rows(tr: Tr, c: &OppHandCardVM, chip: &OppHandMarkerChipVM) -> Vec<(
     }
     let markers = tr.mechanic_labels(c.markers.as_deref().unwrap_or_default());
     if !markers.is_empty() {
-        rows.push((tr.get("overlay.oppHand"), markers.join(" · ")));
+        rows.push((tr.get("overlay.oppHandMarkers"), markers.join(" · ")));
     }
     tr.assemble_tip(&mut rows, c.assemble.as_ref());
     rows
@@ -905,7 +905,7 @@ mod tests {
             ("overlay.oppHandPrepared", "下回合减费"),
             ("pop.possiblePool", "候选"),
             ("overlay.possibleCount", "候选 {n}"),
-            ("overlay.oppHand", "对手手牌"),
+            ("overlay.oppHandMarkers", "标记"),
             ("marker.SECRET", "奥"),
             ("marker.TAUNT", "嘲"),
             ("pool.CONCOCTIONS", "药剂"),
@@ -1117,7 +1117,7 @@ mod tests {
             ("已预备", "下回合减费"),
             ("候选", "药剂"),
             ("", "候选 3"),
-            ("对手手牌", "奥 · 嘲"),
+            ("标记", "奥 · 嘲"),
         ]
         .into_iter()
         .map(|(k, v)| (k.to_owned(), v.to_owned()))

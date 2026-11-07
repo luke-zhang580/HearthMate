@@ -1,11 +1,11 @@
 //! 悬浮层 HUD 区块（WASM 批 4 O-02，包 w4-opp-b）：卡组 / 对手两面板共用的奥秘助手、墓地与池徽章、场上持续物、
-//! 入场序、发现、英雄血量胶囊，外加贴屏奥秘候选浮窗 `#secret-cands`。TS 来源：`overlayHud.ts` 166–635、
+//! 入场序、发现、英雄胶囊（血量 / 法力 / 关键词等），外加贴屏奥秘候选浮窗 `#secret-cands`。TS 来源：`overlayHud.ts` 166–635、
 //! `overlayConstructed/secretRows.ts`（147）、`overlayBoard.ts`（146）。
 //!
 //! 只读宿主 VM：候选排序（`SecretVM.candidates` 已是「仍可能在前、已排除沉底」）、奥秘标题 / 「可能 x/y」/ 演示数据 /
 //! 浮窗门（`OppPanelVM.secrets`）、各区块显隐（`OppPanelVM.sections`、`OverlayPanelsVM.secretCands`）、墓地合计与池徽章 /
 //! 阵亡行池标记（`GraveVM.mineTotal` / `GravePoolsVM.badges` / `GraveCardVM.poolMarks`）、入场序关键词与身材
-//! （`BoardMinionVM.marks` / `.atkHp`）、武器耐久文案与任务达成（`EffectVM.atkDurability` / `.done`）都由宿主
+//! （`BoardMinionVM.keywords` / `.atkHp`）、武器耐久文案与任务达成（`EffectVM.atkDurability` / `.done`）都由宿主
 //! （`hm_core::opp_panel`）算好；这里只取词、拼行内文案、排 DOM。血量胶囊没有宿主 VM（台账 §6：读 `GameVM` 与投影里
 //! `counters` 的两项，法力缺省时回退），胶囊的拆分与阈值照 TS `patchHeroHp`。
 //!
