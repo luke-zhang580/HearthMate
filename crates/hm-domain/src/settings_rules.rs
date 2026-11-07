@@ -565,7 +565,7 @@ pub fn sanitize_setting_id_list(value: &Value) -> Option<Value> {
 #[must_use]
 pub fn counter_modes_setting_value(value: &Value) -> Option<Value> {
     let modes = hm_core::counters::sanitize_counter_modes(Some(value))?;
-    serde_json::to_value(modes).ok()
+    Some(serde_json::to_value(modes).expect("计数器模式表的键是字符串、值是枚举"))
 }
 
 /// 设置补丁净化的核心（TS `sanitizeSettings`）。
@@ -928,10 +928,13 @@ pub fn stored_settings_version_is_current(raw: &Map<String, Value>) -> bool {
 /// `lang` 由调用方按系统 locale 覆盖（TS 侧 `osLocale.startsWith('zh')`）。
 #[must_use]
 pub fn default_settings_map() -> Map<String, Value> {
-    match serde_json::to_value(AppSettings::default()) {
-        Ok(Value::Object(m)) => m,
-        _ => Map::new(),
-    }
+    // 给空表会让所有键都成未知键，所以这里宁可失败得响亮
+    let value = serde_json::to_value(AppSettings::default())
+        .expect("AppSettings 的字段都是可序列化的具名类型");
+    let Value::Object(map) = value else {
+        unreachable!("具名字段的结构体序列化成 JSON 对象");
+    };
+    map
 }
 
 /// 系统 locale → 默认语言（TS `defaultSettings(osLocale)` 的第一行）。

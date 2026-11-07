@@ -204,7 +204,7 @@ impl ShardValue {
     /// 没有现成版本号的小分片（settings / bgPool / metaStatsSample）：按序列化内容取指纹。
     #[must_use]
     pub fn by_content(value: Value) -> Self {
-        let json = serde_json::to_string(&value).unwrap_or_else(|_| "null".to_string());
+        let json = serde_json::to_string(&value).expect("serde_json::Value 序列化不会失败");
         ShardValue {
             rev: content_hash(&json),
             value: Arc::new(value),
@@ -216,7 +216,7 @@ impl ShardValue {
         match &self.json {
             Some(j) => Arc::clone(j),
             None => Arc::from(
-                serde_json::to_string(&*self.value).unwrap_or_else(|_| "null".to_string()),
+                serde_json::to_string(&*self.value).expect("serde_json::Value 序列化不会失败"),
             ),
         }
     }

@@ -1193,10 +1193,13 @@ struct ConstructedArchetypeDetail {
     source_updated_at: Option<f64>,
 }
 
+/// 逐卡统计表按字符串键、数值字段序列化，不会失败；失败时当「非法」或写 `null` 都会把好数据静默丢掉。
+fn card_map_value(map: &IndexMap<String, ConstructedCardCloudStat>) -> Value {
+    serde_json::to_value(map).expect("逐卡统计表按字符串键、数值字段序列化")
+}
+
 fn valid_card_map(map: &IndexMap<String, ConstructedCardCloudStat>) -> bool {
-    serde_json::to_value(map)
-        .as_ref()
-        .is_ok_and(parse::is_valid_constructed_card_map)
+    parse::is_valid_constructed_card_map(&card_map_value(map))
 }
 
 fn aggregate_payload(
@@ -1204,10 +1207,7 @@ fn aggregate_payload(
     source_updated_at: Option<f64>,
 ) -> Value {
     let mut obj = serde_json::Map::new();
-    obj.insert(
-        "stats".into(),
-        serde_json::to_value(stats).unwrap_or(Value::Null),
-    );
+    obj.insert("stats".into(), card_map_value(stats));
     if let Some(t) = source_updated_at {
         obj.insert("sourceUpdatedAt".into(), Value::from(t));
     }

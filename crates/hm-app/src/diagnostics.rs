@@ -254,11 +254,13 @@ fn collect_state(
     // 限流闸与帧计数都住在上下文 / 存储里（C1-10），锁外先取好
     // 直接借上下文里的闸取快照，diagnostics 不向上引用 ipc（WP-2C B4）
     let renderer_log = ctx.renderer_log_gate(|g| g.stats());
+    // 下面几处序列化的都是只含字符串键与数值字段的计数结构，失败不了；`null` 只表示「没有这一项」
     let arena_deck_frame_stats = data
         .arena_deck_frame_stats
         .as_ref()
-        .and_then(|s| serde_json::to_value(s).ok())
-        .unwrap_or(Value::Null);
+        .map_or(Value::Null, |s| {
+            serde_json::to_value(s).expect("竞技场卡组帧计数按字符串键")
+        });
     // 诊断字段与用于脱敏的名字来自同一次完整发布。
     let engine_hs = &engine.hs;
     let (my_name, opp_name) = (
@@ -267,10 +269,11 @@ fn collect_state(
     );
     // 审阅 A08：状态流的在途 / 停写 / 遗留（帧表锁单独取、马上放）
     let state_stream = ctx.frame_channels().diagnostics();
-    let persistence_queue = persister
-        .and_then(|p| serde_json::to_value(p.stats()).ok())
-        .unwrap_or(Value::Null);
-    let replay_queue = serde_json::to_value(ctx.replay_gate().stats()).unwrap_or(Value::Null);
+    let persistence_queue = persister.map_or(Value::Null, |p| {
+        serde_json::to_value(p.stats()).expect("持久化队列计数只有数值字段")
+    });
+    let replay_queue =
+        serde_json::to_value(ctx.replay_gate().stats()).expect("回放闸计数只有数值字段");
     let (streamer_mode, settings) = ctx.read_settings(|c| {
         (
             c.settings.flag("streamerMode"),
@@ -287,7 +290,7 @@ fn collect_state(
             app_version: ctx.app_version().to_string(),
             streamer_mode,
             hs: serde_json::to_value(crate::app::build_hs_vm_with(c, &settings, engine_hs, &data))
-                .unwrap_or(Value::Null),
+                .expect("HsVM 是契约结构体，与状态帧同一份序列化"),
             renderer_log,
             arena_deck_frame_stats,
             state_stream,

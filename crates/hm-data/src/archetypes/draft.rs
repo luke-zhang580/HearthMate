@@ -117,7 +117,8 @@ impl std::fmt::Debug for CardLookup<'_> {
 /// 候选库内容 → 摘要（十六进制前 16 位）。
 #[must_use]
 pub fn library_digest(library: &Value) -> String {
-    let bytes = serde_json::to_vec(library).unwrap_or_default();
+    // 给空字节会让任意两份库摘要相同（确认刷新时据摘要核对草稿没被改过）
+    let bytes = serde_json::to_vec(library).expect("serde_json::Value 序列化不会失败");
     let mut hex = hm_core::util::sha256_hex(&bytes);
     hex.truncate(16);
     hex

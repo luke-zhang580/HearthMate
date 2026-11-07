@@ -1805,7 +1805,7 @@ impl Stores {
                 .collect::<IndexMap<_, _>>()
         });
         let value = match map {
-            Some(m) => serde_json::to_value(m).unwrap_or(Value::Null),
+            Some(m) => serde_json::to_value(m).expect("按卡 id 的表：字符串键、契约结构值"),
             None => Value::Null,
         };
         self.memo.lock().meta.store(&key, value)
@@ -1854,7 +1854,7 @@ impl Stores {
             }
         }
         let value = match map {
-            Some(m) => serde_json::to_value(m).unwrap_or(Value::Null),
+            Some(m) => serde_json::to_value(m).expect("按卡 id 的表：字符串键、契约结构值"),
             None => Value::Null,
         };
         self.memo.lock().meta_sources.store(&key, value)
@@ -2538,13 +2538,15 @@ impl FlushBackoff {
 /* ───────────────────────── cloud shard 构造 ───────────────────────── */
 
 /// `AppState.cloud` 分片的值：类型化构造（[`build_cloud_vm`]）再序列化；没有可挂的内容时 `null`。
+///
+/// 序列化失败时给 `null` 会和「没有云统计」分不开，而契约结构体的序列化失败不了，所以直接 `expect`。
 fn build_cloud_value(
     state: &CloudState,
     input: &CloudShardInput,
     archetypes: &ArchetypeDb,
 ) -> Value {
     build_cloud_vm(state, input, archetypes).map_or(Value::Null, |vm| {
-        serde_json::to_value(vm).unwrap_or(Value::Null)
+        serde_json::to_value(vm).expect("CloudVM 是契约结构体")
     })
 }
 

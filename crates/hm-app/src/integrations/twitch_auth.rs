@@ -434,7 +434,8 @@ impl RefreshRecord {
     /// 写回凭据管理器的 JSON。
     #[must_use]
     pub fn to_json(&self) -> String {
-        serde_json::to_string(self).unwrap_or_default()
+        // 写空串等于把续期凭据静默抹掉；三个字段都是字符串 / 整数，序列化不会失败
+        serde_json::to_string(self).expect("RefreshRecord 只有字符串与整数字段")
     }
 
     /// 由一次授权 / 续期结果建记录；没给 refresh token 回 `None`（不能续期，调用方删记录）。
