@@ -2164,6 +2164,10 @@ impl Tracker {
             if launch.controller != pid {
                 continue;
             }
+            // 有部件卡号未知的那次发射：其余部件不能当完整清单，整块不出（U-7，同缺口）
+            if launch.has_unknown_piece {
+                return None;
+            }
             if let Some(card) = self.cards.get_by_alias(&launch.starship_id).cloned() {
                 cards.push(card);
             }

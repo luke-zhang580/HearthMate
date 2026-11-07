@@ -785,6 +785,7 @@ mod tests {
                 controller: 1,
                 starship_id: "SC_999".into(),
                 pieces: vec!["SC_999p".into()],
+                has_unknown_piece: true,
             });
         cs.my_unconfirmed_spells.insert("CS2_029".into(), 1);
         cs.opp_unconfirmed_spells.insert("EX1_277".into(), 2);

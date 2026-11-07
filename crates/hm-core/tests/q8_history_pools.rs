@@ -359,3 +359,58 @@ fn starship_pool_lists_launch_and_pieces_by_pad_owner() {
         "发射时控制者已换，仍记在 LAUNCHPAD=1 的原主人名下"
     );
 }
+
+/// 复生过的随从原地变形（`CHANGE_ENTITY` 只发揭示、不换区）：旧卡号随身份一起清掉，与换区变形同一口径。
+#[test]
+fn reborn_pool_forgets_minion_transformed_in_place() {
+    let mut t = tracker();
+    let mut p = begun(
+        &mut t,
+        "+200 MINION_A\n:t=M\n:p=1\n:z=PLAY\n+201 MINION_B\n:t=M\n:p=1\n:z=PLAY",
+    );
+    feed(
+        &mut t,
+        vec![
+            tag(200, 1, "MINION_A", "HAS_BEEN_REBORN", 1, "MINION", "PLAY"),
+            tag(201, 1, "MINION_B", "HAS_BEEN_REBORN", 1, "MINION", "PLAY"),
+        ],
+    );
+    let mut before = ids(&t, "CAP_806", MatchSide::Me, None).expect("变形前两张都在");
+    before.sort();
+    assert_eq!(before, ["MINION_A", "MINION_B"]);
+    // 定义块由下一行收口（同 `begun`）；只发 Reveal，不发区移动
+    log(&mut t, &mut p, "!200 NOT_SHIP\n:t=M\n@1 STEP=MAIN_ACTION");
+    assert_eq!(
+        ids(&t, "CAP_806", MatchSide::Me, None),
+        want(&["MINION_B"]),
+        "原地变形后旧卡号清掉；另一张仍在"
+    );
+}
+
+/// 发射当时有部件的卡号未知（`PARENT_CARD` 来时没卡号）：不能把星舰加其余部件当完整清单，整块不出（U-7）；
+/// 部件都已知的另一侧发射照常列。
+#[test]
+fn starship_pool_hides_launch_with_unknown_piece() {
+    let mut t = tracker();
+    feed(
+        &mut t,
+        vec![
+            tag(90, 1, "PIECE_A", "PARENT_CARD", 100, "MINION", "PLAY"),
+            tag(91, 1, "", "PARENT_CARD", 100, "MINION", "SETASIDE"),
+            tag(100, 1, "SHIP_A", "LAUNCHPAD", 1, "MINION", "PLAY"),
+            tag(100, 1, "SHIP_A", "LAUNCHPAD", 0, "MINION", "PLAY"),
+            tag(190, 2, "PIECE_B", "PARENT_CARD", 200, "MINION", "PLAY"),
+            tag(200, 2, "SHIP_A", "LAUNCHPAD", 1, "MINION", "PLAY"),
+            tag(200, 2, "SHIP_A", "LAUNCHPAD", 0, "MINION", "PLAY"),
+        ],
+    );
+    assert!(
+        ids(&t, "SC_400", MatchSide::Me, None).is_none(),
+        "一件部件卡号未知就不能把星舰加其余部件当完整清单"
+    );
+    assert_eq!(
+        ids(&t, "SC_400", MatchSide::Opp, None),
+        want(&["SHIP_A", "PIECE_B"]),
+        "部件都已知的那一侧不受影响"
+    );
+}

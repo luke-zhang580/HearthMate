@@ -439,8 +439,7 @@ impl Tracker {
         let from_ctrl = ev.from_controller.unwrap_or(ev.controller);
         let from_mine = from_ctrl == self.cs.my_player_id;
         if ev.identity_changed == Some(true) {
-            self.forget_transformed_entity(ev.entity_id, Some(from_mine), ev.from == "DECK");
-            self.forget_q8_entity(ev.entity_id, true);
+            self.forget_changed_identity(ev.entity_id, Some(from_mine), ev.from == "DECK");
         }
         if ev.synthesized_snapshot == Some(true) && ev.from == "CREATED" {
             self.forget_snapshot_redefined_state(ev.entity_id, ev.card_id);
@@ -625,6 +624,14 @@ impl Tracker {
         } else if self.cs.opp_deck_generated.insert(entity_id) {
             self.cs.opp_deck_model_tainted = true;
         }
+    }
+
+    /// 实体换了身份的统一入口：换区变形（`on_zone`）与原地变形（`on_reveal`，`CHANGE_ENTITY` 只发揭示）
+    /// 都从这里清同一套东西——按实体记的派生状态，以及 Q8 的复生 / 发射台 / 黑暗之赐历史
+    /// （`session.rs` 约定「变形时清掉」）。参数同 [`Self::forget_transformed_entity`]。
+    fn forget_changed_identity(&mut self, entity_id: i64, owner_mine: Option<bool>, in_deck: bool) {
+        self.forget_transformed_entity(entity_id, owner_mine, in_deck);
+        self.forget_q8_entity(entity_id, true);
     }
 
     /// 重连快照重新定义实体时不打印值为 0 的标签：断线期间失去的关键词与手牌攻击只能整体作废，
@@ -2154,8 +2161,14 @@ impl Tracker {
             .filter(|c| *c > 0)
             .unwrap_or(ev.controller);
         let mut pieces = Vec::new();
+        // 部件卡号未知（`PARENT_CARD` 来时没卡号、也查不到）：进不了清单，但要记下清单不完整（U-7）
+        let mut has_unknown_piece = false;
         for (parent, piece_id) in self.cs.parent_card.values() {
-            if *parent != ev.entity_id || piece_id.is_empty() {
+            if *parent != ev.entity_id {
+                continue;
+            }
+            if piece_id.is_empty() {
+                has_unknown_piece = true;
                 continue;
             }
             if self
@@ -2173,6 +2186,7 @@ impl Tracker {
                 controller: owner,
                 starship_id: card_id,
                 pieces,
+                has_unknown_piece,
             });
     }
 
@@ -2301,7 +2315,7 @@ impl Tracker {
         self.with_bg_ctx(|ops, ctx| ops.note_bg_dark_gift(ctx, card_id));
         if identity_changed == Some(true) {
             let owner_mine = (controller > 0).then_some(controller == self.cs.my_player_id);
-            self.forget_transformed_entity(entity_id, owner_mine, zone == "DECK");
+            self.forget_changed_identity(entity_id, owner_mine, zone == "DECK");
         }
         if premium > 0 {
             self.bg.bg_premium_entities.insert(entity_id);

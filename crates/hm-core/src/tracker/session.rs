@@ -395,6 +395,8 @@ pub struct StarshipLaunch {
     pub controller: i64,
     pub starship_id: String,
     pub pieces: Vec<String>,
+    /// 发射当时有部件的卡号未知（没进 `pieces`）：这条记录的清单不完整，候选池按 U-7 整块不出。
+    pub has_unknown_piece: bool,
 }
 
 /// 取（必要时新建）某实体的场面状态（TS `boardEntityState`）。
