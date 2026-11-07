@@ -488,6 +488,7 @@
 {"cardId":"","controller":2,"entityId":95,"tag":"ZONE_POSITION","type":"entityTag","value":0,"zone":"HAND"}
 {"cardId":"JAIL_312","cardType":"SPELL","controller":2,"entityId":95,"tag":"ZONE_POSITION","type":"entityTag","value":0,"zone":"PLAY"}
 {"cardId":"JAIL_312","cardType":"SPELL","controller":2,"entityId":95,"tag":"NUM_TURNS_IN_HAND","type":"entityTag","value":1,"zone":"PLAY"}
+{"cardId":"JAIL_312","cardType":"SPELL","controller":2,"entityId":95,"tag":"DISPLAY_CARD_ON_MOUSEOVER","type":"entityTag","value":564,"zone":"PLAY"}
 {"cardId":"","controller":2,"entityId":97,"tag":"ZONE_POSITION","type":"entityTag","value":6,"zone":"HAND"}
 {"beingPlayed":false,"cardId":"","controller":2,"deathrattle":false,"dormant":false,"duringMulligan":false,"entityId":97,"from":"CREATED","premium":0,"reborn":false,"secretTriggered":false,"setupPhase":false,"to":"HAND","type":"zone"}
 {"cardId":"","controller":2,"entityId":98,"tag":"ZONE_POSITION","type":"entityTag","value":7,"zone":"HAND"}
@@ -929,6 +930,8 @@
 {"beingPlayed":false,"cardId":"CATA_111","cardType":"MINION","controller":1,"creatorCardId":"EDR_454","creatorDbfId":114215,"deathrattle":false,"dormant":false,"duringMulligan":false,"entityId":132,"from":"CREATED","premium":1,"reborn":false,"secretTriggered":false,"setupPhase":false,"to":"SETASIDE","type":"zone"}
 {"cardId":"EDR_454t","cardType":"MINION","controller":1,"entityId":131,"tag":"TAG_SCRIPT_DATA_NUM_1","type":"entityTag","value":132,"zone":"SETASIDE"}
 {"cardId":"EDR_454t","cardType":"MINION","controller":1,"entityId":131,"tag":"TAG_SCRIPT_DATA_NUM_1","type":"entityTag","value":132,"zone":"SETASIDE"}
+{"cardId":"EDR_454t","cardType":"MINION","controller":1,"entityId":131,"tag":"DISPLAY_CARD_ON_MOUSEOVER","type":"entityTag","value":122500,"zone":"SETASIDE"}
+{"cardId":"EDR_454t","cardType":"MINION","controller":1,"entityId":131,"tag":"DISPLAY_CARD_ON_MOUSEOVER","type":"entityTag","value":122500,"zone":"SETASIDE"}
 {"beingPlayed":false,"cardId":"EDR_454t","cardType":"MINION","controller":1,"creatorCardId":"EDR_454","creatorDbfId":114215,"deathrattle":true,"dormant":false,"duringMulligan":false,"entityId":131,"from":"SETASIDE","premium":0,"reborn":false,"secretTriggered":false,"setupPhase":false,"to":"PLAY","type":"zone"}
 {"cardId":"EDR_454t","cardType":"MINION","controller":1,"entityId":131,"tag":"COST","type":"entityTag","value":1,"zone":"PLAY"}
 {"cardId":"EDR_454t","cardType":"MINION","controller":1,"entityId":131,"tag":"ATK","type":"entityTag","value":0,"zone":"PLAY"}

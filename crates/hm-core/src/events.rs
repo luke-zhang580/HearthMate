@@ -127,8 +127,8 @@ pub enum PowerEvent {
         /// 打出已被奥秘响应，不按「已施放 / 已打出」排除其它奥秘（CR-46）。只写 `Some(true)`。
         #[serde(default, skip_serializing_if = "Option::is_none")]
         secret_triggered_in_play: Option<bool>,
-        /// 解析器附带的块上下文（块序号 / 发起方 / CREATOR 控制者 / 抽牌来源 / 打出目标 / 来源事实，
-        /// B2-07 / CR-50 / B2-06 / R20）。
+        /// 解析器附带的块上下文（块序号 / 发起方 / CREATOR 控制者 / 抽牌来源 / 打出目标 / 来源事实 /
+        /// 打出目标实体 / 块发起实体，B2-07 / CR-50 / B2-06 / R20 / 第十二轮）。
         /// **只在进程内流转**：不序列化、不进 `events.jsonl` 金标；从 JSON 读回恒为 `None`，
         /// tracker 按「块信息未知」退回旧口径。
         #[serde(skip)]
@@ -337,6 +337,37 @@ pub enum PowerEvent {
 
     /// GAME_RESET 来源与最近动作、回合都匹配，恢复该动作开始前的状态。
     ActionRollback { block_seq: i64 },
+
+    /// 白名单卡牌（`power.rs` 的 `POWER_BLOCK_END_CARD_IDS`）的 POWER 块结束
+    /// （`r12-parser-spec.md` 第 2 项；只发关、不发开——消费侧只要关时的 `Target=` 与手牌站位）。
+    ///
+    /// `controller` 是块开始时发起者的控制者；`target_entity_id` 是 `BLOCK_START` 的 `Target=`
+    /// 实体（`Target=0` / 缺省 → 缺省）；`hand_positions` 是块结束时该控制者手牌各实体的
+    /// `(实体 id, ZONE_POSITION)` 快照（取解析器实体表而非 tracker，按站位、实体 id 排序；
+    /// 站位缺失或畸形记 0）。战棋不发。Rust 新增（TS 联合里没有）。
+    PowerBlockEnd {
+        entity_id: i64,
+        card_id: String,
+        controller: i64,
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        target_entity_id: Option<i64>,
+        hand_positions: Vec<(i64, i64)>,
+    },
+
+    /// 白名单特效（`power.rs` 的 `SUB_SPELL_PREFABS`）的 `SUB_SPELL_END`
+    /// （`r12-parser-spec.md` 第 4 项；只发关、不发开）。
+    ///
+    /// `prefab` 是 `SpellPrefabGUID=` 冒号前的名字；`source_entity_id` 是 `SUB_SPELL_START` 的
+    /// `Source=` 实体，`Source=0` 时取所在块的发起实体（不在块内则为 0，卡号空、控制者 0）；
+    /// `source_card_id` / `controller` 按 `SUB_SPELL_END` 那一刻的实体表取；`targets` 是随后
+    /// `Targets[i] = …` 行的实体 id，按行序。战棋不发。Rust 新增。
+    SubSpellEnd {
+        prefab: String,
+        source_entity_id: i64,
+        source_card_id: String,
+        controller: i64,
+        targets: Vec<i64>,
+    },
 }
 
 /// 解析器给 [`PowerEvent::Zone`] 附带的块上下文（`block_ctx`）。
@@ -346,8 +377,8 @@ pub enum PowerEvent {
 /// 回溯（Rewind）撤销最近一个动作时，逆向区移动发生在 GAME_RESET 块内；撤销本身以
 /// [`PowerEvent::ActionRollback`] 为准（B2-06）。
 ///
-/// 战棋局只填块序号、发起方、CREATOR 控制者与抽牌来源：`play_target` 恒为已封口的未知目标，
-/// `origin` 恒为 `None`（tracker 在战棋里不消费这两项）。
+/// 战棋局只填块序号、发起方、CREATOR 控制者、抽牌来源与块发起实体：`play_target` 恒为已封口的
+/// 未知目标，`play_target_entity` 与 `origin` 恒为 `None`（tracker 在战棋里不消费这几项）。
 #[derive(Debug, Clone, PartialEq, Eq, Default)]
 pub struct ZoneBlockCtx {
     /// 最内层块的序号：解析器进程内单调递增，跨局不归零（客户端内重连时 tracker 的去重表不清）。
@@ -361,8 +392,16 @@ pub struct ZoneBlockCtx {
     pub in_game_reset: bool,
     /// 当前公开 POWER / TRIGGER 效果的卡牌；用于 DECK→HAND 的抽牌来源，区别于 CREATOR。
     pub draw_source_card_id: Option<String>,
+    /// 最内层 POWER / TRIGGER 块的发起实体 id（`r12-parser-spec.md` 第 5 项）：弃牌 / 牌库移除
+    /// 「发生在哪个实体的块里」，两个同名实体靠它分开（[`Self::draw_source_card_id`] 只有卡号；
+    /// 这里不排除移动实体自身、不按卡牌类型过滤）。不在这类块内或发起者解析不到 → `None`。
+    pub block_source_entity: Option<i64>,
     /// 此实体的 PLAY 目标，在观察时冻结；未知或矛盾的目标不推断归属。
     pub play_target: PlayTargetObservation,
+    /// 此实体 PLAY 块 `BLOCK_START` 的 `Target=` 实体 id（块内 `CARD_TARGET` 补上的也算，
+    /// `r12-parser-spec.md` 第 3 项）；`Target=0` / 缺省 / 这次移动不是它自己的打出 → `None`。
+    /// 战棋恒 `None`。
+    pub play_target_entity: Option<i64>,
     /// 本次移动时的来源事实；只在原始日志路径流转，不写入事件 JSON。
     /// 装箱：内联会让每个 `PowerEvent` 都按它的尺寸复制（clippy `large_enum_variant`）。
     pub origin: Option<Box<EntityOriginObservation>>,
@@ -610,6 +649,8 @@ impl PowerEvent {
             PowerEvent::ActionCheckpoint { .. } => "actionCheckpoint",
             PowerEvent::ActionRollback { .. } => "actionRollback",
             PowerEvent::SecretTriggered { .. } => "secretTriggered",
+            PowerEvent::PowerBlockEnd { .. } => "powerBlockEnd",
+            PowerEvent::SubSpellEnd { .. } => "subSpellEnd",
         }
     }
 }
@@ -649,6 +690,8 @@ mod tests {
         "actionCheckpoint",
         "actionRollback",
         "secretTriggered",
+        "powerBlockEnd",
+        "subSpellEnd",
     ];
 
     /// TRK-02：放弃的 PLAY 是终态（之后的写入与封口都无效），读者看到的是「结果未知」而不是「进行中」；
@@ -836,6 +879,53 @@ mod tests {
         assert_eq!(serde_json::from_str::<PowerEvent>(&s).expect("回读"), ev);
     }
 
+    /// 第十二轮的两个新变体：字段名 camelCase、站位快照是 `[实体 id, 站位]` 对的数组、
+    /// 缺省的目标不出现在输出里；两边都能读回。
+    #[test]
+    fn round12_block_events_roundtrip() {
+        let power_end = PowerEvent::PowerBlockEnd {
+            entity_id: 12,
+            card_id: "BE_036".into(),
+            controller: 1,
+            target_entity_id: Some(31),
+            hand_positions: vec![(30, 1), (31, 2)],
+        };
+        let s = serde_json::to_string(&power_end).expect("序列化失败");
+        assert_eq!(
+            s,
+            r#"{"type":"powerBlockEnd","entityId":12,"cardId":"BE_036","controller":1,"targetEntityId":31,"handPositions":[[30,1],[31,2]]}"#
+        );
+        assert_eq!(
+            serde_json::from_str::<PowerEvent>(&s).expect("回读"),
+            power_end
+        );
+
+        let v = roundtrip(
+            r#"{"type":"powerBlockEnd","entityId":12,"cardId":"MEND_304","controller":2,"handPositions":[]}"#,
+        );
+        assert_eq!(
+            v,
+            serde_json::json!({"type":"powerBlockEnd","entityId":12,"cardId":"MEND_304","controller":2,"handPositions":[]})
+        );
+
+        let sub_spell = PowerEvent::SubSpellEnd {
+            prefab: "CATAFX_TamePet_Reveal_Super".into(),
+            source_entity_id: 40,
+            source_card_id: "MEND_304".into(),
+            controller: 1,
+            targets: vec![41, 42],
+        };
+        let s = serde_json::to_string(&sub_spell).expect("序列化失败");
+        assert_eq!(
+            s,
+            r#"{"type":"subSpellEnd","prefab":"CATAFX_TamePet_Reveal_Super","sourceEntityId":40,"sourceCardId":"MEND_304","controller":1,"targets":[41,42]}"#
+        );
+        assert_eq!(
+            serde_json::from_str::<PowerEvent>(&s).expect("回读"),
+            sub_spell
+        );
+    }
+
     /// `kind()` 与 `POWER_EVENT_KINDS` 必须覆盖全部变体且同序。
     #[test]
     fn kinds_table_matches_variants() {
@@ -982,6 +1072,20 @@ mod tests {
                 controller: 1,
                 block_seq: 1,
                 root_block_seq: 1,
+            },
+            PowerEvent::PowerBlockEnd {
+                entity_id: 1,
+                card_id: "BE_036".into(),
+                controller: 1,
+                target_entity_id: None,
+                hand_positions: Vec::new(),
+            },
+            PowerEvent::SubSpellEnd {
+                prefab: String::new(),
+                source_entity_id: 1,
+                source_card_id: String::new(),
+                controller: 1,
+                targets: Vec::new(),
             },
         ];
         assert_eq!(

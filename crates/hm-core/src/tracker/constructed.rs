@@ -426,6 +426,8 @@ impl Tracker {
             | PowerEvent::PlayerTeam { .. }
             | PowerEvent::PlayerName { .. }
             | PowerEvent::GameOver { .. } => {}
+            // 第十二轮解析器新事件（`r12-parser-spec.md` 第 2 / 4 项）：消费侧尚未接入，先不处理
+            PowerEvent::PowerBlockEnd { .. } | PowerEvent::SubSpellEnd { .. } => {}
         }
     }
 

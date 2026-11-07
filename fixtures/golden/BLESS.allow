@@ -1,11 +1,6 @@
-# 本轮：Q17 第 4a 批——计数器 id 表追加 healed、automaton、jadeDisplay、recruitBuff；解析器把玩家实体的 AMOUNT_HEALED_THIS_GAME 转成 playerTag。
-# counters/vectors.json 只在出厂与净化后的模式表里各多出这 4 键（按 auto 补齐）。
-# power 下的 input.log 没有 AMOUNT_HEALED_THIS_GAME，也没有 TTN_401e / TOY_803e / MEND_800e / MEND_801e / MEND_803e，events.jsonl 与 vm.json 不变。
-counters added:defaultCounterModes.healed
-counters added:defaultCounterModes.automaton
-counters added:defaultCounterModes.jadeDisplay
-counters added:defaultCounterModes.recruitBuff
-counters added:sanitizeCounterModes[*].out.healed
-counters added:sanitizeCounterModes[*].out.automaton
-counters added:sanitizeCounterModes[*].out.jadeDisplay
-counters added:sanitizeCounterModes[*].out.recruitBuff
+# 本轮：第十二轮解析器转发批（r12-parser-spec.md，A1-15）——实体标签 USE_ALTERNATE_CARD_TEXT（955，含 0）、DISPLAY_CARD_ON_MOUSEOVER（1078，只发正值）、
+# TAG_SCRIPT_DATA_ENT_1（4，只发正值）、SHATTERED（4240，只发 1），名字与数值写法都认、定义块里的值收尾补发、战棋不发；
+# 白名单卡牌 BE_036 / MEND_304 的 powerBlockEnd；白名单 prefab 的 subSpellEnd；ZoneBlockCtx 加 play_target_entity / block_source_entity（serde(skip)，不进金标）。
+# power 下的 input.log（含 .gz）没有 BE_036 / MEND_304 的 POWER 块、没有白名单 prefab，USE_ALTERNATE_CARD_TEXT / TAG_SCRIPT_DATA_ENT_1 只出现在战棋真实日志 real-bg-*（战棋不发），SHATTERED 没有样本；
+# 只有 real-arena-underground-2026-09-10 多出 3 行 DISPLAY_CARD_ON_MOUSEOVER 的 entityTag（JAIL_312 定义块 564；EDR_454t 两条连续 TAG_CHANGE 122500），vm.json / records.json 不变。
+raw power/real-arena-underground-2026-09-10/events.jsonl

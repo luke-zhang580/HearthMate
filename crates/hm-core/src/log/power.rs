@@ -129,6 +129,20 @@ const ENTITY_RECYCLE_TURN_GRACE: i64 = 2;
 const CREATOR_CARDID_TAG: &str = "HM_CREATOR_CARDID";
 /// 块栈深度上限：正常日志嵌套不过十几层，超限只可能是损坏日志漏了 `BLOCK_END`。
 const MAX_PLAY_STACK: usize = 64;
+/// 特效（`SUB_SPELL`）栈深度上限：真实日志里特效不嵌套，超限只可能是损坏日志漏了 `SUB_SPELL_END`。
+const MAX_SUB_SPELL_STACK: usize = 16;
+/// `r12-parser-spec.md` 第 2 项：发 [`PowerEvent::PowerBlockEnd`] 的卡号。POWER 块每局几百个，
+/// 只发消费侧登记过的，免得撑大金标：`BE_036` 纯净圣母（关时 `Target=` 与手牌站位算减费）、
+/// `MEND_304` 塔雅·陆行（战吼计次，Q17 5b）。Q17 5a 魔网以后往这里加，不改事件形状。
+const POWER_BLOCK_END_CARD_IDS: [&str; 2] = ["BE_036", "MEND_304"];
+/// `r12-parser-spec.md` 第 4 项：发 [`PowerEvent::SubSpellEnd`] 的特效 prefab（`SpellPrefabGUID=`
+/// 冒号前的名字）。特效每局几千条，只转发消费侧登记过的：黑角 `CATA_720` 的牌库清单修正、
+/// 动物伙伴缓冲实体（塔雅 `MEND_304` / Q17 5b）。
+const SUB_SPELL_PREFABS: [&str; 3] = [
+    "ReuseFX_Generic_DeckAE_DeckBurn_SourceSide_Super",
+    "CATAFX_TamePet_Reveal_Super",
+    "CATAFX_TamePet_Reveal_Fadeout_Super",
+];
 /// 只能由玩家自己排队 / 开局进入 GAMEPLAY 的场景（`SceneMgr.Mode`）：从这些界面进入对局不可能是
 /// 在观战（IR-A-02 兜底，见 [`PowerLogParser::on_scene_change`]）。
 const SELF_QUEUE_SCENES: [&str; 6] = [
@@ -180,6 +194,10 @@ fn stored_tag_name(tag: &str, bg: bool) -> &str {
         "2921" => "TAG_SCRIPT_DATA_NUM_6",
         "3563" => "LAUNCHPAD",
         "316" => "PARENT_CARD",
+        "955" => "USE_ALTERNATE_CARD_TEXT",
+        "1078" => "DISPLAY_CARD_ON_MOUSEOVER",
+        "4" => "TAG_SCRIPT_DATA_ENT_1",
+        "4240" => "SHATTERED",
         "534" => "QUEST_PROGRESS",
         "535" => "QUEST_PROGRESS_TOTAL",
         "4914" => "BACON_OLD_GOD_ATTACK",
@@ -195,6 +213,23 @@ const CONTROLLER_COUNTER_TAGS: [&str; 3] = [
     "LEYLINE_EXTRA_TRIGGER",
     "EXTRA_ANIMAL_COMPANION",
 ];
+
+/// 按实体转发的构筑标签（Q8 五个、第十二轮的 `USE_ALTERNATE_CARD_TEXT` 与第 6 项三个）的取值规则：
+/// 整个值必须是整数（[`strict_int`]）；`HAS_BEEN_REBORN` / `IS_NIGHTMARE_BONUS` / `DISPLAY_CARD_ON_MOUSEOVER`
+/// （关联牌 dbfId，0 = 没有）/ `TAG_SCRIPT_DATA_ENT_1`（实体 id）只发正值；`SHATTERED` 只发 1；
+/// 其余 0 与负值照发。不发的返回 `None`。
+fn constructed_entity_tag_value(tag: &str, value: &str) -> Option<i64> {
+    let value = strict_int(value)?;
+    let accepted = match tag {
+        "HAS_BEEN_REBORN"
+        | "IS_NIGHTMARE_BONUS"
+        | "DISPLAY_CARD_ON_MOUSEOVER"
+        | "TAG_SCRIPT_DATA_ENT_1" => value > 0,
+        "SHATTERED" => value == 1,
+        _ => true,
+    };
+    accepted.then_some(value)
+}
 
 /// WP-1C 新转发标签的规范名（名字或数值写法 → 名字）；不认领的返回 `None`。
 ///
@@ -430,6 +465,11 @@ re!(
 );
 re!(RE_META_INFO, r"^Info\[[0-9]+\] = (.+)$");
 re!(
+    RE_SUB_SPELL_START,
+    r"^SUB_SPELL_START - SpellPrefabGUID=(\S+) Source=(\S+) TargetCount=(\S+)"
+);
+re!(RE_SUB_SPELL_TARGET, r"^Targets\[[0-9]+\] = (.+)$");
+re!(
     RE_PLAYER_ENTITY,
     r"^Player EntityID=([0-9]+) PlayerID=([0-9]+)"
 );
@@ -520,7 +560,8 @@ struct PlayerSlot {
 struct PlayFrame {
     block_type: String,
     entity_id: i64,
-    /// ATTACK 的伤害目标，或 PLAY 已观察到的目标实体。
+    /// ATTACK 的伤害目标、PLAY 已观察到的目标实体，或 POWER 块 `BLOCK_START` 的 `Target=` 实体
+    /// （只读引用里的 id，`Target=0` / 缺省为 `None`；[`PowerLogParser::emit_power_block_end`]）。
     target_entity_id: Option<i64>,
     play_target: crate::events::PlayTargetObservation,
     play_target_conflicted: bool,
@@ -533,6 +574,19 @@ struct PlayFrame {
     /// 明确的奥秘触发；空身份等同块 SHOW_ENTITY，发出后清空。
     secret_trigger: Option<String>,
     secret_identity_changed: bool,
+}
+
+/// 一段进行中的特效（`SUB_SPELL_START` … `SUB_SPELL_END`，`r12-parser-spec.md` 第 4 项）。
+#[derive(Debug, Clone)]
+struct SubSpellFrame {
+    /// `SpellPrefabGUID=` 冒号前的名字。
+    prefab: String,
+    /// `Source=` 的实体；`Source=0` 时是所在块的发起实体，不在块内则为 0。
+    source_entity_id: i64,
+    /// 开始时的块栈深度：所在块先于 `SUB_SPELL_END` 结束（损坏日志）时随块丢弃。
+    depth: usize,
+    /// `Targets[i] = …` 行的实体 id，按行序。
+    targets: Vec<i64>,
 }
 
 #[derive(Debug, Clone)]
@@ -695,6 +749,8 @@ pub struct PowerLogParser {
     last_turn: i64,
     current_player_id: i64,
     play_stack: Vec<PlayFrame>,
+    /// 进行中的特效（[`SubSpellFrame`]），`SUB_SPELL_END` 出栈时按白名单 prefab 发事件。
+    sub_spells: Vec<SubSpellFrame>,
     results_by_pid: IndexMap<i64, String>,
     meta: GameMetaState,
     running: bool,
@@ -1866,12 +1922,15 @@ impl PowerLogParser {
         if self.handle_meta_line(t) {
             return;
         }
+        if self.handle_sub_spell_line(t) {
+            return;
+        }
 
         // 结构性前缀命中、内层正则却失配（上面各分支都没 return）：Rust 口径的「无法识别行」（B1-13）
         if STRUCTURAL_POWER_PREFIXES.iter().any(|p| t.starts_with(p)) {
             self.note_malformed("unrecognized power line", t);
         }
-        // 其他行（SUB_SPELL / 畸形前缀）：关闭当前实体定义块
+        // 其他行（特效的 `Source = …` / 畸形前缀）：关闭当前实体定义块
         self.close_pending();
         // RESET_GAME（PowerType 10）：只发回溯标记（B2-06，⏳ 真实日志）；撤销状态只认带动作来源的
         // GAME_RESET 块（`restore_action`）
@@ -1987,7 +2046,7 @@ impl PowerLogParser {
         self.play_stack.push(PlayFrame {
             block_type: block_type.to_owned(),
             entity_id: actor.unwrap_or(0),
-            target_entity_id: play_target_id,
+            target_entity_id: play_target_id.or_else(|| Self::power_block_target(t, block_type)),
             play_target: crate::events::PlayTargetObservation::pending(play_target),
             play_target_conflicted: false,
             seq: self.block_seq,
@@ -2013,6 +2072,19 @@ impl PowerLogParser {
         if let Some(actor_id) = actor.filter(|_| block_type == "ATTACK") {
             self.emit_attack(t, actor_id);
         }
+    }
+
+    /// POWER 块 `BLOCK_START` 的 `Target=` 实体 id（`r12-parser-spec.md` 第 2 项）。只读引用里的 id，
+    /// 不像 PLAY 那样经 `resolve_ref` 回写实体表：每局几百个 POWER 块，回写引用里的区 / 控制者会
+    /// 多发 counts。`Target=0` / 缺省 / 不是 POWER 块 → `None`。
+    fn power_block_target(t: &str, block_type: &str) -> Option<i64> {
+        if block_type != "POWER" {
+            return None;
+        }
+        RE_BLOCK_TARGET
+            .captures(t)
+            .and_then(|m| Self::ref_entity_id(&m[1]))
+            .filter(|id| *id > 0)
     }
 
     /// 明确的奥秘 TRIGGER（`TriggerKeyword=SECRET`，构筑、非回溯块）的奥秘卡号；身份未公开时为空串。
@@ -2140,10 +2212,128 @@ impl PowerLogParser {
                     });
                 }
             }
+            self.emit_power_block_end(&frame);
         }
+        // 所在块先于 `SUB_SPELL_END` 结束（损坏日志）：特效随块丢弃，不留给下一段 `SUB_SPELL_END`
+        let depth = self.play_stack.len();
+        self.sub_spells.retain(|s| s.depth <= depth);
         if self.play_stack.is_empty() {
             self.recycle_terminal_entities();
         }
+    }
+
+    /// 白名单卡牌（[`POWER_BLOCK_END_CARD_IDS`]）的 POWER 块结束（`r12-parser-spec.md` 第 2 项）：
+    /// 带块开始时发起者的控制者、`BLOCK_START` 的 `Target=` 实体与该控制者手牌此刻的站位快照。
+    /// 卡号按块结束时的实体表取（块内揭示的身份也算）。战棋不发。
+    fn emit_power_block_end(&mut self, frame: &PlayFrame) {
+        if frame.block_type != "POWER" || self.is_bg() {
+            return;
+        }
+        let card_id = self.card_id_of(frame.entity_id);
+        if !POWER_BLOCK_END_CARD_IDS.contains(&card_id.as_str()) {
+            return;
+        }
+        let hand_positions = self.hand_positions_of(frame.actor_controller);
+        self.emit(PowerEvent::PowerBlockEnd {
+            entity_id: frame.entity_id,
+            card_id,
+            controller: frame.actor_controller,
+            target_entity_id: frame.target_entity_id.filter(|id| *id > 0),
+            hand_positions,
+        });
+    }
+
+    /// 某控制者手牌各实体当前的 `(实体 id, ZONE_POSITION)`（取解析器实体表，不取 tracker），
+    /// 按站位、实体 id 排序；站位缺失或畸形记 0。塔雅类「先打出再算位置」的坑：这里的站位是
+    /// 块结束时的，不是打出前的。
+    fn hand_positions_of(&self, controller: i64) -> Vec<(i64, i64)> {
+        let mut out: Vec<(i64, i64)> = self
+            .entities
+            .iter()
+            .filter(|(_, e)| {
+                e.tags.get("ZONE").is_some_and(|z| z == "HAND")
+                    && e.tags
+                        .get("CONTROLLER")
+                        .is_some_and(|c| int_or_zero(c) == controller)
+            })
+            .map(|(id, e)| {
+                let position = e
+                    .tags
+                    .get("ZONE_POSITION")
+                    .and_then(|v| strict_int(v))
+                    .unwrap_or(0);
+                (*id, position)
+            })
+            .collect();
+        out.sort_unstable_by_key(|&(id, position)| (position, id));
+        out
+    }
+
+    /// `SUB_SPELL_START` / `Targets[i] = …` / `SUB_SPELL_END`（`r12-parser-spec.md` 第 4 项）。这些行
+    /// 一直只用来关闭当前实体定义块（照旧）；现在另记特效栈，`SUB_SPELL_END` 时按白名单 prefab 发
+    /// [`PowerEvent::SubSpellEnd`]。认领了这一行返回 `true`；`Source = …` 行不认领（`SUB_SPELL_START`
+    /// 已带 `Source=`），照旧走「其他行」。
+    fn handle_sub_spell_line(&mut self, t: &str) -> bool {
+        if let Some(m) = RE_SUB_SPELL_START.captures(t) {
+            self.close_pending();
+            self.open_sub_spell(&m[1], &m[2]);
+            return true;
+        }
+        if t == "SUB_SPELL_END" {
+            self.close_pending();
+            self.close_sub_spell();
+            return true;
+        }
+        if let Some(m) = RE_SUB_SPELL_TARGET.captures(t) {
+            self.close_pending();
+            let target = Self::ref_entity_id(&m[1]).filter(|id| *id > 0);
+            if let (Some(frame), Some(id)) = (self.sub_spells.last_mut(), target) {
+                frame.targets.push(id);
+            }
+            return true;
+        }
+        false
+    }
+
+    /// 入栈一段特效：prefab 取 `SpellPrefabGUID=` 冒号前；`Source=0` 时用所在块的发起实体
+    /// （不在块内则为 0）。只读引用里的 id，不回写实体表。
+    fn open_sub_spell(&mut self, prefab_guid: &str, source: &str) {
+        let prefab = prefab_guid
+            .split_once(':')
+            .map_or(prefab_guid, |(prefab, _)| prefab);
+        let source_entity_id = Self::ref_entity_id(source)
+            .filter(|id| *id > 0)
+            .or_else(|| self.play_stack.last().map(|b| b.entity_id))
+            .filter(|id| *id > 0)
+            .unwrap_or(0);
+        if self.sub_spells.len() >= MAX_SUB_SPELL_STACK {
+            self.sub_spells.remove(0);
+        }
+        self.sub_spells.push(SubSpellFrame {
+            prefab: prefab.to_owned(),
+            source_entity_id,
+            depth: self.play_stack.len(),
+            targets: Vec::new(),
+        });
+    }
+
+    /// `SUB_SPELL_END`：出栈；白名单 prefab（[`SUB_SPELL_PREFABS`]）发事件，来源卡号与控制者按此刻
+    /// 的实体表取（来源为 0 时卡号空、控制者 0，仍然发出，由消费侧决定）。战棋不发。
+    fn close_sub_spell(&mut self) {
+        let Some(frame) = self.sub_spells.pop() else {
+            return;
+        };
+        if self.is_bg() || !SUB_SPELL_PREFABS.contains(&frame.prefab.as_str()) {
+            return;
+        }
+        let source = frame.source_entity_id;
+        self.emit(PowerEvent::SubSpellEnd {
+            prefab: frame.prefab,
+            source_entity_id: source,
+            source_card_id: self.card_id_of(source),
+            controller: self.controller_of(source),
+            targets: frame.targets,
+        });
     }
 
     /// `META_DATA` 头行与随后的 `Info[i]` 行（头行给出 InfoCount，用有界计数器接住）：
@@ -2732,11 +2922,20 @@ impl PowerLogParser {
             "HIDDEN_SCRIPT_DATA_4" | "HIDDEN_SCRIPT_DATA_5" | "HIDDEN_SCRIPT_DATA_6" => {
                 self.forward_hidden_script_data(id, tag, value);
             }
+            // `USE_ALTERNATE_CARD_TEXT`（955，第十二轮）：锐目侦察兵 `EDR_950` 与 `TAG_SCRIPT_DATA_NUM_6`
+            // 配对，0 = 不再知道下一张；别的实体也带它（替换文本），解析器不按区过滤，tracker 按卡号认。
+            // 第十二轮第 6 项：`DISPLAY_CARD_ON_MOUSEOVER`（1078，关联牌 dbfId：阿扎达斯之锤 / 恐怖之卵 /
+            // 上层精灵学徒的衍生牌）、`TAG_SCRIPT_DATA_ENT_1`（4，要重放那张牌的实体 id：乌索尔的光环）、
+            // `SHATTERED`（4240，时间之沙碎裂过的创建牌）；取值规则见 `constructed_entity_tag_value`
             "HAS_BEEN_REBORN"
             | "IS_NIGHTMARE_BONUS"
             | "TAG_SCRIPT_DATA_NUM_6"
             | "LAUNCHPAD"
-            | "PARENT_CARD" => self.note_constructed_entity_tag(id, tag, value),
+            | "PARENT_CARD"
+            | "USE_ALTERNATE_CARD_TEXT"
+            | "DISPLAY_CARD_ON_MOUSEOVER"
+            | "TAG_SCRIPT_DATA_ENT_1"
+            | "SHATTERED" => self.note_constructed_entity_tag(id, tag, value),
             // 合计法伤只认玩家实体：手里的法术牌也带这个标签，那是单张牌的数值。
             // SPELLPOWER_DOUBLE 生效时这里仍是未翻倍的合计。
             "CURRENT_SPELLPOWER_BASE" => {
@@ -3553,23 +3752,32 @@ impl PowerLogParser {
         }
     }
 
-    /// 这次区移动所在的块上下文（B2-07 / CR-50 / B2-06 / R20）：最内层块的序号与发起方、CREATOR 的控制者、
-    /// 是否在 GAME_RESET 块内、抽牌来源；构筑另带本实体 PLAY 的目标观测与来源事实。
+    /// 这次区移动所在的块上下文（B2-07 / CR-50 / B2-06 / R20 / 第十二轮）：最内层块的序号与发起方、
+    /// CREATOR 的控制者、是否在 GAME_RESET 块内、抽牌来源、最内层 POWER / TRIGGER 块的发起实体；
+    /// 构筑另带本实体 PLAY 的目标观测、目标实体与来源事实。
     fn zone_block_ctx(&self, id: i64) -> ZoneBlockCtx {
         let top = self.play_stack.last();
         let creator_eid = self.tag_int(id, "CREATOR");
-        let (play_target, origin) = if self.is_bg() {
-            (crate::events::PlayTargetObservation::default(), None)
+        let own_play = self
+            .play_stack
+            .iter()
+            .rfind(|b| b.block_type == "PLAY" && b.entity_id == id);
+        let (play_target, play_target_entity, origin) = if self.is_bg() {
+            (crate::events::PlayTargetObservation::default(), None, None)
         } else {
             (
-                self.play_stack
-                    .iter()
-                    .rfind(|b| b.block_type == "PLAY" && b.entity_id == id)
-                    .map(|b| b.play_target.clone())
-                    .unwrap_or_default(),
+                own_play.map(|b| b.play_target.clone()).unwrap_or_default(),
+                own_play
+                    .and_then(|b| b.target_entity_id)
+                    .filter(|target| *target > 0),
                 self.origin_observation(id).map(Box::new),
             )
         };
+        let effect_block = self
+            .play_stack
+            .iter()
+            .rev()
+            .find(|b| matches!(b.block_type.as_str(), "POWER" | "TRIGGER"));
         ZoneBlockCtx {
             block_seq: top.map(|b| b.seq),
             block_controller: top.map_or(0, |b| b.actor_controller),
@@ -3580,19 +3788,15 @@ impl PowerLogParser {
             },
             in_game_reset: self.play_stack.iter().any(|b| b.block_type == "GAME_RESET"),
             play_target,
+            play_target_entity,
             origin,
-            draw_source_card_id: self
-                .play_stack
-                .iter()
-                .rev()
-                .find(|b| matches!(b.block_type.as_str(), "POWER" | "TRIGGER"))
-                .filter(|b| b.entity_id != id)
-                .and_then(|b| {
-                    let card_id = self.card_id_of(b.entity_id);
-                    let card_type = self.tag_of(b.entity_id, "CARDTYPE");
-                    (!card_id.is_empty() && !matches!(card_type, Some("HERO" | "PLAYER" | "GAME")))
-                        .then_some(card_id)
-                }),
+            draw_source_card_id: effect_block.filter(|b| b.entity_id != id).and_then(|b| {
+                let card_id = self.card_id_of(b.entity_id);
+                let card_type = self.tag_of(b.entity_id, "CARDTYPE");
+                (!card_id.is_empty() && !matches!(card_type, Some("HERO" | "PLAYER" | "GAME")))
+                    .then_some(card_id)
+            }),
+            block_source_entity: effect_block.map(|b| b.entity_id).filter(|actor| *actor > 0),
         }
     }
 
@@ -4054,12 +4258,11 @@ impl PowerLogParser {
         }
     }
 
-    /// `card-support-questions.md` Q8 的实体标签：`HAS_BEEN_REBORN` / `IS_NIGHTMARE_BONUS` 只发正值，其余
-    /// 0 与负值照发，读不成整数的都不发。定义块里的值等收尾、CONTROLLER 就位后再发（同
-    /// [`CONTROLLER_COUNTER_TAGS`]）。
+    /// `card-support-questions.md` Q8 与第十二轮（第 1 / 6 项）按实体转发的构筑标签：取值规则见
+    /// [`constructed_entity_tag_value`]，读不成整数的都不发。定义块里的值等收尾、CONTROLLER 就位后再发
+    /// （同 [`CONTROLLER_COUNTER_TAGS`]）。
     fn note_constructed_entity_tag(&mut self, id: i64, tag: &str, value: &str) {
-        let positive_only = matches!(tag, "HAS_BEEN_REBORN" | "IS_NIGHTMARE_BONUS");
-        let Some(value) = strict_int(value).filter(|v| !positive_only || *v > 0) else {
+        let Some(value) = constructed_entity_tag_value(tag, value) else {
             return;
         };
         if let Some(definition) = self.pending_entity.as_mut().filter(|d| d.id == id) {
@@ -4478,6 +4681,7 @@ impl PowerLogParser {
         for frame in self.play_stack.drain(..) {
             frame.play_target.abandon();
         }
+        self.sub_spells.clear();
         self.results_by_pid.clear();
         self.meta = GameMetaState::default();
         self.game_over_emitted = false;
@@ -6965,5 +7169,717 @@ Player EntityID=3 PlayerID=2 GameAccountId=[hi=1 lo=3]
             })
             .collect();
         assert_eq!(counters, [(70, 1)], "{events:?}");
+    }
+
+    /* ------------------------------------------------ 第十二轮（r12-parser-spec.md） */
+
+    /// 第十二轮第 1 项：`USE_ALTERNATE_CARD_TEXT` 的 entityTag 事件，按发出顺序。
+    fn alt_text_tags(events: &[PowerEvent]) -> Vec<PowerEvent> {
+        events
+            .iter()
+            .filter(|e| {
+                matches!(e, PowerEvent::EntityTag { tag, .. } if tag == "USE_ALTERNATE_CARD_TEXT")
+            })
+            .cloned()
+            .collect()
+    }
+
+    /// 第十二轮第 2 / 4 项：POWER 块关事件与特效关事件，按发出顺序。
+    fn block_end_events(events: &[PowerEvent]) -> Vec<PowerEvent> {
+        events
+            .iter()
+            .filter(|e| {
+                matches!(
+                    e,
+                    PowerEvent::PowerBlockEnd { .. } | PowerEvent::SubSpellEnd { .. }
+                )
+            })
+            .cloned()
+            .collect()
+    }
+
+    /// 实体 `id` 进入 `to_zone` 的那条 Zone 事件所带的块上下文。
+    fn zone_ctx(events: &[PowerEvent], id: i64, to_zone: &str) -> crate::events::ZoneBlockCtx {
+        events
+            .iter()
+            .find_map(|e| match e {
+                PowerEvent::Zone {
+                    entity_id,
+                    to,
+                    block_ctx: Some(ctx),
+                    ..
+                } if *entity_id == id && to == to_zone => Some(ctx.clone()),
+                _ => None,
+            })
+            .unwrap_or_else(|| panic!("实体 {id} 进 {to_zone} 的 Zone：{events:?}"))
+    }
+
+    /// 第十二轮第 1 项：`USE_ALTERNATE_CARD_TEXT` 名字与数值（955）写法都认、统一成名字转发；任何整数都发、
+    /// 含 0（0 = 侦察兵不再知道下一张），读不成整数的不发；数值写法在入口归一，实体表里只有名字。
+    #[test]
+    fn use_alternate_card_text_forwards_every_integer_by_name() {
+        const SCRIPT: &str = "+100 EDR_950
+:t=M
+:p=1
+:z=HAND
+@100 USE_ALTERNATE_CARD_TEXT=1
+@100 955=0
+@100 955=1
+@100 USE_ALTERNATE_CARD_TEXT=x
+@100 955=3x
+@100 USE_ALTERNATE_CARD_TEXT=0";
+        let expected: Vec<PowerEvent> = [1, 0, 1, 0]
+            .into_iter()
+            .map(|v| {
+                entity_tag(
+                    100,
+                    1,
+                    "EDR_950",
+                    "USE_ALTERNATE_CARD_TEXT",
+                    v,
+                    "MINION",
+                    "HAND",
+                )
+            })
+            .collect();
+        for (mode, events) in run_both_ways(SCRIPT).iter().enumerate() {
+            assert_eq!(alt_text_tags(events), expected, "mode {mode}");
+        }
+        let mut p = crate::test_support::scenario::effect_parser();
+        run_lines(&mut p, SCRIPT);
+        let tags = &p.entities[&100].tags;
+        assert_eq!(
+            tags.get("USE_ALTERNATE_CARD_TEXT").map(String::as_str),
+            Some("0")
+        );
+        assert!(!tags.contains_key("955"), "数值写法在入口归一成名字");
+    }
+
+    /// 第十二轮第 1 项：定义块里的值等收尾（控制者就位）再发，同 A1-11 的五个标签；与配对的
+    /// `TAG_SCRIPT_DATA_NUM_6` 按日志顺序发；`SHOW_ENTITY` 里的 0 照发。
+    #[test]
+    fn use_alternate_card_text_in_definitions_waits_for_the_close() {
+        const SCRIPT: &str = "+100 EDR_950
+:955=1
+:2921=98765
+:t=M
+:p=1
+:z=HAND
+~100 EDR_950
+:USE_ALTERNATE_CARD_TEXT=0
+@1 TURN=2";
+        let lookout_tags = |events: &[PowerEvent]| -> Vec<(String, i64)> {
+            events
+                .iter()
+                .filter_map(|e| match e {
+                    PowerEvent::EntityTag {
+                        entity_id: 100,
+                        tag,
+                        value,
+                        ..
+                    } if matches!(
+                        tag.as_str(),
+                        "USE_ALTERNATE_CARD_TEXT" | "TAG_SCRIPT_DATA_NUM_6"
+                    ) =>
+                    {
+                        Some((tag.clone(), *value))
+                    }
+                    _ => None,
+                })
+                .collect()
+        };
+        let lookout = |value| {
+            entity_tag(
+                100,
+                1,
+                "EDR_950",
+                "USE_ALTERNATE_CARD_TEXT",
+                value,
+                "MINION",
+                "HAND",
+            )
+        };
+        for (mode, events) in run_both_ways(SCRIPT).iter().enumerate() {
+            assert_eq!(
+                lookout_tags(events),
+                [
+                    ("USE_ALTERNATE_CARD_TEXT".to_owned(), 1),
+                    ("TAG_SCRIPT_DATA_NUM_6".to_owned(), 98765),
+                    ("USE_ALTERNATE_CARD_TEXT".to_owned(), 0),
+                ],
+                "mode {mode}"
+            );
+            assert_eq!(
+                alt_text_tags(events),
+                [lookout(1), lookout(0)],
+                "mode {mode}"
+            );
+        }
+    }
+
+    /// 第十二轮第 1 项：战棋不发（战棋里英雄技能 / 饰品也带这个标签）；同一段脚本在构筑里照发。
+    #[test]
+    fn use_alternate_card_text_is_not_published_in_battlegrounds() {
+        const SCRIPT: &str = "+100 EDR_950
+:t=M
+:p=1
+:z=HAND
+:955=1
+@100 USE_ALTERNATE_CARD_TEXT=0";
+        let published = |game_type: &str| {
+            run_both_ways_in(Some(game_type), SCRIPT).map(|events| alt_text_tags(&events))
+        };
+        let ranked: Vec<PowerEvent> = [1, 0]
+            .into_iter()
+            .map(|v| {
+                entity_tag(
+                    100,
+                    1,
+                    "EDR_950",
+                    "USE_ALTERNATE_CARD_TEXT",
+                    v,
+                    "MINION",
+                    "HAND",
+                )
+            })
+            .collect();
+        assert_eq!(published("GT_RANKED"), [ranked.clone(), ranked], "构筑照发");
+        assert_eq!(
+            published("GT_BATTLEGROUNDS"),
+            [Vec::<PowerEvent>::new(), Vec::new()],
+            "战棋不发"
+        );
+    }
+
+    /// 第十二轮第 6 项：三个实体标签的 entityTag 事件，按发出顺序。
+    fn item6_tags(events: &[PowerEvent]) -> Vec<PowerEvent> {
+        events
+            .iter()
+            .filter(|e| {
+                matches!(e, PowerEvent::EntityTag { tag, .. } if matches!(
+                    tag.as_str(),
+                    "DISPLAY_CARD_ON_MOUSEOVER" | "TAG_SCRIPT_DATA_ENT_1" | "SHATTERED"
+                ))
+            })
+            .cloned()
+            .collect()
+    }
+
+    /// 第十二轮第 6 项：`DISPLAY_CARD_ON_MOUSEOVER`（1078）/ `TAG_SCRIPT_DATA_ENT_1`（4）/ `SHATTERED`（4240）
+    /// 名字与数值写法都认、统一成名字转发；前两个只发正值（0 = 没有关联牌 / 实体），`SHATTERED` 只发 1；
+    /// 0、负值、读不成整数的都不发；数值写法在入口归一。
+    #[test]
+    fn round12_item6_tags_forward_by_name_with_their_value_rules() {
+        for (name, number, accepted) in [
+            ("DISPLAY_CARD_ON_MOUSEOVER", "1078", &[1, 2][..]),
+            ("TAG_SCRIPT_DATA_ENT_1", "4", &[1, 2][..]),
+            ("SHATTERED", "4240", &[1][..]),
+        ] {
+            let script = format!(
+                "+100 CARD_A\n:t=M\n:p=2\n:z=PLAY\n@100 {name}=1\n@100 {number}=2\n@100 {number}=0\n\
+                 @100 {name}=-1\n@100 {number}=x\n@100 {name}=1x"
+            );
+            let expected: Vec<PowerEvent> = accepted
+                .iter()
+                .map(|v| entity_tag(100, 2, "CARD_A", name, *v, "MINION", "PLAY"))
+                .collect();
+            for (mode, events) in run_both_ways(&script).iter().enumerate() {
+                assert_eq!(item6_tags(events), expected, "{name} mode {mode}");
+            }
+            let mut p = crate::test_support::scenario::effect_parser();
+            run_lines(&mut p, &script);
+            assert!(
+                !p.entities[&100].tags.contains_key(number),
+                "{name}：数值写法 {number} 在入口归一成名字"
+            );
+        }
+    }
+
+    /// 第十二轮第 6 项：定义块里的值等收尾（控制者就位）再发；同一定义里不发的 0 不占位、后写覆盖先写；
+    /// `SHOW_ENTITY` 里的 `SHATTERED=0` 不发。
+    #[test]
+    fn round12_item6_tags_in_definitions_wait_for_the_close() {
+        const SCRIPT: &str = "+100 EDR_454t
+:1078=564
+:t=M
+:p=1
+:z=SETASIDE
++101 EDR_259e1
+:TAG_SCRIPT_DATA_ENT_1=0
+:4=77
+:t=ENCHANTMENT
+:p=2
+:z=PLAY
++102 TIME_EVENT_999t
+:4240=0
+:SHATTERED=1
+:t=S
+:p=1
+:z=HAND
+~102 TIME_EVENT_999t
+:SHATTERED=0
+@1 TURN=2";
+        let expected = [
+            entity_tag(
+                100,
+                1,
+                "EDR_454t",
+                "DISPLAY_CARD_ON_MOUSEOVER",
+                564,
+                "MINION",
+                "SETASIDE",
+            ),
+            entity_tag(
+                101,
+                2,
+                "EDR_259e1",
+                "TAG_SCRIPT_DATA_ENT_1",
+                77,
+                "ENCHANTMENT",
+                "PLAY",
+            ),
+            entity_tag(102, 1, "TIME_EVENT_999t", "SHATTERED", 1, "SPELL", "HAND"),
+        ];
+        for (mode, events) in run_both_ways(SCRIPT).iter().enumerate() {
+            assert_eq!(item6_tags(events), expected, "mode {mode}");
+        }
+    }
+
+    /// 第十二轮第 6 项：战棋不发（定义块里的值与独立 TAG_CHANGE 都不发）；同一段脚本在构筑里照发。
+    #[test]
+    fn round12_item6_tags_are_not_published_in_battlegrounds() {
+        const SCRIPT: &str = "+100 CARD_A
+:t=M
+:p=1
+:z=HAND
+:DISPLAY_CARD_ON_MOUSEOVER=564
+:4240=1
+@100 4=77
+@100 1078=122500
+@100 SHATTERED=1";
+        let published = |game_type: &str| {
+            run_both_ways_in(Some(game_type), SCRIPT).map(|events| item6_tags(&events))
+        };
+        let ranked: Vec<PowerEvent> = [
+            ("DISPLAY_CARD_ON_MOUSEOVER", 564),
+            ("SHATTERED", 1),
+            ("TAG_SCRIPT_DATA_ENT_1", 77),
+            ("DISPLAY_CARD_ON_MOUSEOVER", 122500),
+            ("SHATTERED", 1),
+        ]
+        .into_iter()
+        .map(|(tag, value)| entity_tag(100, 1, "CARD_A", tag, value, "MINION", "HAND"))
+        .collect();
+        assert_eq!(published("GT_RANKED"), [ranked.clone(), ranked], "构筑照发");
+        assert_eq!(
+            published("GT_BATTLEGROUNDS"),
+            [Vec::<PowerEvent>::new(), Vec::new()],
+            "战棋不发"
+        );
+    }
+
+    /// 第十二轮第 2 项：白名单卡牌的 POWER 块只在 `BLOCK_END` 发一条——带块开始时发起者的控制者、
+    /// `BLOCK_START` 的 `Target=` 实体（真实行形，`Target=0` 为 `None`）与该控制者手牌在块结束时的站位
+    /// 快照（块内进手的算、离手的与刚打出的不算、对手手牌不算）；不在白名单的卡不发；打出者自己的
+    /// HAND→PLAY 推迟到 PLAY 块尾，所以关事件先于它到达。
+    #[test]
+    fn power_block_end_publishes_target_and_hand_positions_for_whitelisted_cards() {
+        const SCRIPT: &str = "+30 CARD_X
+:t=S
+:p=1
+:z=HAND
+:ZONE_POSITION=1
++31 CARD_Y
+:t=M
+:p=1
+:z=HAND
+:ZONE_POSITION=2
++32 CARD_Z
+:t=M
+:p=1
+:z=HAND
+:ZONE_POSITION=3
++33 OPP_CARD
+:t=M
+:p=2
+:z=HAND
+:ZONE_POSITION=1
++12 BE_036
+:t=M
+:p=1
+:z=HAND
+:ZONE_POSITION=4
++13 MEND_304
+:t=M
+:p=2
+:z=PLAY
+>PLAY 12 0
+@12 z=PLAY
+BLOCK_START BlockType=POWER Entity=[entityName=纯净圣母 id=12 zone=PLAY zonePos=1 cardId=BE_036 player=1] EffectCardId=System.Collections.Generic.List`1[System.String] EffectIndex=0 Target=[entityName=Y id=31 zone=HAND zonePos=2 cardId=CARD_Y player=1] SubOption=-1
+@31 COST=1
+@32 z=GRAVEYARD
++34 DRAWN
+:t=M
+:p=1
+:z=HAND
+:ZONE_POSITION=3
+.
+.
+>POWER 13 0
+.
+>POWER 31 30
+.";
+        let expected = [
+            PowerEvent::PowerBlockEnd {
+                entity_id: 12,
+                card_id: "BE_036".into(),
+                controller: 1,
+                target_entity_id: Some(31),
+                hand_positions: vec![(30, 1), (31, 2), (34, 3)],
+            },
+            PowerEvent::PowerBlockEnd {
+                entity_id: 13,
+                card_id: "MEND_304".into(),
+                controller: 2,
+                target_entity_id: None,
+                hand_positions: vec![(33, 1)],
+            },
+        ];
+        for (mode, events) in run_both_ways(SCRIPT).iter().enumerate() {
+            assert_eq!(block_end_events(events), expected, "mode {mode}");
+            let mother_end = events
+                .iter()
+                .position(|e| matches!(e, PowerEvent::PowerBlockEnd { entity_id: 12, .. }))
+                .expect("圣母的关事件");
+            let discarded = zone_at(events, 32, "HAND", "GRAVEYARD").expect("块内离手");
+            let played = zone_at(events, 12, "HAND", "PLAY").expect("圣母入场");
+            assert!(
+                discarded < mother_end && mother_end < played,
+                "关事件在块内离手之后、推迟到 PLAY 块尾的入场之前：{discarded} / {mother_end} / {played}，mode {mode}"
+            );
+        }
+    }
+
+    /// 第十二轮第 2 项：战棋不发；同一段脚本在构筑里照发。站位缺失记 0。
+    #[test]
+    fn power_block_end_is_not_published_in_battlegrounds() {
+        const SCRIPT: &str = "+12 BE_036
+:t=M
+:p=1
+:z=PLAY
++30 CARD_X
+:t=M
+:p=1
+:z=HAND
+>POWER 12 30
+.";
+        let published = |game_type: &str| {
+            run_both_ways_in(Some(game_type), SCRIPT).map(|events| block_end_events(&events))
+        };
+        let ranked = vec![PowerEvent::PowerBlockEnd {
+            entity_id: 12,
+            card_id: "BE_036".into(),
+            controller: 1,
+            target_entity_id: Some(30),
+            hand_positions: vec![(30, 0)],
+        }];
+        assert_eq!(published("GT_RANKED"), [ranked.clone(), ranked], "构筑照发");
+        assert_eq!(
+            published("GT_BATTLEGROUNDS"),
+            [Vec::<PowerEvent>::new(), Vec::new()],
+            "战棋不发"
+        );
+    }
+
+    /// 第十二轮第 3 项：打出者 Zone 的块上下文带 PLAY 块 `Target=` 的实体 id；`Target=0` 为 `None`；
+    /// 块内别的实体（获得的复制）不带；战棋恒 `None`。
+    #[test]
+    fn play_target_entity_reaches_the_zone_block_ctx() {
+        const SCRIPT: &str = "+40 FEL_SPELL
+:t=S
+:p=1
+:z=HAND
++41 CATA_697
+:t=M
+:p=1
+:z=HAND
++42 CARD_B
+:t=M
+:p=1
+:z=HAND
+>PLAY 41 40
+@41 z=PLAY
++43 COPY
+:t=S
+:p=1
+:z=HAND
+.
+>PLAY 42 0
+@42 z=PLAY
+.";
+        for game_type in ["GT_RANKED", "GT_BATTLEGROUNDS"] {
+            let want = (game_type == "GT_RANKED").then_some(40);
+            for (mode, events) in run_both_ways_in(Some(game_type), SCRIPT).iter().enumerate() {
+                assert_eq!(
+                    zone_ctx(events, 41, "PLAY").play_target_entity,
+                    want,
+                    "{game_type} mode {mode}"
+                );
+                assert_eq!(
+                    zone_ctx(events, 43, "HAND").play_target_entity,
+                    None,
+                    "{game_type} mode {mode}：块内别的实体不带"
+                );
+                assert_eq!(
+                    zone_ctx(events, 42, "PLAY").play_target_entity,
+                    None,
+                    "{game_type} mode {mode}：Target=0"
+                );
+            }
+        }
+    }
+
+    /// 第十二轮第 5 项：块上下文带最内层 POWER / TRIGGER 块的发起实体 id——两个同名囤积者分得开
+    /// （`draw_source_card_id` 只有卡号）；嵌套取最内层；只在 PLAY 块里或不在块里为 `None`；
+    /// 战棋同样填（同 `draw_source_card_id`）。
+    #[test]
+    fn block_source_entity_names_the_innermost_effect_actor() {
+        const SCRIPT: &str = "+50 CATA_897
+:t=M
+:p=1
+:z=PLAY
++51 CATA_897
+:t=M
+:p=1
+:z=PLAY
++52 CARD_A
+:t=S
+:p=1
+:z=HAND
++53 CARD_B
+:t=S
+:p=1
+:z=HAND
++54 CARD_C
+:t=S
+:p=1
+:z=HAND
++55 CARD_D
+:t=S
+:p=1
+:z=DECK
+>POWER 51 0
+@52 z=GRAVEYARD
+.
+>TRIGGER 50 0
+>POWER 51 0
+@53 z=GRAVEYARD
+.
+@55 z=HAND
+.
+>PLAY 54 0
+@54 z=PLAY
+.
+@50 z=GRAVEYARD";
+        for game_type in ["GT_RANKED", "GT_BATTLEGROUNDS"] {
+            for (mode, events) in run_both_ways_in(Some(game_type), SCRIPT).iter().enumerate() {
+                let discarded = zone_ctx(events, 52, "GRAVEYARD");
+                assert_eq!(
+                    (
+                        discarded.block_source_entity,
+                        discarded.draw_source_card_id.as_deref()
+                    ),
+                    (Some(51), Some("CATA_897")),
+                    "{game_type} mode {mode}"
+                );
+                assert_eq!(
+                    zone_ctx(events, 53, "GRAVEYARD").block_source_entity,
+                    Some(51),
+                    "{game_type} mode {mode}：嵌套取最内层"
+                );
+                assert_eq!(
+                    zone_ctx(events, 55, "HAND").block_source_entity,
+                    Some(50),
+                    "{game_type} mode {mode}：内层结束后回到 TRIGGER 的发起者"
+                );
+                assert_eq!(
+                    zone_ctx(events, 54, "PLAY").block_source_entity,
+                    None,
+                    "{game_type} mode {mode}：只在 PLAY 块里"
+                );
+                assert_eq!(
+                    zone_ctx(events, 50, "GRAVEYARD").block_source_entity,
+                    None,
+                    "{game_type} mode {mode}：不在块里"
+                );
+            }
+        }
+    }
+
+    /// 第十二轮第 4 项：白名单 prefab 只在 `SUB_SPELL_END` 发一条（块内区移动之后），带冒号前的 prefab、
+    /// `Source=` 实体及其卡号 / 控制者、`Targets[i]` 的实体（按行序）；`Source = …` 行不碍事；
+    /// 不在白名单的 prefab 不发。
+    #[test]
+    fn sub_spell_end_publishes_whitelisted_prefabs_with_source_and_targets() {
+        const SCRIPT: &str = "+60 CATA_720
+:t=M
+:p=1
+:z=PLAY
++61 CARD_A
+:t=M
+:p=1
+:z=DECK
++62 CARD_B
+:t=M
+:p=2
+:z=DECK
+>POWER 60 0
+SUB_SPELL_START - SpellPrefabGUID=ReuseFX_Generic_DeckAE_DeckBurn_SourceSide_Super:0123abcd Source=60 TargetCount=2
+Source = [entityName=黑角 id=60 zone=PLAY zonePos=1 cardId=CATA_720 player=1]
+Targets[0] = [entityName=A id=61 zone=DECK zonePos=0 cardId=CARD_A player=1]
+Targets[1] = [entityName=B id=62 zone=DECK zonePos=0 cardId=CARD_B player=2]
+@61 z=GRAVEYARD
+@62 z=GRAVEYARD
+SUB_SPELL_END
+SUB_SPELL_START - SpellPrefabGUID=ReuseFX_Holy_BuffImpact_ManaGain_Hero_Super:9abe Source=60 TargetCount=1
+Targets[0] = [entityName=黑角 id=60 zone=PLAY zonePos=1 cardId=CATA_720 player=1]
+SUB_SPELL_END
+.";
+        let expected = [PowerEvent::SubSpellEnd {
+            prefab: "ReuseFX_Generic_DeckAE_DeckBurn_SourceSide_Super".into(),
+            source_entity_id: 60,
+            source_card_id: "CATA_720".into(),
+            controller: 1,
+            targets: vec![61, 62],
+        }];
+        for (mode, events) in run_both_ways(SCRIPT).iter().enumerate() {
+            assert_eq!(block_end_events(events), expected, "mode {mode}");
+            let end_at = events
+                .iter()
+                .position(|e| matches!(e, PowerEvent::SubSpellEnd { .. }));
+            assert!(
+                end_at > zone_at(events, 62, "DECK", "GRAVEYARD"),
+                "只在 SUB_SPELL_END 发，mode {mode}"
+            );
+        }
+    }
+
+    /// 第十二轮第 4 项：`Source=0` 用所在块的发起实体（这里是塔雅，她的 POWER 块关事件也照发）；
+    /// 不在块内时来源为 0、卡号空、控制者 0，仍然发出。
+    #[test]
+    fn sub_spell_source_zero_falls_back_to_the_enclosing_block_actor() {
+        const SCRIPT: &str = "+70 MEND_304
+:t=M
+:p=2
+:z=PLAY
+>POWER 70 0
+SUB_SPELL_START - SpellPrefabGUID=CATAFX_TamePet_Reveal_Super:abc Source=0 TargetCount=0
+SUB_SPELL_END
+.
+SUB_SPELL_START - SpellPrefabGUID=CATAFX_TamePet_Reveal_Fadeout_Super:abc Source=0 TargetCount=0
+SUB_SPELL_END";
+        let expected = [
+            PowerEvent::SubSpellEnd {
+                prefab: "CATAFX_TamePet_Reveal_Super".into(),
+                source_entity_id: 70,
+                source_card_id: "MEND_304".into(),
+                controller: 2,
+                targets: Vec::new(),
+            },
+            PowerEvent::PowerBlockEnd {
+                entity_id: 70,
+                card_id: "MEND_304".into(),
+                controller: 2,
+                target_entity_id: None,
+                hand_positions: Vec::new(),
+            },
+            PowerEvent::SubSpellEnd {
+                prefab: "CATAFX_TamePet_Reveal_Fadeout_Super".into(),
+                source_entity_id: 0,
+                source_card_id: String::new(),
+                controller: 0,
+                targets: Vec::new(),
+            },
+        ];
+        for (mode, events) in run_both_ways(SCRIPT).iter().enumerate() {
+            assert_eq!(block_end_events(events), expected, "mode {mode}");
+        }
+    }
+
+    /// 第十二轮第 4 项：战棋不发；同一段脚本在构筑里照发。
+    #[test]
+    fn sub_spell_end_is_not_published_in_battlegrounds() {
+        const SCRIPT: &str = "+60 CATA_720
+:t=M
+:p=1
+:z=PLAY
+>POWER 60 0
+SUB_SPELL_START - SpellPrefabGUID=ReuseFX_Generic_DeckAE_DeckBurn_SourceSide_Super:0123abcd Source=60 TargetCount=0
+SUB_SPELL_END
+.";
+        let published = |game_type: &str| {
+            run_both_ways_in(Some(game_type), SCRIPT).map(|events| block_end_events(&events))
+        };
+        let ranked = vec![PowerEvent::SubSpellEnd {
+            prefab: "ReuseFX_Generic_DeckAE_DeckBurn_SourceSide_Super".into(),
+            source_entity_id: 60,
+            source_card_id: "CATA_720".into(),
+            controller: 1,
+            targets: Vec::new(),
+        }];
+        assert_eq!(published("GT_RANKED"), [ranked.clone(), ranked], "构筑照发");
+        assert_eq!(
+            published("GT_BATTLEGROUNDS"),
+            [Vec::<PowerEvent>::new(), Vec::new()],
+            "战棋不发"
+        );
+    }
+
+    /// 损坏日志：所在块先于 `SUB_SPELL_END` 结束，特效随块丢弃，后到的 `SUB_SPELL_END` 不发；
+    /// 没开过特效时的 `Targets[i]` / `SUB_SPELL_END` 行也不发、不出错。
+    #[test]
+    fn sub_spell_dropped_with_its_block_does_not_publish() {
+        const SCRIPT: &str = "+60 CATA_720
+:t=M
+:p=1
+:z=PLAY
+Targets[0] = [entityName=黑角 id=60 zone=PLAY zonePos=1 cardId=CATA_720 player=1]
+SUB_SPELL_END
+>POWER 60 0
+SUB_SPELL_START - SpellPrefabGUID=CATAFX_TamePet_Reveal_Super:abc Source=60 TargetCount=0
+.
+SUB_SPELL_END";
+        for (mode, events) in run_both_ways(SCRIPT).iter().enumerate() {
+            assert_eq!(
+                block_end_events(events),
+                Vec::<PowerEvent>::new(),
+                "mode {mode}"
+            );
+        }
+    }
+
+    /// `SUB_SPELL_START` / `Targets[i]` / `SUB_SPELL_END` 行照旧关闭当前实体定义块（解析器一直这么做，
+    /// 第十二轮只是另记特效栈）。
+    #[test]
+    fn sub_spell_lines_still_close_entity_definitions() {
+        use crate::test_support::scenario;
+        let mut p = scenario::effect_parser();
+        let closers = [
+            "SUB_SPELL_START - SpellPrefabGUID=Foo_Super:1 Source=0 TargetCount=0",
+            "Targets[0] = [entityName=X id=99 zone=PLAY zonePos=1 cardId=CARD_X player=1]",
+            "SUB_SPELL_END",
+        ];
+        for (id, closer) in [80_i64, 81, 82].into_iter().zip(closers) {
+            let opened = scenario::lines(&mut p, &format!("+{id} CARD_{id}\n:t=M\n:p=1\n:z=HAND"));
+            assert!(
+                zone_at(&opened, id, "CREATED", "HAND").is_none(),
+                "{closer}：定义块还开着"
+            );
+            let closed = scenario::lines(&mut p, closer);
+            assert!(
+                zone_at(&closed, id, "CREATED", "HAND").is_some(),
+                "{closer}：这一行关闭定义块，{closed:?}"
+            );
+        }
     }
 }
