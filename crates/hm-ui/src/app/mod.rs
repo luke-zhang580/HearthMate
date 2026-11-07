@@ -187,11 +187,6 @@ pub fn has_arena_context(state: &MainState) -> bool {
     state.status.as_ref().is_some_and(|s| s.arena_context)
 }
 
-/// 竞技场 / 地下竞技场对局类型（TS `isArenaLiveGameType`）。
-pub fn is_arena_game_type(game_type: Option<&str>) -> bool {
-    matches!(game_type, Some("GT_ARENA" | "GT_UNDERGROUND_ARENA"))
-}
-
 /// 更新横幅要不要出、出哪个版本（TS `syncUpdateBanner`）：有新版本且不是用户永久关闭过的那个。
 pub fn update_banner_version<'a>(
     update_available: Option<&'a str>,
@@ -297,8 +292,6 @@ mod tests {
             ..MainStatus::default()
         });
         assert!(has_arena_context(&s));
-        assert!(is_arena_game_type(Some("GT_UNDERGROUND_ARENA")));
-        assert!(!is_arena_game_type(Some("GT_RANKED")));
     }
 
     #[test]

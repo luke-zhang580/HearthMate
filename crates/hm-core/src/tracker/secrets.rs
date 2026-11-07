@@ -85,6 +85,7 @@ impl Tracker {
     /// | 其余（狂野；幻变 `FT_TWIST` 已退役） | 狂野 | 狂野 |
     #[must_use]
     pub(crate) fn card_pool_format(&self, generated: bool) -> CardPoolFormat {
+        use crate::game_type::FormatType;
         let gt = self.cs.meta.game_type.as_deref();
         if crate::game_type::is_arena_type(gt) {
             return if generated {
@@ -96,11 +97,11 @@ impl Tracker {
         if crate::game_type::GameType::TavernBrawl.is(gt) {
             return CardPoolFormat::Wild;
         }
-        match self.cs.meta.format_type.as_deref() {
-            Some("FT_STANDARD") => CardPoolFormat::Standard,
-            Some("FT_CLASSIC") => CardPoolFormat::Classic,
+        match FormatType::of(self.cs.meta.format_type.as_deref()) {
+            Some(FormatType::Standard) => CardPoolFormat::Standard,
+            Some(FormatType::Classic) => CardPoolFormat::Classic,
             // 狂野；幻变（FT_TWIST）已退役，按狂野处理
-            _ => CardPoolFormat::Wild,
+            Some(FormatType::Wild | FormatType::Twist) | None => CardPoolFormat::Wild,
         }
     }
 

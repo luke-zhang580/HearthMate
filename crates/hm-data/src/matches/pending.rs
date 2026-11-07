@@ -630,8 +630,12 @@ pub fn sidecar_enrich_kind(game_type: Option<&str>) -> SidecarEnrichKind {
 /// 经典（`FT_CLASSIC`）天梯各有自己的徽章、内存没读，写标准徽章同样是错值。缺赛制的判不出档，也不写。
 #[must_use]
 pub fn ladder_rank_applies(game_type: Option<&str>, format_type: Option<&str>) -> bool {
-    hm_core::game_type::GameType::Ranked.is(game_type)
-        && matches!(format_type, Some("FT_STANDARD" | "FT_WILD"))
+    use hm_core::game_type::{FormatType, GameType};
+    GameType::Ranked.is(game_type)
+        && matches!(
+            FormatType::of(format_type),
+            Some(FormatType::Standard | FormatType::Wild)
+        )
 }
 
 /// 这一局落库时要补哪一种侧车分数（IR2-I-02）：战棋按单人 / Duo 补 MMR，天梯标准 / 狂野局补段位，
@@ -659,11 +663,12 @@ pub fn rank_for_format(
     detail: Option<&hm_core::types::RankDetail>,
     format_type: Option<&str>,
 ) -> Option<hm_core::types::RankMedal> {
+    use hm_core::game_type::FormatType;
     let detail = detail?;
-    match format_type {
-        Some("FT_WILD") => detail.wild.clone(),
-        Some("FT_STANDARD") => detail.standard.clone(),
-        _ => None,
+    match FormatType::of(format_type)? {
+        FormatType::Wild => detail.wild.clone(),
+        FormatType::Standard => detail.standard.clone(),
+        FormatType::Classic | FormatType::Twist => None,
     }
 }
 

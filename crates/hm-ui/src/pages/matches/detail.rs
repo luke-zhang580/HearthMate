@@ -10,6 +10,7 @@ use std::collections::HashSet;
 use std::sync::Arc;
 use std::time::Duration;
 
+use hm_contract::game_type::is_arena_type;
 use hm_contract::ipc::{IpcResult, MatchDetailReply, MatchPageRow};
 use hm_contract::types::{CoinPlay, MatchMulliganViewVM, MulliganAdvice};
 use leptos::prelude::*;
@@ -20,7 +21,6 @@ use wasm_bindgen::JsCast;
 use super::fetch::reply;
 use super::store::{self, book, sto, Detail, DetailRow, KeyArgs, NoteHint, Row};
 use super::{board_replay, finish_export, replay, Env};
-use crate::app::is_arena_game_type;
 use crate::bridge;
 use crate::feedback::{toast, ToastKind};
 use crate::i18n::Tr;
@@ -58,7 +58,7 @@ pub(super) fn note_text(key: &str, row: &MatchDetailReply) -> String {
 /// 卡组行：同卡组页标题的取名，但没有「我的卡组」兜底——无名、非竞技场局时不占行。竞技场局按行上的模式判。
 fn deck_label(tr: Tr, m: &MatchDetailReply, gt: Option<&str>) -> Option<String> {
     let name = m.deck_name.as_deref().unwrap_or_default();
-    deck_name_or_mode(tr, name, gt, is_arena_game_type(gt))
+    deck_name_or_mode(tr, name, gt, is_arena_type(gt))
 }
 
 /// 「标签：值」一行（`matches.detailField`，UI-16：英文半角冒号 + 空格）。

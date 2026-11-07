@@ -10,12 +10,13 @@
 
 use std::sync::Arc;
 
+use hm_contract::game_type::{is_battlegrounds_duo, is_battlegrounds_type};
 use hm_contract::ipc::MatchPageRow;
 use leptos::prelude::*;
 use leptos::task::spawn_local;
 use wasm_bindgen::JsCast;
 
-use super::store::{book, can_load_older, is_bg_type, is_duo_type, row_key, sto, Row, CACHE_MAX};
+use super::store::{book, can_load_older, row_key, sto, Row, CACHE_MAX};
 use super::{board_replay, detail, fetch, filters, metrics, replay, Env, MatchQuery};
 use crate::i18n::Tr;
 use crate::pages::{fmt_time, icon, t_enum};
@@ -107,7 +108,7 @@ fn opp_text(tr: Tr, m: &MatchPageRow, is_bg: bool) -> String {
 /// 结果列（§3.6 永远带字）：（类, 第 1 名加星, 文案）。战棋写名次，Duo 以前二为胜（IR-B-06）。
 fn result_cell(tr: Tr, m: &MatchPageRow, is_bg: bool) -> (&'static str, bool, String) {
     if let Some(place) = m.bg_place.filter(|_| is_bg) {
-        let win_cut = if is_duo_type(m.game_type.as_deref()) {
+        let win_cut = if is_battlegrounds_duo(m.game_type.as_deref()) {
             2
         } else {
             4
@@ -148,7 +149,7 @@ pub(crate) struct MatchCells {
 }
 
 pub(crate) fn match_cells(tr: Tr, m: &MatchPageRow) -> MatchCells {
-    let is_bg = is_bg_type(m.game_type.as_deref());
+    let is_bg = is_battlegrounds_type(m.game_type.as_deref());
     let mine = match m.bg_hero_name.as_deref().filter(|n| is_bg && !n.is_empty()) {
         Some(name) => name.to_owned(),
         None => t_enum(tr, "class", m.my_class.as_deref()),
@@ -239,7 +240,7 @@ fn toggle_expand(key: &str) {
 /// 一行的七格（`buildMatchRow`）。在依赖语言的闭包里调用：切语言整行重画。
 fn row_cells(tr: Tr, lang: &str, row: &Row, has_note: Memo<bool>) -> impl IntoView {
     let m = row.as_ref();
-    let is_bg = is_bg_type(m.game_type.as_deref());
+    let is_bg = is_battlegrounds_type(m.game_type.as_deref());
     let time = fmt_time(lang, m.ts);
     let mode = t_enum(tr, "gt", m.game_type.as_deref());
     // IR-H2-04：战棋局没有职业，「我方」列写英雄名

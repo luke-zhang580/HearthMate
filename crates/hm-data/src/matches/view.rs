@@ -28,7 +28,7 @@
 //! `byOppRows`，其余由 `get-match-summary` 命令经 [`super::MatchStore::summary_reply`] →
 //! [`attach_summary_views`] 从摘要与同一遍筛选出的记录派生后附上。
 
-use hm_core::game_type::{is_battlegrounds_duo, is_battlegrounds_type};
+use hm_core::game_type::{is_battlegrounds_duo, is_battlegrounds_type, FormatType, GameType};
 use hm_core::types::{
     BgPlaceHeadlineVM, MatchBgOnlyMetricsVM, MatchBgRatingSeriesVM, MatchMonthBarVM,
     MatchMonthTrendVM, MatchRankPointVM, MatchRankSeriesVM, MatchRatingCurveVM, MatchRatingPointVM,
@@ -253,11 +253,13 @@ pub const SERIES_MAX_POINTS: usize = MATCH_ACTIVE_RECORDS_MAX;
 /// 只认天梯（`GT_RANKED`）的标准 / 狂野局；缺赛制的旧记录判不出档，照旧保留。
 fn rank_point_eligible(record: &MatchRecord) -> bool {
     record.rank.is_some()
-        && record.game_type.as_deref() == Some("GT_RANKED")
-        && matches!(
-            record.format_type.as_deref(),
-            None | Some("FT_STANDARD" | "FT_WILD")
-        )
+        && GameType::Ranked.is(record.game_type.as_deref())
+        && record.format_type.as_deref().is_none_or(|ft| {
+            matches!(
+                FormatType::parse(ft),
+                Some(FormatType::Standard | FormatType::Wild)
+            )
+        })
 }
 
 /// 段位折线的一个候选点（选赛制之前）。

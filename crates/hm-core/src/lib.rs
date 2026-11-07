@@ -78,8 +78,9 @@ pub mod match_stats;
 /// 跨 crate 共用的小纯函数（SHA-256、公历换算）。
 pub mod util;
 
-/// 对局类型字面量与判定谓词（`isBattlegroundsType` 等）。
-pub mod game_type;
+/// 对局类型 / 赛制字面量与判定谓词（`isBattlegroundsType` 等）：定义在 [`hm_contract::game_type`]（`hm-ui` 直接调），
+/// 这里重导出给宿主。
+pub use hm_contract::game_type;
 
 /// 日志 TURN 与游戏回合的共用纯换算。
 pub mod game_turn;

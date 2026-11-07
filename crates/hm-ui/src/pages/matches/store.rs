@@ -13,6 +13,7 @@ use std::cell::RefCell;
 use std::collections::{HashMap, HashSet};
 use std::sync::Arc;
 
+use hm_contract::game_type::is_battlegrounds_type;
 use hm_contract::ipc::{ArchiveSummaryReply, MatchDetailReply, MatchPageRow};
 use hm_contract::types::{MatchReplayVM, MatchSummaryFacets};
 use leptos::prelude::*;
@@ -870,20 +871,11 @@ pub(super) fn next_delay(delay_ms: u64) -> u64 {
 
 /* ───────────────────────── 战棋 / 结果口径的展示映射 ───────────────────────── */
 
-/// 战棋类对局（`isBattlegroundsType`：`GT_BATTLEGROUNDS*` 全部变体）。
-pub(super) fn is_bg_type(game_type: Option<&str>) -> bool {
-    game_type.is_some_and(|g| g.starts_with("GT_BATTLEGROUNDS"))
-}
-
-/// 战棋 Duo（`isBattlegroundsDuoType`）。
-pub(super) fn is_duo_type(game_type: Option<&str>) -> bool {
-    game_type.is_some_and(|g| g.contains("BATTLEGROUNDS_DUO"))
-}
-
 /// 已加载记录里有没有非战棋局（TS `renderChartsPending` 的
 /// `recs.some((m) => !isBattlegroundsType(m.gameType))`；缺 gameType 的旧记录按非战棋算，同 TS）。
 pub(super) fn has_constructed(rows: &[Row]) -> bool {
-    rows.iter().any(|r| !is_bg_type(r.game_type.as_deref()))
+    rows.iter()
+        .any(|r| !is_battlegrounds_type(r.game_type.as_deref()))
 }
 
 #[cfg(test)]
@@ -1079,15 +1071,6 @@ mod tests {
         ]));
         // 缺 gameType 的旧记录按非战棋算（TS isBattlegroundsType(undefined) = false）
         assert!(has_constructed(&[typed(None)]));
-    }
-
-    #[test]
-    fn game_type_classes() {
-        assert!(is_bg_type(Some("GT_BATTLEGROUNDS_DUO_FRIENDLY")));
-        assert!(!is_bg_type(Some("GT_RANKED")));
-        assert!(!is_bg_type(None));
-        assert!(is_duo_type(Some("GT_BATTLEGROUNDS_DUO")));
-        assert!(!is_duo_type(Some("GT_BATTLEGROUNDS")));
     }
 
     fn ready() -> Board {

@@ -1,8 +1,8 @@
-//! 对局类型（炉石 `GameType` 枚举名，如 `GT_RANKED`）与判定谓词（AR-13）。
+//! 对局类型（炉石 `GameType` 枚举名，如 `GT_RANKED`）、赛制（`FormatType` 枚举名，如 `FT_STANDARD`）与判定谓词。
 //!
-//! 对局记录、VM 与设置里的 `gameType` 字段**仍是字符串**（与 TS 契约和既有
-//! `matches.json` 逐字节一致，序列化形态不变）；这里只把散落各处的 `"GT_*"` 字面量
-//! 与「是不是战棋」这类判断收成一份：
+//! 对局记录、VM 与设置里的 `gameType` / `formatType` 字段**仍是字符串**（与 TS 契约和既有
+//! `matches.json` 逐字节一致，序列化形态不变）；这里只把散落各处的 `"GT_*"` / `"FT_*"` 字面量
+//! 与「是不是战棋」这类判断收成一份。纯函数、无 IO：宿主经 `hm_core::game_type` 重导出，`hm-ui` 直接调。
 //!
 //! | 判定 | 口径 | 原先的副本 |
 //! | --- | --- | --- |
@@ -11,6 +11,7 @@
 //! | [`is_arena_type`] | `GT_ARENA` / `GT_UNDERGROUND_ARENA` | `tracker/{mod,constructed}.rs`、`hm-data/{arena/runs,cloud/parse}.rs` |
 //! | [`is_mercenaries_type`] | `GT_MERCENARIES` 前缀 | `tracker/model.rs` |
 //! | [`is_deckless_type`] | 战棋全部变体 + 佣兵（不用玩家构筑卡组的模式） | 新增（IR2-I-01） |
+//! | [`FormatType`] | `FT_*` 字面量 | `tracker/secrets.rs`、`hm-data/matches/{view,pending}.rs` 内联 |
 
 /// 代码里按名字判断过的对局类型（其余取值原样留在字符串里，不强制归类）。
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
@@ -96,6 +97,58 @@ impl GameType {
     }
 }
 
+/// 炉石的构筑赛制（日志 `FormatType`）。`FT_UNKNOWN` 与其余取值不登记，`parse` 得 `None`。
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
+pub enum FormatType {
+    /// `FT_STANDARD`
+    Standard,
+    /// `FT_WILD`
+    Wild,
+    /// `FT_CLASSIC`（经典）
+    Classic,
+    /// `FT_TWIST`（幻变，已退役）
+    Twist,
+}
+
+impl FormatType {
+    /// 全部已登记取值（`parse` 的查找表）。
+    pub const ALL: [FormatType; 4] = [
+        FormatType::Standard,
+        FormatType::Wild,
+        FormatType::Classic,
+        FormatType::Twist,
+    ];
+
+    /// 日志 / 契约里的字面量。
+    #[must_use]
+    pub const fn as_str(self) -> &'static str {
+        match self {
+            FormatType::Standard => "FT_STANDARD",
+            FormatType::Wild => "FT_WILD",
+            FormatType::Classic => "FT_CLASSIC",
+            FormatType::Twist => "FT_TWIST",
+        }
+    }
+
+    /// 字面量 → 枚举；未登记的取值返回 `None`（区分大小写，与日志一致）。
+    #[must_use]
+    pub fn parse(raw: &str) -> Option<Self> {
+        Self::ALL.into_iter().find(|f| f.as_str() == raw)
+    }
+
+    /// `Option<&str>` 版的 [`Self::parse`]，便于直接喂 `record.format_type.as_deref()`。
+    #[must_use]
+    pub fn of(format_type: Option<&str>) -> Option<Self> {
+        format_type.and_then(Self::parse)
+    }
+
+    /// 该字符串是否恰为本取值。
+    #[must_use]
+    pub fn is(self, format_type: Option<&str>) -> bool {
+        format_type == Some(self.as_str())
+    }
+}
+
 /// 是否战棋类对局（TS `src/shared/matches.ts:isBattlegroundsType`）：覆盖全部战棋变体。
 #[must_use]
 pub fn is_battlegrounds_type(game_type: Option<&str>) -> bool {
@@ -156,14 +209,14 @@ pub fn is_archetype_eligible(game_type: Option<&str>) -> bool {
 /// 能叫出对手原型名字的对局：上面的构筑 PvP，且是标准赛制（原型库只覆盖标准环境）。
 #[must_use]
 pub fn archetype_names_apply(game_type: Option<&str>, format_type: Option<&str>) -> bool {
-    is_archetype_eligible(game_type) && format_type == Some("FT_STANDARD")
+    is_archetype_eligible(game_type) && FormatType::Standard.is(format_type)
 }
 
 #[cfg(test)]
 mod tests {
     use super::{
         archetype_names_apply, is_archetype_eligible, is_arena_type, is_battlegrounds_duo,
-        is_battlegrounds_type, is_deckless_type, is_mercenaries_type, GameType,
+        is_battlegrounds_type, is_deckless_type, is_mercenaries_type, FormatType, GameType,
     };
 
     /// IR2-I-01：只有战棋与佣兵算「不用构筑卡组」；竞技场 / 乱斗 / 构筑 / 缺类型的旧记录都不算。
@@ -244,6 +297,19 @@ mod tests {
         assert_eq!(GameType::parse("gt_ranked"), None, "区分大小写");
         assert_eq!(GameType::of(None), None);
         assert_eq!(GameType::of(Some("GT_MERCENARIES_PVP")), None);
+    }
+
+    #[test]
+    fn format_literals_round_trip() {
+        for f in FormatType::ALL {
+            assert_eq!(FormatType::parse(f.as_str()), Some(f));
+            assert!(f.is(Some(f.as_str())));
+        }
+        assert_eq!(FormatType::parse("ft_standard"), None, "区分大小写");
+        assert_eq!(FormatType::parse("FT_UNKNOWN"), None);
+        assert_eq!(FormatType::of(None), None);
+        assert!(!FormatType::Standard.is(None));
+        assert!(!FormatType::Wild.is(Some("FT_STANDARD")));
     }
 
     #[test]

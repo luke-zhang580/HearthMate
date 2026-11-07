@@ -12,11 +12,12 @@
 //! 场均色档都由宿主算好）。前端只剩格式化（一位小数、`%`）与「色阶类名 → 形状类名」的映射，不比阈值。
 
 use crate::app::MainMatchSummary as MatchSummary;
+use hm_contract::game_type::is_battlegrounds_type;
 use hm_contract::match_views::PlaceTone;
 use hm_contract::types::{MatchBgOnlyMetricsVM, StreakResult};
 use leptos::prelude::*;
 
-use super::store::{is_bg_type, load_failed, sto};
+use super::store::{load_failed, sto};
 use super::Env;
 use crate::i18n::Tr;
 use crate::pages::{icon, to_fixed};
@@ -314,10 +315,9 @@ pub(super) fn metrics_row(env: Env) -> AnyView {
         } else {
             "stats.activeScopeHint"
         };
-        let mode_non_bg = env
-            .m
-            .query
-            .with(|q| !q.game_type.is_empty() && !is_bg_type(Some(q.game_type.as_str())));
+        let mode_non_bg = env.m.query.with(|q| {
+            !q.game_type.is_empty() && !is_battlegrounds_type(Some(q.game_type.as_str()))
+        });
         let failed = env.m.summary_failed.get();
         env.m.summary.with(|s| {
             metrics_model(
