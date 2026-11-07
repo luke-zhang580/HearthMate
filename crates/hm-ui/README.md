@@ -3,7 +3,7 @@
 HearthMate 渲染层 Rust→WASM 重写（用户已拍板档 3）：Leptos CSR + trunk + 手写 wasm-bindgen 桥（仍经
 `window.__TAURI__`），依赖宿主共用的契约 crate `hm-contract`。批 0（r7-wasm0b）是骨架 + PoC 实测；**批 1**
 （WASM-BRIEF-w1）起是正式实现：主窗壳 M-00 + 反馈 M-09 + 公共卡牌部件 + 卡组页 M-03 / 竞技场页 M-07 /
-分享图 M-10（台账 `ir2/raw/C.md` §5.1）；**批 2**（r9）已完成状态页 M-01 / 首启 M-02 / 卡组库 M-04 / 组卡器 M-05 / 战绩页 M-06。批 1–2 均不切发布；**批 3**（r12）已合入设置页 / 皮肤单源 / 主窗投影；**r13 起主窗、r15 起悬浮层与独立面板都由本 crate 出货**，TS 主窗与 TS 悬浮层已在 r15 删除。
+分享图 M-10（审阅台账 `ir2/raw/C.md` §5.1，仓库外）；**批 2**（r9）已完成状态页 M-01 / 首启 M-02 / 卡组库 M-04 / 组卡器 M-05 / 战绩页 M-06。批 1–2 均不切发布；**批 3**（r12）已合入设置页 / 皮肤单源 / 主窗投影；**r13 起主窗、r15 起悬浮层与独立面板都由本 crate 出货**，TS 主窗与 TS 悬浮层已在 r15 删除。
 
 **已接入构建、发布与 CI**（r13 w3-switch；现行的装配、CSP、回退与 CI 见 [docs/rust/02-装配现状与出包.md](../../docs/rust/02-装配现状与出包.md) §7 / §8）：`tauri.conf.json`
 主窗 url 是 `index.html`，`beforeBuildCommand` / `beforeDevCommand` 是 `cargo xtask build-ui [--dev]`（调 trunk）→ `cargo xtask stage-tauri` →
@@ -75,7 +75,7 @@ TSPORT-B-01～03（`smoke/tsport_b.rs`）直接跑产物里的 `boot.js` 逐条�
   `Option<Arc<crate::app::MainState>>`——`AppState` 的主窗投影（r12：只含主窗读的 14 个顶层字段，字段名与 `AppState`
   相同；r14 起 `hs` / `opp` / `game` / `cards_db` 四个子树是二级投影精简结构 `MainHs` / `MainOpp` / `MainGame` / `MainCardsDb`，类型不再与 `AppState` 相同，其余字段类型相同；清单与读点见 `src/app/frame.rs` 与 `src/app/frame/slim.rs`；页面要读投影里没有的字段时先在那里加），不含 `i18n`——取词一律走
   `tr`；`crate::app::activate(ctx, tab)` 切页并保留滚动位置，切到当前模式下不可见的竞技场 / 卡组库等于「点名」，壳会就地露出（同 TS `activateTab`）。
-- 页面组件的根节点是与 `src/renderer/index.html` 相同的 `<section id="tab-<key>" class="tab">`；壳只挂当前页，并在它
+- 页面组件的根节点是 `<section id="tab-<key>" class="tab">`（与原 TS 主窗 `src/renderer/index.html` 相同，该文件已在 r15 删除）；壳只挂当前页，并在它
   上屏后按 id 给 `.tab` 补 `.active`，页面自己写 `class:active` 也不冲突。
 - 取数据：只读 `AppCtx.state` 与 `bridge::cmd::<Req, Resp>("<通道名>", &req)` 的类型化回包，不在前端重算宿主已有的口径。
 - 反馈：`feedback::toast(kind, text)`、`feedback::toast_with_action(kind, text, label, on_action, duration_ms)`、
@@ -244,7 +244,7 @@ HM_UI_TARGET_DIR=<大盘>/hm-ui-target $HM_HEAVY cargo xtask build-ui --measure
   （单测都在库里；合帧器、路由、导航可见性、i18n 复数、皮肤 token 清洗、toast 叠放、tooltip 落位等；只测不碰 DOM 的函数）。
 - 格式：hm-ui 不在根工作区，根目录的 `cargo fmt --all` 管不到它，在 `crates/hm-ui` 里单独 `cargo fmt`。
 - 全局类型擦除（Leptos `--cfg erase_components`）经用户 10-07 决定不启用（结构性重建约 2 倍耗时 / DOM 变更约
-  5 倍），出处：w-size 报告 `impl/r9/reports/w-size.md` §3.3 / §5 / §10.5。
+  5 倍），出处：w-size 报告 `impl/r9/reports/w-size.md` §3.3 / §5 / §10.5（审阅归档，仓库外）。
 
 ### 3. 体积
 
