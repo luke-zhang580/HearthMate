@@ -237,32 +237,26 @@ impl DecksSource for NoDecks {
     fn reset(&mut self) {}
 }
 
-/// 品质档案（TS `QualityStore` 被 tracker 用到的那一面）。
+/// 品质档案（TS `QualityStore` 被 tracker 用到的那一面）：品质属于收藏，按 dbfId 记、不分卡组。
 pub trait QualityStore: Send + Sync {
-    /// 某卡组键下已学习到的 `dbfId → premium`。
-    fn get(&self, key: &str) -> Option<IndexMap<i64, i64>>;
+    /// 已学习到的 `dbfId → premium`；什么都没学到时为 `None`。
+    fn get(&self) -> Option<IndexMap<i64, i64>>;
     /// 学习一条。
-    fn set(&mut self, key: &str, dbf_id: i64, premium: i64);
+    fn set(&mut self, dbf_id: i64, premium: i64);
 }
 
 /// 进程内品质档案（无落盘）。TS 的 `QualityStore` 默认也是「文件不存在即空」。
 #[derive(Debug, Default, Clone)]
 pub struct MemoryQualityStore {
-    by_key: IndexMap<String, IndexMap<i64, i64>>,
+    by_dbf: IndexMap<i64, i64>,
 }
 
 impl QualityStore for MemoryQualityStore {
-    fn get(&self, key: &str) -> Option<IndexMap<i64, i64>> {
-        self.by_key.get(key).cloned()
+    fn get(&self) -> Option<IndexMap<i64, i64>> {
+        (!self.by_dbf.is_empty()).then(|| self.by_dbf.clone())
     }
-    fn set(&mut self, key: &str, dbf_id: i64, premium: i64) {
-        if key.is_empty() {
-            return;
-        }
-        self.by_key
-            .entry(key.to_string())
-            .or_default()
-            .insert(dbf_id, premium);
+    fn set(&mut self, dbf_id: i64, premium: i64) {
+        self.by_dbf.insert(dbf_id, premium);
     }
 }
 
@@ -421,8 +415,6 @@ pub struct Tracker {
     pub active_hero_dbf: Option<i64>,
     pub manual_code: Option<String>,
     pub manual_baseline_seq: i64,
-    /// 品质档案的键：优先卡组槽位 id，其次卡组码。
-    pub active_quality_key: String,
 
     pub catchup: bool,
     /// 分块追赶在途（首批追赶行 → `finish_power_catchup`）。
@@ -517,7 +509,6 @@ impl Tracker {
             active_hero_dbf: None,
             manual_code: None,
             manual_baseline_seq: 0,
-            active_quality_key: String::new(),
             catchup: false,
             catchup_active: false,
             game_start_wall: 0,

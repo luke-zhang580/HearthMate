@@ -4437,8 +4437,7 @@ impl Tracker {
             e.premium = Some(premium);
         }
         let dbf_id = e.dbf_id;
-        let key = self.active_quality_key.clone();
-        self.quality.set(&key, dbf_id, premium);
+        self.quality.set(dbf_id, premium);
     }
 
     /// TS `constructedFormat`：生成 / 发现池（收藏池生成规则）的格式档。

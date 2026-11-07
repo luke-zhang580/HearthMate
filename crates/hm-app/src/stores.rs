@@ -472,16 +472,16 @@ impl QualityBridge {
 
 impl hm_core::tracker::QualityStore for QualityBridge {
     /// hm-data 的键是字符串 dbfId（存档里就是那样），hm-core 要的是数字。
-    fn get(&self, key: &str) -> Option<IndexMap<i64, i64>> {
-        let raw = self.0.with_quality(|q| q.get(key))?;
+    fn get(&self) -> Option<IndexMap<i64, i64>> {
+        let raw = self.0.with_quality(|q| q.get())?;
         let out: IndexMap<i64, i64> = raw
             .into_iter()
             .filter_map(|(k, v)| k.parse::<i64>().ok().map(|k| (k, v)))
             .collect();
         (!out.is_empty()).then_some(out)
     }
-    fn set(&mut self, key: &str, dbf_id: i64, premium: i64) {
-        self.0.with_quality(|q| q.set(key, dbf_id, premium));
+    fn set(&mut self, dbf_id: i64, premium: i64) {
+        self.0.with_quality(|q| q.set(dbf_id, premium));
     }
 }
 
@@ -4423,7 +4423,7 @@ exports.RELATED_CARDS_DATA = {
             let s = open(ud);
             let run = s.with_arena(|a| a.begin_run(Some("draft:shutdown"), Some(100), false));
             assert!(!run.is_empty());
-            assert!(s.with_quality(|q| q.set("deck", 7, 2)));
+            assert!(s.with_quality(|q| q.set(7, 2)));
             let wal = block_match_wal(ud);
             assert!(s.on_match(&record(9), false).queued);
             // 此前已保存的 spill 不作本次检查点的证据，必须重新写出。
@@ -4463,7 +4463,7 @@ exports.RELATED_CARDS_DATA = {
             assert_eq!(reopened.replay_pending_matches(), 0);
             assert_eq!(reopened.with_matches(|m| m.len()), 1);
             assert_eq!(reopened.with_arena(|a| a.list()[0].id.clone()), run);
-            assert_eq!(reopened.with_quality(|q| q.get("deck").unwrap()["7"]), 2);
+            assert_eq!(reopened.with_quality(|q| q.get().unwrap()["7"]), 2);
         }
     }
 
@@ -4474,7 +4474,7 @@ exports.RELATED_CARDS_DATA = {
         let future = r#"{"version":99,"global":{"1":2}}"#;
         std::fs::write(ud.join("quality.json"), future).expect("未来版本文件");
         let s = open(ud);
-        assert!(s.with_quality(|q| q.set("deck", 7, 2)));
+        assert!(s.with_quality(|q| q.set(7, 2)));
         assert!(!s.shutdown(), "保护性拒写不能算新数据已保存");
         assert_eq!(
             std::fs::read_to_string(ud.join("quality.json")).unwrap(),
@@ -4754,7 +4754,7 @@ exports.RELATED_CARDS_DATA = {
         let future = r#"{"version":99,"global":{"1":2}}"#;
         std::fs::write(ud.join("quality.json"), future).expect("写");
         let s = open(ud);
-        assert!(s.with_quality(|q| q.set("deck", 7, 2)), "夹具：品质变脏");
+        assert!(s.with_quality(|q| q.set(7, 2)), "夹具：品质变脏");
         assert!(s.with_quality(|q| q.write_blocked()), "夹具：未来版本拒写");
         let parent = tempfile::tempdir().expect("备份目录");
         let out = crate::ipc::data::backup_stores_into(&s, parent.path(), "t");
@@ -4789,7 +4789,7 @@ exports.RELATED_CARDS_DATA = {
         );
         assert_eq!(s.flush_for_backup(), Ok(()));
         std::fs::create_dir(ud.join("quality.json")).expect("占位目录");
-        assert!(s.with_quality(|q| q.set("deck", 7, 2)));
+        assert!(s.with_quality(|q| q.set(7, 2)));
         assert_eq!(
             s.flush_for_backup(),
             Err("quality flush failed".to_string()),
@@ -4803,7 +4803,7 @@ exports.RELATED_CARDS_DATA = {
     fn quality_flush_failures_back_off_and_give_up_until_next_set() {
         let dir = tempfile::tempdir().expect("临时目录");
         let s = open(dir.path());
-        assert!(s.with_quality(|q| q.set("deck", 1, 2)));
+        assert!(s.with_quality(|q| q.set(1, 2)));
         // quality.json 被一个同名目录占住：原子写的 rename 必失败
         std::fs::create_dir(dir.path().join("quality.json")).expect("占位目录");
         for _ in 0..10 {
@@ -4825,7 +4825,7 @@ exports.RELATED_CARDS_DATA = {
         s.flush_dirty_at(t0 + 3_600_000);
         assert_eq!(s.with_quality(|q| q.persist_retries()), 3, "放弃后不再试");
         // 新的学习重置预算
-        assert!(s.with_quality(|q| q.set("deck", 1, 3)));
+        assert!(s.with_quality(|q| q.set(1, 3)));
         s.flush_dirty_at(t0 + 3_600_001);
         assert_eq!(s.with_quality(|q| q.persist_retries()), 1);
         std::fs::remove_dir(dir.path().join("quality.json")).expect("移除占位");
@@ -4847,7 +4847,7 @@ exports.RELATED_CARDS_DATA = {
         let base = super::FLUSH_RETRY_BASE_MS;
         let dir = tempfile::tempdir().expect("临时目录");
         let s = open(dir.path());
-        assert!(s.with_quality(|q| q.set("deck", 1, 2)));
+        assert!(s.with_quality(|q| q.set(1, 2)));
         std::fs::create_dir(dir.path().join("quality.json")).expect("占位目录");
         super::quality_io_probe::set(Some(Box::new(|| {
             std::thread::sleep(std::time::Duration::from_millis(SLOW_WRITE_MS as u64));
@@ -4903,11 +4903,11 @@ exports.RELATED_CARDS_DATA = {
                 }
             })));
         }
-        assert!(s.with_quality(|q| q.set("deck", 1, 2)));
+        assert!(s.with_quality(|q| q.set(1, 2)));
         s.flush_dirty_at(hm_data::clock::Clock::System.now_ms());
-        assert!(s.with_quality(|q| q.set("deck", 2, 2)));
+        assert!(s.with_quality(|q| q.set(2, 2)));
         s.flush_for_backup().expect("备份前冲刷");
-        assert!(s.with_quality(|q| q.set("deck", 3, 2)));
+        assert!(s.with_quality(|q| q.set(3, 2)));
         s.shutdown();
         super::quality_io_probe::set(None);
         assert_eq!(hits.load(Ordering::SeqCst), 3, "三次写盘都走了落盘作业");

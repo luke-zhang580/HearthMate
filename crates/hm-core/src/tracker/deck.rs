@@ -99,10 +99,6 @@ impl Tracker {
         };
         self.active_code = Some(code.clone());
         self.active_source = source;
-        self.active_quality_key = match (source, auto.as_ref().and_then(|a| a.deck_id.clone())) {
-            (DeckSource::Auto, Some(deck_id)) => format!("id:{deck_id}"),
-            _ => format!("code:{code}"),
-        };
         let decoded = self.deckstring.decode(&code);
         let Ok(def) = decoded else {
             // 坏码直接解绑，不留着上一份牌表
@@ -131,7 +127,7 @@ impl Tracker {
             }
         }
         // 套用已学习到的品质档案
-        if let Some(stored) = self.quality.get(&self.active_quality_key) {
+        if let Some(stored) = self.quality.get() {
             for (dbf, premium) in stored {
                 if let Some(e) = self.deck.get_mut(dbf) {
                     e.premium = Some(premium);
@@ -208,11 +204,10 @@ impl Tracker {
         self.unbind_active_deck();
     }
 
-    /// 解绑当前卡组：卡组码、来源、品质键与解出的牌表 / 备牌区一并清空（名字由调用方处理）。
+    /// 解绑当前卡组：卡组码、来源与解出的牌表 / 备牌区一并清空（名字由调用方处理）。
     fn unbind_active_deck(&mut self) {
         self.active_code = None;
         self.active_source = DeckSource::None;
-        self.active_quality_key = String::new();
         self.active_hero_dbf = None;
         self.deck.clear();
         self.sideboards.clear();

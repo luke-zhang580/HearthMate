@@ -15,8 +15,8 @@
 //!
 //! v2 起主存储是全局 dbfId 档案，理由是品质属于收藏而非某套卡组：
 //! 按 deckKey 存会在「改一张卡 = 新 deckKey」时整套重学。
-//! [`QualityStore::get`] 保持旧签名，返回全局档案的投影；消费方只把命中卡组条目的
-//! dbf 投出去，卡组外的自然被忽略。有意接受的局限：同一张卡在不同卡组放不同版本时，
+//! [`QualityStore::get`] 返回整份全局档案的快照；消费方只取命中卡组条目的 dbf，
+//! 卡组外的自然被忽略。有意接受的局限：同一张卡在不同卡组放不同版本时，
 //! 一律按已见过的最高品质显示。
 //!
 //! # 三道拒写闸门
@@ -152,7 +152,7 @@ impl QualityFlushJob {
     }
 }
 
-/// 全局品质档案（dbfId → 最高 premium）；`deck_key` 参数仅为 API 兼容保留。
+/// 全局品质档案（dbfId → 最高 premium）。
 #[derive(Debug)]
 pub struct QualityStore {
     file: Option<PathBuf>,
@@ -305,12 +305,10 @@ impl QualityStore {
         self.issue_list.clone()
     }
 
-    /// 合并视图（TS `get(deckKey)`）：返回全局档案的投影快照。
-    ///
-    /// 空 `deck_key`（无活跃卡组）与空档案返回 `None`，语义与旧 API 一致。
+    /// 全局档案的快照（TS `get`）；空档案返回 `None`。
     #[must_use]
-    pub fn get(&self, deck_key: &str) -> Option<IndexMap<String, i64>> {
-        if deck_key.is_empty() || self.global.is_empty() {
+    pub fn get(&self) -> Option<IndexMap<String, i64>> {
+        if self.global.is_empty() {
             return None;
         }
         Some(self.global.clone())
@@ -318,13 +316,9 @@ impl QualityStore {
 
     /// 记录品质（全局**只升不降**），返回是否有变化（TS `set`）。
     ///
-    /// 空 `deck_key`（无活跃卡组）不学习。**调用方需自行择机 [`QualityStore::flush`]。**
-    pub fn set(&mut self, deck_key: &str, dbf_id: i64, premium: i64) -> bool {
-        if deck_key.is_empty()
-            || deck_key.len() > 20_000
-            || dbf_id <= 0
-            || !(1..=3).contains(&premium)
-        {
+    /// **调用方需自行择机 [`QualityStore::flush`]。**
+    pub fn set(&mut self, dbf_id: i64, premium: i64) -> bool {
+        if dbf_id <= 0 || !(1..=3).contains(&premium) {
             return false;
         }
         let key = dbf_id.to_string();
@@ -502,12 +496,12 @@ mod tests {
         let dir = tempfile::tempdir().expect("临时目录");
         let file = dir.path().join("quality.json");
         let mut store = QualityStore::open(Some(&file), clock());
-        assert!(store.set("deck", 1234, 2));
+        assert!(store.set(1234, 2));
         let QualityFlushStep::Write(job) = store.begin_flush() else {
             panic!("有脏数据就要出落盘作业");
         };
         // 「锁外」写盘期间又学到一张
-        assert!(store.set("deck", 5678, 3));
+        assert!(store.set(5678, 3));
         let written = job.write();
         assert!(store.finish_flush(job.rev(), written));
         assert!(store.is_dirty(), "新学到的那张还没落盘");
@@ -524,7 +518,7 @@ mod tests {
         );
         // 纯内存实例有脏数据却写不出
         let mut mem = QualityStore::open(None, clock());
-        assert!(mem.set("deck", 1, 1));
+        assert!(mem.set(1, 1));
         assert!(matches!(mem.begin_flush(), QualityFlushStep::Blocked));
     }
 
@@ -534,9 +528,9 @@ mod tests {
         let file = dir.path().join("quality.json");
         {
             let mut store = QualityStore::open(Some(&file), clock());
-            assert!(store.set("deck", 1234, 2));
-            assert!(!store.set("deck", 1234, 1), "只升不降");
-            assert!(store.set("deck", 1234, 3));
+            assert!(store.set(1234, 2));
+            assert!(!store.set(1234, 1), "只升不降");
+            assert!(store.set(1234, 3));
             assert!(store.flush());
         }
         assert_eq!(
@@ -544,11 +538,12 @@ mod tests {
             r#"{"version":2,"global":{"1234":3}}"#
         );
         let store = QualityStore::open(Some(&file), clock());
+        assert_eq!(store.get().and_then(|m| m.get("1234").copied()), Some(3));
         assert_eq!(
-            store.get("deck").and_then(|m| m.get("1234").copied()),
-            Some(3)
+            QualityStore::open(None, clock()).get(),
+            None,
+            "空档案返回 None"
         );
-        assert_eq!(store.get("").map(|m| m.len()), None, "空 deckKey 返回 None");
     }
 
     /// 没有 `version` 的档案（按卡组分档的旧格式）不迁移：按 `global` 形状损坏复制留底、记 Corrupt，
@@ -564,11 +559,7 @@ mod tests {
         .to_string();
         std::fs::write(&file, &original).expect("写");
         let mut store = QualityStore::open(Some(&file), clock());
-        assert_eq!(
-            store.get("deck"),
-            None,
-            "旧档案的内容不得被当成合法品质读进来"
-        );
+        assert_eq!(store.get(), None, "旧档案的内容不得被当成合法品质读进来");
         assert!(!store.is_dirty(), "没学到新品质前不重写");
         let issues = store.issues();
         assert_eq!(issues.len(), 1);
@@ -580,7 +571,7 @@ mod tests {
         let backup = dir.path().join("quality.json.corrupt-1768478400000");
         assert_eq!(std::fs::read_to_string(&backup).expect("留底"), original);
         assert!(!store.write_blocked(), "已留底即可写");
-        assert!(store.set("deck", 7, 2));
+        assert!(store.set(7, 2));
         assert!(store.flush());
         assert_eq!(
             std::fs::read_to_string(&file).expect("读回"),
@@ -600,7 +591,7 @@ mod tests {
         let mut store = QualityStore::open(Some(&file), clock());
         assert!(store.write_blocked(), "留底失败即拒写");
         assert_eq!(store.issues()[0].kind, StoreIssueKind::Corrupt);
-        assert!(store.set("deck", 5, 3));
+        assert!(store.set(5, 3));
         assert!(!store.flush());
         assert_eq!(std::fs::read_to_string(&file).expect("读回"), original);
     }
@@ -613,7 +604,7 @@ mod tests {
         let mut store = QualityStore::open(Some(&file), clock());
         assert!(store.issues().is_empty());
         assert!(!store.write_blocked());
-        assert!(store.set("deck", 1, 1));
+        assert!(store.set(1, 1));
         assert!(store.flush());
         assert!(file.exists());
     }
@@ -626,7 +617,7 @@ mod tests {
         std::fs::write(&file, &original).expect("写");
         let mut store = QualityStore::open(Some(&file), clock());
         assert!(store.write_blocked());
-        assert!(store.set("deck", 7, 1), "仍可在内存里学习");
+        assert!(store.set(7, 1), "仍可在内存里学习");
         assert!(!store.flush(), "但绝不落盘");
         assert_eq!(std::fs::read_to_string(&file).expect("读回"), original);
     }
@@ -658,7 +649,7 @@ mod tests {
         std::fs::create_dir(dir.path().join("quality.json.corrupt-1768478400000")).expect("占位");
         let mut store = QualityStore::open(Some(&file), clock());
         assert!(store.write_blocked(), "备份失败即拒写");
-        store.set("deck", 5, 3);
+        store.set(5, 3);
         assert!(!store.flush());
         assert_eq!(std::fs::read_to_string(&file).expect("读回"), original);
     }
