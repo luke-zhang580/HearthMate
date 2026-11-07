@@ -34,32 +34,32 @@
 
 ### 2.1 风格 C（素雅宣纸）与 风格 E（暮云水墨）Token 映射表
 
-所有令牌统一定义于 `src/renderer/styles/tokens.css`，并由 [`crates/hm-contract/src/skin.rs`](../../crates/hm-contract/src/skin.rs) 与 [`crates/hm-ui/src/skin.rs`](../../crates/hm-ui/src/skin.rs) 注入：
+所有令牌统一定义于 `src/renderer/styles/tokens.css`，并由 [`crates/hm-contract/src/skin.rs`](../../crates/hm-contract/src/skin.rs) 与 [`crates/hm-ui/src/skin.rs`](../../crates/hm-ui/src/skin.rs) 注入。下表数值以 [`skin/presets.rs`](../../crates/hm-contract/src/skin/presets.rs) 的 `design_skin`（dusk / alabaster / linked 预设）与 [`skin/vars.rs`](../../crates/hm-contract/src/skin/vars.rs) 的 `design_surfaces` 为准（与 v3 原型一致）；用户自定义皮肤的取值由 `vars.rs` 按同一套规则派生：
 
 | Token 名称 | 风格 C · 素雅宣纸 (`light` 默认) | 风格 E · 暮云水墨 (`dark` 默认) | 用途与派生说明 |
 | :--- | :--- | :--- | :--- |
 | `--hm-base` | `#F4F3EF` | `#181A20` | 主窗页面基底 / 独立面板窗 `body.solo-panel` 背景 |
-| `--hm-base-sidebar` | `#ECEAE3` | `#15171B` | 主窗左侧导航栏 `#sidebar` 底色 |
-| `--hm-base-elevated` | `#E5E2D9` | `#2A2E36` | 分段控件轨道、区块标题 `.sep`、浮起层底色 |
+| `--hm-base-sidebar` | `#ECEAE3` | `#14161B` | 主窗左侧导航栏 `#sidebar` 底色 |
+| `--hm-base-elevated` | `#E5E2D9` | `#262A33` | 分段控件轨道、区块标题 `.sep`、浮起层底色 |
 | `--hm-surface-1` | `#FFFFFF` | `#20242C` | 主窗卡片 `.card`、指标卡 `.metric`、设置行底色 |
-| `--hm-surface-3` | `#F0EEE8` | `#2D313A` | 输入框、`select`、只读代码框底色 |
-| `--hm-surface-rgb` | `250 249 245` | `26 29 35` | 局内悬浮面板玻璃基底 RGB（配合 `--panel-alpha`） |
-| `--hm-row-rgb` | `255 255 255` | `35 39 47` | 局内卡牌行 `.row` 联动底色 RGB |
+| `--hm-surface-3` | `#F0EEE8` | `#2B303B` | 输入框、`select`、只读代码框底色 |
+| `--hm-surface-rgb` | 主窗 `250 249 245` / 悬浮层 `248 247 242` | 主窗 `24 26 32` / 悬浮层 `24 27 34` | 面板玻璃基底 RGB（配合 `--panel-alpha`）；按宿主取 `surface.surface_rgb` / `overlay.surface_rgb`（`vars.rs` `surfaces`） |
+| `--hm-row-rgb` | `255 255 255` | `34 38 48` | 局内卡牌行 `.row` 联动底色 RGB |
 | `--hm-glass` | `rgba(var(--hm-surface-rgb) / max(var(--panel-alpha, .86), .4))` | 同左（浅色基底下 JS 钳制 `--panel-alpha ≥ .55`） | 面板背景，字面下限 `.4` 自证 |
 | `--hm-row-bg` | `rgba(var(--hm-row-rgb) / calc(.55 + .45 * var(--panel-alpha, .86)))` | 同左 | 行底随面板透明度平滑联动 |
-| `--hm-stage-bg` | `rgba(250, 249, 245, 0.94)` | `rgba(24, 27, 33, 0.93)` | 起手留牌 `#mulligan-stage` 与竞技场 `#arena-draft-stage` 数据盒底色 |
-| `--hm-pop-bg` | `rgba(252, 251, 248, 0.98)` | `rgba(32, 36, 44, 0.98)` | `#card-pop`、`.tools-pop`、`#hm-tip` 实心高可读弹层底色 |
+| `--hm-stage-bg` | `rgba(250, 249, 245, 0.94)` | `rgba(24, 27, 34, 0.93)` | 起手留牌 `#mulligan-stage` 与竞技场 `#arena-draft-stage` 数据盒底色 |
+| `--hm-pop-bg` | `rgba(252, 251, 248, 0.98)` | `rgba(28, 32, 40, 0.98)` | `#card-pop`、`.tools-pop`、`#hm-tip` 实心高可读弹层底色 |
 | `--hm-text` | `#1A1917`（浓墨黑） | `#ECEAE4`（亚麻宣纸白） | 一级主文字、核心数值 |
-| `--hm-text-2` | `#57544E`（淡墨灰） | `#A6A39B`（暖云灰） | 二级标签、副标题、`.cnt` 数量文字 |
-| `--hm-text-3` | `#88847B`（碑拓浅灰，≥4.6:1） | `#737069`（松烟暗灰，≥4.9:1） | 三级辅助说明、时间戳、久持回合数 |
-| `--hm-line` | `rgba(26, 25, 23, 0.09)` | `rgba(231, 228, 220, 0.08)` | 常规 1px 分隔线与卡片边框 |
-| `--hm-line-strong` | `rgba(26, 25, 23, 0.17)` | `rgba(231, 228, 220, 0.16)` | 悬浮窗外框、弹层外框、表头强分隔线 |
+| `--hm-text-2` | `#57544E`（淡墨灰） | `#A8A59D`（暖云灰） | 二级标签、副标题、`.cnt` 数量文字 |
+| `--hm-text-3` | `#68645C`（碑拓浅灰，对 `--hm-base` ≥5.3:1） | `#9B9891`（松烟暗灰，对 `--hm-base` ≥6.0:1） | 三级辅助说明、时间戳、久持回合数 |
+| `--hm-line` | `rgba(26, 25, 23, 0.085)` | `rgba(236, 234, 228, 0.075)` | 常规 1px 分隔线与卡片边框 |
+| `--hm-line-strong` | `rgba(26, 25, 23, 0.16)` | `rgba(236, 234, 228, 0.15)` | 悬浮窗外框、弹层外框、表头强分隔线 |
 | `--hm-accent` | `#3568D4`（普鲁士蓝） | `#73A2CC`（暮云青蓝） | 唯一主强调色（选中 / 关联 / 当前回合 / 焦点环） |
 | `--hm-ok` / `-text` | `#237B52` | `#56B886` | 正向状态 / 建议留 / 推荐 / 胜率 ≥56%（恒配 `▲` 或 `✓`） |
 | `--hm-warn` / `-text` | `#B87314` | `#D99B43` | 警告状态 / 需重启 / 可考虑替换 / 回合 ≥55s |
 | `--hm-err` / `-text` | `#C43B3B` | `#DF6C6C` | 错误状态 / 建议换 / 血量 <15 / 胜率 <45%（恒配 `▼`） |
 | `--hm-sample` / `-text` | `#7055B8` | `#A38CE0` | 次要标识：牌库「推测」小签、奥秘标题饰线、获得牌连线、示例数据；R4 之后不再表示样本少，不配 `○` |
-| `--hm-unknown` | `#7A8291` | `#8A93A8` | “未知 / 无数据”语气：首页「系统状态」的未知档、没有统计的留牌徽章（`.mull-adv-none` 虚线框）、键值表里的未知值；U-7 之后不配 `?`，身份隐藏的牌画牌背 |
+| `--hm-unknown` | `#616875` | `#8A93A8` | “未知 / 无数据”语气：首页「系统状态」的未知档、没有统计的留牌徽章（`.mull-adv-none` 虚线框）、键值表里的未知值；U-7 之后不配 `?`，身份隐藏的牌画牌背 |
 
 ### 2.2 字体阶与 0.7× 缩放防崩兜底公式
 
