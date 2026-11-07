@@ -195,36 +195,15 @@ pub fn asset_url(base_uri: &str, name: &str) -> String {
     format!("{dir}assets/skins/{name}")
 }
 
-/// JS `decodeURIComponent`：`%XX` 逐字节还原、结果须是合法 UTF-8；百分号序列不完整或解出非法 UTF-8 时 `None`
-/// （JS 抛 `URIError`）。
-pub fn percent_decode(s: &str) -> Option<String> {
-    let bytes = s.as_bytes();
-    let mut out = Vec::with_capacity(bytes.len());
-    let mut i = 0;
-    while i < bytes.len() {
-        if bytes[i] == b'%' {
-            let pair = bytes.get(i + 1..i + 3)?;
-            let hi = char::from(pair[0]).to_digit(16)?;
-            let lo = char::from(pair[1]).to_digit(16)?;
-            out.push((hi * 16 + lo) as u8);
-            i += 3;
-        } else {
-            out.push(bytes[i]);
-            i += 1;
-        }
-    }
-    String::from_utf8(out).ok()
-}
-
 /// `file:///…` → 资产协议收的文件系统路径（TS `filePathFromFileUrl`）：去掉 `file://`、去掉 Windows 盘符前多余的
-/// `/`、百分号解码；非法百分号序列原样交出去（让资产协议自己 404）。
+/// `/`、按 `decodeURIComponent` 百分号解码（`jsfmt::percent_decode`）；非法百分号序列原样交出去（让资产协议自己 404）。
 pub fn file_path_from_file_url(url: &str) -> String {
     let mut path = url.strip_prefix("file://").unwrap_or(url);
     let b = path.as_bytes();
     if b.len() >= 3 && b[0] == b'/' && b[1].is_ascii_alphabetic() && b[2] == b':' {
         path = &path[1..];
     }
-    percent_decode(path).unwrap_or_else(|| path.to_owned())
+    hm_contract::jsfmt::percent_decode(path).unwrap_or_else(|| path.to_owned())
 }
 
 fn document_base_uri() -> Option<String> {
@@ -896,5 +875,6 @@ mod tests {
         );
         assert_eq!(file_path_from_file_url("file:///x/%zz.png"), "/x/%zz.png");
         assert_eq!(file_path_from_file_url("file:///x/%E7.png"), "/x/%E7.png");
+        assert_eq!(file_path_from_file_url("file:///x/%+F.png"), "/x/%+F.png");
     }
 }

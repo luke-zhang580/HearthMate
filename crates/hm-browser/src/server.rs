@@ -211,25 +211,8 @@ fn request_rel(target: &str) -> Option<String> {
     }
     // 末段是 `.` / `..` 时 URL 规范化后留一个空段（目录），与 Node 一致即可：这里不特别处理
     let joined = segs.join("/");
-    let decoded = percent_decode(&joined)?;
+    let decoded = hm_contract::jsfmt::percent_decode(&joined)?;
     Some(decoded.trim_start_matches('/').to_owned())
-}
-
-fn percent_decode(s: &str) -> Option<String> {
-    let bytes = s.as_bytes();
-    let mut out = Vec::with_capacity(bytes.len());
-    let mut i = 0;
-    while i < bytes.len() {
-        if bytes[i] == b'%' {
-            let hex = s.get(i + 1..i + 3)?;
-            out.push(u8::from_str_radix(hex, 16).ok()?);
-            i += 3;
-        } else {
-            out.push(bytes[i]);
-            i += 1;
-        }
-    }
-    String::from_utf8(out).ok()
 }
 
 /// `path.join(root, rel)` 并确认仍在 root 下（越界 → None）。
@@ -271,6 +254,8 @@ mod tests {
             Some("etc/passwd")
         );
         assert_eq!(request_rel("/bad%zz"), None);
+        // 同 `decodeURIComponent`：带符号的 `%+F` 不是两位十六进制，整条拒收
+        assert_eq!(request_rel("/a%+Fb.js"), None);
         // 同一静态服务的真实草稿端点复用宿主求值；不靠 JS 重写皮肤引擎。
         let root = Path::new(env!("CARGO_MANIFEST_DIR"));
         let server = start(root, 0, false).await.expect("server");
