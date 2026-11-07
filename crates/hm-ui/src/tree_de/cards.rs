@@ -155,7 +155,6 @@ pub(super) fn dynamic_related(v: &Value) -> Result<DynamicRelatedVM, Error> {
         cards: f.req_with("cards", card_lites)?,
         unknown_count: f.opt("unknownCount")?,
         pool_source: f.opt("poolSource")?,
-        preview: f.opt("preview")?,
         branches: f.opt_with("branches", related_branches)?,
         assemble: f.opt_with("assemble", assemble_pool)?,
     })
@@ -181,7 +180,6 @@ pub(super) fn related_branch(v: &Value) -> Result<DynamicRelatedBranchVM, Error>
         label: f.req("label")?,
         cards: f.req_with("cards", card_lites)?,
         pool_source: f.opt("poolSource")?,
-        preview: f.opt("preview")?,
     })
 }
 
@@ -378,7 +376,6 @@ pub(super) fn guess(v: &Value) -> Result<OppGuessCardVM, Error> {
         fabled: f.opt("fabled")?,
         prob: f.opt("prob")?,
         core: f.opt("core")?,
-        unplayable: f.opt("unplayable")?,
         prob_pct: f.opt("probPct")?,
     })
 }
@@ -448,7 +445,6 @@ mod tests {
         guess_card["prob"] = json!(0.6);
         guess_card["probPct"] = json!("60.0%");
         guess_card["core"] = json!(false);
-        guess_card["unplayable"] = json!(false);
         check_tree_with(guess_card, guess);
     }
 }

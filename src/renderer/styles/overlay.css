@@ -2152,10 +2152,6 @@ html[data-locked='true']:not([data-peek='true']) .panel-counters {
   color: var(--hm-err-text);
 }
 
-.mulligan-stat .value.is-empty {
-  color: var(--hm-text-2);
-}
-
 /* ---- 舞台低样本（§4.2 / §6.12，D1-13）：数值不变灰、不降透明 ----
    样本量直接写进格子头行（舞台 pointer-events:none，tip 永远弹不出来）；
    影响值带 ▲▼ 形状通道；舞台下方 .arena-draft-note 写统计模式与样本口径。 */

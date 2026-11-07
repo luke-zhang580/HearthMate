@@ -1,17 +1,10 @@
 //! Candidate costs from observed entities. Never fill a missing COST with printed stats.
 
 use crate::cards_db::{CardData, MechanicFacts};
-use crate::rules::gen_pool::{
-    GenPoolCostSource, GenPoolFilter, GenPoolRelativeCost, GenPoolTargeting,
-};
+use crate::rules::gen_pool::{GenPoolCostSource, GenPoolRelativeCost, GenPoolTargeting};
 use crate::types::{EffectKind, MatchSide};
 
 use super::Tracker;
-
-/// 生成池不附「按当前…预览」的说明（U-7）：`DynamicRelatedVM.preview` 与分支的 `preview` 恒为 `None`。
-pub(super) fn preview(_filter: &GenPoolFilter) -> Option<String> {
-    None
-}
 
 impl Tracker {
     pub(super) fn relative_pool_costs(
@@ -383,23 +376,9 @@ pub(super) fn restrict_costs(
 
 #[cfg(test)]
 mod tests {
-    use super::{preview, restrict_costs};
+    use super::restrict_costs;
     use crate::cards_db::CardData;
-    use crate::rules::gen_pool::{GenPoolFilter, GenPoolRelativeCost};
-
-    /// U7-A-04：按手牌 / 牌库 / 场面现费或当前状态算出的池不再附「触发时可能变化」的预览说明。
-    #[test]
-    fn relative_and_state_pools_carry_no_preview_note() {
-        for json in [
-            serde_json::json!({ "relativeCost": { "source": "handCards" } }),
-            serde_json::json!({ "relativeCost": { "source": "deckSpells" } }),
-            serde_json::json!({ "relativeCost": { "source": "friendlyMinions" } }),
-            serde_json::json!({ "costState": "remainingMana" }),
-        ] {
-            let filter: GenPoolFilter = serde_json::from_value(json).unwrap();
-            assert_eq!(preview(&filter), None, "{filter:?}");
-        }
-    }
+    use crate::rules::gen_pool::GenPoolRelativeCost;
 
     fn costs(
         available: &[i64],

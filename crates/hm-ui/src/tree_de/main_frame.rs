@@ -504,8 +504,7 @@ mod tests {
             "attack": 2, "health": 4, "mechanics": ["TAUNT"], "pos": 1
         });
         check_keys(&lite, crate::tree_de::card_lite, true, "详情卡牌");
-        let branch = json!({"label": "Deck", "cards": [lite], "poolSource": "deck",
-            "preview": "pop.poolPreview.board"});
+        let branch = json!({"label": "Deck", "cards": [lite], "poolSource": "deck"});
         check_keys(
             &branch,
             super::super::cards::related_branch,
@@ -514,7 +513,7 @@ mod tests {
         );
         let dynamic = json!({
             "kind": "genpool", "oracleKind": "tess", "affectKind": "buff", "cards": [lite],
-            "unknownCount": 2, "poolSource": "collectible", "preview": "pop.poolPreview.hand",
+            "unknownCount": 2, "poolSource": "collectible",
             "branches": [branch],
             "assemble": {"gameBuild": "36.6", "notice": "Known components", "components": {
                 "CARD": {"en": ["One", "Two"], "zh": ["甲", "乙"]}
@@ -603,7 +602,7 @@ mod tests {
         check_keys(
             &json!({"cardId":"GUESS", "name":"Guess", "cost":3, "type":"MINION",
             "rarity":"RARE", "attack":2, "health":4, "mechanics":["REWIND"], "pos":1,
-            "seen":false, "fabled":true, "prob":0.5, "core":true, "unplayable":false, "probPct":"50%"}),
+            "seen":false, "fabled":true, "prob":0.5, "core":true, "probPct":"50%"}),
             super::super::cards::guess,
             true,
             "推测牌完整字段",

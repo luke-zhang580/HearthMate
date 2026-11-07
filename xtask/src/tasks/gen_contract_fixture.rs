@@ -1195,7 +1195,6 @@ const STATE_TEMPLATE: &str = r##"{
         "seen": true,
         "prob": 0.62,
         "core": true,
-        "unplayable": false,
         "probPct": "62.0%",
         "fabled": true
       }
@@ -2523,7 +2522,6 @@ const STATE_TEMPLATE: &str = r##"{
           "keepWr": 52.25,
           "trusted": true,
           "tone": "keep",
-          "lowSample": false,
           "advice": {
             "key": "status.row.text",
             "vars": {
@@ -2828,7 +2826,6 @@ const STATE_TEMPLATE: &str = r##"{
         {
           "cardId": "CS2_029",
           "recommended": true,
-          "lowData": true,
           "tip": {
             "key": "status.row.text",
             "vars": {

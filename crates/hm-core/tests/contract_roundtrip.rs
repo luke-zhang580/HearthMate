@@ -155,7 +155,6 @@ fn dynamic_related_title_key_roundtrips() {
         "cards": [],
         "unknownCount": 2,
         "poolSource": "collectible",
-        "preview": "pop.preview",
         "branches": [],
         "assemble": serde_json::to_value(AssemblePoolVM::default()).expect("序列化"),
     });
@@ -903,9 +902,8 @@ fn literal_enums_roundtrip_every_value() {
             ArenaStatTone::ImpactPos,
             ArenaStatTone::ImpactNeg,
             ArenaStatTone::ImpactMid,
-            ArenaStatTone::Empty,
         ],
-        &["impact-pos", "impact-neg", "impact-mid", "is-empty"],
+        &["impact-pos", "impact-neg", "impact-mid"],
     );
     // WASM 批 4（w4-host-opppanel，O-02）：对手手牌来源 / 入手回合、墓地机制池、场面关键词、副标题 chip
     {

@@ -4,11 +4,10 @@ use serde::{Deserialize, Serialize};
 
 use crate::macros::contract;
 
-/// `MatchMulliganCard.advice`：调度那一刻云端留牌数据给出的建议。
+/// 留牌率给出的建议：≥55 建议留、≤45 建议换、其余中性。
 ///
-/// 口径与悬浮层留牌徽章同源（`src/shared/overlay/panel.ts` 的 `mullKeepTone` /
-/// `mullKeepAdviceTrusted`）：留牌率 ≥55 建议留、≤45 建议换、其余中性；数据不可信（演示样本 /
-/// 跨原型聚合 / 未标可靠 / 无样本数 / 非切片补回）时不给建议。
+/// 悬浮层留牌格有留牌率就给；写进调度记录（`MatchMulliganCard.advice`）的只在数据可信时给
+/// （演示样本 / 跨原型聚合 / 未标可靠 / 无样本数 / 非切片补回都不算可信）。
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
 #[cfg_attr(feature = "ts-export", derive(ts_rs::TS))]
 pub enum MulliganAdvice {

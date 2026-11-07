@@ -260,7 +260,6 @@ fn mulligan_card(v: &Value) -> Result<MulliganStageCardVM, Error> {
         keep_wr: f.opt("keepWr")?,
         trusted: f.req("trusted")?,
         tone: f.opt("tone")?,
-        low_sample: f.req("lowSample")?,
         advice: f.req("advice")?,
         keep_text: f.req("keepText")?,
         wr_text: f.req("wrText")?,
@@ -337,7 +336,7 @@ mod tests {
     fn overlay_vm_subtrees_decode_like_the_derive() {
         let text = json!({"key": "overlay.oppHandMarkTurn", "vars": {"n": {"raw": "3"}}});
         let cell = json!({"cardId": "CS2_029", "name": "火球术", "pos": 2, "keepPct": 61.5,
-            "keepWr": 52.25, "trusted": true, "tone": "keep", "lowSample": false,
+            "keepWr": 52.25, "trusted": true, "tone": "keep",
             "advice": {"key": "overlay.mullAdvKeep"}, "keepText": {"raw": "61.5%"},
             "wrText": {"raw": "52.3%"}, "sample": {"raw": "1.2k"}, "tip": {"raw": "火球术"}});
         let chip = json!({"turn": text, "badge": "stolen", "prepared": true, "cost": 3,
@@ -350,7 +349,7 @@ mod tests {
                 "solo": {"deckPhase": "waiting", "bg": false, "arena": true},
                 "autoExpand": ["secrets", "myHand"],
                 "mulligan": {"cards": [cell, {"cardId": "X", "name": "X", "trusted": false,
-                    "lowSample": true, "advice": {"raw": "—"}, "keepText": {"raw": "—"},
+                    "advice": {"raw": "—"}, "keepText": {"raw": "—"},
                     "wrText": {"raw": "—"}}], "withHead": true, "miss": {"key": "overlay.mullMiss"}},
                 "handMarkers": {"compact": true, "chips": [chip, {"turn": {}}]}}),
             overlay_vm,

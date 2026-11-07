@@ -92,7 +92,6 @@ pub(super) const fn stat_tone_class(tone: ArenaStatTone) -> &'static str {
         ArenaStatTone::ImpactPos => "impact-pos",
         ArenaStatTone::ImpactNeg => "impact-neg",
         ArenaStatTone::ImpactMid => "impact-mid",
-        ArenaStatTone::Empty => "is-empty",
     }
 }
 
@@ -474,23 +473,18 @@ mod tests {
             stat("arena.offerDrawnImpactLabel", drawn, Some(drawn_tone)),
             stat(
                 "arena.offerDeckImpactLabel",
-                "—",
-                Some(ArenaStatTone::Empty),
+                "-0.40",
+                Some(ArenaStatTone::ImpactNeg),
             ),
             stat("arena.offerPickRateLabel", "40.0%", None),
-            stat(
-                "arena.offerPickRateHighLabel",
-                "—",
-                Some(ArenaStatTone::Empty),
-            ),
+            stat("arena.offerPickRateHighLabel", "12.5%", None),
         ]
     }
 
-    fn card(id: &str, recommended: bool, low: bool, package: Option<&str>) -> ArenaDraftWidgetVM {
+    fn card(id: &str, recommended: bool, package: Option<&str>) -> ArenaDraftWidgetVM {
         ArenaDraftWidgetVM {
             card_id: id.to_owned(),
             recommended,
-            low_data: low,
             tip: UiText::raw(format!("{id} · 入组胜率")),
             sample: Some(UiText::with_vars(
                 "meta.sampleN",
@@ -508,14 +502,13 @@ mod tests {
             ArenaStatTone::ImpactPos,
             ArenaStatTone::ImpactNeg,
             ArenaStatTone::ImpactMid,
-            ArenaStatTone::Empty,
         ] {
             let wire = serde_json::to_value(tone).expect("序列化");
             assert_eq!(wire.as_str(), Some(stat_tone_class(tone)));
         }
     }
 
-    /// TS `appendArenaStat`：value 类 = `value` + 色阶；正 ▲ 负 ▼，零与空不补形状；没有色阶只有 `value`。
+    /// TS `appendArenaStat`：value 类 = `value` + 色阶；正 ▲ 负 ▼，零不补形状；没有色阶只有 `value`。
     #[test]
     fn stat_cells_carry_tone_class_and_shape() {
         let tr = tr_with(ZH);
@@ -547,11 +540,6 @@ mod tests {
             &stat("x", "0.00", Some(ArenaStatTone::ImpactMid)),
         );
         assert_eq!((mid.class.as_str(), mid.shape), ("value impact-mid", None));
-        let empty = stat_cell(tr, "zh-CN", &stat("x", "—", Some(ArenaStatTone::Empty)));
-        assert_eq!(
-            (empty.class.as_str(), empty.shape),
-            ("value is-empty", None)
-        );
         let plain = stat_cell(tr, "zh-CN", &stat("x", "40.0%", None));
         assert_eq!((plain.class.as_str(), plain.shape), ("value", None));
     }
@@ -564,9 +552,9 @@ mod tests {
         let vm = ArenaDraftStageVM {
             kind: ArenaDraftStageKind::Offer,
             cards: vec![
-                card("LEG_A", false, false, Some("52.3 / 47.0")),
-                card("LEG_B", true, false, Some("57.0 / 56.0")),
-                card("LEG_C", false, false, Some("54.5 / 54.0 · 2/3")),
+                card("LEG_A", false, Some("52.3 / 47.0")),
+                card("LEG_B", true, Some("57.0 / 56.0")),
+                card("LEG_C", false, Some("54.5 / 54.0 · 2/3")),
             ],
             with_head: true,
             note: Some(UiText::raw("地下竞技场 · 全职业样本")),
@@ -619,16 +607,16 @@ mod tests {
     #[test]
     fn low_sample_head_rows() {
         let tr = tr_with(ZH);
-        let mut low = card("LOOT_062", false, true, None);
+        let mut low = card("LOOT_062", false, None);
         low.sample = Some(UiText::with_vars(
             "meta.sampleN",
             [("n", UiText::raw("5.9k"))],
         ));
-        let mut bare = card("CS2_033", false, false, None);
+        let mut bare = card("CS2_033", false, None);
         bare.sample = None;
         let mut vm = ArenaDraftStageVM {
             kind: ArenaDraftStageKind::Offer,
-            cards: vec![card("CS2_029", false, false, None), bare, low],
+            cards: vec![card("CS2_029", false, None), bare, low],
             with_head: true,
             ..ArenaDraftStageVM::default()
         };
@@ -721,7 +709,7 @@ mod tests {
             StageBody::Miss(String::new())
         );
 
-        let mut silent = card("X", false, false, None);
+        let mut silent = card("X", false, None);
         silent.tip = UiText::raw("");
         assert_eq!(
             widget(tr, "zh-CN", &silent, false).tip,

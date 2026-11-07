@@ -319,7 +319,7 @@ mod tests {
         Some(UiText::with_vars("meta.sampleN", [("n", UiText::raw(n))]))
     }
 
-    /// 三格：可信、样本少（R4：有数值照常显示，不挂 ○、不置灰）、两项都没有。
+    /// 三格：可信、不可信（样本少；R4：有数值照常显示，不挂 ○、不置灰）、两项都没有。
     fn three_cells() -> [MulliganStageCardVM; 3] {
         let trusted = MulliganStageCardVM {
             card_id: "CS2_029".to_owned(),
@@ -340,7 +340,6 @@ mod tests {
             name: "水元素".to_owned(),
             pos: Some(2),
             keep_pct: Some(50.0),
-            low_sample: true,
             tone: Some(MulliganAdvice::Mid),
             advice: UiText::key("overlay.mullAdvMid"),
             keep_text: UiText::raw("50%"),

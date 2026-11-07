@@ -703,10 +703,6 @@ mod guess_tests {
         let c = &guess[3];
         assert!(c.seen);
         assert_eq!(c.prob, None, "已见的牌不给概率");
-        assert!(
-            guess.iter().all(|c| c.unplayable.is_none()),
-            "7 费超出下回合 4 费也不标「下回合打不出」"
-        );
     }
 
     #[test]
@@ -795,9 +791,7 @@ mod guess_tests {
         assert_eq!(vm.archetype.as_ref().and_then(|a| a.history_games), None);
         let guess = vm.guess.expect("核心牌列表");
         assert_eq!(guess.len(), 2);
-        assert!(guess
-            .iter()
-            .all(|c| c.prob.is_none() && c.unplayable.is_none()));
+        assert!(guess.iter().all(|c| c.prob.is_none()));
         assert!(guess[0].seen && !guess[1].seen);
     }
 }

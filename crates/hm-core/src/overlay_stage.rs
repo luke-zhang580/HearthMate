@@ -625,7 +625,7 @@ mod tests {
                 Some("overlay.mullAdvMid")
             ]
         );
-        assert!(vm.cards.iter().all(|c| c.trusted && !c.low_sample));
+        assert!(vm.cards.iter().all(|c| c.trusted));
         assert_eq!(vm.cards[0].keep_text, UiText::raw("55%"));
         assert_eq!(vm.cards[0].keep_pct, Some(55.0));
         // 没有留牌胜率：那一格是空文案，不写占位
@@ -642,7 +642,7 @@ mod tests {
             stage(&meta, &sources, sample, aggregate).cards[0].clone()
         };
         let untrusted = |c: &MulliganStageCardVM| {
-            assert!(!c.trusted && !c.low_sample, "{c:?}");
+            assert!(!c.trusted, "{c:?}");
             assert_eq!(c.tone, Some(MulliganAdvice::Keep), "色阶照常：{c:?}");
             assert_eq!(
                 c.advice,
@@ -690,7 +690,7 @@ mod tests {
             "mullWr": 48.0, "mullWrN": 3, "mullWrReliable": false,
         }});
         let c = stage(&wr_thin, &Value::Null, false, false).cards[0].clone();
-        assert!(c.trusted && !c.low_sample, "{c:?}");
+        assert!(c.trusted, "{c:?}");
         assert_eq!((c.keep_wr, c.wr_text), (Some(48.0), UiText::raw("48%")));
     }
 
@@ -710,7 +710,7 @@ mod tests {
             ("A1", "甲", Some(1)),
             "卡位照旧，与游戏换牌位对齐"
         );
-        assert!(!a.trusted && !a.low_sample && a.tone.is_none());
+        assert!(!a.trusted && a.tone.is_none());
         assert_eq!((a.keep_pct, a.keep_wr), (None, None));
         assert_eq!(
             (&a.advice, &a.keep_text, &a.wr_text),
@@ -750,7 +750,7 @@ mod tests {
         assert_eq!(
             wire,
             json!({
-                "cardId": "A1", "name": "甲", "pos": 1, "trusted": false, "lowSample": false,
+                "cardId": "A1", "name": "甲", "pos": 1, "trusted": false,
                 "advice": {}, "keepText": {}, "wrText": {},
             })
         );

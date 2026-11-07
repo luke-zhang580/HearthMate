@@ -729,8 +729,6 @@
   "pop.genPoolAll": "All",
   "pop.genPoolEmpty": "No collectible cards match in this format",
   "pop.genPoolSearch": "Search by name",
-  "pop.poolPreview.hand": "Preview based on the current hand; the state may change before the effect triggers.",
-  "pop.poolPreview.board": "Preview based on the current board; the state may change before the effect triggers.",
   "pop.genPoolPrev": "Prev",
   "pop.genPoolNext": "Next",
   "pop.genPoolPage": "{page}/{pages}",

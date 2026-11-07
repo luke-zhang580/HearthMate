@@ -86,9 +86,6 @@ pub enum ArenaStatTone {
     /// 影响值恰为 0
     #[serde(rename = "impact-mid")]
     ImpactMid,
-    /// 没有值（写「—」）
-    #[serde(rename = "is-empty")]
-    Empty,
 }
 
 arena_draft_contract! {
@@ -96,7 +93,7 @@ arena_draft_contract! {
     pub struct ArenaDraftStatVM {
         /// 格标签（`.label`）
         pub label: UiText,
-        /// 格数值（`.value`）：宿主已格式化（`1.25` / `-0.40` / `71.0%`），没有值时为 `—`
+        /// 格数值（`.value`）：宿主已格式化（`1.25` / `-0.40` / `71.0%`）；没有值的格整格不出
         pub value: String,
         /// 数值的类名；缺省 = 不挂类名
         #[serde(skip_serializing_if = "Option::is_none")]
@@ -111,9 +108,7 @@ arena_draft_contract! {
         pub card_id: String,
         /// 推荐：`.arena-offer-best` + 「推荐」胶囊
         pub recommended: bool,
-        /// 入组样本少（数据层判定；界面照常显示数值，不据此加标记）
-        pub low_data: bool,
-        /// 整块的悬停提示：名字 · 胜率口径 · 胜率 · 样本 · 打出胜率 · 高胜选率差 · 选后卡组 · 评分 · 卡组修正 · 同族 · 样本少说明 · 整组分
+        /// 整块的悬停提示：名字 · 胜率口径 · 胜率 · 样本 · 打出胜率 · 高胜选率差 · 选后卡组 · 评分 · 卡组修正 · 同族 · 整组分
         pub tip: UiText,
         /// 格头行左「样本 2.4k」；本张没有样本量或三张都不出格头行时缺省
         #[serde(skip_serializing_if = "Option::is_none")]
@@ -133,7 +128,7 @@ arena_draft_contract! {
         pub kind: ArenaDraftStageKind,
         /// kind = offer：三张父卡，从左到右（去掉礼包子卡后的前三张）；其余为空
         pub cards: Vec<ArenaDraftWidgetVM>,
-        /// kind = offer：三格都出格头行（任一张有样本量或样本少；保持三格行高一致）
+        /// kind = offer：三格都出格头行（任一张有样本量；保持三格行高一致）
         pub with_head: bool,
         /// kind = offer：舞台下方注记（`.arena-draft-note`）：统计模式 · 样本口径；两项都没有时缺省
         #[serde(skip_serializing_if = "Option::is_none")]
@@ -236,7 +231,6 @@ mod tests {
             (ArenaStatTone::ImpactPos, "impact-pos"),
             (ArenaStatTone::ImpactNeg, "impact-neg"),
             (ArenaStatTone::ImpactMid, "impact-mid"),
-            (ArenaStatTone::Empty, "is-empty"),
         ];
         for (tone, want) in tones {
             assert_eq!(serde_json::to_value(tone).expect("序列化"), want);

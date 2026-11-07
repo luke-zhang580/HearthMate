@@ -4894,7 +4894,6 @@ mod tests {
         // 云端来源 + 跨原型聚合：不可信，数值、建议与色阶照常，不挂 ○、不写原因（多键回查命中 CORE_B2）
         let b = &stage["cards"][1];
         assert_eq!(b["trusted"], json!(false), "{b}");
-        assert_eq!(b["lowSample"], json!(false), "{b}");
         assert_eq!(b["keepText"]["raw"], json!("40%"), "{b}");
         assert_eq!(b["advice"]["key"], json!("overlay.mullAdvSwap"), "{b}");
         assert_eq!(b["tone"], json!("swap"), "{b}");

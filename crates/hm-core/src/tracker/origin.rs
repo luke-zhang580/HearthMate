@@ -411,7 +411,8 @@ impl Tracker {
     }
 
     /// Exact historical candidate identities, independent of whether the query
-    /// card can trigger again (Rommath's once-per-game state remains unknown).
+    /// card can trigger again: `dynamic_related_for` already hides the pool once
+    /// `once_per_game_used` confirms that side used it (U-8).
     pub(super) fn origin_history_cards(
         &self,
         side: MatchSide,

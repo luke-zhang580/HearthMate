@@ -2687,7 +2687,6 @@ mod tests {
             label: label.to_owned(),
             cards: vec![card("A", 1)],
             pool_source: None,
-            preview: None,
         };
         let mut genpool = DynamicRelatedVM {
             kind: DynamicRelatedKind::Genpool,
@@ -2869,7 +2868,6 @@ mod tests {
             label: label.to_owned(),
             cards: vec![card("A", 1)],
             pool_source: None,
-            preview: None,
         };
         dy.branches = Some(vec![branch("selfDraws"), branch("oppDraws")]);
         let labels: Vec<&str> = drawpool_branches(&dy)
@@ -3146,7 +3144,6 @@ mod tests {
                 dynamic: Some(DynamicRelatedVM {
                     cards: vec![card("A", 1)],
                     pool_source: Some(PoolSource::Hand),
-                    preview: Some("p.hand".into()),
                     unknown_count: Some(2),
                     ..DynamicRelatedVM::default()
                 }),
@@ -3164,11 +3161,9 @@ mod tests {
                         label: "mine".to_owned(),
                         cards: vec![card("B", 2), card("C", 3)],
                         pool_source: Some(PoolSource::Died),
-                        preview: None,
                     }]),
                     cards: vec![card("A", 1)],
                     pool_source: Some(PoolSource::Hand),
-                    preview: root.dynamic().unwrap().preview.clone(),
                     ..DynamicRelatedVM::default()
                 }),
                 ..CardDetailVM::default()
@@ -3183,7 +3178,6 @@ mod tests {
         let mut marked = branched.clone();
         let dy = Arc::make_mut(&mut marked.detail).dynamic.as_mut().unwrap();
         dy.unknown_count = Some(0);
-        dy.branches.as_mut().unwrap()[0].preview = Some("p.board".into());
         assert_eq!(marked.backs(), None, "0 张不画背面牌");
         Arc::make_mut(&mut marked.detail).dynamic_parts = Some(
             [root.dynamic().unwrap(), marked.dynamic().unwrap()]
@@ -3202,7 +3196,7 @@ mod tests {
         assert_eq!(
             Some(&*marked.detail),
             decoded.as_ref(),
-            "optional preview must survive the Value decoder"
+            "dynamic parts must survive the Value decoder"
         );
         for (part, expected) in [(0, Some(2)), (1, None)] {
             marked.part = Some(part);

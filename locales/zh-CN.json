@@ -729,8 +729,6 @@
   "pop.genPoolAll": "全部",
   "pop.genPoolEmpty": "当前格式下没有符合条件的可收藏牌",
   "pop.genPoolSearch": "搜索名称",
-  "pop.poolPreview.hand": "按当前手牌预览；触发时状态可能变化。",
-  "pop.poolPreview.board": "按当前场面预览；触发时状态可能变化。",
   "pop.genPoolPrev": "上一页",
   "pop.genPoolNext": "下一页",
   "pop.genPoolPage": "{page}/{pages}",

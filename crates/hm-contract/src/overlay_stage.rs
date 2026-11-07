@@ -49,14 +49,12 @@ stage_contract! {
         pub keep_wr: Option<f64>,
         /// 留牌数据可当建议：非演示、非跨原型聚合、标了可靠、有样本数、不是从非切片总表补回的
         pub trusted: bool,
-        /// 留牌色阶（可信时才给）：keep 为留牌率 ≥55、swap 为 ≤45、其余 mid；keep 的格子挂「推荐」
+        /// 留牌色阶（有留牌率就给，可不可信只看 `trusted`）：keep 为留牌率 ≥55、swap 为 ≤45、其余 mid；keep 的格子挂「推荐」
         #[serde(skip_serializing_if = "Option::is_none")]
         pub tone: Option<MulliganAdvice>,
-        /// 有留牌数据但不可信：徽章前挂 ○（sample 形状），数值照常显示
-        pub low_sample: bool,
-        /// 徽章文案：可信时为建议留 / 建议换 / 均可，不可信时写原因（示例 / 聚合数据 / 样本不足），无数据为无统计
+        /// 徽章文案：有留牌率时为建议留 / 建议换 / 均可，无留牌数据为空文案
         pub advice: UiText,
-        /// 留牌率格的数值（如 55.3%；无数据为 —）
+        /// 留牌率格的数值（如 55.3%；无数据为空文案）
         pub keep_text: UiText,
         /// 留牌胜率格的数值（同上）
         pub wr_text: UiText,
@@ -175,7 +173,6 @@ mod tests {
         assert_eq!(v["cardId"], "CS2_029");
         assert_eq!(v["keepPct"], 61.5);
         assert_eq!(v["tone"], "keep");
-        assert_eq!(v["lowSample"], false);
         assert_eq!(v["keepText"]["raw"], "61.5%");
         for absent in ["pos", "keepWr", "sample", "tip"] {
             assert!(v.get(absent).is_none(), "缺省的 {absent} 不写出：{v}");

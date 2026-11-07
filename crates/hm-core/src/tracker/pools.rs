@@ -756,7 +756,6 @@ impl Tracker {
             label: label.into(),
             cards: cards.iter().map(CardData::to_lite).collect(),
             pool_source: None,
-            preview: None,
         })
         .collect();
         Some(Some(DynamicRelatedVM {
@@ -809,7 +808,6 @@ impl Tracker {
                     cards: cards.iter().map(CardData::to_lite).collect(),
                     // 分支各有来源（`TIME_432` 我方 / 对手牌库），不能丢（IR-A2-07）
                     pool_source: b.filter.source.map(pool_source_of),
-                    preview: super::relative_pools::preview(&b.filter),
                 });
             }
             let first = out.first()?.clone();
@@ -817,7 +815,6 @@ impl Tracker {
                 kind: DynamicRelatedKind::Genpool,
                 cards: first.cards,
                 pool_source: first.pool_source,
-                preview: first.preview,
                 branches: Some(out),
                 unknown_count: unknown.count(),
                 ..DynamicRelatedVM::default()
@@ -833,7 +830,6 @@ impl Tracker {
             kind: DynamicRelatedKind::Genpool,
             cards: cards.iter().map(CardData::to_lite).collect(),
             pool_source: filter.source.map(pool_source_of),
-            preview: super::relative_pools::preview(filter),
             unknown_count: unknown.count(),
             ..DynamicRelatedVM::default()
         })

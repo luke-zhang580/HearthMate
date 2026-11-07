@@ -154,7 +154,6 @@ fn hero_stage_vm(
             ArenaDraftWidgetVM {
                 card_id: c.card_id.clone(),
                 recommended: c.recommended == Some(true),
-                low_data: false,
                 tip: UiText::join(tip, SEP),
                 sample: c
                     .n
@@ -196,7 +195,6 @@ fn widget_vm(card: &ArenaOfferCard, with_head: bool) -> ArenaDraftWidgetVM {
     ArenaDraftWidgetVM {
         card_id: card.card_id.clone(),
         recommended: card.recommended == Some(true),
-        low_data: false,
         tip: UiText::join(tip, SEP),
         // 格头左：舞台穿透、tip 弹不出，样本量直接写进格子（大样本压成 2.4k）
         sample: card
@@ -972,10 +970,6 @@ mod tests {
         assert_eq!(stage.kind, ArenaDraftStageKind::Offer);
         assert_eq!(stage.cards.len(), 3, "三选一舞台没出来");
         assert!(stage.with_head, "三格里有一格要头行就三格都出");
-        assert!(
-            stage.cards.iter().all(|w| !w.low_data),
-            "入组样本少不挂标记"
-        );
         let low = &stage.cards[2];
         assert_eq!(
             low.sample.as_ref().map(zh_render),
@@ -1054,7 +1048,7 @@ mod tests {
             .cards
             .iter()
             .flat_map(|w| &w.stats)
-            .all(|c| c.tone != Some(ArenaStatTone::Empty) && c.value != "—");
+            .all(|c| c.value != "—");
         assert!(no_placeholder);
         // 舞台下方注记：统计模式 + 样本口径
         let note = zh_render(stage.note.as_ref().expect("舞台下方没有注记"));

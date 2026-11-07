@@ -1406,7 +1406,6 @@
         "seen": true,
         "prob": 0.62,
         "core": true,
-        "unplayable": false,
         "probPct": "62.0%",
         "fabled": true
       }
@@ -3049,7 +3048,6 @@
           "keepWr": 52.25,
           "trusted": true,
           "tone": "keep",
-          "lowSample": false,
           "advice": {
             "key": "status.row.text",
             "vars": {
@@ -3354,7 +3352,6 @@
         {
           "cardId": "CS2_029",
           "recommended": true,
-          "lowData": true,
           "tip": {
             "key": "status.row.text",
             "vars": {

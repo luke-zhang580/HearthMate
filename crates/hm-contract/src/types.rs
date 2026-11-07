@@ -597,9 +597,6 @@ contract! {
         /// 原型核心牌（否则是本机历史学到的常见牌）
         #[serde(default, skip_serializing_if = "Option::is_none")]
         pub core: Option<bool>,
-        /// 按基础费用，对手下回合法力不够打出（未计减费 / 过载）
-        #[serde(default, skip_serializing_if = "Option::is_none")]
-        pub unplayable: Option<bool>,
         /// 推测概率的上屏文案（WASM 批 4 O-01，与 `CardVM.drawOdds` 同一份一位小数百分比）：未见、有 `prob`、
         /// 且这一段是推测（未导入卡组、至少一张给了 `prob`）时给
         #[serde(default, skip_serializing_if = "Option::is_none")]
@@ -960,9 +957,6 @@ contract! {
         /// 本分支的取材来源（标题与空态跟着分支走，IR-A2-07）
         #[serde(skip_serializing_if = "Option::is_none")]
         pub pool_source: Option<PoolSource>,
-        /// 当前状态预览说明的本地化键；候选不是最终触发结果。
-        #[serde(skip_serializing_if = "Option::is_none")]
-        pub preview: Option<String>,
     }
 }
 
@@ -1000,9 +994,6 @@ contract! {
         pub unknown_count: Option<i64>,
         #[serde(skip_serializing_if = "Option::is_none")]
         pub pool_source: Option<PoolSource>,
-        /// 当前状态预览说明的本地化键，与分支说明各自独立。
-        #[serde(skip_serializing_if = "Option::is_none")]
-        pub preview: Option<String>,
         #[serde(skip_serializing_if = "Option::is_none")]
         pub branches: Option<Vec<DynamicRelatedBranchVM>>,
         #[serde(skip_serializing_if = "Option::is_none")]
