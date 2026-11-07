@@ -307,8 +307,8 @@ impl SnippetCapture {
         self.observe_events(events, session_key);
     }
 
-    /// 只有事件、没有对应行（解析器批尾 `end_batch_into` 定夺的开局）。
-    pub fn observe_events(&mut self, events: &[PowerEvent], session_key: &str) {
+    /// 刚喂进来的那一行解析出的事件：开局（新建 / 接续片段）、模式、结算。
+    fn observe_events(&mut self, events: &[PowerEvent], session_key: &str) {
         if session_key.is_empty() {
             return;
         }
@@ -1317,9 +1317,6 @@ mod tests {
             parser.handle_line_into(line, &mut events);
             cap.observe_line(line, &events[before..], SESSION);
         }
-        let before = events.len();
-        parser.end_batch_into(&mut events);
-        cap.observe_events(&events[before..], SESSION);
         let snip = cap
             .claim(&key("21:37:31.5476207"))
             .expect("按首个 CREATE_GAME 的时刻认领");

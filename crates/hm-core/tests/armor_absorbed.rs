@@ -26,7 +26,6 @@ fn parse(text: &str, chunk: usize) -> Vec<PowerEvent> {
         for line in batch {
             p.handle_line_into(line, &mut events);
         }
-        p.end_batch_into(&mut events);
     }
     events
 }

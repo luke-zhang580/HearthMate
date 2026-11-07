@@ -38,7 +38,6 @@ fn bg_game(t: &mut Tracker, minions: &str) -> PowerLogParser {
     let mut p = PowerLogParser::new();
     let mut evs = header(&mut p);
     parse(&mut p, &mut evs, "Game", "GameType=GT_BATTLEGROUNDS");
-    p.end_batch_into(&mut evs);
     evs.extend([
         PowerEvent::GameMeta {
             build_number: None,

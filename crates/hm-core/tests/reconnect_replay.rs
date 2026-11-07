@@ -258,14 +258,13 @@ fn pw(s: &str) -> String {
     format!("{P}{s}")
 }
 
-/// 一批行过一个新解析器（批尾 `end_batch_into`，与宿主同口径）。
+/// 一批行过一个新解析器（逐行 `handle_line_into`，与宿主同口径）。
 fn parse(lines: &[String]) -> Vec<PowerEvent> {
     let mut parser = PowerLogParser::new();
     let mut out = Vec::new();
     for l in lines {
         parser.handle_line_into(l, &mut out);
     }
-    parser.end_batch_into(&mut out);
     out
 }
 

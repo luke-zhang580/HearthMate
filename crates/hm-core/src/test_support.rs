@@ -10,7 +10,7 @@
 //! | [`dbf_lookup`](MapCardsDb::dbf_lookup) | 开：按 `dbf_id` 线性查 | 关：`get_by_dbf` 恒 `None` |
 //! | [`class_lookup`](MapCardsDb::class_lookup) | 关：`class_of` 恒 `None` | 取 `get_by_alias(id).card_class` |
 //! | [`secrets_by_mechanic`](MapCardsDb::secrets_by_mechanic) | [`SecretPoolRule::Empty`]：奥秘池为空 | [`SecretPoolRule::AllMechanic`]：卡库里全部带 `SECRET` 机制的牌，不分职业；[`SecretPoolRule::ByClassAndFormat`]：按职业匹配 + 赛制过滤（IR-G2-05：从布尔开关扩成三态，收编 `secrets_counters.rs` 手抄的 `TinyDb`） |
-//! | [`gen_pool`](MapCardsDb::gen_pool) | 关：生成池为空 | 可收藏 + [`card_matches_gen_pool`]，按（费用，卡名字节序）排序；不做格式白名单、去重与生成限制（见该方法注释） |
+//! | [`gen_pool`](MapCardsDb::gen_pool) | 关：生成池为空 | 可收藏 + [`card_matches_gen_pool`]，按（费用，[`compare_card_name`] 卡名序）排序；不做格式白名单、去重与生成限制（见该方法注释） |
 //! | [`dark_gifts`](MapCardsDb::dark_gifts) | 空 | `is_dark_gift` 命中列表里的 id |
 //! | [`standard_sets`](MapCardsDb::standard_sets) | `true` | `is_standard_set` 的恒定答案 |
 //! | [`bg_pool`](MapCardsDb::bg_pool) | [`BgPoolRule::Empty`] | 战棋随从池按 `techLevel` 分桶的口径 |
@@ -26,9 +26,10 @@ use std::sync::Arc;
 
 use crate::card_id::card_id_lookup_keys;
 use crate::cards_db::{
-    BgCard, BgMinionPool, CardData, CardPoolFormat, CardsDb, MechanicFacts, RelatedGroups,
-    SUPPLEMENT_ACTIONS, SUPPLEMENT_TAGS,
+    format_allows, BgCard, BgMinionPool, CardData, CardPoolFormat, CardsDb, MechanicFacts,
+    RelatedGroups, SUPPLEMENT_ACTIONS, SUPPLEMENT_TAGS,
 };
+use crate::collate::compare_card_name;
 use crate::rules::gen_pool::{card_matches_gen_pool, gen_pool_card_of, GenPoolFilter};
 
 /// 战棋随从池（`bg_minions_by_tier`）的口径。
@@ -52,10 +53,10 @@ pub enum SecretPoolRule {
     Empty,
     /// 卡库里全部带 `SECRET` 机制的牌，不分职业 / 赛制（原布尔开关 `true` 的口径）。
     AllMechanic,
-    /// 按职业精确匹配 + 赛制过滤：`VANILLA` 系列只在 [`CardPoolFormat::Classic`] 下出现，
-    /// [`CardPoolFormat::Standard`] / [`CardPoolFormat::Arena`] 各自只认自己的系列白名单，
-    /// [`CardPoolFormat::Wild`] 与 `Classic`（非 VANILLA）不设白名单，[`CardPoolFormat::None`]
-    /// 恒不命中。
+    /// 按职业精确匹配 + 赛制过滤（生产同一份 [`format_allows`]）：`VANILLA` 系列只在
+    /// [`CardPoolFormat::Classic`] 下出现，[`CardPoolFormat::Standard`] / [`CardPoolFormat::Arena`]
+    /// 各自只认自己的系列白名单，[`CardPoolFormat::Wild`] 与 `Classic`（非 VANILLA）不设白名单，
+    /// [`CardPoolFormat::None`] 恒不命中；不可生成系列有意不排除（这里的卡库是测试自己造的）。
     ByClassAndFormat {
         standard_sets: Vec<String>,
         arena_sets: Vec<String>,
@@ -186,28 +187,25 @@ impl CardsDb for MapCardsDb {
                 .values()
                 .filter(|c| c.has_mechanic("SECRET") && c.card_class.as_deref() == Some(class))
                 .filter(|c| {
-                    let set = c.set.as_deref().unwrap_or("");
-                    if (set == "VANILLA") != (format == CardPoolFormat::Classic) {
-                        return false;
-                    }
-                    match format {
-                        CardPoolFormat::Standard => standard_sets.iter().any(|s| s == set),
-                        CardPoolFormat::Arena => arena_sets.iter().any(|s| s == set),
-                        CardPoolFormat::Wild | CardPoolFormat::Classic => true,
-                        CardPoolFormat::None => false,
-                    }
+                    // 与生产同一份格式准入（标准 / 竞技场按本替身的白名单）；不可生成系列
+                    // 有意不排除（见 `SecretPoolRule::ByClassAndFormat`）
+                    format_allows(
+                        format,
+                        c.set.as_deref(),
+                        |s| standard_sets.iter().any(|x| x == s),
+                        |s| arena_sets.iter().any(|x| x == s),
+                    )
                 })
                 .cloned()
                 .collect(),
         }
     }
 
-    /// 只做可收藏 + 过滤器命中，按（费用，卡名字节序）排序；`CardPoolFormat::None` 为空池。
+    /// 只做可收藏 + 过滤器命中，按（费用，[`compare_card_name`] 卡名序）排序；`CardPoolFormat::None` 为空池。
     ///
     /// 与 `hm_data` / hm-golden 夹具库**不同口径**：不按格式裁剪系列、不按卡名去重（也就没有
     /// CORE 优先），不排除不可生成系列（`HERO_SKINS` / `CORE_HIDDEN` / 经典之外的 `VANILLA`），
-    /// 也不做普通生成限制（泰坦 / 古神 / 奇闻 / 三符文），卡名不走拼音整理。依赖这些口径的
-    /// 断言要用夹具库或生产卡库。
+    /// 也不做普通生成限制（泰坦 / 古神 / 奇闻 / 三符文）。依赖这些口径的断言要用夹具库或生产卡库。
     fn collectible_pool(
         &self,
         filter: &GenPoolFilter,
@@ -225,7 +223,11 @@ impl CardsDb for MapCardsDb {
             .filter(|c| !self.gen_pool_verdict_depends_on_facts(c, filter, klass))
             .cloned()
             .collect();
-        out.sort_by(|a, b| a.cost.cmp(&b.cost).then_with(|| a.name.cmp(&b.name)));
+        out.sort_by(|a, b| {
+            a.cost
+                .cmp(&b.cost)
+                .then_with(|| compare_card_name(&a.name, &b.name))
+        });
         out
     }
 
@@ -453,7 +455,6 @@ Player EntityID=3 PlayerID=2 GameAccountId=[hi=1 lo=3]
         for line in NAMES {
             parse(p, &mut ev, "Game", line);
         }
-        p.end_batch_into(&mut ev);
         ev
     }
 
@@ -564,7 +565,6 @@ Player EntityID=3 PlayerID=2 GameAccountId=[hi=1 lo=3]
             for line in batch {
                 parse(p, &mut ev, "Power", &expand(line));
             }
-            p.end_batch_into(&mut ev);
             t.feed_power_events(&ev, false, true);
             all.extend(ev);
         }
@@ -619,7 +619,6 @@ Player EntityID=3 PlayerID=2 GameAccountId=[hi=1 lo=3]
         for line in text.lines() {
             parse(p, &mut ev, "Power", &expand(line));
         }
-        p.end_batch_into(&mut ev);
         ev
     }
 

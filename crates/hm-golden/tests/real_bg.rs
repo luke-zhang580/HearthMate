@@ -120,7 +120,7 @@ impl Replay {
         self
     }
 
-    /// 按冷启动追赶的口径喂完整份：每批 `end_batch_into`、`feed_power_events(.., true, false)`，
+    /// 按冷启动追赶的口径喂完整份：每批逐行 `handle_line_into`、`feed_power_events(.., true, false)`，
     /// 最后 `finish_power_catchup`（与宿主 `Engine::feed_power(chunk, true)` 同序，wp17 I-2）。
     fn catchup_all(&mut self, batch: usize) -> &mut Self {
         let lines = std::mem::take(&mut self.lines);
@@ -131,7 +131,6 @@ impl Replay {
                 for raw in chunk {
                     p.handle_line_into(raw, &mut events);
                 }
-                p.end_batch_into(&mut events);
             }
             self.tracker.feed_power_events(&events, true, false);
         }

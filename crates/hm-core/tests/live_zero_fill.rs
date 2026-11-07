@@ -74,7 +74,6 @@ fn feed(p: &mut PowerLogParser, script: &str) -> Vec<PowerEvent> {
             None => scenario::parse(p, &mut events, "Power", &scenario::expand(line)),
         }
     }
-    p.end_batch_into(&mut events);
     events
 }
 

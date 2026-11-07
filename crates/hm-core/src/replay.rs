@@ -64,14 +64,6 @@ where
         }
     }
     if !rec.game_over {
-        events.clear();
-        parser.end_batch_into(&mut events);
-        for ev in &events {
-            rec.on_event(ev);
-            if rec.game_over {
-                break;
-            }
-        }
         // 片段在结算前就断了（截断 / 客户端崩溃）：把正在进行的回合也记下来
         rec.snapshot(true);
     }

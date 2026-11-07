@@ -150,7 +150,6 @@ Player EntityID=3 PlayerID=2 GameAccountId=[hi=1 lo=3]
         "Game",
         "PlayerID=2, PlayerName=UNKNOWN HUMAN PLAYER",
     );
-    p.end_batch_into(&mut names);
     assert!(names.iter().any(is_local), "唯一有名者即本地：{names:?}");
     t.feed_power_events(&names, false, true);
     assert_eq!(t.cs.my_player_id, 1);

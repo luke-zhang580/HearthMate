@@ -768,13 +768,8 @@ impl Engine {
                     self.snippets.observe_line(line, &events[before..], session);
                 }
             }
-            // 批尾与投给 Tracker 的事件不归因到某一行
+            // 这一批的行都处理完了；之后投给 Tracker 的事件不归因到某一行
             self.line_guard.leave();
-            let before = events.len();
-            p.end_batch_into(&mut events);
-            if self.tracker.settings.save_replay_snippets {
-                self.snippets.observe_events(&events[before..], session);
-            }
             // 「本局不记战绩」诊断（wp17 I-1）与本地玩家更正等（真机缺陷 #7）：锁内只取走，锁外写日志
             (p.take_unrecorded_notes(), p.take_diag_notes())
         };

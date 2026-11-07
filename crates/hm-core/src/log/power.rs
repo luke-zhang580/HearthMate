@@ -859,16 +859,12 @@ impl PowerLogParser {
     }
 
     /// 喂一行，把事件**追加**进 `sink`（热路径用，省掉每行一次 `Vec` 分配）。
+    ///
+    /// 每行的事件当场全部交出，解析器没有批尾钩子：宿主的读取批次不是日志语法边界，
+    /// 未读完的 `CREATE_GAME` / GameEntity 头部留在解析器里等后续行收口，再按 STEP 判定
+    /// 新局或重连，分批位置不改变对局身份与历史恢复。
     pub fn handle_line_into(&mut self, raw: &str, sink: &mut Vec<PowerEvent>) {
         self.dispatch_line(raw);
-        sink.append(&mut self.out);
-    }
-
-    /// 一批行喂完（宿主每次 tail 读出的一批末尾调一次），事件追加进 `sink`。
-    ///
-    /// 读取批次不是日志语法边界。未读完的 `CREATE_GAME` / GameEntity 头部保留到下一批，
-    /// 等头部结束后再按 STEP 判定新局或重连，避免分批位置改变对局身份与历史恢复。
-    pub fn end_batch_into(&mut self, sink: &mut Vec<PowerEvent>) {
         sink.append(&mut self.out);
     }
 
@@ -4773,7 +4769,7 @@ mod tests {
     }
 
     /// B1-05 快速路径不改语义：PowerTaskList 行仍要给待定的 `CREATE_GAME` 收口（L2 的「换了通道」），
-    /// 快速返回时漏掉这一步，gameStart 就会推迟到批尾甚至丢失。
+    /// 快速返回时漏掉这一步，gameStart 就会推迟到后面的行甚至丢失。
     #[test]
     fn power_task_list_line_still_settles_a_pending_create_game() {
         let mut p = PowerLogParser::new();
@@ -5382,7 +5378,6 @@ mod tests {
         for line in text.lines() {
             scenario::parse(p, &mut events, "Power", &scenario::expand(line));
         }
-        p.end_batch_into(&mut events);
         events
     }
 
@@ -5888,7 +5883,6 @@ mod tests {
                 for line in batch {
                     scenario::parse(&mut p, &mut events, "Power", line);
                 }
-                p.end_batch_into(&mut events);
             }
             let (creator_card_id, creator_dbf_id, ctx) = events
                 .iter()
@@ -5945,7 +5939,6 @@ mod tests {
                 for line in batch {
                     p.handle_line_into(line, &mut events);
                 }
-                p.end_batch_into(&mut events);
             }
             events.iter().find_map(|e| match e {
                 PowerEvent::Zone {
@@ -6318,7 +6311,6 @@ Info[0] = [entityName=X id=77 zone=HAND zonePos=1 cardId=BG_X player=1]
             "Game",
             &format!("GameType={game_type}"),
         );
-        p.end_batch_into(&mut events);
         events
     }
 
@@ -6385,7 +6377,6 @@ Info[0] = [entityName=X id=77 zone=HAND zonePos=1 cardId=BG_X player=1]
                 for line in batch {
                     p.handle_line_into(line, &mut events);
                 }
-                p.end_batch_into(&mut events);
             }
             let layers = |pid: i64| -> Vec<i64> {
                 events
@@ -6428,7 +6419,6 @@ Info[0] = [entityName=X id=77 zone=HAND zonePos=1 cardId=BG_X player=1]
                 for line in batch {
                     scenario::parse(&mut p, &mut events, "Power", line);
                 }
-                p.end_batch_into(&mut events);
             }
             events
         })
@@ -6554,7 +6544,6 @@ Info[0] = [entityName=X id=77 zone=HAND zonePos=1 cardId=BG_X player=1]
                 for line in batch {
                     p.handle_line_into(line, &mut events);
                 }
-                p.end_batch_into(&mut events);
             }
             assert_eq!(
                 player_tags(

@@ -207,7 +207,7 @@ pub fn case_has_events(dir: &Path) -> bool {
 }
 
 /// case 的 Power 事件流：按 `meta.chunks` 把 `input.log[.gz]` 切回当初 `Tracker.feedPower` 的批次，
-/// 逐行喂生产 `PowerLogParser`，每批末尾调一次 `end_batch_into`（未完的 CREATE_GAME 头部跨批保留）。
+/// 逐行喂生产 `PowerLogParser`（解析器没有批尾钩子，未完的 CREATE_GAME 头部自然跨批保留）。
 ///
 /// `events.jsonl` 是这条重放的逐事件快照（`tests/power_events.rs` 对拍）。区移动的块上下文只在进程内
 /// 流转、不进快照，所以喂 tracker 的对拍都从这里取事件，不读 `events.jsonl`。
@@ -259,7 +259,6 @@ pub fn case_events(dir: &Path) -> Result<Vec<hm_core::events::PowerEvent>, Strin
         for line in &lines[cursor..cursor + n] {
             parser.handle_line_into(line, &mut events);
         }
-        parser.end_batch_into(&mut events);
         cursor += n;
         for ev in &events[before..] {
             match ev {

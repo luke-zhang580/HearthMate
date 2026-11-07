@@ -29,7 +29,6 @@ fn parse(p: &mut PowerLogParser, lines: &[&str]) -> Vec<PowerEvent> {
     for line in lines {
         p.handle_line_into(line, &mut events);
     }
-    p.end_batch_into(&mut events);
     events
 }
 

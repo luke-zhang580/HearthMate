@@ -334,13 +334,12 @@ fn game_head(step: Option<&str>) -> Vec<String> {
     v
 }
 
-/// 一批行过解析器（批尾 `end_batch_into`，与宿主同口径）。
+/// 一批行过解析器（逐行 `handle_line_into`，与宿主同口径）。
 fn parse(parser: &mut PowerLogParser, lines: &[String]) -> Vec<PowerEvent> {
     let mut out = Vec::new();
     for l in lines {
         parser.handle_line_into(l, &mut out);
     }
-    parser.end_batch_into(&mut out);
     out
 }
 
@@ -516,19 +515,17 @@ fn q20_abyssal_curse_keeps_the_latest_value_given_to_the_other_side() {
 
 /* ─────────────── B1-03（= CR-08）：断线后先离开对局场景再重连 ─────────────── */
 
-/// B1-03：读取批尾不能代替 GameEntity 头部结束；普通新局在首个 Player 行立即启动。
+/// B1-03：GameEntity 头部没结束就不定夺（解析器没有批尾钩子，读取批次切在哪里都一样）；
+/// 普通新局在首个 Player 行立即启动。
 #[test]
 fn b1_03_trailing_create_game_waits_for_header_end() {
     let mut parser = PowerLogParser::new();
     let mut out = Vec::new();
     parser.handle_line_into(&pw("CREATE_GAME"), &mut out);
     assert!(out.is_empty(), "头部没读完之前不定夺");
-    parser.end_batch_into(&mut out);
-    assert!(out.is_empty(), "批尾不能把尚未看到 STEP 的重连误判为新局");
     parser.handle_line_into(&pw("    GameEntity EntityID=1"), &mut out);
     parser.handle_line_into(&pw("        tag=CARDTYPE value=GAME"), &mut out);
-    parser.end_batch_into(&mut out);
-    assert!(out.is_empty(), "头部续行也可以跨批");
+    assert!(out.is_empty(), "头部续行也不定夺");
     parser.handle_line_into(
         &pw("    Player EntityID=2 PlayerID=1 GameAccountId=[hi=1 lo=2]"),
         &mut out,
