@@ -825,6 +825,7 @@ fn start_hidden_now(ctx: &AppContext) -> bool {
 
 /// 启动可见性：`startMinimized` 且有托盘时不显示主窗（TS `startHidden`）。
 fn apply_start_visibility(app: &AppHandle) {
+    use crate::logging::ResultExt as _;
     let Some(win) = crate::window_handles::main_window(app) else {
         return;
     };
@@ -833,9 +834,9 @@ fn apply_start_visibility(app: &AppHandle) {
     };
     let hide = start_hidden_now(&ctx);
     if hide || ctx.smoke() {
-        let _ = win.hide();
+        win.hide().warn_err("[boot] 启动时隐藏主窗");
     } else {
-        let _ = win.show();
+        win.show().warn_err("[boot] 启动时显示主窗");
     }
 }
 

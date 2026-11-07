@@ -31,19 +31,22 @@ impl Presentation {
     }
 
     fn restore(self, window: &WebviewWindow) {
+        use crate::logging::ResultExt as _;
         if self.maximized {
-            let _ = window.maximize();
+            window.maximize().warn_err("[windows] 重建后恢复主窗最大化");
         }
         if self.fullscreen {
-            let _ = window.set_fullscreen(true);
+            window
+                .set_fullscreen(true)
+                .warn_err("[windows] 重建后恢复主窗全屏");
         }
         if self.visible {
-            let _ = window.show();
+            window.show().warn_err("[windows] 重建后显示主窗");
         }
         if self.minimized {
-            let _ = window.minimize();
+            window.minimize().warn_err("[windows] 重建后恢复主窗最小化");
         } else if self.focused {
-            let _ = window.set_focus();
+            window.set_focus().warn_err("[windows] 重建后聚焦主窗");
         }
     }
 }

@@ -509,7 +509,7 @@ pub fn apply_archetypes_draft(stores: &Stores, draft_id: &str) -> ArchetypeRefre
         tracing::warn!("[archetypes] 写入原型库失败：{e}");
         return fail("writeFailed");
     }
-    let _ = std::fs::remove_file(&draft_path);
+    hm_data::fs::remove_file_logged(&draft_path, "[archetypes] 删除已应用的原型草稿");
     stores.reload_archetypes();
     ArchetypeRefreshReply::Applied(ArchetypeRefreshApplied {
         ok: true,

@@ -17,12 +17,13 @@ pub fn main_window<R: tauri::Runtime>(app: &AppHandle<R>) -> Option<WebviewWindo
 /// 取消最小化、显示并聚焦主窗；主窗不存在返回 `false`。由调用方在主线程执行。
 #[must_use]
 pub fn raise_main_window<R: tauri::Runtime>(app: &AppHandle<R>) -> bool {
+    use crate::logging::ResultExt as _;
     let Some(window) = main_window(app) else {
         return false;
     };
-    let _ = window.unminimize();
-    let _ = window.show();
-    let _ = window.set_focus();
+    window.unminimize().warn_err("[windows] 主窗取消最小化");
+    window.show().warn_err("[windows] 显示主窗");
+    window.set_focus().warn_err("[windows] 聚焦主窗");
     true
 }
 

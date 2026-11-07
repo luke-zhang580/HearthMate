@@ -225,7 +225,7 @@ impl FileStore {
             std::fs::rename(&tmp, &self.path)
         })();
         if written.is_err() {
-            let _ = std::fs::remove_file(&tmp);
+            hm_data::fs::remove_file_logged(&tmp, "[secrets] 删除写失败留下的临时文件");
         }
         written.map_err(|e| secret_err("set", e))
     }

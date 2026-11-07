@@ -529,7 +529,7 @@ fn skin_install_image(app: &AppHandle, picked: &std::path::Path) -> IpcReply<Ski
     if let Err(e) = ctx.write_settings(&patch) {
         tracing::warn!("[skin] 底图设置写入失败：{e}");
         // 设置没写成就把新文件收回去，免得目录里留一张没人引用的图
-        let _ = std::fs::remove_file(&dest);
+        hm_data::fs::remove_file_logged(&dest, "[skin] 收回没写进设置的底图");
         return IpcReply::failed("write");
     }
     cleanup_skins_except(&current_dir, Some(&dest));
@@ -558,7 +558,7 @@ fn cleanup_skins_except(dir: &std::path::Path, keep: Option<&std::path::Path>) {
         if keep.is_some_and(|k| k == path) {
             continue;
         }
-        let _ = std::fs::remove_file(&path);
+        hm_data::fs::remove_file_logged(&path, "[skin] 回收换下来的底图");
     }
 }
 

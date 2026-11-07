@@ -485,9 +485,10 @@ pub fn sync_tray(app: &AppHandle) -> Result<(), String> {
     destroy_tray(app);
     let smoke = ctx.smoke();
     if let Some(w) = crate::window_handles::main_window(app) {
+        use crate::logging::ResultExt as _;
         let visible = w.is_visible().unwrap_or(false);
         if hm_domain::policy::tray_disabled_should_reveal_main(visible, smoke) {
-            let _ = w.show();
+            w.show().warn_err("[tray] 拆掉托盘后显示主窗");
         }
     }
     Ok(())

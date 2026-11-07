@@ -487,6 +487,7 @@ fn spawn_smoke_exit(
     probe: smoke::SmokeProbe,
     hold: std::time::Duration,
 ) {
+    use crate::logging::ResultExt as _;
     let handle = app.clone();
     if let Err(e) = app.run_on_main_thread(move || {
         if let Err(e) = windows::create_overlay_window(&handle) {
@@ -494,7 +495,7 @@ fn spawn_smoke_exit(
         }
         windows::show_main_window(&handle);
         if let Some(w) = window_handles::overlay_window(&handle) {
-            let _ = w.show();
+            w.show().warn_err("[smoke] 显示悬浮层");
         }
     }) {
         tracing::error!("[smoke] 排不进主线程：{e}");

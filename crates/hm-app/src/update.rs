@@ -235,11 +235,11 @@ pub fn schedule_update_check(app: &AppHandle) {
         tokio::time::sleep(std::time::Duration::from_millis(UPDATE_CHECK_DELAY_MS)).await;
         // 阻塞取数放进 spawn_blocking，不占 tokio 工作线程
         let (u, l) = (url.clone(), local.clone());
-        let result = tauri::async_runtime::spawn_blocking(move || {
+        let result = crate::supervise::blocking_logged("[update] 检查更新", move || {
             run_update_check(&u, &l, &NetFetcher::new(client))
         })
         .await
-        .unwrap_or_else(|_| UpdateCheckResult {
+        .unwrap_or_else(|| UpdateCheckResult {
             available: None,
             error: Some(update_check_error_message("join")),
         });

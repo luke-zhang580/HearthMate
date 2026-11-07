@@ -937,6 +937,22 @@ pub(crate) fn panic_payload_text(payload: &(dyn std::any::Any + Send)) -> String
     }
 }
 
+/// 「记日志再丢弃」：失败只值得一条 warn、调用方也没有别的路可走的结果（窗口操作、等后台任务收尾）。
+///
+/// 不能在 [`RollingFileLogger`] 自己的方法里用：那时正持着 appender 的锁，记日志会递归进同一把锁。
+pub trait ResultExt {
+    /// `Err` 时记一条 warn（`{what}失败：错误`）后丢弃；`what` 带模块前缀与动作，如 `"[windows] 悬浮层置顶"`。
+    fn warn_err(self, what: &str);
+}
+
+impl<T, E: std::fmt::Display> ResultExt for Result<T, E> {
+    fn warn_err(self, what: &str) {
+        if let Err(e) = self {
+            tracing::warn!("{what}失败：{e}");
+        }
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::{

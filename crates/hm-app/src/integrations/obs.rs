@@ -594,13 +594,15 @@ impl ObsIntegration {
     /// 停机并等任务收尾，最多等 `timeout`（TS `settleAndDisconnect`，默认
     /// [`OBS_SETTLE_QUIT_MS`]）。超时就放手，不让退出流程卡死。
     pub async fn stop_and_settle(&mut self, timeout: Duration) {
+        use crate::logging::ResultExt as _;
         let Some(r) = self.running.take() else {
             self.idle = ObsStatus::default();
             return;
         };
         let _ = r.cmd.send(ObsCmd::Shutdown);
-        if tokio::time::timeout(timeout, r.task).await.is_err() {
-            tracing::warn!("OBS 停机超时，放弃等待");
+        match tokio::time::timeout(timeout, r.task).await {
+            Ok(joined) => joined.warn_err("[obs] 停机时等后台任务收尾"),
+            Err(_) => tracing::warn!("OBS 停机超时，放弃等待"),
         }
         self.idle = ObsStatus::default();
     }

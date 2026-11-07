@@ -361,15 +361,24 @@ fn publish_diagnostics_dir<T>(
     let payload = match populate(&temp_dir) {
         Ok(payload) => payload,
         Err(e) => {
-            let _ = std::fs::remove_dir_all(&temp_dir);
+            discard_temp_dir(&temp_dir);
             return Err(e);
         }
     };
     if let Err(e) = std::fs::rename(&temp_dir, &final_dir) {
-        let _ = std::fs::remove_dir_all(&temp_dir);
+        discard_temp_dir(&temp_dir);
         return Err(e);
     }
     Ok((final_dir, payload))
+}
+
+/// 没发布成的临时目录收掉；删不掉只记日志。
+fn discard_temp_dir(dir: &Path) {
+    hm_data::fs::removal_logged(
+        dir,
+        "[diag] 删除没发布的临时目录",
+        std::fs::remove_dir_all(dir),
+    );
 }
 
 /// 把诊断内容写进尚未发布的临时目录；单个可选文件失败不阻断其它文件。

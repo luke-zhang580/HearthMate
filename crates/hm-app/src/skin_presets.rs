@@ -414,7 +414,7 @@ pub fn save(
         if let Ok(entries) = std::fs::read_dir(&dir) {
             for path in entries.flatten().map(|e| e.path()) {
                 if path != json_path && final_image.as_ref() != Some(&path) {
-                    let _ = std::fs::remove_file(path);
+                    hm_data::fs::remove_file_logged(&path, "[skin] 删除预设槽里换下来的旧文件");
                 }
             }
         }
@@ -426,7 +426,11 @@ pub fn save(
     })();
     if result.is_err() {
         if is_new {
-            let _ = std::fs::remove_dir_all(&dir);
+            hm_data::fs::removal_logged(
+                &dir,
+                "[skin] 保存失败后删除新建的预设槽",
+                std::fs::remove_dir_all(&dir),
+            );
         } else {
             if let Some(bytes) = old_json {
                 // C3-12：回滚写失败要留痕（否则槽里是半新半旧的皮肤，诊断包里查不到）
@@ -439,7 +443,7 @@ pub fn save(
                 }
             }
             if let Some(path) = copied {
-                let _ = std::fs::remove_file(path);
+                hm_data::fs::remove_file_logged(&path, "[skin] 保存失败后删除复制进来的底图");
             }
         }
     }

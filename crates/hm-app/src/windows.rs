@@ -28,6 +28,7 @@ use serde_json::{json, Value};
 use tauri::{AppHandle, LogicalSize, Manager as _, PhysicalPosition, WebviewUrl, WebviewWindow};
 
 use crate::context::AppContext;
+use crate::logging::ResultExt as _;
 use hm_domain::policy::{DisplaySig, ExtraPanel, MonitorArea, EXTRA_PANELS};
 
 #[cfg(any(windows, test))]
@@ -868,7 +869,7 @@ pub fn attach_main_window(app: &AppHandle) {
                     if hide {
                         api.prevent_close();
                         if let Some(w) = main_window(&handle) {
-                            let _ = w.hide();
+                            w.hide().warn_err("[windows] 关窗时把主窗藏进托盘");
                             // IR2-G-13 真机未见提示：推送成败都落日志（WM_CLOSE 与点 × 同走这里），
                             // 是否弹、只弹一次由渲染层按 localStorage `hm.trayHintShown` 决定
                             match crate::bus::emit_to_window(
@@ -966,7 +967,7 @@ pub(crate) fn on_main_window_closed<R: tauri::Runtime>(app: &AppHandle<R>) {
 fn destroy_window<R: tauri::Runtime>(win: &WebviewWindow<R>) {
     #[cfg(test)]
     destroy_probe::note(win.label());
-    let _ = win.destroy();
+    win.destroy().warn_err("[windows] 销毁窗口");
 }
 
 /// 测试探针（A2-17）：本线程上 [`destroy_window`] 销毁过哪些窗。
@@ -1065,7 +1066,8 @@ pub fn create_overlay_window(app: &AppHandle) -> Result<(), WindowError> {
         .inner_size(target.width, target.height)
         .position(target.x, target.y)
         .build()?;
-    let _ = win.set_always_on_top(hm_domain::policy::OVERLAY_ALWAYS_ON_TOP);
+    win.set_always_on_top(hm_domain::policy::OVERLAY_ALWAYS_ON_TOP)
+        .warn_err("[windows] 悬浮层置顶");
     // 建窗即「期望忽略鼠标」，但**不在这里下发**：窗口还没 show 过，GTK 上还没 realize，
     // 此时调 set_ignore_cursor_events 会让 tao 在 extern "C" 回调里 panic 并 abort
     // （见 overlay::apply_overlay_ignore 的注释）。真正的下发在 show 之后。
@@ -1156,10 +1158,13 @@ pub fn create_extra_panel_window(app: &AppHandle, panel: ExtraPanel) -> Result<(
     if let Some(fix) = placement.physical_fix {
         // tao 按逻辑坐标挑的不是保存时那块屏（IR2-J-05）：按物理像素摆回去，再按逻辑尺寸设一次
         // （换屏后按新屏缩放）。窗口此刻还没显示，用户看不到这一跳
-        let _ = win.set_position(PhysicalPosition::new(fix.x, fix.y));
-        let _ = win.set_size(LogicalSize::new(b.width, b.height));
+        win.set_position(PhysicalPosition::new(fix.x, fix.y))
+            .warn_err("[windows] 独立面板按物理像素摆回原屏");
+        win.set_size(LogicalSize::new(b.width, b.height))
+            .warn_err("[windows] 独立面板按逻辑尺寸重设");
     }
-    let _ = win.set_always_on_top(hm_domain::policy::OVERLAY_ALWAYS_ON_TOP);
+    win.set_always_on_top(hm_domain::policy::OVERLAY_ALWAYS_ON_TOP)
+        .warn_err("[windows] 独立面板置顶");
     // 建窗时 visible(false)：显隐刷新从记账起步，不必再问窗口（IR2-H-12）
     ctx.runtime().note_panel_visibility(panel, Some(false));
     ctx.recovery()
@@ -1489,7 +1494,7 @@ fn apply_render_failure<R: tauri::Runtime>(
             // 走 AR-10 补建闸门（400 ms 防抖、60 s 内至多 5 次）
             tauri::async_runtime::spawn(async move {
                 if let Some(w) = window {
-                    let _ = w.destroy();
+                    w.destroy().warn_err("[process] 销毁渲染进程失败的窗口");
                 }
             });
         }
@@ -2389,8 +2394,10 @@ pub fn refit_extra_windows_to_displays(app: &AppHandle) {
         {
             continue;
         }
-        let _ = win.set_position(PhysicalPosition::new(t.anchor.x, t.anchor.y));
-        let _ = win.set_size(LogicalSize::new(t.logical.width, t.logical.height));
+        win.set_position(PhysicalPosition::new(t.anchor.x, t.anchor.y))
+            .warn_err("[windows] 显示器变化后挪回独立面板");
+        win.set_size(LogicalSize::new(t.logical.width, t.logical.height))
+            .warn_err("[windows] 显示器变化后重设独立面板尺寸");
     }
 }
 
