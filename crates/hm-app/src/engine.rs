@@ -99,7 +99,9 @@ use hm_core::rules::RuleSet;
 use hm_core::tracker::decks_impl::block_triggers_sync;
 use hm_core::tracker::deckstring_impl::HmDeckstring;
 use hm_core::tracker::match_::SessionMatchRow;
-use hm_core::tracker::{ArchetypeDb, DeckCandidate, DecksSource, Tracker};
+use hm_core::tracker::{
+    ArchetypeDb, DeckCandidate, DecksSource, Tracker, DETACH_GRACE_MS, POST_GAME_CLEAR_MS,
+};
 use hm_core::types::{
     AppSettings, AppState, BgPoolVM, CardLiteVM, CardsDbStatus, CardsDbVM, CatchupVM, MatchRecord,
     MemReaderVM, RankDetail, RankMedal,
@@ -1132,10 +1134,7 @@ impl Engine {
         let now = hm_data::clock::system_now_ms();
         let needs_clear = !self.tracker.cs.game.in_game && self.tracker.cs.game.result.is_some();
         self.post_game_due = if needs_clear {
-            Some(
-                self.post_game_due
-                    .unwrap_or(now + self.tracker.post_game_clear_ms),
-            )
+            Some(self.post_game_due.unwrap_or(now + POST_GAME_CLEAR_MS))
         } else {
             None
         };
@@ -1144,7 +1143,7 @@ impl Engine {
     /// 日志根目录瞬时不可读：排一次解绑宽限（TS `detachTimer`，L-22）。
     pub fn arm_detach(&mut self, now_ms: i64) {
         if self.detach_due.is_none() {
-            self.detach_due = Some(now_ms + self.tracker.detach_grace_ms);
+            self.detach_due = Some(now_ms + DETACH_GRACE_MS);
         }
     }
 
@@ -1283,7 +1282,7 @@ impl Engine {
     pub fn bg_leaderboard_probe(&self) -> (bool, Option<String>) {
         (
             self.tracker.bg.bg_mode,
-            self.tracker.cs.game.game_type.clone(),
+            self.tracker.cs.meta.game_type.clone(),
         )
     }
 
@@ -1298,7 +1297,7 @@ impl Engine {
     #[must_use]
     pub fn arena_meta_keys(&self) -> Option<(hm_core::types::ArenaMode, Option<String>)> {
         let mode = hm_data::arena::runs::arena_mode_from_game_type(
-            self.tracker.cs.game.game_type.as_deref(),
+            self.tracker.cs.meta.game_type.as_deref(),
         )?;
         Some((
             mode,

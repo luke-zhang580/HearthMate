@@ -590,7 +590,7 @@ pub(super) fn cached_dbf_of(
 
 /// 卡组条目查找：优先 dbfId，变体按名字兜底（TS `CsOps.lookupDbfIn`）。
 #[must_use]
-pub fn lookup_dbf_in(
+fn lookup_dbf_in(
     cards: &dyn CardsDb,
     card_id: &str,
     entries: &IndexMap<i64, DeckEntry>,

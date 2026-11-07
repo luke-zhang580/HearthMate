@@ -187,6 +187,10 @@ use session::{BgSession, ConstructedSession};
 const LOCAL_GUESS_EVERY: usize = 64;
 /// L-23 弱启发：至少几张带身份的手牌才敢下结论。
 const LOCAL_GUESS_MIN_HAND: i64 = 2;
+/// 对局结束后自动清空残留的延迟（由宿主计时）。
+pub const POST_GAME_CLEAR_MS: i64 = 10_000;
+/// 日志根目录瞬时不可读时的解绑宽限（由宿主计时）。
+pub const DETACH_GRACE_MS: i64 = 3_000;
 
 /// 排队 / 编辑得到的卡组候选（TS `DecksLogParser` 的 `bindableQueued` / `lastEdited`）。
 #[derive(Debug, Clone, PartialEq, Default)]
@@ -194,7 +198,6 @@ pub struct DeckCandidate {
     pub code: String,
     pub name: String,
     pub seq: i64,
-    pub deck_id: Option<String>,
 }
 
 /// Decks.log 侧的卡组来源（TS `DecksLogParser` 被 tracker 用到的那一面）。
@@ -392,8 +395,6 @@ pub struct Tracker {
     /// 备牌区：owner dbfId → (card dbfId → count)。
     pub sideboards: IndexMap<i64, IndexMap<i64, i64>>,
     reconnect_snapshot: Option<ReconnectSnapshot>,
-    /// 重连快照有效期；测试可调小。
-    pub reconnect_snapshot_ttl_ms: i64,
     pub log_session_key: String,
     /// catchup 行的日期锚（Power.log mtime）。
     pub log_session_anchor_ts: i64,
@@ -428,10 +429,6 @@ pub struct Tracker {
     pub used_queue_seq: i64,
     /// 本轮追赶开始时的 `used_queue_seq`（[`Tracker::restart_power_catchup`] 回滚用）。
     catchup_used_queue_seq_base: i64,
-    /// 对局结束后自动清空残留的延迟（由宿主计时）。
-    pub post_game_clear_ms: i64,
-    /// 日志根目录瞬时不可读时的解绑宽限（L-22；由宿主计时）。
-    pub detach_grace_ms: i64,
     /// Firestone 竞技场 discover/latest 池；非竞技场对局不用。
     arena_discover_ids: Option<IndexSet<String>>,
     /// 备牌区「并入牌库」的主牌条目 dbf（B2-02，Commander Beatrix 的 10 张复制）：条目完全由备牌区
@@ -494,7 +491,6 @@ impl Tracker {
             deck: DeckIndex::default(),
             sideboards: IndexMap::new(),
             reconnect_snapshot: None,
-            reconnect_snapshot_ttl_ms: RECONNECT_SNAPSHOT_TTL_MS,
             log_session_key: String::new(),
             log_session_anchor_ts: 0,
             log_day_cursor: LogDayCursor::new(),
@@ -514,8 +510,6 @@ impl Tracker {
             unrecorded_notes: Vec::new(),
             used_queue_seq: 0,
             catchup_used_queue_seq_base: 0,
-            post_game_clear_ms: 10_000,
-            detach_grace_ms: 3_000,
             arena_discover_ids: None,
             sideboard_joined: IndexSet::new(),
         }
@@ -1008,7 +1002,7 @@ impl Tracker {
             && reconnect_snapshot_usable(
                 self.reconnect_snapshot.as_ref().map(|s| &s.stamp),
                 self.now_ms(),
-                self.reconnect_snapshot_ttl_ms,
+                RECONNECT_SNAPSHOT_TTL_MS,
             );
         let snapshot = if usable {
             self.reconnect_snapshot.clone()
@@ -1101,8 +1095,6 @@ impl Tracker {
             format_type: format_type.map(str::to_owned),
             scenario_id,
         };
-        self.cs.game.game_type = game_type.map(str::to_owned);
-        self.cs.game.format_type = format_type.map(str::to_owned);
         if let Some(unsupported) = unsupported_game_mode(game_type) {
             self.cs.game.unsupported_mode = Some(unsupported);
         }
@@ -1528,7 +1520,8 @@ impl Tracker {
         self.arena_discover_ids = if next.is_empty() { None } else { Some(next) };
     }
 
-    /// 当前生效的竞技场发现池键数（含去前缀后的别名键；0 = 未挂池、过滤关闭）。
+    /// 当前生效的竞技场发现池键数（含去前缀后的别名键；0 = 未挂池、过滤关闭；测试用）。
+    #[cfg(any(test, feature = "test-support"))]
     #[must_use]
     pub fn arena_discover_pool_size(&self) -> usize {
         self.arena_discover_ids.as_ref().map_or(0, IndexSet::len)
@@ -1588,6 +1581,9 @@ impl Tracker {
             && ((self.cs.my_player_id == 0 && self.cs.pending.len() - self.cs.pending_head > 0)
                 || self.cs.local_heuristic_conflict);
         let mut vm = self.cs.game.clone();
+        // 局类型与赛制只记在 cs.meta 一处
+        vm.game_type = self.cs.meta.game_type.clone();
+        vm.format_type = self.cs.meta.format_type.clone();
         vm.my_class = self.class_of_player(self.cs.my_player_id);
         vm.turn_started_at = (self.cs.game.in_game && self.cs.turn_start_wall > 0)
             .then_some(self.cs.turn_start_wall);

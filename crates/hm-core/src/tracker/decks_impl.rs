@@ -10,13 +10,6 @@
 //! | `allow_stale_bind` | [`DecksLogParser::allow_stale_bind`] | 崩溃重连合成局一次性放行 |
 //! | `reset` | [`DecksLogParser::reset`] | 换日志会话 |
 //! | `handle_line` | [`DecksLogParser::handle_line`] | 产出 `queue` / `edit` 块时返回 `true`（= TS 的 `onQueued` / `onEdited` → `syncDeck`）；`library` 块返回 `false` |
-//!
-//! # `deck_id` 的空串口径
-//!
-//! [`DeckBlock::deck_id`] 是 `String`，没有 `# Deck ID:` 行时为空串；
-//! [`DeckCandidate::deck_id`] 是 `Option<String>`。TS 侧的读点是
-//! `trackerDeck.ts:169` 的 `auto?.deckId ? \`id:${auto.deckId}\` : \`code:${code}\``——
-//! 空串在 JS 里是 falsy，与 `undefined` 同分支，所以这里把空串归一成 `None`。
 
 use crate::log::decks::{DeckBlock, DeckTrigger, DecksLogParser};
 
@@ -38,7 +31,6 @@ fn candidate_of(block: &DeckBlock) -> DeckCandidate {
         code: block.code.clone(),
         name: block.name.clone(),
         seq: block.seq,
-        deck_id: (!block.deck_id.is_empty()).then(|| block.deck_id.clone()),
     }
 }
 
@@ -101,7 +93,6 @@ mod tests {
             .collect();
         assert_eq!(fired, vec![false, false, false, true], "只有卡组码那行成块");
         let c = DecksSource::bindable_queued(&p).expect("排队块应可绑定");
-        assert_eq!(c.deck_id.as_deref(), Some("1000000003"));
         assert!(c.name.is_empty(), "`### ` 后面没名字 → 空串（TS 同）");
 
         // 会话重置：stale 直到下次排队；allow_stale_bind 一次性放行
@@ -121,9 +112,9 @@ mod tests {
         ));
     }
 
-    /// 没有 `# Deck ID:` 行时 `deck_id` 归一成 `None`（TS 的空串 falsy）。
+    /// 没有 `# Deck ID:` 行的编辑块照样成为候选。
     #[test]
-    fn missing_deck_id_becomes_none() {
+    fn edit_block_without_deck_id_is_a_candidate() {
         let mut p = DecksLogParser::new();
         for l in [
             "I 1:0:0.0 Finished Editing Deck:",
@@ -133,7 +124,6 @@ mod tests {
             DecksSource::handle_line(&mut p, l);
         }
         let c = DecksSource::last_edited(&p).expect("编辑块");
-        assert_eq!(c.deck_id, None);
         assert_eq!(c.name, "我的卡组");
     }
 }

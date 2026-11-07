@@ -96,7 +96,7 @@ impl Tracker {
         if crate::game_type::GameType::TavernBrawl.is(gt) {
             return CardPoolFormat::Wild;
         }
-        match self.cs.game.format_type.as_deref() {
+        match self.cs.meta.format_type.as_deref() {
             Some("FT_STANDARD") => CardPoolFormat::Standard,
             Some("FT_CLASSIC") => CardPoolFormat::Classic,
             // 狂野；幻变（FT_TWIST）已退役，按狂野处理

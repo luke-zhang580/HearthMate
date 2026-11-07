@@ -712,9 +712,9 @@ MIS_701|80|51|P"
                 .map_or((query, None), |(i, b)| (i, Some(b)));
             let vm = t.dynamic_related(id).expect(query);
             if f.get(3) == Some(&"P") {
-                t.cs.game.format_type = Some("FT_STANDARD".into());
+                t.cs.meta.format_type = Some("FT_STANDARD".into());
                 let standard = t.dynamic_related(id);
-                t.cs.game.format_type = None;
+                t.cs.meta.format_type = None;
                 eq!(standard.as_ref() => Some(&vm));
                 eq!(vm.cards.iter().all(|c| !matches!( t.cards.get(&c.card_id).unwrap().set.as_deref(), Some("CORE" | "CORE_HIDDEN" | "VANILLA" | "HERO_SKINS") )) => true);
             }
@@ -742,7 +742,7 @@ MIS_701|80|51|P"
         }
         assert!(failures.is_empty(), "{}", failures.join("; "));
     });
-    t.cs.game.format_type = Some("FT_STANDARD".into());
+    t.cs.meta.format_type = Some("FT_STANDARD".into());
     t.cs.active_secrets.insert(99, Default::default());
     for source in
         "WON_040 WON_040e NX2_001 NX2_001e TIME_861 TIME_861e1 TIME_857".split_whitespace()
@@ -753,7 +753,7 @@ MIS_701|80|51|P"
         assert!(vm.candidates.iter().any(|c| c.card_id == "EX1_294"));
         eq!(vm.candidates.iter().all(|c| t.cards.get(&c.card_id).unwrap().card_class.as_deref() == Some("MAGE")) => true);
     }
-    t.cs.game.format_type = None;
+    t.cs.meta.format_type = None;
     for source in ["DAL_141", "DAL_141ts"] {
         t.cs.secret_creators.insert(99, source.into());
         for known in [false, true] {
@@ -777,7 +777,7 @@ MIS_701|80|51|P"
     t.cs.secret_creators.insert(99, "WON_040".into());
     eq!(t.secrets_vm().unwrap().candidates.iter().any(|c| c.card_id == "EX1_554") => true);
     t.cs.active_secrets.clear();
-    t.cs.game.format_type = None;
+    t.cs.meta.format_type = None;
     let mut u = started(vec![]).with_rules(rules());
     u.cs.active_secrets
         .extend([(1, Default::default()), (2, Default::default())]);

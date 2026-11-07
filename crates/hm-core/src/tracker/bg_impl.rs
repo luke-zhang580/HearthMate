@@ -52,8 +52,6 @@
 //! | `bg_pool_vm` | [`BgOps::bg_pool_vm`] | 借会话（池 VM 缓存归实现方） |
 //! | `bg_pool_identity` | [`BgOps::pool_vm_identity`] | 不借会话：身份记在实现方的池缓存上 |
 //! | `reset` | [`BgOps::reset_after_game`] | `Tracker::reset_bg` 换掉会话后调；这里连缓存一起作废 |
-//!
-//! `BgCtx` 的 `settings` 与 `catchup` 本 `impl` 都不读：`trackerBg.ts` 里只有模拟分支用它们，模拟不移植。
 
 use super::bg_api::{BgCtx, BgOps as TrackerBgOps, BgReadCtx};
 use super::session::ConstructedSession;
