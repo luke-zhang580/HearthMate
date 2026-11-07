@@ -3,7 +3,7 @@
 //!
 //! # 用户定案：战斗模拟不支持
 //!
-//! 规格 `docs/rust/00-架构与阶段.md` §0.1：不移植 `bgSim*` / `bgBestPos` / `bgManualSim`
+//! `rust/00` §0 第 1 条：不移植 `bgSim*` / `bgBestPos` / `bgManualSim`
 //! / `bgSimSanitize` / `bgSimPro.worker`，不引入任何 JS 运行时。因此：
 //!
 //! - [`types::BgVM`](crate::types::BgVM) **没有** `sim*` 字段：D-5（2026-09-23）连同

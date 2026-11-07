@@ -109,7 +109,7 @@
 //! | 分块归属未知（7 个 case） | 按 `meta.chunks[].lines` 切 `input.log`，逐批「行 → `PowerLogParser` → Tracker」 |
 //! | 输入未完整导出（1 个 case） | 导出器补 `meta.inputs`，重放器按它喂 Decks.log（Arena.log 不进 Tracker） |
 //!
-//! 只剩 `BgVM` 的 `sim*` 一条**契约差异**（战斗模拟不移植，规格 §0.1），两侧一起剔除。
+//! 只剩 `BgVM` 的 `sim*` 一条**契约差异**（战斗模拟不移植，`rust/00` §0 第 1 条），两侧一起剔除。
 //!
 //! ## 给宿主（hm-app）的接线清单
 //!

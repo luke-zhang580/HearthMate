@@ -34,7 +34,7 @@ fn ab_blocks(tokens: &str) -> (&str, &str) {
 
 /* ───────────────────────── 面板不透明度 ───────────────────────── */
 
-/// tokens.css：--hm-glass 的下限是字面 .4，不许变量化（§0.1 #3 / §3.9 硬约束）。
+/// tokens.css：--hm-glass 的下限是字面 .4，不许变量化（见 `UI-DESIGN-SPEC.md` §2.1）。
 #[test]
 fn glass_floor_is_literal_04() {
     for rel in [TOKENS, OVERLAY] {

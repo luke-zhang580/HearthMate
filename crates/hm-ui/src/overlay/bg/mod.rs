@@ -501,7 +501,7 @@ fn kv_tip(ctx: OverlayCtx, vm: &BgKvTipVM) -> Tip {
     Tip::kv(&rows, &title)
 }
 
-/// 折叠箭头（§0.1 #4：SVG 图标，不用 ▸ / ▾ 字符）。
+/// 折叠箭头：用 SVG 图标，不用 ▸ / ▾ 字符。
 const fn chev_href(collapsed: bool) -> &'static str {
     if collapsed {
         "#i-chevron-right"

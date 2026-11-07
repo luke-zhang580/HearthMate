@@ -225,7 +225,7 @@ pub fn match_rank_score(rank: &RankMedal) -> Option<i64> {
 /// 战棋「上次战斗」阵容的清洗。
 ///
 /// **与 TS 的已知差异**：TS 走 `parseBgBoardExport` → `bgSimSanitize.sanitizeSimBoard`，
-/// 而 `bgSimSanitize` 属于用户已定案**不移植**的战斗模拟一族（规格 §0.1 第 1 条）。
+/// 而 `bgSimSanitize` 属于用户已定案**不移植**的战斗模拟一族（`rust/00` §0 第 1 条）。
 /// 这里只做与存储相关的结构校验（双方阵容、英雄、等级、有效生命、异常、部落），
 /// 语义等价、不做模拟器专用的深度校验（战斗模拟不移植，差异是定案）。
 fn sanitize_bg_last_combat(raw: Option<&Value>) -> Option<MatchBgCombat> {

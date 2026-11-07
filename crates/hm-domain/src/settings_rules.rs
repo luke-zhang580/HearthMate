@@ -332,13 +332,9 @@ pub fn clamp_setting_num(key: &str, value: &Value) -> Option<f64> {
 
 /// 净化后的数值落进设置表时的 JSON 形态。
 ///
-/// **整值必须写成整数**：TS 的 `JSON.stringify(4)` 出 `4`，而 `Value::from(4.0_f64)` 出 `4.0`。
-/// 两处后果都真实发生过（引擎装配时照出来的）：
-///
-/// 1. `AppSettings` 里 `httpOverlayPort` / `onboardingStep` / `overlayHintsSeen` 是 `i64`，
-///    `4.0` 反序列化直接报 `invalid type: floating point`，hm-app `SettingsStore::typed` 整份
-///    回落出厂值——追踪器会拿着一份假设置跑；
-/// 2. settings.json 与 TS 版不再逐字节兼容（规格 §0.1 第 3 条）。
+/// **整值必须写成整数**：`Value::from(4.0_f64)` 出 `4.0`，而 `AppSettings` 里 `httpOverlayPort` /
+/// `onboardingStep` / `overlayHintsSeen` 是 `i64`，`4.0` 反序列化直接报 `invalid type: floating point`，
+/// hm-app `SettingsStore::typed` 整份回落出厂值——追踪器会拿着一份假设置跑（引擎装配时真实发生过）。
 #[must_use]
 fn setting_num_value(n: f64) -> Value {
     if n.is_finite() && n.fract() == 0.0 && n.abs() <= MAX_SETTING_NUM {
@@ -659,8 +655,7 @@ fn sanitize_settings(raw: &Value, drop_secret_placeholders: bool) -> Map<String,
                         .map(Value::from)
                 }
             }
-            // 几何四项的分量同样要走 `setting_num_value`：窗口位置 / 尺寸几乎全是整值，
-            // 写成 `12.0` 就与 TS 的 settings.json 不再逐字节兼容（规格 §0.1 第 3 条）。
+            // 几何四项的分量同样走 `setting_num_value`：窗口位置 / 尺寸几乎全是整值，与其他数值同一种落盘写法。
             SettingKind::PosPx => sanitize_pixel_pos(value),
             SettingKind::PosRatio => sanitize_ratio_pos(value),
             SettingKind::Size => match (finite_num(value.get("w")), finite_num(value.get("h"))) {
@@ -1034,10 +1029,8 @@ mod tests {
         );
     }
 
-    /// 几何四项（PosPx / PosRatio / Size / Bounds）的分量同样不许落成 `12.0`。
-    ///
-    /// settings.json 要与 TS 版逐字节兼容（规格 §0.1 第 3 条）：TS 的
-    /// `JSON.stringify(12)` 出 `12`，而 `Value::from(12.0_f64)` 出 `12.0`。
+    /// 几何四项（PosPx / PosRatio / Size / Bounds）的分量同样不许落成 `12.0`：与其他数值同一种
+    /// 落盘写法，整值写成整数（见 `setting_num_value`）。
     #[test]
     fn geometry_components_persist_as_integers() {
         let patch = super::sanitize_settings_patch(&serde_json::json!({

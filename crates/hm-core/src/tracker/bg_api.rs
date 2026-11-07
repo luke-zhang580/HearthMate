@@ -27,7 +27,7 @@
 //! 在 Rust 侧由战棋包自己在回合、攻击与区移动的分支里调用（见 [`crate::bg::ops::BgOps`]），不进接缝。
 //!
 //! TS 的 `refreshBgSim` / `bgLiveSimBlockReason` / `bgManualSimExtras` 只服务战斗模拟，模拟**已定案不移植**
-//! （规格 §0.1 / ROADMAP R1）；D-5（2026-09-23）连同 `BgVM.sim*` 契约一并删除，trait 里不再有模拟入口。
+//! （`rust/00` §0 第 1 条 / ROADMAP R1）；D-5（2026-09-23）连同 `BgVM.sim*` 契约一并删除，trait 里不再有模拟入口。
 //!
 //! # 为什么方法都吃一个 [`BgCtx`]
 //!
