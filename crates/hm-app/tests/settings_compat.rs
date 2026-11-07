@@ -12,7 +12,8 @@
 
 use std::path::Path;
 
-use hm_app::settings::{default_settings_map, sanitize_stored_settings};
+use hm_app::settings::sanitize_stored_settings;
+use hm_domain::settings_rules::default_settings_map;
 use serde_json::{Map, Value};
 
 const FIXTURE: &str = "tests/fixtures/ts-default-settings.json";

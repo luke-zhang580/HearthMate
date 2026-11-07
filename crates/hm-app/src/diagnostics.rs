@@ -5,7 +5,7 @@
 //! §5 Q6 看 `hs.memReader.arenaDeckFrameStats`）。整包先写同目录临时文件夹，
 //! 完成后用 rename 原子发布，调用方不会看到半包。
 //! **脱敏是硬要求**：日志即使落盘时已经脱敏，导出仍再过一次
-//! [`crate::logging::redact_log_text`]；设置先走 [`crate::settings::redact_settings`]，
+//! [`crate::logging::redact_log_text`]；设置先走 [`hm_domain::settings_rules::redact_settings`]，
 //! 序列化后再过同一道文本兜底；环境说明同样过一次（EN-12：主目录前缀换成 `<HOME>`）。
 
 use serde_json::Value;
@@ -95,7 +95,7 @@ pub const BATTLE_TAG_PLACEHOLDER: &str = "<BattleTag>";
 pub const NAME_PLACEHOLDER: &str = "<redacted>";
 
 /// 值整体换成 [`NAME_PLACEHOLDER`] 的键：玩家名 / 对手名 / 战网名 / 官方榜 MMR。
-/// 与主播模式出口脱敏（`integrations::streamer::mask_opponent_names`）剥掉的是同一批东西，
+/// 与主播模式出口脱敏（`hm_domain::streamer::mask_opponent_names`）剥掉的是同一批东西，
 /// 只是诊断包**不看开关**——包是要发给别人的，一律按主播模式开启的口径处理。
 const NAME_KEYS: &[&str] = &[
     "playerName",
@@ -304,11 +304,11 @@ fn collect_state(
 
 /// 导出到 `dest/<诊断目录名>/`（TS `export-diagnostics` 的主体）。
 ///
-/// 返回 IPC 回包（契约 `hm_core::ipc::DiagnosticsExportReply`，WASM 批 0 ①）：成功 `{ ok:true, path, files }`，
+/// 返回 IPC 回包（契约 `hm_contract::ipc::DiagnosticsExportReply`，WASM 批 0 ①）：成功 `{ ok:true, path, files }`，
 /// 失败 `{ ok:false, error:'write' }`（宿主状态没装配好时 `unavailable`）。
-pub fn export(app: &AppHandle, dest: &std::path::Path) -> hm_core::ipc::DiagnosticsExportReply {
+pub fn export(app: &AppHandle, dest: &std::path::Path) -> hm_contract::ipc::DiagnosticsExportReply {
     let Some(ctx) = app.try_state::<AppContext>() else {
-        return hm_core::ipc::DiagnosticsExportReply::failed("unavailable");
+        return hm_contract::ipc::DiagnosticsExportReply::failed("unavailable");
     };
     let iso = crate::logging::iso_ms(crate::logging::now_ms());
     let final_name = diagnostics_dir_name(&iso);
@@ -328,7 +328,7 @@ pub fn export(app: &AppHandle, dest: &std::path::Path) -> hm_core::ipc::Diagnost
         Vec::new()
     };
     // E1-09：诊断包那份另对 proxyUrl / obsUrl 的账号密码打码（广播给渲染层的那份不动）
-    let redacted = crate::settings::redact_settings_for_diagnostics(
+    let redacted = hm_domain::settings_rules::redact_settings_for_diagnostics(
         ctx.read_settings(|c| c.settings.redacted()),
     );
     let env = collect_environment(app, &iso);
@@ -338,13 +338,13 @@ pub fn export(app: &AppHandle, dest: &std::path::Path) -> hm_core::ipc::Diagnost
     match publish_diagnostics_dir(dest, &final_name, |temp| {
         write_diagnostics_payload(temp, &logs, &redacted, &environment, &state)
     }) {
-        Ok((out_dir, files)) => hm_core::ipc::DiagnosticsExportReply::exported(
+        Ok((out_dir, files)) => hm_contract::ipc::DiagnosticsExportReply::exported(
             out_dir.to_string_lossy().into_owned(),
             files,
         ),
         Err(e) => {
             tracing::warn!("[diag] 导出失败：{e}");
-            hm_core::ipc::DiagnosticsExportReply::failed("write")
+            hm_contract::ipc::DiagnosticsExportReply::failed("write")
         }
     }
 }
@@ -583,7 +583,7 @@ mod tests {
     /// 诊断包不该泄露密钥：设置走 redact_settings，这里锁住那条口径。
     #[test]
     fn redacted_settings_carry_no_secret() {
-        let redacted = crate::settings::redact_settings(serde_json::json!({
+        let redacted = hm_domain::settings_rules::redact_settings(serde_json::json!({
             "obsPassword": "hunter2",
             "twitchOauth": "oauth:abcdef",
             "hsPath": r"C:\HS"
@@ -844,7 +844,7 @@ mod tests {
                         entered.send(()).expect("开工报到");
                         wait.recv_timeout(std::time::Duration::from_secs(5))
                             .expect("释放回放任务");
-                        hm_core::ipc::IpcReply::failed("notfound")
+                        hm_contract::ipc::IpcReply::failed("notfound")
                     },
                 )
                 .await

@@ -8,7 +8,6 @@
 //! 本模块拥有展示投影及共用的分桶行、胜率色阶；挂到聚合契约上的字段（`MatchSummary.barRows` / `bgStats`、
 //! `DeckStats.rateTone`、`ArchiveSummaryReply.monthRows` …）写在各自的结构体末尾，口径照
 //! [`crate::types`] 模块头：`Option` + `skip_serializing_if`（TS `f?: T`）。
-//! `hm_core::match_views` 全量重导出。
 
 use serde::{Deserialize, Serialize};
 

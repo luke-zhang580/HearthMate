@@ -400,8 +400,8 @@ fn compile_archetype(arch: Archetype) -> CompiledArchetype {
 }
 
 /// 当前生效的原型库文件来自哪里（WP-4A：界面如实写明来源，刷新后可撤销）。IPC 契约
-/// （`get-archetype-matrix` / `refresh-archetypes` 的回包里都有它），定义在 `hm_core::ipc`（IR2-C-05）。
-pub use hm_core::ipc::ArchetypeOrigin;
+/// （`get-archetype-matrix` / `refresh-archetypes` 的回包里都有它），定义在 `hm_contract::ipc`（IR2-C-05）。
+pub use hm_contract::ipc::ArchetypeOrigin;
 
 /// 原型的显示信息（WP-4A：战绩里只存 id，读取时按当前库解析名字）。
 #[derive(Debug, Clone, PartialEq, Eq)]

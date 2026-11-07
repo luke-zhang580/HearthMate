@@ -5,7 +5,7 @@ use crate::arena::view::{
     ArenaViewBuilder,
 };
 use crate::arena::{runs, season};
-use hm_core::ipc::ArenaRunRow;
+use hm_contract::ipc::ArenaRunRow;
 use hm_core::types::ArenaRun;
 use std::sync::{atomic::Ordering, Arc};
 

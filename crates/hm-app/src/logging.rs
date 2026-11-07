@@ -25,6 +25,8 @@ use std::io::Write as _;
 use std::path::{Path, PathBuf};
 use std::sync::{Arc, Mutex};
 
+use hm_domain::text::url_userinfo_at;
+
 pub use hm_data::clock::{iso_utc as iso_ms, system_now_ms as now_ms};
 
 /// userData 下的日志子目录（TS `LOG_DIR_NAME`）。
@@ -169,9 +171,6 @@ fn is_url_token_byte(b: u8) -> bool {
         || b.is_ascii_control()
         || matches!(b, b'"' | b'\'' | b'<' | b'>' | b'\\' | b'`'))
 }
-
-/// `url_userinfo_at` 已下沉 `hm_domain::text`（WP-2C W2 / P2-1），写入剥离 / 诊断包打码也从那里取。
-pub use hm_domain::text::url_userinfo_at;
 
 /// 用户主目录的占位符（EN-12）：诊断包与日志里不留 Windows 用户名 / Linux 登录名。
 pub const HOME_PLACEHOLDER: &str = "<HOME>";

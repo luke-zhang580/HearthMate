@@ -18,7 +18,7 @@
 //! （普通最多 5 胜）。摘要顶层保留合计（侧栏入口判断只看有没有），另按赛制分列；
 //! 赛制由 [`arena_run_format`] 定：轮次模式 → 对局 gameType → 战绩推断。
 
-use hm_core::ipc::ArenaRecordTone;
+use hm_contract::ipc::ArenaRecordTone;
 use hm_core::types::ArenaMode;
 use serde::{Deserialize, Serialize};
 
@@ -299,7 +299,7 @@ mod tests {
     /// 「轮次 W-L 胶囊按赛制判色」的六轮（全部已结束），外加进行中不标红、TS 空串 = `None`。
     #[test]
     fn record_tone_matches_ts_arena_record_tone() {
-        use hm_core::ipc::ArenaRecordTone::{Bad, Good};
+        use hm_contract::ipc::ArenaRecordTone::{Bad, Good};
         let normal = ArenaMode::Normal;
         let ug = ArenaMode::Underground;
         for (format, wins, done, want) in [

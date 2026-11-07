@@ -5,9 +5,10 @@ use std::time::Duration;
 use tauri::{AppHandle, Manager as _, WebviewWindow};
 
 use crate::context::AppContext;
-use crate::policy::{RenderFailurePlan, RenderProcessFailure};
+use hm_domain::policy::{RenderFailurePlan, RenderProcessFailure};
 
-use super::{WindowError, MAIN_LABEL};
+use super::WindowError;
+use hm_domain::labels::MAIN_LABEL;
 
 #[derive(Debug, Clone, Copy)]
 struct Presentation {
@@ -56,10 +57,10 @@ pub(super) fn recover(app: &AppHandle, progress: Option<(u64, u64)>) {
     }
     let quitting = ctx.with(|c| c.is_quitting);
     // 与崩溃、导航失败共用原来的主窗恢复额度，不为未响应另开无限重试。
-    let plan = crate::policy::render_failure_plan(
+    let plan = hm_domain::policy::render_failure_plan(
         MAIN_LABEL,
         &RenderProcessFailure {
-            kind: crate::policy::process_failed_kind::RENDER_PROCESS_EXITED,
+            kind: hm_domain::policy::process_failed_kind::RENDER_PROCESS_EXITED,
             reason: None,
             exit_code: None,
         },

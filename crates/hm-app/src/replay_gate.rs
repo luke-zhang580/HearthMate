@@ -15,7 +15,7 @@ use std::hash::Hash;
 use std::sync::atomic::{AtomicU64, AtomicUsize, Ordering::Relaxed};
 use std::sync::{Arc, Mutex, MutexGuard, PoisonError};
 
-use hm_core::ipc::{IpcReply, MatchReplayReply};
+use hm_contract::ipc::{IpcReply, MatchReplayReply};
 use tokio::sync::{watch, OwnedSemaphorePermit, Semaphore};
 
 /// 同时在跑的回放业务体上限（全局）：单次回放解压 + 重放峰值可达数百 MiB，多了排队而不是一起上。

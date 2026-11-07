@@ -17,17 +17,18 @@
 //!    Tauri 的 [`tauri::window::Monitor::work_area`] 同样给工作区，但在 Linux/X11 上
 //!    某些 WM 会返回整屏。悬浮层跟窗成功时用的是炉石客户区，回落路径才吃这个值。
 //! 2. **置顶层级**：Electron 有 `screen-saver` 档，Tauri 只有布尔量（见
-//!    [`crate::policy::OVERLAY_ALWAYS_ON_TOP`]）。独占全屏下两者都画不上去（O4）。
+//!    [`hm_domain::policy::OVERLAY_ALWAYS_ON_TOP`]）。独占全屏下两者都画不上去（O4）。
 
 use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
 use std::sync::Mutex;
 
 use hm_core::types::DipRect;
+use hm_domain::labels::{MAIN_LABEL, OVERLAY_LABEL};
 use serde_json::{json, Value};
 use tauri::{AppHandle, LogicalSize, Manager as _, PhysicalPosition, WebviewUrl, WebviewWindow};
 
 use crate::context::AppContext;
-use crate::policy::{DisplaySig, ExtraPanel, MonitorArea, EXTRA_PANELS};
+use hm_domain::policy::{DisplaySig, ExtraPanel, MonitorArea, EXTRA_PANELS};
 
 #[cfg(any(windows, test))]
 mod unresponsive;
@@ -48,10 +49,6 @@ pub enum WindowError {
     #[error("{0}")]
     Tauri(#[from] tauri::Error),
 }
-
-/// 主窗 / 全屏悬浮层 label：常量已下沉到 `hm_domain::labels`（WP-2C W1 / P1-1），此处 `pub use`，
-/// `crate::windows::MAIN_LABEL` 等调用路径不变。
-pub use hm_domain::labels::{MAIN_LABEL, OVERLAY_LABEL};
 
 /// 取窗口句柄的小函数已搬到 [`crate::window_handles`]（WP-2C W3 / P3-2a，切法 B2），调用方已直引（W3 收尾）；
 /// 这里只是本模块自用的 `use`。
@@ -241,7 +238,7 @@ pub fn resolve_extra_panel_bounds(
 }
 
 /// 面板该按哪块工作区夹（A2-03，TS `resolveExtraBounds`）：哨兵（还没摆过）按主屏居中；
-/// 否则按存下的矩形找它所在的显示器（[`crate::policy::display_matching`]），读不到显示器才回落主屏。
+/// 否则按存下的矩形找它所在的显示器（[`hm_domain::policy::display_matching`]），读不到显示器才回落主屏。
 ///
 /// 旧实现一律按主屏夹：副屏上的面板每次启动 / 每次显示器变化（CR-54）都被拽回主屏右缘。
 #[must_use]
@@ -261,7 +258,7 @@ pub fn resolve_extra_panel_bounds_on_displays(
             width: w,
             height: h,
         };
-        crate::policy::display_matching(&rect, monitors).map_or(primary, |i| &monitors[i].work)
+        hm_domain::policy::display_matching(&rect, monitors).map_or(primary, |i| &monitors[i].work)
     };
     resolve_extra_panel_bounds(saved, offset_x, work)
 }
@@ -333,7 +330,7 @@ fn physical_display_matching(
     };
     let mut best: Option<(usize, f64)> = None;
     for (i, d) in displays.iter().enumerate() {
-        let area = crate::policy::overlap_area(&rect_on(d), &d.physical_bounds());
+        let area = hm_domain::policy::overlap_area(&rect_on(d), &d.physical_bounds());
         if area > 0.0 && best.is_none_or(|(_, a)| area > a) {
             best = Some((i, area));
         }
@@ -347,7 +344,7 @@ fn physical_display_matching(
         .map(|(i, d)| {
             (
                 i,
-                crate::policy::gap_distance_sq(&rect_on(d), &d.physical_bounds()),
+                hm_domain::policy::gap_distance_sq(&rect_on(d), &d.physical_bounds()),
             )
         })
         .min_by(|a, b| a.1.total_cmp(&b.1))
@@ -862,7 +859,7 @@ pub fn attach_main_window(app: &AppHandle) {
                     };
                     let minimize = ctx.read_settings(|c| c.settings.flag("minimizeToTray"));
                     let hide = ctx.with(|c| {
-                        crate::policy::main_window_close_should_hide(
+                        hm_domain::policy::main_window_close_should_hide(
                             c.is_quitting,
                             minimize,
                             c.tray_present,
@@ -955,7 +952,7 @@ pub(crate) fn on_main_window_closed<R: tauri::Runtime>(app: &AppHandle<R>) {
         let mut recovery = ctx.recovery();
         recovery.cancel_all();
         if overlay_window(app).is_some() {
-            recovery.note_owned_close(crate::policy::LostWindow::Overlay);
+            recovery.note_owned_close(hm_domain::policy::LostWindow::Overlay);
         }
     }
     if let Some(w) = overlay_window(app) {
@@ -1068,7 +1065,7 @@ pub fn create_overlay_window(app: &AppHandle) -> Result<(), WindowError> {
         .inner_size(target.width, target.height)
         .position(target.x, target.y)
         .build()?;
-    let _ = win.set_always_on_top(crate::policy::OVERLAY_ALWAYS_ON_TOP);
+    let _ = win.set_always_on_top(hm_domain::policy::OVERLAY_ALWAYS_ON_TOP);
     // 建窗即「期望忽略鼠标」，但**不在这里下发**：窗口还没 show 过，GTK 上还没 realize，
     // 此时调 set_ignore_cursor_events 会让 tao 在 extern "C" 回调里 panic 并 abort
     // （见 overlay::apply_overlay_ignore 的注释）。真正的下发在 show 之后。
@@ -1081,7 +1078,7 @@ pub fn create_overlay_window(app: &AppHandle) -> Result<(), WindowError> {
         // 取真实值而不是按建窗时的逻辑目标反推（IR-D-23）：建窗落在哪块屏、按哪块屏的缩放换算
         // 由 tao 决定，反推值在混合 DPI 下可能恰好「等于」跟窗目标而让首次贴窗被跳过
         let geom = crate::overlay::current_physical_geom(&win).unwrap_or_else(|| {
-            crate::policy::OverlayGeom::from_logical(
+            hm_domain::policy::OverlayGeom::from_logical(
                 &target,
                 win.scale_factor().unwrap_or(1.0),
                 false,
@@ -1091,7 +1088,7 @@ pub fn create_overlay_window(app: &AppHandle) -> Result<(), WindowError> {
             *g = Some(geom);
         });
         ctx.recovery()
-            .note_created(crate::policy::LostWindow::Overlay);
+            .note_created(hm_domain::policy::LostWindow::Overlay);
         ctx.set_own_overlay_hwnd(OVERLAY_LABEL, native_handle(&win));
     }
     attach_lost_window_watcher(app, &win, None);
@@ -1162,11 +1159,11 @@ pub fn create_extra_panel_window(app: &AppHandle, panel: ExtraPanel) -> Result<(
         let _ = win.set_position(PhysicalPosition::new(fix.x, fix.y));
         let _ = win.set_size(LogicalSize::new(b.width, b.height));
     }
-    let _ = win.set_always_on_top(crate::policy::OVERLAY_ALWAYS_ON_TOP);
+    let _ = win.set_always_on_top(hm_domain::policy::OVERLAY_ALWAYS_ON_TOP);
     // 建窗时 visible(false)：显隐刷新从记账起步，不必再问窗口（IR2-H-12）
     ctx.runtime().note_panel_visibility(panel, Some(false));
     ctx.recovery()
-        .note_created(crate::policy::LostWindow::Panel(panel));
+        .note_created(hm_domain::policy::LostWindow::Panel(panel));
     ctx.set_own_overlay_hwnd(panel.label(), native_handle(&win));
     attach_lost_window_watcher(app, &win, Some(panel));
     // 渲染进程挂了之后销毁重建（IR2-D-01）
@@ -1372,7 +1369,7 @@ fn attach_process_failed_watch(win: &WebviewWindow) {
                 let failure = args.as_ref().map(read_process_failure).unwrap_or_default();
                 crate::supervise::guard_main("WebView2 ProcessFailed", || {
                     if on_render_process_failed(&handle, &who, failure)
-                        == crate::policy::RenderFailurePlan::StallStream
+                        == hm_domain::policy::RenderFailurePlan::StallStream
                     {
                         unresponsive::reported(&handle, &who, &unresponsive);
                     }
@@ -1402,7 +1399,7 @@ fn attach_process_failed_watch(win: &WebviewWindow) {
 #[cfg(windows)]
 fn read_process_failure(
     args: &webview2_com::Microsoft::Web::WebView2::Win32::ICoreWebView2ProcessFailedEventArgs,
-) -> crate::policy::RenderProcessFailure {
+) -> hm_domain::policy::RenderProcessFailure {
     use webview2_com::Microsoft::Web::WebView2::Win32::{
         ICoreWebView2ProcessFailedEventArgs2, COREWEBVIEW2_PROCESS_FAILED_KIND,
         COREWEBVIEW2_PROCESS_FAILED_REASON,
@@ -1431,7 +1428,7 @@ fn read_process_failure(
         }
         Err(_) => (None, None),
     };
-    crate::policy::RenderProcessFailure {
+    hm_domain::policy::RenderProcessFailure {
         kind,
         reason,
         exit_code,
@@ -1439,15 +1436,15 @@ fn read_process_failure(
 }
 
 /// WebView2 渲染进程失败一次（IR2-D-01）：先落取证日志，再按窗口类别恢复
-/// （[`crate::policy::render_failure_plan`]）——主窗防抖后 reload，悬浮层 / 面板销毁后经 AR-10
+/// （[`hm_domain::policy::render_failure_plan`]）——主窗防抖后 reload，悬浮层 / 面板销毁后经 AR-10
 /// 补建闸门重建，崩溃风暴时停手并告警一次；未响应先停写，原生窗口 Watch 给 30 s 恢复期。
 ///
 /// 在 WebView2 的回调里（主线程）被调：这里只记账、排任务，reload / 销毁都挪到回调之外做。
 pub fn on_render_process_failed<R: tauri::Runtime>(
     app: &AppHandle<R>,
     label: &str,
-    failure: crate::policy::RenderProcessFailure,
-) -> crate::policy::RenderFailurePlan {
+    failure: hm_domain::policy::RenderProcessFailure,
+) -> hm_domain::policy::RenderFailurePlan {
     tracing::error!(
         "[process] render-process-gone window={label} kind={} reason={} exit={}",
         failure.kind_name(),
@@ -1462,20 +1459,20 @@ pub fn on_render_process_failed<R: tauri::Runtime>(
 fn apply_render_failure<R: tauri::Runtime>(
     app: &AppHandle<R>,
     label: &str,
-    failure: crate::policy::RenderProcessFailure,
-) -> crate::policy::RenderFailurePlan {
-    use crate::policy::RenderFailurePlan as P;
+    failure: hm_domain::policy::RenderProcessFailure,
+) -> hm_domain::policy::RenderFailurePlan {
+    use hm_domain::policy::RenderFailurePlan as P;
     let Some(ctx) = app.try_state::<AppContext>() else {
-        return P::Skip(crate::policy::SKIP_UNKNOWN_WINDOW);
+        return P::Skip(hm_domain::policy::SKIP_UNKNOWN_WINDOW);
     };
     let quitting = ctx.with(|c| c.is_quitting);
     let now = crate::logging::now_ms();
     let plan = {
         let mut recovery = ctx.recovery();
-        if failure.kind == crate::policy::process_failed_kind::BROWSER_PROCESS_EXITED {
+        if failure.kind == hm_domain::policy::process_failed_kind::BROWSER_PROCESS_EXITED {
             recovery.set_prior_browser_restart(prior_browser_restart_ms());
         }
-        crate::policy::render_failure_plan(label, &failure, quitting, &mut recovery, now)
+        hm_domain::policy::render_failure_plan(label, &failure, quitting, &mut recovery, now)
     };
     match plan {
         P::ReloadMain(ms) => schedule_main_reload(app, ms),
@@ -1498,7 +1495,7 @@ fn apply_render_failure<R: tauri::Runtime>(
         }
         P::Storm { announce } => {
             if announce {
-                if failure.kind == crate::policy::process_failed_kind::BROWSER_PROCESS_EXITED {
+                if failure.kind == hm_domain::policy::process_failed_kind::BROWSER_PROCESS_EXITED {
                     tracing::error!(
                         "[process] WebView2 浏览器进程在自动重启后 60 s 内再次退出，不再自动重启"
                     );
@@ -1531,8 +1528,8 @@ fn on_main_navigation_completed<R: tauri::Runtime>(
     app: &AppHandle<R>,
     succeeded: bool,
     cancelled: bool,
-) -> Option<crate::policy::RenderFailurePlan> {
-    use crate::policy::RenderFailurePlan as P;
+) -> Option<hm_domain::policy::RenderFailurePlan> {
+    use hm_domain::policy::RenderFailurePlan as P;
     if succeeded || cancelled {
         return None;
     }
@@ -1576,7 +1573,7 @@ fn schedule_main_reload<R: tauri::Runtime>(app: &AppHandle<R>, ms: u64) {
 }
 
 /// 浏览器进程退出后自动重启的跨进程标记（IR2-D-01 ②）：值是那次重启的墙钟毫秒。重启出来的进程经环境继承读到它，
-/// 冷却期内浏览器进程又退出就停手告警（[`crate::policy::WindowRecovery::on_browser_process_exited`]）。
+/// 冷却期内浏览器进程又退出就停手告警（[`hm_domain::policy::WindowRecovery::on_browser_process_exited`]）。
 pub const BROWSER_RESTART_ENV: &str = "HEARTHMATE_WEBVIEW_RESTART_AT";
 
 /// 上一个进程因浏览器进程退出而自动重启的时刻（没有 / 读不懂为 `None`）。
@@ -1668,7 +1665,7 @@ fn native_handle(_win: &WebviewWindow) -> Option<isize> {
 
 /// 独立面板丢失后的补建（AR-10）：四个面板共用一道闸门，同一阵里丢的几扇合成一次补建。
 fn request_panel_rebuild(app: &AppHandle, panel: ExtraPanel) {
-    use crate::policy::{LostWindow, RecoveryPlan};
+    use hm_domain::policy::{LostWindow, RecoveryPlan};
     let Some(ctx) = app.try_state::<AppContext>() else {
         return;
     };
@@ -1712,7 +1709,7 @@ fn request_panel_rebuild(app: &AppHandle, panel: ExtraPanel) {
         }
         RecoveryPlan::AlreadyPending => {}
         RecoveryPlan::Skip(reason) => {
-            if reason != crate::policy::SKIP_STORM || ctx.recovery().should_log_storm() {
+            if reason != hm_domain::policy::SKIP_STORM || ctx.recovery().should_log_storm() {
                 tracing::info!("[windows] 面板 {} 丢失，不补建：{reason}", panel.label());
             }
         }
@@ -1971,7 +1968,7 @@ impl BoundsSaveEffects for TauriBoundsSave<'_> {
     fn note_user_close(&self, panel: ExtraPanel) {
         if let Some(ctx) = self.app.try_state::<AppContext>() {
             ctx.recovery()
-                .note_user_close(crate::policy::LostWindow::Panel(panel));
+                .note_user_close(hm_domain::policy::LostWindow::Panel(panel));
         }
     }
 }
@@ -2291,7 +2288,7 @@ pub fn destroy_extra_windows<R: tauri::Runtime>(app: &AppHandle<R>) {
         let mut recovery = ctx.recovery();
         for panel in EXTRA_PANELS {
             if app.get_webview_window(panel.label()).is_some() {
-                recovery.note_owned_close(crate::policy::LostWindow::Panel(panel));
+                recovery.note_owned_close(hm_domain::policy::LostWindow::Panel(panel));
             }
         }
     }
@@ -2442,12 +2439,12 @@ pub(crate) fn apply_visibility_with(
     ctx: Option<&AppContext>,
     should_show: bool,
 ) {
-    use crate::policy::WindowVisibilityAction as A;
+    use hm_domain::policy::WindowVisibilityAction as A;
     let label = win.label().to_string();
     let visible = ctx
         .and_then(|c| cached_visibility(c, &label))
         .unwrap_or_else(|| win.query_visible());
-    match crate::policy::window_visibility_action(should_show, visible) {
+    match hm_domain::policy::window_visibility_action(should_show, visible) {
         // 显示不抢焦点：悬浮层与独立面板建窗时都设了 focused(false)（面板见 IR2-J-03），
         // tao 的「不聚焦」标记常驻，之后每次 show() 都走 SW_SHOWNOACTIVATE（= Electron showInactive）
         A::Show => {
@@ -2522,12 +2519,12 @@ mod tests {
         // 回到跟随系统
         assert!(gate.admit(6, None));
     }
-    use crate::policy::{ExtraPanel, MonitorArea};
     use hm_core::types::DipRect;
+    use hm_domain::policy::{ExtraPanel, MonitorArea};
     use serde_json::json;
 
     /// r13 w3-switch 切到 WASM 主窗，r15 删掉 TS 主窗（`scripts/lib/mainWindow.mjs`，回退见
-    /// `docs/rust/02-装配现状与出包.md` §7.3）。配置里只有主窗一扇窗、label 仍是 [`super::MAIN_LABEL`]（帧裁剪 / 托盘 /
+    /// `docs/rust/02-装配现状与出包.md` §7.3）。配置里只有主窗一扇窗、label 仍是 [`hm_domain::labels::MAIN_LABEL`]（帧裁剪 / 托盘 /
     /// 单实例 / 深链 / reload 都按 label，不看 URL），url 只能是 WASM 主窗 `index.html`——与 `build.rs` 的
     /// `MAIN_ENTRY` 同一页；悬浮层 / 面板窗运行期建、恒载 hm-ui 悬浮层页（见下面的接线守卫）。
     /// 宿主 CSP 只在 script-src 多 `'wasm-unsafe-eval'`，任何指令都不放行 `'unsafe-eval'` / `'unsafe-inline'`。
@@ -2537,7 +2534,7 @@ mod tests {
             serde_json::from_str(include_str!("../tauri.conf.json")).expect("tauri.conf.json");
         let windows = conf["app"]["windows"].as_array().expect("app.windows");
         assert_eq!(windows.len(), 1, "tauri.conf.json 只该声明主窗一扇窗");
-        assert_eq!(windows[0]["label"], super::MAIN_LABEL);
+        assert_eq!(windows[0]["label"], hm_domain::labels::MAIN_LABEL);
         let url = windows[0]["url"].as_str().expect("主窗 url");
         assert_eq!(
             url, "index.html",
@@ -2808,7 +2805,7 @@ mod tests {
     fn overlay_close_request_is_prevented_panels_close_as_user() {
         use super::{close_request_plan, CloseRequestPlan};
         assert_eq!(close_request_plan(None), CloseRequestPlan::Prevent);
-        for p in crate::policy::EXTRA_PANELS {
+        for p in hm_domain::policy::EXTRA_PANELS {
             assert_eq!(close_request_plan(Some(p)), CloseRequestPlan::UserClose(p));
         }
         // 分流结论即上表；`CloseRequested` 回调按它 `match`（Prevent → prevent_close、UserClose → 记用户关闭），
@@ -2820,9 +2817,9 @@ mod tests {
     /// MockRuntime 下 reload / destroy 是空实现）。状态机本身见 `policy::tests`。
     #[test]
     fn render_process_failure_is_wired_and_routed_by_window() {
-        use crate::policy::{process_failed_kind as k, LostWindow, RenderFailurePlan as P};
+        use hm_domain::policy::{process_failed_kind as k, LostWindow, RenderFailurePlan as P};
         let (app, _dir) = crate::test_support::mock_app_with_ctx(&["main", "overlay", "panel-opp"]);
-        let crash = crate::policy::RenderProcessFailure {
+        let crash = hm_domain::policy::RenderProcessFailure {
             kind: k::RENDER_PROCESS_EXITED,
             reason: Some(3),
             exit_code: Some(1),
@@ -2858,7 +2855,7 @@ mod tests {
         );
         use tauri::Manager as _;
         // 未响应先停写，保留 30 s 恢复期；有效心跳 / 新订阅可取消到期恢复。
-        let hung = crate::policy::RenderProcessFailure {
+        let hung = hm_domain::policy::RenderProcessFailure {
             kind: k::RENDER_PROCESS_UNRESPONSIVE,
             reason: Some(1),
             exit_code: None,
@@ -2955,7 +2952,7 @@ mod tests {
         );
         // 真机缺陷 #1：浏览器进程退出 → 整应用重启一次（不 reload、不原地补建），其余 webview 的同一事件不重复
         // （真的重启只在 Windows 上做，MockRuntime 下只验计划）
-        let browser = crate::policy::RenderProcessFailure {
+        let browser = hm_domain::policy::RenderProcessFailure {
             kind: k::BROWSER_PROCESS_EXITED,
             reason: Some(0),
             exit_code: Some(-1),
@@ -2972,7 +2969,7 @@ mod tests {
             .with(|c| c.is_quitting = true);
         assert_eq!(
             super::on_render_process_failed(app.handle(), "overlay", crash),
-            P::Skip(crate::policy::SKIP_QUITTING)
+            P::Skip(hm_domain::policy::SKIP_QUITTING)
         );
     }
 
@@ -3130,13 +3127,17 @@ mod tests {
         let ctx = crate::context::test_context(dir.path());
         // 建窗时的记账：悬浮层几何缓存（visible = false）、面板「隐藏」
         ctx.update_overlay_geom(|g| {
-            *g = Some(crate::policy::OverlayGeom::from_logical(&wa(), 1.0, false));
+            *g = Some(hm_domain::policy::OverlayGeom::from_logical(
+                &wa(),
+                1.0,
+                false,
+            ));
         });
-        for p in crate::policy::EXTRA_PANELS {
+        for p in hm_domain::policy::EXTRA_PANELS {
             ctx.runtime().note_panel_visibility(p, Some(false));
         }
         let windows: Vec<CountingWindow> = std::iter::once("overlay")
-            .chain(crate::policy::EXTRA_PANELS.iter().map(|p| p.label()))
+            .chain(hm_domain::policy::EXTRA_PANELS.iter().map(|p| p.label()))
             .map(|l| CountingWindow::new(l, false))
             .collect();
         for round in [true, true, false, false, true] {
@@ -3469,8 +3470,8 @@ mod tests {
 
     /// IR2-J-05 的显示器布局：低 DPI 主屏 1920×1080@100%（物理 0–1920），右侧高 DPI 副屏
     /// 3840×2160@150%（物理 1920–5760，逻辑矩形 1280–3840 与主屏逻辑矩形重叠）。
-    fn mixed_dpi() -> Vec<crate::policy::DisplaySig> {
-        let sig = |x: i32, w: u32, h: u32, work_h: u32, scale: f64| crate::policy::DisplaySig {
+    fn mixed_dpi() -> Vec<hm_domain::policy::DisplaySig> {
+        let sig = |x: i32, w: u32, h: u32, work_h: u32, scale: f64| hm_domain::policy::DisplaySig {
             x,
             y: 0,
             width: w,
@@ -3490,7 +3491,7 @@ mod tests {
     /// 按生产的两步（建窗器按逻辑坐标 + tao 挑屏，必要时再按物理像素修正）算出面板最终的物理左上角。
     fn effective_physical(
         placement: &super::PanelPlacement,
-        displays: &[crate::policy::DisplaySig],
+        displays: &[hm_domain::policy::DisplaySig],
     ) -> (i32, i32) {
         if let Some(fix) = placement.physical_fix {
             return (fix.x, fix.y);
@@ -3651,7 +3652,7 @@ mod tests {
     #[test]
     fn overlay_and_panel_windows_always_load_the_hm_ui_overlay_page() {
         use super::{overlay_window_path, OVERLAY_PAGE};
-        use crate::policy::EXTRA_PANELS;
+        use hm_domain::policy::EXTRA_PANELS;
 
         // 与 xtask / scripts 的 mainWindow 口径同值：hm-ui 悬浮层页装在 frontendDist 根，不在 renderer/ 下
         assert_eq!(OVERLAY_PAGE, "overlay.html");
@@ -3681,8 +3682,8 @@ mod main_geometry_tests {
         MAIN_WIN_DEFAULT_HEIGHT, MAIN_WIN_DEFAULT_WIDTH, MAIN_WIN_MIN_DEGENERATE,
         MAIN_WIN_MIN_FLOOR_HEIGHT, MAIN_WIN_MIN_HEIGHT, MAIN_WIN_MIN_WIDTH,
     };
-    use crate::policy::DisplaySig;
     use hm_core::types::DipRect;
+    use hm_domain::policy::DisplaySig;
     use serde_json::{json, Value};
 
     const FRAME: (f64, f64) = (16.0, 39.0);

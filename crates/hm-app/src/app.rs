@@ -173,7 +173,9 @@ fn apply_fresh_install_lang(settings: &mut SettingsStore, os_locale: &str) {
     let mut patch = Map::new();
     patch.insert(
         "lang".to_string(),
-        Value::from(crate::settings::default_lang_for_locale(os_locale)),
+        Value::from(hm_domain::settings_rules::default_lang_for_locale(
+            os_locale,
+        )),
     );
     // C3-12：写不进去照样按内存里的语言跑，但要留痕
     if let Err(e) = settings.set(&patch) {
@@ -658,7 +660,7 @@ struct LostMatchNotice {
 }
 
 /// C8：每批之后看一眼 `hs.lostMatches`：累计数涨了、主窗看不见（藏在托盘 / 最小化，游戏中常见）就发一条系统
-/// 通知，同一次运行 10 分钟节流（[`crate::policy::lost_match_notice_due`]）；主窗看得见时由主窗 toast 提示。
+/// 通知，同一次运行 10 分钟节流（[`hm_domain::policy::lost_match_notice_due`]）；主窗看得见时由主窗 toast 提示。
 ///
 /// 窗口可见性与发通知放进阻塞池：本回调跑在持久化线程上，退出时主线程正等它排空（[`flush_drains`]），
 /// 在这里调窗口 API 会与主线程互等到超时。窗口 API 在 `Ctx` 锁外调（A2-02）。非 Windows 不发（通知插件
@@ -686,7 +688,7 @@ fn notify_lost_matches(
             .is_some_and(|w| w.is_visible().unwrap_or(true) && !w.is_minimized().unwrap_or(false));
         let now = crate::logging::now_ms();
         let prev = last_sent.load(Relaxed);
-        if !crate::policy::lost_match_notice_due(visible, (prev != 0).then_some(prev), now) {
+        if !hm_domain::policy::lost_match_notice_due(visible, (prev != 0).then_some(prev), now) {
             return;
         }
         // 两批挨得很近时两个任务可能同时判「该发」：只让抢到时刻的那一个发
@@ -904,7 +906,7 @@ fn apply_auto_launch(app: &AppHandle, source: AutoLaunchSource) -> Result<(), St
                 .ok()
                 .map(|p| p.to_string_lossy().into_owned())
         });
-        let desired = crate::settings::auto_launch_login_settings(want, exe.as_deref());
+        let desired = hm_domain::settings_rules::auto_launch_login_settings(want, exe.as_deref());
         apply_windows_auto_launch(&desired, source)
     };
     #[cfg(not(windows))]
@@ -1036,7 +1038,7 @@ pub fn startup_approved_disabled(bytes: &[u8]) -> bool {
 /// Windows 自启（E1-07）：安装版与便携版同一条 winreg 路径，写带引号的当前 exe。
 #[cfg(windows)]
 fn apply_windows_auto_launch(
-    desired: &crate::settings::LoginItemSettings,
+    desired: &hm_domain::settings_rules::LoginItemSettings,
     source: AutoLaunchSource,
 ) -> Result<(), String> {
     use winreg::enums::{RegType::REG_BINARY, HKEY_CURRENT_USER, KEY_READ, KEY_SET_VALUE};
@@ -1163,9 +1165,9 @@ pub struct ShellFrameInput {
     /// 脱敏后的设置分片（按修订号记忆化：命中时只克隆 `Arc`）
     settings: (u64, std::sync::Arc<Value>),
     /// 状态页健康汇总要读的设置开关（WASM 批 1，`AppState.status`）
-    status_flags: crate::status::StatusFlags,
+    status_flags: hm_domain::status_input::StatusFlags,
     /// 状态页整页 / 首启引导要读的其余设置（WASM 批 2，`StatusVM.page` / `.onboarding`）
-    page_settings: crate::status_page::StatusPageSettings,
+    page_settings: hm_domain::status_page::StatusPageSettings,
     /// 安装目录 `client.config` 读改写失败的原文（状态页「日志大小上限」一行，不进 `hs`）
     client_config_error: Option<String>,
     /// 悬浮层阶段机要读的设置开关（WASM 批 4 O-00，`AppState.overlay`）
@@ -1214,7 +1216,7 @@ pub(crate) use crate::settings_state::overlay_flags_of;
 /// 由 [`crate::state::hot_frame_body`] 直接写成 JSON。S5 起这一步连 `Ctx` 锁都不持。
 /// 只给部分窗口的字段（`scoped_fields`）单独序列化后按受众拼回（r10-gaps-b 按窗口裁剪）：
 /// `hot_json` 是全量，`views` 是各受众收的裁剪版（悬浮层 / 面板、没声明受众的主窗，以及声明了主窗投影的 hm-ui 主窗——
-/// 后者只收 `hm_core::ipc::MAIN_PROJECTION_KEYS`，分片同样只收表里的，见 [`crate::state`] 模块头「订阅时声明受众」）。
+/// 后者只收 `hm_contract::ipc::MAIN_PROJECTION_KEYS`，分片同样只收表里的，见 [`crate::state`] 模块头「订阅时声明受众」）。
 #[must_use]
 pub fn compose_frame(
     engine: EngineFrameInput,
@@ -1242,12 +1244,12 @@ pub fn compose_frame(
     attach_arena_package_hints(&mut snapshot, &data.arena_packages, cards.as_deref());
     // 出口脱敏必须是这一层的最后一步：oppMmr / playerName 刚在上一行叠上去（TS main.ts 同序）
     if let Some((opponent, opponent_n)) = shell.mask {
-        let labels = crate::integrations::streamer::MaskLabels {
+        let labels = hm_domain::streamer::MaskLabels {
             opponent,
             opponent_n: Some(opponent_n),
             my_name: local_player_name,
         };
-        crate::integrations::streamer::mask_opponent_names(&mut snapshot, &labels);
+        hm_domain::streamer::mask_opponent_names(&mut snapshot, &labels);
     }
     // 引擎侧已按池身份给出分片；直接构造的输入（测试）按内容取指纹
     let bg_pool = snapshot.bg_pool.take();
@@ -1359,7 +1361,7 @@ struct OverlayStatus<'a> {
 ///   批 5 的 `bgPanel`（w5-host-bg，O-05 战棋面板）同样一行；它只在有战棋 VM 的帧里有。
 ///
 /// 声明了主窗投影的订阅（[`crate::state::FrameAudience::MainProjection`]，hm-ui 主窗包；r14-frame-keys）不靠这里逐键登记：
-/// 它只收 `hm_core::ipc::MAIN_PROJECTION_KEYS` 里的顶层键，这里的悬浮层类字段与热帧主体里的对局态 7 键（`secrets` /
+/// 它只收 `hm_contract::ipc::MAIN_PROJECTION_KEYS` 里的顶层键，这里的悬浮层类字段与热帧主体里的对局态 7 键（`secrets` /
 /// `grave` / `board` / `counters` / `effects` / `discover` / `bg`）一并不收，`status` 收整份（同主窗）。主窗订阅没声明受众时
 /// 收 [`crate::state::FrameAudience::Main`] 这一份。
 ///
@@ -1443,7 +1445,7 @@ fn scoped_fields(snapshot: &mut hm_core::types::AppState) -> Vec<crate::state::S
     out
 }
 
-/// 主窗壳的宿主 VM（WASM 批 1）：`status`（状态页健康汇总 + 竞技场上下文，[`crate::status`]）与
+/// 主窗壳的宿主 VM（WASM 批 1）：`status`（状态页健康汇总 + 竞技场上下文，[`hm_domain::status`]）与
 /// `game.isArena`。纯计算：`hs` / `cardsDb` / `game` 取本帧快照，`cloud` 两项读云统计分片原值
 /// （TS 读 `state.cloud?.degraded` / `archetypesStale`，关着时分片是 `null`），「活动集里有竞技场局」
 /// 读锁外查表面的战绩投影。
@@ -1454,8 +1456,8 @@ fn scoped_fields(snapshot: &mut hm_core::types::AppState) -> Vec<crate::state::S
 /// 状态页那一行。
 fn attach_shell_vm(
     snapshot: &mut hm_core::types::AppState,
-    flags: crate::status::StatusFlags,
-    page_settings: &crate::status_page::StatusPageSettings,
+    flags: hm_domain::status_input::StatusFlags,
+    page_settings: &hm_domain::status_page::StatusPageSettings,
     client_config_error: Option<&str>,
     data: &DataPlane,
 ) {
@@ -1463,8 +1465,8 @@ fn attach_shell_vm(
     let cloud_flag = |key: &str| cloud.get(key).and_then(Value::as_bool).unwrap_or(false);
     let is_arena = hm_core::game_type::is_arena_type(snapshot.game.game_type.as_deref());
     snapshot.game.is_arena = is_arena.then_some(true);
-    let status = crate::status::status_vm(
-        &crate::status::StatusInput {
+    let status = hm_domain::status::status_vm(
+        &hm_domain::status_input::StatusInput {
             hs: &snapshot.hs,
             cards_db: &snapshot.cards_db,
             game: &snapshot.game,
@@ -1479,7 +1481,7 @@ fn attach_shell_vm(
                 .any(|m| hm_core::game_type::is_arena_type(m.game_type.as_deref())),
             client_config_error,
         },
-        &crate::status_page::StatusPageExtras {
+        &hm_domain::status_page::StatusPageExtras {
             settings: page_settings,
             session: snapshot.session.as_ref(),
         },
@@ -2164,7 +2166,7 @@ fn constructed_cloud_input(
 
 /// `inGame` 且 `myTurn` 从 false→true 时提醒（TS `maybeFlashTurn`）。
 ///
-/// 闪哪扇窗（IR2-D-03，[`crate::policy::turn_flash_target`]）：主窗在任务栏上就闪主窗；出厂
+/// 闪哪扇窗（IR2-D-03，[`hm_domain::policy::turn_flash_target`]）：主窗在任务栏上就闪主窗；出厂
 /// 「关窗 = 收进托盘」时主窗没有任务栏按钮、闪了也看不见，改闪炉石窗口（玩家切回炉石即停）。
 pub fn maybe_flash_turn(app: &AppHandle) {
     let Some(ctx) = app.try_state::<AppContext>() else {
@@ -2174,7 +2176,7 @@ pub fn maybe_flash_turn(app: &AppHandle) {
     let my_turn = ctx.engine().facts().my_turn;
     let notify = ctx.read_settings(|c| c.settings.flag("notifyTurnFlash"));
     let (should, hs_hwnd) = ctx.with(|c| {
-        let should = crate::policy::should_flash_turn(notify, my_turn, c.last_my_turn);
+        let should = hm_domain::policy::should_flash_turn(notify, my_turn, c.last_my_turn);
         c.last_my_turn = my_turn;
         (should, hs_window_handle(c))
     });
@@ -2185,16 +2187,16 @@ pub fn maybe_flash_turn(app: &AppHandle) {
     let main_on_taskbar = crate::window_handles::main_window(app)
         .and_then(|w| w.is_visible().ok())
         .unwrap_or(false);
-    match crate::policy::turn_flash_target(main_on_taskbar, hs_hwnd) {
-        crate::policy::TurnFlashTarget::Main => {
+    match hm_domain::policy::turn_flash_target(main_on_taskbar, hs_hwnd) {
+        hm_domain::policy::TurnFlashTarget::Main => {
             if let Err(e) = crate::windows::set_main_taskbar_flashing(app, true) {
                 tracing::warn!("[windows] 启动任务栏闪烁失败：{e}");
             }
         }
-        crate::policy::TurnFlashTarget::Hearthstone(hwnd) => {
+        hm_domain::policy::TurnFlashTarget::Hearthstone(hwnd) => {
             crate::windows::flash_window_handle(hwnd, true);
         }
-        crate::policy::TurnFlashTarget::Nothing => {
+        hm_domain::policy::TurnFlashTarget::Nothing => {
             tracing::debug!("[windows] 我方回合：主窗在托盘里且读不到炉石窗口，不闪");
         }
     }
@@ -2267,7 +2269,7 @@ async fn hs_process_check_tick(handle: &AppHandle) {
     let detection_error = probe.is_err();
     let (pid, created_ms) = probe.ok().unwrap_or((None, None));
     let running =
-        crate::hs_path::hs_process_running_from_probe(crate::policy::Platform::current(), pid);
+        crate::hs_path::hs_process_running_from_probe(hm_domain::policy::Platform::current(), pid);
     let smoke = ctx.smoke();
     let (mut should_broadcast, exited) = ctx.with(|c| {
         let exited = c.onboard.hs_launch.pid.is_some() && pid.is_none();
@@ -2412,7 +2414,9 @@ pub(crate) fn note_hs_process_probe(
 }
 
 /// 探一次炉石 pid 与进程创建时间；pid 与上一拍相同且已知创建时间时直接复用（阻塞调用）。
-pub(crate) fn probe_hs_launch(known: crate::log_config::HsLaunch) -> (Option<u32>, Option<i64>) {
+pub(crate) fn probe_hs_launch(
+    known: hm_domain::log_config_text::HsLaunch,
+) -> (Option<u32>, Option<i64>) {
     let pid = crate::memory::hearthstone_pid();
     let created = match pid {
         Some(p) if known.pid == Some(p) && known.created_ms.is_some() => known.created_ms,
@@ -2428,7 +2432,7 @@ pub(crate) fn note_hs_launch(
     pid: Option<u32>,
     created_ms: Option<i64>,
 ) -> bool {
-    c.onboard.hs_launch = crate::log_config::HsLaunch {
+    c.onboard.hs_launch = hm_domain::log_config_text::HsLaunch {
         probed: true,
         pid,
         created_ms: pid.and(created_ms),
@@ -2436,7 +2440,7 @@ pub(crate) fn note_hs_launch(
     if c.log_config_error.is_some() {
         return false;
     }
-    let pending = crate::log_config::log_config_restart_pending(
+    let pending = hm_domain::log_config_text::log_config_restart_pending(
         c.onboard.log_config_write.as_ref(),
         &c.onboard.hs_launch,
     );
@@ -2462,10 +2466,10 @@ fn refresh_hs_logs_silent(ctx: &AppContext) -> bool {
     let now = crate::logging::now_ms();
     // 「需要重启」已经在说同一件事；配置写失败另有一行：这两种情况不再叠一条
     let silent = !blocked
-        && hs
-            .created_ms
-            .is_some_and(|c| now.saturating_sub(c) >= crate::log_config::HS_LOGS_SILENT_GRACE_MS)
-        && crate::log_config::hs_logs_silent(
+        && hs.created_ms.is_some_and(|c| {
+            now.saturating_sub(c) >= hm_domain::log_config_text::HS_LOGS_SILENT_GRACE_MS
+        })
+        && hm_domain::log_config_text::hs_logs_silent(
             &hs,
             now,
             crate::log_config::probe_session_logs(&logs_dir),
@@ -2596,13 +2600,13 @@ pub fn handle_exit_request(
     code: Option<i32>,
     obs_running: bool,
     fx: &impl ExitEffects,
-) -> crate::policy::ExitRequestPlan {
-    use crate::policy::ExitRequestPlan;
+) -> hm_domain::policy::ExitRequestPlan {
+    use hm_domain::policy::ExitRequestPlan;
     let (has_tray, is_quitting) = ctx.with(|c| (c.tray_present, c.is_quitting));
     let plan = if code.is_none() && !is_quitting && ctx.runtime().main_rebuilding() {
         ExitRequestPlan::StayAliveForWindowRecovery
     } else {
-        crate::policy::exit_request_plan(crate::policy::ExitRequestInput {
+        hm_domain::policy::exit_request_plan(hm_domain::policy::ExitRequestInput {
             all_windows_closed: code.is_none(),
             has_tray,
             is_quitting,
@@ -2643,18 +2647,18 @@ pub fn handle_exit_request(
 pub fn on_second_instance(app: &AppHandle) {
     let plan = match app.try_state::<AppContext>() {
         Some(ctx) => note_second_instance(&ctx),
-        None => crate::policy::SecondInstancePlan::ShowMain,
+        None => hm_domain::policy::SecondInstancePlan::ShowMain,
     };
-    if plan == crate::policy::SecondInstancePlan::ShowMain {
+    if plan == hm_domain::policy::SecondInstancePlan::ShowMain {
         crate::windows::show_main_window(app);
     }
 }
 
 /// [`on_second_instance`] 的可测主体：按「是否正在退出」定去向；退出中记下「收尾完重启」。
-pub(crate) fn note_second_instance(ctx: &AppContext) -> crate::policy::SecondInstancePlan {
+pub(crate) fn note_second_instance(ctx: &AppContext) -> hm_domain::policy::SecondInstancePlan {
     let quitting = ctx.with(|c| c.is_quitting);
-    let plan = crate::policy::second_instance_plan(quitting, ctx.smoke());
-    if plan == crate::policy::SecondInstancePlan::RestartAfterExit {
+    let plan = hm_domain::policy::second_instance_plan(quitting, ctx.smoke());
+    if plan == hm_domain::policy::SecondInstancePlan::RestartAfterExit {
         ctx.runtime().note_restart_after_exit();
         tracing::info!("[shutdown] 退出途中又被启动：收尾完重启一次");
     }
@@ -3343,7 +3347,7 @@ mod tests {
         std::fs::write(
             dir.join("settings.json"),
             serde_json::json!({
-                "settingsVersion": crate::settings::CURRENT_SETTINGS_VERSION,
+                "settingsVersion": hm_domain::settings_rules::CURRENT_SETTINGS_VERSION,
                 "obsPassword": "keyring:v1:obsPassword",
                 "twitchOauth": "keyring:v1:twitchOauth",
             })
@@ -3541,7 +3545,7 @@ mod tests {
         apply_hs_log_config(&mut c, HsLogConfigRun::NoLocalAppData, T);
         assert_eq!(
             c.log_config_error.as_deref(),
-            Some(crate::log_config::LOG_CONFIG_NO_LOCALAPPDATA)
+            Some(hm_domain::log_config_text::LOG_CONFIG_NO_LOCALAPPDATA)
         );
         apply_hs_log_config(
             &mut c,
@@ -3734,7 +3738,7 @@ mod tests {
     /// 炉石没在跑 / 窗口不在时不拿句柄（旧实现只闪主窗，出厂设置下提醒不可见）。
     #[test]
     fn turn_flash_falls_back_to_the_hearthstone_window_when_main_is_in_the_tray() {
-        use crate::policy::{turn_flash_target, TurnFlashTarget as T};
+        use hm_domain::policy::{turn_flash_target, TurnFlashTarget as T};
         assert_eq!(turn_flash_target(true, Some(0xA0B2C)), T::Main);
         assert_eq!(
             turn_flash_target(false, Some(0xA0B2C)),
@@ -3765,7 +3769,7 @@ mod tests {
     /// 主线程入口一起钉在 `crate::tests::main_thread_entry_points_are_guarded`（A10 白名单）。
     #[test]
     fn second_instance_during_quit_restarts_after_exit() {
-        use crate::policy::SecondInstancePlan as P;
+        use hm_domain::policy::SecondInstancePlan as P;
         let dir = tempfile::tempdir().expect("临时目录");
         let ctx = crate::context::test_context(dir.path());
         assert_eq!(super::note_second_instance(&ctx), P::ShowMain);
@@ -3777,7 +3781,7 @@ mod tests {
             "退出中收到第二实例：收尾完重启"
         );
         assert_eq!(
-            crate::policy::second_instance_plan(true, true),
+            hm_domain::policy::second_instance_plan(true, true),
             P::ShowMain,
             "冒烟从不重启"
         );
@@ -4493,7 +4497,7 @@ mod tests {
         let s = build_state_map(&mut c, 1, &DataPlane::default());
         let text = serde_json::to_string(&s["settings"]).expect("序列化");
         assert!(!text.contains("oauth:secret"));
-        assert!(text.contains(crate::settings::SECRET_PLACEHOLDER));
+        assert!(text.contains(hm_domain::settings_rules::SECRET_PLACEHOLDER));
     }
 
     #[test]
@@ -4840,7 +4844,7 @@ mod tests {
         );
         for (key, value) in &lean {
             assert!(
-                hm_core::ipc::MAIN_PROJECTION_KEYS.contains(&key.as_str()),
+                hm_contract::ipc::MAIN_PROJECTION_KEYS.contains(&key.as_str()),
                 "{key} 不在主窗投影键表里"
             );
             if key != "seq" {
@@ -4849,7 +4853,7 @@ mod tests {
         }
         assert!(lean["status"].get("page").is_some(), "status 收整份");
         // 投影里的热帧键（分片键与 seq 之外）本帧全都在
-        for key in hm_core::ipc::MAIN_PROJECTION_KEYS {
+        for key in hm_contract::ipc::MAIN_PROJECTION_KEYS {
             if key != "seq" && !crate::state::STATE_SHARD_KEYS.contains(&key) {
                 assert!(lean.contains_key(key), "主窗投影缺 {key}");
             }
@@ -5329,7 +5333,7 @@ mod tests {
         assert!(hot.get("arenaDraft").is_none(), "对局中不给 arenaDraft");
         // 契约字段名对拍：摘下再拼回的键就是 `AppState.arenaDraft` 的线上名
         let contract = serde_json::to_value(hm_core::types::AppState {
-            arena_draft: Some(hm_core::arena_draft::ArenaDraftVM::default()),
+            arena_draft: Some(hm_contract::arena_draft::ArenaDraftVM::default()),
             ..hm_core::types::AppState::default()
         })
         .expect("契约");
@@ -5742,7 +5746,7 @@ mod tests {
         std::fs::write(
             dir.path().join("settings.json"),
             serde_json::json!({
-                "settingsVersion": crate::settings::CURRENT_SETTINGS_VERSION,
+                "settingsVersion": hm_domain::settings_rules::CURRENT_SETTINGS_VERSION,
                 "obsPassword": "keyring:v1:obsPassword",
                 "twitchOauth": "keyring:v1:obsPassword",
             })
@@ -6231,7 +6235,7 @@ mod tests {
     #[test]
     fn channel_windows_get_frames_through_their_channel_and_others_through_events() {
         use crate::test_support::{capture_channel, decode_frames};
-        use hm_core::ipc::StreamKind;
+        use hm_contract::ipc::StreamKind;
         let (app, _dir) = crate::test_support::mock_app_with_ctx(&["main", "overlay"]);
         let states = crate::test_support::count_window_events(
             app.handle(),
@@ -6382,7 +6386,10 @@ mod tests {
         let no_env = |_: &str| None;
         assert_eq!(pick_os_locale(Some("zh-CN".into()), no_env), "zh-CN");
         assert_eq!(
-            crate::settings::default_lang_for_locale(&pick_os_locale(Some("zh-CN".into()), no_env)),
+            hm_domain::settings_rules::default_lang_for_locale(&pick_os_locale(
+                Some("zh-CN".into()),
+                no_env
+            )),
             "zh-CN"
         );
         // 平台给空串 / 没有 → 退回环境变量（Linux 现状）→ 再退 en-US

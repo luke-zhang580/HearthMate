@@ -929,7 +929,8 @@ impl CardsDb {
             None => None,
         };
         let ignores_class = owner.as_ref().is_some_and(|c| {
-            hm_core::deck_rules::sideboard_kind(c) == Some(hm_core::deck_rules::SideboardKind::King)
+            hm_contract::deck_rules::sideboard_kind(c)
+                == Some(hm_contract::deck_rules::SideboardKind::King)
         });
         let q = query.trim().to_lowercase();
         let klass = filter
@@ -988,7 +989,7 @@ impl CardsDb {
                 continue;
             }
             if owner.as_ref().is_some_and(|owner| {
-                hm_core::deck_rules::sideboard_candidate(
+                hm_contract::deck_rules::sideboard_candidate(
                     owner,
                     &self.builder_card(c),
                     &klass,
@@ -1005,9 +1006,9 @@ impl CardsDb {
         out
     }
 
-    pub fn builder_card(&self, c: &CardData) -> hm_core::deck_rules::DraftCard {
+    pub fn builder_card(&self, c: &CardData) -> hm_contract::deck_rules::DraftCard {
         let r = c.rune_cost.unwrap_or_default();
-        hm_core::deck_rules::DraftCard {
+        hm_contract::deck_rules::DraftCard {
             construction: self.construction_of(c.dbf_id),
             card_type: c.card_type.clone(),
             rune_cost: Some(hm_core::types::DeckRunes {
@@ -1607,7 +1608,7 @@ impl CardsDb {
     }
 
     /// 只有官网本次全分页覆盖的 dbfId 才有确定的构筑事实。
-    pub fn construction_of(&self, dbf: i64) -> Option<hm_core::ipc::DeckConstructionCard> {
+    pub fn construction_of(&self, dbf: i64) -> Option<hm_contract::ipc::DeckConstructionCard> {
         self.related.construction.as_ref()?.card(dbf)
     }
 

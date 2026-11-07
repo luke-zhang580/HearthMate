@@ -2,7 +2,7 @@
 //!
 //! 对应 TS 的 `registerShellIpc` + `registerBgIpc` + `registerSkinIpc`。
 //!
-//! WASM 批 0 ①（w0-typed-b）：18 条命令的回包全部类型化（契约 `hm_core::ipc`，线上字节不变，
+//! WASM 批 0 ①（w0-typed-b）：18 条命令的回包全部类型化（契约 `hm_contract::ipc`，线上字节不变，
 //! 本模块 `tests` 里的 `*_replies_match_the_hand_built_json` 逐条对拍改造前的 `json!` / `reply::*`）：
 //!
 //! | 通道 | 回包 |
@@ -30,13 +30,14 @@
     clippy::result_unit_err,
     reason = "IPC 约定：命令体失败已在函数内记日志并回错误帧，Result<_, ()> 只作短路信号"
 )]
-use hm_core::ipc::{
+use hm_contract::ipc::{
     AboutInfo, IpcOpenResult, IpcReply, IpcResult, IpcSavedPath, PickHsInstallDirReply,
     RecheckLogConfigReply, RotateHttpOverlayTokenReply, SkinDraftInput, SkinDraftReply,
     SkinImportReply, SkinPickImageReply, SkinPresetListReply, SkinPresetRenameReply,
     SkinPresetSelectionReply,
 };
-use hm_core::skin::MAX_SKIN_JSON_BYTES;
+use hm_contract::skin::MAX_SKIN_JSON_BYTES;
+use hm_domain::ipc_validate;
 use serde_json::Value;
 use tauri::{AppHandle, Manager as _, State, Window};
 use tauri_plugin_opener::OpenerExt as _;
@@ -57,7 +58,7 @@ use crate::ipc::{reply, validate};
 ///
 /// `rects` 存进上下文，由 `overlay.rs` 的 60 fps 轮询做命中测试；`ignore` 仍是
 /// 「前端请求的穿透状态」，与锁定态、Alt 临时交互态（D-12）一起过
-/// [`crate::policy::overlay_ignore_from_request`]。
+/// [`hm_domain::policy::overlay_ignore_from_request`]。
 #[tauri::command]
 pub async fn overlay_set_ignore(
     app: AppHandle,
@@ -83,8 +84,8 @@ fn overlay_set_ignore_blocking(
     let _serial = ctx.overlay_serial();
     let ignore = payload.as_ref().and_then(|p| p.get("ignore"));
     let rects = payload.as_ref().and_then(|p| p.get("rects"));
-    let want_ignore = validate::parse_overlay_ignore(ignore);
-    let parsed = validate::parse_overlay_rects(rects);
+    let want_ignore = ipc_validate::parse_overlay_ignore(ignore);
+    let parsed = ipc_validate::parse_overlay_rects(rects);
     // rects 缺省（只想改 ignore）时不清空已上报的矩形，避免一次调用把整层变成死穿透
     let has_rects = rects.is_some_and(Value::is_array);
     ctx.with(|c| {
@@ -219,8 +220,8 @@ fn recheck_log_config_blocking(
     // 安装目录的 client.config 随同一次重试重做（写不进去时状态页那一行据此更新）
     crate::app::refresh_client_config(&ctx, smoke, true);
     crate::bus::broadcast(&app);
-    let path =
-        crate::log_config::local_app_data().map(|local| crate::log_config::log_config_path(&local));
+    let path = crate::log_config::local_app_data()
+        .map(|local| hm_domain::log_config_text::log_config_path(&local));
     IpcReply::Data(recheck_reply(changed, error, path))
 }
 
@@ -236,7 +237,7 @@ fn recheck_reply(
         error,
         changed,
         path,
-        config: crate::log_config::required_log_config_text(),
+        config: hm_domain::log_config_text::required_log_config_text(),
     }
 }
 
@@ -614,7 +615,7 @@ pub async fn skin_export(
     if let Some(denied) = crate::ipc::deny_reply(window.label(), "skin-export") {
         return Ok(saved_path_failed(denied));
     }
-    let Some(parsed) = validate::parse_skin_export_payload(payload.as_ref()) else {
+    let Some(parsed) = ipc_validate::parse_skin_export_payload(payload.as_ref()) else {
         return Ok(saved_path_failed(IpcResult::failure("invalid")));
     };
     let default_name = if parsed.name.is_empty() {
@@ -709,7 +710,7 @@ fn skin_read_import(path: &std::path::Path) -> IpcReply<SkinImportReply> {
         return IpcReply::failed("baddata");
     }
     // 语义校验（schemaVersion / 颜色白名单 / 图片来源 / 主播遮罩不透明）：WASM 批 3（M-08）起宿主与渲染层
-    // 用同一份皮肤引擎（`hm_core::skin`，[`crate::skin_vm::skin_import_issues`]）。R10-X1：语义不合格**不是**
+    // 用同一份皮肤引擎（`hm_contract::skin`，[`crate::skin_vm::skin_import_issues`]）。R10-X1：语义不合格**不是**
     // `baddata`——原文照回、原因随 `issues`，渲染层照修前（6fd4357b）把原文填进编辑框、逐条列 `skin.issue.*`、
     // 不落盘（它本来就只在本地 `validateSkin.ok` 时落盘，这道闸在 TS 出货期没有防御收益，只用来给出原因）
     let issues = crate::skin_vm::skin_import_issues(&text);
@@ -871,7 +872,7 @@ fn skin_preset_save_blocking(
     }
     // AR-01：依赖串行（见 `AppContext::settings_serial`）
     let _serial = ctx.settings_serial();
-    let Some(parsed) = validate::parse_user_skin_save_payload(payload.as_ref()) else {
+    let Some(parsed) = ipc_validate::parse_user_skin_save_payload(payload.as_ref()) else {
         return IpcReply::failed("invalid");
     };
     match crate::skin_presets::save(
@@ -909,7 +910,7 @@ fn skin_preset_rename_blocking(
     }
     // AR-01：依赖串行（见 `AppContext::settings_serial`）
     let _serial = ctx.settings_serial();
-    let Some(parsed) = validate::parse_user_skin_rename_payload(payload.as_ref()) else {
+    let Some(parsed) = ipc_validate::parse_user_skin_rename_payload(payload.as_ref()) else {
         return IpcReply::failed("invalid");
     };
     match crate::skin_presets::rename(
@@ -952,7 +953,7 @@ fn skin_preset_select_blocking(
     }
     // AR-01：依赖串行（见 `AppContext::settings_serial`）
     let _serial = ctx.settings_serial();
-    let Some(id) = validate::parse_user_skin_id(id.as_ref()) else {
+    let Some(id) = ipc_validate::parse_user_skin_id(id.as_ref()) else {
         return IpcReply::failed("invalid");
     };
     match crate::skin_presets::read(&ctx.paths().user_data, &id) {
@@ -996,7 +997,7 @@ fn skin_preset_delete_blocking(
     }
     // AR-01：依赖串行（见 `AppContext::settings_serial`）
     let _serial = ctx.settings_serial();
-    let Some(id) = validate::parse_user_skin_id(id.as_ref()) else {
+    let Some(id) = ipc_validate::parse_user_skin_id(id.as_ref()) else {
         return IpcResult::failure("invalid");
     };
     let selected = ctx.read_settings(|c| c.settings.text("skinPreset") == format!("custom:{id}"));
@@ -1143,7 +1144,7 @@ mod tests {
     /* ── 回包与手拼的 JSON 逐字节对拍 ── */
 
     use crate::ipc::reply;
-    use hm_core::ipc::{
+    use hm_contract::ipc::{
         IpcOpenResult, IpcReply, IpcResult, IpcSavedPath, PickHsInstallDirReply,
         RotateHttpOverlayTokenReply, SkinPickImageReply, SkinPresetRenameReply,
     };
@@ -1209,13 +1210,13 @@ mod tests {
     /// `recheck-log-config`：`error` / `path` 没有时写 `null`，字段序 `ok`、`error`、`changed`、`path`、`config`。
     #[test]
     fn recheck_log_config_replies_match_the_hand_built_json() {
-        let config = crate::log_config::required_log_config_text();
+        let config = hm_domain::log_config_text::required_log_config_text();
         for (changed, error, path) in [
             (false, None, None),
             (
                 true,
                 Some("denied".to_string()),
-                Some(crate::log_config::log_config_path(
+                Some(hm_domain::log_config_text::log_config_path(
                     "C:\\Users\\u\\AppData\\Local",
                 )),
             ),
@@ -1233,7 +1234,7 @@ mod tests {
             );
         }
         same_wire(
-            &IpcReply::<hm_core::ipc::RecheckLogConfigReply>::failed("forbidden"),
+            &IpcReply::<hm_contract::ipc::RecheckLogConfigReply>::failed("forbidden"),
             &failure("forbidden"),
         );
     }
@@ -1301,7 +1302,7 @@ mod tests {
             );
         }
         same_wire(
-            &IpcReply::<hm_core::ipc::AboutInfo>::failed("forbidden"),
+            &IpcReply::<hm_contract::ipc::AboutInfo>::failed("forbidden"),
             &failure("forbidden"),
         );
     }
@@ -1420,7 +1421,7 @@ mod tests {
             &json!({ "ok": false, "error": "baddata" }),
         );
         // 体积闸按字节、上限本身仍收
-        let max = hm_core::skin::MAX_SKIN_JSON_BYTES;
+        let max = hm_contract::skin::MAX_SKIN_JSON_BYTES;
         let sized = |bytes: usize| format!("{{\"pad\": \"{}\"}}", "x".repeat(bytes - 11));
         let at_cap = dir.path().join("at-cap.json");
         std::fs::write(&at_cap, sized(max)).expect("写样本");

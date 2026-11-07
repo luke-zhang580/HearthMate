@@ -1,13 +1,13 @@
 //! 悬浮层跟窗、显隐与穿透（规格 §2.4）。
 //!
-//! 判定全部在 [`crate::policy`]（纯函数，可单测），本模块只做三件事：
+//! 判定全部在 [`hm_domain::policy`]（纯函数，可单测），本模块只做三件事：
 //!
 //! 1. **跟窗**：把 [`crate::context::ShellState::hs_window_vm`]（DIP）算出的目标矩形贴到窗口上；
-//! 2. **显隐**：按 [`crate::policy::overlay_should_show`] 决定全屏层与四个面板的显隐；
+//! 2. **显隐**：按 [`hm_domain::policy::overlay_should_show`] 决定全屏层与四个面板的显隐；
 //! 3. **穿透**：60 fps 轮询 `GetCursorPos`，对前端上报的可交互矩形做命中测试后
 //!    `set_ignore_cursor_events`。锁定态平时直接忽略、连命中测试都不做；**按住 Alt** 时
 //!    照常命中测试，光标压在面板上即临时取消穿透，松开恢复（D-12，WP-3A，见
-//!    [`crate::policy::click_through_should_ignore`]），进出都经 `overlay-peek` 事件告诉前端。
+//!    [`hm_domain::policy::click_through_should_ignore`]），进出都经 `overlay-peek` 事件告诉前端。
 //!
 //! # 为什么穿透要轮询光标而不是听 hover
 //!
@@ -30,7 +30,7 @@ use tauri::{
 };
 
 use crate::context::AppContext;
-use crate::policy::{self, EXTRA_PANELS};
+use hm_domain::policy::{self, EXTRA_PANELS};
 
 /// 跟窗目标矩形：跟窗成功就贴炉石客户区，否则回落主显示器工作区（O2 回落）。
 #[must_use]
@@ -109,7 +109,7 @@ fn overlay_placement_target(app: &AppHandle) -> policy::OverlayPlacement {
     };
     let now = crate::logging::now_ms();
     ctx.with(|c| {
-        policy::overlay_placement(
+        crate::policy::overlay_placement(
             c.hs_window_vm.as_ref(),
             c.hs_window.as_ref(),
             &fallback,
@@ -632,9 +632,9 @@ mod tests {
 
     use super::cursor_position;
     use crate::context::AppContext;
-    use crate::policy::{OverlayGeom, CLICK_THROUGH_POLL_MS};
     use crate::test_support::mock_app_with_ctx;
     use hm_core::overlay_vm::OverlayRectVM;
+    use hm_domain::policy::{OverlayGeom, CLICK_THROUGH_POLL_MS};
 
     /// 几何缓存：原点 (0, 0)、100 × 100、缩放 1（物理 = 逻辑）。
     fn set_geom(ctx: &AppContext, visible: bool) {
@@ -782,7 +782,7 @@ mod tests {
     #[test]
     fn extra_panel_windows_use_per_mode_visibility() {
         use super::{extra_panel_visibility, OverlayShowFacts};
-        use crate::policy::{ExtraPanel, EXTRA_PANELS};
+        use hm_domain::policy::{ExtraPanel, EXTRA_PANELS};
         let vis = |show: bool, battlegrounds: bool, arena_drafting: bool, panel: ExtraPanel| {
             extra_panel_visibility(OverlayShowFacts {
                 show,

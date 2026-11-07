@@ -10,8 +10,8 @@
 
 use std::path::{Path, PathBuf};
 
-use hm_app::settings::ui_schema::settings_ui_schema;
-use hm_core::settings_ui::{SettingControl, SettingRowSchema};
+use hm_contract::settings_ui::{SettingControl, SettingRowSchema};
+use hm_domain::settings_ui_schema::settings_ui_schema;
 use regex::Regex;
 use serde_json::{Map, Value};
 

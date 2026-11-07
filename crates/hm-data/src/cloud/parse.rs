@@ -620,8 +620,8 @@ pub fn wilson_lower_bound(wr: f64, n: f64, z: f64) -> f64 {
 pub const WILSON_Z95: f64 = 1.96;
 
 /// 竞技场选牌参考条目（`wr` 已是 0–100）：`get-arena-runs` 轮次行的 `refCards` 元素，IPC 契约，
-/// 定义在 `hm_core::ipc`（IR2-C-05），这里保留旧路径。
-pub use hm_core::ipc::ArenaRefCard;
+/// 定义在 `hm_contract::ipc`（IR2-C-05），这里保留旧路径。
+pub use hm_contract::ipc::ArenaRefCard;
 
 /// [`top_arena_cards_for_class`] 的卡面查询结果。
 #[derive(Debug, Clone, Default, PartialEq)]

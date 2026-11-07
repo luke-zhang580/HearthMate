@@ -6,19 +6,18 @@
 //!
 //! 上限常量名与 TS 同名（`MAX_IPC_*`），值逐字相同。
 //!
-//! 从 hm-app `src/ipc/validate.rs` 整文件搬来（WP-2C W3 / P3-3，外审 A1 / A2），hm-app 原文件留垫片
-//! `pub use hm_domain::ipc_validate::*;`，`crate::ipc::validate::…` 调用路径不变。留在 hm-app 的只有
+//! 从 hm-app `src/ipc/validate.rs` 整文件搬来，调用方直接从本模块引。留在 hm-app `ipc/validate.rs` 的只有
 //! 碰宿主的部分：调 `hm_data::cloud::meta_decks::normalize_meta_format` 的 `parse_meta_decks_query`
-//! （hm-domain 不依赖 hm-data），以及滑动窗口限流器 `RateLimiter` 的旧路径 `pub use` 与它的 `Default`
-//! （类型定义在 hm-app 的 `renderer_log_gate`，孤儿规则要求 impl 与类型同 crate；缺省窗口用本模块的
-//! [`CARD_DETAILS_FETCH_WINDOW_MS`] / [`CARD_DETAILS_FETCH_MAX`]）。
+//! （hm-domain 不依赖 hm-data）与按契约类型读入参、读不进时记日志的 `parse_payload`（hm-domain 不依赖
+//! tracing）。卡面外联限流器是 hm-app 的 `card_art::CardArtLimiter`，缺省窗口用本模块的
+//! [`CARD_DETAILS_FETCH_WINDOW_MS`] / [`CARD_DETAILS_FETCH_MAX`]。
 
+use hm_contract::deck_rules;
 use hm_contract::ipc::{MATCH_PAGE_DEFAULT_LIMIT, MATCH_PAGE_MAX_LIMIT};
 use hm_contract::match_sort::MatchSort;
 use hm_contract::overlay::OverlayRectVM;
 use hm_contract::skin::MAX_SKIN_JSON_BYTES;
 use hm_contract::types::ArenaMode;
-use hm_core::deck_rules;
 use hm_core::deckstring::{DeckDefinition, SideboardCard};
 use serde_json::{json, Map, Value};
 
@@ -75,20 +74,22 @@ pub fn parse_include_archived(raw: Option<&Value>) -> bool {
 
 /// `restore-data` 的 `opts`：旧调用缺省 preview；confirm/cancel 不接受 renderer 指定源目录。
 #[must_use]
-pub fn parse_restore_opts(raw: Option<&Value>) -> Option<hm_core::ipc::RestoreDataOptions> {
+pub fn parse_restore_opts(raw: Option<&Value>) -> Option<hm_contract::ipc::RestoreDataOptions> {
     let opts = obj(raw);
     let action = match opts.and_then(|o| o.get("action")) {
-        None => hm_core::ipc::RestoreDataAction::Preview,
+        None => hm_contract::ipc::RestoreDataAction::Preview,
         Some(Value::String(value)) if value == "preview" => {
-            hm_core::ipc::RestoreDataAction::Preview
+            hm_contract::ipc::RestoreDataAction::Preview
         }
         Some(Value::String(value)) if value == "confirm" => {
-            hm_core::ipc::RestoreDataAction::Confirm
+            hm_contract::ipc::RestoreDataAction::Confirm
         }
-        Some(Value::String(value)) if value == "cancel" => hm_core::ipc::RestoreDataAction::Cancel,
+        Some(Value::String(value)) if value == "cancel" => {
+            hm_contract::ipc::RestoreDataAction::Cancel
+        }
         _ => return None,
     };
-    Some(hm_core::ipc::RestoreDataOptions {
+    Some(hm_contract::ipc::RestoreDataOptions {
         action,
         pre_clear: opts.and_then(|o| o.get("preClear")) == Some(&Value::Bool(true)),
     })
@@ -447,7 +448,7 @@ pub fn parse_deck_stats_query(raw: Option<&Value>) -> DeckStatsQuery {
 #[must_use]
 pub fn parse_deck_stats_batch_query(
     raw: Option<&Value>,
-) -> Option<Vec<hm_core::ipc::DeckStatsBatchQuery>> {
+) -> Option<Vec<hm_contract::ipc::DeckStatsBatchQuery>> {
     raw?.as_array()?
         .iter()
         .map(|row| {
@@ -456,7 +457,7 @@ pub fn parse_deck_stats_batch_query(
             let name = bounded_string(row.get("deckName"), MAX_IPC_NAME);
             let code = code.trim();
             let name = name.trim();
-            (!code.is_empty()).then(|| hm_core::ipc::DeckStatsBatchQuery {
+            (!code.is_empty()).then(|| hm_contract::ipc::DeckStatsBatchQuery {
                 deck_code: code.to_string(),
                 deck_name: (!name.is_empty()).then(|| name.to_string()),
             })
@@ -1043,7 +1044,7 @@ mod tests {
     /// 分页游标与排序：`before` / `oldestKey` 按对局键规整、空即不带；修订号只认非负整数；未知排序回落最新。
     #[test]
     fn page_query_carries_cursor_sort_and_revisions() {
-        use hm_core::match_sort::MatchSort;
+        use hm_contract::match_sort::MatchSort;
         let parse = |raw: serde_json::Value| {
             let q = parse_match_page_query(Some(&raw));
             (
@@ -1393,7 +1394,7 @@ mod tests {
         let many: Vec<i64> = (1..=500).collect();
         assert_eq!(
             parse(json!({ "dbfIds": many })).3,
-            Some(hm_core::deck_rules::ENCODE_MAX_KINDS * 2)
+            Some(hm_contract::deck_rules::ENCODE_MAX_KINDS * 2)
         );
         let q = |raw: serde_json::Value| parse_card_search(Some(&raw));
         assert_eq!(
@@ -1550,7 +1551,7 @@ mod tests {
     /// `NEUTRAL` 只在搜卡里认；卡种 120 / 单种 40 的边界与组卡器编码前的本地预检同值。
     #[test]
     fn class_whitelist_and_encode_limits_follow_deck_rules() {
-        use hm_core::deck_rules::{BUILDER_CLASSES, ENCODE_MAX_COPIES, ENCODE_MAX_KINDS};
+        use hm_contract::deck_rules::{BUILDER_CLASSES, ENCODE_MAX_COPIES, ENCODE_MAX_KINDS};
         for klass in BUILDER_CLASSES {
             assert_eq!(
                 parse_hero_class(Some(&json!(klass.to_ascii_lowercase()))),

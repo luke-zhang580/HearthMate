@@ -1,7 +1,7 @@
 //! 剪贴板卡组码监听（`mainShell.ts` 的剪贴板段）。
 //!
 //! 轮询剪贴板文本，发现**新的**卡组码就给主窗发 `clipboard-deck` 事件。
-//! 节拍由 [`crate::policy::clipboard_poll_interval_ms`] 决定：托盘隐藏且炉石未运行时降频
+//! 节拍由 [`hm_domain::policy::clipboard_poll_interval_ms`] 决定：托盘隐藏且炉石未运行时降频
 //! （8 s），否则 2 s。窗口重新显示时立即扫一次，避免漏掉卡组码。
 //! 主窗藏在托盘时（U14）另发一条系统通知把人叫回来，通知不点名卡组码（[`hidden_deck_notice`]）。
 //! r15 R14：通知有开关（`clipboardNotify`，默认开）；同一卡组码只发一次，主窗就绪补扫不重复发（[`deck_notice_once`]）。
@@ -171,14 +171,14 @@ pub(crate) fn deck_notice_once(
 
 /// U14：主窗藏在托盘时识别到卡组码的系统通知文案（标题、正文）；不该发时 `None`。
 ///
-/// 判据与降频节拍共用 [`crate::policy::clipboard_hidden_to_tray`]：有托盘图标可回、主窗不可见。
+/// 判据与降频节拍共用 [`hm_domain::policy::clipboard_hidden_to_tray`]：有托盘图标可回、主窗不可见。
 /// 通知**不点名卡组码**：系统通知会留在通知中心里，卡组码只交给主窗的导入横幅。
 pub(crate) fn hidden_deck_notice(
     i18n: &crate::context::I18n,
     tray_present: bool,
     main_visible: bool,
 ) -> Option<(String, String)> {
-    if !crate::policy::clipboard_hidden_to_tray(tray_present, main_visible) {
+    if !hm_domain::policy::clipboard_hidden_to_tray(tray_present, main_visible) {
         return None;
     }
     Some((
@@ -349,8 +349,9 @@ pub fn sync_clipboard_watch(app: &AppHandle) {
             c.clipboard_watch.stop();
             return None;
         }
-        let hidden_to_tray = crate::policy::clipboard_hidden_to_tray(c.tray_present, visible);
-        let want = crate::policy::clipboard_poll_interval_ms(hidden_to_tray, c.hs_process_running);
+        let hidden_to_tray = hm_domain::policy::clipboard_hidden_to_tray(c.tray_present, visible);
+        let want =
+            hm_domain::policy::clipboard_poll_interval_ms(hidden_to_tray, c.hs_process_running);
         c.clipboard_watch
             .retune(want)
             .map(|generation| (want, generation))

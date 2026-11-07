@@ -1,6 +1,6 @@
 //! 全局热键组（`mainShell.ts` 的热键段，O5）。
 //!
-//! 七个键：整层开关 `hotkeyToggleOverlay` + [`crate::policy::OVERLAY_HOTKEY_BINDINGS`] 的六个。
+//! 七个键：整层开关 `hotkeyToggleOverlay` + [`hm_domain::policy::OVERLAY_HOTKEY_BINDINGS`] 的六个。
 //! 任一热键改动都要**整组重注册**（逐个注销上一轮注册成功的键，再逐个注册这一轮的）。
 //!
 //! 失败（被别的程序占用）逐个记下给状态页 / 设置页（IR-E-08），其余照常注册——
@@ -34,12 +34,12 @@
 //!
 //! 设置值用 `tauri-plugin-global-shortcut` 的写法（解析器是 `global-hotkey 0.8` 的 `Shortcut: FromStr`，如
 //! `Alt+H` / `CommandOrControl+Shift+O`；回车只认 `Enter`，不认 `Return`）。注册前与设置净化都先过
-//! [`crate::policy::normalize_hotkey_accel`]（去首尾空白）。解析不了的串（[`parse_accelerator`] 回 `None`）不去
+//! [`hm_domain::policy::normalize_hotkey_accel`]（去首尾空白）。解析不了的串（[`parse_accelerator`] 回 `None`）不去
 //! 注册、记成这一行的注册失败（[`hotkey_plan`]），不让一个手改坏的设置值把整组热键带崩。
 //!
-//! 归一与「是不是同一个组合」的口径单源在 `hm_core::hotkey`（= `hm_contract::hotkey`，M-08 ②，WASM 批 3）：设置页
+//! 归一与「是不是同一个组合」的口径单源在 `hm_contract::hotkey`（M-08 ②，WASM 批 3）：设置页
 //! 捕获器（`hm-ui`）产出的加速键、本应用内重复的就地提示（IR2-G-22）与这里注册前的去重（[`hotkey_plan`]，IR2-J-12）
-//! 是同一套规则——`tests::contract_parser_agrees_with_global_hotkey` 逐项对拍 `hm_core::hotkey::parse_accel` 与
+//! 是同一套规则——`tests::contract_parser_agrees_with_global_hotkey` 逐项对拍 `hm_contract::hotkey::parse_accel` 与
 //! global-hotkey 的解析结论，`tests::capture_table_matches_capture_main_keys` 锁住捕获器主键表与下面的
 //! `CAPTURE_MAIN_KEYS` 双向一致。
 
@@ -53,7 +53,7 @@ use hm_core::types::{HotkeyFailureReason, HotkeyRegisterFailure};
 
 use crate::context::AppContext;
 use crate::deck_switch::NextDeckOutcome;
-use crate::policy::{self, OverlayHotkey, OVERLAY_HOTKEY_BINDINGS};
+use hm_domain::policy::{self, OverlayHotkey, OVERLAY_HOTKEY_BINDINGS};
 
 /// 整层开关热键的设置键（其余六个在 [`OVERLAY_HOTKEY_BINDINGS`]）。
 const TOGGLE_OVERLAY_KEY: &str = "hotkeyToggleOverlay";
@@ -425,7 +425,7 @@ pub(crate) fn note_hotkey_register_failures(
 #[cfg(test)]
 mod tests {
     use super::parse_accelerator;
-    use crate::policy::{normalize_hotkey_accel, OVERLAY_HOTKEY_BINDINGS};
+    use hm_domain::policy::{normalize_hotkey_accel, OVERLAY_HOTKEY_BINDINGS};
 
     #[test]
     fn blank_accelerators_are_unconfigured() {
@@ -487,11 +487,11 @@ mod tests {
         assert!(parse_accelerator("💥").is_none());
     }
 
-    /// M-08 ②：设置页捕获器的主键表（`hm_core::hotkey::CAPTURE_KEYS`，`hm-ui` 调的那一份）与上面
+    /// M-08 ②：设置页捕获器的主键表（`hm_contract::hotkey::CAPTURE_KEYS`，`hm-ui` 调的那一份）与上面
     /// `CAPTURE_MAIN_KEYS`（TS `hotkeyCapture.test.ts` 读的那一份）双向一致，捕获器产出的整串也都能注册。
     #[test]
     fn capture_table_matches_capture_main_keys() {
-        use hm_core::hotkey::{accel_from_event, HotkeyKeydown, CAPTURE_KEYS};
+        use hm_contract::hotkey::{accel_from_event, HotkeyKeydown, CAPTURE_KEYS};
         let ours: std::collections::BTreeSet<&str> = CAPTURE_KEYS.iter().map(|&(_, k)| k).collect();
         let theirs: std::collections::BTreeSet<&str> = CAPTURE_MAIN_KEYS.iter().copied().collect();
         assert_eq!(ours, theirs, "捕获器主键表与 CAPTURE_MAIN_KEYS 漂移");
@@ -508,14 +508,14 @@ mod tests {
         }
     }
 
-    /// M-08 ② / IR2-J-12：`hm_core::hotkey::parse_accel`（设置页判本应用内重复用的那一份）与注册前的
+    /// M-08 ② / IR2-J-12：`hm_contract::hotkey::parse_accel`（设置页判本应用内重复用的那一份）与注册前的
     /// 「归一 + global-hotkey 解析」逐项同结论——能不能解析、修饰键集合、键码名都一样（键码名 = `Code` 的 Display）。
     /// 于是设置页的「已被『X』使用」与宿主的 `duplicate` 是同一条规则。macOS 上 `CommandOrControl` 是 Super，
     /// 与 Windows 口径不同，不在那里对拍。
     #[cfg(not(target_os = "macos"))]
     #[test]
     fn contract_parser_agrees_with_global_hotkey() {
-        use hm_core::hotkey::{parse_accel, CAPTURE_KEYS};
+        use hm_contract::hotkey::{parse_accel, CAPTURE_KEYS};
         use tauri_plugin_global_shortcut::Modifiers;
         let mut samples: Vec<String> = Vec::new();
         for (_, key) in CAPTURE_KEYS {
@@ -628,7 +628,7 @@ mod tests {
                 (parse_accelerator(a), parse_accelerator(b)),
                 (Some(x), Some(y)) if x.id() == y.id()
             );
-            assert_eq!(hm_core::hotkey::same_accel(a, b), same_id, "{a} / {b}");
+            assert_eq!(hm_contract::hotkey::same_accel(a, b), same_id, "{a} / {b}");
         }
     }
 
@@ -640,7 +640,7 @@ mod tests {
     fn hotkey_reaches_each_overlay_window_exactly_once() {
         use hm_core::overlay_vm::OverlayHotkeyAction;
 
-        use crate::policy::{OverlayHotkey, OVERLAY_HOTKEY_CHANNEL};
+        use hm_domain::policy::{OverlayHotkey, OVERLAY_HOTKEY_CHANNEL};
         let app = crate::test_support::mock_app(&["main", "overlay", "panel-deck"]);
         let got = crate::test_support::count_window_events(
             app.handle(),
@@ -651,7 +651,7 @@ mod tests {
             app.handle(),
             OverlayHotkey {
                 action: OverlayHotkeyAction::TogglePanel,
-                panel: Some(crate::policy::ExtraPanel::Deck),
+                panel: Some(hm_domain::policy::ExtraPanel::Deck),
             },
         );
         assert_eq!(crate::test_support::count(&got, "overlay"), 1);
@@ -672,7 +672,7 @@ mod tests {
         use hm_core::overlay_vm::OverlayHotkeyAction;
         use tauri::{Listener as _, Manager as _};
 
-        use crate::policy::{OverlayHotkey, OVERLAY_HOTKEY_CHANNEL};
+        use hm_domain::policy::{OverlayHotkey, OVERLAY_HOTKEY_CHANNEL};
         let app = crate::test_support::mock_app(&["overlay"]);
         let seen = Arc::new(Mutex::new(Vec::new()));
         let sink = Arc::clone(&seen);
@@ -686,7 +686,7 @@ mod tests {
             app.handle(),
             OverlayHotkey {
                 action: OverlayHotkeyAction::TogglePanel,
-                panel: Some(crate::policy::ExtraPanel::Arena),
+                panel: Some(hm_domain::policy::ExtraPanel::Arena),
             },
         );
         assert_eq!(
@@ -749,7 +749,7 @@ mod lock_order_tests {
         apply_on_main, hotkey_plan, parse_accelerator, schedule_apply, schedule_clear,
         HotkeyBackend, HotkeyRegistry, PlannedHotkey,
     };
-    use crate::policy::OverlayHotkey;
+    use hm_domain::policy::OverlayHotkey;
 
     type Task = Box<dyn FnOnce() + Send>;
     type Hook = Box<dyn FnOnce() + Send>;

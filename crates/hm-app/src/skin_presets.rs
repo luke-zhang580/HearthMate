@@ -2,6 +2,7 @@
 //!
 //! `userData/skins/index.json` 只放摘要；每槽 `<id>/skin.json + background-*`。
 
+use hm_domain::text::decode_file_url;
 use serde::{Deserialize, Serialize};
 use serde_json::Value;
 use std::path::{Path, PathBuf};
@@ -44,7 +45,7 @@ pub const SKIN_IMAGE_MAX_BYTES: u64 = 8 * 1024 * 1024;
 
 /// 预设索引条目：定义在契约里（`hm_contract::ipc::UserSkinPreset`，`skin-preset-*` 回包直接带它；
 /// WASM 批 0 ① w0-typed-b 移入），这里保留旧路径。serde 口径未变，盘上 `index.json` 照旧读写。
-pub use hm_core::ipc::UserSkinPreset;
+pub use hm_contract::ipc::UserSkinPreset;
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
@@ -93,7 +94,7 @@ fn clean_name(name: &str) -> SkinResult<String> {
 }
 
 fn clean_json(text: &str) -> SkinResult<String> {
-    if text.len() > hm_core::skin::MAX_SKIN_JSON_BYTES {
+    if text.len() > hm_contract::skin::MAX_SKIN_JSON_BYTES {
         return Err(SkinPresetError::JsonTooBig);
     }
     let value: Value = serde_json::from_str(text)?;
@@ -142,9 +143,6 @@ fn image_ext(path: &Path) -> Option<String> {
         .contains(&ext.as_str())
         .then_some(ext)
 }
-
-/// `decode_file_url` 已下沉 `hm_domain::text`（WP-2C W2 / P2-1）。
-pub use hm_domain::text::decode_file_url;
 
 /// 路径逐段落在 `root` 之下（不碰文件系统；Windows 上不分大小写）。
 fn lexically_under(path: &Path, root: &Path) -> bool {
@@ -846,7 +844,7 @@ mod tests {
     #[test]
     fn preset_json_cap_is_inclusive() {
         let body = |bytes: usize| format!("{{\"a\":\"{}\"}}", "x".repeat(bytes - 8));
-        let max = hm_core::skin::MAX_SKIN_JSON_BYTES;
+        let max = hm_contract::skin::MAX_SKIN_JSON_BYTES;
         assert!(super::clean_json(&body(max)).is_ok());
         assert!(matches!(
             super::clean_json(&body(max + 1)),

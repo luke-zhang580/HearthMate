@@ -41,8 +41,8 @@
 //! | `rankMedalParts` / `matchRankScore` | [`rank_label`] / [`match_rank_score`]（WASM 批 2：段位折线随战绩摘要下发，IR2-C-01） |
 
 // 通用统计口径定义在纯逻辑层；保留原有公开路径。
+use hm_contract::match_views::PlaceTone;
 pub use hm_core::match_stats::{match_rate_from_wl, wr_tone, WR_TONE_HIGH_MIN, WR_TONE_MID_MIN};
-use hm_core::match_views::PlaceTone;
 use hm_core::types::{
     BgOfferKind, CoinPlay, MatchBgCombat, MatchBgCombatMinion, MatchBgOfferPick, MatchMulligan,
     MatchMulliganCard, MatchOppArchetype, MatchPlayedCard, MatchRecord, MatchSide,

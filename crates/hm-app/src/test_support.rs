@@ -84,12 +84,14 @@ pub fn failing_channel() -> (crate::state::FrameChannel, Arc<AtomicUsize>) {
 }
 
 /// 抓到的消息按帧格式拆成（流, 载荷 JSON）。
-pub fn decode_frames(got: &CapturedFrames) -> Vec<(hm_core::ipc::StreamKind, serde_json::Value)> {
+pub fn decode_frames(
+    got: &CapturedFrames,
+) -> Vec<(hm_contract::ipc::StreamKind, serde_json::Value)> {
     got.lock()
         .expect("抓包")
         .iter()
         .map(|bytes| {
-            let (kind, body) = hm_core::ipc::decode_stream_message(bytes).expect("标签可识别");
+            let (kind, body) = hm_contract::ipc::decode_stream_message(bytes).expect("标签可识别");
             (kind, serde_json::from_slice(body).expect("载荷是 JSON"))
         })
         .collect()

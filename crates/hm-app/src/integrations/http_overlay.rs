@@ -53,6 +53,7 @@ use tokio::{
 use tower::ServiceExt as _;
 
 use super::{IntegrationError, IntegrationHost};
+use crate::secrets::normalize_or_new_token;
 
 /* ═══════════════════════════════════ 常量 ═══════════════════════════════════ */
 
@@ -72,11 +73,6 @@ const ACCEPT_BACKOFF_MIN: Duration = Duration::from_millis(100);
 const ACCEPT_BACKOFF_MAX: Duration = Duration::from_secs(1);
 /// accept 连续失败时日志的节流窗口：首条照记，之后每个窗口最多一条摘要。
 const ACCEPT_ERROR_LOG_WINDOW: Duration = Duration::from_secs(60);
-// 覆盖页 token 的四个函数与长度常量已下沉（WP-2C W3 / P3-4），让 L1 的 `crate::secrets` 不再引用本模块：
-// 纯判据（长度常量、形状校验、是否需要写回）进 `hm_domain::text`，要随机数的两个（生成、归一）进
-// `crate::secrets`（覆盖页 token 的读取 / 轮换本就在那里）。这里留 `pub use`，老路径照常解析。
-pub use crate::secrets::{new_token, normalize_or_new_token};
-pub use hm_domain::text::{http_overlay_token_needs_persist, token_is_well_formed, TOKEN_HEX_LEN};
 
 /* ═════════════════════════════════ 下发 JSON ═════════════════════════════════ */
 
@@ -1086,13 +1082,14 @@ mod tests {
     use super::super::{test_host::StubHost, IntegrationError, IntegrationHost};
     use super::{
         accept_backoff, build_deck_html, build_router, deck_url, escape_html,
-        http_overlay_listen_port, http_overlay_token_needs_persist, http_overlay_url_if_ready,
-        is_allowed_host_header, listen_error_vm, new_token, normalize_or_new_token,
-        token_is_well_formed, token_matches, AcceptErrorLog, AcceptLog, HttpOverlayConfig,
+        http_overlay_listen_port, http_overlay_url_if_ready, is_allowed_host_header,
+        listen_error_vm, token_matches, AcceptErrorLog, AcceptLog, HttpOverlayConfig,
         HttpOverlayIntegration, HttpOverlayStatus, Ipv4Addr, OverlayDeckCardJson, OverlayDeckJson,
         OverlaySideboardCardJson, OverlaySideboardJson, OverlayState, DEFAULT_HTTP_OVERLAY_PORT,
         HTTP_OVERLAY_READY_POLL_MS,
     };
+    use crate::secrets::{new_token, normalize_or_new_token};
+    use hm_domain::text::{http_overlay_token_needs_persist, token_is_well_formed};
 
     const TOKEN: &str = "0123456789abcdef0123456789abcdef";
 

@@ -1,6 +1,6 @@
 //! 状态快照 / 就绪信号 / 语言 / 设置补丁（TS `mainIpcHandlers.registerCoreIpc`）。
 //!
-//! WASM 批 0 ①（w0-typed-b）：四条命令的回包已类型化（契约 `hm_core::ipc`，线上字节不变）——
+//! WASM 批 0 ①（w0-typed-b）：四条命令的回包已类型化（契约 `hm_contract::ipc`，线上字节不变）——
 //! `get-state` → `IpcReply<AppStateSnapshot>`（原样携带快照那棵树，形状是 `AppState`）、
 //! `renderer-ready` → `IpcReply<()>`（成功 `null`）、`set-lang` / `set-setting` → `IpcApplied`。
 
@@ -9,15 +9,16 @@
     clippy::result_unit_err,
     reason = "IPC 约定：命令体失败已在函数内记日志并回错误帧，Result<_, ()> 只作短路信号"
 )]
-use hm_core::bg::panel::{
-    bg_pin_plan, bg_pins_vm, BgPanelSettings, BgPinPlan, BgPinReply, BgPinRequest, BgPins, BgPinsVM,
-};
-use hm_core::ipc::{AppStateSnapshot, IpcApplied, IpcReply, IpcResult, SetUiModeReply};
-use hm_core::prev_settings::{
+use hm_contract::ipc::{AppStateSnapshot, IpcApplied, IpcReply, IpcResult, SetUiModeReply};
+use hm_contract::prev_settings::{
     restore_patch, RestorePrevSettingsReply, RestorePrevSettingsRequest, SettingsSnapshotKind,
     PREV_SETTINGS_SNAPSHOT_KEY,
 };
-use hm_core::skin::SkinIssueVM;
+use hm_contract::skin::SkinIssueVM;
+use hm_core::bg::panel::{
+    bg_pin_plan, bg_pins_vm, BgPanelSettings, BgPinPlan, BgPinReply, BgPinRequest, BgPins, BgPinsVM,
+};
+use hm_domain::settings_rules;
 use serde_json::{Map, Value};
 use tauri::{AppHandle, Manager, State, Window};
 
@@ -140,7 +141,7 @@ fn set_lang_blocking(
     }
     // AR-01：依赖串行（见 `AppContext::settings_serial`）
     let _serial = ctx.settings_serial();
-    let safe = settings::normalize_lang(lang.as_ref());
+    let safe = settings_rules::normalize_lang(lang.as_ref());
     let mut patch = Map::new();
     patch.insert("lang".to_string(), Value::from(safe));
     match ctx.write_settings_ordered(&mut patch, seq, false) {
@@ -198,10 +199,10 @@ fn set_setting_blocking(
     let scoped = if window.label() == "main" {
         raw
     } else {
-        settings::restrict_settings_patch_to_overlay_keys(&raw)
+        settings_rules::restrict_settings_patch_to_overlay_keys(&raw)
     };
     let mut clean = settings::sanitize_settings_patch(&scoped);
-    // WASM 批 3（M-08）：高级层皮肤 JSON 过与渲染层同一份的皮肤校验（hm_core::skin），不过就摘掉。
+    // WASM 批 3（M-08）：高级层皮肤 JSON 过与渲染层同一份的皮肤校验（hm_contract::skin），不过就摘掉。
     // P3-2：摘掉的原因随回包 `skinIssues` 回给渲染层（此前多键补丁照回 ok、只留 warn 日志，用户数据被静默丢弃）
     let skin_issues = crate::skin_vm::screen_skin_patch(&mut clean);
     if clean.is_empty() {
@@ -309,7 +310,7 @@ fn set_ui_mode_blocking(
 }
 
 /// `set-ui-mode` 的入参（通道入参 `payload`）；形状不对回 `None`（命令体回 `invalid`）。
-fn parse_set_ui_mode(payload: Option<&Value>) -> Option<hm_core::ipc::SetUiModeRequest> {
+fn parse_set_ui_mode(payload: Option<&Value>) -> Option<hm_contract::ipc::SetUiModeRequest> {
     crate::ipc::validate::parse_payload("set-ui-mode", payload)
 }
 
@@ -335,13 +336,13 @@ pub(crate) struct UiModeWrite<'a> {
 /// 抽出来是为了让单测直接驱动它（命令体绑死 `AppHandle<Wry>`）。
 pub(crate) fn write_ui_mode<'a>(
     ctx: &'a AppContext,
-    req: &hm_core::ipc::SetUiModeRequest,
+    req: &hm_contract::ipc::SetUiModeRequest,
     seq: u64,
 ) -> UiModeWrite<'a> {
     let serial = ctx.settings_serial();
     let (plan, prev_hotkey) = ctx.read_settings(|c| {
         (
-            crate::onboarding::ui_mode_plan(c.settings.raw(), req),
+            hm_domain::onboarding::ui_mode_plan(c.settings.raw(), req),
             c.settings.text("hotkeyToggleOverlay").to_string(),
         )
     });
@@ -364,7 +365,7 @@ pub(crate) fn write_ui_mode<'a>(
 ///
 /// 此前渲染层读帧里的 `prevSettingsSnapshot`、自己拼「这一类快照键写回 + 槽位只清这一类」的补丁再 `set-setting`
 /// （TS `appSettings.ts` 的 `restorePrev`）；现在渲染层只说恢复哪一类，宿主在设置串行闸下读落盘槽位、按
-/// `hm_core::prev_settings::restore_patch` 拼补丁、净化、按到达序写、跑副作用（`write_restore_prev`）。与 `set-setting`
+/// `hm_contract::prev_settings::restore_patch` 拼补丁、净化、按到达序写、跑副作用（`write_restore_prev`）。与 `set-setting`
 /// 同一把串行闸、同一个到达序（invoke 包装层领号，指纹参数 `payload`）：恢复与同键的 `set-setting` / `set-ui-mode`
 /// 交错时以后到达的为准，不会读到旧槽位又把刚写下的新快照冲掉。回包 `{ ok: true, restored, applyErrors? }`
 /// （`restored: false` = 这一类没有可恢复的键，或整份补丁已被更晚到达的写覆盖——渲染层不提示）；入参不对 `invalid`、
@@ -468,7 +469,9 @@ pub(crate) fn write_restore_prev(
             .and_then(Value::as_str)
             .unwrap_or("");
         (
-            restore_patch(slot, kind, |key| settings::setting_kind(key).is_some()),
+            restore_patch(slot, kind, |key| {
+                settings_rules::setting_kind(key).is_some()
+            }),
             c.settings.text("hotkeyToggleOverlay").to_string(),
         )
     });
@@ -662,7 +665,7 @@ fn applied_from(result: IpcResult) -> IpcApplied {
 pub(crate) fn write_failure_reason(e: &SettingsError) -> hm_core::types::UiText {
     match e {
         SettingsError::LoadFailed => hm_core::types::UiText::key("err.kind.readOnly"),
-        SettingsError::Write(raw) => crate::status_page::user_err_toast(raw),
+        SettingsError::Write(raw) => hm_domain::status_page::user_err_toast(raw),
     }
 }
 
@@ -701,7 +704,7 @@ pub(crate) fn write_setting_patch<'a>(
     clean: &mut Map<String, Value>,
     seq: u64,
 ) -> PatchWrite<'a> {
-    let geometry_only = settings::settings_patch_is_geometry_only(clean);
+    let geometry_only = settings_rules::settings_patch_is_geometry_only(clean);
     let serial = (!geometry_only).then(|| ctx.settings_serial());
     let prev_hotkey = ctx.read_settings(|c| c.settings.text("hotkeyToggleOverlay").to_string());
     let saved = ctx.write_settings_ordered(clean, seq, geometry_only);
@@ -872,10 +875,10 @@ impl SideEffect {
 #[must_use]
 pub fn side_effects_for(patch: &Map<String, Value>, prev_hotkey: &str) -> Vec<SideEffect> {
     let has = |k: &str| patch.contains_key(k);
-    let has_any = |keys: &[&str]| settings::settings_patch_has_any(patch, keys);
+    let has_any = |keys: &[&str]| settings_rules::settings_patch_has_any(patch, keys);
     let mut steps = Vec::new();
     if has("lang") {
-        steps.push(SideEffect::ApplyLanguage(settings::normalize_lang(
+        steps.push(SideEffect::ApplyLanguage(settings_rules::normalize_lang(
             patch.get("lang"),
         )));
     }
@@ -891,10 +894,10 @@ pub fn side_effects_for(patch: &Map<String, Value>, prev_hotkey: &str) -> Vec<Si
         .get("hotkeyToggleOverlay")
         .and_then(Value::as_str)
         .is_some_and(|v| v != prev_hotkey);
-    if hotkey_changed || has_any(&settings::SETTINGS_HOTKEY_KEYS) {
+    if hotkey_changed || has_any(&settings_rules::SETTINGS_HOTKEY_KEYS) {
         steps.push(SideEffect::RegisterHotkeys);
     }
-    if has_any(&settings::SETTINGS_TRAY_MENU_KEYS) {
+    if has_any(&settings_rules::SETTINGS_TRAY_MENU_KEYS) {
         steps.push(SideEffect::SyncTrayMenu);
     }
     if has("minimizeToTray") || has("trayResident") {
@@ -912,19 +915,19 @@ pub fn side_effects_for(patch: &Map<String, Value>, prev_hotkey: &str) -> Vec<Si
     if has("extraWindows") {
         steps.push(SideEffect::SyncExtraWindows);
     }
-    if has_any(&settings::SETTINGS_OBS_SYNC_KEYS) {
+    if has_any(&settings_rules::SETTINGS_OBS_SYNC_KEYS) {
         steps.push(SideEffect::SyncObs);
     }
-    if has_any(&settings::SETTINGS_TWITCH_SYNC_KEYS) {
+    if has_any(&settings_rules::SETTINGS_TWITCH_SYNC_KEYS) {
         steps.push(SideEffect::SyncTwitch);
     }
-    if has_any(&settings::SETTINGS_HTTP_OVERLAY_SYNC_KEYS) {
+    if has_any(&settings_rules::SETTINGS_HTTP_OVERLAY_SYNC_KEYS) {
         steps.push(SideEffect::SyncHttpOverlay);
     }
-    if has_any(&settings::SETTINGS_PROXY_SYNC_KEYS) {
+    if has_any(&settings_rules::SETTINGS_PROXY_SYNC_KEYS) {
         steps.push(SideEffect::ApplyProxy);
     }
-    if has_any(&settings::SETTINGS_CLOUD_SYNC_KEYS) {
+    if has_any(&settings_rules::SETTINGS_CLOUD_SYNC_KEYS) {
         steps.push(SideEffect::SyncCloudStats);
     }
     if has("metaDemoMode") {
@@ -1405,7 +1408,7 @@ mod tests {
     fn core_replies_match_the_hand_built_json() {
         use super::{applied_failure, applied_from};
         use crate::ipc::reply;
-        use hm_core::ipc::{IpcApplied, IpcReply, IpcResult};
+        use hm_contract::ipc::{IpcApplied, IpcReply, IpcResult};
 
         // renderer-ready：成功 null；越权 forbidden 信封
         let ready: IpcReply<()> = IpcReply::Data(());
@@ -1454,7 +1457,7 @@ mod tests {
     fn set_setting_reply_reports_screened_skin_json() {
         use super::{applied_failure, with_skin_issues};
         use crate::ipc::reply;
-        use hm_core::ipc::IpcApplied;
+        use hm_contract::ipc::IpcApplied;
 
         let mut patch = serde_json::Map::new();
         patch.insert("skinAccent".into(), json!("#e0a13a"));
@@ -1493,7 +1496,7 @@ mod tests {
     /// （顶层键集与 `AppState` 相同；首键 `seq`、末键 `i18n`，与广播同一条拼装路径）。
     #[test]
     fn get_state_snapshot_is_wire_transparent_and_app_state_shaped() {
-        use hm_core::ipc::{AppStateSnapshot, IpcReply};
+        use hm_contract::ipc::{AppStateSnapshot, IpcReply};
         use std::collections::BTreeSet;
 
         let dir = tempfile::tempdir().expect("临时目录");
@@ -1541,7 +1544,9 @@ mod tests {
     /// - 主窗声明主窗投影：顶层键恰好是 `MAIN_PROJECTION_KEYS` 加 `i18n`，字典照带、与全量同值。
     #[test]
     fn get_state_trims_only_for_a_declared_main_projection() {
-        use hm_core::ipc::{AppStateSnapshot, MAIN_PROJECTION_KEYS, STATE_STREAM_AUDIENCE_MAIN};
+        use hm_contract::ipc::{
+            AppStateSnapshot, MAIN_PROJECTION_KEYS, STATE_STREAM_AUDIENCE_MAIN,
+        };
         use std::collections::BTreeSet;
 
         let dir = tempfile::tempdir().expect("临时目录");
@@ -1598,13 +1603,13 @@ mod tests {
 #[cfg(test)]
 mod set_ui_mode_tests {
     use super::{settings_invoke_arg, write_setting_patch, write_ui_mode, SET_UI_MODE_COMMAND};
-    use hm_core::ipc::{CounterModeOverride, CounterSide, SetUiModeRequest, UiModeSource};
+    use hm_contract::ipc::{CounterModeOverride, CounterSide, SetUiModeRequest, UiModeSource};
     use hm_core::types::{CounterVis, SpecialCounterId, UiMode};
     use serde_json::json;
 
     /// 出厂计数器表里「疲劳·我方」改成 never 的整表（设置页改一格后 `set-setting { counterModes }` 提交的形状）。
     fn table_with_fatigue_mine_never() -> serde_json::Value {
-        let mut table = crate::settings::default_settings_map()["counterModes"].clone();
+        let mut table = hm_domain::settings_rules::default_settings_map()["counterModes"].clone();
         table["fatigue"]["mine"] = json!("never");
         table
     }
@@ -1750,7 +1755,7 @@ mod set_ui_mode_tests {
         assert_eq!(read("uiMode"), Some(json!("expert")));
         assert_eq!(read("showEffects"), Some(json!(false)), "保持 seq 2 的值");
         assert_eq!(read("counterModes"), Some(table), "保持 seq 2 的计数器表");
-        for (key, on) in crate::onboarding::ui_mode_show_patch(UiMode::Expert) {
+        for (key, on) in hm_domain::ui_mode::ui_mode_show_patch(UiMode::Expert) {
             if key != "showEffects" {
                 assert_eq!(read(key), Some(json!(on)), "{key} 应照写成专家值");
             }
@@ -1823,8 +1828,8 @@ mod restore_prev_settings_tests {
     use super::{
         settings_invoke_arg, write_restore_prev, write_ui_mode, RESTORE_PREV_SETTINGS_COMMAND,
     };
-    use hm_core::ipc::{SetUiModeRequest, UiModeSource};
-    use hm_core::prev_settings::{SettingsSnapshotKind, PREV_SETTINGS_SNAPSHOT_MAX_BYTES};
+    use hm_contract::ipc::{SetUiModeRequest, UiModeSource};
+    use hm_contract::prev_settings::{SettingsSnapshotKind, PREV_SETTINGS_SNAPSHOT_MAX_BYTES};
     use hm_core::types::UiMode;
     use serde_json::{json, Value};
 
@@ -1843,7 +1848,7 @@ mod restore_prev_settings_tests {
         assert_eq!(policy.args, &["payload"]);
         assert_eq!(policy.roles, crate::ipc::MAIN_ONLY);
         assert_eq!(
-            crate::settings::setting_json_max_bytes("prevSettingsSnapshot"),
+            hm_domain::settings_rules::setting_json_max_bytes("prevSettingsSnapshot"),
             PREV_SETTINGS_SNAPSHOT_MAX_BYTES,
             "设置页拼快照的上限必须与宿主净化同值（IR-G1c-09）"
         );
@@ -2057,7 +2062,7 @@ mod bg_pin_tests {
         assert_eq!(policy.roles, crate::ipc::OVERLAY_WINDOWS);
         assert_eq!(
             BG_PINS_MAX,
-            crate::settings::MAX_SETTING_ID_LIST,
+            hm_domain::settings_rules::MAX_SETTING_ID_LIST,
             "置顶上限与设置净化同值"
         );
     }
@@ -2119,7 +2124,7 @@ mod bg_pin_tests {
         let mut geometry = serde_json::Map::new();
         geometry.insert("overlayPosDeck".to_string(), json!({ "x": 10, "y": 20 }));
         assert!(
-            crate::settings::settings_patch_is_geometry_only(&geometry),
+            hm_domain::settings_rules::settings_patch_is_geometry_only(&geometry),
             "夹具：纯几何补丁"
         );
         run("纯几何补丁", false, &|| {
@@ -2131,10 +2136,10 @@ mod bg_pin_tests {
             ));
         });
         run("set-ui-mode", true, &|| {
-            let req = hm_core::ipc::SetUiModeRequest {
+            let req = hm_contract::ipc::SetUiModeRequest {
                 mode: hm_core::types::UiMode::Expert,
-                source: hm_core::ipc::UiModeSource::Settings,
-                ..hm_core::ipc::SetUiModeRequest::default()
+                source: hm_contract::ipc::UiModeSource::Settings,
+                ..hm_contract::ipc::SetUiModeRequest::default()
             };
             drop(super::write_ui_mode(
                 ctx,
@@ -2145,7 +2150,7 @@ mod bg_pin_tests {
         run("restore-prev-settings", true, &|| {
             drop(super::write_restore_prev(
                 ctx,
-                hm_core::prev_settings::SettingsSnapshotKind::Mode,
+                hm_contract::prev_settings::SettingsSnapshotKind::Mode,
                 ctx.settings_order().fresh(),
             ));
         });

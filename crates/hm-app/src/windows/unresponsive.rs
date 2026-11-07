@@ -140,14 +140,14 @@ pub(super) fn reported(app: &AppHandle, label: &str, watch: &Arc<Mutex<Watch>>) 
                             tracing::error!(
                                 "[process] {label} 持续未响应 30 s 且没有有效确认，按渲染失败恢复"
                             );
-                            if label == super::MAIN_LABEL {
+                            if label == hm_domain::labels::MAIN_LABEL {
                                 super::main_rebuild::recover(&handle, progress);
                             } else {
                                 super::apply_render_failure(
                                 &handle,
                                 &label,
-                                crate::policy::RenderProcessFailure {
-                                    kind: crate::policy::process_failed_kind::RENDER_PROCESS_EXITED,
+                                hm_domain::policy::RenderProcessFailure {
+                                    kind: hm_domain::policy::process_failed_kind::RENDER_PROCESS_EXITED,
                                     reason: None,
                                     exit_code: None,
                                 },

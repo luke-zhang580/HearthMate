@@ -3,7 +3,7 @@
 //! 原在渲染层 `src/shared/skin.ts`（令牌取值见 UI-DESIGN-SPEC §2.1）：颜色解析 / 对比度 / 高级层 JSON 校验 /
 //! 简单层 → 完整皮肤派生 / `--hm-*` 令牌表 / 内置预设 / 职业色 / 局内 alpha 钳制。下沉到这里之后：
 //!
-//! - **宿主**（`hm-app`，经 `hm_core::skin` 重导出）每次皮肤设置变化算一份 [`SkinFrameVM`]，随低频分片
+//! - **宿主**（`hm-app`）每次皮肤设置变化算一份 [`SkinFrameVM`]，随低频分片
 //!   `skin` 下发（主窗 / 悬浮层各一套令牌表 + 宿主属性；基底「跟随系统」时另带系统浅色那一套）；
 //!   `set-setting` 写 `skinAdvancedJson`、`skin-import` 读文件时用同一份 [`advanced_json_accepted`] 校验；
 //! - **`hm-ui`**（wasm32，只依赖本 crate）的设置页皮肤编辑器直接调本模块做预览与回退原因行；

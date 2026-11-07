@@ -29,7 +29,7 @@
 //! | `httpOverlay.ts:deckToOverlayJson` | [`http_overlay::OverlayDeckJson::from_deck_vm`] | |
 //! | `httpOverlay.ts:HttpOverlayServer` | [`http_overlay::HttpOverlayIntegration`] | `axum` |
 //! | `mainIntegrations.ts:encryptSecretForDisk` / `decryptSecretFromDisk` | [`crate::secrets`] 整模块 | `safeStorage` → `keyring`，见 §4 |
-//! | `streamerMode.ts` + `shared/streamer.ts` | [`streamer`] 整模块 | 纯函数 |
+//! | `streamerMode.ts` + `shared/streamer.ts` | [`hm_domain::streamer`] 整模块 | 纯函数 |
 //!
 //! 未搬（属于别的包）：`mainIntegrations.ts` 里的 `MemoryReaderService` 编排（→ `hm-memory` /
 //! `app.rs` / `ipc`）、`applyNetworkFetch` / `applyProxySettings`（→ `hm-data::net`）、
@@ -112,7 +112,6 @@ use hm_core::types::DeckVM;
 pub mod host;
 pub mod http_overlay;
 pub mod obs;
-pub mod streamer;
 pub mod twitch;
 pub mod twitch_auth;
 

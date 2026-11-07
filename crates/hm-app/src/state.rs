@@ -48,7 +48,7 @@
 //! 全局 emit 一次仍是「K 扇窗各 eval 一次整份载荷」：载荷被当 JS 字面量解析，进 wasm 还要再过一次
 //! 边界（台账 `ir2/raw/C.md` §4.3「热帧反序列化成本」）。现在渲染层先经 `subscribe-state-stream`
 //! 交上一条 `tauri::ipc::Channel`（[`FrameChannels`]，按窗口 label 一条），三条流改为往各窗自己的
-//! Channel 写**原始字节**（`hm_core::ipc::encode_stream_message`：1 字节流标签 + 与事件载荷逐字节
+//! Channel 写**原始字节**（`hm_contract::ipc::encode_stream_message`：1 字节流标签 + 与事件载荷逐字节
 //! 相同的 JSON），渲染层自己解析；`renderer-ready` 的定向补发同样走那扇窗的 Channel。
 //!
 //! - **回落**：没订阅的窗口（替身宿主没有 `Channel`、订阅被拒）照旧收事件——全局 emit 照发，
@@ -84,8 +84,8 @@
 //! # 订阅时声明受众（r14-frame-keys）
 //!
 //! 受众缺省按窗口 label 定（[`FrameAudience::of_label`]）。`subscribe-state-stream` 可以带 `audience`
-//! （[`FrameAudience::of_subscription`]）：hm-ui 主窗包声明 `hm_core::ipc::STATE_STREAM_AUDIENCE_MAIN`，这条订阅的受众
-//! 换成 [`FrameAudience::MainProjection`]——只收主窗投影解的顶层键（`hm_core::ipc::MAIN_PROJECTION_KEYS`，
+//! （[`FrameAudience::of_subscription`]）：hm-ui 主窗包声明 `hm_contract::ipc::STATE_STREAM_AUDIENCE_MAIN`，这条订阅的受众
+//! 换成 [`FrameAudience::MainProjection`]——只收主窗投影解的顶层键（`hm_contract::ipc::MAIN_PROJECTION_KEYS`，
 //! [`FrameAudience::keeps`]）：
 //!
 //! - 热帧按 [`HotBody`] 记下的字段区间挑字段（不再序列化一遍），少对局态 `secrets` / `grave` / `board` / `counters` /
@@ -118,7 +118,7 @@ use std::hash::{Hash as _, Hasher as _};
 use std::sync::Arc;
 use std::time::{Duration, Instant};
 
-use hm_core::ipc::{encode_stream_message, events, StreamKind};
+use hm_contract::ipc::{encode_stream_message, events, StreamKind};
 use serde_json::{Map, Value};
 use tauri::ipc::{Channel, InvokeResponseBody};
 
@@ -444,13 +444,13 @@ pub enum FrameAudience {
     Main,
     /// 悬浮层与独立面板（都加载 `overlay.html`，同一套渲染层）
     Overlay,
-    /// 主窗、订阅时声明了按主窗投影解帧（hm-ui 主窗包，`hm_core::ipc::STATE_STREAM_AUDIENCE_MAIN`）：
+    /// 主窗、订阅时声明了按主窗投影解帧（hm-ui 主窗包，`hm_contract::ipc::STATE_STREAM_AUDIENCE_MAIN`）：
     /// 只收 [`Self::keeps`] 里的顶层键
     MainProjection,
 }
 
 /// [`FrameAudience::MainProjection`] 收的顶层键（契约单源，hm-ui 合帧器用同一张表）。
-const MAIN_PROJECTION: &[&str] = &hm_core::ipc::MAIN_PROJECTION_KEYS;
+const MAIN_PROJECTION: &[&str] = &hm_contract::ipc::MAIN_PROJECTION_KEYS;
 
 impl FrameAudience {
     /// 全部受众（[`assemble_scoped`] 逐个算裁剪版）。
@@ -471,7 +471,7 @@ impl FrameAudience {
     }
 
     /// 订阅时的受众（`subscribe-state-stream` 的 `audience` 入参）：主窗声明了
-    /// `hm_core::ipc::STATE_STREAM_AUDIENCE_MAIN` 才是 [`FrameAudience::MainProjection`]；没声明、`null`、
+    /// `hm_contract::ipc::STATE_STREAM_AUDIENCE_MAIN` 才是 [`FrameAudience::MainProjection`]；没声明、`null`、
     /// 不认识的值、非主窗声明主窗投影，一律照旧按 label（[`Self::of_label`]）——声明只会让宿主少写，不会多给。
     #[must_use]
     pub fn of_subscription(label: &str, declared: Option<&Value>) -> Self {
@@ -479,7 +479,7 @@ impl FrameAudience {
         match declared {
             None | Some(Value::Null) => by_label,
             Some(Value::String(s))
-                if s.as_str() == hm_core::ipc::STATE_STREAM_AUDIENCE_MAIN
+                if s.as_str() == hm_contract::ipc::STATE_STREAM_AUDIENCE_MAIN
                     && by_label == FrameAudience::Main =>
             {
                 FrameAudience::MainProjection
@@ -1110,11 +1110,11 @@ impl Broadcaster {
 /// 状态流 Channel（`tauri::ipc::Channel` 的缺省载荷：原始字节 / JSON 串）。
 pub type FrameChannel = Channel<InvokeResponseBody>;
 
-/// 每窗未确认消息的条数上限（审阅 A08；取值理由见契约常量 `hm_core::ipc::STATE_STREAM_MAX_UNACKED`）。
-pub const MAX_UNACKED_MSGS: usize = hm_core::ipc::STATE_STREAM_MAX_UNACKED;
+/// 每窗未确认消息的条数上限（审阅 A08；取值理由见契约常量 `hm_contract::ipc::STATE_STREAM_MAX_UNACKED`）。
+pub const MAX_UNACKED_MSGS: usize = hm_contract::ipc::STATE_STREAM_MAX_UNACKED;
 
-/// 每窗未确认消息的字节上限（审阅 A08；取值理由见契约常量 `hm_core::ipc::STATE_STREAM_MAX_UNACKED_BYTES`）。
-pub const MAX_UNACKED_BYTES: u64 = hm_core::ipc::STATE_STREAM_MAX_UNACKED_BYTES;
+/// 每窗未确认消息的字节上限（审阅 A08；取值理由见契约常量 `hm_contract::ipc::STATE_STREAM_MAX_UNACKED_BYTES`）。
+pub const MAX_UNACKED_BYTES: u64 = hm_contract::ipc::STATE_STREAM_MAX_UNACKED_BYTES;
 
 /// 一扇窗（按 label）跨订阅遗留的未确认字节上限（审阅 A08）：64 MiB。
 ///
@@ -2330,7 +2330,7 @@ mod tests {
         );
         for (key, value) in &lean {
             assert!(
-                hm_core::ipc::MAIN_PROJECTION_KEYS.contains(&key.as_str()),
+                hm_contract::ipc::MAIN_PROJECTION_KEYS.contains(&key.as_str()),
                 "{key} 不在主窗投影键表里"
             );
             assert_eq!(value, &full[key], "{key} 与全量同值");
@@ -2353,7 +2353,7 @@ mod tests {
     /// 声明的受众：只有主窗声明主窗投影才换成 `MainProjection`；没声明 / `null` / 不认识的值 / 非主窗声明，一律按 label。
     #[test]
     fn declared_audience_only_applies_main_projection_on_the_main_window() {
-        let main_projection = json!(hm_core::ipc::STATE_STREAM_AUDIENCE_MAIN);
+        let main_projection = json!(hm_contract::ipc::STATE_STREAM_AUDIENCE_MAIN);
         assert_eq!(
             FrameAudience::of_subscription("main", Some(&main_projection)),
             FrameAudience::MainProjection
@@ -2385,7 +2385,7 @@ mod tests {
         assert_eq!(FrameAudience::Overlay.keeps(), None);
         assert_eq!(
             FrameAudience::MainProjection.keeps(),
-            Some(&hm_core::ipc::MAIN_PROJECTION_KEYS[..])
+            Some(&hm_contract::ipc::MAIN_PROJECTION_KEYS[..])
         );
     }
 
@@ -2494,7 +2494,7 @@ mod tests {
         );
         for (key, value) in &lean {
             assert!(
-                hm_core::ipc::MAIN_PROJECTION_KEYS.contains(&key.as_str()),
+                hm_contract::ipc::MAIN_PROJECTION_KEYS.contains(&key.as_str()),
                 "{key} 不在主窗投影键表里"
             );
             assert_eq!(Some(value), whole.get(key), "{key} 与全量同值");
@@ -2528,7 +2528,7 @@ mod channel_tests {
     use crate::test_support::{
         capture_channel as capture, decode_frames as decoded, failing_channel as failing,
     };
-    use hm_core::ipc::StreamKind;
+    use hm_contract::ipc::StreamKind;
     use serde_json::{json, Value};
     use std::sync::atomic::Ordering;
     use std::sync::Arc;
@@ -2758,7 +2758,7 @@ mod channel_tests {
         assert_eq!(emits.len(), 3);
 
         // 两张表：订阅表按 label 一条，同一个 label 的两种订阅分开看
-        let declared = json!(hm_core::ipc::STATE_STREAM_AUDIENCE_MAIN);
+        let declared = json!(hm_contract::ipc::STATE_STREAM_AUDIENCE_MAIN);
         let mut hm_ui = FrameChannels::default();
         let (lean, got_lean) = capture();
         hm_ui.subscribe_as(
@@ -2846,7 +2846,7 @@ mod stream_ack_tests {
         RESYNC_REQUEST_MIN_INTERVAL, RESYNC_RETRY_ACKS, STATE_CHANNEL,
     };
     use crate::test_support::{capture_channel as capture, decode_frames as decoded};
-    use hm_core::ipc::StreamKind;
+    use hm_contract::ipc::StreamKind;
     use serde_json::{json, Value};
     use std::sync::atomic::{AtomicUsize, Ordering};
     use std::sync::Arc;

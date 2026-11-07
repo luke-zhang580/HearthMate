@@ -238,7 +238,7 @@ pub fn broadcast<R: tauri::Runtime>(app: &AppHandle<R>) {
     let handle = app.clone();
     tauri::async_runtime::spawn(async move {
         tokio::time::sleep(std::time::Duration::from_millis(
-            crate::policy::BROADCAST_DEBOUNCE_MS,
+            hm_domain::policy::BROADCAST_DEBOUNCE_MS,
         ))
         .await;
         if let Some(ctx) = handle.try_state::<AppContext>() {
@@ -268,7 +268,7 @@ pub fn schedule_settings_flush<R: tauri::Runtime>(app: &AppHandle<R>) {
     let handle = app.clone();
     tauri::async_runtime::spawn(async move {
         tokio::time::sleep(std::time::Duration::from_millis(
-            crate::settings::SETTINGS_WRITE_DEBOUNCE_MS,
+            hm_domain::settings_rules::SETTINGS_WRITE_DEBOUNCE_MS,
         ))
         .await;
         if let Err(error) = tauri::async_runtime::spawn_blocking(move || {
@@ -297,7 +297,7 @@ mod tests {
 
     use super::{broadcast, register_flush_hooks, FlushHooks};
     use crate::context::AppContext;
-    use crate::policy::BROADCAST_DEBOUNCE_MS;
+    use hm_domain::policy::BROADCAST_DEBOUNCE_MS;
 
     /// 钩子记下的每一步：哪个钩子、何时、那一刻去抖槽是否空着。
     #[derive(Debug, Default)]
@@ -421,7 +421,7 @@ mod tests {
     #[test]
     fn geometry_flush_publishes_latest_settings_while_disk_flush_is_pending() {
         use crate::test_support::{capture_channel, decode_frames};
-        use hm_core::ipc::StreamKind;
+        use hm_contract::ipc::StreamKind;
         use serde_json::json;
 
         let labels = ["main", "panel-opp", "panel-deck"];

@@ -12,24 +12,19 @@
 //! | `logConfigPath` | [`log_config_path`] |
 //! | `editLogConfigText` | [`edit_log_config_text`] |
 //! | `ensureLogConfig` | [`ensure_log_config`] |
-//! | `clipLogConfigError` | [`clip_log_config_error`] |
-//! | `LOG_CONFIG_NO_LOCALAPPDATA` | [`LOG_CONFIG_NO_LOCALAPPDATA`] |
+//! | `clipLogConfigError` | [`hm_domain::log_config_text::clip_log_config_error`] |
+//! | `LOG_CONFIG_NO_LOCALAPPDATA` | [`hm_domain::log_config_text::LOG_CONFIG_NO_LOCALAPPDATA`] |
 //!
-//! 纯逻辑（文本修正、编码、F2-01 判定）在 [`hm_domain::log_config_text`]（WP-2C W1 / P1-2），这里经 `pub use`
-//! 原路径转出；本文件只剩读改写文件的 IO 与探测。
+//! 纯逻辑（文本修正、编码、重启判定）在 [`hm_domain::log_config_text`]，调用方直接从那里引；本文件只剩
+//! 读改写文件的 IO 与探测。
 
 // `apply_hs_log_config` / `apply_log_config_result`（锁内落账，要 `Ctx`）在 `crate::context`（WP-2C B7）；
 // W3 / P3-2b 起旧路径垫片已删，调用方一律直引 context。
 
-// 纯逻辑下沉到 hm-domain（WP-2C W1 / P1-2），旧路径不变。
-pub use hm_domain::log_config_text::{
-    clip_log_config_error, decode_log_config, edit_log_config_text, encode_log_config,
-    hs_logs_silent, log_config_path, log_config_restart_pending, required_log_config_text,
-    ConfigEncoding, HsLaunch, LogConfigWrite, SessionLogs, HS_LOGS_SILENT_GRACE_MS,
-    LOG_CONFIG_NO_LOCALAPPDATA,
+use hm_domain::log_config_text::{
+    decode_log_config, edit_client_config_text, edit_log_config_text, encode_log_config,
+    log_config_path, remove_legacy_log_section, ConfigEncoding, SessionLogs,
 };
-
-use hm_domain::log_config_text::{edit_client_config_text, remove_legacy_log_section};
 
 /// 读改写一遍（TS `ensureLogConfig`）。
 ///
@@ -209,12 +204,12 @@ pub fn probe_session_logs(logs_dir: &str) -> SessionLogs {
 
 #[cfg(test)]
 mod tests {
-    use super::{
-        decode_log_config, edit_log_config_text, encode_log_config, ensure_client_config,
-        ensure_log_config, log_config_path, required_log_config_text, run_client_config,
-        ClientConfigRun, ConfigEncoding,
-    };
+    use super::{ensure_client_config, ensure_log_config, run_client_config, ClientConfigRun};
     use crate::test_support::set_readonly;
+    use hm_domain::log_config_text::{
+        decode_log_config, edit_log_config_text, encode_log_config, log_config_path,
+        required_log_config_text, ConfigEncoding,
+    };
 
     /// 在临时目录里摆一份 `log.config`（路径拼法同生产：`<LOCALAPPDATA>\Blizzard\Hearthstone\log.config`）。
     fn staged(bytes: &[u8]) -> (tempfile::TempDir, String, std::path::PathBuf) {

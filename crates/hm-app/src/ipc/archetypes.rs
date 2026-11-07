@@ -2,7 +2,7 @@
 //!
 //! | 通道 | 入参 | 返回 |
 //! | --- | --- | --- |
-//! | `get-archetype-matrix` | `query`（同 `get-match-summary`：十项筛选 + `includeArchived`） | **裸** `ArchetypeMatrix`（契约 `hm_core::ipc`，`IpcReply<ArchetypeMatrix>`） |
+//! | `get-archetype-matrix` | `query`（同 `get-match-summary`：十项筛选 + `includeArchived`） | **裸** `ArchetypeMatrix`（契约 `hm_contract::ipc`，`IpcReply<ArchetypeMatrix>`） |
 //! | `refresh-archetypes` | `payload`：`{ action: "draft" }` / `{ action: "apply", draftId }` / `{ action: "revert" }` | `ArchetypeRefreshReply`（报告 / 已写入 / 已撤销 / 失败信封） |
 //!
 //! `refresh-archetypes` 的三步见 `crate::stores` 的 `archetype_ops`：生成草稿与差异报告（**不改原型库**，
@@ -15,12 +15,12 @@
     clippy::result_unit_err,
     reason = "IPC 约定：命令体失败已在函数内记日志并回错误帧，Result<_, ()> 只作短路信号"
 )]
-use hm_core::ipc::{ArchetypeMatrix, ArchetypeRefreshReply, IpcReply};
+use hm_contract::ipc::{ArchetypeMatrix, ArchetypeRefreshReply, IpcReply};
+use hm_domain::ipc_validate as validate;
 use serde_json::Value;
 use tauri::{AppHandle, Manager as _, Window};
 
 use crate::context::AppContext;
-use crate::ipc::validate;
 
 /// `refresh-archetypes` 的动作。
 #[derive(Debug, Clone, PartialEq, Eq)]

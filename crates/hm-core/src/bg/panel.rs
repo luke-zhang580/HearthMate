@@ -44,11 +44,11 @@ use crate::bg::view::pick_opp_combat_source;
 use crate::card_id::strip_set_prefix;
 use crate::deck_panel::{sort_alerts, IngestAlertFlags, PanelAlertVM};
 use crate::game_turn::game_round;
-use crate::jsfmt::js_to_fixed;
 use crate::types::{
     BgBoardSnapVM, BgCardRefVM, BgHeroVM, BgHpCurvePointVM, BgOfferCandidateVM, BgOfferKind,
     BgOfferVM, BgPoolVM, BgTierUpVM, BgVM, CardLiteVM, SessionBgBucket, SessionRecapVM, UiText,
 };
+use hm_contract::jsfmt::js_to_fixed;
 
 /// 每类置顶上限（TS `BG_PINS_MAX`；与宿主设置净化的 `MAX_SETTING_ID_LIST` 同值）。
 pub const BG_PINS_MAX: usize = 64;

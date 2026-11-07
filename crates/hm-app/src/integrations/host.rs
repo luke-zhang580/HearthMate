@@ -346,7 +346,7 @@ pub fn overlay_url(app: &AppHandle) -> Option<String> {
 pub fn rotate_overlay_token(app: &AppHandle) -> Result<Option<String>, &'static str> {
     let state = app.try_state::<IntegrationsState>().ok_or("unavailable")?;
     let previous = state.with(|i| i.http_overlay.status().url.clone());
-    let token = super::http_overlay::new_token();
+    let token = crate::secrets::new_token();
     let rotated = state.with(|i| i.http_overlay.rotate_token(Some(&token)));
     if rotated.is_err() {
         return Err("unavailable");
@@ -385,10 +385,8 @@ mod tests {
     use hm_core::types::AppSettings;
 
     use super::{sync_integrations, IntegrationHost, OverlayTokenSession};
-    use crate::integrations::{
-        http_overlay::new_token, test_host::StubHost, Integrations, IntegrationsEnabled,
-    };
-    use crate::secrets::{MemoryStore, SecretStore as _, KEY_HTTP_OVERLAY_TOKEN};
+    use crate::integrations::{test_host::StubHost, Integrations, IntegrationsEnabled};
+    use crate::secrets::{new_token, MemoryStore, SecretStore as _, KEY_HTTP_OVERLAY_TOKEN};
 
     fn free_port() -> u16 {
         std::net::TcpListener::bind(("127.0.0.1", 0))

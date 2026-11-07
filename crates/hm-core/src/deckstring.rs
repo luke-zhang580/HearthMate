@@ -878,8 +878,8 @@ mod tests {
     #[test]
     fn basic_hero_table_follows_builder_classes() {
         let classes: Vec<&str> = super::BASIC_HERO_CARD_ID.iter().map(|(k, _)| *k).collect();
-        assert_eq!(classes, crate::deck_rules::BUILDER_CLASSES);
-        for klass in crate::deck_rules::BUILDER_CLASSES {
+        assert_eq!(classes, hm_contract::deck_rules::BUILDER_CLASSES);
+        for klass in hm_contract::deck_rules::BUILDER_CLASSES {
             assert!(super::basic_hero_card_id(klass).is_some(), "{klass}");
         }
     }

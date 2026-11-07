@@ -1,14 +1,13 @@
 //! 设置的 schema、规整（sanitize）、脱敏（redact）与默认值（WP-2C W2 / P2-1，
 //! 自 hm-app `src/settings.rs` 下沉）。
 //!
-//! 落盘、密钥后端与 `SettingsStore`（读写文件、锁）留在 hm-app；hm-app 的 `settings.rs` 以
-//! `pub use hm_domain::settings_rules::*;` 转出本模块，`crate::settings::…` 路径不变。TS → Rust 对照表与
+//! 落盘、密钥后端与 `SettingsStore`（读写文件、锁）留在 hm-app，调用方直接从本模块引规则。TS → Rust 对照表与
 //! 读盘口径见 hm-app `settings.rs` 的模块文档。
 //!
 //! 本 crate 不依赖 `tracing`：净化时因超限丢弃的 JSON 键由 [`oversized_json_settings`] 列出，由 hm-app 记 `warn!`。
 
+use hm_contract::types::AppSettings;
 use hm_contract::types::{TURN_CHIME_VOLUME_MAX, TURN_CHIME_VOLUME_MIN};
-use hm_core::types::AppSettings;
 use serde_json::{Map, Value};
 
 /* ─────────────────────────────── 常量 ─────────────────────────────── */

@@ -1804,6 +1804,7 @@ dependencies = [
  "form_urlencoded",
  "futures-util",
  "hex",
+ "hm-contract",
  "hm-core",
  "hm-data",
  "hm-domain",
@@ -1878,6 +1879,7 @@ version = "0.10.0"
 dependencies = [
  "chrono",
  "flate2",
+ "hm-contract",
  "hm-core",
  "indexmap 2.14.2",
  "regex",

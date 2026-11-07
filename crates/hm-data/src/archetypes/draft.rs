@@ -44,8 +44,8 @@ pub const DRAFT_MIN_CORE_CARDS: usize = 2;
 pub const REFRESH_SOURCE_NAME: &str = "Firestone";
 
 /// 草稿里给界面看的几类条目（切片 / 新增 / 未收录）是 IPC 契约（`refresh-archetypes` 草稿报告），
-/// 定义在 `hm_core::ipc`（IR2-C-05），这里保留旧路径。
-pub use hm_core::ipc::{
+/// 定义在 `hm_contract::ipc`（IR2-C-05），这里保留旧路径。
+pub use hm_contract::ipc::{
     DraftAddition, DraftAdditionCard, DraftSkipReason, DraftSkipped, DraftSlice,
 };
 

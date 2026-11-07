@@ -15,17 +15,16 @@
 //! - 例外是几份**纯规则、无 IO** 的模块：[`deck_rules`]（WASM 批 2，M-05：组卡器的合法性、份数上限、
 //!   职业表、曲线分桶；不带 ICU——卡名比较器由调用方注入），以及批 3 设置页（M-08）的 [`counters_ui`]
 //!   （计数器三态表与待确认层）、[`hotkey`]（热键捕获与加速键口径）、[`prev_settings`]（「恢复上一个」快照槽位）。
-//!   它们要同时给 `hm-ui` 与宿主调，而 `hm-ui` 只依赖本 crate。宿主经 `hm_core::{deck_rules, counters_ui, hotkey,
-//!   prev_settings}` 重导出使用。
+//!   它们要同时给 `hm-ui` 与宿主调，而 `hm-ui` 只依赖本 crate；宿主也直接从本 crate 引。
 //! - 同理的 [`skin`]（WASM 批 3，M-08）：皮肤引擎（颜色解析 / 对比度 / 高级层校验 / 简单层派生 /
 //!   `--hm-*` 令牌表 / 预设）与宿主出的 `SkinFrameVM`。设置页编辑器（`hm-ui`）预览与宿主 `set-setting` /
-//!   `skin-import` 的校验共用这一份；不带 regex，TS 正则的口径手写等价扫描。宿主经 `hm_core::skin` 重导出。
+//!   `skin-import` 的校验共用这一份；不带 regex，TS 正则的口径手写等价扫描。
 //! - [`bg_panel`]（WASM 批 5，O-05）的两条随从池筛选规则（生效种族 / 种族比对）：筛选的选中值是视图状态、留在
 //!   `hm-ui`，判定口径放这里与契约同处。
 //! - [`settings_guard`]：设置写入两侧共用的判定（密钥占位、悬浮层可写键白名单、`OverlayAnchor::is_valid`、安装目录
 //!   形状）与代理地址形状的共享测试向量，宿主入口校验与界面即时校验调同一份。
 //!
-//! 旧路径不变：`hm-core` 在原位置全量重导出，`hm_core::types::X` / `hm_core::ipc::X` 照旧可用。
+//! `hm-core` 只剩 [`types`] 一个全量重导出（`hm_core::types::X` 照旧可用），其余模块宿主直接从本 crate 引。
 //! 契约的翻译口径（camelCase、`Option` + `skip_serializing_if`、字面量枚举 rename、`IndexMap` 保序）
 //! 见 [`types`] 模块头。
 
@@ -55,7 +54,7 @@ pub mod ipc;
 /// 契约枚举的线上字面量往返（`as_str` / `from_key`）：孤儿规则要求 inherent impl 与类型同 crate。
 mod names;
 
-/// 组卡器规则（M-05）：纯函数、无 IO、可编到 wasm32；`hm-ui` 直接调，宿主经 `hm_core::deck_rules` 调同一份。
+/// 组卡器规则（M-05）：纯函数、无 IO、可编到 wasm32；`hm-ui` 与宿主都直接调同一份。
 pub mod deck_rules;
 
 /// 悬浮层阶段机 `AppState.overlay`（WASM 批 4 O-00）：场景 / 阶段标记 / 面板显隐 / 自动展开的形状；宿主经
@@ -63,11 +62,11 @@ pub mod deck_rules;
 pub mod overlay;
 
 /// 设置页「计数器」组的纯规则（M-08 ①，WASM 批 3）：三态表、待确认层、五小节与「已改动」计数；`hm-ui` 直接调，
-/// 宿主 `set-ui-mode` 的计数器补丁经 `hm_core::counters_ui` 调同一份。
+/// 宿主 `set-ui-mode` 的计数器补丁调同一份。
 pub mod counters_ui;
 
 /// 全局热键的捕获与加速键口径（M-08 ②，WASM 批 3；IR2-C-02 / IR2-J-12）：`KeyboardEvent` → `global-hotkey` 可解析的
-/// 加速键、落盘值归一、同一组合判定；`hm-ui` 直接调，宿主设置净化 / 注册前经 `hm_core::hotkey` 调同一份。
+/// 加速键、落盘值归一、同一组合判定；`hm-ui` 直接调，宿主设置净化 / 注册前调同一份。
 pub mod hotkey;
 
 /// 「恢复上一个 / 恢复上次设置」快照槽位（M-08 ③，WASM 批 3；IR2-G-25）：`prevSettingsSnapshot` 两类快照的读写与恢复补丁、
@@ -84,15 +83,15 @@ pub mod match_views;
 pub mod match_sort;
 
 /// 设置页宿主元数据（M-08，WASM 批 3）：行 / 控件 / 依赖规则 / 普通模式排布的契约类型，外加 `hm-ui` 设置页
-/// 直接调的依赖求值 / 档位判定等纯函数（无 IO，同 [`deck_rules`] 的例外）。宿主 `hm-app::settings::ui_schema`
-/// 填表、经 `get-settings-ui-schema` 下发；`hm-core` 经 `hm_core::settings_ui` 重导出。
+/// 直接调的依赖求值 / 档位判定等纯函数（无 IO，同 [`deck_rules`] 的例外）。宿主 `hm_domain::settings_ui_schema`
+/// 填表、经 `get-settings-ui-schema` 下发。
 pub mod settings_ui;
 
-/// 皮肤引擎（M-08，WASM 批 3）：纯函数、无 IO、可编到 wasm32；`hm-ui` 直接调，宿主经 `hm_core::skin` 调同一份。
+/// 皮肤引擎（M-08，WASM 批 3）：纯函数、无 IO、可编到 wasm32；`hm-ui` 与宿主都直接调同一份。
 pub mod skin;
 
 /// 竞技场选秀悬浮层的契约（WASM 批 5 O-06，`AppState.arenaDraft`）：舞台三张父卡的评分格 / 原因胶囊 / 重抽建议行、
-/// 独立竞技场窗列表的行文案；宿主经 `hm_data::arena::draft_view` 产出，`hm-core` 经 `hm_core::arena_draft` 重导出。
+/// 独立竞技场窗列表的行文案；宿主经 `hm_data::arena::draft_view` 产出。
 pub mod arena_draft;
 
 /// 悬浮层贴屏部件的内容契约（WASM 批 4 O-04 / O-07d）：留牌舞台逐格评分与对手手牌标记胶囊
@@ -112,7 +111,7 @@ pub mod deck_panel;
 pub mod bg_panel;
 
 /// JS 内建语义口径的纯函数（r13，NEW-r10-panels-03 起）：`toFixed`、`Math.round`、`String(number)`、`trim` 的空白集、
-/// `decodeURIComponent` 等各一份实现；宿主经 `hm_core::jsfmt` 重导出，`hm-ui` 的 wasm 目标只调不走 Rust 浮点格式化的
+/// `decodeURIComponent` 等各一份实现；宿主直接调，`hm-ui` 的 wasm 目标只调不走 Rust 浮点格式化的
 /// 那几个（W-7）。
 pub mod jsfmt;
 

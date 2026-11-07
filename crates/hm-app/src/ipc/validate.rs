@@ -1,15 +1,12 @@
-//! 入参校验器（`archive/electron-ts:src/main/ipcSchema.ts` 的 `parse*` 一族）：本体已下沉到
-//! [`hm_domain::ipc_validate`]（WP-2C W3 / P3-3，外审 A1 / A2），这里是垫片——
-//! `pub use hm_domain::ipc_validate::*;` 让 `crate::ipc::validate::…` 调用路径不变。
+//! 入参校验器（`archive/electron-ts:src/main/ipcSchema.ts` 的 `parse*` 一族）在 [`hm_domain::ipc_validate`]。
 //!
 //! 留在 hm-app 的只有碰宿主的部分：
 //! - [`parse_meta_decks_query`]：调 `hm_data::cloud::meta_decks::normalize_meta_format`（hm-domain 不依赖 hm-data）；
 //! - [`parse_payload`]：按契约类型严格读入参，读不进时记日志（hm-domain 不依赖 tracing）。
 //!
-//! 卡面外联限流（`RateLimiter` 本体在 [`crate::renderer_log_gate`]，缺省窗口是下沉后的
-//! [`CARD_DETAILS_FETCH_WINDOW_MS`] / [`CARD_DETAILS_FETCH_MAX`]）由 [`crate::card_art::CardArtLimiter`] 自己装配。
-
-pub use hm_domain::ipc_validate::*;
+//! 卡面外联限流（`RateLimiter` 本体在 [`crate::renderer_log_gate`]，缺省窗口是
+//! [`hm_domain::ipc_validate::CARD_DETAILS_FETCH_WINDOW_MS`] / [`hm_domain::ipc_validate::CARD_DETAILS_FETCH_MAX`]）
+//! 由 [`crate::card_art::CardArtLimiter`] 自己装配。
 
 use serde::de::DeserializeOwned;
 use serde_json::Value;

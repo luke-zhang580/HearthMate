@@ -4,10 +4,9 @@
 //! hm-app 的 `overlay.rs` / `windows.rs` / `clipboard.rs` 只负责把事实喂进来、把结论作用到窗口上。
 //! 用例与 `archive/electron-ts:src/main/test/overlayPolicy.test.ts` 逐条对照。
 //!
-//! WP-2C W1 / P1-1 从 hm-app `src/policy.rs` 整文件下沉到本 crate；hm-app 原文件留垫片
-//! `pub use hm_domain::policy::*;`，`crate::policy::…` 调用路径不变。吃 `hm_memory::protocol::HsWindow`
+//! 从 hm-app `src/policy.rs` 整文件下沉到本 crate，调用方直接从本模块引。吃 `hm_memory::protocol::HsWindow`
 //! 原始快照的几个函数（`hs_window_fingerprint`、`hs_window_to_vm`、`overlay_placement` 的入参转换）
-//! 与对拍 `ipc::validate` 的契约用例留在 hm-app 垫片里——本 crate 不依赖 hm-memory。
+//! 与对拍 `ipc::validate` 的契约用例留在 hm-app 的 `policy.rs`——本 crate 不依赖 hm-memory。
 //!
 //! # TS → Rust 对应
 //!
@@ -37,7 +36,7 @@
 //! | `rendererWebPreferences` | **不移植**：Tauri 的 webview 没有 preload / sandbox 那套开关 |
 
 use hm_contract::overlay::{OverlayHotkeyAction, OverlayHotkeyPayload, OverlayRectVM};
-use hm_core::types::{DipRect, HsWindowVM};
+use hm_contract::types::{DipRect, HsWindowVM};
 
 /// 多窗口 `state` 推送合并窗口（TS `BROADCAST_DEBOUNCE_MS`）。
 pub const BROADCAST_DEBOUNCE_MS: u64 = 80;
@@ -200,7 +199,7 @@ pub fn window_visibility_action(should_show: bool, is_visible: bool) -> WindowVi
 
 /* ───────────────────────────── 跟窗 ───────────────────────────── */
 
-// `hs_window_fingerprint` / `hs_window_to_vm`（吃 `hm_memory::protocol::HsWindow`）留在 hm-app `policy.rs` 垫片。
+// `hs_window_fingerprint` / `hs_window_to_vm`（吃 `hm_memory::protocol::HsWindow`）留在 hm-app `policy.rs`。
 
 /// 跟窗快照是否还新鲜（TS `hsWindowFresh`）。
 #[must_use]
@@ -987,11 +986,11 @@ pub const OVERLAY_HOTKEY_BINDINGS: [(&str, OverlayHotkey); 6] = [
 
 /// 加速键归一：去首尾空白，空白串 = 未配置（TS `overlayHotkeyAccel`）。
 ///
-/// 口径单源在 [`hm_core::hotkey::normalize_accel`]（M-08 ②，WASM 批 3 下沉到 `hm-contract`）：设置页捕获器
+/// 口径单源在 [`hm_contract::hotkey::normalize_accel`]（M-08 ②，WASM 批 3 下沉到 `hm-contract`）：设置页捕获器
 /// （`hm-ui`）、设置净化与注册前（`hotkeys::parse_accelerator`）共用这一份。
 #[must_use]
 pub fn normalize_hotkey_accel(raw: &str) -> String {
-    hm_core::hotkey::normalize_accel(raw)
+    hm_contract::hotkey::normalize_accel(raw)
 }
 
 /* ─────────────────────── 窗口丢失后的再建闸门 ─────────────────────── */
@@ -1494,7 +1493,7 @@ mod tests {
         ExtraPanel, LostWindowRebuildGate, OverlayRectVM, OverlayShowInput, RebuildDecision,
         WindowVisibilityAction, EXTRA_PANELS, OVERLAY_HOTKEY_BINDINGS,
     };
-    use hm_core::types::{DipRect, HsWindowVM};
+    use hm_contract::types::{DipRect, HsWindowVM};
 
     fn rect(x: f64, y: f64, width: f64, height: f64) -> DipRect {
         DipRect {

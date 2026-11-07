@@ -1,19 +1,13 @@
-//! 首启引导的宿主 VM 与「普通 / 专家」模式补丁：本体已下沉到 [`hm_domain::onboarding`]，模式补丁拆到
-//! [`hm_domain::ui_mode`]（WP-2C W3 / P3-1，外审 A1 / A2）。这里是垫片——`crate::onboarding::…` 与
-//! `hm_app::onboarding::{ui_mode_show_patch, UI_MODE_SHOW_KEYS, NORMAL_MODULE_OFF, ui_mode_counter_modes, …}`
-//! 路径不变。
+//! 首启引导的宿主 VM 与「普通 / 专家」模式补丁在 `hm_domain::onboarding` / `hm_domain::ui_mode`。
 //!
-//! 留在这里的只有走真实 `SettingsStore` 落盘的引导开关用例：hm-domain 不认识 `SettingsStore`、也不许碰文件系统。
-
-pub use hm_domain::onboarding::*;
-pub use hm_domain::ui_mode::*;
+//! 这里只有走真实 `SettingsStore` 落盘的引导开关用例：hm-domain 不认识 `SettingsStore`、也不许碰文件系统。
 
 #[cfg(test)]
 mod tests {
-    use super::*;
-    use crate::status::{StatusFlags, StatusInput};
-    use crate::status_page::StatusPageSettings;
     use hm_core::types::{CardsDbStatus, CardsDbVM, GameVM, HsVM, OnboardToggleVM, OnboardingVM};
+    use hm_domain::onboarding::onboarding_vm;
+    use hm_domain::status_input::{StatusFlags, StatusInput};
+    use hm_domain::status_page::StatusPageSettings;
     use serde_json::json;
 
     fn healthy_hs() -> HsVM {

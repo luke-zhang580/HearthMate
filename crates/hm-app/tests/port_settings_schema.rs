@@ -8,16 +8,16 @@
 use std::collections::BTreeSet;
 use std::path::{Path, PathBuf};
 
-use hm_app::onboarding::{ui_mode_show_patch, NORMAL_MODULE_OFF, UI_MODE_SHOW_KEYS};
-use hm_app::settings::ui_schema::{settings_ui_schema, HIDDEN_SETTING_KEYS};
-use hm_app::settings::{
-    default_settings_map, setting_enum_values, setting_kind, SettingKind, CURRENT_SETTINGS_VERSION,
-    SETTING_SCHEMA,
-};
-use hm_core::settings_ui::{
+use hm_contract::settings_ui::{
     SettingControl, SettingGroup, SettingRowMode, SettingRowSchema, SettingRowTag, SettingsUiSchema,
 };
 use hm_core::types::UiMode;
+use hm_domain::settings_rules::{
+    default_settings_map, setting_enum_values, setting_kind, SettingKind, CURRENT_SETTINGS_VERSION,
+    SETTING_SCHEMA,
+};
+use hm_domain::settings_ui_schema::{settings_ui_schema, HIDDEN_SETTING_KEYS};
+use hm_domain::ui_mode::{ui_mode_show_patch, NORMAL_MODULE_OFF, UI_MODE_SHOW_KEYS};
 use serde_json::{json, Map, Value};
 
 /* ───────────────────────── 公共工具 ───────────────────────── */
@@ -438,7 +438,7 @@ const SMOKE_SKIN_VM_FILE: &str = "skin-vm-ivory-dark.json";
 
 /// 画廊点「象牙」写下的简单层键（hm-ui `gallery.rs` `preset_patch`：基底 / 强调色 / 底色随预设）再把基底改成深色——
 /// 真机记录的那套组合；其余皮肤键取出厂值。hm-browser W-O6 推帧时设置里写同一组键（两边改动要同步）。
-fn smoke_skin_vm_ivory_dark() -> hm_core::skin::SkinFrameVM {
+fn smoke_skin_vm_ivory_dark() -> hm_contract::skin::SkinFrameVM {
     let settings = json!({
         "skinPreset": "ivory",
         "skinBase": "dark",
@@ -446,5 +446,5 @@ fn smoke_skin_vm_ivory_dark() -> hm_core::skin::SkinFrameVM {
         "skinBgColor": "#f2f2f5",
     });
     let (inputs, opacity) = hm_app::skin_vm::skin_inputs(&settings);
-    hm_core::skin::skin_frame_vm(&inputs, opacity)
+    hm_contract::skin::skin_frame_vm(&inputs, opacity)
 }

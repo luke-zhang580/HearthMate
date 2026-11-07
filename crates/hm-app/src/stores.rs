@@ -28,7 +28,7 @@ use std::sync::Arc;
 use indexmap::IndexMap;
 use serde_json::Value;
 
-use hm_core::ipc::ArenaRunRow;
+use hm_contract::ipc::ArenaRunRow;
 use hm_core::log::arena::ArenaEvent as CoreArenaEvent;
 use hm_core::types::StoreIssue;
 use hm_data::archetypes::db::ArchetypeDb;

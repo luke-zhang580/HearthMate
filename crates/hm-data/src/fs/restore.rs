@@ -56,7 +56,9 @@
 use std::fs;
 use std::path::{Path, PathBuf};
 
-use hm_core::ipc::{RestoreEntryKind, RestorePreview, RestorePreviewEntry, RestoreSkippedLines};
+use hm_contract::ipc::{
+    RestoreEntryKind, RestorePreview, RestorePreviewEntry, RestoreSkippedLines,
+};
 use serde::{Deserialize, Serialize};
 
 use super::atomic::{write_json_atomic, AtomicWriteOptions, STALE_TEMP_MAX_AGE_MS};

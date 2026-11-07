@@ -4,7 +4,7 @@
 //! 捕获框 keydown 的 Escape / Backspace / Delete 分支、本应用内重复判定 `normAccel` / `hotkeyClashLabel`）与宿主
 //! `hm-app::policy` 的加速键归一（`normalize_hotkey_accel`）。
 //!
-//! 放在 `hm-contract`：设置页（`hm-ui`，wasm32）直接调，宿主经 `hm_core::hotkey` 调同一份——
+//! 放在 `hm-contract`：设置页（`hm-ui`，wasm32）与宿主都直接调同一份——
 //!
 //! - 捕获器的产出（[`accel_from_event`]）只会是 `global-hotkey 0.8`（Tauri 全局热键插件的解析器）认的写法：主键名表
 //!   [`CAPTURE_KEYS`] 逐项由宿主 `hotkeys::tests` 断言可解析（并与那边 `CAPTURE_MAIN_KEYS` 双向对拍）；

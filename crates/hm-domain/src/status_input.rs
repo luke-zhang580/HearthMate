@@ -3,10 +3,8 @@
 //!
 //! 从 hm-app `src/status.rs` 拆出（WP-2C W3 / P3-1），供 [`crate::status`]、[`crate::status_page`]、
 //! [`crate::onboarding`] 共用——三者都只向下引本模块，断开 status ↔ status_page ↔ onboarding 的环。
-//! hm-app 的 `status.rs` 垫片同时 `pub use` 本模块与 [`crate::status`]，`crate::status::{StatusFlags, StatusInput}`
-//! 路径不变。
 
-use hm_core::types::{CardsDbVM, GameVM, HsVM};
+use hm_contract::types::{CardsDbVM, GameVM, HsVM};
 use serde_json::Value;
 
 /// 状态页 / 首启引导从设置里读值的口（WP-2C W3 / P3-1）：hm-domain 不认识 hm-app 的 `SettingsStore`

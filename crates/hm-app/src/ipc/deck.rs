@@ -16,7 +16,7 @@
 //!
 //! # 回包（WASM 批 0 ①，IR2-A-04）
 //!
-//! 全部命令回契约类型（`hm_core::ipc`），不再手拼 `Value`；线上字节与原手拼相同（本模块用例对拍）：
+//! 全部命令回契约类型（`hm_contract::ipc`），不再手拼 `Value`；线上字节与原手拼相同（本模块用例对拍）：
 //!
 //! | 通道 | 回包 |
 //! | --- | --- |
@@ -40,16 +40,16 @@
 )]
 use std::sync::Arc;
 
-use hm_core::ipc::{
+use hm_contract::ipc::{
     DeckSideboardCard, DecodeDeckReply, DecodedDeckCard, EncodeDeckReply, IpcReply, IpcResult,
 };
 use hm_core::types::{DeckAnalysis, SavedDeck};
+use hm_domain::ipc_validate as validate;
 use serde_json::Value;
 use tauri::{AppHandle, Manager as _, State, Window};
 
 use crate::context::AppContext;
 use crate::deck_switch::{switch_to_next_deck, NextDeckOutcome};
-use crate::ipc::validate;
 
 /// 共享卡库的不可变快照（见模块头「卡库的取法」）。
 ///
@@ -303,7 +303,7 @@ fn decklib_failure(err: &hm_data::decklib::DeckLibraryError) -> IpcResult {
             reply.with_reason(hm_core::types::UiText::key("err.kind.readOnly"))
         }
         hm_data::decklib::DeckLibraryError::Fs(e) => {
-            reply.with_reason(crate::status_page::user_err_toast(&e.to_string()))
+            reply.with_reason(hm_domain::status_page::user_err_toast(&e.to_string()))
         }
         _ => reply,
     }
@@ -654,7 +654,7 @@ fn attached_owner_costs(
 mod tests {
     use super::decklib_error_code;
     use crate::stores::{test_load_cards, test_stores};
-    use hm_core::ipc::IpcReply;
+    use hm_contract::ipc::IpcReply;
     use hm_core::types::{DeckAnalysis, SavedDeck};
     use hm_data::decklib::{DeckLibraryError, DeckPatch};
     use serde_json::{json, Value};
@@ -717,7 +717,7 @@ mod tests {
         );
         // 删不到：`{ ok: false, error: null }`（TS `ipcOkFlag`）
         assert_eq!(
-            wire(&hm_core::ipc::IpcResult::flag(false)),
+            wire(&hm_contract::ipc::IpcResult::flag(false)),
             r#"{"ok":false,"error":null}"#
         );
     }
@@ -781,7 +781,7 @@ mod tests {
         let code = v["code"].as_str().expect("code");
         let decoded = hm_core::deckstring::decode_deckstring(code).expect("编出来的码解得开");
         assert_eq!(decoded.heroes, vec![637]);
-        let back: hm_core::ipc::EncodeDeckReply = serde_json::from_value(v).expect("读回");
+        let back: hm_contract::ipc::EncodeDeckReply = serde_json::from_value(v).expect("读回");
         assert_eq!(back, ok);
         for bad in [json!(null), json!("x"), json!({ "format": 2 })] {
             assert_eq!(
@@ -937,7 +937,7 @@ mod tests {
             r#"{"dbfId":99999,"count":1,"cardId":"","name":"","cost":0}"#,
             "卡库查不到：空串 / 0"
         );
-        let back: hm_core::ipc::DecodeDeckReply = serde_json::from_value(v).expect("读回");
+        let back: hm_contract::ipc::DecodeDeckReply = serde_json::from_value(v).expect("读回");
         assert_eq!(back, reply);
         let hero_code =
             hm_core::deckstring::encode_deckstring(&hm_core::deckstring::DeckDefinition {
@@ -967,7 +967,7 @@ mod tests {
     /// 不变）；载入卡组码后组卡器规则按它判职业冲突。
     #[test]
     fn decode_deck_rows_carry_multi_class_for_the_builder_rules() {
-        use hm_core::deck_rules::{draft_from_decoded, draft_problems, DraftProblem};
+        use hm_contract::deck_rules::{draft_from_decoded, draft_problems, DraftProblem};
         let dir = tempfile::tempdir().expect("临时目录");
         let s = test_stores(dir.path());
         test_load_cards(

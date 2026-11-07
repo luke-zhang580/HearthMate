@@ -79,7 +79,7 @@ pub mod stream;
 pub mod twitch_auth;
 pub mod validate;
 
-use hm_core::ipc::commands;
+use hm_contract::ipc::commands;
 use serde::Serialize;
 
 /// 窗口角色，与 `archive/electron-ts:src/main/ipcSchema.ts` 的 `IpcRole` 逐值对应。
@@ -98,7 +98,7 @@ pub enum IpcRole {
 ///
 /// label 约定与 capabilities 一致：`main` / `overlay` / `panel-<deck|opp|bg|arena>`。
 /// **注意**：`panel-` 前缀在这里只做粗匹配，真正的四个面板名由
-/// [`crate::policy::EXTRA_PANELS`] 收口——`role_of` 宽一点没关系，
+/// [`hm_domain::policy::EXTRA_PANELS`] 收口——`role_of` 宽一点没关系，
 /// 因为除了这四个，别的 `panel-*` 窗口我们根本不会创建。
 #[must_use]
 pub fn role_of(label: &str) -> Option<IpcRole> {
@@ -586,7 +586,7 @@ pub fn channel_allows(channel: &str, role: Option<IpcRole>) -> bool {
 /// 回包里的 `{ ok: false, error }` 形状。panic / 取消的日志与命令体里别处的阻塞调用同一口径
 /// （[`crate::supervise::blocking_logged`]）。
 ///
-/// 命令体的返回类型 `T` 就是命令的回包类型（`hm_core::ipc` 的契约类型，如 `IpcReply<AboutInfo>` / `IpcApplied`）。
+/// 命令体的返回类型 `T` 就是命令的回包类型（`hm_contract::ipc` 的契约类型，如 `IpcReply<AboutInfo>` / `IpcApplied`）。
 ///
 /// # 顺序语义
 ///
@@ -608,12 +608,12 @@ pub(crate) async fn blocking<T: Send + 'static>(
 ///
 /// 未登记的通道名（代码写错）也返回 forbidden 而不是放行——fail-close。
 #[must_use]
-pub fn deny_reply(label: &str, channel: &str) -> Option<hm_core::ipc::IpcResult> {
+pub fn deny_reply(label: &str, channel: &str) -> Option<hm_contract::ipc::IpcResult> {
     if channel_allows(channel, role_of(label)) {
         return None;
     }
     tracing::warn!("[ipc] 窗口 {label} 无权调用 {channel}");
-    Some(hm_core::ipc::IpcResult::failure("forbidden"))
+    Some(hm_contract::ipc::IpcResult::failure("forbidden"))
 }
 
 /// 把 75 条命令交给 `tauri::Builder::invoke_handler`。

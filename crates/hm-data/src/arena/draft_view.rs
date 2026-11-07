@@ -1,7 +1,7 @@
 //! 竞技场选秀悬浮层的展示投影（WASM 批 5 O-06，台账 `ir2/raw/C.md` §1.1）：本帧 `hs.arenaOffer` /
 //! `hs.arenaRedraft` / 侧车状态 + 两项设置 → [`ArenaDraftVM`]（`AppState.arenaDraft`）。
 //!
-//! 契约形状在 `hm_contract::arena_draft`（`hm_core::arena_draft` 重导出），这里是唯一的判定入口
+//! 契约形状在 `hm_contract::arena_draft`，这里是唯一的判定入口
 //! [`arena_draft_vm`]；宿主帧装配（`hm-app` 的 `compose_frame`）在选秀界面进行中且不在对局时每帧调一次。
 //! TS 悬浮层本波照旧自己算（发布仍是 TS 悬浮层），WASM 悬浮层（批 5）读这里的结论。
 //!
@@ -33,16 +33,16 @@
 //! # 数字口径
 //!
 //! TS 用 `String(n)` / `Math.round` / `toFixed` 格式化；这里逐个对应 `js_num` / `js_round` / `js_to_fixed`
-//! （`toFixed` 恰好一半时取大的那个，Rust `{:.N}` 取偶数——`52.25` 写 `52.3` 而不是 `52.2`；r13 起用 `hm_core::jsfmt`
+//! （`toFixed` 恰好一半时取大的那个，Rust `{:.N}` 取偶数——`52.25` 写 `52.3` 而不是 `52.2`；r13 起用 `hm_contract::jsfmt`
 //! 那一份，不再本地另写）。宿主下发的
 //! 胜率 / 影响值 / 评分都是有限数（`arena_pick_score` 只放行有限值），量级远小于 `1e21`，不涉及 JS 的指数写法。
 
-use hm_core::arena_draft::{
+use hm_contract::arena_draft::{
     ArenaDraftListKind, ArenaDraftListVM, ArenaDraftRedraftRowVM, ArenaDraftRedraftVM,
     ArenaDraftRowVM, ArenaDraftStageKind, ArenaDraftStageVM, ArenaDraftStatVM, ArenaDraftVM,
     ArenaDraftWidgetVM, ArenaStatTone,
 };
-use hm_core::jsfmt::js_to_fixed;
+use hm_contract::jsfmt::js_to_fixed;
 use hm_core::types::{
     ArenaOfferCard, ArenaOfferVM, ArenaRedraftCardVM, ArenaRedraftVM, ArenaStatContext,
     ArenaStatsMode, ArenaWrKind, MemReaderVM, UiText,

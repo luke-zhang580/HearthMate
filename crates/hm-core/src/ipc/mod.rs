@@ -1,11 +1,9 @@
-//! IPC 返回形状（D-1 / S7「IPC 返回值类型化」）：重导出 + 宿主侧派生。
+//! IPC 返回形状（D-1 / S7「IPC 返回值类型化」）的宿主侧派生。
 //!
-//! 形状本身定义在 [`hm_contract::ipc`]（纯类型 crate，2026-09-24 WASM 重写批 0 从本模块抽出），
-//! 这里全量重导出，`hm_core::ipc::X` 旧路径照旧可用。带业务计算的构造留在本 crate：将来的
-//! 渲染层（`hm-ui`，wasm32）只收宿主算好的成品，不依赖这些派生逻辑。
+//! 形状本身定义在 [`hm_contract::ipc`]（纯类型 crate，2026-09-24 WASM 重写批 0 从本模块抽出），调用方直接从那里引。
+//! 带业务计算的构造留在本 crate：渲染层（`hm-ui`，wasm32）只收宿主算好的成品，不依赖这些派生逻辑。
 
-pub use hm_contract::ipc::*;
-
+use hm_contract::ipc::ArchiveSummaryReply;
 use indexmap::IndexMap;
 
 use crate::types::MatchSummaryBucket;
@@ -41,10 +39,11 @@ pub fn archive_summary_from_index(
 
 #[cfg(test)]
 mod tests {
+    use hm_contract::ipc::ArchiveSummaryReply;
     use indexmap::IndexMap;
     use serde::Serialize;
 
-    use super::{archive_summary_from_index, ArchiveSummaryReply};
+    use super::archive_summary_from_index;
     use crate::types::MatchSummaryBucket;
 
     fn s<T: Serialize>(x: &T) -> String {

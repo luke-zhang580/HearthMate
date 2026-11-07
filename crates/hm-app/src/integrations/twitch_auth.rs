@@ -42,7 +42,7 @@
 use std::sync::{Arc, Mutex, MutexGuard};
 use std::time::Duration;
 
-use hm_core::ipc::{TwitchAuthPhase, TwitchAuthReply};
+use hm_contract::ipc::{TwitchAuthPhase, TwitchAuthReply};
 use serde::{Deserialize, Serialize};
 use serde_json::{Map, Value};
 use tauri::{AppHandle, Manager as _};

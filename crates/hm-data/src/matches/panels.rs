@@ -14,8 +14,8 @@
 //! 回包经 [`super::view::attach_summary_views`] 附上；归档概览由 hm-app 的 `get-archive-summary` 调
 //! [`attach_archive_views`] 附上。
 
-use hm_core::ipc::ArchiveSummaryReply;
-use hm_core::match_views::{
+use hm_contract::ipc::ArchiveSummaryReply;
+use hm_contract::match_views::{
     MatchBarRowsVM, MatchBgBucketStatsVM, MatchBgHeroRowVM, MatchBgStatsVM,
 };
 use hm_core::types::{

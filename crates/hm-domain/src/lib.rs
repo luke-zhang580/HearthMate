@@ -17,8 +17,7 @@
 //!   （xtask 用例 `repo_locks::hm_ui_never_depends_on_hm_domain` 锁住）。外审 A6 要的「可编 wasm32 的共享
 //!   逻辑 crate」另立项，不是本 crate。
 //!
-//! 搬迁规则（方案 §2.4）：模块下沉后，`hm-app` 原文件留一行垫片 `pub use hm_domain::X::*;`，
-//! `crate::policy::…`、`hm_app::…` 路径不变；整文件搬迁用 `git mv`，
+//! 搬迁规则：调用方直接从 `hm_domain::X` 引，`hm-app` 不留转出旧路径的 `pub use`；整文件搬迁用 `git mv`，
 //! 搬迁时不动 `#[serde]` 属性（契约输出须逐字节一致）。
 //!
 //! 下表各模块按方案 §3 的分波逐个从 hm-app 下沉，均已填入。来源栏写 hm-app 的文件与搬了什么，不写行号（随提交漂移）。

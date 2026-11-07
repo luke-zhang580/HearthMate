@@ -914,7 +914,7 @@ impl Actor {
             Command::NextDeck(codes) => {
                 force = true;
                 Reply::NextDeck(
-                    match crate::policy::next_deck_code(&codes, engine.deck_code().as_deref()) {
+                    match hm_domain::policy::next_deck_code(&codes, engine.deck_code().as_deref()) {
                         None => Ok(false),
                         Some(code) => engine.import_deck(&code).map_or(Ok(true), Err),
                     },

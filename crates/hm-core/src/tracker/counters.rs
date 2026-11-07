@@ -1779,9 +1779,9 @@ mod tests {
     /// 两侧「施放结果丢失」与据此出的「本局法术」徽章（两侧都设 Always）。
     fn lost_and_badges(log: &str, chunk: usize) -> ((bool, bool), (bool, bool)) {
         use crate::counters::badges::{counter_badges, BadgeInput, BadgeSettings};
-        use crate::ipc::CounterSide;
         use crate::test_support::scenario::{card, header, power, ready};
         use crate::types::{CounterSideModes, CounterVis, SpecialCounterId};
+        use hm_contract::ipc::CounterSide;
 
         let cards = crate::test_support::MapCardsDb::from_cards([card("FB", 1, "SPELL")]);
         let mut t = ready(crate::tracker::Tracker::new(Box::new(cards)));

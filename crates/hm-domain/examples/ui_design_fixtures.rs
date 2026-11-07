@@ -1,7 +1,7 @@
 //! Export real settings metadata and theme VMs for the UI design review harness.
 //! cargo run -p hm-domain --example ui_design_fixtures > target/ui-design-fixtures.json
-use hm_core::skin::{preset_skin, resolve_color, skin_frame_vm, SkinSettings, PRESET_IDS};
-use hm_core::types::SkinBase;
+use hm_contract::skin::{preset_skin, resolve_color, skin_frame_vm, SkinSettings, PRESET_IDS};
+use hm_contract::types::SkinBase;
 
 fn main() -> Result<(), Box<dyn std::error::Error>> {
     let mut themes = serde_json::Map::new();
@@ -9,7 +9,7 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
         let palette = preset_skin(id);
         let settings = SkinSettings {
             skin_preset: id.to_owned(),
-            skin_base: if palette.base == hm_core::skin::SkinTone::Light {
+            skin_base: if palette.base == hm_contract::skin::SkinTone::Light {
                 SkinBase::Light
             } else {
                 SkinBase::Dark

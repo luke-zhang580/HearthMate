@@ -10,7 +10,7 @@
 //! `pendingCounterModes`）。待确认层只存在于窗口里，宿主看不见；小节标题「已改动 n 项」要跟着本地待确认层先变、
 //! 不等 IPC 往返（TS `syncToneFolds` 在 change 里就调）。所以表的派生放在这里：`hm-ui` 持有
 //! [`PendingCounterModes`]，每帧调 [`counter_table`]；宿主 `set-ui-mode` 拼专家补丁时读的是同一份
-//! [`ui_mode_counter_modes`] / [`counter_side_available`]（`hm_app::onboarding` 经 `hm_core::counters_ui` 重导出，
+//! [`ui_mode_counter_modes`] / [`counter_side_available`]（`hm_domain::onboarding` 直接调，
 //! 口径与 w2-host-status 的计数器补丁是同一份代码），待确认层随请求的 `pendingCounterModes` 带过去
 //! （[`PendingCounterModes::overrides`]）。
 //!

@@ -219,7 +219,7 @@ pub fn schedule_update_check(app: &AppHandle) {
     };
     let want = ctx.read_settings(|c| c.settings.flag("checkUpdates"));
     let should = ctx.with(|c| {
-        if !crate::policy::update_check_should_schedule(want, c.update_check_scheduled) {
+        if !hm_domain::policy::update_check_should_schedule(want, c.update_check_scheduled) {
             return false;
         }
         c.update_check_scheduled = true;

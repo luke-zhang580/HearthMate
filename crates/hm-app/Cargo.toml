@@ -31,8 +31,10 @@ path = "src/main.rs"
 tauri-build = { workspace = true, features = [] }
 
 [dependencies]
+# 渲染契约（IPC 回包、皮肤引擎、设置页元数据等）直接从这里引
+hm-contract.workspace = true
 hm-core = { path = "../hm-core" }
-# 下沉出去的纯业务规则（WP-2C）：搬走的模块在本 crate 原位留垫片 `pub use hm_domain::X::*;`
+# 下沉出去的纯业务规则（WP-2C）：调用方直接从 hm_domain 引
 hm-domain = { path = "../hm-domain" }
 # `reqwest-client`：生产网络实现（`hm_data::net::http_client::ReqwestHttpClient`），卡库下载 / 云统计 / 卡图回源 /
 # 更新检查都走它。

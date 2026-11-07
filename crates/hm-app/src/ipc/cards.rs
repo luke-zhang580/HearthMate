@@ -17,16 +17,16 @@
     reason = "IPC 约定：命令体失败已在函数内记日志并回错误帧，Result<_, ()> 只作短路信号"
 )]
 
-use hm_core::ipc::{
+use hm_contract::ipc::{
     DeckStatsBatchReply, DeckStatsReply, HeroDbfReply, IpcReply, SearchCardRow, SearchCardsReply,
 };
 use hm_core::tracker::card_details::CardRelatedContext;
 use hm_core::types::{CardDetailVM, CardLiteVM, DynamicRelatedVM};
+use hm_domain::ipc_validate as validate;
 use serde_json::Value;
 use tauri::{AppHandle, Manager as _, State, Window};
 
 use crate::context::AppContext;
-use crate::ipc::validate;
 
 /// 通道 `refresh-cards`：重新拉取 / 重建卡库。成功**无返回值**（线上 `null`，TS handler 也不返回）。
 ///
@@ -95,11 +95,11 @@ fn refresh_cards_blocking(app: AppHandle) -> IpcReply<()> {
 /// `refresh-cards` 的回包（r13，b2-09）：本次强制下载留下的错误原文为空 → 成功（线上 `null`）；否则失败信封
 /// `{ ok: false, error: "download", reason: <短因> }`，短因与状态行同一个 `status_page::user_err`（TS `userErrText` 口径）。
 fn refresh_failed_reply(error: Option<&str>) -> IpcReply<()> {
-    match error.filter(|e| !crate::status_page::js_trim(e).is_empty()) {
+    match error.filter(|e| !hm_domain::status_page::js_trim(e).is_empty()) {
         None => IpcReply::Data(()),
         Some(raw) => IpcReply::Failed(
-            hm_core::ipc::IpcResult::failure("download")
-                .with_reason(crate::status_page::user_err(raw)),
+            hm_contract::ipc::IpcResult::failure("download")
+                .with_reason(hm_domain::status_page::user_err(raw)),
         ),
     }
 }
@@ -328,7 +328,7 @@ pub(crate) fn search_payload(
             .collect::<Vec<_>>();
         (rows, truncated)
     });
-    // 形状由契约类型定义（D-1 / S7：`hm_core::ipc::SearchCardsReply`，TS 从它生成）
+    // 形状由契约类型 `hm_contract::ipc::SearchCardsReply` 定义。
     SearchCardsReply {
         cards: rows,
         truncated,
@@ -366,7 +366,7 @@ fn hero_dbf_for_class_blocking(
 
 /// `{ ok: false, error: <码> }`（`HeroDbfReply` 的失败形状，与 `IpcResult::failure` 同字节）。
 fn hero_dbf_failed(code: &str) -> HeroDbfReply {
-    hm_core::ipc::IpcResult::failure(code).into()
+    hm_contract::ipc::IpcResult::failure(code).into()
 }
 
 /// `hero-dbf-for-class` 的业务体。
@@ -492,13 +492,13 @@ async fn respond_after_blocking(
 #[cfg(test)]
 mod tests {
     use super::{details_payload, hero_dbf_payload};
-    use crate::ipc::validate;
     use crate::stores::{test_load_cards, test_stores, Stores};
-    use hm_core::ipc::{IpcReply, SearchCardsReply};
+    use hm_contract::ipc::{IpcReply, SearchCardsReply};
     use hm_core::tracker::card_details::CardRelatedContext;
     use hm_core::types::{
         CardDetailVM, CardLiteVM, DynamicRelatedKind, DynamicRelatedVM, MatchSide,
     };
+    use hm_domain::ipc_validate as validate;
     use serde_json::json;
 
     /// 回包的线上形状（命令经 Tauri 序列化出去的就是它）。
@@ -633,7 +633,7 @@ mod tests {
     /// （见 `hero_dbf_and_search_replies_keep_the_wire_bytes`）。
     #[test]
     fn search_rows_carry_multi_class_for_the_builder_rules() {
-        use hm_core::deck_rules::{draft_problems, DraftCard, DraftProblem};
+        use hm_contract::deck_rules::{draft_problems, DraftCard, DraftProblem};
         let dir = tempfile::tempdir().expect("临时目录");
         let s = test_stores(dir.path());
         test_load_cards(
@@ -714,10 +714,10 @@ mod tests {
         let ok = hero_dbf_payload(&s, "MAGE");
         let text = serde_json::to_string(&ok).expect("序列化");
         assert_eq!(text, r#"{"ok":true,"error":null,"dbfId":637}"#);
-        let back: hm_core::ipc::HeroDbfReply = serde_json::from_str(&text).expect("读回");
+        let back: hm_contract::ipc::HeroDbfReply = serde_json::from_str(&text).expect("读回");
         assert_eq!(back, ok);
-        let denied: hm_core::ipc::HeroDbfReply =
-            hm_core::ipc::IpcResult::failure("forbidden").into();
+        let denied: hm_contract::ipc::HeroDbfReply =
+            hm_contract::ipc::IpcResult::failure("forbidden").into();
         assert_eq!(
             serde_json::to_string(&denied).expect("序列化"),
             r#"{"ok":false,"error":"forbidden"}"#

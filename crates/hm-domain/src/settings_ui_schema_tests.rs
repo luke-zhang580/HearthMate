@@ -5,12 +5,12 @@
 
 use std::collections::{BTreeMap, BTreeSet};
 
-use hm_core::settings_ui::{
+use hm_contract::settings_ui::{
     deps_on, detail_level_of, detail_level_patch, expert_active_anchors, SettingAside,
     SettingControl, SettingGroup, SettingNormalWhen, SettingRowMode, SettingRowSchema,
     SettingSlotText, SettingsUiSchema,
 };
-use hm_core::types::UiMode;
+use hm_contract::types::UiMode;
 use serde_json::{json, Map, Value};
 
 use super::{

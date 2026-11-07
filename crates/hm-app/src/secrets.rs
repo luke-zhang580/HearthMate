@@ -4,7 +4,7 @@
 //! 分层归 L1 存储，只向下引用 L0（错误类型 [`IntegrationError`] 所在的 [`crate::integration_error`]、`supervise`）
 //! 与外部 crate。覆盖页 token 的纯判据（`TOKEN_HEX_LEN`、[`token_is_well_formed`]、
 //! [`http_overlay_token_needs_persist`]）在 [`hm_domain::text`]；要随机数的 [`new_token`] /
-//! [`normalize_or_new_token`] 在本模块（`http_overlay` 留 `pub use`）。
+//! [`normalize_or_new_token`] 在本模块。
 //!
 //! 需要长期保存的四个密钥：
 //!

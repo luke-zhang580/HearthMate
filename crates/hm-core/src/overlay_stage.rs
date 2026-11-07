@@ -46,12 +46,12 @@ use crate::card_id::{card_id_lookup_keys, is_the_coin};
 use crate::collate::compare_card_name;
 use crate::deck_panel::{cloud_source_text, constructed_of, note_kind, MetaNoteKind};
 use crate::game_turn::game_round;
-use crate::jsfmt::js_to_fixed;
 use crate::tracker::mulligan::mulligan_advice_of_keep;
 use crate::types::{
     CardLiteVM, CloudConstructedVM, MetaStatEntry, MetaStatSource, MetaStatSourceEntry,
     MulliganAdvice, OppHandCardVM, OppHandOrigin, UiText,
 };
+use hm_contract::jsfmt::js_to_fixed;
 
 /* ═════════════════════════ O-04 留牌贴牌舞台 ═════════════════════════ */
 

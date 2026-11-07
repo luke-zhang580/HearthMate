@@ -135,9 +135,9 @@ pub struct ShellState {
 #[derive(Debug, Clone, Default)]
 pub struct OnboardDiag {
     /// 本会话最近一次**真正改写** `log.config` 的记录；「需要重启」据它与进程创建时间判定
-    pub log_config_write: Option<crate::log_config::LogConfigWrite>,
+    pub log_config_write: Option<hm_domain::log_config_text::LogConfigWrite>,
     /// 最近一拍进程探测的炉石快照（pid + 创建时间）
-    pub hs_launch: crate::log_config::HsLaunch,
+    pub hs_launch: hm_domain::log_config_text::HsLaunch,
     /// 炉石在跑过了宽限期、最新会话目录里却没有 Power.log / LoadingScreen.log
     pub hs_logs_silent: bool,
     /// 设置里的自定义安装目录为什么没被采用（F2-05）；未设置或合格时为 `None`
@@ -169,7 +169,7 @@ pub struct RuntimeFlags {
     /// 退出时已拦过一次、在等 OBS 收尾（TS `ctx.obsQuitSettled`，CR-52）
     obs_quit_settled: AtomicBool,
     /// 显示器布局基线（CR-54：变了就重贴悬浮层、重排独立面板）
-    pub display_watch: Mutex<crate::policy::DisplayWatch>,
+    pub display_watch: Mutex<hm_domain::policy::DisplayWatch>,
     /// 退出途中又被双击启动（IR2-J-13）：第二实例已把参数转交给本进程并退出，本进程收尾完要重启一次
     restart_after_exit: AtomicBool,
     /// 主窗恢复：0 空闲，1 等待恢复，2 我方正在销毁 / 补建；只有 2 可拦窗口全关退出。
@@ -189,7 +189,7 @@ impl Default for RuntimeFlags {
             shutdown_done: AtomicBool::new(false),
             shutdown_stage: AtomicU8::new(0),
             obs_quit_settled: AtomicBool::new(false),
-            display_watch: Mutex::new(crate::policy::DisplayWatch::default()),
+            display_watch: Mutex::new(hm_domain::policy::DisplayWatch::default()),
             restart_after_exit: AtomicBool::new(false),
             main_rebuild: AtomicU8::new(0),
             panel_visible: std::array::from_fn(|_| AtomicU8::new(0)),
@@ -278,7 +278,7 @@ impl RuntimeFlags {
 
     /// 独立面板窗的可见性记账（IR2-H-12）；`None` = 不知道（还没建 / 已销毁）。
     #[must_use]
-    pub fn panel_visibility(&self, panel: crate::policy::ExtraPanel) -> Option<bool> {
+    pub fn panel_visibility(&self, panel: hm_domain::policy::ExtraPanel) -> Option<bool> {
         match self.panel_visible[panel_slot(panel)].load(Ordering::Acquire) {
             1 => Some(false),
             2 => Some(true),
@@ -287,7 +287,11 @@ impl RuntimeFlags {
     }
 
     /// 记一扇独立面板窗的可见性（建窗 = 隐藏、show / hide 成功、销毁 = 不知道）。
-    pub fn note_panel_visibility(&self, panel: crate::policy::ExtraPanel, visible: Option<bool>) {
+    pub fn note_panel_visibility(
+        &self,
+        panel: hm_domain::policy::ExtraPanel,
+        visible: Option<bool>,
+    ) {
         let v = match visible {
             None => 0,
             Some(false) => 1,
@@ -298,8 +302,8 @@ impl RuntimeFlags {
 }
 
 /// 面板 → 记账槽位。
-fn panel_slot(panel: crate::policy::ExtraPanel) -> usize {
-    use crate::policy::ExtraPanel;
+fn panel_slot(panel: hm_domain::policy::ExtraPanel) -> usize {
+    use hm_domain::policy::ExtraPanel;
     match panel {
         ExtraPanel::Deck => 0,
         ExtraPanel::Opp => 1,
@@ -449,9 +453,9 @@ pub struct AppContext {
     /// 常驻循环的健康记账（AR-05，全原子、锁外）
     supervisor: crate::supervise::Supervisor,
     /// 悬浮层几何缓存（AR-09）。独立的小锁：60 fps 的穿透轮询只读它，不碰窗口 API。
-    overlay_geom: Mutex<Option<crate::policy::OverlayGeom>>,
+    overlay_geom: Mutex<Option<hm_domain::policy::OverlayGeom>>,
     /// 窗口丢失后的补建闸门（AR-10）。纯状态机；**持锁期间不得调窗口 API**。
-    recovery: Mutex<crate::policy::WindowRecovery>,
+    recovery: Mutex<hm_domain::policy::WindowRecovery>,
     /// 本进程悬浮层 / 独立面板的原生窗口句柄（UI-01：label → HWND 整数值；只有 Windows 会登记）
     own_overlay_hwnds: Mutex<Vec<(String, isize)>>,
     paths: AppPaths,
@@ -555,7 +559,7 @@ impl AppContext {
             runtime: RuntimeFlags::default(),
             supervisor: crate::supervise::Supervisor::new(),
             overlay_geom: Mutex::new(None),
-            recovery: Mutex::new(crate::policy::WindowRecovery::new()),
+            recovery: Mutex::new(hm_domain::policy::WindowRecovery::new()),
             own_overlay_hwnds: Mutex::new(Vec::new()),
             paths,
             smoke,
@@ -668,12 +672,12 @@ impl AppContext {
 
     /// 悬浮层几何缓存（AR-09）；没有悬浮层时 `None`。
     #[must_use]
-    pub fn overlay_geom(&self) -> Option<crate::policy::OverlayGeom> {
+    pub fn overlay_geom(&self) -> Option<hm_domain::policy::OverlayGeom> {
         *lock_recover(&self.overlay_geom).0
     }
 
     /// 补建闸门（AR-10）。只在算结论时短暂持锁，建窗在锁外。
-    pub fn recovery(&self) -> MutexGuard<'_, crate::policy::WindowRecovery> {
+    pub fn recovery(&self) -> MutexGuard<'_, hm_domain::policy::WindowRecovery> {
         lock_recover(&self.recovery).0
     }
 
@@ -697,7 +701,7 @@ impl AppContext {
     }
 
     /// 改写几何缓存（建窗 / 设几何 / 显隐 / 窗口事件）。
-    pub fn update_overlay_geom(&self, f: impl FnOnce(&mut Option<crate::policy::OverlayGeom>)) {
+    pub fn update_overlay_geom(&self, f: impl FnOnce(&mut Option<hm_domain::policy::OverlayGeom>)) {
         f(&mut lock_recover(&self.overlay_geom).0);
     }
 
@@ -906,7 +910,8 @@ pub fn apply_hs_log_config(
     run: crate::log_config::HsLogConfigRun,
     now_ms: i64,
 ) {
-    use crate::log_config::{HsLogConfigRun, LOG_CONFIG_NO_LOCALAPPDATA};
+    use crate::log_config::HsLogConfigRun;
+    use hm_domain::log_config_text::LOG_CONFIG_NO_LOCALAPPDATA;
     match run {
         HsLogConfigRun::Skipped => {}
         HsLogConfigRun::NoLocalAppData => {
@@ -920,16 +925,18 @@ pub fn apply_hs_log_config(
 
 /// 把一次 [`ensure_log_config`](crate::log_config::ensure_log_config) 的结果落进 [`ShellState`]（F2-01）。
 ///
-/// 四个日志开关真有改动才记一笔 [`LogConfigWrite`](crate::log_config::LogConfigWrite)；文件本来就合规（含「我已重启」重跑时发现已合规）
+/// 四个日志开关真有改动才记一笔 [`LogConfigWrite`](hm_domain::log_config_text::LogConfigWrite)；文件本来就合规（含「我已重启」重跑时发现已合规）
 /// **不清**那一笔——此前 `changed=false` 直接把「需要重启」清掉，玩家没重启、点一下就绿，
 /// 第一局静默不记录。「需要重启」只由
-/// [`log_config_restart_pending`](crate::log_config::log_config_restart_pending) 按进程创建时间判定。
+/// [`log_config_restart_pending`](hm_domain::log_config_text::log_config_restart_pending) 按进程创建时间判定。
 pub fn apply_log_config_result(
     ctx: &mut ShellState,
     result: std::io::Result<(String, bool)>,
     now_ms: i64,
 ) {
-    use crate::log_config::{clip_log_config_error, log_config_restart_pending, LogConfigWrite};
+    use hm_domain::log_config_text::{
+        clip_log_config_error, log_config_restart_pending, LogConfigWrite,
+    };
     match result {
         Ok((_, changed)) => {
             if changed {
@@ -957,7 +964,8 @@ pub fn apply_log_config_result(
 ///
 /// 不碰「需要重启」：四个日志开关不受它影响，炉石照常记录对局。
 pub fn apply_client_config(ctx: &mut ShellState, run: crate::log_config::ClientConfigRun) -> bool {
-    use crate::log_config::{clip_log_config_error, ClientConfigRun};
+    use crate::log_config::ClientConfigRun;
+    use hm_domain::log_config_text::clip_log_config_error;
     let (dir, error) = match run {
         ClientConfigRun::Skipped => return false,
         ClientConfigRun::NoInstallDir => (String::new(), None),

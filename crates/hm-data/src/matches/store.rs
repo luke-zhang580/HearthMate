@@ -65,7 +65,7 @@ use std::fs;
 use std::path::{Path, PathBuf};
 use std::sync::Arc;
 
-use hm_core::ipc::MATCH_PAGE_MAX_LIMIT;
+use hm_contract::ipc::MATCH_PAGE_MAX_LIMIT;
 use hm_core::match_stats::add_summary_result;
 use hm_core::types::{
     MatchOppArchetype, MatchRecord, MatchSummary, MatchSummaryBg, MatchSummaryBgHero,
@@ -124,7 +124,7 @@ struct MatchChange {
 /// 列表查询：首页、向前翻页和已加载窗口的版本增量共用筛选与投影。
 #[derive(Debug, Default)]
 pub struct MatchListQuery<'a> {
-    pub sort: hm_core::match_sort::MatchSort,
+    pub sort: hm_contract::match_sort::MatchSort,
     pub offset: i64,
     pub limit: i64,
     pub filter: Option<&'a MatchFilter>,
@@ -235,8 +235,8 @@ fn merge_archive_before_active(
     out.into_iter().map(|(_, record)| record).collect()
 }
 
-/// 一套卡组的战绩（`get-deck-stats` IPC）：契约类型，定义在 `hm_core::ipc`（IR2-C-05），这里保留旧路径。
-pub use hm_core::ipc::DeckStats;
+/// 一套卡组的战绩（`get-deck-stats` IPC）：契约类型，定义在 `hm_contract::ipc`（IR2-C-05），这里保留旧路径。
+pub use hm_contract::ipc::DeckStats;
 
 /// [`MatchStore::open`] 的可选参数（TS 的 `opts` + 金标注入点）。
 #[derive(Debug, Clone, Default)]
@@ -1718,12 +1718,12 @@ impl MatchStore {
 
     /// 列表直接投影轻量记录（归档不回读整行）。增量断档或分页跨版本时同包回首页，
     /// 不用「先探测、再全拉」的第二次 IPC，也不会遗漏旧局补录、改筛选字段或删除。
-    pub fn page_view(&mut self, query: MatchListQuery<'_>) -> hm_core::ipc::MatchPageReply {
+    pub fn page_view(&mut self, query: MatchListQuery<'_>) -> hm_contract::ipc::MatchPageReply {
         let mut hits = self.filtered_slots(query.filter, query.include_archived);
         if !query.sort.is_default() {
             let sort_key = |slot| {
                 let m = self.slot_record(slot);
-                hm_core::match_sort::MatchSortKey {
+                hm_contract::match_sort::MatchSortKey {
                     ts: m.ts,
                     duration: m.duration_sec,
                     turns: m.turns,
@@ -1752,7 +1752,7 @@ impl MatchStore {
                     None => Some(0),
                 };
                 if let Some(start) = start {
-                    let reply = hm_core::ipc::MatchPageReply {
+                    let reply = hm_contract::ipc::MatchPageReply {
                         total: total as i64,
                         records: hits[start..]
                             .iter()
@@ -1786,7 +1786,7 @@ impl MatchStore {
             total.saturating_sub(offset)
         });
         let start = end.saturating_sub(query.limit.clamp(1, MATCH_PAGE_MAX_LIMIT) as usize);
-        hm_core::ipc::MatchPageReply {
+        hm_contract::ipc::MatchPageReply {
             total: total as i64,
             records: hits[start..end].iter().map(|slot| row(*slot)).collect(),
             revision: self.revision,
@@ -3752,7 +3752,7 @@ impl MatchStore {
         limit: i64,
         filter: Option<&MatchFilter>,
         include_archived: bool,
-    ) -> hm_core::ipc::MatchPageReply {
+    ) -> hm_contract::ipc::MatchPageReply {
         self.page_view(MatchListQuery {
             limit,
             filter,
@@ -3767,7 +3767,7 @@ impl MatchStore {
         limit: i64,
         before: &str,
         include_archived: bool,
-    ) -> hm_core::ipc::MatchPageReply {
+    ) -> hm_contract::ipc::MatchPageReply {
         let base_revision = Some(self.revision);
         self.page_view(MatchListQuery {
             limit,
@@ -3781,7 +3781,7 @@ impl MatchStore {
     /// 分页行 → 整条记录（行只带列表列）。
     fn page_records(
         &mut self,
-        reply: &hm_core::ipc::MatchPageReply,
+        reply: &hm_contract::ipc::MatchPageReply,
         include_archived: bool,
     ) -> Vec<MatchRecord> {
         reply
@@ -3793,7 +3793,7 @@ impl MatchStore {
 }
 
 #[cfg(test)]
-fn page_ts(reply: &hm_core::ipc::MatchPageReply) -> Vec<i64> {
+fn page_ts(reply: &hm_contract::ipc::MatchPageReply) -> Vec<i64> {
     reply.records.iter().map(|row| row.ts).collect()
 }
 
@@ -4435,7 +4435,7 @@ mod tests {
 
     #[test]
     fn sorted_pages_cover_active_and_archive_with_stable_ties_and_unknown_durations() {
-        use hm_core::match_sort::MatchSort;
+        use hm_contract::match_sort::MatchSort;
         let dir = tempfile::tempdir().expect("临时目录");
         let file = dir.path().join("matches.json");
         let rows: Vec<Value> = [

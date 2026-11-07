@@ -1,6 +1,6 @@
 //! IPC 返回形状（`archive/electron-ts:src/main/ipcSchema.ts` 的 `ipcOk` / `ipcErr` / … 一族）。
 //!
-//! 形状由契约类型定义（`hm_core::ipc::{IpcResult, IpcApplied, IpcSavedPath, IpcOpenResult}`），
+//! 形状由契约类型定义（`hm_contract::ipc::{IpcResult, IpcApplied, IpcSavedPath, IpcOpenResult}`），
 //! 这里只负责构造并序列化。
 //!
 //! 渲染层按 `{ ok, error }` 判定，形状**逐字段**对齐 TS——多一个字段、少一个字段
@@ -8,12 +8,12 @@
 //!
 //! | TS | Rust |
 //! | --- | --- |
-//! | `ipcOk()` / `ipcErr(code)` 一族（`ipcInvalid()`、`ipcForbidden()`、`ipcSavedPath(p)` 等） | 命令直接回契约类型：`IpcResult::success()` / `IpcResult::failure(code)`、各回包类型的 `failed(code)`；序列化结果由 `hm_core::ipc` 的用例锁死 |
+//! | `ipcOk()` / `ipcErr(code)` 一族（`ipcInvalid()`、`ipcForbidden()`、`ipcSavedPath(p)` 等） | 命令直接回契约类型：`IpcResult::success()` / `IpcResult::failure(code)`、各回包类型的 `failed(code)`；序列化结果由 `hm_contract::ipc` 的用例锁死 |
 //! | `ipcOkApplied(failed)` | [`ok_applied`] |
 //! | `ipcOpenDirResult(found, err)` | [`open_dir_result`] |
 //! | `ipcErrorCode(err)` / `ipcCaughtError(err)` | [`caught_error`] |
 
-use hm_core::ipc::{IpcApplied, IpcOpenResult};
+use hm_contract::ipc::{IpcApplied, IpcOpenResult};
 
 /// 设置已落盘，但部分副作用未生效（A05）。空列表与 `IpcResult::success()` 同形，避免调用方误判失败。
 ///
@@ -100,7 +100,7 @@ mod tests {
 
     #[test]
     fn ok_applied_is_ok_shaped_when_nothing_failed() {
-        let wire = |x: &hm_core::ipc::IpcApplied| serde_json::to_string(x).expect("序列化");
+        let wire = |x: &hm_contract::ipc::IpcApplied| serde_json::to_string(x).expect("序列化");
         assert_eq!(wire(&ok_applied(&[])), r#"{"ok":true,"error":null}"#);
         assert_eq!(
             wire(&ok_applied(&["syncTray".to_string()])),
@@ -110,7 +110,7 @@ mod tests {
 
     #[test]
     fn open_dir_result_omits_error_when_absent() {
-        let wire = |x: &hm_core::ipc::IpcOpenResult| serde_json::to_string(x).expect("序列化");
+        let wire = |x: &hm_contract::ipc::IpcOpenResult| serde_json::to_string(x).expect("序列化");
         assert_eq!(wire(&open_dir_result(true, None)), r#"{"ok":true}"#);
         assert_eq!(wire(&open_dir_result(false, None)), r#"{"ok":false}"#);
         assert_eq!(

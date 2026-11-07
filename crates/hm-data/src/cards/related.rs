@@ -10,7 +10,7 @@
 
 use crate::net::http_client::{HttpClient, HttpError, HttpRequest};
 use crate::net::policy::{DEFAULT_FETCH_TIMEOUT_MS, DEFAULT_RETRY_BASE_DELAY_MS};
-use hm_core::ipc::DeckConstructionCard;
+use hm_contract::ipc::DeckConstructionCard;
 use indexmap::IndexMap;
 use serde::{Deserialize, Serialize};
 use serde_json::Value;

@@ -23,7 +23,7 @@ pub(crate) enum NextDeckOutcome {
 
 /// 切到卡组库里的下一套——「下一套卡组」的**唯一**实现（IR2-C-06）：全局热键
 ///（`hotkeys::switch_to_next_deck`）与悬浮层工具条（`deck-lib-next`）都走这里，定位规则只在
-/// [`crate::policy::next_deck_code`] 一处（同牌表多份跳过、不原地打转）。
+/// [`hm_domain::policy::next_deck_code`] 一处（同牌表多份跳过、不原地打转）。
 ///
 /// 卡组码取自卡组库（锁外：`DeckLibrary` 的读会碰磁盘缓存）；「当前是哪套 → 换下一套」在同一次
 /// 引擎持锁内（S5：不进 `Ctx`）。真的换了才广播。

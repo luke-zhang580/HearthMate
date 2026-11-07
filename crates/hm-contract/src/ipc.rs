@@ -16,7 +16,7 @@
 //! 的口径都照抄原 `json!` 写法，hm-app `ipc::reply` 的单测逐字段锁死。
 //!
 //! 2026-09-24 起本文件在 `hm-contract`（原 `crates/hm-core/src/ipc.rs`，WASM 重写批 0），
-//! `hm_core::ipc` 全量重导出。这里只留纯类型与无业务计算的构造辅助（[`IpcResult::success`] 一类）；
+//! 调用方直接从这里引。这里只留纯类型与无业务计算的构造辅助（[`IpcResult::success`] 一类）；
 //! 带派生计算的构造留在 hm-core——`ArchiveSummaryReply` 的派生是 `hm_core::ipc::archive_summary_from_index`。
 
 use indexmap::IndexMap;

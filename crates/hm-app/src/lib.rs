@@ -13,7 +13,7 @@
 //! | `main.ts` | [`app`] | 启动顺序 / 状态装配 / 广播 / 退出清理 |
 //! | `mainContext.ts` | [`context`] | `AppContext`、`Ctx`（设置 / 字典 / 壳层字段）、i18n |
 //! | `mainWindows.ts` + `windowBounds.ts` | [`windows`] | 主窗 / 悬浮层 / 四个独立面板 |
-//! | `overlayPolicy.ts` | [`policy`] + [`overlay`] | 纯判定 / 作用到窗口 |
+//! | `overlayPolicy.ts` | [`hm_domain::policy`] + [`policy`] + [`overlay`] | 纯判定 / 原始跟窗快照换算 / 作用到窗口 |
 //! | `mainShell.ts` | [`tray`] + [`hotkeys`] + [`clipboard`] + [`update`] | 托盘 / 热键 / 剪贴板 / 更新检查 |
 //! | `mainIpc.ts` + `mainIpcHandlers.ts` + `ipcSchema.ts` | [`ipc`] | 全部命令（清单单源 `ipc/commands.rs`）、ACL、校验、返回形状 |
 //! | `stateShards.ts` | [`state`] | 分片与广播 |
@@ -69,7 +69,7 @@
 //! | --- | --- |
 //! | `bg` 的云端英雄场均 / 前四、对手 MMR | `app::attach_store_lookups` 从 [`stores::StoreLookups`] 叠加（`hm_data::cloud` 战棋切片 + 排行榜） |
 //! | `deck.record` / `opp.history` / `discover` 的 meta 胜率 | 同上（战绩库的卡组 W-L、重逢战绩、`discover_wr_of`） |
-//! | [`ipc::shell`] 的 `validateSkin` 语义校验 | WASM 批 3 起宿主同校验：皮肤引擎下沉为 `hm_core::skin`，`skin-import` / `set-setting` 的 `skinAdvancedJson` 都过 [`skin_vm`] 的写入闸（渲染层导入后仍 `validateAdvanced(true)` 给出具体原因） |
+//! | [`ipc::shell`] 的 `validateSkin` 语义校验 | WASM 批 3 起宿主同校验：皮肤引擎下沉为 `hm_contract::skin`，`skin-import` / `set-setting` 的 `skinAdvancedJson` 都过 [`skin_vm`] 的写入闸（渲染层导入后仍 `validateAdvanced(true)` 给出具体原因） |
 //! | [`ipc::shell::open_logs_dir`] | 已走 `tauri-plugin-opener`（Rust 侧调用，前端 capability 不下发 opener 权限，EN-08） |
 //!
 //! `engine.rs` 里的「叠加点」注释标的是**数据面叠加位置**（引擎只出对局态，数据面在
@@ -88,7 +88,7 @@
 //! 2. **跟窗**：`hm_memory::WindowTracker` 的采样在真机上的开销与 DPI 换算；
 //!    独占全屏（`HsWindowMode::Fullscreen`）下置顶窗画不上去，状态页要提示改无边框（O4）。
 //! 3. **置顶层级**：Electron 有 `screen-saver` 档，Tauri 只有布尔量
-//!    （[`policy::OVERLAY_ALWAYS_ON_TOP`]）；盖不盖得住炉石待核。
+//!    （[`hm_domain::policy::OVERLAY_ALWAYS_ON_TOP`]）；盖不盖得住炉石待核。
 //! 4. **任务栏闪烁**：[`app::maybe_flash_turn`] 已接 Win32 `FlashWindowEx`，真实任务栏行为待核。
 //! 5. **托盘**：图标在 Windows 各 DPI 档（16/20/24/32）下的清晰度；双击展开主窗。
 //! 6. **热键**：七个加速键在被别的程序占用时的失败码与提示。
@@ -131,8 +131,10 @@ pub mod lock_order;
 pub mod log_config;
 pub mod logging;
 pub mod memory;
-/// 首启引导的宿主 VM（`StatusVM.onboarding`）与 `set-ui-mode` 的模式补丁（WASM 批 2，M-02）。
-pub mod onboarding;
+/// 首启引导开关走真实 `SettingsStore` 落盘的用例；首启引导 VM 与模式补丁本体在 `hm_domain::onboarding` /
+/// `hm_domain::ui_mode`。
+#[cfg(test)]
+mod onboarding;
 pub mod overlay;
 pub mod paths;
 pub mod policy;
@@ -147,14 +149,13 @@ pub mod settings_state;
 pub mod shutdown_stage;
 pub mod skin_presets;
 /// 宿主皮肤 VM（`AppState.skin` 低频分片，WASM 批 3，M-08）与 `set-setting` / `skin-import` 的皮肤校验闸；
-/// 引擎本体在 `hm_core::skin`。
+/// 引擎本体在 `hm_contract::skin`。
 pub mod skin_vm;
 pub mod smoke;
 pub mod state;
-/// 主窗壳的宿主 VM（`AppState.status`，WASM 批 1）：状态页健康汇总（不再扫 DOM）与竞技场上下文。
-pub mod status;
-/// 状态页整页的宿主 VM（`StatusVM.page`，WASM 批 2，M-01）：每行文案 / 色档 / 显隐 / 修复动作、结论条、会话条。
-pub mod status_page;
+/// 状态页深链锚点用例（要读 hm-ui 源码目录，hm-domain 不许读文件）；状态页 VM 本体在 `hm_domain::status_page`。
+#[cfg(test)]
+mod status_page;
 pub mod store_tasks;
 /// 数据层装配与编排：卡库 / 战绩 / 竞技场 / 卡组库 / 品质 / 云统计 / 卡图缓存，
 /// 以及给引擎的落库链与竞技场事件入口。本体在 `src/stores.rs`。
@@ -557,8 +558,8 @@ fn spawn_smoke_exit(
         tracing::info!(
             "{}",
             smoke::smoke_coverage_line(&[
-                ("main", mark(windows::MAIN_LABEL)),
-                ("overlay", mark(windows::OVERLAY_LABEL)),
+                ("main", mark(hm_domain::labels::MAIN_LABEL)),
+                ("overlay", mark(hm_domain::labels::OVERLAY_LABEL)),
                 ("runtime", "skipped"),
             ])
         );

@@ -3,7 +3,7 @@
 //! 输入只借用轮次、卡库和云统计；竞技场服务负责状态快照与缓存发布，本模块不取锁、不做 IO。
 //! 从领域输入直接构造契约行，避免持久化 JSON → 插键 → IPC 反序列化的中间表示。
 
-use hm_core::ipc::{ArenaRunRow, ArenaRunSideboardRow};
+use hm_contract::ipc::{ArenaRunRow, ArenaRunSideboardRow};
 use hm_core::types::{
     ArenaDeckEntry, ArenaMode, ArenaRedraftVM, ArenaRun, ArenaSeasonModeVM, ArenaSeasonVM,
     ArenaStatContext, ArenaStatsMode,

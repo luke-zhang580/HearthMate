@@ -7,7 +7,7 @@
 //!
 //! 本模块负责的是**跟窗那一半**（`hsWindow` 帧）：
 //!
-//! - 150 ms 采样（[`crate::policy::HS_WINDOW_POLL_MS`]），[`hm_memory::WindowTracker`] 只在
+//! - 150 ms 采样（[`hm_domain::policy::HS_WINDOW_POLL_MS`]），[`hm_memory::WindowTracker`] 只在
 //!   `present/frame/client/foreground/minimized/mode` 任一变化时返回 `Some`；
 //! - 变化时换算成 DIP 存进 [`crate::context::ShellState::hs_window_vm`]，并按内容指纹缓存
 //!   （M2：几何只在内容真变时重算）；指纹变了就 `broadcast()`（C1-12：状态页「请改无边框窗口」
@@ -26,7 +26,7 @@
 //!
 //! | 线 | 节拍 | 产出 |
 //! | --- | --- | --- |
-//! | [`spawn_window_tracker`] | 150 ms（[`crate::policy::HS_WINDOW_POLL_MS`]） | `hs.hsWindow`（DIP）+ 悬浮层几何 |
+//! | [`spawn_window_tracker`] | 150 ms（[`hm_domain::policy::HS_WINDOW_POLL_MS`]） | `hs.hsWindow`（DIP）+ 悬浮层几何 |
 //! | [`spawn_memory_reader`] | v1 节奏：疑点 5 s / 热态 200 ms / 有关键数据 1 s / 心跳 2 s | `hs.memReader`（**不含 hsWindow**） |
 //!
 //! TS 侧 `memStateForWire` 也是把 `hsWindow` 从 `memReader` 里删掉再上线的
@@ -44,7 +44,7 @@
 use tauri::{AppHandle, Manager as _};
 
 use crate::context::AppContext;
-use crate::policy;
+use hm_domain::policy;
 
 /// `hs.hsWindow.updatedAt` 的取整粒度（C1-12，同 `loopHealth.lastTickAt` 的做法）。
 ///
@@ -185,11 +185,11 @@ pub(crate) fn apply_window_frame(
     scale: f64,
     now: i64,
 ) -> bool {
-    let key = policy::hs_window_fingerprint(Some(&frame));
+    let key = crate::policy::hs_window_fingerprint(Some(&frame));
     let changed = key != c.hs_window_key;
     if changed {
         c.hs_window_key = key;
-        c.hs_window_vm = policy::hs_window_to_vm(
+        c.hs_window_vm = crate::policy::hs_window_to_vm(
             Some(&frame),
             |r| hm_core::types::DipRect {
                 x: r.x / scale,
@@ -1260,10 +1260,10 @@ mod tests {
         refresh_hs_window_timestamp(&mut vm, 25_010);
         assert_eq!(vm.as_ref().map(|v| v.updated_at), Some(25_000));
         // 新鲜度（15 s）在取整后照样成立
-        assert!(crate::policy::hs_window_fresh(
+        assert!(hm_domain::policy::hs_window_fresh(
             vm.as_ref(),
             25_010 + 9_000,
-            crate::policy::HS_WINDOW_STALE_MS
+            hm_domain::policy::HS_WINDOW_STALE_MS
         ));
     }
 

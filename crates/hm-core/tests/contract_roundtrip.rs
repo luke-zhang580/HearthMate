@@ -11,8 +11,8 @@
 //! 2. **逐结构体默认值往返**：每个契约结构体都过一遍 `to_string → from_str`，
 //!    锁住「可选字段缺省时不写出」与「必填字段恒写出」的口径。
 
-use hm_core::arena_draft::*;
-use hm_core::match_views::*;
+use hm_contract::arena_draft::*;
+use hm_contract::match_views::*;
 use hm_core::types::*;
 use serde_json::Value;
 
@@ -438,7 +438,7 @@ roundtrip_default!(
     MulliganDecisionVM,
     RankLabelVM,
     TrendTickVM,
-    // r10 补缺（hm_core::match_views）：四宫格行 / 战棋统计卡 / 原型对阵格
+    // r10 补缺（hm_contract::match_views）：四宫格行 / 战棋统计卡 / 原型对阵格
     MatchBarRowsVM,
     MatchBgHeroRowVM,
     MatchBgBucketStatsVM,

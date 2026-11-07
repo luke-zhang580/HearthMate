@@ -2,7 +2,7 @@
 //!
 //! 渲染层（hm-ui 的 `bridge`）建一条 `window.__TAURI__.core.Channel`，经本命令交给宿主；
 //! 之后 `i18n` / `state-shard` / `state` 三条流与 `renderer-ready` 的整份补发都写进这条 Channel
-//! （帧格式见 `hm_core::ipc::STATE_STREAM_FORMAT`：1 字节流标签 + 与事件载荷逐字节相同的 JSON），
+//! （帧格式见 `hm_contract::ipc::STATE_STREAM_FORMAT`：1 字节流标签 + 与事件载荷逐字节相同的 JSON），
 //! 这扇窗不再挂事件监听、不再 eval 事件载荷。投递与清理见 [`crate::state`] 模块头「每窗 Channel」。
 //!
 //! 入参是 tauri 的 `Channel`，不是本模块别处惯用的 `Option<Value>`：缺参 / 形状不对由 tauri 在进命令体
@@ -10,14 +10,14 @@
 //! `IpcReply<StateStreamSubscribed>`：成功 `{ ok: true, format }`，未登记窗口 `forbidden`。
 //!
 //! 可选入参 `audience`（照惯例是 `Option<Value>`，形状不对不拒、按没声明处理）：hm-ui 主窗包声明
-//! `hm_core::ipc::STATE_STREAM_AUDIENCE_MAIN`，这条订阅只收主窗投影的顶层键（[`crate::state::FrameAudience::of_subscription`]）；
+//! `hm_contract::ipc::STATE_STREAM_AUDIENCE_MAIN`，这条订阅只收主窗投影的顶层键（[`crate::state::FrameAudience::of_subscription`]）；
 //! 悬浮层包（独立面板同包）不传，受众按窗口 label 定。
 
 #![expect(
     clippy::result_unit_err,
     reason = "IPC 约定：命令体失败已在函数内记日志并回错误帧，Result<_, ()> 只作短路信号"
 )]
-use hm_core::ipc::{IpcReply, IpcResult, StateStreamSubscribed, STATE_STREAM_FORMAT};
+use hm_contract::ipc::{IpcReply, IpcResult, StateStreamSubscribed, STATE_STREAM_FORMAT};
 use serde_json::Value;
 use tauri::ipc::{Channel, InvokeResponseBody};
 use tauri::{AppHandle, Manager, Window};
@@ -69,7 +69,7 @@ fn subscribe_state_stream_blocking(
 }
 
 /// 通道 `state-stream-ack`（审阅 A08）：渲染层确认这条订阅上累计已应用的消息条数（契约见
-/// `hm_core::ipc::STATE_STREAM_MAX_UNACKED` 一带的说明）。
+/// `hm_contract::ipc::STATE_STREAM_MAX_UNACKED` 一带的说明）。
 ///
 /// 入参 `sub`（订阅回包里的代次）/ `received`（累计已应用条数），照惯例是 `Option<Value>`、在命令体里取非负整数；
 /// 可选 `resync`（审阅 A08 复核）：缺省 / `null` 即 `false`，`true` 表示渲染层丢弃过字典 / 分片帧、请求整份重发

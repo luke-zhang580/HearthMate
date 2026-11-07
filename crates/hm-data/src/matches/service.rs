@@ -636,10 +636,10 @@ impl MatchService {
             last_at: self.lost_matches.last_at.load(Ordering::Relaxed),
         })
     }
-    pub fn page(&self, query: MatchListQuery<'_>) -> hm_core::ipc::MatchPageReply {
+    pub fn page(&self, query: MatchListQuery<'_>) -> hm_contract::ipc::MatchPageReply {
         self.with_store(|m| m.page_view(query))
     }
-    pub fn detail(&self, key: &str) -> Option<hm_core::ipc::MatchDetailReply> {
+    pub fn detail(&self, key: &str) -> Option<hm_contract::ipc::MatchDetailReply> {
         self.with_store(|m| {
             let record = m.find_record(key, true)?;
             Some(super::view::match_detail(
@@ -655,7 +655,7 @@ impl MatchService {
     pub fn summary(&self, filter: &MatchFilter, archived: bool) -> hm_core::types::MatchSummary {
         self.with_store(|m| m.summary_reply(Some(filter), archived))
     }
-    pub fn archive_summary(&self) -> hm_core::ipc::ArchiveSummaryReply {
+    pub fn archive_summary(&self) -> hm_contract::ipc::ArchiveSummaryReply {
         let index = self.with_store(MatchStore::archive_index);
         let mut out = hm_core::ipc::archive_summary_from_index(index.total, index.months);
         super::panels::attach_archive_views(&mut out);
@@ -765,7 +765,7 @@ impl MatchService {
         filter: &MatchFilter,
         archived: bool,
         labels: &HashMap<String, ArchetypeLabel>,
-    ) -> hm_core::ipc::ArchetypeMatrix {
+    ) -> hm_contract::ipc::ArchetypeMatrix {
         self.with_store(|m| {
             m.archetype_matrix(Some(filter), archived, &|id| labels.get(id).cloned())
         })

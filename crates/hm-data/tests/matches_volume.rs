@@ -70,7 +70,7 @@ fn page_at(
     offset: i64,
     limit: i64,
     include_archived: bool,
-) -> hm_core::ipc::MatchPageReply {
+) -> hm_contract::ipc::MatchPageReply {
     store.page_view(MatchListQuery {
         offset,
         limit,

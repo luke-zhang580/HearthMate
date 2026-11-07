@@ -1,14 +1,12 @@
-//! 悬浮层 / 剪贴板 / 窗口恢复的纯策略：本体已下沉到 [`hm_domain::policy`]（WP-2C W1 / P1-1，
-//! 外审 A1 / A2），这里是垫片——`pub use hm_domain::policy::*;` 让 `crate::policy::…` 调用路径不变。
+//! 悬浮层 / 剪贴板 / 窗口恢复的纯策略在 [`hm_domain::policy`]。
 //!
 //! 留在 hm-app 的只有吃 `hm_memory::protocol::HsWindow` 原始快照的几个函数（hm-domain 不依赖 hm-memory）：
 //! [`hs_window_fingerprint`]（TS `hsWindowFingerprint`）、[`hs_window_to_vm`]（TS `hsWindowToVM`）及其两个
 //! 私有换算，以及 [`overlay_placement`]——它把原始快照的客户区转成 [`PhysicalClient`] 后交给
 //! [`overlay_placement_for_client`]。与 `ipc::validate` 对拍的契约用例也留在这里（要用 hm-app 的校验器）。
 
-pub use hm_domain::policy::*;
-
 use hm_core::types::{DipRect, HsWindowMode, HsWindowVM};
+use hm_domain::policy::{overlay_placement_for_client, OverlayPlacement, PhysicalClient};
 use hm_memory::protocol::{HsWindow, WindowMode};
 
 /* ───────────────────────────── 跟窗（原始快照） ───────────────────────────── */
@@ -318,11 +316,11 @@ mod tests {
             rects: rects.clone(),
         };
         let wire = serde_json::to_value(&req).expect("序列化");
-        assert!(crate::ipc::validate::parse_overlay_ignore(
+        assert!(hm_domain::ipc_validate::parse_overlay_ignore(
             wire.get("ignore")
         ));
         assert_eq!(
-            crate::ipc::validate::parse_overlay_rects(wire.get("rects")),
+            hm_domain::ipc_validate::parse_overlay_rects(wire.get("rects")),
             rects
         );
     }

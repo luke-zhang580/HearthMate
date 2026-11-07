@@ -30,11 +30,11 @@
 //! 排序——`visibleCounters` 按 `COUNTER_SPECS` 的顺序出，「最多 6 枚」截的也是这个顺序。这里照 TS 行为。
 
 use crate::game_type::is_battlegrounds_type;
-use crate::ipc::CounterSide;
 use crate::types::{
     AppState, CounterModes, CounterVis, CountersVM, SpecialCounterId, SpellSchoolCountVM, UiText,
     SPECIAL_COUNTER_IDS,
 };
+use hm_contract::ipc::CounterSide;
 
 use super::{
     counter_side_available, counter_tone, default_counter_modes, sanitize_counter_modes,

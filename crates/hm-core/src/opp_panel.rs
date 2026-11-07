@@ -15,10 +15,10 @@ use serde_json::Value;
 use crate::deck_panel::{sort_alerts, IngestAlertFlags, PanelAlertVM};
 use crate::game_type::is_arena_type;
 use crate::game_view::secret_possible_count;
-use crate::jsfmt::js_to_fixed;
 use crate::types::{
     CloudArchetypeStat, GameVM, OppArchetypeVM, OppVM, SecretVM, StatusTone, UiText,
 };
+use hm_contract::jsfmt::js_to_fixed;
 
 /* ─────────────────────────── 原型 → 云端环境胜率 ─────────────────────────── */
 

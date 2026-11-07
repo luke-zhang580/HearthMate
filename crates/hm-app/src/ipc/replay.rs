@@ -22,7 +22,7 @@
 )]
 use std::sync::Arc;
 
-use hm_core::ipc::{IpcReply, MatchReplayReply, MetaDecksReply};
+use hm_contract::ipc::{IpcReply, MatchReplayReply, MetaDecksReply};
 use serde_json::Value;
 use tauri::{AppHandle, Manager as _, Window};
 
@@ -42,7 +42,7 @@ pub async fn get_match_replay(
     if let Some(denied) = crate::ipc::deny_reply(window.label(), "get-match-replay") {
         return Ok(SharedReply(Arc::new(IpcReply::Failed(denied))));
     }
-    let key = validate::parse_match_key(key.as_ref());
+    let key = hm_domain::ipc_validate::parse_match_key(key.as_ref());
     // 排队前捕获字典与卡库；合并键使用这份快照的修订号，任务开工时不再改取新库。
     let (lang, dict, cards_revision, cards) = crate::ipc::blocking(app.clone(), |app| {
         let ctx = app.state::<AppContext>();
@@ -160,7 +160,7 @@ pub(crate) fn meta_decks_payload(stores: &Stores, format: &str) -> IpcReply<Meta
 #[cfg(test)]
 mod tests {
     use crate::stores::{test_stores, SettingsSnapshot, Stores};
-    use hm_core::ipc::{IpcReply, MatchReplayReply, MetaDecksReply};
+    use hm_contract::ipc::{IpcReply, MatchReplayReply, MetaDecksReply};
     use hm_data::matches::snippet::{save_snippet, snippet_dir, snippet_path, SnippetCapture};
     use hm_data::net::http_client::StubHttpClient;
     use serde_json::Value;

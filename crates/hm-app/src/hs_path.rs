@@ -555,7 +555,7 @@ pub const HS_PROCESS_CHECK_MS: u64 = 2000;
 /// Windows 上炉石必须在跑才跟进程走；其它平台不拦（日志 / OBS / overlay 共用）。
 #[must_use]
 pub fn hs_process_allows_action(
-    platform: crate::policy::Platform,
+    platform: hm_domain::policy::Platform,
     hs_process_running: bool,
 ) -> bool {
     !platform.is_windows() || hs_process_running
@@ -567,7 +567,10 @@ pub fn hs_process_allows_action(
 /// 与跟窗 / `memoryReaderEnabled` 无关——旧实现取 `hs_window.present`，关掉内存读取后
 /// 跟窗不再采样，`processRunning` 恒假：OBS 永不开录、状态页显示炉石未运行。
 #[must_use]
-pub fn hs_process_running_from_probe(platform: crate::policy::Platform, pid: Option<u32>) -> bool {
+pub fn hs_process_running_from_probe(
+    platform: hm_domain::policy::Platform,
+    pid: Option<u32>,
+) -> bool {
     !platform.is_windows() || pid.is_some()
 }
 
@@ -1026,7 +1029,7 @@ G:/HearthstoneBeta\x00" as &[u8];
 
     #[test]
     fn process_helpers() {
-        use crate::policy::Platform;
+        use hm_domain::policy::Platform;
         assert!(hs_process_allows_action(Platform::Other, false));
         assert!(!hs_process_allows_action(Platform::Windows, false));
         assert!(hs_process_allows_action(Platform::Windows, true));

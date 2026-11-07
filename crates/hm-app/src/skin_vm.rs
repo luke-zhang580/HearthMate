@@ -1,6 +1,6 @@
 //! 宿主皮肤 VM 与皮肤写入闸（WASM 重写批 3，M-08：皮肤引擎下沉；台账 `ir2/raw/C.md` §5.1 批 3 行）。
 //!
-//! 皮肤引擎本体在 `hm_core::skin`（定义在 `hm-contract`，编辑器通过只读草稿 IPC 使用）。这里只做宿主侧的
+//! 皮肤引擎本体在 `hm_contract::skin`（编辑器通过只读草稿 IPC 使用）。这里只做宿主侧的
 //! 三件事：
 //!
 //! 1. **`AppState.skin` 分片**（[`SkinShardCache::shard`]）：从设置分片（脱敏副本，皮肤键不受脱敏影响）抄出 12 个
@@ -30,7 +30,7 @@
 use std::hash::{Hash as _, Hasher as _};
 use std::sync::{Arc, Mutex, MutexGuard};
 
-use hm_core::skin::{
+use hm_contract::skin::{
     advanced_json_issues, skin_frame_vm, SkinIssue, SkinIssueVM, SkinSettings, SkinTone,
 };
 use hm_core::types::AppSettings;
@@ -38,7 +38,7 @@ use serde_json::{Map, Value};
 
 use crate::state::ShardValue;
 
-pub(crate) use hm_core::skin::draft::{
+pub(crate) use hm_contract::skin::draft::{
     catalog as draft_catalog, default_thumb, evaluate as evaluate_draft,
 };
 
@@ -265,7 +265,7 @@ pub fn screen_skin_patch(patch: &mut Map<String, Value>) -> Option<Vec<SkinIssue
 }
 
 /// `skin-import` 读入闸：文件内容（已过扩展名 / 体积 / JSON 对象三道形状闸）再过同一份皮肤校验，回不收的原因
-/// （空表 = 收下；口径见 `hm_core::skin::advanced_json_issues`：两档基底任一 ok 即收，不收时回深色基底那一档的 errors）。
+/// （空表 = 收下；口径见 `hm_contract::skin::advanced_json_issues`：两档基底任一 ok 即收，不收时回深色基底那一档的 errors）。
 #[must_use]
 pub fn skin_import_issues(text: &str) -> Vec<SkinIssueVM> {
     advanced_json_issues(text)
@@ -277,7 +277,7 @@ pub fn skin_import_issues(text: &str) -> Vec<SkinIssueVM> {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use hm_core::skin::advanced_json_accepted;
+    use hm_contract::skin::advanced_json_accepted;
     use serde_json::json;
 
     fn settings(patch: Value) -> Value {

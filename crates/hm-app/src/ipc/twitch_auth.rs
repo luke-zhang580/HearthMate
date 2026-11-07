@@ -14,7 +14,7 @@
     clippy::result_unit_err,
     reason = "IPC 约定：命令体失败已在函数内记日志并回错误帧，Result<_, ()> 只作短路信号"
 )]
-use hm_core::ipc::{IpcReply, IpcResult, TwitchAuthAction, TwitchAuthReply, TwitchAuthRequest};
+use hm_contract::ipc::{IpcReply, IpcResult, TwitchAuthAction, TwitchAuthReply, TwitchAuthRequest};
 use serde_json::Value;
 use tauri::{AppHandle, Window};
 
@@ -65,7 +65,7 @@ fn dispatch(app: &AppHandle, action: TwitchAuthAction) -> TwitchAuthReply {
 #[cfg(test)]
 mod tests {
     use super::{admit, parse_twitch_auth};
-    use hm_core::ipc::{IpcResult, TwitchAuthAction};
+    use hm_contract::ipc::{IpcResult, TwitchAuthAction};
     use serde_json::json;
 
     /// 五个动作都按 kebab / camel 小写解析；缺 `action`、未知动作、非对象、缺 `payload` 一律 `None`。

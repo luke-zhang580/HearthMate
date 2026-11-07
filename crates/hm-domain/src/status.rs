@@ -20,10 +20,10 @@
 //! JS 的真值判断逐项照搬：字符串「有值且非空」、布尔「为 true」、数字「非 0」（见 `text_on` /
 //! `flag_on`）。行的顺序与分组就是 `src/renderer/index.html` 里 `.st-group` 的 DOM 顺序。
 //!
-//! WP-2C W3 / P3-1 从 hm-app 下沉到这里（hm-app `status.rs` 留垫片）；输入结构、设置读取口（`SettingsView`）与判定
+//! 从 hm-app 下沉到这里，调用方直接从本模块引；输入结构、设置读取口（`SettingsView`）与判定
 //! 小函数拆在 [`crate::status_input`]，本模块与 [`crate::status_page`] / [`crate::onboarding`] 都只向下引它。
 
-use hm_core::types::{
+use hm_contract::types::{
     HsVM, StatusGroup, StatusGroupHealthVM, StatusHealthKind, StatusHealthRowVM, StatusHealthVM,
     StatusPillVM, StatusRowKind, StatusTone, StatusVM,
 };
@@ -222,7 +222,7 @@ mod tests {
     use super::*;
     use crate::status_input::StatusFlags;
     use crate::status_page::StatusPageSettings;
-    use hm_core::types::{
+    use hm_contract::types::{
         ArenaDeckFrameStat, ArenaSeasonModeVM, ArenaSeasonVM, CardsDbRelatedError, CardsDbStatus,
         CardsDbVM, GameVM, HotkeyRegisterFailure, HsWindowMode, HsWindowVM, HttpOverlayErrorKind,
         HttpOverlayErrorVM, IngestIssue, LoopHealthVM, MemReaderVM, NetHealthVM,
@@ -424,7 +424,7 @@ mod tests {
     #[test]
     fn progress_rows_are_info_and_degradations_are_warn() {
         let (mut hs, mut db, game, mut flags) = healthy();
-        hs.catchup = Some(hm_core::types::CatchupVM::default());
+        hs.catchup = Some(hm_contract::types::CatchupVM::default());
         db.status = CardsDbStatus::Downloading;
         let h = status_health(&input(&hs, &db, &game, flags));
         assert!(h.rows.is_empty(), "首次下载 / 追赶都是 info：{:?}", ids(&h));
@@ -676,7 +676,7 @@ mod tests {
         });
         let inp = input(&hs, &db, &game, flags);
         let expert = StatusPageSettings {
-            ui_mode: hm_core::types::UiMode::Expert,
+            ui_mode: hm_contract::types::UiMode::Expert,
             ..StatusPageSettings::default()
         };
         let vm = status_vm(

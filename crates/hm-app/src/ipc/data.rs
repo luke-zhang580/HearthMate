@@ -21,7 +21,7 @@
 //! 其余：`import-opp-from-match` 回 `IpcResult`；三条存盘（CSV / 回放 / 分享图）回 `IpcSavedPath`；
 //! `backup-data` / `clear-matches` 回 `IpcReply<BackupDataReply>` / `IpcReply<ClearMatchesReply>`；
 //! `restore-data` / `export-diagnostics` 回 `RestoreDataReply` / `DiagnosticsExportReply`。全部是契约类型
-//! （`hm_core::ipc`，WASM 批 0 ①，IR2-A-04），线上字节与原手拼相同（本模块用例对拍）。
+//! （`hm_contract::ipc`，WASM 批 0 ①，IR2-A-04），线上字节与原手拼相同（本模块用例对拍）。
 //!
 //! 带文件对话框的几条统一走 [`crate::ipc::dialog`]，取消一律 `{ ok: false, error: "cancel" }`。
 
@@ -33,13 +33,14 @@
     clippy::result_unit_err,
     reason = "IPC 约定：命令体失败已在函数内记日志并回错误帧，Result<_, ()> 只作短路信号"
 )]
-use hm_core::ipc::{
+use hm_contract::ipc::{
     ArchiveSummaryReply, ArenaModeSetResult, ArenaRunRow, BackupDataReply, BackupPackageInfo,
     BackupUsage, BackupUsageReply, ClearMatchesReply, DeleteBackupsReply, DiagnosticsExportReply,
     IpcReply, IpcResult, IpcSavedPath, MatchDetailReply, MatchPageReply, RestoreDataAction,
     RestoreDataReply,
 };
 use hm_core::types::MatchSummary;
+use hm_domain::ipc_validate as validate;
 use serde_json::{json, Value};
 use tauri::{AppHandle, Manager as _, State, Window};
 
@@ -50,7 +51,6 @@ use crate::context::{AppContext, RestoreState};
 #[cfg(windows)]
 mod share_clipboard;
 use crate::ipc::dialog::{pick_folder, pick_folder_from, pick_save_file};
-use crate::ipc::validate;
 use crate::stores::backup_quota::{backup_quota_cap_bytes, enforce_backup_quota_logged};
 
 /// [`validate::MatchFilterQuery`] → [`MatchFilter`]（`None` = 不筛）。`get-archetype-matrix` 共用。
@@ -227,7 +227,7 @@ pub(crate) fn match_summary_payload(
     stores.matches().summary(&f, include_archived)
 }
 
-/// 通道 `get-archive-summary`（**裸 [`hm_core::ipc::ArchiveSummaryReply`]**，无信封）：战绩页「归档概览」
+/// 通道 `get-archive-summary`（**裸 [`hm_contract::ipc::ArchiveSummaryReply`]**，无信封）：战绩页「归档概览」
 /// 的数据源（r6-archive，IR2-D-05 / C2-11）。
 #[tauri::command]
 pub async fn get_archive_summary(
@@ -539,7 +539,7 @@ pub(crate) fn matches_csv_text(
         .filter(|r| hm_data::matches::filter::matches_filter(r, filter, Default::default()))
         .collect();
     if let Some(label) = mask {
-        crate::integrations::streamer::mask_match_opponent_names(&mut rows, label);
+        hm_domain::streamer::mask_match_opponent_names(&mut rows, label);
     }
     hm_data::matches::csv::matches_to_csv(&rows, Default::default())
 }
@@ -602,10 +602,7 @@ pub async fn export_match_replay(
         return Ok(IpcSavedPath::failure("notfound"));
     };
     if let Some(label) = export_mask.as_deref() {
-        crate::integrations::streamer::mask_match_opponent_names(
-            std::slice::from_mut(&mut record),
-            label,
-        );
+        hm_domain::streamer::mask_match_opponent_names(std::slice::from_mut(&mut record), label);
     }
     let safe: String = key
         .chars()
@@ -1027,7 +1024,7 @@ pub(crate) fn delete_backups_blocking(
                 "write"
             };
             DeleteBackupsReply::failed(code)
-                .with_reason(crate::status_page::user_err(&e.to_string()))
+                .with_reason(hm_domain::status_page::user_err(&e.to_string()))
         }
     }
 }
@@ -1214,7 +1211,7 @@ fn restore_invalid(defect: &hm_data::fs::backup_verify::BackupDefect) -> Restore
 /// 暂存失败的回包：`{ ok: false, error: "write", reason }`——`reason` 是 IO 错误原文的短因（`status_page::user_err`，
 /// TS `userErrText` 口径：权限 / 占用 / 磁盘 / 文件缺失… 认不出的系统错误串写「发生错误」）。r13，b2-09。
 fn restore_write_failed(e: &hm_data::fs::FsError) -> RestoreDataReply {
-    RestoreDataReply::failed("write").with_reason(crate::status_page::user_err(&e.to_string()))
+    RestoreDataReply::failed("write").with_reason(hm_domain::status_page::user_err(&e.to_string()))
 }
 
 /// 通道 `clear-matches`：清除全部战绩（先备份后清空，M-01 / Q1a）。
@@ -1292,12 +1289,12 @@ mod tests {
         decode_base64, decode_share_png, filter_of, find_match_record, png_size, run_backup,
         run_backup_replays, share_saved_reply,
     };
-    use crate::ipc::validate;
     use crate::stores::{test_stores, Stores};
-    use hm_core::ipc::{
+    use hm_contract::ipc::{
         ArchiveSummaryReply, ArenaModeSetResult, BackupDataReply, ClearMatchesReply, IpcReply,
         IpcSavedPath, MatchPageReply, RestoreDataReply,
     };
+    use hm_domain::ipc_validate as validate;
     use serde_json::json;
 
     #[cfg(windows)]
@@ -1748,7 +1745,7 @@ mod tests {
         let page = match_page_payload(&s, &validate::parse_match_page_query(None), false, None);
         assert_eq!(page["archived"], out["total"]);
         // 形状由契约类型定义：能按 ArchiveSummaryReply 反序列化回来
-        let typed: hm_core::ipc::ArchiveSummaryReply =
+        let typed: hm_contract::ipc::ArchiveSummaryReply =
             serde_json::from_value(out.clone()).expect("契约形状");
         assert_eq!(typed.bg_total, 2);
 
@@ -1900,7 +1897,7 @@ mod tests {
             hm_data::matches::filter::matches_filter(r, Some(&filter), Default::default())
         });
         assert_eq!(full.len(), 2, "出牌不同的两局都要保留，同键只取最后版本");
-        crate::integrations::streamer::mask_match_opponent_names(&mut full, "对手");
+        hm_domain::streamer::mask_match_opponent_names(&mut full, "对手");
         let expected = hm_data::matches::csv::matches_to_csv(&full, Default::default());
         let actual = super::matches_csv_text(&s, Some(&filter), true, Some("对手"));
         assert_eq!(actual, expected, "排序、转义和脱敏保持逐字节一致");
@@ -2756,7 +2753,7 @@ mod tests {
                 r#"{"ok":false,"error":"error"}"#,
             ),
             (
-                IpcSavedPath::from(hm_core::ipc::IpcResult::failure("forbidden")),
+                IpcSavedPath::from(hm_contract::ipc::IpcResult::failure("forbidden")),
                 r#"{"ok":false,"error":"forbidden"}"#,
             ),
         ];
@@ -2826,9 +2823,9 @@ mod tests {
         );
         // 取消 / 越权：`{ ok: false, error: "cancel" | "forbidden" }` 的字节
         assert_eq!(
-            wire_text(&RestoreDataReply::from(hm_core::ipc::IpcResult::failure(
-                "cancel"
-            ))),
+            wire_text(&RestoreDataReply::from(
+                hm_contract::ipc::IpcResult::failure("cancel")
+            )),
             r#"{"ok":false,"error":"cancel"}"#
         );
     }
@@ -3082,7 +3079,7 @@ mod tests {
 #[cfg(test)]
 mod quota_tests {
     use super::{apply_backup_quota, delete_backups_blocking, parse_backup_names};
-    use hm_core::ipc::BackupDataReply;
+    use hm_contract::ipc::BackupDataReply;
     use serde_json::json;
 
     #[test]

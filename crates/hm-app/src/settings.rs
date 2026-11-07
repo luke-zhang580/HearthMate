@@ -2,19 +2,21 @@
 //!
 //! # TS → Rust 对应
 //!
+//! 除 `SettingsStore` 与两个净化入口外，右栏都在 [`hm_domain::settings_rules`]（下称 `rules`）。
+//!
 //! | TS | Rust |
 //! | --- | --- |
-//! | `settingsSchema.SETTING_SCHEMA`（89 键 kind） | [`SETTING_SCHEMA`] |
-//! | `settingsSchema.SETTING_NUM_RANGES` | [`SETTING_NUM_RANGES`] |
-//! | `settingsSchema.SETTING_ENUM_VALUES` | [`setting_enum_values`] |
+//! | `settingsSchema.SETTING_SCHEMA`（89 键 kind） | [`rules::SETTING_SCHEMA`](hm_domain::settings_rules::SETTING_SCHEMA) |
+//! | `settingsSchema.SETTING_NUM_RANGES` | [`rules::SETTING_NUM_RANGES`](hm_domain::settings_rules::SETTING_NUM_RANGES) |
+//! | `settingsSchema.SETTING_ENUM_VALUES` | [`rules::setting_enum_values`](hm_domain::settings_rules::setting_enum_values) |
 //! | `settingsSchema.sanitizeSettingsPatch` / `sanitizeStoredSettings` | [`sanitize_settings_patch`] / [`sanitize_stored_settings`] |
-//! | `settingsSchema.sanitizeHsPath` / `shared/settingsMeta.hsPathShapeValid` | [`sanitize_hs_path`] / [`hs_path_shape_valid`] |
-//! | `settingsSchema.redactSettings` / `SECRET_PLACEHOLDER` | [`redact_settings`] / [`SECRET_PLACEHOLDER`] |
-//! | `settingsSchema.restrictSettingsPatchToOverlayKeys` | [`restrict_settings_patch_to_overlay_keys`] |
-//! | `settingsSchema.settingsPatchIsGeometryOnly` 与各 `SETTINGS_*_KEYS` | [`settings_patch_is_geometry_only`] / 本模块同名常量 |
-//! | `settingsSchema.autoLaunchLoginSettings` | [`auto_launch_login_settings`] |
+//! | `settingsSchema.sanitizeHsPath` / `shared/settingsMeta.hsPathShapeValid` | [`rules::sanitize_hs_path`](hm_domain::settings_rules::sanitize_hs_path) / [`rules::hs_path_shape_valid`](hm_domain::settings_rules::hs_path_shape_valid) |
+//! | `settingsSchema.redactSettings` / `SECRET_PLACEHOLDER` | [`rules::redact_settings`](hm_domain::settings_rules::redact_settings) / [`rules::SECRET_PLACEHOLDER`](hm_domain::settings_rules::SECRET_PLACEHOLDER) |
+//! | `settingsSchema.restrictSettingsPatchToOverlayKeys` | [`rules::restrict_settings_patch_to_overlay_keys`](hm_domain::settings_rules::restrict_settings_patch_to_overlay_keys) |
+//! | `settingsSchema.settingsPatchIsGeometryOnly` 与各 `SETTINGS_*_KEYS` | [`rules::settings_patch_is_geometry_only`](hm_domain::settings_rules::settings_patch_is_geometry_only) / `rules` 里的同名常量 |
+//! | `settingsSchema.autoLaunchLoginSettings` | [`rules::auto_launch_login_settings`](hm_domain::settings_rules::auto_launch_login_settings) |
 //! | `settings.SettingsStore` | [`SettingsStore`] |
-//! | `i18n.normalizeLang` | [`normalize_lang`] |
+//! | `i18n.normalizeLang` | [`rules::normalize_lang`](hm_domain::settings_rules::normalize_lang) |
 //!
 //! # 落盘与读盘
 //!
@@ -30,8 +32,8 @@
 //!
 //! # 纯规则在 hm-domain
 //!
-//! schema、净化、脱敏与默认值（上表除 `SettingsStore` 以外的各行）在 [`hm_domain::settings_rules`]，
-//! 本模块整体 `pub use` 转出，`crate::settings::…` 路径不变；这里只剩落盘与 `SettingsStore`，密钥后端在
+//! schema、净化、脱敏与默认值（上表除 `SettingsStore` 以外的各行）在 [`hm_domain::settings_rules`]，调用方
+//! 直接从那里引；这里只剩落盘与 `SettingsStore`，以及在两个净化入口外面加告警的同名包装，密钥后端在
 //! [`crate::secrets`]。
 
 use std::collections::BTreeMap;
@@ -39,21 +41,19 @@ use std::path::{Path, PathBuf};
 use std::sync::Arc;
 
 use hm_core::types::{AppSettings, SecretIssueKind, StoreIssueKind};
+use hm_domain::settings_rules::{
+    couple_tray_patch, default_settings_map, redact_settings, stored_settings_version_is_current,
+    KEYRING_SECRET_PREFIX, SECRET_KEYS, SETTINGS_LOAD_FAILED,
+};
 use serde_json::{Map, Value};
 
 use crate::integration_error::IntegrationError;
 use crate::secrets::SecretStore;
 
-/// 设置页宿主元数据（M-08，WASM 批 3）：行 / 控件 / 依赖规则 / 普通模式排布，与本模块的 schema 同源。
-pub mod ui_schema;
-
 /* ─────────────────────── 纯规则（hm_domain::settings_rules） ─────────────────────── */
 
-pub use hm_domain::settings_rules::*;
-
 /// IPC 层设置补丁净化（TS `sanitizeSettingsPatch`）：[`hm_domain::settings_rules::sanitize_settings_patch`]
-/// 外加超限 JSON 键记 `warn!`。同名本地项遮蔽上面的 glob 转出，`crate::settings::sanitize_settings_patch`
-/// 走这里。
+/// 外加超限 JSON 键记 `warn!`。
 #[must_use]
 pub fn sanitize_settings_patch(raw: &Value) -> Map<String, Value> {
     warn_oversized_json_settings(raw);
@@ -61,7 +61,7 @@ pub fn sanitize_settings_patch(raw: &Value) -> Map<String, Value> {
 }
 
 /// 磁盘设置加载的净化（TS `sanitizeStoredSettings`）：[`hm_domain::settings_rules::sanitize_stored_settings`]
-/// 外加超限 JSON 键记 `warn!`（同上，遮蔽 glob 转出）。
+/// 外加超限 JSON 键记 `warn!`。
 #[must_use]
 pub fn sanitize_stored_settings(raw: &Value) -> Map<String, Value> {
     warn_oversized_json_settings(raw);
@@ -960,13 +960,14 @@ impl hm_domain::status_input::SettingsView for SettingsStore {
 
 #[cfg(test)]
 mod tests {
-    use super::{
-        counter_modes_setting_value, couple_tray_patch, default_settings_map,
-        sanitize_settings_patch, SecretIssueKind, SettingsStore, StoreIssueKind,
-        CURRENT_SETTINGS_VERSION, SECRET_PLACEHOLDER, SETTING_SCHEMA,
-    };
+    use super::{sanitize_settings_patch, SecretIssueKind, SettingsStore, StoreIssueKind};
     use crate::integration_error::IntegrationError;
     use crate::secrets::{FileStore, SecretStore};
+    use hm_domain::settings_rules::{
+        counter_modes_setting_value, couple_tray_patch, default_settings_map,
+        CURRENT_SETTINGS_VERSION, SECRET_PLACEHOLDER, SETTINGS_HOTKEY_KEYS, SETTINGS_LOAD_FAILED,
+        SETTING_SCHEMA,
+    };
     use serde_json::{json, Map, Value};
 
     fn patch(v: Value) -> Map<String, Value> {
@@ -1027,7 +1028,7 @@ mod tests {
         std::fs::write(
             &file,
             serde_json::to_string(&serde_json::json!({
-                "settingsVersion": super::CURRENT_SETTINGS_VERSION,
+                "settingsVersion": CURRENT_SETTINGS_VERSION,
                 "overlayPosDeck": { "x": 1500, "y": 200 },
                 "overlayPosOpp": { "x": 40, "y": 90 },
             }))
@@ -1427,14 +1428,14 @@ mod tests {
     #[test]
     fn no_global_hotkey_by_default_but_existing_files_keep_theirs() {
         let defaults = default_settings_map();
-        for key in super::SETTINGS_HOTKEY_KEYS {
+        for key in SETTINGS_HOTKEY_KEYS {
             assert_eq!(defaults[key], json!(""), "出厂不该预设全局热键：{key}");
         }
 
         // 1. 全新安装：七个热键全空，且落盘
         let fresh = tempfile::tempdir().expect("临时目录");
         let s = store_in(fresh.path());
-        for key in super::SETTINGS_HOTKEY_KEYS {
+        for key in SETTINGS_HOTKEY_KEYS {
             assert_eq!(s.text(key), "", "全新安装不该预设全局热键：{key}");
         }
         let on_disk: Value = serde_json::from_str(
@@ -1714,10 +1715,7 @@ mod tests {
         assert_eq!(issues.len(), 1, "{issues:?}");
         assert_eq!(issues[0].kind, StoreIssueKind::ReadError);
         assert_eq!(issues[0].ts, 1_700_000_000_000);
-        assert_eq!(
-            issues[0].detail.as_deref(),
-            Some(super::SETTINGS_LOAD_FAILED)
-        );
+        assert_eq!(issues[0].detail.as_deref(), Some(SETTINGS_LOAD_FAILED));
         assert_eq!(s.text("uiMode"), "normal", "按出厂值运行");
         assert!(matches!(
             s.set(&patch(json!({"showGrave": false}))),

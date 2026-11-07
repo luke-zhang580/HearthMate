@@ -8,7 +8,7 @@
 //!
 //! TS 的 `maskOpponentNames<T extends MaskableState>(state, labels): T` 返回替换过的浅拷贝，
 //! 靠结构类型约束只碰 `opp` 与 `bg` 两个分支。Rust 没有结构类型，逐字照搬会退化成
-//! 一堆 trait 样板；这里改成对**已经是广播副本**的 [`hm_core::types::AppState`] 就地替换：
+//! 一堆 trait 样板；这里改成对**已经是广播副本**的 [`hm_contract::types::AppState`] 就地替换：
 //!
 //! ```text
 //! TS:   const out = maskOpponentNames(state, labels);   // state 不变
@@ -21,10 +21,9 @@
 //!
 //! # 位置
 //!
-//! 从 hm-app `src/integrations/streamer.rs` 整文件 `git mv` 下沉而来（WP-2C W1 / P1-3）；hm-app 原文件留
-//! 垫片 `pub use hm_domain::streamer::*;`，`crate::integrations::streamer::…` 路径不变。只依赖 `hm-core` 的类型。
+//! 从 hm-app `src/integrations/streamer.rs` 整文件 `git mv` 下沉而来，调用方直接从本模块引。只依赖契约类型。
 
-use hm_core::types::{AppState, MatchRecord};
+use hm_contract::types::{AppState, MatchRecord};
 
 /* ═══════════════════════════ 对手名脱敏（streamerMode.ts） ═══════════════════════════ */
 
@@ -132,7 +131,7 @@ pub fn mask_match_opponent_names(list: &mut [MatchRecord], label: &str) {
 
 #[cfg(test)]
 mod tests {
-    use hm_core::types::{AppState, BgHeroVM, BgOppMmrVM, BgVM, MatchRecord};
+    use hm_contract::types::{AppState, BgHeroVM, BgOppMmrVM, BgVM, MatchRecord};
 
     use super::{
         format_mask_opponent_n, looks_like_battle_tag, mask_match_opponent_names,

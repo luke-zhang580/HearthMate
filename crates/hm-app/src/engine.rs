@@ -660,7 +660,7 @@ impl Engine {
         }
         // 每个可选职业各一遍（中立没有奥秘）：没有奥秘的职业只是几次空扫描，漏掉一个却会让
         // 那个职业落回「先到先得」的错版本
-        for klass in hm_core::deck_rules::BUILDER_CLASSES {
+        for klass in hm_contract::deck_rules::BUILDER_CLASSES {
             for format in [
                 hm_data::cards::db::CardPoolFormat::Standard,
                 hm_data::cards::db::CardPoolFormat::Wild,

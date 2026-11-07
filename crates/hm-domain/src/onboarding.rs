@@ -23,17 +23,19 @@
 //! 渲染层待确认写入层」为底（请求里的 `pendingCounterModes`）。出厂设置必须等于普通模式补丁（2026-09-15 裁决 U1，
 //! `tests::defaults_equal_the_normal_ui_mode_patch` 锁住）。
 //!
-//! WP-2C W3 / P3-1 从 hm-app 下沉到这里（hm-app `onboarding.rs` 留垫片）；模式补丁本体（`ui_mode_show_patch` /
-//! `UI_MODE_SHOW_KEYS` / `NORMAL_MODULE_OFF` 与计数器表口径的转出）拆到 [`crate::ui_mode`]，本模块只引用。
-//! 走真实 `SettingsStore` 落盘的引导开关用例（`toggling_a_privacy_switch_writes_the_setting`）留在 hm-app 垫片里。
+//! 从 hm-app 下沉到这里；模式补丁本体（`ui_mode_show_patch` / `UI_MODE_SHOW_KEYS` / `NORMAL_MODULE_OFF`）拆到
+//! [`crate::ui_mode`]，计数器表口径在 `hm_contract::counters_ui`，本模块只引用。走真实 `SettingsStore` 落盘的引导开关
+//! 用例（`toggling_a_privacy_switch_writes_the_setting`）留在 hm-app 的 `onboarding.rs`。
 
-use hm_core::counters::sanitize_counter_modes;
-use hm_core::ipc::{CounterSide, SetUiModeRequest, UiModeSource};
-use hm_core::prev_settings::{compose_snapshot, SettingsSnapshotKind, PREV_SETTINGS_SNAPSHOT_KEY};
-use hm_core::types::{
+use hm_contract::ipc::{CounterSide, SetUiModeRequest, UiModeSource};
+use hm_contract::prev_settings::{
+    compose_snapshot, SettingsSnapshotKind, PREV_SETTINGS_SNAPSHOT_KEY,
+};
+use hm_contract::types::{
     default_counter_modes, CardsDbStatus, CounterVis, OnboardStepVM, OnboardToggleVM, OnboardingVM,
     SpecialCounterId, StatusActionKind, StatusActionVM, UiMode, UiText,
 };
+use hm_core::counters::sanitize_counter_modes;
 use serde_json::{Map, Value};
 
 use crate::status_input::{flag_on, text_on, StatusInput};
@@ -41,7 +43,8 @@ use crate::status_page::{
     cards_downloading_text, cards_error_text, hs_path_act, hs_path_missing_text, user_err_toast,
     StatusPageSettings,
 };
-use crate::ui_mode::{ui_mode_counter_modes, ui_mode_show_patch};
+use crate::ui_mode::ui_mode_show_patch;
+use hm_contract::counters_ui::ui_mode_counter_modes;
 
 /* ───────────────────────────── onboardingStep 的位编码（IR-E-06） ───────────────────────────── */
 
@@ -420,9 +423,10 @@ mod tests {
     use super::*;
     use crate::status_input::StatusFlags;
     use crate::status_page::test_render::render;
-    use crate::ui_mode::{counter_side_available, NORMAL_MODULE_OFF, UI_MODE_SHOW_KEYS};
-    use hm_core::ipc::CounterModeOverride;
-    use hm_core::types::{CardsDbVM, GameVM, HsVM, SPECIAL_COUNTER_IDS};
+    use crate::ui_mode::{NORMAL_MODULE_OFF, UI_MODE_SHOW_KEYS};
+    use hm_contract::counters_ui::counter_side_available;
+    use hm_contract::ipc::CounterModeOverride;
+    use hm_contract::types::{CardsDbVM, GameVM, HsVM, SPECIAL_COUNTER_IDS};
     use serde_json::json;
 
     fn healthy_hs() -> HsVM {

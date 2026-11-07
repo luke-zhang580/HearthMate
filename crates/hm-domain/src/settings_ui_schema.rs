@@ -1,9 +1,8 @@
-//! 设置页宿主元数据（WASM 批 3，M-08）：[`settings_ui_schema`] 填 `hm_core::settings_ui::SettingsUiSchema`，
+//! 设置页宿主元数据（WASM 批 3，M-08）：[`settings_ui_schema`] 填 `hm_contract::settings_ui::SettingsUiSchema`，
 //! 经 `get-settings-ui-schema` 下发给 hm-ui 设置页（通用行组件按表渲染，W-1：设置行只写一份 view）。
 //!
-//! WP-2C W4 / P4-1：整文件从 hm-app `src/settings/ui_schema.rs` 下沉到这里（测试随 `settings_ui_schema_tests.rs` 搬来）；
-//! hm-app 原位留垫片 `pub use hm_domain::settings_ui_schema::*;`，`crate::settings::ui_schema::…` 与
-//! `hm_app::settings::ui_schema` 路径不变。原先的 `super::…`（hm-app `settings`）改指 [`crate::settings_rules`]。
+//! WP-2C W4 / P4-1：整文件从 hm-app `src/settings/ui_schema.rs` 下沉到这里（测试随 `settings_ui_schema_tests.rs` 搬来），
+//! 调用方直接从本模块引。原先的 `super::…`（hm-app `settings`）改指 [`crate::settings_rules`]。
 //!
 //! # TS → Rust 对应
 //!
@@ -12,7 +11,7 @@
 //! | `shared/settingsMeta.ts` `SETTING_ROWS`（72 行，审阅台账写的「59 行」是 index.html 手写时代的行数） | [`ROWS`] 中 `mode != normalOnly` 且非手写的 72 行 |
 //! | `index.html` 手写的模式开关行 `[data-ui-mode-row]`、备份行 `#set-data-backup-row` | [`ROWS`] 的 `set-ui-mode` / `set-data-backup-row` |
 //! | `appSettings.ts` 现场建的「显示内容」`#set-detail-level`、「正在生效的专家设置」`#set-expert-active` | [`ROWS`] 的两条 `normalOnly` 行 |
-//! | `appSettings.ts` `DEP_RULES`（12 条）与 `syncDepDisabled` 的 AND | [`DEP_RULES`] + `hm_core::settings_ui::deps_on` |
+//! | `appSettings.ts` `DEP_RULES`（12 条）与 `syncDepDisabled` 的 AND | [`DEP_RULES`] + `hm_contract::settings_ui::deps_on` |
 //! | `appSettings.ts` `NORMAL_ROWS` / `NORMAL_RELABEL` / `normalRowWanted` | [`NORMAL_ORDER`] + 行的 `normalLabelKey` / `normalWhen` |
 //! | `appSettings.ts` `DETAIL_KEYS` / `DETAIL_ON` / `DETAIL_LABELS` | `detailLevel` 控件（键与「标准」档取 `ui_mode::ui_mode_show_patch(normal)`） |
 //! | `appSettings.ts` `EXPERT_ACTIVE` | [`EXPERT_ACTIVE`]（出厂值取 `AppSettings::default()`） |
@@ -31,13 +30,13 @@
 //! 数据组的「清空战绩」与备份说明折叠）不进本表，由 hm-ui 照 index.html 手写；其中挂依赖类的
 //! （浏览器源两块挂 `dep-http`）用同一份 `deps_on` 判定。
 
-use hm_core::settings_ui::{
+use hm_contract::settings_ui::{
     SettingAside, SettingButton, SettingButtonVariant, SettingColorDot, SettingControl,
     SettingDepRule, SettingDetailLevel, SettingExpertActiveEntry, SettingGroup, SettingGroupSchema,
     SettingLangOption, SettingNormalWhen, SettingOption, SettingRowMode, SettingRowSchema,
     SettingRowTag, SettingSlotText, SettingsUiSchema,
 };
-use hm_core::types::UiMode;
+use hm_contract::types::UiMode;
 use serde_json::{Map, Value};
 
 /* ─────────────────────────────── 表的形状 ─────────────────────────────── */

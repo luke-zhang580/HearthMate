@@ -17,7 +17,7 @@ use std::path::Path;
 use std::sync::atomic::Ordering;
 use std::sync::Arc;
 
-use hm_core::ipc::{
+use hm_contract::ipc::{
     ArchetypeRefreshApplied, ArchetypeRefreshReply, ArchetypeRefreshReport,
     ArchetypeRefreshReverted,
 };

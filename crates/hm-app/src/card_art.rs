@@ -29,7 +29,7 @@ pub const SCHEME: &str = "card-art";
 #[must_use]
 pub fn cache_key_from_path(path: &str) -> String {
     let trimmed = path.trim_start_matches('/');
-    let Some(key) = hm_core::jsfmt::percent_decode(trimmed) else {
+    let Some(key) = hm_contract::jsfmt::percent_decode(trimmed) else {
         return String::new();
     };
     // 缓存键会被 hm-data 拼进文件路径：路径穿越按解码后的键查（`%2e%2e%2f`、`%5c`）。解码出来的 `/`（`%2f`）

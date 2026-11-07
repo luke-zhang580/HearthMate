@@ -47,9 +47,9 @@ pub struct DeckDefinitionLike {
 
 /// 卡组分析 / 竞技场已选牌：0–6 各一桶，7+ 进索引 7；非法或负费按 0。
 ///
-/// 实现只有一份，在 `hm_core::deck_rules`（= `hm_contract::deck_rules`，M-05）：渲染层组卡器的草稿曲线
+/// 实现只有一份，在 `hm_contract::deck_rules`（M-05）：渲染层组卡器的草稿曲线
 /// （hm-ui）调的是同一个函数。这里重导出，`hm_data::cards::analysis::mana_curve_bucket` 旧路径照旧可用。
-pub use hm_core::deck_rules::mana_curve_bucket;
+pub use hm_contract::deck_rules::mana_curve_bucket;
 
 /// 一组费用 → 0–7+ 八档法力曲线（TS `src/shared/curve.ts` 的 `picksToCurve`，与卡组分析 `curve` 同桶
 /// [`mana_curve_bucket`]）。竞技场页已选牌曲线由宿主按它算好随行下发（WASM 批 1，`ArenaRunRow.curve`）。

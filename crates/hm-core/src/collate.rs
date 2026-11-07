@@ -135,7 +135,7 @@ mod tests {
     /// hm-ui 注入 `Intl.Collator(['zh-Hans-CN','zh'])` 应得同一结果。
     #[test]
     fn builder_draft_sort_follows_card_name_collation() {
-        use crate::deck_rules::{sort_draft, DraftCard};
+        use hm_contract::deck_rules::{sort_draft, DraftCard};
         let card = |name: &str, cost: i64| DraftCard {
             name: name.to_string(),
             cost,

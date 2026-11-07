@@ -12,9 +12,9 @@
 //!
 //! 行名在这里按当前原型库解析（战绩里只存 id）；库里已经没有的 id 原样显示。
 
+use hm_contract::match_views::ArchetypeCellVM;
 use hm_core::game_type::is_archetype_eligible;
 use hm_core::match_stats::{add_summary_result, match_rate_from_wl, wr_tone};
-use hm_core::match_views::ArchetypeCellVM;
 use hm_core::types::{MatchRecord, MatchSummaryBucket};
 use indexmap::IndexMap;
 
@@ -26,8 +26,8 @@ pub const MATRIX_MAX_DECKS: usize = 8;
 pub const OTHER_DECKS_KEY: &str = "*";
 
 /// 对阵矩阵的四个结构体是 IPC 契约（`get-archetype-matrix` 的返回，TS 由它生成）：定义在
-/// `hm_core::ipc`（IR2-C-05），这里保留旧路径。
-pub use hm_core::ipc::{
+/// `hm_contract::ipc`（IR2-C-05），这里保留旧路径。
+pub use hm_contract::ipc::{
     ArchetypeLibraryInfo, ArchetypeMatrix, ArchetypeMatrixDeck, ArchetypeMatrixRow,
 };
 

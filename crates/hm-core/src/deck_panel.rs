@@ -47,13 +47,13 @@ use serde_json::Value;
 use crate::card_id::{card_id_lookup_keys, strip_set_prefix};
 use crate::game_turn::game_round;
 use crate::game_type::is_battlegrounds_duo;
-use crate::jsfmt::{format_mm_ss, js_number_to_string, js_round, js_to_fixed};
 use crate::types::{
     AppState, CardVM, CloudConstructedVM, CloudSource, CoinPlay, DeckKnownCardVM, DeckKnownSource,
     DeckPosition, DeckPositionNamed, DeckVM, GameVM, HsVM, MetaStatEntry, MetaStatSource,
     MetaStatSourceEntry, OppHandOrigin, OppVM, OwnHandCardVM, SessionBgBucket, SessionRecapVM,
     StatusTone, UiText, UiTextFormat, UnsupportedMode,
 };
+use hm_contract::jsfmt::{format_mm_ss, js_number_to_string, js_round, js_to_fixed};
 
 /// 悬停给出的累计档（`prob.ts` 的 `DRAW_WITHIN_STEPS`）：下一抽之外再看 2 / 3 抽内。
 const DRAW_WITHIN_STEPS: [i64; 2] = [2, 3];

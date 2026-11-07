@@ -4,19 +4,19 @@
 //! 这三条是完整实现，没有占位。
 //!
 //! WASM 批 0 ①（w0-typed-b）：三条的回包都是 `{ ok, error }` 信封，类型化为契约 `IpcResult`
-//! （`hm_core::ipc`，线上字节不变）。
+//! （`hm_contract::ipc`，线上字节不变）。
 
 // 命令返回 `Result<_, ()>`：失败一律走回包里的 `{ ok: false, error }`，`Err` 只在阻塞体 panic 时出现。
 #![expect(
     clippy::result_unit_err,
     reason = "IPC 约定：命令体失败已在函数内记日志并回错误帧，Result<_, ()> 只作短路信号"
 )]
-use hm_core::ipc::IpcResult;
+use hm_contract::ipc::IpcResult;
+use hm_domain::ipc_validate as validate;
 use serde_json::Value;
 use tauri::{AppHandle, Manager as _, State, Window};
 
 use crate::context::AppContext;
-use crate::ipc::validate;
 
 /// 教练提示的展示次数上限（§7.5）。
 pub const OVERLAY_HINTS_MAX: i64 = 9;
@@ -189,7 +189,7 @@ mod tests {
     /// `overlay-hint-shown` 走真实业务体：计到上限前 `{ ok: true, error: null }` 且落盘，到上限后同形不再改。
     #[test]
     fn bridge_replies_match_the_hand_built_json() {
-        use hm_core::ipc::IpcResult;
+        use hm_contract::ipc::IpcResult;
         const OK: &str = r#"{"ok":true,"error":null}"#;
 
         let dir = tempfile::tempdir().expect("临时目录");

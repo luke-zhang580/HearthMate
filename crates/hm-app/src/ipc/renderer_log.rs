@@ -11,14 +11,14 @@
 //! 超额只计数（`dropped`），下一条放行的日志尾部带上「此前丢弃 N 条」，
 //! 累计数进诊断包的 `state.redacted.json`。
 //!
-//! WASM 批 0 ①（w0-typed-b）：回包类型化为契约 `IpcResult`（`hm_core::ipc`，线上字节不变）。
+//! WASM 批 0 ①（w0-typed-b）：回包类型化为契约 `IpcResult`（`hm_contract::ipc`，线上字节不变）。
 
 // 命令返回 `Result<_, ()>`：失败一律走回包里的 `{ ok: false, error }`，`Err` 只在阻塞体 panic 时出现。
 #![expect(
     clippy::result_unit_err,
     reason = "IPC 约定：命令体失败已在函数内记日志并回错误帧，Result<_, ()> 只作短路信号"
 )]
-use hm_core::ipc::IpcResult;
+use hm_contract::ipc::IpcResult;
 use serde_json::Value;
 use tauri::{AppHandle, Manager as _, Window};
 
@@ -193,7 +193,7 @@ mod tests {
     /// 并能读回。
     #[test]
     fn renderer_log_replies_match_the_hand_built_json() {
-        use hm_core::ipc::IpcResult;
+        use hm_contract::ipc::IpcResult;
         for (typed, bytes) in [
             (IpcResult::success(), r#"{"ok":true,"error":null}"#),
             (IpcResult::failure("rate"), r#"{"ok":false,"error":"rate"}"#),

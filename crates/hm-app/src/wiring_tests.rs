@@ -282,7 +282,7 @@ impl crate::app::ExitEffects for RecordedExit {
 #[test]
 fn exit_request_routes_to_tray_obs_settle_or_shutdown() {
     use crate::app::handle_exit_request;
-    use crate::policy::ExitRequestPlan;
+    use hm_domain::policy::ExitRequestPlan;
     let dir = tempfile::tempdir().expect("临时目录");
     let ctx = crate::context::test_context(dir.path());
     let fx = RecordedExit::default();
@@ -324,7 +324,7 @@ fn exit_request_routes_to_tray_obs_settle_or_shutdown() {
 /// 否则隐藏的悬浮层让 Tauri 永远等不到「最后一扇窗关了」，进程无窗无托盘地活着。
 #[test]
 fn main_window_destroyed_tears_down_overlay_and_panels() {
-    use crate::policy::{ExtraPanel, LostWindow, RecoveryPlan, SKIP_OWNED};
+    use hm_domain::policy::{ExtraPanel, LostWindow, RecoveryPlan, SKIP_OWNED};
     let (app, _dir) = mock_app_with_ctx(&["main", "overlay", "panel-deck"]);
     let _ = crate::windows::destroy_probe::take();
     crate::windows::on_main_window_closed(app.handle());
@@ -358,7 +358,7 @@ fn main_window_destroyed_tears_down_overlay_and_panels() {
     let fx = RecordedExit::default();
     assert_eq!(
         crate::app::handle_exit_request(&ctx, None, false, &fx),
-        crate::policy::ExitRequestPlan::Shutdown
+        hm_domain::policy::ExitRequestPlan::Shutdown
     );
     assert_eq!(fx.take(), vec!["shutdown"]);
 }
@@ -383,13 +383,13 @@ fn main_rebuild_destroy_preserves_other_windows_and_clears_only_its_stream() {
     let fx = RecordedExit::default();
     assert_eq!(
         crate::app::handle_exit_request(&ctx, None, false, &fx),
-        crate::policy::ExitRequestPlan::StayAliveForWindowRecovery
+        hm_domain::policy::ExitRequestPlan::StayAliveForWindowRecovery
     );
     assert_eq!(fx.take(), vec!["prevent"]);
     ctx.runtime().finish_main_rebuild();
     assert_eq!(
         crate::app::handle_exit_request(&ctx, None, false, &fx),
-        crate::policy::ExitRequestPlan::Shutdown
+        hm_domain::policy::ExitRequestPlan::Shutdown
     );
     assert_eq!(fx.take(), vec!["shutdown"]);
     assert!(ctx.runtime().claim_main_rebuild());
@@ -419,14 +419,14 @@ fn main_rebuild_never_swallows_explicit_exit_restart_or_shutdown() {
     for code in [0, 3, tauri::RESTART_EXIT_CODE] {
         assert_eq!(
             crate::app::handle_exit_request(&ctx, Some(code), false, &fx),
-            crate::policy::ExitRequestPlan::Shutdown
+            hm_domain::policy::ExitRequestPlan::Shutdown
         );
         assert_eq!(fx.take(), vec!["shutdown"]);
     }
     ctx.with(|c| c.is_quitting = true);
     assert_eq!(
         crate::app::handle_exit_request(&ctx, None, false, &fx),
-        crate::policy::ExitRequestPlan::Shutdown
+        hm_domain::policy::ExitRequestPlan::Shutdown
     );
     assert_eq!(fx.take(), vec!["shutdown"]);
 }
@@ -503,7 +503,7 @@ fn click_through_panic_falls_back_to_force_click_through() {
         c.overlay_ignoring_applied = Some(false);
     });
     ctx.update_overlay_geom(|g| {
-        *g = Some(crate::policy::OverlayGeom::from_logical(
+        *g = Some(hm_domain::policy::OverlayGeom::from_logical(
             &hm_core::types::DipRect {
                 x: 0.0,
                 y: 0.0,
@@ -696,7 +696,7 @@ fn deliver_frame_carries_engine_writes_to_every_window() {
 #[test]
 fn deliver_frame_writes_subscribed_windows_through_their_channel() {
     use crate::test_support::{capture_channel, decode_frames};
-    use hm_core::ipc::StreamKind;
+    use hm_contract::ipc::StreamKind;
     let (app, _dir) = mock_app_with_ctx(&["main", "overlay"]);
     let main_states = crate::test_support::count_window_events(
         app.handle(),
@@ -758,7 +758,7 @@ fn deliver_frame_writes_subscribed_windows_through_their_channel() {
 #[test]
 fn channel_frames_are_trimmed_per_window_class() {
     use crate::test_support::{capture_channel, decode_frames, CapturedFrames};
-    use hm_core::ipc::StreamKind;
+    use hm_contract::ipc::StreamKind;
     let (app, _dir) = mock_app_with_ctx(&["main", "overlay", "panel-deck"]);
     let ctx = app.state::<AppContext>();
     let (main, got_main) = capture_channel();

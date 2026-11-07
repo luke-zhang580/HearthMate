@@ -21,6 +21,8 @@ test-support = []
 reqwest-client = ["dep:reqwest"]
 
 [dependencies]
+# 渲染契约（IPC 回包、展示投影、组卡器规则等）直接从这里引
+hm-contract.workspace = true
 hm-core = { path = "../hm-core" }
 serde.workspace = true
 serde_json.workspace = true

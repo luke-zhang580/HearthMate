@@ -2,10 +2,10 @@
 //! 按原编码回写的字节、「需要重启炉石」与「炉石在跑却不出对局日志」的客观判定（F2-01）。
 //!
 //! 从 hm-app `src/log_config.rs` 搬来（WP-2C W1 / P1-2）；读盘 / 原子写（`ensure_log_config`）、
-//! `%LOCALAPPDATA%` 与会话日志目录的探测、落进 `Ctx` 的那一半留在 hm-app。`hm_app::log_config::…`
-//! 原路径经 `pub use` 不变；TS 对位表见 hm-app `log_config.rs` 头注释。
+//! `%LOCALAPPDATA%` 与会话日志目录的探测、落进 `Ctx` 的那一半留在 hm-app，调用方直接从本模块引纯逻辑；
+//! TS 对位表见 hm-app `log_config.rs` 头注释。
 
-use hm_core::jsfmt::{js_trim, js_trim_start};
+use hm_contract::jsfmt::{js_trim, js_trim_start};
 
 /// 炉石日志大小上限所在的节与键：游戏只从安装目录的 `client.config` 读它（游戏里的键名是
 /// `Log.FileSizeLimit.Int`），值以 KB 计、`-1` 为不限，不设时约 10 MB。`log.config` 里的 `[Log]` 节不起作用。

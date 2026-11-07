@@ -12,8 +12,8 @@
 //! 随类型迁到 `hm-contract`（2026-09-24，孤儿规则要求 inherent impl 与类型同 crate），调用写法不变。
 //!
 //! WASM 批 4（O-03）起悬浮层计数徽章由宿主判定（[`badges`]），渲染层原先独享的几条口径随之移到这里。「侧可显」与
-//! 「小节分组」两张表的**唯一定义**在 `hm_contract::counters_ui`（设置页 `hm-ui` 直接调、宿主 `set-ui-mode` 经
-//! `hm_core::counters_ui` 调）：本模块重导出 [`counter_side_available`]，[`counter_tone`] 由
+//! 「小节分组」两张表的**唯一定义**在 `hm_contract::counters_ui`（设置页 `hm-ui` 与宿主 `set-ui-mode` 都直接调）：
+//! 本模块重导出 [`counter_side_available`]，[`counter_tone`] 由
 //! `counters_ui::counter_section` 一一映射（r13，NEW-r10-frames-02 / B-09：此前两边各抄一份、互不对拍）：
 //!
 //! | TS（`src/shared/counters.ts`） | Rust |
@@ -213,7 +213,7 @@ mod tests {
     #[test]
     fn counter_side_available_matches_the_shared_tables() {
         use super::counter_side_available;
-        use crate::ipc::CounterSide;
+        use hm_contract::ipc::CounterSide;
         assert!(SPECIAL_COUNTER_IDS
             .iter()
             .all(|id| counter_side_available(*id, CounterSide::Mine)));
@@ -329,13 +329,13 @@ mod tests {
     }
 
     /// NEW-r10-frames-02 / B-09（r13）：悬浮层徽章与设置页读的「侧可显」「小节分组」是同一份——全部计数器 × 两侧逐格对拍
-    /// 徽章路径（本模块）与设置页路径（`hm_core::counters_ui`，`hm-ui` 设置页与 `set-ui-mode` 用），徽章色调的线上字面量
+    /// 徽章路径（本模块）与设置页路径（`hm_contract::counters_ui`，`hm-ui` 设置页与 `set-ui-mode` 用），徽章色调的线上字面量
     /// 等于设置页小节的 `data-counter-tone`。哪天有人在这里另抄一份表又改了一边，这条先红（C-22 当年修过的同类分叉）。
     #[test]
     fn badge_tables_are_the_settings_tables() {
         use super::{counter_side_available, counter_tone};
-        use crate::counters_ui;
-        use crate::ipc::CounterSide;
+        use hm_contract::counters_ui;
+        use hm_contract::ipc::CounterSide;
         for id in SPECIAL_COUNTER_IDS {
             for side in [CounterSide::Mine, CounterSide::Opp] {
                 assert_eq!(

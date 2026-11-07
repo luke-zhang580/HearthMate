@@ -5,7 +5,7 @@
 //! 加一张 / 减一张 / 载入卡组码的草稿变换、编码前拦截的提示选择）。
 //!
 //! 放在 `hm-contract` 而不是 `hm-core`：`hm-ui`（Leptos → wasm32）只依赖本 crate，`hm-core` 带 ICU /
-//! regex 进不了 wasm（C.md §4.3）。宿主侧经 `hm_core::deck_rules` 全量重导出调用同一份：`hm-app` 的
+//! regex 进不了 wasm（C.md §4.3）。宿主侧直接调同一份：`hm-app` 的
 //! `encode-deck` / `search-cards` / `hero-dbf-for-class` 入参校验，`hm-data` 卡组分析的曲线分桶。
 //!
 //! 约束与本 crate 其余模块相同：不做 IO、不读时钟、不查卡库，本模块连 serde 都不用。卡的稀有度 / 费用 /

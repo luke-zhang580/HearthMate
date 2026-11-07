@@ -8,8 +8,7 @@
 //!   `http_overlay_token_needs_persist`：自 hm-app `integrations/http_overlay.rs` 下沉（W3 / P3-4，
 //!   让 L1 的 `secrets` 不再引用 `integrations`）；要随机数的生成 / 归一进 hm-app `secrets.rs`。
 //!
-//! 原处改 `pub use`，`crate::skin_presets::…` / `crate::logging::…` / `crate::integrations::http_overlay::…`
-//! 路径不变。`log_config.rs` 剩下的函数都碰环境变量或文件（纯文本部分 W1 已进 `log_config_text`），
+//! 调用方直接从本模块引。`log_config.rs` 剩下的函数都碰环境变量或文件（纯文本部分已进 `log_config_text`），
 //! 这里没有要搬的。
 
 use std::path::PathBuf;
@@ -35,7 +34,7 @@ pub fn decode_file_url(url: &str) -> Option<PathBuf> {
     if !raw.starts_with('/') {
         return None;
     }
-    let text = hm_core::jsfmt::percent_decode(raw)?;
+    let text = hm_contract::jsfmt::percent_decode(raw)?;
     if text.contains('\0') || text.replace('\\', "/").starts_with("//") {
         return None;
     }

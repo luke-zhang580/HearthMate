@@ -227,7 +227,7 @@ pub fn sync_tray_icon_scale(app: &AppHandle) {
 /// # Errors
 ///
 /// 没有状态栏宿主的桌面环境会让托盘建不出来。**这不是致命错误**：降级为「没有托盘」，
-/// 关窗照常退出（[`crate::policy::main_window_close_should_hide`] 的 `tray_present` 前提）。
+/// 关窗照常退出（[`hm_domain::policy::main_window_close_should_hide`] 的 `tray_present` 前提）。
 pub fn create_tray(app: &AppHandle) -> Result<(), String> {
     if app.tray_by_id(TRAY_ID).is_some() {
         return Ok(());
@@ -486,7 +486,7 @@ pub fn sync_tray(app: &AppHandle) -> Result<(), String> {
     let smoke = ctx.smoke();
     if let Some(w) = crate::window_handles::main_window(app) {
         let visible = w.is_visible().unwrap_or(false);
-        if crate::policy::tray_disabled_should_reveal_main(visible, smoke) {
+        if hm_domain::policy::tray_disabled_should_reveal_main(visible, smoke) {
             let _ = w.show();
         }
     }

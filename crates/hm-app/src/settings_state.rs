@@ -17,11 +17,11 @@ pub struct I18n {
 impl I18n {
     /// 读某语言的字典（**做 IO**：在 设置内容 锁外调，读好再整份换进去，C1-06）。
     ///
-    /// `lang` 必须已过 [`crate::settings::normalize_lang`]（它参与文件名拼接，白名单是防路径
+    /// `lang` 必须已过 [`hm_domain::settings_rules::normalize_lang`]（它参与文件名拼接，白名单是防路径
     /// 穿越的唯一屏障；这里再过一遍）。
     #[must_use]
     pub fn read(dir: &std::path::Path, lang: &str) -> Self {
-        let lang = crate::settings::normalize_lang(Some(&Value::from(lang)));
+        let lang = hm_domain::settings_rules::normalize_lang(Some(&Value::from(lang)));
         let dict = std::fs::read_to_string(dir.join(format!("{lang}.json")))
             .ok()
             .and_then(|t| serde_json::from_str::<Value>(&t).ok())
@@ -413,7 +413,7 @@ impl SettingsState {
         let staged = self.mutate(|c| {
             order.drop_stale(patch, seq);
             // r15 U3：「不常驻托盘 + 关窗最小化」自动纠正；补上的键随补丁一起记账、算副作用
-            crate::settings::couple_tray_patch(c.settings.raw(), patch);
+            hm_domain::settings_rules::couple_tray_patch(c.settings.raw(), patch);
             if patch.is_empty() {
                 return None;
             }
@@ -476,8 +476,8 @@ pub struct FrameSettings {
     pub mask: Option<(String, String)>,
     pub lang: String,
     pub shard: (u64, Arc<Value>),
-    pub status_flags: crate::status::StatusFlags,
-    pub page_settings: crate::status_page::StatusPageSettings,
+    pub status_flags: hm_domain::status_input::StatusFlags,
+    pub page_settings: hm_domain::status_page::StatusPageSettings,
     pub overlay_flags: hm_core::overlay_vm::OverlayFlags,
     pub hs: HsSettings,
     pub i18n: Arc<str>,
@@ -494,8 +494,8 @@ impl FrameSettings {
             }),
             lang: i18n.lang().to_string(),
             shard: settings.redacted_shard(),
-            status_flags: crate::status::StatusFlags::from_settings(settings),
-            page_settings: crate::status_page::StatusPageSettings::from_settings(settings),
+            status_flags: hm_domain::status_input::StatusFlags::from_settings(settings),
+            page_settings: hm_domain::status_page::StatusPageSettings::from_settings(settings),
             overlay_flags: overlay_flags_of(settings),
             hs: HsSettings::of(settings),
             i18n: i18n.json(),

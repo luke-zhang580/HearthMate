@@ -214,8 +214,8 @@ pub fn local_archetypes_lite(json: &Value) -> Vec<LocalArchetypeLite> {
 }
 
 /// 对账报告及其三类元素是 IPC 契约（`refresh-archetypes` 草稿报告的 `report`），定义在
-/// `hm_core::ipc`（IR2-C-05），这里保留旧路径。
-pub use hm_core::ipc::{ArchetypeDiffReport, MissingLocal, StaleLocal, UnknownCoreCard};
+/// `hm_contract::ipc`（IR2-C-05），这里保留旧路径。
+pub use hm_contract::ipc::{ArchetypeDiffReport, MissingLocal, StaleLocal, UnknownCoreCard};
 
 /// 三级匹配：`cloudId` 精确 → 规范名（含缩写展开）→ 核心卡重叠（≥3 张且领先次优 ≥2）。
 ///

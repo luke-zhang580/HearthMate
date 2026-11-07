@@ -198,7 +198,7 @@ pub fn parse_obs_endpoint(raw: &str) -> Option<ObsEndpoint> {
 /// （`obs.ts:88 obsProcessAllowsRecording` → `hsPath.ts:229 hsProcessAllowsAction`）。
 #[must_use]
 pub fn obs_process_allows_recording(
-    platform: crate::policy::Platform,
+    platform: hm_domain::policy::Platform,
     hs_process_running: bool,
 ) -> bool {
     crate::hs_path::hs_process_allows_action(platform, hs_process_running)
@@ -254,10 +254,6 @@ pub fn obs_escalate_on_latch(
         other => other,
     }
 }
-
-/// 退出时先等 OBS 停录；已 settle 过就不再拦（`obs.ts:170 obsShouldHoldQuit`）。
-/// 纯判定已下沉到 `hm_domain::policy`（WP-2C W1 / P1-1），此处 `pub use`，原路径不变。
-pub use hm_domain::policy::obs_should_hold_quit;
 
 /// 录像动作（`obs.ts:81 ObsRecordAction`）。
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -1013,7 +1009,7 @@ async fn run_session(
                 let in_game = obs_effective_in_game(
                     host.in_game(),
                     obs_process_allows_recording(
-                        crate::policy::Platform::current(),
+                        hm_domain::policy::Platform::current(),
                         host.hs_process_running(),
                     ),
                     awaiting,
@@ -2272,7 +2268,7 @@ mod tests {
 
     #[test]
     fn process_gate_is_windows_only() {
-        use crate::policy::Platform;
+        use hm_domain::policy::Platform;
         assert!(!obs_process_allows_recording(Platform::Windows, false));
         assert!(obs_process_allows_recording(Platform::Windows, true));
         // 非 Windows 不拦

@@ -45,8 +45,8 @@ pub fn match_page_row(
     record: &MatchRecord,
     key: &str,
     archived: bool,
-) -> hm_core::ipc::MatchPageRow {
-    hm_core::ipc::MatchPageRow {
+) -> hm_contract::ipc::MatchPageRow {
+    hm_contract::ipc::MatchPageRow {
         record_key: key.to_owned(),
         ts: record.ts,
         result: record.result.clone(),
@@ -77,8 +77,8 @@ pub fn match_detail(
     record: MatchRecord,
     key: String,
     revision: u64,
-) -> hm_core::ipc::MatchDetailReply {
-    hm_core::ipc::MatchDetailReply {
+) -> hm_contract::ipc::MatchDetailReply {
+    hm_contract::ipc::MatchDetailReply {
         record_key: key,
         revision,
         deck_name: record.deck_name,
@@ -578,7 +578,7 @@ pub fn attach_summary_views(
 mod tests {
     use super::*;
     use crate::matches::record::MATCH_RANK_LEGEND_BASE;
-    use hm_core::match_views::PlaceTone;
+    use hm_contract::match_views::PlaceTone;
     use hm_core::types::{MatchSummaryBgHero, RankLabelVM, RankTier, WrTone};
 
     fn bucket(w: i64, l: i64, tied: i64) -> MatchSummaryBucket {

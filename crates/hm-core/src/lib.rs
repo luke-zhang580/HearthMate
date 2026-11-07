@@ -4,7 +4,7 @@
 //! 输入是日志文本行与卡库查询（经 [`CardsDb`] trait 抽象），输出是
 //! [`types`] 里的视图模型——渲染契约的唯一来源。
 //! 契约类型本身定义在纯类型 crate `hm-contract`（可编到 wasm32，2026-09-24 抽出），
-//! [`types`] / [`ipc`] 全量重导出，旧路径不变。
+//! [`types`] 全量重导出；其余契约模块（`ipc`、组卡器规则、皮肤引擎等）调用方直接从 `hm_contract` 引。
 //!
 //! 模块划分见 `docs/rust/00-架构与阶段.md` §3：
 //!
@@ -19,12 +19,10 @@
 //! | [`rules`]  | `hs/{ruleData,secrets,poolRules,…}` + `data/rules/*.json` | 规则 |
 //! | [`bg`]     | `trackerBg`（去模拟）/ `bgLeaderboard` / `bgHpCurve` | 战棋 |
 //! | [`deckstring`] / [`markers`] / [`counters`] / [`card_id`] | 同名 TS 模块 | 规则 |
-//! | [`deck_rules`] | `src/shared/deckBuilder.ts` / `curve.ts`（定义在 `hm-contract`，这里重导出） | WASM 批 2 |
 //! | [`overlay_vm`] | `src/shared/overlay/panel.ts` 的阶段 / 自动展开 + `overlay.ts` 的面板显隐 | WASM 批 4 |
 //! | [`overlay_stage`] | `overlayConstructed/{mulligan,oppHandMarkers}.ts` 的格子 / 胶囊内容 + `overlayHud.ts` 的主播遮罩窗口 | WASM 批 4 |
 //! | [`opp_panel`] | `overlayConstructed/opp.ts` / `secretRows.ts`、`overlayBoard.ts`、`overlayHud.ts` 的奥秘 / 墓地 / 持续物 / 入场序口径、`shared/lookup.ts` | WASM 批 4 |
 //! | [`deck_panel`] | `src/shared/overlay/prob.ts` + `overlayConstructed/{deck,deckKnown}.ts` + `overlayMath.ts` 的 `metaOf` + `overlayHud.ts` 底栏 | WASM 批 4 |
-//! | [`skin`] | `src/shared/skin.ts`（皮肤引擎；定义在 `hm-contract`，这里重导出） | WASM 批 3 |
 //!
 //! 契约：所有跨 IPC 的结构体遵守规格 §2.1（camelCase、`Option` + `skip_serializing_if`、
 //! 字面量枚举 rename、`IndexMap` 保序）。
@@ -71,64 +69,11 @@ pub mod types {
     pub use hm_contract::types::*;
 }
 
-/// IPC 返回形状（D-1 / S7）：类型在 [`hm_contract::ipc`]，这里全量重导出并补宿主侧的派生构造。
+/// IPC 返回形状的宿主侧派生构造；形状本身在 [`hm_contract::ipc`]。
 pub mod ipc;
-
-/// 组卡器规则（M-05，WASM 批 2）：定义在 [`hm_contract::deck_rules`]（纯规则、无 IO，`hm-ui` 直接调），
-/// 这里全量重导出给宿主侧调用点——`hm-app` 的 `encode-deck` / `search-cards` / `hero-dbf-for-class`
-/// 入参校验、`hm-data` 卡组分析的曲线分桶——与渲染层同一份，不再各写一遍。卡名比较器由调用方注入，
-/// 宿主侧传 [`collate::compare_card_name`]。
-pub mod deck_rules {
-    pub use hm_contract::deck_rules::*;
-}
-
-pub use hm_contract::match_sort;
-
-/// 设置页「计数器」组的纯规则（M-08 ①，WASM 批 3）：定义在 [`hm_contract::counters_ui`]（`hm-ui` 直接调），
-/// 这里重导出给宿主——`hm-app` 的 `set-ui-mode` 计数器补丁（`onboarding::ui_mode_plan`）与设置页表格同一份口径。
-pub mod counters_ui {
-    pub use hm_contract::counters_ui::*;
-}
-
-/// 全局热键的捕获与加速键口径（M-08 ②，WASM 批 3）：定义在 [`hm_contract::hotkey`]（`hm-ui` 的捕获框直接调），
-/// 这里重导出给宿主——`hm-app` 的设置净化（热键键落盘值归一）与注册前归一（`hotkeys::parse_accelerator`）同一份。
-pub mod hotkey {
-    pub use hm_contract::hotkey::*;
-}
-
-/// 「恢复上一个 / 恢复上次设置」快照槽位（M-08 ③，WASM 批 3）：定义在 [`hm_contract::prev_settings`]，这里重导出给宿主——
-/// `hm-app` 的 `restore-prev-settings` 命令与 `set-ui-mode` 的 `mode` 快照同一份槽位读写。
-pub mod prev_settings {
-    pub use hm_contract::prev_settings::*;
-}
 
 /// 战绩、对阵矩阵与云统计共用的纯统计计算。
 pub mod match_stats;
-
-/// 战绩页 / 卡组库卡片的展示投影类型（WASM 批 2 补缺，r10）：定义在 [`hm_contract::match_views`]，
-/// 这里全量重导出；算法在 `hm-data`（`matches::panels` / `matches::view` / `archetypes::matrix`）。
-pub mod match_views {
-    pub use hm_contract::match_views::*;
-}
-
-/// 设置页宿主元数据（M-08，WASM 批 3）：定义在 [`hm_contract::settings_ui`]（契约类型 + 依赖求值等纯函数，
-/// `hm-ui` 直接调），这里全量重导出给 `hm-app::settings::ui_schema` 填表与 `get-settings-ui-schema` 下发。
-pub mod settings_ui {
-    pub use hm_contract::settings_ui::*;
-}
-
-/// 皮肤引擎（M-08，WASM 批 3）：定义在 [`hm_contract::skin`]（纯函数、无 IO，`hm-ui` 设置页编辑器直接调），
-/// 这里全量重导出给宿主：`hm-app` 每次皮肤设置变化算一份 `SkinFrameVM`（低频分片 `skin`），
-/// `set-setting` 写 `skinAdvancedJson` / `skin-import` 读文件时用 `advanced_json_accepted` 同一份校验。
-pub mod skin {
-    pub use hm_contract::skin::*;
-}
-
-/// 竞技场选秀悬浮层的契约（WASM 批 5 O-06，`AppState.arenaDraft`）：定义在 [`hm_contract::arena_draft`]，这里全量
-/// 重导出；算法在 `hm-data`（`arena::draft_view`），`hm-app` 帧装配挂到悬浮层类窗口的帧上。
-pub mod arena_draft {
-    pub use hm_contract::arena_draft::*;
-}
 
 /// 跨 crate 共用的小纯函数（SHA-256、公历换算）。
 pub mod util;
@@ -171,9 +116,3 @@ pub mod deck_panel;
 pub mod test_support;
 
 pub use cards_db::CardsDb;
-
-/// JS 数字串口径（`toFixed`，r13）：定义在 [`hm_contract::jsfmt`]（纯函数，`hm-ui` 直接调），这里重导出给宿主——
-/// 状态页 MB 数 / 场均、卡组面板抽牌概率、对手面板云端胜率、留牌舞台、战棋面板、竞技场选秀同一份取舍口径。
-pub mod jsfmt {
-    pub use hm_contract::jsfmt::*;
-}

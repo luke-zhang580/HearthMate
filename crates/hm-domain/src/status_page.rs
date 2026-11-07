@@ -26,9 +26,9 @@
 
 use std::sync::LazyLock;
 
-use hm_core::jsfmt::js_to_fixed;
-pub use hm_core::jsfmt::js_trim;
-use hm_core::types::{
+use hm_contract::jsfmt::js_to_fixed;
+pub use hm_contract::jsfmt::js_trim;
+use hm_contract::types::{
     CardsDbRelatedError, CardsDbStatus, CardsDbVM, CatchupPhase, GameVM, HotkeyFailureReason,
     HotkeyRegisterFailure, HsVM, HsWindowMode, HttpOverlayErrorKind, HttpOverlayErrorVM,
     IngestIssue, IngestIssueKind, MemReaderVM, RankDetail, RankMedal, RankTier, RestoreNoticeKind,
@@ -1978,7 +1978,7 @@ pub(crate) fn status_page_vm(
 /// `T{ms}` / `C{ms}` / `B{n}`。`missing` 里的键当作字典缺键（走 `fallback`）。
 #[cfg(test)]
 pub(crate) mod test_render {
-    use hm_core::types::{UiText, UiTextFormat};
+    use hm_contract::types::{UiText, UiTextFormat};
 
     pub(crate) fn render(text: &UiText) -> String {
         render_with(text, &[])
@@ -2034,7 +2034,7 @@ pub(crate) mod test_render {
 mod tests {
     use super::test_render::{render, render_with};
     use super::*;
-    use hm_core::types::{
+    use hm_contract::types::{
         ArenaDeckFrameStat, CardsDbRelatedError, CatchupVM, DipRect, HsWindowVM, IngestIssue,
         LoopHealthVM, LostMatchesVM, NetHealthVM, PendingMatchWritesVM, RestoreNoticeVM,
         StatusPageRowVM, StatusVM,
@@ -2163,7 +2163,7 @@ mod tests {
         let fx = Fx::healthy();
         let vm = fx.vm();
         let page = vm.page;
-        assert_eq!(page.hero.tone, hm_core::types::StatusHealthKind::Ok);
+        assert_eq!(page.hero.tone, hm_contract::types::StatusHealthKind::Ok);
         assert_eq!(render(&page.hero.lead), "status.hero.ok");
         assert!(page.hero.fixes.is_empty());
         assert!(fx.row("st-hspath").expect("恒在").actions.is_empty());
@@ -2439,7 +2439,7 @@ mod tests {
             tip(&row).contains("getaddrinfo ENOTFOUND") && tip(&row).contains("network timeout")
         );
         let page = fx.page();
-        assert_eq!(page.hero.tone, hm_core::types::StatusHealthKind::Warn);
+        assert_eq!(page.hero.tone, hm_contract::types::StatusHealthKind::Warn);
         assert!(!render(&page.hero.lead).contains("getaddrinfo"));
         // 只有一项失败也露出
         fx.db.related_error = None;
@@ -2647,7 +2647,7 @@ mod tests {
         let mut fx = Fx::healthy();
         fx.hs.hs_window.as_mut().expect("基态有窗口").mode = Some(HsWindowMode::Fullscreen);
         let page = fx.page();
-        assert_eq!(page.hero.tone, hm_core::types::StatusHealthKind::Err);
+        assert_eq!(page.hero.tone, hm_contract::types::StatusHealthKind::Err);
         assert!(page.hero.fixes.is_empty());
         assert!(page.footer_tip, "独占全屏时页脚提示露出");
         // 日志配置写失败：行上两个动作，没有对应设置行 → 不补「去设置」
@@ -2710,7 +2710,7 @@ mod tests {
         fx.game.local_unresolved = Some(true);
         let vm = fx.vm();
         let page = vm.page;
-        assert_eq!(page.hero.tone, hm_core::types::StatusHealthKind::Warn);
+        assert_eq!(page.hero.tone, hm_contract::types::StatusHealthKind::Warn);
         assert_eq!(
             render(&page.hero.lead),
             "status.hero.errRow|row=status.localUnresolved,reason=overlay.localUnresolved"
@@ -2878,7 +2878,7 @@ mod tests {
             labels(&row.actions),
             vec![(StatusActionKind::RepickHsPath, "act.repick", None)]
         );
-        assert_eq!(page.hero.tone, hm_core::types::StatusHealthKind::Warn);
+        assert_eq!(page.hero.tone, hm_contract::types::StatusHealthKind::Warn);
         assert_eq!(
             render(&page.hero.lead),
             format!("status.hero.errRow|row=status.hsPath,reason={want}")
@@ -2905,7 +2905,7 @@ mod tests {
         let vm = fx.vm();
         let onboarding = vm.onboarding;
         let page = vm.page;
-        assert_eq!(page.hero.tone, hm_core::types::StatusHealthKind::Err);
+        assert_eq!(page.hero.tone, hm_contract::types::StatusHealthKind::Err);
         assert_eq!(
             render(&page.hero.lead),
             format!("status.hero.journey|n={}", onboarding.ready)
@@ -3285,7 +3285,7 @@ mod tests {
         }
     }
 
-    /// MB 数走 JS `toFixed(1)` 口径（`hm_core::jsfmt::js_to_fixed`，逐值用例在 hm-contract `jsfmt::tests`）：
+    /// MB 数走 JS `toFixed(1)` 口径（`hm_contract::jsfmt::js_to_fixed`，逐值用例在 hm-contract `jsfmt::tests`）：
     /// 精确展开后恰好一半取大（Rust `{:.1}` 取偶）。
     #[test]
     fn mb_text_rounds_like_to_fixed() {
