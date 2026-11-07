@@ -33,12 +33,13 @@ use hm_data::archetypes::draft::{
 };
 use hm_data::archetypes::matrix::{ArchetypeLibraryInfo, ArchetypeMatrix};
 use hm_data::archetypes::refresh::{core_card_candidates, CoreCardCandidate};
+use hm_data::data_files::JsonFile;
 use hm_data::fs::restore::ARCHETYPE_REJUDGE_MARKER_FILE;
 use hm_data::fs::{write_json_atomic, AtomicWriteOptions};
 use hm_data::matches::filter::MatchFilter;
 use hm_data::matches::ArchetypeRejudge;
 
-use super::{read_json_flagged, read_text_lossy, StorePaths, Stores};
+use super::{StorePaths, Stores};
 
 /// 刷新草稿里每个云端原型最多取几张核心卡候选（与旧 `npm run refresh-archetypes` 相同）。
 const DRAFT_CORE_LIMIT: usize = 8;
@@ -47,20 +48,23 @@ const DRAFT_CORE_MIN_PER_GAME: f64 = 0.5;
 
 /* ───────────────────────── 装配 ───────────────────────── */
 
+/// 读一个 JSON 文件；读不了、不是合法 JSON 都按缺失处理（`read_json` 已各记一条 warn）。
 fn read_json(path: &Path) -> Option<Value> {
-    read_json_flagged(path).0
+    hm_data::data_files::read_json(path).value
 }
 
 /// 候选原型库文件（用户目录 → 随包；应用内刷新生成的旧文件不遮住更新的内置库）。
 fn archetype_sources(paths: &StorePaths) -> Vec<(ArchetypeOrigin, Value)> {
-    archetype_sources_flagged(paths).0
+    archetype_sources_read(paths).0
 }
 
-/// 同 [`archetype_sources`]，另返回用户目录那一份是否有损读入（IR-C-06）。
-fn archetype_sources_flagged(paths: &StorePaths) -> (Vec<(ArchetypeOrigin, Value)>, bool) {
-    let (user, user_lossy) = read_json_flagged(&paths.user_data.join(LIBRARY_FILE));
-    let sources = order_archetype_sources(user, read_json(&paths.bundled_data.join(LIBRARY_FILE)));
-    (sources, user_lossy)
+/// 同 [`archetype_sources`]，另带回用户目录那一份的读盘结论（读不了、不是合法 JSON、有损读；其中的 `value`
+/// 已移进候选）。
+fn archetype_sources_read(paths: &StorePaths) -> (Vec<(ArchetypeOrigin, Value)>, JsonFile) {
+    let mut user = hm_data::data_files::read_json(&paths.user_data.join(LIBRARY_FILE));
+    let bundled = read_json(&paths.bundled_data.join(LIBRARY_FILE));
+    let sources = order_archetype_sources(user.value.take(), bundled);
+    (sources, user)
 }
 
 /// 把候选装进一个原型库并标注来源；返回生效的那份原文（刷新以它为底）。
@@ -73,12 +77,13 @@ fn load_sources_into(db: &mut ArchetypeDb, sources: &[(ArchetypeOrigin, Value)])
     picked.map(|(_, v)| v.clone())
 }
 
-/// `Stores::open` 第 8 步：装配原型库（读盘在这里，进锁之前）；另返回用户目录那一份是否有损读入。
-pub(super) fn load_archetype_db(paths: &StorePaths) -> (ArchetypeDb, bool) {
-    let (sources, user_lossy) = archetype_sources_flagged(paths);
+/// `Stores::open` 第 8 步：装配原型库（读盘在这里，进锁之前）；另带回用户目录那一份的读盘结论，
+/// 读不了 / 不是合法 JSON / 有损读都要挂存档问题。
+pub(super) fn load_archetype_db(paths: &StorePaths) -> (ArchetypeDb, JsonFile) {
+    let (sources, user) = archetype_sources_read(paths);
     let mut db = ArchetypeDb::new();
     let _ = load_sources_into(&mut db, &sources);
-    (db, user_lossy)
+    (db, user)
 }
 
 /// 当前生效的原型库原文（刷新草稿的底稿）；一个可用的都没有时 `None`。
@@ -460,8 +465,18 @@ pub fn refresh_archetypes_draft(stores: &Stores, now_ms: i64) -> ArchetypeRefres
 pub fn apply_archetypes_draft(stores: &Stores, draft_id: &str) -> ArchetypeRefreshReply {
     let dir = &stores.paths.user_data;
     let draft_path = dir.join(DRAFT_FILE);
-    let Some(draft) = read_text_lossy(&draft_path)
-        .and_then(|t| serde_json::from_str::<ArchetypeRefreshDraft>(&t).ok())
+    let draft_text = match hm_data::data_files::read_text(&draft_path) {
+        Ok(read) => read.map(|read| read.text),
+        Err(e) => {
+            tracing::warn!(
+                "[stores] {} 读取失败，按缺失处理：{e}",
+                draft_path.display()
+            );
+            None
+        }
+    };
+    let Some(draft) =
+        draft_text.and_then(|t| serde_json::from_str::<ArchetypeRefreshDraft>(&t).ok())
     else {
         return fail("noDraft");
     };

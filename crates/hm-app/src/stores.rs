@@ -622,28 +622,6 @@ pub struct Stores {
     arena_builds_locked: std::sync::atomic::AtomicU64,
 }
 
-/// 用户可编辑 / 可被截断的文本文件（读法见 [`hm_data::data_files`]：字节读 + 退避重试 + 有损解码，B4-13）。
-///
-/// 读不了（被占用、无权限、是目录）只记一条 warn、按缺失处理；要把读失败报出来的调用方直接用
-/// [`hm_data::data_files::read_text`]。
-pub(crate) fn read_text_lossy(path: &Path) -> Option<String> {
-    match hm_data::data_files::read_text(path) {
-        Ok(read) => read.map(|read| read.text),
-        Err(e) => {
-            tracing::warn!("[stores] {} 读取失败，按缺失处理：{e}", path.display());
-            None
-        }
-    }
-}
-
-/// 读一个 JSON 文件（[`hm_data::data_files::read_json`]）；第二个值是有没有按有损解码读入（IR-C-06）。
-/// 读不了、不是合法 JSON 都按缺失处理（`read_json` 已各记一条 warn）；要把这两种报出来的调用方直接用
-/// `read_json`。
-pub(crate) fn read_json_flagged(path: &Path) -> (Option<Value>, bool) {
-    let read = hm_data::data_files::read_json(path);
-    (read.value, read.lossy)
-}
-
 /// 用户侧衍生关系缓存：`<userData>/cards/related-cards.json`（TS `relatedCardsJsonPaths(..)[0]`，
 /// 也是 `refresh-related` 的落盘处，R2）。
 pub(crate) fn user_related_file(paths: &StorePaths) -> PathBuf {
@@ -919,9 +897,14 @@ impl Stores {
         );
 
         // 8. 对手原型库（WP-4A：来源标注 + 应用内刷新生成的旧文件不遮住更新的内置库）；
-        // IR-C-06：用户目录的 archetypes.json 有损读（非 UTF-8）挂一条 store issue
-        let (archetypes, archetypes_lossy) = archetype_ops::load_archetype_db(&paths);
-        issue_board.note_config_read("archetypes.json", archetypes_lossy, None, None);
+        // 用户目录的 archetypes.json 读不了、不是合法 JSON 或有损读（非 UTF-8）都挂一条 store issue
+        let (archetypes, archetypes_read) = archetype_ops::load_archetype_db(&paths);
+        issue_board.note_config_read(
+            "archetypes.json",
+            archetypes_read.lossy,
+            archetypes_read.invalid.as_deref(),
+            archetypes_read.error.as_ref(),
+        );
 
         // 9. 云统计：内置端点 + Firestone 解包 + 用户覆盖文件，逐字段校验
         let (applied, base) =
@@ -3866,13 +3849,14 @@ exports.RELATED_CARDS_DATA = {
     fn unreadable_user_config_file_is_reported_as_a_store_issue() {
         use hm_core::types::{StoreIssueKind, StoreKind};
         use hm_data::cloud::endpoints::CLOUD_ENDPOINTS_FILE;
+        let files = ["meta-stats.json", CLOUD_ENDPOINTS_FILE, "archetypes.json"];
         let dir = tempfile::tempdir().expect("临时目录");
-        for file in ["meta-stats.json", CLOUD_ENDPOINTS_FILE] {
+        for file in files {
             std::fs::create_dir(dir.path().join(file)).expect("占位目录");
         }
         let s = open(dir.path());
         let issues = s.store_issues();
-        for file in ["meta-stats.json", CLOUD_ENDPOINTS_FILE] {
+        for file in files {
             let issue = issues
                 .iter()
                 .find(|i| {
@@ -3885,7 +3869,7 @@ exports.RELATED_CARDS_DATA = {
             assert_eq!(issue.kind, StoreIssueKind::ReadError, "{file}");
         }
         drop(s);
-        for file in ["meta-stats.json", CLOUD_ENDPOINTS_FILE] {
+        for file in files {
             std::fs::remove_dir(dir.path().join(file)).expect("移除占位");
         }
         let s = open(dir.path());
@@ -3910,9 +3894,10 @@ exports.RELATED_CARDS_DATA = {
             b"{\"n\":\"\xd5\xc5\"",
         )
         .expect("写坏");
+        std::fs::write(dir.path().join("archetypes.json"), "{\"archetypes\":[").expect("写坏");
         let s = open(dir.path());
         let issues = s.store_issues();
-        for file in ["meta-stats.json", CLOUD_ENDPOINTS_FILE] {
+        for file in ["meta-stats.json", CLOUD_ENDPOINTS_FILE, "archetypes.json"] {
             let mine: Vec<_> = issues
                 .iter()
                 .filter(|i| {
@@ -3931,6 +3916,7 @@ exports.RELATED_CARDS_DATA = {
         drop(s);
         std::fs::write(dir.path().join("meta-stats.json"), "{}").expect("改好");
         std::fs::write(dir.path().join(CLOUD_ENDPOINTS_FILE), "{}").expect("改好");
+        std::fs::write(dir.path().join("archetypes.json"), "{}").expect("改好");
         let s = open(dir.path());
         assert!(
             s.store_issues()
