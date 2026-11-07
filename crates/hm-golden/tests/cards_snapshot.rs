@@ -42,24 +42,24 @@ fn sample_fixture() -> Value {
     serde_json::from_str(&text).expect("解析 snapshot-zhCN-sample.json 失败")
 }
 
-/// 解压并解码随包快照；文件缺失即失败（C3-01）。
+/// 解压并解码随包快照（`data/cards-snapshot-zhCN.json.gz`）；文件缺失即失败（C3-01）。
 fn bundled_snapshot() -> snapshot::CardsSnapshot {
     let path = repo_root().join("data").join("cards-snapshot-zhCN.json.gz");
-    read_snapshot(path)
+    hm_golden::require_file(&path);
+    hm_golden::cards_fixture::read_snapshot(&path).unwrap_or_else(|e| panic!("读随包快照失败：{e}"))
 }
 
-fn read_snapshot(path: PathBuf) -> snapshot::CardsSnapshot {
+/// 解压并解码固定历史快照（[`hm_golden::replay_snapshot`]）；文件缺失即失败（C3-01）。
+fn historical_snapshot() -> snapshot::CardsSnapshot {
+    let path = hm_golden::replay_snapshot();
     hm_golden::require_file(&path);
-    let gz = std::fs::read(&path).expect("读随包快照失败");
-    let plain = hm_data::net::http_client::gunzip_limited(&gz, 64 * 1024 * 1024)
-        .expect("gunzip 随包快照失败");
-    let text = String::from_utf8(plain).expect("快照不是合法 UTF-8");
-    snapshot::decode_cards_snapshot(&text).expect("decode_cards_snapshot 拒绝了随包快照")
+    hm_golden::cards_fixture::read_snapshot(&path)
+        .unwrap_or_else(|e| panic!("读固定历史快照失败：{e}"))
 }
 
 #[test]
 fn replay_snapshot_header_matches_fixture() {
-    let snap = read_snapshot(hm_golden::replay_snapshot());
+    let snap = historical_snapshot();
     let fixture = sample_fixture();
     assert_eq!(snap.v, snapshot::CARDS_SNAPSHOT_VERSION);
     assert_eq!(snap.locale, fixture["locale"].as_str().expect("locale"));
@@ -80,7 +80,7 @@ fn replay_snapshot_header_matches_fixture() {
 /// 改动任一字节都要在这里红。
 #[test]
 fn replay_snapshot_build_matches_manifest() {
-    let snap = read_snapshot(hm_golden::replay_snapshot());
+    let snap = historical_snapshot();
     let path = hm_golden::require_golden().join("MANIFEST.json");
     hm_golden::require_file(&path);
     let manifest: Value =
@@ -106,7 +106,7 @@ fn replay_snapshot_build_matches_manifest() {
 
 #[test]
 fn fifty_sampled_cards_match_ts_trimming() {
-    let snap = read_snapshot(hm_golden::replay_snapshot());
+    let snap = historical_snapshot();
     let fixture = sample_fixture();
     let want_cards = fixture["cards"].as_array().expect("cards");
     assert_eq!(want_cards.len(), 50, "夹具应抽 50 张卡");
@@ -116,7 +116,7 @@ fn fifty_sampled_cards_match_ts_trimming() {
         let id = want["id"].as_str().expect("id");
         let card = by_id
             .get(id)
-            .unwrap_or_else(|| panic!("随包快照里没有 {id}：夹具与快照不同版本"));
+            .unwrap_or_else(|| panic!("固定历史快照里没有 {id}：夹具与快照不同版本"));
         let got = serde_json::to_value(card).expect("序列化 CardDataWire 失败");
         assert!(
             hm_golden::json_eq_canonical(&got, want),
@@ -139,7 +139,7 @@ fn every_snapshot_card_passes_deep_validation() {
 
 #[test]
 fn cards_db_built_from_snapshot_serves_lookups() {
-    let snap = read_snapshot(hm_golden::replay_snapshot());
+    let snap = historical_snapshot();
     let fixture = sample_fixture();
     let dir = std::env::temp_dir().join(format!("hm-golden-cards-{}", std::process::id()));
     std::fs::create_dir_all(&dir).expect("mkdir");

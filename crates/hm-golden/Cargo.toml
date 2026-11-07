@@ -20,7 +20,9 @@ hm-core = { path = "../hm-core" }
 hm-data = { path = "../hm-data" }
 serde_json.workspace = true
 indexmap.workspace = true
-# 随包卡库快照是 gzip（`data/cards-snapshot-*.json.gz`）；金标重放要按原样读它。
+# gzip：金标用例 `*.gz` 的读写（`lib.rs` 读用例文本 / 定标写回）；`FixtureCardsDb::from_snapshot` 解压卡库快照
+# （对拍读随包 `data/cards-snapshot-zhCN.json.gz`，金标重放读固定历史 `fixtures/golden/cards/cards-snapshot-255026.json.gz`）；
+# `tests/rule_tables.rs` 读随包 enUS 快照。
 flate2.workspace = true
 
 [dev-dependencies]

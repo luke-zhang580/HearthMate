@@ -297,12 +297,18 @@ impl FixtureCardsDb {
     }
 }
 
-/// 用 **hm-data 的生产卡库**读同一份随包快照（`meta.cardsDb == "snapshot"` 的另一条路）。
+/// 用 **hm-data 的生产卡库**读 `snapshot_path` 这份卡库快照建库。只认路径，不分随包与固定历史：
+/// [`bundled_production_db`] 与 `tests/rule_tables.rs` 喂随包 `data/cards-snapshot-{zhCN,enUS}.json.gz`，
+/// `tests/cards_db_parity.rs::production_db_replays_bg_golden` 喂固定历史快照
+/// （[`crate::replay_snapshot`]，`meta.cardsDb == "snapshot"` 的另一条路）。
 ///
 /// [`FixtureCardsDb`] 只照搬了 tracker / 战棋用得到的那一面；`hm_data::cards::CardsDb`
-/// 是完整实现（磁盘缓存、build 探测、系列派生、Firestone 解包…）。两者喂同一份
+/// 是完整实现（磁盘缓存、build 探测、系列派生、Firestone 解包…）。两者喂同一份随包
 /// `data/cards-snapshot-zhCN.json.gz` 之后，在 `hm_core::CardsDb` 这个面上必须逐条一致
 /// —— `tests/cards_db_parity.rs` 就是这条口径锁：夹具若被简化过头，那条测试先红。
+///
+/// 机制补充表不在这里叠：`load_from_array_with_build` 与生产加载走同一条 `mechanics::apply`，
+/// 按快照的 build 取事实——对拍测的因此是生产路径，而不是本函数自己的叠法。
 ///
 /// `cache_dir` 给一个空目录即可：生产库构造时会去读 `card-sets-v1.json`，读不到就回落
 /// 内置 `STANDARD_SETS`，夹具直接引用同一常量。
@@ -321,9 +327,7 @@ pub fn production_snapshot_db(
         cache_dir.to_path_buf(),
         hm_data::cards::db::CardsDbOptions::default(),
     );
-    let mut cards = snap.cards;
-    hm_data::cards::mechanics::supplement(&mut cards, Some(snap.build));
-    db.load_from_array_with_build(cards, Some(snap.build));
+    db.load_from_array_with_build(snap.cards, Some(snap.build));
     Ok(db)
 }
 

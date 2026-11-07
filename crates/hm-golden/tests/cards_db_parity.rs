@@ -156,7 +156,7 @@ fn bg_minion_pool_is_identical() {
 #[test]
 fn production_db_replays_bg_golden() {
     let _ = require_golden();
-    require_file(&snapshot_file());
+    require_file(&hm_golden::replay_snapshot());
     let cases = snapshot_cases(true);
     let picked = sample(&cases, SAMPLE);
     assert!(!picked.is_empty(), "没有可用的快照 bg case");
