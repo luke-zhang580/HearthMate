@@ -648,7 +648,7 @@ fn b1_03_reconnect_after_leaving_gameplay_restores_snapshot() {
                     from,
                     synthesized_snapshot,
                     ..
-                } if from == "CREATED" => Some(*synthesized_snapshot == Some(true)),
+                } if from == "CREATED" => Some(*synthesized_snapshot),
                 _ => None,
             })
             .collect();
@@ -712,7 +712,7 @@ fn ir_a_03_reconnect_after_leave_keeps_hand_enter_turn_and_countered_plays() {
         e,
         PowerEvent::Zone {
             entity_id: 20,
-            synthesized_snapshot: Some(true),
+            synthesized_snapshot: true,
             ..
         }
     )));
@@ -1349,7 +1349,7 @@ fn b2_16_identity_change_in_my_deck_taints_model() {
         e,
         PowerEvent::Zone {
             entity_id: 10,
-            identity_changed: Some(true),
+            identity_changed: true,
             ..
         }
     )));
@@ -1938,8 +1938,8 @@ fn f1_01_old_god_progress_uses_payment_and_summon_events() {
         e,
         PowerEvent::Zone {
             entity_id: 40,
-            synthesized_snapshot: Some(true),
-            deathrattle: Some(true),
+            synthesized_snapshot: true,
+            deathrattle: true,
             ..
         }
     )));

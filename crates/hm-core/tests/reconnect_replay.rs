@@ -181,7 +181,7 @@ fn snap_entities(entities: &str) -> Vec<PowerEvent> {
         matches!(
             e,
             PowerEvent::Zone {
-                synthesized_snapshot: Some(true),
+                synthesized_snapshot: true,
                 ..
             }
         )

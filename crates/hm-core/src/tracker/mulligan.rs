@@ -83,8 +83,7 @@ impl MulliganCapture {
                 synthesized_snapshot,
                 ..
             } => {
-                if *controller != my_player_id || self.frozen || *synthesized_snapshot == Some(true)
-                {
+                if *controller != my_player_id || self.frozen || *synthesized_snapshot {
                     return;
                 }
                 self.on_zone(
@@ -498,7 +497,7 @@ mod tests {
                 e,
                 PowerEvent::Zone {
                     entity_id: 41,
-                    synthesized_snapshot: Some(true),
+                    synthesized_snapshot: true,
                     setup_phase: false,
                     during_mulligan: false,
                     ..

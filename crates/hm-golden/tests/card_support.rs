@@ -154,7 +154,7 @@ fn nested_case(actor: i64, moves: bool, side: i64, cost: i64, mode: i64) {
     }
     ev.extend(run!(p, t, 1; "."));
     eq!(if side == 1 { t.cs.my_spell_mana } else { t.cs.opp_spell_mana } => if mode >= 3 { 0 } else { cost }, "{side}/{cost}/{mode}");
-    eq!(ev.iter().filter_map(|e| match e { E::Zone { entity_id: 40, to, secret_triggered_in_play: flag, .. } if to == "PLAY" => Some(*flag), _ => None }).collect::<Vec<_>>() => vec![Some(true)]);
+    eq!(ev.iter().filter_map(|e| match e { E::Zone { entity_id: 40, to, secret_triggered_in_play: flag, .. } if to == "PLAY" => Some(*flag), _ => None }).collect::<Vec<_>>() => vec![true]);
 }
 
 #[test]

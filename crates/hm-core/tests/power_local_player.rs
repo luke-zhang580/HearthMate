@@ -168,7 +168,7 @@ fn nested_secret_trigger_marks_the_pending_play() {
         "D 10:00:00.0000000 GameState.DebugPrintPower() - TAG_CHANGE Entity=GameEntity tag=STEP value=MAIN_READY",
     ];
     let events = run(&[HEAD, META, NAMES, mulligan_done, play]);
-    let flags: Vec<(String, Option<bool>, bool)> = events
+    let flags: Vec<(String, bool, bool)> = events
         .iter()
         .filter_map(|e| match e {
             PowerEvent::Zone {
@@ -183,7 +183,7 @@ fn nested_secret_trigger_marks_the_pending_play() {
         .collect();
     assert_eq!(
         flags,
-        vec![("PLAY".to_string(), Some(true), true)],
+        vec![("PLAY".to_string(), true, true)],
         "挂起的打出带奥秘已响应标记"
     );
 }

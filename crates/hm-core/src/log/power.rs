@@ -3684,19 +3684,14 @@ impl PowerLogParser {
             creator_card_id,
             creator_dbf_id,
             from_controller: from_controller.filter(|fc| *fc != 0 && *fc != controller),
-            secret_triggered: Some(secret_triggered),
-            dormant: Some(self.tag_of(id, "DORMANT") == Some("1")),
-            deathrattle: Some(self.tag_of(id, "DEATHRATTLE") == Some("1")),
-            reborn: Some(self.tag_of(id, "REBORN") == Some("1")),
+            secret_triggered,
+            dormant: self.tag_of(id, "DORMANT") == Some("1"),
+            deathrattle: self.tag_of(id, "DEATHRATTLE") == Some("1"),
+            reborn: self.tag_of(id, "REBORN") == Some("1"),
             card_type: self.tag_opt(id, "CARDTYPE"),
-            identity_changed: if identity_changed { Some(true) } else { None },
-            synthesized_snapshot: if synthesized_snapshot {
-                Some(true)
-            } else {
-                None
-            },
-            secret_triggered_in_play: std::mem::take(&mut self.emit_secret_triggered_in_play)
-                .then_some(true),
+            identity_changed,
+            synthesized_snapshot,
+            secret_triggered_in_play: std::mem::take(&mut self.emit_secret_triggered_in_play),
             block_ctx,
         };
         self.emit(ev);
@@ -5537,7 +5532,7 @@ mod tests {
         assert!(matches!(
             zone.map(|i| &events[i]),
             Some(PowerEvent::Zone {
-                secret_triggered_in_play: Some(true),
+                secret_triggered_in_play: true,
                 ..
             })
         ));

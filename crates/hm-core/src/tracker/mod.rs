@@ -2360,7 +2360,7 @@ Player EntityID=3 PlayerID=2 GameAccountId=[hi=1 lo=3]
                 matches!(
                     e,
                     PowerEvent::Zone {
-                        synthesized_snapshot: Some(true),
+                        synthesized_snapshot: true,
                         ..
                     }
                 )

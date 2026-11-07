@@ -66,14 +66,14 @@ pub struct ZoneEv<'a> {
     pub creator_card_id: Option<&'a str>,
     pub creator_dbf_id: Option<i64>,
     pub from_controller: Option<i64>,
-    pub secret_triggered: Option<bool>,
-    pub dormant: Option<bool>,
-    pub deathrattle: Option<bool>,
-    pub reborn: Option<bool>,
+    pub secret_triggered: bool,
+    pub dormant: bool,
+    pub deathrattle: bool,
+    pub reborn: bool,
     pub card_type: Option<&'a str>,
-    pub identity_changed: Option<bool>,
-    pub synthesized_snapshot: Option<bool>,
-    pub secret_triggered_in_play: Option<bool>,
+    pub identity_changed: bool,
+    pub synthesized_snapshot: bool,
+    pub secret_triggered_in_play: bool,
     /// 解析器附带的块上下文（区移动只由解析器产生，恒有）。
     pub block_ctx: &'a ZoneBlockCtx,
 }
@@ -574,7 +574,7 @@ impl Tracker {
             self.cs.opp_hand_cost_unknown.shift_remove(&ev.entity_id);
             return;
         }
-        if ev.synthesized_snapshot == Some(true)
+        if ev.synthesized_snapshot
             && !self.bg.bg_mode
             && ev.controller > 0
             && ev.controller != self.cs.my_player_id
@@ -590,10 +590,10 @@ impl Tracker {
         // 移动前的控制者：换控+换区同块发生时与 controller 不同
         let from_ctrl = ev.from_controller.unwrap_or(ev.controller);
         let from_mine = from_ctrl == self.cs.my_player_id;
-        if ev.identity_changed == Some(true) {
+        if ev.identity_changed {
             self.forget_changed_identity(ev.entity_id, Some(from_mine), ev.from == "DECK");
         }
-        if ev.synthesized_snapshot == Some(true) && ev.from == "CREATED" {
+        if ev.synthesized_snapshot && ev.from == "CREATED" {
             self.forget_snapshot_redefined_state(ev.entity_id, ev.card_id);
         }
         if !matches!(ev.to, "HAND" | "PLAY") {
@@ -677,7 +677,7 @@ impl Tracker {
             && ev.from != "DECK"
             && !ev.setup_phase
             && !ev.during_mulligan
-            && ev.synthesized_snapshot != Some(true)
+            && !ev.synthesized_snapshot
             && ev.controller > 0
             && self.shuffle_counts_once(&ev)
         {
@@ -695,7 +695,7 @@ impl Tracker {
         }
         if ev.from == "DECK" && ev.to == "HAND" && !self.bg.bg_mode {
             self.cs.entity_drawers.shift_remove(&ev.entity_id);
-            if !ev.setup_phase && !ev.during_mulligan && ev.synthesized_snapshot != Some(true) {
+            if !ev.setup_phase && !ev.during_mulligan && !ev.synthesized_snapshot {
                 if let Some(source) = &ev.block_ctx.draw_source_card_id {
                     self.cs.entity_drawers.insert(ev.entity_id, source.clone());
                 }
@@ -997,7 +997,7 @@ impl Tracker {
     ///
     /// 隐藏实体按已知来源补出卡号时返回补出的卡号，这次区移动之后的步骤都按它走。
     fn apply_reconnect_replay(&mut self, ev: &ZoneEv<'_>, mine: bool) -> Option<String> {
-        if ev.synthesized_snapshot != Some(true) {
+        if !ev.synthesized_snapshot {
             if !self.cs.reconnect_board_replay.is_idle() {
                 self.finish_reconnect_board_replay();
             }
@@ -2498,7 +2498,7 @@ impl Tracker {
         if self.bg.bg_mode {
             return;
         }
-        if ev.identity_changed == Some(true) || (ev.from == "HAND" && ev.to != "HAND") {
+        if ev.identity_changed || (ev.from == "HAND" && ev.to != "HAND") {
             self.cs.conflux_hand_guess.shift_remove(&ev.entity_id);
         }
         let Some(creator) = ev
@@ -3172,7 +3172,7 @@ impl Tracker {
         // 我方把牌洗进对手牌库（L3）
         if !ev.card_id.is_empty()
             && !ev.setup_phase
-            && ev.synthesized_snapshot != Some(true)
+            && !ev.synthesized_snapshot
             && self.cs.my_player_id > 0
             && ev.controller != self.cs.my_player_id
         {
@@ -3206,7 +3206,7 @@ impl Tracker {
             self.settle_deck_exit(ev.entity_id, pending.mine, ev.card_id);
         }
         if ev.from == "CREATED"
-            && ev.synthesized_snapshot == Some(true)
+            && ev.synthesized_snapshot
             && ev.creator_card_id.is_none()
             && ev.creator_dbf_id.is_none()
             && !self.deck_origins(to_mine).contains_key(&ev.entity_id)
@@ -3226,7 +3226,7 @@ impl Tracker {
             && !ev.setup_phase
             && !ev.during_mulligan
             && !self.deck_origins(to_mine).contains_key(&ev.entity_id)
-            && (ev.synthesized_snapshot != Some(true)
+            && (!ev.synthesized_snapshot
                 || ev.creator_card_id.is_some()
                 || ev.creator_dbf_id.is_some())
         {
@@ -3235,7 +3235,7 @@ impl Tracker {
         if az_copy {
             self.deck_generated_mut(to_mine).insert(ev.entity_id);
         }
-        let snapshot_create = ev.from == "CREATED" && ev.synthesized_snapshot == Some(true);
+        let snapshot_create = ev.from == "CREATED" && ev.synthesized_snapshot;
         self.record_deck_entry(ev.entity_id, ev.card_id, snapshot_create, to_mine);
     }
 
@@ -3446,8 +3446,8 @@ impl Tracker {
         if ev.to == "HAND" {
             self.cs.my_hand.insert(ev.entity_id, ev.card_id.to_owned());
             // 重连快照重放的是已在手的牌：已有入手回合就保留（CR-45）
-            let keep_enter_turn = ev.synthesized_snapshot == Some(true)
-                && self.cs.my_hand_enter_turn.contains_key(&ev.entity_id);
+            let keep_enter_turn =
+                ev.synthesized_snapshot && self.cs.my_hand_enter_turn.contains_key(&ev.entity_id);
             if !keep_enter_turn {
                 self.cs.my_hand_enter_turn.insert(
                     ev.entity_id,
@@ -3461,11 +3461,7 @@ impl Tracker {
             self.touch_held_oracle(ev.entity_id, ev.card_id, ev.from != "HAND");
         }
         // 我方手牌「获得」跟踪
-        if ev.to == "HAND"
-            && !ev.card_id.is_empty()
-            && ev.synthesized_snapshot == Some(true)
-            && !az_copy
-        {
+        if ev.to == "HAND" && !ev.card_id.is_empty() && ev.synthesized_snapshot && !az_copy {
             let replayed = self
                 .cs
                 .reconnect_my_hand_gained_replay
@@ -3581,7 +3577,7 @@ impl Tracker {
                 // PLAY 块内已有奥秘 TRIGGER（法术反制等）：这次打出被奥秘响应了，
                 // 不再按「已打出 / 已施放」排除其它奥秘（CR-46）。
                 // 奥秘在其控制者（对手）回合不触发：打出类排除只在「我方发起且我方回合」生效（B2-01）
-                if ev.secret_triggered_in_play != Some(true) && self.cs.game.my_turn {
+                if !ev.secret_triggered_in_play && self.cs.game.my_turn {
                     let play = (observation.clone(), ev.block_ctx.block_seq);
                     self.fire_secret_trigger_for_play(
                         SecretTrigger::CardPlayed,
@@ -3590,7 +3586,7 @@ impl Tracker {
                         spell.then(|| play.clone()),
                     );
                     // 休眠入场不触发点名系奥秘
-                    if card_type.as_deref() == Some("MINION") && ev.dormant != Some(true) {
+                    if card_type.as_deref() == Some("MINION") && !ev.dormant {
                         self.fire_secret_trigger(SecretTrigger::MinionPlayed, None, None);
                     } else if card_type.as_deref() == Some("SPELL") {
                         // SPELL_PLAYED describes the attempted play (it includes
@@ -3656,7 +3652,7 @@ impl Tracker {
                         .as_ref()
                         .is_some_and(|m| m.iter().any(|x| x == "DEATHRATTLE" || x == "REBORN"))
                 });
-                let dr = if ev.deathrattle == Some(true) || ev.reborn == Some(true) {
+                let dr = if ev.deathrattle || ev.reborn {
                     Some(true)
                 } else {
                     db_occupies
@@ -3743,7 +3739,7 @@ impl Tracker {
             && ev.from != "PLAY"
             && !ev.card_id.is_empty()
             && !ev.setup_phase
-            && ev.synthesized_snapshot != Some(true)
+            && !ev.synthesized_snapshot
             && !self.bg.bg_mode
         {
             let t = self.zone_card_type(ev);
@@ -3786,7 +3782,7 @@ impl Tracker {
             && ev.from == "CREATED"
             && ev.setup_phase
             && !ev.during_mulligan
-            && ev.synthesized_snapshot != Some(true)
+            && !ev.synthesized_snapshot
             && (ev.card_id.is_empty() || is_the_coin(ev.card_id))
             && ev.creator_card_id.is_none()
             && ev.creator_dbf_id.is_none()
@@ -3978,9 +3974,7 @@ impl Tracker {
         {
             // 对手奥秘以明牌入区（FULL_ENTITY 带 CardID：我方无面谜团分给对手的那张、
             // Product 9 重施的已揭示奥秘等，B2-12）：照样计数，按已知奥秘展示、不参与候选推断
-            if ev.synthesized_snapshot != Some(true)
-                || !self.cs.active_secrets.contains_key(&ev.entity_id)
-            {
+            if !ev.synthesized_snapshot || !self.cs.active_secrets.contains_key(&ev.entity_id) {
                 self.cs.active_secrets.insert(ev.entity_id, IndexSet::new());
             }
             self.cs
@@ -3988,9 +3982,7 @@ impl Tracker {
                 .insert(ev.entity_id, ev.card_id.to_owned());
         } else if ev.to == "SECRET" && ev.card_id.is_empty() {
             // 对手侧盖下时无身份，只能先按奥秘收着；重连快照重放同一个奥秘不清掉已有排除（CR-45）
-            if ev.synthesized_snapshot != Some(true)
-                || !self.cs.active_secrets.contains_key(&ev.entity_id)
-            {
+            if !ev.synthesized_snapshot || !self.cs.active_secrets.contains_key(&ev.entity_id) {
                 self.cs.active_secrets.insert(ev.entity_id, IndexSet::new());
             }
             let creator = ev
@@ -4002,7 +3994,7 @@ impl Tracker {
             }
         } else if ev.from == "SECRET" && ev.to != "SECRET" {
             // 触发揭示（TRIGGER 块内离区）；我方奥秘的触发与对手奥秘的推断无关
-            if ev.secret_triggered == Some(true)
+            if ev.secret_triggered
                 && ev.from_controller.unwrap_or(ev.controller) != self.cs.my_player_id
             {
                 self.drop_responded_secret_elims();
@@ -4036,7 +4028,7 @@ impl Tracker {
     pub fn track_minions_in_play(&mut self, ev: &ZoneEv<'_>) {
         if ev.to == "PLAY" {
             // 值为 0 的 DAMAGE 不打印：实时入场没给就是没受伤；快照重新定义时没给是未知
-            if !self.bg.bg_mode && ev.from != "PLAY" && ev.synthesized_snapshot != Some(true) {
+            if !self.bg.bg_mode && ev.from != "PLAY" && !ev.synthesized_snapshot {
                 board_entity_state(&mut self.cs.board, ev.entity_id)
                     .damage
                     .get_or_insert(0);
@@ -4049,12 +4041,12 @@ impl Tracker {
                     if prev_seq.is_none()
                         && !self.bg.bg_mode
                         && !ev.setup_phase
-                        && ev.synthesized_snapshot != Some(true)
+                        && !ev.synthesized_snapshot
                     {
                         self.note_summoned(ev.controller, ev.card_id);
                         // HDT DeathrattleMinionsSummonedThisGameCounter @ 555499e：
                         // 活体 DEATHRATTLE 或卡库亡语均算；重连快照/重复进场由外层排除。
-                        let deathrattle = ev.deathrattle == Some(true)
+                        let deathrattle = ev.deathrattle
                             || self.cards.get_by_alias(ev.card_id).is_some_and(|c| {
                                 c.mechanics
                                     .as_ref()
@@ -4469,7 +4461,7 @@ impl Tracker {
 
     /// pipeline 6：武器 / 任务 / 地标 / 已识别的玩家附魔。
     pub fn track_effects_zone(&mut self, ev: &ZoneEv<'_>) {
-        if ev.synthesized_snapshot != Some(true) {
+        if !ev.synthesized_snapshot {
             self.cs.effect_damage_unlisted.shift_remove(&ev.entity_id);
         }
         // 离场：武器 / 地标离开 PLAY
@@ -4517,15 +4509,14 @@ impl Tracker {
                         card_id: ev.card_id.to_owned(),
                         controller: ev.controller,
                         kind,
-                        cooldown: (kind == EffectKind::Location
-                            && ev.synthesized_snapshot != Some(true))
-                        .then_some(0),
+                        cooldown: (kind == EffectKind::Location && !ev.synthesized_snapshot)
+                            .then_some(0),
                         ..EffectEntry::default()
                     },
                 );
             }
             // 值为 0 的 DAMAGE 不打印：快照重新定义的武器 / 地标没给 DAMAGE，已消耗的耐久是未知
-            if ev.synthesized_snapshot == Some(true)
+            if ev.synthesized_snapshot
                 && self
                     .cs
                     .effects
@@ -5951,7 +5942,7 @@ BLOCK_END",
                     e,
                     E::Zone {
                         entity_id: 70,
-                        identity_changed: Some(true),
+                        identity_changed: true,
                         ..
                     }
                 )
@@ -6106,7 +6097,7 @@ BLOCK_END",
             matches!(
                 e,
                 E::Zone {
-                    synthesized_snapshot: Some(true),
+                    synthesized_snapshot: true,
                     ..
                 }
             )

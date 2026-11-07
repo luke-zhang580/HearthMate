@@ -102,33 +102,29 @@ pub enum PowerEvent {
         /// 移动前的控制者（换控+换区同块发生时与 controller 不同，如「洗进对手牌库」）
         #[serde(default, skip_serializing_if = "Option::is_none")]
         from_controller: Option<i64>,
-        /// 本次离开 SECRET 区发生在该奥秘自己的 TRIGGER 块内（=触发揭示，非被摧毁）
-        #[serde(default, skip_serializing_if = "Option::is_none")]
-        secret_triggered: Option<bool>,
-        /// 实体带 DORMANT 标签（休眠入场不触发打出类奥秘）
-        #[serde(default, skip_serializing_if = "Option::is_none")]
-        dormant: Option<bool>,
-        /// 实体带 DEATHRATTLE 标签（含动态赋予的亡语；救赎/轮回条件用）
-        #[serde(default, skip_serializing_if = "Option::is_none")]
-        deathrattle: Option<bool>,
-        /// 实体带 REBORN 标签（复生占回腾出的格，与亡语同样阻断救赎/轮回排除）
-        #[serde(default, skip_serializing_if = "Option::is_none")]
-        reborn: Option<bool>,
+        /// 本次离开 SECRET 区发生在该奥秘自己的 TRIGGER 块内（=触发揭示，非被摧毁）。恒序列化。
+        secret_triggered: bool,
+        /// 实体带 DORMANT 标签（休眠入场不触发打出类奥秘）。恒序列化。
+        dormant: bool,
+        /// 实体带 DEATHRATTLE 标签（含动态赋予的亡语；救赎/轮回条件用）。恒序列化。
+        deathrattle: bool,
+        /// 实体带 REBORN 标签（复生占回腾出的格，与亡语同样阻断救赎/轮回排除）。恒序列化。
+        reborn: bool,
         /// 日志 CARDTYPE（未揭示时可能为 INVALID / 缺省）
         #[serde(default, skip_serializing_if = "Option::is_none")]
         card_type: Option<String>,
         /// CHANGE_ENTITY/TRANSFORMING_ENTITY 与本次区移动发生在同一定义块。
-        /// TS 声明为字面量 `true`，Rust 用 `Option<bool>`（只写 `Some(true)`）。
-        #[serde(default, skip_serializing_if = "Option::is_none")]
-        identity_changed: Option<bool>,
+        /// TS 声明为字面量 `true`：为假不序列化（与原先 `Option<bool>` 的 `None` 同形）。
+        #[serde(skip_serializing_if = "std::ops::Not::not")]
+        identity_changed: bool,
         /// 该 CREATED→zone 来自 synthesized game 的初始实体快照，而非实时生成。
-        /// TS 声明为字面量 `true`。
-        #[serde(default, skip_serializing_if = "Option::is_none")]
-        synthesized_snapshot: Option<bool>,
+        /// TS 声明为字面量 `true`：为假不序列化。
+        #[serde(skip_serializing_if = "std::ops::Not::not")]
+        synthesized_snapshot: bool,
         /// 这次打出的 PLAY 块内嵌套了奥秘的 TRIGGER（法术反制等先于延迟发出的 ZONE=PLAY 到达）：
-        /// 打出已被奥秘响应，不按「已施放 / 已打出」排除其它奥秘（CR-46）。只写 `Some(true)`。
-        #[serde(default, skip_serializing_if = "Option::is_none")]
-        secret_triggered_in_play: Option<bool>,
+        /// 打出已被奥秘响应，不按「已施放 / 已打出」排除其它奥秘（CR-46）。为假不序列化。
+        #[serde(skip_serializing_if = "std::ops::Not::not")]
+        secret_triggered_in_play: bool,
         /// 解析器附带的块上下文（块序号 / 发起方 / CREATOR 控制者 / 抽牌来源 / 打出目标 / 来源事实 /
         /// 打出目标实体 / 块发起实体，B2-07 / CR-50 / B2-06 / R20 / 第十二轮）。
         /// **只在进程内流转**：不序列化、不进 `events.jsonl` 金标。
@@ -821,13 +817,13 @@ mod tests {
         *creator_card_id = Some("CS2_032".into());
         *creator_dbf_id = Some(1004);
         *from_controller = Some(2);
-        *secret_triggered = Some(true);
-        *dormant = Some(false);
-        *deathrattle = Some(true);
-        *reborn = Some(false);
+        *secret_triggered = true;
+        *dormant = false;
+        *deathrattle = true;
+        *reborn = false;
         *card_type = Some("MINION".into());
-        *identity_changed = Some(true);
-        *synthesized_snapshot = Some(true);
+        *identity_changed = true;
+        *synthesized_snapshot = true;
         let back = serde_json::to_value(&ev).expect("序列化失败");
         let expected = serde_json::json!({
             "type":"zone","entityId":42,"cardId":"CS2_029","controller":1,

@@ -120,7 +120,7 @@ impl Tracker {
     /// 区移动里读块发起实体 / PLAY 目标实体（第 3 / 5 项）。在区移动流水线之后调用：对手手牌登记
     /// （`track_opp_hand_enter`）已经写好，这里只给它补身份。回溯的逆向区移动（GAME_RESET 块）不是效果，不读。
     pub(super) fn note_block_source_zone(&mut self, ev: &ZoneEv<'_>) {
-        if self.bg.bg_mode || ev.synthesized_snapshot == Some(true) {
+        if self.bg.bg_mode || ev.synthesized_snapshot {
             return;
         }
         let ctx = ev.block_ctx;

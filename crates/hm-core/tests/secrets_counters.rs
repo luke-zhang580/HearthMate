@@ -162,7 +162,7 @@ fn snap_entities(entities: &str) -> Vec<PowerEvent> {
         matches!(
             e,
             PowerEvent::Zone {
-                synthesized_snapshot: Some(true),
+                synthesized_snapshot: true,
                 ..
             }
         )
@@ -981,7 +981,7 @@ fn quest_log(trigger_entity: i64) -> Vec<String> {
     lines
 }
 
-fn play_flag(events: &[PowerEvent]) -> Option<bool> {
+fn play_flag(events: &[PowerEvent]) -> bool {
     events
         .iter()
         .find_map(|e| match e {
@@ -1000,7 +1000,7 @@ fn play_flag(events: &[PowerEvent]) -> Option<bool> {
 #[test]
 fn a1_05_own_quest_trigger_does_not_mark_the_play() {
     let events = parse(&quest_log(45));
-    assert_eq!(play_flag(&events), None);
+    assert!(!play_flag(&events));
     let mut t = started(vec![spell("FB", 13, "FIRE")], "HERO_01");
     t.feed_power_events(&events, false, true);
     assert!(
@@ -1014,7 +1014,7 @@ fn a1_05_own_quest_trigger_does_not_mark_the_play() {
 #[test]
 fn a1_05_opponent_secret_trigger_still_marks_the_play() {
     let events = parse(&quest_log(50));
-    assert_eq!(play_flag(&events), Some(true));
+    assert!(play_flag(&events));
 }
 
 /* ─────────────────────── F1-01 黑暗帝国的统治 ─────────────────────── */

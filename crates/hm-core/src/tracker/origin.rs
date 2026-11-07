@@ -186,8 +186,8 @@ fn opening_hand_creation(ev: &ZoneEv<'_>) -> bool {
     ev.from == "CREATED"
         && ev.to == "HAND"
         && (ev.setup_phase || ev.during_mulligan)
-        && ev.synthesized_snapshot != Some(true)
-        && ev.identity_changed != Some(true)
+        && !ev.synthesized_snapshot
+        && !ev.identity_changed
 }
 
 #[derive(Debug)]
