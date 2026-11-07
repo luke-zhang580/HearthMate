@@ -47,9 +47,7 @@ stage_contract! {
         /// 留牌胜率 0–100；只在有留牌率时给
         #[serde(skip_serializing_if = "Option::is_none")]
         pub keep_wr: Option<f64>,
-        /// 留牌数据可当建议：非演示、非跨原型聚合、标了可靠、有样本数、不是从非切片总表补回的
-        pub trusted: bool,
-        /// 留牌色阶（有留牌率就给，可不可信只看 `trusted`）：keep 为留牌率 ≥55、swap 为 ≤45、其余 mid；keep 的格子挂「推荐」
+        /// 留牌色阶（有留牌率就给，不论样本是否可靠）：keep 为留牌率 ≥55、swap 为 ≤45、其余 mid；keep 的格子挂「推荐」
         #[serde(skip_serializing_if = "Option::is_none")]
         pub tone: Option<MulliganAdvice>,
         /// 徽章文案：有留牌率时为建议留 / 建议换 / 均可，无留牌数据为空文案
@@ -162,7 +160,6 @@ mod tests {
             card_id: "CS2_029".to_string(),
             name: "火球术".to_string(),
             keep_pct: Some(61.5),
-            trusted: true,
             tone: Some(MulliganAdvice::Keep),
             advice: UiText::key("overlay.mullAdvKeep"),
             keep_text: UiText::raw("61.5%"),

@@ -319,15 +319,14 @@ mod tests {
         Some(UiText::with_vars("meta.sampleN", [("n", UiText::raw(n))]))
     }
 
-    /// 三格：可信、不可信（样本少；R4：有数值照常显示，不挂 ○、不置灰）、两项都没有。
+    /// 三格：数值齐全、样本少（有数值照常显示，不挂 ○、不置灰）、两项都没有。
     fn three_cells() -> [MulliganStageCardVM; 3] {
-        let trusted = MulliganStageCardVM {
+        let full = MulliganStageCardVM {
             card_id: "CS2_029".to_owned(),
             name: "火球术".to_owned(),
             pos: Some(1),
             keep_pct: Some(70.0),
             keep_wr: Some(55.0),
-            trusted: true,
             tone: Some(MulliganAdvice::Keep),
             advice: UiText::key("overlay.mullAdvKeep"),
             keep_text: UiText::raw("70%"),
@@ -352,15 +351,15 @@ mod tests {
             pos: Some(3),
             ..MulliganStageCardVM::default()
         };
-        [trusted, low, none]
+        [full, low, none]
     }
 
     /// 有数值照常显示、缺的那项不写、两项都没有整格不显示；样本量写进头行（有一格有就每格都出）。
     #[test]
     fn cells_show_known_values_only() {
         let tr = tr_zh();
-        let [trusted, low, none] = three_cells();
-        let t = cell_data(tr, "zh-CN", &trusted, true);
+        let [full, low, none] = three_cells();
+        let t = cell_data(tr, "zh-CN", &full, true);
         assert_eq!(t.class, "mulligan-card-widget mull-offer-best");
         assert_eq!(t.badge_class, "mulligan-card-badge mull-adv-keep");
         assert_eq!(t.advice_shape, Some("shape good"));
@@ -429,7 +428,7 @@ mod tests {
     #[test]
     fn cell_tip_reads_the_host_sentence() {
         let tr = tr_zh();
-        let [trusted, ..] = three_cells();
+        let [full, ..] = three_cells();
         let titled = MulliganStageCardVM {
             tip: Some(UiText::join(
                 vec![
@@ -445,7 +444,7 @@ mod tests {
                 ],
                 " · ",
             )),
-            ..trusted.clone()
+            ..full.clone()
         };
         let want = "火球术 · 留牌 70% · 留牌胜率 55% · 样本 5200";
         assert_eq!(cell_tip(tr, "zh-CN", &titled).as_deref(), Some(want));
@@ -463,7 +462,7 @@ mod tests {
             Some("NEW_001")
         );
         // 宿主没给：不挂（不再在前端拼卡名）
-        assert_eq!(cell_tip(tr, "zh-CN", &trusted), None);
+        assert_eq!(cell_tip(tr, "zh-CN", &full), None);
         let blank = MulliganStageCardVM {
             tip: Some(UiText::raw("")),
             ..MulliganStageCardVM::default()

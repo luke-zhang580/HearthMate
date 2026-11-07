@@ -42,7 +42,7 @@ pub(super) async fn alignment(tab: &Tab, repo: &Path) -> R<J> {
                           settings: {{ ...s.settings, lang: '{lang}', overlayFontScale: {scale}, overlayScale: 1 }},
                           overlay: {{ ...s.overlay, mulligan: {{ withHead: true, cards:
                             ['none', 'partial', 'noadvice', 'keep'].slice(0, {count}).map((kind, i) => ({{
-                              cardId: 'MULL_ALIGN_' + i, name: kind, trusted: kind === 'keep',
+                              cardId: 'MULL_ALIGN_' + i, name: kind,
                               tone: ({{ partial: 'mid', keep: 'keep' }})[kind] ?? null,
                               advice: ({{ partial: {{ key: 'overlay.mullAdvMid' }}, keep: {{ key: 'overlay.mullAdvKeep' }} }})[kind]
                                 ?? {{ raw: '' }},

@@ -19,8 +19,8 @@
 //! | --- | --- |
 //! | `panel.ts` `mulliganOfferCards` | `mulligan_offer_cards`（卡名比较用 [`crate::collate::compare_card_name`]，TS 是 `localeCompare`） |
 //! | `overlayMath.ts` `metaOf` / `metaSourceOf(id, 'mullKeep')`（`cardIdLookupKeys` 多键回查） | `meta_entry` / `keep_source_of` |
-//! | `panel.ts` `mullKeepTone` / `mullKeepAdviceTrusted` | 复用 [`crate::tracker::mulligan::mulligan_advice_of_keep`] / [`crate::tracker::mulligan::mull_keep_advice_trusted`]（战绩调度建议同一份） |
-//! | `mulligan.ts` `mulliganAdvice`（徽章文案 / 可信 / 数值 / 样本量；低样本标记已下线，U-7 R4） | `stage_card` |
+//! | `panel.ts` `mullKeepTone` | 复用 [`crate::tracker::mulligan::mulligan_advice_of_keep`]（战绩调度建议同一份） |
+//! | `mulligan.ts` `mulliganAdvice`（徽章文案 / 数值 / 样本量；舞台格不区分样本可不可靠） | `stage_card` |
 //! | `mulligan.ts` 182 的格提示 + `mulliganAdvice` 的 `keepTitle`（r14；`overlayMath.ts` `metaSourceOf` / `metaSampleSuffix`） | `cell_tip` / `keep_source_of` / `keep_title`（来源注记复用 `crate::deck_panel`） |
 //! | `mulligan.ts` `renderMulliganOnCards` 的 `withHead` | [`mulligan_stage_vm`] 的 `with_head` |
 //! | `panel.ts` `overlayMetaNum`、`format.ts` `compactCount` | `meta_num` / `compact_count` |
@@ -47,7 +47,7 @@ use crate::collate::compare_card_name;
 use crate::deck_panel::{cloud_source_text, constructed_of, note_kind, MetaNoteKind};
 use crate::game_turn::game_round;
 use crate::jsfmt::js_to_fixed;
-use crate::tracker::mulligan::{mull_keep_advice_trusted, mulligan_advice_of_keep};
+use crate::tracker::mulligan::mulligan_advice_of_keep;
 use crate::types::{
     CardLiteVM, CloudConstructedVM, MetaStatEntry, MetaStatSource, MetaStatSourceEntry,
     MulliganAdvice, OppHandCardVM, OppHandOrigin, UiText,
@@ -66,8 +66,6 @@ pub struct MulliganStageInput<'a> {
     pub sources: &'a Value,
     /// `AppState.metaStatsSample`：整份 meta 是内置演示样本
     pub sample: bool,
-    /// `cloud.constructed.aggregate`：云端构筑是跨原型聚合（没匹配到原型）
-    pub cloud_aggregate: bool,
     /// `AppState.cloud` 分片原值（无数据时 `null` / `None`）：「留牌一句」的云统计来源句读其中的 `constructed`（r14）
     pub cloud: Option<&'a Value>,
 }
@@ -136,8 +134,8 @@ fn mulligan_offer_cards(hand: &[CardLiteVM]) -> Vec<&CardLiteVM> {
 /// - 无留牌率：格子只留卡位（`cardId` / `name` / `pos`，与游戏换牌位对齐），不带任何可显示内容——徽章、两格数值
 ///   都是空文案，样本量与悬停提示缺省；
 /// - 有留牌率：两格数值照常（没有留牌胜率时那一格是空文案），样本量（头行）写 `mullKeepN`；
-/// - 有留牌率就按 55 / 45 给色阶与建议；`trusted`（非演示、非云端跨原型聚合、标了可靠、有样本数、不是非切片补回）
-///   只随格下发，不可信的格子形状与可信格相同：不写原因、不挂样本少标记、不置灰。
+/// - 有留牌率就按 55 / 45 给色阶与建议；演示数据、云端跨原型聚合、未标可靠、无样本数、从非切片总表补回的格子
+///   形状照旧：不写原因、不挂样本少标记、不置灰。
 ///
 /// 悬停提示整段（[`cell_tip`]）：卡名 · 「留牌一句」（[`keep_title`]）。
 fn stage_card(
@@ -171,15 +169,6 @@ fn stage_card(
         c,
         keep_title(keep, &meta, keep_source, i.sample, constructed),
     ));
-    // 跨原型聚合只对云端数据有意义（TS `keepSource === 'cloud' && aggregate`）
-    let cloud_aggregate = i.cloud_aggregate && keep_source == Some(MetaStatSource::Cloud);
-    card.trusted = mull_keep_advice_trusted(
-        i.sample,
-        cloud_aggregate,
-        meta.mull_keep_reliable,
-        meta.mull_keep_n.map(|n| n as f64),
-        meta.mull_keep_sliced,
-    );
     let tone = mulligan_advice_of_keep(keep);
     card.tone = Some(tone);
     card.advice = UiText::key(match tone {
@@ -586,13 +575,12 @@ mod tests {
         ]
     }
 
-    fn stage(meta: &Value, sources: &Value, sample: bool, aggregate: bool) -> MulliganStageVM {
+    fn stage(meta: &Value, sources: &Value, sample: bool) -> MulliganStageVM {
         mulligan_stage_vm(&MulliganStageInput {
             hand: &three(),
             meta,
             sources,
             sample,
-            cloud_aggregate: aggregate,
             cloud: None,
         })
         .expect("三张候选应出舞台")
@@ -602,11 +590,11 @@ mod tests {
         json!({ "mullKeep": keep, "mullKeepN": 80, "mullKeepReliable": true })
     }
 
-    /// `overlayCounters`：mullKeepTone 55 → high、45 → low、50 → mid；可信时徽章给建议、keep 的格子带推荐色阶。
+    /// `overlayCounters`：mullKeepTone 55 → high、45 → low、50 → mid；徽章给建议、keep 的格子带推荐色阶。
     #[test]
-    fn trusted_cells_follow_the_55_45_tone() {
+    fn cells_follow_the_55_45_tone() {
         let meta = json!({ "A1": reliable(55.0), "B2": reliable(45.0), "C3": reliable(50.0) });
-        let vm = stage(&meta, &Value::Null, false, false);
+        let vm = stage(&meta, &Value::Null, false);
         let tones: Vec<Option<MulliganAdvice>> = vm.cards.iter().map(|c| c.tone).collect();
         assert_eq!(
             tones,
@@ -625,7 +613,6 @@ mod tests {
                 Some("overlay.mullAdvMid")
             ]
         );
-        assert!(vm.cards.iter().all(|c| c.trusted));
         assert_eq!(vm.cards[0].keep_text, UiText::raw("55%"));
         assert_eq!(vm.cards[0].keep_pct, Some(55.0));
         // 没有留牌胜率：那一格是空文案，不写占位
@@ -633,16 +620,15 @@ mod tests {
         assert_eq!(vm.cards[0].keep_wr, None);
     }
 
-    /// `mullKeepAdviceTrusted` 的四条否决（演示 / 非切片补回 / 未标可靠或无样本数 / 云端跨原型聚合）只体现在
-    /// `trusted`：建议徽章与色阶照常，不写原因、不挂样本少标记，数值与样本量照常（U-7 R4）。
+    /// 样本不可靠（演示 / 非切片补回 / 未标可靠或无样本数 / 云端来源）的格子形状照旧：建议徽章与色阶照常，
+    /// 不写原因、不挂样本少标记，数值与样本量照常。
     #[test]
-    fn untrusted_cells_show_numbers_without_markers() {
-        let one = |entry: Value, sources: Value, sample: bool, aggregate: bool| {
+    fn unreliable_cells_show_numbers_without_markers() {
+        let one = |entry: Value, sources: Value, sample: bool| {
             let meta = json!({ "A1": entry });
-            stage(&meta, &sources, sample, aggregate).cards[0].clone()
+            stage(&meta, &sources, sample).cards[0].clone()
         };
-        let untrusted = |c: &MulliganStageCardVM| {
-            assert!(!c.trusted, "{c:?}");
+        let same_shape = |c: &MulliganStageCardVM| {
             assert_eq!(c.tone, Some(MulliganAdvice::Keep), "色阶照常：{c:?}");
             assert_eq!(
                 c.advice,
@@ -651,8 +637,8 @@ mod tests {
             );
             assert_eq!(c.keep_text, UiText::raw("60%"), "数值照常：{c:?}");
         };
-        let demo = one(reliable(60.0), Value::Null, true, false);
-        untrusted(&demo);
+        let demo = one(reliable(60.0), Value::Null, true);
+        same_shape(&demo);
         assert_eq!(
             demo.sample,
             Some(UiText::with_vars(
@@ -664,33 +650,25 @@ mod tests {
 
         let mut sliced = reliable(60.0);
         sliced["mullKeepSliced"] = json!(false);
-        untrusted(&one(sliced, Value::Null, false, false));
+        same_shape(&one(sliced, Value::Null, false));
 
         let mut unreliable = reliable(60.0);
         unreliable["mullKeepReliable"] = json!(false);
-        untrusted(&one(unreliable, Value::Null, false, false));
-        untrusted(&one(
+        same_shape(&one(unreliable, Value::Null, false));
+        same_shape(&one(
             json!({ "mullKeep": 60.0, "mullKeepReliable": true }),
             Value::Null,
             false,
-            false,
         ));
-
-        // 跨原型聚合只否决云端来源的留牌率；本地来源照样可信
         let cloud = json!({ "A1": { "mullKeep": "cloud" } });
-        untrusted(&one(reliable(60.0), cloud, false, true));
-        let local = json!({ "A1": { "mullKeep": "local" } });
-        let c = one(reliable(60.0), local, false, true);
-        assert!(c.trusted, "{c:?}");
-        assert_eq!(c.tone, Some(MulliganAdvice::Keep));
+        same_shape(&one(reliable(60.0), cloud, false));
 
         // 留牌胜率样本不足也只是照常显示
         let wr_thin = json!({ "A1": {
             "mullKeep": 60.0, "mullKeepN": 80, "mullKeepReliable": true,
             "mullWr": 48.0, "mullWrN": 3, "mullWrReliable": false,
         }});
-        let c = stage(&wr_thin, &Value::Null, false, false).cards[0].clone();
-        assert!(c.trusted, "{c:?}");
+        let c = stage(&wr_thin, &Value::Null, false).cards[0].clone();
         assert_eq!((c.keep_wr, c.wr_text), (Some(48.0), UiText::raw("48%")));
     }
 
@@ -702,7 +680,7 @@ mod tests {
             "A1": { "mullKeepN": 12_345, "mullWr": 50.0 },
             "B2": { "mullKeep": 52.25, "mullWr": 61.04, "mullKeepN": 0, "mullKeepReliable": true },
         });
-        let vm = stage(&meta, &Value::Null, false, false);
+        let vm = stage(&meta, &Value::Null, false);
         assert!(!vm.with_head, "没有留牌率的格子不贡献头行");
         let a = &vm.cards[0];
         assert_eq!(
@@ -710,7 +688,7 @@ mod tests {
             ("A1", "甲", Some(1)),
             "卡位照旧，与游戏换牌位对齐"
         );
-        assert!(!a.trusted && a.tone.is_none());
+        assert!(a.tone.is_none());
         assert_eq!((a.keep_pct, a.keep_wr), (None, None));
         assert_eq!(
             (&a.advice, &a.keep_text, &a.wr_text),
@@ -722,7 +700,6 @@ mod tests {
         assert_eq!(b.sample, None);
         assert_eq!(b.keep_text, UiText::raw("52.3%"));
         assert_eq!(b.wr_text, UiText::raw("61%"));
-        assert!(!b.trusted, "样本数 0 不可信");
         assert_eq!(b.tone, Some(MulliganAdvice::Mid));
         assert_eq!(b.advice, UiText::key("overlay.mullAdvMid"));
         // 第三格无任何数据
@@ -732,25 +709,19 @@ mod tests {
             &json!({ "A1": { "mullKeepN": 999 }, "B2": reliable(52.0) }),
             &Value::Null,
             false,
-            false,
         );
         assert!(headed.with_head);
         assert_eq!(headed.cards[0].sample, None);
         assert!(headed.cards[1].sample.is_some());
         // 整份没有样本量：不出头行
-        let bare = stage(
-            &json!({ "A1": { "mullKeep": 60.0 } }),
-            &Value::Null,
-            false,
-            false,
-        );
+        let bare = stage(&json!({ "A1": { "mullKeep": 60.0 } }), &Value::Null, false);
         assert!(!bare.with_head);
         // 线上形状：空文案是空对象，缺省字段不写出
         let wire = serde_json::to_value(a).expect("序列化");
         assert_eq!(
             wire,
             json!({
-                "cardId": "A1", "name": "甲", "pos": 1, "trusted": false,
+                "cardId": "A1", "name": "甲", "pos": 1,
                 "advice": {}, "keepText": {}, "wrText": {},
             })
         );
@@ -760,7 +731,7 @@ mod tests {
     /// 有一格有留牌率就不给。四格本身是空白卡位，收起与否归渲染层。
     #[test]
     fn wp18_whole_row_without_keep_names_the_reason() {
-        let empty = stage(&Value::Null, &Value::Null, false, false);
+        let empty = stage(&Value::Null, &Value::Null, false);
         assert_eq!(empty.miss, Some(UiText::key("overlay.mullMissCloud")));
         let blank = empty
             .cards
@@ -777,17 +748,11 @@ mod tests {
             meta: &json!({ "ZZZ_999": { "mullKeep": 50.0 } }),
             sources: &Value::Null,
             sample: false,
-            cloud_aggregate: true,
             cloud: Some(&cloud),
         })
         .expect("三张候选应出舞台");
         assert_eq!(uncovered.miss, Some(UiText::key("overlay.mullMissCards")));
-        let one = stage(
-            &json!({ "B2": { "mullKeep": 52.0 } }),
-            &Value::Null,
-            false,
-            false,
-        );
+        let one = stage(&json!({ "B2": { "mullKeep": 52.0 } }), &Value::Null, false);
         assert_eq!(one.miss, None, "有一格有留牌率就不给整排原因");
         // 序列化：缺省时不出键（热帧与旧夹具不变）
         let v = serde_json::to_value(&one).expect("序列化");
@@ -946,7 +911,6 @@ mod tests {
                 meta: &meta,
                 sources: &sources,
                 sample,
-                cloud_aggregate: false,
                 cloud,
             })
             .expect("三张候选应出舞台")

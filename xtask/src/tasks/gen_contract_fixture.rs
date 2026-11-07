@@ -2519,7 +2519,6 @@ const STATE_TEMPLATE: &str = r##"{
           "pos": 1,
           "keepPct": 61.5,
           "keepWr": 52.25,
-          "trusted": true,
           "tone": "keep",
           "advice": {
             "key": "status.health.errors",

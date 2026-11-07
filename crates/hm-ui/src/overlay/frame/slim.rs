@@ -315,7 +315,7 @@ pub struct OvlArenaOffer {
     pub cards: Vec<OvlOfferCard>,
 }
 
-/// `hs.arenaOffer.cards[]` 的悬浮层精简结构（契约 `ArenaOfferCard` 29 个字段里的 9 个；`arena/list` 的候选行）。
+/// `hs.arenaOffer.cards[]` 的悬浮层精简结构（契约 `ArenaOfferCard` 29 个字段里的 8 个；`arena/list` 的候选行）。
 #[derive(Debug, Clone, PartialEq, Default, Deserialize)]
 #[cfg_attr(test, derive(serde::Serialize))]
 #[serde(rename_all = "camelCase")]
@@ -326,7 +326,6 @@ pub struct OvlOfferCard {
     pub rarity: Option<String>,
     pub wr: Option<f64>,
     pub wr_tone: Option<WrTone>,
-    pub low_data: Option<bool>,
     pub recommended: Option<bool>,
     pub is_package_card: Option<bool>,
 }
@@ -339,7 +338,7 @@ pub struct OvlArenaRedraft {
     pub cards: Vec<OvlRedraftCard>,
 }
 
-/// `hs.arenaRedraft.cards[]` 的悬浮层精简结构（契约 `ArenaRedraftCardVM` 11 个字段里的 5 个；`arena/list` 的重抽行）。
+/// `hs.arenaRedraft.cards[]` 的悬浮层精简结构（契约 `ArenaRedraftCardVM` 11 个字段里的 4 个；`arena/list` 的重抽行）。
 #[derive(Debug, Clone, PartialEq, Default, Deserialize)]
 #[cfg_attr(test, derive(serde::Serialize))]
 #[serde(rename_all = "camelCase")]
@@ -347,7 +346,6 @@ pub struct OvlRedraftCard {
     pub card_id: String,
     pub name: String,
     pub cost: i64,
-    pub low_data: Option<bool>,
     pub replace_count: Option<i64>,
 }
 

@@ -270,7 +270,6 @@ mod tests {
             rarity,
             wr,
             wr_tone,
-            low_data,
             recommended,
             is_package_card,
         })
@@ -281,7 +280,7 @@ mod tests {
     }
 
     fn redraft_card_of(c: ArenaRedraftCardVM) -> OvlRedraftCard {
-        same_name!(c => OvlRedraftCard { card_id, name, cost, low_data, replace_count })
+        same_name!(c => OvlRedraftCard { card_id, name, cost, replace_count })
     }
 
     fn board_of(b: BoardVM) -> OvlBoard {

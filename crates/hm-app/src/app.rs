@@ -1532,19 +1532,12 @@ fn attach_mulligan_stage(snapshot: &mut hm_core::types::AppState, data: &DataPla
         .as_ref()
         .and_then(|d| d.mulligan_hand.as_deref())
         .unwrap_or_default();
-    let cloud_aggregate = data
-        .cloud
-        .value
-        .pointer("/constructed/aggregate")
-        .and_then(Value::as_bool)
-        .unwrap_or(false);
     overlay.mulligan =
         hm_core::overlay_stage::mulligan_stage_vm(&hm_core::overlay_stage::MulliganStageInput {
             hand,
             meta: &data.meta.value,
             sources: &data.meta_sources.value,
             sample: data.meta_sample,
-            cloud_aggregate,
             // r14「留牌一句」的云统计来源句（TS `metaSampleSuffix` 读 `state.cloud.constructed`）
             cloud: Some(&*data.cloud.value),
         });
@@ -5005,15 +4998,13 @@ mod tests {
         );
         assert_eq!(stage["withHead"], json!(true), "{stage}");
         let a = &stage["cards"][0];
-        assert_eq!(a["trusted"], json!(true), "{a}");
         assert_eq!(a["tone"], json!("keep"), "{a}");
         assert_eq!(a["advice"]["key"], json!("overlay.mullAdvKeep"), "{a}");
         assert_eq!(a["keepText"]["raw"], json!("61.5%"), "{a}");
         assert_eq!(a["wrText"]["raw"], json!("52.3%"), "{a}");
         assert_eq!(a["sample"]["vars"]["n"]["raw"], json!("1.2k"), "{a}");
-        // 云端来源 + 跨原型聚合：不可信，数值、建议与色阶照常，不挂 ○、不写原因（多键回查命中 CORE_B2）
+        // 云端来源 + 跨原型聚合：数值、建议与色阶照常，不挂 ○、不写原因（多键回查命中 CORE_B2）
         let b = &stage["cards"][1];
-        assert_eq!(b["trusted"], json!(false), "{b}");
         assert_eq!(b["keepText"]["raw"], json!("40%"), "{b}");
         assert_eq!(b["advice"]["key"], json!("overlay.mullAdvSwap"), "{b}");
         assert_eq!(b["tone"], json!("swap"), "{b}");
