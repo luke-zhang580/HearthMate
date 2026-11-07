@@ -641,6 +641,46 @@ mod tests {
         assert_eq!(f.merged_with(&sub).player_class_or_neutral, Some(true));
     }
 
+    /// `any` 子池按运行期口径合并（`merged_for_any_branch`）时，父级的 `ids` 与只对它有意义的
+    /// `playerClassOrNeutral` 一起清掉：子池没写 `ids` 就不该继承到一个悬空的开关（否则 `rule_tables` 护栏会把
+    /// 合并后的子池判成「没有 ids 却写该键」）；子池自己写了两者则照常生效（D-57 预审 L21 / H-169）。
+    #[test]
+    fn any_branch_merge_drops_player_class_or_neutral_with_the_parent_ids() {
+        let parent: GenPoolFilter = serde_json::from_value(serde_json::json!({
+            "playerClassOrNeutral": true,
+            "ids": ["EX1_001"],
+            "any": [
+                { "type": "SPELL" },
+                { "ids": ["EX1_002"], "playerClassOrNeutral": true }
+            ]
+        }))
+        .unwrap();
+        let subs = parent.any.as_deref().unwrap();
+        let plain = parent.merged_for_any_branch(&subs[0]);
+        assert_eq!(plain.ids, None, "父级 ids 不下沉");
+        assert_eq!(
+            plain.player_class_or_neutral, None,
+            "随 ids 一起清，子池不继承悬空的开关"
+        );
+        assert_eq!(
+            plain.card_type.as_deref(),
+            Some("SPELL"),
+            "子池自己的键照常"
+        );
+        let own = parent.merged_for_any_branch(&subs[1]);
+        assert_eq!(own.ids.as_deref(), Some(&["EX1_002".to_owned()][..]));
+        assert_eq!(
+            own.player_class_or_neutral,
+            Some(true),
+            "子池自己写的 ids + 开关照常生效"
+        );
+        // 普通父子合并（`merged_with`）不受影响：子池没写就沿用父值
+        assert_eq!(
+            parent.merged_with(&subs[0]).player_class_or_neutral,
+            Some(true)
+        );
+    }
+
     /// H-109：按状态定费 / 相对费用 / 施法目标 / 起始牌库 / 过去来源的条件光看卡面判不了——
     /// 三值给 `None`，布尔口径仍按「不命中」（卡库查询不能把缺少状态的条件当作不限费用）；
     /// 卡面条件已经把它排除的照样是 `Some(false)`。

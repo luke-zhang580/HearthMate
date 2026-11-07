@@ -148,7 +148,7 @@
   - `order: 4` `CreatedInHand / CreatedInDeck`（局内衍生洗入，带左缩进树状引导线）
   - `order: 5` `EffectsSection`（`hud/effects.rs`，`场上持续物`：任务进度 `2/5` / 完成 `✓`、武器攻耐、地标耐久与冷却）
   - `order: 6` `PlayOrderSection`（`hud/play_order.rs`，`随从入场序`：`#1`、`#2` 结算顺位与词条）
-  - `order: 8` `GraveSection`（`hud/grave.rs`，`墓地 ×N`：顶部 `.grave-pool-badges` `可复活 M / 亡语 K / 种族 J` + 阵亡随从 `#i-skull` + `.sep.grave-sub` `被弃 / 被磨`）
+  - `order: 8` `GraveSection`（`hud/grave.rs`，`墓地 ×N`：顶部 `.grave-pool-badges` `可复活 M / 亡语 K / 种族 J` + 阵亡随从 `#i-skull` + `.sep.grave-sub` `被弃 / 被磨`；本局历史有缺口（重连 / 中途接入）时宿主不给合计与机制池，区头只写 `墓地`、逐行不写 `×N`、徽章不出，行照列（H-162 / H-117））
 - **对手面板 `#opp-body`**（按 CSS `order` 排布）：
   - `order: -2` `SecretsSection`（`hud/secrets.rs`，`.secret-block`：`奥秘 ×N` + `剩余 x/y`（`.sep-count.pill`），含明牌 `.secret-known` 与左键点击排除/恢复的 `.secret-row`，右侧展示 `.secret-trigs` 触发条件芯片 `法术 / 随从 / 打脸 / 攻击`）
   - `order: -1` `HandSection`（`opp/hand.rs`，`对手手牌`：`已知 M/N` + `调度换 K 张`，已知牌渲染 `.row.known`，身份隐藏但带候选池或具名池的渲染 `.row.unknown`（牌背 `.gem.r-unknown.back`，不写文字），带 `#i-sparkle / #i-steal / #i-forge / #i-bolt / #i-gift / #i-hourglass` 标记与 `.pool-tag` 来源池；身份未知、也没有候选池或具名池的牌合成一行压缩行 `.row.unknown.opp-pack`，排在手牌区最后：牌背宝石 +「×N」+ `.chips` 逐张胶囊（按手牌位置从左到右；入手回合「起手 / 回合 n」+ 第一枚来源图标，久持压一档字色，悬停给与整行相同的键值表）（v3 §6.2，`99415107`））

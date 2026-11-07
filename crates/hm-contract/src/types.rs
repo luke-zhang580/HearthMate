@@ -705,6 +705,8 @@ contract! {
         pub card_id: String,
         pub name: String,
         pub cost: i64,
+        /// 观测到的张数。本侧合计（`GraveVM.mine_total` / `opp_total`）缺省时只是下界——历史有缺口，
+        /// 缺口里的阵亡 / 弃牌 / 磨牌没看到——渲染层这时不写「×N」（H-162）
         pub count: i64,
         pub kind: GraveKind,
         /// 阵亡行的机制池标记（亡语 / 鱼人，按本侧机制池的牌判）；只给 died，有才写（WASM 批 4 O-02）
@@ -756,10 +758,11 @@ contract! {
         /// 对手墓地机制池（可复活 / 亡语 / 鱼人）；三池皆 0 时缺省
         #[serde(skip_serializing_if = "Option::is_none")]
         pub opp_pools: Option<GravePoolsVM>,
-        /// 我方墓地张数合计（区头「墓地 ×N」）（WASM 批 4 O-02）
+        /// 我方墓地张数合计（区头「墓地 ×N」）（WASM 批 4 O-02）。缺省 = 本局历史有缺口（客户端内重连 /
+        /// 离场后重连 / 中途接入），合计不确定：渲染层只写「墓地」、逐行也不写张数（H-162）
         #[serde(default, skip_serializing_if = "Option::is_none")]
         pub mine_total: Option<i64>,
-        /// 对手墓地张数合计（WASM 批 4 O-02）
+        /// 对手墓地张数合计（WASM 批 4 O-02）；缺省含义同 `mine_total`（H-162）
         #[serde(default, skip_serializing_if = "Option::is_none")]
         pub opp_total: Option<i64>,
     }

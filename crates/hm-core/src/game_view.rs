@@ -140,7 +140,8 @@ fn mark_died_rows(cards: &mut [GraveCardVM], pools: Option<&GravePoolsVM>) {
 }
 
 /// 墓地两侧补上宿主口径：张数合计、区头徽章（按池序、只出数量 > 0 的）、阵亡行池标记（我方读 `pools`，对手读
-/// `oppPools`——对手墓地的可复活 / 亡语 / 鱼人与我方一样是要当场算的牌）。tracker 组装 `GraveVM` 时调一次。
+/// `oppPools`——对手墓地的可复活 / 亡语 / 鱼人与我方一样是要当场算的牌）。tracker 组装 `GraveVM` 时调一次；
+/// 历史有缺口时合计不是确定值，由调用方（`tracker::views::grave_vm_from`）在装饰之后抹成 `None`（H-162）。
 pub fn decorate_grave(vm: &mut GraveVM) {
     vm.mine_total = Some(grave_total_count(&vm.mine));
     vm.opp_total = Some(grave_total_count(&vm.opp));

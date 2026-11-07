@@ -1,8 +1,10 @@
 //! 第十二轮 L3b：七张手牌条件卡的条件区块与「条件已满足」原因。
 //!
-//! 规则用仓库真表（`data/rules/poolRules.json` 的 `deckCondition` 段，`conditionKind`）；区移动与牌库张数
-//! （解析器按 HAND / DECK 区里的实体数发的 `counts`）经 [`PowerLogParser`] 产生后喂 [`Tracker`]，「卡组模型不可靠」
-//! 由打出 `deckModel.json` `taintOnPlay` 名单里的普瑞斯托女士 `SW_078` 触发，重连缺口直接构造。每族至少一条满足、
+//! 规则用仓库真表（`data/rules/poolRules.json` 的 `deckCondition` 段，`conditionKind`）；开局（`CREATE_GAME` +
+//! 天梯形状的名字行 → `GameStart` / `LocalPlayer`）、区移动与牌库张数（解析器按 HAND / DECK 区里的实体数发的
+//! `counts`）经 [`PowerLogParser`] 产生后喂 [`Tracker`]，「卡组模型不可靠」由打出 `deckModel.json` `taintOnPlay`
+//! 名单里的普瑞斯托女士 `SW_078` 触发，重连缺口由场景行版的快照头（重打 `CREATE_GAME`、GameEntity 已在
+//! `MAIN_ACTION`）经新解析器产生。每族至少一条满足、
 //! 一条不满足、一条拿不准（`None`），以及 `condition_met_reason` 的原因键；打出 / 起始卡组里有卡库查不到的牌
 //! 一律 `None`（R12 预审 G3-B2 / G3-B6），卡组带 Beatrix 的 merge 备牌区时威拉诺兹不出（G3-B1）。
 //!
@@ -15,7 +17,7 @@ use hm_core::deckstring::{encode_deckstring, DeckDefinition, SideboardCard};
 use hm_core::events::PowerEvent;
 use hm_core::log::power::PowerLogParser;
 use hm_core::rules::RuleSet;
-use hm_core::test_support::scenario::{dealt, header, lines};
+use hm_core::test_support::scenario::{dealt, lines, ranked_header};
 use hm_core::test_support::MapCardsDb;
 use hm_core::tracker::deckstring_impl::HmDeckstring;
 use hm_core::tracker::Tracker;
@@ -111,36 +113,18 @@ fn feed(t: &mut Tracker, evs: &[PowerEvent]) {
     t.feed_power_events(evs, false, true);
 }
 
-/// 开局 + 认领本地玩家（不经解析器；回合 / 区移动另喂）。
+/// 开局 + 认领本地玩家：解析器读 `CREATE_GAME` 与天梯形状的名字行（只打印本地玩家的真名）自己发 `GameStart` /
+/// `LocalPlayer`；没有回合 / 区移动。
 fn start(t: &mut Tracker) {
-    feed(
-        t,
-        &[
-            PowerEvent::GameStart {
-                synthesized: None,
-                reconnect: None,
-                log_time: None,
-            },
-            PowerEvent::LocalPlayer {
-                player_id: 1,
-                name: Some("Me#1".into()),
-            },
-        ],
-    );
+    let mut p = PowerLogParser::new();
+    feed(t, &ranked_header(&mut p));
 }
 
-/// 解析器开一局（本地 = 1、对手 = 2）：`deal` 的实体（`eid:card:controller:zone`）在开局发牌期建好，
-/// 到第 3 回合（我方行动）。
+/// 解析器开一局（本地 = 1、对手 = 2，开局同 [`start`]）：`deal` 的实体（`eid:card:controller:zone`）在开局发牌期
+/// 建好，到第 3 回合（我方行动）。
 fn begun(t: &mut Tracker, deal: &str) -> PowerLogParser {
     let mut p = PowerLogParser::new();
-    feed(t, &header(&mut p));
-    feed(
-        t,
-        &[PowerEvent::LocalPlayer {
-            player_id: 1,
-            name: Some("Me#1".into()),
-        }],
-    );
+    feed(t, &ranked_header(&mut p));
     log(
         t,
         &mut p,
@@ -181,16 +165,49 @@ fn cast(eid: i64) -> String {
 const TO_OPP: &str = "@1 TURN=4\n@3 CURRENT_PLAYER=1";
 const TO_ME: &str = "@1 TURN=5\n@2 CURRENT_PLAYER=1";
 
-/// 局内重连：打出 / 施放历史留下缺口。
-fn reconnect_gap(t: &mut Tracker) {
-    feed(
-        t,
-        &[PowerEvent::GameStart {
-            synthesized: None,
-            reconnect: Some(true),
-            log_time: None,
-        }],
+/// 场景行版重连快照头（客户端内重连：同一局重打 `CREATE_GAME`，GameEntity 带当前回合、STEP 已是 `MAIN_ACTION`，
+/// 行动方写在玩家实体的 `CURRENT_PLAYER` 上；写法同 `r12_history_gap_badges.rs` 的 `reconnect_in_client`）。
+fn reconnect_head(turn: i64, current_player: i64) -> String {
+    let cp = |pid: i64| i64::from(pid == current_player);
+    format!(
+        "CREATE_GAME\nGameEntity EntityID=1\n:TURN={turn}\n:STEP=MAIN_ACTION\n\
+         Player EntityID=2 PlayerID=1 GameAccountId=[hi=1 lo=2]\n:t=PLAYER\n:CURRENT_PLAYER={}\n\
+         Player EntityID=3 PlayerID=2 GameAccountId=[hi=1 lo=3]\n:t=PLAYER\n:CURRENT_PLAYER={}\n",
+        cp(1),
+        cp(2)
+    )
+}
+
+/// 局内（客户端内）重连：一个新解析器重放快照头 + 全量实体快照 `entities`（`eid:card:controller:zone`），解析器
+/// 按头部 `STEP=MAIN_ACTION` 发出 `GameStart { reconnect }`，打出 / 施放历史留下缺口；返回看过快照的解析器，
+/// 之后的日志行接着它喂。
+fn reconnect_gap(
+    t: &mut Tracker,
+    turn: i64,
+    current_player: i64,
+    entities: &str,
+) -> PowerLogParser {
+    let mut p = PowerLogParser::new();
+    let events = lines(
+        &mut p,
+        &format!(
+            "{}{}@1 STEP=MAIN_ACTION",
+            reconnect_head(turn, current_player),
+            dealt(entities)
+        ),
     );
+    assert!(
+        matches!(
+            events.first(),
+            Some(PowerEvent::GameStart {
+                reconnect: Some(true),
+                ..
+            })
+        ),
+        "头部 STEP=MAIN_ACTION：解析器按重连发出：{events:?}"
+    );
+    feed(t, &events);
+    p
 }
 
 /// `n` 张身份未知的牌进我方牌库的开局发牌行（`eid:card:controller:zone`，实体号从 `first` 起），解析器据此发
@@ -287,7 +304,13 @@ fn sylvanas_triumph_needs_another_copy_played_this_game() {
     assert!(t.deck_condition_for("CATA_557", MatchSide::Opp).is_none());
     log(&mut t, &mut p, TO_OPP);
     assert_eq!(hint(&t, "CATA_557"), met(), "本局记录，不随回合清零");
-    reconnect_gap(&mut t);
+    // 对手回合（第 4 回合）里客户端内重连：快照里 10 / 12 已在墓地、11 仍在手
+    reconnect_gap(
+        &mut t,
+        4,
+        2,
+        "10:CATA_557:1:GRAVEYARD 11:CATA_557:1:HAND 12:S_1:1:GRAVEYARD",
+    );
     assert_eq!(hint(&t, "CATA_557"), None, "打出记录有缺口");
     assert_eq!(reason(&t, "CATA_557"), None);
 
@@ -344,8 +367,9 @@ fn baleful_blazer_needs_a_fire_spell_this_turn() {
     );
 
     let mut t = tracker();
-    let mut p = begun(&mut t, "10:FIRE_1:1:HAND 12:CATA_EVENT_002:1:HAND");
-    reconnect_gap(&mut t);
+    begun(&mut t, "10:FIRE_1:1:HAND 12:CATA_EVENT_002:1:HAND");
+    // 我方第 3 回合里客户端内重连：快照里两张都还在手，之后的回合行接着新解析器喂
+    let mut p = reconnect_gap(&mut t, 3, 1, "10:FIRE_1:1:HAND 12:CATA_EVENT_002:1:HAND");
     assert_eq!(
         hint(&t, "CATA_EVENT_002"),
         None,
@@ -446,7 +470,13 @@ fn wizened_wildspeaker_wants_no_minion_last_turn() {
     log(&mut t, &mut p, "@1 TURN=6\n@3 CURRENT_PLAYER=1");
     assert_eq!(hint(&t, "MEND_041"), met(), "上回合只施放了法术");
     assert_eq!(reason(&t, "MEND_043"), plain("cond.lastTurnNoMinion"));
-    reconnect_gap(&mut t);
+    // 对手第 6 回合里客户端内重连：快照里打出的随从在场、施放的法术在墓地、两张条件卡仍在手
+    reconnect_gap(
+        &mut t,
+        6,
+        2,
+        "10:M_1:1:PLAY 14:M_2:1:PLAY 20:M_2:2:PLAY 11:S_1:1:GRAVEYARD 12:MEND_041:1:HAND 13:MEND_043:1:HAND",
+    );
     assert_eq!(hint(&t, "MEND_041"), None, "缺口之后上回合的记录不完整");
     assert_eq!(reason(&t, "MEND_041"), None);
 }
@@ -515,7 +545,8 @@ fn scrappy_defender_counts_the_cards_in_deck() {
 
 /// 威拉诺兹：起始卡组（卡组码清单）里随从费用之和恰为 100 才满足，抽牌不改变它；不满足时列出起始随从；
 /// 千变机甲按模块费用之和计；卡组未导入 / 模型不可靠时拿不准。抽牌与「模型不可靠」都走真实路径：牌库里的两张
-/// M_25 抽到手（`remaining` 归零），再打出手里的普瑞斯托女士 `SW_078`（`taintOnPlay` → `note_my_play` 置不可靠标记）。
+/// M_25 抽到手（`remaining` 归零），再打出手里的普瑞斯托女士 `SW_078`（`taintOnPlay` → `note_my_play` 置不可靠标记）；
+/// 发到手的她来自牌库，所以也在导入牌表里（与 `r12_start_deck.rs` 同口径），起始随从 50 + 40 + 4 + 6 = 100。
 #[test]
 fn vyranoth_sums_the_starting_minions() {
     let mut t = tracker();
@@ -524,7 +555,12 @@ fn vyranoth_sums_the_starting_minions() {
         "20:M_25:1:DECK 21:M_25:1:DECK 22:M_50:1:DECK 50:SW_078:1:HAND",
     );
     assert_eq!(hint(&t, "CATA_213"), None, "没导入卡组");
-    import_deck(&mut t, &[(925, 2), (950, 1), (201, 2)], Vec::new());
+    // 2 × 25 + 10 × 4 + 4 × 1 + 普瑞斯托女士 6 = 100；法术不计
+    import_deck(
+        &mut t,
+        &[(925, 2), (102, 10), (101, 4), (PRESTOR.1, 1), (201, 2)],
+        Vec::new(),
+    );
     assert_eq!(hint(&t, "CATA_213"), met());
     assert_eq!(
         reason(&t, "CATA_213"),

@@ -14,7 +14,7 @@ use hm_core::counters::default_counter_modes;
 use hm_core::events::PowerEvent;
 use hm_core::log::power::PowerLogParser;
 use hm_core::rules::RuleSet;
-use hm_core::test_support::scenario::{self, dealt, header};
+use hm_core::test_support::scenario::{self, dealt, ranked_header};
 use hm_core::test_support::MapCardsDb;
 use hm_core::tracker::Tracker;
 use hm_core::types::{DynamicRelatedKind, MatchSide, SpecialCounterId, UiText};
@@ -93,27 +93,64 @@ fn feed(t: &mut Tracker, evs: &[PowerEvent]) {
     t.feed_power_events(evs, false, true);
 }
 
-fn local_player() -> PowerEvent {
-    PowerEvent::LocalPlayer {
-        player_id: 1,
-        name: Some("Me#1".into()),
-    }
-}
+/// 双方英雄实体 4 / 5 的定义块（对手 playerId 由英雄解析）。
+const HEROES: &str = "+4 HERO_01\n:t=H\n:p=1\n:z=PLAY\n+5 HERO_02\n:t=H\n:p=2\n:z=PLAY\n@2 HERO_ENTITY=4\n@3 HERO_ENTITY=5\n";
 
-/// 解析器开一局（本地 = 1、对手 = 2，双方英雄实体 4 / 5 就位——对手 playerId 由英雄解析）：`deal` 在开局发牌期建好，
-/// 接到第 3 回合（我方回合）。
+/// 解析器开一局（`CREATE_GAME` + 天梯形状的名字行 → `GameStart` / `LocalPlayer`，本地 = 1、对手 = 2，双方英雄
+/// 实体 4 / 5 就位）：`deal` 在开局发牌期建好，接到第 3 回合（我方回合）。
 fn begun(mut t: Tracker, deal: &str) -> (Tracker, PowerLogParser) {
     let mut p = PowerLogParser::new();
-    feed(&mut t, &header(&mut p));
-    feed(&mut t, &[local_player()]);
+    feed(&mut t, &ranked_header(&mut p));
     log(
         &mut t,
         &mut p,
-        &(dealt(deal)
-            + "+4 HERO_01\n:t=H\n:p=1\n:z=PLAY\n+5 HERO_02\n:t=H\n:p=2\n:z=PLAY\n\
-               @2 HERO_ENTITY=4\n@3 HERO_ENTITY=5\n@1 STEP=MAIN_READY\n@1 TURN=3\n@2 CURRENT_PLAYER=1"),
+        &(dealt(deal) + HEROES + "@1 STEP=MAIN_READY\n@1 TURN=3\n@2 CURRENT_PLAYER=1"),
     );
     (t, p)
+}
+
+/// 断线回主界面再重连：客户端重打 `CREATE_GAME`（GameEntity 已在 `MAIN_ACTION`、第 `turn` 回合我方行动）、
+/// 再打印名字行、再给全量实体快照 `entities`（场景行，英雄 4 / 5 一并重放）。全部由一个新解析器产生：
+/// `GameStart { reconnect }` 来自快照头，`LocalPlayer` 来自天梯形状的名字行（离场时 tracker 已清场，要重新认领），
+/// 实体按快照重放。返回看过快照的解析器，之后的日志行接着它喂。
+fn reconnect_after_leave(t: &mut Tracker, turn: i64, entities: &str) -> PowerLogParser {
+    let mut p = PowerLogParser::new();
+    let mut events = scenario::lines(
+        &mut p,
+        &format!(
+            "CREATE_GAME\nGameEntity EntityID=1\n:TURN={turn}\n:STEP=MAIN_ACTION\n\
+             Player EntityID=2 PlayerID=1 GameAccountId=[hi=1 lo=2]\n:t=PLAYER\n:CURRENT_PLAYER=1\n\
+             Player EntityID=3 PlayerID=2 GameAccountId=[hi=1 lo=3]\n:t=PLAYER\n:CURRENT_PLAYER=0\n"
+        ),
+    );
+    for line in [
+        "PlayerID=1, PlayerName=Me#1",
+        "PlayerID=2, PlayerName=UNKNOWN HUMAN PLAYER",
+    ] {
+        scenario::parse(&mut p, &mut events, "Game", line);
+    }
+    events.extend(scenario::lines(
+        &mut p,
+        &format!("{HEROES}{entities}@1 STEP=MAIN_ACTION"),
+    ));
+    assert!(
+        matches!(
+            events.first(),
+            Some(PowerEvent::GameStart {
+                reconnect: Some(true),
+                ..
+            })
+        ),
+        "头部 STEP=MAIN_ACTION：解析器按重连发出：{events:?}"
+    );
+    assert!(
+        events
+            .iter()
+            .any(|e| matches!(e, PowerEvent::LocalPlayer { player_id: 1, .. })),
+        "只打印了本地 BattleTag：解析器自己认出本地玩家：{events:?}"
+    );
+    feed(t, &events);
+    p
 }
 
 /// 定义块最后一行是续行时补一条 STEP，让解析器封口（与金标 `lines` 同口径）。
@@ -434,7 +471,8 @@ fn animal_companion_counter_stays_hidden_without_related_cards() {
 }
 
 /// 断线回主界面再重连：升级记录进重连快照、随快照回来；塔雅的计数是玩家标签，重连后等全量快照重发再有值，
-/// 之前不猜；重连之后历史有缺口，断线期间的升级看不到，升级池整块不出（复审 G2-L5c-1 / G2-L5c-2）。
+/// 之前不猜；重连之后历史有缺口，断线期间的升级看不到，升级池整块不出（复审 G2-L5c-1 / G2-L5c-2）。重连的
+/// `GameStart { reconnect }` / `LocalPlayer` / 快照区移动都由新解析器从场景行产生（`reconnect_after_leave`）。
 #[test]
 fn upgrades_survive_a_reconnect_while_the_tag_waits_for_the_snapshot() {
     let mut t = tracker();
@@ -467,19 +505,12 @@ fn upgrades_survive_a_reconnect_while_the_tag_waits_for_the_snapshot() {
     t.on_scene(Some("HUB".into()));
     assert!(!t.cs.game.in_game, "前置：离场即清场");
     t.on_scene(Some("GAMEPLAY".into()));
-    feed(
+    // 快照：塔雅 60 在场、打过的驯服宠物 61 在墓地、另一张 62 仍在牌库（我方牌库里的牌快照不给身份）
+    let mut p = reconnect_after_leave(
         &mut t,
-        &[
-            PowerEvent::GameStart {
-                synthesized: None,
-                reconnect: Some(true),
-                log_time: None,
-            },
-            local_player(),
-        ],
+        3,
+        "+60 MEND_304\n:t=M\n:p=1\n:z=PLAY\n+61 MEND_300\n:t=S\n:p=1\n:z=GRAVEYARD\n+62\n:p=1\n:z=DECK\n",
     );
-    // 重连后的回合号 / 行动方由 GameEntity 的 TURN 与玩家的 CURRENT_PLAYER 标签行经解析器给出
-    log(&mut t, &mut p, "@1 TURN=3\n@2 CURRENT_PLAYER=1");
     assert!(t.cs.game.in_game);
     assert_eq!(t.cs.companion_upgrades.len(), 1, "升级记录随快照回来");
     assert_eq!(

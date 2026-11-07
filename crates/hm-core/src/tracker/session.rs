@@ -552,6 +552,8 @@ pub struct ConstructedSession {
     /// （负数减费）。对手手牌收不到 `COST` 标签、附魔 `BE_036e2` 对手侧没有卡号，只能按 POWER 块结束时的
     /// `Target=` 与手牌站位推算（目标 −5，左右每隔 1 位少减 1）；多次打出累加，牌离手 / 变身即清。
     /// 我方手牌不记——`entity_cost` 已是减过的真实费用。
+    /// 不进重连快照、缺口后重建（H-165，U-5）：带回的值没有读点能读到——重放到对手手里的牌全在
+    /// `opp_hand_cost_unknown` 里、读点回 `None`，重放到别的区的条目随区移动清掉；缺口之后由新的圣母块重新累加。
     pub opp_hand_cost_delta: IndexMap<i64, i64>,
     /// 费用修正**未知**的对手手牌实体（D-57 预审 L5a-1）：历史有缺口时（客户端内重连、崩溃 / 离场重连、中途接入）
     /// 全量快照以 `CREATED → HAND` 重放到对手手里的牌——缺口期间它可能又被圣母减过、接入前的减费也没看到，
@@ -699,8 +701,10 @@ pub struct ConstructedSession {
     /// 在 SETASIDE，光环 197 的 ENT_1=196），牌库 / 手牌的已知身份表查不到它。进 SETASIDE 时记（区移动或揭示带卡号）、
     /// 离开 SETASIDE 时清；不进重连快照（全量快照会把 SETASIDE 实体连身份一起重放）。
     pub setaside_identity: IndexMap<i64, String>,
-    /// 带 `SHATTERED=1`（4240）的实体：时间之沙 `TIME_EVENT_999t` 创建的牌只有碎裂过的才是它发现出来的那张，
-    /// 候选只对带它的实体放行（`Tracker::shattered_gate`）。记录 / 清除 / 快照口径同 `linked_dbf`。
+    /// 带 `SHATTERED=1`（4240）的实体。4240 是「碎裂」机制通用的分半标签（真机日志里 `CATAFX_Shatter_*` 把一张牌
+    /// 拆成两半时，隐藏的 `FULL_ENTITY` 带它与 `DISPLAYED_CREATOR`），不是时间之沙专属；这里只用来给时间之沙
+    /// `TIME_EVENT_999t` 创建的牌做候选门槛——只有带它的才给候选（口径与理由的缺席见
+    /// `Tracker::created_candidates_allowed`）。记录 / 清除 / 快照口径同 `linked_dbf`。
     pub shattered: IndexSet<i64>,
     /// 第十二轮第 4 项：黑角 `CATA_720` 实体 → 它的 `SUB_SPELL_END`（DeckBurn）烧掉的双方牌库牌，只在来源卡
     /// 是黑角时记（通用特效别的牌复用不混进来），身份取 `grave_entity_cards` 里烧掉那一刻进墓地的卡号；

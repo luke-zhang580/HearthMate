@@ -9,7 +9,7 @@ use hm_core::events::PowerEvent;
 use hm_core::log::power::PowerLogParser;
 use hm_core::rules::gen_pool::GenPoolFilter;
 use hm_core::rules::RuleSet;
-use hm_core::test_support::scenario::{effect_parser, lines};
+use hm_core::test_support::scenario::{lines, ranked_header};
 use hm_core::test_support::MapCardsDb;
 use hm_core::tracker::Tracker;
 use hm_core::types::{DynamicRelatedKind, DynamicRelatedVM, MatchSide};
@@ -89,8 +89,8 @@ impl CardsDb for LinkDb {
     }
 }
 
-/// 开局、本地玩家 1、对手 2、第 3 回合；真实 dbfId（锤 132338 / 蛋 114609 / 学徒 122590 / 光环 116020 /
-/// 时间之沙 122549；奥术飞弹 564、晦鳞巢母 122500 取自真机日志里的 1078 值）。
+/// 真规则表 + 内存卡库；真实 dbfId（锤 132338 / 蛋 114609 / 学徒 122590 / 光环 116020 / 时间之沙 122549；
+/// 奥术飞弹 564、晦鳞巢母 122500 取自真机日志里的 1078 值）。开局由 [`begun`] 经解析器产生。
 fn tracker() -> Tracker {
     let rules = RuleSet::load(
         &PathBuf::from(env!("CARGO_MANIFEST_DIR"))
@@ -116,32 +116,9 @@ fn tracker() -> Tracker {
         card("TOK_C", 903, "SPELL"),
         card("TOK_D", 904, "SPELL"),
     ]);
-    let mut t = Tracker::new(Box::new(LinkDb(db)))
+    Tracker::new(Box::new(LinkDb(db)))
         .with_now(Box::new(|| 1_789_819_200_000))
-        .with_rules(Box::new(rules));
-    feed(
-        &mut t,
-        vec![
-            PowerEvent::GameStart {
-                synthesized: None,
-                reconnect: None,
-                log_time: None,
-            },
-            PowerEvent::LocalPlayer {
-                player_id: 1,
-                name: Some("Me#1".into()),
-            },
-            PowerEvent::PlayerName {
-                player_id: 2,
-                name: "Opp#2".into(),
-            },
-            PowerEvent::Turn {
-                turn: 3,
-                current_player_id: 1,
-            },
-        ],
-    );
-    t
+        .with_rules(Box::new(rules))
 }
 
 fn feed(t: &mut Tracker, evs: Vec<PowerEvent>) {
@@ -153,11 +130,16 @@ fn log(t: &mut Tracker, p: &mut PowerLogParser, text: &str) {
     feed(t, lines(p, text));
 }
 
-/// 解析器在对局中建好 `entities`（场景行，事件喂给 tracker）。开局、本地玩家与回合已由 [`tracker`] 直接喂入，
-/// 解析器只补自己的实体表。
+/// 解析器开一局（`CREATE_GAME` + 天梯形状的名字行 → `GameStart` / `LocalPlayer`，本地 = 1、对手 = 2）到第 3 回合
+///（我方行动），再在对局中建好 `entities`（场景行）。
 fn begun(t: &mut Tracker, entities: &str) -> PowerLogParser {
-    let mut p = effect_parser();
-    lines(&mut p, "@1 STEP=MAIN_READY");
+    let mut p = PowerLogParser::new();
+    feed(t, ranked_header(&mut p));
+    log(
+        t,
+        &mut p,
+        "@1 STEP=MAIN_READY\n@1 TURN=3\n@2 CURRENT_PLAYER=1",
+    );
     log(t, &mut p, &format!("{entities}\n@1 STEP=MAIN_ACTION"));
     p
 }
@@ -404,5 +386,102 @@ fn sands_of_time_created_cards_need_shattered_for_candidates() {
         possible(63),
         want(&["TOK_C", "TOK_D"]),
         "别的创建者不设门槛"
+    );
+}
+
+/// 变形不清（D-57 预审 L5d-2）：阿扎达斯之锤本身就是被发现的法术在手里经 `CHANGE_ENTITY` 变来的，新身份的 1078
+/// 写在同一个定义块里、先于揭示到达——按实体记的关联不能被变形（`identity_changed`）清掉，否则锤子永远列不出
+/// 法术。变形后定义块里没再带标签的实体同样留着旧关联（表按实体记），但新身份不在分派表里就不出。
+#[test]
+fn transformed_entities_keep_their_links() {
+    let mut t = tracker();
+    let mut p = begun(&mut t, "+100 SPELL_B\n:t=S\n:p=1\n:z=HAND");
+    assert!(related(&t, "BE_055t", MatchSide::Me, Some(100)).is_none());
+    // 发现得到的法术 100 在手里变成锤子，1078 在 CHANGE_ENTITY 的定义块里
+    log(
+        &mut t,
+        &mut p,
+        ">TRIGGER 2 0\n!100 BE_055t\n:t=W\n:1078=564\n.",
+    );
+    assert_eq!(
+        ids(&t, "BE_055t", MatchSide::Me, Some(100)),
+        want(&["SPELL_A"]),
+        "变形带来的 1078 没被变形本身清掉"
+    );
+    log(&mut t, &mut p, "@100 z=PLAY");
+    assert_eq!(
+        ids(&t, "BE_055t", MatchSide::Me, Some(100)),
+        want(&["SPELL_A"]),
+        "装备后仍在"
+    );
+    // 学徒 200 带 1078；之后在手里变形成别的牌（定义块里没有 1078）
+    log(
+        &mut t,
+        &mut p,
+        "+200 TIME_704t\n:t=M\n:p=1\n:z=HAND\n@200 DISPLAY_CARD_ON_MOUSEOVER=777",
+    );
+    assert_eq!(
+        ids(&t, "TIME_704t", MatchSide::Me, Some(200)),
+        want(&["SPELL_B"])
+    );
+    log(&mut t, &mut p, ">TRIGGER 2 0\n!200 SPELL_C\n:t=S\n.");
+    assert_eq!(
+        t.cs.linked_dbf.get(&200),
+        Some(&777),
+        "表按实体记，变形不清"
+    );
+    assert!(
+        related(&t, "SPELL_C", MatchSide::Me, Some(200)).is_none(),
+        "新身份不在分派表里，不出"
+    );
+}
+
+/// 进 `REMOVEDFROMGAME` 清掉（D-57 预审 L5d-2）：三张表（1078 / `TAG_SCRIPT_DATA_ENT_1` / `SHATTERED`）都随实体
+/// 离开游戏而清；进墓地不清（亡语结算期还要查）。
+#[test]
+fn links_are_forgotten_when_the_entity_is_removed_from_game() {
+    let mut t = tracker();
+    let mut p = begun(
+        &mut t,
+        "+131 EDR_454t\n:t=M\n:p=1\n:z=PLAY\n:1078=122500\n\
+         +40 SPELL_C\n:t=S\n:p=1\n:z=HAND\n\
+         +41 EDR_259e1\n:t=S\n:p=1\n:z=SECRET\n:TAG_SCRIPT_DATA_ENT_1=40\n\
+         +60 TIME_EVENT_999t\n:t=S\n:p=2\n:z=PLAY\n\
+         +61\n:p=2\n:z=HAND\n:CREATOR=60\n:SHATTERED=1",
+    );
+    assert_eq!(
+        ids(&t, "EDR_454t", MatchSide::Me, Some(131)),
+        want(&["DRAGON_A"]),
+        "前置：蛋的关联在"
+    );
+    assert_eq!(
+        ids(&t, "EDR_259e1", MatchSide::Me, Some(41)),
+        want(&["SPELL_C"]),
+        "前置：光环的关联在"
+    );
+    assert!(t.cs.shattered.contains(&61), "前置：碎裂标记在");
+    log(&mut t, &mut p, "@131 z=GRAVEYARD");
+    assert_eq!(
+        ids(&t, "EDR_454t", MatchSide::Me, Some(131)),
+        want(&["DRAGON_A"]),
+        "进墓地不清"
+    );
+    log(
+        &mut t,
+        &mut p,
+        "@131 z=REMOVEDFROMGAME\n@41 z=REMOVEDFROMGAME\n@61 z=REMOVEDFROMGAME",
+    );
+    assert!(
+        related(&t, "EDR_454t", MatchSide::Me, Some(131)).is_none(),
+        "1078 清掉"
+    );
+    assert!(
+        related(&t, "EDR_259e1", MatchSide::Me, Some(41)).is_none(),
+        "ENT_1 清掉"
+    );
+    assert!(!t.cs.shattered.contains(&61), "SHATTERED 清掉");
+    assert!(
+        !t.cs.linked_dbf.contains_key(&131) && !t.cs.linked_entity.contains_key(&41),
+        "表里也没有了，不只是查不到"
     );
 }

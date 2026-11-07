@@ -643,6 +643,7 @@
   "overlay.secretHint": "左键排除/恢复",
   "overlay.secretConfirmed": "已确认",
   "overlay.graveyard": "墓地 ×{n}",
+  "overlay.graveyardUncounted": "墓地",
   "overlay.playOrderMine": "我方入场序",
   "overlay.keywords": "关键词",
   "overlay.boardFrozen": "冻结",

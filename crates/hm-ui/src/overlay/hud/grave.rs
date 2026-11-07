@@ -3,6 +3,8 @@
 //!
 //! 只读宿主：合计（`GraveVM.mineTotal` / `.oppTotal`）、要出的池徽章及顺序（`GravePoolsVM.badges`）、阵亡行的池标记
 //! （`GraveCardVM.poolMarks`）都由 `hm_core::opp_panel::decorate_grave` 给，行序是宿主 VM 的序（kind → cost → 卡名）。
+//! 本侧合计缺省 = 宿主说「不知道」（本局历史有缺口——重连 / 中途接入，缺口期间进墓地的牌没看到，H-162）：区头只写
+//! 「墓地」不带 ×N，逐行也不写「×N」（行上的 `count` 只是下界），行本身照列（身份是观测到的）；U-7：拿不准就不显示。
 //!
 //! 折叠态不在壳的折叠表里，是本包的 [`super::grave_collapsed`]（工具条「区块」弹层也读写它），新一局（`OverlayVM.matchKey`
 //! 变了）回到展开（TS `applyDefaultBlockSets` 的 `setGraveCollapsed(…, false)`）。复位由 [`install_grave_reset`] 在常驻的
@@ -17,7 +19,7 @@ use super::{
     chev, grave_collapsed, grave_collapsed_untracked, hud_row, non_empty, row_class,
     set_grave_collapsed, swap_block, HudRowData, RowMarks, Side,
 };
-use crate::i18n::Tr;
+use crate::i18n::{I18n, Tr};
 use crate::overlay::ctx::use_overlay;
 
 /// 区头里的一枚机制池徽章：文案 + 牌名说明。
@@ -85,12 +87,17 @@ fn row_marks(tr: Tr, c: &GraveCardVM) -> RowMarks {
     }
 }
 
-fn grave_row(c: &GraveCardVM, marks: RowMarks) -> HudRowData {
+/// 一行墓地牌；`counted` 为假（本侧合计缺省，见模块说明）时右端不写「×N」。
+fn grave_row(c: &GraveCardVM, marks: RowMarks, counted: bool) -> HudRowData {
     HudRowData {
         cost: c.cost,
         name: c.name.clone(),
-        // TS `timesCountLabel`（阵亡）与被弃 / 被磨行同一个「×N」
-        right: format!("×{}", c.count),
+        // TS `timesCountLabel`（阵亡）与被弃 / 被磨行同一个「×N」；历史有缺口时张数只是下界，不写
+        right: if counted {
+            format!("×{}", c.count)
+        } else {
+            String::new()
+        },
         card_id: c.card_id.clone(),
         class: row_class(false, &[]),
         marks,
@@ -99,11 +106,11 @@ fn grave_row(c: &GraveCardVM, marks: RowMarks) -> HudRowData {
 }
 
 /// 展开态的全部行：阵亡（带池标记）→「被弃」分隔 + 行 →「被磨」分隔 + 行；某类没有就连分隔一起不出。
-fn grave_lines(tr: Tr, cards: &[GraveCardVM]) -> Vec<GraveLine> {
+fn grave_lines(tr: Tr, cards: &[GraveCardVM], counted: bool) -> Vec<GraveLine> {
     let mut out: Vec<GraveLine> = cards
         .iter()
         .filter(|c| c.kind == GraveKind::Died)
-        .map(|c| GraveLine::Row(grave_row(c, row_marks(tr, c))))
+        .map(|c| GraveLine::Row(grave_row(c, row_marks(tr, c), counted)))
         .collect();
     for (kind, label) in [
         (GraveKind::Discarded, "grave.discarded"),
@@ -112,7 +119,7 @@ fn grave_lines(tr: Tr, cards: &[GraveCardVM]) -> Vec<GraveLine> {
         let mut rows = cards
             .iter()
             .filter(|c| c.kind == kind)
-            .map(|c| GraveLine::Row(grave_row(c, RowMarks::None)))
+            .map(|c| GraveLine::Row(grave_row(c, RowMarks::None, counted)))
             .peekable();
         if rows.peek().is_some() {
             out.push(GraveLine::Sub(tr.get(label)));
@@ -130,25 +137,30 @@ struct GraveModel {
     lines: Vec<GraveLine>,
 }
 
+/// 区头文案（墓地区头与工具条「区块」弹层共用）：有合计写「墓地 ×N」；合计缺省（宿主说不知道，H-162）只写「墓地」。
+pub(crate) fn grave_head(tr: &I18n, total: Option<i64>) -> String {
+    match total {
+        Some(n) => tr.format("overlay.graveyard", &[("n", n.to_string().as_str())]),
+        None => tr.text("overlay.graveyardUncounted"),
+    }
+}
+
 /// 本侧墓地的模型（门已判过）：本侧没有牌时 `None`。
 fn grave_model(tr: Tr, vm: &GraveVM, side: Side, collapsed: bool) -> Option<GraveModel> {
     let cards = side.of(&vm.mine, &vm.opp);
     if cards.is_empty() {
         return None;
     }
-    let total = side
-        .of(&vm.mine_total, &vm.opp_total)
-        .unwrap_or(0)
-        .to_string();
+    let total = *side.of(&vm.mine_total, &vm.opp_total);
     let pools = side.of(&vm.pools, &vm.opp_pools).as_ref();
     Some(GraveModel {
-        head: tr.fmt("overlay.graveyard", &[("n", total.as_str())]),
+        head: grave_head(&tr.tracked(), total),
         collapsed,
         badges: pool_badges(tr, pools),
         lines: if collapsed {
             Vec::new()
         } else {
-            grave_lines(tr, cards)
+            grave_lines(tr, cards, total.is_some())
         },
     })
 }
@@ -450,6 +462,7 @@ mod tests {
                 grave_card("M1", "被磨的牌", 1, GraveKind::Milled),
                 grave_card("X1", "被弃的牌", 2, GraveKind::Discarded),
             ],
+            mine_total: Some(3),
             ..GraveVM::default()
         };
         assert!(grave_model(tr, &vm, Side::Opp, false).is_none());
@@ -459,12 +472,81 @@ mod tests {
             m.lines,
             vec![
                 GraveLine::Sub(tr.get("grave.discarded")),
-                GraveLine::Row(grave_row(&vm.mine[1], RowMarks::None)),
+                GraveLine::Row(grave_row(&vm.mine[1], RowMarks::None, true)),
                 GraveLine::Sub(tr.get("grave.milled")),
-                GraveLine::Row(grave_row(&vm.mine[0], RowMarks::None)),
+                GraveLine::Row(grave_row(&vm.mine[0], RowMarks::None, true)),
             ]
         );
         assert!(m.badges.is_empty(), "没有池数据不出徽章");
+    }
+
+    /// H-162：本局历史有缺口时宿主不给合计（`mineTotal` / `oppTotal` 缺省）、也不给机制池——区头只写「墓地」不带 ×N，
+    /// 逐行不写「×N」（张数只是下界），行本身照列（身份是观测到的），徽章与池标记整块不出；工具条「区块」弹层的
+    /// 同名一行走同一个文案。对照：合计在就照旧「墓地 ×N」+ 逐行「×N」。
+    #[test]
+    fn history_gap_drops_totals_and_row_counts_but_keeps_rows() {
+        let tr = zh();
+        let mut vm = fixture();
+        vm.mine_total = None;
+        vm.opp_total = None;
+        vm.pools = None;
+        for c in vm.mine.iter_mut() {
+            c.pool_marks = None;
+        }
+        let m = grave_model(tr, &vm, Side::Mine, false).expect("我方有墓地");
+        assert!(
+            tr.has("overlay.graveyardUncounted"),
+            "不带 ×N 的区头文案要在字典里"
+        );
+        assert_eq!(m.head, tr.get("overlay.graveyardUncounted"), "区头不写 ×N");
+        assert_ne!(
+            m.head,
+            tr.fmt("overlay.graveyard", &[("n", "0")]),
+            "不把「不知道」写成 ×0"
+        );
+        assert_eq!(row_ids(&m), ["A", "B", "C"], "观测到的行照列");
+        let rights: Vec<&str> = m
+            .lines
+            .iter()
+            .filter_map(|l| match l {
+                GraveLine::Row(r) => Some(r.right.as_str()),
+                GraveLine::Sub(_) => None,
+            })
+            .collect();
+        assert_eq!(rights, ["", "", ""], "逐行不写 ×N（含被弃行）");
+        assert!(m.badges.is_empty(), "机制池徽章整块不出");
+        assert!(m
+            .lines
+            .iter()
+            .all(|l| !matches!(l, GraveLine::Row(r) if r.marks != RowMarks::None)));
+        // 对手侧同口径
+        let opp = grave_model(tr, &vm, Side::Opp, false).expect("对手有墓地");
+        assert_eq!(opp.head, tr.get("overlay.graveyardUncounted"));
+        assert!(opp
+            .lines
+            .iter()
+            .all(|l| matches!(l, GraveLine::Row(r) if r.right.is_empty())));
+        // 折叠态只剩区头，仍不带 ×N
+        let folded = grave_model(tr, &vm, Side::Mine, true).expect("我方有墓地");
+        assert_eq!(folded.head, tr.get("overlay.graveyardUncounted"));
+        assert!(folded.lines.is_empty());
+        // 「区块」弹层共用的区头文案：有合计写数，缺省只写「墓地」
+        let dict = tr.now();
+        assert_eq!(
+            grave_head(&dict, Some(4)),
+            tr.fmt("overlay.graveyard", &[("n", "4")])
+        );
+        assert_eq!(
+            grave_head(&dict, None),
+            tr.get("overlay.graveyardUncounted")
+        );
+        // 对照：合计在就照旧
+        let full = grave_model(tr, &fixture(), Side::Mine, false).expect("我方有墓地");
+        assert_eq!(full.head, tr.fmt("overlay.graveyard", &[("n", "4")]));
+        assert!(full
+            .lines
+            .iter()
+            .all(|l| !matches!(l, GraveLine::Row(r) if r.right.is_empty())));
     }
 
     /// w4-parity-audit-b #103：换局复位只看「上次见到的键」与本帧比——首跑只记键；同一局不复位；换局复位。

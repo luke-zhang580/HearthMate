@@ -372,10 +372,12 @@ impl GenPoolFilter {
 impl GenPoolFilter {
     /// TS `trackerPools.resolveGenPoolCards` 展开 `any` 子池时的合并口径。
     ///
-    /// 与 [`GenPoolFilter::merged_with`] 的差别：父的九个「相对过滤器 / 结构字段」
+    /// 与 [`GenPoolFilter::merged_with`] 的差别：父的十个「相对过滤器 / 结构字段」
     /// （`highestCost` / `highestDistinct` / `lastDied` / `lastPlayed` / `firstPlayed` /
-    /// `playedThisTurn` / `playedLastTurn` / `branches` / `ids`）先被显式清空，
+    /// `playedThisTurn` / `playedLastTurn` / `branches` / `ids` / `playerClassOrNeutral`）先被显式清空，
     /// 只有子池自己写了才生效——TS 那一大串 `xxx: undefined` 就是这个意思。
+    /// `playerClassOrNeutral` 只对 `ids` 有意义，随 `ids` 一起清：否则子池继承到一个没有 `ids` 的开关，
+    /// `rule_tables` 护栏会把合并后的子池判成「没有 `ids` 却写该键」（D-57 预审 L21 / H-169）。
     /// 相对过滤器要在**合并后的整体结果**上再施加一次（见调用点），
     /// 在子池内先做会把「最高费」算成每个子池各自的最高费。
     #[must_use]
@@ -391,6 +393,7 @@ impl GenPoolFilter {
         base.played_last_turn = None;
         base.branches = None;
         base.ids = None;
+        base.player_class_or_neutral = None;
         base.merged_with(sub)
     }
 

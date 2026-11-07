@@ -643,6 +643,7 @@
   "overlay.secretHint": "Left-click to exclude/restore",
   "overlay.secretConfirmed": "Confirmed",
   "overlay.graveyard": "Graveyard ×{n}",
+  "overlay.graveyardUncounted": "Graveyard",
   "overlay.playOrderMine": "My play order",
   "overlay.keywords": "Keywords",
   "overlay.boardFrozen": "Frozen",

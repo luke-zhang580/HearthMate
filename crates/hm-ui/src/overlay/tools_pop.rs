@@ -19,7 +19,7 @@ use wasm_bindgen::JsCast;
 
 use super::ctx::{OverlayCtx, PanelName, ToolKind};
 use super::host;
-use super::hud::{grave_collapsed, set_grave_collapsed, Side};
+use super::hud::{grave_collapsed, grave_head, set_grave_collapsed, Side};
 use super::tools::{
     apply_deck, close_tool_pops, load_deck_lib, set_setting_one, switch_to_next_deck,
 };
@@ -500,20 +500,15 @@ fn blocks_view(ctx: OverlayCtx, panel: PanelName, tr: &I18n) -> AnyView {
         .iter()
         .map(|&(key, toggle)| {
             let label = match toggle {
+                // 与墓地区头同一个文案：合计缺省（本局历史有缺口，宿主说不知道，H-162）只写「墓地」，不写 ×0
                 BlockToggle::Grave(side) => {
-                    let n = ctx
-                        .frame
-                        .grave
-                        .with_untracked(|g| {
-                            g.as_ref().map(|g| match side {
-                                Side::Mine => g.mine_total,
-                                Side::Opp => g.opp_total,
-                            })
+                    let total = ctx.frame.grave.with_untracked(|g| {
+                        g.as_ref().and_then(|g| match side {
+                            Side::Mine => g.mine_total,
+                            Side::Opp => g.opp_total,
                         })
-                        .flatten()
-                        .unwrap_or(0)
-                        .to_string();
-                    tr.format(key, &[("n", n.as_str())])
+                    });
+                    grave_head(tr, total)
                 }
                 BlockToggle::Fold(_) | BlockToggle::SpareFamily => tr.text(key),
             };

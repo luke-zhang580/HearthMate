@@ -77,6 +77,50 @@ fn run(t: &mut Tracker, p: &mut PowerLogParser, text: &str) {
     scenario::power(p, t, text, usize::MAX);
 }
 
+/// 场景行版重连快照头（客户端内重连：同一局重打 `CREATE_GAME`，GameEntity 带当前回合、STEP 已是 `MAIN_ACTION`，
+/// 行动方写在玩家实体的 `CURRENT_PLAYER` 上；写法同 `r12_history_gap_badges.rs` 的 `reconnect_in_client`）。
+fn reconnect_head(turn: i64, current_player: i64) -> String {
+    let cp = |pid: i64| i64::from(pid == current_player);
+    format!(
+        "CREATE_GAME\nGameEntity EntityID=1\n:TURN={turn}\n:STEP=MAIN_ACTION\n\
+         Player EntityID=2 PlayerID=1 GameAccountId=[hi=1 lo=2]\n:t=PLAYER\n:CURRENT_PLAYER={}\n\
+         Player EntityID=3 PlayerID=2 GameAccountId=[hi=1 lo=3]\n:t=PLAYER\n:CURRENT_PLAYER={}\n",
+        cp(1),
+        cp(2)
+    )
+}
+
+/// 客户端内重连：一个新解析器重放 `CREATE_GAME` + 全量实体快照 `entities`（场景行），解析器按头部
+/// `STEP=MAIN_ACTION` 发出 `GameStart { reconnect }`，回合号 / 行动方取自快照头；返回看过快照的解析器，
+/// 之后的日志行接着它喂。
+fn reconnect_in_client(
+    t: &mut Tracker,
+    turn: i64,
+    current_player: i64,
+    entities: &str,
+) -> PowerLogParser {
+    let mut p = PowerLogParser::new();
+    let events = scenario::lines(
+        &mut p,
+        &format!(
+            "{}{entities}@1 STEP=MAIN_ACTION",
+            reconnect_head(turn, current_player)
+        ),
+    );
+    assert!(
+        matches!(
+            events.first(),
+            Some(PowerEvent::GameStart {
+                reconnect: Some(true),
+                ..
+            })
+        ),
+        "头部 STEP=MAIN_ACTION：解析器按重连发出：{events:?}"
+    );
+    t.feed_power_events(&events, false, true);
+    p
+}
+
 /// 手里的 `eid` 打出：随从留在场上，法术进墓地。
 fn play(eid: i64, spell: bool) -> String {
     let after = if spell {
@@ -228,8 +272,9 @@ fn combo_window_is_unknown_after_a_card_whose_combo_status_is_uncertain() {
 }
 
 /// 重连 / 中途接入所在的回合有一段没看到：两个窗口量两侧都不出，连 Always 也不出；下一个回合边界之后恢复
-///（复审 G2-L2c-2，口径同 H-30 的非公平游戏）。客户端内重连是解析器标出的 `GameStart { reconnect }`（这里直接
-/// 构造这一条），重连后的回合号 / 行动方由 GameEntity 的 `TURN` 与玩家的 `CURRENT_PLAYER` 标签行经解析器给出。
+///（复审 G2-L2c-2，口径同 H-30 的非公平游戏）。客户端内重连由新解析器重放 `CREATE_GAME`（GameEntity 已在
+/// `MAIN_ACTION`）+ 全量实体快照产生：解析器标出 `GameStart { reconnect }`，回合号 / 行动方来自快照头里
+/// GameEntity 的 `TURN` 与玩家的 `CURRENT_PLAYER`。
 #[test]
 fn windows_are_unknown_for_the_turn_a_reconnect_lands_in() {
     let (mut t, mut p) = started();
@@ -246,16 +291,15 @@ fn windows_are_unknown_for_the_turn_a_reconnect_lands_in() {
         (Some(1), Some(1)),
         "用例前提：重连前有数"
     );
-    t.feed_power_events(
-        &[PowerEvent::GameStart {
-            synthesized: None,
-            reconnect: Some(true),
-            log_time: None,
-        }],
-        false,
-        true,
+    // 快照：双方英雄、已打出的 10 在场，其余手牌原样（对手的仍隐藏）
+    let mut p = reconnect_in_client(
+        &mut t,
+        3,
+        1,
+        "+64 HERO_03\n:t=H\n:p=1\n:z=PLAY\n+66 HERO_01\n:t=H\n:p=2\n:z=PLAY\n@2 HERO_ENTITY=64\n@3 HERO_ENTITY=66\n\
+         +10 EX1_131\n:t=M\n:p=1\n:z=PLAY\n+11 CS2_073\n:t=S\n:p=1\n:z=HAND\n+12 CS2_029\n:t=S\n:p=1\n:z=HAND\n\
+         +13 ZZZ_NOT_IN_DB\n:p=1\n:z=HAND\n+20\n:p=2\n:z=HAND\n",
     );
-    run(&mut t, &mut p, "@1 TURN=3\n@2 CURRENT_PLAYER=1");
     let vm = t.counters_vm().expect("对局中");
     assert_eq!(vm.my_combo_this_turn, None, "重连所在的回合没看全");
     assert_eq!(vm.opp_combo_this_turn, None);

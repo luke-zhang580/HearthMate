@@ -46,7 +46,7 @@ use crate::pages::{active_focus_key, refocus_later};
 
 pub(crate) use discover::DiscoverSection;
 pub(crate) use effects::EffectsSection;
-pub(crate) use grave::{install_grave_reset, GraveSection};
+pub(crate) use grave::{grave_head, install_grave_reset, GraveSection};
 pub(crate) use hp::HeroHpPills;
 pub(crate) use play_order::PlayOrderSection;
 pub(crate) use secret_cands::SecretCandsFloat;

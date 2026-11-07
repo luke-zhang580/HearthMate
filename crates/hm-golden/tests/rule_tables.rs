@@ -584,6 +584,46 @@ fn related_supplement_matches_the_bundled_snapshot() {
     assert!(problems.is_empty(), "{problems:#?}");
 }
 
+/// TD-E-109 / H-167：`secrets.json` 里手写的 dbfId 对着随包 enUS 快照核。表里带 dbfId 的只有 `facelessEnigma`
+/// 段（无面谜团 `TIME_860` → 119740，HSJSON 256589；日志只给 `CREATOR_DBID` 时按它命中，`rules/secrets.rs`
+/// `is_faceless_enigma`）：每条的卡号都得在快照里，且快照的 `dbfId` 与表里写的一致——改错数字、卡号拼错、
+/// 换了卡都在这里红。以后再给 `secrets.json` 加带 dbfId 的段落，照这里一并核。
+#[test]
+fn secrets_table_dbf_ids_match_the_bundled_snapshot() {
+    let db = production_db();
+    let text = std::fs::read_to_string(hm_golden::rules_dir().join("secrets.json"))
+        .expect("读 data/rules/secrets.json");
+    let doc: serde_json::Value = serde_json::from_str(&text).expect("secrets.json 不是 JSON");
+    let faceless = doc["facelessEnigma"]
+        .as_object()
+        .expect("facelessEnigma 段是对象");
+    assert!(!faceless.is_empty(), "facelessEnigma 段为空，扫描面塌了？");
+    let mut problems = Vec::new();
+    for (id, value) in faceless {
+        let Some(dbf) = value.as_i64() else {
+            problems.push(format!("facelessEnigma {id}：dbfId 不是整数（{value}）"));
+            continue;
+        };
+        match db.get(id) {
+            Some(c) if c.dbf_id == dbf => {}
+            Some(c) => problems.push(format!(
+                "facelessEnigma {id}：表里写 {dbf}，随包快照里是 {}",
+                c.dbf_id
+            )),
+            None => problems.push(format!("facelessEnigma {id}：随包快照里没有这张卡")),
+        }
+    }
+    assert!(problems.is_empty(), "{problems:#?}");
+    // 装表后的读点按同一数值命中（只有 CREATOR_DBID 的那条路）
+    let set = rules();
+    for (id, value) in faceless {
+        assert!(
+            set.secrets().is_faceless_enigma(None, value.as_i64()),
+            "{id} 的 dbfId 没装进表"
+        );
+    }
+}
+
 fn uncovered_secrets(
     db: &hm_data::cards::CardsDb,
     set: &RuleSet,

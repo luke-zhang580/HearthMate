@@ -8,7 +8,7 @@
 use hm_core::cards_db::CardData;
 use hm_core::events::PowerEvent;
 use hm_core::log::power::PowerLogParser;
-use hm_core::test_support::scenario::{self, header};
+use hm_core::test_support::scenario::{self, header, ranked_header};
 use hm_core::test_support::MapCardsDb;
 use hm_core::tracker::Tracker;
 
@@ -64,17 +64,10 @@ fn opening(setup: &str) -> String {
     format!("{setup}@1 STEP=MAIN_READY\n@1 TURN=4\n@3 CURRENT_PLAYER=1")
 }
 
-/// 解析器开一局（本地 = 1、对手 = 2），`setup` 在开局发牌期建好。
+/// 解析器开一局（本地 = 1、对手 = 2；天梯形状的名字行让解析器自己发 `LocalPlayer`），`setup` 在开局发牌期建好。
 fn begin(t: &mut Tracker, setup: &str) -> PowerLogParser {
     let mut p = PowerLogParser::new();
-    feed(t, &header(&mut p));
-    feed(
-        t,
-        &[PowerEvent::LocalPlayer {
-            player_id: 1,
-            name: Some("Me#1".into()),
-        }],
-    );
+    feed(t, &ranked_header(&mut p));
     log(t, &mut p, &opening(setup));
     p
 }
@@ -223,6 +216,89 @@ fn discount_leaves_with_the_card() {
         deltas(&t, &[30, 31, 33, 34]),
         [None, Some(-4), Some(-4), None],
         "弃掉 / 洗回牌库清掉"
+    );
+}
+
+/// 变身清掉（D-57 预审 L5a-2）：对手手里带修正的牌在手里原地变身——`CHANGE_ENTITY` 换卡号，解析器只发带
+/// `identity_changed` 的揭示、没有区移动——附魔随之脱落，修正作废，读点回 `None`；隐藏的牌与身份已亮出的牌都清；
+/// 同一手里没变身的照旧。变身后再被另一张圣母减费从头累计，不叠在作废的旧值上。
+#[test]
+fn transformed_hand_card_loses_its_discount() {
+    let mut t = tracker();
+    let mut p = begin(&mut t, &opp_hand("30@1 31@2 32@3 33@4 34@5 12@6 13@7"));
+    // 33 的身份先亮出来（仍在手里）
+    log(&mut t, &mut p, "~33 CARD_A\n:t=M");
+    log(&mut t, &mut p, &opp_plays_mother(12, 32, ""));
+    assert_eq!(
+        deltas(&t, &[30, 31, 32, 33, 34]),
+        [Some(-3), Some(-4), Some(-5), Some(-4), Some(-3)],
+        "前置：五张都带修正"
+    );
+    // 隐藏的 32 与已知的 33 在对手的效果块里原地变身（CHANGE_ENTITY 换卡号，区不变）
+    log(
+        &mut t,
+        &mut p,
+        ">TRIGGER 3 0\n!32 CARD_B\n:t=S\n!33 CARD_B\n:t=S\n.",
+    );
+    assert_eq!(deltas(&t, &[32, 33]), [None, None], "变身的两张修正作废");
+    assert!(
+        !t.cs.opp_hand_cost_delta.contains_key(&32) && !t.cs.opp_hand_cost_delta.contains_key(&33),
+        "账也清掉，不只是读点上不给"
+    );
+    assert_eq!(
+        deltas(&t, &[30, 31, 34]),
+        [Some(-3), Some(-4), Some(-3)],
+        "没变身的照旧"
+    );
+    // 第二张圣母（13）目标 32（位 3）：32 −5（从头算，不是 −10）、33（位 4）−4、31（位 2）−4 叠到 −8
+    log(&mut t, &mut p, &opp_plays_mother(13, 32, ""));
+    assert_eq!(deltas(&t, &[32, 33, 31]), [Some(-5), Some(-4), Some(-8)]);
+}
+
+/// 变身也清掉「修正未知」标记（同一入口 `forget_transformed_entity`）：客户端内重连后重放到对手手里的 30 / 31
+/// 修正未知；30 随后在手里原地变身（新身份、附魔脱落）→ 不再未知、旧修正作废，之后被圣母减的费照常显示；
+/// 没变身的 31 仍未知。
+#[test]
+fn transform_clears_the_unknown_mark_left_by_a_reconnect() {
+    let mut t = tracker();
+    let mut p = begin(&mut t, &opp_hand("30@1 31@2 12@3 13@4"));
+    log(&mut t, &mut p, &opp_plays_mother(12, 30, ""));
+    assert_eq!(
+        deltas(&t, &[30, 31]),
+        [Some(-5), Some(-4)],
+        "前置：断线前的修正"
+    );
+    let mut p = reconnect(
+        &mut t,
+        &format!(
+            "+12 {MOTHER}\n:t=M\n:p=2\n:z=PLAY\n{}",
+            opp_hand("30@1 31@2 13@3")
+        ),
+    );
+    assert!(
+        [30, 31]
+            .iter()
+            .all(|eid| t.cs.opp_hand_cost_unknown.contains(eid)),
+        "前置：重放到手的都未知"
+    );
+    log(&mut t, &mut p, ">TRIGGER 3 0\n!30 CARD_B\n:t=S\n.");
+    assert!(
+        !t.cs.opp_hand_cost_unknown.contains(&30),
+        "变身后不再是「未知」"
+    );
+    assert_eq!(t.opp_hand_cost_delta(30), None, "旧修正作废");
+    assert!(!t.cs.opp_hand_cost_delta.contains_key(&30));
+    // 第二张圣母（13，位 3）目标 30（位 1）：30 −5、31（位 2）−4
+    log(&mut t, &mut p, &opp_plays_mother(13, 30, ""));
+    assert_eq!(
+        deltas(&t, &[30, 31]),
+        [Some(-5), None],
+        "变身过的从头算、照常显示；没变身的仍未知"
+    );
+    assert_eq!(
+        t.cs.opp_hand_cost_delta.get(&31),
+        Some(&-8),
+        "账照记（−4 − 4），只是读点不给"
     );
 }
 

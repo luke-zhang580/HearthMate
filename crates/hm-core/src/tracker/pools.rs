@@ -64,7 +64,8 @@ use super::views::{grave_vm_from, mechanic_pool_cards};
 use super::Tracker;
 
 impl Tracker {
-    /// TS `PoolOps.graveVM`。历史有缺口时墓地机制池徽章整块不出（B1-1 → H-117）。
+    /// TS `PoolOps.graveVM`。历史有缺口时墓地机制池徽章整块不出（B1-1 → H-117），两侧张数合计给 `None`（H-162）；
+    /// 逐张观测到的墓地行照旧。
     #[must_use]
     pub fn grave_vm(&self) -> Option<GraveVM> {
         grave_vm_from(
@@ -2576,9 +2577,12 @@ impl Tracker {
             .or_else(|| self.cs.setaside_identity.get(&target).cloned())
     }
 
-    /// 时间之沙 `TIME_EVENT_999t` 创建的牌只有带 `SHATTERED=1` 的才是它发现出来的那张本职业法术（Firestone
-    /// `sands-of-time-token.ts` 的 `guessInfo`：回溯重建的牌也挂同一个创建者，但没有这个标签）；没带的不给候选
-    /// （U-7，第十二轮第 6 项第 17 族）。其它创建者不设门槛。
+    /// 时间之沙 `TIME_EVENT_999t` 创建进对手手里的牌：只有带 `SHATTERED=1`（4240）的才给候选，没带的不给
+    /// （U-7，第十二轮第 6 项第 17 族）。门槛照 Firestone 19.3.2
+    /// `libs/game-state/src/lib/services/cards/sands-of-time-token.ts`：`publicCreator: true`（创建者公开），
+    /// `guessInfo` 先查创建出来的牌带不带 `SHATTERED === 1`（`options.tags` 或 `card.tags`），没带直接回 `null`，
+    /// 带了才按「当前职业的法术」给候选。Firestone 源码没有写这道门槛的理由，这里只照搬门槛、不替它补理由。
+    /// 其它创建者不设门槛。
     pub(super) fn created_candidates_allowed(&self, entity_id: i64, creator: Option<&str>) -> bool {
         creator.is_none_or(|creator| strip_set_prefix(creator) != "TIME_EVENT_999t")
             || self.shattered_gate(entity_id)

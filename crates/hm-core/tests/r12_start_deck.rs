@@ -13,10 +13,9 @@
 
 use hm_core::cards_db::CardData;
 use hm_core::deckstring::{encode_deckstring, DeckDefinition, SideboardCard};
-use hm_core::events::PowerEvent;
 use hm_core::log::power::PowerLogParser;
 use hm_core::rules::RuleSet;
-use hm_core::test_support::scenario::{dealt, header, lines};
+use hm_core::test_support::scenario::{dealt, lines, ranked_header};
 use hm_core::test_support::MapCardsDb;
 use hm_core::tracker::deckstring_impl::HmDeckstring;
 use hm_core::tracker::Tracker;
@@ -108,37 +107,17 @@ fn import_deck(t: &mut Tracker, cards: &[(i64, i64)]) {
     import_deck_with(t, cards, Vec::new());
 }
 
-/// 开局 + 认领本地玩家（不经解析器；条件区块不看牌库张数）。
+/// 开局 + 认领本地玩家：解析器读 `CREATE_GAME` 与天梯形状的名字行（只打印本地玩家的真名）自己发 `GameStart` /
+/// `LocalPlayer`（本地 = 1）；没有回合 / 区移动，条件区块不看牌库张数。
 fn start(t: &mut Tracker) {
-    t.feed_power_events(
-        &[
-            PowerEvent::GameStart {
-                synthesized: None,
-                reconnect: None,
-                log_time: None,
-            },
-            PowerEvent::LocalPlayer {
-                player_id: 1,
-                name: Some("Me#1".into()),
-            },
-        ],
-        false,
-        true,
-    );
+    let mut p = PowerLogParser::new();
+    t.feed_power_events(&ranked_header(&mut p), false, true);
 }
 
 /// 解析器开一局（本地玩家 1）：`deal` 的实体（`eid:card:controller:zone`）在开局发牌期建好，到第 2 个半回合。
 fn begin(t: &mut Tracker, deal: &str) -> PowerLogParser {
     let mut p = PowerLogParser::new();
-    t.feed_power_events(&header(&mut p), false, true);
-    t.feed_power_events(
-        &[PowerEvent::LocalPlayer {
-            player_id: 1,
-            name: Some("Me#1".into()),
-        }],
-        false,
-        true,
-    );
+    t.feed_power_events(&ranked_header(&mut p), false, true);
     log(
         &mut p,
         t,

@@ -165,14 +165,19 @@ fn pools_vm_from(
     })
 }
 
-/// TS `graveVMFrom`。`pools_complete` 为假（重连 / 中途接入的缺口期间阵亡的随从不在墓地里，复审 B1-1 → H-117）
-/// 时两侧的机制池徽章（可复活 / 亡语 / 鱼人）与阵亡行的池标记整块不出，只保留逐张观测到的墓地行。
+/// TS `graveVMFrom`。`complete` 为假（重连 / 中途接入的历史缺口：缺口期间阵亡 / 被弃 / 被磨的牌不在记录里）时：
+///
+/// - 两侧的机制池徽章（可复活 / 亡语 / 鱼人）与阵亡行的池标记整块不出（复审 B1-1 → H-117）；
+/// - 两侧的张数合计（区头「墓地 ×N」）给 `None`（复审 H-162）：观测到的几行只是下界，不是确定值，与 H-111 / H-152
+///   「缺口后计数给 None」同口径（U-7）。逐行的 `count` 同样只是下界——契约里它不是 `Option`，渲染层按本侧合计
+///   缺省就不写「×N」；
+/// - 逐张观测到的墓地行照旧列出：牌的身份是观测到的，不是推断。
 #[must_use]
 pub fn grave_vm_from(
     my_grave: &IndexMap<String, GraveEntry>,
     opp_grave: &IndexMap<String, GraveEntry>,
     cards: &dyn CardsDb,
-    pools_complete: bool,
+    complete: bool,
 ) -> Option<GraveVM> {
     if my_grave.is_empty() && opp_grave.is_empty() {
         return None;
@@ -180,16 +185,17 @@ pub fn grave_vm_from(
     let mut vm = GraveVM {
         mine: side_grave_vm(my_grave, cards),
         opp: side_grave_vm(opp_grave, cards),
-        pools: pools_complete
-            .then(|| pools_vm_from(my_grave, cards))
-            .flatten(),
-        opp_pools: pools_complete
-            .then(|| pools_vm_from(opp_grave, cards))
-            .flatten(),
+        pools: complete.then(|| pools_vm_from(my_grave, cards)).flatten(),
+        opp_pools: complete.then(|| pools_vm_from(opp_grave, cards)).flatten(),
         ..GraveVM::default()
     };
     // WASM 批 4 O-02：张数合计、区头池徽章、阵亡行池标记
     crate::game_view::decorate_grave(&mut vm);
+    if !complete {
+        // H-162：缺口期间进墓地的牌没看到，合计不是确定值
+        vm.mine_total = None;
+        vm.opp_total = None;
+    }
     Some(vm)
 }
 
@@ -412,10 +418,10 @@ mod tests {
         );
     }
 
-    /// B1-1 → H-117：墓地记录不完整（重连 / 中途接入的缺口）时两侧机制池徽章与阵亡行的池标记整块不出，
-    /// 逐张观测到的墓地行与张数合计照旧。
+    /// B1-1 → H-117：墓地记录不完整（重连 / 中途接入的缺口）时两侧机制池徽章与阵亡行的池标记整块不出；
+    /// H-162：两侧张数合计同样不给（观测到的几行只是下界）；逐张观测到的墓地行照旧。
     #[test]
-    fn incomplete_grave_hides_pool_badges_but_keeps_rows() {
+    fn incomplete_grave_hides_pool_badges_and_totals_but_keeps_rows() {
         let cards = db();
         let mine: IndexMap<String, GraveEntry> = [died("MUR", 1)].into_iter().collect();
         let opp: IndexMap<String, GraveEntry> =
@@ -427,6 +433,11 @@ mod tests {
             complete.mine[0].pool_marks.is_some(),
             "对照：记录完整时阵亡行带池标记"
         );
+        assert_eq!(
+            (complete.mine_total, complete.opp_total),
+            (Some(1), Some(3)),
+            "对照：记录完整时合计是确定值"
+        );
 
         let vm = grave_vm_from(&mine, &opp, &cards, false).expect("墓地行仍在");
         assert_eq!(
@@ -435,7 +446,19 @@ mod tests {
             "三个机制池徽章整块不出"
         );
         assert_eq!((vm.mine.len(), vm.opp.len()), (1, 2), "观测到的墓地行照旧");
-        assert_eq!((vm.mine_total, vm.opp_total), (Some(1), Some(3)));
+        assert_eq!(
+            (vm.mine_total, vm.opp_total),
+            (None, None),
+            "H-162：合计不是确定值，区头不写 ×N"
+        );
+        assert_eq!(
+            vm.opp
+                .iter()
+                .map(|c| (c.card_id.as_str(), c.count))
+                .collect::<Vec<_>>(),
+            vec![("MUR", 2), ("PLAIN", 1)],
+            "逐行仍带观测到的张数（下界），由渲染层按合计缺省不写"
+        );
         assert!(
             vm.mine
                 .iter()

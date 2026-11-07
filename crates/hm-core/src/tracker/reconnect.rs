@@ -8,7 +8,7 @@
 //!
 //! | 组 | 键 | 策略 |
 //! | --- | --- | --- |
-//! | history | 85 项：标量 41 / Map 8 / Set 5 / 深拷贝 10（TS `RECONNECT_HISTORY_*_KEYS` 四张表的后继；Map 里 2 项是未来的时光流汇的账，第十二轮 L4b）、IR-A-03 补收 14、对手奥秘推断 3（IR2-I2-04）、来源账 / 奥秘触发次数 / 备牌区 4 | 合成局与离场后重连无条件恢复（其中 5 项走重放命中，见下） |
+//! | history | 95 项：标量 45 / Map 8 / Set 5 / 深拷贝 10（TS `RECONNECT_HISTORY_*_KEYS` 四张表的后继；Map 里 2 项是未来的时光流汇的账，第十二轮 L4b）、IR-A-03 补收 14、对手奥秘推断 3（IR2-I2-04）、来源账 / 一次性账 / 奥秘触发次数 / 备牌区 10 | 合成局与离场后重连无条件恢复（其中 5 项走重放命中，见下） |
 //! | oracle | `myPlayed` / `oppPlayed` / `playTimeline` / `heldSpellCasts` / `fizzleSnapshot` / `lastBattlecryCardId`（Rust 另加调度记录 `mulligan_capture`，WP-4B），共 7 项 | 无条件恢复 |
 //! | deck | `created` / `myDeckOrigin` / `myDeckDebited` / `myDeckGenerated` / `pendingDeckExit`（Rust 另加牌库实体的创建者 `my_deck_creator`，IR-A2-06-r1），共 6 项 | 仅当 `activeCode` 与快照一致 |
 //!
@@ -25,6 +25,11 @@
 //! `tests::every_session_field_is_classified_for_reconnect` 对 `ConstructedSession` 做穷尽解构，
 //! 新字段不在那里归类（进快照的哪一组 / 为什么不进）就编不过。批 1 新增的入手回合、
 //! 被反制账、延系、预备、无面谜团、未解析抽牌账就是因为没有这道闸漏收的。
+//!
+//! 反过来，**重连后读点读不到的状态不进快照**（U-5：读不到的状态不存）。纯净圣母给对手手牌的费用修正
+//! （`ConstructedSession::opp_hand_cost_delta`，第十二轮 L5a）曾按实体整表带回，但快照重放到对手手里的牌
+//! 一律记成「修正未知」、读点回 `None`，重放到别的区的条目随区移动清掉——带回的值没有任何读点能读到
+//! （H-165），已从 history 组删去；缺口之后的修正由新的圣母 POWER 块重新累加。
 
 use indexmap::{IndexMap, IndexSet};
 
@@ -104,7 +109,7 @@ pub struct ReconnectHistory {
     /// Q17 5b：动物伙伴升级记录——来自 `SUB_SPELL_END` 特效事件，快照重放看不到（塔雅计次改读玩家标签 4629，
     /// 全量快照会重发，不进这里；复审 G2-L5c-2）。
     pub companion_upgrades: Vec<super::session::CompanionUpgrade>,
-    // ── 标量（TS `RECONNECT_HISTORY_SCALAR_KEYS` 的后继，41 项）──
+    // ── 标量（TS `RECONNECT_HISTORY_SCALAR_KEYS` 的后继，45 项）──
     pub death_seq: i64,
     pub my_minions_died: i64,
     pub opp_minions_died: i64,
@@ -176,11 +181,6 @@ pub struct ReconnectHistory {
     pub opp_hand: IndexMap<i64, super::session::OppHandRec>,
     pub opp_summoned: IndexMap<String, super::session::OppSummonedRec>,
     pub opp_hand_buffs: IndexMap<i64, IndexMap<i64, String>>,
-    /// 圣母给对手手牌的费用修正（第十二轮 L5a）：按块结束时的站位推算出来的历史，全量实体快照重建不出
-    /// （对手手牌没有 `COST`、附魔无卡号），按实体整表带回。快照重放到对手手里的实体同时被记成「修正未知」
-    /// （`ConstructedSession::opp_hand_cost_unknown`，L5a-1），读点对它们回 `None`——带回的值只保住账面，
-    /// 不会当确定值显示；重放到别的区的条目随区移动清掉。
-    pub opp_hand_cost_delta: IndexMap<i64, i64>,
     pub my_hand_gained: IndexMap<i64, super::session::HandGained>,
     pub my_deck_known: IndexMap<i64, super::session::DeckKnownEntry>,
     pub opp_deck_known: IndexMap<i64, super::session::DeckKnownEntry>,
@@ -334,7 +334,6 @@ pub fn capture_reconnect_history(cs: &ConstructedSession) -> ReconnectHistory {
         opp_hand: cs.opp_hand.clone(),
         opp_summoned: cs.opp_summoned.clone(),
         opp_hand_buffs: cs.opp_hand_buffs.clone(),
-        opp_hand_cost_delta: cs.opp_hand_cost_delta.clone(),
         my_hand_gained: cs.my_hand_gained.clone(),
         my_deck_known: cs.my_deck_known.clone(),
         opp_deck_known: cs.opp_deck_known.clone(),
@@ -436,7 +435,6 @@ pub fn restore_reconnect_history(cs: &mut ConstructedSession, h: &ReconnectHisto
     cs.opp_deck.invalidate_lookup();
     cs.opp_summoned = h.opp_summoned.clone();
     cs.opp_hand_buffs = h.opp_hand_buffs.clone();
-    cs.opp_hand_cost_delta = h.opp_hand_cost_delta.clone();
     cs.reconnect_opp_hand_replay = h.opp_hand.clone();
     cs.reconnect_my_hand_gained_replay = h.my_hand_gained.clone();
     // 牌库已知牌整表还原
@@ -696,7 +694,6 @@ mod tests {
             conflux_latest_summon: _, conflux_hand_guess: _,
             opp_deck_generated: _, stolen_hand: _, my_stolen_hand: _, secret_manual_excluded: _,
             my_grave: _, opp_grave: _, opp_deck: _, opp_summoned: _, opp_hand_buffs: _,
-            opp_hand_cost_delta: _,
             my_deck_known: _, opp_deck_known: _, deck_positions: _,
             // IR-A-03 补收
             my_hand_enter_turn: _, my_countered_played: _, opp_countered_played: _,
@@ -729,6 +726,10 @@ mod tests {
             hero_power_entity: _,
             // 圣母修正未知集（L5a-1）：正是快照重放到对手手里的 `CREATED → HAND` 把它建出来，不另存
             opp_hand_cost_unknown: _,
+            // 圣母给对手手牌的费用修正（L5a）：不进快照、缺口后重建（H-165，U-5）——重放到对手手里的牌全在
+            // 上面的未知集里、读点一律 `None`，重放到别的区的条目随区移动清掉，带回的值没有读点能读到；
+            // 缺口之后的修正由新的圣母 POWER 块重新累加
+            opp_hand_cost_delta: _,
             overload_owed: _, overload_locked: _, overload_this_game: _, corpses: _,
             corpses_spent: _, excavate_tier: _, max_resources: _, hero_power_used: _,
             jade_golem: _, invoke_count: _, cthun_atk_buff: _, cthun_hp_buff: _, cthun_eye: _,
@@ -816,18 +817,27 @@ mod tests {
         assert_eq!(fresh.opp_watch_posts_summoned, 2);
     }
 
-    /// 第十二轮 L5a：圣母给对手手牌的费用修正随快照往返（history 组，按实体整表）。它是按块结束时的
-    /// 站位推算出来的历史，重连的全量实体快照重建不出；重放后不在 `opp_hand` 的实体不会被读到。
+    /// H-165（U-5）：圣母给对手手牌的费用修正不进重连快照——快照里没有这个键，恢复出来的会话里它是空的。
+    /// 带回也没人能读：重放到对手手里的牌记成「修正未知」、读点回 `None`（`tests/r12_mother.rs` 的重连 /
+    /// 中途接入用例），重放到别的区的条目随区移动清掉；缺口之后由新的圣母块重新累加。
     #[test]
-    fn mother_hand_cost_delta_survives_reconnect_snapshot() {
+    fn mother_hand_cost_delta_is_not_carried_by_the_reconnect_snapshot() {
         let mut cs = ConstructedSession::default();
         cs.opp_hand_cost_delta.insert(32, -5);
         cs.opp_hand_cost_delta.insert(31, -4);
         let snap = capture_reconnect_snapshot(&cs, 0, None, &IndexMap::new());
+        assert!(
+            !format!("{:?}", snap.history).contains("opp_hand_cost_delta"),
+            "快照的 history 组里不再有圣母费用修正这个键"
+        );
 
         let mut fresh = ConstructedSession::default();
         let _ = restore_reconnect_snapshot(&mut fresh, &snap, None);
-        assert_eq!(fresh.opp_hand_cost_delta, cs.opp_hand_cost_delta);
+        assert!(
+            fresh.opp_hand_cost_delta.is_empty(),
+            "恢复后不带缺口前的修正：{:?}",
+            fresh.opp_hand_cost_delta
+        );
     }
 
     /// TRK-09：来源账（R20）、奥秘触发次数、备牌区、未确认与待定施法随快照往返。待定施法的

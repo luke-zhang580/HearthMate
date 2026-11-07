@@ -458,6 +458,29 @@ Player EntityID=3 PlayerID=2 GameAccountId=[hi=1 lo=3]
         ev
     }
 
+    /// Name lines of a ranked / casual / arena game: only the local battle tag is
+    /// printed, the opponent is still `UNKNOWN HUMAN PLAYER`.
+    const RANKED_NAMES: &[&str] = &[
+        "PlayerID=1, PlayerName=Alice#111",
+        "PlayerID=2, PlayerName=UNKNOWN HUMAN PLAYER",
+    ];
+
+    /// [`header`] in the ranked shape: `CREATE_GAME`, two players and `RANKED_NAMES`.
+    /// With a single printed battle tag the parser resolves the local player from the
+    /// name lines itself (`try_resolve_local_from_names`) and the returned events carry
+    /// its own `LocalPlayer` (player 1, `Alice#111`); the opponent gets no `PlayerName`.
+    /// Use it when a scenario must not construct `LocalPlayer` by hand.
+    pub fn ranked_header(p: &mut P) -> Vec<E> {
+        let mut ev = Vec::new();
+        for line in HEAD.lines() {
+            parse(p, &mut ev, "Power", line);
+        }
+        for line in RANKED_NAMES {
+            parse(p, &mut ev, "Game", line);
+        }
+        ev
+    }
+
     pub fn ctx(
         side: crate::types::MatchSide,
         entity_id: Option<i64>,
