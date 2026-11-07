@@ -877,7 +877,7 @@ fn parse_body(cx: &Cx, body: &str, kind: Kind) -> crate::Result<Parsed> {
         s = js_trim(&re.replace_all(r"\bfrom any class\b", "i", &s, " ")?).to_string();
     }
     if let Some(groups) = re.first_match(TRIO, "i", &s)? {
-        filter.set("types", str_array(&["MINION", "SPELL", "WEAPON"]));
+        // 「猎人、圣骑士或战士牌」只限职业，不限类型（见 [`default_type`]）
         filter.set(
             "poolClasses",
             JsValue::Array(vec![
@@ -898,14 +898,15 @@ fn parse_body(cx: &Cx, body: &str, kind: Kind) -> crate::Result<Parsed> {
         s = re.replace_all(r"\bspell damage\b", "i", &s, " ")?;
     }
     keyword_filters(cx, &s, &mut filter)?;
-    default_type(re, &s, &mut filter)?;
+    let plain_card = default_type(re, &s, &mut filter)?;
 
     // 任何残词都说明子句没被完整理解
     let leftover = leftover_words(re, &s)?;
     if !leftover.is_empty() {
         return Ok(Parsed::Skip(format!("leftover:{leftover}")));
     }
-    if filter.is_empty() {
+    // 「Discover a card.」理解完了就是空过滤器（本职业或中立的任意牌），不算没理解
+    if filter.is_empty() && !plain_card {
         return Ok(Parsed::Skip("empty-filter".to_string()));
     }
     Ok(Parsed::Filter(with_self_policy(filter, kind)))
@@ -982,9 +983,8 @@ fn one_class(re: &Re, s: &mut String, filter: &mut JsObject) -> crate::Result<()
     } else if noun.starts_with("secret") {
         filter.set("type", js_str("SPELL"));
         filter.set("mechanic", js_str("SECRET"));
-    } else {
-        filter.set("types", str_array(&["MINION", "SPELL", "WEAPON"]));
     }
+    // 「X cards」：职业牌不限类型（见 [`default_type`]）
     filter.remove("anyClass");
     filter.remove("classOnly");
     let replaced = s.replacen(group(&groups, 0), " ", 1);
@@ -1039,7 +1039,14 @@ fn keyword_filters(cx: &Cx, s: &str, filter: &mut JsObject) -> crate::Result<()>
     Ok(())
 }
 
-fn default_type(re: &Re, s: &str, filter: &mut JsObject) -> crate::Result<()> {
+/// 子句的类型词：写明「随从 / 法术 / 武器 / 地标」的限类型；只写「牌」（card）的**不写 `types`**，返回 `true`。
+///
+/// 以前只写「牌」会补 `types: [MINION, SPELL, WEAPON]`，把地标 / 英雄牌排在候选外（`genPool.json` 里 68 条池）。
+/// Firestone 19.3.2 的候选基池（`libs/game-state/src/lib/related-cards/dynamic-pools.ts` 的 `getBaseCards` /
+/// `filterCards`）不按卡牌类型过滤，地标 / 英雄牌只要可收藏且赛制合法就在池里，只有卡模块显式写
+/// `hasCorrectType` 才限类型；卡文只写「牌」的卡模块都没有这个谓词（`card-support-questions.md` Q8）。
+fn default_type(re: &Re, s: &str, filter: &mut JsObject) -> crate::Result<bool> {
+    let mut plain_card = false;
     if !truthy(filter.get("type")) && !truthy(filter.get("types")) {
         if re.test(r"\bminions?\b", "i", s)? {
             filter.set("type", js_str("MINION"));
@@ -1050,7 +1057,7 @@ fn default_type(re: &Re, s: &str, filter: &mut JsObject) -> crate::Result<()> {
         } else if re.test(r"\blocations?\b", "i", s)? {
             filter.set("types", str_array(&["LOCATION"]));
         } else if re.test(r"\bcards?\b", "i", s)? {
-            filter.set("types", str_array(&["MINION", "SPELL", "WEAPON"]));
+            plain_card = true;
         }
     }
     if is_str(filter.get("mechanic"), "SECRET") && !truthy(filter.get("type")) {
@@ -1069,7 +1076,7 @@ fn default_type(re: &Re, s: &str, filter: &mut JsObject) -> crate::Result<()> {
     if truthy(filter.get("excludePlayerClass")) {
         filter.remove("anyClass");
     }
-    Ok(())
+    Ok(plain_card)
 }
 
 fn leftover_words(re: &Re, s: &str) -> crate::Result<String> {
@@ -1394,6 +1401,76 @@ mod tests {
             panic!("应跳过");
         };
         assert_eq!(reason, r"\bcopy of\b");
+    }
+
+    /// 卡文只写「牌」（card）的池不写 `types`——Firestone 19.3.2 的候选基池
+    /// （`libs/game-state/src/lib/related-cards/dynamic-pools.ts`）不按卡牌类型过滤，地标 / 英雄牌也在候选里；
+    /// 写明「随从 / 法术 / 武器」的照旧限类型。光秃秃的「Discover a card.」是空过滤器（本职业或中立的任意牌），
+    /// 不再当「没理解」跳过；真正什么都没认出来的子句照旧 `empty-filter`。
+    #[test]
+    fn plain_card_pools_do_not_narrow_types() {
+        let (cx, _) = Cx::new(&[]).unwrap();
+        let parsed = |body: &str, kind: Kind| match super::parse_body(&cx, body, kind).unwrap() {
+            Parsed::Filter(f) => stringify(&JsValue::Object(f), ""),
+            Parsed::Skip(reason) => format!("skip:{reason}"),
+        };
+        // 只写「牌」：职业牌 / 三职业牌 / 费用 / 机制 / 对手职业 / 其他职业 / 「发现一张牌」
+        assert_eq!(
+            parsed("Paladin card", Kind::Random),
+            r#"{"poolClasses":["PALADIN"],"excludeSelf":false}"#
+        );
+        assert_eq!(
+            parsed("Hunter, Paladin, or Warrior card", Kind::Discover),
+            r#"{"poolClasses":["HUNTER","PALADIN","WARRIOR"]}"#
+        );
+        assert_eq!(parsed("1-Cost card", Kind::Discover), r#"{"cost":1}"#);
+        assert_eq!(
+            parsed("Deathrattle card", Kind::Discover),
+            r#"{"mechanic":"DEATHRATTLE"}"#
+        );
+        assert_eq!(
+            parsed("card (from your opponent's class)", Kind::Random),
+            r#"{"source":"oppClass","classOnly":true,"excludeSelf":false}"#
+        );
+        assert_eq!(
+            parsed("card from another class", Kind::Random),
+            r#"{"excludePlayerClass":true,"excludeSelf":false}"#
+        );
+        assert_eq!(parsed("card", Kind::Discover), "{}");
+        assert_eq!(
+            parsed("card", Kind::Random),
+            r#"{"anyClass":true,"excludeSelf":false}"#
+        );
+        // 写明类型的照旧限类型
+        assert_eq!(
+            parsed("Paladin minion", Kind::Random),
+            r#"{"poolClasses":["PALADIN"],"type":"MINION","excludeSelf":false}"#
+        );
+        assert_eq!(
+            parsed("Hunter spell", Kind::Discover),
+            r#"{"poolClasses":["HUNTER"],"type":"SPELL"}"#
+        );
+        assert_eq!(parsed("weapon", Kind::Discover), r#"{"types":["WEAPON"]}"#);
+        assert_eq!(
+            parsed("1-Cost minion", Kind::Discover),
+            r#"{"cost":1,"type":"MINION"}"#
+        );
+        // 什么都没认出来的子句仍然跳过
+        assert_eq!(parsed("collectible", Kind::Discover), "skip:empty-filter");
+        // 整张卡：矮人考古学家「Discover a card. Reduce its Cost by (1).」进表，过滤器为空
+        let mut scan = super::Scan::default();
+        let card = parse(
+            r#"{"id":"ULD_309","name":"Dwarven Archaeologist","collectible":true,"set":"ULDUM","text":"<b>Battlecry:</b> <b>Discover</b> a card. Reduce its Cost by (1)."}"#,
+        )
+        .unwrap();
+        super::scan_card(&cx, &card, &mut scan).unwrap();
+        assert_eq!(
+            scan.matched
+                .get("ULD_309")
+                .map(|row| stringify(&row.filter, "")),
+            Some("{}".to_string())
+        );
+        assert_eq!(scan.skipped.len(), 0, "不该再记 empty-filter");
     }
 
     /// 生成段的巨型禁配口径（复审 H-132）：`Summon … random` 与「发现后召唤」的收藏源随从池带

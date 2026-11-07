@@ -1273,7 +1273,8 @@ const SUMMON_INTO_PLAY_TEXT: [&str; 5] = [
 /// 命中 [`SUMMON_INTO_PLAY_TEXT`]、却不是场上生成的规则，附理由：变形发生在手牌 / 牌库里，结果不上场，
 /// 巨型照常可出（`card-support-questions.md` Q8 的口径只管直接上场）。登记的例外必须仍然命中且仍然
 /// 没写禁配，不然就是陈旧条目。
-const COLOSSAL_GUARD_EXCEPTIONS: [(&str, &str); 8] = [
+const COLOSSAL_GUARD_EXCEPTIONS: [(&str, &str); 9] = [
+    ("DRG_062", "牌库里的中立牌变形成随机本职业牌，不上场"),
     ("DRG_092", "抽到的牌在手牌里变形成随机传说随从，不上场"),
     ("EDR_493", "手牌里的随从变形成随机恶魔，不上场"),
     ("OG_123", "每回合在手牌里变形成随机随从，不上场"),
@@ -1287,6 +1288,10 @@ const COLOSSAL_GUARD_EXCEPTIONS: [(&str, &str); 8] = [
 /// 收藏源 / 过去源的随从叶子（分支各算一片、`any` 子池按运行期 `merged_for_any_branch` 合并）
 /// 是否都带 `excludeMechanic: COLOSSAL`；点名 id 的固定集与显式巨型池（`CATA_EVENT_000`）不算。
 /// 返回 `(叶子数, 缺禁配的叶子数)`。
+///
+/// 「不限牌型」的叶子（既没写 `type` 也没写 `types`）也算随从叶子：这样的池什么类型都出得来，自然也
+/// 抽得到巨型随从。只写「牌」的池不再补 `types: [MINION, SPELL, WEAPON]` 之后这类叶子变多，
+/// 直接上场却不限类型的池与写明随从的池一样要禁配。
 fn colossal_coverage(filter: &GenPoolFilter) -> (usize, usize) {
     use hm_core::rules::gen_pool::GenPoolSource;
     if let Some(branches) = filter.branches.as_deref().filter(|b| !b.is_empty()) {
@@ -1305,7 +1310,10 @@ fn colossal_coverage(filter: &GenPoolFilter) -> (usize, usize) {
         filter.source,
         None | Some(GenPoolSource::Collectible | GenPoolSource::Past)
     );
-    let minion = filter.card_type.as_deref() == Some("MINION")
+    let untyped =
+        filter.card_type.is_none() && filter.types.as_deref().is_none_or(|t| t.is_empty());
+    let minion = untyped
+        || filter.card_type.as_deref() == Some("MINION")
         || filter
             .types
             .as_deref()
@@ -1379,7 +1387,7 @@ fn summon_into_play_pools_exclude_colossal() {
 }
 
 /// 反证：守卫对修前的 `BE_781t10`（召唤两个随机 9 费随从、没写禁配）与分支 / `any` 子池都能判出缺口，
-/// 对点名 id 的固定集与显式巨型池不报。
+/// 对不限牌型的叶子也判，对明确不含随从的、点名 id 的固定集与显式巨型池不报。
 #[test]
 fn colossal_coverage_sees_through_branches_and_skips_explicit_pools() {
     let f = |v: serde_json::Value| -> GenPoolFilter {
@@ -1390,6 +1398,30 @@ fn colossal_coverage_sees_through_branches_and_skips_explicit_pools() {
             "anyClass": true, "cost": 9, "type": "MINION", "excludeSelf": false
         }))),
         (1, 1)
+    );
+    assert_eq!(
+        colossal_coverage(&f(serde_json::json!({ "anyClass": true, "cost": 3 }))),
+        (1, 1),
+        "不限牌型的池也出得来随从"
+    );
+    assert_eq!(
+        colossal_coverage(&f(serde_json::json!({
+            "anyClass": true, "cost": 3, "excludeMechanic": "COLOSSAL"
+        }))),
+        (1, 0),
+        "不限牌型但写了禁配"
+    );
+    assert_eq!(
+        colossal_coverage(&f(serde_json::json!({ "types": ["SPELL"] }))),
+        (0, 0),
+        "明确不含随从"
+    );
+    assert_eq!(
+        colossal_coverage(&f(
+            serde_json::json!({ "anyClass": true, "type": "WEAPON" })
+        )),
+        (0, 0),
+        "明确不含随从（单类型）"
     );
     assert_eq!(
         colossal_coverage(&f(serde_json::json!({

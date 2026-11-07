@@ -13,11 +13,14 @@
 //!   改动即红：改表先改这里，并写明依据。
 //! * H-133：蓄谋诈骗犯 `VAC_333`“重放你上一张来自另一个职业的牌”——“另一”修饰的是职业，不是本牌，
 //!   按 `card-support-questions.md` Q14 不排除同名：非潜行者先后打出两张诈骗犯，第二张重放的就是第一张。
+//! * 卡牌类型口径：`genPool.json` 里卡文只写“牌”（card）的 68 条池不限卡牌类型（地标 / 英雄牌也是候选），
+//!   锁表见 [`UNTYPED_CARD_POOLS`]；依据 `card-support-questions.md` Q8“卡牌类型口径”。
 
 use std::path::PathBuf;
 
 use hm_core::cards_db::CardData;
 use hm_core::rules::deck_affect::{PlayerEffectMode, PlayerEffectTarget, ScriptDataTag};
+use hm_core::rules::gen_pool::GenPoolFilter;
 use hm_core::rules::RuleSet;
 use hm_core::test_support::scenario::{card, pool_cards, prepare_pool};
 use hm_core::test_support::MapCardsDb;
@@ -309,6 +312,71 @@ fn player_effect_lookup_strips_the_set_prefix() {
         table.player_effect_of("CATA_001").is_none(),
         "来源卡不是附魔键"
     );
+}
+
+/// 卡文只写“牌”（card）、以前被生成器补成 `types: [MINION, SPELL, WEAPON]` 的 68 条——生成段 46 条
+/// （“随机 / 发现一张 X 牌”）加手写段 22 条牌库来源（`source: deck` / `oppDeck`）。Firestone 19.3.2 的候选基池
+/// （`libs/game-state/src/lib/related-cards/dynamic-pools.ts` 的 `getBaseCards` / `filterCards`）不按卡牌类型过滤，
+/// 只有卡模块显式 `hasCorrectType` 才限类型，这 68 张的模块都没有；牌库来源的池就是真实牌库内容。
+/// 秘制配料 `JAIL_201` / `JAIL_201b` 更早已按同一口径放开，一并锁住。
+///
+/// 交织的命运 `TIME_432` 的两个 `branches` 分支（牌库 / 对手牌库）是同一个错，但暂时不在这张表里：
+/// 多分支池的契约只有一个合计未知数，`hm-core` 的 `rules::tests::no_gen_pool_branch_can_certainly_hold_hidden_cards`
+/// 不允许哪一支是不附加卡牌条件的隐藏区域池——去掉 `types` 后两支都成了裸牌库池。放开的前置：`DynamicRelatedBranchVM`
+/// 加逐支 `unknownCount`、宿主按支计数、界面按支显示，再放开两支并改护栏。
+const UNTYPED_CARD_POOLS: &str = "AT_061 AT_118 BAR_081 BE_264 BOT_084 CATA_591 CFM_321 CFM_605 CFM_649 CFM_852
+DAL_736 DRG_231 DS1_184 ETC_077 EX1_182 EX1_339 FIR_927 GDB_129 GDB_846 GIL_696 GIL_827 ICC_207 JAIL_328 JAIL_734
+JAIL_875 KAR_069 LOE_006 LOE_023 LOE_029 MIS_708 NX2_025 NX2_044 OG_072 OG_330 OG_335 REV_901 REV_947 RLK_210
+RLK_845 SW_045 SW_433 TIME_701 TLC_451 TLC_460 TLC_515 TOY_006 TOY_054 TOY_851 TRL_096 TRL_527 ULD_188 ULD_231
+ULD_309 UNG_032 UNG_856 UNG_922 WON_023 WON_056 WON_096 WON_130 WON_317 WON_331 WON_332 WORK_070 WW_379 WW_411
+YOD_025 YOP_001 JAIL_201 JAIL_201b";
+
+/// 过滤器本身及其 `any` 子池 / `branches` 分支里任何一处写了 `type` 或 `types`，都记一条。
+fn typed_leaves(filter: &GenPoolFilter, path: &str, out: &mut Vec<String>) {
+    if filter.card_type.is_some() || filter.types.is_some() {
+        out.push(format!(
+            "{path} type={:?} types={:?}",
+            filter.card_type, filter.types
+        ));
+    }
+    for (i, sub) in filter.any.iter().flatten().enumerate() {
+        typed_leaves(sub, &format!("{path}.any[{i}]"), out);
+    }
+    for branch in filter.branches.iter().flatten() {
+        typed_leaves(
+            &branch.filter,
+            &format!("{path}.branches[{}]", branch.label),
+            out,
+        );
+    }
+}
+
+/// 这 68 条（加 `JAIL_201` / `JAIL_201b`）从顶层到 `any` / `branches` 都既没有 `type` 也没有 `types`；
+/// 卡文写明类型的照旧限类型（子弹上膛 `AT_061` 的“猎人牌”不限，`AT_007` 的“随机法术”仍是 `type: SPELL`）。
+#[test]
+fn plain_card_pools_do_not_narrow_the_card_type() {
+    let rules = rules();
+    let mut problems = Vec::new();
+    let mut seen = 0;
+    for id in UNTYPED_CARD_POOLS.split_whitespace() {
+        seen += 1;
+        let Some(filter) = rules.gen_pool_of(id) else {
+            problems.push(format!("{id}：表里没有"));
+            continue;
+        };
+        let mut typed = Vec::new();
+        typed_leaves(filter, id, &mut typed);
+        if !typed.is_empty() {
+            problems.push(format!("仍限类型：{}", typed.join("；")));
+        }
+    }
+    assert_eq!(seen, 70, "锁表条数");
+    assert!(problems.is_empty(), "{}", problems.join("\n"));
+    // 写明类型的不受影响：黑市摊贩 `LOE_023` 的“1 费牌”只按费用，`AT_007` 的“随机法术”仍限类型
+    let peddler = rules.gen_pool_of("LOE_023").expect("LOE_023");
+    assert_eq!(peddler.cost, Some(1));
+    let spell_pool = rules.gen_pool_of("AT_007").expect("AT_007");
+    assert_eq!(spell_pool.card_type.as_deref(), Some("SPELL"));
 }
 
 fn with_class(mut c: CardData, class: &str) -> CardData {
