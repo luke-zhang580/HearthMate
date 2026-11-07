@@ -94,7 +94,6 @@ pub(crate) fn match_replay_payload(
             return IpcReply::failed("io");
         }
     };
-    let cards = crate::engine::SharedCards(cards);
     let mut vm = hm_core::replay::replay_power_lines(snippet.lines(), Box::new(cards));
     vm.truncated = snippet.meta.truncated.then_some(true);
     let template = |key: &str| dict.get(key).and_then(Value::as_str).map(str::to_owned);

@@ -29,9 +29,7 @@ use hm_core::bg::BgOps;
 use hm_core::events::PowerEvent;
 use hm_core::tracker::Tracker;
 use hm_core::CardsDb as CardsDbTrait;
-use hm_golden::cards_fixture::{
-    bundled_production_db, production_snapshot_db, FixtureCardsDb, SharedCardsDb, SharedProdDb,
-};
+use hm_golden::cards_fixture::{bundled_production_db, production_snapshot_db, FixtureCardsDb};
 use hm_golden::{golden_root, json_eq_canonical, repo_root, require_file, require_golden};
 use serde_json::{json, Value};
 
@@ -56,7 +54,7 @@ fn fixture_db() -> Arc<FixtureCardsDb> {
 }
 
 fn prod_db() -> Arc<hm_data::cards::CardsDb> {
-    bundled_production_db().0
+    bundled_production_db()
 }
 
 fn read_meta(dir: &Path) -> Option<(String, bool)> {
@@ -163,10 +161,10 @@ fn production_db_replays_bg_golden() {
     let picked = sample(&cases, SAMPLE);
     assert!(!picked.is_empty(), "没有可用的快照 bg case");
     let cache = tempfile::tempdir().expect("historical cache");
-    let db = SharedProdDb(Arc::new(
+    let db = Arc::new(
         production_snapshot_db(&hm_golden::replay_snapshot(), cache.path())
             .expect("production DB with historical input"),
-    ));
+    );
     let mut checked = 0usize;
     for dir in &picked {
         let expected = read_vm(dir).expect("vm.json");
@@ -200,9 +198,8 @@ fn production_and_fixture_agree_on_tracker_vm() {
     let mut checked = 0usize;
     for dir in &picked {
         let name = dir.file_name().unwrap_or_default().to_string_lossy();
-        let with_fixture =
-            tracker_vm(dir, Box::new(SharedCardsDb(fixture_db()))).expect("夹具库重放");
-        let with_prod = tracker_vm(dir, Box::new(SharedProdDb(prod_db()))).expect("生产库重放");
+        let with_fixture = tracker_vm(dir, Box::new(fixture_db())).expect("夹具库重放");
+        let with_prod = tracker_vm(dir, Box::new(prod_db())).expect("生产库重放");
         assert_eq!(
             with_prod, with_fixture,
             "{name}: 生产卡库与夹具卡库跑出的 VM 不一致"
@@ -436,7 +433,7 @@ fn generation_limits_agree_between_the_two_dbs() {
 fn related_supplement_agrees_between_the_two_dbs() {
     require_file(&snapshot_file());
     let fixture = fixture_db();
-    let prod = SharedProdDb(prod_db());
+    let prod = prod_db();
     let supplement: Value = serde_json::from_str(
         &std::fs::read_to_string(repo_root().join("crates/hm-data/data/related-supplement.json"))
             .expect("读补充表"),

@@ -221,7 +221,7 @@ const CARDS_JSON_MAX_BYTES: u64 = 64 * 1024 * 1024;
 /// `secrets_of_class` / `collectible_pool` 缓存条数上限（C-24）。
 const POOL_CACHE_MAX: usize = 64;
 /// 母卡上限：浮窗最多列 8 张。
-const RELATED_PARENTS_MAX: usize = 8;
+pub const RELATED_PARENTS_MAX: usize = 8;
 
 /* ═══════════════════════ 纯函数 ═══════════════════════ */
 
@@ -2017,8 +2017,7 @@ impl hm_core::CardsDb for CardsDb {
         self.is_standard_set_opt(Some(set))
     }
 
-    /* `name_of` / `bg_card` / `bg_card_by_alias` 用 trait 的默认实现：
-    默认实现就是「查表 + 投影」，与本包的固有 `name_of` 逐字同义。 */
+    /* `name_of` 用 trait 的默认实现：默认实现就是「查表 + 取名」，与本包的固有 `name_of` 逐字同义。 */
 
     fn bg_minions_by_tier(&self) -> BgMinionPool {
         self.bg_minions_by_tier()

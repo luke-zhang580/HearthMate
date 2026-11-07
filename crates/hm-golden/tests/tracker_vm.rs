@@ -94,7 +94,7 @@ use hm_core::rules::RuleSet;
 use hm_core::tracker::deckstring_impl::HmDeckstring;
 use hm_core::tracker::Tracker;
 use hm_core::types::{AppState, MatchRecord};
-use hm_golden::cards_fixture::{FixtureCardsDb, SharedCardsDb};
+use hm_golden::cards_fixture::FixtureCardsDb;
 use hm_golden::split_log;
 use serde_json::{json, Value};
 
@@ -255,7 +255,7 @@ fn run_case_with(
         "fake" => Box::new(
             FixtureCardsDb::from_seed_file(&dir.join("cards.json"))?.with_rules(Arc::clone(rules)),
         ),
-        "snapshot" => Box::new(SharedCardsDb(snapshot_db())),
+        "snapshot" => Box::new(snapshot_db()),
         other => return Err(format!("未知 cardsDb 口径 {other}")),
     };
 

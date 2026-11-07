@@ -87,14 +87,12 @@ use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, Mutex, MutexGuard};
 
 use hm_core::bg::BgOps;
-use hm_core::cards_db::{BgMinionPool, CardData, CardPoolFormat, MechanicFacts, RelatedGroups};
 use hm_core::log::arena::{ArenaEvent, ArenaLogParser, SessionAnchor};
 use hm_core::log::decks::{DeckBlock, DecksLogParser};
 use hm_core::log::loading::{LoadingEvent, LoadingScreenParser};
 use hm_core::log::power::PowerLogParser;
 use hm_core::log::tail::{self, LineBatch, LogKind};
 use hm_core::overlay_vm::ClientTable;
-use hm_core::rules::gen_pool::GenPoolFilter;
 use hm_core::rules::RuleSet;
 use hm_core::tracker::decks_impl::block_triggers_sync;
 use hm_core::tracker::deckstring_impl::HmDeckstring;
@@ -206,82 +204,6 @@ fn persisted_key<'a>(
 }
 
 /* ═════════════════════════ 注入件 ═════════════════════════ */
-
-/// 共享卡库：`Tracker` 要 `Box<dyn hm_core::CardsDb>`，而命令层要同一份 `Arc`。
-///
-/// 逐项转发而不是走默认实现：`bg_minions_by_tier` 的 `Arc` 身份就是 `BgOps` 的缓存判据；
-/// `mechanic_facts` / `collectible_pool_unknown` 的默认实现一律当已知，不转发会把事实未知的新卡当成已知。
-#[derive(Debug, Clone)]
-pub struct SharedCards(pub Arc<hm_data::cards::CardsDb>);
-
-impl hm_core::CardsDb for SharedCards {
-    fn get(&self, card_id: &str) -> Option<&CardData> {
-        hm_core::CardsDb::get(&*self.0, card_id)
-    }
-    fn get_by_alias(&self, card_id: &str) -> Option<&CardData> {
-        hm_core::CardsDb::get_by_alias(&*self.0, card_id)
-    }
-    fn get_by_dbf(&self, dbf_id: i64) -> Option<&CardData> {
-        hm_core::CardsDb::get_by_dbf(&*self.0, dbf_id)
-    }
-    fn related_groups_of(&self, card_id: &str) -> RelatedGroups {
-        hm_core::CardsDb::related_groups_of(&*self.0, card_id)
-    }
-    fn secrets_of_class(&self, class: &str, format: CardPoolFormat) -> Vec<CardData> {
-        hm_core::CardsDb::secrets_of_class(&*self.0, class, format)
-    }
-    fn collectible_pool(
-        &self,
-        filter: &GenPoolFilter,
-        format: CardPoolFormat,
-        klass: Option<&str>,
-    ) -> Vec<CardData> {
-        hm_core::CardsDb::collectible_pool(&*self.0, filter, format, klass)
-    }
-    fn collectible_pool_unknown(
-        &self,
-        filter: &GenPoolFilter,
-        format: CardPoolFormat,
-        klass: Option<&str>,
-    ) -> usize {
-        hm_core::CardsDb::collectible_pool_unknown(&*self.0, filter, format, klass)
-    }
-    fn past_pool(&self, filter: &GenPoolFilter, klass: Option<&str>) -> Option<Vec<CardData>> {
-        hm_core::CardsDb::past_pool(&*self.0, filter, klass)
-    }
-    fn assemble_card_pool(
-        &self,
-        card_id: &str,
-        mode: hm_core::cards_db::AssembleMode,
-        class: Option<&str>,
-    ) -> Option<hm_core::cards_db::AssembleCardPool> {
-        hm_core::CardsDb::assemble_card_pool(&*self.0, card_id, mode, class)
-    }
-    fn mechanic_facts(&self, card_id: &str) -> MechanicFacts {
-        hm_core::CardsDb::mechanic_facts(&*self.0, card_id)
-    }
-    fn class_of(&self, card_id: &str) -> Option<String> {
-        hm_core::CardsDb::class_of(&*self.0, card_id)
-    }
-    fn is_dark_gift(&self, card_id: &str) -> bool {
-        hm_core::CardsDb::is_dark_gift(&*self.0, card_id)
-    }
-    fn pool_looks_like_dark_gifts(&self, ids: &[&str]) -> bool {
-        hm_core::CardsDb::pool_looks_like_dark_gifts(&*self.0, ids)
-    }
-    fn special_pool_key(&self, ids: &[&str]) -> Option<String> {
-        hm_core::CardsDb::special_pool_key(&*self.0, ids)
-    }
-    fn is_standard_set(&self, set: &str) -> bool {
-        hm_core::CardsDb::is_standard_set(&*self.0, set)
-    }
-    fn name_of(&self, card_id: &str) -> String {
-        hm_core::CardsDb::name_of(&*self.0, card_id)
-    }
-    fn bg_minions_by_tier(&self) -> BgMinionPool {
-        hm_core::CardsDb::bg_minions_by_tier(&*self.0)
-    }
-}
 
 /// 取引擎内部锁；**中毒时自愈**（C3-04，把 AR-05「panic 后重建」延伸到引擎）。
 ///
@@ -575,7 +497,7 @@ impl Engine {
         let anchor_read = Arc::clone(&anchor);
         let power_reset = Arc::clone(&power);
 
-        let tracker = Tracker::new(Box::new(SharedCards(Arc::clone(&cards))))
+        let tracker = Tracker::new(Box::new(Arc::clone(&cards)))
             .with_rules(Box::new((*rules).clone()))
             .with_bg(Box::new(BgOps::new()))
             .with_decks(Box::new(DecksBridge {
@@ -679,7 +601,7 @@ impl Engine {
     pub fn set_cards(&mut self, cards: Arc<hm_data::cards::CardsDb>, locale: &str) {
         self.cards = Arc::clone(&cards);
         self.cards_locale = locale.to_string();
-        self.tracker.cards = Box::new(SharedCards(cards));
+        self.tracker.cards = Box::new(cards);
         self.tracker.refresh_names();
         // 新卡库 = 新的一份池缓存，得重新抢在 trait 那条路前面（见方法头）
         self.preheat_secret_pools();
@@ -2518,10 +2440,7 @@ mod tests {
         hm_data::matches::snippet::save_snippet(&dir, snippet).expect("写盘");
         let back = hm_data::matches::snippet::read_snippet(&dir, &key).expect("读回");
         assert_eq!(back.meta.game_type.as_deref(), Some("GT_UNDERGROUND_ARENA"));
-        let vm = hm_core::replay::replay_power_lines(
-            back.lines(),
-            Box::new(super::SharedCards(e.cards())),
-        );
+        let vm = hm_core::replay::replay_power_lines(back.lines(), Box::new(e.cards()));
         assert_eq!(vm.result.as_deref(), Some("WON"));
         assert_eq!(vm.game_type.as_deref(), Some("GT_UNDERGROUND_ARENA"));
         assert!(!vm.bg_mode);

@@ -25,7 +25,7 @@ use hm_core::rules::RuleSet;
 use hm_core::tracker::deckstring_impl::HmDeckstring;
 use hm_core::tracker::Tracker;
 use hm_core::types::{BgOfferKind, BgPoolVM, BgVM, GameVM, MatchRecord, OppVM};
-use hm_golden::cards_fixture::{FixtureCardsDb, SharedCardsDb};
+use hm_golden::cards_fixture::FixtureCardsDb;
 
 /// 金标墙钟（`MANIFEST.nowMs`）。
 const NOW_MS: i64 = 1_789_819_200_000;
@@ -79,7 +79,7 @@ impl Replay {
         let on_reset = Arc::clone(&parser);
         let records: Arc<Mutex<Vec<MatchRecord>>> = Arc::new(Mutex::new(Vec::new()));
         let sink = Arc::clone(&records);
-        let mut tracker = Tracker::new(Box::new(SharedCardsDb(snapshot_db())))
+        let mut tracker = Tracker::new(Box::new(snapshot_db()))
             .with_now(Box::new(|| NOW_MS))
             .with_rules(Box::new(rule_set().as_ref().clone()))
             .with_bg(Box::new(hm_core::bg::BgOps::new()))

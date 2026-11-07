@@ -23,7 +23,7 @@ use std::sync::{Arc, OnceLock};
 
 use hm_core::card_id::{card_id_lookup_keys, strip_set_prefix};
 use hm_core::cards_db::{
-    BgCard, BgMinionPool, CardData, CardPoolFormat, CardsDb, MechanicFacts, RelatedGroups, RuneCost,
+    BgCard, BgMinionPool, CardData, CardPoolFormat, CardsDb, RelatedGroups, RuneCost,
 };
 use hm_core::collate::compare_card_name;
 use hm_core::rules::gen_pool::{card_matches_gen_pool, gen_pool_card_of, GenPoolFilter};
@@ -33,7 +33,7 @@ use hm_core::rules::RuleSet;
 use hm_data::cards::db::{
     generation_restriction_waived, ARENA_GENERATION_RESTRICTED_IDS, ARENA_SETS_37_0,
     GENERATION_RESTRICTED_IDS, GENERATION_RESTRICTED_MECHANICS, PAST_SETS_256589, PAST_SETS_BUILD,
-    STANDARD_SETS, UNGENERATABLE_SETS,
+    RELATED_PARENTS_MAX, STANDARD_SETS, UNGENERATABLE_SETS,
 };
 use indexmap::IndexMap;
 
@@ -60,9 +60,6 @@ fn fixture_format_allows(
 }
 
 use hm_core::rules::hand_pools::SPECIAL_HAND_POOLS;
-
-/// `archive/electron-ts:src/main/cards.ts:1489 RELATED_PARENTS_MAX`。
-const RELATED_PARENTS_MAX: usize = 8;
 
 /// 内存卡库。
 #[derive(Debug, Default)]
@@ -345,7 +342,7 @@ pub fn production_snapshot_db(
 /// 随包快照缺失或解码失败时 panic（随仓库入库，缺失不能当作通过）。
 #[cfg(feature = "test-support")]
 #[must_use]
-pub fn bundled_production_db() -> SharedProdDb {
+pub fn bundled_production_db() -> Arc<hm_data::cards::CardsDb> {
     static CELL: OnceLock<Arc<hm_data::cards::CardsDb>> = OnceLock::new();
     let db = CELL.get_or_init(|| {
         let snapshot = crate::repo_root().join("data/cards-snapshot-zhCN.json.gz");
@@ -356,80 +353,7 @@ pub fn bundled_production_db() -> SharedProdDb {
                 .unwrap_or_else(|e| panic!("生产卡库读随包快照失败：{e}")),
         )
     });
-    SharedProdDb(Arc::clone(db))
-}
-
-/// 生产卡库的 `Arc` 包装：`Tracker` 要 `Box<dyn CardsDb>`，一份卡库在多个用例间共享。
-/// 一律按 trait 路径转发（`hm_data` 的同名固有方法签名不同）。
-#[derive(Debug, Clone)]
-pub struct SharedProdDb(pub Arc<hm_data::cards::CardsDb>);
-
-impl CardsDb for SharedProdDb {
-    fn get(&self, card_id: &str) -> Option<&CardData> {
-        CardsDb::get(&*self.0, card_id)
-    }
-    fn get_by_alias(&self, card_id: &str) -> Option<&CardData> {
-        CardsDb::get_by_alias(&*self.0, card_id)
-    }
-    fn get_by_dbf(&self, dbf_id: i64) -> Option<&CardData> {
-        CardsDb::get_by_dbf(&*self.0, dbf_id)
-    }
-    fn related_groups_of(&self, card_id: &str) -> RelatedGroups {
-        CardsDb::related_groups_of(&*self.0, card_id)
-    }
-    fn secrets_of_class(&self, class: &str, format: CardPoolFormat) -> Vec<CardData> {
-        CardsDb::secrets_of_class(&*self.0, class, format)
-    }
-    fn collectible_pool(
-        &self,
-        filter: &GenPoolFilter,
-        format: CardPoolFormat,
-        klass: Option<&str>,
-    ) -> Vec<CardData> {
-        CardsDb::collectible_pool(&*self.0, filter, format, klass)
-    }
-    fn collectible_pool_unknown(
-        &self,
-        filter: &GenPoolFilter,
-        format: CardPoolFormat,
-        klass: Option<&str>,
-    ) -> usize {
-        CardsDb::collectible_pool_unknown(&*self.0, filter, format, klass)
-    }
-    fn past_pool(&self, filter: &GenPoolFilter, klass: Option<&str>) -> Option<Vec<CardData>> {
-        CardsDb::past_pool(&*self.0, filter, klass)
-    }
-    fn assemble_card_pool(
-        &self,
-        card_id: &str,
-        mode: hm_core::cards_db::AssembleMode,
-        class: Option<&str>,
-    ) -> Option<hm_core::cards_db::AssembleCardPool> {
-        CardsDb::assemble_card_pool(&*self.0, card_id, mode, class)
-    }
-    /// 必须转发：默认实现把卡库里有的牌一律当作审阅过，会把继承不到事实的新卡当成已知。
-    fn mechanic_facts(&self, card_id: &str) -> MechanicFacts {
-        CardsDb::mechanic_facts(&*self.0, card_id)
-    }
-    fn class_of(&self, card_id: &str) -> Option<String> {
-        CardsDb::class_of(&*self.0, card_id)
-    }
-    fn is_dark_gift(&self, card_id: &str) -> bool {
-        CardsDb::is_dark_gift(&*self.0, card_id)
-    }
-    fn pool_looks_like_dark_gifts(&self, ids: &[&str]) -> bool {
-        CardsDb::pool_looks_like_dark_gifts(&*self.0, ids)
-    }
-    fn special_pool_key(&self, ids: &[&str]) -> Option<String> {
-        CardsDb::special_pool_key(&*self.0, ids)
-    }
-    fn is_standard_set(&self, set: &str) -> bool {
-        CardsDb::is_standard_set(&*self.0, set)
-    }
-    /// 必须转发：随从池的 `Arc` 身份就是 `BgOps::bg_pool_vm` 的缓存判定依据。
-    fn bg_minions_by_tier(&self) -> BgMinionPool {
-        CardsDb::bg_minions_by_tier(&*self.0)
-    }
+    Arc::clone(db)
 }
 
 /// Read a bounded snapshot for tests without adding or changing card facts.
@@ -464,67 +388,6 @@ pub fn prepare_cards_cache(
     )
     .map_err(|e| e.to_string())?;
     Ok(hm_data::cards::CardsDb::new(dir, Default::default()))
-}
-
-/// 共享只读卡库：`Tracker` 要 `Box<dyn CardsDb>`，而 zhCN 快照有 36022 张卡，
-/// 109 个 snapshot case 各建一份要几秒。建一次、按 `Arc` 分发。
-#[derive(Debug, Clone)]
-pub struct SharedCardsDb(pub Arc<FixtureCardsDb>);
-
-impl CardsDb for SharedCardsDb {
-    fn get(&self, card_id: &str) -> Option<&CardData> {
-        self.0.get(card_id)
-    }
-    fn get_by_alias(&self, card_id: &str) -> Option<&CardData> {
-        self.0.get_by_alias(card_id)
-    }
-    fn get_by_dbf(&self, dbf_id: i64) -> Option<&CardData> {
-        self.0.get_by_dbf(dbf_id)
-    }
-    fn related_groups_of(&self, card_id: &str) -> RelatedGroups {
-        self.0.related_groups_of(card_id)
-    }
-    fn secrets_of_class(&self, class: &str, format: CardPoolFormat) -> Vec<CardData> {
-        self.0.secrets_of_class(class, format)
-    }
-    fn collectible_pool(
-        &self,
-        filter: &GenPoolFilter,
-        format: CardPoolFormat,
-        klass: Option<&str>,
-    ) -> Vec<CardData> {
-        self.0.collectible_pool(filter, format, klass)
-    }
-    fn past_pool(&self, filter: &GenPoolFilter, klass: Option<&str>) -> Option<Vec<CardData>> {
-        self.0.past_pool(filter, klass)
-    }
-    fn assemble_card_pool(
-        &self,
-        card_id: &str,
-        mode: hm_core::cards_db::AssembleMode,
-        class: Option<&str>,
-    ) -> Option<hm_core::cards_db::AssembleCardPool> {
-        self.0.assemble_card_pool(card_id, mode, class)
-    }
-    fn class_of(&self, card_id: &str) -> Option<String> {
-        self.0.class_of(card_id)
-    }
-    fn is_dark_gift(&self, card_id: &str) -> bool {
-        self.0.is_dark_gift(card_id)
-    }
-    fn pool_looks_like_dark_gifts(&self, ids: &[&str]) -> bool {
-        self.0.pool_looks_like_dark_gifts(ids)
-    }
-    fn special_pool_key(&self, ids: &[&str]) -> Option<String> {
-        self.0.special_pool_key(ids)
-    }
-    fn is_standard_set(&self, set: &str) -> bool {
-        self.0.is_standard_set(set)
-    }
-    /// 必须转发而不是走默认实现：随从池的 `Arc` 身份就是缓存判定依据。
-    fn bg_minions_by_tier(&self) -> BgMinionPool {
-        self.0.bg_minions_by_tier()
-    }
 }
 
 fn string_list(v: &serde_json::Value) -> Vec<String> {

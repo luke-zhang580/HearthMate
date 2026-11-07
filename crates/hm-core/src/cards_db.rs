@@ -27,14 +27,12 @@
 //! `collectiblePool(filter: GenPoolFilter, format, klass?) -> CardData[]`（`GenPoolFilter`
 //! 在 [`pool_filter`]）。
 //!
-//! # 战棋三项
+//! # 战棋随从池
 //!
-//! 战棋包在 P0-A 的旧签名上追加了 `bg_card` / `bg_card_by_alias` / `bg_minions_by_tier`
-//! 与 [`BgCard`] / [`BgMinionPool`]。合并后 [`CardData`] 已含 `races` / `tech_level` /
-//! `bg_pool` / `attack` / `health`，因此前两项降为**默认实现**（由 `get` / `get_by_alias`
-//! 投影出 [`BgCard`]），实现方只需再写 `bg_minions_by_tier` 一项——它要按酒馆等级分桶
-//! 并按 `cost → 卡名` 排序，还要缓存（TS 侧同名方法带缓存，调用方按 `Map` 身份判缓存命中），
-//! 没法从单卡查询推出来。
+//! [`CardData`] 已含 `races` / `tech_level` / `bg_pool` / `attack` / `health`，战棋单卡直接查
+//! `get` 再投影成 [`BgCard`]（[`CardData::to_bg_card`]）。trait 上只留 `bg_minions_by_tier`：
+//! 它要按酒馆等级分桶、按 `cost → 卡名` 排序，还要缓存（调用方按 [`BgMinionPool`] 的 `Arc`
+//! 身份判缓存命中），没法从单卡查询推出来。
 
 use std::sync::Arc;
 
@@ -437,21 +435,185 @@ pub trait CardsDb: Send + Sync {
             .map_or_else(|| card_id.to_string(), |c| c.name.clone())
     }
 
-    /* ── 以下三项由战棋包追加（规格 §5.1：跨包接口变更记在提交信息里） ── */
-
-    /// 战棋卡面，**精确 id**，不做别名归一（对应 TS `CardsDb.get`）。
-    fn bg_card(&self, card_id: &str) -> Option<BgCard> {
-        self.get(card_id).map(CardData::to_bg_card)
-    }
-
-    /// 战棋卡面，先精确再剥 `CORE_`/`VAN_` 前缀（对应 TS `CardsDb.getByAlias`）。
-    fn bg_card_by_alias(&self, card_id: &str) -> Option<BgCard> {
-        self.get_by_alias(card_id).map(CardData::to_bg_card)
-    }
-
     /// 当前随从池按酒馆等级分组（对应 TS `CardsDb.bgMinionsByTier`）。
     ///
     /// 只含 `isBattlegroundsPoolMinion`（`CardData.bgPool`）且 `techLevel` 有值的随从；
     /// 组内已按 `cost → compare_card_name(name)` 排好，hm-core 侧**原样保序**。
     fn bg_minions_by_tier(&self) -> BgMinionPool;
+}
+
+/// 共享的卡库（`Arc`）照样当卡库用：宿主与金标把同一份卡库同时交给 [`crate::tracker::Tracker`]
+/// 和别的读者。
+///
+/// 每个方法都转发，带默认实现的也一样：`collectible_pool_unknown` / `assemble_card_pool` /
+/// `mechanic_facts` 的默认实现只适合卡面即事实的测试替身，走默认会把生产卡库的未知当成已知；
+/// `bg_minions_by_tier` 返回的 `Arc` 身份是战棋池缓存的判据。
+impl<T: CardsDb + ?Sized> CardsDb for Arc<T> {
+    fn get(&self, card_id: &str) -> Option<&CardData> {
+        T::get(self, card_id)
+    }
+    fn get_by_alias(&self, card_id: &str) -> Option<&CardData> {
+        T::get_by_alias(self, card_id)
+    }
+    fn get_by_dbf(&self, dbf_id: i64) -> Option<&CardData> {
+        T::get_by_dbf(self, dbf_id)
+    }
+    fn related_groups_of(&self, card_id: &str) -> RelatedGroups {
+        T::related_groups_of(self, card_id)
+    }
+    fn secrets_of_class(&self, class: &str, format: CardPoolFormat) -> Vec<CardData> {
+        T::secrets_of_class(self, class, format)
+    }
+    fn collectible_pool(
+        &self,
+        filter: &GenPoolFilter,
+        format: CardPoolFormat,
+        klass: Option<&str>,
+    ) -> Vec<CardData> {
+        T::collectible_pool(self, filter, format, klass)
+    }
+    fn collectible_pool_unknown(
+        &self,
+        filter: &GenPoolFilter,
+        format: CardPoolFormat,
+        klass: Option<&str>,
+    ) -> usize {
+        T::collectible_pool_unknown(self, filter, format, klass)
+    }
+    fn past_pool(&self, filter: &GenPoolFilter, klass: Option<&str>) -> Option<Vec<CardData>> {
+        T::past_pool(self, filter, klass)
+    }
+    fn assemble_card_pool(
+        &self,
+        card_id: &str,
+        mode: AssembleMode,
+        class: Option<&str>,
+    ) -> Option<AssembleCardPool> {
+        T::assemble_card_pool(self, card_id, mode, class)
+    }
+    fn mechanic_facts(&self, card_id: &str) -> MechanicFacts {
+        T::mechanic_facts(self, card_id)
+    }
+    fn class_of(&self, card_id: &str) -> Option<String> {
+        T::class_of(self, card_id)
+    }
+    fn is_dark_gift(&self, card_id: &str) -> bool {
+        T::is_dark_gift(self, card_id)
+    }
+    fn pool_looks_like_dark_gifts(&self, ids: &[&str]) -> bool {
+        T::pool_looks_like_dark_gifts(self, ids)
+    }
+    fn special_pool_key(&self, ids: &[&str]) -> Option<String> {
+        T::special_pool_key(self, ids)
+    }
+    fn is_standard_set(&self, set: &str) -> bool {
+        T::is_standard_set(self, set)
+    }
+    fn name_of(&self, card_id: &str) -> String {
+        T::name_of(self, card_id)
+    }
+    fn bg_minions_by_tier(&self) -> BgMinionPool {
+        T::bg_minions_by_tier(self)
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    /// 带默认实现的方法都给出与默认实现不同的结果；随从池固定一份，看身份。
+    #[derive(Default)]
+    struct Probe {
+        pool: BgMinionPool,
+    }
+
+    impl CardsDb for Probe {
+        fn get(&self, _: &str) -> Option<&CardData> {
+            None
+        }
+        fn get_by_alias(&self, _: &str) -> Option<&CardData> {
+            None
+        }
+        fn get_by_dbf(&self, _: i64) -> Option<&CardData> {
+            None
+        }
+        fn related_groups_of(&self, _: &str) -> RelatedGroups {
+            RelatedGroups::default()
+        }
+        fn secrets_of_class(&self, _: &str, _: CardPoolFormat) -> Vec<CardData> {
+            Vec::new()
+        }
+        fn collectible_pool(
+            &self,
+            _: &GenPoolFilter,
+            _: CardPoolFormat,
+            _: Option<&str>,
+        ) -> Vec<CardData> {
+            Vec::new()
+        }
+        fn collectible_pool_unknown(
+            &self,
+            _: &GenPoolFilter,
+            _: CardPoolFormat,
+            _: Option<&str>,
+        ) -> usize {
+            7
+        }
+        fn past_pool(&self, _: &GenPoolFilter, _: Option<&str>) -> Option<Vec<CardData>> {
+            None
+        }
+        fn assemble_card_pool(
+            &self,
+            _: &str,
+            _: AssembleMode,
+            _: Option<&str>,
+        ) -> Option<AssembleCardPool> {
+            Some(AssembleCardPool::default())
+        }
+        fn mechanic_facts(&self, _: &str) -> MechanicFacts {
+            MechanicFacts::Inherited
+        }
+        fn class_of(&self, _: &str) -> Option<String> {
+            None
+        }
+        fn is_dark_gift(&self, _: &str) -> bool {
+            false
+        }
+        fn pool_looks_like_dark_gifts(&self, _: &[&str]) -> bool {
+            false
+        }
+        fn special_pool_key(&self, _: &[&str]) -> Option<String> {
+            None
+        }
+        fn is_standard_set(&self, _: &str) -> bool {
+            false
+        }
+        fn name_of(&self, _: &str) -> String {
+            "probe".into()
+        }
+        fn bg_minions_by_tier(&self) -> BgMinionPool {
+            Arc::clone(&self.pool)
+        }
+    }
+
+    /// `Arc` 包着的卡库逐项转发：带默认实现的方法若漏转发，就退回默认实现、丢掉里面那份的结果。
+    #[test]
+    fn arc_forwards_every_method_with_a_default() {
+        let inner = Arc::new(Probe::default());
+        let db: Box<dyn CardsDb> = Box::new(Arc::clone(&inner));
+        let filter = GenPoolFilter::default();
+        assert_eq!(
+            db.collectible_pool_unknown(&filter, CardPoolFormat::Wild, None),
+            7
+        );
+        assert!(db
+            .assemble_card_pool("X", AssembleMode::Constructed, None)
+            .is_some());
+        assert_eq!(db.mechanic_facts("X"), MechanicFacts::Inherited);
+        assert_eq!(db.name_of("X"), "probe");
+        assert!(
+            Arc::ptr_eq(&db.bg_minions_by_tier(), &inner.pool),
+            "随从池原样传出"
+        );
+    }
 }

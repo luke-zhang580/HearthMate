@@ -15,7 +15,7 @@ use std::sync::{Arc, OnceLock};
 use hm_core::replay::{replay_power_lines, replay_report};
 use hm_core::tracker::game_round;
 use hm_core::types::{MatchReplayVM, MatchSide};
-use hm_golden::cards_fixture::{FixtureCardsDb, SharedCardsDb};
+use hm_golden::cards_fixture::FixtureCardsDb;
 use serde_json::Value;
 
 fn snapshot_db() -> Arc<FixtureCardsDb> {
@@ -42,10 +42,7 @@ fn replay(case: &str) -> MatchReplayVM {
     let text = hm_golden::read_case_text(&case_dir(case), "input.log")
         .unwrap_or_else(|e| panic!("{case}: {e}"));
     let lines = hm_golden::split_log(&text);
-    replay_power_lines(
-        lines.iter().copied(),
-        Box::new(SharedCardsDb(snapshot_db())),
-    )
+    replay_power_lines(lines.iter().copied(), Box::new(snapshot_db()))
 }
 
 fn card_ids(list: &Value) -> Vec<String> {

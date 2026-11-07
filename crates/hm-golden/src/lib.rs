@@ -13,7 +13,7 @@
 
 use std::path::{Path, PathBuf};
 
-/// 金标重放用的内存卡库（`FixtureCardsDb` / `SharedCardsDb`，两份对拍共用）。
+/// 金标重放用的内存卡库（`FixtureCardsDb`，两份对拍共用）。
 pub mod cards_fixture;
 
 /// Read a repository JSON input without altering its contents.
