@@ -583,19 +583,8 @@ a:hover {
   content: '●';
   color: var(--hm-text-2);
 }
-.shape.unknown::after,
-.shape.pre.unknown::before {
-  content: '?';
-  color: var(--hm-unknown);
-  font-size: var(--hm-fs-11);
-}
-.shape.sample::after,
-.shape.pre.sample::before {
-  content: '○';
-  color: var(--hm-sample);
-}
-/* UI10 方案 2：主窗（没有 data-host="overlay"）的 ▲ ▼ ● ○ 改用 CSS 画，不再取 8px 字形——字形随字体栈回退
-   （中文界面雅黑提前后字面、基线都会变），8px 下发虚。颜色仍是上面各档的 color（currentColor），「?」仍是字形；
+/* UI10 方案 2：主窗（没有 data-host="overlay"）的 ▲ ▼ ● 改用 CSS 画，不再取 8px 字形——字形随字体栈回退
+   （中文界面雅黑提前后字面、基线都会变），8px 下发虚。颜色仍是上面各档的 color（currentColor）；
    盒子照旧 8px 宽（全局 border-box：边框计入 width），收窄档 12px 格与 cascade-smoke 量的形状宽都不变。
    悬浮层照旧用字形，方案 3 再统一。.pre 变体的 ::after 由文末 FIX-shape-pre 的 !important 清掉，这里不必排除 */
 html:not([data-host='overlay']) .shape.good::after,
@@ -615,23 +604,14 @@ html:not([data-host='overlay']) .shape.bad::after,
 html:not([data-host='overlay']) .shape.pre.bad::before {
   border-top: 7px solid currentColor; /* ▼ 下降 */
 }
-/* ● / ○：8px 盒子 1px 透明边，圆画在内侧 6px 里（与三角目测同重）；● 实底只铺内边距盒，○ 用内阴影描 1px 圈 */
+/* ●：8px 盒子 1px 透明边，圆画在内侧 6px 里（与三角目测同重），实底只铺内边距盒 */
 html:not([data-host='overlay']) .shape.neutral::after,
-html:not([data-host='overlay']) .shape.pre.neutral::before,
-html:not([data-host='overlay']) .shape.sample::after,
-html:not([data-host='overlay']) .shape.pre.sample::before {
+html:not([data-host='overlay']) .shape.pre.neutral::before {
   content: '';
   height: 8px;
   border: 1px solid transparent;
   border-radius: 50%;
-}
-html:not([data-host='overlay']) .shape.neutral::after,
-html:not([data-host='overlay']) .shape.pre.neutral::before {
   background: currentColor padding-box;
-}
-html:not([data-host='overlay']) .shape.sample::after,
-html:not([data-host='overlay']) .shape.pre.sample::before {
-  box-shadow: inset 0 0 0 1px currentColor;
 }
 /* 胜率三档快捷：wrTone(rate) 输出的类 */
 .wr-high {
@@ -2053,8 +2033,6 @@ html[data-legacy] {
 .shape.pre.warn::after,
 .shape.pre.err::after,
 .shape.pre.info::after,
-.shape.pre.sample::after,
-.shape.pre.unknown::after,
 .shape.pre.good::after,
 .shape.pre.bad::after,
 .shape.pre.neutral::after,
