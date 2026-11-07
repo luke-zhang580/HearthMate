@@ -2684,14 +2684,6 @@ contract! {
 /* ═════════════════════════ 悬浮层几何与设置 ═════════════════════════ */
 
 contract! {
-    /// 悬浮层位置。
-    pub struct OverlayPos {
-        pub x: f64,
-        pub y: f64,
-    }
-}
-
-contract! {
     /// 悬浮层尺寸。
     pub struct OverlaySize {
         pub w: f64,
@@ -2731,7 +2723,7 @@ contract! {
     }
 }
 
-/// 以**像素**记忆位置的悬浮层设置值（TS 旧稿 `OverlayPixelPos extends OverlayPos`）。
+/// 以**像素**记忆位置的悬浮层设置值。
 ///
 /// 像素位与比例位（[`OverlayRatioPos`]）是两个独立结构体，类型上互不兼容，不会混写进同一个设置键。
 #[derive(Debug, Clone, PartialEq, Default, Serialize, Deserialize)]
@@ -2754,40 +2746,13 @@ pub struct OverlayRatioPos {
 contract! {
     /// 独立面板窗口的位置与尺寸；x/y=-1 表示居中偏移。
     ///
-    /// TS 是 `type ExtraWinBounds = OverlayPos & OverlaySize`（**交叉类型**），
-    /// Rust 无交叉类型，展开成四个字段。
+    /// 线上是平铺的 `x` / `y` / `w` / `h` 四个字段。
     pub struct ExtraWinBounds {
         pub x: f64,
         pub y: f64,
         pub w: f64,
         pub h: f64,
     }
-}
-
-/// 以像素记忆位置的悬浮层设置键（TS `OverlayPixelPosKey`）。
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Serialize, Deserialize)]
-pub enum OverlayPixelPosKey {
-    #[serde(rename = "overlayPosDeck")]
-    OverlayPosDeck,
-    #[serde(rename = "overlayPosOpp")]
-    OverlayPosOpp,
-    #[serde(rename = "overlayPosBg")]
-    OverlayPosBg,
-    #[serde(rename = "overlayPosArena")]
-    OverlayPosArena,
-    #[serde(rename = "overlayPosMulligan")]
-    OverlayPosMulligan,
-    #[serde(rename = "overlayPosOppHandMarkers")]
-    OverlayPosOppHandMarkers,
-}
-
-/// 以 0–1 屏幕比例记忆位置的悬浮层设置键（TS `OverlayRatioPosKey`）。
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Serialize, Deserialize)]
-pub enum OverlayRatioPosKey {
-    #[serde(rename = "overlayPosStreamerMask")]
-    OverlayPosStreamerMask,
-    #[serde(rename = "overlayPosStreamerMaskBg")]
-    OverlayPosStreamerMaskBg,
 }
 
 /// `AppSettings.lang`。

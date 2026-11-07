@@ -462,7 +462,6 @@ roundtrip_default!(
     OppSummonedVM,
     OppVM,
     OverlayPixelPos,
-    OverlayPos,
     OverlayRatioPos,
     OverlaySize,
     OwnHandCardVM,
@@ -1083,31 +1082,6 @@ fn literal_enums_roundtrip_every_value() {
     check(
         &[CatchupPhase::Scan, CatchupPhase::Replay],
         &["scan", "replay"],
-    );
-    check(
-        &[
-            OverlayPixelPosKey::OverlayPosDeck,
-            OverlayPixelPosKey::OverlayPosOpp,
-            OverlayPixelPosKey::OverlayPosBg,
-            OverlayPixelPosKey::OverlayPosArena,
-            OverlayPixelPosKey::OverlayPosMulligan,
-            OverlayPixelPosKey::OverlayPosOppHandMarkers,
-        ],
-        &[
-            "overlayPosDeck",
-            "overlayPosOpp",
-            "overlayPosBg",
-            "overlayPosArena",
-            "overlayPosMulligan",
-            "overlayPosOppHandMarkers",
-        ],
-    );
-    check(
-        &[
-            OverlayRatioPosKey::OverlayPosStreamerMask,
-            OverlayRatioPosKey::OverlayPosStreamerMaskBg,
-        ],
-        &["overlayPosStreamerMask", "overlayPosStreamerMaskBg"],
     );
     // 手写 `Deserialize` 按 `TRACKED_MECHANICS` 解码，值域就是这张表，serde 报不出变体表
     check_listed(
