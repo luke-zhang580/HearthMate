@@ -7,7 +7,7 @@
 //!
 //! 清点范围同 [`discover_backup_dirs`]：`userData/backups/` 下 `hearthmate-backup-` 前缀的目录。
 //! 种类按目录名后缀判定（[`BackupKind::from_dir_name`]）。删除一律经 [`remove_dir_via_tomb`]（NET-10）。
-//! 本模块只依赖 `fs` 内部与 std（mod-cycles 棘轮：不引 `matches` / `decklib` 等）。
+//! 本模块只依赖 `fs` 内部、`clock` 与 std（mod-cycles 棘轮：不引 `matches` / `decklib` 等）。
 //!
 //! 既有的「清除前备份只留 3 份」（[`super::backup::prune_pre_clear_backups`]）照旧，与这里的上限各管各的。
 
@@ -24,10 +24,10 @@ use super::backup::{
     sweep_backup_leftovers, BACKUP_DIR_PREFIX, PRE_CLEAR_BACKUP_SUFFIX,
 };
 use super::restore::{
-    iso_utc, PRE_RESTORE_BACKUP_SUFFIX, RESTORE_PREVIOUS_BACKUP_SUFFIX,
-    RESTORE_ROLLBACK_BACKUP_SUFFIX,
+    PRE_RESTORE_BACKUP_SUFFIX, RESTORE_PREVIOUS_BACKUP_SUFFIX, RESTORE_ROLLBACK_BACKUP_SUFFIX,
 };
 use super::FsError;
+use crate::clock::iso_utc;
 
 /// 备份占用上限的默认值：2 GB（2 × 1024³ 字节，用户 10-11 裁定）。`0` 表示不限。
 pub const DEFAULT_BACKUP_QUOTA_BYTES: u64 = 2 * 1024 * 1024 * 1024;

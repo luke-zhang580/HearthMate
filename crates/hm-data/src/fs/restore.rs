@@ -67,7 +67,7 @@ use super::backup::{
 };
 use super::backup_verify::{verify_staged_backup, BodyCheckers};
 use super::FsError;
-pub(crate) use crate::clock::iso_utc;
+use crate::clock::iso_utc;
 
 /// 暂存目录（相对 userData）。
 pub const RESTORE_STAGING_DIR: &str = ".restore-staging";
