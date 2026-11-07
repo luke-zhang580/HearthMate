@@ -1164,7 +1164,7 @@ pub(super) fn draft_row_text(name: &str, count: i64) -> String {
 
 /// 「存入卡组库」的卡组名（TS `tEnum('class', klass) || t('builder.title')`）。
 pub(super) fn save_name(i18n: &I18n, hero: &str) -> String {
-    let name = i18n.enum_text("class", Some(hero), &i18n.text("misc.unknown"));
+    let name = i18n.enum_text("class", Some(hero), "");
     if name.is_empty() {
         i18n.text("builder.title")
     } else {
@@ -1955,12 +1955,10 @@ mod tests {
         assert_eq!(parse_format(""), 2);
         assert_eq!(parse_format("0"), 2);
 
-        let tr = i18n(&[("class.MAGE", "法师"), ("misc.unknown", "未知")]);
+        let tr = i18n(&[("class.MAGE", "法师"), ("builder.title", "组卡")]);
         assert_eq!(save_name(&tr, "MAGE"), "法师");
         assert_eq!(save_name(&tr, "DEMONHUNTER"), "DEMONHUNTER", "缺译写原文");
-        assert_eq!(save_name(&tr, ""), "未知");
-        let blank = i18n(&[("misc.unknown", ""), ("builder.title", "组卡")]);
-        assert_eq!(save_name(&blank, ""), "组卡");
+        assert_eq!(save_name(&tr, ""), "组卡");
     }
 
     #[test]

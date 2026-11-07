@@ -235,11 +235,11 @@ fn js_trim(s: &str) -> &str {
     s.trim_matches(|c: char| c.is_whitespace() || c == '\u{feff}')
 }
 
-/// 悬浮层的枚举翻译 `tEnum(prefix, raw)`（`overlay.ts` → `i18nEnumValue`）：缺 raw 写 `misc.unknown`，字典里没有
+/// 悬浮层的枚举翻译 `tEnum(prefix, raw)`（`overlay.ts` → `i18nEnumValue`）：缺 raw 留空，字典里没有
 /// `<prefix>.<raw>` 时原样写 raw。
 fn enum_text(prefix: &str, raw: &str) -> UiText {
     if raw.is_empty() {
-        return UiText::key("misc.unknown");
+        return UiText::default();
     }
     UiText::key(format!("{prefix}.{raw}")).or_missing(UiText::raw(raw))
 }

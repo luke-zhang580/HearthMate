@@ -527,9 +527,8 @@ fn draft_blocks(d: &I18n, r: &ArchetypeRefreshReport) -> Vec<DraftBlock> {
     if r.additions.is_empty() {
         out.push(para(d.text("matrix.draft.noAdditions"), false));
     }
-    let unknown = d.text("misc.unknown");
     let added = r.additions.iter().map(|a| {
-        let klass = d.enum_text("class", Some(a.klass.as_str()), &unknown);
+        let klass = d.enum_text("class", Some(a.klass.as_str()), "");
         let games = games_text(a.total_games);
         let cards = a
             .core_cards

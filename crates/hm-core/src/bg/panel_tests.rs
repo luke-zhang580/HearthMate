@@ -43,7 +43,6 @@ const ZH: &[(&str, &str)] = &[
     ("bg.oppBoard", "对手"),
     ("bg.myTeammateBoard", "我方队友"),
     ("bg.hpCurve", "血线"),
-    ("misc.unknown", "未知"),
     ("matches.bgPlace", "第 {n} 名"),
     ("bg.encounters", "交手 {n} 次"),
     ("bg.races", "种族"),
@@ -920,6 +919,13 @@ fn tribes_prefer_available_then_seen() {
         Some("按已见随从推断")
     );
     assert!(tribes_vm(None, None).is_none());
+}
+
+/// 种族 chip 缺种族名时文案留空。
+#[test]
+fn race_chip_text_blank_without_race() {
+    assert_eq!(race_chip("", false).text, UiText::default());
+    assert_eq!(zh(&race_chip("MURLOC", false).text), "MURLOC");
 }
 
 /// bgOverlayDom「血线只变数字时原位 patch」那条的数据口径：点串按 100×28 画布、单点画成横线；图例带最新值。
