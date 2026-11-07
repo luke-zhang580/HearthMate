@@ -67,7 +67,7 @@ HearthMate 是非官方工具，与暴雪娱乐没有任何关联。代码以 MI
 - **内置卡库快照**：随包附带裁剪过的 zhCN / enUS 卡牌数据（gz），首次启动离线也能出名字与卡图信息；联网后按 HSJSON build 号判定过期，过期即**整份重新下载当前界面语言**的卡库（2026-09 实测 zhCN 约 10 MB，压缩传输约 2 MB）。build 只在启动时与手动「刷新卡牌数据」时检查。标准卡池由运行期数据派生；竞技场发现池及缓存必须与官方赛季名单完全一致才可采用，否则使用内置的官方轮换名单（轮换时需维护）
 - **中英双语**：界面语言与卡牌名**联动切换**（设置里只有一个 `lang`；切换时同时重载 [HearthstoneJSON](https://hearthstonejson.com) 卡牌缓存）
 - **外观**：深色 / 浅色 / **跟随系统**三档基底，强调色与背景底图可换，字号与缩放独立可调
-- **普通 / 专家两档界面**：普通模式收起持续物 / 打出顺序 / 发现 / 计数器四块并把设置页压成十几行平铺（含锁定悬浮层、云统计与内存读取开关），专家模式全开。两档**不只差显示内容**：卡组库 / 组卡器页、计数器逐项设置、主播工具、皮肤自定义、热键组与安装目录等设置只在专家模式露出（悬浮层「打开卡组库」这类深链会就地临时露出）；设置页搜索会提示「还有 N 项在专家模式下」
+- **普通 / 专家两档界面**：普通模式收起持续物 / 打出顺序 / 发现 / 计数器四块并把设置页压成十几行平铺（含锁定悬浮层、云统计与内存读取开关），专家模式全开。两档**不只差显示内容**：卡组库 / 组卡器页、计数器逐项设置、主播工具、皮肤自定义、热键组与安装目录等设置只在专家模式露出（悬浮层「打开卡组库」这类深链会就地临时露出）；设置页搜索会提示「还有 N 项在专家模式下」；设置分组导航显示「已改 n」
 - **数据边界**：核心功能只读取炉石官方输出的日志文件；云统计只拉取公开聚合数据（不上传你的对局）；内存读取只读、不注入、不修改游戏、不自动操作。云统计与内存读取在两档设置页里都有开关，一键关闭，关闭后回到纯日志模式；读内存可能触及暴雪最终用户许可协议中关于数据挖掘的条款，首启引导里会说明，是否开启由你决定；卡库更新、卡图下载、官网卡牌库与战棋排行榜这几类请求没有单独开关（完整清单见 [网络访问与隐私](#网络访问与隐私)）
 
 ## 用户指南
@@ -388,7 +388,7 @@ HearthMate is an unofficial tool and is not affiliated with Blizzard Entertainme
 - QoL: turn taskbar flash, a global hotkey group (show/hide the whole overlay, lock/unlock click-through, per-panel show/hide, next deck — none of these are bound out of the box, set them in Settings; hotkeys you already saved are kept, including the old Alt+H default), tray icon and menu, auto-launch, clipboard deck-code detection, rolling file logs and a one-click redacted diagnostics bundle; update checks activate only after a real release repository is configured
 - Card art is cached on disk and served through a `card-art://` protocol; window following and focus-loss hiding use the Win32 window APIs and do not depend on the memory reader (D-19)
 - Bilingual UI and card names switch together (one `lang` setting; the HearthstoneJSON cache reloads with it)
-- Normal / expert UI modes: normal mode (the default) collapses four overlay blocks, shows only the Home / Deck / Matches / Settings pages and a 12-row settings page; the deck library, deck builder, overlay lock, counters, streamer tools, skins, hotkey group and install-path settings live in expert mode
+- Normal / expert UI modes: normal mode (the default) collapses four overlay blocks, shows only the Home / Deck / Matches / Settings pages and a 12-row settings page; the deck library, deck builder, overlay lock, counters, streamer tools, skins, hotkey group and install-path settings live in expert mode; settings group nav shows how many settings in each group differ from the defaults
 
 ### User guide
 
