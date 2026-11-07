@@ -8,7 +8,7 @@
 >    - 样式与令牌体系：[`src/renderer/styles/tokens.css`](../../src/renderer/styles/tokens.css)、[`main.css`](../../src/renderer/styles/main.css)、[`overlay.css`](../../src/renderer/styles/overlay.css)、[`components-overlay.css`](../../src/renderer/styles/components-overlay.css)
 > 2. **定稿视觉体系（双核素雅主题）**：
 >    - **风格 C（主推浅色 · 素雅宣纸 `Serene Alabaster`）**：温润宣纸米白 `#F4F3EF` + 纯白卡片 `#FFFFFF` + 普鲁士蓝印泥主调 `#3568D4` + 浓墨文字 `#1A1917`。清爽通透、久看不累，适合日间桌面与副屏独立面板。
->    - **风格 E（主推深色 · 暮云水墨 `Dusk Ink Wash`）**：徽墨淡染暖炭 `#191B1F` + 松烟墨卡片 `#22252B` + 暮云青蓝强调色 `#73A2CC` + 亚麻宣纸白字 `#E7E4DC`。专为暗光/夜间对局打造，拒绝刺眼纯黑电竞风，与炉石棋盘浑然一体。
+>    - **风格 E（主推深色 · 暮云水墨 `Dusk Ink Wash`）**：徽墨淡染暖炭 `#181A20` + 松烟墨卡片 `#20242C` + 暮云青蓝强调色 `#73A2CC` + 亚麻宣纸白字 `#ECEAE4`。专为暗光/夜间对局打造，拒绝刺眼纯黑电竞风，与炉石棋盘浑然一体。
 >    - **C + E 双态联动模式**：支持「桌面主窗口使用风格 C（素雅宣纸）+ 局内全屏悬浮窗自动使用风格 E（暮云水墨）」。
 > 3. **原型**：v2.0 的单文件交互原型没有入库；2026-11-06 批准的 v3 交互原型 [`prototype/v3.html`](./prototype/v3.html) 已入库（设计说明在 v3 实施完成后归档为 [`archive/ui-design-PROTOTYPE-v3.md`](../archive/ui-design-PROTOTYPE-v3.md)），另有 2026-09 v1 原型的画板片段，见 [`prototype/README.md`](./prototype/README.md)。本规范以现行 `crates/hm-ui` 源码为准。
 > 4. **v2.1（2026-11-07）**：并入 v3 原型已落地、长期有效的规范（ROADMAP §4 D12）：悬浮层见 §3.1、§3.3.1 第 6 项、§3.4，主窗见 §4 第 2、3、4、6 项。逐项提交号与实测见归档的 PROTOTYPE-v3 §5、§6、§8。
@@ -38,10 +38,10 @@
 
 | Token 名称 | 风格 C · 素雅宣纸 (`light` 默认) | 风格 E · 暮云水墨 (`dark` 默认) | 用途与派生说明 |
 | :--- | :--- | :--- | :--- |
-| `--hm-base` | `#F4F3EF` | `#191B1F` | 主窗页面基底 / 独立面板窗 `body.solo-panel` 背景 |
+| `--hm-base` | `#F4F3EF` | `#181A20` | 主窗页面基底 / 独立面板窗 `body.solo-panel` 背景 |
 | `--hm-base-sidebar` | `#ECEAE3` | `#15171B` | 主窗左侧导航栏 `#sidebar` 底色 |
 | `--hm-base-elevated` | `#E5E2D9` | `#2A2E36` | 分段控件轨道、区块标题 `.sep`、浮起层底色 |
-| `--hm-surface-1` | `#FFFFFF` | `#22252B` | 主窗卡片 `.card`、指标卡 `.metric`、设置行底色 |
+| `--hm-surface-1` | `#FFFFFF` | `#20242C` | 主窗卡片 `.card`、指标卡 `.metric`、设置行底色 |
 | `--hm-surface-3` | `#F0EEE8` | `#2D313A` | 输入框、`select`、只读代码框底色 |
 | `--hm-surface-rgb` | `250 249 245` | `26 29 35` | 局内悬浮面板玻璃基底 RGB（配合 `--panel-alpha`） |
 | `--hm-row-rgb` | `255 255 255` | `35 39 47` | 局内卡牌行 `.row` 联动底色 RGB |
@@ -49,7 +49,7 @@
 | `--hm-row-bg` | `rgba(var(--hm-row-rgb) / calc(.55 + .45 * var(--panel-alpha, .86)))` | 同左 | 行底随面板透明度平滑联动 |
 | `--hm-stage-bg` | `rgba(250, 249, 245, 0.94)` | `rgba(24, 27, 33, 0.93)` | 起手留牌 `#mulligan-stage` 与竞技场 `#arena-draft-stage` 数据盒底色 |
 | `--hm-pop-bg` | `rgba(252, 251, 248, 0.98)` | `rgba(32, 36, 44, 0.98)` | `#card-pop`、`.tools-pop`、`#hm-tip` 实心高可读弹层底色 |
-| `--hm-text` | `#1A1917`（浓墨黑） | `#E7E4DC`（亚麻宣纸白） | 一级主文字、核心数值 |
+| `--hm-text` | `#1A1917`（浓墨黑） | `#ECEAE4`（亚麻宣纸白） | 一级主文字、核心数值 |
 | `--hm-text-2` | `#57544E`（淡墨灰） | `#A6A39B`（暖云灰） | 二级标签、副标题、`.cnt` 数量文字 |
 | `--hm-text-3` | `#88847B`（碑拓浅灰，≥4.6:1） | `#737069`（松烟暗灰，≥4.9:1） | 三级辅助说明、时间戳、久持回合数 |
 | `--hm-line` | `rgba(26, 25, 23, 0.09)` | `rgba(231, 228, 220, 0.08)` | 常规 1px 分隔线与卡片边框 |
