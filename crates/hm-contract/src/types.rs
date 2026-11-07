@@ -251,8 +251,8 @@ contract! {
         pub top_known: Vec<DeckKnownCardVM>,
         /// 我方牌库底已知牌（挖掘置底等，L4）
         pub bottom_known: Vec<DeckKnownCardVM>,
-        /// 我方牌库整体变形 / 送进虚空（B2-16）：逐张剩余与抽牌概率不再可信，渲染层降级
-        /// （剩余按上界显示、不给概率）。只写 `Some(true)`，本局粘性。
+        /// 我方牌库整体变形 / 送进虚空（B2-16）：逐张剩余与抽牌概率不再可信，张数格留空、不给概率。
+        /// 只写 `Some(true)`，本局粘性。
         #[serde(skip_serializing_if = "Option::is_none")]
         pub model_tainted: Option<bool>,
         /// 剩余牌库的联动键（WASM 批 4 O-01）：还有剩余的牌剥去 `CORE_` / `VAN_` 后的 id，按主列表顺序去重；
@@ -2470,7 +2470,8 @@ contract! {
         /// i18n: status.httpOverlay.reason.*
         #[serde(skip_serializing_if = "Option::is_none")]
         pub http_overlay_error: Option<HttpOverlayErrorVM>,
-        /// http-overlay.token 曾持久化但本机解不开而被重新生成。i18n: status.httpOverlay.tokenReset
+        /// 旧的浏览器源地址已失效：http-overlay.token 曾持久化但本机解不开而被重新生成；旧版明文 token 文件里有
+        /// token 时启动即置。i18n: status.httpOverlay.tokenReset
         #[serde(skip_serializing_if = "Option::is_none")]
         pub http_overlay_token_reset: Option<bool>,
         /// Firestone 数据源自报更新时间（epoch ms）
@@ -3126,7 +3127,7 @@ contract_custom_default! {
         pub overlay_pos_streamer_mask: OverlayRatioPos,
         /// 战棋排行榜遮罩位置（屏幕比例 0–1）；{-1,-1} 表示用默认位置
         pub overlay_pos_streamer_mask_bg: OverlayRatioPos,
-        // ───── 外观 / 皮肤（FINAL-SPEC v1.1 §7.5，全部扁平键：assertDataSettingsKnown 只认扁平） ─────
+        // ───── 外观 / 皮肤（UI-DESIGN-SPEC §4 设置页「外观组」；全部扁平键） ─────
         /// 当前主题预设 id；`custom:<slug>` 表示用户槽，故是 str 而非 enum
         pub skin_preset: String,
         /// 基底明暗；light 时 html[data-base="light"] 生效，悬浮层 alpha 由 JS 钳 ≥.55。
