@@ -13,8 +13,8 @@ use std::collections::{HashMap, HashSet};
 use std::time::Duration;
 
 use hm_contract::ipc::{
-    BackupDataReply, ClearMatchesReply, IpcApplied, IpcOpenResult, IpcReply, IpcResult,
-    PickHsInstallDirReply, RestoreDataReply, UiModeSource,
+    BackupDataReply, ClearMatchesReply, IpcApplied, IpcReply, IpcResult, RestoreDataReply,
+    UiModeSource,
 };
 use hm_contract::prev_settings::{
     has_snapshot, restore_patch, RestorePrevSettingsReply, SettingsSnapshotKind,
@@ -1499,7 +1499,7 @@ pub(super) fn backup_ok_text(dict: &I18n, reply: &BackupDataReply) -> String {
 async fn open_backups(tr: Tr) {
     let ok = match bridge::call(OPEN_BACKUPS, Value::Null)
         .await
-        .and_then(|v| bridge::decode_reply::<IpcOpenResult>(OPEN_BACKUPS, &v))
+        .and_then(|v| bridge::decode_reply_with(OPEN_BACKUPS, &v, crate::tree_de::open_result))
     {
         Ok(reply) => reply.ok,
         Err(err) => {
@@ -1643,7 +1643,7 @@ async fn browse_hs(env: SettingsCtx, btn: web_sys::Element) {
     let was = dom::loading(&btn, true, false);
     let res = bridge::call(PICK_HS_DIR, Value::Null)
         .await
-        .and_then(|v| bridge::decode_reply::<PickHsInstallDirReply>(PICK_HS_DIR, &v));
+        .and_then(|v| bridge::decode_reply_with(PICK_HS_DIR, &v, crate::tree_de::pick_hs_dir));
     dom::loading(&btn, false, was);
     let reply = match res {
         Ok(reply) => reply,
