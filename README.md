@@ -16,7 +16,7 @@ HearthMate 是非官方工具，与暴雪娱乐没有任何关联。代码以 MI
 
 - **游戏内悬浮层**：置顶透明窗口显示
   - 我的卡组：逐张剩余数量、法力值宝石（按稀有度着色）、卡牌条图、下一抽概率、已获得/洗入的牌；**已抽走的牌默认灰显留位**（设置项 `overlayShowDrawn`，关闭后整行移除）
-  - **抽牌数学**：卡组行内显示单张下一抽 + 2/3 张内累计概率（超几何，设置项 `overlayDrawOdds`）
+  - **抽牌数学**：卡组行内显示单张下一抽 + 2/3 张内累计概率（超几何，设置项 `overlayDrawOdds`）；牌库被整副变形或送进虚空后，本局暂停显示逐张剩余与概率，面板给出提示
   - **起手调度助手**：调度阶段在卡组面板顶部逐张列出我方当前手牌（含幸运币），显示留牌率徽章与「建议留 / 建议换 / 均可」建议（数据来自云端统计——默认开启，或你自备的本地 meta 表；内置 `meta-stats.json` 是合成占位样本，默认不参与显示，需在「设置 → 数据 → 演示模式」里显式打开），换牌实时更新，回合开始后自动消失
   - 对手面板：对手职业与 ID、已使用的牌、手牌数、牌库剩余
   - **对手手牌逐张追踪**：每张手牌的入手回合、来源标记（起手 / 抽到 / 生成），被揭示的已知牌高亮显示，并统计调度换牌数；生成的牌悬停可见「由 X 生成」及其可能的牌池（全部列出，可滚动查看）；久持手牌（≥4 回合）带琥珀角标。**普通与专家两档都显示**
@@ -30,7 +30,7 @@ HearthMate 是非官方工具，与暴雪娱乐没有任何关联。代码以 MI
 - **场上持续物与玩家效果**：双方装备的武器、任务 / 支线任务实时进度（X/Y）、地标；持续法术（原牌在场期间单独显示，与它产生的附魔分开）；156 种玩家效果（永久 / 条件 / 临时，按作用方显示份数，不推算剩余回合）
 - **墓地面板**：双方阵亡随从 / 被弃 / 被磨的牌分类可折叠查看
 - **对手原型识别**：根据对手已打出的牌匹配本地原型库（`data/archetypes.json`，可自行编辑维护），只给确定结论：同职业只有一个原型过门槛、对手打出过它的特征牌且没打出排除牌时，面板才叫出原型名；叫出后结论一旦有变就撤下，本局不再叫任何名字。当前补丁未知时按随包原型库照常判断，已知补丁与原型库主版本不一致时不判。叫出原型后「牌库（推算）」逐张给出概率（原型核心牌先验 + 本机同原型对局里对手的出牌频率）。构筑 PvP（只认标准赛制）结算时按同一口径把原型写进战绩（`oppArchetype`；局末叫不出或撤下过就不写）；旧战绩在升级后按现行口径一次性重判，判不出的旧标签改为「未识别」，重判前先写一份标准备份包（从它恢复即撤销）；战绩页「原型对阵」按「对手原型 × 我的卡组」出胜负矩阵。原型库依据 Firestone 公开统计生成、人工维护（授权状态见 [NOTICE](NOTICE)）；战绩页「刷新原型库」在云统计开启时对照云端生成草稿与差异报告，确认后才写入用户目录的 `archetypes.json`（可「恢复原型库」撤销；云统计关着时不发请求）
-- **对手卡组导入**：对局中粘贴对手卡组码（已知套路 / 预组卡组时），悬浮层实时推算其牌库剩余，并在模型可信时显示每张牌的下一抽概率
+- **对手卡组导入**：对局中粘贴对手卡组码（已知套路 / 预组卡组时），悬浮层实时推算其逐张剩余与下一抽概率；对手牌库与导入的卡组对不上（例如整副变形）时两者都暂停显示，面板给出提示
 - **对手牌库知识模型**：不导入卡组码时也按日志累积「已确知在对手牌库里的牌」（洗入 / 被展示 / 复制来源），并追踪**牌库顶 / 底的已知牌**（`ZONE_POSITION`、探底类效果），在对手面板上单列
 - **卡牌大图与衍生卡**：悬停或点击悬浮层、主窗口中的任意卡牌行，弹出整卡大图及其衍生物/相关卡。关系数据多源合并：
   - **炉石官网卡牌库**的 `childIds`/`parentId` 数据（内置快照 `data/related-cards.json`，覆盖 2400+ 张卡，如 动物伙伴 → 霍弗/雷欧克/米莎）
@@ -372,9 +372,9 @@ HearthMate is an unofficial tool and is not affiliated with Blizzard Entertainme
 
 ### Features
 
-- In-game overlay: your deck with live remaining counts, per-card next-draw and cumulative draw odds, a mulligan helper, opponent's played cards, per-card opponent hand tracking (turn drawn, origin, revealed cards, created-by hints with possible pools), turn indicator and timers; draggable, resizable, scalable, per-module toggles, click-through lock (fresh installs start locked; while locked, hold Alt over a panel to interact, and a small lock icon sits in each panel's title row), detached-window mode for a second monitor (one set of windows per game mode, expert mode only; mulligan / draft ratings and opponent hand markers stay on the game screen, secret candidates move to the detached Opponent window)
+- In-game overlay: your deck with live remaining counts, per-card next-draw and cumulative draw odds (paused with a notice once the deck is transformed as a whole), a mulligan helper, opponent's played cards, per-card opponent hand tracking (turn drawn, origin, revealed cards, created-by hints with possible pools), turn indicator and timers; draggable, resizable, scalable, per-module toggles, click-through lock (fresh installs start locked; while locked, hold Alt over a panel to interact, and a small lock icon sits in each panel's title row), detached-window mode for a second monitor (one set of windows per game mode, expert mode only; mulligan / draft ratings and opponent hand markers stay on the game screen, secret candidates move to the detached Opponent window)
 - Format-aware secret helper with automatic and manual elimination, in-play effects (weapons / quest progress / locations), graveyard panels, 74 mechanic counters, opponent archetype detection (local, data-driven)
-- Opponent deck-code import with live remaining-cards estimation; card hover preview with related/token cards and golden-quality display
+- Opponent deck-code import with live remaining-cards estimation (counts and odds pause with a notice when the opponent's deck no longer matches the imported list); card hover preview with related/token cards and golden-quality display
 - Card details with candidate pools: Assemble components show each half's text and pool separately (with the memory reader on, the Assemble choices actually offered on screen are read — not yet verified in live games); multi-branch pools are listed per branch, and pools that depend on the board, hand, deck or player state stay hidden until they can be settled; "from the past" set pools and the official generation limits for Old Gods, Titans and Colossals are covered. Ongoing spells and 156 player effects (permanent / conditional / temporary) are shown on their own. Rules that cannot be confirmed from the logs are treated as unknown internally and nothing that depends on them is shown; cards whose identity the game hides are drawn face down. "Once per game" cards count as used only when the effect actually triggers (played from hand or cast without being countered), after which their candidates and related cards are hidden
 - Automatic deck detection when queueing (Constructed / Arena / Underground Arena), manual deck-code import
 - Deck library with My decks / Deck builder / Meta decks tabs, inline win-rate bars and mini mana curves (expert mode); match history in Games / Stats / Battlegrounds views with filters, class charts, monthly trends, per-match played-card details and notes, rematch history hint, CSV export (follows the current filters, optionally including the archive) and backup

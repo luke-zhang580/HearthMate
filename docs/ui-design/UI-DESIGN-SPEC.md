@@ -98,7 +98,7 @@
        - `调整 (Adjust)`：无原生输入框，采用点击分段胶囊——不透明度 5 档（`.40 / .56 / .70 / .86 / 1.0`）、字号 3 档（`90% / 100% / 115%`）、`📌 固定高度`、`↺ 重置本面板位置`、`更多设置…`。
        - `区块 (Blocks)`：就地切换本面板辅助区块的折叠状态。
        - `切换卡组 (Deck)`：快速切换下一套或已保存卡组。
-       - `图例 (Legend)`：唤起 `#card-pop.text-mode` 渲染 17 项视觉符号图例（`legend.rs`）。
+       - `图例 (Legend)`：唤起 `#card-pop.text-mode` 渲染 15 项视觉符号图例（五通道色块、七枚来源标记、三种数据形状 `▲ ▼ ●`；`legend.rs`）。
 
 ### 3.3 27px 卡牌行 `.row` 与五通道语义编码 (`components-overlay.css`)
 
@@ -218,7 +218,7 @@
 - **单栏/双栏自适应 `#card-pop[.has-related]`**：
   - **右栏 `.pop-main`**：高清卡图 `.pop-art` + 固定提示胶囊 `.pop-pin-hint`（`已固定` + `i-pin`，说明 `Ctrl 或点击取消` 放 `.pop-meta`）+ 云端胜率/留牌率 `.pop-meta`。
   - **左栏 `.pop-side`**：展示父卡/衍生 Token 画廊网格（最多 4 列）、动态关联牌列表，或带 **费用 / 类型 / 攻血 / 机制筛选芯片与分页器** 的交互式生成池浏览器（GenPool Browser）。
-- **文字说明模式 `#card-pop.text-mode`**：承接计数器说明（`counterTip`）、回合耗时预算、以及 17 项视觉符号图例（`legend.rs`）。
+- **文字说明模式 `#card-pop.text-mode`**：承接计数器说明（`counterTip`）、回合耗时预算、以及 15 项视觉符号图例（`legend.rs`）。
 
 ---
 
