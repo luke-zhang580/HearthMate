@@ -679,7 +679,7 @@ mod tests {
             game: _, meta: _,
             my_name: _, opp_name: _, player_names: _, my_secret_cards: _, minions_in_play: _,
             unknown_type_in_play: _, board: _, mana: _, mana_used: _, temp_mana: _, hero_atk: _,
-            spell_power: _, leyline_effect_increase: _, weapon_atk: _, entity_cost: _, hand_attack: _, hero_vitals: _, hero_entity_id: _,
+            spell_power: _, leyline_effect_increase: _, weapon_atk: _, effect_damage_unlisted: _, entity_cost: _, hand_attack: _, hero_vitals: _, hero_entity_id: _,
             overload_owed: _, overload_locked: _, overload_this_game: _, corpses: _,
             corpses_spent: _, excavate_tier: _, max_resources: _, hero_power_used: _,
             jade_golem: _, invoke_count: _, cthun_atk_buff: _, cthun_hp_buff: _, cthun_eye: _,
@@ -696,10 +696,11 @@ mod tests {
             my_elementals_this_turn: _, opp_elementals_this_turn: _, my_elementals_last_turn: _,
             opp_elementals_last_turn: _, my_minions_died_this_turn: _,
             opp_minions_died_this_turn: _, extra_turn_candidate: _, current_player_at_turn: _,
-            opp_hero_damaged_on_my_turn: _,
             turn_start_wall: _, turn_played: _, turn_drawn: _, turn_graved: _,
             // ── 不进快照：按实体 / 按块的去重表（对应的打出、洗入、奥秘触发已记进上面的历史账）──
             countered: _, shuffle_blocks: _, play_seq: _, secret_trigger_blocks: _,
+            // ── 不进快照：重连 / 中途接入所在的回合看不全，重连时置为未知 ──
+            opp_hero_damaged_on_my_turn: _, unobserved_turn: _,
             // ── 不进快照：流水线与会话基础设施（来源键由 Tracker 另存进快照）──
             pending: _, pending_head: _, pending_drop_warned: _, pending_overflowed: _,
             local_heuristic: _, local_heuristic_conflict: _, recent_discovers: _, discover: _,

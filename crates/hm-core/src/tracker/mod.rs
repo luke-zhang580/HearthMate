@@ -990,6 +990,7 @@ impl Tracker {
             // 场上随从 / 对手奥秘（连排除集）/ 持续物 / 我方奥秘与手牌同样以快照为准重建：断线期间
             // 离场的实体只会以 CREATED→GRAVEYARD 之类重放，收不到 from:'PLAY' / 'SECRET'（IR2-I2-02）
             self.begin_reconnect_board_replay();
+            self.mark_unobserved_turn();
             return;
         }
         let synthesized = synthesized == Some(true);
@@ -1066,6 +1067,7 @@ impl Tracker {
             self.cs.play_timeline.mark_history_gap();
             self.cs.origin_history.mark_incomplete();
             self.abandon_unsealed_plays();
+            self.mark_unobserved_turn();
         }
         // 真实 CREATE_GAME 与已消费 / 已过期的快照都在这里作废
         self.reconnect_snapshot = None;
@@ -1075,6 +1077,12 @@ impl Tracker {
         if let Some(wall) = resumed_wall {
             self.game_start_wall = wall;
         }
+    }
+
+    /// 重连 / 中途接入：所在回合有一段没看到，非公平游戏到下一个回合边界前不判。
+    fn mark_unobserved_turn(&mut self) {
+        self.cs.opp_hero_damaged_on_my_turn = None;
+        self.cs.unobserved_turn = Some(0);
     }
 
     /// TS `onGameMeta`。
@@ -1160,6 +1168,9 @@ impl Tracker {
                 return;
             }
         }
+        if self.cs.unobserved_turn == Some(0) && turn > 0 {
+            self.cs.unobserved_turn = Some(turn);
+        }
         if current_player_id == 0 {
             self.on_turn_without_current_player(turn);
             return;
@@ -1208,7 +1219,12 @@ impl Tracker {
         // 回合切换清零「本回合出牌数」（END_MY_TURN 采样之后）
         if flipped || extra_turn {
             self.cs.extra_turn_candidate = false;
-            self.cs.opp_hero_damaged_on_my_turn = (flipped && now_my_turn).then_some(false);
+            let unobserved = self.cs.unobserved_turn.is_some_and(|u| u == 0 || u == turn);
+            if !unobserved {
+                self.cs.unobserved_turn = None;
+            }
+            self.cs.opp_hero_damaged_on_my_turn =
+                (flipped && now_my_turn && !unobserved).then_some(false);
             // CURRENT_PLAYER 也可能先于 TURN：先结算旧回合，等回合号补到时只更新归属，
             // 不把之后的 MAIN_START_TRIGGERS 再认成同一玩家的额外回合。
             self.turn_history.player_changed_before_turn =
@@ -1767,14 +1783,18 @@ impl Tracker {
                 vm.progress = e.progress;
                 vm.total = e.total;
             }
+            // 已消耗的耐久未知时剩余耐久也未知
+            let durability = e
+                .durability
+                .filter(|_| !self.cs.effect_damage_unlisted.contains(&e.entity_id));
             if e.kind == crate::types::EffectKind::Weapon {
-                vm.durability = e.durability;
+                vm.durability = durability;
                 vm.damage = e.damage;
                 vm.atk = self.cs.weapon_atk.get(&e.entity_id).copied().or(e.atk);
             }
             if e.kind == crate::types::EffectKind::Location {
                 vm.cooldown = e.cooldown;
-                vm.uses = e.durability.map(|n| (n - e.damage.unwrap_or(0)).max(0));
+                vm.uses = durability.map(|n| (n - e.damage.unwrap_or(0)).max(0));
             }
             // WASM 批 4 O-02：武器「攻/剩余耐久」、任务达成
             crate::game_view::decorate_effect(&mut vm);
@@ -2180,6 +2200,117 @@ mod tests {
         assert_eq!(
             stable_session_key("/var/logs/SESSION-01"),
             Some("session-01".into())
+        );
+    }
+
+    fn rigged_faire_tracker() -> Tracker {
+        let rules = crate::rules::RuleSet::load(
+            &std::path::PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("../../data/rules"),
+        );
+        let mut t = empty(vec![card("M2", 12, "MINION"), card("HERO_01", 900, "HERO")])
+            .with_rules(Box::new(rules));
+        t.now = Box::new(|| 36000000);
+        t
+    }
+
+    fn feed(t: &mut Tracker, evs: Vec<serde_json::Value>) {
+        let evs: Vec<crate::events::PowerEvent> = evs
+            .into_iter()
+            .map(|v| serde_json::from_value(v).expect("event"))
+            .collect();
+        t.feed_power_events(&evs, false, true);
+    }
+
+    fn turn(turn: i64, current: i64) -> serde_json::Value {
+        serde_json::json!({ "type": "turn", "turn": turn, "currentPlayerId": current })
+    }
+
+    /// 对手奥秘 50 与对手随从 60：`snapshot` 时按重连快照重放（`CREATED→<区>`）。
+    fn opp_secret_and_minion(snapshot: bool) -> Vec<serde_json::Value> {
+        let from = |live: &str| if snapshot { "CREATED" } else { live }.to_owned();
+        [(60, "M2", "PLAY"), (50, "", "SECRET")]
+            .into_iter()
+            .map(|(eid, card_id, to)| {
+                serde_json::json!({
+                    "type": "zone", "entityId": eid, "cardId": card_id, "controller": 2,
+                    "from": from("HAND"), "to": to, "duringMulligan": false,
+                    "beingPlayed": false, "setupPhase": false, "premium": 0,
+                    "synthesizedSnapshot": snapshot.then_some(true)
+                })
+            })
+            .collect()
+    }
+
+    fn rigged_faire_excluded(t: &Tracker) -> bool {
+        t.cs.active_secrets
+            .get(&50)
+            .is_some_and(|s| s.contains("DMF_107"))
+    }
+
+    fn start(t: &mut Tracker, synthesized: bool) {
+        let mut evs = vec![
+            serde_json::json!({ "type": "gameStart", "synthesized": synthesized.then_some(true) }),
+            serde_json::json!({ "type": "localPlayer", "playerId": 1, "name": "Me#1" }),
+            serde_json::json!({ "type": "hero", "playerId": 2, "heroCardId": "HERO_01" }),
+            turn(3, 1),
+        ];
+        evs.extend(opp_secret_and_minion(synthesized));
+        feed(t, evs);
+    }
+
+    /// 我方回合中途客户端内重连：断线那段对手英雄可能受过伤，非公平游戏这一回合不判；
+    /// 下一个我方回合照常从“没受伤”记起。
+    #[test]
+    fn rigged_faire_is_not_judged_on_the_turn_of_an_in_client_reconnect() {
+        let mut t = rigged_faire_tracker();
+        start(&mut t, false);
+        assert_eq!(t.cs.opp_hero_damaged_on_my_turn, Some(false));
+        let mut reconnect = vec![
+            serde_json::json!({ "type": "gameStart", "reconnect": true }),
+            turn(3, 0),
+            turn(3, 1),
+        ];
+        reconnect.extend(opp_secret_and_minion(true));
+        feed(&mut t, reconnect);
+        assert_eq!(t.cs.opp_hero_damaged_on_my_turn, None);
+        feed(&mut t, vec![turn(4, 2)]);
+        assert!(
+            !rigged_faire_excluded(&t),
+            "{:?}",
+            t.cs.active_secrets.get(&50)
+        );
+
+        feed(&mut t, vec![turn(5, 1)]);
+        assert_eq!(t.cs.opp_hero_damaged_on_my_turn, Some(false));
+        feed(&mut t, vec![turn(6, 2)]);
+        assert!(
+            rigged_faire_excluded(&t),
+            "{:?}",
+            t.cs.active_secrets.get(&50)
+        );
+    }
+
+    /// 从我方回合中途接入（合成开局 + 快照）：同上。
+    #[test]
+    fn rigged_faire_is_not_judged_on_the_turn_joined_mid_game() {
+        let mut t = rigged_faire_tracker();
+        start(&mut t, true);
+        assert!(t.cs.game.my_turn);
+        assert_eq!(t.cs.opp_hero_damaged_on_my_turn, None);
+        feed(&mut t, vec![turn(4, 2)]);
+        assert!(
+            !rigged_faire_excluded(&t),
+            "{:?}",
+            t.cs.active_secrets.get(&50)
+        );
+
+        feed(&mut t, vec![turn(5, 1)]);
+        assert_eq!(t.cs.opp_hero_damaged_on_my_turn, Some(false));
+        feed(&mut t, vec![turn(6, 2)]);
+        assert!(
+            rigged_faire_excluded(&t),
+            "{:?}",
+            t.cs.active_secrets.get(&50)
         );
     }
 }

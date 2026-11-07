@@ -207,10 +207,10 @@ pub fn board_combat_snap(cs: &ConstructedSession, entity_id: i64) -> BoardCombat
         cs.titan_used2.get(&entity_id).copied().unwrap_or(0),
         cs.titan_used3.get(&entity_id).copied().unwrap_or(0),
     ) + i64::from(cs.titan_used4.get(&entity_id).copied().unwrap_or(0) > 0);
-    // health / damage 同来源同时刻，一律同进同出（缺一说明日志还没给这只随从的血量）
-    let (health, damage) = match state.and_then(|s| s.health) {
-        Some(h) => (Some(h), Some(state.and_then(|s| s.damage).unwrap_or(0))),
-        None => (None, None),
+    // health / damage 同进同出：缺任一项剩余血量就是未知
+    let (health, damage) = match state.map(|s| (s.health, s.damage)) {
+        Some((Some(h), Some(d))) => (Some(h), Some(d)),
+        _ => (None, None),
     };
     BoardCombatSnap {
         atk: state.and_then(|s| s.atk),

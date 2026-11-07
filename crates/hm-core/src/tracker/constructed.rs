@@ -777,7 +777,8 @@ impl Tracker {
     /// 获得标记另有 replay 表）。
     ///
     /// 快照按当前状态重新定义实体，值为 0 的标签不打印，断线期间失去的状态不会以 0 出现：
-    /// 英雄血甲与攻击在这里清空，由快照里英雄定义的标签重建（它们先于英雄的区移动到达）；
+    /// 英雄血甲与攻击、场上随从的攻击 / 血量 / 伤害、武器攻击在这里清空，由快照里定义的标签重建
+    /// （它们先于区移动到达），快照没给的保持未知；
     /// 实体关键词、场上随从的关键词位与手牌攻击在各自的重放区移动处清空（`on_zone`），由区移动
     /// 之后补发的标签重建。解析器已在快照前重置，此前未封口的打出不会再封口。
     ///
@@ -792,6 +793,8 @@ impl Tracker {
         let cs = &mut self.cs;
         cs.hero_vitals.clear();
         cs.hero_atk.clear();
+        cs.board.clear();
+        cs.weapon_atk.clear();
         let hand = std::mem::take(&mut cs.my_hand);
         cs.reconnect_board_replay = ReconnectBoardReplay {
             minions: std::mem::take(&mut cs.minions_in_play),
@@ -872,7 +875,13 @@ impl Tracker {
         if let Some(rec) = minion.filter(|_| minion_stays) {
             self.cs.minions_in_play.insert(eid, rec);
         }
-        if let Some(e) = effect.filter(|_| effect_stays) {
+        if let Some(mut e) = effect.filter(|_| effect_stays) {
+            if matches!(e.kind, EffectKind::Weapon | EffectKind::Location) {
+                e.durability = None;
+                e.damage = None;
+                e.atk = None;
+                e.cooldown = None;
+            }
             self.cs.effects.insert(eid, e);
         }
         if mine && !self.bg.bg_mode && ev.to == "HAND" && in_hand_before == Some(false) {
@@ -3336,6 +3345,12 @@ impl Tracker {
     /// pipeline 7：场上随从登记（TS `trackMinionsInPlay`）。
     pub fn track_minions_in_play(&mut self, ev: &ZoneEv<'_>) {
         if ev.to == "PLAY" {
+            // 值为 0 的 DAMAGE 不打印：实时入场没给就是没受伤；快照重新定义时没给是未知
+            if !self.bg.bg_mode && ev.from != "PLAY" && ev.synthesized_snapshot != Some(true) {
+                board_entity_state(&mut self.cs.board, ev.entity_id)
+                    .damage
+                    .get_or_insert(0);
+            }
             let t = self.zone_card_type(ev);
             match t.as_deref() {
                 Some("MINION") => {
@@ -3751,6 +3766,9 @@ impl Tracker {
 
     /// pipeline 6：武器 / 任务 / 地标 / 已识别的玩家附魔。
     pub fn track_effects_zone(&mut self, ev: &ZoneEv<'_>) {
+        if ev.synthesized_snapshot != Some(true) {
+            self.cs.effect_damage_unlisted.shift_remove(&ev.entity_id);
+        }
         // 离场：武器 / 地标离开 PLAY
         if ev.from == "PLAY" && ev.to != "PLAY" {
             let kind = self.cs.effects.get(&ev.entity_id).map(|e| e.kind);
@@ -3789,6 +3807,16 @@ impl Tracker {
                         ..EffectEntry::default()
                     },
                 );
+            }
+            // 值为 0 的 DAMAGE 不打印：快照重新定义的武器 / 地标没给 DAMAGE，已消耗的耐久是未知
+            if ev.synthesized_snapshot == Some(true)
+                && self
+                    .cs
+                    .effects
+                    .get(&ev.entity_id)
+                    .is_some_and(|e| matches!(e.kind, EffectKind::Weapon | EffectKind::Location))
+            {
+                self.cs.effect_damage_unlisted.insert(ev.entity_id);
             }
         }
         // 入场：已知身份的任务 / 持续法术进入 SECRET。
@@ -3857,6 +3885,7 @@ impl Tracker {
             && matches!(entry.kind, EffectKind::Weapon | EffectKind::Location)
         {
             entry.damage = Some(ev.value);
+            self.cs.effect_damage_unlisted.shift_remove(&ev.entity_id);
         } else if ev.tag == "ATK" && entry.kind == EffectKind::Weapon {
             entry.atk = Some(ev.value);
         } else if ev.tag == "LOCATION_ACTION_COOLDOWN" && entry.kind == EffectKind::Location {
@@ -3922,8 +3951,6 @@ impl Tracker {
             } else {
                 state.damage = Some(ev.value);
             }
-            // 缺少 HEALTH 时保留未知，不能把仍存活的随从显示为 0 血。
-            state.damage.get_or_insert(0);
             return;
         }
         if !super::session::BoardFlags::known_tag(ev.tag) {
@@ -5372,5 +5399,178 @@ BLOCK_END",
         });
         assert_eq!(line, batch);
         assert_eq!(batch, [(false, false); 2]);
+    }
+
+    /// 断线前：我方随从 60 受伤 2、62 攻击 4；对手随从 61 受伤 1；双方武器 70 / 71 各受伤 1。
+    /// 重连快照不打印值为 0 的标签：60 被治满、62 攻击被降到 0 都不会以 0 出现。
+    #[test]
+    fn reconnect_snapshot_does_not_keep_combat_values_it_left_out() {
+        let before = "@1 STEP=MAIN_READY
+@1 TURN=3
+@2 CURRENT_PLAYER=1
++60 M1
+:t=M
+:p=1
+:z=PLAY
+:ATK=3
+:HEALTH=5
++61 M1
+:t=M
+:p=2
+:z=PLAY
+:ATK=2
+:HEALTH=4
++62 M1
+:t=M
+:p=1
+:z=PLAY
+:ATK=4
+:HEALTH=2
++70 W1
+:t=W
+:p=1
+:z=PLAY
+:ATK=3
+:DURABILITY=2
++71 W1
+:t=W
+:p=2
+:z=PLAY
+:ATK=2
+:DURABILITY=3
+@60 DAMAGE=2
+@61 DAMAGE=1
+@70 DAMAGE=1
+@71 DAMAGE=1
+@1 STEP=MAIN_ACTION";
+        let after = format!(
+            "{RECREATE}
++60 M1
+:t=M
+:p=1
+:z=PLAY
+:ATK=3
+:HEALTH=5
++61 M1
+:t=M
+:p=2
+:z=PLAY
+:ATK=2
+:HEALTH=4
+:DAMAGE=3
++62 M1
+:t=M
+:p=1
+:z=PLAY
+:HEALTH=2
++70 W1
+:t=W
+:p=1
+:z=PLAY
+:ATK=3
+:DURABILITY=2
++71 W1
+:t=W
+:p=2
+:z=PLAY
+:ATK=2
+:DURABILITY=3
+:DAMAGE=2
+@1 STEP=MAIN_ACTION"
+        );
+        let read = |t: &Tracker| {
+            let board = t.board_vm().unwrap_or_default();
+            let minion = |id: i64| {
+                board
+                    .mine
+                    .iter()
+                    .chain(&board.opp)
+                    .find(|m| m.entity_id == Some(id))
+                    .map(|m| (m.atk, m.health))
+            };
+            let effects = t.effects_vm().unwrap_or_default();
+            let weapon = |mine: bool| {
+                let side = if mine { &effects.mine } else { &effects.opp };
+                side.iter()
+                    .find(|e| e.kind == crate::types::EffectKind::Weapon)
+                    .map(|e| (e.durability, e.damage, e.atk_durability.clone()))
+            };
+            (
+                [minion(60), minion(61), minion(62), minion(63)],
+                [weapon(true), weapon(false)],
+            )
+        };
+        let text = |s: &str| Some(crate::types::UiText::raw(s));
+        let [line, batch] = BOTH.map(|chunk| {
+            let mut t = ready(Tracker::new(Box::new(MapCardsDb::from_cards([
+                card("M1", 2, "MINION"),
+                card("W1", 3, "WEAPON"),
+            ]))));
+            let mut p = P::new();
+            t.feed_power_events(&header(&mut p), false, true);
+            t.feed_power_events(
+                &[E::LocalPlayer {
+                    player_id: 1,
+                    name: Some("Alice#111".into()),
+                }],
+                false,
+                true,
+            );
+            power(&mut p, &mut t, before, chunk);
+            let live = read(&t);
+            power(&mut p, &mut t, &after, chunk);
+            let redefined = read(&t);
+            power(
+                &mut p,
+                &mut t,
+                ">TRIGGER 60 0\n@60 DAMAGE=0\n@70 DAMAGE=0\n+63 M1\n:t=M\n:p=1\n:z=PLAY\n:ATK=1\n:HEALTH=1\n.",
+                chunk,
+            );
+            (live, redefined, read(&t))
+        });
+        assert_eq!(line, batch);
+        let (live, redefined, retagged) = batch;
+        assert_eq!(
+            live,
+            (
+                [
+                    Some((Some(3), Some(3))),
+                    Some((Some(2), Some(3))),
+                    Some((Some(4), Some(2))),
+                    None
+                ],
+                [
+                    Some((Some(2), Some(1), text("3/1"))),
+                    Some((Some(3), Some(1), text("2/2")))
+                ],
+            )
+        );
+        assert_eq!(
+            redefined,
+            (
+                [
+                    Some((Some(3), None)),
+                    Some((Some(2), Some(1))),
+                    Some((None, None)),
+                    None
+                ],
+                [
+                    Some((None, None, text("3"))),
+                    Some((Some(3), Some(2), text("2/1")))
+                ],
+            ),
+            "快照没给的伤害 / 攻击是未知，给了的照用"
+        );
+        assert_eq!(
+            retagged.0[0],
+            Some((Some(3), Some(5))),
+            "之后的 DAMAGE=0 让它重新可知"
+        );
+        assert_eq!(
+            retagged.0[3],
+            Some((Some(1), Some(1))),
+            "快照之后实时入场的随从没给 DAMAGE 就是没受伤"
+        );
+        assert_eq!(retagged.1[0], Some((Some(2), Some(0), text("3/2"))));
     }
 }

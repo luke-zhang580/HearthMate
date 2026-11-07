@@ -607,8 +607,11 @@ pub struct ConstructedSession {
     pub hero_entity_id: IndexMap<i64, i64>,
     pub extra_turn_candidate: bool,
     /// 非公平游戏：对手英雄在我方本回合是否受过伤。真正交到我方时从 `Some(false)` 记起；交给对手、
-    /// 额外回合边界之后、重连都是 `None`（不判）。
+    /// 额外回合边界之后、重连与中途接入所在的回合都是 `None`（不判）。
     pub opp_hero_damaged_on_my_turn: Option<bool>,
+    /// 重连 / 中途接入所在的回合号：这一回合有一段没看到，回合边界不得从 `Some(false)` 记起。
+    /// `Some(0)` 表示回合号等下一条回合事件给出；下一个回合边界清掉。
+    pub unobserved_turn: Option<i64>,
     pub current_player_at_turn: i64,
     pub minions_in_play: IndexMap<i64, MinionInPlay>,
     /// 场面槽位（实体 → 控制者/位置），独立于手牌顺序，包含地标。
@@ -626,6 +629,8 @@ pub struct ConstructedSession {
     /// Zero is ignored by the reference counter, so absence is not known zero.
     pub leyline_effect_increase: IndexMap<i64, i64>,
     pub weapon_atk: IndexMap<i64, i64>,
+    /// 重连快照重新定义、没给 DAMAGE 的武器 / 地标：已消耗的耐久未知，收到 DAMAGE 或实时区移动为止。
+    pub effect_damage_unlisted: IndexSet<i64>,
     pub entity_cost: IndexMap<i64, i64>,
     /// 手牌当前攻击，仅由实体 ATK 标签提供，离手或变形后清除。
     pub hand_attack: IndexMap<i64, i64>,
