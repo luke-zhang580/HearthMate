@@ -1,7 +1,7 @@
 //! 小型纯文本工具函数（WP-2C W2 / P2-1）。
 //!
-//! - `decode_file_url` 及其私有判据 `has_windows_drive_prefix`：自 hm-app `skin_presets.rs` 下沉（皮肤预设与
-//!   IPC 校验的 `file://` 形状关共用）；
+//! - `decode_file_url` 及其私有判据 `has_windows_drive_prefix`：自 hm-app `skin_presets.rs` 下沉（皮肤预设、
+//!   IPC 校验与皮肤底图设置的 `file://` 形状关共用）；
 //! - `url_userinfo_at` 及其两个私有判据：自 hm-app `logging.rs` 下沉（写入剥离、诊断包打码、日志脱敏
 //!   三道共用）；
 //! - HTTP 覆盖页 token 的纯判据 `TOKEN_HEX_LEN`、`token_is_well_formed`、
@@ -26,27 +26,16 @@ fn has_windows_drive_prefix(s: &str) -> bool {
 /// 收：`file:///C:/…`、Unix 的 `file:///abs/…`。拒：主机形式（`file://host/…`，UNC；少一个斜杠的
 /// `file://C:/…` 同样落在这里）、解码后以 `//` / `\\` 开头的
 /// （`file:////host`、`%2F%2F`、`\\?\` 设备路径——对它们调 `exists()` 就会发起 SMB，外泄 NTLM 哈希）、
-/// 非法百分号序列、`..` 路径段、本平台上不是绝对路径的。
+/// 非法百分号序列（按 `decodeURIComponent` 口径，`%+F` 这类带符号的写法也不算）、解码后含 NUL 的、
+/// 解码后有整段 `..` 的（按本平台路径段判，Windows 上反斜杠也是分隔符；名字里带 `..` 的照收）、
+/// 本平台上不是绝对路径的。
 #[must_use]
 pub fn decode_file_url(url: &str) -> Option<PathBuf> {
     let raw = url.strip_prefix("file://")?;
     if !raw.starts_with('/') {
         return None;
     }
-    let bytes = raw.as_bytes();
-    let mut out = Vec::with_capacity(bytes.len());
-    let mut i = 0;
-    while i < bytes.len() {
-        if bytes[i] == b'%' {
-            let hex = std::str::from_utf8(bytes.get(i + 1..i + 3)?).ok()?;
-            out.push(u8::from_str_radix(hex, 16).ok()?);
-            i += 3;
-        } else {
-            out.push(bytes[i]);
-            i += 1;
-        }
-    }
-    let text = String::from_utf8(out).ok()?;
+    let text = hm_core::jsfmt::percent_decode(raw)?;
     if text.contains('\0') || text.replace('\\', "/").starts_with("//") {
         return None;
     }
@@ -179,5 +168,41 @@ mod tests {
         assert_eq!(ok, std::path::PathBuf::from("C:/x.png"));
         #[cfg(not(windows))]
         assert_eq!(ok, std::path::PathBuf::from("/C:/x.png"));
+    }
+
+    /// 皮肤底图设置、IPC 校验与皮肤预设共用这道形状关：带符号的「十六进制」（`%+F`）与解码出的 NUL 都不收；
+    /// `%2B` 照常解成 `+`。
+    #[test]
+    fn signed_hex_and_nul_are_rejected() {
+        for bad in [
+            "file:///C:/u/skins/current/a%+Fb.png",
+            "file:///C:/u/skins/current/a%00.png",
+        ] {
+            assert_eq!(decode_file_url(bad), None, "{bad}");
+        }
+        let plus = decode_file_url("file:///C:/u/skins/current/a%2Bb.png").expect("合法转义");
+        assert!(
+            plus.to_string_lossy().ends_with("current/a+b.png"),
+            "{plus:?}"
+        );
+    }
+
+    /// 穿越只认解码后的整段 `..`（含 `%2e%2e`；Windows 上反斜杠也是分隔符）；名字里带 `..` 的照常收。
+    #[test]
+    fn only_whole_segment_dot_dot_is_traversal() {
+        assert!(decode_file_url("file:///C:/Users/john..doe/skins/current/a.png").is_some());
+        assert_eq!(
+            decode_file_url("file:///C:/Users/u/skins/current/%2e%2e/secret.png"),
+            None
+        );
+        assert_eq!(
+            decode_file_url("file:///C:/Users/u/skins/current/../secret.png"),
+            None
+        );
+        #[cfg(windows)]
+        assert_eq!(
+            decode_file_url("file:///C:/Users/u/skins/current/..%5Csecret.png"),
+            None
+        );
     }
 }

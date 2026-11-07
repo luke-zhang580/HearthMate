@@ -23,13 +23,13 @@ use tauri::http::{Response, StatusCode};
 /// 协议名（与渲染层的 `card-art://` 一致）。
 pub const SCHEME: &str = "card-art";
 
-/// 请求 URI → 缓存键：取 path 去前导 `/`，并做一次百分号解码。
+/// 请求 URI → 缓存键：取 path 去前导 `/`，并做一次百分号解码（`decodeURIComponent` 口径，非法序列整体作废）。
 ///
 /// 返回空串表示「这不是一个合法的卡图请求」，调用方回 400。
 #[must_use]
 pub fn cache_key_from_path(path: &str) -> String {
     let trimmed = path.trim_start_matches('/');
-    let Some(key) = percent_decode(trimmed) else {
+    let Some(key) = hm_core::jsfmt::percent_decode(trimmed) else {
         return String::new();
     };
     // 缓存键会被 hm-data 拼进文件路径：路径穿越按解码后的键查（`%2e%2e%2f`、`%5c`）。解码出来的 `/`（`%2f`）
@@ -43,31 +43,6 @@ pub fn cache_key_from_path(path: &str) -> String {
         return String::new();
     }
     key
-}
-
-/// 最小 `decodeURIComponent`（非法 `%` 序列 → `None`）。
-fn percent_decode(s: &str) -> Option<String> {
-    if !s.contains('%') {
-        return Some(s.to_string());
-    }
-    let bytes = s.as_bytes();
-    let mut out = Vec::with_capacity(bytes.len());
-    let mut i = 0;
-    while i < bytes.len() {
-        if bytes[i] == b'%' {
-            if i + 2 >= bytes.len() {
-                return None;
-            }
-            let hi = (bytes[i + 1] as char).to_digit(16)?;
-            let lo = (bytes[i + 2] as char).to_digit(16)?;
-            out.push(u8::try_from(hi * 16 + lo).ok()?);
-            i += 3;
-        } else {
-            out.push(bytes[i]);
-            i += 1;
-        }
-    }
-    String::from_utf8(out).ok()
 }
 
 /// 按扩展名给 `Content-Type`；认不出按 `application/octet-stream`。
@@ -1482,9 +1457,11 @@ mod tests {
     #[test]
     fn percent_encoded_keys_are_decoded() {
         assert_eq!(cache_key_from_path("/tile/a%20b.png"), "tile/a b.png");
-        // 非法 % 序列整体作废
+        // 非法 % 序列整体作废：`%` 后只认两位十六进制数字，解出的字节须是合法 UTF-8
         assert_eq!(cache_key_from_path("/tile/a%zz.png"), "");
         assert_eq!(cache_key_from_path("/tile/a%2.png"), "");
+        assert_eq!(cache_key_from_path("/tile/a%+F.png"), "");
+        assert_eq!(cache_key_from_path("/tile/a%E9.png"), "");
     }
 
     #[test]

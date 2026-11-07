@@ -487,39 +487,11 @@ fn sanitize_skin_image_path(value: &Value) -> Option<Value> {
     if is_skin_asset(trimmed) {
         return Some(Value::from(trimmed));
     }
-    let rest = trimmed.strip_prefix("file://")?;
-    let decoded = percent_decode(trimmed)?;
-    // 路径穿越与 UNC（file://host/share、file:////host、%2F%2Fhost）一律拒绝
-    let path_part = &decoded["file://".len()..];
-    if decoded.contains("..")
-        || !rest.starts_with('/')
-        || path_part.replace('\\', "/").starts_with("//")
-    {
-        return None;
-    }
-    decoded.contains("/skins/").then(|| Value::from(trimmed))
-}
-
-/// `decodeURIComponent` 的等价（非法 `%` 序列返回 `None`，与 TS 的 throw 对应）。
-fn percent_decode(s: &str) -> Option<String> {
-    let bytes = s.as_bytes();
-    let mut out = Vec::with_capacity(bytes.len());
-    let mut i = 0;
-    while i < bytes.len() {
-        if bytes[i] == b'%' {
-            if i + 2 >= bytes.len() {
-                return None;
-            }
-            let hi = (bytes[i + 1] as char).to_digit(16)?;
-            let lo = (bytes[i + 2] as char).to_digit(16)?;
-            out.push((hi * 16 + lo) as u8);
-            i += 3;
-        } else {
-            out.push(bytes[i]);
-            i += 1;
-        }
-    }
-    String::from_utf8(out).ok()
+    // 路径穿越、UNC（file://host/share、file:////host、%2F%2Fhost）、NUL 与非绝对路径由形状关一律拒绝
+    let path = crate::text::decode_file_url(trimmed)?;
+    path.to_str()
+        .is_some_and(|p| p.contains("/skins/"))
+        .then(|| Value::from(trimmed))
 }
 
 /// JSON 文本键（TS `sanitizeSettingJson`）：必须可解析且顶层是对象，受体积上限约束。
@@ -1370,6 +1342,60 @@ mod tests {
             sanitize_stored_settings(&json!({ "skinBgImage": good }))["skinBgImage"],
             json!(good)
         );
+    }
+
+    /// 皮肤底图走 [`crate::text::decode_file_url`] 那道形状关：解码出的 NUL 不收；本平台上不是绝对路径的
+    /// （Windows 上没有盘符）同样不收。
+    #[test]
+    fn skin_image_path_goes_through_the_shared_file_url_gate() {
+        assert!(patch(json!({"skinBgImage":"file:///c:/u/skins/current/a%00.png"})).is_empty());
+        #[cfg(windows)]
+        assert!(patch(json!({"skinBgImage":"file:///home/u/skins/current/a.png"})).is_empty());
+        assert_eq!(
+            patch(json!({"skinBgImage":"file:///c:/u/skins/current/a%2Bb.png"}))["skinBgImage"],
+            json!("file:///c:/u/skins/current/a%2Bb.png")
+        );
+    }
+
+    /// 皮肤底图设置与 [`crate::text::decode_file_url`] 对同一批输入判得一致：设置收 ⇔ 形状关收且路径含 `/skins/`。
+    /// `..` 只按整段拒，名字里带 `..` 的两边都收。
+    #[test]
+    fn skin_image_and_file_url_gate_agree() {
+        let no_drive_ok = !cfg!(windows);
+        // (输入, 形状关收, 路径含 `/skins/`)
+        let mut cases = vec![
+            ("file:///C:/Users/john..doe/skins/current/a.png", true, true),
+            (
+                "file:///C:/Users/u/skins/current/%2e%2e/secret.png",
+                false,
+                true,
+            ),
+            (
+                "file:///C:/Users/u/skins/current/../secret.png",
+                false,
+                true,
+            ),
+            ("file:///C:/Users/u/skins/current/a%+Fb.png", false, true),
+            ("file:///C:/Users/u/skins/current/a%00.png", false, true),
+            ("file:///home/u/skins/current/a.png", no_drive_ok, true),
+            ("file:///C:/Users/u/pics/a.png", true, false),
+        ];
+        if cfg!(windows) {
+            cases.push((
+                "file:///C:/Users/u/skins/current/..%5Csecret.png",
+                false,
+                true,
+            ));
+        }
+        for (url, gate_ok, under_skins) in cases {
+            assert_eq!(
+                crate::text::decode_file_url(url).is_some(),
+                gate_ok,
+                "{url}"
+            );
+            let setting_ok = patch(json!({ "skinBgImage": url })).contains_key("skinBgImage");
+            assert_eq!(setting_ok, gate_ok && under_skins, "{url}");
+        }
     }
 
     #[test]
