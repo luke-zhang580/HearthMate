@@ -2,11 +2,10 @@
 //!
 //! 两层保护：
 //!
-//! 1. **饱和样本往返**：`tests/fixtures/appstate.sample.json` 由 TS 侧
-//!    `node scripts/gen-rust-contract-fixture.mjs` 生成（`settings` 段 = 真实的
-//!    `defaultSettings('en-US')` + 像素位置的可选 `anchor`（D-7，出厂值没有它，饱和样本补一个以覆盖
-//!    该路径，IR-G-11），`counters` 段由生成物 `src/shared/contract/constructed.ts` 的 `CountersVM`
-//!    逐字段铺满，其余 VM 手写成「每个可选字段都有值」）。
+//! 1. **饱和样本往返**：`tests/fixtures/appstate.sample.json` 由 `cargo xtask gen-contract-fixture`
+//!    生成（`settings` 段 = 出厂值 `AppSettings::default()` + 像素位置的可选 `anchor`（出厂值没有它，
+//!    饱和样本补一个以覆盖该路径），`counters` 段按契约 `CountersVM` 逐字段铺满，其余 VM 手写成
+//!    「每个可选字段都有值」）。
 //!    反序列化成 [`AppState`] 再序列化回来，必须与原 JSON **逐字段相等**——
 //!    字段名拼错会被 serde 当未知字段丢掉，往返比对随即变红。
 //! 2. **逐结构体默认值往返**：每个契约结构体都过一遍 `to_string → from_str`，
@@ -285,8 +284,8 @@ fn default_settings_match_ts() {
     );
 }
 
-/// 饱和样本的 settings 段 = 出厂值 + 像素位置的 `anchor`（`gen-rust-contract-fixture.mjs` 的
-/// `withAnchors`），除此之外一个值都不许漂：否则样本往返测的就不是用户真拿到的那套设置。
+/// 饱和样本的 settings 段 = 出厂值 + 像素位置的 `anchor`（`cargo xtask gen-contract-fixture`
+/// 的 `with_anchors`），除此之外一个值都不许漂：否则样本往返测的就不是用户真拿到的那套设置。
 #[test]
 fn sample_settings_are_defaults_plus_saturated_anchors() {
     let original: Value = serde_json::from_str(SAMPLE).expect("夹具");
