@@ -1,6 +1,18 @@
 HearthMate — NOTICE / 声明
 ================================================================================
 
+用途声明 / Statement of use
+--------------------------------------------------------------------------------
+
+HearthMate 是开发者仅供自用的工具：不销售、不传播、不以盈利为目的。下文所列第三方数据、
+接口与参照来源的使用都限于这一范围；各处写明的「未获授权」「没有开源许可证」等是事实陈述，
+不因自用而改变。
+
+HearthMate is a tool for the developer's own use only: it is not sold, not distributed and
+not used for profit. All use of the third-party data, endpoints and reference sources listed
+below is limited to that scope; statements such as "not licensed" or "no open-source license"
+below are facts and stay as written.
+
 中文
 ----
 
@@ -43,7 +55,7 @@ HearthMate — NOTICE / 声明
      官网页面接口，**不是**暴雪授权的开发者 API（Blizzard Developer API），也没有获得暴雪
      授权。
 
-4. Firestone（Zero to Heroes）数据与接口：未获授权，仅供个人使用
+4. Firestone（Zero to Heroes）数据与接口：未获授权（使用范围见文首声明）
 
    - data/firestone-pack.json：从 Firestone（Overwolf 应用）安装包中提取的关联牌、具名分组与
      统计接口地址。Firestone 应用本体没有开源许可证；其服务条款不允许复制、改编、制作衍生
@@ -55,12 +67,12 @@ HearthMate — NOTICE / 声明
    - data/rules/startDeckGroups.json（整表）与 data/rules/genPool.json 中 manual.src 标注
      Firestone 的规则（dynamic-pools.ts 的过去系列池、secret-config 的塔维什改良奥秘）：参照
      Firestone 源码与 reference data 整理（版本与提交见各表 src：startDeckGroups 对 19.3.2，过去系列池
-     对提交 0a30f066），与本节其余数据同属公开发行前须处理的范围。
+     对提交 0a30f066），使用范围与本节其余数据相同（见文首声明）。
    - 运行期：「云统计」（默认开启，可在设置中关闭）从 static.zerotoheroes.com 拉取公开聚合
      统计；品质卡图来自 static.firestoneapp.com；启动时若本机装有 Firestone（Overwolf
      扩展），会读取其本地安装包提取关联牌数据，写入 HearthMate 的用户目录。
-   - **上述数据与接口的使用未获 Zero to Heroes 授权，仅供个人使用。** 公开发行前必须取得其
-     书面许可（contact@zerotoheroes.com），或从安装包中移除这些数据并停用相关接口。
+   - **上述数据与接口的使用未获 Zero to Heroes 授权。** 使用范围见文首声明（仅自用、不销售、
+     不传播、不以盈利为目的）；权利人联系方式 contact@zerotoheroes.com。
    - 部分逻辑参照 Firestone 的源码重写（版本与提交见各处注释和各表 src，主要是 19.3.2 与
      18.13.9）：拼装悬停与候选池（crates/hm-core/src/tracker/pools.rs ← assemble-tooltip.ts；
      crates/hm-data/src/cards/assemble_pools.rs ← related-cards/assemble-pools.ts）、拼装卡面条件
@@ -71,9 +83,8 @@ HearthMate — NOTICE / 声明
      起始牌库分组的五道闸与黑暗之物排除（crates/hm-core/src/rules/start_deck.rs、
      crates/hm-data/src/cards/db.rs ← dynamic-pools.ts / BAN_LIST）、云统计时间窗与竞技场礼包
      （crates/hm-data/src/cloud/slices.rs、crates/hm-data/src/arena_pick_score.rs）等，代码注释
-     与各表 src 里逐处标明了参照来源。这些是用 Rust 重写的实现，不是逐行翻译，但 Firestone 应用本体
-     没有开源许可证，所以与 E1-13 同属公开发行前须解决的事项（取得书面许可，或改为不依赖其
-     源码的独立实现）；个人使用阶段照此标注。
+     与各表 src 里逐处标明了参照来源。这些是用 Rust 重写的实现，不是逐行翻译；Firestone 应用本体
+     没有开源许可证，使用范围见文首声明。
    - crates/hm-memory 读取竞技场三选一与牌集时参考了 Zero to Heroes 以 MIT 许可证开源的
      unity-spy-.net4.5（HearthstoneLib 的 ArenaInfoReader）所用的游戏对象字段路径（如
      DraftDisplay.m_choices、DraftManager.m_draftDeck.m_slots）与偏移表数值；代码为独立的
@@ -93,8 +104,8 @@ HearthMate — NOTICE / 声明
      SecretsEventHandler）、衍生关系（RelatedCardsSystem）与拼装界面内存读取
      （crates/hm-memory/src/hs/assemble.rs ← AssembleStateWatcher / GetAssembleChoice）等口径
      的对照来源；代码为独立的 Rust 实现，未逐行移植。**其源码公开但没有附开源许可证**
-     （仓库 README：「Copyright © HearthSim. All Rights Reserved.」，2026-11-07 查），因此作为
-     参照来源与 Firestone 同样列入公开发行前须核实或取得许可的事项。
+     （仓库 README：「Copyright © HearthSim. All Rights Reserved.」，2026-11-07 查）；作为参照
+     来源，使用范围同文首声明。
    - HearthDb（HearthSim，MIT）：CardClass 枚举名与数值、部落 TAG_RACE 整型、玩家效果的卡牌 id
      （crates/hm-core/src/cards_db.rs、bg/tribes.rs、rules/deck_affect.rs）的对照来源；只参照
      枚举值与 id，没有移植代码。
@@ -165,7 +176,7 @@ English
      Battlegrounds leaderboards) use the website's own endpoints, not the licensed Blizzard
      Developer API, and are not authorized by Blizzard.
 
-4. Firestone (Zero to Heroes) data and endpoints: not licensed, personal use only
+4. Firestone (Zero to Heroes) data and endpoints: not licensed (scope of use: see the statement above)
 
    - data/firestone-pack.json: related-card links, named groups and statistics endpoint
      addresses extracted from the Firestone (Overwolf) application package. The Firestone
@@ -182,17 +193,16 @@ English
      whose manual.src names Firestone (the past-set pools from dynamic-pools.ts, Tavish's
      improved secrets from secret-config): compiled with reference to the Firestone source
      code and reference data (version and commit in each table's src: 19.3.2 for
-     startDeckGroups, commit 0a30f066 for the past-set pools); they fall under the same
-     pre-release handling as the rest of this section.
+     startDeckGroups, commit 0a30f066 for the past-set pools); their scope of use is the same
+     as for the rest of this section (see the statement above).
    - At runtime, "cloud stats" (on by default, can be turned off in Settings) fetch public
      aggregate statistics from static.zerotoheroes.com; premium card images come from
      static.firestoneapp.com; at startup, if Firestone (Overwolf extension) is installed
      locally, its installed package is read to extract related-card data into HearthMate's
      user data folder.
-   - **This use of Firestone data and endpoints is not licensed by Zero to Heroes and is
-     for personal use only.** Before any public distribution, obtain written permission
-     (contact@zerotoheroes.com) or remove this data from the installer and disable these
-     endpoints.
+   - **This use of Firestone data and endpoints is not licensed by Zero to Heroes.** The scope
+     of use is the statement above (own use only, not sold, not distributed, not for profit);
+     the rights holder can be reached at contact@zerotoheroes.com.
    - Parts of the logic were rewritten from the Firestone source code (version and commit
      are given in the code comments and each table's src; mostly 19.3.2 and 18.13.9): the
      Assemble tooltip and candidate pools (crates/hm-core/src/tracker/pools.rs ←
@@ -207,10 +217,8 @@ English
      dynamic-pools.ts / BAN_LIST), the cloud-stats time windows and Arena packages
      (crates/hm-data/src/cloud/slices.rs, crates/hm-data/src/arena_pick_score.rs) and
      others; the code comments and the tables' src fields name the reference at each place.
-     These are Rust rewrites, not line-by-line translations, but the Firestone application has no
-     open-source license, so together with E1-13 this must be resolved before any public
-     distribution (written permission, or an independent implementation that does not rely
-     on its source); during personal use it is labelled as stated here.
+     These are Rust rewrites, not line-by-line translations; the Firestone application has no
+     open-source license, and the scope of use is the statement above.
    - crates/hm-memory consulted the game-object field paths (e.g. DraftDisplay.m_choices,
      DraftManager.m_draftDeck.m_slots) and offset values used by HearthstoneLib's
      ArenaInfoReader in Zero to Heroes' MIT-licensed unity-spy-.net4.5 to read the Arena
@@ -235,8 +243,8 @@ English
      assemble.rs ← AssembleStateWatcher / GetAssembleChoice); the code is an independent
      Rust implementation, not a line-by-line port. **Its source is public but carries no
      open-source license** (repository README: "Copyright © HearthSim. All Rights
-     Reserved.", checked 2026-11-07), so as a reference source it is listed, like Firestone,
-     among the items to verify or license before any public distribution.
+     Reserved.", checked 2026-11-07); as a reference source its scope of use is likewise the
+     statement above.
    - HearthDb (HearthSim, MIT): reference for the CardClass enum names and values, the
      Battlegrounds TAG_RACE integers and the card ids of player effects
      (crates/hm-core/src/cards_db.rs, bg/tribes.rs, rules/deck_affect.rs); only enum values
