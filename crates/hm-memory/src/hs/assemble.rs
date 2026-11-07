@@ -14,7 +14,7 @@
 
 use super::{looks_like_card_id, Reader};
 use crate::mem::{Mem, PTR_SIZE};
-use crate::mono::{self, ClassInfo};
+use crate::mono::{self, ClassInfo, StaticSlot};
 use crate::protocol::{AssembleEntity, AssembleHover, AssembleState};
 use std::collections::HashSet;
 use std::rc::Rc;
@@ -25,6 +25,8 @@ const TAGS: [i32; 5] = [53, 50, 4572, 4573, 4694];
 /// Raised before the visibility gate: they describe the reader, not a shown UI.
 const MISS_CLASS: &str = "assemble:class";
 const MISS_INSTANCE_FIELD: &str = "assemble:instanceField";
+/// The singleton slot could not be read; only a readable null means closed.
+const MISS_INSTANCE: &str = "assemble:instance";
 const MISS_VISIBILITY: &str = "assemble:visibility";
 /// The UI moved while it was being walked; the next sample usually succeeds.
 const MISS_CHANGED: &str = "assemble:changed";
@@ -44,7 +46,13 @@ pub struct AssembleRead {
 /// A miss past the visibility gate means a friendly assembly UI may be on
 /// screen, so sampling stays hot instead of letting the capture expire.
 pub fn assemble_miss_while_shown(miss: &str) -> bool {
-    ![MISS_CLASS, MISS_INSTANCE_FIELD, MISS_VISIBILITY].contains(&miss)
+    ![
+        MISS_CLASS,
+        MISS_INSTANCE_FIELD,
+        MISS_INSTANCE,
+        MISS_VISIBILITY,
+    ]
+    .contains(&miss)
 }
 
 /// Folds the "changed while reading" misses into one kind, so alternating
@@ -92,11 +100,16 @@ impl<M: Mem> Reader<'_, M> {
 
     fn assemble_read(&self) -> Result<AssembleRead, &'static str> {
         let ci = self.classes.get("AssembleUIManager").ok_or(MISS_CLASS)?;
-        if !ci.field("m_instance").is_some_and(|f| f.is_static) {
-            return Err(MISS_INSTANCE_FIELD);
-        }
-        let Some(manager) = mono::read_static_ptr(self.mem, &ci, &self.off, "m_instance") else {
-            return Ok(AssembleRead::default());
+        let manager = match mono::read_static_slot(self.mem, &ci, &self.off, "m_instance") {
+            StaticSlot::NoStaticField => return Err(MISS_INSTANCE_FIELD),
+            // runtimeInfo reads 0: the class is not initialised in this domain
+            // yet, so no manager exists. Once it is, only a readable null slot
+            // says the same; any unreadable step is a miss, not a closed UI.
+            StaticSlot::Uninitialized | StaticSlot::Value(0) => {
+                return Ok(AssembleRead::default());
+            }
+            StaticSlot::Unreadable => return Err(MISS_INSTANCE),
+            StaticSlot::Value(manager) => manager,
         };
         if !self.assemble_visible(manager, &ci).ok_or(MISS_VISIBILITY)? {
             return Ok(AssembleRead::default());
@@ -452,7 +465,7 @@ impl<M: Mem> Reader<'_, M> {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::mono::fixture::{node, Changing, Heap, OFF};
+    use crate::mono::fixture::{node, Changing, Heap, Unreadable, OFF};
     use crate::mono::Classes;
     use std::cell::Cell;
 
@@ -679,6 +692,76 @@ mod tests {
         assert!(ui.read().state.is_some());
     }
 
+    /// Only a readable null singleton means the UI is closed. An unreadable
+    /// slot is a miss on the reader side (not hot), so the host keeps the
+    /// log-side choice instead of hiding it; a class whose runtimeInfo reads 0
+    /// is not initialised in this domain yet and still reads as closed.
+    #[test]
+    fn an_unreadable_singleton_slot_is_a_miss_not_a_closed_ui() {
+        let mut ui = ui(&TWO_CARDS, &[[0, 0], [0, 0]]);
+        let class = ui.classes.get("AssembleUIManager").expect("class");
+        let statics = mono::static_data(&ui.heap.mem, &class, &OFF).expect("statics");
+        let slot = statics + 16;
+        let unreadable = Unreadable {
+            mem: &ui.heap.mem,
+            address: slot,
+        };
+        let read = Reader::new(&unreadable, &ui.classes, OFF).read_assemble_full();
+        assert_eq!(
+            read,
+            AssembleRead {
+                state: None,
+                miss: Some("assemble:instance")
+            }
+        );
+        assert!(!assemble_miss_while_shown(MISS_INSTANCE));
+
+        ui.heap.mem.put_u64(slot, 0);
+        assert_eq!(
+            ui.read(),
+            AssembleRead::default(),
+            "a readable null is closed"
+        );
+        ui.heap.mem.put_u64(slot, ui.manager);
+        assert!(ui.read().state.is_some(), "a readable pointer still reads");
+
+        // runtimeInfo reads 0: not initialised in this domain yet, so closed.
+        ui.heap
+            .mem
+            .put_u64(class.address + OFF.type_definition_runtime_info as u64, 0);
+        let fresh = ui.heap.classes(&[("AssembleUIManager", ui.manager)]);
+        let read = Reader::new(&ui.heap.mem, &fresh, OFF).read_assemble_full();
+        assert_eq!(read, AssembleRead::default());
+    }
+
+    /// A class whose vtable is still unknown is only "not initialised" when
+    /// its runtimeInfo slot reads 0. When that slot cannot be read at all,
+    /// nothing is known about the singleton, so the result is the same miss
+    /// as an unreadable slot, not a closed UI.
+    #[test]
+    fn an_unreadable_runtime_info_is_a_miss_not_a_closed_ui() {
+        let ui = ui(&TWO_CARDS, &[[0, 0], [0, 0]]);
+        let class = ui.classes.get("AssembleUIManager").expect("class");
+        // Fresh table: built classes start without a vtable.
+        let fresh = ui.heap.classes(&[("AssembleUIManager", ui.manager)]);
+        let no_runtime_info = Unreadable {
+            mem: &ui.heap.mem,
+            address: class.address + OFF.type_definition_runtime_info as u64,
+        };
+        let read = Reader::new(&no_runtime_info, &fresh, OFF).read_assemble_full();
+        assert_eq!(
+            read,
+            AssembleRead {
+                state: None,
+                miss: Some("assemble:instance")
+            }
+        );
+        // The same table reads normally once the slot is readable again.
+        let read = Reader::new(&ui.heap.mem, &fresh, OFF).read_assemble_full();
+        assert_eq!(read.miss, None);
+        assert!(read.state.is_some());
+    }
+
     #[test]
     fn changes_during_the_walk_reject_the_whole_group() {
         let ui = ui(&TWO_CARDS, &[[0, 0], [0, 0]]);
@@ -710,7 +793,12 @@ mod tests {
 
     #[test]
     fn miss_kinds_separate_reader_gaps_from_shown_ui() {
-        for miss in [MISS_CLASS, MISS_INSTANCE_FIELD, MISS_VISIBILITY] {
+        for miss in [
+            MISS_CLASS,
+            MISS_INSTANCE_FIELD,
+            MISS_INSTANCE,
+            MISS_VISIBILITY,
+        ] {
             assert!(!assemble_miss_while_shown(miss), "{miss}");
         }
         for miss in [
@@ -725,7 +813,12 @@ mod tests {
         for miss in [MISS_CHANGED, MISS_CHOICES_CHANGED, MISS_HOVER_CHANGED] {
             assert_eq!(assemble_miss_kind(miss), MISS_CHANGED);
         }
-        for miss in [MISS_BUDGET, "assemble:identity", "assemble:hover:state"] {
+        for miss in [
+            MISS_BUDGET,
+            MISS_INSTANCE,
+            "assemble:identity",
+            "assemble:hover:state",
+        ] {
             assert_eq!(assemble_miss_kind(miss), miss);
         }
     }

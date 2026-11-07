@@ -492,18 +492,62 @@ pub fn static_data<M: Mem>(mem: &M, ci: &ClassInfo, off: &MonoOffsets) -> Option
     None
 }
 
+/// 静态指针字段的槽位读取结果。[`read_static_ptr`] 把空指针与读失败都折成 `None`；要分开时
+/// （拼装读取：读失败说明不了界面开没开）用 [`read_static_slot`]。
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(crate) enum StaticSlot {
+    /// 类里没有这个字段，或它不是静态字段。
+    NoStaticField,
+    /// runtimeInfo 读到且为 0：类在本域尚未初始化，静态字段不可能被赋过值。
+    Uninitialized,
+    /// 槽位读到了；0 是空引用。
+    Value(u64),
+    /// runtimeInfo、域 VTable 表、静态区或槽位任一读失败：对值一无所知。
+    Unreadable,
+}
+
+/// 读静态指针字段的槽位，区分空指针与读失败（见 [`StaticSlot`]）。
+pub(crate) fn read_static_slot<M: Mem>(
+    mem: &M,
+    ci: &ClassInfo,
+    off: &MonoOffsets,
+    field: &str,
+) -> StaticSlot {
+    let Some(f) = ci.field(field).filter(|f| f.is_static) else {
+        return StaticSlot::NoStaticField;
+    };
+    let Some(data) = static_data(mem, ci, off) else {
+        if *ci.vtable.borrow() != 0 {
+            // VTable 已知却定位不到静态区
+            return StaticSlot::Unreadable;
+        }
+        // `ensure_vtable` 用 read_ptr_nz 读 runtimeInfo，0 与读失败不分；再读一次：只有读到 0 才是
+        // 类尚未初始化，读不到、或非零却解析不出域 VTable 表都算读失败
+        return match mem.read_ptr(
+            ci.address
+                .wrapping_add(off.type_definition_runtime_info as u64),
+        ) {
+            Some(0) => StaticSlot::Uninitialized,
+            _ => StaticSlot::Unreadable,
+        };
+    };
+    match mem.read_ptr(data.wrapping_add(f.offset as u64)) {
+        Some(p) => StaticSlot::Value(p),
+        None => StaticSlot::Unreadable,
+    }
+}
+
+/// 非零的静态指针字段；空指针与读失败都回 `None`（要区分用 `read_static_slot`）。
 pub fn read_static_ptr<M: Mem>(
     mem: &M,
     ci: &ClassInfo,
     off: &MonoOffsets,
     field: &str,
 ) -> Option<u64> {
-    let f = ci.field(field)?;
-    if !f.is_static {
-        return None;
+    match read_static_slot(mem, ci, off, field) {
+        StaticSlot::Value(p) if p != 0 => Some(p),
+        _ => None,
     }
-    let data = static_data(mem, ci, off)?;
-    mem.read_ptr_nz(data.wrapping_add(f.offset as u64))
 }
 
 pub fn read_instance_i32<M: Mem>(mem: &M, obj: u64, ci: &ClassInfo, field: &str) -> Option<i32> {
@@ -851,6 +895,20 @@ pub mod fixture {
         }
     }
 
+    /// 命中 `address` 的读取一律失败，其余照走底下的 `FakeMem`。`FakeMem` 写过的区间只能读回、
+    /// 不能撤销，「槽位读不到」的用例靠它构造。
+    pub struct Unreadable<'a> {
+        pub mem: &'a FakeMem,
+        pub address: u64,
+    }
+
+    impl Mem for Unreadable<'_> {
+        fn read_into(&self, at: u64, bytes: &mut [u8]) -> bool {
+            let hit = self.address >= at && self.address - at < bytes.len() as u64;
+            !hit && self.mem.read_into(at, bytes)
+        }
+    }
+
     impl Default for Heap {
         fn default() -> Self {
             Heap::new()
@@ -1048,7 +1106,7 @@ pub mod fixture {
 
 #[cfg(test)]
 mod tests {
-    use super::fixture::{FieldSpec, Heap, OFF};
+    use super::fixture::{FieldSpec, Heap, Unreadable, OFF};
     use super::*;
     use crate::mem::FakeMem;
 
@@ -1181,6 +1239,96 @@ mod tests {
         assert_eq!(
             classes.class_of(&h.mem, inst, &OFF).map(|c| c.name.clone()),
             Some("SceneMgr".into())
+        );
+    }
+
+    /// 静态指针槽位：空指针、读失败、类未初始化、非静态字段四种结果分开报；`read_static_ptr`
+    /// 仍把非零以外的一律折成 `None`（B3-3：拼装读取不能把读失败当成界面已关）。
+    #[test]
+    fn static_slot_tells_a_null_pointer_from_a_failed_read() {
+        let mut h = Heap::new();
+        let (klass, vtable, static_data) = h.class(
+            "AssembleUIManager",
+            &[
+                FieldSpec {
+                    name: "m_instance",
+                    offset: 0x10,
+                    is_static: true,
+                },
+                FieldSpec {
+                    name: "m_mode",
+                    offset: 0x20,
+                    is_static: false,
+                },
+            ],
+        );
+        let inst = h.object(vtable, 0x40);
+        let slot = static_data + 0x10;
+        h.mem.put_u64(slot, inst);
+        let scanned = read_class(&h.mem, klass, &OFF).expect("scan class");
+        let read = |mem: &FakeMem, field: &str| read_static_slot(mem, &scanned, &OFF, field);
+        assert_eq!(read(&h.mem, "m_instance"), StaticSlot::Value(inst));
+        assert_eq!(read(&h.mem, "m_mode"), StaticSlot::NoStaticField);
+        assert_eq!(read(&h.mem, "nope"), StaticSlot::NoStaticField);
+        assert_eq!(
+            read_static_ptr(&h.mem, &scanned, &OFF, "m_instance"),
+            Some(inst)
+        );
+
+        h.mem.put_u64(slot, 0);
+        assert_eq!(read(&h.mem, "m_instance"), StaticSlot::Value(0));
+        assert_eq!(read_static_ptr(&h.mem, &scanned, &OFF, "m_instance"), None);
+
+        // 槽位本身读不到，或 VTable 已知却定位不到静态区：都是读失败，不是空指针
+        let no_slot = Unreadable {
+            mem: &h.mem,
+            address: slot,
+        };
+        assert_eq!(
+            read_static_slot(&no_slot, &scanned, &OFF, "m_instance"),
+            StaticSlot::Unreadable
+        );
+        assert_eq!(
+            read_static_ptr(&no_slot, &scanned, &OFF, "m_instance"),
+            None
+        );
+        let no_statics = Unreadable {
+            mem: &h.mem,
+            address: vtable + OFF.vtable as u64,
+        };
+        assert_eq!(
+            read_static_slot(&no_statics, &scanned, &OFF, "m_instance"),
+            StaticSlot::Unreadable
+        );
+
+        // runtimeInfo 读到且为 0 = 类在本域尚未初始化：没有静态区，也没有值
+        let runtime_info_slot = klass + OFF.type_definition_runtime_info as u64;
+        h.mem.put_u64(runtime_info_slot, 0);
+        let fresh = read_class(&h.mem, klass, &OFF).expect("scan class");
+        assert_eq!(*fresh.vtable.borrow(), 0);
+        assert_eq!(
+            read_static_slot(&h.mem, &fresh, &OFF, "m_instance"),
+            StaticSlot::Uninitialized
+        );
+        assert_eq!(read_static_ptr(&h.mem, &fresh, &OFF, "m_instance"), None);
+
+        // VTable 还没有、runtimeInfo 槽位又读不到：`ensure_vtable` 的 read_ptr_nz 分不出 0 与读失败，
+        // 这里不能当成未初始化
+        let no_runtime_info = Unreadable {
+            mem: &h.mem,
+            address: runtime_info_slot,
+        };
+        assert_eq!(
+            read_static_slot(&no_runtime_info, &fresh, &OFF, "m_instance"),
+            StaticSlot::Unreadable
+        );
+        // runtimeInfo 非零却解析不出域 VTable 表：同样是读失败
+        let dangling = h.alloc(0x40);
+        h.mem.put_u64(runtime_info_slot, dangling);
+        assert_eq!(*fresh.vtable.borrow(), 0);
+        assert_eq!(
+            read_static_slot(&h.mem, &fresh, &OFF, "m_instance"),
+            StaticSlot::Unreadable
         );
     }
 
