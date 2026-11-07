@@ -1,4 +1,4 @@
-//! 对手手牌分区（TS `opp.ts` `buildOppHandSection` + `syncOppHandCount`）：分区标题（计数「已知 M / N」、调度标签）
+//! 对手手牌分区（TS `opp.ts` `buildOppHandSection` + `syncOppHandCount`）：分区标题（计数「共 N 张」、调度标签）
 //! 与逐张行（来源 / 锻造 / 预备 / 礼物 / 增益 / 久持标记、入手回合、具名生成池、候选池）。
 //!
 //! 来源四分类、身份已知、久持、入手回合都是宿主 tracker 填在 `OppHandCardVM` 上的（`sourceKind` / `known` / `aged` /

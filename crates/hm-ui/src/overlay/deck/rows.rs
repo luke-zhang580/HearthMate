@@ -149,7 +149,7 @@ fn body_step(prev: Option<Option<CardVM>>, c: Option<&CardVM>) -> (Option<CardVM
 /// 行 Memo 只在它或本行的 `CardVM` 变了时重算（r15-ovl-perf-rows：改前每行订阅整份 `deck`）。
 #[derive(Clone, Debug, PartialEq, Default)]
 pub(super) struct RowFlags {
-    /// `DeckVM.modelTainted`（B2-16）：张数写上界
+    /// `DeckVM.modelTainted`（B2-16）：剩余只是上界，张数格不写
     pub tainted: bool,
     /// `DeckVM.oddsColumn`：造不造 `.pct` 列
     pub odds: bool,

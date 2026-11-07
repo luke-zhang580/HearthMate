@@ -3,8 +3,8 @@
 //! `#card-pop` 只由 w4-zoom 一家管（编排者裁定）：图例经 `zoom::show_text_pop_custom(凭据, title, rows, anchor, place)`
 //! 进文字模式，与卡牌大图互斥也由它负责；这里只给内容（[`legend_rows`]）与落位（[`place_legend`]）。
 //!
-//! DOM（TS `showLegend`）：`#card-pop.text-mode > .pop-text > .t(图例) + 17 × .legend-row`，每行前导依次是
-//! 五通道色块 `span.sw`（`background` 走 CSSOM）、七枚标记图标 `svg.ic`、五个数据形状 `span.shape.<tone>`，
+//! DOM（TS `showLegend`）：`#card-pop.text-mode > .pop-text > .t(图例) + 15 × .legend-row`，每行前导依次是
+//! 五通道色块 `span.sw`（`background` 走 CSSOM）、七枚标记图标 `svg.ic`、三个数据形状 `span.shape.<tone>`，
 //! 后面跟一个文字 `span`。落位在按钮正下方、右缘对齐按钮右缘，夹进视口（不是卡牌大图那套偏左落位）。
 //!
 //! 开关：再点一次图例按钮收起（IR2-F-07）；面板外按下 / 点别的工具 / 锁定时收起。「图例开着」= 本模块记着
