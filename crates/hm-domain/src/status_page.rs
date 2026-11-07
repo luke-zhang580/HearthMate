@@ -1222,18 +1222,25 @@ fn twitch_line(hs: &HsVM, f: StatusFlags) -> Option<Line> {
     })
 }
 
-/// 浏览器源行（`app.ts`）：启动失败 err（多半端口被占，去端口那一行）；就绪时地址由渲染层拉取，
-/// 宿主给拉取中的占位（info +「—」，见模块头）。
+/// 浏览器源行：就绪时地址由渲染层拉取，宿主给拉取中的占位（info +「—」，见模块头）；没就绪时宿主给了错误原文是
+/// 启动失败（err，原文照填；多半端口被占，去端口那一行），没给是还在启动（info：不用处理，不计入汇总、不给动作）。
 fn http_overlay_line(hs: &HsVM, f: StatusFlags) -> Option<Line> {
     if !f.http_overlay_enabled {
         return None;
     }
-    Some(if flag_on(hs.http_overlay_ready) {
-        Line::new(StatusTone::Info, UiText::raw("—"))
-    } else {
-        Line::new(StatusTone::Err, k("status.httpOverlay.failed"))
-            .act(go("act.goSettings", "set-http-overlay-port"))
-    })
+    if flag_on(hs.http_overlay_ready) {
+        return Some(Line::new(StatusTone::Info, UiText::raw("—")));
+    }
+    Some(
+        match hs.http_overlay_error.as_deref().filter(|e| !e.is_empty()) {
+            Some(err) => Line::new(
+                StatusTone::Err,
+                UiText::with_vars("status.httpOverlay.failed", [("err", UiText::raw(err))]),
+            )
+            .act(go("act.goSettings", "set-http-overlay-port")),
+            None => Line::new(StatusTone::Info, k("status.httpOverlay.starting")),
+        },
+    )
 }
 
 /// 浏览器源 token 重生成（`app.ts`，M-28）。
@@ -3459,7 +3466,7 @@ mod tests {
         assert_eq!(row.tone, StatusTone::Info);
     }
 
-    /// 集成行：OBS 动作按成因（IR2-G-14）、Twitch 登录失败复述原文、浏览器源失败去端口 / 就绪占位、token 重生成。
+    /// 集成行：OBS 动作按成因、Twitch 登录失败复述原文、浏览器源 token 重生成去设置。
     #[test]
     fn integration_rows_texts_and_actions() {
         let mut fx = Fx::healthy();
@@ -3496,18 +3503,7 @@ mod tests {
             "status.twitchAuthFailed|msg=Login authentication failed"
         );
         assert_eq!(row.actions[0].anchor.as_deref(), Some("set-twitch-oauth"));
-        let row = fx.row("st-http-overlay").expect("浏览器源开着");
-        assert_eq!(render(&row.text), "status.httpOverlay.failed");
-        assert_eq!(
-            row.actions[0].anchor.as_deref(),
-            Some("set-http-overlay-port")
-        );
         fx.hs.http_overlay_ready = Some(true);
-        let row = fx.row("st-http-overlay").expect("浏览器源开着");
-        assert_eq!(
-            (render(&row.text).as_str(), row.tone),
-            ("—", StatusTone::Info)
-        );
         fx.hs.http_overlay_token_reset = Some(true);
         let row = fx.row("st-http-token").expect("露出");
         assert_eq!(row.actions[0].anchor.as_deref(), Some("set-http-overlay"));
@@ -3521,6 +3517,68 @@ mod tests {
                 .count()
                 <= 1
         );
+    }
+
+    /// 浏览器源行只在开关开着时露出，分三态：已就绪给拉取地址前的占位（info +「—」）；未就绪、宿主没给错误原文是
+    /// 「启动中」（info：不计入汇总、没有动作）；带错误原文是「启动失败：{err}」（err，原文照填，动作去端口那一行）。
+    #[test]
+    fn http_overlay_row_starting_failed_running() {
+        const ERR: &str = "HTTP 覆盖页监听 127.0.0.1:9666 失败：address in use";
+        let mut fx = Fx::healthy();
+        fx.hs.http_overlay_ready = Some(false);
+        fx.hs.http_overlay_error = Some(ERR.into());
+        assert!(fx.row("st-http-overlay").is_none(), "开关关着不出这一行");
+
+        fx.flags.http_overlay_enabled = true;
+        let row = fx.row("st-http-overlay").expect("浏览器源开着");
+        assert_eq!(
+            (render(&row.text), row.tone),
+            (
+                format!("status.httpOverlay.failed|err={ERR}"),
+                StatusTone::Err
+            )
+        );
+        assert_eq!(
+            labels(&row.actions),
+            vec![(
+                StatusActionKind::DeepLink,
+                "act.goSettings",
+                Some("set-http-overlay-port")
+            )]
+        );
+        let health = fx.vm().health;
+        assert_eq!(
+            health
+                .rows
+                .iter()
+                .map(|r| (r.id.as_str(), r.kind))
+                .collect::<Vec<_>>(),
+            vec![("st-http-overlay", StatusRowKind::Err)]
+        );
+
+        fx.hs.http_overlay_error = None;
+        let row = fx.row("st-http-overlay").expect("浏览器源开着");
+        assert_eq!(
+            (render(&row.text).as_str(), row.tone),
+            ("status.httpOverlay.starting", StatusTone::Info)
+        );
+        assert!(row.actions.is_empty(), "启动中不给「去设置」");
+        assert!(fx.vm().health.rows.is_empty(), "启动中不计入汇总");
+        fx.hs.http_overlay_error = Some(String::new());
+        assert_eq!(
+            fx.text("st-http-overlay"),
+            "status.httpOverlay.starting",
+            "空原文不算启动失败"
+        );
+
+        fx.hs.http_overlay_error = None;
+        fx.hs.http_overlay_ready = Some(true);
+        let row = fx.row("st-http-overlay").expect("浏览器源开着");
+        assert_eq!(
+            (render(&row.text).as_str(), row.tone),
+            ("—", StatusTone::Info)
+        );
+        assert!(row.actions.is_empty());
     }
 
     /// 悬浮层开关 / 锁定行（F2-02）与预览按钮（IR2-G-12）。

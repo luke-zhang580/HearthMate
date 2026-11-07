@@ -365,7 +365,7 @@ pub struct MainCloud {
     pub arena_classes: Option<CloudArenaClassesVM>,
 }
 
-/// `hs` 的主窗精简结构（契约 `HsVM` 47 个字段里的 12 个）。状态页的运行状态行已改读宿主 `status.page`，
+/// `hs` 的主窗精简结构（契约 `HsVM` 48 个字段里的 13 个）。状态页的运行状态行已改读宿主 `status.page`，
 /// 不再读 `hs` 的子 VM。
 #[derive(Debug, Clone, PartialEq, Default, Deserialize)]
 #[cfg_attr(test, derive(serde::Serialize))]
@@ -384,6 +384,8 @@ pub struct MainHs {
     pub hotkey_register_error: Option<String>,
     /// 状态页 HTTP 浏览器源地址（`pages/status_page.rs:274`）、设置页同一行（`pages/settings/mod.rs:146`）
     pub http_overlay_ready: Option<bool>,
+    /// 设置页浏览器源地址一行的「启动失败：原因」（`pages/settings/mod.rs` 的 `http_overlay_cell`）
+    pub http_overlay_error: Option<String>,
     /// 竞技场页本赛季摘要（`pages/arena.rs:142`）
     pub arena_season: Option<ArenaSeasonVM>,
     /// 竞技场页三选一评分（`pages/arena.rs:140`）

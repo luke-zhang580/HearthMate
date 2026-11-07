@@ -145,6 +145,7 @@ fn main_hs(v: &Value) -> Result<MainHs, Error> {
         update_source_configured: f.req("updateSourceConfigured")?,
         hotkey_register_error: f.opt("hotkeyRegisterError")?,
         http_overlay_ready: f.opt("httpOverlayReady")?,
+        http_overlay_error: f.opt("httpOverlayError")?,
         arena_season: f.opt_with("arenaSeason", super::arena::season)?,
         arena_offer: f.opt_with("arenaOffer", super::cards::arena_offer)?,
         card_sets_degraded: f.opt("cardSetsDegraded")?,

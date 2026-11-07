@@ -46,6 +46,7 @@ use serde_json::{Map, Value};
 use crate::app::{use_app, AppCtx, Tab};
 use crate::bridge;
 use crate::feedback::{self, ToastKind};
+use crate::i18n::Tr;
 use crate::pages::status_page::{http_overlay_url, masked_http_overlay_url, report_refused};
 use crate::pages::{icon, note, NoteTone};
 
@@ -66,6 +67,8 @@ pub(crate) struct HsBits {
     pub(crate) version: String,
     /// HTTP 浏览器源已在监听
     pub(crate) http_ready: bool,
+    /// HTTP 浏览器源启动失败的宿主原文（开关开着、没在监听时才有）
+    pub(crate) http_error: Option<String>,
 }
 
 /// 设置页上下文（IMPL-BRIEF-r12 §3：`provide_context(SettingsCtx { schema, … })`，计数器 / 皮肤两包以
@@ -152,6 +155,7 @@ impl SettingsCtx {
                         rejected: s.hs.hs_path_rejected.clone(),
                         version: rows::version_core(s.hs.app_version.as_deref().unwrap_or("")),
                         http_ready: s.hs.http_overlay_ready == Some(true),
+                        http_error: s.hs.http_overlay_error.clone(),
                     })
                     .unwrap_or_default()
             })
@@ -788,13 +792,8 @@ fn streamer_tail(env: SettingsCtx) -> impl IntoView {
     };
     let url_view = move || {
         let url = env.http_url.get();
-        if enabled() && !env.hs.with(|h| h.http_ready) {
-            ("v err", tr.get("status.httpOverlay.failed"))
-        } else if let Some(url) = url.filter(|_| enabled()) {
-            ("v ok", masked_http_overlay_url(&url))
-        } else {
-            ("v", "—".to_owned())
-        }
+        env.hs
+            .with(|h| http_overlay_cell(tr, enabled(), h, url.as_deref()))
     };
     let no_url =
         Signal::derive(move || off.get() || !enabled() || env.http_url.with(Option::is_none));
@@ -823,6 +822,29 @@ fn streamer_tail(env: SettingsCtx) -> impl IntoView {
                 no_url,
             )}
         </div>
+    }
+}
+
+/// 主播组浏览器源地址一格的（类名, 文案）：开着且没在监听时，宿主给了错误原文是「启动失败：{err}」（错误样式），
+/// 没给是「启动中」（普通样式）；在监听且拉到地址显示脱敏地址，其余「—」。
+fn http_overlay_cell(
+    tr: Tr,
+    enabled: bool,
+    hs: &HsBits,
+    url: Option<&str>,
+) -> (&'static str, String) {
+    if enabled && !hs.http_ready {
+        return match hs.http_error.as_deref().filter(|e| !e.is_empty()) {
+            Some(err) => (
+                "v err",
+                tr.fmt("status.httpOverlay.failed", &[("err", err)]),
+            ),
+            None => ("v", tr.get("status.httpOverlay.starting")),
+        };
+    }
+    match url.filter(|_| enabled) {
+        Some(url) => ("v ok", masked_http_overlay_url(url)),
+        None => ("v", "—".to_owned()),
     }
 }
 
@@ -896,6 +918,66 @@ fn filter_note() -> impl IntoView {
 
 #[cfg(test)]
 mod port_tests;
+
+#[cfg(test)]
+mod http_overlay_cell_tests {
+    use super::{http_overlay_cell, HsBits};
+    use crate::test_support::tr_with;
+
+    /// 浏览器源地址一格与状态页同一套三态：开着且没在监听时，宿主没给错误原文是「启动中」（普通样式），给了是
+    /// 「启动失败：{err}」（错误样式，原文照填）；在监听且拉到地址显示脱敏地址；地址还没拉到或开关关着写「—」。
+    #[test]
+    fn starting_failed_and_running() {
+        const ERR: &str = "HTTP 覆盖页监听 127.0.0.1:9666 失败：address in use";
+        let tr = tr_with(&[
+            ("status.httpOverlay.starting", "启动中"),
+            ("status.httpOverlay.failed", "启动失败：{err}"),
+        ]);
+        let url = Some("http://127.0.0.1:9666/deck?token=abcdef123456");
+        assert_eq!(
+            http_overlay_cell(tr, true, &HsBits::default(), None),
+            ("v", "启动中".to_owned())
+        );
+        let blank = HsBits {
+            http_error: Some(String::new()),
+            ..HsBits::default()
+        };
+        assert_eq!(
+            http_overlay_cell(tr, true, &blank, None),
+            ("v", "启动中".to_owned()),
+            "空原文不算启动失败"
+        );
+        let failed = HsBits {
+            http_error: Some(ERR.to_owned()),
+            ..HsBits::default()
+        };
+        assert_eq!(
+            http_overlay_cell(tr, true, &failed, None),
+            ("v err", format!("启动失败：{ERR}"))
+        );
+        let running = HsBits {
+            http_ready: true,
+            ..HsBits::default()
+        };
+        assert_eq!(
+            http_overlay_cell(tr, true, &running, url),
+            (
+                "v ok",
+                "http://127.0.0.1:9666/deck?token=••••••123456".to_owned()
+            )
+        );
+        assert_eq!(
+            http_overlay_cell(tr, true, &running, None),
+            ("v", "—".to_owned()),
+            "地址还没拉到"
+        );
+        assert_eq!(
+            http_overlay_cell(tr, false, &failed, url),
+            ("v", "—".to_owned()),
+            "开关关着"
+        );
+    }
+}
 
 #[cfg(test)]
 mod schema_note_tests {

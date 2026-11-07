@@ -885,10 +885,14 @@ mod tests {
         }
     }
 
-    /// 宿主报告 §7.1：浏览器源就绪（info +「—」）拉到地址后改写成 ok + 脱敏地址；启动失败（err）不动
+    /// 浏览器源就绪（info +「—」）拉到地址后改写成 ok + 脱敏地址；启动中（info，没在监听就不拉地址）与启动失败（err）
+    /// 照宿主文案
     #[test]
     fn http_overlay_row_is_rewritten_only_when_ready() {
-        let tr = tr_with(&[("status.httpOverlay.failed", "启动失败")]);
+        let tr = tr_with(&[
+            ("status.httpOverlay.starting", "启动中"),
+            ("status.httpOverlay.failed", "启动失败：{err}"),
+        ]);
         let ready = vm_row(HTTP_OVERLAY_ROW, StatusTone::Info, UiText::raw("—"));
         let url = "http://127.0.0.1:8765/overlay?token=abcdef123456";
         let m = row_model(tr, &ready, "zh-CN", Some(url));
@@ -900,10 +904,20 @@ mod tests {
             (pending.tone, pending.text.as_str()),
             (StatusTone::Info, "—")
         );
+        let starting = vm_row(
+            HTTP_OVERLAY_ROW,
+            StatusTone::Info,
+            UiText::key("status.httpOverlay.starting"),
+        );
+        let m = row_model(tr, &starting, "zh-CN", None);
+        assert_eq!((m.tone, m.text.as_str()), (StatusTone::Info, "启动中"));
         let mut failed = vm_row(
             HTTP_OVERLAY_ROW,
             StatusTone::Err,
-            UiText::key("status.httpOverlay.failed"),
+            UiText::with_vars(
+                "status.httpOverlay.failed",
+                [("err", UiText::raw("address in use"))],
+            ),
         );
         failed.actions.push(StatusActionVM {
             kind: StatusActionKind::DeepLink,
@@ -912,7 +926,10 @@ mod tests {
             message_key: None,
         });
         let m = row_model(tr, &failed, "zh-CN", Some(url));
-        assert_eq!((m.tone, m.text.as_str()), (StatusTone::Err, "启动失败"));
+        assert_eq!(
+            (m.tone, m.text.as_str()),
+            (StatusTone::Err, "启动失败：address in use")
+        );
         assert_eq!(m.actions.len(), 1);
     }
 

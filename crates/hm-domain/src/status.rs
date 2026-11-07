@@ -521,6 +521,7 @@ mod tests {
         flags.obs_enabled = true;
         flags.twitch_enabled = true;
         flags.http_overlay_enabled = true;
+        hs.http_overlay_error = Some("HTTP 覆盖页监听 127.0.0.1:9666 失败：address in use".into());
         let h = status_health(&input(&hs, &db, &game, flags));
         assert_eq!(
             ids(&h),
@@ -529,11 +530,12 @@ mod tests {
                 ("st-twitch", StatusRowKind::Warn),
                 ("st-http-overlay", StatusRowKind::Err),
             ],
-            "都没连上 / 浏览器源没就绪"
+            "都没连上 / 浏览器源启动失败"
         );
         hs.obs_connected = Some(true);
         hs.twitch_connected = Some(true);
         hs.http_overlay_ready = Some(true);
+        hs.http_overlay_error = None;
         assert!(status_health(&input(&hs, &db, &game, flags))
             .rows
             .is_empty());
