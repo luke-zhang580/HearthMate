@@ -242,6 +242,8 @@ pub enum PlayerCounterTagKind {
     Herald,
     /// 克苏恩技能已触发种类（`CTHUN_ABILITY1..4_USED`，F1-01）。
     CthunAbilities,
+    /// 本局恢复的生命值（`AMOUNT_HEALED_THIS_GAME`，`card-support-questions.md` Q17）。
+    Healed,
 }
 
 /// `hs/specialCounters.ts` 里 43 张 `counterTable(...)` 表 + 两张 token 表的名字。
@@ -319,6 +321,14 @@ pub enum CounterTable {
     KiljaedenPortalIds,
     KiljaedenIds,
     TargetSpellsCounterCards,
+    AmountHealedCounterCards,
+    AstralAutomatonEnchantments,
+    AstralAutomatonCounterCards,
+    JadeDisplayEnchantments,
+    JadeDisplayCounterCards,
+    RecruitAttackEnchantments,
+    RecruitHealthEnchantments,
+    RecruitBuffCounterCards,
 }
 
 impl CounterTable {
@@ -399,12 +409,20 @@ impl CounterTable {
             T::KiljaedenPortalIds => "KILJAEDEN_PORTAL_IDS",
             T::KiljaedenIds => "KILJAEDEN_IDS",
             T::TargetSpellsCounterCards => "TARGET_SPELLS_COUNTER_CARDS",
+            T::AmountHealedCounterCards => "AMOUNT_HEALED_COUNTER_CARDS",
+            T::AstralAutomatonEnchantments => "ASTRAL_AUTOMATON_ENCHANTMENTS",
+            T::AstralAutomatonCounterCards => "ASTRAL_AUTOMATON_COUNTER_CARDS",
+            T::JadeDisplayEnchantments => "JADE_DISPLAY_ENCHANTMENTS",
+            T::JadeDisplayCounterCards => "JADE_DISPLAY_COUNTER_CARDS",
+            T::RecruitAttackEnchantments => "RECRUIT_ATTACK_ENCHANTMENTS",
+            T::RecruitHealthEnchantments => "RECRUIT_HEALTH_ENCHANTMENTS",
+            T::RecruitBuffCounterCards => "RECRUIT_BUFF_COUNTER_CARDS",
         }
     }
 }
 
 /// 全部 [`CounterTable`]，顺序与 `COUNTER_TABLE_NAMES` 一致。
-pub const COUNTER_TABLES_ALL: [CounterTable; 69] = {
+pub const COUNTER_TABLES_ALL: [CounterTable; 77] = {
     use CounterTable as T;
     [
         T::DragonCounterCards,
@@ -476,6 +494,14 @@ pub const COUNTER_TABLES_ALL: [CounterTable; 69] = {
         T::KiljaedenPortalIds,
         T::KiljaedenIds,
         T::TargetSpellsCounterCards,
+        T::AmountHealedCounterCards,
+        T::AstralAutomatonEnchantments,
+        T::AstralAutomatonCounterCards,
+        T::JadeDisplayEnchantments,
+        T::JadeDisplayCounterCards,
+        T::RecruitAttackEnchantments,
+        T::RecruitHealthEnchantments,
+        T::RecruitBuffCounterCards,
     ]
 };
 

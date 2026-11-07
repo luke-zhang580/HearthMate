@@ -2689,7 +2689,9 @@ impl PowerLogParser {
             | "PLAYED_CTHUN_EYE"
             | "PLAYED_CTHUN_BODY"
             | "PLAYED_CTHUN_MAW"
-            | "PLAYED_CTHUN_HEART" => {
+            | "PLAYED_CTHUN_HEART"
+            // `card-support-questions.md` Q17：晶角雄鹿的治疗量，日志只挂在玩家实体上
+            | "AMOUNT_HEALED_THIS_GAME" => {
                 let pid = self.player_id_of_entity(id);
                 if pid != 0 {
                     let observed_state = !self.is_bg()

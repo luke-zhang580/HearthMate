@@ -315,6 +315,22 @@
       "targetSpells": {
         "mine": "auto",
         "opp": "auto"
+      },
+      "healed": {
+        "mine": "auto",
+        "opp": "auto"
+      },
+      "automaton": {
+        "mine": "auto",
+        "opp": "auto"
+      },
+      "jadeDisplay": {
+        "mine": "auto",
+        "opp": "auto"
+      },
+      "recruitBuff": {
+        "mine": "auto",
+        "opp": "auto"
       }
     },
     "showGrave": true,
@@ -2229,7 +2245,25 @@
     "myTargetSpells": 267,
     "oppTargetSpells": 268,
     "myTargetSpellsSynergy": false,
-    "oppTargetSpellsSynergy": true
+    "oppTargetSpellsSynergy": true,
+    "myHealed": 271,
+    "oppHealed": 272,
+    "myHealedSynergy": false,
+    "oppHealedSynergy": true,
+    "myAutomaton": 275,
+    "oppAutomaton": 276,
+    "myAutomatonSynergy": false,
+    "oppAutomatonSynergy": true,
+    "myJadeDisplay": 279,
+    "oppJadeDisplay": 280,
+    "myJadeDisplaySynergy": false,
+    "oppJadeDisplaySynergy": true,
+    "myRecruitBuffAtk": 283,
+    "oppRecruitBuffAtk": 284,
+    "myRecruitBuffHp": 285,
+    "oppRecruitBuffHp": 286,
+    "myRecruitBuffSynergy": false,
+    "oppRecruitBuffSynergy": true
   },
   "effects": {
     "mine": [

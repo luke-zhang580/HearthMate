@@ -1643,6 +1643,7 @@ impl Tracker {
             }
         }
         if ev.tag == "ATTACHED" {
+            self.note_counter_enchant(ev.entity_id, ev.card_id, ev.controller);
             let parent_in_opp_hand = self.cs.opp_hand.contains_key(&ev.value);
             self.apply_hand_attach(
                 ev.entity_id,
@@ -1717,6 +1718,7 @@ impl Tracker {
                 PlayerCounterTagKind::Starship => &mut self.cs.starship_discount,
                 PlayerCounterTagKind::Herald => &mut self.cs.herald,
                 PlayerCounterTagKind::CthunAbilities => &mut self.cs.cthun_abilities,
+                PlayerCounterTagKind::Healed => &mut self.cs.amount_healed,
             };
             if !self.bg.bg_mode && field == PlayerCounterTagKind::Corpses && value < 0 {
                 slot.shift_remove(&player_id);
@@ -2015,6 +2017,33 @@ impl Tracker {
             }
         } else if has(T::KiljaedenPortalIds) {
             self.cs.kiljaeden_buff.insert(ev.controller, ev.value);
+        }
+    }
+
+    /// 计数器里按附魔进场记的卡（`card-support-questions.md` Q17）：星界自动机、青玉展品、白银之手新兵增益。同一附魔实体只记一次
+    ///（定义与改挂都会再报 `ATTACHED`），事件上没有身份时取已知身份。
+    fn note_counter_enchant(&mut self, entity_id: i64, card_id: &str, controller: i64) {
+        use super::rules_api::CounterTable as T;
+        if self.bg.bg_mode || controller <= 0 || self.cs.counter_enchants.contains_key(&entity_id) {
+            return;
+        }
+        let card_id = if card_id.is_empty() {
+            self.known_card_id_of_entity(entity_id)
+        } else {
+            card_id.to_owned()
+        };
+        let counted = [
+            T::AstralAutomatonEnchantments,
+            T::JadeDisplayEnchantments,
+            T::RecruitAttackEnchantments,
+            T::RecruitHealthEnchantments,
+        ]
+        .into_iter()
+        .any(|table| self.rules.counter_table_contains(table, &card_id));
+        if counted {
+            self.cs
+                .counter_enchants
+                .insert(entity_id, (controller, card_id));
         }
     }
 

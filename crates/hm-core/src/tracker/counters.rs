@@ -823,6 +823,30 @@ impl Tracker {
                 .play_timeline
                 .character_casts(crate::types::MatchSide::Opp)
                 .and_then(non_zero),
+            my_healed: non_zero(my_of(&cs.amount_healed)),
+            opp_healed: non_zero(opp_of(&cs.amount_healed)),
+            my_automaton: non_zero(
+                self.counter_enchant_count(T::AstralAutomatonEnchantments, true),
+            ),
+            opp_automaton: non_zero(
+                self.counter_enchant_count(T::AstralAutomatonEnchantments, false),
+            ),
+            my_jade_display: non_zero(self.counter_enchant_count(T::JadeDisplayEnchantments, true)),
+            opp_jade_display: non_zero(
+                self.counter_enchant_count(T::JadeDisplayEnchantments, false),
+            ),
+            my_recruit_buff_atk: non_zero(
+                self.counter_enchant_count(T::RecruitAttackEnchantments, true),
+            ),
+            opp_recruit_buff_atk: non_zero(
+                self.counter_enchant_count(T::RecruitAttackEnchantments, false),
+            ),
+            my_recruit_buff_hp: non_zero(
+                self.counter_enchant_count(T::RecruitHealthEnchantments, true),
+            ),
+            opp_recruit_buff_hp: non_zero(
+                self.counter_enchant_count(T::RecruitHealthEnchantments, false),
+            ),
             ..CountersVM::default()
         }
     }
@@ -846,6 +870,18 @@ impl Tracker {
             .map(|(_, value)| *value)
             .next_back()
             .unwrap_or(0)
+    }
+
+    /// 本侧进场过几张表内附魔（`card-support-questions.md` Q17：星界自动机、青玉展品、白银之手新兵增益）。
+    fn counter_enchant_count(&self, table: super::rules_api::CounterTable, mine: bool) -> i64 {
+        let me = self.cs.my_player_id;
+        self.cs
+            .counter_enchants
+            .values()
+            .filter(|(controller, card_id)| {
+                (*controller == me) == mine && self.rules.counter_table_contains(table, card_id)
+            })
+            .count() as i64
     }
 
     /// 表内**不同**的牌打出过几张（时空大盗拉法姆：9 个拉法姆各算一次，B2-21）。
@@ -1216,6 +1252,14 @@ impl Tracker {
         vm.opp_kiljaeden_synergy = only_true(touches(&opp_ids, T::KiljaedenIds));
         vm.my_target_spells_synergy = only_true(touches(&my_ids, T::TargetSpellsCounterCards));
         vm.opp_target_spells_synergy = only_true(touches(&opp_ids, T::TargetSpellsCounterCards));
+        vm.my_healed_synergy = only_true(touches(&my_ids, T::AmountHealedCounterCards));
+        vm.opp_healed_synergy = only_true(touches(&opp_ids, T::AmountHealedCounterCards));
+        vm.my_automaton_synergy = only_true(touches(&my_ids, T::AstralAutomatonCounterCards));
+        vm.opp_automaton_synergy = only_true(touches(&opp_ids, T::AstralAutomatonCounterCards));
+        vm.my_jade_display_synergy = only_true(touches(&my_ids, T::JadeDisplayCounterCards));
+        vm.opp_jade_display_synergy = only_true(touches(&opp_ids, T::JadeDisplayCounterCards));
+        vm.my_recruit_buff_synergy = only_true(touches(&my_ids, T::RecruitBuffCounterCards));
+        vm.opp_recruit_buff_synergy = only_true(touches(&opp_ids, T::RecruitBuffCounterCards));
 
         (my_ceaseless, opp_ceaseless)
     }
@@ -1280,7 +1324,9 @@ fn counters_all_zero(vm: &CountersVM) -> bool {
             opp_archmage my_ysondre opp_ysondre my_big_spells opp_big_spells my_colossus
             opp_colossus my_deathwing opp_deathwing my_friendly_attacks opp_friendly_attacks
             my_beasts_summoned opp_beasts_summoned my_golakka opp_golakka my_kiljaeden
-            opp_kiljaeden my_target_spells opp_target_spells;
+            opp_kiljaeden my_target_spells opp_target_spells my_healed opp_healed my_automaton
+            opp_automaton my_jade_display opp_jade_display my_recruit_buff_atk opp_recruit_buff_atk
+            my_recruit_buff_hp opp_recruit_buff_hp;
         optional_lists: my_kindred_races opp_kindred_races my_kindred_schools opp_kindred_schools;
         flags:
             my_secrets_triggered_synergy opp_secrets_triggered_synergy my_secrets_synergy
@@ -1318,7 +1364,9 @@ fn counters_all_zero(vm: &CountersVM) -> bool {
             my_deathwing_synergy opp_deathwing_synergy my_friendly_attacks_synergy
             opp_friendly_attacks_synergy my_beasts_summoned_synergy opp_beasts_summoned_synergy
             my_golakka_synergy opp_golakka_synergy my_kiljaeden_synergy opp_kiljaeden_synergy
-            my_target_spells_synergy opp_target_spells_synergy;
+            my_target_spells_synergy opp_target_spells_synergy my_healed_synergy opp_healed_synergy
+            my_automaton_synergy opp_automaton_synergy my_jade_display_synergy
+            opp_jade_display_synergy my_recruit_buff_synergy opp_recruit_buff_synergy;
     }
 }
 

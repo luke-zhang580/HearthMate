@@ -140,10 +140,18 @@ pub enum SpecialCounterId {
     Kiljaeden,
     /// 本局对角色施放的法术数（HDT `SpellsPlayedInCharactersCounter`，`card-support-questions.md` Q17）
     TargetSpells,
+    /// 本局恢复的生命值（HDT `AmountHealedThisGameCounter`，`card-support-questions.md` Q17）
+    Healed,
+    /// 本局召唤过的星界自动机数（HDT `AstralAutomatonCounter`，`card-support-questions.md` Q17）
+    Automaton,
+    /// 青玉展品本局获得的增益（HDT `JadeDisplayCounter`，`card-support-questions.md` Q17）
+    JadeDisplay,
+    /// 白银之手新兵本局获得的攻击力 / 生命值（HDT `SilverHandRecruitBuffCounter`，`card-support-questions.md` Q17）
+    RecruitBuff,
 }
 
 /// 与 TS `SPECIAL_COUNTER_IDS` 同序同集。
-pub const SPECIAL_COUNTER_IDS: [SpecialCounterId; 74] = {
+pub const SPECIAL_COUNTER_IDS: [SpecialCounterId; 78] = {
     use SpecialCounterId as C;
     [
         C::Fatigue,
@@ -220,6 +228,10 @@ pub const SPECIAL_COUNTER_IDS: [SpecialCounterId; 74] = {
         C::Golakka,
         C::Kiljaeden,
         C::TargetSpells,
+        C::Healed,
+        C::Automaton,
+        C::JadeDisplay,
+        C::RecruitBuff,
     ]
 };
 

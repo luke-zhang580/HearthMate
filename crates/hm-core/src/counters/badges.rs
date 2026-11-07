@@ -832,6 +832,40 @@ fn counter_spec(id: SpecialCounterId, c: &CountersVM, s: Pick, x: &Ctx<'_>) -> O
             s.on(c.my_target_spells_synergy, c.opp_target_spells_synergy),
             plain,
         ),
+        // `card-support-questions.md` Q17：只在本侧有晶角雄鹿时自动显示
+        C::Healed => synergy_counter(
+            x,
+            s.n_opt(c.my_healed, c.opp_healed),
+            s.on(c.my_healed_synergy, c.opp_healed_synergy),
+            plain,
+        ),
+        // `card-support-questions.md` Q17：下一个星界自动机获得 +n/+n
+        C::Automaton => card_counter(
+            x,
+            s.n_opt(c.my_automaton, c.opp_automaton),
+            s.on(c.my_automaton_synergy, c.opp_automaton_synergy),
+            |v| format!("+{v}/+{v}"),
+        ),
+        // `card-support-questions.md` Q17：青玉展品本局获得 +n/+n
+        C::JadeDisplay => card_counter(
+            x,
+            s.n_opt(c.my_jade_display, c.opp_jade_display),
+            s.on(c.my_jade_display_synergy, c.opp_jade_display_synergy),
+            |v| format!("+{v}/+{v}"),
+        ),
+        // `card-support-questions.md` Q17：白银之手新兵本局获得 +攻/+血，两项都为 0 时按没有数
+        C::RecruitBuff => {
+            let atk = s.n_opt(c.my_recruit_buff_atk, c.opp_recruit_buff_atk);
+            let hp = s.n_opt(c.my_recruit_buff_hp, c.opp_recruit_buff_hp);
+            shown(
+                UiText::raw(format!("+{atk}/+{hp}")),
+                card_specific_counter_auto(
+                    x.bg,
+                    atk.max(hp),
+                    s.on(c.my_recruit_buff_synergy, c.opp_recruit_buff_synergy),
+                ),
+            )
+        }
     }
 }
 
@@ -1895,6 +1929,30 @@ mod tests {
         assert!(find(&b, C::Combo, MINE).is_none(), "连击拿不准时不显示");
     }
 
+    /// `card-support-questions.md` Q17 第 4 批：星界自动机、青玉展品写“+n/+n”，新兵增益写“+攻/+血”；治疗量只在本侧有晶角雄鹿时自动显示。
+    #[test]
+    fn q17_batch_four_badges() {
+        use SpecialCounterId as C;
+        let mut fx = Fx::new();
+        fx.counters.my_automaton = Some(2);
+        fx.counters.opp_jade_display = Some(3);
+        fx.counters.my_recruit_buff_atk = Some(2);
+        fx.counters.my_recruit_buff_hp = Some(1);
+        fx.counters.my_healed = Some(7);
+        let b = fx.badges();
+        assert_eq!(mine_text(&b, C::Automaton), "+2/+2");
+        let opp = find(&b, C::JadeDisplay, OPP).expect("对手青玉展品有增益");
+        assert_eq!(render(&opp.text, &[]), "+3/+3");
+        assert_eq!(mine_text(&b, C::RecruitBuff), "+2/+1");
+        assert!(
+            find(&b, C::Healed, MINE).is_none(),
+            "没有晶角雄鹿不自动显示"
+        );
+        fx.counters.my_healed_synergy = Some(true);
+        let b = fx.badges();
+        assert_eq!(mine_text(&b, C::Healed), "7");
+    }
+
     /// 标签 / 悬停详情 / 小节：标签恒 `counter.<id>`，详情 = `标签 · 数值` 换行接 `counterTip.<id>`
     /// （TS `counterBadgeTitle`）；字典缺解释时解释段为空串（不显示键名）。
     #[test]
@@ -1995,7 +2053,7 @@ mod tests {
         assert_eq!(s.vis(C::Fatigue, MINE), CounterVis::Never);
         assert_eq!(s.vis(C::Fatigue, OPP), CounterVis::Auto, "未知值不覆盖");
         assert_eq!(s.vis(C::Rafaam, MINE), CounterVis::Auto);
-        assert_eq!(s.counter_modes.len(), 74);
+        assert_eq!(s.counter_modes.len(), 78);
 
         let empty = BadgeSettings::from_settings_json(&serde_json::Value::Null);
         assert!(!empty.show_counters);

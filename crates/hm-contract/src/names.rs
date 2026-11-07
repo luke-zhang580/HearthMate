@@ -100,6 +100,10 @@ impl SpecialCounterId {
             C::Golakka => "golakka",
             C::Kiljaeden => "kiljaeden",
             C::TargetSpells => "targetSpells",
+            C::Healed => "healed",
+            C::Automaton => "automaton",
+            C::JadeDisplay => "jadeDisplay",
+            C::RecruitBuff => "recruitBuff",
         }
     }
 

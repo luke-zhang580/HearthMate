@@ -1586,6 +1586,46 @@ contract! {
         pub my_target_spells_synergy: Option<bool>,
         #[serde(default, skip_serializing_if = "Option::is_none")]
         pub opp_target_spells_synergy: Option<bool>,
+        /// 本局恢复的生命值，取玩家实体的 `AMOUNT_HEALED_THIS_GAME`（晶角雄鹿；没有时缺省，Q17）。
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        pub my_healed: Option<i64>,
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        pub opp_healed: Option<i64>,
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        pub my_healed_synergy: Option<bool>,
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        pub opp_healed_synergy: Option<bool>,
+        /// 本局召唤过的星界自动机数，按附魔 `TTN_401e` 进场计（下一个获得 +n/+n；没有时缺省，Q17）。
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        pub my_automaton: Option<i64>,
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        pub opp_automaton: Option<i64>,
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        pub my_automaton_synergy: Option<bool>,
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        pub opp_automaton_synergy: Option<bool>,
+        /// 青玉展品本局获得的增益，按附魔 `TOY_803e` 进场计（+n/+n；没有时缺省，Q17）。
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        pub my_jade_display: Option<i64>,
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        pub opp_jade_display: Option<i64>,
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        pub my_jade_display_synergy: Option<bool>,
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        pub opp_jade_display_synergy: Option<bool>,
+        /// 白银之手新兵本局获得的攻击力 / 生命值，按 `MEND_803e` / `MEND_800e` / `MEND_801e` 进场计（没有时缺省，Q17）。
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        pub my_recruit_buff_atk: Option<i64>,
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        pub opp_recruit_buff_atk: Option<i64>,
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        pub my_recruit_buff_hp: Option<i64>,
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        pub opp_recruit_buff_hp: Option<i64>,
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        pub my_recruit_buff_synergy: Option<bool>,
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        pub opp_recruit_buff_synergy: Option<bool>,
     }
 }
 

@@ -8550,6 +8550,24 @@
       "text": "Whenever you cast a spell, summon a random 3-Cost Beast."
     },
     {
+      "id": "DAL_799",
+      "name": "Crystal Stag",
+      "type": "MINION",
+      "cost": 5,
+      "cardClass": "DRUID",
+      "mechanics": [
+        "BATTLECRY",
+        "RUSH"
+      ],
+      "races": [
+        "BEAST"
+      ],
+      "rarity": "EPIC",
+      "set": "DALARAN",
+      "collectible": true,
+      "text": "Rush . Battlecry: If you've restored 5 Health this game, summon a copy of this.@ ({0} left!) @ (Ready!)"
+    },
+    {
       "id": "DED_002",
       "name": "Moonlit Guidance",
       "type": "SPELL",
@@ -20147,6 +20165,42 @@
       "text": "Rush Deathrattle: & Give your Silver Hand Recruits +1 Attack this game."
     },
     {
+      "id": "MEND_800e",
+      "name": "Recruit's Might",
+      "type": "ENCHANTMENT",
+      "cost": 0,
+      "cardClass": "PALADIN",
+      "set": "CATACLYSM",
+      "text": "For the rest of the game, your Silver Hand Recruits have +1 Attack."
+    },
+    {
+      "id": "MEND_801",
+      "name": "Resilient Savior",
+      "type": "MINION",
+      "cost": 3,
+      "cardClass": "PALADIN",
+      "mechanics": [
+        "DIVINE_SHIELD",
+        "TRIGGER_VISUAL"
+      ],
+      "races": [
+        "DRAENEI"
+      ],
+      "rarity": "EPIC",
+      "set": "CATACLYSM",
+      "collectible": true,
+      "text": "Divine Shield After this loses Divine Shield , give your Silver Hand Recruits +1 Health this game."
+    },
+    {
+      "id": "MEND_801e",
+      "name": "Recruit's Resilience",
+      "type": "ENCHANTMENT",
+      "cost": 0,
+      "cardClass": "PALADIN",
+      "set": "CATACLYSM",
+      "text": "For the rest of the game, your Silver Hand Recruits have +1 Health."
+    },
+    {
       "id": "MEND_803",
       "name": "Emboldening Blade",
       "type": "WEAPON",
@@ -20159,6 +20213,15 @@
       "set": "CATACLYSM",
       "collectible": true,
       "text": "Battlecry: & Give your Silver Hand Recruits +1/+1 this game."
+    },
+    {
+      "id": "MEND_803e",
+      "name": "Emboldened",
+      "type": "ENCHANTMENT",
+      "cost": 0,
+      "cardClass": "PALADIN",
+      "set": "CATACLYSM",
+      "text": "For the rest of the game, your Silver Hand Recruits have +1/+1."
     },
     {
       "id": "MEND_805",
@@ -28471,6 +28534,29 @@
       "text": "Your next card this turn costs less."
     },
     {
+      "id": "TOY_803",
+      "name": "Jade Display",
+      "type": "MINION",
+      "cost": 1,
+      "cardClass": "DRUID",
+      "mechanics": [
+        "DEATHRATTLE"
+      ],
+      "rarity": "EPIC",
+      "set": "WHIZBANGS_WORKSHOP",
+      "collectible": true,
+      "text": "Deathrattle: Your Jade Displays have +1/+1 this game. Shuffle 2 of them into your deck."
+    },
+    {
+      "id": "TOY_803e",
+      "name": "Jade Sales",
+      "type": "ENCHANTMENT",
+      "cost": 0,
+      "cardClass": "DRUID",
+      "set": "WHIZBANGS_WORKSHOP",
+      "text": "Your Jade Displays this game have +1/+1."
+    },
+    {
       "id": "TOY_806",
       "name": "Sky Mother Aviana",
       "type": "MINION",
@@ -29729,6 +29815,32 @@
       "set": "TITANS",
       "collectible": true,
       "text": "Discover a Nature spell. If you play it this turn, Discover another."
+    },
+    {
+      "id": "TTN_401",
+      "name": "Astral Automaton",
+      "type": "MINION",
+      "cost": 1,
+      "cardClass": "PRIEST",
+      "mechanics": [
+        "AURA"
+      ],
+      "races": [
+        "MECHANICAL"
+      ],
+      "rarity": "RARE",
+      "set": "TITANS",
+      "collectible": true,
+      "text": "Has +1/+1 for each other Astral Automaton you've summoned this game."
+    },
+    {
+      "id": "TTN_401e",
+      "name": "Defense Matrix Online",
+      "type": "ENCHANTMENT",
+      "cost": 0,
+      "cardClass": "NEUTRAL",
+      "set": "TITANS",
+      "text": "Increased Stats."
     },
     {
       "id": "TTN_429",

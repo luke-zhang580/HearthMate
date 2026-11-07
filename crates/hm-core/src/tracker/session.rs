@@ -592,6 +592,9 @@ pub struct ConstructedSession {
     pub golakka_buff: IndexMap<i64, i64>,
     /// 基尔加丹的传送门（`GDB_145e`）的 `TAG_SCRIPT_DATA_NUM_2`，按控制者记最近一次的值（`card-support-questions.md` Q17）。
     pub kiljaeden_buff: IndexMap<i64, i64>,
+    /// 按附魔进场计的计数器（星界自动机、青玉展品、白银之手新兵增益，`card-support-questions.md` Q17）：附魔实体 → （控制者，卡号），
+    /// 同一实体只记一次。
+    pub counter_enchants: IndexMap<i64, (i64, String)>,
     /// 每局一次账本（U-8）：只在确定用掉时置位，按打出 / 施放的那一方与同名族记；新局清空，随动作检查点回滚，
     /// 重连时随快照恢复。
     pub(crate) once_per_game: super::once_per_game::OncePerGameLedger,
@@ -687,6 +690,8 @@ pub struct ConstructedSession {
     pub opp_prepared: IndexSet<i64>,
     /// 兆示层数（`HERALD_COLOSSAL_AMOUNT`，按玩家；0 值不覆盖，同 HDT，B2-21）。
     pub herald: IndexMap<i64, i64>,
+    /// 本局恢复的生命值（`AMOUNT_HEALED_THIS_GAME`，按玩家，`card-support-questions.md` Q17）。
+    pub amount_healed: IndexMap<i64, i64>,
     /// 克苏恩技能已触发种类（按玩家，位 0–3 对应 `CTHUN_ABILITY1..4_USED`；0 值不清位，F1-01）。
     pub cthun_abilities: IndexMap<i64, i64>,
     /// 拼装随从的两半 dbf（实体 → [`CRAFTABLE_FIRST_HALF_DBID`, `CRAFTABLE_SECOND_HALF_DBID`]，F1-01）。

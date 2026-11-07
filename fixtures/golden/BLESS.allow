@@ -1,12 +1,11 @@
-# 本轮：`card-support-questions.md` Q8 解析器——转发 HAS_BEEN_REBORN（1336）/ IS_NIGHTMARE_BONUS（3567）/
-# TAG_SCRIPT_DATA_NUM_6（2921）/ LAUNCHPAD（3563）/ PARENT_CARD（316）五个实体标签，都发 entityTag（带 controller /
-# cardId / cardType / zone），名字与数值写法统一成名字；前两个只发正值，后三个 0 与负值照发，读不成整数的不发；
-# 定义块里的值等收尾、CONTROLLER 就位后再发；战棋不发。
-# 金标输入里出现这些标签的构筑 case 只有 real-arena-underground-2026-09-10：GameState 行里 2 处 PARENT_CARD=14（抉择牌
-# EDR_570 揭示的两个选项 EDR_570A / EDR_570B 的 SHOW_ENTITY 定义块；PowerTaskList 行里另有 2 处，解析器不读）。
-# 只有这 1 份 events.jsonl 变化：多出 2 条 entityTag PARENT_CARD（1127 → 1129 条），去掉这些行后与上一版逐行相同。
-# 战棋 case 不发：real-bg-36393（GameState 行里 HAS_BEEN_REBORN 6 处）、real-bg-duo-206605（TAG_SCRIPT_DATA_NUM_6 142 /
-# PARENT_CARD 30 / HAS_BEEN_REBORN 2 处）本来也没有 events.jsonl；全部战棋 case 与 HEAD 逐字节相同。
-# vm.json / records.json 不变（tracker 还不读这五个标签）。
-# ── events.jsonl（1 份）──
-raw power/real-arena-underground-2026-09-10/events.jsonl
+# 本轮：Q17 第 4a 批——计数器 id 表追加 healed、automaton、jadeDisplay、recruitBuff；解析器把玩家实体的 AMOUNT_HEALED_THIS_GAME 转成 playerTag。
+# counters/vectors.json 只在出厂与净化后的模式表里各多出这 4 键（按 auto 补齐）。
+# power 下的 input.log 没有 AMOUNT_HEALED_THIS_GAME，也没有 TTN_401e / TOY_803e / MEND_800e / MEND_801e / MEND_803e，events.jsonl 与 vm.json 不变。
+counters added:defaultCounterModes.healed
+counters added:defaultCounterModes.automaton
+counters added:defaultCounterModes.jadeDisplay
+counters added:defaultCounterModes.recruitBuff
+counters added:sanitizeCounterModes[*].out.healed
+counters added:sanitizeCounterModes[*].out.automaton
+counters added:sanitizeCounterModes[*].out.jadeDisplay
+counters added:sanitizeCounterModes[*].out.recruitBuff

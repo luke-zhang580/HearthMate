@@ -49,10 +49,12 @@ pub enum PlayerCounterTagKind {
     Herald,
     /// 克苏恩技能已触发种类（`CTHUN_ABILITY1..4_USED` 四个标签共用，F1-01）。
     CthunAbilities,
+    /// 本局恢复的生命值（`AMOUNT_HEALED_THIS_GAME`，`card-support-questions.md` Q17）。
+    Healed,
 }
 
 /// 与 TS `PLAYER_COUNTER_TAG_KINDS` 同集（外加 B2-21 的 `herald`、F1-01 的 `cthunAbilities`）；未知 kind 丢弃。
-pub const PLAYER_COUNTER_TAG_KINDS: [PlayerCounterTagKind; 20] = {
+pub const PLAYER_COUNTER_TAG_KINDS: [PlayerCounterTagKind; 21] = {
     use PlayerCounterTagKind as K;
     [
         K::Corpses,
@@ -75,6 +77,7 @@ pub const PLAYER_COUNTER_TAG_KINDS: [PlayerCounterTagKind; 20] = {
         K::Starship,
         K::Herald,
         K::CthunAbilities,
+        K::Healed,
     ]
 };
 
@@ -104,6 +107,7 @@ impl PlayerCounterTagKind {
             K::Starship => "starship",
             K::Herald => "herald",
             K::CthunAbilities => "cthunAbilities",
+            K::Healed => "healed",
         }
     }
 
@@ -567,6 +571,49 @@ impl SpecialCounterTables {
                 HDT_HSJSON,
                 RuleExpect::text("(?i)spell you.ve cast on characters"),
             );
+            // `card-support-questions.md` Q17 第 4 批：治疗量 / 星界自动机 / 青玉展品 / 白银之手新兵增益（HDT 同名计数器）
+            push(
+                "AMOUNT_HEALED_COUNTER_CARDS",
+                HDT_HSJSON,
+                RuleExpect::text("(?i)restored 5 health this game"),
+            );
+            push(
+                "ASTRAL_AUTOMATON_ENCHANTMENTS",
+                HDT_HSJSON,
+                RuleExpect::name("(?i)^defense matrix online$").with_types(&["ENCHANTMENT"]),
+            );
+            push(
+                "ASTRAL_AUTOMATON_COUNTER_CARDS",
+                HDT_HSJSON,
+                RuleExpect::name("(?i)^astral automaton$").with_types(&["MINION"]),
+            );
+            push(
+                "JADE_DISPLAY_ENCHANTMENTS",
+                HDT_HSJSON,
+                RuleExpect::text("(?i)jade displays this game have").with_types(&["ENCHANTMENT"]),
+            );
+            push(
+                "JADE_DISPLAY_COUNTER_CARDS",
+                HDT_HSJSON,
+                RuleExpect::name("(?i)^jade display$").with_types(&["MINION"]),
+            );
+            push(
+                "RECRUIT_ATTACK_ENCHANTMENTS",
+                HDT_HSJSON,
+                RuleExpect::text(r"(?i)silver hand recruits have \+1(/\+1| attack)")
+                    .with_types(&["ENCHANTMENT"]),
+            );
+            push(
+                "RECRUIT_HEALTH_ENCHANTMENTS",
+                HDT_HSJSON,
+                RuleExpect::text(r"(?i)silver hand recruits have \+1(/\+1| health)")
+                    .with_types(&["ENCHANTMENT"]),
+            );
+            push(
+                "RECRUIT_BUFF_COUNTER_CARDS",
+                HDT_HSJSON,
+                RuleExpect::text("(?i)give your silver hand recruits"),
+            );
         }
         // 两张「圣契减费来源」表的 id 是代码常量（不来自 JSON），因此不走上面的闭包。
         out.push(rule_table(
@@ -613,7 +660,7 @@ macro_rules! counter_tables {
         }
 
         /// 全部白名单表名（与 `data/rules/specialCounters.json` 的 `tables` 键同集）。
-        pub const COUNTER_TABLE_NAMES: [&str; 69] = [$($key,)*];
+        pub const COUNTER_TABLE_NAMES: [&str; 77] = [$($key,)*];
     };
 }
 
@@ -759,6 +806,22 @@ counter_tables! {
     kiljaeden_ids => "KILJAEDEN_IDS",
     /// 对角色施法计数的激活牌：海上船歌。（`card-support-questions.md` Q17）
     target_spells_counter_cards => "TARGET_SPELLS_COUNTER_CARDS",
+    /// 治疗量计数的激活牌：晶角雄鹿。（`card-support-questions.md` Q17）
+    amount_healed_counter_cards => "AMOUNT_HEALED_COUNTER_CARDS",
+    /// 星界自动机的计数附魔（每召唤一个星界自动机进场一张）。（`card-support-questions.md` Q17）
+    astral_automaton_enchantments => "ASTRAL_AUTOMATON_ENCHANTMENTS",
+    /// 星界自动机计数的激活牌。（`card-support-questions.md` Q17）
+    astral_automaton_counter_cards => "ASTRAL_AUTOMATON_COUNTER_CARDS",
+    /// 青玉展品的增益附魔（每个青玉展品的亡语进场一张）。（`card-support-questions.md` Q17）
+    jade_display_enchantments => "JADE_DISPLAY_ENCHANTMENTS",
+    /// 青玉展品计数的激活牌。（`card-support-questions.md` Q17）
+    jade_display_counter_cards => "JADE_DISPLAY_COUNTER_CARDS",
+    /// 给白银之手新兵 +1 攻击力的附魔（砺胆重剑、莽撞的战场军官）。（`card-support-questions.md` Q17）
+    recruit_attack_enchantments => "RECRUIT_ATTACK_ENCHANTMENTS",
+    /// 给白银之手新兵 +1 生命值的附魔（砺胆重剑、坚定的救援者）。（`card-support-questions.md` Q17）
+    recruit_health_enchantments => "RECRUIT_HEALTH_ENCHANTMENTS",
+    /// 新兵增益计数的激活牌：莽撞的战场军官、坚定的救援者、砺胆重剑。（`card-support-questions.md` Q17）
+    recruit_buff_counter_cards => "RECRUIT_BUFF_COUNTER_CARDS",
 }
 
 /* ────────────────────────────── 纯函数与常量 ────────────────────────────── */

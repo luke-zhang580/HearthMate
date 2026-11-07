@@ -306,6 +306,22 @@
     "targetSpells": {
       "mine": "auto",
       "opp": "auto"
+    },
+    "healed": {
+      "mine": "auto",
+      "opp": "auto"
+    },
+    "automaton": {
+      "mine": "auto",
+      "opp": "auto"
+    },
+    "jadeDisplay": {
+      "mine": "auto",
+      "opp": "auto"
+    },
+    "recruitBuff": {
+      "mine": "auto",
+      "opp": "auto"
     }
   },
   "showGrave": true,
