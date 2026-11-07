@@ -154,7 +154,9 @@ fn load_facts(ctx: AppCtx, retry: bool) {
     spawn_local(async move {
         let res = crate::bridge::call("search-cards", serde_json::json!({"query":{"dbfIds":ids}}))
             .await
-            .and_then(|v| crate::bridge::decode_reply("search-cards", &v));
+            .and_then(|v| {
+                crate::bridge::decode_reply_with("search-cards", &v, crate::tree_de::search_cards)
+            });
         let reply = match res {
             Ok(reply) => Some(reply),
             Err(err) => {

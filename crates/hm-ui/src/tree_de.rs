@@ -3,6 +3,7 @@
 
 mod archetypes;
 mod arena;
+mod builder;
 mod cards;
 mod combat;
 mod deck_cache;
@@ -21,6 +22,7 @@ mod status;
 pub(crate) use archetypes::{
     archetype_applied, archetype_matrix, archetype_report, archetype_reverted,
 };
+pub(crate) use builder::{decode_deck, encode_deck, hero_dbf, search_cards};
 pub(crate) use cards::{card_detail, card_lite};
 pub(crate) use deck_cache::{deck_analysis, deck_stats_batch};
 pub(crate) use enums::{

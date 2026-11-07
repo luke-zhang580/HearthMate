@@ -43,9 +43,9 @@ use self::model::{
 };
 use super::{attr_selector, curve_chart, icon, t_enum};
 use crate::app::{use_app, AppCtx};
-use crate::bridge;
 use crate::feedback::{confirm, focus_key_of, focus_quietly, toast, ConfirmSpec, ToastKind};
 use crate::i18n::{I18n, Tr};
+use crate::{bridge, tree_de};
 
 /* ───────────────────────── 刷新信号与底账 ───────────────────────── */
 
@@ -205,7 +205,7 @@ async fn run_search() {
     };
     let res: Result<SearchCardsReply, _> = bridge::call("search-cards", query.args())
         .await
-        .and_then(|reply| bridge::decode_reply("search-cards", &reply));
+        .and_then(|reply| bridge::decode_reply_with("search-cards", &reply, tree_de::search_cards));
     let reply = match res {
         Ok(reply) => Some(reply),
         Err(err) => {
@@ -346,7 +346,9 @@ async fn load_code() {
     let res: Result<DecodeDeckReply, _> =
         bridge::call("decode-deck", serde_json::json!({"text": text}))
             .await
-            .and_then(|reply| bridge::decode_reply("decode-deck", &reply));
+            .and_then(|reply| {
+                bridge::decode_reply_with("decode-deck", &reply, tree_de::decode_deck)
+            });
     if !operation_current(op, epoch) {
         return;
     }
@@ -389,7 +391,9 @@ async fn hero_dbf(klass: String) -> Result<i64, String> {
             serde_json::json!({"cardClass": klass}),
         )
         .await
-        .and_then(|reply| bridge::decode_reply("hero-dbf-for-class", &reply));
+        .and_then(|reply| {
+            bridge::decode_reply_with("hero-dbf-for-class", &reply, tree_de::hero_dbf)
+        });
         match res {
             Ok(reply) => match reply.dbf_id {
                 Some(dbf) if reply.ok && dbf != 0 => return Ok(dbf),
@@ -432,7 +436,7 @@ async fn encode(
     }
     let res: Result<EncodeDeckReply, _> = bridge::call("encode-deck", request.payload.args())
         .await
-        .and_then(|reply| bridge::decode_reply("encode-deck", &reply));
+        .and_then(|reply| bridge::decode_reply_with("encode-deck", &reply, tree_de::encode_deck));
     if !operation_current(request.operation, epoch) {
         return None;
     }
