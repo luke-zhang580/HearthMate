@@ -25,7 +25,6 @@ use std::time::Duration;
 
 use hm_contract::types::UiMode;
 use leptos::prelude::*;
-use serde::Deserialize;
 use serde_json::json;
 use wasm_bindgen::prelude::*;
 
@@ -43,6 +42,7 @@ use crate::pages::decklib::DeckLibPage;
 use crate::pages::matches::MatchesPage;
 use crate::skin;
 use crate::state::{self, StateSignal};
+use crate::value_de::Fields;
 
 /// 导航显隐的输入：模式（整帧里只取这一位，Memo 挡住每帧的无关变化；首帧前为 `None`）+ 会话内只升不降的
 /// 两面旗（TS `arenaTabSeen` / `decklibNamed`）。
@@ -274,17 +274,35 @@ struct ClipBanner {
     error: Option<String>,
 }
 
-#[derive(Deserialize)]
+#[cfg_attr(test, derive(Debug, PartialEq, serde::Deserialize))]
 struct FocusMainPayload {
     tab: String,
-    #[serde(default)]
+    #[cfg_attr(test, serde(default))]
     anchor: Option<String>,
 }
 
-#[derive(Deserialize)]
+fn focus_main_payload(v: &serde_json::Value) -> Result<FocusMainPayload, serde_json::Error> {
+    let f = Fields::of(v, "FocusMainPayload")?;
+    Ok(FocusMainPayload {
+        tab: f.req("tab")?,
+        anchor: f.opt("anchor")?,
+    })
+}
+
+#[cfg_attr(test, derive(Debug, PartialEq, serde::Deserialize))]
 struct OverlayNotifyPayload {
     kind: String,
     key: String,
+}
+
+fn overlay_notify_payload(
+    v: &serde_json::Value,
+) -> Result<OverlayNotifyPayload, serde_json::Error> {
+    let f = Fields::of(v, "OverlayNotifyPayload")?;
+    Ok(OverlayNotifyPayload {
+        kind: f.req("kind")?,
+        key: f.req("key")?,
+    })
 }
 
 /// 主窗专属的宿主推送（只收发给本窗口的）。
@@ -294,13 +312,13 @@ fn bind_host_events(ctx: AppCtx, clip: RwSignal<Option<ClipBanner>>) {
             clip.set(Some(ClipBanner { code, error: None }));
         }),
         // 悬浮层「更多设置…」深链（§6.1 工具 1 / §4.3）
-        bridge::listen_event::<FocusMainPayload>("focus-main", move |p| {
+        bridge::listen_event_with("focus-main", focus_main_payload, move |p| {
             let tab = Tab::from_key(&p.tab).unwrap_or(Tab::Status);
             deep_link(ctx, tab, p.anchor);
         }),
         // 悬浮层的次要提示统一落到主窗 toast（§6.1 工具 3）；锁定后工具条整体隐藏，锁定 toast 必须自带
         // 「解锁」（F2-02）
-        bridge::listen_event::<OverlayNotifyPayload>("overlay-notify", move |n| {
+        bridge::listen_event_with("overlay-notify", overlay_notify_payload, move |n| {
             let dict = ctx.tr.now();
             let kind = toast_kind(&n.kind);
             let text = dict.text(&n.key);
@@ -745,5 +763,26 @@ pub fn MainApp(has_host: bool, sample_lang: String) -> impl IntoView {
         <div id="hm-tip" class="tip" role="tooltip" hidden></div>
         <InfoHost tr=tr/>
         <ModalHost tr=tr/>
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::value_de::parity::check_tree_with;
+
+    /// 两种主窗推送的载荷：逐键删、换类型、加未知键与 derive（`listen_event` 原来的解码路径）同成败、同值。
+    #[test]
+    fn host_event_payloads_decode_like_the_derive() {
+        check_tree_with(
+            json!({"tab":"settings","anchor":"set-hspath"}),
+            focus_main_payload,
+        );
+        check_tree_with(json!({"tab":"status","anchor":null}), focus_main_payload);
+        check_tree_with(json!({"tab":"status"}), focus_main_payload);
+        check_tree_with(
+            json!({"kind":"warn","key":"tools.lockedToast"}),
+            overlay_notify_payload,
+        );
     }
 }

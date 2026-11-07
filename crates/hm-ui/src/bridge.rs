@@ -628,6 +628,23 @@ pub fn listen_event<T: DeserializeOwned + 'static>(
     })
 }
 
+/// 同 [`listen_event`]，载荷用树上读取器 `decode` 解（同 [`decode_value`] 先经 JSON 文本解析成树）。
+pub(crate) fn listen_event_with<T: 'static>(
+    event: &'static str,
+    decode: fn(&Value) -> Result<T, serde_json::Error>,
+    mut on_value: impl FnMut(T) + 'static,
+) -> Result<Promise, BridgeError> {
+    listen_raw(event, move |payload| {
+        let value = serde_json::from_str::<Value>(&reply_text(&payload))
+            .and_then(|tree| decode(&tree))
+            .map_err(|e| BridgeError::Decode(e.to_string()));
+        match value {
+            Ok(value) => on_value(value),
+            Err(err) => leptos::logging::warn!("[hm-ui] 事件 {event} 载荷不符：{err}"),
+        }
+    })
+}
+
 /// JS 值 → `T`（经 JSON 文本，同 [`cmd`] 走 [`ObjDe`] 后端）。
 pub fn decode_value<T: DeserializeOwned>(value: &JsValue) -> Result<T, BridgeError> {
     decode_text(&reply_text(value))
@@ -998,12 +1015,12 @@ async fn subscribe_channel(sink: &FrameSink, audience: Option<&str>) -> bool {
         Ok(promise) => promise_future(&promise).await,
         Err(err) => Err(JsValue::from_str(&err.to_string())),
     };
-    // 同 `decode_value` 解 `IpcReply`（JSON 文本 → 树 → 解码），只是树上直接按变体试（[`ipc_reply_from_tree`]）、
+    // 同 `decode_value` 解 `IpcReply`（JSON 文本 → 树 → 解码），只是树上直接按变体试（[`ipc_reply_from_tree_with`]）、
     // 不经 `IpcReply` 手写的 `Deserialize`：那一路会给 `IpcResult` / `UiText` 多编一份 `serde_json` `&Value` 后端（r15 s3-size）
     let sub = reply
         .ok()
         .and_then(|v| serde_json::from_str::<Value>(&reply_text(&v)).ok())
-        .and_then(|tree| ipc_reply_from_tree::<StateStreamSubscribed>(&tree).ok())
+        .and_then(|tree| ipc_reply_from_tree_with(&tree, crate::tree_de::stream_subscribed).ok())
         .and_then(|r| channel_accepted(&r));
     match sub {
         Some(sub) => ack_start(&ack, sub),
@@ -1276,9 +1293,13 @@ mod tests {
     #[test]
     fn channel_reply_needs_ok_and_known_format() {
         let accepted = |tree: &Value| {
-            ipc_reply_from_tree::<StateStreamSubscribed>(tree)
-                .ok()
-                .and_then(|r| channel_accepted(&r))
+            let reply = ipc_reply_from_tree_with(tree, crate::tree_de::stream_subscribed);
+            assert_eq!(
+                reply,
+                ipc_reply_from_tree::<StateStreamSubscribed>(tree),
+                "{tree}"
+            );
+            reply.ok().and_then(|r| channel_accepted(&r))
         };
         let no_sub = serde_json::json!({ "ok": true, "format": STATE_STREAM_FORMAT });
         assert_eq!(accepted(&no_sub), None);

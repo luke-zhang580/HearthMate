@@ -10,7 +10,7 @@ use std::collections::HashSet;
 use std::sync::Arc;
 use std::time::Duration;
 
-use hm_contract::ipc::{IpcResult, IpcSavedPath, MatchDetailReply, MatchPageRow};
+use hm_contract::ipc::{IpcResult, MatchDetailReply, MatchPageRow};
 use hm_contract::types::{CoinPlay, MatchMulliganViewVM, MulliganAdvice};
 use leptos::prelude::*;
 use leptos::task::spawn_local;
@@ -248,7 +248,8 @@ fn export_button(tr: Tr, key: String) -> impl IntoView {
                     preserve_real_names: preserve,
                 },
             };
-            let res = bridge::cmd::<_, IpcSavedPath>("export-match-replay", &args).await;
+            let res =
+                bridge::cmd_with("export-match-replay", &args, crate::tree_de::saved_path).await;
             let dict = tr.now();
             match res {
                 Ok(r) if r.ok => toast(ToastKind::Ok, dict.text("matches.exportReplayOk")),

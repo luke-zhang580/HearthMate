@@ -3,7 +3,9 @@
 //! 名字表与契约的 `#[serde(rename…)]` 逐项一致：用例拿 derive 对拍，未知名字的报错列出 derive 的全部变体名，两边逐字相同。
 
 use hm_contract::bg::SessionBgBucket;
-use hm_contract::ipc::{ArchetypeOrigin, ArenaRecordTone, DraftSkipReason, RestoreEntryKind};
+use hm_contract::ipc::{
+    ArchetypeOrigin, ArenaRecordTone, DraftSkipReason, RestoreEntryKind, TwitchAuthPhase,
+};
 use hm_contract::match_views::PlaceTone;
 use hm_contract::settings_ui::{
     SettingButtonVariant, SettingGroup, SettingNormalWhen, SettingNoteTone, SettingRowMode,
@@ -167,6 +169,10 @@ unit_enums! {
         "ok" => Ok, "info" => Info, "warn" => Warn, "err" => Err, "unknown" => Unknown,
     }
     streak_result: StreakResult { "WON" => Won, "LOST" => Lost }
+    twitch_auth_phase: TwitchAuthPhase {
+        "idle" => Idle, "waiting" => Waiting, "success" => Success, "expired" => Expired,
+        "denied" => Denied, "error" => Error,
+    }
     ui_mode: UiMode { "normal" => Normal, "expert" => Expert }
     wr_tone: WrTone { "wr-high" => High, "wr-mid" => Mid, "wr-low" => Low }
 }

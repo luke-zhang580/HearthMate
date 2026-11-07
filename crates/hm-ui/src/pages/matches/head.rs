@@ -122,7 +122,7 @@ async fn export_csv(env: Env) {
             preserve_real_names: preserve,
         },
     };
-    let res = bridge::cmd::<_, IpcSavedPath>("export-matches-csv", &args).await;
+    let res = bridge::cmd_with("export-matches-csv", &args, crate::tree_de::saved_path).await;
     announce_saved(
         env,
         res,
@@ -140,7 +140,8 @@ async fn export_csv(env: Env) {
 async fn share_image(env: Env, summary: &MatchSummary, lang: &str) {
     let data_url = build_share_image(summary, env.tr, lang).unwrap_or_default();
     let res = if data_url.starts_with(SHARE_PREFIX) && data_url.len() <= SHARE_MAX_CHARS {
-        bridge::cmd::<_, IpcSavedPath>("save-share-image", &ShareArgs { data_url }).await
+        let args = ShareArgs { data_url };
+        bridge::cmd_with("save-share-image", &args, crate::tree_de::saved_path).await
     } else {
         Ok(IpcSavedPath::failure("baddata"))
     };

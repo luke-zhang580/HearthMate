@@ -364,7 +364,12 @@ impl TwitchUi {
 
 async fn call(action: TwitchAuthAction) -> Result<IpcReply<TwitchAuthReply>, BridgeError> {
     let req = TwitchAuthRequest { action };
-    bridge::cmd_reply(TWITCH_AUTH, &json!({ "payload": req })).await
+    bridge::cmd_reply_with(
+        TWITCH_AUTH,
+        &json!({ "payload": req }),
+        crate::tree_de::twitch_auth,
+    )
+    .await
 }
 
 /// 回包分路：数据记下并原样交回；失败信封 / 桥失败落宿主日志，交回原因码。

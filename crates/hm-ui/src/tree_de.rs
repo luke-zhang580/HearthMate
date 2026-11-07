@@ -12,6 +12,7 @@ mod main_frame;
 mod match_replies;
 mod match_summary;
 mod metadata;
+mod outcomes;
 mod overlay_frame;
 mod replies;
 mod restore;
@@ -32,6 +33,10 @@ pub(crate) use main_frame::main_state;
 pub(crate) use match_replies::{match_detail, match_page, match_replay};
 pub(crate) use match_summary::{archive_summary, match_summary};
 pub(crate) use metadata::{about_info, meta_decks};
+pub(crate) use outcomes::{
+    backup_data, clear_matches, rotate_token, saved_path, skin_pick_image, stream_subscribed,
+    twitch_auth,
+};
 pub(crate) use overlay_frame::overlay_state;
 #[cfg(test)]
 pub(crate) use replies::arena_run;

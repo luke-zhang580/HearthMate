@@ -14,8 +14,7 @@ use std::time::Duration;
 
 use hm_contract::ipc::{
     BackupDataReply, ClearMatchesReply, IpcApplied, IpcOpenResult, IpcReply, IpcResult,
-    PickHsInstallDirReply, RestoreDataReply, RotateHttpOverlayTokenReply, SkinPickImageReply,
-    UiModeSource,
+    PickHsInstallDirReply, RestoreDataReply, UiModeSource,
 };
 use hm_contract::prev_settings::{
     has_snapshot, restore_patch, RestorePrevSettingsReply, SettingsSnapshotKind,
@@ -1244,9 +1243,9 @@ async fn rotate_http(env: SettingsCtx, btn: web_sys::Element) {
         return;
     }
     let was = dom::loading(&btn, true, false);
-    let res = bridge::call(ROTATE_TOKEN, Value::Null)
-        .await
-        .and_then(|v| bridge::decode_ipc_reply::<RotateHttpOverlayTokenReply>(ROTATE_TOKEN, &v));
+    let res = bridge::call(ROTATE_TOKEN, Value::Null).await.and_then(|v| {
+        bridge::decode_ipc_reply_with(ROTATE_TOKEN, &v, crate::tree_de::rotate_token)
+    });
     dom::loading(&btn, false, was);
     let refused = match res {
         Ok(IpcReply::Data(reply)) if reply.ok => {
@@ -1317,7 +1316,9 @@ async fn clear_matches(env: SettingsCtx, btn: web_sys::Element) {
     let was = dom::loading(&btn, true, false);
     let res = bridge::call(CLEAR_MATCHES, Value::Null)
         .await
-        .and_then(|v| bridge::decode_ipc_reply::<ClearMatchesReply>(CLEAR_MATCHES, &v));
+        .and_then(|v| {
+            bridge::decode_ipc_reply_with(CLEAR_MATCHES, &v, crate::tree_de::clear_matches)
+        });
     dom::loading(&btn, false, was);
     let dict = tr.now();
     let reply = match res {
@@ -1486,7 +1487,8 @@ async fn backup(tr: Tr, btn: web_sys::Element, include_replays: bool) {
     let res = bridge::call(BACKUP_DATA, json!({ "includeReplays": include_replays })).await;
     // 宿主新增的 `overCap`（缺省 false）按字段名读（用户 10-11 裁定：超出备份上限后弹窗让用户选择删除）
     let over = res.as_ref().is_ok_and(crate::app::over_cap);
-    let res = res.and_then(|v| bridge::decode_ipc_reply::<BackupDataReply>(BACKUP_DATA, &v));
+    let res = res
+        .and_then(|v| bridge::decode_ipc_reply_with(BACKUP_DATA, &v, crate::tree_de::backup_data));
     dom::loading(&btn, false, was);
     let dict = tr.now();
     let reply = match res {
@@ -1643,9 +1645,9 @@ fn preview_image(env: SettingsCtx, url: &str) {
 async fn pick_image(env: SettingsCtx, btn: web_sys::Element) {
     let tr = env.app.tr;
     let was = dom::loading(&btn, true, false);
-    let res = bridge::call(PICK_IMAGE, Value::Null)
-        .await
-        .and_then(|v| bridge::decode_ipc_reply::<SkinPickImageReply>(PICK_IMAGE, &v));
+    let res = bridge::call(PICK_IMAGE, Value::Null).await.and_then(|v| {
+        bridge::decode_ipc_reply_with(PICK_IMAGE, &v, crate::tree_de::skin_pick_image)
+    });
     dom::loading(&btn, false, was);
     let dict = tr.now();
     match res {

@@ -8,7 +8,7 @@
 //!   照填、本地校验列原因、不落盘；本地放行而宿主不收（引擎漂移）以宿主原因为准。
 //! - 九个按钮由 [`button`] 一个函数出（W-1），点击挂在两个 `.btn-row` 上按 id 分派（W-2）。
 
-use hm_contract::ipc::{IpcReply, IpcSavedPath};
+use hm_contract::ipc::IpcReply;
 use hm_contract::prev_settings::PREV_SETTINGS_SNAPSHOT_KEY;
 use hm_contract::skin::{SkinIssue, SkinIssueCode, SkinIssueParam, SkinSettings};
 use leptos::prelude::*;
@@ -403,7 +403,7 @@ async fn export(env: SettingsCtx) {
     let res = with_busy("btn-skin-export", async {
         bridge::call(EXPORT, export_args(body))
             .await
-            .and_then(|v| bridge::decode_reply::<IpcSavedPath>(EXPORT, &v))
+            .and_then(|v| bridge::decode_reply_with(EXPORT, &v, crate::tree_de::saved_path))
     })
     .await;
     let d = env.app.tr.now();
