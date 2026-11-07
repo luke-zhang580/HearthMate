@@ -279,13 +279,7 @@ pub fn spawn_memory_reader(app: &AppHandle) {
 
 fn memory_reader_loop(app: &AppHandle) {
     use crate::supervise::{LoopId, Tick};
-    let table = hm_memory::offsets::embedded_table();
-    let schema = table.schema.clone();
-    let source = match &table.source {
-        hm_memory::offsets::OffsetsSource::Embedded => "embedded".to_string(),
-        hm_memory::offsets::OffsetsSource::File(p) => format!("file:{p}"),
-    };
-    let mut reader = hm_memory::runner::App::new(table);
+    let mut reader = hm_memory::runner::App::new(hm_memory::offsets::embedded_table());
     let mut cadence = ReaderCadence::new();
     let start = std::time::Instant::now();
     let mut st = TickState {
@@ -304,15 +298,7 @@ fn memory_reader_loop(app: &AppHandle) {
         let tick = ctx
             .supervisor()
             .tick(LoopId::MemoryReader, crate::logging::now_ms(), || {
-                memory_reader_tick(
-                    app,
-                    &mut reader,
-                    &mut cadence,
-                    &mut st,
-                    start,
-                    &schema,
-                    &source,
-                )
+                memory_reader_tick(app, &mut reader, &mut cadence, &mut st, start)
             });
         let wait = match tick {
             Tick::Ok(wait) => wait,
@@ -339,11 +325,9 @@ fn memory_reader_loop(app: &AppHandle) {
 pub(crate) fn mem_reader_vm(
     frame: &hm_memory::Frame,
     suspect_latched: bool,
-    schema: &str,
-    source: &str,
 ) -> hm_core::types::MemReaderVM {
-    let mut vm = crate::engine::frame_to_mem_reader(frame, schema, source);
-    if frame.ok && frame.attached && suspect_latched {
+    let mut vm = crate::engine::frame_to_mem_reader(frame);
+    if frame.attached && suspect_latched {
         vm.offsets_suspect = Some(true);
         // 疑点锁存期间读出的卡 id 同样不采信（IR-B-10）
         crate::engine::drop_untrusted_reads(&mut vm);
@@ -362,13 +346,11 @@ pub(crate) fn mem_reader_vm(
 pub(crate) fn mem_reader_inputs(
     frame: &hm_memory::Frame,
     suspect_latched: bool,
-    schema: &str,
-    source: &str,
 ) -> (
     hm_core::types::MemReaderVM,
     Option<hm_memory::protocol::ArenaDraft>,
 ) {
-    let vm = mem_reader_vm(frame, suspect_latched, schema, source);
+    let vm = mem_reader_vm(frame, suspect_latched);
     let arena_deck = if vm.offsets_suspect == Some(true) {
         None
     } else {
@@ -576,8 +558,6 @@ fn memory_reader_tick(
     cadence: &mut ReaderCadence,
     st: &mut TickState,
     start: std::time::Instant,
-    schema: &str,
-    source: &str,
 ) -> u64 {
     let Some(ctx) = app.try_state::<AppContext>() else {
         return DISABLED_IDLE_MS;
@@ -617,7 +597,7 @@ fn memory_reader_tick(
     // IR-D-02：疑点取锁存值——提示与 5 s 退避都要撑到关键数据恢复或脱离进程（侧车同口径）
     let suspect = reader.offsets_suspect();
     // IR-B-10-r1：疑点期的侧车牌集不交给引擎（不写 ArenaStore）
-    let (vm, arena_deck) = mem_reader_inputs(&frame, suspect, schema, source);
+    let (vm, arena_deck) = mem_reader_inputs(&frame, suspect);
     let facts = reader.sample_facts(&frame);
     for line in st.log.note(&frame, &vm, reader.attach_info(), suspect) {
         tracing::info!("{line}");
@@ -663,7 +643,7 @@ pub(crate) fn assembly_update(
     match_started_at: Option<i64>,
     generation: u64,
 ) -> AssemblyUpdate {
-    if !(frame.ok && frame.attached && trusted) {
+    if !(frame.attached && trusted) {
         return AssemblyUpdate::Unknown;
     }
     match (&frame.assemble, &frame.assemble_miss) {
@@ -1114,7 +1094,7 @@ mod tests {
             if diag.note(has_critical) {
                 frame.diag = Some(DIAG_OFFSETS_SUSPECT);
             }
-            super::mem_reader_vm(&frame, diag.suspect(), "schema", "embedded").offsets_suspect
+            super::mem_reader_vm(&frame, diag.suspect()).offsets_suspect
         };
         let threshold = usize::try_from(CRITICAL_NULL_THRESHOLD).expect("阈值为正");
         let mut diag = DiagState::default();
@@ -1141,14 +1121,11 @@ mod tests {
         diag.reset();
         let detached = hm_memory::Frame::detached(Some(1));
         assert_eq!(
-            super::mem_reader_vm(&detached, diag.suspect(), "s", "e").offsets_suspect,
+            super::mem_reader_vm(&detached, diag.suspect()).offsets_suspect,
             None
         );
         // 未附着的帧不谈偏移失配（锁存值即便还没复位）
-        assert_eq!(
-            super::mem_reader_vm(&detached, true, "s", "e").offsets_suspect,
-            None
-        );
+        assert_eq!(super::mem_reader_vm(&detached, true).offsets_suspect, None);
     }
 
     use super::{apply_window_frame, hs_window_scale_factor, refresh_hs_window_timestamp};
@@ -1179,13 +1156,13 @@ mod tests {
             hover_card: Some("m_cardId".to_string()),
             ..hm_memory::Frame::default()
         };
-        let vm = super::mem_reader_vm(&frame, true, "schema", "embedded");
+        let vm = super::mem_reader_vm(&frame, true);
         assert_eq!(vm.offsets_suspect, Some(true));
         assert!(vm.bg_shop.is_none());
         assert!(vm.arena_choices.is_none());
         assert!(vm.hover_card_id.is_none());
         // 锁存放掉之后照常采信
-        let vm = super::mem_reader_vm(&frame, false, "schema", "embedded");
+        let vm = super::mem_reader_vm(&frame, false);
         assert_eq!(vm.bg_shop.map(|v| v.len()), Some(2));
     }
 
@@ -1227,7 +1204,7 @@ mod tests {
         let mut diag_frame = garbage.clone();
         diag_frame.diag = Some(DIAG_OFFSETS_SUSPECT);
         for (f, latched) in [(&diag_frame, false), (&garbage, true)] {
-            let (vm, deck) = super::mem_reader_inputs(f, latched, "schema", "embedded");
+            let (vm, deck) = super::mem_reader_inputs(f, latched);
             assert_eq!(vm.offsets_suspect, Some(true), "夹具：疑点成立");
             assert!(deck.is_none(), "疑点期的侧车牌集不交给引擎");
             engine.set_mem_reader(Some(vm), deck);
@@ -1243,7 +1220,7 @@ mod tests {
 
         // 疑点放掉：可信读取照常写入（模式回写 + 牌组）
         let trusted = frame(slots("CS2_029"), false);
-        let (vm, deck) = super::mem_reader_inputs(&trusted, false, "schema", "embedded");
+        let (vm, deck) = super::mem_reader_inputs(&trusted, false);
         assert_eq!(vm.offsets_suspect, None);
         assert!(deck.is_some());
         engine.set_mem_reader(Some(vm), deck);

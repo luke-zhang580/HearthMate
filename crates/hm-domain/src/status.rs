@@ -702,7 +702,7 @@ mod tests {
         assert_eq!(vm.health, status_health(&inp));
     }
 
-    /// 侧车行：未读到 / 出错 / 权限被拒 / 未附加 / 偏移可疑 / 选秀漏读都是 warn（IR2-G-02：可选增强不算错误）；
+    /// 侧车行：未读到 / 权限被拒 / 未附加 / 偏移可疑 / 选秀漏读都是 warn（可选增强不算错误）；
     /// 关着收起；附加正常 ok。
     #[test]
     fn memory_reader_row_is_at_most_warn() {
@@ -723,11 +723,6 @@ mod tests {
         });
         assert_eq!(row(&hs, flags), RowState::Ok);
         for broken in [
-            MemReaderVM {
-                attached: true,
-                error: Some("sidecar error".into()),
-                ..MemReaderVM::default()
-            },
             MemReaderVM {
                 attached: true,
                 access_denied: Some(true),

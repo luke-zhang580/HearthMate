@@ -1403,8 +1403,8 @@ fn mem_bg_rating_text(mr: &MemReaderVM, game_type: Option<&str>) -> Option<UiTex
     }
 }
 
-/// 内存侧车行（`app.ts`；IR-H-10 / F2-10 / IR-H2-07 / IR2-G-02 / IR2-G-21）：未读到 / 出错 / 权限被拒 /
-/// 未附加 warn +「重试」；附加正常时告警短因排在段位之前，偏移可疑给「关于」。
+/// 内存侧车行（`app.ts`）：未读到 / 权限被拒 / 未附加 warn +「重试」；附加正常时告警短因排在段位之前，
+/// 偏移可疑给「关于」。
 fn mem_line(input: &StatusInput<'_>) -> Option<Line> {
     if !input.flags.memory_reader_enabled {
         return None;
@@ -1413,14 +1413,6 @@ fn mem_line(input: &StatusInput<'_>) -> Option<Line> {
     let Some(mr) = input.hs.mem_reader.as_ref() else {
         return Some(Line::new(StatusTone::Warn, k("status.memReader.pending")).act(retry()));
     };
-    if let Some(err) = mr.error.as_deref().filter(|e| !e.is_empty()) {
-        // 宿主给的是英文诊断常量：正文按 i18n 说，原文进悬停
-        return Some(
-            Line::new(StatusTone::Warn, k("status.memReader.sidecarError"))
-                .act(retry())
-                .tip(Some(UiText::raw(err))),
-        );
-    }
     if flag_on(mr.access_denied) {
         return Some(Line::new(StatusTone::Warn, k("status.memReader.accessDenied")).act(retry()));
     }
@@ -2988,26 +2980,6 @@ mod tests {
         fx.client_config_error = None;
         assert!(fx.row("st-clientconfig").is_none());
         assert!(fx.vm().health.rows.is_empty(), "收起后回到全绿");
-    }
-
-    /// statusHostIssuesDom「IR-H-10：侧车失败按 i18n 说，宿主英文常量只进悬停」。
-    #[test]
-    fn sidecar_error_is_localized_with_raw_in_tip() {
-        let mut fx = Fx::healthy();
-        fx.hs.mem_reader = Some(MemReaderVM {
-            attached: false,
-            error: Some("sidecar error".into()),
-            ..MemReaderVM::default()
-        });
-        let row = fx.row("st-mem").expect("侧车开着");
-        assert_eq!(render(&row.text), "status.memReader.sidecarError");
-        assert_eq!(row.tone, StatusTone::Warn, "IR2-G-02：可选增强按 warn");
-        assert!(tip(&row).contains("sidecar error"));
-        assert_eq!(
-            labels(&row.actions),
-            vec![(StatusActionKind::RetryMemoryReader, "act.retry", None)]
-        );
-        assert!(!render(&fx.page().hero.lead).contains("sidecar error"));
     }
 
     /// statusHostIssuesDom「IR-E-05 + IR2-G-21：侧车行不上屏裸场景号；内存场景与日志场景不一致时按译名进悬停」。

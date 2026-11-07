@@ -2223,8 +2223,6 @@ contract! {
         #[serde(skip_serializing_if = "Option::is_none")]
         pub arena_package_popup: Option<Vec<String>>,
         #[serde(skip_serializing_if = "Option::is_none")]
-        pub error: Option<String>,
-        #[serde(skip_serializing_if = "Option::is_none")]
         pub offsets_suspect: Option<bool>,
         /// 炉石窗口当前悬停卡；侧车读不到时缺省
         #[serde(skip_serializing_if = "Option::is_none")]
@@ -2238,18 +2236,6 @@ contract! {
         /// 内存读到的本局可用部落 TAG_RACE 整型，已映射为种族名
         #[serde(skip_serializing_if = "Option::is_none")]
         pub bg_races: Option<Vec<String>>,
-        /// 握手上报的侧车版本 / 偏移方案 / 能力清单（协议 v2 §2；老侧车缺省）
-        #[serde(skip_serializing_if = "Option::is_none")]
-        pub sidecar_version: Option<String>,
-        #[serde(skip_serializing_if = "Option::is_none")]
-        pub offsets_schema: Option<String>,
-        #[serde(skip_serializing_if = "Option::is_none")]
-        pub capabilities: Option<Vec<String>>,
-        /// 协议 v2 §2：侧车实现（rust）与偏移表来源（embedded / file:&lt;path&gt;）
-        #[serde(skip_serializing_if = "Option::is_none")]
-        pub sidecar_impl: Option<String>,
-        #[serde(skip_serializing_if = "Option::is_none")]
-        pub offsets_source: Option<String>,
         /// A-01 影响度量：按「有/无进行中轮次 × 快照 none/empty/nonEmpty × scene」计数
         #[serde(skip_serializing_if = "Option::is_none")]
         pub arena_deck_frame_stats: Option<IndexMap<String, ArenaDeckFrameStat>>,

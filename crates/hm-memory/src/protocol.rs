@@ -212,8 +212,9 @@ pub struct HsWindow {
     pub present: bool,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub pid: Option<u32>,
-    #[serde(skip_serializing_if = "Option::is_none")]
-    pub hwnd: Option<String>,
+    /// 窗口句柄原值；线上写成 `0x` 加至少 8 位大写十六进制（如 `0x000A0B2C`）
+    #[serde(skip_serializing_if = "Option::is_none", serialize_with = "hwnd_hex")]
+    pub hwnd: Option<u64>,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub frame: Option<Rect>,
     #[serde(skip_serializing_if = "Option::is_none")]
@@ -229,6 +230,13 @@ pub struct HsWindow {
     #[serde(skip_serializing_if = "Option::is_none")]
     pub mode: Option<WindowMode>,
     pub ts: u64,
+}
+
+fn hwnd_hex<S: serde::Serializer>(hwnd: &Option<u64>, s: S) -> Result<S::Ok, S::Error> {
+    match hwnd {
+        Some(h) => s.collect_str(&format_args!("0x{h:08X}")),
+        None => s.serialize_none(),
+    }
 }
 
 impl HsWindow {
@@ -565,7 +573,7 @@ mod tests {
         let w = HsWindow {
             present: true,
             pid: Some(12345),
-            hwnd: Some("0x000A0B2C".into()),
+            hwnd: Some(0xA0B2C),
             frame: Some(Rect {
                 x: 0,
                 y: 0,
@@ -610,7 +618,7 @@ mod tests {
         let base = HsWindow {
             present: true,
             pid: Some(1),
-            hwnd: Some("0x1".into()),
+            hwnd: Some(0x1),
             frame: Some(Rect {
                 x: 0,
                 y: 0,

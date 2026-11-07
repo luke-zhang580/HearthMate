@@ -1706,22 +1706,8 @@ impl Engine {
 ///
 /// **不含 `hsWindow`**：跟窗那一路由 [`crate::memory::spawn_window_tracker`] 独占
 /// （TS 侧 `memStateForWire` 也是把 `hsWindow` 删掉再上线的）。
-///
-/// `offsets_schema` / `offsets_source` 由调用方从 `hm_memory::offsets::OffsetsTable`
-/// 带进来（握手行的两项，进程内没有握手行）。
 #[must_use]
-pub fn frame_to_mem_reader(
-    frame: &hm_memory::Frame,
-    offsets_schema: &str,
-    offsets_source: &str,
-) -> MemReaderVM {
-    if !frame.ok {
-        return MemReaderVM {
-            attached: false,
-            error: Some("sidecar error".to_string()),
-            ..MemReaderVM::default()
-        };
-    }
+pub fn frame_to_mem_reader(frame: &hm_memory::Frame) -> MemReaderVM {
     let mut vm = MemReaderVM {
         attached: frame.attached,
         scene: frame.scene.map(i64::from),
@@ -1732,16 +1718,6 @@ pub fn frame_to_mem_reader(
             .hover_card
             .clone()
             .filter(|id| hm_data::arena_pick_score::is_arena_card_id(id)),
-        sidecar_version: Some(hm_memory::SIDECAR_VERSION.to_string()),
-        offsets_schema: Some(offsets_schema.to_string()),
-        offsets_source: Some(offsets_source.to_string()),
-        sidecar_impl: Some(hm_memory::protocol::IMPL.to_string()),
-        capabilities: Some(
-            hm_memory::protocol::CAPABILITIES
-                .iter()
-                .map(|s| (*s).to_string())
-                .collect(),
-        ),
         offsets_suspect: (frame.diag == Some(hm_memory::protocol::DIAG_OFFSETS_SUSPECT))
             .then_some(true),
         // F2-10：权限被拒与「没读到三张候选」的诊断串进 VM，状态页 / 竞技场舞台据此说出原因
@@ -1864,17 +1840,17 @@ mod tests {
     fn mem_reader_vm_surfaces_access_denied_and_arena_miss() {
         let mut denied = hm_memory::Frame::detached(Some(7));
         denied.diag = Some(hm_memory::protocol::DIAG_ACCESS_DENIED);
-        let vm = super::frame_to_mem_reader(&denied, "schema", "embedded");
+        let vm = super::frame_to_mem_reader(&denied);
         assert!(!vm.attached);
         assert_eq!(vm.access_denied, Some(true));
         assert_eq!(vm.offsets_suspect, None);
         let mut miss = hm_memory::Frame::attached(7);
         miss.arena_miss = Some("DraftDisplay:noInst\tvt=0".to_string());
-        let vm = super::frame_to_mem_reader(&miss, "schema", "embedded");
+        let vm = super::frame_to_mem_reader(&miss);
         assert_eq!(vm.arena_miss.as_deref(), Some("DraftDisplay:noInst\tvt=0"));
         assert_eq!(vm.access_denied, None);
         // 普通未附着帧：两项都缺省
-        let vm = super::frame_to_mem_reader(&hm_memory::Frame::detached(None), "s", "e");
+        let vm = super::frame_to_mem_reader(&hm_memory::Frame::detached(None));
         assert_eq!((vm.access_denied, vm.arena_miss), (None, None));
     }
 
@@ -1910,7 +1886,7 @@ mod tests {
             hover_card: Some("??".to_string()),
             ..Frame::default()
         };
-        let vm = super::frame_to_mem_reader(&frame, "schema", "source");
+        let vm = super::frame_to_mem_reader(&frame);
         assert!(vm.arena_choices.is_none(), "{:?}", vm.arena_choices);
         assert_eq!(
             vm.arena_packages,
@@ -1931,7 +1907,7 @@ mod tests {
             hover_card: Some("CS2_029".to_string()),
             ..Frame::default()
         };
-        let vm = super::frame_to_mem_reader(&ok, "schema", "source");
+        let vm = super::frame_to_mem_reader(&ok);
         assert_eq!(vm.arena_choices.map(|c| c.len()), Some(3));
         assert_eq!(vm.arena_package_popup.map(|c| c.len()), Some(2));
         assert_eq!(vm.hover_card_id.as_deref(), Some("CS2_029"));
@@ -1958,7 +1934,7 @@ mod tests {
             hover_card: Some("m_cardId".to_string()),
             ..Frame::default()
         };
-        let vm = super::frame_to_mem_reader(&garbage, "schema", "source");
+        let vm = super::frame_to_mem_reader(&garbage);
         assert_eq!(vm.offsets_suspect, Some(true));
         assert!(vm.bg_shop.is_none(), "{:?}", vm.bg_shop);
         assert!(vm.arena_choices.is_none(), "{:?}", vm.arena_choices);
@@ -1976,7 +1952,7 @@ mod tests {
             hover_card: Some("CORE_EX1_116".to_string()),
             ..Frame::default()
         };
-        let vm = super::frame_to_mem_reader(&ok, "schema", "source");
+        let vm = super::frame_to_mem_reader(&ok);
         assert_eq!(vm.arena_choices.map(|c| c.len()), Some(3));
         assert_eq!(vm.bg_shop.map(|c| c.len()), Some(2));
         assert_eq!(vm.hover_card_id.as_deref(), Some("CORE_EX1_116"));

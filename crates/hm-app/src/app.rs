@@ -2198,8 +2198,8 @@ fn hs_window_handle(c: &ShellState) -> Option<isize> {
     c.hs_window
         .as_ref()
         .filter(|w| w.present)
-        .and_then(|w| w.hwnd.as_deref())
-        .and_then(crate::policy::parse_hwnd)
+        .and_then(|w| w.hwnd)
+        .and_then(|h| isize::try_from(h).ok())
 }
 
 /// 炉石进程探测循环（TS `checkHsProcess`）。
@@ -3724,7 +3724,7 @@ mod tests {
     /// 炉石没在跑 / 窗口不在时不拿句柄（旧实现只闪主窗，出厂设置下提醒不可见）。
     #[test]
     fn turn_flash_falls_back_to_the_hearthstone_window_when_main_is_in_the_tray() {
-        use crate::policy::{parse_hwnd, turn_flash_target, TurnFlashTarget as T};
+        use crate::policy::{turn_flash_target, TurnFlashTarget as T};
         assert_eq!(turn_flash_target(true, Some(0xA0B2C)), T::Main);
         assert_eq!(
             turn_flash_target(false, Some(0xA0B2C)),
@@ -3732,17 +3732,12 @@ mod tests {
             "主窗在托盘里：改闪炉石窗口"
         );
         assert_eq!(turn_flash_target(false, None), T::Nothing);
-        assert_eq!(parse_hwnd("0x000A0B2C"), Some(0xA0B2C));
-        assert_eq!(parse_hwnd(" 0X1f "), Some(0x1F));
-        assert_eq!(parse_hwnd("0x0"), None, "空句柄");
-        assert_eq!(parse_hwnd("A0B2C"), None);
-        assert_eq!(parse_hwnd("0xZZ"), None);
         let dir = tempfile::tempdir().expect("临时目录");
         let with_window = |c: &mut Ctx, running: bool, present: bool| {
             c.hs_process_running = running;
             c.hs_window = Some(hm_memory::protocol::HsWindow {
                 present,
-                hwnd: Some("0x000A0B2C".to_string()),
+                hwnd: Some(0xA0B2C),
                 ..hm_memory::protocol::HsWindow::absent(0)
             });
         };

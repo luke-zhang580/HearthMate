@@ -2065,7 +2065,6 @@
   "pop.genPoolOppDiedEmpty": "对手本局还没有符合条件的随从阵亡",
   "pop.pool_mage": "法师",
   "pop.pool_druid": "德鲁伊",
-  "status.memReader.sidecarError": "内存读取出错（悬停查看诊断）",
   "status.ingest.catchupSkipped": "{file} 冷启动追赶连续读取失败 {n} 次，已跳过追赶、只读新内容",
   "status.ingest.catchupSkipped.one": "{file} 冷启动追赶连续读取失败 {n} 次，已跳过追赶、只读新内容",
   "status.ingest.readFailing": "{file} 连续 {n} 次读取失败",

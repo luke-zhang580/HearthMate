@@ -721,8 +721,7 @@ mod tests {
             "memReader": {
                 "attached": true,
                 "hoverCardId": "CORE_CS2_029",
-                "offsetsSource": r"file:C:\Users\alice\offsets.json",
-                "error": "read failed for Alice#1234 at /home/alice/x",
+                "arenaMiss": "read failed for Alice#1234 at /home/alice/x",
                 "arenaDeckFrameStats": { "run:nonEmpty:DRAFT": { "frames": 3 } },
             },
             "storeIssues": [{
@@ -802,7 +801,7 @@ mod tests {
             r"<HOME>\AppData\Local\Blizzard\Hearthstone\Logs"
         );
         assert_eq!(
-            mem["error"],
+            mem["arenaMiss"],
             format!("read failed for {BATTLE_TAG_PLACEHOLDER} at <HOME>/x")
         );
         assert_eq!(v["hs"]["note"], "url?token=*** color #123456");

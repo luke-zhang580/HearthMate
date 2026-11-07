@@ -148,11 +148,6 @@ fn healthy_hs(base: &J, now: i64, overrides: J) -> J {
             "attached" => true,
             "scene" => mr.get("scene"),
             "rankDetail" => mr.get("rankDetail"),
-            "sidecarVersion" => mr.get("sidecarVersion"),
-            "sidecarImpl" => mr.get("sidecarImpl"),
-            "offsetsSource" => mr.get("offsetsSource"),
-            "offsetsSchema" => mr.get("offsetsSchema"),
-            "capabilities" => mr.get("capabilities"),
         },
         "hsWindow" => base.at(&["hs", "hsWindow"]).spread(jobj! {
             "mode" => "borderless",

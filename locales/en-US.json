@@ -2065,7 +2065,6 @@
   "pop.genPoolOppDiedEmpty": "No matching enemy minion has died this game",
   "pop.pool_mage": "Mage",
   "pop.pool_druid": "Druid",
-  "status.memReader.sidecarError": "Memory reader error (hover for details)",
   "status.ingest.catchupSkipped": "{file}: startup catch-up failed {n} times in a row; skipped, reading new lines only",
   "status.ingest.catchupSkipped.one": "{file}: startup catch-up failed {n} time; skipped, reading new lines only",
   "status.ingest.readFailing": "{file}: {n} reads failed in a row",

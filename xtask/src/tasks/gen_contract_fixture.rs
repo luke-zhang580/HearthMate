@@ -436,7 +436,6 @@ const STATE_TEMPLATE: &str = r##"{
       "arenaPackagePopup": [
         "EX1_050"
       ],
-      "error": "read failed",
       "offsetsSuspect": false,
       "hoverCardId": "CS2_029",
       "bgShop": [
@@ -460,15 +459,6 @@ const STATE_TEMPLATE: &str = r##"{
         "MURLOC",
         "BEAST"
       ],
-      "sidecarVersion": "1.0.0",
-      "offsetsSchema": "unity2019-22/v2",
-      "capabilities": [
-        "scene",
-        "rank",
-        "hsWindow"
-      ],
-      "sidecarImpl": "rust",
-      "offsetsSource": "embedded",
       "arenaDeckFrameStats": {
         "run:none:5": {
           "frames": 12,

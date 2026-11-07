@@ -220,7 +220,7 @@ mod tests {
         HsWindow {
             present: true,
             pid: Some(1),
-            hwnd: Some("0x1".into()),
+            hwnd: Some(0x1),
             frame: Some(Rect {
                 x,
                 y: 0,

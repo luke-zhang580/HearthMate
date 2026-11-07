@@ -127,7 +127,7 @@ pub fn build_window(
     HsWindow {
         present: true,
         pid: Some(pid),
-        hwnd: Some(format!("0x{hwnd:08X}")),
+        hwnd: Some(hwnd),
         frame: if rect_ok(&frame) { Some(frame) } else { None },
         client: if rect_ok(&facts.client) {
             Some(facts.client)
@@ -623,7 +623,7 @@ mod tests {
         assert_eq!(w.foreground, Some(false));
         // 最小化的窗口化模式仍是 windowed（标题栏判定在前），只是矩形不可信
         assert_eq!(w.mode, Some(WindowMode::Windowed));
-        assert_eq!(w.hwnd.as_deref(), Some("0x000A0B2C"));
+        assert_eq!(w.hwnd, Some(0xA0B2C));
     }
 
     #[test]

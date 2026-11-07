@@ -709,17 +709,6 @@ pub fn turn_flash_target(main_on_taskbar: bool, hs_hwnd: Option<isize>) -> TurnF
     }
 }
 
-/// 跟窗帧里的窗口句柄串（`hm_memory` 写成 `0x000A0B2C`）→ 整数值；空句柄 / 读不懂返回 `None`。
-#[must_use]
-pub fn parse_hwnd(raw: &str) -> Option<isize> {
-    let raw = raw.trim();
-    let hex = raw.strip_prefix("0x").or_else(|| raw.strip_prefix("0X"))?;
-    match u64::from_str_radix(hex, 16) {
-        Ok(0) | Err(_) => None,
-        Ok(v) => isize::try_from(v).ok(),
-    }
-}
-
 /// `inGame` 且 `myTurn` 从 false→true 时任务栏闪烁（TS `shouldFlashTurn`）。
 #[must_use]
 pub fn should_flash_turn(notify_enabled: bool, my_turn: bool, last_my_turn: bool) -> bool {
