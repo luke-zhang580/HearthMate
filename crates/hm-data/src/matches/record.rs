@@ -176,22 +176,21 @@ pub use hm_core::rank::{rank_label, RANK_STAR_LEVEL_MAX};
 /// - `league` 是 `LeagueId`，只存不解读，0–10 沿用旧夹取挡脏值；
 /// - `legend` 1–20000；
 /// - `starScale` 只认 50（写入时有 `stars` 就带）。有 `stars` 却没有它的是旧版本夹到 0–10 的记录，分不清
-///   真青铜 1 与被夹过的更高段位，整枚徽章当缺省（记录照留）。
+///   真青铜 1 与被夹过的更高段位，只丢 `stars`；`league` / `legend` 照留（传说名次照进段位折线），
+///   三项都没了才整枚缺省（记录照留）。
 #[must_use]
 pub fn sanitize_match_rank(raw: Option<&Value>) -> Option<RankMedal> {
     let obj = raw?.as_object()?;
     let league = finite_opt(obj.get("league")).map(|n| clamp_floor(n, 0, 10));
-    let stars = finite_opt(obj.get("stars"))
-        .filter(|n| n.floor() <= RANK_STAR_LEVEL_MAX as f64)
-        .map(|n| clamp_floor(n, 0, RANK_STAR_LEVEL_MAX));
-    let legend = finite_opt(obj.get("legend")).map(|n| clamp_floor(n, 1, 20_000));
-    if league.is_none() && stars.is_none() && legend.is_none() {
-        return None;
-    }
     let star_scale = finite_opt(obj.get("starScale"))
         .map(|n| clamp_floor(n, 0, 2 * RANK_STAR_LEVEL_MAX))
         .filter(|v| *v == RANK_STAR_LEVEL_MAX);
-    if stars.is_some() && star_scale.is_none() {
+    let stars = finite_opt(obj.get("stars"))
+        .filter(|n| n.floor() <= RANK_STAR_LEVEL_MAX as f64)
+        .map(|n| clamp_floor(n, 0, RANK_STAR_LEVEL_MAX))
+        .filter(|_| star_scale.is_some());
+    let legend = finite_opt(obj.get("legend")).map(|n| clamp_floor(n, 1, 20_000));
+    if league.is_none() && stars.is_none() && legend.is_none() {
         return None;
     }
     Some(RankMedal {
@@ -1284,7 +1283,8 @@ mod tests {
     }
 
     /// IR2-C-01：`stars` 是 StarLevel（1 = 青铜 10 … 50 = 钻石 1），落库保留 1–50；旧口径夹到 0–10，
-    /// 白银及以上全被压成 10。量程标记 `starScale` 只认 50；有 `stars` 却没有标记的旧记录整枚徽章当缺省。
+    /// 白银及以上全被压成 10。量程标记 `starScale` 只认 50；有 `stars` 却没有标记的旧记录只丢 `stars`，
+    /// `league` / `legend` 照留（传说名次照进段位折线），三项都没了才整枚缺省。
     #[test]
     fn sanitize_keeps_star_level_up_to_diamond_one() {
         let medal = |raw: Value| sanitize_match_rank(Some(&raw));
@@ -1317,10 +1317,35 @@ mod tests {
             })
         );
         assert_eq!(medal(json!({ "stars": 99 })), None, "不把越界值夹成钻石 1");
-        // 旧记录（有 stars、没有量程标记）：整枚徽章当缺省，连同传说名次
-        assert_eq!(medal(json!({ "league": 5, "stars": 10 })), None);
-        assert_eq!(medal(json!({ "league": 5, "stars": 3 })), None);
-        assert_eq!(medal(json!({ "stars": 10, "legend": 321 })), None);
+        // 旧记录（有 stars、没有量程标记）：只丢 stars，联赛与传说名次照留；只剩 stars 时整枚缺省
+        for stars in [10, 3] {
+            assert_eq!(
+                medal(json!({ "league": 5, "stars": stars })),
+                Some(RankMedal {
+                    league: Some(5),
+                    stars: None,
+                    legend: None,
+                    star_scale: None,
+                }),
+                "{stars}"
+            );
+        }
+        let legend = medal(json!({ "stars": 10, "legend": 321 }));
+        assert_eq!(
+            legend,
+            Some(RankMedal {
+                league: None,
+                stars: None,
+                legend: Some(321),
+                star_scale: None,
+            })
+        );
+        assert_eq!(
+            legend.as_ref().and_then(match_rank_score),
+            Some(MATCH_RANK_LEGEND_BASE - 321),
+            "传说分照算"
+        );
+        assert_eq!(medal(json!({ "stars": 10 })), None);
         // 没有 stars 的照留
         assert_eq!(
             medal(json!({ "league": 5, "legend": 321 })),
