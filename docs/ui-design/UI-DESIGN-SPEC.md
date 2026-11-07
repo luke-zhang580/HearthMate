@@ -19,7 +19,7 @@
 1. **先过 27px 卡牌行，再谈其他。**
    任何视觉决定先在 `280 × 27px` 的局内卡牌行 `.row` 上验证「0.5 秒扫视能否读懂」。一行最多 **3 个视觉焦点**：费用宝石 `.gem`、卡名 `.name`、右侧主数值 `.pct`（或徽章槽）。`.marks` 是低权重单色图标（最多显示 2 枚，超出收敛为 `1 枚 + "+n"`），不算焦点；推荐/状态徽章占 `.pct` 槽，永不并列挤压卡名。
 2. **一色制 + 六态 + 五形。**
-   全产品每个主题只有一个主强调色 `--hm-accent`（代表可交互 / 当前 / 关联）；六个语义状态（`ok / warn / err / info / sample / unknown`）各有固定的「图标 + 色彩 token + 文案模式」；所有数据语义永远携带无障碍几何形状 **`▲ ▼ ● ? ○`**（形状是第一通道，颜色是第二通道）。职业色只出现在面板顶部色带、职业点 `.klass-dot`、职业方块 `.klass-tile` 三处。
+   全产品每个主题只有一个主强调色 `--hm-accent`（代表可交互 / 当前 / 关联）；四个语义状态（`ok / warn / err / info`）各有固定的「图标 + 色彩 token + 文案模式」，状态页的“未知”档沿用 `info` 图标、配 `--hm-unknown` 色；数据语义携带无障碍几何形状 **`▲ ▼ ●`**（形状是第一通道，颜色是第二通道）。按 ROADMAP §4 D15（U-7）与 D18 第 6 项（R4），拿不准的内容不显示、不再用 `?` 标注，样本少照常显示数值、不再加 `○`。职业色只出现在面板顶部色带、职业点 `.klass-dot`、职业方块 `.klass-tile` 三处。
 3. **源码契约零破坏（不改 ID、不破锁、皮肤可变）。**
    所有 DOM `id`、`data-setting`、`data-i18n`、`.row` / `.ohm-chip` / `.mulligan-card-widget` / `.arena-draft-card-widget` 结构、穿透白名单选择器（`.panel / .arena-draft-handle / #mulligan-handle / #opp-hand-markers-handle / .pop-pin-hint`）以及单元测试锁定的字面 CSS 声明原样保留。带 `data-i18n` 的节点内不放子元素，图标永远作为兄弟 `<svg class="ic">` 节点。
 4. **可见面先有最短表达，Tooltip / 弹层只承接「更多」。**
@@ -57,8 +57,8 @@
 | `--hm-ok` / `-text` | `#237B52` | `#56B886` | 正向状态 / 建议留 / 推荐 / 胜率 ≥56%（恒配 `▲` 或 `✓`） |
 | `--hm-warn` / `-text` | `#B87314` | `#D99B43` | 警告状态 / 需重启 / 可考虑替换 / 回合 ≥55s |
 | `--hm-err` / `-text` | `#C43B3B` | `#DF6C6C` | 错误状态 / 建议换 / 血量 <15 / 胜率 <45%（恒配 `▼`） |
-| `--hm-sample` / `-text` | `#7055B8` | `#A38CE0` | 样本不足 / 疑似套牌 / 牌库推算 / 示例（恒配 `○`） |
-| `--hm-unknown` | `#7A8291` | `#8A93A8` | 身份未知 / 概率不可靠 / 侧车未读到（恒配 `?`） |
+| `--hm-sample` / `-text` | `#7055B8` | `#A38CE0` | 次要标识：牌库「推测」小签、奥秘标题饰线、获得牌连线、示例数据；R4 之后不再表示样本少，不配 `○` |
+| `--hm-unknown` | `#7A8291` | `#8A93A8` | “未知 / 无数据”语气：状态页未知档、没有统计的留牌徽章（`.mull-adv-none` 虚线框）、键值表里的未知值；U-7 之后不配 `?`，身份隐藏的牌画牌背 |
 
 ### 2.2 字体阶与 0.7× 缩放防崩兜底公式
 
@@ -90,7 +90,7 @@
 2. **第二行 `.panel-sub-row`**：
    - **左侧元信息芯片组**：
      - 我方：`#deck-runes`（死骑三色符文 `.rune-chip.rune-blood|frost|unholy`）+ `#deck-sub`（按宽度从右向左依优先级自动省略的 `.sub-chip`：职业 > 模式 > 本机胜率 `W-L` > 先后手）。
-     - 对手：`#opp-sub`（`.sub-chip.sample` `○ 疑似：套牌原型 (匹配数)`、历史交手 `⚔ X胜Y负`、战网昵称）。
+     - 对手：`#opp-sub`（原型名只在把握高时出现，不写“疑似”（ROADMAP §4 D18 第 1 项）、历史交手 `⚔ X胜Y负`、战网昵称）。
      - 战棋：`#bg-sub`（`回合 N` · `酒馆 T4` · `金币 N`，金币悬停提示下回合金币与血宝石）。
    - **右侧就地工具条 `.panel-tools`**：
      - 锚定于第二行右侧（我方面板 5 枚：`切换卡组 / 调整 / 区块 / 锁定 / 图例`；对手与战棋面板 4 枚：`调整 / 区块 / 锁定 / 图例`），锁定穿透态自动隐藏。
@@ -148,10 +148,10 @@
   - `order: 6` `PlayOrderSection`（`hud/play_order.rs`，`随从入场序`：`#1`、`#2` 结算顺位与词条）
   - `order: 8` `GraveSection`（`hud/grave.rs`，`墓地 ×N`：顶部 `.grave-pool-badges` `可复活 M / 亡语 K / 种族 J` + 阵亡随从 `#i-skull` + `.sep.grave-sub` `被弃 / 被磨`）
 - **对手面板 `#opp-body`**（按 CSS `order` 排布）：
-  - `order: -2` `SecretsSection`（`hud/secrets.rs`，`.secret-block`：`奥秘 ×N` + `可能 M/K ○`，含明牌 `.secret-known` 与左键点击排除/恢复的 `.secret-row`，右侧展示 `.secret-trigs` 触发条件芯片 `法术 / 随从 / 打脸 / 攻击`）
-  - `order: -1` `HandSection`（`opp/hand.rs`，`对手手牌`：`已知 M/N` + `调度换 K 张`，每张手牌渲染 `.row.known` 或 `.row.unknown` `? 身份未知`，带 `#i-sparkle / #i-steal / #i-forge / #i-bolt / #i-gift / #i-hourglass` 标记与 `.pool-tag` 来源池）
+  - `order: -2` `SecretsSection`（`hud/secrets.rs`，`.secret-block`：`奥秘 ×N` + `可能 x/y`（`.sep-count.pill`），含明牌 `.secret-known` 与左键点击排除/恢复的 `.secret-row`，右侧展示 `.secret-trigs` 触发条件芯片 `法术 / 随从 / 打脸 / 攻击`）
+  - `order: -1` `HandSection`（`opp/hand.rs`，`对手手牌`：`已知 M/N` + `调度换 K 张`，每张手牌渲染 `.row.known`，身份隐藏的渲染 `.row.unknown`（牌背 `.gem.r-unknown.back`，不写文字），带 `#i-sparkle / #i-steal / #i-forge / #i-bolt / #i-gift / #i-hourglass` 标记与 `.pool-tag` 来源池）
   - `order: 0` `PlayedSection`（`opp/lists.rs`，`.sep.primary` `已使用的牌 ×N`）
-  - `order: 1` `KnownSection`（`牌库已知`）+ `GuessSection`（`opp/guess.rs`，`牌库（推算） · 推测 ○`：展示原型匹配概率 `94.2%`，对手当前法力不足以打出时自动挂 `.guess-unplayable` 降低字色色阶，已打出标 `已见`）+ `PackageSection`（`opp/lists.rs`，`传说组 · 本机学习`：`对手打出了 X，同组可能还有：` + `未见`）
+  - `order: 1` `KnownSection`（`牌库已知`）+ `GuessSection`（`opp/guess.rs`，`牌库（推算）` + 「推测」小签 `.sample-tag`：展示原型匹配概率 `94.2%`，已打出标 `已见`；“下回合打不出”变淡已按 ROADMAP §4 D19 第 5 项去掉）+ `PackageSection`（`opp/lists.rs`，`传说组 · 本机学习`：`对手打出了 X，同组可能还有：` + `未见`）
   - `order: 2` `SummonedSection`（`衍生 / 召唤`，含 `.row.gift` 礼物牌）
   - `order: 5/6/8` 对手场上持续物 / 入场序 / 墓地。
 - **底部计数器条 `#deck-counters` / `#opp-counters` (`overlay/badges.rs`)**：
@@ -169,7 +169,7 @@
   1. **顶部建议胶囊 `.mulligan-card-badge`**：
      - `.mull-adv-keep`：`建议留 ▲`（`--hm-ok-soft` 底 + `--hm-ok` 字）
      - `.mull-adv-swap`：`建议换 ▼`（`--hm-err-soft` 底 + `--hm-err` 字）
-     - `.mull-adv-mid` / `.mull-adv-sample`：`○ 可留可换` / `○ 样本不足`
+     - `.mull-adv-mid`：`● 可留可换`；没有统计时 `.mull-adv-none`（虚线框，不写“样本不足”）
      - `.mull-adv-none`：`无统计`
   2. **数据盒 `.mulligan-card-stats`**：
      - 可选头部 `.mulligan-card-head`：`样本 5.2k`（任一槽位有头部时全列对齐渲染）。
