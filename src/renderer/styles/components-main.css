@@ -1406,6 +1406,20 @@ tr.match-row:focus-visible > td:last-child {
   font: 400 var(--hm-fs-12)/16px var(--hm-font);
   color: var(--hm-text-3);
 }
+/* 行内说明只占一行：鼠标移上去、键盘聚焦到这一行、搜索命中落在说明里时展开全文；只截显示，读屏仍读全文 */
+.setting-row > .hnt {
+  display: -webkit-box;
+  -webkit-box-orient: vertical;
+  -webkit-line-clamp: 1;
+  line-clamp: 1;
+  overflow: hidden;
+}
+.setting-row:hover > .hnt,
+.setting-row:focus-within > .hnt,
+.setting-row > .hnt:has(mark) {
+  -webkit-line-clamp: unset;
+  line-clamp: unset;
+}
 .setting-row .ctl {
   margin-left: auto;
   display: flex;
