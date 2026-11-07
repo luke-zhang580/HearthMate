@@ -28,7 +28,7 @@
 //! | `hs/decksLog.ts` 被 tracker 用到的那一面 | [`decks_impl`] | `impl DecksSource for DecksLogParser` |
 //! | `deckstring.ts` 被 tracker 用到的那一面 | [`deckstring_impl`] | `impl DeckstringCodec for HmDeckstring` |
 //!
-//! ## [`rules_api::RulesProvider`] 方法表（18 项；逐 TS 调用点的完整对照见该模块文档）
+//! ## [`rules_api::RulesProvider`] 方法表（逐 TS 调用点的完整对照见该模块文档）
 //!
 //! | 方法 | TS 导出 |
 //! | --- | --- |
@@ -39,7 +39,7 @@
 //! | `secret_source_eliminations` | `hs/secrets.ts:352 secretSourceEliminations` |
 //! | `secret_trigger_info` | `hs/secrets.ts:278 secretTriggerInfo` |
 //! | `player_counter_tag` | `hs/specialCounters.ts:328 PLAYER_COUNTER_TAGS` |
-//! | `counter_table_contains` | 43 张 `counterTable(...)`（枚举见 `rules_api::CounterTable`） |
+//! | `counter_table_contains` | 各张 `counterTable(...)`（枚举见 `rules_api::CounterTable`） |
 //! | `libram_reduction_on_play` / `_on_death` | `LIBRAM_REDUCTION_ON_PLAY` / `_ON_DEATH` |
 //! | `pool_kind_of` | `hs/poolRules.ts:58 poolKindOf` |
 //! | 默认实现 `ids_touch_counter` / `count_played_against` / `count_died_against` / `libram_reduction_total` | `hs/specialCounters.ts` 的同名四件 |
@@ -51,7 +51,7 @@
 //! [`related`] 与 [`pools`] 直接调 `crate::rules::{pools, gen_pool, deck_affect}`
 //! 的同名自由函数。
 //!
-//! ## [`bg_api::BgOps`] 方法表（19 项；逐 TS 调用点见该模块文档）
+//! ## [`bg_api::BgOps`] 方法表（逐 TS 调用点见该模块文档）
 //!
 //! | 分组 | 方法 |
 //! | --- | --- |
@@ -94,22 +94,21 @@
 //!    [`Tracker::session_vm`] 收一组 [`match_::SessionMatchRow`]，时钟与时区仍走注入点。
 //! 8. **战绩重试队列 / spill 不在这里**（见上 2）：`Tracker::on_match` 投出去即结束。
 //!
-//! ## 金标：全集 421/421（无掩码）
+//! ## 金标：全集严格比对（无掩码）
 //!
 //! 早期的规则表与战棋是空实现（`NoRules` / `NoBg`），依赖它们的 VM 字段当时从
-//! `crates/hm-golden/tests/tracker_vm.rs` 的严格比对中剔除，结果是「掩码外 413/413、
-//! 掩码内 25/421」。接缝接上之后**六处掩码与两个免检桶全部撤除**，
-//! 十一个 VM 键逐字段严格比对，**421/421（100%）**：
+//! `crates/hm-golden/tests/tracker_vm.rs` 的严格比对中剔除。接缝接上之后**掩码与免检桶全部撤除**，
+//! 每份金标的 VM 键都逐字段严格比对：
 //!
 //! | 原掩码 / 免检桶 | 解掩方式 |
 //! | --- | --- |
 //! | `bg` / `bgPool` 整键、战棋局的 `opp` 与 `counters.opp*` | `crate::tracker::bg_impl` |
 //! | `secrets.candidates` | `crate::tracker::rules_impl` |
-//! | `counters` 的 81 个 `*Synergy` 与 54 组规则表 / 玩家标签计数 | 同上（外加一处 `false` 不得写成缺省的修复） |
-//! | 分块归属未知（7 个 case） | 按 `meta.chunks[].lines` 切 `input.log`，逐批「行 → `PowerLogParser` → Tracker」 |
-//! | 输入未完整导出（1 个 case） | 导出器补 `meta.inputs`，重放器按它喂 Decks.log（Arena.log 不进 Tracker） |
+//! | `counters` 的 `*Synergy` 与规则表 / 玩家标签计数 | 同上（外加一处 `false` 不得写成缺省的修复） |
+//! | 分块归属未知的金标 | 按 `meta.chunks[].lines` 切 `input.log`，逐批「行 → `PowerLogParser` → Tracker」 |
+//! | 输入未完整导出的金标 | 导出器补 `meta.inputs`，重放器按它喂 Decks.log（Arena.log 不进 Tracker） |
 //!
-//! 只剩 `BgVM` 的 `sim*` 一条**契约差异**（战斗模拟不移植，`rust/00` §0 第 1 条），两侧一起剔除。
+//! `BgVM` 已没有 `sim*` 字段（战斗模拟不移植，`rust/00` §0 第 1 条），比对也不再为它特判。
 //!
 //! ## 给宿主（hm-app）的接线清单
 //!
@@ -389,7 +388,7 @@ pub struct Tracker {
     pub on_match: Box<dyn FnMut(MatchRecord, bool) + Send>,
     /// TS `clearAfterGame` 里的 `this.power.reset()`（解析器实体表清空）。
     ///
-    /// 解析器不归 [`Tracker`] 所有（见本模块头「已知语义差异」第 7 条），
+    /// 解析器不归 [`Tracker`] 所有（见本模块头「已知语义差异」第 6 条），
     /// 清空动作因此走回调；默认空操作。宿主接法见 [`Tracker::with_power_reset`]。
     pub on_power_reset: Box<dyn FnMut() + Send>,
 
@@ -774,7 +773,7 @@ impl Tracker {
     /// 对局结束后的完整回收（TS `clearAfterGame`）。
     ///
     /// 解析器不归本结构所有，`this.power.reset()` 因此走
-    /// [`Tracker::on_power_reset`] 回调（见本模块头第 7 条）。
+    /// [`Tracker::on_power_reset`] 回调（见本模块头第 6 条）。
     /// 顺序与 TS 一致：先 `resetAfterGame()`，再 `power.reset()`，最后按 reason 丢快照。
     fn clear_after_game(&mut self, reason: ClearReason) {
         self.synthesized_bind = false;

@@ -964,7 +964,7 @@ fn kindred_text(races: Option<&[String]>, schools: Option<&[String]>) -> UiText 
 /// 一枚徽章（TS `counterBadge` + `applyCounterTone` + `counterTipText`）。
 fn badge(id: SpecialCounterId, side: CounterSide, spec: Spec, visible: bool) -> CounterBadgeVM {
     let label = UiText::key(format!("counter.{}", id.as_str()));
-    // 悬停详情 = `counterBadgeTitle(label, value, tOr('counterTip.<id>', ''))`：`标签 · 数值\n解释`。57 个 id 两份
+    // 悬停详情 = `counterBadgeTitle(label, value, tOr('counterTip.<id>', ''))`：`标签 · 数值\n解释`。每个 id 两份
     // 字典都有解释文案；万一缺键，解释段渲染成空串（TS 那时连换行一起省掉，这里会剩一个结尾换行）
     let tip = UiText::join(
         vec![
@@ -1154,7 +1154,7 @@ mod tests {
             self
         }
 
-        /// 全部 57 项两侧都设 Always（数值格式用例：不受 Auto 影响）。
+        /// 全部计数器两侧都设 Always（数值格式用例：不受 Auto 影响）。
         fn all_always(mut self) -> Self {
             for id in SPECIAL_COUNTER_IDS {
                 self = self.mode(id, CounterVis::Always, CounterVis::Always);

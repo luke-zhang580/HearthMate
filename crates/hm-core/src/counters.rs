@@ -50,7 +50,7 @@ pub fn should_show_counter(mode: CounterVis, auto: bool) -> bool {
 }
 
 /// 计数器所属小节的徽章色调（TS `SPECIAL_COUNTER_TONE`；与悬浮层 `COUNTER_SPECS` 的 `tone` 逐项一致，`game` ≡ `match`）：
-/// 按设置页小节表 `counters_ui::counter_section` 一一映射，不另抄一份 57 项的表（设置页五小节 = 悬浮层徽章分组）。
+/// 按设置页小节表 `counters_ui::counter_section` 一一映射，不另抄一份全量计数器的表（设置页五小节 = 悬浮层徽章分组）。
 #[must_use]
 pub fn counter_tone(id: SpecialCounterId) -> CounterBadgeTone {
     match counter_section(id) {
@@ -326,7 +326,7 @@ mod tests {
         assert_eq!(got, want);
     }
 
-    /// NEW-r10-frames-02 / B-09（r13）：悬浮层徽章与设置页读的「侧可显」「小节分组」是同一份——57 项 × 两侧逐格对拍
+    /// NEW-r10-frames-02 / B-09（r13）：悬浮层徽章与设置页读的「侧可显」「小节分组」是同一份——全部计数器 × 两侧逐格对拍
     /// 徽章路径（本模块）与设置页路径（`hm_core::counters_ui`，`hm-ui` 设置页与 `set-ui-mode` 用），徽章色调的线上字面量
     /// 等于设置页小节的 `data-counter-tone`。哪天有人在这里另抄一份表又改了一边，这条先红（C-22 当年修过的同类分叉）。
     #[test]

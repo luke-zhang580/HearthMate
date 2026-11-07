@@ -1002,8 +1002,8 @@ impl Tracker {
     /// 把两侧协同标志写进 VM，返回 `(我方 ceaseless, 对手 ceaseless)`。
     ///
     /// TS 里 `mySynergyMemo` / `oppSynergyMemo` 按「卡组版本签名 + 首卡对象引用」
-    /// 记忆化（C-05）。Rust 侧 `counters_vm` 取 `&self`，且 86 个布尔的计算是
-    /// O(卡组大小)×43 张表的**查表**而非扫描（[`super::rules_api::RulesProvider`]
+    /// 记忆化（C-05）。Rust 侧 `counters_vm` 取 `&self`，且协同布尔的计算是
+    /// O(卡组大小 × 表数) 的**查表**而非扫描（[`super::rules_api::RulesProvider`]
     /// 内部自带索引），不再需要这层缓存；语义完全一致。
     fn apply_synergies(&self, vm: &mut CountersVM) -> (bool, bool) {
         let r = &*self.rules;

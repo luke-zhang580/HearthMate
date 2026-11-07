@@ -599,7 +599,7 @@ impl SpecialCounterTables {
     }
 }
 
-/// 为 51 张白名单生成 snake_case 访问器（名字与 TS 导出常量一一对应）。
+/// 为每张白名单生成 snake_case 访问器（名字与 TS 导出常量一一对应）。
 macro_rules! counter_tables {
     ($($(#[$doc:meta])* $method:ident => $key:literal,)*) => {
         impl SpecialCounterTables {
