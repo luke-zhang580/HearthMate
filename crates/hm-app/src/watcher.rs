@@ -606,6 +606,10 @@ pub struct LogWatcher {
     verified_store_key: Option<String>,
     saved_receipt: SavedReceipt,
     save_log: SaveLog,
+    /// 本会话里 Power.log 在对局进行中被截断的次数（每次丢一局；换会话清零）。
+    truncated_games: u32,
+    /// 「对局中被截断」的告警还挂着：下一局开局或换会话时撤下，次数不清。
+    truncated_alert: bool,
 }
 
 impl Default for LogWatcher {
@@ -642,6 +646,8 @@ impl LogWatcher {
             verified_store_key: None,
             saved_receipt: SavedReceipt::default(),
             save_log: SaveLog::default(),
+            truncated_games: 0,
+            truncated_alert: false,
         }
     }
 
@@ -691,6 +697,12 @@ impl LogWatcher {
                 ));
             }
         }
+        if self.truncated_alert {
+            parts.push(format!(
+                "{}: truncated mid-game ×{}, game not recorded",
+                WATCHED_FILES[POWER], self.truncated_games
+            ));
+        }
         (!parts.is_empty()).then(|| parts.join("; "))
     }
 
@@ -719,6 +731,14 @@ impl LogWatcher {
                     detail: t.last_error.clone(),
                 });
             }
+        }
+        if self.truncated_alert {
+            out.push(IngestIssue {
+                kind: IngestIssueKind::TruncatedMidGame,
+                n: i64::from(self.truncated_games),
+                file: Some(WATCHED_FILES[POWER].to_string()),
+                detail: None,
+            });
         }
         out
     }
@@ -826,6 +846,8 @@ impl LogWatcher {
         self.undelivered = false;
         self.game = CheckpointGame::default();
         self.verified_store_key = None;
+        self.truncated_games = 0;
+        self.truncated_alert = false;
         self.last_growth_at = crate::logging::now_ms();
 
         let power_anchor = std::fs::metadata(dir.join("Power.log"))
@@ -906,7 +928,21 @@ impl LogWatcher {
         let grew = tails.iter().any(TailState::grew);
         let [pa, la, da] = [POWER, LOADING, DECKS].map(|i| tails[i].anchor_ms);
         let truncated = resets.any();
+        // 引擎事实是上一拍投递之后的：本拍的截断还没交给引擎
+        let game_running = engine_game_running(app);
+        if self.truncated_alert && game_running {
+            self.truncated_alert = false;
+        }
         if resets.power {
+            // 新文件里是这一局的后半段、没有 CREATE_GAME，重置之后这一局接不上
+            if game_running {
+                self.truncated_games += 1;
+                self.truncated_alert = true;
+                tracing::warn!(
+                    "[watcher] Power.log 在对局进行中被截断：这一局无法记录（本会话第 {} 局）",
+                    self.truncated_games
+                );
+            }
             // 重开的 Power.log 从头读：旧内容的断点、未投递记账与存储确认一并作废
             self.checkpoint = None;
             self.replay_floor = Some(0);
@@ -2189,6 +2225,14 @@ async fn scan_power_rollbacks<R: std::io::Read + std::io::Seek>(
 fn ingest<R: Runtime>(app: &AppHandle<R>, input: LogInput) -> Ingested {
     app.try_state::<AppContext>()
         .map_or_else(Ingested::default, |ctx| ctx.engine().ingest(input))
+}
+
+/// 引擎发布的事实里有一局在进行、还没有结果（未装配时为否）。
+fn engine_game_running<R: Runtime>(app: &AppHandle<R>) -> bool {
+    app.try_state::<AppContext>().is_some_and(|ctx| {
+        let facts = ctx.engine().facts();
+        facts.in_game && !facts.game_has_result
+    })
 }
 
 fn ctx_set_logs_dir<R: Runtime>(app: &AppHandle<R>, dir: Option<String>) {

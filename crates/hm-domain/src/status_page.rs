@@ -1021,7 +1021,7 @@ fn catchup_line(hs: &HsVM) -> Option<Line> {
     ))
 }
 
-/// 一条日志摄入故障（`ui/hostIssues.ts` 的 `ingestIssueText`）：六句都带计数，走复数。
+/// 一条日志摄入故障（`ui/hostIssues.ts` 的 `ingestIssueText`）：七句都带计数，走复数。
 /// 每个分支都以字面键调 `UiText::plural`：i18n 审计按调用点认 `<键>.one` 等复数变体（r15b NEW-ci-03）。
 fn ingest_issue_text(issue: &IngestIssue) -> UiText {
     let n = issue.n;
@@ -1033,6 +1033,9 @@ fn ingest_issue_text(issue: &IngestIssue) -> UiText {
         IngestIssueKind::PowerSilent => UiText::plural("status.ingest.powerSilent", n, file),
         IngestIssueKind::ArenaDropped => UiText::plural("status.ingest.arenaDropped", n, file),
         IngestIssueKind::LinesSkipped => UiText::plural("status.ingest.linesSkipped", n, file),
+        IngestIssueKind::TruncatedMidGame => {
+            UiText::plural("status.ingest.truncatedMidGame", n, file)
+        }
     }
 }
 
@@ -3005,6 +3008,31 @@ mod tests {
         );
         fx.hs.log_ingest_error = None;
         assert!(fx.row("st-ingest").is_none(), "问题消失后行收起");
+    }
+
+    /// C10c：Power.log 在对局中被截断，状态页按局数说一句事实。
+    #[test]
+    fn truncated_mid_game_is_stated_with_the_game_count() {
+        let mut fx = Fx::healthy();
+        let issue = |n| IngestIssue {
+            kind: IngestIssueKind::TruncatedMidGame,
+            n,
+            file: Some("Power.log".into()),
+            detail: None,
+        };
+        fx.hs.log_ingest_issues = Some(vec![issue(1)]);
+        fx.hs.log_ingest_error = Some("Power.log: truncated mid-game ×1, game not recorded".into());
+        let row = fx.row("st-ingest").expect("露出");
+        assert_eq!(
+            render(&row.text),
+            "status.logIngestError|err=status.ingest.truncatedMidGame|n=1,file=Power.log"
+        );
+        assert_eq!(row.tone, StatusTone::Err);
+        let text = ingest_issue_text(&issue(2));
+        assert_eq!(
+            render(&text),
+            "status.ingest.truncatedMidGame|n=2,file=Power.log"
+        );
     }
 
     /// statusHostIssuesDom「IR-E-08：状态页报全部失败并深链到第一个失败的行」+「IR2-J-12：本应用内重复的另说」。

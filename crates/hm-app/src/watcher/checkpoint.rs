@@ -1244,6 +1244,129 @@ mod tests {
         assert!(root.path().join("user").join(FILE_NAME).exists());
     }
 
+    fn truncated_mid_game(watcher: &LogWatcher) -> Vec<hm_core::types::IngestIssue> {
+        watcher
+            .ingest_issues()
+            .into_iter()
+            .filter(|i| i.kind == hm_core::types::IngestIssueKind::TruncatedMidGame)
+            .collect()
+    }
+
+    /// C10c：Power.log 在对局进行中被截断，新文件里是同一局的后半段、没有开局，这一局记不下来：
+    /// 告警带本会话的局数；对局之间的截断不加；下一局开局撤下告警（局数不清），换会话清零。
+    #[test]
+    fn truncation_mid_game_is_reported_until_the_next_game() {
+        let lines = real_arena_lines();
+        let mid = lines
+            .iter()
+            .position(|l| {
+                l.starts_with("D 21:39:") && l.contains("GameState.DebugPrintPower() - BLOCK_START")
+            })
+            .unwrap();
+        let root = tempfile::tempdir().unwrap();
+        let install = root.path().join("hs");
+        let session = install.join("Logs").join("Hearthstone_2026_09_10_21_30_00");
+        std::fs::create_dir_all(&session).unwrap();
+        let user = root.path().join("user");
+        std::fs::create_dir_all(&user).unwrap();
+        let log = session.join("Power.log");
+        let before = joined(&lines[..mid]);
+        std::fs::write(&log, &before).unwrap();
+        let app = app_at(&user, &install);
+        let in_game = || app.state::<AppContext>().engine().facts().in_game;
+        let mut watcher = LogWatcher::new();
+        catch_up(&mut watcher, app.handle());
+        let tick = |w: &mut LogWatcher| tauri::async_runtime::block_on(w.tick(app.handle()));
+        assert!(in_game(), "夹具：对局进行中");
+        assert!(truncated_mid_game(&watcher).is_empty());
+
+        let rest = joined(&lines[mid..mid + 200]);
+        assert!(rest.len() < before.len(), "夹具：新文件更短，按截断处理");
+        std::fs::write(&log, &rest).unwrap();
+        tick(&mut watcher);
+        let issues = truncated_mid_game(&watcher);
+        assert_eq!(issues.len(), 1, "对局中截断要报");
+        assert_eq!(issues[0].n, 1);
+        assert_eq!(issues[0].file.as_deref(), Some("Power.log"));
+        assert!(watcher
+            .ingest_error()
+            .is_some_and(|e| e.contains("truncated mid-game")));
+        assert!(!in_game(), "重置后这一局接不上");
+        tick(&mut watcher);
+        assert_eq!(truncated_mid_game(&watcher).len(), 1, "没有新局时一直挂着");
+
+        // 对局之间再截断一次：不丢局，不加次数
+        std::fs::write(
+            &log,
+            "D 21:45:00.0000000 GameState.DebugPrintOptions() - id=1\n",
+        )
+        .unwrap();
+        tick(&mut watcher);
+        assert_eq!(truncated_mid_game(&watcher)[0].n, 1, "对局之间的截断不算");
+
+        // 下一局开局：下一拍撤下，局数保留
+        append(&log, &joined(&lines[..400]));
+        tick(&mut watcher);
+        assert!(in_game(), "夹具：新局已开");
+        tick(&mut watcher);
+        assert!(truncated_mid_game(&watcher).is_empty(), "下一局开局撤下");
+        assert!(watcher.ingest_error().is_none());
+
+        // 这一局里又被截断：局数累计
+        std::fs::write(
+            &log,
+            "D 21:51:00.0000000 GameState.DebugPrintOptions() - id=2\n",
+        )
+        .unwrap();
+        tick(&mut watcher);
+        assert_eq!(truncated_mid_game(&watcher)[0].n, 2, "本会话第二局");
+
+        // 换会话：清零
+        let next = session.with_file_name("Hearthstone_2026_09_10_22_00_00");
+        std::fs::create_dir_all(&next).unwrap();
+        std::fs::write(
+            next.join("Power.log"),
+            "D 22:00:01.0000000 GameState.DebugPrintOptions() - id=1\n",
+        )
+        .unwrap();
+        catch_up(&mut watcher, app.handle());
+        assert!(truncated_mid_game(&watcher).is_empty(), "换会话撤下");
+        assert_eq!(watcher.truncated_games, 0);
+    }
+
+    /// C10c：上一局已经打完，截断时没有进行中的对局，不丢局，不报。
+    #[test]
+    fn truncation_between_games_is_not_reported() {
+        let root = tempfile::tempdir().unwrap();
+        let install = root.path().join("hs");
+        let session = install.join("Logs").join("Hearthstone_2026_09_10_21_30_00");
+        std::fs::create_dir_all(&session).unwrap();
+        let user = root.path().join("user");
+        std::fs::create_dir_all(&user).unwrap();
+        let log = session.join("Power.log");
+        std::fs::write(&log, joined(&real_arena_lines())).unwrap();
+        let app = app_at(&user, &install);
+        let mut watcher = LogWatcher::new();
+        catch_up(&mut watcher, app.handle());
+        let facts = app.state::<AppContext>().engine().facts();
+        assert!(
+            !facts.in_game || facts.game_has_result,
+            "夹具：上一局已结束"
+        );
+        std::fs::write(
+            &log,
+            "D 22:00:00.0000000 GameState.DebugPrintOptions() - id=1\n",
+        )
+        .unwrap();
+        tauri::async_runtime::block_on(watcher.tick(app.handle()));
+        assert!(
+            watcher.power_tail().is_some_and(|t| t.truncated),
+            "夹具：已按截断从头读"
+        );
+        assert!(truncated_mid_game(&watcher).is_empty());
+        assert!(watcher.ingest_error().is_none());
+    }
+
     /// Power.log 被截断（炉石重开同名文件）：旧内容的片段写盘失败同样补不回，不能拦住新内容的断点。
     #[test]
     fn snippet_failure_before_a_power_truncation_does_not_block_the_new_content() {

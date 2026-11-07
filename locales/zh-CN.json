@@ -2063,6 +2063,8 @@
   "status.ingest.arenaDropped.one": "竞技场事件积压，已丢弃 {n} 条最旧事件",
   "status.ingest.linesSkipped": "{file} 有 {n} 行损坏日志反复导致解析出错，已跳过这些行",
   "status.ingest.linesSkipped.one": "{file} 有 {n} 行损坏日志反复导致解析出错，已跳过这一行",
+  "status.ingest.truncatedMidGame": "{file} 在对局中被截断，本会话共 {n} 局无法记录",
+  "status.ingest.truncatedMidGame.one": "{file} 在对局中被截断，这一局无法记录",
   "status.ingest.unknown": "日志读取异常（悬停查看诊断）",
   "settings.counterTone.summary": "{tone}（{total}）",
   "settings.counterTone.summaryChanged": "{tone}（{total}）· 已改动 {n} 项",
