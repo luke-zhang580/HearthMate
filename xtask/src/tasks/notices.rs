@@ -144,6 +144,30 @@ const WEBVIEW2_SDK_VERSION: &str = "1.0.3650.58";
 const WEBVIEW2_LICENSE_SHA256: &str =
     "0af8f1b807512aae39c2ac1aa4d0cae65cabecb6fd554b8439a5162a0d6eca55";
 
+/// 安装器自身组件的许可证原文：cargo tauri build 按 tauri-cli 的版本下载的 NSIS / WiX 发布包里的那份
+/// （scripts/licenses 下按 LF 换行保存）。升级 tauri-cli 时核对 [`NSIS_HEAD`] / [`WIX_HEAD`] 里的版本，
+/// 连同文件与校验和一起换。
+const NSIS_COPYING: &str = "NSIS-3.11-COPYING.txt";
+const NSIS_COPYING_SHA256: &str =
+    "dc0f74a312c08ffc900548a67ae9a3670ed28ad25a3afda1fe0504da16f89361";
+const WIX_LICENSE: &str = "WiX-3.14.1-LICENSE.txt";
+const WIX_LICENSE_SHA256: &str = "dfdf2048787635215a6baf3b9d461dee89a2904d246787258a44f072a98d4786";
+
+/// Tauri NSIS 插件 nsis_tauri_utils v0.5.3 发布提交根目录的两份许可证（MIT or Apache-2.0）。升级 tauri-cli 时
+/// 核对 [`TAURI_NSIS_HEAD`] 里的插件版本与提交，连同文件与校验和一起换。
+const NSIS_TAURI_UTILS_MIT: &str = "nsis_tauri_utils-13d9edd2-LICENSE_MIT";
+const NSIS_TAURI_UTILS_MIT_SHA256: &str =
+    "1c1020fa10a6bf318717e82c911bcc54ebdfb9bb280460ae332bcb2f82f57fbe";
+const NSIS_TAURI_UTILS_APACHE: &str = "nsis_tauri_utils-13d9edd2-LICENSE_APACHE-2.0";
+const NSIS_TAURI_UTILS_APACHE_SHA256: &str =
+    "0d542e0c8804e39aa7f37eb00da5a762149dc682d7829451287e11b938e94594";
+
+/// WebView2 Evergreen 引导程序的许可条款（开发者 / Evergreen 版，取自开发者下载页的许可端点、去掉 HTML 标签；
+/// 原文是不带换行的一整行，写进声明时按词折行）。微软改条款时连同 [`BOOTSTRAPPER_HEAD`] 的取数日期一起换。
+const WEBVIEW2_BOOTSTRAPPER_EULA: &str = "webview2-runtime-license-evergreen-en-us.txt";
+const WEBVIEW2_BOOTSTRAPPER_EULA_SHA256: &str =
+    "85ef99b4c63a7c91177fa7a425699151f9d3c18fab263c92ff44e64c5a4d9c08";
+
 pub fn run(args: &[String]) -> crate::Result<ExitCode> {
     let root = node::repo_root()?;
     let checks = Checks::new()?;
@@ -889,23 +913,70 @@ fn prose_problem(notices: &str, components: &str) -> Option<String> {
     })
 }
 
-/// 不以 crate 形式进依赖图、但代码或算法来自第三方、或以预编译二进制静态链接的组件。
-fn non_crate_notices(root: &Path) -> crate::Result<String> {
-    let file = format!("Microsoft.Web.WebView2-{WEBVIEW2_SDK_VERSION}-LICENSE.txt");
+/// scripts/licenses 下逐字节保存的许可证原文（按 LF 换行算 SHA-256），校验和不符即报错。
+fn pinned_license(root: &Path, file: &str, sha256: &str) -> crate::Result<String> {
     let license =
-        node::read_text(&root.join("scripts").join("licenses").join(&file))?.replace("\r\n", "\n");
+        node::read_text(&root.join("scripts").join("licenses").join(file))?.replace("\r\n", "\n");
     let digest = node::sha256_hex(license.as_bytes());
-    if digest != WEBVIEW2_LICENSE_SHA256 {
+    if digest != sha256 {
         return Err(format!(
-            "{file} 的 SHA-256 是 {digest}，不是 NuGet 包原文的 {WEBVIEW2_LICENSE_SHA256}\
+            "{file} 的 SHA-256 是 {digest}，不是发布包原文的 {sha256}\
              （许可证原文不得手改；换版本时连同常量一起换）"
         )
         .into());
     }
+    Ok(license)
+}
+
+/// 按词折行：只把词间空白换成单个空格或换行，词与词序不变；每行不超过 `width` 个字符（单词本身更长时独占一行）。
+fn wrap_words(text: &str, width: usize) -> String {
+    let mut lines: Vec<String> = Vec::new();
+    let mut line = String::new();
+    for word in text.split_whitespace() {
+        if !line.is_empty() && line.chars().count() + 1 + word.chars().count() > width {
+            lines.push(std::mem::take(&mut line));
+        }
+        if !line.is_empty() {
+            line.push(' ');
+        }
+        line.push_str(word);
+    }
+    if !line.is_empty() {
+        lines.push(line);
+    }
+    lines.join("\n")
+}
+
+/// 不以 crate 形式进依赖图、但代码或算法来自第三方、以预编译二进制静态链接，或随安装器分发的组件。
+fn non_crate_notices(root: &Path) -> crate::Result<String> {
+    let webview2 = pinned_license(
+        root,
+        &format!("Microsoft.Web.WebView2-{WEBVIEW2_SDK_VERSION}-LICENSE.txt"),
+        WEBVIEW2_LICENSE_SHA256,
+    )?;
+    let nsis = pinned_license(root, NSIS_COPYING, NSIS_COPYING_SHA256)?;
+    let wix = pinned_license(root, WIX_LICENSE, WIX_LICENSE_SHA256)?;
+    let tauri_mit = pinned_license(root, NSIS_TAURI_UTILS_MIT, NSIS_TAURI_UTILS_MIT_SHA256)?;
+    let tauri_apache = pinned_license(
+        root,
+        NSIS_TAURI_UTILS_APACHE,
+        NSIS_TAURI_UTILS_APACHE_SHA256,
+    )?;
+    let eula = pinned_license(
+        root,
+        WEBVIEW2_BOOTSTRAPPER_EULA,
+        WEBVIEW2_BOOTSTRAPPER_EULA_SHA256,
+    )?;
     Ok(format!(
-        "{}{}\n\n",
+        "{}{}\n\n{NSIS_HEAD}{}\n\n{WIX_HEAD}{}\n\n{TAURI_NSIS_HEAD}   [LICENSE_MIT]\n\n{}\n\n   \
+         [LICENSE_APACHE-2.0]\n\n{}\n\n{BOOTSTRAPPER_HEAD}{}\n\n",
         NON_CRATE_HEAD.replace("${WEBVIEW2_SDK_VERSION}", WEBVIEW2_SDK_VERSION),
-        indent3(&license)
+        indent3(&webview2),
+        indent3(&nsis),
+        indent3(&wix),
+        indent3(&tauri_mit),
+        indent3(tauri_apache.trim_start_matches('\n')),
+        indent3(&wrap_words(&eula, 77))
     ))
 }
 
@@ -1119,7 +1190,7 @@ HearthMate 自身的代码以 MIT 许可证发布（见 LICENSE）；卡牌数�
 版权与授权状态见 NOTICE。本文件列出安装包内 hearthmate.exe（Windows
 x86_64-pc-windows-msvc 目标的运行期依赖）及编译期内嵌其中的 hm-ui WebAssembly 界面包
 （主窗与悬浮层两个包，wasm32-unknown-unknown 目标的运行期依赖）所链接的第三方 Rust crate
-及其许可证全文，以及不以 crate 形式引入的组件。
+及其许可证全文，以及不以 crate 形式引入的组件（含安装器自身的组件）。
 
 HearthMate's own code is MIT-licensed (see LICENSE). Copyright and licensing status of
 card data, card images and online data are described in NOTICE. This file lists the
@@ -1127,7 +1198,7 @@ third-party Rust crates linked into hearthmate.exe (runtime dependencies for the
 x86_64-pc-windows-msvc target) and into the hm-ui WebAssembly UI bundles embedded in it
 at compile time (main window and overlay; runtime dependencies for the
 wasm32-unknown-unknown target) with their full license texts, plus components that are
-not pulled in as crates.
+not pulled in as crates (including components of the installers themselves).
 
 Generated by cargo xtask notices (cargo-about); do not edit by hand.
 "#;
@@ -1217,16 +1288,91 @@ Components not pulled in as crates / 非 crate 形式引入的组件
 
 "#;
 
+/// 第 4 项：NSIS 安装包的安装器本体（其后接三格缩进的 COPYING 原文）。
+const NSIS_HEAD: &str = r"4. NSIS (Nullsoft Scriptable Install System) 3.11 — https://nsis.sourceforge.io/
+   cargo tauri build（tauri-cli 2.11.5）出 NSIS 安装包时下载 nsis-3.11
+   （https://github.com/tauri-apps/binary-releases/releases/tag/nsis-3.11）：安装包里带 NSIS 的安装器
+   桩程序（LZMA 压缩模块）与安装脚本用到的 NSIS 自带插件，不进 hearthmate.exe。以下为该版本 COPYING
+   原文。
+   cargo tauri build (tauri-cli 2.11.5) downloads nsis-3.11 to build the NSIS installer, which
+   contains the NSIS installer stub (with the LZMA compression module) and the bundled NSIS
+   plug-ins its script uses; none of it is part of hearthmate.exe. The verbatim COPYING of that
+   release follows.
+
+";
+
+/// 第 5 项：msi 安装包里的 WiX 标准安装界面（其后接三格缩进的 LICENSE.TXT 原文）。
+const WIX_HEAD: &str = r"5. WiX Toolset 3.14.1 — https://wixtoolset.org/
+   cargo tauri build（tauri-cli 2.11.5）用 WiX 3.14.1
+   （https://github.com/wixtoolset/wix3/releases/tag/wix3141rtm，发布页附源码）出 msi 安装包：
+   msi 里带 WiX 标准安装界面 WixUI_InstallDir 的对话框与资源，不进 hearthmate.exe。以下为该版本
+   LICENSE.TXT 原文（Microsoft Reciprocal License）。
+   cargo tauri build (tauri-cli 2.11.5) builds the msi installer with WiX 3.14.1 (release page
+   above, source code included); the msi contains the dialogs and resources of the WiX standard
+   installer UI WixUI_InstallDir; none of it is part of hearthmate.exe. The verbatim LICENSE.TXT
+   of that release (Microsoft Reciprocal License) follows.
+
+";
+
+/// 第 6 项：NSIS 安装包里的 Tauri NSIS 插件（其后接三格缩进的 LICENSE_MIT 与 LICENSE_APACHE-2.0 原文）。
+const TAURI_NSIS_HEAD: &str = r"6. Tauri NSIS plugin nsis_tauri_utils.dll 0.5.3 — https://github.com/tauri-apps/nsis-tauri-utils
+   cargo tauri build（tauri-cli 2.11.5）出 NSIS 安装包时下载 nsis_tauri_utils v0.5.3
+   （https://github.com/tauri-apps/nsis-tauri-utils/releases/tag/nsis_tauri_utils-v0.5.3，标签对应提交
+   13d9edd27b69310e108d6fbd49f90992f8a05390；DLL 34,304 B，SHA-256
+   5ba143b5db4a87d32d6e7802e033330aae56cbceabe0d1e3ba41948385ad4709）：Tauri 的 NSIS 安装脚本调用的插件，
+   随 NSIS 安装包分发，不进 hearthmate.exe。许可为 MIT or Apache-2.0（仓库 Cargo.toml），版权行见
+   LICENSE_MIT。以下依次为该提交根目录 LICENSE_MIT 与 LICENSE_APACHE-2.0 原文。
+   cargo tauri build (tauri-cli 2.11.5) downloads nsis_tauri_utils v0.5.3 (release tag above, commit
+   13d9edd27b69310e108d6fbd49f90992f8a05390; DLL 34,304 B, SHA-256 as above) to build the NSIS
+   installer: a plug-in called by Tauri's NSIS installer script and shipped inside the NSIS
+   installer; none of it is part of hearthmate.exe. Licensed MIT or Apache-2.0 (the repository's
+   Cargo.toml); the copyright line is in LICENSE_MIT. The verbatim LICENSE_MIT and
+   LICENSE_APACHE-2.0 at that commit follow.
+
+";
+
+/// 第 7 项：两种安装包内嵌的 WebView2 Evergreen 引导程序（其后接三格缩进、按词折行的许可条款）。
+const BOOTSTRAPPER_HEAD: &str = r"7. Microsoft Edge WebView2 Runtime — Evergreen Bootstrapper (MicrosoftEdgeWebview2Setup.exe)
+   — https://developer.microsoft.com/en-us/microsoft-edge/webview2/
+   crates/hm-app/tauri.conf.json 设 webviewInstallMode = embedBootstrapper：cargo tauri build
+   （tauri-cli 2.11.5）构建时经 https://go.microsoft.com/fwlink/p/?LinkId=2124703 从微软下载站取当时
+   最新的引导程序（不钉版本），内嵌进 msi 与 NSIS 两种安装包，用于在没有 WebView2 运行时的机器上安装
+   运行时，不进 hearthmate.exe。许可为 Microsoft Software License Terms — Microsoft Edge WebView2
+   Runtime（开发者 / Evergreen 版），其第 2 节 DISTRIBUTABLE CODE 允许随应用分发；分发说明见
+   https://learn.microsoft.com/en-us/microsoft-edge/webview2/concepts/distribution 。微软没有给这份
+   条款固定网址；以下为 2026-11-07 从开发者下载页的许可端点
+   https://developer.microsoft.com/microsoft-edge/api/eula/webview2?locale=en-us 取得的英文条款
+   （evergreenHtml 字段去掉 HTML 标签后的纯文本，原为一整行，这里只按词折行，文字未改）。
+   crates/hm-app/tauri.conf.json sets webviewInstallMode = embedBootstrapper: at build time
+   cargo tauri build (tauri-cli 2.11.5) fetches the then-current bootstrapper from Microsoft's
+   download site via the link above (not version-pinned) and embeds it in both the msi and the
+   NSIS installer, to install the WebView2 Runtime on machines that lack it; it is not part of
+   hearthmate.exe. Licensed under the Microsoft Software License Terms — Microsoft Edge WebView2
+   Runtime (developer / Evergreen edition), whose section 2 (DISTRIBUTABLE CODE) allows
+   distribution with applications; see the distribution guide above. Microsoft publishes these
+   terms at no fixed URL; the English terms below were retrieved on 2026-11-07 from the license
+   endpoint of the developer download page (above): the evergreenHtml field as plain text with
+   the HTML tags removed, originally a single line, word-wrapped here with the text unchanged.
+
+";
+
 #[cfg(test)]
 mod tests {
+    use std::collections::BTreeSet;
+
+    use regex::Regex;
+
     use super::{
         artifact_section, cargo_about_version_problem, cfg_tokens, crate_entry, license_group_head,
-        listed_crates, lock_hash, lock_sync_problems, note_missing_upstream_notices,
-        notices_problems, prose_problem, runtime_closure, target_cfg_matches,
-        trim_source_header_licenses, Checks, ARTIFACTS, CARGO_ABOUT_VERSION, HEADER_HEAD,
-        MIT_TEMPLATE_COPYRIGHT, MSVC, NO_UPSTREAM_NOTICE_NOTE, WASM32,
+        listed_crates, lock_hash, lock_sync_problems, non_crate_notices,
+        note_missing_upstream_notices, notices_problems, pinned_license, prose_problem,
+        runtime_closure, target_cfg_matches, trim_source_header_licenses, wrap_words, Checks,
+        ARTIFACTS, CARGO_ABOUT_VERSION, HEADER_HEAD, MIT_TEMPLATE_COPYRIGHT, MSVC,
+        NO_UPSTREAM_NOTICE_NOTE, WASM32, WEBVIEW2_BOOTSTRAPPER_EULA,
+        WEBVIEW2_BOOTSTRAPPER_EULA_SHA256,
     };
     use crate::jscompat::json::{self, JsValue};
+    use crate::jscompat::node;
 
     #[test]
     fn lock_hash_only_counts_external_packages() {
@@ -1665,5 +1811,78 @@ mod tests {
         let edited_header = good.replacen("HearthMate's own code", "Our code", 1);
         assert!(prose_problem(&edited_header, components).is_some());
         assert!(prose_problem(&good, "1. y — https://example.com/y\n").is_some());
+    }
+
+    /// 安装器自身的组件（NSIS 安装器本体、msi 里的 WiX 安装界面、Tauri NSIS 插件、WebView2 引导程序）列在非 crate
+    /// 组件里并附许可证原文；说明里写的 tauri-cli 版本等于工作流里装的那一版：下载哪一版 NSIS / WiX / 插件、从哪取
+    /// 引导程序由 tauri-cli 决定，升级 tauri-cli 时这条用例红，提醒重核这几项的版本与原文。
+    #[test]
+    fn installer_components_follow_the_pinned_tauri_cli() {
+        let root = node::repo_root().unwrap();
+        let text = non_crate_notices(&root).unwrap();
+        let items = [
+            (
+                "4. NSIS (Nullsoft Scriptable Install System) 3.11 — ",
+                "   COPYRIGHT\n   ---------\n",
+            ),
+            (
+                "5. WiX Toolset 3.14.1 — ",
+                "   Copyright (c) .NET Foundation and contributors.\n",
+            ),
+            (
+                "6. Tauri NSIS plugin nsis_tauri_utils.dll 0.5.3 — ",
+                "   Copyright (c) 2019 - 2022 Tauri Programme within The Commons Conservancy\n",
+            ),
+            (
+                "7. Microsoft Edge WebView2 Runtime — Evergreen Bootstrapper ",
+                "   MICROSOFT SOFTWARE LICENSE TERMS MICROSOFT EDGE WEBVIEW2 RUNTIME",
+            ),
+        ];
+        for (heading, license_start) in items {
+            assert!(text.contains(heading), "缺「{heading}」");
+            assert!(text.contains(license_start), "缺「{license_start}」");
+        }
+        let apache = Regex::new(r"\n   \[LICENSE_APACHE-2\.0\]\n\n {4,}Apache License\n").unwrap();
+        assert!(apache.is_match(&text), "缺 LICENSE_APACHE-2.0 原文");
+        let pin = Regex::new(r"cargo install tauri-cli --version (\S+) --locked").unwrap();
+        let mut versions = BTreeSet::new();
+        for workflow in ["rust.yml", "release.yml"] {
+            let path = root.join(".github").join("workflows").join(workflow);
+            let yml = node::read_text(&path).unwrap();
+            versions.extend(pin.captures_iter(&yml).map(|c| c[1].to_string()));
+        }
+        let versions: Vec<String> = versions.into_iter().collect();
+        assert_eq!(versions.len(), 1, "{versions:?}");
+        let cli = &versions[0];
+        let mentions = text.matches(&format!("（tauri-cli {cli}）")).count()
+            + text.matches(&format!("(tauri-cli {cli})")).count();
+        assert_eq!(
+            mentions,
+            2 * items.len(),
+            "安装器各项（中英各一处）应写工作流里的 tauri-cli {cli}：升级 tauri-cli 后先核对它下载的 \
+             NSIS / WiX / 插件版本、引导程序来源与许可证原文，再改各项说明"
+        );
+    }
+
+    /// 引导程序条款原文是一整行：写进声明时按词折行，词与词序不变、每行不超过 80 列（含三格缩进），
+    /// 比这还长的单个词（条款里的长网址）独占一行。
+    #[test]
+    fn bootstrapper_terms_are_wrapped_without_changing_words() {
+        let root = node::repo_root().unwrap();
+        let eula = pinned_license(
+            &root,
+            WEBVIEW2_BOOTSTRAPPER_EULA,
+            WEBVIEW2_BOOTSTRAPPER_EULA_SHA256,
+        )
+        .unwrap();
+        assert_eq!(eula.lines().count(), 1);
+        let wrapped = wrap_words(&eula, 77);
+        assert!(wrapped.lines().count() > 200);
+        assert!(wrapped
+            .lines()
+            .all(|l| l.chars().count() <= 77 || !l.contains(' ')));
+        assert!(wrapped.split_whitespace().eq(eula.split_whitespace()));
+        assert_eq!(wrap_words(" a  bb\tccc ", 4), "a bb\nccc");
+        assert_eq!(wrap_words("abcdef gh", 4), "abcdef\ngh");
     }
 }
