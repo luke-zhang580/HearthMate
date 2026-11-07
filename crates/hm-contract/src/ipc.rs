@@ -1449,8 +1449,9 @@ pub enum ArenaModeSetResult {
 }
 
 ipc_contract! {
-    /// `backup-data` 的回包：成功 `{ ok: true, copied, path }`（超限 / 自动清理过时追加 `overCap` / `pruned`）；
-    /// 失败 `{ ok: false, copied: [], error: "write" }`。越权是不带 `copied` 的 `{ ok: false, error: "forbidden" }`，走 [`IpcReply::Failed`]。
+    /// `backup-data` 的回包：成功 `{ ok: true, copied, path }`（超限 / 自动清理过时追加 `overCap` / `pruned`，整树里有
+    /// 没跟随的链接时追加 `skippedLinks`）；失败 `{ ok: false, copied: [], error: "write" }`。越权是不带 `copied` 的
+    /// `{ ok: false, error: "forbidden" }`，走 [`IpcReply::Failed`]。
     pub struct BackupDataReply {
         pub ok: bool,
         /// 进包的文件（白名单顺序）；失败恒为空数组
@@ -1467,6 +1468,10 @@ ipc_contract! {
         /// 本次备份后被自动清理掉的自动备份个数（手动备份从不自动删）；缺省 0，为 0 时不写出
         #[serde(default, skip_serializing_if = "is_zero_u32")]
         pub pruned: u32,
+        /// 整树（皮肤 / 回放）里没跟随、因而没进包的符号链接与目录联接，POSIX 相对路径（同备份清单的
+        /// `skippedLinks`）。渲染层在「备份完成」里提一句；没有时不写出
+        #[serde(default, skip_serializing_if = "Vec::is_empty")]
+        pub skipped_links: Vec<String>,
     }
 }
 
@@ -1491,6 +1496,7 @@ impl BackupDataReply {
             error: None,
             over_cap: false,
             pruned: 0,
+            skipped_links: Vec::new(),
         }
     }
 
@@ -1499,6 +1505,13 @@ impl BackupDataReply {
     pub fn with_quota(mut self, over_cap: bool, pruned: u32) -> Self {
         self.over_cap = over_cap;
         self.pruned = pruned;
+        self
+    }
+
+    /// 附上整树里没跟随的链接（[`Self::skipped_links`]）。
+    #[must_use]
+    pub fn with_skipped_links(mut self, skipped_links: Vec<String>) -> Self {
+        self.skipped_links = skipped_links;
         self
     }
 
@@ -1512,6 +1525,7 @@ impl BackupDataReply {
             error: Some(error_code.to_string()),
             over_cap: false,
             pruned: 0,
+            skipped_links: Vec::new(),
         }
     }
 }
@@ -2056,6 +2070,15 @@ mod w0_typed_a_tests {
             "越权信封没有 copied，不能读成数据"
         );
         round_trip(&IpcReply::Data(published));
+        // 整树里没跟随的链接接在最后（`skippedLinks`）；没有时不写出，上面两种回包的字节不变
+        let with_links = r#"{"ok":true,"copied":["matches.json"],"path":"/b","skippedLinks":["skins/a","replays/x"]}"#;
+        let back: BackupDataReply = serde_json::from_str(with_links).expect("读回");
+        assert_eq!(s(&back), with_links);
+        assert_eq!(
+            back,
+            BackupDataReply::published("/b".into(), vec!["matches.json".into()])
+                .with_skipped_links(vec!["skins/a".into(), "replays/x".into()])
+        );
 
         // clear-matches
         let cleared = ClearMatchesReply {

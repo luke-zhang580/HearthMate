@@ -253,6 +253,8 @@
   "matches.preserveRealNames": "Keep real names",
   "matches.backup.ok": "Backed up {n} files to {path}",
   "matches.backup.ok.one": "Backed up {n} file to {path}",
+  "matches.backup.skippedLinks": "({n} links were not backed up: {paths}. Backups do not follow symbolic links or junctions)",
+  "matches.backup.skippedLinks.one": "({n} link was not backed up: {paths}. Backups do not follow symbolic links or junctions)",
   "matches.backup.cancel": "Backup cancelled",
   "matches.backup.err": "Backup failed; incomplete temporary data was removed",
   "matches.backup.empty": "Nothing to back up",

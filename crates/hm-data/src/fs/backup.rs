@@ -21,7 +21,8 @@
 //! # 链接（NET-04）
 //!
 //! 符号链接与 junction 一律不跟随（既可越出用户目录，也可形成无限递归）。整树里遇到的链接跳过、
-//! 记日志，发布备份时写进清单的 `skippedLinks`；回放体积统计（[`replays_dir_bytes`]）同口径不计入；
+//! 记日志，发布备份时写进清单的 `skippedLinks`，并随发布结果交回调用方（「备份」按钮的回包据此提示用户，
+//! [`publish_backup_with_links`]）；回放体积统计（[`replays_dir_bytes`]）同口径不计入；
 //! 恢复前安置旧文件（`restore` 的内部目录落包）也走同一套复制，链接不会再让落包失败。
 //! 白名单单文件本身是链接时仍整包拒绝（[`FsError::EscapesUserData`]）：这些文件由应用原子写出，
 //! 是链接说明被人为替换过，宁可失败也不发布缺核心存储的包。
@@ -783,6 +784,17 @@ pub fn latest_pre_clear_backup(user_data: &Path) -> Option<PathBuf> {
         })
 }
 
+/// [`publish_backup_with_links`] 发布出的备份包。
+#[derive(Debug)]
+pub struct PublishedBackup {
+    /// 备份包目录。
+    pub dir: PathBuf,
+    /// 进包的文件：`copy_files` 复制的白名单文件在前，整树文件（POSIX 相对路径）在后。
+    pub copied: Vec<String>,
+    /// 整树里没跟随的链接（POSIX 相对路径），同清单的 `skippedLinks`。
+    pub skipped_links: Vec<String>,
+}
+
 /// 发布一个备份包（TS `backup-data` 的后半段；「备份」按钮与清除前备份共用，F2-13）。
 ///
 /// 暂存目录 `.hearthmate-backup-<pid>-<ms>.tmp` → `copy_files` 复制白名单文件 →
@@ -791,7 +803,7 @@ pub fn latest_pre_clear_backup(user_data: &Path) -> Option<PathBuf> {
 /// 整体改名为 `hearthmate-backup-<stamp><dir_suffix>`。任一步失败清掉暂存目录、返回错误；暂存目录删不掉时
 /// 记日志，由 [`sweep_backup_leftovers`] 补删。
 ///
-/// 返回 `(备份包目录, 复制了哪些文件)`。
+/// 返回备份包目录、复制了哪些文件与整树里跳过的链接（[`PublishedBackup`]）。
 ///
 /// # Errors
 /// 建暂存目录 / 复制 / 读回算摘要 / 写 manifest / 改名任一失败。
@@ -801,7 +813,7 @@ pub fn latest_pre_clear_backup(user_data: &Path) -> Option<PathBuf> {
     clippy::too_many_arguments,
     reason = "8 参数：路径三段 + 版本/时间戳/后缀 + 整树清单 + 复制回调"
 )]
-pub fn publish_backup(
+pub fn publish_backup_with_links(
     parent: &Path,
     user_data: &Path,
     version: &str,
@@ -810,7 +822,7 @@ pub fn publish_backup(
     dir_suffix: &str,
     trees: &[&str],
     copy_files: impl FnOnce(&Path) -> Result<Vec<String>, FsError>,
-) -> Result<(PathBuf, Vec<String>), FsError> {
+) -> Result<PublishedBackup, FsError> {
     fs::create_dir_all(parent).map_err(|e| FsError::io("mkdir", parent, e))?;
     let staging = backup_staging_dir(parent, std::process::id(), now_ms);
     let final_dir = backup_dest_dir(
@@ -818,7 +830,7 @@ pub fn publish_backup(
         &format!("{}{dir_suffix}", backup_dir_stamp(created_at_iso)),
     );
     fs::create_dir(&staging).map_err(|e| FsError::io("mkdir", &staging, e))?;
-    let result = (|| -> Result<Vec<String>, FsError> {
+    let result = (|| -> Result<(Vec<String>, Vec<String>), FsError> {
         let mut copied = copy_files(&staging)?;
         let mut skipped_links = Vec::new();
         for &tree in trees {
@@ -850,10 +862,14 @@ pub fn publish_backup(
             super::atomic::AtomicWriteOptions::fast(),
         )?;
         fs::rename(&staging, &final_dir).map_err(|e| FsError::io("rename", &staging, e))?;
-        Ok(copied)
+        Ok((copied, skipped_links))
     })();
     match result {
-        Ok(copied) => Ok((final_dir, copied)),
+        Ok((copied, skipped_links)) => Ok(PublishedBackup {
+            dir: final_dir,
+            copied,
+            skipped_links,
+        }),
         Err(e) => {
             if let Err(clean) = remove_dir_via_tomb(&staging) {
                 tracing::warn!(
@@ -864,6 +880,38 @@ pub fn publish_backup(
             Err(e)
         }
     }
+}
+
+/// [`publish_backup_with_links`] 只回 `(备份包目录, 复制了哪些文件)`（清除前备份、重判前备份都不带整树，
+/// 用不着跳过的链接）。
+///
+/// # Errors
+/// 同 [`publish_backup_with_links`]。
+#[expect(
+    clippy::too_many_arguments,
+    reason = "8 参数：路径三段 + 版本/时间戳/后缀 + 整树清单 + 复制回调"
+)]
+pub fn publish_backup(
+    parent: &Path,
+    user_data: &Path,
+    version: &str,
+    created_at_iso: &str,
+    now_ms: i64,
+    dir_suffix: &str,
+    trees: &[&str],
+    copy_files: impl FnOnce(&Path) -> Result<Vec<String>, FsError>,
+) -> Result<(PathBuf, Vec<String>), FsError> {
+    publish_backup_with_links(
+        parent,
+        user_data,
+        version,
+        created_at_iso,
+        now_ms,
+        dir_suffix,
+        trees,
+        copy_files,
+    )
+    .map(|published| (published.dir, published.copied))
 }
 
 /// 一个目标文件的全部 `.corrupt-<ts>` 残留（TS `listCorruptBackups` 的元素）。
@@ -1038,7 +1086,8 @@ mod tests {
         fs::remove_dir(&nested).unwrap();
     }
 
-    /// NET-04：备份照常发布，树里的链接不进包、写进清单 `skippedLinks`；没有链接时清单不出现这个键。
+    /// NET-04：备份照常发布，树里的链接不进包、写进清单 `skippedLinks`，也随发布结果交回调用方；
+    /// 没有链接时清单不出现这个键。
     #[cfg(any(windows, unix))]
     #[test]
     fn publish_backup_skips_tree_links_and_notes_them_in_the_manifest() {
@@ -1053,7 +1102,7 @@ mod tests {
         let nested = user.join("replays").join("external");
         dir_link(&outside, &nested);
         let parent = backups_dir(&user);
-        let (out, copied) = publish_backup(
+        let published = publish_backup_with_links(
             &parent,
             &user,
             "9.9.9",
@@ -1064,7 +1113,9 @@ mod tests {
             |staging| backup_copy_user_data_files(&BACKUP_USER_DATA_FILES, &user, staging),
         )
         .expect("链接不再让整包失败");
-        assert_eq!(copied, ["matches.json", "replays/a.log.gz"]);
+        assert_eq!(published.copied, ["matches.json", "replays/a.log.gz"]);
+        assert_eq!(published.skipped_links, ["replays/external"]);
+        let out = published.dir;
         assert!(!out.join("replays/external").exists());
         let manifest: serde_json::Value =
             serde_json::from_slice(&fs::read(out.join("manifest.json")).unwrap()).unwrap();

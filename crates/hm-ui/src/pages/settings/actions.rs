@@ -1504,18 +1504,9 @@ async fn backup(tr: Tr, btn: web_sys::Element, include_replays: bool) {
         spawn_local(crate::app::show_backups(tr, true));
     }
     if reply.ok && !reply.copied.is_empty() {
-        let path = reply
-            .path
-            .filter(|p| !p.is_empty())
-            .unwrap_or_else(|| "—".to_owned());
-        let text = dict.format_plural(
-            "matches.backup.ok",
-            reply.copied.len() as i64,
-            &[("path", path.as_str())],
-        );
         feedback::toast_with_action(
             ToastKind::Ok,
-            text,
+            backup_ok_text(&dict, &reply),
             dict.text("btn.openBackups"),
             move || spawn_local(open_backups(tr)),
             0,
@@ -1527,6 +1518,38 @@ async fn backup(tr: Tr, btn: web_sys::Element, include_replays: bool) {
     } else {
         feedback::toast(ToastKind::Err, dict.text("matches.backup.err"));
     }
+}
+
+/// 「备份完成」里最多列出几个没跟随的链接。
+const BACKUP_LINKS_SHOWN: usize = 3;
+
+/// 「备份完成」toast 的正文：`matches.backup.ok`（文件数 + 落在哪个目录）；整树里有没跟随的链接时再接一句
+/// `matches.backup.skippedLinks`（总数 + 前 [`BACKUP_LINKS_SHOWN`] 个相对路径，多出的写省略号）。
+pub(super) fn backup_ok_text(dict: &I18n, reply: &BackupDataReply) -> String {
+    let path = reply
+        .path
+        .as_deref()
+        .filter(|p| !p.is_empty())
+        .unwrap_or("—");
+    let text = dict.format_plural(
+        "matches.backup.ok",
+        reply.copied.len() as i64,
+        &[("path", path)],
+    );
+    let links = &reply.skipped_links;
+    if links.is_empty() {
+        return text;
+    }
+    let mut paths = links[..links.len().min(BACKUP_LINKS_SHOWN)].join(", ");
+    if links.len() > BACKUP_LINKS_SHOWN {
+        paths.push('…');
+    }
+    let skipped = dict.format_plural(
+        "matches.backup.skippedLinks",
+        links.len() as i64,
+        &[("paths", paths.as_str())],
+    );
+    format!("{text} {skipped}")
 }
 
 /// 打开 `userData/backups`（TS `openBackupsFolder`）。
@@ -2337,6 +2360,64 @@ mod tests {
             let text = |key: &str| dict.get(key).and_then(Value::as_str).unwrap_or_default();
             assert!(!text("settings.backupReplays").is_empty());
             assert!(text("settings.backupReplaysSize").contains("{size}"));
+        }
+    }
+
+    /// 「备份完成」toast：文件数 + 目录；整树里有没跟随的链接时再接一句，说总数与前三个相对路径（多出的写省略号）。
+    /// 两种语言都有这组键、留了 `{n}` / `{paths}` 槽。
+    #[test]
+    fn backup_ok_text_mentions_links_left_out() {
+        let dict = I18n::new(
+            "en-US".to_owned(),
+            [
+                ("matches.backup.ok", "Backed up {n} files to {path}"),
+                ("matches.backup.ok.one", "Backed up {n} file to {path}"),
+                (
+                    "matches.backup.skippedLinks",
+                    "{n} links were not backed up: {paths}",
+                ),
+                (
+                    "matches.backup.skippedLinks.one",
+                    "{n} link was not backed up: {paths}",
+                ),
+            ]
+            .into_iter()
+            .map(|(k, v)| (k.to_owned(), v.to_owned()))
+            .collect(),
+        );
+        let reply = |links: &[&str]| -> BackupDataReply {
+            serde_json::from_value(json!({
+                "ok": true, "copied": ["matches.json", "arena.json"], "path": "/b", "skippedLinks": links
+            }))
+            .expect("回包")
+        };
+        assert_eq!(
+            backup_ok_text(&dict, &reply(&[])),
+            "Backed up 2 files to /b"
+        );
+        assert_eq!(
+            backup_ok_text(&dict, &reply(&["skins/a"])),
+            "Backed up 2 files to /b 1 link was not backed up: skins/a"
+        );
+        assert_eq!(
+            backup_ok_text(
+                &dict,
+                &reply(&["skins/a", "skins/b", "replays/c", "replays/d"])
+            ),
+            "Backed up 2 files to /b 4 links were not backed up: skins/a, skins/b, replays/c…"
+        );
+        for locale in [
+            include_str!("../../../../../locales/zh-CN.json"),
+            include_str!("../../../../../locales/en-US.json"),
+        ] {
+            let dict: Map<String, Value> = serde_json::from_str(locale).expect("字典是合法 JSON");
+            for key in [
+                "matches.backup.skippedLinks",
+                "matches.backup.skippedLinks.one",
+            ] {
+                let text = dict.get(key).and_then(Value::as_str).unwrap_or_default();
+                assert!(text.contains("{n}") && text.contains("{paths}"), "{key}");
+            }
         }
     }
 

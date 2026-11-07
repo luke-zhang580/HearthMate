@@ -253,6 +253,8 @@
   "matches.preserveRealNames": "保留真实名称",
   "matches.backup.ok": "已备份 {n} 个文件到 {path}",
   "matches.backup.ok.one": "已备份 {n} 个文件到 {path}",
+  "matches.backup.skippedLinks": "（另有 {n} 个链接未备份：{paths}。备份不跟随符号链接和目录联接）",
+  "matches.backup.skippedLinks.one": "（另有 {n} 个链接未备份：{paths}。备份不跟随符号链接和目录联接）",
   "matches.backup.cancel": "已取消备份",
   "matches.backup.err": "备份失败，未完成的临时目录已清理",
   "matches.backup.empty": "没有可备份的文件",

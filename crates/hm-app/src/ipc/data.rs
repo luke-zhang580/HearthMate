@@ -822,7 +822,8 @@ fn backup_context_reply(ctx: &AppContext, include_replays: bool) -> BackupDataRe
 }
 
 /// `backup-data` 设置冲刷之后的业务体（便于用真存储测）：先冲刷存储（失败即 `write`，B4-10），
-/// 再在各自的锁内复制（B4-03）。成功 `{ ok: true, copied, path }`，失败 `{ ok: false, copied: [], error: "write" }`。
+/// 再在各自的锁内复制（B4-03）。成功 `{ ok: true, copied, path }`（整树里有没跟随的链接时追加 `skippedLinks`），
+/// 失败 `{ ok: false, copied: [], error: "write" }`。
 /// `include_replays = false` 不带回放片段整树（审阅 A03 跟进）。
 pub(crate) fn backup_stores_reply(
     stores: &crate::stores::Stores,
@@ -874,7 +875,8 @@ fn run_backup_replays(
     serde_json::to_value(out).expect("序列化")
 }
 
-/// 暂存目录 → 复制（`copy_files` 负责白名单文件）→ 目录树 → manifest → 原子改名发布。
+/// 暂存目录 → 复制（`copy_files` 负责白名单文件）→ 目录树 → manifest → 原子改名发布；树里跳过的链接随回包
+/// 交给渲染层。
 fn run_backup_with(
     parent: &std::path::Path,
     user_data: &std::path::Path,
@@ -886,10 +888,14 @@ fn run_backup_with(
     let iso = crate::logging::iso_ms(now);
     // 审阅 A03：缺省含回放片段；设置页「备份包含回放片段」取消勾选时 `includeReplays: false` 只带皮肤树
     let trees = hm_data::fs::backup::backup_trees(include_replays);
-    match hm_data::fs::backup::publish_backup(
+    match hm_data::fs::backup::publish_backup_with_links(
         parent, user_data, version, &iso, now, "", trees, copy_files,
     ) {
-        Ok((dir, copied)) => BackupDataReply::published(dir.to_string_lossy().into_owned(), copied),
+        Ok(published) => BackupDataReply::published(
+            published.dir.to_string_lossy().into_owned(),
+            published.copied,
+        )
+        .with_skipped_links(published.skipped_links),
         Err(e) => {
             tracing::warn!("[backup] 失败：{e}");
             BackupDataReply::failed("write")
@@ -2907,6 +2913,46 @@ mod tests {
             copied(&with).iter().any(|n| n == "replays/a.log.gz"),
             "缺省带回放片段：{with}"
         );
+    }
+
+    /// 整树里的链接（Windows 上是目录联接，不需要提权）不进包：回包的 `skippedLinks` 列出它的相对路径，
+    /// 渲染层据此在「备份完成」里提一句；没有链接时不写这个键（见 `backup_reply_matches_the_hand_built_json`）。
+    #[cfg(any(windows, unix))]
+    #[test]
+    fn backup_reply_lists_links_left_out_of_the_trees() {
+        let root = tempfile::tempdir().expect("临时目录");
+        let user_data = root.path().join("userData");
+        let outside = root.path().join("outside");
+        std::fs::create_dir_all(user_data.join("skins")).expect("mkdir");
+        std::fs::create_dir_all(&outside).expect("mkdir");
+        std::fs::write(outside.join("bg.png"), b"elsewhere").expect("写");
+        std::fs::write(user_data.join("arena.json"), "{\"runs\":[]}").expect("写");
+        let link = user_data.join("skins").join("external");
+        #[cfg(unix)]
+        std::os::unix::fs::symlink(&outside, &link).expect("符号链接");
+        #[cfg(windows)]
+        {
+            let made = std::process::Command::new("cmd")
+                .args(["/C", "mklink", "/J"])
+                .arg(&link)
+                .arg(&outside)
+                .output()
+                .expect("mklink");
+            assert!(
+                made.status.success(),
+                "{}",
+                String::from_utf8_lossy(&made.stderr)
+            );
+        }
+        let out = run_backup(&root.path().join("backup"), &user_data, "9.9.9");
+        assert_eq!(out["ok"], json!(true), "{out}");
+        assert_eq!(out["skippedLinks"], json!(["skins/external"]), "{out}");
+        let pkg = std::path::PathBuf::from(out["path"].as_str().expect("path"));
+        assert!(!pkg.join("skins/external").exists(), "链接不进包");
+        #[cfg(windows)]
+        std::fs::remove_dir(&link).expect("删联接");
+        #[cfg(unix)]
+        std::fs::remove_file(&link).expect("删链接");
     }
 
     /// 审阅 A01 收尾：坏备份目录（正文解析不了 / 清单读不懂）→ `{ ok: false, error: "invalid", reason }`，不是 `write`；
