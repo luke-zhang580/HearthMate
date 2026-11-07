@@ -43,7 +43,7 @@ const CONTRAST: &str = r#"(async()=>{
  const cases=[];
  for(const preset of catalog)for(const base of ['dark','light'])for(const [variant,advanced] of variants)for(const opacity of [.4,1]){
   const settings={...original.settings,...preset.patch,skinBase:base,overlayOpacity:opacity,skinAdvancedJson:JSON.stringify(advanced)};
-  const expected=await(await fetch('/__mock/skin-evaluate',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({settings,overlayOpacity:opacity,prefersLight:false,restoreSettings:null})})).json();
+  const expected=await(await fetch('/__mock/skin-evaluate',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({settings,overlayOpacity:opacity,prefersLight:false})})).json();
   await window.__TAURI__.core.invoke('set_setting',{patch:settings});
   await until(()=>['--hm-tile-text-bg','--hm-tile-depleted-bg','--hm-tile-depleted-text','--hm-text-3','--hm-surface-rgb','--hm-tile-linked-text','--hm-tile-linked-bg','--hm-tile-excluded-text','--hm-tile-excluded-bg'].filter(k=>expected.overlay.cssVars[k]!==undefined).every(k=>document.documentElement.style.getPropertyValue(k).trim()===expected.overlay.cssVars[k].trim()));await frame();await frame();
   const samples=[['excluded','.secret-row.excluded',3],['seen','#opp-panel .row.depleted',3],['linked','.row.linked',4.5]].map(([kind,selector,threshold])=>{

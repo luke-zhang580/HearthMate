@@ -808,6 +808,7 @@ fn locale_file(lang: &str) -> &'static str {
 /// | twitch-unconfigured | twitch-configured（r15d d-twitch，A10-W-31）
 /// | matches-note-race | decklib-stats-race | matches-replay-race（审阅 A04 ~ A06 竞态回归，AUDIT-A04 ~ 06）
 /// | skin-save-preset（wp17 真机疑点 W-U3）
+/// | status-ok-events（替身不给 Channel，状态流回落事件，H-95）
 /// | ovl-constructed | ovl-mulligan | ovl-waiting（悬浮层）。`settings` 只作用于悬浮层场景。
 pub fn scenario(name: &str, repo: &Path, lang: &str, settings: &J) -> R<J> {
     let i18n = load_json(repo, locale_file(lang))?;
@@ -854,6 +855,15 @@ pub fn scenario(name: &str, repo: &Path, lang: &str, settings: &J) -> R<J> {
             "main",
             wasm_status(healthy_state(&base, &state, lang, now), "ok", &[]),
         ),
+        // 同 status-ok，但替身不给 core.Channel：hm-ui 回落 state / state-shard / i18n 三个事件（H-95）
+        "status-ok-events" => {
+            let mut sc = wrap(
+                "main",
+                wasm_status(healthy_state(&base, &state, lang, now), "ok", &[]),
+            );
+            sc.set("noChannel", true);
+            sc
+        }
         "status-err-many" => {
             let healthy = healthy_state(&base, &state, lang, now);
             let hs = healthy_hs(
@@ -1267,6 +1277,20 @@ mod tests {
         assert_eq!(chips[4].get("badge").as_str(), Some("created"));
         assert_eq!(chips[6].get("cost").num(), 3.0);
         assert!(chips[0].get("badge").is_undef() && chips[0].get("cost").is_undef());
+    }
+
+    /// H-95：回落事件的场景与 status-ok 是同一份帧，只多替身开关 `noChannel: true`。
+    #[test]
+    fn events_scenario_is_status_ok_without_channel() {
+        let ok = scenario("status-ok", &repo(), "zh-CN", &J::obj()).unwrap();
+        let events = scenario("status-ok-events", &repo(), "zh-CN", &J::obj()).unwrap();
+        assert!(!ok.get("noChannel").truthy());
+        assert!(events.get("noChannel").truthy());
+        assert_eq!(
+            ok.get("state").to_compact(),
+            events.get("state").to_compact()
+        );
+        assert_eq!(ok.get("label").as_str(), events.get("label").as_str());
     }
 
     /// 三个悬浮层场景都带齐 WASM 悬浮层按契约必读的宿主 VM 与子字段（缺一个整帧拒收），且语义与场景一致。

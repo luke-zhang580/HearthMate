@@ -693,7 +693,7 @@
       const skinKey = s => JSON.stringify(Object.entries(s).filter(([k]) => k.startsWith('skin') || k === 'overlayOpacity'));
       const identity = skinKey(settings);
       if (Object.keys(patch || {}).some(k => k.startsWith('skin') || k === 'overlayOpacity')) {
-        const evaluate = prefersLight => handlers.skin_evaluate_draft({ payload: { settings, overlayOpacity: settings.overlayOpacity, prefersLight, restoreSettings: null } });
+        const evaluate = prefersLight => handlers.skin_evaluate_draft({ payload: { settings, overlayOpacity: settings.overlayOpacity, prefersLight } });
         const fixed = await evaluate(false);
         const light = settings.skinBase === 'auto' ? await evaluate(true) : null;
         if (skinKey(state.settings) === identity) state = { ...state, skin: { main: fixed.main, overlay: fixed.overlay,

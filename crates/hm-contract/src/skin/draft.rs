@@ -9,7 +9,6 @@ ipc_contract! {
         pub settings: crate::skin::SkinSettings,
         pub overlay_opacity: f64,
         pub prefers_light: bool,
-        pub restore_settings: Option<crate::skin::SkinSettings>,
     }
 }
 
@@ -30,7 +29,6 @@ ipc_contract! {
         pub simple_json: String,
         pub name: String,
         pub thumb: [String; 8],
-        pub restore_thumb: [String; 8],
         pub bg_color: String,
         pub bg_yielded: bool,
         pub reset_bg_color: String,
@@ -74,10 +72,6 @@ pub fn evaluate(input: SkinDraftInput) -> SkinDraftReply {
     // 主窗原有原因行同时包含校验提示和令牌发射守卫提示。
     let _ = skin_to_css_vars(effective, SkinHost::Main, Some(&mut live_warnings));
     let bg_color = resolve_color(&simple.surface.base_color, simple.base, &s.skin_bg_color);
-    let restore = input
-        .restore_settings
-        .as_ref()
-        .map_or_else(default_skin, |s| derive_simple(s, input.prefers_light));
     SkinDraftReply {
         ok: true,
         overlay_min_alpha: clamp_panel_alpha(0.0, &s.skin_preset, hosts.overlay.tile_tone),
@@ -92,7 +86,6 @@ pub fn evaluate(input: SkinDraftInput) -> SkinDraftReply {
         simple_json: serde_json::to_string(&simple).expect("simple skin is finite"),
         name: effective.name.clone(),
         thumb: thumb_vars(effective),
-        restore_thumb: thumb_vars(&restore),
         bg_yielded: s.skin_bg_mode == SkinBgMode::Color
             && !bg_color.eq_ignore_ascii_case(&s.skin_bg_color),
         bg_color,
@@ -212,7 +205,6 @@ mod tests {
                         settings,
                         overlay_opacity: 0.4,
                         prefers_light: light,
-                        restore_settings: None,
                     });
                     let (main, overlay) = if light {
                         let host = frame.auto_light.as_ref().expect("auto light");

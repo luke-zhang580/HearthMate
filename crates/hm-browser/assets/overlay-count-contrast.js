@@ -97,7 +97,7 @@
   for (const preset of catalog) for (const [variant, overlay] of variants) for (const opacity of [.4, 1]) {
     const settings = {...original, ...preset.patch, overlayOpacity: opacity, skinAdvancedJson: JSON.stringify({overlay})};
     const expected = await (await fetch('/__mock/skin-evaluate', {method: 'POST', headers: {'Content-Type': 'application/json'},
-      body: JSON.stringify({settings, overlayOpacity: opacity, prefersLight: false, restoreSettings: null})})).json();
+      body: JSON.stringify({settings, overlayOpacity: opacity, prefersLight: false})})).json();
     if (!expected.valid) throw Error('invalid test skin ' + preset.id + '/' + variant);
     await window.__TAURI__.core.invoke('set_setting', {patch: settings});
     await until(() => ['--hm-surface-rgb', '--hm-row-rgb', '--hm-text'].every(

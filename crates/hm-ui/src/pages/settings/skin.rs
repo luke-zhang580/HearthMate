@@ -383,28 +383,15 @@ struct LiveSig {
     prefers_light: bool,
     opacity: f64,
     lang: String,
-    restore: Option<SkinSettings>,
 }
 
 impl LiveSig {
     fn new(ss: SkinSettings, s: &MainSettings, lang: &str, prefers_light: bool) -> Self {
-        let previous = hm_contract::prev_settings::read_snapshot(
-            &s.prev_settings_snapshot,
-            SettingsSnapshotKind::Skin,
-        );
-        let restore = (!previous.is_empty()).then(|| {
-            let mut restored = SkinSettings::from(s);
-            for (key, value) in previous {
-                patch_skin(&mut restored, &key, &value);
-            }
-            restored
-        });
         Self {
             ss,
             prefers_light,
             opacity: s.overlay_opacity,
             lang: lang.to_owned(),
-            restore,
         }
     }
 }

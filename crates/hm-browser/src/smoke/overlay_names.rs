@@ -63,7 +63,7 @@ const CONTRAST: &str = r#"(async()=>{
  const variants=[['default',{}],['dark-surface',{overlay:{surfaceRgb:'55 45 35'}}],['light-surface',{overlay:{surfaceRgb:'240 240 245'}}],['white-row',{overlay:{rowRgb:'255 255 255'}}],['black-row',{overlay:{rowRgb:'0 0 0'}}],['custom-blue',{overlay:{rowRgb:'0 0 0'},text:{onTile:'#1976d2'}}],['custom-alpha',{overlay:{rowRgb:'255 255 255'},text:{onTile:'rgba(119,119,119,.1)'}}]];
  for(const preset of catalog)for(const [variant,advanced] of variants)for(const opacity of [.4,1]){
    const settings={...original,...preset.patch,overlayOpacity:opacity,skinAdvancedJson:JSON.stringify(advanced)};
-   const expected=await(await fetch('/__mock/skin-evaluate',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({settings,overlayOpacity:opacity,prefersLight:false,restoreSettings:null})})).json();
+   const expected=await(await fetch('/__mock/skin-evaluate',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({settings,overlayOpacity:opacity,prefersLight:false})})).json();
    if(!expected.valid)throw Error('invalid name test skin');
    await window.__TAURI__.core.invoke('set_setting',{patch:settings});
    await until(()=>['--hm-text-on-tile','--hm-tile-text-bg','--hm-row-rgb','--hm-surface-rgb'].every(k=>document.documentElement.style.getPropertyValue(k).trim()===expected.overlay.cssVars[k].trim()));await frame();await frame();

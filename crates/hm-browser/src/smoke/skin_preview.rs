@@ -74,7 +74,7 @@ const CONTRAST: &str = r#"(async () => {
  for(const preset of catalog)for(const [variant,overlay] of variants)for(const opacity of [.4,1]){
    const settings={...original,...preset.patch,overlayOpacity:opacity,skinAdvancedJson:JSON.stringify({overlay})};
    const expected=await(await fetch('/__mock/skin-evaluate',{method:'POST',headers:{'Content-Type':'application/json'},
-     body:JSON.stringify({settings,overlayOpacity:opacity,prefersLight:false,restoreSettings:null})})).json();
+     body:JSON.stringify({settings,overlayOpacity:opacity,prefersLight:false})})).json();
    if(!expected.valid)throw Error('invalid test skin '+preset.id+'/'+variant);
    window.__HM_MOCK__.patchState({settings});
    const alpha=Math.max(opacity,expected.overlayMinAlpha);

@@ -278,7 +278,6 @@ mod tests {
             settings: hm_contract::skin::SkinSettings::default(),
             overlay_opacity: 0.4,
             prefers_light: false,
-            restore_settings: None,
         };
         let body = serde_json::to_vec(&input).expect("input");
         let mut stream = TcpStream::connect(server.origin.trim_start_matches("http://"))

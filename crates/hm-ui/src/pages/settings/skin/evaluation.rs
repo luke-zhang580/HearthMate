@@ -92,12 +92,6 @@ pub(super) async fn evaluate(sig: &LiveSig) -> Option<Arc<SkinDraftReply>> {
     payload.insert("settings".into(), Value::Object(skin_settings_map(&sig.ss)));
     payload.insert("overlayOpacity".into(), Value::from(sig.opacity));
     payload.insert("prefersLight".into(), Value::from(sig.prefers_light));
-    payload.insert(
-        "restoreSettings".into(),
-        sig.restore
-            .as_ref()
-            .map_or(Value::Null, |s| Value::Object(skin_settings_map(s))),
-    );
     let result =
         bridge::cmd_reply_with(EVALUATE, &payload_args(payload), crate::tree_de::skin_draft).await;
     reply_data(EVALUATE, result).map(Arc::new)

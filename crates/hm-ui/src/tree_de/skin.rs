@@ -133,7 +133,6 @@ pub(crate) fn skin_draft(v: &Value) -> Result<SkinDraftReply, Error> {
         simple_json: f.req("simpleJson")?,
         name: f.req("name")?,
         thumb: f.req("thumb")?,
-        restore_thumb: f.req("restoreThumb")?,
         bg_color: f.req("bgColor")?,
         bg_yielded: f.req("bgYielded")?,
         reset_bg_color: f.req("resetBgColor")?,
@@ -256,7 +255,6 @@ mod tests {
         draft["warnings"] = json!([{"code":"motionReduce"}]);
         draft["liveWarnings"] = json!([{"code":"badColor", "params":null}]);
         draft["thumb"] = json!(["a", "b", "c", "d", "e", "f", "g", "h"]);
-        draft["restoreThumb"] = json!(["1", "2", "3", "4", "5", "6", "7", "8"]);
         draft["baseBgColors"] = json!(["#123", null, "#456"]);
         check_tree_with(draft.clone(), skin_draft);
         check_envelope(draft, skin_draft);

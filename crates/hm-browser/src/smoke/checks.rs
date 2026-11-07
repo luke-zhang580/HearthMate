@@ -105,6 +105,7 @@ pub enum CheckFn {
     OverlayMaxHealth,
     WU3,
     WO6,
+    StreamTransport,
 }
 
 pub const CHECKS: &[Check] = &[
@@ -504,6 +505,12 @@ pub const CHECKS: &[Check] = &[
         needs_settings_schema: false,
         run: CheckFn::OverlayStateContrast,
     },
+    Check {
+        id: "H-95-STREAM-TRANSPORT",
+        title: "状态流两条路：默认走 Channel（订阅一次、按条回执）；替身不给 Channel 时回落事件，推帧照常上屏、不订阅也不回执",
+        needs_settings_schema: false,
+        run: CheckFn::StreamTransport,
+    },
 ];
 
 impl Smoke {
@@ -583,6 +590,7 @@ impl Smoke {
             | CheckFn::OverlayPanelDrag
             | CheckFn::OverlayMaxHealth
             | CheckFn::OverlayStateContrast => self.run_late_check(which).await,
+            CheckFn::StreamTransport => self.stream_transport().await,
         }
     }
 
@@ -645,6 +653,48 @@ impl Smoke {
         tab.click(&format!("#matches-views [data-view=\"{view}\"]"), true)
             .await?;
         tab.settle(300).await
+    }
+
+    /* ───────── H-95 ───────── */
+    /// 同一份首页帧开两次：默认替身给 `core.Channel`，场景 `status-ok-events` 不给。两次都经 `__HM_MOCK__.patchState`
+    /// 推一帧改卡组名，等首页卡组卡换字，再数订阅与回执——回执只在 Channel 路径发，回落事件时一条都不该有。
+    async fn stream_transport(&self) -> R<Outcome> {
+        const PROBE: &str = "(async () => { \
+            const n = (cmd) => window.__HM_CALLS__.filter((c) => c.cmd === cmd).length; \
+            const name = () => document.querySelector('#home-deck .home-deck-name')?.textContent ?? ''; \
+            const target = 'H-95 推帧到达'; \
+            const st = await window.__TAURI__.core.invoke('get_state'); \
+            window.__HM_MOCK__.patchState({ deck: Object.assign({}, st.deck, { name: target }) }); \
+            const t0 = performance.now(); \
+            while (!name().includes(target) && performance.now() - t0 < 3000) await new Promise((r) => setTimeout(r, 50)); \
+            await new Promise((r) => setTimeout(r, 1500)); \
+            return { channel: typeof window.__TAURI__.core.Channel, subscribe: n('subscribe_state_stream'), \
+              acks: n('state_stream_ack'), arrived: name().includes(target), name: name(), \
+              unhandled: (window.__HM_UNHANDLED__ || []).length }; })()";
+        let opts = || OpenOpts::main(1000, 700, "zh-CN");
+        let channel = self
+            .with_page("status-ok", opts(), async |tab: &Tab| tab.eval(PROBE).await)
+            .await?;
+        let events = self
+            .with_page("status-ok-events", opts(), async |tab: &Tab| {
+                tab.eval(PROBE).await
+            })
+            .await?;
+        let pass = channel.get("channel").as_str() == Some("function")
+            && channel.get("subscribe").num() == 1.0
+            && channel.get("acks").num() >= 1.0
+            && channel.get("arrived").truthy()
+            && channel.get("unhandled").num() == 0.0
+            && events.get("channel").as_str() == Some("undefined")
+            && events.get("subscribe").num() == 0.0
+            && events.get("acks").num() == 0.0
+            && events.get("arrived").truthy()
+            && events.get("unhandled").num() == 0.0;
+        Ok(outcome(
+            pass,
+            jobj! { "channel" => channel, "events" => events },
+            "Channel：订阅 1 次、回执 ≥ 1、推帧上屏；回落事件：没有 Channel、不订阅、不回执、推帧照常上屏；两次都没有未处理异常",
+        ))
     }
 
     /* ───────── IR-H-01 ───────── */
@@ -2048,7 +2098,7 @@ mod tests {
 
     #[test]
     fn js_checks_keep_their_order_then_a10_scenarios() {
-        assert_eq!(CHECKS.len(), 74);
+        assert_eq!(CHECKS.len(), 75);
         assert_eq!(CHECKS[0].id, "OVERLAY-MAX-HEALTH");
         assert_eq!(CHECKS[1].id, "OVERLAY-PANEL-DRAG");
         let checks = &CHECKS[2..];
@@ -2059,7 +2109,7 @@ mod tests {
         // P-G27 / P-G25 2 条（hb-pg：A10-W-29 / 30）、「连接 Twitch」按应用 ID 显隐 1 条（r15d d-twitch：A10-W-31）；
         // 审阅 2026-10-11 A04 ~ A06 竞态回归 3 条（AUDIT-A04 ~ 06）；wp17 真机疑点实测 2 条（W-U3 / W-O6，都要设置页
         // 元数据：W-O6 的皮肤 VM 夹具由同一步导出）；RR-02～05 异步与无损回归 3 条；R25 异步详情 / 分页 / 回放重试及提示更新 4 条，导出焦点与皮肤预览对比度各 1 条。
-        assert_eq!(checks.len(), 72);
+        assert_eq!(checks.len(), 73);
         assert_eq!(
             checks.iter().filter(|c| c.needs_settings_schema).count(),
             16
@@ -2086,5 +2136,6 @@ mod tests {
         assert_eq!(checks[69].id, "R25-OVERLAY-COUNT-CONTRAST");
         assert_eq!(checks[70].id, "R25-OVERLAY-NAME-CONTRAST");
         assert_eq!(checks[71].id, "R25-OVERLAY-STATE-CONTRAST");
+        assert_eq!(checks[72].id, "H-95-STREAM-TRANSPORT");
     }
 }
