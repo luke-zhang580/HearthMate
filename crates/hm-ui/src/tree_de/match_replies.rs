@@ -9,6 +9,8 @@ use serde_json::{Error, Value};
 
 use crate::value_de::{seq_with, Fields};
 
+use super::enums;
+
 pub(crate) fn match_page(v: &Value) -> Result<MatchPageReply, Error> {
     let f = Fields::of(v, "MatchPageReply")?;
     Ok(MatchPageReply {
@@ -48,7 +50,7 @@ pub(crate) fn match_detail(v: &Value) -> Result<MatchDetailReply, Error> {
         revision: f.req("revision")?,
         deck_name: f.opt("deckName")?,
         format_type: f.opt("formatType")?,
-        coin_play: f.opt("coinPlay")?,
+        coin_play: f.opt_with("coinPlay", enums::coin_play)?,
         note: f.opt("note")?,
         mulligan_view: f.opt_with("mulliganView", mulligan_view)?,
         timeline: f.opt_with("timeline", |v| seq_with(v, timeline_play))?,
@@ -74,7 +76,7 @@ fn mulligan_decision(v: &Value) -> Result<MulliganDecisionVM, Error> {
         card_id: f.req("cardId")?,
         name: f.req("name")?,
         kept: f.req("kept")?,
-        advice: f.opt("advice")?,
+        advice: f.opt_with("advice", enums::mulligan_advice)?,
         agree: f.opt("agree")?,
     })
 }
@@ -84,7 +86,7 @@ fn mulligan_card(v: &Value) -> Result<MatchMulliganCard, Error> {
     Ok(MatchMulliganCard {
         card_id: f.req("cardId")?,
         name: f.req("name")?,
-        advice: f.opt("advice")?,
+        advice: f.opt_with("advice", enums::mulligan_advice)?,
     })
 }
 
@@ -92,7 +94,7 @@ fn timeline_play(v: &Value) -> Result<MatchTimelinePlay, Error> {
     let f = Fields::of(v, "MatchTimelinePlay")?;
     Ok(MatchTimelinePlay {
         turn: f.req("turn")?,
-        side: f.req("side")?,
+        side: f.req_with("side", enums::match_side)?,
         card_id: f.req("cardId")?,
         name: f.req("name")?,
     })
@@ -140,7 +142,7 @@ fn replay_turn(v: &Value) -> Result<ReplayTurnVM, Error> {
     Ok(ReplayTurnVM {
         turn: f.req("turn")?,
         round: f.req("round")?,
-        side: f.req("side")?,
+        side: f.req_with("side", enums::match_side)?,
         me: f.req_with("me", replay_side)?,
         opp: f.req_with("opp", replay_side)?,
         bg: f.opt_with("bg", replay_bg)?,

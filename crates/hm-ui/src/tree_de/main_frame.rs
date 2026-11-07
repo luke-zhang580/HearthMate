@@ -3,15 +3,20 @@
 //!
 //! 有效字段与 derive 同值，缺失或错误字段立即拒收；多处出错按字段声明顺序报告。
 
-use hm_contract::types::{DeckRecord, HotkeyRegisterFailure, LostMatchesVM};
+use hm_contract::types::{
+    CounterModes, CounterSideModes, DeckRecord, HotkeyRegisterFailure, LostMatchesVM,
+    SpecialCounterId, StatusPillVM,
+};
+use serde::de::{Error as _, Unexpected};
 use serde_json::{Error, Value};
 
 use crate::app::{
-    MainCard, MainCardsDb, MainDeck, MainGame, MainHs, MainOpp, MainSettings, MainSideboard,
-    MainState, MainStatus,
+    MainCard, MainCardsDb, MainDeck, MainGame, MainHealth, MainHs, MainOpp, MainSettings,
+    MainSideboard, MainState, MainStatus,
 };
-use crate::value_de::{seq_with, Fields};
+use crate::value_de::{invalid_type, seq_with, Fields};
 
+use super::enums;
 use super::status::{onboarding, status_page};
 
 /// 主窗整帧（同 `MainState` 的 derive；`settings_json` 是 `#[serde(skip)]`，取缺省值，交付时由 `keep_raw` 填）。
@@ -41,7 +46,7 @@ fn deck(v: &Value) -> Result<MainDeck, Error> {
     let f = Fields::of(v, "MainDeck")?;
     let out = MainDeck {
         name: f.req("name")?,
-        source: f.req("source")?,
+        source: f.req_with("source", enums::deck_source)?,
         code: f.opt("code")?,
         total_remaining: f.req("totalRemaining")?,
         hand_size: f.req("handSize")?,
@@ -60,7 +65,7 @@ fn deck_record(v: &Value) -> Result<DeckRecord, Error> {
         w: f.req("w")?,
         l: f.req("l")?,
         rate: f.req("rate")?,
-        rate_tone: f.opt("rateTone")?,
+        rate_tone: f.opt_with("rateTone", enums::wr_tone)?,
     })
 }
 
@@ -93,12 +98,52 @@ fn main_sideboard(v: &Value) -> Result<MainSideboard, Error> {
 fn status(v: &Value) -> Result<MainStatus, Error> {
     let f = Fields::of(v, "MainStatus")?;
     let out = MainStatus {
-        health: f.req("health")?,
+        health: f.req_with("health", health)?,
         arena_context: f.req("arenaContext")?,
         page: f.opt_with("page", status_page)?,
         onboarding: f.opt_with("onboarding", onboarding)?,
     };
     Ok(out)
+}
+
+fn health(v: &Value) -> Result<MainHealth, Error> {
+    let f = Fields::of(v, "MainHealth")?;
+    Ok(MainHealth {
+        kind: f.req_with("kind", enums::status_health_kind)?,
+        pill: f.req_with("pill", status_pill)?,
+    })
+}
+
+fn status_pill(v: &Value) -> Result<StatusPillVM, Error> {
+    let f = Fields::of(v, "StatusPillVM")?;
+    Ok(StatusPillVM {
+        key: f.req("key")?,
+        n: f.opt("n")?,
+        plural: f.req("plural")?,
+    })
+}
+
+/// 计数器模式表（同 `CounterModes` 经 indexmap 的 `visit_map`）：键序照帧里的键序；未知计数器名与派生的
+/// `SpecialCounterId` 同文报错。
+fn counter_modes(v: &Value) -> Result<CounterModes, Error> {
+    let Value::Object(map) = v else {
+        return Err(invalid_type(v, &"a map"));
+    };
+    let mut out = CounterModes::with_capacity(map.len());
+    for (key, value) in map {
+        let id = SpecialCounterId::from_key(key)
+            .ok_or_else(|| Error::invalid_value(Unexpected::Str(key), &"a special counter id"))?;
+        out.insert(id, counter_side_modes(value)?);
+    }
+    Ok(out)
+}
+
+fn counter_side_modes(v: &Value) -> Result<CounterSideModes, Error> {
+    let f = Fields::of(v, "CounterSideModes")?;
+    Ok(CounterSideModes {
+        mine: f.req_with("mine", enums::counter_vis)?,
+        opp: f.req_with("opp", enums::counter_vis)?,
+    })
 }
 
 /// 主窗直接读取的设置；通用表单的其余键保留在原始映射，不走类型化解码。
@@ -108,7 +153,7 @@ fn app_settings(v: &Value) -> Result<MainSettings, Error> {
         overlay_enabled: f.req("overlayEnabled")?,
         overlay_preview: f.req("overlayPreview")?,
         overlay_opacity: f.req("overlayOpacity")?,
-        counter_modes: f.req("counterModes")?,
+        counter_modes: f.req_with("counterModes", counter_modes)?,
         show_session: f.req("showSession")?,
         http_overlay_enabled: f.req("httpOverlayEnabled")?,
         http_overlay_port: f.req("httpOverlayPort")?,
@@ -116,19 +161,19 @@ fn app_settings(v: &Value) -> Result<MainSettings, Error> {
         memory_reader_enabled: f.req("memoryReaderEnabled")?,
         streamer_mode: f.req("streamerMode")?,
         skin_preset: f.req("skinPreset")?,
-        skin_base: f.req("skinBase")?,
-        skin_bg_mode: f.req("skinBgMode")?,
+        skin_base: f.req_with("skinBase", enums::skin_base)?,
+        skin_bg_mode: f.req_with("skinBgMode", enums::skin_bg_mode)?,
         skin_bg_color: f.req("skinBgColor")?,
         skin_bg_image: f.req("skinBgImage")?,
         skin_bg_mask: f.req("skinBgMask")?,
         skin_bg_blur: f.req("skinBgBlur")?,
-        skin_bg_fit: f.req("skinBgFit")?,
+        skin_bg_fit: f.req_with("skinBgFit", enums::skin_bg_fit)?,
         skin_accent: f.req("skinAccent")?,
-        skin_class_scheme: f.req("skinClassScheme")?,
-        skin_semantic_scheme: f.req("skinSemanticScheme")?,
+        skin_class_scheme: f.req_with("skinClassScheme", enums::skin_class_scheme)?,
+        skin_semantic_scheme: f.req_with("skinSemanticScheme", enums::skin_semantic_scheme)?,
         skin_advanced_json: f.req("skinAdvancedJson")?,
         onboarding_done: f.req("onboardingDone")?,
-        ui_mode: f.req("uiMode")?,
+        ui_mode: f.req_with("uiMode", enums::ui_mode)?,
         prev_settings_snapshot: f.req("prevSettingsSnapshot")?,
         last_seen_version: f.req("lastSeenVersion")?,
     };
@@ -162,7 +207,7 @@ fn hotkey_failure(v: &Value) -> Result<HotkeyRegisterFailure, Error> {
     Ok(HotkeyRegisterFailure {
         key: f.req("key")?,
         accel: f.req("accel")?,
-        reason: f.opt("reason")?,
+        reason: f.opt_with("reason", enums::hotkey_failure_reason)?,
         conflicts_with: f.opt("conflictsWith")?,
     })
 }
@@ -180,7 +225,7 @@ fn main_cards_db(v: &Value) -> Result<MainCardsDb, Error> {
     let f = Fields::of(v, "MainCardsDb")?;
     let out = MainCardsDb {
         revision: f.opt("revision")?,
-        status: f.req("status")?,
+        status: f.req_with("status", enums::cards_db_status)?,
         locale: f.req("locale")?,
         count: f.req("count")?,
         build: f.opt("build")?,
@@ -397,6 +442,43 @@ mod tests {
         same(&v, app_settings, "嵌套值出错");
     }
 
+    /// 计数器模式表：键序照帧、未知计数器名与非对象报错，与 derive（indexmap 的 `visit_map` + `SpecialCounterId`）同值、
+    /// 同报错；每一行再逐键删 / 换值。
+    #[test]
+    fn counter_modes_decode_like_the_derive() {
+        let modes = serde_json::to_value(hm_contract::types::default_counter_modes())
+            .expect("出厂计数器模式");
+        let mut reversed = Map::new();
+        for (key, value) in modes.as_object().expect("对象").iter().rev() {
+            reversed.insert(key.clone(), value.clone());
+        }
+        let row = json!({"mine": "always", "opp": "never"});
+        for v in [
+            modes.clone(),
+            Value::Object(reversed),
+            json!({}),
+            json!({"fatigue": row, "died": {"mine": "auto", "opp": "auto"}}),
+            json!({"fatigue": row, "nope": row}),
+            json!({"Fatigue": row}),
+            json!({"fatigue": {"mine": "always"}}),
+            json!({"fatigue": {"mine": "sometimes", "opp": "never"}}),
+            json!({"fatigue": null}),
+            json!({"fatigue": [row]}),
+            json!([row]),
+            json!(null),
+            json!("fatigue"),
+        ] {
+            let ours = counter_modes(&v).map_err(|e| e.to_string());
+            let derive =
+                hm_contract::types::CounterModes::deserialize(ObjDe(&v)).map_err(|e| e.to_string());
+            assert_eq!(ours, derive, "{v}");
+            if let (Ok(ours), Ok(derive)) = (ours, derive) {
+                assert!(ours.iter().eq(derive.iter()), "键序：{v}");
+            }
+        }
+        check_keys(&row, counter_side_modes, true, "计数器一行");
+    }
+
     /// 手写路径认的键与顺序 = `MainSettings` 序列化的键与顺序（全部必填）：从空对象起，每次补上手写路径报缺的那个键
     /// （值取序列化结果），直到解得出。投影加字段而手写路径漏读、键名写错、顺序与声明序不同，都在这里失败。
     #[test]
@@ -454,6 +536,13 @@ mod tests {
         check_keys(&frame["game"], main_game, true, "game");
         check_keys(&frame["deck"], deck, true, "deck");
         check_keys(&frame["status"], status, true, "status");
+        check_keys(&frame["status"]["health"], health, true, "status.health");
+        check_keys(
+            &frame["status"]["health"]["pill"],
+            status_pill,
+            true,
+            "status.health.pill",
+        );
         check_keys(&frame["status"]["page"], status_page, true, "status.page");
         let contract_summary = hm_contract::types::MatchSummary {
             w: 3,

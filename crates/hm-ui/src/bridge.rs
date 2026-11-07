@@ -33,9 +33,8 @@ use std::task::{Context, Poll, Waker};
 use std::time::Duration;
 
 use hm_contract::ipc::{
-    decode_stream_message, ArchetypeRefreshApplied, ArchetypeRefreshReply,
-    ArchetypeRefreshReverted, IpcReply, IpcResult, StateStreamSubscribed, StreamKind,
-    STATE_STREAM_FORMAT,
+    decode_stream_message, ArchetypeRefreshReply, IpcReply, IpcResult, StateStreamSubscribed,
+    StreamKind, STATE_STREAM_FORMAT,
 };
 use js_sys::{Array, Function, Object, Promise, Reflect};
 use serde::de::DeserializeOwned;
@@ -331,8 +330,8 @@ const ARCHETYPE_REFRESH_MISMATCH: &str =
 /// ——依次试报告、已写入、已撤销、失败信封，都不是时报 untagged 原文案（成败、变体、报错文本逐例对拍，见
 /// `size_main_tests`）。区别只在路径：derive 版先把回包缓冲成 serde 的 `Content`，再用 `ContentRefDeserializer` 逐变体
 /// 试，给报告整棵（`DraftSlice` / `ArchetypeDiffReport` / `DraftAddition` / `DraftSkipped` …）编一份 `Content` 后端
-/// （twiggy @11afadb4 约 25 K raw）；回包本来就是 [`call`] 给的树，直接用 [`ObjDe`] 在同一棵树上试，不缓冲。
-/// 唯一口径差同 [`ObjDe`]：结构体只收对象（宿主序列化结构体恒为对象）。
+/// （twiggy @11afadb4 约 25 K raw）；回包本来就是 [`call`] 给的树，前三种用 `tree_de` 的字段读取器、失败信封用 [`ObjDe`]
+/// 在同一棵树上试，不缓冲。唯一口径差同 [`ObjDe`]：结构体只收对象（宿主序列化结构体恒为对象）。
 pub(crate) fn archetype_refresh_from_tree(
     reply: &Value,
 ) -> Result<ArchetypeRefreshReply, &'static str> {
@@ -341,10 +340,10 @@ pub(crate) fn archetype_refresh_from_tree(
     if let Ok(report) = crate::tree_de::archetype_report(reply) {
         return Ok(ArchetypeRefreshReply::Report(report));
     }
-    if let Ok(applied) = ArchetypeRefreshApplied::deserialize(ObjDe(reply)) {
+    if let Ok(applied) = crate::tree_de::archetype_applied(reply) {
         return Ok(ArchetypeRefreshReply::Applied(applied));
     }
-    if let Ok(reverted) = ArchetypeRefreshReverted::deserialize(ObjDe(reply)) {
+    if let Ok(reverted) = crate::tree_de::archetype_reverted(reply) {
         return Ok(ArchetypeRefreshReply::Reverted(reverted));
     }
     IpcResult::deserialize(ObjDe(reply))

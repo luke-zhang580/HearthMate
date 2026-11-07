@@ -10,6 +10,8 @@ use serde_json::{Error, Value};
 
 use crate::value_de::{invalid_type, seq_with, Fields};
 
+use super::enums;
+
 pub(super) fn assemble_component(v: &Value) -> Result<AssembleComponentVM, Error> {
     let f = Fields::of(v, "AssembleComponentVM")?;
     Ok(AssembleComponentVM {
@@ -133,7 +135,7 @@ pub(crate) fn card_detail(v: &Value) -> Result<Option<CardDetailVM>, Error> {
     }
     let f = Fields::of(v, "CardDetailVM")?;
     Ok(Some(CardDetailVM {
-        query_side: f.opt("querySide")?,
+        query_side: f.opt_with("querySide", enums::match_side)?,
         assemble: f.opt_with("assemble", assemble_component)?,
         dynamic_parts: f.opt_with("dynamicParts", |v| seq_with(v, dynamic_part))?,
         card: f.opt_with("card", card_lite)?,
@@ -149,13 +151,13 @@ pub(crate) fn card_detail(v: &Value) -> Result<Option<CardDetailVM>, Error> {
 pub(super) fn dynamic_related(v: &Value) -> Result<DynamicRelatedVM, Error> {
     let f = Fields::of(v, "DynamicRelatedVM")?;
     Ok(DynamicRelatedVM {
-        kind: f.req("kind")?,
-        oracle_kind: f.opt("oracleKind")?,
-        affect_kind: f.opt("affectKind")?,
+        kind: f.req_with("kind", enums::dynamic_related_kind)?,
+        oracle_kind: f.opt_with("oracleKind", enums::oracle_kind)?,
+        affect_kind: f.opt_with("affectKind", enums::affect_kind)?,
         title_key: f.opt("titleKey")?,
         cards: f.req_with("cards", card_lites)?,
         unknown_count: f.opt("unknownCount")?,
-        pool_source: f.opt("poolSource")?,
+        pool_source: f.opt_with("poolSource", enums::pool_source)?,
         branches: f.opt_with("branches", related_branches)?,
         assemble: f.opt_with("assemble", assemble_pool)?,
     })
@@ -180,7 +182,7 @@ pub(super) fn related_branch(v: &Value) -> Result<DynamicRelatedBranchVM, Error>
     Ok(DynamicRelatedBranchVM {
         label: f.req("label")?,
         cards: f.req_with("cards", card_lites)?,
-        pool_source: f.opt("poolSource")?,
+        pool_source: f.opt_with("poolSource", enums::pool_source)?,
     })
 }
 
@@ -191,8 +193,8 @@ pub(super) fn arena_offer_card(v: &Value) -> Result<ArenaOfferCard, Error> {
         name: f.req("name")?,
         cost: f.req("cost")?,
         wr: f.opt("wr")?,
-        wr_kind: f.opt("wrKind")?,
-        wr_tone: f.opt("wrTone")?,
+        wr_kind: f.opt_with("wrKind", enums::arena_wr_kind)?,
+        wr_tone: f.opt_with("wrTone", enums::wr_tone)?,
         n: f.opt("n")?,
         pick_rate: f.opt("pickRate")?,
         pick_rate_high_wins: f.opt("pickRateHighWins")?,
@@ -227,9 +229,9 @@ pub(super) fn arena_offer(v: &Value) -> Result<ArenaOfferVM, Error> {
     let f = Fields::of(v, "ArenaOfferVM")?;
     Ok(ArenaOfferVM {
         cards: f.req_with("cards", arena_offer_cards)?,
-        source: f.req("source")?,
-        stats_mode: f.opt("statsMode")?,
-        stats_context: f.opt("statsContext")?,
+        source: f.req_with("source", enums::arena_offer_source)?,
+        stats_mode: f.opt_with("statsMode", enums::arena_stats_mode)?,
+        stats_context: f.opt_with("statsContext", enums::arena_stat_context)?,
         class_wr: f.opt("classWr")?,
     })
 }

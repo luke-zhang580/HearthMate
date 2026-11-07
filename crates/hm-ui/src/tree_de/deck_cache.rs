@@ -2,7 +2,10 @@
 
 use crate::app::{MainDeckAnalysis, MainDeckStats, MainDeckStatsBatchReply};
 use crate::value_de::{seq_with, Fields};
+use hm_contract::types::{DeckAnalysisRarity, DeckAnalysisTypes, DeckRunes};
 use serde_json::{Error, Value};
+
+use super::enums;
 
 pub(crate) fn deck_stats_batch(v: &Value) -> Result<MainDeckStatsBatchReply, Error> {
     let f = Fields::of(v, "MainDeckStatsBatchReply")?;
@@ -22,7 +25,7 @@ fn deck_stats(v: &Value) -> Result<MainDeckStats, Error> {
         rate: f.req("rate")?,
         by_name_count: f.req("byNameCount")?,
         by_opp_rows: f.opt_with("byOppRows", super::match_summary::wl_rows)?,
-        rate_tone: f.opt("rateTone")?,
+        rate_tone: f.opt_with("rateTone", enums::wr_tone)?,
         low_sample: f.opt("lowSample")?,
     })
 }
@@ -34,12 +37,41 @@ pub(crate) fn deck_analysis(v: &Value) -> Result<Option<MainDeckAnalysis>, Error
     let f = Fields::of(v, "MainDeckAnalysis")?;
     Ok(Some(MainDeckAnalysis {
         curve: f.req("curve")?,
-        types: f.req("types")?,
-        rarity: f.req("rarity")?,
+        types: f.req_with("types", analysis_types)?,
+        rarity: f.req_with("rarity", analysis_rarity)?,
         dust: f.req("dust")?,
-        runes: f.req("runes")?,
+        runes: f.req_with("runes", deck_runes)?,
         unknown_cards: f.opt("unknownCards")?,
     }))
+}
+
+fn analysis_types(v: &Value) -> Result<DeckAnalysisTypes, Error> {
+    let f = Fields::of(v, "DeckAnalysisTypes")?;
+    Ok(DeckAnalysisTypes {
+        minion: f.req("minion")?,
+        spell: f.req("spell")?,
+        weapon: f.req("weapon")?,
+        location: f.req("location")?,
+    })
+}
+
+fn analysis_rarity(v: &Value) -> Result<DeckAnalysisRarity, Error> {
+    let f = Fields::of(v, "DeckAnalysisRarity")?;
+    Ok(DeckAnalysisRarity {
+        common: f.req("common")?,
+        rare: f.req("rare")?,
+        epic: f.req("epic")?,
+        legendary: f.req("legendary")?,
+    })
+}
+
+pub(super) fn deck_runes(v: &Value) -> Result<DeckRunes, Error> {
+    let f = Fields::of(v, "DeckRunes")?;
+    Ok(DeckRunes {
+        blood: f.req("blood")?,
+        frost: f.req("frost")?,
+        unholy: f.req("unholy")?,
+    })
 }
 
 #[cfg(test)]

@@ -54,7 +54,6 @@ use hm_contract::skin::{SkinIssueParam, SkinIssueVM, SkinSettings};
 use hm_contract::types::SkinBgMode;
 use leptos::prelude::*;
 use leptos::task::spawn_local;
-use serde::de::DeserializeOwned;
 use serde_json::{Map, Value};
 use wasm_bindgen::{JsCast, JsValue};
 
@@ -325,25 +324,25 @@ fn set_some<T>(slot: &mut T, value: Option<T>) {
     }
 }
 
-fn pick<T: DeserializeOwned>(v: &Value) -> Option<T> {
-    T::deserialize(v).ok()
-}
-
 /// TS `{ ...s, [key]: raw }` 落到皮肤输入上：只认 12 个 `skin*` 键，值的类型不对就不改。
 fn patch_skin(ss: &mut SkinSettings, key: &str, v: &Value) {
+    use crate::tree_de as de;
     let text = || v.as_str().map(str::to_owned);
     match key {
         "skinPreset" => set_some(&mut ss.skin_preset, text()),
-        "skinBase" => set_some(&mut ss.skin_base, pick(v)),
-        "skinBgMode" => set_some(&mut ss.skin_bg_mode, pick(v)),
+        "skinBase" => set_some(&mut ss.skin_base, de::skin_base(v).ok()),
+        "skinBgMode" => set_some(&mut ss.skin_bg_mode, de::skin_bg_mode(v).ok()),
         "skinBgColor" => set_some(&mut ss.skin_bg_color, text()),
         "skinBgImage" => set_some(&mut ss.skin_bg_image, text()),
         "skinBgMask" => set_some(&mut ss.skin_bg_mask, v.as_f64()),
         "skinBgBlur" => set_some(&mut ss.skin_bg_blur, v.as_f64()),
-        "skinBgFit" => set_some(&mut ss.skin_bg_fit, pick(v)),
+        "skinBgFit" => set_some(&mut ss.skin_bg_fit, de::skin_bg_fit(v).ok()),
         "skinAccent" => set_some(&mut ss.skin_accent, text()),
-        "skinClassScheme" => set_some(&mut ss.skin_class_scheme, pick(v)),
-        "skinSemanticScheme" => set_some(&mut ss.skin_semantic_scheme, pick(v)),
+        "skinClassScheme" => set_some(&mut ss.skin_class_scheme, de::skin_class_scheme(v).ok()),
+        "skinSemanticScheme" => set_some(
+            &mut ss.skin_semantic_scheme,
+            de::skin_semantic_scheme(v).ok(),
+        ),
         "skinAdvancedJson" => set_some(&mut ss.skin_advanced_json, text()),
         _ => {}
     }
@@ -841,7 +840,7 @@ async fn prompt_name(title: &str, value: &str) -> Option<String> {
 #[cfg(test)]
 mod tests {
     use hm_contract::skin::{SkinIssue, SkinIssueCode};
-    use hm_contract::types::{SkinBase, SkinBgFit};
+    use hm_contract::types::{SkinBase, SkinBgFit, SkinClassScheme, SkinSemanticScheme};
     use serde_json::json;
 
     use super::*;
@@ -974,6 +973,68 @@ mod tests {
         patch_skin(&mut ss, "skinBgMask", &json!("0.5"));
         patch_skin(&mut ss, "overlayOpacity", &json!(0.3));
         assert_eq!(ss, before);
+    }
+
+    /// 五个枚举键：与 `serde_json` 的 `&Value` 后端（`T::deserialize(v).ok()`）逐例同落值、同不落。
+    #[test]
+    fn patch_skin_enum_keys_match_the_serde_json_backend() {
+        use serde::Deserialize;
+        let start = SkinSettings {
+            skin_base: SkinBase::Light,
+            skin_bg_mode: SkinBgMode::Image,
+            skin_bg_fit: SkinBgFit::Tile,
+            skin_class_scheme: SkinClassScheme::Frame,
+            skin_semantic_scheme: SkinSemanticScheme::Tritanopia,
+            ..SkinSettings::default()
+        };
+        for v in [
+            json!("dark"),
+            json!("light"),
+            json!("auto"),
+            json!("color"),
+            json!("image"),
+            json!("cover"),
+            json!("contain"),
+            json!("tile"),
+            json!("wow"),
+            json!("frame"),
+            json!("default"),
+            json!("deuteranopia"),
+            json!("high-contrast"),
+            json!({"auto": null}),
+            json!({"contain": 1}),
+            json!({"wow": null, "frame": null}),
+            json!("Dark"),
+            json!(""),
+            json!(null),
+            json!(1),
+            json!(["dark"]),
+            json!({}),
+        ] {
+            let mut ours = start.clone();
+            for key in [
+                "skinBase",
+                "skinBgMode",
+                "skinBgFit",
+                "skinClassScheme",
+                "skinSemanticScheme",
+            ] {
+                patch_skin(&mut ours, key, &v);
+            }
+            let mut theirs = start.clone();
+            set_some(&mut theirs.skin_base, SkinBase::deserialize(&v).ok());
+            set_some(&mut theirs.skin_bg_mode, SkinBgMode::deserialize(&v).ok());
+            set_some(&mut theirs.skin_bg_fit, SkinBgFit::deserialize(&v).ok());
+            set_some(
+                &mut theirs.skin_class_scheme,
+                SkinClassScheme::deserialize(&v).ok(),
+            );
+            set_some(
+                &mut theirs.skin_semantic_scheme,
+                SkinSemanticScheme::deserialize(&v).ok(),
+            );
+            assert_eq!(ours, theirs, "{v}");
+        }
     }
 
     /// r13 ⑦：外观组非 input 控件（基底 / 背景模式分段、色点、「恢复默认」、选图 / 移除）写的键都能落到皮肤输入上——

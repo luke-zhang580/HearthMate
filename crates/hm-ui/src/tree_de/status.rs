@@ -9,6 +9,8 @@ use serde_json::{Error, Value};
 
 use crate::value_de::{seq_with, Fields};
 
+use super::enums;
+
 pub(super) fn status_page(v: &Value) -> Result<StatusPageVM, Error> {
     let f = Fields::of(v, "StatusPageVM")?;
     Ok(StatusPageVM {
@@ -26,8 +28,8 @@ pub(crate) fn status_row(v: &Value) -> Result<StatusPageRowVM, Error> {
     let f = Fields::of(v, "StatusPageRowVM")?;
     Ok(StatusPageRowVM {
         id: f.req("id")?,
-        group: f.req("group")?,
-        tone: f.req("tone")?,
+        group: f.req_with("group", enums::status_group)?,
+        tone: f.req_with("tone", enums::status_tone)?,
         text: f.req("text")?,
         tip_raw: f.opt("tipRaw")?,
         actions: f.req_with("actions", status_actions)?,
@@ -41,7 +43,7 @@ fn status_actions(v: &Value) -> Result<Vec<StatusActionVM>, Error> {
 fn status_action(v: &Value) -> Result<StatusActionVM, Error> {
     let f = Fields::of(v, "StatusActionVM")?;
     Ok(StatusActionVM {
-        kind: f.req("kind")?,
+        kind: f.req_with("kind", enums::status_action_kind)?,
         label_key: f.req("labelKey")?,
         anchor: f.opt("anchor")?,
         message_key: f.opt("messageKey")?,
@@ -51,7 +53,7 @@ fn status_action(v: &Value) -> Result<StatusActionVM, Error> {
 fn status_group(v: &Value) -> Result<StatusPageGroupVM, Error> {
     let f = Fields::of(v, "StatusPageGroupVM")?;
     Ok(StatusPageGroupVM {
-        group: f.req("group")?,
+        group: f.req_with("group", enums::status_group)?,
         text: f.req("text")?,
     })
 }
@@ -59,7 +61,7 @@ fn status_group(v: &Value) -> Result<StatusPageGroupVM, Error> {
 fn status_hero(v: &Value) -> Result<StatusHeroVM, Error> {
     let f = Fields::of(v, "StatusHeroVM")?;
     Ok(StatusHeroVM {
-        tone: f.req("tone")?,
+        tone: f.req_with("tone", enums::status_health_kind)?,
         lead: f.req("lead")?,
         fixes: f.req_with("fixes", status_actions)?,
     })
@@ -70,7 +72,7 @@ fn status_session(v: &Value) -> Result<StatusSessionVM, Error> {
     Ok(StatusSessionVM {
         value: f.opt("value")?,
         sub: f.req("sub")?,
-        bucket: f.opt("bucket")?,
+        bucket: f.opt_with("bucket", enums::session_bg_bucket)?,
         metrics: f.req_with("metrics", |v| seq_with(v, status_metric))?,
     })
 }
@@ -96,7 +98,7 @@ fn status_toast(v: &Value) -> Result<StatusToastVM, Error> {
     let f = Fields::of(v, "StatusToastVM")?;
     Ok(StatusToastVM {
         id: f.req("id")?,
-        tone: f.req("tone")?,
+        tone: f.req_with("tone", enums::status_tone)?,
         text: f.req("text")?,
         sticky: f.req("sticky")?,
     })
@@ -109,7 +111,7 @@ pub(super) fn onboarding(v: &Value) -> Result<OnboardingVM, Error> {
         steps: f.req_with("steps", |v| seq_with(v, onboard_step))?,
         ready: f.req("ready")?,
         all_done: f.req("allDone")?,
-        ui_mode_pick: f.opt("uiModePick")?,
+        ui_mode_pick: f.opt_with("uiModePick", enums::ui_mode)?,
         preview_mark_due: f.req("previewMarkDue")?,
         preview_step_value: f.req("previewStepValue")?,
         toggles: f.req_with("toggles", |v| seq_with(v, onboard_toggle))?,

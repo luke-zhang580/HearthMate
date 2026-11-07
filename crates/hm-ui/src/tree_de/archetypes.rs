@@ -2,14 +2,17 @@
 
 use hm_contract::ipc::{
     ArchetypeDiffReport, ArchetypeLibraryInfo, ArchetypeMatrix, ArchetypeMatrixDeck,
-    ArchetypeMatrixRow, ArchetypeRefreshReport, DraftAddition, DraftAdditionCard, DraftSkipped,
-    DraftSlice, MissingLocal, StaleLocal, UnknownCoreCard,
+    ArchetypeMatrixRow, ArchetypeRefreshApplied, ArchetypeRefreshReport, ArchetypeRefreshReverted,
+    DraftAddition, DraftAdditionCard, DraftSkipped, DraftSlice, MissingLocal, StaleLocal,
+    UnknownCoreCard,
 };
 use hm_contract::match_views::ArchetypeCellVM;
 use hm_contract::types::MatchSummaryBucket;
 use serde_json::{Error, Value};
 
 use crate::value_de::{seq_with, Fields};
+
+use super::enums;
 
 pub(crate) fn archetype_matrix(v: &Value) -> Result<ArchetypeMatrix, Error> {
     let f = Fields::of(v, "ArchetypeMatrix")?;
@@ -51,7 +54,7 @@ fn matrix_row(v: &Value) -> Result<ArchetypeMatrixRow, Error> {
     })
 }
 
-fn bucket(v: &Value) -> Result<MatchSummaryBucket, Error> {
+pub(super) fn bucket(v: &Value) -> Result<MatchSummaryBucket, Error> {
     let f = Fields::of(v, "MatchSummaryBucket")?;
     Ok(MatchSummaryBucket {
         w: f.req("w")?,
@@ -65,7 +68,7 @@ fn cell(v: &Value) -> Result<ArchetypeCellVM, Error> {
     let f = Fields::of(v, "ArchetypeCellVM")?;
     Ok(ArchetypeCellVM {
         rate: f.opt("rate")?,
-        rate_tone: f.opt("rateTone")?,
+        rate_tone: f.opt_with("rateTone", enums::wr_tone)?,
         thin: f.req("thin")?,
     })
 }
@@ -73,7 +76,7 @@ fn cell(v: &Value) -> Result<ArchetypeCellVM, Error> {
 fn library(v: &Value) -> Result<ArchetypeLibraryInfo, Error> {
     let f = Fields::of(v, "ArchetypeLibraryInfo")?;
     Ok(ArchetypeLibraryInfo {
-        origin: f.req("origin")?,
+        origin: f.req_with("origin", enums::archetype_origin)?,
         count: f.req("count")?,
         patch: f.opt("patch")?,
     })
@@ -170,7 +173,24 @@ fn skipped(v: &Value) -> Result<DraftSkipped, Error> {
         cloud_id: f.req("cloudId")?,
         name: f.req("name")?,
         total_games: f.req("totalGames")?,
-        reason: f.req("reason")?,
+        reason: f.req_with("reason", enums::draft_skip_reason)?,
+    })
+}
+
+pub(crate) fn archetype_applied(v: &Value) -> Result<ArchetypeRefreshApplied, Error> {
+    let f = Fields::of(v, "ArchetypeRefreshApplied")?;
+    Ok(ArchetypeRefreshApplied {
+        ok: f.req("ok")?,
+        added: f.req("added")?,
+        count: f.req("count")?,
+    })
+}
+
+pub(crate) fn archetype_reverted(v: &Value) -> Result<ArchetypeRefreshReverted, Error> {
+    let f = Fields::of(v, "ArchetypeRefreshReverted")?;
+    Ok(ArchetypeRefreshReverted {
+        ok: f.req("ok")?,
+        origin: f.req_with("origin", enums::archetype_origin)?,
     })
 }
 
@@ -205,5 +225,38 @@ mod tests {
             Ok(ArchetypeRefreshReply::Report(decoded)),
         );
         check_tree_with(wire, archetype_report);
+    }
+
+    /// 写入 / 撤销两种成功回包：逐层删键、换类型与 derive 同成败；整条回包仍按报告 → 写入 → 撤销 → 失败信封的顺序认。
+    #[test]
+    fn refresh_applied_and_reverted_decode_like_the_derive() {
+        let applied = json!({"ok":true,"added":i64::MAX,"count":0});
+        check_tree_with(applied.clone(), archetype_applied);
+        assert_eq!(
+            crate::bridge::archetype_refresh_from_tree(&applied),
+            Ok(ArchetypeRefreshReply::Applied(
+                archetype_applied(&applied).expect("写入")
+            )),
+        );
+        for origin in ["none", "bundled", "user", "refreshed"] {
+            let reverted = json!({"ok":true,"origin":origin});
+            check_tree_with(reverted.clone(), archetype_reverted);
+            assert_eq!(
+                crate::bridge::archetype_refresh_from_tree(&reverted),
+                Ok(ArchetypeRefreshReply::Reverted(
+                    archetype_reverted(&reverted).expect("撤销")
+                )),
+            );
+        }
+        for bad in [
+            json!({"ok":true,"origin":"cloud"}),
+            json!({"ok":true,"added":1}),
+        ] {
+            assert_eq!(
+                crate::bridge::archetype_refresh_from_tree(&bad).ok(),
+                serde_json::from_value::<ArchetypeRefreshReply>(bad.clone()).ok(),
+                "{bad}"
+            );
+        }
     }
 }

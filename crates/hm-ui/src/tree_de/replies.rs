@@ -6,6 +6,8 @@ use serde_json::{Error, Value};
 
 use crate::value_de::{seq_with, Fields};
 
+use super::enums;
+
 pub(crate) fn saved_decks(v: &Value) -> Result<Vec<hm_contract::types::SavedDeck>, Error> {
     seq_with(v, saved_deck)
 }
@@ -50,16 +52,16 @@ pub(crate) fn arena_run(v: &Value) -> Result<MainArenaRun, Error> {
         hero_name: f.opt("heroName")?,
         picks: f.req_with("picks", super::cards::arena_offer_cards)?,
         redrafting: f.opt("redrafting")?,
-        mode: f.opt("mode")?,
+        mode: f.opt_with("mode", enums::arena_mode)?,
         done: f.opt("done")?,
         wins: f.req("wins")?,
         losses: f.req("losses")?,
         score: f.opt("score")?,
-        stats_mode: f.opt("statsMode")?,
+        stats_mode: f.opt_with("statsMode", enums::arena_stats_mode)?,
         ref_cards: f.opt_with("refCards", |v| seq_with(v, arena_ref_card))?,
         sideboards: f.opt_with("sideboards", |v| seq_with(v, arena_sideboard))?,
         offer: f.opt_with("offer", super::cards::arena_offer)?,
-        tone: f.opt("tone")?,
+        tone: f.opt_with("tone", enums::arena_record_tone)?,
         curve: f.opt("curve")?,
         display_count: f.opt("displayCount")?,
         ref_klass: f.opt("refKlass")?,
@@ -76,7 +78,7 @@ fn arena_ref_card(v: &Value) -> Result<ArenaRefCard, Error> {
         cost: f.req("cost")?,
         klass: f.req("klass")?,
         wr: f.req("wr")?,
-        wr_tone: f.opt("wrTone")?,
+        wr_tone: f.opt_with("wrTone", enums::wr_tone)?,
         pick_rate: f.opt("pickRate")?,
         wr_kind: f.req("wrKind")?,
         n: f.req("n")?,

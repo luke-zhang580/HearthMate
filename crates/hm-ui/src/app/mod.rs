@@ -30,8 +30,8 @@ pub(crate) use shell::{activate, deep_link};
 // `MainHs`（二级投影，`frame/slim.rs`），设置页热键行按它取宿主报的注册失败
 pub use frame::{
     MainArenaRun, MainCard, MainCardsDb, MainCloud, MainDeck, MainDeckAnalysis, MainDeckStats,
-    MainDeckStatsBatchReply, MainGame, MainHs, MainMatchSummary, MainOpp, MainSettings,
-    MainSideboard, MainState, MainStatus,
+    MainDeckStatsBatchReply, MainGame, MainHealth, MainHs, MainMatchSummary, MainOpp, MainSettings,
+    MainSideboard, MainState, MainStatus, MainSummaryBg,
 };
 pub use shell::MainApp;
 

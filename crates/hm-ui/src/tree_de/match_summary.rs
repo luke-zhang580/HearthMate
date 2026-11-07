@@ -8,12 +8,16 @@ use hm_contract::types::{
     BgPlaceHeadlineVM, MatchBgOnlyMetricsVM, MatchBgRatingSeriesVM, MatchMonthBarVM,
     MatchMonthTrendVM, MatchRankPointVM, MatchRankSeriesVM, MatchRatingCurveVM, MatchRatingPointVM,
     MatchRatingStatsVM, MatchShareBgHeroVM, MatchShareCardVM, MatchSummaryFacets, MulliganCardStat,
-    MulliganGroupStat, MulliganSummary, SessionRecapVM, StreakVM, TrendTickVM, WlBarRowVM,
+    MulliganGroupStat, MulliganSummary, RankLabelVM, SessionRecapVM, StreakVM, TrendTickVM,
+    WlBarRowVM,
 };
 use serde_json::{Error, Value};
 
-use crate::app::MainMatchSummary;
-use crate::value_de::{seq_with, Fields};
+use crate::app::{MainMatchSummary, MainSummaryBg};
+use crate::value_de::{invalid_type, seq_with, Fields};
+
+use super::archetypes::bucket;
+use super::enums;
 
 pub(crate) fn match_summary(v: &Value) -> Result<MainMatchSummary, Error> {
     let f = Fields::of(v, "MatchSummary")?;
@@ -26,9 +30,9 @@ pub(crate) fn match_summary(v: &Value) -> Result<MainMatchSummary, Error> {
         first_ts: f.opt("firstTs")?,
         last_ts: f.opt("lastTs")?,
         streak: f.opt_with("streak", streak)?,
-        bg: f.req("bg")?,
-        bg_duo: f.opt("bgDuo")?,
-        scope: f.opt("scope")?,
+        bg: f.req_with("bg", summary_bg)?,
+        bg_duo: f.opt_with("bgDuo", summary_bg)?,
+        scope: f.opt_with("scope", enums::match_summary_scope)?,
         mulligan: f.opt_with("mulligan", mulligan)?,
         share_card: f.opt_with("shareCard", share_card)?,
         rank_series: f.opt_with("rankSeries", rank_series)?,
@@ -40,6 +44,13 @@ pub(crate) fn match_summary(v: &Value) -> Result<MainMatchSummary, Error> {
         bg_stats: f.opt_with("bgStats", bg_stats)?,
     };
     Ok(out)
+}
+
+fn summary_bg(v: &Value) -> Result<MainSummaryBg, Error> {
+    let f = Fields::of(v, "MainSummaryBg")?;
+    Ok(MainSummaryBg {
+        games: f.req("games")?,
+    })
 }
 
 /// 今日会话与战绩摘要共用连胜读取器；单人 / Duo 的样本、名次墙和分差保持独立。
@@ -68,7 +79,7 @@ pub(super) fn session_recap(v: &Value) -> Result<SessionRecapVM, Error> {
 fn streak(v: &Value) -> Result<StreakVM, Error> {
     let f = Fields::of(v, "StreakVM")?;
     Ok(StreakVM {
-        result: f.req("result")?,
+        result: f.req_with("result", enums::streak_result)?,
         count: f.req("count")?,
     })
 }
@@ -97,7 +108,7 @@ fn wl_row(v: &Value) -> Result<WlBarRowVM, Error> {
         tied: f.req("tied")?,
         total: f.req("total")?,
         rate: f.req("rate")?,
-        rate_tone: f.req("rateTone")?,
+        rate_tone: f.req_with("rateTone", enums::wr_tone)?,
         low_sample: f.req("lowSample")?,
     })
 }
@@ -109,7 +120,7 @@ fn bg_head(v: &Value) -> Result<BgPlaceHeadlineVM, Error> {
         rate: f.req("rate")?,
         n: f.req("n")?,
         duo: f.req("duo")?,
-        avg_tone: f.opt("avgTone")?,
+        avg_tone: f.opt_with("avgTone", enums::place_tone)?,
     })
 }
 
@@ -136,8 +147,17 @@ fn share_card(v: &Value) -> Result<MatchShareCardVM, Error> {
         bg_heroes: f.req_with("bgHeroes", |v| seq_with(v, share_bg_hero))?,
         bg_places: f.req("bgPlaces")?,
         bg_win_cut: f.req("bgWinCut")?,
-        rate_tone: f.opt("rateTone")?,
+        rate_tone: f.opt_with("rateTone", enums::wr_tone)?,
         low_sample: f.opt("lowSample")?,
+    })
+}
+
+fn rank_label(v: &Value) -> Result<RankLabelVM, Error> {
+    let f = Fields::of(v, "RankLabelVM")?;
+    Ok(RankLabelVM {
+        legend: f.opt("legend")?,
+        tier: f.opt_with("tier", enums::rank_tier)?,
+        n: f.opt("n")?,
     })
 }
 
@@ -146,7 +166,7 @@ fn rank_point(v: &Value) -> Result<MatchRankPointVM, Error> {
     Ok(MatchRankPointVM {
         ts: f.req("ts")?,
         score: f.req("score")?,
-        label: f.opt("label")?,
+        label: f.opt_with("label", rank_label)?,
     })
 }
 
@@ -158,7 +178,7 @@ fn rank_series(v: &Value) -> Result<MatchRankSeriesVM, Error> {
         other_formats: f.req("otherFormats")?,
         omitted: f.req("omitted")?,
         points: f.req_with("points", |v| seq_with(v, rank_point))?,
-        last: f.opt("last")?,
+        last: f.opt_with("last", rank_label)?,
     })
 }
 
@@ -239,7 +259,7 @@ fn bg_only_metrics(v: &Value) -> Result<MatchBgOnlyMetricsVM, Error> {
         avg: f.opt("avg")?,
         rate: f.opt("rate")?,
         best: f.opt("best")?,
-        avg_tone: f.opt("avgTone")?,
+        avg_tone: f.opt_with("avgTone", enums::place_tone)?,
     })
 }
 
@@ -339,13 +359,19 @@ pub(crate) fn archive_summary(v: &Value) -> Result<ArchiveSummaryReply, Error> {
     let f = Fields::of(v, "ArchiveSummaryReply")?;
     Ok(ArchiveSummaryReply {
         total: f.req("total")?,
-        months: f.req("months")?,
+        months: f.req_with("months", |v| match v {
+            Value::Object(map) => map
+                .iter()
+                .map(|(key, value)| bucket(value).map(|b| (key.clone(), b)))
+                .collect(),
+            other => Err(invalid_type(other, &"a map")),
+        })?,
         non_bg_total: f.req("nonBgTotal")?,
         bg_total: f.req("bgTotal")?,
         first_month: f.opt("firstMonth")?,
         last_month: f.opt("lastMonth")?,
         rate: f.opt("rate")?,
-        non_bg_wl: f.opt("nonBgWl")?,
+        non_bg_wl: f.opt_with("nonBgWl", bucket)?,
         month_rows: f.opt_with("monthRows", wl_rows)?,
     })
 }

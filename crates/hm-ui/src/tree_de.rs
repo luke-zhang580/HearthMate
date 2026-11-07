@@ -6,6 +6,7 @@ mod arena;
 mod cards;
 mod combat;
 mod deck_cache;
+mod enums;
 mod main_frame;
 mod match_replies;
 mod match_summary;
@@ -17,9 +18,14 @@ mod settings_schema;
 mod skin;
 mod status;
 
-pub(crate) use archetypes::{archetype_matrix, archetype_report};
+pub(crate) use archetypes::{
+    archetype_applied, archetype_matrix, archetype_report, archetype_reverted,
+};
 pub(crate) use cards::{card_detail, card_lite};
 pub(crate) use deck_cache::{deck_analysis, deck_stats_batch};
+pub(crate) use enums::{
+    skin_base, skin_bg_fit, skin_bg_mode, skin_class_scheme, skin_semantic_scheme,
+};
 pub(crate) use main_frame::main_state;
 pub(crate) use match_replies::{match_detail, match_page, match_replay};
 pub(crate) use match_summary::{archive_summary, match_summary};

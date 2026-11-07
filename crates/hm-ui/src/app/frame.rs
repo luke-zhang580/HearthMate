@@ -56,12 +56,10 @@ use crate::state::Frame;
 
 mod slim;
 
-#[cfg(test)]
-pub use slim::MainHealth;
 pub use slim::{
     MainArenaRun, MainCard, MainCardsDb, MainCloud, MainDeck, MainDeckAnalysis, MainDeckStats,
-    MainDeckStatsBatchReply, MainGame, MainHs, MainMatchSummary, MainOpp, MainSettings,
-    MainSideboard, MainStatus,
+    MainDeckStatsBatchReply, MainGame, MainHealth, MainHs, MainMatchSummary, MainOpp, MainSettings,
+    MainSideboard, MainStatus, MainSummaryBg,
 };
 
 /// 主窗投影：`AppState` 里主窗读的 14 个顶层字段（读点见模块头）。字段文档见 `AppState` 同名字段。

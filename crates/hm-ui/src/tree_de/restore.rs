@@ -7,6 +7,8 @@ use serde_json::{Error, Value};
 
 use crate::value_de::{seq_with, Fields};
 
+use super::enums;
+
 pub(crate) fn restore_data(v: &Value) -> Result<RestoreDataReply, Error> {
     let f = Fields::of(v, "RestoreDataReply")?;
     Ok(RestoreDataReply {
@@ -38,7 +40,7 @@ fn entry(v: &Value) -> Result<RestorePreviewEntry, Error> {
     let f = Fields::of(v, "RestorePreviewEntry")?;
     Ok(RestorePreviewEntry {
         name: f.req("name")?,
-        kind: f.req("kind")?,
+        kind: f.req_with("kind", enums::restore_entry_kind)?,
         bytes: f.req("bytes")?,
         replaces_current: f.req("replacesCurrent")?,
     })

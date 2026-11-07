@@ -9,6 +9,8 @@ use serde_json::{Error, Value};
 use crate::app::MainCloud;
 use crate::value_de::{seq_with, Fields};
 
+use super::enums;
+
 pub(super) fn season(v: &Value) -> Result<ArenaSeasonVM, Error> {
     let f = Fields::of(v, "ArenaSeasonVM")?;
     Ok(ArenaSeasonVM {
@@ -41,8 +43,8 @@ pub(super) fn redraft(v: &Value) -> Result<ArenaRedraftVM, Error> {
         run_id: f.req("runId")?,
         cards: f.req_with("cards", |v| seq_with(v, redraft_card))?,
         replace_n: f.req("replaceN")?,
-        stats_mode: f.opt("statsMode")?,
-        stats_context: f.opt("statsContext")?,
+        stats_mode: f.opt_with("statsMode", enums::arena_stats_mode)?,
+        stats_context: f.opt_with("statsContext", enums::arena_stat_context)?,
     })
 }
 
@@ -55,7 +57,7 @@ fn redraft_card(v: &Value) -> Result<ArenaRedraftCardVM, Error> {
         count: f.req("count")?,
         score: f.opt("score")?,
         wr: f.opt("wr")?,
-        wr_kind: f.opt("wrKind")?,
+        wr_kind: f.opt_with("wrKind", enums::arena_wr_kind)?,
         n: f.opt("n")?,
         deck_impact: f.opt("deckImpact")?,
         low_data: f.opt("lowData")?,
@@ -90,7 +92,7 @@ fn class_row(v: &Value) -> Result<CloudArenaClassRow, Error> {
         games: f.req("games")?,
         wins: f.req("wins")?,
         wr: f.req("wr")?,
-        wr_tone: f.opt("wrTone")?,
+        wr_tone: f.opt_with("wrTone", enums::wr_tone)?,
     })
 }
 

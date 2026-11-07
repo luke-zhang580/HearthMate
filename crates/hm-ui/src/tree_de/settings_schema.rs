@@ -10,6 +10,8 @@ use serde_json::{Error, Value};
 
 use crate::value_de::{seq_with, Fields};
 
+use super::enums;
+
 pub(crate) fn settings_schema(v: &Value) -> Result<SettingsUiSchema, Error> {
     let f = Fields::of(v, "SettingsUiSchema")?;
     Ok(SettingsUiSchema {
@@ -24,7 +26,7 @@ pub(crate) fn settings_schema(v: &Value) -> Result<SettingsUiSchema, Error> {
 fn group(v: &Value) -> Result<SettingGroupSchema, Error> {
     let f = Fields::of(v, "SettingGroupSchema")?;
     Ok(SettingGroupSchema {
-        group: f.req("group")?,
+        group: f.req_with("group", enums::setting_group)?,
         label_key: f.req("labelKey")?,
         icon: f.req("icon")?,
     })
@@ -35,7 +37,7 @@ fn row(v: &Value) -> Result<SettingRowSchema, Error> {
     Ok(SettingRowSchema {
         id: f.req("id")?,
         key: f.opt("key")?,
-        group: f.req("group")?,
+        group: f.req_with("group", enums::setting_group)?,
         label_key: f.opt("labelKey")?,
         label_id: f.opt("labelId")?,
         hint_key: f.opt("hintKey")?,
@@ -44,20 +46,20 @@ fn row(v: &Value) -> Result<SettingRowSchema, Error> {
         hint_tip_key: f.opt("hintTipKey")?,
         col: f.opt("col")?,
         deps: f.opt("deps")?,
-        tag: f.req("tag")?,
+        tag: f.req_with("tag", enums::setting_row_tag)?,
         new_in: f.opt("newIn")?,
         badge_key: f.opt("badgeKey")?,
         keywords_key: f.opt("keywordsKey")?,
         control: f.req_with("control", control)?,
         before: default_seq(v, "before", aside)?,
         after: default_seq(v, "after", aside)?,
-        mode: f.req("mode")?,
+        mode: f.req_with("mode", enums::setting_row_mode)?,
         normal_label_key: f.opt("normalLabelKey")?,
-        normal_when: f.opt("normalWhen")?,
+        normal_when: f.opt_with("normalWhen", enums::setting_normal_when)?,
         label_text: f.opt_with("labelText", slot_text)?,
         hint_text: f.opt_with("hintText", slot_text)?,
-        enabled_when: f.opt("enabledWhen")?,
-        hint_hidden_when: f.opt("hintHiddenWhen")?,
+        enabled_when: f.opt_with("enabledWhen", enums::setting_normal_when)?,
+        hint_hidden_when: f.opt_with("hintHiddenWhen", enums::setting_normal_when)?,
     })
 }
 
@@ -108,7 +110,7 @@ fn button(v: &Value) -> Result<SettingButton, Error> {
         id: f.req("id")?,
         label_key: f.req("labelKey")?,
         icon: f.opt("icon")?,
-        variant: f.req("variant")?,
+        variant: f.req_with("variant", enums::setting_button_variant)?,
     })
 }
 
@@ -250,7 +252,7 @@ fn aside(v: &Value) -> Result<SettingAside, Error> {
             label_key: f.req("labelKey")?,
         },
         "note" => SettingAside::Note {
-            tone: f.req("tone")?,
+            tone: f.req_with("tone", enums::setting_note_tone)?,
             label_key: f.req("labelKey")?,
         },
         "hint" => SettingAside::Hint {

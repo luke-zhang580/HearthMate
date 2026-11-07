@@ -11,6 +11,8 @@ use serde_json::{Error, Value};
 
 use crate::value_de::{invalid_type, seq_with, Fields};
 
+use super::enums;
+
 pub(crate) fn skin_presets(v: &Value) -> Result<SkinPresetListReply, Error> {
     let f = Fields::of(v, "SkinPresetListReply")?;
     Ok(SkinPresetListReply {
@@ -63,10 +65,10 @@ fn skin_vm(v: &Value) -> Result<SkinVM, Error> {
     let f = Fields::of(v, "SkinVM")?;
     Ok(SkinVM {
         css_vars: f.req("cssVars")?,
-        base: f.req("base")?,
-        tile_tone: f.req("tileTone")?,
-        class_scheme: f.req("classScheme")?,
-        semantic_scheme: f.req("semanticScheme")?,
+        base: f.req_with("base", enums::skin_tone)?,
+        tile_tone: f.req_with("tileTone", enums::skin_tone)?,
+        class_scheme: f.req_with("classScheme", enums::skin_class_scheme)?,
+        semantic_scheme: f.req_with("semanticScheme", enums::skin_semantic_scheme)?,
         panel_alpha: f.opt("panelAlpha")?,
     })
 }
@@ -100,7 +102,7 @@ fn skin_param(v: &Value) -> Result<SkinIssueParam, Error> {
 fn skin_issue(v: &Value) -> Result<SkinIssueVM, Error> {
     let f = Fields::of(v, "SkinIssueVM")?;
     Ok(SkinIssueVM {
-        code: f.req("code")?,
+        code: f.req_with("code", enums::skin_issue_code)?,
         params: f.opt_with("params", |v| match v {
             Value::Object(map) => map
                 .iter()
