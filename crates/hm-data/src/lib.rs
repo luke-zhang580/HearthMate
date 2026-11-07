@@ -93,6 +93,7 @@ pub mod backoff;
 pub mod cards;
 pub mod clock;
 pub mod cloud;
+pub mod data_files;
 pub mod decklib;
 pub mod fs;
 pub mod matches;

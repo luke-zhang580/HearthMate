@@ -279,19 +279,40 @@ impl Memo {
 struct IssueBoard {
     /// 本次启动「从备份恢复」的换入结论（B4-08）
     restore: Option<RestoreNotice>,
-    /// 用户可编辑配置文件的有损读（IR-C-06）：文件名 → 那一条；重读时按文件替换 / 清掉。
+    /// 用户可编辑配置文件的读盘问题（读不了 / 有损读）：文件名 → 那一条；重读时按文件替换 / 清掉。
     config: IndexMap<String, StoreIssue>,
 }
 
 impl IssueBoard {
-    /// 按这一次读盘的结论更新某个配置文件的有损读问题（IR-C-06）。
-    fn note_config_read(&mut self, file_name: &str, lossy: bool) {
-        if lossy {
-            self.config
-                .insert(file_name.to_string(), lossy_config_issue(file_name));
-        } else {
-            self.config.shift_remove(file_name);
+    /// 按这一次读盘的结论更新某个配置文件的问题：读不了优先于有损读（IR-C-06），都没有就清掉。
+    fn note_config_read(&mut self, file_name: &str, lossy: bool, error: Option<&std::io::Error>) {
+        let issue = match error {
+            Some(error) => Some(unreadable_config_issue(file_name, error)),
+            None => lossy.then(|| lossy_config_issue(file_name)),
+        };
+        match issue {
+            Some(issue) => {
+                self.config.insert(file_name.to_string(), issue);
+            }
+            None => {
+                self.config.shift_remove(file_name);
+            }
         }
+    }
+}
+
+/// 用户可编辑配置文件在、却读不了（无权限、是目录、I/O 错误）时挂的存档问题：`detail` = `<文件名>: <错误原文>`。
+///
+/// 这一次照常改用随包数据或缺省值；不挂的话与「没有这个文件」分不开，用户的覆盖文件静默失效。
+fn unreadable_config_issue(file_name: &str, error: &std::io::Error) -> StoreIssue {
+    StoreIssue {
+        store: hm_core::types::StoreKind::Config,
+        kind: hm_core::types::StoreIssueKind::ReadError,
+        ts: Clock::System.now_ms(),
+        backup: None,
+        dropped: None,
+        total: None,
+        detail: Some(format!("{file_name}: {error}")),
     }
 }
 
@@ -574,28 +595,13 @@ pub struct Stores {
     arena_builds_locked: std::sync::atomic::AtomicU64,
 }
 
-/// 用户可编辑 / 可被截断的文本文件：字节读 + 退避重试 + 有损解码（B4-13）。
+/// 用户可编辑 / 可被截断的文本文件（读法见 [`hm_data::data_files`]：字节读 + 退避重试 + 有损解码，B4-13）。
 ///
-/// 旧实现 `read_to_string`：记事本改完另存 ANSI（GBK）即整份读不出，用户覆盖静默失效、
-/// 回落内置——TS 是有损解码。非 UTF-8 记一条 warn（进诊断包）；文件不存在按缺失处理，
-/// 别的读失败（被占用、无权限、是目录）也按缺失处理，但记一条 warn。
+/// 读不了（被占用、无权限、是目录）只记一条 warn、按缺失处理；要把读失败报出来的调用方直接用
+/// [`hm_data::data_files::read_text`]。
 pub(crate) fn read_text_lossy(path: &Path) -> Option<String> {
-    read_text_lossy_flagged(path).map(|(text, _)| text)
-}
-
-/// 同 [`read_text_lossy`]，另返回是否有损（用户可编辑的配置文件据此挂存档问题，IR-C-06）。
-fn read_text_lossy_flagged(path: &Path) -> Option<(String, bool)> {
-    match hm_data::fs::read_text_file_with_retry(path) {
-        Ok(read) => {
-            if read.lossy {
-                tracing::warn!(
-                    "[stores] {} 不是 UTF-8 编码（记事本另存 ANSI？），已按有损解码读取",
-                    path.display()
-                );
-            }
-            Some((read.text, read.lossy))
-        }
-        Err(e) if hm_data::fs::is_not_found_error(&e) => None,
+    match hm_data::data_files::read_text(path) {
+        Ok(read) => read.map(|read| read.text),
         Err(e) => {
             tracing::warn!("[stores] {} 读取失败，按缺失处理：{e}", path.display());
             None
@@ -603,69 +609,18 @@ fn read_text_lossy_flagged(path: &Path) -> Option<(String, bool)> {
     }
 }
 
-/// 读一个 JSON 文件（读法同 [`read_text_lossy`]）；不是合法 JSON（手改写坏了）时记一条 warn，按缺失处理。
-/// 第二个值是有没有按有损解码读入，与 JSON 是否合法无关（IR-C-06）。
+/// 读一个 JSON 文件（[`hm_data::data_files::read_json`]）；第二个值是有没有按有损解码读入（IR-C-06）。
+/// 读不了、不是合法 JSON 都按缺失处理（`read_json` 已各记一条 warn）；要把读失败报出来的调用方直接用
+/// `read_json`。
 pub(crate) fn read_json_flagged(path: &Path) -> (Option<Value>, bool) {
-    let Some((text, lossy)) = read_text_lossy_flagged(path) else {
-        return (None, false);
-    };
-    let json = match serde_json::from_str::<Value>(&text) {
-        Ok(json) => Some(json),
-        Err(e) => {
-            tracing::warn!("[stores] {} 不是合法 JSON，已忽略：{e}", path.display());
-            None
-        }
-    };
-    (json, lossy)
+    let read = hm_data::data_files::read_json(path);
+    (read.value, read.lossy)
 }
-
-/// 用户目录优先、随包快照兜底地读一个 JSON（TS `userThenBundledJson`）。
-///
-/// 另返回用户目录那一份是否有损读入（IR-C-06；随包快照不算用户问题）。
-fn user_then_bundled(paths: &StorePaths, file_name: &str) -> (Vec<(String, Value)>, bool) {
-    let mut user_lossy = false;
-    let rows: Vec<(String, Value)> = [
-        (paths.user_data.join(file_name), true),
-        (paths.bundled_data.join(file_name), false),
-    ]
-    .into_iter()
-    .filter_map(|(p, is_user)| {
-        let (json, lossy) = read_json_flagged(&p);
-        if is_user && lossy {
-            user_lossy = true;
-        }
-        Some((p.to_string_lossy().to_string(), json?))
-    })
-    .collect();
-    (rows, user_lossy)
-}
-
-/// 衍生关系文件名。
-const RELATED_FILE: &str = "related-cards.json";
 
 /// 用户侧衍生关系缓存：`<userData>/cards/related-cards.json`（TS `relatedCardsJsonPaths(..)[0]`，
 /// 也是 `refresh-related` 的落盘处，R2）。
 pub(crate) fn user_related_file(paths: &StorePaths) -> PathBuf {
-    paths.cards_cache.join(RELATED_FILE)
-}
-
-/// 衍生关系候选（TS `relatedCardsJsonPaths`）：用户缓存、随包快照。
-fn related_candidates(paths: &StorePaths) -> Vec<(Value, i64)> {
-    [
-        user_related_file(paths),
-        paths.bundled_data.join(RELATED_FILE),
-    ]
-    .into_iter()
-    .filter_map(|p| {
-        let mtime = std::fs::metadata(&p)
-            .and_then(|m| m.modified())
-            .ok()
-            .and_then(|t| t.duration_since(std::time::UNIX_EPOCH).ok())
-            .and_then(|d| i64::try_from(d.as_millis()).ok())
-            .unwrap_or(0);
-        Some((read_json_flagged(&p).0?, mtime))
-    })
-    .collect()
+    paths.cards_cache.join(hm_data::data_files::RELATED_FILE)
 }
 
 /// 生产客户端外面套记账装饰器（WP-4F / F1-08）：离线快照模式下收紧超时、取消重试，结果记回 `health`。
@@ -689,47 +644,37 @@ fn new_cards_db(
         },
     );
     // 全部合法候选按 mtime 择优（CR-57，TS `loadRelated`）：旧用户缓存不会永久遮蔽新版内置快照
-    if let Some(data) =
-        hm_data::cards::db::pick_newest_related(&related_candidates(paths), Clock::System.now_ms())
-    {
+    let related = hm_data::data_files::related_candidates(&paths.cards_cache, &paths.bundled_data);
+    if let Some(data) = hm_data::cards::db::pick_newest_related(&related, Clock::System.now_ms()) {
         cards.set_related(data);
     }
     cards.load_firestone_pack(Some(pack));
     cards
 }
 
-fn firestone_pack_candidates(paths: &StorePaths) -> Vec<Value> {
-    [
-        paths.cards_cache.join("firestone-pack.json"),
-        paths.bundled_data.join("firestone-pack.json"),
-    ]
-    .into_iter()
-    .filter_map(|path| read_json_flagged(&path).0)
-    .collect()
-}
-
 /// 用户目录优先的 Firestone 包（卡库与云端点两处共用）。
 fn firestone_pack(paths: &StorePaths) -> hm_data::cards::firestone::FirestonePack {
-    hm_data::cards::firestone::pick_best_firestone_pack(&firestone_pack_candidates(paths))
+    hm_data::cards::firestone::pick_best_firestone_pack(
+        &hm_data::data_files::firestone_pack_candidates(&paths.cards_cache, &paths.bundled_data),
+    )
 }
 
-/// 文件集签名（TS 的「路径 + mtime + size」）。
-fn sources_signature(paths: &StorePaths, file_name: &str) -> String {
-    let mut out = String::new();
-    for p in [
-        paths.user_data.join(file_name),
-        paths.bundled_data.join(file_name),
-    ] {
-        let meta = std::fs::metadata(&p).ok();
-        let size = meta.as_ref().map_or(0, std::fs::Metadata::len);
-        let mtime = meta
-            .as_ref()
-            .and_then(|m| m.modified().ok())
-            .and_then(|t| t.duration_since(std::time::UNIX_EPOCH).ok())
-            .map_or(0, |d| d.as_millis());
-        out.push_str(&format!("{}|{size}|{mtime};", p.to_string_lossy()));
-    }
-    out
+/// 本地 meta 文件名（用户目录与随包数据目录同名）。
+const META_STATS_FILE: &str = "meta-stats.json";
+
+/// 本地 meta 的用户文件与随包模板（[`hm_data::data_files::user_then_bundled`]），连同两份的文件签名。
+fn local_meta_files(paths: &StorePaths) -> (hm_data::data_files::UserThenBundled, String) {
+    let files = hm_data::data_files::user_then_bundled(
+        &paths.user_data,
+        &paths.bundled_data,
+        META_STATS_FILE,
+    );
+    let signature = hm_data::data_files::sources_signature(
+        &paths.user_data,
+        &paths.bundled_data,
+        META_STATS_FILE,
+    );
+    (files, signature)
 }
 
 /// 本机 Firestone 包刷新结论。诊断文本包含版本或已检查路径，可直接写启动日志。
@@ -865,14 +810,13 @@ impl Stores {
         let net_health = Arc::new(NetHealthTracker::default());
         let http: Arc<dyn HttpClient> = tracked(build_http_client(settings), &net_health);
         // 数据源镜像（WP-4F / F1-08）与云统计端点（第 9 步）共用覆盖文件 `cloud-endpoints.json`：只读一次，
-        // 缺失 / 损坏 / 非法项回落缺省（R2）
-        let (endpoints_override, endpoints_lossy) = read_json_flagged(
+        // 缺失 / 读不了 / 损坏 / 非法项回落缺省（R2），读不了的另挂存档问题
+        let endpoints = hm_data::data_files::read_json(
             &paths
                 .user_data
                 .join(hm_data::cloud::endpoints::CLOUD_ENDPOINTS_FILE),
         );
-        let data_sources =
-            hm_data::net::sources::load_data_source_bases(endpoints_override.as_ref());
+        let data_sources = hm_data::net::sources::load_data_source_bases(endpoints.value.as_ref());
         if !data_sources.overridden.is_empty() || !data_sources.rejected.is_empty() {
             tracing::warn!(
                 "[net] 数据源镜像覆盖：生效 {:?}，拒收 {:?}",
@@ -929,22 +873,27 @@ impl Stores {
 
         // 7. 本地 meta（内置样本按 metaDemoMode 决定上不上屏）
         let mut meta = MetaStatsDb::new();
-        let (meta_rows, meta_lossy) = user_then_bundled(&paths, "meta-stats.json");
-        issue_board.note_config_read("meta-stats.json", meta_lossy);
-        let meta_sources: Vec<MetaStatsSource> = meta_rows
+        let (meta_files, meta_signature) = local_meta_files(&paths);
+        issue_board.note_config_read(
+            META_STATS_FILE,
+            meta_files.user_lossy,
+            meta_files.user_error.as_ref(),
+        );
+        let meta_sources: Vec<MetaStatsSource> = meta_files
+            .rows
             .into_iter()
             .map(|(label, json)| MetaStatsSource { label, json })
             .collect();
         meta.load_from_sources(
             &meta_sources,
-            &sources_signature(&paths, "meta-stats.json"),
+            &meta_signature,
             Some(settings.meta_demo_mode),
         );
 
         // 8. 对手原型库（WP-4A：来源标注 + 应用内刷新生成的旧文件不遮住更新的内置库）；
         // IR-C-06：用户目录的 archetypes.json 有损读（非 UTF-8）挂一条 store issue
         let (archetypes, archetypes_lossy) = archetype_ops::load_archetype_db(&paths);
-        issue_board.note_config_read("archetypes.json", archetypes_lossy);
+        issue_board.note_config_read("archetypes.json", archetypes_lossy, None);
 
         // 9. 云统计：内置端点 + Firestone 解包 + 用户覆盖文件，逐字段校验
         let (applied, base) =
@@ -959,10 +908,11 @@ impl Stores {
         );
         issue_board.note_config_read(
             hm_data::cloud::endpoints::CLOUD_ENDPOINTS_FILE,
-            endpoints_lossy,
+            endpoints.lossy,
+            endpoints.error.as_ref(),
         );
         let load = hm_data::cloud::endpoints::load_cloud_endpoints_config(
-            endpoints_override.as_ref(),
+            endpoints.value.as_ref(),
             &merged,
         );
         if !load.overridden.is_empty() || !load.rejected.is_empty() {
@@ -1165,7 +1115,10 @@ impl Stores {
             ));
         }
 
-        let destination = self.paths.cards_cache.join("firestone-pack.json");
+        let destination = self
+            .paths
+            .cards_cache
+            .join(hm_data::data_files::FIRESTONE_PACK_FILE);
         if let Err(error) = write_json_atomic(
             &destination,
             &extracted,
@@ -1688,15 +1641,17 @@ impl Stores {
     /// CR-34：已合并的云端条目在重载后重新套上（`constructed_loaded` 仍为 true，不会重拉）；
     /// 要退回纯本地先调 `MetaStatsDb::clear_external`。
     pub fn reload_local_meta(&self) {
-        let (rows, lossy) = user_then_bundled(&self.paths, "meta-stats.json");
-        self.issue_board
-            .lock()
-            .note_config_read("meta-stats.json", lossy);
-        let sources: Vec<MetaStatsSource> = rows
+        let (files, signature) = local_meta_files(&self.paths);
+        self.issue_board.lock().note_config_read(
+            META_STATS_FILE,
+            files.user_lossy,
+            files.user_error.as_ref(),
+        );
+        let sources: Vec<MetaStatsSource> = files
+            .rows
             .into_iter()
             .map(|(label, json)| MetaStatsSource { label, json })
             .collect();
-        let signature = sources_signature(&self.paths, "meta-stats.json");
         self.cloud.replace_local_meta(&sources, &signature);
     }
 
@@ -3820,11 +3775,14 @@ exports.RELATED_CARDS_DATA = {
         body.extend_from_slice(br#""}]}"#);
         std::fs::write(user.join("archetypes.json"), &body).expect("写用户文件");
         std::fs::write(bundled.join("archetypes.json"), r#"{"archetypes":[]}"#).expect("写内置");
-        let paths = StorePaths::new(&user, &bundled);
-        let (got, lossy) = super::user_then_bundled(&paths, "archetypes.json");
-        assert_eq!(got.len(), 2, "用户文件不能因为一个非 UTF-8 字节整份被忽略");
-        assert!(got[0].0.contains("user"));
-        assert!(lossy, "用户文件有损读要报出来（IR-C-06）");
+        let got = hm_data::data_files::user_then_bundled(&user, &bundled, "archetypes.json");
+        assert_eq!(
+            got.rows.len(),
+            2,
+            "用户文件不能因为一个非 UTF-8 字节整份被忽略"
+        );
+        assert!(got.rows[0].0.contains("user"));
+        assert!(got.user_lossy, "用户文件有损读要报出来（IR-C-06）");
     }
 
     /// IR-C-06：用户可编辑的配置文件（这里是 GBK 另存的 `archetypes.json`）有损读入后进存档问题，
@@ -3859,6 +3817,43 @@ exports.RELATED_CARDS_DATA = {
                 .iter()
                 .all(|i| i.store != hm_core::types::StoreKind::Config),
             "改回 UTF-8 后不再报"
+        );
+    }
+
+    /// 用户目录的配置文件在、却读不了（这里用同名目录造读失败：Windows 上是拒绝访问）时不能当成没有这个文件：
+    /// 照常改用随包数据或缺省值，同时挂一条读失败的存档问题。
+    #[test]
+    fn unreadable_user_config_file_is_reported_as_a_store_issue() {
+        use hm_core::types::{StoreIssueKind, StoreKind};
+        use hm_data::cloud::endpoints::CLOUD_ENDPOINTS_FILE;
+        let dir = tempfile::tempdir().expect("临时目录");
+        for file in ["meta-stats.json", CLOUD_ENDPOINTS_FILE] {
+            std::fs::create_dir(dir.path().join(file)).expect("占位目录");
+        }
+        let s = open(dir.path());
+        let issues = s.store_issues();
+        for file in ["meta-stats.json", CLOUD_ENDPOINTS_FILE] {
+            let issue = issues
+                .iter()
+                .find(|i| {
+                    i.store == StoreKind::Config
+                        && i.detail
+                            .as_deref()
+                            .is_some_and(|d| d.starts_with(&format!("{file}: ")))
+                })
+                .unwrap_or_else(|| panic!("{file} 读不了要挂一条：{issues:?}"));
+            assert_eq!(issue.kind, StoreIssueKind::ReadError, "{file}");
+        }
+        drop(s);
+        for file in ["meta-stats.json", CLOUD_ENDPOINTS_FILE] {
+            std::fs::remove_dir(dir.path().join(file)).expect("移除占位");
+        }
+        let s = open(dir.path());
+        assert!(
+            s.store_issues()
+                .iter()
+                .all(|i| i.store != StoreKind::Config),
+            "文件不存在不是问题"
         );
     }
 
