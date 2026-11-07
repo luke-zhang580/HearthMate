@@ -482,8 +482,17 @@ fn schedule_pending_replay(app: &AppHandle) {
         let Some(ctx) = handle.try_state::<AppContext>() else {
             return;
         };
-        if crate::drain::persist_after_drain(&ctx, target, job) {
+        let replayed = crate::drain::persist_after_drain(&ctx, target, job);
+        // 启动重判若撞上待重投队列未空而没记完成，重投投完后这里补一次；已记完成时立刻返回。重判要整库扫描并先写
+        // 备份包，放在阻塞池这一侧，不占持久化线程
+        let rejudged = ctx
+            .stores()
+            .rejudge_opp_archetypes_once()
+            .is_some_and(|c| c.changed > 0);
+        if replayed {
             crate::drain::sync_session_rows(&ctx, &ctx.stores());
+        }
+        if replayed || rejudged {
             broadcast(&handle);
         }
     });
