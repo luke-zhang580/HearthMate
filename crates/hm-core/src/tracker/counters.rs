@@ -16,6 +16,8 @@ use super::session::ConstructedSession;
 use super::{Side, Tracker};
 
 /// 回合切换时「本回合 → 上一回合」归档（TS `rollTurnCounters`，C-03）。
+///
+/// `side` 是刚结束回合的一方；出牌 / 抽牌 / 阵亡的「本回合」数两侧都从交接重新计。
 pub fn roll_turn_counters(cs: &mut ConstructedSession, side: Side) {
     match side {
         Side::Me => {
@@ -29,9 +31,6 @@ pub fn roll_turn_counters(cs: &mut ConstructedSession, side: Side) {
             cs.my_elementals_last_turn = cs.my_elementals_this_turn;
             cs.my_spells_this_turn = 0;
             cs.my_elementals_this_turn = 0;
-            cs.my_cards_played_this_turn = 0;
-            cs.my_cards_drawn_this_turn = 0;
-            cs.my_minions_died_this_turn = 0;
             cs.my_kindred.roll();
         }
         Side::Opp => {
@@ -44,12 +43,15 @@ pub fn roll_turn_counters(cs: &mut ConstructedSession, side: Side) {
             cs.opp_elementals_last_turn = cs.opp_elementals_this_turn;
             cs.opp_spells_this_turn = 0;
             cs.opp_elementals_this_turn = 0;
-            cs.opp_cards_played_this_turn = 0;
-            cs.opp_cards_drawn_this_turn = 0;
-            cs.opp_minions_died_this_turn = 0;
             cs.opp_kindred.roll();
         }
     }
+    cs.my_cards_played_this_turn = 0;
+    cs.opp_cards_played_this_turn = 0;
+    cs.my_cards_drawn_this_turn = 0;
+    cs.opp_cards_drawn_this_turn = 0;
+    cs.my_minions_died_this_turn = 0;
+    cs.opp_minions_died_this_turn = 0;
 }
 
 /// 已打出牌里「成功施放」口径：反制与尚未完成的 PLAY 均不计。
@@ -872,7 +874,11 @@ impl Tracker {
     /// Kindred：记下这次从手牌打出的种族 / 法术学派（B2-21）。
     ///
     /// Kindred 只看「从手牌打出」，召唤不算（wiki）；被反制的法术也是打出过的牌，照记。
-    pub(crate) fn note_kindred_play(&mut self, ev: &super::constructed::ZoneEv, from_mine: bool) {
+    pub(crate) fn note_kindred_play(
+        &mut self,
+        ev: &super::constructed::ZoneEv<'_>,
+        from_mine: bool,
+    ) {
         if self.bg.bg_mode
             || ev.from != "HAND"
             || !ev.being_played
@@ -882,7 +888,7 @@ impl Tracker {
         {
             return;
         }
-        let Some(card) = self.cards.get_by_alias(&ev.card_id) else {
+        let Some(card) = self.cards.get_by_alias(ev.card_id) else {
             return;
         };
         let races: Vec<String> = if card.card_type.as_deref() == Some("MINION") {
@@ -1229,41 +1235,112 @@ impl Tracker {
 
 /// 局外且全部计数为空（TS `allZero`）。
 ///
-/// TS 遍历的是 `counterValues()` 的返回对象（**不含**协同布尔）；这里同样只看数值 /
-/// 列表字段：`counter_values` 产出的 `CountersVM` 里协同位全是 `None`，
-/// 而 `None` 在 TS 里对应 `undefined`，`allZero` 本就 `continue` 跳过。
+/// TS 遍历的是 `counterValues()` 的返回对象（**不含**协同布尔）：`counter_values` 产出的
+/// `CountersVM` 里协同位全是 `None`（TS 的 `undefined`，`allZero` 跳过），有值才算不空。
+/// 穷尽解构：`CountersVM` 新增字段不在这里归类就编不过。
 fn counters_all_zero(vm: &CountersVM) -> bool {
-    let json = serde_json::to_value(vm).unwrap_or(serde_json::Value::Null);
-    let serde_json::Value::Object(map) = json else {
-        return false;
-    };
-    for (_, v) in map {
-        match v {
-            serde_json::Value::Null => {}
-            serde_json::Value::Array(a) => {
-                if !a.is_empty() {
-                    return false;
-                }
-            }
-            serde_json::Value::Number(n) => {
-                if n.as_f64().is_some_and(|x| x != 0.0) {
-                    return false;
-                }
-            }
-            serde_json::Value::Bool(_) => return false,
-            _ => return false,
-        }
+    macro_rules! all_zero {
+        (
+            counts: $($count:ident)*;
+            lists: $($list:ident)*;
+            optional_counts: $($optional_count:ident)*;
+            optional_lists: $($optional_list:ident)*;
+            flags: $($flag:ident)*;
+        ) => {{
+            let CountersVM {
+                $($count,)* $($list,)* $($optional_count,)* $($optional_list,)* $($flag,)*
+            } = vm;
+            $(*$count == 0)&&*
+                && $($list.is_empty())&&*
+                && $($optional_count.is_none_or(|n| n == 0))&&*
+                && $($optional_list.as_ref().is_none_or(Vec::is_empty))&&*
+                && $($flag.is_none())&&*
+        }};
     }
-    true
+    all_zero! {
+        counts:
+            my_fatigue opp_fatigue my_minions_died opp_minions_died my_cards_drawn
+            opp_cards_drawn my_board_atk opp_board_atk my_cards_played_this_turn
+            opp_cards_played_this_turn my_corpses opp_corpses my_corpses_spent opp_corpses_spent
+            my_excavate opp_excavate my_dragons_played opp_dragons_played my_max_resources
+            opp_max_resources my_overload_owed opp_overload_owed my_overload_locked
+            opp_overload_locked my_spells_this_turn opp_spells_this_turn my_spells_last_turn
+            opp_spells_last_turn my_elementals_this_turn opp_elementals_this_turn
+            my_elementals_last_turn opp_elementals_last_turn my_hero_power opp_hero_power
+            my_class_played opp_class_played my_cthun_atk my_cthun_hp opp_cthun_atk opp_cthun_hp
+            my_jade opp_jade my_galakrond opp_galakrond my_cthun_pieces opp_cthun_pieces my_pogo
+            opp_pogo my_watch_post opp_watch_post my_libram opp_libram my_relic opp_relic
+            my_imbue opp_imbue my_starship opp_starship my_secrets opp_secrets my_holy opp_holy
+            my_starship_pieces opp_starship_pieces my_spells_played opp_spells_played
+            my_other_class opp_other_class my_shuffled opp_shuffled my_hero_attacks
+            opp_hero_attacks my_elemental_streak opp_elemental_streak my_locations_used
+            opp_locations_used my_damage_on_turn opp_damage_on_turn my_dragons_summoned
+            opp_dragons_summoned my_pirates_summoned opp_pirates_summoned my_treants opp_treants
+            my_treants_dead opp_treants_dead my_earthen_golems opp_earthen_golems
+            my_volatile_skeletons opp_volatile_skeletons my_elwynn_boars opp_elwynn_boars
+            my_chaotic_tendrils opp_chaotic_tendrils my_not_in_deck opp_not_in_deck
+            my_overload_game opp_overload_game my_spell_mana opp_spell_mana my_libram_reduction
+            opp_libram_reduction my_discovers my_dragons_in_hand ceaseless
+            my_minions_died_this_turn opp_minions_died_this_turn my_cards_drawn_this_turn
+            opp_cards_drawn_this_turn;
+        lists: my_spell_schools opp_spell_schools my_tribes opp_tribes;
+        optional_counts:
+            my_abyssal_curse opp_abyssal_curse my_secrets_triggered opp_secrets_triggered
+            my_combo opp_combo my_herald opp_herald my_rafaam opp_rafaam my_cthun_abilities
+            opp_cthun_abilities my_deathrattle_summons opp_deathrattle_summons my_minion_mana
+            opp_minion_mana my_blood_runes opp_blood_runes my_void_soul opp_void_soul my_archmage
+            opp_archmage my_ysondre opp_ysondre my_big_spells opp_big_spells my_colossus
+            opp_colossus my_deathwing opp_deathwing my_friendly_attacks opp_friendly_attacks
+            my_beasts_summoned opp_beasts_summoned my_golakka opp_golakka my_kiljaeden
+            opp_kiljaeden my_target_spells opp_target_spells;
+        optional_lists: my_kindred_races opp_kindred_races my_kindred_schools opp_kindred_schools;
+        flags:
+            my_secrets_triggered_synergy opp_secrets_triggered_synergy my_secrets_synergy
+            opp_secrets_synergy my_holy_synergy opp_holy_synergy my_spells_played_synergy
+            opp_spells_played_synergy my_combo_synergy opp_combo_synergy my_other_class_synergy
+            opp_other_class_synergy my_shuffled_synergy opp_shuffled_synergy
+            my_hero_attacks_synergy opp_hero_attacks_synergy my_elemental_streak_synergy
+            opp_elemental_streak_synergy my_locations_used_synergy opp_locations_used_synergy
+            my_damage_on_turn_synergy opp_damage_on_turn_synergy my_dragons_summoned_synergy
+            opp_dragons_summoned_synergy my_pirates_summoned_synergy opp_pirates_summoned_synergy
+            my_treants_synergy opp_treants_synergy my_treants_dead_synergy
+            opp_treants_dead_synergy my_earthen_golems_synergy opp_earthen_golems_synergy
+            my_volatile_skeletons_synergy opp_volatile_skeletons_synergy my_elwynn_boars_synergy
+            opp_elwynn_boars_synergy my_chaotic_tendrils_synergy opp_chaotic_tendrils_synergy
+            my_not_in_deck_synergy opp_not_in_deck_synergy my_overload_game_synergy
+            opp_overload_game_synergy my_spell_mana_synergy opp_spell_mana_synergy
+            my_libram_reduction_synergy opp_libram_reduction_synergy my_discovers_synergy
+            my_dragons_in_hand_synergy ceaseless_synergy my_overload_synergy opp_overload_synergy
+            my_elementals_synergy opp_elementals_synergy my_dragons_synergy opp_dragons_synergy
+            my_excavate_synergy opp_excavate_synergy my_corpses_synergy opp_corpses_synergy
+            my_schools_synergy opp_schools_synergy my_cthun_synergy opp_cthun_synergy
+            my_jade_synergy opp_jade_synergy my_galakrond_synergy opp_galakrond_synergy
+            my_cthun_shattered_synergy opp_cthun_shattered_synergy my_pogo_synergy
+            opp_pogo_synergy my_watch_post_synergy opp_watch_post_synergy my_libram_synergy
+            opp_libram_synergy my_relic_synergy opp_relic_synergy my_abyssal_synergy
+            opp_abyssal_synergy my_imbue_synergy opp_imbue_synergy my_starship_synergy
+            opp_starship_synergy my_herald_synergy opp_herald_synergy my_kindred_synergy
+            opp_kindred_synergy my_rafaam_synergy opp_rafaam_synergy my_cthun_abilities_synergy
+            opp_cthun_abilities_synergy my_deathrattle_summons_synergy
+            opp_deathrattle_summons_synergy my_minion_mana_synergy opp_minion_mana_synergy
+            my_died_all_synergy opp_died_all_synergy my_blood_runes_synergy
+            opp_blood_runes_synergy my_void_soul_synergy opp_void_soul_synergy
+            my_archmage_synergy opp_archmage_synergy my_ysondre_synergy opp_ysondre_synergy
+            my_big_spells_synergy opp_big_spells_synergy my_colossus_synergy opp_colossus_synergy
+            my_deathwing_synergy opp_deathwing_synergy my_friendly_attacks_synergy
+            opp_friendly_attacks_synergy my_beasts_summoned_synergy opp_beasts_summoned_synergy
+            my_golakka_synergy opp_golakka_synergy my_kiljaeden_synergy opp_kiljaeden_synergy
+            my_target_spells_synergy opp_target_spells_synergy;
+    }
 }
 
 #[cfg(test)]
 mod tests {
     use super::{
         blood_runes_played, ceaseless_events, count_played_combo, count_played_other_class,
-        count_played_spells_costing_at_least, cthun_pieces_count, elemental_streak_display,
-        open_minion_types, roll_turn_counters, spells_cast_on_characters, sum_counts,
-        unique_minion_races,
+        count_played_spells_costing_at_least, counters_all_zero, cthun_pieces_count,
+        elemental_streak_display, open_minion_types, roll_turn_counters, spells_cast_on_characters,
+        sum_counts, unique_minion_races,
     };
     use crate::tracker::session::ConstructedSession;
     use crate::tracker::Side;
@@ -1487,6 +1564,121 @@ mod tests {
         // 没打元素的回合归零
         roll_turn_counters(&mut cs, Side::Me);
         assert_eq!(cs.my_elemental_streak, 0);
+    }
+
+    /// 回合交接把两侧「本回合」的出牌 / 抽牌 / 阵亡数一起清零，不论交给谁；结算只清出牌数。
+    #[test]
+    fn turn_flip_resets_both_sides_turn_counts() {
+        use crate::events::PowerEvent;
+        use crate::test_support::scenario::{empty, ready};
+        fn fill(cs: &mut ConstructedSession) {
+            cs.my_cards_played_this_turn = 1;
+            cs.opp_cards_played_this_turn = 2;
+            cs.my_cards_drawn_this_turn = 3;
+            cs.opp_cards_drawn_this_turn = 4;
+            cs.my_minions_died_this_turn = 5;
+            cs.opp_minions_died_this_turn = 6;
+        }
+        fn counts(cs: &ConstructedSession) -> [i64; 6] {
+            [
+                cs.my_cards_played_this_turn,
+                cs.opp_cards_played_this_turn,
+                cs.my_cards_drawn_this_turn,
+                cs.opp_cards_drawn_this_turn,
+                cs.my_minions_died_this_turn,
+                cs.opp_minions_died_this_turn,
+            ]
+        }
+        let mut t = ready(empty(Vec::new()));
+        for (turn, current_player_id) in [(4, 2), (5, 1)] {
+            fill(&mut t.cs);
+            t.on_power(&PowerEvent::Turn {
+                turn,
+                current_player_id,
+            });
+            assert_eq!(counts(&t.cs), [0; 6], "交给玩家 {current_player_id}");
+        }
+        fill(&mut t.cs);
+        t.on_power(&PowerEvent::GameOver {
+            result: "WON".into(),
+            turns: 5,
+            my_name: None,
+            opp_name: None,
+            local_resolved: false,
+            log_time: None,
+            spectated: None,
+        });
+        assert_eq!(counts(&t.cs), [0, 0, 3, 4, 5, 6]);
+    }
+
+    /// 局外隐藏计数器的「全空」口径：数值为 0、列表为空、可缺省的计数缺省或为 0、可缺省的列表缺省或为空、
+    /// 协同位缺省。负数、非空列表、任何一个有值的协同位（不论真假）都不算空。
+    #[test]
+    fn all_zero_means_zero_counts_empty_lists_and_absent_flags() {
+        use crate::types::{CountersVM, SpellSchoolCountVM};
+        let zero = CountersVM::default();
+        assert!(counters_all_zero(&zero));
+        let empty = [
+            CountersVM {
+                my_combo: Some(0),
+                ..zero.clone()
+            },
+            CountersVM {
+                opp_kindred_races: Some(Vec::new()),
+                ..zero.clone()
+            },
+        ];
+        for (n, vm) in empty.iter().enumerate() {
+            assert!(counters_all_zero(vm), "第 {n} 例应算空");
+        }
+        let set = [
+            CountersVM {
+                my_fatigue: 1,
+                ..zero.clone()
+            },
+            CountersVM {
+                opp_board_atk: -1,
+                ..zero.clone()
+            },
+            CountersVM {
+                ceaseless: 2,
+                ..zero.clone()
+            },
+            CountersVM {
+                my_tribes: vec!["BEAST".into()],
+                ..zero.clone()
+            },
+            CountersVM {
+                opp_spell_schools: vec![SpellSchoolCountVM {
+                    school: "FIRE".into(),
+                    count: 0,
+                }],
+                ..zero.clone()
+            },
+            CountersVM {
+                my_herald: Some(1),
+                ..zero.clone()
+            },
+            CountersVM {
+                opp_target_spells: Some(-3),
+                ..zero.clone()
+            },
+            CountersVM {
+                my_kindred_schools: Some(vec!["FIRE".into()]),
+                ..zero.clone()
+            },
+            CountersVM {
+                my_holy_synergy: Some(false),
+                ..zero.clone()
+            },
+            CountersVM {
+                ceaseless_synergy: Some(true),
+                ..zero.clone()
+            },
+        ];
+        for (n, vm) in set.iter().enumerate() {
+            assert!(!counters_all_zero(vm), "第 {n} 例不该算空");
+        }
     }
 
     /// 第 3 回合我方回合：我方手里法术 100，对手手里法术 200。

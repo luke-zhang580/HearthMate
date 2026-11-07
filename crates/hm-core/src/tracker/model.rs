@@ -237,6 +237,17 @@ pub fn is_non_board_occupancy_type(card_type: &str) -> bool {
     NON_BOARD_OCCUPANCY_TYPES.contains(&card_type)
 }
 
+/// 墓地表的键 `${cardId}\0${kind}`，`kind` 是 TS `GraveKind` 的字面量。
+#[must_use]
+pub(super) fn grave_key(card_id: &str, kind: GraveKind) -> String {
+    let kind = match kind {
+        GraveKind::Died => "died",
+        GraveKind::Discarded => "discarded",
+        GraveKind::Milled => "milled",
+    };
+    format!("{card_id}\0{kind}")
+}
+
 /// 墓地条目排序权重（TS `GRAVE_KIND_ORDER`）。
 #[must_use]
 pub fn grave_kind_order(kind: GraveKind) -> i64 {
@@ -468,23 +479,7 @@ impl DeckIndex {
 
     /// 追加 `count` 张（同 dbf 合并）。
     pub fn add(&mut self, dbf: i64, count: i64) {
-        match self.map.get_mut(&dbf) {
-            Some(cur) => {
-                cur.initial += count;
-                cur.remaining += count;
-            }
-            None => {
-                self.map.insert(
-                    dbf,
-                    DeckEntry {
-                        dbf_id: dbf,
-                        initial: count,
-                        remaining: count,
-                        premium: None,
-                    },
-                );
-            }
-        }
+        add_deck_entry(&mut self.map, dbf, count);
         self.by_card_id.clear();
     }
 
@@ -503,15 +498,7 @@ impl DeckIndex {
     /// TS 把 `lookup` 作为闭包参数传进来；Rust 侧直接吃 [`CardsDb`]，
     /// 免得同时可变借 `DeckIndex`、不可变借闭包里的 `DeckIndex::entries`。
     pub fn dbf_of(&mut self, cards: &dyn CardsDb, card_id: &str) -> Option<i64> {
-        if card_id.is_empty() {
-            return None;
-        }
-        if let Some(cached) = self.by_card_id.get(card_id) {
-            return *cached;
-        }
-        let found = lookup_dbf_in(cards, card_id, &self.map);
-        self.by_card_id.insert(card_id.to_string(), found);
-        found
+        cached_dbf_of(&mut self.by_card_id, cards, card_id, &self.map)
     }
 
     /// `cardId` 对应的卡组条目（TS `entryOf`）。
@@ -519,6 +506,45 @@ impl DeckIndex {
         let dbf = self.dbf_of(cards, card_id)?;
         self.map.get_mut(&dbf)
     }
+}
+
+/// 卡组条目追加 `count` 张（同 dbf 合并）；对手侧的条目表也走这里，条目变了由调用方清它的 `cardId → dbf` 缓存。
+pub(super) fn add_deck_entry(entries: &mut IndexMap<i64, DeckEntry>, dbf: i64, count: i64) {
+    match entries.get_mut(&dbf) {
+        Some(cur) => {
+            cur.initial += count;
+            cur.remaining += count;
+        }
+        None => {
+            entries.insert(
+                dbf,
+                DeckEntry {
+                    dbf_id: dbf,
+                    initial: count,
+                    remaining: count,
+                    premium: None,
+                },
+            );
+        }
+    }
+}
+
+/// 记忆化的 `cardId → dbf`（`None` 值是负缓存）：条目或卡库变了，调用方要先清 `cache`。
+pub(super) fn cached_dbf_of(
+    cache: &mut IndexMap<String, Option<i64>>,
+    cards: &dyn CardsDb,
+    card_id: &str,
+    entries: &IndexMap<i64, DeckEntry>,
+) -> Option<i64> {
+    if card_id.is_empty() {
+        return None;
+    }
+    if let Some(cached) = cache.get(card_id) {
+        return *cached;
+    }
+    let found = lookup_dbf_in(cards, card_id, entries);
+    cache.insert(card_id.to_string(), found);
+    found
 }
 
 /// 卡组条目查找：优先 dbfId，变体按名字兜底（TS `CsOps.lookupDbfIn`）。

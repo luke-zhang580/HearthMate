@@ -13,7 +13,7 @@ use crate::types::{
     GravePoolsVM, GraveVM,
 };
 
-use super::model::{grave_kind_order, GraveEntry};
+use super::model::{grave_key, grave_kind_order, GraveEntry};
 use super::session::{ConstructedSession, MinionInPlay};
 
 /// 构筑英雄当前生命、生命上限和护甲。
@@ -116,7 +116,9 @@ fn pool_badge_of(cards: &[CardData], grave: &IndexMap<String, GraveEntry>) -> Gr
     let mut count = 0;
     let mut listed: Vec<GravePoolCardVM> = Vec::new();
     for c in cards {
-        let n = grave.get(&format!("{}\0died", c.id)).map_or(1, |e| e.count);
+        let n = grave
+            .get(&grave_key(&c.id, GraveKind::Died))
+            .map_or(1, |e| e.count);
         count += n;
         listed.push(GravePoolCardVM {
             card_id: c.id.clone(),

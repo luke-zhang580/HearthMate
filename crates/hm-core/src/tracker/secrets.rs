@@ -384,8 +384,8 @@ impl Tracker {
     /* ═══════════ WP-1C 转发的实体标签 ═══════════ */
 
     /// `CLASS` / `SECRET_LOCKED` / `COUNTER` / `PREPARE(_REVEALED)`；认领了返回 `true`。
-    pub(crate) fn on_secret_entity_tag(&mut self, ev: &TagEv) -> bool {
-        match ev.tag.as_str() {
+    pub(crate) fn on_secret_entity_tag(&mut self, ev: &TagEv<'_>) -> bool {
+        match ev.tag {
             "CLASS" => {
                 if let Some(name) = card_class_name(ev.value) {
                     self.cs.secret_classes.insert(ev.entity_id, name.to_owned());
@@ -467,16 +467,13 @@ impl Tracker {
         rec.offer = card_ids;
     }
 
-    fn is_faceless_creator(&self, ev: &ZoneEv) -> bool {
-        ev.creator_card_id
-            .as_deref()
-            .map(crate::card_id::strip_set_prefix)
-            == Some(FACELESS_ENIGMA)
+    fn is_faceless_creator(&self, ev: &ZoneEv<'_>) -> bool {
+        ev.creator_card_id.map(crate::card_id::strip_set_prefix) == Some(FACELESS_ENIGMA)
             || ev.creator_dbf_id == Some(FACELESS_ENIGMA_DBF)
     }
 
     /// 区移动收尾（pipeline 之后）：奥秘职业 / 锁定的清理、无面谜团记录、预备标记清理。
-    pub(crate) fn note_secret_zone(&mut self, ev: &ZoneEv) {
+    pub(crate) fn note_secret_zone(&mut self, ev: &ZoneEv<'_>) {
         if ev.from == "SECRET" && ev.to != "SECRET" {
             self.cs.secret_classes.shift_remove(&ev.entity_id);
             self.cs.secret_locked.shift_remove(&ev.entity_id);
@@ -490,7 +487,7 @@ impl Tracker {
             let rec: &mut FacelessEnigmaRec = self.cs.faceless_enigma.entry(turn).or_default();
             if mine {
                 if !ev.card_id.is_empty() {
-                    rec.mine = Some(ev.card_id.clone());
+                    rec.mine = Some(ev.card_id.to_owned());
                 }
             } else if !rec.opp_secrets.contains(&ev.entity_id) {
                 rec.opp_secrets.push(ev.entity_id);

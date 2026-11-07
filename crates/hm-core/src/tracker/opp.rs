@@ -15,7 +15,7 @@ use crate::types::{
     PossibleCardVM,
 };
 
-use super::model::{deck_known_vms, replay_deck_history, DeckEntry};
+use super::model::{add_deck_entry, deck_known_vms, replay_deck_history, DeckEntry};
 use super::{hand_age_rounds, Tracker};
 impl Tracker {
     /// 导入对手卡组码（TS `importOpponentDeck`）；失败返回 `Err("invalid")`。
@@ -29,23 +29,7 @@ impl Tracker {
         self.cs.opp_entries.clear();
         self.cs.opp_dbf_by_card_id.clear();
         for (dbf, count) in &def.cards {
-            match self.cs.opp_entries.get_mut(dbf) {
-                Some(cur) => {
-                    cur.initial += count;
-                    cur.remaining += count;
-                }
-                None => {
-                    self.cs.opp_entries.insert(
-                        *dbf,
-                        DeckEntry {
-                            dbf_id: *dbf,
-                            initial: *count,
-                            remaining: *count,
-                            premium: None,
-                        },
-                    );
-                }
-            }
+            add_deck_entry(&mut self.cs.opp_entries, *dbf, *count);
         }
         // 备牌区并入牌库（Commander Beatrix 的 10 张复制，B2-02）：与我方同口径按主牌条目记账
         for sb in &def.sideboards {
@@ -55,24 +39,11 @@ impl Tracker {
             else {
                 continue;
             };
-            let n = sb.count.saturating_mul(copies);
-            match self.cs.opp_entries.get_mut(&sb.card) {
-                Some(cur) => {
-                    cur.initial += n;
-                    cur.remaining += n;
-                }
-                None => {
-                    self.cs.opp_entries.insert(
-                        sb.card,
-                        DeckEntry {
-                            dbf_id: sb.card,
-                            initial: n,
-                            remaining: n,
-                            premium: None,
-                        },
-                    );
-                }
-            }
+            add_deck_entry(
+                &mut self.cs.opp_entries,
+                sb.card,
+                sb.count.saturating_mul(copies),
+            );
         }
         self.cs.opp_deck_imported = true;
         self.opp_deck_revision = self.opp_deck_revision.wrapping_add(1);
@@ -452,6 +423,8 @@ impl Tracker {
             }
         }
         let imported_remaining: i64 = deck.iter().map(|c| c.remaining).sum();
+        // 与我方 `DeckVM.modelTainted` 不是同一口径：对手的条目只来自导入的卡组码，剩余还得与日志里的
+        // 牌库张数对得上才可信；对手侧也没有卡库解析不出的未扣账抽牌
         let deck_model_reliable = self.cs.opp_deck_imported
             && !self.cs.opp_deck_model_tainted
             && imported_remaining == self.cs.counts.opp_deck

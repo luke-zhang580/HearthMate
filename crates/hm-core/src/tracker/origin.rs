@@ -173,7 +173,7 @@ fn may_be_hand_card(card_type: Option<&str>) -> bool {
 }
 
 /// Snapshots and rewinds re-create entities without dealing new cards.
-fn opening_hand_creation(ev: &ZoneEv) -> bool {
+fn opening_hand_creation(ev: &ZoneEv<'_>) -> bool {
     ev.from == "CREATED"
         && ev.to == "HAND"
         && (ev.setup_phase || ev.during_mulligan)
@@ -305,11 +305,11 @@ impl OriginHistory {
 impl Tracker {
     /// Called once before hand cleanup and before the nonempty-cardId gates in
     /// note_my_play/note_opp_play. An unnamed accepted PLAY is still evidence.
-    pub(super) fn note_origin_zone(&mut self, ev: &ZoneEv) {
-        if self.bg.bg_mode || ev.block_ctx.as_ref().is_some_and(|ctx| ctx.in_game_reset) {
+    pub(super) fn note_origin_zone(&mut self, ev: &ZoneEv<'_>) {
+        if self.bg.bg_mode || ev.block_ctx.is_some_and(|ctx| ctx.in_game_reset) {
             return;
         }
-        let observed = ev.block_ctx.as_ref().and_then(|ctx| ctx.origin.as_ref());
+        let observed = ev.block_ctx.and_then(|ctx| ctx.origin.as_ref());
         if let Some(observed) = observed {
             let hand_card = may_be_hand_card(self.origin_card_type(ev).as_deref());
             self.cs.origin_history.observe(
@@ -319,7 +319,7 @@ impl Tracker {
                 hand_card,
             );
         }
-        self.cs.origin_history.note_zone(ev.entity_id, &ev.to);
+        self.cs.origin_history.note_zone(ev.entity_id, ev.to);
         if is_play_move(ev) {
             self.record_origin_play(ev);
         }
@@ -368,18 +368,18 @@ impl Tracker {
         }
     }
 
-    fn origin_card_type(&self, ev: &ZoneEv) -> Option<String> {
+    fn origin_card_type(&self, ev: &ZoneEv<'_>) -> Option<String> {
         ev.card_type
-            .clone()
-            .filter(|ty| !ty.is_empty() && ty != "INVALID")
+            .filter(|ty| !ty.is_empty() && *ty != "INVALID")
+            .map(str::to_owned)
             .or_else(|| {
                 self.cards
-                    .get_by_alias(&ev.card_id)
+                    .get_by_alias(ev.card_id)
                     .and_then(|card| card.card_type.clone())
             })
     }
 
-    fn record_origin_play(&mut self, ev: &ZoneEv) {
+    fn record_origin_play(&mut self, ev: &ZoneEv<'_>) {
         let actor = ev.from_controller.unwrap_or(ev.controller);
         let origin = self
             .cs
@@ -387,22 +387,21 @@ impl Tracker {
             .entities
             .get(&ev.entity_id)
             .map_or(PlayOrigin::Unknown, |fact| {
-                fact.relative_to(actor, &ev.card_id)
+                fact.relative_to(actor, ev.card_id)
             });
-        let card = self.cards.get_by_alias(&ev.card_id);
+        let card = self.cards.get_by_alias(ev.card_id);
         let card_type = self.origin_card_type(ev);
         let demon = card
             .filter(|card| card.card_type.as_deref() == Some("MINION"))
             .map(|card| card.has_race("DEMON"));
         let completion = ev
             .block_ctx
-            .as_ref()
             .filter(|_| ev.being_played)
             .map(|ctx| ctx.play_target.clone());
         self.cs.origin_history.record(OriginPlay {
             entity_id: ev.entity_id,
             actor,
-            card_id: ev.card_id.clone(),
+            card_id: ev.card_id.to_owned(),
             card_type,
             demon,
             origin,
