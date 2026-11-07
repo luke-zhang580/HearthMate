@@ -5,6 +5,7 @@
 {"playerId":1,"tag":"RESOURCES_USED","type":"playerTag","value":0}
 {"playerId":1,"tag":"OVERLOAD_LOCKED","type":"playerTag","value":0}
 {"playerId":1,"tag":"CURRENT_SPELLPOWER","type":"playerTag","value":0}
+{"playerId":1,"tag":"SPELLPOWER_DOUBLE","type":"playerTag","value":0}
 {"cardId":"CS2_120","cardType":"MINION","controller":1,"entityId":91,"tag":"ATK","type":"entityTag","value":2,"zone":"PLAY"}
 {"cardId":"CS2_120","cardType":"MINION","controller":1,"entityId":91,"tag":"HEALTH","type":"entityTag","value":3,"zone":"PLAY"}
 {"beingPlayed":false,"cardId":"CS2_120","cardType":"MINION","controller":1,"deathrattle":false,"dormant":false,"duringMulligan":false,"entityId":91,"from":"CREATED","premium":0,"reborn":false,"secretTriggered":false,"setupPhase":true,"to":"PLAY","type":"zone"}

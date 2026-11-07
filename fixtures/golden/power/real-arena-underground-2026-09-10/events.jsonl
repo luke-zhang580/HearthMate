@@ -204,11 +204,13 @@
 {"playerId":1,"tag":"RESOURCES_USED","type":"playerTag","value":0}
 {"playerId":1,"tag":"OVERLOAD_LOCKED","type":"playerTag","value":0}
 {"playerId":1,"tag":"CURRENT_SPELLPOWER","type":"playerTag","value":0}
+{"playerId":1,"tag":"SPELLPOWER_DOUBLE","type":"playerTag","value":0}
 {"playerId":2,"tag":"RESOURCES","type":"playerTag","value":0}
 {"playerId":2,"tag":"TEMP_RESOURCES","type":"playerTag","value":0}
 {"playerId":2,"tag":"RESOURCES_USED","type":"playerTag","value":0}
 {"playerId":2,"tag":"OVERLOAD_LOCKED","type":"playerTag","value":0}
 {"playerId":2,"tag":"CURRENT_SPELLPOWER","type":"playerTag","value":0}
+{"playerId":2,"tag":"SPELLPOWER_DOUBLE","type":"playerTag","value":0}
 {"cardId":"HERO_01q","cardType":"HERO","controller":1,"entityId":66,"tag":"ARMOR","type":"entityTag","value":0,"zone":"PLAY"}
 {"cardId":"HERO_08b","cardType":"HERO","controller":2,"entityId":68,"tag":"ARMOR","type":"entityTag","value":0,"zone":"PLAY"}
 {"cardId":"REV_COIN2","cardType":"SPELL","controller":1,"entityId":70,"tag":"COST","type":"entityTag","value":0,"zone":"HAND"}

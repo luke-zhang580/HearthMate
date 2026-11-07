@@ -20,11 +20,13 @@
 {"playerId":1,"tag":"RESOURCES_USED","type":"playerTag","value":0}
 {"playerId":1,"tag":"OVERLOAD_LOCKED","type":"playerTag","value":0}
 {"playerId":1,"tag":"CURRENT_SPELLPOWER","type":"playerTag","value":0}
+{"playerId":1,"tag":"SPELLPOWER_DOUBLE","type":"playerTag","value":0}
 {"playerId":2,"tag":"RESOURCES","type":"playerTag","value":0}
 {"playerId":2,"tag":"TEMP_RESOURCES","type":"playerTag","value":0}
 {"playerId":2,"tag":"RESOURCES_USED","type":"playerTag","value":0}
 {"playerId":2,"tag":"OVERLOAD_LOCKED","type":"playerTag","value":0}
 {"playerId":2,"tag":"CURRENT_SPELLPOWER","type":"playerTag","value":0}
+{"playerId":2,"tag":"SPELLPOWER_DOUBLE","type":"playerTag","value":0}
 {"cardId":"HERO_08","cardType":"HERO","controller":1,"entityId":10,"tag":"ARMOR","type":"entityTag","value":0,"zone":"PLAY"}
 {"cardId":"HERO_01","cardType":"HERO","controller":2,"entityId":11,"tag":"ARMOR","type":"entityTag","value":0,"zone":"PLAY"}
 {"buildNumber":244584,"gameType":"GT_VS_AI","type":"gameMeta"}

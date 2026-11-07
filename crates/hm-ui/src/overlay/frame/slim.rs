@@ -203,6 +203,9 @@ pub struct OvlGame {
     pub opp_hero_atk: Option<i64>,
     pub my_spell_power: Option<i64>,
     pub opp_spell_power: Option<i64>,
+    /// 法术伤害倍数（2^k，k ≥ 1 才给）：`hud/hp`
+    pub my_spell_power_double: Option<i64>,
+    pub opp_spell_power_double: Option<i64>,
     /// 回合秒表：`deck/turn`；热键：`hotkey`；卡牌详情的查询上下文：`zoom`
     pub match_started_at: Option<i64>,
     /// 竞技场局：`deck/header`

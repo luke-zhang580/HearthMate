@@ -345,6 +345,8 @@ mod tests {
             opp_hero_atk,
             my_spell_power,
             opp_spell_power,
+            my_spell_power_double,
+            opp_spell_power_double,
             match_started_at,
             is_arena,
             streamer_mask_until,

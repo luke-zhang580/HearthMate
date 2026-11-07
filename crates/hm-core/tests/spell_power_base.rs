@@ -47,8 +47,21 @@ fn spell_power(events: &[PowerEvent], pid: i64) -> Vec<i64> {
         .collect()
 }
 
+/// 一侧的法伤显示：（合计，翻倍倍数）。
+type Shown = (Option<i64>, Option<i64>);
+
 /// 依次喂到每个断点（含该行），`chunk` 行一批；返回每个断点处的（我方，对手）法伤显示。
-fn shown_at(lines: &[&str], stops: &[usize], chunk: usize) -> Vec<(Option<i64>, Option<i64>)> {
+fn shown_at(lines: &[&str], stops: &[usize], chunk: usize) -> Vec<(Shown, Shown)> {
+    shown_with(lines, stops, chunk, |_| {})
+}
+
+/// 同 [`shown_at`]，每个断点喂完先对 tracker 做 `extra`（模拟重连等）再读显示。
+fn shown_with(
+    lines: &[&str],
+    stops: &[usize],
+    chunk: usize,
+    extra: impl Fn(&mut Tracker),
+) -> Vec<(Shown, Shown)> {
     let mut t = scenario::empty(Vec::new());
     t.now = Box::new(|| 36_000_000);
     let mut p = PowerLogParser::new();
@@ -59,15 +72,21 @@ fn shown_at(lines: &[&str], stops: &[usize], chunk: usize) -> Vec<(Option<i64>, 
             t.feed_power_events(&parse(&mut p, batch), false, true);
         }
         from = stop + 1;
+        extra(&mut t);
         shown.push(game_spell_power(&t));
     }
     shown
 }
 
-fn game_spell_power(t: &Tracker) -> (Option<i64>, Option<i64>) {
+fn game_spell_power(t: &Tracker) -> (Shown, Shown) {
     let vm = t.game_vm();
-    (vm.my_spell_power, vm.opp_spell_power)
+    (
+        (vm.my_spell_power, vm.my_spell_power_double),
+        (vm.opp_spell_power, vm.opp_spell_power_double),
+    )
 }
+
+const NONE: Shown = (None, None);
 
 #[test]
 fn player_spell_power_follows_the_minion_on_and_off_the_board() {
@@ -81,14 +100,34 @@ fn player_spell_power_follows_the_minion_on_and_off_the_board() {
     for chunk in [1, usize::MAX] {
         assert_eq!(
             shown_at(&lines, &[on - 1, on, off], chunk),
-            vec![(None, None), (None, Some(1)), (None, None)],
+            vec![(NONE, NONE), (NONE, (Some(1), None)), (NONE, NONE)],
             "chunk {chunk}"
         );
     }
 }
 
+/// 复审 H-38：客户端内重连后快照不补 0，翻倍层数不知道，法伤整格不出（免得照不翻倍去算）。
 #[test]
-fn doubled_spell_power_still_shows_the_base_total() {
+fn spell_power_hides_after_a_reconnect_until_the_doubling_is_known_again() {
+    let lines: Vec<&str> = MINION.lines().collect();
+    let on = index_of(&lines, "tag=CURRENT_SPELLPOWER_BASE value=1");
+    let reconnect = |t: &mut Tracker| {
+        t.feed_power_events(
+            &[PowerEvent::GameStart {
+                synthesized: None,
+                reconnect: Some(true),
+                log_time: None,
+            }],
+            false,
+            true,
+        );
+    };
+    assert_eq!(shown_with(&lines, &[on], 1, reconnect), vec![(NONE, NONE)]);
+}
+
+/// 复审 H-38：翻倍乘的是整次法术伤害，“+N”仍是合计，倍数 2^k 另给；合计为 0 时只有倍数。
+#[test]
+fn doubled_spell_power_shows_the_multiplier_next_to_the_total() {
     let lines: Vec<&str> = DOUBLE.lines().collect();
     let events = parse(&mut PowerLogParser::new(), &lines);
     assert_eq!(spell_power(&events, 1), vec![0]);
@@ -96,14 +135,16 @@ fn doubled_spell_power_still_shows_the_base_total() {
     let on = index_of(&lines, "tag=SPELLPOWER_DOUBLE value=1");
     let off = index_of(&lines, "tag=SPELLPOWER_DOUBLE value=0");
     for chunk in [1, usize::MAX] {
-        assert_eq!(
-            shown_at(&lines, &[on, off], chunk),
-            vec![(None, None), (None, None)],
-            "chunk {chunk}"
+        let shown = shown_at(&lines, &[on, off], chunk);
+        let doubled = (None, Some(2));
+        assert!(
+            shown[0] == (doubled, NONE) || shown[0] == (NONE, doubled),
+            "chunk {chunk}: 打出埃提耶什的一方只有倍数 {shown:?}"
         );
+        assert_eq!(shown[1], (NONE, NONE), "chunk {chunk}: 回 0 后不显示");
     }
 
-    // 翻倍期间合计仍按 +N 显示：把真实的翻倍行接在对手法伤随从入场之后
+    // 翻倍时合计照旧：把真实的翻倍行接在对手法伤随从入场之后
     // （两份夹具里 PlayerTwo#1002 都是带法伤的一方）。
     let double_on = DOUBLE.lines().nth(on).expect("翻倍行");
     let minion: Vec<&str> = MINION.lines().collect();
@@ -113,7 +154,7 @@ fn doubled_spell_power_still_shows_the_base_total() {
     for chunk in [1, usize::MAX] {
         assert_eq!(
             shown_at(&spliced, &[spliced.len() - 1], chunk),
-            vec![(None, Some(1))],
+            vec![(NONE, (Some(1), Some(2)))],
             "chunk {chunk}"
         );
     }

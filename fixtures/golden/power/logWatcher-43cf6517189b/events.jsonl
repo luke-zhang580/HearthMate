@@ -4,6 +4,7 @@
 {"playerId":1,"tag":"RESOURCES_USED","type":"playerTag","value":0}
 {"playerId":1,"tag":"OVERLOAD_LOCKED","type":"playerTag","value":0}
 {"playerId":1,"tag":"CURRENT_SPELLPOWER","type":"playerTag","value":0}
+{"playerId":1,"tag":"SPELLPOWER_DOUBLE","type":"playerTag","value":0}
 {"gameType":"GT_RANKED","type":"gameMeta"}
 {"name":"Me#123","playerId":1,"type":"playerName"}
 {"name":"Me#123","playerId":1,"type":"localPlayer"}
@@ -12,5 +13,6 @@
 {"playerId":2,"tag":"RESOURCES_USED","type":"playerTag","value":0}
 {"playerId":2,"tag":"OVERLOAD_LOCKED","type":"playerTag","value":0}
 {"playerId":2,"tag":"CURRENT_SPELLPOWER","type":"playerTag","value":0}
+{"playerId":2,"tag":"SPELLPOWER_DOUBLE","type":"playerTag","value":0}
 {"currentPlayerId":0,"turn":1,"type":"turn"}
 {"localResolved":true,"logTime":"10:00:00.0000000","myName":"Me#123","result":"WON","turns":1,"type":"gameOver"}

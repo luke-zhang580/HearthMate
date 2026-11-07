@@ -305,7 +305,7 @@ const CONSTRUCTED_PLAY_COMBAT_TAGS: [&str; 21] = [
 /// Numeric tags a full definition leaves out when they are 0 and whose consumers
 /// tell "absent" (unknown) from 0. The entities each one covers:
 /// [`PowerLogParser::zero_fill_applies`].
-const ZERO_FILL_TAGS: [&str; 9] = [
+const ZERO_FILL_TAGS: [&str; 10] = [
     "ATK",
     "COST",
     "ARMOR",
@@ -315,6 +315,7 @@ const ZERO_FILL_TAGS: [&str; 9] = [
     "RESOURCES_USED",
     "OVERLOAD_LOCKED",
     "CURRENT_SPELLPOWER_BASE",
+    "SPELLPOWER_DOUBLE",
 ];
 
 /// Bit `i` of a [`ZERO_FILL_TAGS`] bit set is entry `i`; widen the type before the list
@@ -2711,6 +2712,18 @@ impl PowerLogParser {
                     });
                 }
             }
+            // 法伤翻倍的层数只认玩家实体：带翻倍光环的牌自身定义里也可能有这个标签。
+            // 层数读不出来就不发，tracker 那边保持未知。
+            "SPELLPOWER_DOUBLE" => {
+                let pid = self.player_id_of_entity(id);
+                if let Some(layers) = strict_int(value).filter(|n| pid != 0 && *n >= 0) {
+                    self.emit(PowerEvent::PlayerTag {
+                        player_id: pid,
+                        tag: tag.to_owned(),
+                        value: layers,
+                    });
+                }
+            }
             // COPIED_FROM_ENTITY_ID / LINKED_ENTITY 是复制来源（L3）：牌库里的复制牌据此反查原牌身份。
             // TAG_SCRIPT_DATA_NUM_1 / 2 是附魔的一对数值（血宝石：攻记 NUM_1、血记 NUM_2）。
             "ZONE_POSITION"
@@ -3105,7 +3118,7 @@ impl PowerLogParser {
 
     /// Which entities a [`ZERO_FILL_TAGS`] entry covers: attack on minions and weapons,
     /// cost on cards paid from hand, armor on heroes, quest progress once its goal is
-    /// set, mana state and spell damage on players.
+    /// set, mana state, spell damage and its doubling on players.
     fn zero_fill_applies(&self, id: i64, tag: &str) -> bool {
         let card_type = self.tag_of(id, "CARDTYPE");
         match tag {
@@ -5973,10 +5986,12 @@ Info[0] = [entityName=X id=77 zone=HAND zonePos=1 cardId=BG_X player=1]
                 (1, "RESOURCES_USED"),
                 (1, "OVERLOAD_LOCKED"),
                 (1, "CURRENT_SPELLPOWER"),
+                (1, "SPELLPOWER_DOUBLE"),
                 (2, "RESOURCES"),
                 (2, "RESOURCES_USED"),
                 (2, "OVERLOAD_LOCKED"),
                 (2, "CURRENT_SPELLPOWER"),
+                (2, "SPELLPOWER_DOUBLE"),
             ]
         );
         assert_eq!(armor_tags(&events), vec![(66, 0)]);
@@ -5984,6 +5999,43 @@ Info[0] = [entityName=X id=77 zone=HAND zonePos=1 cardId=BG_X player=1]
         // GameType 已知后的实时定义当场补
         let events = run_lines(&mut p, "+70 HERO_C\n:t=H\n:p=1\n:z=PLAY\n.");
         assert_eq!(armor_tags(&events), vec![(70, 0)]);
+    }
+
+    /// 玩家的法伤翻倍层数原样转发：真实夹具里装备圣杖埃提耶什 `TIME_890t` 时置 1、之后回 0，
+    /// 现场开局补的 0 在最前；牌自身定义里的同名标签不算。
+    #[test]
+    fn spell_power_doubling_follows_the_player_tag() {
+        const DOUBLE: &str =
+            include_str!("../../tests/fixtures/power-log/spellpower-double-2026-11-05.log");
+        let lines: Vec<&str> = DOUBLE.lines().collect();
+        for chunk in [1, usize::MAX] {
+            let mut p = PowerLogParser::new();
+            let mut events = Vec::new();
+            for batch in lines.chunks(chunk) {
+                for line in batch {
+                    p.handle_line_into(line, &mut events);
+                }
+                p.end_batch_into(&mut events);
+            }
+            let layers = |pid: i64| -> Vec<i64> {
+                events
+                    .iter()
+                    .filter_map(|e| match e {
+                        PowerEvent::PlayerTag {
+                            player_id,
+                            tag,
+                            value,
+                        } if *player_id == pid && tag == "SPELLPOWER_DOUBLE" => Some(*value),
+                        _ => None,
+                    })
+                    .collect()
+            };
+            assert_eq!(
+                (layers(1), layers(2)),
+                (vec![0], vec![0, 1, 0]),
+                "chunk {chunk}"
+            );
+        }
     }
 
     /// 任一回溯来源之后的定义不再按“缺席 ⇒ 0”补零。

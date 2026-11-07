@@ -195,6 +195,8 @@ fn game(v: &Value) -> Result<OvlGame, Error> {
         opp_hero_atk: f.opt("oppHeroAtk")?,
         my_spell_power: f.opt("mySpellPower")?,
         opp_spell_power: f.opt("oppSpellPower")?,
+        my_spell_power_double: f.opt("mySpellPowerDouble")?,
+        opp_spell_power_double: f.opt("oppSpellPowerDouble")?,
         match_started_at: f.opt("matchStartedAt")?,
         is_arena: f.opt("isArena")?,
         streamer_mask_until: f.opt("streamerMaskUntil")?,

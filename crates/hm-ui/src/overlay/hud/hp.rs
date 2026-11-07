@@ -25,6 +25,8 @@ struct HpInput {
     armor: Option<i64>,
     atk: Option<i64>,
     spell_power: Option<i64>,
+    /// 法术伤害倍数（2^k）；k 不知道时宿主不给
+    spell_power_double: Option<i64>,
     mana: Option<i64>,
     mana_max: Option<i64>,
     deck_count: Option<i64>,
@@ -93,8 +95,18 @@ fn build_pills(tr: Tr, i: &HpInput) -> Vec<Pill> {
             ..Pill::default()
         });
     }
-    if let Some(sp) = i.spell_power.filter(|s| *s > 0) {
-        let text = format!("+{sp}");
+    // 合计照旧「+N」，翻倍时旁边加「×倍数」（翻倍乘的是整个法术伤害，不能合成一个数）
+    let spell = [
+        i.spell_power.filter(|s| *s > 0).map(|sp| format!("+{sp}")),
+        i.spell_power_double
+            .filter(|d| *d > 1)
+            .map(|d| format!("×{d}")),
+    ]
+    .into_iter()
+    .flatten()
+    .collect::<Vec<_>>();
+    if !spell.is_empty() {
+        let text = spell.join(" ");
         out.push(Pill {
             cls: "spell",
             icon: "i-spell",
@@ -230,6 +242,7 @@ pub(crate) fn HeroHpPills(side: Side) -> impl IntoView {
                     armor: g.my_hero_armor,
                     atk: g.my_hero_atk,
                     spell_power: g.my_spell_power,
+                    spell_power_double: g.my_spell_power_double,
                     mana: g.my_mana,
                     mana_max: g.my_mana_max,
                     ..HpInput::default()
@@ -241,6 +254,7 @@ pub(crate) fn HeroHpPills(side: Side) -> impl IntoView {
                     armor: g.opp_hero_armor,
                     atk: g.opp_hero_atk,
                     spell_power: g.opp_spell_power,
+                    spell_power_double: g.opp_spell_power_double,
                     mana: g.opp_mana,
                     mana_max: g.opp_mana_max,
                     ..HpInput::default()
@@ -401,6 +415,28 @@ mod tests {
         assert_eq!(keywords.cls, "keywords");
         assert!(keywords.text.ends_with("+1"));
         assert!(keywords.tip[0].1.contains(&tr.get("overlay.boardFrozen")));
+    }
+
+    /// 法伤胶囊：合计「+N」，翻倍时旁边加「×倍数」；只有倍数时只写倍数；倍数 ≤ 1 当没有。
+    #[test]
+    fn spell_pill_shows_total_and_multiplier_side_by_side() {
+        let tr = zh();
+        let spell = |sp: Option<i64>, double: Option<i64>| {
+            let input = HpInput {
+                spell_power: sp,
+                spell_power_double: double,
+                ..HpInput::default()
+            };
+            build_pills(tr, &input)
+                .into_iter()
+                .find(|p| p.cls == "spell")
+                .map(|p| p.text)
+        };
+        assert_eq!(spell(Some(1), Some(2)).as_deref(), Some("+1 ×2"));
+        assert_eq!(spell(None, Some(4)).as_deref(), Some("×4"));
+        assert_eq!(spell(Some(2), None).as_deref(), Some("+2"));
+        assert_eq!(spell(Some(2), Some(1)).as_deref(), Some("+2"));
+        assert_eq!(spell(None, None), None);
     }
 
     #[test]

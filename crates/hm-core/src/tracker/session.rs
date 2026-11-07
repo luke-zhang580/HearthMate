@@ -625,6 +625,8 @@ pub struct ConstructedSession {
     pub temp_mana: IndexMap<i64, i64>,
     pub hero_atk: IndexMap<i64, i64>,
     pub spell_power: IndexMap<i64, i64>,
+    /// 玩家标签 `SPELLPOWER_DOUBLE`：法术伤害翻倍的层数（复审 H-38）。没收到过就是不知道（重连、回溯之后不补 0）。
+    pub spell_power_double: IndexMap<i64, i64>,
     /// Positive values actually observed from tag 4288, keyed by CONTROLLER.
     /// Zero is ignored by the reference counter, so absence is not known zero.
     pub leyline_effect_increase: IndexMap<i64, i64>,

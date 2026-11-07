@@ -14,11 +14,13 @@
 {"playerId":1,"tag":"RESOURCES_USED","type":"playerTag","value":0}
 {"playerId":1,"tag":"OVERLOAD_LOCKED","type":"playerTag","value":0}
 {"playerId":1,"tag":"CURRENT_SPELLPOWER","type":"playerTag","value":0}
+{"playerId":1,"tag":"SPELLPOWER_DOUBLE","type":"playerTag","value":0}
 {"playerId":2,"tag":"RESOURCES","type":"playerTag","value":0}
 {"playerId":2,"tag":"TEMP_RESOURCES","type":"playerTag","value":0}
 {"playerId":2,"tag":"RESOURCES_USED","type":"playerTag","value":0}
 {"playerId":2,"tag":"OVERLOAD_LOCKED","type":"playerTag","value":0}
 {"playerId":2,"tag":"CURRENT_SPELLPOWER","type":"playerTag","value":0}
+{"playerId":2,"tag":"SPELLPOWER_DOUBLE","type":"playerTag","value":0}
 {"gameType":"GT_UNDERGROUND_ARENA","type":"gameMeta"}
 {"name":"Me#123","playerId":1,"type":"playerName"}
 {"name":"Me#123","playerId":1,"type":"localPlayer"}

@@ -1837,11 +1837,16 @@ contract! {
         pub my_hero_atk: Option<i64>,
         #[serde(skip_serializing_if = "Option::is_none")]
         pub opp_hero_atk: Option<i64>,
-        /// 当前法术伤害（CURRENT_SPELLPOWER）
+        /// 当前法术伤害（CURRENT_SPELLPOWER）；法伤翻倍层数不知道时不给
         #[serde(skip_serializing_if = "Option::is_none")]
         pub my_spell_power: Option<i64>,
         #[serde(skip_serializing_if = "Option::is_none")]
         pub opp_spell_power: Option<i64>,
+        /// 法术伤害翻倍的倍数（2^`SPELLPOWER_DOUBLE`，翻倍时才给）：乘的是整次法术伤害，与合计分开显示
+        #[serde(skip_serializing_if = "Option::is_none")]
+        pub my_spell_power_double: Option<i64>,
+        #[serde(skip_serializing_if = "Option::is_none")]
+        pub opp_spell_power_double: Option<i64>,
         /// 本局开始墙钟（epoch ms）；catchup / 非对局时缺省
         #[serde(skip_serializing_if = "Option::is_none")]
         pub match_started_at: Option<i64>,

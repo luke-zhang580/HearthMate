@@ -679,7 +679,7 @@ mod tests {
             game: _, meta: _,
             my_name: _, opp_name: _, player_names: _, my_secret_cards: _, minions_in_play: _,
             unknown_type_in_play: _, board: _, mana: _, mana_used: _, temp_mana: _, hero_atk: _,
-            spell_power: _, leyline_effect_increase: _, weapon_atk: _, effect_damage_unlisted: _, entity_cost: _, hand_attack: _, hero_vitals: _, hero_entity_id: _,
+            spell_power: _, spell_power_double: _, leyline_effect_increase: _, weapon_atk: _, effect_damage_unlisted: _, entity_cost: _, hand_attack: _, hero_vitals: _, hero_entity_id: _,
             overload_owed: _, overload_locked: _, overload_this_game: _, corpses: _,
             corpses_spent: _, excavate_tier: _, max_resources: _, hero_power_used: _,
             jade_golem: _, invoke_count: _, cthun_atk_buff: _, cthun_hp_buff: _, cthun_eye: _,

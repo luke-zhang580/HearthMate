@@ -1348,6 +1348,8 @@ const STATE_TEMPLATE: &str = r##"{
     "oppHeroAtk": 0,
     "mySpellPower": 1,
     "oppSpellPower": 0,
+    "mySpellPowerDouble": 2,
+    "oppSpellPowerDouble": 4,
     "matchStartedAt": 1758268000000,
     "playTimelineTruncated": true,
     "streamerMaskUntil": 1758268020000,

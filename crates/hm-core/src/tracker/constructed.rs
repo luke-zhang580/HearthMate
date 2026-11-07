@@ -1746,6 +1746,9 @@ impl Tracker {
         if tag == "CURRENT_SPELLPOWER" && !self.bg.bg_mode {
             self.cs.spell_power.insert(player_id, value);
         }
+        if tag == "SPELLPOWER_DOUBLE" && !self.bg.bg_mode && value >= 0 {
+            self.cs.spell_power_double.insert(player_id, value);
+        }
         if tag == "LEYLINE_EFFECT_INCREASE" && !self.bg.bg_mode && player_id > 0 && value > 0 {
             self.cs.leyline_effect_increase.insert(player_id, value);
         }

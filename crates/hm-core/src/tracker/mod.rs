@@ -974,6 +974,8 @@ impl Tracker {
             self.cs.game.during_mulligan = Some(false);
             // 重打的全量快照不是起手（WP-4B）：调度记录到此为止
             self.cs.mulligan_capture.freeze();
+            // 快照不补 0：法伤翻倍层数从此不知道，等下一条标签（复审 H-38）
+            self.cs.spell_power_double.clear();
             self.synthesized_bind = false;
             self.match_recorded = false;
             // 随后的全量快照会把整手牌重放成 CREATED→HAND：与崩溃重连同一套 replay 表逐张
@@ -1652,13 +1654,23 @@ impl Tracker {
             vm.opp_hero_keywords = hero_keywords(opp_pid);
             vm.my_hero_atk = self.cs.hero_atk.get(&my_pid).copied().filter(|a| *a > 0);
             vm.opp_hero_atk = self.cs.hero_atk.get(&opp_pid).copied().filter(|a| *a > 0);
-            vm.my_spell_power = self.cs.spell_power.get(&my_pid).copied().filter(|a| *a > 0);
-            vm.opp_spell_power = self
-                .cs
-                .spell_power
-                .get(&opp_pid)
-                .copied()
-                .filter(|a| *a > 0);
+            // 法伤（复审 H-38）：“+N”是合计；翻倍时另给倍数 2^k（翻倍乘的是整次法术伤害，不能折进 N）。
+            // 翻倍层数不知道时整格不出，免得照不翻倍去算
+            let spell_power = |pid: i64| -> (Option<i64>, Option<i64>) {
+                let Some(k) = self
+                    .cs
+                    .spell_power_double
+                    .get(&pid)
+                    .copied()
+                    .filter(|k| (0..=30).contains(k))
+                else {
+                    return (None, None);
+                };
+                let total = self.cs.spell_power.get(&pid).copied().filter(|a| *a > 0);
+                (total, (k > 0).then(|| 1_i64 << k))
+            };
+            (vm.my_spell_power, vm.my_spell_power_double) = spell_power(my_pid);
+            (vm.opp_spell_power, vm.opp_spell_power_double) = spell_power(opp_pid);
         }
         vm
     }
