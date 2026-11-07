@@ -1,5 +1,4 @@
-//! `dead-pub-fns`（JS 版已随 de-npm 删除）：生产不可达的 `pub fn` 棘轮（IR2-B-09）与 `Result<_, String>`
-//! 棘轮（IR2-B-04）。
+//! `dead-pub-fns`：生产不可达的 `pub fn` 棘轮（IR2-B-09）与 `Result<_, String>` 棘轮（IR2-B-04）。
 //!
 //! 扫 `hm-core` / `hm-data` / `hm-memory` / `hm-domain` / `hm-app` 生产代码里定义的 `pub fn` / `pub(crate) fn`
 //! （含 `impl` 块里缩进的方法），统计名字在**全工作区生产代码**（`crates/` 与 `xtask/`）里另有几处出现；0 处即
@@ -52,12 +51,13 @@ use super::lint_attrs::{list_rust_files, mask_cfg_test_source, mask_rust_source}
 use crate::util;
 
 /// 生产不可达的 `pub fn` 上限（零引用 + 仅测试引用；r8：47；r10：45；BLD-13 新口径落地实测 94；
-/// A7 那批落地后实测 72；A8 那批落地后实测 57；A8 收尾与 E-17j 之后实测 55；A9-3 之后实测 34；见头注释）。
-/// 只许下调。
-const DEAD_PUB_FN_MAX: usize = 34;
+/// A7 那批落地后实测 72；A8 那批落地后实测 57；A8 收尾与 E-17j 之后实测 55；A9-3 之后实测 34；
+/// A8-5 之后实测 19；见头注释）。只许下调。
+const DEAD_PUB_FN_MAX: usize = 19;
 
-/// `Result<_, String>` 的棘轮上限（2026-10-18 卡库与战绩持久化保留 FsError 后实测 49）。只许减少。
-const STRING_ERROR_RESULT_MAX: usize = 49;
+/// `Result<_, String>` 的棘轮上限（2026-10-18 卡库与战绩持久化保留 FsError 后实测 49；
+/// A8-5 之后实测 41）。只许减少。
+const STRING_ERROR_RESULT_MAX: usize = 41;
 
 /// 扫描自检：定义方 crate 里扫到的 `pub fn` 不超过这个数就说明扫描坏了（路径 / 正则失灵时棘轮会空转变绿）。
 /// 同 JS 版用例的 `defs > 500`；r15d 时实仓约 1700。
