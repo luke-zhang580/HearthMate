@@ -89,6 +89,7 @@
    - **英雄状态胶囊组 `#deck-hp` / `#opp-hp` (`hud/hp.rs`)**：
      - 我方：`♥ 生命+护甲`（生命 `<15` 时挂 `[data-hp-low]` 变 `--hm-err-soft` 底 + `--hm-err-text` 字 + `▼`）、`⚔ 攻击`、`✨ 法强`、`💎 法力`。
      - 对手：除血甲/攻/法强/法力外，包含 `.hud-pill.hand`（`手牌 N`）、`.hud-pill.deck`（`牌库 N`）、`.hud-pill.secret`（`奥秘 N`）。
+     - 两侧末尾：英雄关键词胶囊 `.hud-pill.keywords`（圣盾 / 扰魔 / 冻结等，宿主拼好的文案，最多显示两项、其余折成「+n」，悬停列全部；图标 `i-shield`，`i-sparkle` 在图例里表示「生成」，不再借用）。
 2. **第二行 `.panel-sub-row`**：
    - **左侧元信息芯片组**：
      - 我方：`#deck-runes`（死骑三色符文 `.rune-chip.rune-blood|frost|unholy`）+ `#deck-sub`（按宽度从右向左依优先级自动省略的 `.sub-chip`：职业 > 模式 > 本机胜率 `W-L` > 先后手）。
@@ -199,6 +200,7 @@
        - `.arena-draft-redraft`：`可考虑替换：弱卡一 ×2 · 弱卡二 ×1`
    - **`Redraft` 态（地下竞技场战败重抽阶段）**：单独渲染 `.arena-draft-redraft` 替换建议胶囊。
    - **`Miss` 态**：渲染 `.arena-draft-miss` 原因说明胶囊。
+   - **拖柄 `.arena-draft-handle`**：拖动写回 `overlayPosArena`；双击拖柄单独复位（只发 `overlayPosArena = {x:-1,y:-1}`，舞台与独立选秀面板共用这个键、一起回缺省；拖动刚松手或第二下有位移的双击不复位；缺陷 #12，ROADMAP §4 D26，`ae1d92f8`）。
 2. **独立选秀面板 `#arena-draft-panel` (`?panel=arena`, `arena/list.rs`)**：
    - **候选列表**：主卡 `.row[.arena-offer-best]` 显示费用宝石、卡名、`.arena-offer-package-score`（`整组 均 58.6 · 低 56.2`）、`.cnt`（`推荐` / `评分 X`）与 `.pct`（胜率）；其下缩进渲染礼包附属子卡 `.row.arena-offer-package`，带 `<span class="arena-offer-package-mark">礼包</span>` 标识。
    - **重抽参考区块 (`build_redraft_section`)**：`.sep`（`重抽参考`）+ `.arena-redraft-sub`（`最低的 5 张可考虑替换`）+ `.row.arena-redraft-replace`（带 `#i-warn-f` 与 `可考虑替换 N 张`）。

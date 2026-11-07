@@ -287,14 +287,9 @@ $HM_HEAVY crates/hm-browser/target/debug/hm-browser measure --dist crates/hm-ui/
 
 ### 5. 截图对拍（可选）
 
-`?frames=0` 是静态页（不开帧驱动）。有 `window.__TAURI__` 替身时页面走 `get_state`，所以 D2 的
-`mock/tauri-mock.js` + 场景数据可原样驱动 WASM 页面。主窗（批 1 验收：D2 `main-{deck,arena}-*` 场景）整页对拍：替身里
-`get_state` 回完整快照、`__TAURI__.event.listen` 可以不推流；替身没有 `webviewWindow` 时按主窗处理（或显式 `?page=main`）。
-悬浮层（批 4）整页对拍：D2 场景须带宿主新 VM（`overlay` / `deckPanel` / `oppPanel` / `counterBadges` / `bgPanel` / `arenaDraft`，
-w4-d2 的 `--ovl-vm` 夹具导出），否则面板整面空白。
-皮肤：批 1 的 WASM 主窗读 TS 注入器写在 localStorage 的 token 缓存（`hm.skin.vars` / `hm.skin.meta`）——D2 每个场景是
-新上下文、没有这份缓存，对拍前需在同一上下文先跑一次 TS 构建，或往 localStorage 写入同场景 TS 构建注入的 token 表；
-否则 WASM 构建显示 `tokens.css` 的静态默认值。
+`?frames=0` 是静态页（不开帧驱动）。仓库里唯一的宿主替身是 hm-browser 冒烟用的 `crates/hm-browser/assets/tauri-mock.js`：同真宿主走 `get_state` 与 `core.Channel`（场景设 `noChannel: true` 时不给 Channel，hm-ui 回落三个事件），场景清单在 `crates/hm-browser/src/smoke/checks.rs`。整页截图或量取用 `hm-browser cascade-smoke probe <场景> <语言> <宽> <高> <主题> '<JS 表达式>' [动作]`（动作用 `;;` 分隔，`click::<选择器>` / `eval::<JS>`），单个场景注入页面的数据用 `hm-browser cascade-smoke dump-scenario <场景> [语言]` 导出；Chrome 同上由 `HM_CHROMIUM` 指定，页面要先按根 README「冒烟测试」一节装配好（`cargo xtask build-ui && cargo xtask stage-tauri`）。
+
+早先批 1 / 批 4 验收用的「D2 截图台」（`mock/tauri-mock.js` 与 `main-{deck,arena}-*` 场景）是 2026-09 审阅期间仓库外的一次性工具，从未入库，上面的替身就是从它移植来的。当时要先跑 TS 构建、读 TS 写进 localStorage 的皮肤 token 缓存，TS 渲染层随 r15 删除后都不再需要，hm-ui 自己注入皮肤。
 
 ## 已知风险
 
