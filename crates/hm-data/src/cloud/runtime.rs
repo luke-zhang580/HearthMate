@@ -56,6 +56,8 @@ pub struct CloudState {
     pub arena_patch_start_ms: Option<i64>,
     /// 最近一次拿到的竞技场发现池（非空才记；经 宿主引擎同步 挂进引擎）。
     pub arena_discover_ids: Option<Arc<Vec<String>>>,
+    /// 最近一次拿到的拼装观测原文件（Q3；关云统计不清，同发现池）。
+    pub assemble_files: IndexMap<String, Arc<serde_json::Value>>,
     pub leaderboard_rows: Arc<Vec<super::leaderboard::BgLeaderboardRow>>,
     pub leaderboard_fetched_at: i64,
     pub leaderboard_failed_at: i64,
@@ -121,6 +123,7 @@ impl CloudState {
         let failed = self.leaderboard_failed_at;
         let duo = self.leaderboard_duo;
         let discover = self.arena_discover_ids.take();
+        let assemble = std::mem::take(&mut self.assemble_files);
         let arena_request_id = self.arena_class_request_id.wrapping_add(1);
         *self = Self::default();
         // 榜单与云统计开关无关（战棋对局才拉），不随之清空
@@ -129,6 +132,7 @@ impl CloudState {
         self.leaderboard_failed_at = failed;
         self.leaderboard_duo = duo;
         self.arena_discover_ids = discover;
+        self.assemble_files = assemble;
         self.arena_class_request_id = arena_request_id;
     }
 }
@@ -514,6 +518,13 @@ impl CloudService {
         let arena_class = c.arena_class_stats(http, "arena");
         let arena_class_ug = c.arena_class_stats(http, "underground");
         let arena_discover = c.arena_discover_pool(http);
+        let assemble = crate::cards::assemble_pools::POOL_FILES
+            .iter()
+            .filter_map(|(mode, _)| {
+                c.assemble_card_pools(http, mode)
+                    .map(|json| ((*mode).to_string(), Arc::new(json)))
+            })
+            .collect::<IndexMap<_, _>>();
         let global_times = (c.updated_at, c.stale_updated_at);
         let constructed = c.get_constructed_card_stats(
             http,
@@ -527,6 +538,9 @@ impl CloudService {
         let mut inner = lock(&self.inner);
         if let Some(ids) = arena_discover.filter(|v| !v.is_empty()) {
             inner.state.arena_discover_ids = Some(Arc::new(ids));
+        }
+        for (mode, json) in assemble {
+            inner.state.assemble_files.insert(mode, json);
         }
         if inner.generation != round.generation {
             // 发现池与统计切片无关；即使统计结果作废，也发布已得到的全局池。

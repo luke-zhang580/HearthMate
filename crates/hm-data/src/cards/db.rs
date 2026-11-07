@@ -1458,6 +1458,21 @@ impl CardsDb {
         apply_arena_discover_pool_phased(&cell, card_ids)
     }
 
+    /// 云端拼装观测覆盖随包快照：`countedThrough` 比手头新才换那一份。
+    pub fn apply_assemble_cloud(
+        &mut self,
+        files: &IndexMap<String, std::sync::Arc<Value>>,
+    ) -> bool {
+        let mut changed = false;
+        for (mode, raw) in files {
+            changed |= self.assemble_pools.apply_cloud_file(mode, raw);
+        }
+        if changed {
+            self.mark_content_changed();
+        }
+        changed
+    }
+
     fn commit_arena_discover_pool(&mut self, card_ids: &[String]) -> (bool, Option<CardSetsWrite>) {
         let sets_of: Vec<Option<String>> = card_ids
             .iter()
@@ -3349,6 +3364,52 @@ mod tests {
             pool(&db_in(&dir.join("bare")), "BE_004").is_none(),
             "没有随包目录"
         );
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn cloud_assemble_overlay_replaces_only_newer_counted_through() {
+        use std::io::Write as _;
+        let dir = tmp_dir("assemble-cloud");
+        let bundled = dir.join("bundled");
+        std::fs::create_dir_all(&bundled).expect("mkdir");
+        let body = json!({"version": 1, "modes": {"constructed": {
+            "countedThrough": "2026-11-06 23:35:30",
+            "cards": {"BE_004": {"bases": {"OLD": 1}, "donors": {}}}
+        }}});
+        let mut gz = flate2::write::GzEncoder::new(Vec::new(), flate2::Compression::fast());
+        gz.write_all(body.to_string().as_bytes()).expect("gzip");
+        std::fs::write(
+            bundled.join(assemble_pools::SNAPSHOT_FILE),
+            gz.finish().expect("gzip"),
+        )
+        .expect("write");
+        let mut db = CardsDb::new(
+            dir.join("cache"),
+            CardsDbOptions {
+                bundled_dir: Some(bundled),
+                ..CardsDbOptions::default()
+            },
+        );
+        let pool = |db: &CardsDb| {
+            hm_core::CardsDb::assemble_card_pool(db, "BE_004", AssembleMode::Constructed, None)
+                .and_then(|p| p.bases.keys().next().cloned())
+        };
+        let overlay = |through: &str, base: &str| {
+            let mut files = IndexMap::new();
+            files.insert(
+                "constructed".into(),
+                std::sync::Arc::new(json!({
+                    "countedThrough": through,
+                    "cards": {"BE_004": {"bases": { (base): 2 }, "donors": {}}}
+                })),
+            );
+            files
+        };
+        assert!(db.apply_assemble_cloud(&overlay("2026-11-07 00:50:30", "NEW")));
+        assert_eq!(pool(&db).as_deref(), Some("NEW"));
+        assert!(!db.apply_assemble_cloud(&overlay("2026-11-06 12:00:00", "STALE")));
+        assert_eq!(pool(&db).as_deref(), Some("NEW"));
         let _ = std::fs::remove_dir_all(&dir);
     }
 

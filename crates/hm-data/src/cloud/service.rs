@@ -21,6 +21,7 @@
 //! | `constructed-archetypes-<slice>` | 构筑原型概览 |
 //! | `constructed-archetype-<slice>-<id>` | 构筑原型明细 |
 //! | `constructed-cards-agg-<slice>` | 合并后的聚合件（`data` 是 `{ stats, sourceUpdatedAt }`，不是端点原始载荷） |
+//! | `assemble-card-pools-<mode>` | 拼装观测统计（Q3；mode = constructed / arena / brawl / all） |
 //!
 //! # 与 TS 的结构性差异
 //!
@@ -73,6 +74,8 @@ pub enum CloudEndpointKind {
     ArenaMetaPatch,
     ConstructedOverview,
     ConstructedDetail,
+    /// 拼装观测统计（Q3；与 `patches.json` 同一前缀，不走 `cloud-endpoints.json`）。
+    AssemblePools,
 }
 
 /// 端点失败原因。
@@ -367,6 +370,11 @@ impl CloudStatsService {
             format!("constructed-cards-agg-{constructed_slice}"),
             // WP-4C：追加在末尾（调用方按下标取前几项）
             format!("bg-trinket-stats-{}", self.slice.bg_time_slice),
+            // Q3：再追加，不改 [0..11]
+            "assemble-card-pools-constructed".into(),
+            "assemble-card-pools-arena".into(),
+            "assemble-card-pools-brawl".into(),
+            "assemble-card-pools-all".into(),
         ]
     }
 
@@ -810,6 +818,24 @@ impl CloudStatsService {
         )?;
         let ids = parse::parse_arena_discover_pool(&json);
         (!ids.is_empty()).then_some(ids)
+    }
+
+    /// Firestone 拼装观测统计原文件（Q3）。`mode` 为 `constructed` / `arena` / `brawl` / `all`。
+    pub fn assemble_card_pools(&mut self, http: &dyn HttpClient, mode: &str) -> Option<Value> {
+        if !self.enabled {
+            return None;
+        }
+        let (file, url) = crate::cards::assemble_pools::POOL_FILES
+            .iter()
+            .copied()
+            .find(|(name, _)| *name == mode)?;
+        self.load_raw(
+            http,
+            &format!("assemble-card-pools-{file}"),
+            url,
+            crate::cards::assemble_pools::is_valid_payload,
+            CloudEndpointKind::AssemblePools,
+        )
     }
 
     /// 构筑原型胜率（与 [`Self::get_constructed_card_stats`] 同切片、同缓存键）。
@@ -1520,6 +1546,7 @@ mod tests {
         let stub = StubHttpClient::new();
         assert!(svc.bg_hero_stats(&stub).is_none());
         assert!(svc.arena_discover_pool(&stub).is_none());
+        assert!(svc.assemble_card_pools(&stub, "constructed").is_none());
         assert!(svc.arena_class_stats(&stub, "arena").is_none());
         assert!(svc.constructed_archetypes(&stub).is_none());
         assert!(svc.load_arena_meta_patch(&stub).is_none());
@@ -1852,6 +1879,55 @@ mod tests {
         assert!(off.bg_trinket_stats(&stub).is_none());
         assert_eq!(stub.call_count(&url), before, "云统计关闭时不请求");
         let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn assemble_pools_fetch_cache_and_reject_noise() {
+        let dir = tmp_dir("assemble");
+        let mut svc = service(&dir, fixed(NOW));
+        let stub = StubHttpClient::new();
+        let url = crate::cards::assemble_pools::POOL_FILES[0].1;
+        stub.route_json(
+            url,
+            &json!({
+                "countedThrough": "2026-11-07 00:50:30",
+                "cards": { "BE_004": { "bases": { "X": 1 }, "donors": {} } }
+            }),
+        );
+        let json = svc.assemble_card_pools(&stub, "constructed").expect("json");
+        assert_eq!(json["cards"]["BE_004"]["bases"]["X"], 1);
+        assert!(dir.join("assemble-card-pools-constructed.json").exists());
+        advance(&mut svc, 60_000.0);
+        svc.assemble_card_pools(&stub, "constructed")
+            .expect("cached");
+        assert_eq!(stub.call_count(url), 1, "TTL 内命中缓存");
+        assert!(svc.assemble_card_pools(&stub, "nope").is_none());
+        let keys = svc.current_slice_cache_keys();
+        assert!(
+            keys[10].starts_with("constructed-cards-agg-"),
+            "下标 10 仍是构筑聚合键：{}",
+            keys[10]
+        );
+        assert_eq!(
+            &keys[12..],
+            &[
+                "assemble-card-pools-constructed".to_string(),
+                "assemble-card-pools-arena".to_string(),
+                "assemble-card-pools-brawl".to_string(),
+                "assemble-card-pools-all".to_string(),
+            ]
+        );
+
+        let bad_dir = tmp_dir("assemble-bad");
+        let mut bad = service(&bad_dir, fixed(NOW));
+        stub.route_json(url, &json!({"cards": {"AV_COIN1": {}}}));
+        assert!(bad.assemble_card_pools(&stub, "constructed").is_none());
+        assert!(!bad_dir
+            .join("assemble-card-pools-constructed.json")
+            .exists());
+        assert!(bad.cloud_degraded());
+        let _ = std::fs::remove_dir_all(&dir);
+        let _ = std::fs::remove_dir_all(&bad_dir);
     }
 
     #[test]

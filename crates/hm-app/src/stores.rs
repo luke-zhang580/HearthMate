@@ -1049,6 +1049,10 @@ impl Stores {
         self.cards.apply_arena_discover_pool(card_ids)
     }
 
+    fn apply_assemble_cloud(&self, files: &IndexMap<String, Arc<Value>>) -> bool {
+        self.cards.apply_assemble_cloud(files)
+    }
+
     pub fn refresh_related(&self, http: &dyn HttpClient, save_to: &Path) -> bool {
         self.cards.refresh_related(http, save_to)
     }
@@ -2957,6 +2961,10 @@ pub fn refresh_cloud_stats_blocking(stores: &Stores) -> bool {
             stores.refresh_cards_snapshot();
             stores.bump_arena_revision();
         }
+    }
+    let assemble = stores.cloud.snapshot().state.assemble_files.clone();
+    if !assemble.is_empty() && stores.apply_assemble_cloud(&assemble) {
+        stores.refresh_cards_snapshot();
     }
     if effects.arena_changed {
         stores.bump_arena_revision();

@@ -11,7 +11,7 @@ publish.workspace = true
 workspace = true
 
 [features]
-# 离线生成器（build-cards-snapshot / build-related-snapshot / build-assemble-snapshot）：只有它们用 hm-data、flate2
+# 离线生成器（build-cards-snapshot / build-related-snapshot / build-assemble-snapshot / build-assemble-pools）：只有它们用 hm-data、flate2
 # 与 quick-xml。缺省不开，门禁类任务的冷编译不带 hm-data 那整棵依赖树；生成器用 `cargo xtask-gen <任务>` 跑（别名在
 # .cargo/config.toml），没开特性时调用只提示改用它。
 gen = ["dep:hm-data", "dep:flate2", "dep:quick-xml"]

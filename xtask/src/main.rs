@@ -104,6 +104,14 @@ const TASKS: &[Task] = &[
         about: "从同 build CardDefs 抽取拼装组件及双语半卡文案（--card-defs <file> --source <url>；gen 特性）",
     },
     Task {
+        names: &["build-assemble-pools"],
+        #[cfg(feature = "gen")]
+        run: tasks::build_assemble_pools::run,
+        #[cfg(not(feature = "gen"))]
+        run: needs_gen,
+        about: "从 Firestone 四份 assemble-card-pools 生成随包拼装观测快照（--online 联网，或 --constructed 等四份离线文件；gen 特性）",
+    },
+    Task {
         names: &["build-genpool"],
         run: tasks::build_genpool::run,
         about: "生成 data/rules/genPool.json",
@@ -213,14 +221,15 @@ fn main() -> ExitCode {
 mod tests {
     use super::*;
 
-    /// 三个离线生成器不开 `gen` 也列在任务表里：没编进来时（`needs_gen`）与缺参数时一样按用法错误退出，
-    /// 不静默成功、不写文件。
+    /// 离线生成器不开 `gen` 也列在任务表里：没编进来时（`needs_gen`）与缺参数时一样按用法错误退出，
+    /// 不静默成功、不写文件、不出网（`build-assemble-pools` 要显式 `--online` 才联网）。
     #[test]
     fn generators_exit_with_usage_without_args_or_gen() {
         for name in [
             "build-cards-snapshot",
             "build-related-snapshot",
             "build-assemble-snapshot",
+            "build-assemble-pools",
         ] {
             let task = TASKS.iter().find(|t| t.names.contains(&name)).expect(name);
             assert_eq!((task.run)(&[]).expect(name), ExitCode::from(2), "{name}");

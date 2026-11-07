@@ -72,13 +72,13 @@
 
 ## Q3 拼装的精确组合限制
 
-**状态**：已裁定（第九轮乙），已实施（随包快照，2026-11-07）；云统计端点接着做；内存读取验收仍待真机
+**状态**：已裁定（第九轮乙），已实施（随包快照 2026-11-07；云统计每日端点 2026-11-07）；内存读取验收仍待真机
 
 **裁定**（用户 2026-11-07 第九轮）：拼装按 Firestone 的清单做。用户原话：“拼装可以参考 https://www.firestoneapp.com/constructed/cards/assemble?card=BE_571，firestone 提供了一份清单，完整获取所有卡牌并且参考 fire stone 的实现”。这个页面由前端渲染，清单数据要从它背后的数据源完整取下（含 Rajh `BE_004` 的精选池与组件配对排除），记下来源地址、版本 / build、取数时间与哈希；实现方式参照本机安装的 Firestone（线程 G 解包核对，公开源码 2026-02 早于拼装）。
 
 **实施**（2026-11-07，照 Firestone 19.3.2 的 `assemble-pools.ts` / `assemble-card-pool.ts` / `assemble-tooltip.ts`）：
 
-- 数据：Firestone 的“清单”是观测统计，不是人工精选表——每张拼装牌被看到生成过的主体（`bases`）与提供过的组件（`donors`）及出现局数，另按玩家职业切片；构筑、竞技场、乱斗各一份，另有合并的 `all`。随包快照 `data/assemble-pools.json.gz` 收这四份里 13 张拼装牌的条目，文件里逐份记来源地址（`https://static.zerotoheroes.com/hearthstone/data/assemble-card-pools[-constructed|-arena|-brawl].json?v=4`）、取数时间、服务端 Last-Modified、字节数与 SHA-256、文件头的 build 与统计截止时间（构筑 / 竞技场 build 256589、截至 2026-11-06 23:35；`all` 截至 2026-11-07 00:50；乱斗那份停在 2026-10-21）。拉基 `BE_004` 的“精选池”在 Firestone 里就是它的统计（构筑 13 个主体、14 个组件）。
+- 数据：Firestone 的“清单”是观测统计，不是人工精选表——每张拼装牌被看到生成过的主体（`bases`）与提供过的组件（`donors`）及出现局数，另按玩家职业切片；构筑、竞技场、乱斗各一份，另有合并的 `all`。随包快照 `data/assemble-pools.json.gz` 收这四份里 13 张拼装牌的条目，文件里逐份记来源地址（`https://static.zerotoheroes.com/hearthstone/data/assemble-card-pools[-constructed|-arena|-brawl].json?v=4`）、取数时间、服务端 Last-Modified、字节数与 SHA-256、文件头的 build 与统计截止时间（构筑 / 竞技场 build 256589、截至 2026-11-06 23:35；`all` 截至 2026-11-07 00:50；乱斗那份停在 2026-10-21）。云统计开关打开时按 12 h TTL 拉同一组原文件（缓存键 `assemble-card-pools-<mode>`），某份的 `countedThrough`（两边都先核是定宽 `YYYY-MM-DD HH:MM:SS`，合格式才按字典序比）比手头新才换那一份；关开关、校验失败、更旧或服务端换了时间写法则沿用随包。补丁日用 `cargo xtask-gen build-assemble-pools --online` 刷新随包兜底。拉基 `BE_004` 的“精选池”在 Firestone 里就是它的统计（构筑 13 个主体、14 个组件）。
 - 取统计的顺序同 `getAssembleCardPool`：本模式的职业切片 → `all` 的职业切片 → 本模式合并池 → `all` 合并池，主体与组件都空的不算有数据；模式按对局类型：竞技场、乱斗各用各的，其余都算构筑。
 - 有统计时：主体是统计里见过的可拼装随从（不限职业）、组件是见过的组件再过卡面上的组件条件（Mismatcher 的“法力值消耗不少于 5”）；都按出现局数从多到少（同数按卡名），占比四舍五入到 0.1% 为 0 的不列。没有统计时：主体按卡面条件（Firestone `BODY_RULES`），组件取全部可拼装随从。格式合法与同名 Core 去重沿用收藏池。
 - Firestone 没有组件配对排除表，原先按主体费用 +2 的窗口配组件的做法已去掉。

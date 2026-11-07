@@ -37,7 +37,8 @@ HearthMate — NOTICE / 声明
      作品或分发其服务内容。
    - data/archetypes.json：依据 Firestone 公开统计生成、再人工维护的对手原型库。
    - data/assemble-pools.json.gz：Firestone 公开的拼装观测统计（static.zerotoheroes.com 的
-     assemble-card-pools*.json，只保留 13 张拼装牌，取数时间与哈希记在文件里）。
+     assemble-card-pools*.json，只保留 13 张拼装牌，取数时间与哈希记在文件里）。运行期在
+     「云统计」开关下按 12 小时缓存拉同一组每日文件，统计截止时间更新才替换对应模式。
    - 运行期：「云统计」（默认开启，可在设置中关闭）从 static.zerotoheroes.com 拉取公开聚合
      统计；品质卡图来自 static.firestoneapp.com；启动时若本机装有 Firestone（Overwolf
      扩展），会读取其本地安装包提取关联牌数据，写入 HearthMate 的用户目录。
@@ -107,6 +108,11 @@ English
      copying, adapting, creating derivative works of, or distributing its service.
    - data/archetypes.json: an opponent-archetype table generated from Firestone public
      statistics and then maintained by hand.
+   - data/assemble-pools.json.gz: Firestone public assemble observation stats
+     (assemble-card-pools*.json on static.zerotoheroes.com; only the 13 assemble cards,
+     with fetch time and hashes in the file). At runtime, with cloud stats enabled, the
+     same daily files are fetched on a 12-hour cache and replace a mode only when
+     countedThrough is newer.
    - At runtime, "cloud stats" (on by default, can be turned off in Settings) fetch public
      aggregate statistics from static.zerotoheroes.com; premium card images come from
      static.firestoneapp.com; at startup, if Firestone (Overwolf extension) is installed

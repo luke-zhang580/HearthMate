@@ -2,7 +2,7 @@
 //!
 //! 每张拼装牌被看到生成过的主体（`bases`）与提供过的组件（`donors`），值为出现局数，另按玩家职业切片。
 //! 构筑、竞技场、乱斗各一份，某一份没有这张牌时读合并的 `all`。随包快照是 `data/assemble-pools.json.gz`；
-//! 云统计换上的每日文件是同一形状。
+//! 云统计换上的每日文件是同一形状，`countedThrough` 比随包新才替换那一份。
 
 use hm_core::cards_db::{AssembleCardPool, AssembleMode};
 use indexmap::IndexMap;
@@ -11,6 +11,32 @@ use serde_json::Value;
 /// 随包快照的文件名（`bundled_dir` 下）。
 pub const SNAPSHOT_FILE: &str = "assemble-pools.json.gz";
 const ALL: &str = "all";
+
+/// 卡面上带 `ASSEMBLE` 的 13 张拼装牌（`data/rules/assemble.json` 的 `rules` 键）。
+pub const ASSEMBLE_CARD_IDS: &[&str] = &[
+    "BE_004", "BE_044", "BE_045", "BE_087", "BE_114", "BE_229", "BE_257", "BE_262", "BE_553",
+    "BE_571", "BE_702", "BE_740", "BE_851",
+];
+
+/// 四份 Firestone 观测文件：模式键 → 原文件地址（`?v=4` 是缓存破坏，不是 API 版本）。
+pub const POOL_FILES: &[(&str, &str)] = &[
+    (
+        "constructed",
+        "https://static.zerotoheroes.com/hearthstone/data/assemble-card-pools-constructed.json?v=4",
+    ),
+    (
+        "arena",
+        "https://static.zerotoheroes.com/hearthstone/data/assemble-card-pools-arena.json?v=4",
+    ),
+    (
+        "brawl",
+        "https://static.zerotoheroes.com/hearthstone/data/assemble-card-pools-brawl.json?v=4",
+    ),
+    (
+        ALL,
+        "https://static.zerotoheroes.com/hearthstone/data/assemble-card-pools.json?v=4",
+    ),
+];
 
 /// 一张牌在一份统计里的合并池与职业切片。
 #[derive(Debug, Clone, Default, PartialEq, Eq)]
@@ -23,6 +49,7 @@ struct PoolEntry {
 #[derive(Debug, Clone, Default, PartialEq, Eq)]
 pub struct AssemblePools {
     files: IndexMap<String, IndexMap<String, PoolEntry>>,
+    counted_through: IndexMap<String, String>,
 }
 
 impl AssemblePools {
@@ -41,6 +68,10 @@ impl AssemblePools {
         {
             if let Some(cards) = read_pools_file(body) {
                 out.files.insert(file.clone(), cards);
+                if let Some(through) = counted_through_of(body) {
+                    out.counted_through
+                        .insert(file.clone(), through.to_string());
+                }
             }
         }
         out
@@ -71,6 +102,60 @@ impl AssemblePools {
             None => merged(mode).or_else(|| merged(ALL)),
         }
     }
+
+    /// 云端那份的 `countedThrough` 比手头新才换这一模式；拿不到或更旧就沿用随包（U-7）。
+    ///
+    /// 两边都先核是定宽的 `YYYY-MM-DD HH:MM:SS`（Firestone 写的 UTC 文本，见 [`is_counted_through`]），
+    /// 合格式时字典序即时间序；来的那份不合格式（服务端换了写法）就不换，不会换上形状未知的数据。
+    pub fn apply_cloud_file(&mut self, mode: &str, raw: &Value) -> bool {
+        if mode.is_empty() || !is_valid_payload(raw) {
+            return false;
+        }
+        let Some(cards) = read_pools_file(raw) else {
+            return false;
+        };
+        let Some(through) = counted_through_of(raw) else {
+            return false;
+        };
+        if self
+            .counted_through
+            .get(mode)
+            .is_some_and(|have| have.as_str() >= through)
+        {
+            return false;
+        }
+        self.files.insert(mode.to_string(), cards);
+        self.counted_through
+            .insert(mode.to_string(), through.to_string());
+        true
+    }
+}
+
+/// 原文件有 `cards` 对象，且 13 张拼装牌里至少有一张。
+#[must_use]
+pub fn is_valid_payload(json: &Value) -> bool {
+    json.get("cards")
+        .and_then(Value::as_object)
+        .is_some_and(|cards| ASSEMBLE_CARD_IDS.iter().any(|id| cards.contains_key(*id)))
+}
+
+/// 只认定宽 `YYYY-MM-DD HH:MM:SS` 的统计截止时间；别的写法当没有。
+fn counted_through_of(raw: &Value) -> Option<&str> {
+    raw.get("countedThrough")
+        .and_then(Value::as_str)
+        .filter(|s| is_counted_through(s))
+}
+
+/// `YYYY-MM-DD HH:MM:SS`：19 个 ASCII 字符，分隔位是 `-` / 空格 / `:`，其余是数字。
+#[must_use]
+pub fn is_counted_through(s: &str) -> bool {
+    s.len() == 19
+        && s.bytes().enumerate().all(|(i, b)| match i {
+            4 | 7 => b == b'-',
+            10 => b == b' ',
+            13 | 16 => b == b':',
+            _ => b.is_ascii_digit(),
+        })
 }
 
 fn has_data(pool: &AssembleCardPool) -> bool {
@@ -225,5 +310,94 @@ mod tests {
         assert!(pools
             .pool("BE_004", AssembleMode::Constructed, Some("MAGE"))
             .is_some_and(|p| p.bases.contains_key("TIME_100")));
+    }
+
+    fn cloud_file(through: &str, base: &str) -> serde_json::Value {
+        json!({
+            "countedThrough": through,
+            "cards": { "BE_004": {"bases": { (base): 1 }, "donors": {}} }
+        })
+    }
+
+    #[test]
+    fn cloud_file_replaces_only_when_counted_through_is_newer() {
+        let mut p = AssemblePools::from_snapshot(&json!({
+            "version": 1,
+            "modes": {"constructed": {
+                "countedThrough": "2026-11-06 23:35:30",
+                "cards": {"BE_004": {"bases": {"OLD": 1}, "donors": {}}}
+            }}
+        }));
+        let base = |p: &AssemblePools| {
+            p.pool("BE_004", AssembleMode::Constructed, None)
+                .and_then(|pool| pool.bases.keys().next().cloned())
+        };
+        assert!(
+            !p.apply_cloud_file("constructed", &cloud_file("2026-11-06 23:35:30", "SAME")),
+            "相同截止时间不换"
+        );
+        assert_eq!(base(&p).as_deref(), Some("OLD"));
+        assert!(
+            !p.apply_cloud_file("constructed", &cloud_file("2026-11-06 12:00:00", "OLD2")),
+            "更旧不换"
+        );
+        assert!(p.apply_cloud_file("constructed", &cloud_file("2026-11-07 00:50:30", "NEW")));
+        assert_eq!(base(&p).as_deref(), Some("NEW"));
+        assert!(
+            !p.apply_cloud_file(
+                "constructed",
+                &json!({"cards": {"BE_004": {"bases": {"X": 1}}}})
+            ),
+            "没有 countedThrough 不换"
+        );
+        assert!(
+            !p.apply_cloud_file(
+                "constructed",
+                &json!({"countedThrough": "2026-11-08 00:00:00", "cards": {"AV_COIN1": {}}})
+            ),
+            "13 张一张都没有不算有数据"
+        );
+        assert_eq!(base(&p).as_deref(), Some("NEW"));
+    }
+
+    /// 服务端换了时间写法：字典序不再是时间序，一律不换（`Nov 6, 2026` 的 `N` 比 `2` 大，ISO 的 `T` 也会被判成更新）。
+    #[test]
+    fn cloud_file_with_unexpected_counted_through_format_is_ignored() {
+        let mut p = AssemblePools::from_snapshot(&json!({
+            "version": 1,
+            "modes": {"constructed": {
+                "countedThrough": "2026-11-06 23:35:30",
+                "cards": {"BE_004": {"bases": {"OLD": 1}, "donors": {}}}
+            }}
+        }));
+        for odd in [
+            "Nov 6, 2026",
+            "2026-11-07T00:50:30Z",
+            "2026-11-07 00:50:30.000",
+            "2026/11/07 00:50:30",
+            "",
+        ] {
+            assert!(
+                !p.apply_cloud_file("constructed", &cloud_file(odd, "ODD")),
+                "{odd:?}"
+            );
+        }
+        assert!(super::is_counted_through("2026-11-07 00:50:30"));
+        assert!(!super::is_counted_through("2026-11-07 00:50:3x"));
+        assert_eq!(
+            p.pool("BE_004", AssembleMode::Constructed, None)
+                .and_then(|pool| pool.bases.keys().next().cloned())
+                .as_deref(),
+            Some("OLD")
+        );
+    }
+
+    #[test]
+    fn payload_accepts_any_of_the_thirteen_assemble_cards() {
+        assert!(super::is_valid_payload(&json!({"cards": {"BE_851": {}}})));
+        assert!(!super::is_valid_payload(
+            &json!({"cards": {"AV_COIN1": {}}})
+        ));
+        assert!(!super::is_valid_payload(&json!({"nope": true})));
     }
 }

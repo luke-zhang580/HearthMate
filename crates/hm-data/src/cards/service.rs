@@ -137,6 +137,14 @@ impl CardsService {
         db::apply_arena_discover_pool_phased(&Access(self), card_ids)
     }
 
+    pub fn apply_assemble_cloud(
+        &self,
+        files: &indexmap::IndexMap<String, std::sync::Arc<serde_json::Value>>,
+    ) -> bool {
+        let _load = lock(&self.load);
+        Access(self).with_db(|db| db.apply_assemble_cloud(files))
+    }
+
     pub fn refresh_related(&self, http: &dyn HttpClient, save_to: &Path) -> bool {
         let _load = lock(&self.load);
         db::refresh_related_phased(&Access(self), http, save_to)
