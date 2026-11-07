@@ -44,7 +44,7 @@ HearthMate 渲染层 Rust→WASM 重写（用户已拍板档 3）：Leptos CSR +
 | `src/i18n.rs`                              | w1-shell     | 字典信号 `Tr`：`t` / `get` / `fmt` / `fmt_plural` / `enum_or_empty` / `now`（zh / en 两档手写复数）                                  |
 | `src/skin.rs`                              | w1-shell     | 皮肤注入：宿主 `SkinFrameVM` 挑一套写 token / 宿主属性 / 缓存（主窗 `install`，悬浮层 `install_with` + `overlay_vm`）                |
 | `src/feedback/`                            | w1-shell     | M-09：`toast` / `toast_with_action` / `confirm(ConfirmSpec)` 与 `#toast-host` / `#hm-modal` / `#hm-info` 宿主                        |
-| `src/components/`                          | w1-cards     | 公共卡牌行 `CardRow` + O-07b 卡牌大图 `CardZoomHost` / `show_card_zoom` / `hide_card_zoom`                                           |
+| `src/components/`                          | w1-cards     | 主窗卡牌行 `CardRow`、悬浮层 `OverlayCardRow` + O-07b 卡牌大图 `CardZoomHost` / `show_card_zoom` / `hide_card_zoom`                  |
 | `src/pages/`                               | w1-pages     | M-03 `DeckPage`、M-07 `ArenaPage`、M-10 `share::build_share_image`                                                                   |
 | `src/overlay/`                             | w4-shell 等  | 悬浮层（批 4 / 5）：壳 `mod` / `frame` / `ctx` / `phase` / `route` / `host` / `hotkey` / `chime` / `replay`，面板分包                |
 | `src/status.rs`                            | PoC          | 悬浮层包：状态页结论条（`?page=status`，帧耗时打点页）                                                                               |
@@ -114,7 +114,7 @@ r14 不切发布（出货 TS 悬浮层，hm-ui 悬浮层页由隐藏设置键 `o
   合帧器只拷 `OVERLAY_FRAME_KEYS`（`state::Frame::KEYS`）；受众不声明，宿主按窗口 label 给全量。
 - **上下文**：`overlay::ctx::use_overlay()` → `OverlayCtx { state, tr, solo, frame, ui }`。面板读 `ctx.frame.<子树>`（`Memo`，
   子树内容不变不通知），渲染层状态在 `ctx.ui`（折叠表 / 热键收起 / Alt 窥视 / 工具弹层 / 指针操作 / 淡入）。面板根
-  class 一律 `panel_root_class(PanelName::…, extra)`，折叠区块头一律 `FoldHead`，卡牌行一律 `CardRow` + `overlay_row_style()`。
+  class 一律 `panel_root_class(PanelName::…, extra)`，折叠区块头一律 `FoldHead`，卡牌行一律 `OverlayCardRow` + `overlay_row_style()`（竞技场候选行、HUD 行、对手手牌行与它共用骨架 `row_shell`）。
   根上另 `provide_context(tr)` 给两窗通用的 `components::use_tr()`。
 - **根属性只有壳写**（`phase.rs`）：`html[lang|data-locked|data-calib|data-halo|data-peek]`、`--overlay-scale` /
   `--overlay-user-scale` / `--overlay-font-scale`、`body[data-phase]`、`body.solo-panel`。阶段与显隐的结论读宿主 `OverlayVM`，

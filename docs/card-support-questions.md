@@ -1,12 +1,12 @@
 # 标准 / 狂野全卡支持：待确认的日志与规则
 
-范围按用户 2026-11-03 的要求：对战模式全部标准与狂野卡牌，包括关联衍生物、特殊结算及 UI 标记。开发状态与批次结果统一记在 [ROADMAP §3.14](ROADMAP.md)；本文件只记录不能靠猜测确定的事项及其证据，不替代覆盖验收。每题固定五栏：问题 / 已证实事实 / 当前口径 / 未决及所需证据 / 关联 B 编号；状态词只用 **已验收 / 部分验收 / 待核实 / 待用户裁定 / 已裁定**，定义见 [docs/README.md](README.md)。批次流水和 2026-11-06 重写前的原文见 全卡支持执行记录（项目外归档）；文中 `target/card-support-2026110x/` 下的素材在维护者本机，各批主收据的摘要见全卡支持证据索引（项目外归档）。
+范围按用户 2026-11-03 的要求：对战模式全部标准与狂野卡牌，包括关联衍生物、特殊结算及 UI 标记。开发状态与批次结果统一记在 [ROADMAP §3.14](ROADMAP.md)；本文件只记录不能靠猜测确定的事项及其证据，不替代覆盖验收。每题固定五栏：问题 / 已证实事实 / 当前口径 / 未决及所需证据 / 关联 B 编号；状态词只用 **已验收 / 部分验收 / 待核实 / 待用户裁定 / 已裁定**，定义见 [docs/README.md](README.md)。批次流水和 2026-11-06 重写前的原文见 全卡支持执行记录（项目外归档）；文中的收据、扫描清单、审阅稿与逐项规格都只在维护者本机（不入库），正文只写结论和可查的来源（上游固定提交的源码、HSJSON / CardDefs build 号、本仓库提交号），各批主收据的摘要见全卡支持证据索引（项目外归档）。
 
 | 编号 | 主题 | 状态 | 仍待确认 |
 | --- | --- | --- | --- |
 | Q1 | 回溯的恢复与重新结算 | 部分验收 | 只有孤立 `RESET_GAME` / `USED_REWIND`、没有完整重置块的路径；真实拼装界面中的回溯 |
 | Q2 | 护甲吸收的伤害 | 部分验收 | `TTN_462` / `VAC_945` 的实战样本与真实整局验收（没有伤害元数据时退回生命增量的路径已随 `e17a1675` 删除） |
-| Q3 | 拼装的精确组合限制 | 已实施 | 第九轮乙：按 Firestone 19.3.2 的拼装观测统计与实现（随包快照，拉基的精选池即它的统计，没有配对排除表）；云统计每日更新端点（C 定丙）接着做；内存读取验收仍待真机 |
+| Q3 | 拼装的精确组合限制 | 已裁定 | 第九轮乙，已实施：按 Firestone 19.3.2 的拼装观测统计与实现（随包快照，拉基的精选池即它的统计，没有配对排除表）；云统计每日更新端点（C 定丙）已接（`36fa7373`）；内存读取验收仍待真机 |
 | Q4 | 普通生成池的起始牌库条件 | 待核实 | 各组名单已按 Q24 实施（Firestone 五道闸）；带“不进普通随机生成”标志的牌按 Q25 排除；未知起始牌库按 Q24 的职业猜测 |
 | Q5 | 法术的实际支付与效果统计 | 部分验收 | 被反制时“在法术上消耗法力”类效果是否计数；护甲替代支付与“消耗所有法力”（生命替代支付已有本机样本） |
 | Q6 | 奥秘触发历史 | 部分验收 | 目标三卡、偷取 / 摧毁、同实体额外触发、触发中变形、未知身份的实机正样本；对手一侧九号机器人的动态列表 |
@@ -27,9 +27,9 @@
 | Q21 | 无稀有度、带传说边框的衍生牌算不算“传说牌” | 已裁定 | 已实施：算传说牌，抽牌池与生成池同口径；待真机验收 |
 | Q22 | 普德的“食人魔帮众”是否包括石拳食人魔 | 已裁定 | 已登记：普德的生成池包括石拳食人魔（已随 R22a 提交） |
 | Q23 | 多职业牌算不算“中立牌” | 已裁定 | 第九轮甲：多职业牌不算中立，条件区块只列单一中立牌；已随 Q16 其余的条件区块实施 |
-| Q24 | “起始牌库包含”类生成池按谁的名单 | 已实施 | 第九轮乙：按本机 Firestone 19.3.2 的五道闸实施（克苏恩、迦拉克隆、灌注、兆示、星际三派系），名单见 `data/rules/startDeckGroups.json`；“需要特别关注”三点已按实际规则改写 |
-| Q25 | 带“不进普通随机生成”标志、但没有官方说明的牌要不要排除 | 已实施 | 第九轮丁：按标志 676 全部排除（78 张可收藏牌），并立反例规则 |
-| Q26 | 过去系列的随机生成是否排除“当前标准里有同名牌”的旧版本 | 已实施 | 第九轮甲：排除，逐张列在 [Q26 名单](card-support-q26-past-excluded.md)，后续可能需要重新裁定 |
+| Q24 | “起始牌库包含”类生成池按谁的名单 | 已裁定 | 第九轮乙：按本机 Firestone 19.3.2 的五道闸实施（克苏恩、迦拉克隆、灌注、兆示、星际三派系；`750dcc9e`），名单见 `data/rules/startDeckGroups.json`；“需要特别关注”三点已按实际规则改写 |
+| Q25 | 带“不进普通随机生成”标志、但没有官方说明的牌要不要排除 | 已裁定 | 第九轮丁：按标志 676 全部排除（78 张可收藏牌），并立反例规则；已实施（`54d1e741`） |
+| Q26 | 过去系列的随机生成是否排除“当前标准里有同名牌”的旧版本 | 已裁定 | 第九轮甲：排除，逐张列在 [Q26 名单](card-support-q26-past-excluded.md)，后续可能需要重新裁定；已实施（`54d1e741`） |
 | Q27 | 用户第十二轮裁定：Firestone 真缺口 40 族与 17 族衍生 | 已裁定 | 已落地：雷斯 / 瓦洛 `ae838c22`，其余各组随 D-57 `e11fd58e`（2026-11-08）；4 族（+ `BE_781` 衍生）已有处理且有证据；预审余项（H-162 / H-165 / H-167 / H-169）随 D-58，H-168 随 D-59 |
 
 ## Q1 回溯的恢复与重新结算
@@ -59,7 +59,7 @@
 **已证实事实**：
 
 - Q1 同一份日志中，第 25748–25750 行 `META_DATA Meta=DAMAGE Data=3`、`Info[0]` 指向英雄实体 68，然后 ARMOR 从 8 降至 5；第 25794–25796 行为 4 点伤害、护甲从 5 降至 1；第 28386–28388 行为最后 1 点护甲吸收。
-- 没有伤害元数据时退回生命正增量的路径（2026-11-07 按 `log/power.rs` 的口径重放本机 6 份 Power.log，171 局天梯；脚本与逐条收据在 `target/card-support-20261106/q2/`）：真正的英雄伤害全部带 `META_DATA - Meta=DAMAGE`。没有元数据覆盖的正 DAMAGE 增量共 109 次：
+- 没有伤害元数据时退回生命正增量的路径（2026-11-07 按 `log/power.rs` 的口径重放本机 6 份 Power.log，171 局天梯；脚本与逐条收据只在维护者本机）：真正的英雄伤害全部带 `META_DATA - Meta=DAMAGE`。没有元数据覆盖的正 DAMAGE 增量共 109 次：
   - 地标使用时的耐久消耗 47 次，回退不处理地标；
   - 随从 40 次，没有一次是攻击块的目标，回退的随从分支一次也没触发；
   - 英雄 22 次。其中 19 次是从手牌打出英雄牌时新英雄继承旧英雄的伤害，解析器按“不是当前英雄”正确跳过。另外 3 次回退会发出伤害事件，但都不是伤害：阿莱克丝塔萨 `EX1_561` 把英雄剩余生命值设为 15（`11_01_11_38_16` 第 278830 行），石头护手 `BE_558` 两次把英雄的 5 点生命值转化为护甲（`11_05_21_43_50` 第 36677、40851 行）。
@@ -150,9 +150,9 @@
 - 真实反制：本机炉石日志 `Hearthstone_2026_11_01_15_36_15/Power.log`（不入库）第 194333–194396 行，`CORE_EX1_246` 妖术打出，`CORE_EX1_287` 法术反制触发后给妖术的是 `CANT_PLAY=1`，随后去 SETASIDE。
 - 上游：[HDT 的随从法力计数](https://github.com/HearthSim/Hearthstone-Deck-Tracker/blob/2698623dc0e91491671a614ae176f9db68831aa7/Hearthstone%20Deck%20Tracker/Hearthstone/CounterSystem/Counters/ManaSpentOnMinionsThisGameCounter.cs#L42) 只认当前最内层 PLAY 的对应类型 / 支付方，证明普通支付的归因方式，不能证明所有额外支付的嵌套行为；[Firestone 公开版本](https://github.com/Zero-to-Heroes/firestone/blob/0a30f066eb77a417637d95cec86444456f607ba1/libs/game-state/src/lib/models/deck-state.ts#L182) 接收插件的 cost，并由调用方排除被反制的法术；[插件固定源码](https://github.com/Zero-to-Heroes/hs-game-converter-csharp-port/blob/6586ae1bb07443ecc47d2683d114a65bdfed1b00/HearthstoneReplays/Events/Parsers/CardPlayedFromHandParser%20.cs) 在 HAND→PLAY 时提前捕获实体 COST，延迟回调沿用已捕获对象；SHOW_ENTITY 收尾的另一路附加属性不含 Cost。它没有读取 418 资源增量，不能作为“COST 等于实际法力”的证明。
 
-**当前口径**：冻结 SHOW 定义块内的实际费用（包含明确零费），与独立 ZONE 变更共用所属 PLAY 的延迟结算；再次移区或匹配 PLAY 尾才发布，后到的反制先被消费。识别 CANT_PLAY / 231，内部沿用 COUNTER 事件名并兼容原 COUNTER / 340 输入，不把这两个原始标签称为同一枚举；被反制的法术不计次数、学派与耗蓝。集中矩阵以 90 个组合覆盖双方、0 / 1 / 2 费、SHOW 的 COST / ZONE 顺序、两种反制标签及三种嵌套 PLAY。四份真实日志共 2,348,655 行逐事件核对通过：时空扭曲只增加 1，上述正常费用恢复三例保持 1 / 0 / 2，妖术在 194378 收到反制标志、194389 消费入场，法术次数、学派与耗蓝均不增；核对收据为 `target/card-support-20261103/settlement-trace-receipt.json`（摘要见证据索引的结算批一行；核对程序固定 player 1 视角、只为指定法术注入必要卡库资料，不算完整 UI 或目标累计卡的实战验收）。旧竞技场输入的 MEND_504 / MEND_500 明确为 0 费，消除了原来回退印刷 2 / 4 的多计；该例只有 `counters.oppSpellMana` 由 19 校正为 13，其余 VM 字段完全相等。
+**当前口径**：冻结 SHOW 定义块内的实际费用（包含明确零费），与独立 ZONE 变更共用所属 PLAY 的延迟结算；再次移区或匹配 PLAY 尾才发布，后到的反制先被消费。识别 CANT_PLAY / 231，内部沿用 COUNTER 事件名并兼容原 COUNTER / 340 输入，不把这两个原始标签称为同一枚举；被反制的法术不计次数、学派与耗蓝。集中矩阵以 90 个组合覆盖双方、0 / 1 / 2 费、SHOW 的 COST / ZONE 顺序、两种反制标签及三种嵌套 PLAY。四份真实日志共 2,348,655 行逐事件核对通过：时空扭曲只增加 1，上述正常费用恢复三例保持 1 / 0 / 2，妖术在 194378 收到反制标志、194389 消费入场，法术次数、学派与耗蓝均不增；核对收据只在维护者本机（摘要见证据索引的结算批一行；核对程序固定 player 1 视角、只为指定法术注入必要卡库资料，不算完整 UI 或目标累计卡的实战验收）。旧竞技场输入的 MEND_504 / MEND_500 明确为 0 费，消除了原来回退印刷 2 / 4 的多计；该例只有 `counters.oppSpellMana` 由 19 校正为 13，其余 VM 字段完全相等。
 
-**未决及所需证据**：被反制时具体卡牌的“在法术上消耗法力”效果计数是否增加；护甲替代支付与“消耗所有法力”的 418 更新层级；替代支付和“消耗所有法力”在效果统计里怎么算。本机六份日志里，生命替代支付已有正样本：26 个带 `META_DATA - Meta=SPEND_HEALTH` 的出牌块（可确认是法术的有涣漫洪流 `CATA_533`、海洋咒符 `CATA_528`），已用法力与 418 都不变，记录顺序是指向英雄的伤害元数据、英雄 DAMAGE 增加、`SPEND_HEALTH` 元数据（证据见 `target/card-support-20261106/specs/q1-q13-leftovers.md` 的 Q5-2）。护甲替代只有一个支付量为 0 的样本，“消耗所有法力”只有一个出牌时已无剩余法力的样本，目标卡纳迦巨人的效果计数没有样本。不能仅因“扣了资源”就删除现有反制门槛，也不能用合成日志宣称真实游戏行为已确认。
+**未决及所需证据**：被反制时具体卡牌的“在法术上消耗法力”效果计数是否增加；护甲替代支付与“消耗所有法力”的 418 更新层级；替代支付和“消耗所有法力”在效果统计里怎么算。本机六份日志里，生命替代支付已有正样本：26 个带 `META_DATA - Meta=SPEND_HEALTH` 的出牌块（可确认是法术的有涣漫洪流 `CATA_533`、海洋咒符 `CATA_528`），已用法力与 418 都不变，记录顺序是指向英雄的伤害元数据、英雄 DAMAGE 增加、`SPEND_HEALTH` 元数据。护甲替代只有一个支付量为 0 的样本，“消耗所有法力”只有一个出牌时已无剩余法力的样本，目标卡纳迦巨人的效果计数没有样本。不能仅因“扣了资源”就删除现有反制门槛，也不能用合成日志宣称真实游戏行为已确认。
 
 **关联 B 编号**：—
 
@@ -179,11 +179,11 @@
 
 **问题**：四种 Held3 为 TSC_087 / VAC_304（上限三张）、TSC_658 / DEEP_004（无上限）；八张可收藏持有学派条件牌为 BE_012 / BE_171 / BE_303 / TID_002 / TID_085 / TID_706 / TID_717 / TIME_213，另有非收藏别名 CORE_Mon_0002；还有 SW_113 近三己方回合的火焰条件。它们需要真实触发时机、持有进度的权威状态和可见的展示入口。
 
-**已证实事实**（素材在 `target/card-support-20261103/`）：
+**已证实事实**：
 
-- 需求卡文见 `target/card-support-20261103/held-school-cards-256589.json`；六份本机炉石日志 Power.log（不入库）共 406,219,458 字节的路径、SHA 和扫描范围见 `target/card-support-20261103/held-all-local-scan-manifest.json`，命中位置见 `target/card-support-20261103/held-all-local-evidence.json`。
+- 需求卡文按 build 256589；六份本机炉石日志 Power.log（不入库）共 406,219,458 字节，路径、SHA、扫描范围与命中位置记在维护者本机的扫描清单里。
 - TSC_087 唯一命中是感知宝珠翻出的弃牌，不能充作持有触发样本；BE_303 与 TIME_213 命中均为 SETASIDE 选择候选，不是手牌中完成学派条件；BE_012 在对手出牌 SHOW 中有 POWERED_UP=1、USE_ALTERNATE_CARD_TEXT=1、TAG_SCRIPT_DATA_NUM_1=0，这不能证明脚本值表示学派进度，也不能证明两个状态标签适用于所有条件牌；尚未找到四种 Held3 的自身 TRIGGER 正样本（“本机未找到”不等于游戏不会发出此事件）。
-- 固定源码（HDT `2698623dc0e91491671a614ae176f9db68831aa7` 的 2,583 个 C# / XAML 文件、Firestone `0a30f066eb77a417637d95cec86444456f607ba1` 的 2,693 个 TS / HTML 文件、HSTracker 公共快照 `782c881c26e0ee7e105bfa130562c2f36950bf80` 的 1,999 个 Swift 文件）：HDT 的希瓦娜 / 潮汐之池学徒在自身 TRIGGER 时按实体 ID 回查父法术，分支可达；HSTracker 也有自身触发、直接父法术及三张上限的处理。这些旁证不能替代缺失的本机正样本，也不自动定义反制或持有期边界。Firestone 只为四张 TID 牌和 TIME_213 提供学派候选高亮，选择器含“生成该学派法术”等启发式，不能转用为实际持有进度。HDT / HSTracker 的 BE_012 只返回克苏恩技能关联，源码注释仍写两张暗影，不能覆盖 build 256589 的一张卡文。原始标签存储和整局学派集合均不证明逐手牌完成状态。固定源码 `hdt-ArchmageAntonidasCode.cs` 是旧 CORE 安东尼达斯的火球关联，不能当作 SW_113 实现依据。逐卡结论、固定链接及代码行号见 `target/card-support-20261103/q7-held-school-source-audit.md`，各快照另有逐文件 SHA-256 清单；Firestone 外部原生转换插件仍是未核查边界。
+- 固定源码（HDT `2698623dc0e91491671a614ae176f9db68831aa7` 的 2,583 个 C# / XAML 文件、Firestone `0a30f066eb77a417637d95cec86444456f607ba1` 的 2,693 个 TS / HTML 文件、HSTracker 公共快照 `782c881c26e0ee7e105bfa130562c2f36950bf80` 的 1,999 个 Swift 文件）：HDT 的希瓦娜 / 潮汐之池学徒在自身 TRIGGER 时按实体 ID 回查父法术，分支可达；HSTracker 也有自身触发、直接父法术及三张上限的处理。这些旁证不能替代缺失的本机正样本，也不自动定义反制或持有期边界。Firestone 只为四张 TID 牌和 TIME_213 提供学派候选高亮，选择器含“生成该学派法术”等启发式，不能转用为实际持有进度。HDT / HSTracker 的 BE_012 只返回克苏恩技能关联，源码注释仍写两张暗影，不能覆盖 build 256589 的一张卡文。原始标签存储和整局学派集合均不证明逐手牌完成状态。固定源码 `hdt-ArchmageAntonidasCode.cs` 是旧 CORE 安东尼达斯的火球关联，不能当作 SW_113 实现依据。逐卡结论、固定链接、代码行号与各快照的逐文件 SHA-256 清单只在维护者本机；Firestone 外部原生转换插件仍是未核查边界。
 
 **当前口径**：Held3 在延迟 PLAY 消费时读取当前手牌；HDT 在自身 TRIGGER 时读取父法术，提示真实触发时机需要核对，但不能直接据此改成“块开始时在手即计入”。缺少正样本的规则保持未知，没有据此改生产计数。展示链：我方手牌分区已于 2026-11-08 删除（B `25380b49`，H-97：恒关的「我的手牌」分区连同 `OwnHandCardVM` 的解码一起删了），持有期关键词在我方侧没有展示入口，单加字段不能算完成可见功能；对手手牌只有机制 / 附魔来源，卡牌详情没有任意状态文案字段，内存普通悬停只提供 cardId、不能区分同名手牌实例。现有 SCRIPT_DATA_NUM_1/2 字典会删除非正值，不能区分“权威零”与“没有证据”；TRIGGER_VISUAL / POWERED_UP 没有通用事件及展示接线。
 
@@ -203,16 +203,16 @@
 
 **问题**：固定 HDT 源码里有大量生成 / 发现池来源没有在本项目登记，部分上游实现只是近似。
 
-**已证实事实**（素材在 `target/card-support-20261103/`）：
+**已证实事实**：
 
 - HDT 源码库存覆盖 1,089 个文件中的 1,252 个 GetCardId 类，限定 7,156 个构筑收藏身份及静态 token 闭包，并扣除现有 genPool / poolRules / oracles / deckAffect 登记；登记缺口只是审阅入口，不等于同数量的功能缺陷。
-- 审阅与决策资料：`target/card-support-20261103/simple-pool-reviewed.json`（122 项、49 个基类，含逐卡 build 256589 卡文、实际类体、基类过滤谓词、固定提交链接 / 行号 / SHA）、`target/card-support-20261103/custom-pool-reviewed.json`（51 项）、`target/card-support-20261103/simple-pool-implementation-decisions.json`、`target/card-support-20261103/simple-pool-semantic-samples.json`（52 个形状分组、36 张样例卡附 HSJSON / CardDefs 属性及源摘要）、`target/card-support-20261103/pool-official-corrections.json`。
+- 审阅与决策资料（只在维护者本机）：简单池审阅 122 项、49 个基类（含逐卡 build 256589 卡文、实际类体、基类过滤谓词、固定提交链接 / 行号 / SHA），自定义池审阅 51 项，另有简单池实施决定、语义样例（52 个形状分组、36 张样例卡附 HSJSON / CardDefs 属性及源摘要）与官方更正清单。
 - 按当前卡文纠正上游：BOT_087 / ICC_811 仅取对手职业；CAP_405t6 在同 build HSJSON 与 CardDefs 均为召唤三只 2 费随从；END_036 / TIME_035 按当前卡文及 CardDefs 的 REWIND 身份允许中立候选；TOY_830 的无依据巨型排除已移除。
 - 官方依据：[28.0.2 补丁原帖](https://us.forums.blizzard.com/en/hearthstone/t/2802-patch-notes/116446/1)明确净化龙巢不再发现 Rheastrasza，许愿井可以生成巨型随从，而 Glaciate / Azerite Ox 不得直接召唤巨型；[37.0 官方补丁](https://hearthstone.blizzard.com/en-gb/news/24301454/37-0-patch-notes)给出 Beast Speaker Taka 的单卡巨型禁配依据；AT_018 / WON_063、AV_107、TTN_429t3 分别按 28.2、28.0.2、27.0.2 官方补丁补全普通召唤的巨型禁配；[ClayByte 的官方答疑](https://www.reddit.com/r/hearthstone/comments/1whw4cv/comment/pa8rflm/)确认新版古神沿用泰坦的生成限制，build 256589 的 BE_009 / BE_013 / BE_017 / BE_784 各有 OLD_GOD=1（4754）却没有 TITAN 标签。
 - 发现职业回退：固定 HDT `DiscoverPoolCard.cs` 的 FallbackClass / GetBasePool 在当前职业合法基础池为空时，尝试来源卡的唯一非中立职业。
 - 小朋友 `JAIL_458t4`（英雄攻击后随机获取一张战吼随从，其费用减 2）的职业范围：本机 `11_05` 日志里，牧师（`HERO_09aa`）从萨满对手处复制来这把武器，触发后拿到猎人 / 圣骑士双职业随从 `END_013`（第 442239 行触发，第 442242 行创建，第 442298 行费用 3 → 1）。它既不是玩家职业，也不是中立，否定 HDT 的“玩家职业加中立”，与卡文一致；按“实战优先”登记为任意职业的战吼随从池，泰坦 / Fabled 等通用随机生成限制照常。一个样本不能证明池里含所有职业的全部战吼随从，所以不放宽通用限制。
 
-**当前口径**：共补 172 个来源（117 个简单池 / 分支 / 回溯池、51 个自定义 / 符文池、4 个官方召唤禁配来源），当时手工登记 341 条（现值以 `crates/hm-core/src/rules/mod.rs` 里 `repo_rules_load_clean` 的断言为准）；机制补充含 16 个 PALADIN_AURA、4 个 OLD_GOD；32 个分支标签双语，条件标签只说明适用条件、不代表已满足。WW_824t 单独排除 WW_824 及其复刻身份，WW_415 保留巨型获得池；明确泰坦来源 WW_001t24 绕过普通禁泰坦条件，但不放开普通池或三符文牌；TLC_830 任务奖励及 DRG_270 升级法术保留固定关联数据。职业回退只在空池时借唯一来源职业（例如法师持有 CFM_313 时获得萨满过载候选），多职业 / 中立来源、明确指定职业、对手职业、随机生成和未知当前职业都不借此改池。本批验收的原生候选 SHA-256 为 `27de6f69ef55168204382222e2b91baff83a8c689d41ed1162b42ac78f7168c0`，主收据为 `target/card-support-20261103/candidate-pools-final-validation.json`（摘要见证据索引 CS-R15）。
+**当前口径**：共补 172 个来源（117 个简单池 / 分支 / 回溯池、51 个自定义 / 符文池、4 个官方召唤禁配来源），当时手工登记 341 条（现值以 `crates/hm-core/src/rules/mod.rs` 里 `repo_rules_load_clean` 的断言为准）；机制补充含 16 个 PALADIN_AURA、4 个 OLD_GOD；32 个分支标签双语，条件标签只说明适用条件、不代表已满足。WW_824t 单独排除 WW_824 及其复刻身份，WW_415 保留巨型获得池；明确泰坦来源 WW_001t24 绕过普通禁泰坦条件，但不放开普通池或三符文牌；TLC_830 任务奖励及 DRG_270 升级法术保留固定关联数据。职业回退只在空池时借唯一来源职业（例如法师持有 CFM_313 时获得萨满过载候选），多职业 / 中立来源、明确指定职业、对手职业、随机生成和未知当前职业都不借此改池。本批验收的原生候选 SHA-256 为 `27de6f69ef55168204382222e2b91baff83a8c689d41ed1162b42ac78f7168c0`，主收据只在维护者本机（摘要见证据索引 CS-R15）。
 
 **巨型（Colossal）禁配口径**（2026-11-07 复审 H-132 收口，原先只记在简单池实施决定的 33 条 “Creates a new generated minion directly on the battlefield” 里，没进本文件）：随机 / 发现结果**直接上场**的随从池一律不取巨型，写 `excludeMechanic: COLOSSAL`——召唤随机随从、召唤 N 费随从、填满战场、发现后召唤 / 孵化（`DRG_086` 多彩龙卵的孵化、`AV_107` 冰川急冻、`UNG_854` 琥口脱险等）、场上变形成随机或相邻费用的随从（进化 / 退化、`ULD_172` 鱼人之灾祸、`MIS_701` 恋旧风潮）都算，收藏源与过去源同口径（`TIME_052` 琥珀守卫、`ETC_349` 过气明星、`TIME_711` 闪回、`MIS_701` 这 4 条过去池的 13 张巨型传说随之不列）。生成到手牌 / 牌库、在手牌 / 牌库里变形的不受限（`WW_415` 许愿井、`DRG_092`、`EDR_493`、`OG_123`、`SW_078`、`WON_026` / `WON_039` / `WON_077`、`TTN_485`），牌库 / 手牌 / 墓地等对局内来源召唤的就是那张牌、也不裁。依据：[28.0.2 补丁](https://us.forums.blizzard.com/en/hearthstone/t/2802-patch-notes/116446/1)同一批修了两条——“Fixed a bug where Colossal minions couldn't be created by Wishing Well”（进手可以）与 “Fixed a bug where Glaciate and Azerite Ox could summon Colossal minions directly into play”（直接上场不行），27.0.2 / 28.2 又分别给 `TTN_429t3`、`AT_018` / `WON_063` 补同样的修正，说明“直接上场不出巨型”是设计意图、个别卡出巨型是 bug；HDT 的 `FilterGenerationPool` 对所有生成（含进手）排除巨型，与许愿井那条官方修正相悖，不照抄；Firestone 公开源码 16.12.8（`0a30f066`）的 `doesSummonInPlay` 名单只是手工枚举（漏了 `MIS_701`，却把进手的 `FIR_900` / `DINO_434` / `MIS_705` 也列进去）；本机 19.3.2 安装包已改为按卡实现声明 `summonInPlay`（`fetid-devourer-t*`、`mister-clocksworth`、`twilight-influence`、`conflux-future` 等 10 张声明 true）——两版都不作依据，按官方补丁说明定。`TOY_830` 玩具医生斯缔修只召唤发现到的 5 费那只，维持上文“无依据巨型排除已移除”的裁定不动（守卫的卡文判据不把它算作上场类）。守卫：`hm-golden tests/rule_tables.rs::summon_into_play_pools_exclude_colossal` 按卡文认出上场类随从池、缺禁配即红，不上场的例外要附理由登进 `COLOSSAL_GUARD_EXCEPTIONS`；`cargo xtask build-genpool` 对 “Summon … random” 与 “Discover …. Summon it” 子句自动写禁配。生成段原有 93 条上场类规则（`SCH_711` 魔药始祖龙、`DAL_553` 恶狼大法师、`WW_427` 夕阳漫射等）此前都漏了禁配，这次一并补上。
 
@@ -225,7 +225,7 @@
 
 生成器（`cargo xtask build-genpool`）改为：子句只写“牌”时不写 `types`，写明“随从 / 法术 / 武器 / 地标”的照旧限类型，“发现一张牌”这类理解完了就是空过滤器（本职业或中立的任意牌）、不再当没理解跳过。守卫：`crates/hm-core/tests/l12_rules_data.rs` 锁这 68 条（加 `JAIL_201` / `JAIL_201b`）不限类型，`xtask/src/tasks/build_genpool.rs` 的单测锁生成器口径。交织的命运 `TIME_432` 的两个牌库分支（我方 / 对手牌库，Firestone `intertwined-fate.ts` 用 `knownDeckCardIds` 原样列牌库、无类型谓词）是同一个错，但多分支池的契约只有整块一个未知数、`hm-core` 护栏不许哪一支是不附加卡牌条件的裸牌库池，这次两支暂保留类型限制，随 D-60 / H-176（`DynamicRelatedBranchVM` 加逐支未知数、界面按支显示）放开。
 
-**2026-11-07 复核**（审阅报告 `target/card-support-20261106/specs/q8-review.md`）：
+**2026-11-07 复核**（审阅报告只在维护者本机）：
 
 - 职业回退的判空阶段与 HDT 不同，但按现有数据逐例等价：对生成池里 171 个可能回退的单职业来源，在标准、狂野、经典、过去四种口径下逐个职业算（5,263 组），结果没有一次不同，两边都借职业的 491 组。只有“当前职业的池子里每张牌都被普通生成限制或起始牌库闸去掉”时才会不同，那时 HDT 的顺序会给出它自己说游戏不会给的空发现，所以不改成 HDT 的顺序。
 - 判空以外的范围差异：沉没的卷轴 `TSC_772t` 卡文写“你职业的”，不借职业；拾荒清道夫 `TLC_461` 会借，但借来的法师 0 费池在标准下也是空的，目前看不出差异；当前职业未知时整块不出。
@@ -242,18 +242,18 @@
 
 **问题**：一批候选池依赖运行时状态（剩余法力、攻击力、护甲、尸体、手牌数、相对费用、升级次数等），上游实现有不少近似。
 
-**已证实事实**（素材在 `target/card-support-20261103/`）：
+**已证实事实**：
 
-- 固定 HDT 的 RelativeCostPoolCard / StateValuePoolCard 两个公共基类及 67 个实际来源（含继承变体），源摘要全部匹配；资料为 `target/card-support-20261103/runtime-pool-source-review.json`、`target/card-support-20261103/runtime-pool-independent-review.json`（含 14 个独立边界和固定 HSJSON 卡牌属性）与 `target/card-support-20261103/runtime-pool-coverage-ledger.json`。
+- 固定 HDT 的 RelativeCostPoolCard / StateValuePoolCard 两个公共基类及 67 个实际来源（含继承变体），源摘要全部匹配；来源审阅、独立复核（含 14 个独立边界和固定 HSJSON 卡牌属性）与覆盖台账只在维护者本机。
 - [32.2 官方规则](https://hearthstone.blizzard.com/en-us/news/24198086)：原费用不超过 10 时进化最多到 10，原费用大于 10 时保留该费用；退化缺档向更低费用寻找。固定 build 的狂野卡库有 13 费 AV_265、没有 14 费收藏随从，不能把补丁中“15 → 12”的例子硬编码。
 - 不可照抄的上游近似：精确状态费用不存在时夹到邻费 / 回退全池；按 cardId 取首张同名手牌；任意随从目标却只取友方；DEEP_999t5 漏排实际自身实体；BT_106 把相邻目标当作全部友方；三次退化弹只取初始减一；JAIL_EVENT_102 不考虑满场而固定添加两份 2 费目标。
-- MEND_502 的升级费用来自固定 HDT `LeylineEffectIncreaseCounter` 的数值标签 4288（实际 CONTROLLER 归属，明确跳过零值），4283 只增加触发次数；6 个脚本候选 JAIL_732 / JAIL_200 / MEND_100t / YOG_514 / SW_035 / EDR_445pt3 的原始 CardDefs 均含单个 `@-Cost` 和 `TAG_SCRIPT_DATA_NUM_1`，其中 MEND_100t 另有固定 HDT 类明确该字段表示当前法术费用。见 `target/card-support-20261103/runtime-followup-evidence.json`。
-- 手牌费用口径见 `target/card-support-20261103/runtime-hand-cost-evidence.json`：[群星排列重复施放的 4 → 基础 7 / 当前 4 → 基础 7](https://us.forums.blizzard.com/en/hearthstone/t/the-stars-align-and-starlight-reactor-potential-bug/137294)；塑能师的[洛欧塞布高费用报告](https://us.forums.blizzard.com/en/hearthstone/t/energy-shaper-doesnt-work-properly-with-loatheb-effect/140364)含相互冲突的解释。DMF_108 有[玩家第一手试验](https://www.reddit.com/r/hearthstone/comments/jwjxon/)：2020 年减为 3 费的火球术经愚人套牌变成基础 6 费法术；[2021 年玩家实战策略](https://www.reddit.com/r/CompetitiveHS/comments/mjy81k/the_meta_is_warped_around_paladin_not_mage/)也记录了先减费再变形的费用桶差异。这些是历史证据，不是当前构建真机验收，也不证明高费缺档的通用回退。
-- 零状态冲突：Firestone 的凉心农场规则排除零残骸手动使用，HDT 的算术池却包含零费；现有 CardDefs / HSJSON 没有 PlayRequirement 数据（`target/card-support-20261103/runtime-state-value-samples.json`）。
-- 场上费用与数值解析：原解析器只发布 HAND 的独立 COST 变化，PLAY 没有对应出口，变形 Reveal 还会清除旧费用。原始日志案例清单见 `target/card-support-20261103/runtime-cost-event-cases.json`（7 个，覆盖 FULL / CHANGE / 独立标签、手牌折扣转场、缺失 / 零 / 负值及武器）与 `target/card-support-20261103/runtime-state-parse-cases.json`（8 类情境、6 个共享数值，含有效→非法→恢复、定义块 / 独立标签及分批时序）。
+- MEND_502 的升级费用来自固定 HDT `LeylineEffectIncreaseCounter` 的数值标签 4288（实际 CONTROLLER 归属，明确跳过零值），4283 只增加触发次数；6 个脚本候选 JAIL_732 / JAIL_200 / MEND_100t / YOG_514 / SW_035 / EDR_445pt3 的原始 CardDefs 均含单个 `@-Cost` 和 `TAG_SCRIPT_DATA_NUM_1`，其中 MEND_100t 另有固定 HDT 类明确该字段表示当前法术费用。
+- 手牌费用口径：[群星排列重复施放的 4 → 基础 7 / 当前 4 → 基础 7](https://us.forums.blizzard.com/en/hearthstone/t/the-stars-align-and-starlight-reactor-potential-bug/137294)；塑能师的[洛欧塞布高费用报告](https://us.forums.blizzard.com/en/hearthstone/t/energy-shaper-doesnt-work-properly-with-loatheb-effect/140364)含相互冲突的解释。DMF_108 有[玩家第一手试验](https://www.reddit.com/r/hearthstone/comments/jwjxon/)：2020 年减为 3 费的火球术经愚人套牌变成基础 6 费法术；[2021 年玩家实战策略](https://www.reddit.com/r/CompetitiveHS/comments/mjy81k/the_meta_is_warped_around_paladin_not_mage/)也记录了先减费再变形的费用桶差异。这些是历史证据，不是当前构建真机验收，也不证明高费缺档的通用回退。
+- 零状态冲突：Firestone 的凉心农场规则排除零残骸手动使用，HDT 的算术池却包含零费；现有 CardDefs / HSJSON 没有 PlayRequirement 数据。
+- 场上费用与数值解析：原解析器只发布 HAND 的独立 COST 变化，PLAY 没有对应出口，变形 Reveal 还会清除旧费用。原始日志案例清单只在维护者本机：费用事件 7 个，覆盖 FULL / CHANGE / 独立标签、手牌折扣转场、缺失 / 零 / 负值及武器；数值解析 8 类情境、6 个共享数值，含有效→非法→恢复、定义块 / 独立标签及分批时序。
 - 星辰排列 `TTN_485`（把手牌中的随从变形为费用多 3 点的随从）在本机 `11_05` 日志里打出过两次：第 298670 行那次，实体 266 `TLC_811` 印刷 3 费、当前被降到 0 费，变形结果是 3 费的 `TIME_037`，按当前费用加 3、不是印刷费用加 3，同次另外 4 张当前费用等于印刷费用的随从也都加 3；第 323433 行那次，两张 10 费随从变形后仍是 10 费，7 费的 `JAIL_430` 变成 10 费，与 32.2 官方规则“原费用不超过 10 时最多到 10”一致。据此把规则里的 `maxInputCost: 7` 改为 `evolve: true`（8 费以上的输入不再整块不出）。
 
-**当前口径**：67 个来源中 66 个有条件规则，`target/card-support-20261103/runtime-pool-validated-coverage.json` 逐项对应中央回归行号；当时手工规则总数 404（现值以 `repo_rules_load_clean` 的断言为准）。只读取已观测的状态：`HeroVitals` 的默认 armor=0 与 `Counts` 的默认手牌零值都不算已观测，无武器与未观测武器分开，畸形或溢出的数值使观测失效；PLAY / DECK 只采用实际 COST；未来施法、死亡及攻击触发只预览当前来源，并标明“按当前状态预览”。JAIL_313 / BE_009t3、六个未来法术触发来源和 LOOT_539 要求完整实际费用与印刷费用相等才展开；LOOT_539 分为“揭示的法术”与“召唤的随从”两个分支。零残骸保持未知。MEND_502 只在 4288 收到实际正值时交给 `6 + n` 的费用规则，缺失 / 零值不擅自推出 6 费；定义块只延迟本次收到的标签，控制者齐全后发出，后续 SHOW 若没有新标签，不重播旧实体的过期累计值；该状态随动作检查点回滚、新局清空，离场重连等待完整日志标签重建，不从缺失快照补零。本批验收的原生候选 SHA-256 为 `49818b018a5858a4fda6cbd75e5d3d614e5436ebb8bd742734e31967fe85f3c6`，主收据为 `target/card-support-20261103/runtime-pools-final-validation.json`（摘要见证据索引 CS-R16）。
+**当前口径**：67 个来源中 66 个有条件规则，逐项对应中央回归的行号（对照表只在维护者本机）；当时手工规则总数 404（现值以 `repo_rules_load_clean` 的断言为准）。只读取已观测的状态：`HeroVitals` 的默认 armor=0 与 `Counts` 的默认手牌零值都不算已观测，无武器与未观测武器分开，畸形或溢出的数值使观测失效；PLAY / DECK 只采用实际 COST；未来施法、死亡及攻击触发只预览当前来源，并标明“按当前状态预览”。JAIL_313 / BE_009t3、六个未来法术触发来源和 LOOT_539 要求完整实际费用与印刷费用相等才展开；LOOT_539 分为“揭示的法术”与“召唤的随从”两个分支。零残骸保持未知。MEND_502 只在 4288 收到实际正值时交给 `6 + n` 的费用规则，缺失 / 零值不擅自推出 6 费；定义块只延迟本次收到的标签，控制者齐全后发出，后续 SHOW 若没有新标签，不重播旧实体的过期累计值；该状态随动作检查点回滚、新局清空，离场重连等待完整日志标签重建，不从缺失快照补零。本批验收的原生候选 SHA-256 为 `49818b018a5858a4fda6cbd75e5d3d614e5436ebb8bd742734e31967fe85f3c6`，主收据只在维护者本机（摘要见证据索引 CS-R16）。
 
 **未决及所需证据**：DEEP_003 的来源冲突：固定 Firestone 把它归到 2 费池，与当前 1 点伤害卡文不符；HDT 读取玩家与单卡法强，本项目缺少后者的可靠观测，不能用固定 2 或默认零补齐，保持未知。零残骸能否手动使用需要触发施放证据；除 `TTN_485` 外，减费或变形后的费用桶没有当前构建的实测（`RLK_545`、`BE_009t3`、`JAIL_313`、`DMF_108`、`ULD_304` 在 6 份本机日志里零出牌，`RLK_545` 措辞虽与 `TTN_485` 相同也不类推）。英雄护甲“未观测”是否等于 0 见 Q18。
 
@@ -265,17 +265,17 @@
 
 **问题**：“来自过去”的生成需要明确合法系列、版本和去重顺序，上游实现互相矛盾。
 
-**已证实事实**（素材在 `target/card-support-20261103/`）：
+**已证实事实**：
 
-- 固定 HDT 的 23 个 `FromThePastPoolCard` 来源、基类和通用生成过滤器，清点见 `target/card-support-20261103/past-pools-source-review.json`。HDT 基类只用 WildOnlySets，四个 ICardGenerator 路径却还允许 ClassicOnlySets；固定数据中的 HERO_04ay 是 collectible=true 的英雄皮肤，必须先排除非可生成系列。
+- 固定 HDT 的 23 个 `FromThePastPoolCard` 来源、基类和通用生成过滤器已逐个清点（清单只在维护者本机）。HDT 基类只用 WildOnlySets，四个 ICardGenerator 路径却还允许 ClassicOnlySets；固定数据中的 HERO_04ay 是 collectible=true 的英雄皮肤，必须先排除非可生成系列。
 - 版本差异：EX1_323 / CORE_EX1_323 是 8 费英雄，VAN_EX1_323 是 9 费随从；EX1_606 与 VAN_EX1_606 分别是 2 / 3 费。过去系列条件要在 CORE 优先去重前生效。TIME_861 随机法术的 GetCardPool 与 ICardGenerator 职业限制不一致。
-- 旧核心影子数据（`target/card-support-20261103/core-hidden-evidence/README.md`、`target/card-support-20261103/core-hidden-evidence/evidence-receipt.json`）：Firestone 固定依赖 3.0.167 的合法系列明确排除旧核心影子数据；HDT 的 1810 旧别名经未映射空字符串误混入。654 条旧核心记录中 652 条有现行退环境 / LEGACY 同名对应，诈死的旧英文临时名称另有 LOOT_204；唯一只有当前 CORE 对应的 LEG_RLK_067 是死亡骑士武器，不匹配这 23 个来源。
+- 旧核心影子数据：Firestone 固定依赖 3.0.167 的合法系列明确排除旧核心影子数据；HDT 的 1810 旧别名经未映射空字符串误混入。654 条旧核心记录中 652 条有现行退环境 / LEGACY 同名对应，诈死的旧英文临时名称另有 LOOT_204；唯一只有当前 CORE 对应的 LEG_RLK_067 是死亡骑士武器，不匹配这 23 个来源。
 
 **当前口径**：独立的 Past 来源，build 256589 的 38 个明确过去系列，先筛系列与卡面条件再去重；当前对局的 Standard / Wild 格式不裁掉过去卡；未知构建返回未知。23 条规则：TIME_861 随机法术和 WW_428 任意元素跨职业；GDB_857 按当前职业 / 中立；VAC_336 排除五张迦拉克隆及英雄皮肤；CATA_EVENT_000 仅指定巨型机制，不撤销其他通用生成限制；直接上场的 4 条（`TIME_052` 琥珀守卫、`ETC_349` 过气明星、`TIME_711` 闪回召唤，`MIS_701` 恋旧风潮场上变形）按 Q8 的巨型禁配口径写 `excludeMechanic: COLOSSAL`，过去系列的 13 张巨型传说不列为候选（2026-11-07 复审 H-132；HDT 同样排除，Firestone 公开源码 16.12.8（`0a30f066`）的 `doesSummonInPlay` 名单只列了 `TIME_711`、漏了 `MIS_701`，本机 19.3.2 改为按卡实现声明 `summonInPlay`；按官方 28.0.2 “直接上场不出巨型”定，不照 Firestone）。过去来源奥秘只按实际奥秘 CLASS 缩小范围，缺 CLASS 时不借当前英雄职业；版本不可确认时隐藏无法可靠计算的候选，保留已观测数量和已知奥秘。旧核心的过期费用、种族、稀有度不作为有效候选卡面。本批验收的原生候选 SHA-256 为 `e77ba2a5f6afec2c7b3e214be17b8cab363b16a19ffd2a506ec0139b559174dc`（摘要与验收过程见证据索引 CS-R17）。
 
 已知边界（2026-11-07 收口）：
 
-- 旧核心影子记录里的死亡骑士武器 `LEG_RLK_067`（唯一同名的非隐藏记录是当前标准的 `RLK_067`）：现行 23 个过去来源里只有 `MIS_700` 会生成武器，而且只要圣骑士武器，所以当前没有来源会生成它。以后新增会生成过去武器的来源时再审。依据见 `target/card-support-20261103/core-hidden-evidence/README.md` 第 11、29 行与 `target/card-support-20261103/past-pools-final-validation.json` 第 152 行（摘要见证据索引 CS-R17）。
+- 旧核心影子记录里的死亡骑士武器 `LEG_RLK_067`（唯一同名的非隐藏记录是当前标准的 `RLK_067`）：现行 23 个过去来源里只有 `MIS_700` 会生成武器，而且只要圣骑士武器，所以当前没有来源会生成它。以后新增会生成过去武器的来源时再审。依据只在维护者本机（摘要见证据索引 CS-R17）。
 - 未来构建：过去系列只登记到 build 256589，新构建下过去系列池返回未知；只是估计为 256589 的卡表（按 `latest/` 别名下载、补充事实继承或未知的卡表，以及 meta 没有正文证明的缓存）也返回未知，只有卡表确定就是该 build（随包快照、按 build 目录下载、meta 证明正文）才给（H-103）；补丁日按 [`docs/rust/03-补丁日与规则维护.md`](rust/03-补丁日与规则维护.md) 更新 `PAST_SETS_256589` 等维护点。这属于补丁日维护，不是待证事实。
 
 **未决及所需证据**：Firestone 服务端卡表及奥秘配置归一不可获取，其 exact-ID 减集不能证明要排除所有标准同名旧版。本机日志的实战统计与裁定见 Q26。
@@ -288,14 +288,14 @@
 
 **问题**：锻造 / 迷你 / 巨型 / 腐蚀 / 升级 / 双生 / 碎裂身份缺少动态规则；固定职业奥秘在 CLASS 缺失时误用施法者职业。
 
-**已证实事实**：证据固定为 HSJSON / CardDefs build 256589、HDT `2698623dc0e91491671a614ae176f9db68831aa7` 及 Firestone `0a30f066eb77a417637d95cec86444456f607ba1`。逐身份卡文、30 个源文件哈希、上游实现范围见 `target/card-support-20261103/variant-pool-source-review/review.json` 与同目录 README；实施记录见 `target/card-support-20261103/variant-pools-implementation.json`。Firestone 旧版 `sweetened-snowflurry.ts` 的 SECRET 限制与固定卡文及 HDT 的 FrostSpellPool 冲突，不采用，只把其双身份登记视为身份旁证。
+**已证实事实**：证据固定为 HSJSON / CardDefs build 256589、HDT `2698623dc0e91491671a614ae176f9db68831aa7` 及 Firestone `0a30f066eb77a417637d95cec86444456f607ba1`。逐身份卡文、30 个源文件哈希、上游实现范围与实施记录只在维护者本机。Firestone 旧版 `sweetened-snowflurry.ts` 的 SECRET 限制与固定卡文及 HDT 的 FrostSpellPool 冲突，不采用，只把其双身份登记视为身份旁证。
 
 **当前口径**：
 
 - 9 个生成 / 复活变体：`TTN_039t`、`TTN_076t`、`TOY_307t`、`DAL_141ts`、`TTN_855`、`MIS_006t`、`CATA_488t2`、`JAIL_879t`、`TTN_302t`。逐个显式登记，不按静态父子关系自动继承；`TTN_855` 才是锻造版；`MIS_006t` 必须额外排除原型 `MIS_006`。数量、结果减费、身材修改不改变候选身份条件。
 - 12 个抽牌身份：奇亚幼龙原卡 / 迷你 / 抽牌选项、活体种子三级、洞察原卡 / 腐蚀版、植树造林升级版及两个窄化选项、补给线抽牌半张。仅法伤的 `TOY_801b` 不登记抽牌；`CATA_820t2` 只列受增益的手牌随从，原卡 `CATA_820` 分开列牌库和手牌随从。
 - `DAL_141` / `DAL_141ts` 固定圣骑士奥秘：日志未给奥秘 CLASS 时不套用英雄职业；已知 CLASS 与固定职业取交集。保留既有过去来源奥秘及未知池的行为。
-- 已集中验证独立卡库正负事实、双侧墓地、抽牌分支窄化与手牌 / 牌库区分、跨职业及未知英雄奥秘、原生详情 IPC 与真实日志回放。本批只验收上述明确候选和奥秘职业功能，全卡 / 全结算目标继续；主收据为 `target/card-support-20261103/variant-pools-final-validation.json`（摘要见证据索引 CS-R18）。
+- 已集中验证独立卡库正负事实、双侧墓地、抽牌分支窄化与手牌 / 牌库区分、跨职业及未知英雄奥秘、原生详情 IPC 与真实日志回放。本批只验收上述明确候选和奥秘职业功能，全卡 / 全结算目标继续；主收据只在维护者本机（摘要见证据索引 CS-R18）。
 
 **未决及所需证据**：无。
 
@@ -307,9 +307,9 @@
 
 **问题**：克拉格瓦使用上一己方回合的成功施放历史；暗脉女士本体使用最后成功施放的暗影法术；莉亚德琳和健谈的金刚鹦鹉需要当次施法目标的归属。目标可能晚于 ZONE，应在观察时冻结归属，不能等换控 / 死亡后再查。
 
-**已证实事实**：已核对 HDT `2698623dc0e91491671a614ae176f9db68831aa7`、Firestone `0a30f066eb77a417637d95cec86444456f607ba1` 与固定 HSTracker 源码，追到实际事件写入和反制撤销，未把卡名登记当作完整实现；41 个引用区间 / 35 个文件哈希见 `target/card-support-20261103/cast-history-source-review/review.json`。VAC_407 只写“对一个敌人”，上游未证明敌方地标 / 武器等非角色目标的资格；BT_334 明写友方角色，明确排除非角色。
+**已证实事实**：已核对 HDT `2698623dc0e91491671a614ae176f9db68831aa7`、Firestone `0a30f066eb77a417637d95cec86444456f607ba1` 与固定 HSTracker 源码，追到实际事件写入和反制撤销，未把卡名登记当作完整实现；41 个引用区间 / 35 个文件哈希记在维护者本机的审阅清单里。VAC_407 只写“对一个敌人”，上游未证明敌方地标 / 武器等非角色目标的资格；BT_334 明写友方角色，明确排除非角色。
 
-**当前口径**：四族（含 CORE 共 7 个来源）接入逐次成功施法历史：上一己方回合按实际回合交接；目标在观察时冻结类型和归属；晚到的 CARD_TARGET、COUNTER 及其别名参与本次 PLAY 的结果。PLAY 内的共享观测在 BLOCK_END 才确定，目标正值冲突或清零保留未知；截断、缺块尾或中途快照不会把未完成动作视作确定；重连 / 回溯复制历史时深拷贝最终观测，未完成记录保持未知。已知友方非角色不符合 VAC_407，潜在敌方或未知归属的非角色保留未知，不能跳过它后断言旧角色法术为最后一张。JSON 事件不保存块上下文，实际目标链必须通过原始 Power.log 验证。已确认部分已集中验收：四族共 7 个来源与公共成功施法消费链通过后端及原生 IPC，336 份 VM 金标未修改（主收据 `target/card-support-20261103/history-pools-final-validation.json`，摘要见证据索引 CS-R19）；但验收不等同于重定向、影子绑定和敌方非角色资格已经解决。
+**当前口径**：四族（含 CORE 共 7 个来源）接入逐次成功施法历史：上一己方回合按实际回合交接；目标在观察时冻结类型和归属；晚到的 CARD_TARGET、COUNTER 及其别名参与本次 PLAY 的结果。PLAY 内的共享观测在 BLOCK_END 才确定，目标正值冲突或清零保留未知；截断、缺块尾或中途快照不会把未完成动作视作确定；重连 / 回溯复制历史时深拷贝最终观测，未完成记录保持未知。已知友方非角色不符合 VAC_407，潜在敌方或未知归属的非角色保留未知，不能跳过它后断言旧角色法术为最后一张。JSON 事件不保存块上下文，实际目标链必须通过原始 Power.log 验证。已确认部分已集中验收：四族共 7 个来源与公共成功施法消费链通过后端及原生 IPC，336 份 VM 金标未修改（主收据只在维护者本机，摘要见证据索引 CS-R19）；但验收不等同于重定向、影子绑定和敌方非角色资格已经解决。
 
 **未决及所需证据**：Q12.1 与 Q12.2（用户 2026-11-05 决定择期修复）；VAC_407 敌方非角色目标的资格。
 
@@ -321,7 +321,7 @@
 
 ### Q12.2 暗脉女士影子保存的法术如何从日志核实？
 
-固定 256589 CardDefs 的 `REV_373t` 是独立 2/1 随从，`REV_373e` 附魔写有“含有法术{0}”，但文案不能证明 script tag 保存的是 dbfId、实体 ID 或其他编码。HDT / Firestone / HSTracker 的专门实现只处理本体预览；已扫描现存 6 份原始 Power.log、406,219,458 字节 / 3,251,931 行，没有本体、影子或附魔命中。详见 `target/card-support-20261103/cast-history-source-review/darkvein-token-review.md` 与 `target/card-support-20261103/cast-history-source-review/darkvein-local-log-scan.json`。
+固定 256589 CardDefs 的 `REV_373t` 是独立 2/1 随从，`REV_373e` 附魔写有“含有法术{0}”，但文案不能证明 script tag 保存的是 dbfId、实体 ID 或其他编码。HDT / Firestone / HSTracker 的专门实现只处理本体预览；已扫描现存 6 份原始 Power.log、406,219,458 字节 / 3,251,931 行，没有本体、影子或附魔命中。
 
 用户于 2026-11-05 明确要求记入 `bug.md` 择期修复，已登记为 [B002](../bug.md#b002-暗脉女士影子的法术绑定)。后续需取得包含“暗脉女士战吼生成影子，之后又施放暗影法术”的日志或已核实绑定资料，并区分重触发战吼、复制、复活、换控、沉默和附魔移除。仅有 CREATOR 不能证明绑定来自哪次效果；影子当前不套用本体随时间变化的 lastShadow，未标记为完整支持。
 
@@ -333,20 +333,20 @@
 
 **已证实事实**：
 
-- HDT / Firestone 的生产与消费链记录在 `target/card-support-20261103/origin-history-source-review/README.md`、`target/card-support-20261103/origin-history-source-review/review.json` 和 `target/card-support-20261103/origin-history-source-review/once-per-game-followup.md`。不能以“卡号不在选中牌表里”判断来源：同名生成复制、原实体回手 / 洗回、偷牌、变形和开局生成牌组必须分开，并在每次成功行动时冻结依据。
+- HDT / Firestone 的生产与消费链已逐条核对（记录只在维护者本机）。不能以“卡号不在选中牌表里”判断来源：同名生成复制、原实体回手 / 洗回、偷牌、变形和开局生成牌组必须分开，并在每次成功行动时冻结依据。
 - HDT 的 Created 与 Stolen 分开；Firestone 通用来源规则包含偷牌及非锻造变形，但阿克蒙德专门规则省略变形。二者的实现差异不足以证明游戏边界。
 - build 256589 与[暴雪 35.0.3 补丁说明](https://hearthstone.blizzard.com/en-us/news/24271854/35-0-3-patch-notes)均明确罗曼斯每局一次。标签 4128 在多张没有这项卡文的牌和未打出的手牌上也出现，不能当作“罗曼斯已用”；一次 PLAY 本身也不足以证明战吼已成功生效。
-- 本机炉石日志 `Hearthstone_…/Power.log`（6 份，不入库，副本在 `target/card-support-20261106/local-logs/`）没有三张本体的正样本。幸运币按既有口径属于“不在起始套牌”的牌（见本文末“本轮已自行确定”）。
+- 本机炉石日志 `Hearthstone_…/Power.log`（6 份，不入库）没有三张本体的正样本。幸运币按既有口径属于“不在起始套牌”的牌（见本文末“本轮已自行确定”）。
 
 **当前口径**：逐实体来源与成功行动历史已接入候选池（ROADMAP §3.14 的 CS-R20），R20 已在干净 HEAD `c6e6a49a` 上复验通过（2026-11-07）：clippy `-D warnings`、纯换控往返、随从未封口与漏块尾、实体台账上限、中央回归行都已补齐；推迟发出的打出在入队时冻结来源观测（`a6c8fb01`），R20 首次验收的缺陷全部修复。Q13.1 的几种情况保持未知，不虚构标签，也不用未知来源填成肯定结果；Q13.2 已按 U-8 实现（见下）。用户 2026-11-05 回复“暂时没有，继续处理已确认部分”，不等待额外日志。
 
-**未决及所需证据**：Q13.1 需要包含相应情况的本机炉石日志；Q13.2 已实现，待用包含罗曼斯使用前后、回溯、复制战吼的日志验收。R20 的修复与复验已完成，复验报告是 `target/card-support-20261106/r20-reacceptance-report.md`。
+**未决及所需证据**：Q13.1 需要包含相应情况的本机炉石日志；Q13.2 已实现，待用包含罗曼斯使用前后、回溯、复制战吼的日志验收。R20 的修复与复验已完成，复验报告只在维护者本机（不入库）。
 
 **关联 B 编号**：—
 
 ### Q13.1 偷牌、变形与归还原控制方时的来源资格
 
-偷来的起始牌、原起始实体变形后再打出、被偷后又归还原控制方时，这张牌算不算“不在起始套牌中”？HDT 与 Firestone 的处理不一致（见上），不足以证明游戏边界；本机日志也没有三张本体的正样本。当前这几种情况一律保持未知。需要的日志：在对手偷走或变形我方起始牌之后、或者牌被归还之后，再打出罗曼斯、莱登或阿克蒙德的对局（取证场景见本机分类文件 `target/card-support-20261106/specs/q1-q13-leftovers.md` 第 4 节，不入库）。
+偷来的起始牌、原起始实体变形后再打出、被偷后又归还原控制方时，这张牌算不算“不在起始套牌中”？HDT 与 Firestone 的处理不一致（见上），不足以证明游戏边界；本机日志也没有三张本体的正样本。当前这几种情况一律保持未知。需要的日志：在对手偷走或变形我方起始牌之后、或者牌被归还之后，再打出罗曼斯、莱登或阿克蒙德的对局。
 
 ### Q13.2 罗曼斯“每局一次”什么时候算用掉
 
@@ -364,10 +364,10 @@
 
 ## 2026-11-06 批：全卡缺口复核后的新问题（Q14–Q26）
 
-2026-11-06 重新清点了三类对照对象，明细在 `target/card-support-20261106/`：
+2026-11-06 重新清点了三类对照对象（明细只在维护者本机）：
 
 - HDT `2698623dc0e91491671a614ae176f9db68831aa7` 的 1,252 个关联卡类；
-- 66 个构筑计数器（明细见 `target/card-support-20261106/specs/r23-counters.md`）；
+- 66 个构筑计数器；
 - 构筑范围内的 112 张奥秘。
 
 构筑范围内仍有 193 个关联卡类没有登记。其中 49 个已被随包的暴雪 children / Firestone 关联数据覆盖，5 个是此前记录的有意保留未知，其余约 139 个按批次补齐。下面 9 项无法从卡文和固定源码直接确定，需要用户裁定；每项都写了建议做法。2026-11-06 第二轮裁定了其中 7 项（Q15、Q17–Q22），Q14、Q16 在第三至第五轮裁定，结论都写在各题的“裁定”一行。按用户 2026-11-06 19:42 的指示，在改代码顺序拍板之前，这些都不改代码。Q23 是 2026-11-07 实施 Q16 扩展时发现的；Q24–Q26 由 Q4、Q10 的剩余点整理而来。这四项已由用户 2026-11-07 第九轮裁定（Q24 未知起始牌库按职业猜测一点由用户另行确认）。
@@ -471,7 +471,6 @@
 - 需要新能力、本轮不做的两类：
   - 按实体排除（只扣掉悬停的那一张实体）：第五轮口径下，写了限定词的牌按卡牌 ID 排除同名就够了，不再需要它。仍会用到它的是附录 A 里预览时本牌就在来源区的规则，主要是手牌来源：改为不排除同名后，手牌里只有悬停的这一张时，它也会被列为候选。
   - 参照物不是本牌：`REV_515` / `CORE_REV_515` 的参照物是刚被揭示的奥秘，`TLC_102` 是先抽到的延系牌，`SCH_259t` 是检视的那张顶牌，预览时都无从得知。
-- 盘点明细与机读清单：`target/card-support-20261106/specs/q14-wording-inventory.md`、`target/card-support-20261106/specs/q14-wording-inventory.json`。
 
 **关联 B 编号**：—
 
@@ -624,7 +623,6 @@
 - 体积实测：每个新计数器 ID 主窗约 +40 B、悬浮层约 +20 B（gzip），27 个合计约 1.1 KB / 0.54 KB；当前余量只有 18 / 26 B。计数逻辑、徽章判定、规则表和文案都在宿主侧，不占 WASM。
 - 把计数器 ID 的序列化从 serde 派生改为按名字表手写，删减实验估计可腾出主窗约 1.2–1.3 KB、悬浮层约 0.55–0.65 KB；之后每个 ID 只增加约 10–15 B。需要真实构建确认。
 - 设置页的计数器搜索用 64 位掩码，现有 61 个计数器，只能再加 2 个，需要先改宽。
-- 逐项规格与测量数据：`target/card-support-20261106/specs/r23-counters.md`、`target/card-support-20261106/specs/r23-counters.json`。
 
 **当前口径**：第 1 批的两个已实现，覆盖 HDT 的 3 个计数器：`diedAll` 是全场随从阵亡，双方合计、本局与本回合（愤怒残魂、火山邪木、矿坑老板雷斯卡）；`bloodRunes` 是本局打出的牌所带的鲜血符文，被反制的也算（戈霍恩）。两者都只在本侧有对应卡时自动显示。第 2 批 5 个只用已有的打出 / 阵亡记录，口径照 HDT 同名计数器：`voidSoul` 显示下一只恶魔的费用（1 + 本局成功施放的虚空灵魂数）；`archmage` 是本侧本局阵亡的被绑的大法师数，写成 n/4；`ysondre` 显示下次亡语召唤的龙数（本侧本局死亡次数 + 1）；`bigSpells` 是本局成功施放的卡面 5 费及以上法术数，只在本侧有巨龙召唤者奥兰纳时自动显示；`colossus` 是本局成功施放的星灵法术数（星灵按 CardDefs 的 PROTOSS 标签，共 7 张法术）。这一批的“施放”都不算被反制的那次（HDT 的大法术计数会算进去，这里按项目统一的成功施放口径）。第 3 批 6 个要新的对局状态：`deathwing` 是本侧奥卓克希昂附魔 `CATA_497e` 记的减费之和，徽章写“-n”（本机日志核过：灭世者死亡之翼 10 → 7 → 3，正好是同一回合两张附魔的 3 + 4）；`friendlyAttacks` 是本局友方角色（英雄与随从）的攻击次数，每个攻击块一次（本机日志核过：穆拉丁的奋战的费用 9 − n 与攻击块数逐次一致），只在本侧有穆拉丁的奋战时自动显示；`beastsSummoned` 是本局进场的野兽，含召唤，只在本侧有荒野骑士 / 霜刃豹头领时自动显示；`golakka`、`kiljaeden` 照 HDT 取潜入葛拉卡的 `TAG_SCRIPT_DATA_NUM_1`、基尔加丹传送门的 `TAG_SCRIPT_DATA_NUM_2`，写“+n/+n”（本机日志里没有这两张，待验收）；`targetSpells` 是本局成功对角色施放的法术数（不分敌我；被反制、还没封口、目标未知的不算），只在本侧有海上船歌时自动显示；它按整局单独累计，不受施放缓冲上限影响，历史有缺口（重连、施放结果丢失）或这一侧有结果再也观测不到的施放时不出数（复审 H-39）。这一侧施放结果丢失时，`voidSoul`、`bigSpells`、`colossus`、`targetSpells` 与其他按成功施放计的计数器一样隐藏（复审 H-40）。第 4 批 4 个：`healed` 是本局恢复的生命值，取玩家实体的 `AMOUNT_HEALED_THIS_GAME`（本机日志核过：这个标签只挂在玩家实体上），只在本侧有晶角雄鹿时自动显示；`automaton`、`jadeDisplay` 按附魔 `TTN_401e`、`TOY_803e` 进场计数，写“+n/+n”（下一个星界自动机、青玉展品获得的属性）；`recruitBuff` 按 `MEND_803e`（+1/+1）、`MEND_800e`（+1 攻）、`MEND_801e`（+1 血）进场分别累计，写“+攻/+血”。附魔进场用解析器现有的 `ATTACHED` 事件，同一附魔实体只算一次（本机日志里没有这三类附魔，待验收）。第 5a 批 4 个：`protoss` 是本侧灵能之力 `SC_755e` 的减费之和，阿塔尼斯创建的每件算 2、其余算 1（创建者从区移动与揭示事件的 CREATOR 取，`ATTACHED` 不带创建者），徽章写“-n”，只在本侧有星灵协同卡时自动显示；`ashalon` 把阿沙隆的完美异变 `TLC_229t14e` 两格 `TAG_SCRIPT_DATA_NUM_1/2` 里的卡牌 dbfId 按先后转成卡名、用「 · 」连起来，一格也没有时写 0、不自动显示（卡库查不到的编号跳过）；`leyline` 合一枚：减费是解封魔网附魔 `MEND_501t2e` 的张数（写“-n”）、效果加成取玩家实体 `LEYLINE_EFFECT_INCREASE`（写“+n”）、额外触发取 `LEYLINE_EXTRA_TRIGGER`（写“×n”），只写大于 0 的段、一段也没有时写 0，只在本侧有魔网牌时自动显示；`asteroid` 写“2+n”，n 是流彩巨岩 `GDB_434` 给的加成，没有加成不自动显示。四个都双方分开算（除魔网减费外没有样本：金标 `real-arena-underground-2026-09-10` 里对手两次导通共 4 件 `MEND_501t2e`，其余待验收）。与 Firestone 19.3.2 的差异（线程 G 2026-11-07 17:36 第四轮，本项目维持 HDT 口径）：星灵减费每件的量这里按创建者定（阿塔尼斯 2、其余 1），Firestone 读附魔的 `SPAWN_TIME_COUNT`，解析器不另读，真机样本若是一件带 2 则两边同值；魔网效果加成 / 额外触发这里读玩家标签 `LEYLINE_EFFECT_INCREASE`（4288）/ `LEYLINE_EXTRA_TRIGGER`（4283），Firestone 数 `MEND_506` / `MEND_505t3` / `MEND_503` / `MEND_505t` 的 POWER 块；阿沙隆两格 dbfId 相同时 Firestone 去重、这里按格列；折跃门 `SC_751e`「下一张少 (3)」Firestone 有计数器、不在 HDT 清单里，不做（Firestone 多出的）。其余还没有实现的（2 费打出等）随第 5b 批，动物伙伴 / 塔雅计次已在第十二轮做了（见下一段）；`DRG_324` 有意不进元素连击的卡表（见“更正”）。倒计时类走持续效果面板，不新增计数器 ID：艾维娜的月相演变 `EDR_895t`、泰兰德的月神引力 `EDR_464e2` 在面板那一行写“进度 x/3”（艾维娜是已过的回合，泰兰德是已施放两次的法术），读附魔的 `TAG_SCRIPT_DATA_NUM_1`，口径照 HDT 的 `AvianaElunesChosenTurnCounter` / `TyrandeSpellsPlayedCounter`（本机日志 2026-11-01 / 2026-11-05 核过）；同一侧同时有两个同名效果时分不清各自的进度，只写层数。
 
@@ -658,7 +656,7 @@
 
 - 起因：缺陷审阅线程发现，`LOOT_519`、`TRL_324` 的护甲费用池在整局显示未知。原因是 R16 起，没有收到 ARMOR 标签就不把护甲当成 0（此前 `HeroVitals` 的默认 0 曾被误当成已观测）。
 
-**已证实事实**（2026-11-06 用本机 6 份 Power.log、171 局核实，只计 `GameState.DebugPrintPower()`；逐份统计与原文片段见 `target/card-support-20261106/specs/q18-armor-log-evidence.md`）：
+**已证实事实**（2026-11-06 用本机 6 份 Power.log、171 局核实，只计 `GameState.DebugPrintPower()`；逐份统计与原文片段只在维护者本机）：
 
 - `FULL_ENTITY - Creating` 定义块共 231,663 行标签，没有一行值为 0；非零护甲会打印，例如 `CATA_190h` 的 `FULL_ENTITY` 带 `ARMOR=12`，见本机炉石日志 `Hearthstone_2026_11_02_20_53_00/Power.log`（不入库）第 401542 行。
 - 342 个开局英雄的 `FULL_ENTITY` 都不带 ARMOR 行。
@@ -689,9 +687,9 @@
 
 **已证实事实**：
 - 项目实现（`crates/hm-core/src/tracker/counters.rs` 的 `unique_minion_races`）：双种族随从算作 2 种，“全部”类型不计。
-- HDT 的 `MinionTypesPlayedThisGameCounter`：按最大匹配计算，即每张随从只算它的一种类型，“全部”类型可以算作任一种；只统计从手牌打出的牌，共 12 种类型。固定源码行号见 `target/card-support-20261106/specs/r23-counters.md`。
+- HDT 的 `MinionTypesPlayedThisGameCounter`：按最大匹配计算，即每张随从只算它的一种类型，“全部”类型可以算作任一种；只统计从手牌打出的牌，共 12 种类型。固定源码见 [`MinionTypesPlayedThisGameCounter.cs`](https://github.com/HearthSim/Hearthstone-Deck-Tracker/blob/2698623dc0e91491671a614ae176f9db68831aa7/Hearthstone%20Deck%20Tracker/Hearthstone/CounterSystem/Counters/MinionTypesPlayedThisGameCounter.cs)（类型表第 25–29 行，打出判定第 97–138 行，最大匹配第 150–173 行）。
 - 受影响的卡：登山地图 `TLC_464`、山岭之魂 `TLC_229`、`ETC_408`、`ETC_409`。37.0 环境的“马克杯萨满”套牌带登山地图。
-- 同一口径还决定登山地图的候选池：它要列出“本局还没打出过的随从类型”。Firestone 用的是第三种做法，按稀缺度给每张多类型随从指定一种类型。三种做法见 `target/card-support-20261106/specs/r22-generators.md` 第 5 节。计数器和候选池共用这里的结论。
+- 同一口径还决定登山地图的候选池：它要列出“本局还没打出过的随从类型”。Firestone 用的是第三种做法，按稀缺度给每张多类型随从指定一种类型（公开版本 [`menagerie.ts` 第 97–150 行](https://github.com/Zero-to-Heroes/firestone/blob/0a30f066eb77a417637d95cec86444456f607ba1/libs/game-state/src/lib/counters/impl/menagerie.ts#L97-L150)）。计数器和候选池共用这里的结论。
 
 **当前口径**：按 HDT 的最大匹配：每张从手牌打出的随从只算它的一种类型，“全部”可当任一种，HDT 那 12 种以外的类型不计，被反制的那次打出不算。徽章逐项写类型；还能让给别的类型的那一项，写占着它的那张随从的类型集合（例如“龙/机械”，12 种都可以的写“全部”）。登山地图 `TLC_464` 用同一套匹配：列出职业与中立随从里，还有一种类型能让这个计数增加的（“全部”恒列入，与 HDT `MountainMap` 一致）；打出历史有缺口、或有打出的牌卡库查不到时不列。
 
@@ -717,7 +715,7 @@
 **已证实事实**：
 - 项目口径：我方徽章统计“我手里的诅咒”，但显示与否看我方卡组里有没有深渊诅咒卡（`crates/hm-core/src/tracker/counters.rs` 里手牌诅咒数取自 `abyssal_curse_in_hand`，显示条件是 `my_abyssal_synergy`）。于是我方带深渊诅咒卡时，我方徽章多半显示 0，真正的诅咒数出现在对手一侧。
 - HDT 的 `AbyssalCurseCounter`：我方计数是“我给对手的诅咒”。
-- 依据：`target/card-support-20261106/specs/r23-counters.md` §3.3。
+- 依据：[HDT `AbyssalCurseCounter.cs` 第 40–55 行](https://github.com/HearthSim/Hearthstone-Deck-Tracker/blob/2698623dc0e91491671a614ae176f9db68831aa7/Hearthstone%20Deck%20Tracker/Hearthstone/CounterSystem/Counters/AbyssalCurseCounter.cs#L40-L55)（诅咒的 `TAG_SCRIPT_DATA_NUM_1` 变化时，对手控制的那张记进我方计数）。
 
 **当前口径**：按 HDT：我方徽章 = 我给对手的诅咒，即对手控制的深渊诅咒最近一次的伤害值；对手徽章反之。取最近一次、不相加，诅咒离手后值仍保留；没见过时为 0。
 
@@ -771,7 +769,7 @@
 - 名字带“食人魔帮”的三张牌是食人魔帮歹徒 `WW_418`、食人魔帮骑手 `WW_419`、食人魔帮王牌 `WW_420`。
 - HDT 的 `KingpinPud.cs` 把石拳食人魔的三个版本也列入；Firestone 的关联数据也含 `CS2_200`。
 - 暴雪官方关联（`data/related-cards.json` 的 children）只有那三张；CardDefs 256589 里这四张牌没有共同标签；卡文没有定义谁是帮众。
-- 依据：`target/card-support-20261106/specs/r22-generators.md` 第 5 节。
+- 依据：[HDT `KingpinPud.cs` 第 8–15 行](https://github.com/HearthSim/Hearthstone-Deck-Tracker/blob/2698623dc0e91491671a614ae176f9db68831aa7/Hearthstone%20Deck%20Tracker/Hearthstone/RelatedCardsSystem/Cards/Neutral/KingpinPud.cs#L8-L15)。
 
 **当前口径**：普德的复活候选池包括三张食人魔帮成员与石拳食人魔（`CS2_200` 及其复刻版本），已随 R22a 登记（`a1d157ee`）。
 
@@ -839,7 +837,6 @@
 - CardDefs 有三个没有名字的分组标签，成员与官方描述逐张吻合：克苏恩组 31 张（28 张强化克苏恩一类的牌，加克苏恩的两个版本和克苏恩的眼柄），迦拉克隆组 22 张（12 张祈求牌、5 张卡面引用祈求的牌、5 张迦拉克隆英雄），兆示组 21 张。另有灌注相关标签 20 张（包括 ClayByte 点名的三张），三个派系标签分别是 17、14、17 张。克罗斯·龙蹄 `DRG_099` 不在迦拉克隆组里。
 - HDT 没有克苏恩组；它判断灌注用的标签没有任何牌带，等于不生效；兆示只限 14 张；限制了没有依据的发掘；没有人族例外和“扮演派系英雄”的条件；看的是当前牌表，不是起始牌库。Firestone 的公开源码（2026-02）早于兆示，没有灌注、兆示、发掘的限制，标准模式一张都不限；它把克罗斯·龙蹄算作迦拉克隆组；起始卡组未知时按职业猜派系。
 - 影响面：标准模式只涉及灌注 20 张和兆示 21 张，共 41 张；其余各组都只在狂野。
-- 逐组成员表与证据：`target/card-support-20261106/specs/q24-start-deck.md`。
 
 **当前口径**：见上方“实施”。点名具体卡牌的池、区域池（牌库、手牌、墓地、起始手牌等）与拼装不受这五道闸影响。换 build 时按上述标签从 CardDefs 重生成名单，Firestone 换版本时请线程 G 复核五道闸（补丁日 SOP 5c）。
 
@@ -876,7 +873,6 @@
 - 本项目现状：普通随机生成只排除泰坦、古神、奇闻、奇闻+和三符文，78 张里已排除 28 张。**任务 30 张和 `TOY_378`、`ETC_079`、`DMF_254`、`JAIL_500` 有一手依据却还没有排除**，Q4“当前口径”说已确认的限制都已实现，这一点不准确。
 - HDT、Firestone 都不读这个标志。HDT 用自己的规则排除 78 张里的 70 张，剩余 16 张里排除 14 张（不排除 `DRG_099`、`BE_014`）。
 - 本机 6 份日志里出现过 18 种带标志的牌，全部来自复制、从牌库或手牌取牌、复活或“变成指定的牌”，没有一次来自随机生成。这只说明没有反例。
-- 逐张明细与证据：`target/card-support-20261106/specs/q25-dont-pick.md`。
 
 **当前口径**：普通随机生成按泰坦、古神、奇闻、奇闻+、任务五个机制，标志 `DONT_PICK_FROM_SUBSETS`（676，卡库补充事实表里随 build 生成），三符文，以及点名的单卡 `TOY_378`、`ETC_079`、`DMF_254`、`JAIL_500`、`BT_850`、`LOOT_526` 排除；竞技场另见 Q24 的全局排除。点名具体卡牌或机制的池不受影响。
 
@@ -910,7 +906,6 @@
 - 如果游戏不排除，这 83 个结果预期应命中约 4.6 次，全部避开的概率约 0.81%。主要证据来自一局里先知者沃的 15 次发现（单独约 3.0%）；其余来源合计约 50%，提供的信息很少。
 - 已出现的结果里有 6 张另有已退出核心系列的重印版，照常出现。所以如果游戏确实排除，依据是“当前标准里有同名版本”，不是“曾经进过核心系列”。
 - 狂野对局只有 3 个结果，过去来源的奥秘（时光之末迪斯科）没有样本。
-- 逐事件明细、方法与收据：`target/card-support-20261106/specs/q26-past-dupes.md`。
 
 **当前口径**：过去系列池不出当前标准里有同名可收藏牌的旧版本（逐张见 [Q26 名单](card-support-q26-past-excluded.md)），卡库与金标夹具同一口径；同名按当前语言卡库的卡名比（zhCN 比中文名、enUS 比英文名），build 256589 下两种语言排除的旧版本逐张相同；这份名单只对精确 build 成立，过去系列池只在卡表确定就是 build 256589 时给，按 `latest/` 别名下载、build 只是估计的卡表不算（H-103，见 Q10 已知边界）；标准轮换或补丁日按 SOP 第 5b 行复核名单，两种语言都要对一遍。
 

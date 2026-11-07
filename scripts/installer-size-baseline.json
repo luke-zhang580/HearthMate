@@ -1,5 +1,5 @@
 {
-  "$comment": "首次当前候选的 Windows x64 正式安装包实测，包含行表级 PDB。每种格式上限取实测加 20% 与既有 40 MiB 总闸的较小值。构建和身份收据保存在 target/project-review-20261025/package-42f0b716/receipt.json；出包成功不表示已完成安装验收。",
+  "$comment": "首次当前候选的 Windows x64 正式安装包实测，包含行表级 PDB。每种格式上限取实测加 20% 与既有 40 MiB 总闸的较小值。构建来源与包身份见本文件的 sourceCommit、sha256，收据只在维护者本机（不入库）；出包成功不表示已完成安装验收。",
   "installers": {
     "msi": 25915392,
     "nsis": 18674737

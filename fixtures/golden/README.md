@@ -362,8 +362,9 @@ TS 主进程归档前，既有约 1.5 万行引擎测试用 `archive/electron-ts
 
 - `meta.cardsDb = "fake"`：该用例注入过假卡表，重放用它（`cards.json` 就是种子操作序列）；
 - `meta.cardsDb = "snapshot"`：该用例没注入卡库，重放用固定历史快照
-  `cards/cards-snapshot-255026.json.gz`（`hm_golden::replay_snapshot()`，不联网、不随随包卡库更新），
-  建库时叠加 `hm-data` 机制补充表里该 build 的条目；现行 build / 卡数 / SHA-256 以 `MANIFEST.cardsSnapshot`
+  `cards/cards-snapshot-255026.json.gz`（`hm_golden::replay_snapshot()`，不联网、不随随包卡库更新）
+  建的生产卡库 `hm_data::cards::CardsDb`（`cards_fixture::replay_production_db()`，进程内只建一次，按宿主口径预热
+  奥秘池；`ce1f5c3b` 起，此前用夹具卡库），建库时叠加 `hm-data` 机制补充表里该 build 的条目；现行 build / 卡数 / SHA-256 以 `MANIFEST.cardsSnapshot`
   为准。`meta.cardsSnapshotBuild` 记重放实际用的 build（255026；初版导出时误记为 251952，
   2026-11-06 改正），没有代码读取，与 `MANIFEST.cardsSnapshot.build` 一致；
 - `meta.cardsDb = "unavailable"`：注入依赖磁盘 / 网络、无法序列化 —— 只出 `events.jsonl`，
