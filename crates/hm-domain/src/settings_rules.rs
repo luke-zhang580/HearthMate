@@ -954,9 +954,14 @@ mod tests {
         auto_launch_login_settings, clamp_setting_num, counter_modes_setting_value,
         default_settings_map, hs_path_shape_valid, normalize_lang, overlay_setting_key_writable,
         redact_settings, restrict_settings_patch_to_overlay_keys, sanitize_hs_path,
-        sanitize_ratio_pos, sanitize_settings_patch, sanitize_stored_settings,
-        settings_patch_is_geometry_only, stored_settings_version_is_current, win32_normalize,
-        LoginItemSettings, CURRENT_SETTINGS_VERSION, SECRET_PLACEHOLDER, SETTING_SCHEMA,
+        sanitize_ratio_pos, sanitize_settings_patch, sanitize_stored_settings, setting_enum_values,
+        settings_patch_is_geometry_only, stored_settings_version_is_current, str_whitelist,
+        win32_normalize, AppSettings, LoginItemSettings, CURRENT_SETTINGS_VERSION,
+        SECRET_PLACEHOLDER, SETTING_SCHEMA, SUPPORTED_LANGS,
+    };
+    use hm_contract::types::{
+        ArenaTimeSlice, BgMmrSlice, BgTimeSlice, ConstructedRankSlice, ConstructedTimeSlice, Lang,
+        ProxyMode, SkinBase, SkinBgFit, SkinBgMode, SkinClassScheme, SkinSemanticScheme, UiMode,
     };
     use serde_json::{json, Map, Value};
 
@@ -1142,6 +1147,95 @@ mod tests {
             );
         }
         assert_eq!(SETTING_SCHEMA.len(), defaults.len());
+    }
+
+    /// 派生 `Deserialize` 的枚举把全部线上变体名（按 `rename` 改名后）交给 `deserialize_enum`；这个反序列化器
+    /// 只记下它们就报错收工，枚举加 / 改变体不用在这里手抄。
+    struct VariantNamesOf<'a>(&'a mut Option<&'static [&'static str]>);
+
+    impl<'de> serde::Deserializer<'de> for VariantNamesOf<'_> {
+        type Error = serde::de::value::Error;
+
+        fn deserialize_any<V: serde::de::Visitor<'de>>(
+            self,
+            _: V,
+        ) -> Result<V::Value, Self::Error> {
+            Err(serde::de::Error::custom("只认枚举"))
+        }
+
+        fn deserialize_enum<V: serde::de::Visitor<'de>>(
+            self,
+            _: &'static str,
+            variants: &'static [&'static str],
+            _: V,
+        ) -> Result<V::Value, Self::Error> {
+            *self.0 = Some(variants);
+            Err(serde::de::Error::custom("变体名已记下"))
+        }
+
+        serde::forward_to_deserialize_any! {
+            bool i8 i16 i32 i64 i128 u8 u16 u32 u64 u128 f32 f64 char str string
+            bytes byte_buf option unit unit_struct newtype_struct seq tuple
+            tuple_struct map struct identifier ignored_any
+        }
+    }
+
+    /// 契约枚举的线上变体名（排好序）。
+    fn wire_names<T: serde::de::DeserializeOwned>() -> Vec<&'static str> {
+        let mut variants = None;
+        assert!(T::deserialize(VariantNamesOf(&mut variants)).is_err());
+        let mut names = variants
+            .expect("派生的 Deserialize 经 deserialize_enum 报出变体表")
+            .to_vec();
+        names.sort_unstable();
+        names
+    }
+
+    /// 字面量白名单（`SUPPORTED_LANGS`、`setting_enum_values`、`str_whitelist`）逐组与 `AppSettings` 对应字段的契约
+    /// 枚举同集：白名单多出的值净化照收，`AppSettings` 反序列化随之失败，`typed()` 整份回落出厂值；少了的值是用户
+    /// 选的合法值在净化时被丢掉。带白名单的键都要在这张表里。
+    #[test]
+    fn whitelists_match_the_contract_enums() {
+        let groups: [(&str, Vec<&str>); 13] = [
+            ("lang", wire_names::<Lang>()),
+            ("proxyMode", wire_names::<ProxyMode>()),
+            ("constructedRank", wire_names::<ConstructedRankSlice>()),
+            ("constructedTime", wire_names::<ConstructedTimeSlice>()),
+            ("bgMmrSlice", wire_names::<BgMmrSlice>()),
+            ("bgTimeSlice", wire_names::<BgTimeSlice>()),
+            ("arenaTimeSlice", wire_names::<ArenaTimeSlice>()),
+            ("skinBase", wire_names::<SkinBase>()),
+            ("skinBgMode", wire_names::<SkinBgMode>()),
+            ("skinBgFit", wire_names::<SkinBgFit>()),
+            ("skinClassScheme", wire_names::<SkinClassScheme>()),
+            ("skinSemanticScheme", wire_names::<SkinSemanticScheme>()),
+            ("uiMode", wire_names::<UiMode>()),
+        ];
+        let whitelist = |key: &str| match key {
+            "lang" => Some(&SUPPORTED_LANGS[..]),
+            _ => setting_enum_values(key).or_else(|| str_whitelist(key)),
+        };
+        for (key, _) in SETTING_SCHEMA {
+            assert_eq!(
+                whitelist(key).is_some(),
+                groups.iter().any(|(k, _)| k == key),
+                "{key}：带白名单的键要在上表登记它的契约枚举"
+            );
+        }
+        for (key, wire) in &groups {
+            let mut listed = whitelist(key).expect("上表的键都有白名单").to_vec();
+            listed.sort_unstable();
+            assert_eq!(&listed, wire, "{key} 的白名单与契约枚举的 serde 名不一致");
+            // 键与字段对得上：每个合法值放进出厂设置都能转成 AppSettings 并原样写回
+            for value in wire {
+                let mut map = default_settings_map();
+                map.insert((*key).to_string(), json!(value));
+                let typed: AppSettings = serde_json::from_value(Value::Object(map))
+                    .unwrap_or_else(|e| panic!("{key} = {value}：{e}"));
+                let back = serde_json::to_value(typed).expect("AppSettings 可序列化");
+                assert_eq!(back[*key], json!(value), "{key} = {value}");
+            }
+        }
     }
 
     /// 2026-09-15 裁决 U1：出厂默认必须就是普通模式那套模块开关（`defaultSettings` 与
