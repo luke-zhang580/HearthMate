@@ -35,11 +35,12 @@
 //! - WAL（`matches.json.wal` / `decks.json.wal`）与归档 `matches.archive.jsonl`：沿用读取器的逐行容错口径——
 //!   `replay_wal` / `parse_match_archive_lines` 跳过**任何**坏行（不只是尾部半行），校验同样只数不拒，跳过的
 //!   坏行数记进 [`BackupVerdict::skipped_lines`]（`stage_restore` 写 warn 日志）；判定用的是读取器自己的解析器
-//!   （`matches::store::wal_line_is_valid` / `decklib::deck_wal_line_is_valid` /
+//!   （`matches::store::classify_wal_line` / `decklib::deck_wal_line_is_valid` /
 //!   `matches::archive::parse_match_archive_line`），经 [`BodyCheckers`] 由调用方注入——那几个读取器所在的
 //!   模块本身依赖 `fs`，这里直接引用就成了模块环（`cargo xtask mod-cycles`），生产组装在顶层模块
-//!   `restore_checks`。例外：**有非空白字节却一行合法记录都没有** → 拒绝
-//!   （整份坏掉的日志不能当「空数据」恢复成功）。
+//!   `restore_checks`。例外两条，都拒绝：**有非空白字节却一行合法记录都没有**（整份坏掉的日志不能当「空数据」
+//!   恢复成功）；战绩 WAL 里有**认不出的检查点**（[`WalLineClass::UnknownCheckpoint`]）——开档时它让整份 WAL
+//!   不重放、战绩库拒写，恢复出来也用不了。
 //! - 整树文件只靠摘要。
 //!
 //! # 不是来源认证
@@ -69,8 +70,8 @@ pub const BACKUP_MANIFEST_FILE: &str = "manifest.json";
 /// （`cargo xtask mod-cycles`），所以由调用方注入。生产组装是 `hm_data::restore_checks::body_checkers()`。
 #[derive(Debug, Clone, Copy)]
 pub struct BodyCheckers {
-    /// `matches.json.wal` 的一行是否合法（战绩 WAL 读取器 `replay_wal` 的逐行解析）。
-    pub match_wal_line: fn(&str) -> bool,
+    /// `matches.json.wal` 的一行归哪类（战绩 WAL 读取器开档时的同一个判定）。
+    pub match_wal_line: fn(&str) -> WalLineClass,
     /// `decks.json.wal` 的一行是否合法；第二参是当前毫秒时间戳（同读取器传给卡组库 WAL 解析的 `now_ms`）。
     pub deck_wal_line: fn(&str, i64) -> bool,
     /// `matches.archive.jsonl` 的一行原始字节（已去 `\r`、非空白）能否解析出一条战绩
@@ -78,6 +79,17 @@ pub struct BodyCheckers {
     pub archive_line: fn(&[u8]) -> bool,
     /// pending 队列头与清除元数据能否由当前读取器识别；消费 JSON，避免克隆全部身份历史。
     pub pending_metadata: fn(Value) -> bool,
+}
+
+/// 战绩 WAL 一行的分类：开档读 WAL（`matches::store`）与恢复前校验共用同一个判定。
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum WalLineClass {
+    /// 合法记录：开档时重放。
+    Valid,
+    /// 坏行（半行、认不出的 op、字段不合法）：开档时跳过；校验只计数。
+    Bad,
+    /// `checkpoint` 行带不出合法的 `snapshotHash`：开档时整份 WAL 不重放、战绩库拒写；校验拒绝整个备份包。
+    UnknownCheckpoint,
 }
 
 /// 备份包为什么不能用于恢复。
@@ -105,7 +117,7 @@ pub enum BackupDefect {
         /// 具体原因（只进日志）。
         detail: String,
     },
-    /// 正文损坏：JSON 解析不了 / 顶层类型不对 / 日志有字节却没有一行合法记录。
+    /// 正文损坏：JSON 解析不了 / 顶层类型不对 / 日志有字节却没有一行合法记录 / 战绩 WAL 有认不出的检查点。
     #[error("{file} 正文损坏（{detail}）")]
     Body {
         /// 备份包内的相对名。
@@ -279,7 +291,12 @@ fn check_listing<'m>(
 }
 
 /// 按读取器口径数一份日志 / 归档：`(合法行, 坏行)`。空白行两边都不算（读取器同样略过）。
-fn count_lines(name: &str, bytes: &[u8], checkers: &BodyCheckers) -> (usize, usize) {
+/// 战绩 WAL 里有认不出的检查点时直接拒绝（见模块头）。
+fn count_lines(
+    name: &str,
+    bytes: &[u8],
+    checkers: &BodyCheckers,
+) -> Result<(usize, usize), FsError> {
     let (mut good, mut bad) = (0usize, 0usize);
     if name == "matches.archive.jsonl" {
         // 与 `parse_match_archive_lines` 同一切法：按 '\n' 切、去 '\r'、空白行略过、逐行有损解码
@@ -294,7 +311,7 @@ fn count_lines(name: &str, bytes: &[u8], checkers: &BodyCheckers) -> (usize, usi
                 bad += 1;
             }
         }
-        return (good, bad);
+        return Ok((good, bad));
     }
     // 两份 WAL：与 `replay_wal` 同一切法（`split_jsonl_lines`，非法 UTF-8 的行算坏行）
     let now = crate::clock::system_now_ms();
@@ -309,7 +326,13 @@ fn count_lines(name: &str, bytes: &[u8], checkers: &BodyCheckers) -> (usize, usi
         let ok = if name == "decks.json.wal" {
             (checkers.deck_wal_line)(line, now)
         } else {
-            (checkers.match_wal_line)(line)
+            match (checkers.match_wal_line)(line) {
+                WalLineClass::Valid => true,
+                WalLineClass::Bad => false,
+                WalLineClass::UnknownCheckpoint => {
+                    return Err(body_defect(name, "有认不出的检查点，恢复后战绩库会拒写"));
+                }
+            }
         };
         if ok {
             good += 1;
@@ -317,7 +340,7 @@ fn count_lines(name: &str, bytes: &[u8], checkers: &BodyCheckers) -> (usize, usi
             bad += 1;
         }
     }
-    (good, bad)
+    Ok((good, bad))
 }
 
 /// 校验已复制进暂存目录 `staging` 的备份副本（见模块头）。
@@ -376,7 +399,7 @@ pub fn verify_staged_backup(
                 }
             }
             Some(UserDataBody::Lines) => {
-                let (good, bad) = count_lines(name, &bytes, checkers);
+                let (good, bad) = count_lines(name, &bytes, checkers)?;
                 if good == 0 && bad > 0 {
                     return Err(body_defect(
                         name,
@@ -404,7 +427,7 @@ mod tests {
 
     fn checkers() -> BodyCheckers {
         BodyCheckers {
-            match_wal_line: |_| true,
+            match_wal_line: |_| WalLineClass::Valid,
             deck_wal_line: |_, _| true,
             archive_line: |_| true,
             pending_metadata: |_| true,
@@ -456,6 +479,62 @@ mod tests {
                 matches!(
                     verify(body),
                     Err(FsError::BackupInvalid(BackupDefect::Body { file, .. })) if file == "arena.json"
+                ),
+                "{body}"
+            );
+        }
+    }
+
+    /// 战绩 WAL 按判定器的三类下结论：坏行只计数（进 `skipped_lines`）；认不出的检查点拒绝整个备份包，
+    /// 前后都是合法行也一样。
+    #[test]
+    fn match_wal_unknown_checkpoint_rejects_and_bad_lines_are_counted() {
+        let dir = tempfile::tempdir().expect("临时目录");
+        let backup = dir.path().join("backup");
+        let staging = dir.path().join("staging");
+        fs::create_dir_all(&backup).expect("建备份目录");
+        fs::create_dir_all(&staging).expect("建暂存目录");
+        let staged = vec!["matches.json.wal".to_string()];
+        let checkers = BodyCheckers {
+            match_wal_line: |line| match line {
+                "ok" => WalLineClass::Valid,
+                "checkpoint?" => WalLineClass::UnknownCheckpoint,
+                _ => WalLineClass::Bad,
+            },
+            ..checkers()
+        };
+        let verify = |body: &str| {
+            fs::write(staging.join("matches.json.wal"), body).expect("写暂存");
+            let entry = BackupManifestEntry {
+                name: "matches.json.wal".to_string(),
+                bytes: body.len() as u64,
+                sha256: hm_core::util::sha256_hex(body.as_bytes()),
+            };
+            let manifest = super::super::backup::backup_manifest_json(
+                "9.9.9",
+                "2026-11-07T00:00:00.000Z",
+                &staged,
+                &[entry],
+                &[],
+            )
+            .expect("清单");
+            fs::write(backup.join(BACKUP_MANIFEST_FILE), manifest).expect("写清单");
+            verify_staged_backup(
+                &backup,
+                &staging,
+                &["matches.json.wal"],
+                &staged,
+                &[],
+                &checkers,
+            )
+        };
+        let verdict = verify("ok\nhalf-line\nok\n").expect("坏行只计数");
+        assert_eq!(verdict.skipped_lines, [("matches.json.wal".to_string(), 1)]);
+        for body in ["ok\ncheckpoint?\nok\n", "checkpoint?\n"] {
+            assert!(
+                matches!(
+                    verify(body),
+                    Err(FsError::BackupInvalid(BackupDefect::Body { file, .. })) if file == "matches.json.wal"
                 ),
                 "{body}"
             );

@@ -15,7 +15,7 @@ use crate::fs::backup_verify::BodyCheckers;
 #[must_use]
 pub fn body_checkers() -> BodyCheckers {
     BodyCheckers {
-        match_wal_line: crate::matches::store::wal_line_is_valid,
+        match_wal_line: crate::matches::store::classify_wal_line,
         deck_wal_line: crate::decklib::deck_wal_line_is_valid,
         archive_line: |raw| crate::matches::archive::parse_match_archive_line(raw).is_some(),
         pending_metadata: crate::matches::pending::spill_metadata_is_readable,
@@ -132,19 +132,107 @@ mod tests {
         }
     }
 
-    /// 三个判定器各给一条合法行、一条坏行：结论符合预期，且与直接调读取器的解析器一致。
+    /// 同一份 `matches.json.wal`：恢复前校验放行的，开档后战绩库照常可写（坏行只是跳过）；开档会因认不出的检查点
+    /// 拒写的，恢复前校验就拒绝整个备份包——不能恢复出一份一开就拒写的战绩库。
+    #[test]
+    fn match_wal_verdict_agrees_with_store_open() {
+        use crate::fs::backup::{backup_manifest_json, BackupManifestEntry};
+        use crate::fs::backup_verify::{verify_staged_backup, BackupDefect};
+        use crate::fs::FsError;
+        use crate::matches::store::{MatchStore, MatchStoreError, MatchStoreOptions};
+
+        let append = |ts: i64| json!({ "op": "append", "rec": { "ts": ts, "sourceKey": format!("m-{ts}"), "result": "WON" } });
+        let legacy_note = json!({ "op": "note", "ts": 1, "note": "旧笔记" });
+        let v2_checkpoint = json!({ "op": "checkpoint", "v": 2, "count": 1, "bytes": 1 });
+        let cases = [
+            (vec![append(1), legacy_note.clone(), append(2)], true),
+            (vec![append(1), v2_checkpoint.clone(), append(2)], false),
+            (vec![v2_checkpoint, legacy_note], false),
+        ];
+        for (lines, writable) in cases {
+            let body: String = lines.iter().map(|l| format!("\n{l}\n")).collect();
+            let dir = tempfile::tempdir().expect("临时目录");
+            let user_data = dir.path().join("userData");
+            std::fs::create_dir_all(&user_data).expect("mkdir");
+            std::fs::write(user_data.join("matches.json.wal"), &body).expect("WAL");
+            let mut store = MatchStore::open(
+                &user_data.join("matches.json"),
+                MatchStoreOptions::default(),
+            );
+            let opened = store.append(&json!({ "ts": 9, "sourceKey": "m-9", "result": "WON" }));
+            assert_eq!(opened.is_ok(), writable, "{body}");
+            if !writable {
+                assert!(
+                    matches!(opened, Err(MatchStoreError::AmbiguousWal)),
+                    "{body}"
+                );
+            }
+
+            let backup = dir.path().join("backup");
+            let staging = dir.path().join("staging");
+            std::fs::create_dir_all(&backup).expect("mkdir");
+            std::fs::create_dir_all(&staging).expect("mkdir");
+            std::fs::write(staging.join("matches.json.wal"), &body).expect("暂存");
+            let staged = vec!["matches.json.wal".to_string()];
+            let entry = BackupManifestEntry {
+                name: "matches.json.wal".to_string(),
+                bytes: body.len() as u64,
+                sha256: hm_core::util::sha256_hex(body.as_bytes()),
+            };
+            let manifest =
+                backup_manifest_json("9.9.9", "2026-11-07T00:00:00.000Z", &staged, &[entry], &[])
+                    .expect("清单");
+            std::fs::write(backup.join("manifest.json"), manifest).expect("写清单");
+            let verdict = verify_staged_backup(
+                &backup,
+                &staging,
+                &["matches.json.wal"],
+                &staged,
+                &[],
+                &body_checkers(),
+            );
+            if writable {
+                let verdict = verdict.unwrap_or_else(|e| panic!("{body}：{e}"));
+                assert_eq!(
+                    verdict.skipped_lines,
+                    [("matches.json.wal".to_string(), 1)],
+                    "{body}"
+                );
+            } else {
+                assert!(
+                    matches!(
+                        &verdict,
+                        Err(FsError::BackupInvalid(BackupDefect::Body { file, .. }))
+                            if file == "matches.json.wal"
+                    ),
+                    "{body}：{verdict:?}"
+                );
+            }
+        }
+    }
+
+    /// 三个判定器各给一条合法行、一条坏行（战绩 WAL 再加一条认不出的检查点）：结论符合预期，且与直接调读取器的
+    /// 解析器一致。
     #[test]
     fn checkers_agree_with_readers() {
+        use crate::fs::backup_verify::WalLineClass;
         let checkers = body_checkers();
         let now = 1_700_000_000_000_i64;
-        for (line, ok) in [
-            (r#"{"op":"append","rec":{"ts":1,"result":"WON"}}"#, true),
-            (r#"{"op":"append","rec":{"ts":1}}"#, false),
+        for (line, class) in [
+            (
+                r#"{"op":"append","rec":{"ts":1,"result":"WON"}}"#,
+                WalLineClass::Valid,
+            ),
+            (r#"{"op":"append","rec":{"ts":1}}"#, WalLineClass::Bad),
+            (
+                r#"{"op":"checkpoint","v":2,"count":1,"bytes":1}"#,
+                WalLineClass::UnknownCheckpoint,
+            ),
         ] {
-            assert_eq!((checkers.match_wal_line)(line), ok, "{line}");
+            assert_eq!((checkers.match_wal_line)(line), class, "{line}");
             assert_eq!(
                 (checkers.match_wal_line)(line),
-                crate::matches::store::wal_line_is_valid(line),
+                crate::matches::store::classify_wal_line(line),
                 "{line}"
             );
         }

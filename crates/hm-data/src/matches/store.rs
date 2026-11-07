@@ -92,6 +92,7 @@ use super::record::{
 use super::{DeckFingerprint, NoDeckFingerprint};
 use crate::clock::{Clock, LocalTz};
 use crate::fs::atomic::{parent_dir, StaleTempOptions};
+use crate::fs::backup_verify::WalLineClass;
 use crate::fs::{
     cleanup_stale_temp_files, copy_exclusive, is_not_found_error, read_json_array_safe,
     remove_file_with_retry, split_jsonl_lines, to_json_bytes, write_file_atomic, write_json_atomic,
@@ -301,7 +302,7 @@ enum WalOp {
     },
 }
 
-/// 一行 WAL 的解析结果（[`parse_wal_line`]）。
+/// 一行 WAL 的解析结果（[`parse_wal_line`]）；三种与恢复前校验的 [`WalLineClass`] 一一对应（[`classify_wal_line`]）。
 enum WalLine {
     Op(WalOp),
     /// `checkpoint` 行带不出合法的 `snapshotHash`：提交边界无从判断，整份 WAL 不可用。
@@ -3753,10 +3754,14 @@ fn add_summary_result_top(out: &mut MatchSummary, result: &str) {
     }
 }
 
-/// 恢复前校验（审阅 A01，`fs::backup_verify`）用：这一行在 `replay_wal` 里算不算合法记录——同一个解析器，
-/// 逐行口径与真实重放相同。只有一处比开档宽：认不出的检查点行在这里只算一行坏行，开档时它让整份 WAL 拒写。
-pub(crate) fn wal_line_is_valid(line: &str) -> bool {
-    matches!(parse_wal_line(line), WalLine::Op(_))
+/// 恢复前校验（`fs::backup_verify`）用：这一行在开档读 WAL（[`MatchStore::load_wal`]）时归哪一类——同一个
+/// 解析器、同一套三类，认不出的检查点两边都判整份 WAL 不可用。
+pub(crate) fn classify_wal_line(line: &str) -> WalLineClass {
+    match parse_wal_line(line) {
+        WalLine::Op(_) => WalLineClass::Valid,
+        WalLine::Bad => WalLineClass::Bad,
+        WalLine::UnknownCheckpoint => WalLineClass::UnknownCheckpoint,
+    }
 }
 
 /// 解析一行 WAL（TS `replayWal` 里那串 if/else）。
