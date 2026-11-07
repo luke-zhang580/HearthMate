@@ -62,7 +62,7 @@ jobs:
   # 覆盖重写清单，原先拿最新一轮的清单审整段 base..HEAD，跨多轮 bless 的推送必红（62bf5df 那次 14 处）。
   # 清单引入之前的提交按历史 bless 跳过；合并提交只审解决冲突时新产生的改动（规则见 fixtures/golden/README.md）。
   # 只要 git 历史加审计任务本身，ubuntu 1x 计费。装钉版 Rust 工具链 + 编 xtask（rust-cache 命中后约半分钟；冷编约
-  # 86 个 crate，xtask 带着 hm-data 整棵依赖树）；超时只是止损上限。
+  # 22 个 crate：离线生成器连同 hm-data 在 gen 特性后面，这里不编）；超时只是止损上限。
   # 文案键审计与候选身份脚本的回归用例也跑在本作业：它们只要 xtask / bash，不编 hm-app、不要前端产物，
   # 不值得另开作业把 xtask 再编一遍。
   golden-audit:

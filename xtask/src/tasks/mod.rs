@@ -15,10 +15,13 @@ pub mod lint_attrs;
 pub mod ui_size;
 pub mod versions;
 
-// 生成 / 构建类
+// 生成 / 构建类；三个离线生成器只在 `gen` 特性下编（只有它们用 hm-data / flate2 / quick-xml）
+#[cfg(feature = "gen")]
 pub mod build_assemble_snapshot;
+#[cfg(feature = "gen")]
 pub mod build_cards_snapshot;
 pub mod build_genpool;
+#[cfg(feature = "gen")]
 pub mod build_related_snapshot;
 pub mod build_rule_fixture;
 pub mod build_sidecar;

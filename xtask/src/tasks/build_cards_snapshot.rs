@@ -52,10 +52,10 @@ pub fn run(args: &[String]) -> crate::Result<ExitCode> {
         node::arg(args, "--build"),
     ) else {
         eprintln!(
-            "用法：cargo xtask build-cards-snapshot --input <HSJSON cards.json> --locale zhCN|enUS --build <n> [--out <file.json.gz>] [--date YYYY-MM-DD]"
+            "用法：cargo xtask-gen build-cards-snapshot --input <HSJSON cards.json> --locale zhCN|enUS --build <n> [--out <file.json.gz>] [--date YYYY-MM-DD]"
         );
         eprintln!(
-            "补充表：cargo xtask build-cards-snapshot --input <同 build 的 HSJSON cards.json> --locale enUS --build <n> --card-defs <CardDefs.xml> --source <pinned URL> [--mechanics-out <file>] [--force]"
+            "补充表：cargo xtask-gen build-cards-snapshot --input <同 build 的 HSJSON cards.json> --locale enUS --build <n> --card-defs <CardDefs.xml> --source <pinned URL> [--mechanics-out <file>] [--force]"
         );
         return Ok(ExitCode::from(2));
     };

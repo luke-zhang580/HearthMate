@@ -1,6 +1,7 @@
 //! HearthMate 的 `cargo xtask`：仓库脚本的 Rust 实现，按子命令分派。
 //!
 //! 用法：`cargo xtask <任务> [参数…]`（别名在 `.cargo/config.toml`）；`cargo xtask help` 列出全部任务。
+//! 离线生成器只在 `gen` 特性下编，用 `cargo xtask-gen <任务> [参数…]` 跑。
 
 mod bundle_guard;
 mod jscompat;
@@ -88,13 +89,19 @@ const TASKS: &[Task] = &[
     },
     Task {
         names: &["build-related-snapshot"],
+        #[cfg(feature = "gen")]
         run: tasks::build_related_snapshot::run,
-        about: "从官网分页响应生成随包衍生关系快照（--pages <dir>，离线）",
+        #[cfg(not(feature = "gen"))]
+        run: needs_gen,
+        about: "从官网分页响应生成随包衍生关系快照（--pages <dir>，离线；gen 特性）",
     },
     Task {
         names: &["build-assemble-snapshot"],
+        #[cfg(feature = "gen")]
         run: tasks::build_assemble_snapshot::run,
-        about: "从同 build CardDefs 抽取拼装组件及双语半卡文案（--card-defs <file> --source <url>）",
+        #[cfg(not(feature = "gen"))]
+        run: needs_gen,
+        about: "从同 build CardDefs 抽取拼装组件及双语半卡文案（--card-defs <file> --source <url>；gen 特性）",
     },
     Task {
         names: &["build-genpool"],
@@ -103,8 +110,11 @@ const TASKS: &[Task] = &[
     },
     Task {
         names: &["build-cards-snapshot"],
+        #[cfg(feature = "gen")]
         run: tasks::build_cards_snapshot::run,
-        about: "由本地 HSJSON cards.json 生成随包卡库快照 data/cards-snapshot-<locale>.json.gz（离线）",
+        #[cfg(not(feature = "gen"))]
+        run: needs_gen,
+        about: "由本地 HSJSON cards.json 生成随包卡库快照 data/cards-snapshot-<locale>.json.gz（离线；gen 特性）",
     },
     Task {
         names: &["notices"],
@@ -153,6 +163,15 @@ const TASKS: &[Task] = &[
     },
 ];
 
+/// 离线生成器没编进来（没开 `gen` 特性）时的入口：不静默成功，提示怎么重跑。
+#[cfg(not(feature = "gen"))]
+fn needs_gen(_: &[String]) -> Result<ExitCode> {
+    eprintln!(
+        "这是离线生成器，只在 gen 特性下编：把 `cargo xtask` 换成 `cargo xtask-gen`（即 `cargo run -p xtask --features gen --`）重跑，参数不变"
+    );
+    Ok(ExitCode::from(2))
+}
+
 fn usage() -> String {
     let mut out = String::from("用法：cargo xtask <任务> [参数…]\n\n任务：\n");
     for task in TASKS {
@@ -186,6 +205,25 @@ fn main() -> ExitCode {
         Err(err) => {
             eprintln!("[xtask {}] {err}", task.names[0]);
             ExitCode::FAILURE
+        }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    /// 三个离线生成器不开 `gen` 也列在任务表里：没编进来时（`needs_gen`）与缺参数时一样按用法错误退出，
+    /// 不静默成功、不写文件。
+    #[test]
+    fn generators_exit_with_usage_without_args_or_gen() {
+        for name in [
+            "build-cards-snapshot",
+            "build-related-snapshot",
+            "build-assemble-snapshot",
+        ] {
+            let task = TASKS.iter().find(|t| t.names.contains(&name)).expect(name);
+            assert_eq!((task.run)(&[]).expect(name), ExitCode::from(2), "{name}");
         }
     }
 }

@@ -139,7 +139,7 @@ fn stale_relations_review(doc: &Value) -> Option<String> {
 pub fn run(args: &[String]) -> crate::Result<ExitCode> {
     let (Some(input), Some(source)) = (node::arg(args, "--card-defs"), node::arg(args, "--source"))
     else {
-        eprintln!("用法：cargo xtask build-assemble-snapshot --card-defs <CardDefs.xml> --source <固定版本URL> [--out <file.json>]");
+        eprintln!("用法：cargo xtask-gen build-assemble-snapshot --card-defs <CardDefs.xml> --source <固定版本URL> [--out <file.json>]");
         return Ok(ExitCode::from(2));
     };
     let bytes = fs::read(input)?;

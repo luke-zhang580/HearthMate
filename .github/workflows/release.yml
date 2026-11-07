@@ -106,7 +106,7 @@ jobs:
   # ci-gate 只认 tag 提交上每个检查名最新的一次：越界 bless 若在别的分支推送时红过、又经合并推送
   # 在另一次检查里判绿（IR-G2-02 之后 push 口径排除远端其它分支，合并即可洗绿），ci-gate 看到的是
   # 绿的那次。这里不看任何历史检查结论，直接逐提交重审；只装钉版 Rust 工具链 + 编 xtask，不跑构建、不读写缓存
-  # （同 build 作业的 E1-01 口径；xtask 带着 hm-data 整棵依赖树，冷编约 86 个 crate）——10 → 15，超时只是止损上限。
+  # （同 build 作业的 E1-01 口径；xtask 不开 gen 特性，冷编约 22 个 crate）——10 → 15，超时只是止损上限。
   # 已推送的越界提交只能在 fixtures/golden/AUDIT.waive 登记豁免（见 xtask/src/tasks/golden_diff.rs）。
   golden-audit:
     name: golden bless audit (full history)
@@ -147,8 +147,8 @@ jobs:
           # hm-ui 主窗包（r13 w3-switch）
           targets: wasm32-unknown-unknown
       # 最先断言：版本不一致（含 MSI 不收的预发行号，E1-03）时不值得花二十分钟编译。紧跟工具链之后、在源码装
-      # trunk / tauri-cli 之前，是作业里第一个跑的检查。xtask 冷编（本作业不读写缓存，E1-01）约 86 个 crate（带着
-      # hm-data 整棵依赖树），仍远小于后面的出包；先按 --locked 编（cargo xtask 别名不带 --locked）。tag 名只经 env 传。
+      # trunk / tauri-cli 之前，是作业里第一个跑的检查。xtask 冷编（本作业不读写缓存，E1-01）约 22 个 crate（离线
+      # 生成器在 gen 特性后面，不编 hm-data），仍远小于后面的出包；先按 --locked 编（cargo xtask 别名不带 --locked）。tag 名只经 env 传。
       - name: Build xtask
         run: cargo build --locked -p xtask
       - name: Verify tag == Cargo == tauri.conf

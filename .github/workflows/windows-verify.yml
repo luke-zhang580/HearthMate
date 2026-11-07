@@ -63,7 +63,7 @@ jobs:
       - uses: ./.github/actions/rust-toolchain
         with:
           targets: x86_64-pc-windows-msvc
-      # 不读写缓存：每周一次，xtask（带着 hm-data 整棵依赖树，冷编约 86 个 crate）与侧车每次冷编。
+      # 不读写缓存：每周一次，xtask（不开 gen 特性，冷编约 22 个 crate）与侧车每次冷编。
       # 先按 --locked 编 xtask（cargo xtask 别名不带 --locked）。
       - name: Build xtask
         run: cargo build --locked -p xtask

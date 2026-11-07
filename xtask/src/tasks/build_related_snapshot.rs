@@ -49,7 +49,7 @@ impl HttpClient for SavedPages {
 
 pub fn run(args: &[String]) -> crate::Result<ExitCode> {
     let Some(pages) = node::arg(args, "--pages") else {
-        eprintln!("用法：cargo xtask build-related-snapshot --pages <dir> [--out <file.json>]");
+        eprintln!("用法：cargo xtask-gen build-related-snapshot --pages <dir> [--out <file.json>]");
         return Ok(ExitCode::from(2));
     };
     let data = fetch_related_from_blizzard(
