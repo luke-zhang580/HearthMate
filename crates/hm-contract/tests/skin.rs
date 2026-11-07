@@ -66,6 +66,11 @@ fn has_code(issues: &[SkinIssue], code: SkinIssueCode) -> bool {
     issues.iter().any(|i| i.code == code)
 }
 
+/// 一条提示里名为 `key` 的参数。
+fn param<'a>(issue: &'a SkinIssue, key: &str) -> Option<&'a SkinIssueParam> {
+    issue.params.iter().find(|(k, _)| *k == key).map(|(_, v)| v)
+}
+
 fn validate(raw: Value) -> SkinValidation {
     validate_skin_value(&raw, &default_skin())
 }
@@ -426,7 +431,7 @@ fn validate_rejects_bad_colors_without_applying_them() {
     let r = validate(json!({ "surface": { "baseColor": "url(http://evil/x.png)" } }));
     assert!(!r.ok);
     assert!(r.errors.iter().any(|e| e.code == SkinIssueCode::BadColor
-        && e.param("path") == Some(&SkinIssueParam::Text("surface.baseColor".to_string()))));
+        && param(e, "path") == Some(&SkinIssueParam::Text("surface.baseColor".to_string()))));
     assert_eq!(
         r.skin.surface.base_color,
         default_skin().surface.base_color,
@@ -1888,7 +1893,7 @@ fn issues_are_codes_with_params_and_every_code_has_locale_templates() {
                 continue;
             };
             for name in placeholders(tpl) {
-                if issue.param(&name).is_none() {
+                if param(issue, &name).is_none() {
                     bad.push(format!(
                         "{lang} {key} 要 {{{name}}}，{:?} 没给",
                         issue.params

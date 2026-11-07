@@ -260,7 +260,10 @@ fn english_skin_notes_are_english() {
         .iter()
         .find(|e| e.code == SkinIssueCode::JsonParse)
         .expect("坏 JSON 报 jsonParse");
-    assert!(parse.param("why").is_some(), "解析原文走 why 参数");
+    assert!(
+        parse.params.iter().any(|(k, _)| *k == "why"),
+        "解析原文走 why 参数"
+    );
     assert!(
         template(&en, SkinIssueCode::JsonParse).starts_with("JSON parse error: "),
         "英文高级层校验消息不是 JSON parse error: 开头"

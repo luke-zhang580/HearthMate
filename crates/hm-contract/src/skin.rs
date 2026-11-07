@@ -573,12 +573,6 @@ impl SkinIssue {
         }
     }
 
-    /// 取一个参数。
-    #[must_use]
-    pub fn param(&self, key: &str) -> Option<&SkinIssueParam> {
-        self.params.iter().find(|(k, _)| *k == key).map(|(_, v)| v)
-    }
-
     /// 线上形状（[`SkinIssueVM`]）：参数按产出序；没有参数时 `params` 缺省（同 TS `issue(code)` 不带 `params`）。
     #[must_use]
     pub fn to_vm(&self) -> SkinIssueVM {
