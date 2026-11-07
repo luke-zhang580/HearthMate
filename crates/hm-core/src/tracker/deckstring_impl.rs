@@ -11,13 +11,11 @@
 //! | `extract` | [`extract_deckstring`]（从粘贴文本里抠码，失败 `None`） |
 //! | `decode` | [`decode_deckstring`]（`DeckstringError` → `Display` 文本，即 TS 的 `Error.message`） |
 //!
-//! 两边的结构体字段逐一同名（`heroes` / `cards` / `sideboards` / `format`），
-//! 转换只是换个类型：`deckstring::DeckDefinition` 是编解码层的契约类型（带 serde，
-//! 进 `deck_list_fingerprint` 的 JSON），`deck::DecodedDeck` 是 tracker 侧的入参。
+//! `deck::DecodedDeck` 就是 `deckstring::DeckDefinition`，解码结果原样交出。
 
 use crate::deckstring::{decode_deckstring, extract_deckstring};
 
-use super::deck::{DeckstringCodec, DecodedDeck, SideboardCard};
+use super::deck::{DeckstringCodec, DecodedDeck};
 
 /// hm-core 自带的卡组码编解码（`archive/electron-ts:src/main/deckstring.ts`）。
 #[derive(Debug, Default, Clone, Copy)]
@@ -29,21 +27,7 @@ impl DeckstringCodec for HmDeckstring {
     }
 
     fn decode(&self, code: &str) -> Result<DecodedDeck, String> {
-        let def = decode_deckstring(code).map_err(|e| e.to_string())?;
-        Ok(DecodedDeck {
-            heroes: def.heroes,
-            cards: def.cards,
-            sideboards: def
-                .sideboards
-                .into_iter()
-                .map(|s| SideboardCard {
-                    card: s.card,
-                    owner: s.owner,
-                    count: s.count,
-                })
-                .collect(),
-            format: def.format,
-        })
+        decode_deckstring(code).map_err(|e| e.to_string())
     }
 }
 

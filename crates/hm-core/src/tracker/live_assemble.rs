@@ -9,6 +9,7 @@
 //! [`Tracker::clear_live_assembly`], and a failed read sends nothing; both fall
 //! back to the log-side choice and never hide it.
 
+use super::assemble::{offered_half, Half};
 use super::Tracker;
 use crate::types::{DiscoverCardVM, DiscoverVM, MatchSide};
 
@@ -155,7 +156,7 @@ impl Tracker {
         if !entity_ok(&s.target)
             || s.choices.iter().any(|c| {
                 !entity_ok(c)
-                    || (c.halves[0] == 1) == (c.halves[1] == 1)
+                    || offered_half(c.halves).is_none()
                     || !seen.insert(c.entity_id)
                     || c.entity_id == s.target.entity_id
                     || (c.target_id != 0 && c.target_id != s.target.entity_id)
@@ -222,15 +223,14 @@ impl Tracker {
         let state = self.active_live_assembly()?;
         let choice = state.choices.iter().find(|c| c.entity_id == entity)?;
         let half = usize::from(offered_half(choice.halves)? - 1);
-        let source_dbf = |c: &LiveAssembleEntity, at: usize| match c.halves[at] {
-            0 => self
+        let source_dbf = |c: &LiveAssembleEntity, at: usize| match Half::of(c.halves[at]) {
+            Half::Own => self
                 .cards
                 .get_by_alias(&c.card_id)
                 .map(|c| c.dbf_id)
                 .filter(|n| *n > 1),
-            1 => None,
-            n if n > 1 => Some(n),
-            _ => None,
+            Half::Open => None,
+            Half::Dbf(dbf) => Some(dbf),
         };
         let mut halves = [0; 2];
         halves[half] = source_dbf(choice, half)?;
@@ -276,16 +276,6 @@ impl Tracker {
                 })
                 .collect(),
         })
-    }
-}
-
-/// The half a choice entity offers: the other half carries the sentinel 1.
-pub(super) fn offered_half(halves: [i64; 2]) -> Option<u8> {
-    match halves {
-        [1, 1] => None,
-        [_, 1] => Some(1),
-        [1, _] => Some(2),
-        _ => None,
     }
 }
 

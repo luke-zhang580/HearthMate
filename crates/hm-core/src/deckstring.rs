@@ -609,7 +609,10 @@ pub fn deck_list_fingerprint(code: Option<&str>) -> Option<String> {
     cards.sort_unstable();
     let mut sideboards = d.sideboards;
     sideboards.sort_by_key(|r| (r.owner, r.card, r.count));
-    serde_json::to_string(&(d.format, heroes, cards, sideboards)).ok()
+    Some(
+        serde_json::to_string(&(d.format, heroes, cards, sideboards))
+            .expect("牌表指纹只有整数字段"),
+    )
 }
 
 /// 两串分享文本是否指向同一牌表。
