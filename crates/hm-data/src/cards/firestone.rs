@@ -34,13 +34,15 @@ pub struct FirestoneInstall {
     pub main_js: Option<PathBuf>,
 }
 
-/// 安装发现 / chunk 读取失败。错误文本会直接进启动日志，必须带已检查的路径。
+/// 安装发现 / chunk 读取失败，或关联表的形状认不出。错误文本会直接进启动日志，必须带已检查的路径或表名。
 #[derive(Debug, Clone, PartialEq, Eq, thiserror::Error)]
 pub enum FirestoneExtractError {
     #[error("Firestone install discovery failed: {0}")]
     Discovery(String),
     #[error("Firestone source read failed: {0}")]
     Read(String),
+    #[error("Firestone related cards shape not recognized: {0}")]
+    Shape(String),
 }
 
 /// 解包快照里记录的公开端点绝对 URL（含 `%modeFilter%` 之类的占位符）。
@@ -648,23 +650,89 @@ fn parse_named_card_lists(
     named
 }
 
+/// `exports.<名字> = { … }` 的对象体（不含两侧花括号）。
+fn object_body<'a>(src: &'a str, export_name: &str) -> Option<&'a str> {
+    let needle = format!("exports.{export_name} = {{");
+    let open = src.find(&needle)? + needle.len() - 1;
+    let close = matching_bracket(src, open, '{', '}')?;
+    Some(&src[open + 1..close])
+}
+
+/// 对象体里对象层（不在任何括号里）的展开名：`...exports.X` / `...mod_1.X` 取 `X`。
+/// 值侧数组里的展开（`[...exports.CREWMATES]`）是具名清单，在括号里，不算。
+fn object_spreads(body: &str) -> Vec<String> {
+    static NAME_RE: LazyLock<Regex> =
+        LazyLock::new(|| Regex::new(r"^\.\.\.\s*(?:[\w$]+\.)*([\w$]+)").expect("constant regex"));
+    let bytes = body.as_bytes();
+    let mut depth = 0usize;
+    let mut out = Vec::new();
+    let mut i = 0;
+    while i < bytes.len() {
+        match bytes[i] {
+            b'{' | b'[' | b'(' => depth += 1,
+            b'}' | b']' | b')' => depth = depth.saturating_sub(1),
+            b'"' | b'\'' | b'`' => {
+                let quote = bytes[i];
+                i += 1;
+                while i < bytes.len() && bytes[i] != quote {
+                    if bytes[i] == b'\\' {
+                        i += 1;
+                    }
+                    i += 1;
+                }
+            }
+            b'.' if depth == 0 => {
+                if let Some(caps) = NAME_RE.captures(&body[i..]) {
+                    out.push(caps[1].to_string());
+                    i += caps[0].len();
+                    continue;
+                }
+            }
+            _ => {}
+        }
+        i += 1;
+    }
+    out
+}
+
+/// `RELATED_CARDS_DATA` 与它对象层展开进来的各张分表（分表里再展开的也跟进去），按 JS 展开顺序排：
+/// 先各分表、后本表自己的键。展开名在 chunk 里找不到 `exports.<名字> = {` 的定义就报错——
+/// Firestone 新增分表时宁可提取失败，也不静默少一张表。
+fn related_table_bodies(src: &str) -> Result<Vec<&str>, FirestoneExtractError> {
+    fn walk<'a>(
+        src: &'a str,
+        name: &str,
+        path: &mut Vec<String>,
+        out: &mut Vec<&'a str>,
+    ) -> Result<(), FirestoneExtractError> {
+        if path.iter().any(|n| n == name) {
+            return Err(FirestoneExtractError::Shape(format!(
+                "related table `{name}` spreads into itself"
+            )));
+        }
+        let body = object_body(src, name).ok_or_else(|| {
+            FirestoneExtractError::Shape(format!(
+                "related table `{name}` is not defined as `exports.{name} = {{` in the chunk"
+            ))
+        })?;
+        path.push(name.to_string());
+        for spread in object_spreads(body) {
+            walk(src, &spread, path, out)?;
+        }
+        path.pop();
+        out.push(body);
+        Ok(())
+    }
+    let mut out = Vec::new();
+    walk(src, "RELATED_CARDS_DATA", &mut Vec::new(), &mut out)?;
+    Ok(out)
+}
+
 fn parse_related_object(
-    src: &str,
-    export_name: &str,
+    body: &str,
     card_ids: &IndexMap<String, String>,
     named: &IndexMap<String, Vec<String>>,
 ) -> IndexMap<String, Vec<String>> {
-    let needle = format!("exports.{export_name} = {{");
-    let Some(start) = src.find(&needle) else {
-        return IndexMap::new();
-    };
-    let Some(open) = src[start..].find('{').map(|idx| start + idx) else {
-        return IndexMap::new();
-    };
-    let Some(close) = matching_bracket(src, open, '{', '}') else {
-        return IndexMap::new();
-    };
-    let body = &src[open + 1..close];
     static KEY_RE: LazyLock<Regex> = LazyLock::new(|| {
         Regex::new(r"\[(?:[\w$]+)\.CardIds\.([\p{L}\p{N}_]+)\]\s*:").expect("constant regex")
     });
@@ -767,40 +835,32 @@ pub fn extract_endpoints_from_main(src: &str) -> FirestonePackEndpoints {
     }
 }
 
-#[must_use]
 pub fn extract_firestone_pack_from_source(
     related_js: &str,
     version: &str,
     main_js: Option<&str>,
     extracted_at: f64,
-) -> FirestonePack {
+) -> Result<FirestonePack, FirestoneExtractError> {
     let card_ids = parse_card_ids(related_js);
     let groups = parse_named_card_lists(related_js, &card_ids);
     // 单张牌的常量只参与解析，不进 `groups`
     let mut lookup = parse_scalar_card_ids(related_js, &card_ids);
     lookup.extend(groups.iter().map(|(name, ids)| (name.clone(), ids.clone())));
-    // 与 chunk 里 `RELATED_CARDS_DATA` 的展开顺序相同；Firestone 新增分表时要在这里补名字
     let related = merge_related(
-        [
-            "BG_RELATED_CARDS",
-            "JAIL_RELATED_CARDS",
-            "AZEROTHS_MOST_WANTED_RELATED_CARDS",
-            "BLACK_EMPIRE_RELATED_CARDS",
-            "RELATED_CARDS_DATA",
-        ]
-        .into_iter()
-        .map(|name| parse_related_object(related_js, name, &card_ids, &lookup)),
+        related_table_bodies(related_js)?
+            .into_iter()
+            .map(|body| parse_related_object(body, &card_ids, &lookup)),
     );
     let endpoints = main_js
         .map(extract_endpoints_from_main)
         .filter(|ep| ep != &FirestonePackEndpoints::default());
-    FirestonePack {
+    Ok(FirestonePack {
         version: version.to_string(),
         extracted_at,
         related,
         groups,
         endpoints,
-    }
+    })
 }
 
 pub fn extract_firestone_pack_from_install(
@@ -820,12 +880,7 @@ pub fn extract_firestone_pack_from_install(
     let now = SystemTime::now()
         .duration_since(UNIX_EPOCH)
         .map_or(0.0, |d| d.as_millis() as f64);
-    Ok(extract_firestone_pack_from_source(
-        &related_js,
-        &install.version,
-        main_js.as_deref(),
-        now,
-    ))
+    extract_firestone_pack_from_source(&related_js, &install.version, main_js.as_deref(), now)
 }
 
 #[cfg(test)]
@@ -1006,7 +1061,8 @@ mod tests {
                 [r.CardIds.Captain_GDB_100]: [...exports.CREWMATES],
             };
         "#;
-        let pack = extract_firestone_pack_from_source(js, "19.3.2", None, 1.0);
+        let pack =
+            extract_firestone_pack_from_source(js, "19.3.2", None, 1.0).expect("四张分表都认得");
         let related = |id: &str| pack.related.get(id).cloned().unwrap_or_default();
         assert_eq!(related("CAP_001"), ["CAP_002"]);
         assert_eq!(related("CAP_102"), ["CAP_107t"]);
@@ -1018,5 +1074,54 @@ mod tests {
             !pack.groups.contains_key("CANNONEER"),
             "单张牌的常量不进组表"
         );
+    }
+
+    /// 合并哪些分表只看 `RELATED_CARDS_DATA` 对象层的展开（分表里再展开的也跟进去）；
+    /// 值侧数组里的展开是具名清单；不认识的展开名、自我展开、没有主表都报错。
+    #[test]
+    fn related_tables_follow_object_spreads_and_unknown_spreads_fail() {
+        let js = r#"
+            CardIds["Alpha_CAP_001"] = "CAP_001";
+            CardIds["Beta_CAP_002"] = "CAP_002";
+            CardIds["Gamma_BE_014"] = "BE_014";
+            exports.DARK_GIFTS = [r.CardIds.Beta_CAP_002];
+            exports.INNER_RELATED_CARDS = { [r.CardIds.Gamma_BE_014]: [r.CardIds.Alpha_CAP_001] };
+            exports.OUTER_RELATED_CARDS = { ...inner_1.INNER_RELATED_CARDS };
+            exports.UNUSED_RELATED_CARDS = { [r.CardIds.Beta_CAP_002]: [r.CardIds.Alpha_CAP_001] };
+            exports.RELATED_CARDS_DATA = {
+                ...outer_1.OUTER_RELATED_CARDS,
+                "...QUOTED_KEY": [],
+                [r.CardIds.Alpha_CAP_001]: [...exports.DARK_GIFTS],
+            };
+        "#;
+        let extract = |src: &str| extract_firestone_pack_from_source(src, "19.4.0", None, 1.0);
+        let pack = extract(js).expect("分表都认得");
+        let related = |id: &str| pack.related.get(id).cloned().unwrap_or_default();
+        assert_eq!(related("BE_014"), ["CAP_001"], "分表里再展开的也读");
+        assert_eq!(related("CAP_001"), ["CAP_002"], "值侧展开按具名清单解");
+        assert!(related("CAP_002").is_empty(), "没展开进主表的分表不读");
+
+        let unknown = js.replace(
+            "...outer_1.OUTER_RELATED_CARDS,",
+            "...outer_1.OUTER_RELATED_CARDS, ...new_1.NEW_RELATED_CARDS,",
+        );
+        let err = extract(&unknown).expect_err("不认识的分表");
+        assert!(
+            matches!(&err, FirestoneExtractError::Shape(m) if m.contains("NEW_RELATED_CARDS")),
+            "{err}"
+        );
+        let cyclic = js.replace(
+            "{ ...inner_1.INNER_RELATED_CARDS }",
+            "{ ...inner_1.INNER_RELATED_CARDS, ...exports.OUTER_RELATED_CARDS }",
+        );
+        assert!(matches!(
+            extract(&cyclic),
+            Err(FirestoneExtractError::Shape(_))
+        ));
+        let rootless = js.replace("exports.RELATED_CARDS_DATA = {", "exports.OTHER_DATA = {");
+        assert!(matches!(
+            extract(&rootless),
+            Err(FirestoneExtractError::Shape(_))
+        ));
     }
 }
