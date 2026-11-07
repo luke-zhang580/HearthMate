@@ -322,6 +322,22 @@
     "recruitBuff": {
       "mine": "auto",
       "opp": "auto"
+    },
+    "protoss": {
+      "mine": "auto",
+      "opp": "auto"
+    },
+    "ashalon": {
+      "mine": "auto",
+      "opp": "auto"
+    },
+    "leyline": {
+      "mine": "auto",
+      "opp": "auto"
+    },
+    "asteroid": {
+      "mine": "auto",
+      "opp": "auto"
     }
   },
   "showGrave": true,

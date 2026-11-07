@@ -866,6 +866,60 @@ fn counter_spec(id: SpecialCounterId, c: &CountersVM, s: Pick, x: &Ctx<'_>) -> O
                 ),
             )
         }
+        // `card-support-questions.md` Q17：星灵随从累计减了几费
+        C::Protoss => card_counter(
+            x,
+            s.n_opt(c.my_protoss, c.opp_protoss),
+            s.on(c.my_protoss_synergy, c.opp_protoss_synergy),
+            |v| format!("-{v}"),
+        ),
+        // `card-support-questions.md` Q17：阿沙隆记下的进化，只列卡名；没有进化时写 0（同亲缘的写法），
+        // 只在真有进化时自动显示——「总是」模式下也要有一枚（IR-G3-02 ②）
+        C::Ashalon => {
+            let names = s
+                .pick(c.my_ashalon.as_deref(), c.opp_ashalon.as_deref())
+                .unwrap_or_default();
+            let text = if names.is_empty() {
+                UiText::raw("0")
+            } else {
+                UiText::raw(names.join(" · "))
+            };
+            shown(text, !x.bg && !names.is_empty())
+        }
+        // `card-support-questions.md` Q17：魔网的减费、效果加成、额外触发合一枚
+        C::Leyline => {
+            let cost = s.n_opt(c.my_leyline_cost, c.opp_leyline_cost);
+            let effect = s.n_opt(c.my_leyline_effect, c.opp_leyline_effect);
+            let trigger = s.n_opt(c.my_leyline_trigger, c.opp_leyline_trigger);
+            shown(
+                UiText::raw(leyline_text(cost, effect, trigger)),
+                card_specific_counter_auto(
+                    x.bg,
+                    cost.max(effect).max(trigger),
+                    s.on(c.my_leyline_synergy, c.opp_leyline_synergy),
+                ),
+            )
+        }
+        // `card-support-questions.md` Q17：小行星伤害写“2+n”，有加成才自动显示
+        C::Asteroid => {
+            let extra = s.n_opt(c.my_asteroid, c.opp_asteroid);
+            shown(UiText::raw(format!("2+{extra}")), !x.bg && extra > 0)
+        }
+    }
+}
+
+/// 魔网三段（`card-support-questions.md` Q17）：减费“-n”、效果加成“+n”、额外触发“×n”，只写大于 0 的段、用「 · 」连接；
+/// 一段也没有时写 0。
+fn leyline_text(cost: i64, effect: i64, trigger: i64) -> String {
+    let parts: Vec<String> = [(cost, "-"), (effect, "+"), (trigger, "×")]
+        .into_iter()
+        .filter(|(n, _)| *n > 0)
+        .map(|(n, sign)| format!("{sign}{n}"))
+        .collect();
+    if parts.is_empty() {
+        "0".to_owned()
+    } else {
+        parts.join(" · ")
     }
 }
 
@@ -1953,6 +2007,30 @@ mod tests {
         assert_eq!(mine_text(&b, C::Healed), "7");
     }
 
+    /// `card-support-questions.md` Q17 第 5a 批：星灵减费写“-n”；阿沙隆列进化名，没有进化时不显示；魔网只写大于 0 的段；
+    /// 小行星写“2+n”，没有加成不自动显示。
+    #[test]
+    fn q17_batch_five_a_badges() {
+        use SpecialCounterId as C;
+        let mut fx = Fx::new();
+        fx.counters.my_protoss = Some(3);
+        fx.counters.my_ashalon = Some(vec!["风怒".into(), "嘲讽".into()]);
+        fx.counters.opp_leyline_cost = Some(4);
+        fx.counters.my_leyline_effect = Some(1);
+        fx.counters.my_leyline_trigger = Some(2);
+        fx.counters.my_asteroid = Some(1);
+        let b = fx.badges();
+        assert_eq!(mine_text(&b, C::Protoss), "-3");
+        assert_eq!(mine_text(&b, C::Ashalon), "风怒 · 嘲讽");
+        assert!(find(&b, C::Ashalon, OPP).is_none(), "对手没有进化");
+        let opp = find(&b, C::Leyline, OPP).expect("对手有魔网减费");
+        assert_eq!(render(&opp.text, &[]), "-4");
+        assert_eq!(mine_text(&b, C::Leyline), "+1 · ×2");
+        assert_eq!(mine_text(&b, C::Asteroid), "2+1");
+        assert!(find(&b, C::Asteroid, OPP).is_none(), "对手没有加成");
+        assert_eq!(super::leyline_text(0, 0, 0), "0");
+    }
+
     /// 标签 / 悬停详情 / 小节：标签恒 `counter.<id>`，详情 = `标签 · 数值` 换行接 `counterTip.<id>`
     /// （TS `counterBadgeTitle`）；字典缺解释时解释段为空串（不显示键名）。
     #[test]
@@ -2053,7 +2131,7 @@ mod tests {
         assert_eq!(s.vis(C::Fatigue, MINE), CounterVis::Never);
         assert_eq!(s.vis(C::Fatigue, OPP), CounterVis::Auto, "未知值不覆盖");
         assert_eq!(s.vis(C::Rafaam, MINE), CounterVis::Auto);
-        assert_eq!(s.counter_modes.len(), 78);
+        assert_eq!(s.counter_modes.len(), 82);
 
         let empty = BadgeSettings::from_settings_json(&serde_json::Value::Null);
         assert!(!empty.show_counters);

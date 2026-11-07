@@ -2,7 +2,7 @@
   "schema": "hearthmate.rules.specialCounters/1",
   "gameBuild": "256589",
   "generatedAt": "2026-10-18",
-  "src": "HSJSON enUS 255026 + hsdata CardDefs 255026; existing Firestone/HDT counter models, 52-table unit/source coverage review; triggered-secret synergy: HSJSON 256589 DMF_109/MIS_914/TTN_088; delta reviewed against HSJSON 256589 and https://github.com/HearthSim/hsdata/blob/31b034c26f24b8a66ece845ffd03c1ca397b9a02/CardDefs.xml; Q17 diedAll / bloodRunes: HDT@2698623dc0e91491671a614ae176f9db68831aa7 MinionsDiedThisTurnCounter / MinionsDiedThisGameCounter / BloodRunesPlayedCounter, HSJSON 256589 (2026-11-07); Q17 batch 2 voidSoul / archmage / ysondre / bigSpells / colossus: HDT@2698623dc0e91491671a614ae176f9db68831aa7 VoidSoulCounter / CapturedArchmageCounter / YsondreCounter / ExpensiveSpellsPlayedCounter / ColossusCounter, PROTOSS spells = hsdata CardDefs 256589 tag PROTOSS, HSJSON 256589 (2026-11-07); Q17 batch 3 deathwing / friendlyAttacks / beastsSummoned / golakka / kiljaeden / targetSpells: HDT@2698623dc0e91491671a614ae176f9db68831aa7 DeathwingDiscount / FriendlyAttacksThisGameCounter / BeastsSummonedThisGameCounter / DiveTheGolakkaDepthsBuffCounter / KiljaedenCounter / SpellsPlayedInCharactersCounter, HSJSON 256589; CATA_497e sums and CATA_568 costs checked against local Power.log (2026-11-07); Q17 batch 4 healed / automaton / jadeDisplay / recruitBuff: HDT@2698623dc0e91491671a614ae176f9db68831aa7 AmountHealedThisGameCounter / AstralAutomatonCounter / JadeDisplayCounter / SilverHandRecruitBuffCounter, HSJSON 256589; AMOUNT_HEALED_THIS_GAME sits only on player entities in local Power.log (367 changes, 2026-11-07)",
+  "src": "HSJSON enUS 255026 + hsdata CardDefs 255026; existing Firestone/HDT counter models, 52-table unit/source coverage review; triggered-secret synergy: HSJSON 256589 DMF_109/MIS_914/TTN_088; delta reviewed against HSJSON 256589 and https://github.com/HearthSim/hsdata/blob/31b034c26f24b8a66ece845ffd03c1ca397b9a02/CardDefs.xml; Q17 diedAll / bloodRunes: HDT@2698623dc0e91491671a614ae176f9db68831aa7 MinionsDiedThisTurnCounter / MinionsDiedThisGameCounter / BloodRunesPlayedCounter, HSJSON 256589 (2026-11-07); Q17 batch 2 voidSoul / archmage / ysondre / bigSpells / colossus: HDT@2698623dc0e91491671a614ae176f9db68831aa7 VoidSoulCounter / CapturedArchmageCounter / YsondreCounter / ExpensiveSpellsPlayedCounter / ColossusCounter, PROTOSS spells = hsdata CardDefs 256589 tag PROTOSS, HSJSON 256589 (2026-11-07); Q17 batch 3 deathwing / friendlyAttacks / beastsSummoned / golakka / kiljaeden / targetSpells: HDT@2698623dc0e91491671a614ae176f9db68831aa7 DeathwingDiscount / FriendlyAttacksThisGameCounter / BeastsSummonedThisGameCounter / DiveTheGolakkaDepthsBuffCounter / KiljaedenCounter / SpellsPlayedInCharactersCounter, HSJSON 256589; CATA_497e sums and CATA_568 costs checked against local Power.log (2026-11-07); Q17 batch 4 healed / automaton / jadeDisplay / recruitBuff: HDT@2698623dc0e91491671a614ae176f9db68831aa7 AmountHealedThisGameCounter / AstralAutomatonCounter / JadeDisplayCounter / SilverHandRecruitBuffCounter, HSJSON 256589; AMOUNT_HEALED_THIS_GAME sits only on player entities in local Power.log (367 changes, 2026-11-07); Q17 batch 5a protoss / ashalon / leyline / asteroid: HDT@2698623dc0e91491671a614ae176f9db68831aa7 ProtossMinionCostReductionCounter / AshalonRidgeGuardianCounter / LeylineCostReductionCounter / LeylineEffectIncreaseCounter / LeylineExtraTriggerCounter / AsteroidExtraDamageCounter, PROTOSS minions = hsdata CardDefs 256589 tag PROTOSS, HSJSON 256589; MEND_501t2e checked against the real-arena-underground golden log (2026-11-07)",
   "verified": "2026-11-07",
   "tables": {
     "SECRETS_TRIGGERED_COUNTER_CARDS": ["DMF_109", "MIS_914", "TTN_088"],
@@ -39,6 +39,12 @@
     "RECRUIT_ATTACK_ENCHANTMENTS": ["MEND_803e", "MEND_800e"],
     "RECRUIT_HEALTH_ENCHANTMENTS": ["MEND_803e", "MEND_801e"],
     "RECRUIT_BUFF_COUNTER_CARDS": ["MEND_800", "MEND_801", "MEND_803"],
+    "PROTOSS_DISCOUNT_ENCHANTMENTS": ["SC_755e"],
+    "PROTOSS_DOUBLE_DISCOUNT_CREATORS": ["SC_754"],
+    "PROTOSS_COUNTER_CARDS": ["SC_752", "SC_753", "SC_754", "SC_756", "SC_758", "SC_762", "SC_763", "SC_764", "SC_765", "SC_783"],
+    "ASHALON_ENCHANTMENTS": ["TLC_229t14e"],
+    "LEYLINE_COST_ENCHANTMENTS": ["MEND_501t2e"],
+    "LEYLINE_COUNTER_CARDS": ["MEND_500", "MEND_501", "MEND_502", "MEND_503", "MEND_504", "MEND_505", "MEND_506"],
     "ABYSSAL_COUNTER_CARDS": [
       "TSC_924",
       "TSC_955",
@@ -567,6 +573,8 @@
     "CTHUN_ABILITY2_USED": "cthunAbilities",
     "CTHUN_ABILITY3_USED": "cthunAbilities",
     "CTHUN_ABILITY4_USED": "cthunAbilities",
-    "AMOUNT_HEALED_THIS_GAME": "healed"
+    "AMOUNT_HEALED_THIS_GAME": "healed",
+    "LEYLINE_EXTRA_TRIGGER": "leylineTrigger",
+    "ASTEROID_EXTRA_DAMAGE": "asteroid"
   }
 }

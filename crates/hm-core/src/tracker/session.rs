@@ -609,8 +609,8 @@ pub struct ConstructedSession {
     pub golakka_buff: IndexMap<i64, i64>,
     /// 基尔加丹的传送门（`GDB_145e`）的 `TAG_SCRIPT_DATA_NUM_2`，按控制者记最近一次的值（`card-support-questions.md` Q17）。
     pub kiljaeden_buff: IndexMap<i64, i64>,
-    /// 按附魔进场计的计数器（星界自动机、青玉展品、白银之手新兵增益，`card-support-questions.md` Q17）：附魔实体 → （控制者，卡号），
-    /// 同一实体只记一次。
+    /// 按附魔进场计的计数器（星界自动机、青玉展品、白银之手新兵增益、魔网减费，`card-support-questions.md` Q17）：
+    /// 附魔实体 → （控制者，卡号），同一实体只记一次。
     pub counter_enchants: IndexMap<i64, (i64, String)>,
     /// `card-support-questions.md` Q8：本局出现过 `HAS_BEEN_REBORN=1` 的随从（开局后），实体 → （控制者，卡号）。
     /// 只发正值；变形或进 `SETASIDE` / `REMOVEDFROMGAME` 时清掉，墓地仍算。
@@ -627,6 +627,11 @@ pub struct ConstructedSession {
     pub launchpad_owner: IndexMap<i64, i64>,
     /// 本局已发射的星舰（吉姆·雷诺 / 雷神）。1 → 0 当时挂着的部件一并记下；重连快照要带走。
     pub starships_launched: Vec<StarshipLaunch>,
+    /// 灵能之力（`SC_755e`）：附魔实体 → （控制者，减几费）；阿塔尼斯给的减 2，其余减 1（`card-support-questions.md` Q17）。
+    pub protoss_discounts: IndexMap<i64, (i64, i64)>,
+    /// 阿沙隆的完美异变（`TLC_229t14e`）：附魔实体 → （控制者，[`TAG_SCRIPT_DATA_NUM_1`, `TAG_SCRIPT_DATA_NUM_2`]），
+    /// 两格各是一次进化的卡牌 dbfId，0 是还没有（`card-support-questions.md` Q17）。
+    pub ashalon_adapts: IndexMap<i64, (i64, [i64; 2])>,
     /// 每局一次账本（U-8）：只在确定用掉时置位，按打出 / 施放的那一方与同名族记；新局清空，随动作检查点回滚，
     /// 重连时随快照恢复。
     pub(crate) once_per_game: super::once_per_game::OncePerGameLedger,
@@ -724,6 +729,10 @@ pub struct ConstructedSession {
     pub herald: IndexMap<i64, i64>,
     /// 本局恢复的生命值（`AMOUNT_HEALED_THIS_GAME`，按玩家，`card-support-questions.md` Q17）。
     pub amount_healed: IndexMap<i64, i64>,
+    /// 魔网额外触发次数（`LEYLINE_EXTRA_TRIGGER`，按玩家，`card-support-questions.md` Q17）。
+    pub leyline_trigger: IndexMap<i64, i64>,
+    /// 小行星的额外伤害（`ASTEROID_EXTRA_DAMAGE`，按玩家，`card-support-questions.md` Q17）。
+    pub asteroid_damage: IndexMap<i64, i64>,
     /// 克苏恩技能已触发种类（按玩家，位 0–3 对应 `CTHUN_ABILITY1..4_USED`；0 值不清位，F1-01）。
     pub cthun_abilities: IndexMap<i64, i64>,
     /// 拼装随从的两半 dbf（实体 → [`CRAFTABLE_FIRST_HALF_DBID`, `CRAFTABLE_SECOND_HALF_DBID`]，F1-01）。

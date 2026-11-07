@@ -20150,6 +20150,101 @@
       "text": "Battlecry: & Choose an Animal Companion to summon."
     },
     {
+      "id": "MEND_500",
+      "name": "Bursting Leyline",
+      "type": "SPELL",
+      "cost": 4,
+      "cardClass": "MAGE",
+      "mechanics": [
+        "ImmuneToSpellpower"
+      ],
+      "spellSchool": "ARCANE",
+      "rarity": "EPIC",
+      "set": "CATACLYSM",
+      "collectible": true,
+      "text": "Deal ${0} damage to a random enemy minion. Excess damage hits the enemy hero."
+    },
+    {
+      "id": "MEND_501",
+      "name": "Ley Walker",
+      "type": "MINION",
+      "cost": 3,
+      "cardClass": "MAGE",
+      "mechanics": [
+        "BATTLECRY",
+        "DEATHRATTLE"
+      ],
+      "rarity": "EPIC",
+      "set": "CATACLYSM",
+      "collectible": true,
+      "text": "Battlecry: Your Leylines cost (1) less this game. Deathrattle: Get a random Leyline."
+    },
+    {
+      "id": "MEND_501t2e",
+      "name": "Unblock Leyline",
+      "type": "ENCHANTMENT",
+      "cost": 0,
+      "cardClass": "MAGE",
+      "set": "CATACLYSM",
+      "text": "Cost Reduced."
+    },
+    {
+      "id": "MEND_503",
+      "name": "Surge Needle",
+      "type": "MINION",
+      "cost": 4,
+      "cardClass": "MAGE",
+      "mechanics": [
+        "BATTLECRY"
+      ],
+      "rarity": "RARE",
+      "set": "CATACLYSM",
+      "collectible": true,
+      "text": "Battlecry: Your Leylines trigger an additional time this game."
+    },
+    {
+      "id": "MEND_504",
+      "name": "Leyline Nexus",
+      "type": "SPELL",
+      "cost": 2,
+      "cardClass": "MAGE",
+      "spellSchool": "ARCANE",
+      "rarity": "COMMON",
+      "set": "CATACLYSM",
+      "collectible": true,
+      "text": "Draw a card. It costs ({0}) less."
+    },
+    {
+      "id": "MEND_505",
+      "name": "The Arcanomicon",
+      "type": "SPELL",
+      "cost": 6,
+      "cardClass": "MAGE",
+      "spellSchool": "ARCANE",
+      "rarity": "LEGENDARY",
+      "set": "CATACLYSM",
+      "collectible": true,
+      "text": "Get all 3 Leylines. Choose an upgrade for your Leylines."
+    },
+    {
+      "id": "MEND_506",
+      "name": "Mystic Runesaber",
+      "type": "MINION",
+      "cost": 2,
+      "cardClass": "MAGE",
+      "mechanics": [
+        "BATTLECRY",
+        "ELUSIVE"
+      ],
+      "races": [
+        "BEAST"
+      ],
+      "rarity": "COMMON",
+      "set": "CATACLYSM",
+      "collectible": true,
+      "text": "Elusive Battlecry: Increase the effects of your Leylines by 1 this game."
+    },
+    {
       "id": "MEND_800",
       "name": "Brash Battlemaster",
       "type": "MINION",
@@ -24385,6 +24480,15 @@
       "text": "Your next Protoss card this turn costs (2) less."
     },
     {
+      "id": "SC_755e",
+      "name": "Psionic Power",
+      "type": "ENCHANTMENT",
+      "cost": 0,
+      "cardClass": "NEUTRAL",
+      "set": "SPACE",
+      "text": "Your Protoss minions cost (1) less this game."
+    },
+    {
       "id": "SC_755e2",
       "name": "Psionic Matrix",
       "type": "ENCHANTMENT",
@@ -26570,6 +26674,18 @@
       "set": "THE_LOST_CITY",
       "collectible": true,
       "text": "Deathrattle: Draw a spell. Kindred: & Summon a copy of this."
+    },
+    {
+      "id": "TLC_229t14e",
+      "name": "Perfect Evolution",
+      "type": "ENCHANTMENT",
+      "cost": 0,
+      "cardClass": "SHAMAN",
+      "mechanics": [
+        "TRIGGER_VISUAL"
+      ],
+      "set": "THE_LOST_CITY",
+      "text": "For the rest of the game, give minions you play those Adaptations ."
     },
     {
       "id": "TLC_230t",

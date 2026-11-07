@@ -51,10 +51,14 @@ pub enum PlayerCounterTagKind {
     CthunAbilities,
     /// 本局恢复的生命值（`AMOUNT_HEALED_THIS_GAME`，`card-support-questions.md` Q17）。
     Healed,
+    /// 魔网额外触发次数（`LEYLINE_EXTRA_TRIGGER`，`card-support-questions.md` Q17）。
+    LeylineTrigger,
+    /// 小行星的额外伤害（`ASTEROID_EXTRA_DAMAGE`，`card-support-questions.md` Q17）。
+    Asteroid,
 }
 
 /// 与 TS `PLAYER_COUNTER_TAG_KINDS` 同集（外加 B2-21 的 `herald`、F1-01 的 `cthunAbilities`）；未知 kind 丢弃。
-pub const PLAYER_COUNTER_TAG_KINDS: [PlayerCounterTagKind; 21] = {
+pub const PLAYER_COUNTER_TAG_KINDS: [PlayerCounterTagKind; 23] = {
     use PlayerCounterTagKind as K;
     [
         K::Corpses,
@@ -78,6 +82,8 @@ pub const PLAYER_COUNTER_TAG_KINDS: [PlayerCounterTagKind; 21] = {
         K::Herald,
         K::CthunAbilities,
         K::Healed,
+        K::LeylineTrigger,
+        K::Asteroid,
     ]
 };
 
@@ -108,6 +114,8 @@ impl PlayerCounterTagKind {
             K::Herald => "herald",
             K::CthunAbilities => "cthunAbilities",
             K::Healed => "healed",
+            K::LeylineTrigger => "leylineTrigger",
+            K::Asteroid => "asteroid",
         }
     }
 
@@ -614,6 +622,38 @@ impl SpecialCounterTables {
                 HDT_HSJSON,
                 RuleExpect::text("(?i)give your silver hand recruits"),
             );
+            // `card-support-questions.md` Q17 第 5a 批：星灵减费 / 阿沙隆 / 魔网（HDT 同名计数器）
+            push(
+                "PROTOSS_DISCOUNT_ENCHANTMENTS",
+                HDT_HSJSON,
+                RuleExpect::name("(?i)^psionic power$").with_types(&["ENCHANTMENT"]),
+            );
+            push(
+                "PROTOSS_DOUBLE_DISCOUNT_CREATORS",
+                HDT_HSJSON,
+                RuleExpect::name("(?i)^artanis$").with_types(&["HERO"]),
+            );
+            // PROTOSS 是 CardDefs 标签，HSJSON 没有，只能按系列 + 类型核对（同 `PROTOSS_SPELL_IDS`）
+            push(
+                "PROTOSS_COUNTER_CARDS",
+                HDT_HSJSON,
+                RuleExpect::set("SPACE").with_types(&["MINION", "SPELL", "HERO"]),
+            );
+            push(
+                "ASHALON_ENCHANTMENTS",
+                HDT_HSJSON,
+                RuleExpect::name("(?i)^perfect evolution$").with_types(&["ENCHANTMENT"]),
+            );
+            push(
+                "LEYLINE_COST_ENCHANTMENTS",
+                HDT_HSJSON,
+                RuleExpect::name("(?i)^unblock leyline$").with_types(&["ENCHANTMENT"]),
+            );
+            push(
+                "LEYLINE_COUNTER_CARDS",
+                HDT_HSJSON,
+                RuleExpect::name_or_text("(?i)leyline"),
+            );
         }
         // 两张「圣契减费来源」表的 id 是代码常量（不来自 JSON），因此不走上面的闭包。
         out.push(rule_table(
@@ -660,7 +700,7 @@ macro_rules! counter_tables {
         }
 
         /// 全部白名单表名（与 `data/rules/specialCounters.json` 的 `tables` 键同集）。
-        pub const COUNTER_TABLE_NAMES: [&str; 77] = [$($key,)*];
+        pub const COUNTER_TABLE_NAMES: [&str; 83] = [$($key,)*];
     };
 }
 
@@ -822,6 +862,18 @@ counter_tables! {
     recruit_health_enchantments => "RECRUIT_HEALTH_ENCHANTMENTS",
     /// 新兵增益计数的激活牌：莽撞的战场军官、坚定的救援者、砺胆重剑。（`card-support-questions.md` Q17）
     recruit_buff_counter_cards => "RECRUIT_BUFF_COUNTER_CARDS",
+    /// 灵能之力：星灵随从减费的附魔（阿塔尼斯给的减 2，其余减 1）。（`card-support-questions.md` Q17）
+    protoss_discount_enchantments => "PROTOSS_DISCOUNT_ENCHANTMENTS",
+    /// 灵能之力的创建者里减 2 费的：阿塔尼斯（其余来源减 1）。（`card-support-questions.md` Q17）
+    protoss_double_discount_creators => "PROTOSS_DOUBLE_DISCOUNT_CREATORS",
+    /// 星灵减费计数的激活牌：可收藏的星灵随从、光子炮台与阿塔尼斯。（`card-support-questions.md` Q17）
+    protoss_counter_cards => "PROTOSS_COUNTER_CARDS",
+    /// 阿沙隆的完美异变（脚本数值记两次进化的卡牌编号）。（`card-support-questions.md` Q17）
+    ashalon_enchantments => "ASHALON_ENCHANTMENTS",
+    /// 解封魔网：魔网牌减费的附魔，一张减 1。（`card-support-questions.md` Q17）
+    leyline_cost_enchantments => "LEYLINE_COST_ENCHANTMENTS",
+    /// 魔网计数的激活牌：三张魔网与魔网系列随从、魔网地图。（`card-support-questions.md` Q17）
+    leyline_counter_cards => "LEYLINE_COUNTER_CARDS",
 }
 
 /* ────────────────────────────── 纯函数与常量 ────────────────────────────── */

@@ -1,6 +1,16 @@
-# 本轮：第十二轮解析器转发批（r12-parser-spec.md，A1-15）——实体标签 USE_ALTERNATE_CARD_TEXT（955，含 0）、DISPLAY_CARD_ON_MOUSEOVER（1078，只发正值）、
-# TAG_SCRIPT_DATA_ENT_1（4，只发正值）、SHATTERED（4240，只发 1），名字与数值写法都认、定义块里的值收尾补发、战棋不发；
-# 白名单卡牌 BE_036 / MEND_304 的 powerBlockEnd；白名单 prefab 的 subSpellEnd；ZoneBlockCtx 加 play_target_entity / block_source_entity（serde(skip)，不进金标）。
-# power 下的 input.log（含 .gz）没有 BE_036 / MEND_304 的 POWER 块、没有白名单 prefab，USE_ALTERNATE_CARD_TEXT / TAG_SCRIPT_DATA_ENT_1 只出现在战棋真实日志 real-bg-*（战棋不发），SHATTERED 没有样本；
-# 只有 real-arena-underground-2026-09-10 多出 3 行 DISPLAY_CARD_ON_MOUSEOVER 的 entityTag（JAIL_312 定义块 564；EDR_454t 两条连续 TAG_CHANGE 122500），vm.json / records.json 不变。
-raw power/real-arena-underground-2026-09-10/events.jsonl
+# 本轮：Q17 第 5a 批——计数器 id 表追加 protoss、ashalon、leyline、asteroid（星灵减费 / 阿沙隆的进化 / 魔网三段 / 小行星伤害）。
+# counters/vectors.json 只在出厂与净化后的模式表里各多出这 4 键（按 auto 补齐）。
+# power 下只有 real-arena-underground-2026-09-10 的 vm.json 变：对手两次导通 MEND_505t2 共造出 4 件解封魔网 MEND_501t2e
+#（实体 140 / 141 / 148 / 149，各 −1），counters 多出 oppLeylineCost 4 与 oppLeylineSynergy true，counterBadges 末尾多一格
+# 对手魔网徽章“-4”（visible false：对手侧按亮出过才显示）。events.jsonl 不变；SC_755e / TLC_229t14e / GDB_434 金标里无样本。
+counters added:defaultCounterModes.protoss
+counters added:defaultCounterModes.ashalon
+counters added:defaultCounterModes.leyline
+counters added:defaultCounterModes.asteroid
+counters added:sanitizeCounterModes[*].out.protoss
+counters added:sanitizeCounterModes[*].out.ashalon
+counters added:sanitizeCounterModes[*].out.leyline
+counters added:sanitizeCounterModes[*].out.asteroid
+added:counters.oppLeylineCost
+added:counters.oppLeylineSynergy
+added:counterBadges[*]

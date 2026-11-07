@@ -34,7 +34,8 @@ contract! {
     }
 }
 
-/// 专用计数器 id（`src/shared/counters.ts` 的 `SPECIAL_COUNTER_IDS`，57 项）。
+/// 专用计数器 id（源自 `src/shared/counters.ts` 的 `SPECIAL_COUNTER_IDS`；全集见 [`SPECIAL_COUNTER_IDS`]，
+/// 条目数以该数组为准，不在注释里另记）。
 ///
 /// TS 侧由 `as const` 数组推导联合类型；Rust 侧写成枚举，[`SPECIAL_COUNTER_IDS`]
 /// 保持与 TS 同序，`counters.test` 的「键集 = 数组」在 Rust 侧由本模块的用例对应。
@@ -144,10 +145,18 @@ pub enum SpecialCounterId {
     JadeDisplay,
     /// 白银之手新兵本局获得的攻击力 / 生命值（HDT `SilverHandRecruitBuffCounter`，`card-support-questions.md` Q17）
     RecruitBuff,
+    /// 星灵随从累计减费（HDT `ProtossMinionCostReductionCounter`，`card-support-questions.md` Q17）
+    Protoss,
+    /// 阿沙隆的完美异变记下的进化（HDT `AshalonRidgeGuardianCounter`，`card-support-questions.md` Q17）
+    Ashalon,
+    /// 魔网：减费、效果加成、额外触发（HDT 三个魔网计数器合一，`card-support-questions.md` Q17）
+    Leyline,
+    /// 小行星的额外伤害（HDT `AsteroidExtraDamageCounter`，`card-support-questions.md` Q17）
+    Asteroid,
 }
 
 /// 与 TS `SPECIAL_COUNTER_IDS` 同序同集。
-pub const SPECIAL_COUNTER_IDS: [SpecialCounterId; 78] = {
+pub const SPECIAL_COUNTER_IDS: [SpecialCounterId; 82] = {
     use SpecialCounterId as C;
     [
         C::Fatigue,
@@ -228,6 +237,10 @@ pub const SPECIAL_COUNTER_IDS: [SpecialCounterId; 78] = {
         C::Automaton,
         C::JadeDisplay,
         C::RecruitBuff,
+        C::Protoss,
+        C::Ashalon,
+        C::Leyline,
+        C::Asteroid,
     ]
 };
 
@@ -235,7 +248,7 @@ pub const SPECIAL_COUNTER_IDS: [SpecialCounterId; 78] = {
 ///（规格 §2.1：`Record` → `IndexMap`），顺序与 [`SPECIAL_COUNTER_IDS`] 一致。
 pub type CounterModes = IndexMap<SpecialCounterId, CounterSideModes>;
 
-/// TS `defaultCounterModes()`：全部 57 项双方都是 `auto`。
+/// TS `defaultCounterModes()`：[`SPECIAL_COUNTER_IDS`] 全部条目双方都是 `auto`。
 #[must_use]
 pub fn default_counter_modes() -> CounterModes {
     SPECIAL_COUNTER_IDS

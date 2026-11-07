@@ -244,6 +244,10 @@ pub enum PlayerCounterTagKind {
     CthunAbilities,
     /// 本局恢复的生命值（`AMOUNT_HEALED_THIS_GAME`，`card-support-questions.md` Q17）。
     Healed,
+    /// 魔网额外触发次数（`LEYLINE_EXTRA_TRIGGER`，`card-support-questions.md` Q17）。
+    LeylineTrigger,
+    /// 小行星的额外伤害（`ASTEROID_EXTRA_DAMAGE`，`card-support-questions.md` Q17）。
+    Asteroid,
 }
 
 /// `hs/specialCounters.ts` 里 43 张 `counterTable(...)` 表 + 两张 token 表的名字。
@@ -329,6 +333,12 @@ pub enum CounterTable {
     RecruitAttackEnchantments,
     RecruitHealthEnchantments,
     RecruitBuffCounterCards,
+    ProtossDiscountEnchantments,
+    ProtossDoubleDiscountCreators,
+    ProtossCounterCards,
+    AshalonEnchantments,
+    LeylineCostEnchantments,
+    LeylineCounterCards,
 }
 
 impl CounterTable {
@@ -417,12 +427,18 @@ impl CounterTable {
             T::RecruitAttackEnchantments => "RECRUIT_ATTACK_ENCHANTMENTS",
             T::RecruitHealthEnchantments => "RECRUIT_HEALTH_ENCHANTMENTS",
             T::RecruitBuffCounterCards => "RECRUIT_BUFF_COUNTER_CARDS",
+            T::ProtossDiscountEnchantments => "PROTOSS_DISCOUNT_ENCHANTMENTS",
+            T::ProtossDoubleDiscountCreators => "PROTOSS_DOUBLE_DISCOUNT_CREATORS",
+            T::ProtossCounterCards => "PROTOSS_COUNTER_CARDS",
+            T::AshalonEnchantments => "ASHALON_ENCHANTMENTS",
+            T::LeylineCostEnchantments => "LEYLINE_COST_ENCHANTMENTS",
+            T::LeylineCounterCards => "LEYLINE_COUNTER_CARDS",
         }
     }
 }
 
 /// 全部 [`CounterTable`]，顺序与 `COUNTER_TABLE_NAMES` 一致。
-pub const COUNTER_TABLES_ALL: [CounterTable; 77] = {
+pub const COUNTER_TABLES_ALL: [CounterTable; 83] = {
     use CounterTable as T;
     [
         T::DragonCounterCards,
@@ -502,6 +518,12 @@ pub const COUNTER_TABLES_ALL: [CounterTable; 77] = {
         T::RecruitAttackEnchantments,
         T::RecruitHealthEnchantments,
         T::RecruitBuffCounterCards,
+        T::ProtossDiscountEnchantments,
+        T::ProtossDoubleDiscountCreators,
+        T::ProtossCounterCards,
+        T::AshalonEnchantments,
+        T::LeylineCostEnchantments,
+        T::LeylineCounterCards,
     ]
 };
 

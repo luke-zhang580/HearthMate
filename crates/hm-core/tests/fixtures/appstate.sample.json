@@ -331,6 +331,22 @@
       "recruitBuff": {
         "mine": "auto",
         "opp": "auto"
+      },
+      "protoss": {
+        "mine": "auto",
+        "opp": "auto"
+      },
+      "ashalon": {
+        "mine": "auto",
+        "opp": "auto"
+      },
+      "leyline": {
+        "mine": "auto",
+        "opp": "auto"
+      },
+      "asteroid": {
+        "mine": "auto",
+        "opp": "auto"
       }
     },
     "showGrave": true,
@@ -2250,7 +2266,29 @@
     "myRecruitBuffHp": 285,
     "oppRecruitBuffHp": 286,
     "myRecruitBuffSynergy": false,
-    "oppRecruitBuffSynergy": true
+    "oppRecruitBuffSynergy": true,
+    "myProtoss": 289,
+    "oppProtoss": 290,
+    "myProtossSynergy": false,
+    "oppProtossSynergy": true,
+    "myAshalon": [
+      "MURLOC",
+      "BEAST"
+    ],
+    "oppAshalon": [
+      "MURLOC",
+      "BEAST"
+    ],
+    "myLeylineCost": 293,
+    "oppLeylineCost": 294,
+    "myLeylineEffect": 295,
+    "oppLeylineEffect": 296,
+    "myLeylineTrigger": 297,
+    "oppLeylineTrigger": 298,
+    "myLeylineSynergy": false,
+    "oppLeylineSynergy": true,
+    "myAsteroid": 301,
+    "oppAsteroid": 302
   },
   "effects": {
     "mine": [

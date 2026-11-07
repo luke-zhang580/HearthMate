@@ -564,10 +564,11 @@ mod tests {
         assert_eq!(table_len("DECK_LIST_RULES"), Some(2));
         assert_eq!(table_len("DECK_CONDITION_RULES"), Some(44));
         // `card-support-questions.md` Q17：第 1 批全场阵亡、鲜血符文两张激活牌表（52 → 54），第 2 批 7 张（54 → 61），
-        // 第 3 批 8 张（61 → 69），第 4 批 8 张（69 → 77）
-        assert_eq!(rules.special_counters().tables().len(), 77);
-        // `card-support-questions.md` Q17 第 4 批：治疗量 `AMOUNT_HEALED_THIS_GAME`（23 → 24）
-        assert_eq!(rules.special_counters().player_counter_tags().len(), 24);
+        // 第 3 批 8 张（61 → 69），第 4 批 8 张（69 → 77），第 5a 批 6 张（77 → 83）
+        assert_eq!(rules.special_counters().tables().len(), 83);
+        // `card-support-questions.md` Q17 第 4 批：治疗量 `AMOUNT_HEALED_THIS_GAME`（23 → 24）；
+        // 第 5a 批：魔网额外触发、小行星额外伤害（24 → 26）
+        assert_eq!(rules.special_counters().player_counter_tags().len(), 26);
         assert_eq!(rules.deck_model().sideboards().len(), 4);
         assert_eq!(rules.deck_model().taint_on_play().len(), 6);
         assert_eq!(rules.deck_model().consumed_at_start().len(), 1);

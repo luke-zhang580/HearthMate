@@ -104,6 +104,10 @@ impl SpecialCounterId {
             C::Automaton => "automaton",
             C::JadeDisplay => "jadeDisplay",
             C::RecruitBuff => "recruitBuff",
+            C::Protoss => "protoss",
+            C::Ashalon => "ashalon",
+            C::Leyline => "leyline",
+            C::Asteroid => "asteroid",
         }
     }
 

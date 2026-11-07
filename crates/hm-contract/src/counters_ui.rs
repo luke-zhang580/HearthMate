@@ -171,7 +171,11 @@ pub fn counter_section(id: SpecialCounterId) -> CounterSection {
         | C::Kiljaeden
         | C::Automaton
         | C::JadeDisplay
-        | C::RecruitBuff => S::Card,
+        | C::RecruitBuff
+        | C::Protoss
+        | C::Ashalon
+        | C::Leyline
+        | C::Asteroid => S::Card,
     }
 }
 
@@ -569,8 +573,8 @@ mod tests {
             totals,
             // F1-01：克苏恩技能、恩佐斯亡语召唤、亚煞极法力归卡牌节；Q17：全场阵亡、大法术、友方攻击、对角色施法、治疗量归对局节，
             // 野兽进场归部落节，鲜血符文、虚空灵魂、被绑的大法师、伊森德雷、巨像、死亡之翼减费、葛拉卡、基尔加丹、
-            // 星界自动机、青玉展品、新兵增益归卡牌节。
-            vec![3, 22, 7, 12, 34],
+            // 星界自动机、青玉展品、新兵增益、星灵减费、阿沙隆、魔网、小行星归卡牌节。
+            vec![3, 22, 7, 12, 38],
             "与 TS SPECIAL_COUNTER_TONE 逐节条数一致"
         );
         // 节内行序 = SPECIAL_COUNTER_IDS 的顺序（TS 逐个 append 进所属小节）
@@ -636,7 +640,7 @@ mod tests {
         assert_eq!(table.changed, 2);
         assert_eq!(
             table.note,
-            UiText::plural("settings.counterChanged", 2, [("rest", UiText::raw("76"))])
+            UiText::plural("settings.counterChanged", 2, [("rest", UiText::raw("80"))])
         );
     }
 

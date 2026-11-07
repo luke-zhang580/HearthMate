@@ -1608,6 +1608,43 @@ contract! {
         pub my_recruit_buff_synergy: Option<bool>,
         #[serde(default, skip_serializing_if = "Option::is_none")]
         pub opp_recruit_buff_synergy: Option<bool>,
+        /// 星灵随从累计减费，按附魔 `SC_755e` 进场计，阿塔尼斯给的记 2（没有时缺省，Q17）。
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        pub my_protoss: Option<i64>,
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        pub opp_protoss: Option<i64>,
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        pub my_protoss_synergy: Option<bool>,
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        pub opp_protoss_synergy: Option<bool>,
+        /// 阿沙隆的完美异变 `TLC_229t14e` 记下的进化，本地化卡名（没有时缺省，Q17）。
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        pub my_ashalon: Option<Vec<String>>,
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        pub opp_ashalon: Option<Vec<String>>,
+        /// 魔网：减费（解封魔网附魔 `MEND_501t2e` 张数）、效果加成（`LEYLINE_EFFECT_INCREASE`）、
+        /// 额外触发（`LEYLINE_EXTRA_TRIGGER`），没有时缺省（Q17）。
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        pub my_leyline_cost: Option<i64>,
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        pub opp_leyline_cost: Option<i64>,
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        pub my_leyline_effect: Option<i64>,
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        pub opp_leyline_effect: Option<i64>,
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        pub my_leyline_trigger: Option<i64>,
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        pub opp_leyline_trigger: Option<i64>,
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        pub my_leyline_synergy: Option<bool>,
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        pub opp_leyline_synergy: Option<bool>,
+        /// 小行星的额外伤害，取 `ASTEROID_EXTRA_DAMAGE`（没有时缺省，Q17）。
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        pub my_asteroid: Option<i64>,
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        pub opp_asteroid: Option<i64>,
     }
 }
 

@@ -694,9 +694,10 @@ mod tests {
             jade_golem: _, invoke_count: _, cthun_atk_buff: _, cthun_hp_buff: _, cthun_eye: _,
             cthun_body: _, cthun_maw: _, cthun_heart: _, script_data_num1: _,
             script_data_num2: _, script_data_num6: _, abyssal_curse_latest: _, deathwing_discounts: _, golakka_buff: _,
-            kiljaeden_buff: _, counter_enchants: _, has_been_reborn: _, nightmare_bonus: _,
+            kiljaeden_buff: _, counter_enchants: _, protoss_discounts: _, ashalon_adapts: _, has_been_reborn: _, nightmare_bonus: _,
             parent_card: _, launchpad: _, launchpad_owner: _, imbue: _, starship_discount: _, titan_used1: _, titan_used2: _,
-            titan_used3: _, titan_used4: _, herald: _, amount_healed: _, cthun_abilities: _, assembled: _, forged_entities: _, turns_in_hand: _, ench_parent: _,
+            titan_used3: _, titan_used4: _, herald: _, amount_healed: _, leyline_trigger: _, asteroid_damage: _,
+            cthun_abilities: _, assembled: _, forged_entities: _, turns_in_hand: _, ench_parent: _,
             ench_cards: _, effects: _, quest_tag_cache: _, secret_classes: _, secret_locked: _,
             fatigue: _,
             // ── 不进快照：按回合滚动的临时量（重连落在某个回合中间，回合边界会重置它们）──

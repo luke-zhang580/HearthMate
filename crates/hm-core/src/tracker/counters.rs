@@ -847,8 +847,48 @@ impl Tracker {
             opp_recruit_buff_hp: non_zero(
                 self.counter_enchant_count(T::RecruitHealthEnchantments, false),
             ),
+            my_protoss: non_zero(self.protoss_discount(true)),
+            opp_protoss: non_zero(self.protoss_discount(false)),
+            my_ashalon: self.ashalon_adapt_names(true),
+            opp_ashalon: self.ashalon_adapt_names(false),
+            my_leyline_cost: non_zero(self.counter_enchant_count(T::LeylineCostEnchantments, true)),
+            opp_leyline_cost: non_zero(
+                self.counter_enchant_count(T::LeylineCostEnchantments, false),
+            ),
+            my_leyline_effect: non_zero(my_of(&cs.leyline_effect_increase)),
+            opp_leyline_effect: non_zero(opp_of(&cs.leyline_effect_increase)),
+            my_leyline_trigger: non_zero(my_of(&cs.leyline_trigger)),
+            opp_leyline_trigger: non_zero(opp_of(&cs.leyline_trigger)),
+            my_asteroid: non_zero(my_of(&cs.asteroid_damage)),
+            opp_asteroid: non_zero(opp_of(&cs.asteroid_damage)),
             ..CountersVM::default()
         }
+    }
+
+    /// 星灵随从累计减费（`card-support-questions.md` Q17，HDT `ProtossMinionCostReductionCounter`）：本侧灵能之力之和。
+    fn protoss_discount(&self, mine: bool) -> i64 {
+        let me = self.cs.my_player_id;
+        self.cs
+            .protoss_discounts
+            .values()
+            .filter(|(controller, _)| (*controller == me) == mine)
+            .fold(0_i64, |sum, (_, n)| sum.saturating_add(*n))
+    }
+
+    /// 阿沙隆的完美异变记下的进化（`card-support-questions.md` Q17，HDT `AshalonRidgeGuardianCounter`）：本侧各附魔两格里的
+    /// 卡牌 dbfId 按先后转成卡名；一格也没有时为 `None`，卡库查不到的编号跳过。
+    fn ashalon_adapt_names(&self, mine: bool) -> Option<Vec<String>> {
+        let me = self.cs.my_player_id;
+        let names: Vec<String> = self
+            .cs
+            .ashalon_adapts
+            .values()
+            .filter(|(controller, _)| (*controller == me) == mine)
+            .flat_map(|(_, slots)| slots.iter().copied())
+            .filter(|dbf| *dbf > 0)
+            .filter_map(|dbf| self.cards.get_by_dbf(dbf).map(|c| c.name.clone()))
+            .collect();
+        (!names.is_empty()).then_some(names)
     }
 
     /// 死亡之翼减费（`card-support-questions.md` Q17，HDT `DeathwingDiscount`）：本侧奥卓克希昂附魔记的减费之和。
@@ -1260,6 +1300,10 @@ impl Tracker {
         vm.opp_jade_display_synergy = only_true(touches(&opp_ids, T::JadeDisplayCounterCards));
         vm.my_recruit_buff_synergy = only_true(touches(&my_ids, T::RecruitBuffCounterCards));
         vm.opp_recruit_buff_synergy = only_true(touches(&opp_ids, T::RecruitBuffCounterCards));
+        vm.my_protoss_synergy = only_true(touches(&my_ids, T::ProtossCounterCards));
+        vm.opp_protoss_synergy = only_true(touches(&opp_ids, T::ProtossCounterCards));
+        vm.my_leyline_synergy = only_true(touches(&my_ids, T::LeylineCounterCards));
+        vm.opp_leyline_synergy = only_true(touches(&opp_ids, T::LeylineCounterCards));
 
         (my_ceaseless, opp_ceaseless)
     }
@@ -1326,8 +1370,11 @@ fn counters_all_zero(vm: &CountersVM) -> bool {
             my_beasts_summoned opp_beasts_summoned my_golakka opp_golakka my_kiljaeden
             opp_kiljaeden my_target_spells opp_target_spells my_healed opp_healed my_automaton
             opp_automaton my_jade_display opp_jade_display my_recruit_buff_atk opp_recruit_buff_atk
-            my_recruit_buff_hp opp_recruit_buff_hp;
-        optional_lists: my_kindred_races opp_kindred_races my_kindred_schools opp_kindred_schools;
+            my_recruit_buff_hp opp_recruit_buff_hp my_protoss opp_protoss my_leyline_cost
+            opp_leyline_cost my_leyline_effect opp_leyline_effect my_leyline_trigger
+            opp_leyline_trigger my_asteroid opp_asteroid;
+        optional_lists: my_kindred_races opp_kindred_races my_kindred_schools opp_kindred_schools
+            my_ashalon opp_ashalon;
         flags:
             my_secrets_triggered_synergy opp_secrets_triggered_synergy my_secrets_synergy
             opp_secrets_synergy my_holy_synergy opp_holy_synergy my_spells_played_synergy
@@ -1366,7 +1413,8 @@ fn counters_all_zero(vm: &CountersVM) -> bool {
             my_golakka_synergy opp_golakka_synergy my_kiljaeden_synergy opp_kiljaeden_synergy
             my_target_spells_synergy opp_target_spells_synergy my_healed_synergy opp_healed_synergy
             my_automaton_synergy opp_automaton_synergy my_jade_display_synergy
-            opp_jade_display_synergy my_recruit_buff_synergy opp_recruit_buff_synergy;
+            opp_jade_display_synergy my_recruit_buff_synergy opp_recruit_buff_synergy
+            my_protoss_synergy opp_protoss_synergy my_leyline_synergy opp_leyline_synergy;
     }
 }
 

@@ -1721,6 +1721,8 @@ impl Tracker {
                 PlayerCounterTagKind::Herald => &mut self.cs.herald,
                 PlayerCounterTagKind::CthunAbilities => &mut self.cs.cthun_abilities,
                 PlayerCounterTagKind::Healed => &mut self.cs.amount_healed,
+                PlayerCounterTagKind::LeylineTrigger => &mut self.cs.leyline_trigger,
+                PlayerCounterTagKind::Asteroid => &mut self.cs.asteroid_damage,
             };
             if !self.bg.bg_mode && field == PlayerCounterTagKind::Corpses && value < 0 {
                 slot.shift_remove(&player_id);
@@ -1990,7 +1992,7 @@ impl Tracker {
     }
 
     /// 计数器里按 `TAG_SCRIPT_DATA_NUM_1` / `NUM_2` 记的卡（`card-support-questions.md` Q17）：死亡之翼减费按附魔实体记、取本侧之和，
-    /// 潜入葛拉卡与基尔加丹的传送门按控制者记最近一次的值。事件上没有身份时取已知身份。
+    /// 潜入葛拉卡与基尔加丹的传送门按控制者记最近一次的值，阿沙隆的完美异变按附魔实体记两格进化。事件上没有身份时取已知身份。
     fn note_script_data_counters(&mut self, ev: &TagEv<'_>) {
         use super::rules_api::CounterTable as T;
         if self.bg.bg_mode || ev.controller <= 0 || ev.value < 0 {
@@ -2005,6 +2007,17 @@ impl Tracker {
             return;
         }
         let has = |table| self.rules.counter_table_contains(table, &card_id);
+        if has(T::AshalonEnchantments) {
+            let slot = usize::from(ev.tag != "TAG_SCRIPT_DATA_NUM_1");
+            let adapts = self
+                .cs
+                .ashalon_adapts
+                .entry(ev.entity_id)
+                .or_insert((ev.controller, [0, 0]));
+            adapts.0 = ev.controller;
+            adapts.1[slot] = ev.value;
+            return;
+        }
         if ev.tag == "TAG_SCRIPT_DATA_NUM_1" {
             let (deathwing, golakka) = (has(T::DeathwingDiscountEnchantments), has(T::GolakkaIds));
             if deathwing && ev.value > 0 {
@@ -2022,7 +2035,7 @@ impl Tracker {
         }
     }
 
-    /// 计数器里按附魔进场记的卡（`card-support-questions.md` Q17）：星界自动机、青玉展品、白银之手新兵增益。同一附魔实体只记一次
+    /// 计数器里按附魔进场记的卡（`card-support-questions.md` Q17）：星界自动机、青玉展品、白银之手新兵增益、魔网减费。同一附魔实体只记一次
     ///（定义与改挂都会再报 `ATTACHED`），事件上没有身份时取已知身份。
     fn note_counter_enchant(&mut self, entity_id: i64, card_id: &str, controller: i64) {
         use super::rules_api::CounterTable as T;
@@ -2039,6 +2052,7 @@ impl Tracker {
             T::JadeDisplayEnchantments,
             T::RecruitAttackEnchantments,
             T::RecruitHealthEnchantments,
+            T::LeylineCostEnchantments,
         ]
         .into_iter()
         .any(|table| self.rules.counter_table_contains(table, &card_id));
@@ -2205,6 +2219,40 @@ impl Tracker {
         }
     }
 
+    /// 灵能之力（`SC_755e`）进场（`card-support-questions.md` Q17）：同一附魔实体只记一次；创建者在
+    /// `PROTOSS_DOUBLE_DISCOUNT_CREATORS`（阿塔尼斯）里的减 2，其余减 1。`ATTACHED` 不带创建者，所以挂在区移动与揭示上。
+    fn note_protoss_discount(
+        &mut self,
+        entity_id: i64,
+        card_id: &str,
+        controller: i64,
+        creator_card_id: Option<&str>,
+        creator_dbf_id: Option<i64>,
+    ) {
+        use super::rules_api::CounterTable as T;
+        if self.bg.bg_mode
+            || controller <= 0
+            || self.cs.protoss_discounts.contains_key(&entity_id)
+            || !self
+                .rules
+                .counter_table_contains(T::ProtossDiscountEnchantments, card_id)
+        {
+            return;
+        }
+        let creator = creator_card_id.map(str::to_owned).or_else(|| {
+            creator_dbf_id
+                .and_then(|dbf| self.cards.get_by_dbf(dbf))
+                .map(|c| c.id.clone())
+        });
+        let double = creator.is_some_and(|id| {
+            self.rules
+                .counter_table_contains(T::ProtossDoubleDiscountCreators, &id)
+        });
+        self.cs
+            .protoss_discounts
+            .insert(entity_id, (controller, if double { 2 } else { 1 }));
+    }
+
     /// TS `onCounts`。
     pub fn on_counts(&mut self, hand: &IndexMap<String, i64>, deck: &IndexMap<String, i64>) {
         let my = self.cs.my_player_id;
@@ -2288,6 +2336,13 @@ impl Tracker {
                 .insert(entity_id, card_id.to_string());
         }
         if zone == "PLAY" && !card_id.is_empty() {
+            self.note_protoss_discount(
+                entity_id,
+                card_id,
+                controller,
+                creator_card_id,
+                creator_dbf_id,
+            );
             let card_type = self.card_type_exact(card_id);
             let existing_seq = self.cs.minions_in_play.get(&entity_id).map(|m| m.seq);
             match card_type.as_deref() {
@@ -3984,6 +4039,13 @@ impl Tracker {
         }
         // 入场：按附魔实体确认玩家效果；打出来源卡本身并不代表条件已满足。
         if ev.to == "PLAY" {
+            self.note_protoss_discount(
+                ev.entity_id,
+                ev.card_id,
+                ev.controller,
+                ev.creator_card_id,
+                ev.creator_dbf_id,
+            );
             if let Some(kind) = self.play_effect_kind(ev.card_id) {
                 self.cs.effects.insert(
                     ev.entity_id,
