@@ -55,12 +55,11 @@ const CONSTRUCTED_HOT_ARCHETYPE_LIMIT: usize = 12;
 /// 当前卡组职业再补若干原型。
 const CONSTRUCTED_CLASS_ARCHETYPE_LIMIT: usize = 8;
 
-/// 失败重试间隔：`base × 2^failCount`，封顶 30 分钟。
+/// 失败重试间隔：`base × 2^failCount`，封顶 30 分钟（[`crate::backoff::doubling_ms`]）。
 ///
 /// `fail_count=0` 即首次重试，仍用基础间隔；成功刷新后调用方须归零。
 #[must_use]
 pub fn cloud_retry_backoff_ms(fail_count: i64, base_ms: i64, max_ms: i64) -> i64 {
-    let n = fail_count.max(0);
     let base = if base_ms > 0 {
         base_ms
     } else {
@@ -71,12 +70,12 @@ pub fn cloud_retry_backoff_ms(fail_count: i64, base_ms: i64, max_ms: i64) -> i64
     } else {
         CLOUD_RETRY_MAX_MS
     };
-    // TS 用 f64 的 2**n（溢出成 Infinity 后取 cap）；这里用饱和左移等价表达
-    let delay = base.saturating_mul(
-        1i64.checked_shl(u32::try_from(n).unwrap_or(u32::MAX))
-            .unwrap_or(i64::MAX),
-    );
-    cap.min(delay)
+    // 这里的计数从 0 起（首次重试为 0），共用实现的失败次数从 1 起
+    let failures = u32::try_from(fail_count.max(0))
+        .unwrap_or(u32::MAX)
+        .saturating_add(1);
+    let delay = crate::backoff::doubling_ms(base.unsigned_abs(), failures, cap.unsigned_abs());
+    i64::try_from(delay).unwrap_or(cap)
 }
 
 /// 启动首刷延迟：有磁盘缓存则等到 TTL 到期。
@@ -1728,6 +1727,46 @@ mod tests {
             60_000,
             "非法参数回落默认值"
         );
+    }
+
+    /// 收拢到 `crate::backoff` 之前的公式（照原样抄在这里）逐次对拍，含参数非正时的回落；`next_delay_ms` 传计数本身、
+    /// `retry_delay_ms` 传计数减一，都落在这个范围里。唯一不同在 `fail_count == 63`：旧式 `1i64 << 63` 溢到符号位，
+    /// 算出负的等待（云统计循环把它夹成 1 s，等于立即重试），现在照常封顶。
+    #[test]
+    fn retry_backoff_agrees_with_the_former_formula() {
+        let former = |fail_count: i64, base_ms: i64, max_ms: i64| {
+            let n = fail_count.max(0);
+            let base = if base_ms > 0 {
+                base_ms
+            } else {
+                CLOUD_STATS_RETRY_MS
+            };
+            let cap = if max_ms > 0 {
+                max_ms
+            } else {
+                CLOUD_RETRY_MAX_MS
+            };
+            let delay = base.saturating_mul(
+                1i64.checked_shl(u32::try_from(n).unwrap_or(u32::MAX))
+                    .unwrap_or(i64::MAX),
+            );
+            cap.min(delay)
+        };
+        for (base, max) in [(CLOUD_STATS_RETRY_MS, CLOUD_RETRY_MAX_MS), (0, 0), (-5, -1)] {
+            for fail_count in (-3..=200).chain([i64::MAX, i64::MIN]) {
+                let now = cloud_retry_backoff_ms(fail_count, base, max);
+                if fail_count == 63 {
+                    assert!(former(fail_count, base, max) < 0);
+                    assert_eq!(now, CLOUD_RETRY_MAX_MS, "base={base} max={max}");
+                } else {
+                    assert_eq!(
+                        now,
+                        former(fail_count, base, max),
+                        "fail_count={fail_count} base={base} max={max}"
+                    );
+                }
+            }
+        }
     }
 
     #[test]

@@ -68,9 +68,9 @@ pub const HEADER_READ_TIMEOUT: Duration = Duration::from_secs(10);
 pub const CONNECTION_TIMEOUT: Duration = Duration::from_secs(15);
 /// 并发连接上限（Node 的 `server.maxConnections`）。
 pub const MAX_CONNECTIONS: usize = 32;
-/// accept 持续失败（句柄耗尽等）时的退避下限与上限：从下限起每次翻倍，到上限为止。
-const ACCEPT_BACKOFF_MIN: Duration = Duration::from_millis(100);
-const ACCEPT_BACKOFF_MAX: Duration = Duration::from_secs(1);
+/// accept 持续失败（句柄耗尽等）时的退避起点与上限（毫秒）：从起点起每连败一次翻倍，到上限为止。
+const ACCEPT_BACKOFF_MIN_MS: u64 = 100;
+const ACCEPT_BACKOFF_MAX_MS: u64 = 1_000;
 /// accept 连续失败时日志的节流窗口：首条照记，之后每个窗口最多一条摘要。
 const ACCEPT_ERROR_LOG_WINDOW: Duration = Duration::from_secs(60);
 
@@ -937,20 +937,24 @@ fn listen_error_vm(port: u16, source: &std::io::Error) -> HttpOverlayErrorVM {
     }
 }
 
-/// accept 失败后等多久再接：对端在握手途中断开这类连接级错误只影响那一条，立即重试（`None`）；其他错误
-/// （句柄耗尽等）多半会持续，立即重试就是空转，从 [`ACCEPT_BACKOFF_MIN`] 起翻倍退避到 [`ACCEPT_BACKOFF_MAX`]。
-/// `previous` 是上一次失败后的等待（之后接成功过则为 `None`）。
-fn accept_backoff(kind: std::io::ErrorKind, previous: Option<Duration>) -> Option<Duration> {
+/// accept 失败后等多久再接：对端在握手途中断开这类连接级错误只影响那一条，立即重试（`None`）并把连败次数清零；
+/// 其他错误（句柄耗尽等）多半会持续，立即重试就是空转，按连败次数从 [`ACCEPT_BACKOFF_MIN_MS`] 起翻倍退避到
+/// [`ACCEPT_BACKOFF_MAX_MS`]。`failures` 是此前的连败次数（接成功过就清零）。
+fn accept_backoff(kind: std::io::ErrorKind, failures: &mut u32) -> Option<Duration> {
     use std::io::ErrorKind;
     if matches!(
         kind,
         ErrorKind::ConnectionAborted | ErrorKind::ConnectionReset | ErrorKind::ConnectionRefused
     ) {
+        *failures = 0;
         return None;
     }
-    Some(previous.map_or(ACCEPT_BACKOFF_MIN, |d| {
-        d.saturating_mul(2).min(ACCEPT_BACKOFF_MAX)
-    }))
+    *failures = failures.saturating_add(1);
+    Some(Duration::from_millis(hm_data::backoff::doubling_ms(
+        ACCEPT_BACKOFF_MIN_MS,
+        *failures,
+        ACCEPT_BACKOFF_MAX_MS,
+    )))
 }
 
 /// 这一次 accept 失败要不要落日志（[`AcceptErrorLog::note_error`]）。
@@ -1010,7 +1014,7 @@ impl AcceptErrorLog {
 /// 接受循环：每连接一条 hyper HTTP/1 连接，带头部读取超时与并发上限。
 async fn serve(listener: TcpListener, router: Router, mut shutdown: watch::Receiver<bool>) {
     let limit = Arc::new(Semaphore::new(MAX_CONNECTIONS));
-    let mut backoff = None;
+    let mut accept_failures = 0;
     let mut errors = AcceptErrorLog::default();
     loop {
         let accepted = tokio::select! {
@@ -1019,7 +1023,7 @@ async fn serve(listener: TcpListener, router: Router, mut shutdown: watch::Recei
         };
         let (stream, _peer) = match accepted {
             Ok(v) => {
-                backoff = None;
+                accept_failures = 0;
                 if let Some(total) = errors.note_ok() {
                     tracing::info!(total, "HTTP 覆盖页 accept 恢复");
                 }
@@ -1036,8 +1040,7 @@ async fn serve(listener: TcpListener, router: Router, mut shutdown: watch::Recei
                     ),
                     AcceptLog::Quiet => {}
                 }
-                backoff = accept_backoff(e.kind(), backoff);
-                if let Some(wait) = backoff {
+                if let Some(wait) = accept_backoff(e.kind(), &mut accept_failures) {
                     tokio::select! {
                         () = tokio::time::sleep(wait) => {}
                         _ = shutdown.changed() => return,
@@ -1161,27 +1164,67 @@ mod tests {
             ErrorKind::ConnectionReset,
             ErrorKind::ConnectionRefused,
         ] {
-            assert_eq!(accept_backoff(kind, None), None, "{kind:?}");
-            assert_eq!(
-                accept_backoff(kind, Some(Duration::from_secs(1))),
-                None,
-                "{kind:?}"
-            );
+            let mut failures = 0;
+            assert_eq!(accept_backoff(kind, &mut failures), None, "{kind:?}");
+            let mut failures = 5;
+            assert_eq!(accept_backoff(kind, &mut failures), None, "{kind:?}");
+            assert_eq!(failures, 0, "连接级错误把连败次数清零：{kind:?}");
         }
         for kind in [
             ErrorKind::Other,
             ErrorKind::OutOfMemory,
             ErrorKind::PermissionDenied,
         ] {
-            let mut wait = None;
+            let mut failures = 0;
             let waits: Vec<_> = (0..6)
-                .map(|_| {
-                    wait = accept_backoff(kind, wait);
-                    wait
-                })
+                .map(|_| accept_backoff(kind, &mut failures))
                 .collect();
             let want = [100, 200, 400, 800, 1000, 1000].map(|ms| Some(Duration::from_millis(ms)));
             assert_eq!(waits, want, "{kind:?}");
+        }
+    }
+
+    /// 收拢到 `hm_data::backoff` 之前按「上一次等待」翻倍的写法（照原样抄在这里）与按连败次数算的结果逐步一致：
+    /// 一串夹着连接级错误与接成功的 accept 结果，两边每一步给出的等待都相同。
+    #[test]
+    fn accept_backoff_agrees_with_the_former_formula() {
+        use std::io::ErrorKind::{
+            self, ConnectionAborted, ConnectionReset, Other, OutOfMemory, PermissionDenied,
+        };
+        use std::time::Duration;
+        let former = |kind: ErrorKind, previous: Option<Duration>| {
+            if matches!(
+                kind,
+                ConnectionAborted | ConnectionReset | ErrorKind::ConnectionRefused
+            ) {
+                return None;
+            }
+            Some(previous.map_or(Duration::from_millis(100), |d| {
+                d.saturating_mul(2).min(Duration::from_secs(1))
+            }))
+        };
+        // `None` 是接成功一次
+        let mut steps = vec![Some(Other); 8];
+        steps.push(Some(ConnectionReset));
+        steps.extend([Some(Other); 3]);
+        steps.push(None);
+        steps.extend([Some(OutOfMemory); 2]);
+        steps.push(Some(ConnectionAborted));
+        steps.push(None);
+        steps.extend([Some(PermissionDenied); 7]);
+        let (mut previous, mut failures) = (None, 0);
+        for (i, step) in steps.into_iter().enumerate() {
+            match step {
+                None => (previous, failures) = (None, 0),
+                Some(kind) => {
+                    previous = former(kind, previous);
+                    assert_eq!(
+                        accept_backoff(kind, &mut failures),
+                        previous,
+                        "第 {i} 步 {kind:?}"
+                    );
+                }
+            }
         }
     }
 

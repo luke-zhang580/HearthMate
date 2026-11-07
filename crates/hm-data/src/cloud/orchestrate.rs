@@ -251,6 +251,17 @@ mod tests {
         assert_eq!(state.next_delay_ms(), 60_000);
     }
 
+    /// 连续失败一路走下去，每次的等待与收拢到 `crate::backoff` 之前的公式（照原样抄在这里）逐次一致。
+    #[test]
+    fn retry_state_agrees_with_the_former_formula() {
+        let former =
+            |n: i64| CLOUD_RETRY_MAX_MS.min(CLOUD_STATS_RETRY_MS.saturating_mul(1_i64 << n));
+        let mut state = CloudRetryState::new();
+        for n in 0..=62 {
+            assert_eq!(state.next_delay_ms(), former(n), "n={n}");
+        }
+    }
+
     #[test]
     fn round_action_distinguishes_total_and_partial_failure() {
         assert_eq!(

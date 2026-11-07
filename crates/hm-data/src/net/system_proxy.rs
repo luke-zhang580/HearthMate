@@ -914,10 +914,12 @@ pub const AUTO_PROXY_RETRY_MAX_MS: i64 = 15 * 60_000;
 /// 连续失败 `failures` 次后的重试间隔：30 s → 60 s → 2 min → … 封顶 15 min。
 #[must_use]
 pub fn auto_proxy_retry_delay_ms(failures: u32) -> i64 {
-    let shift = failures.saturating_sub(1).min(10);
-    AUTO_PROXY_RETRY_BASE_MS
-        .saturating_mul(1_i64 << shift)
-        .min(AUTO_PROXY_RETRY_MAX_MS)
+    let delay = crate::backoff::doubling_ms(
+        AUTO_PROXY_RETRY_BASE_MS.unsigned_abs(),
+        failures,
+        AUTO_PROXY_RETRY_MAX_MS.unsigned_abs(),
+    );
+    i64::try_from(delay).unwrap_or(AUTO_PROXY_RETRY_MAX_MS)
 }
 
 /// 一个自动来源（WPAD 或 PAC）的失败退避：退避期内不再调 WinHTTP，直接按回落口径走。
@@ -1443,6 +1445,25 @@ mod tests {
         assert!(!env_proxy_configured(env(&[("HTTP_PROXY", "  ")])));
         assert!(!env_proxy_configured(env(&[("NO_PROXY", "localhost")])));
         assert!(!env_proxy_configured(env(&[])));
+    }
+
+    /// 收拢到 `crate::backoff` 之前的公式（照原样抄在这里）逐次对拍：它把幂次夹在 10、共用实现夹在 20，
+    /// 两者等价，因为 15 分钟的上限在第 6 次失败就到了。
+    #[test]
+    fn retry_delay_agrees_with_the_former_formula() {
+        let former = |failures: u32| {
+            let shift = failures.saturating_sub(1).min(10);
+            AUTO_PROXY_RETRY_BASE_MS
+                .saturating_mul(1_i64 << shift)
+                .min(AUTO_PROXY_RETRY_MAX_MS)
+        };
+        for failures in (0..=70).chain([u32::MAX]) {
+            assert_eq!(
+                auto_proxy_retry_delay_ms(failures),
+                former(failures),
+                "failures={failures}"
+            );
+        }
     }
 
     #[test]

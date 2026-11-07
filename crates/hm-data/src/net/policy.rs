@@ -110,10 +110,11 @@ impl FetchPolicy {
     /// 第 `attempt` 次失败后的等待时长（`attempt` 从 1 开始；TS `baseDelay * 2 ** (attempt - 1)`）。
     #[must_use]
     pub fn backoff(&self, attempt: u32) -> Duration {
-        let base = self.retry_base_delay();
-        let shift = (attempt.saturating_sub(1)).min(20);
-        let delay = base.saturating_mul(1u64 << shift).min(MAX_RETRY_DELAY_MS);
-        Duration::from_millis(delay)
+        Duration::from_millis(crate::backoff::doubling_ms(
+            self.retry_base_delay(),
+            attempt,
+            MAX_RETRY_DELAY_MS,
+        ))
     }
 }
 
@@ -430,6 +431,28 @@ mod tests {
         assert_eq!(policy.backoff(2).as_millis(), 1000);
         assert_eq!(policy.backoff(3).as_millis(), 2000);
         assert_eq!(policy.backoff(20).as_millis(), 30_000, "封顶 30s");
+    }
+
+    /// 收拢到 `crate::backoff` 之前本函数自己的公式（照原样抄在这里），各种基数下逐次对拍。
+    #[test]
+    fn backoff_agrees_with_the_former_formula() {
+        let former = |base: u64, attempt: u32| {
+            let shift = (attempt.saturating_sub(1)).min(20);
+            base.saturating_mul(1u64 << shift).min(MAX_RETRY_DELAY_MS)
+        };
+        for base_ms in [0, 1, 7, 500, 29_999, 30_000, 45_000, u64::MAX] {
+            let policy = FetchPolicy {
+                retry_base_delay_ms: base_ms,
+                ..FetchPolicy::default()
+            };
+            for attempt in (0..=70).chain([u32::MAX]) {
+                assert_eq!(
+                    policy.backoff(attempt),
+                    Duration::from_millis(former(policy.retry_base_delay(), attempt)),
+                    "base={base_ms} attempt={attempt}"
+                );
+            }
+        }
     }
 
     #[test]

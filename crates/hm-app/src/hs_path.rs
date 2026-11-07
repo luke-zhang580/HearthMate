@@ -440,11 +440,12 @@ pub fn hs_dir_cache_ttl_ms(hit: bool, miss_streak: u32) -> i64 {
     if hit {
         return HS_DIR_HIT_TTL_MS;
     }
-    let n = miss_streak.saturating_sub(1).min(20);
-    // 先夹幂次再乘，避免溢出
-    HS_DIR_MISS_BASE_TTL_MS
-        .saturating_mul(1_i64 << n)
-        .min(HS_DIR_MISS_MAX_TTL_MS)
+    let ttl = hm_data::backoff::doubling_ms(
+        HS_DIR_MISS_BASE_TTL_MS.unsigned_abs(),
+        miss_streak,
+        HS_DIR_MISS_MAX_TTL_MS.unsigned_abs(),
+    );
+    i64::try_from(ttl).unwrap_or(HS_DIR_MISS_MAX_TTL_MS)
 }
 
 /// 安装目录解析缓存（TS `HsDirCacheEntry` + `hsDirCacheFresh`）。
@@ -739,7 +740,8 @@ mod tests {
         detect_hs_install_dirs, hs_dir_cache_ttl_ms, hs_install_candidates,
         hs_install_candidates_static, hs_install_dirs_from_product_db, hs_process_allows_action,
         hs_process_state_should_broadcast, is_hs_install_dir, pick_hs_install_dir, product_db_path,
-        resolve_hs_logs_dir, HsDirCache, HS_DIR_HIT_TTL_MS, HS_DIR_MISS_MAX_TTL_MS,
+        resolve_hs_logs_dir, HsDirCache, HS_DIR_HIT_TTL_MS, HS_DIR_MISS_BASE_TTL_MS,
+        HS_DIR_MISS_MAX_TTL_MS,
     };
 
     #[test]
@@ -974,6 +976,24 @@ G:/HearthstoneBeta\x00" as &[u8];
         assert_eq!(hs_dir_cache_ttl_ms(false, 3), 20_000);
         assert_eq!(hs_dir_cache_ttl_ms(false, 99), HS_DIR_MISS_MAX_TTL_MS);
         assert_eq!(hs_dir_cache_ttl_ms(false, 0), 5_000);
+    }
+
+    /// 收拢到 `hm_data::backoff` 之前的公式（照原样抄在这里），未命中次数逐个对拍。
+    #[test]
+    fn cache_ttl_agrees_with_the_former_formula() {
+        let former = |miss_streak: u32| {
+            let n = miss_streak.saturating_sub(1).min(20);
+            HS_DIR_MISS_BASE_TTL_MS
+                .saturating_mul(1_i64 << n)
+                .min(HS_DIR_MISS_MAX_TTL_MS)
+        };
+        for miss_streak in (0..=70).chain([u32::MAX]) {
+            assert_eq!(
+                hs_dir_cache_ttl_ms(false, miss_streak),
+                former(miss_streak),
+                "miss_streak={miss_streak}"
+            );
+        }
     }
 
     #[test]
