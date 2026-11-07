@@ -2588,6 +2588,81 @@ mod tests {
         );
     }
 
+    /// 战绩快照 / WAL / 归档与卡组库里的记录带本构建不认识的键：校验通过、预览不报坏行，换入后两个存储
+    /// 照常读入（键丢掉）、可写，压缩写出的战绩快照不再有这些键。
+    #[test]
+    fn a01_records_with_unknown_keys_pass_verification_and_stay_usable() {
+        use crate::decklib::DeckLibrary;
+        use crate::matches::{MatchStore, MatchStoreOptions};
+        let (root, ud, src) = a01_fixture();
+        write(
+            &src,
+            "matches.json",
+            r#"[{"ts":1,"sourceKey":"m-1","result":"WON","myHero":"HERO_01","futureField":{"x":1}}]"#,
+        );
+        let wal_line = r#"{"op":"append","futureOpField":1,"rec":{"ts":2,"sourceKey":"m-2","result":"LOST","futureField":2}}"#;
+        write(&src, "matches.json.wal", &format!("\n{wal_line}\n"));
+        write(
+            &src,
+            "matches.archive.jsonl",
+            "{\"ts\":0,\"sourceKey\":\"m-0\",\"result\":\"TIED\",\"futureField\":3}\n",
+        );
+        write(
+            &src,
+            "decks.json",
+            r#"[{"id":"a","name":"n","code":"AAEB","futureField":{"x":1}}]"#,
+        );
+        write(
+            &src,
+            "decks.json.wal",
+            "\n{\"op\":\"put\",\"deck\":{\"id\":\"b\",\"name\":\"m\",\"code\":\"AAEC\",\"futureField\":2}}\n",
+        );
+        let bk = published(root.path(), &src);
+        let prepared = prepare_restore(&BACKUP_USER_DATA_FILES, &bk, &ud, &checkers())
+            .expect("校验通过")
+            .expect("有内容");
+        let preview = prepared.preview();
+        assert!(
+            preview.skipped_lines.is_empty(),
+            "{:?}",
+            preview.skipped_lines
+        );
+        super::stage_restore(prepared).expect("确认");
+        assert!(matches!(
+            apply_pending_restore(&ud).expect("换入"),
+            RestoreOutcome::Applied { .. }
+        ));
+
+        let clock = crate::clock::Clock::Fixed(1_700_000_000_000);
+        let decks = DeckLibrary::open(&ud.join("decks.json"), clock);
+        assert_eq!(decks.len(), 2);
+        let mut store = MatchStore::open(
+            &ud.join("matches.json"),
+            MatchStoreOptions {
+                clock,
+                ..MatchStoreOptions::default()
+            },
+        );
+        assert!(store.issues().is_empty(), "{:?}", store.issues());
+        assert_eq!(store.len(), 2);
+        assert_eq!(store.archived_count(), 1);
+        assert_eq!(store.records()[0].my_hero.as_deref(), Some("HERO_01"));
+        assert!(store.set_note("source:m-1", "恢复后改备注").expect("可写"));
+        store
+            .append_unique(&serde_json::json!({ "ts": 3, "sourceKey": "m-3", "result": "WON" }))
+            .expect("可写");
+        drop(store);
+        let wal = read(&ud, "matches.json.wal").expect("WAL");
+        let written: Vec<&str> = wal
+            .lines()
+            .filter(|l| !l.trim().is_empty() && *l != wal_line)
+            .collect();
+        assert_eq!(written.len(), 2, "{wal}");
+        for line in written {
+            assert!(!line.contains("future"), "{line}");
+        }
+    }
+
     /// 读 / 写备份包的 `manifest.json`（测试里改清单用）。
     fn manifest_of(bk: &Path) -> serde_json::Value {
         serde_json::from_slice(&fs::read(bk.join("manifest.json")).expect("读清单"))

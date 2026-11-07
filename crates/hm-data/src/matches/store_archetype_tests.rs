@@ -379,6 +379,100 @@ fn rejudge_rewrites_archived_records_too() {
     );
 }
 
+/// 重判（归档行整行重写 + 快照压缩）与职业回填（快照整份重写）写出的记录都带着英雄身份。
+#[test]
+fn whole_record_rewrites_keep_heroes() {
+    let dir = tempfile::tempdir().expect("临时目录");
+    let file = dir.path().join("matches.json");
+    let archive = match_archive_path(&file);
+    let with_heroes = |mut v: Value, my: &str, opp: &str| {
+        v["myHero"] = json!(my);
+        v["oppHero"] = json!(opp);
+        v
+    };
+    append_match_archive(
+        &archive,
+        &[sanitize_match_record(&with_heroes(
+            old_rec(1, "GT_RANKED", "HUNTER", &["A", "B", "C"]),
+            "HERO_08",
+            "HERO_05",
+        ))
+        .expect("合法记录")],
+    )
+    .expect("写归档");
+    write_old_snapshot(
+        &file,
+        &[
+            with_heroes(
+                old_rec(10, "GT_RANKED", "MAGE", &["M1", "M2"]),
+                "HERO_08",
+                "HERO_04",
+            ),
+            with_heroes(old_rec(11, "GT_RANKED", "", &["X"]), "HERO_08", "HERO_05"),
+        ],
+    );
+    let heroes_of = |rows: &[Value], ts: i64| {
+        let row = rows.iter().find(|r| r["ts"] == json!(ts)).expect("有这条");
+        (row["myHero"].clone(), row["oppHero"].clone())
+    };
+    let snapshot_rows = || -> Vec<Value> {
+        serde_json::from_slice(&std::fs::read(&file).expect("读快照")).expect("JSON")
+    };
+
+    let mut store = MatchStore::open(&file, opts());
+    let db = db();
+    let counts = store
+        .rejudge_opp_archetypes(rejudge(&db), false)
+        .expect("重判");
+    assert_eq!(counts.changed, 2);
+    let archive_rows: Vec<Value> = std::fs::read_to_string(&archive)
+        .expect("读归档")
+        .lines()
+        .filter(|l| !l.trim().is_empty())
+        .map(|l| serde_json::from_str(l).expect("JSON"))
+        .collect();
+    assert_eq!(archive_rows.len(), 1);
+    assert_eq!(archive_rows[0]["oppArchetype"]["id"], json!("hunter-face"));
+    assert_eq!(
+        heroes_of(&archive_rows, 1),
+        (json!("HERO_08"), json!("HERO_05")),
+        "归档行重写"
+    );
+    let rows = snapshot_rows();
+    let mage = rows.iter().find(|r| r["ts"] == json!(10)).expect("有这条");
+    assert_eq!(mage["oppArchetype"]["id"], json!("mage-x"));
+    assert_eq!(
+        heroes_of(&rows, 10),
+        (json!("HERO_08"), json!("HERO_04")),
+        "重判后的快照"
+    );
+
+    assert_eq!(
+        store
+            .backfill_classes(|_| (None, Some("HUNTER".into())))
+            .expect("回填"),
+        1
+    );
+    let rows = snapshot_rows();
+    let filled = rows.iter().find(|r| r["ts"] == json!(11)).expect("有这条");
+    assert_eq!(filled["oppClass"], json!("HUNTER"));
+    assert_eq!(heroes_of(&rows, 11), (json!("HERO_08"), json!("HERO_05")));
+    assert_eq!(heroes_of(&rows, 10), (json!("HERO_08"), json!("HERO_04")));
+    drop(store);
+
+    let mut store = MatchStore::open(&file, opts());
+    for (key, opp) in [("s-1", "HERO_05"), ("s-10", "HERO_04"), ("s-11", "HERO_05")] {
+        let rec = store
+            .find_record(&format!("source:{key}"), true)
+            .expect("读得回");
+        assert_eq!(
+            (rec.my_hero.as_deref(), rec.opp_hero.as_deref()),
+            (Some("HERO_08"), Some(opp)),
+            "{key}"
+        );
+    }
+}
+
 /// 冷启动重放同一局（这次没判出原型）不得冲掉已有 / 回填的原型。
 #[test]
 fn replay_merge_keeps_existing_archetype() {

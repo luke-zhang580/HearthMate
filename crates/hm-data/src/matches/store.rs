@@ -6084,6 +6084,129 @@ mod tests {
         assert_eq!(oldest.my_hero.as_deref(), Some("keep"));
     }
 
+    /// 同键整条重写（`WalOp::Append`）写出的那行带着英雄身份，关库重开仍在；重放那份没认出英雄时
+    /// 合并保留已有的，写出的那行同样带着。不经合并、直接落进 WAL 的同键整条缺英雄时，重放按整条替换，
+    /// 英雄随之没有。
+    #[test]
+    fn same_key_wal_rewrites_carry_heroes() {
+        let dir = tempfile::tempdir().expect("临时目录");
+        let file = dir.path().join("matches.json");
+        let wal = dir.path().join("matches.json.wal");
+        let last_wal_heroes = || -> (Value, Value) {
+            let text = fs::read_to_string(&wal).expect("读 WAL");
+            let line = text
+                .lines()
+                .rfind(|l| !l.trim().is_empty())
+                .expect("有一行");
+            let row: Value = serde_json::from_str(line).expect("json");
+            assert_eq!(row["op"], json!("append"));
+            (row["rec"]["myHero"].clone(), row["rec"]["oppHero"].clone())
+        };
+        let heroes = (json!("HERO_01"), json!("HERO_02"));
+        let mut first = rec_json(1);
+        first["myHero"] = heroes.0.clone();
+        first["oppHero"] = heroes.1.clone();
+        {
+            let mut store = MatchStore::open(&file, opts());
+            assert!(store.append_unique(&first).expect("首次"));
+            let mut with_heroes = first.clone();
+            with_heroes["deckCode"] = json!("AAECAa0GAewHAoYIicMCAA==");
+            assert!(!store.append_unique(&with_heroes).expect("同键带英雄"));
+            assert_eq!(wal_line_count(dir.path()), 2);
+            assert_eq!(last_wal_heroes(), heroes);
+            let mut without = with_heroes.clone();
+            let obj = without.as_object_mut().expect("对象");
+            obj.remove("myHero");
+            obj.remove("oppHero");
+            without["oppName"] = json!("重放补到的对手名");
+            assert!(!store.append_unique(&without).expect("同键不带英雄"));
+            assert_eq!(wal_line_count(dir.path()), 3);
+            assert_eq!(last_wal_heroes(), heroes, "合并结果整条写出，英雄随行");
+        }
+        let store = MatchStore::open(&file, opts());
+        assert_eq!(store.len(), 1);
+        let rec = &store.records()[0];
+        assert_eq!(rec.opp_name.as_deref(), Some("重放补到的对手名"));
+        assert_eq!(
+            (rec.my_hero.as_deref(), rec.opp_hero.as_deref()),
+            (Some("HERO_01"), Some("HERO_02"))
+        );
+        drop(store);
+
+        let mut foreign = rec_json(1);
+        foreign["oppName"] = json!("外来整条");
+        let mut text = fs::read_to_string(&wal).expect("读 WAL");
+        text.push_str(&format!(
+            "\n{}\n",
+            json!({ "op": "append", "rec": foreign })
+        ));
+        fs::write(&wal, text).expect("写 WAL");
+        let store = MatchStore::open(&file, opts());
+        assert_eq!(store.len(), 1);
+        let rec = &store.records()[0];
+        assert_eq!(rec.opp_name.as_deref(), Some("外来整条"));
+        assert_eq!(
+            (rec.my_hero.as_deref(), rec.opp_hero.as_deref()),
+            (None, None),
+            "WAL 重放按整条替换"
+        );
+    }
+
+    /// 快照、WAL、归档里带本构建不认识的键的记录照常读入：不记问题、不拒写；
+    /// 之后压缩写出的快照与 WAL 里不再有这些键。归档只追加，原行不改写。
+    #[test]
+    fn records_with_unknown_keys_stay_writable_and_are_written_back_without_them() {
+        let dir = tempfile::tempdir().expect("临时目录");
+        let file = dir.path().join("matches.json");
+        let mut snap = rec_json(1);
+        snap["myHero"] = json!("HERO_01");
+        snap["futureField"] = json!({ "nested": [1, null] });
+        fs::write(&file, serde_json::to_string(&json!([snap])).expect("json")).expect("写快照");
+        let mut via_wal = rec_json(2);
+        via_wal["futureField"] = json!(2);
+        fs::write(
+            dir.path().join("matches.json.wal"),
+            format!(
+                "\n{}\n",
+                json!({ "op": "append", "futureOpField": true, "rec": via_wal })
+            ),
+        )
+        .expect("写 WAL");
+        let mut archived = rec_json(0);
+        archived["oppHero"] = json!("HERO_09");
+        archived["futureField"] = json!(3);
+        fs::write(match_archive_path(&file), format!("{archived}\n")).expect("写归档");
+
+        let mut store = MatchStore::open(&file, opts());
+        assert!(store.issues().is_empty(), "{:?}", store.issues());
+        assert_eq!(store.len(), 2);
+        assert_eq!(store.archived_count(), 1);
+        assert_eq!(
+            store
+                .find_record("source:m-0", true)
+                .and_then(|r| r.opp_hero),
+            Some("HERO_09".into())
+        );
+        assert!(store.set_note("source:m-1", "读入后改备注").expect("可写"));
+        store.append_unique(&rec_json(3)).expect("可写");
+        for i in 0..MAX_WAL_OPS as i64 {
+            store.append_unique(&rec_json(100 + i)).expect("写入");
+        }
+        assert!(store.issues().is_empty(), "{:?}", store.issues());
+        drop(store);
+        let snapshot = fs::read_to_string(&file).expect("读快照");
+        let wal = fs::read_to_string(dir.path().join("matches.json.wal")).expect("读 WAL");
+        for text in [&snapshot, &wal] {
+            assert!(!text.contains("futureField"), "{text}");
+            assert!(!text.contains("futureOpField"), "{text}");
+        }
+        let store = MatchStore::open(&file, opts());
+        let first = store.list().into_iter().find(|r| r.ts == 1).expect("还在");
+        assert_eq!(first.note.as_deref(), Some("读入后改备注"));
+        assert_eq!(first.my_hero.as_deref(), Some("HERO_01"));
+        assert!(store.list().iter().any(|r| r.ts == 2));
+    }
+
     /// IR-C-07：「归档已写、Trim WAL 未写」崩溃之后，下次启动同一批再裁剪一次——旧实现再追加一份，
     /// 归档里同一局两行、「已归档 N 局」偏大。现在开档裁剪前核对归档，已在的不再追加。
     #[test]
