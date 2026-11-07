@@ -142,7 +142,6 @@
 - **我方面板 `#deck-body`**（按 CSS `order` 排布）：
   - `#deck-alert`（`.alert-line` 22px，合并最紧要一条告警 + `+n`）
   - `order: -1` `DiscoverSection`（`hud/discover.rs`，`.discover-block`：发现期间常显，展示候选卡与 `抽到 X%`）
-  - `order: 0` `Hand`（`fold: myHand`，我方手牌状态）
   - `order: 1` `DeckKnown`（`deck/sections.rs`，`牌库已知 ×N`：`牌库顶` / `牌库底`）
   - `order: 2` **主牌库列表**（`剩余 N / M` + `.draw-odds` 下抽概率条 + 按费用排序 `.row` + 耗尽置底 `.row.depleted`）
   - `order: 3` `Sideboard`（`fold: spare:<id>`，牛头人酋长 / 奇利亚斯模块备牌，默认展开，带左缩进树状引导线）
