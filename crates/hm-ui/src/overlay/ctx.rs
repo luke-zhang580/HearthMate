@@ -31,7 +31,7 @@ use leptos::prelude::*;
 use super::frame::{
     CountersLite, OverlayState, OvlBg, OvlBoard, OvlDeck, OvlGame, OvlHs, OvlOpp, OvlSettings,
 };
-use crate::components::card_row::{CardRow, CardRowData, CardRowStyle};
+use crate::components::card_row::{CardRowData, CardRowStyle, OverlayCardRow};
 use crate::i18n::Tr;
 use crate::state::FrameSignal;
 
@@ -600,7 +600,7 @@ pub(crate) fn premium_u8(premium: Option<i64>) -> u8 {
     premium.and_then(|p| u8::try_from(p).ok()).unwrap_or(0)
 }
 
-/// 悬浮层 `CardRow` 行根上 TS 事后补的属性：实体 id `data-entity-id`（有才写；卡牌大图按它向宿主查这张实体的详情、
+/// 悬浮层卡牌行（`OverlayCardRow`）行根上 TS 事后补的属性：实体 id `data-entity-id`（有才写；卡牌大图按它向宿主查这张实体的详情、
 /// 并核对锚点仍是同一张牌）、定位标记 `(属性名, 值)`（`data-deck-main` / `data-deck-known` / `data-deck-gained` /
 /// `data-opp-played` / `data-opp-deck` / `data-opp-package`；没有时值 `None` 即不出属性）、flex `order`（空串 = 不写）、
 /// 行级单句提示 `data-tip`、生成牌的候选池锚点 `data-possible-pool`（只有对手面板给；候选本身不进 DOM，卡牌大图按行
@@ -614,8 +614,8 @@ pub(crate) struct RowExtra {
     pub possible_pool: Option<&'static str>,
 }
 
-/// 悬浮层的一行 `CardRow`（行样式 + [`RowExtra`] 透传到行根）。透传属性是 `CardRow` 视图类型的一部分：卡组 / 对手
-/// 两块面板的十一种行一律透传**同一组**属性（键在运行时给），`CardRow` 的建 / 改代码只单态化一份（W-1 / W-12）。
+/// 悬浮层的一行 `OverlayCardRow`（行样式 + [`RowExtra`] 透传到行根）。透传属性是它视图类型的一部分：卡组 / 对手
+/// 两块面板的十一种行一律透传**同一组**属性（键在运行时给），建 / 改代码只单态化一份。
 pub(crate) fn overlay_card_row(
     data: CardRowData,
     style: CardRowStyle,
@@ -625,7 +625,7 @@ pub(crate) fn overlay_card_row(
 }
 
 /// 同 [`overlay_card_row`]，另给 `.pct` 槽的节点引用（卡组主列表：概率格由行组件经它原位写，见 `deck::rows::MainRow`）。
-/// 两者是同一个 `CardRow` 视图类型（不多单态化）。
+/// 两者是同一个 `OverlayCardRow` 视图类型（不多单态化）。
 pub(crate) fn overlay_card_row_at(
     data: CardRowData,
     style: CardRowStyle,
@@ -649,7 +649,7 @@ pub(crate) fn overlay_card_row_at(
         inline_style(("order", order)),
     );
     // `style={…}` / `pct_ref={…}` 必须带花括号：`style=style {..attrs}` 会被 rstml 读成结构体字面量 `style { ..attrs }`
-    view! { <CardRow data=data style={style} pct_ref={pct_ref} {..attrs} /> }
+    view! { <OverlayCardRow data=data style={style} pct_ref={pct_ref} {..attrs} /> }
 }
 
 /// 折叠区块头（TS `chevronize` + `bindOverlayFold` + `makeKeyboardClickable`）：单一根元素 `<div class=… role="button"

@@ -9,7 +9,7 @@ use hm_contract::types::{BgBoardSnapVM, UiText};
 use leptos::prelude::*;
 
 use super::{panel_memo, toggle_head, ui, BgView, BoardCard};
-use crate::components::card_row::CardRow;
+use crate::components::card_row::OverlayCardRow;
 use crate::overlay::ctx::{overlay_row_style, use_overlay, OverlayCtx};
 use crate::overlay::frame::OvlBg as BgVM;
 
@@ -102,7 +102,9 @@ fn combat_column(ctx: OverlayCtx, c: CombatColumn) -> AnyView {
     let cards = c
         .cards
         .into_iter()
-        .map(|card| view! { <CardRow data=card.row_data() style=overlay_row_style()/> }.into_any())
+        .map(|card| {
+            view! { <OverlayCardRow data=card.row_data() style=overlay_row_style()/> }.into_any()
+        })
         .collect_view();
     view! {
         <div class="bg-combat-col">

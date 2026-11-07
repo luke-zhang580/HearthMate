@@ -2,7 +2,7 @@
 //! 循环、`buildDeckSideboards`、`buildDeckGained`、`deckMainCountLabel`、`deckRowPct` 的渲染半边；`shared/cardRow.ts` 的
 //! `buildUnknownRow`）。
 //!
-//! 行一律 `CardRow` + `overlay_row_style()`；行数据 `CardRowData` 由本文件的纯函数从宿主 VM 映射（原生单测）。宿主口径
+//! 行一律 `OverlayCardRow` + `overlay_row_style()`；行数据 `CardRowData` 由本文件的纯函数从宿主 VM 映射（原生单测）。宿主口径
 //! （概率、胜率、联动、灰显 / 隐藏）全读 `CardVM` 上的 WASM 批 4 字段；这里只做 TS 本来就在 DOM 侧写的固定格式：
 //! `×n`（污染时不写）、概率悬停两枚固定标签（`overlay.drawNext` / `overlay.drawWithin`）、胜率行的拼接次序、
 //! `.linked` 行的「卡组联动」悬停。

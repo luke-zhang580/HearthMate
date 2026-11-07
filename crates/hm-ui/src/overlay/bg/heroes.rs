@@ -13,7 +13,7 @@ use leptos::prelude::*;
 
 use super::{hero_memo, hero_src, kv_tip, opt, ui, BoardCard, HeroPart, HeroSrc, Tip, LINGER};
 use crate::components::card_art_tile_css;
-use crate::components::card_row::CardRow;
+use crate::components::card_row::OverlayCardRow;
 use crate::i18n::Tr;
 use crate::overlay::ctx::{memo_step, overlay_row_style, use_overlay, OverlayCtx};
 use crate::overlay::frame::OvlBgHero as BgHeroVM;
@@ -556,7 +556,7 @@ fn HeroBoard(at: Memo<Option<usize>>) -> impl IntoView {
                             .latest
                             .into_iter()
                             .map(|c| {
-                                view! { <CardRow data=c.row_data() style=overlay_row_style()/> }
+                                view! { <OverlayCardRow data=c.row_data() style=overlay_row_style()/> }
                                     .into_any()
                             })
                             .collect_view();

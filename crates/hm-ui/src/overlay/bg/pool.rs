@@ -345,9 +345,9 @@ const fn pin_class(on: bool) -> &'static str {
 
 /// 随从池一行（TS `poolMinionRow`）：悬浮层卡牌行（宝石写酒馆等级——战棋随从 cost 多为 0，卡图背景懒加载）+ 行尾图钉按钮。
 ///
-/// DOM 与 `CardRow`（`overlay_row_style()`，`.row`）这一档完全相同——`[.shade][.gem][.name > span][.cnt]`，没有品质 / 稀有度 /
-/// 标记 / pct——外加 TS 事后 `row.append(btn)` 的 `button.bg-pin`；`CardRow` 不收子节点，所以这一种行在这里照它的 DOM 写一份
-/// （报告「偏离」一节）。数值（「余 n」、置顶标记、图钉文案）各自原位更新。
+/// DOM 与 `OverlayCardRow`（`overlay_row_style()`，`.row`）这一档完全相同——`[.shade][.gem][.name > span][.cnt]`，没有品质 /
+/// 稀有度 / 标记 / pct——外加 TS 事后 `row.append(btn)` 的 `button.bg-pin`。行类、卡名、「余 n」、图钉文案都随信号原位更新，
+/// 共用骨架 `card_row::row_shell` 是按值建的，所以这一种行照它的 DOM 另写一份。
 #[component]
 fn PoolRow(tier: i64, card_id: String) -> impl IntoView {
     let ctx = use_overlay();

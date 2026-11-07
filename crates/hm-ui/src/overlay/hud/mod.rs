@@ -21,12 +21,10 @@
 //! 行数一变每行都整段换新节点，变更数反而高于 TS。
 //!
 //! # 行
-//! HUD 的行不走 `components::card_row::CardRow`：HUD 要的几样它给不了——行中段的 `.secret-trigs` 槽、行级
-//! `setTip`（`data-tip` + `title`，`CardRow` 的原生 title 由它自己的 Effect 按键值表收管，会把行级 title 摘掉）、只给
-//! `.cnt` 加 `best` 而行上不挂 `.arena-offer-best`（任务达成）、`addMarks` 事后补的 `span.marks`。HUD 行也用不到
-//! `CardRow` 的大半通道（稀有度 / 品质 / 关联 / 概率列 / 抽光 / 费用变化在 HUD 里一处都不出现），所以这里只写
-//! [`hud_row`] 这一份子集（DOM 与 TS `buildCardRow` 逐节点相同），六个区块与浮窗共用。卡图地址口径仍用
-//! `components::card_art_tile_css`（全 crate 一份）。
+//! HUD 的行不走 `components::card_row::OverlayCardRow` 组件：行中段的 `.secret-trigs`、任务达成 `data-quest-done`、
+//! 可键盘触达的按钮行、名称退回 cardId 时的空白宝石它都没有通道，HUD 也只给 `.cnt` 加 `best`、行上不挂
+//! `.arena-offer-best`。行骨架与 marks 槽和它共用（`card_row::row_shell` / `marks_slot` / `single_mark`），
+//! [`hud_row`] 只填 HUD 的那几项。
 
 mod discover;
 mod effects;
@@ -39,7 +37,9 @@ mod secrets;
 use leptos::either::Either;
 use leptos::prelude::*;
 
-use crate::components::card_art_tile_css;
+use crate::components::card_row::{
+    self, row_shell, single_mark, RowAttrs, RowMark, RowRef, RowSlots,
+};
 use crate::overlay::ctx::{FoldHead, PanelName};
 use crate::overlay::layout::request_refit;
 use crate::pages::{active_focus_key, refocus_later};
@@ -195,46 +195,19 @@ pub(super) fn rows_shape<'a>(collapsed: bool, ids: impl Iterator<Item = &'a str>
 fn marks_slot(marks: RowMarks) -> Option<AnyView> {
     match marks {
         RowMarks::None => None,
-        RowMarks::Added(id) => Some(
-            view! {
-                <span class="marks">
-                    <svg class="ic" aria-hidden="true">
-                        <use href=format!("#{id}")></use>
-                    </svg>
-                </span>
-            }
+        RowMarks::Added(id) => Some(single_mark(format!("#{id}")).into_any()),
+        RowMarks::Built(list) => Some(
+            card_row::marks_slot(
+                list.into_iter()
+                    .map(|(id, label)| RowMark {
+                        id: id.to_owned(),
+                        quality: None,
+                        label: Some(label),
+                    })
+                    .collect(),
+            )
             .into_any(),
         ),
-        RowMarks::Built(list) => {
-            // ≤2 枚原样，超过 2 枚只画 1 枚、其余合成「+n」（TS `marksShownCount`；墓地池标记至多亡语 + 鱼人两枚）
-            let shown = if list.len() <= 2 { list.len() } else { 1 };
-            let hidden = list.get(shown..).unwrap_or_default();
-            let more = (!hidden.is_empty()).then(|| {
-                let tip = hidden
-                    .iter()
-                    .map(|(_, label)| label.as_str())
-                    .filter(|label| !label.is_empty())
-                    .collect::<Vec<_>>()
-                    .join(" · ");
-                let tip = non_empty(tip);
-                let text = format!("+{}", hidden.len());
-                view! { <span class="more" data-tip=tip.clone() title=tip>{text}</span> }
-            });
-            let icons = list
-                .into_iter()
-                .take(shown)
-                .map(|(id, label)| {
-                    let label = non_empty(label);
-                    view! {
-                        <svg class="ic" aria-hidden="true" data-tip=label.clone() title=label>
-                            <use href=format!("#{id}")></use>
-                        </svg>
-                    }
-                    .into_any()
-                })
-                .collect_view();
-            Some(view! { <div class="marks">{icons}{more}</div> }.into_any())
-        }
     }
 }
 
@@ -281,45 +254,38 @@ pub(super) fn hud_row(d: HudRowData) -> impl IntoView {
         marks,
         trigs,
     } = d;
-    let gem = row_gem(&name, &card_id, cost);
-    let card_id = non_empty(card_id);
-    let background = card_id.as_deref().map(card_art_tile_css);
+    let (gem_class, gem) = gem_parts(&name, &card_id, cost);
     // setTip(name, opts.name)：卡名 tip 只在被省略号截断时才出（data-tip-overflow）
     let name_tip = non_empty(name.clone());
     let cnt = if cnt_best { "cnt best" } else { "cnt" };
-    let marks = marks_slot(marks);
-    let trigs = trigs_slot(trigs);
-    view! {
-        <div
-            class=class
-            data-card-id=card_id
-            data-entity-id=entity_id.map(|n| n.to_string())
-            style:background-image=background
-            data-tip=tip.clone()
-            title=tip
-            data-quest-done=quest_done.then_some("1")
-            tabindex=button.then_some("0")
-            role=button.then_some("button")
-        >
-            <div class="shade"></div>
-            {gem}
-            <div class="name" data-tip=name_tip.clone() title=name_tip data-tip-overflow="">
-                <span>{name}</span>
-            </div>
-            {marks}
-            {trigs}
-            <div class=cnt>{right}</div>
-        </div>
-    }
+    row_shell(
+        RowAttrs {
+            class,
+            card_id: non_empty(card_id),
+            tabindex: button.then_some("0"),
+            role: button.then_some("button"),
+            tip: tip.clone(),
+            title: tip,
+            entity_id: entity_id.map(|n| n.to_string()),
+            quest_done,
+            ..RowAttrs::default()
+        },
+        RowSlots {
+            gem_class: gem_class.to_owned(),
+            gem,
+            after_gem: None,
+            name,
+            name_tip,
+            marks: marks_slot(marks),
+            before_cnt: trigs_slot(trigs).map(IntoAny::into_any),
+            cnt: Some((cnt.to_owned(), right)),
+            tail: None,
+        },
+        RowRef::default(),
+    )
 }
 
-/// 行首费用宝石。宿主查不到卡名时名称退回 cardId：费用也不可信，宝石留位不画。
-fn row_gem(name: &str, card_id: &str, cost: i64) -> impl IntoView {
-    let (class, cost) = gem_parts(name, card_id, cost);
-    view! { <div class=class>{cost}</div> }
-}
-
-/// [`row_gem`] 的类名与文字。
+/// 行首费用宝石的类名与文字。宿主查不到卡名时名称退回 cardId：费用也不可信，宝石留位不画。
 fn gem_parts(name: &str, card_id: &str, cost: i64) -> (&'static str, Option<String>) {
     if !card_id.is_empty() && name == card_id {
         ("gem blank", None)

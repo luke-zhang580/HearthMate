@@ -4,9 +4,9 @@
 //! 来源四分类、身份已知、久持、入手回合都是宿主 tracker 填在 `OppHandCardVM` 上的（`sourceKind` / `known` / `aged` /
 //! `turnLabel`），分区计数与调度标签在 `OppPanelVM.handCount` / `.mulligan`；这里只照 TS 把它们写成行。
 //!
-//! 行不走 `CardRow`：隐藏身份的牌按牌背画（`.gem.r-unknown.back`）、具名池的 `.pool-tag` 要插在 `.cnt` 之前，`CardRow`
-//! 两样都没有通道（报告「缺口」一节）。槽位与 `CardRow` / TS `buildCardRow` 相同：
-//! `[.shade][.gem][.name > span][.marks][.pool-tag][.cnt]`。
+//! 行不走 `CardRow` 组件：隐藏身份的牌按牌背画（`.gem.r-unknown.back`）、宝石后的费用修正角标、具名池的 `.pool-tag`
+//! 要插在 `.cnt` 之前，`CardRow` 的数据面都没有通道。行骨架与 marks 槽和它共用（`card_row::row_shell` / `marks_slot`），
+//! 槽位：`[.shade][.gem][.cost-delta][.name > span][.marks][.pool-tag][.cnt]`。
 //!
 //! 身份未知、也没有候选池或具名池的牌不各占一行，合成压缩行 `.row.unknown.opp-pack`：牌背宝石 + 「×N」+ `.chips` 里
 //! 逐张一枚 `.cnt` 胶囊（入手回合、来源图标、久持字色、悬停键值表）；每枚胶囊仍带 `data-opp-hand`，一枚对应一张牌。
@@ -17,7 +17,7 @@ use leptos::prelude::*;
 
 use super::super::ctx::use_overlay;
 use super::{hand_drawer, index_keys, keyed_rows, order, pool_flag, ui};
-use crate::components::card_art_tile_css;
+use crate::components::card_row::{self, row_shell, RowAttrs, RowMark, RowRef, RowSlots};
 use crate::i18n::Tr;
 use crate::pages::tip_kv_attrs;
 
@@ -422,53 +422,6 @@ fn hand_tip_rows(
     kv
 }
 
-/// marks 槽实际画几枚与「+n」（TS `marksShownCount` / `buildMarks`）：≤2 枚原样，超过 2 枚只画 1 枚、其余合成「+n」，
-/// 「+n」的说明是收进去的那几枚的说明以 ` · ` 连接（全空不挂）。
-pub(super) fn marks_split(
-    marks: &[(&'static str, String)],
-) -> (usize, Option<(String, Option<String>)>) {
-    let shown = if marks.len() <= 2 { marks.len() } else { 1 };
-    let hidden = marks.get(shown..).unwrap_or_default();
-    if hidden.is_empty() {
-        return (shown, None);
-    }
-    let tip = hidden
-        .iter()
-        .map(|(_, label)| label.as_str())
-        .filter(|l| !l.is_empty())
-        .collect::<Vec<_>>()
-        .join(" · ");
-    (
-        shown,
-        Some((
-            format!("+{}", hidden.len()),
-            (!tip.is_empty()).then_some(tip),
-        )),
-    )
-}
-
-/// marks 槽（同 `CardRow` 的 `marks_slot`）：`<div class="marks">` + ≤2 枚 `<svg class="ic">` + 可选 `.more`。
-fn marks_view(marks: Vec<(&'static str, String)>) -> impl IntoView {
-    let (shown, more) = marks_split(&marks);
-    let more = more.map(|(text, tip)| {
-        view! { <span class="more" data-tip=tip.clone() title=tip>{text}</span> }
-    });
-    let icons = marks
-        .into_iter()
-        .take(shown)
-        .map(|(id, label)| {
-            let label = (!label.is_empty()).then_some(label);
-            view! {
-                <svg class="ic" aria-hidden="true" data-tip=label.clone() title=label>
-                    <use href=format!("#{id}")></use>
-                </svg>
-            }
-            .into_any()
-        })
-        .collect_view();
-    view! { <div class="marks">{icons}{more}</div> }
-}
-
 /// 一行对手手牌（按值建；行数据变了由行级闭包原位重建，tachys 只写变了的文本 / 属性）。
 fn hand_row_view(tr: Tr, c: &OppHandCardVM) -> AnyView {
     let HandRow {
@@ -483,38 +436,48 @@ fn hand_row_view(tr: Tr, c: &OppHandCardVM) -> AnyView {
         right,
         kv,
     } = hand_row(tr, c);
-    let cost_delta = cost_delta.map(|(text, class)| view! { <span class=class>{text}</span> });
     let (kv_json, kv_title) = tip_kv_attrs(&kv).unzip();
-    let background = card_id.as_deref().map(card_art_tile_css);
-    let possible_pool = pool_flag(c.possible_cards.as_ref());
     let name_tip = (!name.is_empty()).then(|| name.clone());
-    let marks = (!marks.is_empty()).then(|| marks_view(marks));
-    let pool = pool.map(|p| view! { <span class="pool-tag">{p}</span> });
-    let right = (!right.is_empty()).then(|| view! { <div class="cnt">{right}</div> });
-    view! {
-        <div
-            class=class
-            data-card-id=card_id
-            data-tip-kv=kv_json
-            title=kv_title
-            data-opp-hand="1"
-            data-entity-id=c.entity_id.map(|id| id.to_string())
-            data-opening-coin=(c.opening_coin == Some(true)).then_some("1")
-            data-possible-pool=possible_pool
-            style:order={order::HAND}
-            style:background-image=background
-        >
-            <div class="shade"></div>
-            <div class=gem_class>{gem}</div>
-            {cost_delta}
-            <div class="name" data-tip=name_tip.clone() title=name_tip data-tip-overflow="">
-                <span>{name}</span>
-            </div>
-            {marks}
-            {pool}
-            {right}
-        </div>
-    }
+    let marks = (!marks.is_empty()).then(|| {
+        card_row::marks_slot(
+            marks
+                .into_iter()
+                .map(|(id, label)| RowMark {
+                    id: id.to_owned(),
+                    quality: None,
+                    label: Some(label),
+                })
+                .collect(),
+        )
+        .into_any()
+    });
+    row_shell(
+        RowAttrs {
+            class,
+            card_id,
+            tip_kv: kv_json,
+            title: kv_title,
+            entity_id: c.entity_id.map(|id| id.to_string()),
+            opp_hand: true,
+            opening_coin: c.opening_coin == Some(true),
+            possible_pool: pool_flag(c.possible_cards.as_ref()),
+            order: Some(order::HAND),
+            ..RowAttrs::default()
+        },
+        RowSlots {
+            gem_class: gem_class.to_owned(),
+            gem: Some(gem),
+            after_gem: cost_delta
+                .map(|(text, class)| view! { <span class=class>{text}</span> }.into_any()),
+            name,
+            name_tip,
+            marks,
+            before_cnt: pool.map(|p| view! { <span class="pool-tag">{p}</span> }.into_any()),
+            cnt: (!right.is_empty()).then(|| ("cnt".to_owned(), right)),
+            tail: None,
+        },
+        RowRef::default(),
+    )
     .into_any()
 }
 
@@ -776,9 +739,18 @@ mod tests {
             ids(&row),
             ["i-sparkle", "i-forge", "i-gift", "i-buff", "i-hourglass"]
         );
-        let (shown, more) = marks_split(&row.marks);
+        let marks: Vec<RowMark> = row
+            .marks
+            .iter()
+            .map(|(id, label)| RowMark {
+                id: (*id).to_owned(),
+                quality: None,
+                label: Some(label.clone()),
+            })
+            .collect();
+        let shown = card_row::marks_shown_count(marks.len());
         assert_eq!(shown, 1);
-        let (text, tip) = more.unwrap_or_default();
+        let (text, tip) = card_row::more_badge(&marks, shown).unwrap_or_default();
         assert_eq!(text, "+4");
         let tip = tip.unwrap_or_default();
         for want in ["锻造", "礼物", "+2", "已在手 6 回合"] {
@@ -842,29 +814,6 @@ mod tests {
         assert!(row
             .kv
             .contains(&("机制".to_owned(), "嘲讽 · 亡语".to_owned())));
-    }
-
-    /// marks 槽：≤2 枚原样，3 枚起 1 + 「+n」；收进去的全无说明时只出「+n」。
-    #[test]
-    fn marks_split_rule() {
-        let m = |id: &'static str, l: &str| (id, l.to_owned());
-        assert_eq!(marks_split(&[]), (0, None));
-        assert_eq!(
-            marks_split(&[m("i-gift", "礼物"), m("i-buff", "+1")]),
-            (2, None)
-        );
-        assert_eq!(
-            marks_split(&[
-                m("i-sparkle", "生成"),
-                m("i-bolt", "已预备"),
-                m("i-buff", "+1")
-            ]),
-            (1, Some(("+2".to_owned(), Some("已预备 · +1".to_owned()))))
-        );
-        assert_eq!(
-            marks_split(&[m("a", ""), m("b", ""), m("c", "")]),
-            (1, Some(("+2".to_owned(), None)))
-        );
     }
 
     /// 压缩行只收身份未知、没有候选池与具名池的牌；已知牌、带池的生成牌、幸运币照旧整行。

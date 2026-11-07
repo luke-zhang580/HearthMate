@@ -590,7 +590,7 @@ impl BoardCard {
         }
     }
 
-    /// 悬浮层卡牌行数据（`CardRow` + `overlay_row_style()`）。
+    /// 悬浮层卡牌行数据（`OverlayCardRow` + `overlay_row_style()`）。
     fn row_data(self) -> CardRowData {
         CardRowData {
             cost: self.cost,

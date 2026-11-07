@@ -5,6 +5,9 @@
 //! 时出现）；样式表原样复用，卡图铺法全在 CSS（`tokens.css` 的 `.shade { --art-w }` 与贴右等比、主窗
 //! `main.css` 的 `.deck-row` 按行宽 cover），这里只写 `background-image`（CSSOM，CSP 安全）。
 //!
+//! 悬浮层的四种卡牌行（[`OverlayCardRow`]、竞技场候选 / 重抽行、HUD 行、对手手牌行）共用 [`row_shell`] 这一份骨架，
+//! 各自只填 [`RowAttrs`] / [`RowSlots`]；主窗只有 [`CardRow`] 一种行，骨架直接写在组件里。
+//!
 //! 语义五通道（同在 §3.3）里本组件出四个，落位与 TS 相同：① 关联 `.linked` + `i-link` 标记；② 品质 `.q-N`（行与宝石）+
 //! marks 槽同色图标；④ 不可用 `.depleted / .excluded / .guessSeen`；⑤ 焦点 `.arena-offer-best` + `.cnt.best`。
 //! ③ 费用变化不由本组件出（原先只有已撤的我方手牌行用），对手手牌的费用修正另画、用同一组色令牌。marks 槽优先级：
@@ -18,6 +21,7 @@
 use std::borrow::Cow;
 
 use leptos::prelude::*;
+use leptos::tachys::html::node_ref::NodeRefContainer;
 
 use super::{card_art_tile_css, premium_tier};
 
@@ -217,7 +221,7 @@ fn merged_marks(
 }
 
 /// marks 槽实际画几枚（TS `marksShownCount`）：≤2 原样，超过 2 只画 1 枚、其余合成「+n」。
-fn marks_shown_count(total: usize) -> usize {
+pub(crate) fn marks_shown_count(total: usize) -> usize {
     if total <= 2 {
         total
     } else {
@@ -226,7 +230,7 @@ fn marks_shown_count(total: usize) -> usize {
 }
 
 /// 「+n」徽标：文案与说明（收进去的标记 label 以 ` · ` 连接，全空时不挂说明）。
-fn more_badge(marks: &[RowMark], shown: usize) -> Option<(String, Option<String>)> {
+pub(crate) fn more_badge(marks: &[RowMark], shown: usize) -> Option<(String, Option<String>)> {
     let hidden = marks.get(shown..).unwrap_or_default();
     if hidden.is_empty() {
         return None;
@@ -285,7 +289,7 @@ fn row_tip(kv: &[(String, String)], title: Option<&str>) -> RowTip {
 /* ───────────────────────── 视图 ───────────────────────── */
 
 /// marks 槽（TS `buildMarks`）：`<div class="marks">` + ≤2 枚 `<svg class="ic…">` + 可选 `<span class="more">`。
-fn marks_slot(all: Vec<RowMark>) -> impl IntoView {
+pub(crate) fn marks_slot(all: Vec<RowMark>) -> impl IntoView {
     let shown = marks_shown_count(all.len());
     let more = more_badge(&all, shown).map(|(text, tip)| {
         view! { <span class="more" data-tip=tip.clone() title=tip>{text}</span> }
@@ -305,6 +309,110 @@ fn marks_slot(all: Vec<RowMark>) -> impl IntoView {
     view! { <div class="marks">{icons}{more}</div> }
 }
 
+/// 事后补的单枚标记（TS `addMarks`）：`<span class="marks">` 里一枚不带说明的图标；`href` 带 `#`。
+pub(crate) fn single_mark(href: String) -> impl IntoView {
+    view! {
+        <span class="marks">
+            <svg class="ic" aria-hidden="true">
+                <use href=href></use>
+            </svg>
+        </span>
+    }
+}
+
+/// 卡牌行根上的属性：悬浮层四种行（[`OverlayCardRow`]、竞技场候选 / 重抽行、HUD 行、对手手牌行）各填自己那几项，`None` / `false` 不写。
+#[derive(Clone, Debug, Default, PartialEq)]
+pub(crate) struct RowAttrs {
+    pub class: String,
+    /// 有值才写 `data-card-id` 与卡图背景
+    pub card_id: Option<String>,
+    pub tabindex: Option<&'static str>,
+    pub role: Option<&'static str>,
+    pub premium: Option<String>,
+    pub tip_kv: Option<String>,
+    pub tip_title: Option<String>,
+    pub tip: Option<String>,
+    /// 直接写的原生 `title`；[`OverlayCardRow`] 不用它（经 tip 委托写）
+    pub title: Option<String>,
+    pub entity_id: Option<String>,
+    pub redraft: bool,
+    pub quest_done: bool,
+    pub opp_hand: bool,
+    pub opening_coin: bool,
+    pub possible_pool: Option<&'static str>,
+    /// `style:order`
+    pub order: Option<&'static str>,
+}
+
+/// 卡牌行各槽的内容：`[.shade][.gem][after_gem][.name > span][marks][before_cnt][.cnt][tail]`，`None` 的槽不造。
+pub(crate) struct RowSlots {
+    pub gem_class: String,
+    /// 宝石文字；`None` 连文本节点都不造（HUD 的空白宝石），`Some("")` 造空文本节点
+    pub gem: Option<String>,
+    pub after_gem: Option<AnyView>,
+    pub name: String,
+    /// 卡名的 `data-tip` / `title`（截断时才出，`data-tip-overflow`）
+    pub name_tip: Option<String>,
+    pub marks: Option<AnyView>,
+    pub before_cnt: Option<AnyView>,
+    /// `.cnt`：(class, 文字)
+    pub cnt: Option<(String, String)>,
+    pub tail: Option<AnyView>,
+}
+
+/// 可缺省的行根引用：只有 [`OverlayCardRow`] 要拿行根（经 tip 委托写原生 `title`），其余三种行不为每行建一个 `NodeRef`。
+#[derive(Clone, Copy, Default)]
+pub(crate) struct RowRef(pub Option<NodeRef<leptos::html::Div>>);
+
+impl NodeRefContainer<leptos::html::Div> for RowRef {
+    fn load(self, el: &leptos::tachys::renderer::types::Element) {
+        if let Some(r) = self.0 {
+            r.load(el);
+        }
+    }
+}
+
+/// 卡牌行骨架（TS `buildCardRow` 的槽位）：四种行共用这一份 DOM 结构，差异只在 [`RowAttrs`] 与 [`RowSlots`]。
+pub(crate) fn row_shell(a: RowAttrs, s: RowSlots, row_ref: RowRef) -> impl IntoView {
+    let background = a.card_id.as_deref().map(card_art_tile_css);
+    let cnt = s
+        .cnt
+        .map(|(class, text)| view! { <div class=class>{text}</div> });
+    view! {
+        <div
+            class=a.class
+            data-card-id=a.card_id
+            tabindex=a.tabindex
+            role=a.role
+            data-premium=a.premium
+            data-tip-kv=a.tip_kv
+            data-tip-title=a.tip_title
+            data-tip=a.tip
+            title=a.title
+            data-entity-id=a.entity_id
+            data-redraft-card=a.redraft.then_some("1")
+            data-quest-done=a.quest_done.then_some("1")
+            data-opp-hand=a.opp_hand.then_some("1")
+            data-opening-coin=a.opening_coin.then_some("1")
+            data-possible-pool=a.possible_pool
+            style:order=a.order
+            style:background-image=background
+            node_ref=row_ref
+        >
+            <div class="shade"></div>
+            <div class=s.gem_class>{s.gem}</div>
+            {s.after_gem}
+            <div class="name" data-tip=s.name_tip.clone() title=s.name_tip data-tip-overflow="">
+                <span>{s.name}</span>
+            </div>
+            {s.marks}
+            {s.before_cnt}
+            {cnt}
+            {s.tail}
+        </div>
+    }
+}
+
 /// 原位重建时要不要经 tip 委托重写行根的原生 `title`（w3-perf-churn：与 DOM 现值相同就不写，省一条 attributes 变更）。
 ///
 /// hover 中的锚点不走这个短路（R13-X3）：它的 `title` 已被委托摘下暂存，DOM 现值恒为 `None`；拿它判等，提示变空
@@ -314,26 +422,31 @@ fn title_write_needed(hovered: bool, current: Option<&str>, want: Option<&str>) 
     hovered || current != want
 }
 
-/// 一行卡牌（TS `buildCardRow`）。
-///
-/// 行数据按值给、行内不挂响应式闭包（w3-perf-churn）：行数据变了由调用方的列表闭包原位重建——tachys 对静态文本 /
-/// 属性按值比较，只改变了的那几处（同 TS `patchDeckContentValues` 的原位 patch）。此前行内五个文本 / 槽位闭包在
-/// 每次原位重建时都整段换新节点（tachys 0.2.18 `reactive_graph/mod.rs:77–83` 的 `rebuild` 是 build 新的 + 卸旧的），
-/// 一行 10 条 childList。组件体在 leptos 里不跟踪信号（`untrack_with_diagnostics`），品质名 / 关联标记文案随字典
-/// 换新要靠调用方的列表闭包订阅字典（卡组页 `cards`、竞技场 `list` 都订阅了）。
-#[component]
-pub fn CardRow(
-    /// 行数据
-    data: CardRowData,
-    /// 行根 class 与品质卡名 tooltip 口径；缺省为主窗卡组页 / 竞技场的 `deck-row hm-cardrow`
-    #[prop(optional)]
-    style: CardRowStyle,
-    /// `.pct` 槽的节点引用（悬浮层卡组主列表，s3-rows）：概率格的文本与悬停由调用方经它原位写，行数据只给空槽（`pct:
-    /// Some("")`、`pct_title` 缺省）——整列概率变时不必重建整行，行重建时这里也只见到空槽常量、不会盖掉写进去的值。
-    /// 主窗与悬浮层其余行缺省（槽内容照旧按行数据原位重建）。
-    #[prop(optional_no_strip)]
-    pct_ref: Option<NodeRef<leptos::html::Div>>,
-) -> impl IntoView {
+/// [`CardRow`] 与 [`OverlayCardRow`] 共用的行数据换算：类名、悬停、标记、计数类都在这里算，两者只差 DOM 怎么出。
+struct RowParts {
+    class: String,
+    card_id: Option<String>,
+    tabindex: Option<&'static str>,
+    premium: Option<String>,
+    tip_kv: Option<String>,
+    tip_title: Option<String>,
+    native: Option<String>,
+    gem_class: String,
+    cost: String,
+    name: String,
+    name_tip: Option<String>,
+    marks: Vec<RowMark>,
+    source_chip: Option<String>,
+    cnt_class: String,
+    right: String,
+    /// `.pct`：(class, 悬停, 文字)
+    pct: Option<(String, Option<String>, String)>,
+}
+
+// 两个包各只有一个使用者（主窗 `CardRow`、悬浮层 `OverlayCardRow`）：强制内联进去，省一次调用与十几项结构体的传参
+// （不内联时两个包合计多约 0.3 KB gz）。
+#[inline(always)]
+fn row_parts(data: CardRowData, style: CardRowStyle) -> RowParts {
     let tr = super::use_tr();
     let CardRowStyle {
         row_class: style_class,
@@ -349,7 +462,6 @@ pub fn CardRow(
     let root_class = row_class(&style_class, &extra_class, &d);
     let card_id = non_empty(d.card_id.as_deref()).map(str::to_owned);
     let tabindex = (keyboard_focus && card_id.is_some()).then_some("0");
-    let background = card_id.as_deref().map(card_art_tile_css);
     let premium_attr = (p > 0).then(|| p.to_string());
     let RowTip {
         kv_json,
@@ -357,25 +469,9 @@ pub fn CardRow(
         native,
     } = row_tip(&d.tip_kv, d.tip_title.as_deref());
     let native = native_title(native, d.tip.as_deref());
-    // 行根的原生 title（键值表的降级说明）经 tip 委托写：hover 中被摘掉 title 的锚点只改暂存值——行数据在悬停期间
-    // 变了也不会让系统气泡与自绘 tip 同时出现，移开时也不会用旧值覆盖新值（NEW-hmui-b1-15）。原位重建时值没变就不写
-    // （setAttribute 写同值也记一条 attributes 变更）；hover 锚点不走这个短路，见 [`title_write_needed`]（R13-X3）。
-    let row_ref = NodeRef::<leptos::html::Div>::new();
-    Effect::new(move |_| {
-        if let Some(el) = row_ref.get() {
-            let hovered = crate::tip::is_tip_anchor(&el);
-            if title_write_needed(
-                hovered,
-                el.get_attribute("title").as_deref(),
-                native.as_deref(),
-            ) {
-                crate::tip::set_native_title(&el, native.as_deref());
-            }
-        }
-    });
     let gem = gem_class(d.rarity.as_deref(), p);
     // 组件体不在追踪上下文里（`untrack_with_diagnostics`）：字典按快照读（`now()`，不订阅），与改前取到的值相同，只是
-    // 不再走追踪读——debug 构建里每次行重建都会打一条「outside a reactive tracking context」（r15：300 帧回放 200 ms）。
+    // 不再走追踪读——debug 构建里每次行重建都会打一条「outside a reactive tracking context」。
     let i18n = tr.now();
     // setTip(name, 卡名)；品质卡改挂「卡名（品质）」（两窗键不同，经 style 注入）
     let quality = (p > 0).then(|| i18n.format(&format!("quality.{p}"), &[]));
@@ -392,10 +488,6 @@ pub fn CardRow(
     let linked_label = d.linked.then(|| i18n.text("legend.mark.linked"));
     // 品质由宝石内环与卡名说明表达，marks 只保留来源 / 关联标记。
     let marks = merged_marks(0, None, linked_label, &d.marks);
-    let marks_view = (!marks.is_empty()).then(|| marks_slot(marks));
-    let source_view = d
-        .source_chip
-        .map(|text| view! { <span class="source-chip">{text}</span> });
     let mut cnt = cnt_class(d.best);
     if d.right == "×1" {
         cnt.push_str(" cnt-single");
@@ -407,35 +499,156 @@ pub fn CardRow(
     {
         cnt.push_str(" cnt-multi");
     }
-    let pct_view = d.pct.map(|text| {
-        let cls = pct_class(&d.pct_class);
+    let pct = d.pct.map(|text| {
         let tip = non_empty(d.pct_title.as_deref()).map(str::to_owned);
+        (pct_class(&d.pct_class), tip, text)
+    });
+    RowParts {
+        class: root_class,
+        card_id,
+        tabindex,
+        premium: premium_attr,
+        tip_kv: kv_json,
+        tip_title,
+        native,
+        gem_class: gem,
+        cost: d.cost.to_string(),
+        name: d.name,
+        name_tip,
+        marks,
+        source_chip: d.source_chip,
+        cnt_class: cnt,
+        right: d.right,
+        pct,
+    }
+}
+
+/// 行根的原生 title（键值表的降级说明）经 tip 委托写：hover 中被摘掉 title 的锚点只改暂存值——行数据在悬停期间
+/// 变了也不会让系统气泡与自绘 tip 同时出现，移开时也不会用旧值覆盖新值。原位重建时值没变就不写
+/// （setAttribute 写同值也记一条 attributes 变更）；hover 锚点不走这个短路，见 [`title_write_needed`]。
+/// 返回要挂在行根上的引用。
+// 强制内联的理由同 [`row_parts`]：两个包各只有一个使用者。
+#[inline(always)]
+fn native_title_ref(native: Option<String>) -> NodeRef<leptos::html::Div> {
+    let row_ref = NodeRef::<leptos::html::Div>::new();
+    Effect::new(move |_| {
+        if let Some(el) = row_ref.get() {
+            let hovered = crate::tip::is_tip_anchor(&el);
+            if title_write_needed(
+                hovered,
+                el.get_attribute("title").as_deref(),
+                native.as_deref(),
+            ) {
+                crate::tip::set_native_title(&el, native.as_deref());
+            }
+        }
+    });
+    row_ref
+}
+
+/// 一行卡牌（TS `buildCardRow`），主窗用。
+///
+/// 行数据按值给、行内不挂响应式闭包（w3-perf-churn）：行数据变了由调用方的列表闭包原位重建——tachys 对静态文本 /
+/// 属性按值比较，只改变了的那几处（同 TS `patchDeckContentValues` 的原位 patch）。此前行内五个文本 / 槽位闭包在
+/// 每次原位重建时都整段换新节点（tachys 0.2.18 `reactive_graph/mod.rs:77–83` 的 `rebuild` 是 build 新的 + 卸旧的），
+/// 一行 10 条 childList。组件体在 leptos 里不跟踪信号（`untrack_with_diagnostics`），品质名 / 关联标记文案随字典
+/// 换新要靠调用方的列表闭包订阅字典（卡组页 `cards`、竞技场 `list` 都订阅了）。
+///
+/// DOM 与 [`OverlayCardRow`] 相同。主窗包里只有这一种卡牌行，骨架直接写在这里：换成 [`row_shell`] 要为用不到的
+/// 属性与擦除类型的槽位多付约 1.8 KB gz。
+#[component]
+pub fn CardRow(
+    /// 行数据
+    data: CardRowData,
+    /// 行根 class 与品质卡名 tooltip 口径；缺省为主窗卡组页 / 竞技场的 `deck-row hm-cardrow`
+    #[prop(optional)]
+    style: CardRowStyle,
+    /// `.pct` 槽的节点引用：概率格的文本与悬停由调用方经它原位写，行数据只给空槽（`pct: Some("")`、`pct_title`
+    /// 缺省）——整列概率变时不必重建整行，行重建时这里也只见到空槽常量、不会盖掉写进去的值。缺省时槽内容照旧按行数据
+    /// 原位重建。
+    #[prop(optional_no_strip)]
+    pct_ref: Option<NodeRef<leptos::html::Div>>,
+) -> impl IntoView {
+    let p = row_parts(data, style);
+    let row_ref = native_title_ref(p.native);
+    let background = p.card_id.as_deref().map(card_art_tile_css);
+    let marks_view = (!p.marks.is_empty()).then(|| marks_slot(p.marks));
+    let source_view = p
+        .source_chip
+        .map(|text| view! { <span class="source-chip">{text}</span> });
+    let pct_view = p.pct.map(|(cls, tip, text)| {
         let at = pct_ref.unwrap_or_default();
         view! { <div class=cls data-tip=tip.clone() title=tip node_ref=at>{text}</div> }
     });
-
     view! {
         <div
-            class=root_class
-            data-card-id=card_id
-            tabindex=tabindex
-            data-premium=premium_attr
-            data-tip-kv=kv_json
-            data-tip-title=tip_title
+            class=p.class
+            data-card-id=p.card_id
+            tabindex=p.tabindex
+            data-premium=p.premium
+            data-tip-kv=p.tip_kv
+            data-tip-title=p.tip_title
             style:background-image=background
             node_ref=row_ref
         >
             <div class="shade"></div>
-            <div class=gem>{d.cost.to_string()}</div>
-            <div class="name" data-tip=name_tip.clone() title=name_tip data-tip-overflow="">
-                <span>{d.name}</span>
+            <div class=p.gem_class>{p.cost}</div>
+            <div class="name" data-tip=p.name_tip.clone() title=p.name_tip data-tip-overflow="">
+                <span>{p.name}</span>
             </div>
             {marks_view}
             {source_view}
-            <div class=cnt>{d.right}</div>
+            <div class=p.cnt_class>{p.right}</div>
             {pct_view}
         </div>
     }
+}
+
+/// 悬浮层的 [`CardRow`]：同一份行数据换算与参数，DOM 经 [`row_shell`] 出——悬浮层的四种卡牌行（本组件、竞技场候选
+/// 行、HUD 行、对手手牌行）共用这一份骨架。`pct_ref` 用于卡组主列表的概率格（s3-rows），口径同 [`CardRow`]。
+#[component]
+pub fn OverlayCardRow(
+    /// 行数据
+    data: CardRowData,
+    /// 行根 class 与品质卡名 tooltip 口径（悬浮层样式，必给：缺省的是主窗口径）
+    style: CardRowStyle,
+    /// `.pct` 槽的节点引用（同 [`CardRow`]）
+    #[prop(optional_no_strip)]
+    pct_ref: Option<NodeRef<leptos::html::Div>>,
+) -> impl IntoView {
+    let p = row_parts(data, style);
+    let row_ref = native_title_ref(p.native);
+    let marks = (!p.marks.is_empty()).then(|| marks_slot(p.marks).into_any());
+    let source = p
+        .source_chip
+        .map(|text| view! { <span class="source-chip">{text}</span> }.into_any());
+    let pct = p.pct.map(|(cls, tip, text)| {
+        let at = pct_ref.unwrap_or_default();
+        view! { <div class=cls data-tip=tip.clone() title=tip node_ref=at>{text}</div> }.into_any()
+    });
+    row_shell(
+        RowAttrs {
+            class: p.class,
+            card_id: p.card_id,
+            tabindex: p.tabindex,
+            premium: p.premium,
+            tip_kv: p.tip_kv,
+            tip_title: p.tip_title,
+            ..RowAttrs::default()
+        },
+        RowSlots {
+            gem_class: p.gem_class,
+            gem: Some(p.cost),
+            after_gem: None,
+            name: p.name,
+            name_tip: p.name_tip,
+            marks,
+            before_cnt: source,
+            cnt: Some((p.cnt_class, p.right)),
+            tail: pct,
+        },
+        RowRef(Some(row_ref)),
+    )
 }
 
 #[cfg(test)]

@@ -5,10 +5,11 @@
 //! `hs.arenaRedraft.cards` 同序一一对应（契约约定），名字 / 费用 / 稀有度 / `wrTone` / 推荐 / 样本少 / 礼包子卡 /
 //! 替换张数读那张卡，其余（右侧、胜率格、提示、整组分、副标题）读 VM。
 //!
-//! 行 DOM 照 TS `buildCardRow(OVERLAY_ROW_STYLE, …)` + 事后补的类 / 标记 / 节点逐个写出，没有用
-//! `components::card_row::CardRow`：TS 这里的标记槽是 `addMarks` 事后补的 `<span class="marks">`（不是
-//! `buildMarks` 的 `<div>`）、推荐是只加行类不加 `.cnt.best`、`.pct` 里要追加形状、行尾还要接两枚 span，
-//! `CardRow` 的数据面都表达不了（主窗竞技场页的两行行也是同样理由自写，`pages/arena.rs` `two_line_row_view`）。
+//! 行 DOM 照 TS `buildCardRow(OVERLAY_ROW_STYLE, …)` + 事后补的类 / 标记 / 节点，没有用
+//! `components::card_row::CardRow` 组件：TS 这里的标记槽是 `addMarks` 事后补的 `<span class="marks">`（不是
+//! `buildMarks` 的 `<div>`）、推荐是只加行类不加 `.cnt.best`、行尾还要接两枚 span。行骨架与 `CardRow` 共用
+//! （`card_row::row_shell` / `single_mark`），[`row_view`] 只填这几项（主窗竞技场页的两行行另写，`pages/arena.rs`
+//! `two_line_row_view`）。
 //! 面板根节点的 style（独立窗铺满、字号）归 w4-frame 的 `bind_panel`，这里不写。
 
 use hm_contract::arena_draft::{
@@ -18,7 +19,7 @@ use hm_contract::arena_draft::{
 use leptos::prelude::*;
 
 use super::{text, text_opt};
-use crate::components::card_art_tile_css;
+use crate::components::card_row::{row_shell, single_mark, RowAttrs, RowRef, RowSlots};
 use crate::i18n::Tr;
 use crate::overlay::ctx::{panel_root_class, use_overlay, PanelName};
 use crate::overlay::frame::OvlHs as HsVM;
@@ -293,21 +294,8 @@ fn row_view(r: ListRow) -> impl IntoView {
         package_mark,
         package_score,
     } = r;
-    let background = card_id.as_deref().map(card_art_tile_css);
-    let redraft_attr = redraft.then_some("1");
-    let row_title = tip.clone();
     let name_tip = Some(name.clone()).filter(|n| !n.is_empty());
-    let name_title = name_tip.clone();
     let pct_title = pct_tip.clone();
-    let marks = mark.map(|href| {
-        view! {
-            <span class="marks">
-                <svg class="ic" aria-hidden="true">
-                    <use href=href></use>
-                </svg>
-            </span>
-        }
-    });
     let package_mark =
         package_mark.map(|t| view! { <span class="arena-offer-package-mark">{t}</span> });
     let package_score = package_score.map(|(score, score_tip)| {
@@ -318,29 +306,35 @@ fn row_view(r: ListRow) -> impl IntoView {
             </span>
         }
     });
-    view! {
-        <div
-            class=row_class
-            data-card-id=card_id
-            data-redraft-card=redraft_attr
-            data-tip=tip
-            title=row_title
-            style:background-image=background
-        >
-            <div class="shade"></div>
-            <div class=gem>{cost}</div>
-            <div class="name" data-tip=name_tip title=name_title data-tip-overflow="">
-                <span>{name}</span>
-            </div>
-            {marks}
-            <div class="cnt">{right}</div>
-            <div class=pct_class data-tip=pct_tip title=pct_title>
-                {pct}
-            </div>
-            {package_mark}
-            {package_score}
+    let tail = view! {
+        <div class=pct_class data-tip=pct_tip title=pct_title>
+            {pct}
         </div>
-    }
+        {package_mark}
+        {package_score}
+    };
+    row_shell(
+        RowAttrs {
+            class: row_class,
+            card_id,
+            tip: tip.clone(),
+            title: tip,
+            redraft,
+            ..RowAttrs::default()
+        },
+        RowSlots {
+            gem_class: gem,
+            gem: Some(cost),
+            after_gem: None,
+            name,
+            name_tip,
+            marks: mark.map(|href| single_mark(href.to_owned()).into_any()),
+            before_cnt: None,
+            cnt: Some(("cnt".to_owned(), right)),
+            tail: Some(tail.into_any()),
+        },
+        RowRef::default(),
+    )
 }
 
 /// 重抽参考分节（TS `appendArenaRedraftSection`）。
