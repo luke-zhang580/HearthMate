@@ -117,6 +117,10 @@ const ART_NEGATIVE_MAX: usize = 2048;
 pub const ART_FALLBACK_TTL: std::time::Duration = ART_NEGATIVE_TTL;
 /// 内存里的图条数上限（原画代图一局战棋至多十来位英雄、单张约 50 KB；写盘失败的回源结果同表）。
 const ART_FALLBACK_MAX: usize = 64;
+/// 内存里的图总字节上限，与 [`ART_FALLBACK_MAX`] 同时生效：写盘失败的回源结果单张至多
+/// [`hm_data::art::cache::CARD_ART_MAX_BYTES`]（2 MiB），最坏也留得下 8 张；按实测约 430 KB 的
+/// 512px 整卡图约 38 张，够一屏悬浮层。
+const ART_FALLBACK_MAX_BYTES: u64 = 8 * hm_data::art::cache::CARD_ART_MAX_BYTES;
 
 /// 一次回源的结果槽：工作线程填 `Some(成功与否)` 后唤醒所有等它的协议请求。
 #[derive(Debug, Default)]
@@ -347,24 +351,32 @@ impl ArtFetchPool {
             .map(|(_, bytes)| f(bytes))
     }
 
-    /// 记一张只在内存里的图，[`ART_FALLBACK_TTL`] 后作废；到上限时先剔过期的，仍满则剔最早到期的一张。
+    /// 记一张只在内存里的图，[`ART_FALLBACK_TTL`] 后作废；放进这张会超条数（[`ART_FALLBACK_MAX`]）或
+    /// 字节（[`ART_FALLBACK_MAX_BYTES`]）上限时先剔过期的，仍超则按到期时刻从最早的剔起，直到放得下。
     fn hold_fallback(&self, key: &str, bytes: Vec<u8>) {
         let mut held = self
             .held
             .lock()
             .unwrap_or_else(std::sync::PoisonError::into_inner);
         let now = std::time::Instant::now();
-        if held.len() >= ART_FALLBACK_MAX {
+        held.remove(key);
+        let incoming = bytes.len() as u64;
+        let over = |held: &std::collections::HashMap<String, (std::time::Instant, Vec<u8>)>| {
+            let total: u64 = held.values().map(|(_, b)| b.len() as u64).sum();
+            held.len() >= ART_FALLBACK_MAX || total + incoming > ART_FALLBACK_MAX_BYTES
+        };
+        if over(&held) {
             held.retain(|_, (until, _)| now < *until);
         }
-        if held.len() >= ART_FALLBACK_MAX {
-            let oldest = held
+        while over(&held) {
+            let Some(oldest) = held
                 .iter()
                 .min_by_key(|(_, (until, _))| *until)
-                .map(|(k, _)| k.clone());
-            if let Some(oldest) = oldest {
-                held.remove(&oldest);
-            }
+                .map(|(k, _)| k.clone())
+            else {
+                break;
+            };
+            held.remove(&oldest);
         }
         held.insert(key.to_string(), (now + ART_FALLBACK_TTL, bytes));
     }
@@ -666,7 +678,7 @@ mod tests {
         assert!(rl.allow(CARD_DETAILS_FETCH_WINDOW_MS + 1), "整窗滑出后恢复");
     }
 
-    /// 外审 A15：官网检索在途（HTTP 桩卡在闸门上）时，`official` 锁 100 ms 内取得到——以前整段持锁
+    /// 外审 A15：官网检索在途（HTTP 桩卡在闸门上）时，`official` 锁在 [`UNBLOCKED_WITHIN`] 内取得到——以前整段持锁
     /// 出网，并发的品质卡详情（哪怕命中缓存）都排在它后面。放行后结果照常写回，再查命中、不再出网。
     #[test]
     fn official_fetch_runs_outside_the_cache_lock() {
@@ -856,7 +868,7 @@ mod tests {
         assert_eq!(std::fs::read(file).expect("已落盘"), PNG.to_vec());
     }
 
-    /// AR-03：回源在途（HTTP 桩卡在闸门上）时，已缓存卡图的协议请求 100 ms 内返回。
+    /// AR-03：回源在途（HTTP 桩卡在闸门上）时，已缓存卡图的协议请求在 [`UNBLOCKED_WITHIN`] 内返回。
     /// 以前回源全程持 `art` 锁，而协议处理器算路径也要这把锁。
     #[test]
     fn cached_art_is_served_while_another_fetch_is_in_flight() {
@@ -990,6 +1002,78 @@ mod tests {
         }
         assert_eq!(stub.call_count(url), 1, "写盘失败后不逐次回源");
         assert!(!stores.art_fetch().recently_failed("tile/EX1_001"));
+    }
+
+    /// 把内存里各张图的到期时刻按 `keys` 的顺序排成严格递增（第一个最早），剔除顺序与插入时钟分辨率无关。
+    fn order_held(pool: &super::ArtFetchPool, keys: &[String]) {
+        let base = std::time::Instant::now() + std::time::Duration::from_secs(60);
+        let mut held = pool.held.lock().expect("未中毒");
+        for (i, k) in keys.iter().enumerate() {
+            held.get_mut(k).expect("在内存里").0 =
+                base + std::time::Duration::from_secs(u64::try_from(i).expect("小整数"));
+        }
+    }
+
+    fn held_bytes(pool: &super::ArtFetchPool) -> u64 {
+        let held = pool.held.lock().expect("未中毒");
+        held.values().map(|(_, b)| b.len() as u64).sum()
+    }
+
+    /// 内存里的图按字节封顶：放进这张会超 `ART_FALLBACK_MAX_BYTES` 时从最旧的剔起，剔到放得下为止，
+    /// 最新的这张一定留下；条数远没到 `ART_FALLBACK_MAX` 也照剔。
+    #[test]
+    fn held_art_is_capped_by_bytes_dropping_oldest_first() {
+        use super::{ArtFetchPool, ART_FALLBACK_MAX_BYTES};
+        // 远少于条数上限 64，只有字节上限会触发
+        const N: usize = 16;
+        let pool = ArtFetchPool::default();
+        let each = usize::try_from(ART_FALLBACK_MAX_BYTES / N as u64).expect("装得下");
+        let keys: Vec<String> = (0..N).map(|i| format!("k{i}")).collect();
+        for k in &keys {
+            pool.hold_fallback(k, vec![0; each]);
+        }
+        assert_eq!(held_bytes(&pool), ART_FALLBACK_MAX_BYTES, "恰好装满不剔");
+        assert!(keys.iter().all(|k| pool.held_fallback(k).is_some()));
+        order_held(&pool, &keys);
+
+        pool.hold_fallback("big", vec![1; 2 * each]);
+        assert_eq!(
+            pool.held.lock().expect("未中毒").len(),
+            N - 1,
+            "腾出两张的位置"
+        );
+        assert_eq!(pool.held_fallback("k0"), None, "最旧的剔掉");
+        assert_eq!(pool.held_fallback("k1"), None, "第二旧的也剔掉");
+        assert!(keys[2..].iter().all(|k| pool.held_fallback(k).is_some()));
+        assert_eq!(
+            pool.held_fallback("big"),
+            Some(vec![1; 2 * each]),
+            "最新的留下"
+        );
+        assert_eq!(held_bytes(&pool), ART_FALLBACK_MAX_BYTES);
+
+        // 同键重放不把自己算进旧字节：替换后总量不变、不再多剔
+        pool.hold_fallback("big", vec![2; 2 * each]);
+        assert_eq!(pool.held.lock().expect("未中毒").len(), N - 1);
+        assert_eq!(held_bytes(&pool), ART_FALLBACK_MAX_BYTES);
+        assert!(keys[2..].iter().all(|k| pool.held_fallback(k).is_some()));
+    }
+
+    /// 条数上限与字节上限并存：小图塞满 `ART_FALLBACK_MAX` 条后再放一张，只剔最旧的一张。
+    #[test]
+    fn held_art_is_still_capped_by_count() {
+        use super::{ArtFetchPool, ART_FALLBACK_MAX};
+        let pool = ArtFetchPool::default();
+        let keys: Vec<String> = (0..ART_FALLBACK_MAX).map(|i| format!("k{i}")).collect();
+        for k in &keys {
+            pool.hold_fallback(k, vec![0; 16]);
+        }
+        order_held(&pool, &keys);
+        pool.hold_fallback("new", vec![1; 16]);
+        assert_eq!(pool.held.lock().expect("未中毒").len(), ART_FALLBACK_MAX);
+        assert_eq!(pool.held_fallback("k0"), None, "最旧的剔掉");
+        assert!(keys[1..].iter().all(|k| pool.held_fallback(k).is_some()));
+        assert_eq!(pool.held_fallback("new"), Some(vec![1; 16]));
     }
 
     /// IR-C-13：上游「超时型」不可达（回源卡住）时，等满超时的协议请求记短负缓存——同一张图再请求

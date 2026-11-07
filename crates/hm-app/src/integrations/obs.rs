@@ -1176,6 +1176,102 @@ mod tests {
         OBS_REQUEST_TIMEOUT_MS, OBS_SETTLE_QUIT_MS, OBS_STOP_DELAY_MS,
     };
 
+    /// 假 OBS 只做一件事：发带 `salt` / `challenge` 的 Hello，收下客户端的第一帧（Identify）后断开，
+    /// 交回其中的 `d.authentication`（没有就是 `Null`）。鉴权串由 `obws` 算，三组官方向量经它对拍：
+    /// `obws` 换实现或升级导致口径漂移时这里先红。
+    async fn identify_authentication<F>(
+        salt: &str,
+        challenge: &str,
+        connect: impl FnOnce(ObsEndpoint) -> F,
+    ) -> serde_json::Value
+    where
+        F: std::future::Future<Output = Result<obws::Client, obws::error::Error>>,
+    {
+        use futures_util::{SinkExt as _, StreamExt as _};
+        use tokio_websockets::Message;
+        let listener = tokio::net::TcpListener::bind(("127.0.0.1", 0))
+            .await
+            .expect("监听");
+        let port = listener.local_addr().expect("端口").port();
+        let hello = serde_json::json!({
+            "op": 0,
+            "d": {
+                "obsWebSocketVersion": "5.5.0",
+                "rpcVersion": 1,
+                "authentication": { "challenge": challenge, "salt": salt }
+            }
+        })
+        .to_string();
+        let server = async move {
+            let (sock, _) = listener.accept().await.expect("客户端连上");
+            let (_, mut ws) = tokio_websockets::ServerBuilder::new()
+                .accept(sock)
+                .await
+                .expect("WS 升级");
+            ws.send(Message::text(hello)).await.expect("发 Hello");
+            let identify = ws.next().await.expect("收到 Identify").expect("帧完好");
+            serde_json::from_str::<serde_json::Value>(identify.as_text().expect("文本帧"))
+                .expect("Identify 是 JSON")
+        };
+        let limit = Duration::from_secs(10);
+        let (identify, client) = tokio::join!(
+            tokio::time::timeout(limit, server),
+            tokio::time::timeout(limit, connect(ep("127.0.0.1", port, false))),
+        );
+        assert!(
+            client.expect("客户端要在断开后返回").is_err(),
+            "没有 Identified 不该连上"
+        );
+        let identify = identify.expect("服务端没等到 Identify");
+        assert_eq!(
+            identify["op"], 1,
+            "Hello 之后的第一帧是 Identify：{identify}"
+        );
+        identify["d"]["authentication"].clone()
+    }
+
+    /// `obsAuth.test.ts:41` —— 简单向量（期望值由 node:crypto 预计算），走生产的 [`connect_obs`]。
+    #[tokio::test]
+    async fn auth_vector_simple() {
+        let auth = identify_authentication("salt", "challenge", |e| async move {
+            connect_obs(&e, "test", Duration::from_secs(5)).await
+        })
+        .await;
+        assert_eq!(auth, "e8+6Scly80/OsQGEYK6+RY6JrukPbvA3qve+QIjpdno=");
+    }
+
+    /// `obsAuth.test.ts:52` —— obs-websocket 协议文档示例盐 / 挑战，走生产的 [`connect_obs`]。
+    #[tokio::test]
+    async fn auth_vector_protocol_doc() {
+        let auth = identify_authentication(
+            "lM1GncleQOaCu9lT1yeUZhFYnqhsLLP1G5lAGo3ixaI=",
+            "+IxH4CnCiqpX1rM9scsNynZzbOe4KhDeYcTNS3PDaeY=",
+            |e| async move { connect_obs(&e, "supersecretpassword", Duration::from_secs(5)).await },
+        )
+        .await;
+        assert_eq!(auth, "1Ct943GAT+6YQUUX47Ia/ncufilbe6+oD6lY+5kaCu4=");
+    }
+
+    /// `obsAuth.test.ts:62` —— 空密码仍按规范哈希。生产不配密码时不交给 `obws`（Identify 不带鉴权串，
+    /// 要认证的 OBS 回 4009 → 「需要密码」），所以向量本身直接把 `Some("")` 交给 `obws` 对拍。
+    #[tokio::test]
+    async fn auth_vector_empty_password() {
+        let auth = identify_authentication("s", "c", |e| async move {
+            let mut config = obs_connect_config(&e, "", Duration::from_secs(5));
+            assert_eq!(config.password, None, "生产不配密码时不交给 obws");
+            config.password = Some("");
+            obws::Client::connect_with_config(config).await
+        })
+        .await;
+        assert_eq!(auth, "kmEaZ9AUg7cRF07bRxvHT8JbwCU8B7877A/FP6woVNY=");
+
+        let unset = identify_authentication("s", "c", |e| async move {
+            connect_obs(&e, "", Duration::from_secs(5)).await
+        })
+        .await;
+        assert_eq!(unset, serde_json::Value::Null, "没配密码不带鉴权串");
+    }
+
     /// `obsAuth.test.ts:68` —— 抖动在 ±15% 范围内。
     #[test]
     fn jitter_stays_within_15_percent() {
