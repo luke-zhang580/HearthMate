@@ -38,8 +38,9 @@ version 的读类符号，没有 `WriteProcessMemory` / `VirtualAllocEx` / `Crea
 | `offsets.rs`      | 偏移表加载（内嵌 / `--offsets`）与按 Unity 版本选表                                                      |
 | `protocol.rs`     | hello 与 frame 的 serde 结构；v1 字段的名称、顺序、出现条件与 v1 逐字一致                                |
 | `sched.rs`        | 采样节奏、变化检测、`offsets-suspect` 计数、退避                                                         |
-| `runner.rs`       | 附着状态机（对应 v1 `Snapshot.Capture`）、排程事实 `SampleFacts`、主循环、stdin 收尾；hm-app 复用前两样 |
-| `bin/HmReader.rs` | 可执行入口，只调用 `runner::main`                                                                        |
+| `runner.rs`       | 附着状态机（对应 v1 `Snapshot.Capture`）与排程事实 `SampleFacts`，侧车与 hm-app 的进程内读取线程共用；附着与扫表的诊断经 `App::diagnostics` 交给调用方 |
+| `runner/sidecar.rs` | 侧车主循环：命令行、stdout 逐行 JSON（首行握手，之后是快照帧）、stderr 诊断、stdin 收到 `exit` 或 EOF 即退出；宿主进程内不走这里 |
+| `bin/HmReader.rs` | 可执行入口，只调用 `runner::sidecar::main`                                                               |
 
 Win32 调用只存在于 `proc.rs` 与 `window.rs` 的 `#[cfg(windows)]` 分支；非 Windows 有占位实现，
 `cargo test` / `cargo build` 在开发机上可跑，侧车会稳定输出未附着帧。
