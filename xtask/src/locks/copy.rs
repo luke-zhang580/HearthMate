@@ -357,7 +357,7 @@ fn ir2_d_09_extra_windows_hint_drops_secret_hints() {
 
 /* ───────────────────────── NOTICE ───────────────────────── */
 
-/// NOTICE 写明暴雪版权、无关联，Firestone 数据未获授权、仅供个人使用（E1-13 / E1-14，D-11）。
+/// NOTICE 写明暴雪版权与无关联、文首的用途声明（开发者仅自用），以及 Firestone 数据与接口未获授权。
 #[test]
 fn e1_13_e1_14_notice_states_rights_and_sources() {
     // 按空白归一后再找：NOTICE 是按 90 列手工折行的纯文本，短语可能跨行
@@ -367,8 +367,10 @@ fn e1_13_e1_14_notice_states_rights_and_sources() {
     for needle in [
         "与暴雪娱乐（Blizzard Entertainment, Inc.）没有任何",
         "© Blizzard Entertainment, Inc.",
-        "未获 Zero to Heroes 授权，仅供个人使用",
-        "not licensed by Zero to Heroes and is for personal use only",
+        "HearthMate 是开发者仅供自用的工具",
+        "for the developer's own use only",
+        "使用未获 Zero to Heroes 授权",
+        "not licensed by Zero to Heroes",
         "not affiliated with, endorsed or",
         "data/firestone-pack.json",
         "static.zerotoheroes.com",
