@@ -17,6 +17,8 @@ pub struct CardRelatedContext {
     pub assemble: Option<AssembleComponentVM>,
     pub dynamic: Option<DynamicRelatedVM>,
     pub dynamic_parts: Option<Vec<CardDynamicPartVM>>,
+    /// `card-support-questions.md` Q16 condition block, shown next to `dynamic`.
+    pub condition: Option<DynamicRelatedVM>,
 }
 
 impl Tracker {
@@ -86,6 +88,10 @@ impl Tracker {
             .effect_id
             .as_deref()
             .and_then(|id| self.dynamic_related_for(id, query.side, query.entity_id));
+        result.condition = result
+            .effect_id
+            .as_deref()
+            .and_then(|id| self.deck_condition_for(id, query.side));
         result
     }
 

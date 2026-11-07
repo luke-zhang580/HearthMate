@@ -2,10 +2,11 @@
 //!
 //! # `dynamicRelated` 的分派顺序
 //!
-//! 备牌区 → 机制池（`poolKindOf`）→ 显式生成多分支 → 牌库加成 / 抽牌池
+//! 备牌区 → 机制池（`poolKindOf`）→ 显式生成多分支 → 牌库清单（`deck_list_of`）→ 牌库加成 / 抽牌池
 //! （`deckAffectOf` + `drawPoolOf`）→ 生成池（`genPoolOf`）→ Oracle（`oracleOf`）。
 //! 显式多分支优先保留完整语义，例如 `LOOT_539` 同时展示揭示法术与召唤随从；
 //! 它原有的静态抽牌池 API 仍保留，普通单池继续遵守原分派顺序。
+//! “如果你的牌库里没有 X”的条件区块（[`Tracker::deck_condition_for`]）不占这个位置，与上面的区块并存。
 //!
 //! 曾经排在第二位的 `REV_246`（神秘访客）硬编码分支已收敛成 `deckAffect.json`
 //! 里的一条普通规则（`{ costReduce, hand, gained, copiedFromOpponent, includeDeck }`），
@@ -38,7 +39,8 @@ use crate::rules::gen_pool::{
 };
 use crate::rules::pools::{
     card_matches_draw_pool, draw_pool_card_of, draw_pool_depends_on_facts, is_supplement_mechanic,
-    select_draw_pool, DrawPoolFilter,
+    neutral_of, select_deck_list, select_deck_list_branches, select_draw_pool, DeckListRule,
+    DrawPoolFilter,
 };
 use crate::rules::start_deck::StartDeck;
 use crate::types::{
@@ -190,6 +192,10 @@ impl Tracker {
             .is_some_and(|f| f.branches.as_ref().is_some_and(|b| !b.is_empty()))
         {
             return self.gen_pool_related(card_id, side, entity_id);
+        }
+        // 牌库清单：标题不是“抽牌池”，或分几支依次取牌（命中即 return）
+        if let Some(rule) = self.rules.deck_list_of(card_id) {
+            return self.deck_list_related(card_id, side, rule);
         }
         // 手牌减费 / 牌库加成 / 抽牌池（命中即 return，哪怕是「隐藏」）
         if let Some(hit) = self.deck_affect_related(card_id, side) {
@@ -571,6 +577,106 @@ impl Tracker {
         }
         let cards = select_draw_pool(card_id, filter, &initial, Some(&created)).unwrap_or_default();
         Some(sort_gen_pool(cards))
+    }
+
+    /// 己方牌库里的每种牌和张数：卡组剩余与已知洗入牌按卡牌 id 合并。牌库模型不可靠、牌库里有
+    /// 身份隐藏的牌、或有卡库查不到的牌时，牌库内容拿不准，返回 `None`（U-7）。
+    fn my_deck_copies(&self) -> Option<Vec<(CardData, i64)>> {
+        if !self.my_related_deck_reliable() || self.related_deck_unknown(MatchSide::Me) > 0 {
+            return None;
+        }
+        let mut out: IndexMap<String, (CardData, i64)> = IndexMap::new();
+        for e in self.deck.entries().values().filter(|e| e.remaining > 0) {
+            let card = self.cards.get_by_dbf(e.dbf_id)?;
+            out.entry(card.id.clone())
+                .or_insert_with(|| (card.clone(), 0))
+                .1 += e.remaining;
+        }
+        for (id, n) in &self.cs.created {
+            if *n <= 0 || id == "?" {
+                continue;
+            }
+            let card = self.cards.get_by_alias(id)?;
+            out.entry(card.id.clone())
+                .or_insert_with(|| (card.clone(), 0))
+                .1 += *n;
+        }
+        Some(out.into_values().collect())
+    }
+
+    /// 牌库清单（玛加萨“抽到后会留在手里的牌”、克洛诺戈尔“你抽到的 / 对手抽走的”）。
+    /// 只看己方牌库。
+    fn deck_list_related(
+        &self,
+        card_id: &str,
+        side: MatchSide,
+        rule: &DeckListRule,
+    ) -> Option<DynamicRelatedVM> {
+        if side == MatchSide::Opp {
+            return None;
+        }
+        let deck = self.my_deck_copies()?;
+        let lite = |cards: Vec<CardData>| -> Vec<CardLiteVM> {
+            sort_gen_pool(cards).iter().map(CardData::to_lite).collect()
+        };
+        let title_key = rule.title.map(|t| t.key().to_owned());
+        if let Some(filter) = &rule.filter {
+            return Some(DynamicRelatedVM {
+                kind: DynamicRelatedKind::Drawpool,
+                title_key,
+                cards: lite(select_deck_list(card_id, filter, &deck)?),
+                ..DynamicRelatedVM::default()
+            });
+        }
+        let branches = rule.branches.as_deref()?;
+        let filters: Vec<&DrawPoolFilter> = branches.iter().map(|b| &b.filter).collect();
+        let picked = select_deck_list_branches(card_id, &filters, &deck)?;
+        let out: Vec<DynamicRelatedBranchVM> = branches
+            .iter()
+            .zip(picked)
+            .map(|(b, cards)| DynamicRelatedBranchVM {
+                label: b.label.clone(),
+                cards: lite(cards),
+                pool_source: None,
+            })
+            .collect();
+        Some(DynamicRelatedVM {
+            kind: DynamicRelatedKind::Drawpool,
+            title_key,
+            cards: out.first().map(|b| b.cards.clone()).unwrap_or_default(),
+            branches: Some(out),
+            ..DynamicRelatedVM::default()
+        })
+    }
+
+    /// “如果你的牌库里没有 X”：牌库里让条件不成立的牌，空列表表示条件已满足。只看己方牌库；
+    /// 牌库内容拿不准，或“没有中立牌”遇到卡库没有职业信息的牌时不出（U-7）；多职业牌按职业牌算（`card-support-questions.md` Q23 甲）。
+    #[must_use]
+    pub fn deck_condition_for(&self, card_id: &str, side: MatchSide) -> Option<DynamicRelatedVM> {
+        let filter = self.rules.deck_condition_of(card_id)?;
+        if side == MatchSide::Opp {
+            return None;
+        }
+        let deck = self.my_deck_copies()?;
+        if filter.neutral.is_some()
+            && deck
+                .iter()
+                .any(|(card, _)| neutral_of(&draw_pool_card_of(card)).is_none())
+        {
+            return None;
+        }
+        let cards = select_deck_list(card_id, filter, &deck)?;
+        let title_key = if cards.is_empty() {
+            "pop.conditionMet"
+        } else {
+            "pop.conditionBlockers"
+        };
+        Some(DynamicRelatedVM {
+            kind: DynamicRelatedKind::Drawpool,
+            title_key: Some(title_key.to_owned()),
+            cards: sort_gen_pool(cards).iter().map(CardData::to_lite).collect(),
+            ..DynamicRelatedVM::default()
+        })
     }
 
     /// 手牌 + 「获得账」的实体级上下文（来源谓词 `gained` / `copiedFromOpponent` / `otherClass` 的输入）。

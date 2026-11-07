@@ -331,6 +331,18 @@ impl RuleSet {
         self.pools.draw_pool_of(card_id)
     }
 
+    /// 牌库清单（标题不是“抽牌池”，或分几支依次取牌）。
+    #[must_use]
+    pub fn deck_list_of(&self, card_id: &str) -> Option<&pools::DeckListRule> {
+        self.pools.deck_list_of(card_id)
+    }
+
+    /// “如果你的牌库里没有 X”的 X。
+    #[must_use]
+    pub fn deck_condition_of(&self, card_id: &str) -> Option<&DrawPoolFilter> {
+        self.pools.deck_condition_of(card_id)
+    }
+
     /// TS `outFinder.genPoolOf`。
     #[must_use]
     pub fn gen_pool_of(&self, card_id: &str) -> Option<&GenPoolFilter> {
@@ -540,6 +552,16 @@ mod tests {
             .find(|t| t.name == "COPIED_FROM_OPPONENT_CREATORS")
             .map(|t| t.ids.len());
         assert_eq!(creators, Some(50));
+        let table_len = |name: &str| {
+            rules
+                .rule_tables()
+                .into_iter()
+                .find(|t| t.name == name)
+                .map(|t| t.ids.len())
+        };
+        // `card-support-questions.md` Q16：乐坛灾星玛加萨、克洛诺戈尔；“如果你的牌库里没有 X”的 43 张（复刻与原版共用，40 条）
+        assert_eq!(table_len("DECK_LIST_RULES"), Some(2));
+        assert_eq!(table_len("DECK_CONDITION_RULES"), Some(40));
         // `card-support-questions.md` Q17：第 1 批全场阵亡、鲜血符文两张激活牌表（52 → 54），第 2 批 7 张（54 → 61），
         // 第 3 批 8 张（61 → 69）
         assert_eq!(rules.special_counters().tables().len(), 69);
@@ -1054,6 +1076,86 @@ mod tests {
             Some(Some(false)),
             "提尔自己是 4 攻，只有这一支涉及同名"
         );
+    }
+
+    /// `card-support-questions.md` Q16：牌库清单与其他动态区块共用一个位置，同一张卡不能再登记别的规则；条件卡的区块另占一处，
+    /// 可以与生成池等并存。条件卡按卡文分类登记。
+    #[test]
+    fn deck_lists_and_conditions_load_from_repo_tables() {
+        let rules = RuleSet::load(&repo_rules_dir());
+        for id in ["JAM_036", "TIME_032"] {
+            assert!(rules.deck_list_of(id).is_some(), "{id}");
+            assert!(
+                rules.draw_pool_of(id).is_none()
+                    && rules.deck_affect_of(id).is_none()
+                    && rules.gen_pool_of(id).is_none()
+                    && rules.oracle_of(id).is_none()
+                    && rules.pool_kind_of(id).is_none(),
+                "{id} 另有动态区块规则，牌库清单会被挡住"
+            );
+        }
+        let condition = |id: &str| {
+            serde_json::to_value(
+                rules
+                    .deck_condition_of(id)
+                    .unwrap_or_else(|| panic!("deckCondition 缺 {id}")),
+            )
+            .expect("序列化")
+        };
+        assert_eq!(
+            condition("TIME_449"),
+            serde_json::json!({ "type": "MINION" })
+        );
+        assert_eq!(
+            condition("CORE_LOE_011"),
+            serde_json::json!({ "duplicates": true })
+        );
+        assert_eq!(
+            condition("JAIL_035"),
+            serde_json::json!({ "neutral": true })
+        );
+        assert_eq!(condition("ICC_853"), serde_json::json!({ "cost": 4 }));
+        assert_eq!(
+            condition("GIL_838"),
+            serde_json::json!({ "oddCost": false })
+        );
+        assert_eq!(condition("GIL_530"), serde_json::json!({ "oddCost": true }));
+        // 游戏开始时判定的不登记：巴库、吉恩、穆格·兹伊
+        for id in ["GIL_826", "GIL_692", "JAIL_800"] {
+            assert!(rules.deck_condition_of(id).is_none(), "{id}");
+        }
+        assert!(
+            rules.gen_pool_of("DRG_089").is_some(),
+            "红龙女王的生成池照旧"
+        );
+        assert!(rules.deck_condition_of("DRG_089").is_some());
+    }
+
+    /// 多分支生成池只有一个合计未知数，界面分不到各支，所以不能有哪一支确定装着身份隐藏的牌
+    /// （手牌 / 牌库来源、不附加卡牌条件）。要登记这样的分支，先给契约加逐支的未知数。
+    #[test]
+    fn no_gen_pool_branch_can_certainly_hold_hidden_cards() {
+        use super::gen_pool::{GenPoolFilter, GenPoolSource};
+        let rules = RuleSet::load(&repo_rules_dir());
+        let mut found = Vec::new();
+        for (id, filter) in rules.gen_pool().rules() {
+            for b in filter.branches.iter().flatten() {
+                let hidden_zone = matches!(
+                    b.filter.source,
+                    Some(GenPoolSource::Hand | GenPoolSource::Deck | GenPoolSource::OppDeck)
+                );
+                let bare = GenPoolFilter {
+                    source: None,
+                    exclude_self: None,
+                    any_class: None,
+                    ..b.filter.clone()
+                } == GenPoolFilter::default();
+                if hidden_zone && bare {
+                    found.push(format!("{id}:{}", b.label));
+                }
+            }
+        }
+        assert!(found.is_empty(), "{found:?}");
     }
 
     /// 墓地池只认显式登记：恩佐斯一族按各自卡效分流。

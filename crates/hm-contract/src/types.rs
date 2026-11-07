@@ -1058,6 +1058,9 @@ contract! {
         // 用普通注释而非文档注释：ts-rs 会把字段文档注释写进生成物。
         #[cfg_attr(feature = "ts-export", ts(optional = nullable))]
         pub dynamic: Option<DynamicRelatedVM>,
+        /// `card-support-questions.md` Q16：“如果你的牌库里没有 X”的条件区块，与 `dynamic` 并存、不替换它。
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        pub condition: Option<DynamicRelatedVM>,
     }
 }
 

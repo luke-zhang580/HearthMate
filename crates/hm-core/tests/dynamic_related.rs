@@ -21,7 +21,7 @@ use hm_core::rules::RuleSet;
 use hm_core::test_support::MapCardsDb;
 use hm_core::tracker::deckstring_impl::HmDeckstring;
 use hm_core::tracker::Tracker;
-use hm_core::types::{AffectKind, DynamicRelatedKind, PoolSource};
+use hm_core::types::{AffectKind, CardQueryContext, DynamicRelatedKind, MatchSide, PoolSource};
 use indexmap::IndexMap;
 use std::path::PathBuf;
 
@@ -449,6 +449,148 @@ fn tracking_can_find_its_own_copy() {
     let got = names(&vm);
     assert!(got.contains(&"DS1_184"), "{got:?}");
     assert!(got.contains(&"M_1"), "{got:?}");
+}
+
+/// 条件区块列出的牌，按 id 排序（同费牌按卡名定序，与本测试无关）。空列表的标题直接写“条件已满足”。
+fn condition(t: &Tracker, id: &str) -> Option<Vec<String>> {
+    t.deck_condition_for(id, MatchSide::Me).map(|vm| {
+        assert_eq!(vm.kind, DynamicRelatedKind::Drawpool, "{id}");
+        let want = if vm.cards.is_empty() {
+            "pop.conditionMet"
+        } else {
+            "pop.conditionBlockers"
+        };
+        assert_eq!(vm.title_key.as_deref(), Some(want), "{id}");
+        let mut ids: Vec<String> = vm.cards.into_iter().map(|c| c.card_id).collect();
+        ids.sort();
+        ids
+    })
+}
+
+/// `card-support-questions.md` Q16：绵延传承“如果你的牌库里没有随从牌”——列出牌库里的随从；一张不剩就是空列表（条件已满足）；
+/// 牌库里有身份隐藏的牌时拿不准，整块不出；对手的牌不看。
+#[test]
+fn lasting_legacy_lists_the_minions_keeping_its_condition_unmet() {
+    let mut t = tracker();
+    start(&mut t);
+    import_deck(&mut t, &[(101, 2), (102, 1), (201, 1)]);
+    assert_eq!(
+        condition(&t, "TIME_449"),
+        Some(vec!["M_1".into(), "M_2".into()])
+    );
+    assert!(
+        t.dynamic_related("TIME_449").is_none(),
+        "条件区块不占原有区块的位置"
+    );
+    let query = CardQueryContext {
+        side: MatchSide::Me,
+        entity_id: None,
+        match_started_at: t.match_started_at().expect("对局已开始"),
+    };
+    let detail = t.card_related_context("TIME_449", Some(&query));
+    assert_eq!(
+        detail.condition.and_then(|c| c.title_key).as_deref(),
+        Some("pop.conditionBlockers"),
+        "条件区块随卡面详情给出（H-7：宿主给标题键）"
+    );
+    assert!(t.deck_condition_for("TIME_449", MatchSide::Opp).is_none());
+    let mut t = tracker();
+    start(&mut t);
+    import_deck(&mut t, &[(201, 2)]);
+    assert_eq!(condition(&t, "TIME_449"), Some(Vec::new()));
+    t.cs.created.insert("?".into(), 1);
+    assert_eq!(condition(&t, "TIME_449"), None);
+}
+
+/// `card-support-questions.md` Q16 延伸：雷诺按“有两张及以上”列出（洗入的同名牌也算），黑猫列出偶数费的牌，
+/// 大主教伊瑞尔列出中立牌，多职业牌按职业牌算、不列（`card-support-questions.md` Q23 甲）。
+#[test]
+fn deck_conditions_cover_duplicates_parity_and_neutrals() {
+    let tri_class = with_classes(
+        card("CFM_321", 980, "三职业牌", 2, "MINION"),
+        Some("NEUTRAL"),
+        &["HUNTER", "PALADIN", "WARRIOR"],
+    );
+    let mut t = tracker_with(vec![tri_class]);
+    start(&mut t);
+    import_deck(&mut t, &[(101, 2), (102, 1), (201, 1), (303, 1)]);
+    assert_eq!(condition(&t, "CORE_LOE_011"), Some(vec!["M_1".into()]));
+    t.cs.created.insert("S_1".into(), 1);
+    assert_eq!(
+        condition(&t, "LOE_011"),
+        Some(vec!["M_1".into(), "S_1".into()])
+    );
+    assert_eq!(
+        condition(&t, "GIL_838"),
+        Some(vec!["M_2".into(), "N_1".into(), "S_1".into()])
+    );
+    assert_eq!(condition(&t, "DMF_241"), Some(vec!["N_1".into()]));
+    let mut t = tracker_with(vec![with_classes(
+        card("CFM_321", 980, "三职业牌", 2, "MINION"),
+        Some("NEUTRAL"),
+        &["HUNTER", "PALADIN", "WARRIOR"],
+    )]);
+    start(&mut t);
+    import_deck(&mut t, &[(303, 1), (980, 1)]);
+    assert_eq!(
+        condition(&t, "DMF_241"),
+        Some(vec!["N_1".into()]),
+        "三职业牌按职业牌算"
+    );
+    assert_eq!(
+        condition(&t, "TIME_449"),
+        Some(vec!["CFM_321".into(), "N_1".into()])
+    );
+}
+
+/// `card-support-questions.md` Q16：乐坛灾星玛加萨列出抽到后会留在手里的牌（法术会交给对手）。
+#[test]
+fn magatha_lists_the_non_spells_you_keep() {
+    let mut t = tracker_with(vec![card("WPN_1", 981, "武器", 3, "WEAPON")]);
+    start(&mut t);
+    import_deck(&mut t, &[(101, 1), (201, 2), (981, 1)]);
+    let vm = t.dynamic_related("JAM_036").expect("应出牌库清单");
+    assert_eq!(vm.kind, DynamicRelatedKind::Drawpool);
+    assert_eq!(vm.title_key.as_deref(), Some("pop.keptAfterDraw"));
+    assert_eq!(names(&vm), vec!["M_1", "WPN_1"]);
+}
+
+/// `card-support-questions.md` Q16：克洛诺戈尔分两支——你抽走费用最高的两张（同费的 B、C 都可能），对手再抽走最低的两张。
+#[test]
+fn chronogor_shows_your_draws_and_your_opponents() {
+    let mut t = tracker_with(vec![
+        card("CH_A", 982, "Ten", 10, "MINION"),
+        card("CH_B", 983, "Eight A", 8, "MINION"),
+        card("CH_C", 984, "Eight B", 8, "SPELL"),
+        card("CH_E", 985, "Three", 3, "SPELL"),
+    ]);
+    start(&mut t);
+    import_deck(&mut t, &[(982, 1), (983, 1), (984, 1), (101, 2), (985, 1)]);
+    let vm = t.dynamic_related("TIME_032").expect("应出牌库清单");
+    assert_eq!(vm.kind, DynamicRelatedKind::Drawpool);
+    assert_eq!(vm.title_key, None);
+    let branches = vm.branches.as_deref().expect("两支");
+    let got: Vec<(&str, Vec<&str>)> = branches
+        .iter()
+        .map(|b| {
+            (
+                b.label.as_str(),
+                b.cards.iter().map(|c| c.card_id.as_str()).collect(),
+            )
+        })
+        .collect();
+    assert_eq!(
+        got,
+        vec![
+            ("selfDraws", vec!["CH_B", "CH_C", "CH_A"]),
+            ("oppDraws", vec!["M_1"]),
+        ]
+    );
+    assert_eq!(
+        names(&vm),
+        vec!["CH_B", "CH_C", "CH_A"],
+        "没有分支渲染时先显示你抽的"
+    );
 }
 
 /// U-7：菲兹尔打出前的快照预览，手牌里有身份为空的实体时整块不出，不把少掉的列表当成完整快照。

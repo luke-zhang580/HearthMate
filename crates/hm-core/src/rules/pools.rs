@@ -121,13 +121,28 @@ pub struct DrawPoolFilter {
     /// 只留当前匹配集合中费用最低的牌（并列都留）。
     #[serde(skip_serializing_if = "Option::is_none")]
     pub lowest_cost: Option<bool>,
+    /// `true` 只取中立牌，`false` 只取职业牌（判定见 [`neutral_of`]）。
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub neutral: Option<bool>,
+    /// `true` 只取奇数费，`false` 只取偶数费（按卡库费用）。
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub odd_cost: Option<bool>,
+    /// 牌库清单专用：只留牌库里有两张及以上的牌（剥前缀后同一身份合并计张）。
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub duplicates: Option<bool>,
+    /// 牌库清单专用：按张数取费用最高的前 N 张，末档同费的都留（游戏在其中随机）。
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub highest_cost_copies: Option<i64>,
+    /// 牌库清单专用：按张数取费用最低的前 N 张，末档同费的都留。
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub lowest_cost_copies: Option<i64>,
 }
 
 /// [`DrawPoolFilter`] 在 JSON 里的全部键名（与结构体同集，单测锁住）。
 ///
 /// `deckAffect.json` 用 `#[serde(flatten)]` 把过滤器平铺进联动规则，serde 的
 /// `deny_unknown_fields` 与 `flatten` 不能同用，拒未知键只能按这张表手查（IR-A-07）。
-pub const DRAW_POOL_FILTER_KEYS: [&str; 17] = [
+pub const DRAW_POOL_FILTER_KEYS: [&str; 22] = [
     "type",
     "mechanic",
     "race",
@@ -145,6 +160,11 @@ pub const DRAW_POOL_FILTER_KEYS: [&str; 17] = [
     "notInInitialDeck",
     "highestCost",
     "lowestCost",
+    "neutral",
+    "oddCost",
+    "duplicates",
+    "highestCostCopies",
+    "lowestCostCopies",
 ];
 
 /// 只能对整个候选集合判定的键（单卡匹配看不到）。手牌来源的联动规则没有这些集合，装表时拒收。
@@ -154,7 +174,25 @@ pub fn uses_set_keys(filter: &DrawPoolFilter) -> bool {
         || filter.not_in_initial_deck.is_some()
         || filter.highest_cost.is_some()
         || filter.lowest_cost.is_some()
+        || uses_deck_list_keys(filter)
         || filter.any.iter().flatten().any(uses_set_keys)
+}
+
+/// 要按张数判定、只有牌库清单（[`select_deck_list`]）实现的键；抽牌池与联动规则装表时拒收。
+#[must_use]
+pub fn uses_deck_list_keys(filter: &DrawPoolFilter) -> bool {
+    filter.duplicates.is_some()
+        || filter.highest_cost_copies.is_some()
+        || filter.lowest_cost_copies.is_some()
+        || filter.any.iter().flatten().any(uses_deck_list_keys)
+}
+
+/// 手牌来源的联动规则换成生成池过滤器时带不过去的单卡键，装表时拒收。
+#[must_use]
+pub fn uses_deck_only_card_keys(filter: &DrawPoolFilter) -> bool {
+    filter.neutral.is_some()
+        || filter.odd_cost.is_some()
+        || filter.any.iter().flatten().any(uses_deck_only_card_keys)
 }
 
 impl DrawPoolFilter {
@@ -184,6 +222,11 @@ impl DrawPoolFilter {
             not_in_initial_deck: sub.not_in_initial_deck.or(self.not_in_initial_deck),
             highest_cost: sub.highest_cost.or(self.highest_cost),
             lowest_cost: sub.lowest_cost.or(self.lowest_cost),
+            neutral: sub.neutral.or(self.neutral),
+            odd_cost: sub.odd_cost.or(self.odd_cost),
+            duplicates: sub.duplicates.or(self.duplicates),
+            highest_cost_copies: sub.highest_cost_copies.or(self.highest_cost_copies),
+            lowest_cost_copies: sub.lowest_cost_copies.or(self.lowest_cost_copies),
         }
     }
 }
@@ -212,6 +255,10 @@ pub struct DrawPoolCard {
     pub name: Option<String>,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub rarity: Option<String>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub card_class: Option<String>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub classes: Option<Vec<String>>,
 }
 
 /// `CardsDb` 卡 → 抽牌池 / 联动判定用的投影（TS 里直接传 `CardData`）。
@@ -228,6 +275,30 @@ pub fn draw_pool_card_of(c: &crate::cards_db::CardData) -> DrawPoolCard {
         spell_school: c.spell_school.clone(),
         name: Some(c.name.clone()),
         rarity: c.rarity.clone(),
+        card_class: c.card_class.clone(),
+        classes: c.classes.clone(),
+    }
+}
+
+/// 是否中立牌：`Some(true)` 只属中立，`Some(false)` 属于一个或几个职业，`None` 拿不准（卡库没有职业信息）。
+///
+/// 多职业牌不算中立牌（`card-support-questions.md` Q23 甲）：`cardClass` 写中立、`classes` 又列了几个职业的
+/// （龙争虎斗加基森的三职业牌、通灵学园的双职业牌等），和 `cardClass` 缺省、只列职业的（穿越时空的 `END_*` 等）一样按职业牌算。
+#[must_use]
+pub fn neutral_of(card: &DrawPoolCard) -> Option<bool> {
+    let classes: Vec<&str> = card
+        .classes
+        .iter()
+        .flatten()
+        .map(String::as_str)
+        .filter(|c| !c.is_empty())
+        .collect();
+    let only_neutral = classes.iter().all(|c| *c == "NEUTRAL");
+    match card.card_class.as_deref().filter(|c| !c.is_empty()) {
+        Some("NEUTRAL") => Some(only_neutral),
+        Some(_) => Some(false),
+        None if classes.is_empty() => None,
+        None => Some(only_neutral),
     }
 }
 
@@ -341,6 +412,178 @@ fn draw_pool_leaves(filter: &DrawPoolFilter) -> Vec<DrawPoolFilter> {
     }
 }
 
+/// 牌库里的一格：一种牌和它的张数。前一支只随机取走了末档几张时，这一档剩下的牌合成一格：
+/// 只知道总张数，不知道剩下的各是哪张。
+#[derive(Debug, Clone)]
+struct DeckSlot<'a> {
+    cards: Vec<&'a crate::cards_db::CardData>,
+    count: i64,
+}
+
+impl DeckSlot<'_> {
+    fn cost(&self) -> i64 {
+        self.cards.first().map_or(0, |c| c.cost)
+    }
+}
+
+struct PickedSlots<'a> {
+    candidates: Vec<&'a crate::cards_db::CardData>,
+    rest: Vec<DeckSlot<'a>>,
+}
+
+/// 牌库清单能判定的过滤器：要按来源或按不同卡判定的键（`notInInitialDeck`、`highestCost`、
+/// `lowestCost`）不支持，`any` 的子过滤器里不能有集合键，按张数取最高与取最低不能同时写。
+#[must_use]
+pub fn deck_list_supports(filter: &DrawPoolFilter) -> bool {
+    filter.not_in_initial_deck.is_none()
+        && filter.highest_cost.is_none()
+        && filter.lowest_cost.is_none()
+        && !(filter.highest_cost_copies.is_some() && filter.lowest_cost_copies.is_some())
+        && !filter.any.iter().flatten().any(uses_set_keys)
+}
+
+fn deck_slots(deck: &[(crate::cards_db::CardData, i64)]) -> Vec<DeckSlot<'_>> {
+    deck.iter()
+        .filter(|(_, n)| *n > 0)
+        .map(|(card, n)| DeckSlot {
+            cards: vec![card],
+            count: *n,
+        })
+        .collect()
+}
+
+fn pick_slots<'a>(
+    query_card_id: &str,
+    filter: &DrawPoolFilter,
+    slots: &[DeckSlot<'a>],
+) -> Option<PickedSlots<'a>> {
+    if !deck_list_supports(filter) {
+        return None;
+    }
+    let query = strip_set_prefix(query_card_id);
+    let matches = |c: &crate::cards_db::CardData| {
+        !(filter.exclude_self == Some(true) && strip_set_prefix(&c.id) == query)
+            && card_matches_draw_pool(&draw_pool_card_of(c), filter)
+    };
+    let mut eligible: Vec<usize> = Vec::new();
+    for (i, slot) in slots.iter().enumerate() {
+        let hits = slot.cards.iter().filter(|c| matches(c)).count();
+        if hits == slot.cards.len() {
+            eligible.push(i);
+        } else if hits > 0 {
+            return None;
+        }
+    }
+    if let Some(want) = filter.duplicates {
+        if eligible.iter().any(|&i| slots[i].cards.len() > 1) {
+            return None;
+        }
+        let mut copies: IndexMap<&str, i64> = IndexMap::new();
+        for &i in &eligible {
+            *copies
+                .entry(strip_set_prefix(&slots[i].cards[0].id))
+                .or_default() += slots[i].count;
+        }
+        eligible.retain(|&i| (copies[strip_set_prefix(&slots[i].cards[0].id)] >= 2) == want);
+    }
+    let (n, highest) = match (filter.highest_cost_copies, filter.lowest_cost_copies) {
+        (Some(n), _) => (n, true),
+        (_, Some(n)) => (n, false),
+        _ => {
+            return Some(PickedSlots {
+                candidates: eligible
+                    .iter()
+                    .flat_map(|&i| slots[i].cards.iter().copied())
+                    .collect(),
+                rest: slots.to_vec(),
+            });
+        }
+    };
+    eligible.sort_by_key(|&i| {
+        let cost = slots[i].cost();
+        if highest {
+            -cost
+        } else {
+            cost
+        }
+    });
+    let mut need = n.max(0);
+    let mut taken: Vec<usize> = Vec::new();
+    let mut boundary: Vec<usize> = Vec::new();
+    let mut boundary_left = 0;
+    let mut candidates = Vec::new();
+    let mut k = 0;
+    while k < eligible.len() && need > 0 {
+        let cost = slots[eligible[k]].cost();
+        let level: Vec<usize> = eligible[k..]
+            .iter()
+            .copied()
+            .take_while(|&i| slots[i].cost() == cost)
+            .collect();
+        k += level.len();
+        let total: i64 = level.iter().map(|&i| slots[i].count).sum();
+        candidates.extend(level.iter().flat_map(|&i| slots[i].cards.iter().copied()));
+        if total <= need {
+            need -= total;
+            taken.extend(level);
+        } else {
+            boundary_left = total - need;
+            need = 0;
+            boundary = level;
+        }
+    }
+    let mut rest: Vec<DeckSlot<'a>> = slots
+        .iter()
+        .enumerate()
+        .filter(|(i, _)| !taken.contains(i) && !boundary.contains(i))
+        .map(|(_, slot)| slot.clone())
+        .collect();
+    if !boundary.is_empty() {
+        rest.push(DeckSlot {
+            cards: boundary
+                .iter()
+                .flat_map(|&i| slots[i].cards.iter().copied())
+                .collect(),
+            count: boundary_left,
+        });
+    }
+    Some(PickedSlots { candidates, rest })
+}
+
+/// 按过滤器从牌库里挑牌。`deck` 是牌库里的每种牌和张数（卡组剩余与已知洗入牌按身份合并），
+/// 返回顺序同 `deck`；过滤器有牌库清单不支持的键（见 [`deck_list_supports`]）时返回 `None`。
+#[must_use]
+pub fn select_deck_list(
+    query_card_id: &str,
+    filter: &DrawPoolFilter,
+    deck: &[(crate::cards_db::CardData, i64)],
+) -> Option<Vec<crate::cards_db::CardData>> {
+    let slots = deck_slots(deck);
+    let picked = pick_slots(query_card_id, filter, &slots)?;
+    Some(picked.candidates.into_iter().cloned().collect())
+}
+
+/// 依次取牌的几支（克洛诺戈尔：你先抽费用最高的两张，对手再抽剩下的牌里费用最低的两张）。
+///
+/// 后一支看的是前一支取走之后的牌库：整档取走的扣掉；末档同费、游戏随机取走其中几张的，
+/// 剩下的张数合成一格，后一支取到这一格时这一档的牌都是候选。剩下的那格里有的牌符合后一支的
+/// 单卡条件、有的不符合时拿不准，返回 `None`。
+#[must_use]
+pub fn select_deck_list_branches(
+    query_card_id: &str,
+    branches: &[&DrawPoolFilter],
+    deck: &[(crate::cards_db::CardData, i64)],
+) -> Option<Vec<Vec<crate::cards_db::CardData>>> {
+    let mut slots = deck_slots(deck);
+    let mut out = Vec::with_capacity(branches.len());
+    for filter in branches {
+        let picked = pick_slots(query_card_id, filter, &slots)?;
+        out.push(picked.candidates.into_iter().cloned().collect());
+        slots = picked.rest;
+    }
+    Some(out)
+}
+
 /// 卡是否落在抽牌池过滤器里。
 #[must_use]
 pub fn card_matches_draw_pool(card: &DrawPoolCard, filter: &DrawPoolFilter) -> bool {
@@ -398,6 +641,15 @@ pub fn card_matches_draw_pool(card: &DrawPoolCard, filter: &DrawPoolFilter) -> b
     if filter.health.is_some() && card.health != filter.health {
         return false;
     }
+    if filter.neutral.is_some() && neutral_of(card) != filter.neutral {
+        return false;
+    }
+    if filter
+        .odd_cost
+        .is_some_and(|odd| (card.cost.rem_euclid(2) == 1) != odd)
+    {
+        return false;
+    }
     true
 }
 
@@ -405,15 +657,79 @@ const FILE: &str = "poolRules.json";
 /// 规则文件的 schema 标识。
 pub const SCHEMA: &str = "hearthmate.rules.poolRules/1";
 
-/// 墓地池 + 抽牌池两张表（`data/rules/poolRules.json`）。
+/// 牌库清单区块的标题。
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+pub enum DeckListTitle {
+    /// 抽到后会留在手里的牌（乐坛灾星玛加萨：抽到的法术交给对手）。
+    #[serde(rename = "keptAfterDraw")]
+    KeptAfterDraw,
+}
+
+impl DeckListTitle {
+    /// 界面文案键。
+    #[must_use]
+    pub fn key(self) -> &'static str {
+        match self {
+            DeckListTitle::KeptAfterDraw => "pop.keptAfterDraw",
+        }
+    }
+}
+
+/// 牌库清单的一支。
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase", deny_unknown_fields)]
+pub struct DeckListBranch {
+    /// 界面按 `pop.pool_<label>` 取文案。
+    pub label: String,
+    pub filter: DrawPoolFilter,
+}
+
+/// 牌库清单：列出牌库里的牌，但不是“抽牌池”——要么标题不同，要么分几支依次取牌。
+/// `filter` 与 `branches` 恰好写一个。
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase", deny_unknown_fields)]
+pub struct DeckListRule {
+    /// 缺省时界面用抽牌池的标题。
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub title: Option<DeckListTitle>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub filter: Option<DrawPoolFilter>,
+    /// 依次取牌，见 [`select_deck_list_branches`]。
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub branches: Option<Vec<DeckListBranch>>,
+}
+
+impl DeckListRule {
+    fn well_formed(&self) -> bool {
+        match (&self.filter, self.branches.as_deref()) {
+            (Some(filter), None) => deck_list_supports(filter),
+            (None, Some(branches)) if !branches.is_empty() => {
+                branches.iter().enumerate().all(|(i, b)| {
+                    !b.label.is_empty()
+                        && deck_list_supports(&b.filter)
+                        && branches[..i].iter().all(|a| a.label != b.label)
+                })
+            }
+            _ => false,
+        }
+    }
+}
+
+/// 墓地池 + 抽牌池 + 牌库清单 + 条件卡四张表（`data/rules/poolRules.json`）。
 #[derive(Debug, Clone, Default)]
 pub struct PoolTables {
     pool_rules: IndexMap<String, PoolKind>,
     draw_pool_rules: IndexMap<String, DrawPoolFilter>,
+    deck_list_rules: IndexMap<String, DeckListRule>,
+    deck_condition_rules: IndexMap<String, DrawPoolFilter>,
     pool_src: String,
     pool_verified: String,
     draw_src: String,
     draw_verified: String,
+    list_src: String,
+    list_verified: String,
+    condition_src: String,
+    condition_verified: String,
 }
 
 impl PoolTables {
@@ -422,9 +738,13 @@ impl PoolTables {
         let raw = file.as_ref();
         let pool_section = raw.and_then(|v| v.get("pool"));
         let draw_section = raw.and_then(|v| v.get("drawPool"));
+        let list_section = raw.and_then(|v| v.get("deckList"));
+        let condition_section = raw.and_then(|v| v.get("deckCondition"));
         // 段形态不对（整段不是对象）同样留痕（IR2-I2-07）
         loader.object_section(FILE, "pool", pool_section);
         loader.object_section(FILE, "drawPool", draw_section);
+        loader.object_section(FILE, "deckList", list_section);
+        loader.object_section(FILE, "deckCondition", condition_section);
 
         // 未知池种类一律丢弃：错的池比没有更坏。丢弃要留痕（IR-A-07）。
         let mut pool_rules: IndexMap<String, PoolKind> = IndexMap::new();
@@ -442,21 +762,68 @@ impl PoolTables {
                 }
             }
         }
-        let draw_pool_rules = loader.typed_record::<DrawPoolFilter>(
+        let mut draw_pool_rules = loader.typed_record::<DrawPoolFilter>(
             FILE,
             "drawPool.rules",
             draw_section.and_then(|v| v.get("rules")),
         );
+        draw_pool_rules.retain(|id, filter| {
+            let ok = !uses_deck_list_keys(filter);
+            if !ok {
+                loader.note(
+                    FILE,
+                    format!("抽牌池 {id} 用了只有牌库清单支持的键，已丢弃"),
+                );
+            }
+            ok
+        });
+        let mut deck_list_rules = loader.typed_record::<DeckListRule>(
+            FILE,
+            "deckList.rules",
+            list_section.and_then(|v| v.get("rules")),
+        );
+        deck_list_rules.retain(|id, rule| {
+            let ok = rule.well_formed();
+            if !ok {
+                loader.note(
+                    FILE,
+                    format!("牌库清单 {id} 须恰好写 filter 或 branches 之一，过滤器只能用牌库清单支持的键，已丢弃"),
+                );
+            }
+            ok
+        });
+        let mut deck_condition_rules = loader.typed_record::<DrawPoolFilter>(
+            FILE,
+            "deckCondition.rules",
+            condition_section.and_then(|v| v.get("rules")),
+        );
+        deck_condition_rules.retain(|id, filter| {
+            let ok = deck_list_supports(filter)
+                && filter.highest_cost_copies.is_none()
+                && filter.lowest_cost_copies.is_none();
+            if !ok {
+                loader.note(FILE, format!("条件卡 {id} 的过滤器用了不支持的键，已丢弃"));
+            }
+            ok
+        });
 
         let (pool_src, pool_verified) = super::data::src_and_verified(pool_section);
         let (draw_src, draw_verified) = super::data::src_and_verified(draw_section);
+        let (list_src, list_verified) = super::data::src_and_verified(list_section);
+        let (condition_src, condition_verified) = super::data::src_and_verified(condition_section);
         Self {
             pool_rules,
             draw_pool_rules,
+            deck_list_rules,
+            deck_condition_rules,
             pool_src: pool_src.unwrap_or_default(),
             pool_verified: pool_verified.unwrap_or_default(),
             draw_src: draw_src.unwrap_or_default(),
             draw_verified: draw_verified.unwrap_or_default(),
+            list_src: list_src.unwrap_or_default(),
+            list_verified: list_verified.unwrap_or_default(),
+            condition_src: condition_src.unwrap_or_default(),
+            condition_verified: condition_verified.unwrap_or_default(),
         }
     }
 
@@ -473,6 +840,22 @@ impl PoolTables {
         self.draw_pool_rules
             .get(card_id)
             .or_else(|| self.draw_pool_rules.get(strip_set_prefix(card_id)))
+    }
+
+    /// 查询卡 → 牌库清单：先查精确 id，再查剥前缀后的 id。
+    #[must_use]
+    pub fn deck_list_of(&self, card_id: &str) -> Option<&DeckListRule> {
+        self.deck_list_rules
+            .get(card_id)
+            .or_else(|| self.deck_list_rules.get(strip_set_prefix(card_id)))
+    }
+
+    /// 查询卡 → “如果你的牌库里没有 X”的 X：先查精确 id，再查剥前缀后的 id。
+    #[must_use]
+    pub fn deck_condition_of(&self, card_id: &str) -> Option<&DrawPoolFilter> {
+        self.deck_condition_rules
+            .get(card_id)
+            .or_else(|| self.deck_condition_rules.get(strip_set_prefix(card_id)))
     }
 
     /// 本模块规则表登记（C-12）：查询卡都是随从 / 法术 / 武器 / 英雄牌；池按条件算出的成员不在表里，过滤器点名的卡
@@ -514,6 +897,26 @@ impl PoolTables {
                 &self.draw_verified,
                 named,
                 None,
+                None,
+                game_build,
+            ),
+            rule_table(
+                "DECK_LIST_RULES",
+                &self.list_src,
+                &self.list_verified,
+                self.deck_list_rules.keys().cloned(),
+                Some(RuleExpect::types(&["MINION", "SPELL"])),
+                None,
+                game_build,
+            ),
+            rule_table(
+                "DECK_CONDITION_RULES",
+                &self.condition_src,
+                &self.condition_verified,
+                self.deck_condition_rules.keys().cloned(),
+                Some(RuleExpect::types(&[
+                    "MINION", "SPELL", "WEAPON", "LOCATION",
+                ])),
                 None,
                 game_build,
             ),
@@ -617,6 +1020,11 @@ mod tests {
             not_in_initial_deck: Some(true),
             highest_cost: Some(true),
             lowest_cost: Some(true),
+            neutral: Some(true),
+            odd_cost: Some(true),
+            duplicates: Some(true),
+            highest_cost_copies: Some(2),
+            lowest_cost_copies: Some(2),
         };
         let value = serde_json::to_value(&full).expect("序列化不应失败");
         let mut got: Vec<&str> = value
@@ -731,5 +1139,198 @@ mod tests {
             &cards,
             &unknown(&["QUERY"])
         ));
+    }
+
+    fn classed(card_class: Option<&str>, classes: &[&str]) -> DrawPoolCard {
+        DrawPoolCard {
+            card_class: card_class.map(str::to_owned),
+            classes: (!classes.is_empty())
+                .then(|| classes.iter().map(|c| (*c).to_owned()).collect()),
+            ..beast(1)
+        }
+    }
+
+    /// 只属中立的才算中立；`cardClass` 写中立又列了几个职业的和只列职业的一样按职业牌（`card-support-questions.md` Q23 甲）。
+    #[test]
+    fn neutral_cards_are_read_from_class_fields() {
+        use super::neutral_of;
+        assert_eq!(neutral_of(&classed(Some("NEUTRAL"), &[])), Some(true));
+        assert_eq!(neutral_of(&classed(Some("PALADIN"), &[])), Some(false));
+        assert_eq!(
+            neutral_of(&classed(Some("ROGUE"), &["ROGUE", "MAGE"])),
+            Some(false)
+        );
+        assert_eq!(
+            neutral_of(&classed(None, &["DEATHKNIGHT", "ROGUE"])),
+            Some(false)
+        );
+        assert_eq!(
+            neutral_of(&classed(Some("NEUTRAL"), &["HUNTER", "PALADIN", "WARRIOR"])),
+            Some(false)
+        );
+        assert_eq!(neutral_of(&classed(None, &[])), None);
+        let neutral = DrawPoolFilter {
+            neutral: Some(true),
+            ..DrawPoolFilter::default()
+        };
+        assert!(card_matches_draw_pool(
+            &classed(Some("NEUTRAL"), &[]),
+            &neutral
+        ));
+        assert!(!card_matches_draw_pool(
+            &classed(Some("NEUTRAL"), &["HUNTER", "PALADIN"]),
+            &neutral
+        ));
+        let even = DrawPoolFilter {
+            odd_cost: Some(false),
+            ..DrawPoolFilter::default()
+        };
+        assert!(
+            card_matches_draw_pool(&beast(0), &even) && card_matches_draw_pool(&beast(4), &even)
+        );
+        assert!(!card_matches_draw_pool(&beast(3), &even));
+    }
+
+    fn deck(rows: &[(&str, &str, i64, i64)]) -> Vec<(crate::cards_db::CardData, i64)> {
+        rows.iter()
+            .map(|(id, card_type, cost, n)| (card(id, card_type, *cost), *n))
+            .collect()
+    }
+
+    /// “有重复”按剥前缀后的身份合并张数；单卡条件与排除同名照常。
+    #[test]
+    fn deck_list_counts_duplicates_across_prefixes() {
+        use super::select_deck_list;
+        let d = deck(&[
+            ("M1", "MINION", 1, 2),
+            ("S2", "SPELL", 2, 1),
+            ("CORE_S2", "SPELL", 2, 1),
+            ("M3", "MINION", 3, 1),
+        ]);
+        let dupes = DrawPoolFilter {
+            duplicates: Some(true),
+            ..DrawPoolFilter::default()
+        };
+        let got = select_deck_list("LOE_011", &dupes, &d);
+        assert_eq!(got.as_deref().map(ids), Some(vec!["M1", "S2", "CORE_S2"]));
+        let minions = DrawPoolFilter {
+            card_type: Some("MINION".to_owned()),
+            ..DrawPoolFilter::default()
+        };
+        let got = select_deck_list("TIME_449", &minions, &d);
+        assert_eq!(got.as_deref().map(ids), Some(vec!["M1", "M3"]));
+        let unsupported = DrawPoolFilter {
+            highest_cost: Some(true),
+            ..DrawPoolFilter::default()
+        };
+        assert_eq!(select_deck_list("X", &unsupported, &d), None);
+    }
+
+    /// 克洛诺戈尔：你先抽费用最高的两张、对手再抽剩下的里费用最低的两张，按张数取、末档同费都列。
+    #[test]
+    fn chronogor_branches_take_from_what_is_left() {
+        use super::select_deck_list_branches;
+        let highest = DrawPoolFilter {
+            highest_cost_copies: Some(2),
+            ..DrawPoolFilter::default()
+        };
+        let lowest = DrawPoolFilter {
+            lowest_cost_copies: Some(2),
+            ..DrawPoolFilter::default()
+        };
+        let both = [&highest, &lowest];
+        let pick = |rows: &[(&str, &str, i64, i64)]| -> Vec<Vec<String>> {
+            select_deck_list_branches("TIME_032", &both, &deck(rows))
+                .expect("应能判定")
+                .iter()
+                .map(|b| b.iter().map(|c| c.id.clone()).collect())
+                .collect()
+        };
+        // `card-support-questions.md` Q16 的例子：A 一定被你抽走，B、C 二选一；对手抽走两张 D，E 不在其中
+        let got = pick(&[
+            ("A", "MINION", 10, 1),
+            ("B", "MINION", 8, 1),
+            ("C", "SPELL", 8, 1),
+            ("D", "SPELL", 1, 2),
+            ("E", "SPELL", 3, 1),
+        ]);
+        assert_eq!(got, [vec!["A", "B", "C"], vec!["D"]]);
+        // 你从两张 B 里随机抽走一张，剩下那张 B 是对手的第二张
+        let got = pick(&[
+            ("A", "MINION", 9, 1),
+            ("B", "MINION", 5, 2),
+            ("C", "SPELL", 1, 1),
+        ]);
+        assert_eq!(got, [vec!["A", "B"], vec!["C", "B"]]);
+        // 三张同费：你随机抽走两张，剩下的那张归对手，可能是其中任何一张
+        let got = pick(&[
+            ("X", "MINION", 5, 1),
+            ("Y", "MINION", 5, 1),
+            ("Z", "MINION", 5, 1),
+        ]);
+        assert_eq!(got, [vec!["X", "Y", "Z"], vec!["X", "Y", "Z"]]);
+        let got = pick(&[("X", "MINION", 5, 1)]);
+        assert_eq!(got, [vec!["X"], Vec::<&str>::new()]);
+        // 剩下的那格里有的符合后一支条件、有的不符合：拿不准
+        let minion_low = DrawPoolFilter {
+            card_type: Some("MINION".to_owned()),
+            lowest_cost_copies: Some(1),
+            ..DrawPoolFilter::default()
+        };
+        let mixed = deck(&[("M", "MINION", 5, 1), ("S", "SPELL", 5, 1)]);
+        assert_eq!(
+            select_deck_list_branches("X", &[&highest, &minion_low], &mixed).map(|b| b.len()),
+            Some(2)
+        );
+        let one = DrawPoolFilter {
+            highest_cost_copies: Some(1),
+            ..DrawPoolFilter::default()
+        };
+        assert_eq!(
+            select_deck_list_branches("X", &[&one, &minion_low], &mixed),
+            None
+        );
+    }
+
+    /// 只有牌库清单支持的键写进抽牌池会被丢弃；牌库清单与条件卡的形态不对同样丢弃并留痕。
+    #[test]
+    fn deck_list_keys_stay_in_deck_lists() {
+        let mut texts = indexmap::IndexMap::new();
+        texts.insert(
+            super::FILE.to_owned(),
+            serde_json::json!({
+                "schema": super::SCHEMA,
+                "pool": { "src": "t", "verified": "2026-11-07", "rules": {} },
+                "drawPool": { "src": "t", "verified": "2026-11-07", "rules": {
+                    "OK_1": { "type": "MINION", "neutral": true },
+                    "BAD_1": { "duplicates": true }
+                } },
+                "deckList": { "src": "t", "verified": "2026-11-07", "rules": {
+                    "OK_2": { "title": "keptAfterDraw", "filter": { "type": "MINION" } },
+                    "BAD_2": { "filter": { "type": "MINION" }, "branches": [] },
+                    "BAD_3": { "filter": { "highestCost": true } },
+                    "BAD_4": { "branches": [
+                        { "label": "a", "filter": {} },
+                        { "label": "a", "filter": {} }
+                    ] }
+                } },
+                "deckCondition": { "src": "t", "verified": "2026-11-07", "rules": {
+                    "OK_3": { "oddCost": false },
+                    "BAD_5": { "lowestCostCopies": 2 }
+                } }
+            })
+            .to_string(),
+        );
+        let mut loader = crate::rules::data::RuleLoader::from_texts(texts);
+        let t = super::PoolTables::load(&mut loader);
+        assert!(t.draw_pool_of("OK_1").is_some() && t.draw_pool_of("BAD_1").is_none());
+        assert!(t.deck_list_of("OK_2").is_some());
+        for id in ["BAD_2", "BAD_3", "BAD_4"] {
+            assert!(t.deck_list_of(id).is_none(), "{id}");
+        }
+        assert!(
+            t.deck_condition_of("CORE_OK_3").is_some() && t.deck_condition_of("BAD_5").is_none()
+        );
+        assert_eq!(loader.issues().len(), 5, "{:?}", loader.issues());
     }
 }

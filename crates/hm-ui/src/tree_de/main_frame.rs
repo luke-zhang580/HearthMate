@@ -531,7 +531,7 @@ mod tests {
         let detail = json!({
             "querySide": "opp", "assemble": assemble, "dynamicParts": [part],
             "card": lite, "parents": [lite], "related": [lite], "goldImage": "gold.png",
-            "premiumImage": "premium.png", "dynamic": dynamic
+            "premiumImage": "premium.png", "dynamic": dynamic, "condition": dynamic
         });
         check_keys(&detail, crate::tree_de::card_detail, true, "卡牌详情");
         let mut empty_parts = detail.clone();

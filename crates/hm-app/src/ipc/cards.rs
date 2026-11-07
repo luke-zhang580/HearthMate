@@ -158,6 +158,7 @@ fn card_detail(
     let mut detail = details_payload(card, parents, related, None, None, resolved.dynamic);
     detail.assemble = resolved.assemble;
     detail.dynamic_parts = resolved.dynamic_parts;
+    detail.condition = resolved.condition;
     detail.query_side = resolved.query_side;
     detail
 }
@@ -193,7 +194,7 @@ fn lite_list(cards: &[hm_core::cards_db::CardData]) -> Vec<CardLiteVM> {
 }
 
 /// TS `cardDetailsPayload`（契约 `CardDetailVM`）：填卡面、静态关系、品质图与 `dynamic`，`querySide` / `assemble` /
-/// `dynamicParts` 由调用方补。`dynamic` 来自对局态（`Tracker::card_related_context`）；`card` / `dynamic` 为 `None`
+/// `dynamicParts` / `condition` 由调用方补。`dynamic` 来自对局态（`Tracker::card_related_context`）；`card` / `dynamic` 为 `None`
 /// 时写出 `null`，其余可选字段为 `None` 时不写。
 fn details_payload(
     card: Option<CardLiteVM>,
@@ -213,6 +214,7 @@ fn details_payload(
         gold_image,
         premium_image,
         dynamic,
+        condition: None,
     }
 }
 

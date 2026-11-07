@@ -142,6 +142,7 @@ pub(crate) fn card_detail(v: &Value) -> Result<Option<CardDetailVM>, Error> {
         gold_image: f.opt("goldImage")?,
         premium_image: f.opt("premiumImage")?,
         dynamic: f.opt_with("dynamic", dynamic_related)?,
+        condition: f.opt_with("condition", dynamic_related)?,
     }))
 }
 

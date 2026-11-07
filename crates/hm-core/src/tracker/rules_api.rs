@@ -56,7 +56,7 @@ use crate::cards_db::CardData;
 use crate::rules::deck_affect::DeckAffectRule;
 use crate::rules::deck_model::SideboardKind;
 use crate::rules::gen_pool::GenPoolFilter;
-use crate::rules::pools::DrawPoolFilter;
+use crate::rules::pools::{DeckListRule, DrawPoolFilter};
 use crate::types::OracleKind;
 
 use super::model::GraveEntry;
@@ -547,6 +547,18 @@ pub trait RulesProvider: Send + Sync {
     /// 直接用规则层自己的类型（`hm_core::rules::pools::DrawPoolFilter`），
     /// 不在这里另造一份。默认实现返回 `None` = 「没有这张表」。
     fn draw_pool_of(&self, card_id: &str) -> Option<&DrawPoolFilter> {
+        let _ = card_id;
+        None
+    }
+
+    /// 牌库清单（标题不是“抽牌池”，或分几支依次取牌）。
+    fn deck_list_of(&self, card_id: &str) -> Option<&DeckListRule> {
+        let _ = card_id;
+        None
+    }
+
+    /// “如果你的牌库里没有 X”的 X。
+    fn deck_condition_of(&self, card_id: &str) -> Option<&DrawPoolFilter> {
         let _ = card_id;
         None
     }

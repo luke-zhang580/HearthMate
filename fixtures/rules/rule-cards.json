@@ -961,6 +961,18 @@
       "text": "Battlecry: Summon a 5/5 Lookout for each Watch Post you've summoned this game."
     },
     {
+      "id": "BAR_079",
+      "name": "Kazakus, Golem Shaper",
+      "type": "MINION",
+      "cost": 4,
+      "cardClass": "NEUTRAL",
+      "mechanics": ["BATTLECRY"],
+      "rarity": "LEGENDARY",
+      "set": "THE_BARRENS",
+      "collectible": true,
+      "text": "Battlecry: If your deck has no 4-Cost cards, build a custom Golem."
+    },
+    {
       "id": "BAR_081",
       "name": "Southsea Scoundrel",
       "type": "MINION",
@@ -5933,6 +5945,19 @@
       "text": "Secret: After your opponent plays a minion, transform it into a 1/1 Sheep."
     },
     {
+      "id": "CFM_621",
+      "name": "Kazakus",
+      "type": "MINION",
+      "cost": 4,
+      "cardClass": "NEUTRAL",
+      "classes": ["MAGE", "PRIEST", "WARLOCK"],
+      "mechanics": ["BATTLECRY", "KABAL"],
+      "rarity": "LEGENDARY",
+      "set": "GANGS",
+      "collectible": true,
+      "text": "Battlecry: If your deck has no duplicates, create a custom spell."
+    },
+    {
       "id": "CFM_649",
       "name": "Kabal Courier",
       "type": "MINION",
@@ -5966,6 +5991,18 @@
       "set": "GANGS",
       "collectible": true,
       "text": "At the end of your turn, add a random Demon to your hand."
+    },
+    {
+      "id": "CFM_687",
+      "name": "Inkmaster Solia",
+      "type": "MINION",
+      "cost": 7,
+      "cardClass": "MAGE",
+      "mechanics": ["BATTLECRY"],
+      "rarity": "LEGENDARY",
+      "set": "GANGS",
+      "collectible": true,
+      "text": "Battlecry: If your deck has no duplicates, the next spell you cast this turn costs (0)."
     },
     {
       "id": "CFM_690",
@@ -9680,6 +9717,20 @@
       "text": "Secret: When your opponent casts a spell, they instead cast a random one of the same Cost."
     },
     {
+      "id": "DMF_241",
+      "name": "High Exarch Yrel",
+      "type": "MINION",
+      "cost": 8,
+      "cardClass": "PALADIN",
+      "mechanics": ["BATTLECRY"],
+      "referencedTags": ["DIVINE_SHIELD", "LIFESTEAL", "RUSH", "TAUNT"],
+      "races": ["DRAENEI"],
+      "rarity": "LEGENDARY",
+      "set": "DARKMOON_FAIRE",
+      "collectible": true,
+      "text": "Battlecry: If your deck has no Neutral cards, gain Rush , Lifesteal , Taunt , and Divine Shield ."
+    },
+    {
       "id": "DMF_254",
       "name": "C'Thun, the Shattered",
       "type": "MINION",
@@ -10470,6 +10521,19 @@
       "set": "DRAGONS",
       "collectible": true,
       "text": "Battlecry: If your deck has no Neutral cards, add 5 random Paladin cards to your hand."
+    },
+    {
+      "id": "DRG_232",
+      "name": "Lightforged Zealot",
+      "type": "MINION",
+      "cost": 4,
+      "cardClass": "PALADIN",
+      "mechanics": ["BATTLECRY"],
+      "races": ["DRAENEI"],
+      "rarity": "RARE",
+      "set": "DRAGONS",
+      "collectible": true,
+      "text": "Battlecry: If your deck has no Neutral cards, equip a 4/2 Truesilver Champion."
     },
     {
       "id": "DRG_238t12t2",
@@ -16282,6 +16346,19 @@
       "text": "Battlecry: Discover a Secret . Put it into the battlefield."
     },
     {
+      "id": "GIL_130",
+      "name": "Gloom Stag",
+      "type": "MINION",
+      "cost": 5,
+      "cardClass": "DRUID",
+      "mechanics": ["BATTLECRY", "TAUNT"],
+      "races": ["BEAST"],
+      "rarity": "EPIC",
+      "set": "GILNEAS",
+      "collectible": true,
+      "text": "Taunt Battlecry: If your deck has only odd-Cost cards, gain +2/+2."
+    },
+    {
       "id": "GIL_191t",
       "name": "Imp",
       "type": "MINION",
@@ -16357,6 +16434,19 @@
       "set": "GILNEAS",
       "collectible": true,
       "text": "Battlecry: Add a random 2-Cost minion to each player's hand."
+    },
+    {
+      "id": "GIL_530",
+      "name": "Murkspark Eel",
+      "type": "MINION",
+      "cost": 2,
+      "cardClass": "SHAMAN",
+      "mechanics": ["BATTLECRY"],
+      "races": ["BEAST"],
+      "rarity": "RARE",
+      "set": "GILNEAS",
+      "collectible": true,
+      "text": "Battlecry: If your deck has only even-Cost cards, deal 2 damage."
     },
     {
       "id": "GIL_531",
@@ -16765,6 +16855,32 @@
       "set": "GILNEAS",
       "collectible": true,
       "text": "Discover a Battlecry minion. It costs (1) less."
+    },
+    {
+      "id": "GIL_837",
+      "name": "Glitter Moth",
+      "type": "MINION",
+      "cost": 5,
+      "cardClass": "PRIEST",
+      "mechanics": ["BATTLECRY"],
+      "races": ["BEAST"],
+      "rarity": "EPIC",
+      "set": "GILNEAS",
+      "collectible": true,
+      "text": "Battlecry: If your deck has only odd-Cost cards, double the Health of your other minions."
+    },
+    {
+      "id": "GIL_838",
+      "name": "Black Cat",
+      "type": "MINION",
+      "cost": 3,
+      "cardClass": "MAGE",
+      "mechanics": ["BATTLECRY", "SPELLPOWER"],
+      "races": ["BEAST"],
+      "rarity": "COMMON",
+      "set": "GILNEAS",
+      "collectible": true,
+      "text": "Spell Damage +1 Battlecry: If your deck has only odd-Cost cards, draw a card."
     },
     {
       "id": "GIL_903",
@@ -17370,6 +17486,20 @@
       "text": "Deathrattle: Add a random Legendary minion to your hand."
     },
     {
+      "id": "ICC_853",
+      "name": "Prince Valanar",
+      "type": "MINION",
+      "cost": 4,
+      "cardClass": "NEUTRAL",
+      "mechanics": ["BATTLECRY"],
+      "referencedTags": ["LIFESTEAL", "TAUNT"],
+      "races": ["UNDEAD"],
+      "rarity": "LEGENDARY",
+      "set": "ICECROWN",
+      "collectible": true,
+      "text": "Battlecry: If your deck has no 4-Cost cards, gain Lifesteal and Taunt ."
+    },
+    {
       "id": "JAIL_007",
       "name": "Sewer Imp",
       "type": "MINION",
@@ -17386,6 +17516,18 @@
       "set": "ESCAPEFROM_VIOLET_HOLD",
       "collectible": true,
       "text": "Taunt Deathrattle: & Deal 2 damage to all enemies."
+    },
+    {
+      "id": "JAIL_035",
+      "name": "Vigilant Sentry",
+      "type": "MINION",
+      "cost": 3,
+      "cardClass": "PALADIN",
+      "mechanics": ["BATTLECRY", "TAUNT"],
+      "rarity": "RARE",
+      "set": "ESCAPEFROM_VIOLET_HOLD",
+      "collectible": true,
+      "text": "Taunt Battlecry: If your deck has no Neutral cards, summon two Vigilant Sentries."
     },
     {
       "id": "JAIL_122",
@@ -18547,6 +18689,18 @@
       "text": "Your spells cost (2) more this turn."
     },
     {
+      "id": "JAM_036",
+      "name": "Magatha, Bane of Music",
+      "type": "MINION",
+      "cost": 5,
+      "cardClass": "NEUTRAL",
+      "mechanics": ["BATTLECRY"],
+      "rarity": "LEGENDARY",
+      "set": "BATTLE_OF_THE_BANDS",
+      "collectible": true,
+      "text": "Battlecry: Draw 5 cards. Give any spells drawn to your opponent."
+    },
+    {
       "id": "KAR_004",
       "name": "Cat Trick",
       "type": "SPELL",
@@ -18986,6 +19140,18 @@
       "text": "Battlecry: Discover a Deathrattle card. It costs (1) less."
     },
     {
+      "id": "LOE_011",
+      "name": "Reno Jackson",
+      "type": "MINION",
+      "cost": 6,
+      "cardClass": "NEUTRAL",
+      "mechanics": ["BATTLECRY"],
+      "rarity": "LEGENDARY",
+      "set": "LOE",
+      "collectible": true,
+      "text": "Battlecry: If your deck has no duplicates, fully heal your hero."
+    },
+    {
       "id": "LOE_021",
       "name": "Dart Trap",
       "type": "SPELL",
@@ -19177,6 +19343,18 @@
       "text": "Secret: When an enemy attacks your hero, summon a 3-Cost minion as the new target."
     },
     {
+      "id": "LOOT_085",
+      "name": "Rhok'delar",
+      "type": "WEAPON",
+      "cost": 7,
+      "cardClass": "HUNTER",
+      "mechanics": ["BATTLECRY"],
+      "rarity": "LEGENDARY",
+      "set": "LOOTAPALOOZA",
+      "collectible": true,
+      "text": "Battlecry: If your deck has no minions, fill your hand with Hunter spells."
+    },
+    {
       "id": "LOOT_093",
       "name": "Call to Arms",
       "type": "SPELL",
@@ -19364,6 +19542,17 @@
       "set": "LOOTAPALOOZA",
       "collectible": true,
       "text": "Secret: After your hero takes damage, become Immune this turn."
+    },
+    {
+      "id": "LOOT_217",
+      "name": "To My Side!",
+      "type": "SPELL",
+      "cost": 6,
+      "cardClass": "HUNTER",
+      "rarity": "EPIC",
+      "set": "LOOTAPALOOZA",
+      "collectible": true,
+      "text": "Summon an Animal Companion, or 2 if your deck has no minions."
     },
     {
       "id": "LOOT_309",
@@ -19747,6 +19936,19 @@
       "text": "You can only play the left and right-most cards in your hand."
     },
     {
+      "id": "MAW_017",
+      "name": "Class Action Lawyer",
+      "type": "MINION",
+      "cost": 2,
+      "cardClass": "PALADIN",
+      "mechanics": ["BATTLECRY"],
+      "races": ["DRAENEI"],
+      "rarity": "RARE",
+      "set": "REVENDRETH",
+      "collectible": true,
+      "text": "Battlecry: If your deck has no Neutral cards, set a minion's stats to 1/1."
+    },
+    {
       "id": "MAW_018",
       "name": "Perjury",
       "type": "SPELL",
@@ -19963,6 +20165,19 @@
       "set": "WHIZBANGS_WORKSHOP",
       "collectible": true,
       "text": "Secret: After your opponent plays a minion, spell, or weapon, draw a card of the other 2 types."
+    },
+    {
+      "id": "MIS_107",
+      "name": "Malfunction",
+      "type": "SPELL",
+      "cost": 2,
+      "cardClass": "MAGE",
+      "mechanics": ["ImmuneToSpellpower"],
+      "spellSchool": "ARCANE",
+      "rarity": "RARE",
+      "set": "WHIZBANGS_WORKSHOP",
+      "collectible": true,
+      "text": "Deal $3 damage split among all enemy minions. If your deck has no minions, deal $3 more."
     },
     {
       "id": "MIS_301t",
@@ -21913,6 +22128,18 @@
       "text": "Your next Outcast card costs (1) less."
     },
     {
+      "id": "RLK_208",
+      "name": "Fel'dorei Warband",
+      "type": "SPELL",
+      "cost": 4,
+      "cardClass": "DEMONHUNTER",
+      "referencedTags": ["RUSH"],
+      "rarity": "COMMON",
+      "set": "RETURN_OF_THE_LICH_KING",
+      "collectible": true,
+      "text": "Deal $4 damage. If your deck has no minions, summon four 1/1 Illidari with Rush ."
+    },
+    {
       "id": "RLK_210",
       "name": "Wretched Exile",
       "type": "MINION",
@@ -21928,6 +22155,19 @@
       "set": "RETURN_OF_THE_LICH_KING",
       "collectible": true,
       "text": "After you play an Outcast card, add a random Outcast card to your hand."
+    },
+    {
+      "id": "RLK_211",
+      "name": "Deal with a Devil",
+      "type": "SPELL",
+      "cost": 5,
+      "cardClass": "DEMONHUNTER",
+      "referencedTags": ["LIFESTEAL"],
+      "spellSchool": "FEL",
+      "rarity": "RARE",
+      "set": "RETURN_OF_THE_LICH_KING",
+      "collectible": true,
+      "text": "Summon two 3/3 Felfiends with Lifesteal . If your deck has no minions, summon two more."
     },
     {
       "id": "RLK_215",
@@ -25151,6 +25391,19 @@
       "text": "Rush Battlecry: Cast a Shred of Time from your deck to summon a copy of this."
     },
     {
+      "id": "TIME_032",
+      "name": "Chronogor",
+      "type": "MINION",
+      "cost": 6,
+      "cardClass": "WARLOCK",
+      "mechanics": ["BATTLECRY"],
+      "races": ["DRAGON"],
+      "rarity": "LEGENDARY",
+      "set": "TIME_TRAVEL",
+      "collectible": true,
+      "text": "Battlecry: You draw your 2 highest Cost cards. Your opponent draws your 2 lowest Cost cards."
+    },
+    {
       "id": "TIME_033",
       "name": "Druid of Regrowth",
       "type": "MINION",
@@ -25533,6 +25786,17 @@
       "text": "Summon a random Dragon that costs (5) or more. Advance to the present!"
     },
     {
+      "id": "TIME_443",
+      "name": "Hounds of Fury",
+      "type": "SPELL",
+      "cost": 4,
+      "cardClass": "DEMONHUNTER",
+      "rarity": "RARE",
+      "set": "TIME_TRAVEL",
+      "collectible": true,
+      "text": "Summon two 3/2 Demons. If your deck has no minions, they attack the lowest Health enemy."
+    },
+    {
       "id": "TIME_444",
       "name": "Time-Lost Glaive",
       "type": "WEAPON",
@@ -25585,6 +25849,17 @@
       "set": "TIME_TRAVEL",
       "collectible": true,
       "text": "Discover 2 minions. If your deck has no minions, reduce the Cost of any in your hand by (2)."
+    },
+    {
+      "id": "TIME_449",
+      "name": "Lasting Legacy",
+      "type": "SPELL",
+      "cost": 3,
+      "cardClass": "DEMONHUNTER",
+      "rarity": "RARE",
+      "set": "TIME_TRAVEL",
+      "collectible": true,
+      "text": "Give your hero +4 Attack this turn. If your deck has no minions, give any in hand +4 Attack."
     },
     {
       "id": "TIME_601",
@@ -27600,6 +27875,17 @@
       "set": "WHIZBANGS_WORKSHOP",
       "collectible": true,
       "text": "Draw a minion. If it's a Beast, draw a spell."
+    },
+    {
+      "id": "TOY_371",
+      "name": "Manufacturing Error",
+      "type": "SPELL",
+      "cost": 5,
+      "cardClass": "MAGE",
+      "rarity": "RARE",
+      "set": "WHIZBANGS_WORKSHOP",
+      "collectible": true,
+      "text": "Draw 3 cards. If your deck has no minions, they cost (3) less."
     },
     {
       "id": "TOY_372",
@@ -30200,6 +30486,19 @@
       "set": "TITANS"
     },
     {
+      "id": "ULD_003",
+      "name": "Zephrys the Great",
+      "type": "MINION",
+      "cost": 2,
+      "cardClass": "NEUTRAL",
+      "mechanics": ["BATTLECRY"],
+      "races": ["ELEMENTAL"],
+      "rarity": "LEGENDARY",
+      "set": "ULDUM",
+      "collectible": true,
+      "text": "Battlecry: If your deck has no duplicates, wish for the perfect card."
+    },
+    {
       "id": "ULD_133",
       "name": "Crystal Merchant",
       "type": "MINION",
@@ -30239,6 +30538,18 @@
       "set": "ULDUM"
     },
     {
+      "id": "ULD_139",
+      "name": "Elise the Enlightened",
+      "type": "MINION",
+      "cost": 5,
+      "cardClass": "DRUID",
+      "mechanics": ["BATTLECRY"],
+      "rarity": "LEGENDARY",
+      "set": "ULDUM",
+      "collectible": true,
+      "text": "Battlecry: If your deck has no duplicates, duplicate your hand."
+    },
+    {
       "id": "ULD_152",
       "name": "Pressure Plate",
       "type": "SPELL",
@@ -30251,6 +30562,18 @@
       "set": "ULDUM",
       "collectible": true,
       "text": "Secret: After your opponent casts a spell, destroy a random enemy minion."
+    },
+    {
+      "id": "ULD_156",
+      "name": "Dinotamer Brann",
+      "type": "MINION",
+      "cost": 7,
+      "cardClass": "HUNTER",
+      "mechanics": ["BATTLECRY"],
+      "rarity": "LEGENDARY",
+      "set": "ULDUM",
+      "collectible": true,
+      "text": "Battlecry: If your deck has no duplicates, summon King Krush."
     },
     {
       "id": "ULD_167",
@@ -30403,6 +30726,18 @@
       "set": "ULDUM",
       "collectible": true,
       "text": "Battlecry : Discover a spell in your deck and cast it with random targets."
+    },
+    {
+      "id": "ULD_238",
+      "name": "Reno the Relicologist",
+      "type": "MINION",
+      "cost": 6,
+      "cardClass": "MAGE",
+      "mechanics": ["BATTLECRY"],
+      "rarity": "LEGENDARY",
+      "set": "ULDUM",
+      "collectible": true,
+      "text": "Battlecry: If your deck has no duplicates, deal 10 damage randomly split among all enemy minions."
     },
     {
       "id": "ULD_239",
@@ -30563,6 +30898,19 @@
       "set": "ULDUM",
       "collectible": true,
       "text": "Deathrattle: Draw two 1-Health minions from your deck."
+    },
+    {
+      "id": "ULD_500",
+      "name": "Sir Finley of the Sands",
+      "type": "MINION",
+      "cost": 2,
+      "cardClass": "PALADIN",
+      "mechanics": ["BATTLECRY", "DISCOVER"],
+      "races": ["MURLOC"],
+      "rarity": "LEGENDARY",
+      "set": "ULDUM",
+      "collectible": true,
+      "text": "Battlecry: If your deck has no duplicates, Discover an upgraded Hero Power."
     },
     {
       "id": "ULD_716",
@@ -30912,6 +31260,18 @@
       "set": "UNGORO",
       "collectible": true,
       "text": "Taunt Battlecry: & Deal 2 damage to all other minions."
+    },
+    {
+      "id": "UNG_851",
+      "name": "Elise the Trailblazer",
+      "type": "MINION",
+      "cost": 5,
+      "cardClass": "NEUTRAL",
+      "mechanics": ["BATTLECRY"],
+      "rarity": "LEGENDARY",
+      "set": "UNGORO",
+      "collectible": true,
+      "text": "Battlecry: Shuffle a sealed Un'Goro pack into your deck. If your deck has no duplicates, draw it."
     },
     {
       "id": "UNG_854",

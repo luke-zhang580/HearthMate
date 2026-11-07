@@ -41,7 +41,8 @@ use crate::card_id::strip_set_prefix;
 use super::data::RuleLoader;
 use super::meta::{rule_table, RuleExpect, RuleMetaError, RuleTable};
 use super::pools::{
-    card_matches_draw_pool, uses_set_keys, DrawPoolCard, DrawPoolFilter, DRAW_POOL_FILTER_KEYS,
+    card_matches_draw_pool, uses_deck_list_keys, uses_deck_only_card_keys, uses_set_keys,
+    DrawPoolCard, DrawPoolFilter, DRAW_POOL_FILTER_KEYS,
 };
 
 /// [`DeckAffectRule`] 自己的键（过滤器平铺进来的键见 [`DRAW_POOL_FILTER_KEYS`]）。
@@ -294,12 +295,22 @@ impl DeckAffectTables {
                 continue;
             }
             match serde_json::from_value::<DeckAffectRule>(serde_json::Value::Object(obj)) {
+                Ok(rule) if uses_deck_list_keys(&rule.filter) => {
+                    loader.note(
+                        FILE,
+                        format!("条目 {key} 用了只有牌库清单支持的按张数判定的键，已丢弃"),
+                    );
+                }
                 Ok(rule)
-                    if rule.source == DeckAffectSource::Hand && uses_set_keys(&rule.filter) =>
+                    if rule.source == DeckAffectSource::Hand
+                        && (uses_set_keys(&rule.filter)
+                            || uses_deck_only_card_keys(&rule.filter)) =>
                 {
                     loader.note(
                         FILE,
-                        format!("条目 {key} 是手牌来源，不能用只对牌库集合成立的键，已丢弃"),
+                        format!(
+                            "条目 {key} 是手牌来源，不能用只对牌库集合成立的键或只在牌库判定的单卡键，已丢弃"
+                        ),
                     );
                 }
                 Ok(rule) => {

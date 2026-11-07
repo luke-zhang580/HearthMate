@@ -50,7 +50,7 @@ use crate::types::OracleKind;
 use crate::rules::deck_affect::DeckAffectRule;
 use crate::rules::deck_model::SideboardKind;
 use crate::rules::gen_pool::GenPoolFilter;
-use crate::rules::pools::{DrawPoolFilter, PoolKind};
+use crate::rules::pools::{DeckListRule, DrawPoolFilter, PoolKind};
 use crate::rules::secrets::{RelatedCardLite, SecretTrigger, SecretTriggerCtx, SecretTriggerInfo};
 use crate::rules::special_counters::{
     PlayerCounterTagKind, LIBRAM_REDUCTION_ON_DEATH, LIBRAM_REDUCTION_ON_PLAY,
@@ -261,6 +261,14 @@ impl RulesProvider for RuleSet {
 
     fn draw_pool_of(&self, card_id: &str) -> Option<&DrawPoolFilter> {
         RuleSet::draw_pool_of(self, card_id)
+    }
+
+    fn deck_list_of(&self, card_id: &str) -> Option<&DeckListRule> {
+        RuleSet::deck_list_of(self, card_id)
+    }
+
+    fn deck_condition_of(&self, card_id: &str) -> Option<&DrawPoolFilter> {
+        RuleSet::deck_condition_of(self, card_id)
     }
 
     fn gen_pool_of(&self, card_id: &str) -> Option<&GenPoolFilter> {

@@ -221,10 +221,11 @@ fn has_side_blocks(det: &CardDetailVM) -> bool {
 }
 
 fn has_dynamic_blocks(det: &CardDetailVM) -> bool {
-    det.dynamic_parts.as_ref().map_or_else(
-        || det.dynamic.as_ref().is_some_and(dynamic_visible),
-        |parts| parts.iter().any(|p| dynamic_visible(&p.dynamic)),
-    )
+    det.condition.as_ref().is_some_and(dynamic_visible)
+        || det.dynamic_parts.as_ref().map_or_else(
+            || det.dynamic.as_ref().is_some_and(dynamic_visible),
+            |parts| parts.iter().any(|p| dynamic_visible(&p.dynamic)),
+        )
 }
 
 /// 生成池标题键（TS `genPoolHeadingKey`）。
@@ -1807,7 +1808,9 @@ fn dynamic_section(
         detail: Arc::clone(det),
         part: None,
     };
-    dynamic_pool_section(&data, det.query_side, tr, locale, search)
+    let main = dynamic_pool_section(&data, det.query_side, tr, locale, search);
+    let condition = condition_section(det, tr, locale);
+    (main.is_some() || condition.is_some()).then(|| view! { {main}{condition} }.into_any())
 }
 
 /// 「对手视角」说明（查询方是对手时出）。
@@ -1829,10 +1832,31 @@ fn dynamic_pool_section(
     }
     let perspective = perspective_note(side, tr);
     let genpool = dy.kind == DynamicRelatedKind::Genpool;
-    let backs = hidden_count(dy);
     let body = if genpool {
         gen_pool_browser(data, tr, locale, search).into_any()
-    } else if let Some(branches) = drawpool_branches(dy) {
+    } else {
+        listed_body(dy, tr, locale)
+    };
+    // 生成池打 .pop-genpool：悬浮层裁高时据此认出「已分页、禁止再裁行」的网格
+    let class = if genpool {
+        "pop-related-wrap pop-dynamic pop-genpool"
+    } else {
+        "pop-related-wrap pop-dynamic"
+    };
+    Some(view! { <div class=class>{perspective}{body}</div> }.into_any())
+}
+
+/// `card-support-questions.md` Q16 的条件区块：抽牌池形态，排在动态区块后面，两块并存。
+fn condition_section(det: &CardDetailVM, tr: Tr, locale: &'static str) -> Option<AnyView> {
+    let dy = det.condition.as_ref().filter(|dy| dynamic_visible(dy))?;
+    let body = listed_body(dy, tr, locale);
+    Some(view! { <div class="pop-related-wrap pop-dynamic">{body}</div> }.into_any())
+}
+
+/// 非生成池区块的正文：抽牌池分支各成一组，其余一张列表；背面牌计进张数。
+fn listed_body(dy: &DynamicRelatedVM, tr: Tr, locale: &'static str) -> AnyView {
+    let backs = hidden_count(dy);
+    if let Some(branches) = drawpool_branches(dy) {
         let title = tr.fmt(block_title_key(tr, dy), &[]);
         // 多支带背面牌时整块已不出，这里的背面牌只会属于唯一的一支
         let groups: Vec<AnyView> = branches
@@ -1869,14 +1893,7 @@ fn dynamic_pool_section(
             let cards = head(&dy.cards, POP_REL_MAX).iter().collect();
             pop_rel_group("pop-title", title, cards, backs, locale).into_any()
         }
-    };
-    // 生成池打 .pop-genpool：悬浮层裁高时据此认出「已分页、禁止再裁行」的网格
-    let class = if genpool {
-        "pop-related-wrap pop-dynamic pop-genpool"
-    } else {
-        "pop-related-wrap pop-dynamic"
-    };
-    Some(view! { <div class=class>{perspective}{body}</div> }.into_any())
+    }
 }
 
 /// 生成池借用当前详情；每个半段只记录索引，避免复制候选、分支和完整组件表。
@@ -2737,6 +2754,18 @@ mod tests {
             ..CardDetailVM::default()
         };
         assert!(has_side_blocks(&det));
+        let met = CardDetailVM {
+            condition: Some(DynamicRelatedVM {
+                kind: DynamicRelatedKind::Drawpool,
+                title_key: Some("pop.conditionMet".to_owned()),
+                ..DynamicRelatedVM::default()
+            }),
+            ..CardDetailVM::default()
+        };
+        assert!(
+            has_side_blocks(&met),
+            "Q16 条件区块单独也出，空列表 = 条件已满足"
+        );
     }
 
     // overlayCounters.test.ts 的 genPoolHeadingKey / genPoolEmptyKey / oraclePopKeys
