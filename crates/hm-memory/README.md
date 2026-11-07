@@ -160,7 +160,7 @@ bgRating/arenaMiss/arenaDraft/hoverCard/bgShop/bgRaces/l3note/diag`）名称、�
    `assembleMiss` 串可读。
 6. **窗口跟踪**：`hsWindow.frame` / `client` 与实际窗口一致（物理像素）；移动 / 缩放 / 换显示器时
    150 ms 内出帧且静止时不刷帧。
-7. **DPI**：125% / 150% / 多显示器混合缩放下 `dpi` 与 `client` 均为物理像素；`hm-app` 的状态页按炉石
+7. **DPI**：125% / 150% / 多显示器混合缩放下 `dpi` 与 `client` 均为物理像素；`hm-app` 的首页「系统状态」按炉石
    窗口 DPI 换算成 DIP，悬浮层跟窗直接按物理像素贴合（IR-D-23），换到缩放不同的屏上也不偏移。
 8. **mode 判定**：窗口化 → `windowed`；无边框全屏 → `borderless`；独占全屏 → `fullscreen`
    （判据是炉石在前台且 `SHQueryUserNotificationState == QUNS_RUNNING_D3D_FULL_SCREEN`，IR-D-28）；
