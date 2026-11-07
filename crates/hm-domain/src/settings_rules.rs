@@ -6,14 +6,16 @@
 //!
 //! 本 crate 不依赖 `tracing`：净化时因超限丢弃的 JSON 键由 [`oversized_json_settings`] 列出，由 hm-app 记 `warn!`。
 
+use hm_contract::settings_guard::overlay_setting_allowed;
 use hm_contract::types::AppSettings;
-use hm_contract::types::{TURN_CHIME_VOLUME_MAX, TURN_CHIME_VOLUME_MIN};
+use hm_contract::types::{OverlayAnchor, TURN_CHIME_VOLUME_MAX, TURN_CHIME_VOLUME_MIN};
+use serde::Deserialize;
 use serde_json::{Map, Value};
 
 /* ─────────────────────────────── 常量 ─────────────────────────────── */
 
-/// 渲染进程看到的密钥占位符（TS `shared/settingsMeta.SECRET_PLACEHOLDER`，六个 U+2022）。
-pub const SECRET_PLACEHOLDER: &str = "••••••";
+/// 渲染层看到的密钥占位（六个 U+2022）：定义在 [`hm_contract::settings_guard`]，界面保存后回显的与这里丢弃的是同一份。
+pub use hm_contract::settings_guard::SECRET_PLACEHOLDER;
 
 /// settings.json 里的密钥占位：真值在系统凭据管理器里。盘上的密钥值只有空串与这种占位两种形态。
 pub const KEYRING_SECRET_PREFIX: &str = "keyring:v1:";
@@ -294,25 +296,20 @@ fn sanitize_pixel_pos(value: &Value) -> Option<Value> {
     Some(out)
 }
 
-/// `OverlayAnchor`（WP-3A · D-7）：`h` ∈ left / right / center；left / right 的 `x` 与 `y` 在 0–1，
-/// center 的 `x` 是相对缺省落位的偏移 ÷ 客户区高（−2…2）。
+/// `OverlayAnchor`：按契约类型解出锚边与两轴比例，数值域走 [`OverlayAnchor::is_valid`]（悬浮层落位读锚点用的同一份）；
+/// 不是对象、缺字段、锚边不认识或越界的整项非法。只写回 `h` / `x` / `y` 三键，整值落成整数。
 #[must_use]
 pub fn sanitize_overlay_anchor(value: &Value) -> Option<Value> {
-    let h = value.get("h").and_then(Value::as_str)?;
-    let x = finite_num(value.get("x"))?;
-    let y = finite_num(value.get("y"))?;
-    let x_ok = match h {
-        "left" | "right" => (0.0..=1.0).contains(&x),
-        "center" => (-2.0..=2.0).contains(&x),
-        _ => false,
-    };
-    if !x_ok || !(0.0..=1.0).contains(&y) {
+    if !value.is_object() {
         return None;
     }
+    let anchor = OverlayAnchor::deserialize(value)
+        .ok()
+        .filter(OverlayAnchor::is_valid)?;
     Some(serde_json::json!({
-        "h": h,
-        "x": setting_num_value(x),
-        "y": setting_num_value(y),
+        "h": anchor.h,
+        "x": setting_num_value(anchor.x),
+        "y": setting_num_value(anchor.y),
     }))
 }
 
@@ -362,25 +359,9 @@ pub fn sanitize_ratio_pos(value: &Value) -> Option<Value> {
     }))
 }
 
-/// 炉石安装目录**形状**校验（TS `shared/settingsMeta.hsPathShapeValid`）：
-/// 只收本地盘符绝对路径，拒 UNC 与 device 路径；空串表示自动探测。
-#[must_use]
-pub fn hs_path_shape_valid(value: &str) -> bool {
-    let t = value.trim();
-    if t.is_empty() {
-        return true;
-    }
-    if t.contains('\0') {
-        return false;
-    }
-    let b = t.as_bytes();
-    // 显式拒绝 UNC（\\server\share）与 device 路径
-    if b.len() >= 2 && matches!(b[0], b'\\' | b'/') && matches!(b[1], b'\\' | b'/') {
-        return false;
-    }
-    // drive-relative（C:foo）也不收：必须是 `X:\` 或 `X:/`
-    b.len() >= 3 && b[0].is_ascii_alphabetic() && b[1] == b':' && matches!(b[2], b'\\' | b'/')
-}
+/// 炉石安装目录**形状**校验（只收本地盘符绝对路径，拒 UNC 与 device 路径；空串表示自动探测）：定义在
+/// [`hm_contract::settings_guard`]，设置页即时校验调同一份。
+pub use hm_contract::settings_guard::hs_path_shape_valid;
 
 /// 安装目录净化（TS `sanitizeHsPath`）：形状校验 + `path.win32.normalize`。
 ///
@@ -766,37 +747,14 @@ pub fn redact_settings_for_diagnostics(s: Value) -> Value {
 
 /* ────────────────────── 角色过滤 / 副作用键组 ────────────────────── */
 
-/// 悬浮层 / 独立面板允许写入的设置键前缀（TS `OVERLAY_SETTING_KEY_PREFIXES`）。
-const OVERLAY_SETTING_KEY_PREFIXES: [&str; 2] = ["overlayPos", "overlaySize"];
-/// 悬浮层就地工具条可写的**显式枚举**键（TS `OVERLAY_INPANEL_KEYS`）。
-///
-/// WP-4C（F1-05）追加战棋置顶三键：置顶在悬浮层的随从池里点，「记住」时要落设置。
-const OVERLAY_INPANEL_KEYS: [&str; 6] = [
-    "overlayOpacity",
-    "overlayFontScale",
-    "clickThroughLocked",
-    "bgPinnedMinions",
-    "bgPinnedRaces",
-    "bgPinsRemember",
-];
-
-/// TS `overlaySettingKeyWritable`。
-#[must_use]
-pub fn overlay_setting_key_writable(key: &str) -> bool {
-    OVERLAY_SETTING_KEY_PREFIXES
-        .iter()
-        .any(|p| key.starts_with(p))
-        || OVERLAY_INPANEL_KEYS.contains(&key)
-}
-
-/// 非主窗角色的 `set-setting` 补丁：只保留悬浮层可写键，其余静默丢弃
-/// （TS `restrictSettingsPatchToOverlayKeys`，与 preload 过滤构成纵深）。
+/// 非主窗角色的 `set-setting` 补丁：只保留悬浮层可写键（[`overlay_setting_allowed`]），其余静默丢弃
+/// （TS `restrictSettingsPatchToOverlayKeys`；悬浮层发命令前按同一份白名单先滤，两道构成纵深）。
 #[must_use]
 pub fn restrict_settings_patch_to_overlay_keys(raw: &Value) -> Value {
     let mut out = Map::new();
     if let Some(obj) = raw.as_object() {
         for (k, v) in obj {
-            if overlay_setting_key_writable(k) {
+            if overlay_setting_allowed(k) {
                 out.insert(k.clone(), v.clone());
             }
         }
@@ -951,9 +909,9 @@ mod tests {
     use super::setting_num_value;
     use super::{
         auto_launch_login_settings, clamp_setting_num, counter_modes_setting_value,
-        default_settings_map, hs_path_shape_valid, normalize_lang, overlay_setting_key_writable,
-        redact_settings, restrict_settings_patch_to_overlay_keys, sanitize_hs_path,
-        sanitize_ratio_pos, sanitize_settings_patch, sanitize_stored_settings, setting_enum_values,
+        default_settings_map, normalize_lang, redact_settings,
+        restrict_settings_patch_to_overlay_keys, sanitize_hs_path, sanitize_ratio_pos,
+        sanitize_settings_patch, sanitize_stored_settings, setting_enum_values,
         settings_patch_is_geometry_only, stored_settings_version_is_current, str_whitelist,
         win32_normalize, AppSettings, LoginItemSettings, CURRENT_SETTINGS_VERSION,
         SECRET_PLACEHOLDER, SETTING_SCHEMA, SUPPORTED_LANGS,
@@ -1109,6 +1067,28 @@ mod tests {
             "overlayPosDeck": { "anchor": { "h": "right", "x": 0.01458, "y": 0.10185 } },
         }));
         assert!(no_xy.is_empty(), "{no_xy:?}");
+    }
+
+    /// 锚点按契约类型解出后判数值域：数组写法（结构体的 serde 解码也认）照旧不收，多余的键不写回。
+    #[test]
+    fn overlay_anchor_needs_an_object_and_keeps_three_keys() {
+        assert_eq!(
+            super::sanitize_overlay_anchor(&json!(["left", 0.5, 0.5])),
+            None
+        );
+        assert_eq!(
+            super::sanitize_overlay_anchor(&json!({ "h": "left", "x": 0.5, "y": 1, "w": 3 })),
+            Some(json!({ "h": "left", "x": 0.5, "y": 1 }))
+        );
+        assert_eq!(
+            super::sanitize_overlay_anchor(&json!({ "h": "center", "x": -2, "y": 0.5 })),
+            Some(json!({ "h": "center", "x": -2, "y": 0.5 }))
+        );
+        assert_eq!(
+            super::sanitize_overlay_anchor(&json!({ "h": "Left", "x": 0.5, "y": 0.5 })),
+            None,
+            "锚边区分大小写"
+        );
     }
 
     fn patch(v: Value) -> Map<String, Value> {
@@ -1358,13 +1338,6 @@ mod tests {
 
     #[test]
     fn hs_path_shape_and_normalize() {
-        assert!(hs_path_shape_valid(""));
-        assert!(hs_path_shape_valid("C:\\Games\\Hearthstone"));
-        assert!(hs_path_shape_valid("d:/Hearthstone"));
-        assert!(!hs_path_shape_valid("\\\\server\\share"), "UNC 拒绝");
-        assert!(!hs_path_shape_valid("C:foo"), "drive-relative 拒绝");
-        assert!(!hs_path_shape_valid("/usr/share"), "POSIX 绝对路径拒绝");
-
         assert_eq!(win32_normalize("C:/Games//HS/./"), "C:\\Games\\HS");
         assert_eq!(win32_normalize("C:\\a\\b\\..\\c"), "C:\\a\\c");
         assert_eq!(
@@ -1715,18 +1688,9 @@ mod tests {
         assert_eq!(out["other"], json!("x"));
     }
 
+    /// 白名单逐键的用例在 hm-contract `settings_guard`，这里只看补丁过滤。
     #[test]
     fn overlay_role_can_only_write_geometry_and_three_inpanel_keys() {
-        assert!(overlay_setting_key_writable("overlayPosDeck"));
-        assert!(overlay_setting_key_writable("overlaySizeOpp"));
-        assert!(overlay_setting_key_writable("overlayOpacity"));
-        assert!(overlay_setting_key_writable("clickThroughLocked"));
-        assert!(
-            !overlay_setting_key_writable("overlayScale"),
-            "§11 INPANEL_SCALE 未放行"
-        );
-        assert!(!overlay_setting_key_writable("memoryReaderEnabled"));
-        assert!(!overlay_setting_key_writable("twitchOauth"));
         let restricted = restrict_settings_patch_to_overlay_keys(&json!({
             "overlayPosDeck": {"x":1,"y":2}, "twitchOauth": "hack", "extraWindows": true
         }));
@@ -1736,9 +1700,6 @@ mod tests {
     /// WP-4C（F1-05）：置顶三键悬浮层可写（在随从池里点），其它集成键照旧挡住。
     #[test]
     fn overlay_role_can_write_bg_pin_keys() {
-        for key in ["bgPinnedMinions", "bgPinnedRaces", "bgPinsRemember"] {
-            assert!(overlay_setting_key_writable(key), "{key}");
-        }
         let restricted = restrict_settings_patch_to_overlay_keys(&json!({
             "bgPinnedMinions": ["BG_A"], "bgPinsRemember": true, "obsPassword": "x"
         }));

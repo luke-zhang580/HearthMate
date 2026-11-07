@@ -20,6 +20,7 @@ use hm_contract::prev_settings::{
     has_snapshot, restore_patch, RestorePrevSettingsReply, SettingsSnapshotKind,
     PREV_SETTINGS_SNAPSHOT_KEY,
 };
+use hm_contract::settings_guard::{hs_path_shape_valid, SECRET_PLACEHOLDER};
 use hm_contract::settings_ui::{detail_level_patch, expert_active_anchors, SettingControl};
 use hm_contract::types::{ProxyMode, UiMode, UiText};
 use leptos::prelude::*;
@@ -50,8 +51,6 @@ const REMOVE_IMAGE: &str = "skin-remove-image";
 const PICK_HS_DIR: &str = "pick-hs-install-dir";
 /// 模式开关写的键（不挂 `data-setting`、不亮保存点，走 `set-ui-mode`）
 const UI_MODE: &str = "uiMode";
-/// 密钥占位（`src/shared/settingsMeta.ts` 的 `SECRET_PLACEHOLDER`）：保存成功后输入框回显它
-const SECRET_PLACEHOLDER: &str = "••••••";
 
 /* ───────────────────────── 写回事务 ───────────────────────── */
 
@@ -899,23 +898,6 @@ async fn save_secret(tr: Tr, input: web_sys::Element, key: String) {
 }
 
 /* ───────────────────────── 就地校验（TS `showHsPathState` / `showProxyUrlState`） ───────────────────────── */
-
-/// 炉石安装目录的形状（TS `hsPathShapeValid`）：空串 = 自动探测；只收本地盘符绝对路径，拒 UNC 与 `C:foo`。
-pub(super) fn hs_path_shape_valid(value: &str) -> bool {
-    let t = value.trim();
-    if t.is_empty() {
-        return true;
-    }
-    if t.contains('\0') {
-        return false;
-    }
-    let b = t.as_bytes();
-    let sep = |c: u8| c == b'\\' || c == b'/';
-    if b.len() >= 2 && sep(b[0]) && sep(b[1]) {
-        return false;
-    }
-    b.len() >= 3 && b[0].is_ascii_alphabetic() && b[1] == b':' && sep(b[2])
-}
 
 /// 安装目录不被采用的原因码 → 文案键（TS `hsPathRejectText`：未知码按「不是炉石目录」说）。
 fn hs_reject_key(code: &str) -> String {
@@ -1874,19 +1856,6 @@ mod tests {
         assert_eq!(number_value(1.0, 9666.0, "4455"), Value::from(4455_i64));
         assert_eq!(number_value(1.0, 9666.0, "4455.7"), Value::from(4455_i64));
         assert_eq!(number_value(1.0, 9666.0, ""), Value::from(9666_i64));
-    }
-
-    /// TS `hsPathShapeValid`（sharedModules / rendererSettings 用例同组输入）。
-    #[test]
-    fn hs_path_shape() {
-        assert!(hs_path_shape_valid(""));
-        assert!(hs_path_shape_valid("   "));
-        assert!(hs_path_shape_valid(r"C:\Program Files (x86)\Hearthstone"));
-        assert!(hs_path_shape_valid("D:/Games/Hearthstone"));
-        assert!(!hs_path_shape_valid(r"\\server\share\hs"));
-        assert!(!hs_path_shape_valid("C:foo"));
-        assert!(!hs_path_shape_valid("relative/path"));
-        assert!(!hs_path_shape_valid("C:\\a\0b"));
     }
 
     fn dict() -> I18n {

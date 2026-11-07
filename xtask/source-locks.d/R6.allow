@@ -1,2 +1,1 @@
-crates/hm-ui/src/overlay/host.rs::whitelist_matches_host_constants  1  # K：IPC 能力最小化，悬浮层用的 hm-contract settings_guard 白名单须与宿主 hm-domain settings_rules.rs 自留的那份同表（悬浮层已改 T 引共享常量；宿主改调 overlay_setting_allowed 后删本条、基线各 −1）
 crates/hm-ui/src/overlay/mod.rs::local_rebuilds_trigger_repaint_and_reconcile  1  # W 待 hm-browser 场景替代：展开 / 折叠一块面板（本地重建）→ 下一帧卡牌大图锚点核对 + 协同高亮重涂各一次，改 data-* 属性不触发

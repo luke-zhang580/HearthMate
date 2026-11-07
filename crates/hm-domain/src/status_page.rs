@@ -27,7 +27,7 @@
 use std::sync::LazyLock;
 
 use hm_contract::jsfmt::js_to_fixed;
-pub use hm_contract::jsfmt::js_trim;
+use hm_contract::jsfmt::js_trim;
 use hm_contract::types::{
     CardsDbRelatedError, CardsDbStatus, CardsDbVM, CatchupPhase, GameVM, HotkeyFailureReason,
     HotkeyRegisterFailure, HsVM, HsWindowMode, HttpOverlayErrorKind, HttpOverlayErrorVM,

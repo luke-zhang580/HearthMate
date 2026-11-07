@@ -250,36 +250,6 @@ pub(crate) fn on_overlay_peek(cb: impl FnMut(bool) + 'static) {
 mod tests {
     use super::*;
 
-    /// 宿主源码 `src` 里 `const <name>: [&str; N] = [ … ];` 的全部字符串字面量（与 TS `tauriBridge.test.ts` 同一做法：
-    /// 读宿主源码逐项对拍，宿主加了可写键而这里没跟时失败）。
-    fn host_const(src: &str, name: &str) -> Vec<String> {
-        let head = format!("const {name}:");
-        let start = src.find(&head).expect("宿主有这个常量");
-        let rest = &src[start..];
-        let body = &rest[rest.find("= [").expect("数组字面量")..rest.find("];").expect("数组结尾")];
-        body.split('"')
-            .skip(1)
-            .step_by(2)
-            .map(str::to_owned)
-            .collect()
-    }
-
-    /// A10 白名单：IPC 能力最小化——悬浮层滤补丁用的 hm-contract `settings_guard` 白名单必须与宿主
-    /// `hm-domain/src/settings_rules.rs` 自留的那份同表；宿主改调 `overlay_setting_allowed`、两侧只剩一份后连同白名单条目删掉。
-    #[test]
-    fn whitelist_matches_host_constants() {
-        use hm_contract::settings_guard::{OVERLAY_INPANEL_KEYS, OVERLAY_SETTING_KEY_PREFIXES};
-        const HOST_SETTINGS: &str = include_str!("../../../hm-domain/src/settings_rules.rs");
-        assert_eq!(
-            host_const(HOST_SETTINGS, "OVERLAY_SETTING_KEY_PREFIXES"),
-            OVERLAY_SETTING_KEY_PREFIXES
-        );
-        assert_eq!(
-            host_const(HOST_SETTINGS, "OVERLAY_INPANEL_KEYS"),
-            OVERLAY_INPANEL_KEYS
-        );
-    }
-
     #[test]
     fn patch_filter_keeps_only_whitelisted_keys() {
         let mut patch = Map::new();

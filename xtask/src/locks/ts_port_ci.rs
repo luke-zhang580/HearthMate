@@ -1,18 +1,18 @@
-//! CI 工作流、hm-ui 体积预算与密钥占位符的仓库锁。
+//! CI 工作流与 hm-ui 体积预算的仓库锁。
 //!
 //! - **工作流锁**按文本切块（xtask 不依赖 YAML 解析器）：作业 = `jobs:` 之后两格缩进的 `<id>:` 行起的块，
 //!   步骤 = 六格缩进的 `- ` 行起的块；只锁关键行。
 //! - 构建链只认 `cargo xtask` 写法，`build-ui` 与 `stage-tauri` 写在同一步的 `&&` 链里（与 tauri.conf.json 的
 //!   before*Command 同链）也算先出 hm-ui；体积门禁步骤名只认「hm-ui size budget」；作业数是「必含这些作业」的名单，
 //!   不锁总数。
-//! - 读的是工作流 / TOML / JSON；只有密钥占位符一条读 `.rs` 的常量行（跨 crate 的副本，xtask 调不到生产入口）。
+//! - 读的是工作流 / TOML / JSON，不读 `.rs`。
 
 use std::collections::BTreeSet;
 
 use serde_json::Value;
 
-use super::{files_with_ext, must, must_not, read_raw, root};
-use crate::util::{js_re, read_text};
+use super::{must, must_not, read_raw, root};
+use crate::util::js_re;
 
 const RUST_YML: &str = ".github/workflows/rust.yml";
 const RELEASE_YML: &str = ".github/workflows/release.yml";
@@ -645,52 +645,6 @@ fn ui_size_budget_warns_below_half_margin() {
         budget.get("warnRatio").and_then(Value::as_f64),
         Some(0.5),
         "余量不足 margin 一半才预警"
-    );
-}
-
-/// 密钥占位符渲染层与宿主同值（IR-G3-02 的占位符一半）：hm-ui 自抄的副本与宿主 `hm-domain` 的 `SECRET_PLACEHOLDER`
-/// 必须同值（不一致时渲染层回写的占位值会被宿主当成新密码存下，丢真密钥）。
-/// hm-ui 侧的副本份数也锁住（只数宿主时 hm-ui 两份一处都匹配不到也能过，同值比较形同虚设）：
-/// 现剩 `pages/settings/actions.rs` 一份；`pages/status_page/model.rs` 已改引 hm-contract `settings_guard` 的定义，
-/// 那份同样进同值比较。再有副本改引共享定义时同步下调 `HM_UI_COPIES`；hm-ui 与 hm-domain 都不再自留定义后，
-/// 改锁「三个 crate 里只有 hm-contract 一处定义」。
-#[test]
-fn secret_placeholder_same_in_host_and_hm_ui() {
-    const HM_UI_COPIES: usize = 1;
-    let expected = "\u{2022}".repeat(6);
-    let def = js_re(r#"(?m)^\s*(pub(\([a-z]+\))? )?const SECRET_PLACEHOLDER: &str = "([^"]*)";"#);
-    let mut host = 0;
-    let mut ui = 0;
-    for dir in [
-        "crates/hm-domain/src",
-        "crates/hm-contract/src",
-        "crates/hm-ui/src",
-    ] {
-        for path in files_with_ext(dir, "rs") {
-            let src = read_text(&path).unwrap_or_else(|err| panic!("{}：{err}", path.display()));
-            for c in def.captures_iter(&src) {
-                assert_eq!(
-                    &c[3],
-                    expected,
-                    "{} 的 SECRET_PLACEHOLDER 与宿主不同值",
-                    path.display()
-                );
-                match dir {
-                    "crates/hm-domain/src" => host += 1,
-                    "crates/hm-ui/src" => ui += 1,
-                    _ => {}
-                }
-            }
-        }
-    }
-    assert_eq!(host, 1, "hm-domain 应恰有一处 SECRET_PLACEHOLDER 定义");
-    assert!(
-        ui >= 1,
-        "hm-ui 一处 SECRET_PLACEHOLDER 副本都没匹配到，同值比较没有对象"
-    );
-    assert_eq!(
-        ui, HM_UI_COPIES,
-        "hm-ui 的 SECRET_PLACEHOLDER 副本份数变了：增删副本时同步改 HM_UI_COPIES"
     );
 }
 

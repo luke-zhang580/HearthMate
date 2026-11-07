@@ -95,7 +95,7 @@ fn refresh_cards_blocking(app: AppHandle) -> IpcReply<()> {
 /// `refresh-cards` 的回包（r13，b2-09）：本次强制下载留下的错误原文为空 → 成功（线上 `null`）；否则失败信封
 /// `{ ok: false, error: "download", reason: <短因> }`，短因与状态行同一个 `status_page::user_err`（TS `userErrText` 口径）。
 fn refresh_failed_reply(error: Option<&str>) -> IpcReply<()> {
-    match error.filter(|e| !hm_domain::status_page::js_trim(e).is_empty()) {
+    match error.filter(|e| !hm_contract::jsfmt::js_trim(e).is_empty()) {
         None => IpcReply::Data(()),
         Some(raw) => IpcReply::Failed(
             hm_contract::ipc::IpcResult::failure("download")
