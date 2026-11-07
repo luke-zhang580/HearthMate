@@ -423,7 +423,7 @@ pub fn click_through_decision(
 ///
 /// 退出时 webview 已经又被设成穿透、收不到任何鼠标事件——Alt 唤出的说明 / 卡牌大图没有
 /// `mouseout` 可以收起，只能由宿主推一条事件告诉它。
-pub const OVERLAY_PEEK_CHANNEL: &str = "overlay-peek";
+pub const OVERLAY_PEEK_CHANNEL: &str = hm_contract::ipc::events::OVERLAY_PEEK;
 
 /// 这一拍是否处于「锁定 + 按住 Alt + 光标压在面板上」的临时交互态（D-12）。
 ///
@@ -914,7 +914,7 @@ pub fn extra_panel_should_show(panel: ExtraPanel, i: &ExtraPanelShowInput) -> bo
 /* ───────────────────────────── 热键组（O5） ───────────────────────────── */
 
 /// 主进程 → 悬浮层的热键事件通道。
-pub const OVERLAY_HOTKEY_CHANNEL: &str = "overlay-hotkey";
+pub const OVERLAY_HOTKEY_CHANNEL: &str = hm_contract::ipc::events::OVERLAY_HOTKEY;
 
 /// 一个悬浮层热键（TS `OverlayHotkeyPayload` 的宿主侧，推送时经 [`OverlayHotkey::payload`] 转成契约载荷）：
 /// `panel` 只在 `toggle-panel` 时给。

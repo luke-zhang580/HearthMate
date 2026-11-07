@@ -11,7 +11,7 @@
     clippy::result_unit_err,
     reason = "IPC 约定：命令体失败已在函数内记日志并回错误帧，Result<_, ()> 只作短路信号"
 )]
-use hm_contract::ipc::IpcResult;
+use hm_contract::ipc::{events, IpcResult};
 use hm_domain::ipc_validate as validate;
 use serde_json::Value;
 use tauri::{AppHandle, Manager as _, State, Window};
@@ -42,7 +42,7 @@ fn focus_main_blocking(app: AppHandle, window: Window, target: Option<Value>) ->
     let Some(main) = super::core::main_window(&app) else {
         return IpcResult::failure("unavailable");
     };
-    if let Err(e) = crate::bus::emit_to_window(&app, main.label(), "focus-main", &parsed) {
+    if let Err(e) = crate::bus::emit_to_window(&app, main.label(), events::FOCUS_MAIN, &parsed) {
         tracing::warn!("[bridge] focus-main 推送失败：{e}");
         return IpcResult::failure("unavailable");
     }
@@ -123,7 +123,8 @@ fn overlay_notify_blocking(app: AppHandle, window: Window, notice: Option<Value>
     let Some(main) = super::core::main_window(&app) else {
         return IpcResult::failure("unavailable");
     };
-    if let Err(e) = crate::bus::emit_to_window(&app, main.label(), "overlay-notify", &parsed) {
+    if let Err(e) = crate::bus::emit_to_window(&app, main.label(), events::OVERLAY_NOTIFY, &parsed)
+    {
         tracing::warn!("[bridge] overlay-notify 推送失败：{e}");
         return IpcResult::failure("unavailable");
     }

@@ -2640,6 +2640,12 @@ pub mod events {
     pub const OVERLAY_HOTKEY: &str = "overlay-hotkey";
     /// 锁定态按住 Alt 的临时交互进出（载荷是布尔）。
     pub const OVERLAY_PEEK: &str = "overlay-peek";
+    /// 剪贴板里出现新的卡组码时推给主窗（载荷是卡组码字符串），主窗弹导入横幅。
+    pub const CLIPBOARD_DECK: &str = "clipboard-deck";
+    /// 悬浮层要主窗到前台并深链时，宿主转推给主窗（载荷 `{ tab, anchor? }`；与悬浮层调的同名命令是两条路）。
+    pub const FOCUS_MAIN: &str = "focus-main";
+    /// 悬浮层要主窗弹一句提示时，宿主转推给主窗（载荷 `{ kind, key }`；与悬浮层调的同名命令是两条路）。
+    pub const OVERLAY_NOTIFY: &str = "overlay-notify";
 }
 
 /// 渲染层调用的命令通道名（kebab-case，`invoke` 前换成 snake_case 的 Tauri 命令名）：宿主的通道策略表登记的

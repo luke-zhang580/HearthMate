@@ -23,7 +23,7 @@
 use std::cell::Cell;
 
 use hm_contract::bg_panel::{BgPinReply, BgPinRequest};
-use hm_contract::ipc::{IpcApplied, IpcReply, IpcResult};
+use hm_contract::ipc::{events, IpcApplied, IpcReply, IpcResult};
 use hm_contract::overlay::{OverlayHotkeyPayload, OverlayIgnoreRequest};
 use hm_contract::settings_guard::overlay_setting_allowed;
 use hm_contract::types::SavedDeck;
@@ -230,7 +230,7 @@ fn ignore_error_needs_resend(err: &BridgeError) -> bool {
 
 /// 订阅 `overlay-hotkey`（全局热键推送，载荷形状不符的丢弃并记一条日志）。无宿主时不挂。壳根上订阅一次。
 pub(crate) fn on_overlay_hotkey(cb: impl FnMut(OverlayHotkeyPayload) + 'static) {
-    if let Err(err) = bridge::listen_event::<OverlayHotkeyPayload>("overlay-hotkey", cb) {
+    if let Err(err) = bridge::listen_event::<OverlayHotkeyPayload>(events::OVERLAY_HOTKEY, cb) {
         if err != BridgeError::NoHost {
             leptos::logging::warn!("[hm-ui] 订阅 overlay-hotkey 失败：{err}");
         }
@@ -239,7 +239,7 @@ pub(crate) fn on_overlay_hotkey(cb: impl FnMut(OverlayHotkeyPayload) + 'static) 
 
 /// 订阅 `overlay-peek`（锁定态按住 Alt 的临时交互进出，只认布尔）。无宿主时不挂。壳根上订阅一次。
 pub(crate) fn on_overlay_peek(cb: impl FnMut(bool) + 'static) {
-    if let Err(err) = bridge::listen_event::<bool>("overlay-peek", cb) {
+    if let Err(err) = bridge::listen_event::<bool>(events::OVERLAY_PEEK, cb) {
         if err != BridgeError::NoHost {
             leptos::logging::warn!("[hm-ui] 订阅 overlay-peek 失败：{err}");
         }

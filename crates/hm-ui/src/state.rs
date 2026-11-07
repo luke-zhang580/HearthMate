@@ -41,6 +41,7 @@ use std::collections::HashMap;
 use std::rc::Rc;
 use std::sync::Arc;
 
+use hm_contract::ipc::commands;
 use leptos::prelude::*;
 use serde::de::DeserializeOwned;
 use serde_json::{Map, Value};
@@ -429,7 +430,7 @@ fn start_host<F: Frame>(state: FrameSignal<F>, tr: Tr, on_init_error: Rc<dyn Fn(
             on_init_error(message);
         }
         match ready_step(subscribed, snapshot_ok) {
-            ReadyStep::Ready => bridge::fire("renderer-ready"),
+            ReadyStep::Ready => bridge::fire(commands::RENDERER_READY),
             // 字典此时已随快照到了
             ReadyStep::Banner(detail) => {
                 crate::fatal::remember_dict(tr.now());

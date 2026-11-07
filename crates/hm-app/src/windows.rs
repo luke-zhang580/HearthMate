@@ -832,7 +832,7 @@ impl MainWindowShowEffects for TauriMainWindowShow<'_> {
 /// 关窗被拦成「藏进托盘」时推给主窗的事件（IR2-G-13）。无载荷；是否提示、只提示一次由渲染层决定
 /// （主窗下次露面时 toast「HearthMate 仍在托盘运行…」）。此前第一次关窗与之后每次一样静默隐藏，
 /// 托盘图标在 Windows 默认收进溢出区，新用户以为已经退出，悬浮层与内存读取却仍在运行。
-pub const MAIN_HIDDEN_TO_TRAY_EVENT: &str = "main-hidden-to-tray";
+pub const MAIN_HIDDEN_TO_TRAY_EVENT: &str = hm_contract::ipc::events::MAIN_HIDDEN_TO_TRAY;
 
 /// 主窗接线（TS `createMainWindow` 里挂的那些事件）。
 ///

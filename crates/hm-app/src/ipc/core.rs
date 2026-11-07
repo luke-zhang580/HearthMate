@@ -9,7 +9,9 @@
     clippy::result_unit_err,
     reason = "IPC 约定：命令体失败已在函数内记日志并回错误帧，Result<_, ()> 只作短路信号"
 )]
-use hm_contract::ipc::{AppStateSnapshot, IpcApplied, IpcReply, IpcResult, SetUiModeReply};
+use hm_contract::ipc::{
+    commands, AppStateSnapshot, IpcApplied, IpcReply, IpcResult, SetUiModeReply,
+};
 use hm_contract::prev_settings::{
     restore_patch, RestorePrevSettingsReply, RestorePrevSettingsRequest, SettingsSnapshotKind,
     PREV_SETTINGS_SNAPSHOT_KEY,
@@ -93,7 +95,7 @@ fn renderer_ready_blocking(
     window: Window,
     ctx: State<'_, AppContext>,
 ) -> IpcReply<()> {
-    if let Some(denied) = crate::ipc::deny_reply(window.label(), "renderer-ready") {
+    if let Some(denied) = crate::ipc::deny_reply(window.label(), commands::RENDERER_READY) {
         return IpcReply::Failed(denied);
     }
     // 独立卡组面板就绪（C2-02）：先记下，它自己的首帧就带上；再广播给全屏悬浮层让出提示音

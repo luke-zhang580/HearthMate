@@ -98,9 +98,12 @@ struct LiveDeckFound<'a> {
 impl DeckFoundEffects for LiveDeckFound<'_> {
     fn emit_banner(&self, code: &str) {
         // 定向到主窗（AR-04）：`WebviewWindow::emit` 是全局广播
-        if let Err(e) =
-            crate::bus::emit_to_window(self.app, self.main.label(), "clipboard-deck", code)
-        {
+        if let Err(e) = crate::bus::emit_to_window(
+            self.app,
+            self.main.label(),
+            hm_contract::ipc::events::CLIPBOARD_DECK,
+            code,
+        ) {
             tracing::warn!("[clipboard] 推送失败：{e}");
         }
     }

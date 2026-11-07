@@ -17,7 +17,7 @@
     clippy::result_unit_err,
     reason = "IPC 约定：命令体失败已在函数内记日志并回错误帧，Result<_, ()> 只作短路信号"
 )]
-use hm_contract::ipc::{IpcReply, IpcResult, StateStreamSubscribed, STATE_STREAM_FORMAT};
+use hm_contract::ipc::{commands, IpcReply, IpcResult, StateStreamSubscribed, STATE_STREAM_FORMAT};
 use serde_json::Value;
 use tauri::ipc::{Channel, InvokeResponseBody};
 use tauri::{AppHandle, Manager, Window};
@@ -113,7 +113,7 @@ fn state_stream_ack_blocking(
     received: Option<&Value>,
     resync: Option<&Value>,
 ) -> IpcResult {
-    if let Some(denied) = crate::ipc::deny_reply(label, "state-stream-ack") {
+    if let Some(denied) = crate::ipc::deny_reply(label, commands::STATE_STREAM_ACK) {
         return denied;
     }
     let (Some(sub), Some(received), Some(resync)) = (

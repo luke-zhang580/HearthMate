@@ -307,17 +307,17 @@ fn overlay_notify_payload(
 /// 主窗专属的宿主推送（只收发给本窗口的）。
 fn bind_host_events(ctx: AppCtx, clip: RwSignal<Option<ClipBanner>>) {
     let results = [
-        bridge::listen_event::<String>("clipboard-deck", move |code| {
+        bridge::listen_event::<String>(events::CLIPBOARD_DECK, move |code| {
             clip.set(Some(ClipBanner { code, error: None }));
         }),
         // 悬浮层「更多设置…」深链（§6.1 工具 1 / §4.3）
-        bridge::listen_event_with("focus-main", focus_main_payload, move |p| {
+        bridge::listen_event_with(events::FOCUS_MAIN, focus_main_payload, move |p| {
             let tab = Tab::from_key(&p.tab).unwrap_or(Tab::Status);
             deep_link(ctx, tab, p.anchor);
         }),
         // 悬浮层的次要提示统一落到主窗 toast（§6.1 工具 3）；锁定后工具条整体隐藏，锁定 toast 必须自带
         // 「解锁」（F2-02）
-        bridge::listen_event_with("overlay-notify", overlay_notify_payload, move |n| {
+        bridge::listen_event_with(events::OVERLAY_NOTIFY, overlay_notify_payload, move |n| {
             let dict = ctx.tr.now();
             let kind = toast_kind(&n.kind);
             let text = dict.text(&n.key);
