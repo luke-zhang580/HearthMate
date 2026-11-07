@@ -3,10 +3,12 @@
 # `cargo install cargo-about --version 0.9.3 --locked --features cli`。版本钉在 notices.rs 的
 # CARGO_ABOUT_VERSION，不符时不生成——不同版本扫出的许可证文件不同；升级时连同本注释一起改并重新生成。
 #
-# 口径：安装包里真正链接进 hearthmate.exe 的 crate——hm-app 在 Windows msvc 目标下的
-# 运行期依赖；构建期依赖（build.rs）与开发依赖不进二进制，不列（proc-macro 虽不链进二进制，
-# cargo-about 按 normal 依赖照列，多列无害）。notices.rs 的 runtime_closure
-# 用同一口径从 `cargo metadata` 重推这份清单，生成时两者必须逐个相等（IR-G3-05）。
+# 口径：安装包里真正链接进产物的 crate，notices.rs 按本配置跑两轮、各出一节——hearthmate.exe：
+# hm-app 在 Windows msvc 目标下的运行期依赖（即下面的 targets）；编译期内嵌进 hearthmate.exe 的
+# hm-ui WASM 包：hm-ui（独立工作区，自带 crates/hm-ui/Cargo.lock）在 wasm32-unknown-unknown 下的
+# 运行期依赖（命令行 `--target` 覆盖 targets）。构建期依赖（build.rs）与开发依赖不进产物，不列
+# （proc-macro 虽不链进产物，cargo-about 按 normal 依赖照列，多列无害）。notices.rs 的
+# runtime_closure 用同一口径从 `cargo metadata` 重推两份清单，生成时与各节逐个相等。
 # 本仓库自己的 crate（publish = false）由根目录 LICENSE 覆盖，不重复列出。
 targets = ["x86_64-pc-windows-msvc"]
 ignore-build-dependencies = true
@@ -181,3 +183,174 @@ license = "MIT"
 start = "src/simd.rs is licensed under the MIT license:"
 end = "DEALINGS IN THE SOFTWARE."
 checksum = "db9792b680e1e478199ba3112a9910ccbcd9c25988f79bb1623b7129d562d655"
+
+# ---------------------------------------------------------------------------------------------
+# 以下是 hm-ui WASM 包那一轮（wasm32-unknown-unknown）用到的。
+#
+# leptos-rs/leptos 仓库发布的 21 个 crate（hm-ui/Cargo.lock：any_spawner 0.3.0、const_str_slice_concat 0.1.0、
+# either_of 0.1.9、hydration_context 0.3.1、leptos 0.8.20、leptos_config 0.8.10、leptos_dom 0.8.8、
+# leptos_hot_reload 0.8.6、leptos_macro 0.8.17、leptos_server 0.8.7、next_tuple 0.1.0、oco_ref 0.2.1、
+# or_poisoned 0.1.0、reactive_graph 0.2.14、reactive_stores 0.4.3、reactive_stores_macro 0.4.3、server_fn 0.8.13、
+# server_fn_macro 0.8.10、server_fn_macro_default 0.8.5、tachys 0.2.18、throw_error 0.3.1）：crate 包里没有许可证
+# 文件，取仓库根的 LICENSE（MIT，Copyright (c) 2022 Greg Johnston；各 crate 发布提交里的这份文件逐字相同）。
+# server_fn_macro_default 0.8.5 的发布提交 a81b717c 不在公开仓库里（取不到），override-git-commit 指到
+# leptos 0.8.20 的发布提交取同一份文件。
+[any_spawner.clarify]
+license = "MIT"
+
+[[any_spawner.clarify.git]]
+path = "LICENSE"
+checksum = "76356e713a0d1ea0bde549f4236b01c750100ab31790019843faa5aec449310f"
+
+[const_str_slice_concat.clarify]
+license = "MIT"
+
+[[const_str_slice_concat.clarify.git]]
+path = "LICENSE"
+checksum = "76356e713a0d1ea0bde549f4236b01c750100ab31790019843faa5aec449310f"
+
+[either_of.clarify]
+license = "MIT"
+
+[[either_of.clarify.git]]
+path = "LICENSE"
+checksum = "76356e713a0d1ea0bde549f4236b01c750100ab31790019843faa5aec449310f"
+
+[hydration_context.clarify]
+license = "MIT"
+
+[[hydration_context.clarify.git]]
+path = "LICENSE"
+checksum = "76356e713a0d1ea0bde549f4236b01c750100ab31790019843faa5aec449310f"
+
+[leptos.clarify]
+license = "MIT"
+
+[[leptos.clarify.git]]
+path = "LICENSE"
+checksum = "76356e713a0d1ea0bde549f4236b01c750100ab31790019843faa5aec449310f"
+
+[leptos_config.clarify]
+license = "MIT"
+
+[[leptos_config.clarify.git]]
+path = "LICENSE"
+checksum = "76356e713a0d1ea0bde549f4236b01c750100ab31790019843faa5aec449310f"
+
+[leptos_dom.clarify]
+license = "MIT"
+
+[[leptos_dom.clarify.git]]
+path = "LICENSE"
+checksum = "76356e713a0d1ea0bde549f4236b01c750100ab31790019843faa5aec449310f"
+
+[leptos_hot_reload.clarify]
+license = "MIT"
+
+[[leptos_hot_reload.clarify.git]]
+path = "LICENSE"
+checksum = "76356e713a0d1ea0bde549f4236b01c750100ab31790019843faa5aec449310f"
+
+[leptos_macro.clarify]
+license = "MIT"
+
+[[leptos_macro.clarify.git]]
+path = "LICENSE"
+checksum = "76356e713a0d1ea0bde549f4236b01c750100ab31790019843faa5aec449310f"
+
+[leptos_server.clarify]
+license = "MIT"
+
+[[leptos_server.clarify.git]]
+path = "LICENSE"
+checksum = "76356e713a0d1ea0bde549f4236b01c750100ab31790019843faa5aec449310f"
+
+[next_tuple.clarify]
+license = "MIT"
+
+[[next_tuple.clarify.git]]
+path = "LICENSE"
+checksum = "76356e713a0d1ea0bde549f4236b01c750100ab31790019843faa5aec449310f"
+
+[oco_ref.clarify]
+license = "MIT"
+
+[[oco_ref.clarify.git]]
+path = "LICENSE"
+checksum = "76356e713a0d1ea0bde549f4236b01c750100ab31790019843faa5aec449310f"
+
+[or_poisoned.clarify]
+license = "MIT"
+
+[[or_poisoned.clarify.git]]
+path = "LICENSE"
+checksum = "76356e713a0d1ea0bde549f4236b01c750100ab31790019843faa5aec449310f"
+
+[reactive_graph.clarify]
+license = "MIT"
+
+[[reactive_graph.clarify.git]]
+path = "LICENSE"
+checksum = "76356e713a0d1ea0bde549f4236b01c750100ab31790019843faa5aec449310f"
+
+[reactive_stores.clarify]
+license = "MIT"
+
+[[reactive_stores.clarify.git]]
+path = "LICENSE"
+checksum = "76356e713a0d1ea0bde549f4236b01c750100ab31790019843faa5aec449310f"
+
+[reactive_stores_macro.clarify]
+license = "MIT"
+
+[[reactive_stores_macro.clarify.git]]
+path = "LICENSE"
+checksum = "76356e713a0d1ea0bde549f4236b01c750100ab31790019843faa5aec449310f"
+
+[server_fn.clarify]
+license = "MIT"
+
+[[server_fn.clarify.git]]
+path = "LICENSE"
+checksum = "76356e713a0d1ea0bde549f4236b01c750100ab31790019843faa5aec449310f"
+
+[server_fn_macro.clarify]
+license = "MIT"
+
+[[server_fn_macro.clarify.git]]
+path = "LICENSE"
+checksum = "76356e713a0d1ea0bde549f4236b01c750100ab31790019843faa5aec449310f"
+
+[server_fn_macro_default.clarify]
+license = "MIT"
+override-git-commit = "30fa4e039455bea69c9467e8ec45cad7fce0722f"
+
+[[server_fn_macro_default.clarify.git]]
+path = "LICENSE"
+checksum = "76356e713a0d1ea0bde549f4236b01c750100ab31790019843faa5aec449310f"
+
+[tachys.clarify]
+license = "MIT"
+
+[[tachys.clarify.git]]
+path = "LICENSE"
+checksum = "76356e713a0d1ea0bde549f4236b01c750100ab31790019843faa5aec449310f"
+
+[throw_error.clarify]
+license = "MIT"
+
+[[throw_error.clarify.git]]
+path = "LICENSE"
+checksum = "76356e713a0d1ea0bde549f4236b01c750100ab31790019843faa5aec449310f"
+
+# rstml 0.12.1：crate 包里没有许可证文件，取仓库根的 LICENSE（MIT 正文，版权行 2020 stoically、2023 vldm）。
+[rstml.clarify]
+license = "MIT"
+
+[[rstml.clarify.git]]
+path = "LICENSE"
+checksum = "f99321bd5b3678fae12d43f1ae77064b2a0f6db3646c36d5171a38ecd01e744c"
+
+# convert_case_extras 0.2.0、erased 0.1.2、quote-use 0.8.4、quote-use-macros 0.8.4 只在 Cargo.toml 写了
+# license = "MIT"，crate 包与发布提交的仓库里都没有许可证文件，也没有版权声明，这里无从 clarify：cargo-about 给出
+# MIT 模板，notices.rs 的 NO_UPSTREAM_NOTICE 把它们那一组模板的版权行占位换成如实说明。

@@ -7,7 +7,8 @@
 //! 3. Windows 安装器形状：`embedBootstrapper`，NSIS 卸载钩子在勾选时删 `$APPDATA\HearthMate`；
 //! 4. 随包资源：`bundle.resources` 的源都在、禁止进包（[`bundle_guard`]）、`data/` 与 `locales/` 的版本库文件逐个
 //!    按同名路径进包（拿不到 git 时退回整目录扫描）；
-//! 5. 许可与声明：LICENSE / NOTICE / THIRD-PARTY-NOTICES.txt 随包且声明与 Cargo.lock 同步（[`notices`]）；
+//! 5. 许可与声明：LICENSE / NOTICE / THIRD-PARTY-NOTICES.txt 随包，且声明与根 Cargo.lock、crates/hm-ui/Cargo.lock
+//!    同步（[`notices`]）；
 //! 6. 主窗：主窗页只能是 WASM 主窗；hm-ui 主窗页源码 CSP 的 script-src 带 `'wasm-unsafe-eval'`、
 //!    装配后等于 tauri.conf.json 的 csp，悬浮层页源码 CSP 与主窗页逐字相同；核 hm-ui 产物（主窗页与悬浮层页各自自检、
 //!    wasm 文件头 `\0asm`、胶水 JS 的缺省导出）。
@@ -444,8 +445,7 @@ fn check_licenses(root: &str, resources: &[Resource]) -> crate::Result<()> {
         )?;
     }
     let notices_text = read(&join(root, notices::THIRD_PARTY_NOTICES))?;
-    let cargo_lock = read(&join(root, "Cargo.lock"))?;
-    let problems = notices::lock_sync_problems(&notices_text, &cargo_lock)?;
+    let problems = notices::lock_sync_problems(&notices_text, |lock| read(&join(root, lock)))?;
     ensure(problems.is_empty(), || problems.join("\n"))
 }
 
@@ -858,6 +858,7 @@ mod tests {
         let mut files: Vec<String> = [
             "Cargo.toml",
             "Cargo.lock",
+            "crates/hm-ui/Cargo.lock",
             "LICENSE",
             "NOTICE",
             notices::THIRD_PARTY_NOTICES,
@@ -914,6 +915,20 @@ mod tests {
         assert_eq!(run(&root), Ok(()));
         let err = |root: &str| verify(root).unwrap_err().to_string();
         let path = |rel: &str| PathBuf::from(join(&root, rel));
+
+        // hm-ui 的锁文件多了外部包、声明没重新生成：许可与声明一节报不同步
+        let ui_lock = fs::read_to_string(path("crates/hm-ui/Cargo.lock")).unwrap();
+        let bumped = format!(
+            "{ui_lock}\n[[package]]\nname = \"x\"\nversion = \"1.0.0\"\n\
+             source = \"registry+https://github.com/rust-lang/crates.io-index\"\n"
+        );
+        put(&root, "crates/hm-ui/Cargo.lock", bumped.as_bytes());
+        let msg = err(&root);
+        assert!(
+            msg.contains("THIRD-PARTY-NOTICES.txt 与当前 crates/hm-ui/Cargo.lock 不同步"),
+            "{msg}"
+        );
+        put(&root, "crates/hm-ui/Cargo.lock", ui_lock.as_bytes());
 
         let index = fs::read_to_string(path("crates/hm-ui/dist/index.html")).unwrap();
         let inline = index.replace("</head>", "<script>alert(1)</script></head>");
