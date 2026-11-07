@@ -363,15 +363,6 @@ pub(super) fn save_current_err_key(error: Option<&str>) -> &'static str {
     }
 }
 
-/// 「使用」（导入为当前卡组）失败：引擎未装上 `unavailable` 单独说（IR-E-15，TS `deckImportErrText`）。
-pub(super) fn import_err_key(error: Option<&str>) -> &'static str {
-    if error == Some("unavailable") {
-        "deck.import.unavailable"
-    } else {
-        "deck.import.err"
-    }
-}
-
 /* ───────────────────────── 环境卡组（WP-4E / PR-09） ───────────────────────── */
 
 /// 环境卡组的格式（`standard` / `wild`）。
@@ -988,11 +979,6 @@ mod tests {
         assert_eq!(add_err_key(Some("limit")), "decklib.err");
         assert_eq!(save_current_err_key(Some("nodeck")), "decklib.err.nodeck");
         assert_eq!(save_current_err_key(None), "decklib.err");
-        assert_eq!(
-            import_err_key(Some("unavailable")),
-            "deck.import.unavailable"
-        );
-        assert_eq!(import_err_key(Some("x")), "deck.import.err");
     }
 
     #[test]

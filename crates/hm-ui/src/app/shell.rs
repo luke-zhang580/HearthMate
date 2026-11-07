@@ -214,8 +214,9 @@ fn save_failed(dict: &I18n) -> String {
 fn write_setting(tr: Tr, key: &str, value: serde_json::Value) {
     let mut patch = serde_json::Map::new();
     patch.insert(key.to_owned(), value);
+    let patch = serde_json::Value::Object(patch);
     leptos::task::spawn_local(async move {
-        if !crate::pages::send_settings(patch)
+        if !crate::pages::send_settings(&patch)
             .await
             .is_some_and(|r| r.ok)
         {

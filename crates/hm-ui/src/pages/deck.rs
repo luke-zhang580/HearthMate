@@ -824,14 +824,13 @@ impl ImportForm {
     }
 }
 
-/// 导入为当前卡组（卡组页导入框与壳的剪贴板横幅共用，IR2-G-08 同一套反馈）：成败都写卡组页 `#import-msg` 的页外底账
-/// （[`show_import_msg`]）并 toast；失败返回原因文案（宿主原因码按 [`import_err_text`] 分），桥失败先落宿主日志。
-pub(crate) async fn import_as_current(tr: Tr, text: String) -> Result<(), String> {
+/// 导入为当前卡组（卡组页导入框、壳的剪贴板横幅与卡组库「使用」共用，同一套反馈）：成败都 toast（成功文案
+/// 与卡组库「使用」同一个键），失败返回原因文案（宿主原因码按 [`import_err_text`] 分），桥失败先落宿主日志。行内提示
+/// 由调用方写：卡组页与剪贴板横幅走 [`import_as_current`]，卡组库写自己的 `#decklib-msg`。
+pub(crate) async fn import_deck(tr: Tr, text: String) -> Result<(), String> {
     let res: Result<IpcResult, _> = bridge::cmd("import-deck", &TextArgs { text }).await;
     let failure = match res {
         Ok(r) if r.ok => {
-            show_import_msg(true, tr.t("deck.import.ok")());
-            // 成功文案与卡组库「使用」同一个键（IR2-G-08）
             toast(ToastKind::Ok, tr.t("decklib.used")());
             return Ok(());
         }
@@ -841,9 +840,18 @@ pub(crate) async fn import_as_current(tr: Tr, text: String) -> Result<(), String
             tr.t("deck.import.err")()
         }
     };
-    show_import_msg(false, failure.clone());
     toast(ToastKind::Err, failure.clone());
     Err(failure)
+}
+
+/// 卡组页导入框与壳的剪贴板横幅：[`import_deck`]，成败再写卡组页 `#import-msg` 的页外底账（[`show_import_msg`]）。
+pub(crate) async fn import_as_current(tr: Tr, text: String) -> Result<(), String> {
+    let res = import_deck(tr, text).await;
+    match &res {
+        Ok(()) => show_import_msg(true, tr.t("deck.import.ok")()),
+        Err(failure) => show_import_msg(false, failure.clone()),
+    }
+    res
 }
 
 /// 「导入」我方卡组（`#btn-import`）。结果写页外底账（[`show_import_msg`]），不写页面的 `form.msg` 句柄：回包在切页后

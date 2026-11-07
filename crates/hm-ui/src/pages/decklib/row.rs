@@ -16,11 +16,11 @@ use leptos::task::spawn_local;
 
 use super::dom;
 use super::model::{
-    analysis_key, import_err_key, klass_attr, name_tip, rarity_sub, record_model, rune_chips,
-    stats_key, type_breakdown, DeckRow, DraftField, EditDraft, PanelState, RecordBody, RecordModel,
+    analysis_key, klass_attr, name_tip, rarity_sub, record_model, rune_chips, stats_key,
+    type_breakdown, DeckRow, DraftField, EditDraft, PanelState, RecordBody, RecordModel,
 };
 use super::{
-    bump, fail, reload, retry_stats, set_msg, with_lib, with_lib_mut, Env, IdArgs, TextArgs, Tick,
+    bump, fail, reload, retry_stats, set_msg, with_lib, with_lib_mut, Env, IdArgs, Tick,
     UpdateArgs, UpdatePatch, UpdatePayload,
 };
 use crate::app::MainDeckAnalysis as DeckAnalysis;
@@ -34,21 +34,13 @@ use crate::pages::{
 
 /* ───────────────────────── 行上动作 ───────────────────────── */
 
-/// 「使用」：导入为当前卡组（三个「导入为当前卡组」入口同一套反馈，IR2-G-08）。
+/// 「使用」：导入为当前卡组（三个「导入为当前卡组」入口同一套反馈，toast 与原因文案见
+/// [`crate::pages::deck::import_deck`]），结果写本页 `#decklib-msg`。
 fn use_deck(tr: Tr, code: String) {
     spawn_local(async move {
-        let res: Result<IpcResult, _> = bridge::cmd("import_deck", &TextArgs { text: code }).await;
-        match res {
-            Ok(r) if r.ok => {
-                let text = tr.get("decklib.used");
-                set_msg(true, text.clone());
-                toast(ToastKind::Ok, text);
-            }
-            Ok(r) => fail(tr.get(import_err_key(r.error.as_deref()))),
-            Err(err) => {
-                bridge::report_error("import-deck", &err);
-                fail(tr.get("deck.import.err"));
-            }
+        match crate::pages::deck::import_deck(tr, code).await {
+            Ok(()) => set_msg(true, tr.get("decklib.used")),
+            Err(failure) => set_msg(false, failure),
         }
     });
 }

@@ -46,7 +46,6 @@ impl Env {
 }
 
 /// 修复动作用到的宿主命令（[`dispatch`] 的单测按这几个名字锁「kind → 命令」）。
-const SET_SETTING: &str = "set-setting";
 const SET_UI_MODE: &str = "set-ui-mode";
 const PICK_HS_DIR: &str = "pick-hs-install-dir";
 const RECHECK_LOG_CONFIG: &str = "recheck-log-config";
@@ -123,15 +122,13 @@ pub(crate) fn report_refused(name: &str, code: Option<&str>) {
     );
 }
 
-/// 写一组设置（TS `writeSetting`）：失败给 err toast；返回是否写成。
+/// 写一组设置（TS `writeSetting`，[`crate::pages::send_settings`]，日志由它落）：失败给 err toast；返回是否写成。
 pub(crate) async fn write_setting(tr: Tr, patch: Value) -> bool {
-    let reply = bridge::call(SET_SETTING, json!({ "patch": patch }))
+    if crate::pages::send_settings(&patch)
         .await
-        .and_then(|v| bridge::decode_reply_with(SET_SETTING, &v, crate::tree_de::ipc_applied));
-    match reply {
-        Ok(reply) if reply.ok => return true,
-        Ok(reply) => report_refused(SET_SETTING, reply.error.as_deref()),
-        Err(err) => bridge::report_error(SET_SETTING, &err),
+        .is_some_and(|r| r.ok)
+    {
+        return true;
     }
     toast(ToastKind::Err, save_failed(tr));
     false
@@ -623,7 +620,7 @@ mod tests {
         match d {
             Dispatch::Write(patches) => patches
                 .first()
-                .map(|p| (SET_SETTING, json!({ "patch": p }))),
+                .map(|p| ("set-setting", json!({ "patch": p }))),
             Dispatch::OpenDir(dir) => Some((dir.name, dir.args.clone())),
             Dispatch::RepickHsPath => Some((PICK_HS_DIR, Value::Null)),
             Dispatch::Recheck | Dispatch::CopyLogConfig => Some((RECHECK_LOG_CONFIG, Value::Null)),

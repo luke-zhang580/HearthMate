@@ -44,14 +44,16 @@ use crate::i18n::Tr;
 #[derive(Debug, Serialize)]
 pub(crate) struct NoArgs {}
 
-/// 发一组设置（各页共用）：补丁只有 `lang` 一个键时走 `set-lang`，其余走 `set-setting { patch }`；失败信封与桥失败都先
-/// 落宿主日志。桥失败或回包解不开时为 `None`。
-pub(crate) async fn send_settings(
-    patch: serde_json::Map<String, serde_json::Value>,
-) -> Option<IpcApplied> {
-    let (name, args) = match patch.get("lang") {
-        Some(lang) if patch.len() == 1 => ("set-lang", serde_json::json!({ "lang": lang })),
-        _ => ("set-setting", serde_json::json!({ "patch": patch })),
+/// 发一组设置（各页共用，`patch` 是设置键 → 值的对象）：补丁只有 `lang` 一个键时走 `set-lang`，其余走
+/// `set-setting { patch }`；失败信封与桥失败都先落宿主日志。桥失败或回包解不开时为 `None`。
+pub(crate) async fn send_settings(patch: &serde_json::Value) -> Option<IpcApplied> {
+    let lang = patch
+        .as_object()
+        .filter(|p| p.len() == 1)
+        .and_then(|p| p.get("lang"));
+    let (name, args) = match lang {
+        Some(lang) => ("set-lang", serde_json::json!({ "lang": lang })),
+        None => ("set-setting", serde_json::json!({ "patch": patch })),
     };
     match crate::bridge::cmd_with(name, &args, crate::tree_de::ipc_applied).await {
         Ok(reply) => {

@@ -193,11 +193,6 @@ fn fail(text: String) {
 /* ───────────────────────── IPC 入参（形状同 TS `IPC_ARG_NAMES`） ───────────────────────── */
 
 #[derive(Debug, Serialize)]
-struct TextArgs {
-    text: String,
-}
-
-#[derive(Debug, Serialize)]
 struct IdArgs {
     id: String,
 }

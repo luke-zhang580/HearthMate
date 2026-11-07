@@ -216,11 +216,10 @@ fn reset(ses: Session) {
 /// 去重（引导已完成 / 已发出未回流不再写）在 [`plan`]。进度记录失败不打扰用户：清掉 `marked`，下次满足条件再写。
 fn mark_preview(t: &Track, ses: Session) {
     ses.marked.set(true);
-    let mut patch = serde_json::Map::new();
-    patch.insert("onboardingStep".to_owned(), json!(t.preview_step_value));
+    let patch = json!({ "onboardingStep": t.preview_step_value });
     spawn_local(async move {
         // 失败不打扰用户，日志由 send_settings 落（NEW-hmui-b2-01）
-        if !send_settings(patch).await.is_some_and(|r| r.ok) {
+        if !send_settings(&patch).await.is_some_and(|r| r.ok) {
             ses.marked.set(false);
         }
     });

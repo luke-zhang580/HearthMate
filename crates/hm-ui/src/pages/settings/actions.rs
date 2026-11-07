@@ -34,8 +34,6 @@ use crate::i18n::{I18n, Tr};
 use crate::pages::counter_pending;
 use crate::pages::status_page::{report_refused, set_ui_mode};
 
-const SET_SETTING: &str = "set-setting";
-const SET_LANG: &str = "set-lang";
 const RESTORE_PREV: &str = "restore-prev-settings";
 const CLEAR_MATCHES: &str = "clear-matches";
 const RESTORE_DATA: &str = "restore-data";
@@ -289,27 +287,7 @@ async fn perform_write(
     seqs: Vec<(String, u32)>,
     quiet: bool,
 ) -> WriteOutcome {
-    let lang = patch.len() == 1 && patch.contains_key("lang");
-    let (name, args) = if lang {
-        (SET_LANG, json!({ "lang": patch.get("lang") }))
-    } else {
-        (SET_SETTING, json!({ "patch": patch }))
-    };
-    let reply = match bridge::call(name, args)
-        .await
-        .and_then(|v| bridge::decode_reply_with(name, &v, crate::tree_de::ipc_applied))
-    {
-        Ok(reply) => {
-            if !reply.ok {
-                report_refused(name, reply.error.as_deref());
-            }
-            Some(reply)
-        }
-        Err(err) => {
-            bridge::report_error(name, &err);
-            None
-        }
-    };
+    let reply = crate::pages::send_settings(&Value::Object(patch.clone())).await;
     settle(env, &patch, seqs, reply, quiet)
 }
 
@@ -904,21 +882,10 @@ fn set_validity(el: &web_sys::Element, text: &str) {
 async fn save_secret(tr: Tr, input: web_sys::Element, key: String) {
     let value = value_of(&input);
     set_validity(&input, "");
-    let args = json!({ "patch": one(&key, Value::String(value)) });
-    let ok = match bridge::call(SET_SETTING, args)
+    let patch = Value::Object(one(&key, Value::String(value)));
+    let ok = crate::pages::send_settings(&patch)
         .await
-        .and_then(|v| bridge::decode_reply_with(SET_SETTING, &v, crate::tree_de::ipc_applied))
-    {
-        Ok(reply) if reply.ok => true,
-        Ok(reply) => {
-            report_refused(SET_SETTING, reply.error.as_deref());
-            false
-        }
-        Err(err) => {
-            bridge::report_error(SET_SETTING, &err);
-            false
-        }
-    };
+        .is_some_and(|r| r.ok);
     if ok {
         if let Some(el) = input.dyn_ref::<web_sys::HtmlInputElement>() {
             el.set_value(SECRET_PLACEHOLDER);
@@ -1057,20 +1024,13 @@ async fn reset_overlay(tr: Tr) {
     if !feedback::confirm(confirm_spec(tr, "resetLayout", false)).await {
         return;
     }
-    let args = json!({ "patch": layout_reset_patch() });
-    match bridge::call(SET_SETTING, args)
+    if crate::pages::send_settings(&layout_reset_patch())
         .await
-        .and_then(|v| bridge::decode_reply_with(SET_SETTING, &v, crate::tree_de::ipc_applied))
+        .is_some_and(|r| r.ok)
     {
-        Ok(reply) if reply.ok => toast_saved(tr),
-        Ok(reply) => {
-            report_refused(SET_SETTING, reply.error.as_deref());
-            toast_save_failed(tr);
-        }
-        Err(err) => {
-            bridge::report_error(SET_SETTING, &err);
-            toast_save_failed(tr);
-        }
+        toast_saved(tr);
+    } else {
+        toast_save_failed(tr);
     }
 }
 
