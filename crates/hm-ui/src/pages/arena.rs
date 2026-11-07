@@ -19,8 +19,9 @@ use std::time::Duration;
 
 use hm_contract::ipc::{ArenaRecordTone, ArenaRefCard, ArenaRunSideboardRow};
 use hm_contract::types::{
-    ArenaMode, ArenaOfferCard, ArenaOfferVM, ArenaRedraftCardVM, ArenaRedraftVM, ArenaSeasonVM,
-    ArenaStatContext, ArenaStatsMode, ArenaWrKind, CloudArenaClassRow, CloudArenaClassesVM, WrTone,
+    ArenaMode, ArenaOfferCard, ArenaOfferVM, ArenaRedraftCardVM, ArenaRedraftVM, ArenaSeasonModeVM,
+    ArenaSeasonVM, ArenaStatContext, ArenaStatsMode, ArenaWrKind, CloudArenaClassRow,
+    CloudArenaClassesVM, WrTone,
 };
 use leptos::prelude::*;
 use leptos::task::spawn_local;
@@ -1078,67 +1079,45 @@ fn sideboard_sections(
 
 /* ───────────────────────── 纯函数：右栏 ───────────────────────── */
 
-/// 赛季摘要（§5.6，D-15）：普通 / 地下分列各一行四格；旧宿主没给分列时退回合并的一行。
-#[derive(Clone, Debug, PartialEq)]
-enum SeasonBlocks {
-    Single(Vec<MetricModel>),
-    Modes(Vec<(String, Vec<MetricModel>)>),
-}
-
-/// 一行四格 `.metric.mini`：本季场次 / W-L / 场均胜 / 高胜（普通 = 满 5 胜，地下 = 10+）。
-struct SeasonLine {
-    games: i64,
-    wins: i64,
-    losses: i64,
-    avg_wins: Option<f64>,
-    avg_score: Option<f64>,
-    high_wins: i64,
-    /// `Some(true)` 普通赛制（高胜写「满胜」）；`Some(false)` 地下；`None` 合并行
-    normal: Option<bool>,
-}
-
-fn season_metrics(tr: Tr, line: &SeasonLine) -> Vec<MetricModel> {
-    let games = line.games.to_string();
-    let perfect = line.normal == Some(true);
-    let high = line.high_wins.to_string();
+/// 一行四格 `.metric.mini`：本季场次 / W-L / 场均胜 / 高胜（`normal` 普通赛制 = 满 5 胜，否则地下 = 10+）。
+fn season_metrics(tr: Tr, part: &ArenaSeasonModeVM, normal: bool) -> Vec<MetricModel> {
+    let games = part.games.to_string();
+    let high = part.high_wins.to_string();
     vec![
         MetricModel {
             label: tr.t("arena.seasonGamesLabel")(),
             value: games,
             sub: None,
-            tip: Some(tr.fmt_plural("arena.seasonGames", line.games, &[])),
+            tip: Some(tr.fmt_plural("arena.seasonGames", part.games, &[])),
         },
         MetricModel {
             label: tr.t("nav.matches")(),
-            value: record_text(tr, line.wins, line.losses),
+            value: record_text(tr, part.wins, part.losses),
             sub: None,
             tip: None,
         },
         MetricModel {
             label: tr.t("arena.seasonAvgWinsLabel")(),
-            value: line.avg_wins.map(js_num).unwrap_or_default(),
-            sub: line.avg_score.map(|s| {
-                let n = js_num(s);
-                tr.fmt("arena.seasonAvgScore", &[("n", n.as_str())])
-            }),
-            tip: line
+            value: part.avg_wins.map(js_num).unwrap_or_default(),
+            sub: None,
+            tip: part
                 .avg_wins
                 .map(|a| fmt_plural_num(tr, "arena.seasonAvgWins", a, &[])),
         },
         MetricModel {
-            label: if perfect {
+            label: if normal {
                 tr.t("arena.seasonPerfectLabel")()
             } else {
                 tr.t("arena.seasonHighWinsLabel")()
             },
-            value: if line.high_wins != 0 {
+            value: if part.high_wins != 0 {
                 high.clone()
             } else {
                 String::new()
             },
             sub: None,
-            tip: (line.high_wins != 0).then(|| {
-                let key = if perfect {
+            tip: (part.high_wins != 0).then(|| {
+                let key = if normal {
                     "arena.seasonPerfect"
                 } else {
                     "arena.seasonHighWins"
@@ -1149,8 +1128,9 @@ fn season_metrics(tr: Tr, line: &SeasonLine) -> Vec<MetricModel> {
     ]
 }
 
-fn season_blocks(tr: Tr, season: &ArenaSeasonVM) -> SeasonBlocks {
-    let modes: Vec<(String, SeasonLine)> = [
+/// 赛季摘要：普通 / 地下分列各一行（标题, 四格），本季没打过的赛制不出行。
+fn season_blocks(tr: Tr, season: &ArenaSeasonVM) -> Vec<(String, Vec<MetricModel>)> {
+    [
         (
             season.normal.as_ref(),
             tr.t("arena.seasonMode.normal")(),
@@ -1165,40 +1145,9 @@ fn season_blocks(tr: Tr, season: &ArenaSeasonVM) -> SeasonBlocks {
     .into_iter()
     .filter_map(|(part, head, normal)| {
         let part = part.filter(|p| p.games != 0)?;
-        Some((
-            head,
-            SeasonLine {
-                games: part.games,
-                wins: part.wins,
-                losses: part.losses,
-                avg_wins: part.avg_wins,
-                avg_score: None,
-                high_wins: part.high_wins,
-                normal: Some(normal),
-            },
-        ))
+        Some((head, season_metrics(tr, part, normal)))
     })
-    .collect();
-    if modes.is_empty() {
-        return SeasonBlocks::Single(season_metrics(
-            tr,
-            &SeasonLine {
-                games: season.games,
-                wins: season.wins,
-                losses: season.losses,
-                avg_wins: season.avg_wins,
-                avg_score: season.avg_score,
-                high_wins: season.high_wins,
-                normal: None,
-            },
-        ));
-    }
-    SeasonBlocks::Modes(
-        modes
-            .into_iter()
-            .map(|(head, line)| (head, season_metrics(tr, &line)))
-            .collect(),
-    )
+    .collect()
 }
 
 /// 职业梯队一行（§5.6）：名次 + 20px 职业 tile + 职业名 + 胜率（色阶 + 形状）+ 细条。
@@ -1240,7 +1189,7 @@ fn ladder_rows(tr: Tr, rows: &[CloudArenaClassRow]) -> Vec<LadderRow> {
         .collect()
 }
 
-/// 「高胜场次」列表：入选与次序都读宿主 `highWinRank`（门槛同 `hs.arenaSeason.highWins`，胜场降序、同胜场
+/// 「高胜场次」列表：入选与次序都读宿主 `highWinRank`（门槛同赛季摘要分列的 `highWins`，胜场降序、同胜场
 /// 套分降序由宿主排好）；每行「时间 · 英雄 · 战绩 · 套分」。返回 (轮次 id, 文案)。
 fn high_win_rows(
     tr: Tr,
@@ -1961,31 +1910,27 @@ fn RunCard(env: Env, frame: Memo<ArenaFrame>, lang: Memo<String>, id: String) ->
 
 /* ───────────────────────── 视图：右栏 ───────────────────────── */
 
-fn season_view(tr: Tr, season: &ArenaSeasonVM) -> AnyView {
-    let row = |metrics: Vec<MetricModel>| {
-        let metrics = metrics
-            .into_iter()
-            .map(metric)
-            .map(IntoAny::into_any)
-            .collect_view();
-        view! { <div class="arena-season metric-row">{metrics}</div> }
-    };
-    match season_blocks(tr, season) {
-        SeasonBlocks::Single(metrics) => row(metrics).into_any(),
-        SeasonBlocks::Modes(parts) => {
-            let parts = parts
+fn season_view(tr: Tr, season: &ArenaSeasonVM) -> Option<AnyView> {
+    let parts = season_blocks(tr, season);
+    if parts.is_empty() {
+        return None;
+    }
+    let parts = parts
+        .into_iter()
+        .map(|(head, metrics)| {
+            let metrics = metrics
                 .into_iter()
-                .map(|(head, metrics)| {
-                    view! {
-                        <div class="arena-season-mode t-3">{head}</div>
-                        {row(metrics)}
-                    }
-                })
+                .map(metric)
                 .map(IntoAny::into_any)
                 .collect_view();
-            view! { <div class="arena-season-modes">{parts}</div> }.into_any()
-        }
-    }
+            view! {
+                <div class="arena-season-mode t-3">{head}</div>
+                <div class="arena-season metric-row">{metrics}</div>
+            }
+        })
+        .map(IntoAny::into_any)
+        .collect_view();
+    Some(view! { <div class="arena-season-modes">{parts}</div> }.into_any())
 }
 
 fn ladder_row_view(row: LadderRow) -> impl IntoView {
@@ -2198,10 +2143,7 @@ pub fn ArenaPage() -> impl IntoView {
         if !st.loaded.get() {
             return None;
         }
-        season_data
-            .get()
-            .filter(|s| s.games > 0)
-            .map(|s| season_view(tr, &s))
+        season_data.with(|data| data.as_ref().and_then(|s| season_view(tr, s)))
     };
     let ladder = move || {
         if !st.loaded.get() {
@@ -2309,7 +2251,7 @@ pub fn ArenaPage() -> impl IntoView {
 mod tests {
     use std::collections::HashMap;
 
-    use hm_contract::types::{ArenaSeasonModeVM, ArenaStatContext};
+    use hm_contract::types::ArenaStatContext;
     use serde_json::json;
 
     use super::*;
@@ -2923,10 +2865,8 @@ mod tests {
             }),
             ..ArenaSeasonVM::default()
         };
-        let SeasonBlocks::Modes(parts) = season_blocks(tr, &season) else {
-            panic!("两种赛制各一行");
-        };
-        assert_eq!(parts.len(), 2);
+        let parts = season_blocks(tr, &season);
+        assert_eq!(parts.len(), 2, "两种赛制各一行");
         assert_eq!(parts[0].0, "arena.seasonMode.normal");
         assert_eq!(parts[1].0, "arena.seasonMode.underground");
         assert_eq!(parts[0].1[3].label, "arena.seasonPerfectLabel");
@@ -2934,17 +2874,42 @@ mod tests {
         assert_eq!(parts[0].1[2].value, "2.7");
         assert_eq!(parts[1].1[2].value, "6");
         assert_eq!(parts[0].1[1].label, "nav.matches");
-        let merged = ArenaSeasonVM {
+        let no_modes = ArenaSeasonVM {
             normal: None,
             underground: None,
-            high_wins: 0,
             ..season
         };
-        let SeasonBlocks::Single(metrics) = season_blocks(tr, &merged) else {
-            panic!("旧宿主没给分列时退回合并的一行");
+        assert!(
+            season_blocks(tr, &no_modes).is_empty(),
+            "没有分列时不拿季级合计拼一行"
+        );
+    }
+
+    /// 本季只打过一种赛制时只出那一行；一轮都没打时一行不出，右栏不放赛季块（同职业梯队、高胜场次）。
+    #[test]
+    fn season_skips_modes_without_runs() {
+        let tr = tr_with(&[]);
+        let season = ArenaSeasonVM {
+            games: 2,
+            wins: 9,
+            losses: 6,
+            underground: Some(ArenaSeasonModeVM {
+                games: 2,
+                wins: 9,
+                losses: 6,
+                avg_wins: None,
+                high_wins: 0,
+            }),
+            ..ArenaSeasonVM::default()
         };
-        assert_eq!(metrics[3].value, "", "0 高胜写「—」");
-        assert_eq!(metrics[3].tip, None);
+        let parts = season_blocks(tr, &season);
+        assert_eq!(parts.len(), 1);
+        assert_eq!(parts[0].0, "arena.seasonMode.underground");
+        assert_eq!(parts[0].1[0].value, "2");
+        assert_eq!(parts[0].1[2].value, "", "还没有结束的轮次：场均胜写「—」");
+        assert_eq!(parts[0].1[3].value, "", "0 高胜写「—」");
+        assert_eq!(parts[0].1[3].tip, None);
+        assert!(season_blocks(tr, &ArenaSeasonVM::default()).is_empty());
     }
 
     #[test]

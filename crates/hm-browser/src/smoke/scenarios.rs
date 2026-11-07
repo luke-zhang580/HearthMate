@@ -168,6 +168,20 @@ fn healthy_hs(base: &J, now: i64, overrides: J) -> J {
             "avgScore" => 56.3,
             "highWins" => 9,
             "startTs" => now - 19 * DAY,
+            "normal" => jobj! {
+                "games" => 20,
+                "wins" => 12,
+                "losses" => 8,
+                "avgWins" => 3.0,
+                "highWins" => 1,
+            },
+            "underground" => jobj! {
+                "games" => 14,
+                "wins" => 9,
+                "losses" => 5,
+                "avgWins" => 4.5,
+                "highWins" => 1,
+            },
         },
     }
     .spread(overrides)

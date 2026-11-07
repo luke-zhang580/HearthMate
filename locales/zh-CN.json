@@ -302,7 +302,6 @@
   "arena.seasonGames": "本季 {n} 轮",
   "arena.seasonGames.one": "本季 {n} 场",
   "arena.seasonAvgWins": "场均 {n} 胜",
-  "arena.seasonAvgScore": "套分 {n}",
   "arena.seasonHighWins": "10+ 胜 {n} 套",
   "arena.seasonPerfect": "满 5 胜 {n} 套",
   "arena.classLadder": "职业梯队",

@@ -302,7 +302,6 @@
   "arena.seasonGames": "Season {n} runs",
   "arena.seasonGames.one": "Season {n} run",
   "arena.seasonAvgWins": "Avg {n} wins",
-  "arena.seasonAvgScore": "Deck {n}",
   "arena.seasonHighWins": "10+ wins: {n}",
   "arena.seasonPerfect": "5-win runs: {n}",
   "arena.classLadder": "Class ladder",
