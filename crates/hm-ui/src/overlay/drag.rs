@@ -5,7 +5,8 @@
 //!
 //! - **面板**（[`super::layout::bind_panel`] 登记）：标题栏（`.panel-header`，没有就整块）拖动位置、直属
 //!   `.resize-grip` 拉伸尺寸。拖动 / 拉伸中位置与尺寸归指针管（UI-04），落位引擎整帧不碰这块节点。
-//! - **舞台与遮罩**（[`bind_stage_drag`]）：留牌 / 三选一 / 手牌标记三枚专属拖柄（相对居中缺省记 `center` 锚点），
+//! - **舞台与遮罩**（[`bind_stage_drag`]）：留牌 / 三选一 / 手牌标记三枚专属拖柄（相对居中缺省记 `center` 锚点；
+//!   三选一的拖柄另认双击复位，[`on_arena_dblclick`]），
 //!   主播遮罩两片（整块即拖柄，比例键存 0–1 屏幕比例，TS `RATIO_POS_KEYS`）。舞台 / 遮罩的落位由调用方按几何写，
 //!   调用方在自己的落位里先问 [`pointer_held`]（拖动中不写）、再过 [`resolve_pending_ratio`]（比例键；松手到回显之间
 //!   用提交值，不闪回）。像素键的舞台（留牌 / 手牌标记 / 三选一等）与落位引擎一样走
@@ -47,6 +48,8 @@ const RESIZE_MIN_H: f64 = 160.0;
 const RESIZE_H_TOUCH_PX: f64 = 3.0;
 /// 比例坐标落盘后的浮点抖动容差（TS `samePoint`）。
 const SAME_POINT_EPS: f64 = 1e-6;
+/// 越过门槛的拖动松手后这么久之内的双击不复位（缺陷 #12）：两次点击之间有位移时浏览器仍会派发 `dblclick`。
+const RESET_AFTER_DRAG_MS: f64 = 500.0;
 
 /* ───────────────────────── 对外接口 ───────────────────────── */
 
@@ -55,7 +58,7 @@ const SAME_POINT_EPS: f64 = 1e-6;
 pub(crate) enum StageKey {
     /// 留牌贴牌舞台 `#mulligan-stage`（拖柄 `#mulligan-handle`）→ `overlayPosMulligan`
     Mulligan,
-    /// 竞技场三选一舞台 `#arena-draft-stage`（拖柄 `#arena-draft-handle`）→ `overlayPosArena`
+    /// 竞技场三选一舞台 `#arena-draft-stage`（拖柄 `#arena-draft-handle`，双击复位）→ `overlayPosArena`
     Arena,
     /// 对手手牌标记层 `#opp-hand-markers`（拖柄 `#opp-hand-markers-handle`）→ `overlayPosOppHandMarkers`
     OppHandMarkers,
@@ -250,6 +253,8 @@ struct DragState {
     stages: [Option<StageSlot>; STAGE_COUNT],
     /// 待回显超时定时器已挂
     expiry_armed: bool,
+    /// 最近一次越过门槛的拖动松手时刻（`Date.now()`；还没拖过 = 0）
+    dragged_at: f64,
 }
 
 thread_local! {
@@ -398,6 +403,11 @@ fn past_threshold(start: (f64, f64), now: (f64, f64)) -> bool {
     (now.0 - start.0).abs() >= DRAG_THRESHOLD_PX || (now.1 - start.1).abs() >= DRAG_THRESHOLD_PX
 }
 
+/// 拖柄双击该不该复位：越过门槛的拖动刚松手 [`RESET_AFTER_DRAG_MS`] 内的双击是拖动的尾巴。
+fn reset_due(dragged_at: f64, now: f64) -> bool {
+    now - dragged_at >= RESET_AFTER_DRAG_MS
+}
+
 /// 遮罩提交的屏幕比例（TS `Math.max(0, Math.min(1, offset / Math.max(1, inner)))`）。
 fn ratio_of(offset: f64, inner: f64) -> f64 {
     (offset / inner.max(1.0)).clamp(0.0, 1.0)
@@ -435,6 +445,18 @@ fn patch_insert(patch: &mut Map<String, Value>, key: &str, value: &impl Serializ
         }
         Err(err) => leptos::logging::warn!("[hm-ui] 悬浮层位置序列化失败（{key}）：{err}"),
     }
+}
+
+/// 双击复位写的补丁：与「复位悬浮层布局」同一个哨兵（两轴 −1、不带锚点，宿主净化成整数；落位回缺省居中）。
+fn reset_patch(key: &str) -> Map<String, Value> {
+    let mut patch = Map::new();
+    let sentinel = OverlayPixelPos {
+        x: -1.0,
+        y: -1.0,
+        anchor: None,
+    };
+    patch_insert(&mut patch, key, &sentinel);
+    patch
 }
 
 fn send_patch(patch: Map<String, Value>) {
@@ -522,6 +544,9 @@ fn attach_stage(key: StageKey, el: HtmlElement, handle: HtmlElement) {
     });
     add_listener(&handle, "pointerdown", &cb);
     cb.forget();
+    if key == StageKey::Arena {
+        listen(&handle, "dblclick", on_arena_dblclick);
+    }
 }
 
 fn detach_stage(key: StageKey) {
@@ -595,6 +620,28 @@ fn on_stage_pointerdown(key: StageKey, stage: &HtmlElement, handle: &HtmlElement
     ev.prevent_default();
     let capture: &Element = handle.as_ref();
     start_drag(Target::Stage(key), stage, capture.clone(), pe);
+}
+
+/// 竞技场舞台拖柄双击（缺陷 #12）：舞台回默认位置。双击前的两次单击位移不到门槛、什么都不写（IR2-F-14），
+/// 整个双击只发这一个补丁；拖动刚松手的双击不算（[`reset_due`]）。舞台与独立选秀面板共用 `overlayPosArena`，
+/// 面板也一起回默认位置。写回失败不提示，舞台留在设置值的位置（同拖动拒写）。
+fn on_arena_dblclick(_ev: &Event) {
+    if layout::locked_now() {
+        return;
+    }
+    let setting = Target::Stage(StageKey::Arena).setting_key();
+    let now = js_sys::Date::now();
+    let due = DRAG.with_borrow_mut(|d| {
+        if !reset_due(d.dragged_at, now) {
+            return false;
+        }
+        // 同键还压着的拖动落点作废：`send_patch` 会把它挂到这次请求上，回包后它要压满回显上限才让位
+        d.pending_pos.retain(|p| p.key != setting);
+        true
+    });
+    if due {
+        send_patch(reset_patch(setting));
+    }
 }
 
 /// 以指针捕获开始拖拽（TS `startDrag`）：指针移出窗口仍持续收到 move / up，不会卡在拖拽态。
@@ -832,6 +879,7 @@ fn commit_drag() {
     }
     let (vw, vh) = layout::inner_size();
     let now = js_sys::Date::now();
+    DRAG.with_borrow_mut(|d| d.dragged_at = now);
     let key = op.target.setting_key();
     let node: &Element = op.el.as_ref();
     let mut patch = Map::new();
@@ -923,6 +971,26 @@ mod tests {
         assert!(past_threshold((1700.0, 122.0), (1690.0, 122.0)));
         assert!(past_threshold((0.0, 0.0), (0.0, -3.0)));
         assert!(!past_threshold((0.0, 0.0), (2.9, 2.9)));
+    }
+
+    /// 缺陷 #12：双击复位只写 `overlayPosArena` 一个键，两轴 −1 哨兵、不带锚点（同「复位悬浮层布局」）。
+    #[test]
+    fn arena_dblclick_patch_is_the_layout_reset_sentinel() {
+        let patch = reset_patch(Target::Stage(StageKey::Arena).setting_key());
+        assert_eq!(
+            Value::Object(patch),
+            serde_json::json!({ "overlayPosArena": { "x": -1.0, "y": -1.0 } })
+        );
+    }
+
+    /// 拖动刚松手的双击不复位；双击时有位移也一样（第二下越过门槛 = 一次拖动，松手即记时刻）。
+    #[test]
+    fn dblclick_right_after_a_drag_does_not_reset() {
+        let dropped = 1_700_000_000_000.0;
+        assert!(!reset_due(dropped, dropped));
+        assert!(!reset_due(dropped, dropped + RESET_AFTER_DRAG_MS - 1.0));
+        assert!(reset_due(dropped, dropped + RESET_AFTER_DRAG_MS));
+        assert!(reset_due(0.0, dropped), "还没拖过");
     }
 
     #[test]

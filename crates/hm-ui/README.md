@@ -311,6 +311,6 @@ w4-d2 的 `--ovl-vm` 夹具导出），否则面板整面空白。
   调用图合起来算）；`clippy -D warnings` 下没人调用的公开函数会报错。各包只导出
   确有调用方的接口（w1-shell 的 `feedback::confirm`、`use_app` 等由 w1-pages / w1-cards 调用，单独编本包会报未使用）。
 - **状态流传输**：`bridge::subscribe_frames` 先走 w0-channel 的每窗 Channel（`subscribe-state-stream`，1 字节标签 + JSON
-  原始字节，wasm 内 `serde_json::from_slice`），没有 `core.Channel`（D2 / cascade 替身）或订阅失败时回落三个事件（JS 对象
-  先 `JSON.stringify`）。依赖 w0-channel 追加到 `hm-contract` 的帧格式段，合并时须先合 w0-channel。主窗每帧还要把合好的
-  JSON 反序列化进完整的 `AppState`。
+  原始字节，wasm 内 `serde_json::from_slice`），没有 `core.Channel`（冒烟替身默认给，场景设 `noChannel: true` 时不给）或
+  订阅失败时回落三个事件（JS 对象先 `JSON.stringify`）。依赖 w0-channel 追加到 `hm-contract` 的帧格式段，合并时须先合
+  w0-channel。主窗每帧还要把合好的 JSON 反序列化进完整的 `AppState`。

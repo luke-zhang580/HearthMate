@@ -106,6 +106,7 @@ pub enum CheckFn {
     WU3,
     WO6,
     StreamTransport,
+    OverlayArenaReset,
 }
 
 pub const CHECKS: &[Check] = &[
@@ -511,6 +512,12 @@ pub const CHECKS: &[Check] = &[
         needs_settings_schema: false,
         run: CheckFn::StreamTransport,
     },
+    Check {
+        id: "OVERLAY-ARENA-STAGE-RESET",
+        title: "竞技场三选一舞台拖柄双击复位：只发一个复位补丁、回缺省位置；拖动刚松手或第二下有位移的双击不复位",
+        needs_settings_schema: false,
+        run: CheckFn::OverlayArenaReset,
+    },
 ];
 
 impl Smoke {
@@ -590,7 +597,21 @@ impl Smoke {
             | CheckFn::OverlayPanelDrag
             | CheckFn::OverlayMaxHealth
             | CheckFn::OverlayStateContrast => self.run_late_check(which).await,
+            CheckFn::StreamTransport | CheckFn::OverlayArenaReset => {
+                self.run_tail_check(which).await
+            }
+        }
+    }
+
+    /// 清单末尾追加的场景：[`Self::run_check`] 与 [`Self::run_late_check`] 都已到 clippy cognitive_complexity 上限 40，
+    /// 新场景接在这里。
+    async fn run_tail_check(&self, which: CheckFn) -> R<Outcome> {
+        match which {
             CheckFn::StreamTransport => self.stream_transport().await,
+            CheckFn::OverlayArenaReset => self.overlay_arena_reset().await,
+            other => Err(format!(
+                "run_tail_check 收到 {other:?}（应由 run_check / run_late_check 派发）"
+            )),
         }
     }
 
@@ -2098,7 +2119,7 @@ mod tests {
 
     #[test]
     fn js_checks_keep_their_order_then_a10_scenarios() {
-        assert_eq!(CHECKS.len(), 75);
+        assert_eq!(CHECKS.len(), 76);
         assert_eq!(CHECKS[0].id, "OVERLAY-MAX-HEALTH");
         assert_eq!(CHECKS[1].id, "OVERLAY-PANEL-DRAG");
         let checks = &CHECKS[2..];
@@ -2109,7 +2130,7 @@ mod tests {
         // P-G27 / P-G25 2 条（hb-pg：A10-W-29 / 30）、「连接 Twitch」按应用 ID 显隐 1 条（r15d d-twitch：A10-W-31）；
         // 审阅 2026-10-11 A04 ~ A06 竞态回归 3 条（AUDIT-A04 ~ 06）；wp17 真机疑点实测 2 条（W-U3 / W-O6，都要设置页
         // 元数据：W-O6 的皮肤 VM 夹具由同一步导出）；RR-02～05 异步与无损回归 3 条；R25 异步详情 / 分页 / 回放重试及提示更新 4 条，导出焦点与皮肤预览对比度各 1 条。
-        assert_eq!(checks.len(), 73);
+        assert_eq!(checks.len(), 74);
         assert_eq!(
             checks.iter().filter(|c| c.needs_settings_schema).count(),
             16
@@ -2137,5 +2158,6 @@ mod tests {
         assert_eq!(checks[70].id, "R25-OVERLAY-NAME-CONTRAST");
         assert_eq!(checks[71].id, "R25-OVERLAY-STATE-CONTRAST");
         assert_eq!(checks[72].id, "H-95-STREAM-TRANSPORT");
+        assert_eq!(checks[73].id, "OVERLAY-ARENA-STAGE-RESET");
     }
 }

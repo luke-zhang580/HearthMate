@@ -193,7 +193,7 @@ impl Tr {
         self.0.with(|d| d.text(key))
     }
 
-    /// Full keyword labels shared by hand chips and summoned rows.
+    /// Full keyword labels shared by hand chips, summoned rows and opponent hand row tips.
     #[inline(never)]
     pub fn mechanic_labels(self, markers: &[hm_contract::types::TrackedMechanic]) -> Vec<String> {
         markers

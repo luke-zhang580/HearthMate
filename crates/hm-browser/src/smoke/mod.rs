@@ -23,6 +23,7 @@ pub mod tooltips;
 pub mod tsport_b;
 pub mod wmain;
 pub mod wovl;
+mod wovl_arena;
 pub mod wovl_hit;
 pub mod wovl_lock;
 

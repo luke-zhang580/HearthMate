@@ -1,5 +1,5 @@
 //! 面板头行 1 右端的英雄胶囊组 `#deck-hp` / `#opp-hp`（TS `overlayHud.ts` `patchHeroHp` 349–510，§6.2）：当前生命/上限（+护甲）/
-//! 攻 / 法伤 / 法力，对手一侧再加牌库 / 手牌 / 奥秘数。
+//! 攻 / 法伤 / 法力，对手一侧再加牌库 / 手牌 / 奥秘数；两侧末尾是英雄身上的关键词（圣盾、扰魔、冻结等，宿主拼好的文案）。
 //!
 //! 没有宿主 VM（台账 §6「血量胶囊法力回退」：宿主不改）：读 `GameVM` 的英雄字段，本回合水晶数缺省时回退投影里
 //! `counters` 的 `myMaxResources` / `oppMaxResources`；对手的手牌 / 牌库读 `OppVM`，奥秘数读 `SecretVM.count`（宿主没给
@@ -146,7 +146,7 @@ fn build_pills(tr: Tr, i: &HpInput) -> Vec<Pill> {
         let text = crate::ui_text::compact_labels(&labels, 2, " · ");
         out.push(Pill {
             cls: "keywords",
-            icon: "i-sparkle",
+            icon: "i-shield",
             text,
             tip: vec![(tr.get("overlay.keywords"), labels.join(" · "))],
             ..Pill::default()
@@ -413,6 +413,7 @@ mod tests {
         let pills = build_pills(tr, &marked);
         let keywords = pills.last().unwrap();
         assert_eq!(keywords.cls, "keywords");
+        assert_eq!(keywords.icon, "i-shield", "i-sparkle 在图例里是「生成」");
         assert!(keywords.text.ends_with("+1"));
         assert!(keywords.tip[0].1.contains(&tr.get("overlay.boardFrozen")));
     }
