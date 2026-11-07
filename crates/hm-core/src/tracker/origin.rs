@@ -189,7 +189,7 @@ struct OriginPlay {
     card_type: Option<String>,
     demon: Option<bool>,
     origin: PlayOrigin,
-    completion: Option<PlayTargetObservation>,
+    completion: PlayTargetObservation,
 }
 
 impl Clone for OriginPlay {
@@ -201,10 +201,7 @@ impl Clone for OriginPlay {
             card_type: self.card_type.clone(),
             demon: self.demon,
             origin: self.origin,
-            completion: self
-                .completion
-                .as_ref()
-                .map(PlayTargetObservation::detached),
+            completion: self.completion.detached(),
         }
     }
 }
@@ -291,7 +288,7 @@ impl OriginHistory {
     }
 
     fn record(&mut self, play: OriginPlay) {
-        if play.completion.is_some() && self.open_play == Some(play.entity_id) {
+        if self.open_play == Some(play.entity_id) {
             self.open_play = None;
         }
         if self.plays.len() >= MAX_PLAY_TIMELINE {
@@ -306,11 +303,10 @@ impl Tracker {
     /// Called once before hand cleanup and before the nonempty-cardId gates in
     /// note_my_play/note_opp_play. An unnamed accepted PLAY is still evidence.
     pub(super) fn note_origin_zone(&mut self, ev: &ZoneEv<'_>) {
-        if self.bg.bg_mode || ev.block_ctx.is_some_and(|ctx| ctx.in_game_reset) {
+        if self.bg.bg_mode || ev.block_ctx.in_game_reset {
             return;
         }
-        let observed = ev.block_ctx.and_then(|ctx| ctx.origin.as_ref());
-        if let Some(observed) = observed {
+        if let Some(observed) = &ev.block_ctx.origin {
             let hand_card = may_be_hand_card(self.origin_card_type(ev).as_deref());
             self.cs.origin_history.observe(
                 ev.entity_id,
@@ -394,10 +390,6 @@ impl Tracker {
         let demon = card
             .filter(|card| card.card_type.as_deref() == Some("MINION"))
             .map(|card| card.has_race("DEMON"));
-        let completion = ev
-            .block_ctx
-            .filter(|_| ev.being_played)
-            .map(|ctx| ctx.play_target.clone());
         self.cs.origin_history.record(OriginPlay {
             entity_id: ev.entity_id,
             actor,
@@ -405,7 +397,7 @@ impl Tracker {
             card_type,
             demon,
             origin,
-            completion,
+            completion: ev.block_ctx.play_target.clone(),
         });
     }
 
@@ -462,17 +454,14 @@ impl Tracker {
             if play.actor > 0 && play.actor != actor {
                 continue;
             }
-            let resolution = play
-                .completion
-                .as_ref()
-                .map(PlayTargetObservation::resolution);
+            let resolution = play.completion.resolution();
             if play.origin == PlayOrigin::Initial
                 || matches!(
                     resolution,
-                    Some(PlayResolution::Sealed {
+                    PlayResolution::Sealed {
                         countered: true,
                         ..
-                    })
+                    }
                 )
             {
                 continue;
@@ -493,7 +482,7 @@ impl Tracker {
                 || (wanted_type.is_some() && play.card_type.is_none())
                 || (filter.race.is_some() && play.demon.is_none())
                 // Pending may still be countered; Abandoned never resolves.
-                || !matches!(resolution, Some(PlayResolution::Sealed { .. }))
+                || !matches!(resolution, PlayResolution::Sealed { .. })
                 || play.card_id.is_empty()
             {
                 return None;
@@ -554,7 +543,7 @@ mod tests {
         fact
     }
 
-    fn play(entity_id: i64, completion: Option<PlayTargetObservation>) -> OriginPlay {
+    fn play(entity_id: i64, completion: PlayTargetObservation) -> OriginPlay {
         OriginPlay {
             entity_id,
             actor: 1,
@@ -738,11 +727,12 @@ mod tests {
 
         history.begin_game();
         let last = i64::try_from(MAX_PLAY_TIMELINE).unwrap();
+        let sealed = || PlayTargetObservation::completed(false);
         for id in 1..=last {
-            history.record(play(id, None));
+            history.record(play(id, sealed()));
         }
         assert!(history.complete);
-        history.record(play(last + 1, None));
+        history.record(play(last + 1, sealed()));
         assert!(!history.complete);
         assert_eq!(history.plays.len(), MAX_PLAY_TIMELINE);
         assert_eq!(history.plays.front().map(|p| p.entity_id), Some(2));
@@ -754,16 +744,11 @@ mod tests {
         let mut history = OriginHistory::default();
         history.begin_game();
         let completion = PlayTargetObservation::pending(PlayTarget::Unknown);
-        history.record(play(5, Some(completion.clone())));
+        history.record(play(5, completion.clone()));
         let snapshot = history.clone();
         completion.seal(true);
-        let state = |history: &OriginHistory| {
-            history
-                .plays
-                .front()
-                .and_then(|p| p.completion.as_ref())
-                .map(PlayTargetObservation::resolution)
-        };
+        let state =
+            |history: &OriginHistory| history.plays.front().map(|p| p.completion.resolution());
         assert_eq!(
             state(&history),
             Some(PlayResolution::Sealed {
@@ -957,12 +942,7 @@ mod tests {
         let abandoned = PlayTargetObservation::pending(PlayTarget::NoTarget);
         abandoned.abandon();
         let countered = PlayTargetObservation::completed(true);
-        for (completion, want) in [
-            (Some(pending), None),
-            (Some(abandoned), None),
-            (None, None),
-            (Some(countered), Some(1)),
-        ] {
+        for (completion, want) in [(pending, None), (abandoned, None), (countered, Some(1))] {
             let (mut t, _) = game();
             t.cs.origin_history.record(play(82, completion));
             assert_eq!(

@@ -400,7 +400,8 @@ impl Tracker {
             }
             "COUNTER" => {
                 // The raw PLAY observation settles spell accounting once at
-                // BLOCK_END. This set also serves legacy JSON/non-spell plays;
+                // BLOCK_END. This set also serves BG spells (real BG logs can
+                // omit the outer PLAY's BLOCK_END) and non-spell plays;
                 // repeated tags must not themselves increment aggregate counts.
                 if ev.value > 0 {
                     self.cs.countered.insert(ev.entity_id);

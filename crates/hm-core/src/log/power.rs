@@ -616,7 +616,7 @@ struct PendingPlayZone {
 }
 
 /// `Zone` 里随创建者变的字段与块上下文：同一时刻取，推迟发出时一并冻结。
-#[derive(Debug, Clone, Default)]
+#[derive(Debug, Clone)]
 struct ZoneObservation {
     creator_card_id: Option<String>,
     creator_dbf_id: Option<i64>,
@@ -3721,7 +3721,7 @@ impl PowerLogParser {
             },
             secret_triggered_in_play: std::mem::take(&mut self.emit_secret_triggered_in_play)
                 .then_some(true),
-            block_ctx: Some(block_ctx),
+            block_ctx,
         };
         self.emit(ev);
         self.emit_counts();
@@ -5673,9 +5673,9 @@ mod tests {
         let observed = events.iter().find_map(|e| match e {
             PowerEvent::Zone {
                 entity_id: 60,
-                block_ctx: Some(ctx),
+                block_ctx,
                 ..
-            } => ctx.origin.clone(),
+            } => block_ctx.origin.clone(),
             _ => None,
         });
         assert_eq!(observed.and_then(|o| o.creator), zero);
@@ -5855,7 +5855,7 @@ mod tests {
                         to,
                         creator_card_id,
                         creator_dbf_id,
-                        block_ctx: Some(ctx),
+                        block_ctx: ctx,
                         ..
                     } if to == "PLAY" => Some((creator_card_id, creator_dbf_id, ctx)),
                     _ => None,
@@ -5908,9 +5908,9 @@ mod tests {
                 PowerEvent::Zone {
                     entity_id,
                     to,
-                    block_ctx: Some(ctx),
+                    block_ctx,
                     ..
-                } if *entity_id == played && to == "PLAY" => ctx.play_target.get(),
+                } if *entity_id == played && to == "PLAY" => block_ctx.play_target.get(),
                 _ => None,
             })
         };
@@ -6071,12 +6071,8 @@ Info[0] = [entityName=X id=77 zone=HAND zonePos=1 cardId=BG_X player=1]
         );
         let played =
             zone_at(&events, 72, "HAND", "PLAY").expect("内层 BLOCK_END 按栈弹出外层的挂起");
-        let PowerEvent::Zone {
-            block_ctx: Some(ctx),
-            ..
-        } = &events[played]
-        else {
-            panic!("Zone 带块上下文");
+        let PowerEvent::Zone { block_ctx: ctx, .. } = &events[played] else {
+            panic!("应是 Zone");
         };
         assert!(ctx.origin.is_none());
         assert_eq!(
@@ -6137,12 +6133,8 @@ Info[0] = [entityName=X id=77 zone=HAND zonePos=1 cardId=BG_X player=1]
 @30 z=GRAVEYARD",
             );
             let at = zone_at(&events, 30, "HAND", "PLAY").expect("打出的 Zone");
-            let PowerEvent::Zone {
-                block_ctx: Some(ctx),
-                ..
-            } = &events[at]
-            else {
-                panic!("Zone 带块上下文");
+            let PowerEvent::Zone { block_ctx: ctx, .. } = &events[at] else {
+                panic!("应是 Zone");
             };
             assert_eq!(ctx.play_target.resolution(), PlayResolution::Pending);
             ctx.play_target.clone()
@@ -6529,12 +6521,8 @@ Info[0] = [entityName=X id=77 zone=HAND zonePos=1 cardId=BG_X player=1]
                     |e| matches!(e, PowerEvent::Zone { entity_id: 40, to, .. } if to == "PLAY"),
                 )
                 .expect("入场");
-            let PowerEvent::Zone {
-                block_ctx: Some(ctx),
-                ..
-            } = &events[zone]
-            else {
-                panic!("入场带块上下文");
+            let PowerEvent::Zone { block_ctx: ctx, .. } = &events[zone] else {
+                panic!("应是入场 Zone");
             };
             assert_eq!(
                 ctx.play_target.resolution(),
@@ -6885,11 +6873,11 @@ Player EntityID=3 PlayerID=2 GameAccountId=[hi=1 lo=3]
         let at = zone_at(&events, 90, "HAND", "PLAY").expect("被挤掉的 PLAY 仍发出入场");
         let PowerEvent::Zone {
             being_played,
-            block_ctx: Some(ctx),
+            block_ctx: ctx,
             ..
         } = &events[at]
         else {
-            panic!("入场带块上下文");
+            panic!("应是入场 Zone");
         };
         assert!(*being_played);
         assert_eq!(ctx.play_target.resolution(), PlayResolution::Abandoned);
@@ -6914,7 +6902,7 @@ Player EntityID=3 PlayerID=2 GameAccountId=[hi=1 lo=3]
             cost: None,
             secret_triggered_in_play: false,
             reveal: false,
-            observed: Default::default(),
+            observed: p.zone_observation(90),
         };
         p.pending_play_zones = (0..MAX_PLAY_STACK)
             .map(|i| PendingPlayZone {
@@ -7206,9 +7194,9 @@ Player EntityID=3 PlayerID=2 GameAccountId=[hi=1 lo=3]
                 PowerEvent::Zone {
                     entity_id,
                     to,
-                    block_ctx: Some(ctx),
+                    block_ctx,
                     ..
-                } if *entity_id == id && to == to_zone => Some(ctx.clone()),
+                } if *entity_id == id && to == to_zone => Some(block_ctx.clone()),
                 _ => None,
             })
             .unwrap_or_else(|| panic!("实体 {id} 进 {to_zone} 的 Zone：{events:?}"))

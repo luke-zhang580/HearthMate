@@ -79,7 +79,9 @@ pub enum PowerEvent {
     /// 调度窗口开/关（STEP=BEGIN_MULLIGAN）。
     Mulligan { active: bool },
 
-    /// 实体跨区移动。
+    /// 实体跨区移动。只由解析器产生：块上下文不进 JSON，所以这一支不能从 JSON 读回
+    /// （读到 `"type":"zone"` 直接报未知变体，不再静默得到「块信息未知」）。
+    #[serde(skip_deserializing)]
     Zone {
         entity_id: i64,
         card_id: String,
@@ -129,10 +131,9 @@ pub enum PowerEvent {
         secret_triggered_in_play: Option<bool>,
         /// 解析器附带的块上下文（块序号 / 发起方 / CREATOR 控制者 / 抽牌来源 / 打出目标 / 来源事实 /
         /// 打出目标实体 / 块发起实体，B2-07 / CR-50 / B2-06 / R20 / 第十二轮）。
-        /// **只在进程内流转**：不序列化、不进 `events.jsonl` 金标；从 JSON 读回恒为 `None`，
-        /// tracker 按「块信息未知」退回旧口径。
-        #[serde(skip)]
-        block_ctx: Option<ZoneBlockCtx>,
+        /// **只在进程内流转**：不序列化、不进 `events.jsonl` 金标。
+        #[serde(skip_serializing)]
+        block_ctx: ZoneBlockCtx,
     },
 
     /// 控制权变更（精神控制/偷手牌/换手牌等），zone 不变。
@@ -379,7 +380,11 @@ pub enum PowerEvent {
 ///
 /// 战棋局只填块序号、发起方、CREATOR 控制者、抽牌来源与块发起实体：`play_target` 恒为已封口的
 /// 未知目标，`play_target_entity` 与 `origin` 恒为 `None`（tracker 在战棋里不消费这几项）。
-#[derive(Debug, Clone, PartialEq, Eq, Default)]
+///
+/// 只由解析器构造：没有缺省值，以免「块信息未知」被冒充成「不在任何块里」；`non_exhaustive`
+/// 让别的 crate（含集成测试）造不出块上下文，只能经解析器拿到。
+#[derive(Debug, Clone, PartialEq, Eq)]
+#[non_exhaustive]
 pub struct ZoneBlockCtx {
     /// 最内层块的序号：解析器进程内单调递增，跨局不归零（客户端内重连时 tracker 的去重表不清）。
     /// `None` = 这次移动不在任何块里（开局发牌、调度等顶层行）。
@@ -803,13 +808,11 @@ mod tests {
             card_type,
             identity_changed,
             synthesized_snapshot,
-            block_ctx,
             ..
         } = &mut ev
         else {
             panic!("判别错");
         };
-        assert!(block_ctx.is_some(), "解析器总带块上下文");
         *from = "FRIENDLY HAND".into();
         *to = "FRIENDLY PLAY".into();
         *being_played = true;
@@ -835,6 +838,19 @@ mod tests {
             "cardType":"MINION","identityChanged":true,"synthesizedSnapshot":true
         });
         assert_eq!(back, expected, "zone 事件必须逐字段对上 TS 名");
+    }
+
+    /// 区移动只由解析器产生：序列化出的 JSON 不带块上下文，读回必须报未知变体，
+    /// 而不是静默造出一条「块信息未知」的区移动。
+    #[test]
+    fn zone_events_cannot_be_read_back_from_json() {
+        let json = serde_json::to_string(&parsed_zone()).expect("序列化失败");
+        assert!(json.starts_with(r#"{"type":"zone","#), "{json}");
+        let err = serde_json::from_str::<PowerEvent>(&json).expect_err("zone 不能从 JSON 读回");
+        assert!(
+            err.to_string().starts_with("unknown variant `zone`"),
+            "{err}"
+        );
     }
 
     /// `Record<number, number>` 的整数键在 JSON 里是字符串，两边都要吃得下。

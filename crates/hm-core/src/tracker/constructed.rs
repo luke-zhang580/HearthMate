@@ -50,7 +50,7 @@ pub const MAX_PLAY_TIMELINE: usize = 400;
 ///
 /// TS 里 `ev` 在七个子步骤间原样传递；Rust 的 `PowerEvent::Zone` 是枚举变体，
 /// 每一步再 `match` 一次太吵，故分派器匹配时把字段借进本结构体。
-#[derive(Debug, Clone, Copy, Default)]
+#[derive(Debug, Clone, Copy)]
 pub struct ZoneEv<'a> {
     pub entity_id: i64,
     pub card_id: &'a str,
@@ -72,8 +72,8 @@ pub struct ZoneEv<'a> {
     pub identity_changed: Option<bool>,
     pub synthesized_snapshot: Option<bool>,
     pub secret_triggered_in_play: Option<bool>,
-    /// 解析器附带的块上下文（`None` = 未知：事件来自 JSON 或手写，按旧口径处理）。
-    pub block_ctx: Option<&'a ZoneBlockCtx>,
+    /// 解析器附带的块上下文（区移动只由解析器产生，恒有）。
+    pub block_ctx: &'a ZoneBlockCtx,
 }
 
 /// `entityTag` 事件的借用视图。
@@ -213,7 +213,7 @@ impl Tracker {
                     identity_changed: *identity_changed,
                     synthesized_snapshot: *synthesized_snapshot,
                     secret_triggered_in_play: *secret_triggered_in_play,
-                    block_ctx: block_ctx.as_ref(),
+                    block_ctx,
                 },
             ),
             PowerEvent::ControlChange {
@@ -542,7 +542,7 @@ impl Tracker {
         if ev.from == "DECK" && ev.to == "HAND" && !self.bg.bg_mode {
             self.cs.entity_drawers.shift_remove(&ev.entity_id);
             if !ev.setup_phase && !ev.during_mulligan && ev.synthesized_snapshot != Some(true) {
-                if let Some(source) = ev.block_ctx.and_then(|c| c.draw_source_card_id.as_ref()) {
+                if let Some(source) = &ev.block_ctx.draw_source_card_id {
                     self.cs.entity_drawers.insert(ev.entity_id, source.clone());
                 }
             }
@@ -652,7 +652,7 @@ impl Tracker {
     /// 缺失动作检查点的旧输入只对明确的 GAME_RESET 区移动做有限回退。
     /// 单个标签没有结束边界，不得据此抑制整回合的正常动作。
     fn rewinding(&self, ev: &ZoneEv<'_>) -> bool {
-        ev.block_ctx.is_some_and(|c| c.in_game_reset)
+        ev.block_ctx.in_game_reset
     }
 
     /// 回溯窗口里的逆向区移动：本回合抽到的牌回库 → 撤销那次抽牌；本回合进墓地的牌离开墓地 →
@@ -733,16 +733,14 @@ impl Tracker {
     /// Academic Espionage 洗入 10 张算 1 次），日志里「同一次效果」就是同一个块：同一块洗进
     /// 同一副牌库的 N 张只算一次。只统计牌库主人自己发起的洗入——我方把炸弹洗进对手牌库，
     /// 不算对手「洗入过」。块发起方未知（GameEntity 发起 / 解析不出）时不排除，只做块内去重。
-    /// 没有块上下文（事件来自 JSON / 手写，或不在任何块里）按旧口径逐张计。
+    /// 不在任何块里的移动逐张计。
     ///
     /// 交易（DECK_ACTION 块，牌库主人发起）与开局效果仍各计一次：游戏口径未证（⏳ 真机）。
     fn shuffle_counts_once(&mut self, ev: &ZoneEv<'_>) -> bool {
-        let Some((seq, initiator)) = ev
-            .block_ctx
-            .and_then(|c| c.block_seq.map(|seq| (seq, c.block_controller)))
-        else {
+        let Some(seq) = ev.block_ctx.block_seq else {
             return true;
         };
+        let initiator = ev.block_ctx.block_controller;
         if initiator > 0 && initiator != ev.controller {
             return false;
         }
@@ -1247,17 +1245,7 @@ impl Tracker {
                 if !self.original_deck_entity(entity_id, to_me) {
                     self.deck_generated_mut(to_me).insert(entity_id);
                 }
-                self.record_deck_entry(
-                    &ZoneEv {
-                        entity_id,
-                        card_id,
-                        from: "DECK",
-                        to: "DECK",
-                        controller: to_controller,
-                        ..ZoneEv::default()
-                    },
-                    to_me,
-                );
+                self.record_deck_entry(entity_id, card_id, false, to_me);
             }
             "PLAY" => {
                 // 精神控制类：场上持续物换边；随从计数跟随新控制者
@@ -2764,28 +2752,35 @@ impl Tracker {
         if az_copy {
             self.deck_generated_mut(to_mine).insert(ev.entity_id);
         }
-        self.record_deck_entry(ev, to_mine);
+        let snapshot_create = ev.from == "CREATED" && ev.synthesized_snapshot == Some(true);
+        self.record_deck_entry(ev.entity_id, ev.card_id, snapshot_create, to_mine);
     }
 
     /// 同实体回到牌库恢复自己的原始条目；新来源只计生成桶。隐藏快照保留已有身份。
-    fn record_deck_entry(&mut self, ev: &ZoneEv<'_>, mine: bool) {
-        let origin = self.deck_origins(mine).get(&ev.entity_id).cloned();
-        let card_id = if ev.card_id.is_empty() {
+    /// `snapshot_create`：合成快照把实体重放成 `CREATED→DECK`（换控入库恒为 false）。
+    fn record_deck_entry(
+        &mut self,
+        entity_id: i64,
+        card_id: &str,
+        snapshot_create: bool,
+        mine: bool,
+    ) {
+        let origin = self.deck_origins(mine).get(&entity_id).cloned();
+        let card_id = if card_id.is_empty() {
             origin.as_deref().unwrap_or("")
         } else {
-            ev.card_id
+            card_id
         };
-        if ev.from == "CREATED"
-            && ev.synthesized_snapshot == Some(true)
+        if snapshot_create
             && origin.as_deref() == Some(card_id)
-            && !self.deck_debited(mine).contains(&ev.entity_id)
+            && !self.deck_debited(mine).contains(&entity_id)
         {
             return;
         }
         let same_card = !card_id.is_empty() && origin.as_deref() == Some(card_id);
         if same_card
-            && self.original_deck_entity(ev.entity_id, mine)
-            && self.deck_debited_mut(mine).shift_remove(&ev.entity_id)
+            && self.original_deck_entity(entity_id, mine)
+            && self.deck_debited_mut(mine).shift_remove(&entity_id)
         {
             if mine {
                 self.inc_remaining(card_id);
@@ -2797,18 +2792,17 @@ impl Tracker {
                 self.inc_created(card_id);
             }
             self.deck_origins_mut(mine)
-                .insert(ev.entity_id, card_id.to_string());
-            self.deck_generated_mut(mine).insert(ev.entity_id);
-            self.deck_debited_mut(mine).shift_remove(&ev.entity_id);
-        } else if self.deck_generated(mine).contains(&ev.entity_id)
-            && (origin.is_none() || self.deck_debited(mine).contains(&ev.entity_id))
+                .insert(entity_id, card_id.to_string());
+            self.deck_generated_mut(mine).insert(entity_id);
+            self.deck_debited_mut(mine).shift_remove(&entity_id);
+        } else if self.deck_generated(mine).contains(&entity_id)
+            && (origin.is_none() || self.deck_debited(mine).contains(&entity_id))
         {
             if mine {
                 self.inc_created("");
             }
-            self.deck_origins_mut(mine)
-                .insert(ev.entity_id, String::new());
-            self.deck_debited_mut(mine).shift_remove(&ev.entity_id);
+            self.deck_origins_mut(mine).insert(entity_id, String::new());
+            self.deck_debited_mut(mine).shift_remove(&entity_id);
         }
     }
 
@@ -2831,9 +2825,7 @@ impl Tracker {
         if ev.from_controller.unwrap_or(ev.controller) == me {
             return true;
         }
-        let Some(ctx) = ev.block_ctx else {
-            return false;
-        };
+        let ctx = ev.block_ctx;
         if ctx.creator_controller > 0 {
             return ctx.creator_controller == me;
         }
@@ -3107,12 +3099,12 @@ impl Tracker {
                 // 不再按「已打出 / 已施放」排除其它奥秘（CR-46）。
                 // 奥秘在其控制者（对手）回合不触发：打出类排除只在「我方发起且我方回合」生效（B2-01）
                 if ev.secret_triggered_in_play != Some(true) && self.cs.game.my_turn {
-                    let play = ev.block_ctx.map(|c| (observation.clone(), c.block_seq));
+                    let play = (observation.clone(), ev.block_ctx.block_seq);
                     self.fire_secret_trigger_for_play(
                         SecretTrigger::CardPlayed,
                         Some(&extra),
                         None,
-                        play.clone().filter(|_| spell),
+                        spell.then(|| play.clone()),
                     );
                     // 休眠入场不触发点名系奥秘
                     if card_type.as_deref() == Some("MINION") && ev.dormant != Some(true) {
@@ -3125,18 +3117,16 @@ impl Tracker {
                             SecretTrigger::SpellPlayed,
                             None,
                             None,
-                            play.clone(),
+                            Some(play.clone()),
                         );
                         // 目标要等 PLAY 封口才知道是不是随从
-                        if let Some(play) = play {
-                            self.queue_secret_trigger(
-                                SecretTrigger::SpellTargetsMinion,
-                                None,
-                                None,
-                                Some(play),
-                                true,
-                            );
-                        }
+                        self.queue_secret_trigger(
+                            SecretTrigger::SpellTargetsMinion,
+                            None,
+                            None,
+                            Some(play),
+                            true,
+                        );
                     }
                 }
                 let mechanics = card.as_ref().and_then(|c| c.mechanics.clone());
@@ -4352,14 +4342,10 @@ impl Tracker {
         // logs (e.g. 139963) can omit the outer PLAY's BLOCK_END, so preserve
         // BG's event-time COUNTER handling instead of leaving tavern spells
         // permanently unconfirmed.
-        if !self.bg.bg_mode {
-            if let Some(ctx) = ev.block_ctx {
-                return ctx.play_target.clone();
-            }
+        if self.bg.bg_mode {
+            return PlayTargetObservation::completed(self.cs.countered.contains(&ev.entity_id));
         }
-        // Legacy event JSON also has no PLAY handle; its existing COUNTER
-        // event ordering remains authoritative.
-        PlayTargetObservation::completed(self.cs.countered.contains(&ev.entity_id))
+        ev.block_ctx.play_target.clone()
     }
 
     fn record_spell_cast(
@@ -4913,7 +4899,7 @@ fn zone_event_of(ev: &ZoneEv<'_>) -> PowerEvent {
         identity_changed: ev.identity_changed,
         synthesized_snapshot: ev.synthesized_snapshot,
         secret_triggered_in_play: ev.secret_triggered_in_play,
-        block_ctx: ev.block_ctx.cloned(),
+        block_ctx: ev.block_ctx.clone(),
     }
 }
 

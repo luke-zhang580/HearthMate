@@ -636,23 +636,6 @@ Player EntityID=3 PlayerID=2 GameAccountId=[hi=1 lo=3]
         text
     }
 
-    pub fn zone(eid: i64, card: &str, controller: i64, from: &str, to: &str) -> E {
-        json::from_value(json::json!({
-            "type":"zone", "entityId":eid, "cardId":card, "controller":controller,
-            "from":from, "to":to, "duringMulligan":false, "beingPlayed":false,
-            "setupPhase":false, "premium":0
-        }))
-        .expect("zone")
-    }
-
-    pub fn played(eid: i64, card: &str, controller: i64, to: &str) -> E {
-        let mut ev = zone(eid, card, controller, "HAND", to);
-        if let E::Zone { being_played, .. } = &mut ev {
-            *being_played = true;
-        }
-        ev
-    }
-
     /// `[^]id[@branch][/half][#entity]`; a malformed number panics instead of
     /// silently querying the whole card or no entity.
     pub fn pool_query(

@@ -1739,7 +1739,7 @@ fn b2_06_parser_emits_rewind_boundaries() {
                 from,
                 block_ctx,
                 ..
-            } if from == "GRAVEYARD" => block_ctx.clone(),
+            } if from == "GRAVEYARD" => Some(block_ctx.clone()),
             _ => None,
         })
         .expect("GAME_RESET 块里的回滚移动");
