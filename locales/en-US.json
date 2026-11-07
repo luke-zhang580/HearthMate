@@ -1637,7 +1637,7 @@
   "settings.expertActive.view": "Show",
   "settings.dataBackupHint": "Backups (matches, settings and replay snippets) go to the backups folder in the data directory; restoring asks first, then restarts",
   "settings.backupQuotaGb": "Backup storage limit (GB)",
-  "settings.backupQuotaGbHint": "When exceeded, older automatic backups (from undo clear / undo restore) are removed first, keeping the newest of each kind; manual backups are never auto-removed — you'll be asked. 0 = no limit",
+  "settings.backupQuotaGbHint": "When exceeded, older automatic backups (Undo clear, Undo restore, Restore leftover, Before re-judge) are removed first, keeping the newest of each kind; manual backups are never auto-removed — you'll be asked. 0 = no limit",
   "settings.backupReplays": "Include replay snippets in backup",
   "settings.backupReplaysSize": "Include replay snippets in backup (about {size})",
   "backups.overTitle": "Backups over the size limit",

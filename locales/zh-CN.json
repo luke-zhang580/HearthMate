@@ -1637,7 +1637,7 @@
   "settings.expertActive.view": "查看",
   "settings.dataBackupHint": "备份（含战绩、设置与回放片段）存到数据目录下的 backups 文件夹；恢复前会先确认，随后自动重启",
   "settings.backupQuotaGb": "备份占用上限（GB）",
-  "settings.backupQuotaGbHint": "超出时先清理较旧的自动备份（撤销清除 / 撤销恢复留下的，每类留最新一份）；手动备份不自动删，会请你选择。0 为不限",
+  "settings.backupQuotaGbHint": "超出时先清理较旧的自动备份（撤销清除、撤销恢复、恢复残留、重判前，每类留最新一份）；手动备份不自动删，会请你选择。0 为不限",
   "settings.backupReplays": "备份包含回放片段",
   "settings.backupReplaysSize": "备份包含回放片段（约 {size}）",
   "backups.overTitle": "备份占用超出上限",
