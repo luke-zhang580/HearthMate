@@ -498,8 +498,60 @@ fn replace_keeping_ts_order(records: &mut Vec<MatchRecord>, index: usize, rec: M
     }
 }
 
+/// 同键重放合并的「无变化」判定（第十四轮裁定：真机验收执行记录 §14.3 第 4 条选 B；原口径是整条 `==`）：
+/// 逐字段相等，但落库时从卡库解析出来的**展示名**不参与比较——
+/// - 牌表 `myPlayed` / `oppPlayed` 只比（牌 ID，张数），**不比顺序**：落库按「张数 → 费用 → 卡名」排
+///   （`played_list`），卡名换了语言，同张数同费用那几张的先后也跟着变；
+/// - `timeline` 逐条比（回合，方位，牌 ID），顺序就是打出顺序，照比；
+/// - 调度记录三张表只比牌 ID 与云端建议；战棋英雄名 `bgHeroName`、上次战斗阵容里的随从名同样不比。
+///
+/// 这些名字都是 `build_match_record` 按**当时**卡库语言解析的，只用于展示，不进任何统计口径（统计都按牌 ID）。
+/// 同一局换了语言再重放、只差这些名字时视为同一条：不写 WAL、已存记录原样保留（卡名停在先落库那种语言）——
+/// 否则每切一次语言，冷启动追赶就把窗口内每一局再写一行 WAL（wp18 S-2 诊断：同键 5 行、卡名中英来回；§12.2）。
+/// 用户笔记、卡组名、玩家名是用户文本，不是卡库解析的名字，照样算差异；牌 ID / 张数 / 其余字段任一不同仍覆盖写。
+fn same_record_ignoring_card_names(a: &MatchRecord, b: &MatchRecord) -> bool {
+    strip_card_names(a) == strip_card_names(b)
+}
+
+/// [`same_record_ignoring_card_names`] 的归一化：抹掉卡库解析的展示名，牌表按（牌 ID，张数）排序；其余字段原样，
+/// 于是两份归一化结果的 `==` 就是「除展示名外逐字段相等」——`MatchRecord` 以后加字段也自动参与比较。
+fn strip_card_names(record: &MatchRecord) -> MatchRecord {
+    fn strip_played(rows: &mut Option<Vec<hm_core::types::MatchPlayedCard>>) {
+        if let Some(rows) = rows.as_mut() {
+            for row in rows.iter_mut() {
+                row.name.clear();
+            }
+            rows.sort_unstable_by(|x, y| x.card_id.cmp(&y.card_id).then(x.count.cmp(&y.count)));
+        }
+    }
+    let mut out = record.clone();
+    strip_played(&mut out.my_played);
+    strip_played(&mut out.opp_played);
+    for play in out.timeline.iter_mut().flatten() {
+        play.name.clear();
+    }
+    if let Some(mulligan) = out.mulligan.as_mut() {
+        for card in mulligan
+            .initial
+            .iter_mut()
+            .chain(mulligan.replaced.iter_mut())
+            .chain(mulligan.final_hand.iter_mut())
+        {
+            card.name.clear();
+        }
+    }
+    out.bg_hero_name = None;
+    if let Some(combat) = out.bg_last_combat.as_mut() {
+        for minion in combat.mine.iter_mut().chain(combat.opp.iter_mut()) {
+            minion.name = None;
+        }
+    }
+    out
+}
+
 /// 同键重放合并时哪几项变了，只给字段名（日志不写
 /// 对手名 / 卡组码）。牌表与逐次打出的牌和张数都相同、只差卡名时记 `*.name`——卡库语言前后不同（wp18 S-2 诊断）。
+/// 第十四轮起只差卡名不再触发写入（[`same_record_ignoring_card_names`]），`*.name` 只会与别的差异一起出现在日志里。
 fn identity_diff_fields(old: &MatchRecord, new: &MatchRecord) -> Vec<&'static str> {
     fn played_ids(rows: &Option<Vec<hm_core::types::MatchPlayedCard>>) -> Option<Vec<(&str, i64)>> {
         rows.as_ref().map(|v| {
@@ -2809,7 +2861,8 @@ impl MatchStore {
     }
 
     /// 重放命中已有记录：新字段覆盖旧字段，但保留原 `sourceKey`、用户笔记与
-    /// `ts` / `durationSec`（后两者原记录缺失时才取重放值，CR-02b；TS `mergeReplayInto`）。完整合并结果无变化才不写 WAL（重复 catchup 不膨胀日志）。
+    /// `ts` / `durationSec`（后两者原记录缺失时才取重放值，CR-02b；TS `mergeReplayInto`）。完整合并结果无变化才不写 WAL
+    /// （重复 catchup 不膨胀日志）；「无变化」不看卡库解析的卡名（[`same_record_ignoring_card_names`]，§14.3 第 4 条选 B）。
     fn merge_replay_into(
         &mut self,
         index: usize,
@@ -2838,7 +2891,8 @@ impl MatchStore {
         if clean.opp_hero.is_none() {
             merged.opp_hero = existing.opp_hero.clone();
         }
-        if existing == merged {
+        // 只差卡名语言（含随之而变的牌表顺序）也算相同：不写、已存记录原样保留
+        if same_record_ignoring_card_names(&existing, &merged) {
             return Ok(());
         }
         // wp18 S-2：同键重放确有字段不同才会走到这里（相同的上面已返回、不写 WAL）；记下是哪几项（只记字段名）
@@ -4648,6 +4702,331 @@ mod tests {
             ["deckCode", "myPlayed", "timeline.name"]
         );
         assert!(identity_diff_fields(&zh, &zh).is_empty());
+    }
+
+    /// 第十四轮裁定（§14.3 第 4 条选 B）的比较规则本身：卡库解析的展示名（牌表 / timeline / 调度记录的卡名、
+    /// 战棋英雄名、上次战斗阵容的随从名）不算差异，牌表不比顺序；牌 ID、张数、timeline 顺序 / 回合、调度的
+    /// 云端建议、用户文本、英雄 ID 任一不同都算。
+    #[test]
+    fn same_record_ignoring_card_names_compares_ids_and_counts_only() {
+        use hm_core::types::{
+            MatchBgCombat, MatchBgCombatMinion, MatchMulligan, MatchMulliganCard, MatchPlayedCard,
+            MatchSide, MatchTimelinePlay, MulliganAdvice,
+        };
+        let card = |id: &str, name: &str, count: i64| MatchPlayedCard {
+            card_id: id.to_string(),
+            name: name.to_string(),
+            count,
+        };
+        let play = |turn: i64, side: MatchSide, id: &str, name: &str| MatchTimelinePlay {
+            turn,
+            side,
+            card_id: id.to_string(),
+            name: name.to_string(),
+        };
+        let mull = |id: &str, name: &str| MatchMulliganCard {
+            card_id: id.to_string(),
+            name: name.to_string(),
+            advice: None,
+        };
+        let minion = |name: &str| MatchBgCombatMinion {
+            card_id: "BG_X".to_string(),
+            name: Some(name.to_string()),
+            atk: 2,
+            health: 3,
+            ..MatchBgCombatMinion::default()
+        };
+        let mut zh = sanitize_match_record(&rec_json(1)).expect("记录");
+        zh.my_played = Some(vec![
+            card("VAC_409", "鹦鹉乐园", 1),
+            card("TOY_714", "飞速离架", 1),
+        ]);
+        zh.opp_played = Some(vec![card("CS2_029", "火球术", 2)]);
+        zh.timeline = Some(vec![
+            play(1, MatchSide::Me, "VAC_409", "鹦鹉乐园"),
+            play(2, MatchSide::Opp, "CS2_029", "火球术"),
+        ]);
+        zh.mulligan = Some(MatchMulligan {
+            initial: vec![mull("VAC_409", "鹦鹉乐园"), mull("TOY_714", "飞速离架")],
+            replaced: vec![mull("TOY_714", "飞速离架")],
+            final_hand: vec![mull("VAC_409", "鹦鹉乐园"), mull("CS2_029", "火球术")],
+            coin: false,
+        });
+        zh.bg_hero_card_id = Some("TB_BaconShop_HERO_49".to_string());
+        zh.bg_hero_name = Some("雷诺·杰克逊".to_string());
+        zh.bg_last_combat = Some(MatchBgCombat {
+            mine: vec![minion("随从")],
+            opp: vec![minion("对面随从")],
+            ..MatchBgCombat::default()
+        });
+        let mut en = zh.clone();
+        // 同张数同费用的两张按卡名排序：换了语言先后也换
+        en.my_played = Some(vec![
+            card("TOY_714", "Fly Off the Shelves", 1),
+            card("VAC_409", "Parrot Sanctuary", 1),
+        ]);
+        en.opp_played = Some(vec![card("CS2_029", "Fireball", 2)]);
+        en.timeline = Some(vec![
+            play(1, MatchSide::Me, "VAC_409", "Parrot Sanctuary"),
+            play(2, MatchSide::Opp, "CS2_029", "Fireball"),
+        ]);
+        en.mulligan = Some(MatchMulligan {
+            initial: vec![
+                mull("VAC_409", "Parrot Sanctuary"),
+                mull("TOY_714", "Fly Off the Shelves"),
+            ],
+            replaced: vec![mull("TOY_714", "Fly Off the Shelves")],
+            final_hand: vec![
+                mull("VAC_409", "Parrot Sanctuary"),
+                mull("CS2_029", "Fireball"),
+            ],
+            coin: false,
+        });
+        en.bg_hero_name = Some("Reno Jackson".to_string());
+        en.bg_last_combat = Some(MatchBgCombat {
+            mine: vec![minion("Minion")],
+            opp: vec![minion("Their minion")],
+            ..MatchBgCombat::default()
+        });
+        assert_ne!(zh, en, "整条 == 的旧口径判它们不同");
+        assert!(same_record_ignoring_card_names(&zh, &en));
+        assert!(same_record_ignoring_card_names(&en, &zh), "对称");
+        assert!(same_record_ignoring_card_names(&zh, &zh));
+        assert!(
+            !same_match_fingerprint(&zh, &en),
+            "身份指纹（legacy 键 / 碰撞键）不在本裁定范围内，仍含卡名"
+        );
+
+        // 下面每一处改动都该算差异
+        let differs = |mutate: &dyn Fn(&mut MatchRecord), what: &str| {
+            let mut other = en.clone();
+            mutate(&mut other);
+            assert!(
+                !same_record_ignoring_card_names(&zh, &other),
+                "{what} 不同应判不同"
+            );
+        };
+        differs(
+            &|r| r.my_played.as_mut().expect("牌表")[0].count = 2,
+            "牌表张数",
+        );
+        differs(
+            &|r| r.opp_played.as_mut().expect("牌表")[0].card_id = "EX1_001".to_string(),
+            "牌表牌 ID",
+        );
+        differs(
+            &|r| r.my_played.as_mut().expect("牌表").truncate(1),
+            "牌表少一张",
+        );
+        differs(&|r| r.opp_played = None, "牌表缺省与有值");
+        differs(&|r| r.opp_played = Some(Vec::new()), "牌表空表与有值");
+        differs(
+            &|r| r.timeline.as_mut().expect("timeline").swap(0, 1),
+            "timeline 顺序",
+        );
+        differs(
+            &|r| r.timeline.as_mut().expect("timeline")[0].turn = 2,
+            "timeline 回合",
+        );
+        differs(
+            &|r| r.timeline.as_mut().expect("timeline")[0].side = MatchSide::Opp,
+            "timeline 方位",
+        );
+        differs(&|r| r.timeline = None, "timeline 缺省与有值");
+        differs(
+            &|r| r.mulligan.as_mut().expect("调度").initial[0].card_id = "EX1_001".to_string(),
+            "调度牌 ID",
+        );
+        differs(
+            &|r| r.mulligan.as_mut().expect("调度").initial[0].advice = Some(MulliganAdvice::Keep),
+            "调度云端建议",
+        );
+        differs(
+            &|r| r.mulligan.as_mut().expect("调度").coin = true,
+            "调度后手",
+        );
+        differs(
+            &|r| r.bg_hero_card_id = Some("TB_BaconShop_HERO_01".to_string()),
+            "战棋英雄 ID",
+        );
+        differs(
+            &|r| r.bg_last_combat.as_mut().expect("阵容").mine[0].atk = 9,
+            "阵容身材",
+        );
+        differs(
+            &|r| r.deck_name = Some("我的卡组".to_string()),
+            "卡组名（用户文本）",
+        );
+        differs(&|r| r.note = Some("笔记".to_string()), "笔记（用户文本）");
+        differs(
+            &|r| r.opp_name = Some("对手#1234".to_string()),
+            "对手名（用户文本）",
+        );
+        differs(&|r| r.result = "LOST".to_string(), "胜负");
+    }
+
+    /// 同一局在某种卡库语言下落库的样子：牌表 / timeline / 调度记录都带该语言的卡名（wp18 S-2 证据包里
+    /// 中英来回的就是这类名字）。牌表顺序也随语言变——落库按「张数 → 费用 → 卡名」排，这两张同张数同费用，
+    /// 中文 鹦鹉乐园 排前、英文 Fly Off the Shelves 排前。
+    fn localized_rec_json(ts: i64, english: bool) -> Value {
+        let name = |id: &str| match (id, english) {
+            ("VAC_409", false) => "鹦鹉乐园",
+            ("VAC_409", true) => "Parrot Sanctuary",
+            ("TOY_714", false) => "飞速离架",
+            ("TOY_714", true) => "Fly Off the Shelves",
+            ("CS2_029", false) => "火球术",
+            ("CS2_029", true) => "Fireball",
+            _ => "?",
+        };
+        let card = |id: &str, count: i64| json!({ "cardId": id, "name": name(id), "count": count });
+        let play = |turn: i64, side: &str, id: &str| json!({ "turn": turn, "side": side, "cardId": id, "name": name(id) });
+        let mull = |id: &str| json!({ "cardId": id, "name": name(id) });
+        let mut rec = rec_json(ts);
+        rec["myPlayed"] = if english {
+            json!([card("TOY_714", 1), card("VAC_409", 1)])
+        } else {
+            json!([card("VAC_409", 1), card("TOY_714", 1)])
+        };
+        rec["oppPlayed"] = json!([card("CS2_029", 2)]);
+        rec["timeline"] = json!([
+            play(1, "me", "VAC_409"),
+            play(2, "opp", "CS2_029"),
+            play(3, "me", "TOY_714"),
+        ]);
+        rec["mulligan"] = json!({
+            "initial": [mull("VAC_409"), mull("TOY_714")],
+            "replaced": [mull("TOY_714")],
+            "final": [mull("VAC_409"), mull("CS2_029")],
+            "coin": false,
+        });
+        rec
+    }
+
+    /// 第十四轮裁定（真机验收执行记录 §14.3 第 4 条选 B，§12.2）：同一局换了卡库语言再重放——牌表 / timeline /
+    /// 调度记录只差卡名（同张数同费用的牌表顺序也随名字变），判同一条：不写 WAL（字节数都不变）、不升修订号、
+    /// 已存记录原样保留。
+    #[test]
+    fn same_key_replay_differing_only_in_card_name_language_writes_no_wal_line() {
+        let dir = tempfile::tempdir().expect("临时目录");
+        let file = dir.path().join("matches.json");
+        let wal = dir.path().join("matches.json.wal");
+        let mut store = MatchStore::open(&file, opts());
+        let zh = localized_rec_json(1, false);
+        assert!(store.append_unique(&zh).expect("首次"));
+        let stored = store.records()[0].clone();
+        assert_eq!(stored.my_played.as_ref().map(Vec::len), Some(2));
+        assert!(stored.mulligan.is_some());
+        let wal_bytes = fs::metadata(&wal).expect("WAL").len();
+        let rev = store.revision();
+        let en = localized_rec_json(1, true);
+        assert_ne!(
+            sanitize_match_record(&en).expect("记录"),
+            stored,
+            "两份确实不是逐字节相同：卡名与牌表顺序不同"
+        );
+        assert!(!store.append_unique(&en).expect("英文重放"));
+        assert_eq!(wal_line_count(dir.path()), 1, "只差卡名语言：不写 WAL");
+        assert_eq!(
+            fs::metadata(&wal).expect("WAL").len(),
+            wal_bytes,
+            "WAL 一个字节都不多"
+        );
+        assert_eq!(store.revision(), rev, "未变化：不升修订号（不广播）");
+        assert_eq!(store.len(), 1);
+        assert_eq!(
+            store.records()[0],
+            stored,
+            "已存记录原样保留（含先落库那种语言的卡名与顺序）"
+        );
+        // 切回中文再重放同样不写
+        assert!(!store.append_unique(&zh).expect("中文重放"));
+        assert_eq!(wal_line_count(dir.path()), 1);
+        assert_eq!(store.revision(), rev);
+    }
+
+    /// 回归：同键重放的牌表张数或牌 ID 确有不同（不只是卡名）——照旧合并、写一行 WAL、升修订号。
+    #[test]
+    fn same_key_replay_with_changed_card_count_or_id_still_writes_wal_line() {
+        let dir = tempfile::tempdir().expect("临时目录");
+        let file = dir.path().join("matches.json");
+        let mut store = MatchStore::open(&file, opts());
+        assert!(store
+            .append_unique(&localized_rec_json(1, false))
+            .expect("首次"));
+        let rev = store.revision();
+        // 张数不同（卡名顺便换成英文：差异里只有张数该算数）
+        let mut more = localized_rec_json(1, true);
+        more["myPlayed"][0]["count"] = json!(2);
+        assert!(!store.append_unique(&more).expect("张数变了"));
+        assert_eq!(wal_line_count(dir.path()), 2, "张数确有不同：写一行");
+        assert!(store.revision() > rev);
+        assert_eq!(store.len(), 1);
+        let played = store.records()[0].my_played.clone().expect("牌表");
+        assert_eq!(
+            played
+                .iter()
+                .find(|c| c.card_id == "TOY_714")
+                .map(|c| c.count),
+            Some(2)
+        );
+        // 牌 ID 不同
+        let rev = store.revision();
+        let mut other = more.clone();
+        other["timeline"][0]["cardId"] = json!("EX1_001");
+        assert!(!store.append_unique(&other).expect("牌 ID 变了"));
+        assert_eq!(wal_line_count(dir.path()), 3, "牌 ID 确有不同：写一行");
+        assert!(store.revision() > rev);
+        assert_eq!(
+            store.records()[0]
+                .timeline
+                .as_ref()
+                .map(|t| t[0].card_id.as_str()),
+            Some("EX1_001")
+        );
+        // 相同内容再重放：幂等
+        assert!(!store.append_unique(&other).expect("重复重放"));
+        assert_eq!(wal_line_count(dir.path()), 3);
+    }
+
+    /// 回归：同键重放除卡名外还有别的字段不同（卡组名是用户文本、先后手）——照旧覆盖写一行 WAL，
+    /// 覆盖后的记录是重放那份（含它那种语言的卡名）。胜负 / 回合数不在此列：它们进 `same_stable_source_match`，
+    /// 不同就不算同一局，走碰撞键另记一条，到不了合并。
+    #[test]
+    fn same_key_replay_with_non_name_difference_still_writes_wal_line() {
+        let dir = tempfile::tempdir().expect("临时目录");
+        let file = dir.path().join("matches.json");
+        let mut store = MatchStore::open(&file, opts());
+        assert!(store
+            .append_unique(&localized_rec_json(1, false))
+            .expect("首次"));
+        let rev = store.revision();
+        let mut named = localized_rec_json(1, true);
+        named["deckName"] = json!("我的卡组");
+        assert!(!store.append_unique(&named).expect("卡组名变了"));
+        assert_eq!(
+            wal_line_count(dir.path()),
+            2,
+            "卡组名是用户文本：算差异，写一行"
+        );
+        assert!(store.revision() > rev);
+        assert_eq!(store.len(), 1);
+        let rec = &store.records()[0];
+        assert_eq!(rec.deck_name.as_deref(), Some("我的卡组"));
+        assert_eq!(
+            rec.timeline.as_ref().map(|t| t[0].name.as_str()),
+            Some("Parrot Sanctuary"),
+            "覆盖写入的是重放那份，卡名随它"
+        );
+        let rev = store.revision();
+        let mut coin = named.clone();
+        coin["coinPlay"] = json!("coin");
+        assert!(!store.append_unique(&coin).expect("先后手变了"));
+        assert_eq!(wal_line_count(dir.path()), 3);
+        assert!(store.revision() > rev);
+        assert_eq!(
+            store.records()[0].coin_play,
+            Some(hm_core::types::CoinPlay::Coin)
+        );
     }
 
     #[test]
