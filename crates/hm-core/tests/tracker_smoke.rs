@@ -328,11 +328,11 @@ fn game_over_delivers_a_match_record_once() {
     let mut t = tracker(vec![minion("A", "甲", 1)]);
     let seen = std::sync::Arc::new(std::sync::Mutex::new(Vec::<String>::new()));
     let sink = seen.clone();
-    t.on_match = Box::new(move |rec, catchup| {
+    t = t.with_on_match(Box::new(move |rec, catchup| {
         sink.lock()
             .map(|mut v| v.push(format!("{}:{}:{catchup}", rec.result, rec.turns)))
             .ok();
-    });
+    }));
     let mut evs = start();
     evs.push(PowerEvent::GameMeta {
         build_number: None,
@@ -440,9 +440,9 @@ fn ai_games_are_not_recorded() {
     let mut t = tracker(vec![]);
     let seen = std::sync::Arc::new(std::sync::Mutex::new(0usize));
     let sink = seen.clone();
-    t.on_match = Box::new(move |_, _| {
+    t = t.with_on_match(Box::new(move |_, _| {
         sink.lock().map(|mut n| *n += 1).ok();
-    });
+    }));
     let mut evs = start();
     evs.push(PowerEvent::GameMeta {
         build_number: None,
@@ -475,11 +475,11 @@ fn battlegrounds_after_constructed_records_no_deck() {
         .with_deckstring(Box::new(HmDeckstring));
     let seen: Arc<Mutex<Vec<MatchRecord>>> = Arc::default();
     let sink = Arc::clone(&seen);
-    t.on_match = Box::new(move |rec, _| {
+    t = t.with_on_match(Box::new(move |rec, _| {
         if let Ok(mut v) = sink.lock() {
             v.push(rec);
         }
-    });
+    }));
     let code_line = format!("I 21:35:10.4 {CODE}");
     t.feed_decks([
         "I 21:35:10.4 Finding Game With Deck:",
@@ -559,11 +559,11 @@ fn match_record_class_falls_back_to_the_hero_class_tag() {
     let mut t = tracker(vec![]);
     let seen: Arc<Mutex<Vec<MatchRecord>>> = Arc::default();
     let sink = Arc::clone(&seen);
-    t.on_match = Box::new(move |rec, _| {
+    t = t.with_on_match(Box::new(move |rec, _| {
         if let Ok(mut v) = sink.lock() {
             v.push(rec);
         }
-    });
+    }));
     let mut evs = start();
     evs.extend([
         PowerEvent::GameMeta {

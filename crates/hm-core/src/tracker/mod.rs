@@ -80,9 +80,9 @@
 //!    这些定时器在录制期本就没触发过，VM 不受影响。
 //! 2. **战绩重试队列与 spill 不在 hm-core**（`pendingMatches.ts` 是 IO 层）。
 //!    [`Tracker`] 只负责组装 `MatchRecord` 并投给 `on_match`；限次 / 限长 / 落盘归 hm-app。
-//! 3. **`refreshLogAnchor` 的 `fs.statSync` 改为注入**（[`Tracker::log_anchor`]），
+//! 3. **`refreshLogAnchor` 的 `fs.statSync` 改为注入**（[`Tracker::with_log_anchor`]），
 //!    默认返回 0（= TS 里 stat 失败的分支）。
-//! 4. **`dayStartMs` 的本地时区改为注入**（[`Tracker::local_offset`]），默认 UTC。
+//! 4. **`dayStartMs` 的本地时区改为注入**（[`Tracker::with_local_offset`]），默认 UTC。
 //!    金标导出钉了 `TZ=UTC`，与默认一致；hm-app 须注入真实本地时区。
 //! 5. **`console.warn` → 无**：hm-core 不依赖 `tracing`；告警点用 `debug_*` 访问器暴露状态
 //!    （`local_heuristic_conflict` / `pending_overflowed` 本就进 VM）。
@@ -123,8 +123,12 @@
 //! | [`Tracker::with_decks`] | [`crate::log::decks::DecksLogParser`]（行经 [`Tracker::feed_decks`]） | 自动绑定卡组失效 |
 //! | [`Tracker::with_deckstring`] | [`deckstring_impl::HmDeckstring`] | **卡组一张都绑不上**（`applyActiveDeck` 解不开码） |
 //! | [`Tracker::with_power_reset`] | 宿主那份 `PowerLogParser::reset` | 跨局实体 id 复用把上一局卡面带进新局 |
-//! | [`Tracker::with_now`] / `local_offset` / `log_anchor` | 真墙钟 / 本地时区 / `Power.log` mtime | 时间锚与思考计时失真 |
-//! | [`Tracker::with_archetypes`] / `quality` | hm-data 的原型库 / 品质档案 | 原型名与金卡标记缺失 |
+//! | [`Tracker::with_now`] / [`Tracker::with_local_offset`] / [`Tracker::with_log_anchor`] | 真墙钟 / 本地时区 / `Power.log` mtime | 时间锚与思考计时失真 |
+//! | [`Tracker::with_on_change`] / [`Tracker::with_on_match`] | 宿主的变更信号 / 待落库战绩队列 | 前端不刷新 / 战绩丢失 |
+//! | [`Tracker::with_archetypes`]（或 [`Tracker::set_archetypes`]）/ [`Tracker::set_quality`] | hm-data 的原型库 / 品质档案 | 原型名与金卡标记缺失 |
+//!
+//! 构造之后会变的依赖走 `set_*`：[`Tracker::set_cards`]（换卡库）、[`Tracker::set_settings`]（设置下发）、
+//! [`Tracker::set_quality`] / [`Tracker::set_archetypes`]（宿主存储就绪后再接）。
 //!
 //! 另有两处不经 [`Tracker`]：卡库要用 `hm_data` 的 `secrets_of_class_ruled` 预热奥秘池
 //! （trait 上的 `secrets_of_class` 拿不到规则表，同名多版本会挑错版本；两条路共用同一份
@@ -355,44 +359,46 @@ pub struct Tracker {
     closed_assembly_choice: Option<(i64, i64)>,
     assembly_generation: u64,
     /* ── 对局会话 ── */
-    /// 构筑对局会话。`reset_after_game` 整份换成 `Default`。
+    /// 构筑对局会话。`reset_after_game` 整份换成 `Default`。宿主 / 测试的读面。
     pub cs: ConstructedSession,
     /// 按实际回合边界记录上一完整回合，兼容同一玩家连续行动。
     turn_history: TurnHistory,
     /// 日志确认过的打出卡牌类型，补足卡库尚未收录的新卡。
     played_card_types: IndexMap<String, String>,
-    /// 战棋会话。`reset_bg` 整份换成 `Default`。
+    /// 战棋会话。`reset_bg` 整份换成 `Default`。宿主 / 测试的读面。
     pub bg: BgSession,
 
-    /* ── 注入的依赖 ── */
+    /* ── 注入的依赖：构造期走 `with_*`，运行期替换走 `set_*` ── */
+    /// 卡库。换一份走 [`Tracker::set_cards`]；留 `pub` 只为测试直接查卡面。
     pub cards: Box<dyn CardsDb>,
-    pub rules: Box<dyn RulesProvider>,
-    pub bg_ops: Box<dyn BgOps>,
-    pub decks: Box<dyn DecksSource>,
+    rules: Box<dyn RulesProvider>,
+    bg_ops: Box<dyn BgOps>,
+    decks: Box<dyn DecksSource>,
     /// 卡组码编解码（[`crate::deckstring`]）。
-    pub deckstring: Box<dyn DeckstringCodec>,
-    pub quality: Box<dyn QualityStore>,
-    pub archetypes: Option<Box<dyn ArchetypeDb>>,
-    /// TS `getSettings()`。TS 每次读最新值；Rust 侧由宿主在变更时写这个字段。
+    deckstring: Box<dyn DeckstringCodec>,
+    quality: Box<dyn QualityStore>,
+    archetypes: Option<Box<dyn ArchetypeDb>>,
+    /// TS `getSettings()`。TS 每次读最新值；Rust 侧由宿主在变更时经 [`Tracker::set_settings`] 推。
+    /// 宿主也直接读它（战绩 / 片段开关），所以留 `pub`。
     pub settings: AppSettings,
     /// 墙钟注入点（P0-B 金标导出）。生产恒为「现在」，金标注入 `meta.json.nowMs`。
-    pub now: Box<dyn Fn() -> i64 + Send + Sync>,
+    now: Box<dyn Fn() -> i64 + Send + Sync>,
     /// 本地 UTC 偏移（`hs/logTime.dayStartMs` 的本地时区、追赶起始日的目录名换算同源）。
-    /// 默认 UTC；hm-app 注入系统时区。
-    pub local_offset: crate::log::time::LocalOffset,
+    /// 默认 UTC；hm-app 经 [`Tracker::with_local_offset`] 注入系统时区。
+    local_offset: crate::log::time::LocalOffset,
     /// `refreshLogAnchor` 的 `fs.statSync(Power.log).mtimeMs`。默认 0（= stat 失败分支）。
-    pub log_anchor: Box<dyn Fn(&str) -> i64 + Send + Sync>,
+    log_anchor: Box<dyn Fn(&str) -> i64 + Send + Sync>,
     /// TS `onChange`。
-    pub on_change: Box<dyn FnMut() + Send>,
+    on_change: Box<dyn FnMut() + Send>,
     /// TS `onMatch(record, { catchup })`。
-    pub on_match: Box<dyn FnMut(MatchRecord, bool) + Send>,
+    on_match: Box<dyn FnMut(MatchRecord, bool) + Send>,
     /// TS `clearAfterGame` 里的 `this.power.reset()`（解析器实体表清空）。
     ///
     /// 解析器不归 [`Tracker`] 所有（见本模块头「已知语义差异」第 6 条），
     /// 清空动作因此走回调；默认空操作。宿主接法见 [`Tracker::with_power_reset`]。
-    pub on_power_reset: Box<dyn FnMut() + Send>,
+    on_power_reset: Box<dyn FnMut() + Send>,
 
-    /* ── 编排状态（TS 里同名字段） ── */
+    /* ── 编排状态（TS 里同名字段）；留 `pub` 的是宿主 / 测试的读面 ── */
     pub scene: Option<String>,
     /// 我方卡组条目 + `cardId→dbf` 缓存的单写端（T-08）。
     pub deck: DeckIndex,
@@ -401,27 +407,28 @@ pub struct Tracker {
     reconnect_snapshot: Option<ReconnectSnapshot>,
     pub log_session_key: String,
     /// catchup 行的日期锚（Power.log mtime）。
-    pub log_session_anchor_ts: i64,
+    log_session_anchor_ts: i64,
     /// 追赶期跨日推进的日期游标（L7）。**墙钟帧**（B1-07）。
-    pub log_day_cursor: LogDayCursor,
+    log_day_cursor: LogDayCursor,
     /// watcher 预扫回放区间得出的「文件尾锚定」首行日期（B1-08）；`None` = 没有预扫。
     /// 只在游标初始化时读，且只把首行往后挪（与竞技场 P2-13 同口径）。
-    pub catchup_day_hint: Option<crate::log::time::CatchupDayHint>,
+    catchup_day_hint: Option<crate::log::time::CatchupDayHint>,
     game_start_log_ts: Option<i64>,
     /// 本局由合成 gameStart（崩溃重连）开始（L-28）。
     synthesized_bind: bool,
 
     pub active_code: Option<String>,
-    pub active_name: String,
-    pub active_source: DeckSource,
+    active_name: String,
+    active_source: DeckSource,
     /// `active_code` 解码一次得到的英雄 dbf（T-07）。
-    pub active_hero_dbf: Option<i64>,
-    pub manual_code: Option<String>,
-    pub manual_baseline_seq: i64,
+    active_hero_dbf: Option<i64>,
+    manual_code: Option<String>,
+    manual_baseline_seq: i64,
 
+    /// 追赶中（金标用例也直接拨它模拟追赶态）。
     pub catchup: bool,
     /// 分块追赶在途（首批追赶行 → `finish_power_catchup`）。
-    pub catchup_active: bool,
+    catchup_active: bool,
     pub game_start_wall: i64,
     match_recorded: bool,
     /// 「本局不记战绩」诊断中 Tracker 这一侧的原因（wp17 I-1）：解析器已判 `localResolved` 但仍不
@@ -429,7 +436,8 @@ pub struct Tracker {
     /// [`crate::log::power::PowerLogParser::take_unrecorded_notes`] 给，两边互斥，每局至多一条。
     /// 宿主经 [`Tracker::take_unrecorded_notes`] 取走写日志；有界（见 `UNRECORDED_NOTES_MAX`）。
     unrecorded_notes: Vec<String>,
-    /// 已被对局消费掉的排队/编辑卡组 seq（乱斗守卫用）。**有意不随 `reset_session` 清零**。
+    /// 已被对局消费掉的排队/编辑卡组 seq（乱斗守卫用）。**有意不随 `reset_session` 清零**；
+    /// 测试直接读写它验证这条。
     pub used_queue_seq: i64,
     /// 本轮追赶开始时的 `used_queue_seq`（[`Tracker::restart_power_catchup`] 回滚用）。
     catchup_used_queue_seq_base: i64,
@@ -437,7 +445,7 @@ pub struct Tracker {
     arena_discover_ids: Option<IndexSet<String>>,
     /// 备牌区「并入牌库」的主牌条目 dbf（B2-02，Commander Beatrix 的 10 张复制）：条目完全由备牌区
     /// 复制组成时才登记。抽到按游戏口径记「不在初始卡组」（Techysaurus）。
-    pub sideboard_joined: IndexSet<i64>,
+    sideboard_joined: IndexSet<i64>,
 }
 
 impl std::fmt::Debug for Tracker {
@@ -570,6 +578,63 @@ impl Tracker {
     pub fn with_archetypes(mut self, archetypes: Box<dyn ArchetypeDb>) -> Self {
         self.archetypes = Some(archetypes);
         self
+    }
+
+    /// 注入本地 UTC 偏移（hm-app：系统时区；默认 UTC）。
+    #[must_use]
+    pub fn with_local_offset(mut self, local_offset: crate::log::time::LocalOffset) -> Self {
+        self.local_offset = local_offset;
+        self
+    }
+
+    /// 注入 `Power.log` mtime 的读法（`refreshLogAnchor` 的 `fs.statSync`；默认恒 0）。
+    #[must_use]
+    pub fn with_log_anchor(mut self, log_anchor: Box<dyn Fn(&str) -> i64 + Send + Sync>) -> Self {
+        self.log_anchor = log_anchor;
+        self
+    }
+
+    /// 注入 TS `onChange` 回调（默认空操作）。
+    #[must_use]
+    pub fn with_on_change(mut self, on_change: Box<dyn FnMut() + Send>) -> Self {
+        self.on_change = on_change;
+        self
+    }
+
+    /// 注入 TS `onMatch(record, { catchup })` 回调（默认丢弃）。
+    #[must_use]
+    pub fn with_on_match(mut self, on_match: Box<dyn FnMut(MatchRecord, bool) + Send>) -> Self {
+        self.on_match = on_match;
+        self
+    }
+
+    /* ── 运行期替换（宿主在依赖变更时推） ── */
+
+    /// 换一份卡库（`refresh-cards` / 切语言）。只换句柄；名字缓存由调用方随后
+    /// [`Tracker::refresh_names`] 刷新。
+    pub fn set_cards(&mut self, cards: Box<dyn CardsDb>) {
+        self.cards = cards;
+    }
+
+    /// 同步设置（TS `getSettings()` 每次现读；Rust 侧由宿主在变更时推）。
+    pub fn set_settings(&mut self, settings: AppSettings) {
+        self.settings = settings;
+    }
+
+    /// 换掉占位的 `MemoryQualityStore`，接宿主那份落盘品质档案。
+    pub fn set_quality(&mut self, quality: Box<dyn QualityStore>) {
+        self.quality = quality;
+    }
+
+    /// 接本地原型库（与 [`Tracker::with_archetypes`] 同义，给构造之后才就绪的宿主）。
+    pub fn set_archetypes(&mut self, archetypes: Box<dyn ArchetypeDb>) {
+        self.archetypes = Some(archetypes);
+    }
+
+    /// 测试里中途拨墙钟（生产只在构造期 [`Tracker::with_now`] 注入一次）。
+    #[cfg(any(test, feature = "test-support"))]
+    pub fn set_now(&mut self, now: Box<dyn Fn() -> i64 + Send + Sync>) {
+        self.now = now;
     }
 
     /// 当前墙钟（TS `this.now()`）。
@@ -760,7 +825,7 @@ impl Tracker {
     /// 对局结束后的完整回收（TS `clearAfterGame`）。
     ///
     /// 解析器不归本结构所有，`this.power.reset()` 因此走
-    /// [`Tracker::on_power_reset`] 回调（见本模块头第 6 条）。
+    /// [`Tracker::with_power_reset`] 注入的回调（见本模块头第 6 条）。
     /// 顺序与 TS 一致：先 `resetAfterGame()`，再 `power.reset()`，最后按 reason 丢快照。
     fn clear_after_game(&mut self, reason: ClearReason) {
         self.synthesized_bind = false;

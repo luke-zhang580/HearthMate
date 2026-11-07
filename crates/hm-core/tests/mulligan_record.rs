@@ -40,11 +40,11 @@ fn tracker() -> (Tracker, Arc<Mutex<Vec<MatchRecord>>>) {
     let mut t = Tracker::new(Box::new(db)).with_now(Box::new(|| NOW));
     let seen = Arc::new(Mutex::new(Vec::new()));
     let sink = Arc::clone(&seen);
-    t.on_match = Box::new(move |rec, _| {
+    t = t.with_on_match(Box::new(move |rec, _| {
         if let Ok(mut v) = sink.lock() {
             v.push(rec);
         }
-    });
+    }));
     (t, seen)
 }
 

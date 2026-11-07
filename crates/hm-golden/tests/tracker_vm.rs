@@ -233,15 +233,15 @@ fn run_case_with(
             if let Ok(mut p) = on_reset.lock() {
                 p.reset();
             }
+        }))
+        .with_local_offset(tz)
+        .with_on_match(Box::new(move |rec, catchup| {
+            if let Ok(mut out) = sink.lock() {
+                out.push((rec, catchup));
+            }
         }));
-    tracker.local_offset = tz;
-    tracker.on_match = Box::new(move |rec, catchup| {
-        if let Ok(mut out) = sink.lock() {
-            out.push((rec, catchup));
-        }
-    });
     if let Some(sess) = session {
-        tracker.log_anchor = Box::new(move |_| sess.mtime_ms);
+        tracker = tracker.with_log_anchor(Box::new(move |_| sess.mtime_ms));
         tracker.reset_session(&sess.key);
     }
 

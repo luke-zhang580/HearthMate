@@ -1192,7 +1192,7 @@ fn b2_02_beatrix_copies_join_the_deck_model() {
 #[test]
 fn b2_02_beatrix_copies_join_imported_opp_deck() {
     let (mut t, _) = bound(beatrix_cards(), DecodedDeck::default(), "");
-    t.deckstring = Box::new(FakeCodec(beatrix_deck()));
+    t = t.with_deckstring(Box::new(FakeCodec(beatrix_deck())));
     t.import_opponent_deck("code").expect("导入对手卡组");
     let bruiser =
         t.cs.opp_deck
@@ -1562,10 +1562,10 @@ fn b2_09_unknown_card_draw_is_unresolved_then_reconciled_after_cards_refresh() {
     );
 
     // 卡库刷新后收录了 NEW_X（dbf 99）
-    t.cards = Box::new(db_of([
+    t.set_cards(Box::new(db_of([
         card("A", 11, "MINION"),
         card("NEW_X", 99, "MINION"),
-    ]));
+    ])));
     t.refresh_names();
     assert_eq!(
         t.deck.get(99).map(|e| e.remaining),
@@ -1584,11 +1584,11 @@ fn b2_09_reconciled_card_outside_the_deck_is_marked_foreign() {
     t.deck.add(11, 2);
     t.deck.add(99, 1);
     log(&mut t, &mut p, "@10 z=HAND");
-    t.cards = Box::new(db_of([
+    t.set_cards(Box::new(db_of([
         card("A", 11, "MINION"),
         card("NEW_X", 99, "MINION"),
         card("NEW_Y", 98, "MINION"),
-    ]));
+    ])));
     t.refresh_names();
     assert_eq!(t.deck.get(99).map(|e| e.remaining), Some(1));
     assert!(t.cs.my_hand_gained.get(&10).is_some_and(|g| g.foreign));

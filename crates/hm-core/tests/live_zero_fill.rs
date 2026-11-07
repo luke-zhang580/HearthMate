@@ -288,7 +288,7 @@ fn mana_through_the_mulligan(head: &str, chunk: usize) -> Vec<(Option<i64>, Opti
         "@1 STEP=MAIN_READY\n@1 TURN=1\n@2 RESOURCES=1\n@1 STEP=MAIN_ACTION".to_owned(),
     ];
     let mut t = scenario::empty(cards());
-    t.now = Box::new(|| 36_000_000);
+    t.set_now(Box::new(|| 36_000_000));
     let mut p = PowerLogParser::new();
     let mut shown = Vec::new();
     for step in steps {
@@ -343,7 +343,7 @@ fn opening(head: &str) -> String {
 
 fn replay(script: &str, chunk: usize) -> Tracker {
     let mut t = scenario::empty(cards());
-    t.now = Box::new(|| 36_000_000);
+    t.set_now(Box::new(|| 36_000_000));
     let mut p = PowerLogParser::new();
     let lines: Vec<&str> = script.lines().collect();
     for batch in lines.chunks(chunk) {

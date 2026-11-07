@@ -7256,8 +7256,8 @@ mod tests {
         let text = fs::read_to_string(&input).expect("读真实 Power.log 夹具");
         let sink: Arc<Mutex<Vec<MatchRecord>>> = Arc::default();
         let out = Arc::clone(&sink);
-        let mut tracker = Tracker::new(Box::new(hm_core::test_support::NullCardsDb::default()));
-        tracker.on_match = Box::new(move |rec, _| out.lock().expect("锁").push(rec));
+        let mut tracker = Tracker::new(Box::new(hm_core::test_support::NullCardsDb::default()))
+            .with_on_match(Box::new(move |rec, _| out.lock().expect("锁").push(rec)));
         tracker.reset_session("Logs/Hearthstone_2026_09_10_21_35_00");
         let mut parser = PowerLogParser::new();
         for chunk in split_catchup_log_lines(&text, MAX_CATCHUP_LINE_CHARS).chunks(500) {

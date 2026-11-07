@@ -48,8 +48,10 @@
 //! | `with_decks` | [`DecksBridge`]（与 [`Engine`] 共享同一个 `DecksLogParser`） |
 //! | `with_deckstring` | [`hm_core::tracker::deckstring_impl::HmDeckstring`] |
 //! | `with_power_reset` | 本包 `PowerLogParser::reset`（解析器因此是 `Arc<Mutex<_>>`） |
-//! | `with_now` / `local_offset` / `log_anchor` | `hm_data::clock` / 系统时区（`LocalTz::System.local_offset()`） / watcher 读好的 mtime |
-//! | `with_archetypes` / `quality` | [`Engine::set_archetypes`] / [`Engine::set_quality`]（都由 `crate::stores` 提供） |
+//! | `with_now` / `with_local_offset` / `with_log_anchor` | `hm_data::clock` / 系统时区（`LocalTz::System.local_offset()`） / watcher 读好的 mtime |
+//! | `with_on_change` / `with_on_match` | `Signals` 的变更位 / 待落库战绩队列 |
+//! | `set_archetypes` / `set_quality` | [`Engine::set_archetypes`] / [`Engine::set_quality`]（都由 `crate::stores` 提供） |
+//! | `set_cards` / `set_settings` | [`Engine::set_cards`] / [`Engine::apply_settings`] |
 //!
 //! 另有两条不经 `Tracker`：卡库就绪 / 换快照后先调一次
 //! `CardsDb::secrets_of_class_ruled` 预热奥秘池（[`Engine::preheat_secret_pools`]，
@@ -497,6 +499,9 @@ impl Engine {
         let anchor_read = Arc::clone(&anchor);
         let power_reset = Arc::clone(&power);
 
+        // 本地时区（TS `dayStartMs` 走 `new Date(...)`，即系统时区）。
+        // 与竞技场解析器、watcher 的 tail 锚点同一来源（CR-01～03）。
+        let local_offset = tz.local_offset();
         let tracker = Tracker::new(Box::new(Arc::clone(&cards)))
             .with_rules(Box::new((*rules).clone()))
             .with_bg(Box::new(BgOps::new()))
@@ -510,22 +515,20 @@ impl Engine {
             .with_power_reset(Box::new(move || {
                 lock_power(&power_reset).reset();
             }))
-            .with_now(Box::new(hm_data::clock::system_now_ms));
-        let mut tracker = tracker;
-        // 本地时区（TS `dayStartMs` 走 `new Date(...)`，即系统时区）。
-        // 与竞技场解析器、watcher 的 tail 锚点同一来源（CR-01～03）。
-        let local_offset = tz.local_offset();
-        tracker.local_offset = local_offset.clone();
-        // `refreshLogAnchor` 的 `fs.statSync(Power.log).mtimeMs`：引擎线程不做 IO，读 watcher 备好的缓存
-        tracker.log_anchor = Box::new(move |_key| *lock_keep(&anchor_read, "Power.log 锚点"));
-        tracker.on_change = Box::new(move || {
-            change_sig.changed.store(true, Ordering::Release);
-        });
-        tracker.on_match = Box::new(move |record, catchup| {
-            // 待落库战绩：中毒时原样保留，丢了就是丢战绩；按 sourceKey 去重（A1-02）
-            let mut q = lock_keep(&match_sig.matches, "待落库战绩队列");
-            push_match_deduped(&mut q, record, catchup);
-        });
+            .with_now(Box::new(hm_data::clock::system_now_ms))
+            .with_local_offset(local_offset.clone())
+            // `refreshLogAnchor` 的 `fs.statSync(Power.log).mtimeMs`：引擎线程不做 IO，读 watcher 备好的缓存
+            .with_log_anchor(Box::new(move |_key| {
+                *lock_keep(&anchor_read, "Power.log 锚点")
+            }))
+            .with_on_change(Box::new(move || {
+                change_sig.changed.store(true, Ordering::Release);
+            }))
+            .with_on_match(Box::new(move |record, catchup| {
+                // 待落库战绩：中毒时原样保留，丢了就是丢战绩；按 sourceKey 去重（A1-02）
+                let mut q = lock_keep(&match_sig.matches, "待落库战绩队列");
+                push_match_deduped(&mut q, record, catchup);
+            }));
 
         let engine = Engine {
             tracker,
@@ -601,7 +604,7 @@ impl Engine {
     pub fn set_cards(&mut self, cards: Arc<hm_data::cards::CardsDb>, locale: &str) {
         self.cards = Arc::clone(&cards);
         self.cards_locale = locale.to_string();
-        self.tracker.cards = Box::new(cards);
+        self.tracker.set_cards(Box::new(cards));
         self.tracker.refresh_names();
         // 新卡库 = 新的一份池缓存，得重新抢在 trait 那条路前面（见方法头）
         self.preheat_secret_pools();
@@ -619,7 +622,7 @@ impl Engine {
         }
         self.streamer_mask
             .observe(settings.streamer_mode, hm_data::clock::system_now_ms);
-        self.tracker.settings = settings;
+        self.tracker.set_settings(settings);
     }
 
     /// 品质档案（TS `bootTracker` 里的 `new QualityStore(...)`）。
@@ -627,7 +630,7 @@ impl Engine {
     /// 换掉 `hm_core` 的 `MemoryQualityStore` 占位，接
     /// [`crate::stores::Stores::with_quality`] 那份落盘存储。
     pub fn set_quality(&mut self, quality: Box<dyn hm_core::tracker::QualityStore>) {
-        self.tracker.quality = quality;
+        self.tracker.set_quality(quality);
     }
 
     /// 本地原型库（TS `bootStats` 里建、`trackerOpp` 用的那份 `ArchetypeDb`）。
@@ -635,7 +638,7 @@ impl Engine {
     /// 接 [`crate::stores::ArchetypeBridge`]；不接的话 `opp.archetype` 与「对手可能还有」
     /// 的核心卡清单整块缺失。
     pub fn set_archetypes(&mut self, archetypes: Box<dyn ArchetypeDb>) {
-        self.tracker.archetypes = Some(archetypes);
+        self.tracker.set_archetypes(archetypes);
     }
 
     /// 本地偏移：watcher 的 tail 归并与追赶交错用它把 mtime 锚点换进墙钟帧（CR-03），
@@ -2186,7 +2189,7 @@ mod tests {
         let mut e = engine();
         // 墙钟帧 2026-09-10 00:00；系统时区不定，期望值经引擎自己的偏移换回 epoch
         const WALL_0910: i64 = 1_788_998_400_000;
-        let tz = e.tracker().local_offset.clone();
+        let tz = e.local_offset().clone();
         let mtime = tz.from_wall(WALL_0910 + (22 * 60 + 41) * 60_000);
         e.reset_session(
             "Logs/Hearthstone_2026_09_10_21_35_00",
@@ -2228,7 +2231,7 @@ mod tests {
         );
         let mut e = engine();
         const WALL_0910: i64 = 1_788_998_400_000;
-        let tz = e.tracker().local_offset.clone();
+        let tz = e.local_offset().clone();
         let mtime = tz.from_wall(WALL_0910 + (22 * 60 + 41) * 60_000);
         e.reset_session(
             "Logs/Hearthstone_2026_09_10_21_35_00",
@@ -2335,7 +2338,7 @@ mod tests {
         let mut e = engine();
         // 墙钟帧 2026-09-10 00:00；系统时区不定，mtime 经引擎自己的偏移换回 epoch
         const WALL_0910: i64 = 1_788_998_400_000;
-        let tz = e.tracker().local_offset.clone();
+        let tz = e.local_offset().clone();
         let mtime = tz.from_wall(WALL_0910 + (23 * 60 + 45) * 60_000);
         e.reset_session(
             "Logs/Hearthstone_2026_09_10_21_35_00",

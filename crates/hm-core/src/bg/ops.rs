@@ -2771,7 +2771,7 @@ mod tests {
 
         fn feed(&mut self, db: &FakeDb, ev: &PowerEvent) {
             // 事件经生产分派；保留直接操作领域状态的测试安排和只读检查。
-            self.tracker.cards = Box::new(db.clone());
+            self.tracker.set_cards(Box::new(db.clone()));
             self.tracker.bg = std::mem::take(&mut self.ops.session);
             self.tracker.cs.game.turn = self.cs.turn;
             self.tracker.cs.my_hand.clone_from(&self.cs.my_hand);

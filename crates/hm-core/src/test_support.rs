@@ -609,7 +609,7 @@ Player EntityID=3 PlayerID=2 GameAccountId=[hi=1 lo=3]
 
     /// [`ready`] in place: a new game with player 1 local on turn 3.
     pub fn reset(t: &mut Tracker) {
-        t.now = Box::new(|| 36000000);
+        t.set_now(Box::new(|| 36000000));
         send!(t; &json::from_str::<Vec<E>>(
         r#"[
 {"type":"gameStart"},

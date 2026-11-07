@@ -44,14 +44,15 @@ fn tracker(now: i64, mtime: i64, sink: Sink) -> Tracker {
 }
 
 fn tracker_in(session: &str, tz: LocalOffset, now: i64, mtime: i64, sink: Sink) -> Tracker {
-    let mut t = Tracker::new(Box::new(NullCardsDb::default())).with_now(Box::new(move || now));
-    t.local_offset = tz;
-    t.log_anchor = Box::new(move |_| mtime);
-    t.on_match = Box::new(move |rec, catchup| {
-        if let Ok(mut v) = sink.lock() {
-            v.push((rec, catchup));
-        }
-    });
+    let mut t = Tracker::new(Box::new(NullCardsDb::default()))
+        .with_now(Box::new(move || now))
+        .with_local_offset(tz)
+        .with_log_anchor(Box::new(move |_| mtime))
+        .with_on_match(Box::new(move |rec, catchup| {
+            if let Ok(mut v) = sink.lock() {
+                v.push((rec, catchup));
+            }
+        }));
     t.reset_session(session);
     t
 }

@@ -14,7 +14,7 @@
 //! 用例两边都留着）。
 //!
 //! `anchoredLogTimeMs` 的折日要走**本地时区**（TS `new Date(y, m, d)`）：Rust 无 tz 数据，
-//! 由 [`super::Tracker::local_offset`] 注入（默认 UTC），传给
+//! 由 [`super::Tracker::with_local_offset`] 注入（默认 UTC），传给
 //! [`crate::log::time::anchored_log_time_ms`]（A1-09：该函数必须显式收时区，不再有 UTC 特化版）。
 
 use crate::collate::compare_card_name;
@@ -90,7 +90,7 @@ impl Tracker {
     ///
     /// 两个来源取**更晚**的首行日期（只往后挪，与竞技场 P2-13 同口径）：
     /// 1. 会话目录名（[`Tracker::catchup_session_start_wall`]）：日期 + 完整启动时刻作首行参照（A1-01 ①）；
-    /// 2. watcher 预扫的文件尾锚定（[`Tracker::catchup_day_hint`]，A1-01 ② / B1-08）：
+    /// 2. watcher 预扫的文件尾锚定（[`Tracker::set_catchup_day_hint`] 注入，A1-01 ② / B1-08）：
     ///    会话跨多日、或 Power.log 超 64 MiB 从会话中途起放时，只有它知道首行在哪一天。
     fn init_catchup_cursor(&mut self, first_tod: i64) {
         let (day, reference) = self.catchup_session_start_wall();
@@ -137,7 +137,7 @@ impl Tracker {
         }
     }
 
-    /// 注入 watcher 预扫得出的追赶起始日（见 [`Tracker::catchup_day_hint`]）。
+    /// 注入 watcher 预扫得出的追赶起始日（写进 `Tracker` 的私有字段 `catchup_day_hint`）。
     pub fn set_catchup_day_hint(&mut self, hint: Option<crate::log::time::CatchupDayHint>) {
         self.catchup_day_hint = hint;
     }
@@ -343,7 +343,7 @@ fn match_streak_from(rows: &[&SessionRow]) -> Option<StreakVM> {
 
 /// TS `sessionRecapFrom`：今日会话摘要（本地日历日）。
 ///
-/// `local_day_start` 与 [`Tracker::local_offset`] 同一注入口径
+/// `local_day_start` 与 [`Tracker::with_local_offset`] 同一注入口径
 /// （TS 是 `new Date(now).setHours(0,0,0,0)`）。
 #[must_use]
 pub fn session_recap_from(

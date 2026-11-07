@@ -1003,7 +1003,7 @@ mod tests {
         use hm_core::events::{DiscoverChoice, PowerEvent as E};
         let mut engine = crate::test_support::test_engine();
         let t = engine.tracker_mut();
-        t.now = Box::new(|| AT);
+        t.set_now(Box::new(|| AT));
         let start: Vec<E> = serde_json::from_str(
             r#"[{"type":"gameStart"},{"type":"localPlayer","playerId":1,"name":"A#1"},
                 {"type":"turn","turn":3,"currentPlayerId":1}]"#,

@@ -56,7 +56,7 @@ impl Replay {
         let on_reset = Arc::clone(&parser);
         let records: Arc<Mutex<Vec<MatchRecord>>> = Arc::new(Mutex::new(Vec::new()));
         let sink = Arc::clone(&records);
-        let mut tracker = Tracker::new(Box::new(replay_production_db()))
+        let tracker = Tracker::new(Box::new(replay_production_db()))
             .with_now(Box::new(|| NOW_MS))
             .with_rules(Box::new(shared_rules().as_ref().clone()))
             .with_bg(Box::new(hm_core::bg::BgOps::new()))
@@ -65,12 +65,12 @@ impl Replay {
                 if let Ok(mut p) = on_reset.lock() {
                     p.reset();
                 }
+            }))
+            .with_on_match(Box::new(move |rec, _| {
+                if let Ok(mut out) = sink.lock() {
+                    out.push(rec);
+                }
             }));
-        tracker.on_match = Box::new(move |rec, _| {
-            if let Ok(mut out) = sink.lock() {
-                out.push(rec);
-            }
-        });
         Self {
             parser,
             tracker,

@@ -7,13 +7,13 @@
 //!
 //! TS 的回归测试 `zonePipeline.test.ts` 只在 `archive/electron-ts`；主线以 hm-core 用例与 `hm-golden` 整局回放为准。
 //!
-//! 1. [`Tracker::apply_deck_zone`] —— 牌库侧扣减 / 挂账 / 销账（按**移动前**控制者分边）
-//! 2. [`Tracker::apply_hand_zone`] —— 离手清理（含非卡组牌打出计数采样，须在登记删除前）
-//! 3. [`Tracker::apply_dest_zone`] —— 去向方结算
-//! 4. [`Tracker::apply_secrets_zone`] —— 奥秘区进出
-//! 5. [`Tracker::collect_grave`] —— 墓地收集
-//! 6. [`Tracker::track_effects_zone`] —— 武器 / 任务 / 地标
-//! 7. [`Tracker::track_minions_in_play`] —— 场上随从登记**最后**更新：
+//! 1. `apply_deck_zone` —— 牌库侧扣减 / 挂账 / 销账（按**移动前**控制者分边）
+//! 2. `apply_hand_zone` —— 离手清理（含非卡组牌打出计数采样，须在登记删除前）
+//! 3. `apply_dest_zone` —— 去向方结算
+//! 4. `apply_secrets_zone` —— 奥秘区进出
+//! 5. `collect_grave` —— 墓地收集
+//! 6. `track_effects_zone` —— 武器 / 任务 / 地标
+//! 7. `track_minions_in_play` —— 场上随从登记**最后**更新（七步都是本文件的私有方法）：
 //!    奥秘触发看到的必须是「移动前」的场面
 
 use indexmap::{IndexMap, IndexSet};
@@ -162,7 +162,7 @@ pub enum HeroVitalField {
 
 /// TS `constructedHeroVitalField(tag)`。
 #[must_use]
-pub fn constructed_hero_vital_field(tag: &str) -> Option<HeroVitalField> {
+fn constructed_hero_vital_field(tag: &str) -> Option<HeroVitalField> {
     match tag {
         "HEALTH" => Some(HeroVitalField::Health),
         "DAMAGE" => Some(HeroVitalField::Damage),
@@ -175,12 +175,12 @@ impl Tracker {
     /* ═══════════ 卡库小工具（避免在借用冲突处克隆整张卡） ═══════════ */
 
     /// TS `this.cardsDb.get(id)?.type`。
-    pub(crate) fn card_type_exact(&self, card_id: &str) -> Option<String> {
+    fn card_type_exact(&self, card_id: &str) -> Option<String> {
         self.cards.get(card_id).and_then(|c| c.card_type.clone())
     }
 
     /// TS `this.cardsDb.getByAlias(id)?.type`。
-    pub(crate) fn card_type_alias(&self, card_id: &str) -> Option<String> {
+    fn card_type_alias(&self, card_id: &str) -> Option<String> {
         self.cards
             .get_by_alias(card_id)
             .and_then(|c| c.card_type.clone())
@@ -205,7 +205,7 @@ impl Tracker {
     /* ═══════════ 事件分派 ═══════════ */
 
     /// TS `CsOps.handleGameEvent`。
-    pub(crate) fn cs_handle_game_event(&mut self, ev: &PowerEvent) {
+    pub(super) fn cs_handle_game_event(&mut self, ev: &PowerEvent) {
         match ev {
             PowerEvent::Zone {
                 entity_id,
@@ -549,7 +549,7 @@ impl Tracker {
 
     /// 对手手牌某实体的累计费用修正（负数减费、正数加费）；没有或为 0 给 `None`（契约「0 不写」）。
     /// 跨过历史缺口的牌（`opp_hand_cost_unknown`）修正未知，也给 `None`——不把缺口前记下的半截当确定值。
-    /// 供 `OppHandCardVM.cost_delta` 取值。
+    /// 供 `OppHandCardVM.cost_delta` 取值；也是集成测试的读点，所以留 `pub`。
     #[must_use]
     pub fn opp_hand_cost_delta(&self, entity_id: i64) -> Option<i64> {
         if self.cs.opp_hand_cost_unknown.contains(&entity_id) {
@@ -585,7 +585,7 @@ impl Tracker {
     /* ═══════════ zone ═══════════ */
 
     /// TS `onZone`。`raw` 是 `ev` 借自的那条事件，原样交给战棋实现。
-    pub fn on_zone(&mut self, raw: &PowerEvent, ev: ZoneEv<'_>) {
+    fn on_zone(&mut self, raw: &PowerEvent, ev: ZoneEv<'_>) {
         // 移动前的控制者：换控+换区同块发生时与 controller 不同
         let from_ctrl = ev.from_controller.unwrap_or(ev.controller);
         let from_mine = from_ctrl == self.cs.my_player_id;
@@ -962,7 +962,7 @@ impl Tracker {
     /// 战棋局不做：战棋会话按 L2 原样保留、由战棋包自己维护（阶段切换时按场上 + 手牌重算随从池，
     /// 这里清掉手牌会让重放前那一拍算少），追踪器这几张在场表在战棋局也不上屏；战棋侧
     /// `bg_my_play_minions` 的同类幽灵见报告（战斗期副本语义待真实日志）。
-    pub(crate) fn begin_reconnect_board_replay(&mut self) {
+    pub(super) fn begin_reconnect_board_replay(&mut self) {
         self.abandon_unsealed_plays();
         if self.bg.bg_mode {
             return;
@@ -1343,7 +1343,7 @@ impl Tracker {
     /* ═══════════ controlChange ═══════════ */
 
     /// TS `onControlChange`。
-    pub fn on_control_change(
+    fn on_control_change(
         &mut self,
         entity_id: i64,
         card_id: &str,
@@ -1564,7 +1564,7 @@ impl Tracker {
     /* ═══════════ creatorUpdate ═══════════ */
 
     /// TS `onCreatorUpdate`。
-    pub fn on_creator_update(
+    fn on_creator_update(
         &mut self,
         entity_id: i64,
         controller: i64,
@@ -1655,7 +1655,7 @@ impl Tracker {
     }
 
     /// TS `onEntityTag`。`raw` 是 `ev` 借自的那条事件，原样交给战棋实现。
-    pub fn on_entity_tag(&mut self, raw: &PowerEvent, ev: TagEv<'_>) {
+    fn on_entity_tag(&mut self, raw: &PowerEvent, ev: TagEv<'_>) {
         if self.note_hand_and_keyword_tag(&ev) {
             return;
         }
@@ -1852,7 +1852,7 @@ impl Tracker {
     /* ═══════════ playerTag / discover / attack / damage / counts ═══════════ */
 
     /// TS `onPlayerTag`。
-    pub fn on_player_tag(&mut self, player_id: i64, tag: &str, value: i64) {
+    fn on_player_tag(&mut self, player_id: i64, tag: &str, value: i64) {
         if tag == crate::events::MINION_MANA_SPENT_TAG {
             if !self.bg.bg_mode && player_id > 0 && value > 0 {
                 let count = if player_id == self.cs.my_player_id {
@@ -1953,7 +1953,7 @@ impl Tracker {
     }
 
     /// TS `onDiscover`。`raw` 是这几个字段借自的那条事件，原样交给战棋实现。
-    pub fn on_discover(
+    fn on_discover(
         &mut self,
         raw: &PowerEvent,
         choice_id: i64,
@@ -1992,7 +1992,7 @@ impl Tracker {
     }
 
     /// TS `onDiscoverEnd`。
-    pub fn on_discover_end(&mut self, choice_id: Option<i64>) {
+    fn on_discover_end(&mut self, choice_id: Option<i64>) {
         // WP-4C：饰品 / 黑暗赠礼的选择窗口关闭
         if self.bg.bg_mode {
             self.with_bg_ctx(|ops, ctx| ops.on_bg_discover_end(ctx, choice_id));
@@ -2030,7 +2030,7 @@ impl Tracker {
     }
 
     /// TS `onAttack`。
-    pub fn on_attack(
+    fn on_attack(
         &mut self,
         attacker_controller: i64,
         attacker_is_hero: bool,
@@ -2097,7 +2097,7 @@ impl Tracker {
     }
 
     /// TS `onDamage`。
-    pub fn on_damage(&mut self, ev: DamageEv) {
+    fn on_damage(&mut self, ev: DamageEv) {
         // 本回合英雄受击次数（R12）
         self.note_hero_hit_this_turn(ev);
         // 己方回合内英雄受到的伤害（累计饱和：畸形日志的极值不得溢出，B1-09）
@@ -2678,7 +2678,7 @@ impl Tracker {
     }
 
     /// TS `onCounts`。
-    pub fn on_counts(&mut self, hand: &IndexMap<String, i64>, deck: &IndexMap<String, i64>) {
+    fn on_counts(&mut self, hand: &IndexMap<String, i64>, deck: &IndexMap<String, i64>) {
         let my = self.cs.my_player_id;
         let mut pids: Vec<i64> = Vec::new();
         for key in hand.keys().chain(deck.keys()) {
@@ -2711,7 +2711,7 @@ impl Tracker {
     /* ═══════════ reveal / joust ═══════════ */
 
     /// TS `onReveal`。`raw` 是 `ev` 借自的那条事件，原样交给战棋实现。
-    pub fn on_reveal(&mut self, raw: &PowerEvent, ev: RevealEv<'_>) {
+    fn on_reveal(&mut self, raw: &PowerEvent, ev: RevealEv<'_>) {
         let RevealEv {
             entity_id,
             card_id,
@@ -2983,7 +2983,7 @@ impl Tracker {
     }
 
     /// TS `onJoust`（L3）。
-    pub fn on_joust(&mut self, entity_id: i64, card_id: &str, controller: i64, zone: &str) {
+    fn on_joust(&mut self, entity_id: i64, card_id: &str, controller: i64, zone: &str) {
         if !zone.is_empty() && zone != "DECK" {
             return;
         }
@@ -3010,7 +3010,7 @@ impl Tracker {
             .unwrap_or_default()
     }
 
-    /// TS `noteDeckKnown`。
+    /// TS `noteDeckKnown`。集成测试直接调它模拟「牌库位置已知」，所以留 `pub`。
     pub fn note_deck_known(
         &mut self,
         entity_id: i64,
@@ -3060,7 +3060,7 @@ impl Tracker {
     }
 
     /// TS `noteDeckPosition`（L4）。
-    pub fn note_deck_position(
+    fn note_deck_position(
         &mut self,
         entity_id: i64,
         controller: i64,
@@ -3126,7 +3126,7 @@ impl Tracker {
     }
 
     /// pipeline 1：牌库侧结算（TS `applyDeckZone`）。
-    pub fn apply_deck_zone(&mut self, ev: &ZoneEv<'_>, from_mine: bool, az_copy: bool) {
+    fn apply_deck_zone(&mut self, ev: &ZoneEv<'_>, from_mine: bool, az_copy: bool) {
         if ev.from == "DECK" && ev.to != "DECK" {
             self.drop_deck_known(ev.entity_id);
             // 隐藏洗入的生成牌 origin 记的是空串（B2-08）：离库时身份可见就补上
@@ -3374,7 +3374,7 @@ impl Tracker {
     }
 
     /// pipeline 2：手牌侧清理（TS `applyHandZone`）。
-    pub fn apply_hand_zone(&mut self, ev: &ZoneEv<'_>, from_mine: bool) {
+    fn apply_hand_zone(&mut self, ev: &ZoneEv<'_>, from_mine: bool) {
         if ev.from != "HAND" || ev.to == "HAND" {
             return;
         }
@@ -3413,7 +3413,7 @@ impl Tracker {
     }
 
     /// pipeline 3a：去向方为我（TS `applyMyDestZone`）。
-    pub fn apply_my_dest_zone(&mut self, ev: &ZoneEv<'_>, from_mine: bool, az_copy: bool) {
+    fn apply_my_dest_zone(&mut self, ev: &ZoneEv<'_>, from_mine: bool, az_copy: bool) {
         let pending_exit = self.cs.pending_deck_exit.get(&ev.entity_id).copied();
         if pending_exit.is_some_and(|p| p.mine) && !ev.card_id.is_empty() {
             self.cs.pending_deck_exit.shift_remove(&ev.entity_id);
@@ -3616,7 +3616,7 @@ impl Tracker {
     }
 
     /// pipeline 3b：去向方为对手（TS `applyOppDestZone`）。
-    pub fn apply_opp_dest_zone(&mut self, ev: &ZoneEv<'_>, from_mine: bool) {
+    fn apply_opp_dest_zone(&mut self, ev: &ZoneEv<'_>, from_mine: bool) {
         if ev.from == "DECK"
             && ev.to == "HAND"
             && !from_mine
@@ -3952,7 +3952,7 @@ impl Tracker {
     }
 
     /// pipeline 4：奥秘区跟踪（TS `applySecretsZone`）。
-    pub fn apply_secrets_zone(&mut self, ev: &ZoneEv<'_>) {
+    fn apply_secrets_zone(&mut self, ev: &ZoneEv<'_>) {
         if ev.to == "SECRET"
             && ev.controller == self.cs.my_player_id
             && self.is_secret_card(Some(ev.card_id))
@@ -4024,7 +4024,7 @@ impl Tracker {
     }
 
     /// pipeline 7：场上随从登记（TS `trackMinionsInPlay`）。
-    pub fn track_minions_in_play(&mut self, ev: &ZoneEv<'_>) {
+    fn track_minions_in_play(&mut self, ev: &ZoneEv<'_>) {
         if ev.to == "PLAY" {
             // 值为 0 的 DAMAGE 不打印：实时入场没给就是没受伤；快照重新定义时没给是未知
             if !self.bg.bg_mode && ev.from != "PLAY" && !ev.synthesized_snapshot {
@@ -4104,7 +4104,7 @@ impl Tracker {
 
     /// 触发时刻的奥秘条件上下文（TS `secretCtx`）。
     #[must_use]
-    pub fn secret_ctx(&self) -> SecretTriggerCtx {
+    fn secret_ctx(&self) -> SecretTriggerCtx {
         let mut owner = 0;
         let mut actor = Some(0);
         for (eid, m) in &self.cs.minions_in_play {
@@ -4160,7 +4160,7 @@ impl Tracker {
     }
 
     /// 新动作边界：把上一动作缓冲的排除落账（TS `beginSecretAction`）。
-    pub fn begin_secret_action(&mut self) {
+    pub(super) fn begin_secret_action(&mut self) {
         if self.cs.pending_secret_elims.is_empty() {
             return;
         }
@@ -4180,14 +4180,14 @@ impl Tracker {
     /// boundary: all SecretTriggered events belonging to the previous PLAY were
     /// consumed. Play inferences are only made on my turn, so on the opponent's
     /// turn a PLAY that is still unsealed never will be.
-    pub(crate) fn settle_play_secret_elims(&mut self) {
+    pub(super) fn settle_play_secret_elims(&mut self) {
         self.settle_play_secret_elims_if(|_| true);
     }
 
     /// Batch completion is not an action boundary: a sealed PLAY nested in a
     /// root action that is still open may yet be answered within that root.
     /// Only the root PLAY itself is known to have ended once sealed.
-    pub(crate) fn settle_root_play_secret_elims(&mut self) {
+    pub(super) fn settle_root_play_secret_elims(&mut self) {
         let root = self.root_play_seq;
         self.settle_play_secret_elims_if(|seq| seq.is_none() || seq == root);
     }
@@ -4235,7 +4235,7 @@ impl Tracker {
     /// The parser restarts at a reconnect snapshot: a PLAY it had not sealed
     /// never will be. Such a cast stays in the unconfirmed aggregate as an
     /// unknown outcome; inferences of sealed PLAYs land, the rest are dropped.
-    pub(crate) fn abandon_unsealed_plays(&mut self) {
+    pub(super) fn abandon_unsealed_plays(&mut self) {
         self.settle_spell_casts();
         if !self.cs.pending_spell_casts.is_empty() {
             self.cs.pending_spell_casts.clear();
@@ -4277,7 +4277,7 @@ impl Tracker {
     }
 
     /// TS `fireSecretTrigger`。
-    pub fn fire_secret_trigger(
+    pub(super) fn fire_secret_trigger(
         &mut self,
         trigger: SecretTrigger,
         extra: Option<&SecretTriggerCtx>,
@@ -4360,7 +4360,7 @@ impl Tracker {
     /* ═══════════ 墓地 / 持续物 ═══════════ */
 
     /// pipeline 5：墓地收集（TS `collectGrave`）。
-    pub fn collect_grave(&mut self, mine: bool, ev: &ZoneEv<'_>) {
+    fn collect_grave(&mut self, mine: bool, ev: &ZoneEv<'_>) {
         let from_play_type = if ev.from == "PLAY" {
             self.zone_card_type(ev)
         } else {
@@ -4459,7 +4459,7 @@ impl Tracker {
     }
 
     /// pipeline 6：武器 / 任务 / 地标 / 已识别的玩家附魔。
-    pub fn track_effects_zone(&mut self, ev: &ZoneEv<'_>) {
+    fn track_effects_zone(&mut self, ev: &ZoneEv<'_>) {
         if !ev.synthesized_snapshot {
             self.cs.effect_damage_unlisted.shift_remove(&ev.entity_id);
         }
@@ -4532,7 +4532,7 @@ impl Tracker {
     }
 
     /// TS `applyEffectTag`。
-    pub fn apply_effect_tag(&mut self, ev: &TagEv<'_>) {
+    fn apply_effect_tag(&mut self, ev: &TagEv<'_>) {
         if ev.tag == "QUEST_PROGRESS" || ev.tag == "QUEST_PROGRESS_TOTAL" {
             let mut cached = self
                 .cs
@@ -4600,7 +4600,7 @@ impl Tracker {
     }
 
     /// TS `applyConstructedHeroTag`。
-    pub fn apply_constructed_hero_tag(&mut self, ev: &TagEv<'_>) {
+    fn apply_constructed_hero_tag(&mut self, ev: &TagEv<'_>) {
         let Some(field) = constructed_hero_vital_field(ev.tag) else {
             return;
         };
@@ -4635,7 +4635,7 @@ impl Tracker {
     }
 
     /// TS `clearConstructedBoardCombat`。
-    pub fn clear_constructed_board_combat(&mut self, entity_id: i64) {
+    fn clear_constructed_board_combat(&mut self, entity_id: i64) {
         self.cs.board.shift_remove(&entity_id);
         self.cs.titan_used1.shift_remove(&entity_id);
         self.cs.titan_used2.shift_remove(&entity_id);
@@ -4644,7 +4644,7 @@ impl Tracker {
     }
 
     /// TS `applyConstructedBoardTag`。
-    pub fn apply_constructed_board_tag(&mut self, ev: &TagEv<'_>) {
+    fn apply_constructed_board_tag(&mut self, ev: &TagEv<'_>) {
         let is_minion =
             ev.card_type == Some("MINION") || self.cs.minions_in_play.contains_key(&ev.entity_id);
         if !is_minion {
@@ -4903,7 +4903,7 @@ impl Tracker {
 
     /// Resolve only this PLAY's successful-spell contributions. Card-play
     /// history, deck/hand movements and unrelated effects are never rolled back.
-    pub(crate) fn settle_spell_casts(&mut self) {
+    pub(super) fn settle_spell_casts(&mut self) {
         for play in std::mem::take(&mut self.cs.pending_spell_casts) {
             match play.observation.resolution() {
                 PlayResolution::Sealed { .. } => {}
@@ -5044,12 +5044,12 @@ impl Tracker {
     /* ═══════════ 卡组条目增减 ═══════════ */
 
     /// TS `dbfOf`。
-    pub fn dbf_of(&mut self, card_id: &str) -> Option<i64> {
+    pub(super) fn dbf_of(&mut self, card_id: &str) -> Option<i64> {
         self.deck.dbf_of(&*self.cards, card_id)
     }
 
     /// TS `oppDbfOf`：没导入对手卡组时一律 `None`。
-    pub fn opp_dbf_of(&mut self, card_id: &str) -> Option<i64> {
+    pub(super) fn opp_dbf_of(&mut self, card_id: &str) -> Option<i64> {
         if !self.cs.opp_deck_imported {
             return None;
         }
@@ -5057,7 +5057,7 @@ impl Tracker {
     }
 
     /// TS `oppDecRemaining`。
-    pub fn opp_dec_remaining(&mut self, card_id: &str) {
+    pub(super) fn opp_dec_remaining(&mut self, card_id: &str) {
         let Some(dbf) = self.opp_dbf_of(card_id) else {
             return;
         };
@@ -5069,7 +5069,7 @@ impl Tracker {
     }
 
     /// TS `oppIncRemaining`。
-    pub fn opp_inc_remaining(&mut self, card_id: &str) {
+    fn opp_inc_remaining(&mut self, card_id: &str) {
         let Some(dbf) = self.opp_dbf_of(card_id) else {
             return;
         };
@@ -5083,7 +5083,7 @@ impl Tracker {
     /// 我方牌库一张牌（身份已知）离库的扣账：生成牌只扣 created；卡组里还有卡库解析不出的新卡、
     /// 而这张卡库也查不到时（补丁日，B2-09）先记进 `my_unresolved_draws` 不扣——不知道它是不是
     /// 那一行，等卡库更新后由 [`Tracker::refresh_names`] 重算；其余按卡组条目扣。
-    pub(crate) fn debit_my_deck_card(&mut self, entity_id: i64, card_id: &str) {
+    fn debit_my_deck_card(&mut self, entity_id: i64, card_id: &str) {
         if self.cs.my_deck_generated.contains(&entity_id) {
             self.dec_created_only(card_id);
         } else if self.cards.get_by_alias(card_id).is_none() && self.deck_has_unresolved_entries() {
@@ -5105,7 +5105,7 @@ impl Tracker {
     /// 卡库换了一份之后重算 `my_unresolved_draws`（B2-09）：现在解析得出、且在卡组里的补扣那一行；
     /// 解析得出却不在卡组里（或卡组已全部解析、这张仍查不到）的是卡组外的牌，还在手里就补记
     /// 「获得·异职业」；仍无从判断的留待下次。
-    pub(crate) fn reconcile_unresolved_draws(&mut self) {
+    pub(super) fn reconcile_unresolved_draws(&mut self) {
         let pending = std::mem::take(&mut self.cs.my_unresolved_draws);
         for (entity_id, card_id) in pending {
             let known = self.cards.get_by_alias(&card_id).is_some();
@@ -5128,7 +5128,7 @@ impl Tracker {
     }
 
     /// TS `decRemaining`。
-    pub fn dec_remaining(&mut self, card_id: &str) {
+    fn dec_remaining(&mut self, card_id: &str) {
         if let Some(e) = self.deck.entry_of_mut(&*self.cards, card_id) {
             if e.remaining > 0 {
                 e.remaining -= 1;
@@ -5139,7 +5139,7 @@ impl Tracker {
     }
 
     /// TS `decCreatedOnly`。
-    pub fn dec_created_only(&mut self, card_id: &str) {
+    fn dec_created_only(&mut self, card_id: &str) {
         let cur = self.cs.created.get(card_id).copied().unwrap_or(0);
         if cur > 0 {
             self.cs.created.insert(card_id.to_string(), cur - 1);
@@ -5153,7 +5153,7 @@ impl Tracker {
     }
 
     /// TS `isAzalinaCopy`（裂魂者阿扎莉娜）：创建者在 `deckModel.json` 的 `setupDeckCopyCreators`
-    /// 里（TD-E-109，此前写死 `JAIL_430`）。
+    /// 里（TD-E-109，此前写死 `JAIL_430`）。规则表的集成测试直接读它，所以留 `pub`。
     pub fn is_azalina_copy(
         &self,
         creator_card_id: Option<&str>,
@@ -5165,7 +5165,7 @@ impl Tracker {
     }
 
     /// TS `incRemaining`。
-    pub fn inc_remaining(&mut self, card_id: &str) {
+    fn inc_remaining(&mut self, card_id: &str) {
         if let Some(e) = self.deck.entry_of_mut(&*self.cards, card_id) {
             if e.remaining < e.initial {
                 e.remaining += 1;
@@ -5176,14 +5176,14 @@ impl Tracker {
     }
 
     /// TS `incCreated`。
-    pub fn inc_created(&mut self, card_id: &str) {
+    fn inc_created(&mut self, card_id: &str) {
         let key = if card_id.is_empty() { "?" } else { card_id };
         let cur = self.cs.created.get(key).copied().unwrap_or(0);
         self.cs.created.insert(key.to_string(), cur + 1);
     }
 
     /// TS `learnPremium`。
-    pub fn learn_premium(&mut self, card_id: &str, premium: i64) {
+    fn learn_premium(&mut self, card_id: &str, premium: i64) {
         let Some(e) = self.deck.entry_of_mut(&*self.cards, card_id) else {
             return;
         };
@@ -5199,7 +5199,7 @@ impl Tracker {
     /// 与奥秘池共用 `Tracker::card_pool_format` 的分支表，按「本局生成的牌」取：B2-05 当初只改了
     /// 奥秘池，这里仍把经典模式（`FT_CLASSIC`）当狂野，而狂野池恰好排除 `VANILLA`——经典局里收藏池
     /// 生成牌的候选一张经典卡都没有（IR2-I2-03）。竞技场照旧放宽到狂野（与有来源奥秘同口径，
-    /// 竞技场生成 / 发现是否受当季竞技场池限制未证）。
+    /// 竞技场生成 / 发现是否受当季竞技场池限制未证）。集成测试据此核对格式判定，所以留 `pub`。
     #[must_use]
     pub fn constructed_format(&self) -> CardPoolFormat {
         self.card_pool_format(true)
@@ -5208,7 +5208,7 @@ impl Tracker {
     /* ═══════════ Oracle 持有期 ═══════════ */
 
     /// TS `touchHeldOracle`。
-    pub fn touch_held_oracle(&mut self, entity_id: i64, card_id: &str, reset_spells: bool) {
+    fn touch_held_oracle(&mut self, entity_id: i64, card_id: &str, reset_spells: bool) {
         let has_rec = self.cs.held_spell_casts.contains_key(&entity_id);
         // synthesized FULL_ENTITY 可先以匿名 CREATED→HAND 到达
         if card_id.is_empty()
@@ -5418,14 +5418,14 @@ pub(super) fn is_play_move(ev: &ZoneEv<'_>) -> bool {
 
 /// TS `cardHasMechanic`（大小写不敏感）。
 #[must_use]
-pub fn card_has_mechanic(card: Option<&crate::cards_db::CardData>, mechanic: &str) -> bool {
+pub(super) fn card_has_mechanic(card: Option<&crate::cards_db::CardData>, mechanic: &str) -> bool {
     card.and_then(|c| c.mechanics.as_ref())
         .is_some_and(|m| m.iter().any(|x| x.eq_ignore_ascii_case(mechanic)))
 }
 
 /// TS `cardIsElemental`（大小写不敏感）。
 #[must_use]
-pub fn card_is_elemental(card: Option<&crate::cards_db::CardData>) -> bool {
+fn card_is_elemental(card: Option<&crate::cards_db::CardData>) -> bool {
     card.is_some_and(|c| c.has_race("ELEMENTAL"))
 }
 

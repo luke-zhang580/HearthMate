@@ -1793,13 +1793,13 @@ fn assembly_boundaries() {
                 live!(None);
             }
             1 => t.catchup = true,
-            _ => t.now = Box::new(|| 36002000),
+            _ => t.set_now(Box::new(|| 36002000)),
         }
         assert!(t.discover_vm().is_none());
         let r = detail(&t);
         eq!((r.effect_id.as_deref(), r.assemble, r.dynamic_parts) => (Some("FIR_952"), None, None));
         t.catchup = false;
-        t.now = Box::new(|| 36000000);
+        t.set_now(Box::new(|| 36000000));
     }
     assert!(t.cs.assembled.is_empty(), "ephemeral state");
     let discover = E::Discover {
@@ -1864,7 +1864,7 @@ fn assembly_boundaries() {
     let unknown = detail(&t);
     assert!(unknown.assemble.is_none(), "unknown half");
     eq!(unknown.dynamic_parts.unwrap().iter().map(|p|p.half).collect::<Vec<_>>() => [2]);
-    t.now = Box::new(|| 36001000);
+    t.set_now(Box::new(|| 36001000));
     send!(t; &[json::from_str::<E>(r#"{"type":"gameStart"}"#).unwrap(), E::LocalPlayer { player_id: 1, name: None }]);
     live!(Some(state));
     assert!(t.discover_vm().is_none(), "previous game");

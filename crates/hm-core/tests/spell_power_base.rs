@@ -62,7 +62,7 @@ fn shown_with(
     extra: impl Fn(&mut Tracker),
 ) -> Vec<(Shown, Shown)> {
     let mut t = scenario::empty(Vec::new());
-    t.now = Box::new(|| 36_000_000);
+    t.set_now(Box::new(|| 36_000_000));
     let mut p = PowerLogParser::new();
     let mut from = 0;
     let mut shown = Vec::new();
