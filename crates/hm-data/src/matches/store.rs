@@ -3340,15 +3340,28 @@ impl MatchStore {
             return Err(MatchStoreError::RecoveryPending(reason));
         }
         self.recovery_retry_at = Some(std::time::Instant::now());
+        let noted_before = self.issue_list.clone();
         self.recover_interrupted_clear();
         if let Some(reason) = self.recovery_blocked.clone() {
             return Err(MatchStoreError::RecoveryPending(reason));
         }
+        // 这次重试才把认不出的 journal 改名留底：journal 已不在盘上，下面重开读不回这条 Corrupt（留底文件名
+        // 在里面），带到重开后的存储上
+        let moved_aside: Vec<StoreIssue> = self
+            .issue_list
+            .iter()
+            .filter(|issue| issue.kind == StoreIssueKind::Corrupt && !noted_before.contains(issue))
+            .cloned()
+            .collect();
         // 还原完成后按盘上的新样子重开；运行中清空也能进入此路径，内容版本不能倒退。
         tracing::warn!("[matches] 清空中断的还原已在运行中完成，按还原后的数据重载");
         let prev_rev = self.issue_rev;
         let content_rev = self.revision;
         *self = Self::open(&self.file.clone(), self.reopen_options());
+        for issue in moved_aside {
+            self.issue_list.retain(|item| item.kind != issue.kind);
+            self.issue_list.push(issue);
+        }
         self.issue_rev += prev_rev + 1;
         self.revision = content_rev;
         self.bump_revision(None);
@@ -6174,6 +6187,41 @@ mod tests {
         store.append_unique(&rec_json(1)).expect("留底成功后放行");
         assert!(!journal.exists());
         assert_eq!(store.len(), 1);
+    }
+
+    /// 认不出的 journal 开档时改名留底失败、写入前重试才成功：重试记下的那条 Corrupt（带留底文件名）在放行时
+    /// 的重开之后仍在。journal 已不在盘上，重开读盘读不回它；丢了它，状态页就指不出那份留底。
+    #[cfg(windows)]
+    #[test]
+    fn clear_journal_moved_aside_on_retry_keeps_its_corrupt_issue() {
+        use std::os::windows::fs::OpenOptionsExt;
+        let dir = tempfile::tempdir().expect("临时目录");
+        let file = dir.path().join("matches.json");
+        let journal = match_clear_journal_path(&file);
+        fs::write(&journal, "{ 半截").expect("写 journal");
+        // FILE_SHARE_READ：读得到，改名不行
+        let held = fs::OpenOptions::new()
+            .read(true)
+            .share_mode(1)
+            .open(&journal)
+            .expect("占住 journal");
+        let mut store = MatchStore::open(&file, opts());
+        assert!(store.clear_recovery_pending(), "夹具：开档时留底失败、拒写");
+        drop(held);
+        store.append_unique(&rec_json(1)).expect("重试留底后放行");
+        assert!(!journal.exists());
+        let issue = store
+            .issues()
+            .into_iter()
+            .find(|i| i.kind == StoreIssueKind::Corrupt)
+            .unwrap_or_else(|| panic!("重试时记的 Corrupt 丢了：{:?}", store.issues()));
+        assert_eq!(issue.detail.as_deref(), Some("clear-journal"));
+        let kept = dir.path().join(issue.backup.expect("带着留底文件名"));
+        assert!(
+            base_name(&kept).starts_with("matches.clear-journal.json.corrupt-"),
+            "{kept:?}"
+        );
+        assert_eq!(fs::read_to_string(&kept).expect("留底"), "{ 半截");
     }
 
     #[test]
