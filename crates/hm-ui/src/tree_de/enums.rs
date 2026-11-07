@@ -4,7 +4,8 @@
 
 use hm_contract::bg::SessionBgBucket;
 use hm_contract::ipc::{
-    ArchetypeOrigin, ArenaRecordTone, DraftSkipReason, RestoreEntryKind, TwitchAuthPhase,
+    ArchetypeOrigin, ArenaModeSetResult, ArenaRecordTone, DraftSkipReason, RestoreEntryKind,
+    TwitchAuthPhase,
 };
 use hm_contract::match_views::PlaceTone;
 use hm_contract::settings_ui::{
@@ -73,6 +74,9 @@ unit_enums! {
         "none" => None, "bundled" => Bundled, "user" => User, "refreshed" => Refreshed,
     }
     arena_mode: ArenaMode { "normal" => Normal, "underground" => Underground }
+    arena_mode_set_result: ArenaModeSetResult {
+        "ok" => Ok, "unchanged" => Unchanged, "notfound" => NotFound,
+    }
     arena_offer_source: ArenaOfferSource { "memory" => Memory }
     arena_record_tone: ArenaRecordTone { "ok" => Good, "err" => Bad }
     arena_stat_context: ArenaStatContext {

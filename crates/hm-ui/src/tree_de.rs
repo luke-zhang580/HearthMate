@@ -27,7 +27,8 @@ pub(crate) use builder::{decode_deck, encode_deck, hero_dbf, search_cards};
 pub(crate) use cards::{card_detail, card_lite};
 pub(crate) use deck_cache::{deck_analysis, deck_stats_batch};
 pub(crate) use enums::{
-    skin_base, skin_bg_fit, skin_bg_mode, skin_class_scheme, skin_semantic_scheme,
+    arena_mode_set_result, skin_base, skin_bg_fit, skin_bg_mode, skin_class_scheme,
+    skin_semantic_scheme,
 };
 pub(crate) use main_frame::main_state;
 pub(crate) use match_replies::{match_detail, match_page, match_replay};

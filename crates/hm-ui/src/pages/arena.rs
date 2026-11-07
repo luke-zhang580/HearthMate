@@ -17,7 +17,9 @@ use std::collections::{BTreeMap, BTreeSet, HashSet};
 use std::sync::Arc;
 use std::time::Duration;
 
-use hm_contract::ipc::{ArenaRecordTone, ArenaRefCard, ArenaRunSideboardRow};
+use hm_contract::ipc::{
+    ArenaModeSetResult, ArenaRecordTone, ArenaRefCard, ArenaRunSideboardRow, IpcReply, IpcResult,
+};
 use hm_contract::types::{
     ArenaMode, ArenaOfferCard, ArenaOfferVM, ArenaRedraftCardVM, ArenaRedraftVM, ArenaSeasonModeVM,
     ArenaSeasonVM, ArenaStatContext, ArenaStatsMode, ArenaWrKind, CloudArenaClassRow,
@@ -25,8 +27,8 @@ use hm_contract::types::{
 };
 use leptos::prelude::*;
 use leptos::task::spawn_local;
-use serde::Serialize;
 
+use super::status_page::report_refused;
 use super::{
     active_focus_key, attr_selector, badge, chip, curve_chart, fmt_plural_num, fmt_time,
     go_settings, icon, js_num, js_round, klass_tile, lang_or_default, metric, note, note_classed,
@@ -1408,6 +1410,22 @@ fn run_head(env: Env, lang: &str, run: &ArenaRunVM, done: bool) -> impl IntoView
     }
 }
 
+const SET_ARENA_MODE: &str = "set-arena-mode";
+
+/// `set-arena-mode` 回包（`IpcReply<ArenaModeSetResult>`）的结论：三态照收；失败信封（越权 `forbidden`）原样交回给调用方
+/// 落日志；回包解不开时为 `Err(None)`（解码失败已按命令名上报）。
+fn mode_reply(reply: &serde_json::Value) -> Result<ArenaModeSetResult, Option<IpcResult>> {
+    match bridge::decode_ipc_reply_with(
+        SET_ARENA_MODE,
+        reply,
+        crate::tree_de::arena_mode_set_result,
+    ) {
+        Ok(IpcReply::Data(result)) => Ok(result),
+        Ok(IpcReply::Failed(refused)) => Err(Some(refused)),
+        Err(_) => Err(None),
+    }
+}
+
 /// 进行中轮次的模式下拉：改值走 `set-arena-mode`；「轮次已不存在」回滚并提示，「值没变」保留用户选择（R-21）。
 fn mode_select(env: Env, run: &ArenaRunVM) -> impl IntoView {
     let tr = env.tr;
@@ -1434,23 +1452,27 @@ fn mode_select(env: Env, run: &ArenaRunVM) -> impl IntoView {
             return;
         }
         select.set_disabled(true);
-        let payload = ArenaModeArgs {
-            payload: ArenaModePayload {
-                run_id: run_id.clone(),
-                mode: chosen,
-            },
-        };
+        let args = serde_json::json!({ "payload": { "runId": run_id.clone(), "mode": chosen } });
         spawn_local(async move {
-            let res: Result<String, _> = bridge::cmd("set_arena_mode", &payload).await;
-            match res.as_deref() {
-                Ok("notfound") => {
+            let res = match bridge::call(SET_ARENA_MODE, args).await {
+                Ok(reply) => mode_reply(&reply),
+                Err(err) => {
+                    bridge::report_error(SET_ARENA_MODE, &err);
+                    Err(None)
+                }
+            };
+            match res {
+                Ok(ArenaModeSetResult::Ok) => schedule_refetch(env.ctx),
+                Ok(ArenaModeSetResult::Unchanged) => {}
+                Ok(ArenaModeSetResult::NotFound) => {
                     select.set_value(previous);
                     // IR-E-14：此前静默回退，用户不知道为什么
                     toast(ToastKind::Err, tr.t("arena.mode.notFound")());
                 }
-                Ok("ok") => schedule_refetch(env.ctx),
-                Ok(_) => {}
-                Err(_) => {
+                Err(refused) => {
+                    if let Some(refused) = refused {
+                        report_refused(SET_ARENA_MODE, refused.error.as_deref());
+                    }
                     select.set_value(previous);
                     toast(ToastKind::Err, tr.t("arena.mode.saveFailed")());
                 }
@@ -1470,18 +1492,6 @@ fn mode_select(env: Env, run: &ArenaRunVM) -> impl IntoView {
             {options}
         </select>
     }
-}
-
-#[derive(Debug, Serialize)]
-#[serde(rename_all = "camelCase")]
-struct ArenaModePayload {
-    run_id: String,
-    mode: String,
-}
-
-#[derive(Debug, Serialize)]
-struct ArenaModeArgs {
-    payload: ArenaModePayload,
 }
 
 /// 进行中轮次：已选张数 + 模式下拉 + 法力曲线（IR2-G-24：已选只写张数，不复述下拉里的统计口径）。
@@ -2636,6 +2646,26 @@ mod tests {
         assert_eq!(ug.len(), 2, "定了模式不再有占位项");
         assert!(ug[1].selected && !ug[0].selected);
         assert_eq!(mode_value(Some(ArenaMode::Underground)), "underground");
+    }
+
+    /// 改模式的回包按 `IpcReply<ArenaModeSetResult>` 读：越权的失败信封是「被拒」（交回原因落日志），不能当回包解码失败
+    /// （契约漂移）上报；三态照收。
+    #[test]
+    fn mode_reply_tells_refusal_from_the_three_states() {
+        let forbidden = json!({ "ok": false, "error": "forbidden" });
+        assert_eq!(
+            mode_reply(&forbidden),
+            Err(Some(IpcResult::failure("forbidden")))
+        );
+        assert_eq!(mode_reply(&json!("ok")), Ok(ArenaModeSetResult::Ok));
+        assert_eq!(
+            mode_reply(&json!("unchanged")),
+            Ok(ArenaModeSetResult::Unchanged)
+        );
+        assert_eq!(
+            mode_reply(&json!("notfound")),
+            Ok(ArenaModeSetResult::NotFound)
+        );
     }
 
     /// r7UiBArena「IR2-E-39」+ IR-H2-09：参考榜空态按原因分，顺序即优先级。
