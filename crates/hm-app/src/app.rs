@@ -1544,6 +1544,21 @@ fn attach_mulligan_stage(snapshot: &mut hm_core::types::AppState, data: &DataPla
         .as_ref()
         .and_then(|d| d.mulligan_hand.as_deref())
         .unwrap_or_default();
+    // 第十四轮 D26：战绩页留牌统计卡（`hm_data::matches::insights::mulligan_summary`）在出厂视图（不筛选、活动集）里
+    // 有没有这套卡组——同一个卡组认法（牌表指纹，`MatchLite::shares_deck_list`）、同一个计入门槛
+    // （`MatchLite::mulligan_stats`）。查表面在帧外按修订算好，这里只剩字符串比较
+    let has_local = snapshot
+        .deck
+        .as_ref()
+        .and_then(|d| d.code.as_deref())
+        .filter(|c| !c.is_empty())
+        .is_some_and(|code| {
+            let fingerprint = hm_core::deckstring::deck_list_fingerprint(Some(code));
+            data.lookups
+                .matches
+                .iter()
+                .any(|m| m.mulligan_stats && m.shares_deck_list(code, fingerprint.as_deref()))
+        });
     overlay.mulligan =
         hm_core::overlay_stage::mulligan_stage_vm(&hm_core::overlay_stage::MulliganStageInput {
             hand,
@@ -1552,6 +1567,7 @@ fn attach_mulligan_stage(snapshot: &mut hm_core::types::AppState, data: &DataPla
             sample: data.meta_sample,
             // r14「留牌一句」的云统计来源句（TS `metaSampleSuffix` 读 `state.cloud.constructed`）
             cloud: Some(&*data.cloud.value),
+            has_local,
         });
     // 真机缺陷 #9 诊断：整排无留牌率时记一次原因与云端构筑摘要（同一组候选只记一次，热帧不重复）
     let Some(miss) = overlay.mulligan.as_ref().and_then(|m| m.miss.as_ref()) else {
@@ -3915,6 +3931,7 @@ mod tests {
             opp_name: opp.map(str::to_owned),
             result: result.to_string(),
             game_type: None,
+            mulligan_stats: false,
         };
         StoreLookups {
             matches: vec![
@@ -4054,6 +4071,7 @@ mod tests {
                 opp_name: opp.map(str::to_owned),
                 result: result.to_string(),
                 game_type: gt.map(str::to_owned),
+                mulligan_stats: false,
             };
         let lk = StoreLookups {
             matches: vec![
@@ -4472,6 +4490,81 @@ mod tests {
             heroes.iter().all(|h| h.get("playerName").is_none()),
             "战网名剥掉"
         );
+    }
+
+    /// 第十四轮 D26：主播模式把对手手牌标记层换成收起态（3 张也收）；对手面板的手牌行与压缩行（`opp.hand`）和
+    /// 分区计数 / 调度 / 显隐（`oppPanel`）照旧。
+    #[test]
+    fn streamer_mode_collapses_hand_markers_but_not_the_opp_panel() {
+        use serde_json::json;
+        let hand_card = |turn: i64| hm_core::types::OppHandCardVM {
+            turn,
+            origin: hm_core::types::OppHandOrigin::Drawn,
+            ..hm_core::types::OppHandCardVM::default()
+        };
+        let engine = || super::EngineFrameInput {
+            snapshot: hm_core::types::AppState {
+                game: hm_core::types::GameVM {
+                    in_game: true,
+                    turn: 6,
+                    game_type: Some("GT_RANKED".to_string()),
+                    ..hm_core::types::GameVM::default()
+                },
+                opp: hm_core::types::OppVM {
+                    hand: vec![
+                        hm_core::types::OppHandCardVM {
+                            card_id: Some("CS2_029".to_string()),
+                            name: Some("火球术".to_string()),
+                            cost: Some(4),
+                            ..hand_card(5)
+                        },
+                        hand_card(3),
+                        hand_card(1),
+                    ],
+                    deck_count: 20,
+                    ..hm_core::types::OppVM::default()
+                },
+                ..hm_core::types::AppState::default()
+            },
+            ..super::EngineFrameInput::default()
+        };
+        let dir = tempfile::tempdir().expect("临时目录");
+        let mut c = ctx(dir.path());
+        let data = DataPlane::default();
+        let mut patch = serde_json::Map::new();
+        patch.insert("overlayEnabled".to_string(), json!(true));
+        patch.insert("showOppHandMarkers".to_string(), json!(true));
+        c.settings.set(&patch).expect("写盘");
+        let plain = build_frame_with(&mut c, engine(), 1, &data).hot_map();
+        let markers = &plain["overlay"]["handMarkers"];
+        assert_eq!(markers["compact"], json!(false), "{markers}");
+        assert_eq!(markers["chips"][0]["name"], json!("火球术"), "{markers}");
+
+        let mut patch = serde_json::Map::new();
+        patch.insert("streamerMode".to_string(), json!(true));
+        c.settings.set(&patch).expect("写盘");
+        let streamer = build_frame_with(&mut c, engine(), 2, &data).hot_map();
+        let markers = &streamer["overlay"]["handMarkers"];
+        assert_eq!(markers["compact"], json!(true), "3 张也收起：{markers}");
+        assert_eq!(
+            markers["chips"].as_array().map(Vec::len),
+            Some(3),
+            "{markers}"
+        );
+        assert!(
+            markers["chips"][0]["name"].is_null(),
+            "收起态不出卡名：{markers}"
+        );
+        assert_eq!(
+            streamer["opp"]["hand"], plain["opp"]["hand"],
+            "对手面板的手牌行与压缩行"
+        );
+        for key in ["handCount", "mulligan", "sections"] {
+            assert_eq!(
+                streamer["oppPanel"][key], plain["oppPanel"][key],
+                "oppPanel.{key}"
+            );
+        }
     }
 
     #[test]
@@ -5081,6 +5174,76 @@ mod tests {
         }
     }
 
+    /// 第十四轮 D26（缺陷 #9）：整排没有留牌率时，战绩页留牌统计卡里有这套卡组（同牌表、有调度决策的局）才在原因后
+    /// 接「战绩页有本机留牌统计」；只有不带调度决策的局不加；换成别的卡组跟着变。
+    #[test]
+    fn mulligan_miss_points_to_local_stats_of_this_deck() {
+        use serde_json::json;
+        const DECK_A: &str = "AAECAa0GAewHAoYIicMCAA==";
+        const DECK_A_SHARE: &str =
+            "### 我的卡组\n# 职业：德鲁伊\nAAECAa0GAewHAoYIicMCAA==\n# 1x 蓝腮战士";
+        const DECK_B: &str = "AAECAa0GAAGGCAA=";
+        let dir = tempfile::tempdir().expect("临时目录");
+        let mut c = ctx(dir.path());
+        let lite = |id: &str, pos: i64| hm_core::types::CardLiteVM {
+            card_id: id.to_string(),
+            name: id.to_string(),
+            cost: pos,
+            pos: Some(pos),
+            ..hm_core::types::CardLiteVM::default()
+        };
+        let engine = |code: &str| super::EngineFrameInput {
+            snapshot: hm_core::types::AppState {
+                game: hm_core::types::GameVM {
+                    in_game: true,
+                    turn: 1,
+                    during_mulligan: Some(true),
+                    game_type: Some("GT_RANKED".to_string()),
+                    ..hm_core::types::GameVM::default()
+                },
+                deck: Some(hm_core::types::DeckVM {
+                    code: Some(code.to_string()),
+                    mulligan_hand: Some(vec![lite("A1", 1), lite("B2", 2), lite("C3", 3)]),
+                    ..hm_core::types::DeckVM::default()
+                }),
+                ..hm_core::types::AppState::default()
+            },
+            ..super::EngineFrameInput::default()
+        };
+        let with_rows = |rows: Vec<(&str, bool)>| DataPlane {
+            lookups: std::sync::Arc::new(StoreLookups {
+                matches: rows
+                    .into_iter()
+                    .map(|(code, mulligan_stats)| crate::stores::MatchLite {
+                        deck_fingerprint: hm_core::deckstring::deck_list_fingerprint(Some(code)),
+                        deck_code: Some(code.to_string()),
+                        opp_name: None,
+                        result: "WON".to_string(),
+                        game_type: Some("GT_RANKED".to_string()),
+                        mulligan_stats,
+                    })
+                    .collect::<Vec<_>>()
+                    .into(),
+                ..StoreLookups::default()
+            }),
+            ..DataPlane::default()
+        };
+        let cloud_only = json!({ "key": "overlay.mullMissCloud" });
+        let with_local = json!({
+            "parts": [{ "key": "overlay.mullMissCloud" }, { "key": "overlay.mullMissLocal" }],
+            "sep": " · ",
+        });
+        for (seq, deck, rows, want) in [
+            (1, DECK_A, vec![(DECK_A_SHARE, true)], &with_local),
+            (2, DECK_A, vec![(DECK_A, false)], &cloud_only),
+            (3, DECK_B, vec![(DECK_A, true)], &cloud_only),
+        ] {
+            let hot = build_frame_with(&mut c, engine(deck), seq, &with_rows(rows)).hot_map();
+            let miss = &hot["overlay"]["mulligan"]["miss"];
+            assert_eq!(miss, want, "第 {seq} 帧：{}", hot["overlay"]);
+        }
+    }
+
     /// 设置开关逐键落到 `OverlayFlags`：全新安装的设置（出厂值 `default_settings_map`）与契约 `AppSettings::default()`
     /// 同口径——金标 `tracker_vm` 的 `overlay` 子树按后者取设置，两边不得漂移。
     #[test]
@@ -5102,6 +5265,7 @@ mod tests {
                 show_effects: d.show_effects,
                 show_play_order: d.show_play_order,
                 show_bg_panel: d.show_bg_panel,
+                streamer_mode: d.streamer_mode,
             }
         );
     }

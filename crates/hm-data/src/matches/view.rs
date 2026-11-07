@@ -1377,7 +1377,7 @@ mod tests {
     }
 }
 
-/// 战绩行在「卡组战绩 / 重逢战绩」上只用到这几列。
+/// 战绩行在「卡组战绩 / 重逢战绩」与留牌原因胶囊的本机提示上只用到这几列。
 #[derive(Debug, Clone)]
 pub struct MatchLite {
     /// 落库时的卡组码；`matchesShareDeckList` 按牌表比，不是按码逐字比
@@ -1395,6 +1395,8 @@ pub struct MatchLite {
     /// 对局类型（IR2-I-01）：战棋 / 佣兵的旧记录可能带着上一局构筑的卡组码，
     /// 卡组战绩读时按它排除；战棋「前四记 WON」也不进重逢战绩。
     pub game_type: Option<String>,
+    /// 这局计入战绩页留牌统计（`insights::counts_for_mulligan_stats`，第十四轮 D26）
+    pub mulligan_stats: bool,
 }
 
 impl MatchLite {

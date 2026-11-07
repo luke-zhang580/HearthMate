@@ -55,6 +55,8 @@ pub struct OverlayFlags {
     pub show_play_order: bool,
     /// TS `showBgPanel !== false`
     pub show_bg_panel: bool,
+    /// 主播模式（`streamerMode`）：对手手牌标记层张数少也用收起态（第十四轮 D26）。只在宿主里用，不进 VM
+    pub streamer_mode: bool,
 }
 
 /// 客户端牌桌是否已经出现（UI-MULL-1），由 LoadingScreen.log 推进：进入 GAMEPLAY 场景（`OnSceneLoaded() …
@@ -193,7 +195,7 @@ pub fn overlay_vm(i: &OverlayInput<'_>) -> OverlayVM {
     // 不在本帧对局态里，由宿主帧装配另叠（`mulligan` 这里恒空）
     let hand_markers = panels
         .opp_hand_markers
-        .then(|| crate::overlay_stage::opp_hand_markers_vm(&i.opp.hand));
+        .then(|| crate::overlay_stage::opp_hand_markers_vm(&i.opp.hand, f.streamer_mode));
 
     OverlayVM {
         scene,
@@ -1042,5 +1044,47 @@ mod tests {
         f.game.game_type = Some("GT_RANKED".to_string());
         f.opp.hand.clear();
         assert_eq!(f.vm().hand_markers, None);
+    }
+
+    /// 第十四轮 D26：主播模式只把标记层换成收起态（3 张也收），VM 其余部分与关着时相同。
+    #[test]
+    fn streamer_mode_only_collapses_hand_markers() {
+        let mut f = Frame::new();
+        f.game = game(true, 4, false);
+        f.game.game_type = Some("GT_RANKED".to_string());
+        f.opp.hand = vec![
+            OppHandCardVM {
+                turn: 5,
+                origin: crate::types::OppHandOrigin::Drawn,
+                card_id: Some("CS2_029".to_string()),
+                name: Some("火球术".to_string()),
+                cost: Some(4),
+                ..OppHandCardVM::default()
+            },
+            OppHandCardVM::default(),
+            OppHandCardVM::default(),
+        ];
+        let off = f.vm();
+        f.flags.streamer_mode = true;
+        let on = f.vm();
+        assert!(!off.hand_markers.clone().expect("门开着应给胶囊").compact);
+        let collapsed = on.hand_markers.clone().expect("门开着应给胶囊");
+        assert!(collapsed.compact, "3 张也收起");
+        assert_eq!(collapsed.chips.len(), 3);
+        assert_eq!(
+            (collapsed.chips[0].name.as_deref(), collapsed.chips[0].cost),
+            (None, Some(4))
+        );
+        assert_eq!(
+            OverlayVM {
+                hand_markers: None,
+                ..on
+            },
+            OverlayVM {
+                hand_markers: None,
+                ..off
+            },
+            "标记层以外的阶段 / 显隐 / 展开不变"
+        );
     }
 }

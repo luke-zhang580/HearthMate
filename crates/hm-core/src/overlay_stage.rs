@@ -68,6 +68,8 @@ pub struct MulliganStageInput<'a> {
     pub sample: bool,
     /// `AppState.cloud` 分片原值（无数据时 `null` / `None`）：「留牌一句」的云统计来源句读其中的 `constructed`（r14）
     pub cloud: Option<&'a Value>,
+    /// 战绩页留牌统计卡在出厂视图（不筛选、活动集）里有当前这套卡组的一组：整排原因末尾提示去那里看（第十四轮 D26）
+    pub has_local: bool,
 }
 
 /// 留牌贴牌舞台的逐格内容（TS `renderMulliganOnCards` + `mulliganAdvice`）。候选不足 3 张时 `None`
@@ -86,7 +88,7 @@ pub fn mulligan_stage_vm(i: &MulliganStageInput<'_>) -> Option<MulliganStageVM> 
         .collect();
     // 样本量写进格子（D1-13）：有一格有就都出头行
     let with_head = cards.iter().any(|c| c.sample.is_some());
-    let miss = miss_reason(&cards, constructed.is_some());
+    let miss = miss_reason(&cards, constructed.is_some(), i.has_local);
     Some(MulliganStageVM {
         cards,
         with_head,
@@ -96,16 +98,26 @@ pub fn mulligan_stage_vm(i: &MulliganStageInput<'_>) -> Option<MulliganStageVM> 
 
 /// 整排都没有留牌率时的原因（真机缺陷 #9：狂野自定义卡组对阵画面四格全是「无统计 + —」，读不出为什么）：
 /// 云统计分片里没有构筑摘要 = 本局环境的云端构筑数据没取到（换环境 / 换卡组后作废重拉中、拉取失败或云统计关闭）；
-/// 有摘要但这几张都不在表里 = 云端数据未收录。有一格有留牌率就不给（逐格徽章已能说明）。
-fn miss_reason(cards: &[MulliganStageCardVM], has_constructed: bool) -> Option<UiText> {
+/// 有摘要但这几张都不在表里 = 云端数据未收录。有一格有留牌率就不给（逐格徽章已能说明）。战绩页有这套卡组的本机
+/// 留牌统计时末尾接一句去那里看（`has_local`，第十四轮 D26）。
+fn miss_reason(
+    cards: &[MulliganStageCardVM],
+    has_constructed: bool,
+    has_local: bool,
+) -> Option<UiText> {
     if cards.iter().any(|c| c.keep_pct.is_some()) {
         return None;
     }
-    Some(UiText::key(if has_constructed {
+    let reason = UiText::key(if has_constructed {
         "overlay.mullMissCards"
     } else {
         "overlay.mullMissCloud"
-    }))
+    });
+    Some(if has_local {
+        UiText::join(vec![reason, UiText::key("overlay.mullMissLocal")], " · ")
+    } else {
+        reason
+    })
 }
 
 /// 贴在游戏展示牌上的调度候选（TS `mulliganOfferCards`）：去掉幸运币（后手币不在换牌区），按 ZONE_POSITION
@@ -348,8 +360,9 @@ const OPP_HAND_AGED_TURNS: i64 = 4;
 const MARKER_NAME_BUDGET_HALVES: u32 = 8;
 
 /// 对手手牌标记层的胶囊内容（TS `renderOppHandMarkers` 里与几何无关的部分）。显隐门由调用方先看。
-pub(crate) fn opp_hand_markers_vm(hand: &[OppHandCardVM]) -> OppHandMarkersVM {
-    let compact = hand.len() >= MARKER_COMPACT_AT;
+/// 主播模式下张数少也用拥挤态（第十四轮 D26）：直播画面上每枚只留入手回合与宝石 / 来源，卡名、预备、增益进悬停提示。
+pub(crate) fn opp_hand_markers_vm(hand: &[OppHandCardVM], streamer_mode: bool) -> OppHandMarkersVM {
+    let compact = streamer_mode || hand.len() >= MARKER_COMPACT_AT;
     OppHandMarkersVM {
         compact,
         chips: hand.iter().map(|c| marker_chip(c, compact)).collect(),
@@ -582,6 +595,7 @@ mod tests {
             sources,
             sample,
             cloud: None,
+            has_local: false,
         })
         .expect("三张候选应出舞台")
     }
@@ -743,17 +757,39 @@ mod tests {
             "aggregate": true,
         }});
         let hand = three();
-        let uncovered = mulligan_stage_vm(&MulliganStageInput {
-            hand: &hand,
-            meta: &json!({ "ZZZ_999": { "mullKeep": 50.0 } }),
-            sources: &Value::Null,
-            sample: false,
-            cloud: Some(&cloud),
-        })
-        .expect("三张候选应出舞台");
-        assert_eq!(uncovered.miss, Some(UiText::key("overlay.mullMissCards")));
+        let uncovered_with = |has_local: bool| {
+            mulligan_stage_vm(&MulliganStageInput {
+                hand: &hand,
+                meta: &json!({ "ZZZ_999": { "mullKeep": 50.0 } }),
+                sources: &Value::Null,
+                sample: false,
+                cloud: Some(&cloud),
+                has_local,
+            })
+            .expect("三张候选应出舞台")
+        };
+        assert_eq!(
+            uncovered_with(false).miss,
+            Some(UiText::key("overlay.mullMissCards"))
+        );
+        // 第十四轮 D26：战绩页有这套卡组的本机留牌统计 → 原因后面接一句去那里看
+        assert_eq!(
+            uncovered_with(true).miss,
+            Some(UiText::join(
+                vec![
+                    UiText::key("overlay.mullMissCards"),
+                    UiText::key("overlay.mullMissLocal"),
+                ],
+                " · "
+            ))
+        );
         let one = stage(&json!({ "B2": { "mullKeep": 52.0 } }), &Value::Null, false);
         assert_eq!(one.miss, None, "有一格有留牌率就不给整排原因");
+        assert_eq!(
+            miss_reason(&one.cards, false, true),
+            None,
+            "有一格有留牌率时本机提示也不出"
+        );
         // 序列化：缺省时不出键（热帧与旧夹具不变）
         let v = serde_json::to_value(&one).expect("序列化");
         assert!(v.get("miss").is_none(), "{v}");
@@ -853,7 +889,7 @@ mod tests {
         let mut coin = known(opp_card(3, OppHandOrigin::Created), "GAME_005", "幸运币", 0);
         coin.opening_coin = Some(true);
         assert_eq!(marker_turn(&coin), UiText::default());
-        let vm = opp_hand_markers_vm(&[coin.clone(), opp_card(5, OppHandOrigin::Drawn)]);
+        let vm = opp_hand_markers_vm(&[coin.clone(), opp_card(5, OppHandOrigin::Drawn)], false);
         let chip = &vm.chips[0];
         assert_eq!(chip.turn, UiText::default());
         assert_eq!(
@@ -877,10 +913,13 @@ mod tests {
         assert_eq!(marker_round(&opp_card(4, OppHandOrigin::Start)), None);
         assert_eq!(marker_round(&opp_card(5, OppHandOrigin::Drawn)), Some(3));
         assert_eq!(marker_round(&opp_card(2, OppHandOrigin::Created)), Some(1));
-        let vm = opp_hand_markers_vm(&[
-            opp_card(0, OppHandOrigin::Start),
-            opp_card(5, OppHandOrigin::Drawn),
-        ]);
+        let vm = opp_hand_markers_vm(
+            &[
+                opp_card(0, OppHandOrigin::Start),
+                opp_card(5, OppHandOrigin::Drawn),
+            ],
+            false,
+        );
         let rounds: Vec<Option<i64>> = vm.chips.iter().map(|c| c.round).collect();
         assert_eq!(rounds, [None, Some(3)]);
         assert_eq!(
@@ -912,6 +951,7 @@ mod tests {
                 sources: &sources,
                 sample,
                 cloud,
+                has_local: false,
             })
             .expect("三张候选应出舞台")
             .cards[0]
@@ -1091,7 +1131,7 @@ mod tests {
             stolen,
             aged,
         ];
-        let vm = opp_hand_markers_vm(&hand);
+        let vm = opp_hand_markers_vm(&hand, false);
         assert!(!vm.compact);
         assert_eq!(vm.chips.len(), 5);
         let [start, drawn, created, stolen, aged] = &vm.chips[..] else {
@@ -1138,7 +1178,7 @@ mod tests {
             hand
         };
 
-        let six = opp_hand_markers_vm(&hand_of(6));
+        let six = opp_hand_markers_vm(&hand_of(6), false);
         assert!(!six.compact);
         let k = &six.chips[0];
         assert_eq!(k.name.as_deref(), Some("血法师萨…"));
@@ -1148,7 +1188,7 @@ mod tests {
         );
 
         for n in [7, 9, 12] {
-            let vm = opp_hand_markers_vm(&hand_of(n));
+            let vm = opp_hand_markers_vm(&hand_of(n), false);
             assert!(vm.compact, "{n} 张应进拥挤态");
             let k = &vm.chips[0];
             assert_eq!(k.cost, Some(2), "拥挤态已知牌留宝石");
@@ -1165,6 +1205,31 @@ mod tests {
             );
             assert_eq!(g.cost, None);
         }
+    }
+
+    /// 第十四轮 D26：主播模式下张数少也进拥挤态（与 ≥7 张同一套取舍），关掉恢复。
+    #[test]
+    fn streamer_mode_collapses_a_short_hand() {
+        let mut rich = known(opp_card(5, OppHandOrigin::Drawn), "K", "血法师萨尔诺斯", 2);
+        rich.prepared = Some(true);
+        rich.buffs = Some(vec![CardBuffVM::default()]);
+        let mut gift = opp_card(6, OppHandOrigin::Created);
+        gift.gift = Some(true);
+        let hand = [rich, gift, opp_card(2, OppHandOrigin::Drawn)];
+
+        let on = opp_hand_markers_vm(&hand, true);
+        assert!(on.compact, "3 张也收起");
+        assert_eq!(on.chips.len(), 3, "每张牌仍各有一枚");
+        let k = &on.chips[0];
+        assert_eq!((k.turn.clone(), k.cost), (turn_text("3"), Some(2)));
+        assert_eq!((k.name.as_deref(), k.prepared, k.buffs), (None, None, None));
+        assert_eq!(on.chips[1].badge, Some(OppHandMarkerBadge::Gift));
+
+        let off = opp_hand_markers_vm(&hand, false);
+        assert!(!off.compact);
+        let k = &off.chips[0];
+        assert_eq!(k.name.as_deref(), Some("血法师萨…"));
+        assert_eq!((k.prepared, k.buffs), (Some(true), Some(1)));
     }
 
     /// `oppHandAged`：满 4 回合才算久持，缺 turnsInHand 按 0 计；`oppHandKnown`：cardId 与卡名齐全才算已知。

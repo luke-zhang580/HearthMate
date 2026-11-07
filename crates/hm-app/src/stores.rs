@@ -5409,6 +5409,7 @@ exports.RELATED_CARDS_DATA = {
             opp_name: None,
             result: "WON".to_string(),
             game_type: None,
+            mulligan_stats: false,
         };
         let cases: [(Option<&str>, &str); 8] = [
             (Some(A), A),       // 逐字相等

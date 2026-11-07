@@ -174,6 +174,10 @@ impl MatchService {
                         opp_name: r.opp_name.clone(),
                         result: r.result.clone(),
                         game_type: r.game_type.clone(),
+                        mulligan_stats: r
+                            .mulligan
+                            .as_ref()
+                            .is_some_and(super::insights::counts_for_mulligan_stats),
                     }
                 })
                 .collect();

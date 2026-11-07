@@ -408,6 +408,7 @@ fn golden_overlay(vm: &Value) -> Result<Value, String> {
             show_effects: d.show_effects,
             show_play_order: d.show_play_order,
             show_bg_panel: d.show_bg_panel,
+            streamer_mode: d.streamer_mode,
         },
     });
     serde_json::to_value(overlay).map_err(|e| format!("overlay 序列化：{e}"))

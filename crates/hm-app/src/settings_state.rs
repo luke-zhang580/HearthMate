@@ -560,5 +560,6 @@ pub(crate) fn overlay_flags_of(
         show_effects: settings.flag("showEffects"),
         show_play_order: settings.flag("showPlayOrder"),
         show_bg_panel: settings.get("showBgPanel").and_then(Value::as_bool) != Some(false),
+        streamer_mode: settings.flag("streamerMode"),
     }
 }

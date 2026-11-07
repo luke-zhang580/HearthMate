@@ -308,7 +308,8 @@ mod tests {
         // 回合标签还没落（turn ≤ 0）的非起手牌也归调度期写起手，不写「回合 0」（与标记层胶囊同口径）
         for origin in [OppHandOrigin::Created, OppHandOrigin::Drawn] {
             assert_eq!(label(origin, 0, false), OppHandTurnLabelVM::default());
-            let chips = crate::overlay_stage::opp_hand_markers_vm(&[hand_card(0, origin)]).chips;
+            let chips =
+                crate::overlay_stage::opp_hand_markers_vm(&[hand_card(0, origin)], false).chips;
             assert_eq!(chips[0].turn, UiText::key("overlay.oppHandMarkMull"));
         }
     }

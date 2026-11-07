@@ -727,6 +727,7 @@
   "meta.sourceFetched": "fetched {t}",
   "overlay.mullMissCloud": "No mulligan stats: cloud constructed data for this format is unavailable",
   "overlay.mullMissCards": "No mulligan stats: cloud constructed data does not cover these cards",
+  "overlay.mullMissLocal": "Your own mulligan stats are on the Matches page",
   "meta.keep": "Keep {mullKeep}% · Keep WR {mullWr}%",
   "meta.line": "Meta: {text}",
   "grave.discarded": "Discarded",

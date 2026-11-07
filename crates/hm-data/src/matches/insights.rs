@@ -70,6 +70,12 @@ struct CardDecision<'a> {
     advice: Option<MulliganAdvice>,
 }
 
+/// 这局计不计入留牌统计：起手非空（[`decisions_of`] 才不空）。战绩页留牌统计卡（[`mulligan_summary`]）与悬浮层原因胶囊
+/// 的「战绩页有本机留牌统计」（`MatchLite::mulligan_stats`）共用这一个门槛。
+pub(crate) fn counts_for_mulligan_stats(m: &MatchMulligan) -> bool {
+    !m.initial.is_empty()
+}
+
 /// 把一局的起手按 cardId 合并：起手张数、留下张数（起手 − 换掉，按起手的首次出现保序）。
 fn decisions_of(m: &MatchMulligan) -> Vec<CardDecision<'_>> {
     let mut out: Vec<CardDecision<'_>> = Vec::new();
@@ -206,13 +212,14 @@ pub fn mulligan_summary<'a>(
     let mut decks: IndexMap<String, (GroupAcc, IndexMap<String, GroupAcc>)> = IndexMap::new();
     let mut games = 0;
     for record in records {
-        let Some(m) = record.mulligan.as_ref() else {
+        let Some(m) = record
+            .mulligan
+            .as_ref()
+            .filter(|m| counts_for_mulligan_stats(m))
+        else {
             continue;
         };
         let decisions = decisions_of(m);
-        if decisions.is_empty() {
-            continue;
-        }
         games += 1;
         let deck_key = record
             .deck_code
@@ -322,7 +329,10 @@ pub fn match_mulligan_view(m: &MatchMulligan) -> Option<MatchMulliganViewVM> {
 
 #[cfg(test)]
 mod tests {
-    use super::{match_mulligan_view, mulligan_summary, MULLIGAN_MIN_SAMPLE, MULLIGAN_NO_DECK_KEY};
+    use super::{
+        counts_for_mulligan_stats, match_mulligan_view, mulligan_summary, MULLIGAN_MIN_SAMPLE,
+        MULLIGAN_NO_DECK_KEY,
+    };
     use hm_core::types::{
         MatchMulligan, MatchMulliganCard, MatchRecord, MulliganAdvice, MulliganGroupStat,
     };
@@ -382,6 +392,27 @@ mod tests {
         };
         assert!(mulligan_summary([&plain], str::to_string).is_none());
         assert!(mulligan_summary(std::iter::empty(), str::to_string).is_none());
+    }
+
+    /// 计入门槛（战绩页留牌统计卡与悬浮层的本机提示共用）：有调度记录但起手为空的局不计。
+    #[test]
+    fn only_games_with_an_opening_hand_count() {
+        let counted = game(1, Some("D1"), "HUNTER", "WON", vec![card("A", None)], &[]);
+        let mut empty = counted.clone();
+        if let Some(m) = empty.mulligan.as_mut() {
+            m.initial.clear();
+        }
+        let gate = |r: &MatchRecord| r.mulligan.as_ref().is_some_and(counts_for_mulligan_stats);
+        assert!(gate(&counted));
+        assert!(!gate(&empty));
+        assert!(
+            mulligan_summary([&empty], str::to_string).is_none(),
+            "汇总同一门槛"
+        );
+        assert_eq!(
+            mulligan_summary([&counted, &empty], str::to_string).map(|s| s.games),
+            Some(1)
+        );
     }
 
     /// 留下 / 换掉的张次与局、胜率分母不含平局；同名两张各算一次决策。

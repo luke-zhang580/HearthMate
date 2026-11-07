@@ -727,6 +727,7 @@
   "meta.sourceFetched": "抓取 {t}",
   "overlay.mullMissCloud": "暂无留牌统计 · 本赛制的云端构筑数据不可用",
   "overlay.mullMissCards": "暂无留牌统计 · 云端构筑数据未收录这几张",
+  "overlay.mullMissLocal": "战绩页有本机留牌统计",
   "meta.keep": "留牌率 {mullKeep}% · 留牌胜率 {mullWr}%",
   "meta.line": "数据：{text}",
   "grave.discarded": "被弃",
