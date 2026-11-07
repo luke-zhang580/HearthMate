@@ -37,6 +37,7 @@ pub mod wiring;
 
 pub use service::ArenaService;
 
+pub use crate::cloud::parse::ARENA_CLASS_CONTEXTS;
 pub use deck_sync::{
     arena_deck_with_sideboards, collapse_arena_legendary_browse_prefix, deckstring_covers_deck,
     decode_arena_deckstring, decode_arena_deckstring_full, normalize_arena_picks,
@@ -58,7 +59,7 @@ pub use runs::{
 pub use season::{
     arena_high_wins_threshold, arena_patch_date_ms, arena_run_format, arena_season_clock,
     arena_season_recap, arena_season_start_ts, ArenaSeasonModeRecap, ArenaSeasonRecap,
-    ArenaSeasonRow, ARENA_CLASS_CONTEXTS,
+    ArenaSeasonRow,
 };
 pub use store::{
     merge_arena_snapshot_counts, ArenaStore, ArenaStoreOptions, AuthoritativeDeckOpts,

@@ -35,7 +35,8 @@ pub const CONSTRUCTED_MIN_CARD_SAMPLE: f64 = 30.0;
 pub const CONSTRUCTED_MIN_DETAIL_COVERAGE: f64 = 0.75;
 /// 构筑云表只有标准 / 狂野两张。
 pub const CONSTRUCTED_FORMAT: &str = "standard";
-/// 竞技场云统计的职业 context 白名单（`src/shared/arena.ts` 的 `ARENA_CLASS_CONTEXTS`）。
+/// 竞技场云统计除 `global` 以外的职业 context：Firestone 职业分表的文件名（全小写），即端点路径里 `{context}`
+/// 的合法取值（[`normalize_arena_stat_context`]），也是职业码换算出的键（`arena_pick_score::arena_class_context`）。
 pub const ARENA_CLASS_CONTEXTS: [&str; 11] = [
     "deathknight",
     "demonhunter",

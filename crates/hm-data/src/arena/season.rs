@@ -285,21 +285,6 @@ pub fn arena_runs_in_season<T: Clone>(
         .collect()
 }
 
-/// Firestone 职业分表文件名（全小写；TS `ARENA_CLASS_CONTEXTS`）。
-pub const ARENA_CLASS_CONTEXTS: [&str; 11] = [
-    "deathknight",
-    "demonhunter",
-    "druid",
-    "hunter",
-    "mage",
-    "paladin",
-    "priest",
-    "rogue",
-    "shaman",
-    "warlock",
-    "warrior",
-];
-
 #[cfg(test)]
 mod tests {
     use super::*;
