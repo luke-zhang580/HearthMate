@@ -1187,4 +1187,76 @@ mod tests {
         assert_eq!(saved.replay_start, saved.consumed);
         assert!(cache.exists());
     }
+
+    /// 片段写盘失败的会话：同会话断点照拦，交回应用、用户目录、监视器与会话目录。
+    fn session_with_a_snippet_failure() -> (
+        tempfile::TempDir,
+        tauri::App<tauri::test::MockRuntime>,
+        LogWatcher,
+        std::path::PathBuf,
+    ) {
+        let root = tempfile::tempdir().unwrap();
+        let install = root.path().join("hs");
+        let session = install.join("Logs").join("Hearthstone_2026_09_10_21_30_00");
+        std::fs::create_dir_all(&session).unwrap();
+        let user = root.path().join("user");
+        std::fs::create_dir_all(&user).unwrap();
+        std::fs::write(session.join("Power.log"), joined(&real_arena_lines())).unwrap();
+        std::fs::write(
+            hm_data::matches::snippet::snippet_dir(&user),
+            b"not a directory",
+        )
+        .unwrap();
+        let app = app_at(&user, &install);
+        let mut watcher = LogWatcher::new();
+        catch_up(&mut watcher, app.handle());
+        assert!(crate::drain::snippet_write_failures(&user) > 0);
+        save_now(&mut watcher, app.handle(), true);
+        assert!(
+            !user.join(FILE_NAME).exists(),
+            "同会话：片段没写上，断点不越过这一局"
+        );
+        (root, app, watcher, session)
+    }
+
+    /// 断点只认当前会话：炉石重启进了新会话（Power.log 里还没有对局，追赶直接跳到文件尾、不回放），
+    /// 旧会话的片段写盘失败不能让新会话一个断点都写不出。
+    #[test]
+    fn snippet_failure_in_one_session_does_not_block_the_next_session() {
+        let (root, app, mut watcher, old) = session_with_a_snippet_failure();
+        let next = old.with_file_name("Hearthstone_2026_09_10_22_00_00");
+        std::fs::create_dir_all(&next).unwrap();
+        let log = next.join("Power.log");
+        std::fs::write(
+            &log,
+            "D 22:00:01.0000000 GameState.DebugPrintOptions() - id=1\n",
+        )
+        .unwrap();
+        catch_up(&mut watcher, app.handle());
+        assert_eq!(watcher.session_dir.as_deref(), Some(next.as_path()));
+        append(
+            &log,
+            "D 22:00:02.0000000 GameState.DebugPrintOptions() - id=2\n",
+        );
+        tauri::async_runtime::block_on(watcher.tick(app.handle()));
+        save_now(&mut watcher, app.handle(), true);
+        assert!(watcher.checkpoint.is_some(), "新会话照常写断点");
+        assert!(root.path().join("user").join(FILE_NAME).exists());
+    }
+
+    /// Power.log 被截断（炉石重开同名文件）：旧内容的片段写盘失败同样补不回，不能拦住新内容的断点。
+    #[test]
+    fn snippet_failure_before_a_power_truncation_does_not_block_the_new_content() {
+        let (root, app, mut watcher, session) = session_with_a_snippet_failure();
+        std::fs::write(
+            session.join("Power.log"),
+            "D 22:00:01.0000000 GameState.DebugPrintOptions() - id=1\n",
+        )
+        .unwrap();
+        tauri::async_runtime::block_on(watcher.tick(app.handle()));
+        assert_eq!(watcher.session_dir.as_deref(), Some(session.as_path()));
+        save_now(&mut watcher, app.handle(), true);
+        assert!(watcher.checkpoint.is_some(), "截断后的新内容照常写断点");
+        assert!(root.path().join("user").join(FILE_NAME).exists());
+    }
 }

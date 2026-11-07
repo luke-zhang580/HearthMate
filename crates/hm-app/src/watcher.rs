@@ -836,6 +836,7 @@ impl LogWatcher {
         // 换会话要先把竞技场 contains 静默窗收掉（在 `Ctx` 锁之外调）
         if let Some(ctx) = app.try_state::<AppContext>() {
             ctx.stores().cancel_arena_contains();
+            self.rebase_saved_receipt(app, &ctx);
         }
         if let Some(tz) = app.try_state::<AppContext>().and_then(|ctx| {
             ctx.engine()
@@ -912,6 +913,9 @@ impl LogWatcher {
             self.checkpoint_attempt_at = 0;
             self.undelivered = false;
             self.verified_store_key = None;
+            if let Some(ctx) = app.try_state::<AppContext>() {
+                self.rebase_saved_receipt(app, &ctx);
+            }
         }
         let now = crate::logging::now_ms();
         let [power_lines, loading_lines, decks_lines] = self.held.take_or_hold(
@@ -1613,15 +1617,20 @@ impl LogWatcher {
         }
     }
 
-    /// 回放从恢复起点重来：此前丢掉的对局与片段都会重投 / 补写，闸门只看这次回放开始之后的增量
-    /// （WCH-03 / STO-5）。日志线程 panic 重建后基线归零，不重设就会被进程内的旧累计永远拦住。
-    /// 屏障取不到收据时投递 panic 的基线不动：宁可多停，不放过回放期间新的丢局。
+    /// 闸门只拦「断点停在原地、重启重放能补回」的丢失，累计却是进程级的，所以凡是旧丢失再也补不回
+    /// 的起点都要把基线重设到当前累计（WCH-03 / STO-5）：
+    /// - 回放从恢复起点重来：此前丢掉的对局与片段都会重投 / 补写（日志线程 panic 重建后基线归零，
+    ///   也靠这里）；
+    /// - 换会话：断点只认当前会话，旧会话的丢失拦住新会话的断点也补不回；
+    /// - Power.log 截断：旧内容已不在文件里。
+    ///
+    /// 屏障先排空已入队的投递，再读累计；取不到收据时投递 panic 的基线不动：宁可多停，不放过新的丢局。
     fn rebase_saved_receipt<R: Runtime>(&mut self, app: &AppHandle<R>, ctx: &AppContext) {
         if let Some(persister) = app.try_state::<crate::drain::DrainPersister>() {
             match persister.flush_report(CHECKPOINT_BARRIER_WAIT) {
                 Ok(report) => self.saved_receipt.deliver_panics = report.deliver_panics,
                 Err(error) => tracing::warn!(
-                    "[watcher] 回放前未取得持久化屏障收据（{error:?}），断点闸门沿用旧基线"
+                    "[watcher] 重设断点闸门基线时未取得持久化屏障收据（{error:?}），投递 panic 沿用旧基线"
                 ),
             }
         }
