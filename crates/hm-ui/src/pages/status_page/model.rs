@@ -35,7 +35,7 @@ pub(crate) fn tone_icon(tone: StatusTone) -> &'static str {
         StatusTone::Info => "#i-info-f",
         StatusTone::Warn => "#i-warn-f",
         StatusTone::Err => "#i-err-f",
-        StatusTone::Unknown => "#i-unknown",
+        StatusTone::Unknown => "#i-info",
     }
 }
 
@@ -265,7 +265,7 @@ mod tests {
         assert_eq!(v_class(StatusTone::Ok), "v", "ok 行文字不上色");
         assert_eq!(v_class(StatusTone::Info), "v");
         assert_eq!(v_class(StatusTone::Unknown), "v unknown");
-        assert_eq!(tone_icon(StatusTone::Unknown), "#i-unknown");
+        assert_eq!(tone_icon(StatusTone::Unknown), "#i-info");
         assert_eq!(tone_icon(StatusTone::Warn), "#i-warn-f");
         assert_eq!(health_icon(None), "#i-ok-f");
         assert_eq!(hero_class(None), "card status-hero col-12");
