@@ -1,6 +1,6 @@
 # HearthMate 前端 UI · 设计规范与参考资料（v2.1，2026-11-07）
 
-现行规范是 [`UI-DESIGN-SPEC.md`](./UI-DESIGN-SPEC.md)（FINAL-SPEC v2.1，按 `crates/hm-ui` 现行源码整理），[`SCREENS.md`](./SCREENS.md) 是各场景的组件清单与验收点。产品运行态的样式与图标以 `src/renderer/styles/`（`tokens.css` 等）和 `src/renderer/icons.svg` 为准，皮肤预设在 `crates/hm-contract/src/skin/`。2026-11-06 批准的 v3 改版已于 2026-11-07 实施完成，长期有效的规范已合入 `UI-DESIGN-SPEC.md` 和 `SCREENS.md`（v2.1），设计说明归档为 [`archive/ui-design-PROTOTYPE-v3.md`](../archive/ui-design-PROTOTYPE-v3.md)。
+现行规范是 [`UI-DESIGN-SPEC.md`](./UI-DESIGN-SPEC.md)（FINAL-SPEC v2.1，按 `crates/hm-ui` 现行源码整理），[`SCREENS.md`](./SCREENS.md) 是各场景的组件清单与验收点。产品运行态的样式与图标以 `src/renderer/styles/`（`tokens.css` 等）和 `src/renderer/icons.svg` 为准，皮肤预设在 `crates/hm-contract/src/skin/`。2026-11-06 批准的 v3 改版已于 2026-11-07 实施完成，长期有效的规范已合入 `UI-DESIGN-SPEC.md` 和 `SCREENS.md`（v2.1），设计说明已移到项目外归档。
 
 - **定稿双核素雅主题**（已作为皮肤预设实现）：
   - **风格 C（主推浅色 · 素雅宣纸 `Serene Alabaster`）**：宣纸米白 `#F4F3EF` + 纯白卡片 `#FFFFFF` + 普鲁士蓝 `#3568D4` + 浓墨字 `#1A1917`
@@ -21,9 +21,6 @@
 | --- | --- | --- |
 | [`UI-DESIGN-SPEC.md`](./UI-DESIGN-SPEC.md) | 最终设计规范 v2.1（2026-11-07 并入 v3 原型已落地的规范）：核心原则、风格 C / E Token 全表、悬浮层与舞台、主窗口 | 现行 |
 | [`SCREENS.md`](./SCREENS.md) | 画板与场景的组件清单及验收点 | 现行 |
-| [`tokens.css`](./tokens.css) / [`icons.svg`](./icons.svg) | 设计令牌与线性图标的参考副本 | 参考；不要删除：v1 画板（`prototype/boards/`）用到的图标符号与令牌变量只定义在这两份文件里，删了画板就无法还原 |
-| [`prototype/v3.html`](./prototype/v3.html) | v3 单文件交互原型（浏览器直接打开；令牌与配色取自现行皮肤预设） | 历史参考：2026-11-07 实施完成，设计说明归档为 [`archive/ui-design-PROTOTYPE-v3.md`](../archive/ui-design-PROTOTYPE-v3.md)；裁决见 ROADMAP §4 D12 |
-| [`prototype/boards/`](./prototype/boards/) | 2026-09 v1 原型的 12 块画板（HTML 片段，依赖本目录 `tokens.css`），说明见 [`prototype/README.md`](./prototype/README.md) | 历史参考 |
-| [`preview/`](./preview/) | v1 画板截图（2026-09-19） | 历史参考 |
+| [`prototype/v3.html`](./prototype/v3.html) | v3 单文件交互原型（浏览器直接打开；令牌与配色取自现行皮肤预设） | 历史参考：2026-11-07 实施完成，设计说明在项目外归档；裁决见 ROADMAP §4 D12 |
 
-单文件交互原型 `prototype/prototype.html` 原由 npm 装配脚本拼接画板生成、从未入库，r15 去 npm 后已没有生成入口（`.gitignore` 里的对应条目也已随 `9a7b6306` 删除）；v2.0（风格 C / E）的单文件原型没有入库。对 FINAL-SPEC v1.0 的独立评审已移至 [`archive/ui-design-REVIEW-CRITIC-2026-09-12.md`](../archive/ui-design-REVIEW-CRITIC-2026-09-12.md)。
+2026-09 v1 原型的 12 块画板（`prototype/boards/`）、截图（`preview/`）与只为还原画板留着的 `tokens.css` / `icons.svg` 参考副本，已于 2026-11-07 按用户第十四轮裁定移出仓库（ROADMAP §4 D26），存于项目外归档。单文件交互原型 `prototype/prototype.html` 原由 npm 装配脚本拼接画板生成、从未入库，r15 去 npm 后已没有生成入口（`.gitignore` 里的对应条目也已随 `9a7b6306` 删除）；v2.0（风格 C / E）的单文件原型没有入库。对 FINAL-SPEC v1.0 的独立评审（`ui-design-REVIEW-CRITIC-2026-09-12.md`）也在项目外归档。
