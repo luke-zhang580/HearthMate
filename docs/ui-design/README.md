@@ -27,4 +27,4 @@
 | [`prototype/boards/`](./prototype/boards/) | 2026-09 v1 原型的 12 块画板（HTML 片段，依赖本目录 `tokens.css`），说明见 [`prototype/README.md`](./prototype/README.md) | 历史参考 |
 | [`preview/`](./preview/) | v1 画板截图（2026-09-19） | 历史参考 |
 
-单文件交互原型 `prototype/prototype.html` 原由 npm 装配脚本拼接画板生成（`.gitignore` 忽略），r15 去 npm 后已没有生成入口；v2.0（风格 C / E）的单文件原型没有入库。对 FINAL-SPEC v1.0 的独立评审已移至 [`archive/ui-design-REVIEW-CRITIC-2026-09-12.md`](../archive/ui-design-REVIEW-CRITIC-2026-09-12.md)。
+单文件交互原型 `prototype/prototype.html` 原由 npm 装配脚本拼接画板生成、从未入库，r15 去 npm 后已没有生成入口（`.gitignore` 里的对应条目也已随 `9a7b6306` 删除）；v2.0（风格 C / E）的单文件原型没有入库。对 FINAL-SPEC v1.0 的独立评审已移至 [`archive/ui-design-REVIEW-CRITIC-2026-09-12.md`](../archive/ui-design-REVIEW-CRITIC-2026-09-12.md)。

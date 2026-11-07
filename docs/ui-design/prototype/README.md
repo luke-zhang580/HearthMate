@@ -7,7 +7,7 @@
 
 注意事项：
 
-- 单文件原型 `prototype.html` 原由 npm 装配脚本拼接画板生成，路径已被 `.gitignore` 忽略；r15 去 npm 后没有生成入口，新原型不要用这个文件名。
+- 单文件原型 `prototype.html` 原由 npm 装配脚本拼接画板生成、从未入库；r15 去 npm 后没有生成入口，`.gitignore` 里的对应条目也已随 `9a7b6306` 删除。
 - v2.0（风格 C / E 双核素雅主题）的单文件原型没有入库。现行设计以 [`../UI-DESIGN-SPEC.md`](../UI-DESIGN-SPEC.md)（FINAL-SPEC v2.0）和 [`crates/hm-ui/src/`](../../../crates/hm-ui/src/lib.rs) 源码为准。
 - 不要新增独立的 `.js` / `.ts` / `.mjs` / `package*.json` 文件：`cargo xtask de-npm-check` 按扩展名统计，HTML 内联脚本不计入。
 
