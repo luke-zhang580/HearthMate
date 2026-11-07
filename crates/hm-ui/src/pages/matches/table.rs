@@ -132,6 +132,45 @@ fn result_cell(tr: Tr, m: &MatchPageRow, is_bg: bool) -> (&'static str, bool, St
     (class, false, t_enum(tr, "result", Some(m.result.as_str())))
 }
 
+/// 一局的摘要（首页「上一局 / 最近对局」与本表同一口径）。
+pub(crate) struct MatchCells {
+    /// 我方：构筑写职业，战棋写英雄名
+    pub(crate) mine: String,
+    /// 我方职业（战棋没有）
+    pub(crate) mine_class: Option<String>,
+    pub(crate) opp: String,
+    pub(crate) opp_class: Option<String>,
+    pub(crate) mode: String,
+    pub(crate) result_class: &'static str,
+    pub(crate) result_text: String,
+    /// 没记录时长时为空
+    pub(crate) duration: String,
+}
+
+pub(crate) fn match_cells(tr: Tr, m: &MatchPageRow) -> MatchCells {
+    let is_bg = is_bg_type(m.game_type.as_deref());
+    let mine = match m.bg_hero_name.as_deref().filter(|n| is_bg && !n.is_empty()) {
+        Some(name) => name.to_owned(),
+        None => t_enum(tr, "class", m.my_class.as_deref()),
+    };
+    let class_of = |k: &Option<String>| k.clone().filter(|k| !is_bg && !k.is_empty());
+    let (result_class, _, result_text) = result_cell(tr, m, is_bg);
+    MatchCells {
+        mine,
+        mine_class: class_of(&m.my_class),
+        opp: opp_text(tr, m, is_bg),
+        opp_class: class_of(&m.opp_class),
+        mode: t_enum(tr, "gt", m.game_type.as_deref()),
+        result_class,
+        result_text,
+        duration: if m.duration_sec > 0 {
+            fmt_duration(m.duration_sec)
+        } else {
+            String::new()
+        },
+    }
+}
+
 /// 表上方「显示最近 n 场 / 共 m 场」（`#matches-cap`）：截到显示上限或宿主还有更早记录时出；缓存到上限后
 /// 补「已达缓存上限」。`summary_total` = 摘要的非战棋局数 + 战棋局数（截断提示数的是表格行，含战棋）。
 fn cap_text(

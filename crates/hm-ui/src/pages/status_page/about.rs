@@ -145,9 +145,13 @@ fn show(ctx: AppCtx, info: &AboutInfo) {
             go_settings(ctx, "set-updates");
         }));
     }
-    // TS `goDiagnostics`：`deepLink('status', 'btn-export-diagnostics')`（切到状态页、滚到导出诊断包并高亮）
+    // 切到首页、滚到快捷操作里的「导出诊断包」并高亮
     actions.push(InfoAction::new("about.feedback", true, move || {
-        deep_link(ctx, Tab::Status, Some("btn-export-diagnostics".to_owned()));
+        deep_link(
+            ctx,
+            Tab::Status,
+            Some(super::home::EXPORT_DIAGNOSTICS_ID.to_owned()),
+        );
     }));
 
     show_info(

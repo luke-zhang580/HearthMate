@@ -48,18 +48,33 @@ use self::archetype_matrix::ArchetypeMatrixCard;
 use self::bar_stats::MatchesStatsGrid;
 use self::bg_stats::BgStatsCard;
 use self::mulligan_stats::MulliganStatsCard;
-use self::session::MatchesSessionCard;
 use self::store::{sto, MatchView};
 use self::trend::MatchesTrendCard;
 use super::lang_or_default;
 use crate::app::{use_app, AppCtx, Tab};
 use crate::i18n::Tr;
 
+pub(crate) use self::fetch::latest_rows;
+// 今日会话回顾不受筛选影响，放在首页
+pub(crate) use self::session::MatchesSessionCard;
+pub(crate) use self::table::match_cells;
+
 /// 状态页的更新入口即使在战棋筛选下也须可达；本次挂载临时露出原型库管理卡（它在统计视图里）。
 pub(crate) fn open_archetypes(ctx: AppCtx) {
     archetype_matrix::reveal_library();
     sto(|s| s.view.set(MatchView::Stats));
     crate::app::deep_link(ctx, Tab::Matches, Some("btn-archetypes-refresh".to_owned()));
+}
+
+/// 首页点开一局：切到对局视图并展开这一局（这一局不在当前筛选结果里时只切页）。
+pub(crate) fn open_match(ctx: AppCtx, key: String) {
+    sto(|s| {
+        s.view.set(MatchView::Games);
+        s.expanded.update(|e| {
+            e.insert(key);
+        });
+    });
+    crate::app::activate(ctx, Tab::Matches);
 }
 
 /// 导出期间 disabled 会使按钮失焦；等响应式属性更新后，只归还落到 body 的焦点。
@@ -174,7 +189,6 @@ pub(crate) fn MatchesPage() -> impl IntoView {
             </div>
             <div class="matches-view" class:hidden=move || !shown(MatchView::Stats)>
                 {head::view_empty(env, MatchView::Stats)}
-                <MatchesSessionCard/>
                 <MatchesTrendCard/>
                 <MatchesStatsGrid/>
                 <ArchetypeMatrixCard/>

@@ -6,7 +6,7 @@ use crate::app::MainMatchSummary as MatchSummary;
 use std::sync::Arc;
 use std::time::Duration;
 
-use hm_contract::ipc::{IpcReply, MatchPageReply};
+use hm_contract::ipc::{IpcReply, MatchPageReply, MatchPageRow};
 use leptos::prelude::*;
 use leptos::task::spawn_local;
 use serde::Serialize;
@@ -53,6 +53,24 @@ struct PageQuery<'a> {
     #[serde(flatten)]
     filter: &'a MatchQuery,
     include_archived: bool,
+}
+
+/// 不带筛选的最新 `limit` 局（首页「上一局 / 最近对局」；不含归档，不绑定本页的分页版本）。
+pub(crate) async fn latest_rows(limit: usize) -> Result<Vec<MatchPageRow>, BridgeError> {
+    let filter = MatchQuery::default();
+    let args = QueryArgs {
+        query: PageQuery {
+            limit,
+            before: None,
+            base_revision: None,
+            since_revision: None,
+            oldest_key: None,
+            filter: &filter,
+            include_archived: false,
+        },
+    };
+    reply(bridge::cmd_reply_with("get-match-page", &args, crate::tree_de::match_page).await)
+        .map(|page| page.records)
 }
 
 /// 拆宿主信封：失败信封（越权 `forbidden` 等）按宿主拒绝处理，错误码进 [`BridgeError::Rejected`]。

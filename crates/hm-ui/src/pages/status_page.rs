@@ -9,9 +9,10 @@
 //! - 结论条「≤3 颗平铺、溢出不止一颗才进『更多』」与常驻四颗（预览 / 刷新 / 日志 / 诊断）的排版；
 //! - 首启卡的会话记忆（`pages::onboarding`）、恢复通知 toast 的去重（`sidebar`）。
 //!
-//! DOM：页头 → `#onboard-card` → `.status-hero` → `#status-session-strip` → 四个 `.st-group`（27 行 `.kv`，DOM 顺序
-//! 固定，不在 VM 里的行加 `.hidden`）→ `#status-tip`。27 行走同一个行组件（[`row_view`]）。
-//! 首帧前保持 index.html 的初值（骨架 `.skel`、初始显隐）。
+//! 页面是首页：页头（标题旁写今天的日期 + 预览）→ `#onboard-card` → `.status-hero`（只在警告 / 出错时出现）→ 当前卡组 +
+//! 今日会话（`#status-session-strip`）→ 上一局 + 快捷操作 → 今日会话回顾 → 「系统状态」抬头 → 四个
+//! `.st-group`（27 行 `.kv`，DOM 顺序固定，不在 VM 里的行加 `.hidden`；正常时随抬头收起）→ `#status-tip`。
+//! 27 行走同一个行组件（[`row_view`]），卡片在 [`home`]。首帧前保持 index.html 的初值（骨架 `.skel`、初始显隐）。
 //!
 //! 对外接口：[`StatusPage`]（壳的 `Tab::Status` 路由）、[`sidebar_status`]（侧栏健康胶囊 / 就绪进度 + 状态页全局钩子）、
 //! [`open_about`]（「关于」对话框：侧栏版本号 / 更新横幅也用）；给 `pages::onboarding` 用的 [`Env`] /
@@ -19,11 +20,14 @@
 
 mod about;
 mod actions;
+mod home;
 mod model;
 mod sidebar;
 
 use hm_contract::ipc::IpcReply;
-use hm_contract::types::{StatusActionVM, StatusGroup, StatusPageRowVM, StatusPageVM, StatusTone};
+use hm_contract::types::{
+    StatusActionVM, StatusGroup, StatusHealthKind, StatusPageRowVM, StatusPageVM, StatusTone,
+};
 use leptos::prelude::*;
 use leptos::task::spawn_local;
 use serde_json::Value;
@@ -39,6 +43,7 @@ pub(crate) use self::sidebar::sidebar_status;
 
 use self::actions::{export_diagnostics, open_logs, refresh_cards, toggle_preview};
 use self::model::{HeroSlot, HeroStatic};
+use super::matches::MatchesSessionCard;
 use super::{icon, lang_or_default, onboarding};
 use crate::app::{use_app, AppCtx, Tab};
 use crate::bridge;
@@ -404,7 +409,7 @@ fn row_view(
     }
 }
 
-/// 一组 `.st-group`（`h2` 组名 + `.normal` 计数文案 + 行）。
+/// 一组 `.st-group`（`h2` 组名 + `.normal` 计数文案 + 行）；「系统状态」收起时整组收起。
 fn group_view(
     env: Env,
     g: &'static GroupSpec,
@@ -412,6 +417,7 @@ fn group_view(
     ready: Memo<bool>,
     lang: Memo<String>,
     http: RwSignal<Option<String>>,
+    open: RwSignal<bool>,
 ) -> impl IntoView {
     let tr = env.ctx.tr;
     let normal = move || {
@@ -430,7 +436,7 @@ fn group_view(
         .map(IntoAny::into_any)
         .collect_view();
     view! {
-        <section class="st-group col-12" data-group=g.attr>
+        <section class="st-group col-12" class:hidden=move || !open.get() data-group=g.attr>
             <h2>
                 <span data-i18n=g.key>{tr.t(g.key)}</span>
                 <span class="normal">{normal}</span>
@@ -442,17 +448,10 @@ fn group_view(
 
 /* ───────────────────────── 结论条 ───────────────────────── */
 
-/// 结论条常驻「预览」按钮（`#btn-preview`）：节点只随修复动作的变化重建，开关态 / 文案 / 主次样式 / 图标都在按钮内就地
-/// 更新——点它翻转预览后焦点留在按钮上（NEW-hmui-b2-07；TS 每帧 `insertBefore` 重插节点也会丢焦点）。
-fn preview_button(
-    env: Env,
-    on: Memo<bool>,
-    label_key: Memo<String>,
-    has_fixes: bool,
-    in_menu: bool,
-) -> impl IntoView {
+/// 页头「预览」按钮（`#btn-preview`）：开关态 / 文案 / 主次样式 / 图标都在按钮内就地更新，点它翻转预览后焦点
+/// 留在按钮上。预览开着是次要样式；首帧前（键为空）不出。
+fn preview_button(env: Env, on: Memo<bool>, label_key: Memo<String>) -> impl IntoView {
     let tr = env.ctx.tr;
-    // 文案只写内层 <span>（§2.4）；首帧前（键为空）与 index.html 一样是空 span、不带 aria-pressed
     let label = move || {
         label_key.with(|k| {
             if k.is_empty() {
@@ -465,20 +464,19 @@ fn preview_button(
     let pressed = move || {
         label_key.with(|k| (!k.is_empty()).then(|| if on.get() { "true" } else { "false" }))
     };
-    let secondary = move || model::preview_secondary(on.get(), has_fixes);
     let play_icon = move || if on.get() { "#i-eye-off" } else { "#i-play" };
     let busy = env.preview_busy;
     view! {
         <button
             type="button"
             id="btn-preview"
-            class=model::static_class(in_menu)
-            class:primary=move || !secondary()
-            class:secondary=secondary
+            class="btn"
+            class:primary=move || !on.get()
+            class:secondary=move || on.get()
+            class:hidden=move || label_key.with(String::is_empty)
             class:is-loading=move || busy.get()
             disabled=move || busy.get()
             aria-pressed=pressed
-            role=in_menu.then_some("menuitem")
             on:click=move |_| toggle_preview(env)
         >
             <svg class="ic" aria-hidden="true">
@@ -538,7 +536,6 @@ fn static_button(
 fn hero_buttons(
     env: Env,
     logs_busy: RwSignal<bool>,
-    preview: (Memo<bool>, Memo<String>),
     fixes: &[StatusActionVM],
     inline: bool,
 ) -> impl IntoView {
@@ -550,9 +547,6 @@ fn hero_buttons(
                 HeroSlot::Fix { first, action } => {
                     action_button(env, action, model::fix_class(first, in_menu), Some(in_menu))
                         .into_any()
-                }
-                HeroSlot::Preview { has_fixes } => {
-                    preview_button(env, preview.0, preview.1, has_fixes, in_menu).into_any()
                 }
                 HeroSlot::Static(which) => static_button(env, which, logs_busy, in_menu).into_any(),
             }
@@ -571,7 +565,8 @@ fn close_details(ev: &web_sys::MouseEvent) {
     }
 }
 
-/// `.status-hero`（§5.2 ②）：档位类 + 图标 + 复述文案（单行省略，悬停看全文）+ 按钮行。
+/// `.status-hero`：档位类 + 图标 + 复述文案（单行省略，悬停看全文）+ 按钮行。只在警告 / 出错时出现，
+/// 正常时的结论由「系统状态」抬头那一句承担。
 fn hero(env: Env, page: PageMemo, lang: Memo<String>) -> impl IntoView {
     let tr = env.ctx.tr;
     let tone = Memo::new(move |_| page.with(|p| p.as_ref().map(|p| p.hero.tone)));
@@ -600,21 +595,20 @@ fn hero(env: Env, page: PageMemo, lang: Memo<String>) -> impl IntoView {
                 .unwrap_or_default()
         })
     });
-    // 按钮行只随修复动作重建；预览按钮的开关态单独一份（翻转预览不重建按钮行，焦点不丢，NEW-hmui-b2-07）
+    // 按钮行只随修复动作重建
     let fixes = Memo::new(move |_| {
         page.with(|p| p.as_ref().map(|p| p.hero.fixes.clone()).unwrap_or_default())
     });
-    // 复用页内已有的 Memo<bool> / Memo<String> 形态（不为预览态新增一份 Memo 单态化）；首帧前键为空
-    let preview = (
-        Memo::new(move |_| page.with(|p| p.as_ref().is_some_and(|p| p.preview.on))),
-        Memo::new(move |_| {
-            page.with(|p| {
-                p.as_ref()
-                    .map(|p| p.preview.label_key.clone())
-                    .unwrap_or_default()
-            })
-        }),
-    );
+    // 档位类整串重写，`hidden` 也拼在这一串里，免得被重写冲掉
+    let hero_class = move || {
+        let kind = tone.get();
+        let class = model::hero_class(kind);
+        if matches!(kind, Some(StatusHealthKind::Warn | StatusHealthKind::Err)) {
+            class.to_owned()
+        } else {
+            format!("{class} hidden")
+        }
+    };
     let logs_busy = RwSignal::new(false);
     let lead_tip = move || lead.with(|t| (!t.is_empty()).then(|| t.clone()));
     let more_hidden = move || fixes.with(Vec::is_empty);
@@ -630,7 +624,7 @@ fn hero(env: Env, page: PageMemo, lang: Memo<String>) -> impl IntoView {
         }
     });
     view! {
-        <div class=move || model::hero_class(tone.get())>
+        <div class=hero_class>
             <svg class="ic lg" aria-hidden="true">
                 <use href=move || model::health_icon(tone.get())></use>
             </svg>
@@ -638,7 +632,7 @@ fn hero(env: Env, page: PageMemo, lang: Memo<String>) -> impl IntoView {
                 {move || lead.get()}
             </span>
             <div class="btn-row">
-                {move || fixes.with(|f| hero_buttons(env, logs_busy, preview, f, true))}
+                {move || fixes.with(|f| hero_buttons(env, logs_busy, f, true))}
                 // 主动作最多 3 个，其余挪进这里（D2-30 #7）
                 <details class="hero-more" class:hidden=more_hidden id="status-hero-more">
                     <summary class="btn ghost" aria-haspopup="menu">
@@ -646,7 +640,7 @@ fn hero(env: Env, page: PageMemo, lang: Memo<String>) -> impl IntoView {
                         <span data-i18n="status.hero.more">{tr.t("status.hero.more")}</span>
                     </summary>
                     <div class="menu" role="menu" on:click=move |ev| close_details(&ev)>
-                        {move || fixes.with(|f| hero_buttons(env, logs_busy, preview, f, false))}
+                        {move || fixes.with(|f| hero_buttons(env, logs_busy, f, false))}
                     </div>
                 </details>
             </div>
@@ -656,7 +650,7 @@ fn hero(env: Env, page: PageMemo, lang: Memo<String>) -> impl IntoView {
 
 /* ───────────────────────── 今日会话指标条 ───────────────────────── */
 
-/// `#status-session-strip`（§5.2 ④，TS `renderSessionStrip`）：首格 W-L 大数 + 副行；右边三格战棋指标
+/// `#status-session-strip`（首页的「今日会话」卡，TS `renderSessionStrip`）：首格 W-L 大数 + 副行；其后三格战棋指标
 /// （今天没打战棋时整组收起，Duo 桶换标签）。
 fn session_strip(tr: Tr, page: PageMemo, ready: Memo<bool>, lang: Memo<String>) -> impl IntoView {
     let session = Memo::new(move |_| page.with(|p| p.as_ref().map(|p| p.session.clone())));
@@ -722,7 +716,7 @@ fn session_strip(tr: Tr, page: PageMemo, ready: Memo<bool>, lang: Memo<String>) 
         .map(IntoAny::into_any)
         .collect_view();
     view! {
-        <div class="metric-strip col-12" id="status-session-strip">
+        <div class="card col-5" id="status-session-strip">
             <div class="metric" data-metric="session">
                 <div class="kv" id="st-session-row">
                     <span class="k" data-i18n="session.title">{k}</span>
@@ -742,7 +736,7 @@ fn footer_tip_hidden(page: Option<&StatusPageVM>) -> bool {
 
 /* ───────────────────────── 页面 ───────────────────────── */
 
-/// 状态页（`?page=main` 的 `Tab::Status`）。
+/// 首页（`?page=main` 的 `Tab::Status`）。
 #[component]
 pub fn StatusPage() -> impl IntoView {
     let ctx = use_app();
@@ -760,13 +754,41 @@ pub fn StatusPage() -> impl IntoView {
         ctx.state
             .with(|s| lang_or_default(s.as_deref().map_or("", |s| s.lang.as_str())))
     });
+    let health = Memo::new(move |_| {
+        ctx.state.with(|s| {
+            s.as_deref()
+                .and_then(|s| s.status.as_ref())
+                .map(|st| st.health.clone())
+        })
+    });
+    let kind = Memo::new(move |_| health.with(|h| h.as_ref().map(|h| h.kind)));
+    let summary = Memo::new(move |_| {
+        health.with(|h| {
+            h.as_ref()
+                .map(|h| sidebar::pill_text(tr, &h.pill))
+                .unwrap_or_default()
+        })
+    });
+    // 首帧前键为空（预览按钮不出）
+    let preview = (
+        Memo::new(move |_| page.with(|p| p.as_ref().is_some_and(|p| p.preview.on))),
+        Memo::new(move |_| {
+            page.with(|p| {
+                p.as_ref()
+                    .map(|p| p.preview.label_key.clone())
+                    .unwrap_or_default()
+            })
+        }),
+    );
+    let open = home::system_open(kind);
+    let last = home::last_match(ctx);
     let http = http_overlay_url(ctx);
     let groups = GROUPS
         .iter()
-        .map(|g| group_view(env, g, page, ready, lang, http))
+        .map(|g| group_view(env, g, page, ready, lang, http, open))
         .map(IntoAny::into_any)
         .collect_view();
-    let tip_hidden = move || page.with(|p| footer_tip_hidden(p.as_ref()));
+    let tip_hidden = move || !open.get() || page.with(|p| footer_tip_hidden(p.as_ref()));
     view! {
         <section
             id="tab-status"
@@ -774,18 +796,23 @@ pub fn StatusPage() -> impl IntoView {
             class:active=move || ctx.tab.with(|t| *t == Tab::Status)
         >
             <div class="page-head">
-                <h1 data-i18n="status.title">{tr.t("status.title")}</h1>
-                <div class="page-tools"></div>
+                <div class="home-title">
+                    <h1 data-i18n="status.title">{tr.t("status.title")}</h1>
+                    <span class="hint">{move || home::today_text(&lang.get())}</span>
+                </div>
+                <div class="page-tools">{preview_button(env, preview.0, preview.1)}</div>
             </div>
-            // ① 就绪旅程
+            // 首启引导完成前始终置顶
             {onboarding::onboard_card(env, lang)}
-            // ② 健康总览
             {hero(env, page, lang)}
-            // ③ 今日会话紧跟健康结论；修复主动作始终排在它前面。
+            {home::deck_card(ctx)}
             {session_strip(tr, page, ready, lang)}
-            // ④ 四组诊断行；宽屏并列，窄屏保持文档顺序。
+            {home::last_card(ctx, last, lang)}
+            {home::actions_card(env)}
+            <MatchesSessionCard/>
+            // 健康明细：正常时收起，异常时自动展开；宽屏两组并列，窄屏保持文档顺序
+            {home::system_head(tr, open, kind, summary)}
             {groups}
-            // ⑤ 提示
             <p class="note info col-12" id="status-tip" class:hidden=tip_hidden>
                 {icon("i-info-f", "ic")}
                 <span data-i18n="status.tip">{tr.t("status.tip")}</span>

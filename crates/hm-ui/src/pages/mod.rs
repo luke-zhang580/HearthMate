@@ -444,6 +444,19 @@ pub(crate) fn klass_tile(klass: Option<&str>, size: &'static str) -> impl IntoVi
     view! { <span class=class data-klass=data></span> }
 }
 
+/// 迷你费用曲线：0–6 费与 7+ 共 8 根柱，高度按本套最多的那一桶归一；全空时不画。
+pub(crate) fn mini_curve(buckets: &[i64]) -> Option<impl IntoView> {
+    let max = buckets.iter().copied().max().filter(|m| *m > 0)?;
+    let bars = buckets
+        .iter()
+        .map(|n| {
+            let h = (*n).clamp(0, max) * 100 / max;
+            view! { <i style:height=format!("{h}%")></i> }
+        })
+        .collect_view();
+    Some(view! { <span class="mini-curve" aria-hidden="true">{bars}</span> })
+}
+
 /// `.note` 六态单行提示的色档。
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub(crate) enum NoteTone {

@@ -717,8 +717,8 @@ impl Smoke {
         Ok(outcome(
             pass,
             J::Arr(detail),
-            "健康态：.lead scrollWidth<=clientWidth 且 scrollHeight<=clientHeight（文案完整）；\
-             多错误态：文案完整，或可见字符 >=60% 且复述的错误原因（前 16 字）与「n 项错误」计数都在可见区域；\
+            "所有用例：预览入口在页头、不在结论条；健康态：结论条隐藏；\
+             多错误态：结论条显示，文案完整，或可见字符 >=60% 且复述的错误原因（前 16 字）与「n 项错误」计数都在可见区域；\
              所有用例：可见行数 <=2、文案不越出卡片、图标与文案同一行（|icTop-leadTop|<=4）",
         ))
     }
@@ -1737,7 +1737,7 @@ fn frame_reasons(r: &J) -> Vec<String> {
     out
 }
 
-/// IR2-E-01：结论条文案的可见性（页面里执行，逐字照抄 run.mjs 的 readHeroLead）。
+/// IR2-E-01：结论条文案的可见性与预览入口的位置（页面里执行）。
 const READ_HERO_LEAD: &str = r"(() => {
     const hero = document.querySelector('.status-hero');
     const lead = document.getElementById('status-hero-lead');
@@ -1807,6 +1807,8 @@ const READ_HERO_LEAD: &str = r"(() => {
       icTop: ir.top,
       leadTop: lr.top,
       buttonsWrapped: rr.top >= lr.bottom - 1,
+      hidden: hero.classList.contains('hidden'),
+      headPreview: !!document.querySelector('#tab-status .page-head #btn-preview'),
       hasPreview: !!hero.querySelector('#btn-preview'),
       diagnosticsInMenu: !!hero.querySelector('.hero-more .menu #btn-open-logs') &&
         !!hero.querySelector('.hero-more .menu #btn-export-diagnostics'),
@@ -1822,19 +1824,19 @@ fn judge_hero(scenario: &str, m: &J) -> (bool, J) {
     let full = m.get("scrollWidth").num() <= m.get("clientWidth").num()
         && m.get("scrollHeight").num() <= m.get("clientHeight").num();
     let kind = m.get("kind").js_string();
+    if m.get("hasPreview").truthy() || !m.get("headPreview").truthy() {
+        reasons.push("预览入口应在页头，不在结论条".to_owned());
+    }
     if scenario == "status-ok" {
-        if !m.get("hasPreview").truthy() {
-            reasons.push("健康态缺少预览入口".to_owned());
-        }
         if kind != "ok" {
             reasons.push(format!("健康态场景的结论条不是 ok（{kind}）——替身数据漂移"));
         }
-        if !full {
-            reasons.push("文案没有完整显示（scrollWidth > clientWidth 或被截行）".to_owned());
+        if !m.get("hidden").truthy() {
+            reasons.push("健康态不应显示结论条".to_owned());
         }
     } else {
-        if m.get("hasPreview").truthy() || !m.get("diagnosticsInMenu").truthy() {
-            reasons.push("修复态应移除预览，并将日志 / 诊断放进更多".to_owned());
+        if m.get("hidden").truthy() || !m.get("diagnosticsInMenu").truthy() {
+            reasons.push("修复态应显示结论条，并将日志 / 诊断放进更多".to_owned());
         }
         if kind != "err" {
             reasons.push(format!("多错误场景的结论条不是 err（{kind}）"));

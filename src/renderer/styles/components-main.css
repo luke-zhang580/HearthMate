@@ -151,6 +151,39 @@
   background: var(--hm-accent);
   transform-origin: left;
 }
+/* 侧栏底部的悬浮层小卡：跟随状态 + 预览 / 锁定；它占住页脚上方的余白，页脚紧贴其下 */
+.side-ovl {
+  margin: auto 8px 10px;
+  padding: 10px;
+  border: 1px solid var(--hm-line);
+  border-radius: var(--hm-radius-lg);
+  background: var(--hm-surface-1);
+}
+.side-ovl:not(.hidden) + #sidebar-footer {
+  margin-top: 0;
+}
+.side-ovl-head {
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+  margin-bottom: 8px;
+}
+.side-ovl-head .t {
+  font: 600 var(--hm-fs-12)/16px var(--hm-font);
+  color: var(--hm-text);
+}
+.side-ovl-head .st {
+  font: 400 var(--hm-fs-11)/14px var(--hm-font);
+  color: var(--st-text, var(--hm-text-3));
+}
+.side-ovl-acts {
+  display: flex;
+  gap: 6px;
+}
+.side-ovl-acts .btn {
+  flex: 1;
+  min-width: 0;
+}
 #sidebar-footer {
   margin-top: auto;
   display: flex;
@@ -1104,8 +1137,7 @@ tr.match-row:focus-visible > td:last-child {
 }
 
 /* ---- 指标卡 .metric / .kpi ---- */
-.metric-row,
-.metric-strip {
+.metric-row {
   display: flex;
   gap: var(--hm-space-3);
   flex-wrap: wrap;

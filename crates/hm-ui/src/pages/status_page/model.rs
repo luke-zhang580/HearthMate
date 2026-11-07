@@ -80,13 +80,7 @@ pub(crate) fn fix_class(first: bool, in_menu: bool) -> &'static str {
     }
 }
 
-/// 预览按钮是不是次要样式（否则 primary）：预览开着是次要样式（TS `classList.toggle('secondary', on)`）；有修复动作
-/// 时预览退回次要样式，免得同一行两颗 primary（`layoutHeroActions`）。按钮节点常驻，主次随开关就地切类。
-pub(crate) fn preview_secondary(on: bool, has_fixes: bool) -> bool {
-    on || has_fixes
-}
-
-/// 常驻按钮的基础类（预览另按 [`preview_secondary`] 切 `primary` / `secondary`）。
+/// 常驻按钮的基础类。
 pub(crate) fn static_class(in_menu: bool) -> &'static str {
     if in_menu {
         "btn item"
@@ -95,7 +89,7 @@ pub(crate) fn static_class(in_menu: bool) -> &'static str {
     }
 }
 
-/// 结论条常驻按钮（预览之外的三颗）。
+/// 结论条常驻按钮（预览在页头，不进结论条）。
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub(crate) enum HeroStatic {
     Refresh,
@@ -111,10 +105,6 @@ pub(crate) enum HeroSlot {
         first: bool,
         action: StatusActionVM,
     },
-    /// 预览（同一排有修复动作时退回次要样式；开关态在按钮内就地更新）
-    Preview {
-        has_fixes: bool,
-    },
     Static(HeroStatic),
 }
 
@@ -125,7 +115,7 @@ pub(crate) struct HeroItem {
     pub(crate) in_menu: bool,
 }
 
-/// 正常态保留四个常驻动作；有修复动作时优先修复，移除预览与重复刷新，日志 / 诊断留在「更多」。
+/// 没有修复动作时三个常驻动作平铺；有修复动作时优先修复、去掉重复的刷新，日志 / 诊断留在「更多」。
 /// `inline` 取平铺的至多三个修复 / 刷新动作，否则取菜单中的动作。
 pub(crate) fn hero_items(fixes: &[StatusActionVM], inline: bool) -> Vec<HeroItem> {
     let has_fixes = !fixes.is_empty();
@@ -135,10 +125,9 @@ pub(crate) fn hero_items(fixes: &[StatusActionVM], inline: bool) -> Vec<HeroItem
     let cut = if has_fixes {
         (fixes.len() + usize::from(refresh)).min(HERO_MAX_ACTIONS)
     } else {
-        4
+        HERO_MAX_ACTIONS
     };
     let statics = [
-        (!has_fixes).then_some(HeroSlot::Preview { has_fixes: false }),
         refresh.then_some(HeroSlot::Static(HeroStatic::Refresh)),
         Some(HeroSlot::Static(HeroStatic::Logs)),
         Some(HeroSlot::Static(HeroStatic::Diag)),
@@ -275,10 +264,10 @@ mod tests {
         );
     }
 
-    /// 正常态四颗平铺；修复态最多三个主动作，其余动作与诊断工具进入菜单。
+    /// 没有修复动作时三颗平铺；修复态最多三个主动作，其余动作与诊断工具进入菜单。
     #[test]
     fn hero_layout_limits_repair_actions() {
-        assert_eq!(hero_items(&[], true).len(), 4);
+        assert_eq!(hero_items(&[], true).len(), 3);
         let fixes = [fix("a"), fix("b"), fix("c"), fix("d")];
         assert_eq!(hero_items(&fixes, true).len(), 3);
         assert_eq!(
@@ -292,17 +281,11 @@ mod tests {
         );
     }
 
-    /// statusR5Dom：错误态的主按钮是修复动作、同一行只有一颗 primary；没有修复动作时预览仍是主按钮
+    /// statusR5Dom：错误态的主按钮是修复动作、同一行只有一颗 primary
     #[test]
     fn hero_button_classes() {
         assert_eq!(fix_class(true, false), "btn primary");
         assert_eq!(fix_class(false, true), "btn item");
-        assert!(
-            !preview_secondary(false, false),
-            "没有修复动作：预览是主按钮"
-        );
-        assert!(preview_secondary(true, false), "预览开着");
-        assert!(preview_secondary(false, true), "有修复动作");
         assert_eq!(static_class(true), "btn item");
         assert_eq!(static_class(false), "btn");
     }
@@ -321,7 +304,6 @@ mod tests {
                 HeroSlot::Fix { action, first } => {
                     format!("{}{}", action.label_key, if *first { "*" } else { "" })
                 }
-                HeroSlot::Preview { .. } => "btn-preview".to_owned(),
                 HeroSlot::Static(HeroStatic::Refresh) => "btn-refresh-cards".to_owned(),
                 HeroSlot::Static(HeroStatic::Logs) => "btn-open-logs".to_owned(),
                 HeroSlot::Static(HeroStatic::Diag) => "btn-export-diagnostics".to_owned(),
@@ -329,11 +311,10 @@ mod tests {
             .collect()
     }
 
-    /// 修复动作按种类去重常驻刷新；预览不混入错误操作，日志 / 诊断始终可从菜单到达。
+    /// 修复动作按种类去重常驻刷新；预览不进结论条，日志 / 诊断始终可从菜单到达。
     #[test]
     fn hero_items_prioritize_repairs_without_duplicate_refresh() {
         let statics = [
-            "btn-preview",
             "btn-refresh-cards",
             "btn-open-logs",
             "btn-export-diagnostics",

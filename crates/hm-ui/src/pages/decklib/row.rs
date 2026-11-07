@@ -28,7 +28,9 @@ use crate::bridge;
 use crate::feedback::{confirm, toast, ConfirmSpec, ToastKind};
 use crate::i18n::Tr;
 use crate::pages::analysis_cache::{self, Part};
-use crate::pages::{curve_chart, icon, metric, note, t_enum, tip_kv_attrs, MetricModel, NoteTone};
+use crate::pages::{
+    curve_chart, icon, metric, mini_curve, note, t_enum, tip_kv_attrs, MetricModel, NoteTone,
+};
 
 /* ───────────────────────── 行上动作 ───────────────────────── */
 
@@ -95,19 +97,6 @@ pub(super) fn prefetch_analysis(key: String, code: String) {
     spawn_local(async move {
         let _rejected = analysis_cache::fetch_analysis(key, code, false).await;
     });
-}
-
-/// 迷你费用曲线：0–6 费与 7+ 共 8 根柱，高度按本套最多的那一桶归一；全空时不画。
-fn mini_curve(buckets: &[i64]) -> Option<impl IntoView> {
-    let max = buckets.iter().copied().max().filter(|m| *m > 0)?;
-    let bars = buckets
-        .iter()
-        .map(|n| {
-            let h = (*n).clamp(0, max) * 100 / max;
-            view! { <i style:height=format!("{h}%")></i> }
-        })
-        .collect_view();
-    Some(view! { <span class="mini-curve" aria-hidden="true">{bars}</span> })
 }
 
 /// 「编辑」展开 / 收起（草稿规则见 [`super::model::LibMemory::toggle_edit`]）。

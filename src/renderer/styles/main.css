@@ -126,23 +126,25 @@ nav {
 }
 
 /* 两列 7/5、8/4 只在 ≥1100 成立；更窄一律单列并取消右列 sticky（§5.3–§5.7）。
-   卡组 / 竞技场 / 设置三页断点已降到 780（单列折叠在下一块，阈值 779），
+   首页 / 卡组 / 竞技场 / 设置四页断点已降到 780（单列折叠在下一块，阈值 779），
    这里排除它们，避免两条规则在 780–1099 区间打架。 */
 @container (max-width: 1099px) {
-  .tab:not(#tab-deck):not(#tab-arena):not(#tab-settings) > .col-7,
-  .tab:not(#tab-deck):not(#tab-arena):not(#tab-settings) > .col-5,
-  .tab:not(#tab-deck):not(#tab-arena):not(#tab-settings) > .col-8,
-  .tab:not(#tab-deck):not(#tab-arena):not(#tab-settings) > .col-4 {
+  .tab:not(#tab-status):not(#tab-deck):not(#tab-arena):not(#tab-settings) > .col-7,
+  .tab:not(#tab-status):not(#tab-deck):not(#tab-arena):not(#tab-settings) > .col-5,
+  .tab:not(#tab-status):not(#tab-deck):not(#tab-arena):not(#tab-settings) > .col-8,
+  .tab:not(#tab-status):not(#tab-deck):not(#tab-arena):not(#tab-settings) > .col-4 {
     grid-column: 1 / -1;
   }
 
-  .tab:not(#tab-deck):not(#tab-arena):not(#tab-settings) > .is-sticky {
+  .tab:not(#tab-status):not(#tab-deck):not(#tab-arena):not(#tab-settings) > .is-sticky {
     position: static;
   }
 }
 
-/* D2-30 #1 + #8：卡组 / 竞技场 / 设置三页各自的单列折叠，断点降到 779（其余页仍用上面的 1099）。 */
+/* D2-30 #1 + #8：首页 / 卡组 / 竞技场 / 设置四页各自的单列折叠，断点降到 779（其余页仍用上面的 1099）。 */
 @container (max-width: 779px) {
+  #tab-status > .col-7,
+  #tab-status > .col-5,
   #tab-deck > .col-7,
   #tab-deck > .col-5,
   #tab-arena > .col-8,
@@ -269,7 +271,7 @@ h2 {
   overflow-wrap: anywhere;
 }
 
-/* ---------- 状态页（.kv / .st-group / .status-hero / #onboard-card / .metric-strip
+/* ---------- 首页（.kv / .st-group / .status-hero / #onboard-card
    全在 tokens.css；这里只留超长 URL 的换行兜底） ---------- */
 #tab-status {
   max-width: 1100px;
@@ -284,8 +286,140 @@ h2 {
     align-self: start;
   }
 }
+/* 首页「今日战绩」：会话指标条本身就是卡片，里面的指标不再各画一层框 */
+#status-session-strip {
+  display: flex;
+  flex-wrap: wrap;
+  align-content: flex-start;
+  gap: 12px 20px;
+}
 #status-session-strip .metric {
-  padding: 10px 12px;
+  min-width: 120px;
+  padding: 0;
+  border: 0;
+  background: none;
+}
+
+/* ---------- 首页「今日」的卡片（当前卡组 / 上一局 / 最近对局 / 快捷操作 / 系统状态） ---------- */
+.home-title {
+  display: flex;
+  align-items: baseline;
+  gap: 10px;
+  min-width: 0;
+}
+.home-title .hint {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.home-head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: var(--hm-space-2);
+  margin-bottom: 10px;
+}
+.home-head h2 {
+  margin: 0;
+}
+.home-empty {
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+}
+.home-deck-name {
+  font: 600 var(--hm-fs-16)/22px var(--hm-font);
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.home-chips {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 6px;
+  margin-top: 6px;
+}
+.home-deck-row {
+  display: flex;
+  align-items: center;
+  gap: 12px;
+  margin-top: 12px;
+}
+.home-deck-row .mini-curve {
+  margin-left: auto;
+}
+#home-deck .btn-row {
+  margin-top: 12px;
+}
+.home-last {
+  display: flex;
+  align-items: center;
+  gap: 12px;
+}
+.home-res {
+  flex: none;
+  min-width: 44px;
+  padding: 6px 10px;
+  border-radius: var(--hm-radius-md);
+  text-align: center;
+  background: color-mix(in srgb, currentColor 12%, transparent);
+}
+.home-last-main {
+  flex: 1;
+  min-width: 0;
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+}
+.home-vs {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 8px;
+  font-weight: 600;
+}
+.home-side {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  min-width: 0;
+}
+/* 卡片窄时一列，按钮文案不截断 */
+.home-actions {
+  display: grid;
+  grid-template-columns: repeat(auto-fill, minmax(160px, 1fr));
+  gap: 8px;
+}
+.home-actions .btn {
+  justify-content: flex-start;
+  min-width: 0;
+}
+.home-actions .btn > span {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.home-sys {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  width: 100%;
+  color: inherit;
+  font: inherit;
+  text-align: left;
+  cursor: pointer;
+}
+.home-sys .t {
+  font: 600 var(--hm-fs-14)/20px var(--hm-font);
+}
+.home-sys .chev {
+  transition: transform var(--hm-motion-fast) ease;
+}
+.home-sys[aria-expanded='true'] .chev {
+  transform: rotate(90deg);
+}
+.home-sys .chip {
+  margin-left: auto;
 }
 
 #st-http-overlay,
@@ -2896,6 +3030,15 @@ tr.match-detail-row td {
     line-height: 14px;
     text-align: center;
     overflow-wrap: anywhere;
+  }
+
+  /* 56px 图标轨放不下悬浮层小卡；同样的预览 / 锁定在首页快捷操作里。页脚照旧贴底 */
+  .side-ovl {
+    display: none;
+  }
+
+  #sidebar .side-ovl + #sidebar-footer {
+    margin-top: auto;
   }
 }
 
