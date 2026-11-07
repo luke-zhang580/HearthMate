@@ -41,7 +41,7 @@
 
 use crate::cards_db::CardsDb;
 use crate::events::PowerEvent;
-use crate::types::{AppSettings, BgBoardCardVM, BgPoolVM, BgVM};
+use crate::types::{BgBoardCardVM, BgPoolVM, BgVM};
 
 use super::session::{BgSession, ConstructedSession};
 
@@ -54,7 +54,6 @@ pub struct BgReadCtx<'a> {
     pub bg: &'a BgSession,
     pub cs: &'a ConstructedSession,
     pub cards: &'a dyn CardsDb,
-    pub settings: &'a AppSettings,
 }
 
 /// 一次可写战棋调用能看到的宿主状态（TS `BgHost` 的 Rust 化）。
@@ -64,9 +63,6 @@ pub struct BgCtx<'a> {
     /// 构筑会话。**只读**。
     pub cs: &'a ConstructedSession,
     pub cards: &'a dyn CardsDb,
-    pub settings: &'a AppSettings,
-    /// 是否在追赶批次内。
-    pub catchup: bool,
 }
 
 // `dyn CardsDb` 不要求 `Debug`（实现方是卡库索引，打印它没有意义），
@@ -85,7 +81,6 @@ impl std::fmt::Debug for BgCtx<'_> {
         f.debug_struct("BgCtx")
             .field("bg_mode", &self.bg.bg_mode)
             .field("my_player_id", &self.cs.my_player_id)
-            .field("catchup", &self.catchup)
             .finish_non_exhaustive()
     }
 }

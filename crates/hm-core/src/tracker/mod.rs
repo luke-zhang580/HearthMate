@@ -56,17 +56,18 @@
 //! | 分组 | 方法 |
 //! | --- | --- |
 //! | 事件入口 | `track_bg_zone` / `track_bg_env_zone` / `apply_bg_tag` / `note_bg_dark_gift` |
-//! | 阵容快照 | `begin_bg_board_snap` / `commit_bg_board_snap` / `attach_bg_board_live` / `snapshot_my_combat_board` / `complete_frozen_duo_team_boards` |
-//! | 卡面 / 英雄 | `make_bg_board_card` / `looks_like_bg_hero` / `ensure_bg_hero` |
-//! | 派生状态 | `refresh_bg_triples_near` / `note_bg_hp_curve` / `is_bg_teammate` |
-//! | 视图 | `bg_vm` / `bg_pool_vm` |
+//! | 战棋专属事件 | `on_bg_turn` / `on_bg_attack` / `on_bg_reveal` / `on_bg_player_tag` / `on_bg_discover` / `on_bg_discover_end` |
+//! | 阵容快照 | `attach_bg_board_live` / `snapshot_my_combat_board` / `complete_frozen_duo_team_boards` |
+//! | 卡面构造 | `make_bg_board_card` |
+//! | 派生状态 | `refresh_bg_triples_near` / `refresh_bg_pool_holding` / `note_bg_hp_curve` / `is_bg_teammate` |
+//! | 视图 | `bg_vm` / `bg_pool_vm` / `bg_pool_identity` |
 //! | 生命周期 | `reset`（TS 靠 `cache.session === this.bg` 的对象同一性作废缓存，Rust 改显式通知） |
 //!
 //! 战棋会话 [`session::BgSession`] **留在 [`Tracker`] 上**：`trackerCs.ts` 自己也直接写
 //! `bg.bgBoardBuf` / `bg.bgMyPlayMinions` / `bg.bgBoardFrozen`，与 `bgOps.*` 调用交织，
 //! 实现方不能独占它。每次调用经 [`bg_api::BgCtx`]（可写）/ [`bg_api::BgReadCtx`]（只读）借出。
-//! `tracker::session::BgSession` 与 [`model`] 里的四个战棋结构统一成了
-//! [`crate::bg::session`] 的那份（此前两包各翻译了一遍、类型互不兼容），本包只留再导出；
+//! 战棋会话与它的值类型只在 [`crate::bg::session`] 定义一份（此前两包各翻译了一遍、类型互不兼容）：
+//! [`session`] 再导出 `BgSession` 及其内联值类型，`trackerModel.ts` 的战棋结构不经本包再导出。
 //! 实现方经 `BgOps::with_session` 借入，自己不再持有会话。
 //!
 //! ## 已知语义差异（本波）
@@ -1542,8 +1543,6 @@ impl Tracker {
             bg: &mut self.bg,
             cs: &self.cs,
             cards: &*self.cards,
-            settings: &self.settings,
-            catchup: self.catchup,
         };
         let out = f(&mut *ops, &mut ctx);
         self.bg_ops = ops;
@@ -1557,7 +1556,6 @@ impl Tracker {
             bg: &self.bg,
             cs: &self.cs,
             cards: &*self.cards,
-            settings: &self.settings,
         }
     }
 
