@@ -550,8 +550,7 @@ mod tests {
     /// r15-css-locks）：英文三条长告警整句进 `.txt`，tip 是全部文案。
     #[test]
     fn alert_text_is_never_hard_truncated() {
-        let en: HashMap<String, String> =
-            serde_json::from_str(include_str!("../../../../../locales/en-US.json")).expect("字典");
+        let en = crate::test_support::locale("en-US");
         for key in [
             "overlay.logIngest",
             "overlay.localUnresolved",

@@ -415,10 +415,8 @@ pub(super) fn toggle_button(tr: Tr, key: String) -> impl IntoView {
 
 #[cfg(test)]
 mod tests {
-    use std::collections::HashMap;
-
     use super::*;
-    use crate::i18n::I18n;
+    use crate::test_support::tr_with;
 
     #[test]
     fn replay_texts_match_ts() {
@@ -455,18 +453,7 @@ mod tests {
     /// 构筑状态行：只知一方生命时另一方那段不写；生命、法力都不知时只剩手牌与牌库，不写「?」。
     #[test]
     fn side_stats_skip_unknown_items() {
-        let tr = Tr::default();
-        let dict: HashMap<String, String> = [
-            ("matches.boardReplay.hp", "生命 {n}"),
-            ("matches.boardReplay.hand", "手牌 {n}"),
-            ("matches.boardReplay.deck", "牌库 {n}"),
-            ("matches.boardReplay.mana", "法力 {n}"),
-            ("matches.replayReport.sep", "｜"),
-        ]
-        .iter()
-        .map(|(k, v)| ((*k).to_owned(), (*v).to_owned()))
-        .collect();
-        tr.set(I18n::new("zh-CN".to_owned(), dict));
+        let tr = crate::test_support::tr_locale("zh-CN");
         let me = ReplaySideVM {
             hero_hp: Some(24),
             hero_armor: Some(3),
@@ -502,8 +489,7 @@ mod tests {
 
     #[test]
     fn turn_labels_and_errors() {
-        let tr = Tr::default();
-        let dict: HashMap<String, String> = [
+        let tr = tr_with(&[
             ("matches.replayReport.turnOpp", "第 {round} 回合 · 对手"),
             ("matches.replayReport.bgRound", "第 {round} 轮"),
             ("matches.replayReport.bgHp", "生命 {hp}"),
@@ -512,11 +498,7 @@ mod tests {
             ("matches.replayReport.sep", "｜"),
             ("matches.boardReplay.failed", "读取失败"),
             ("matches.boardReplay.busy", "请稍后重试"),
-        ]
-        .iter()
-        .map(|(k, v)| ((*k).to_owned(), (*v).to_owned()))
-        .collect();
-        tr.set(I18n::new("zh-CN".to_owned(), dict));
+        ]);
         let turn = ReplayTurnVM {
             round: 3,
             side: MatchSide::Opp,

@@ -653,28 +653,20 @@ fn detail_body(env: Env, row: Row, data: DetailRow, key: String) -> impl IntoVie
 
 #[cfg(test)]
 mod tests {
-    use std::collections::HashMap;
-
     use hm_contract::types::{MatchMulliganCard, MulliganDecisionVM};
 
     use super::*;
-    use crate::i18n::I18n;
+    use crate::test_support::tr_with;
 
     fn tr() -> Tr {
-        let tr = Tr::default();
-        let dict: HashMap<String, String> = [
+        tr_with(&[
             ("matches.detailField", "{label}：{value}"),
             ("matches.format", "赛制"),
             ("ft.FT_WILD", "狂野"),
             ("matches.coinPlay", "先后手"),
             ("matches.filter.coin", "后手"),
             ("gt.GT_ARENA", "竞技场"),
-        ]
-        .iter()
-        .map(|(k, v)| ((*k).to_owned(), (*v).to_owned()))
-        .collect();
-        tr.set(I18n::new("zh-CN".to_owned(), dict));
-        tr
+        ])
     }
 
     #[test]

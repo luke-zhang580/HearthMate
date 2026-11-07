@@ -395,21 +395,15 @@ pub(super) fn filter_card(env: Env) -> impl IntoView {
 
 #[cfg(test)]
 mod tests {
-    use std::collections::HashMap;
     use std::sync::Arc;
 
     use hm_contract::types::MatchSummaryFacets;
 
     use super::*;
-    use crate::i18n::I18n;
+    use crate::test_support::tr_with;
 
     fn tr() -> Tr {
-        let tr = Tr::default();
-        let mut dict = HashMap::new();
-        dict.insert("matches.filter.all".to_owned(), "全部".to_owned());
-        dict.insert("gt.GT_RANKED".to_owned(), "天梯".to_owned());
-        tr.set(I18n::new("zh-CN".to_owned(), dict));
-        tr
+        tr_with(&[("matches.filter.all", "全部"), ("gt.GT_RANKED", "天梯")])
     }
 
     /// NEW-hmui-b2-05：没提交的文本筛选随下拉变更一起并进 `query`（去首尾空白），其余字段不动；再并一次没变化。

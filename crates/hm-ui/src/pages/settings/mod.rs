@@ -1073,12 +1073,9 @@ mod schema_note_tests {
             "settings.schemaFailed",
             "失败提示"
         );
-        for locale in [
-            include_str!("../../../../../locales/zh-CN.json"),
-            include_str!("../../../../../locales/en-US.json"),
-        ] {
+        for lang in ["zh-CN", "en-US"] {
             assert!(
-                locale.contains(r#""settings.schemaLoading":"#),
+                crate::test_support::locale(lang).contains_key("settings.schemaLoading"),
                 "两种语言都有加载中文案"
             );
         }

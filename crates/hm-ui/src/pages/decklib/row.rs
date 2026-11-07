@@ -632,26 +632,19 @@ pub(super) fn deck_item(env: Env, row: DeckRow) -> impl IntoView {
 #[cfg(test)]
 mod tests {
     use super::{delete_confirm_spec, delete_failed_text, deleted_toast_text};
-    use crate::i18n::{I18n, Tr};
+    use crate::test_support::{locale, tr_with};
     use hm_contract::types::UiText;
 
     /// 外部审阅 U13（小的一半）：删除确认框点名卡组，成功提示是「已删除卡组」而不是通用的「已清除」。A10 起由源码锁改为
     /// 驱动抽出的 `delete_confirm_spec` / `deleted_toast_text`（确认框与 toast 本身走异步 + DOM，原生跑不到）。
     #[test]
     fn delete_confirm_names_the_deck_and_toast_says_deleted() {
-        let tr = Tr::default();
-        tr.set(I18n::new(
-            "zh-CN".to_owned(),
-            [
-                ("decklib.delete", "删除卡组"),
-                ("decklib.deleteConfirm", "确定删除「{name}」？"),
-                ("decklib.deleted", "已删除卡组"),
-                ("toast.cleared", "已清除"),
-            ]
-            .into_iter()
-            .map(|(k, v)| (k.to_owned(), v.to_owned()))
-            .collect(),
-        ));
+        let tr = tr_with(&[
+            ("decklib.delete", "删除卡组"),
+            ("decklib.deleteConfirm", "确定删除「{name}」？"),
+            ("decklib.deleted", "已删除卡组"),
+            ("toast.cleared", "已清除"),
+        ]);
         let spec = delete_confirm_spec(tr, "快攻贼");
         assert_eq!(spec.body, "确定删除「快攻贼」？", "确认框正文没有点名卡组");
         assert_eq!(spec.title, "删除卡组");
@@ -661,19 +654,13 @@ mod tests {
             "已删除卡组",
             "成功提示应为「已删除卡组」"
         );
-        for locale in [
-            include_str!("../../../../../locales/zh-CN.json"),
-            include_str!("../../../../../locales/en-US.json"),
-        ] {
-            let line = locale
-                .lines()
-                .find(|l| l.contains(r#""decklib.deleteConfirm":"#))
+        for lang in ["zh-CN", "en-US"] {
+            let dict = locale(lang);
+            let confirm = dict
+                .get("decklib.deleteConfirm")
                 .expect("缺 decklib.deleteConfirm");
-            assert!(line.contains("{name}"), "确认文案没有 {{name}} 占位");
-            assert!(
-                locale.contains(r#""decklib.deleted":"#),
-                "缺 decklib.deleted"
-            );
+            assert!(confirm.contains("{name}"), "确认文案没有 {{name}} 占位");
+            assert!(dict.contains_key("decklib.deleted"), "缺 decklib.deleted");
         }
     }
 
@@ -681,20 +668,13 @@ mod tests {
     /// 通用短因换 toast 措辞；没有短因（删不到 / 桥失败）照旧笼统一句。
     #[test]
     fn delete_failure_toast_carries_the_host_reason() {
-        let tr = Tr::default();
-        tr.set(I18n::new(
-            "zh-CN".to_owned(),
-            [
-                ("decklib.err.delete", "删除卡组失败"),
-                ("decklib.err.deleteWhy", "删除卡组失败：{err}"),
-                ("err.kind.perm", "权限不足"),
-                ("err.kind.other", "发生系统错误（悬停查看详情）"),
-                ("err.kind.otherToast", "发生系统错误（详情已记入日志）"),
-            ]
-            .into_iter()
-            .map(|(k, v)| (k.to_owned(), v.to_owned()))
-            .collect(),
-        ));
+        let tr = tr_with(&[
+            ("decklib.err.delete", "删除卡组失败"),
+            ("decklib.err.deleteWhy", "删除卡组失败：{err}"),
+            ("err.kind.perm", "权限不足"),
+            ("err.kind.other", "发生系统错误（悬停查看详情）"),
+            ("err.kind.otherToast", "发生系统错误（详情已记入日志）"),
+        ]);
         assert_eq!(
             delete_failed_text(tr, Some(&UiText::key("err.kind.perm"))),
             "删除卡组失败：权限不足"
@@ -705,19 +685,14 @@ mod tests {
             "toast 里没法悬停：通用短因换 toast 措辞"
         );
         assert_eq!(delete_failed_text(tr, None), "删除卡组失败");
-        for locale in [
-            include_str!("../../../../../locales/zh-CN.json"),
-            include_str!("../../../../../locales/en-US.json"),
-        ] {
+        for lang in ["zh-CN", "en-US"] {
+            let dict = locale(lang);
             for key in ["decklib.err.deleteWhy", "toast.settingFailedWhy"] {
-                let line = locale
-                    .lines()
-                    .find(|l| l.contains(&format!("\"{key}\":")))
-                    .unwrap_or_else(|| panic!("缺 {key}"));
-                assert!(line.contains("{err}"), "{key} 没有 {{err}} 占位");
+                let text = dict.get(key).unwrap_or_else(|| panic!("缺 {key}"));
+                assert!(text.contains("{err}"), "{key} 没有 {{err}} 占位");
             }
             assert!(
-                locale.contains(r#""err.kind.readOnly":"#),
+                dict.contains_key("err.kind.readOnly"),
                 "缺 err.kind.readOnly"
             );
         }

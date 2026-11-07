@@ -315,10 +315,7 @@ mod tests {
     /// TS `renderSubChips`：历史交手带 `i-sword`，职业 / 昵称 / 原型是素 chip（原型只给确定结论）；空文字的不出。
     #[test]
     fn chip_models_follow_kind() {
-        let tr = tr_with(&[
-            ("class.MAGE", "法师"),
-            ("overlay.rematchShort", "{w}胜{l}负"),
-        ]);
+        let tr = crate::test_support::tr_locale("zh-CN");
         let chips = [
             chip(
                 OppSubChipKind::Klass,

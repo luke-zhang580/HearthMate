@@ -1641,6 +1641,7 @@ async fn browse_hs(env: SettingsCtx, btn: web_sys::Element) {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::test_support::{i18n_with, locale};
 
     const KEY: &str = "overlayOpacity";
 
@@ -1889,9 +1890,9 @@ mod tests {
     }
 
     fn dict() -> I18n {
-        I18n::new(
-            "en-US".to_owned(),
-            [
+        i18n_with(
+            "en-US",
+            &[
                 (
                     "settings.clearMatches.ok",
                     "Cleared {n} matches; backup at {path}",
@@ -1912,10 +1913,7 @@ mod tests {
                     "settings.clearMatches.steps",
                     "(steps: {steps}; backups: {paths})",
                 ),
-            ]
-            .into_iter()
-            .map(|(k, v)| (k.to_owned(), v.to_owned()))
-            .collect(),
+            ],
         )
     }
 
@@ -2154,16 +2152,13 @@ mod tests {
     #[test]
     fn generic_restore_reason_uses_toast_wording() {
         // A10：原「restore_data 函数体含 is_generic_reason / otherToast」的源码锁改为驱动抽出的 `restore_failed_text`
-        let dict = I18n::new(
-            "en-US".to_owned(),
-            [
+        let dict = i18n_with(
+            "en-US",
+            &[
                 ("err.kind.otherToast", "details in log"),
                 ("status.restoreFailedWhy", "Restore failed: {err}"),
                 ("status.restoreFailed", "Restore failed"),
-            ]
-            .into_iter()
-            .map(|(k, v)| (k.to_owned(), v.to_owned()))
-            .collect(),
+            ],
         );
         assert_eq!(
             restore_failed_text(&dict, Some(&UiText::key("err.kind.other")), |_| {
@@ -2185,14 +2180,11 @@ mod tests {
             "没有短因照旧 restoreFailed"
         );
 
-        for (locale, hover) in [
-            (include_str!("../../../../../locales/zh-CN.json"), "悬停"),
-            (include_str!("../../../../../locales/en-US.json"), "hover"),
-        ] {
-            let dict: Map<String, Value> = serde_json::from_str(locale).expect("字典是合法 JSON");
+        for (lang, hover) in [("zh-CN", "悬停"), ("en-US", "hover")] {
+            let dict = locale(lang);
             let text = |key: &str| {
                 dict.get(key)
-                    .and_then(Value::as_str)
+                    .map(String::as_str)
                     .unwrap_or_default()
                     .to_owned()
             };
@@ -2207,18 +2199,15 @@ mod tests {
     /// 两种语言都有这两个键、带体积的那句留了 `{size}` 槽。
     #[test]
     fn backup_replays_label_shows_the_size_when_known() {
-        let dict = I18n::new(
-            "en-US".to_owned(),
-            [
+        let dict = i18n_with(
+            "en-US",
+            &[
                 ("settings.backupReplays", "Include replays"),
                 (
                     "settings.backupReplaysSize",
                     "Include replays (about {size})",
                 ),
-            ]
-            .into_iter()
-            .map(|(k, v)| (k.to_owned(), v.to_owned()))
-            .collect(),
+            ],
         );
         assert_eq!(backup_replays_label(&dict, None), "Include replays");
         assert_eq!(
@@ -2233,12 +2222,9 @@ mod tests {
             backup_replays_label(&dict, Some(256 * 1024 * 1024)),
             "Include replays (about 256.0 MB)"
         );
-        for locale in [
-            include_str!("../../../../../locales/zh-CN.json"),
-            include_str!("../../../../../locales/en-US.json"),
-        ] {
-            let dict: Map<String, Value> = serde_json::from_str(locale).expect("字典是合法 JSON");
-            let text = |key: &str| dict.get(key).and_then(Value::as_str).unwrap_or_default();
+        for lang in ["zh-CN", "en-US"] {
+            let dict = locale(lang);
+            let text = |key: &str| dict.get(key).map(String::as_str).unwrap_or_default();
             assert!(!text("settings.backupReplays").is_empty());
             assert!(text("settings.backupReplaysSize").contains("{size}"));
         }
@@ -2248,9 +2234,9 @@ mod tests {
     /// 两种语言都有这组键、留了 `{n}` / `{paths}` 槽。
     #[test]
     fn backup_ok_text_mentions_links_left_out() {
-        let dict = I18n::new(
-            "en-US".to_owned(),
-            [
+        let dict = i18n_with(
+            "en-US",
+            &[
                 ("matches.backup.ok", "Backed up {n} files to {path}"),
                 ("matches.backup.ok.one", "Backed up {n} file to {path}"),
                 (
@@ -2261,10 +2247,7 @@ mod tests {
                     "matches.backup.skippedLinks.one",
                     "{n} link was not backed up: {paths}",
                 ),
-            ]
-            .into_iter()
-            .map(|(k, v)| (k.to_owned(), v.to_owned()))
-            .collect(),
+            ],
         );
         let reply = |links: &[&str]| -> BackupDataReply {
             serde_json::from_value(json!({
@@ -2287,16 +2270,13 @@ mod tests {
             ),
             "Backed up 2 files to /b 4 links were not backed up: skins/a, skins/b, replays/c…"
         );
-        for locale in [
-            include_str!("../../../../../locales/zh-CN.json"),
-            include_str!("../../../../../locales/en-US.json"),
-        ] {
-            let dict: Map<String, Value> = serde_json::from_str(locale).expect("字典是合法 JSON");
+        for lang in ["zh-CN", "en-US"] {
+            let dict = locale(lang);
             for key in [
                 "matches.backup.skippedLinks",
                 "matches.backup.skippedLinks.one",
             ] {
-                let text = dict.get(key).and_then(Value::as_str).unwrap_or_default();
+                let text = dict.get(key).map(String::as_str).unwrap_or_default();
                 assert!(text.contains("{n}") && text.contains("{paths}"), "{key}");
             }
         }
@@ -2305,18 +2285,15 @@ mod tests {
     /// 审阅 A01：恢复校验失败（`invalid`）的 toast 说清「没改任何数据」+ 宿主给的缺陷类别；没有短因落笼统那一句。
     #[test]
     fn invalid_restore_toast_names_the_defect() {
-        let dict = I18n::new(
-            "en-US".to_owned(),
-            [
+        let dict = i18n_with(
+            "en-US",
+            &[
                 (
                     "status.restoreInvalidWhy",
                     "Backup unusable, nothing changed: {err}",
                 ),
                 ("status.restoreInvalid", "Backup unusable, nothing changed"),
-            ]
-            .into_iter()
-            .map(|(k, v)| (k.to_owned(), v.to_owned()))
-            .collect(),
+            ],
         );
         let reason = UiText::key("restore.defect.body");
         assert_eq!(
@@ -2332,14 +2309,11 @@ mod tests {
         );
 
         // 两种语言都有这组键；带文件名的三类都留了 `{file}` 槽
-        for locale in [
-            include_str!("../../../../../locales/zh-CN.json"),
-            include_str!("../../../../../locales/en-US.json"),
-        ] {
-            let dict: Map<String, Value> = serde_json::from_str(locale).expect("字典是合法 JSON");
+        for lang in ["zh-CN", "en-US"] {
+            let dict = locale(lang);
             let text = |key: &str| {
                 dict.get(key)
-                    .and_then(Value::as_str)
+                    .map(String::as_str)
                     .unwrap_or_default()
                     .to_owned()
             };

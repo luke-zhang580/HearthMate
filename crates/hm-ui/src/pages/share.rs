@@ -721,11 +721,7 @@ mod tests {
             months: vec![host_row("2026-08", 1, 1, 50, WrTone::Mid)],
             ..MatchShareCardVM::default()
         };
-        let rec = draw(
-            &summary,
-            &card,
-            tr_with(&[("share.range", "{from} — {to}")]),
-        );
+        let rec = draw(&summary, &card, crate::test_support::tr_locale("zh-CN"));
 
         let scales: Vec<&Op> = rec.ops.iter().filter(|o| o.op == "scale").collect();
         assert_eq!(scales.len(), 1, "倍率只该在开头 scale 一次");

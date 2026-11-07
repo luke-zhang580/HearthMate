@@ -961,13 +961,8 @@ mod tests {
                 "{code:?}"
             );
         }
-        for (lang, raw) in [
-            ("zh-CN", include_str!("../../../../../locales/zh-CN.json")),
-            ("en-US", include_str!("../../../../../locales/en-US.json")),
-        ] {
-            let dict: std::collections::HashMap<String, String> =
-                serde_json::from_str(raw).expect("字典");
-            let dict = crate::i18n::I18n::new(lang.to_owned(), dict);
+        for lang in ["zh-CN", "en-US"] {
+            let dict = crate::test_support::i18n_locale(lang);
             for code in [
                 Some("network"),
                 Some("bad-reply"),

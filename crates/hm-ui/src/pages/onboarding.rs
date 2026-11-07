@@ -668,7 +668,6 @@ mod tests {
     use hm_contract::types::{StatusActionKind, UiText};
 
     use super::*;
-    use crate::test_support::tr_with;
 
     /// 引导未完成、总开关开着、预览关着、第 4 步宿主侧未完成、其余四步也没齐（不触发折叠）。
     fn pending_track() -> Track {
@@ -844,7 +843,7 @@ mod tests {
     /// IR2-G-01 末段「开过又关掉应算完成、完成后不再给按钮」；会话记忆没满足时照宿主给「打开预览」。
     #[test]
     fn step_four_done_by_session_drops_its_action() {
-        let tr = tr_with(&[("onboard.hint.preview", "打开预览，确认悬浮层的位置与大小。")]);
+        let tr = crate::test_support::tr_locale("zh-CN");
         let act = StatusActionVM {
             kind: StatusActionKind::TogglePreview,
             label_key: "onboard.act.preview".to_owned(),
@@ -867,13 +866,7 @@ mod tests {
     /// statusR5Dom「IR-H2-08」首启第 1 步同口径：手填目录被拒说出原因、按钮「重新选择」（文案与动作取宿主）。
     #[test]
     fn rejected_hs_path_step_says_reason_and_repicks() {
-        let tr = tr_with(&[
-            (
-                "status.hsPathRejected.notHs",
-                "已指定的目录不是炉石目录：{path}",
-            ),
-            ("act.repick", "重新选择"),
-        ]);
+        let tr = crate::test_support::tr_locale("zh-CN");
         let act = StatusActionVM {
             kind: StatusActionKind::RepickHsPath,
             label_key: "act.repick".to_owned(),

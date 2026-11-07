@@ -664,12 +664,8 @@ mod tests {
     /// overlayPanelsIrDom「UX-3：锁定角标带本地化说明」（r15-test-ledger G26）的取词键：两份字典都有、非空。
     #[test]
     fn lock_badge_keys_exist_in_both_dictionaries() {
-        for raw in [
-            include_str!("../../../../locales/zh-CN.json"),
-            include_str!("../../../../locales/en-US.json"),
-        ] {
-            let dict: std::collections::HashMap<String, String> =
-                serde_json::from_str(raw).expect("字典");
+        for lang in ["zh-CN", "en-US"] {
+            let dict = crate::test_support::locale(lang);
             for key in ["overlay.lockBadge.tip", "overlay.lockBadge.aria"] {
                 assert!(dict.get(key).is_some_and(|v| !v.is_empty()), "缺 {key}");
             }

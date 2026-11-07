@@ -829,13 +829,7 @@ mod tests {
     use super::*;
 
     fn dict(lang: &str, pairs: &[(&str, &str)]) -> I18n {
-        I18n::new(
-            lang.to_owned(),
-            pairs
-                .iter()
-                .map(|(k, v)| ((*k).to_owned(), (*v).to_owned()))
-                .collect(),
-        )
+        crate::test_support::i18n_with(lang, pairs)
     }
 
     fn issue(code: SkinIssueCode, params: Vec<(&'static str, SkinIssueParam)>) -> SkinIssueVM {

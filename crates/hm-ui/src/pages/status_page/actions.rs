@@ -604,7 +604,6 @@ pub(crate) async fn set_ui_mode(tr: Tr, payload: SetUiModeRequest) -> bool {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::test_support::tr_with;
 
     fn act(kind: StatusActionKind, label_key: &str, anchor: Option<&str>) -> StatusActionVM {
         StatusActionVM {
@@ -638,16 +637,13 @@ mod tests {
     /// 措辞（不带「悬停查看详情」）；没带短因的失败信封不弹。
     #[test]
     fn refresh_failure_toast_carries_the_host_reason() {
-        let dict = I18n::new(
-            "en-US".to_owned(),
-            [
+        let dict = crate::test_support::i18n_with(
+            "en-US",
+            &[
                 ("err.kind.otherToast", "details in log"),
                 ("cards.error", "Failed to load card data: {err}"),
                 ("cards.errorNoDetail", "Failed to load card data"),
-            ]
-            .into_iter()
-            .map(|(k, v)| (k.to_owned(), v.to_owned()))
-            .collect(),
+            ],
         );
         assert_eq!(
             refresh_failed_text(&dict, Some(&UiText::key("err.kind.net")), |_| {
@@ -825,7 +821,7 @@ mod tests {
     /// `Unknown error`）；非拒绝类给桥的说明。
     #[test]
     fn err_text_truncates_long_rejections() {
-        let d = tr_with(&[("err.kind.otherToast", "发生系统错误（详情已记入日志）")]).now();
+        let d = crate::test_support::tr_locale("zh-CN").now();
         let long = "x".repeat(205);
         let text = err_text(&d, &BridgeError::Rejected(long));
         assert_eq!(text.chars().count(), 200);

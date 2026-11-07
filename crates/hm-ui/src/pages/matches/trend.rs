@@ -529,10 +529,7 @@ mod tests {
     #[test]
     fn trend_bars_follow_the_host_projection() {
         // rendererCharts.test.ts「趋势图纵轴…（UI-12）」：max 7 → 刻度 7 / 4 / 0，4 按 4/7 定位
-        let tr = tr_with(&[
-            ("matches.monthBar", "{ym}：{n}场 {rate}%"),
-            ("matches.trendAria", "按月趋势：{list}"),
-        ]);
+        let tr = crate::test_support::tr_locale("zh-CN");
         let trend = MatchMonthTrendVM {
             max: 7,
             ticks: vec![
@@ -688,7 +685,7 @@ mod tests {
 
     #[test]
     fn rank_label_text_matches_rank_text() {
-        let tr = tr_with(&[("slice.legend", "传说"), ("rank.gold", "黄金")]);
+        let tr = crate::test_support::tr_locale("zh-CN");
         let legend = RankLabelVM {
             legend: Some(1234),
             tier: None,

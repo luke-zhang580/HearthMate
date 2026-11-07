@@ -536,16 +536,13 @@ pub(super) fn bg_metrics_row(env: Env) -> AnyView {
 
 #[cfg(test)]
 mod tests {
-    use std::collections::HashMap;
-
     use hm_contract::types::{BgPlaceHeadlineVM, MatchShareCardVM, StreakVM, WrTone};
 
     use super::*;
-    use crate::i18n::I18n;
+    use crate::test_support::tr_with;
 
     fn tr() -> Tr {
-        let tr = Tr::default();
-        let pairs = [
+        tr_with(&[
             ("matches.summaryLoading", "统计加载中…"),
             ("matches.summaryUnavailable", "统计暂不可用"),
             ("stats.activeScopeHint", "范围"),
@@ -563,13 +560,7 @@ mod tests {
             ("matches.bgAvgSub", "前四率 {rate}% · {n} 局"),
             ("matches.bgNoWinrate", "战棋不计胜负"),
             ("matches.metric.bgDuoExtra", "另有 {n} 局 Duo"),
-        ];
-        let dict: HashMap<String, String> = pairs
-            .iter()
-            .map(|(k, v)| ((*k).to_owned(), (*v).to_owned()))
-            .collect();
-        tr.set(I18n::new("zh-CN".to_owned(), dict));
-        tr
+        ])
     }
 
     fn input(summary: Option<&MatchSummary>) -> Input<'_> {

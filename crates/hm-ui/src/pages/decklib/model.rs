@@ -651,23 +651,10 @@ impl LibMemory {
 
 #[cfg(test)]
 mod tests {
-    use std::collections::HashMap;
-
     use hm_contract::types::WrTone;
 
     use super::*;
-    use crate::i18n::I18n;
-
-    /// 取词句柄：只给用例要看值的几个模板，其余回显键名（同 TS 用例的 I18N 代理）。
-    fn tr_with(pairs: &[(&str, &str)]) -> Tr {
-        let tr = Tr::default();
-        let dict: HashMap<String, String> = pairs
-            .iter()
-            .map(|(k, v)| ((*k).to_owned(), (*v).to_owned()))
-            .collect();
-        tr.set(I18n::new("zh-CN".to_owned(), dict));
-        tr
-    }
+    use crate::test_support::tr_with;
 
     /// `rendererDeckLib.test.ts` 的 I18N：只给两个模板真值。
     fn record_tr() -> Tr {

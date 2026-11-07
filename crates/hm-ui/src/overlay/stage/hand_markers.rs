@@ -883,13 +883,11 @@ fn chip_view(r: &ChipRow) -> impl IntoView {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::i18n::I18n;
+    use crate::test_support::{tr_lang_with, tr_with};
     use hm_contract::types::{CardBuffVM, OppHandOrigin, PossibleCardVM, TrackedMechanic, UiText};
-    use std::collections::HashMap;
 
     fn tr_zh() -> Tr {
-        let tr = Tr::default();
-        let dict: HashMap<String, String> = [
+        tr_with(&[
             ("overlay.oppHandMarkMull", "M"),
             ("overlay.oppHandMarkTurn", "T{n}"),
             ("overlay.oppHandSource", "来源"),
@@ -911,12 +909,7 @@ mod tests {
             ("marker.SECRET", "奥"),
             ("marker.TAUNT", "嘲"),
             ("pool.CONCOCTIONS", "药剂"),
-        ]
-        .into_iter()
-        .map(|(k, v)| (k.to_owned(), v.to_owned()))
-        .collect();
-        tr.set(I18n::new("zh-CN".to_owned(), dict));
-        tr
+        ])
     }
 
     fn mull() -> UiText {
@@ -1748,20 +1741,14 @@ mod tests {
     /// TS `overlayOppHandMarkersDom` ⑩：跟窗时拖柄写「拖动对手手牌标记」，跟窗快照缺省时提示要拖动校准。
     #[test]
     fn handle_label_follows_window_tracking() {
-        let tr = Tr::default();
-        let dict: HashMap<String, String> = [
+        let tr = tr_with(&[
             ("overlay.dragHandle", "拖动对手手牌标记"),
             ("overlay.oppHandMarkUntracked", "未跟踪炉石窗口"),
-        ]
-        .into_iter()
-        .map(|(k, v)| (k.to_owned(), v.to_owned()))
-        .collect();
-        tr.set(I18n::new("zh-CN".to_owned(), dict));
+        ]);
         assert_eq!(handle_label_text(tr, true), "拖动对手手牌标记");
         assert_eq!(handle_label_text(tr, false), "未跟踪炉石窗口");
         // 字典缺键：跟窗那句退回英文（TS `tOr`），未跟窗那句显示键名（TS `t`）
-        let bare = Tr::default();
-        bare.set(I18n::new("en-US".to_owned(), HashMap::new()));
+        let bare = tr_lang_with("en-US", &[]);
         assert_eq!(handle_label_text(bare, true), "Drag opponent hand markers");
         assert_eq!(
             handle_label_text(bare, false),

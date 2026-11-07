@@ -584,26 +584,18 @@ pub(super) fn table_card(env: Env) -> impl IntoView {
 
 #[cfg(test)]
 mod tests {
-    use std::collections::HashMap;
-
     use super::*;
-    use crate::i18n::I18n;
+    use crate::test_support::tr_with;
 
     fn tr() -> Tr {
-        let tr = Tr::default();
-        let dict: HashMap<String, String> = [
+        tr_with(&[
             ("matches.bgLobby", "大厅"),
             ("class.MAGE", "法师"),
             ("result.WON", "胜"),
             ("matches.bgPlace", "第 {n} 名"),
             ("matches.showingRows", "显示 {n} / {total}"),
             ("matches.cacheFull", "缓存上限 {n}"),
-        ]
-        .iter()
-        .map(|(k, v)| ((*k).to_owned(), (*v).to_owned()))
-        .collect();
-        tr.set(I18n::new("zh-CN".to_owned(), dict));
-        tr
+        ])
     }
 
     #[test]

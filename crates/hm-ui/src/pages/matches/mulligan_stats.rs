@@ -308,20 +308,8 @@ pub(crate) fn MulliganStatsCard() -> AnyView {
 
 #[cfg(test)]
 mod tests {
-    use std::collections::HashMap;
-
     use super::*;
-    use crate::i18n::I18n;
-
-    fn tr_with(pairs: &[(&str, &str)]) -> Tr {
-        let tr = Tr::default();
-        let dict: HashMap<String, String> = pairs
-            .iter()
-            .map(|(k, v)| ((*k).to_owned(), (*v).to_owned()))
-            .collect();
-        tr.set(I18n::new("zh-CN".to_owned(), dict));
-        tr
-    }
+    use crate::test_support::tr_with;
 
     fn group(deck_key: &str, opp: Option<&str>, games: i64) -> MulliganGroupStat {
         MulliganGroupStat {
@@ -373,15 +361,7 @@ mod tests {
 
     #[test]
     fn group_line_and_rows_match_ts_percentages() {
-        let tr = tr_with(&[
-            ("matches.mulligan.groupLine", "{games} 局 · 胜率 {rate}"),
-            ("matches.mulligan.groupGames", "{games} 局"),
-            (
-                "matches.mulligan.adviceLine",
-                "与云端建议一致 {rate}（{agree}/{n} 次决策）",
-            ),
-            ("matches.mulligan.noAdvice", "没有可对比的云端建议"),
-        ]);
+        let tr = crate::test_support::tr_locale("zh-CN");
         // 百分比按宿主会给的值写死（口径用例在 hm-data `mulligan_rates_match_ts_stats_card`）
         let mut g = group("k", None, 8);
         g.wins = 5;

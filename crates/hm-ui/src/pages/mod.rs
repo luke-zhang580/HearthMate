@@ -700,14 +700,10 @@ mod tests {
 
     #[test]
     fn display_deck_name_falls_back_to_arena_mode_then_my_deck() {
-        let tr = Tr::default();
-        tr.set(crate::i18n::I18n::new(
-            "zh-CN".to_owned(),
-            [("gt.GT_ARENA", "竞技场"), ("overlay.myDeck", "我的卡组")]
-                .iter()
-                .map(|(k, v)| ((*k).to_owned(), (*v).to_owned()))
-                .collect(),
-        ));
+        let tr = crate::test_support::tr_with(&[
+            ("gt.GT_ARENA", "竞技场"),
+            ("overlay.myDeck", "我的卡组"),
+        ]);
         assert_eq!(display_deck_name(tr, "  快攻  ", None, false), "快攻");
         assert_eq!(
             display_deck_name(tr, "", Some("GT_ARENA"), true),

@@ -302,7 +302,6 @@ pub(crate) fn sidebar_status(ctx: AppCtx) -> impl IntoView {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::test_support::tr_with;
 
     /// B4-08：同一条恢复结论本窗口只弹一次（内存记过不读存储）；主窗重载后内存清空，会话存储里记过同一 id 也不弹；
     /// 新 id 照弹；存储不可用（读不到）时只按内存。
@@ -344,11 +343,7 @@ mod tests {
     /// 复数 `fmtPlural`、无 n 的 `t(key)` 两种写法。
     #[test]
     fn pill_text_follows_the_host_pill() {
-        let tr = tr_with(&[
-            ("status.health.pending", "{n} 项待处理"),
-            ("status.health.errors", "{n} 项错误"),
-            ("status.health.ok", "运行正常"),
-        ]);
+        let tr = crate::test_support::tr_locale("zh-CN");
         let pill = |key: &str, n: Option<i64>, plural: bool| StatusPillVM {
             key: key.to_owned(),
             n,

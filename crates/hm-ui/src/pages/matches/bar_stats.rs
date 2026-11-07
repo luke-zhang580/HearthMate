@@ -268,7 +268,7 @@ mod tests {
 
     #[test]
     fn bar_row_reads_host_rate_tone() {
-        let tr = tr_with(&[("matches.barLine", "{w}-{l} ({rate}%)")]);
+        let tr = crate::test_support::tr_locale("zh-CN");
         let b = bar_row(
             tr,
             "法师".to_owned(),

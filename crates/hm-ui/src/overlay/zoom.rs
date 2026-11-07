@@ -699,18 +699,14 @@ mod tests {
     }
 
     fn zh() -> I18n {
-        let pairs = [
-            ("meta.sampleTag", "示例数据（非实时统计）"),
-            ("meta.wr", "胜率 {wr}%"),
-            ("overlay.mullKeepLabel", "留牌率"),
-            ("meta.line", "数据：{text}"),
-        ];
-        I18n::new(
-            "zh-CN".to_owned(),
-            pairs
-                .iter()
-                .map(|(k, v)| ((*k).to_owned(), (*v).to_owned()))
-                .collect(),
+        crate::test_support::i18n_with(
+            "zh-CN",
+            &[
+                ("meta.sampleTag", "示例数据（非实时统计）"),
+                ("meta.wr", "胜率 {wr}%"),
+                ("overlay.mullKeepLabel", "留牌率"),
+                ("meta.line", "数据：{text}"),
+            ],
         )
     }
 

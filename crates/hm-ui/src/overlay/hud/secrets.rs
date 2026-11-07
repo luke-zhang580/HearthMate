@@ -589,20 +589,11 @@ mod tests {
     /// `live_secrets_title_count_and_float_gate` 锁键），这里锁两份字典里这句的措辞：说竞技场池，不说全卡池。
     #[test]
     fn arena_secret_note_says_arena_pool_in_both_locales() {
-        for (raw, banned, must) in [
-            (
-                include_str!("../../../../../locales/zh-CN.json"),
-                "全卡池",
-                "竞技场",
-            ),
-            (
-                include_str!("../../../../../locales/en-US.json"),
-                "full pool",
-                "arena",
-            ),
+        for (lang, banned, must) in [
+            ("zh-CN", "全卡池", "竞技场"),
+            ("en-US", "full pool", "arena"),
         ] {
-            let dict: std::collections::HashMap<String, String> =
-                serde_json::from_str(raw).expect("字典");
+            let dict = crate::test_support::locale(lang);
             let note = dict
                 .get("overlay.secretsArenaNote")
                 .expect("缺 overlay.secretsArenaNote")

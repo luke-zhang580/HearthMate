@@ -68,7 +68,7 @@ mod tests {
 
     #[test]
     fn text_opt_drops_missing_and_empty() {
-        let tr = tr_with(&[("arena.offerRecommended", "推荐")]);
+        let tr = crate::test_support::tr_locale("zh-CN");
         assert_eq!(text_opt(tr, "zh-CN", None), None);
         assert_eq!(text_opt(tr, "zh-CN", Some(&UiText::raw(""))), None);
         assert_eq!(

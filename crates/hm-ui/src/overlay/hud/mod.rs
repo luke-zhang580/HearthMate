@@ -429,17 +429,11 @@ fn swap_view(mut step: SwapStep) -> impl IntoView {
 
 #[cfg(test)]
 pub(super) mod test_util {
-    use std::collections::HashMap;
-
-    use crate::i18n::{I18n, Tr};
+    use crate::i18n::Tr;
 
     /// 真字典（`locales/zh-CN.json`）的取词句柄：用例按 TS 用例的口径比对文案。
     pub(crate) fn zh() -> Tr {
-        let dict: HashMap<String, String> =
-            serde_json::from_str(include_str!("../../../../../locales/zh-CN.json")).expect("字典");
-        let tr = Tr::default();
-        tr.set(I18n::new("zh-CN".to_owned(), dict));
-        tr
+        crate::test_support::tr_locale("zh-CN")
     }
 }
 

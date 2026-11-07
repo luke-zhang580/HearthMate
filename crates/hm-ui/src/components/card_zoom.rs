@@ -2543,7 +2543,6 @@ pub fn CardZoomHost() -> impl IntoView {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::test_support::tr_with;
 
     fn place(
         prefer_left: bool,
@@ -2892,7 +2891,7 @@ mod tests {
     #[test]
     fn host_title_key_and_drawpool_branches() {
         use DynamicRelatedKind as K;
-        let tr = tr_with(&[("pop.conditionBlockers", "让条件不成立的牌")]);
+        let tr = crate::test_support::tr_locale("zh-CN");
         let mut dy = DynamicRelatedVM {
             kind: K::Drawpool,
             ..DynamicRelatedVM::default()
@@ -2941,19 +2940,7 @@ mod tests {
     /// 机制筛选 chip：有 `marker.*` 文案的显示文案，三种生成池专用机制走各自的键，字典里没有的机制不出 chip。
     #[test]
     fn mech_chip_labels_never_show_raw_keys() {
-        let tr = Tr::default();
-        tr.set(crate::i18n::I18n::new(
-            "zh-CN".to_owned(),
-            [
-                ("marker.TAUNT", "嘲讽"),
-                ("overlay.ongoingSpell", "持续法术"),
-                ("pop.paladinAura", "圣骑士光环"),
-                ("pop.oldGod", "古神"),
-            ]
-            .iter()
-            .map(|(k, v)| ((*k).to_owned(), (*v).to_owned()))
-            .collect(),
-        ));
+        let tr = crate::test_support::tr_locale("zh-CN");
         assert_eq!(mech_label(tr, "TAUNT").as_deref(), Some("嘲讽"));
         assert_eq!(mech_label(tr, "OBJECTIVE").as_deref(), Some("持续法术"));
         assert_eq!(

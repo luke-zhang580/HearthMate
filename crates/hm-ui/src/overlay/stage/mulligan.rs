@@ -295,24 +295,10 @@ fn cell_view(c: &CellData) -> AnyView {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::i18n::I18n;
     use hm_contract::types::UiText;
-    use std::collections::HashMap;
 
     fn tr_zh() -> Tr {
-        let tr = Tr::default();
-        let dict: HashMap<String, String> = [
-            ("overlay.mullKeepLabel", "留牌率"),
-            ("overlay.mullWrLabel", "留牌胜率"),
-            ("overlay.mullAdvKeep", "建议留"),
-            ("overlay.mullAdvMid", "均可"),
-            ("meta.sampleN", "样本 {n}"),
-        ]
-        .into_iter()
-        .map(|(k, v)| (k.to_owned(), v.to_owned()))
-        .collect();
-        tr.set(I18n::new("zh-CN".to_owned(), dict));
-        tr
+        crate::test_support::tr_locale("zh-CN")
     }
 
     fn sample(n: &str) -> Option<UiText> {

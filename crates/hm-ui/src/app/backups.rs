@@ -657,13 +657,12 @@ async fn delete_picked() {
 
 #[cfg(test)]
 mod tests {
-    use std::collections::HashMap;
-
     use hm_contract::ipc::IpcResult;
     use serde_json::json;
 
     use super::*;
     use crate::bridge::ipc_reply_from_tree_with;
+    use crate::test_support::{i18n_with, locale};
     use crate::value_de::parity::check_tree_with;
 
     fn pkg(name: &str, kind: &str, bytes: u64) -> BackupPackageInfo {
@@ -728,16 +727,13 @@ mod tests {
 
     #[test]
     fn row_kind_and_summary_texts() {
-        let dict = I18n::new(
-            "en-US".to_owned(),
-            HashMap::from([
-                ("backups.kind.manual".to_owned(), "Manual".to_owned()),
-                ("backups.empty".to_owned(), "none".to_owned()),
-                (
-                    "backups.selected".to_owned(),
-                    "{n} picked, {size}".to_owned(),
-                ),
-            ]),
+        let dict = i18n_with(
+            "en-US",
+            &[
+                ("backups.kind.manual", "Manual"),
+                ("backups.empty", "none"),
+                ("backups.selected", "{n} picked, {size}"),
+            ],
         );
         assert_eq!(kind_text(&dict, "manual"), "Manual");
         assert_eq!(kind_text(&dict, "weird"), "weird", "认不出的类型显示原文");
@@ -864,14 +860,14 @@ mod tests {
 
     #[test]
     fn intro_reads_usage_and_cap() {
-        let dict = I18n::new(
-            "en-US".to_owned(),
-            HashMap::from([
-                ("backups.overBody".to_owned(), "O {total}/{cap}".to_owned()),
-                ("backups.underCap".to_owned(), "U {total}/{cap}".to_owned()),
-                ("backups.usage".to_owned(), "M {total}/{cap}".to_owned()),
-                ("backups.noCap".to_owned(), "none".to_owned()),
-            ]),
+        let dict = i18n_with(
+            "en-US",
+            &[
+                ("backups.overBody", "O {total}/{cap}"),
+                ("backups.underCap", "U {total}/{cap}"),
+                ("backups.usage", "M {total}/{cap}"),
+                ("backups.noCap", "none"),
+            ],
         );
         let u = usage_of(512, 2048, false, Vec::new());
         assert_eq!(intro_text(&dict, Phase::Over, &u), "O 512 B/2.0 KB");
@@ -891,10 +887,7 @@ mod tests {
     /// 弹窗用到的文案键两份 locale 都有（i18n 审计另扫字面量，这里锁住类型标签与形态句）。
     #[test]
     fn locale_keys_present() {
-        let zh: serde_json::Map<String, Value> =
-            serde_json::from_str(include_str!("../../../../locales/zh-CN.json")).expect("zh");
-        let en: serde_json::Map<String, Value> =
-            serde_json::from_str(include_str!("../../../../locales/en-US.json")).expect("en");
+        let (zh, en) = (locale("zh-CN"), locale("en-US"));
         for key in [
             "backups.kind.manual",
             "backups.kind.preClear",

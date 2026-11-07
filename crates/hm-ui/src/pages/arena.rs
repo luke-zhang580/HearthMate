@@ -2258,13 +2258,10 @@ pub fn ArenaPage() -> impl IntoView {
 
 #[cfg(test)]
 mod tests {
-    use std::collections::HashMap;
-
     use hm_contract::types::ArenaStatContext;
     use serde_json::json;
 
     use super::*;
-    use crate::i18n::I18n;
 
     /// NEW-hmui-b1-12：旧页卸载（晚于新页挂载）不撤新页的登记——拉取回包与去抖定时器写的是此刻挂着的那一页。
     #[test]
@@ -2283,17 +2280,11 @@ mod tests {
         assert!(MOUNTED.get().is_none());
     }
 
-    /// 取词句柄：只给出用例要看值的键，其余回显键名（同 TS 用例的 I18N / KEYS 代理）。
+    /// 取词句柄：只给出用例要看值的键，其余回显键名（同 TS 用例的 I18N / KEYS 代理）；胜率 / 样本两个模板恒给。
     fn tr_with(pairs: &[(&str, &str)]) -> Tr {
-        let tr = Tr::default();
-        let mut dict: HashMap<String, String> = HashMap::new();
-        dict.insert("cloud.wr".to_owned(), "{n}%".to_owned());
-        dict.insert("meta.sampleN".to_owned(), "样本 {n}".to_owned());
-        for (k, v) in pairs {
-            dict.insert((*k).to_owned(), (*v).to_owned());
-        }
-        tr.set(I18n::new("zh-CN".to_owned(), dict));
-        tr
+        let mut all = vec![("cloud.wr", "{n}%"), ("meta.sampleN", "样本 {n}")];
+        all.extend_from_slice(pairs);
+        crate::test_support::tr_with(&all)
     }
 
     /// 轮次行样例（按线上 JSON 读回，宿主新字段一并给出）。
@@ -2936,7 +2927,7 @@ mod tests {
 
     #[test]
     fn ladder_rows_round_like_to_fixed_and_cap_at_twelve() {
-        let tr = tr_with(&[("class.MAGE", "法师")]);
+        let tr = crate::test_support::tr_locale("zh-CN");
         let rows: Vec<CloudArenaClassRow> = (0..14)
             .map(|i| {
                 let class = if i == 0 {

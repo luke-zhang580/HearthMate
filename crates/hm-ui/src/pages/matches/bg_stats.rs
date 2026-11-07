@@ -598,16 +598,7 @@ mod tests {
 
     #[test]
     fn rating_curves_need_two_points_and_note_omitted() {
-        let tr = tr_with(&[
-            ("matches.bgRatingSolo", "单人 MMR"),
-            ("matches.bgRatingDuo", "双人 MMR"),
-            ("matches.bgRatingLine", "{label}：{last}（区间 {delta}）"),
-            (
-                "matches.bgRatingAria",
-                "{label} 曲线：{n} 个点，最近 {last}",
-            ),
-            ("matches.showingLatest", "显示最近 {n} 场（共 {total} 场）"),
-        ]);
+        let tr = crate::test_support::tr_locale("zh-CN");
         let s = summary(serde_json::json!({
             "bgStats": {
                 "solo": { "games": 2, "placeN": 2, "avg": 3.0, "topRate": 50, "top1Rate": 0, "wall": [], "heroes": [] }

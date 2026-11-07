@@ -640,12 +640,7 @@ mod tests {
 
     #[test]
     fn header_title_class_and_runes() {
-        let tr = tr_with(&[
-            ("overlay.myDeck", "我的卡组"),
-            ("gt.GT_ARENA", "竞技场"),
-            ("class.DEATHKNIGHT", "死亡骑士"),
-            ("deck.runes", "符文"),
-        ]);
+        let tr = crate::test_support::tr_locale("zh-CN");
         let game = GameVM {
             my_class: Some("DEATHKNIGHT".to_owned()),
             game_type: Some("GT_ARENA".to_owned()),

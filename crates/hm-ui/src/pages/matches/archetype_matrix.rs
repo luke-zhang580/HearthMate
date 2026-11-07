@@ -984,7 +984,7 @@ pub(crate) fn ArchetypeMatrixCard() -> AnyView {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::test_support::tr_with;
+    use crate::test_support::{i18n_with, tr_with};
 
     /// 文案取键名本身（同 TS 用例的 Proxy 写法）：断言只认「用的是哪个键」。
     fn tr_keys() -> Tr {
@@ -1142,10 +1142,7 @@ mod tests {
 
     #[test]
     fn cells_write_ties() {
-        let tr = tr_with(&[
-            ("matrix.cellTip", "{deck} 对 {arch}：{w} 胜 {l} 负"),
-            ("meta.wr", "胜率 {wr}%"),
-        ]);
+        let tr = crate::test_support::tr_locale("zh-CN");
         let tied = MatchSummaryBucket {
             w: 0,
             l: 0,
@@ -1223,19 +1220,16 @@ mod tests {
 
     #[test]
     fn refresh_errors_and_draft_summary() {
-        let d = I18n::new(
-            "zh-CN".to_owned(),
-            [
+        let d = i18n_with(
+            "zh-CN",
+            &[
                 ("matrix.err.stale", "草稿已经变了"),
                 ("matrix.err.generic", "操作失败：{code}"),
                 (
                     "matrix.draft.summary",
                     "现有 {local}；云端 {cloud}：新增 {added}，未收录 {skipped}",
                 ),
-            ]
-            .into_iter()
-            .map(|(k, v)| (k.to_owned(), v.to_owned()))
-            .collect(),
+            ],
         );
         assert_eq!(refresh_error_text(&d, "stale"), "草稿已经变了");
         assert_eq!(refresh_error_text(&d, "forbidden"), "操作失败：forbidden");
@@ -1265,9 +1259,9 @@ mod tests {
     /// 补丁变了才写补丁行，空小节整节不出，最后是确认说明。
     #[test]
     fn draft_report_blocks_follow_build_draft_body() {
-        let d = I18n::new(
-            "zh-CN".to_owned(),
-            [
+        let d = i18n_with(
+            "zh-CN",
+            &[
                 ("matrix.draft.patch", "{from} → {to}"),
                 (
                     "matrix.draft.addedItem",
@@ -1277,10 +1271,7 @@ mod tests {
                 ("matrix.draft.skippedItem", "{name} · {games} · {reason}"),
                 ("matrix.draft.skip.class", "职业不明"),
                 ("class.HUNTER", "猎人"),
-            ]
-            .into_iter()
-            .map(|(k, v)| (k.to_owned(), v.to_owned()))
-            .collect(),
+            ],
         );
         // TS 用例的 `REPORT`
         let mut report: ArchetypeRefreshReport = serde_json::from_value(serde_json::json!({

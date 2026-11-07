@@ -925,16 +925,11 @@ pub fn install() {
 
 #[cfg(test)]
 mod tests {
-    use std::collections::HashMap;
-
     use super::*;
+    use crate::test_support::locale;
 
     fn dict(pairs: &[(&str, &str)]) -> I18n {
-        let map: HashMap<String, String> = pairs
-            .iter()
-            .map(|(k, v)| ((*k).to_owned(), (*v).to_owned()))
-            .collect();
-        I18n::new("zh-CN".to_owned(), map)
+        crate::test_support::i18n_with("zh-CN", pairs)
     }
 
     /// 「编辑中」选择器点名的页面节点与页面渲染用的是同一份 id 常量：页面改名时这里先红，panic 后的编辑宽限不会悄悄失效。
@@ -1098,14 +1093,13 @@ mod tests {
             overlay_fatal_text(&zh, FatalKind::Panic, "y"),
             "HearthMate 悬浮层出错: y"
         );
-        let en: serde_json::Value =
-            serde_json::from_str(include_str!("../../../locales/en-US.json")).unwrap_or_default();
+        let en = locale("en-US");
         assert_eq!(
-            en["overlay.fatalBoot"].as_str(),
+            en.get("overlay.fatalBoot").map(String::as_str),
             Some("HearthMate overlay failed to start")
         );
         assert_eq!(
-            en["overlay.fatalUnhandled"].as_str(),
+            en.get("overlay.fatalUnhandled").map(String::as_str),
             Some("HearthMate overlay error")
         );
     }
@@ -1378,11 +1372,11 @@ mod tests {
         assert_eq!(overlay_recovery_text(&zh, None), "已停止自动恢复");
         let locales = [
             (
-                include_str!("../../../locales/zh-CN.json"),
+                "zh-CN",
                 ["「退出」", "没有托盘图标", "关闭主窗", "任务管理器"],
             ),
             (
-                include_str!("../../../locales/en-US.json"),
+                "en-US",
                 [
                     "Quit",
                     "no tray icon",
@@ -1391,11 +1385,12 @@ mod tests {
                 ],
             ),
         ];
-        for (src, needles) in locales {
-            let map: serde_json::Value = serde_json::from_str(src).unwrap_or_default();
-            let reloading = map["overlay.fatalReloading"].as_str().unwrap_or_default();
+        for (lang, needles) in locales {
+            let map = locale(lang);
+            let text = |key: &str| map.get(key).cloned().unwrap_or_default();
+            let reloading = text("overlay.fatalReloading");
             assert!(reloading.contains("{sec}"), "{reloading:?}");
-            let stopped = map["overlay.fatalStopped"].as_str().unwrap_or_default();
+            let stopped = text("overlay.fatalStopped");
             assert!(
                 stopped.contains("HearthMate") && needles.iter().all(|n| stopped.contains(n)),
                 "{stopped:?}"
@@ -1549,19 +1544,13 @@ mod tests {
             main_reload_text(&zh, 15_000, true),
             "有未保存的输入，15 秒后重新载入"
         );
-        for src in [
-            include_str!("../../../locales/zh-CN.json"),
-            include_str!("../../../locales/en-US.json"),
-        ] {
-            let map: serde_json::Value = serde_json::from_str(src).unwrap_or_default();
+        for lang in ["zh-CN", "en-US"] {
+            let map = locale(lang);
             for key in ["fatal.autoReload", "fatal.autoReloadEditing"] {
-                let text = map[key].as_str().unwrap_or_default();
+                let text = map.get(key).map(String::as_str).unwrap_or_default();
                 assert!(text.contains("{sec}"), "{key}: {text:?}");
             }
-            assert!(!map["fatal.cancelReload"]
-                .as_str()
-                .unwrap_or_default()
-                .is_empty());
+            assert!(map.get("fatal.cancelReload").is_some_and(|t| !t.is_empty()));
         }
     }
 

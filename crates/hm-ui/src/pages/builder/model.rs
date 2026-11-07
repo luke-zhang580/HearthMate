@@ -1174,8 +1174,6 @@ pub(super) fn save_name(i18n: &I18n, hero: &str) -> String {
 
 #[cfg(test)]
 mod tests {
-    use std::collections::HashMap;
-
     use hm_contract::deck_rules::{draft_curve, DECK_STANDARD_SIZE};
     use hm_contract::ipc::{DeckSideboardCard, DecodedDeckCard, SearchCardRow};
     use serde_json::json;
@@ -1184,11 +1182,7 @@ mod tests {
 
     /// 只给出用例要看值的几个键，其余回显键名（同 TS 用例的 I18N 代理：值直接用键名）。
     fn i18n(pairs: &[(&str, &str)]) -> I18n {
-        let dict: HashMap<String, String> = pairs
-            .iter()
-            .map(|(k, v)| ((*k).to_owned(), (*v).to_owned()))
-            .collect();
-        I18n::new("zh-CN".to_owned(), dict)
+        crate::test_support::i18n_with("zh-CN", pairs)
     }
 
     fn decoded(dbf_id: i64, count: i64, card_id: &str, name: &str, cost: i64) -> DecodedDeckCard {
@@ -1370,11 +1364,8 @@ mod tests {
 
     #[test]
     fn load_with_sideboard_reports_preservation_without_claiming_editability() {
-        for (lang, dictionary) in [
-            ("zh-CN", include_str!("../../../../../locales/zh-CN.json")),
-            ("en-US", include_str!("../../../../../locales/en-US.json")),
-        ] {
-            let tr = I18n::new(lang.into(), serde_json::from_str(dictionary).unwrap());
+        for lang in ["zh-CN", "en-US"] {
+            let tr = crate::test_support::i18n_locale(lang);
             for known in [false, true] {
                 for main_count in [1, 3] {
                     let mut owner =

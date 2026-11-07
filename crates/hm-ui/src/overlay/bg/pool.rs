@@ -517,16 +517,8 @@ mod tests {
     /// `overlay.bgPoolLeft`：`{k}` 总份数、`{seen}` 我方占用（缺省 0）、`{n}` 剩余；份数未知时空串。
     #[test]
     fn pool_left_formats_copies_seen_and_remaining() {
-        let with = |template: &str| {
-            let tr = Tr::default();
-            tr.set(crate::i18n::I18n::new(
-                "zh-CN".to_owned(),
-                [("overlay.bgPoolLeft".to_owned(), template.to_owned())]
-                    .into_iter()
-                    .collect(),
-            ));
-            tr
-        };
+        let with =
+            |template: &str| crate::test_support::tr_with(&[("overlay.bgPoolLeft", template)]);
         let known = PoolMinion {
             name: String::new(),
             remaining: Some(12),

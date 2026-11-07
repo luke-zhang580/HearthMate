@@ -157,7 +157,7 @@ mod tests {
     /// 适配）；剩余张数变了只改字、胶囊照在（形不变，不多排适配）。
     #[test]
     fn deck_pill_shows_only_with_main_list_cards() {
-        let tr = tr_with(&[("overlay.deck", "牌库"), ("overlay.hand", "手牌")]);
+        let tr = crate::test_support::tr_locale("zh-CN");
         assert_eq!(deck_pill(tr, None), None);
         let empty = DeckVM {
             total_remaining: 3,

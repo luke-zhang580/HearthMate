@@ -182,15 +182,9 @@ mod tests {
     use hm_contract::types::StreakVM;
 
     use super::*;
-    use crate::test_support::tr_with;
 
     fn dict() -> Tr {
-        tr_with(&[
-            ("matches.recordWithTies", "{w}-{l}（{n} 平）"),
-            ("matches.streakWin", "连胜 {n}"),
-            ("matches.streakLoss", "连败 {n}"),
-            ("session.bgOnlyToday", "今日战棋 {n} 局，不计胜负"),
-        ])
+        crate::test_support::tr_locale("zh-CN")
     }
 
     #[test]

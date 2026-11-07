@@ -182,27 +182,20 @@ pub(super) fn archive_card(env: Env) -> AnyView {
 
 #[cfg(test)]
 mod tests {
-    use std::collections::HashMap;
-
     use hm_contract::types::{MatchSummaryBucket, WlBarRowVM, WrTone};
 
     use super::*;
-    use crate::i18n::I18n;
+    use crate::test_support::tr_with;
 
     fn tr() -> Tr {
-        let tr = Tr::default();
-        let mut dict = HashMap::new();
-        dict.insert(
-            "matches.archive.monthRange".to_owned(),
-            "{from} – {to}".to_owned(),
-        );
-        dict.insert("matches.archive.bgOnly".to_owned(), "{n} 局战棋".to_owned());
-        dict.insert(
-            "matches.archive.winrateTip".to_owned(),
-            "{n} 局：胜 {w} 负 {l} 平 {tied}".to_owned(),
-        );
-        tr.set(I18n::new("zh-CN".to_owned(), dict));
-        tr
+        tr_with(&[
+            ("matches.archive.monthRange", "{from} – {to}"),
+            ("matches.archive.bgOnly", "{n} 局战棋"),
+            (
+                "matches.archive.winrateTip",
+                "{n} 局：胜 {w} 负 {l} 平 {tied}",
+            ),
+        ])
     }
 
     fn bucket(w: i64, l: i64, tied: i64) -> MatchSummaryBucket {
