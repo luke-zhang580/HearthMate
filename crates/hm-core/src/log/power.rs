@@ -536,8 +536,16 @@ struct PendingPlayZone {
     secret_triggered_in_play: bool,
     /// 同一定义块揭示了身份：Reveal 跟在这次 Zone 之后发出，tracker 先见入场再见身份。
     reveal: bool,
-    /// 移区那一刻的块上下文与来源观测，与不推迟时发出的同一次移区一致；块内后来的 CREATOR /
-    /// 控制者等变化不回写。`play_target` 是共享句柄，块尾封口后读者照样看到结果。
+    /// 移区那一刻的创建者字段、块上下文与来源观测，与不推迟时发出的同一次移区一致；块内后来的
+    /// CREATOR / 控制者等变化不回写。`play_target` 是共享句柄，块尾封口后读者照样看到结果。
+    observed: ZoneObservation,
+}
+
+/// `Zone` 里随创建者变的字段与块上下文：同一时刻取，推迟发出时一并冻结。
+#[derive(Debug, Clone, Default)]
+struct ZoneObservation {
+    creator_card_id: Option<String>,
+    creator_dbf_id: Option<i64>,
     block_ctx: ZoneBlockCtx,
 }
 
@@ -566,8 +574,8 @@ struct PendingEntityDefinition {
     leyline_effect_increase: Option<i64>,
     count_dirty: bool,
     /// Full definition (player / `FULL_ENTITY` / `SHOW_ENTITY` / `CHANGE_ENTITY` with a
-    /// card id) while [`PowerLogParser::live_definitions`] holds: the client prints no
-    /// zero-valued tag there, so a [`ZERO_FILL_TAGS`] entry it leaves out is 0.
+    /// card id) while [`PowerLogParser::live_definitions`] holds: the client prints every
+    /// nonzero tag there, so absent ⇒ 0 for each [`ZERO_FILL_TAGS`] entry.
     zero_fill: bool,
     /// [`ZERO_FILL_TAGS`] bits this definition did print.
     zero_fill_seen: ZeroFillBits,
@@ -648,8 +656,8 @@ pub struct PowerLogParser {
     pending_play_zones: Vec<PendingPlayZone>,
     /// 下一次 `emit_zone_change` 带上 `secret_triggered_in_play`（只由挂起打出区移动置位，发完即清）
     emit_secret_triggered_in_play: bool,
-    /// 下一次 `emit_zone_change` 改用这份块上下文（只由挂起打出区移动置位，发完即清）
-    emit_block_ctx: Option<ZoneBlockCtx>,
+    /// 下一次 `emit_zone_change` 改用这份冻结的观测（只由挂起打出区移动置位，发完即清）
+    emit_observed: Option<ZoneObservation>,
     /// 发起方自己的 PLAY 块里被压住的手牌换控（B2-01）：随后的 ZONE=PLAY 带发起方发出；
     /// 块结束时仍没移区才补发。键是被打出的实体。
     suppressed_play_ctrl: IndexMap<i64, PendingCtrl>,
@@ -1845,6 +1853,7 @@ impl PowerLogParser {
         // RESET_GAME（PowerType 10）：只发回溯标记（B2-06，⏳ 真实日志）；撤销状态只认带动作来源的
         // GAME_RESET 块（`restore_action`）
         if t == "RESET_GAME" || t.starts_with("RESET_GAME ") {
+            self.live_definitions = false;
             self.emit(PowerEvent::Rewind {
                 source: "RESET_GAME".to_owned(),
             });
@@ -3024,7 +3033,7 @@ impl PowerLogParser {
                 .play_actor_controller(id)
                 .unwrap_or_else(|| self.tag_int(id, "CONTROLLER"));
             self.suppressed_play_ctrl.shift_remove(&id);
-            let block_ctx = self.zone_block_ctx(id);
+            let observed = self.zone_observation(id);
             self.pending_play_zones.push(PendingPlayZone {
                 entity_id: id,
                 block_seq,
@@ -3039,7 +3048,7 @@ impl PowerLogParser {
                     .filter(|n| *n >= 0),
                 secret_triggered_in_play: false,
                 reveal,
-                block_ctx,
+                observed,
             });
             return true;
         }
@@ -3303,7 +3312,8 @@ impl PowerLogParser {
                 .captures(line)
                 .filter(|m| &m[2] == "ARMOR" && Self::ref_entity_id(&m[1]) == Some(*entity_id))
                 .and_then(|m| strict_int(&m[3]))
-                .map(|after| before - after)
+                .filter(|after| *after >= 0)
+                .and_then(|after| before.checked_sub(after))
                 .filter(|absorbed| (1..=*amount).contains(absorbed));
         }
         self.emit(ev);
@@ -3420,9 +3430,14 @@ impl PowerLogParser {
             .play_stack
             .iter()
             .any(|b| b.block_type == "PLAY" && b.entity_id == id);
-        // CREATOR 标签值为创建者实体 id；解析其 cardId。CREATOR_DBID 直接透传 dbfId
-        let creator_card_id = self.creator_card_id_of(id);
-        let creator_dbf_id = self.tag_of(id, "CREATOR_DBID").and_then(int_or_none);
+        let ZoneObservation {
+            creator_card_id,
+            creator_dbf_id,
+            block_ctx,
+        } = self
+            .emit_observed
+            .take()
+            .unwrap_or_else(|| self.zone_observation(id));
         // 触发揭示 vs 被摧毁：离开 SECRET 区且处于该奥秘自己的 TRIGGER 块内才算触发
         // （照明弹 / 秘法吞噬者的摧毁走 POWER 块，不应作废其他奥秘的排除）
         let secret_triggered = from == "SECRET"
@@ -3431,10 +3446,6 @@ impl PowerLogParser {
                 .play_stack
                 .iter()
                 .any(|b| b.block_type == "TRIGGER" && b.entity_id == id);
-        let block_ctx = self
-            .emit_block_ctx
-            .take()
-            .unwrap_or_else(|| self.zone_block_ctx(id));
         let ev = PowerEvent::Zone {
             entity_id: id,
             card_id: self.card_id_of(id),
@@ -3480,6 +3491,15 @@ impl PowerLogParser {
         }) {
             let total = frame.payment.map_or(0, |(_, n)| n).saturating_add(spent);
             frame.payment = Some((player_id, total));
+        }
+    }
+
+    /// CREATOR 标签值为创建者实体 id，解析其 cardId；CREATOR_DBID 直接透传 dbfId。
+    fn zone_observation(&self, id: i64) -> ZoneObservation {
+        ZoneObservation {
+            creator_card_id: self.creator_card_id_of(id),
+            creator_dbf_id: self.tag_of(id, "CREATOR_DBID").and_then(int_or_none),
+            block_ctx: self.zone_block_ctx(id),
         }
     }
 
@@ -3558,8 +3578,16 @@ impl PowerLogParser {
             // 其余标签不碰实体：`entity_mut` 会把仍与动作检查点共享的实体复制一份
             _ => return,
         };
+        let Some(current) = self.entities.get(&id).map(|e| &e.origin) else {
+            return;
+        };
+        let mut next = current.clone();
+        note(&mut next, js_parse_int(value));
+        if next == *current {
+            return;
+        }
         if let Some(entity) = self.entity_mut(id) {
-            note(&mut entity.origin, js_parse_int(value));
+            entity.origin = next;
         }
     }
 
@@ -3889,7 +3917,7 @@ impl PowerLogParser {
         if let Some(cost) = pending.cost {
             self.emit_entity_tag(pending.entity_id, "COST", &cost.to_string());
         }
-        self.emit_block_ctx = Some(pending.block_ctx);
+        self.emit_observed = Some(pending.observed);
         self.emit_zone_change(
             pending.entity_id,
             &pending.from,
@@ -5434,8 +5462,42 @@ mod tests {
         );
     }
 
-    /// D6：推迟到块尾发出的打出带的是移区那一刻的块上下文与来源观测，块内后来改的 CREATOR
-    /// 不回写；目标句柄照旧在块尾封口。
+    /// LOG-11：护甲新值为负或差值溢出时吸收量不明，不 panic 也不凑数。
+    #[test]
+    fn armor_absorption_rejects_negative_and_extreme_armor() {
+        use crate::test_support::scenario;
+        let absorbed = |before: &str, after: &str, amount: i64| -> Vec<Option<i64>> {
+            let mut p = scenario::effect_parser();
+            run_lines(
+                &mut p,
+                &format!(
+                    "@1 STEP=MAIN_READY\n+64 HERO_01\n:t=H\n:p=1\n:z=PLAY\n:ARMOR={before}\n\
+                     @2 HERO_ENTITY=64\n\
+                     META_DATA - Meta=DAMAGE Data={amount} InfoCount=1\nInfo[0] = 64\n\
+                     @64 ARMOR={after}\n@1 TURN=4"
+                ),
+            )
+            .iter()
+            .filter_map(|e| match e {
+                PowerEvent::Damage { armor_absorbed, .. } => Some(*armor_absorbed),
+                _ => None,
+            })
+            .collect()
+        };
+        assert_eq!(absorbed("3", "-2", 5), [None], "负护甲伪造吸收量");
+        let max = i64::MAX.to_string();
+        assert_eq!(absorbed(&max, "-1", 5), [None], "差值溢出");
+        assert_eq!(absorbed(&max, &max, 5), [None], "护甲没降");
+        assert_eq!(
+            absorbed(&max, &(i64::MAX - 5).to_string(), 5),
+            [Some(5)],
+            "极大护甲的正常降量"
+        );
+        assert_eq!(absorbed("5", &i64::MIN.to_string(), 5), [None], "负极值");
+    }
+
+    /// D6：推迟到块尾发出的打出带的是移区那一刻的创建者字段、块上下文与来源观测，块内后来改的
+    /// CREATOR / CREATOR_DBID 不回写；目标句柄照旧在块尾封口。
     #[test]
     fn deferred_play_keeps_the_context_seen_when_it_entered_play() {
         use crate::events::{PlayResolution, PlayTarget};
@@ -5454,10 +5516,12 @@ mod tests {
 :p=1
 :z=HAND
 :CREATOR=41
+:CREATOR_DBID=100
 >PLAY 30 43
 @30 CARD_TARGET=43
 @30 z=PLAY
 @30 CREATOR=43
+@30 CREATOR_DBID=200
 .";
         for chunk in [1, usize::MAX] {
             let mut p = scenario::effect_parser();
@@ -5469,18 +5533,25 @@ mod tests {
                 }
                 p.end_batch_into(&mut events);
             }
-            let ctx = events
+            let (creator_card_id, creator_dbf_id, ctx) = events
                 .iter()
                 .find_map(|e| match e {
                     PowerEvent::Zone {
                         entity_id: 30,
                         to,
+                        creator_card_id,
+                        creator_dbf_id,
                         block_ctx: Some(ctx),
                         ..
-                    } if to == "PLAY" => Some(ctx),
+                    } if to == "PLAY" => Some((creator_card_id, creator_dbf_id, ctx)),
                     _ => None,
                 })
                 .expect("打出的 Zone");
+            assert_eq!(
+                (creator_card_id.as_deref(), *creator_dbf_id),
+                (Some("CARD_A"), Some(100)),
+                "chunk {chunk}"
+            );
             let creator = ctx
                 .origin
                 .as_ref()
@@ -5915,6 +5986,29 @@ Info[0] = [entityName=X id=77 zone=HAND zonePos=1 cardId=BG_X player=1]
         assert_eq!(armor_tags(&events), vec![(70, 0)]);
     }
 
+    /// 任一回溯来源之后的定义不再按“缺席 ⇒ 0”补零。
+    #[test]
+    fn definitions_after_a_rewind_keep_omitted_tags_unknown() {
+        use crate::test_support::scenario;
+        for rewind in ["RESET_GAME", ">GAME_RESET 1 0\n.", "@1 USED_REWIND=1"] {
+            let mut p = PowerLogParser::new();
+            scenario::header(&mut p);
+            run_lines(&mut p, HEROES);
+            game_type(&mut p, "GT_RANKED");
+            let events = run_lines(
+                &mut p,
+                &format!("{rewind}\n+70 HERO_C\n:t=H\n:p=1\n:z=PLAY\n."),
+            );
+            assert!(
+                events
+                    .iter()
+                    .any(|e| matches!(e, PowerEvent::Rewind { .. })),
+                "{rewind}"
+            );
+            assert!(armor_tags(&events).is_empty(), "{rewind}");
+        }
+    }
+
     #[test]
     fn omitted_zero_tags_reach_the_tracker_as_known_values() {
         use crate::test_support::scenario::{self, run, send};
@@ -6024,7 +6118,7 @@ Player EntityID=3 PlayerID=2 GameAccountId=[hi=1 lo=3]
             cost: None,
             secret_triggered_in_play: false,
             reveal: false,
-            block_ctx: Default::default(),
+            observed: Default::default(),
         };
         p.pending_play_zones = (0..MAX_PLAY_STACK)
             .map(|i| PendingPlayZone {
@@ -6133,6 +6227,26 @@ Player EntityID=3 PlayerID=2 GameAccountId=[hi=1 lo=3]
         assert!(shared(&p, 40) && shared(&p, 41));
         run_lines(&mut p, "@41 COST=3");
         assert!(!shared(&p, 41), "写入新值时复制");
+    }
+
+    /// 来源事实标签（CREATOR / FORGED）写同值不复制共享的实体，写入新值才复制。
+    #[test]
+    fn repeated_origin_tags_keep_entities_shared_with_the_checkpoint() {
+        use crate::test_support::scenario;
+        let shared =
+            |p: &PowerLogParser, id: i64| std::sync::Arc::strong_count(&p.entities[&id]) > 1;
+        let mut p = scenario::effect_parser();
+        run_lines(
+            &mut p,
+            "+50 CARD_A\n:t=M\n:p=1\n:z=PLAY\n+40 CARD_B\n:t=M\n:p=1\n:z=HAND\n:CREATOR=50\n:FORGED=1\n\
+             @1 TURN=2\n>PLAY 40 0",
+        );
+        assert!(shared(&p, 40), "打出前打了检查点");
+        run_lines(&mut p, "@40 CREATOR=50\n@40 FORGED=1");
+        assert!(shared(&p, 40));
+        run_lines(&mut p, "@40 FORGED=0");
+        assert!(!shared(&p, 40), "写入新值时复制");
+        assert_eq!(p.entities[&40].origin.forged, Some(false));
     }
 
     /// counts：玩家键在前（没有牌记 0），非玩家控制者按出现顺序追加；值没变不重发。
