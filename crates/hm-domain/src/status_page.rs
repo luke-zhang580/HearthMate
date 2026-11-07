@@ -835,6 +835,10 @@ fn store_issue_text(issue: &StoreIssue) -> UiText {
         StoreIssueKind::ReadError if detail.starts_with("archive:") => {
             "status.storeIssue.archiveReadError"
         }
+        // 配置文件读不了时已改用随包数据或缺省值，应用本来也不写这些文件，不能说成拒写
+        StoreIssueKind::ReadError if issue.store == StoreKind::Config => {
+            "status.storeIssue.configReadError"
+        }
         StoreIssueKind::ReadError => "status.storeIssue.readError",
         StoreIssueKind::ArchiveFailed => "status.storeIssue.archiveFailed",
         StoreIssueKind::PersistFailed if issue.store == StoreKind::Restore => {
@@ -3390,8 +3394,8 @@ mod tests {
         assert_eq!(r("国服接口说了中文"), "国服接口说了中文");
     }
 
-    /// `storeIssueText`（`app.ts`）的分支：损坏无备份 / 元素级损坏 / 归档读失败 / 非 UTF-8 / 恢复失败；
-    /// 存档行 err +「打开备份目录」，原文进悬停。
+    /// `storeIssueText`（`app.ts`）的分支：损坏无备份 / 元素级损坏 / 归档读失败 / 非 UTF-8 / 配置文件读不了 /
+    /// 恢复失败；存档行 err +「打开备份目录」，原文进悬停。
     #[test]
     fn store_issue_texts() {
         let issue = |store: StoreKind, kind: StoreIssueKind| StoreIssue {
@@ -3423,6 +3427,13 @@ mod tests {
         };
         assert!(t(&utf8).starts_with("status.storeIssue.invalidUtf8|store=status.store.config,"));
         assert!(t(&utf8).ends_with(",file=archetypes.json"));
+        let config = StoreIssue {
+            detail: Some("meta-stats.json: EACCES".into()),
+            ..issue(StoreKind::Config, StoreIssueKind::ReadError)
+        };
+        assert!(
+            t(&config).starts_with("status.storeIssue.configReadError|store=status.store.config,")
+        );
         assert!(t(&issue(StoreKind::Restore, StoreIssueKind::PersistFailed))
             .starts_with("status.storeIssue.restoreFailed|"));
         assert!(t(&issue(StoreKind::Decks, StoreIssueKind::PersistFailed))
