@@ -188,79 +188,14 @@ fn symbol_ids(svg: &str) -> Vec<String> {
         .collect()
 }
 
-/// icons.svg：symbol id 唯一，且覆盖规范 §2.4 的 68 枚清单。
+/// icons.svg：symbol id 唯一。界面实际引用的每个图标都在 sprite 里，由页面 `<use href>` 与代码里图标
+/// 字面量的两条锁各自保证，这里不再另抄一份清单（无人引用的图标可以直接删）。
 #[test]
-fn icons_svg_symbols_unique_and_cover_spec_list() {
+fn icons_svg_symbol_ids_are_unique() {
     let ids = symbol_ids(&read_raw(ICONS));
-    assert!(
-        ids.len() >= 68,
-        "sprite 只有 {} 枚 symbol，低于规范 §2.4 的 68 枚",
-        ids.len()
-    );
+    assert!(!ids.is_empty(), "icons.svg 里没有 symbol");
     let set: BTreeSet<&str> = ids.iter().map(String::as_str).collect();
     assert_eq!(set.len(), ids.len(), "symbol id 有重复");
-    // §2.4 清单里每组抽查（导航 6 / 状态 7 / 动作 / 工具 / 炉石语义 / 其他）
-    for id in [
-        "i-status",
-        "i-deck",
-        "i-library",
-        "i-matches",
-        "i-arena",
-        "i-settings",
-        "i-ok-f",
-        "i-warn-f",
-        "i-err-f",
-        "i-info-f",
-        "i-sample-f",
-        "i-unknown",
-        "i-loading",
-        "i-play",
-        "i-refresh",
-        "i-folder",
-        "i-download",
-        "i-trash",
-        "i-search",
-        "i-close",
-        "i-chevron-down",
-        "i-eye",
-        "i-eye-off",
-        "i-pin",
-        "i-lock",
-        "i-drag",
-        "i-resize",
-        "i-reset",
-        "i-filter",
-        "i-more",
-        "i-sliders",
-        "i-layers",
-        "i-sparkle",
-        "i-gift",
-        "i-forge",
-        "i-steal",
-        "i-buff",
-        "i-link",
-        "i-star-f",
-        "i-diamond-f",
-        "i-brush-f",
-        "i-sword",
-        "i-shield",
-        "i-spell",
-        "i-mana",
-        "i-heart-f",
-        "i-timer",
-        "i-question",
-        "i-note",
-        "i-arrow-right-f",
-        "i-tier",
-        "i-undo",
-        "i-opacity",
-        "i-text-size",
-        "i-scale",
-        "i-minion",
-        "i-face",
-    ] {
-        assert!(set.contains(id), "icons.svg 缺 §2.4 清单里的 {id}");
-    }
 }
 
 /// hm-ui 两份 trunk 页（相对仓库根）。

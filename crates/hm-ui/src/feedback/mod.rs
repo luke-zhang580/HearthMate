@@ -1,8 +1,8 @@
 //! M-09 反馈通道（台账 C.md §1.1 M-09；FINAL-SPEC v1.1 §4.3 四通道）：toast、确认框、说明框。
 //!
 //! 页面只用函数接口（WASM-BRIEF-w1 §2 约定签名）：
-//! - [`toast`] / [`toast_with_action`]（另有全参数的 [`toast_opts`]：常驻条等）；档位 [`ToastKind`] 与 TS
-//!   `ui/toast.ts` 同为六态（ok / info / warn / err / sample / unknown）；
+//! - [`toast`] / [`toast_with_action`]（另有全参数的 [`toast_opts`]：常驻条等）；档位 [`ToastKind`] 五态
+//!   （ok / info / warn / err / unknown）；
 //! - [`confirm`]`(ConfirmSpec) -> bool`（TS `confirmByKey('clearDeck')` 的写法：标题 / 正文 / 确认键取
 //!   `modal.<id>.title` / `.body` / `.confirm`，确认键缺译时留空串 = 通用「确定」）；
 //! - [`prompt`]`(PromptSpec) -> Option<String>`（TS `promptModal`：同一个 `#hm-modal` 露出 `#hm-modal-input`，取名类

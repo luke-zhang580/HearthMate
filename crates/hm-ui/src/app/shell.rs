@@ -223,13 +223,12 @@ fn write_setting(tr: Tr, key: &str, value: serde_json::Value) {
     });
 }
 
-/// 悬浮层 notify 的 kind 收窄（IPC 来的是裸字符串；TS `toToastKind`：六态之外按 info）。
+/// 悬浮层 notify 的 kind 收窄（IPC 来的是裸字符串；五态之外按 info）。
 fn toast_kind(kind: &str) -> ToastKind {
     match kind {
         "ok" => ToastKind::Ok,
         "warn" => ToastKind::Warn,
         "err" => ToastKind::Err,
-        "sample" => ToastKind::Sample,
         "unknown" => ToastKind::Unknown,
         _ => ToastKind::Info,
     }
