@@ -1,6 +1,21 @@
 HearthMate — Third-party notices / 第三方声明
 ================================================================================
 
+用途声明 / Statement of use
+--------------------------------------------------------------------------------
+
+HearthMate 是开发者仅供自用的工具：不销售、不传播、不以盈利为目的。下文所列第三方数据、
+接口与参照来源的使用都限于这一范围；各处写明的「未获授权」「没有开源许可证」等是事实陈述，
+不因自用而改变。
+
+HearthMate is a tool for the developer's own use only: it is not sold, not distributed and
+not used for profit. All use of the third-party data, endpoints and reference sources listed
+below is limited to that scope; statements such as "not licensed" or "no open-source license"
+below are facts and stay as written.
+
+本文件 / About this file
+--------------------------------------------------------------------------------
+
 HearthMate 自身的代码以 MIT 许可证发布（见 LICENSE）；卡牌数据、卡图与在线数据的
 版权与授权状态见 NOTICE。本文件列出安装包内 hearthmate.exe（Windows
 x86_64-pc-windows-msvc 目标的运行期依赖）及编译期内嵌其中的 hm-ui WebAssembly 界面包
@@ -54,12 +69,22 @@ Components not pulled in as crates / 非 crate 形式引入的组件
    MIT License（仓库 LICENSE 未写版权人行 / the repository's LICENSE has no copyright line）。
    crates/hm-memory 读取竞技场三选一与牌集时参考了其 HearthstoneLib 的 ArenaInfoReader 所用的
    游戏对象字段路径（如 DraftDisplay.m_choices、DraftManager.m_draftDeck.m_slots）与偏移表数值；
-   代码为独立的 Rust 实现，未逐行移植。 Field paths and offset values were consulted; the code is an
-   independent Rust implementation.
+   代码为独立的 Rust 实现，未逐行移植。
+   To read the Arena draft choices and deck, crates/hm-memory consulted the game-object field
+   paths (e.g. DraftDisplay.m_choices, DraftManager.m_draftDeck.m_slots) and offset values used
+   by HearthstoneLib's ArenaInfoReader; the code is an independent Rust implementation, not a
+   line-by-line port.
 
-   Firestone 应用本体（https://github.com/Zero-to-Heroes/firestone）没有开源许可证，本程序未包含其
-   代码。随包数据与在线统计的授权状态见 NOTICE。 No code from the Firestone application itself is
-   included; see NOTICE for the status of bundled data and online statistics.
+   上述 MIT 许可证只覆盖 unity-spy-.net4.5 这个库；Firestone 应用本体
+   （https://github.com/Zero-to-Heroes/firestone）没有开源许可证。HearthMate 的部分逻辑参照
+   Firestone 源码用 Rust 重写（不是逐行翻译；参照的版本见代码注释与各表 src），详见 NOTICE
+   第 4 节；随包数据与在线统计的授权状态也见 NOTICE。
+   The MIT License above covers only the unity-spy-.net4.5 library; the Firestone application
+   itself (https://github.com/Zero-to-Heroes/firestone) has no open-source license. Parts of
+   HearthMate's logic were rewritten in Rust with reference to the Firestone source code (not
+   line-by-line translations; the versions referenced are given in the code comments and the
+   tables' src fields); see section 4 of NOTICE, which also covers the status of bundled data
+   and online statistics.
 
    The MIT License (MIT)
 
