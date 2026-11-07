@@ -1,6 +1,6 @@
 # HearthMate 设计画板与场景清单（SCREENS v2.1，2026-11-07）
 
-> **依据**：[`UI-DESIGN-SPEC.md`](./UI-DESIGN-SPEC.md)（v2.1，并入 v3 原型已落地的规范）与 `crates/hm-ui` 现行源码；v2.0 单文件交互原型没有入库，v3 原型见 [`prototype/v3.html`](./prototype/v3.html) 与 [`PROTOTYPE-v3.md`](./PROTOTYPE-v3.md)（另见 [`prototype/README.md`](./prototype/README.md)）。
+> **依据**：[`UI-DESIGN-SPEC.md`](./UI-DESIGN-SPEC.md)（v2.1，并入 v3 原型已落地的规范）与 `crates/hm-ui` 现行源码；v2.0 单文件交互原型没有入库，v3 交互原型见 [`prototype/v3.html`](./prototype/v3.html)，设计说明已归档为 [`archive/ui-design-PROTOTYPE-v3.md`](../archive/ui-design-PROTOTYPE-v3.md)（另见 [`prototype/README.md`](./prototype/README.md)）。
 > 所有画板均直接对应 [`crates/hm-ui/src/`](../../crates/hm-ui/src/lib.rs) 现行 Rust 组件结构，并同时支持 **风格 C（素雅宣纸 `Serene Alabaster`）** 与 **风格 E（暮云水墨 `Dusk Ink Wash`）**。
 
 ---

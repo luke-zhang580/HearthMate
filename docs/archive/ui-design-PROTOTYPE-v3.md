@@ -1,13 +1,15 @@
 # HearthMate 界面 v3 原型设计（提案）
 
+> **归档，只读。** 原 `docs/ui-design/PROTOTYPE-v3.md`（2026-11-06 用户批准的 v3 界面改版设计说明），v3 于 2026-11-07 实施完成后整份移到这里（用户第七轮同意），正文未改（相对链接按新位置调整），章节编号不变，CSS 注释里的「v3 §n」指本文。长期有效的规范已并入 [UI-DESIGN-SPEC](../ui-design/UI-DESIGN-SPEC.md) 与 [SCREENS](../ui-design/SCREENS.md) v2.1，以那里为准；交互原型仍在 [`ui-design/prototype/v3.html`](../ui-design/prototype/v3.html)，裁决见 [ROADMAP](../ROADMAP.md) §4 D12。文中 `target/` 路径是本机证据目录，不入库。
+
 - 状态：**已批准**（用户 2026-11-06 19:49 拍板，协调方案 P-4；各项结果见 §9）。改代码顺序（P-2）轮到 UI 线程之前，不改 `crates/`、`src/renderer/styles/`、`locales/`。
 - 日期：2026-11-06。起草：UI 原型线程。
-- 交互原型：[`prototype/v3.html`](prototype/v3.html)。单文件，浏览器直接打开。顶部可切换 8 屏和主窗浅色 / 深色，「标注」开关显示编号说明。
+- 交互原型：[`prototype/v3.html`](../ui-design/prototype/v3.html)。单文件，浏览器直接打开。顶部可切换 8 屏和主窗浅色 / 深色，「标注」开关显示编号说明。
 - 依据：
   - 本轮界面审查（11-05 构建产物 + 宿主替身数据）；
   - `target/product-review-20261106/handoff.md` §2；
   - ROADMAP §3.7（待拍板视觉项）、§4（已有裁决）；
-  - 现行规范 [`UI-DESIGN-SPEC.md`](UI-DESIGN-SPEC.md)（v2.0）。
+  - 现行规范 [`UI-DESIGN-SPEC.md`](../ui-design/UI-DESIGN-SPEC.md)（v2.0）。
 - 本文是 v2.0 的增量规格，不替代 `UI-DESIGN-SPEC.md`。批准后的裁决按 docs 治理规则（ROADMAP §4 D2）由文档线程并入 ROADMAP。
 
 ## 0. 摘要
