@@ -19,6 +19,7 @@
 
 use std::time::Duration;
 
+use hm_core::types::ProxyMode;
 use url::Url;
 
 /// 出站请求统一 UA（TS `HEARTHMATE_USER_AGENT`）。
@@ -210,15 +211,21 @@ pub const PROXY_BYPASS_RULES: &str = "<local>;127.0.0.1;localhost;[::1]";
 
 /// 手动代理地址清洗（TS `sanitizeProxyUrl`）。
 ///
-/// 只接受 `http` / `https` / `socks4` / `socks5` 且带主机；端口可缺省。
+/// 先过设置页即时校验的同一份判定 [`ProxyMode::manual_url_valid`]，不过的是空串（界面同时提示地址无效）；
+/// 过了再按 `Url::parse` 规范化：scheme 小写，只留主机与非默认端口。
 /// **凭据不进代理规则**：Chromium 的 `proxyRules` 不接受 `user:pass`，
 /// 写进去整条规则会被忽略。
 #[must_use]
 pub fn sanitize_proxy_url(raw: &str) -> String {
-    let trimmed = raw.trim();
-    if trimmed.is_empty() || trimmed.len() > 512 {
+    if !ProxyMode::manual_url_valid(raw) {
         return String::new();
     }
+    parse_proxy_rules(raw.trim()).unwrap_or_default()
+}
+
+/// 去过首尾空白的地址按 `Url::parse` 读成代理规则 `scheme://host[:port]`：没写 scheme 的补 `http://`；解析不了、
+/// scheme 不是 `http` / `https` / `socks4` / `socks5` 或没有主机时为 `None`。
+fn parse_proxy_rules(trimmed: &str) -> Option<String> {
     let has_scheme = trimmed.split_once("://").is_some_and(|(scheme, _)| {
         !scheme.is_empty()
             && scheme
@@ -230,20 +237,16 @@ pub fn sanitize_proxy_url(raw: &str) -> String {
     } else {
         format!("http://{trimmed}")
     };
-    let Ok(url) = Url::parse(&with_scheme) else {
-        return String::new();
-    };
+    let url = Url::parse(&with_scheme).ok()?;
     let scheme = url.scheme().to_ascii_lowercase();
     if !["http", "https", "socks4", "socks5"].contains(&scheme.as_str()) {
-        return String::new();
+        return None;
     }
-    let Some(host) = url.host_str().filter(|h| !h.is_empty()) else {
-        return String::new();
-    };
-    match url.port() {
+    let host = url.host_str().filter(|h| !h.is_empty())?;
+    Some(match url.port() {
         Some(port) => format!("{scheme}://{host}:{port}"),
         None => format!("{scheme}://{host}"),
-    }
+    })
 }
 
 /// 代理配置（TS `ProxyConfig`，对应 Electron `session.setProxy` 入参）。
@@ -467,6 +470,332 @@ mod tests {
         assert_eq!(sanitize_proxy_url("ftp://h"), "");
         assert_eq!(sanitize_proxy_url("   "), "");
         assert_eq!(sanitize_proxy_url(&"x".repeat(600)), "");
+    }
+
+    /// 写在主机前的各种前缀：四种 scheme 与大小写、没写 scheme、写错的 scheme、少斜杠 / 多斜杠 / 反斜杠、scheme 里夹 tab。
+    const SCHEMES: &[&str] = &[
+        "",
+        "http://",
+        "https://",
+        "socks4://",
+        "socks5://",
+        "HTTP://",
+        "hTtPs://",
+        "SOCKS5://",
+        "Socks4://",
+        "ftp://",
+        "socks5h://",
+        "socks://",
+        "http:",
+        "http:/",
+        "http:///",
+        "http:\\\\",
+        "socks5:///",
+        "1http://",
+        "ht\ttp://",
+        "//",
+    ];
+    const USERINFO: &[&str] = &[
+        "",
+        "u@",
+        "u:p@",
+        "@",
+        ":@",
+        "a@b@",
+        "us er@",
+        "用户:密码@",
+        "u%40x@",
+        "[::1]@",
+        "u\\p@",
+    ];
+    /// 两边逐例同结论的主机：域名、IPv4 的进制 / 段数 / 越界、IPv6 与方括号、百分号、禁用字符、控制符、空主机。
+    const HOSTS: &[&str] = &[
+        "h",
+        "proxy.local",
+        "PROXY.Local",
+        "a-b_c",
+        "a..b",
+        ".",
+        "h.",
+        ".h",
+        "1..",
+        "a\"b",
+        "a{b}",
+        "a`b",
+        "a*b",
+        "-",
+        "",
+        "127.0.0.1",
+        "127.0.0.1.",
+        "127.0.0.1..",
+        "1.2.3.256",
+        "1.256.3",
+        "1.2.3",
+        "1",
+        "4294967295",
+        "4294967296",
+        "0x7f.1",
+        "0X7F.0.0.1",
+        "0x",
+        "0xg",
+        "08",
+        "07",
+        "00",
+        "09.1",
+        "1.2.3.4.5",
+        "a.1",
+        "1.a",
+        "a.0x1",
+        "99999999999999999999",
+        "[::1]",
+        "[::]",
+        "[1:2]",
+        "[zz]",
+        "[::1",
+        "::1",
+        "[fe80::1%25eth0]",
+        "[::ffff:1.2.3.4]",
+        "[::ffff:1.2.3]",
+        "[::ffff:01.2.3.4]",
+        "[::ffff:256.2.3.4]",
+        "[1:2:3:4:5:6:7:8]",
+        "[1:2:3:4:5:6:7:8:9]",
+        "[1:2:3:4:5:6:7::]",
+        "[::1:2:3:4:5:6:7]",
+        "[1:2:3:4:5:6:1.2.3.4]",
+        "[1:2:3:4:5:6:7:1.2.3.4]",
+        "[1::2::3]",
+        "[12345::]",
+        "[1:]",
+        "[:1]",
+        "[::1]x",
+        "x[::1]",
+        "a[b]",
+        "a]b",
+        "[]",
+        "[",
+        "a b",
+        "a<b",
+        "a>b",
+        "a^b",
+        "a|b",
+        "a\\b",
+        "a%20b",
+        "a%2eb",
+        "%41",
+        "%31.2.3.4",
+        "%zz",
+        "%",
+        "a%",
+        "%7F",
+        "%00",
+        "%3a",
+        "%5B::1%5D",
+        "xn",
+        "a\u{1}b",
+        "a\u{7f}b",
+        "a\u{0}b",
+        "a\u{b}b",
+        "a\u{a0}b",
+    ];
+    /// http / https 主机位上要查 IDNA 映射表才判得准的主机：非 ASCII（含百分号解出来的）与 `xn--` 标签。
+    const IDNA_HOSTS: &[&str] = &[
+        "例子",
+        "é",
+        "a\u{3000}b",
+        "ÄÖ",
+        "xn--fsq",
+        "XN--abc",
+        "xn--",
+        "a.xn--fsq",
+        "xn--zz",
+        "%E4%BE%8B",
+        "%C3%A9",
+        "a%C3%A9",
+    ];
+    const PORTS: &[&str] = &[
+        "",
+        ":",
+        ":0",
+        ":80",
+        ":443",
+        ":1080",
+        ":65535",
+        ":65536",
+        ":000080",
+        ":0000065535",
+        ":0000065536",
+        ":99999",
+        ":-1",
+        ":8a",
+        ":８０",
+        ": 80",
+        "::80",
+        ":80:",
+    ];
+    const TAILS: &[&str] = &[
+        "", "/", "/path", "?q=1", "#frag", "/p?q=1#f", "\\x", "/a@b", "\\@x", "?@x", "#@x",
+    ];
+
+    /// 只走 `Url::parse` 的口径：清洗前不先过共享判定。
+    fn url_accepts(raw: &str) -> bool {
+        let t = raw.trim();
+        !t.is_empty() && t.len() <= 512 && parse_proxy_rules(t).is_some()
+    }
+
+    /// 共享判定为真 ⇔ 清洗结果非空，且与只走 `Url::parse` 同结论。
+    fn same(input: &str) {
+        let valid = ProxyMode::manual_url_valid(input);
+        assert_eq!(valid, !sanitize_proxy_url(input).is_empty(), "{input:?}");
+        assert_eq!(valid, url_accepts(input), "{input:?}");
+    }
+
+    /// 共享判定不收的，清洗结果一定为空。
+    fn rejected(input: &str) {
+        assert!(!ProxyMode::manual_url_valid(input), "{input:?}");
+        assert!(sanitize_proxy_url(input).is_empty(), "{input:?}");
+    }
+
+    #[test]
+    fn shared_check_matches_url_parse_on_scheme_host_port() {
+        for scheme in SCHEMES {
+            for host in HOSTS {
+                for port in PORTS {
+                    same(&format!("{scheme}{host}{port}"));
+                }
+            }
+        }
+    }
+
+    #[test]
+    fn shared_check_matches_url_parse_on_credentials_and_tails() {
+        for scheme in SCHEMES {
+            for host in HOSTS {
+                for userinfo in USERINFO {
+                    same(&format!("{scheme}{userinfo}{host}:80"));
+                }
+                for tail in TAILS {
+                    same(&format!("{scheme}{host}{tail}"));
+                    same(&format!("{scheme}{host}:1080{tail}"));
+                }
+            }
+        }
+    }
+
+    /// `Url::parse` 读出的是 http / https 主机且带 `xn--` 标签（经 IDNA 转写）。
+    fn idna_http_host(input: &str) -> bool {
+        let rules = parse_proxy_rules(input.trim()).unwrap_or_default();
+        (rules.starts_with("http://") || rules.starts_with("https://"))
+            && rules
+                .split(['/', '.', ':'])
+                .any(|label| label.starts_with("xn--"))
+    }
+
+    /// 非 ASCII 主机与 `xn--` 标签：socks 下按不透明主机照收，与 `Url::parse` 同结论；http / https 的主机里一律不收，
+    /// `Url::parse` 收下而共享判定不收的只有主机读成 `xn--` 标签的这一类（收紧的部分）。
+    #[test]
+    fn idna_hosts_are_rejected_only_at_http_hosts() {
+        for scheme in SCHEMES {
+            for host in IDNA_HOSTS {
+                for port in PORTS {
+                    for userinfo in ["", "u:p@"] {
+                        for tail in ["", "/x", "\\x"] {
+                            let input = format!("{scheme}{userinfo}{host}{port}{tail}");
+                            if url_accepts(&input) && !ProxyMode::manual_url_valid(&input) {
+                                assert!(idna_http_host(&input), "{input:?}");
+                                rejected(&input);
+                            } else {
+                                same(&input);
+                            }
+                        }
+                    }
+                }
+            }
+        }
+        for input in [
+            "http://例子",
+            "https://é:443/x",
+            "u:p@例子.测试:8080",
+            "http://xn--fsq",
+            "http://%E4%BE%8B",
+        ] {
+            assert!(url_accepts(input), "{input:?}");
+            rejected(input);
+        }
+        same("socks5://例子:1080");
+        same("socks4://xn--fsq");
+    }
+
+    /// 首尾与串中的空白、控制符：首尾按 `str::trim` 去空白，解析器另剥末尾的 C0 与空格、无视串中的 tab / 换行。
+    #[test]
+    fn shared_check_matches_url_parse_on_whitespace() {
+        const PADS: &[&str] = &[
+            " ", "\t", "\n", "\r\n", "\u{a0}", "\u{3000}", "\u{85}", "\u{b}", "\u{c}", "\u{1}",
+            "\u{0}", "\u{1f}", "\u{7f}",
+        ];
+        const BASES: &[&str] = &[
+            "h:80",
+            "http://h:80",
+            "socks5://h:1080",
+            "http://u:p@h:80/x?q#f",
+            "socks5://[::1]:1080",
+            "https://0x7f.1:443",
+        ];
+        for base in BASES {
+            for pad in PADS {
+                same(&format!("{pad}{base}"));
+                same(&format!("{base}{pad}"));
+                same(&format!("{pad}{base}{pad}"));
+            }
+            for (at, _) in base.char_indices().skip(1) {
+                for pad in ["\t", "\n", "\r", " ", "\u{1}", "\u{7f}", "\u{a0}"] {
+                    same(&format!("{}{pad}{}", &base[..at], &base[at..]));
+                }
+            }
+        }
+    }
+
+    /// 512 的上限按去首尾空白后的 UTF-8 字节数：按 UTF-16 码元没超、按字节超了的同样不收。
+    #[test]
+    fn shared_check_counts_bytes_for_the_length_limit() {
+        for n in [504, 505, 506] {
+            same(&format!("http://{}", "a".repeat(n)));
+            same(&format!("socks5://{}:1", "a".repeat(n - 4)));
+        }
+        same(&format!("  http://{}\t", "a".repeat(505)));
+        let socks_512 = format!("socks5://{}a", "é".repeat(251));
+        assert_eq!(socks_512.len(), 512);
+        same(&socks_512);
+        assert!(ProxyMode::manual_url_valid(&socks_512));
+        let socks_513 = format!("{socks_512}a");
+        assert!(socks_513.encode_utf16().count() <= 512);
+        same(&socks_513);
+        assert!(!ProxyMode::manual_url_valid(&socks_513));
+        same(&"汉".repeat(300));
+        same(&format!("socks5://{}", "汉".repeat(167)));
+        same(&format!("socks5://{}", "汉".repeat(168)));
+        rejected(&format!("http://{}a", "é".repeat(252)));
+    }
+
+    /// 随机拼的串（只用 ASCII、不出现 `xn--`）：与 `Url::parse` 逐例同结论。
+    #[test]
+    fn shared_check_matches_url_parse_on_random_ascii() {
+        const ALPHABET: &[u8] = b"0123456789abhxXH.:/\\@[]%?# \t\n\r\x01\x7f-_<^|";
+        let mut state = 0x9E37_79B9_7F4A_7C15_u64;
+        let mut next = move || {
+            state ^= state << 13;
+            state ^= state >> 7;
+            state ^= state << 17;
+            state
+        };
+        for _ in 0..100_000 {
+            let scheme = SCHEMES[(next() % SCHEMES.len() as u64) as usize];
+            let len = (next() % 24) as usize;
+            let tail: String = (0..len)
+                .map(|_| char::from(ALPHABET[(next() % ALPHABET.len() as u64) as usize]))
+                .collect();
+            same(&format!("{scheme}{tail}"));
+        }
     }
 
     #[test]

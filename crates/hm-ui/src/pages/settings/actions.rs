@@ -21,7 +21,7 @@ use hm_contract::prev_settings::{
     PREV_SETTINGS_SNAPSHOT_KEY,
 };
 use hm_contract::settings_ui::{detail_level_patch, expert_active_anchors, SettingControl};
-use hm_contract::types::{UiMode, UiText};
+use hm_contract::types::{ProxyMode, UiMode, UiText};
 use leptos::prelude::*;
 use leptos::task::spawn_local;
 use serde_json::{json, Map, Value};
@@ -951,65 +951,6 @@ pub(super) fn hs_path_shape_valid(value: &str) -> bool {
     b.len() >= 3 && b[0].is_ascii_alphabetic() && b[1] == b':' && sep(b[2])
 }
 
-/// 手动代理地址的形状（TS `proxyUrlShapeValid`，与宿主 `sanitize_proxy_url` 同口径）。
-pub(super) fn proxy_url_shape_valid(value: &str) -> bool {
-    let t = value.trim();
-    if t.is_empty() || t.encode_utf16().count() > 512 {
-        return false;
-    }
-    let explicit = t.find("://").filter(|&i| {
-        i > 0
-            && t[..i]
-                .bytes()
-                .all(|c| c.is_ascii_alphanumeric() || matches!(c, b'+' | b'.' | b'-'))
-    });
-    let (scheme, rest) = match explicit {
-        Some(i) => (t[..i].to_ascii_lowercase(), &t[i + 3..]),
-        None => ("http".to_owned(), t),
-    };
-    if !matches!(scheme.as_str(), "http" | "https" | "socks4" | "socks5") {
-        return false;
-    }
-    let authority = rest.split(['/', '?', '#']).next().unwrap_or_default();
-    let host_port = authority.rsplit_once('@').map_or(authority, |(_, h)| h);
-    let (host_ok, port) = match host_port.strip_prefix('[') {
-        Some(inner) => match inner.find(']') {
-            Some(j) => (
-                j > 0
-                    && inner[..j]
-                        .bytes()
-                        .all(|c| c.is_ascii_hexdigit() || c == b':' || c == b'.'),
-                &inner[j + 1..],
-            ),
-            None => return false,
-        },
-        None => {
-            let (host, port) = host_port
-                .find(':')
-                .map_or((host_port, ""), |j| host_port.split_at(j));
-            (
-                !host.is_empty()
-                    && !host
-                        .chars()
-                        .any(|c| c.is_whitespace() || matches!(c, ':' | '[' | ']' | '@')),
-                port,
-            )
-        }
-    };
-    if !host_ok {
-        return false;
-    }
-    if port.is_empty() {
-        return true;
-    }
-    let Some(digits) = port.strip_prefix(':') else {
-        return false;
-    };
-    (1..=5).contains(&digits.len())
-        && digits.bytes().all(|c| c.is_ascii_digit())
-        && digits.parse::<u32>().is_ok_and(|p| p <= 65_535)
-}
-
 /// 安装目录不被采用的原因码 → 文案键（TS `hsPathRejectText`：未知码按「不是炉石目录」说）。
 fn hs_reject_key(code: &str) -> String {
     let known = matches!(code, "shape" | "missing" | "notHs");
@@ -1048,7 +989,7 @@ pub(super) fn check_error(env: SettingsCtx, key: Option<&str>) -> Option<String>
             let (value, manual) = env
                 .settings
                 .with(|m| (text_at(m, "proxyUrl"), text_at(m, "proxyMode") == "manual"));
-            (manual && !proxy_url_shape_valid(&value)).then(|| {
+            (manual && !ProxyMode::manual_url_valid(&value)).then(|| {
                 tr.get(if value.trim().is_empty() {
                     "settings.proxyUrlEmpty"
                 } else {
@@ -1986,27 +1927,6 @@ mod tests {
         assert!(!hs_path_shape_valid("C:foo"));
         assert!(!hs_path_shape_valid("relative/path"));
         assert!(!hs_path_shape_valid("C:\\a\0b"));
-    }
-
-    /// TS `proxyUrlShapeValid`（IR2-G-17）。
-    #[test]
-    fn proxy_url_shape() {
-        assert!(proxy_url_shape_valid("http://127.0.0.1:7890"));
-        assert!(proxy_url_shape_valid("127.0.0.1:7890"));
-        assert!(proxy_url_shape_valid("socks5://user:pass@proxy.local:1080"));
-        assert!(proxy_url_shape_valid("https://[::1]:8443/path"));
-        assert!(proxy_url_shape_valid("HTTP://Proxy"));
-        assert!(!proxy_url_shape_valid(""));
-        assert!(!proxy_url_shape_valid("ftp://proxy:21"));
-        assert!(!proxy_url_shape_valid("socks6://proxy:1080"));
-        assert!(!proxy_url_shape_valid("http://proxy:65536"));
-        assert!(!proxy_url_shape_valid("http://proxy:123456"));
-        assert!(!proxy_url_shape_valid("http://:8080"));
-        assert!(!proxy_url_shape_valid("http://pro xy:80"));
-        assert!(!proxy_url_shape_valid(&format!(
-            "http://{}",
-            "a".repeat(520)
-        )));
     }
 
     fn dict() -> I18n {

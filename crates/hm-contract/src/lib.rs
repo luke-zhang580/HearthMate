@@ -124,3 +124,6 @@ pub mod card_id;
 /// 设置写入两侧共用的判定与代理地址形状的共享测试向量：宿主入口校验（hm-domain `settings_rules`）与界面即时校验
 /// （hm-ui 设置页、悬浮层）调同一份。
 pub mod settings_guard;
+
+/// 手动代理地址判定 `ProxyMode::manual_url_valid`（设置页即时校验与宿主清洗共用，hm-data 经 `hm_core::types` 调）。
+mod proxy_url;
