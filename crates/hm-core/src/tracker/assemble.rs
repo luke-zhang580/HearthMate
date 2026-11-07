@@ -1,5 +1,6 @@
 //! Entity halves follow HDT's AssembledHalves / RelatedCardsManager (2698623dc0e9).
-//! A sentinel of 1 is an offered half, 0 retains the entity's own half, >1 is a dbf.
+//! 哨兵值：1 是待选实体空着的那一半（它提供的是另一半），0 保留实体自己的那一半，
+//! 大于 1 是来源卡 dbf。
 
 use crate::card_id::strip_set_prefix;
 use crate::types::AssembleComponentVM;
@@ -122,7 +123,7 @@ impl Tracker {
             if Some(dbf) == own {
                 continue;
             }
-            let name = self.cards.get_by_dbf(dbf).map_or("?", |c| c.name.as_str());
+            let name = self.cards.get_by_dbf(dbf)?.name.as_str();
             if !parts.contains(&name) {
                 parts.push(name);
             }

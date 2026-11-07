@@ -407,3 +407,20 @@ fn assembled_minion_name_joins_donor_name() {
     assert_eq!(list[0].name, "生成物 · 对手的牌");
     assert_eq!(list[0].creator_name.as_deref(), Some("创造者"));
 }
+
+/// 拼装随从任一半的来源卡在卡库里查不到：整个后缀都不加，只显示基础名。
+#[test]
+fn assembled_minion_with_an_unknown_half_keeps_the_base_name() {
+    let mut t = tracker();
+    import_deck(&mut t, &[(101, 2)]);
+    let mut p = start(&mut t, 3, "20:MAKER:1:PLAY");
+    create_with_maker(&mut p, &mut t, 21, "GEN");
+    log(
+        &mut p,
+        &mut t,
+        "@21 CRAFTABLE_FIRST_HALF_DBID=203\n@21 CRAFTABLE_SECOND_HALF_DBID=999999",
+    );
+    let list = hand(&t);
+    assert_eq!(list.len(), 1);
+    assert_eq!(list[0].name, "生成物");
+}

@@ -400,7 +400,7 @@ pub fn sideboard_remaining(initial: i64, played: i64) -> i64 {
     (initial - played.max(0)).max(0)
 }
 
-const QUEST_MECHANICS: [&str; 4] = ["QUEST", "QUESTLINE", "SIDE_QUEST", "SIDEQUEST"];
+const QUEST_MECHANICS: [&str; 3] = ["QUEST", "QUESTLINE", "SIDE_QUEST"];
 
 fn has_quest_mechanic(card: &CardData) -> bool {
     card.mechanics
