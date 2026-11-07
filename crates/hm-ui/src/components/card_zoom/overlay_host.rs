@@ -74,26 +74,16 @@ pub(crate) struct OverlayZoomCfg {
     pub meta_line: fn(&str) -> Option<String>,
 }
 
-/// 文字模式正文（TS `cardPopText.ts` 的模板）：`Rows` 由调用方在宿主 owner 下渲染（工具条图例）。
-#[derive(Clone, Copy)]
-pub(crate) enum TextBody {
-    Rows(fn() -> AnyView),
-}
-
-/// 文字模式落位：`Custom` 由调用方按锚点矩形自己写（工具条图例：锚点下方右对齐）。
-#[derive(Clone, Copy)]
-pub(crate) enum TextPlace {
-    Custom(fn(&HtmlElement, &DomRect)),
-}
-
 /* ───────────────────────── 会话里的悬浮层差异 ───────────────────────── */
 
 /// 正在显示的文字浮窗。
 #[derive(Clone)]
 struct TextPop {
     title: String,
-    body: TextBody,
-    place: TextPlace,
+    /// 正文（TS `cardPopText.ts` 的模板）：由调用方在宿主 owner 下渲染（工具条图例）
+    rows: fn() -> AnyView,
+    /// 落位：由调用方按锚点矩形自己写（工具条图例：锚点下方右对齐）
+    place: fn(&HtmlElement, &DomRect),
 }
 
 /// 「可能的牌」来源（TS `buildPopSideBlocks` 的 `usePossible`）：不用 / 用创建者 `related` / 用锚点那一行的候选。
@@ -601,8 +591,13 @@ fn fit_pop_to_viewport(pop: &HtmlElement) {
 /* ───────────────────────── 文字模式（TS cardPopText.ts） ───────────────────────── */
 
 /// 打开文字浮窗（TS `openTextPop`）：撤掉卡图（互斥）、`#card-pop` 只留 `.text-mode`，内容换成
-/// `.pop-text > .t + 正文`，上屏后按 `place` 落位。悬浮层宿主没挂时什么也不做。
-pub(crate) fn open_text_pop(title: &str, body: TextBody, anchor: &HtmlElement, place: TextPlace) {
+/// `.pop-text > .t + rows()`，上屏后按 `place` 落位。悬浮层宿主没挂时什么也不做。
+pub(crate) fn open_text_pop(
+    title: &str,
+    rows: fn() -> AnyView,
+    anchor: &HtmlElement,
+    place: fn(&HtmlElement, &DomRect),
+) {
     let Some(o) = super::overlay() else {
         return;
     };
@@ -612,7 +607,7 @@ pub(crate) fn open_text_pop(title: &str, body: TextBody, anchor: &HtmlElement, p
     clear_possible(&o);
     o.text.set(Some(TextPop {
         title: title.to_owned(),
-        body,
+        rows,
         place,
     }));
     let gen = TEXT_GEN.get() + 1;
@@ -640,10 +635,7 @@ fn place_text_pop(gen: u64, anchor: &Element) {
     let Some(pop) = pop_element() else {
         return;
     };
-    let rect = anchor.get_bounding_client_rect();
-    match place {
-        TextPlace::Custom(place) => place(&pop, &rect),
-    }
+    place(&pop, &anchor.get_bounding_client_rect());
 }
 
 /// 文字浮窗开着没有（不订阅）。
@@ -854,17 +846,15 @@ fn main_view(st: ZoomStore, host: OverlayHost) -> impl IntoView {
     }
 }
 
-/// 文字模式内容（TS `openTextPop` 的骨架 + 三个模板里用到的两个）：`.pop-text > .t（标题非空） + .b | rows()`。
+/// 文字模式内容（TS `openTextPop` 的骨架）：`.pop-text > .t（标题非空） + rows()`。
 fn text_view(host: OverlayHost) -> impl IntoView {
     move || {
-        let (title, body) = host
+        let (title, rows) = host
             .text
-            .with(|t| t.as_ref().map(|t| (t.title.clone(), t.body)))?;
+            .with(|t| t.as_ref().map(|t| (t.title.clone(), t.rows)))?;
         let head = (!title.is_empty()).then(|| view! { <div class="t">{title}</div> });
-        let body = match body {
-            // 在本宿主的 owner 下执行：rows 里 `use_context::<Tr>()` 取得到壳提供的取词句柄
-            TextBody::Rows(rows) => Some(rows()),
-        };
+        // 在本宿主的 owner 下执行：rows 里 `use_context::<Tr>()` 取得到壳提供的取词句柄
+        let body = rows();
         Some(view! { <div class="pop-text">{head}{body}</div> })
     }
 }

@@ -47,8 +47,7 @@ use super::{art_locale, card_art_pop_urls, card_art_render_urls, premium_tier};
 use crate::i18n::Tr;
 use overlay_host::OverlayHost;
 pub(crate) use overlay_host::{
-    close_text_pop, open_text_pop, text_pop_is_open, OverlayCardZoomHost, OverlayZoomCfg, TextBody,
-    TextPlace,
+    close_text_pop, open_text_pop, text_pop_is_open, OverlayCardZoomHost, OverlayZoomCfg,
 };
 
 /// 弹层根的选择器（`index.html` 的 `<div id="main-card-pop" class="hidden">`，TS `mainCardPop`）；

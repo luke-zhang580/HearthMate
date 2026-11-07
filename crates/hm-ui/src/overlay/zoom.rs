@@ -29,7 +29,7 @@ use super::ctx::{use_overlay, OverlayCtx, PanelName};
 use super::frame::{MetaLite, OverlayState};
 use super::geometry::OVERLAY_HOVER_CONTAINERS;
 use crate::components::card_zoom::{
-    self, OverlayCardZoomHost, OverlayZoomCfg, TextBody, TextPlace, ZoomEnv, ZoomHostKind,
+    self, OverlayCardZoomHost, OverlayZoomCfg, ZoomEnv, ZoomHostKind,
 };
 use crate::components::js_number_text;
 use crate::i18n::I18n;
@@ -462,12 +462,7 @@ pub(crate) fn show_text_pop_custom(
     anchor: &HtmlElement,
     place: fn(pop: &HtmlElement, anchor: &DomRect),
 ) {
-    card_zoom::open_text_pop(
-        title,
-        TextBody::Rows(rows),
-        anchor,
-        TextPlace::Custom(place),
-    );
+    card_zoom::open_text_pop(title, rows, anchor, place);
 }
 
 /// 文字浮窗开着没有（不订阅；「再点一次收起」用）。
