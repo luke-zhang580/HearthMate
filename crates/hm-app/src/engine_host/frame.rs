@@ -54,6 +54,9 @@ pub struct EngineFrameInput {
     /// （我方, 对手）有法术的施放结果再也观测不到（`Tracker::spell_results_lost`，TRK-02）：
     /// 快照里不带，计数徽章据此不出只数成功施放的那几项
     pub spell_results_lost: (bool, bool),
+    /// 客户端牌桌是否已出现（[`crate::engine::Engine::client_table`]）：留牌舞台的门。直接构造的输入为
+    /// `Unknown`，不拦
+    pub client_table: hm_core::overlay_vm::ClientTable,
 }
 
 impl EngineFrameInput {
@@ -80,6 +83,7 @@ impl EngineFrameInput {
                 e.tracker().spell_results_lost(true),
                 e.tracker().spell_results_lost(false),
             ),
+            client_table: e.client_table(),
             revision,
         }
     }

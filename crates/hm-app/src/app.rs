@@ -1219,6 +1219,7 @@ pub fn compose_frame(
         bg_session_pins,
         cards,
         spell_results_lost,
+        client_table,
         ..
     } = engine;
     // 构筑云统计的入参就取这一份快照（C1-05；叠查表 / 脱敏之前取，与引擎口径逐字段相同）
@@ -1256,7 +1257,7 @@ pub fn compose_frame(
         data,
     );
     // WASM 批 4 O-00：悬浮层阶段机（场景 / 阶段标记 / 面板显隐 / 自动展开），读本帧已叠好的 `hs` / 对局态
-    attach_overlay_vm(&mut snapshot, shell.overlay_flags);
+    attach_overlay_vm(&mut snapshot, shell.overlay_flags, client_table);
     // WASM 批 4 O-04：留牌贴牌舞台的逐格评分（门在上一步的 `overlay.panels.mulliganStage`），读 metaStats 分片
     attach_mulligan_stage(&mut snapshot, data);
     // WASM 批 4（O-03）：悬浮层计数徽章，读本帧 `counters` / `game` / `opp` / `deck` 与下发的那份设置分片
@@ -1461,8 +1462,8 @@ fn attach_shell_vm(
 }
 
 /// 悬浮层阶段机（WASM 批 4 O-00，[`hm_core::overlay_vm`]）：`AppState.overlay`。纯计算，读本帧已叠好的
-/// `hs`（场景 / 三选一 / SetDraftMode）、`game` / `deck` / `opp` / `bg` 与壳层段抄好的设置开关；不读时钟，
-/// 内容不变时热帧去重照常生效。
+/// `hs`（场景 / 三选一 / SetDraftMode）、`game` / `deck` / `opp` / `bg`、引擎带出的客户端牌桌状态与壳层段抄好的
+/// 设置开关；不读时钟，内容不变时热帧去重照常生效。
 ///
 /// 选秀界面判定用竞技场域那一份（`hm_data::arena_pick_score::arena_draft_active` 与 `policy::overlay_scene_flags`
 /// 第二项同义，输入换成本帧 `hs.arenaOffer`——与 TS `renderArenaDraftPanel` 读的同一片），再按
@@ -1472,6 +1473,7 @@ fn attach_shell_vm(
 fn attach_overlay_vm(
     snapshot: &mut hm_core::types::AppState,
     flags: hm_core::overlay_vm::OverlayFlags,
+    client_table: hm_core::overlay_vm::ClientTable,
 ) {
     use hm_data::arena_pick_score::{arena_draft_active, arena_draft_panel_visible};
     let hs = &snapshot.hs;
@@ -1487,7 +1489,7 @@ fn attach_overlay_vm(
         opp: &snapshot.opp,
         has_bg: snapshot.bg.is_some(),
         arena_draft_ui: arena_draft_panel_visible(drafting, snapshot.game.in_game),
-        client_table: hm_core::overlay_vm::ClientTable::Unknown,
+        client_table,
         flags,
     });
     snapshot.overlay = Some(vm);
@@ -4908,6 +4910,27 @@ mod tests {
         let ov = &hot["overlay"];
         assert_eq!(ov["panels"]["mulliganStage"], json!(false), "{ov}");
         assert!(ov.get("mulligan").is_none(), "{ov}");
+
+        // UI-MULL-1：引擎带出的牌桌状态是门——调度中但牌桌还没淡入，不带舞台
+        use hm_core::overlay_vm::ClientTable;
+        for (seq, table, shown) in [
+            (3, ClientTable::Elsewhere, false),
+            (4, ClientTable::Loading, false),
+            (5, ClientTable::Ready, true),
+        ] {
+            let input = super::EngineFrameInput {
+                client_table: table,
+                ..engine(true)
+            };
+            let hot = build_frame_with(&mut c, input, seq, &data).hot_map();
+            let ov = &hot["overlay"];
+            assert_eq!(
+                ov["panels"]["mulliganStage"],
+                json!(shown),
+                "{table:?}: {ov}"
+            );
+            assert_eq!(ov.get("mulligan").is_some(), shown, "{table:?}: {ov}");
+        }
     }
 
     /// 设置开关逐键落到 `OverlayFlags`：全新安装的设置（出厂值 `default_settings_map`）与契约 `AppSettings::default()`

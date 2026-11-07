@@ -60,6 +60,7 @@ pub struct OverlayFlags {
 /// 客户端牌桌是否已经出现（UI-MULL-1），由 LoadingScreen.log 推进：进入 GAMEPLAY 场景（`OnSceneLoaded() …
 /// currMode=GAMEPLAY`）时还在加载画面，之后的 `LoadingScreen.OnFadeInComplete()` 才是牌桌淡入完成。BEGIN_MULLIGAN
 /// 在开局后约 0.15 秒就写入 Power.log，比淡入早数秒（真机 10-14 那局早约 8 秒），留牌舞台要等牌桌出现再贴。
+/// 写不出淡入行的客户端由宿主按超时把 [`ClientTable::Loading`] 当作淡入完成推进，本类型不读时钟。
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
 pub enum ClientTable {
     /// 还没读到场景切换（LoadingScreen 日志缺失、未开启，或换了日志会话）：不作为显隐门
@@ -75,7 +76,6 @@ pub enum ClientTable {
 
 impl ClientTable {
     /// 场景切换（`LoadingScreen.OnSceneLoaded()` 的 `currMode`）之后的状态。
-    #[cfg(test)]
     #[must_use]
     pub fn from_scene(scene: &str) -> Self {
         if scene == "GAMEPLAY" {
@@ -86,7 +86,6 @@ impl ClientTable {
     }
 
     /// `LoadingScreen.OnFadeInComplete()`：只有进入 GAMEPLAY 之后的那一次算牌桌就绪；其它场景的淡入不改状态。
-    #[cfg(test)]
     #[must_use]
     pub fn on_fade_in_complete(self) -> Self {
         match self {

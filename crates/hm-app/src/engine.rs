@@ -90,9 +90,10 @@ use hm_core::bg::BgOps;
 use hm_core::cards_db::{BgMinionPool, CardData, CardPoolFormat, MechanicFacts, RelatedGroups};
 use hm_core::log::arena::{ArenaEvent, ArenaLogParser, SessionAnchor};
 use hm_core::log::decks::{DeckBlock, DecksLogParser};
-use hm_core::log::loading::LoadingScreenParser;
+use hm_core::log::loading::{LoadingEvent, LoadingScreenParser};
 use hm_core::log::power::PowerLogParser;
 use hm_core::log::tail::{self, LineBatch, LogKind};
+use hm_core::overlay_vm::ClientTable;
 use hm_core::rules::gen_pool::GenPoolFilter;
 use hm_core::rules::RuleSet;
 use hm_core::tracker::decks_impl::block_triggers_sync;
@@ -120,6 +121,12 @@ const ARENA_QUEUE_MAX: usize = 4096;
 pub const ARENA_QUEUE_HARD_MAX: usize = 131_072;
 /// 每次 [`Engine::drain`] 最多带出多少条竞技场事件（CR-29 分块投递）。
 pub const ARENA_DRAIN_CHUNK: usize = 4096;
+/// 进入 GAMEPLAY 后等不到 `LoadingScreen.OnFadeInComplete()` 时，按淡入完成放行留牌舞台的时限。
+///
+/// 真机 10-14 的 7 局里「场景载入 → 淡入完成」都是 6.02–6.06 s：客户端固定等约 4 s 才开始转场，
+/// 再各 1 s 淡出 / 淡入，资源加载在场景载入之前已完成，所以这段与机器快慢基本无关。取两倍，
+/// 正常淡入总在兜底之前到；从不写淡入行的客户端最多比牌桌出现晚约 6 s 才贴舞台。
+const CLIENT_TABLE_FADE_IN_FALLBACK_MS: i64 = 12_000;
 
 /// 入队竞技场事件；触顶时丢最旧的**一整份**，返回丢了几条（CR-29）。
 ///
@@ -387,6 +394,11 @@ pub struct Engine {
     /// 本地偏移（Tracker / 竞技场解析器 / watcher 同源，[`Engine::local_offset`]）。
     local_offset: hm_core::log::time::LocalOffset,
     loading: LoadingScreenParser,
+    /// 客户端牌桌是否已出现（UI-MULL-1，留牌舞台的门）：只由 [`Engine::loading`] 报出的场景切换 / 淡入推进，
+    /// 实时与追赶第 2 步走同一个 [`Engine::feed_loading`]；随该解析器一起复位为 `Unknown`。
+    client_table: ClientTable,
+    /// [`ClientTable::Loading`] 等淡入的兜底到期时刻（epoch ms，见 [`CLIENT_TABLE_FADE_IN_FALLBACK_MS`]）。
+    client_table_due: Option<i64>,
     /// 冷启动追赶期按日志时间插进 Power 回放的场景切换（IR-A-02-r1）：独立的一份解析器，只为
     /// 观战兜底推算「上一个场景」，不碰 [`Engine::loading`] 与 Tracker 的场景。
     catchup_scenes: LoadingScreenParser,
@@ -593,6 +605,8 @@ impl Engine {
             arena: ArenaLogParser::new().with_local_offset(local_offset.clone()),
             local_offset,
             loading: LoadingScreenParser::new(),
+            client_table: ClientTable::Unknown,
+            client_table_due: None,
             catchup_scenes: LoadingScreenParser::new(),
             catchup_scenes_live: false,
             cards,
@@ -778,7 +792,7 @@ impl Engine {
                 continue;
             }
             let prev = self.catchup_scenes.scene().map(str::to_owned);
-            let Some(scene) = self.catchup_scenes.handle_line(line) else {
+            let Some(LoadingEvent::Scene(scene)) = self.catchup_scenes.handle_line(line) else {
                 continue;
             };
             if !self.catchup_scenes_live {
@@ -942,6 +956,9 @@ impl Engine {
 
     /// TS `loading.onChange` → `tracker.onScene`：每次场景变化都交给 Tracker（CR-12：
     /// 只交最后一个会丢掉同一批里「离场 → 回场」的离场，上一局残留不清）。
+    ///
+    /// 场景切换与淡入同时推进 [`ClientTable`]（UI-MULL-1）。追赶第 2 步整批喂的也是这里，追赶收口时的
+    /// 牌桌状态与实时逐行喂到同一位置时相同；兜底时限从处理到那一行起算，不按行内时刻。
     pub fn feed_loading(&mut self, lines: &[String]) {
         let mut changed = false;
         for line in lines {
@@ -949,25 +966,60 @@ impl Engine {
                 continue;
             }
             let prev = self.loading.scene().map(str::to_owned);
-            if let Some(scene) = self.loading.handle_line(line) {
-                // IR-A-02：自己排队进对局时清掉陈旧的观战标志（解析器的锁随语句结束放掉，
-                // 下面 `Tracker::on_scene` 的清场回调会再锁一次）
-                if lock_power(&self.power).on_scene_change(prev.as_deref(), &scene) {
-                    tracing::info!(
-                        "[power] {} → GAMEPLAY：没有新的观战标记，按自己的对局处理（清陈旧观战标志）",
-                        prev.as_deref().unwrap_or("?")
-                    );
+            let Some(event) = self.loading.handle_line(line) else {
+                continue;
+            };
+            let scene = match event {
+                LoadingEvent::Scene(scene) => scene,
+                LoadingEvent::FadeInComplete => {
+                    changed |= self.advance_client_table(self.client_table.on_fade_in_complete());
+                    continue;
                 }
-                self.power_silence
-                    .on_scene(Some(scene.as_str()), hm_data::clock::system_now_ms());
-                self.tracker.on_scene(Some(scene));
-                changed = true;
+            };
+            let now = hm_data::clock::system_now_ms();
+            self.advance_client_table(ClientTable::from_scene(&scene));
+            self.client_table_due = (self.client_table == ClientTable::Loading)
+                .then_some(now + CLIENT_TABLE_FADE_IN_FALLBACK_MS);
+            // IR-A-02：自己排队进对局时清掉陈旧的观战标志（解析器的锁随语句结束放掉，
+            // 下面 `Tracker::on_scene` 的清场回调会再锁一次）
+            if lock_power(&self.power).on_scene_change(prev.as_deref(), &scene) {
+                tracing::info!(
+                    "[power] {} → GAMEPLAY：没有新的观战标记，按自己的对局处理（清陈旧观战标志）",
+                    prev.as_deref().unwrap_or("?")
+                );
             }
+            self.power_silence.on_scene(Some(scene.as_str()), now);
+            self.tracker.on_scene(Some(scene));
+            changed = true;
         }
         self.line_guard.leave();
         if changed {
             self.arm_timers();
         }
+    }
+
+    /// 换牌桌状态；变了就标一次 `onChange`（只有它变时 Tracker 不会替我们标）。返回是否变了。
+    fn advance_client_table(&mut self, next: ClientTable) -> bool {
+        if next == self.client_table {
+            return false;
+        }
+        if next != ClientTable::Loading {
+            self.client_table_due = None;
+        }
+        self.client_table = next;
+        self.signals.changed.store(true, Ordering::Release);
+        true
+    }
+
+    /// 牌桌状态清回 `Unknown`（[`Engine::loading`] 复位时同步调）。
+    fn reset_client_table(&mut self) {
+        self.advance_client_table(ClientTable::Unknown);
+    }
+
+    /// 客户端牌桌状态（帧装配的留牌舞台门，[`crate::engine_host::EngineFrameInput::client_table`]）。
+    #[must_use]
+    pub fn client_table(&self) -> ClientTable {
+        self.client_table
     }
 
     /// Arena.log：解析出的事件攒着，[`crate::drain::drain_engine`] 每拍
@@ -1007,6 +1059,7 @@ impl Engine {
             p.reset_spectating();
         }
         self.loading.reset();
+        self.reset_client_table();
         self.reset_catchup_scenes();
         self.power_silence = tail::PowerSilenceMonitor::default();
         self.arena.reset_with_anchor(Some(arena_anchor));
@@ -1053,6 +1106,7 @@ impl Engine {
         }
         if resets.loading {
             self.loading.reset();
+            self.reset_client_table();
         }
         if resets.arena {
             self.arena.reset();
@@ -1104,6 +1158,13 @@ impl Engine {
             self.detach_due = None;
             self.tracker.detach_session();
             fired = true;
+        }
+        if self.client_table_due.is_some_and(|due| now_ms >= due) {
+            tracing::info!(
+                "[loading] 进入 GAMEPLAY {} s 仍无 OnFadeInComplete，按牌桌已淡入放行留牌舞台",
+                CLIENT_TABLE_FADE_IN_FALLBACK_MS / 1000
+            );
+            fired |= self.advance_client_table(self.client_table.on_fade_in_complete());
         }
         fired
     }
@@ -1783,7 +1844,10 @@ fn rank_detail(rank: &hm_memory::protocol::Rank) -> Option<RankDetail> {
 
 #[cfg(test)]
 mod tests {
-    use super::{format_rank, rank_detail, Engine};
+    use super::{
+        format_rank, rank_detail, ClientTable, Engine, LineBatch, LogKind,
+        CLIENT_TABLE_FADE_IN_FALLBACK_MS,
+    };
     use hm_memory::protocol::{Rank, RankMedal};
     use std::sync::Arc;
 
@@ -2800,6 +2864,106 @@ mod tests {
         assert!(!e.tick_timers(1_500), "宽限未到不触发");
         assert!(e.tick_timers(1_000 + 3_000), "到点解绑");
         assert!(!e.tick_timers(99_999), "只触发一次");
+    }
+
+    fn scene_line(at: &str, prev: &str, curr: &str) -> String {
+        format!("D {at} LoadingScreen.OnSceneLoaded() - prevMode={prev} currMode={curr}")
+    }
+
+    fn fade_in_line(at: &str) -> String {
+        format!("D {at} LoadingScreen.OnFadeInComplete()")
+    }
+
+    /// UI-MULL-1：牌桌状态随 LoadingScreen 推进（时刻取自真机 10-14 那局），淡入那一下要推帧。
+    #[test]
+    fn client_table_follows_scene_and_fade_in() {
+        let mut e = engine();
+        assert_eq!(e.client_table(), ClientTable::Unknown);
+        e.feed_loading(&[scene_line("20:22:38.7585658", "HUB", "TOURNAMENT")]);
+        assert_eq!(e.client_table(), ClientTable::Elsewhere);
+        e.feed_loading(&[scene_line("20:25:04.0922168", "TOURNAMENT", "GAMEPLAY")]);
+        assert_eq!(e.client_table(), ClientTable::Loading);
+        let _ = e.take_changed();
+        e.feed_loading(&[
+            "D 20:25:09.1134260 LoadingScreen.FadeIn()".to_string(),
+            fade_in_line("20:25:10.1317775"),
+        ]);
+        assert_eq!(e.client_table(), ClientTable::Ready);
+        assert!(e.take_changed(), "淡入完成要推帧（Tracker 不会替它标）");
+        e.feed_loading(&[fade_in_line("20:25:11.0000000")]);
+        assert!(!e.take_changed(), "已就绪时重复淡入不推帧");
+        // 结算回到选牌界面再进下一局：又要等淡入
+        e.feed_loading(&[
+            scene_line("20:31:58.3850659", "GAMEPLAY", "TOURNAMENT"),
+            fade_in_line("20:32:00.4027496"),
+        ]);
+        assert_eq!(e.client_table(), ClientTable::Elsewhere);
+        e.feed_loading(&[scene_line("20:36:56.6421873", "TOURNAMENT", "GAMEPLAY")]);
+        assert_eq!(e.client_table(), ClientTable::Loading);
+    }
+
+    /// UI-MULL-1 兜底：进入 GAMEPLAY 后一直没有淡入行，到时限按淡入完成放行；时限内的淡入照常生效、兜底作废。
+    #[test]
+    fn client_table_falls_back_to_ready_without_fade_in() {
+        let mut e = engine();
+        let entered = hm_data::clock::system_now_ms();
+        e.feed_loading(&[scene_line("20:25:04.0922168", "TOURNAMENT", "GAMEPLAY")]);
+        let due = e.client_table_due.expect("进入 GAMEPLAY 就排兜底");
+        assert!(due >= entered + CLIENT_TABLE_FADE_IN_FALLBACK_MS);
+        assert!(!e.tick_timers(due - 1), "未到时限不放行");
+        assert_eq!(e.client_table(), ClientTable::Loading);
+        let _ = e.take_changed();
+        assert!(e.tick_timers(due), "到时限放行要推帧");
+        assert_eq!(e.client_table(), ClientTable::Ready);
+        assert!(e.client_table_due.is_none());
+        assert!(!e.tick_timers(due + 60_000), "只放行一次");
+
+        // 淡入先到：兜底作废
+        e.feed_loading(&[scene_line("20:31:58.3850659", "GAMEPLAY", "TOURNAMENT")]);
+        assert!(e.client_table_due.is_none(), "离开 GAMEPLAY 撤兜底");
+        e.feed_loading(&[scene_line("20:36:56.6421873", "TOURNAMENT", "GAMEPLAY")]);
+        e.feed_loading(&[fade_in_line("20:37:02.6811777")]);
+        assert!(e.client_table_due.is_none());
+        // 离开 GAMEPLAY 后的兜底不会把别的场景改成就绪
+        e.feed_loading(&[scene_line("20:37:30.0000000", "GAMEPLAY", "HUB")]);
+        assert!(!e.tick_timers(i64::MAX));
+        assert_eq!(e.client_table(), ClientTable::Elsewhere);
+    }
+
+    /// 牌桌状态随 LoadingScreen 解析器一起复位（换会话 / Loading 截断）；追赶期按时间插进来的场景
+    /// 只喂观战兜底，不推进牌桌状态（它在追赶第 2 步经 `feed_loading` 已推进到末尾）。
+    #[test]
+    fn client_table_resets_with_the_loading_parser_only() {
+        let mut e = engine();
+        e.feed_loading(&[
+            scene_line("20:25:04.0922168", "TOURNAMENT", "GAMEPLAY"),
+            fade_in_line("20:25:10.1317775"),
+        ]);
+        e.apply_truncation(super::TruncationResets {
+            decks: true,
+            power: true,
+            arena: true,
+            ..super::TruncationResets::default()
+        });
+        assert_eq!(e.client_table(), ClientTable::Ready, "别的文件截断不动牌桌");
+        e.apply_truncation(super::TruncationResets {
+            loading: true,
+            ..super::TruncationResets::default()
+        });
+        assert_eq!(e.client_table(), ClientTable::Unknown);
+
+        e.feed_loading(&[scene_line("20:25:04.0922168", "TOURNAMENT", "GAMEPLAY")]);
+        e.feed_catchup_batches(&[LineBatch {
+            kind: LogKind::Loading,
+            lines: vec![
+                scene_line("20:31:58.3850659", "GAMEPLAY", "TOURNAMENT"),
+                fade_in_line("20:32:00.4027496"),
+            ],
+        }]);
+        assert_eq!(e.client_table(), ClientTable::Loading);
+        e.reset_session("next", 0, hm_core::log::arena::SessionAnchor::default());
+        assert_eq!(e.client_table(), ClientTable::Unknown);
+        assert!(e.client_table_due.is_none(), "换会话撤兜底");
     }
 
     /// CR-29：追赶期一次喂进整份 Arena.log（牌集快照逐张一行，轻松超过 4096 条事件），

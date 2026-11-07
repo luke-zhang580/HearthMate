@@ -522,6 +522,101 @@ fn replay_reports_missing_power_log() {
     assert!(err.to_string().contains("Power.log"), "{err}");
 }
 
+/// UI-MULL-1：真机缺陷 #9 那局的 LoadingScreen 时序（`CREATE_GAME` 20:25:01.742 → 进入 GAMEPLAY +2.350 s →
+/// `OnFadeInComplete()` +8.390 s）平移到本夹具的 `CREATE_GAME`（21:37:31.548），BEGIN_MULLIGAN 紧随开局。
+/// 按实时口径逐批喂：淡入之前的每一帧都不贴留牌舞台（哪怕没有门就会贴），淡入之后调度期贴，调度结束收起。
+const DEFECT9_LOADING_SCREEN: &str = "\
+D 21:36:50.0000000 LoadingScreen.OnSceneLoaded() - prevMode=HUB currMode=DRAFT
+D 21:37:31.0276103 LoadingScreen.OnScenePreUnload() - prevMode=DRAFT nextMode=GAMEPLAY m_phase=INVALID
+D 21:37:33.8979062 LoadingScreen.OnSceneLoaded() - prevMode=DRAFT currMode=GAMEPLAY
+D 21:37:37.8853283 LoadingScreen.HackWaitThenStartTransitionEffects() - START
+D 21:37:37.8853283 LoadingScreen.FadeOut()
+D 21:37:38.9191154 LoadingScreen.OnFadeOutComplete()
+D 21:37:38.9191154 LoadingScreen.FadeIn()
+D 21:37:39.9374669 LoadingScreen.OnFadeInComplete()
+";
+
+#[test]
+fn mulligan_stage_waits_for_the_client_table_fade_in() {
+    use hm_app::watcher::{merge_poll_batches, PollLines};
+    use hm_core::overlay_vm::{overlay_vm, ClientTable, OverlayFlags, OverlayInput};
+
+    const ANCHOR: i64 = 1_789_419_600_000;
+    let tmp = tempfile::tempdir().expect("临时目录");
+    let session = stage_session(tmp.path());
+    let read = |name: &str| -> Vec<String> {
+        let bytes = std::fs::read(session.join(name)).expect("读会话日志");
+        String::from_utf8_lossy(&bytes)
+            .lines()
+            .map(str::to_owned)
+            .collect()
+    };
+    let loading: Vec<String> = DEFECT9_LOADING_SCREEN.lines().map(str::to_owned).collect();
+    let (power, decks) = (read("Power.log"), read("Decks.log"));
+    let cards = snapshot_cards(&tmp.path().join("cache"));
+    let mut engine = Engine::with_local_tz(
+        cards,
+        "zhCN",
+        &rules_dir(),
+        hm_data::clock::LocalTz::Fixed(0),
+    );
+    engine.reset_session(
+        "Hearthstone_2026_09_10_21_35_00",
+        ANCHOR,
+        hm_core::log::arena::SessionAnchor::default(),
+    );
+    let batches = merge_poll_batches(
+        &engine.local_offset().clone(),
+        PollLines {
+            power: &power,
+            loading: &loading,
+            decks: &decks,
+        },
+        [ANCHOR; 3],
+    );
+
+    let stage = |engine: &mut Engine, table: ClientTable| {
+        let s = engine.state_snapshot();
+        overlay_vm(&OverlayInput {
+            game: &s.game,
+            hs: &s.hs,
+            deck: s.deck.as_ref(),
+            opp: &s.opp,
+            has_bg: s.bg.is_some(),
+            arena_draft_ui: false,
+            client_table: table,
+            flags: OverlayFlags::default(),
+        })
+        .panels
+        .mulligan_stage
+    };
+    let (mut faded_in, mut held_back, mut shown_after) = (false, 0, 0);
+    for batch in &batches {
+        engine.feed_batches(std::slice::from_ref(batch), false);
+        faded_in |= batch
+            .lines
+            .iter()
+            .any(|l| l.contains("LoadingScreen.OnFadeInComplete()"));
+        let table = engine.client_table();
+        let shown = stage(&mut engine, table);
+        if faded_in {
+            assert_eq!(table, ClientTable::Ready);
+            shown_after += usize::from(shown);
+        } else {
+            assert!(!shown, "牌桌淡入之前不贴留牌舞台（{table:?}）");
+            held_back += usize::from(stage(&mut engine, ClientTable::Unknown));
+        }
+    }
+    assert!(faded_in, "夹具的淡入行进了归并");
+    assert!(
+        held_back > 0,
+        "淡入之前已有 BEGIN_MULLIGAN 的帧（没有门就会贴）"
+    );
+    assert!(shown_after > 0, "淡入之后、调度结束之前贴");
+    let table = engine.client_table();
+    assert!(!stage(&mut engine, table), "调度结束（对局已结算）收起");
+}
+
 /// 行首 `HH:MM:SS` 平移 `delta_s` 秒（按 24 h 取模；小数秒不动）。
 fn shift_log_text(text: &str, delta_s: i64) -> String {
     let mut out = String::with_capacity(text.len());
