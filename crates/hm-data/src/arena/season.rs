@@ -120,20 +120,6 @@ pub struct ArenaSeasonModeRecap {
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct ArenaSeasonRecap {
-    /// 窗口内的轮次数。
-    pub games: i64,
-    /// 胜场合计。
-    pub wins: i64,
-    /// 负场合计。
-    pub losses: i64,
-    /// 平均胜场（只按**已结束**的轮次算，保留一位小数）。
-    #[serde(skip_serializing_if = "Option::is_none")]
-    pub avg_wins: Option<f64>,
-    /// 平均每抓评分（保留一位小数）。
-    #[serde(skip_serializing_if = "Option::is_none")]
-    pub avg_score: Option<f64>,
-    /// 10 胜以上的轮次数（两种赛制合计；只有 12 胜赛制够得着）。
-    pub high_wins: i64,
     /// 本窗口起点（补丁日或回退 30 天）。
     pub start_ts: i64,
     /// 普通竞技场分列；窗口内没有该赛制的轮次时缺省（D-15）。
@@ -209,26 +195,15 @@ pub fn arena_season_clock(now: i64) -> i64 {
     (now / 3_600_000) * 3_600_000
 }
 
-/// 赛季摘要（TS `arenaSeasonRecap`）：单次遍历，已结束轮数与胜场和一起累计。
+/// 赛季摘要（TS `arenaSeasonRecap`）：单次遍历，按赛制分列累计已结束轮数与胜场和。
 #[must_use]
 pub fn arena_season_recap(runs: &[ArenaSeasonRow], season_start: i64) -> ArenaSeasonRecap {
-    let mut games = 0i64;
-    let mut wins = 0i64;
-    let mut losses = 0i64;
-    let mut win_sum = 0i64;
-    let mut done = 0i64;
-    let mut score_sum = 0.0f64;
-    let mut score_n = 0i64;
-    let mut high_wins = 0i64;
     // 每种赛制：(分列, 已结束轮数, 已结束胜场和)
     let mut per_mode: [(ArenaSeasonModeRecap, i64, i64); 2] = Default::default();
     for run in runs {
         if run.start_ts < season_start {
             continue;
         }
-        games += 1;
-        wins += run.wins.max(0);
-        losses += run.losses.max(0);
         let slot = &mut per_mode[usize::from(run.format == ArenaMode::Underground)];
         slot.0.games += 1;
         slot.0.wins += run.wins.max(0);
@@ -237,17 +212,8 @@ pub fn arena_season_recap(runs: &[ArenaSeasonRow], season_start: i64) -> ArenaSe
             slot.0.high_wins += 1;
         }
         if run.done {
-            done += 1;
-            win_sum += run.wins.max(0);
             slot.1 += 1;
             slot.2 += run.wins.max(0);
-        }
-        if let Some(score) = run.score.filter(|s| s.is_finite()) {
-            score_sum += score;
-            score_n += 1;
-        }
-        if run.wins >= UNDERGROUND_HIGH_WINS {
-            high_wins += 1;
         }
     }
     let [normal, underground] = per_mode.map(|(mut recap, done, win_sum)| {
@@ -255,12 +221,6 @@ pub fn arena_season_recap(runs: &[ArenaSeasonRow], season_start: i64) -> ArenaSe
         (recap.games > 0).then_some(recap)
     });
     ArenaSeasonRecap {
-        games,
-        wins,
-        losses,
-        avg_wins: (done > 0).then(|| round1(win_sum as f64 / done as f64)),
-        avg_score: (score_n > 0).then(|| round1(score_sum / score_n as f64)),
-        high_wins,
         start_ts: season_start,
         normal,
         underground,
@@ -331,8 +291,6 @@ mod tests {
         assert_eq!((ug.games, ug.wins), (3, 20));
         assert_eq!(ug.avg_wins, Some(6.7));
         assert_eq!(ug.high_wins, 1, "地下 10+ 胜");
-        assert_eq!(recap.games, 6, "顶层仍是合计");
-        assert_eq!(recap.high_wins, 1);
         let only_normal = arena_season_recap(&[row(100, 2, 2, true, None)], 0);
         assert!(only_normal.normal.is_some() && only_normal.underground.is_none());
     }
@@ -491,11 +449,12 @@ mod tests {
             row(50, 9, 3, true, None), // 窗口外
         ];
         let recap = arena_season_recap(&runs, 100);
-        assert_eq!(recap.games, 2);
-        assert_eq!((recap.wins, recap.losses), (16, 6));
-        assert_eq!(recap.avg_wins, Some(12.0), "只按已结束的轮次平均");
-        assert_eq!(recap.avg_score, Some(55.0));
-        assert_eq!(recap.high_wins, 1);
+        assert!(recap.normal.is_none(), "三轮都是 12 胜赛制");
+        let ug = recap.underground.expect("有地下");
+        assert_eq!(ug.games, 2, "窗口外的那轮不计");
+        assert_eq!((ug.wins, ug.losses), (16, 6));
+        assert_eq!(ug.avg_wins, Some(12.0), "只按已结束的轮次平均");
+        assert_eq!(ug.high_wins, 1);
         assert_eq!(recap.start_ts, 100);
     }
 

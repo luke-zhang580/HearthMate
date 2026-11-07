@@ -467,12 +467,6 @@ const STATE_TEMPLATE: &str = r##"{
     },
     "arenaRunsTotal": 87,
     "arenaSeason": {
-      "games": 12,
-      "wins": 30,
-      "losses": 9,
-      "avgWins": 5.5,
-      "avgScore": 61.25,
-      "highWins": 10,
       "startTs": 1756000000000,
       "normal": {
         "games": 7,

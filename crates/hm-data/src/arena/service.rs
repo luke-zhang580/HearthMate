@@ -646,7 +646,14 @@ mod tests {
                 service.finish_runs_view(work, &[], &builder)
             }
         };
-        (view.payload().len(), view.season.games)
+        let season = &view.season;
+        let games = season
+            .normal
+            .iter()
+            .chain(&season.underground)
+            .map(|m| m.games)
+            .sum();
+        (view.payload().len(), games)
     }
 
     /// UI-ARENA-1：落盘前结算的牌集快照新建了轮次，写盘被拒（拒写模式 / 写失败）也要让展示失效，

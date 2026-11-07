@@ -14,13 +14,8 @@ use super::enums;
 pub(super) fn season(v: &Value) -> Result<ArenaSeasonVM, Error> {
     let f = Fields::of(v, "ArenaSeasonVM")?;
     Ok(ArenaSeasonVM {
-        games: f.req("games")?,
-        wins: f.req("wins")?,
-        losses: f.req("losses")?,
-        avg_wins: f.opt("avgWins")?,
-        avg_score: f.opt("avgScore")?,
-        high_wins: f.req("highWins")?,
         start_ts: f.req("startTs")?,
+
         normal: f.opt_with("normal", season_mode)?,
         underground: f.opt_with("underground", season_mode)?,
     })
@@ -104,9 +99,8 @@ mod tests {
 
     #[test]
     fn season_and_ladder_readers_preserve_separate_modes_and_degradation() {
-        let season_wire = json!({"games":17,"wins":50,"losses":20,"avgWins":3.125,
-            "avgScore":-0.0,"highWins":2,"startTs":i64::MAX,
-            "normal":{"games":11,"wins":25,"losses":15,"avgWins":2.25,"highWins":1},
+        let season_wire = json!({"startTs":i64::MAX,
+            "normal":{"games":11,"wins":25,"losses":15,"avgWins":-0.0,"highWins":1},
             "underground":{"games":6,"wins":25,"losses":5,"avgWins":4.125,"highWins":1}});
         let cloud_wire = json!({"degraded":true,"arenaClasses":{
             "normal":[{"playerClass":"mage","games":i64::MAX,"wins":0,"wr":-0.0,"wrTone":"wr-low"}],
@@ -114,11 +108,12 @@ mod tests {
                 {"playerClass":"mage","games":2,"wins":1,"wr":50.0,"wrTone":"wr-mid"}]}});
         let season_value = season(&season_wire).unwrap();
         let cloud_value = cloud(&cloud_wire).unwrap();
+        let normal_season = season_value.normal.as_ref().unwrap();
+        assert_eq!(normal_season.games, 11);
         assert_eq!(
-            season_value.avg_score.unwrap().to_bits(),
+            normal_season.avg_wins.unwrap().to_bits(),
             (-0.0_f64).to_bits()
         );
-        assert_eq!(season_value.normal.as_ref().unwrap().games, 11);
         assert_eq!(season_value.underground.as_ref().unwrap().games, 6);
         let ladders = cloud_value.arena_classes.as_ref().unwrap();
         let normal = ladders.normal.as_ref().unwrap();

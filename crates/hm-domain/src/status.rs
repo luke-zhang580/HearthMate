@@ -179,7 +179,10 @@ fn pill_text(key: &str, n: Option<i64>, plural: bool) -> StatusPillVM {
 pub fn arena_context(input: &StatusInput<'_>) -> bool {
     let hs = input.hs;
     hs.arena_runs_total.is_some_and(|n| n > 0)
-        || hs.arena_season.as_ref().is_some_and(|s| s.games > 0)
+        || hs
+            .arena_season
+            .as_ref()
+            .is_some_and(|s| s.normal.iter().chain(&s.underground).any(|m| m.games > 0))
         || hs.arena_offer.is_some()
         || text_on(hs.arena_draft_mode.as_deref())
         || hs
@@ -220,10 +223,10 @@ mod tests {
     use crate::status_input::StatusFlags;
     use crate::status_page::StatusPageSettings;
     use hm_core::types::{
-        ArenaDeckFrameStat, ArenaSeasonVM, CardsDbRelatedError, CardsDbStatus, CardsDbVM, GameVM,
-        HotkeyRegisterFailure, HsWindowMode, HsWindowVM, IngestIssue, LoopHealthVM, MemReaderVM,
-        NetHealthVM, PendingMatchWritesVM, RestoreNoticeKind, RestoreNoticeVM, SecretIssueKind,
-        StoreIssue,
+        ArenaDeckFrameStat, ArenaSeasonModeVM, ArenaSeasonVM, CardsDbRelatedError, CardsDbStatus,
+        CardsDbVM, GameVM, HotkeyRegisterFailure, HsWindowMode, HsWindowVM, IngestIssue,
+        LoopHealthVM, MemReaderVM, NetHealthVM, PendingMatchWritesVM, RestoreNoticeKind,
+        RestoreNoticeVM, SecretIssueKind, StoreIssue,
     };
 
     /// 一切正常的底：找到炉石与日志目录、炉石在跑、卡库就绪、悬浮层开着没锁、四个可选集成全关。
@@ -764,7 +767,10 @@ mod tests {
         assert!(lit(
             HsVM {
                 arena_season: Some(ArenaSeasonVM {
-                    games: 1,
+                    underground: Some(ArenaSeasonModeVM {
+                        games: 1,
+                        ..ArenaSeasonModeVM::default()
+                    }),
                     ..ArenaSeasonVM::default()
                 }),
                 ..hs.clone()

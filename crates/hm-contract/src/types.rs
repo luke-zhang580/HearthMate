@@ -2330,16 +2330,8 @@ contract! {
 }
 
 contract! {
-    /// 本赛季本地竞技场摘要（`HsVM.arenaSeason`）。
+    /// 本赛季本地竞技场摘要（`HsVM.arenaSeason`）：只按赛制分列，两列都缺省 = 本季还没有轮次。
     pub struct ArenaSeasonVM {
-        pub games: i64,
-        pub wins: i64,
-        pub losses: i64,
-        #[serde(skip_serializing_if = "Option::is_none")]
-        pub avg_wins: Option<f64>,
-        #[serde(skip_serializing_if = "Option::is_none")]
-        pub avg_score: Option<f64>,
-        pub high_wins: i64,
         pub start_ts: i64,
         /// 普通竞技场分列（5 胜 2 负，D-15）；本季没有该赛制的轮次时缺省
         #[serde(skip_serializing_if = "Option::is_none")]

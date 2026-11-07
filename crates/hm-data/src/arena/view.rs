@@ -261,12 +261,6 @@ pub fn arena_season_vm(recap: &season::ArenaSeasonRecap) -> ArenaSeasonVM {
         high_wins: m.high_wins,
     };
     ArenaSeasonVM {
-        games: recap.games,
-        wins: recap.wins,
-        losses: recap.losses,
-        avg_wins: recap.avg_wins,
-        avg_score: recap.avg_score,
-        high_wins: recap.high_wins,
         start_ts: recap.start_ts,
         normal: recap.normal.as_ref().map(mode),
         underground: recap.underground.as_ref().map(mode),

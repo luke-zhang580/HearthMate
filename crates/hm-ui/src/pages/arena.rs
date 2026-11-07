@@ -2845,10 +2845,6 @@ mod tests {
     fn season_splits_by_mode_with_perfect_label_on_normal() {
         let tr = tr_with(&[]);
         let season = ArenaSeasonVM {
-            games: 5,
-            wins: 20,
-            losses: 11,
-            high_wins: 1,
             normal: Some(ArenaSeasonModeVM {
                 games: 3,
                 wins: 8,
@@ -2890,9 +2886,6 @@ mod tests {
     fn season_skips_modes_without_runs() {
         let tr = tr_with(&[]);
         let season = ArenaSeasonVM {
-            games: 2,
-            wins: 9,
-            losses: 6,
             underground: Some(ArenaSeasonModeVM {
                 games: 2,
                 wins: 9,

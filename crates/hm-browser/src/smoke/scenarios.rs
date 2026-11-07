@@ -161,12 +161,6 @@ fn healthy_hs(base: &J, now: i64, overrides: J) -> J {
         }),
         "arenaRunsTotal" => 6,
         "arenaSeason" => jobj! {
-            "games" => 34,
-            "wins" => 21,
-            "losses" => 13,
-            "avgWins" => 4.2,
-            "avgScore" => 56.3,
-            "highWins" => 9,
             "startTs" => now - 19 * DAY,
             "normal" => jobj! {
                 "games" => 20,

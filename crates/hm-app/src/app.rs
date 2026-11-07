@@ -3441,11 +3441,14 @@ mod tests {
 
     fn season_fixture() -> hm_core::types::ArenaSeasonVM {
         hm_core::types::ArenaSeasonVM {
-            games: 3,
-            wins: 12,
-            losses: 5,
-            high_wins: 1,
             start_ts: 1_700_000_000_000,
+            underground: Some(hm_core::types::ArenaSeasonModeVM {
+                games: 3,
+                wins: 12,
+                losses: 5,
+                high_wins: 1,
+                ..Default::default()
+            }),
             ..Default::default()
         }
     }
@@ -5598,7 +5601,10 @@ mod tests {
             ..DataPlane::default()
         };
         let hs = hs_json(&c, &data);
-        assert_eq!(hs["arenaSeason"]["wins"], serde_json::json!(12));
+        assert_eq!(
+            hs["arenaSeason"]["underground"]["wins"],
+            serde_json::json!(12)
+        );
         assert_eq!(hs["arenaRunsTotal"], serde_json::json!(4));
         assert_eq!(hs["arenaDraftMode"], serde_json::json!("DRAFTING"));
         assert_eq!(hs["pendingMatchWrites"]["retrying"], serde_json::json!(2));
