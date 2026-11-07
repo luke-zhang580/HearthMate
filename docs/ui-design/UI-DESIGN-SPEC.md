@@ -172,7 +172,7 @@
   1. **顶部建议胶囊 `.mulligan-card-badge`**：
      - `.mull-adv-keep`：`建议留 ▲`（`--hm-ok-soft` 底 + `--hm-ok` 字）
      - `.mull-adv-swap`：`建议换 ▼`（`--hm-err-soft` 底 + `--hm-err` 字）
-     - `.mull-adv-mid`：`均可`（不画形状）
+     - `.mull-adv-mid`：`均可 ●`（中性圆点 `.shape.neutral`）
      - `.mull-adv-none`：这张牌没有统计（宿主没给色阶）时徽章留空占位、虚线框，不写“样本不足”“无统计”；整组都没有统计时舞台只出一枚「暂无留牌统计 · 原因」胶囊，战绩页有同牌表的本机留牌统计时末尾再接「战绩页有本机留牌统计」（ROADMAP §4 D26）
   2. **数据盒 `.mulligan-card-stats`**：
      - 可选头部 `.mulligan-card-head`：`样本 5.2k`（任一槽位有头部时全列对齐渲染）。
