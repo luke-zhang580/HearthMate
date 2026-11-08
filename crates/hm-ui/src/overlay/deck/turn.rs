@@ -651,7 +651,7 @@ mod tests {
         assert_eq!(progress_class(TimerTone::Warn), "turn-progress warn");
     }
 
-    /* ── r15-test-ledger：删悬浮层 TS 前补齐的逐点向量（docs/archive/rust-ts-test-ledger.md G01 / G08 / G18） ── */
+    /* ── 回合计时的边界、节拍与开关向量 ── */
 
     /// overlayCounters「回合计时预算：75 秒拉绳、最后 20 秒预警、进度封顶」逐点（G01：上面
     /// `timer_tone_progress_and_tick_alignment` 只取了 10 / 55 / 75，这里补 54.9 / 74.9 两个边界与 -5 / NaN）。
