@@ -1,8 +1,7 @@
 //! 用户数据目录与平台路径。
 //!
-//! **数据目录的位置是硬约束**（旧版数据兼容）：Windows 上固定 `%APPDATA%\HearthMate`，与旧版
-//! 同一处，老用户升级零迁移。目录名是 [`PRODUCT_NAME`]，与 `tauri.conf.json` 的 `productName` 同为
-//! `HearthMate`。
+//! 数据目录：Windows 上固定 `%APPDATA%\HearthMate`。目录名是 [`PRODUCT_NAME`]，与 `tauri.conf.json` 的
+//! `productName` 同为 `HearthMate`。
 //!
 //! Linux 只是开发宿主，按 XDG 走 `$XDG_CONFIG_HOME/HearthMate`（未设则
 //! `$HOME/.config/HearthMate`）。

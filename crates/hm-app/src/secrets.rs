@@ -39,7 +39,7 @@ use crate::integration_error::IntegrationError;
 pub const KEY_TWITCH_OAUTH: &str = "twitchOauth";
 /// Twitch Device Code 授权的续期记录（refresh token + 到期时刻 + 对应访问令牌的指纹，JSON）。
 ///
-/// 只由 Device Code 授权模块（`integrations::twitch_auth`，待建）读写；不进 settings.json（不是设置键），卸载钩子照样删（`twitchRefresh.HearthMate`）。
+/// 只由 Device Code 授权模块（[`crate::integrations::twitch_auth`]）读写；不进 settings.json（不是设置键），卸载钩子照样删（`twitchRefresh.HearthMate`）。
 pub const KEY_TWITCH_REFRESH: &str = "twitchRefresh";
 /// obs-websocket 密码。
 pub const KEY_OBS_PASSWORD: &str = "obsPassword";

@@ -44,9 +44,9 @@ use crate::window_handles::{main_window, overlay_window, raise_main_window};
 
 /// 悬浮层 / 独立面板加载的页面，**相对 `build.frontendDist`**。
 ///
-/// 前端产物布局（`scripts/stage-tauri-frontend.mjs` / `xtask stage-tauri`）：hm-ui（WASM）的主窗页 `index.html` 与
+/// 前端产物布局（`cargo xtask stage-tauri`）：hm-ui（WASM）的主窗页 `index.html` 与
 /// 悬浮层页 `overlay.html` 都装配在 `dist/tauri` 根（悬浮层包 `hm-ui-overlay.js` / `_bg.wasm` 同在根下，悬浮层页过
-/// `stageHtml` / `stage_html`、CSP 与 `tauri.conf.json` 逐字相同）。主窗页由 `tauri.conf.json` 的 `app.windows[0].url`
+/// `stage_html`、CSP 与 `tauri.conf.json` 逐字相同）。主窗页由 `tauri.conf.json` 的 `app.windows[0].url`
 /// 决定（只能是 `index.html`；回退见 `docs/rust/02-装配现状与出包.md` §7.3），本模块
 /// 不写主窗 URL——托盘 / 单实例 / 深链 / WebView2 渲染进程崩溃后的 `reload()` 都按 label [`MAIN_LABEL`] 找窗、不导航。
 /// 悬浮层与独立面板是运行期建的窗口，路径只能写在这里（建窗 URL 由私有函数 `overlay_window_path` 拼）——改前端布局要跟着改这一行。

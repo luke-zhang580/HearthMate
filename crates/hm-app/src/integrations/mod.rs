@@ -61,7 +61,8 @@
 //!   没配应用 ID 的构建不发任何请求，只剩手工粘贴。仍不用 `twitch-irc` 的 `refreshing-token-*` 特性
 //!   （它要 client secret）。
 //! - 令牌只在内存与密钥库（[`crate::secrets`]）里是明文，出站只出现在 `PASS` 行；日志与
-//!   状态广播一律不带令牌（`AppSettings.twitchOauth` 的脱敏由设置页 `redactedSettings` 负责）。
+//!   状态广播一律不带令牌（`AppSettings.twitchOauth` 下发前由 `SettingsStore::redacted`
+//!   （`settings.rs`）经 `hm_domain::settings_rules::redact_settings` 换成占位符）。
 //!
 //! ## 4. 为什么 Twitch 不用 `twitch-irc` crate
 //!
