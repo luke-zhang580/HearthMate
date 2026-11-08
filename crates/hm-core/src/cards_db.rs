@@ -12,7 +12,8 @@
 //! `runeCost` / `set` / `collectible` —— 这些在 `CardLiteVM` 里根本不存在，
 //! 骨架签名无法支撑状态机。据此：
 //!
-//! - 新增 [`crate::cards_db::CardData`]（= TS `CardData` 的逐字段翻译）与 [`crate::cards_db::RuneCost`]；
+//! - 新增 [`crate::cards_db::CardData`]（= TS `CardData` 的逐字段翻译）与
+//!   [`crate::cards_db::RuneCost`]；
 //! - `get_by_alias` / `get_by_dbf` 改返回 `Option<&CardData>`（TS 返回的是索引里的对象引用，
 //!   不是拷贝；返回 `&` 才不会让每次查表都克隆七个 `String`）；
 //! - 新增 `get`（TS 的精确 id 查表，与 `get_by_alias` 的别名回退是两套语义，调用点逐处区分）；
@@ -29,11 +30,12 @@
 //!
 //! # 战棋随从池
 //!
-//! [`crate::cards_db::CardData`] 已含 `races` / `tech_level` / `bg_pool` / `attack` / `health`，战棋单卡直接查
-//! `get`、就地借字段（不先投影成 [`crate::cards_db::BgCard`]，免得多一次克隆）；[`crate::cards_db::CardData::to_bg_card`] 只在分桶建池时用。
+//! [`crate::cards_db::CardData`] 已含 `races` / `tech_level` / `bg_pool` / `attack` / `health`，
+//! 战棋单卡直接查 `get`、就地借字段（不先投影成 [`crate::cards_db::BgCard`]，免得多一次克隆）；
+//! [`crate::cards_db::CardData::to_bg_card`] 只在分桶建池时用。
 //! trait 上只留 `bg_minions_by_tier`：
-//! 它要按酒馆等级分桶、按 `cost → 卡名` 排序，还要缓存（调用方按 [`crate::cards_db::BgMinionPool`] 的 `Arc`
-//! 身份判缓存命中），没法从单卡查询推出来。
+//! 它要按酒馆等级分桶、按 `cost → 卡名` 排序，还要缓存（调用方按
+//! [`crate::cards_db::BgMinionPool`] 的 `Arc` 身份判缓存命中），没法从单卡查询推出来。
 
 use std::sync::Arc;
 
