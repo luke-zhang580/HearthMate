@@ -132,7 +132,7 @@ fn tag(entity_id: i64, card_id: &str, tag: &str, value: i64) -> PowerEvent {
 fn age(t: &Tracker, id: i64) -> i64 {
     hand_age_rounds(
         t.cs.game.turn,
-        t.cs.my_hand_enter_turn.get(&id).map(|e| e.turn),
+        t.cs.history.my_hand_enter_turn.get(&id).map(|e| e.turn),
         t.cs.turns_in_hand.get(&id).copied(),
     )
 }
@@ -152,9 +152,9 @@ fn drawn_card_is_not_marked_gained() {
         !t.cs.my_hand_gained.contains_key(&11),
         "自己牌库抽到的不是「获得」"
     );
-    assert!(!t.cs.my_hand_creator.contains_key(&11));
+    assert!(!t.cs.history.my_hand_creator.contains_key(&11));
     assert_eq!(
-        t.cs.my_hand_enter_turn.get(&11).map(|e| e.turn),
+        t.cs.history.my_hand_enter_turn.get(&11).map(|e| e.turn),
         Some(2),
         "入手回合"
     );
@@ -172,7 +172,7 @@ fn generated_card_records_creator_and_gained() {
     assert_eq!(t.cs.my_hand.get(&21).map(String::as_str), Some("GEN"));
     assert!(t.cs.my_hand_gained.contains_key(&21), "非牌库起始牌");
     assert_eq!(
-        t.cs.my_hand_creator.get(&21).map(String::as_str),
+        t.cs.history.my_hand_creator.get(&21).map(String::as_str),
         Some("MAKER")
     );
 }
@@ -232,7 +232,7 @@ fn mulligan_cards_count_turns_in_hand_from_the_enter_turn() {
     // 标签按真实日志的零点：(12 − 1) + 2 = 13
     t.feed_power_events(&[tag(11, "A1", "NUM_TURNS_IN_HAND", 13)], false, true);
 
-    let entered = t.cs.my_hand_enter_turn.get(&11).copied();
+    let entered = t.cs.history.my_hand_enter_turn.get(&11).copied();
     assert_eq!(entered.map(|e| e.from_mulligan), Some(true), "调度期入手");
     assert_eq!(entered.map(|e| e.turn), Some(1), "入手 TURN 照记");
     assert_eq!(
@@ -257,9 +257,9 @@ fn opp_hand_turns_in_hand_uses_the_same_unit() {
     assert_eq!(opp_hand[0].turns_in_hand, Some(5), "滞留时长按游戏回合");
 }
 
-/// 我从对手手里偷来一张：对手那一行消失，记进「我偷来的」账，打出后销账。
+/// 我从对手手里偷来一张：对手那一行消失，我方保留身份，打出后离手。
 #[test]
-fn cards_stolen_from_the_opponent_are_flagged_until_played() {
+fn cards_stolen_from_the_opponent_keep_identity_until_played() {
     let mut t = tracker();
     import_deck(&mut t, &[(101, 2)]);
     // 对手先抽到那张牌，再被我换控过来
@@ -269,12 +269,11 @@ fn cards_stolen_from_the_opponent_are_flagged_until_played() {
 
     log(&mut p, &mut t, "@41 CONTROLLER=1");
     assert_eq!(t.cs.my_hand.get(&41).map(String::as_str), Some("OPPX"));
-    assert!(t.cs.my_stolen_hand.contains(&41), "从对手手里偷来的");
     assert!(t.opp_vm().hand.is_empty(), "对手手里那张已经走了");
 
     log(&mut p, &mut t, "@41 z=PLAY");
     assert!(!t.cs.my_hand.contains_key(&41));
-    assert!(!t.cs.my_stolen_hand.contains(&41), "离手即销账");
+    assert!(t.opp_vm().hand.is_empty(), "打出后不重建对手的旧手牌");
 }
 
 /// 反向：我的牌被对手偷走，标记落在**对手**手牌那一行，我方这边不受影响。
@@ -292,5 +291,49 @@ fn cards_stolen_by_the_opponent_only_mark_the_opponent_row() {
 
     assert!(!t.cs.my_hand.contains_key(&51), "被偷走的那张已不在我手里");
     assert!(t.cs.my_hand.contains_key(&52));
-    assert!(t.cs.my_stolen_hand.is_empty(), "两本账互不串味");
+    assert_eq!(t.cs.my_hand.get(&52).map(String::as_str), Some("A2"));
+}
+
+#[test]
+fn parsed_hand_swap_keeps_each_side_after_reconnect_then_removes_departed_cards() {
+    use hm_core::test_support::scenario::{parse, ranked_header};
+    let mut t = tracker();
+    let mut p = PowerLogParser::new();
+    t.feed_power_events(&ranked_header(&mut p), false, true);
+    t.on_scene(Some("GAMEPLAY".into()));
+    log(&mut p, &mut t, &(dealt("41:OPPX:2:DECK 51:A1:1:DECK")
+        + "@1 STEP=MAIN_READY\n@1 TURN=3\n@2 CURRENT_PLAYER=1\n@41 z=HAND\n@51 z=HAND\n@41 CONTROLLER=1\n@51 CONTROLLER=2"));
+    assert_eq!(t.cs.my_hand.get(&41).map(String::as_str), Some("OPPX"));
+    assert_eq!(t.opp_vm().hand[0].entity_id, 51);
+    assert_eq!(t.opp_vm().hand[0].stolen, Some(true));
+
+    let mut p = PowerLogParser::new();
+    let mut events = lines(&mut p, "CREATE_GAME\nGameEntity EntityID=1\n:TURN=3\n:STEP=MAIN_ACTION\nPlayer EntityID=2 PlayerID=1 GameAccountId=[hi=1 lo=2]\n:t=PLAYER\n:CURRENT_PLAYER=1\nPlayer EntityID=3 PlayerID=2 GameAccountId=[hi=1 lo=3]\n:t=PLAYER\n+41 OPPX\n:p=1\n:t=M\n:z=HAND\n+51 A1\n:p=2\n:t=M\n:z=HAND\n@1 STEP=MAIN_ACTION");
+    parse(
+        &mut p,
+        &mut events,
+        "Game",
+        "PlayerID=1, PlayerName=Alice#111",
+    );
+    parse(
+        &mut p,
+        &mut events,
+        "Game",
+        "PlayerID=2, PlayerName=UNKNOWN HUMAN PLAYER",
+    );
+    assert!(events.iter().any(|e| matches!(
+        e,
+        PowerEvent::GameStart {
+            reconnect: Some(true),
+            ..
+        }
+    )));
+    t.feed_power_events(&events, false, true);
+    assert_eq!(t.cs.my_hand.get(&41).map(String::as_str), Some("OPPX"));
+    assert_eq!(t.opp_vm().hand.len(), 1);
+    assert_eq!(t.opp_vm().hand[0].entity_id, 51);
+    assert_eq!(t.opp_vm().hand[0].stolen, Some(true));
+    log(&mut p, &mut t, ">PLAY 41 0\n@41 z=PLAY\n.\n@51 z=DECK");
+    assert!(!t.cs.my_hand.contains_key(&41));
+    assert!(t.opp_vm().hand.is_empty());
 }

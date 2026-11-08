@@ -8,7 +8,7 @@
 //!   的 toggle-lock → `CollapsePops`）：锁上那一帧收起图例 / 工具弹层 / 钉住的大图 / 自绘 tip `#hm-tip`；锁定热键当场
 //!   收起钉住的大图与自绘 tip；未翻转的帧不收（大图、tip 各一条反例）。
 //!
-//! 起页同 wovl 各场景（回放夹具第 0 帧 + 中文词典）；本组探针 [`PG_JS`] 排在替身与 `__hmPush` 之后。
+//! 起页同 wovl 各场景（回放夹具第 0 帧 + 中文词典）；本组探针 `PG_JS` 排在替身与 `__hmPush` 之后。
 
 use super::{crash_logs, frames_init, mouse, outcome, push_frame, raf_settle, strs};
 use crate::browser::{sleep, Tab, R};
@@ -29,7 +29,7 @@ const WAIT_MS: u64 = 3_000;
 /// 推帧 / 点击 / 移动后的稳定（rAF 两拍 + 这么久）。
 const STEP_MS: u64 = 250;
 /// 构筑对局帧（同 wovl_lock 的 `GAME_FRAME`：对局中、未锁、卡组 / 对手面板都开）。
-const GAME_FRAME: usize = 27;
+const GAME_FRAME: super::ReplayFrame = super::ReplayFrame::Grave;
 
 /// 本组探针：
 /// - `__pgNames(short, long)`：推帧把主牌库第 0 / 1 张改名；`__pgName(text)`：卡组面板主牌库行里卡名等于 `text` 的
@@ -306,7 +306,7 @@ impl Smoke {
                 .await
                 .map_err(|e| {
                     format!(
-                        "{e}（第 {GAME_FRAME} 帧卡组面板没挂出牌行：{:?}）",
+                        "{e}（{GAME_FRAME} 场景卡组面板没挂出牌行：{:?}）",
                         tab.logs()
                     )
                 })?;

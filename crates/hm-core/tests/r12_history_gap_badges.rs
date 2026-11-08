@@ -306,6 +306,7 @@ fn badge(t: &Tracker, id: SpecialCounterId, vis: CounterVis) -> (Option<String>,
         history_gap: t.history_gap(),
         turn: game.turn,
         unknown: &unknown,
+        unreachable: &[],
     });
     let text = |side: CounterSide| {
         badges
@@ -377,7 +378,7 @@ fn in_client_reconnect_hides_event_badges_but_not_tag_badges() {
     );
     assert!(t.cs.game.in_game, "前置：同一局继续");
     assert_eq!(t.history_gap(), Some(HistoryGap { turn: Some(3) }));
-    assert_eq!(t.cs.my_minions_died, 1, "缺口前的记录保留为证据");
+    assert_eq!(t.cs.history.minions_died.mine, 1, "缺口前的记录保留为证据");
     for vis in [CounterVis::Auto, CounterVis::Always] {
         hidden(&t, C::Died, vis, "整局累计：断线期间的阵亡没看到");
         hidden(&t, C::Drawn, vis, "整局累计：断线期间的抽牌没看到");
@@ -407,7 +408,10 @@ fn reconnect_after_leave_restores_the_evidence_but_hides_event_badges() {
     // 断线 → 客户端退回主界面（存快照并清场）→ 自动重连
     t.on_scene(Some("HUB".into()));
     assert!(!t.cs.game.in_game, "前置：离场即清场");
-    assert_eq!(t.cs.my_minions_died, 0, "前置：清场后阵亡数只在快照里");
+    assert_eq!(
+        t.cs.history.minions_died.mine, 0,
+        "前置：清场后阵亡数只在快照里"
+    );
     t.on_scene(Some("GAMEPLAY".into()));
     join(
         &mut t,
@@ -417,7 +421,10 @@ fn reconnect_after_leave_restores_the_evidence_but_hides_event_badges() {
     );
     assert!(t.cs.game.in_game);
     assert_eq!(t.history_gap(), Some(HistoryGap { turn: Some(3) }));
-    assert_eq!(t.cs.my_minions_died, 1, "快照恢复路径把阵亡数原样还原");
+    assert_eq!(
+        t.cs.history.minions_died.mine, 1,
+        "快照恢复路径把阵亡数原样还原"
+    );
     for vis in [CounterVis::Auto, CounterVis::Always] {
         hidden(&t, C::Died, vis, "还原的只是证据，整局次数仍不出");
         hidden(&t, C::Played, vis, "回合窗口：缺口落在本回合");
@@ -447,7 +454,7 @@ fn mid_game_join_without_a_snapshot_shows_only_tag_badges() {
     assert!(t.cs.game.in_game, "前置：中途接入进入对局");
     assert_eq!(t.history_gap(), Some(HistoryGap { turn: Some(5) }));
     assert_eq!(
-        t.cs.my_minions_died, 0,
+        t.cs.history.minions_died.mine, 0,
         "前置：快照里的墓地实体无从判断是阵亡还是弃掉，不补记"
     );
     for vis in [CounterVis::Auto, CounterVis::Always] {
@@ -465,7 +472,8 @@ fn mid_game_join_without_a_snapshot_shows_only_tag_badges() {
 /* ─────────────── 标签类不受影响 ─────────────── */
 
 /// 玩家标签类（法力上限、英雄技能次数、疲劳）：客户端内重连的快照把标签带回（值以快照为准），之后的 TAG_CHANGE
-/// 照常更新；缺口期间两侧都照出，连疲劳的危险色口径也不变。
+/// 照常更新；缺口期间两侧都照出，连疲劳的危险色口径也不变。英雄技能次数的自动显示要本侧有相关卡，这里用「总是」
+/// 看数值（对手侧 0 也出）。
 #[test]
 fn player_tag_badges_survive_the_gap_and_keep_updating() {
     let mut t = tracker();
@@ -479,7 +487,10 @@ fn player_tag_badges_survive_the_gap_and_keep_updating() {
         badge(&t, C::MaxResources, CounterVis::Auto),
         (some("5"), None)
     );
-    assert_eq!(badge(&t, C::HeroPower, CounterVis::Auto), (some("1"), None));
+    assert_eq!(
+        badge(&t, C::HeroPower, CounterVis::Always),
+        (some("1"), some("0"))
+    );
     assert_eq!(
         badge(&t, C::Fatigue, CounterVis::Auto),
         (None, some("3")),
@@ -498,7 +509,10 @@ fn player_tag_badges_survive_the_gap_and_keep_updating() {
         (some("6"), None),
         "快照里的玩家标签带回新值"
     );
-    assert_eq!(badge(&t, C::HeroPower, CounterVis::Auto), (some("2"), None));
+    assert_eq!(
+        badge(&t, C::HeroPower, CounterVis::Always),
+        (some("2"), some("0"))
+    );
     assert_eq!(badge(&t, C::Fatigue, CounterVis::Auto), (None, some("3")));
 
     log(&mut t, &mut p, "@3 FATIGUE=3\n@2 MAXRESOURCES=7");

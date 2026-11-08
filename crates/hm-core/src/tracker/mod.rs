@@ -849,7 +849,7 @@ impl Tracker {
 
     fn rebuild_card_lookups(&mut self) {
         self.deck.invalidate_lookup();
-        self.cs.opp_deck.invalidate_lookup();
+        self.cs.history.opp_deck.invalidate_lookup();
         self.reconcile_unresolved_draws();
     }
 
@@ -1016,7 +1016,7 @@ impl Tracker {
         // 客户端内断线重连（L2）：同一局重打 CREATE_GAME + 全量实体快照。
         if reconnect == Some(true) && self.cs.game.in_game {
             self.cs.play_timeline.mark_history_gap();
-            self.cs.origin_history.mark_incomplete();
+            self.cs.history.origin_history.mark_incomplete();
             // 会话留在内存里，断线前的牌库顶 / 底 / 序号也原样在：同样是缺口前的推断，作废（H-157）
             self.forget_deck_order_after_gap();
             self.cs.game.during_mulligan = Some(false);
@@ -1066,7 +1066,7 @@ impl Tracker {
         self.reset_after_game();
         self.cs.game = empty_game(true);
         if !synthesized && !reconnect_after_leave {
-            self.cs.origin_history.begin_game();
+            self.cs.history.origin_history.begin_game();
         }
         let stable_session_key = stable_session_key(&self.log_session_key);
         self.cs.match_source_key = match (stable_session_key.as_deref(), log_time) {
@@ -1108,14 +1108,14 @@ impl Tracker {
                         entry.remaining = (*remaining).clamp(0, entry.initial);
                     }
                 }
-                self.cs.counts.my_deck = my_deck_count.max(0);
+                self.cs.counts.deck.mine = my_deck_count.max(0);
             }
         }
         if synthesized || reconnect_after_leave {
             // A restored oracle only proves observed history. It cannot rule
             // out casts during the disconnected interval.
             self.cs.play_timeline.mark_history_gap();
-            self.cs.origin_history.mark_incomplete();
+            self.cs.history.origin_history.mark_incomplete();
             // history 组把 `deck_positions` 与已知牌的位置原样带了回来：只是缺口前的证据，作废（H-157）
             self.forget_deck_order_after_gap();
             self.abandon_unsealed_plays();
@@ -1123,7 +1123,7 @@ impl Tracker {
         }
         // 真实 CREATE_GAME 与已消费 / 已过期的快照都在这里作废
         self.reconnect_snapshot = None;
-        self.cs.my_name = None;
+        self.cs.name.mine = None;
         self.match_recorded = false;
         self.game_start_wall = self.now_ms();
         if let Some(wall) = resumed_wall {
@@ -1147,12 +1147,14 @@ impl Tracker {
     /// 走到这里时 `reset_after_game` 刚把会话换新、`LocalPlayer` 还没到，两方 id 都还是 0，按 id 点名挑不到对手
     /// 的表；而陷害置顶 / 亡语置底这类显式标记只在已知牌表里、不进序号表，所以两张表都要抹。
     fn forget_deck_order_after_gap(&mut self) {
-        self.cs.deck_positions.clear();
+        self.cs.history.deck_positions.clear();
         for entry in self
             .cs
-            .my_deck_known
+            .history
+            .deck_known
+            .mine
             .values_mut()
-            .chain(self.cs.opp_deck_known.values_mut())
+            .chain(self.cs.history.deck_known.opp.values_mut())
         {
             entry.position = None;
         }
@@ -1204,7 +1206,7 @@ impl Tracker {
                 self.cs.local_heuristic_conflict = true;
             }
             if name.is_some() {
-                self.cs.my_name = name;
+                self.cs.name.mine = name;
             }
             return;
         }
@@ -1216,7 +1218,7 @@ impl Tracker {
         }
         self.cs.my_player_id = player_id;
         if name.is_some() {
-            self.cs.my_name = name;
+            self.cs.name.mine = name;
         }
         let buffered = std::mem::take(&mut self.cs.pending);
         // turn 也可能早于 localPlayer；必须重新走完整分派。
@@ -1266,9 +1268,9 @@ impl Tracker {
             if self.cs.turn_start_wall > 0 {
                 let dt = self.now_ms() - self.cs.turn_start_wall;
                 if was_my_turn {
-                    self.cs.my_think_ms += dt;
+                    self.cs.history.think_ms.mine += dt;
                 } else {
-                    self.cs.opp_think_ms += dt;
+                    self.cs.history.think_ms.opp += dt;
                 }
             }
             self.cs.turn_start_wall = self.now_ms();
@@ -1279,11 +1281,15 @@ impl Tracker {
             self.cs.opp_hero_damaged_on_my_turn = None;
         }
         if was_my_turn && (!self.cs.game.my_turn || extra_turn) {
-            self.fire_secret_trigger(rules_api::SecretTrigger::EndMyTurn, None, None);
+            self.fire_secret_trigger(crate::rules::secrets::SecretTrigger::EndMyTurn, None, None);
         }
         // 奥秘方（对手）的回合开始：正常交给对手，或对手的额外回合；我方额外回合时它没有开始
         if !self.cs.game.my_turn && (was_my_turn || extra_turn) {
-            self.fire_secret_trigger(rules_api::SecretTrigger::OwnerTurnStart, None, None);
+            self.fire_secret_trigger(
+                crate::rules::secrets::SecretTrigger::OwnerTurnStart,
+                None,
+                None,
+            );
         }
         // 回合切换清零「本回合出牌数」（END_MY_TURN 采样之后）
         if flipped || extra_turn {
@@ -1367,9 +1373,9 @@ impl Tracker {
         if !self.catchup && self.cs.turn_start_wall > 0 {
             let dt = self.now_ms() - self.cs.turn_start_wall;
             if self.cs.game.my_turn {
-                self.cs.my_think_ms += dt;
+                self.cs.history.think_ms.mine += dt;
             } else {
-                self.cs.opp_think_ms += dt;
+                self.cs.history.think_ms.opp += dt;
             }
             self.cs.turn_start_wall = 0;
         }
@@ -1381,14 +1387,14 @@ impl Tracker {
         if self.bg.bg_mode {
             self.with_bg_ctx(|ops, ctx| ops.note_bg_hp_curve(ctx));
         }
-        self.cs.my_cards_played_this_turn = 0;
-        self.cs.opp_cards_played_this_turn = 0;
+        self.cs.cards_played_this_turn.mine = 0;
+        self.cs.cards_played_this_turn.opp = 0;
         if my_name.is_some() {
-            self.cs.my_name = my_name.map(str::to_owned);
+            self.cs.name.mine = my_name.map(str::to_owned);
         }
         // 战棋 gameOver.oppName 只是大厅里 PlayerID 最大的玩家（L-21）
         if !self.bg.bg_mode && opp_name.is_some() {
-            self.cs.opp_name = opp_name.map(str::to_owned);
+            self.cs.name.opp = opp_name.map(str::to_owned);
         }
         // 排队卡组消费打点（乱斗守卫用）
         if let Some(consumed) = self.auto_candidate() {
@@ -1560,21 +1566,21 @@ impl Tracker {
             }
         }
         if has_coin {
-            self.cs.opening_coin_play = Some(CoinPlay::Coin);
+            self.cs.history.opening_coin_play = Some(CoinPlay::Coin);
             return;
         }
-        if self.cs.opening_coin_play.is_some() {
+        if self.cs.history.opening_coin_play.is_some() {
             return;
         }
         if known == 3 {
-            self.cs.opening_coin_play = Some(CoinPlay::Play);
+            self.cs.history.opening_coin_play = Some(CoinPlay::Play);
         }
     }
 
     /// 本地玩家名（TS `get localPlayerName`）。
     #[must_use]
     pub fn local_player_name(&self) -> Option<&str> {
-        self.cs.my_name.as_deref()
+        self.cs.name.mine.as_deref()
     }
 
     /// TS `setArenaDiscoverIds`。
@@ -1662,12 +1668,12 @@ impl Tracker {
         vm.my_class = self.class_of_player(self.cs.my_player_id);
         vm.turn_started_at = (self.cs.game.in_game && self.cs.turn_start_wall > 0)
             .then_some(self.cs.turn_start_wall);
-        vm.my_think_sec = (self.cs.my_think_ms as f64 / 1000.0).floor();
-        vm.opp_think_sec = (self.cs.opp_think_ms as f64 / 1000.0).floor();
-        vm.coin_play = self.cs.opening_coin_play;
+        vm.my_think_sec = (self.cs.history.think_ms.mine as f64 / 1000.0).floor();
+        vm.opp_think_sec = (self.cs.history.think_ms.opp as f64 / 1000.0).floor();
+        vm.coin_play = self.cs.history.opening_coin_play;
         vm.pending_overflow = self.cs.pending_overflowed.then_some(true);
         vm.local_unresolved = local_unresolved.then_some(true);
-        vm.play_timeline_truncated = self.cs.play_timeline_truncated.then_some(true);
+        vm.play_timeline_truncated = self.cs.history.play_timeline_truncated.then_some(true);
         // unsupported_mode 已在 cs.game 里，clone 时带过来
         vm.match_started_at = self.match_started_at();
         // 英雄血甲 / 法力 / 关键词 / 攻击 / 法强只在构筑局填：`cs.game` 自己从不写这些字段，战棋局保持缺省
@@ -1781,7 +1787,7 @@ impl Tracker {
                     let card = self.cards.get_by_alias(&c.card_id);
                     let in_arena_pool = arena_gate && self.arena_discover_has(&c.card_id);
                     DiscoverCardVM {
-                        entity_id: Some(c.entity_id),
+                        entity_id: c.entity_id,
                         assemble_half: self.assemble_choice_half(c.entity_id),
                         assemble: self.assemble_choice_text(c.entity_id, &c.card_id),
                         card_id: c.card_id.clone(),

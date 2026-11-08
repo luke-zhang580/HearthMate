@@ -26,11 +26,16 @@
 //! 失败策略同其它规则表：文件缺失 / schema 不符 → 空表并留痕；条目结构非法（未知 `kind`、
 //! `merge` 缺 `copies` 或份数越界、`dbfId` 非正）→ 丢弃该条并留痕，绝不按半条规则记账。
 
-use indexmap::{IndexMap, IndexSet};
+use indexmap::IndexMap;
+#[cfg(any(test, feature = "test-support"))]
+use indexmap::IndexSet;
 use serde::{Deserialize, Serialize};
 use serde_json::Value;
 
 use super::data::RuleLoader;
+#[cfg(any(test, feature = "test-support"))]
+use super::data::TableSource;
+#[cfg(any(test, feature = "test-support"))]
 use super::meta::{rule_table, RuleExpect, RuleMetaError, RuleTable};
 use crate::card_id::strip_set_prefix;
 
@@ -124,9 +129,11 @@ pub struct DeckModelTables {
     creator_display_parents: IndexMap<String, String>,
     /// Display exclusions are independent of whether the creator proves live generation.
     creator_pool_exclusions: IndexMap<String, String>,
-    src: String,
-    /// 文件没装上时为 `None`：表不登记。
-    verified: Option<String>,
+    /// 文件装上了（缺失 / 损坏时为 `false`：例外名单不可信，见 [`DeckModelTables::is_unreliable_creator`]）。
+    loaded: bool,
+    /// 登记头；文件没装上时为 `None`：表不登记。
+    #[cfg(any(test, feature = "test-support"))]
+    source: Option<TableSource>,
 }
 
 impl DeckModelTables {
@@ -198,7 +205,9 @@ impl DeckModelTables {
             .and_then(|v| v.get("creatorPoolExclusions"))
             .map(|v| normalize(loader.string_record_noted(FILE, "creatorPoolExclusions", Some(v))))
             .unwrap_or_default();
-        let (src, verified) = super::data::src_and_verified(raw);
+        if let Some(doc) = raw {
+            loader.verified_noted(FILE, None, Some(doc));
+        }
         Self {
             sideboards,
             sideboards_by_dbf,
@@ -208,8 +217,9 @@ impl DeckModelTables {
             unreliable_creators,
             creator_display_parents,
             creator_pool_exclusions,
-            src: src.unwrap_or_default(),
-            verified: raw.map(|_| verified.unwrap_or_default()),
+            loaded: raw.is_some(),
+            #[cfg(any(test, feature = "test-support"))]
+            source: raw.map(|doc| TableSource::of(doc, Some(doc))),
         }
     }
 
@@ -288,11 +298,11 @@ impl DeckModelTables {
             .contains_key(strip_set_prefix(creator_card_id))
     }
 
-    /// CREATOR 指向这张卡不能证明「本局生成」（来源账本不把它当可信创建者）。表没装上（缺失 / 损坏，`verified`
-    /// 为 `None`）时一律回 `true`：例外名单不知道就不把任何创建者当可信（复审 H-166，与其它表「不知道就不出」同向）。
+    /// CREATOR 指向这张卡不能证明「本局生成」（来源账本不把它当可信创建者）。表没装上（缺失 / 损坏）时一律回
+    /// `true`：例外名单不知道就不把任何创建者当可信（与其它表「不知道就不出」同向）。
     #[must_use]
     pub fn is_unreliable_creator(&self, card_id: &str) -> bool {
-        self.verified.is_none()
+        !self.loaded
             || self
                 .unreliable_creators
                 .contains_key(strip_set_prefix(card_id))
@@ -301,7 +311,7 @@ impl DeckModelTables {
     /// This creator has no reliable hover pool; it may still prove live generation.
     #[must_use]
     pub fn creator_pool_excluded(&self, card_id: &str) -> bool {
-        self.verified.is_none()
+        !self.loaded
             || self
                 .creator_pool_exclusions
                 .contains_key(strip_set_prefix(card_id))
@@ -324,61 +334,58 @@ impl DeckModelTables {
     }
 
     /// 规则表登记：各段各一张表，卡牌 id 的存在性与类型由规则表校验逐表核对。
-    pub(super) fn rule_tables(&self, game_build: &str) -> Vec<Result<RuleTable, RuleMetaError>> {
-        let Some(verified) = self.verified.as_deref() else {
+    #[cfg(any(test, feature = "test-support"))]
+    pub(super) fn rule_tables(&self) -> Vec<Result<RuleTable, RuleMetaError>> {
+        let Some(source) = &self.source else {
             return Vec::new();
         };
         vec![
             rule_table(
                 "DECK_MODEL_SIDEBOARD_OWNERS",
-                &self.src,
-                verified,
+                &source.src,
+                &source.verified,
                 self.sideboards.keys().cloned(),
                 Some(RuleExpect::types(&["MINION"])),
-                None,
-                game_build,
+                &source.game_build,
             ),
             rule_table(
                 "DECK_MODEL_TAINT_ON_PLAY",
-                &self.src,
-                verified,
+                &source.src,
+                &source.verified,
                 self.taint_on_play.keys().cloned(),
                 Some(RuleExpect::types(&[
                     "MINION", "SPELL", "WEAPON", "HERO", "LOCATION",
                 ])),
-                None,
-                game_build,
+                &source.game_build,
             ),
             rule_table(
                 "DECK_MODEL_CONSUMED_AT_START",
-                &self.src,
-                verified,
+                &source.src,
+                &source.verified,
                 self.consumed_at_start.keys().cloned(),
                 Some(RuleExpect::types(&[
                     "MINION", "SPELL", "WEAPON", "HERO", "LOCATION",
                 ])),
-                None,
-                game_build,
+                &source.game_build,
             ),
             // TD-E-109：卡文说牌库里有复制自对手的牌
             rule_table(
                 "DECK_MODEL_SETUP_DECK_COPY_CREATORS",
-                &self.src,
-                verified,
+                &source.src,
+                &source.verified,
                 self.setup_deck_copy_creators.keys().cloned(),
                 Some(RuleExpect {
                     text_pattern: Some("(?i)copied from your enemy".to_owned()),
                     ..RuleExpect::types(&["MINION"])
                 }),
-                None,
-                game_build,
+                &source.game_build,
             ),
             // TD-E-109：视界术（法术）、威兹班本体 / 英雄、规划狂人、进化融合怪——没有共同卡文，只锁类型
             // 找牌类另有武器（巨熊之槌）与附魔（灭世 / 异教地图玩家附加效果）
             rule_table(
                 "DECK_MODEL_UNRELIABLE_CREATORS",
-                &self.src,
-                verified,
+                &source.src,
+                &source.verified,
                 self.unreliable_creators.keys().cloned(),
                 Some(RuleExpect::types(&[
                     "MINION",
@@ -389,23 +396,21 @@ impl DeckModelTables {
                     "HERO_POWER",
                     "LOCATION",
                 ])),
-                None,
-                game_build,
+                &source.game_build,
             ),
             rule_table(
                 "DECK_MODEL_CREATOR_POOL_EXCLUSIONS",
-                &self.src,
-                verified,
+                &source.src,
+                &source.verified,
                 self.creator_pool_exclusions.keys().cloned(),
                 Some(RuleExpect::types(&["MINION", "SPELL", "ENCHANTMENT"])),
-                None,
-                game_build,
+                &source.game_build,
             ),
             // 附魔 / 衍生与它们的显示父卡都登记：拼错任一边都会静默失效（父卡查不到就只剩原 id）
             rule_table(
                 "DECK_MODEL_CREATOR_DISPLAY_PARENTS",
-                &self.src,
-                verified,
+                &source.src,
+                &source.verified,
                 self.creator_display_parents
                     .iter()
                     .flat_map(|(child, parent)| [child.clone(), parent.clone()])
@@ -418,8 +423,7 @@ impl DeckModelTables {
                     "ENCHANTMENT",
                     "HERO_POWER",
                 ])),
-                None,
-                game_build,
+                &source.game_build,
             ),
         ]
     }
@@ -577,7 +581,7 @@ mod tests {
         assert_eq!(t.unreliable_creators().len(), 2);
         assert_eq!(issues.len(), 2, "{issues:?}");
         let names: Vec<String> = t
-            .rule_tables("256589")
+            .rule_tables()
             .into_iter()
             .map(|r| r.expect("登记合法").name)
             .collect();
@@ -653,7 +657,7 @@ mod tests {
             "{issues:?}"
         );
         let table = t
-            .rule_tables("256589")
+            .rule_tables()
             .into_iter()
             .map(|r| r.expect("登记合法"))
             .find(|r| r.name == "DECK_MODEL_CREATOR_DISPLAY_PARENTS")
@@ -703,6 +707,7 @@ mod tests {
     fn malformed_entries_are_dropped_with_issues() {
         let (t, issues) = load_with_issues(&json!({
             "schema": super::SCHEMA,
+            "verified": "2026-11-08",
             "sideboards": {
                 "A": { "kind": "merge" },
                 "B": { "kind": "merge", "copies": 0 },

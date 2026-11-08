@@ -14,355 +14,259 @@ use hm_contract::types::{
 use serde_json::{Error, Value};
 
 use crate::app::MainMatchSummary;
-use crate::value_de::{invalid_type, seq_with, Fields};
+use crate::value_de::{invalid_type, seq_with, struct_readers};
 
 use super::archetypes::bucket;
 use super::enums;
 
-pub(crate) fn match_summary(v: &Value) -> Result<MainMatchSummary, Error> {
-    let f = Fields::of(v, "MatchSummary")?;
-    let out = MainMatchSummary {
-        w: f.req("w")?,
-        l: f.req("l")?,
-        tied: f.req("tied")?,
-        total: f.req("total")?,
-        facets: f.req_with("facets", facets)?,
-        first_ts: f.opt("firstTs")?,
-        last_ts: f.opt("lastTs")?,
-        streak: f.opt_with("streak", streak)?,
-        scope: f.req_with("scope", enums::match_summary_scope)?,
-        mulligan: f.opt_with("mulligan", mulligan)?,
-        share_card: f.opt_with("shareCard", share_card)?,
-        rank_series: f.opt_with("rankSeries", rank_series)?,
-        bg_rating_series: f.opt_with("bgRatingSeries", rating_series)?,
-        month_trend: f.opt_with("monthTrend", month_trend)?,
-        filter_options: f.opt_with("filterOptions", facets)?,
-        bg_only_metrics: f.opt_with("bgOnlyMetrics", bg_only_metrics)?,
-        bar_rows: f.opt_with("barRows", bar_rows)?,
-        bg_stats: f.opt_with("bgStats", bg_stats)?,
-    };
-    Ok(out)
-}
+crate::slim_schema::slim_schema!(MainMatchSummary, reader [pub(crate) fn match_summary -> MainMatchSummary as "MatchSummary"]);
 
-/// 今日会话与战绩摘要共用连胜读取器；单人 / Duo 的样本、名次墙和分差保持独立。
-pub(super) fn session_recap(v: &Value) -> Result<SessionRecapVM, Error> {
-    let f = Fields::of(v, "SessionRecapVM")?;
-    Ok(SessionRecapVM {
-        wins: f.req("wins")?,
-        losses: f.req("losses")?,
-        tied: f.req("tied")?,
-        streak: f.opt_with("streak", streak)?,
-        bg_games: f.req("bgGames")?,
-        bg_avg_place: f.opt("bgAvgPlace")?,
-        bg_places: f.opt("bgPlaces")?,
-        bg_top1: f.opt("bgTop1")?,
-        bg_top4: f.opt("bgTop4")?,
-        bg_rating_delta: f.opt("bgRatingDelta")?,
-        bg_duo_games: f.opt("bgDuoGames")?,
-        bg_duo_avg_place: f.opt("bgDuoAvgPlace")?,
-        bg_duo_top1: f.opt("bgDuoTop1")?,
-        bg_duo_top2: f.opt("bgDuoTop2")?,
-        bg_duo_rating_delta: f.opt("bgDuoRatingDelta")?,
-        bg_duo_places: f.opt("bgDuoPlaces")?,
-    })
-}
+struct_readers! {
 
-fn streak(v: &Value) -> Result<StreakVM, Error> {
-    let f = Fields::of(v, "StreakVM")?;
-    Ok(StreakVM {
-        result: f.req_with("result", enums::streak_result)?,
-        count: f.req("count")?,
-    })
+    /// 今日会话与战绩摘要共用连胜读取器；单人 / Duo 的样本、名次墙和分差保持独立。
+    pub(super) fn session_recap -> SessionRecapVM {
+        req wins,
+        req losses,
+        req tied,
+        opt streak: streak,
+        req bg_games,
+        opt bg_avg_place,
+        opt bg_places,
+        opt bg_top1,
+        opt bg_top4,
+        opt bg_rating_delta,
+        opt bg_duo_games,
+        opt bg_duo_avg_place,
+        opt bg_duo_top1,
+        opt bg_duo_top2,
+        opt bg_duo_rating_delta,
+        opt bg_duo_places,
+    }
+
+    fn streak -> StreakVM {
+        req result: enums::streak_result,
+        req count,
+    }
 }
 
 pub(super) fn wl_rows(v: &Value) -> Result<Vec<WlBarRowVM>, Error> {
     seq_with(v, wl_row)
 }
 
-fn facets(v: &Value) -> Result<MatchSummaryFacets, Error> {
-    let f = Fields::of(v, "MatchSummaryFacets")?;
-    Ok(MatchSummaryFacets {
-        game_types: f.req("gameTypes")?,
-        my_classes: f.req("myClasses")?,
-        format_types: f.req("formatTypes")?,
-        months: f.req("months")?,
-        opp_classes: f.req("oppClasses")?,
-    })
-}
+struct_readers! {
+    fn facets -> MatchSummaryFacets {
+        req game_types,
+        req my_classes,
+        req format_types,
+        req months,
+        req opp_classes,
+    }
 
-fn wl_row(v: &Value) -> Result<WlBarRowVM, Error> {
-    let f = Fields::of(v, "WlBarRowVM")?;
-    Ok(WlBarRowVM {
-        key: f.req("key")?,
-        w: f.req("w")?,
-        l: f.req("l")?,
-        tied: f.req("tied")?,
-        total: f.req("total")?,
-        rate: f.req("rate")?,
-        rate_tone: f.req_with("rateTone", enums::wr_tone)?,
-    })
-}
+    fn wl_row -> WlBarRowVM {
+        req key,
+        req w,
+        req l,
+        req tied,
+        req total,
+        req rate,
+        req rate_tone: enums::wr_tone,
+    }
 
-fn bg_head(v: &Value) -> Result<BgPlaceHeadlineVM, Error> {
-    let f = Fields::of(v, "BgPlaceHeadlineVM")?;
-    Ok(BgPlaceHeadlineVM {
-        avg: f.req("avg")?,
-        rate: f.req("rate")?,
-        n: f.req("n")?,
-        duo: f.req("duo")?,
-        avg_tone: f.req_with("avgTone", enums::place_tone)?,
-    })
-}
+    fn bg_head -> BgPlaceHeadlineVM {
+        req avg,
+        req rate,
+        req n,
+        req duo,
+        req avg_tone: enums::place_tone,
+    }
 
-fn share_bg_hero(v: &Value) -> Result<MatchShareBgHeroVM, Error> {
-    let f = Fields::of(v, "MatchShareBgHeroVM")?;
-    Ok(MatchShareBgHeroVM {
-        name: f.req("name")?,
-        games: f.req("games")?,
-        avg: f.req("avg")?,
-        rate: f.req("rate")?,
-        good: f.req("good")?,
-    })
-}
+    fn share_bg_hero -> MatchShareBgHeroVM {
+        req name,
+        req games,
+        req avg,
+        req rate,
+        req good,
+    }
 
-fn share_card(v: &Value) -> Result<MatchShareCardVM, Error> {
-    let f = Fields::of(v, "MatchShareCardVM")?;
-    Ok(MatchShareCardVM {
-        rate: f.req("rate")?,
-        bg_games: f.req("bgGames")?,
-        bg_only: f.req("bgOnly")?,
-        bg_head: f.opt_with("bgHead", bg_head)?,
-        classes: f.req_with("classes", wl_rows)?,
-        months: f.req_with("months", wl_rows)?,
-        bg_heroes: f.req_with("bgHeroes", |v| seq_with(v, share_bg_hero))?,
-        bg_places: f.req("bgPlaces")?,
-        bg_win_cut: f.req("bgWinCut")?,
-        rate_tone: f.req_with("rateTone", enums::wr_tone)?,
-    })
-}
+    fn share_card -> MatchShareCardVM {
+        req rate,
+        req bg_games,
+        req bg_only,
+        opt bg_head: bg_head,
+        req classes: wl_rows,
+        req months: wl_rows,
+        req bg_heroes: |v| seq_with(v, share_bg_hero),
+        req bg_places,
+        req bg_win_cut,
+        req rate_tone: enums::wr_tone,
+    }
 
-fn rank_label(v: &Value) -> Result<RankLabelVM, Error> {
-    let f = Fields::of(v, "RankLabelVM")?;
-    Ok(RankLabelVM {
-        legend: f.opt("legend")?,
-        tier: f.opt_with("tier", enums::rank_tier)?,
-        n: f.opt("n")?,
-    })
-}
+    fn rank_label -> RankLabelVM {
+        opt legend,
+        opt tier: enums::rank_tier,
+        opt n,
+    }
 
-fn rank_point(v: &Value) -> Result<MatchRankPointVM, Error> {
-    let f = Fields::of(v, "MatchRankPointVM")?;
-    Ok(MatchRankPointVM {
-        ts: f.req("ts")?,
-        score: f.req("score")?,
-        label: f.opt_with("label", rank_label)?,
-    })
-}
+    fn rank_point -> MatchRankPointVM {
+        req ts,
+        req score,
+        opt label: rank_label,
+    }
 
-fn rank_series(v: &Value) -> Result<MatchRankSeriesVM, Error> {
-    let f = Fields::of(v, "MatchRankSeriesVM")?;
-    Ok(MatchRankSeriesVM {
-        format: f.req("format")?,
-        latest_format: f.req("latestFormat")?,
-        other_formats: f.req("otherFormats")?,
-        omitted: f.req("omitted")?,
-        points: f.req_with("points", |v| seq_with(v, rank_point))?,
-        last: f.opt_with("last", rank_label)?,
-    })
-}
+    fn rank_series -> MatchRankSeriesVM {
+        req format,
+        req latest_format,
+        req other_formats,
+        req omitted,
+        req points: |v| seq_with(v, rank_point),
+        opt last: rank_label,
+    }
 
-fn rating_point(v: &Value) -> Result<MatchRatingPointVM, Error> {
-    let f = Fields::of(v, "MatchRatingPointVM")?;
-    Ok(MatchRatingPointVM {
-        ts: f.req("ts")?,
-        rating: f.req("rating")?,
-    })
-}
+    fn rating_point -> MatchRatingPointVM {
+        req ts,
+        req rating,
+    }
 
-fn rating_stats(v: &Value) -> Result<MatchRatingStatsVM, Error> {
-    let f = Fields::of(v, "MatchRatingStatsVM")?;
-    Ok(MatchRatingStatsVM {
-        first: f.req("first")?,
-        last: f.req("last")?,
-        delta: f.req("delta")?,
-        min: f.req("min")?,
-        max: f.req("max")?,
-    })
-}
+    fn rating_stats -> MatchRatingStatsVM {
+        req first,
+        req last,
+        req delta,
+        req min,
+        req max,
+    }
 
-fn rating_curve(v: &Value) -> Result<MatchRatingCurveVM, Error> {
-    let f = Fields::of(v, "MatchRatingCurveVM")?;
-    Ok(MatchRatingCurveVM {
-        omitted: f.req("omitted")?,
-        points: f.req_with("points", |v| seq_with(v, rating_point))?,
-        stats: f.opt_with("stats", rating_stats)?,
-    })
-}
+    fn rating_curve -> MatchRatingCurveVM {
+        req omitted,
+        req points: |v| seq_with(v, rating_point),
+        opt stats: rating_stats,
+    }
 
-fn rating_series(v: &Value) -> Result<MatchBgRatingSeriesVM, Error> {
-    let f = Fields::of(v, "MatchBgRatingSeriesVM")?;
-    Ok(MatchBgRatingSeriesVM {
-        solo: f.req_with("solo", rating_curve)?,
-        duo: f.req_with("duo", rating_curve)?,
-    })
-}
+    fn rating_series -> MatchBgRatingSeriesVM {
+        req solo: rating_curve,
+        req duo: rating_curve,
+    }
 
-fn trend_tick(v: &Value) -> Result<TrendTickVM, Error> {
-    let f = Fields::of(v, "TrendTickVM")?;
-    Ok(TrendTickVM {
-        frac: f.req("frac")?,
-        value: f.req("value")?,
-    })
-}
+    fn trend_tick -> TrendTickVM {
+        req frac,
+        req value,
+    }
 
-fn month_bar(v: &Value) -> Result<MatchMonthBarVM, Error> {
-    let f = Fields::of(v, "MatchMonthBarVM")?;
-    Ok(MatchMonthBarVM {
-        ym: f.req("ym")?,
-        w: f.req("w")?,
-        l: f.req("l")?,
-        tied: f.req("tied")?,
-        total: f.req("total")?,
-        rate: f.req("rate")?,
-        height_pct: f.req("heightPct")?,
-        year_mark: f.req("yearMark")?,
-    })
-}
+    fn month_bar -> MatchMonthBarVM {
+        req ym,
+        req w,
+        req l,
+        req tied,
+        req total,
+        req rate,
+        req height_pct,
+        req year_mark,
+    }
 
-fn month_trend(v: &Value) -> Result<MatchMonthTrendVM, Error> {
-    let f = Fields::of(v, "MatchMonthTrendVM")?;
-    Ok(MatchMonthTrendVM {
-        max: f.req("max")?,
-        ticks: f.req_with("ticks", |v| seq_with(v, trend_tick))?,
-        bars: f.req_with("bars", |v| seq_with(v, month_bar))?,
-    })
-}
+    fn month_trend -> MatchMonthTrendVM {
+        req max,
+        req ticks: |v| seq_with(v, trend_tick),
+        req bars: |v| seq_with(v, month_bar),
+    }
 
-fn bg_only_metrics(v: &Value) -> Result<MatchBgOnlyMetricsVM, Error> {
-    let f = Fields::of(v, "MatchBgOnlyMetricsVM")?;
-    Ok(MatchBgOnlyMetricsVM {
-        duo: f.req("duo")?,
-        games: f.req("games")?,
-        duo_extra: f.req("duoExtra")?,
-        place_n: f.req("placeN")?,
-        avg: f.opt("avg")?,
-        rate: f.opt("rate")?,
-        best: f.opt("best")?,
-        avg_tone: f.opt_with("avgTone", enums::place_tone)?,
-    })
-}
+    fn bg_only_metrics -> MatchBgOnlyMetricsVM {
+        req duo,
+        req games,
+        req duo_extra,
+        req place_n,
+        opt avg,
+        opt rate,
+        opt best,
+        opt avg_tone: enums::place_tone,
+    }
 
-fn mulligan_card(v: &Value) -> Result<MulliganCardStat, Error> {
-    let f = Fields::of(v, "MulliganCardStat")?;
-    Ok(MulliganCardStat {
-        card_id: f.req("cardId")?,
-        name: f.req("name")?,
-        offered: f.req("offered")?,
-        kept: f.req("kept")?,
-        kept_wins: f.req("keptWins")?,
-        kept_decided: f.req("keptDecided")?,
-        replaced_wins: f.req("replacedWins")?,
-        replaced_decided: f.req("replacedDecided")?,
-        advice_n: f.req("adviceN")?,
-        advice_agree: f.req("adviceAgree")?,
-        reliable: f.req("reliable")?,
-        keep_rate: f.opt("keepRate")?,
-        kept_wr: f.opt("keptWr")?,
-        replaced_wr: f.opt("replacedWr")?,
-        advice_rate: f.opt("adviceRate")?,
-    })
-}
+    fn mulligan_card -> MulliganCardStat {
+        req card_id,
+        req name,
+        req offered,
+        req kept,
+        req kept_wins,
+        req kept_decided,
+        req replaced_wins,
+        req replaced_decided,
+        req advice_n,
+        req advice_agree,
+        req reliable,
+        opt keep_rate,
+        opt kept_wr,
+        opt replaced_wr,
+        opt advice_rate,
+    }
 
-fn mulligan_group(v: &Value) -> Result<MulliganGroupStat, Error> {
-    let f = Fields::of(v, "MulliganGroupStat")?;
-    Ok(MulliganGroupStat {
-        deck_key: f.req("deckKey")?,
-        deck_name: f.opt("deckName")?,
-        my_class: f.opt("myClass")?,
-        opp_class: f.opt("oppClass")?,
-        games: f.req("games")?,
-        wins: f.req("wins")?,
-        decided: f.req("decided")?,
-        advice_n: f.req("adviceN")?,
-        advice_agree: f.req("adviceAgree")?,
-        reliable: f.req("reliable")?,
-        cards: f.req_with("cards", |v| seq_with(v, mulligan_card))?,
-        win_rate: f.opt("winRate")?,
-        advice_rate: f.opt("adviceRate")?,
-    })
-}
+    fn mulligan_group -> MulliganGroupStat {
+        req deck_key,
+        opt deck_name,
+        opt my_class,
+        opt opp_class,
+        req games,
+        req wins,
+        req decided,
+        req advice_n,
+        req advice_agree,
+        req reliable,
+        req cards: |v| seq_with(v, mulligan_card),
+        opt win_rate,
+        opt advice_rate,
+    }
 
-fn mulligan(v: &Value) -> Result<MulliganSummary, Error> {
-    let f = Fields::of(v, "MulliganSummary")?;
-    Ok(MulliganSummary {
-        games: f.req("games")?,
-        min_sample: f.req("minSample")?,
-        groups: f.req_with("groups", |v| seq_with(v, mulligan_group))?,
-    })
-}
+    fn mulligan -> MulliganSummary {
+        req games,
+        req min_sample,
+        req groups: |v| seq_with(v, mulligan_group),
+    }
 
-fn bar_rows(v: &Value) -> Result<MatchBarRowsVM, Error> {
-    let f = Fields::of(v, "MatchBarRowsVM")?;
-    Ok(MatchBarRowsVM {
-        by_class: f.req_with("byClass", wl_rows)?,
-        vs_class: f.req_with("vsClass", wl_rows)?,
-        by_coin: f.req_with("byCoin", wl_rows)?,
-        by_duration: f.req_with("byDuration", wl_rows)?,
-    })
-}
+    fn bar_rows -> MatchBarRowsVM {
+        req by_class: wl_rows,
+        req vs_class: wl_rows,
+        req by_coin: wl_rows,
+        req by_duration: wl_rows,
+    }
 
-fn bg_hero_row(v: &Value) -> Result<MatchBgHeroRowVM, Error> {
-    let f = Fields::of(v, "MatchBgHeroRowVM")?;
-    Ok(MatchBgHeroRowVM {
-        card_id: f.req("cardId")?,
-        name: f.req("name")?,
-        games: f.req("games")?,
-        avg: f.opt("avg")?,
-        top_rate: f.opt("topRate")?,
-        top1_rate: f.opt("top1Rate")?,
-    })
-}
+    fn bg_hero_row -> MatchBgHeroRowVM {
+        req card_id,
+        req name,
+        req games,
+        opt avg,
+        opt top_rate,
+        opt top1_rate,
+    }
 
-fn bg_bucket(v: &Value) -> Result<MatchBgBucketStatsVM, Error> {
-    let f = Fields::of(v, "MatchBgBucketStatsVM")?;
-    Ok(MatchBgBucketStatsVM {
-        games: f.req("games")?,
-        place_n: f.req("placeN")?,
-        avg: f.opt("avg")?,
-        top_rate: f.opt("topRate")?,
-        top1_rate: f.opt("top1Rate")?,
-        wall: f.req("wall")?,
-        heroes: f.req_with("heroes", |v| seq_with(v, bg_hero_row))?,
-    })
-}
+    fn bg_bucket -> MatchBgBucketStatsVM {
+        req games,
+        req place_n,
+        opt avg,
+        opt top_rate,
+        opt top1_rate,
+        req wall,
+        req heroes: |v| seq_with(v, bg_hero_row),
+    }
 
-fn bg_stats(v: &Value) -> Result<MatchBgStatsVM, Error> {
-    let f = Fields::of(v, "MatchBgStatsVM")?;
-    Ok(MatchBgStatsVM {
-        solo: f.opt_with("solo", bg_bucket)?,
-        duo: f.opt_with("duo", bg_bucket)?,
-    })
-}
+    fn bg_stats -> MatchBgStatsVM {
+        opt solo: bg_bucket,
+        opt duo: bg_bucket,
+    }
 
-pub(crate) fn archive_summary(v: &Value) -> Result<ArchiveSummaryReply, Error> {
-    let f = Fields::of(v, "ArchiveSummaryReply")?;
-    Ok(ArchiveSummaryReply {
-        total: f.req("total")?,
-        months: f.req_with("months", |v| match v {
+    pub(crate) fn archive_summary -> ArchiveSummaryReply {
+        req total,
+        req months: |v| match v {
             Value::Object(map) => map
                 .iter()
                 .map(|(key, value)| bucket(value).map(|b| (key.clone(), b)))
                 .collect(),
             other => Err(invalid_type(other, &"a map")),
-        })?,
-        non_bg_total: f.req("nonBgTotal")?,
-        bg_total: f.req("bgTotal")?,
-        first_month: f.opt("firstMonth")?,
-        last_month: f.opt("lastMonth")?,
-        rate: f.opt("rate")?,
-        non_bg_wl: f.opt_with("nonBgWl", bucket)?,
-        month_rows: f.opt_with("monthRows", wl_rows)?,
-    })
+        },
+        req non_bg_total,
+        req bg_total,
+        opt first_month,
+        opt last_month,
+        opt rate,
+        opt non_bg_wl: bucket,
+        opt month_rows: wl_rows,
+    }
 }
 
 #[cfg(test)]

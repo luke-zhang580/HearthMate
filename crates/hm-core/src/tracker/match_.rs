@@ -193,12 +193,12 @@ impl Tracker {
             scenario_id: self.cs.meta.scenario_id,
             my_class: self.class_of_player(self.cs.my_player_id),
             opp_class: self.class_of_player(self.resolve_opp_pid(None)),
-            my_name: self.cs.my_name.clone(),
+            my_name: self.cs.name.mine.clone(),
             // 战棋大厅 8 人无「对手」概念（L-21）
             opp_name: if self.bg.bg_mode {
                 None
             } else {
-                self.cs.opp_name.clone()
+                self.cs.name.opp.clone()
             },
             result: result.to_string(),
             turns,
@@ -216,10 +216,10 @@ impl Tracker {
                     0
                 }
             }),
-            my_played: Some(self.played_list(&self.cs.my_played)),
-            opp_played: Some(self.played_list(&self.cs.opp_played)),
+            my_played: Some(self.played_list(&self.cs.played.mine)),
+            opp_played: Some(self.played_list(&self.cs.played.opp)),
             timeline: (!self.bg.bg_mode).then(|| self.cs.play_timeline.to_vec()),
-            coin_play: self.cs.opening_coin_play,
+            coin_play: self.cs.history.opening_coin_play,
             // WP-4B（F1-02）：调度记录；战棋 / 没见到起手时缺省
             mulligan: self.mulligan_record(),
             ..MatchRecord::default()
@@ -244,7 +244,7 @@ impl Tracker {
             )
         {
             if let Some(db) = self.archetypes.as_ref() {
-                let played: Vec<String> = self.cs.opp_played.keys().cloned().collect();
+                let played: Vec<String> = self.cs.played.opp.keys().cloned().collect();
                 rec.opp_archetype = db.classify_for_record(rec.opp_class.as_deref(), &played);
             }
         }
@@ -513,7 +513,7 @@ mod archetype_record_tests {
         t.cs.meta.game_type = Some(game_type.into());
         t.cs.meta.format_type = Some("FT_STANDARD".into());
         for id in played {
-            t.cs.opp_played.insert((*id).to_string(), 1);
+            t.cs.played.opp.insert((*id).to_string(), 1);
         }
         (t, calls)
     }
@@ -589,8 +589,8 @@ mod archetype_record_tests {
     fn without_archetype_db_the_field_is_absent() {
         let mut t = Tracker::new(Box::new(MapCardsDb::default()));
         t.cs.meta.game_type = Some("GT_RANKED".into());
-        t.cs.opp_played.insert("A".into(), 1);
-        t.cs.opp_played.insert("B".into(), 1);
+        t.cs.played.opp.insert("A".into(), 1);
+        t.cs.played.opp.insert("B".into(), 1);
         assert_eq!(
             t.build_match_record("WON", 9, Some(1), Some(60))
                 .opp_archetype,

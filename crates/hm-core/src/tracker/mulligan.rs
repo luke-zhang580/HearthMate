@@ -246,7 +246,7 @@ impl Tracker {
             initial: hands.initial.iter().map(card).collect(),
             replaced: hands.replaced.iter().map(card).collect(),
             final_hand: hands.final_hand.iter().map(card).collect(),
-            coin: hands.coin || self.cs.opening_coin_play == Some(CoinPlay::Coin),
+            coin: hands.coin || self.cs.history.opening_coin_play == Some(CoinPlay::Coin),
         })
     }
 }

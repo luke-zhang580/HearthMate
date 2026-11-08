@@ -365,7 +365,7 @@ fn sands_of_time_created_cards_need_shattered_for_candidates() {
     let possible = |entity: i64| -> Option<Vec<String>> {
         let rec = hand
             .iter()
-            .find(|c| c.entity_id == Some(entity))
+            .find(|c| c.entity_id == entity)
             .unwrap_or_else(|| panic!("对手手牌里应有实体 {entity}"));
         assert_eq!(
             rec.creator_card_id.as_deref(),

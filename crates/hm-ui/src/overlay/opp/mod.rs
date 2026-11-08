@@ -358,7 +358,7 @@ pub(super) fn anchor_pool<'a>(
             let id = id.parse::<i64>().ok()?;
             o.hand
                 .iter()
-                .find(|c| c.entity_id == Some(id))?
+                .find(|c| c.entity_id == id)?
                 .possible_cards
                 .as_ref()
         }
@@ -536,12 +536,12 @@ mod tests {
         let opp = OppVM {
             hand: vec![
                 OppHandCardVM {
-                    entity_id: Some(41),
+                    entity_id: 41,
                     possible_cards: Some(possible(&["P1", "P2"])),
                     ..OppHandCardVM::default()
                 },
                 OppHandCardVM {
-                    entity_id: Some(42),
+                    entity_id: 42,
                     ..OppHandCardVM::default()
                 },
             ],

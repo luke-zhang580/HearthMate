@@ -262,7 +262,10 @@ fn real_logs_preserve_resource_type_and_all_tribe_facts() {
         if case == "real-bg-duo-206605" {
             // 第 17897 / 46700 行：两张酒馆法术，日志 CARDTYPE=SPELL，卡库为 BATTLEGROUND_SPELL。
             assert_eq!(counters.my_spells_played, 12);
-            assert_eq!(replay.tracker.cs.my_spell_schools.get("TAVERN"), Some(&2));
+            assert_eq!(
+                replay.tracker.cs.history.spell_schools.mine.get("TAVERN"),
+                Some(&2)
+            );
         }
     }
 }

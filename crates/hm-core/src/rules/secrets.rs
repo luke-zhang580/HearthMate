@@ -10,7 +10,7 @@
 //! | `SecretTriggerCtx` | [`SecretTriggerCtx`] |
 //! | `SecretConditionClause` / `SecretConditionRule` | [`SecretConditionClause`] / [`SecretConditionRule`] |
 //! | `SECRET_TRIGGERS` | [`SecretTables::triggers`] |
-//! | `SECRET_MANUAL_ONLY_IDS` | [`SecretTables::manual_only_ids`] |
+//! | `SECRET_MANUAL_ONLY_IDS` | `SecretTables::manual_only_ids`（测试访问器） |
 //! | `compileSecretCondition` | [`SecretTables::compile_secret_condition`] |
 //! | `normalizeSecretId` | [`SecretTables::normalize_secret_id`] |
 //! | `secretTriggerInfo` | [`SecretTables::secret_trigger_info`] |
@@ -42,6 +42,9 @@ use serde_json::Value;
 use crate::card_id::strip_set_prefix;
 
 use super::data::RuleLoader;
+#[cfg(any(test, feature = "test-support"))]
+use super::data::TableSource;
+#[cfg(any(test, feature = "test-support"))]
 use super::meta::{rule_table, RuleExpect, RuleTable};
 
 /// 由同一张变体表生成枚举（serde 名即表里的名字）、全集常量与 `as_str` / `from_name`，
@@ -200,6 +203,45 @@ pub struct SecretTriggerCtx {
     pub owner_hero_damaged_this_turn: Option<bool>,
 }
 
+impl SecretTriggerCtx {
+    /// tracker 采集时的叠加：TS 的 `{ ...secretCtx(), ...extra }`，`extra` 里**存在**的字段覆盖基底。
+    ///
+    /// TS 侧 `extra` 的构造点一律用 `...(x !== undefined ? { x } : {})`，
+    /// 所以「`extra` 里是 `undefined`」与「`extra` 里没这个键」同义 —— Rust 用
+    /// `Option::or` 表达即可（`extra` 为 `Some` 则覆盖）。
+    #[must_use]
+    pub fn overlay(self, extra: &SecretTriggerCtx) -> Self {
+        Self {
+            owner_minions_in_play: extra.owner_minions_in_play.or(self.owner_minions_in_play),
+            owner_board_occupancy: extra.owner_board_occupancy.or(self.owner_board_occupancy),
+            actor_minions_in_play: extra.actor_minions_in_play.or(self.actor_minions_in_play),
+            owner_hand_size: extra.owner_hand_size.or(self.owner_hand_size),
+            actor_cards_played_this_turn: extra
+                .actor_cards_played_this_turn
+                .or(self.actor_cards_played_this_turn),
+            actor_cards_drawn_this_turn: extra
+                .actor_cards_drawn_this_turn
+                .or(self.actor_cards_drawn_this_turn),
+            played_entered_hand_this_turn: extra
+                .played_entered_hand_this_turn
+                .or(self.played_entered_hand_this_turn),
+            target_has_divine_shield: extra
+                .target_has_divine_shield
+                .or(self.target_has_divine_shield),
+            attacker_is_hero: extra.attacker_is_hero.or(self.attacker_is_hero),
+            died_has_deathrattle: extra.died_has_deathrattle.or(self.died_has_deathrattle),
+            is_actor_turn: extra.is_actor_turn.or(self.is_actor_turn),
+            owner_has_unknown_in_play: extra
+                .owner_has_unknown_in_play
+                .or(self.owner_has_unknown_in_play),
+            minion_damage_dealt: extra.minion_damage_dealt.or(self.minion_damage_dealt),
+            owner_hero_damaged_this_turn: extra
+                .owner_hero_damaged_this_turn
+                .or(self.owner_hero_damaged_this_turn),
+        }
+    }
+}
+
 /// 子句的算子作用于哪一方。
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "lowercase")]
@@ -232,7 +274,9 @@ pub struct SecretConditionRule {
 }
 
 /// 奥秘助手 UI 用：某候选会被哪类动作检验、是否仅手动、是否条件型。
-#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+///
+/// `Default` 是「没有任何信息」（不在表内也不标仅手动），空规则表（tracker 的 `NoRules`）用它。
+#[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct SecretTriggerInfo {
     /// 会被哪些我方动作检验（触发表；空 = 不在表内）。
@@ -263,9 +307,9 @@ pub struct SecretTables {
     faceless_enigma: IndexMap<String, i64>,
     /// 过去来源奥秘的附魔（基础 id）→ 来源卡（基础 id）。
     past_secret_enchantments: IndexMap<String, String>,
-    src: String,
-    /// 文件没装上时为 `None`：表不登记。
-    verified: Option<String>,
+    /// 登记头；文件没装上时为 `None`：表不登记。
+    #[cfg(any(test, feature = "test-support"))]
+    source: Option<TableSource>,
 }
 
 pub(super) const FILE: &str = "secrets.json";
@@ -354,7 +398,9 @@ impl SecretTables {
             }
         }
 
-        let (src, verified) = super::data::src_and_verified(raw);
+        if let Some(doc) = raw {
+            loader.verified_noted(FILE, None, Some(doc));
+        }
         Self {
             triggers,
             conditions,
@@ -363,8 +409,8 @@ impl SecretTables {
             by_trigger,
             faceless_enigma,
             past_secret_enchantments,
-            src: src.unwrap_or_default(),
-            verified: raw.map(|_| verified.unwrap_or_default()),
+            #[cfg(any(test, feature = "test-support"))]
+            source: raw.map(|doc| TableSource::of(doc, Some(doc))),
         }
     }
 
@@ -416,7 +462,9 @@ impl SecretTables {
     /// 永不自动排除的奥秘（条件在日志里不可知或口径未实证）。
     ///
     /// 这是唯一一份「仅手动」表达：条件表里的常量 false 条件由此派生（C-07），
-    /// 只加集合不会漏条件，只加条件不会漏 UI 标记。
+    /// 只加集合不会漏条件，只加条件不会漏 UI 标记。生产路径经 [`SecretTables::secret_trigger_info`] /
+    /// [`SecretTables::eval_secret_trigger_condition`] 查它，整表只给金标对拍与规则表校验读。
+    #[cfg(any(test, feature = "test-support"))]
     #[must_use]
     pub fn manual_only_ids(&self) -> &IndexSet<String> {
         &self.manual_only
@@ -439,12 +487,12 @@ impl SecretTables {
             .unwrap_or_else(|| base.to_owned())
     }
 
-    /// 把一条 DSL 规则编译成判定函数（TS `compileSecretCondition`）。
+    /// 把一条 DSL 规则编译成判定函数（TS `compileSecretCondition`；TS 还收一个只用来报错的 `cardId`，
+    /// Rust 侧装表时已把结构非法的条目留痕，这里不需要）。
     ///
     /// 空规则不自动排除。判定时直接遍历子句，不创建临时列表。
     pub fn compile_secret_condition<'a>(
         &'a self,
-        _card_id: &str,
         rule: &'a SecretConditionRule,
     ) -> impl Fn(&SecretTriggerCtx) -> bool + 'a {
         let clauses = rule.all.as_slice();
@@ -471,7 +519,7 @@ impl SecretTables {
             return false;
         }
         match self.conditions.get(normalized_id) {
-            Some(rule) => self.compile_secret_condition(normalized_id, rule)(ctx),
+            Some(rule) => self.compile_secret_condition(rule)(ctx),
             None => true,
         }
     }
@@ -582,58 +630,52 @@ impl SecretTables {
     }
 
     /// 规则表登记（C-12）：触发表内全是奥秘法术。
-    pub(super) fn rule_tables(
-        &self,
-        game_build: &str,
-    ) -> Vec<Result<RuleTable, super::meta::RuleMetaError>> {
-        let Some(verified) = self.verified.as_deref() else {
+    #[cfg(any(test, feature = "test-support"))]
+    pub(super) fn rule_tables(&self) -> Vec<Result<RuleTable, super::meta::RuleMetaError>> {
+        let Some(source) = &self.source else {
             return Vec::new();
         };
         vec![
             rule_table(
                 "SECRET_TRIGGERS",
-                &self.src,
-                verified,
+                &source.src,
+                &source.verified,
                 self.triggers.keys().cloned(),
                 Some(RuleExpect {
                     types: Some(vec!["SPELL".to_owned()]),
                     mechanic: Some("SECRET".to_owned()),
                     ..RuleExpect::default()
                 }),
-                None,
-                game_build,
+                &source.game_build,
             ),
             // TD-E-109：无面谜团一类——卡文「选一个为自己施放，另一个为对手施放」
             rule_table(
                 "FACELESS_ENIGMA_IDS",
-                &self.src,
-                verified,
+                &source.src,
+                &source.verified,
                 self.faceless_enigma.keys().cloned(),
                 Some(RuleExpect::text("(?i)pick one to cast for yourself")),
-                None,
-                game_build,
+                &source.game_build,
             ),
             // TD-E-109：过去来源奥秘的附魔（键）与它们的来源卡（值，卡文「from the past」）
             rule_table(
                 "PAST_SECRET_ENCHANTMENTS",
-                &self.src,
-                verified,
+                &source.src,
+                &source.verified,
                 self.past_secret_enchantments.keys().cloned(),
                 Some(RuleExpect::types(&["ENCHANTMENT"])),
-                None,
-                game_build,
+                &source.game_build,
             ),
             rule_table(
                 "PAST_SECRET_SOURCES",
-                &self.src,
-                verified,
+                &source.src,
+                &source.verified,
                 self.past_secret_enchantments
                     .values()
                     .cloned()
                     .collect::<IndexSet<String>>(),
                 Some(RuleExpect::text("(?i)from the\\s+past")),
-                None,
-                game_build,
+                &source.game_build,
             ),
         ]
     }
@@ -874,6 +916,28 @@ mod tests {
         assert!(!eval_secret_clause(&actor, &ctx));
     }
 
+    /// 叠加只覆盖 `extra` 里给了的字段，基底其余字段原样保留。
+    #[test]
+    fn ctx_overlay_keeps_base_when_extra_absent() {
+        let base = SecretTriggerCtx {
+            owner_minions_in_play: Some(2),
+            is_actor_turn: Some(true),
+            ..SecretTriggerCtx::default()
+        };
+        let merged = base.overlay(&SecretTriggerCtx {
+            attacker_is_hero: Some(true),
+            ..SecretTriggerCtx::default()
+        });
+        assert_eq!(merged.owner_minions_in_play, Some(2));
+        assert_eq!(merged.is_actor_turn, Some(true));
+        assert_eq!(merged.attacker_is_hero, Some(true));
+        let overridden = base.overlay(&SecretTriggerCtx {
+            owner_minions_in_play: Some(9),
+            ..SecretTriggerCtx::default()
+        });
+        assert_eq!(overridden.owner_minions_in_play, Some(9));
+    }
+
     /// 写出的 `"owner"` 与缺省各自原样写回（金标逐条对拍规则本身）。
     #[test]
     fn rule_round_trips_explicit_and_default_side() {
@@ -930,7 +994,7 @@ mod tests {
         assert!(issues.iter().any(|i| i.contains("BAD_2")), "{issues:?}");
         assert!(issues.iter().any(|i| i.contains("BAD_3")), "{issues:?}");
         let names: Vec<String> = t
-            .rule_tables("256589")
+            .rule_tables()
             .into_iter()
             .map(|r| r.expect("登记合法").name)
             .collect();

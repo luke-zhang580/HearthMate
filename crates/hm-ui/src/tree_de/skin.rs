@@ -9,85 +9,63 @@ use hm_contract::skin::{SkinFrameVM, SkinHostsVM, SkinIssueParam, SkinIssueVM, S
 use serde::de::Error as _;
 use serde_json::{Error, Value};
 
-use crate::value_de::{invalid_type, seq_with, Fields};
+use crate::value_de::{invalid_type, seq_with, struct_readers};
 
 use super::enums;
 
-pub(crate) fn skin_presets(v: &Value) -> Result<SkinPresetListReply, Error> {
-    let f = Fields::of(v, "SkinPresetListReply")?;
-    Ok(SkinPresetListReply {
-        schema_version: f.req("schemaVersion")?,
-        presets: f.req_with("presets", |v| seq_with(v, user_preset))?,
-        ok: f.req("ok")?,
-        builtins: f.req_with("builtins", |v| seq_with(v, builtin_preset))?,
-        default_thumb: f.req("defaultThumb")?,
-    })
-}
+struct_readers! {
+    pub(crate) fn skin_presets -> SkinPresetListReply {
+        req schema_version,
+        req presets: |v| seq_with(v, user_preset),
+        req ok,
+        req builtins: |v| seq_with(v, builtin_preset),
+        req default_thumb,
+    }
 
-pub(crate) fn skin_selection(v: &Value) -> Result<SkinPresetSelectionReply, Error> {
-    let f = Fields::of(v, "SkinPresetSelectionReply")?;
-    Ok(SkinPresetSelectionReply {
-        preset: f.req_with("preset", user_preset)?,
-        json: f.req("json")?,
-        image: f.req("image")?,
-        ok: f.req("ok")?,
-    })
-}
+    pub(crate) fn skin_selection -> SkinPresetSelectionReply {
+        req preset: user_preset,
+        req json,
+        req image,
+        req ok,
+    }
 
-pub(crate) fn skin_rename(v: &Value) -> Result<SkinPresetRenameReply, Error> {
-    let f = Fields::of(v, "SkinPresetRenameReply")?;
-    Ok(SkinPresetRenameReply {
-        ok: f.req("ok")?,
-        preset: f.req_with("preset", user_preset)?,
-    })
-}
+    pub(crate) fn skin_rename -> SkinPresetRenameReply {
+        req ok,
+        req preset: user_preset,
+    }
 
-fn user_preset(v: &Value) -> Result<UserSkinPreset, Error> {
-    let f = Fields::of(v, "UserSkinPreset")?;
-    Ok(UserSkinPreset {
-        id: f.req("id")?,
-        name: f.req("name")?,
-        created_at: f.req("createdAt")?,
-        updated_at: f.req("updatedAt")?,
-    })
-}
+    fn user_preset -> UserSkinPreset {
+        req id,
+        req name,
+        req created_at,
+        req updated_at,
+    }
 
-fn builtin_preset(v: &Value) -> Result<SkinBuiltinPreset, Error> {
-    let f = Fields::of(v, "SkinBuiltinPreset")?;
-    Ok(SkinBuiltinPreset {
-        id: f.req("id")?,
-        thumb: f.req("thumb")?,
-        patch: f.req("patch")?,
-    })
-}
+    fn builtin_preset -> SkinBuiltinPreset {
+        req id,
+        req thumb,
+        req patch,
+    }
 
-fn skin_vm(v: &Value) -> Result<SkinVM, Error> {
-    let f = Fields::of(v, "SkinVM")?;
-    Ok(SkinVM {
-        css_vars: f.req("cssVars")?,
-        base: f.req_with("base", enums::skin_tone)?,
-        tile_tone: f.req_with("tileTone", enums::skin_tone)?,
-        class_scheme: f.req_with("classScheme", enums::skin_class_scheme)?,
-        semantic_scheme: f.req_with("semanticScheme", enums::skin_semantic_scheme)?,
-        panel_alpha: f.opt("panelAlpha")?,
-    })
-}
+    fn skin_vm -> SkinVM {
+        req css_vars,
+        req base: enums::skin_tone,
+        req tile_tone: enums::skin_tone,
+        req class_scheme: enums::skin_class_scheme,
+        req semantic_scheme: enums::skin_semantic_scheme,
+        opt panel_alpha,
+    }
 
-fn skin_hosts(v: &Value) -> Result<SkinHostsVM, Error> {
-    let f = Fields::of(v, "SkinHostsVM")?;
-    Ok(SkinHostsVM {
-        main: f.req_with("main", skin_vm)?,
-        overlay: f.req_with("overlay", skin_vm)?,
-    })
-}
+    fn skin_hosts -> SkinHostsVM {
+        req main: skin_vm,
+        req overlay: skin_vm,
+    }
 
-pub(super) fn skin_frame(v: &Value) -> Result<SkinFrameVM, Error> {
-    let f = Fields::of(v, "SkinFrameVM")?;
-    Ok(SkinFrameVM {
-        main: f.req_with("main", skin_vm)?,
-        overlay: f.req_with("overlay", skin_vm)?,
-        auto_light: f.opt_with("autoLight", skin_hosts)?,
-    })
+    pub(super) fn skin_frame -> SkinFrameVM {
+        req main: skin_vm,
+        req overlay: skin_vm,
+        opt auto_light: skin_hosts,
+    }
 }
 
 fn skin_param(v: &Value) -> Result<SkinIssueParam, Error> {
@@ -99,76 +77,65 @@ fn skin_param(v: &Value) -> Result<SkinIssueParam, Error> {
     .ok_or_else(|| Error::custom("data did not match any variant of untagged enum SkinIssueParam"))
 }
 
-fn skin_issue(v: &Value) -> Result<SkinIssueVM, Error> {
-    let f = Fields::of(v, "SkinIssueVM")?;
-    Ok(SkinIssueVM {
-        code: f.req_with("code", enums::skin_issue_code)?,
-        params: f.opt_with("params", |v| match v {
+struct_readers! {
+    fn skin_issue -> SkinIssueVM {
+        req code: enums::skin_issue_code,
+        opt params: |v| match v {
             Value::Object(map) => map
                 .iter()
                 .map(|(key, value)| skin_param(value).map(|p| (key.clone(), p)))
                 .collect(),
             other => Err(invalid_type(other, &"a map")),
-        })?,
-    })
+        },
+    }
 }
 
 fn skin_issues(v: &Value) -> Result<Vec<SkinIssueVM>, Error> {
     seq_with(v, skin_issue)
 }
 
-pub(crate) fn skin_draft(v: &Value) -> Result<SkinDraftReply, Error> {
-    let f = Fields::of(v, "SkinDraftReply")?;
-    Ok(SkinDraftReply {
-        ok: f.req("ok")?,
-        main: f.req_with("main", skin_vm)?,
-        overlay: f.req_with("overlay", skin_vm)?,
-        overlay_min_alpha: f.req("overlayMinAlpha")?,
-        valid: f.req("valid")?,
-        token_count: f.req("tokenCount")?,
-        errors: f.req_with("errors", skin_issues)?,
-        warnings: f.req_with("warnings", skin_issues)?,
-        live_warnings: f.req_with("liveWarnings", skin_issues)?,
-        json: f.req("json")?,
-        simple_json: f.req("simpleJson")?,
-        name: f.req("name")?,
-        thumb: f.req("thumb")?,
-        bg_color: f.req("bgColor")?,
-        bg_yielded: f.req("bgYielded")?,
-        reset_bg_color: f.req("resetBgColor")?,
-        base_bg_colors: f.req("baseBgColors")?,
-    })
-}
+struct_readers! {
+    pub(crate) fn skin_draft -> SkinDraftReply {
+        req ok,
+        req main: skin_vm,
+        req overlay: skin_vm,
+        req overlay_min_alpha,
+        req valid,
+        req token_count,
+        req errors: skin_issues,
+        req warnings: skin_issues,
+        req live_warnings: skin_issues,
+        req json,
+        req simple_json,
+        req name,
+        req thumb,
+        req bg_color,
+        req bg_yielded,
+        req reset_bg_color,
+        req base_bg_colors,
+    }
 
-pub(crate) fn skin_import(v: &Value) -> Result<SkinImportReply, Error> {
-    let f = Fields::of(v, "SkinImportReply")?;
-    Ok(SkinImportReply {
-        ok: f.req("ok")?,
-        error: f.opt("error")?,
-        json: f.req("json")?,
-        issues: f.opt_with("issues", skin_issues)?,
-    })
-}
+    pub(crate) fn skin_import -> SkinImportReply {
+        req ok,
+        opt error,
+        req json,
+        opt issues: skin_issues,
+    }
 
-pub(crate) fn ipc_applied(v: &Value) -> Result<IpcApplied, Error> {
-    let f = Fields::of(v, "IpcApplied")?;
-    Ok(IpcApplied {
-        ok: f.req("ok")?,
-        error: f.opt("error")?,
-        apply_errors: f.opt("applyErrors")?,
-        skin_issues: f.opt_with("skinIssues", skin_issues)?,
-        reason: f.opt("reason")?,
-    })
-}
+    pub(crate) fn ipc_applied -> IpcApplied {
+        req ok,
+        opt error,
+        opt apply_errors,
+        opt skin_issues: skin_issues,
+        opt reason,
+    }
 
-pub(crate) fn restore_settings(v: &Value) -> Result<RestorePrevSettingsReply, Error> {
-    let f = Fields::of(v, "RestorePrevSettingsReply")?;
-    Ok(RestorePrevSettingsReply {
-        ok: f.req("ok")?,
-        restored: f.req("restored")?,
-        apply_errors: f.opt("applyErrors")?,
-        skin_issues: f.opt_with("skinIssues", skin_issues)?,
-    })
+    pub(crate) fn restore_settings -> RestorePrevSettingsReply {
+        req ok,
+        req restored,
+        opt apply_errors,
+        opt skin_issues: skin_issues,
+    }
 }
 
 #[cfg(test)]

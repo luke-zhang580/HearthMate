@@ -1009,12 +1009,14 @@ mod tests {
         f.game = game(true, 4, false);
         f.game.game_type = Some("GT_RANKED".to_string());
         f.opp.hand = vec![
+            // tracker 组装手牌时已标好 `known`（`game_view::decorate_opp_hand`），胶囊只读它
             OppHandCardVM {
                 turn: 5,
                 origin: crate::types::OppHandOrigin::Drawn,
                 card_id: Some("CS2_029".to_string()),
                 name: Some("火球术".to_string()),
                 cost: Some(4),
+                known: Some(true),
                 ..OppHandCardVM::default()
             },
             OppHandCardVM::default(),
@@ -1045,12 +1047,14 @@ mod tests {
         f.game = game(true, 4, false);
         f.game.game_type = Some("GT_RANKED".to_string());
         f.opp.hand = vec![
+            // tracker 组装手牌时已标好 `known`（`game_view::decorate_opp_hand`），胶囊只读它
             OppHandCardVM {
                 turn: 5,
                 origin: crate::types::OppHandOrigin::Drawn,
                 card_id: Some("CS2_029".to_string()),
                 name: Some("火球术".to_string()),
                 cost: Some(4),
+                known: Some(true),
                 ..OppHandCardVM::default()
             },
             OppHandCardVM::default(),

@@ -303,6 +303,7 @@ fn secrets_triggered_badges(t: &Tracker, vis: CounterVis) -> (Option<String>, Op
         history_gap: None,
         turn: 3,
         unknown: &[],
+        unreachable: &[],
     });
     let text = |side: CounterSide| {
         badges
@@ -330,9 +331,9 @@ fn oracle_of(t: &Tracker, card_id: &str) -> Option<(Option<OracleKind>, Vec<Stri
 /// 某侧墓地里某张牌的「阵亡」张数。
 fn died(t: &Tracker, mine: bool, card_id: &str) -> i64 {
     let grave = if mine {
-        &t.cs.my_grave
+        &t.cs.history.grave.mine
     } else {
-        &t.cs.opp_grave
+        &t.cs.history.grave.opp
     };
     grave
         .values()
@@ -399,7 +400,10 @@ fn h111_in_client_reconnect_hides_the_secrets_triggered_counter() {
 
     reconnect_in_client(&mut t, "+80 DMF_109\n:p=1\n:t=M\n:z=HAND\n");
     assert_eq!(
-        t.cs.secret_triggers.get(&1).and_then(|m| m.get("S1")),
+        t.cs.history
+            .secret_triggers
+            .get(&1)
+            .and_then(|m| m.get("S1")),
         Some(&1),
         "缺口前的触发记录保留为证据"
     );
@@ -418,7 +422,10 @@ fn h111_in_client_reconnect_hides_the_secrets_triggered_counter() {
     // 缺口之后再触发一次：记录照记，但整局次数仍然拿不准
     log(&mut t, &mut p, &my_secret_fires(92));
     assert_eq!(
-        t.cs.secret_triggers.get(&1).and_then(|m| m.get("S1")),
+        t.cs.history
+            .secret_triggers
+            .get(&1)
+            .and_then(|m| m.get("S1")),
         Some(&2)
     );
     assert_eq!(secrets_triggered(&t), (None, None));
@@ -438,7 +445,7 @@ fn h111_reconnect_after_leave_restores_the_evidence_but_not_the_count() {
     t.on_scene(Some("HUB".into()));
     assert!(!t.cs.game.in_game, "前置：离场即清场");
     assert!(
-        t.cs.secret_triggers.is_empty(),
+        t.cs.history.secret_triggers.is_empty(),
         "前置：清场后触发记录只在快照里"
     );
     t.on_scene(Some("GAMEPLAY".into()));
@@ -448,7 +455,10 @@ fn h111_reconnect_after_leave_restores_the_evidence_but_not_the_count() {
     );
     assert!(t.cs.game.in_game);
     assert_eq!(
-        t.cs.secret_triggers.get(&1).and_then(|m| m.get("S1")),
+        t.cs.history
+            .secret_triggers
+            .get(&1)
+            .and_then(|m| m.get("S1")),
         Some(&1),
         "快照恢复路径把触发记录原样还原"
     );
@@ -480,7 +490,10 @@ fn h111_mid_game_join_without_a_snapshot_shows_no_count() {
         ),
     );
     assert!(t.cs.game.in_game, "前置：中途接入进入对局");
-    assert!(t.cs.secret_triggers.is_empty(), "前置：没有任何触发记录");
+    assert!(
+        t.cs.history.secret_triggers.is_empty(),
+        "前置：没有任何触发记录"
+    );
     let vm = t.counters_vm().expect("对局中");
     assert_eq!(
         vm.my_secrets_triggered_synergy,
@@ -596,7 +609,7 @@ fn h117_in_client_reconnect_hides_tess_and_mixtape() {
         &mut t,
         "+40 P_1\n:p=1\n:t=M\n:z=PLAY\n+41 GIL_598\n:p=1\n:t=M\n:z=HAND\n+50 N_1\n:p=2\n:t=M\n:z=PLAY\n",
     );
-    assert_eq!(t.cs.my_played.get("P_1"), Some(&1), "打出记录保留为证据");
+    assert_eq!(t.cs.played.mine.get("P_1"), Some(&1), "打出记录保留为证据");
     assert_eq!(oracle_of(&t, "GIL_598"), None, "苔丝整块不出");
     assert_eq!(oracle_of(&t, "ETC_074"), None, "混音带整块不出");
     assert_eq!(
@@ -661,14 +674,17 @@ fn h117_reconnect_after_leave_restores_the_grave_but_hides_the_pools() {
     assert!(oracle_of(&t, "GIL_598").is_some());
 
     t.on_scene(Some("HUB".into()));
-    assert!(t.cs.my_grave.is_empty(), "前置：清场后墓地只在快照里");
+    assert!(
+        t.cs.history.grave.mine.is_empty(),
+        "前置：清场后墓地只在快照里"
+    );
     t.on_scene(Some("GAMEPLAY".into()));
     feed(
         &mut t,
         &join_events(3, 1, &[snapshot_entity(40, "P_1", "PLAY", 1, "MINION")]),
     );
     assert_eq!(died(&t, true, "M_DR"), 1, "快照恢复路径把墓地原样还原");
-    assert_eq!(t.cs.my_played.get("P_1"), Some(&1), "打出记录同样还原");
+    assert_eq!(t.cs.played.mine.get("P_1"), Some(&1), "打出记录同样还原");
     assert_eq!(related_ids(&t, "AV_207", MatchSide::Me), None);
     assert_eq!(related_ids(&t, "SCH_514", MatchSide::Me), None);
     assert_eq!(oracle_of(&t, "GIL_598"), None);
@@ -695,7 +711,7 @@ fn h117_mid_game_join_without_a_snapshot_hides_history_pools() {
     );
     feed(&mut t, &heroes());
     assert!(
-        t.cs.my_grave.is_empty(),
+        t.cs.history.grave.mine.is_empty(),
         "前置：快照里的墓地实体无从判断是阵亡还是弃掉，不补记"
     );
     assert_eq!(t.grave_vm(), None, "墓地没有任何记录：面板缺省");

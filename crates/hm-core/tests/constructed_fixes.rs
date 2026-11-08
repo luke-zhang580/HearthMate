@@ -140,13 +140,17 @@ fn feed(t: &mut Tracker, evs: &[PowerEvent]) {
 
 /// 对手导入了一副含 `card_id` ×2 的卡组。
 fn import_opp_deck(t: &mut Tracker, dbf_id: i64) {
-    t.cs.opp_deck_imported = true;
-    t.cs.opp_deck.add(dbf_id, 2);
+    t.cs.history.opp_deck_imported = true;
+    t.cs.history.opp_deck.add(dbf_id, 2);
 }
 
 /// 对手导入卡组里 `dbf_id` 那一行的剩余张数（没有这一行即用例失败）。
 fn opp_remaining(t: &Tracker, dbf_id: i64) -> i64 {
-    t.cs.opp_deck.get(dbf_id).expect("对手卡组条目").remaining
+    t.cs.history
+        .opp_deck
+        .get(dbf_id)
+        .expect("对手卡组条目")
+        .remaining
 }
 
 /* ─────────────── CR-47 ─────────────── */
@@ -163,15 +167,15 @@ fn cr47_hand_to_play_without_play_block_is_not_a_play() {
         &mut p,
         "@10 z=HAND\n@10 z=PLAY\n@20 z=HAND\n@20 z=PLAY",
     );
-    assert_eq!(t.cs.my_played.get("A"), None, "我方被拉上场不计打出");
-    assert_eq!(t.cs.opp_played.get("A"), None, "对手被拉上场不计打出");
+    assert_eq!(t.cs.played.mine.get("A"), None, "我方被拉上场不计打出");
+    assert_eq!(t.cs.played.opp.get("A"), None, "对手被拉上场不计打出");
     log(
         &mut t,
         &mut p,
         &format!("@11 z=HAND\n{}\n@21 z=HAND\n{}", play(11), play(21)),
     );
-    assert_eq!(t.cs.my_played.get("A"), Some(&1));
-    assert_eq!(t.cs.opp_played.get("A"), Some(&1));
+    assert_eq!(t.cs.played.mine.get("A"), Some(&1));
+    assert_eq!(t.cs.played.opp.get("A"), Some(&1));
 }
 
 /// CR-47：「获得」的牌被拉上场，也不计「打出非卡组牌」。
@@ -183,7 +187,7 @@ fn cr47_pulled_gained_card_is_not_counted_as_not_in_deck_played() {
         &mut p,
         "+10 A\n:p=1\n:t=M\n:z=SETASIDE\n@10 z=HAND\n@10 z=PLAY",
     );
-    assert_eq!(t.cs.my_not_in_deck_played, 0);
+    assert_eq!(t.cs.history.not_in_deck_played.mine, 0);
 }
 
 /* ─────────────── CR-10 ─────────────── */
@@ -200,8 +204,8 @@ fn cr10_bounced_opp_card_is_not_marked_created() {
     let rec = t.cs.opp_hand.get(&20).expect("弹回手的牌在对手手里");
     assert_ne!(rec.origin, OppHandOrigin::Created, "原卡组牌弹回不是生成");
     log(&mut t, &mut p, &play(20));
-    assert_eq!(t.cs.opp_not_in_deck_played, 0);
-    assert_eq!(t.cs.opp_played.get("A"), Some(&2));
+    assert_eq!(t.cs.history.not_in_deck_played.opp, 0);
+    assert_eq!(t.cs.played.opp.get("A"), Some(&2));
 }
 
 /// CR-10 对照：真生成的牌（CREATED→HAND）重打照常计。
@@ -213,7 +217,7 @@ fn cr10_created_opp_card_still_counts() {
         &mut p,
         &format!("+20 A\n:p=2\n:t=M\n:z=HAND\n{}", play(20)),
     );
-    assert_eq!(t.cs.opp_not_in_deck_played, 1);
+    assert_eq!(t.cs.history.not_in_deck_played.opp, 1);
 }
 
 /* ─────────────── CR-13 ─────────────── */
@@ -224,7 +228,7 @@ fn cr13_control_change_of_generated_opp_deck_card_keeps_opp_remaining() {
     let (mut t, mut p) = begun(tracker(vec![card("A", 11, "MINION")]), "");
     import_opp_deck(&mut t, 11);
     log(&mut t, &mut p, "+30 A\n:p=2\n:t=M\n:z=DECK");
-    assert!(t.cs.opp_deck_generated.contains(&30));
+    assert!(t.cs.history.opp_deck_generated.contains(&30));
     feed(
         &mut t,
         &[PowerEvent::ControlChange {
@@ -243,9 +247,9 @@ fn cr13_control_change_of_generated_opp_deck_card_keeps_opp_remaining() {
 fn cr13_control_change_does_not_double_debit() {
     let mut t = started(vec![card("A", 11, "MINION")]);
     import_opp_deck(&mut t, 11);
-    t.cs.opp_deck_origin.insert(31, "A".into());
-    t.cs.opp_deck_debited.insert(31);
-    t.cs.opp_deck.get_mut(11).expect("条目").remaining = 1;
+    t.cs.history.opp_deck_origin.insert(31, "A".into());
+    t.cs.history.opp_deck_debited.insert(31);
+    t.cs.history.opp_deck.get_mut(11).expect("条目").remaining = 1;
     feed(
         &mut t,
         &[PowerEvent::ControlChange {
@@ -289,7 +293,7 @@ fn cr49_my_hidden_deck_card_played_by_opp_debits_my_side() {
     assert!(t.cs.pending_deck_exit.contains_key(&40), "前置：挂账");
     log(&mut t, &mut p, &format!("~40 A\n:z=HAND\n{}", play(40)));
     assert_eq!(opp_remaining(&t, 11), 2, "对手卡组剩余不动");
-    assert!(!t.cs.opp_deck_debited.contains(&40));
+    assert!(!t.cs.history.opp_deck_debited.contains(&40));
     assert!(t.cs.my_deck_debited.contains(&40), "我方那本账销掉");
     assert!(!t.cs.pending_deck_exit.contains_key(&40));
 }
@@ -362,6 +366,7 @@ fn cr48_revealed_secret_excludes_itself_from_other_active_secrets() {
     feed(
         &mut t,
         &[PowerEvent::Reveal {
+            deck_observation: Default::default(),
             entity_id: 50,
             card_id: "S1".into(),
             controller: 2,
@@ -428,7 +433,7 @@ fn cr45_l2_snapshot_replay_keeps_live_model() {
         .get_mut(&50)
         .expect("前置：对手奥秘在场")
         .insert("S1".into());
-    assert_eq!(t.cs.opp_summoned.get("B").map(|r| r.count), Some(1));
+    assert_eq!(t.cs.history.opp_summoned.get("B").map(|r| r.count), Some(1));
     feed(
         &mut t,
         &[PowerEvent::Turn {
@@ -444,7 +449,7 @@ fn cr45_l2_snapshot_replay_keeps_live_model() {
     assert_eq!(rec.turn, 3, "对手入手回合保留");
     assert_eq!(rec.origin, OppHandOrigin::Drawn, "对手来源保留");
     assert_eq!(
-        t.cs.my_hand_enter_turn.get(&10).map(|e| e.turn),
+        t.cs.history.my_hand_enter_turn.get(&10).map(|e| e.turn),
         Some(3),
         "我方入手回合保留"
     );
@@ -455,7 +460,7 @@ fn cr45_l2_snapshot_replay_keeps_live_model() {
         "奥秘排除集保留"
     );
     assert_eq!(
-        t.cs.opp_summoned.get("B").map(|r| r.count),
+        t.cs.history.opp_summoned.get("B").map(|r| r.count),
         Some(1),
         "快照重放不是召唤"
     );
@@ -482,10 +487,10 @@ struct SpellRules(hm_core::tracker::rules_api::NoRules);
 mod spell_rules {
     use super::SpellRules;
     use hm_core::cards_db::CardData;
-    use hm_core::tracker::rules_api::{
-        CounterTable, PlayerCounterTagKind, PoolKind, RulesProvider, SecretTrigger,
-        SecretTriggerCtx, SecretTriggerInfo,
-    };
+    use hm_core::rules::pools::PoolKind;
+    use hm_core::rules::secrets::{SecretTrigger, SecretTriggerCtx, SecretTriggerInfo};
+    use hm_core::rules::special_counters::PlayerCounterTagKind;
+    use hm_core::tracker::rules_api::{CounterTable, RulesProvider};
     use hm_core::types::OracleKind;
 
     impl RulesProvider for SpellRules {
@@ -579,9 +584,12 @@ fn ir2_i2_06_opening_coin_counts_as_not_in_deck_on_both_sides() {
         "70:GAME_005:1:HAND 71:GAME_005:2:HAND",
     );
     log(&mut t, &mut p, &play(70));
-    assert_eq!(t.cs.my_not_in_deck_played, 1, "我方幸运币计入");
+    assert_eq!(t.cs.history.not_in_deck_played.mine, 1, "我方幸运币计入");
     log(&mut t, &mut p, &play(71));
-    assert_eq!(t.cs.opp_not_in_deck_played, 1, "对手幸运币计入（口径不变）");
+    assert_eq!(
+        t.cs.history.not_in_deck_played.opp, 1,
+        "对手幸运币计入（口径不变）"
+    );
 }
 
 /// IR2-I2-06：我方在手的幸运币带「获得」标记，与对手面板的「生成」对称；开局以 CREATED→HAND

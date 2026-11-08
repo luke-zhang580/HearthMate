@@ -22,6 +22,17 @@ use std::sync::{Arc, LazyLock, Mutex, MutexGuard, PoisonError};
 use indexmap::IndexMap;
 use serde::{Deserialize, Serialize};
 
+/// 实时牌库揭示的进程内来源事实；重连快照和开局定义保持未知。
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
+pub enum LiveDeckReveal {
+    #[default]
+    None,
+    /// 本次更新公开了不同于解析器缓存的身份。
+    Revealed,
+    /// 本次更新再次公开同一身份，仅更新公开知识，不重复结算身份变化。
+    Confirmed,
+}
+
 /// Power.log 解析出的一条事件。
 ///
 /// 变体顺序与 `powerLog.ts` 的联合顺序一致，便于逐条对照审阅。
@@ -118,7 +129,7 @@ pub enum PowerEvent {
         /// TS 声明为字面量 `true`：为假不序列化（与原先 `Option<bool>` 的 `None` 同形）。
         #[serde(skip_serializing_if = "std::ops::Not::not")]
         identity_changed: bool,
-        /// 该 CREATED→zone 来自 synthesized game 的初始实体快照，而非实时生成。
+        /// 该区状态来自重连或合成快照的实体定义，而非实时移区。
         /// TS 声明为字面量 `true`：为假不序列化。
         #[serde(skip_serializing_if = "std::ops::Not::not")]
         synthesized_snapshot: bool,
@@ -155,6 +166,9 @@ pub enum PowerEvent {
 
     /// 实体身份揭示。
     Reveal {
+        /// 解析器确认的实时牌库揭示，不含开局和快照；只在进程内流转。
+        #[serde(skip)]
+        deck_observation: LiveDeckReveal,
         entity_id: i64,
         card_id: String,
         controller: i64,
@@ -1004,6 +1018,7 @@ mod tests {
                 creator_dbf_id: None,
             },
             PowerEvent::Reveal {
+                deck_observation: Default::default(),
                 entity_id: 1,
                 card_id: String::new(),
                 controller: 1,

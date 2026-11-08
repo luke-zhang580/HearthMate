@@ -138,7 +138,7 @@ Player EntityID=3 PlayerID=2 GameAccountId=[hi=1 lo=3]
     assert!(!pre.iter().any(is_local), "前提：解析器也还没认出本地玩家");
     t.feed_power_events(&pre, false, true);
     assert_eq!(t.cs.my_player_id, 0);
-    assert_eq!(t.cs.my_cards_drawn, 0, "未解析前不落账");
+    assert_eq!(t.cs.history.cards_drawn.mine, 0, "未解析前不落账");
     assert!(t.game_vm().local_unresolved == Some(true));
 
     let mut names = Vec::new();
@@ -152,7 +152,7 @@ Player EntityID=3 PlayerID=2 GameAccountId=[hi=1 lo=3]
     assert!(names.iter().any(is_local), "唯一有名者即本地：{names:?}");
     t.feed_power_events(&names, false, true);
     assert_eq!(t.cs.my_player_id, 1);
-    assert_eq!(t.cs.my_cards_drawn, 1, "缓冲按原序重放，抽牌补记");
+    assert_eq!(t.cs.history.cards_drawn.mine, 1, "缓冲按原序重放，抽牌补记");
     assert_eq!(t.cs.game.turn, 2, "turn 也在缓冲里，重放时同样生效");
     assert_eq!(t.game_vm().local_unresolved, None);
 }
@@ -294,7 +294,7 @@ fn opp_hand_is_tracked_card_by_card() {
     assert_eq!(vm.hand.len(), 1);
     assert_eq!(vm.hand[0].origin, hm_core::types::OppHandOrigin::Drawn);
     assert_eq!(vm.hand[0].card_id, None, "抽到的牌身份未知");
-    assert_eq!(t.cs.opp_cards_drawn, 1);
+    assert_eq!(t.cs.history.cards_drawn.opp, 1);
 
     // 随后揭示身份
     t.feed_power_events(&lines(&mut p, "~20 A\n@1 STEP=MAIN_ACTION"), false, true);

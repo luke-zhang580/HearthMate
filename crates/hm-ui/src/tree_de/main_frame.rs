@@ -14,113 +14,64 @@ use crate::app::{
     MainCard, MainCardsDb, MainDeck, MainGame, MainHealth, MainHs, MainOpp, MainSettings,
     MainSideboard, MainState, MainStatus,
 };
-use crate::value_de::{invalid_type, seq_with, Fields};
+use crate::value_de::{invalid_type, seq_with, struct_readers};
 
 use super::enums;
 use super::status::{onboarding, status_page};
 
-/// 主窗整帧（同 `MainState` 的 derive；`settings_json` 是 `#[serde(skip)]`，取缺省值，交付时由 `keep_raw` 填）。
-pub(crate) fn main_state(v: &Value) -> Result<MainState, Error> {
-    let f = Fields::of(v, "MainState")?;
-    let out = MainState {
-        seq: f.req("seq")?,
-        arena_revision: f.req("arenaRevision")?,
-        matches_revision: f.req("matchesRevision")?,
-        lang: f.req("lang")?,
-        settings: f.req_with("settings", app_settings)?,
-        hs: f.req_with("hs", main_hs)?,
-        cards_db: f.req_with("cardsDb", main_cards_db)?,
-        deck: f.opt_with("deck", deck)?,
-        opp: f.req_with("opp", main_opp)?,
-        game: f.req_with("game", main_game)?,
-        session: f.opt_with("session", super::match_summary::session_recap)?,
-        cloud: f.opt_with("cloud", super::arena::cloud)?,
-        status: f.opt_with("status", status)?,
-        skin: f.opt_with("skin", super::skin::skin_frame)?,
-        settings_json: Default::default(),
-    };
-    Ok(out)
+struct_readers! {
+    /// 主窗整帧（同 `MainState` 的 derive；`settings_json` 是 `#[serde(skip)]`，取缺省值，交付时由 `keep_raw` 填）。
+    pub(crate) fn main_state -> MainState {
+        req seq,
+        req arena_revision,
+        req matches_revision,
+        req lang,
+        req settings: app_settings,
+        req hs: main_hs,
+        req cards_db: main_cards_db,
+        opt deck: deck,
+        req opp: main_opp,
+        req game: main_game,
+        opt session: super::match_summary::session_recap,
+        opt cloud: super::arena::cloud,
+        opt status: status,
+        opt skin: super::skin::skin_frame,
+        skip settings_json,
+    }
+
 }
 
-fn deck(v: &Value) -> Result<MainDeck, Error> {
-    let f = Fields::of(v, "MainDeck")?;
-    let out = MainDeck {
-        name: f.req("name")?,
-        source: f.req_with("source", enums::deck_source)?,
-        code: f.opt("code")?,
-        total_remaining: f.req("totalRemaining")?,
-        hand_size: f.req("handSize")?,
-        cards: f.req_with("cards", main_cards)?,
-        created_cards: f.req_with("createdCards", super::cards::created_cards)?,
-        unknown_count: f.req("unknownCount")?,
-        sideboards: f.req_with("sideboards", |v| seq_with(v, main_sideboard))?,
-        record: f.opt_with("record", deck_record)?,
-    };
-    Ok(out)
-}
+crate::slim_schema::slim_schema!(MainDeck, reader [fn deck -> MainDeck]);
 
-fn deck_record(v: &Value) -> Result<DeckRecord, Error> {
-    let f = Fields::of(v, "DeckRecord")?;
-    Ok(DeckRecord {
-        w: f.req("w")?,
-        l: f.req("l")?,
-        rate: f.req("rate")?,
-        rate_tone: f.req_with("rateTone", enums::wr_tone)?,
-    })
+struct_readers! {
+
+    fn deck_record -> DeckRecord {
+        req w,
+        req l,
+        req rate,
+        req rate_tone: enums::wr_tone,
+    }
 }
 
 fn main_cards(v: &Value) -> Result<Vec<MainCard>, Error> {
     seq_with(v, main_card)
 }
 
-fn main_card(v: &Value) -> Result<MainCard, Error> {
-    let f = Fields::of(v, "MainCard")?;
-    Ok(MainCard {
-        card_id: f.req("cardId")?,
-        name: f.req("name")?,
-        cost: f.req("cost")?,
-        rarity: f.opt("rarity")?,
-        initial: f.req("initial")?,
-        remaining: f.req("remaining")?,
-        premium: f.opt("premium")?,
-    })
-}
+crate::slim_schema::slim_schema!(MainCard, reader [fn main_card -> MainCard]);
 
-fn main_sideboard(v: &Value) -> Result<MainSideboard, Error> {
-    let f = Fields::of(v, "MainSideboard")?;
-    Ok(MainSideboard {
-        owner_card_id: f.req("ownerCardId")?,
-        owner_name: f.req("ownerName")?,
-        cards: f.req_with("cards", main_cards)?,
-    })
-}
+crate::slim_schema::slim_schema!(MainSideboard, reader [fn main_sideboard -> MainSideboard]);
 
-fn status(v: &Value) -> Result<MainStatus, Error> {
-    let f = Fields::of(v, "MainStatus")?;
-    let out = MainStatus {
-        health: f.req_with("health", health)?,
-        arena_context: f.req("arenaContext")?,
-        page: f.req_with("page", status_page)?,
-        onboarding: f.req_with("onboarding", onboarding)?,
-    };
-    Ok(out)
-}
+crate::slim_schema::slim_schema!(MainStatus, reader [fn status -> MainStatus]);
 
-fn health(v: &Value) -> Result<MainHealth, Error> {
-    let f = Fields::of(v, "MainHealth")?;
-    Ok(MainHealth {
-        kind: f.req_with("kind", enums::status_health_kind)?,
-        pill: f.req_with("pill", status_pill)?,
-    })
-}
+crate::slim_schema::slim_schema!(MainHealth, reader [fn health -> MainHealth]);
 
-fn status_pill(v: &Value) -> Result<StatusPillVM, Error> {
-    let f = Fields::of(v, "StatusPillVM")?;
-    Ok(StatusPillVM {
-        key: f.req("key")?,
-        n: f.opt("n")?,
-        plural: f.req("plural")?,
-    })
+struct_readers! {
+
+    fn status_pill -> StatusPillVM {
+        req key,
+        opt n,
+        req plural,
+    }
 }
 
 /// 计数器模式表（同 `CounterModes` 经 indexmap 的 `visit_map`）：键序照帧里的键序；未知计数器名与派生的
@@ -138,132 +89,60 @@ fn counter_modes(v: &Value) -> Result<CounterModes, Error> {
     Ok(out)
 }
 
-fn counter_side_modes(v: &Value) -> Result<CounterSideModes, Error> {
-    let f = Fields::of(v, "CounterSideModes")?;
-    Ok(CounterSideModes {
-        mine: f.req_with("mine", enums::counter_vis)?,
-        opp: f.req_with("opp", enums::counter_vis)?,
-    })
+struct_readers! {
+    fn counter_side_modes -> CounterSideModes {
+        req mine: enums::counter_vis,
+        req opp: enums::counter_vis,
+    }
+
 }
 
-/// 主窗直接读取的设置；通用表单的其余键保留在原始映射，不走类型化解码。
-fn app_settings(v: &Value) -> Result<MainSettings, Error> {
-    let f = Fields::of(v, "MainSettings")?;
-    let out = MainSettings {
-        overlay_enabled: f.req("overlayEnabled")?,
-        overlay_preview: f.req("overlayPreview")?,
-        overlay_opacity: f.req("overlayOpacity")?,
-        counter_modes: f.req_with("counterModes", counter_modes)?,
-        show_session: f.req("showSession")?,
-        http_overlay_enabled: f.req("httpOverlayEnabled")?,
-        http_overlay_port: f.req("httpOverlayPort")?,
-        cloud_stats_enabled: f.req("cloudStatsEnabled")?,
-        memory_reader_enabled: f.req("memoryReaderEnabled")?,
-        streamer_mode: f.req("streamerMode")?,
-        skin_preset: f.req("skinPreset")?,
-        skin_base: f.req_with("skinBase", enums::skin_base)?,
-        skin_bg_mode: f.req_with("skinBgMode", enums::skin_bg_mode)?,
-        skin_bg_color: f.req("skinBgColor")?,
-        skin_bg_image: f.req("skinBgImage")?,
-        skin_bg_mask: f.req("skinBgMask")?,
-        skin_bg_blur: f.req("skinBgBlur")?,
-        skin_bg_fit: f.req_with("skinBgFit", enums::skin_bg_fit)?,
-        skin_accent: f.req("skinAccent")?,
-        skin_class_scheme: f.req_with("skinClassScheme", enums::skin_class_scheme)?,
-        skin_semantic_scheme: f.req_with("skinSemanticScheme", enums::skin_semantic_scheme)?,
-        skin_advanced_json: f.req("skinAdvancedJson")?,
-        onboarding_done: f.req("onboardingDone")?,
-        ui_mode: f.req_with("uiMode", enums::ui_mode)?,
-        prev_settings_snapshot: f.req("prevSettingsSnapshot")?,
-        last_seen_version: f.req("lastSeenVersion")?,
-    };
-    Ok(out)
+crate::slim_schema::slim_schema!(MainSettings, reader [
+    /// 主窗直接读取的设置；通用表单的其余键保留在原始映射，不走类型化解码。
+    fn app_settings -> MainSettings
+]);
+
+crate::slim_schema::slim_schema!(MainHs, reader [
+    /// 主窗精简 `hs`（同 `MainHs` 的 derive；`Option` 字段缺键即 `None`）。
+    fn main_hs -> MainHs
+]);
+
+struct_readers! {
+
+    fn hotkey_failure -> HotkeyRegisterFailure {
+        req key,
+        req accel,
+        opt reason: enums::hotkey_failure_reason,
+        opt conflicts_with,
+    }
+
+    fn http_overlay_error -> HttpOverlayErrorVM {
+        req kind,
+        opt port,
+        req detail,
+    }
+
+    fn lost_matches -> LostMatchesVM {
+        req count,
+        req last_at,
+    }
+
 }
 
-/// 主窗精简 `hs`（同 `MainHs` 的 derive；`Option` 字段缺键即 `None`）。
-fn main_hs(v: &Value) -> Result<MainHs, Error> {
-    let f = Fields::of(v, "MainHs")?;
-    let out = MainHs {
-        app_version: f.opt("appVersion")?,
-        hs_path_rejected: f.opt("hsPathRejected")?,
-        update_available: f.opt("updateAvailable")?,
-        update_source_configured: f.req("updateSourceConfigured")?,
-        http_overlay_ready: f.opt("httpOverlayReady")?,
-        http_overlay_error: f.opt_with("httpOverlayError", http_overlay_error)?,
-        arena_season: f.opt_with("arenaSeason", super::arena::season)?,
-        arena_offer: f.opt_with("arenaOffer", super::cards::arena_offer)?,
-        card_sets_degraded: f.opt("cardSetsDegraded")?,
-        arena_redraft: f.opt_with("arenaRedraft", super::arena::redraft)?,
-        hotkey_register_failures: f
-            .opt_with("hotkeyRegisterFailures", |v| seq_with(v, hotkey_failure))?,
-        lost_matches: f.opt_with("lostMatches", lost_matches)?,
-    };
-    Ok(out)
-}
+crate::slim_schema::slim_schema!(MainCardsDb, reader [
+    /// 主窗精简 `cardsDb`（同 `MainCardsDb` 的 derive）。
+    fn main_cards_db -> MainCardsDb
+]);
 
-fn hotkey_failure(v: &Value) -> Result<HotkeyRegisterFailure, Error> {
-    let f = Fields::of(v, "HotkeyRegisterFailure")?;
-    Ok(HotkeyRegisterFailure {
-        key: f.req("key")?,
-        accel: f.req("accel")?,
-        reason: f.opt_with("reason", enums::hotkey_failure_reason)?,
-        conflicts_with: f.opt("conflictsWith")?,
-    })
-}
+crate::slim_schema::slim_schema!(MainOpp, reader [
+    /// 主窗精简 `opp`（同 `MainOpp` 的 derive）。
+    fn main_opp -> MainOpp
+]);
 
-fn http_overlay_error(v: &Value) -> Result<HttpOverlayErrorVM, Error> {
-    let f = Fields::of(v, "HttpOverlayErrorVM")?;
-    Ok(HttpOverlayErrorVM {
-        kind: f.req("kind")?,
-        port: f.opt("port")?,
-        detail: f.req("detail")?,
-    })
-}
-
-fn lost_matches(v: &Value) -> Result<LostMatchesVM, Error> {
-    let f = Fields::of(v, "LostMatchesVM")?;
-    Ok(LostMatchesVM {
-        count: f.req("count")?,
-        last_at: f.req("lastAt")?,
-    })
-}
-
-/// 主窗精简 `cardsDb`（同 `MainCardsDb` 的 derive）。
-fn main_cards_db(v: &Value) -> Result<MainCardsDb, Error> {
-    let f = Fields::of(v, "MainCardsDb")?;
-    let out = MainCardsDb {
-        revision: f.opt("revision")?,
-        status: f.req_with("status", enums::cards_db_status)?,
-        locale: f.req("locale")?,
-        count: f.req("count")?,
-        build: f.opt("build")?,
-    };
-    Ok(out)
-}
-
-/// 主窗精简 `opp`（同 `MainOpp` 的 derive）。
-fn main_opp(v: &Value) -> Result<MainOpp, Error> {
-    let f = Fields::of(v, "MainOpp")?;
-    let out = MainOpp {
-        name: f.opt("name")?,
-        deck_imported: f.req("deckImported")?,
-    };
-    Ok(out)
-}
-
-/// 主窗精简 `game`（同 `MainGame` 的 derive）。
-fn main_game(v: &Value) -> Result<MainGame, Error> {
-    let f = Fields::of(v, "MainGame")?;
-    let out = MainGame {
-        in_game: f.req("inGame")?,
-        game_type: f.opt("gameType")?,
-        format_type: f.opt("formatType")?,
-        my_class: f.opt("myClass")?,
-        result: f.opt("result")?,
-        is_arena: f.opt("isArena")?,
-    };
-    Ok(out)
-}
+crate::slim_schema::slim_schema!(MainGame, reader [
+    /// 主窗精简 `game`（同 `MainGame` 的 derive）。
+    fn main_game -> MainGame
+]);
 
 #[cfg(test)]
 mod tests {

@@ -11,3 +11,4 @@
 {"deck":{"1":0,"2":1},"hand":{"1":1,"2":0},"type":"counts"}
 {"beingPlayed":false,"cardId":"A1","cardType":"MINION","controller":2,"deathrattle":false,"dormant":false,"duringMulligan":false,"entityId":25,"from":"HAND","fromController":1,"premium":0,"reborn":false,"secretTriggered":false,"setupPhase":false,"to":"DECK","type":"zone"}
 {"deck":{"1":0,"2":2},"hand":{"1":0,"2":0},"type":"counts"}
+{"cardId":"A1","controller":2,"entityId":25,"premium":0,"type":"reveal","zone":"DECK"}

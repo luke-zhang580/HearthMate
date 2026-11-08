@@ -142,7 +142,7 @@ fn hand_card(t: &Tracker, entity_id: i64) -> OppHandCardVM {
     let hand = t.opp_vm().hand;
     let card = hand
         .iter()
-        .find(|c| c.entity_id == Some(entity_id))
+        .find(|c| c.entity_id == entity_id)
         .cloned()
         .unwrap_or_else(|| panic!("对手手牌里应有实体 {entity_id}：{hand:?}"));
     assert!(
@@ -335,7 +335,7 @@ fn hidden_tutor_context_suppresses_only_the_exact_displayed_creator() {
             .opp_vm()
             .hand
             .into_iter()
-            .find(|card| card.entity_id == Some(90))
+            .find(|card| card.entity_id == 90)
             .expect("revealed hand entity");
         assert_eq!(
             revealed.card_id.as_deref(),

@@ -2,56 +2,45 @@
 
 use hm_contract::ipc::{AboutInfo, MetaDecksReply};
 use hm_contract::types::{MetaDeckVM, MetaDecksVM};
-use serde_json::{Error, Value};
 
-use crate::value_de::{seq_with, Fields};
+use crate::value_de::{seq_with, struct_readers};
 
-pub(crate) fn meta_decks(v: &Value) -> Result<MetaDecksReply, Error> {
-    let f = Fields::of(v, "MetaDecksReply")?;
-    Ok(MetaDecksReply {
-        ok: f.req("ok")?,
-        error: f.opt("error")?,
-        data: f.req_with("data", meta_data)?,
-    })
-}
+struct_readers! {
+    pub(crate) fn meta_decks -> MetaDecksReply {
+        req ok,
+        opt error,
+        req data: meta_data,
+    }
 
-fn meta_data(v: &Value) -> Result<MetaDecksVM, Error> {
-    let f = Fields::of(v, "MetaDecksVM")?;
-    Ok(MetaDecksVM {
-        decks: f.req_with("decks", |v| seq_with(v, meta_deck))?,
-        format: f.req("format")?,
-        rank: f.req("rank")?,
-        time: f.req("time")?,
-        updated_at: f.opt("updatedAt")?,
-        fetched_at: f.req("fetchedAt")?,
-        stale: f.req("stale")?,
-        source: f.req("source")?,
-    })
-}
+    fn meta_data -> MetaDecksVM {
+        req decks: |v| seq_with(v, meta_deck),
+        req format,
+        req rank,
+        req time,
+        opt updated_at,
+        req fetched_at,
+        req stale,
+        req source,
+    }
 
-fn meta_deck(v: &Value) -> Result<MetaDeckVM, Error> {
-    let f = Fields::of(v, "MetaDeckVM")?;
-    Ok(MetaDeckVM {
-        deck_code: f.req("deckCode")?,
-        klass: f.req("klass")?,
-        archetype_id: f.req("archetypeId")?,
-        archetype_name: f.req("archetypeName")?,
-        winrate: f.req("winrate")?,
-        games: f.req("games")?,
-    })
-}
+    fn meta_deck -> MetaDeckVM {
+        req deck_code,
+        req klass,
+        req archetype_id,
+        req archetype_name,
+        req winrate,
+        req games,
+    }
 
-pub(crate) fn about_info(v: &Value) -> Result<AboutInfo, Error> {
-    let f = Fields::of(v, "AboutInfo")?;
-    Ok(AboutInfo {
-        version: f.req("version")?,
-        commit: f.req("commit")?,
-        build_date: f.req("buildDate")?,
-        data_dir: f.req("dataDir")?,
-        logs_dir: f.req("logsDir")?,
-        licenses_dir: f.req("licensesDir")?,
-        update_repo: f.req("updateRepo")?,
-    })
+    pub(crate) fn about_info -> AboutInfo {
+        req version,
+        req commit,
+        req build_date,
+        req data_dir,
+        req logs_dir,
+        req licenses_dir,
+        req update_repo,
+    }
 }
 
 #[cfg(test)]

@@ -31,7 +31,6 @@ use crate::types::{
 use super::model::{
     grave_key, is_hs_secret_card, is_hs_secret_zone_quest, is_non_board_occupancy_type,
 };
-use super::rules_api::{PlayerCounterTagKind, SecretTrigger, SecretTriggerCtx};
 use super::session::{
     board_entity_state, BoardFlags, DeckKnownEntry, DiscoverSession, HandEnterTurn, HandGained,
     HeldSpellCast, HeldSpellCasts, HeroVitals, MinionInPlay, OppHandRec, OppSummonedRec,
@@ -39,6 +38,8 @@ use super::session::{
     TurnGraved, MAX_PENDING_CASTS,
 };
 use super::{model::EffectEntry, model::GraveEntry, Tracker};
+use crate::rules::secrets::{SecretTrigger, SecretTriggerCtx};
+use crate::rules::special_counters::PlayerCounterTagKind;
 
 /// 最近保留的发现会话数（T-14）。
 const RECENT_DISCOVERS_MAX: usize = 4;
@@ -316,6 +317,7 @@ impl Tracker {
                 if *controller > 0 && self.cs.secret_trigger_blocks.insert(*block_seq) {
                     let count = self
                         .cs
+                        .history
                         .secret_triggers
                         .entry(*controller)
                         .or_default()
@@ -389,11 +391,25 @@ impl Tracker {
                 entity_id,
                 card_id,
                 controller,
+                deck_observation: crate::events::LiveDeckReveal::Confirmed,
+                ..
+            } => self.note_deck_known(
+                *entity_id,
+                *controller,
+                card_id,
+                DeckKnownSource::Reveal,
+                None,
+            ),
+            PowerEvent::Reveal {
+                entity_id,
+                card_id,
+                controller,
                 zone,
                 premium,
                 identity_changed,
                 creator_dbf_id,
                 creator_card_id,
+                ..
             } => self.on_reveal(
                 ev,
                 RevealEv {
@@ -421,7 +437,7 @@ impl Tracker {
                 edge,
             } => {
                 // 效果改写了该牌的顺序，旧的绝对序号不能在下次揭示时覆盖新的边缘信息。
-                self.cs.deck_positions.shift_remove(entity_id);
+                self.cs.history.deck_positions.shift_remove(entity_id);
                 self.note_deck_known(
                     *entity_id,
                     *controller,
@@ -430,9 +446,9 @@ impl Tracker {
                     Some(DeckPosition::Named(*edge)),
                 );
                 let known = if *controller == self.cs.my_player_id {
-                    &mut self.cs.my_deck_known
+                    &mut self.cs.history.deck_known.mine
                 } else {
-                    &mut self.cs.opp_deck_known
+                    &mut self.cs.history.deck_known.opp
                 };
                 if let Some(index) = known.get_index_of(entity_id) {
                     let target = if *edge == crate::types::DeckPositionNamed::Top {
@@ -495,6 +511,107 @@ impl Tracker {
                 targets,
             }),
         }
+        self.note_counter_seen(ev);
+    }
+
+    /// 只从已接受的实际归属集合记本局观察事实，不扫描实体卡号或推测来源。
+    fn note_counter_seen(&mut self, ev: &PowerEvent) {
+        if self.bg.bg_mode
+            || !self.cs.game.in_game
+            || !matches!(
+                ev,
+                PowerEvent::Zone { .. }
+                    | PowerEvent::Reveal { .. }
+                    | PowerEvent::ControlChange { .. }
+                    | PowerEvent::DeckEdge { .. }
+                    | PowerEvent::Joust { .. }
+            )
+        {
+            return;
+        }
+        let cs = &mut self.cs;
+        // 库存账也包含初始定义和重连快照，只有本条事件的已接受身份能补入观察史。
+        let deck_observation = match ev {
+            PowerEvent::Zone {
+                entity_id,
+                card_id,
+                controller,
+                from,
+                to,
+                setup_phase,
+                during_mulligan,
+                synthesized_snapshot,
+                ..
+            } if to == "DECK"
+                && from != "DECK"
+                && !setup_phase
+                && !during_mulligan
+                && !synthesized_snapshot =>
+            {
+                cs.my_deck_origin
+                    .get(entity_id)
+                    .filter(|id| *id == card_id)
+                    .map(|id| (*controller, id))
+            }
+            PowerEvent::Reveal {
+                entity_id,
+                card_id,
+                controller,
+                deck_observation:
+                    crate::events::LiveDeckReveal::Revealed | crate::events::LiveDeckReveal::Confirmed,
+                ..
+            }
+            | PowerEvent::DeckEdge {
+                entity_id,
+                card_id,
+                controller,
+                ..
+            } => cs
+                .history
+                .deck_known
+                .mine
+                .get(entity_id)
+                .filter(|entry| entry.card_id == *card_id)
+                .map(|entry| (*controller, &entry.card_id)),
+            PowerEvent::Joust {
+                entity_id,
+                card_id,
+                controller,
+                zone,
+            } if zone.is_empty() || zone == "DECK" => cs
+                .history
+                .deck_known
+                .mine
+                .get(entity_id)
+                .filter(|entry| entry.card_id == *card_id)
+                .map(|entry| (*controller, &entry.card_id)),
+            _ => None,
+        };
+        if let Some((controller, id)) = deck_observation {
+            if controller > 0 && controller == cs.my_player_id && !id.is_empty() {
+                cs.counter_seen.mine.insert(id.clone());
+            }
+        }
+        cs.counter_seen.mine.extend(
+            cs.my_hand
+                .values()
+                .chain(cs.played.mine.keys())
+                .chain(cs.history.grave.mine.values().map(|entry| &entry.card_id))
+                .filter(|id| !id.is_empty())
+                .cloned(),
+        );
+        cs.counter_seen.opp.extend(
+            cs.played
+                .opp
+                .keys()
+                .chain(
+                    cs.opp_hand
+                        .values()
+                        .filter_map(|entry| entry.card_id.as_ref()),
+                )
+                .filter(|id| !id.is_empty())
+                .cloned(),
+        );
     }
 
     /* ═══════════ POWER 块结束（第十二轮，`r12-parser-spec.md` 第 2 项） ═══════════ */
@@ -613,8 +730,9 @@ impl Tracker {
         }
         let mine = ev.controller == self.cs.my_player_id;
         if mine && ev.from == "SETASIDE" && matches!(ev.to, "HAND" | "GRAVEYARD") {
-            if let Some(origin) = self.cs.sideboard_offers.shift_remove(&ev.entity_id) {
+            if let Some(origin) = self.cs.history.sideboard_offers.shift_remove(&ev.entity_id) {
                 self.cs
+                    .history
                     .sideboard_taken
                     .entry(ev.entity_id)
                     .or_insert(origin);
@@ -682,22 +800,25 @@ impl Tracker {
             && self.shuffle_counts_once(&ev)
         {
             if ev.controller == self.cs.my_player_id {
-                self.cs.my_shuffled += 1;
+                self.cs.history.shuffled.mine += 1;
             } else {
-                self.cs.opp_shuffled += 1;
+                self.cs.history.shuffled.opp += 1;
             }
         }
 
         // 抽牌来源独立于 CREATOR；生成后洗入的牌也可能被定向抽到。
         // HDT: commit 98de5ceaab1f57ac181d0f1e8dbe6810909965bf (SecretsManager).
         if !matches!(ev.to, "HAND" | "SECRET") {
-            self.cs.entity_drawers.shift_remove(&ev.entity_id);
+            self.cs.history.entity_drawers.shift_remove(&ev.entity_id);
         }
         if ev.from == "DECK" && ev.to == "HAND" && !self.bg.bg_mode {
-            self.cs.entity_drawers.shift_remove(&ev.entity_id);
+            self.cs.history.entity_drawers.shift_remove(&ev.entity_id);
             if !ev.setup_phase && !ev.during_mulligan && !ev.synthesized_snapshot {
                 if let Some(source) = &ev.block_ctx.draw_source_card_id {
-                    self.cs.entity_drawers.insert(ev.entity_id, source.clone());
+                    self.cs
+                        .history
+                        .entity_drawers
+                        .insert(ev.entity_id, source.clone());
                 }
             }
         }
@@ -751,7 +872,10 @@ impl Tracker {
         self.note_kindred_play(&ev, from_mine);
         self.note_mother_zone(&ev);
         if ev.from == "HAND" {
-            self.cs.my_hand_enter_turn.shift_remove(&ev.entity_id);
+            self.cs
+                .history
+                .my_hand_enter_turn
+                .shift_remove(&ev.entity_id);
             self.cs.entity_cost.shift_remove(&ev.entity_id);
         }
         // 任务进度缓存只对仍在局内的实体有意义（T-21）
@@ -771,7 +895,7 @@ impl Tracker {
         owner_mine: Option<bool>,
         in_deck: bool,
     ) {
-        self.cs.entity_drawers.shift_remove(&entity_id);
+        self.cs.history.entity_drawers.shift_remove(&entity_id);
         self.cs.forget_keywords(entity_id);
         self.cs.entity_cost.shift_remove(&entity_id);
         self.cs.opp_hand_cost_delta.shift_remove(&entity_id);
@@ -789,10 +913,10 @@ impl Tracker {
         }
         if mine {
             if !self.bg.bg_mode && self.cs.my_deck_generated.insert(entity_id) {
-                self.cs.my_deck_model_tainted = true;
+                self.cs.deck_model_tainted.mine = true;
             }
-        } else if self.cs.opp_deck_generated.insert(entity_id) {
-            self.cs.opp_deck_model_tainted = true;
+        } else if self.cs.history.opp_deck_generated.insert(entity_id) {
+            self.cs.deck_model_tainted.opp = true;
         }
     }
 
@@ -843,13 +967,13 @@ impl Tracker {
         if ev.from == "HAND" && ev.to == "DECK" && self.cs.turn_drawn.shift_remove(&ev.entity_id) {
             let (all, turn) = if from_mine {
                 (
-                    &mut self.cs.my_cards_drawn,
-                    &mut self.cs.my_cards_drawn_this_turn,
+                    &mut self.cs.history.cards_drawn.mine,
+                    &mut self.cs.cards_drawn_this_turn.mine,
                 )
             } else {
                 (
-                    &mut self.cs.opp_cards_drawn,
-                    &mut self.cs.opp_cards_drawn_this_turn,
+                    &mut self.cs.history.cards_drawn.opp,
+                    &mut self.cs.cards_drawn_this_turn.opp,
                 )
             };
             *all = (*all - 1).max(0);
@@ -859,9 +983,9 @@ impl Tracker {
         if ev.from == "GRAVEYARD" && ev.to != "GRAVEYARD" {
             if let Some(rec) = self.cs.turn_graved.shift_remove(&ev.entity_id) {
                 let map = if rec.mine {
-                    &mut self.cs.my_grave
+                    &mut self.cs.history.grave.mine
                 } else {
-                    &mut self.cs.opp_grave
+                    &mut self.cs.history.grave.opp
                 };
                 if let Some(g) = map.get_mut(&rec.key) {
                     g.count -= 1;
@@ -875,13 +999,13 @@ impl Tracker {
                 if rec.minion_died {
                     let (all, turn) = if rec.mine {
                         (
-                            &mut self.cs.my_minions_died,
-                            &mut self.cs.my_minions_died_this_turn,
+                            &mut self.cs.history.minions_died.mine,
+                            &mut self.cs.minions_died_this_turn.mine,
                         )
                     } else {
                         (
-                            &mut self.cs.opp_minions_died,
-                            &mut self.cs.opp_minions_died_this_turn,
+                            &mut self.cs.history.minions_died.opp,
+                            &mut self.cs.minions_died_this_turn.opp,
                         )
                     };
                     *all = (*all - 1).max(0);
@@ -1145,9 +1269,9 @@ impl Tracker {
         self.collect_grave(mine, &dead);
         if self.card_type_alias(dead.card_id).as_deref() == Some("MINION") {
             if mine {
-                self.cs.my_minions_died += 1;
+                self.cs.history.minions_died.mine += 1;
             } else {
-                self.cs.opp_minions_died += 1;
+                self.cs.history.minions_died.opp += 1;
             }
         }
     }
@@ -1204,9 +1328,9 @@ impl Tracker {
         let eid = ev.entity_id;
         for side in [true, false] {
             let known = if side {
-                self.cs.my_deck_known.get(&eid)
+                self.cs.history.deck_known.mine.get(&eid)
             } else {
-                self.cs.opp_deck_known.get(&eid)
+                self.cs.history.deck_known.opp.get(&eid)
             };
             if (!side || self.cs.reconnect_board_replay.hand_baseline.is_some())
                 && !self.deck_origins(side).contains_key(&eid)
@@ -1306,9 +1430,9 @@ impl Tracker {
             from_my_deck |= side && settled;
             if changed_in_deck && original {
                 if side {
-                    self.cs.my_deck_model_tainted = true;
+                    self.cs.deck_model_tainted.mine = true;
                 } else {
-                    self.cs.opp_deck_model_tainted = true;
+                    self.cs.deck_model_tainted.opp = true;
                 }
                 self.deck_generated_mut(side).insert(eid);
             }
@@ -1328,20 +1452,20 @@ impl Tracker {
     fn note_drawn_while_disconnected(&mut self, ev: &ZoneEv<'_>, from_my_deck: bool) {
         let eid = ev.entity_id;
         if from_my_deck {
-            self.cs.my_cards_drawn += 1;
+            self.cs.history.cards_drawn.mine += 1;
             return;
         }
         if ev.card_id.is_empty()
             || ev.creator_card_id.is_some()
             || ev.creator_dbf_id.is_some()
             || self.cs.my_deck_debited.contains(&eid)
-            || self.cs.opp_deck_origin.contains_key(&eid)
+            || self.cs.history.opp_deck_origin.contains_key(&eid)
             || self.cs.reconnect_opp_hand_replay.contains_key(&eid)
         {
             return;
         }
         if self.settle_deck_exit(eid, true, ev.card_id) {
-            self.cs.my_cards_drawn += 1;
+            self.cs.history.cards_drawn.mine += 1;
         }
     }
 
@@ -1366,7 +1490,7 @@ impl Tracker {
                 if to_me {
                     // 对手手牌被偷/换到我手
                     self.cs.opp_hand.shift_remove(&entity_id);
-                    self.cs.stolen_hand.shift_remove(&entity_id);
+                    self.cs.history.stolen_hand.shift_remove(&entity_id);
                     let original_deck_entity = self.original_deck_entity(entity_id, true);
                     let joined_copy = self.is_sideboard_joined_copy(entity_id, card_id);
                     if !card_id.is_empty() && (!original_deck_entity || joined_copy) {
@@ -1379,7 +1503,7 @@ impl Tracker {
                         );
                     }
                     self.cs.my_hand.insert(entity_id, card_id.to_owned());
-                    self.cs.my_hand_enter_turn.insert(
+                    self.cs.history.my_hand_enter_turn.insert(
                         entity_id,
                         HandEnterTurn {
                             turn: self.cs.game.turn,
@@ -1388,18 +1512,15 @@ impl Tracker {
                     );
                     if from_controller > 0 && from_controller != self.cs.my_player_id {
                         self.cs.reconnect_held_replay.shift_remove(&entity_id);
-                        // 确实是从对手手里换控过来的：这张记「我偷来的」
-                        self.cs.my_stolen_hand.insert(entity_id);
                     }
                     self.cs.reconnect_opp_hand_replay.shift_remove(&entity_id);
                     self.touch_held_oracle(entity_id, card_id, true);
                 } else if from_me {
                     // 我的手牌被偷/换到对手手
                     self.cs.my_hand_gained.shift_remove(&entity_id);
-                    self.cs.my_stolen_hand.shift_remove(&entity_id);
                     self.cs.my_hand.shift_remove(&entity_id);
-                    self.cs.my_hand_creator.shift_remove(&entity_id);
-                    self.cs.my_hand_enter_turn.shift_remove(&entity_id);
+                    self.cs.history.my_hand_creator.shift_remove(&entity_id);
+                    self.cs.history.my_hand_enter_turn.shift_remove(&entity_id);
                     self.cs.reconnect_held_replay.shift_remove(&entity_id);
                     self.cs.reconnect_opp_hand_replay.shift_remove(&entity_id);
                     self.cs.held_spell_casts.shift_remove(&entity_id);
@@ -1414,7 +1535,7 @@ impl Tracker {
                             creator_card_id: None,
                         },
                     );
-                    self.cs.stolen_hand.insert(entity_id);
+                    self.cs.history.stolen_hand.insert(entity_id);
                 }
             }
             "DECK" => {
@@ -1591,9 +1712,12 @@ impl Tracker {
             }
         }
         if self.cs.my_hand.contains_key(&entity_id)
-            && !self.cs.my_hand_creator.contains_key(&entity_id)
+            && !self.cs.history.my_hand_creator.contains_key(&entity_id)
         {
-            self.cs.my_hand_creator.insert(entity_id, cc.clone());
+            self.cs
+                .history
+                .my_hand_creator
+                .insert(entity_id, cc.clone());
         }
         if self.cs.active_secrets.contains_key(&entity_id)
             && !self.cs.secret_creators.contains_key(&entity_id)
@@ -1873,9 +1997,9 @@ impl Tracker {
         if tag == crate::events::MINION_MANA_SPENT_TAG {
             if !self.bg.bg_mode && player_id > 0 && value > 0 {
                 let count = if player_id == self.cs.my_player_id {
-                    &mut self.cs.my_minion_mana
+                    &mut self.cs.history.minion_mana.mine
                 } else {
-                    &mut self.cs.opp_minion_mana
+                    &mut self.cs.history.minion_mana.opp
                 };
                 *count = count.saturating_add(value);
             }
@@ -2030,7 +2154,7 @@ impl Tracker {
                     .and_then(|id| self.cards.get_by_alias(id))
                     .is_some_and(|c| card_has_mechanic(Some(c), "DISCOVER"));
                 if has_discover {
-                    self.cs.my_discovers += 1;
+                    self.cs.history.my_discovers += 1;
                 }
             }
             self.cs.recent_discovers.shift_remove(&d.choice_id);
@@ -2062,17 +2186,17 @@ impl Tracker {
         // 本局英雄攻击次数（战棋战斗不计）
         if !self.bg.bg_mode && attacker_is_hero && attacker_controller > 0 {
             if attacker_controller == self.cs.my_player_id {
-                self.cs.my_hero_attacks += 1;
+                self.cs.history.hero_attacks.mine += 1;
             } else {
-                self.cs.opp_hero_attacks += 1;
+                self.cs.history.hero_attacks.opp += 1;
             }
         }
         // 本局友方角色攻击次数（`card-support-questions.md` Q17，穆拉丁的奋战；每个攻击块一次，战棋战斗不计）
         if !self.bg.bg_mode && attacker_controller > 0 {
             if attacker_controller == self.cs.my_player_id {
-                self.cs.my_friendly_attacks += 1;
+                self.cs.history.friendly_attacks.mine += 1;
             } else {
-                self.cs.opp_friendly_attacks += 1;
+                self.cs.history.friendly_attacks.opp += 1;
             }
         }
         // An attack starts a new root action. A spell's own inference only
@@ -2121,10 +2245,16 @@ impl Tracker {
         if !self.bg.bg_mode && ev.is_hero && ev.controller > 0 {
             if ev.controller == self.cs.my_player_id {
                 if self.cs.game.my_turn {
-                    self.cs.my_damage_on_turn = self.cs.my_damage_on_turn.saturating_add(ev.amount);
+                    self.cs.history.damage_on_turn.mine = self
+                        .cs
+                        .history
+                        .damage_on_turn
+                        .mine
+                        .saturating_add(ev.amount);
                 }
             } else if !self.cs.game.my_turn {
-                self.cs.opp_damage_on_turn = self.cs.opp_damage_on_turn.saturating_add(ev.amount);
+                self.cs.history.damage_on_turn.opp =
+                    self.cs.history.damage_on_turn.opp.saturating_add(ev.amount);
             }
         }
         // 清算（CS3_016）：归因 + 回合闸门 + 攻击者存活门。打在英雄身上被护甲吸收的部分也算（`card-support-questions.md`
@@ -2409,6 +2539,7 @@ impl Tracker {
             pieces.push(piece_id.clone());
         }
         self.cs
+            .history
             .starships_launched
             .push(super::session::StarshipLaunch {
                 controller: owner,
@@ -2515,7 +2646,10 @@ impl Tracker {
             return;
         }
         if ev.identity_changed || (ev.from == "HAND" && ev.to != "HAND") {
-            self.cs.conflux_hand_guess.shift_remove(&ev.entity_id);
+            self.cs
+                .history
+                .conflux_hand_guess
+                .shift_remove(&ev.entity_id);
         }
         let Some(creator) = ev
             .block_ctx
@@ -2541,17 +2675,20 @@ impl Tracker {
         if ev.to == "PLAY" && ev.from != "PLAY" {
             if !ev.card_id.is_empty() && self.zone_card_type(ev).as_deref() == Some("MINION") {
                 self.cs
+                    .history
                     .conflux_latest_summon
                     .insert(creator.entity_id, (block_seq, ev.card_id.to_owned()));
             }
         } else if ev.to == "HAND" && ev.from == "CREATED" {
             let same_use = self
                 .cs
+                .history
                 .conflux_latest_summon
                 .get(&creator.entity_id)
                 .filter(|(seq, _)| *seq == block_seq);
             if let Some((_, summoned)) = same_use {
                 self.cs
+                    .history
                     .conflux_hand_guess
                     .entry(ev.entity_id)
                     .or_insert_with(|| summoned.clone());
@@ -2679,6 +2816,7 @@ impl Tracker {
             )
             || self
                 .cs
+                .history
                 .companion_upgrades
                 .iter()
                 .any(|u| u.entity_id == source_entity_id)
@@ -2686,6 +2824,7 @@ impl Tracker {
             return;
         }
         self.cs
+            .history
             .companion_upgrades
             .push(super::session::CompanionUpgrade {
                 controller,
@@ -2714,14 +2853,22 @@ impl Tracker {
         };
         // clamp ≥0（P3-26 防御）
         self.cs.counts = super::session::Counts {
-            my_hand: get(hand, my).max(0),
-            my_hand_known: my > 0 && hand.get(&my.to_string()).is_some_and(|n| *n >= 0),
-            my_deck: get(deck, my).max(0),
-            my_deck_known: my > 0 && deck.get(&my.to_string()).is_some_and(|n| *n >= 0),
-            opp_hand: get(hand, opp_id).max(0),
-            opp_hand_known: opp_id > 0 && hand.get(&opp_id.to_string()).is_some_and(|n| *n >= 0),
-            opp_deck: get(deck, opp_id).max(0),
-            opp_deck_known: opp_id > 0 && deck.get(&opp_id.to_string()).is_some_and(|n| *n >= 0),
+            hand: super::session::PerSide {
+                mine: get(hand, my).max(0),
+                opp: get(hand, opp_id).max(0),
+            },
+            hand_known: super::session::PerSide {
+                mine: my > 0 && hand.get(&my.to_string()).is_some_and(|n| *n >= 0),
+                opp: opp_id > 0 && hand.get(&opp_id.to_string()).is_some_and(|n| *n >= 0),
+            },
+            deck: super::session::PerSide {
+                mine: get(deck, my).max(0),
+                opp: get(deck, opp_id).max(0),
+            },
+            deck_known: super::session::PerSide {
+                mine: my > 0 && deck.get(&my.to_string()).is_some_and(|n| *n >= 0),
+                opp: opp_id > 0 && deck.get(&opp_id.to_string()).is_some_and(|n| *n >= 0),
+            },
         };
     }
 
@@ -2924,7 +3071,7 @@ impl Tracker {
                 // 补记「获得」标记
                 if zone == "HAND" && controller == self.cs.my_player_id {
                     let foreign = az
-                        || (!self.cs.my_unresolved_draws.contains_key(&entity_id)
+                        || (!self.cs.history.my_unresolved_draws.contains_key(&entity_id)
                             && self.dbf_of(card_id).is_none());
                     if foreign {
                         self.cs.my_hand_gained.insert(
@@ -2938,12 +3085,13 @@ impl Tracker {
                 }
             } else {
                 self.cs
+                    .history
                     .opp_deck_origin
                     .insert(entity_id, card_id.to_string());
-                if !self.cs.opp_deck_generated.contains(&entity_id) {
+                if !self.cs.history.opp_deck_generated.contains(&entity_id) {
                     self.opp_dec_remaining(card_id);
                 }
-                self.cs.opp_deck_debited.insert(entity_id);
+                self.cs.history.opp_deck_debited.insert(entity_id);
             }
         }
         // 品质学习
@@ -3012,19 +3160,35 @@ impl Tracker {
     /// TS `knownCardIdOfEntity`。
     pub(super) fn known_card_id_of_entity(&self, entity_id: i64) -> String {
         let pick = |s: Option<&String>| s.filter(|x| !x.is_empty()).cloned();
-        pick(self.cs.my_deck_known.get(&entity_id).map(|e| &e.card_id))
-            .or_else(|| pick(self.cs.opp_deck_known.get(&entity_id).map(|e| &e.card_id)))
-            .or_else(|| pick(self.cs.my_deck_origin.get(&entity_id)))
-            .or_else(|| pick(self.cs.opp_deck_origin.get(&entity_id)))
-            .or_else(|| pick(self.cs.my_hand.get(&entity_id)))
-            .or_else(|| {
+        pick(
+            self.cs
+                .history
+                .deck_known
+                .mine
+                .get(&entity_id)
+                .map(|e| &e.card_id),
+        )
+        .or_else(|| {
+            pick(
                 self.cs
-                    .opp_hand
+                    .history
+                    .deck_known
+                    .opp
                     .get(&entity_id)
-                    .and_then(|r| r.card_id.clone())
-                    .filter(|x| !x.is_empty())
-            })
-            .unwrap_or_default()
+                    .map(|e| &e.card_id),
+            )
+        })
+        .or_else(|| pick(self.cs.my_deck_origin.get(&entity_id)))
+        .or_else(|| pick(self.cs.history.opp_deck_origin.get(&entity_id)))
+        .or_else(|| pick(self.cs.my_hand.get(&entity_id)))
+        .or_else(|| {
+            self.cs
+                .opp_hand
+                .get(&entity_id)
+                .and_then(|r| r.card_id.clone())
+                .filter(|x| !x.is_empty())
+        })
+        .unwrap_or_default()
     }
 
     /// TS `noteDeckKnown`。集成测试直接调它模拟「牌库位置已知」，所以留 `pub`。
@@ -3041,6 +3205,7 @@ impl Tracker {
         }
         let position = position.or_else(|| {
             self.cs
+                .history
                 .deck_positions
                 .get(&entity_id)
                 .filter(|(pid, pos)| *pid == controller && *pos > 0)
@@ -3048,9 +3213,9 @@ impl Tracker {
         });
         let mine = controller == self.cs.my_player_id;
         let known = if mine {
-            &mut self.cs.my_deck_known
+            &mut self.cs.history.deck_known.mine
         } else {
-            &mut self.cs.opp_deck_known
+            &mut self.cs.history.deck_known.opp
         };
         if let Some(prev) = known.get_mut(&entity_id) {
             prev.card_id = card_id.to_string();
@@ -3071,9 +3236,9 @@ impl Tracker {
 
     /// TS `dropDeckKnown`。
     fn drop_deck_known(&mut self, entity_id: i64) {
-        self.cs.deck_positions.shift_remove(&entity_id);
-        self.cs.my_deck_known.shift_remove(&entity_id);
-        self.cs.opp_deck_known.shift_remove(&entity_id);
+        self.cs.history.deck_positions.shift_remove(&entity_id);
+        self.cs.history.deck_known.mine.shift_remove(&entity_id);
+        self.cs.history.deck_known.opp.shift_remove(&entity_id);
     }
 
     /// TS `noteDeckPosition`（L4）。
@@ -3090,15 +3255,16 @@ impl Tracker {
         let mine = controller == self.cs.my_player_id;
         if position > 0 {
             self.cs
+                .history
                 .deck_positions
                 .insert(entity_id, (controller, position));
         } else {
-            self.cs.deck_positions.shift_remove(&entity_id);
+            self.cs.history.deck_positions.shift_remove(&entity_id);
         }
         let known = if mine {
-            &mut self.cs.my_deck_known
+            &mut self.cs.history.deck_known.mine
         } else {
-            &mut self.cs.opp_deck_known
+            &mut self.cs.history.deck_known.opp
         };
         if position <= 0 {
             // 位置归零表示不再知道其顺序；卡牌身份仍已知，但不能继续标作牌库顶 / 底。
@@ -3130,12 +3296,13 @@ impl Tracker {
     /// 作废 `controller` 牌库的全部位置情报，身份保留（洗牌；越时因果战吼次数拿不准时也走这里，`deck_reverse.rs`）。
     pub(super) fn clear_deck_order(&mut self, controller: i64) {
         self.cs
+            .history
             .deck_positions
             .retain(|_, (pid, _)| *pid != controller);
         let known = if controller == self.cs.my_player_id {
-            &mut self.cs.my_deck_known
+            &mut self.cs.history.deck_known.mine
         } else {
-            &mut self.cs.opp_deck_known
+            &mut self.cs.history.deck_known.opp
         };
         for entry in known.values_mut() {
             entry.position = None;
@@ -3168,10 +3335,10 @@ impl Tracker {
                 self.cs.my_deck_debited.insert(ev.entity_id);
             } else if !self.deck_debited(from_mine).contains(&ev.entity_id) {
                 // 对手的牌离开其牌库且身份已知
-                if !self.cs.opp_deck_generated.contains(&ev.entity_id) {
+                if !self.cs.history.opp_deck_generated.contains(&ev.entity_id) {
                     self.opp_dec_remaining(ev.card_id);
                 }
-                self.cs.opp_deck_debited.insert(ev.entity_id);
+                self.cs.history.opp_deck_debited.insert(ev.entity_id);
             }
         }
         if ev.to != "DECK" {
@@ -3343,50 +3510,50 @@ impl Tracker {
             || self.is_sideboard_joined_copy(entity_id, card_id)
             || (!self.original_deck_entity(entity_id, true)
                 && (self.cs.my_deck_generated.contains(&entity_id)
-                    || self.cs.opp_deck_origin.contains_key(&entity_id)
-                    || self.cs.my_hand_creator.contains_key(&entity_id)))
+                    || self.cs.history.opp_deck_origin.contains_key(&entity_id)
+                    || self.cs.history.my_hand_creator.contains_key(&entity_id)))
     }
 
     fn deck_origins(&self, mine: bool) -> &IndexMap<i64, String> {
         if mine {
             &self.cs.my_deck_origin
         } else {
-            &self.cs.opp_deck_origin
+            &self.cs.history.opp_deck_origin
         }
     }
     fn deck_origins_mut(&mut self, mine: bool) -> &mut IndexMap<i64, String> {
         if mine {
             &mut self.cs.my_deck_origin
         } else {
-            &mut self.cs.opp_deck_origin
+            &mut self.cs.history.opp_deck_origin
         }
     }
     fn deck_debited(&self, mine: bool) -> &IndexSet<i64> {
         if mine {
             &self.cs.my_deck_debited
         } else {
-            &self.cs.opp_deck_debited
+            &self.cs.history.opp_deck_debited
         }
     }
     fn deck_debited_mut(&mut self, mine: bool) -> &mut IndexSet<i64> {
         if mine {
             &mut self.cs.my_deck_debited
         } else {
-            &mut self.cs.opp_deck_debited
+            &mut self.cs.history.opp_deck_debited
         }
     }
     fn deck_generated(&self, mine: bool) -> &IndexSet<i64> {
         if mine {
             &self.cs.my_deck_generated
         } else {
-            &self.cs.opp_deck_generated
+            &self.cs.history.opp_deck_generated
         }
     }
     fn deck_generated_mut(&mut self, mine: bool) -> &mut IndexSet<i64> {
         if mine {
             &mut self.cs.my_deck_generated
         } else {
-            &mut self.cs.opp_deck_generated
+            &mut self.cs.history.opp_deck_generated
         }
     }
 
@@ -3401,30 +3568,28 @@ impl Tracker {
         if played_now && !self.bg.bg_mode && !ev.card_id.is_empty() {
             if from_mine {
                 if self.acquired_hand_entity(ev.entity_id, ev.card_id) {
-                    self.cs.my_not_in_deck_played += 1;
+                    self.cs.history.not_in_deck_played.mine += 1;
                 }
             } else if let Some(rec) = self.cs.opp_hand.get(&ev.entity_id) {
                 if rec.origin == OppHandOrigin::Created || rec.creator_card_id.is_some() {
-                    self.cs.opp_not_in_deck_played += 1;
+                    self.cs.history.not_in_deck_played.opp += 1;
                 }
             }
         }
         if from_mine {
             self.cs.my_hand_gained.shift_remove(&ev.entity_id);
             self.cs.my_hand.shift_remove(&ev.entity_id);
-            self.cs.my_hand_creator.shift_remove(&ev.entity_id);
-            // 离开我方手牌即不再是「偷来在手」（对称于下面对手那本账）
-            self.cs.my_stolen_hand.shift_remove(&ev.entity_id);
+            self.cs.history.my_hand_creator.shift_remove(&ev.entity_id);
             if !ev.being_played {
                 self.cs.held_spell_casts.shift_remove(&ev.entity_id);
             }
         } else {
             if ev.during_mulligan && ev.to == "DECK" {
-                self.cs.mulligan_count += 1;
+                self.cs.history.mulligan_count += 1;
             }
             self.cs.opp_hand.shift_remove(&ev.entity_id);
             // 离开对手手牌即不再是「被偷在手」（T-21）
-            self.cs.stolen_hand.shift_remove(&ev.entity_id);
+            self.cs.history.stolen_hand.shift_remove(&ev.entity_id);
             self.clear_hand_buffs(ev.entity_id);
         }
     }
@@ -3453,8 +3618,8 @@ impl Tracker {
             && !ev.setup_phase
             && !self.rewind_replayed(ev, false)
         {
-            self.cs.my_cards_drawn += 1;
-            self.cs.my_cards_drawn_this_turn += 1;
+            self.cs.history.cards_drawn.mine += 1;
+            self.cs.cards_drawn_this_turn.mine += 1;
             self.begin_secret_action();
             self.fire_secret_trigger(SecretTrigger::CardDrawn, None, None);
         }
@@ -3462,10 +3627,14 @@ impl Tracker {
         if ev.to == "HAND" {
             self.cs.my_hand.insert(ev.entity_id, ev.card_id.to_owned());
             // 重连快照重放的是已在手的牌：已有入手回合就保留（CR-45）
-            let keep_enter_turn =
-                ev.synthesized_snapshot && self.cs.my_hand_enter_turn.contains_key(&ev.entity_id);
+            let keep_enter_turn = ev.synthesized_snapshot
+                && self
+                    .cs
+                    .history
+                    .my_hand_enter_turn
+                    .contains_key(&ev.entity_id);
             if !keep_enter_turn {
-                self.cs.my_hand_enter_turn.insert(
+                self.cs.history.my_hand_enter_turn.insert(
                     ev.entity_id,
                     HandEnterTurn {
                         turn: self.cs.game.turn,
@@ -3506,7 +3675,12 @@ impl Tracker {
             // CREATED→HAND 记「生成」）同一口径计「非起始卡组牌」（IR2-I2-06，见 counters.rs）
             let own_draw = ev.from == "DECK" && from_mine;
             // 卡库还没收录的新卡（B2-09）：不知道是不是卡组里那张，记「未知」而不是「获得·异职业」
-            let unresolved = own_draw && self.cs.my_unresolved_draws.contains_key(&ev.entity_id);
+            let unresolved = own_draw
+                && self
+                    .cs
+                    .history
+                    .my_unresolved_draws
+                    .contains_key(&ev.entity_id);
             let foreign = az_copy || (own_draw && !unresolved && self.dbf_of(ev.card_id).is_none());
             let original_deck_entity = self.original_deck_entity(ev.entity_id, true);
             // 并入牌库的备牌区复制（Beatrix，B2-02）在卡组模型里，但按游戏口径不算初始卡组
@@ -3539,8 +3713,8 @@ impl Tracker {
             && ev.to == "GRAVEYARD"
             && self.zone_card_type(ev).as_deref() == Some("MINION")
         {
-            self.cs.my_minions_died += 1;
-            self.cs.my_minions_died_this_turn += 1;
+            self.cs.history.minions_died.mine += 1;
+            self.cs.minions_died_this_turn.mine += 1;
         }
     }
 
@@ -3553,11 +3727,11 @@ impl Tracker {
         }
         // 打出后牌库整体变形 / 送进虚空（deckModel.json 的 taintOnPlay，B2-16）
         if self.rules.deck_taint_on_play(ev.card_id) {
-            self.cs.my_deck_model_tainted = true;
+            self.cs.deck_model_tainted.mine = true;
         }
         {
-            let cur = self.cs.my_played.get(ev.card_id).copied().unwrap_or(0);
-            self.cs.my_played.insert(ev.card_id.to_owned(), cur + 1);
+            let cur = self.cs.played.mine.get(ev.card_id).copied().unwrap_or(0);
+            self.cs.played.mine.insert(ev.card_id.to_owned(), cur + 1);
             let card = self.cards.get_by_alias(ev.card_id).cloned();
             let card_type = self.zone_card_type(ev);
             if let Some(card_type) = &card_type {
@@ -3574,7 +3748,7 @@ impl Tracker {
                 self.record_spell_cast(ev, true, card.as_ref(), observation.clone());
             }
             if ev.being_played {
-                self.cs.my_cards_played_this_turn += 1;
+                self.cs.cards_played_this_turn.mine += 1;
                 self.note_dragon_played(ev.card_id, true);
                 if !countered && !spell {
                     self.note_elemental_play(card.as_ref(), card_type.as_deref(), true);
@@ -3582,7 +3756,12 @@ impl Tracker {
                 }
                 self.note_class_played(ev.card_id, true);
                 self.begin_secret_action();
-                let entered = self.cs.my_hand_enter_turn.get(&ev.entity_id).copied();
+                let entered = self
+                    .cs
+                    .history
+                    .my_hand_enter_turn
+                    .get(&ev.entity_id)
+                    .copied();
                 let played_entered_hand_this_turn = entered
                     .filter(|e| !e.from_mulligan)
                     .map(|e| e.turn == self.cs.game.turn);
@@ -3641,8 +3820,8 @@ impl Tracker {
             && !ev.setup_phase
             && !self.rewind_replayed(ev, false)
         {
-            self.cs.opp_cards_drawn += 1;
-            self.cs.opp_cards_drawn_this_turn += 1;
+            self.cs.history.cards_drawn.opp += 1;
+            self.cs.cards_drawn_this_turn.opp += 1;
         }
         // 打出按发起方归属（B2-01）：我方把伪装随从打到对手一侧也是「我方打出」
         if is_play_move(ev) && !ev.card_id.is_empty() {
@@ -3658,8 +3837,8 @@ impl Tracker {
             && ev.to == "GRAVEYARD"
             && self.zone_card_type(ev).as_deref() == Some("MINION")
         {
-            self.cs.opp_minions_died += 1;
-            self.cs.opp_minions_died_this_turn += 1;
+            self.cs.history.minions_died.opp += 1;
+            self.cs.minions_died_this_turn.opp += 1;
             // 奥秘在其控制者（对手）回合不触发
             if self.cs.game.my_turn {
                 let died = self.cards.get_by_alias(ev.card_id);
@@ -3690,11 +3869,18 @@ impl Tracker {
             return;
         }
         {
-            let cur = self.cs.opp_played.get(ev.card_id).copied().unwrap_or(0);
-            self.cs.opp_played.insert(ev.card_id.to_owned(), cur + 1);
+            let cur = self.cs.played.opp.get(ev.card_id).copied().unwrap_or(0);
+            self.cs.played.opp.insert(ev.card_id.to_owned(), cur + 1);
             if ev.premium > 0 {
-                let prev = self.cs.opp_premium.get(ev.card_id).copied().unwrap_or(0);
+                let prev = self
+                    .cs
+                    .history
+                    .opp_premium
+                    .get(ev.card_id)
+                    .copied()
+                    .unwrap_or(0);
                 self.cs
+                    .history
                     .opp_premium
                     .insert(ev.card_id.to_owned(), prev.max(ev.premium));
             }
@@ -3703,12 +3889,13 @@ impl Tracker {
             match self.cs.pending_deck_exit.shift_remove(&ev.entity_id) {
                 Some(p) if !p.mine => {
                     self.cs
+                        .history
                         .opp_deck_origin
                         .insert(ev.entity_id, ev.card_id.to_owned());
-                    if !self.cs.opp_deck_generated.contains(&ev.entity_id) {
+                    if !self.cs.history.opp_deck_generated.contains(&ev.entity_id) {
                         self.opp_dec_remaining(ev.card_id);
                     }
-                    self.cs.opp_deck_debited.insert(ev.entity_id);
+                    self.cs.history.opp_deck_debited.insert(ev.entity_id);
                 }
                 Some(_) => {
                     self.cs
@@ -3737,7 +3924,7 @@ impl Tracker {
             }
             if ev.being_played {
                 self.begin_secret_action();
-                self.cs.opp_cards_played_this_turn += 1;
+                self.cs.cards_played_this_turn.opp += 1;
                 self.note_dragon_played(ev.card_id, false);
                 if !countered && !spell {
                     self.note_elemental_play(card.as_ref(), card_type.as_deref(), false);
@@ -3764,7 +3951,7 @@ impl Tracker {
                 Some("MINION") | Some("WEAPON") | Some("LOCATION")
             ) || t.is_none();
             if counts {
-                match self.cs.opp_summoned.get_mut(ev.card_id) {
+                match self.cs.history.opp_summoned.get_mut(ev.card_id) {
                     Some(cur) => {
                         cur.count += 1;
                         if cur.creator_card_id.is_none() && ev.creator_card_id.is_some() {
@@ -3772,7 +3959,7 @@ impl Tracker {
                         }
                     }
                     None => {
-                        self.cs.opp_summoned.insert(
+                        self.cs.history.opp_summoned.insert(
                             ev.card_id.to_owned(),
                             OppSummonedRec {
                                 count: 1,
@@ -4070,9 +4257,9 @@ impl Tracker {
                             });
                         if deathrattle && ev.controller > 0 {
                             let count = if ev.controller == self.cs.my_player_id {
-                                &mut self.cs.my_deathrattle_summons
+                                &mut self.cs.history.deathrattle_summons.mine
                             } else {
-                                &mut self.cs.opp_deathrattle_summons
+                                &mut self.cs.history.deathrattle_summons.opp
                             };
                             *count = count.saturating_add(1);
                         }
@@ -4154,9 +4341,9 @@ impl Tracker {
             owner_minions_in_play: Some(owner),
             owner_board_occupancy: Some(owner_occupancy),
             actor_minions_in_play: actor,
-            owner_hand_size: Some(self.cs.counts.opp_hand),
-            actor_cards_played_this_turn: Some(self.cs.my_cards_played_this_turn),
-            actor_cards_drawn_this_turn: Some(self.cs.my_cards_drawn_this_turn),
+            owner_hand_size: Some(self.cs.counts.hand.opp),
+            actor_cards_played_this_turn: Some(self.cs.cards_played_this_turn.mine),
+            actor_cards_drawn_this_turn: Some(self.cs.cards_drawn_this_turn.mine),
             is_actor_turn: Some(self.cs.game.my_turn),
             owner_has_unknown_in_play: Some(owner_unknown > 0),
             owner_hero_damaged_this_turn: self.cs.opp_hero_damaged_on_my_turn,
@@ -4254,8 +4441,8 @@ impl Tracker {
     /// unknown outcome; inferences of sealed PLAYs land, the rest are dropped.
     pub(super) fn abandon_unsealed_plays(&mut self) {
         self.settle_spell_casts();
-        if !self.cs.pending_spell_casts.is_empty() {
-            self.cs.pending_spell_casts.clear();
+        if !self.cs.history.pending_spell_casts.is_empty() {
+            self.cs.history.pending_spell_casts.clear();
             self.cs.play_timeline.mark_history_gap();
         }
         self.settle_play_secret_elims();
@@ -4396,8 +4583,8 @@ impl Tracker {
         let turn = self.cs.game.turn;
         let key = grave_key(ev.card_id, kind);
         let next_seq = if kind == GraveKind::Died {
-            self.cs.death_seq += 1;
-            Some(self.cs.death_seq)
+            self.cs.history.death_seq += 1;
+            Some(self.cs.history.death_seq)
         } else {
             None
         };
@@ -4412,9 +4599,9 @@ impl Tracker {
             },
         );
         let map = if mine {
-            &mut self.cs.my_grave
+            &mut self.cs.history.grave.mine
         } else {
-            &mut self.cs.opp_grave
+            &mut self.cs.history.grave.opp
         };
         match map.get_mut(&key) {
             Some(cur) => {
@@ -4439,7 +4626,7 @@ impl Tracker {
         }
     }
 
-    /// 第十二轮第 9 / 13 族：实体进墓地时记下它的卡号（`ConstructedSession::grave_entity_cards`）。
+    /// 第十二轮第 9 / 13 族：实体进墓地时记下它的卡号（`SessionHistory::grave_entity_cards`）。
     /// 饥饿古树 / 霜之哀伤附魔的 `TAG_SCRIPT_DATA_NUM_1` 要反查的随从都在墓地；只记这条区移动带的卡号，
     /// 不按同名猜。重连全量重放的 `CREATED → GRAVEYARD` 也走这里，账随之重建。
     fn note_grave_entity_card(&mut self, ev: &ZoneEv<'_>) {
@@ -4590,9 +4777,9 @@ impl Tracker {
                 .unwrap_or((None, 0));
             if !self.bg.bg_mode && cooldown == Some(0) && ev.value > 0 && controller > 0 {
                 if controller == self.cs.my_player_id {
-                    self.cs.my_locations_used += 1;
+                    self.cs.history.locations_used.mine += 1;
                 } else {
-                    self.cs.opp_locations_used += 1;
+                    self.cs.history.locations_used.opp += 1;
                 }
             }
         }
@@ -4700,9 +4887,9 @@ impl Tracker {
             return;
         }
         if mine {
-            self.cs.my_dragons_played += 1;
+            self.cs.history.dragons_played.mine += 1;
         } else {
-            self.cs.opp_dragons_played += 1;
+            self.cs.history.dragons_played.opp += 1;
         }
     }
 
@@ -4717,31 +4904,31 @@ impl Tracker {
             .counter_table_contains(super::rules_api::CounterTable::WatchPostCards, card_id)
         {
             if mine {
-                self.cs.my_watch_posts_summoned += 1;
+                self.cs.history.watch_posts_summoned.mine += 1;
             } else {
-                self.cs.opp_watch_posts_summoned += 1;
+                self.cs.history.watch_posts_summoned.opp += 1;
             }
         }
         let card = self.cards.get_by_alias(card_id);
         if card.is_some_and(|c| c.has_race("DRAGON")) {
             if mine {
-                self.cs.my_dragons_summoned += 1;
+                self.cs.history.dragons_summoned.mine += 1;
             } else {
-                self.cs.opp_dragons_summoned += 1;
+                self.cs.history.dragons_summoned.opp += 1;
             }
         }
         if card.is_some_and(|c| c.has_race("PIRATE")) {
             if mine {
-                self.cs.my_pirates_summoned += 1;
+                self.cs.history.pirates_summoned.mine += 1;
             } else {
-                self.cs.opp_pirates_summoned += 1;
+                self.cs.history.pirates_summoned.opp += 1;
             }
         }
         if card.is_some_and(|c| c.has_race("BEAST")) {
             if mine {
-                self.cs.my_beasts_summoned += 1;
+                self.cs.history.beasts_summoned.mine += 1;
             } else {
-                self.cs.opp_beasts_summoned += 1;
+                self.cs.history.beasts_summoned.opp += 1;
             }
         }
         let base = strip_set_prefix(card_id);
@@ -4750,9 +4937,9 @@ impl Tracker {
             .counter_table_contains(super::rules_api::CounterTable::TreantTokenIds, base)
         {
             if mine {
-                self.cs.my_treants += 1;
+                self.cs.history.treants.mine += 1;
             } else {
-                self.cs.opp_treants += 1;
+                self.cs.history.treants.opp += 1;
             }
         }
         if self
@@ -4760,9 +4947,9 @@ impl Tracker {
             .counter_table_contains(super::rules_api::CounterTable::EarthenGolemIds, base)
         {
             if mine {
-                self.cs.my_earthen_golems += 1;
+                self.cs.history.earthen_golems.mine += 1;
             } else {
-                self.cs.opp_earthen_golems += 1;
+                self.cs.history.earthen_golems.opp += 1;
             }
         }
     }
@@ -4786,14 +4973,14 @@ impl Tracker {
         creator_card_id: Option<&str>,
         creator_dbf_id: Option<i64>,
     ) {
-        if self.cs.my_hand_creator.contains_key(&entity_id) {
+        if self.cs.history.my_hand_creator.contains_key(&entity_id) {
             return;
         }
         let cc = creator_card_id
             .map(str::to_string)
             .or_else(|| creator_dbf_id.and_then(|d| self.card_id_of_dbf(d)));
         if let Some(cc) = cc {
-            self.cs.my_hand_creator.insert(entity_id, cc);
+            self.cs.history.my_hand_creator.insert(entity_id, cc);
         }
     }
 
@@ -4848,9 +5035,9 @@ impl Tracker {
             return;
         }
         if mine {
-            self.cs.my_class_played += 1;
+            self.cs.history.class_played.mine += 1;
         } else {
-            self.cs.opp_class_played += 1;
+            self.cs.history.class_played.opp += 1;
         }
     }
 
@@ -4863,9 +5050,9 @@ impl Tracker {
     ) {
         if card_type == Some("MINION") && card_is_elemental(card) {
             if mine {
-                self.cs.my_elementals_this_turn += 1;
+                self.cs.elementals_this_turn.mine += 1;
             } else {
-                self.cs.opp_elementals_this_turn += 1;
+                self.cs.elementals_this_turn.opp += 1;
             }
         }
     }
@@ -4892,22 +5079,22 @@ impl Tracker {
             .being_played
             .then(|| self.spell_mana_spent(ev.entity_id, card.map(|c| c.cost)));
         let unconfirmed = if mine {
-            &mut self.cs.my_unconfirmed_spells
+            &mut self.cs.history.unconfirmed_spells.mine
         } else {
-            &mut self.cs.opp_unconfirmed_spells
+            &mut self.cs.history.unconfirmed_spells.opp
         };
         let count = unconfirmed.entry(ev.card_id.to_owned()).or_default();
         *count = count.saturating_add(1);
         if mine && ev.being_played {
             self.record_held_spell(ev.card_id, observation.clone());
         }
-        if self.cs.pending_spell_casts.len() >= MAX_PENDING_CASTS {
+        if self.cs.history.pending_spell_casts.len() >= MAX_PENDING_CASTS {
             // Missing BLOCK_END must not become a successful cast merely to
             // enforce the bound. Its unconfirmed aggregate remains excluded.
-            self.cs.pending_spell_casts.remove(0);
+            self.cs.history.pending_spell_casts.remove(0);
             self.cs.play_timeline.mark_history_gap();
         }
-        self.cs.pending_spell_casts.push(PendingSpellCast {
+        self.cs.history.pending_spell_casts.push(PendingSpellCast {
             card_id: ev.card_id.to_owned(),
             mine,
             turn: self.cs.game.turn,
@@ -4921,12 +5108,12 @@ impl Tracker {
     /// Resolve only this PLAY's successful-spell contributions. Card-play
     /// history, deck/hand movements and unrelated effects are never rolled back.
     pub(super) fn settle_spell_casts(&mut self) {
-        for play in std::mem::take(&mut self.cs.pending_spell_casts) {
+        for play in std::mem::take(&mut self.cs.history.pending_spell_casts) {
             match play.observation.resolution() {
                 PlayResolution::Sealed { .. } => {}
                 // A PLAY never outlives its turn.
                 PlayResolution::Pending if play.turn == self.cs.game.turn => {
-                    self.cs.pending_spell_casts.push(play);
+                    self.cs.history.pending_spell_casts.push(play);
                     continue;
                 }
                 // The outcome is lost: the cast stays in the unconfirmed
@@ -4937,9 +5124,9 @@ impl Tracker {
                 }
             }
             let unconfirmed = if play.mine {
-                &mut self.cs.my_unconfirmed_spells
+                &mut self.cs.history.unconfirmed_spells.mine
             } else {
-                &mut self.cs.opp_unconfirmed_spells
+                &mut self.cs.history.unconfirmed_spells.opp
             };
             if let Some(count) = unconfirmed.get_mut(&play.card_id) {
                 *count = count.saturating_sub(1);
@@ -4949,9 +5136,9 @@ impl Tracker {
             }
             if play.observation.countered() {
                 let counts = if play.mine {
-                    &mut self.cs.my_countered_played
+                    &mut self.cs.history.countered_played.mine
                 } else {
-                    &mut self.cs.opp_countered_played
+                    &mut self.cs.history.countered_played.opp
                 };
                 let count = counts.entry(play.card_id).or_default();
                 *count = count.saturating_add(1);
@@ -4965,9 +5152,9 @@ impl Tracker {
             self.note_once_per_game_cast(side, &play.card_id);
             if let Some(spent) = play.mana {
                 let total = if play.mine {
-                    &mut self.cs.my_spell_mana
+                    &mut self.cs.history.spell_mana.mine
                 } else {
-                    &mut self.cs.opp_spell_mana
+                    &mut self.cs.history.spell_mana.opp
                 };
                 *total = total.saturating_add(spent);
                 let completed = if play.mine {
@@ -4977,15 +5164,15 @@ impl Tracker {
                 };
                 let count = if play.turn == self.cs.game.turn {
                     Some(if play.mine {
-                        &mut self.cs.my_spells_this_turn
+                        &mut self.cs.spells_this_turn.mine
                     } else {
-                        &mut self.cs.opp_spells_this_turn
+                        &mut self.cs.spells_this_turn.opp
                     })
                 } else if completed == Some(play.turn) {
                     Some(if play.mine {
-                        &mut self.cs.my_spells_last_turn
+                        &mut self.cs.spells_last_turn.mine
                     } else {
-                        &mut self.cs.opp_spells_last_turn
+                        &mut self.cs.spells_last_turn.opp
                     })
                 } else {
                     None
@@ -4996,9 +5183,9 @@ impl Tracker {
             }
             if let Some(school) = play.school {
                 let schools = if play.mine {
-                    &mut self.cs.my_spell_schools
+                    &mut self.cs.history.spell_schools.mine
                 } else {
-                    &mut self.cs.opp_spell_schools
+                    &mut self.cs.history.spell_schools.opp
                 };
                 let count = schools.entry(school).or_default();
                 *count = count.saturating_add(1);
@@ -5052,7 +5239,7 @@ impl Tracker {
             card_id: card_id.to_string(),
             name,
         };
-        self.cs.play_timeline_truncated |=
+        self.cs.history.play_timeline_truncated |=
             self.cs
                 .play_timeline
                 .record(play, cast, target, MAX_PLAY_TIMELINE);
@@ -5067,10 +5254,10 @@ impl Tracker {
 
     /// TS `oppDbfOf`：没导入对手卡组时一律 `None`。
     pub(super) fn opp_dbf_of(&mut self, card_id: &str) -> Option<i64> {
-        if !self.cs.opp_deck_imported {
+        if !self.cs.history.opp_deck_imported {
             return None;
         }
-        self.cs.opp_deck.dbf_of(&*self.cards, card_id)
+        self.cs.history.opp_deck.dbf_of(&*self.cards, card_id)
     }
 
     /// TS `oppDecRemaining`。
@@ -5078,7 +5265,7 @@ impl Tracker {
         let Some(dbf) = self.opp_dbf_of(card_id) else {
             return;
         };
-        if let Some(e) = self.cs.opp_deck.get_mut(dbf) {
+        if let Some(e) = self.cs.history.opp_deck.get_mut(dbf) {
             if e.remaining > 0 {
                 e.remaining -= 1;
             }
@@ -5090,7 +5277,7 @@ impl Tracker {
         let Some(dbf) = self.opp_dbf_of(card_id) else {
             return;
         };
-        if let Some(e) = self.cs.opp_deck.get_mut(dbf) {
+        if let Some(e) = self.cs.history.opp_deck.get_mut(dbf) {
             if e.remaining < e.initial {
                 e.remaining += 1;
             }
@@ -5105,6 +5292,7 @@ impl Tracker {
             self.dec_created_only(card_id);
         } else if self.cards.get_by_alias(card_id).is_none() && self.deck_has_unresolved_entries() {
             self.cs
+                .history
                 .my_unresolved_draws
                 .insert(entity_id, card_id.to_string());
         } else {
@@ -5123,11 +5311,14 @@ impl Tracker {
     /// 解析得出却不在卡组里（或卡组已全部解析、这张仍查不到）的是卡组外的牌，还在手里就补记
     /// 「获得·异职业」；仍无从判断的留待下次。
     pub(super) fn reconcile_unresolved_draws(&mut self) {
-        let pending = std::mem::take(&mut self.cs.my_unresolved_draws);
+        let pending = std::mem::take(&mut self.cs.history.my_unresolved_draws);
         for (entity_id, card_id) in pending {
             let known = self.cards.get_by_alias(&card_id).is_some();
             if !known && self.deck_has_unresolved_entries() {
-                self.cs.my_unresolved_draws.insert(entity_id, card_id);
+                self.cs
+                    .history
+                    .my_unresolved_draws
+                    .insert(entity_id, card_id);
                 continue;
             }
             if known && self.dbf_of(&card_id).is_some() {
@@ -5303,7 +5494,7 @@ impl Tracker {
         let prev = self.cs.ench_parent.get(&ench_id).copied();
         if let Some(prev) = prev {
             if prev != parent_id {
-                if let Some(m) = self.cs.opp_hand_buffs.get_mut(&prev) {
+                if let Some(m) = self.cs.history.opp_hand_buffs.get_mut(&prev) {
                     m.shift_remove(&ench_id);
                 }
             }
@@ -5312,7 +5503,7 @@ impl Tracker {
             self.cs.ench_parent.shift_remove(&ench_id);
             self.cs.ench_cards.shift_remove(&ench_id);
             if let Some(prev) = prev {
-                if let Some(m) = self.cs.opp_hand_buffs.get_mut(&prev) {
+                if let Some(m) = self.cs.history.opp_hand_buffs.get_mut(&prev) {
                     m.shift_remove(&ench_id);
                 }
             }
@@ -5333,6 +5524,7 @@ impl Tracker {
             return;
         }
         self.cs
+            .history
             .opp_hand_buffs
             .entry(parent_id)
             .or_default()
@@ -5357,7 +5549,7 @@ impl Tracker {
         if pairs.is_empty() {
             return;
         }
-        let slot = self.cs.opp_hand_buffs.entry(parent_id).or_default();
+        let slot = self.cs.history.opp_hand_buffs.entry(parent_id).or_default();
         for (ench_id, card_id) in pairs {
             slot.insert(ench_id, card_id);
         }
@@ -5368,7 +5560,7 @@ impl Tracker {
         let parent = self.cs.ench_parent.shift_remove(&ench_id);
         self.cs.ench_cards.shift_remove(&ench_id);
         if let Some(parent) = parent {
-            if let Some(m) = self.cs.opp_hand_buffs.get_mut(&parent) {
+            if let Some(m) = self.cs.history.opp_hand_buffs.get_mut(&parent) {
                 m.shift_remove(&ench_id);
             }
         }
@@ -5376,12 +5568,12 @@ impl Tracker {
 
     /// TS `clearHandBuffs`。
     fn clear_hand_buffs(&mut self, parent_id: i64) {
-        self.cs.opp_hand_buffs.shift_remove(&parent_id);
+        self.cs.history.opp_hand_buffs.shift_remove(&parent_id);
     }
 
     /* ═══════════ 本回合窗口量（R12：亚基巨怪 / 狡诈的郊狼） ═══════════ */
 
-    /// 亚基巨怪（`BE_721`，R12）：本回合打出的连击牌按打出方记一张。口径同 `my_cards_played_this_turn`——
+    /// 亚基巨怪（`BE_721`，R12）：本回合打出的连击牌按打出方记一张。口径同 `cards_played_this_turn.mine`——
     /// 从手牌经 PLAY 块打出，被反制的也算（Firestone 用打出记录）；连击看卡库 `COMBO`。卡库查不到的牌、补充事实未知
     ///（`MechanicFacts::Unknown`）且卡面没写连击的牌可能另带连击，不能当「不是连击」给确定值：记进
     /// `combo_unknown_this_turn`，这一侧本回合的数整个不出（口径同本局的 `count_played_combo`，CDB-2；复审 G2-L2c-1）。
@@ -5458,9 +5650,9 @@ impl Tracker {
             self.cs.two_mana_payers.insert(player, payer);
         }
         let n = if player == self.cs.my_player_id {
-            &mut self.cs.my_two_mana
+            &mut self.cs.history.two_mana.mine
         } else {
-            &mut self.cs.opp_two_mana
+            &mut self.cs.history.two_mana.opp
         };
         *n = n.saturating_add(1);
     }
@@ -5483,9 +5675,9 @@ impl Tracker {
             return;
         }
         let n = if player == self.cs.my_player_id {
-            &mut self.cs.my_two_mana
+            &mut self.cs.history.two_mana.mine
         } else {
-            &mut self.cs.opp_two_mana
+            &mut self.cs.history.two_mana.opp
         };
         *n = n.saturating_sub(1).max(0);
     }
@@ -5724,7 +5916,10 @@ BLOCK_END",
             ] {
                 let [line, batch] = BOTH.map(|chunk| {
                     let t = table(&log, chunk);
-                    (elims(&t, 51), t.cs.secret_triggers.get(&2).map(|s| s.len()))
+                    (
+                        elims(&t, 51),
+                        t.cs.history.secret_triggers.get(&2).map(|s| s.len()),
+                    )
                 });
                 assert_eq!(line, batch, "{log}");
                 let (elims, triggers) = batch;
@@ -5757,11 +5952,11 @@ BLOCK_END",
         };
         let [line, batch] = BOTH.map(|chunk| {
             let mut t = table(CAST_OPEN, chunk);
-            assert_eq!(t.cs.pending_spell_casts.len(), 1, "PLAY 尚未封口");
+            assert_eq!(t.cs.history.pending_spell_casts.len(), 1, "PLAY 尚未封口");
             assert!(!t.cs.pending_secret_elims.is_empty());
             t.feed_power_events(std::slice::from_ref(&reconnect), false, true);
             let after_reconnect = (
-                t.cs.pending_spell_casts.len(),
+                t.cs.history.pending_spell_casts.len(),
                 t.cs.pending_secret_elims.len(),
             );
             let turns = [(4, 2), (5, 1)].map(|(turn, current_player_id)| E::Turn {
@@ -5771,8 +5966,8 @@ BLOCK_END",
             t.feed_power_events(&turns, false, true);
             (
                 after_reconnect,
-                t.cs.pending_spell_casts.len(),
-                t.cs.my_unconfirmed_spells.clone(),
+                t.cs.history.pending_spell_casts.len(),
+                t.cs.history.unconfirmed_spells.mine.clone(),
                 t.counters_vm().map(|c| c.my_spells_played),
             )
         });
@@ -5810,8 +6005,8 @@ BLOCK_END",
                 true,
             );
             (
-                t.cs.pending_spell_casts.len(),
-                t.cs.my_unconfirmed_spells.clone(),
+                t.cs.history.pending_spell_casts.len(),
+                t.cs.history.unconfirmed_spells.mine.clone(),
                 t.spell_results_lost(true),
             )
         });
@@ -5836,8 +6031,8 @@ BLOCK_END",
         let [line, batch] = BOTH.map(|chunk| {
             let t = abandoned_cast(chunk);
             (
-                t.cs.pending_spell_casts.len(),
-                t.cs.my_unconfirmed_spells.clone(),
+                t.cs.history.pending_spell_casts.len(),
+                t.cs.history.unconfirmed_spells.mine.clone(),
                 t.spell_results_lost(true),
                 t.cs.play_timeline.has_gap(),
             )
@@ -5896,9 +6091,9 @@ BLOCK_END",
         let [line, batch] = BOTH.map(|chunk| {
             let t = table(&log, chunk);
             (
-                t.cs.pending_spell_casts.len(),
+                t.cs.history.pending_spell_casts.len(),
                 t.cs.pending_secret_elims.iter().any(|p| p.play.is_some()),
-                t.cs.my_unconfirmed_spells.clone(),
+                t.cs.history.unconfirmed_spells.mine.clone(),
                 (
                     t.cs.play_timeline.complete(true),
                     t.cs.play_timeline.has_gap(),
@@ -5988,7 +6183,7 @@ BLOCK_END",
         let minion = board
             .mine
             .iter()
-            .find(|m| m.entity_id == Some(60))
+            .find(|m| m.entity_id == 60)
             .expect("随从 60 仍在场");
         assert_eq!((minion.divine_shield, minion.taunt), (None, Some(true)));
         assert_eq!(t.cs.hand_attack.get(&80), None);
@@ -6042,7 +6237,7 @@ BLOCK_END",
             None,
             "换身份的区移动作废旧身份的费用"
         );
-        assert!(t.cs.my_deck_model_tainted, "牌库里的牌变形了");
+        assert!(t.cs.deck_model_tainted.mine, "牌库里的牌变形了");
         t.feed_power_events(&moved[zone_at + 1..], false, true);
         assert_eq!(
             t.cs.entity_cost.get(&70),
@@ -6105,7 +6300,7 @@ BLOCK_END",
             let hand = t.cs.keywords_unlisted(80);
             let board = t
                 .board_vm()
-                .and_then(|b| b.mine.into_iter().find(|m| m.entity_id == Some(60)))
+                .and_then(|b| b.mine.into_iter().find(|m| m.entity_id == 60))
                 .map(|m| (m.keywords, m.divine_shield, m.taunt));
             (
                 t.cs.keywords_unlisted(60),
@@ -6369,7 +6564,7 @@ BLOCK_END",
                     .mine
                     .iter()
                     .chain(&board.opp)
-                    .find(|m| m.entity_id == Some(id))
+                    .find(|m| m.entity_id == id)
                     .map(|m| (m.atk, m.health))
             };
             let effects = t.effects_vm().unwrap_or_default();

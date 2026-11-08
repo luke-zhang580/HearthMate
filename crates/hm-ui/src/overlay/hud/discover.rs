@@ -68,7 +68,7 @@ pub(super) fn discover_row(tr: Tr, c: &DiscoverCardVM) -> HudRowData {
     };
     let extra: &[&str] = if in_pool { &["arena-offer-best"] } else { &[] };
     HudRowData {
-        entity_id: c.entity_id,
+        entity_id: Some(c.entity_id),
         cost: c.cost,
         name: c.name.clone(),
         right,

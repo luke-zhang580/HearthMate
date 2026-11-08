@@ -278,7 +278,7 @@ pub fn board_vm_from(
             .map(|h| (h - combat.damage.unwrap_or(0)).max(0));
         let flags = combat.flags;
         let mut vm = BoardMinionVM {
-            entity_id: Some(*entity_id),
+            entity_id: *entity_id,
             card_id: m.card_id.clone(),
             name: card.map_or_else(|| m.card_id.clone(), |c| c.name.clone()),
             cost: card.map_or(0, |c| c.cost),

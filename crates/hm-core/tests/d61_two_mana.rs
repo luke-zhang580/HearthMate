@@ -191,6 +191,7 @@ fn badge(t: &Tracker, vis: CounterVis) -> (Option<UiText>, Option<UiText>) {
         history_gap: t.history_gap(),
         turn: game.turn,
         unknown: &unknown,
+        unreachable: &[],
     });
     let text = |side: CounterSide| {
         badges
@@ -480,11 +481,11 @@ fn in_client_reconnect_hides_the_badge() {
     feed(&mut t, &events);
     assert!(t.cs.game.in_game, "前置：同一局继续");
     assert_eq!(t.history_gap(), Some(HistoryGap { turn: Some(3) }));
-    assert_eq!(t.cs.my_two_mana, 1, "缺口前的记录保留为证据");
+    assert_eq!(t.cs.history.two_mana.mine, 1, "缺口前的记录保留为证据");
     assert!(t.cs.two_mana_payers.is_empty());
     assert!(t.cs.two_mana_payment_order.is_empty());
     log(&mut t, &mut p, "@2 CANT_PLAY=1");
-    assert_eq!(t.cs.my_two_mana, 1, "重连后不拿旧付款绑定撤销");
+    assert_eq!(t.cs.history.two_mana.mine, 1, "重连后不拿旧付款绑定撤销");
     assert_eq!(
         badge(&t, CounterVis::Auto),
         (None, None),
@@ -510,7 +511,7 @@ fn reconnect_after_leave_restores_the_count_but_hides_the_badge() {
     // 断线 → 客户端退回主界面（存快照并清场）→ 自动重连
     t.on_scene(Some("HUB".into()));
     assert!(!t.cs.game.in_game, "前置：离场即清场");
-    assert_eq!(t.cs.my_two_mana, 0, "前置：清场后计数只在快照里");
+    assert_eq!(t.cs.history.two_mana.mine, 0, "前置：清场后计数只在快照里");
     t.on_scene(Some("GAMEPLAY".into()));
     let mut p = PowerLogParser::new();
     let mut events = scenario::lines(
@@ -541,11 +542,11 @@ fn reconnect_after_leave_restores_the_count_but_hides_the_badge() {
     feed(&mut t, &events);
     assert!(t.cs.game.in_game);
     assert_eq!(t.history_gap(), Some(HistoryGap { turn: Some(3) }));
-    assert_eq!(t.cs.my_two_mana, 2, "快照恢复路径把计数原样还原");
+    assert_eq!(t.cs.history.two_mana.mine, 2, "快照恢复路径把计数原样还原");
     assert!(t.cs.two_mana_payers.is_empty());
     assert!(t.cs.two_mana_payment_order.is_empty());
     log(&mut t, &mut p, "@2 CANT_PLAY=1");
-    assert_eq!(t.cs.my_two_mana, 2, "快照不恢复可撤销付款绑定");
+    assert_eq!(t.cs.history.two_mana.mine, 2, "快照不恢复可撤销付款绑定");
     assert_eq!(counts(&t), (Some(2), None));
     assert_eq!(
         badge(&t, CounterVis::Always),

@@ -15,7 +15,7 @@
 //! | TS | Rust |
 //! | --- | --- |
 //! | `GenPoolFilter` | [`GenPoolFilter`] |
-//! | `GENERATED_GENPOOL` / `MANUAL_GENPOOL` / `GENPOOL_RULES` | [`GenPoolTables::generated`] / [`GenPoolTables::manual`] / [`GenPoolTables::rules`] |
+//! | `GENERATED_GENPOOL` / `MANUAL_GENPOOL` / `GENPOOL_RULES` | `GenPoolTables::generated`（测试访问器） / `GenPoolTables::manual`（测试访问器） / `GenPoolTables::rules`（测试访问器） |
 //! | `genPoolOf` | [`GenPoolTables::gen_pool_of`] |
 //! | `genPoolNeedsKlass` | [`gen_pool_needs_klass`] |
 //! | `cardMatchesGenPoolShape` | [`card_matches_gen_pool_shape`] |
@@ -29,6 +29,9 @@ use crate::card_id::strip_set_prefix;
 use crate::cards_db::matches_minion_race;
 
 use super::data::RuleLoader;
+#[cfg(any(test, feature = "test-support"))]
+use super::data::TableSource;
+#[cfg(any(test, feature = "test-support"))]
 use super::meta::{rule_table, RuleMetaError, RuleTable};
 
 // 查询条件由卡库接口定义；保留规则模块的既有公开路径。
@@ -362,17 +365,19 @@ pub const SCHEMA: &str = "hearthmate.rules.genPool/1";
 /// 生成池表（`data/rules/genPool.json`）：`generated` 段 + 手写 `manual` 段。
 #[derive(Debug, Clone, Default)]
 pub struct GenPoolTables {
+    /// 两段各自的原表：查询只走合并后的 `rules`，这两份只给用例核对与规则表登记。
+    #[cfg(any(test, feature = "test-support"))]
     generated: IndexMap<String, GenPoolFilter>,
+    #[cfg(any(test, feature = "test-support"))]
     manual: IndexMap<String, GenPoolFilter>,
     rules: IndexMap<String, GenPoolFilter>,
-    generated_src: String,
-    /// 两段的 `verified` 在文件没装上时都为 `None`：表不登记。
-    generated_verified: Option<String>,
-    manual_src: String,
-    manual_verified: Option<String>,
+    /// 两段各自的登记头 `(generated, manual)`；文件没装上时为 `None`：表不登记。
+    #[cfg(any(test, feature = "test-support"))]
+    sources: Option<(TableSource, TableSource)>,
 }
 
 /// 来源卡与过滤器显式引用的卡都属于规则表；递归覆盖 OR 子池和互斥分支。
+#[cfg(any(test, feature = "test-support"))]
 fn rule_card_ids(rules: &IndexMap<String, GenPoolFilter>) -> IndexSet<String> {
     fn collect(filter: &GenPoolFilter, ids: &mut IndexSet<String>) {
         ids.extend(filter.ids.iter().flatten().cloned());
@@ -435,16 +440,23 @@ impl GenPoolTables {
             );
         }
 
-        let (generated_src, generated_verified) = super::data::src_and_verified(gen_section);
-        let (manual_src, manual_verified) = super::data::src_and_verified(man_section);
+        if raw.is_some() {
+            loader.verified_noted(FILE, Some("generated"), gen_section);
+            loader.verified_noted(FILE, Some("manual"), man_section);
+        }
         Self {
+            #[cfg(any(test, feature = "test-support"))]
             generated,
+            #[cfg(any(test, feature = "test-support"))]
             manual,
             rules,
-            generated_src: generated_src.unwrap_or_default(),
-            generated_verified: raw.map(|_| generated_verified.unwrap_or_default()),
-            manual_src: manual_src.unwrap_or_default(),
-            manual_verified: raw.map(|_| manual_verified.unwrap_or_default()),
+            #[cfg(any(test, feature = "test-support"))]
+            sources: raw.map(|doc| {
+                (
+                    TableSource::of(doc, gen_section),
+                    TableSource::of(doc, man_section),
+                )
+            }),
         }
     }
 
@@ -462,7 +474,8 @@ impl GenPoolTables {
         &self.manual
     }
 
-    /// 两段合并后的查询表（手写段覆盖同 id 的生成段）。
+    /// 两段合并后的查询表（手写段覆盖同 id 的生成段）；整表只给用例核对，查询走 [`GenPoolTables::gen_pool_of`]。
+    #[cfg(any(test, feature = "test-support"))]
     #[must_use]
     pub fn rules(&self) -> &IndexMap<String, GenPoolFilter> {
         &self.rules
@@ -481,31 +494,27 @@ impl GenPoolTables {
     }
 
     /// 规则表登记（C-12）：生成表的核对日期由 `cargo xtask build-genpool` 写入。
-    pub(super) fn rule_tables(&self, game_build: &str) -> Vec<Result<RuleTable, RuleMetaError>> {
-        let (Some(generated_verified), Some(manual_verified)) = (
-            self.generated_verified.as_deref(),
-            self.manual_verified.as_deref(),
-        ) else {
+    #[cfg(any(test, feature = "test-support"))]
+    pub(super) fn rule_tables(&self) -> Vec<Result<RuleTable, RuleMetaError>> {
+        let Some((generated, manual)) = &self.sources else {
             return Vec::new();
         };
         vec![
             rule_table(
                 "GENERATED_GENPOOL",
-                &self.generated_src,
-                generated_verified,
+                &generated.src,
+                &generated.verified,
                 rule_card_ids(&self.generated),
                 None,
-                None,
-                game_build,
+                &generated.game_build,
             ),
             rule_table(
                 "MANUAL_GENPOOL",
-                &self.manual_src,
-                manual_verified,
+                &manual.src,
+                &manual.verified,
                 rule_card_ids(&self.manual),
                 None,
-                None,
-                game_build,
+                &manual.game_build,
             ),
         ]
     }
@@ -747,16 +756,22 @@ mod tests {
         }))
         .unwrap();
         let rules: indexmap::IndexMap<_, _> = [("SOURCE".to_owned(), nested)].into_iter().collect();
+        let source = crate::rules::data::TableSource {
+            src: "t".to_owned(),
+            verified: "2026-10-18".to_owned(),
+            game_build: "244584".to_owned(),
+        };
         let tables = GenPoolTables {
             generated: rules.clone(),
             manual: rules,
-            generated_verified: Some("2026-10-18".to_owned()),
-            manual_verified: Some("2026-10-18".to_owned()),
+            sources: Some((source.clone(), source)),
             ..GenPoolTables::default()
         };
-        for table in tables.rule_tables("244584") {
+        for table in tables.rule_tables() {
+            let table = table.unwrap();
+            assert_eq!(table.game_build.as_deref(), Some("244584"));
             assert_eq!(
-                table.unwrap().ids,
+                table.ids,
                 ["SOURCE", "DIRECT", "ANY", "NESTED", "BE_153t", "INNER_ANY"],
                 "generated / manual 都递归收集并去重"
             );

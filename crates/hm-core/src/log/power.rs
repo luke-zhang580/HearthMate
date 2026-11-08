@@ -628,6 +628,8 @@ struct PendingEntityDefinition {
     is_create: bool,
     origin_fresh: bool,
     synthesized_snapshot: bool,
+    /// 实时更新定义的头部事实；创建快照和开局定义不构成新的牌库观察。
+    live_deck_reveal: bool,
     revealed: bool,
     identity_changed: bool,
     /// 全部标签就位后发出；同块换控并入 from_controller。
@@ -1971,6 +1973,11 @@ impl PowerLogParser {
             id,
             revealed,
             identity_changed: revealed && changes_identity,
+            synthesized_snapshot: self.synthesized_snapshot_active,
+            live_deck_reveal: !new_card.is_empty()
+                && !self.setup_phase
+                && !self.mulligan_phase
+                && !self.synthesized_snapshot_active,
             zero_fill: full && self.live_definitions && !new_card.is_empty(),
             ..Default::default()
         });
@@ -4293,7 +4300,12 @@ impl PowerLogParser {
             false,
         );
         if pending.reveal {
-            self.emit_reveal(pending.entity_id, &pending.to, false);
+            self.emit_reveal(
+                pending.entity_id,
+                &pending.to,
+                false,
+                crate::events::LiveDeckReveal::None,
+            );
         }
         if pending.to == "PLAY" {
             self.emit_cached_constructed_play_combat(pending.entity_id, &[]);
@@ -4304,8 +4316,15 @@ impl PowerLogParser {
     }
 
     /// 以实体当前身份发出揭示；`zone` 是揭示时所在的区（推迟的打出可能已经再次移区）。
-    fn emit_reveal(&mut self, id: i64, zone: &str, identity_changed: bool) {
+    fn emit_reveal(
+        &mut self,
+        id: i64,
+        zone: &str,
+        identity_changed: bool,
+        deck_observation: crate::events::LiveDeckReveal,
+    ) {
         let ev = PowerEvent::Reveal {
+            deck_observation,
             entity_id: id,
             card_id: self.card_id_of(id),
             controller: self.tag_int(id, "CONTROLLER"),
@@ -4399,6 +4418,7 @@ impl PowerLogParser {
             is_create,
             origin_fresh,
             synthesized_snapshot,
+            live_deck_reveal,
             revealed,
             identity_changed,
             zone,
@@ -4525,7 +4545,14 @@ impl PowerLogParser {
             };
             if !deferred_play {
                 self.flush_pending_play_zone_for(id);
-                self.emit_zone_change(id, &z.from, &z.to, from_controller, identity_changed, false);
+                self.emit_zone_change(
+                    id,
+                    &z.from,
+                    &z.to,
+                    from_controller,
+                    identity_changed,
+                    synthesized_snapshot,
+                );
             }
             counts_published = true;
             entered_play = z.to == "PLAY";
@@ -4541,7 +4568,8 @@ impl PowerLogParser {
             self.emit_counts();
             counts_published = true;
         }
-        if revealed {
+        let live_deck_reveal = live_deck_reveal && self.tag_of(id, "ZONE") == Some("DECK");
+        if revealed || live_deck_reveal {
             let controller = self.tag_int(id, "CONTROLLER");
             let zone = self.tag_str(id, "ZONE");
             // 本地玩家判定兜底（弱启发）与双名局交叉校验：调度阶段只有「我」的手牌会被揭示。
@@ -4549,8 +4577,15 @@ impl PowerLogParser {
             self.note_setup_reveal(id, controller, &zone);
             // 推迟的打出：揭示必须晚于它的 Zone（tracker 按首次入场计召唤类计数），随挂起一起发
             if !deferred_play {
-                self.emit_reveal(id, &zone, identity_changed);
-                self.emit_deck_effect_edge(id);
+                let observation = match (live_deck_reveal, revealed) {
+                    (true, true) => crate::events::LiveDeckReveal::Revealed,
+                    (true, false) => crate::events::LiveDeckReveal::Confirmed,
+                    (false, _) => crate::events::LiveDeckReveal::None,
+                };
+                self.emit_reveal(id, &zone, identity_changed, observation);
+                if revealed {
+                    self.emit_deck_effect_edge(id);
+                }
             }
         }
         // 英雄实体揭示
@@ -5587,8 +5622,8 @@ mod tests {
                 "{id}: {events:?}"
             );
         }
-        assert_eq!(t.cs.opp_dragons_summoned, 1);
-        assert_eq!(t.cs.opp_deathrattle_summons, 1);
+        assert_eq!(t.cs.history.dragons_summoned.opp, 1);
+        assert_eq!(t.cs.history.deathrattle_summons.opp, 1);
     }
 
     /// LOG-01：PLAY 块内嵌套的揭示照常即时发出；内层打出在内层块尾、外层在外层块尾，各自 Zone 在前、揭示在后。
@@ -5688,8 +5723,8 @@ mod tests {
         assert!(events
             .iter()
             .any(|e| matches!(e, PowerEvent::SecretTriggered { entity_id: 50, .. })));
-        assert_eq!(t.cs.opp_countered_played.get("BOLT"), Some(&1));
-        assert!(t.cs.opp_unconfirmed_spells.is_empty());
+        assert_eq!(t.cs.history.countered_played.opp.get("BOLT"), Some(&1));
+        assert!(t.cs.history.unconfirmed_spells.opp.is_empty());
     }
 
     /// LOG-01：对手打出隐藏武器：Zone 先登记持续物，揭示不重建它，随后补发的攻击与耐久落在这条持续物上。

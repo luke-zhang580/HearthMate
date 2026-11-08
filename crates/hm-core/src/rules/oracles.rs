@@ -15,7 +15,7 @@
 //! | TS | Rust |
 //! | --- | --- |
 //! | `OracleKind` | [`OracleKind`]（在 [`crate::types`]） |
-//! | `ORACLE_RULES` | [`OracleTables::rules`] |
+//! | `ORACLE_RULES` | `OracleTables::rules`（测试访问器） |
 //! | `oracleBaseId` | [`oracle_base_id`] |
 //! | `oracleOf` | [`OracleTables::oracle_of`] |
 //! | `heldOracleCap` | [`OracleTables::held_oracle_cap`] |
@@ -40,6 +40,9 @@ pub use crate::types::{OracleKind, ORACLE_KINDS};
 use crate::card_id::strip_set_prefix;
 
 use super::data::RuleLoader;
+#[cfg(any(test, feature = "test-support"))]
+use super::data::TableSource;
+#[cfg(any(test, feature = "test-support"))]
 use super::meta::{rule_table, RuleExpect, RuleMetaError, RuleTable};
 
 /// 查询 id 归一化（剥 `CORE_` / `VAN_`）。
@@ -59,9 +62,9 @@ pub struct OracleTables {
     held_cap: IndexMap<String, i64>,
     /// 拍快照的牌（基础 id），见模块文档 `fizzleSources`。
     fizzle_sources: IndexSet<String>,
-    src: String,
-    /// 文件没装上时为 `None`：表不登记。
-    verified: Option<String>,
+    /// 登记头；文件没装上时为 `None`：表不登记。
+    #[cfg(any(test, feature = "test-support"))]
+    source: Option<TableSource>,
 }
 
 impl OracleTables {
@@ -107,17 +110,20 @@ impl OracleTables {
             .into_iter()
             .map(|id| oracle_base_id(&id).to_owned())
             .collect();
-        let (src, verified) = super::data::src_and_verified(raw);
+        if let Some(doc) = raw {
+            loader.verified_noted(FILE, None, Some(doc));
+        }
         Self {
             rules,
             held_cap,
             fizzle_sources,
-            src: src.unwrap_or_default(),
-            verified: raw.map(|_| verified.unwrap_or_default()),
+            #[cfg(any(test, feature = "test-support"))]
+            source: raw.map(|doc| TableSource::of(doc, Some(doc))),
         }
     }
 
-    /// 外置表：查询卡 → oracle 种类。
+    /// 外置表：查询卡 → oracle 种类（整表只给用例核对；查询走 [`OracleTables::oracle_of`]）。
+    #[cfg(any(test, feature = "test-support"))]
     #[must_use]
     pub fn rules(&self) -> &IndexMap<String, OracleKind> {
         &self.rules
@@ -149,29 +155,28 @@ impl OracleTables {
     }
 
     /// 规则表登记（C-12）。
-    pub(super) fn rule_tables(&self, game_build: &str) -> Vec<Result<RuleTable, RuleMetaError>> {
-        let Some(verified) = self.verified.as_deref() else {
+    #[cfg(any(test, feature = "test-support"))]
+    pub(super) fn rule_tables(&self) -> Vec<Result<RuleTable, RuleMetaError>> {
+        let Some(source) = &self.source else {
             return Vec::new();
         };
         vec![
             rule_table(
                 "ORACLE_RULES",
-                &self.src,
-                verified,
+                &source.src,
+                &source.verified,
                 self.rules.keys().cloned(),
                 Some(RuleExpect::types(&["MINION", "SPELL"])),
-                None,
-                game_build,
+                &source.game_build,
             ),
             // TD-E-109：拍快照的牌，卡文「Take a Snapshot of your current hand」
             rule_table(
                 "FIZZLE_SOURCES",
-                &self.src,
-                verified,
+                &source.src,
+                &source.verified,
                 self.fizzle_sources.iter().cloned(),
                 Some(RuleExpect::text("(?i)take a snapshot")),
-                None,
-                game_build,
+                &source.game_build,
             ),
         ]
     }
@@ -220,7 +225,7 @@ mod tests {
         assert_eq!(issues.len(), 1, "{issues:?}");
         assert!(issues[0].contains("fizzleSources"), "{issues:?}");
         let names: Vec<String> = t
-            .rule_tables("256589")
+            .rule_tables()
             .into_iter()
             .map(|r| r.expect("登记合法").name)
             .collect();

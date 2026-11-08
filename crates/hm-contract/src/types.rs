@@ -310,8 +310,7 @@ contract! {
         #[serde(default, skip_serializing_if = "Option::is_none")]
         pub assemble: Option<AssembleComponentVM>,
         /// 对局内实体编号，区分同名 / 未知手牌；位置变化时仍保持不变。
-        #[serde(default, skip_serializing_if = "Option::is_none")]
-        pub entity_id: Option<i64>,
+        pub entity_id: i64,
         pub turn: i64,
         pub origin: OppHandOrigin,
         /// 根据开局发牌过程确认是系统给后手的幸运币，而非普通效果生成。
@@ -709,8 +708,7 @@ contract! {
     /// 场上随从（入场序号 = 亡语触发顺序近似）。
     pub struct BoardMinionVM {
         /// 场上这只随从的实体编号
-        #[serde(default, skip_serializing_if = "Option::is_none")]
-        pub entity_id: Option<i64>,
+        pub entity_id: i64,
         /// Actual assembled text, or the offered half only; never a predicted combination.
         #[serde(default, skip_serializing_if = "Option::is_none")]
         pub assemble: Option<AssembleComponentVM>,
@@ -1959,8 +1957,7 @@ contract! {
     /// 发现/选择助手的一个候选。
     pub struct DiscoverCardVM {
         /// 候选牌的实体编号
-        #[serde(default, skip_serializing_if = "Option::is_none")]
-        pub entity_id: Option<i64>,
+        pub entity_id: i64,
         /// 1 = trigger half, 2 = effect half; absent for ordinary choices.
         #[serde(default, skip_serializing_if = "Option::is_none")]
         pub assemble_half: Option<u8>,
@@ -5268,5 +5265,22 @@ mod tests {
             let wire = wire.as_str().expect("线上是字符串");
             assert_eq!(ctx.class_code(), Some(wire.to_ascii_uppercase().as_str()));
         }
+    }
+    #[test]
+    fn replay_entity_ids_are_required_but_zero_remains_representable() {
+        fn check<T: serde::Serialize + serde::de::DeserializeOwned + Default>() {
+            let value = serde_json::to_value(T::default()).expect("serialize default");
+            assert_eq!(value["entityId"], 0);
+            let mut missing = value.clone();
+            missing.as_object_mut().unwrap().remove("entityId");
+            assert!(serde_json::from_value::<T>(missing).is_err());
+            let mut null = value.clone();
+            null["entityId"] = serde_json::Value::Null;
+            assert!(serde_json::from_value::<T>(null).is_err());
+            assert!(serde_json::from_value::<T>(value).is_ok());
+        }
+        check::<OppHandCardVM>();
+        check::<BoardMinionVM>();
+        check::<DiscoverCardVM>();
     }
 }

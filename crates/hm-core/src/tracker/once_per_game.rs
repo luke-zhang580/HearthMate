@@ -44,7 +44,7 @@ impl Tracker {
             return;
         };
         if rule.trigger == trigger && self.once_per_game_evidence(rule.certain, side) {
-            self.cs.once_per_game.mark_used(side, card_id);
+            self.cs.history.once_per_game.mark_used(side, card_id);
         }
     }
 
@@ -54,8 +54,8 @@ impl Tracker {
             OnceCertain::OnTrigger => true,
             OnceCertain::OnCondition(OnceCondition::OtherDragonsSummoned(n)) => {
                 let summoned = match side {
-                    MatchSide::Me => self.cs.my_dragons_summoned,
-                    MatchSide::Opp => self.cs.opp_dragons_summoned,
+                    MatchSide::Me => self.cs.history.dragons_summoned.mine,
+                    MatchSide::Opp => self.cs.history.dragons_summoned.opp,
                 };
                 // 首次进场（打出或召唤）都算，被反制的没进场不算；离手时这张自己的入场还没计入
                 !self.cs.play_timeline.has_gap() && summoned >= n
@@ -66,7 +66,7 @@ impl Tracker {
     /// 该方的这张“每局一次”卡是否确定已用掉（U-8）。只有确定用掉才返回真。
     #[must_use]
     pub fn once_per_game_used(&self, side: MatchSide, card_id: &str) -> bool {
-        self.cs.once_per_game.is_used(side, card_id)
+        self.cs.history.once_per_game.is_used(side, card_id)
     }
 }
 

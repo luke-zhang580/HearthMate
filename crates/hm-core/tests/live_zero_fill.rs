@@ -357,7 +357,7 @@ fn egg_atk_hp(t: &Tracker) -> Option<String> {
     t.board_vm()?
         .mine
         .into_iter()
-        .find(|m| m.entity_id == Some(50))?
+        .find(|m| m.entity_id == 50)?
         .atk_hp
 }
 

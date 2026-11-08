@@ -127,6 +127,7 @@ fn badge(t: &Tracker, id: SpecialCounterId, side: CounterSide) -> Option<UiText>
         history_gap: None,
         turn: t.game_vm().turn,
         unknown: &[],
+        unreachable: &[],
     })
     .into_iter()
     .find(|b| b.id == id && b.side == side)
@@ -234,7 +235,7 @@ fn starsurge_in_deck_shows_the_friendly_deaths_counter_at_zero() {
         "~20 EDR_941\n:t=S\n>PLAY 20 0\n@20 z=PLAY\n@20 z=GRAVEYARD\n.",
     );
     assert_eq!(
-        with.cs.opp_played.get(STARSURGE.0),
+        with.cs.played.opp.get(STARSURGE.0),
         Some(&1),
         "用例前提：对手的打出走到了 opp_played"
     );

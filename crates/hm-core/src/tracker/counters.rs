@@ -8,7 +8,10 @@
 use indexmap::IndexMap;
 
 use crate::cards_db::{matches_minion_race, CardData, CardsDb, MechanicFacts};
-use crate::types::CountersVM;
+use crate::counters::badges::UnreachableCounter;
+use crate::counters::counter_side_available;
+use crate::types::{CountersVM, SpecialCounterId, SPECIAL_COUNTER_IDS};
+use hm_contract::ipc::CounterSide;
 
 use super::model::schools_to_list;
 use super::rules_api::CounterTable as T;
@@ -22,36 +25,36 @@ pub fn roll_turn_counters(cs: &mut ConstructedSession, side: Side) {
     match side {
         Side::Me => {
             // 元素连击：刚结束的回合打过元素则连续回合 +1，否则归零
-            cs.my_elemental_streak = if cs.my_elementals_this_turn > 0 {
-                cs.my_elemental_streak + 1
+            cs.history.elemental_streak.mine = if cs.elementals_this_turn.mine > 0 {
+                cs.history.elemental_streak.mine + 1
             } else {
                 0
             };
-            cs.my_spells_last_turn = cs.my_spells_this_turn;
-            cs.my_elementals_last_turn = cs.my_elementals_this_turn;
-            cs.my_spells_this_turn = 0;
-            cs.my_elementals_this_turn = 0;
-            cs.my_kindred.roll();
+            cs.spells_last_turn.mine = cs.spells_this_turn.mine;
+            cs.elementals_last_turn.mine = cs.elementals_this_turn.mine;
+            cs.spells_this_turn.mine = 0;
+            cs.elementals_this_turn.mine = 0;
+            cs.history.kindred.mine.roll();
         }
         Side::Opp => {
-            cs.opp_elemental_streak = if cs.opp_elementals_this_turn > 0 {
-                cs.opp_elemental_streak + 1
+            cs.history.elemental_streak.opp = if cs.elementals_this_turn.opp > 0 {
+                cs.history.elemental_streak.opp + 1
             } else {
                 0
             };
-            cs.opp_spells_last_turn = cs.opp_spells_this_turn;
-            cs.opp_elementals_last_turn = cs.opp_elementals_this_turn;
-            cs.opp_spells_this_turn = 0;
-            cs.opp_elementals_this_turn = 0;
-            cs.opp_kindred.roll();
+            cs.spells_last_turn.opp = cs.spells_this_turn.opp;
+            cs.elementals_last_turn.opp = cs.elementals_this_turn.opp;
+            cs.spells_this_turn.opp = 0;
+            cs.elementals_this_turn.opp = 0;
+            cs.history.kindred.opp.roll();
         }
     }
-    cs.my_cards_played_this_turn = 0;
-    cs.opp_cards_played_this_turn = 0;
-    cs.my_cards_drawn_this_turn = 0;
-    cs.opp_cards_drawn_this_turn = 0;
-    cs.my_minions_died_this_turn = 0;
-    cs.opp_minions_died_this_turn = 0;
+    cs.cards_played_this_turn.mine = 0;
+    cs.cards_played_this_turn.opp = 0;
+    cs.cards_drawn_this_turn.mine = 0;
+    cs.cards_drawn_this_turn.opp = 0;
+    cs.minions_died_this_turn.mine = 0;
+    cs.minions_died_this_turn.opp = 0;
     // R12：亚基巨怪 / 狡诈的郊狼的窗口量也从交接重新计
     cs.combo_this_turn.clear();
     cs.combo_unknown_this_turn.clear();
@@ -528,6 +531,117 @@ impl SynergyCard {
     }
 }
 
+/// 本局模式确定得了的卡池（计数器自动档门控用，[`Tracker::unreachable_counters`]）。狂野不裁剪、其余模式确定不了，
+/// 都没有对应项——直接不门控。
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum CounterCardPool {
+    /// 构筑 PvP 标准：系列按卡库的标准系列判定（运行期派生，派生失败回落随包常量）
+    Standard,
+    /// 构筑 PvP 经典：只有 `VANILLA` 系列
+    Classic,
+    /// 竞技场 / 地下竞技场：系列按卡库的赛季名单判定，名单拿不准时整表按可达
+    Arena,
+}
+
+/// 每个计数器的相关卡表——与 `apply_synergies` 喂该计数器协同旗的表同一份（动物伙伴的对手侧按塔雅判，塔雅也在它的
+/// 表里）；机制 / 种族 / 学派族（`mech` / `race` / `school`）是卡面族、不是相关卡，不列。空表 = 不进模式门控：
+/// 与具体卡无关的通用量（疲劳、阵亡、抽牌、出牌、场攻、法力上限、法术、元素、英雄技能、万灵节、
+/// 本职业牌、奥秘、神圣）、按本侧职业显示的（残骸两项、过载），以及没有相关卡表的（阿沙隆、小行星——值只有
+/// 相关卡用过才非零，本身就是「出现过」）。穷举 [`SpecialCounterId`]：加计数器时必须在这里归类。
+fn counter_related_tables(id: SpecialCounterId) -> &'static [T] {
+    use SpecialCounterId as C;
+    match id {
+        C::Fatigue
+        | C::Died
+        | C::Drawn
+        | C::Played
+        | C::Atk
+        | C::MaxResources
+        | C::Spells
+        | C::Elementals
+        | C::HeroPower
+        | C::Menagerie
+        | C::ClassPlayed
+        | C::Secrets
+        | C::Holy
+        | C::Corpses
+        | C::CorpsesSpent
+        | C::Overload
+        | C::Ashalon
+        | C::Asteroid => &[],
+        C::Schools => &[T::SchoolCounterCards],
+        C::Dragons => &[T::DragonCounterCards],
+        C::TwoMana => &[T::TwoManaCounterCards],
+        C::Excavate => &[T::ExcavateCounterCards],
+        C::Cthun => &[T::CthunCounterCards],
+        C::Jade => &[T::JadeCounterCards],
+        C::Galakrond => &[T::GalakrondCounterCards],
+        C::CthunShattered => &[T::CthunShatteredCounterCards],
+        C::Pogo => &[T::PogoCounterCards],
+        C::WatchPost => &[T::WatchPostCounterCards],
+        C::Libram => &[T::LibramCounterCards],
+        C::Relic => &[T::RelicCounterCards],
+        C::AbyssalCurse => &[T::AbyssalCounterCards],
+        C::Imbue => &[T::ImbueCounterCards],
+        C::Starship | C::StarshipPieces => &[T::StarshipCounterCards],
+        C::SpellsPlayed => &[T::SpellsPlayedCounterCards],
+        C::Combo => &[T::ComboCounterCards],
+        C::OtherClass => &[T::OtherClassCounterCards],
+        C::Shuffled => &[T::ShuffledCounterCards],
+        C::Discovers => &[T::DiscoverCounterCards],
+        C::HeroAttacks => &[T::HeroAttackCounterCards],
+        C::ElementalStreak => &[T::ElementalStreakCounterCards],
+        C::LocationsUsed => &[T::LocationsUsedCounterCards],
+        C::DamageOnTurn => &[T::DamageOnTurnCounterCards],
+        C::DragonsSummoned => &[T::DragonsSummonedCounterCards],
+        C::PiratesSummoned => &[T::PiratesSummonedCounterCards],
+        C::Treants => &[T::TreantCounterCards],
+        C::TreantsDead => &[T::TreantDeadCounterCards],
+        C::EarthenGolem => &[T::EarthenGolemCounterCards],
+        C::VolatileSkeleton => &[T::VolatileSkeletonCounterCards],
+        C::ElwynnBoar => &[T::ElwynnBoarIds],
+        C::ChaoticTendril => &[T::ChaoticTendrilCounterCards],
+        C::Ceaseless => &[T::CeaselessCounterCards],
+        C::DragonsInHand => &[T::DragonsInHandCounterCards],
+        C::NotInDeck => &[T::NotInDeckCounterCards],
+        C::OverloadGame => &[T::OverloadGameCounterCards],
+        C::SpellMana => &[T::SpellManaCounterCards],
+        C::LibramReduction => &[T::LibramReductionCounterCards],
+        C::Herald => &[T::HeraldCounterCards],
+        C::Kindred => &[T::KindredCounterCards],
+        C::Rafaam => &[T::RafaamCounterCards],
+        C::CthunAbilities => &[T::CthunAbilityCounterCards],
+        C::DeathrattleSummons => &[T::DeathrattleSummonsCounterCards],
+        C::MinionMana => &[T::MinionManaCounterCards],
+        C::SecretsTriggered => &[T::SecretsTriggeredCounterCards],
+        C::DiedAll => &[T::DiedAllCounterCards],
+        C::BloodRunes => &[T::BloodRunesCounterCards],
+        C::VoidSoul => &[T::VoidSoulCounterCards],
+        C::Archmage => &[T::CapturedArchmageIds],
+        C::Ysondre => &[T::YsondreIds],
+        C::BigSpells => &[T::BigSpellsCounterCards],
+        C::Colossus => &[T::ColossusCounterCards],
+        C::Deathwing => &[T::DeathwingCounterCards],
+        C::FriendlyAttacks => &[T::FriendlyAttacksCounterCards],
+        C::BeastsSummoned => &[T::BeastsSummonedCounterCards],
+        C::Golakka => &[T::GolakkaIds],
+        C::Kiljaeden => &[T::KiljaedenIds],
+        C::TargetSpells => &[T::TargetSpellsCounterCards],
+        C::Healed => &[T::AmountHealedCounterCards],
+        C::Automaton => &[T::AstralAutomatonCounterCards],
+        C::JadeDisplay => &[T::JadeDisplayCounterCards],
+        C::RecruitBuff => &[T::RecruitBuffCounterCards],
+        C::Protoss => &[T::ProtossCounterCards],
+        C::Leyline => &[T::LeylineCounterCards],
+        C::ComboThisTurn => &[T::ComboThisTurnCounterCards],
+        C::EnemyHeroHitsThisTurn => &[T::EnemyHeroHitsCounterCards],
+        C::Discarded => &[T::DiscardedCounterCards],
+        C::FelSpells => &[T::FelSpellsCounterCards],
+        C::Renferal => &[T::RenferalIds],
+        C::AnimalCompanion => &[T::AnimalCompanionCounterCards],
+    }
+}
+
 impl Tracker {
     /// TS `CountersOps.countersVM`。
     #[must_use]
@@ -550,11 +664,12 @@ impl Tracker {
     pub fn spell_results_lost(&self, mine: bool) -> bool {
         let cs = &self.cs;
         let unconfirmed = if mine {
-            &cs.my_unconfirmed_spells
+            &cs.history.unconfirmed_spells.mine
         } else {
-            &cs.opp_unconfirmed_spells
+            &cs.history.unconfirmed_spells.opp
         };
         let in_flight = cs
+            .history
             .pending_spell_casts
             .iter()
             .filter(|p| p.mine == mine)
@@ -603,48 +718,56 @@ impl Tracker {
         CountersVM {
             my_fatigue: my_of(&cs.fatigue),
             opp_fatigue: opp_of(&cs.fatigue),
-            my_minions_died: cs.my_minions_died,
-            opp_minions_died: cs.opp_minions_died,
-            my_minions_died_this_turn: cs.my_minions_died_this_turn,
-            opp_minions_died_this_turn: cs.opp_minions_died_this_turn,
-            my_spell_schools: schools_to_list(&cs.my_spell_schools),
-            opp_spell_schools: schools_to_list(&cs.opp_spell_schools),
-            my_cards_drawn: cs.my_cards_drawn,
-            opp_cards_drawn: cs.opp_cards_drawn,
-            my_cards_drawn_this_turn: cs.my_cards_drawn_this_turn,
-            opp_cards_drawn_this_turn: cs.opp_cards_drawn_this_turn,
+            my_minions_died: cs.history.minions_died.mine,
+            opp_minions_died: cs.history.minions_died.opp,
+            my_minions_died_this_turn: cs.minions_died_this_turn.mine,
+            opp_minions_died_this_turn: cs.minions_died_this_turn.opp,
+            my_spell_schools: schools_to_list(&cs.history.spell_schools.mine),
+            opp_spell_schools: schools_to_list(&cs.history.spell_schools.opp),
+            my_cards_drawn: cs.history.cards_drawn.mine,
+            opp_cards_drawn: cs.history.cards_drawn.opp,
+            my_cards_drawn_this_turn: cs.cards_drawn_this_turn.mine,
+            opp_cards_drawn_this_turn: cs.cards_drawn_this_turn.opp,
             my_board_atk,
             opp_board_atk,
-            my_cards_played_this_turn: cs.my_cards_played_this_turn,
-            opp_cards_played_this_turn: cs.opp_cards_played_this_turn,
+            my_cards_played_this_turn: cs.cards_played_this_turn.mine,
+            opp_cards_played_this_turn: cs.cards_played_this_turn.opp,
             my_corpses: my_of(&cs.corpses),
             opp_corpses: opp_of(&cs.corpses),
             my_corpses_spent: my_of(&cs.corpses_spent),
             opp_corpses_spent: opp_of(&cs.corpses_spent),
             my_excavate: my_of(&cs.excavate_tier),
             opp_excavate: opp_of(&cs.excavate_tier),
-            my_dragons_played: cs.my_dragons_played,
-            opp_dragons_played: cs.opp_dragons_played,
-            my_class_played: cs.my_class_played,
-            opp_class_played: cs.opp_class_played,
+            my_dragons_played: cs.history.dragons_played.mine,
+            opp_dragons_played: cs.history.dragons_played.opp,
+            my_class_played: cs.history.class_played.mine,
+            opp_class_played: cs.history.class_played.opp,
             my_max_resources: my_of(&cs.max_resources),
             opp_max_resources: opp_of(&cs.max_resources),
             my_overload_owed: my_of(&cs.overload_owed),
             opp_overload_owed: opp_of(&cs.overload_owed),
             my_overload_locked: my_of(&cs.overload_locked),
             opp_overload_locked: opp_of(&cs.overload_locked),
-            my_spells_this_turn: cs.my_spells_this_turn,
-            opp_spells_this_turn: cs.opp_spells_this_turn,
-            my_spells_last_turn: cs.my_spells_last_turn,
-            opp_spells_last_turn: cs.opp_spells_last_turn,
-            my_elementals_this_turn: cs.my_elementals_this_turn,
-            opp_elementals_this_turn: cs.opp_elementals_this_turn,
-            my_elementals_last_turn: cs.my_elementals_last_turn,
-            opp_elementals_last_turn: cs.opp_elementals_last_turn,
+            my_spells_this_turn: cs.spells_this_turn.mine,
+            opp_spells_this_turn: cs.spells_this_turn.opp,
+            my_spells_last_turn: cs.spells_last_turn.mine,
+            opp_spells_last_turn: cs.spells_last_turn.opp,
+            my_elementals_this_turn: cs.elementals_this_turn.mine,
+            opp_elementals_this_turn: cs.elementals_this_turn.opp,
+            my_elementals_last_turn: cs.elementals_last_turn.mine,
+            opp_elementals_last_turn: cs.elementals_last_turn.opp,
             my_hero_power: my_of(&cs.hero_power_used),
             opp_hero_power: opp_of(&cs.hero_power_used),
-            my_tribes: unique_minion_races(&cs.my_played, &cs.my_countered_played, cards),
-            opp_tribes: unique_minion_races(&cs.opp_played, &cs.opp_countered_played, cards),
+            my_tribes: unique_minion_races(
+                &cs.played.mine,
+                &cs.history.countered_played.mine,
+                cards,
+            ),
+            opp_tribes: unique_minion_races(
+                &cs.played.opp,
+                &cs.history.countered_played.opp,
+                cards,
+            ),
             my_cthun_atk: my_of(&cs.cthun_atk_buff),
             my_cthun_hp: my_of(&cs.cthun_hp_buff),
             opp_cthun_atk: opp_of(&cs.cthun_atk_buff),
@@ -665,14 +788,14 @@ impl Tracker {
                 opp_of(&cs.cthun_maw),
                 opp_of(&cs.cthun_heart),
             ),
-            my_pogo: r.count_played_against(&cs.my_played, T::PogoCounterCards),
-            opp_pogo: r.count_played_against(&cs.opp_played, T::PogoCounterCards),
-            my_watch_post: cs.my_watch_posts_summoned,
-            opp_watch_post: cs.opp_watch_posts_summoned,
-            my_libram: r.count_played_against(&cs.my_played, T::LibramCards),
-            opp_libram: r.count_played_against(&cs.opp_played, T::LibramCards),
-            my_relic: r.count_played_against(&cs.my_played, T::RelicCards),
-            opp_relic: r.count_played_against(&cs.opp_played, T::RelicCards),
+            my_pogo: r.count_played_against(&cs.played.mine, T::PogoCounterCards),
+            opp_pogo: r.count_played_against(&cs.played.opp, T::PogoCounterCards),
+            my_watch_post: cs.history.watch_posts_summoned.mine,
+            opp_watch_post: cs.history.watch_posts_summoned.opp,
+            my_libram: r.count_played_against(&cs.played.mine, T::LibramCards),
+            opp_libram: r.count_played_against(&cs.played.opp, T::LibramCards),
+            my_relic: r.count_played_against(&cs.played.mine, T::RelicCards),
+            opp_relic: r.count_played_against(&cs.played.opp, T::RelicCards),
             my_abyssal_curse: self.abyssal_curse_given(true),
             opp_abyssal_curse: self.abyssal_curse_given(false),
             my_imbue: my_of(&cs.imbue),
@@ -680,179 +803,189 @@ impl Tracker {
             my_starship: my_of(&cs.starship_discount),
             opp_starship: opp_of(&cs.starship_discount),
             my_secrets: cast_count(
-                &cs.my_played,
-                &cs.my_countered_played,
-                &cs.my_unconfirmed_spells,
+                &cs.played.mine,
+                &cs.history.countered_played.mine,
+                &cs.history.unconfirmed_spells.mine,
                 |m| count_played_with_mechanic(m, "SECRET", cards),
             ),
             opp_secrets: cast_count(
-                &cs.opp_played,
-                &cs.opp_countered_played,
-                &cs.opp_unconfirmed_spells,
+                &cs.played.opp,
+                &cs.history.countered_played.opp,
+                &cs.history.unconfirmed_spells.opp,
                 |m| count_played_with_mechanic(m, "SECRET", cards),
             ),
             // 奥秘触发次数：重连 / 中途接入的缺口期间触发的奥秘没有记录，整局次数无从得知，两侧都不出
             // （复审 B2-3 → H-111，口径同 H-39 的对角色施法计数与 `pools.rs` 的 `SecretsTriggered` 池）；
             // 无缺口时没触发就是 0。战棋不记奥秘触发，照旧缺省（战棋金标不随这项变动）
             my_secrets_triggered: (!self.bg.bg_mode && !cs.play_timeline.has_gap())
-                .then(|| cs.secret_triggers.get(&me).map_or(0, sum_counts)),
-            opp_secrets_triggered: (!self.bg.bg_mode && !cs.play_timeline.has_gap())
-                .then(|| cs.secret_triggers.get(&opp_pid).map_or(0, sum_counts)),
+                .then(|| cs.history.secret_triggers.get(&me).map_or(0, sum_counts)),
+            opp_secrets_triggered: (!self.bg.bg_mode && !cs.play_timeline.has_gap()).then(|| {
+                cs.history
+                    .secret_triggers
+                    .get(&opp_pid)
+                    .map_or(0, sum_counts)
+            }),
             my_holy: cast_count(
-                &cs.my_played,
-                &cs.my_countered_played,
-                &cs.my_unconfirmed_spells,
+                &cs.played.mine,
+                &cs.history.countered_played.mine,
+                &cs.history.unconfirmed_spells.mine,
                 |m| count_played_spell_school(m, "HOLY", cards),
             ),
             opp_holy: cast_count(
-                &cs.opp_played,
-                &cs.opp_countered_played,
-                &cs.opp_unconfirmed_spells,
+                &cs.played.opp,
+                &cs.history.countered_played.opp,
+                &cs.history.unconfirmed_spells.opp,
                 |m| count_played_spell_school(m, "HOLY", cards),
             ),
             my_starship_pieces: self.starship_pieces(&|c| c == me),
             opp_starship_pieces: self.starship_pieces(&|c| self.is_opp_controller(c, opp_pid)),
             my_spells_played: cast_count(
-                &cs.my_played,
-                &cs.my_countered_played,
-                &cs.my_unconfirmed_spells,
+                &cs.played.mine,
+                &cs.history.countered_played.mine,
+                &cs.history.unconfirmed_spells.mine,
                 |m| count_played_with_type(m, "SPELL", cards, &self.played_card_types),
             ),
             opp_spells_played: cast_count(
-                &cs.opp_played,
-                &cs.opp_countered_played,
-                &cs.opp_unconfirmed_spells,
+                &cs.played.opp,
+                &cs.history.countered_played.opp,
+                &cs.history.unconfirmed_spells.opp,
                 |m| count_played_with_type(m, "SPELL", cards, &self.played_card_types),
             ),
-            my_combo: count_played_combo(&cs.my_played, cards),
-            opp_combo: count_played_combo(&cs.opp_played, cards),
+            my_combo: count_played_combo(&cs.played.mine, cards),
+            opp_combo: count_played_combo(&cs.played.opp, cards),
             my_other_class: count_played_other_class(
-                &cs.my_played,
+                &cs.played.mine,
                 self.class_of_player(me).as_deref(),
                 cards,
             ),
             opp_other_class: count_played_other_class(
-                &cs.opp_played,
+                &cs.played.opp,
                 self.class_of_player(opp_pid).as_deref(),
                 cards,
             ),
-            my_shuffled: cs.my_shuffled,
-            opp_shuffled: cs.opp_shuffled,
-            my_hero_attacks: cs.my_hero_attacks,
-            opp_hero_attacks: cs.opp_hero_attacks,
+            my_shuffled: cs.history.shuffled.mine,
+            opp_shuffled: cs.history.shuffled.opp,
+            my_hero_attacks: cs.history.hero_attacks.mine,
+            opp_hero_attacks: cs.history.hero_attacks.opp,
             my_elemental_streak: elemental_streak_display(
-                cs.my_elemental_streak,
-                cs.my_elementals_this_turn,
+                cs.history.elemental_streak.mine,
+                cs.elementals_this_turn.mine,
             ),
             opp_elemental_streak: elemental_streak_display(
-                cs.opp_elemental_streak,
-                cs.opp_elementals_this_turn,
+                cs.history.elemental_streak.opp,
+                cs.elementals_this_turn.opp,
             ),
-            my_locations_used: cs.my_locations_used,
-            opp_locations_used: cs.opp_locations_used,
-            my_damage_on_turn: cs.my_damage_on_turn,
-            opp_damage_on_turn: cs.opp_damage_on_turn,
-            my_dragons_summoned: cs.my_dragons_summoned,
-            opp_dragons_summoned: cs.opp_dragons_summoned,
-            my_pirates_summoned: cs.my_pirates_summoned,
-            opp_pirates_summoned: cs.opp_pirates_summoned,
-            my_treants: cs.my_treants,
-            opp_treants: cs.opp_treants,
-            my_treants_dead: r.count_died_against(&cs.my_grave, T::TreantTokenIds),
-            opp_treants_dead: r.count_died_against(&cs.opp_grave, T::TreantTokenIds),
-            my_earthen_golems: cs.my_earthen_golems,
-            opp_earthen_golems: cs.opp_earthen_golems,
-            my_volatile_skeletons: r.count_died_against(&cs.my_grave, T::VolatileSkeletonIds),
-            opp_volatile_skeletons: r.count_died_against(&cs.opp_grave, T::VolatileSkeletonIds),
-            my_elwynn_boars: r.count_died_against(&cs.my_grave, T::ElwynnBoarIds),
-            opp_elwynn_boars: r.count_died_against(&cs.opp_grave, T::ElwynnBoarIds),
-            my_chaotic_tendrils: r.count_played_against(&cs.my_played, T::ChaoticTendrilIds),
-            opp_chaotic_tendrils: r.count_played_against(&cs.opp_played, T::ChaoticTendrilIds),
+            my_locations_used: cs.history.locations_used.mine,
+            opp_locations_used: cs.history.locations_used.opp,
+            my_damage_on_turn: cs.history.damage_on_turn.mine,
+            opp_damage_on_turn: cs.history.damage_on_turn.opp,
+            my_dragons_summoned: cs.history.dragons_summoned.mine,
+            opp_dragons_summoned: cs.history.dragons_summoned.opp,
+            my_pirates_summoned: cs.history.pirates_summoned.mine,
+            opp_pirates_summoned: cs.history.pirates_summoned.opp,
+            my_treants: cs.history.treants.mine,
+            opp_treants: cs.history.treants.opp,
+            my_treants_dead: r.count_died_against(&cs.history.grave.mine, T::TreantTokenIds),
+            opp_treants_dead: r.count_died_against(&cs.history.grave.opp, T::TreantTokenIds),
+            my_earthen_golems: cs.history.earthen_golems.mine,
+            opp_earthen_golems: cs.history.earthen_golems.opp,
+            my_volatile_skeletons: r
+                .count_died_against(&cs.history.grave.mine, T::VolatileSkeletonIds),
+            opp_volatile_skeletons: r
+                .count_died_against(&cs.history.grave.opp, T::VolatileSkeletonIds),
+            my_elwynn_boars: r.count_died_against(&cs.history.grave.mine, T::ElwynnBoarIds),
+            opp_elwynn_boars: r.count_died_against(&cs.history.grave.opp, T::ElwynnBoarIds),
+            my_chaotic_tendrils: r.count_played_against(&cs.played.mine, T::ChaoticTendrilIds),
+            opp_chaotic_tendrils: r.count_played_against(&cs.played.opp, T::ChaoticTendrilIds),
             // 「非起始卡组牌」打出数，两侧同一口径（IR2-I2-06）：本局生成 / 获得进手的牌打出即计；
             // 幸运币两侧都计——对手侧 setup 阶段 CREATED→HAND 记「生成」，我方开局 CREATED→HAND 的
             // 幸运币登记「获得」。游戏口径（「未在卡组里开局」的牌是否含幸运币）⏳ 真机 / 卡文核实
-            my_not_in_deck: cs.my_not_in_deck_played,
-            opp_not_in_deck: cs.opp_not_in_deck_played,
+            my_not_in_deck: cs.history.not_in_deck_played.mine,
+            opp_not_in_deck: cs.history.not_in_deck_played.opp,
             my_overload_game: my_of(&cs.overload_this_game),
             opp_overload_game: opp_of(&cs.overload_this_game),
-            my_spell_mana: cs.my_spell_mana,
-            opp_spell_mana: cs.opp_spell_mana,
-            my_libram_reduction: r.libram_reduction_total(&cs.my_played, &cs.my_grave),
-            opp_libram_reduction: r.libram_reduction_total(&cs.opp_played, &cs.opp_grave),
-            my_discovers: cs.my_discovers,
+            my_spell_mana: cs.history.spell_mana.mine,
+            opp_spell_mana: cs.history.spell_mana.opp,
+            my_libram_reduction: r.libram_reduction_total(&cs.played.mine, &cs.history.grave.mine),
+            opp_libram_reduction: r.libram_reduction_total(&cs.played.opp, &cs.history.grave.opp),
+            my_discovers: cs.history.my_discovers,
             my_dragons_in_hand: count_hand_with_race(&cs.my_hand, "DRAGON", cards),
             ceaseless: ceaseless_events(
-                sum_counts(&cs.my_played),
-                sum_counts(&cs.opp_played),
-                cs.my_cards_drawn,
-                cs.opp_cards_drawn,
-                cs.my_minions_died,
-                cs.opp_minions_died,
+                sum_counts(&cs.played.mine),
+                sum_counts(&cs.played.opp),
+                cs.history.cards_drawn.mine,
+                cs.history.cards_drawn.opp,
+                cs.history.minions_died.mine,
+                cs.history.minions_died.opp,
             ),
             my_herald: non_zero(my_of(&cs.herald)),
             opp_herald: non_zero(opp_of(&cs.herald)),
-            my_deathrattle_summons: non_zero(cs.my_deathrattle_summons),
-            opp_deathrattle_summons: non_zero(cs.opp_deathrattle_summons),
-            my_minion_mana: non_zero(cs.my_minion_mana),
-            opp_minion_mana: non_zero(cs.opp_minion_mana),
+            my_deathrattle_summons: non_zero(cs.history.deathrattle_summons.mine),
+            opp_deathrattle_summons: non_zero(cs.history.deathrattle_summons.opp),
+            my_minion_mana: non_zero(cs.history.minion_mana.mine),
+            opp_minion_mana: non_zero(cs.history.minion_mana.opp),
             my_cthun_abilities: non_zero(cthun_abilities_count(my_of(&cs.cthun_abilities))),
             opp_cthun_abilities: non_zero(cthun_abilities_count(opp_of(&cs.cthun_abilities))),
-            my_kindred_races: non_empty(&cs.my_kindred.races_last_turn),
-            opp_kindred_races: non_empty(&cs.opp_kindred.races_last_turn),
-            my_kindred_schools: non_empty(&cs.my_kindred.schools_last_turn),
-            opp_kindred_schools: non_empty(&cs.opp_kindred.schools_last_turn),
-            my_rafaam: non_zero(self.distinct_played(&cs.my_played, T::RafaamTokenIds)),
-            opp_rafaam: non_zero(self.distinct_played(&cs.opp_played, T::RafaamTokenIds)),
-            my_blood_runes: blood_runes_played(&cs.my_played, cards),
-            opp_blood_runes: blood_runes_played(&cs.opp_played, cards),
+            my_kindred_races: non_empty(&cs.history.kindred.mine.races_last_turn),
+            opp_kindred_races: non_empty(&cs.history.kindred.opp.races_last_turn),
+            my_kindred_schools: non_empty(&cs.history.kindred.mine.schools_last_turn),
+            opp_kindred_schools: non_empty(&cs.history.kindred.opp.schools_last_turn),
+            my_rafaam: non_zero(self.distinct_played(&cs.played.mine, T::RafaamTokenIds)),
+            opp_rafaam: non_zero(self.distinct_played(&cs.played.opp, T::RafaamTokenIds)),
+            my_blood_runes: blood_runes_played(&cs.played.mine, cards),
+            opp_blood_runes: blood_runes_played(&cs.played.opp, cards),
             my_void_soul: non_zero(cast_count(
-                &cs.my_played,
-                &cs.my_countered_played,
-                &cs.my_unconfirmed_spells,
+                &cs.played.mine,
+                &cs.history.countered_played.mine,
+                &cs.history.unconfirmed_spells.mine,
                 |m| r.count_played_against(m, T::VoidSoulIds),
             )),
             opp_void_soul: non_zero(cast_count(
-                &cs.opp_played,
-                &cs.opp_countered_played,
-                &cs.opp_unconfirmed_spells,
+                &cs.played.opp,
+                &cs.history.countered_played.opp,
+                &cs.history.unconfirmed_spells.opp,
                 |m| r.count_played_against(m, T::VoidSoulIds),
             )),
-            my_archmage: non_zero(r.count_died_against(&cs.my_grave, T::CapturedArchmageIds)),
-            opp_archmage: non_zero(r.count_died_against(&cs.opp_grave, T::CapturedArchmageIds)),
-            my_ysondre: non_zero(r.count_died_against(&cs.my_grave, T::YsondreIds)),
-            opp_ysondre: non_zero(r.count_died_against(&cs.opp_grave, T::YsondreIds)),
+            my_archmage: non_zero(
+                r.count_died_against(&cs.history.grave.mine, T::CapturedArchmageIds),
+            ),
+            opp_archmage: non_zero(
+                r.count_died_against(&cs.history.grave.opp, T::CapturedArchmageIds),
+            ),
+            my_ysondre: non_zero(r.count_died_against(&cs.history.grave.mine, T::YsondreIds)),
+            opp_ysondre: non_zero(r.count_died_against(&cs.history.grave.opp, T::YsondreIds)),
             my_big_spells: non_zero(cast_count(
-                &cs.my_played,
-                &cs.my_countered_played,
-                &cs.my_unconfirmed_spells,
+                &cs.played.mine,
+                &cs.history.countered_played.mine,
+                &cs.history.unconfirmed_spells.mine,
                 |m| count_played_spells_costing_at_least(m, 5, cards, &self.played_card_types),
             )),
             opp_big_spells: non_zero(cast_count(
-                &cs.opp_played,
-                &cs.opp_countered_played,
-                &cs.opp_unconfirmed_spells,
+                &cs.played.opp,
+                &cs.history.countered_played.opp,
+                &cs.history.unconfirmed_spells.opp,
                 |m| count_played_spells_costing_at_least(m, 5, cards, &self.played_card_types),
             )),
             my_colossus: non_zero(cast_count(
-                &cs.my_played,
-                &cs.my_countered_played,
-                &cs.my_unconfirmed_spells,
+                &cs.played.mine,
+                &cs.history.countered_played.mine,
+                &cs.history.unconfirmed_spells.mine,
                 |m| r.count_played_against(m, T::ProtossSpellIds),
             )),
             opp_colossus: non_zero(cast_count(
-                &cs.opp_played,
-                &cs.opp_countered_played,
-                &cs.opp_unconfirmed_spells,
+                &cs.played.opp,
+                &cs.history.countered_played.opp,
+                &cs.history.unconfirmed_spells.opp,
                 |m| r.count_played_against(m, T::ProtossSpellIds),
             )),
             // 死亡之翼 / 葛拉卡 / 基尔加丹：「不知道」（观测作废，复审 H-151）与「没有」在 VM 里都是缺省，
             // 徽章层靠 [`Self::unknown_counters`] 区分
             my_deathwing: self.deathwing_discount(true).and_then(non_zero),
             opp_deathwing: self.deathwing_discount(false).and_then(non_zero),
-            my_friendly_attacks: non_zero(cs.my_friendly_attacks),
-            opp_friendly_attacks: non_zero(cs.opp_friendly_attacks),
-            my_beasts_summoned: non_zero(cs.my_beasts_summoned),
-            opp_beasts_summoned: non_zero(cs.opp_beasts_summoned),
+            my_friendly_attacks: non_zero(cs.history.friendly_attacks.mine),
+            opp_friendly_attacks: non_zero(cs.history.friendly_attacks.opp),
+            my_beasts_summoned: non_zero(cs.history.beasts_summoned.mine),
+            opp_beasts_summoned: non_zero(cs.history.beasts_summoned.opp),
             my_golakka: self
                 .latest_of_side(&cs.golakka_buff, true)
                 .and_then(non_zero),
@@ -925,18 +1058,18 @@ impl Tracker {
                 .then(|| my_of(&cs.hero_hits_this_turn)),
             my_discarded: non_zero(self.discarded(true)),
             opp_discarded: non_zero(self.discarded(false)),
-            my_fel_spells: non_zero(school_casts(&cs.my_spell_schools, "FEL")),
-            opp_fel_spells: non_zero(school_casts(&cs.opp_spell_schools, "FEL")),
-            my_renferal: non_zero(r.count_played_against(&cs.my_played, T::RenferalIds)),
-            opp_renferal: non_zero(r.count_played_against(&cs.opp_played, T::RenferalIds)),
+            my_fel_spells: non_zero(school_casts(&cs.history.spell_schools.mine, "FEL")),
+            opp_fel_spells: non_zero(school_casts(&cs.history.spell_schools.opp, "FEL")),
+            my_renferal: non_zero(r.count_played_against(&cs.played.mine, T::RenferalIds)),
+            opp_renferal: non_zero(r.count_played_against(&cs.played.opp, T::RenferalIds)),
             // 召唤动物伙伴的牌多召唤的个数（第十二轮第 12 族 / Q17 5b）：游戏给的玩家标签 `EXTRA_ANIMAL_COMPANION`
             //（4629，HDT `ExtraAnimalCompanionCounter` 同源；全量快照会重发，不受断线缺口影响；复审 G2-L5c-2）
             my_animal_companion: non_zero(my_of(&cs.extra_animal_companion)),
             opp_animal_companion: non_zero(opp_of(&cs.extra_animal_companion)),
             // 以恰好 2 费打出的牌数（HDT `CardsPlayedFor2ManaCounter`）：区移动流水线按打出者 PLAY 块的实付记，
             // 战棋不记（`note_two_mana_play`），所以战棋金标不随这项变动
-            my_two_mana: non_zero(cs.my_two_mana),
-            opp_two_mana: non_zero(cs.opp_two_mana),
+            my_two_mana: non_zero(cs.history.two_mana.mine),
+            opp_two_mana: non_zero(cs.history.two_mana.opp),
             ..CountersVM::default()
         }
     }
@@ -948,9 +1081,9 @@ impl Tracker {
             return 0;
         }
         count_discarded(if mine {
-            &self.cs.my_grave
+            &self.cs.history.grave.mine
         } else {
-            &self.cs.opp_grave
+            &self.cs.history.grave.opp
         })
     }
 
@@ -1046,6 +1179,141 @@ impl Tracker {
         out
     }
 
+    /// 自动档按本局模式的可用卡池收起的（计数器，侧）清单（用户 2026-11-07 裁定，线程 C 转达；悬浮层徽章经
+    /// [`crate::counters::badges::BadgeInput::with_unreachable`] 读）：这枚计数器的相关卡在本局模式的卡池里没有
+    /// 一张合法，且该侧本局没出现过任何一张相关卡 → 列入，该侧 `auto` 不出；Always / Never 不受影响。
+    ///
+    /// - 模式 → 卡池只认构筑 PvP（天梯 / 休闲 / 好友对战）的标准与经典，以及竞技场 / 地下竞技场
+    ///   （`counter_card_pool`）；狂野、幻变、乱斗、练习、冒险、教程、战棋、未识别、对局元信息还没到——
+    ///   一律空表，照现行全显示；
+    /// - 相关卡表照 `apply_synergies` 喂协同旗的表（`counter_related_tables`）；通用量、职业门与没有相关卡表的
+    ///   计数器不进门控；
+    /// - 合法性只看随包集合数据（`counter_table_reachable`）：表里任何一张查不到卡、`set` 缺省或竞技场
+    ///   名单拿不准，都按可达不收；
+    /// - 「出现过」只用日志已公开的身份（`my_seen_card_ids` / `opp_seen_card_ids`），对手未揭示的牌
+    ///   不让计数器露出；信号都是粘性的，出现过之后本局不再收。
+    #[must_use]
+    pub fn unreachable_counters(&self) -> Vec<UnreachableCounter> {
+        let Some(pool) = self.counter_card_pool() else {
+            return Vec::new();
+        };
+        let seen_mine = self.my_seen_card_ids();
+        let seen_opp = self.opp_seen_card_ids();
+        let mut out = Vec::new();
+        for id in SPECIAL_COUNTER_IDS {
+            let tables = counter_related_tables(id);
+            if tables.is_empty()
+                || tables
+                    .iter()
+                    .any(|table| self.counter_table_reachable(*table, pool))
+            {
+                continue;
+            }
+            for (side, seen) in [
+                (CounterSide::Mine, &seen_mine),
+                (CounterSide::Opp, &seen_opp),
+            ] {
+                let appeared = tables.iter().any(|table| {
+                    seen.iter()
+                        .any(|card_id| self.rules.counter_table_contains(*table, card_id))
+                });
+                if counter_side_available(id, side) && !appeared {
+                    out.push(UnreachableCounter { id, side });
+                }
+            }
+        }
+        out
+    }
+
+    /// 本局模式确定得了的卡池；确定不了（或不该裁剪）的模式回 `None`。与奥秘 / 生成池的 `card_pool_format` 分开判：
+    /// 那边把练习 / 冒险带 `FT_STANDARD` 的局也归标准、未识别归狂野，这里只认真实的构筑 PvP 与竞技场。
+    fn counter_card_pool(&self) -> Option<CounterCardPool> {
+        use crate::game_type::{is_arena_type, FormatType, GameType};
+        let game_type = self.cs.meta.game_type.as_deref();
+        if is_arena_type(game_type) {
+            return Some(CounterCardPool::Arena);
+        }
+        if !matches!(
+            GameType::of(game_type),
+            Some(GameType::Ranked | GameType::Casual | GameType::VsFriend)
+        ) {
+            return None;
+        }
+        match FormatType::of(self.cs.meta.format_type.as_deref()) {
+            Some(FormatType::Standard) => Some(CounterCardPool::Standard),
+            Some(FormatType::Classic) => Some(CounterCardPool::Classic),
+            Some(FormatType::Wild | FormatType::Twist) | None => None,
+        }
+    }
+
+    /// 这张相关卡表在本局卡池里可不可达：表里每个 id 按所有同底写法（原 id、`CORE_` / `VAN_` 复刻）查卡库，只看
+    /// 可收藏卡的 `set`——有一张合法即可达；任何一张查不到卡、`set` 缺省、竞技场名单拿不准，也按可达（拿不准不
+    /// 门控）；只有至少判过一张且全部可收藏卡都明确不合法才算不可达。空表（规则没装上）同样可达。
+    fn counter_table_reachable(&self, table: T, pool: CounterCardPool) -> bool {
+        let mut judged_illegal = false;
+        for id in self.rules.counter_table_ids(table) {
+            let mut found = false;
+            for key in crate::card_id::card_id_lookup_keys(id) {
+                let Some(card) = self.cards.get(&key) else {
+                    continue;
+                };
+                found = true;
+                if !card.collectible {
+                    continue;
+                }
+                let Some(set) = card.set.as_deref().filter(|s| !s.is_empty()) else {
+                    return true;
+                };
+                match self.set_legal_in_pool(set, pool) {
+                    Some(false) => judged_illegal = true,
+                    Some(true) | None => return true,
+                }
+            }
+            if !found {
+                return true;
+            }
+        }
+        !judged_illegal
+    }
+
+    /// 某系列在本局卡池里合不合法：标准看卡库的标准系列判定，经典只认 `VANILLA`，竞技场看卡库的赛季名单
+    /// （名单拿不准时 `None`）。
+    fn set_legal_in_pool(&self, set: &str, pool: CounterCardPool) -> Option<bool> {
+        match pool {
+            CounterCardPool::Standard => Some(self.cards.is_standard_set(set)),
+            CounterCardPool::Classic => Some(set == "VANILLA"),
+            CounterCardPool::Arena => self.cards.arena_set_legality(set),
+        }
+    }
+
+    /// 我方本局已观察的身份：手牌、出牌、墓地，以及逐事件保留的公开生成、洗入和揭示。
+    /// 库存账可能来自初始定义或重连快照，不能直接作为本局观察；导入牌表和备牌区同样不算。
+    fn my_seen_card_ids(&self) -> Vec<&str> {
+        let cs = &self.cs;
+        cs.my_hand
+            .values()
+            .map(String::as_str)
+            .chain(cs.played.mine.keys().map(String::as_str))
+            .chain(cs.history.grave.mine.values().map(|g| g.card_id.as_str()))
+            .chain(cs.counter_seen.mine.iter().map(String::as_str))
+            .filter(|id| !id.is_empty())
+            .collect()
+    }
+
+    /// 对手本局出现过的牌：已打出的，以及日志曾公开身份的手牌（我方给的、被揭示的）。离手不撤销已见事实，
+    /// 导入的对手牌表也不算（不是本局的出现，且可能与赛制不符）。
+    fn opp_seen_card_ids(&self) -> Vec<&str> {
+        let cs = &self.cs;
+        cs.played
+            .opp
+            .keys()
+            .map(String::as_str)
+            .chain(cs.opp_hand.values().filter_map(|r| r.card_id.as_deref()))
+            .chain(cs.counter_seen.opp.iter().map(String::as_str))
+            .filter(|id| !id.is_empty())
+            .collect()
+    }
+
     /// 本侧进场过几张表内附魔（`card-support-questions.md` Q17：星界自动机、青玉展品、白银之手新兵增益）。
     fn counter_enchant_count(&self, table: super::rules_api::CounterTable, mine: bool) -> i64 {
         let me = self.cs.my_player_id;
@@ -1105,9 +1373,9 @@ impl Tracker {
             .flatten()
             .map(|s| s.to_uppercase());
         let log = if from_mine {
-            &mut self.cs.my_kindred
+            &mut self.cs.history.kindred.mine
         } else {
-            &mut self.cs.opp_kindred
+            &mut self.cs.history.kindred.opp
         };
         log.races_this_turn.extend(races);
         if let Some(school) = school {
@@ -1165,7 +1433,7 @@ impl Tracker {
         if self.bg.bg_mode {
             return out;
         }
-        for id in self.cs.my_hand.values().chain(self.cs.my_played.keys()) {
+        for id in self.cs.my_hand.values().chain(self.cs.played.mine.keys()) {
             if id.is_empty() {
                 continue;
             }
@@ -1183,7 +1451,7 @@ impl Tracker {
     /// 对手已知卡（TS `oppKnownCards`）：已打出（卡库缺卡时仍保留 id）+ 导入牌表。
     fn opp_known_cards(&self) -> Vec<SynergyCard> {
         let mut out: Vec<SynergyCard> = Vec::new();
-        for id in self.cs.opp_played.keys() {
+        for id in self.cs.played.opp.keys() {
             match self.cards.get_by_alias(id) {
                 Some(c) => out.push(SynergyCard::from(c)),
                 None => out.push(SynergyCard {
@@ -1192,14 +1460,35 @@ impl Tracker {
                 }),
             }
         }
-        if self.cs.opp_deck_imported {
-            for e in self.cs.opp_deck.values() {
+        if self.cs.history.opp_deck_imported {
+            for e in self.cs.history.opp_deck.values() {
                 if let Some(c) = self.cards.get_by_dbf(e.dbf_id) {
                     out.push(SynergyCard::from(c));
                 }
             }
         }
         out
+    }
+
+    /// 对手已公开的牌：已打出的（卡库缺卡时仍保留 id），加上日志里亮出过身份、此刻还在手里的。
+    /// 导入的对手牌表不算公开——那是我方的猜测，对手没有亮出来。亡语召唤数 / 随从法力 / 英雄技能次数 / 龙 /
+    /// 法术学派五枚的对手侧自动显示只看这一份（用户 2026-11-08 09:15 裁定（线程 C 转达））；其余协同位
+    /// 仍按 [`Self::opp_known_cards`]。
+    fn opp_revealed_cards(&self) -> Vec<SynergyCard> {
+        self.cs
+            .played
+            .opp
+            .keys()
+            .chain(self.cs.opp_hand.values().filter_map(|c| c.card_id.as_ref()))
+            .filter(|id| !id.is_empty())
+            .map(|id| match self.cards.get_by_alias(id) {
+                Some(c) => SynergyCard::from(c),
+                None => SynergyCard {
+                    id: id.clone(),
+                    ..SynergyCard::default()
+                },
+            })
+            .collect()
     }
 
     /// 把两侧协同标志写进 VM，返回 `(我方 ceaseless, 对手 ceaseless)`。
@@ -1223,6 +1512,9 @@ impl Tracker {
         };
         let my_ids = unused(&my_cards, crate::types::MatchSide::Me);
         let opp_ids = unused(&opp_cards, crate::types::MatchSide::Opp);
+        // 五枚通用对局量的对手侧只认对手亮出过的牌（见 `opp_revealed_cards`）
+        let opp_revealed = self.opp_revealed_cards();
+        let opp_revealed_ids = unused(&opp_revealed, crate::types::MatchSide::Opp);
         // TS 的 `mySynergies()` / `oppSynergies()` 给每个协同位都赋一个**布尔**
         // （`touches` / `mech` / `race` / `school` 的返回类型就是 `boolean`），
         // `JSON.stringify` 因此把 `false` 也写进 `vm.json`。`CountersVM` 上这些字段
@@ -1316,22 +1608,22 @@ impl Tracker {
         vm.my_deathrattle_summons_synergy = my_ids
             .iter()
             .chain(self.cs.my_hand.values())
-            .chain(self.cs.my_played.keys())
+            .chain(self.cs.played.mine.keys())
             .any(|id| r.counter_table_contains(T::DeathrattleSummonsCounterCards, id))
             .then_some(true);
         vm.my_minion_mana_synergy = my_ids
             .iter()
             .chain(self.cs.my_hand.values())
-            .chain(self.cs.my_played.keys())
+            .chain(self.cs.played.mine.keys())
             .any(|id| r.counter_table_contains(T::MinionManaCounterCards, id))
             .then_some(true);
 
         vm.opp_overload_synergy = mech(&opp_cards, "OVERLOAD");
         vm.opp_elementals_synergy = race(&opp_cards, "ELEMENTAL");
-        vm.opp_dragons_synergy = touches(&opp_ids, T::DragonCounterCards);
+        vm.opp_dragons_synergy = touches(&opp_revealed_ids, T::DragonCounterCards);
         vm.opp_excavate_synergy = touches(&opp_ids, T::ExcavateCounterCards);
         vm.opp_corpses_synergy = touches(&opp_ids, T::CorpseCounterCards);
-        vm.opp_schools_synergy = touches(&opp_ids, T::SchoolCounterCards);
+        vm.opp_schools_synergy = touches(&opp_revealed_ids, T::SchoolCounterCards);
         vm.opp_cthun_synergy = touches(&opp_ids, T::CthunCounterCards);
         vm.opp_jade_synergy = or(
             touches(&opp_ids, T::JadeCounterCards),
@@ -1387,16 +1679,12 @@ impl Tracker {
         vm.opp_kindred_synergy = only_true(touches(&opp_ids, T::KindredCounterCards));
         vm.opp_rafaam_synergy = only_true(touches(&opp_ids, T::RafaamCounterCards));
         vm.opp_cthun_abilities_synergy = only_true(touches(&opp_ids, T::CthunAbilityCounterCards));
-        vm.opp_deathrattle_summons_synergy = opp_ids
-            .iter()
-            .chain(self.cs.opp_hand.values().filter_map(|c| c.card_id.as_ref()))
-            .any(|id| r.counter_table_contains(T::DeathrattleSummonsCounterCards, id))
-            .then_some(true);
-        vm.opp_minion_mana_synergy = opp_ids
-            .iter()
-            .chain(self.cs.opp_hand.values().filter_map(|c| c.card_id.as_ref()))
-            .any(|id| r.counter_table_contains(T::MinionManaCounterCards, id))
-            .then_some(true);
+        vm.opp_deathrattle_summons_synergy = only_true(touches(
+            &opp_revealed_ids,
+            T::DeathrattleSummonsCounterCards,
+        ));
+        vm.opp_minion_mana_synergy =
+            only_true(touches(&opp_revealed_ids, T::MinionManaCounterCards));
         vm.my_died_all_synergy = only_true(touches(&my_ids, T::DiedAllCounterCards));
         vm.opp_died_all_synergy = only_true(touches(&opp_ids, T::DiedAllCounterCards));
         vm.my_blood_runes_synergy = only_true(touches(&my_ids, T::BloodRunesCounterCards));
@@ -1440,7 +1728,7 @@ impl Tracker {
         vm.opp_leyline_synergy = only_true(touches(&opp_ids, T::LeylineCounterCards));
         // `card-support-20261106` R12：两枚现成计数器（英雄技能次数 / 友方随从阵亡）的自动显示表
         vm.my_hero_power_synergy = only_true(touches(&my_ids, T::HeroPowerCounterCards));
-        vm.opp_hero_power_synergy = only_true(touches(&opp_ids, T::HeroPowerCounterCards));
+        vm.opp_hero_power_synergy = only_true(touches(&opp_revealed_ids, T::HeroPowerCounterCards));
         vm.my_died_synergy = only_true(touches(&my_ids, T::DiedCounterCards));
         vm.opp_died_synergy = only_true(touches(&opp_ids, T::DiedCounterCards));
         // R12：亚基巨怪 / 狡诈的郊狼（Firestone `cards` 门控：牌库 / 手牌 / 已打出有该卡）
@@ -1461,7 +1749,7 @@ impl Tracker {
         vm.my_animal_companion_synergy =
             only_true(touches(&my_ids, T::AnimalCompanionCounterCards));
         vm.opp_animal_companion_synergy = only_true(Some(
-            r.count_played_against(&self.cs.opp_played, T::TalyaIds) > 0,
+            r.count_played_against(&self.cs.played.opp, T::TalyaIds) > 0,
         ));
         // 2 费打出（HDT `CardsPlayedFor2ManaCounter.RelatedCards`）：我方按牌表 / 手牌 / 已打出，对手按亮出过的
         // 与导入的牌表；对手侧「值 > 2 也自动显示」在徽章层另判（`counters/badges.rs`）
@@ -1865,21 +2153,27 @@ mod tests {
     #[test]
     fn roll_archives_this_turn_into_last_turn() {
         let mut cs = ConstructedSession {
-            my_spells_this_turn: 3,
-            my_elementals_this_turn: 1,
-            my_elemental_streak: 2,
-            my_cards_played_this_turn: 4,
+            spells_this_turn: crate::tracker::session::PerSide { mine: 3, opp: 0 },
+            elementals_this_turn: crate::tracker::session::PerSide { mine: 1, opp: 0 },
+            history: crate::tracker::session::SessionHistory {
+                elemental_streak: crate::tracker::session::PerSide { mine: 2, opp: 0 },
+                ..crate::tracker::session::SessionHistory::default()
+            },
+            cards_played_this_turn: crate::tracker::session::PerSide { mine: 4, opp: 0 },
             ..ConstructedSession::default()
         };
         roll_turn_counters(&mut cs, Side::Me);
-        assert_eq!(cs.my_spells_last_turn, 3);
-        assert_eq!(cs.my_elementals_last_turn, 1);
-        assert_eq!(cs.my_elemental_streak, 3, "本回合打过元素 → 连击 +1");
-        assert_eq!(cs.my_spells_this_turn, 0);
-        assert_eq!(cs.my_cards_played_this_turn, 0);
+        assert_eq!(cs.spells_last_turn.mine, 3);
+        assert_eq!(cs.elementals_last_turn.mine, 1);
+        assert_eq!(
+            cs.history.elemental_streak.mine, 3,
+            "本回合打过元素 → 连击 +1"
+        );
+        assert_eq!(cs.spells_this_turn.mine, 0);
+        assert_eq!(cs.cards_played_this_turn.mine, 0);
         // 没打元素的回合归零
         roll_turn_counters(&mut cs, Side::Me);
-        assert_eq!(cs.my_elemental_streak, 0);
+        assert_eq!(cs.history.elemental_streak.mine, 0);
     }
 
     /// 回合交接把两侧「本回合」的出牌 / 抽牌 / 阵亡数一起清零，不论交给谁；结算只清出牌数。
@@ -1888,21 +2182,21 @@ mod tests {
         use crate::events::PowerEvent;
         use crate::test_support::scenario::{empty, ready};
         fn fill(cs: &mut ConstructedSession) {
-            cs.my_cards_played_this_turn = 1;
-            cs.opp_cards_played_this_turn = 2;
-            cs.my_cards_drawn_this_turn = 3;
-            cs.opp_cards_drawn_this_turn = 4;
-            cs.my_minions_died_this_turn = 5;
-            cs.opp_minions_died_this_turn = 6;
+            cs.cards_played_this_turn.mine = 1;
+            cs.cards_played_this_turn.opp = 2;
+            cs.cards_drawn_this_turn.mine = 3;
+            cs.cards_drawn_this_turn.opp = 4;
+            cs.minions_died_this_turn.mine = 5;
+            cs.minions_died_this_turn.opp = 6;
         }
         fn counts(cs: &ConstructedSession) -> [i64; 6] {
             [
-                cs.my_cards_played_this_turn,
-                cs.opp_cards_played_this_turn,
-                cs.my_cards_drawn_this_turn,
-                cs.opp_cards_drawn_this_turn,
-                cs.my_minions_died_this_turn,
-                cs.opp_minions_died_this_turn,
+                cs.cards_played_this_turn.mine,
+                cs.cards_played_this_turn.opp,
+                cs.cards_drawn_this_turn.mine,
+                cs.cards_drawn_this_turn.opp,
+                cs.minions_died_this_turn.mine,
+                cs.minions_died_this_turn.opp,
             ]
         }
         let mut t = ready(empty(Vec::new()));
@@ -2059,6 +2353,7 @@ mod tests {
                 history_gap: None,
                 turn: 3,
                 unknown: &[],
+                unreachable: &[],
             }
             .with_spell_results_lost(lost.0, lost.1),
         );
@@ -2088,5 +2383,48 @@ mod tests {
             assert_eq!(line, batch, "{log}");
             assert_eq!(batch, (lost, (!lost.0, !lost.1)), "{log}");
         }
+    }
+
+    /// 模式门控的范围：与具体卡无关的通用量、按职业显示的、没有相关卡表的共 18 枚不进门控（空表），其余 71 枚
+    /// 各挂着喂自己协同旗的那张表；进门控的表每一张都在规则表里查得到。
+    #[test]
+    fn mode_gate_exempts_generic_class_and_tableless_counters_only() {
+        use crate::tracker::rules_api::COUNTER_TABLES_ALL;
+        use crate::types::{SpecialCounterId as C, SPECIAL_COUNTER_IDS};
+        let exempt = [
+            C::Fatigue,
+            C::Died,
+            C::Drawn,
+            C::Played,
+            C::Atk,
+            C::MaxResources,
+            C::Spells,
+            C::Elementals,
+            C::HeroPower,
+            C::Menagerie,
+            C::ClassPlayed,
+            C::Secrets,
+            C::Holy,
+            C::Corpses,
+            C::CorpsesSpent,
+            C::Overload,
+            C::Ashalon,
+            C::Asteroid,
+        ];
+        let mut gated = 0;
+        for id in SPECIAL_COUNTER_IDS {
+            let tables = super::counter_related_tables(id);
+            assert_eq!(
+                tables.is_empty(),
+                exempt.contains(&id),
+                "{} 的门控归类",
+                id.as_str()
+            );
+            gated += usize::from(!tables.is_empty());
+            for table in tables {
+                assert!(COUNTER_TABLES_ALL.contains(table));
+            }
+        }
+        assert_eq!(gated, 71);
     }
 }

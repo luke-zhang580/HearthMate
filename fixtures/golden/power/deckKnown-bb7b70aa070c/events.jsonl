@@ -40,4 +40,5 @@
 {"cardId":"BOMB","cardType":"SPELL","controller":1,"entityId":80,"tag":"COST","type":"entityTag","value":0,"zone":"PLAY"}
 {"beingPlayed":false,"cardId":"BOMB","cardType":"SPELL","controller":2,"deathrattle":false,"dormant":false,"duringMulligan":false,"entityId":80,"from":"PLAY","fromController":1,"premium":0,"reborn":false,"secretTriggered":false,"setupPhase":false,"to":"DECK","type":"zone"}
 {"deck":{"1":2,"2":3},"hand":{"1":0,"2":0},"type":"counts"}
+{"cardId":"BOMB","controller":2,"entityId":80,"premium":0,"type":"reveal","zone":"DECK"}
 {"cardId":"BOMB","cardType":"SPELL","controller":2,"entityId":80,"tag":"COST","type":"entityTag","value":0,"zone":"DECK"}

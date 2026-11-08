@@ -44,9 +44,7 @@ pub(super) fn HandSection() -> impl IntoView {
                     o.hand.iter().filter(|c| packed(c) == side).collect();
                 let mut keys = index_keys(cards.len());
                 for (key, card) in keys.iter_mut().zip(&cards) {
-                    if let Some(id) = card.entity_id {
-                        *key = (id.to_string(), 0);
-                    }
+                    *key = (card.entity_id.to_string(), 0);
                 }
                 keys
             })
@@ -195,7 +193,7 @@ fn hand_chip_view(tr: Tr, c: &OppHandCardVM) -> AnyView {
         <span
             class=class
             data-opp-hand="1"
-            data-entity-id=c.entity_id.map(|id| id.to_string())
+            data-entity-id=Some(c.entity_id.to_string())
             data-tip-kv=kv_json
             title=kv_title
         >
@@ -457,7 +455,7 @@ fn hand_row_view(tr: Tr, c: &OppHandCardVM) -> AnyView {
             card_id,
             tip_kv: kv_json,
             title: kv_title,
-            entity_id: c.entity_id.map(|id| id.to_string()),
+            entity_id: Some(c.entity_id.to_string()),
             opp_hand: true,
             opening_coin: c.opening_coin == Some(true),
             possible_pool: pool_flag(c.possible_cards.as_ref()),

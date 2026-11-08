@@ -137,7 +137,7 @@ fn opp_mother_discounts_hand_by_distance_from_target() {
         [Some(-3), Some(-4), Some(-5), Some(-4), Some(-3)]
     );
     assert_eq!(t.opp_hand_cost_delta(12), None, "圣母自己已入场");
-    let mut hand: Vec<i64> = t.opp_vm().hand.iter().filter_map(|c| c.entity_id).collect();
+    let mut hand: Vec<i64> = t.opp_vm().hand.iter().map(|c| c.entity_id).collect();
     hand.sort_unstable();
     assert_eq!(hand, [30, 31, 32, 33, 34]);
 }
@@ -440,7 +440,7 @@ fn reconnect_marks_replayed_hand_cards_unknown_and_clears_cards_replayed_elsewhe
         Some(&-4),
         "账照记（−3 − 1），只是读点不给"
     );
-    let mut hand: Vec<i64> = t.opp_vm().hand.iter().filter_map(|c| c.entity_id).collect();
+    let mut hand: Vec<i64> = t.opp_vm().hand.iter().map(|c| c.entity_id).collect();
     hand.sort_unstable();
     assert_eq!(hand, [14, 30, 31, 32, 33, 34, 40], "对手手牌视图里是这七张");
     // 40 打出后清掉；33 打出再弹回手（同一实体）也从「未知」里出来，之后的减费照常给

@@ -675,12 +675,10 @@ fn save_dot(tr: Tr, meta: Memo<RowMeta>) -> impl IntoView {
         None => "save-dot",
     };
     let tip = move || {
-        meta.with(|m| m.dot).map(|dot| {
-            if dot == Dot::Err {
-                actions::save_failed_text(tr)
-            } else {
-                t_or(tr, "settings.saving", "Saving…".to_owned())
-            }
+        meta.with(|m| m.dot).map(|dot| match dot {
+            Dot::Saving => t_or(tr, "settings.saving", "Saving…".to_owned()),
+            Dot::Ok => t_or(tr, "toast.saved", "Saved".to_owned()),
+            Dot::Err => actions::save_failed_text(tr),
         })
     };
     let glyph = move || {

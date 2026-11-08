@@ -13,7 +13,7 @@
 //! | [`RulesProvider::secret_source_eliminations`] | `hs/secrets.ts:352 secretSourceEliminations` | `trackerSecrets.ts:67` |
 //! | [`RulesProvider::secret_trigger_info`] | `hs/secrets.ts:278 secretTriggerInfo` | `trackerSecrets.ts:81` |
 //! | [`RulesProvider::player_counter_tag`] | `hs/specialCounters.ts:328 PLAYER_COUNTER_TAGS` | `trackerCs.ts:578` |
-//! | [`RulesProvider::counter_table_contains`] | 43 张 `counterTable(...)` 表 | 见下方 [`CounterTable`]；`trackerCs.ts:1780,1784` 直接 `.has()`，`trackerCounters.ts` 经下面三个默认方法 |
+//! | [`RulesProvider::counter_table_contains`] | 各张 `counterTable(...)` 表 | 见下方 [`CounterTable`]；`trackerCs.ts:1780,1784` 直接 `.has()`，`trackerCounters.ts` 经下面三个默认方法 |
 //! | [`RulesProvider::ids_touch_counter`]（默认实现） | `hs/specialCounters.ts:200 idsTouchCounter` | `trackerCounters.ts:462,533,593` |
 //! | [`RulesProvider::count_played_against`]（默认实现） | `hs/specialCounters.ts:208 countPlayedAgainst` | `trackerCounters.ts:355,356,359–364,409,410` |
 //! | [`RulesProvider::count_died_against`]（默认实现） | `hs/specialCounters.ts:561 countDiedAgainst` | `trackerCounters.ts:401,402,405–408` |
@@ -25,7 +25,7 @@
 //! ## 声明式过滤器三件
 //!
 //! `drawPoolOf` / `genPoolOf` / `deckAffectOf` 早期没进 trait，理由是它们的返回值
-//! 形状（`GenPoolFilter` 34 个字段、含递归 `any` / `branches`；`DrawPoolFilter`；
+//! 形状（`GenPoolFilter` 几十个字段、含递归 `any` / `branches`；`DrawPoolFilter`；
 //! `DeckAffectRule`）属规则层，在这里替规则层定死等于替它做设计。规则层落地后
 //! 形状已定，直接用规则层自己的类型接进来，**不另造一份投影**：
 //! [`RulesProvider::draw_pool_of`] / [`RulesProvider::gen_pool_of`] /
@@ -63,198 +63,11 @@ use crate::types::OracleKind;
 
 use super::model::GraveEntry;
 
-/// 我方动作类型（TS `hs/secrets.ts:16 SecretTrigger`）。变体顺序同 TS 联合。
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
-pub enum SecretTrigger {
-    /// 我方打出随从
-    MinionPlayed,
-    /// 我方使用法术
-    SpellPlayed,
-    /// 我方攻击对方英雄（任意单位）
-    AttackHero,
-    /// 我方随从攻击对方英雄
-    AttackHeroByMinion,
-    /// 我方攻击对方随从
-    AttackMinion,
-    /// 我方随从发起攻击（任意目标）
-    AttackByMinion,
-    /// 我方发起任意攻击
-    AttackAny,
-    /// 对方随从死亡
-    OppMinionDied,
-    /// 我方回合结束
-    EndMyTurn,
-    /// 我方从牌库抽牌
-    CardDrawn,
-    /// 我方打出任意牌
-    CardPlayed,
-    /// 我方随从单次造成伤害
-    MinionDealtDamage,
-    /// 奥秘方回合开始（正常交接与对手额外回合，我方额外回合不算）
-    OwnerTurnStart,
-    /// 我方使用英雄技能
-    HeroPowerUsed,
-    /// 我方法术以随从为目标（封口、未被反制后落账）
-    SpellTargetsMinion,
-}
+use crate::rules::pools::PoolKind;
+use crate::rules::secrets::{SecretTrigger, SecretTriggerCtx, SecretTriggerInfo};
+use crate::rules::special_counters::PlayerCounterTagKind;
 
-impl SecretTrigger {
-    /// TS 侧的字面量（规则 JSON 里的键）。
-    #[must_use]
-    pub fn as_str(self) -> &'static str {
-        match self {
-            Self::MinionPlayed => "MINION_PLAYED",
-            Self::SpellPlayed => "SPELL_PLAYED",
-            Self::AttackHero => "ATTACK_HERO",
-            Self::AttackHeroByMinion => "ATTACK_HERO_BY_MINION",
-            Self::AttackMinion => "ATTACK_MINION",
-            Self::AttackByMinion => "ATTACK_BY_MINION",
-            Self::AttackAny => "ATTACK_ANY",
-            Self::OppMinionDied => "OPP_MINION_DIED",
-            Self::EndMyTurn => "END_MY_TURN",
-            Self::CardDrawn => "CARD_DRAWN",
-            Self::CardPlayed => "CARD_PLAYED",
-            Self::MinionDealtDamage => "MINION_DEALT_DAMAGE",
-            Self::OwnerTurnStart => "OWNER_TURN_START",
-            Self::HeroPowerUsed => "HERO_POWER_USED",
-            Self::SpellTargetsMinion => "SPELL_TARGETS_MINION",
-        }
-    }
-}
-
-/// 奥秘条件上下文（TS `hs/secrets.ts:89 SecretTriggerCtx`）。
-///
-/// **全字段 `Option` 是语义而非风格**：缺字段 = 「无法确认」⇒ 不排除。
-/// `CsOps.secretCtx()` 只填其中 9 个，另外 5 个由事件路径按需覆盖（TS 的
-/// `Partial<SecretTriggerCtx>` 叠加）。
-#[derive(Debug, Clone, Copy, PartialEq, Default)]
-pub struct SecretTriggerCtx {
-    /// 奥秘所有者（对手）场上随从数
-    pub owner_minions_in_play: Option<i64>,
-    /// 奥秘所有者场上占格数（随从 + 地标 + 未知类型实体）
-    pub owner_board_occupancy: Option<i64>,
-    /// 触发动作方（我方）场上随从数
-    pub actor_minions_in_play: Option<i64>,
-    /// 奥秘所有者手牌数
-    pub owner_hand_size: Option<i64>,
-    /// 动作方本回合已打出的牌数
-    pub actor_cards_played_this_turn: Option<i64>,
-    /// 动作方本回合已从牌库抽牌数（含本张）
-    pub actor_cards_drawn_this_turn: Option<i64>,
-    /// 刚打出的牌是否本回合才入手
-    pub played_entered_hand_this_turn: Option<bool>,
-    /// 攻击事件：目标当前带圣盾
-    pub target_has_divine_shield: Option<bool>,
-    /// 攻击事件：攻击者是英雄
-    pub attacker_is_hero: Option<bool>,
-    /// `OPP_MINION_DIED`：死亡随从带亡语
-    pub died_has_deathrattle: Option<bool>,
-    /// 当前是动作方回合
-    pub is_actor_turn: Option<bool>,
-    /// 奥秘所有者场上有卡库未确认类型的实体
-    pub owner_has_unknown_in_play: Option<bool>,
-    /// `MINION_DEALT_DAMAGE`：我方随从本次单笔打掉的生命值（英雄扣掉护甲吸收的量）
-    pub minion_damage_dealt: Option<i64>,
-    /// 奥秘方英雄在我方本回合是否受过伤（非公平游戏用）
-    pub owner_hero_damaged_this_turn: Option<bool>,
-}
-
-impl SecretTriggerCtx {
-    /// TS 的 `{ ...secretCtx(), ...extra }`：`extra` 里**存在**的字段覆盖基底。
-    ///
-    /// TS 侧 `extra` 的构造点一律用 `...(x !== undefined ? { x } : {})`，
-    /// 所以「`extra` 里是 `undefined`」与「`extra` 里没这个键」同义 —— Rust 用
-    /// `Option::or` 表达即可（`extra` 为 `Some` 则覆盖）。
-    #[must_use]
-    pub fn overlay(self, extra: &SecretTriggerCtx) -> Self {
-        Self {
-            owner_minions_in_play: extra.owner_minions_in_play.or(self.owner_minions_in_play),
-            owner_board_occupancy: extra.owner_board_occupancy.or(self.owner_board_occupancy),
-            actor_minions_in_play: extra.actor_minions_in_play.or(self.actor_minions_in_play),
-            owner_hand_size: extra.owner_hand_size.or(self.owner_hand_size),
-            actor_cards_played_this_turn: extra
-                .actor_cards_played_this_turn
-                .or(self.actor_cards_played_this_turn),
-            actor_cards_drawn_this_turn: extra
-                .actor_cards_drawn_this_turn
-                .or(self.actor_cards_drawn_this_turn),
-            played_entered_hand_this_turn: extra
-                .played_entered_hand_this_turn
-                .or(self.played_entered_hand_this_turn),
-            target_has_divine_shield: extra
-                .target_has_divine_shield
-                .or(self.target_has_divine_shield),
-            attacker_is_hero: extra.attacker_is_hero.or(self.attacker_is_hero),
-            died_has_deathrattle: extra.died_has_deathrattle.or(self.died_has_deathrattle),
-            is_actor_turn: extra.is_actor_turn.or(self.is_actor_turn),
-            owner_has_unknown_in_play: extra
-                .owner_has_unknown_in_play
-                .or(self.owner_has_unknown_in_play),
-            minion_damage_dealt: extra.minion_damage_dealt.or(self.minion_damage_dealt),
-            owner_hero_damaged_this_turn: extra
-                .owner_hero_damaged_this_turn
-                .or(self.owner_hero_damaged_this_turn),
-        }
-    }
-}
-
-/// 奥秘候选的触发信息（TS `hs/secrets.ts:268 SecretTriggerInfo`）。
-#[derive(Debug, Clone, PartialEq, Default)]
-pub struct SecretTriggerInfo {
-    /// 会被哪些我方动作检验（空 = 不在表内）
-    pub triggers: Vec<SecretTrigger>,
-    /// 不在触发表 / 明确永不自动排除：只能手动排除
-    pub manual_only: bool,
-    /// 动作发生也未必触发，排除更保守
-    pub conditional: bool,
-}
-
-/// 墓地机制池种类（TS `hs/poolRules.ts:19 PoolKind`）。
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub enum PoolKind {
-    Resurrect,
-    Deathrattle,
-    Murloc,
-    Mech,
-    Taunt,
-}
-
-/// 玩家实体上的计数器标签种类（TS `hs/specialCounters.ts:286 PlayerCounterTagKind`）。
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub enum PlayerCounterTagKind {
-    Corpses,
-    CorpsesSpent,
-    Excavate,
-    MaxResources,
-    OverloadOwed,
-    OverloadLocked,
-    OverloadGame,
-    HeroPower,
-    Jade,
-    Invoke,
-    CthunAtk,
-    CthunHp,
-    CthunEye,
-    CthunBody,
-    CthunMaw,
-    CthunHeart,
-    Imbue,
-    Starship,
-    /// 兆示层数（`HERALD_COLOSSAL_AMOUNT`，B2-21）。
-    Herald,
-    /// 克苏恩技能已触发种类（`CTHUN_ABILITY1..4_USED`，F1-01）。
-    CthunAbilities,
-    /// 本局恢复的生命值（`AMOUNT_HEALED_THIS_GAME`，`card-support-questions.md` Q17）。
-    Healed,
-    /// 魔网额外触发次数（`LEYLINE_EXTRA_TRIGGER`，`card-support-questions.md` Q17）。
-    LeylineTrigger,
-    /// 小行星的额外伤害（`ASTEROID_EXTRA_DAMAGE`，`card-support-questions.md` Q17）。
-    Asteroid,
-    /// 召唤动物伙伴的牌多召唤的个数（`EXTRA_ANIMAL_COMPANION`，4629，`card-support-questions.md` Q17 第 5b 批）。
-    AnimalCompanion,
-}
-
-/// `hs/specialCounters.ts` 里 43 张 `counterTable(...)` 表 + 两张 token 表的名字。
+/// `hs/specialCounters.ts` 里各张 `counterTable(...)` 表与 token 表的名字。
 ///
 /// 变体名即 TS 的常量名（`counterTable('X')` 的 `X`），规则层按同名键查
 /// `data/rules/specialCounters.json`。
@@ -639,6 +452,13 @@ pub trait RulesProvider: Send + Sync {
     /// 某张表是否含该 id。**调用方传的是原始 cardId**，归一（`stripSetPrefix`）
     /// 由实现方负责 —— TS 的 `table.has(stripSetPrefix(id))` 就在各 helper 里。
     fn counter_table_contains(&self, table: CounterTable, card_id: &str) -> bool;
+
+    /// 某张表登记的全部 id（规则表里的写法：已剥 `CORE_` / `VAN_` 前缀）。计数器自动档按本局模式的卡池门控要
+    /// 逐张查卡库定这张表可不可达，所以要整表而不只是「含不含」。默认实现「没有这张表」= 空表。
+    fn counter_table_ids(&self, table: CounterTable) -> Vec<&str> {
+        let _ = table;
+        Vec::new()
+    }
 
     /// TS `LIBRAM_REDUCTION_ON_PLAY[stripSetPrefix(id)]`。
     fn libram_reduction_on_play(&self, card_id: &str) -> Option<i64>;
@@ -1036,26 +856,5 @@ mod tests {
             "只数 kind=died"
         );
         assert_eq!(r.libram_reduction_total(&played, &grave), 6);
-    }
-
-    #[test]
-    fn ctx_overlay_keeps_base_when_extra_absent() {
-        let base = SecretTriggerCtx {
-            owner_minions_in_play: Some(2),
-            is_actor_turn: Some(true),
-            ..SecretTriggerCtx::default()
-        };
-        let merged = base.overlay(&SecretTriggerCtx {
-            attacker_is_hero: Some(true),
-            ..SecretTriggerCtx::default()
-        });
-        assert_eq!(merged.owner_minions_in_play, Some(2));
-        assert_eq!(merged.is_actor_turn, Some(true));
-        assert_eq!(merged.attacker_is_hero, Some(true));
-        let overridden = base.overlay(&SecretTriggerCtx {
-            owner_minions_in_play: Some(9),
-            ..SecretTriggerCtx::default()
-        });
-        assert_eq!(overridden.owner_minions_in_play, Some(9));
     }
 }

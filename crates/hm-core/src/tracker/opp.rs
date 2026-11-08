@@ -26,9 +26,9 @@ impl Tracker {
         let Ok(def) = decode_deckstring(&code) else {
             return Err("invalid");
         };
-        self.cs.opp_deck.clear();
+        self.cs.history.opp_deck.clear();
         for (dbf, count) in &def.cards {
-            self.cs.opp_deck.add(*dbf, *count);
+            self.cs.history.opp_deck.add(*dbf, *count);
         }
         // 备牌区并入牌库（Commander Beatrix 的 10 张复制，B2-02）：与我方同口径按主牌条目记账
         for sb in &def.sideboards {
@@ -39,10 +39,11 @@ impl Tracker {
                 continue;
             };
             self.cs
+                .history
                 .opp_deck
                 .add(sb.card, sb.count.saturating_mul(copies));
         }
-        self.cs.opp_deck_imported = true;
+        self.cs.history.opp_deck_imported = true;
         self.opp_deck_revision = self.opp_deck_revision.wrapping_add(1);
         self.debit_opp_deck_history();
         self.fire_change();
@@ -51,8 +52,8 @@ impl Tracker {
 
     /// TS `clearOpponentDeck`。
     pub fn clear_opponent_deck(&mut self) {
-        self.cs.opp_deck.clear();
-        self.cs.opp_deck_imported = false;
+        self.cs.history.opp_deck.clear();
+        self.cs.history.opp_deck_imported = false;
         self.opp_deck_revision = self.opp_deck_revision.wrapping_add(1);
         self.fire_change();
     }
@@ -62,10 +63,10 @@ impl Tracker {
         for e in deck.values_mut() {
             e.remaining = e.initial;
         }
-        self.cs.opp_deck = deck;
+        self.cs.history.opp_deck = deck;
         // 整表换新：条目换了，`cardId → dbf` 记忆化表按 T-08 一律重查（沿用原行为，不假定它一定过期）
-        self.cs.opp_deck.invalidate_lookup();
-        self.cs.opp_deck_imported = imported;
+        self.cs.history.opp_deck.invalidate_lookup();
+        self.cs.history.opp_deck_imported = imported;
         if imported {
             self.debit_opp_deck_history();
         }
@@ -82,11 +83,11 @@ impl Tracker {
             .collect();
         let mut debits: Vec<(String, i64)> = Vec::new();
         replay_deck_history(
-            &self.cs.opp_deck_debited,
-            &self.cs.opp_deck_generated,
-            &self.cs.opp_deck_origin,
-            &self.cs.opp_played,
-            &self.cs.opp_grave,
+            &self.cs.history.opp_deck_debited,
+            &self.cs.history.opp_deck_generated,
+            &self.cs.history.opp_deck_origin,
+            &self.cs.played.opp,
+            &self.cs.history.grave.opp,
             &hand_from_deck,
             |card_id, n| debits.push((card_id.to_string(), n)),
         );
@@ -111,7 +112,8 @@ impl Tracker {
         }
         let mut played: Vec<OppCardVM> = self
             .cs
-            .opp_played
+            .played
+            .opp
             .iter()
             .map(|(card_id, count)| {
                 let card = self.cards.get_by_alias(card_id);
@@ -120,7 +122,7 @@ impl Tracker {
                     name: card.map_or_else(|| card_id.clone(), |c| c.name.clone()),
                     cost: card.map_or(0, |c| c.cost),
                     count: *count,
-                    premium: self.cs.opp_premium.get(card_id).copied(),
+                    premium: self.cs.history.opp_premium.get(card_id).copied(),
                 }
             })
             .collect();
@@ -132,6 +134,7 @@ impl Tracker {
 
         let mut summoned: Vec<OppSummonedVM> = self
             .cs
+            .history
             .opp_summoned
             .iter()
             .map(|(card_id, s)| {
@@ -252,7 +255,7 @@ impl Tracker {
                     );
                 }
                 let buffs = hand_buff_vms(
-                    self.cs.opp_hand_buffs.get(&rec.entity_id),
+                    self.cs.history.opp_hand_buffs.get(&rec.entity_id),
                     &|id| self.cards.name_of(id),
                     compare_card_name,
                 );
@@ -276,7 +279,7 @@ impl Tracker {
                         .card_id
                         .as_deref()
                         .and_then(|id| self.assembled_text(rec.entity_id, id)),
-                    entity_id: Some(rec.entity_id),
+                    entity_id: rec.entity_id,
                     turn: rec.turn,
                     origin: rec.origin,
                     opening_coin: rec.opening_coin.then_some(true),
@@ -300,9 +303,10 @@ impl Tracker {
                         .and_then(|id| self.cards.get_by_alias(id))
                         .map(|c| c.name.clone()),
                     creator_card_id: creator_id,
-                    drawer_card_id: self.cs.entity_drawers.get(&rec.entity_id).cloned(),
+                    drawer_card_id: self.cs.history.entity_drawers.get(&rec.entity_id).cloned(),
                     drawer_name: self
                         .cs
+                        .history
                         .entity_drawers
                         .get(&rec.entity_id)
                         .and_then(|id| self.cards.get_by_alias(id))
@@ -313,7 +317,12 @@ impl Tracker {
                         .forged_entities
                         .contains(&rec.entity_id)
                         .then_some(true),
-                    stolen: self.cs.stolen_hand.contains(&rec.entity_id).then_some(true),
+                    stolen: self
+                        .cs
+                        .history
+                        .stolen_hand
+                        .contains(&rec.entity_id)
+                        .then_some(true),
                     possible_cards: pool,
                     gift: gift.then_some(true),
                     markers: (!marks.is_empty()).then_some(marks),
@@ -321,6 +330,7 @@ impl Tracker {
                     pool_key,
                     prepared: self
                         .cs
+                        .history
                         .opp_prepared
                         .contains(&rec.entity_id)
                         .then_some(true),
@@ -340,9 +350,10 @@ impl Tracker {
         crate::game_view::decorate_opp_hand(&mut hand);
 
         let mut deck: Vec<CardVM> = Vec::new();
-        if self.cs.opp_deck_imported {
+        if self.cs.history.opp_deck_imported {
             deck = self
                 .cs
+                .history
                 .opp_deck
                 .values()
                 .map(|e| {
@@ -374,7 +385,7 @@ impl Tracker {
             self.cs.meta.game_type.as_deref(),
             self.cs.meta.format_type.as_deref(),
         );
-        let played_ids: Vec<String> = self.cs.opp_played.keys().cloned().collect();
+        let played_ids: Vec<String> = self.cs.played.opp.keys().cloned().collect();
         let arch_hit = self
             .archetypes
             .as_ref()
@@ -388,7 +399,7 @@ impl Tracker {
             // 云端环境胜率读云统计分片，由宿主帧装配叠上（`hm_core::opp_panel::cloud_wr_of`）
             cloud_wr: None,
         });
-        let mut guess = match (&arch_hit, self.cs.opp_deck_imported) {
+        let mut guess = match (&arch_hit, self.cs.history.opp_deck_imported) {
             // WP-4A / F1-09：宿主给了逐张推测就用它（带概率，界面标「推测」）
             (Some(h), false) if !h.guess.is_empty() => Some(self.opp_guess_cards(&h.guess)),
             (Some(h), false) if !h.core.is_empty() => Some(
@@ -408,7 +419,7 @@ impl Tracker {
             ),
             _ => None,
         };
-        if !self.cs.opp_deck_imported {
+        if !self.cs.history.opp_deck_imported {
             let fabled = self.opp_fabled_guesses();
             if !fabled.is_empty() {
                 let guesses = guess.get_or_insert_with(Vec::new);
@@ -423,22 +434,22 @@ impl Tracker {
         }
         OppVM {
             klass,
-            name: self.cs.opp_name.clone(),
-            hand_size: self.cs.counts.opp_hand,
-            deck_count: self.cs.counts.opp_deck,
+            name: self.cs.name.opp.clone(),
+            hand_size: self.cs.counts.hand.opp,
+            deck_count: self.cs.counts.deck.opp,
             played,
             summoned,
             hand,
-            mulligan_count: self.cs.mulligan_count,
+            mulligan_count: self.cs.history.mulligan_count,
             deck,
-            deck_imported: self.cs.opp_deck_imported,
+            deck_imported: self.cs.history.opp_deck_imported,
             // 与我方 `DeckVM.modelTainted` 不是同一口径，按侧各一个判定（`pools.rs`）
             deck_model_reliable: self.opp_deck_model_reliable(),
             // 对手牌库里身份已知的牌（L3）
             deck_known: deck_known_vms(
-                &self.cs.opp_deck_known,
+                &self.cs.history.deck_known.opp,
                 &*self.cards,
-                self.cs.counts.opp_deck,
+                self.cs.counts.deck.opp,
             ),
             archetype,
             guess: guess.filter(|g| !g.is_empty()),
@@ -456,16 +467,19 @@ impl Tracker {
         use indexmap::IndexSet;
         let mut original: IndexSet<&str> = self
             .cs
+            .history
             .opp_deck_origin
             .iter()
-            .filter(|(eid, _)| !self.cs.opp_deck_generated.contains(*eid))
+            .filter(|(eid, _)| !self.cs.history.opp_deck_generated.contains(*eid))
             .map(|(_, id)| id.as_str())
             .collect();
         original.extend(
             self.cs
-                .opp_deck_known
+                .history
+                .deck_known
+                .opp
                 .iter()
-                .filter(|(eid, _)| !self.cs.opp_deck_generated.contains(*eid))
+                .filter(|(eid, _)| !self.cs.history.opp_deck_generated.contains(*eid))
                 .map(|(_, c)| c.card_id.as_str()),
         );
         original.extend(
@@ -475,16 +489,30 @@ impl Tracker {
                 .filter(|c| {
                     c.origin != crate::types::OppHandOrigin::Created
                         && c.creator_card_id.is_none()
-                        && !self.cs.opp_deck_generated.contains(&c.entity_id)
+                        && !self.cs.history.opp_deck_generated.contains(&c.entity_id)
                 })
                 .filter_map(|c| c.card_id.as_deref()),
         );
         let mut seen = original.clone();
-        seen.extend(self.cs.opp_deck_origin.values().map(String::as_str));
-        seen.extend(self.cs.opp_deck_known.values().map(|c| c.card_id.as_str()));
-        seen.extend(self.cs.opp_played.keys().map(String::as_str));
-        seen.extend(self.cs.opp_summoned.keys().map(String::as_str));
-        seen.extend(self.cs.opp_grave.values().map(|c| c.card_id.as_str()));
+        seen.extend(self.cs.history.opp_deck_origin.values().map(String::as_str));
+        seen.extend(
+            self.cs
+                .history
+                .deck_known
+                .opp
+                .values()
+                .map(|c| c.card_id.as_str()),
+        );
+        seen.extend(self.cs.played.opp.keys().map(String::as_str));
+        seen.extend(self.cs.history.opp_summoned.keys().map(String::as_str));
+        seen.extend(
+            self.cs
+                .history
+                .grave
+                .opp
+                .values()
+                .map(|c| c.card_id.as_str()),
+        );
         seen.extend(
             self.cs
                 .opp_hand
@@ -531,11 +559,11 @@ impl Tracker {
     }
 
     /// 未来的时光流汇（`TIME_436t2`）复制进手的牌：身份 = 入手当时同一地标实体最近召唤到场的随从，候选只有那一张
-    ///（`ConstructedSession::conflux_hand_guess`，第十二轮 L4b）。卡库查不到那张时不出（U-7）。
+    ///（`SessionHistory::conflux_hand_guess`，第十二轮 L4b）。卡库查不到那张时不出（U-7）。
     fn conflux_future_candidate(&self, entity_id: i64) -> Option<Vec<PossibleCardVM>> {
         let card = self
             .cards
-            .get_by_alias(self.cs.conflux_hand_guess.get(&entity_id)?)?;
+            .get_by_alias(self.cs.history.conflux_hand_guess.get(&entity_id)?)?;
         Some(vec![PossibleCardVM {
             card_id: card.id.clone(),
             name: card.name.clone(),
@@ -1062,7 +1090,7 @@ mod snapshot_keyword_tests {
             .opp_vm()
             .hand
             .into_iter()
-            .find(|c| c.entity_id == Some(90))
+            .find(|c| c.entity_id == 90)
             .and_then(|c| c.markers);
         let enemy = t.relative_pool_costs(
             &rule(serde_json::json!({ "source": "enemyMinions", "targeting": "spell" })),

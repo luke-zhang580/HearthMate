@@ -12,7 +12,7 @@
 //!
 //! 每个字段的读点（@ 50be8a06）写在字段文档里。防漂移由 `super::tests` 两处守卫：`same_name!` 逐字段同名搬（字段名或
 //! 类型与契约不一致即编不过）；`slim_fields_match_the_contract` 按样例快照核线上名、形状与「必填 / 缺省」。
-//! 主窗要读这几个子树的新字段：照抄契约字段加在这里（`super::tests` 的 `same_name!` 列表同步补上），文档写上读点。
+//! 主窗要读这几个子树的新字段：在 `crate::slim_schema` 的对应声明中照抄契约字段（`super::tests` 的 `same_name!` 列表同步补上），文档写上读点。
 
 use hm_contract::skin::SkinSettings;
 use hm_contract::types::{
@@ -22,41 +22,11 @@ use hm_contract::types::{
 };
 use serde::Deserialize;
 
-/// 卡组页与卡组库共用的统计缓存。分桶只读宿主展示行，原始桶、指纹和 scope 不进入缓存。
-#[derive(Debug, Clone, PartialEq, Default, Deserialize)]
-#[cfg_attr(test, derive(serde::Serialize))]
-#[serde(rename_all = "camelCase")]
-pub struct MainDeckStats {
-    pub active_limit: i64,
-    pub w: i64,
-    pub l: i64,
-    pub total: i64,
-    pub rate: i64,
-    pub by_name_count: i64,
-    pub by_opp_rows: Option<Vec<hm_contract::types::WlBarRowVM>>,
-    pub rate_tone: hm_contract::types::WrTone,
-}
+crate::slim_schema::slim_schema!(MainDeckStats, define []);
 
-#[derive(Debug, PartialEq, Default, Deserialize)]
-#[cfg_attr(test, derive(serde::Serialize))]
-#[serde(rename_all = "camelCase")]
-pub struct MainDeckStatsBatchReply {
-    pub ok: bool,
-    pub stats: Vec<MainDeckStats>,
-}
+crate::slim_schema::slim_schema!(MainDeckStatsBatchReply, define []);
 
-/// 分析缓存保留合计曲线、分布、尘、符文与未知牌提示；未展示的备牌区单列统计由宿主持有。
-#[derive(Debug, Clone, PartialEq, Default, Deserialize)]
-#[cfg_attr(test, derive(serde::Serialize))]
-#[serde(rename_all = "camelCase")]
-pub struct MainDeckAnalysis {
-    pub curve: Vec<i64>,
-    pub types: hm_contract::types::DeckAnalysisTypes,
-    pub rarity: hm_contract::types::DeckAnalysisRarity,
-    pub dust: i64,
-    pub runes: hm_contract::types::DeckRunes,
-    pub unknown_cards: i64,
-}
+crate::slim_schema::slim_schema!(MainDeckAnalysis, define []);
 
 #[cfg(test)]
 impl From<hm_contract::ipc::DeckStats> for MainDeckStats {
@@ -88,32 +58,7 @@ impl From<hm_contract::types::DeckAnalysis> for MainDeckAnalysis {
     }
 }
 
-/// 竞技场列表只保留显示字段；轮次归并键、原始牌集和卡组码仍由宿主持有。
-#[derive(Debug, Clone, PartialEq, Default, Deserialize)]
-#[cfg_attr(test, derive(serde::Serialize))]
-#[serde(rename_all = "camelCase")]
-pub struct MainArenaRun {
-    pub id: String,
-    pub start_ts: i64,
-    pub hero_card_id: Option<String>,
-    pub hero_name: Option<String>,
-    pub picks: Vec<hm_contract::types::ArenaOfferCard>,
-    pub redrafting: Option<bool>,
-    pub mode: Option<hm_contract::types::ArenaMode>,
-    pub done: Option<bool>,
-    pub wins: i64,
-    pub losses: i64,
-    pub score: Option<f64>,
-    pub stats_mode: Option<hm_contract::types::ArenaStatsMode>,
-    pub ref_cards: Option<Vec<hm_contract::ipc::ArenaRefCard>>,
-    pub sideboards: Option<Vec<hm_contract::ipc::ArenaRunSideboardRow>>,
-    pub offer: Option<hm_contract::types::ArenaOfferVM>,
-    pub tone: Option<hm_contract::ipc::ArenaRecordTone>,
-    pub curve: Vec<i64>,
-    pub display_count: i64,
-    pub ref_klass: Option<String>,
-    pub high_win_rank: Option<i64>,
-}
+crate::slim_schema::slim_schema!(MainArenaRun, define []);
 
 #[cfg(test)]
 impl From<hm_contract::ipc::ArenaRunRow> for MainArenaRun {
@@ -143,50 +88,11 @@ impl From<hm_contract::ipc::ArenaRunRow> for MainArenaRun {
     }
 }
 
-/// 侧栏只读取宿主判定的档位与胶囊文案；原始健康行和分组已由宿主派生为状态页 VM。
-#[derive(Debug, Clone, PartialEq, Default, Deserialize)]
-#[cfg_attr(test, derive(serde::Serialize))]
-#[serde(rename_all = "camelCase")]
-pub struct MainHealth {
-    pub kind: hm_contract::types::StatusHealthKind,
-    pub pill: hm_contract::types::StatusPillVM,
-}
+crate::slim_schema::slim_schema!(MainHealth, define []);
 
-/// 主窗状态：保留完整页面、首启旅程与竞技场上下文，只精简未读取的健康中间结果。
-#[derive(Debug, Clone, PartialEq, Default, Deserialize)]
-#[cfg_attr(test, derive(serde::Serialize))]
-#[serde(rename_all = "camelCase")]
-pub struct MainStatus {
-    pub health: MainHealth,
-    pub arena_context: bool,
-    pub page: hm_contract::types::StatusPageVM,
-    pub onboarding: hm_contract::types::OnboardingVM,
-}
+crate::slim_schema::slim_schema!(MainStatus, define []);
 
-/// 战绩摘要的主窗投影：原始分桶（含战棋 `bg` / `bgDuo`）已由宿主派生成图表 / 分享 VM，页面只读这些展示字段。
-#[derive(Debug, Clone, PartialEq, Default, Deserialize)]
-#[cfg_attr(test, derive(serde::Serialize))]
-#[serde(rename_all = "camelCase")]
-pub struct MainMatchSummary {
-    pub w: i64,
-    pub l: i64,
-    pub tied: i64,
-    pub total: i64,
-    pub facets: hm_contract::types::MatchSummaryFacets,
-    pub first_ts: Option<i64>,
-    pub last_ts: Option<i64>,
-    pub streak: Option<hm_contract::types::StreakVM>,
-    pub scope: hm_contract::types::MatchSummaryScope,
-    pub mulligan: Option<hm_contract::types::MulliganSummary>,
-    pub share_card: Option<hm_contract::types::MatchShareCardVM>,
-    pub rank_series: Option<hm_contract::types::MatchRankSeriesVM>,
-    pub bg_rating_series: Option<hm_contract::types::MatchBgRatingSeriesVM>,
-    pub month_trend: Option<hm_contract::types::MatchMonthTrendVM>,
-    pub filter_options: Option<hm_contract::types::MatchSummaryFacets>,
-    pub bg_only_metrics: Option<hm_contract::types::MatchBgOnlyMetricsVM>,
-    pub bar_rows: Option<hm_contract::match_views::MatchBarRowsVM>,
-    pub bg_stats: Option<hm_contract::match_views::MatchBgStatsVM>,
-}
+crate::slim_schema::slim_schema!(MainMatchSummary, define []);
 
 #[cfg(test)]
 impl From<hm_contract::types::MatchSummary> for MainMatchSummary {
@@ -214,80 +120,13 @@ impl From<hm_contract::types::MatchSummary> for MainMatchSummary {
     }
 }
 
-/// 实时卡组页与卡组库读取的卡组事实；手牌详情、牌库顺序与悬浮层联动不进入主窗。
-#[derive(Debug, Clone, PartialEq, Default, Deserialize)]
-#[cfg_attr(test, derive(serde::Serialize))]
-#[serde(rename_all = "camelCase")]
-pub struct MainDeck {
-    pub name: String,
-    pub source: hm_contract::types::DeckSource,
-    pub code: Option<String>,
-    pub total_remaining: i64,
-    pub hand_size: i64,
-    pub cards: Vec<MainCard>,
-    pub created_cards: Vec<hm_contract::types::CreatedCardVM>,
-    pub unknown_count: i64,
-    pub sideboards: Vec<MainSideboard>,
-    pub record: Option<hm_contract::types::DeckRecord>,
-}
+crate::slim_schema::slim_schema!(MainDeck, define []);
 
-/// 主窗牌表行；抽牌概率、联动和环境行内统计由悬浮层独立消费。
-#[derive(Debug, Clone, PartialEq, Default, Deserialize)]
-#[cfg_attr(test, derive(serde::Serialize))]
-#[serde(rename_all = "camelCase")]
-pub struct MainCard {
-    pub card_id: String,
-    pub name: String,
-    pub cost: i64,
-    #[serde(skip_serializing_if = "Option::is_none")]
-    pub rarity: Option<String>,
-    pub initial: i64,
-    pub remaining: i64,
-    #[serde(skip_serializing_if = "Option::is_none")]
-    pub premium: Option<i64>,
-}
+crate::slim_schema::slim_schema!(MainCard, define []);
 
-#[derive(Debug, Clone, PartialEq, Default, Deserialize)]
-#[cfg_attr(test, derive(serde::Serialize))]
-#[serde(rename_all = "camelCase")]
-pub struct MainSideboard {
-    pub owner_card_id: String,
-    pub owner_name: String,
-    pub cards: Vec<MainCard>,
-}
+crate::slim_schema::slim_schema!(MainSideboard, define []);
 
-/// 主窗直接读取的设置；通用设置表单仍读取 `MainState::settings_json` 的完整线上映射。
-#[derive(Debug, Clone, PartialEq, Deserialize)]
-#[cfg_attr(test, derive(serde::Serialize))]
-#[serde(rename_all = "camelCase")]
-pub struct MainSettings {
-    pub overlay_enabled: bool,
-    pub overlay_preview: bool,
-    pub overlay_opacity: f64,
-    pub counter_modes: CounterModes,
-    pub show_session: bool,
-    pub http_overlay_enabled: bool,
-    pub http_overlay_port: i64,
-    pub cloud_stats_enabled: bool,
-    pub memory_reader_enabled: bool,
-    pub streamer_mode: bool,
-    pub skin_preset: String,
-    pub skin_base: SkinBase,
-    pub skin_bg_mode: SkinBgMode,
-    pub skin_bg_color: String,
-    pub skin_bg_image: String,
-    pub skin_bg_mask: f64,
-    pub skin_bg_blur: f64,
-    pub skin_bg_fit: SkinBgFit,
-    pub skin_accent: String,
-    pub skin_class_scheme: SkinClassScheme,
-    pub skin_semantic_scheme: SkinSemanticScheme,
-    pub skin_advanced_json: String,
-    pub onboarding_done: bool,
-    pub ui_mode: UiMode,
-    pub prev_settings_snapshot: String,
-    pub last_seen_version: String,
-}
+crate::slim_schema::slim_schema!(MainSettings, define []);
 
 impl Default for MainSettings {
     fn default() -> Self {
@@ -342,90 +181,12 @@ impl From<&MainSettings> for SkinSettings {
     }
 }
 
-/// 云端总览中只有竞技场职业榜和降级状态在主窗读取；构筑统计按需 IPC 查询。
-#[derive(Debug, Clone, PartialEq, Default, Deserialize)]
-#[cfg_attr(test, derive(serde::Serialize))]
-#[serde(rename_all = "camelCase")]
-pub struct MainCloud {
-    pub degraded: Option<bool>,
-    pub arena_classes: Option<CloudArenaClassesVM>,
-}
+crate::slim_schema::slim_schema!(MainCloud, define []);
 
-/// `hs` 的主窗精简结构（契约 `HsVM` 里主窗读的字段）。状态页的运行状态行已改读宿主 `status.page`，
-/// 不再读 `hs` 的子 VM。
-#[derive(Debug, Clone, PartialEq, Default, Deserialize)]
-#[cfg_attr(test, derive(serde::Serialize))]
-#[serde(rename_all = "camelCase")]
-pub struct MainHs {
-    /// 壳的版本号（`app/shell.rs:368`）、关于页回落版本（`pages/status_page/about.rs:36`）、设置页「本版本新增」
-    /// （`pages/settings/mod.rs:145`）
-    pub app_version: Option<String>,
-    /// 设置页安装目录行的行内错误（`pages/settings/mod.rs:144` → `actions.rs:949`）
-    pub hs_path_rejected: Option<String>,
-    /// 壳的更新横幅（`app/shell.rs:692`）
-    pub update_available: Option<String>,
-    /// 设置页更新检查行的可用态（`pages/settings/mod.rs:143`）
-    pub update_source_configured: bool,
-    /// 状态页 HTTP 浏览器源地址（`pages/status_page.rs:274`）、设置页同一行（`pages/settings/mod.rs:146`）
-    pub http_overlay_ready: Option<bool>,
-    /// 设置页浏览器源地址一行的失败原因（`pages/settings/mod.rs` 的 `http_overlay_cell`）
-    pub http_overlay_error: Option<HttpOverlayErrorVM>,
-    /// 竞技场页本赛季摘要（`pages/arena.rs:142`）
-    pub arena_season: Option<ArenaSeasonVM>,
-    /// 竞技场页三选一评分（`pages/arena.rs:140`）
-    pub arena_offer: Option<ArenaOfferVM>,
-    /// 组卡器「标准过滤表可能已过期」（`pages/builder.rs:1178`）
-    pub card_sets_degraded: Option<bool>,
-    /// 竞技场页重抽排序（`pages/arena.rs:141`）
-    pub arena_redraft: Option<ArenaRedraftVM>,
-    /// 设置页热键行内错误（`pages/settings/hotkey.rs:104`）
-    pub hotkey_register_failures: Option<Vec<HotkeyRegisterFailure>>,
-    /// 壳的「刚才那局战绩没能保存」toast（C8，`app/lost_matches.rs`）
-    pub lost_matches: Option<LostMatchesVM>,
-}
+crate::slim_schema::slim_schema!(MainHs, define []);
 
-/// `opp` 的主窗精简结构（契约 `OppVM` 里主窗读的字段）。
-#[derive(Debug, Clone, PartialEq, Default, Deserialize)]
-#[cfg_attr(test, derive(serde::Serialize))]
-#[serde(rename_all = "camelCase")]
-pub struct MainOpp {
-    /// 设置页主播模式乐观脱敏：开启前取原名（`pages/settings/actions.rs:606`），就地换成占位 / 失败还原
-    /// （`actions.rs:636`）
-    pub name: Option<String>,
-    /// 卡组页对手卡组导入态（`pages/deck.rs:77`）
-    pub deck_imported: bool,
-}
+crate::slim_schema::slim_schema!(MainOpp, define []);
 
-/// `game` 的主窗精简结构（契约 `GameVM` 里主窗读的字段）。
-#[derive(Debug, Clone, PartialEq, Default, Deserialize)]
-#[cfg_attr(test, derive(serde::Serialize))]
-#[serde(rename_all = "camelCase")]
-pub struct MainGame {
-    /// 卡组页「对局中」（`pages/deck.rs:69`）
-    pub in_game: bool,
-    /// 卡组页卡组名回退的模式名（`pages/deck.rs:65`）
-    pub game_type: Option<String>,
-    /// 卡组页（`pages/deck.rs:68`）
-    pub format_type: Option<String>,
-    /// 卡组页（`pages/deck.rs:67`）、组卡器职业下拉初值（`pages/builder.rs:178`）
-    pub my_class: Option<String>,
-    /// 卡组页结算画面（`pages/deck.rs:69`）、战绩页对局结束重拉（`pages/matches/fetch.rs:88`）
-    pub result: Option<String>,
-    /// 卡组页竞技场局（`pages/deck.rs:66`）
-    pub is_arena: Option<bool>,
-}
+crate::slim_schema::slim_schema!(MainGame, define []);
 
-/// `cardsDb` 的主窗精简结构：复盘缓存读取已发布快照的 revision；卡组页 / 卡组库的分析缓存卡库代次
-/// （`pages/deck.rs:61-75`、`pages/decklib.rs:71-81`），`locale` 另进组卡器搜索语言键（`pages/builder/model.rs:525`）。
-/// 卡库下载 / 出错的状态行由宿主 `status.page` 给，主窗不读其余字段。
-#[derive(Debug, Clone, PartialEq, Default, Deserialize)]
-#[cfg_attr(test, derive(serde::Serialize))]
-#[serde(rename_all = "camelCase")]
-pub struct MainCardsDb {
-    #[serde(default)]
-    pub revision: u64,
-    pub status: CardsDbStatus,
-    pub locale: String,
-    pub count: i64,
-    pub build: Option<i64>,
-}
+crate::slim_schema::slim_schema!(MainCardsDb, define []);

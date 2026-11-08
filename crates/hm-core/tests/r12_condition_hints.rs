@@ -513,14 +513,14 @@ fn wizened_wildspeaker_hides_when_a_card_played_last_turn_is_unknown() {
 fn scrappy_defender_counts_the_cards_in_deck() {
     let mut t = tracker();
     begun(&mut t, "");
-    assert!(!t.cs.counts.my_deck_known, "用例前提：没有实体进过牌库");
+    assert!(!t.cs.counts.deck_known.mine, "用例前提：没有实体进过牌库");
     assert_eq!(hint(&t, "JAIL_311"), None, "牌库张数还没观测到");
     assert_eq!(reason(&t, "JAIL_456"), None);
 
     let mut t = tracker();
     let mut p = begun(&mut t, &my_deck_of(30, 25));
     assert_eq!(
-        (t.cs.counts.my_deck_known, t.cs.counts.my_deck),
+        (t.cs.counts.deck_known.mine, t.cs.counts.deck.mine),
         (true, 25),
         "用例前提：解析器数出牌库 25 张"
     );
@@ -534,7 +534,7 @@ fn scrappy_defender_counts_the_cards_in_deck() {
         assert!(t.deck_condition_for(id, MatchSide::Opp).is_none(), "{id}");
     }
     log(&mut t, &mut p, "~30 M_1\n:z=HAND");
-    assert_eq!(t.cs.counts.my_deck, 24, "用例前提：抽走一张");
+    assert_eq!(t.cs.counts.deck.mine, 24, "用例前提：抽走一张");
     for id in ["JAIL_311", "JAIL_456"] {
         assert_eq!(hint(&t, id), unmet("pop.conditionDeckSize", &[]), "{id}");
         assert_eq!(reason(&t, id), None, "{id}");
@@ -574,7 +574,7 @@ fn vyranoth_sums_the_starting_minions() {
     assert_eq!(hint(&t, "CATA_213"), met(), "看起始清单，不随抽牌变化");
     log(&mut t, &mut p, &play_minion(50));
     assert!(
-        t.cs.my_deck_model_tainted,
+        t.cs.deck_model_tainted.mine,
         "用例前提：taintOnPlay 经 note_my_play 置了不可靠标记"
     );
     assert_eq!(hint(&t, "CATA_213"), None, "卡组模型不可靠");

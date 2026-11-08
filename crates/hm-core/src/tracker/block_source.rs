@@ -6,9 +6,9 @@
 //!
 //! | 族 | 读什么 | 记什么 |
 //! | --- | --- | --- |
-//! | 战争大师黑角 `CATA_720` | DeckBurn 特效的 `SUB_SPELL_END`：来源实体 + `Targets[i]` | [`deck_burned_by`](super::session::ConstructedSession::deck_burned_by)：烧掉的双方牌库牌 |
-//! | 宝石囤积者 `CATA_897` | 它的块里 HAND→GRAVEYARD 的非打出 / 块里进对手手牌的新牌 | [`discarded_by_entity`](super::session::ConstructedSession::discarded_by_entity)；亡语回手的那张按它定身份 |
-//! | 遗宝挖掘工 `TLC_109` | 它的块里 DECK→GRAVEYARD 的那张 | [`excavator_removed`](super::session::ConstructedSession::excavator_removed)；发现池 = 同稀有度 |
+//! | 战争大师黑角 `CATA_720` | DeckBurn 特效的 `SUB_SPELL_END`：来源实体 + `Targets[i]` | [`deck_burned_by`](super::session::SessionHistory::deck_burned_by)：烧掉的双方牌库牌 |
+//! | 宝石囤积者 `CATA_897` | 它的块里 HAND→GRAVEYARD 的非打出 / 块里进对手手牌的新牌 | [`discarded_by_entity`](super::session::SessionHistory::discarded_by_entity)；亡语回手的那张按它定身份 |
+//! | 遗宝挖掘工 `TLC_109` | 它的块里 DECK→GRAVEYARD 的那张 | [`excavator_removed`](super::session::SessionHistory::excavator_removed)；发现池 = 同稀有度 |
 //! | 恶念变异体 `CATA_697` | 它的块里进对手手牌的复制 + 它自己打出时的 `play_target_entity` | 复制的身份 = 目标手牌的已知身份 |
 //!
 //! 被消灭 / 弃掉的实体本身仍按原路走牌库扣减与墓地收集（[`super::constructed`] 的区移动流水线），这里只
@@ -96,6 +96,7 @@ impl Tracker {
             .collect();
         let entry = self
             .cs
+            .history
             .deck_burned_by
             .entry(ev.source_entity_id)
             .or_default();
@@ -106,7 +107,7 @@ impl Tracker {
     }
 
     /// 被烧实体烧掉那一刻的身份：进墓地的区移动带卡号时 `note_grave_entity_card` 记下的那一个
-    /// （`ConstructedSession::grave_entity_cards`）。不退回 `*_deck_origin`——那是「离库时」记下的身份，只在
+    /// （`SessionHistory::grave_entity_cards`）。不退回 `*_deck_origin`——那是「离库时」记下的身份，只在
     /// 带身份回到牌库时才刷新，离库后变形、再隐藏着洗回牌库、再被烧掉的牌会被记成旧卡（D-57 预审 L5b-3）；
     /// 烧掉时没揭示就是不知道，不拿旧身份猜。
     fn deck_exit_identity(&self, entity_id: i64) -> Option<String> {
@@ -139,11 +140,21 @@ impl Tracker {
         let owner = ev.from_controller.unwrap_or(ev.controller);
         match (actor_card, ev.from, ev.to) {
             (Some(HOARDER), "HAND", "GRAVEYARD") if !ev.being_played => {
-                note_actor_card(&mut self.cs.discarded_by_entity, actor, owner, ev.card_id);
+                note_actor_card(
+                    &mut self.cs.history.discarded_by_entity,
+                    actor,
+                    owner,
+                    ev.card_id,
+                );
             }
             (Some(HOARDER), _, "HAND") => self.note_hoarder_return(actor, ev),
             (Some(EXCAVATOR), "DECK", "GRAVEYARD") => {
-                note_actor_card(&mut self.cs.excavator_removed, actor, owner, ev.card_id);
+                note_actor_card(
+                    &mut self.cs.history.excavator_removed,
+                    actor,
+                    owner,
+                    ev.card_id,
+                );
             }
             (Some(MUTANT), _, "HAND") => self.note_mutant_copy(actor, ev),
             _ => {}
@@ -158,6 +169,7 @@ impl Tracker {
         }
         let Some(card_id) = self
             .cs
+            .history
             .discarded_by_entity
             .get(&hoarder)
             .and_then(|discarded| single_identity(&discarded.cards))
@@ -221,13 +233,13 @@ impl Tracker {
     ) -> Option<Option<DynamicRelatedVM>> {
         match strip_set_prefix(card_id) {
             BLACKHORN => Some(self.actor_cards_related(
-                &self.cs.deck_burned_by,
+                &self.cs.history.deck_burned_by,
                 side,
                 entity_id,
                 BURNED_TITLE_KEY,
             )),
             HOARDER => Some(self.actor_cards_related(
-                &self.cs.discarded_by_entity,
+                &self.cs.history.discarded_by_entity,
                 side,
                 entity_id,
                 DISCARDED_TITLE_KEY,
@@ -306,7 +318,7 @@ impl Tracker {
         entity_id: Option<i64>,
     ) -> Option<DynamicRelatedVM> {
         let mut rarity: Option<String> = None;
-        for removed in self.actor_cards_of(&self.cs.excavator_removed, side, entity_id)? {
+        for removed in self.actor_cards_of(&self.cs.history.excavator_removed, side, entity_id)? {
             let found = self
                 .cards
                 .get_by_alias(&removed)

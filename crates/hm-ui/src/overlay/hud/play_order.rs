@@ -64,7 +64,7 @@ pub(super) fn play_order_row(tr: Tr, m: &BoardMinionVM) -> HudRowData {
         bits.push(tr.assemble_text(text));
     }
     HudRowData {
-        entity_id: m.entity_id,
+        entity_id: Some(m.entity_id),
         cost: m.cost,
         name: m.name.clone(),
         right,

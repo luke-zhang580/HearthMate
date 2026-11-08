@@ -72,6 +72,16 @@ impl HistoryGap {
 /// `Option<i64>` 只有「没有」（缺省 = 0）没有「不知道」，所以另走这张表：该侧这项任何模式（含 Always）都不出。
 pub type UnknownCounter = (SpecialCounterId, CounterSide);
 
+/// 自动档按本局模式的可用卡池收起的（计数器，侧）（由 [`crate::tracker::Tracker::unreachable_counters`] 给）：
+/// 这枚计数器的相关卡在本局模式（标准 / 经典 / 竞技场）的卡池里没有一张合法，且该侧本局也没出现过任何一张相关卡
+/// （没打出、没抽到、没被生成）。只影响 `auto`：Always 照出、Never 照旧压过一切。模式不明（狂野、乱斗、练习、
+/// 未识别、对局元信息还没到）时 tracker 给空表，一切照旧。
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct UnreachableCounter {
+    pub id: SpecialCounterId,
+    pub side: CounterSide,
+}
+
 /// 每侧默认最多露出的枚数（`overlayHud.ts:1436` `COUNTER_MAX_SHOWN`，规范 §6.6）；其余进「+N」。
 const COUNTER_MAX_SHOWN: usize = 6;
 
@@ -162,12 +172,17 @@ pub struct BadgeInput<'a> {
     /// 追踪器明确说「不知道」的（计数器，侧）（复审 H-151，[`crate::tracker::Tracker::unknown_counters`]）：
     /// 任何模式都不出。`AppState` 不携带，由帧装配从 tracker 取（[`Self::with_unknown`]）；空表 = 都知道。
     pub unknown: &'a [UnknownCounter],
+    /// 自动档按本局模式的可用卡池收起的（计数器，侧）（[`crate::tracker::Tracker::unreachable_counters`]）：
+    /// 只在该侧三态为 `auto` 时不出。`AppState` 不携带，由帧装配从 tracker 取（[`Self::with_unreachable`]）；
+    /// 空表 = 不门控。
+    pub unreachable: &'a [UnreachableCounter],
 }
 
 impl<'a> BadgeInput<'a> {
     /// 从本帧快照取（宿主帧装配：`counters` / `game` / `opp` / `deck` 都已叠好）。
-    /// 快照里没有「施放结果丢失」「历史缺口」「不知道的计数」，这里按未丢失 / 无缺口 / 都知道给，须再经
-    /// [`Self::with_spell_results_lost`] / [`Self::with_history_gap`] / [`Self::with_unknown`] 叠上。
+    /// 快照里没有「施放结果丢失」「历史缺口」「不知道的计数」「按模式收起的计数」，这里按未丢失 / 无缺口 /
+    /// 都知道 / 不门控给，须再经 [`Self::with_spell_results_lost`] / [`Self::with_history_gap`] /
+    /// [`Self::with_unknown`] / [`Self::with_unreachable`] 叠上。
     #[must_use]
     pub fn from_state(state: &'a AppState, settings: &'a BadgeSettings) -> Self {
         BadgeInput {
@@ -184,6 +199,7 @@ impl<'a> BadgeInput<'a> {
             history_gap: None,
             turn: state.game.turn,
             unknown: &[],
+            unreachable: &[],
         }
     }
 
@@ -208,6 +224,13 @@ impl<'a> BadgeInput<'a> {
         self.unknown = unknown;
         self
     }
+
+    /// 叠上 tracker 给的「自动档按本局模式收起」的计数。
+    #[must_use]
+    pub fn with_unreachable(mut self, unreachable: &'a [UnreachableCounter]) -> Self {
+        self.unreachable = unreachable;
+        self
+    }
 }
 
 /// 本帧两侧要画的徽章：我方在前、对手在后，各侧按 [`SPECIAL_COUNTER_IDS`] 的顺序（= TS `COUNTER_SPECS`）。
@@ -215,7 +238,8 @@ impl<'a> BadgeInput<'a> {
 /// 每侧逐个计数器（TS `visibleCounters`）：该侧不可得（单例 / 对手日志不可得）跳过 → 该侧施放结果丢失（H-40）
 /// 或本局历史有缺口（H-152，[`hidden_by_history_gap`]）而这项按事件累计的跳过、连 Always 也不显示 → tracker 说
 /// 这项「不知道」（H-151，[`BadgeInput::unknown`]）跳过、连 Always 也不显示 → 该侧无数据（深渊诅咒缺标签）跳过、
-/// 连 Always 也不显示 → 三态判定（never 压过一切、always 连 0 也显示、auto 交给本条口径）。
+/// 连 Always 也不显示 → 三态判定（never 压过一切、always 连 0 也显示、auto 交给本条口径——但 tracker 说这项
+/// 「相关卡在本局模式用不了、该侧也没出现过」（[`BadgeInput::unreachable`]）时 auto 不出）。
 /// 计数器模块关着、或本帧没有 `counters` 时为空表。
 #[must_use]
 pub fn counter_badges(input: &BadgeInput<'_>) -> Vec<CounterBadgeVM> {
@@ -273,7 +297,17 @@ fn side_badges(
         let Some(spec) = counter_spec(id, c, pick, &ctx) else {
             continue;
         };
-        if !should_show_counter(input.settings.vis(id, side), spec.auto) {
+        let vis = input.settings.vis(id, side);
+        // 自动档按本局模式的可用卡池收起：相关卡在本模式用不了、该侧本局也没出现过（Always / Never 不受影响）
+        if vis == CounterVis::Auto
+            && input
+                .unreachable
+                .iter()
+                .any(|u| u.id == id && u.side == side)
+        {
+            continue;
+        }
+        if !should_show_counter(vis, spec.auto) {
             continue;
         }
         let visible = input.settings.click_through_locked || shown < COUNTER_MAX_SHOWN;
@@ -386,12 +420,12 @@ fn counter_spec(id: SpecialCounterId, c: &CountersVM, s: Pick, x: &Ctx<'_>) -> O
             let n = s.n(c.my_board_atk, c.opp_board_atk);
             shown(int(n), x.in_game && !x.bg && n > 0)
         }
-        // :909
+        // :909 只在本侧有相关卡时自动显示（施放过几种学派不单独拉起；口径见 `synergy_counter`，文案另拼）
         C::Schools => {
             let list = s.pick(&c.my_spell_schools, &c.opp_spell_schools);
             shown(
                 schools_text(list),
-                !list.is_empty() || s.on(c.my_schools_synergy, c.opp_schools_synergy),
+                synergy_only_auto(x.bg, s.on(c.my_schools_synergy, c.opp_schools_synergy)),
             )
         }
         // :922
@@ -406,14 +440,13 @@ fn counter_spec(id: SpecialCounterId, c: &CountersVM, s: Pick, x: &Ctx<'_>) -> O
                 n > 0 || s.on(c.my_excavate_synergy, c.opp_excavate_synergy),
             )
         }
-        // :950
-        C::Dragons => {
-            let n = s.n(c.my_dragons_played, c.opp_dragons_played);
-            shown(
-                int(n),
-                n > 0 || s.on(c.my_dragons_synergy, c.opp_dragons_synergy),
-            )
-        }
+        // :950 只在本侧有相关卡时自动显示（打出过几条龙不单独拉起）
+        C::Dragons => synergy_counter(
+            x,
+            s.n(c.my_dragons_played, c.opp_dragons_played),
+            s.on(c.my_dragons_synergy, c.opp_dragons_synergy),
+            plain,
+        ),
         // :958
         C::MaxResources => {
             let n = s.n(c.my_max_resources, c.opp_max_resources);
@@ -446,18 +479,13 @@ fn counter_spec(id: SpecialCounterId, c: &CountersVM, s: Pick, x: &Ctx<'_>) -> O
                 now > 0 || last > 0 || s.on(c.my_elementals_synergy, c.opp_elementals_synergy),
             )
         }
-        // :997 `card-support-20261106` R12：本侧有明根捕食花 / 冰霜巨人时 0 次也自动显示
-        C::HeroPower => {
-            let n = s.n(c.my_hero_power, c.opp_hero_power);
-            shown(
-                int(n),
-                hero_power_auto_visible(n)
-                    || synergy_only_auto(
-                        x.bg,
-                        s.on(c.my_hero_power_synergy, c.opp_hero_power_synergy),
-                    ),
-            )
-        }
+        // :997 只在本侧有明根捕食花 / 冰霜巨人时自动显示（用过几次不单独拉起）
+        C::HeroPower => synergy_counter(
+            x,
+            s.n(c.my_hero_power, c.opp_hero_power),
+            s.on(c.my_hero_power_synergy, c.opp_hero_power_synergy),
+            plain,
+        ),
         // :1003 已打出随从的不重复种族
         C::Menagerie => {
             let tribes = s.pick(&c.my_tribes, &c.opp_tribes);
@@ -800,7 +828,8 @@ fn counter_spec(id: SpecialCounterId, c: &CountersVM, s: Pick, x: &Ctx<'_>) -> O
             s.on(c.my_cthun_abilities_synergy, c.opp_cthun_abilities_synergy),
             |v| format!("{v}/4"),
         ),
-        C::DeathrattleSummons => card_counter(
+        // 亡语召唤数 / 随从法力：只在本侧有对应古神时自动显示（有数没卡不拉起）
+        C::DeathrattleSummons => synergy_counter(
             x,
             s.n_opt(c.my_deathrattle_summons, c.opp_deathrattle_summons),
             s.on(
@@ -809,7 +838,7 @@ fn counter_spec(id: SpecialCounterId, c: &CountersVM, s: Pick, x: &Ctx<'_>) -> O
             ),
             plain,
         ),
-        C::MinionMana => card_counter(
+        C::MinionMana => synergy_counter(
             x,
             s.n_opt(c.my_minion_mana, c.opp_minion_mana),
             s.on(c.my_minion_mana_synergy, c.opp_minion_mana_synergy),
@@ -1146,6 +1175,11 @@ fn card_counter(x: &Ctx<'_>, n: i64, synergy: bool, value: fn(i64) -> String) ->
 }
 
 /// 只有协同卡才自动显示（TS `synergyCounter`，Auto = `synergyOnlyAuto`，Firestone `cards` 门控）。
+///
+/// 亡语召唤数、随从法力、英雄技能次数、龙、法术学派这五枚通用对局量也按此门控（用户 2026-11-08 09:15 裁定
+/// （线程 C 转达））：数值照算，自动档只在「这一方有相关卡」时亮——我方看牌表 / 手牌 / 已打出，对手只看已公开的牌
+/// （已打出、日志里亮出身份的手牌；导入的对手牌表不算公开，见 `tracker/counters.rs` 的 `opp_revealed_cards`）；
+/// 「总是 / 从不」不受影响；友方随从阵亡 `died` 维持「有值或有相关卡」。
 fn synergy_counter(x: &Ctx<'_>, n: i64, synergy: bool, value: fn(i64) -> String) -> Option<Spec> {
     shown(UiText::raw(value(n)), synergy_only_auto(x.bg, synergy))
 }
@@ -1256,11 +1290,6 @@ fn fatigue_auto_visible(my_fatigue: i64, opp_fatigue: i64, deck_left: i64) -> bo
 /// `fatigueNextDamage`：下一次疲劳伤害。
 fn fatigue_next_damage(fatigue: i64) -> i64 {
     fatigue.saturating_add(1)
-}
-
-/// `heroPowerAutoVisible`：用过才自动显示。
-fn hero_power_auto_visible(count: i64) -> bool {
-    count > 0
 }
 
 /// `menagerieAutoVisible`：至少两种已打出随从种族。
@@ -1389,6 +1418,7 @@ mod tests {
         history_gap: Option<HistoryGap>,
         turn: i64,
         unknown: Vec<UnknownCounter>,
+        unreachable: Vec<UnreachableCounter>,
     }
 
     impl Fx {
@@ -1409,6 +1439,7 @@ mod tests {
                 history_gap: None,
                 turn: 3,
                 unknown: Vec::new(),
+                unreachable: Vec::new(),
             }
         }
 
@@ -1442,6 +1473,7 @@ mod tests {
                 history_gap: self.history_gap,
                 turn: self.turn,
                 unknown: &self.unknown,
+                unreachable: &self.unreachable,
             })
         }
     }
@@ -1640,6 +1672,53 @@ mod tests {
         assert!(find(&fx.badges(), C::Golakka, MINE).is_none());
     }
 
+    /// tracker 说「相关卡在本局模式用不了、该侧也没出现过」的那（计数器，侧）只收 auto：点名的那一侧不出，
+    /// 另一侧照旧；同一项设成 Always 照出、Never 照旧不出；没点名的计数器不受影响。
+    #[test]
+    fn unreachable_counters_gate_only_the_auto_mode_of_the_named_side() {
+        use SpecialCounterId as C;
+        let mut fx = Fx::new();
+        fx.counters.my_secrets_triggered = Some(2);
+        fx.counters.opp_secrets_triggered = Some(1);
+        fx.counters.my_hero_power = 3;
+        fx.counters.my_hero_power_synergy = Some(true);
+        let b = fx.badges();
+        assert_eq!(
+            mine_text(&b, C::SecretsTriggered),
+            "2",
+            "前置：有值即自动显示"
+        );
+        assert_eq!(
+            render(&find(&b, C::SecretsTriggered, OPP).expect("对手").text, &[]),
+            "1"
+        );
+
+        fx.unreachable = vec![UnreachableCounter {
+            id: C::SecretsTriggered,
+            side: MINE,
+        }];
+        let b = fx.badges();
+        assert!(
+            find(&b, C::SecretsTriggered, MINE).is_none(),
+            "auto 档按模式收起"
+        );
+        assert_eq!(
+            render(&find(&b, C::SecretsTriggered, OPP).expect("对手").text, &[]),
+            "1",
+            "没点名的那一侧照旧"
+        );
+        assert_eq!(mine_text(&b, C::HeroPower), "3", "没点名的计数器照旧");
+
+        let always = fx.mode(C::SecretsTriggered, CounterVis::Always, CounterVis::Auto);
+        assert_eq!(
+            mine_text(&always.badges(), C::SecretsTriggered),
+            "2",
+            "Always 不受门控影响"
+        );
+        let never = always.mode(C::SecretsTriggered, CounterVis::Never, CounterVis::Auto);
+        assert!(find(&never.badges(), C::SecretsTriggered, MINE).is_none());
+    }
+
     /* ───────────── overlayCounters.test.ts：纯函数 ───────────── */
 
     /// overlayCounters「playedThisTurnVisible：只在对局中且出过牌时显示」。
@@ -1654,11 +1733,10 @@ mod tests {
         assert!(!played_this_turn_visible(false, 0));
     }
 
-    /// overlayCounters「heroPower / menagerie auto 显隐」。
+    /// overlayCounters「menagerie / 卡牌专属 auto 显隐」（英雄技能次数已不再按「用过才显」，见
+    /// `five_match_counters_show_only_with_a_related_card`）。
     #[test]
-    fn hero_power_menagerie_and_card_counter_autos() {
-        assert!(!hero_power_auto_visible(0));
-        assert!(hero_power_auto_visible(1));
+    fn menagerie_and_card_counter_autos() {
         assert!(!menagerie_auto_visible(1));
         assert!(menagerie_auto_visible(2));
         assert!(!class_played_auto_visible(0, false));
@@ -1940,11 +2018,14 @@ mod tests {
     }
 
     /// IR-G3-02 三态：never 压过 auto=true；always 连 0 也显示（零值降级）；模式表缺这一格按 auto。
+    /// 英雄技能次数的 auto 要本侧有相关卡，两侧都给协同位。
     #[test]
     fn never_beats_auto_and_always_shows_zero() {
         let mut fx = Fx::new();
         fx.counters.my_hero_power = 2;
         fx.counters.opp_hero_power = 1;
+        fx.counters.my_hero_power_synergy = Some(true);
+        fx.counters.opp_hero_power_synergy = Some(true);
         let b = fx.badges();
         assert_eq!(mine_text(&b, C::HeroPower), "2");
         assert!(find(&b, C::HeroPower, OPP).is_some());
@@ -1968,6 +2049,7 @@ mod tests {
     fn missing_mode_reads_as_auto() {
         let mut fx = Fx::new();
         fx.counters.my_hero_power = 1;
+        fx.counters.my_hero_power_synergy = Some(true);
         assert!(fx.settings.counter_modes.is_empty());
         let implicit = fx.badges();
         let fx = fx.mode(C::HeroPower, CounterVis::Auto, CounterVis::Auto);
@@ -2076,20 +2158,118 @@ mod tests {
         );
     }
 
-    /// 万灵节：至少两种种族才自动显示；法术学派：施放过或有协同即显示（不看战棋）。
+    /// 万灵节：至少两种种族才自动显示；法术学派：只在本侧有相关卡时自动显示，施放过几种学派不单独拉起。
     #[test]
     fn menagerie_and_schools_autos() {
         let mut fx = Fx::new();
         fx.counters.my_tribes = vec!["MURLOC".to_string()];
+        fx.counters.my_spell_schools = vec![SpellSchoolCountVM {
+            school: "FIRE".to_string(),
+            count: 2,
+        }];
         fx.counters.opp_schools_synergy = Some(true);
         let b = fx.badges();
         assert!(find(&b, C::Menagerie, MINE).is_none());
+        assert!(
+            find(&b, C::Schools, MINE).is_none(),
+            "施放过火焰法术但没有相关卡：不自动显示"
+        );
         assert_eq!(
             render(&find(&b, C::Schools, OPP).expect("对手学派").text, &[]),
             "0"
         );
         fx.counters.my_tribes.push("BEAST".to_string());
         assert!(find(&fx.badges(), C::Menagerie, MINE).is_some());
+    }
+
+    /// 亡语召唤数 / 随从法力 / 英雄技能次数 / 龙 / 法术学派：有值没相关卡不自动显示，本侧有相关卡才出（0 也出）、
+    /// 另一侧不受影响；「总是」照出、「从不」照不出；战棋不自动显示。友方随从阵亡维持「有值或有相关卡」。
+    #[test]
+    fn five_match_counters_show_only_with_a_related_card() {
+        use SpecialCounterId as C;
+        let five = [
+            C::DeathrattleSummons,
+            C::MinionMana,
+            C::HeroPower,
+            C::Dragons,
+            C::Schools,
+        ];
+        let mut fx = Fx::new();
+        let c = &mut fx.counters;
+        (c.my_deathrattle_summons, c.opp_deathrattle_summons) = (Some(3), Some(1));
+        (c.my_minion_mana, c.opp_minion_mana) = (Some(12), Some(4));
+        (c.my_hero_power, c.opp_hero_power) = (2, 1);
+        (c.my_dragons_played, c.opp_dragons_played) = (1, 2);
+        c.my_spell_schools = vec![SpellSchoolCountVM {
+            school: "FROST".to_string(),
+            count: 1,
+        }];
+        c.my_minions_died = 2;
+        let b = fx.badges();
+        for id in five {
+            assert!(
+                find(&b, id, MINE).is_none(),
+                "{id:?} 有值没相关卡不自动显示"
+            );
+            assert!(find(&b, id, OPP).is_none(), "{id:?} 有值没相关卡不自动显示");
+        }
+        assert_eq!(mine_text(&b, C::Died), "2", "友方随从阵亡仍按有值显示");
+
+        let c = &mut fx.counters;
+        c.my_deathrattle_summons_synergy = Some(true);
+        c.opp_minion_mana_synergy = Some(true);
+        c.my_hero_power_synergy = Some(true);
+        c.opp_dragons_synergy = Some(true);
+        c.my_schools_synergy = Some(true);
+        let b = fx.badges();
+        assert_eq!(mine_text(&b, C::DeathrattleSummons), "3");
+        assert!(find(&b, C::DeathrattleSummons, OPP).is_none());
+        assert_eq!(
+            render(
+                &find(&b, C::MinionMana, OPP).expect("对手随从法力").text,
+                &[]
+            ),
+            "4/30"
+        );
+        assert!(find(&b, C::MinionMana, MINE).is_none());
+        assert_eq!(mine_text(&b, C::HeroPower), "2");
+        assert!(find(&b, C::HeroPower, OPP).is_none());
+        assert_eq!(
+            render(&find(&b, C::Dragons, OPP).expect("对手龙").text, &[]),
+            "2"
+        );
+        assert!(find(&b, C::Dragons, MINE).is_none());
+        assert_eq!(
+            render(&find(&b, C::Schools, MINE).expect("我方学派").text, &[]),
+            "FROST×1"
+        );
+        assert!(find(&b, C::Schools, OPP).is_none());
+
+        // 有相关卡、还没有值：0 也出
+        let mut zero = Fx::new();
+        zero.counters.my_dragons_synergy = Some(true);
+        zero.counters.my_minion_mana_synergy = Some(true);
+        let b = zero.badges();
+        assert_eq!(mine_text(&b, C::Dragons), "0");
+        assert_eq!(mine_text(&b, C::MinionMana), "0/30");
+
+        // 「总是」不看相关卡、「从不」压过相关卡；战棋里相关卡也不拉起
+        let mut always = Fx::new();
+        for id in five {
+            always = always.mode(id, CounterVis::Always, CounterVis::Never);
+        }
+        always.counters.opp_dragons_synergy = Some(true);
+        let b = always.badges();
+        for id in five {
+            assert!(find(&b, id, MINE).is_some(), "{id:?} 总是照出");
+            assert!(find(&b, id, OPP).is_none(), "{id:?} 从不照不出");
+        }
+        fx.game_type = "GT_BATTLEGROUNDS";
+        let b = fx.badges();
+        for id in five {
+            assert!(find(&b, id, MINE).is_none(), "{id:?} 战棋不出");
+            assert!(find(&b, id, OPP).is_none(), "{id:?} 战棋不出");
+        }
     }
 
     /* ───────────── 数值文案 ───────────── */

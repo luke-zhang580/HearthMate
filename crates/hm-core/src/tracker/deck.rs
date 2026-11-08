@@ -222,8 +222,8 @@ impl Tracker {
             &self.cs.my_deck_debited,
             &self.cs.my_deck_generated,
             &self.cs.my_deck_origin,
-            &self.cs.my_played,
-            &self.cs.my_grave,
+            &self.cs.played.mine,
+            &self.cs.history.grave.mine,
             &hand_from_deck,
             |card_id, n| debits.push((card_id.to_string(), n)),
         );
@@ -407,8 +407,11 @@ impl Tracker {
                 None
             };
 
-        let deck_known =
-            deck_known_vms(&self.cs.my_deck_known, &*self.cards, self.cs.counts.my_deck);
+        let deck_known = deck_known_vms(
+            &self.cs.history.deck_known.mine,
+            &*self.cards,
+            self.cs.counts.deck.mine,
+        );
 
         Some(DeckVM {
             name: self.active_name.clone(),
@@ -416,11 +419,11 @@ impl Tracker {
             code: self.active_code.clone(),
             hero_dbf: self.active_hero_dbf.filter(|d| *d != 0),
             total_remaining: if self.cs.game.in_game || self.cs.game.result.is_some() {
-                self.cs.counts.my_deck
+                self.cs.counts.deck.mine
             } else {
                 sum_remaining
             },
-            hand_size: self.cs.counts.my_hand,
+            hand_size: self.cs.counts.hand.mine,
             cards,
             created_cards,
             unknown_count: self.unknown_in_deck_count(),
@@ -443,6 +446,7 @@ impl Tracker {
     /// 从这一备牌区实际取出的张数，与主卡组出牌历史无关。
     pub(crate) fn sideboard_taken(&self, owner: i64, dbf: i64) -> i64 {
         self.cs
+            .history
             .sideboard_taken
             .values()
             .filter(|origin| **origin == (owner, dbf))
@@ -476,14 +480,15 @@ impl Tracker {
                 .filter(|dbf| sideboard.contains_key(dbf))
             {
                 self.cs
+                    .history
                     .sideboard_offers
                     .insert(choice.entity_id, (owner, dbf));
             }
         }
         // Four pending sessions with three choices each cover delayed selection
         // lines without retaining cancelled offers forever.
-        while self.cs.sideboard_offers.len() > 12 {
-            self.cs.sideboard_offers.shift_remove_index(0);
+        while self.cs.history.sideboard_offers.len() > 12 {
+            self.cs.history.sideboard_offers.shift_remove_index(0);
         }
     }
 
@@ -502,7 +507,7 @@ impl Tracker {
                 known += n;
             }
         }
-        (self.cs.counts.my_deck - known).max(0)
+        (self.cs.counts.deck.mine - known).max(0)
     }
 }
 

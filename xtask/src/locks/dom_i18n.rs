@@ -6,8 +6,8 @@
 //!
 //! 第 2 档悬浮层宿主节点在不在已改成 hm-browser cascade-smoke 的 `LAYOUT-OVL-PANEL` 在真页面里量。
 //!
-//! 没有落地的两条见 `docs/archive/rust-ts-test-ledger.md`：`[data-i18n]` 节点无子元素（hm-ui 不按 `data-i18n` 回写
-//! textContent）、`data-i18n*` 引用的键存在（hm-ui 已有 `source_gate_tests.rs` 的同口径门禁）。
+//! hm-ui 不按 `data-i18n` 回写 textContent，因此不要求这些节点没有子元素；
+//! 文案键引用的完整性由界面源码检查与 i18n-audit 门禁承载。
 
 use std::collections::BTreeSet;
 

@@ -145,6 +145,143 @@ impl<'de> Fields<'de> {
     }
 }
 
+/// 字段名按 [`camel_key`] 转成线上键后的字节数（下划线不计）。
+pub(crate) const fn camel_len(field: &str) -> usize {
+    let bytes = field.as_bytes();
+    let (mut i, mut len) = (0, 0);
+    while i < bytes.len() {
+        if bytes[i] != b'_' {
+            len += 1;
+        }
+        i += 1;
+    }
+    len
+}
+
+/// 字段名 → 线上键，同 serde 的 `rename_all = "camelCase"`：去掉下划线，下划线后的字符转大写，首字符转小写。
+pub(crate) const fn camel_key<const N: usize>(field: &str) -> [u8; N] {
+    let bytes = field.as_bytes();
+    let mut key = [0; N];
+    let (mut i, mut len, mut upper) = (0, 0, false);
+    while i < bytes.len() {
+        let b = bytes[i];
+        if b == b'_' {
+            upper = true;
+        } else {
+            key[len] = if len == 0 {
+                b.to_ascii_lowercase()
+            } else if upper {
+                b.to_ascii_uppercase()
+            } else {
+                b
+            };
+            len += 1;
+            upper = false;
+        }
+        i += 1;
+    }
+    key
+}
+
+/// 由字段表生成树上读取器。每项 `fn 名 -> 结构体 { 行, … }` 展开成 `fn 名(v: &Value) -> Result<结构体, Error>`：
+/// 先 [`Fields::of`]，再按表的顺序逐字段读、组成结构体字面量，与手写的逐字段调用相同。
+///
+/// - `req 字段` / `opt 字段`：同 [`Fields::req`] / [`Fields::opt`]；行尾写 `: 解码函数` 时改用 `req_with` / `opt_with`。
+/// - 线上键由字段名按 serde `rename_all = "camelCase"` 的规则在编译期推出（[`camel_key`]）；契约另行改名的字段写
+///   `字段 as "键"`。
+/// - `(a, b, c) = 读取函数`：相邻几个字段由同一个 `fn(&Fields) -> Result<(…), Error>` 一次读出；这一行和它之前的各行
+///   先读进局部变量，读取顺序不变。
+/// - `skip 字段`：不读线上键，取 `Default::default()`（同 `#[serde(skip)]`）。
+/// - `字段 = 表达式`：表达式原样写进字面量（自带 `?`）；要用到入参时表头写成 `fn 名(v) -> …`。
+/// - `Fields::of` 报非对象时的结构体名默认取类型名，不同时写 `-> 类型 as "名"`。
+macro_rules! struct_readers {
+    (@label $ty:ident) => {
+        stringify!($ty)
+    };
+    (@label $ty:ident $label:literal) => {
+        $label
+    };
+    (@key $field:ident) => {{
+        const KEY: [u8; $crate::value_de::camel_len(stringify!($field))] =
+            $crate::value_de::camel_key(stringify!($field));
+        const STR: &str = match ::core::str::from_utf8(&KEY) {
+            Ok(key) => key,
+            Err(_) => panic!("线上键不是 UTF-8"),
+        };
+        STR
+    }};
+    (@key $field:ident $key:literal) => {
+        $key
+    };
+    (@read $f:ident req $key:expr) => {
+        $f.req($key)
+    };
+    (@read $f:ident opt $key:expr) => {
+        $f.opt($key)
+    };
+    (@read $f:ident req $key:expr, $with:expr) => {
+        $f.req_with($key, $with)
+    };
+    (@read $f:ident opt $key:expr, $with:expr) => {
+        $f.opt_with($key, $with)
+    };
+    // 逐行收：`[$lets]` 已写出的局部变量语句，`[$bound]` 已读进局部变量的字段，`[[字段 值]…]` 待写进字面量的行。
+    (@rows $f:ident $ty:ident [$($lets:tt)*] [$($bound:ident)*] [$([$field:ident $($value:tt)*])*]) => {{
+        $($lets)*
+        Ok($ty { $($bound,)* $($field: $($value)*,)* })
+    }};
+    (@rows $f:ident $ty:ident [$($lets:tt)*] [$($bound:ident)*] [$([$field:ident $($value:tt)*])*]
+        ($($part:ident),+) = $shared:path $(, $($rest:tt)*)?) => {
+        $crate::value_de::struct_readers!(@rows $f $ty
+            [$($lets)* $(let $field = $($value)*;)* let ($($part),+) = $shared(&$f)?;]
+            [$($bound)* $($field)* $($part)*]
+            []
+            $($($rest)*)?)
+    };
+    (@rows $f:ident $ty:ident [$($lets:tt)*] [$($bound:ident)*] [$($pending:tt)*]
+        skip $field:ident $(, $($rest:tt)*)?) => {
+        $crate::value_de::struct_readers!(@rows $f $ty [$($lets)*] [$($bound)*]
+            [$($pending)* [$field ::core::default::Default::default()]]
+            $($($rest)*)?)
+    };
+    (@rows $f:ident $ty:ident [$($lets:tt)*] [$($bound:ident)*] [$($pending:tt)*]
+        $field:ident = $value:expr $(, $($rest:tt)*)?) => {
+        $crate::value_de::struct_readers!(@rows $f $ty [$($lets)*] [$($bound)*]
+            [$($pending)* [$field $value]]
+            $($($rest)*)?)
+    };
+    (@rows $f:ident $ty:ident [$($lets:tt)*] [$($bound:ident)*] [$($pending:tt)*]
+        $mode:ident $field:ident $(as $key:literal)? $(: $with:expr)? $(, $($rest:tt)*)?) => {
+        $crate::value_de::struct_readers!(@rows $f $ty [$($lets)*] [$($bound)*]
+            [$($pending)* [$field $crate::value_de::struct_readers!(@read $f $mode
+                $crate::value_de::struct_readers!(@key $field $($key)?) $(, $with)?)?]]
+            $($($rest)*)?)
+    };
+    (@fn [$($attr:tt)*] [$vis:vis] $name:ident [] $($rest:tt)*) => {
+        $crate::value_de::struct_readers!(@fn [$($attr)*] [$vis] $name [v] $($rest)*);
+    };
+    (@fn [$($attr:tt)*] [$vis:vis] $name:ident [$v:ident] $ty:ident [$($label:literal)?]
+        [$($rows:tt)*]) => {
+        $($attr)*
+        $vis fn $name($v: &::serde_json::Value) -> Result<$ty, ::serde_json::Error> {
+            let f = $crate::value_de::Fields::of(
+                $v,
+                $crate::value_de::struct_readers!(@label $ty $($label)?),
+            )?;
+            $crate::value_de::struct_readers!(@rows f $ty [] [] [] $($rows)*)
+        }
+    };
+    ($(
+        $(#[$attr:meta])*
+        $vis:vis fn $name:ident $(($v:ident))? -> $ty:ident $(as $label:literal)? { $($rows:tt)* }
+    )*) => {$(
+        $crate::value_de::struct_readers!(
+            @fn [$(#[$attr])*] [$vis] $name [$($v)?] $ty [$($label)?] [$($rows)*]
+        );
+    )*};
+}
+pub(crate) use struct_readers;
+
 macro_rules! number {
     ($($method:ident)*) => {$(
         fn $method<V: Visitor<'de>>(self, visitor: V) -> Result<V::Value, Error> {
@@ -665,6 +802,128 @@ mod tests {
             v["settings"]["uiMode"] = form;
             same::<AppState>(&v, what);
         }
+    }
+
+    /// 字段表推出的线上键与 serde `rename_all = "camelCase"` 逐字相同（含数字、单字母字段）。
+    #[test]
+    fn struct_reader_keys_follow_serde_camel_case() {
+        #[derive(Default, serde::Serialize)]
+        #[serde(rename_all = "camelCase")]
+        struct Probe {
+            w: i64,
+            card_id: i64,
+            top1_rate: i64,
+            bg_duo_top2: i64,
+            replaces_scheduled_restore: i64,
+        }
+        let wire = serde_json::to_value(Probe::default()).expect("序列化");
+        let keys: Vec<&str> = wire
+            .as_object()
+            .expect("对象")
+            .keys()
+            .map(String::as_str)
+            .collect();
+        assert_eq!(
+            keys,
+            [
+                struct_readers!(@key w),
+                struct_readers!(@key card_id),
+                struct_readers!(@key top1_rate),
+                struct_readers!(@key bg_duo_top2),
+                struct_readers!(@key replaces_scheduled_restore),
+            ]
+        );
+    }
+
+    /// 字段表生成的读取器与 derive 同值、同报错文案：共用读取函数、必填 / 缺省、解码函数、改名键与结构体名。
+    #[test]
+    fn struct_readers_decode_like_the_derive() {
+        #[derive(Debug, PartialEq, Deserialize)]
+        #[serde(rename_all = "camelCase")]
+        struct Probe {
+            head_a: String,
+            head_b: i64,
+            plain: i64,
+            maybe: Option<String>,
+            #[serde(rename = "type")]
+            kind: Option<String>,
+            nested: Vec<i64>,
+            nested_opt: Option<Vec<i64>>,
+            #[serde(default)]
+            listed: Vec<i64>,
+            #[serde(skip)]
+            cached: Vec<i64>,
+        }
+        fn head(f: &Fields<'_>) -> Result<(String, i64), Error> {
+            Ok((f.req("headA")?, f.req("headB")?))
+        }
+        fn ints(v: &Value) -> Result<Vec<i64>, Error> {
+            seq_with(v, |v| i64::deserialize(ObjDe(v)))
+        }
+        fn listed_or_empty(v: &Value) -> Result<Vec<i64>, Error> {
+            v.get("listed").map_or_else(|| Ok(Vec::new()), ints)
+        }
+        struct_readers! {
+            fn probe(v) -> Probe {
+                (head_a, head_b) = head,
+                req plain,
+                opt maybe,
+                opt kind as "type",
+                req nested: ints,
+                opt nested_opt: ints,
+                listed = listed_or_empty(v)?,
+                skip cached,
+            }
+
+            fn renamed(v) -> Probe as "Renamed" {
+                req head_a,
+                req head_b,
+                req plain,
+                opt maybe,
+                opt kind as "type",
+                req nested: ints,
+                opt nested_opt: ints,
+                listed = listed_or_empty(v)?,
+                skip cached,
+            }
+        }
+        let base = serde_json::json!({"headA": "a", "headB": 1, "plain": 2, "maybe": "m",
+            "type": "t", "nested": [1, 2], "nestedOpt": [3], "listed": [5], "cached": [4],
+            "extra": {"x": [null]}});
+        let mut cases = vec![base.clone(), Value::Null, serde_json::json!([]), "x".into()];
+        for key in [
+            "headA",
+            "headB",
+            "plain",
+            "maybe",
+            "type",
+            "nested",
+            "nestedOpt",
+            "listed",
+        ] {
+            let mut missing = base.clone();
+            missing.as_object_mut().expect("对象").remove(key);
+            cases.push(missing);
+            for bad in [
+                Value::Null,
+                "x".into(),
+                serde_json::json!(1.5),
+                serde_json::json!([true]),
+            ] {
+                let mut wrong = base.clone();
+                wrong[key] = bad;
+                cases.push(wrong);
+            }
+        }
+        for v in cases {
+            let derive = Probe::deserialize(ObjDe(&v)).map_err(|e| e.to_string());
+            assert_eq!(probe(&v).map_err(|e| e.to_string()), derive, "{v}");
+            assert_eq!(renamed(&v).is_ok(), derive.is_ok(), "{v}");
+        }
+        assert_eq!(
+            renamed(&Value::Null).map_err(|e| e.to_string()),
+            Err("invalid type: null, expected struct Renamed".to_owned())
+        );
     }
 
     /// 唯一的不同：结构体不按位置读。`serde_json` 的 `&Value` 后端把数组按字段顺序读成结构体；本后端报

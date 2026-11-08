@@ -6,6 +6,10 @@
 //! 生成）逐表校验「id 存在」与「类型 / 机制 / 系列 / 名称 / 卡文符合表语义」，并核对标准 /
 //! 竞技场卡池里每张奥秘都有触发规则（B2-10；TS 侧 `ruleTables.test` 随归档删除后在 Rust 侧重建）。
 //!
+//! 登记只给金标对拍与规则表校验用，生产不构建：本模块与各表的 `rule_tables()` 只在测试 /
+//! `test-support` 下编译；`verified` 的格式在装表时另行留痕（[`super::data::RuleLoader::verified_noted`]），
+//! 宿主的规则数据告警照旧看得到。
+//!
 //! | TS | Rust |
 //! | --- | --- |
 //! | `RuleTable` / `RuleExpect` | [`RuleTable`] / [`RuleExpect`] |
@@ -15,14 +19,18 @@
 //! # 与 TS 的差异（已登记）
 //!
 //! * TS 的 `ruleTable()` 在 `verified` 格式非法时**模块加载即抛**；Rust 侧返回
-//!   [`RuleMetaError`]，由 [`super::RuleSet`] 记成 `RuleDataIssue` 并跳过该表登记
+//!   [`RuleMetaError`]，由 [`super::RuleSet::rule_tables_checked`] 单独交出、该表不登记
 //!   （规格「运行期不 unwrap / 不 panic」）。
 //! * `RuleExpect` 的 `namePattern` 等在 TS 里是 `RegExp` 字面量；Rust 侧存正则源码字符串
 //!   （已含 `(?i)`），只有 `hm-golden` 的规则表校验会编译它们，hm-core 运行期不用。
+//! * TS 的 `meta` 参数（`gameBuild` / `fetchedAt` / `support`）没有调用方传过值：`gameBuild` 直接取
+//!   规则文件头，另外两项不收。
 
 use std::fmt;
 
 use serde::{Deserialize, Serialize};
+
+use super::data::is_iso_date;
 
 /// 表语义约束：全部可选，缺省只检查 id 存在。
 #[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
@@ -112,15 +120,6 @@ impl RuleExpect {
     }
 }
 
-/// 当前支持状态：完整 / 部分 / 暂不支持。
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
-#[serde(rename_all = "lowercase")]
-pub enum RuleSupport {
-    Full,
-    Partial,
-    Unsupported,
-}
-
 /// 一张登记在案的规则表。
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
@@ -135,22 +134,9 @@ pub struct RuleTable {
     pub ids: Vec<String>,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub expect: Option<RuleExpect>,
-    /// 核对时所对照的游戏 / 客户端 build；缺省表示尚未登记。
+    /// 核对时所对照的游戏 / 客户端 build（所在规则文件头的 `gameBuild`）；缺省表示文件头没写。
     #[serde(skip_serializing_if = "Option::is_none")]
     pub game_build: Option<String>,
-    /// 上游数据抓取时间 ISO-8601；与 `verified`（人工核对日）分开。
-    #[serde(skip_serializing_if = "Option::is_none")]
-    pub fetched_at: Option<String>,
-    #[serde(skip_serializing_if = "Option::is_none")]
-    pub support: Option<RuleSupport>,
-}
-
-/// 登记规则表时可选的额外元信息（TS 的 `meta` 参数）。
-#[derive(Debug, Clone, Default, PartialEq, Eq)]
-pub struct RuleTableMeta {
-    pub game_build: Option<String>,
-    pub fetched_at: Option<String>,
-    pub support: Option<RuleSupport>,
 }
 
 /// 登记失败原因。
@@ -161,30 +147,9 @@ pub enum RuleMetaError {
     BadVerified { name: String },
 }
 
-impl RuleMetaError {
-    /// 记入 `RuleDataIssue` 时用的原因文本。
-    #[must_use]
-    pub fn reason(&self) -> String {
-        self.to_string()
-    }
-}
-
-/// TS 的 `/^\d{4}-\d{2}-\d{2}$/`（手写，免得为一条常量正则拉运行期开销）。
-fn is_iso_date(s: &str) -> bool {
-    let b = s.as_bytes();
-    b.len() == 10
-        && b[4] == b'-'
-        && b[7] == b'-'
-        && b[..4].iter().all(u8::is_ascii_digit)
-        && b[5..7].iter().all(u8::is_ascii_digit)
-        && b[8..].iter().all(u8::is_ascii_digit)
-}
-
 /// 登记一张规则表；`verified` 必须是 `YYYY-MM-DD`。
 ///
-/// `game_build` 此前一直空着（审阅 §1.3-5）：规则表已外置，直接取 `data/rules` 文件头的
-/// `gameBuild`（由 `fallback_game_build` 传入），登记处不必再手写一遍；
-/// 显式传入的 `meta.game_build` 优先。
+/// `game_build` 是所在规则文件头的 `gameBuild`（规则表已外置，登记处不必再手写一遍）；空串记作没写。
 ///
 /// # Errors
 /// `verified` 格式非法时返回 [`RuleMetaError::BadVerified`]（TS 侧是 `throw`）。
@@ -194,8 +159,7 @@ pub fn rule_table<I, S>(
     verified: &str,
     ids: I,
     expect: Option<RuleExpect>,
-    meta: Option<RuleTableMeta>,
-    fallback_game_build: &str,
+    game_build: &str,
 ) -> Result<RuleTable, RuleMetaError>
 where
     I: IntoIterator<Item = S>,
@@ -206,20 +170,13 @@ where
             name: name.to_owned(),
         });
     }
-    let meta = meta.unwrap_or_default();
-    let game_build = meta
-        .game_build
-        .filter(|b| !b.is_empty())
-        .or_else(|| Some(fallback_game_build.to_owned()).filter(|b| !b.is_empty()));
     Ok(RuleTable {
         name: name.to_owned(),
         src: src.to_owned(),
         verified: verified.to_owned(),
         ids: ids.into_iter().map(Into::into).collect(),
         expect,
-        game_build,
-        fetched_at: meta.fetched_at.filter(|s| !s.is_empty()),
-        support: meta.support,
+        game_build: Some(game_build.to_owned()).filter(|b| !b.is_empty()),
     })
 }
 
@@ -238,53 +195,36 @@ impl fmt::Display for RuleTable {
 
 #[cfg(test)]
 mod tests {
-    use super::{is_iso_date, rule_table, RuleExpect, RuleMetaError, RuleSupport, RuleTableMeta};
+    use super::{rule_table, RuleExpect, RuleMetaError};
 
     #[test]
     fn rejects_bad_verified_date() {
-        let err = rule_table("T", "src", "2026-9-9", ["A"], None, None, "244584").unwrap_err();
+        let err = rule_table("T", "src", "2026-9-9", ["A"], None, "244584").unwrap_err();
         assert_eq!(
             err,
             RuleMetaError::BadVerified {
                 name: "T".to_owned()
             }
         );
-        assert!(is_iso_date("2026-09-09"));
-        assert!(!is_iso_date("2026-09-9"));
-        assert!(!is_iso_date(""));
+        assert!(rule_table("T", "src", "", ["A"], None, "244584").is_err());
     }
 
     #[test]
-    fn game_build_falls_back_to_file_header() {
+    fn game_build_comes_from_the_file_header() {
         let t = rule_table(
             "T",
             "src",
             "2026-09-09",
             ["A", "B"],
             Some(RuleExpect::types(&["SPELL"])),
-            None,
             "244584",
         )
         .expect("合法登记");
         assert_eq!(t.game_build.as_deref(), Some("244584"));
         assert_eq!(t.ids, vec!["A", "B"]);
-        assert!(t.fetched_at.is_none());
+        assert_eq!(t.to_string(), "T (2 条, src @ 2026-09-09)");
 
-        let t = rule_table(
-            "T",
-            "src",
-            "2026-09-09",
-            ["A"],
-            None,
-            Some(RuleTableMeta {
-                game_build: Some("999".to_owned()),
-                fetched_at: Some("2026-09-01T00:00:00Z".to_owned()),
-                support: Some(RuleSupport::Partial),
-            }),
-            "244584",
-        )
-        .expect("合法登记");
-        assert_eq!(t.game_build.as_deref(), Some("999"));
-        assert_eq!(t.support, Some(RuleSupport::Partial));
+        let t = rule_table("T", "src", "2026-09-09", ["A"], None, "").expect("合法登记");
+        assert_eq!(t.game_build, None, "文件头没写 gameBuild 就不填");
     }
 }

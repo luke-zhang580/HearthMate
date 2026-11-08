@@ -167,6 +167,7 @@ fn my_badge(t: &Tracker, id: SpecialCounterId, in_game: bool) -> Option<CounterB
         history_gap: None,
         turn: 3,
         unknown: &[],
+        unreachable: &[],
     };
     counter_badges(&input)
         .into_iter()
@@ -189,7 +190,10 @@ fn aqir_goliath_counts_combo_cards_played_this_turn_and_resets_next_turn() {
             play(12, true)
         ),
     );
-    assert_eq!(t.cs.my_cards_played_this_turn, 3, "用例前提：三张都算打出");
+    assert_eq!(
+        t.cs.cards_played_this_turn.mine, 3,
+        "用例前提：三张都算打出"
+    );
     let vm = t.counters_vm().expect("对局中");
     assert_eq!(vm.my_combo_this_turn, Some(2));
     assert_eq!(

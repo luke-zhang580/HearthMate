@@ -158,7 +158,7 @@ pub(super) fn opp() -> OppVM {
         }],
         hand: vec![OppHandCardVM {
             assemble: Some(assemble()),
-            entity_id: Some(42),
+            entity_id: 42,
             turn: 3,
             origin: OppHandOrigin::Drawn,
             opening_coin: Some(false),
@@ -452,7 +452,7 @@ pub(super) fn grave() -> GraveVM {
 pub(super) fn board() -> BoardVM {
     BoardVM {
         mine: vec![BoardMinionVM {
-            entity_id: Some(90),
+            entity_id: 90,
             assemble: Some(assemble()),
             card_id: "CS2_029".into(),
             name: "火球术".into(),
@@ -479,7 +479,7 @@ pub(super) fn board() -> BoardVM {
         }],
         opp: vec![
             BoardMinionVM {
-                entity_id: Some(91),
+                entity_id: 91,
                 assemble: None,
                 card_id: "CS2_032".into(),
                 name: "暴风雪".into(),
@@ -505,7 +505,8 @@ pub(super) fn board() -> BoardVM {
                 keywords: None,
             },
             BoardMinionVM {
-                entity_id: None,
+                // Test input with unknown identity; not a replacement for live entity provenance.
+                entity_id: 0,
                 assemble: Some(assemble()),
                 card_id: "EX1_012".into(),
                 name: "血法师萨尔诺斯".into(),
@@ -602,7 +603,7 @@ pub(super) fn discover() -> DiscoverVM {
     DiscoverVM {
         source_name: Some("发现源".into()),
         cards: vec![DiscoverCardVM {
-            entity_id: Some(90),
+            entity_id: 90,
             assemble_half: Some(1),
             assemble_selected: Some(true),
             assemble_hovered: Some(true),

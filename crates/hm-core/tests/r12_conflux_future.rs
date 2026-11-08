@@ -2,7 +2,7 @@
 //! 复制进手的身份 = **同一次使用**（同一个块）里**同一地标实体**刚召唤到场的随从（Firestone `cards/conflux-future.ts` 的
 //! `guessCardId` 在当前场上取最新的一个；我们以块代替，G3-D1）。块里没召唤（满场）、不在任何块里（重连快照重放，G3-D2）
 //! 都不绑。发现池（规则半）归 L1b，这里不测。对手侧做成单张候选（`OppHandCardVM.possibleCards`）；我方侧只留账
-//! （`ConstructedSession::conflux_hand_guess`，身份本就可见）。两边的地标各记各的。
+//! （`SessionHistory::conflux_hand_guess`，身份本就可见）。两边的地标各记各的。
 
 use hm_core::cards_db::CardData;
 use hm_core::events::PowerEvent;
@@ -144,7 +144,7 @@ fn my_use(p: &mut PowerLogParser, t: &mut Tracker, minion: i64, summoned: &str, 
 
 fn find(hand: &[OppHandCardVM], entity_id: i64) -> &OppHandCardVM {
     hand.iter()
-        .find(|c| c.entity_id == Some(entity_id))
+        .find(|c| c.entity_id == entity_id)
         .unwrap_or_else(|| panic!("对手手牌里应有实体 {entity_id}：{hand:?}"))
 }
 
@@ -163,7 +163,8 @@ fn want(ids: &[&str]) -> Option<Vec<String>> {
 
 /// 地标 `location` 最近一次（某个块里）召唤的随从卡号。
 fn latest(t: &Tracker, location: i64) -> Option<&str> {
-    t.cs.conflux_latest_summon
+    t.cs.history
+        .conflux_latest_summon
         .get(&location)
         .map(|(_, card_id)| card_id.as_str())
 }
@@ -178,7 +179,10 @@ fn opp_use_without_summon(p: &mut PowerLogParser, t: &mut Tracker, copy: i64) {
 }
 
 fn guess(t: &Tracker, entity_id: i64) -> Option<&str> {
-    t.cs.conflux_hand_guess.get(&entity_id).map(String::as_str)
+    t.cs.history
+        .conflux_hand_guess
+        .get(&entity_id)
+        .map(String::as_str)
 }
 
 /// 对手的地标召唤龙 X、复制进手 → 候选只有 X；再召唤 Y 后新进手的 → Y，先前那张仍是 X；随从离场不改账。
@@ -232,7 +236,7 @@ fn other_creators_and_locations_without_a_summon_get_no_candidate() {
          +71 DRAGON_X\n:t=M\n:p=2\n:z=PLAY\n:CREATOR=70\n+72\n:p=2\n:z=HAND\n:CREATOR=70\n.",
     );
     assert_eq!(candidates(&t, 72), None, "创建者不是地标");
-    assert!(t.cs.conflux_latest_summon.is_empty());
+    assert!(t.cs.history.conflux_latest_summon.is_empty());
 
     log(
         &mut p,
@@ -318,10 +322,7 @@ fn leaving_the_hand_drops_the_binding() {
     // 对手打出 63：揭示身份并入场
     log(&mut p, &mut t, ">PLAY 63 0\n~63 DRAGON_Y\n:t=M\n:z=PLAY\n.");
     assert_eq!(guess(&t, 63), None, "打出后不再留账");
-    assert!(
-        t.opp_vm().hand.iter().all(|c| c.entity_id != Some(63)),
-        "已离手"
-    );
+    assert!(t.opp_vm().hand.iter().all(|c| c.entity_id != 63), "已离手");
     // 61 洗回牌库再抽回来：中间地标又召唤了 Z
     log(&mut p, &mut t, "@61 z=DECK");
     assert_eq!(guess(&t, 61), None);

@@ -24,7 +24,7 @@
 //! | [`deck_model`] | （Rust 新增，WP-1B）备牌区类型 / 牌库整体变形 / 开局拆分 |
 //! | [`once_per_game`] | （Rust 新增，U-8）每局一次 |
 //! | [`start_deck`] | （Rust 新增，Q24）起始牌库同组 |
-//! | [`meta`] | `hs/ruleMeta.ts` + `hs/ruleTables.ts` |
+//! | `meta`（规则表登记，只在测试 / `test-support` 下编译） | `hs/ruleMeta.ts` + `hs/ruleTables.ts` |
 //!
 //! # 查询函数的落点
 //!
@@ -46,6 +46,7 @@ pub mod deck_model;
 pub mod fabled;
 pub mod gen_pool;
 pub mod hand_pools;
+#[cfg(any(test, feature = "test-support"))]
 pub mod meta;
 pub mod once_per_game;
 pub mod oracles;
@@ -60,6 +61,7 @@ use data::{RuleDataIssue, RuleLoader};
 use deck_affect::{DeckAffectRule, DeckAffectTables};
 use deck_model::{DeckModelTables, SideboardKind};
 use gen_pool::{GenPoolFilter, GenPoolTables};
+#[cfg(any(test, feature = "test-support"))]
 use meta::{RuleMetaError, RuleTable};
 use once_per_game::{OncePerGameRule, OncePerGameTables};
 use oracles::{OracleKind, OracleTables};
@@ -70,29 +72,25 @@ use start_deck::StartDeckTables;
 
 use crate::card_id::strip_set_prefix;
 
-/// 一份规则文件登记出的表（第二个参数是该表应写的 `gameBuild`）。
-type RuleTableRows = fn(&RuleSet, &str) -> Vec<Result<RuleTable, RuleMetaError>>;
+/// 一份规则文件登记出的表。
+#[cfg(any(test, feature = "test-support"))]
+type RuleTableRows = fn(&RuleSet) -> Vec<Result<RuleTable, RuleMetaError>>;
 
 /// 每份规则文件与它登记的表；数组顺序就是 [`RuleSet::rule_tables`] 的登记顺序。
 ///
 /// 写成字面量的三个文件名必须与 `pools` / `deck_affect` / `assemble` 模块私有的 `FILE` 相同。
+#[cfg(any(test, feature = "test-support"))]
 const RULE_FILES: [(&str, RuleTableRows); 10] = [
-    ("poolRules.json", |s, build| s.pools.rule_tables(build)),
-    (gen_pool::FILE, |s, build| s.gen_pool.rule_tables(build)),
-    (oracles::FILE, |s, build| s.oracles.rule_tables(build)),
-    ("deckAffect.json", |s, build| {
-        s.deck_affect.rule_tables(build)
-    }),
-    (secrets::FILE, |s, build| s.secrets.rule_tables(build)),
-    (special_counters::FILE, |s, build| {
-        s.special_counters.rule_tables(build)
-    }),
-    (deck_model::FILE, |s, build| s.deck_model.rule_tables(build)),
-    ("assemble.json", |s, build| s.assemble.rule_tables(build)),
-    (once_per_game::FILE, |s, build| {
-        s.once_per_game.rule_tables(build)
-    }),
-    (start_deck::FILE, |s, build| s.start_deck.rule_tables(build)),
+    ("poolRules.json", |s| s.pools.rule_tables()),
+    (gen_pool::FILE, |s| s.gen_pool.rule_tables()),
+    (oracles::FILE, |s| s.oracles.rule_tables()),
+    ("deckAffect.json", |s| s.deck_affect.rule_tables()),
+    (secrets::FILE, |s| s.secrets.rule_tables()),
+    (special_counters::FILE, |s| s.special_counters.rule_tables()),
+    (deck_model::FILE, |s| s.deck_model.rule_tables()),
+    ("assemble.json", |s| s.assemble.rule_tables()),
+    (once_per_game::FILE, |s| s.once_per_game.rule_tables()),
+    (start_deck::FILE, |s| s.start_deck.rule_tables()),
 ];
 
 /// 全部外置规则表的装载结果。
@@ -111,8 +109,6 @@ pub struct RuleSet {
     once_per_game: OncePerGameTables,
     start_deck: StartDeckTables,
     game_build: String,
-    /// 各份文件头自己的 `gameBuild`（IR-A2-08：逐表登记取各自文件头）。
-    file_builds: indexmap::IndexMap<String, String>,
     issues: Vec<RuleDataIssue>,
 }
 
@@ -153,6 +149,8 @@ impl RuleSet {
         let assemble = assemble::AssembleTables::load(loader);
         let once_per_game = OncePerGameTables::load(loader);
         let start_deck = StartDeckTables::load(loader);
+        // 各表的 `verified` 格式已由各自的 `load` 经 `RuleLoader::verified_noted` 留痕（规则表登记本身只在测试 /
+        // test-support 下编译，不在这里构建）
         let mut set = Self {
             secrets,
             pools,
@@ -165,22 +163,8 @@ impl RuleSet {
             once_per_game,
             start_deck,
             game_build: loader.rule_game_build().to_owned(),
-            file_builds: loader.file_game_builds().clone(),
             issues: loader.issues().to_vec(),
         };
-        // 登记失败（`verified` 非法）的表在装表时就留痕（IR-A-07）：此前只有测试调
-        // `rule_tables_checked` 才看得到，宿主的 `rule_data_issues` 告警永远收不到
-        let bad: Vec<RuleDataIssue> = set
-            .rule_table_rows()
-            .into_iter()
-            .filter_map(|(file, row)| {
-                row.err().map(|e| RuleDataIssue {
-                    file: file.to_owned(),
-                    reason: e.reason(),
-                })
-            })
-            .collect();
-        set.issues.extend(bad);
         // 拼装半段引用的生成池分支要真的存在（复审 H-135：`DINO_434` 的过滤器只在 genPool.json 写一份）
         let dangling = set.assemble.unresolved_gen_pool_branches(&set.gen_pool);
         if !dangling.is_empty() {
@@ -202,17 +186,11 @@ impl RuleSet {
 
     /// 第一份带非空 `gameBuild` 的文件的值（TS `ruleGameBuild` 同语义）；未载入时空串。
     ///
-    /// 逐表登记**不**用它（IR-A2-08）：[`RuleSet::rule_tables`] 的 `gameBuild` 取各表所在文件头
-    /// （[`RuleSet::file_game_build`]），各份表核对到哪个 build 各写各的。
+    /// 逐表登记**不**用它：规则表登记的 `gameBuild` 由各表随自己的登记头记下所在文件头的值，
+    /// 各份表核对到哪个 build 各写各的。
     #[must_use]
     pub fn rule_game_build(&self) -> &str {
         &self.game_build
-    }
-
-    /// 某份规则文件头的 `gameBuild`（读不到 / 空值返回 `None`）。
-    #[must_use]
-    pub fn file_game_build(&self, file: &str) -> Option<&str> {
-        self.file_builds.get(file).map(String::as_str)
     }
 
     /* ─────────────────────────── 子表访问 ─────────────────────────── */
@@ -319,7 +297,9 @@ impl RuleSet {
         self.secrets.secret_source_eliminations(pool_ids, allowed)
     }
 
-    /// TS `poolRules.hasDeclaredPoolRule`：该 id 是否已有声明式池规则（生成池 / 抽牌池）。
+    /// TS `poolRules.hasDeclaredPoolRule`：该 id 是否已有声明式池规则（生成池 / 抽牌池）。生产按各表自己的
+    /// 查询函数分派，这个并查只给金标对拍用。
+    #[cfg(any(test, feature = "test-support"))]
     #[must_use]
     pub fn has_declared_pool_rule(&self, card_id: &str) -> bool {
         let base = strip_set_prefix(card_id);
@@ -389,20 +369,21 @@ impl RuleSet {
         self.deck_affect.deck_affect_of(card_id)
     }
 
-    /* ─────────────────────────── 规则表登记 ─────────────────────────── */
+    /* ───────────── 规则表登记（只给金标对拍与规则表校验用，测试 / test-support 下编译） ───────────── */
 
     /// TS `ruleTables.ALL_RULE_TABLES`：全部登记在案的规则表，顺序与 TS 一致
     ///（poolRules → genPool → oracles → deckAffect → secrets → specialCounters），
     /// Rust 新增的 deckModel、assemble 排在最后。
     ///
-    /// `verified` 格式非法的表会被跳过（原因已在 [`RuleSet::rule_data_issues`] 里）。
+    /// `verified` 格式非法的表会被跳过（装表时已按文件留痕在 [`RuleSet::rule_data_issues`] 里）。
+    #[cfg(any(test, feature = "test-support"))]
     #[must_use]
     pub fn rule_tables(&self) -> Vec<RuleTable> {
         self.rule_tables_checked().0
     }
 
-    /// 同上，另返回登记失败的表（TS 侧这类错误会在模块加载时抛出；Rust 侧装表时已记进
-    /// [`RuleSet::rule_data_issues`]）。
+    /// 同上，另返回登记失败的表（TS 侧这类错误会在模块加载时抛出）。
+    #[cfg(any(test, feature = "test-support"))]
     #[must_use]
     pub fn rule_tables_checked(&self) -> (Vec<RuleTable>, Vec<RuleMetaError>) {
         let mut ok = Vec::new();
@@ -416,12 +397,8 @@ impl RuleSet {
         (ok, bad)
     }
 
-    /// 某份文件登记的表该写的 `gameBuild`：文件头的值，没写时退到全局值。
-    fn table_game_build(&self, file: &str) -> &str {
-        self.file_game_build(file).unwrap_or(&self.game_build)
-    }
-
     /// 登记成功的表，带所在文件名（规则表校验按文件核对 `gameBuild` 用）。
+    #[cfg(any(test, feature = "test-support"))]
     #[must_use]
     pub fn rule_tables_by_file(&self) -> Vec<(&'static str, RuleTable)> {
         self.rule_table_rows()
@@ -430,17 +407,14 @@ impl RuleSet {
             .collect()
     }
 
-    /// 逐份文件登记的表，带文件名（装表留痕要知道是哪份文件）。
+    /// 逐份文件登记的表，带文件名（规则表校验按文件核对）。
     ///
-    /// 每张表的 `gameBuild` 取**它自己文件头**的值（IR-A2-08）；文件头没写时才退到全局值。
+    /// 每张表的 `gameBuild` 取**它自己文件头**的值，随各表的登记头一起读出。
+    #[cfg(any(test, feature = "test-support"))]
     fn rule_table_rows(&self) -> Vec<(&'static str, Result<RuleTable, RuleMetaError>)> {
         RULE_FILES
             .into_iter()
-            .flat_map(|(file, tables)| {
-                tables(self, self.table_game_build(file))
-                    .into_iter()
-                    .map(move |row| (file, row))
-            })
+            .flat_map(|(file, tables)| tables(self).into_iter().map(move |row| (file, row)))
             .collect()
     }
 }
@@ -636,17 +610,20 @@ mod tests {
                 t.name
             );
         }
-        assert_eq!(rules.file_game_build("deckModel.json"), Some("256589"));
-        assert_eq!(rules.file_game_build("poolRules.json"), Some("256589"));
-        assert_eq!(
-            rules.file_game_build("specialCounters.json"),
-            Some("256589")
-        );
+        for file in ["deckModel.json", "poolRules.json", "specialCounters.json"] {
+            assert!(
+                rules
+                    .rule_tables_by_file()
+                    .iter()
+                    .any(|(f, t)| *f == file && t.game_build.as_deref() == Some("256589")),
+                "{file}"
+            );
+        }
     }
 
     /* ─────── IR-A-07：装表前的非法项一律留痕（`repo_rules_load_clean` 才能红） ─────── */
 
-    /// 只给一份规则文件装表，返回该文件名下的留痕（其余六份按 ENOENT 降级，不看）。
+    /// 只给一份规则文件装表，返回该文件名下的留痕（其余文件按读不到降级，不看）。
     fn load_one(file: &str, doc: &serde_json::Value) -> (RuleSet, Vec<String>) {
         let mut texts = indexmap::IndexMap::new();
         texts.insert(file.to_owned(), doc.to_string());
@@ -752,7 +729,8 @@ mod tests {
             .is_empty());
     }
 
-    /// U-5 D5-11：缺 `verified` 不再套旧日期，登记失败留痕；文件没装上时这些表不登记，只留读不到那一条。
+    /// 缺 `verified` 不再套旧日期——装表时按文件 / 段留痕，登记（测试侧）同样失败；文件没装上时
+    /// 这些表不登记，只留读不到那一条。
     #[test]
     fn missing_verified_is_recorded_not_defaulted() {
         let gen_pool = serde_json::json!({
@@ -764,43 +742,65 @@ mod tests {
             (
                 "secrets.json",
                 serde_json::json!({ "schema": super::secrets::SCHEMA, "src": "test" }),
+                "verified 缺失",
                 "SECRET_TRIGGERS",
             ),
             (
                 "oracles.json",
                 serde_json::json!({ "schema": super::oracles::SCHEMA, "src": "test" }),
+                "verified 缺失",
                 "ORACLE_RULES",
             ),
             (
                 "deckModel.json",
                 serde_json::json!({ "schema": super::deck_model::SCHEMA, "src": "test" }),
+                "verified 缺失",
                 "DECK_MODEL_SIDEBOARD_OWNERS",
             ),
             (
                 "specialCounters.json",
                 serde_json::json!({ "schema": super::special_counters::SCHEMA }),
+                "verified 缺失",
                 "DRAGON_COUNTER_CARDS",
             ),
-            ("genPool.json", gen_pool.clone(), "GENERATED_GENPOOL"),
-            ("genPool.json", gen_pool, "MANUAL_GENPOOL"),
+            (
+                "genPool.json",
+                gen_pool.clone(),
+                "generated.verified 须为 YYYY-MM-DD，实为 \"\"",
+                "GENERATED_GENPOOL",
+            ),
+            (
+                "genPool.json",
+                gen_pool,
+                "manual.verified 缺失",
+                "MANUAL_GENPOOL",
+            ),
         ];
-        for (file, doc, table) in &cases {
-            let (_rules, issues) = load_one(file, doc);
+        for (file, doc, needle, table) in &cases {
+            let (rules, issues) = load_one(file, doc);
+            assert!(has(&issues, needle), "{file}：{issues:?}");
+            let (_, bad) = rules.rule_tables_checked();
             assert!(
-                has(&issues, &format!("ruleTable {table}: verified")),
-                "{file}：{issues:?}"
+                bad.iter().any(
+                    |e| e.to_string() == format!("ruleTable {table}: verified 须为 YYYY-MM-DD")
+                ),
+                "{file}：{bad:?}"
             );
         }
         let missing = RuleSet::load(&PathBuf::from("/nonexistent-hm-rules"));
-        for (file, _, _) in &cases {
+        for (file, _, _, _) in &cases {
             let reasons: Vec<&str> = missing
                 .rule_data_issues()
                 .iter()
                 .filter(|i| i.file == *file)
                 .map(|i| i.reason.as_str())
                 .collect();
-            assert_eq!(reasons, ["ENOENT"], "{file}");
+            assert_eq!(reasons, ["not found"], "{file}");
         }
+        assert!(
+            missing.rule_tables_checked().1.is_empty(),
+            "文件没装上时不登记，也就没有登记失败"
+        );
     }
 
     #[test]
@@ -940,11 +940,11 @@ mod tests {
         assert!(rules.deck_affect_of("B").is_some());
     }
 
-    /// `verified` 非法的表：文档一直说「原因已记入 `rule_data_issues`」，此前装表从不调
-    /// `rule_tables_checked`，只有测试里看得到。
+    /// `verified` 非法：装表时按文件留痕（宿主的 `rule_data_issues` 告警看得到），表照常装、查询不受影响；
+    /// 登记（测试侧）该文件的表都失败。
     #[test]
     fn ir_a_07_bad_verified_date_is_recorded_at_load() {
-        let (_rules, issues) = load_one(
+        let (rules, issues) = load_one(
             "oracles.json",
             &serde_json::json!({
                 "schema": super::oracles::SCHEMA,
@@ -952,7 +952,17 @@ mod tests {
                 "rules": { "A": "tess" },
             }),
         );
-        assert!(has(&issues, "ORACLE_RULES"), "{issues:?}");
+        assert_eq!(
+            issues,
+            ["oracles.json: verified 须为 YYYY-MM-DD，实为 \"2026-9-9\""]
+        );
+        assert!(rules.oracles().rules().contains_key("A"));
+        let (ok, bad) = rules.rule_tables_checked();
+        assert!(ok.iter().all(|t| !t.name.starts_with("ORACLE_")), "{ok:?}");
+        assert!(
+            bad.iter().any(|e| e.to_string().contains("ORACLE_RULES")),
+            "{bad:?}"
+        );
     }
 
     /* ─────── IR2-I2-07：段级形态错与非对象 / 非字符串条目同样留痕 ─────── */

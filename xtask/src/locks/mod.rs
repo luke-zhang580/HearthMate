@@ -7,7 +7,7 @@
 //!   CSS（`src/renderer/styles/*.css`）、`locales/*.json` 与 `icons.svg`。
 //! - 要用皮肤令牌派生（`hm_contract::skin`）算对比度的几条不在这里：它们在 `crates/hm-contract/tests/css_locks.rs`
 //!   （xtask 不为它们新增依赖）。依赖浏览器层叠求值的断言也不在这里，归台账的 D2 类（只能在浏览器里验证）。
-//! - TS 用例名 → 本模块用例名的对照表：`docs/archive/rust-ts-test-ledger.md`「CSS / 文案锁（r15-css-locks）」。
+//! - 各子模块的用例记录当前检查对象与断言；真实页面状态由 hm-browser 场景验证。
 
 use std::path::{Path, PathBuf};
 

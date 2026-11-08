@@ -2,8 +2,9 @@
 //! 「W 类」（只在真 DOM 里成立、原生测试写不出行为断言的接线）。
 //!
 //! 起页：宿主替身同 [`super::MOCK_JS`]（状态流同真宿主走 `core.Channel`），`state` = hm-ui 回放夹具
-//! `crates/hm-ui/fixtures/overlay-replay.ndjson` 的第 0 帧（已按宿主装饰的整帧：留牌期 4 格、我方 / 对手面板与对手手牌
-//! 标记层都开）+ 当前中文词典；页面里的 `__hmPush(edit)` 改帧后经 `state` 事件下发（seq 递增），用来模拟宿主推新帧。
+//! `crates/hm-ui/fixtures/overlay-replay.ndjson` 中满足留牌场景的真实整帧，加显式 synthetic 评分模型与当前中文词典。
+//! 模型仅补留牌四格评分以验证旧布局；原始 miss 帧由 ovl-mulligan-actual 单独验证。实体数组与 game 不改。
+//! 页面里的 `__hmPush(edit)` 改帧后经 `state` 事件下发（seq 递增），用来模拟宿主推新帧。
 //! 鼠标走 CDP `Input.dispatchMouseEvent`（Chromium 据此派发 pointer 事件，与真拖动同一条路）。
 //!
 //! W-ovl2（A10-W-07 起）另用：夹具第 0..=n 帧按顶层键累积的整帧（[`replay_frame`]，经 `__hmPush` 整帧下发）、页内探针
@@ -65,15 +66,11 @@ const PUSH_JS: &str = r"(() => {
   };
 })();";
 
-/// 回放夹具第 0 帧（整帧）+ 中文词典 → 场景；`fail` 是替身命令的固定回包（如 `set_setting` 只回 ok、不推帧 = 宿主不回显）。
+/// 真实留牌整帧 + 显式 synthetic 四格评分模型 + 中文词典；不改变原始 replay_frame。
+/// `fail` 是替身命令的固定回包（如 `set_setting` 只回 ok、不推帧 = 宿主不回显）。
 fn scenario(repo: &Path, fail: J) -> R<J> {
-    let path = repo.join(REPLAY);
-    let text = std::fs::read_to_string(&path).ctx(&format!("读 {}", path.display()))?;
-    let first = text
-        .lines()
-        .find(|l| !l.trim().is_empty())
-        .ok_or_else(|| format!("{REPLAY} 没有帧"))?;
-    let mut state = J::parse(first).ctx(&format!("解析 {REPLAY} 第 0 帧"))?;
+    let mut state = replay_frame(repo, ReplayFrame::Mulligan)?;
+    model_mulligan_scores_ready(&mut state)?;
     state.set("i18n", scenarios::load_json(repo, "locales/zh-CN.json")?);
     Ok(jobj! {
         "label" => "overlay",
@@ -81,6 +78,7 @@ fn scenario(repo: &Path, fail: J) -> R<J> {
         "matches" => J::Arr(vec![]),
         "archived" => J::Arr(vec![]),
         "fail" => fail,
+        "h160Model" => "synthetic-mulligan-scores-ready",
     })
 }
 
@@ -123,25 +121,101 @@ fn near(a: f64, b: f64) -> bool {
 
 /* ───────── W-ovl2（A10-W-07 起）的夹具帧、页内探针与稳定助手 ───────── */
 
-/// 夹具里第一帧有战棋随从池（`bgPool` + `bgPanel.pool`）的帧号。
-const POOL_FRAME: usize = 53;
-/// 夹具里第一帧两侧墓地都有牌的帧号（对手回合，卡组 / 对手面板都开、`oppPanel.sections.grave` 开）。
-const GRAVE_FRAME: usize = 27;
-/// 夹具里对手手牌标记层有 9 枚胶囊的帧（第 50 帧，对局中、标记层开；W-10 用来构成「旧字宽下的压盖」）。
-const OHM_FRAME: usize = 50;
+/// Browser test preconditions, independent of capture length and sampling order.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(super) enum ReplayFrame {
+    Mulligan,
+    Constructed,
+    Waiting,
+    Pool,
+    Grave,
+}
+
+impl std::fmt::Display for ReplayFrame {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.write_str(match self {
+            Self::Mulligan => "mulligan-four-cards",
+            Self::Constructed => "opponent-turn-eleven-nine-hand",
+            Self::Waiting => "arena-win-settling",
+            Self::Pool => "battlegrounds-nonempty-pool",
+            Self::Grave => "both-graves-eight-hand-four-played",
+        })
+    }
+}
+
+impl ReplayFrame {
+    fn matches(self, s: &J) -> bool {
+        let yes = |path: &[&str]| s.at(path) == &J::Bool(true);
+        let arena = s.at(&["game", "gameType"]).as_str() == Some("GT_UNDERGROUND_ARENA");
+        let in_game = yes(&["game", "inGame"]);
+        let opponent_turn = s.at(&["game", "myTurn"]) == &J::Bool(false);
+        let panels = yes(&["overlay", "panels", "deck"]) && yes(&["overlay", "panels", "opp"]);
+        match self {
+            Self::Mulligan => {
+                arena
+                    && in_game
+                    && yes(&["game", "duringMulligan"])
+                    && yes(&["overlay", "panels", "mulliganStage"])
+                    && s.at(&["overlay", "mulligan", "cards"]).len() == 4
+                    && s.at(&["opp", "hand"]).len() == 3
+            }
+            Self::Constructed => {
+                arena
+                    && in_game
+                    && opponent_turn
+                    && panels
+                    && s.at(&["game", "turn"]).num() == 11.0
+                    && s.at(&["opp", "hand"]).len() == 9
+                    && yes(&["overlay", "panels", "oppHandMarkers"])
+                    && s.at(&["overlay", "handMarkers", "chips"]).len() == 9
+            }
+            Self::Waiting => {
+                arena
+                    && s.at(&["game", "inGame"]) == &J::Bool(false)
+                    && s.at(&["game", "result"]).as_str() == Some("WON")
+                    && s.at(&["hs", "scene"]).as_str() == Some("GAMEPLAY")
+            }
+            Self::Pool => {
+                in_game
+                    && s.at(&["game", "gameType"]).as_str() == Some("GT_BATTLEGROUNDS")
+                    && yes(&["overlay", "panels", "bg"])
+                    && matches!(s.at(&["bgPanel", "pool"]), J::Obj(_))
+                    && (1..=3).all(|tier| {
+                        s.at(&["bgPool", "tiers"]).items().iter().any(|t| {
+                            t.get("tier").num() == f64::from(tier)
+                                && !t.get("minions").items().is_empty()
+                        })
+                    })
+            }
+            Self::Grave => {
+                arena
+                    && in_game
+                    && opponent_turn
+                    && panels
+                    && !s.at(&["grave", "mine"]).items().is_empty()
+                    && !s.at(&["grave", "opp"]).items().is_empty()
+                    && yes(&["oppPanel", "sections", "grave"])
+                    && s.at(&["opp", "hand"]).len() == 8
+                    && s.at(&["opp", "played"]).len() == 4
+            }
+        }
+    }
+}
+
+const POOL_FRAME: ReplayFrame = ReplayFrame::Pool;
+const GRAVE_FRAME: ReplayFrame = ReplayFrame::Grave;
+const OHM_FRAME: ReplayFrame = ReplayFrame::Constructed;
 /// 副标题删减场景（W-09 / W-14 ~ 16）推的面板宽：都在 CSS 夹宽范围内（原先推 640 被夹到 420）。
 const NARROW: i32 = 280;
 const WIDE: i32 = 420;
 /// 离可见区至少这么远的行算「没滚到」（懒加载器预读 120px，再留余量）。
 const FAR_PX: f64 = 200.0;
 
-/// 回放夹具第 0..=n 帧按顶层键累积成的整帧（夹具第 0 帧是整帧，其后各帧只带变了的顶层键）。
-pub(super) fn replay_frame(repo: &Path, n: usize) -> R<J> {
-    let path = repo.join(REPLAY);
-    let text = std::fs::read_to_string(&path).ctx(&format!("读 {}", path.display()))?;
+/// Select the first accumulated real capture satisfying the original test preconditions.
+/// Missing scenarios fail explicitly; no index or arbitrary-frame fallback.
+fn select_replay(text: &str, selection: ReplayFrame) -> R<J> {
     let mut acc = J::obj();
-    let mut seen = 0;
-    for line in text.lines().filter(|l| !l.trim().is_empty()).take(n + 1) {
+    for (seen, line) in text.lines().filter(|l| !l.trim().is_empty()).enumerate() {
         let frame = J::parse(line).ctx(&format!("解析 {REPLAY} 第 {seen} 帧"))?;
         let J::Obj(kv) = frame else {
             return Err(format!("{REPLAY} 第 {seen} 帧不是对象"));
@@ -149,16 +223,95 @@ pub(super) fn replay_frame(repo: &Path, n: usize) -> R<J> {
         for (k, v) in kv {
             acc.set(&k, v);
         }
-        seen += 1;
+        if selection.matches(&acc) {
+            return Ok(acc);
+        }
     }
-    if seen <= n {
-        return Err(format!("{REPLAY} 只有 {seen} 帧，没有第 {n} 帧"));
-    }
-    Ok(acc)
+    Err(format!("{REPLAY} 没有满足 {selection} 原场景前提的帧"))
 }
 
-/// init 脚本：`window.__HM_FRAMES__[n]` = 累积到第 n 帧的整帧（[`push_frame`] 下发）。
-pub(super) fn frames_init(repo: &Path, ns: &[usize]) -> R<String> {
+/// Explicit synthetic scores for the historical four-cell layout workload.
+/// These constants are test data, not current cloud/log facts. Raw replay selection is unchanged.
+pub(super) fn model_mulligan_scores_ready(state: &mut J) -> R<()> {
+    let cards = state.at(&["overlay", "mulligan", "cards"]).items();
+    if cards.len() != 4 {
+        return Err("mulligan layout model requires four real slots".to_owned());
+    }
+    let stats = [
+        (
+            73.5,
+            57.1,
+            "keep",
+            "overlay.mullAdvKeep",
+            "73.5%",
+            "57.1%",
+            "1.1k",
+        ),
+        (
+            32.7,
+            50.8,
+            "swap",
+            "overlay.mullAdvSwap",
+            "32.7%",
+            "50.8%",
+            "5.5k",
+        ),
+        (
+            28.5,
+            45.1,
+            "swap",
+            "overlay.mullAdvSwap",
+            "28.5%",
+            "45.1%",
+            "1k",
+        ),
+        (
+            72.9,
+            57.4,
+            "keep",
+            "overlay.mullAdvKeep",
+            "72.9%",
+            "57.4%",
+            "974",
+        ),
+    ];
+    let cards = cards.iter().zip(stats).map(|(card, (keep, wr, tone, advice, kt, wt, sample))| {
+        card.spread(jobj! {
+            "keepPct" => keep, "keepWr" => wr, "tone" => tone,
+            "advice" => jobj! { "key" => advice },
+            "keepText" => jobj! { "raw" => kt }, "wrText" => jobj! { "raw" => wt },
+            "sample" => jobj! { "key" => "meta.sampleN", "vars" => jobj! { "n" => jobj! { "raw" => sample } } },
+        })
+    }).collect();
+    state.get_mut("overlay").set(
+        "mulligan",
+        jobj! { "withHead" => true, "cards" => J::Arr(cards) },
+    );
+    Ok(())
+}
+
+/// Explicit browser-model geometry, not a window observation from the source game log.
+fn model_window(state: &mut J) {
+    state.get_mut("hs").set(
+        "hsWindow",
+        jobj! {
+            "client" => jobj! {"x" => 0, "y" => 0, "width" => 1920, "height" => 1080},
+            "monitorWork" => jobj! {"x" => 0, "y" => 0, "width" => 1920, "height" => 1040},
+            "foreground" => true, "minimized" => false, "mode" => "borderless", "dpi" => 96,
+        },
+    );
+}
+
+pub(super) fn replay_frame(repo: &Path, selection: ReplayFrame) -> R<J> {
+    let path = repo.join(REPLAY);
+    let text = std::fs::read_to_string(&path).ctx(&format!("读 {}", path.display()))?;
+    let mut state = select_replay(&text, selection)?;
+    model_window(&mut state);
+    Ok(state)
+}
+
+/// init 脚本：`window.__HM_FRAMES__[selector]` = 满足场景前提的整帧（[`push_frame`] 下发）。
+pub(super) fn frames_init(repo: &Path, ns: &[ReplayFrame]) -> R<String> {
     let mut frames = J::obj();
     for &n in ns {
         frames.set(&n.to_string(), replay_frame(repo, n)?);
@@ -166,8 +319,8 @@ pub(super) fn frames_init(repo: &Path, ns: &[usize]) -> R<String> {
     Ok(format!("window.__HM_FRAMES__ = {};", frames.to_compact()))
 }
 
-/// 把累积到第 n 帧的整帧当宿主新帧下发（词典沿用当前帧的）。
-pub(super) async fn push_frame(tab: &Tab, n: usize) -> R<J> {
+/// 把语义选择出的整帧当宿主新帧下发（词典沿用当前帧的）。
+pub(super) async fn push_frame(tab: &Tab, n: ReplayFrame) -> R<J> {
     tab.eval(&format!(
         "window.__hmPush((s) => ({{ ...window.__HM_FRAMES__['{n}'], i18n: s.i18n }}))"
     ))
@@ -810,7 +963,7 @@ pub(super) fn crash_logs(tab: &Tab) -> Vec<String> {
 }
 
 impl Smoke {
-    /// A10-W-07（替 bg/pool.rs `pool_row_tiles_go_through_lazy_loader`，审计 C-41）：下发回放夹具累积到第 53 帧的整帧
+    /// A10-W-07（替 bg/pool.rs `pool_row_tiles_go_through_lazy_loader`，审计 C-41）：下发满足战棋非空池前提的真实回放整帧
     ///（战棋、有随从池），点开随从池与前 3 档 → 可见区（视口 ∩ 各层裁切祖先）内的行写了 `background-image`、摘了
     /// `data-tile-src`，离可见区 ≥200px 的行背景空着、挂着 `data-tile-src`；把一行没滚到的行滚进来 → 补上背景；
     /// 收起这 3 档（行卸下）→ 观察器里不留脱离文档的行，页面无 panic / 未捕获异常。
@@ -827,7 +980,7 @@ impl Smoke {
                     5_000,
                 )
                 .await
-                .map_err(|e| format!("{e}（第 {POOL_FRAME} 帧没挂出随从池）"))?;
+                .map_err(|e| format!("{e}（{POOL_FRAME} 场景没挂出随从池）"))?;
                 tab.eval(
                     "(() => { if (!document.querySelector('#bg-pool-host .bg-pool-tier')) \
                      document.querySelector('#bg-pool-host .bg-pool-head').click(); return true; })()",
@@ -894,7 +1047,7 @@ impl Smoke {
         ))
     }
 
-    /// A10-W-08（替 hud/grave.rs `grave_reset_is_installed_by_the_resident_deck_panel`，#103）：下发累积到第 27 帧的整帧
+    /// A10-W-08（替 hud/grave.rs `grave_reset_is_installed_by_the_resident_deck_panel`，#103）：下发满足双墓地前提的真实回放整帧
     ///（两侧墓地都有牌）→ 两侧墓地展开；点两侧墓地头折叠；墓地门关（`oppPanel.sections.grave = false`，区块卸下）再开、
     /// 不换局 → 仍折叠（折叠态跨卸载保留）；门关 → 改 `overlay.matchKey`（换局）→ 门开 → 两侧都回到展开。
     pub(super) async fn w08(&self) -> R<Outcome> {
@@ -911,7 +1064,7 @@ impl Smoke {
                     5_000,
                 )
                 .await
-                .map_err(|e| format!("{e}（第 {GRAVE_FRAME} 帧两侧墓地没都挂出：{:?}）", tab.logs()))?;
+                .map_err(|e| format!("{e}（{GRAVE_FRAME} 场景两侧墓地没都挂出：{:?}）", tab.logs()))?;
                 raf_settle(tab, 200).await?;
                 steps.set("open", tab.eval("window.__hmGrave()").await?);
                 tab.eval(
@@ -1117,7 +1270,7 @@ impl Smoke {
 
     /// A10-W-10（替 overlay/mod.rs `page_settles_layout_after_fonts_are_ready` 与 layout.rs
     /// `text_measuring_effects_track_the_settled_epoch`，r15 ②）：init 脚本扣住 `document.fonts.ready`；起页、下发夹具累积到
-    /// 第 50 帧的整帧（[`OHM_FRAME`]：对局中、对手手牌标记层 9 枚胶囊）、给对手副标题
+    /// 对手11回合且9张手牌的整帧（[`OHM_FRAME`]：对局中、对手手牌标记层 9 枚胶囊）、给对手副标题
     /// 4 枚 chip 并把对手面板拉到 640 → 量一次（base）；插样式表把副标题 chip / 对手手牌标记胶囊字号改大（模拟真字体
     /// 到达，不经宿主帧 / 视口变化）→ 放行前仍是旧删减：对手 / 卡组副标题溢出（stale）；放行 `fonts.ready` → 两帧内
     /// 两处副标题按新字宽重删到不溢出、可见 chip 变少；对手手牌标记 9 枚胶囊 stale 时须互相压盖（>10%，不构成即判失败、
@@ -1355,7 +1508,7 @@ fn judge_fonts(res: &J) -> Vec<String> {
             ));
         }
     }
-    // 对手手牌标记：夹具第 50 帧 9 枚胶囊，放行前改大字号须构成压盖（不构成即场景失败，不再跳过），放行后须重排到压盖减小
+    // 对手手牌标记：所选场景9枚胶囊，放行前改大字号须构成压盖（不构成即场景失败，不再跳过），放行后须重排到压盖减小
     let (n_ohm, stale_ohm, after_ohm) = (
         res.at(&["stale", "ohm", "n"]).num(),
         res.at(&["stale", "ohm", "overlap"]).num(),
@@ -1363,7 +1516,7 @@ fn judge_fonts(res: &J) -> Vec<String> {
     );
     if n_ohm < 9.0 {
         bad.push(format!(
-            "对手手牌标记只有 {n_ohm} 枚胶囊（应为夹具第 {OHM_FRAME} 帧的 9 枚）"
+            "对手手牌标记只有 {n_ohm} 枚胶囊（应为 {OHM_FRAME} 场景的9枚）"
         ));
     } else if stale_ohm <= 0.1 {
         bad.push(format!(
@@ -1382,4 +1535,117 @@ fn judge_fonts(res: &J) -> Vec<String> {
         ));
     }
     bad
+}
+
+#[cfg(test)]
+mod replay_selection_tests {
+    use super::*;
+
+    #[test]
+    fn selectors_follow_semantics_after_extra_frames_and_fail_when_absent() {
+        let repo = Path::new(env!("CARGO_MANIFEST_DIR")).join("../..");
+        let text = std::fs::read_to_string(repo.join(REPLAY)).expect("replay fixture");
+        for selection in [
+            ReplayFrame::Mulligan,
+            ReplayFrame::Constructed,
+            ReplayFrame::Waiting,
+            ReplayFrame::Pool,
+            ReplayFrame::Grave,
+        ] {
+            let expected =
+                select_replay(&text, selection).expect("original scenario remains present");
+            if selection == ReplayFrame::Mulligan {
+                assert_eq!(expected.at(&["opp", "hand"]).len(), 3);
+                let mut wrong_hand = expected.clone();
+                wrong_hand.get_mut("opp").set("hand", J::Arr(vec![]));
+                assert!(!selection.matches(&wrong_hand));
+            }
+            let padded = format!("{{\"seq\":-2}}\n{{\"seq\":-1}}\n{text}");
+            assert_eq!(
+                select_replay(&padded, selection).expect("semantic selection"),
+                expected
+            );
+            assert!(
+                select_replay("{}\n", selection).is_err(),
+                "{selection} must not fall back"
+            );
+        }
+    }
+
+    #[test]
+    fn pool_requires_actual_rows_and_browser_geometry_does_not_change_entity_facts() {
+        let repo = Path::new(env!("CARGO_MANIFEST_DIR")).join("../..");
+        let text = std::fs::read_to_string(repo.join(REPLAY)).expect("replay fixture");
+        let mut pool = select_replay(&text, ReplayFrame::Pool).expect("pool scenario");
+        pool.get_mut("bgPool").set("tiers", J::Arr(vec![]));
+        assert!(!ReplayFrame::Pool.matches(&pool));
+        let mut actual = select_replay(&text, ReplayFrame::Constructed).expect("hand scenario");
+        let hand = actual.at(&["opp", "hand"]).clone();
+        let game = actual.get("game").clone();
+        model_window(&mut actual);
+        assert_eq!(actual.at(&["opp", "hand"]), &hand);
+        assert_eq!(actual.get("game"), &game);
+        assert_eq!(
+            actual.at(&["hs", "hsWindow", "client", "width"]).num(),
+            1920.0
+        );
+    }
+
+    #[test]
+    fn layout_score_model_preserves_real_identity_arrays_and_raw_missing_stats() {
+        let repo = Path::new(env!("CARGO_MANIFEST_DIR")).join("../..");
+        let raw = replay_frame(&repo, ReplayFrame::Mulligan).expect("actual mulligan");
+        assert!(!raw.at(&["overlay", "mulligan", "miss"]).is_nullish());
+        assert!(raw
+            .at(&["overlay", "mulligan", "cards"])
+            .items()
+            .iter()
+            .all(|c| c.get("keepPct").is_nullish() && c.get("keepWr").is_nullish()));
+        let mut model = raw.clone();
+        model_mulligan_scores_ready(&mut model).expect("four-cell model");
+        for key in ["game", "opp", "board", "discover"] {
+            assert_eq!(model.get(key), raw.get(key));
+        }
+        for (a, b) in raw
+            .at(&["overlay", "mulligan", "cards"])
+            .items()
+            .iter()
+            .zip(model.at(&["overlay", "mulligan", "cards"]).items())
+        {
+            for key in ["cardId", "name", "pos"] {
+                assert_eq!(a.get(key), b.get(key));
+            }
+            assert!(!b.get("keepPct").is_nullish() && !b.get("keepWr").is_nullish());
+        }
+        assert!(model.at(&["overlay", "mulligan", "miss"]).is_nullish());
+        let mut restored = model.clone();
+        restored
+            .get_mut("overlay")
+            .set("mulligan", raw.at(&["overlay", "mulligan"]).clone());
+        assert_eq!(restored, raw, "only modeled stage score facts may change");
+        assert_eq!(
+            replay_frame(&repo, ReplayFrame::Mulligan).unwrap(),
+            raw,
+            "raw replay must not be mutated"
+        );
+    }
+
+    #[test]
+    fn actual_mulligan_scenario_retains_missing_stats_without_layout_model() {
+        let repo = Path::new(env!("CARGO_MANIFEST_DIR")).join("../..");
+        let actual = scenarios::scenario("ovl-mulligan-actual", &repo, "zh-CN", &J::obj()).unwrap();
+        let model = scenarios::scenario("ovl-mulligan", &repo, "zh-CN", &J::obj()).unwrap();
+        assert!(actual.get("h160Model").is_nullish());
+        assert!(!actual
+            .at(&["state", "overlay", "mulligan", "miss"])
+            .is_nullish());
+        assert_eq!(
+            model.get("h160Model").as_str(),
+            Some("synthetic-mulligan-scores-ready")
+        );
+        assert!(model
+            .at(&["state", "overlay", "mulligan", "miss"])
+            .is_nullish());
+        assert_eq!(actual.at(&["state", "opp"]), model.at(&["state", "opp"]));
+    }
 }

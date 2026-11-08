@@ -155,7 +155,7 @@ fn nested_case(actor: i64, moves: bool, side: i64, cost: i64, mode: i64) {
         ev.extend(run!(p, t, 1; "."));
     }
     ev.extend(run!(p, t, 1; "."));
-    eq!(if side == 1 { t.cs.my_spell_mana } else { t.cs.opp_spell_mana } => if mode >= 3 { 0 } else { cost }, "{side}/{cost}/{mode}");
+    eq!(if side == 1 { t.cs.history.spell_mana.mine } else { t.cs.history.spell_mana.opp } => if mode >= 3 { 0 } else { cost }, "{side}/{cost}/{mode}");
     eq!(ev.iter().filter_map(|e| match e { E::Zone { entity_id: 40, to, secret_triggered_in_play: flag, .. } if to == "PLAY" => Some(*flag), _ => None }).collect::<Vec<_>>() => vec![true]);
 }
 
@@ -220,7 +220,7 @@ fn moves() {
 .
 .",
     );
-    eq!(t.cs.my_played.get("A") => Some(&1));
+    eq!(t.cs.played.mine.get("A") => Some(&1));
     log(
         &mut p,
         &mut t,
@@ -232,11 +232,11 @@ fn moves() {
 @20 z=GRAVEYARD
 @20 z=PLAY",
     );
-    eq!(t.cs.my_played.get("A") => Some(&2));
-    eq!(t.cs.my_shuffled => 1);
-    eq!(t.cs.my_cards_drawn => 2);
-    eq!(t.cs.my_minions_died => 1);
-    eq!(t.cs.my_grave.values().any(|g| g.card_id == "A" && g.count == 1) => true);
+    eq!(t.cs.played.mine.get("A") => Some(&2));
+    eq!(t.cs.history.shuffled.mine => 1);
+    eq!(t.cs.history.cards_drawn.mine => 2);
+    eq!(t.cs.history.minions_died.mine => 1);
+    eq!(t.cs.history.grave.mine.values().any(|g| g.card_id == "A" && g.count == 1) => true);
 }
 
 #[test]
@@ -1283,7 +1283,7 @@ fn sideboard() {
     let history = rec::capture_reconnect_history(&t.cs);
     let mut back = Default::default();
     rec::restore_reconnect_history(&mut back, &history);
-    eq!(back.sideboard_taken => t.cs.sideboard_taken);
+    eq!(back.history.sideboard_taken => t.cs.history.sideboard_taken);
 }
 
 #[test]
@@ -1380,7 +1380,7 @@ META_DATA - Meta=DAMAGE Data=2 InfoCount=1
 .";
         let events = run!(p, t, chunk; body);
         eq!(events.iter().filter_map(|e| match e { E::Damage {amount,..} => Some(*amount), _=>None }).collect::<Vec<_>>() => [3,7,5,2]);
-        eq!(t.cs.my_damage_on_turn => 15);
+        eq!(t.cs.history.damage_on_turn.mine => 15);
         eq!(events.iter().filter_map(|e| match e { E::SecretTriggered { card_id, controller, .. } => { eq!(*controller => 1); Some(card_id.as_str()) }, _=>None }).collect::<Vec<_>>().join(" ") => "EX1_287 EX1_287 EX1_611  EX1_610");
         send!(t; &events
         .iter()
@@ -1391,7 +1391,7 @@ META_DATA - Meta=DAMAGE Data=2 InfoCount=1
         let h = rec::capture_reconnect_history(&t.cs);
         let mut back = Default::default();
         rec::restore_reconnect_history(&mut back, &h);
-        eq!(back.secret_triggers => t.cs.secret_triggers);
+        eq!(back.history.secret_triggers => t.cs.history.secret_triggers);
     }
 }
 #[test]
@@ -1493,8 +1493,8 @@ RESET_GAME
 @60 z=PLAY"
     );
     let (played, drawn, died, shuffled, ghost) = rows![
-        (&t.cs.my_played, t.cs.my_cards_drawn, t.cs.my_minions_died, t.cs.my_shuffled, t.cs.my_hand.contains_key(&62));
-        (&t.cs.opp_played, t.cs.opp_cards_drawn, t.cs.opp_minions_died, t.cs.opp_shuffled, t.cs.opp_hand.contains_key(&62));
+        (&t.cs.played.mine, t.cs.history.cards_drawn.mine, t.cs.history.minions_died.mine, t.cs.history.shuffled.mine, t.cs.my_hand.contains_key(&62));
+        (&t.cs.played.opp, t.cs.history.cards_drawn.opp, t.cs.history.minions_died.opp, t.cs.history.shuffled.opp, t.cs.opp_hand.contains_key(&62));
     ][usize::from(player == 2)];
     eq!((drawn, died, shuffled, ghost) => (1, 1, 1, false), "{source}, player={player}");
     eq!(played.get(source).copied().unwrap_or(0) => if ty == "HERO_POWER" { 0 } else { 2 });

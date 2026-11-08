@@ -312,9 +312,6 @@ fn meta_num(n: f64) -> String {
 /// 拥挤口径（TS `oppHandMarkerCompact`）：≥7 张时相邻两张牌只隔约 4vh，带卡名或角标的胶囊会把邻居整枚盖住。
 const MARKER_COMPACT_AT: usize = 7;
 
-/// 久持阈值（TS `OPP_HAND_AGED_TURNS`，单位游戏回合）。
-const OPP_HAND_AGED_TURNS: i64 = 4;
-
 /// 卡名宽度预算，单位半字（TS `oppHandMarkerName` 的 `budget = 4`：全宽字记 1、其余记 0.5）。
 const MARKER_NAME_BUDGET_HALVES: u32 = 8;
 
@@ -330,28 +327,27 @@ pub(crate) fn opp_hand_markers_vm(hand: &[OppHandCardVM], streamer_mode: bool) -
 
 /// 一枚胶囊（TS `buildMarkerChip`）。拥挤态：已知牌只留回合与宝石，未知牌只留回合与来源；
 /// 卡名、预备、增益与已知牌的来源角标都进悬停提示（D2-07 / IR2-F-02）。
+///
+/// 身份已知（`known`：cardId 与卡名都有）与久持（`aged`）读 tracker 组装手牌时已算好的两个字段
+/// （[`crate::game_view::decorate_opp_hand`]），不按原始字段再算一遍。
 fn marker_chip(c: &OppHandCardVM, compact: bool) -> OppHandMarkerChipVM {
-    // 身份已知：cardId 与卡名都有才算（TS `oppHandKnown`，按 JS 真值，空串不算）
-    let known_name = c
-        .card_id
-        .as_deref()
-        .filter(|id| !id.is_empty())
-        .and(c.name.as_deref())
-        .filter(|name| !name.is_empty());
-    let known = known_name.is_some();
+    let known = c.known == Some(true);
     OppHandMarkerChipVM {
         turn: marker_turn(c),
         badge: marker_badge(c).filter(|_| !(compact && known)),
         prepared: (c.prepared == Some(true) && !compact).then_some(true),
         cost: known.then_some(c.cost.unwrap_or(0)),
-        name: known_name.filter(|_| !compact).map(marker_name),
+        name: c
+            .name
+            .as_deref()
+            .filter(|_| known && !compact)
+            .map(marker_name),
         buffs: c
             .buffs
             .as_ref()
             .filter(|b| !b.is_empty() && !compact)
             .map(|b| i64::try_from(b.len()).unwrap_or(i64::MAX)),
-        // TS `oppHandAged`：缺省（刚入手 / 无 tag）按 0 计
-        aged: (c.turns_in_hand.unwrap_or(0) >= OPP_HAND_AGED_TURNS).then_some(true),
+        aged: c.aged.filter(|aged| *aged),
         round: marker_round(c),
     }
 }
@@ -817,6 +813,14 @@ mod tests {
         c
     }
 
+    /// 胶囊读的是 tracker 组装手牌时算好的 `known` / `aged`：用例里手写的牌先过同一份
+    /// `game_view::decorate_opp_hand`，再进标记层。
+    fn markers(hand: &[OppHandCardVM], streamer_mode: bool) -> OppHandMarkersVM {
+        let mut hand = hand.to_vec();
+        crate::game_view::decorate_opp_hand(&mut hand);
+        opp_hand_markers_vm(&hand, streamer_mode)
+    }
+
     fn turn_text(n: &str) -> UiText {
         UiText::with_vars("overlay.oppHandMarkTurn", [("n", UiText::raw(n))])
     }
@@ -851,7 +855,7 @@ mod tests {
         let mut coin = known(opp_card(3, OppHandOrigin::Created), "GAME_005", "幸运币", 0);
         coin.opening_coin = Some(true);
         assert_eq!(marker_turn(&coin), UiText::default());
-        let vm = opp_hand_markers_vm(&[coin.clone(), opp_card(5, OppHandOrigin::Drawn)], false);
+        let vm = markers(&[coin.clone(), opp_card(5, OppHandOrigin::Drawn)], false);
         let chip = &vm.chips[0];
         assert_eq!(chip.turn, UiText::default());
         assert_eq!(
@@ -1093,7 +1097,7 @@ mod tests {
             stolen,
             aged,
         ];
-        let vm = opp_hand_markers_vm(&hand, false);
+        let vm = markers(&hand, false);
         assert!(!vm.compact);
         assert_eq!(vm.chips.len(), 5);
         let [start, drawn, created, stolen, aged] = &vm.chips[..] else {
@@ -1140,7 +1144,7 @@ mod tests {
             hand
         };
 
-        let six = opp_hand_markers_vm(&hand_of(6), false);
+        let six = markers(&hand_of(6), false);
         assert!(!six.compact);
         let k = &six.chips[0];
         assert_eq!(k.name.as_deref(), Some("血法师萨…"));
@@ -1150,7 +1154,7 @@ mod tests {
         );
 
         for n in [7, 9, 12] {
-            let vm = opp_hand_markers_vm(&hand_of(n), false);
+            let vm = markers(&hand_of(n), false);
             assert!(vm.compact, "{n} 张应进拥挤态");
             let k = &vm.chips[0];
             assert_eq!(k.cost, Some(2), "拥挤态已知牌留宝石");
@@ -1179,7 +1183,7 @@ mod tests {
         gift.gift = Some(true);
         let hand = [rich, gift, opp_card(2, OppHandOrigin::Drawn)];
 
-        let on = opp_hand_markers_vm(&hand, true);
+        let on = markers(&hand, true);
         assert!(on.compact, "3 张也收起");
         assert_eq!(on.chips.len(), 3, "每张牌仍各有一枚");
         let k = &on.chips[0];
@@ -1187,48 +1191,63 @@ mod tests {
         assert_eq!((k.name.as_deref(), k.prepared, k.buffs), (None, None, None));
         assert_eq!(on.chips[1].badge, Some(OppHandMarkerBadge::Gift));
 
-        let off = opp_hand_markers_vm(&hand, false);
+        let off = markers(&hand, false);
         assert!(!off.compact);
         let k = &off.chips[0];
         assert_eq!(k.name.as_deref(), Some("血法师萨…"));
         assert_eq!((k.prepared, k.buffs), (Some(true), Some(1)));
     }
 
-    /// `oppHandAged`：满 4 回合才算久持，缺 turnsInHand 按 0 计；`oppHandKnown`：cardId 与卡名齐全才算已知。
+    /// 久持与身份已知只读 `aged` / `known` 两个字段（由 `game_view::decorate_opp_hand` 算，阈值的用例在那边）：
+    /// 字段没标就不按 `turnsInHand` / `cardId` / 卡名自己再算一遍。
     #[test]
-    fn aged_and_known_thresholds() {
-        let aged_of = |t: Option<i64>| {
-            let mut c = opp_card(3, OppHandOrigin::Drawn);
-            c.turns_in_hand = t;
-            marker_chip(&c, false).aged
-        };
-        assert_eq!(aged_of(None), None);
-        assert_eq!(aged_of(Some(0)), None);
-        assert_eq!(aged_of(Some(3)), None);
-        assert_eq!(aged_of(Some(4)), Some(true));
-        assert_eq!(aged_of(Some(9)), Some(true));
+    fn chips_read_known_and_aged_instead_of_recomputing() {
+        let mut aged = opp_card(3, OppHandOrigin::Drawn);
+        aged.turns_in_hand = Some(9);
+        assert_eq!(marker_chip(&aged, false).aged, None, "没标 aged 就不算久持");
+        aged.aged = Some(true);
+        assert_eq!(marker_chip(&aged, false).aged, Some(true));
+        aged.aged = Some(false);
+        assert_eq!(marker_chip(&aged, false).aged, None);
 
+        let mut card = known(opp_card(3, OppHandOrigin::Drawn), "EX1_277", "奥术飞弹", 1);
+        let chip = marker_chip(&card, false);
+        assert_eq!(
+            (chip.cost, chip.name),
+            (None, None),
+            "没标 known 就按未知牌画"
+        );
+        card.known = Some(true);
+        let chip = marker_chip(&card, false);
+        assert_eq!(
+            (chip.cost, chip.name.as_deref()),
+            (Some(1), Some("奥术飞弹"))
+        );
+        // 已知但没有费用：宝石写 0（TS `c.cost ?? 0`）
+        card.cost = None;
+        assert_eq!(marker_chip(&card, false).cost, Some(0));
+
+        // 经 decorate 的整条链：只有 cardId 没卡名、空串 cardId 都算未知，满 4 回合才久持
         let mut id_only = opp_card(3, OppHandOrigin::Drawn);
         id_only.card_id = Some("EX1_277".to_string());
         id_only.cost = Some(1);
-        assert_eq!(
-            marker_chip(&id_only, false).cost,
-            None,
-            "只有 cardId 没卡名算未知"
+        let mut young = known(opp_card(3, OppHandOrigin::Drawn), "X", "某牌", 2);
+        young.turns_in_hand = Some(3);
+        let mut old = known(opp_card(3, OppHandOrigin::Drawn), "Y", "某牌", 2);
+        old.turns_in_hand = Some(4);
+        let vm = markers(
+            &[
+                id_only,
+                known(opp_card(3, OppHandOrigin::Drawn), "", "奥术飞弹", 1),
+                young,
+                old,
+            ],
+            false,
         );
-        let mut name_only = opp_card(3, OppHandOrigin::Drawn);
-        name_only.name = Some("奥术飞弹".to_string());
-        assert_eq!(marker_chip(&name_only, false).name, None);
-        let empty = known(opp_card(3, OppHandOrigin::Drawn), "", "奥术飞弹", 1);
-        assert_eq!(
-            marker_chip(&empty, false).cost,
-            None,
-            "空串 cardId 按 JS 真值不算"
-        );
-        // 已知但没有费用：宝石写 0（TS `c.cost ?? 0`）
-        let mut no_cost = known(opp_card(3, OppHandOrigin::Drawn), "X", "某牌", 0);
-        no_cost.cost = None;
-        assert_eq!(marker_chip(&no_cost, false).cost, Some(0));
+        assert_eq!(vm.chips[0].cost, None, "只有 cardId 没卡名算未知");
+        assert_eq!(vm.chips[1].cost, None, "空串 cardId 按 JS 真值不算");
+        assert_eq!((vm.chips[2].cost, vm.chips[2].aged), (Some(2), None));
+        assert_eq!((vm.chips[3].cost, vm.chips[3].aged), (Some(2), Some(true)));
     }
 
     /* ───────── O-07g：主播遮罩（平移 `sharedModules`「IR-G3-02」的起点动作 / 窗口期） ───────── */

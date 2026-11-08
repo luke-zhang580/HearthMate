@@ -3,54 +3,43 @@
 use hm_contract::ipc::{
     RestoreDataReply, RestorePreview, RestorePreviewEntry, RestoreSkippedLines,
 };
-use serde_json::{Error, Value};
 
-use crate::value_de::{seq_with, Fields};
+use crate::value_de::{seq_with, struct_readers};
 
 use super::enums;
 
-pub(crate) fn restore_data(v: &Value) -> Result<RestoreDataReply, Error> {
-    let f = Fields::of(v, "RestoreDataReply")?;
-    Ok(RestoreDataReply {
-        ok: f.req("ok")?,
-        preview: f.opt_with("preview", |v| preview(v).map(Box::new))?,
-        restored: f.opt("restored")?,
-        restarting: f.opt("restarting")?,
-        error: f.opt("error")?,
-        reason: f.opt("reason")?,
-    })
-}
+struct_readers! {
+    pub(crate) fn restore_data -> RestoreDataReply {
+        req ok,
+        opt preview: |v| preview(v).map(Box::new),
+        opt restored,
+        opt restarting,
+        opt error,
+        opt reason,
+    }
 
-fn preview(v: &Value) -> Result<RestorePreview, Error> {
-    let f = Fields::of(v, "RestorePreview")?;
-    Ok(RestorePreview {
-        source_name: f.req("sourceName")?,
-        entries: f.req_with("entries", |v| seq_with(v, entry))?,
-        displaced: f.req("displaced")?,
-        retained_trees: f.req("retainedTrees")?,
-        skipped_lines: f.req_with("skippedLines", |v| seq_with(v, skipped_lines))?,
-        replaces_scheduled_restore: f.req("replacesScheduledRestore")?,
-        created_at: f.opt("createdAt")?,
-        app_version: f.opt("appVersion")?,
-    })
-}
+    fn preview -> RestorePreview {
+        req source_name,
+        req entries: |v| seq_with(v, entry),
+        req displaced,
+        req retained_trees,
+        req skipped_lines: |v| seq_with(v, skipped_lines),
+        req replaces_scheduled_restore,
+        opt created_at,
+        opt app_version,
+    }
 
-fn entry(v: &Value) -> Result<RestorePreviewEntry, Error> {
-    let f = Fields::of(v, "RestorePreviewEntry")?;
-    Ok(RestorePreviewEntry {
-        name: f.req("name")?,
-        kind: f.req_with("kind", enums::restore_entry_kind)?,
-        bytes: f.req("bytes")?,
-        replaces_current: f.req("replacesCurrent")?,
-    })
-}
+    fn entry -> RestorePreviewEntry {
+        req name,
+        req kind: enums::restore_entry_kind,
+        req bytes,
+        req replaces_current,
+    }
 
-fn skipped_lines(v: &Value) -> Result<RestoreSkippedLines, Error> {
-    let f = Fields::of(v, "RestoreSkippedLines")?;
-    Ok(RestoreSkippedLines {
-        file: f.req("file")?,
-        lines: f.req("lines")?,
-    })
+    fn skipped_lines -> RestoreSkippedLines {
+        req file,
+        req lines,
+    }
 }
 
 #[cfg(test)]

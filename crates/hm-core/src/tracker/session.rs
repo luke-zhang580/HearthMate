@@ -10,10 +10,10 @@
 //! | 字段 | 依赖点 |
 //! | --- | --- |
 //! | `created` | `deckVM.createdCards` 先按插入序建表再排序；同 cost 同名不会并列，插入序不外泄，但 `dynamicRelated(REV_246)` 的 fuzzy 集合按插入序去重 |
-//! | `my_played` / `opp_played` | `oppVM.played`、`matchRecord.myPlayed`、Tess/Mixtape 生成池、协同签名 `oppDeckSig` 全部按插入序遍历 |
+//! | `played.mine` / `played.opp` | `oppVM.played`、`matchRecord.myPlayed`、Tess/Mixtape 生成池、协同签名 `oppDeckSig` 全部按插入序遍历 |
 //! | `opp_hand` | `oppVM.hand` 按插入序建表，排序键 `(pos, turn)` 有并列（两张都无 `pos` 且同回合），**稳定排序下插入序即最终序** |
 //! | `opp_summoned` | 同上，`oppVM.summoned` 排序键 `(cost, name)` 可并列 |
-//! | `my_grave` / `opp_grave` | `graveVM` 与机制池按插入序遍历；`mechanicPoolCards` 的 `seen` 去重取**首次出现**的那张 |
+//! | `history.grave.mine` / `history.grave.opp` | `graveVM` 与机制池按插入序遍历；`mechanicPoolCards` 的 `seen` 去重取**首次出现**的那张 |
 //! | `minions_in_play` | `boardVM` 按插入序建表后按 `play_index` 稳定排序；`secretCtx` 计数与之无关 |
 //! | `effects` | `effectsVM` 按插入序建表后按 `(kind, cost, name)` 稳定排序 |
 //! | `entity_pos` / `my_hand` | `deckVM.mulliganHand`、`countHandWithRace` 按插入序遍历 |
@@ -31,6 +31,13 @@ use crate::events::{DiscoverChoice, PlayResolution, PlayTargetObservation};
 use crate::types::{DeckKnownSource, DeckPosition, GameVM, OppHandOrigin};
 
 use super::model::{DeckIndex, EffectEntry, GraveEntry, PlayTimeline};
+
+/// 同一类状态按本地玩家与对手分别保存，侧别不改变其内部顺序。
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
+pub struct PerSide<T> {
+    pub mine: T,
+    pub opp: T,
+}
 
 /// 对手手牌一条（TS `OppHandRec`）。
 #[derive(Debug, Clone, PartialEq, Default)]
@@ -293,14 +300,13 @@ pub struct TurnGraved {
 /// 双方手牌 / 牌库计数（TS `cs.counts`）。
 #[derive(Debug, Clone, Copy, PartialEq, Default)]
 pub struct Counts {
-    pub my_hand: i64,
-    pub my_hand_known: bool,
-    pub my_deck: i64,
-    pub my_deck_known: bool,
-    pub opp_hand: i64,
-    pub opp_hand_known: bool,
-    pub opp_deck: i64,
-    pub opp_deck_known: bool,
+    pub hand: PerSide<i64>,
+
+    pub hand_known: PerSide<bool>,
+
+    pub deck: PerSide<i64>,
+
+    pub deck_known: PerSide<bool>,
 }
 
 /// 对局元信息（TS `cs.meta`）。
@@ -430,35 +436,163 @@ pub fn board_entity_state(
     board.entry(entity_id).or_default()
 }
 
-/// 构筑对局会话（TS `ConstructedSession`）。字段名逐个 snake_case 转写，顺序同 TS。
+/// 同一局重连时直接恢复的状态；活动实体集合和按牌组匹配的账另行保存。
 #[derive(Debug, Clone, Default)]
-pub struct ConstructedSession {
-    pub my_player_id: i64,
-    /// localPlayer 未解析时暂存的对局事件（TS `pending` 环形缓冲）：满 `MAX_PENDING` 再进就丢最旧，
-    /// 解析出 localPlayer 后按原序重放。
-    pub pending: VecDeque<crate::events::PowerEvent>,
-    pub created: IndexMap<String, i64>,
-    pub my_played: IndexMap<String, i64>,
-    pub opp_played: IndexMap<String, i64>,
-    pub play_timeline: PlayTimeline,
+pub struct SessionHistory {
     pub(crate) origin_history: super::origin::OriginHistory,
     /// `play_timeline` 已丢过最早的记录（L9）。
     pub play_timeline_truncated: bool,
     pub opp_premium: IndexMap<String, i64>,
     pub opp_summoned: IndexMap<String, OppSummonedRec>,
-    pub entity_pos: IndexMap<i64, i64>,
     /// 牌库序号可先于身份到达，单独保存，避免混用手牌 / 场上站位。
     pub deck_positions: IndexMap<i64, (i64, i64)>,
     /// 对手导入的卡组（TS `oppEntries` + `oppDbfByCardId`）：条目与 `cardId → dbf` 记忆化表同在
     /// [`DeckIndex`] 一处，条目变了缓存随之清空（T-08）；是否已导入看 `opp_deck_imported`。
     pub opp_deck: DeckIndex,
     pub opp_deck_imported: bool,
-    pub opp_deck_model_tainted: bool,
-    /// 我方牌库整体变形 / 送进虚空（B2-16）：逐张剩余不再可信，`DeckVM.modelTainted` 让界面降级。
-    pub my_deck_model_tainted: bool,
-    pub opp_hand: IndexMap<i64, OppHandRec>,
     pub mulligan_count: i64,
     pub opening_coin_play: Option<crate::types::CoinPlay>,
+    /// 独立备牌区候选实体 → (主人 dbf, 候选 dbf)。只在实际离开 SETASIDE 时消费。
+    pub sideboard_offers: IndexMap<i64, (i64, i64)>,
+    /// 已取出的备牌实体与所属备牌区；普通同名牌、回手重打均不重复扣减。
+    pub sideboard_taken: IndexMap<i64, (i64, i64)>,
+    pub opp_deck_origin: IndexMap<i64, String>,
+    /// 尚在手牌 / 奥秘区的公开抽牌来源（B2-20），换牌、重新入库时失效。
+    pub entity_drawers: IndexMap<i64, String>,
+    pub opp_deck_debited: IndexSet<i64>,
+    /// 从我方牌库抽到、卡库查不到、而卡组里还有未解析新卡的实体 → cardId（B2-09）。
+    /// 这些牌暂不扣卡组也不标「获得」，卡库更新后由 `refresh_names` 重算。
+    pub my_unresolved_draws: IndexMap<i64, String>,
+    pub opp_deck_generated: IndexSet<i64>,
+    /// 牌库中身份已知的牌（L3/L4），按实体 id 索引。
+    pub deck_known: PerSide<IndexMap<i64, DeckKnownEntry>>,
+    pub secret_manual_excluded: IndexSet<String>,
+    /// 我方手牌被对手偷走 —— 标的是**对手手里**那张（`OppHandCardVM.stolen`）。
+    pub stolen_hand: IndexSet<i64>,
+    pub opp_hand_buffs: IndexMap<i64, IndexMap<i64, String>>,
+    pub my_hand_enter_turn: IndexMap<i64, HandEnterTurn>,
+
+    pub dragons_played: PerSide<i64>,
+
+    pub class_played: PerSide<i64>,
+    /// 本局英雄攻击次数。
+    pub hero_attacks: PerSide<i64>,
+    /// 本局友方角色（英雄与随从）的攻击次数，每个攻击块一次（穆拉丁的奋战，`card-support-questions.md` Q17）。
+    pub friendly_attacks: PerSide<i64>,
+    /// 本局在己方回合内英雄受到的伤害合计。
+    pub damage_on_turn: PerSide<i64>,
+    /// 本局洗入牌库的次数（B2-07：同一块洗进同一副牌库只算一次）。
+    pub shuffled: PerSide<i64>,
+    /// 本局地标使用次数。
+    pub locations_used: PerSide<i64>,
+    /// 本局我方发现次数。
+    pub my_discovers: i64,
+    /// 已完成回合中连续打出元素的回合数。
+    pub elemental_streak: PerSide<i64>,
+    /// 本局进场随从按种族/衍生物计数。
+    pub dragons_summoned: PerSide<i64>,
+
+    pub pirates_summoned: PerSide<i64>,
+    /// 本局进场的野兽数，含召唤（`card-support-questions.md` Q17）。
+    pub beasts_summoned: PerSide<i64>,
+
+    pub treants: PerSide<i64>,
+
+    pub earthen_golems: PerSide<i64>,
+    /// 卡戈尔使用岗哨召唤总数，复活 / 效果召唤也算。
+    pub watch_posts_summoned: PerSide<i64>,
+    /// 本局打出法术实际花费法力合计。
+    pub spell_mana: PerSide<i64>,
+    /// F1-01：亡语随从召唤次数（恩佐斯）与实际随从耗蓝（亚煞极）。
+    pub deathrattle_summons: PerSide<i64>,
+
+    pub minion_mana: PerSide<i64>,
+    /// 本局打出的非起始卡组牌。
+    pub not_in_deck_played: PerSide<i64>,
+    /// 本局以恰好 2 费打出的牌数（HDT `CardsPlayedFor2ManaCounter`，`card-support-questions.md` Q17）：打出者自己
+    /// PLAY 块里的入场带的实付（`ZoneBlockCtx::play_payment`）恰为 2 就记一张，任何牌型、被反制的都算，
+    /// 英雄技能块里没有它自己的区移动所以天然不算。
+    pub two_mana: PerSide<i64>,
+    /// 我方手牌实体的创建者卡牌 id。
+    pub my_hand_creator: IndexMap<i64, String>,
+    /// 未来的时光流汇（`TIME_436t2`，第十二轮 L4b / G3-D1）：地标实体 → `(召唤所在块的序号, 随从卡号)`，即这座
+    /// 地标**本次使用**（同一个块）召唤到场的随从。两边都记；每次召唤覆盖，随从离场不清——复制进手时只有块序号
+    /// 相同的记录才能绑（`Tracker::note_conflux_future_zone`），旧块的记录绑不到后面的复制。不在任何块里的召唤
+    ///（重连快照重放）不记。
+    pub conflux_latest_summon: IndexMap<i64, (i64, String)>,
+    /// 未来的时光流汇复制进手时绑定的身份：手牌实体 → 同一次使用里同一地标实体刚召唤的那只的卡号。首次写入为准，
+    /// 离手 / 变形清掉；重连快照重放的 `CREATED→HAND` 不在块里，不新建绑定，断线前的绑定随 history 组带回。
+    /// 对手侧由 `opp_vm` 做成单张候选；我方那张身份本就可见，只留账。
+    pub conflux_hand_guess: IndexMap<i64, String>,
+    /// 本局已发射的星舰（吉姆·雷诺 / 雷神）。1 → 0 当时挂着的部件一并记下；重连快照要带走。
+    pub starships_launched: Vec<StarshipLaunch>,
+    /// 第十二轮第 4 项：黑角 `CATA_720` 实体 → 它的 `SUB_SPELL_END`（DeckBurn）烧掉的双方牌库牌，只在来源卡
+    /// 是黑角时记（通用特效别的牌复用不混进来），身份取 `grave_entity_cards` 里烧掉那一刻进墓地的卡号；
+    /// 重连快照要带走（快照重放看不到这次特效）。不带实体的汇总在历史有缺口时不出（`block_source.rs`）。
+    pub deck_burned_by: IndexMap<i64, ActorCards>,
+    /// 第十二轮第 5 项：宝石囤积者 `CATA_897` 实体 → 它的 POWER 块里从手牌弃掉的牌（亡语回手的
+    /// 新牌按它定身份；两个同名囤积者靠实体分开）；重连快照要带走。
+    pub discarded_by_entity: IndexMap<i64, ActorCards>,
+    /// 第十二轮第 5 项：遗宝挖掘工 `TLC_109` 实体 → 它的 POWER 块里从牌库消灭的牌（发现池 = 同稀有度）；
+    /// 重连快照要带走。
+    pub excavator_removed: IndexMap<i64, ActorCards>,
+    /// 本局生效过的动物伙伴升级（Q17 第 5b 批），同一来源实体只记一次；该侧此后的动物伙伴费用 = 3 + 各次加价
+    ///（驯服宠物 / 迁徙的雷象 / 自由漫步的悬停池按它算）。快照重放看不到 `SUB_SPELL_END`，进重连快照的 history 组。
+    pub companion_upgrades: Vec<CompanionUpgrade>,
+    /// 每局一次账本（U-8）：只在确定用掉时置位，按打出 / 施放的那一方与同名族记；新局清空，随动作检查点回滚，
+    /// 重连时随快照恢复。
+    pub(crate) once_per_game: super::once_per_game::OncePerGameLedger,
+    /// 玩家 → 奥秘身份 → 实际触发次数。空身份仍计数，不猜候选。
+    pub secret_triggers: IndexMap<i64, IndexMap<String, i64>>,
+
+    pub grave: PerSide<IndexMap<String, GraveEntry>>,
+    pub death_seq: i64,
+
+    pub minions_died: PerSide<i64>,
+
+    pub spell_schools: PerSide<IndexMap<String, i64>>,
+
+    pub cards_drawn: PerSide<i64>,
+
+    pub think_ms: PerSide<i64>,
+    /// 无面谜团（TIME_860）的结算记录，按回合聚合（B2-03）。
+    pub faceless_enigma: IndexMap<i64, FacelessEnigmaRec>,
+    /// 被反制的已打出牌（cardId → 次数）：`played.mine` / `played.opp` 仍记这次打出（卡确实打出了），
+    /// 由它们派生的「本局施放法术」类计数（法术总数 / 神圣 / 奥秘）扣掉这部分（B2-15）。
+    pub countered_played: PerSide<IndexMap<String, i64>>,
+    /// Accepted spells whose PLAY outcome is not known: still in flight, or abandoned
+    /// because the outcome can never be observed (turn ended or parser restarted before
+    /// the PLAY closed). They are still played cards, but neither successful casts nor
+    /// confirmed countered casts.
+    pub(crate) unconfirmed_spells: PerSide<IndexMap<String, i64>>,
+    pub(crate) pending_spell_casts: Vec<PendingSpellCast>,
+    /// 对手手牌里做过「预备」的实体（`PREPARE_REVEALED` 出现过，B2-20）。
+    pub opp_prepared: IndexSet<i64>,
+    /// 本回合 / 上一回合打出的种族与法术学派（Kindred 的激活条件，B2-21）。
+    pub kindred: PerSide<KindredLog>,
+}
+
+/// 构筑对局的当前状态；可直接恢复的整局历史与当前实体、回合状态分别保存。
+#[derive(Debug, Clone, Default)]
+pub struct ConstructedSession {
+    pub history: SessionHistory,
+    pub my_player_id: i64,
+    /// localPlayer 未解析时暂存的对局事件（TS `pending` 环形缓冲）：满 `MAX_PENDING` 再进就丢最旧，
+    /// 解析出 localPlayer 后按原序重放。
+    pub pending: VecDeque<crate::events::PowerEvent>,
+    pub created: IndexMap<String, i64>,
+
+    pub played: PerSide<IndexMap<String, i64>>,
+    /// 本局实际观察到的我方身份；模式门控不因移区、变形或动作回滚遗忘。
+
+    /// 本局公开手牌或已打出的对手身份，不从导入牌表、创建者或牌库推测补入。
+    pub counter_seen: PerSide<IndexSet<String>>,
+    pub play_timeline: PlayTimeline,
+    pub entity_pos: IndexMap<i64, i64>,
+
+    /// 各侧牌库整体变形或被送进虚空后，逐张剩余不再可信，模型按侧降级。
+    pub deck_model_tainted: PerSide<bool>,
+    pub opp_hand: IndexMap<i64, OppHandRec>,
     pub my_hand_gained: IndexMap<i64, HandGained>,
     pub my_hand: IndexMap<i64, String>,
     /// Explicit HAND/PLAY keyword values, including removals; cleared when the entity leaves
@@ -484,27 +618,12 @@ pub struct ConstructedSession {
     pub local_heuristic_conflict: bool,
     /// 最近几次发现会话（choiceId → 会话），供迟到的 EntitiesChosen 归因（T-14）。
     pub recent_discovers: IndexMap<i64, DiscoverSession>,
-    /// 独立备牌区候选实体 → (主人 dbf, 候选 dbf)。只在实际离开 SETASIDE 时消费。
-    pub sideboard_offers: IndexMap<i64, (i64, i64)>,
-    /// 已取出的备牌实体与所属备牌区；普通同名牌、回手重打均不重复扣减。
-    pub sideboard_taken: IndexMap<i64, (i64, i64)>,
     pub fizzle_snapshot: Option<Vec<String>>,
     pub last_battlecry_card_id: Option<String>,
     pub pending_deck_exit: IndexMap<i64, PendingDeckExit>,
     pub my_deck_origin: IndexMap<i64, String>,
-    pub opp_deck_origin: IndexMap<i64, String>,
-    /// 尚在手牌 / 奥秘区的公开抽牌来源（B2-20），换牌、重新入库时失效。
-    pub entity_drawers: IndexMap<i64, String>,
     pub my_deck_debited: IndexSet<i64>,
-    pub opp_deck_debited: IndexSet<i64>,
     pub my_deck_generated: IndexSet<i64>,
-    /// 从我方牌库抽到、卡库查不到、而卡组里还有未解析新卡的实体 → cardId（B2-09）。
-    /// 这些牌暂不扣卡组也不标「获得」，卡库更新后由 `refresh_names` 重算。
-    pub my_unresolved_draws: IndexMap<i64, String>,
-    pub opp_deck_generated: IndexSet<i64>,
-    /// 牌库中身份已知的牌（L3/L4），按实体 id 索引。
-    pub my_deck_known: IndexMap<i64, DeckKnownEntry>,
-    pub opp_deck_known: IndexMap<i64, DeckKnownEntry>,
     pub heroes: IndexMap<i64, String>,
     /// 英雄实体自己的 `CLASS` 标签（playerId → 职业名，IR2-I-04）：`class_of_player` 在卡库查不到
     /// 英雄卡（补丁日 / 新皮肤上架）时退回它。
@@ -514,42 +633,33 @@ pub struct ConstructedSession {
     /// 要读就读 `meta` 或 `Tracker::game_vm()`（它把两项从 `meta` 填回）。
     pub game: GameVM,
     pub meta: GameMeta,
-    pub my_name: Option<String>,
-    pub opp_name: Option<String>,
+
+    pub name: PerSide<Option<String>>,
     pub match_source_key: Option<String>,
     pub active_secrets: IndexMap<i64, IndexSet<String>>,
     pub secret_creators: IndexMap<i64, String>,
     /// 我方奥秘被偷后身份仍已知：entityId → cardId。
     pub opp_known_secrets: IndexMap<i64, String>,
-    pub secret_manual_excluded: IndexSet<String>,
     pub pending_secret_elims: Vec<PendingSecretElim>,
-    pub my_cards_played_this_turn: i64,
-    pub opp_cards_played_this_turn: i64,
-    pub my_cards_drawn_this_turn: i64,
-    pub opp_cards_drawn_this_turn: i64,
-    pub my_spells_this_turn: i64,
-    pub opp_spells_this_turn: i64,
-    pub my_spells_last_turn: i64,
-    pub opp_spells_last_turn: i64,
-    pub my_elementals_this_turn: i64,
-    pub opp_elementals_this_turn: i64,
-    pub my_elementals_last_turn: i64,
-    pub opp_elementals_last_turn: i64,
+
+    pub cards_played_this_turn: PerSide<i64>,
+
+    pub cards_drawn_this_turn: PerSide<i64>,
+
+    pub spells_this_turn: PerSide<i64>,
+
+    pub spells_last_turn: PerSide<i64>,
+
+    pub elementals_this_turn: PerSide<i64>,
+
+    pub elementals_last_turn: PerSide<i64>,
     pub overload_owed: IndexMap<i64, i64>,
     pub overload_locked: IndexMap<i64, i64>,
     pub discover: Option<DiscoverSession>,
     pub forged_entities: IndexSet<i64>,
     pub turns_in_hand: IndexMap<i64, i64>,
-    /// 我方手牌被对手偷走 —— 标的是**对手手里**那张（`OppHandCardVM.stolen`）。
-    pub stolen_hand: IndexSet<i64>,
-    /// 对手手牌被我偷来 —— 标的是**我手里**那张。
-    ///
-    /// 与 `stolen_hand` 分成两本账：同一个实体换控后会先后落在两边手里，合用一本账
-    /// 会让对手面板把「我偷来的牌」也标成偷走的。
-    pub my_stolen_hand: IndexSet<i64>,
     pub ench_parent: IndexMap<i64, i64>,
     pub ench_cards: IndexMap<i64, String>,
-    pub opp_hand_buffs: IndexMap<i64, IndexMap<i64, String>>,
     /// 纯净圣母（`BE_036`）给**对手**手牌的费用修正（第十二轮 L5a，Rust 新增）：对手手牌实体 → 累计修正
     /// （负数减费）。对手手牌收不到 `COST` 标签、附魔 `BE_036e2` 对手侧没有卡号，只能按 POWER 块结束时的
     /// `Target=` 与手牌站位推算（目标 −5，左右每隔 1 位少减 1）；多次打出累加，牌离手 / 变身即清。
@@ -563,64 +673,8 @@ pub struct ConstructedSession {
     /// 不进重连快照：正是快照重放本身把它重建出来。
     pub opp_hand_cost_unknown: IndexSet<i64>,
     pub player_names: IndexMap<i64, String>,
-    pub my_hand_enter_turn: IndexMap<i64, HandEnterTurn>,
-    pub my_dragons_played: i64,
-    pub opp_dragons_played: i64,
-    pub my_class_played: i64,
-    pub opp_class_played: i64,
-    /// 本局英雄攻击次数。
-    pub my_hero_attacks: i64,
-    pub opp_hero_attacks: i64,
-    /// 本局友方角色（英雄与随从）的攻击次数，每个攻击块一次（穆拉丁的奋战，`card-support-questions.md` Q17）。
-    pub my_friendly_attacks: i64,
-    pub opp_friendly_attacks: i64,
-    /// 本局在己方回合内英雄受到的伤害合计。
-    pub my_damage_on_turn: i64,
-    pub opp_damage_on_turn: i64,
-    /// 本局洗入牌库的次数（B2-07：同一块洗进同一副牌库只算一次）。
-    pub my_shuffled: i64,
-    pub opp_shuffled: i64,
     /// 已计过洗入的 `(块序号, 牌库主人)`（B2-07 的块内去重表）。
     pub shuffle_blocks: IndexSet<(i64, i64)>,
-    /// 本局地标使用次数。
-    pub my_locations_used: i64,
-    pub opp_locations_used: i64,
-    /// 本局我方发现次数。
-    pub my_discovers: i64,
-    /// 已完成回合中连续打出元素的回合数。
-    pub my_elemental_streak: i64,
-    pub opp_elemental_streak: i64,
-    /// 本局进场随从按种族/衍生物计数。
-    pub my_dragons_summoned: i64,
-    pub opp_dragons_summoned: i64,
-    pub my_pirates_summoned: i64,
-    pub opp_pirates_summoned: i64,
-    /// 本局进场的野兽数，含召唤（`card-support-questions.md` Q17）。
-    pub my_beasts_summoned: i64,
-    pub opp_beasts_summoned: i64,
-    pub my_treants: i64,
-    pub opp_treants: i64,
-    pub my_earthen_golems: i64,
-    pub opp_earthen_golems: i64,
-    /// 卡戈尔使用岗哨召唤总数，复活 / 效果召唤也算。
-    pub my_watch_posts_summoned: i64,
-    pub opp_watch_posts_summoned: i64,
-    /// 本局打出法术实际花费法力合计。
-    pub my_spell_mana: i64,
-    pub opp_spell_mana: i64,
-    /// F1-01：亡语随从召唤次数（恩佐斯）与实际随从耗蓝（亚煞极）。
-    pub my_deathrattle_summons: i64,
-    pub opp_deathrattle_summons: i64,
-    pub my_minion_mana: i64,
-    pub opp_minion_mana: i64,
-    /// 本局打出的非起始卡组牌。
-    pub my_not_in_deck_played: i64,
-    pub opp_not_in_deck_played: i64,
-    /// 本局以恰好 2 费打出的牌数（HDT `CardsPlayedFor2ManaCounter`，`card-support-questions.md` Q17）：打出者自己
-    /// PLAY 块里的入场带的实付（`ZoneBlockCtx::play_payment`）恰为 2 就记一张，任何牌型、被反制的都算，
-    /// 英雄技能块里没有它自己的区移动所以天然不算。
-    pub my_two_mana: i64,
-    pub opp_two_mana: i64,
     /// 已计过 2 费打出的 `(块序号, 实体)`：同一块里重复观察到的同一张入场不重复计。
     pub two_mana_blocks: IndexSet<(i64, i64)>,
     /// Last counted payment per side, keyed by PlayerID and holding its real payer entity.
@@ -631,21 +685,10 @@ pub struct ConstructedSession {
     pub two_mana_payment_order: IndexMap<i64, u64>,
     /// 玩家标签 OVERLOAD_THIS_GAME。
     pub overload_this_game: IndexMap<i64, i64>,
-    /// 我方手牌实体的创建者卡牌 id。
-    pub my_hand_creator: IndexMap<i64, String>,
     /// 进过我方牌库的实体的创建者卡牌 id（IR-A2-06-r1，Rust 新增）：`created` 只按 cardId
     /// 记张数、没有逐张来源，「从对手复制」的证据（CREATOR 是复制对手牌的卡）按实体记在这里。
     /// 首次写入为准、离库不删（实体级属性；还在不在牌库看 `my_deck_debited`）。
     pub my_deck_creator: IndexMap<i64, String>,
-    /// 未来的时光流汇（`TIME_436t2`，第十二轮 L4b / G3-D1）：地标实体 → `(召唤所在块的序号, 随从卡号)`，即这座
-    /// 地标**本次使用**（同一个块）召唤到场的随从。两边都记；每次召唤覆盖，随从离场不清——复制进手时只有块序号
-    /// 相同的记录才能绑（`Tracker::note_conflux_future_zone`），旧块的记录绑不到后面的复制。不在任何块里的召唤
-    ///（重连快照重放）不记。
-    pub conflux_latest_summon: IndexMap<i64, (i64, String)>,
-    /// 未来的时光流汇复制进手时绑定的身份：手牌实体 → 同一次使用里同一地标实体刚召唤的那只的卡号。首次写入为准，
-    /// 离手 / 变形清掉；重连快照重放的 `CREATED→HAND` 不在块里，不新建绑定，断线前的绑定随 history 组带回。
-    /// 对手侧由 `opp_vm` 做成单张候选；我方那张身份本就可见，只留账。
-    pub conflux_hand_guess: IndexMap<i64, String>,
     pub corpses: IndexMap<i64, i64>,
     pub corpses_spent: IndexMap<i64, i64>,
     pub excavate_tier: IndexMap<i64, i64>,
@@ -696,8 +739,6 @@ pub struct ConstructedSession {
     pub launchpad: IndexMap<i64, i64>,
     /// `LAUNCHPAD` 变为 1 时的控制者：被偷走之后发射仍算原主人。
     pub launchpad_owner: IndexMap<i64, i64>,
-    /// 本局已发射的星舰（吉姆·雷诺 / 雷神）。1 → 0 当时挂着的部件一并记下；重连快照要带走。
-    pub starships_launched: Vec<StarshipLaunch>,
     /// 灵能之力（`SC_755e`）：附魔实体 → （控制者，减几费）；阿塔尼斯给的减 2，其余减 1（`card-support-questions.md` Q17）。
     pub protoss_discounts: IndexMap<i64, (i64, i64)>,
     /// 阿沙隆的完美异变（`TLC_229t14e`）：附魔实体 → （控制者，[`TAG_SCRIPT_DATA_NUM_1`, `TAG_SCRIPT_DATA_NUM_2`]），
@@ -721,16 +762,6 @@ pub struct ConstructedSession {
     /// `TIME_EVENT_999t` 创建的牌做候选门槛——只有带它的才给候选（口径与理由的缺席见
     /// `Tracker::created_candidates_allowed`）。记录 / 清除 / 快照口径同 `linked_dbf`。
     pub shattered: IndexSet<i64>,
-    /// 第十二轮第 4 项：黑角 `CATA_720` 实体 → 它的 `SUB_SPELL_END`（DeckBurn）烧掉的双方牌库牌，只在来源卡
-    /// 是黑角时记（通用特效别的牌复用不混进来），身份取 `grave_entity_cards` 里烧掉那一刻进墓地的卡号；
-    /// 重连快照要带走（快照重放看不到这次特效）。不带实体的汇总在历史有缺口时不出（`block_source.rs`）。
-    pub deck_burned_by: IndexMap<i64, ActorCards>,
-    /// 第十二轮第 5 项：宝石囤积者 `CATA_897` 实体 → 它的 POWER 块里从手牌弃掉的牌（亡语回手的
-    /// 新牌按它定身份；两个同名囤积者靠实体分开）；重连快照要带走。
-    pub discarded_by_entity: IndexMap<i64, ActorCards>,
-    /// 第十二轮第 5 项：遗宝挖掘工 `TLC_109` 实体 → 它的 POWER 块里从牌库消灭的牌（发现池 = 同稀有度）；
-    /// 重连快照要带走。
-    pub excavator_removed: IndexMap<i64, ActorCards>,
     /// 第十二轮第 3 项：恶念变异体 `CATA_697` 实体 → 它的 POWER 块里进对手手牌、身份未知的复制。
     /// 变异体自己的打出区移动推迟到 PLAY 块尾才到，带着 `play_target_entity` 来定这些复制的身份后清掉；
     /// 只活在一个 PLAY 块里，不进快照。
@@ -739,12 +770,6 @@ pub struct ConstructedSession {
     /// 它的 `TAG_SCRIPT_DATA_NUM_6` 是牌库顶那张牌的 dbfId。0 / 负值删键（0 = 不再知道下一张）。
     /// 不进重连快照：全量实体快照会把实体标签（含定义块收尾补发的这一项）重放一遍，由它重建。
     pub alt_text: IndexMap<i64, i64>,
-    /// 本局生效过的动物伙伴升级（Q17 第 5b 批），同一来源实体只记一次；该侧此后的动物伙伴费用 = 3 + 各次加价
-    ///（驯服宠物 / 迁徙的雷象 / 自由漫步的悬停池按它算）。快照重放看不到 `SUB_SPELL_END`，进重连快照的 history 组。
-    pub companion_upgrades: Vec<CompanionUpgrade>,
-    /// 每局一次账本（U-8）：只在确定用掉时置位，按打出 / 施放的那一方与同名族记；新局清空，随动作检查点回滚，
-    /// 重连时随快照恢复。
-    pub(crate) once_per_game: super::once_per_game::OncePerGameLedger,
     pub imbue: IndexMap<i64, i64>,
     pub starship_discount: IndexMap<i64, i64>,
     pub titan_used1: IndexMap<i64, i64>,
@@ -792,31 +817,18 @@ pub struct ConstructedSession {
     pub hand_attack: IndexMap<i64, i64>,
     pub my_secret_cards: IndexMap<i64, String>,
     pub play_seq: i64,
-    /// 玩家 → 奥秘身份 → 实际触发次数。空身份仍计数，不猜候选。
-    pub secret_triggers: IndexMap<i64, IndexMap<String, i64>>,
     /// 当前解析会话内的触发块去重；重连时不恢复块序号。
     pub secret_trigger_blocks: IndexSet<i64>,
     /// 事件缓冲丢过事件：本局视图可能不完整（`GameVM.pendingOverflow`，P3-25）。
     pub pending_overflowed: bool,
-    pub my_grave: IndexMap<String, GraveEntry>,
-    pub opp_grave: IndexMap<String, GraveEntry>,
     /// 第十二轮第 9 / 13 族：进过墓地的实体 → 进墓地时的卡号（双方）。饥饿古树 `EDR_494e` / 霜之哀伤
     /// `ICC_314t1e` 附魔的 `TAG_SCRIPT_DATA_NUM_1` 指向被吃 / 被杀的随从实体，它们都在墓地，而
     /// `known_card_id_of_entity` 不查墓地，反查走这里。只记日志揭示过的卡号（对手侧不揭示就没有，不猜）。
     /// 新局清空；不进重连快照（重连的全量实体重放会连同卡号再建一遍，与 `ench_parent` 同组）。
     pub grave_entity_cards: IndexMap<i64, String>,
-    pub death_seq: i64,
     pub fatigue: IndexMap<i64, i64>,
-    pub my_minions_died: i64,
-    pub opp_minions_died: i64,
-    pub my_minions_died_this_turn: i64,
-    pub opp_minions_died_this_turn: i64,
-    pub my_spell_schools: IndexMap<String, i64>,
-    pub opp_spell_schools: IndexMap<String, i64>,
-    pub my_cards_drawn: i64,
-    pub opp_cards_drawn: i64,
-    pub my_think_ms: i64,
-    pub opp_think_ms: i64,
+
+    pub minions_died_this_turn: PerSide<i64>,
     pub turn_start_wall: i64,
     pub effects: IndexMap<i64, EffectEntry>,
     pub quest_tag_cache: IndexMap<i64, QuestTagCache>,
@@ -827,23 +839,8 @@ pub struct ConstructedSession {
     /// 带 `SECRET_LOCKED` 的奥秘实体（Tight-Lipped Witness 在场时奥秘不会揭示，B2-04）：
     /// 这期间「没触发」不说明任何事，排除一律不落。
     pub secret_locked: IndexSet<i64>,
-    /// 无面谜团（TIME_860）的结算记录，按回合聚合（B2-03）。
-    pub faceless_enigma: IndexMap<i64, FacelessEnigmaRec>,
     /// 被反制的实体（`COUNTER` = 1，B2-15）：这次打出不计法术类计数。
     pub countered: IndexSet<i64>,
-    /// 被反制的已打出牌（cardId → 次数）：`my_played` / `opp_played` 仍记这次打出（卡确实打出了），
-    /// 由它们派生的「本局施放法术」类计数（法术总数 / 神圣 / 奥秘）扣掉这部分（B2-15）。
-    pub my_countered_played: IndexMap<String, i64>,
-    pub opp_countered_played: IndexMap<String, i64>,
-    /// Accepted spells whose PLAY outcome is not known: still in flight, or abandoned
-    /// because the outcome can never be observed (turn ended or parser restarted before
-    /// the PLAY closed). They are still played cards, but neither successful casts nor
-    /// confirmed countered casts.
-    pub(crate) my_unconfirmed_spells: IndexMap<String, i64>,
-    pub(crate) opp_unconfirmed_spells: IndexMap<String, i64>,
-    pub(crate) pending_spell_casts: Vec<PendingSpellCast>,
-    /// 对手手牌里做过「预备」的实体（`PREPARE_REVEALED` 出现过，B2-20）。
-    pub opp_prepared: IndexSet<i64>,
     /// 兆示层数（`HERALD_COLOSSAL_AMOUNT`，按玩家；0 值不覆盖，同 HDT，B2-21）。
     pub herald: IndexMap<i64, i64>,
     /// 本局恢复的生命值（`AMOUNT_HEALED_THIS_GAME`，按玩家，`card-support-questions.md` Q17）。
@@ -859,9 +856,6 @@ pub struct ConstructedSession {
     pub cthun_abilities: IndexMap<i64, i64>,
     /// 拼装随从的两半 dbf（实体 → [`CRAFTABLE_FIRST_HALF_DBID`, `CRAFTABLE_SECOND_HALF_DBID`]，F1-01）。
     pub assembled: IndexMap<i64, [i64; 2]>,
-    /// 本回合 / 上一回合打出的种族与法术学派（Kindred 的激活条件，B2-21）。
-    pub my_kindred: KindredLog,
-    pub opp_kindred: KindredLog,
     /// 本回合打出过的实体（双方；B2-06 回溯重放去重）。
     pub turn_played: IndexSet<i64>,
     /// 本回合抽到过的实体（双方；B2-06 回溯重放去重、回滚撤销）。

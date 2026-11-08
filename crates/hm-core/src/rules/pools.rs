@@ -9,15 +9,17 @@
 //! | `POOL_RULES` | [`PoolTables::pool_rules`] |
 //! | `DrawPoolFilter` / `DrawPoolCard` | [`DrawPoolFilter`] / [`DrawPoolCard`] |
 //! | `DRAW_POOL_RULES` / `drawPoolOf` | [`PoolTables::draw_pool_of`] |
-//! | `hasDeclaredPoolRule` | [`super::RuleSet::has_declared_pool_rule`]（需并查生成池） |
-//! | `poolKindOf` | [`super::RuleSet::pool_kind_of`]（同上） |
+//! | `hasDeclaredPoolRule` | `RuleSet::has_declared_pool_rule`（仅测试 / `test-support`，并查生成池） |
+//! | `poolKindOf` | [`super::RuleSet::pool_kind_of`] |
 //! | `cardMatchesDrawPool` | [`card_matches_draw_pool`] |
 //!
 //! `deckCondition` 段登两类条件卡：“如果你的牌库里没有 X”的 X 是一条 [`DrawPoolFilter`]
 //! （[`PoolTables::deck_condition_of`]）；带 `conditionKind` 键的是看对局状态的手牌条件
 //! （[`HandCondition`]，[`PoolTables::hand_condition_of`]），判定在 `tracker::condition_hints`。
 
-use indexmap::{IndexMap, IndexSet};
+use indexmap::IndexMap;
+#[cfg(any(test, feature = "test-support"))]
+use indexmap::IndexSet;
 use serde::{Deserialize, Serialize};
 use serde_json::Value;
 
@@ -25,6 +27,9 @@ use crate::card_id::strip_set_prefix;
 use crate::cards_db::{matches_minion_race, SUPPLEMENT_ACTIONS, SUPPLEMENT_TAGS};
 
 use super::data::RuleLoader;
+#[cfg(any(test, feature = "test-support"))]
+use super::data::TableSource;
+#[cfg(any(test, feature = "test-support"))]
 use super::meta::{rule_table, RuleExpect, RuleMetaError, RuleTable};
 
 /// 墓地池种类。
@@ -892,14 +897,19 @@ pub struct PoolTables {
     deck_condition_rules: IndexMap<String, DrawPoolFilter>,
     /// `deckCondition` 段里的手牌条件（与 `deck_condition_rules` 不重键）。
     hand_condition_rules: IndexMap<String, HandCondition>,
-    pool_src: String,
-    pool_verified: String,
-    draw_src: String,
-    draw_verified: String,
-    list_src: String,
-    list_verified: String,
-    condition_src: String,
-    condition_verified: String,
+    /// 四段各自的登记头；文件没装上时为 `None`：表不登记。
+    #[cfg(any(test, feature = "test-support"))]
+    sources: Option<PoolSources>,
+}
+
+/// `poolRules.json` 四段的登记头（`pool` / `drawPool` / `deckList` / `deckCondition`）。
+#[cfg(any(test, feature = "test-support"))]
+#[derive(Debug, Clone, Default)]
+struct PoolSources {
+    pool: TableSource,
+    draw: TableSource,
+    list: TableSource,
+    condition: TableSource,
 }
 
 impl PoolTables {
@@ -990,24 +1000,25 @@ impl PoolTables {
             }
         }
 
-        let (pool_src, pool_verified) = super::data::src_and_verified(pool_section);
-        let (draw_src, draw_verified) = super::data::src_and_verified(draw_section);
-        let (list_src, list_verified) = super::data::src_and_verified(list_section);
-        let (condition_src, condition_verified) = super::data::src_and_verified(condition_section);
+        if raw.is_some() {
+            loader.verified_noted(FILE, Some("pool"), pool_section);
+            loader.verified_noted(FILE, Some("drawPool"), draw_section);
+            loader.verified_noted(FILE, Some("deckList"), list_section);
+            loader.verified_noted(FILE, Some("deckCondition"), condition_section);
+        }
         Self {
             pool_rules,
             draw_pool_rules,
             deck_list_rules,
             deck_condition_rules,
             hand_condition_rules,
-            pool_src: pool_src.unwrap_or_default(),
-            pool_verified: pool_verified.unwrap_or_default(),
-            draw_src: draw_src.unwrap_or_default(),
-            draw_verified: draw_verified.unwrap_or_default(),
-            list_src: list_src.unwrap_or_default(),
-            list_verified: list_verified.unwrap_or_default(),
-            condition_src: condition_src.unwrap_or_default(),
-            condition_verified: condition_verified.unwrap_or_default(),
+            #[cfg(any(test, feature = "test-support"))]
+            sources: raw.map(|doc| PoolSources {
+                pool: TableSource::of(doc, pool_section),
+                draw: TableSource::of(doc, draw_section),
+                list: TableSource::of(doc, list_section),
+                condition: TableSource::of(doc, condition_section),
+            }),
         }
     }
 
@@ -1052,7 +1063,11 @@ impl PoolTables {
 
     /// 本模块规则表登记（C-12）：查询卡都是随从 / 法术 / 武器 / 英雄牌；池按条件算出的成员不在表里，过滤器点名的卡
     /// 另登记一张（复审 H-10）。两类条件卡同登 `DECK_CONDITION_RULES`。
-    pub(super) fn rule_tables(&self, game_build: &str) -> Vec<Result<RuleTable, RuleMetaError>> {
+    #[cfg(any(test, feature = "test-support"))]
+    pub(super) fn rule_tables(&self) -> Vec<Result<RuleTable, RuleMetaError>> {
+        let Some(sources) = &self.sources else {
+            return Vec::new();
+        };
         let mut named = IndexSet::new();
         for filter in self.draw_pool_rules.values() {
             draw_filter_ids(filter, &mut named);
@@ -1060,17 +1075,16 @@ impl PoolTables {
         vec![
             rule_table(
                 "POOL_RULES",
-                &self.pool_src,
-                &self.pool_verified,
+                &sources.pool.src,
+                &sources.pool.verified,
                 self.pool_rules.keys().cloned(),
                 Some(RuleExpect::types(&["MINION", "SPELL"])),
-                None,
-                game_build,
+                &sources.pool.game_build,
             ),
             rule_table(
                 "DRAW_POOL_RULES",
-                &self.draw_src,
-                &self.draw_verified,
+                &sources.draw.src,
+                &sources.draw.verified,
                 self.draw_pool_rules.keys().cloned(),
                 Some(RuleExpect::types(&[
                     "MINION",
@@ -1080,32 +1094,29 @@ impl PoolTables {
                     "LOCATION",
                     "HERO_POWER",
                 ])),
-                None,
-                game_build,
+                &sources.draw.game_build,
             ),
             rule_table(
                 "DRAW_POOL_NAMED_IDS",
-                &self.draw_src,
-                &self.draw_verified,
+                &sources.draw.src,
+                &sources.draw.verified,
                 named,
                 None,
-                None,
-                game_build,
+                &sources.draw.game_build,
             ),
             rule_table(
                 "DECK_LIST_RULES",
-                &self.list_src,
-                &self.list_verified,
+                &sources.list.src,
+                &sources.list.verified,
                 self.deck_list_rules.keys().cloned(),
                 Some(RuleExpect::types(&["MINION", "SPELL"])),
-                None,
-                game_build,
+                &sources.list.game_build,
             ),
             // 孤胆游侠雷诺 `WW_0700` 是英雄牌（"If your deck started with no duplicates"）
             rule_table(
                 "DECK_CONDITION_RULES",
-                &self.condition_src,
-                &self.condition_verified,
+                &sources.condition.src,
+                &sources.condition.verified,
                 self.deck_condition_rules
                     .keys()
                     .chain(self.hand_condition_rules.keys())
@@ -1113,14 +1124,14 @@ impl PoolTables {
                 Some(RuleExpect::types(&[
                     "MINION", "SPELL", "WEAPON", "LOCATION", "HERO",
                 ])),
-                None,
-                game_build,
+                &sources.condition.game_build,
             ),
         ]
     }
 }
 
 /// 抽牌池过滤器点名的卡（`ids`，含 OR 子池）：同来源卡一样登记，补丁日写错时对照夹具会红。
+#[cfg(any(test, feature = "test-support"))]
 pub(super) fn draw_filter_ids(filter: &DrawPoolFilter, out: &mut IndexSet<String>) {
     out.extend(filter.ids.iter().flatten().cloned());
     for sub in filter.any.iter().flatten() {
@@ -1650,7 +1661,7 @@ mod tests {
         }
         assert_eq!(loader.issues().len(), 6, "{:?}", loader.issues());
         let table = t
-            .rule_tables("256589")
+            .rule_tables()
             .into_iter()
             .find_map(|r| r.ok().filter(|t| t.name == "DECK_CONDITION_RULES"))
             .expect("条件卡表");

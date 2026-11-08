@@ -1,14 +1,14 @@
 //! `impl RulesProvider for RuleSet`：把 [`crate::rules::RuleSet`] 接到
-//! [`crate::tracker::rules_api::RulesProvider`] 上（三条接线之一）。
+//! [`crate::tracker::rules_api::RulesProvider`] 上。
 //!
-//! tracker 只声明了 trait 形状（15 项）并给出 `NoRules`
+//! tracker 只声明了 trait 形状并给出 `NoRules`
 //! 空实现，规则层只提供表与查询函数。本模块是两边的唯一焊点，**不含任何新逻辑**
-//! —— 每一项都是「trait 方法 → `RuleSet` 同名函数」的直通，外加三类机械转换：
+//! —— 每一项都是「trait 方法 → `RuleSet` 同名函数」的直通，外加两类机械转换（奥秘触发 / 条件上下文 /
+//! 触发信息、墓地池种类、玩家计数器标签种类直接引用规则层的同一份类型，不转换）：
 //!
 //! | 转换 | 原因 |
 //! | --- | --- |
-//! | `rules_api::{SecretTrigger, SecretTriggerCtx, SecretTriggerInfo, PoolKind, PlayerCounterTagKind}` ↔ `rules::{secrets, pools, special_counters}` 的同名类型 | 两包并行时各自声明了一份；字段 / 变体逐一相同，转换是恒等映射（由本模块的用例逐变体锁住） |
-//! | `rules_api::CounterTable` → 规则 JSON 的表名 | 规则层按字符串键存 44 张白名单，trait 侧是枚举（见 [`CounterTable::as_key`](crate::tracker::rules_api::CounterTable::as_key)） |
+//! | `rules_api::CounterTable` → 规则 JSON 的表名 | 规则层按字符串键存各张白名单，trait 侧是枚举（见 [`CounterTable::as_key`](crate::tracker::rules_api::CounterTable::as_key)） |
 //! | `CardData` → [`RelatedCardLite`] | `secret_ids_from_related_cards` 只用 `id` / `type` / `mechanics` 三项 |
 //!
 //! # 逐项对照
@@ -39,17 +39,8 @@
 //! | `is_faceless_enigma` / `past_secret_source` | `secrets()` 的同名查询（TD-E-109） |
 //!
 //! 计数运算统一由 `RulesProvider` 的默认方法执行，规则层只提供表与每张牌的减费值。
-//!
-//! # `SecretTriggerCtx` 的形状对齐
-//!
-//! 两边都是 14 个全 `Option` 字段，语义同为「缺字段 = 无法确认 ⇒ 不排除」，
-//! 字段名逐一相同。`secret_ctx` 是逐字段搬运，`ctx_shapes_match` 用例用
-//! 「每个字段单独置位」的 14 次往返锁住它不漏字段。
 
-use super::rules_api::{
-    CounterTable, PlayerCounterTagKind as ApiTagKind, PoolKind as ApiPoolKind, RulesProvider,
-    SecretTrigger as ApiTrigger, SecretTriggerCtx as ApiCtx, SecretTriggerInfo as ApiTriggerInfo,
-};
+use super::rules_api::{CounterTable, RulesProvider};
 use crate::card_id::strip_set_prefix;
 use crate::cards_db::CardData;
 use crate::types::OracleKind;
@@ -63,116 +54,6 @@ use crate::rules::special_counters::{
     PlayerCounterTagKind, LIBRAM_REDUCTION_ON_DEATH, LIBRAM_REDUCTION_ON_PLAY,
 };
 use crate::rules::RuleSet;
-
-/// trait 侧触发枚举 → 规则层触发枚举（同集同名）。
-fn trigger_in(t: ApiTrigger) -> SecretTrigger {
-    match t {
-        ApiTrigger::MinionPlayed => SecretTrigger::MinionPlayed,
-        ApiTrigger::SpellPlayed => SecretTrigger::SpellPlayed,
-        ApiTrigger::AttackHero => SecretTrigger::AttackHero,
-        ApiTrigger::AttackHeroByMinion => SecretTrigger::AttackHeroByMinion,
-        ApiTrigger::AttackMinion => SecretTrigger::AttackMinion,
-        ApiTrigger::AttackByMinion => SecretTrigger::AttackByMinion,
-        ApiTrigger::AttackAny => SecretTrigger::AttackAny,
-        ApiTrigger::OppMinionDied => SecretTrigger::OppMinionDied,
-        ApiTrigger::EndMyTurn => SecretTrigger::EndMyTurn,
-        ApiTrigger::CardDrawn => SecretTrigger::CardDrawn,
-        ApiTrigger::CardPlayed => SecretTrigger::CardPlayed,
-        ApiTrigger::MinionDealtDamage => SecretTrigger::MinionDealtDamage,
-        ApiTrigger::OwnerTurnStart => SecretTrigger::OwnerTurnStart,
-        ApiTrigger::HeroPowerUsed => SecretTrigger::HeroPowerUsed,
-        ApiTrigger::SpellTargetsMinion => SecretTrigger::SpellTargetsMinion,
-    }
-}
-
-/// 规则层触发枚举 → trait 侧（`secret_trigger_info` 的 `triggers` 用）。
-fn trigger_out(t: SecretTrigger) -> ApiTrigger {
-    match t {
-        SecretTrigger::MinionPlayed => ApiTrigger::MinionPlayed,
-        SecretTrigger::SpellPlayed => ApiTrigger::SpellPlayed,
-        SecretTrigger::AttackHero => ApiTrigger::AttackHero,
-        SecretTrigger::AttackHeroByMinion => ApiTrigger::AttackHeroByMinion,
-        SecretTrigger::AttackMinion => ApiTrigger::AttackMinion,
-        SecretTrigger::AttackByMinion => ApiTrigger::AttackByMinion,
-        SecretTrigger::AttackAny => ApiTrigger::AttackAny,
-        SecretTrigger::OppMinionDied => ApiTrigger::OppMinionDied,
-        SecretTrigger::EndMyTurn => ApiTrigger::EndMyTurn,
-        SecretTrigger::CardDrawn => ApiTrigger::CardDrawn,
-        SecretTrigger::CardPlayed => ApiTrigger::CardPlayed,
-        SecretTrigger::MinionDealtDamage => ApiTrigger::MinionDealtDamage,
-        SecretTrigger::OwnerTurnStart => ApiTrigger::OwnerTurnStart,
-        SecretTrigger::HeroPowerUsed => ApiTrigger::HeroPowerUsed,
-        SecretTrigger::SpellTargetsMinion => ApiTrigger::SpellTargetsMinion,
-    }
-}
-
-/// trait 侧条件上下文 → 规则层条件上下文（逐字段搬运，14 项）。
-fn secret_ctx(c: &ApiCtx) -> SecretTriggerCtx {
-    SecretTriggerCtx {
-        owner_minions_in_play: c.owner_minions_in_play,
-        owner_board_occupancy: c.owner_board_occupancy,
-        actor_minions_in_play: c.actor_minions_in_play,
-        owner_hand_size: c.owner_hand_size,
-        actor_cards_played_this_turn: c.actor_cards_played_this_turn,
-        actor_cards_drawn_this_turn: c.actor_cards_drawn_this_turn,
-        played_entered_hand_this_turn: c.played_entered_hand_this_turn,
-        target_has_divine_shield: c.target_has_divine_shield,
-        attacker_is_hero: c.attacker_is_hero,
-        died_has_deathrattle: c.died_has_deathrattle,
-        is_actor_turn: c.is_actor_turn,
-        owner_has_unknown_in_play: c.owner_has_unknown_in_play,
-        minion_damage_dealt: c.minion_damage_dealt,
-        owner_hero_damaged_this_turn: c.owner_hero_damaged_this_turn,
-    }
-}
-
-fn trigger_info_out(info: SecretTriggerInfo) -> ApiTriggerInfo {
-    ApiTriggerInfo {
-        triggers: info.triggers.into_iter().map(trigger_out).collect(),
-        manual_only: info.manual_only,
-        conditional: info.conditional,
-    }
-}
-
-fn pool_kind_out(kind: PoolKind) -> ApiPoolKind {
-    match kind {
-        PoolKind::Resurrect => ApiPoolKind::Resurrect,
-        PoolKind::Deathrattle => ApiPoolKind::Deathrattle,
-        PoolKind::Murloc => ApiPoolKind::Murloc,
-        PoolKind::Mech => ApiPoolKind::Mech,
-        PoolKind::Taunt => ApiPoolKind::Taunt,
-    }
-}
-
-fn tag_kind_out(kind: PlayerCounterTagKind) -> ApiTagKind {
-    use PlayerCounterTagKind as K;
-    match kind {
-        K::Corpses => ApiTagKind::Corpses,
-        K::CorpsesSpent => ApiTagKind::CorpsesSpent,
-        K::Excavate => ApiTagKind::Excavate,
-        K::MaxResources => ApiTagKind::MaxResources,
-        K::OverloadOwed => ApiTagKind::OverloadOwed,
-        K::OverloadLocked => ApiTagKind::OverloadLocked,
-        K::OverloadGame => ApiTagKind::OverloadGame,
-        K::HeroPower => ApiTagKind::HeroPower,
-        K::Jade => ApiTagKind::Jade,
-        K::Invoke => ApiTagKind::Invoke,
-        K::CthunAtk => ApiTagKind::CthunAtk,
-        K::CthunHp => ApiTagKind::CthunHp,
-        K::CthunEye => ApiTagKind::CthunEye,
-        K::CthunBody => ApiTagKind::CthunBody,
-        K::CthunMaw => ApiTagKind::CthunMaw,
-        K::CthunHeart => ApiTagKind::CthunHeart,
-        K::Imbue => ApiTagKind::Imbue,
-        K::Starship => ApiTagKind::Starship,
-        K::Herald => ApiTagKind::Herald,
-        K::CthunAbilities => ApiTagKind::CthunAbilities,
-        K::Healed => ApiTagKind::Healed,
-        K::LeylineTrigger => ApiTagKind::LeylineTrigger,
-        K::Asteroid => ApiTagKind::Asteroid,
-        K::AnimalCompanion => ApiTagKind::AnimalCompanion,
-    }
-}
 
 /// `CardData` → [`RelatedCardLite`]（只取判定用到的三项）。
 fn related_lite(card: &CardData) -> RelatedCardLite {
@@ -219,8 +100,8 @@ impl RulesProvider for RuleSet {
         RuleSet::held_oracle_cap(self, card_id).and_then(|cap| usize::try_from(cap).ok())
     }
 
-    fn secrets_eliminated_by(&self, trigger: ApiTrigger, ctx: &ApiCtx) -> Vec<String> {
-        RuleSet::secrets_eliminated_by(self, trigger_in(trigger), Some(&secret_ctx(ctx)))
+    fn secrets_eliminated_by(&self, trigger: SecretTrigger, ctx: &SecretTriggerCtx) -> Vec<String> {
+        RuleSet::secrets_eliminated_by(self, trigger, Some(ctx))
     }
 
     fn normalize_secret_id(&self, card_id: &str) -> String {
@@ -240,22 +121,29 @@ impl RulesProvider for RuleSet {
         RuleSet::secret_source_eliminations(self, pool_ids, allowed)
     }
 
-    fn secret_trigger_info(&self, normalized_card_id: &str) -> ApiTriggerInfo {
-        trigger_info_out(RuleSet::secret_trigger_info(self, normalized_card_id))
+    fn secret_trigger_info(&self, normalized_card_id: &str) -> SecretTriggerInfo {
+        RuleSet::secret_trigger_info(self, normalized_card_id)
     }
 
-    fn player_counter_tag(&self, tag: &str) -> Option<ApiTagKind> {
+    fn player_counter_tag(&self, tag: &str) -> Option<PlayerCounterTagKind> {
         self.special_counters()
             .player_counter_tags()
             .get(tag)
             .copied()
-            .map(tag_kind_out)
     }
 
     fn counter_table_contains(&self, table: CounterTable, card_id: &str) -> bool {
         self.special_counters()
             .table(table.as_key())
             .contains(strip_set_prefix(card_id))
+    }
+
+    fn counter_table_ids(&self, table: CounterTable) -> Vec<&str> {
+        self.special_counters()
+            .table(table.as_key())
+            .iter()
+            .map(String::as_str)
+            .collect()
     }
 
     fn libram_reduction_on_play(&self, card_id: &str) -> Option<i64> {
@@ -266,8 +154,8 @@ impl RulesProvider for RuleSet {
         libram_per(&LIBRAM_REDUCTION_ON_DEATH, card_id)
     }
 
-    fn pool_kind_of(&self, card_id: &str) -> Option<ApiPoolKind> {
-        RuleSet::pool_kind_of(self, card_id).map(pool_kind_out)
+    fn pool_kind_of(&self, card_id: &str) -> Option<PoolKind> {
+        RuleSet::pool_kind_of(self, card_id)
     }
 
     fn draw_pool_of(&self, card_id: &str) -> Option<&DrawPoolFilter> {
@@ -356,8 +244,7 @@ impl RulesProvider for RuleSet {
 
 #[cfg(test)]
 mod tests {
-    use super::{secret_ctx, trigger_in, trigger_out, ApiCtx, ApiTrigger};
-    use crate::rules::secrets::SECRET_TRIGGERS_ALL;
+    use crate::rules::secrets::{SecretTrigger, SecretTriggerCtx};
     use crate::rules::special_counters::COUNTER_TABLE_NAMES;
     use crate::rules::RuleSet;
     use crate::tracker::rules_api::{CounterTable, RulesProvider, COUNTER_TABLES_ALL};
@@ -372,7 +259,7 @@ mod tests {
             .join("rules")
     }
 
-    /// 44 张表的枚举名与 JSON 键同集同序：任一侧加表而另一侧忘了加，这里就红。
+    /// 各张表的枚举名与 JSON 键同集同序：任一侧加表而另一侧忘了加，这里就红。
     #[test]
     fn counter_table_keys_match_rule_table_names() {
         let from_enum: Vec<&str> = COUNTER_TABLES_ALL.iter().map(|t| t.as_key()).collect();
@@ -395,77 +282,6 @@ mod tests {
                 "{} 在 specialCounters.json 里查不到",
                 table.as_key()
             );
-        }
-    }
-
-    #[test]
-    fn trigger_round_trips_for_every_variant() {
-        for t in SECRET_TRIGGERS_ALL {
-            assert_eq!(trigger_in(trigger_out(t)), t);
-        }
-        // trait 侧的 15 个变体也各走一遍（两边同集）
-        for t in [
-            ApiTrigger::MinionPlayed,
-            ApiTrigger::SpellPlayed,
-            ApiTrigger::AttackHero,
-            ApiTrigger::AttackHeroByMinion,
-            ApiTrigger::AttackMinion,
-            ApiTrigger::AttackByMinion,
-            ApiTrigger::AttackAny,
-            ApiTrigger::OppMinionDied,
-            ApiTrigger::EndMyTurn,
-            ApiTrigger::CardDrawn,
-            ApiTrigger::CardPlayed,
-            ApiTrigger::MinionDealtDamage,
-            ApiTrigger::OwnerTurnStart,
-            ApiTrigger::HeroPowerUsed,
-            ApiTrigger::SpellTargetsMinion,
-        ] {
-            assert_eq!(trigger_in(t).as_str(), t.as_str());
-        }
-    }
-
-    /// 14 个字段逐个单独置位：漏搬一个字段这里就红。
-    #[test]
-    fn ctx_shapes_match_field_by_field() {
-        /// 「字段名 → 置位器」：14 个字段各一条。
-        type Setter = (&'static str, fn(&mut ApiCtx));
-        let setters: [Setter; 14] = [
-            ("ownerMinionsInPlay", |c| c.owner_minions_in_play = Some(3)),
-            ("ownerBoardOccupancy", |c| c.owner_board_occupancy = Some(3)),
-            ("actorMinionsInPlay", |c| c.actor_minions_in_play = Some(3)),
-            ("ownerHandSize", |c| c.owner_hand_size = Some(3)),
-            ("actorCardsPlayedThisTurn", |c| {
-                c.actor_cards_played_this_turn = Some(3);
-            }),
-            ("actorCardsDrawnThisTurn", |c| {
-                c.actor_cards_drawn_this_turn = Some(3);
-            }),
-            ("playedEnteredHandThisTurn", |c| {
-                c.played_entered_hand_this_turn = Some(true);
-            }),
-            ("targetHasDivineShield", |c| {
-                c.target_has_divine_shield = Some(true);
-            }),
-            ("attackerIsHero", |c| c.attacker_is_hero = Some(true)),
-            ("diedHasDeathrattle", |c| {
-                c.died_has_deathrattle = Some(true);
-            }),
-            ("isActorTurn", |c| c.is_actor_turn = Some(true)),
-            ("ownerHasUnknownInPlay", |c| {
-                c.owner_has_unknown_in_play = Some(true);
-            }),
-            ("minionDamageDealt", |c| c.minion_damage_dealt = Some(3)),
-            ("ownerHeroDamagedThisTurn", |c| {
-                c.owner_hero_damaged_this_turn = Some(true);
-            }),
-        ];
-        let base = secret_ctx(&ApiCtx::default());
-        for (name, set) in setters {
-            let mut api = ApiCtx::default();
-            set(&mut api);
-            let converted = secret_ctx(&api);
-            assert_ne!(converted, base, "{name} 没有搬过去");
         }
     }
 
@@ -503,10 +319,33 @@ mod tests {
             "复活术（FP1_020）在 manualOnly 表内"
         );
         assert!(
-            !p.secrets_eliminated_by(ApiTrigger::MinionPlayed, &ApiCtx::default())
+            !p.secrets_eliminated_by(SecretTrigger::MinionPlayed, &SecretTriggerCtx::default())
                 .is_empty(),
             "打出随从应能排除若干奥秘"
         );
+    }
+
+    /// 整表读出的 id 与「含不含」同一份：每一张读出的 id 都在表里，空规则表读出空表。
+    #[test]
+    fn counter_table_ids_lists_the_whole_table() {
+        let rules = RuleSet::load(&repo_rules_dir());
+        let p: &dyn RulesProvider = &rules;
+        let ids = p.counter_table_ids(CounterTable::SecretsTriggeredCounterCards);
+        assert_eq!(ids, ["DMF_109", "MIS_914", "TTN_088"]);
+        for table in COUNTER_TABLES_ALL {
+            let ids = p.counter_table_ids(table);
+            assert!(!ids.is_empty(), "{} 读出空表", table.as_key());
+            for id in ids {
+                assert!(
+                    p.counter_table_contains(table, id),
+                    "{} 读出的 {id} 表里却查不到",
+                    table.as_key()
+                );
+            }
+        }
+        assert!(crate::tracker::rules_api::NoRules
+            .counter_table_ids(CounterTable::SecretsTriggeredCounterCards)
+            .is_empty());
     }
 
     /// TD-E-109：此前写死在 tracker 里的卡号现在都从仓库规则表读出来（接线 + 条目各一条）。

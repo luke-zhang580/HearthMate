@@ -9,6 +9,9 @@ use serde::Deserialize;
 use crate::card_id::strip_set_prefix;
 
 use super::data::RuleLoader;
+#[cfg(any(test, feature = "test-support"))]
+use super::data::TableSource;
+#[cfg(any(test, feature = "test-support"))]
 use super::meta::{rule_table, RuleExpect, RuleMetaError, RuleTable};
 
 pub(super) const FILE: &str = "oncePerGame.json";
@@ -88,8 +91,9 @@ impl RawRule {
 #[derive(Debug, Clone, Default)]
 pub struct OncePerGameTables {
     rules: IndexMap<String, OncePerGameRule>,
-    src: String,
-    verified: String,
+    /// 登记头；文件没装上时为 `None`：表不登记。
+    #[cfg(any(test, feature = "test-support"))]
+    source: Option<TableSource>,
 }
 
 impl OncePerGameTables {
@@ -113,15 +117,18 @@ impl OncePerGameTables {
                 Err(err) => loader.note(FILE, format!("条目 {key} 结构非法（{err}），已丢弃")),
             }
         }
-        let (src, verified) = super::data::src_and_verified(raw);
+        if let Some(doc) = raw {
+            loader.verified_noted(FILE, None, Some(doc));
+        }
         Self {
             rules,
-            src: src.unwrap_or_default(),
-            verified: verified.unwrap_or_default(),
+            #[cfg(any(test, feature = "test-support"))]
+            source: raw.map(|doc| TableSource::of(doc, Some(doc))),
         }
     }
 
-    /// 外置表。
+    /// 外置表（整表只给用例核对；查询走 [`OncePerGameTables::once_per_game_of`]）。
+    #[cfg(any(test, feature = "test-support"))]
     #[must_use]
     pub fn rules(&self) -> &IndexMap<String, OncePerGameRule> {
         &self.rules
@@ -134,15 +141,18 @@ impl OncePerGameTables {
     }
 
     /// 规则表登记（C-12）。
-    pub(super) fn rule_tables(&self, game_build: &str) -> Vec<Result<RuleTable, RuleMetaError>> {
+    #[cfg(any(test, feature = "test-support"))]
+    pub(super) fn rule_tables(&self) -> Vec<Result<RuleTable, RuleMetaError>> {
+        let Some(source) = &self.source else {
+            return Vec::new();
+        };
         vec![rule_table(
             "ONCE_PER_GAME_RULES",
-            &self.src,
-            &self.verified,
+            &source.src,
+            &source.verified,
             self.rules.keys().cloned(),
             Some(RuleExpect::text("(?i)once per game")),
-            None,
-            game_build,
+            &source.game_build,
         )]
     }
 }

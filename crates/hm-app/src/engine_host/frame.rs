@@ -60,6 +60,9 @@ pub struct EngineFrameInput {
     /// 追踪器明确说「不知道」的（计数器，侧）（`Tracker::unknown_counters`，复审 H-151）：快照里不带，
     /// 计数徽章据此任何模式都不出这些项
     pub unknown_counters: Vec<hm_core::counters::badges::UnknownCounter>,
+    /// 自动档按本局模式的可用卡池收起的（计数器，侧）（`Tracker::unreachable_counters`）：快照里不带，
+    /// 计数徽章据此在该侧三态为 auto 时不出这些项
+    pub unreachable_counters: Vec<hm_core::counters::badges::UnreachableCounter>,
     /// 客户端牌桌是否已出现（[`crate::engine::Engine::client_table`]）：留牌舞台的门。直接构造的输入为
     /// `Unknown`，不拦
     pub client_table: hm_core::overlay_vm::ClientTable,
@@ -91,6 +94,7 @@ impl EngineFrameInput {
             ),
             history_gap: e.tracker().history_gap(),
             unknown_counters: e.tracker().unknown_counters(),
+            unreachable_counters: e.tracker().unreachable_counters(),
             client_table: e.client_table(),
             revision,
         }

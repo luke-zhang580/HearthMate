@@ -1906,6 +1906,7 @@
         "playIndex": 2
       },
       {
+        "entityId": 0,
         "cardId": "EX1_012",
         "name": "血法师萨尔诺斯",
         "cost": 2,

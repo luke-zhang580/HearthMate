@@ -1,0 +1,839 @@
+{
+  "schemaVersion": 1,
+  "description": "Fixed capture INPUT. Regenerating overlay-replay.ndjson must never read that output back as settings input.",
+  "historicalProvenance": {
+    "fixturePath": "crates/hm-ui/fixtures/overlay-replay.ndjson",
+    "fixtureSha256": "0522506b9feafcf48452688021bd678a0ce11514149de60d8920fa8dabe359e1",
+    "commit": "a6a759540d20fcfebfadac05997532eea1be1c74",
+    "shaRole": "provenance only; do not require regenerated output to retain this hash"
+  },
+  "clock": {
+    "captureEndMs": 1790170140000,
+    "captureEndUtc": "2026-09-23T13:29:00.000Z",
+    "windowMs": 400,
+    "buckets": "absolute log millisecond time floor(time/windowMs)",
+    "injectedNow": "captureEndMs - (lastSourceLogMs - bucketEndLogMs)",
+    "offsetPolicy": "explicit case offsets; reconstructed against both original first match and turn timestamps"
+  },
+  "cardsSnapshot": {
+    "path": "fixtures/golden/cards/cards-snapshot-255026.json.gz",
+    "sha256": "34d705bc5e2e0ae28d1cc67dba7b19ff105a45fc5f9761dab556ea777584a7f6",
+    "decodedSha256": "cb3c438532808aa03b23908324cd0c6e00a37c0272f84b1be0118a60cf8fecea",
+    "build": 255026
+  },
+  "host": {
+    "language": "zh-CN",
+    "languageInput": "current repository locales/zh-CN.json; source manifest locks exact bytes",
+    "dataPlane": "current DataPlane::default()",
+    "hsProcessRunning": true,
+    "scene": "GAMEPLAY"
+  },
+  "cases": [
+    {
+      "case": "real-arena-underground-2026-09-10",
+      "source": {
+        "path": "fixtures/golden/power/real-arena-underground-2026-09-10/input.log",
+        "sha256": "949a8838ece3cd2665937dabfbd013ac695350e638d58eda4b076ed8acab13fb",
+        "decodedSha256": "949a8838ece3cd2665937dabfbd013ac695350e638d58eda4b076ed8acab13fb",
+        "lineLimit": null
+      },
+      "additionalInputs": [
+        {
+          "path": "fixtures/golden/power/real-arena-underground-2026-09-10/meta.json",
+          "sha256": "6a3dcbaad16baf45fe12e6d7d11170fe5d20b6f7cebeed9f33b9b5bdb5e95219"
+        },
+        {
+          "path": "fixtures/golden/power/real-arena-underground-2026-09-10/decks.log",
+          "sha256": "ffe0007e7046a693309c8db57cc0360becb41c99083cc149b68838ed49e9cfd0"
+        }
+      ],
+      "clock": {
+        "localOffsetMinutes": 493
+      },
+      "settings": {
+        "lang": "zh-CN",
+        "overlayEnabled": true,
+        "overlayPreview": false,
+        "overlayScale": 1,
+        "overlayOpacity": 0.94,
+        "overlayFontScale": 1,
+        "clickThroughLocked": false,
+        "showOpponentPanel": true,
+        "showSecrets": true,
+        "showOppHandMarkers": true,
+        "showCounters": true,
+        "counterModes": {
+          "fatigue": {
+            "mine": "auto",
+            "opp": "auto"
+          },
+          "died": {
+            "mine": "auto",
+            "opp": "auto"
+          },
+          "drawn": {
+            "mine": "auto",
+            "opp": "auto"
+          },
+          "played": {
+            "mine": "auto",
+            "opp": "auto"
+          },
+          "atk": {
+            "mine": "auto",
+            "opp": "auto"
+          },
+          "schools": {
+            "mine": "auto",
+            "opp": "auto"
+          },
+          "corpses": {
+            "mine": "auto",
+            "opp": "auto"
+          },
+          "corpsesSpent": {
+            "mine": "auto",
+            "opp": "auto"
+          },
+          "excavate": {
+            "mine": "auto",
+            "opp": "auto"
+          },
+          "dragons": {
+            "mine": "auto",
+            "opp": "auto"
+          },
+          "maxResources": {
+            "mine": "auto",
+            "opp": "auto"
+          },
+          "overload": {
+            "mine": "auto",
+            "opp": "auto"
+          },
+          "spells": {
+            "mine": "auto",
+            "opp": "auto"
+          },
+          "elementals": {
+            "mine": "auto",
+            "opp": "auto"
+          },
+          "heroPower": {
+            "mine": "auto",
+            "opp": "auto"
+          },
+          "menagerie": {
+            "mine": "auto",
+            "opp": "auto"
+          },
+          "classPlayed": {
+            "mine": "auto",
+            "opp": "auto"
+          },
+          "cthun": {
+            "mine": "auto",
+            "opp": "auto"
+          },
+          "jade": {
+            "mine": "auto",
+            "opp": "auto"
+          },
+          "galakrond": {
+            "mine": "auto",
+            "opp": "auto"
+          },
+          "cthunShattered": {
+            "mine": "auto",
+            "opp": "auto"
+          },
+          "pogo": {
+            "mine": "auto",
+            "opp": "auto"
+          },
+          "watchPost": {
+            "mine": "auto",
+            "opp": "auto"
+          },
+          "libram": {
+            "mine": "auto",
+            "opp": "auto"
+          },
+          "relic": {
+            "mine": "auto",
+            "opp": "auto"
+          },
+          "abyssalCurse": {
+            "mine": "auto",
+            "opp": "auto"
+          },
+          "imbue": {
+            "mine": "auto",
+            "opp": "auto"
+          },
+          "starship": {
+            "mine": "auto",
+            "opp": "auto"
+          },
+          "secrets": {
+            "mine": "auto",
+            "opp": "auto"
+          },
+          "holy": {
+            "mine": "auto",
+            "opp": "auto"
+          },
+          "starshipPieces": {
+            "mine": "auto",
+            "opp": "auto"
+          },
+          "spellsPlayed": {
+            "mine": "auto",
+            "opp": "auto"
+          },
+          "combo": {
+            "mine": "auto",
+            "opp": "auto"
+          },
+          "otherClass": {
+            "mine": "auto",
+            "opp": "auto"
+          },
+          "shuffled": {
+            "mine": "auto",
+            "opp": "auto"
+          },
+          "discovers": {
+            "mine": "auto",
+            "opp": "auto"
+          },
+          "heroAttacks": {
+            "mine": "auto",
+            "opp": "auto"
+          },
+          "elementalStreak": {
+            "mine": "auto",
+            "opp": "auto"
+          },
+          "locationsUsed": {
+            "mine": "auto",
+            "opp": "auto"
+          },
+          "damageOnTurn": {
+            "mine": "auto",
+            "opp": "auto"
+          },
+          "dragonsSummoned": {
+            "mine": "auto",
+            "opp": "auto"
+          },
+          "piratesSummoned": {
+            "mine": "auto",
+            "opp": "auto"
+          },
+          "treants": {
+            "mine": "auto",
+            "opp": "auto"
+          },
+          "treantsDead": {
+            "mine": "auto",
+            "opp": "auto"
+          },
+          "earthenGolem": {
+            "mine": "auto",
+            "opp": "auto"
+          },
+          "volatileSkeleton": {
+            "mine": "auto",
+            "opp": "auto"
+          },
+          "elwynnBoar": {
+            "mine": "auto",
+            "opp": "auto"
+          },
+          "chaoticTendril": {
+            "mine": "auto",
+            "opp": "auto"
+          },
+          "ceaseless": {
+            "mine": "auto",
+            "opp": "auto"
+          },
+          "dragonsInHand": {
+            "mine": "auto",
+            "opp": "auto"
+          },
+          "notInDeck": {
+            "mine": "auto",
+            "opp": "auto"
+          },
+          "overloadGame": {
+            "mine": "auto",
+            "opp": "auto"
+          },
+          "spellMana": {
+            "mine": "auto",
+            "opp": "auto"
+          },
+          "libramReduction": {
+            "mine": "auto",
+            "opp": "auto"
+          },
+          "herald": {
+            "mine": "auto",
+            "opp": "auto"
+          },
+          "kindred": {
+            "mine": "auto",
+            "opp": "auto"
+          },
+          "rafaam": {
+            "mine": "auto",
+            "opp": "auto"
+          }
+        },
+        "showGrave": true,
+        "showTimer": true,
+        "showOppDeckGuess": true,
+        "overlayShowDrawn": true,
+        "overlayDrawOdds": true,
+        "showEffects": false,
+        "showPlayOrder": false,
+        "showBgPanel": true,
+        "showDiscover": false,
+        "showSession": true,
+        "autoDetectDeck": true,
+        "hsPath": "",
+        "overlayPosDeck": {
+          "x": -1,
+          "y": -1
+        },
+        "overlayPosOpp": {
+          "x": -1,
+          "y": -1
+        },
+        "overlayPosBg": {
+          "x": -1,
+          "y": -1
+        },
+        "overlayPosArena": {
+          "x": -1,
+          "y": -1
+        },
+        "overlayPosMulligan": {
+          "x": -1,
+          "y": -1
+        },
+        "overlayPosOppHandMarkers": {
+          "x": -1,
+          "y": -1
+        },
+        "overlaySizeDeck": {
+          "w": 280,
+          "h": -1
+        },
+        "overlaySizeOpp": {
+          "w": 280,
+          "h": -1
+        },
+        "overlayHideWhenUnfocused": true,
+        "notifyTurnFlash": true,
+        "hotkeyToggleOverlay": "Alt+H",
+        "hotkeyToggleLock": "",
+        "hotkeyPanelDeck": "",
+        "hotkeyPanelOpp": "",
+        "hotkeyPanelBg": "",
+        "hotkeyPanelArena": "",
+        "hotkeyNextDeck": "",
+        "minimizeToTray": true,
+        "startMinimized": false,
+        "autoLaunch": false,
+        "clipboardWatch": false,
+        "checkUpdates": false,
+        "recordFriendlyMatches": true,
+        "extraWindows": false,
+        "extraWinDeckBounds": {
+          "x": -1,
+          "y": -1,
+          "w": 300,
+          "h": 600
+        },
+        "extraWinOppBounds": {
+          "x": -1,
+          "y": -1,
+          "w": 300,
+          "h": 600
+        },
+        "extraWinBgBounds": {
+          "x": -1,
+          "y": -1,
+          "w": 300,
+          "h": 600
+        },
+        "extraWinArenaBounds": {
+          "x": -1,
+          "y": -1,
+          "w": 300,
+          "h": 600
+        },
+        "obsEnabled": false,
+        "obsUrl": "ws://127.0.0.1:4455",
+        "obsPassword": "",
+        "obsAllowRemote": false,
+        "turnSound": false,
+        "turnSoundVolume": 0.5,
+        "twitchEnabled": false,
+        "twitchChannel": "",
+        "twitchNick": "",
+        "twitchOauth": "",
+        "httpOverlayEnabled": false,
+        "httpOverlayPort": 9666,
+        "cloudStatsEnabled": true,
+        "metaDemoMode": false,
+        "proxyMode": "system",
+        "proxyUrl": "",
+        "cnCardsFallback": false,
+        "constructedRank": "legend-diamond",
+        "constructedTime": "last-patch",
+        "bgMmrSlice": "mmr-100",
+        "bgTimeSlice": "last-patch",
+        "arenaTimeSlice": "last-patch",
+        "memoryReaderEnabled": true,
+        "streamerMode": false,
+        "streamerMaskAlways": false,
+        "overlayPosStreamerMask": {
+          "x": -1,
+          "y": -1
+        },
+        "overlayPosStreamerMaskBg": {
+          "x": -1,
+          "y": -1
+        },
+        "skinPreset": "slate",
+        "skinBase": "dark",
+        "skinBgMode": "color",
+        "skinBgColor": "#151517",
+        "skinBgImage": "",
+        "skinBgMask": 0.55,
+        "skinBgBlur": 6,
+        "skinBgFit": "cover",
+        "skinAccent": "#3b8de0",
+        "skinClassScheme": "wow",
+        "skinSemanticScheme": "default",
+        "skinAdvancedJson": "{}",
+        "onboardingDone": true,
+        "onboardingStep": 5,
+        "uiMode": "normal",
+        "prevSettingsSnapshot": "{}",
+        "overlayHintsSeen": 9,
+        "lastSeenVersion": "0.9.0",
+        "bgPinnedMinions": [],
+        "bgPinnedRaces": [],
+        "bgPinsRemember": false,
+        "settingsVersion": 3
+      },
+      "historicalSettingsFrameIndex": 0
+    },
+    {
+      "case": "real-bg-139963",
+      "source": {
+        "path": "fixtures/golden/power/real-bg-139963/input.log.gz",
+        "sha256": "b13fa8f37304e77243aff83467a421f35eb5d32ae96a943fa88f840bec247a4e",
+        "decodedSha256": "e7903afc77ca49a8d9ede05199ce969f7c82b691bee5e778d3bca2914f0fe8c9",
+        "lineLimit": 60000
+      },
+      "additionalInputs": [
+        {
+          "path": "fixtures/golden/power/real-bg-139963/meta.json",
+          "sha256": "c9470cfbf993911b664ffc1bb8af9a653393e3026a13ec03fc3d2c4e509602a5"
+        }
+      ],
+      "clock": {
+        "localOffsetMinutes": 6
+      },
+      "settings": {
+        "lang": "zh-CN",
+        "overlayEnabled": true,
+        "overlayPreview": false,
+        "overlayScale": 1,
+        "overlayOpacity": 0.94,
+        "overlayFontScale": 1,
+        "clickThroughLocked": false,
+        "showOpponentPanel": true,
+        "showSecrets": true,
+        "showOppHandMarkers": true,
+        "showCounters": false,
+        "counterModes": {
+          "fatigue": {
+            "mine": "auto",
+            "opp": "auto"
+          },
+          "died": {
+            "mine": "auto",
+            "opp": "auto"
+          },
+          "drawn": {
+            "mine": "auto",
+            "opp": "auto"
+          },
+          "played": {
+            "mine": "auto",
+            "opp": "auto"
+          },
+          "atk": {
+            "mine": "auto",
+            "opp": "auto"
+          },
+          "schools": {
+            "mine": "auto",
+            "opp": "auto"
+          },
+          "corpses": {
+            "mine": "auto",
+            "opp": "auto"
+          },
+          "corpsesSpent": {
+            "mine": "auto",
+            "opp": "auto"
+          },
+          "excavate": {
+            "mine": "auto",
+            "opp": "auto"
+          },
+          "dragons": {
+            "mine": "auto",
+            "opp": "auto"
+          },
+          "maxResources": {
+            "mine": "auto",
+            "opp": "auto"
+          },
+          "overload": {
+            "mine": "auto",
+            "opp": "auto"
+          },
+          "spells": {
+            "mine": "auto",
+            "opp": "auto"
+          },
+          "elementals": {
+            "mine": "auto",
+            "opp": "auto"
+          },
+          "heroPower": {
+            "mine": "auto",
+            "opp": "auto"
+          },
+          "menagerie": {
+            "mine": "auto",
+            "opp": "auto"
+          },
+          "classPlayed": {
+            "mine": "auto",
+            "opp": "auto"
+          },
+          "cthun": {
+            "mine": "auto",
+            "opp": "auto"
+          },
+          "jade": {
+            "mine": "auto",
+            "opp": "auto"
+          },
+          "galakrond": {
+            "mine": "auto",
+            "opp": "auto"
+          },
+          "cthunShattered": {
+            "mine": "auto",
+            "opp": "auto"
+          },
+          "pogo": {
+            "mine": "auto",
+            "opp": "auto"
+          },
+          "watchPost": {
+            "mine": "auto",
+            "opp": "auto"
+          },
+          "libram": {
+            "mine": "auto",
+            "opp": "auto"
+          },
+          "relic": {
+            "mine": "auto",
+            "opp": "auto"
+          },
+          "abyssalCurse": {
+            "mine": "auto",
+            "opp": "auto"
+          },
+          "imbue": {
+            "mine": "auto",
+            "opp": "auto"
+          },
+          "starship": {
+            "mine": "auto",
+            "opp": "auto"
+          },
+          "secrets": {
+            "mine": "auto",
+            "opp": "auto"
+          },
+          "holy": {
+            "mine": "auto",
+            "opp": "auto"
+          },
+          "starshipPieces": {
+            "mine": "auto",
+            "opp": "auto"
+          },
+          "spellsPlayed": {
+            "mine": "auto",
+            "opp": "auto"
+          },
+          "combo": {
+            "mine": "auto",
+            "opp": "auto"
+          },
+          "otherClass": {
+            "mine": "auto",
+            "opp": "auto"
+          },
+          "shuffled": {
+            "mine": "auto",
+            "opp": "auto"
+          },
+          "discovers": {
+            "mine": "auto",
+            "opp": "auto"
+          },
+          "heroAttacks": {
+            "mine": "auto",
+            "opp": "auto"
+          },
+          "elementalStreak": {
+            "mine": "auto",
+            "opp": "auto"
+          },
+          "locationsUsed": {
+            "mine": "auto",
+            "opp": "auto"
+          },
+          "damageOnTurn": {
+            "mine": "auto",
+            "opp": "auto"
+          },
+          "dragonsSummoned": {
+            "mine": "auto",
+            "opp": "auto"
+          },
+          "piratesSummoned": {
+            "mine": "auto",
+            "opp": "auto"
+          },
+          "treants": {
+            "mine": "auto",
+            "opp": "auto"
+          },
+          "treantsDead": {
+            "mine": "auto",
+            "opp": "auto"
+          },
+          "earthenGolem": {
+            "mine": "auto",
+            "opp": "auto"
+          },
+          "volatileSkeleton": {
+            "mine": "auto",
+            "opp": "auto"
+          },
+          "elwynnBoar": {
+            "mine": "auto",
+            "opp": "auto"
+          },
+          "chaoticTendril": {
+            "mine": "auto",
+            "opp": "auto"
+          },
+          "ceaseless": {
+            "mine": "auto",
+            "opp": "auto"
+          },
+          "dragonsInHand": {
+            "mine": "auto",
+            "opp": "auto"
+          },
+          "notInDeck": {
+            "mine": "auto",
+            "opp": "auto"
+          },
+          "overloadGame": {
+            "mine": "auto",
+            "opp": "auto"
+          },
+          "spellMana": {
+            "mine": "auto",
+            "opp": "auto"
+          },
+          "libramReduction": {
+            "mine": "auto",
+            "opp": "auto"
+          },
+          "herald": {
+            "mine": "auto",
+            "opp": "auto"
+          },
+          "kindred": {
+            "mine": "auto",
+            "opp": "auto"
+          },
+          "rafaam": {
+            "mine": "auto",
+            "opp": "auto"
+          }
+        },
+        "showGrave": true,
+        "showTimer": true,
+        "showOppDeckGuess": true,
+        "overlayShowDrawn": true,
+        "overlayDrawOdds": true,
+        "showEffects": false,
+        "showPlayOrder": false,
+        "showBgPanel": true,
+        "showDiscover": false,
+        "showSession": true,
+        "autoDetectDeck": true,
+        "hsPath": "",
+        "overlayPosDeck": {
+          "x": -1,
+          "y": -1
+        },
+        "overlayPosOpp": {
+          "x": -1,
+          "y": -1
+        },
+        "overlayPosBg": {
+          "x": -1,
+          "y": -1
+        },
+        "overlayPosArena": {
+          "x": -1,
+          "y": -1
+        },
+        "overlayPosMulligan": {
+          "x": -1,
+          "y": -1
+        },
+        "overlayPosOppHandMarkers": {
+          "x": -1,
+          "y": -1
+        },
+        "overlaySizeDeck": {
+          "w": 280,
+          "h": -1
+        },
+        "overlaySizeOpp": {
+          "w": 280,
+          "h": -1
+        },
+        "overlayHideWhenUnfocused": true,
+        "notifyTurnFlash": true,
+        "hotkeyToggleOverlay": "Alt+H",
+        "hotkeyToggleLock": "",
+        "hotkeyPanelDeck": "",
+        "hotkeyPanelOpp": "",
+        "hotkeyPanelBg": "",
+        "hotkeyPanelArena": "",
+        "hotkeyNextDeck": "",
+        "minimizeToTray": true,
+        "startMinimized": false,
+        "autoLaunch": false,
+        "clipboardWatch": false,
+        "checkUpdates": false,
+        "recordFriendlyMatches": true,
+        "extraWindows": false,
+        "extraWinDeckBounds": {
+          "x": -1,
+          "y": -1,
+          "w": 300,
+          "h": 600
+        },
+        "extraWinOppBounds": {
+          "x": -1,
+          "y": -1,
+          "w": 300,
+          "h": 600
+        },
+        "extraWinBgBounds": {
+          "x": -1,
+          "y": -1,
+          "w": 300,
+          "h": 600
+        },
+        "extraWinArenaBounds": {
+          "x": -1,
+          "y": -1,
+          "w": 300,
+          "h": 600
+        },
+        "obsEnabled": false,
+        "obsUrl": "ws://127.0.0.1:4455",
+        "obsPassword": "",
+        "obsAllowRemote": false,
+        "turnSound": false,
+        "turnSoundVolume": 0.5,
+        "twitchEnabled": false,
+        "twitchChannel": "",
+        "twitchNick": "",
+        "twitchOauth": "",
+        "httpOverlayEnabled": false,
+        "httpOverlayPort": 9666,
+        "cloudStatsEnabled": true,
+        "metaDemoMode": false,
+        "proxyMode": "system",
+        "proxyUrl": "",
+        "cnCardsFallback": false,
+        "constructedRank": "legend-diamond",
+        "constructedTime": "last-patch",
+        "bgMmrSlice": "mmr-100",
+        "bgTimeSlice": "last-patch",
+        "arenaTimeSlice": "last-patch",
+        "memoryReaderEnabled": true,
+        "streamerMode": false,
+        "streamerMaskAlways": false,
+        "overlayPosStreamerMask": {
+          "x": -1,
+          "y": -1
+        },
+        "overlayPosStreamerMaskBg": {
+          "x": -1,
+          "y": -1
+        },
+        "skinPreset": "slate",
+        "skinBase": "dark",
+        "skinBgMode": "color",
+        "skinBgColor": "#151517",
+        "skinBgImage": "",
+        "skinBgMask": 0.55,
+        "skinBgBlur": 6,
+        "skinBgFit": "cover",
+        "skinAccent": "#3b8de0",
+        "skinClassScheme": "wow",
+        "skinSemanticScheme": "default",
+        "skinAdvancedJson": "{}",
+        "onboardingDone": true,
+        "onboardingStep": 5,
+        "uiMode": "normal",
+        "prevSettingsSnapshot": "{}",
+        "overlayHintsSeen": 9,
+        "lastSeenVersion": "0.9.0",
+        "bgPinnedMinions": [],
+        "bgPinnedRaces": [],
+        "bgPinsRemember": false,
+        "settingsVersion": 3
+      },
+      "historicalSettingsFrameIndex": 53
+    }
+  ]
+}

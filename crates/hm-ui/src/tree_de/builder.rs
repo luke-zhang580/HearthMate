@@ -6,118 +6,95 @@ use hm_contract::ipc::{
 };
 use serde_json::{Error, Value};
 
-use crate::value_de::{seq_with, Fields};
+use crate::value_de::{seq_with, struct_readers};
 
 use super::deck_cache::deck_runes;
 
-pub(crate) fn search_cards(v: &Value) -> Result<SearchCardsReply, Error> {
-    let f = Fields::of(v, "SearchCardsReply")?;
-    Ok(SearchCardsReply {
-        cards: f.req_with("cards", |v| seq_with(v, search_row))?,
-        truncated: f.req("truncated")?,
-    })
-}
+struct_readers! {
+    pub(crate) fn search_cards -> SearchCardsReply {
+        req cards: |v| seq_with(v, search_row),
+        req truncated,
+    }
 
-fn search_row(v: &Value) -> Result<SearchCardRow, Error> {
-    let f = Fields::of(v, "SearchCardRow")?;
-    Ok(SearchCardRow {
-        construction: f.opt_with("construction", construction)?,
-        rune_cost: f.req_with("runeCost", deck_runes)?,
-        deck_eligible: f.req("deckEligible")?,
-        standard_legal: f.opt("standardLegal")?,
-        card_id: f.req("cardId")?,
-        name: f.req("name")?,
-        cost: f.req("cost")?,
-        dbf_id: f.opt("dbfId")?,
-        rarity: f.opt("rarity")?,
-        card_class: f.opt("cardClass")?,
-        card_type: f.opt("type")?,
-        classes: f.opt("classes")?,
-    })
-}
+    fn search_row -> SearchCardRow {
+        opt construction: construction,
+        req rune_cost: deck_runes,
+        req deck_eligible,
+        opt standard_legal,
+        req card_id,
+        req name,
+        req cost,
+        opt dbf_id,
+        opt rarity,
+        opt card_class,
+        opt card_type as "type",
+        opt classes,
+    }
 
-fn construction(v: &Value) -> Result<DeckConstructionCard, Error> {
-    let f = Fields::of(v, "DeckConstructionCard")?;
-    Ok(DeckConstructionCard {
-        copy_of_card_ids: f.opt("copyOfCardIds")?,
-        banned_from_sideboard: f.opt("bannedFromSideboard")?,
-        primary_beast: f.opt("primaryBeast")?,
-        sideboard: f.opt_with("sideboard", sideboard_rule)?,
-    })
-}
+    fn construction -> DeckConstructionCard {
+        opt copy_of_card_ids,
+        opt banned_from_sideboard,
+        opt primary_beast,
+        opt sideboard: sideboard_rule,
+    }
 
-fn sideboard_rule(v: &Value) -> Result<SideboardRule, Error> {
-    let f = Fields::of(v, "SideboardRule")?;
-    Ok(SideboardRule {
-        max_sideboard_cards: f.req("maxSideboardCards")?,
-        sideboard_subset: f.opt("sideboardSubset")?,
-        sideboard_ignores_class: f.req("sideboardIgnoresClass")?,
-        sideboard_cards_count_as_max: f.req("sideboardCardsCountAsMax")?,
-    })
-}
+    fn sideboard_rule -> SideboardRule {
+        req max_sideboard_cards,
+        opt sideboard_subset,
+        req sideboard_ignores_class,
+        req sideboard_cards_count_as_max,
+    }
 
-pub(crate) fn decode_deck(v: &Value) -> Result<DecodeDeckReply, Error> {
-    let f = Fields::of(v, "DecodeDeckReply")?;
-    Ok(DecodeDeckReply {
-        ok: f.req("ok")?,
-        error: f.opt("error")?,
-        format: f.opt("format")?,
-        heroes: f.opt("heroes")?,
-        cards: f.opt_with("cards", decoded_cards)?,
-        sideboards: f.opt_with("sideboards", |v| seq_with(v, sideboard_card))?,
-        sideboard_cards: f.opt_with("sideboardCards", decoded_cards)?,
-        hero_class: f.opt("heroClass")?,
-    })
+    pub(crate) fn decode_deck -> DecodeDeckReply {
+        req ok,
+        opt error,
+        opt format,
+        opt heroes,
+        opt cards: decoded_cards,
+        opt sideboards: |v| seq_with(v, sideboard_card),
+        opt sideboard_cards: decoded_cards,
+        opt hero_class,
+    }
 }
 
 fn decoded_cards(v: &Value) -> Result<Vec<DecodedDeckCard>, Error> {
     seq_with(v, decoded_card)
 }
 
-fn decoded_card(v: &Value) -> Result<DecodedDeckCard, Error> {
-    let f = Fields::of(v, "DecodedDeckCard")?;
-    Ok(DecodedDeckCard {
-        construction: f.opt_with("construction", construction)?,
-        card_type: f.opt("type")?,
-        rune_cost: f.opt_with("runeCost", deck_runes)?,
-        deck_eligible: f.opt("deckEligible")?,
-        standard_legal: f.opt("standardLegal")?,
-        dbf_id: f.req("dbfId")?,
-        count: f.req("count")?,
-        card_id: f.req("cardId")?,
-        name: f.req("name")?,
-        cost: f.req("cost")?,
-        rarity: f.opt("rarity")?,
-        card_class: f.opt("cardClass")?,
-        classes: f.opt("classes")?,
-    })
-}
+struct_readers! {
+    fn decoded_card -> DecodedDeckCard {
+        opt construction: construction,
+        opt card_type as "type",
+        opt rune_cost: deck_runes,
+        opt deck_eligible,
+        opt standard_legal,
+        req dbf_id,
+        req count,
+        req card_id,
+        req name,
+        req cost,
+        opt rarity,
+        opt card_class,
+        opt classes,
+    }
 
-fn sideboard_card(v: &Value) -> Result<DeckSideboardCard, Error> {
-    let f = Fields::of(v, "DeckSideboardCard")?;
-    Ok(DeckSideboardCard {
-        card: f.req("card")?,
-        owner: f.req("owner")?,
-        count: f.req("count")?,
-    })
-}
+    fn sideboard_card -> DeckSideboardCard {
+        req card,
+        req owner,
+        req count,
+    }
 
-pub(crate) fn hero_dbf(v: &Value) -> Result<HeroDbfReply, Error> {
-    let f = Fields::of(v, "HeroDbfReply")?;
-    Ok(HeroDbfReply {
-        ok: f.req("ok")?,
-        error: f.opt("error")?,
-        dbf_id: f.opt("dbfId")?,
-    })
-}
+    pub(crate) fn hero_dbf -> HeroDbfReply {
+        req ok,
+        opt error,
+        opt dbf_id,
+    }
 
-pub(crate) fn encode_deck(v: &Value) -> Result<EncodeDeckReply, Error> {
-    let f = Fields::of(v, "EncodeDeckReply")?;
-    Ok(EncodeDeckReply {
-        ok: f.req("ok")?,
-        error: f.opt("error")?,
-        code: f.opt("code")?,
-    })
+    pub(crate) fn encode_deck -> EncodeDeckReply {
+        req ok,
+        opt error,
+        opt code,
+    }
 }
 
 #[cfg(test)]

@@ -753,7 +753,7 @@ fn chip_row(
         margin_top: slot.drop.and_then(|(d, step)| drop_margin(d, step)),
         drop: drop.map(|d| d.to_string()),
         card_id: card.and_then(pop_anchor_id),
-        entity_id: card.and_then(|c| c.entity_id).map(|id| id.to_string()),
+        entity_id: card.map(|c| c.entity_id).map(|id| id.to_string()),
         opening_coin,
         possible_pool: card.is_some_and(possible_pool),
         tip_kv,

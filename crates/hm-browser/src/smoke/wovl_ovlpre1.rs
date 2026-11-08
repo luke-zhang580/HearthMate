@@ -6,7 +6,7 @@
 //! - W-19（③，47e70d3f）：战棋副标题——样式表落定 / 强制配色换代后清掉按旧样式记的摘除数，补回 chip；
 //! - W-20（④，3acc8523）：自绘 tip 跟随锚点——带键 `<For>` 挪位就跟、行被摘 / 面板收起就收。
 //!
-//! 「样式变了」统一用 CSSOM 可构造样式表（[`OVLPRE1_JS`] 的 `__hmSheet`，同 wovl `LATE_FONT_JS`：页面 CSP 拦 `<style>`），
+//! 「样式变了」统一用 CSSOM 可构造样式表（`OVLPRE1_JS` 的 `__hmSheet`，同 wovl `LATE_FONT_JS`：页面 CSP 拦 `<style>`），
 //! 把字号改大的规则挂在被测条件下（`@media (forced-colors: …)` / `html[lang='en-US']`），条件一变才生效；无头 Linux 上
 //! 雅黑 / Segoe 都不在，单靠真实字体栈测不出宽度变化。
 

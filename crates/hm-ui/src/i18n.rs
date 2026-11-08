@@ -25,17 +25,17 @@ pub struct I18n {
     boot: bool,
 }
 
-/// 首帧前壳上常驻可见的几处文案：与 `src/renderer/index.html` 的静态英文逐字相同（TS 首帧前显示的就是它们）。
+/// 宿主字典到达前主窗壳的英文文案，页面名称与当前英文导航一致。
 /// 其余键在首帧前写空串——不把 `nav.status` / `deck.title` 这类原始键名闪给用户（NEW-hmui-b1-06）。
 const BOOT_TEXT: [(&str, &str); 8] = [
     ("app.title", "HearthMate"),
-    ("nav.status", "Status"),
+    ("nav.status", "Home"),
     ("nav.deck", "Deck"),
     ("nav.decklib", "Library"),
     ("nav.matches", "Matches"),
     ("nav.arena", "Arena"),
     ("nav.settings", "Settings"),
-    ("status.title", "Status"),
+    ("status.title", "Home"),
 ];
 
 /// `{k}` → v 逐个替换（同 TS `fmt()`：按 vars 顺序，替换全部出现处）。
@@ -300,7 +300,7 @@ mod tests {
         assert_eq!(d.text_or("a.b", "Fallback"), "甲");
     }
 
-    /// NEW-hmui-b1-06：首帧前的启动字典——壳上常驻几处给 index.html 的静态英文，其余缺键写空串（不闪原始键名）；
+    /// NEW-hmui-b1-06：启动字典使用当前英文页面名称，其余缺键写空串（不闪原始键名）；
     /// 默认字典（单测 / 悬浮层 PoC）仍回显键名。
     #[test]
     fn boot_dict_shows_static_english_and_blanks_other_keys() {

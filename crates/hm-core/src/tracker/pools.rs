@@ -60,9 +60,9 @@ use super::related::{
     resolve_deck_affect_related, sort_gen_pool, tess_oracle_cards, zone_matches_gen_pool,
     DeckAffectRelated, PoolUnknowns,
 };
-use super::rules_api::PoolKind;
 use super::views::{grave_vm_from, mechanic_pool_cards};
 use super::Tracker;
+use crate::rules::pools::PoolKind;
 
 impl Tracker {
     /// TS `PoolOps.graveVM`。历史有缺口时墓地机制池徽章整块不出（B1-1 → H-117），两侧张数合计给 `None`（H-162）；
@@ -70,8 +70,8 @@ impl Tracker {
     #[must_use]
     pub fn grave_vm(&self) -> Option<GraveVM> {
         grave_vm_from(
-            &self.cs.my_grave,
-            &self.cs.opp_grave,
+            &self.cs.history.grave.mine,
+            &self.cs.history.grave.opp,
             &*self.cards,
             !self.cs.play_timeline.has_gap(),
         )
@@ -107,7 +107,9 @@ impl Tracker {
         }
     }
 
-    /// 对局相关的动态关联（卡图弹层；TS `dynamicRelated`）。
+    /// 对局相关的动态关联（卡图弹层；TS `dynamicRelated`）按我方、不指实体查：生产入口（卡牌详情）都带
+    /// 查询方与实体走 [`Tracker::dynamic_related_for`]，这个简写只给用例用。
+    #[cfg(any(test, feature = "test-support"))]
     #[must_use]
     pub fn dynamic_related(&self, card_id: &str) -> Option<DynamicRelatedVM> {
         self.dynamic_related_for(card_id, MatchSide::Me, None)
@@ -294,7 +296,7 @@ impl Tracker {
                     .cs
                     .player_names
                     .keys()
-                    .chain(self.cs.secret_triggers.keys())
+                    .chain(self.cs.history.secret_triggers.keys())
                 {
                     if pid <= 0 || pid == self.cs.my_player_id {
                         continue;
@@ -311,8 +313,8 @@ impl Tracker {
 
     fn related_played(&self, side: MatchSide) -> &IndexMap<String, i64> {
         match side {
-            MatchSide::Me => &self.cs.my_played,
-            MatchSide::Opp => &self.cs.opp_played,
+            MatchSide::Me => &self.cs.played.mine,
+            MatchSide::Opp => &self.cs.played.opp,
         }
     }
 
@@ -330,8 +332,8 @@ impl Tracker {
 
     fn related_grave(&self, side: MatchSide) -> &IndexMap<String, super::model::GraveEntry> {
         match side {
-            MatchSide::Me => &self.cs.my_grave,
-            MatchSide::Opp => &self.cs.opp_grave,
+            MatchSide::Me => &self.cs.history.grave.mine,
+            MatchSide::Opp => &self.cs.history.grave.opp,
         }
     }
 
@@ -345,19 +347,25 @@ impl Tracker {
     /// [`Self::my_deck_model_tainted`] 不是同一口径：对手的条目只来自导入的卡组码，剩余还得与日志里的
     /// 牌库张数对得上才可信；对手侧也没有卡库解析不出的未扣账抽牌。
     pub(super) fn opp_deck_model_reliable(&self) -> bool {
-        self.cs.opp_deck_imported
-            && !self.cs.opp_deck_model_tainted
+        self.cs.history.opp_deck_imported
+            && !self.cs.deck_model_tainted.opp
             && !self.cs.pending_deck_exit.values().any(|p| !p.mine)
-            && self.cs.opp_deck.values().map(|e| e.remaining).sum::<i64>()
-                == self.cs.counts.opp_deck
+            && self
+                .cs
+                .history
+                .opp_deck
+                .values()
+                .map(|e| e.remaining)
+                .sum::<i64>()
+                == self.cs.counts.deck.opp
     }
 
     /// 整副变形、挂账的匿名离库或卡库查不到的抽牌：我方卡组模型的 `remaining`
     /// 只是上界（`DeckVM.modelTainted` 与我方关联池同一口径）。
     pub(super) fn my_deck_model_tainted(&self) -> bool {
-        self.cs.my_deck_model_tainted
+        self.cs.deck_model_tainted.mine
             || self.cs.pending_deck_exit.values().any(|p| p.mine)
-            || !self.cs.my_unresolved_draws.is_empty()
+            || !self.cs.history.my_unresolved_draws.is_empty()
     }
 
     pub(super) fn my_related_deck_reliable(&self) -> bool {
@@ -367,8 +375,8 @@ impl Tracker {
     fn deck_count_observed(&self, side: MatchSide) -> bool {
         !(self.cs.game.in_game || self.cs.game.result.is_some())
             || match side {
-                MatchSide::Me => self.cs.counts.my_deck_known,
-                MatchSide::Opp => self.cs.counts.opp_deck_known,
+                MatchSide::Me => self.cs.counts.deck_known.mine,
+                MatchSide::Opp => self.cs.counts.deck_known.opp,
             }
     }
 
@@ -385,19 +393,19 @@ impl Tracker {
         }
         if self.opp_deck_model_reliable() {
             return Some(remaining_draw_pool_cards(
-                self.cs.opp_deck.values(),
+                self.cs.history.opp_deck.values(),
                 &*self.cards,
                 &DrawPoolFilter::default(),
             ));
         }
         if !self.cs.game.in_game
-            && self.cs.opp_deck_known.is_empty()
-            && self.cs.counts.opp_deck == 0
+            && self.cs.history.deck_known.opp.is_empty()
+            && self.cs.counts.deck.opp == 0
         {
             return None;
         }
         let mut cards = IndexMap::new();
-        for known in self.cs.opp_deck_known.values() {
+        for known in self.cs.history.deck_known.opp.values() {
             if let Some(card) = self.cards.get_by_alias(&known.card_id) {
                 cards.insert(card.id.clone(), card.clone());
             }
@@ -409,7 +417,7 @@ impl Tracker {
         if side == MatchSide::Me {
             // 模型被污染时整副牌库都按未知计（`any` 并集会跳过展不开的牌库子池）。
             if self.my_deck_model_tainted() {
-                return self.cs.counts.my_deck.max(0);
+                return self.cs.counts.deck.mine.max(0);
             }
             // 张数未观测时，可靠模型里身份未知的只有记账的隐藏洗入。
             if !self.deck_count_observed(side) {
@@ -419,6 +427,7 @@ impl Tracker {
         }
         let known = if self.opp_deck_model_reliable() {
             self.cs
+                .history
                 .opp_deck
                 .values()
                 .filter(|e| self.cards.get_by_dbf(e.dbf_id).is_some())
@@ -426,12 +435,14 @@ impl Tracker {
                 .sum()
         } else {
             self.cs
-                .opp_deck_known
+                .history
+                .deck_known
+                .opp
                 .values()
                 .filter(|e| self.cards.get_by_alias(&e.card_id).is_some())
                 .count() as i64
         };
-        self.cs.counts.opp_deck.saturating_sub(known).max(0)
+        self.cs.counts.deck.opp.saturating_sub(known).max(0)
     }
 
     /// 对手没有对称的获得/复制账；这些规则保留未知，不能套用我方来源证据。
@@ -840,7 +851,9 @@ impl Tracker {
         };
         // 手牌实体的 CREATOR 是「复制对手牌」的卡（IR-A2-06-r2）
         let copied_by_creator = |eid: &i64| {
-            self.creator_copies_from_opponent(self.cs.my_hand_creator.get(eid).map(String::as_str))
+            self.creator_copies_from_opponent(
+                self.cs.history.my_hand_creator.get(eid).map(String::as_str),
+            )
         };
         let mut out: Vec<HandAffectEntity> = Vec::new();
         for (eid, card_id) in &self.cs.my_hand {
@@ -1262,6 +1275,7 @@ impl Tracker {
             GenPoolSource::SecretsTriggered => (!self.cs.play_timeline.has_gap()).then(|| {
                 self.zone_pool_by_id(
                     self.cs
+                        .history
                         .secret_triggers
                         .get(&self.related_player_id(source_side))
                         .into_iter()
@@ -1429,7 +1443,9 @@ impl Tracker {
     fn start_deck(&self, side: MatchSide) -> Option<StartDeck> {
         let entries: Vec<&super::model::DeckEntry> = match side {
             MatchSide::Me => self.deck.values().collect(),
-            MatchSide::Opp if self.cs.opp_deck_imported => self.cs.opp_deck.values().collect(),
+            MatchSide::Opp if self.cs.history.opp_deck_imported => {
+                self.cs.history.opp_deck.values().collect()
+            }
             MatchSide::Opp => Vec::new(),
         };
         if entries.is_empty() {
@@ -1573,15 +1589,15 @@ impl Tracker {
         }
         let (played, countered, unconfirmed) = if source_side == MatchSide::Me {
             (
-                &self.cs.my_played,
-                &self.cs.my_countered_played,
-                &self.cs.my_unconfirmed_spells,
+                &self.cs.played.mine,
+                &self.cs.history.countered_played.mine,
+                &self.cs.history.unconfirmed_spells.mine,
             )
         } else {
             (
-                &self.cs.opp_played,
-                &self.cs.opp_countered_played,
-                &self.cs.opp_unconfirmed_spells,
+                &self.cs.played.opp,
+                &self.cs.history.countered_played.opp,
+                &self.cs.history.unconfirmed_spells.opp,
             )
         };
         let successful = |id: &str| {
@@ -1624,8 +1640,14 @@ impl Tracker {
             return None;
         }
         let (schools, unconfirmed) = match side {
-            MatchSide::Me => (&self.cs.my_spell_schools, &self.cs.my_unconfirmed_spells),
-            MatchSide::Opp => (&self.cs.opp_spell_schools, &self.cs.opp_unconfirmed_spells),
+            MatchSide::Me => (
+                &self.cs.history.spell_schools.mine,
+                &self.cs.history.unconfirmed_spells.mine,
+            ),
+            MatchSide::Opp => (
+                &self.cs.history.spell_schools.opp,
+                &self.cs.history.unconfirmed_spells.opp,
+            ),
         };
         let uncast: Vec<&'static str> = UNCAST_SPELL_SCHOOLS
             .into_iter()
@@ -1649,8 +1671,8 @@ impl Tracker {
             return None;
         }
         let (played, countered) = match side {
-            MatchSide::Me => (&self.cs.my_played, &self.cs.my_countered_played),
-            MatchSide::Opp => (&self.cs.opp_played, &self.cs.opp_countered_played),
+            MatchSide::Me => (&self.cs.played.mine, &self.cs.history.countered_played.mine),
+            MatchSide::Opp => (&self.cs.played.opp, &self.cs.history.countered_played.opp),
         };
         super::counters::open_minion_types(played, countered, self.cards.as_ref())
     }
@@ -1821,8 +1843,8 @@ impl Tracker {
                     }
                 } else {
                     let count = match side {
-                        MatchSide::Me if self.cs.counts.my_hand_known => self.cs.counts.my_hand,
-                        MatchSide::Opp if self.cs.counts.opp_hand_known => self.cs.counts.opp_hand,
+                        MatchSide::Me if self.cs.counts.hand_known.mine => self.cs.counts.hand.mine,
+                        MatchSide::Opp if self.cs.counts.hand_known.opp => self.cs.counts.hand.opp,
                         _ => return None,
                     };
                     count.checked_sub(i64::from(in_hand)).filter(|n| *n >= 0)
@@ -2012,8 +2034,8 @@ impl Tracker {
 
     fn related_hand_unknowns(&self, filter: &GenPoolFilter, side: MatchSide) -> PoolUnknowns {
         let total = match side {
-            MatchSide::Me => self.cs.counts.my_hand.max(self.cs.my_hand.len() as i64),
-            MatchSide::Opp => self.cs.counts.opp_hand.max(self.cs.opp_hand.len() as i64),
+            MatchSide::Me => self.cs.counts.hand.mine.max(self.cs.my_hand.len() as i64),
+            MatchSide::Opp => self.cs.counts.hand.opp.max(self.cs.opp_hand.len() as i64),
         };
         let entries = self.related_hand_entries(filter, side);
         let mut unknown = PoolUnknowns::default();
@@ -2046,6 +2068,7 @@ impl Tracker {
             GenPoolSource::Deck | GenPoolSource::OppDeck => self.related_deck_unknown(side),
             GenPoolSource::SecretsTriggered => self
                 .cs
+                .history
                 .secret_triggers
                 .get(&self.related_player_id(side))
                 .into_iter()
@@ -2464,7 +2487,7 @@ impl Tracker {
         }
         let pid = self.related_player_id(side);
         let mut cards = Vec::new();
-        for launch in &self.cs.starships_launched {
+        for launch in &self.cs.history.starships_launched {
             if launch.controller != pid {
                 continue;
             }
@@ -2686,6 +2709,7 @@ impl Tracker {
         let mut cost = BASE_COST;
         for upgrade in self
             .cs
+            .history
             .companion_upgrades
             .iter()
             .filter(|u| u.controller == player)
@@ -3058,9 +3082,9 @@ mod tests {
                 "drawPool": { "rules": { "TIME_103": { "playedThisGame": true } } } }),
         )];
         let mut t = tracker(cards, &files);
-        t.cs.opp_played.insert("X".into(), 1);
-        t.cs.opp_played.insert("Y".into(), 2);
-        t.cs.opp_played.insert("CORE_X".into(), 1);
+        t.cs.played.opp.insert("X".into(), 1);
+        t.cs.played.opp.insert("Y".into(), 2);
+        t.cs.played.opp.insert("CORE_X".into(), 1);
         let vm = t
             .dynamic_related_for("TIME_103", MatchSide::Opp, None)
             .expect("应列出对手打出过的牌");
@@ -3608,7 +3632,7 @@ mod tests {
         let played = |unknown: &[&str]| {
             let mut t = tracker_with_unknown(cards.clone(), &[rules()], unknown);
             for id in ["K_CORR", "K_TAUNT", "U_NATIVE", "U_NEW"] {
-                t.cs.my_played.insert(id.into(), 1);
+                t.cs.played.mine.insert(id.into(), 1);
             }
             t
         };

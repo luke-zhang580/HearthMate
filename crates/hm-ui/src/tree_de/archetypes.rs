@@ -8,187 +8,137 @@ use hm_contract::ipc::{
 };
 use hm_contract::match_views::ArchetypeCellVM;
 use hm_contract::types::MatchSummaryBucket;
-use serde_json::{Error, Value};
 
-use crate::value_de::{seq_with, Fields};
+use crate::value_de::{seq_with, struct_readers};
 
 use super::enums;
 
-pub(crate) fn archetype_matrix(v: &Value) -> Result<ArchetypeMatrix, Error> {
-    let f = Fields::of(v, "ArchetypeMatrix")?;
-    Ok(ArchetypeMatrix {
-        decks: f.req_with("decks", |v| seq_with(v, matrix_deck))?,
-        rows: f.req_with("rows", |v| seq_with(v, matrix_row))?,
-        total: f.req("total")?,
-        identified: f.req("identified")?,
-        backfilled: f.req("backfilled")?,
-        scope: f.req("scope")?,
-        library: f.opt_with("library", library)?,
-    })
-}
+struct_readers! {
+    pub(crate) fn archetype_matrix -> ArchetypeMatrix {
+        req decks: |v| seq_with(v, matrix_deck),
+        req rows: |v| seq_with(v, matrix_row),
+        req total,
+        req identified,
+        req backfilled,
+        req scope,
+        opt library: library,
+    }
 
-fn matrix_deck(v: &Value) -> Result<ArchetypeMatrixDeck, Error> {
-    let f = Fields::of(v, "ArchetypeMatrixDeck")?;
-    Ok(ArchetypeMatrixDeck {
-        key: f.req("key")?,
-        name: f.opt("name")?,
-        klass: f.opt("klass")?,
-        games: f.req("games")?,
-        other: f.opt("other")?,
-    })
-}
+    fn matrix_deck -> ArchetypeMatrixDeck {
+        req key,
+        opt name,
+        opt klass,
+        req games,
+        opt other,
+    }
 
-fn matrix_row(v: &Value) -> Result<ArchetypeMatrixRow, Error> {
-    let f = Fields::of(v, "ArchetypeMatrixRow")?;
-    Ok(ArchetypeMatrixRow {
-        id: f.req("id")?,
-        name: f.req("name")?,
-        klass: f.opt("klass")?,
-        total: f.req_with("total", bucket)?,
-        cells: f.req_with("cells", |v| seq_with(v, bucket))?,
-        backfilled: f.req("backfilled")?,
-        cell_views: f.opt_with("cellViews", |v| seq_with(v, cell))?,
-        total_view: f.opt_with("totalView", cell)?,
-    })
-}
+    fn matrix_row -> ArchetypeMatrixRow {
+        req id,
+        req name,
+        opt klass,
+        req total: bucket,
+        req cells: |v| seq_with(v, bucket),
+        req backfilled,
+        opt cell_views: |v| seq_with(v, cell),
+        opt total_view: cell,
+    }
 
-pub(super) fn bucket(v: &Value) -> Result<MatchSummaryBucket, Error> {
-    let f = Fields::of(v, "MatchSummaryBucket")?;
-    Ok(MatchSummaryBucket {
-        w: f.req("w")?,
-        l: f.req("l")?,
-        tied: f.req("tied")?,
-        total: f.req("total")?,
-    })
-}
+    pub(super) fn bucket -> MatchSummaryBucket {
+        req w,
+        req l,
+        req tied,
+        req total,
+    }
 
-fn cell(v: &Value) -> Result<ArchetypeCellVM, Error> {
-    let f = Fields::of(v, "ArchetypeCellVM")?;
-    Ok(ArchetypeCellVM {
-        rate: f.opt("rate")?,
-        rate_tone: f.opt_with("rateTone", enums::wr_tone)?,
-    })
-}
+    fn cell -> ArchetypeCellVM {
+        opt rate,
+        opt rate_tone: enums::wr_tone,
+    }
 
-fn library(v: &Value) -> Result<ArchetypeLibraryInfo, Error> {
-    let f = Fields::of(v, "ArchetypeLibraryInfo")?;
-    Ok(ArchetypeLibraryInfo {
-        origin: f.req_with("origin", enums::archetype_origin)?,
-        count: f.req("count")?,
-        patch: f.opt("patch")?,
-    })
-}
+    fn library -> ArchetypeLibraryInfo {
+        req origin: enums::archetype_origin,
+        req count,
+        opt patch,
+    }
 
-pub(crate) fn archetype_report(v: &Value) -> Result<ArchetypeRefreshReport, Error> {
-    let f = Fields::of(v, "ArchetypeRefreshReport")?;
-    Ok(ArchetypeRefreshReport {
-        ok: f.req("ok")?,
-        draft_id: f.req("draftId")?,
-        generated_at: f.req("generatedAt")?,
-        source: f.req("source")?,
-        slice: f.req_with("slice", slice)?,
-        base_patch: f.opt("basePatch")?,
-        upstream_patch: f.opt("upstreamPatch")?,
-        local_count: f.req("localCount")?,
-        cloud_count: f.req("cloudCount")?,
-        report: f.req_with("report", diff_report)?,
-        additions: f.req_with("additions", |v| seq_with(v, addition))?,
-        skipped: f.req_with("skipped", |v| seq_with(v, skipped))?,
-        detail_failures: f.req("detailFailures")?,
-    })
-}
+    pub(crate) fn archetype_report -> ArchetypeRefreshReport {
+        req ok,
+        req draft_id,
+        req generated_at,
+        req source,
+        req slice: slice,
+        opt base_patch,
+        opt upstream_patch,
+        req local_count,
+        req cloud_count,
+        req report: diff_report,
+        req additions: |v| seq_with(v, addition),
+        req skipped: |v| seq_with(v, skipped),
+        req detail_failures,
+    }
 
-fn slice(v: &Value) -> Result<DraftSlice, Error> {
-    let f = Fields::of(v, "DraftSlice")?;
-    Ok(DraftSlice {
-        format: f.req("format")?,
-        rank: f.req("rank")?,
-        time: f.req("time")?,
-    })
-}
+    fn slice -> DraftSlice {
+        req format,
+        req rank,
+        req time,
+    }
 
-fn diff_report(v: &Value) -> Result<ArchetypeDiffReport, Error> {
-    let f = Fields::of(v, "ArchetypeDiffReport")?;
-    Ok(ArchetypeDiffReport {
-        likely_stale: f.req_with("likelyStale", |v| seq_with(v, stale))?,
-        missing_locally: f.req_with("missingLocally", |v| seq_with(v, missing))?,
-        unknown_core_cards: f.req_with("unknownCoreCards", |v| seq_with(v, unknown_card))?,
-    })
-}
+    fn diff_report -> ArchetypeDiffReport {
+        req likely_stale: |v| seq_with(v, stale),
+        req missing_locally: |v| seq_with(v, missing),
+        req unknown_core_cards: |v| seq_with(v, unknown_card),
+    }
 
-fn stale(v: &Value) -> Result<StaleLocal, Error> {
-    let f = Fields::of(v, "StaleLocal")?;
-    Ok(StaleLocal {
-        id: f.req("id")?,
-        name_en: f.opt("nameEn")?,
-    })
-}
+    fn stale -> StaleLocal {
+        req id,
+        opt name_en,
+    }
 
-fn missing(v: &Value) -> Result<MissingLocal, Error> {
-    let f = Fields::of(v, "MissingLocal")?;
-    Ok(MissingLocal {
-        cloud_id: f.req("cloudId")?,
-        name: f.req("name")?,
-        total_games: f.req("totalGames")?,
-    })
-}
+    fn missing -> MissingLocal {
+        req cloud_id,
+        req name,
+        req total_games,
+    }
 
-fn unknown_card(v: &Value) -> Result<UnknownCoreCard, Error> {
-    let f = Fields::of(v, "UnknownCoreCard")?;
-    Ok(UnknownCoreCard {
-        archetype_id: f.req("archetypeId")?,
-        card_id: f.req("cardId")?,
-    })
-}
+    fn unknown_card -> UnknownCoreCard {
+        req archetype_id,
+        req card_id,
+    }
 
-fn addition(v: &Value) -> Result<DraftAddition, Error> {
-    let f = Fields::of(v, "DraftAddition")?;
-    Ok(DraftAddition {
-        id: f.req("id")?,
-        cloud_id: f.req("cloudId")?,
-        klass: f.req("klass")?,
-        name: f.req("name")?,
-        core_cards: f.req_with("coreCards", |v| seq_with(v, addition_card))?,
-        total_games: f.req("totalGames")?,
-        winrate: f.opt("winrate")?,
-        dropped_overlap: f.opt("droppedOverlap")?,
-    })
-}
+    fn addition -> DraftAddition {
+        req id,
+        req cloud_id,
+        req klass,
+        req name,
+        req core_cards: |v| seq_with(v, addition_card),
+        req total_games,
+        opt winrate,
+        opt dropped_overlap,
+    }
 
-fn addition_card(v: &Value) -> Result<DraftAdditionCard, Error> {
-    let f = Fields::of(v, "DraftAdditionCard")?;
-    Ok(DraftAdditionCard {
-        id: f.req("id")?,
-        name: f.opt("name")?,
-        per_game: f.req("perGame")?,
-    })
-}
+    fn addition_card -> DraftAdditionCard {
+        req id,
+        opt name,
+        req per_game,
+    }
 
-fn skipped(v: &Value) -> Result<DraftSkipped, Error> {
-    let f = Fields::of(v, "DraftSkipped")?;
-    Ok(DraftSkipped {
-        cloud_id: f.req("cloudId")?,
-        name: f.req("name")?,
-        total_games: f.req("totalGames")?,
-        reason: f.req_with("reason", enums::draft_skip_reason)?,
-    })
-}
+    fn skipped -> DraftSkipped {
+        req cloud_id,
+        req name,
+        req total_games,
+        req reason: enums::draft_skip_reason,
+    }
 
-pub(crate) fn archetype_applied(v: &Value) -> Result<ArchetypeRefreshApplied, Error> {
-    let f = Fields::of(v, "ArchetypeRefreshApplied")?;
-    Ok(ArchetypeRefreshApplied {
-        ok: f.req("ok")?,
-        added: f.req("added")?,
-        count: f.req("count")?,
-    })
-}
+    pub(crate) fn archetype_applied -> ArchetypeRefreshApplied {
+        req ok,
+        req added,
+        req count,
+    }
 
-pub(crate) fn archetype_reverted(v: &Value) -> Result<ArchetypeRefreshReverted, Error> {
-    let f = Fields::of(v, "ArchetypeRefreshReverted")?;
-    Ok(ArchetypeRefreshReverted {
-        ok: f.req("ok")?,
-        origin: f.req_with("origin", enums::archetype_origin)?,
-    })
+    pub(crate) fn archetype_reverted -> ArchetypeRefreshReverted {
+        req ok,
+        req origin: enums::archetype_origin,
+    }
 }
 
 #[cfg(test)]
@@ -196,7 +146,7 @@ mod tests {
     use super::*;
     use crate::value_de::parity::check_tree_with;
     use hm_contract::ipc::ArchetypeRefreshReply;
-    use serde_json::json;
+    use serde_json::{json, Value};
 
     #[test]
     fn archetype_report_preserves_draft_identity_diff_samples_and_skip_reasons() {

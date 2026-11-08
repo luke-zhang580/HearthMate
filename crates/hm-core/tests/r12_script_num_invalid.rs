@@ -139,6 +139,7 @@ fn badge(t: &Tracker, id: SpecialCounterId, vis: CounterVis) -> (Option<String>,
         history_gap: t.history_gap(),
         turn: game.turn,
         unknown: &unknown,
+        unreachable: &[],
     });
     let text = |side: CounterSide| {
         badges

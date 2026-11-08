@@ -58,10 +58,10 @@ impl Tracker {
     /// 手动排除/恢复某个奥秘候选（TS `toggleSecret`）。
     pub fn toggle_secret(&mut self, card_id: &str) {
         let nid = self.rules.normalize_secret_id(card_id);
-        if self.cs.secret_manual_excluded.contains(&nid) {
-            self.cs.secret_manual_excluded.shift_remove(&nid);
+        if self.cs.history.secret_manual_excluded.contains(&nid) {
+            self.cs.history.secret_manual_excluded.shift_remove(&nid);
         } else {
-            self.cs.secret_manual_excluded.insert(nid);
+            self.cs.history.secret_manual_excluded.insert(nid);
         }
         self.fire_change();
     }
@@ -109,6 +109,7 @@ impl Tracker {
     fn faceless_pin(&self, entity_id: i64) -> Option<(Vec<String>, Vec<String>)> {
         let rec = self
             .cs
+            .history
             .faceless_enigma
             .values()
             .find(|r| r.opp_secrets.contains(&entity_id))?;
@@ -225,6 +226,7 @@ impl Tracker {
         // HDT: https://github.com/HearthSim/Hearthstone-Deck-Tracker/commit/98de5ceaab1f57ac181d0f1e8dbe6810909965bf
         if let Some(filter) = self
             .cs
+            .history
             .entity_drawers
             .get(&entity_id)
             .and_then(|id| self.rules.draw_pool_of(id))
@@ -374,7 +376,7 @@ impl Tracker {
                         .iter()
                         .any(|s| s.pool.contains(&nid) && !s.elim.contains(&nid))
                         || unresolved.iter().any(|elim| !elim.contains(&nid));
-                    let manual = self.cs.secret_manual_excluded.contains(&nid);
+                    let manual = self.cs.history.secret_manual_excluded.contains(&nid);
                     let info = self.rules.secret_trigger_info(&nid);
                     SecretCardVM {
                         card_id: c.id.clone(),
@@ -457,7 +459,7 @@ impl Tracker {
                     && ev.controller != self.cs.my_player_id
                     && self.cs.opp_hand.contains_key(&ev.entity_id)
                 {
-                    self.cs.opp_prepared.insert(ev.entity_id);
+                    self.cs.history.opp_prepared.insert(ev.entity_id);
                 }
             }
             "PREPARE" => {}
@@ -478,9 +480,9 @@ impl Tracker {
             return false;
         }
         let map = if mine {
-            &mut self.cs.my_countered_played
+            &mut self.cs.history.countered_played.mine
         } else {
-            &mut self.cs.opp_countered_played
+            &mut self.cs.history.countered_played.opp
         };
         *map.entry(card_id.to_owned()).or_insert(0) += 1;
         true
@@ -506,7 +508,7 @@ impl Tracker {
             return;
         }
         let turn = self.cs.game.turn;
-        let rec = self.cs.faceless_enigma.entry(turn).or_default();
+        let rec = self.cs.history.faceless_enigma.entry(turn).or_default();
         rec.offer = card_ids;
     }
 
@@ -524,12 +526,13 @@ impl Tracker {
             self.cs.secret_locked.shift_remove(&ev.entity_id);
         }
         if ev.from == "HAND" && ev.to != "HAND" {
-            self.cs.opp_prepared.shift_remove(&ev.entity_id);
+            self.cs.history.opp_prepared.shift_remove(&ev.entity_id);
         }
         if ev.to == "SECRET" && ev.from != "SECRET" && self.is_faceless_creator(ev) {
             let turn = self.cs.game.turn;
             let mine = ev.controller == self.cs.my_player_id;
-            let rec: &mut FacelessEnigmaRec = self.cs.faceless_enigma.entry(turn).or_default();
+            let rec: &mut FacelessEnigmaRec =
+                self.cs.history.faceless_enigma.entry(turn).or_default();
             if mine {
                 if !ev.card_id.is_empty() {
                     rec.mine = Some(ev.card_id.to_owned());

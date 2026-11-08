@@ -174,9 +174,9 @@ fn want(list: &[&str]) -> Option<Vec<String>> {
 
 fn grave_has(t: &Tracker, mine: bool, card_id: &str, kind: GraveKind) -> bool {
     let grave = if mine {
-        &t.cs.my_grave
+        &t.cs.history.grave.mine
     } else {
-        &t.cs.opp_grave
+        &t.cs.history.grave.opp
     };
     grave
         .values()
@@ -218,7 +218,7 @@ fn blackhorn_burn_records_both_decks_and_lists_on_hover() {
     log(&mut t, &mut p, &battlecry(60, 0, &burn));
 
     assert_eq!(
-        t.cs.deck_burned_by.get(&60),
+        t.cs.history.deck_burned_by.get(&60),
         Some(&ActorCards {
             controller: 1,
             cards: vec!["CHEAP_A".into(), "CHEAP_B".into()],
@@ -230,7 +230,7 @@ fn blackhorn_burn_records_both_decks_and_lists_on_hover() {
         "我方被烧的牌已从牌库扣掉"
     );
     assert!(
-        t.cs.opp_deck_debited.contains(&62),
+        t.cs.history.opp_deck_debited.contains(&62),
         "对手被烧的牌（揭示了身份）已记离库"
     );
     assert!(grave_has(&t, true, "CHEAP_A", GraveKind::Milled));
@@ -272,7 +272,7 @@ fn blackhorn_burn_without_source_or_identity_does_not_guess() {
         ),
     );
     assert!(
-        t.cs.deck_burned_by.is_empty(),
+        t.cs.history.deck_burned_by.is_empty(),
         "来源实体 0：不知道是谁烧的，不记"
     );
     assert!(ids(&t, "CATA_720", MatchSide::Me, Some(60)).is_none());
@@ -286,7 +286,7 @@ fn blackhorn_burn_without_source_or_identity_does_not_guess() {
     );
     log(&mut t, &mut p, &format!(">POWER 60 0\n{burn}\n."));
     assert_eq!(
-        t.cs.deck_burned_by.get(&60),
+        t.cs.history.deck_burned_by.get(&60),
         Some(&ActorCards {
             controller: 1,
             cards: vec!["CHEAP_A".into(), String::new()],
@@ -325,7 +325,7 @@ fn hoarder_discard_names_the_deathrattle_return_per_entity() {
     );
 
     assert_eq!(
-        t.cs.discarded_by_entity.get(&50),
+        t.cs.history.discarded_by_entity.get(&50),
         Some(&ActorCards {
             controller: 2,
             cards: vec!["HELD_A".into()],
@@ -381,7 +381,7 @@ fn hoarder_discard_names_the_deathrattle_return_per_entity() {
     let hand = t.opp_vm().hand;
     let shown: Vec<Option<&str>> = hand
         .iter()
-        .filter(|c| matches!(c.entity_id, Some(80 | 81)))
+        .filter(|c| matches!(c.entity_id, 80 | 81))
         .map(|c| c.card_id.as_deref())
         .collect();
     assert_eq!(
@@ -414,7 +414,10 @@ fn hoarder_return_stays_unknown_without_a_single_revealed_discard() {
         ),
     );
     assert_eq!(
-        t.cs.discarded_by_entity.get(&50).map(|d| d.cards.clone()),
+        t.cs.history
+            .discarded_by_entity
+            .get(&50)
+            .map(|d| d.cards.clone()),
         Some(vec![String::new()])
     );
     let vm = related(&t, "CATA_897", MatchSide::Opp, Some(50)).expect("弃过一张但身份未知：只计数");
@@ -466,7 +469,7 @@ fn relic_miner_discover_pool_follows_the_destroyed_cards_rarity() {
     );
     log(&mut t, &mut p, &battlecry(70, 0, "@71 z=GRAVEYARD"));
     assert_eq!(
-        t.cs.excavator_removed.get(&70),
+        t.cs.history.excavator_removed.get(&70),
         Some(&ActorCards {
             controller: 1,
             cards: vec!["TOP_R".into()],
@@ -502,7 +505,10 @@ fn relic_miner_hides_without_identity_class_or_a_single_rarity() {
     // 我方挖掘工：牌库顶那张离库时没揭示
     log(&mut t, &mut p, &battlecry(70, 0, "@71 z=GRAVEYARD"));
     assert_eq!(
-        t.cs.excavator_removed.get(&70).map(|a| a.cards.clone()),
+        t.cs.history
+            .excavator_removed
+            .get(&70)
+            .map(|a| a.cards.clone()),
         Some(vec![String::new()])
     );
     assert!(
@@ -568,7 +574,7 @@ fn mutant_copy_takes_the_known_identity_of_its_hand_target() {
     let hand = t.opp_vm().hand;
     let copy = hand
         .iter()
-        .find(|c| c.entity_id == Some(43))
+        .find(|c| c.entity_id == 43)
         .expect("复制在对手手牌面板里");
     assert_eq!(copy.card_id.as_deref(), Some("FEL_SPELL"));
 }
@@ -699,7 +705,10 @@ fn deck_burn_from_another_source_card_is_not_blackhorns() {
         deck_burn_start(65, 1)
     );
     log(&mut t, &mut p, &battlecry(65, 0, &burn));
-    assert!(t.cs.deck_burned_by.is_empty(), "来源卡不是黑角：不记");
+    assert!(
+        t.cs.history.deck_burned_by.is_empty(),
+        "来源卡不是黑角：不记"
+    );
     assert!(
         grave_has(&t, true, "CHEAP_A", GraveKind::Milled),
         "被烧的牌照常进墓地"
@@ -747,7 +756,10 @@ fn burned_card_identity_is_taken_at_burn_time_not_first_deck_exit() {
         "进墓地那一刻的卡号"
     );
     assert_eq!(
-        t.cs.deck_burned_by.get(&60).map(|a| a.cards.clone()),
+        t.cs.history
+            .deck_burned_by
+            .get(&60)
+            .map(|a| a.cards.clone()),
         Some(vec!["CHEAP_B".into()]),
         "记烧掉那一刻的身份"
     );
@@ -772,7 +784,10 @@ fn snapshot_replay_does_not_name_hoarder_returns() {
         &battlecry(50, 0, "~52 HELD_A\n:z=GRAVEYARD"),
     );
     assert_eq!(
-        t.cs.discarded_by_entity.get(&50).map(|d| d.cards.clone()),
+        t.cs.history
+            .discarded_by_entity
+            .get(&50)
+            .map(|d| d.cards.clone()),
         Some(vec!["HELD_A".into()])
     );
     // 断线期间囤积者死了、亡语已把牌拿回：快照里 50 在墓地、80 在对手手里（CREATOR=50）
@@ -786,7 +801,10 @@ fn snapshot_replay_does_not_name_hoarder_returns() {
         "快照重放的进手不标身份，只保留创建者"
     );
     assert_eq!(
-        t.cs.discarded_by_entity.get(&50).map(|d| d.cards.clone()),
+        t.cs.history
+            .discarded_by_entity
+            .get(&50)
+            .map(|d| d.cards.clone()),
         Some(vec!["HELD_A".into()]),
         "账随客户端内重连保留"
     );
@@ -812,11 +830,11 @@ fn game_reset_moves_do_not_enter_the_ledgers() {
         &battlecry(70, 0, ">GAME_RESET 1 0\n@71 z=GRAVEYARD\n."),
     );
     assert!(
-        t.cs.discarded_by_entity.is_empty(),
+        t.cs.history.discarded_by_entity.is_empty(),
         "GAME_RESET 块里的弃牌不记到囤积者名下"
     );
     assert!(
-        t.cs.excavator_removed.is_empty(),
+        t.cs.history.excavator_removed.is_empty(),
         "GAME_RESET 块里的消灭不记到挖掘工名下"
     );
     assert!(ids(&t, "CATA_897", MatchSide::Opp, Some(50)).is_none());

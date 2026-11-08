@@ -7,88 +7,72 @@ use hm_contract::types::{
 use serde_json::{Error, Value};
 
 use crate::app::MainCloud;
-use crate::value_de::{seq_with, Fields};
+use crate::value_de::{seq_with, struct_readers};
 
 use super::enums;
 
-pub(super) fn season(v: &Value) -> Result<ArenaSeasonVM, Error> {
-    let f = Fields::of(v, "ArenaSeasonVM")?;
-    Ok(ArenaSeasonVM {
-        start_ts: f.req("startTs")?,
+struct_readers! {
+    pub(super) fn season -> ArenaSeasonVM {
+        req start_ts,
 
-        normal: f.opt_with("normal", season_mode)?,
-        underground: f.opt_with("underground", season_mode)?,
-    })
+        opt normal: season_mode,
+        opt underground: season_mode,
+    }
+
+    fn season_mode -> ArenaSeasonModeVM {
+        req games,
+        req wins,
+        req losses,
+        opt avg_wins,
+        req high_wins,
+    }
+
+    pub(super) fn redraft -> ArenaRedraftVM {
+        req run_id,
+        req cards: |v| seq_with(v, redraft_card),
+        req replace_n,
+        opt stats_mode: enums::arena_stats_mode,
+        opt stats_context: enums::arena_stat_context,
+    }
+
+    fn redraft_card -> ArenaRedraftCardVM {
+        req card_id,
+        req name,
+        req cost,
+        req count,
+        opt score,
+        opt wr,
+        opt wr_kind: enums::arena_wr_kind,
+        opt n,
+        opt deck_impact,
+        opt low_data,
+        opt replace_count,
+    }
+
 }
 
-fn season_mode(v: &Value) -> Result<ArenaSeasonModeVM, Error> {
-    let f = Fields::of(v, "ArenaSeasonModeVM")?;
-    Ok(ArenaSeasonModeVM {
-        games: f.req("games")?,
-        wins: f.req("wins")?,
-        losses: f.req("losses")?,
-        avg_wins: f.opt("avgWins")?,
-        high_wins: f.req("highWins")?,
-    })
-}
+crate::slim_schema::slim_schema!(MainCloud, reader [pub(super) fn cloud -> MainCloud]);
 
-pub(super) fn redraft(v: &Value) -> Result<ArenaRedraftVM, Error> {
-    let f = Fields::of(v, "ArenaRedraftVM")?;
-    Ok(ArenaRedraftVM {
-        run_id: f.req("runId")?,
-        cards: f.req_with("cards", |v| seq_with(v, redraft_card))?,
-        replace_n: f.req("replaceN")?,
-        stats_mode: f.opt_with("statsMode", enums::arena_stats_mode)?,
-        stats_context: f.opt_with("statsContext", enums::arena_stat_context)?,
-    })
-}
+struct_readers! {
 
-fn redraft_card(v: &Value) -> Result<ArenaRedraftCardVM, Error> {
-    let f = Fields::of(v, "ArenaRedraftCardVM")?;
-    Ok(ArenaRedraftCardVM {
-        card_id: f.req("cardId")?,
-        name: f.req("name")?,
-        cost: f.req("cost")?,
-        count: f.req("count")?,
-        score: f.opt("score")?,
-        wr: f.opt("wr")?,
-        wr_kind: f.opt_with("wrKind", enums::arena_wr_kind)?,
-        n: f.opt("n")?,
-        deck_impact: f.opt("deckImpact")?,
-        low_data: f.opt("lowData")?,
-        replace_count: f.opt("replaceCount")?,
-    })
-}
-
-pub(super) fn cloud(v: &Value) -> Result<MainCloud, Error> {
-    let f = Fields::of(v, "MainCloud")?;
-    Ok(MainCloud {
-        degraded: f.opt("degraded")?,
-        arena_classes: f.opt_with("arenaClasses", class_ladders)?,
-    })
-}
-
-fn class_ladders(v: &Value) -> Result<CloudArenaClassesVM, Error> {
-    let f = Fields::of(v, "CloudArenaClassesVM")?;
-    Ok(CloudArenaClassesVM {
-        underground: f.opt_with("underground", class_rows)?,
-        normal: f.opt_with("normal", class_rows)?,
-    })
+    fn class_ladders -> CloudArenaClassesVM {
+        opt underground: class_rows,
+        opt normal: class_rows,
+    }
 }
 
 fn class_rows(v: &Value) -> Result<Vec<CloudArenaClassRow>, Error> {
     seq_with(v, class_row)
 }
 
-fn class_row(v: &Value) -> Result<CloudArenaClassRow, Error> {
-    let f = Fields::of(v, "CloudArenaClassRow")?;
-    Ok(CloudArenaClassRow {
-        player_class: f.req("playerClass")?,
-        games: f.req("games")?,
-        wins: f.req("wins")?,
-        wr: f.req("wr")?,
-        wr_tone: f.req_with("wrTone", enums::wr_tone)?,
-    })
+struct_readers! {
+    fn class_row -> CloudArenaClassRow {
+        req player_class,
+        req games,
+        req wins,
+        req wr,
+        req wr_tone: enums::wr_tone,
+    }
 }
 
 #[cfg(test)]

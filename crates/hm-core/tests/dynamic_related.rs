@@ -330,14 +330,14 @@ fn mountain_map_offers_minions_with_unplayed_types() {
         false,
         true,
     );
-    t.cs.my_played.insert("DM_1".into(), 1);
-    t.cs.my_played.insert("DR_1".into(), 1);
+    t.cs.played.mine.insert("DM_1".into(), 1);
+    t.cs.played.mine.insert("DR_1".into(), 1);
     let vm = t.dynamic_related("TLC_464").expect("应出候选池");
     let mut got = names(&vm);
     got.sort_unstable();
     // 龙、机械都已确定：纯龙与龙机械不进池；野兽机械还差野兽，全类型恒入池，鱼人照常
     assert_eq!(got, vec!["AL_1", "BM_1", "MUR_1", "MUR_2"]);
-    t.cs.my_played.insert("NOPE".into(), 1);
+    t.cs.played.mine.insert("NOPE".into(), 1);
     assert!(t.dynamic_related("TLC_464").is_none());
 }
 
@@ -348,8 +348,8 @@ fn chromie_lists_deck_cards_already_played() {
     let mut t = tracker();
     start(&mut t);
     import_deck(&mut t, &[(101, 2), (102, 1), (201, 1)]);
-    t.cs.my_played.insert("M_1".into(), 1);
-    t.cs.my_played.insert("GEN_1".into(), 1);
+    t.cs.played.mine.insert("M_1".into(), 1);
+    t.cs.played.mine.insert("GEN_1".into(), 1);
     let vm = t.dynamic_related("TIME_103").expect("应出抽牌池");
     assert_eq!(vm.kind, DynamicRelatedKind::Drawpool);
     assert_eq!(names(&vm), vec!["M_1"]);
@@ -370,7 +370,7 @@ fn velen_lists_only_draenei_with_battlecry_or_deathrattle() {
     ]);
     start(&mut t);
     for id in ["DR_BC", "DR_DR", "DR_NO", "GDB_131"] {
-        t.cs.my_played.insert(id.into(), 1);
+        t.cs.played.mine.insert(id.into(), 1);
     }
     let vm = t.dynamic_related("GDB_131").expect("应出候选池");
     let mut got = names(&vm);
@@ -679,11 +679,11 @@ fn tess_hides_while_a_played_card_has_no_class() {
         false,
         true,
     );
-    t.cs.my_played.insert("P_1".into(), 1);
+    t.cs.played.mine.insert("P_1".into(), 1);
     let vm = t.dynamic_related("GIL_598").expect("苔丝的重放池");
     assert_eq!(names(&vm), vec!["P_1"]);
     assert_eq!(vm.unknown_count, None);
-    t.cs.my_played.insert("NOT_IN_DB".into(), 1);
+    t.cs.played.mine.insert("NOT_IN_DB".into(), 1);
     assert!(t.dynamic_related("GIL_598").is_none());
 }
 

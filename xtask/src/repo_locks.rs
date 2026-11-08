@@ -1,4 +1,4 @@
-//! 测试专用：读 Rust 源码、`Cargo.toml` 与配置的仓库锁（台账 `docs/archive/rust-ts-test-ledger.md` §6.2-1）。
+//! 测试专用：读 Rust 源码、`Cargo.toml` 与配置的仓库锁。
 //!
 //! 前面几条锁 IPC 命令表与回包类型化、计数器模式清洗只有一份、工作区 allow lint、系统代理走 WinHTTP、cargo 配置
 //! 不带 rustflags、出包前先装配前端、交叉编译不代为接受 SDK 许可；`deny_toml_follows_the_license_policy` 锁

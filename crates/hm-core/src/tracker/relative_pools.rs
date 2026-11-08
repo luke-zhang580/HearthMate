@@ -175,13 +175,13 @@ impl Tracker {
             | GenPoolCostSource::HandMinions
             | GenPoolCostSource::HandSpells => {
                 let entries: Vec<_> = match side {
-                    MatchSide::Me if self.cs.counts.my_hand_known => self
+                    MatchSide::Me if self.cs.counts.hand_known.mine => self
                         .cs
                         .my_hand
                         .iter()
                         .map(|(eid, id)| (*eid, id.as_str()))
                         .collect(),
-                    MatchSide::Opp if self.cs.counts.opp_hand_known => self
+                    MatchSide::Opp if self.cs.counts.hand_known.opp => self
                         .cs
                         .opp_hand
                         .iter()
@@ -190,9 +190,9 @@ impl Tracker {
                     _ => return None,
                 };
                 let count = if side == MatchSide::Me {
-                    self.cs.counts.my_hand
+                    self.cs.counts.hand.mine
                 } else {
-                    self.cs.counts.opp_hand
+                    self.cs.counts.hand.opp
                 };
                 if entries.len() as i64 != count {
                     return None;
@@ -221,14 +221,14 @@ impl Tracker {
             GenPoolCostSource::DeckSpells => {
                 let (known, count, observed) = match side {
                     MatchSide::Me => (
-                        &self.cs.my_deck_known,
-                        self.cs.counts.my_deck,
-                        self.cs.counts.my_deck_known,
+                        &self.cs.history.deck_known.mine,
+                        self.cs.counts.deck.mine,
+                        self.cs.counts.deck_known.mine,
                     ),
                     MatchSide::Opp => (
-                        &self.cs.opp_deck_known,
-                        self.cs.counts.opp_deck,
-                        self.cs.counts.opp_deck_known,
+                        &self.cs.history.deck_known.opp,
+                        self.cs.counts.deck.opp,
+                        self.cs.counts.deck_known.opp,
                     ),
                 };
                 // A registered deck gives identities, not current in-deck COST values.

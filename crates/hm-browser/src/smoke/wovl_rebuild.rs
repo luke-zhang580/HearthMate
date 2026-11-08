@@ -2,7 +2,7 @@
 //! 会增删面板行而不经宿主帧：壳观察 `<body>` 子树的子节点增删，下一帧核对卡牌大图锚点、按缓存键重涂协同高亮；只看
 //! 子节点增删、不看属性，卡牌大图 / 自绘 tip 子树里的增删也不算（重涂与核对自己就改这两处，算进来会自激）。
 //!
-//! 夹具第 27 帧（两侧墓地有牌）：点一行卡组墓地（卡牌 id 全页唯一）钉住大图，来源行挂上 `.synergy-src` /
+//! 双墓地语义场景（两侧墓地有牌）：点一行卡组墓地（卡牌 id 全页唯一）钉住大图，来源行挂上 `.synergy-src` /
 //! `.synergy-locked`；此后不推宿主帧，每步之后等 rAF 两拍再量：
 //! 1. 只摘来源行的协同 class、给面板挂 `data-*` 属性、在 `#card-pop` / `#hm-tip` 里增删子节点——都不排重涂，class 不回来；
 //! 2. 在 `#deck-body` 里增删一个子节点（本地重建）——下一帧重涂，class 回来；
@@ -16,7 +16,7 @@ use crate::smoke::checks::Outcome;
 use crate::smoke::Smoke;
 
 /// 夹具累积帧：对局中，卡组 / 对手面板与两侧墓地都在（同 `wovl_lock` 区块折叠场景用的帧）。
-const GAME_FRAME: usize = 27;
+const GAME_FRAME: super::ReplayFrame = super::ReplayFrame::Grave;
 
 /// 页内步骤（`__hmRebuild()`，一次跑完返回各步观测）。量 class 前都等 rAF 两拍 + 150 ms（重涂排在 rAF 里）。
 const REBUILD_JS: &str = r#"(() => {

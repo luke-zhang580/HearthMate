@@ -21,6 +21,9 @@ use serde::{Deserialize, Serialize};
 use std::sync::OnceLock;
 
 use super::data::RuleLoader;
+#[cfg(any(test, feature = "test-support"))]
+use super::data::TableSource;
+#[cfg(any(test, feature = "test-support"))]
 use super::meta::{rule_table, RuleExpect, RuleMetaError, RuleTable};
 
 /// 日志玩家实体上的计数器标签 → 内部字段。
@@ -142,8 +145,9 @@ pub const SCHEMA: &str = "hearthmate.rules.specialCounters/1";
 pub struct SpecialCounterTables {
     tables: IndexMap<String, IndexSet<String>>,
     player_counter_tags: IndexMap<String, PlayerCounterTagKind>,
-    /// 文件没装上时为 `None`：表不登记。
-    verified: Option<String>,
+    /// 登记头；文件没装上时为 `None`：表不登记。
+    #[cfg(any(test, feature = "test-support"))]
+    source: Option<TableSource>,
 }
 
 fn empty_set() -> &'static IndexSet<String> {
@@ -199,11 +203,14 @@ impl SpecialCounterTables {
                 }
             }
         }
-        let (_, verified) = super::data::src_and_verified(raw);
+        if let Some(doc) = raw {
+            loader.verified_noted(FILE, None, Some(doc));
+        }
         Self {
             tables,
             player_counter_tags,
-            verified: raw.map(|_| verified.unwrap_or_default()),
+            #[cfg(any(test, feature = "test-support"))]
+            source: raw.map(|doc| TableSource::of(doc, Some(doc))),
         }
     }
 
@@ -228,14 +235,16 @@ impl SpecialCounterTables {
 
     /// 规则表登记（C-12）。`src` 以 Firestone `counters/impl` 为准的表也写 HSJSON——
     /// id 与卡文都以 HSJSON 为核对源。
-    pub(super) fn rule_tables(&self, game_build: &str) -> Vec<Result<RuleTable, RuleMetaError>> {
+    #[cfg(any(test, feature = "test-support"))]
+    pub(super) fn rule_tables(&self) -> Vec<Result<RuleTable, RuleMetaError>> {
         const HSJSON: &str = "HSJSON enUS cards.json";
         const FS: &str = "Firestone 18.13.9 counters/impl + HSJSON enUS cards.json";
         const HDT_HSJSON: &str = "HDT CounterSystem (2026-09) + HSJSON enUS cards.json";
         const FS_19: &str = "Firestone 19.3.2 counters/impl + HSJSON enUS cards.json";
-        let Some(v) = self.verified.as_deref() else {
+        let Some(source) = &self.source else {
             return Vec::new();
         };
+        let v = source.verified.as_str();
         let mut out = Vec::new();
         // 闭包借走 `out`，登记完白名单后出作用域再追加两张代码常量表。
         {
@@ -246,8 +255,7 @@ impl SpecialCounterTables {
                     v,
                     self.table(name).iter().cloned(),
                     Some(expect),
-                    None,
-                    game_build,
+                    &source.game_build,
                 ));
             };
             push(
@@ -755,8 +763,7 @@ impl SpecialCounterTables {
                 .iter()
                 .map(|(id, _)| (*id).to_owned()),
             Some(RuleExpect::text("(?i)libram")),
-            None,
-            game_build,
+            &source.game_build,
         ));
         out.push(rule_table(
             "LIBRAM_REDUCTION_ON_DEATH",
@@ -770,8 +777,7 @@ impl SpecialCounterTables {
                 text_pattern: Some("(?i)libram".to_owned()),
                 ..RuleExpect::default()
             }),
-            None,
-            game_build,
+            &source.game_build,
         ));
         out
     }
@@ -1001,16 +1007,7 @@ counter_tables! {
     two_mana_counter_cards => "TWO_MANA_COUNTER_CARDS",
 }
 
-/* ────────────────────────────── 纯函数与常量 ────────────────────────────── */
-
-/// 战棋共享池的份数表与根 id 归一：实现只在 [`crate::bg::pool`] 一处（IR-G3-10：此前这里与
-/// `bg::pool` 各抄一份常量表与 `bg_pool_base_id`——一份按正则、一份按字节，改版只改一边就分叉）。
-/// 这里原样再导出，`rules::special_counters::*` 的既有调用方（hm-golden 的规则 / 计数器金标）
-/// 不用改路径。
-pub use crate::bg::pool::{
-    bg_pool_base_id, bg_pool_copies_for_tier, bg_pool_remaining, BG_POOL_COPIES_BY_TIER,
-    BG_POOL_DEFAULT_COPIES, BG_POOL_MAX_TIER,
-};
+/* ────────────────────────────── 常量 ────────────────────────────── */
 
 /// 圣契减费来源：打出即生效的战吼。
 ///

@@ -80,9 +80,6 @@ pub struct RuleLoader {
     texts: IndexMap<String, String>,
     issues: Vec<RuleDataIssue>,
     game_build: String,
-    /// 每份文件头自己的 `gameBuild`（文件名 → 值；空值不记）。IR-A2-08：`RuleTable.gameBuild`
-    /// 取各自文件头，不再被第一份文件的值统一覆盖。
-    file_builds: IndexMap<String, String>,
 }
 
 impl RuleLoader {
@@ -94,11 +91,10 @@ impl RuleLoader {
             texts: IndexMap::new(),
             issues: Vec::new(),
             game_build: String::new(),
-            file_builds: IndexMap::new(),
         }
     }
 
-    /// 不碰磁盘：直接给出每份文件的文本（键是文件名）。缺的文件按 `ENOENT` 降级。
+    /// 不碰磁盘：直接给出每份文件的文本（键是文件名）。缺的文件按读不到（`not found`）降级。
     #[must_use]
     pub fn from_texts(texts: IndexMap<String, String>) -> Self {
         Self {
@@ -106,7 +102,6 @@ impl RuleLoader {
             texts,
             issues: Vec::new(),
             game_build: String::new(),
-            file_builds: IndexMap::new(),
         }
     }
 
@@ -125,21 +120,14 @@ impl RuleLoader {
         &self.issues
     }
 
-    /// 各份文件头自己的 `gameBuild`（文件名 → 值；读不到 / 空值的文件不在表里）。
-    #[must_use]
-    pub fn file_game_builds(&self) -> &IndexMap<String, String> {
-        &self.file_builds
-    }
-
-    /// 记下一份已接受文件的头信息（首个非空 `gameBuild` 兼作全局值，TS `cachedGameBuild` 同语义）。
-    fn remember_build(&mut self, file_name: &str, build: Option<String>) {
-        let Some(build) = build.filter(|b| !b.is_empty()) else {
-            return;
-        };
-        if self.game_build.is_empty() {
-            self.game_build = build.clone();
+    /// 记下首个非空 `gameBuild` 作全局值（TS `cachedGameBuild` 同语义）。各份文件头自己的 `gameBuild` 只有
+    /// 规则表登记要（`TableSource` 随表记）。
+    fn remember_build(&mut self, build: Option<String>) {
+        if let Some(build) = build.filter(|b| !b.is_empty()) {
+            if self.game_build.is_empty() {
+                self.game_build = build;
+            }
         }
-        self.file_builds.insert(file_name.to_owned(), build);
     }
 
     /// 追加一条留痕（供上层在条目级校验失败时使用）。
@@ -150,57 +138,44 @@ impl RuleLoader {
         });
     }
 
+    /// 文件头 / 段头的核对日期 `verified` 须为 `YYYY-MM-DD`：缺失或格式非法时留痕（`section` 是段名，
+    /// 文件头传 `None`；`header` 为 `None` 视为缺失，文件没装上时调用方不调——读不到那一条已经留痕）。
+    /// 日期只是核对记录，不参与任何查询，表照常装；规则表登记（测试 / `test-support`）按同一格式拒登，
+    /// 这里让宿主的规则数据告警也看得到。
+    pub fn verified_noted(&mut self, file: &str, section: Option<&str>, header: Option<&Value>) {
+        let verified = header
+            .and_then(|v| v.get("verified"))
+            .and_then(Value::as_str);
+        if verified.is_some_and(is_iso_date) {
+            return;
+        }
+        let key = section.map_or_else(|| "verified".to_owned(), |s| format!("{s}.verified"));
+        let reason = match verified {
+            Some(got) => format!("{key} 须为 YYYY-MM-DD，实为 {got:?}"),
+            None => format!("{key} 缺失（须为 YYYY-MM-DD）"),
+        };
+        self.note(file, reason);
+    }
+
     /// 读一份规则文件；失败返回 `None` 并记入 [`RuleLoader::issues`]。
     ///
-    /// 与 TS 逐分支对应：读失败 → 换下一个目录；JSON 坏 / 非对象 / schema 不符 → 直接放弃。
+    /// 与 TS 逐分支对应：读失败 → 换下一个目录；读到之后 JSON 坏 / 非对象 / schema 不符 → 直接放弃
+    /// （`accept`，与不碰磁盘的文本路径同一份判定）。
     pub fn load_rule_file(&mut self, file_name: &str, schema: &str) -> Option<Value> {
-        let mut last_error = String::from("not found");
         if !self.texts.is_empty() {
-            let text = match self.texts.get(file_name) {
-                Some(text) => text.clone(),
-                None => {
-                    self.note(file_name, "ENOENT");
-                    return None;
-                }
+            let Some(text) = self.texts.get(file_name).cloned() else {
+                self.note(file_name, "not found");
+                return None;
             };
             return self.accept(file_name, &text, schema);
         }
-        for dir in &self.dirs {
-            let file = dir.join(file_name);
-            let text = match std::fs::read_to_string(&file) {
-                Ok(text) => text,
-                Err(err) => {
-                    last_error = io_code(&err);
-                    continue;
-                }
-            };
-            let parsed: Value = match serde_json::from_str(&text) {
-                Ok(v) => v,
-                Err(err) => {
-                    last_error = format!("bad JSON ({err})");
-                    break;
-                }
-            };
-            if !parsed.is_object() {
-                last_error = String::from("not an object");
-                break;
+        let mut last_error = String::from("not found");
+        let candidates: Vec<PathBuf> = self.dirs.iter().map(|dir| dir.join(file_name)).collect();
+        for file in &candidates {
+            match std::fs::read_to_string(file) {
+                Ok(text) => return self.accept(file_name, &text, schema),
+                Err(err) => last_error = read_error_reason(&err),
             }
-            let meta = meta_of(&parsed);
-            if meta.schema.as_deref() != Some(schema) {
-                last_error = format!(
-                    "schema {} ≠ {schema}",
-                    meta.schema.as_deref().unwrap_or("undefined")
-                );
-                break;
-            }
-            // 循环还借着 `self.dirs`：这里只能按字段写（`remember_build` 要整个 `&mut self`）
-            if let Some(build) = meta.game_build.filter(|b| !b.is_empty()) {
-                if self.game_build.is_empty() {
-                    self.game_build = build.clone();
-                }
-                self.file_builds.insert(file_name.to_owned(), build);
-            }
-            return Some(parsed);
         }
         self.note(file_name, last_error);
         None
@@ -225,7 +200,7 @@ impl RuleLoader {
             self.note(file_name, format!("schema {got} ≠ {schema}"));
             return None;
         }
-        self.remember_build(file_name, meta.game_build);
+        self.remember_build(meta.game_build);
         Some(parsed)
     }
 
@@ -421,18 +396,25 @@ fn json_kind(v: &Value) -> &'static str {
     }
 }
 
-/// Node 的 `err.code` 口径（TS 里 `issues` 记的就是它）。
-///
-/// 按 `ErrorKind` 而不是 `raw_os_error` 判：原先的 2 / 13 / 21 是 Unix errno，Windows 上目录不存在是
-/// os error 3（ERROR_PATH_NOT_FOUND），13 是 ERROR_INVALID_DATA，留痕会变成本地化的系统报错原文。
-fn io_code(err: &std::io::Error) -> String {
-    use std::io::ErrorKind;
-    match err.kind() {
-        ErrorKind::NotFound => "ENOENT".to_owned(),
-        ErrorKind::PermissionDenied => "EACCES".to_owned(),
-        ErrorKind::IsADirectory => "EISDIR".to_owned(),
-        _ => err.to_string(),
+/// 读规则文件失败的留痕文本：找不到写 `not found`（与不碰磁盘的文本路径同一措辞，留痕不随系统语言变），
+/// 其它照操作系统的描述。
+fn read_error_reason(err: &std::io::Error) -> String {
+    if err.kind() == std::io::ErrorKind::NotFound {
+        "not found".to_owned()
+    } else {
+        err.to_string()
     }
+}
+
+/// 核对日期的格式 `YYYY-MM-DD`（TS 的 `/^\d{4}-\d{2}-\d{2}$/`；手写，免得为一条常量正则拉运行期开销）。
+pub(super) fn is_iso_date(s: &str) -> bool {
+    let b = s.as_bytes();
+    b.len() == 10
+        && b[4] == b'-'
+        && b[7] == b'-'
+        && b[..4].iter().all(u8::is_ascii_digit)
+        && b[5..7].iter().all(u8::is_ascii_digit)
+        && b[8..].iter().all(u8::is_ascii_digit)
 }
 
 /// 只留字符串键 → 非空字符串值的条目（载入的 JSON 是外部数据，不可信）。
@@ -502,23 +484,44 @@ pub fn string_set(raw: Option<&Value>) -> IndexSet<String> {
         .collect()
 }
 
-/// 从一份规则文件里取 `src` / `verified` 两个登记字段（缺省由调用方兜底）。
-#[must_use]
-pub fn src_and_verified(section: Option<&Value>) -> (Option<String>, Option<String>) {
-    let src = section
-        .and_then(|v| v.get("src"))
-        .and_then(Value::as_str)
-        .map(str::to_owned);
-    let verified = section
-        .and_then(|v| v.get("verified"))
-        .and_then(Value::as_str)
-        .map(str::to_owned);
-    (src, verified)
+/// 一份规则文件（或其中一段）的登记头：数据来源 `src`、逐 id 核对日期 `verified`，以及所在文件头的
+/// `gameBuild`（每张表记自己文件核对到的 build，不借第一份文件的）。只有规则表登记
+/// （[`super::meta::rule_table`]，测试 / `test-support`）读它；装表时 `verified` 的格式留痕走
+/// [`RuleLoader::verified_noted`]，不经这里。
+#[cfg(any(test, feature = "test-support"))]
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
+pub struct TableSource {
+    pub src: String,
+    pub verified: String,
+    pub game_build: String,
+}
+
+#[cfg(any(test, feature = "test-support"))]
+impl TableSource {
+    /// 读段头 `header` 的 `src` / `verified` 与文件 `file` 头的 `gameBuild`（文件级的表两者传同一个；缺省空串，
+    /// `verified` 为空会让该段的表登记失败）。
+    #[must_use]
+    pub fn of(file: &Value, header: Option<&Value>) -> Self {
+        let text = |doc: Option<&Value>, key: &str| {
+            doc.and_then(|v| v.get(key))
+                .and_then(Value::as_str)
+                .unwrap_or_default()
+                .to_owned()
+        };
+        Self {
+            src: text(header, "src"),
+            verified: text(header, "verified"),
+            game_build: text(Some(file), "gameBuild"),
+        }
+    }
 }
 
 #[cfg(test)]
 mod tests {
-    use super::{object_record, string_list_record, string_record, string_set, RuleLoader};
+    use super::{
+        is_iso_date, object_record, string_list_record, string_record, string_set, RuleLoader,
+        TableSource,
+    };
     use serde_json::json;
 
     #[test]
@@ -545,8 +548,104 @@ mod tests {
         assert!(loader.load_rule_file("secrets.json", "x/1").is_none());
         assert_eq!(loader.issues().len(), 1);
         assert_eq!(loader.issues()[0].file, "secrets.json");
-        assert_eq!(loader.issues()[0].reason, "ENOENT");
+        assert_eq!(loader.issues()[0].reason, "not found");
         assert_eq!(loader.rule_game_build(), "");
-        assert_eq!(loader.issues()[0].to_string(), "secrets.json: ENOENT");
+        assert_eq!(loader.issues()[0].to_string(), "secrets.json: not found");
+    }
+
+    /// 磁盘路径与文本路径同一份 `accept`：坏 JSON / 非对象 / schema 不符各留一条痕，文件头的 `gameBuild`
+    /// 记下第一份非空的；读不到的目录换下一个。
+    #[test]
+    fn disk_and_text_paths_accept_files_the_same_way() {
+        let dir = std::env::temp_dir().join(format!("hm-rules-data-{}", std::process::id()));
+        std::fs::create_dir_all(&dir).expect("建临时目录");
+        let write =
+            |name: &str, text: &str| std::fs::write(dir.join(name), text).expect("写临时文件");
+        write("ok.json", r#"{"schema":"x/1","gameBuild":"7"}"#);
+        write("bad.json", "{");
+        write("array.json", "[]");
+        write("schema.json", r#"{"schema":"y/1"}"#);
+        let missing = std::path::PathBuf::from("/nonexistent-hm-rules");
+        let mut disk = RuleLoader::new(vec![missing, dir.clone()]);
+        let mut texts = indexmap::IndexMap::new();
+        for name in ["ok.json", "bad.json", "array.json", "schema.json"] {
+            texts.insert(
+                name.to_owned(),
+                std::fs::read_to_string(dir.join(name)).expect("读回临时文件"),
+            );
+        }
+        let mut text = RuleLoader::from_texts(texts);
+        for loader in [&mut disk, &mut text] {
+            assert!(loader.load_rule_file("ok.json", "x/1").is_some());
+            assert!(loader.load_rule_file("bad.json", "x/1").is_none());
+            assert!(loader.load_rule_file("array.json", "x/1").is_none());
+            assert!(loader.load_rule_file("schema.json", "x/1").is_none());
+            assert!(loader.load_rule_file("none.json", "x/1").is_none());
+        }
+        let fallback = dir.join("fallback");
+        std::fs::create_dir_all(&fallback).expect("建后续候选目录");
+        for name in ["bad.json", "array.json", "schema.json"] {
+            std::fs::write(fallback.join(name), r#"{"schema":"x/1","gameBuild":"9"}"#)
+                .expect("写后续合法文件");
+            let mut disk = RuleLoader::new(vec![dir.clone(), fallback.clone()]);
+            assert!(disk.load_rule_file(name, "x/1").is_none());
+            assert_eq!(disk.issues().len(), 1);
+            assert_eq!(disk.rule_game_build(), "");
+        }
+        std::fs::remove_dir_all(&dir).ok();
+        let reasons = |loader: &RuleLoader| -> Vec<String> {
+            loader.issues().iter().map(ToString::to_string).collect()
+        };
+        assert_eq!(reasons(&disk), reasons(&text));
+        let got = reasons(&disk);
+        assert_eq!(got.len(), 4, "{got:?}");
+        assert!(got[0].starts_with("bad.json: bad JSON ("), "{got:?}");
+        assert_eq!(got[1], "array.json: not an object");
+        assert_eq!(got[2], "schema.json: schema y/1 ≠ x/1");
+        assert_eq!(got[3], "none.json: not found");
+        assert_eq!(disk.rule_game_build(), "7");
+        assert_eq!(text.rule_game_build(), "7");
+    }
+
+    /// `verified` 缺失 / 不是字符串 / 不是 `YYYY-MM-DD` 都留痕（段头带段名），合法的不留。
+    #[test]
+    fn verified_format_is_noted_at_load() {
+        assert!(is_iso_date("2026-09-09"));
+        assert!(!is_iso_date("2026-9-9"));
+        assert!(!is_iso_date(""));
+        let mut loader = RuleLoader::from_texts(indexmap::IndexMap::new());
+        loader.verified_noted("a.json", None, Some(&json!({ "verified": "2026-11-08" })));
+        assert!(loader.issues().is_empty());
+        loader.verified_noted("a.json", None, Some(&json!({ "src": "t" })));
+        loader.verified_noted("a.json", None, Some(&json!({ "verified": 20_261_108 })));
+        loader.verified_noted("a.json", None, Some(&json!({ "verified": "2026-9-9" })));
+        loader.verified_noted("b.json", Some("manual"), None);
+        let got: Vec<String> = loader.issues().iter().map(ToString::to_string).collect();
+        assert_eq!(
+            got,
+            [
+                "a.json: verified 缺失（须为 YYYY-MM-DD）",
+                "a.json: verified 缺失（须为 YYYY-MM-DD）",
+                "a.json: verified 须为 YYYY-MM-DD，实为 \"2026-9-9\"",
+                "b.json: manual.verified 缺失（须为 YYYY-MM-DD）",
+            ]
+        );
+        let file = json!({ "gameBuild": "7", "src": "t", "verified": "2026-11-08" });
+        assert_eq!(
+            TableSource::of(&file, Some(&file)),
+            TableSource {
+                src: "t".to_owned(),
+                verified: "2026-11-08".to_owned(),
+                game_build: "7".to_owned(),
+            }
+        );
+        assert_eq!(
+            TableSource::of(&file, None),
+            TableSource {
+                game_build: "7".to_owned(),
+                ..TableSource::default()
+            },
+            "段缺席：来源与日期空，build 仍取文件头"
+        );
     }
 }

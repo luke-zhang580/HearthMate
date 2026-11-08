@@ -4052,6 +4052,7 @@ mod tests {
         changed: bool,
     ) -> PowerEvent {
         PowerEvent::Reveal {
+            deck_observation: Default::default(),
             entity_id,
             card_id: card_id.to_string(),
             controller,
@@ -4278,6 +4279,7 @@ mod tests {
         h.feed(
             &db,
             &PowerEvent::Reveal {
+                deck_observation: Default::default(),
                 entity_id: 244,
                 card_id: "BG30_MagicItem_2".into(),
                 controller: 1,

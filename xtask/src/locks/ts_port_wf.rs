@@ -1,5 +1,4 @@
-//! 工作流 / 配置锁：CI 触发与并组、发版隔离、供应链、出包后的体积预算、静默卸载删数据（台账
-//! `docs/archive/rust-ts-test-ledger.md` §0.4）。
+//! 工作流 / 配置锁：CI 触发与并组、发版隔离、供应链、出包后的体积预算、静默卸载删数据。
 //!
 //! - 只读工作流 YAML、`.github/dependabot.yml`、`tauri.conf.json`、安装器钩子 `.nsh`，不读 `.rs`。按文本切块
 //!   （xtask 不依赖 YAML 解析器），只锁关键行。

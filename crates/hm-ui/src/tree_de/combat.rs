@@ -8,7 +8,7 @@ use hm_contract::types::{
 use serde_json::{Error, Value};
 
 use crate::overlay::{OvlBoard, OvlBoardMinion};
-use crate::value_de::{seq_with, Fields};
+use crate::value_de::{seq_with, struct_readers};
 
 use super::cards::card_head;
 
@@ -16,215 +16,150 @@ pub(super) fn counter_badges(v: &Value) -> Result<Vec<CounterBadgeVM>, Error> {
     seq_with(v, counter_badge)
 }
 
-fn counter_badge(v: &Value) -> Result<CounterBadgeVM, Error> {
-    let f = Fields::of(v, "CounterBadgeVM")?;
-    Ok(CounterBadgeVM {
-        id: f.req("id")?,
-        side: f.req("side")?,
-        tone: f.req("tone")?,
-        label: f.req("label")?,
-        text: f.req("text")?,
-        tip: f.req("tip")?,
-        visible: f.req("visible")?,
-        danger: f.opt("danger")?,
-        zero: f.opt("zero")?,
-    })
-}
+struct_readers! {
+    fn counter_badge -> CounterBadgeVM {
+        req id,
+        req side,
+        req tone,
+        req label,
+        req text,
+        req tip,
+        req visible,
+        opt danger,
+        opt zero,
+    }
 
-pub(super) fn discover(v: &Value) -> Result<DiscoverVM, Error> {
-    let f = Fields::of(v, "DiscoverVM")?;
-    Ok(DiscoverVM {
-        source_name: f.opt("sourceName")?,
-        cards: f.req_with("cards", discover_cards)?,
-    })
+    pub(super) fn discover -> DiscoverVM {
+        opt source_name,
+        req cards: discover_cards,
+    }
 }
 
 fn discover_cards(v: &Value) -> Result<Vec<DiscoverCardVM>, Error> {
     seq_with(v, discover_card)
 }
 
-fn discover_card(v: &Value) -> Result<DiscoverCardVM, Error> {
-    let f = Fields::of(v, "DiscoverCardVM")?;
-    let entity_id = f.opt("entityId")?;
-    let assemble_half = f.opt("assembleHalf")?;
-    let assemble_selected = f.opt("assembleSelected")?;
-    let assemble_hovered = f.opt("assembleHovered")?;
-    let assemble = f.opt_with("assemble", super::cards::assemble_component)?;
-    let (card_id, name, cost) = card_head(&f)?;
-    Ok(DiscoverCardVM {
-        entity_id,
-        assemble_half,
-        assemble_selected,
-        assemble_hovered,
-        assemble,
-        card_id,
-        name,
-        cost,
-        in_arena_pool: f.opt("inArenaPool")?,
-        wr: f.opt("wr")?,
-        wr_n: f.opt("wrN")?,
-    })
+struct_readers! {
+    fn discover_card -> DiscoverCardVM {
+        req entity_id,
+        opt assemble_half,
+        opt assemble_selected,
+        opt assemble_hovered,
+        opt assemble: super::cards::assemble_component,
+        (card_id, name, cost) = card_head,
+        opt in_arena_pool,
+        opt wr,
+        opt wr_n,
+    }
+
 }
 
-pub(super) fn board(v: &Value) -> Result<OvlBoard, Error> {
-    let f = Fields::of(v, "OvlBoard")?;
-    Ok(OvlBoard {
-        mine: f.req_with("mine", board_minions)?,
-        opp: f.req_with("opp", board_minions)?,
-    })
-}
+crate::slim_schema::slim_schema!(OvlBoard, reader [pub(super) fn board -> OvlBoard]);
 
 fn board_minions(v: &Value) -> Result<Vec<OvlBoardMinion>, Error> {
     seq_with(v, board_minion)
 }
 
-fn board_minion(v: &Value) -> Result<OvlBoardMinion, Error> {
-    let f = Fields::of(v, "OvlBoardMinion")?;
-    let entity_id = f.opt("entityId")?;
-    let assemble = f.opt_with("assemble", super::cards::assemble_component)?;
-    let (card_id, name, cost) = card_head(&f)?;
-    Ok(OvlBoardMinion {
-        entity_id,
-        assemble,
-        card_id,
-        name,
-        cost,
-        play_index: f.req("playIndex")?,
-        titan_used: f.opt("titanUsed")?,
-        titan_max: f.opt("titanMax")?,
-        atk_hp: f.opt("atkHp")?,
-        keywords: f.opt("keywords")?,
-    })
-}
+crate::slim_schema::slim_schema!(OvlBoardMinion, reader [fn board_minion -> OvlBoardMinion]);
 
-pub(super) fn secrets(v: &Value) -> Result<SecretVM, Error> {
-    let f = Fields::of(v, "SecretVM")?;
-    Ok(SecretVM {
-        count: f.req("count")?,
-        candidates: f.req_with("candidates", secret_cards)?,
-        known: f.opt_with("known", super::cards::card_lites)?,
-        possible_count: f.opt("possibleCount")?,
-    })
+struct_readers! {
+
+    pub(super) fn secrets -> SecretVM {
+        req count,
+        req candidates: secret_cards,
+        opt known: super::cards::card_lites,
+        opt possible_count,
+    }
 }
 
 fn secret_cards(v: &Value) -> Result<Vec<SecretCardVM>, Error> {
     seq_with(v, secret_card)
 }
 
-fn secret_card(v: &Value) -> Result<SecretCardVM, Error> {
-    let f = Fields::of(v, "SecretCardVM")?;
-    let (card_id, name, cost) = card_head(&f)?;
-    Ok(SecretCardVM {
-        card_id,
-        name,
-        cost,
-        possible: f.req("possible")?,
-        triggers: f.opt("triggers")?,
-        manual_only: f.opt("manualOnly")?,
-        conditional: f.opt("conditional")?,
-        manual: f.opt("manual")?,
-    })
-}
+struct_readers! {
+    fn secret_card -> SecretCardVM {
+        (card_id, name, cost) = card_head,
+        req possible,
+        opt triggers,
+        opt manual_only,
+        opt conditional,
+        opt manual,
+    }
 
-pub(super) fn grave(v: &Value) -> Result<GraveVM, Error> {
-    let f = Fields::of(v, "GraveVM")?;
-    Ok(GraveVM {
-        mine: f.req_with("mine", grave_cards)?,
-        opp: f.req_with("opp", grave_cards)?,
-        pools: f.opt_with("pools", grave_pools)?,
-        opp_pools: f.opt_with("oppPools", grave_pools)?,
-        mine_total: f.opt("mineTotal")?,
-        opp_total: f.opt("oppTotal")?,
-    })
+    pub(super) fn grave -> GraveVM {
+        req mine: grave_cards,
+        req opp: grave_cards,
+        opt pools: grave_pools,
+        opt opp_pools: grave_pools,
+        opt mine_total,
+        opt opp_total,
+    }
 }
 
 fn grave_cards(v: &Value) -> Result<Vec<GraveCardVM>, Error> {
     seq_with(v, grave_card)
 }
 
-fn grave_card(v: &Value) -> Result<GraveCardVM, Error> {
-    let f = Fields::of(v, "GraveCardVM")?;
-    let (card_id, name, cost) = card_head(&f)?;
-    Ok(GraveCardVM {
-        card_id,
-        name,
-        cost,
-        count: f.req("count")?,
-        kind: f.req("kind")?,
-        pool_marks: f.opt("poolMarks")?,
-    })
-}
+struct_readers! {
+    fn grave_card -> GraveCardVM {
+        (card_id, name, cost) = card_head,
+        req count,
+        req kind,
+        opt pool_marks,
+    }
 
-fn grave_pools(v: &Value) -> Result<GravePoolsVM, Error> {
-    let f = Fields::of(v, "GravePoolsVM")?;
-    Ok(GravePoolsVM {
-        resurrect: f.req_with("resurrect", grave_badge)?,
-        deathrattle: f.req_with("deathrattle", grave_badge)?,
-        murloc: f.req_with("murloc", grave_badge)?,
-        badges: f.opt("badges")?,
-    })
-}
+    fn grave_pools -> GravePoolsVM {
+        req resurrect: grave_badge,
+        req deathrattle: grave_badge,
+        req murloc: grave_badge,
+        opt badges,
+    }
 
-fn grave_badge(v: &Value) -> Result<GravePoolBadgeVM, Error> {
-    let f = Fields::of(v, "GravePoolBadgeVM")?;
-    Ok(GravePoolBadgeVM {
-        count: f.req("count")?,
-        names: f.req("names")?,
-        cards: f.req_with("cards", grave_pool_cards)?,
-    })
+    fn grave_badge -> GravePoolBadgeVM {
+        req count,
+        req names,
+        req cards: grave_pool_cards,
+    }
 }
 
 fn grave_pool_cards(v: &Value) -> Result<Vec<GravePoolCardVM>, Error> {
     seq_with(v, grave_pool_card)
 }
 
-fn grave_pool_card(v: &Value) -> Result<GravePoolCardVM, Error> {
-    let f = Fields::of(v, "GravePoolCardVM")?;
-    let (card_id, name, cost) = card_head(&f)?;
-    Ok(GravePoolCardVM {
-        card_id,
-        name,
-        cost,
-        count: f.req("count")?,
-    })
-}
+struct_readers! {
+    fn grave_pool_card -> GravePoolCardVM {
+        (card_id, name, cost) = card_head,
+        req count,
+    }
 
-pub(super) fn effects(v: &Value) -> Result<EffectsVM, Error> {
-    let f = Fields::of(v, "EffectsVM")?;
-    Ok(EffectsVM {
-        mine: f.req_with("mine", effect_rows)?,
-        opp: f.req_with("opp", effect_rows)?,
-    })
+    pub(super) fn effects -> EffectsVM {
+        req mine: effect_rows,
+        req opp: effect_rows,
+    }
 }
 
 fn effect_rows(v: &Value) -> Result<Vec<EffectVM>, Error> {
     seq_with(v, effect)
 }
 
-fn effect(v: &Value) -> Result<EffectVM, Error> {
-    let f = Fields::of(v, "EffectVM")?;
-    let entity_id = f.opt("entityId")?;
-    let assemble = f.opt_with("assemble", super::cards::assemble_component)?;
-    let (card_id, name, cost) = card_head(&f)?;
-    Ok(EffectVM {
-        entity_id,
-        assemble,
-        card_id,
-        name,
-        cost,
-        kind: f.req("kind")?,
-        stacks: f.opt("stacks")?,
-        progress: f.opt("progress")?,
-        total: f.opt("total")?,
-        durability: f.opt("durability")?,
-        damage: f.opt("damage")?,
-        atk: f.opt("atk")?,
-        cooldown: f.opt("cooldown")?,
-        uses: f.opt("uses")?,
-        atk_durability: f.opt("atkDurability")?,
-        done: f.opt("done")?,
-        keywords: f.opt("keywords")?,
-    })
+struct_readers! {
+    fn effect -> EffectVM {
+        opt entity_id,
+        opt assemble: super::cards::assemble_component,
+        (card_id, name, cost) = card_head,
+        req kind,
+        opt stacks,
+        opt progress,
+        opt total,
+        opt durability,
+        opt damage,
+        opt atk,
+        opt cooldown,
+        opt uses,
+        opt atk_durability,
+        opt done,
+        opt keywords,
+    }
 }
 
 #[cfg(test)]
@@ -240,7 +175,7 @@ mod tests {
                 {"entityId":41,"assembleHalf":1,"assembleSelected":true,"assembleHovered":false,
                     "assemble":{"en":["Top","Bottom"],"zh":["上半","下半"]},
                     "cardId":"A","name":"候选甲","cost":2,"inArenaPool":true,"wr":57.5,"wrN":400},
-                {"cardId":"B","name":"候选乙","cost":3,"inArenaPool":false,"wr":null,"wrN":null}
+                {"entityId":42,"cardId":"B","name":"候选乙","cost":3,"inArenaPool":false,"wr":null,"wrN":null}
             ]}),
             discover,
         );
@@ -303,6 +238,30 @@ mod tests {
                 "atk":3, "cooldown":1, "uses":2, "done":true, "keywords":[{"key":"marker.LIFESTEAL"}],
                 "atkDurability":{"key":"overlay.weaponDurability", "vars":{"n":{"num":2}}}});
             check(json!({"mine":[row], "opp":[row]}), effects);
+        }
+    }
+    #[test]
+    fn entity_identity_missing_and_null_fail_but_zero_is_preserved() {
+        {
+            let value =
+                serde_json::to_value(hm_contract::types::DiscoverCardVM::default()).unwrap();
+            assert_eq!(discover_card(&value).unwrap().entity_id, 0);
+            let mut missing = value.clone();
+            missing.as_object_mut().unwrap().remove("entityId");
+            assert!(discover_card(&missing).is_err());
+            let mut null = value;
+            null["entityId"] = serde_json::Value::Null;
+            assert!(discover_card(&null).is_err());
+        }
+        {
+            let value = serde_json::to_value(OvlBoardMinion::default()).unwrap();
+            assert_eq!(board_minion(&value).unwrap().entity_id, 0);
+            let mut missing = value.clone();
+            missing.as_object_mut().unwrap().remove("entityId");
+            assert!(board_minion(&missing).is_err());
+            let mut null = value;
+            null["entityId"] = serde_json::Value::Null;
+            assert!(board_minion(&null).is_err());
         }
     }
 }

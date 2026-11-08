@@ -106,17 +106,28 @@ fn assert_my_marks_cleared(t: &Tracker) {
     assert!(edge(t, true, Top).is_empty(), "顶标记清掉");
     assert!(edge(t, true, Bottom).is_empty(), "底标记清掉");
     assert!(
-        t.cs.deck_positions.values().all(|(pid, _)| *pid != 1),
+        t.cs.history
+            .deck_positions
+            .values()
+            .all(|(pid, _)| *pid != 1),
         "序号清掉：{:?}",
-        t.cs.deck_positions
+        t.cs.history.deck_positions
     );
     assert!(
-        t.cs.my_deck_known.values().all(|e| e.position.is_none()),
+        t.cs.history
+            .deck_known
+            .mine
+            .values()
+            .all(|e| e.position.is_none()),
         "位置清掉：{:?}",
-        t.cs.my_deck_known
+        t.cs.history.deck_known.mine
     );
     assert_eq!(
-        t.cs.my_deck_known.get(&41).map(|e| e.card_id.as_str()),
+        t.cs.history
+            .deck_known
+            .mine
+            .get(&41)
+            .map(|e| e.card_id.as_str()),
         Some("X"),
         "身份保留"
     );
@@ -127,9 +138,9 @@ fn assert_my_marks_cleared(t: &Tracker) {
 
 fn edge(t: &Tracker, mine: bool, edge: DeckPositionNamed) -> Vec<String> {
     let (known, count) = if mine {
-        (&t.cs.my_deck_known, t.cs.counts.my_deck)
+        (&t.cs.history.deck_known.mine, t.cs.counts.deck.mine)
     } else {
-        (&t.cs.opp_deck_known, t.cs.counts.opp_deck)
+        (&t.cs.history.deck_known.opp, t.cs.counts.deck.opp)
     };
     known_at_deck_edge(
         &deck_known_vms(known, &MapCardsDb::from_cards([]), count),
@@ -142,9 +153,9 @@ fn edge(t: &Tracker, mine: bool, edge: DeckPositionNamed) -> Vec<String> {
 
 fn position(t: &Tracker, mine: bool, eid: i64) -> Option<DeckPosition> {
     let known = if mine {
-        &t.cs.my_deck_known
+        &t.cs.history.deck_known.mine
     } else {
-        &t.cs.opp_deck_known
+        &t.cs.history.deck_known.opp
     };
     known.get(&eid).and_then(|e| e.position)
 }
@@ -152,9 +163,9 @@ fn position(t: &Tracker, mine: bool, eid: i64) -> Option<DeckPosition> {
 /// 已知牌表里 `eid` 的条目序（表序即「牌库顶 → 底」）。
 fn index_of(t: &Tracker, mine: bool, eid: i64) -> usize {
     let known = if mine {
-        &t.cs.my_deck_known
+        &t.cs.history.deck_known.mine
     } else {
-        &t.cs.opp_deck_known
+        &t.cs.history.deck_known.opp
     };
     known.get_index_of(&eid).unwrap_or_else(|| {
         panic!(
@@ -171,7 +182,7 @@ fn my_cast_swaps_top_and_bottom_marks() {
     let (mut t, mut p) = begun();
     log(&mut t, &mut p, &imp_gangster_bottom(60, 1, [110, 111]));
     log(&mut t, &mut p, "@41 ZONE_POSITION=1\n@42 ZONE_POSITION=2");
-    assert_eq!(t.cs.counts.my_deck, 5);
+    assert_eq!(t.cs.counts.deck.mine, 5);
     assert_eq!(edge(&t, true, Top), ["X"]);
     assert_eq!(edge(&t, true, Bottom), [IMP_GRANNY, IMP_GRANNY]);
     assert!(index_of(&t, true, 110) < index_of(&t, true, 111));
@@ -181,13 +192,13 @@ fn my_cast_swaps_top_and_bottom_marks() {
 
     log(&mut t, &mut p, &play(30));
 
-    assert_eq!(t.cs.my_played.get("TIME_061"), Some(&1));
+    assert_eq!(t.cs.played.mine.get("TIME_061"), Some(&1));
     assert_eq!(edge(&t, true, Top), [IMP_GRANNY, IMP_GRANNY]);
     assert_eq!(edge(&t, true, Bottom), ["X"]);
     assert!(
         index_of(&t, true, 111) < index_of(&t, true, 110),
         "原先最底的一张现在最顶：{:?}",
-        t.cs.my_deck_known.keys().collect::<Vec<_>>()
+        t.cs.history.deck_known.mine.keys().collect::<Vec<_>>()
     );
     assert_eq!(position(&t, true, 110), Some(DeckPosition::Named(Top)));
     assert_eq!(position(&t, true, 111), Some(DeckPosition::Named(Top)));
@@ -197,8 +208,8 @@ fn my_cast_swaps_top_and_bottom_marks() {
         Some(DeckPosition::Index(4)),
         "距顶第 2 → 距底第 2"
     );
-    assert_eq!(t.cs.deck_positions.get(&41), Some(&(1, 5)));
-    assert_eq!(t.cs.deck_positions.get(&42), Some(&(1, 4)));
+    assert_eq!(t.cs.history.deck_positions.get(&41), Some(&(1, 5)));
+    assert_eq!(t.cs.history.deck_positions.get(&42), Some(&(1, 4)));
     let deck = t.deck_vm().expect("在局中且有手牌");
     assert_eq!(
         deck.top_known
@@ -215,7 +226,7 @@ fn my_cast_swaps_top_and_bottom_marks() {
         ["X"]
     );
     assert!(
-        t.cs.opp_deck_known.is_empty(),
+        t.cs.history.deck_known.opp.is_empty(),
         "对手牌库没有情报，也不凭空生成"
     );
 }
@@ -234,13 +245,13 @@ fn opp_cast_only_reverses_opp_deck() {
         &format!("~50 TIME_061\n:p=2\n:t=M\n:z=HAND\n{}", play(50)),
     );
 
-    assert_eq!(t.cs.opp_played.get("TIME_061"), Some(&1));
+    assert_eq!(t.cs.played.opp.get("TIME_061"), Some(&1));
     assert_eq!(edge(&t, false, Top), [IMP_GRANNY, IMP_GRANNY]);
     assert!(edge(&t, false, Bottom).is_empty());
     assert!(index_of(&t, false, 121) < index_of(&t, false, 120));
     assert_eq!(edge(&t, true, Top), ["X"], "我方牌库不受对手施放影响");
     assert!(edge(&t, true, Bottom).is_empty());
-    assert_eq!(t.cs.deck_positions.get(&41), Some(&(1, 1)));
+    assert_eq!(t.cs.history.deck_positions.get(&41), Some(&(1, 1)));
 }
 
 /// 没有任何位置情报时打出：不报错、不凭空生成标记，打出照记。
@@ -248,10 +259,10 @@ fn opp_cast_only_reverses_opp_deck() {
 fn no_position_knowledge_is_a_no_op() {
     let (mut t, mut p) = begun();
     log(&mut t, &mut p, &play(30));
-    assert_eq!(t.cs.my_played.get("TIME_061"), Some(&1));
-    assert!(t.cs.deck_positions.is_empty());
-    assert!(t.cs.my_deck_known.is_empty());
-    assert!(t.cs.opp_deck_known.is_empty());
+    assert_eq!(t.cs.played.mine.get("TIME_061"), Some(&1));
+    assert!(t.cs.history.deck_positions.is_empty());
+    assert!(t.cs.history.deck_known.mine.is_empty());
+    assert!(t.cs.history.deck_known.opp.is_empty());
     let deck = t.deck_vm().expect("在局中且有手牌");
     assert!(deck.top_known.is_empty());
     assert!(deck.bottom_known.is_empty());
@@ -270,7 +281,7 @@ fn second_cast_restores_the_original_order() {
     assert_eq!(edge(&t, true, Bottom), ["X"]);
     log(&mut t, &mut p, &play(32));
     assert_eq!(edge(&t, true, Top), ["X"]);
-    assert_eq!(t.cs.deck_positions.get(&41), Some(&(1, 1)));
+    assert_eq!(t.cs.history.deck_positions.get(&41), Some(&(1, 1)));
 }
 
 /// 被「反对！」类奥秘反制：战吼不结算，不反转（COUNTER 在 PLAY 块封口前到达）。
@@ -287,11 +298,11 @@ fn countered_battlecry_does_not_reverse() {
         &mut p,
         ">PLAY 30 0\n@30 z=PLAY\n>TRIGGER 80 0\n@30 COUNTER=1\n.\n.",
     );
-    assert_eq!(t.cs.my_played.get("TIME_061"), Some(&1), "打出照记");
-    assert_eq!(t.cs.my_countered_played.get("TIME_061"), Some(&1));
+    assert_eq!(t.cs.played.mine.get("TIME_061"), Some(&1), "打出照记");
+    assert_eq!(t.cs.history.countered_played.mine.get("TIME_061"), Some(&1));
     assert_eq!(edge(&t, true, Top), ["X"]);
     assert!(edge(&t, true, Bottom).is_empty());
-    assert_eq!(t.cs.deck_positions.get(&41), Some(&(1, 1)));
+    assert_eq!(t.cs.history.deck_positions.get(&41), Some(&(1, 1)));
 }
 
 /// 被效果从手牌拉上场（没有 PLAY 块）不是打出，战吼不触发，不反转。
@@ -301,9 +312,9 @@ fn pulled_into_play_does_not_reverse() {
     log(&mut t, &mut p, "@41 ZONE_POSITION=1");
     log(&mut t, &mut p, "@30 z=PLAY");
     assert!(!t.cs.my_hand.contains_key(&30), "已离手");
-    assert_eq!(t.cs.my_played.get("TIME_061"), None, "不是打出");
+    assert_eq!(t.cs.played.mine.get("TIME_061"), None, "不是打出");
     assert_eq!(edge(&t, true, Top), ["X"]);
-    assert_eq!(t.cs.deck_positions.get(&41), Some(&(1, 1)));
+    assert_eq!(t.cs.history.deck_positions.get(&41), Some(&(1, 1)));
 }
 
 /// 回溯（B2-06）：动作检查点回滚到打出前，GAME_RESET 内重放这次打出 → 只反转一次，不叠加。
@@ -327,14 +338,14 @@ fn rewind_replay_reverses_exactly_once() {
         .any(|e| matches!(e, PowerEvent::ActionRollback { .. })));
     t.feed_power_events(&reset, false, true);
     assert_eq!(
-        t.cs.my_played.get("TIME_061"),
+        t.cs.played.mine.get("TIME_061"),
         Some(&1),
         "同一张只算一次打出"
     );
     assert_eq!(edge(&t, true, Top), ["Z"], "回滚后重放：仍是反转一次的结果");
     assert_eq!(edge(&t, true, Bottom), ["X"]);
-    assert_eq!(t.cs.deck_positions.get(&41), Some(&(1, 3)));
-    assert_eq!(t.cs.deck_positions.get(&43), Some(&(1, 1)));
+    assert_eq!(t.cs.history.deck_positions.get(&41), Some(&(1, 3)));
+    assert_eq!(t.cs.history.deck_positions.get(&43), Some(&(1, 1)));
 }
 
 /// 序号与张数对不上（U-7）：镜像不出可靠的位置就清掉，身份保留；显式的顶 / 底（对手的陷害置顶）照翻。
@@ -348,7 +359,7 @@ fn inconsistent_index_is_dropped_instead_of_guessed() {
     assert_eq!(position(&t, true, 41), Some(DeckPosition::Named(Top)));
     assert_eq!(edge(&t, true, Top), ["X"]);
     assert!(
-        !t.cs.my_deck_known.contains_key(&135),
+        !t.cs.history.deck_known.mine.contains_key(&135),
         "SETASIDE 副本不进已知牌表"
     );
 
@@ -356,11 +367,15 @@ fn inconsistent_index_is_dropped_instead_of_guessed() {
 
     assert_eq!(position(&t, true, 42), None, "拿不准的位置清掉");
     assert_eq!(
-        t.cs.my_deck_known.get(&42).map(|e| e.card_id.as_str()),
+        t.cs.history
+            .deck_known
+            .mine
+            .get(&42)
+            .map(|e| e.card_id.as_str()),
         Some("Y"),
         "身份保留"
     );
-    assert!(!t.cs.deck_positions.contains_key(&42));
+    assert!(!t.cs.history.deck_positions.contains_key(&42));
     assert_eq!(position(&t, true, 41), Some(DeckPosition::Named(Bottom)));
     assert_eq!(edge(&t, true, Bottom), ["X"]);
     assert!(edge(&t, true, Top).is_empty());
@@ -380,7 +395,7 @@ fn brann_on_the_casters_board_clears_the_marks_instead_of_flipping() {
         log(&mut t, &mut p, &play(30));
 
         assert_eq!(
-            t.cs.my_played.get("TIME_061"),
+            t.cs.played.mine.get("TIME_061"),
             Some(&1),
             "{brann}：打出照记"
         );
@@ -428,7 +443,7 @@ fn deep_rock_brann_played_this_game_clears_the_marks() {
         &mut p,
         &format!("~50 {DEEP_ROCK_BRANN}\n:p=2\n:t=M\n:z=HAND\n{}", play(50)),
     );
-    assert_eq!(t.cs.opp_played.get(DEEP_ROCK_BRANN), Some(&1));
+    assert_eq!(t.cs.played.opp.get(DEEP_ROCK_BRANN), Some(&1));
     // 我方打出自己的深岩矿工布莱恩（上一回合阵亡与否无关：附魔挂在玩家身上）
     log(
         &mut t,
@@ -442,7 +457,7 @@ fn deep_rock_brann_played_this_game_clears_the_marks() {
 
     log(&mut t, &mut p, &play(30));
 
-    assert_eq!(t.cs.my_played.get("TIME_061"), Some(&1));
+    assert_eq!(t.cs.played.mine.get("TIME_061"), Some(&1));
     assert_my_marks_cleared(&t);
 }
 
@@ -462,7 +477,7 @@ fn shudderwock_replaying_the_battlecry_clears_the_marks() {
         &mut p,
         &format!("~50 {SHUDDERWOCK}\n:p=2\n:t=M\n:z=HAND\n{}", play(50)),
     );
-    assert_eq!(t.cs.opp_played.get(SHUDDERWOCK), Some(&1));
+    assert_eq!(t.cs.played.opp.get(SHUDDERWOCK), Some(&1));
     assert_eq!(edge(&t, true, Top), ["Z"], "对手的沙德沃克不碰我方标记");
     assert_eq!(edge(&t, true, Bottom), ["X"]);
 
@@ -479,13 +494,16 @@ fn shudderwock_replaying_the_battlecry_clears_the_marks() {
         &mut p,
         ">PLAY 62 0\n@62 z=PLAY\n>TRIGGER 80 0\n@62 COUNTER=1\n.\n.",
     );
-    assert_eq!(t.cs.my_countered_played.get(SHUDDERWOCK), Some(&1));
+    assert_eq!(
+        t.cs.history.countered_played.mine.get(SHUDDERWOCK),
+        Some(&1)
+    );
     assert_eq!(edge(&t, true, Top), ["Z"], "被反制的沙德沃克不重放");
     assert_eq!(edge(&t, true, Bottom), ["X"]);
 
     // 第二张结算：重放越时因果
     log(&mut t, &mut p, &play(63));
-    assert_eq!(t.cs.my_played.get(SHUDDERWOCK), Some(&2));
+    assert_eq!(t.cs.played.mine.get(SHUDDERWOCK), Some(&2));
     assert_my_marks_cleared(&t);
 }
 
@@ -521,7 +539,7 @@ fn a_history_gap_voids_the_marks_instead_of_flipping() {
     t.feed_power_events(&events, false, true);
     assert!(t.history_gap().is_some(), "重连标了历史缺口");
     assert!(
-        t.cs.deck_positions.is_empty() && edge(&t, true, Top).is_empty(),
+        t.cs.history.deck_positions.is_empty() && edge(&t, true, Top).is_empty(),
         "H-157：断线前的位置情报已作废"
     );
     // 缺口之后才知道的顶牌（序号给出）
@@ -529,5 +547,5 @@ fn a_history_gap_voids_the_marks_instead_of_flipping() {
     assert_eq!(edge(&t, true, Top), ["X"]);
     log(&mut t, &mut p, &play(30));
     assert_my_marks_cleared(&t);
-    assert_eq!(t.cs.my_played.get("TIME_061"), Some(&1), "打出照记");
+    assert_eq!(t.cs.played.mine.get("TIME_061"), Some(&1), "打出照记");
 }

@@ -291,11 +291,11 @@ fn start_deck_conditions_hide_without_a_reliable_imported_deck() {
         want("pop.conditionStartDupes", &["M_1"]),
         "重新导入可靠的卡组即恢复"
     );
-    assert!(!t.cs.my_deck_model_tainted, "用例前提：此前模型一直可靠");
+    assert!(!t.cs.deck_model_tainted.mine, "用例前提：此前模型一直可靠");
     // 打出普瑞斯托女士：牌库里的随从全部变形，导入的牌表不再是牌库里的那副
     log(&mut p, &mut t, ">PLAY 50 0\n@50 z=PLAY\n.");
     assert!(
-        t.cs.my_deck_model_tainted,
+        t.cs.deck_model_tainted.mine,
         "用例前提：taintOnPlay 经 note_my_play 置了不可靠标记"
     );
     assert_eq!(mine(&t, "WW_0700"), None, "模型不可靠");

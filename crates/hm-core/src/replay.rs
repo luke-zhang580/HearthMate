@@ -201,8 +201,8 @@ impl Recorder {
             me: ReplaySideVM {
                 hero_hp: game.my_hero_hp,
                 hero_armor: game.my_hero_armor,
-                hand: counts.my_hand,
-                deck: counts.my_deck,
+                hand: counts.hand.mine,
+                deck: counts.deck.mine,
                 mana_max: game.my_mana_max,
                 board: minions(board.as_ref().map(|b| &b.mine)),
                 played: plays(MatchSide::Me),
@@ -210,8 +210,8 @@ impl Recorder {
             opp: ReplaySideVM {
                 hero_hp: game.opp_hero_hp,
                 hero_armor: game.opp_hero_armor,
-                hand: counts.opp_hand,
-                deck: counts.opp_deck,
+                hand: counts.hand.opp,
+                deck: counts.deck.opp,
                 mana_max: game.opp_mana_max,
                 board: minions(board.as_ref().map(|b| &b.opp)),
                 played: plays(MatchSide::Opp),

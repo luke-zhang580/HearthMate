@@ -9,7 +9,10 @@ use crate::types::AssembleComponentVM;
 use crate::types::{AffectKind, DynamicRelatedKind};
 
 use super::data::RuleLoader;
+#[cfg(any(test, feature = "test-support"))]
+use super::data::TableSource;
 use super::gen_pool::GenPoolFilter;
+#[cfg(any(test, feature = "test-support"))]
 use super::meta::{rule_table, RuleMetaError, RuleTable};
 
 pub const SCHEMA: &str = "hearthmate.rules.assemble/1";
@@ -61,9 +64,9 @@ pub struct AssembleTables {
     pub components: IndexMap<String, AssembleComponentVM>,
     rules: IndexMap<String, AssembleRule>,
     pub game_build: String,
-    src: String,
-    rules_src: String,
-    verified: Option<String>,
+    /// 登记头 `(components 段, rules 段)`：`src` / `rulesSource` 各一，核对日期共用；文件没装上时为 `None`：表不登记。
+    #[cfg(any(test, feature = "test-support"))]
+    sources: Option<(TableSource, TableSource)>,
     relation_overrides: IndexMap<String, AssembleRelations>,
     relations_reviewed: bool,
 }
@@ -111,13 +114,20 @@ impl AssembleTables {
                     .to_owned(),
             );
         }
+        loader.verified_noted(FILE, None, value);
         Self {
             components,
             rules: loader.typed_record(FILE, "rules", value.and_then(|v| v.get("rules"))),
             game_build: text("gameBuild"),
-            src: text("src"),
-            rules_src: text("rulesSource"),
-            verified: Some(text("verified")),
+            #[cfg(any(test, feature = "test-support"))]
+            sources: value.map(|doc| {
+                let components = TableSource::of(doc, Some(doc));
+                let rules = TableSource {
+                    src: text("rulesSource"),
+                    ..components.clone()
+                };
+                (components, rules)
+            }),
             relation_overrides,
             relations_reviewed: relations_valid && stamps_current,
         }
@@ -161,28 +171,27 @@ impl AssembleTables {
             .or_else(|| self.rules.get(strip_set_prefix(id)))
     }
 
-    pub(super) fn rule_tables(&self, game_build: &str) -> Vec<Result<RuleTable, RuleMetaError>> {
-        let Some(verified) = self.verified.as_deref() else {
+    #[cfg(any(test, feature = "test-support"))]
+    pub(super) fn rule_tables(&self) -> Vec<Result<RuleTable, RuleMetaError>> {
+        let Some((components, rules)) = &self.sources else {
             return Vec::new();
         };
         vec![
             rule_table(
                 "ASSEMBLE_COMPONENTS",
-                &self.src,
-                verified,
+                &components.src,
+                &components.verified,
                 self.components.keys().cloned(),
                 None,
-                None,
-                game_build,
+                &components.game_build,
             ),
             rule_table(
                 "ASSEMBLE_SOURCES",
-                &self.rules_src,
-                verified,
+                &rules.src,
+                &rules.verified,
                 self.rules.keys().cloned(),
                 None,
-                None,
-                game_build,
+                &rules.game_build,
             ),
         ]
     }

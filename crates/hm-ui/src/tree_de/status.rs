@@ -7,137 +7,105 @@ use hm_contract::types::{
 };
 use serde_json::{Error, Value};
 
-use crate::value_de::{seq_with, Fields};
+use crate::value_de::{seq_with, struct_readers};
 
 use super::enums;
 
-pub(super) fn status_page(v: &Value) -> Result<StatusPageVM, Error> {
-    let f = Fields::of(v, "StatusPageVM")?;
-    Ok(StatusPageVM {
-        rows: f.req_with("rows", |v| seq_with(v, status_row))?,
-        groups: f.req_with("groups", |v| seq_with(v, status_group))?,
-        hero: f.req_with("hero", status_hero)?,
-        session: f.req_with("session", status_session)?,
-        preview: f.req_with("preview", status_preview)?,
-        footer_tip: f.req("footerTip")?,
-        restore_toast: f.opt_with("restoreToast", status_toast)?,
-    })
-}
+struct_readers! {
+    pub(super) fn status_page -> StatusPageVM {
+        req rows: |v| seq_with(v, status_row),
+        req groups: |v| seq_with(v, status_group),
+        req hero: status_hero,
+        req session: status_session,
+        req preview: status_preview,
+        req footer_tip,
+        opt restore_toast: status_toast,
+    }
 
-pub(crate) fn status_row(v: &Value) -> Result<StatusPageRowVM, Error> {
-    let f = Fields::of(v, "StatusPageRowVM")?;
-    Ok(StatusPageRowVM {
-        id: f.req("id")?,
-        group: f.req_with("group", enums::status_group)?,
-        tone: f.req_with("tone", enums::status_tone)?,
-        text: f.req("text")?,
-        tip_raw: f.opt("tipRaw")?,
-        actions: f.req_with("actions", status_actions)?,
-    })
+    pub(crate) fn status_row -> StatusPageRowVM {
+        req id,
+        req group: enums::status_group,
+        req tone: enums::status_tone,
+        req text,
+        opt tip_raw,
+        req actions: status_actions,
+    }
 }
 
 fn status_actions(v: &Value) -> Result<Vec<StatusActionVM>, Error> {
     seq_with(v, status_action)
 }
 
-fn status_action(v: &Value) -> Result<StatusActionVM, Error> {
-    let f = Fields::of(v, "StatusActionVM")?;
-    Ok(StatusActionVM {
-        kind: f.req_with("kind", enums::status_action_kind)?,
-        label_key: f.req("labelKey")?,
-        anchor: f.opt("anchor")?,
-        message_key: f.opt("messageKey")?,
-    })
-}
+struct_readers! {
+    fn status_action -> StatusActionVM {
+        req kind: enums::status_action_kind,
+        req label_key,
+        opt anchor,
+        opt message_key,
+    }
 
-fn status_group(v: &Value) -> Result<StatusPageGroupVM, Error> {
-    let f = Fields::of(v, "StatusPageGroupVM")?;
-    Ok(StatusPageGroupVM {
-        group: f.req_with("group", enums::status_group)?,
-        text: f.req("text")?,
-    })
-}
+    fn status_group -> StatusPageGroupVM {
+        req group: enums::status_group,
+        req text,
+    }
 
-fn status_hero(v: &Value) -> Result<StatusHeroVM, Error> {
-    let f = Fields::of(v, "StatusHeroVM")?;
-    Ok(StatusHeroVM {
-        tone: f.req_with("tone", enums::status_health_kind)?,
-        lead: f.req("lead")?,
-        fixes: f.req_with("fixes", status_actions)?,
-    })
-}
+    fn status_hero -> StatusHeroVM {
+        req tone: enums::status_health_kind,
+        req lead,
+        req fixes: status_actions,
+    }
 
-fn status_session(v: &Value) -> Result<StatusSessionVM, Error> {
-    let f = Fields::of(v, "StatusSessionVM")?;
-    Ok(StatusSessionVM {
-        value: f.opt("value")?,
-        sub: f.req("sub")?,
-        bucket: f.opt_with("bucket", enums::session_bg_bucket)?,
-        metrics: f.req_with("metrics", |v| seq_with(v, status_metric))?,
-    })
-}
+    fn status_session -> StatusSessionVM {
+        opt value,
+        req sub,
+        opt bucket: enums::session_bg_bucket,
+        req metrics: |v| seq_with(v, status_metric),
+    }
 
-fn status_metric(v: &Value) -> Result<StatusSessionMetricVM, Error> {
-    let f = Fields::of(v, "StatusSessionMetricVM")?;
-    Ok(StatusSessionMetricVM {
-        metric: f.req("metric")?,
-        label_key: f.req("labelKey")?,
-        value: f.opt("value")?,
-    })
-}
+    fn status_metric -> StatusSessionMetricVM {
+        req metric,
+        req label_key,
+        opt value,
+    }
 
-fn status_preview(v: &Value) -> Result<StatusPreviewVM, Error> {
-    let f = Fields::of(v, "StatusPreviewVM")?;
-    Ok(StatusPreviewVM {
-        label_key: f.req("labelKey")?,
-        on: f.req("on")?,
-    })
-}
+    fn status_preview -> StatusPreviewVM {
+        req label_key,
+        req on,
+    }
 
-fn status_toast(v: &Value) -> Result<StatusToastVM, Error> {
-    let f = Fields::of(v, "StatusToastVM")?;
-    Ok(StatusToastVM {
-        id: f.req("id")?,
-        tone: f.req_with("tone", enums::status_tone)?,
-        text: f.req("text")?,
-        sticky: f.req("sticky")?,
-    })
-}
+    fn status_toast -> StatusToastVM {
+        req id,
+        req tone: enums::status_tone,
+        req text,
+        req sticky,
+    }
 
-pub(super) fn onboarding(v: &Value) -> Result<OnboardingVM, Error> {
-    let f = Fields::of(v, "OnboardingVM")?;
-    Ok(OnboardingVM {
-        active: f.req("active")?,
-        steps: f.req_with("steps", |v| seq_with(v, onboard_step))?,
-        ready: f.req("ready")?,
-        all_done: f.req("allDone")?,
-        ui_mode_pick: f.opt_with("uiModePick", enums::ui_mode)?,
-        preview_mark_due: f.req("previewMarkDue")?,
-        preview_step_value: f.req("previewStepValue")?,
-        toggles: f.req_with("toggles", |v| seq_with(v, onboard_toggle))?,
-    })
-}
+    pub(super) fn onboarding -> OnboardingVM {
+        req active,
+        req steps: |v| seq_with(v, onboard_step),
+        req ready,
+        req all_done,
+        opt ui_mode_pick: enums::ui_mode,
+        req preview_mark_due,
+        req preview_step_value,
+        req toggles: |v| seq_with(v, onboard_toggle),
+    }
 
-fn onboard_step(v: &Value) -> Result<OnboardStepVM, Error> {
-    let f = Fields::of(v, "OnboardStepVM")?;
-    Ok(OnboardStepVM {
-        done: f.req("done")?,
-        err: f.req("err")?,
-        loading: f.req("loading")?,
-        text: f.req("text")?,
-        action: f.opt_with("action", status_action)?,
-    })
-}
+    fn onboard_step -> OnboardStepVM {
+        req done,
+        req err,
+        req loading,
+        req text,
+        opt action: status_action,
+    }
 
-fn onboard_toggle(v: &Value) -> Result<OnboardToggleVM, Error> {
-    let f = Fields::of(v, "OnboardToggleVM")?;
-    Ok(OnboardToggleVM {
-        key: f.req("key")?,
-        id: f.req("id")?,
-        label_key: f.req("labelKey")?,
-        hint_key: f.req("hintKey")?,
-        on: f.req("on")?,
-    })
+    fn onboard_toggle -> OnboardToggleVM {
+        req key,
+        req id,
+        req label_key,
+        req hint_key,
+        req on,
+    }
 }
 
 #[cfg(test)]

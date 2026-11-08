@@ -320,7 +320,7 @@ impl Tracker {
         }
         if let Some(observed) = &ev.block_ctx.origin {
             let hand_card = may_be_hand_card(self.origin_card_type(ev).as_deref());
-            self.cs.origin_history.observe(
+            self.cs.history.origin_history.observe(
                 ev.entity_id,
                 observed,
                 opening_hand_creation(ev),
@@ -328,7 +328,10 @@ impl Tracker {
                 &|id| self.rules.unreliable_creator(id),
             );
         }
-        self.cs.origin_history.note_zone(ev.entity_id, ev.to);
+        self.cs
+            .history
+            .origin_history
+            .note_zone(ev.entity_id, ev.to);
         if is_play_move(ev) {
             self.record_origin_play(ev);
         }
@@ -347,6 +350,7 @@ impl Tracker {
     pub(super) fn note_origin_controller(&mut self, entity_id: i64, controller: i64) {
         if !self.bg.bg_mode {
             self.cs
+                .history
                 .origin_history
                 .note_controller(entity_id, controller);
         }
@@ -357,23 +361,23 @@ impl Tracker {
     /// arrives the history lacks this action (design §5-2).
     pub(super) fn note_origin_play_opened(&mut self, entity_id: i64) {
         if !self.bg.bg_mode {
-            self.cs.origin_history.open_play(entity_id);
+            self.cs.history.origin_history.open_play(entity_id);
         }
     }
 
     /// Entry for ActionRollback, after the action snapshot is restored. The
     /// parser emits it right before the Rewind of the same GAME_RESET block.
     pub(super) fn note_origin_rollback(&mut self) {
-        self.cs.origin_history.rolled_back = true;
+        self.cs.history.origin_history.rolled_back = true;
     }
 
     /// A GAME_RESET the parser could not match to the last action undoes a
     /// branch whose plays stay recorded, while its inverse Zone moves are
     /// skipped above.
     pub(super) fn note_origin_rewind(&mut self, source: &str) {
-        let rolled_back = std::mem::take(&mut self.cs.origin_history.rolled_back);
+        let rolled_back = std::mem::take(&mut self.cs.history.origin_history.rolled_back);
         if source == "GAME_RESET" && !rolled_back {
-            self.cs.origin_history.mark_incomplete();
+            self.cs.history.origin_history.mark_incomplete();
         }
     }
 
@@ -392,6 +396,7 @@ impl Tracker {
         let actor = ev.from_controller.unwrap_or(ev.controller);
         let origin = self
             .cs
+            .history
             .origin_history
             .entities
             .get(&ev.entity_id)
@@ -403,7 +408,7 @@ impl Tracker {
         let demon = card
             .filter(|card| card.card_type.as_deref() == Some("MINION"))
             .map(|card| card.has_race("DEMON"));
-        self.cs.origin_history.record(OriginPlay {
+        self.cs.history.origin_history.record(OriginPlay {
             entity_id: ev.entity_id,
             actor,
             card_id: ev.card_id.to_owned(),
@@ -423,7 +428,7 @@ impl Tracker {
         query_card: &str,
         filter: &GenPoolFilter,
     ) -> Option<Vec<CardData>> {
-        let history = &self.cs.origin_history;
+        let history = &self.cs.history.origin_history;
         if self.bg.bg_mode
             || !history.complete
             || !history.observed_raw
@@ -947,13 +952,13 @@ mod tests {
         assert_eq!(ask(&t), None, "the minion Zone waits for BLOCK_END");
         scenario::power(&mut p, &mut t, ".", usize::MAX);
         assert_eq!(ask(&t), Some(1));
-        assert!(t.cs.origin_history.complete);
+        assert!(t.cs.history.origin_history.complete);
         // The next root action proves that the open play's Zone was lost.
         t.note_origin_play_opened(4);
         assert_eq!(ask(&t), None);
         t.note_origin_play_opened(80);
         assert_eq!(ask(&t), None);
-        assert!(!t.cs.origin_history.complete);
+        assert!(!t.cs.history.origin_history.complete);
     }
 
     #[test]
@@ -974,7 +979,7 @@ mod tests {
                     .origin_history_cards(MatchSide::Me, "TTN_481", &ra_den())
                     .map(|cards| cards.len());
                 assert_eq!(
-                    (t.cs.origin_history.complete, got.is_some()),
+                    (t.cs.history.origin_history.complete, got.is_some()),
                     (kept, kept),
                     "actor {actor}, chunk {chunk}"
                 );
@@ -990,7 +995,7 @@ mod tests {
         let countered = PlayTargetObservation::completed(true);
         for (completion, want) in [(pending, None), (abandoned, None), (countered, Some(1))] {
             let (mut t, _) = game();
-            t.cs.origin_history.record(play(82, completion));
+            t.cs.history.origin_history.record(play(82, completion));
             assert_eq!(
                 t.origin_history_cards(MatchSide::Me, "TTN_481", &ra_den())
                     .map(|cards| cards.len()),

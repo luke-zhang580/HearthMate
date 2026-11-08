@@ -2012,6 +2012,15 @@ impl hm_core::CardsDb for CardsDb {
         self.is_standard_set_opt(Some(set))
     }
 
+    /// 赛季名单健康时按 [`Self::arena_sets`] 下结论；哨兵报了名单外的新系列（名单可能过期）或最近一次派生
+    /// 出错时拿不准，计数器门控照旧显示。
+    fn arena_set_legality(&self, set: &str) -> Option<bool> {
+        if self.index.arena_sentinel.degraded || self.arena_sets_state.last_error.is_some() {
+            return None;
+        }
+        Some(self.is_arena_set_opt(Some(set)))
+    }
+
     /* `name_of` 用 trait 的默认实现（别名查表取名，查不到回落 cardId）。 */
 
     fn bg_minions_by_tier(&self) -> BgMinionPool {
@@ -3618,6 +3627,50 @@ mod tests {
             assert!(!db.is_arena_set_opt(Some(set)), "{set}");
         }
         assert_eq!(db.arena_sets().len(), ARENA_SETS_37_0.len());
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    /// 竞技场系列合法性只在赛季名单健康时下结论：名单内 `Some(true)`、名单外 `Some(false)`；最近一次派生出错，
+    /// 或哨兵在卡库里数出名单外的新系列（名单可能过期）时都回「拿不准」，计数器门控据此不收。
+    #[test]
+    fn arena_set_legality_answers_only_with_a_healthy_season_list() {
+        let dir = tmp_dir("arena-legality");
+        let mut db = db_in(&dir);
+        db.load_from_array(vec![card("A_0", 1, 1.0)]);
+        assert_eq!(
+            hm_core::CardsDb::arena_set_legality(&db, "TITANS"),
+            Some(true)
+        );
+        assert_eq!(
+            hm_core::CardsDb::arena_set_legality(&db, "GANGS"),
+            Some(false)
+        );
+        assert_eq!(
+            hm_core::CardsDb::arena_set_legality(&db, ""),
+            Some(false),
+            "空系列名不在任何名单里"
+        );
+        db.arena_sets_state.last_error = Some("matched 1 < 40".into());
+        assert_eq!(
+            hm_core::CardsDb::arena_set_legality(&db, "TITANS"),
+            None,
+            "派生出错：拿不准"
+        );
+        db.arena_sets_state.last_error = None;
+        let suspect: Vec<CardDataWire> = (0..ARENA_SENTINEL_MIN_NEW_SET_CARDS)
+            .map(|i| {
+                let mut c = card(&format!("NEW_{i}"), 500 + i as i64, 1.0);
+                c.set = Some("BRAND_NEW".into());
+                c
+            })
+            .collect();
+        db.load_from_array(suspect);
+        assert!(db.arena_sets_status().degraded, "前置：哨兵报了未知新系列");
+        assert_eq!(
+            hm_core::CardsDb::arena_set_legality(&db, "TITANS"),
+            None,
+            "名单可能过期：拿不准"
+        );
         let _ = std::fs::remove_dir_all(&dir);
     }
 

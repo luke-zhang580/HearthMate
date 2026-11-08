@@ -407,7 +407,10 @@ fn reconnect_after_leave_restores_rows_but_not_totals() {
     // 断线 → 客户端退回主界面（存快照并清场）→ 自动重连
     t.on_scene(Some("HUB".into()));
     assert!(!t.cs.game.in_game, "前置：离场即清场");
-    assert!(t.cs.my_grave.is_empty(), "前置：清场后墓地只在快照里");
+    assert!(
+        t.cs.history.grave.mine.is_empty(),
+        "前置：清场后墓地只在快照里"
+    );
     t.on_scene(Some("GAMEPLAY".into()));
     join(&mut t, 3, 1, &[snapshot_entity(23, "M_DR", "PLAY", 1)]);
     assert!(t.cs.game.in_game);

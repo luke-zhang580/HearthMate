@@ -8,6 +8,9 @@ use indexmap::{IndexMap, IndexSet};
 use serde::Deserialize;
 
 use super::data::RuleLoader;
+#[cfg(any(test, feature = "test-support"))]
+use super::data::TableSource;
+#[cfg(any(test, feature = "test-support"))]
 use super::meta::{rule_table, RuleMetaError, RuleTable};
 
 pub(super) const FILE: &str = "startDeckGroups.json";
@@ -64,8 +67,9 @@ pub struct StartDeckOpen(Vec<bool>);
 pub struct StartDeckTables {
     groups: IndexMap<String, StartDeckGroup>,
     always: IndexSet<String>,
-    src: String,
-    verified: String,
+    /// 登记头；文件没装上时为 `None`：表不登记。
+    #[cfg(any(test, feature = "test-support"))]
+    source: Option<TableSource>,
 }
 
 impl StartDeckTables {
@@ -78,12 +82,14 @@ impl StartDeckTables {
             "alwaysGeneratable",
             raw.and_then(|v| v.get("alwaysGeneratable")),
         );
-        let (src, verified) = super::data::src_and_verified(raw);
+        if let Some(doc) = raw {
+            loader.verified_noted(FILE, None, Some(doc));
+        }
         Self {
             groups,
             always,
-            src: src.unwrap_or_default(),
-            verified: verified.unwrap_or_default(),
+            #[cfg(any(test, feature = "test-support"))]
+            source: raw.map(|doc| TableSource::of(doc, Some(doc))),
         }
     }
 
@@ -134,18 +140,21 @@ impl StartDeckTables {
     }
 
     /// 规则表登记（C-12）：每组一张。
-    pub(super) fn rule_tables(&self, game_build: &str) -> Vec<Result<RuleTable, RuleMetaError>> {
+    #[cfg(any(test, feature = "test-support"))]
+    pub(super) fn rule_tables(&self) -> Vec<Result<RuleTable, RuleMetaError>> {
+        let Some(source) = &self.source else {
+            return Vec::new();
+        };
         self.groups
             .iter()
             .map(|(key, g)| {
                 rule_table(
                     &format!("START_DECK_{key}"),
-                    &self.src,
-                    &self.verified,
+                    &source.src,
+                    &source.verified,
                     g.ids.iter().cloned(),
                     None,
-                    None,
-                    game_build,
+                    &source.game_build,
                 )
             })
             .collect()

@@ -491,7 +491,7 @@ pub enum ReplayPath {
 }
 
 /// 一副卡组的条目 + `cardId → dbf` 记忆化表的单写端（TS `DeckIndex`，T-08）：我方绑定的卡组
-/// （`Tracker::deck`）与对手导入的卡组（`ConstructedSession::opp_deck`）各持一份。
+/// （`Tracker::deck`）与对手导入的卡组（`SessionHistory::opp_deck`）各持一份。
 ///
 /// 不变量：条目成员变化（`add` / `clear`）必然清缓存；卡库变化（`invalidate_lookup`）只清缓存。
 /// 条目按插入序保存（`oppVM.deck` / `oppDeckSig` 按插入序遍历）。

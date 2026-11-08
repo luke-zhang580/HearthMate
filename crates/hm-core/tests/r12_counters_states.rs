@@ -119,6 +119,7 @@ fn badge(t: &Tracker, id: SpecialCounterId, side: CounterSide) -> Option<String>
         history_gap: None,
         turn: 3,
         unknown: &t.unknown_counters(),
+        unreachable: &[],
     });
     badges
         .iter()

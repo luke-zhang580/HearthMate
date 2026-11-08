@@ -1,33 +1,15 @@
 //! 卡组统计与分析只解码页面消费的投影，缓存不再复制宿主原始聚合数据。
 
 use crate::app::{MainDeckAnalysis, MainDeckStats, MainDeckStatsBatchReply};
-use crate::value_de::{seq_with, Fields};
+use crate::value_de::{seq_with, struct_readers, Fields};
 use hm_contract::types::{DeckAnalysisRarity, DeckAnalysisTypes, DeckRunes};
 use serde_json::{Error, Value};
 
 use super::enums;
 
-pub(crate) fn deck_stats_batch(v: &Value) -> Result<MainDeckStatsBatchReply, Error> {
-    let f = Fields::of(v, "MainDeckStatsBatchReply")?;
-    Ok(MainDeckStatsBatchReply {
-        ok: f.req("ok")?,
-        stats: f.req_with("stats", |v| seq_with(v, deck_stats))?,
-    })
-}
+crate::slim_schema::slim_schema!(MainDeckStatsBatchReply, reader [pub(crate) fn deck_stats_batch -> MainDeckStatsBatchReply]);
 
-fn deck_stats(v: &Value) -> Result<MainDeckStats, Error> {
-    let f = Fields::of(v, "MainDeckStats")?;
-    Ok(MainDeckStats {
-        active_limit: f.req("activeLimit")?,
-        w: f.req("w")?,
-        l: f.req("l")?,
-        total: f.req("total")?,
-        rate: f.req("rate")?,
-        by_name_count: f.req("byNameCount")?,
-        by_opp_rows: f.opt_with("byOppRows", super::match_summary::wl_rows)?,
-        rate_tone: f.req_with("rateTone", enums::wr_tone)?,
-    })
-}
+crate::slim_schema::slim_schema!(MainDeckStats, reader [fn deck_stats -> MainDeckStats]);
 
 pub(crate) fn deck_analysis(v: &Value) -> Result<Option<MainDeckAnalysis>, Error> {
     if v.is_null() {
@@ -44,33 +26,26 @@ pub(crate) fn deck_analysis(v: &Value) -> Result<Option<MainDeckAnalysis>, Error
     }))
 }
 
-fn analysis_types(v: &Value) -> Result<DeckAnalysisTypes, Error> {
-    let f = Fields::of(v, "DeckAnalysisTypes")?;
-    Ok(DeckAnalysisTypes {
-        minion: f.req("minion")?,
-        spell: f.req("spell")?,
-        weapon: f.req("weapon")?,
-        location: f.req("location")?,
-    })
-}
+struct_readers! {
+    fn analysis_types -> DeckAnalysisTypes {
+        req minion,
+        req spell,
+        req weapon,
+        req location,
+    }
 
-fn analysis_rarity(v: &Value) -> Result<DeckAnalysisRarity, Error> {
-    let f = Fields::of(v, "DeckAnalysisRarity")?;
-    Ok(DeckAnalysisRarity {
-        common: f.req("common")?,
-        rare: f.req("rare")?,
-        epic: f.req("epic")?,
-        legendary: f.req("legendary")?,
-    })
-}
+    fn analysis_rarity -> DeckAnalysisRarity {
+        req common,
+        req rare,
+        req epic,
+        req legendary,
+    }
 
-pub(super) fn deck_runes(v: &Value) -> Result<DeckRunes, Error> {
-    let f = Fields::of(v, "DeckRunes")?;
-    Ok(DeckRunes {
-        blood: f.req("blood")?,
-        frost: f.req("frost")?,
-        unholy: f.req("unholy")?,
-    })
+    pub(super) fn deck_runes -> DeckRunes {
+        req blood,
+        req frost,
+        req unholy,
+    }
 }
 
 #[cfg(test)]

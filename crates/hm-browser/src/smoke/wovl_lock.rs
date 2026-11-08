@@ -1,12 +1,12 @@
 //! A10-W-21 ~ 24（hb-lock-l5）：TS 悬浮层删除前补的真 DOM 覆盖，都在 hm-ui 悬浮层页（`overlay.html`）上跑，起页、推帧
 //! 与稳定助手沿用 [`super::wovl`]。
 //!
-//! - W-21：G26 锁定角标的 DOM 半边（台账 `docs/archive/rust-ts-test-ledger.md` G26：原生只锁取词键，DOM 终态无人管）。
+//! - W-21：锁定角标的真实 DOM 状态，包括角标可见性、提示文案与工具条显示状态。
 //! - W-22：L5 对手面板切语言重渲染（A10 L5 删了 `lists_are_keyed_and_track_the_dictionary`，没有替代）。
 //! - W-23：区块折叠 / 展开的 DOM 状态、尺寸与焦点（Windows 真机清单 O21）。
 //! - W-24：工具条弹层的开 / 关（O12、PD · IR-F-06）。
 //!
-//! 夹具帧都用累积到第 27 帧的整帧（构筑对局中、卡组 / 对手面板都开、两侧墓地有牌、对手手牌 8 张 + 已使用 4 张）。
+//! 夹具帧都用满足双墓地与手牌/已使用数量前提的整帧（构筑对局中、卡组 / 对手面板都开、两侧墓地有牌、对手手牌 8 张 + 已使用 4 张）。
 //! 两份词典由 [`dict_init`] 进页，`__hmLang(lang)` 推帧切语言（`lang` / `settings.lang` / `i18n` 一起换，同宿主切语言后的整帧）。
 
 use std::path::Path;
@@ -22,7 +22,7 @@ use crate::jobj;
 use crate::json::J;
 
 /// 夹具累积帧（同 [`super::wovl`] 的 `GRAVE_FRAME`）：对局中，两块面板与两侧墓地都在，对手手牌 8 张、已使用 4 张。
-const GAME_FRAME: usize = 27;
+const GAME_FRAME: super::wovl::ReplayFrame = super::wovl::ReplayFrame::Grave;
 /// 每步推帧 / 操作后的稳定时长（rAF 两拍之后再等）。
 const STEP_MS: u64 = 250;
 /// 尺寸复原的容差（px）。
@@ -235,12 +235,9 @@ async fn enter(tab: &Tab) -> R<()> {
 /// 下发累积到 [`GAME_FRAME`] 的整帧，等 `ready` 成立后稳定一拍。
 async fn game_frame(tab: &Tab, ready: &str) -> R<()> {
     push_frame(tab, GAME_FRAME).await?;
-    tab.wait_for(ready, 5_000).await.map_err(|e| {
-        format!(
-            "{e}（第 {GAME_FRAME} 帧没挂出 `{ready}`：{:?}）",
-            tab.logs()
-        )
-    })?;
+    tab.wait_for(ready, 5_000)
+        .await
+        .map_err(|e| format!("{e}（{GAME_FRAME} 场景没挂出 `{ready}`：{:?}）", tab.logs()))?;
     raf_settle(tab, STEP_MS).await
 }
 

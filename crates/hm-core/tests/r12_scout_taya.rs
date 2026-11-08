@@ -216,6 +216,7 @@ fn companion_badges(t: &Tracker) -> Vec<CounterBadgeVM> {
         history_gap: None,
         turn: 3,
         unknown: &[],
+        unreachable: &[],
     })
     .into_iter()
     .filter(|b| b.id == SpecialCounterId::AnimalCompanion)
@@ -495,7 +496,7 @@ fn upgrades_survive_a_reconnect_while_the_tag_waits_for_the_snapshot() {
         ),
     );
     assert_eq!(t.cs.extra_animal_companion.get(&1), Some(&1));
-    assert_eq!(t.cs.companion_upgrades.len(), 1);
+    assert_eq!(t.cs.history.companion_upgrades.len(), 1);
     assert_eq!(
         ids(&t, "MEND_300", MatchSide::Me, None),
         want(&["BEAST5"]),
@@ -512,7 +513,11 @@ fn upgrades_survive_a_reconnect_while_the_tag_waits_for_the_snapshot() {
         "+60 MEND_304\n:t=M\n:p=1\n:z=PLAY\n+61 MEND_300\n:t=S\n:p=1\n:z=GRAVEYARD\n+62\n:p=1\n:z=DECK\n",
     );
     assert!(t.cs.game.in_game);
-    assert_eq!(t.cs.companion_upgrades.len(), 1, "升级记录随快照回来");
+    assert_eq!(
+        t.cs.history.companion_upgrades.len(),
+        1,
+        "升级记录随快照回来"
+    );
     assert_eq!(
         t.counters_vm().expect("对局中").my_animal_companion,
         None,
@@ -584,7 +589,8 @@ fn tame_pet_pools_follow_the_companion_cost_of_that_side() {
         ),
     );
     assert_eq!(
-        t.cs.companion_upgrades
+        t.cs.history
+            .companion_upgrades
             .iter()
             .map(|u| (u.controller, u.entity_id, u.card_id.as_str()))
             .collect::<Vec<_>>(),
@@ -633,7 +639,8 @@ fn tame_pet_pools_follow_the_companion_cost_of_that_side() {
         ),
     );
     let mine: Vec<_> =
-        t.cs.companion_upgrades
+        t.cs.history
+            .companion_upgrades
             .iter()
             .filter(|u| u.controller == 1)
             .collect();
@@ -701,7 +708,7 @@ fn companion_cost_is_capped_at_ten() {
         );
     }
     assert_eq!(
-        t.cs.companion_upgrades.len(),
+        t.cs.history.companion_upgrades.len(),
         3,
         "用例前提：三次自由漫步，伙伴费用 3 + 6 = 9"
     );

@@ -120,7 +120,8 @@ impl Tracker {
         let family = strip_set_prefix(card_id);
         let met = self
             .cs
-            .my_played
+            .played
+            .mine
             .iter()
             .any(|(id, n)| *n > 0 && strip_set_prefix(id) == family);
         Some(ConditionVerdict::of(met))
@@ -191,8 +192,9 @@ impl Tracker {
     fn deck_at_least(&self, min: i64) -> Option<ConditionVerdict> {
         self.cs
             .counts
-            .my_deck_known
-            .then(|| ConditionVerdict::of(self.cs.counts.my_deck >= min))
+            .deck_known
+            .mine
+            .then(|| ConditionVerdict::of(self.cs.counts.deck.mine >= min))
     }
 
     /// 起始卡组（卡组码清单，不是当前牌库）里随从的费用之和恰为 `total`；不满足时列出起始卡组里的随从。

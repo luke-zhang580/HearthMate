@@ -5,7 +5,7 @@
 //!
 //! - `deck_positions`（实体 → (控制者, 日志绝对序号)，1 = 牌库顶）：按当前牌库张数镜像
 //!   `n ↦ count + 1 − n`；
-//! - `my_deck_known` / `opp_deck_known` 各条目的 `position`：`Named(Top) ↔ Named(Bottom)`，
+//! - `history.deck_known.mine` / `history.deck_known.opp` 各条目的 `position`：`Named(Top) ↔ Named(Bottom)`，
 //!   `Index(n)` 同上镜像；
 //! - 已知牌表的条目顺序：同一端的多张牌沿日志顺序展示（`DeckEdge` 把置顶的挪到表头、置底的挪到
 //!   表尾，表序即「牌库顶 → 底」），整表反转后仍是顶 → 底。
@@ -98,9 +98,9 @@ impl Tracker {
     /// 沙德沃克重不重放它同样拿不准）。
     fn has_played(&self, controller: i64, card: &str) -> bool {
         let played = if controller == self.cs.my_player_id {
-            &self.cs.my_played
+            &self.cs.played.mine
         } else {
-            &self.cs.opp_played
+            &self.cs.played.opp
         };
         played.keys().any(|id| strip_set_prefix(id) == card)
     }
@@ -110,16 +110,16 @@ impl Tracker {
         let mine = controller == self.cs.my_player_id;
         let counts = self.cs.counts;
         let (deck_count, count_known) = if mine {
-            (counts.my_deck, counts.my_deck_known)
+            (counts.deck.mine, counts.deck_known.mine)
         } else {
-            (counts.opp_deck, counts.opp_deck_known)
+            (counts.deck.opp, counts.deck_known.opp)
         };
         // 序号从顶数：镜像到从底数的同一位置；张数不可靠时给 None（U-7）
         let mirror = |n: i64| -> Option<i64> {
             (count_known && n >= 1 && n <= deck_count)
                 .then_some(deck_count.saturating_add(1).saturating_sub(n))
         };
-        self.cs.deck_positions.retain(|_, (pid, pos)| {
+        self.cs.history.deck_positions.retain(|_, (pid, pos)| {
             if *pid != controller {
                 return true;
             }
@@ -132,9 +132,9 @@ impl Tracker {
             }
         });
         let known = if mine {
-            &mut self.cs.my_deck_known
+            &mut self.cs.history.deck_known.mine
         } else {
-            &mut self.cs.opp_deck_known
+            &mut self.cs.history.deck_known.opp
         };
         for entry in known.values_mut() {
             entry.position = match entry.position {

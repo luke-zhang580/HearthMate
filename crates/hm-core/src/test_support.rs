@@ -12,7 +12,9 @@
 //! | [`secrets_by_mechanic`](MapCardsDb::secrets_by_mechanic) | [`SecretPoolRule::Empty`]：奥秘池为空 | [`SecretPoolRule::AllMechanic`]：卡库里全部带 `SECRET` 机制的牌，不分职业；[`SecretPoolRule::ByClassAndFormat`]：按职业匹配 + 赛制过滤（IR-G2-05：从布尔开关扩成三态，收编 `secrets_counters.rs` 手抄的 `TinyDb`） |
 //! | [`gen_pool`](MapCardsDb::gen_pool) | 关：生成池为空 | 可收藏 + [`card_matches_gen_pool`]，按（费用，[`compare_card_name`] 卡名序）排序；不做格式白名单、去重与生成限制（见该方法注释） |
 //! | [`dark_gifts`](MapCardsDb::dark_gifts) | 空 | `is_dark_gift` 命中列表里的 id |
-//! | [`standard_sets`](MapCardsDb::standard_sets) | `true` | `is_standard_set` 的恒定答案 |
+//! | [`standard_sets`](MapCardsDb::standard_sets) | `true` | `is_standard_set` 的恒定答案（[`standard_set_names`](MapCardsDb::standard_set_names) 为 `None` 时） |
+//! | [`standard_set_names`](MapCardsDb::standard_set_names) | `None` | `Some(名单)`：`is_standard_set` 按名单判（计数器按模式门控的用例要能造出「标准不可达」） |
+//! | [`arena_set_names`](MapCardsDb::arena_set_names) | `None`：`arena_set_legality` 拿不准 | `Some(名单)`：按名单给 `Some(true / false)` |
 //! | [`bg_pool`](MapCardsDb::bg_pool) | [`BgPoolRule::Empty`] | 战棋随从池按 `techLevel` 分桶的口径 |
 //! | [`unknown_facts`](MapCardsDb::unknown_facts) | 空：卡库里的牌补充事实都已审阅 | 列表里的牌 `mechanic_facts` 为 `Unknown`，生成池按 hm-data 同口径判拿不准（CDB-2） |
 //!
@@ -75,6 +77,10 @@ pub struct MapCardsDb {
     pub gen_pool: bool,
     pub dark_gifts: Vec<String>,
     pub standard_sets: bool,
+    /// `Some` 时 `is_standard_set` 按这张系列名单判，`None` 时退回 [`standard_sets`](Self::standard_sets) 的恒定答案。
+    pub standard_set_names: Option<Vec<String>>,
+    /// `Some` 时 `arena_set_legality` 按这张系列名单给结论，`None` 时与 trait 默认实现一样「拿不准」。
+    pub arena_set_names: Option<Vec<String>>,
     pub bg_pool: BgPoolRule,
     /// 补充事实未知的牌（精确 id，CDB-2）。
     pub unknown_facts: Vec<String>,
@@ -96,6 +102,8 @@ impl Default for MapCardsDb {
             gen_pool: false,
             dark_gifts: Vec::new(),
             standard_sets: true,
+            standard_set_names: None,
+            arena_set_names: None,
             bg_pool: BgPoolRule::Empty,
             unknown_facts: Vec::new(),
             assemble: IndexMap::new(),
@@ -289,8 +297,17 @@ impl CardsDb for MapCardsDb {
         None
     }
 
-    fn is_standard_set(&self, _set: &str) -> bool {
-        self.standard_sets
+    fn is_standard_set(&self, set: &str) -> bool {
+        match &self.standard_set_names {
+            Some(names) => names.iter().any(|s| s == set),
+            None => self.standard_sets,
+        }
+    }
+
+    fn arena_set_legality(&self, set: &str) -> Option<bool> {
+        self.arena_set_names
+            .as_ref()
+            .map(|names| names.iter().any(|s| s == set))
     }
 
     fn bg_minions_by_tier(&self) -> BgMinionPool {
@@ -349,6 +366,20 @@ mod tests {
         assert!(db.class_of("EX1_001").is_none());
         db.class_lookup = true;
         assert_eq!(db.class_of("EX1_001").as_deref(), Some("MAGE"));
+    }
+
+    /// 系列名单开关：没给名单时标准按恒定答案、竞技场拿不准；给了名单就按名单判。
+    #[test]
+    fn set_name_lists_override_the_constant_answers() {
+        let mut db = MapCardsDb::default();
+        assert!(db.is_standard_set("GANGS"), "缺省恒真");
+        assert_eq!(db.arena_set_legality("CORE"), None, "缺省拿不准");
+        db.standard_set_names = Some(vec!["CORE".into()]);
+        db.arena_set_names = Some(vec!["TITANS".into()]);
+        assert!(db.is_standard_set("CORE"));
+        assert!(!db.is_standard_set("GANGS"));
+        assert_eq!(db.arena_set_legality("TITANS"), Some(true));
+        assert_eq!(db.arena_set_legality("CORE"), Some(false));
     }
 
     #[test]

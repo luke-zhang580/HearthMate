@@ -29,10 +29,10 @@ struct TriggerRules(hm_core::tracker::rules_api::NoRules);
 mod trigger_rules {
     use super::{TriggerRules, END_TURN_SECRET};
     use hm_core::cards_db::CardData;
-    use hm_core::tracker::rules_api::{
-        CounterTable, PlayerCounterTagKind, PoolKind, RulesProvider, SecretTrigger,
-        SecretTriggerCtx, SecretTriggerInfo,
-    };
+    use hm_core::rules::pools::PoolKind;
+    use hm_core::rules::secrets::{SecretTrigger, SecretTriggerCtx, SecretTriggerInfo};
+    use hm_core::rules::special_counters::PlayerCounterTagKind;
+    use hm_core::tracker::rules_api::{CounterTable, RulesProvider};
     use hm_core::types::OracleKind;
 
     impl RulesProvider for TriggerRules {
@@ -232,10 +232,10 @@ fn my_turn_mid_game() -> Tracker {
             play(12)
         ),
     );
-    t.cs.my_elemental_streak = 2;
-    t.cs.my_elementals_this_turn = 1;
+    t.cs.history.elemental_streak.mine = 2;
+    t.cs.elementals_this_turn.mine = 1;
     assert!(t.cs.game.my_turn, "前置：轮到我方");
-    assert_eq!(t.cs.my_cards_played_this_turn, 1, "前置：本回合打过 1 张");
+    assert_eq!(t.cs.cards_played_this_turn.mine, 1, "前置：本回合打过 1 张");
     assert!(
         t.cs.active_secrets
             .get(&50)
@@ -248,9 +248,9 @@ fn my_turn_mid_game() -> Tracker {
 /// 某侧墓地里某张牌的「阵亡」张数。
 fn died(t: &Tracker, mine: bool, card_id: &str) -> i64 {
     let grave = if mine {
-        &t.cs.my_grave
+        &t.cs.history.grave.mine
     } else {
-        &t.cs.opp_grave
+        &t.cs.history.grave.opp
     };
     grave
         .values()
@@ -316,6 +316,136 @@ fn after_snapshot() -> String {
     pw("TAG_CHANGE Entity=GameEntity tag=STEP value=MAIN_ACTION")
 }
 
+fn parsed_history_pair() -> (Tracker, PowerLogParser) {
+    let mut t = tracker(vec![card("M", 11, "MINION"), card("O", 12, "MINION")]);
+    let mut p = PowerLogParser::new();
+    feed(&mut t, &scenario::ranked_header(&mut p));
+    t.on_scene(Some("GAMEPLAY".into()));
+    log(&mut t, &mut p, &(dealt("20:M:1:DECK 21:M:1:DECK 30:O:2:DECK")
+        + "@1 STEP=MAIN_READY\n@1 TURN=3\n@2 CURRENT_PLAYER=1\n@20 z=HAND\n@21 z=HAND\n@30 z=HAND"));
+    assert_eq!(
+        (t.cs.history.cards_drawn.mine, t.cs.history.cards_drawn.opp),
+        (2, 1)
+    );
+    (t, p)
+}
+
+#[test]
+fn parsed_history_roundtrip_keeps_side_totals_without_restoring_missing_hands() {
+    for leave in [false, true] {
+        let (mut t, mut p) = parsed_history_pair();
+        log(&mut t, &mut p, ">PLAY 20 0\n@20 z=PLAY\n.\n@20 z=GRAVEYARD\n>PLAY 30 0\n@30 z=PLAY\n.\n@30 z=GRAVEYARD\n@21 CONTROLLER=2");
+        assert_eq!(
+            (
+                t.cs.history.minions_died.mine,
+                t.cs.history.minions_died.opp
+            ),
+            (1, 1)
+        );
+        assert_eq!(t.opp_vm().hand[0].entity_id, 21);
+        assert_eq!(t.opp_vm().hand[0].stolen, Some(true));
+        if leave {
+            t.on_scene(Some("HUB".into()));
+            assert_eq!(
+                (t.cs.history.cards_drawn.mine, t.cs.history.cards_drawn.opp),
+                (0, 0)
+            );
+            t.on_scene(Some("GAMEPLAY".into()));
+        }
+        let mut raw = reconnect_head(3, 1);
+        raw.extend(snapshot_entity(20, "M", "GRAVEYARD", 1, "MINION"));
+        raw.extend(snapshot_entity(30, "O", "GRAVEYARD", 2, "MINION"));
+        raw.extend(snapshot_entity(80, "O", "HAND", 2, "MINION"));
+        raw.push(after_snapshot());
+        let mut p = PowerLogParser::new();
+        let mut events = Vec::new();
+        for line in raw {
+            p.handle_line_into(&line, &mut events);
+        }
+        scenario::parse(
+            &mut p,
+            &mut events,
+            "Game",
+            "PlayerID=1, PlayerName=Alice#111",
+        );
+        scenario::parse(
+            &mut p,
+            &mut events,
+            "Game",
+            "PlayerID=2, PlayerName=UNKNOWN HUMAN PLAYER",
+        );
+        assert!(events.iter().any(|e| matches!(
+            e,
+            PowerEvent::GameStart {
+                reconnect: Some(true),
+                ..
+            }
+        )));
+        feed(&mut t, &events);
+        assert_eq!(
+            (t.cs.history.cards_drawn.mine, t.cs.history.cards_drawn.opp),
+            (2, 1),
+            "leave={leave}"
+        );
+        assert_eq!(
+            (
+                t.cs.history.minions_died.mine,
+                t.cs.history.minions_died.opp
+            ),
+            (1, 1)
+        );
+        assert_eq!(t.cs.played.mine.get("M"), Some(&1));
+        assert_eq!(t.cs.played.opp.get("O"), Some(&1));
+        assert!(t.cs.my_hand.is_empty());
+        assert_eq!(t.opp_vm().hand.len(), 1);
+        assert_eq!(t.opp_vm().hand[0].entity_id, 80);
+        assert_ne!(t.opp_vm().hand[0].stolen, Some(true));
+
+        let mut new_parser = PowerLogParser::new();
+        feed(&mut t, &scenario::ranked_header(&mut new_parser));
+        assert_eq!(
+            (t.cs.history.cards_drawn.mine, t.cs.history.cards_drawn.opp),
+            (0, 0)
+        );
+        assert_eq!(
+            (
+                t.cs.history.minions_died.mine,
+                t.cs.history.minions_died.opp
+            ),
+            (0, 0)
+        );
+        assert!(t.cs.history.grave.mine.is_empty());
+        assert!(t.cs.history.grave.opp.is_empty());
+        assert!(t.cs.played.mine.is_empty());
+        assert!(t.cs.played.opp.is_empty());
+    }
+}
+
+#[test]
+fn parsed_rollback_restores_nested_opponent_history_without_replaying_mine_twice() {
+    let (mut t, mut p) = parsed_history_pair();
+    log(
+        &mut t,
+        &mut p,
+        ">PLAY 30 0\n@30 z=PLAY\n.\n>PLAY 20 0\n@20 z=PLAY\n@30 z=GRAVEYARD\n.",
+    );
+    assert_eq!(t.cs.history.minions_died.opp, 1);
+    let events = scenario::lines(&mut p, ">GAME_RESET 20 0\n>PLAY 20 0\n@20 z=PLAY\n.\n.");
+    assert!(events
+        .iter()
+        .any(|e| matches!(e, PowerEvent::ActionRollback { .. })));
+    feed(&mut t, &events);
+    assert_eq!(t.cs.history.minions_died.opp, 0);
+    assert_eq!(t.cs.history.minions_died.mine, 0);
+    assert!(t.cs.history.grave.opp.is_empty());
+    assert_eq!(t.cs.played.opp.get("O"), Some(&1));
+    assert_eq!(t.cs.played.mine.get("M"), Some(&1));
+    assert_eq!(
+        (t.cs.history.cards_drawn.mine, t.cs.history.cards_drawn.opp),
+        (2, 1)
+    );
+}
+
 fn turns_of(evs: &[PowerEvent]) -> Vec<(i64, i64)> {
     evs.iter()
         .filter_map(|e| match e {
@@ -342,9 +472,9 @@ fn ir2_i2_01_turn_without_current_player_is_not_a_flip() {
         !t.cs.active_secrets[&50].contains(END_TURN_SECRET),
         "没有回合结束，不得排除「我方回合结束」类奥秘"
     );
-    assert_eq!(t.cs.my_cards_played_this_turn, 1, "本回合出牌数不归零");
-    assert_eq!(t.cs.my_elemental_streak, 2, "元素连击不提前滚动");
-    assert_eq!(t.cs.my_elementals_this_turn, 1);
+    assert_eq!(t.cs.cards_played_this_turn.mine, 1, "本回合出牌数不归零");
+    assert_eq!(t.cs.history.elemental_streak.mine, 2, "元素连击不提前滚动");
+    assert_eq!(t.cs.elementals_this_turn.mine, 1);
 }
 
 /// IR2-I2-01：客户端内重连（断线时是我方回合），重连日志过真实解析器：先 `Turn{7, 0}`
@@ -383,10 +513,13 @@ fn ir2_i2_01_in_client_reconnect_on_my_turn_is_not_an_end_of_turn() {
         t.cs.active_secrets
     );
     assert_eq!(
-        t.cs.my_cards_played_this_turn, 1,
+        t.cs.cards_played_this_turn.mine, 1,
         "本回合出牌数重连前后不变"
     );
-    assert_eq!(t.cs.my_elemental_streak, 2, "元素连击重连前后不变");
+    assert_eq!(
+        t.cs.history.elemental_streak.mine, 2,
+        "元素连击重连前后不变"
+    );
 }
 
 /// IR2-I2-01 ③：「断线先回主界面再重连」——快照恢复的对手元素连击与延系「上回合」不得被
@@ -396,8 +529,12 @@ fn ir2_i2_01_reconnect_after_leave_keeps_opp_turn_history() {
     let mut t = tracker(vec![card("A", 11, "MINION")]);
     t.on_scene(Some("GAMEPLAY".into()));
     feed(&mut t, &[game_start(None), local_player(), turn(3, 1)]);
-    t.cs.opp_elemental_streak = 2;
-    t.cs.opp_kindred.races_last_turn.insert("BEAST".into());
+    t.cs.history.elemental_streak.opp = 2;
+    t.cs.history
+        .kindred
+        .opp
+        .races_last_turn
+        .insert("BEAST".into());
 
     // 断线 → 客户端退回主界面（存快照并清场）→ 自动重连
     t.on_scene(Some("HUB".into()));
@@ -414,11 +551,11 @@ fn ir2_i2_01_reconnect_after_leave_keeps_opp_turn_history() {
     );
     assert!(t.cs.game.in_game);
     assert!(t.cs.game.my_turn, "断线时轮到我方，重连后仍是");
-    assert_eq!(t.cs.opp_elemental_streak, 2, "对手元素连击不被滚掉");
+    assert_eq!(t.cs.history.elemental_streak.opp, 2, "对手元素连击不被滚掉");
     assert!(
-        t.cs.opp_kindred.races_last_turn.contains("BEAST"),
+        t.cs.history.kindred.opp.races_last_turn.contains("BEAST"),
         "对手延系「上回合」不被清空：{:?}",
-        t.cs.opp_kindred
+        t.cs.history.kindred.opp
     );
 }
 
@@ -448,7 +585,13 @@ fn ir2_i2_02_in_client_reconnect_rebuilds_the_board_from_the_snapshot() {
     assert!(seq_61.is_some(), "前置：C 在场");
     assert!(t.cs.minions_in_play.contains_key(&60) && t.cs.minions_in_play.contains_key(&70));
     assert!(t.cs.active_secrets.contains_key(&50), "前置：对手奥秘在场");
-    assert_eq!((t.cs.my_minions_died, t.cs.opp_minions_died), (0, 0));
+    assert_eq!(
+        (
+            t.cs.history.minions_died.mine,
+            t.cs.history.minions_died.opp
+        ),
+        (0, 0)
+    );
 
     reconnect(
         &mut t,
@@ -471,8 +614,8 @@ fn ir2_i2_02_in_client_reconnect_rebuilds_the_board_from_the_snapshot() {
     assert!(t.secrets_vm().is_none(), "奥秘面板不再多一个");
     assert_eq!(died(&t, false, "B"), 1, "对手随从按断线期间阵亡进墓地");
     assert_eq!(died(&t, true, "A"), 1, "我方随从按断线期间阵亡进墓地");
-    assert_eq!(t.cs.opp_minions_died, 1);
-    assert_eq!(t.cs.my_minions_died, 1);
+    assert_eq!(t.cs.history.minions_died.opp, 1);
+    assert_eq!(t.cs.history.minions_died.mine, 1);
 }
 
 /// IR2-I2-02：快照里根本没重放的在场实体（持续物 / 随从 / 我方手牌）也不留幽灵——
@@ -519,7 +662,7 @@ fn ir2_i2_02_draw_while_disconnected_is_debited_from_the_deck() {
         Some(1),
         "前置：A 抽到已扣"
     );
-    let drawn = t.cs.my_cards_drawn;
+    let drawn = t.cs.history.cards_drawn.mine;
     reconnect(
         &mut t,
         "+20 A\n:p=1\n:t=M\n:z=HAND\n+21 D\n:p=1\n:t=M\n:z=HAND\n",
@@ -534,7 +677,7 @@ fn ir2_i2_02_draw_while_disconnected_is_debited_from_the_deck() {
         Some(1),
         "断线前就在手的 A 不重复扣"
     );
-    assert_eq!(t.cs.my_cards_drawn, drawn + 1, "补计一次抽牌");
+    assert_eq!(t.cs.history.cards_drawn.mine, drawn + 1, "补计一次抽牌");
     assert!(t.cs.my_hand.contains_key(&20) && t.cs.my_hand.contains_key(&21));
     assert!(
         !t.cs.my_hand_gained.contains_key(&21),
@@ -548,14 +691,14 @@ fn ir2_i2_02_generated_card_in_the_snapshot_is_not_debited() {
     let (mut t, mut p) = begun(tracker(vec![card("D", 14, "MINION")]), "23::1:DECK");
     t.deck.add(14, 2);
     log(&mut t, &mut p, "+22\n:p=1\n:z=DECK\n@23 z=HAND");
-    let drawn = t.cs.my_cards_drawn;
+    let drawn = t.cs.history.cards_drawn.mine;
     reconnect(
         &mut t,
         "+99 GEN\n:p=1\n:t=M\n:z=SETASIDE\n+21 D\n:p=1\n:t=M\n:CREATOR=99\n:z=HAND\n+22\n:p=1\n:z=HAND\n+23\n:p=2\n:z=DECK\n",
     );
     assert_eq!(t.deck.get(14).map(|e| e.remaining), Some(2));
     assert_eq!(
-        t.cs.my_cards_drawn,
+        t.cs.history.cards_drawn.mine,
         drawn + 1,
         "旧生成库牌算入手，新生成进手不伪作抽牌"
     );
@@ -584,7 +727,7 @@ fn ir2_i2_02_generated_card_in_the_snapshot_is_not_debited() {
     })
     .expect("played");
     feed(&mut t, &[played]);
-    assert_eq!(t.cs.my_not_in_deck_played, 1);
+    assert_eq!(t.cs.history.not_in_deck_played.mine, 1);
 
     // 再重连：已扣过的未知生成牌回库，只恢复一个未知桶；跨owner的旧挂账不能被回库抹掉。
     let mut replay = snap_entities("+22\n:p=1\n:z=DECK\n+23\n:p=2\n:z=DECK\n");
@@ -594,6 +737,7 @@ fn ir2_i2_02_generated_card_in_the_snapshot_is_not_debited() {
     assert!(!t.cs.my_deck_debited.contains(&22));
     assert!(t.cs.pending_deck_exit.get(&23).is_some_and(|p| p.mine));
     let stolen_reveal = PowerEvent::Reveal {
+        deck_observation: Default::default(),
         entity_id: 23,
         card_id: "D".into(),
         controller: 2,
@@ -624,7 +768,7 @@ fn ir2_i2_02_generated_card_in_the_snapshot_is_not_debited() {
     ]);
     feed(&mut t, &parse(&lines));
     assert_eq!(t.cs.created.get("?"), Some(&0));
-    assert_eq!(t.cs.my_not_in_deck_played, 2);
+    assert_eq!(t.cs.history.not_in_deck_played.mine, 2);
     assert_eq!(t.deck.get(14).map(|e| e.remaining), Some(1));
 }
 
@@ -716,6 +860,7 @@ fn ir2_i2_02_parser_driven_reconnect_rebuilds_the_board() {
                 zone: "DECK".into(),
             },
             PowerEvent::Reveal {
+                deck_observation: Default::default(),
                 entity_id: 80,
                 card_id: "B".into(),
                 controller: 1,
@@ -727,7 +872,7 @@ fn ir2_i2_02_parser_driven_reconnect_rebuilds_the_board() {
             },
         ],
     );
-    let drawn = t.cs.my_cards_drawn;
+    let drawn = t.cs.history.cards_drawn.mine;
     let mut changed_hand = t.cs.opp_hand[&90].clone();
     changed_hand.card_id = Some("B".into());
     let hidden_hand = t.cs.opp_hand[&91].clone();
@@ -772,7 +917,7 @@ fn ir2_i2_02_parser_driven_reconnect_rebuilds_the_board() {
         "断线期间抽到的 D 补扣"
     );
     assert_eq!(
-        t.cs.my_cards_drawn,
+        t.cs.history.cards_drawn.mine,
         drawn + 3,
         "新抽 D、旧库生成 A、拼点已知 E 算抽牌，对手来源 E 不算"
     );
@@ -797,7 +942,7 @@ fn ir2_i2_02_parser_driven_reconnect_rebuilds_the_board() {
         "转对手库的原 F 从我方库结算"
     );
     assert!(
-        t.cs.opp_deck_generated.contains(&104),
+        t.cs.history.opp_deck_generated.contains(&104),
         "原先已在我手的来源转对手库仍非对手初始牌"
     );
     assert!(t.cs.my_deck_generated.contains(&106));
@@ -807,12 +952,15 @@ fn ir2_i2_02_parser_driven_reconnect_rebuilds_the_board() {
         "原先已在对手手中的来源进入我库仍记生成桶"
     );
     assert!(
-        t.cs.my_deck_model_tainted,
+        t.cs.deck_model_tainted.mine,
         "已知原牌在库中变形沿既有降级口径"
     );
     assert!(t.cs.my_hand_gained.contains_key(&100) && t.cs.my_hand_gained.contains_key(&103));
-    assert!(t.cs.my_played.is_empty(), "快照不补造未观察的出牌");
-    assert_eq!(t.cs.my_minions_died, 0, "旧库牌重放到墓地不等于观察到阵亡");
+    assert!(t.cs.played.mine.is_empty(), "快照不补造未观察的出牌");
+    assert_eq!(
+        t.cs.history.minions_died.mine, 0,
+        "旧库牌重放到墓地不等于观察到阵亡"
+    );
     assert!(t.cs.my_hand.contains_key(&80) && t.cs.my_hand.contains_key(&81));
     assert_eq!(
         t.cs.opp_hand.get(&90),
@@ -1027,7 +1175,7 @@ fn deck_with_known_positions(t: &mut Tracker) -> PowerLogParser {
         "@42 ZONE_POSITION=2\n@43 ZONE_POSITION=3\n@51 ZONE_POSITION=1",
     );
     frame_up_top(t, &mut p, 135, 41, "X");
-    assert_eq!(t.cs.counts.my_deck, 3, "前置：我方牌库 3 张");
+    assert_eq!(t.cs.counts.deck.mine, 3, "前置：我方牌库 3 张");
     let deck = t.deck_vm().expect("在局中且有手牌");
     assert_eq!(ids(&deck.top_known), ["X"], "前置：陷害置顶");
     assert_eq!(
@@ -1035,11 +1183,11 @@ fn deck_with_known_positions(t: &mut Tracker) -> PowerLogParser {
         ["Z"],
         "前置：序号 3 = 张数即牌库底"
     );
-    assert_eq!(t.cs.deck_positions.get(&42), Some(&(1, 2)));
-    assert_eq!(t.cs.deck_positions.get(&43), Some(&(1, 3)));
-    assert_eq!(t.cs.deck_positions.get(&51), Some(&(2, 1)));
+    assert_eq!(t.cs.history.deck_positions.get(&42), Some(&(1, 2)));
+    assert_eq!(t.cs.history.deck_positions.get(&43), Some(&(1, 3)));
+    assert_eq!(t.cs.history.deck_positions.get(&51), Some(&(2, 1)));
     assert!(
-        !t.cs.deck_positions.contains_key(&41),
+        !t.cs.history.deck_positions.contains_key(&41),
         "前置：显式置顶不进序号表"
     );
     assert_eq!(
@@ -1056,15 +1204,17 @@ fn deck_with_known_positions(t: &mut Tracker) -> PowerLogParser {
 /// 缺口之后两方的位置情报都已作废、身份仍在（H-157 的「作废」：与洗牌同口径）。
 fn assert_deck_order_forgotten(t: &Tracker) {
     assert!(
-        t.cs.deck_positions.is_empty(),
+        t.cs.history.deck_positions.is_empty(),
         "序号表清掉：{:?}",
-        t.cs.deck_positions
+        t.cs.history.deck_positions
     );
     for (eid, card) in [(41, "X"), (42, "Y"), (43, "Z")] {
         let entry =
-            t.cs.my_deck_known
+            t.cs.history
+                .deck_known
+                .mine
                 .get(&eid)
-                .unwrap_or_else(|| panic!("{eid} 的身份保留：{:?}", t.cs.my_deck_known));
+                .unwrap_or_else(|| panic!("{eid} 的身份保留：{:?}", t.cs.history.deck_known.mine));
         assert_eq!(entry.card_id, card, "{eid} 的身份保留");
         assert_eq!(entry.position, None, "{eid} 的位置作废");
     }
@@ -1146,7 +1296,7 @@ fn h157_reconnect_after_leave_forgets_restored_deck_order_but_keeps_identities()
     t.on_scene(Some("HUB".into()));
     assert!(!t.cs.game.in_game, "前置：离场即清场");
     assert!(
-        t.cs.my_deck_known.is_empty() && t.cs.deck_positions.is_empty(),
+        t.cs.history.deck_known.mine.is_empty() && t.cs.history.deck_positions.is_empty(),
         "前置：清场后已知牌表与序号表只在快照里"
     );
     t.on_scene(Some("GAMEPLAY".into()));

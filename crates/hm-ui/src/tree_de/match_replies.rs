@@ -7,185 +7,149 @@ use hm_contract::types::{
 };
 use serde_json::{Error, Value};
 
-use crate::value_de::{seq_with, Fields};
+use crate::value_de::{seq_with, struct_readers};
 
 use super::enums;
 
-pub(crate) fn match_page(v: &Value) -> Result<MatchPageReply, Error> {
-    let f = Fields::of(v, "MatchPageReply")?;
-    Ok(MatchPageReply {
-        total: f.req("total")?,
-        records: f.req_with("records", |v| seq_with(v, page_row))?,
-        revision: f.req("revision")?,
-        reset: f.req("reset")?,
-        removed_keys: f.req("removedKeys")?,
-        archived: f.opt("archived")?,
-    })
-}
+struct_readers! {
+    pub(crate) fn match_page -> MatchPageReply {
+        req total,
+        req records: |v| seq_with(v, page_row),
+        req revision,
+        req reset,
+        req removed_keys,
+        opt archived,
+    }
 
-fn page_row(v: &Value) -> Result<MatchPageRow, Error> {
-    let f = Fields::of(v, "MatchPageRow")?;
-    Ok(MatchPageRow {
-        record_key: f.req("recordKey")?,
-        ts: f.req("ts")?,
-        result: f.req("result")?,
-        turns: f.req("turns")?,
-        duration_sec: f.req("durationSec")?,
-        game_type: f.opt("gameType")?,
-        my_class: f.opt("myClass")?,
-        opp_class: f.opt("oppClass")?,
-        opp_name: f.opt("oppName")?,
-        bg_place: f.opt("bgPlace")?,
-        bg_hero_name: f.opt("bgHeroName")?,
-        bg_hero_base_id: f.opt("bgHeroBaseId")?,
-        archived: f.opt("archived")?,
-        has_note: f.req("hasNote")?,
-    })
-}
+    fn page_row -> MatchPageRow {
+        req record_key,
+        req ts,
+        req result,
+        req turns,
+        req duration_sec,
+        opt game_type,
+        opt my_class,
+        opt opp_class,
+        opt opp_name,
+        opt bg_place,
+        opt bg_hero_name,
+        opt bg_hero_base_id,
+        opt archived,
+        req has_note,
+    }
 
-pub(crate) fn match_detail(v: &Value) -> Result<MatchDetailReply, Error> {
-    let f = Fields::of(v, "MatchDetailReply")?;
-    Ok(MatchDetailReply {
-        record_key: f.req("recordKey")?,
-        revision: f.req("revision")?,
-        deck_name: f.opt("deckName")?,
-        format_type: f.opt("formatType")?,
-        coin_play: f.opt_with("coinPlay", enums::coin_play)?,
-        note: f.opt("note")?,
-        mulligan_view: f.opt_with("mulliganView", mulligan_view)?,
-        timeline: f.opt_with("timeline", |v| seq_with(v, timeline_play))?,
-        my_played: f.opt_with("myPlayed", played_cards)?,
-        opp_played: f.opt_with("oppPlayed", played_cards)?,
-        has_replay_source: f.req("hasReplaySource")?,
-    })
-}
+    pub(crate) fn match_detail -> MatchDetailReply {
+        req record_key,
+        req revision,
+        opt deck_name,
+        opt format_type,
+        opt coin_play: enums::coin_play,
+        opt note,
+        opt mulligan_view: mulligan_view,
+        opt timeline: |v| seq_with(v, timeline_play),
+        opt my_played: played_cards,
+        opt opp_played: played_cards,
+        req has_replay_source,
+    }
 
-fn mulligan_view(v: &Value) -> Result<MatchMulliganViewVM, Error> {
-    let f = Fields::of(v, "MatchMulliganViewVM")?;
-    Ok(MatchMulliganViewVM {
-        decisions: f.req_with("decisions", |v| seq_with(v, mulligan_decision))?,
-        drawn: f.req_with("drawn", |v| seq_with(v, mulligan_card))?,
-        advice_agree: f.req("adviceAgree")?,
-        advice_n: f.req("adviceN")?,
-    })
-}
+    fn mulligan_view -> MatchMulliganViewVM {
+        req decisions: |v| seq_with(v, mulligan_decision),
+        req drawn: |v| seq_with(v, mulligan_card),
+        req advice_agree,
+        req advice_n,
+    }
 
-fn mulligan_decision(v: &Value) -> Result<MulliganDecisionVM, Error> {
-    let f = Fields::of(v, "MulliganDecisionVM")?;
-    Ok(MulliganDecisionVM {
-        card_id: f.req("cardId")?,
-        name: f.req("name")?,
-        kept: f.req("kept")?,
-        advice: f.opt_with("advice", enums::mulligan_advice)?,
-        agree: f.opt("agree")?,
-    })
-}
+    fn mulligan_decision -> MulliganDecisionVM {
+        req card_id,
+        req name,
+        req kept,
+        opt advice: enums::mulligan_advice,
+        opt agree,
+    }
 
-fn mulligan_card(v: &Value) -> Result<MatchMulliganCard, Error> {
-    let f = Fields::of(v, "MatchMulliganCard")?;
-    Ok(MatchMulliganCard {
-        card_id: f.req("cardId")?,
-        name: f.req("name")?,
-        advice: f.opt_with("advice", enums::mulligan_advice)?,
-    })
-}
+    fn mulligan_card -> MatchMulliganCard {
+        req card_id,
+        req name,
+        opt advice: enums::mulligan_advice,
+    }
 
-fn timeline_play(v: &Value) -> Result<MatchTimelinePlay, Error> {
-    let f = Fields::of(v, "MatchTimelinePlay")?;
-    Ok(MatchTimelinePlay {
-        turn: f.req("turn")?,
-        side: f.req_with("side", enums::match_side)?,
-        card_id: f.req("cardId")?,
-        name: f.req("name")?,
-    })
+    fn timeline_play -> MatchTimelinePlay {
+        req turn,
+        req side: enums::match_side,
+        req card_id,
+        req name,
+    }
 }
 
 fn played_cards(v: &Value) -> Result<Vec<MatchPlayedCard>, Error> {
     seq_with(v, played_card)
 }
 
-fn played_card(v: &Value) -> Result<MatchPlayedCard, Error> {
-    let f = Fields::of(v, "MatchPlayedCard")?;
-    Ok(MatchPlayedCard {
-        card_id: f.req("cardId")?,
-        name: f.req("name")?,
-        count: f.req("count")?,
-    })
-}
+struct_readers! {
+    fn played_card -> MatchPlayedCard {
+        req card_id,
+        req name,
+        req count,
+    }
 
-pub(crate) fn match_replay(v: &Value) -> Result<MatchReplayReply, Error> {
-    let f = Fields::of(v, "MatchReplayReply")?;
-    Ok(MatchReplayReply {
-        ok: f.req("ok")?,
-        error: f.opt("error")?,
-        replay: f.req_with("replay", replay)?,
-    })
-}
+    pub(crate) fn match_replay -> MatchReplayReply {
+        req ok,
+        opt error,
+        req replay: replay,
+    }
 
-fn replay(v: &Value) -> Result<MatchReplayVM, Error> {
-    let f = Fields::of(v, "MatchReplayVM")?;
-    Ok(MatchReplayVM {
-        bg_mode: f.req("bgMode")?,
-        turns: f.req_with("turns", |v| seq_with(v, replay_turn))?,
-        game_type: f.opt("gameType")?,
-        result: f.opt("result")?,
-        bg_place: f.opt("bgPlace")?,
-        truncated: f.opt("truncated")?,
-        turns_capped: f.opt("turnsCapped")?,
-        lines: f.req("lines")?,
-        report: f.req("report")?,
-    })
-}
+    fn replay -> MatchReplayVM {
+        req bg_mode,
+        req turns: |v| seq_with(v, replay_turn),
+        opt game_type,
+        opt result,
+        opt bg_place,
+        opt truncated,
+        opt turns_capped,
+        req lines,
+        req report,
+    }
 
-fn replay_turn(v: &Value) -> Result<ReplayTurnVM, Error> {
-    let f = Fields::of(v, "ReplayTurnVM")?;
-    Ok(ReplayTurnVM {
-        turn: f.req("turn")?,
-        round: f.req("round")?,
-        side: f.req_with("side", enums::match_side)?,
-        me: f.req_with("me", replay_side)?,
-        opp: f.req_with("opp", replay_side)?,
-        bg: f.opt_with("bg", replay_bg)?,
-    })
-}
+    fn replay_turn -> ReplayTurnVM {
+        req turn,
+        req round,
+        req side: enums::match_side,
+        req me: replay_side,
+        req opp: replay_side,
+        opt bg: replay_bg,
+    }
 
-fn replay_side(v: &Value) -> Result<ReplaySideVM, Error> {
-    let f = Fields::of(v, "ReplaySideVM")?;
-    Ok(ReplaySideVM {
-        hero_hp: f.opt("heroHp")?,
-        hero_armor: f.opt("heroArmor")?,
-        hand: f.req("hand")?,
-        deck: f.req("deck")?,
-        mana_max: f.opt("manaMax")?,
-        board: f.req_with("board", replay_cards)?,
-        played: f.req_with("played", replay_cards)?,
-    })
-}
+    fn replay_side -> ReplaySideVM {
+        opt hero_hp,
+        opt hero_armor,
+        req hand,
+        req deck,
+        opt mana_max,
+        req board: replay_cards,
+        req played: replay_cards,
+    }
 
-fn replay_bg(v: &Value) -> Result<ReplayBgVM, Error> {
-    let f = Fields::of(v, "ReplayBgVM")?;
-    Ok(ReplayBgVM {
-        health: f.opt("health")?,
-        armor: f.opt("armor")?,
-        tech_level: f.opt("techLevel")?,
-        place: f.opt("place")?,
-        board: f.req_with("board", replay_cards)?,
-        opponent: f.opt("opponent")?,
-    })
+    fn replay_bg -> ReplayBgVM {
+        opt health,
+        opt armor,
+        opt tech_level,
+        opt place,
+        req board: replay_cards,
+        opt opponent,
+    }
 }
 
 fn replay_cards(v: &Value) -> Result<Vec<ReplayCardVM>, Error> {
     seq_with(v, replay_card)
 }
 
-fn replay_card(v: &Value) -> Result<ReplayCardVM, Error> {
-    let f = Fields::of(v, "ReplayCardVM")?;
-    Ok(ReplayCardVM {
-        card_id: f.req("cardId")?,
-        name: f.req("name")?,
-        atk: f.opt("atk")?,
-        health: f.opt("health")?,
-    })
+struct_readers! {
+    fn replay_card -> ReplayCardVM {
+        req card_id,
+        req name,
+        opt atk,
+        opt health,
+    }
 }
 
 #[cfg(test)]

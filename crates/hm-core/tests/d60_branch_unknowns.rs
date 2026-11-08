@@ -325,7 +325,7 @@ fn opponent_branch_without_an_observed_count_is_hidden() {
     );
     assert_eq!(t.cs.my_player_id, 1);
     assert!(
-        !t.cs.counts.opp_deck_known,
+        !t.cs.counts.deck_known.opp,
         "the log has no opponent deck count"
     );
     let vm = details(&t, "TIME_432", None).expect("the local branch remains available");
@@ -363,8 +363,8 @@ fn hidden_opponent_cards_with_uncertain_membership_hide_only_that_branch() {
     import_my_deck(&mut t);
     let mut p = begin(&mut t, DEAL);
     log(&mut t, &mut p, SHUFFLE_TWO_HIDDEN);
-    assert!(t.cs.counts.opp_deck_known);
-    assert_eq!(t.cs.counts.opp_deck, 4);
+    assert!(t.cs.counts.deck_known.opp);
+    assert_eq!(t.cs.counts.deck.opp, 4);
     let vm = details(&t, "TIME_432", Some(50)).expect("the local branch remains available");
     let branches = vm.branches.as_ref().expect("deck branches");
     assert_eq!(

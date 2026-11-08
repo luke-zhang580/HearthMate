@@ -259,7 +259,7 @@ impl Tracker {
                 .map(|c| {
                     let card = self.cards.get_by_alias(&c.card_id);
                     DiscoverCardVM {
-                        entity_id: Some(c.entity_id),
+                        entity_id: c.entity_id,
                         assemble_half: offered_half(c.halves),
                         assemble_selected: (state.selected_entity_id == Some(c.entity_id))
                             .then_some(true),

@@ -655,8 +655,8 @@ fn b2_14_starship_pieces_count_piece_mechanic() {
     let vm = t.counters_vm().unwrap();
     assert_eq!(vm.my_watch_post, 3);
     assert_eq!(vm.opp_watch_post, 1);
-    assert_eq!(t.cs.my_played.get("BAR_075"), Some(&1));
-    assert!(!t.cs.my_played.contains_key("BAR_074"));
+    assert_eq!(t.cs.played.mine.get("BAR_075"), Some(&1));
+    assert!(!t.cs.played.mine.contains_key("BAR_074"));
 }
 
 /// 解析器：灌注计数的数值写法 3527（HDT 按数值读）同 IMBUES_THIS_GAME。
@@ -711,9 +711,9 @@ fn b2_15_countered_spell_does_not_count_for_spell_counters() {
         "HERO_01",
     );
     t.feed_power_events(&events, false, true);
-    assert_eq!(t.cs.my_played.get("FB"), Some(&1), "打出照记");
-    assert_eq!(t.cs.my_spells_this_turn, 0, "被反制不计本回合法术");
-    assert!(t.cs.my_spell_schools.is_empty(), "不计学派");
+    assert_eq!(t.cs.played.mine.get("FB"), Some(&1), "打出照记");
+    assert_eq!(t.cs.spells_this_turn.mine, 0, "被反制不计本回合法术");
+    assert!(t.cs.history.spell_schools.mine.is_empty(), "不计学派");
     let vm = t.counters_vm().expect("对局中");
     assert_eq!(vm.my_spells_played, 0, "不计本局法术");
     assert_eq!(vm.my_spell_mana, 0, "不计法术法力");
@@ -808,7 +808,7 @@ fn b2_20_prepared_marker_on_opp_hand_card() {
     );
     // 打出后标记随牌离手
     log(&mut t, &mut p, &play(80));
-    assert!(!t.cs.opp_prepared.contains(&80));
+    assert!(!t.cs.history.opp_prepared.contains(&80));
 }
 
 /* ─────────────────────── B2-21 新机制计数器 ─────────────────────── */

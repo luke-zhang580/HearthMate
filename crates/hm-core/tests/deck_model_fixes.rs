@@ -105,9 +105,9 @@ fn feed(t: &mut Tracker, evs: &[PowerEvent]) {
 
 fn known_edge(t: &Tracker, mine: bool, edge: hm_core::types::DeckPositionNamed) -> Vec<String> {
     let (known, count) = if mine {
-        (&t.cs.my_deck_known, t.cs.counts.my_deck)
+        (&t.cs.history.deck_known.mine, t.cs.counts.deck.mine)
     } else {
-        (&t.cs.opp_deck_known, t.cs.counts.opp_deck)
+        (&t.cs.history.deck_known.opp, t.cs.counts.deck.opp)
     };
     hm_core::tracker::model::known_at_deck_edge(
         &hm_core::tracker::model::deck_known_vms(known, &db_of([]), count),
@@ -133,7 +133,10 @@ fn deck_order_position_before_identity_and_counts_is_not_lost() {
         ]);
     }
     feed(&mut t, &parse(&mut parser, &lines));
-    assert!(t.cs.my_deck_known.is_empty(), "未知身份不能凭位置展示");
+    assert!(
+        t.cs.history.deck_known.mine.is_empty(),
+        "未知身份不能凭位置展示"
+    );
     let mut reveal = Vec::new();
     for (id, cid) in [(41, "X"), (42, "Y")] {
         reveal.push(pw(&format!(
@@ -149,7 +152,7 @@ fn deck_order_position_before_identity_and_counts_is_not_lost() {
         ["Y"],
         "counts={:?}; positions={:?}",
         t.cs.counts,
-        t.cs.deck_positions
+        t.cs.history.deck_positions
     );
     feed(
         &mut t,
@@ -162,7 +165,7 @@ fn deck_order_position_before_identity_and_counts_is_not_lost() {
         ),
     );
     assert_eq!(known_edge(&t, true, Top), ["Y"], "抽走顶牌后下一张成为顶牌");
-    assert!(!t.cs.my_deck_known.contains_key(&41));
+    assert!(!t.cs.history.deck_known.mine.contains_key(&41));
     feed(
         &mut t,
         &parse(
@@ -225,7 +228,7 @@ fn deck_order_imp_gangster_bottom_and_frame_up_top_follow_real_log_order() {
     feed(&mut t, &parse(&mut parser, &chosen[1..]));
     assert_eq!(known_edge(&t, true, Top), ["JAIL_399t1"]);
     assert_eq!(known_edge(&t, true, Bottom), ["JAIL_399t1"]);
-    assert!(!t.cs.my_deck_known.contains_key(&135));
+    assert!(!t.cs.history.deck_known.mine.contains_key(&135));
 
     feed(
         &mut t,
@@ -234,7 +237,7 @@ fn deck_order_imp_gangster_bottom_and_frame_up_top_follow_real_log_order() {
     assert!(known_edge(&t, true, Top).is_empty());
     assert!(known_edge(&t, true, Bottom).is_empty());
     assert_eq!(
-        t.cs.my_deck_known.len(),
+        t.cs.history.deck_known.mine.len(),
         2,
         "洗牌只作废顺序，公开身份仍保留"
     );
@@ -258,11 +261,11 @@ fn deck_order_shuffle_is_scoped_to_player_and_plain_reveal_has_no_edge() {
             }],
         );
     }
-    t.cs.deck_positions.insert(43, (1, 1));
+    t.cs.history.deck_positions.insert(43, (1, 1));
     feed(&mut t, &[PowerEvent::DeckShuffled { player_id: 1 }]);
     assert!(known_edge(&t, true, Bottom).is_empty());
     assert_eq!(known_edge(&t, false, Bottom), ["X2"]);
-    assert!(t.cs.deck_positions.is_empty());
+    assert!(t.cs.history.deck_positions.is_empty());
     t.note_deck_known(
         43,
         1,
@@ -272,7 +275,7 @@ fn deck_order_shuffle_is_scoped_to_player_and_plain_reveal_has_no_edge() {
     );
     assert!(known_edge(&t, true, Top).is_empty());
     assert_ne!(
-        t.cs.my_deck_known[&43].position,
+        t.cs.history.deck_known.mine[&43].position,
         Some(DeckPosition::Named(Top))
     );
 }
@@ -405,7 +408,7 @@ fn b1_09_damage_on_turn_saturates() {
         attacker_is_minion: None,
     };
     feed(&mut t, &[hit.clone(), hit]);
-    assert_eq!(t.cs.my_damage_on_turn, i64::MAX);
+    assert_eq!(t.cs.history.damage_on_turn.mine, i64::MAX);
 }
 
 /* ─────────────── IR-A-08：B1-09 漏掉的两处「日志数值直接累加」 ─────────────── */
@@ -453,7 +456,7 @@ fn ir_a_08_spell_mana_saturates() {
         &mut p,
         ">PLAY 40 0\n@40 z=PLAY\n.\n>PLAY 41 0\n@41 z=PLAY\n.",
     );
-    assert_eq!(t.cs.my_spell_mana, i64::MAX, "我方法术法力饱和");
+    assert_eq!(t.cs.history.spell_mana.mine, i64::MAX, "我方法术法力饱和");
     let vm = t.counters_vm().expect("对局中");
     assert_eq!(vm.my_spell_mana, i64::MAX);
 
@@ -470,7 +473,7 @@ fn ir_a_08_spell_mana_saturates() {
         &mut p,
         ">PLAY 50 0\n@50 z=PLAY\n.\n>PLAY 51 0\n@51 z=PLAY\n.",
     );
-    assert_eq!(t.cs.opp_spell_mana, i64::MAX, "对手法术法力饱和");
+    assert_eq!(t.cs.history.spell_mana.opp, i64::MAX, "对手法术法力饱和");
 }
 
 /// `card-support-questions.md` Q20（按 HDT `AbyssalCurseCounter`）：我方徽章是我给对手的诅咒、对手徽章是对手给我的，各取最近一次的
@@ -611,8 +614,8 @@ fn b1_03_reconnect_after_leaving_gameplay_restores_snapshot() {
         t.on_scene(Some("GAMEPLAY".into()));
         let evs = parse(&mut parser, &b1_03_opening());
         feed(&mut t, &evs);
-        assert_eq!(t.cs.my_played.get("A"), Some(&1), "前置：断线前打出了 A");
-        assert_eq!(t.cs.my_cards_drawn, 1, "前置：断线前抽了 1 张");
+        assert_eq!(t.cs.played.mine.get("A"), Some(&1), "前置：断线前打出了 A");
+        assert_eq!(t.cs.history.cards_drawn.mine, 1, "前置：断线前抽了 1 张");
 
         leave_gameplay(&mut t, &mut parser);
         assert!(!t.cs.game.in_game, "离场即清场");
@@ -640,9 +643,9 @@ fn b1_03_reconnect_after_leaving_gameplay_restores_snapshot() {
         );
         feed(&mut t, &evs);
         assert!(t.cs.game.in_game);
-        assert_eq!(t.cs.my_played.get("A"), Some(&1), "出牌历史从快照恢复");
+        assert_eq!(t.cs.played.mine.get("A"), Some(&1), "出牌历史从快照恢复");
         assert_eq!(t.cs.play_timeline.len(), 1, "出牌时间线从快照恢复");
-        assert_eq!(t.cs.my_cards_drawn, 1, "抽牌数从快照恢复");
+        assert_eq!(t.cs.history.cards_drawn.mine, 1, "抽牌数从快照恢复");
         let zones: Vec<bool> = evs
             .iter()
             .filter_map(|e| match e {
@@ -678,11 +681,11 @@ fn ir_a_03_reconnect_after_leave_keeps_hand_enter_turn_and_countered_plays() {
         &mut p,
         ">PLAY 21 0\n@21 z=PLAY\n>TRIGGER 50 0\n@21 COUNTER=1\n.\n.",
     );
-    assert_eq!(t.cs.my_played.get("S"), Some(&1), "前置：打出照记");
+    assert_eq!(t.cs.played.mine.get("S"), Some(&1), "前置：打出照记");
     let before = t.counters_vm().expect("对局中");
     assert_eq!(before.my_spells_played, 0, "前置：被反制的法术不计");
     assert_eq!(
-        t.cs.my_hand_enter_turn.get(&20).map(|e| e.turn),
+        t.cs.history.my_hand_enter_turn.get(&20).map(|e| e.turn),
         Some(1),
         "前置：A 第 1 回合入手"
     );
@@ -720,11 +723,11 @@ fn ir_a_03_reconnect_after_leave_keeps_hand_enter_turn_and_countered_plays() {
     feed(&mut t, &replayed);
     assert!(t.cs.game.in_game);
     assert_eq!(
-        t.cs.my_played.get("S"),
+        t.cs.played.mine.get("S"),
         Some(&1),
         "前置：出牌历史从快照恢复"
     );
-    let entered = t.cs.my_hand_enter_turn.get(&20).copied();
+    let entered = t.cs.history.my_hand_enter_turn.get(&20).copied();
     assert_eq!(
         entered.map(|e| e.turn),
         Some(1),
@@ -767,8 +770,8 @@ fn b1_03_new_game_after_leaving_discards_snapshot() {
     )));
     feed(&mut t, &evs);
     assert!(t.cs.game.in_game);
-    assert!(t.cs.my_played.is_empty(), "新局不继承上一局的快照");
-    assert_eq!(t.cs.my_cards_drawn, 0);
+    assert!(t.cs.played.mine.is_empty(), "新局不继承上一局的快照");
+    assert_eq!(t.cs.history.cards_drawn.mine, 0);
 }
 
 /* ─────────────── B2-07 / CR-50：洗入按「块 × 牌库主人」计次、洗进对手牌库的来源 ─────────────── */
@@ -847,7 +850,7 @@ fn b2_07_shuffle_counter_counts_times_not_cards() {
     }
     lines.extend(play_block(40, "SRC", 1, &inner));
     replay_lines(&mut t, &lines);
-    assert_eq!(t.cs.my_shuffled, 1, "一次效果洗入 3 张只算 1 次");
+    assert_eq!(t.cs.history.shuffled.mine, 1, "一次效果洗入 3 张只算 1 次");
     assert_eq!(t.cs.created.get("X"), Some(&3), "牌库模型照样按张记");
 }
 
@@ -859,7 +862,7 @@ fn b2_07_separate_blocks_count_separately() {
     lines.extend(play_block(40, "SRC", 1, &created_into_deck(41, "X", 1, 40)));
     lines.extend(play_block(50, "SRC", 1, &created_into_deck(51, "X", 1, 50)));
     replay_lines(&mut t, &lines);
-    assert_eq!(t.cs.my_shuffled, 2);
+    assert_eq!(t.cs.history.shuffled.mine, 2);
 }
 
 /// B2-07：我方效果洗进**对手**牌库的牌不算对手的「洗入」；CR-50：它们在对手牌库已知牌里的来源是
@@ -872,9 +875,15 @@ fn b2_07_cr50_my_shuffle_into_opp_deck() {
     inner.extend(created_into_deck(42, "BOMB", 2, 40));
     lines.extend(play_block(40, "SRC", 1, &inner));
     replay_lines(&mut t, &lines);
-    assert_eq!(t.cs.opp_shuffled, 0, "不是对手自己的效果");
-    assert_eq!(t.cs.my_shuffled, 0);
-    let sources: Vec<_> = t.cs.opp_deck_known.values().map(|e| e.source).collect();
+    assert_eq!(t.cs.history.shuffled.opp, 0, "不是对手自己的效果");
+    assert_eq!(t.cs.history.shuffled.mine, 0);
+    let sources: Vec<_> =
+        t.cs.history
+            .deck_known
+            .opp
+            .values()
+            .map(|e| e.source)
+            .collect();
     assert_eq!(
         sources,
         vec![
@@ -953,12 +962,12 @@ fn my_disguised_in_hand(card_id: &str) -> Vec<String> {
 
 fn assert_my_disguised_play(t: &Tracker, card_id: &str) {
     assert_eq!(
-        t.cs.my_played.get(card_id),
+        t.cs.played.mine.get(card_id),
         Some(&1),
         "我打出的牌记在我方已打出"
     );
-    assert_eq!(t.cs.opp_played.get(card_id), None, "不记成对手打出");
-    assert_eq!(t.cs.opp_not_in_deck_played, 0);
+    assert_eq!(t.cs.played.opp.get(card_id), None, "不记成对手打出");
+    assert_eq!(t.cs.history.not_in_deck_played.opp, 0);
     assert!(!t.cs.my_hand.contains_key(&10) && !t.cs.opp_hand.contains_key(&10));
     let timeline: Vec<_> =
         t.cs.play_timeline
@@ -1018,11 +1027,11 @@ fn b2_01_opp_disguised_onto_my_side_keeps_opp_secrets() {
         replay_lines(&mut t, &lines);
         assert!(!t.cs.game.my_turn, "前置：对手回合");
         assert_eq!(
-            t.cs.opp_played.get("JAIL_455"),
+            t.cs.played.opp.get("JAIL_455"),
             Some(&1),
             "对手打出（ctrl_first={ctrl_first}）"
         );
-        assert_eq!(t.cs.my_played.get("JAIL_455"), None);
+        assert_eq!(t.cs.played.mine.get("JAIL_455"), None);
         assert_eq!(
             t.cs.minions_in_play.get(&10).map(|m| m.controller),
             Some(1),
@@ -1074,10 +1083,10 @@ fn ir_a_04_opp_disguised_ctrl_in_show_entity_block_leaves_no_ghost() {
     feed(&mut t, &evs);
     assert!(!t.cs.game.my_turn, "前置：对手回合");
     assert!(!t.cs.my_hand.contains_key(&10), "我方手牌不留幽灵条目");
-    assert!(!t.cs.my_stolen_hand.contains(&10));
+    assert!(t.opp_vm().hand.iter().all(|card| card.entity_id != 10));
     assert!(!t.cs.my_hand_gained.contains_key(&10));
-    assert_eq!(t.cs.opp_played.get("JAIL_455"), Some(&1), "记成对手打出");
-    assert_eq!(t.cs.my_played.get("JAIL_455"), None);
+    assert_eq!(t.cs.played.opp.get("JAIL_455"), Some(&1), "记成对手打出");
+    assert_eq!(t.cs.played.mine.get("JAIL_455"), None);
     assert_eq!(
         t.cs.minions_in_play.get(&10).map(|m| m.controller),
         Some(1),
@@ -1168,12 +1177,12 @@ fn b2_02_beatrix_copies_join_the_deck_model() {
 
     log(&mut t, &mut p, &play(10));
     assert_eq!(
-        t.cs.my_not_in_deck_played, 1,
+        t.cs.history.not_in_deck_played.mine, 1,
         "Techysaurus 口径：打出一张不在初始卡组的牌"
     );
     log(&mut t, &mut p, &format!("@10 z=HAND\n{}", play(10)));
     assert_eq!(
-        t.cs.my_not_in_deck_played, 2,
+        t.cs.history.not_in_deck_played.mine, 2,
         "并入备牌回手重打仍非初始卡组牌"
     );
     let vm = t.deck_vm().expect("有卡组");
@@ -1197,7 +1206,8 @@ fn b2_02_beatrix_copies_join_imported_opp_deck() {
     t.import_opponent_deck(&scenario::deck_code(&beatrix_deck()))
         .expect("导入对手卡组");
     let bruiser =
-        t.cs.opp_deck
+        t.cs.history
+            .opp_deck
             .get(126618)
             .expect("对手卡组里有 Bruiser 这一行");
     assert_eq!((bruiser.initial, bruiser.remaining), (10, 10));
@@ -1402,9 +1412,10 @@ fn shuffled_in(eids: &str) -> String {
     s + "."
 }
 
-/// 已知身份的牌库牌再次揭示：解析器对卡号不变的 SHOW_ENTITY 不发 Reveal，只能手写。
+/// 直接输入同一身份的揭示，检查牌库记账的幂等性。
 fn deck_reveal(entity_id: i64, card_id: &str) -> PowerEvent {
     PowerEvent::Reveal {
+        deck_observation: Default::default(),
         entity_id,
         card_id: card_id.into(),
         controller: 1,
@@ -1499,10 +1510,10 @@ fn b2_13_generated_copy_drawn_from_deck_counts_as_not_in_deck() {
             .expect("抽到的是生成牌：记「获得」");
     assert!(!gained.foreign, "卡组码里有这张，不是异职业");
     log(&mut t, &mut p, &play(40));
-    assert_eq!(t.cs.my_not_in_deck_played, 1);
+    assert_eq!(t.cs.history.not_in_deck_played.mine, 1);
     log(&mut t, &mut p, &format!("@40 z=HAND\n{}", play(40)));
     assert_eq!(
-        t.cs.my_not_in_deck_played, 2,
+        t.cs.history.not_in_deck_played.mine, 2,
         "生成牌回手重打仍非初始卡组牌"
     );
     assert_eq!(t.deck.get(11).map(|e| e.remaining), Some(2), "卡组剩余不动");
@@ -1539,7 +1550,7 @@ fn b2_13_original_deck_card_is_not_counted() {
     assert!(!t.cs.my_deck_generated.contains(&40));
     assert_eq!(t.cs.created.get("A").copied().unwrap_or(0), 0);
     log(&mut t, &mut p, &format!("@40 z=HAND\n{}", play(40)));
-    assert_eq!(t.cs.my_not_in_deck_played, 0);
+    assert_eq!(t.cs.history.not_in_deck_played.mine, 0);
     assert_eq!(t.deck.get(11).map(|e| e.remaining), Some(1));
 }
 
@@ -1634,8 +1645,8 @@ fn b2_06_rewind_does_not_double_count_plays_draws_or_deaths() {
         .iter()
         .any(|e| matches!(e, PowerEvent::ActionCheckpoint { entity_id: 30, .. })));
     feed(&mut t, &first);
-    assert_eq!(t.cs.my_cards_drawn, 3);
-    assert_eq!(t.cs.my_minions_died, 1);
+    assert_eq!(t.cs.history.cards_drawn.mine, 3);
+    assert_eq!(t.cs.history.minions_died.mine, 1);
     // 回溯：整局退回打出之前，GAME_RESET 内重放这次打出，块外抽到 C
     let reset = scenario::lines(
         &mut p,
@@ -1646,7 +1657,7 @@ fn b2_06_rewind_does_not_double_count_plays_draws_or_deaths() {
         .any(|e| matches!(e, PowerEvent::ActionRollback { .. })));
     feed(&mut t, &reset);
     assert_eq!(
-        t.cs.my_played.get("TIME_003"),
+        t.cs.played.mine.get("TIME_003"),
         Some(&1),
         "同一张牌只算一次打出"
     );
@@ -1658,15 +1669,15 @@ fn b2_06_rewind_does_not_double_count_plays_draws_or_deaths() {
         1
     );
     assert_eq!(
-        t.cs.my_cards_drawn, 3,
+        t.cs.history.cards_drawn.mine, 3,
         "回滚的抽牌撤销，重放的抽牌照计（A、TIME_003、C）"
     );
-    assert_eq!(t.cs.my_shuffled, 0, "回滚回库不是洗入");
-    assert_eq!(t.cs.my_minions_died, 0, "回滚复活的随从不算阵亡");
+    assert_eq!(t.cs.history.shuffled.mine, 0, "回滚回库不是洗入");
+    assert_eq!(t.cs.history.minions_died.mine, 0, "回滚复活的随从不算阵亡");
     assert!(
-        !t.cs.my_grave.values().any(|g| g.card_id == "M"),
+        !t.cs.history.grave.mine.values().any(|g| g.card_id == "M"),
         "墓地里不留幽灵：{:?}",
-        t.cs.my_grave
+        t.cs.history.grave.mine
     );
 }
 
@@ -1680,7 +1691,7 @@ fn b2_06_bounce_replay_without_rewind_still_counts_twice() {
         &mut p,
         &format!("@20 z=HAND\n{}\n@20 z=HAND\n{}", play(20), play(20)),
     );
-    assert_eq!(t.cs.my_played.get("A"), Some(&2));
+    assert_eq!(t.cs.played.mine.get("A"), Some(&2));
 }
 
 /// B2-06：单独的回溯标记（USED_REWIND 也出现在重新结算后的定义里）不撤销任何记账，再次打出照常计数。
@@ -1699,7 +1710,7 @@ fn b2_06_lone_rewind_marker_does_not_dedupe_replays() {
         .iter()
         .any(|e| matches!(e, PowerEvent::Rewind { source } if source == "USED_REWIND")));
     feed(&mut t, &evs);
-    assert_eq!(t.cs.my_played.get("A"), Some(&2));
+    assert_eq!(t.cs.played.mine.get("A"), Some(&2));
 }
 
 /// B2-06：解析器识别三种回溯标记（GAME_RESET 块 / RESET_GAME 行 / USED_REWIND 标签），
@@ -1783,7 +1794,7 @@ fn b2_20_drawer_survives_reconnect_and_constrains_secret() {
     assert_eq!(hand[0].drawer_card_id.as_deref(), Some("FIR_929"));
     assert_eq!(hand[0].creator_card_id, None, "抽到不是生成");
     let history = hm_core::tracker::reconnect::capture_reconnect_history(&t.cs);
-    t.cs.entity_drawers.clear();
+    t.cs.history.entity_drawers.clear();
     hm_core::tracker::reconnect::restore_reconnect_history(&mut t.cs, &history);
     feed(&mut t, &scenario::lines(&mut parser, "@50 z=SECRET"));
     let candidates = t.secrets_vm().unwrap().candidates;
@@ -1925,8 +1936,8 @@ fn f1_01_old_god_progress_uses_payment_and_summon_events() {
     assert_eq!(vm.my_minion_mana_synergy, Some(true));
     assert_eq!(vm.my_deathrattle_summons_synergy, Some(true));
     let history = hm_core::tracker::reconnect::capture_reconnect_history(&t.cs);
-    t.cs.my_minion_mana = 0;
-    t.cs.my_deathrattle_summons = 0;
+    t.cs.history.minion_mana.mine = 0;
+    t.cs.history.deathrattle_summons.mine = 0;
     hm_core::tracker::reconnect::restore_reconnect_history(&mut t.cs, &history);
     let replay = scenario::lines(
         &mut parser,
@@ -1944,6 +1955,6 @@ fn f1_01_old_god_progress_uses_payment_and_summon_events() {
         }
     )));
     feed(&mut t, &replay);
-    assert_eq!(t.cs.my_minion_mana, 2);
-    assert_eq!(t.cs.my_deathrattle_summons, 1);
+    assert_eq!(t.cs.history.minion_mana.mine, 2);
+    assert_eq!(t.cs.history.deathrattle_summons.mine, 1);
 }

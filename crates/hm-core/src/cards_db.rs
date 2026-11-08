@@ -452,6 +452,15 @@ pub trait CardsDb: Send + Sync {
     /// 该系列是否在标准。
     fn is_standard_set(&self, set: &str) -> bool;
 
+    /// 该系列在本赛季竞技场 / 地下竞技场卡池里是否合法：`Some(true)` / `Some(false)` 是按赛季系列名单下的结论，
+    /// `None` = 拿不准（名单派生失败，或卡库里出现名单外的新系列、名单可能已过期）。计数器自动档按本局模式门控
+    /// 时只在 `Some(false)` 上收起，拿不准照旧显示。默认实现一律拿不准——只有装了赛季名单的卡库才给结论；
+    /// 转发包装必须转发，漏转发会让竞技场局的门控整个失效。
+    fn arena_set_legality(&self, set: &str) -> Option<bool> {
+        let _ = set;
+        None
+    }
+
     /// 卡名（当前语言）；查不到回落 cardId 本身。
     fn name_of(&self, card_id: &str) -> String {
         self.get_by_alias(card_id)
@@ -470,7 +479,8 @@ pub trait CardsDb: Send + Sync {
 ///
 /// 每个方法都转发，带默认实现的也一样：`collectible_pool_unknown` / `mechanic_facts` 的默认实现只适合
 /// 卡面即事实的测试替身，漏转发会把生产卡库的未知当成已知；`assemble_card_pool` 默认回 `None`，漏转发
-/// 会让拼装观测统计整个消失；`bg_minions_by_tier` 返回的 `Arc` 身份是战棋池缓存的判据。
+/// 会让拼装观测统计整个消失；`arena_set_legality` 默认「拿不准」，漏转发会让竞技场局的计数器门控失效；
+/// `bg_minions_by_tier` 返回的 `Arc` 身份是战棋池缓存的判据。
 impl<T: CardsDb + ?Sized> CardsDb for Arc<T> {
     fn get(&self, card_id: &str) -> Option<&CardData> {
         T::get(self, card_id)
@@ -531,6 +541,9 @@ impl<T: CardsDb + ?Sized> CardsDb for Arc<T> {
     }
     fn is_standard_set(&self, set: &str) -> bool {
         T::is_standard_set(self, set)
+    }
+    fn arena_set_legality(&self, set: &str) -> Option<bool> {
+        T::arena_set_legality(self, set)
     }
     fn name_of(&self, card_id: &str) -> String {
         T::name_of(self, card_id)
@@ -611,6 +624,9 @@ mod tests {
         fn is_standard_set(&self, _: &str) -> bool {
             false
         }
+        fn arena_set_legality(&self, _: &str) -> Option<bool> {
+            Some(true)
+        }
         fn name_of(&self, _: &str) -> String {
             "probe".into()
         }
@@ -633,6 +649,11 @@ mod tests {
             .assemble_card_pool("X", AssembleMode::Constructed, None)
             .is_some());
         assert_eq!(db.mechanic_facts("X"), MechanicFacts::Inherited);
+        assert_eq!(
+            db.arena_set_legality("CORE"),
+            Some(true),
+            "默认实现是拿不准（None），转发后才拿得到里面那份的结论"
+        );
         assert_eq!(db.name_of("X"), "probe");
         assert!(
             Arc::ptr_eq(&db.bg_minions_by_tier(), &inner.pool),

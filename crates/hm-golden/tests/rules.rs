@@ -9,9 +9,9 @@
 //! 全部输入都从金标里反序列化，不在 Rust 侧另抄一份构造参数——参数抄错会让对拍变成
 //! 「自己和自己比」。
 
+use hm_core::bg::pool::bg_pool_base_id;
 use hm_core::rules::pools::{card_matches_draw_pool, DrawPoolCard};
 use hm_core::rules::secrets::{SecretConditionRule, SecretTrigger, SecretTriggerCtx};
-use hm_core::rules::special_counters::bg_pool_base_id;
 use hm_core::tracker::rules_api::{RulesProvider, COUNTER_TABLES_ALL};
 use hm_golden::{as_str, assert_json_eq, checked_rules as rules, read_golden};
 use serde_json::{json, Map, Value};
@@ -49,7 +49,7 @@ fn secret_dsl_decision_matrix_matches() {
             &serde_json::to_value(&rule).expect("序列化不应失败"),
             &row["rule"],
         );
-        let eval = set.secrets().compile_secret_condition(&card_id, &rule);
+        let eval = set.secrets().compile_secret_condition(&rule);
         let got: Value = matrix
             .iter()
             .map(|(label, ctx)| json!({ "ctx": label, "eliminates": eval(ctx) }))
@@ -271,17 +271,23 @@ fn counter_tables_and_touch_helpers_match() {
 }
 
 /// 每张表的 `gameBuild` 取**它自己文件头**的值（此前被第一份文件的值统一覆盖，
-/// deckModel.json 按 251952 核过、登记出来却是 244584）。
+/// deckModel.json 按 251952 核过、登记出来却是 244584）。 文件头直接读 JSON，不经装表逻辑。
 #[test]
 fn rule_tables_carry_the_file_game_build() {
     let set = rules();
     let (_, bad) = set.rule_tables_checked();
     assert!(bad.is_empty(), "规则表登记失败：{bad:?}");
+    let header_build = |file: &str| -> Option<String> {
+        let path = hm_golden::repo_root().join("data").join("rules").join(file);
+        let text = std::fs::read_to_string(path).expect("读规则文件");
+        let doc: Value = serde_json::from_str(&text).expect("规则文件是 JSON");
+        doc["gameBuild"].as_str().map(str::to_owned)
+    };
     let tables = set.rule_tables_by_file();
     for (file, t) in &tables {
         assert_eq!(
-            t.game_build.as_deref(),
-            set.file_game_build(file),
+            t.game_build,
+            header_build(file),
             "{} 的 gameBuild 未随 {file} 文件头填入",
             t.name
         );

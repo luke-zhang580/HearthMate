@@ -7,7 +7,7 @@
 //! | --- | --- |
 //! | `DeckAffectKind` | [`AffectKind`]（在 [`crate::types`]） |
 //! | `DeckAffectRule` | [`DeckAffectRule`] |
-//! | `DECK_AFFECT_RULES` | [`DeckAffectTables::rules`] |
+//! | `DECK_AFFECT_RULES` | `DeckAffectTables::rules`（测试访问器） |
 //! | `deckAffectOf` | [`DeckAffectTables::deck_affect_of`] |
 //! | `cardMatchesDeckAffect` | [`card_matches_deck_affect`] |
 //! | （无，Rust 新增） | [`entity_matches_deck_affect`] / [`HandAffectEntity`] |
@@ -48,7 +48,9 @@
 //! （「in your hand」）。给场上随从的（`BT_025e` 智慧圣契、`UNG_956e` 灵魂回响……）不收——
 //! 场上实体不在手牌池里；来源卡自己身上的（`CATA_563e2`）也不收。
 
-use indexmap::{IndexMap, IndexSet};
+use indexmap::IndexMap;
+#[cfg(any(test, feature = "test-support"))]
+use indexmap::IndexSet;
 use serde::{Deserialize, Serialize};
 
 pub use crate::types::AffectKind;
@@ -56,6 +58,9 @@ pub use crate::types::AffectKind;
 use crate::card_id::strip_set_prefix;
 
 use super::data::RuleLoader;
+#[cfg(any(test, feature = "test-support"))]
+use super::data::TableSource;
+#[cfg(any(test, feature = "test-support"))]
 use super::meta::{rule_table, RuleExpect, RuleMetaError, RuleTable};
 use super::pools::{
     card_matches_draw_pool, uses_deck_list_keys, uses_deck_only_card_keys, uses_set_keys,
@@ -199,6 +204,7 @@ pub const COPY_CREATORS_KEY: &str = "copiedFromOpponentCreators";
 pub const PASSIVE_HERO_POWERS_KEY: &str = "passiveHeroPowers";
 
 /// creator 表的卡文断言：卡文须说到「复制」与「对手 / 敌方」（登记进 `rule_tables` 由规则表校验核对）。
+#[cfg(any(test, feature = "test-support"))]
 pub const COPY_CREATOR_TEXT: &str =
     r"(?i)(opponent|enemy).*\bcop(y|ies|ied)\b|\bcop(y|ies|ied)\b.*(opponent|enemy)";
 
@@ -308,8 +314,9 @@ pub struct DeckAffectTables {
     passive_hero_powers: IndexMap<String, String>,
     /// 给手牌赋予机制的附魔（机制 → 去系列前缀的附魔 id → 说明，H-119）。
     granted_mechanics: IndexMap<String, IndexMap<String, String>>,
-    src: String,
-    verified: String,
+    /// 登记头；文件没装上时为 `None`：表不登记。
+    #[cfg(any(test, feature = "test-support"))]
+    source: Option<TableSource>,
 }
 
 /// 已由公开附魔实体确认的玩家效果。来源卡仅用于显示，不以打出来源卡推断效果生效。
@@ -452,7 +459,9 @@ impl DeckAffectTables {
             .collect();
         let granted_mechanics =
             granted_mechanics(loader, raw.and_then(|v| v.get(GRANTED_MECHANICS_KEY)));
-        let (src, verified) = super::data::src_and_verified(raw);
+        if let Some(doc) = raw {
+            loader.verified_noted(FILE, None, Some(doc));
+        }
         let mut player_effects: IndexMap<String, PlayerEffectRule> = loader.typed_record(
             FILE,
             "playerEffects",
@@ -479,12 +488,13 @@ impl DeckAffectTables {
             copied_from_opponent_creators,
             passive_hero_powers,
             granted_mechanics,
-            src: src.unwrap_or_default(),
-            verified: verified.unwrap_or_default(),
+            #[cfg(any(test, feature = "test-support"))]
+            source: raw.map(|doc| TableSource::of(doc, Some(doc))),
         }
     }
 
-    /// 外置表。
+    /// 外置表（整表只给用例核对；查询走 [`DeckAffectTables::deck_affect_of`]）。
+    #[cfg(any(test, feature = "test-support"))]
     #[must_use]
     pub fn rules(&self) -> &IndexMap<String, DeckAffectRule> {
         &self.rules
@@ -532,7 +542,11 @@ impl DeckAffectTables {
     }
 
     /// 规则表登记（C-12）。
-    pub(super) fn rule_tables(&self, game_build: &str) -> Vec<Result<RuleTable, RuleMetaError>> {
+    #[cfg(any(test, feature = "test-support"))]
+    pub(super) fn rule_tables(&self) -> Vec<Result<RuleTable, RuleMetaError>> {
+        let Some(source) = &self.source else {
+            return Vec::new();
+        };
         let mut tables = vec![
             // 表名沿用最初只登记永久效果时的叫法；现登记全部 `playerEffects`
             // （永久、条件、临时与学派份数，见 [`PlayerEffectMode`]）。
@@ -542,8 +556,7 @@ impl DeckAffectTables {
                 "2026-11-08",
                 self.player_effects.keys().cloned(),
                 Some(RuleExpect::types(&["ENCHANTMENT"])),
-                None,
-                game_build,
+                &source.game_build,
             ),
             rule_table(
                 "PLAYER_EFFECT_SOURCES",
@@ -551,13 +564,12 @@ impl DeckAffectTables {
                 "2026-11-05",
                 self.player_effects.values().map(|rule| rule.card_id.clone()),
                 Some(RuleExpect::types(&["MINION", "SPELL", "LOCATION", "HERO", "WEAPON"])),
-                None,
-                game_build,
+                &source.game_build,
             ),
             rule_table(
                 "DECK_AFFECT_RULES",
-                &self.src,
-                &self.verified,
+                &source.src,
+                &source.verified,
                 self.rules.keys().cloned(),
                 // 卡文必须真在改费用 / 加身材（IR-A2-03：`AV_109` 凝冰护盾、`ONY_017` 拉希奥的角
                 // 这类 TS 继承的错条目只查类型照样过）；`double` 对应「属性值翻倍」（`DEEP_036`）。
@@ -570,14 +582,13 @@ impl DeckAffectTables {
                     ),
                     ..RuleExpect::types(&["MINION", "SPELL", "WEAPON"])
                 }),
-                None,
-                game_build,
+                &source.game_build,
             ),
             // 过滤器点名的卡（复审 H-10）
             rule_table(
                 "DECK_AFFECT_NAMED_IDS",
-                &self.src,
-                &self.verified,
+                &source.src,
+                &source.verified,
                 {
                     let mut named = IndexSet::new();
                     for rule in self.rules.values() {
@@ -586,32 +597,29 @@ impl DeckAffectTables {
                     named
                 },
                 None,
-                None,
-                game_build,
+                &source.game_build,
             ),
             // 「复制对手牌」的生成者（IR-A2-06-r1 / r2）：卡文须说到复制对手 / 敌方的牌。
             // 含宝藏 / 套牌这类不可收藏 token 与 Copycat 的延时附魔（DED_514e）
             rule_table(
                 "COPIED_FROM_OPPONENT_CREATORS",
-                &self.src,
-                &self.verified,
+                &source.src,
+                &source.verified,
                 self.copied_from_opponent_creators.keys().cloned(),
                 Some(RuleExpect {
                     text_pattern: Some(COPY_CREATOR_TEXT.to_owned()),
                     ..RuleExpect::types(&["MINION", "SPELL", "WEAPON", "LOCATION", "ENCHANTMENT"])
                 }),
-                None,
-                game_build,
+                &source.game_build,
             ),
             // 入场即为永久效果的英雄技能（TD-E-109）：阳炎耀光的卡文是模板占位符，只能锁类型
             rule_table(
                 "PASSIVE_HERO_POWERS",
-                &self.src,
-                &self.verified,
+                &source.src,
+                &source.verified,
                 self.passive_hero_powers.keys().cloned(),
                 Some(RuleExpect::types(&["HERO_POWER"])),
-                None,
-                game_build,
+                &source.game_build,
             ),
         ];
         // 给手牌赋予机制的附魔（H-119）：每种机制一张表 `<机制>_GRANTING_ENCHANTMENTS`；
@@ -619,8 +627,8 @@ impl DeckAffectTables {
         for (mechanic, ids) in &self.granted_mechanics {
             tables.push(rule_table(
                 &format!("{mechanic}_GRANTING_ENCHANTMENTS"),
-                &self.src,
-                &self.verified,
+                &source.src,
+                &source.verified,
                 ids.keys().cloned(),
                 Some(RuleExpect {
                     text_pattern: Some(format!(
@@ -629,8 +637,7 @@ impl DeckAffectTables {
                     )),
                     ..RuleExpect::types(&["ENCHANTMENT"])
                 }),
-                None,
-                game_build,
+                &source.game_build,
             ));
         }
         tables
@@ -846,11 +853,7 @@ mod tests {
             issues.iter().all(|i| i.contains(super::COPY_CREATORS_KEY)),
             "{issues:?}"
         );
-        let tables: Vec<_> = t
-            .rule_tables("251952")
-            .into_iter()
-            .filter_map(Result::ok)
-            .collect();
+        let tables: Vec<_> = t.rule_tables().into_iter().filter_map(Result::ok).collect();
         let creators = tables
             .iter()
             .find(|table| table.name == "COPIED_FROM_OPPONENT_CREATORS")
@@ -902,7 +905,7 @@ mod tests {
             "{issues:?}"
         );
         let ids = t
-            .rule_tables("256589")
+            .rule_tables()
             .into_iter()
             .filter_map(Result::ok)
             .find(|table| table.name == "PASSIVE_HERO_POWERS")
@@ -972,7 +975,7 @@ mod tests {
             "{issues:?}"
         );
         let tables: Vec<_> = t
-            .rule_tables("256589")
+            .rule_tables()
             .into_iter()
             .filter_map(Result::ok)
             .filter(|table| table.name.ends_with("_GRANTING_ENCHANTMENTS"))
@@ -997,7 +1000,7 @@ mod tests {
         let mut empty = crate::rules::data::RuleLoader::from_texts(
             [(
                 super::FILE.to_owned(),
-                serde_json::json!({ "schema": super::SCHEMA, "rules": {} }).to_string(),
+                serde_json::json!({ "schema": super::SCHEMA, "verified": "2026-11-08", "rules": {} }).to_string(),
             )]
             .into(),
         );

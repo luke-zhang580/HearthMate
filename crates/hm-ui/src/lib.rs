@@ -32,6 +32,7 @@ mod pages;
 #[cfg(any(test, feature = "replay"))]
 mod perf;
 mod skin;
+mod slim_schema;
 mod state;
 #[cfg(any(test, feature = "replay"))]
 mod status;

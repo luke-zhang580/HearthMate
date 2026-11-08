@@ -51,10 +51,8 @@ use regex::Regex;
 use super::lint_attrs::{list_rust_files, mask_cfg_test_source, mask_rust_source};
 use crate::util;
 
-/// 生产不可达的 `pub fn` 上限（零引用 + 仅测试引用；r8：47；r10：45；BLD-13 新口径落地实测 94；
-/// A7 那批落地后实测 72；A8 那批落地后实测 57；A8 收尾与 E-17j 之后实测 55；A9-3 之后实测 34；
-/// A8-5 之后实测 19；E-30 之后实测 11；E-31 之后实测 5；E-34a 之后实测 4；见头注释）。只许下调。
-const DEAD_PUB_FN_MAX: usize = 4;
+/// 生产不可达的 `pub fn` 上限（零引用 + 仅测试引用）。清理后实测为零，只许下调。
+const DEAD_PUB_FN_MAX: usize = 0;
 
 /// `Result<_, String>` 的棘轮上限（2026-10-18 卡库与战绩持久化保留 FsError 后实测 49；
 /// A8-5 之后实测 41；卡表下载保留 HttpError 后实测 40；热键 / 托盘 / 备份前冲刷 / gunzip / 清空回滚保留

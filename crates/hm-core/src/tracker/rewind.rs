@@ -41,15 +41,20 @@ impl Tracker {
         else {
             return;
         };
-        let manual_excluded = std::mem::take(&mut self.cs.secret_manual_excluded);
+        let manual_excluded = std::mem::take(&mut self.cs.history.secret_manual_excluded);
         let opp_import = (self.opp_deck_revision != saved.opp_deck_revision).then(|| {
             (
-                std::mem::take(&mut self.cs.opp_deck),
-                self.cs.opp_deck_imported,
+                std::mem::take(&mut self.cs.history.opp_deck),
+                self.cs.history.opp_deck_imported,
             )
         });
+        let observed_mine = std::mem::take(&mut self.cs.counter_seen.mine);
+        let observed_opp = std::mem::take(&mut self.cs.counter_seen.opp);
         self.cs = saved.cs;
-        self.cs.secret_manual_excluded = manual_excluded;
+        // 动作计量可以回滚，但本局已经观察到的公开身份不会变回未知。
+        self.cs.counter_seen.mine.extend(observed_mine);
+        self.cs.counter_seen.opp.extend(observed_opp);
+        self.cs.history.secret_manual_excluded = manual_excluded;
         self.turn_history = saved.turn_history;
         self.played_card_types = saved.played_card_types;
         // Deck selection, card database refresh and opponent deck import between
@@ -108,7 +113,8 @@ mod tests {
     /// order the test spelled the deck in.
     fn opp_remaining(t: &Tracker) -> Vec<(i64, i64, i64)> {
         let mut rows: Vec<_> =
-            t.cs.opp_deck
+            t.cs.history
+                .opp_deck
                 .values()
                 .map(|e| (e.dbf_id, e.initial, e.remaining))
                 .collect();
@@ -141,7 +147,7 @@ mod tests {
         assert_eq!(opp_remaining(&t), [(21, 2, 1), (22, 1, 0)]);
 
         feed(&mut t, &[rollback()]);
-        assert!(t.cs.opp_deck_imported);
+        assert!(t.cs.history.opp_deck_imported);
         assert!(t.opp_vm().deck_imported);
         assert_eq!(
             opp_remaining(&t),
@@ -159,8 +165,8 @@ mod tests {
         feed(&mut t, &[checkpoint()]);
         t.clear_opponent_deck();
         feed(&mut t, &[rollback()]);
-        assert!(!t.cs.opp_deck_imported);
-        assert!(t.cs.opp_deck.is_empty());
+        assert!(!t.cs.history.opp_deck_imported);
+        assert!(t.cs.history.opp_deck.is_empty());
         assert!(t.opp_vm().deck.is_empty());
     }
 
@@ -185,7 +191,7 @@ mod tests {
         draw(&mut p, &mut t, 10);
         assert_eq!(t.dbf_of("NEW_X"), None);
         assert_eq!(t.opp_dbf_of("NEW_X"), None);
-        assert!(t.cs.my_unresolved_draws.contains_key(&10));
+        assert!(t.cs.history.my_unresolved_draws.contains_key(&10));
 
         feed(&mut t, &[checkpoint()]);
         t.cards = Box::new(MapCardsDb::from_cards([
@@ -196,7 +202,7 @@ mod tests {
         assert_eq!(t.deck.get(99).map(|e| e.remaining), Some(0));
 
         feed(&mut t, &[rollback()]);
-        assert!(t.cs.my_unresolved_draws.is_empty());
+        assert!(t.cs.history.my_unresolved_draws.is_empty());
         assert_eq!(t.deck.get(99).map(|e| e.remaining), Some(0));
         assert_eq!(t.dbf_of("NEW_X"), Some(99), "no stale negative cache");
         assert_eq!(t.opp_dbf_of("NEW_X"), Some(99), "no stale negative cache");

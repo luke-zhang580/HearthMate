@@ -640,7 +640,7 @@ fn update_banner(
 /// `sample_lang` = 无宿主时读哪份字典。
 #[component]
 pub fn MainApp(has_host: bool, sample_lang: String) -> impl IntoView {
-    // 首帧前用启动字典：壳上常驻几处写 index.html 的静态英文，其余空着，不闪原始键名（NEW-hmui-b1-06）
+    // 首帧前用启动字典：壳上常驻几处使用当前英文页面名称，其余空着，不闪原始键名（NEW-hmui-b1-06）
     let tr = Tr::boot();
     let state: StateSignal = RwSignal::new(None);
     let tab = RwSignal::new(Tab::Status);

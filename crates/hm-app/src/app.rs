@@ -1249,6 +1249,7 @@ pub fn compose_frame(
         spell_results_lost,
         history_gap,
         unknown_counters,
+        unreachable_counters,
         client_table,
         ..
     } = engine;
@@ -1298,6 +1299,7 @@ pub fn compose_frame(
         spell_results_lost,
         history_gap,
         &unknown_counters,
+        &unreachable_counters,
     );
     // WASM 批 5（O-06）：竞技场选秀悬浮层的展示投影，读本帧 `hs` 的三选一 / 重抽 / 侧车与设置分片里的两个开关
     attach_arena_draft(&mut snapshot, &shell.settings.1);
@@ -1623,6 +1625,7 @@ fn attach_mulligan_stage(snapshot: &mut hm_core::types::AppState, data: &DataPla
 /// （计数器模块关着 / 本帧没有 `counters` 时为空表）。纯计算，读本帧已叠好的 `counters` / `game` / `opp` / `deck`
 /// 与下发给渲染层的那份脱敏设置分片（`showCounters` / `counterModes` / `clickThroughLocked` 都不是密钥），
 /// 以及引擎锁内带出的两侧「施放结果丢失」、本局历史缺口（复审 H-152）与「不知道」的计数（复审 H-151；快照里都没有）；
+/// 另有自动档按本局模式的可用卡池收起的计数（`Tracker::unreachable_counters`，快照里同样没有）；
 /// 不读时钟，内容不变时热帧去重照常生效。渲染层的「+N」展开态是窗口里的会话记忆，不进宿主。
 fn attach_counter_badges(
     snapshot: &mut hm_core::types::AppState,
@@ -1630,6 +1633,7 @@ fn attach_counter_badges(
     (mine_lost, opp_lost): (bool, bool),
     history_gap: Option<hm_core::counters::badges::HistoryGap>,
     unknown: &[hm_core::counters::badges::UnknownCounter],
+    unreachable: &[hm_core::counters::badges::UnreachableCounter],
 ) {
     use hm_core::counters::badges::{counter_badges, BadgeInput, BadgeSettings};
     let settings = BadgeSettings::from_settings_json(settings);
@@ -1637,7 +1641,8 @@ fn attach_counter_badges(
         &BadgeInput::from_state(snapshot, &settings)
             .with_spell_results_lost(mine_lost, opp_lost)
             .with_history_gap(history_gap)
-            .with_unknown(unknown),
+            .with_unknown(unknown)
+            .with_unreachable(unreachable),
     );
     snapshot.counter_badges = Some(badges);
 }
@@ -4563,10 +4568,12 @@ mod tests {
                 },
                 opp: hm_core::types::OppVM {
                     hand: vec![
+                        // 身份已知由 tracker 组装手牌时标好（`game_view::decorate_opp_hand`），标记层只读它
                         hm_core::types::OppHandCardVM {
                             card_id: Some("CS2_029".to_string()),
                             name: Some("火球术".to_string()),
                             cost: Some(4),
+                            known: Some(true),
                             ..hand_card(5)
                         },
                         hand_card(3),
@@ -5329,7 +5336,7 @@ mod tests {
 
     /// WASM 批 4（O-03）：`counterBadges` 由帧装配叠上、进热帧——读本帧 `counters` / `game` / `opp` 与 `Ctx`
     /// 里的设置（下发给渲染层的那份分片）。计数器模块关着（出厂值）时是空表、键仍在；打开后按 Auto 口径出我方
-    /// 「英雄技能」（用过 2 次）一枚；该侧改成 never 即消失。
+    /// 「英雄技能」（存在协同且用过 2 次）一枚；该侧改成 never 即消失。
     #[test]
     fn frame_carries_counter_badges() {
         let dir = tempfile::tempdir().expect("临时目录");
@@ -5351,6 +5358,7 @@ mod tests {
                 },
                 counters: Some(hm_core::types::CountersVM {
                     my_hero_power: 2,
+                    my_hero_power_synergy: Some(true),
                     ..hm_core::types::CountersVM::default()
                 }),
                 ..hm_core::types::AppState::default()
@@ -6667,4 +6675,5 @@ mod tests {
             "已有设置文件时，系统 locale 再怎么变都不该覆盖用户已保存的语言"
         );
     }
+    include!("app/h160_replay_export.rs");
 }

@@ -2,9 +2,10 @@
 
 use crate::app::MainArenaRun;
 use hm_contract::ipc::{ArenaRefCard, ArenaRunSideboardRow};
+use hm_contract::types::SavedDeck;
 use serde_json::{Error, Value};
 
-use crate::value_de::{seq_with, Fields};
+use crate::value_de::{seq_with, struct_readers};
 
 use super::enums;
 
@@ -12,81 +13,52 @@ pub(crate) fn saved_decks(v: &Value) -> Result<Vec<hm_contract::types::SavedDeck
     seq_with(v, saved_deck)
 }
 
-pub(super) fn saved_deck(v: &Value) -> Result<hm_contract::types::SavedDeck, Error> {
-    let f = Fields::of(v, "SavedDeck")?;
-    Ok(hm_contract::types::SavedDeck {
-        id: f.req("id")?,
-        name: f.req("name")?,
-        code: f.req("code")?,
-        klass: f.opt("klass")?,
-        tags: f.req("tags")?,
-        notes: f.req("notes")?,
-        created_at: f.req("createdAt")?,
-        updated_at: f.req("updatedAt")?,
-    })
+struct_readers! {
+    pub(super) fn saved_deck -> SavedDeck {
+        req id,
+        req name,
+        req code,
+        opt klass,
+        req tags,
+        req notes,
+        req created_at,
+        req updated_at,
+    }
 }
 
 pub(crate) fn arena_runs(v: &Value) -> Result<Vec<MainArenaRun>, Error> {
     seq_with(v, arena_run)
 }
 
-pub(crate) fn arena_run(v: &Value) -> Result<MainArenaRun, Error> {
-    let f = Fields::of(v, "MainArenaRun")?;
-    let out = MainArenaRun {
-        id: f.req("id")?,
-        start_ts: f.req("startTs")?,
-        hero_card_id: f.opt("heroCardId")?,
-        hero_name: f.opt("heroName")?,
-        picks: f.req_with("picks", super::cards::arena_offer_cards)?,
-        redrafting: f.opt("redrafting")?,
-        mode: f.opt_with("mode", enums::arena_mode)?,
-        done: f.opt("done")?,
-        wins: f.req("wins")?,
-        losses: f.req("losses")?,
-        score: f.opt("score")?,
-        stats_mode: f.opt_with("statsMode", enums::arena_stats_mode)?,
-        ref_cards: f.opt_with("refCards", |v| seq_with(v, arena_ref_card))?,
-        sideboards: f.opt_with("sideboards", |v| seq_with(v, arena_sideboard))?,
-        offer: f.opt_with("offer", super::cards::arena_offer)?,
-        tone: f.opt_with("tone", enums::arena_record_tone)?,
-        curve: f.req("curve")?,
-        display_count: f.req("displayCount")?,
-        ref_klass: f.opt("refKlass")?,
-        high_win_rank: f.opt("highWinRank")?,
-    };
-    Ok(out)
-}
+crate::slim_schema::slim_schema!(MainArenaRun, reader [pub(crate) fn arena_run -> MainArenaRun]);
 
-fn arena_ref_card(v: &Value) -> Result<ArenaRefCard, Error> {
-    let f = Fields::of(v, "ArenaRefCard")?;
-    Ok(ArenaRefCard {
-        card_id: f.req("cardId")?,
-        name: f.req("name")?,
-        cost: f.req("cost")?,
-        klass: f.req("klass")?,
-        wr: f.req("wr")?,
-        wr_tone: f.req_with("wrTone", enums::wr_tone)?,
-        pick_rate: f.opt("pickRate")?,
-        wr_kind: f.req("wrKind")?,
-        n: f.req("n")?,
-        deck_n: f.opt("deckN")?,
-        drawn_n: f.opt("drawnN")?,
-        offered_n: f.req("offeredN")?,
-        wr_lower_bound: f.req("wrLowerBound")?,
-    })
-}
+struct_readers! {
 
-fn arena_sideboard(v: &Value) -> Result<ArenaRunSideboardRow, Error> {
-    let f = Fields::of(v, "ArenaRunSideboardRow")?;
-    Ok(ArenaRunSideboardRow {
-        owner_card_id: f.req("ownerCardId")?,
-        owner_name: f.req("ownerName")?,
-        card_id: f.req("cardId")?,
-        name: f.req("name")?,
-        cost: f.req("cost")?,
-        count: f.req("count")?,
-        merge_copies: f.opt("mergeCopies")?,
-    })
+    fn arena_ref_card -> ArenaRefCard {
+        req card_id,
+        req name,
+        req cost,
+        req klass,
+        req wr,
+        req wr_tone: enums::wr_tone,
+        opt pick_rate,
+        req wr_kind,
+        req n,
+        opt deck_n,
+        opt drawn_n,
+        req offered_n,
+        req wr_lower_bound,
+    }
+
+    fn arena_sideboard -> ArenaRunSideboardRow {
+        req owner_card_id,
+        req owner_name,
+        req card_id,
+        req name,
+        req cost,
+        req count,
+        opt merge_copies,
+    }
 }
 
 #[cfg(test)]
