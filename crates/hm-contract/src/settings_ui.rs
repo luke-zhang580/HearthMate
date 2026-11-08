@@ -379,7 +379,7 @@ settings_ui_contract! {
         pub dep_rules: Vec<SettingDepRule>,
         /// 普通模式平铺的行 id 顺序（模式开关行固定收尾）
         pub normal_order: Vec<String>,
-        /// 回放片段目录（`userData/replays`）当前占用的字节数（审阅 A03 跟进：「数据与备份」行「备份包含回放片段」
+        /// 回放片段目录（`userData/replays`）当前占用的字节数（「数据与备份」行「备份包含回放片段」
         /// 复选框旁的体积）。不是静态元数据：命令回包时现场 stat 填写；纯构建（`settings_ui_schema()`）与读不到时缺省
         #[serde(default, skip_serializing_if = "Option::is_none")]
         pub replays_bytes: Option<u64>,

@@ -46,7 +46,7 @@ pub struct OverlayShowInput {
     /// LoadingScreen DRAFT 或内存读到三张候选
     pub arena_drafting: bool,
     /// 炉石是否在前台。**`None` = 未知**（跟窗关闭 / 窗口没找到），
-    /// 未知时一律不因失焦隐藏——宁可多显示也不要因为读不到状态把悬浮层整层吞掉（O1 fail-open）。
+    /// 未知时一律不因失焦隐藏——宁可多显示也不要因为读不到状态把悬浮层整层吞掉（fail-open）。
     pub hs_foreground: Option<bool>,
     /// 炉石是否最小化；未知同上
     pub hs_minimized: Option<bool>,
@@ -180,7 +180,7 @@ pub fn hs_window_fresh(vm: Option<&HsWindowVM>, now: i64, ttl_ms: i64) -> bool {
 
 /// 全屏透明窗的目标矩形。
 ///
-/// 能跟窗就贴炉石**客户区**（O2/O3——舞台按客户区算，任务栏不再啃掉 40px），
+/// 能跟窗就贴炉石**客户区**（舞台按客户区算，任务栏不再啃掉 40px），
 /// 否则回落到显示器工作区（跟窗关闭 / `present=false` / 快照过期 / 客户区过小）。
 #[must_use]
 pub fn overlay_target_bounds(
@@ -879,7 +879,7 @@ pub fn extra_panel_should_show(panel: ExtraPanel, i: &ExtraPanelShowInput) -> bo
     }
 }
 
-/* ───────────────────────────── 热键组（O5） ───────────────────────────── */
+/* ───────────────────────────── 热键组 ───────────────────────────── */
 
 /// 宿主 → 悬浮层的热键事件通道。
 pub const OVERLAY_HOTKEY_CHANNEL: &str = hm_contract::ipc::events::OVERLAY_HOTKEY;
@@ -1713,7 +1713,7 @@ mod tests {
             hs_foreground: Some(false),
             ..base()
         }));
-        // O1 fail-open：前台状态未知时不隐藏
+        // fail-open：前台状态未知时不隐藏
         assert!(overlay_should_show(&OverlayShowInput {
             hide_when_unfocused: true,
             hs_foreground: None,
