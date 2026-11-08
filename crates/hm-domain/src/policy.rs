@@ -1,8 +1,7 @@
 //! 悬浮层 / 剪贴板 / 窗口恢复的**纯策略**。
 //!
-//! 这里不碰 Tauri、不碰文件系统：与 TS 侧一样，所有判定都是可直接单测的纯函数，
+//! 这里不碰 Tauri、不碰文件系统：所有判定都是可直接单测的纯函数，
 //! hm-app 的 `overlay.rs` / `windows.rs` / `clipboard.rs` 只负责把事实喂进来、把结论作用到窗口上。
-//! 用例与 `archive/electron-ts:src/main/test/overlayPolicy.test.ts` 逐条对照。
 //!
 //! 从 hm-app `src/policy.rs` 整文件下沉到本 crate，调用方直接从本模块引。吃 `hm_memory::protocol::HsWindow`
 //! 原始快照的几个函数（`hs_window_fingerprint`、`hs_window_to_vm`、`overlay_placement` 的入参转换）
@@ -27,10 +26,10 @@ pub const HS_WINDOW_MIN_FOLLOW_SIDE: f64 = 200.0;
 /// 早就不存在的矩形上。
 pub const HS_WINDOW_STALE_MS: i64 = 15_000;
 
-/// 悬浮层置顶层级（TS `OVERLAY_ALWAYS_ON_TOP_LEVEL = 'screen-saver'`）。
+/// 悬浮层置顶层级。
 ///
 /// Tauri v2 没有分级置顶 API，只有 `set_always_on_top(bool)`；Windows 上它走
-/// `SetWindowPos(HWND_TOPMOST)`，与 Electron 的 `screen-saver` 档同一层。
+/// `SetWindowPos(HWND_TOPMOST)`。
 /// 留常量在这里是为了让「层级是刻意选的」这件事不丢。
 pub const OVERLAY_ALWAYS_ON_TOP: bool = true;
 
@@ -121,9 +120,8 @@ pub fn overlay_scene_flags(
 
 /// 运行平台。
 ///
-/// 取代与 `std::env::consts::OS` 的字符串比较：那张表是 Node 的 `process.platform`
-/// 口径（`"win32"`），Rust 的是 `"windows"`——照抄过来的 `== "win32"` 在 Windows 上恒假，
-/// `hideWhenHsExited` 因此是死代码。
+/// 取代与 `std::env::consts::OS` 的字符串比较：Rust 在 Windows 上给的是 `"windows"`，
+/// 不是 `"win32"`；写成 `== "win32"` 在 Windows 上恒假，`hideWhenHsExited` 就成了死代码。
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum Platform {
     Windows,
@@ -306,9 +304,8 @@ pub fn overlay_placement_matches(geom: &OverlayGeom, placement: &OverlayPlacemen
 ///
 /// 锁定态：平时恒穿透、连命中测试都不做；**按住 Alt** 时照未锁定一样按矩形
 /// 命中测试——光标压在面板上即临时取消穿透（看说明 / 滚动奥秘候选 / 悬停调度评分块），
-/// 松开 Alt 的下一拍恢复。Tauri 的 `set_ignore_cursor_events(true)` 没有 Electron
-/// `forward:true` 那样的鼠标转发，webview 在穿透态收不到任何事件，所以 Alt 只能由 Rust 侧读
-/// （hm-app `overlay::alt_key_down`）。
+/// 松开 Alt 的下一拍恢复。Tauri 的 `set_ignore_cursor_events(true)` 不转发鼠标事件，
+/// webview 在穿透态收不到任何事件，所以 Alt 只能由 Rust 侧读（hm-app `overlay::alt_key_down`）。
 #[must_use]
 pub fn click_through_should_ignore(
     locked: bool,
@@ -392,7 +389,7 @@ pub fn click_through_decision(
     Some(click_through_should_ignore(locked, alt_down, rects, cursor))
 }
 
-/// 主进程 → 悬浮层的「Alt 临时交互」通道：载荷是 `bool`（进入 / 退出）。
+/// 宿主 → 悬浮层的「Alt 临时交互」通道：载荷是 `bool`（进入 / 退出）。
 ///
 /// 退出时 webview 已经又被设成穿透、收不到任何鼠标事件——Alt 唤出的说明 / 卡牌大图没有
 /// `mouseout` 可以收起，只能由宿主推一条事件告诉它。
@@ -498,8 +495,7 @@ impl DisplaySig {
     }
 }
 
-/// 显示器布局变化探测（Electron `screen` 的 `display-added` / `display-removed` /
-/// `display-metrics-changed` 三个事件；Tauri 没有对应事件，由进程探测那一拍轮询）。
+/// 显示器布局变化探测（Tauri 没有显示器增删 / 参数变化的事件，由进程探测那一拍轮询）。
 #[derive(Debug, Default)]
 pub struct DisplayWatch {
     last: Option<Vec<DisplaySig>>,
@@ -553,8 +549,7 @@ pub fn gap_distance_sq(a: &DipRect, b: &DipRect) -> f64 {
     dx * dx + dy * dy
 }
 
-/// 矩形落在哪块显示器上（Electron `screen.getDisplayMatching` 的对位；Windows 上
-/// Chromium 走 `MonitorFromRect(MONITOR_DEFAULTTONEAREST)`）：
+/// 矩形落在哪块显示器上（判据同 Windows 的 `MonitorFromRect(MONITOR_DEFAULTTONEAREST)`）：
 /// 重叠面积最大者；与任何屏都不重叠（副屏拔掉、坐标漂出去）取空隙最近者；
 /// 同分取枚举顺序靠前的。没有显示器返回 `None`（调用方回落主屏）。
 #[must_use]
@@ -636,7 +631,7 @@ pub fn exit_request_plan(input: ExitRequestInput) -> ExitRequestPlan {
 /// 第二个实例启动时本进程怎么办（单实例插件的回调）。
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum SecondInstancePlan {
-    /// 常态：把主窗拉到前台（Electron 版 `second-instance` 同语义）
+    /// 常态：把主窗拉到前台
     ShowMain,
     /// 本进程正在退出（托盘「退出」后等 OBS 收尾 / 同步清理中）：第二实例已把参数转交过来并自行退出，
     /// 本进程收尾完就没有任何实例在跑了——记下来，`RunEvent::Exit` 收尾末尾重启一次
@@ -721,7 +716,7 @@ pub fn lost_match_notice_due(main_visible: bool, last_sent: Option<i64>, now: i6
     }
 }
 
-/// TS `updateCheckShouldSchedule`。
+/// 要不要排一次更新检查：设置开着检查更新、且还没排过。
 #[must_use]
 pub fn update_check_should_schedule(check_updates: bool, already_scheduled: bool) -> bool {
     check_updates && !already_scheduled
@@ -810,7 +805,7 @@ impl ExtraPanel {
         }
     }
 
-    /// TS `extraPanelTitleKey`。
+    /// 独立面板窗标题的文案键。
     #[must_use]
     pub fn title_key(self) -> &'static str {
         match self {
@@ -821,7 +816,7 @@ impl ExtraPanel {
         }
     }
 
-    /// TS `extraPanelTitleFallback`。
+    /// 字典缺 [`Self::title_key`] 时的窗口标题。
     #[must_use]
     pub fn title_fallback(self) -> &'static str {
         match self {
@@ -886,7 +881,7 @@ pub fn extra_panel_should_show(panel: ExtraPanel, i: &ExtraPanelShowInput) -> bo
 
 /* ───────────────────────────── 热键组（O5） ───────────────────────────── */
 
-/// 主进程 → 悬浮层的热键事件通道。
+/// 宿主 → 悬浮层的热键事件通道。
 pub const OVERLAY_HOTKEY_CHANNEL: &str = hm_contract::ipc::events::OVERLAY_HOTKEY;
 
 /// 一个悬浮层热键（TS `OverlayHotkeyPayload` 的宿主侧，推送时经 [`OverlayHotkey::payload`] 转成契约载荷）：
@@ -910,8 +905,8 @@ impl OverlayHotkey {
 
 /// 热键设置键 → 动作。
 ///
-/// `toggle-lock` 与 `next-deck` 的**权威动作在主进程**（改设置 / 换卡组），
-/// 推送只是让悬浮层能就地给一句反馈；`toggle-panel` 纯粹是渲染层的显隐，主进程只转发。
+/// `toggle-lock` 与 `next-deck` 的**权威动作在宿主**（改设置 / 换卡组），
+/// 推送只是让悬浮层能就地给一句反馈；`toggle-panel` 纯粹是渲染层的显隐，宿主只转发。
 pub const OVERLAY_HOTKEY_BINDINGS: [(&str, OverlayHotkey); 6] = [
     (
         "hotkeyToggleLock",
@@ -1344,7 +1339,7 @@ impl Default for RenderProcessFailure {
 }
 
 impl RenderProcessFailure {
-    /// 日志里的种类名（与 Electron `render-process-gone` / `child-process-gone` 的取证口径对齐）。
+    /// 日志里的种类名（`COREWEBVIEW2_PROCESS_FAILED_KIND`）。
     #[must_use]
     pub fn kind_name(&self) -> &'static str {
         use process_failed_kind as k;
@@ -1484,8 +1479,8 @@ mod tests {
         }
     }
 
-    /// Electron `screen.getDisplayMatching`（Windows 上是 `MonitorFromRect(…NEAREST)`）
-    /// 的对位——重叠面积最大者；都不重叠取最近；没有显示器为 `None`。
+    /// 判据同 Windows 的 `MonitorFromRect(…NEAREST)`：重叠面积最大者；都不重叠取最近；
+    /// 没有显示器为 `None`。
     #[test]
     fn display_matching_prefers_largest_overlap_then_nearest() {
         let ms = [
@@ -1662,7 +1657,7 @@ mod tests {
         assert!(!foreground_is_own_overlay(None, &[0x1234]));
     }
 
-    /// 与 `overlayPolicy.test.ts` 的 overlayShouldShow 用例逐条对照。
+    /// `overlay_should_show` 各判定分支的逐条用例。
     #[test]
     fn overlay_visibility_matches_ts_cases() {
         assert!(overlay_should_show(&base()));

@@ -1,14 +1,14 @@
-//! 皮肤引擎（`hm_contract::skin`）的回归锁：逐条平移 `src/test/skin.test.ts`，同输入、同断言。
+//! 皮肤引擎（`hm_contract::skin`）的回归锁。
 //!
 //! 覆盖皮肤校验的基础场景：`{}` 合法、缺键回默认、未知键忽略、颜色白名单拒绝 url()、
 //! maskBg alpha 拒绝、schemaVersion 拒绝、对比度兜底、hue 守卫、浅色 alpha 钳 .55；以及之后各轮审阅
 //! 追加的矩阵扫描。
 //!
-//! 与 TS 版只有载体上的差别：
-//! - TS 的 `isColor(null)` / `parseRgbTriple(21)` 这类「非字符串输入」在 Rust 里是类型错误，用
+//! 写法上的两点：
+//! - `isColor(null)` / `parseRgbTriple(21)` 这类「非字符串输入」在 Rust 里是类型错误，用
 //!   `Value::as_str` 走一遍同样得「不合法」；
-//! - 「独立实现、不复用被测模块」的对比度 / 合成工具（`contrast_ratio` / `layered_contrast`）照抄 TS 用例
-//!   里的那几份，读 CSS 与 locale 的用例读同一批仓库文件。
+//! - 对比度 / 合成工具（`contrast_ratio` / `layered_contrast`）独立实现、不复用被测模块；读 CSS 与 locale 的
+//!   用例直接读仓库文件。
 
 use std::collections::BTreeSet;
 
@@ -19,7 +19,7 @@ use serde_json::{json, Value};
 
 /* ───────────────────────── 公共工具 ───────────────────────── */
 
-/// 出厂皮肤设置（TS 用例的 `simple()`）。
+/// 出厂皮肤设置。
 fn simple() -> SkinSettings {
     // Legacy preset regression cases retain their original inputs; new defaults are tested below.
     SkinSettings {
@@ -31,7 +31,7 @@ fn simple() -> SkinSettings {
     }
 }
 
-/// TS 用例的 `simple({ skinPreset, skinBase, skinBgColor })`。
+/// `simple()` 上换预设、基底与底色。
 fn simple_pbb(preset: &str, base: SkinBase, bg: &str) -> SkinSettings {
     SkinSettings {
         skin_preset: preset.to_string(),
@@ -692,7 +692,7 @@ fn css_vars_surface_rgb_differs_by_host() {
     );
 }
 
-/// `color-mix(in srgb, <任意> <pct>%, transparent)`（TS 用例里的未锚定正则）。
+/// 串里含 `color-mix(in srgb, <任意> <pct>%, transparent)`（不锚定）。
 fn is_mix(s: &str, pct: &str) -> bool {
     const HEAD: &str = "color-mix(in srgb, ";
     s.find(HEAD)
@@ -804,7 +804,7 @@ fn derive_simple_auto_base_follows_prefers_light() {
     };
     assert_eq!(derive_simple(&auto, true).base, SkinTone::Light);
     assert_eq!(derive_simple(&auto, false).base, SkinTone::Dark);
-    // 主进程与纯函数测试读不到系统偏好，缺省（false）必须是确定值
+    // 宿主与纯函数测试读不到系统偏好，缺省（false）必须是确定值
     let light = SkinSettings {
         skin_base: SkinBase::Light,
         ..simple()

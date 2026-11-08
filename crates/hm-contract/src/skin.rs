@@ -10,16 +10,14 @@
 //! - TS 悬浮层改读 `SkinFrameVM`（下一包）之后，皮肤只剩这一份实现。
 //!
 //! 放在 `hm-contract` 的理由与 [`crate::deck_rules`] 相同：`hm-core` 带 ICU / regex 进不了 wasm。
-//! 本模块只用 serde / serde_json / indexmap：TS 的三条颜色正则、`Number()` / `String(n)` / `Math.round`
-//! 的口径在 `color` 子模块里手写等价实现（JS 语义垫片的取舍见那里的模块头）。
+//! 本模块只用 serde / serde_json / indexmap：颜色格式判定与 `Number()` / `String(n)` / `Math.round`
+//! 的口径在 `color` 子模块里手写扫描实现（JS 语义垫片的取舍见那里的模块头）。
 //!
-//! # 与 TS 有意不同的三处（都是 TS 的边角缺陷，产出只在畸形输入上不同）
+//! # 畸形输入
 //!
-//! 1. `semantic.semanticScheme` 只认四个方案名。TS 用 `in SEMANTIC_SCHEMES` 判定，会把原型链上的
-//!    `toString` / `constructor` 之类当成合法方案收下，随后令牌表整段错乱；
-//! 2. `surface` / `semantic` 等分段写成非对象（字符串 / 数字）时按空对象处理。TS 在 `semantic` 是原始值时
-//!    `'classColors' in "x"` 直接抛 `TypeError`；
-//! 3. `jsonParse` 的 `why` 参数是 serde_json 的报错原文（行列号口径），不是 V8 的。
+//! 1. `semantic.semanticScheme` 只认四个方案名（`toString` / `constructor` 这类名字一律不收）；
+//! 2. `surface` / `semantic` 等分段写成非对象（字符串 / 数字）时按空对象处理，不报错；
+//! 3. `jsonParse` 的 `why` 参数是 serde_json 的报错原文（行列号口径）。
 
 use indexmap::IndexMap;
 use serde::{Deserialize, Serialize};

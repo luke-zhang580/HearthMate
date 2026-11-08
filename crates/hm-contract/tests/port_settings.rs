@@ -1,12 +1,11 @@
-//! 批 3 末删 TS 前的单测平移：设置页相关 TS 用例里**属于逻辑**、既有 Rust 用例还没逐条覆盖、
-//! 又能在契约层（`hm_contract`）直接表达的断言。
+//! 设置页里**属于逻辑**、又能在契约层（`hm_contract`）直接表达的断言。
 //!
-//! - uiMode.test「模式判定一律写 !== expert —— 缺 state 时必须安全地落到普通」的数据面（Rust 里是枚举，缺省即普通）；
-//! - uiMode.test 三条删除锁（helpLevel / 关键牌 / 记牌器统计区块）：扫描面从 `src/shared` + `src/renderer/src` 换成
-//!   WASM 主窗（`crates/hm-ui`）与契约层源码，两份 locale、主窗样式表、图标 sprite 照扫；
-//! - settingsR5Dom「IR-H-09：取色器回显实际生效底色」与 rendererSettingsRows「D2-01：点浅色后取色器回显新底色」：hm-ui
-//!   的 `pages::settings::rows::bg_echo` 是私有函数，这里按它的组成链（`derive_simple` → `resolve_color`）断言；
-//! - rendererSettingsRows「D1-09：英文界面下外观组的回退原因行与高级层校验消息是英文」的数据面（hm-ui
+//! - 界面模式缺 state 时必须安全地落到普通（Rust 里是枚举，缺省即普通）；
+//! - 三条删除锁（helpLevel / 关键牌 / 记牌器统计区块）：扫 WASM 主窗（`crates/hm-ui`）与契约层源码，
+//!   两份 locale、主窗样式表、图标 sprite 照扫；
+//! - 取色器回显实际生效底色（点浅色后回显新底色）：hm-ui 的 `pages::settings::rows::bg_echo` 是私有函数，
+//!   这里按它的组成链（`derive_simple` → `resolve_color`）断言；
+//! - 英文界面下外观组的回退原因行与高级层校验消息是英文的数据面（hm-ui
 //!   `pages::settings::skin::resolve_live` 同链，私有）。
 
 use std::path::{Path, PathBuf};
@@ -36,7 +35,7 @@ fn template(dict: &Map<String, Value>, code: SkinIssueCode) -> &str {
         .unwrap_or_else(|| panic!("缺 {key}"))
 }
 
-/// TS `/[一-鿿]/`。
+/// 含 CJK 统一表意文字（U+4E00–U+9FFF）。
 fn has_cjk(text: &str) -> bool {
     text.chars().any(|c| ('\u{4e00}'..='\u{9fff}').contains(&c))
 }
@@ -74,9 +73,9 @@ fn bg_echo(s: &SkinSettings, prefers_light: bool) -> (String, bool) {
     (effective, yielded)
 }
 
-/* ───────────────────────── uiMode.test ───────────────────────── */
+/* ───────────────────────── 界面模式与删除锁 ───────────────────────── */
 
-/// uiMode.test「模式判定一律写 !== expert —— 缺 state 时必须安全地落到普通」：Rust 侧 `uiMode` 是枚举，缺省（含出厂）
+/// 缺 state 时界面模式必须安全地落到普通：`uiMode` 是枚举，缺省（含出厂）
 /// 即普通，线上恒带这个键（hm-ui 设置页按 `uiMode != "expert"` 判普通形态时不会读到缺值）；没有第三档。
 #[test]
 fn ui_mode_falls_back_to_normal_and_is_always_on_the_wire() {
@@ -99,11 +98,12 @@ fn ui_mode_falls_back_to_normal_and_is_always_on_the_wire() {
     );
 }
 
-/// A10 白名单：K2 crate 级 lint：扫 hm-ui / hm-contract 全部源码、样式表与 locale，已删功能（helpLevel / 关键牌 / 抽牌统计）不得回流。
+/// 源码锁白名单（`xtask/source-locks.d`）登记的 K2 crate 级 lint：扫 hm-ui / hm-contract 全部源码、样式表与 locale，
+/// 已删功能（helpLevel / 关键牌 / 抽牌统计）不得回流。
 ///
-/// uiMode.test「helpLevel 已彻底删除」「关键牌（gameChangers）已彻底移除」「抽牌概率只回来『每行下一抽 %』」三条删除锁，
-/// 外加关键牌退场时一起删掉的三枚图标。TS 扫 `src/shared` + `src/renderer/src`；批 3 起主窗渲染层是 hm-ui，扫描面换成
-/// hm-ui 源码与两张页面骨架、契约层源码（悬浮层数据面在这里），两份 locale 与 hm-ui 原样拷用的样式表照扫。
+/// 三条删除锁：「helpLevel 已彻底删除」「关键牌（gameChangers）已彻底移除」「抽牌概率只回来『每行下一抽 %』」，
+/// 外加关键牌退场时一起删掉的三枚图标。扫描面是 hm-ui 源码与两张页面骨架、契约层源码（悬浮层数据面在这里），
+/// 两份 locale 与 hm-ui 原样拷用的样式表照扫。
 #[test]
 fn retired_features_stay_retired() {
     let root = repo_root!();
@@ -170,10 +170,10 @@ fn retired_features_stay_retired() {
     }
 }
 
-/* ───────────────────────── settingsR5Dom / rendererSettingsRows：取色器回显 ───────────────────────── */
+/* ───────────────────────── 取色器回显 ───────────────────────── */
 
-/// settingsR5Dom「IR-H-09：浅色基底让位时『纯色』取色器回显实际生效底色，hex 旁标注跟随基底」+ rendererSettingsRows
-/// 「D2-01：外观『基底』点浅色时，出厂深色背景色连同基底一起写，取色器回显跟着换」。
+/// 浅色基底让位时「纯色」取色器回显实际生效底色，hex 旁标注跟随基底；外观「基底」点浅色时，
+/// 出厂深色背景色连同基底一起写，取色器回显跟着换。
 #[test]
 fn colour_picker_echoes_the_effective_background() {
     // 浅色基底 + 出厂深色底 #151517：底色让位，回显该预设在浅色下的底色，并标注「跟随基底」
@@ -213,9 +213,9 @@ fn colour_picker_echoes_the_effective_background() {
     assert_eq!(bg_echo(&after, false), ("#f2f2f5".to_string(), false));
 }
 
-/* ───────────────────────── rendererSettingsRows：D1-09 英文原因行 ───────────────────────── */
+/* ───────────────────────── 英文原因行 ───────────────────────── */
 
-/// rendererSettingsRows「D1-09：英文界面下外观组的回退原因行与高级层校验消息是英文（按 skin.issue.* 翻译）」：
+/// 英文界面下外观组的回退原因行与高级层校验消息是英文（按 skin.issue.* 翻译）：
 /// 炭金预设 + 琥珀区强调色的原因行（高级层校验 + 令牌表守卫，同 hm-ui `skin::resolve_live`）里有 warnAmber，每条在
 /// en-US 下的模板都没有中文、warnAmber 的写着 amber；高级层坏 JSON 报 jsonParse，英文模板以「JSON parse error: 」开头。
 #[test]

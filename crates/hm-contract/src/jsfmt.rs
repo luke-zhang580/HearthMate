@@ -1,4 +1,4 @@
-//! JS 内建语义口径的纯函数（NEW-r10-panels-03 起）：宿主与 `hm-ui` 下发 / 显示的数字和文本要与 TS 渲染层逐字相同，
+//! JS 内建语义口径的纯函数：宿主与 `hm-ui` 下发 / 显示的数字和文本要与 JS 内建语义的结果逐字相同，
 //! 而 Rust 的默认语义在边界上与 JS 不同——`format!` 与 `Number.prototype.toFixed` 在「恰好一半」时取舍不同，`f64::round`
 //! 与 `Math.round` 在负半轴的 .5 上不同，`Display` 没有 JS 的指数写法，`char::is_whitespace` 与 JS 空白差 U+FEFF / U+0085，
 //! `u8::from_str_radix` 会收 `decodeURIComponent` 拒收的 `%+F`。

@@ -4,20 +4,17 @@
 //! （`buildState` / `get-matches`）对**下发副本**做选择性替换，
 //! **不改动 tracker / MatchStore 的底层数据**，关掉开关原名自然恢复。
 //!
-//! # 与 TS 的一点形状差异
+//! # 就地替换
 //!
-//! TS 的 `maskOpponentNames<T extends MaskableState>(state, labels): T` 返回替换过的浅拷贝，
-//! 靠结构类型约束只碰 `opp` 与 `bg` 两个分支。Rust 没有结构类型，逐字照搬会退化成
-//! 一堆 trait 样板；这里改成对**已经是广播副本**的 [`hm_contract::types::AppState`] 就地替换：
+//! [`mask_opponent_names`] 对**已经是广播副本**的 [`hm_contract::types::AppState`] 就地替换，
+//! 只碰 `opp` 与 `bg` 两个分支：
 //!
 //! ```text
-//! TS:   const out = maskOpponentNames(state, labels);   // state 不变
-//! Rust: let mut out = state.clone(); mask_opponent_names(&mut out, &labels);
+//! let mut out = state.clone(); mask_opponent_names(&mut out, &labels);
 //! ```
 //!
-//! 语义等价（调用方本来就持有一份要发出去的副本），且省掉一次全量深拷贝。
-//! 「入参不被修改」这条 TS 不变式在 Rust 里由 `&mut` 的所有权规则替代：
-//! 底层数据是 `&`，只有副本是 `&mut`。
+//! 调用方本来就持有一份要发出去的副本，省掉一次全量深拷贝。「底层数据不被修改」由 `&mut` 的
+//! 所有权规则保证：底层数据是 `&`，只有副本是 `&mut`。
 //!
 //! # 位置
 //!
@@ -32,7 +29,7 @@ use hm_contract::types::{AppState, MatchRecord};
 /// 战棋面板 `heroes[].name` 正常是英雄卡名（不含 `#`），保留即符合规格的
 /// 「直接用英雄名」档；将来若混入真实玩家名（日志携带 BattleTag）则兜底替换。
 ///
-/// TS 是 `/#\d+/.test(name)`——**不锚定**，`#` 后面跟数字即可，中间位置也算。
+/// **不锚定**：`#` 后面跟数字即可，中间位置也算。
 #[must_use]
 pub fn looks_like_battle_tag(name: &str) -> bool {
     let bytes = name.as_bytes();
@@ -76,9 +73,7 @@ fn should_mask_bg_name(name: &str, my_name: Option<&str>) -> bool {
 ///   依次替换为「对手 N」；
 /// - 战棋 `bg.heroes[].playerName`（战网名）与 `bg.oppMmr`（官方榜 MMR）整体剥掉。
 ///
-/// 与 TS 的一条行为差异：TS 在「全是英雄卡名且没有 `playerName` / `oppMmr`」时**原样返回
-/// 同一个 `bg` 对象引用**（`assert.equal(out.bg, state.bg)`）以省一次拷贝。Rust 是就地
-/// 修改，不存在「拷不拷贝」的可观察差别，因此该分支只表现为「什么都不改」。
+/// 战棋这边「全是英雄卡名且没有 `playerName` / `oppMmr`」时 `bg` 原样不动。
 pub fn mask_opponent_names(state: &mut AppState, labels: &MaskLabels) {
     if state.opp.name.is_some() {
         state.opp.name = Some(labels.opponent.clone());

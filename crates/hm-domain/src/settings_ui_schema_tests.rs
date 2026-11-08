@@ -1,7 +1,6 @@
-//! `settings_ui_schema`（W4 / P4-1 自 hm-app `settings::ui_schema` 下沉）的表驱动测试：与 `SETTING_SCHEMA` /
-//! `SETTING_NUM_RANGES` / 枚举白名单 / 出厂值同源，
-//! 并把 TS 原值（`settingsMeta.SETTING_ROWS`、`appSettings` 的 `DEP_RULES` / `NORMAL_ROWS` / `DETAIL_ON` /
-//! `EXPERT_ACTIVE`）逐项写死对拍；平移 `rendererSettingsRows.test.ts` 与 `settingsR5Dom.test.ts` 的结构断言。
+//! `settings_ui_schema` 的表驱动测试：与 `SETTING_SCHEMA` / `SETTING_NUM_RANGES` / 枚举白名单 / 出厂值同源，
+//! 并把行表的数值范围、依赖规则、普通模式平铺序、「显示内容」档位与「正在生效的专家设置」的期望值
+//! 逐项写死对拍；另有设置行的结构断言。
 
 use std::collections::{BTreeMap, BTreeSet};
 

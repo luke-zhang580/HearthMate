@@ -1,14 +1,13 @@
-//! CSS / 文案源码锁里要按皮肤令牌算对比度的那几条（用户 2026-10-08 拍板 U4 = A：读 CSS / locales
-//! 文本断言的 TS 用例迁成 cargo 原生用例）。
+//! CSS / 文案源码锁里要按皮肤令牌算对比度的那几条（用户 2026-10-08 拍板：读 CSS / locales
+//! 文本的断言写成 cargo 原生用例）。
 //!
 //! 同族其余纯文本锁在 `xtask/src/locks/`（`cargo test -p xtask`，用 xtask 已有的 regex）。下面几条要调本 crate 的
 //! 真实令牌派生（`skin_to_css_vars` / `derive_simple` / `contrast` / `over`），放在本 crate 的集成测试里，xtask 不必
-//! 为它们新增依赖。本 crate 不依赖 regex（依赖白名单，见 Cargo.toml），TS 断言里的正则在这几条里都是字面量或
+//! 为它们新增依赖。本 crate 不依赖 regex（依赖白名单，见 Cargo.toml），这几条要认的文本都是字面量或
 //! 固定形状，按子串 / 手写扫描比对，逐处注明。
 //!
-//! 改锚：悬浮层宿主按序加载的样式表从 TS `src/renderer/overlay.html` 的 `<link>`（随批 5 删除）改读 hm-ui
-//! `crates/hm-ui/src/boot.rs` 的 `Page::stylesheets`；`happy-dom` 的 `body.matches(selector)` 换成下面只认简单选择器的
-//! 匹配器（认不出的写法同 TS 用例按「命不中 body」处理）。
+//! 悬浮层宿主按序加载的样式表取契约常量 `hm_contract::overlay::OVERLAY_STYLESHEETS`（hm-ui 引导用同一份）；
+//! 选择器匹配用下面只认简单选择器的匹配器（认不出的写法一律按「命不中 body」处理）。
 
 use std::collections::BTreeMap;
 
@@ -24,7 +23,7 @@ const OVERLAY: &str = "src/renderer/styles/overlay.css";
 
 /* ───────────────────────── 公共工具 ───────────────────────── */
 
-/// 读仓库文件（`\r\n` 归一），UTF-16 长度须 > 1000（TS 用例的零匹配守卫第一层）。
+/// 读仓库文件（`\r\n` 归一），UTF-16 长度须 > 1000（零匹配守卫第一层）。
 fn read(rel: &str) -> String {
     let text = std::fs::read_to_string(repo_root!().join(rel))
         .unwrap_or_else(|e| panic!("读不到 {rel}：{e}"))
@@ -193,9 +192,9 @@ fn base_of(tone: SkinTone) -> SkinBase {
     }
 }
 
-/* ───────────────────────── overlayUiLocks ───────────────────────── */
+/* ───────────────────────── 悬浮层文字 ───────────────────────── */
 
-/// overlayUiLocks「D2-06：战棋英雄名走 --hm-text，浅色皮肤下压在 .98 shade 上仍读得出」
+/// 战棋英雄名走 --hm-text，浅色皮肤下压在 .98 shade 上仍读得出。
 #[test]
 fn d2_06_bg_hero_name_reads_on_098_shade() {
     let css = read(OVERLAY);
@@ -233,7 +232,7 @@ fn d2_06_bg_hero_name_reads_on_098_shade() {
     assert!(rows.is_empty(), "英雄名对比度不足：{rows:?}");
 }
 
-/* ───────────────────────── overlayPanelToneSkin ───────────────────────── */
+/* ───────────────────────── 悬浮层面板面色 ───────────────────────── */
 
 /// 不进皮肤内联表、画在面板面上的令牌（tokens.css 悬浮层宿主两块逐一列出的那张表）。
 const PANEL_TOKENS: [&str; 14] = [
@@ -282,7 +281,7 @@ fn picked(preset: &str, next: SkinBase, system_light: bool) -> SkinSettings {
     base
 }
 
-/// overlayPanelToneSkin「IR2-F-01：悬浮层宿主两块面板令牌与 A / B 段逐字相同，且判据只认 data-tile-tone」
+/// 悬浮层宿主两块面板令牌与 A / B 段逐字相同，且判据只认 data-tile-tone。
 #[test]
 fn ir2_f_01_overlay_panel_blocks_equal_a_b() {
     let tokens = read(TOKENS);
@@ -321,7 +320,7 @@ fn ir2_f_01_overlay_panel_blocks_equal_a_b() {
     );
 }
 
-/// overlayPanelToneSkin「IR2-F-01：反证——只按 data-base 取值时，石板 + 浅色下深色标记与浅色浮起面确实读不出」
+/// 反证：只按 data-base 取值时，石板 + 浅色下深色标记与浅色浮起面确实读不出。
 #[test]
 fn ir2_f_01_counter_proof_base_only_unreadable() {
     let tokens = read(TOKENS);
@@ -353,7 +352,7 @@ fn ir2_f_01_counter_proof_base_only_unreadable() {
     assert!(contrast(text, elevated) >= 4.5);
 }
 
-/* ───────────────────────── soloPanelSurfaceSkin ───────────────────────── */
+/* ───────────────────────── 独立面板窗面色 ───────────────────────── */
 
 /// 选择器匹配的元素模型（只有 `<html>` 与 `<body>` 两层；没有父元素的就是根）。
 struct El<'a> {
@@ -507,7 +506,7 @@ fn match_from(parts: &[(char, String)], el: &El<'_>) -> bool {
     false
 }
 
-/// `el.matches(selector)` 的极小子集（认不出的写法一律判不中，同 TS 用例「happy-dom 不认的选择器：命不中 body」）。
+/// `el.matches(selector)` 的极小子集（认不出的写法一律判不中）。
 fn matches(selector: &str, el: &El<'_>) -> bool {
     compounds(selector).is_some_and(|parts| match_from(&parts, el))
 }
@@ -622,7 +621,7 @@ fn surface_rules() -> Vec<(String, String)> {
     out
 }
 
-/// soloPanelSurfaceSkin「IR-H2-02-r1：独立面板窗的面色继承皮肤注入值——样式表不得在 body.solo-panel 上重设 --hm-surface-rgb」
+/// 独立面板窗的面色继承皮肤注入值：样式表不得在 body.solo-panel 上重设 --hm-surface-rgb。
 #[test]
 fn ir_h2_02_r1_solo_body_keeps_injected_surface() {
     let rules = surface_rules();
@@ -730,9 +729,9 @@ fn selector_subset_matches_like_the_dom() {
     assert!(!matches("html[data-host='solo']", &html));
 }
 
-/* ───────────────────────── overlayR7Units ───────────────────────── */
+/* ───────────────────────── 悬浮层图标对比度 ───────────────────────── */
 
-/// overlayR7Units「IR2-F-10 / F-23：静止态图标（二级字）与开锁角标（warn 字）压面板面 ≥3:1，深浅两套皮肤」
+/// 静止态图标（二级字）与开锁角标（warn 字）压面板面 ≥3:1，深浅两套皮肤。
 #[test]
 fn ir2_f_10_f_23_idle_icons_reach_3_to_1() {
     for (label, s) in [
@@ -765,8 +764,8 @@ fn chip_alpha_literal(tokens: &str) -> Option<String> {
     })
 }
 
-/// overlayR7Units「R9-X1：HUD 胶囊里继承正文色的单色图标压胶囊底 ≥3:1（WCAG 1.4.11），胶囊底垫纯白 / 纯黑取最坏、不计面板玻璃，
-/// 任何面板不透明度都成立；全部预设 × 深 / 浅 / 跟随系统」
+/// HUD 胶囊里继承正文色的单色图标压胶囊底 ≥3:1（WCAG 1.4.11），胶囊底垫纯白 / 纯黑取最坏、不计面板玻璃，
+/// 任何面板不透明度都成立；全部预设 × 深 / 浅 / 跟随系统。
 #[test]
 fn r9_x1_hud_icons_on_chip_bg_reach_3_to_1() {
     // chipAlpha：tokens.css 的 .panel 段写死一份，皮肤注入表按 overlay.chipAlpha 另写一份，按较小（更透 = 更差）的算
@@ -837,8 +836,8 @@ fn gem_unknown_stops(tokens: &str) -> Option<[String; 2]> {
     })
 }
 
-/// overlayR7Units「IR2-F-12：悬浮层未知牌的「?」宝石用正文色（宝石渐变白字由 r7-uicss IR2-E-10 同源修复）」的算术一半：
-/// 出厂皮肤的正文色压 `--hm-gem-unknown` 两端色标 ≥4.5。「`#gem-unknown` 的 color 层叠胜出值是 var(--hm-text)」一半交 D2。
+/// 悬浮层未知牌的「?」宝石用正文色，这里只锁算术一半：出厂皮肤的正文色压 `--hm-gem-unknown` 两端色标 ≥4.5。
+/// 「`#gem-unknown` 的 color 层叠胜出值是 var(--hm-text)」那一半不在本文件。
 #[test]
 fn ir2_f_12_unknown_gem_mark_reaches_4_5() {
     let vars = vars_of(&SkinSettings::default(), false, SkinHost::Overlay);
@@ -856,7 +855,7 @@ fn ir2_f_12_unknown_gem_mark_reaches_4_5() {
     }
 }
 
-/* ───────────────────────── lightTileRowStates ───────────────────────── */
+/* ───────────────────────── 浅色卡图行行态 ───────────────────────── */
 
 const LIGHT: &str = "html[data-base='light']";
 
@@ -1111,9 +1110,9 @@ fn light_tile_failures(
     checked
 }
 
-/// lightTileRowStates「IR-H2-02：浅色皮肤下卡图行三种行态的卡名、未知宝石「?」对比度 ≥4.5（全部预设 × 两个宿主）」。
-/// 这条用的是 TS 用例自带的「按写明的选择器档位取值」文本层叠（不是 happy-dom），整条迁；悬浮层样式表顺序改读
-/// hm-ui `boot.rs`，主窗读 `crates/hm-ui/index.html`（同 prep）。主窗浅色卡牌行改走正文深字 + 面板色光晕、不再垫底片，
+/// 浅色皮肤下卡图行三种行态的卡名、未知宝石「?」对比度 ≥4.5（全部预设 × 两个宿主）。
+/// 按写明的选择器档位取值做文本层叠；悬浮层样式表顺序取 `OVERLAY_STYLESHEETS`，主窗读
+/// `crates/hm-ui/index.html`（同 `index_sheets`）。主窗浅色卡牌行走正文深字 + 面板色光晕、不垫底片，
 /// 主窗一半按 main.css 的这套配方核算（普通行一并算）。
 #[test]
 fn ir_h2_02_light_tile_row_states_reach_4_5() {
@@ -1158,7 +1157,7 @@ fn ir_h2_02_light_tile_row_states_reach_4_5() {
     assert!(bad.is_empty(), "浅色皮肤下这些行态文字读不出：{bad:?}");
 }
 
-/// lightTileRowStates「IR-H2-02：反证——行态色压回 55% 黑底片时「象牙」下确实读不出（算术锁不是空转）」
+/// 反证：行态色压回 55% 黑底片时「象牙」下确实读不出（算术锁不是空转）。
 #[test]
 fn ir_h2_02_counter_proof_black_backing_unreadable() {
     let (_, vars) = light_vars(SkinHost::Overlay)
@@ -1181,7 +1180,7 @@ fn ir_h2_02_counter_proof_black_backing_unreadable() {
     }
 }
 
-/// lightTileRowStates「IR-H2-02：反证——主窗浅色卡名去掉面板色光晕、正文深字直接压卡图黑端时读不出（算术锁不是空转）」
+/// 反证：主窗浅色卡名去掉面板色光晕、正文深字直接压卡图黑端时读不出（算术锁不是空转）。
 #[test]
 fn ir_h2_02_counter_proof_main_dark_text_needs_halo() {
     let rules = plain_rules(&index_sheets());

@@ -66,7 +66,7 @@ impl WrTone {
     }
 }
 
-/// 本模块结构体共用的 derive 组合（同 `types.rs` 的 `contract!`：`Option` 字段导出为 TS 可选字段）。
+/// 本模块结构体共用的 derive 组合（与 `contract!` 相同：serde 派生，字段名 camelCase）。
 macro_rules! view_contract {
     ($(#[$meta:meta])* pub struct $name:ident { $($body:tt)* }) => {
         $(#[$meta])*

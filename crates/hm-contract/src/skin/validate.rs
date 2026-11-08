@@ -57,8 +57,7 @@ const SEMANTIC_REJECTED: [&str; 6] = [
     "runes",
 ];
 
-/// 分段（`surface` / `text` …）：缺省 / `null` / 非对象一律当空对象（TS `o.x ?? {}` 后按属性读；
-/// 非对象分段的差异见模块头「与 TS 有意不同」）。
+/// 分段（`surface` / `text` …）：缺省 / `null` / 非对象一律当空对象（见上级模块 `skin` 的「畸形输入」）。
 fn section<'a>(o: &'a Map<String, Value>, key: &str) -> &'a Map<String, Value> {
     static EMPTY: std::sync::OnceLock<Map<String, Value>> = std::sync::OnceLock::new();
     match o.get(key) {

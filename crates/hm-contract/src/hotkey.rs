@@ -22,12 +22,11 @@
 
 /// 捕获器能产出的全部主键：`KeyboardEvent.code` → 写进设置的主键名。
 ///
-/// 字母 / 数字取 `code` 去掉 `Key` / `Digit` 前缀；小键盘数字写 `num0`…`num9`；F1–F24 原样；其余具名键照 TS
-/// `HOTKEY_NAMED_KEYS`——回车写 `Enter`（`global-hotkey` 不认 Electron 的 `Return`）。宿主 `hotkeys::tests` 逐项断言
-/// `Ctrl+<主键名>` 可解析，并与 `CAPTURE_MAIN_KEYS`（TS `hotkeyCapture.test.ts` 读的那张表）双向对拍。
+/// 字母 / 数字取 `code` 去掉 `Key` / `Digit` 前缀；小键盘数字写 `num0`…`num9`；F1–F24 原样；其余具名键见本表，
+/// 回车写 `Enter`（`global-hotkey` 不认 `Return`）。宿主 `hotkeys::tests` 逐项断言
+/// `Ctrl+<主键名>` 可解析，并与那边的 `CAPTURE_MAIN_KEYS` 双向对拍。
 ///
-/// 与 TS 的唯一差别：TS 的 F 键分支是 `/^F\d{1,2}$/`（形式上也收 `F25`…`F99`），这里只收 F1–F24——`KeyboardEvent.code`
-/// 不会给出更大的 F 键，`global-hotkey` 也只认到 F24。
+/// F 键只收 F1–F24：`KeyboardEvent.code` 不会给出更大的 F 键，`global-hotkey` 也只认到 F24。
 pub const CAPTURE_KEYS: [(&str, &str); 93] = [
     ("KeyA", "A"),
     ("KeyB", "B"),

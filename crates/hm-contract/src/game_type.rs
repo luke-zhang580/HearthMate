@@ -1,6 +1,6 @@
 //! 对局类型（炉石 `GameType` 枚举名，如 `GT_RANKED`）、赛制（`FormatType` 枚举名，如 `FT_STANDARD`）与判定谓词。
 //!
-//! 对局记录、VM 与设置里的 `gameType` / `formatType` 字段**仍是字符串**（与 TS 契约和既有
+//! 对局记录、VM 与设置里的 `gameType` / `formatType` 字段**仍是字符串**（与既有
 //! `matches.json` 逐字节一致，序列化形态不变）；这里把下表各处的 `"GT_*"` / `"FT_*"` 字面量
 //! 与「是不是战棋」这类判断收成一份。纯函数、无 IO：宿主经 `hm_core::game_type` 重导出，`hm-ui` 直接调。
 //! 下表之外还有按 `FT_*` 字面量比较或换算的地方没并进来：`hm-data/cloud/parse.rs`（`FT_WILD`）、

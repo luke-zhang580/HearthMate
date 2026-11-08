@@ -527,8 +527,8 @@ mod tests {
             .expect("五节齐全")
     }
 
-    /// counters.ts 的分类表：五节顺序、每节非空、57 项恰好各归一节；逐节条数与 TS `SPECIAL_COUNTER_TONE` 一致
-    ///（rendererR5Units「IR-E-04」与 settingsR5Dom「57 行按 tone 分进五个小节」的数据面）。
+    /// 计数器分类表：五节顺序、每节非空、全部计数器恰好各归一节，逐节条数写死对拍
+    /// （设置页计数器行按小节分进五节的数据面）。
     #[test]
     fn sections_partition_all_counters_in_ts_order() {
         assert_eq!(
@@ -587,8 +587,8 @@ mod tests {
         assert_eq!(fatigue.label_key, "counter.fatigue");
     }
 
-    /// settingsR5Dom「D2-30 #3：默认只展开含『已改动』项的小节，标题与组内总述写出改动数」：专家基线上 spells 我方、
-    /// dragons 对手改成 never → 只有回合 / 部落两节展开；标题与总述的文案键 / 变量与 TS 断言同。
+    /// 默认只展开含「已改动」项的小节，标题与组内总述写出改动数：专家基线上 spells 我方、
+    /// dragons 对手改成 never → 只有回合 / 部落两节展开；标题与总述的文案键 / 变量逐项断言。
     #[test]
     fn changed_sections_open_by_default_with_summaries() {
         let saved = expert_counters();
@@ -670,7 +670,7 @@ mod tests {
         assert!(row.mine.available);
     }
 
-    /// settingsR5Dom「改一格：小节标题跟着变……以 state ⊕ 待确认层为底，别的改动不丢」+「宿主回流：待确认层撤掉」：
+    /// 改一格时小节标题跟着变、以 state ⊕ 待确认层为底（别的改动不丢），宿主回流后待确认层撤掉：
     /// 待确认层先于落盘生效（标题立刻变、提交的整表叠上别的格），落盘追平后撤掉，提交失败撤回到落盘值。
     #[test]
     fn pending_layer_overrides_saved_until_reconciled() {

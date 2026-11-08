@@ -1,9 +1,8 @@
 //! 炉石配置文件的纯逻辑（不读写文件）：`log.config` 与安装目录 `client.config` 的最小行内修正、编码识别与
 //! 按原编码回写的字节、「需要重启炉石」与「炉石在跑却不出对局日志」的客观判定。
 //!
-//! 从 hm-app `src/log_config.rs` 搬来（WP-2C W1 / P1-2）；读盘 / 原子写（`ensure_log_config`）、
-//! `%LOCALAPPDATA%` 与会话日志目录的探测、落进 `Ctx` 的那一半留在 hm-app，调用方直接从本模块引纯逻辑；
-//! TS 对位表见 hm-app `log_config.rs` 头注释。
+//! 从 hm-app `src/log_config.rs` 搬来；读盘 / 原子写（`ensure_log_config`）、
+//! `%LOCALAPPDATA%` 与会话日志目录的探测、落进 `Ctx` 的那一半留在 hm-app，调用方直接从本模块引纯逻辑。
 
 use hm_contract::jsfmt::{js_trim, js_trim_start};
 

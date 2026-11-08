@@ -1,4 +1,4 @@
-//! 宿主出的皮肤 VM（台账 C.md §5.1 批 3：`SkinVM{cssVars, base, classScheme, panelAlpha}`）。
+//! 宿主出的皮肤 VM。
 //!
 //! 一份皮肤设置在不同宿主产出的令牌表不同（主窗 / 悬浮层的面积 RGB、对比底、底图层；悬浮层另钳
 //! `--panel-alpha`），基底「跟随系统」时还取决于系统深浅色——后者只有 webview 知道。所以宿主一次给齐：

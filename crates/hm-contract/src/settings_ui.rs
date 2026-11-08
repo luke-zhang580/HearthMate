@@ -389,8 +389,7 @@ settings_ui_contract! {
 
 /* ─────────────────────────────── 手写反序列化 ─────────────────────────────── */
 //
-// 本模块的结构体与两个内部打标枚举都不 derive `Deserialize`（字面量枚举仍 derive，各只有一两百字节）。原因（w-size
-// 报告 §10.7 写法规约 W-9 / W-12）：
+// 本模块的结构体与两个内部打标枚举都不 derive `Deserialize`（字面量枚举仍 derive，各只有一两百字节）。原因：
 // - `#[serde(tag = "kind")]` 的 derive 反序列化先把输入缓冲成 serde 内部的 `Content` 再按标签分派，WASM 前端里各变体
 //   的字段类型（`SettingOption` / `SettingButton` / `SettingColorDot` / …）因此各多编一整份 `Content` 后端；
 // - 结构体的 derive 版每个字段要编字段名识别 + 按位置读（数组形式）两套代码，`SettingRowSchema` 21 个字段一份就 9 KB。
