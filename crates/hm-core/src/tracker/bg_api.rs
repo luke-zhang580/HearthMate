@@ -1,43 +1,25 @@
 //! Tracker ↔ 战棋（[`crate::bg`]）的唯一接缝。
 //!
-//! # 方法表：`archive/electron-ts:src/main/trackerBg.ts` 的 `BgOps` 里**被构筑侧调用**的那些
+//! # 哪些方法进接缝：只收**被构筑侧调用**的那些
 //!
-//! TS 的 `BgOps` 有 80 余个方法，但只有下面这些被 `trackerBg.ts` 之外的生产代码调用；
-//! 其余（`computeBgTriplesNear` / `applyBgBoardSnap` / `bgSimBlock` …）是内部实现，
-//! 战棋包可以自由组织。
+//! 战棋实现内部还有大量方法（三连计算、阵容快照的提交 …），那些由战棋包自由组织；进 [`BgOps`] 的
+//! 只有构筑侧真正要调的入口。闸门写在各自的方法说明上：`zone` / `entityTag` / `discover` 分支只在
+//! `bgMode` 时调，环境入口 `track_bg_env_zone` 在 GameType 未知时也调，`note_bg_dark_gift` 无闸门
+//! （构筑局也调）；阵容快照、派生状态与视图由 Tracker 在对应事件 / 查询里分派，Duo 四盘只在 TEAM_ID 晚到时补齐。
 //!
-//! | `BgOps` 方法 | TS（`trackerBg.ts:行`） | 构筑侧调用点 |
-//! | --- | --- | --- |
-//! | [`BgOps::track_bg_zone`] | `:1477 trackBgZone` | `trackerCs.ts:258`（`bgMode` 时） |
-//! | [`BgOps::track_bg_env_zone`] | `:1581 trackBgEnvZone` | `trackerCs.ts:260`（`bgEnvOpen()`：`bgMode` 或 GameType 未知） |
-//! | [`BgOps::apply_bg_tag`] | `:1669 applyBgTag` | `trackerCs.ts:566`（`bgMode` 时） |
-//! | [`BgOps::note_bg_dark_gift`] | `:1614 noteBgDarkGift` | `trackerCs.ts:742`（`onReveal`，**无闸门**） |
-//! | [`BgOps::attach_bg_board_live`] | `:564 attachBgBoardLive` | `trackerCs.ts:411,431,496,842` |
-//! | [`BgOps::snapshot_my_combat_board`] | `:484 snapshotMyCombatBoard` | `tracker.ts:951`、`trackerCs.ts:435,651` |
-//! | [`BgOps::complete_frozen_duo_team_boards`] | `:766 completeFrozenDuoTeamBoards` | `tracker.ts:704`（TEAM_ID 晚到） |
-//! | [`BgOps::make_bg_board_card`] | `:366 makeBgBoardCard` | `trackerCs.ts:388,424,835,849` |
-//! | [`BgOps::refresh_bg_triples_near`] | `:183 refreshBgTriplesNear` | `tracker.ts:800`、`trackerCs.ts:437,858` |
-//! | [`BgOps::note_bg_hp_curve`] | `:1428 noteBgHpCurve` | `tracker.ts:802` |
-//! | [`BgOps::is_bg_teammate`] | `:2062 isBgTeammate` | `tracker.ts:1053`（`resolveOppPid`） |
-//! | [`BgOps::bg_vm`] | `:1827 bgVM` | `tracker.ts:929`、`trackerMatch.ts:373` |
-//! | [`BgOps::bg_pool_vm`] | `:2012 bgPoolVM` | `tracker.ts:942` |
-//! | [`BgOps::on_bg_discover`] / [`BgOps::on_bg_discover_end`] | （Rust 新增，WP-4C） | `constructed.rs` 的 `on_discover` / `on_discover_end`（`bgMode` 时） |
+//! 阵容快照的开始 / 提交与英雄识别由战棋包自己在回合、攻击与区移动的分支里调用（见 [`crate::bg::ops::BgOps`]），不进接缝。
 //!
-//! TS 里由构筑侧直接调的 `beginBgBoardSnap` / `commitBgBoardSnap` / `looksLikeBgHero` / `ensureBgHero`
-//! 在 Rust 侧由战棋包自己在回合、攻击与区移动的分支里调用（见 [`crate::bg::ops::BgOps`]），不进接缝。
-//!
-//! TS 的 `refreshBgSim` / `bgLiveSimBlockReason` / `bgManualSimExtras` 只服务战斗模拟，模拟**已定案不移植**
-//! （`rust/00` §0 第 1 条 / ROADMAP R1）；D-5（2026-09-23）连同 `BgVM.sim*` 契约一并删除，trait 里不再有模拟入口。
+//! 战斗模拟**已定案不移植**（`rust/00` §0 第 1 条 / ROADMAP R1），`BgVM.sim*` 契约已一并删除，
+//! trait 里不再有模拟入口。
 //!
 //! # 为什么方法都吃一个 [`BgCtx`]
 //!
-//! TS 的 `BgOps` 不持有对局状态，只持缓存：它通过 `BgHost` 读写 **Tracker 拥有的**
-//! `bg` / `cs` / `cardsDb` / `catchup`。而 `trackerCs.ts` 自己也直接写
-//! `bg.bgBoardBuf` / `bg.bgMyPlayMinions` / `bg.bgBoardOwnerPid` / `bg.bgBoardFrozen`，
-//! 与 `bgOps.*` 调用交织。所以战棋实现**不能**独占 `BgSession`——
-//! Rust 侧把它留在 `Tracker` 上，每次调用借给实现方。
+//! 战棋实现不持有对局状态，只持缓存：它经上下文读写 **Tracker 拥有的** `bg` / `cs` / 卡库。
+//! 而构筑侧（`constructed.rs`）自己也直接写 `bg.bg_board_buf` / `bg.bg_my_play_minions` /
+//! `bg.bg_board_owner_pid`，与战棋调用交织。所以战棋实现**不能**独占 `BgSession`——
+//! 它留在 `Tracker` 上，每次调用借给实现方。
 //!
-//! 对 `cs` 一律 `&`（已核对：`trackerBg.ts` 里对 `this.cs.*` 零赋值）。
+//! 对 `cs` 一律 `&`：战棋实现只读构筑会话，不写。
 
 use crate::cards_db::CardsDb;
 use crate::events::PowerEvent;
@@ -56,7 +38,7 @@ pub struct BgReadCtx<'a> {
     pub cards: &'a dyn CardsDb,
 }
 
-/// 一次可写战棋调用能看到的宿主状态（TS `BgHost` 的 Rust 化）。
+/// 一次可写战棋调用能看到的宿主状态。
 pub struct BgCtx<'a> {
     /// 战棋会话。实现方是它的主要写者，但不独占（见模块文档）。
     pub bg: &'a mut BgSession,
@@ -93,8 +75,7 @@ impl std::fmt::Debug for dyn BgOps {
 
 /// 战棋追踪面。由 [`crate::bg::BgOps`] 实现（`tracker::bg_impl`）；本模块只声明形状并提供 [`NoBg`] 空实现。
 ///
-/// 全部 `&mut self`：TS 侧 `BgOps` 持有 `bgPoolCache` / `enchIdx` / `boardsVmMemo`
-/// 等记忆化缓存，VM getter 也会写缓存。
+/// 事件与 VM 装配方法可修改会话及缓存，使用 `&mut self`；队友判定与池身份查询只读，使用 `&self`。
 pub trait BgOps: Send + Sync {
     /* ── 事件入口（构筑侧分派，无单一 onPower） ── */
 
@@ -110,7 +91,7 @@ pub trait BgOps: Send + Sync {
     /// `reveal` 事件里的噩梦礼品探测（**无闸门**，构筑局也调）。
     fn note_bg_dark_gift(&mut self, ctx: &mut BgCtx<'_>, card_id: &str);
 
-    /* ── 战棋专属事件（B3-01 / B3-03：由 Tracker 统一分派） ── */
+    /* ── 战棋专属事件（由 Tracker 统一分派） ── */
 
     /// `turn` 事件的战棋分支：按 GameEntity `TURN` 奇偶切商店 / 战斗阶段，并采样血线。
     /// 调用前 `cs.game.turn` 已更新为本事件的回合。
@@ -122,14 +103,14 @@ pub trait BgOps: Send + Sync {
     /// `reveal` 事件的战棋分支（噩梦礼品 / 金色实体表之外的部分）。
     fn on_bg_reveal(&mut self, ctx: &mut BgCtx<'_>, ev: &PowerEvent);
 
-    /// `playerTag` 事件的战棋分支：金币 / 下回合金币 / 血宝石（B3-16）。
+    /// `playerTag` 事件的战棋分支：金币 / 下回合金币 / 血宝石。
     fn on_bg_player_tag(&mut self, ctx: &mut BgCtx<'_>, player_id: i64, tag: &str, value: i64);
 
-    /// `discover` 事件的战棋分支：饰品 / 黑暗赠礼选择时刻登记候选（WP-4C，F1-07）。
+    /// `discover` 事件的战棋分支：饰品 / 黑暗赠礼选择时刻登记候选。
     /// 缺省空操作（[`NoBg`] 不必实现）。
     fn on_bg_discover(&mut self, _ctx: &mut BgCtx<'_>, _ev: &PowerEvent) {}
 
-    /// `discoverEnd` 事件的战棋分支：选择窗口关闭（WP-4C）。缺省空操作。
+    /// `discoverEnd` 事件的战棋分支：选择窗口关闭。缺省空操作。
     fn on_bg_discover_end(&mut self, _ctx: &mut BgCtx<'_>, _choice_id: Option<i64>) {}
 
     /* ── 阵容快照 ── */
@@ -142,7 +123,7 @@ pub trait BgOps: Send + Sync {
 
     /* ── 卡面构造 ── */
 
-    /// 盘面卡组装（TS `makeBgBoardCard`）。
+    /// 盘面卡组装。
     ///
     /// **契约变更**：由 `&self` + [`BgReadCtx`] 改为 `&mut self` +
     /// [`BgCtx`]。实现方要读 `bg.bg_minion_combat` 里的战斗属性，并维护附魔反向索引
@@ -170,7 +151,7 @@ pub trait BgOps: Send + Sync {
 
     fn bg_vm(&mut self, ctx: &mut BgCtx<'_>) -> Option<BgVM>;
     fn bg_pool_vm(&mut self, ctx: &mut BgCtx<'_>) -> Option<BgPoolVM>;
-    /// 上一次 [`BgOps::bg_pool_vm`] 那份池 VM 的身份（C1-08）：池没变时不变，宿主据此复用
+    /// 上一次 [`BgOps::bg_pool_vm`] 那份池 VM 的身份：池没变时不变，宿主据此复用
     /// `bgPool` 分片而不必序列化取指纹。给不出身份的实现返回 `None`（宿主退回按内容取指纹）。
     fn bg_pool_identity(&self) -> Option<u64> {
         None
@@ -179,8 +160,7 @@ pub trait BgOps: Send + Sync {
     /* ── 生命周期 ── */
 
     /// 对局结束 / 换会话：`Tracker::reset_bg` 换掉 `BgSession` 后调用，
-    /// 让实现方作废自己的缓存（TS 靠 `cache.session === this.bg` 的对象同一性判定，
-    /// Rust 没有对象同一性，改为显式通知）。
+    /// 让实现方作废自己的缓存（缓存认不出会话已经换过——没有对象同一性可判，所以显式通知）。
     fn reset(&mut self);
 }
 

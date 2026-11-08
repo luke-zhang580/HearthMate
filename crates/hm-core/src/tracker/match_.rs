@@ -1,10 +1,10 @@
-//! `archive/electron-ts:src/main/trackerMatch.ts` 的机械翻译：日志时间锚 + `MatchRecord` 组装。
+//! 日志时间锚 + `MatchRecord` 组装。
 //!
 //! # 本波未移植的部分
 //!
 //! 受控重试队列（`deliverMatch` / `queueMatchWrite` / `flushPendingMatchWrites` /
 //! `spillPendingMatchWrites` / `replayPendingMatchSpill` / `pendingMatchWritesVM`）
-//! 依赖 `setTimeout` 与磁盘 spill（`pendingMatches.ts`），属 hm-app 的 IO 层；
+//! 依赖 `setTimeout` 与磁盘 spill，属 hm-app 的 IO 层；
 //! [`super::Tracker`] 只负责组装 `MatchRecord` 并投给 `on_match`。
 //!
 //! # `hs/logTime` 走 [`crate::log::time`]
@@ -13,9 +13,9 @@
 //! [`crate::log::time`] 一份实现（早先的重复实现已删；小数秒、会话目录日期、跨日游标的
 //! 用例两边都留着）。
 //!
-//! `anchoredLogTimeMs` 的折日要走**本地时区**（TS `new Date(y, m, d)`）：Rust 无 tz 数据，
+//! 日志时间锚的折日要走**本地时区**：Rust 无 tz 数据，
 //! 由 [`super::Tracker::with_local_offset`] 注入（默认 UTC），传给
-//! [`crate::log::time::anchored_log_time_ms`]（A1-09：该函数必须显式收时区，不再有 UTC 特化版）。
+//! [`crate::log::time::anchored_log_time_ms`]（该函数必须显式收时区，不再有 UTC 特化版）。
 
 use crate::collate::compare_card_name;
 use crate::log::arena::parse_hearthstone_session_dir_start_ms;
@@ -27,9 +27,9 @@ use crate::types::{MatchPlayedCard, MatchRecord, SessionRecapVM, StreakResult, S
 
 use super::Tracker;
 
-/// `sha256(sessionKey + '\0' + logTime)` 的十六进制（TS `onGameStart` 的 `matchSourceKey`）。
+/// `sha256(sessionKey + '\0' + logTime)` 的十六进制。
 ///
-/// `sourceKey` 会写进 `matches.json` 并被冷启动追赶用来去重，必须与 TS 逐字节一致，
+/// `sourceKey` 会写进 `matches.json` 并被冷启动追赶用来去重，必须与旧版数据逐字节兼容，
 /// 不能换一种摘要函数——否则老用户升级后同一局会被重复记账
 /// （[`crate::util::sha256_hex`]，FIPS 180-4 向量锁在其单测里）。
 #[must_use]
@@ -44,7 +44,7 @@ pub fn match_source_key(session_key: &str, log_time: &str) -> String {
 /// 会话目录 + CREATE_GAME 行时刻 → 战绩来源键，与 [`Tracker`] 开局时写进
 /// `cs.match_source_key` 的**同一口径**（会话键先取目录名并转小写）。
 ///
-/// WP-4E：本局 Power.log 片段按它归档，事后凭战绩的 `sourceKey` 找回。会话键为空时 `None`
+/// 本局 Power.log 片段按它归档，事后凭战绩的 `sourceKey` 找回。会话键为空时 `None`
 /// （此时战绩也没有来源键）。
 #[must_use]
 pub fn match_source_key_for_session(log_session_key: &str, log_time: &str) -> Option<String> {
@@ -53,10 +53,10 @@ pub fn match_source_key_for_session(log_session_key: &str, log_time: &str) -> Op
 }
 
 impl Tracker {
-    /// 行内时间 → 绝对毫秒（TS `logTimestamp`，L7）。
+    /// 行内时间 → 绝对毫秒（L7）。
     ///
     /// 追赶行走 [`crate::log::time::LogDayCursor`]，**全程在墙钟帧**：起始日是目录名日期零点、
-    /// 上限是 `to_wall(mtime)`，出口逐条 `from_wall`（B1-07；与竞技场解析器同构）。
+    /// 上限是 `to_wall(mtime)`，出口逐条 `from_wall`（与竞技场解析器同构）。
     pub(crate) fn log_timestamp(&mut self, log_time: Option<&str>) -> Option<i64> {
         let tod = log_time_of_day_ms(log_time)?;
         if self.catchup {
@@ -88,9 +88,9 @@ impl Tracker {
 
     /// 追赶游标初始化（首个带时间的追赶事件到达时，`first_tod` 是它的日内毫秒）。
     ///
-    /// 两个来源取**更晚**的首行日期（只往后挪，与竞技场 P2-13 同口径）：
-    /// 1. 会话目录名（[`Tracker::catchup_session_start_wall`]）：日期 + 完整启动时刻作首行参照（A1-01 ①）；
-    /// 2. watcher 预扫的文件尾锚定（[`Tracker::set_catchup_day_hint`] 注入，A1-01 ② / B1-08）：
+    /// 两个来源取**更晚**的首行日期（只往后挪，与竞技场解析器的首行定日同口径）：
+    /// 1. 会话目录名（[`Tracker::catchup_session_start_wall`]）：日期 + 完整启动时刻作首行参照；
+    /// 2. watcher 预扫的文件尾锚定（[`Tracker::set_catchup_day_hint`] 注入）：
     ///    会话跨多日、或 Power.log 超 64 MiB 从会话中途起放时，只有它知道首行在哪一天。
     fn init_catchup_cursor(&mut self, first_tod: i64) {
         let (day, reference) = self.catchup_session_start_wall();
@@ -105,7 +105,7 @@ impl Tracker {
         }
     }
 
-    /// 会话起点（TS `catchupStartDayMs` 的扩展）：`(起始日零点, 首行参照时刻)`，**墙钟帧**。
+    /// 会话起点：`(起始日零点, 首行参照时刻)`，**墙钟帧**。
     ///
     /// 目录名 `Hearthstone_YYYY_MM_DD_HH_MM_SS` 是本地墙钟：日期即起始日、时分秒即参照；
     /// 只有日期时无参照；目录名没有日期时回落「mtime 所在的本地日」（无参照）。
@@ -142,10 +142,10 @@ impl Tracker {
         self.catchup_day_hint = hint;
     }
 
-    /// 把已打牌表转成战绩条目（TS `playedList`）。
+    /// 把已打牌表转成战绩条目。
     #[must_use]
     pub fn played_list(&self, map: &indexmap::IndexMap<String, i64>) -> Vec<MatchPlayedCard> {
-        // 每张牌只查一次卡库（T-06）：排序用的费用随条目暂存
+        // 每张牌只查一次卡库：排序用的费用随条目暂存
         let mut list: Vec<(MatchPlayedCard, i64)> = map
             .iter()
             .map(|(card_id, count)| {
@@ -170,7 +170,7 @@ impl Tracker {
         list.into_iter().map(|(vm, _)| vm).collect()
     }
 
-    /// TS `buildMatchRecord`。
+    /// 结算时组装本局的 `MatchRecord`。
     #[must_use]
     pub fn build_match_record(
         &self,
@@ -180,7 +180,7 @@ impl Tracker {
         duration_override_sec: Option<i64>,
     ) -> MatchRecord {
         let now = self.now_ms();
-        // IR2-I-01：战棋 / 佣兵不用构筑卡组，排队也不写 Decks.log——`active_*` 只是上一局构筑留下的，
+        // 战棋 / 佣兵不用构筑卡组，排队也不写 Decks.log——`active_*` 只是上一局构筑留下的，
         // 照写会让战棋前四（WON）记进那副卡组的战绩。竞技场 / 乱斗的卡组照旧写（乱斗另有
         // `drop_stale_brawl_deck` 守卫）。
         let deckless = self.bg.bg_mode
@@ -194,7 +194,7 @@ impl Tracker {
             my_class: self.class_of_player(self.cs.my_player_id),
             opp_class: self.class_of_player(self.resolve_opp_pid(None)),
             my_name: self.cs.name.mine.clone(),
-            // 战棋大厅 8 人无「对手」概念（L-21）
+            // 战棋大厅 8 人无「对手」概念
             opp_name: if self.bg.bg_mode {
                 None
             } else {
@@ -220,7 +220,7 @@ impl Tracker {
             opp_played: Some(self.played_list(&self.cs.played.opp)),
             timeline: (!self.bg.bg_mode).then(|| self.cs.play_timeline.to_vec()),
             coin_play: self.cs.history.opening_coin_play,
-            // WP-4B（F1-02）：调度记录；战棋 / 没见到起手时缺省
+            // 调度记录；战棋 / 没见到起手时缺省
             mulligan: self.mulligan_record(),
             ..MatchRecord::default()
         };
@@ -236,7 +236,7 @@ impl Tracker {
             rec.my_hero = hero(self.cs.my_player_id);
             rec.opp_hero = hero(self.resolve_opp_pid(None));
         }
-        // WP-4A（F1-03）：结算写入对手原型——只对标准赛制的构筑 PvP，与悬浮层实时显示同一个判定
+        // 结算写入对手原型——只对标准赛制的构筑 PvP，与悬浮层实时显示同一个判定
         if !self.bg.bg_mode
             && crate::game_type::archetype_names_apply(
                 rec.game_type.as_deref(),
@@ -252,7 +252,7 @@ impl Tracker {
         if self.bg.bg_mode {
             // 战棋 TURN 每个「商店+战斗」循环推进 2
             rec.turns = (turns as f64 / 2.0).ceil() as i64;
-            // B3-02：按 playerId → 英雄的权威映射取（占位迁移后指向真英雄），取不到再退回
+            // 按 playerId → 英雄的权威映射取（占位迁移后指向真英雄），取不到再退回
             // 「我方英雄」实体；占位英雄（无 cardId / TB_BaconShop_HERO_PH）不写进战绩。
             let my_hero = self
                 .bg
@@ -273,7 +273,7 @@ impl Tracker {
                 }
                 if let Some(place) = hero.place {
                     rec.bg_place = Some(place);
-                    // 战棋以前四为胜；Duo 只有 4 队、名次 1–4，以前二为胜（B3-11，CR-18）
+                    // 战棋以前四为胜；Duo 只有 4 队、名次 1–4，以前二为胜
                     let win_cutoff = if crate::game_type::is_battlegrounds_duo(
                         self.cs.meta.game_type.as_deref(),
                     ) {
@@ -291,7 +291,7 @@ impl Tracker {
     }
 }
 
-/* ═══════════ 今日会话摘要（archive/electron-ts:src/main/sessionRecap.ts） ═══════════ */
+/* ═══════════ 今日会话摘要 ═══════════ */
 
 /// 已发布的会话战绩行（[`session_recap_from`] 的输入）；不包含备注、回放与持久化扩展字段。
 #[derive(Debug, Clone, PartialEq, Eq, Default)]
@@ -300,9 +300,9 @@ pub struct SessionRow {
     pub result: String,
     pub bg_place: Option<i64>,
     pub bg_rating: Option<i64>,
-    /// 战棋 Duo 局（B3-11：名次 1–4、独立的 Duo 分，汇总单独分桶）
+    /// 战棋 Duo 局（名次 1–4、独立的 Duo 分，汇总单独分桶）
     pub duo: bool,
-    /// 战棋局（单人或 Duo；IR-H2-04）：今日胜负 / 连胜不数它（`result` 的「前四记 WON」不算胜），
+    /// 战棋局（单人或 Duo）：今日胜负 / 连胜不数它（`result` 的「前四记 WON」不算胜），
     /// 战棋只进单人 / Duo 两个名次桶。`duo = true` 也按战棋算。
     pub battlegrounds: bool,
 }
@@ -320,10 +320,10 @@ impl From<&MatchRecord> for SessionRow {
     }
 }
 
-/// TS `matchStreakFrom`：从最新记录往回数同结果次数；平局打断。
+/// 连胜 / 连败：从最新记录往回数同结果次数；平局打断。
 fn match_streak_from(rows: &[&SessionRow]) -> Option<StreakVM> {
     let mut newest = rows.to_vec();
-    // TS 用 `sort((a,b)=>b.ts-a.ts)`：Array.prototype.sort 是稳定排序，`sort_by_key` 同样稳定
+    // 按时间倒序；`sort_by_key` 是稳定排序，同一时刻的记录保持原序
     newest.sort_by_key(|m| std::cmp::Reverse(m.ts));
     let first = newest.first().copied()?.result.as_str();
     let result = match first {
@@ -341,10 +341,10 @@ fn match_streak_from(rows: &[&SessionRow]) -> Option<StreakVM> {
     (count > 0).then_some(StreakVM { result, count })
 }
 
-/// TS `sessionRecapFrom`：今日会话摘要（本地日历日）。
+/// 今日会话摘要（本地日历日）。
 ///
 /// `local_day_start` 与 [`Tracker::with_local_offset`] 同一注入口径
-/// （TS 是 `new Date(now).setHours(0,0,0,0)`）。
+/// （给出 `now` 所在本地日的零点）。
 #[must_use]
 pub fn session_recap_from(
     matches: &[SessionRow],
@@ -358,7 +358,7 @@ pub fn session_recap_from(
     let mut tied = 0;
     let mut solo = BgRecapBucket::new(8);
     let mut duo = BgRecapBucket::new(4);
-    // IR-H2-04（用户拍板：战棋拆出总胜负）：胜负 / 连胜只数非战棋局；当天只打了战棋时三者全 0，
+    // 战棋拆出总胜负：胜负 / 连胜只数非战棋局；当天只打了战棋时三者全 0，
     // 界面走空态、只显示战棋指标（与战绩页、悬浮层「今日 W-L」同口径）
     let mut decided: Vec<&SessionRow> = Vec::with_capacity(today.len());
     for &m in &today {
@@ -371,7 +371,7 @@ pub fn session_recap_from(
             }
             decided.push(m);
         }
-        // B3-11：Duo 与单人名次口径不同（1–4 / 1–8）、分数也是两套，分桶统计
+        // Duo 与单人名次口径不同（1–4 / 1–8）、分数也是两套，分桶统计
         let bucket = if m.duo { &mut duo } else { &mut solo };
         bucket.add(m);
     }
@@ -392,12 +392,12 @@ pub fn session_recap_from(
         bg_duo_top1: (duo.games > 0).then_some(duo.top1),
         bg_duo_top2: (duo.games > 0).then_some(duo.top_n(2)),
         bg_duo_rating_delta: duo.rating_delta(),
-        // WP-4B（F1-04）：会话回顾的 Duo 名次墙（4 档）
+        // 会话回顾的 Duo 名次墙（4 档）
         bg_duo_places: (duo.games > 0).then(|| duo.places.clone()),
     }
 }
 
-/// 今日战棋一个模式的累计（B3-11）。
+/// 今日战棋一个模式的累计。
 struct BgRecapBucket {
     games: i64,
     sum: i64,
@@ -452,7 +452,7 @@ impl BgRecapBucket {
 }
 
 impl Tracker {
-    /// 今日会话摘要（TS `sessionRecapFrom(matches.list(), now)`）。
+    /// 今日会话摘要。
     ///
     /// 战绩来自 `hm-data::matches`，故由调用方把行喂进来；
     /// 时钟与本地时区走 [`Tracker`] 上的两个注入点。
@@ -464,7 +464,7 @@ impl Tracker {
     }
 }
 
-/// WP-4A（F1-03）：结算写入 `oppArchetype`。
+/// 结算写入 `oppArchetype`。
 #[cfg(test)]
 mod archetype_record_tests {
     use crate::test_support::MapCardsDb;
@@ -648,7 +648,7 @@ mod tests {
         assert_eq!(b, a);
     }
 
-    /// IR-A-01：单调水位只在同一局内生效——新的一局开局放掉上一局的结束时刻；同一局内照旧钳制，
+    /// 单调水位只在同一局内生效——新的一局开局放掉上一局的结束时刻；同一局内照旧钳制，
     /// 回退超 1 h 照旧进日。
     #[test]
     fn cursor_watermark_is_released_between_games() {
@@ -692,11 +692,11 @@ mod tests {
         assert_ne!(a, match_source_key("sess", "12:00:00.1"));
         assert_ne!(a, match_source_key("sess2", "12:00:00.0"));
         assert_eq!(a.len(), 64);
-        // 与 TS 的 `createHash('sha256').update(`${key}\0${logTime}`)` 等价
+        // 旧版数据兼容：摘要输入固定为 `key + '\0' + logTime`
         assert_eq!(a, crate::util::sha256_hex(b"sess\x0012:00:00.0"));
     }
 
-    /// WP-4E：片段归档键与开局时写进 `cs.match_source_key` 的同一口径——会话键取目录名、转小写，
+    /// 片段归档键与开局时写进 `cs.match_source_key` 的同一口径——会话键取目录名、转小写，
     /// 两种路径分隔符与末尾分隔符都不影响结果；会话键为空时没有来源键。
     #[test]
     fn session_source_key_uses_lowercased_dir_name() {
@@ -807,12 +807,12 @@ mod session_tests {
             Some(vec![1, 0, 0, 1, 0, 0, 1, 0]),
             "名次墙下标 0 = 第 1 名"
         );
-        // IR-H2-04：三局全是战棋——前四记 WON 不再算胜，今日胜负为空、没有连串（界面走空态）
+        // 三局全是战棋——前四记 WON 不再算胜，今日胜负为空、没有连串（界面走空态）
         assert_eq!((vm.wins, vm.losses, vm.tied), (0, 0, 0));
         assert!(vm.streak.is_none(), "战棋局不进连胜 / 连败");
     }
 
-    /// IR-H2-04（用户拍板：战棋拆出总胜负）：今日胜负与连胜只数非战棋局——战棋前四（`WON`）不算胜，
+    /// 战棋拆出总胜负：今日胜负与连胜只数非战棋局——战棋前四（`WON`）不算胜，
     /// 也不接在构筑连胜后面；战棋照常进单人 / Duo 两个名次桶。
     #[test]
     fn session_recap_wl_and_streak_exclude_battlegrounds() {
@@ -865,7 +865,7 @@ mod session_tests {
         assert_eq!(vm.bg_avg_place, Some(2.0));
     }
 
-    /// B3-11：今日摘要按单人 / Duo 分桶——Duo 名次 1–4、以前二为胜、分数是另一套，不混进单人的
+    /// 今日摘要按单人 / Duo 分桶——Duo 名次 1–4、以前二为胜、分数是另一套，不混进单人的
     /// 前四率、场均名次与分差。
     #[test]
     fn session_recap_keeps_duo_in_its_own_bucket() {
@@ -912,7 +912,7 @@ mod session_tests {
         assert_eq!(vm.bg_duo_top2, Some(1), "Duo 以前二为胜");
         assert_eq!(vm.bg_duo_avg_place, Some(3.0));
         assert_eq!(vm.bg_duo_rating_delta, Some(-50));
-        // WP-4B（F1-04）：会话回顾的 Duo 名次墙，4 档（第 2 名、第 4 名各一局）
+        // 会话回顾的 Duo 名次墙，4 档（第 2 名、第 4 名各一局）
         assert_eq!(vm.bg_duo_places, Some(vec![0, 1, 0, 1]));
         assert_eq!(
             vm.bg_places.as_ref().map(Vec::len),

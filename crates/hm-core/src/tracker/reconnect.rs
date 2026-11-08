@@ -17,7 +17,7 @@ use indexmap::{IndexMap, IndexSet};
 use super::session::{BgSession, ConstructedSession, PerSide, SessionHistory};
 use super::Tracker;
 
-/// 重连快照的时间印记（T-03）。TS 还随手存了会话键 `logSessionKey`，但从没有读点（有效期只看墙钟），不收。
+/// 重连快照的时间印记。只存墙钟，不存会话键：有效期只看墙钟，会话键没有读点。
 /// 快照有意跨日志会话使用（崩溃重连会换会话键，`reset_session` 先存快照再换键），不要加会话键检查。
 #[derive(Debug, Clone, PartialEq, Default)]
 pub struct ReconnectStamp {
@@ -27,7 +27,7 @@ pub struct ReconnectStamp {
 /// 崩溃→重启→重连整个流程通常 1–3 分钟；超过此窗口的快照视为陈旧。
 pub const RECONNECT_SNAPSHOT_TTL_MS: i64 = 15 * 60 * 1000;
 
-/// TS `reconnectSnapshotUsable`。
+/// 快照是否还在有效期内：有印记，且距 `now` 不超过 `ttl_ms`。
 #[must_use]
 pub fn reconnect_snapshot_usable(stamp: Option<&ReconnectStamp>, now: i64, ttl_ms: i64) -> bool {
     stamp.is_some_and(|s| now - s.wall <= ttl_ms)
@@ -45,30 +45,30 @@ pub struct ReconnectSnapshot {
     pub held_in_hand: IndexSet<i64>,
     /// 我方卡组快照；无 `activeCode` 时为 `None`。
     pub deck: Option<ReconnectDeck>,
-    /// 断线前这一局的战绩来源键（`cs.match_source_key`）。只在「离场后重连」（B1-03）时沿用：
+    /// 断线前这一局的战绩来源键（`cs.match_source_key`）。只在「离场后重连」时沿用：
     /// 同一局重打的 CREATE_GAME 行时刻不同，重算会得到另一个键。
     pub match_source_key: Option<String>,
     /// 断线前这一局的开局日志时刻（同上，时长按整局算）。
     pub game_start_log_ts: Option<i64>,
     /// 断线前这一局的开局墙钟（`GameVM.matchStartedAt` 的兜底）。
     pub game_start_wall: i64,
-    /// 断线时是否轮到我方（`cs.game.my_turn`，IR2-I2-01）。`game` 整体由全量实体快照重建，唯独
+    /// 断线时是否轮到我方（`cs.game.my_turn`）。`game` 整体由全量实体快照重建，唯独
     /// 这一位不能：快照重放的 `CURRENT_PLAYER` 只会把「当前玩家」再报一遍，清场后的 `my_turn = false`
     /// 会把它当成一次回合翻转，把刚恢复的对手元素连击 / 延系「上回合」滚掉。
     pub my_turn: bool,
-    /// 断线时我方在手的实体与已知身份（IR2-I2-02）。手牌本身由快照重放重建；这份基线
+    /// 断线时我方在手的实体与已知身份。手牌本身由快照重放重建；这份基线
     /// 只用来认出「断线期间从牌库抽到」的牌（重放成 `CREATED→HAND`，牌库侧的扣账等不到），
     /// 且只在卡组组命中时启用（否则牌库扣账本来就对不上）。
     pub my_hand_entities: IndexMap<i64, String>,
-    /// 断线前的整份战棋会话（IR2-I-03；只在战棋局由 Tracker 补填）。离场时 `reset_bg` 会把它整份
+    /// 断线前的整份战棋会话（只在战棋局由 Tracker 补填）。离场时 `reset_bg` 会把它整份
     /// 换新：各对手的历史阵容 / 升本记录、血线、英雄候选、饰品与黑暗赠礼选择都在这里，全量实体快照
-    /// 只重建得出「此刻」的血量 / 名次 / 酒馆等级与场面。恢复后与客户端内重连同一口径（L2：模型
+    /// 只重建得出「此刻」的血量 / 名次 / 酒馆等级与场面。恢复后与客户端内重连同一口径（模型
     /// 原样保留，快照重放在它上面走一遍）。
     pub bg: Option<BgSession>,
 }
 
-/// history 组：标量 / Map / Set / 深拷贝（TS `RECONNECT_HISTORY_*_KEYS` 四张表的后继）、
-/// IR-A-03 补收、对手奥秘推断（IR2-I2-04），另加来源账、奥秘触发次数、备牌区、Q8 已发射星舰，以及第十二轮的
+/// history 组：标量 / Map / Set / 深拷贝、补收的历史字段、
+/// 对手奥秘推断，另加来源账、奥秘触发次数、备牌区、Q8 已发射星舰，以及
 /// 塔雅计次 / 动物伙伴升级记录。
 #[derive(Debug, Clone, Default)]
 pub struct ReconnectHistory {
@@ -81,7 +81,7 @@ pub struct ReconnectHistory {
 pub struct ReconnectReplayHistory {
     pub opp_hand: IndexMap<i64, super::session::OppHandRec>,
     pub my_hand_gained: IndexMap<i64, super::session::HandGained>,
-    // ── IR2-I2-04：对手奥秘的推断历史（不整表还原、走合成重放逐张命中）──
+    // ── 对手奥秘的推断历史（不整表还原、走合成重放逐张命中）──
     /// 在场对手奥秘 → 已累积的自动排除集。排除是「我做了动作而奥秘没触发」的推断，不是日志里的
     /// 实体状态，全量实体快照重建不出来；恢复时放进 `reconnect_board_replay`，只给重放命中的实体
     /// 回填（断线期间离场的奥秘不留幽灵）。
@@ -92,7 +92,7 @@ pub struct ReconnectReplayHistory {
     pub opp_known_secrets: IndexMap<i64, String>,
 }
 
-/// oracle 组（TS `RECONNECT_ORACLE_KEYS`）。
+/// oracle 组。
 #[derive(Debug, Clone, Default)]
 pub struct ReconnectOracle {
     pub played: PerSide<IndexMap<String, i64>>,
@@ -102,11 +102,11 @@ pub struct ReconnectOracle {
     pub held_spell_casts: IndexMap<i64, super::session::HeldSpellCasts>,
     pub fizzle_snapshot: Option<Vec<String>>,
     pub last_battlecry_card_id: Option<String>,
-    /// 我方调度记录（WP-4B，F1-02）：离场后重连 / 崩溃重连的同一局，战绩照样带起手
+    /// 我方调度记录：离场后重连 / 崩溃重连的同一局，战绩照样带起手
     pub mulligan_capture: super::mulligan::MulliganCapture,
 }
 
-/// deck 组（TS `ReconnectSnapshot['deck']`）。
+/// deck 组。
 #[derive(Debug, Clone, Default)]
 pub struct ReconnectDeck {
     pub code: String,
@@ -116,7 +116,7 @@ pub struct ReconnectDeck {
     pub state: ReconnectDeckState,
 }
 
-/// TS `RECONNECT_DECK_KEYS`。
+/// deck 组里随卡组一起恢复的会话字段。
 #[derive(Debug, Clone, Default)]
 pub struct ReconnectDeckState {
     pub created: IndexMap<String, i64>,
@@ -124,12 +124,12 @@ pub struct ReconnectDeckState {
     pub my_deck_debited: IndexSet<i64>,
     pub my_deck_generated: IndexSet<i64>,
     pub pending_deck_exit: IndexMap<i64, super::session::PendingDeckExit>,
-    /// 牌库实体的创建者（IR-A2-06-r1）：与 `created` / `my_deck_origin` 同一本账的逐张来源，
+    /// 牌库实体的创建者：与 `created` / `my_deck_origin` 同一本账的逐张来源，
     /// 卡组组不恢复时它也不恢复（否则按 `my_deck_debited` 判在库会对不上）。
     pub my_deck_creator: IndexMap<i64, String>,
 }
 
-/// TS `captureReconnectHistory`。
+/// 采集 history 组。
 #[must_use]
 pub fn capture_reconnect_history(cs: &ConstructedSession) -> ReconnectHistory {
     ReconnectHistory {
@@ -144,7 +144,7 @@ pub fn capture_reconnect_history(cs: &ConstructedSession) -> ReconnectHistory {
     }
 }
 
-/// TS `restoreReconnectHistory`。
+/// 恢复 history 组（无条件）；对手手牌 / 我方「获得」与对手奥秘三张不整表还原，放进重放基线。
 pub fn restore_reconnect_history(cs: &mut ConstructedSession, h: &ReconnectHistory) {
     cs.history = h.state.clone();
     // 恢复的牌库来自断线前卡库，重新查询时不能沿用旧的卡号缓存。
@@ -156,7 +156,7 @@ pub fn restore_reconnect_history(cs: &mut ConstructedSession, h: &ReconnectHisto
     cs.reconnect_board_replay.opp_known_secrets = h.replay.opp_known_secrets.clone();
 }
 
-/// TS `cloneOracle`。
+/// 采集 oracle 组。
 fn capture_oracle(cs: &ConstructedSession) -> ReconnectOracle {
     ReconnectOracle {
         played: cs.played.clone(),
@@ -169,7 +169,7 @@ fn capture_oracle(cs: &ConstructedSession) -> ReconnectOracle {
     }
 }
 
-/// TS `cloneDeckState`。
+/// 采集 deck 组里的会话字段。
 fn capture_deck_state(cs: &ConstructedSession) -> ReconnectDeckState {
     ReconnectDeckState {
         created: cs.created.clone(),
@@ -181,7 +181,7 @@ fn capture_deck_state(cs: &ConstructedSession) -> ReconnectDeckState {
     }
 }
 
-/// TS `captureReconnectSnapshot`。
+/// 采集整份重连快照；本局身份与战棋会话由 Tracker 事后补填。
 #[must_use]
 pub fn capture_reconnect_snapshot(
     cs: &ConstructedSession,
@@ -217,10 +217,10 @@ pub fn capture_reconnect_snapshot(
     }
 }
 
-/// TS `restoreReconnectSnapshot`。
+/// 恢复整份重连快照。
 ///
 /// 返回卡组组是否命中：命中时给出 `(dbfId → remaining, myDeckCount)`，
-/// 由调用方写回 `DeckIndex`（TS 用的是 `applyDeckRemaining` 回调）。
+/// 由调用方写回 `DeckIndex`。
 pub fn restore_reconnect_snapshot(
     cs: &mut ConstructedSession,
     snapshot: &ReconnectSnapshot,
@@ -238,7 +238,7 @@ pub fn restore_reconnect_snapshot(
             cs.my_deck_generated = deck.state.my_deck_generated.clone();
             cs.pending_deck_exit = deck.state.pending_deck_exit.clone();
             cs.my_deck_creator = deck.state.my_deck_creator.clone();
-            // 牌库扣账与卡组条目一起回来了：断线期间的抽牌才能按手牌基线补扣（IR2-I2-02）
+            // 牌库扣账与卡组条目一起回来了：断线期间的抽牌才能按手牌基线补扣
             cs.reconnect_board_replay.hand_baseline = Some(snapshot.my_hand_entities.clone());
         }
     }
@@ -250,22 +250,22 @@ pub fn restore_reconnect_snapshot(
     cs.held_spell_casts = snapshot.oracle.held_spell_casts.clone();
     cs.fizzle_snapshot = snapshot.oracle.fizzle_snapshot.clone();
     cs.last_battlecry_card_id = snapshot.oracle.last_battlecry_card_id.clone();
-    // 调度早已结束：恢复后冻结，重连重打的快照写不进起手（WP-4B）
+    // 调度早已结束：恢复后冻结，重连重打的快照写不进起手
     cs.mulligan_capture = snapshot.oracle.mulligan_capture.clone();
     cs.mulligan_capture.freeze();
     cs.reconnect_held_replay = snapshot.held_in_hand.clone();
-    // 调用方已先 `cs.game = empty_game(true)`：只回填回合归属（IR2-I2-01），回合号等其余字段由
+    // 调用方已先 `cs.game = empty_game(true)`：只回填回合归属，回合号等其余字段由
     // 快照重放的 TURN / CURRENT_PLAYER 重建
     cs.game.my_turn = snapshot.my_turn;
     restore_reconnect_history(cs, &snapshot.history);
     deck_restore
 }
 
-/// 日志断点要带过重启的本局身份（WCH-01）：战绩来源键与开局时刻。
+/// 日志断点要带过重启的本局身份：战绩来源键与开局时刻。
 ///
 /// 客户端内重连在同一局重打 `CREATE_GAME`，断点的恢复起点可能正落在这一行；重启后的新进程没有
 /// 断线前的内存状态，按重打行的时刻会算出另一个来源键。宿主把这份身份写进断点，回放前经
-/// [`Tracker::seed_reconnect_identity`] 交回，走与「离场后重连」（B1-03）同一条继承路径。
+/// [`Tracker::seed_reconnect_identity`] 交回，走与「离场后重连」同一条继承路径。
 #[derive(Debug, Clone, PartialEq, Eq, Default)]
 pub struct GameIdentity {
     pub match_source_key: Option<String>,
@@ -291,7 +291,7 @@ impl Tracker {
         })
     }
 
-    /// 日志断点从同一局重打的 `CREATE_GAME` 起回放之前调用（WCH-01）：种一份只含身份、印记为此刻的
+    /// 日志断点从同一局重打的 `CREATE_GAME` 起回放之前调用：种一份只含身份、印记为此刻的
     /// 重连快照。回放出的重连开局（解析器按 STEP 标 `reconnect`，Tracker 此时不在局内）按「离场后重连」
     /// 消费它，沿用断线前的来源键与开局时刻；回放起点若是真实开局，`on_game_start` 照常把它作废。
     ///
@@ -320,7 +320,7 @@ mod tests {
     use crate::tracker::session::ConstructedSession;
     use indexmap::IndexMap;
 
-    /// WP-4B（F1-02）：调度记录跟着重连快照走（离场后重连 / 崩溃重连的同一局战绩照样带起手），
+    /// 调度记录跟着重连快照走（离场后重连 / 崩溃重连的同一局战绩照样带起手），
     /// 恢复后冻结——重连重打的快照写不进起手。
     #[test]
     fn mulligan_capture_survives_reconnect_snapshot() {
@@ -352,11 +352,11 @@ mod tests {
         assert_eq!(fresh.mulligan_capture.hands(), before, "恢复后不再收");
     }
 
-    /// IR-A-03 护栏：`ConstructedSession` 的每个字段都必须在这里归类。
+    /// 护栏：`ConstructedSession` 与内嵌 `SessionHistory` 的每个字段都必须在这里归类。
     ///
-    /// 穷尽解构（没有 `..`）：新增字段不写进来就编不过——写的时候顺带回答「它是不是本局
-    /// 历史、重连后还要不要」。要进快照的，同时改 [`super::ReconnectHistory`] /
-    /// [`super::ReconnectOracle`] / [`super::ReconnectDeckState`] 与对应的 capture / restore。
+    /// 穷尽解构不使用 `..`，新增字段必须明确是否保存。直接恢复的历史放入 `SessionHistory`，
+    /// 活动实体基线由 `ReconnectReplayHistory` 按重放命中恢复；oracle、牌组与顶层身份分别
+    /// 保持各自的采集和恢复策略。修改分类时同步对应的 capture / restore。
     #[test]
     fn every_session_field_is_classified_for_reconnect() {
         let cs = ConstructedSession::default();
@@ -604,7 +604,7 @@ mod tests {
         } = &snapshot.replay;
     }
 
-    /// IR-A-03：补收的字段真的随快照往返（离场后重连 / 崩溃重连的合成局）。
+    /// 补收的字段真的随快照往返（离场后重连 / 崩溃重连的合成局）。
     #[test]
     fn batch1_history_fields_survive_reconnect_snapshot() {
         use crate::tracker::session::{FacelessEnigmaRec, HandEnterTurn};
@@ -682,7 +682,7 @@ mod tests {
         );
     }
 
-    /// H-165（U-5）：圣母给对手手牌的费用修正不进重连快照——快照里没有这个键，恢复出来的会话里它是空的。
+    /// 圣母给对手手牌的费用修正不进重连快照——快照里没有这个键，恢复出来的会话里它是空的。
     /// 带回也没人能读：重放到对手手里的牌记成「修正未知」、读点回 `None`（`tests/r12_mother.rs` 的重连 /
     /// 中途接入用例），重放到别的区的条目随区移动清掉；缺口之后由新的圣母块重新累加。
     #[test]
@@ -705,7 +705,7 @@ mod tests {
         );
     }
 
-    /// TRK-09：来源账（R20）、奥秘触发次数、备牌区、未确认与待定施法随快照往返。待定施法的
+    /// 来源账（R20）、奥秘触发次数、备牌区、未确认与待定施法随快照往返。待定施法的
     /// 打出观测在采集时脱钩：恢复的是断线那一刻的结论，之后解析器再封口也不会改到快照里那一份。
     #[test]
     fn origin_triggers_sideboards_and_pending_casts_survive_reconnect_snapshot() {
@@ -814,7 +814,7 @@ mod tests {
         assert_eq!(observation.get(), Some(PlayTarget::NoTarget));
     }
 
-    /// WCH-01：日志断点从同一局重打的 `CREATE_GAME` 起回放时，种入的身份让回放出的重连开局沿用
+    /// 日志断点从同一局重打的 `CREATE_GAME` 起回放时，种入的身份让回放出的重连开局沿用
     /// 断线前的来源键与开局时刻；不种时按重打行的时刻算出另一个键（重启后重复战绩的成因）。
     /// 回放起点是真实开局时种子作废，此后的重连开局不得误继承。
     #[test]
@@ -869,7 +869,7 @@ mod tests {
         );
     }
 
-    /// 第十二轮 L4b：未来的时光流汇的两本账随 history 组无条件往返（召唤它的随从可能已离场，快照重放推不回来）。
+    /// 未来的时光流汇的两本账随 history 组无条件往返（召唤它的随从可能已离场，快照重放推不回来）。
     #[test]
     fn conflux_future_bindings_survive_reconnect_snapshot() {
         let mut cs = ConstructedSession::default();
@@ -892,7 +892,7 @@ mod tests {
         );
     }
 
-    /// IR-A2-06-r1：牌库实体的创建者跟着卡组组走——卡组码一致才恢复；换了卡组不恢复
+    /// 牌库实体的创建者跟着卡组组走——卡组码一致才恢复；换了卡组不恢复
     /// （`created` / `my_deck_origin` 同样不恢复，逐张来源单独留下只会对不上账）。
     #[test]
     fn deck_creator_rides_with_the_deck_group() {

@@ -1,8 +1,6 @@
-//! `archive/electron-ts:src/main/trackerViews.ts` 的机械翻译：墓地 / 场面 / 机制池徽章的纯拼装。
+//! 墓地 / 场面 / 机制池徽章的纯拼装。
 //!
-//! 另含 `src/shared/overlay/{panel,counters}.ts` 里被 `gameVM` 用到的两个纯函数
-//! （`constructedHeroVitals` / `remainingMana`）—— 它们属渲染层共享工具，
-//! 在 TS 里由 `tracker.ts` 直接 import，这里就近放在视图模块。
+//! 另含被 `gameVM` 用到的两个渲染层共享的纯函数（`constructed_hero_vitals` / `remaining_mana`），就近放在视图模块。
 
 use indexmap::IndexMap;
 
@@ -24,7 +22,7 @@ pub struct HeroVitalsVM {
     pub armor: i64,
 }
 
-/// TS `src/shared/overlay/panel.ts:192 constructedHeroVitals`。
+/// 构筑英雄的血甲视图：有 `health` 才有结果；当前生命 = 生命上限 − 伤害，三项都钳到不小于 0。
 #[must_use]
 pub fn constructed_hero_vitals(v: Option<&super::session::HeroVitals>) -> Option<HeroVitalsVM> {
     let v = v?;
@@ -36,15 +34,15 @@ pub fn constructed_hero_vitals(v: Option<&super::session::HeroVitals>) -> Option
     })
 }
 
-/// 剩余法力 = `RESOURCES + TEMP_RESOURCES − RESOURCES_USED`（HUD-1，推翻 IR-A2-02 的再扣
+/// 剩余法力 = `RESOURCES + TEMP_RESOURCES − RESOURCES_USED`（不再另扣
 /// `OVERLOAD_LOCKED`）：游戏在回合开始就把过载锁定的水晶计入 `RESOURCES_USED`，与候选池、
-/// HDT、Firestone 一致。三项任一未知即返回 `None`（U-7）。
+/// HDT、Firestone 一致。三项任一未知即返回 `None`。
 #[must_use]
 pub fn remaining_mana(resources: Option<i64>, temp: Option<i64>, used: Option<i64>) -> Option<i64> {
     Some((resources? + temp?.max(0) - used?.max(0)).max(0))
 }
 
-/// TS `sideGraveVM`。
+/// 一侧墓地 → 墓地行：按种类权重、费用、名字排序；阵亡行的池标记留给 `decorate_grave`。
 #[must_use]
 pub fn side_grave_vm(map: &IndexMap<String, GraveEntry>, cards: &dyn CardsDb) -> Vec<GraveCardVM> {
     let mut list: Vec<GraveCardVM> = map
@@ -71,7 +69,7 @@ pub fn side_grave_vm(map: &IndexMap<String, GraveEntry>, cards: &dyn CardsDb) ->
     list
 }
 
-/// TS `mechanicPoolCards`：仅 `kind='died'` 的随从，按 filter 筛选、同 id 只取首次。
+/// 机制池的候选牌：仅阵亡（`GraveKind::Died`）的随从，按 filter 筛选、同 id 只取首次。
 #[must_use]
 pub fn mechanic_pool_cards(
     grave: &IndexMap<String, GraveEntry>,
@@ -110,7 +108,7 @@ pub fn mechanic_pool_cards(
     out
 }
 
-/// TS `poolBadgeOf`（`titleLimit = 5`）。
+/// 一个机制池的徽章：张数合计、前 `TITLE_LIMIT` 个名字作标题、逐张清单。
 fn pool_badge_of(cards: &[CardData], grave: &IndexMap<String, GraveEntry>) -> GravePoolBadgeVM {
     const TITLE_LIMIT: usize = 5;
     let mut count = 0;
@@ -138,7 +136,7 @@ fn pool_badge_of(cards: &[CardData], grave: &IndexMap<String, GraveEntry>) -> Gr
     }
 }
 
-/// TS `myPoolsVMFrom`，但两侧墓地各算一份：对手的复活 / 亡语 / 鱼人池同样要能看到
+/// 一侧墓地的三个机制池；两侧各算一份：对手的复活 / 亡语 / 鱼人池同样要能看到
 /// （`GraveVM.oppPools`）。函数本身只认传进来的那一份墓地，与哪边无关。
 fn pools_vm_from(
     grave: &IndexMap<String, GraveEntry>,
@@ -165,11 +163,11 @@ fn pools_vm_from(
     })
 }
 
-/// TS `graveVMFrom`。`complete` 为假（重连 / 中途接入的历史缺口：缺口期间阵亡 / 被弃 / 被磨的牌不在记录里）时：
+/// 墓地面板。`complete` 为假（重连 / 中途接入的历史缺口：缺口期间阵亡 / 被弃 / 被磨的牌不在记录里）时：
 ///
-/// - 两侧的机制池徽章（可复活 / 亡语 / 鱼人）与阵亡行的池标记整块不出（复审 B1-1 → H-117）；
-/// - 两侧的张数合计（区头「墓地 ×N」）给 `None`（复审 H-162）：观测到的几行只是下界，不是确定值，与 H-111 / H-152
-///   「缺口后计数给 None」同口径（U-7）。逐行的 `count` 同样只是下界——契约里它不是 `Option`，渲染层按本侧合计
+/// - 两侧的机制池徽章（可复活 / 亡语 / 鱼人）与阵亡行的池标记整块不出（池只会算漏，不出部分结果）；
+/// - 两侧的张数合计（区头「墓地 ×N」）给 `None`：观测到的几行只是下界，不是确定值，与别处
+///   「缺口后计数给 None」同口径。逐行的 `count` 同样只是下界——契约里它不是 `Option`，渲染层按本侧合计
 ///   缺省就不写「×N」；
 /// - 逐张观测到的墓地行照旧列出：牌的身份是观测到的，不是推断。
 #[must_use]
@@ -189,17 +187,17 @@ pub fn grave_vm_from(
         opp_pools: complete.then(|| pools_vm_from(opp_grave, cards)).flatten(),
         ..GraveVM::default()
     };
-    // WASM 批 4 O-02：张数合计、区头池徽章、阵亡行池标记
+    // 张数合计、区头池徽章、阵亡行池标记
     crate::game_view::decorate_grave(&mut vm);
     if !complete {
-        // H-162：缺口期间进墓地的牌没看到，合计不是确定值
+        // 缺口期间进墓地的牌没看到，合计不是确定值
         vm.mine_total = None;
         vm.opp_total = None;
     }
     Some(vm)
 }
 
-/// TS `boardVMFrom` 的 `combatOf` 返回（`BoardCombatSnap`）。
+/// 单个场上随从的战斗快照（`board_vm_from` 的 `combat_of` 回调返回它）。
 #[derive(Debug, Clone, Copy, Default, PartialEq)]
 pub struct BoardCombatSnap {
     pub atk: Option<i64>,
@@ -207,13 +205,13 @@ pub struct BoardCombatSnap {
     pub damage: Option<i64>,
     pub flags: super::session::BoardFlags,
     pub titan_used: Option<i64>,
-    /// 可激活技能总数：四古神（黑暗帝国的统治，F1-01）4 项；其余可激活随从（泰坦）留空（= 3 项）。
+    /// 可激活技能总数：四古神（黑暗帝国的统治）4 项；其余可激活随从（泰坦）留空（= 3 项）。
     pub titan_max: Option<i64>,
 }
 
-/// 从会话里取某实体的战斗快照（TS `tracker.ts:906-920` 的内联 `combatOf`）；会话里没有的项留空。
+/// 从会话里取某实体的战斗快照；会话里没有的项留空。
 ///
-/// `is_old_god`：四古神名单在 `specialCounters.json` 的 `OLD_GOD_IDS`（TD-E-109，此前写死在本模块）。
+/// `is_old_god`：四古神名单在 `specialCounters.json` 的 `OLD_GOD_IDS`（此前写死在本模块）。
 #[must_use]
 pub fn board_combat_snap(
     cs: &ConstructedSession,
@@ -221,7 +219,7 @@ pub fn board_combat_snap(
     is_old_god: &dyn Fn(&str) -> bool,
 ) -> BoardCombatSnap {
     let state = cs.board.get(&entity_id);
-    // 古神第 4 项（F1-01）与泰坦共用的 1–3 合计
+    // 古神第 4 项与泰坦共用的 1–3 合计
     let titan_used = titan_abilities_used(
         cs.titan_used1.get(&entity_id).copied().unwrap_or(0),
         cs.titan_used2.get(&entity_id).copied().unwrap_or(0),
@@ -248,13 +246,13 @@ pub fn board_combat_snap(
     }
 }
 
-/// TS `hs/specialCounters.ts:196 titanAbilitiesUsed`。
+/// 泰坦三项技能里已用过的个数（三个标签各算 1）。
 #[must_use]
 pub fn titan_abilities_used(u1: i64, u2: i64, u3: i64) -> i64 {
     i64::from(u1 > 0) + i64::from(u2 > 0) + i64::from(u3 > 0)
 }
 
-/// TS `boardVMFrom`。
+/// 场面视图：双方在场随从按场序（`play_index`）稳定排序；战棋局或场上无随从时缺省。
 #[must_use]
 pub fn board_vm_from(
     bg_mode: bool,
@@ -302,7 +300,7 @@ pub fn board_vm_from(
             titan_max: combat.titan_max,
             ..BoardMinionVM::default()
         };
-        // WASM 批 4 O-02：关键词短标与身材文字
+        // 关键词短标与身材文字
         crate::game_view::decorate_board_minion(&mut vm);
         decorate(*entity_id, &mut vm);
         if m.controller == my_player_id {
@@ -341,7 +339,7 @@ mod tests {
     }
 
     /// 只认 `get` / `get_by_alias` 的最小卡库（机制池只查卡面的 `mechanics` / `races`；
-    /// 共用替身，C3-14）。
+    /// 共用替身）。
     fn db() -> MapCardsDb {
         MapCardsDb {
             dbf_lookup: false,
@@ -418,8 +416,8 @@ mod tests {
         );
     }
 
-    /// B1-1 → H-117：墓地记录不完整（重连 / 中途接入的缺口）时两侧机制池徽章与阵亡行的池标记整块不出；
-    /// H-162：两侧张数合计同样不给（观测到的几行只是下界）；逐张观测到的墓地行照旧。
+    /// 墓地记录不完整（重连 / 中途接入的缺口）时两侧机制池徽章与阵亡行的池标记整块不出；
+    /// 两侧张数合计同样不给（观测到的几行只是下界）；逐张观测到的墓地行照旧。
     #[test]
     fn incomplete_grave_hides_pool_badges_and_totals_but_keeps_rows() {
         let cards = db();
@@ -547,8 +545,8 @@ mod tests {
         assert_eq!(titan_abilities_used(1, 1, 1), 3);
     }
 
-    /// F1-01：古神第 4 项技能与 1–3 合计（1–3 与泰坦共用标签）；技能总数只给谓词认下的古神
-    /// （名单在 `specialCounters.json` 的 `OLD_GOD_IDS`，TD-E-109），泰坦与没用过技能的古神留空。
+    /// 古神第 4 项技能与 1–3 合计（1–3 与泰坦共用标签）；技能总数只给谓词认下的古神
+    /// （名单在 `specialCounters.json` 的 `OLD_GOD_IDS`），泰坦与没用过技能的古神留空。
     #[test]
     fn old_god_fourth_ability_counts() {
         let mut cs = super::ConstructedSession::default();

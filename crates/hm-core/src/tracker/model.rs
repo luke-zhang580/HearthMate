@@ -1,4 +1,4 @@
-//! `archive/electron-ts:src/main/trackerModel.ts` 的机械翻译：会话之外的纯数据结构与纯函数。
+//! 会话之外的纯数据结构与纯函数。
 
 use indexmap::{IndexMap, IndexSet};
 
@@ -13,7 +13,7 @@ use crate::types::{
 
 use super::session::DeckKnownEntry;
 
-/// 我方 / 对手卡组里的一条（TS `DeckEntry`）。
+/// 我方 / 对手卡组里的一条。
 #[derive(Debug, Clone, PartialEq, Default)]
 pub struct DeckEntry {
     pub dbf_id: i64,
@@ -22,7 +22,7 @@ pub struct DeckEntry {
     pub premium: Option<i64>,
 }
 
-/// 墓地一条（TS `GraveEntry`）。
+/// 墓地一条。
 #[derive(Debug, Clone, PartialEq, Default)]
 pub struct GraveEntry {
     pub card_id: String,
@@ -203,7 +203,7 @@ impl PlayTimeline {
         self.gap != HistoryGap::None
     }
 
-    /// 缺口与它止于的回合（复审 H-152，悬浮层计数徽章的门）：无缺口 `None`；有缺口时给缺口之后观测到的
+    /// 缺口与它止于的回合（悬浮层计数徽章的门）：无缺口 `None`；有缺口时给缺口之后观测到的
     /// 第一个回合号，还没观测到为 `turn: None`。
     pub(super) fn history_gap(&self) -> Option<crate::counters::badges::HistoryGap> {
         match self.gap {
@@ -249,7 +249,7 @@ impl std::ops::Deref for PlayTimeline {
     }
 }
 
-/// 场上持续物一条（TS `EffectEntry`）。
+/// 场上持续物一条。
 #[derive(Debug, Clone, PartialEq, Default)]
 pub struct EffectEntry {
     pub entity_id: i64,
@@ -266,13 +266,13 @@ pub struct EffectEntry {
     pub cooldown: Option<i64>,
 }
 
-// `trackerModel.ts` 的战棋结构（`BgHeroEntry` / `BgBoardSnap` / `BgMinionCombat` / `BG_BOARDS_MAX` 等）
+// 战棋结构（`BgHeroEntry` / `BgBoardSnap` / `BgMinionCombat` / `BG_BOARDS_MAX` 等）
 // 在 [`crate::bg::session`]，不在本模块。
 
-/// TS `MAX_PENDING`：localPlayer 未解析时的事件环形缓冲上限。
+/// localPlayer 未解析时的事件环形缓冲上限。
 pub const MAX_PENDING: usize = 4000;
 
-/// 不占随从格的 CARDTYPE（TS `NON_BOARD_OCCUPANCY_TYPES`）。
+/// 不占随从格的 CARDTYPE。
 pub const NON_BOARD_OCCUPANCY_TYPES: [&str; 8] = [
     "WEAPON",
     "HERO",
@@ -290,7 +290,7 @@ pub fn is_non_board_occupancy_type(card_type: &str) -> bool {
     NON_BOARD_OCCUPANCY_TYPES.contains(&card_type)
 }
 
-/// 墓地表的键 `${cardId}\0${kind}`，`kind` 是 TS `GraveKind` 的字面量。
+/// 墓地表的键 `${cardId}\0${kind}`，`kind` 是 `GraveKind` 变体的小写名。
 #[must_use]
 pub(super) fn grave_key(card_id: &str, kind: GraveKind) -> String {
     let kind = match kind {
@@ -301,7 +301,7 @@ pub(super) fn grave_key(card_id: &str, kind: GraveKind) -> String {
     format!("{card_id}\0{kind}")
 }
 
-/// 墓地条目排序权重（TS `GRAVE_KIND_ORDER`）。
+/// 墓地条目排序权重。
 #[must_use]
 pub fn grave_kind_order(kind: GraveKind) -> i64 {
     match kind {
@@ -311,7 +311,7 @@ pub fn grave_kind_order(kind: GraveKind) -> i64 {
     }
 }
 
-/// 持续物排序权重（TS `EFFECT_KIND_ORDER`）。
+/// 持续物排序权重。
 #[must_use]
 pub fn effect_kind_order(kind: EffectKind) -> i64 {
     match kind {
@@ -348,7 +348,7 @@ pub(super) fn push_effect_vm(
 pub use crate::game_type::is_battlegrounds_type;
 use crate::game_type::{is_mercenaries_type, GameType};
 
-/// 不记战绩的对局类型（TS `isUnrecordedGameType`）。
+/// 不记战绩的对局类型。
 #[must_use]
 pub fn is_unrecorded_game_type(game_type: Option<&str>) -> bool {
     let Some(gt) = game_type else { return false };
@@ -363,23 +363,23 @@ pub fn is_unrecorded_game_type(game_type: Option<&str>) -> bool {
         || crate::game_type::is_constructed_duos(Some(gt))
 }
 
-/// 日志不可完整跟踪的模式（TS `unsupportedGameMode`）。
+/// 日志不可完整跟踪的模式。
 #[must_use]
 pub fn unsupported_game_mode(game_type: Option<&str>) -> Option<UnsupportedMode> {
-    // F1-01：构筑双人模式（37.0 预埋）只兜底——告警行提示，对手区可能混入队友
+    // 构筑双人模式（37.0 预埋）只兜底——告警行提示，对手区可能混入队友
     if crate::game_type::is_constructed_duos(game_type) {
         return Some(UnsupportedMode::Duos);
     }
     is_mercenaries_type(game_type).then_some(UnsupportedMode::Mercenaries)
 }
 
-/// 战绩是否落库（TS `shouldPersistMatch`）。
+/// 战绩是否落库。
 #[must_use]
 pub fn should_persist_match(game_type: Option<&str>, record_friendly_matches: bool) -> bool {
     !GameType::VsFriend.is(game_type) || record_friendly_matches
 }
 
-/// 空 `GameVM`（TS `emptyGame`）。
+/// 空 `GameVM`。
 #[must_use]
 pub fn empty_game(in_game: bool) -> GameVM {
     GameVM {
@@ -392,7 +392,7 @@ pub fn empty_game(in_game: bool) -> GameVM {
     }
 }
 
-/// 学派计数表 → 列表（TS `schoolsToList`；按键的码点序）。
+/// 学派计数表 → 列表（按键的码点序）。
 #[must_use]
 pub fn schools_to_list(m: &IndexMap<String, i64>) -> Vec<SpellSchoolCountVM> {
     let mut out: Vec<SpellSchoolCountVM> = m
@@ -406,7 +406,7 @@ pub fn schools_to_list(m: &IndexMap<String, i64>) -> Vec<SpellSchoolCountVM> {
     out
 }
 
-/// 备牌区剩余（TS `sideboardRemaining`）。
+/// 备牌区剩余。
 #[must_use]
 pub fn sideboard_remaining(initial: i64, played: i64) -> i64 {
     (initial - played.max(0)).max(0)
@@ -420,7 +420,7 @@ fn has_quest_mechanic(card: &CardData) -> bool {
         .is_some_and(|m| m.iter().any(|x| QUEST_MECHANICS.contains(&x.as_str())))
 }
 
-/// 真·奥秘：SPELL + SECRET 且不带任务机制。查不到不当奥秘（TS `isHsSecretCard`）。
+/// 真·奥秘：SPELL + SECRET 且不带任务机制。查不到不当奥秘。
 #[must_use]
 pub fn is_hs_secret_card(card: Option<&CardData>) -> bool {
     let Some(card) = card else { return false };
@@ -430,7 +430,7 @@ pub fn is_hs_secret_card(card: Option<&CardData>) -> bool {
     card.card_type.as_deref() == Some("SPELL") && card.has_mechanic("SECRET")
 }
 
-/// SECRET 区里的任务 / 任务线（TS `isHsSecretZoneQuest`）。
+/// SECRET 区里的任务 / 任务线。
 #[must_use]
 pub fn is_hs_secret_zone_quest(card: Option<&CardData>) -> bool {
     let Some(card) = card else { return false };
@@ -442,7 +442,7 @@ pub fn is_hs_secret_zone_quest(card: Option<&CardData>) -> bool {
         && !card.has_mechanic("SECRET")
 }
 
-/// 对局中（重新）导入卡组后按本局历史近似重算 remaining（TS `replayDeckHistory`）。
+/// 对局中（重新）导入卡组后按本局历史近似重算 remaining。
 ///
 /// 返回走的是哪条路径，便于测试与排查。
 pub fn replay_deck_history(
@@ -481,7 +481,7 @@ pub fn replay_deck_history(
     ReplayPath::Fallback
 }
 
-/// [`replay_deck_history`] 走的路径（TS 的 `'entity' | 'fallback'`）。
+/// [`replay_deck_history`] 走的路径。
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum ReplayPath {
     /// 观察到实体级 DECK 事件，按离库实体逐张扣。
@@ -490,7 +490,7 @@ pub enum ReplayPath {
     Fallback,
 }
 
-/// 一副卡组的条目 + `cardId → dbf` 记忆化表的单写端（TS `DeckIndex`，T-08）：我方绑定的卡组
+/// 一副卡组的条目 + `cardId → dbf` 记忆化表的单写端：我方绑定的卡组
 /// （`Tracker::deck`）与对手导入的卡组（`SessionHistory::opp_deck`）各持一份。
 ///
 /// 不变量：条目成员变化（`add` / `clear`）必然清缓存；卡库变化（`invalidate_lookup`）只清缓存。
@@ -569,10 +569,10 @@ impl DeckIndex {
         self.by_card_id.clear();
     }
 
-    /// 记忆化的 `cardId → dbf`（TS `dbfOf`；`None` 值是负缓存）。
+    /// 记忆化的 `cardId → dbf`（`None` 值是负缓存）。
     ///
-    /// TS 把 `lookup` 作为闭包参数传进来；Rust 侧直接吃 [`CardsDb`]，
-    /// 免得同时可变借 `DeckIndex`、不可变借闭包里的 `DeckIndex::entries`。
+    /// 直接吃 [`CardsDb`] 而不收查找闭包：闭包得借住 `DeckIndex::entries`，
+    /// 与这里的 `&mut self` 借用冲突。
     pub fn dbf_of(&mut self, cards: &dyn CardsDb, card_id: &str) -> Option<i64> {
         if card_id.is_empty() {
             return None;
@@ -585,14 +585,14 @@ impl DeckIndex {
         found
     }
 
-    /// `cardId` 对应的卡组条目（TS `entryOf`）。
+    /// `cardId` 对应的卡组条目。
     pub fn entry_of_mut(&mut self, cards: &dyn CardsDb, card_id: &str) -> Option<&mut DeckEntry> {
         let dbf = self.dbf_of(cards, card_id)?;
         self.map.get_mut(&dbf)
     }
 }
 
-/// 卡组条目查找：优先 dbfId，变体按名字兜底（TS `CsOps.lookupDbfIn`）。
+/// 卡组条目查找：优先 dbfId，变体按名字兜底。
 #[must_use]
 fn lookup_dbf_in(
     cards: &dyn CardsDb,
@@ -615,7 +615,7 @@ fn lookup_dbf_in(
     None
 }
 
-/// 把牌库已知牌表转成 VM（TS `deckKnownVMs`，L3/L4）。
+/// 把牌库已知牌表转成 VM（L3/L4）。
 #[must_use]
 pub fn deck_known_vms(
     known: &IndexMap<i64, DeckKnownEntry>,
@@ -658,10 +658,10 @@ pub fn deck_known_vms(
     out
 }
 
-/// TS `Number.MAX_SAFE_INTEGER`。排序权重用它当「位置未知」的哨兵。
+/// 排序权重里「位置未知」的哨兵（2⁵³ − 1，远大于任何牌库序号）。
 const MAX_SAFE_INTEGER: i64 = 9_007_199_254_740_991;
 
-/// 排序权重：牌库顶最前、牌库底最后，中间按原始序号（TS `deckKnownOrder`）。
+/// 排序权重：牌库顶最前、牌库底最后，中间按原始序号。
 fn deck_known_order(position: Option<DeckPosition>) -> i64 {
     match position {
         Some(DeckPosition::Named(DeckPositionNamed::Top)) => -1,
@@ -671,7 +671,7 @@ fn deck_known_order(position: Option<DeckPosition>) -> i64 {
     }
 }
 
-/// 牌库顶 / 底的已知牌（TS `knownAtDeckEdge`，L4）。
+/// 牌库顶 / 底的已知牌（L4）。
 #[must_use]
 pub fn known_at_deck_edge(
     cards: &[DeckKnownCardVM],
@@ -778,7 +778,7 @@ mod tests {
             Some(UnsupportedMode::Mercenaries)
         );
         assert_eq!(unsupported_game_mode(Some("GT_RANKED")), None);
-        // F1-01：构筑双人模式不记战绩、告警；战棋双人照旧
+        // 构筑双人模式不记战绩、告警；战棋双人照旧
         assert!(is_unrecorded_game_type(Some("GT_HEARTHSTONE_DUOS_TEAMS")));
         assert!(is_unrecorded_game_type(Some("GT_HEARTHSTONE_DUOS_RANDOMS")));
         assert!(!is_unrecorded_game_type(Some("GT_BATTLEGROUNDS_DUO")));
