@@ -3,14 +3,14 @@
 //! 皮肤引擎本体在 `hm_contract::skin`（编辑器通过只读草稿 IPC 使用）。这里只做宿主侧的
 //! 三件事：
 //!
-//! 1. **`AppState.skin` 分片**（[`SkinShardCache::shard`]）：从设置分片（脱敏副本，皮肤键不受脱敏影响）抄出 12 个
+//! 1. **`AppState.skin` 分片**（[`SkinShardCache::shard`](crate::skin_vm::SkinShardCache::shard)）：从设置分片（脱敏副本，皮肤键不受脱敏影响）抄出 12 个
 //!    `skin*` 键 + `overlayOpacity`，算一份 `SkinFrameVM`（主窗 / 悬浮层各一套令牌表与宿主属性；基底
 //!    「跟随系统」时另带系统浅色那两套）。两级记忆化：设置分片没换（同修订号、同一个 `Arc`）
 //!    直接复用，连指纹都不算；设置改过才算**皮肤输入指纹**——改的不是皮肤键就复用、不重发。指纹即分片
 //!    版本号（同指纹 ⇒ 同内容，纯函数）。
-//! 2. **`set-setting` 写入闸**（[`screen_skin_patch`]）：补丁里的 `skinAdvancedJson` 过一遍
+//! 2. **`set-setting` 写入闸**（[`screen_skin_patch`](crate::skin_vm::screen_skin_patch)）：补丁里的 `skinAdvancedJson` 过一遍
 //!    `advanced_json_issues`，不过就从补丁里摘掉；摘掉的原因随回包 `IpcApplied.skinIssues` 回给渲染层。
-//! 3. **`skin-import` 读入闸**（[`skin_import_issues`]）：同一份校验。不收**不再**回 `badData`——原文照回、
+//! 3. **`skin-import` 读入闸**（[`skin_import_issues`](crate::skin_vm::skin_import_issues)）：同一份校验。不收**不再**回 `badData`——原文照回、
 //!    原因随 `SkinImportReply.issues`（渲染层照修前填进编辑框、逐条列原因、不落盘）；`badData` 只留给形状不对。
 //!
 //! # 帧载荷
@@ -20,8 +20,8 @@
 //!
 //! # 记忆化的锁
 //!
-//! [`SkinShardCache`] 每个 `AppContext` 一份（帧装配经 `DataPlane` 拿到同一份，主窗标题栏经 `AppContext` 拿），
-//! 里面是一把叶子锁（不进锁秩系统，同 `stores.rs` 模块头「其余小锁」）：持锁只读 / 换一份 [`SkinShardMemo`]，
+//! [`SkinShardCache`](crate::skin_vm::SkinShardCache) 每个 `AppContext` 一份（帧装配经 `DataPlane` 拿到同一份，主窗标题栏经 `AppContext` 拿），
+//! 里面是一把叶子锁（不进锁秩系统，同 `stores.rs` 模块头「其余小锁」）：持锁只读 / 换一份 [`SkinShardMemo`](crate::skin_vm::SkinShardMemo)，
 //! 不取任何锁，指纹与派生都在锁外做。快路径的键是「设置修订号 + 设置分片的 `Arc` 身份」：修订号只在一份设置存储里
 //! 递增，同一份备忘录喂进别的设置来源（测试里共用一份数据面）时单看它会串值；`Arc` 身份全局唯一（备忘录自己持有
 //! 一份克隆，地址不会被复用），两者都对上才说明是同一份设置。慢路径的键仍是内容指纹，同样不串值。

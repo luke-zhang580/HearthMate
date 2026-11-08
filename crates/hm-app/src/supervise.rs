@@ -3,11 +3,11 @@
 //! 日志轮询 / 穿透 60 fps / 内存读取线程 / 引擎定时器 / 跟窗采样 / 进程探测这几条常驻循环，
 //! 此前任何一拍 panic 都会让整条循环永久停摆且没有任何提示——穿透循环恰好死在「不穿透」态时，
 //! 悬浮层整屏吃鼠标，游戏点不动。存储 flush 循环同样按拍隔离；落库链的持久化线程
-//! 按消息隔离：一份投递 panic 只丢那一份、不退避，同样计进这里（[`Supervisor::note_skipped`]）。
+//! 按消息隔离：一份投递 panic 只丢那一份、不退避，同样计进这里（[`Supervisor::note_skipped`](crate::supervise::Supervisor::note_skipped)）。
 //!
 //! 口径：
 //!
-//! - **每拍**外包 `catch_unwind(AssertUnwindSafe(..))`（异步拍用 [`CatchUnwind`]）；
+//! - **每拍**外包 `catch_unwind(AssertUnwindSafe(..))`（异步拍用 [`CatchUnwind`](crate::supervise::CatchUnwind)）；
 //! - panic 时记一条 error 日志、重启计数 +1、按连续失败次数指数退避（250 ms 起、封顶 30 s），
 //!   **退避后重建该循环的私有状态**再继续（旧状态可能停在半途，不能接着用）；
 //! - 成功一拍刷新 `lastTickAt`、清零连续失败；
@@ -19,13 +19,13 @@
 //! 处理）——引擎内部的解析器锁不随循环重建，
 //! 中毒时先重置解析器、清中毒标记再继续（`engine::lock_or_recover`）。
 //! `AppContext::runtime()` 下的安装目录缓存 / 显示器基线与滚动日志的锁同样按毒化恢复
-//! （[`lock_recover`]；此前三处 `lock()` 失败即放弃，一次 panic 之后整会话失效）。
+//! （[`lock_recover`](crate::supervise::lock_recover)；此前三处 `lock()` 失败即放弃，一次 panic 之后整会话失效）。
 //!
 //! # 主线程回调
 //!
 //! 上面的续命只覆盖命令线程与这几条循环。事件循环主线程上的回调（托盘菜单、全局热键、窗口事件、
 //! `RunEvent` 各分支）panic 时，tao 先暂存 payload、事件循环退出时再 `resume_unwind`，整个进程
-//! 以 101 退出。这些入口一律经 [`guard_main`] 就地接住。
+//! 以 101 退出。这些入口一律经 [`guard_main`](crate::supervise::guard_main) 就地接住。
 
 use std::future::Future;
 use std::panic::{catch_unwind, AssertUnwindSafe};

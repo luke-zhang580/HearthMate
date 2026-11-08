@@ -1,7 +1,7 @@
 //! 阻塞池凭证：用类型守住「主线程回调只做投递」「进程探测的文件 IO 不占
 //! tokio 工作线程」两条约束。
 //!
-//! [`OnBlockingPool`] 只有 [`spawn`] 造得出来，只在它交给闭包的那一刻拿得到，且带不出这条线程
+//! [`OnBlockingPool`](crate::blocking::OnBlockingPool) 只有 [`spawn`](crate::blocking::spawn) 造得出来，只在它交给闭包的那一刻拿得到，且带不出这条线程
 //! （`!Send`，也就进不了另一个 `spawn` 的闭包或返回值）。要求它作入参的函数——托盘两个开关的读改写
 //! （写 settings.json / 凭据管理器）、热键动作、进程探测一拍的文件 IO——在事件循环主线程的回调里、
 //! 或 tokio 工作线程上的 async 拍体里直接调就编译不过。

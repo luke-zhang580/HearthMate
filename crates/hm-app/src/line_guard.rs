@@ -5,20 +5,20 @@
 //! 又 panic，追踪永久失效。
 //!
 //! 现在：引擎的四个逐行入口（Power / LoadingScreen / Decks / Arena）每处理一行先经
-//! [`LineGuard::enter`] 记下这一行的指纹（处理完整批经 [`LineGuard::leave`] 清掉）。监督器接住
-//! 一拍 panic 之后，日志轮询线程调 [`LineGuard::note_panic`]：panic 落在某一行的处理里，就给这一行
-//! 记一次；**同一行连续 [`POISON_STRIKES`] 次**判为毒行，此后 `enter` 对它返回 `false`、调用方跳过，
+//! [`LineGuard::enter`](crate::line_guard::LineGuard::enter) 记下这一行的指纹（处理完整批经 [`LineGuard::leave`](crate::line_guard::LineGuard::leave) 清掉）。监督器接住
+//! 一拍 panic 之后，日志轮询线程调 [`LineGuard::note_panic`](crate::line_guard::LineGuard::note_panic)：panic 落在某一行的处理里，就给这一行
+//! 记一次；**同一行连续 [`POISON_STRIKES`](crate::line_guard::POISON_STRIKES) 次**判为毒行，此后 `enter` 对它返回 `false`、调用方跳过，
 //! 重放从它之后照常继续。退避口径不变。
 //!
 //! 口径：
 //!
 //! - 指纹 = 文件 + 整行内容的哈希（不是偏移）：冷追赶重放与增量读读到的是同一行文本，偏移却分属
 //!   两条读路；内容相同的另一行同样会 panic，一并跳过正是想要的；
-//! - 「连续」：中间夹着别的行的 panic、或这一行之后被完整处理过一次（[`LineGuard::leave`] 时它在
+//! - 「连续」：中间夹着别的行的 panic、或这一行之后被完整处理过一次（[`LineGuard::leave`](crate::line_guard::LineGuard::leave) 时它在
 //!   这一批里），计数清零——偶发的、与行无关的 panic 不会把好行判成毒行；
 //! - panic 不在行内（在途为空：整批行处理完之后把事件投给 Tracker / watcher 自己的读写）无法归因，
 //!   只清连续计数，仍按旧口径退避重启；
-//! - 毒行集合封顶 [`POISON_MAX`]，满了不再收新的（退回旧口径），防止异常日志把它撑大；
+//! - 毒行集合封顶 [`POISON_MAX`](crate::line_guard::POISON_MAX)，满了不再收新的（退回旧口径），防止异常日志把它撑大；
 //! - 引擎槽不随日志循环重建，`reset_session` 也不清它：毒行与计数保留到进程退出，经
 //!   `hs.logIngestIssues`（`lines-skipped`）进状态页「已跳过 N 行损坏日志」。
 

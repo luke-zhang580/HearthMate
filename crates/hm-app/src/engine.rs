@@ -461,7 +461,7 @@ impl std::fmt::Debug for Engine {
 impl Engine {
     /// 装配（TS `bootTracker` 那一段）。
     ///
-    /// - `cards`：与命令层共享的同一份卡库（[`crate::context::AppContext::cards`]）；
+    /// - `cards`：与命令层共享的同一份卡库（[`crate::stores::Stores::cards_snapshot`]）；
     /// - `rules_dir`：随包 `data/rules`（打包后随资源走，开发档回落仓库根，口径见
     ///   `crate::app::bundled_data_dir`）。读不到就按 [`RuleSet`] 的降级口径跑空表，
     ///   逐份留痕进日志——**不 panic，也不用半份表**。

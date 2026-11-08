@@ -1,6 +1,6 @@
 //! 代理「跟随系统」：Windows 上按 WinHTTP 解析 PAC / WPAD、按请求地址取代理。
 //!
-//! 装配点是 [`crate::stores::build_http_client`]：`proxyMode = system` 时经 [`system_mode_proxy`] 取一个
+//! 装配点是 [`crate::stores::build_http_client`]：`proxyMode = system` 时经 [`system_mode_proxy`](crate::system_proxy::system_mode_proxy) 取一个
 //! `reqwest::Proxy`，没有就沿用 reqwest 的系统代理匹配器。
 //!
 //! | 平台 / 情形 | 「跟随系统」怎么取代理 |
@@ -16,7 +16,7 @@
 //!
 //! # 诊断
 //!
-//! [`proxy_route_report`]：当前出网口径一句话，写进诊断包 `environment.txt` 的 `proxyRoute` 行——
+//! [`proxy_route_report`](crate::system_proxy::proxy_route_report)：当前出网口径一句话，写进诊断包 `environment.txt` 的 `proxyRoute` 行——
 //! 「跟随系统」这次走的是 WPAD、PAC、固定代理还是直连、为哪个地址、自动来源失败了几次（WinHTTP 错误码）。
 //! 路由变化与自动来源失败另写 `[net]` 日志。
 

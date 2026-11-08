@@ -4,14 +4,14 @@
 //!
 //! ## 1. 模块分工
 //!
-//! - [`obs`]：OBS 自动录制（[`obs::ObsIntegration`]；传输、协议与 Identify 鉴权都由 `obws` 做）。认证类关闭码
-//!   4007 / 4008 / 4009 熔断（[`obs::obs_close_is_fatal_auth`]），缺省只连本机地址
-//!   （[`obs::is_loopback_obs_url`]；`obsAllowRemote` 可放行远程），重连抖动 ±15%
+//! - [`obs`](crate::integrations::obs)：OBS 自动录制（[`obs::ObsIntegration`](crate::integrations::obs::ObsIntegration)；传输、协议与 Identify 鉴权都由 `obws` 做）。认证类关闭码
+//!   4007 / 4008 / 4009 熔断（[`obs::obs_close_is_fatal_auth`](crate::integrations::obs::obs_close_is_fatal_auth)），缺省只连本机地址
+//!   （[`obs::is_loopback_obs_url`](crate::integrations::obs::is_loopback_obs_url)；`obsAllowRemote` 可放行远程），重连抖动 ±15%
 //!   （[`hm_data::backoff::jitter_ms`]）；状态位见下文 §2。
-//! - [`twitch`]：Twitch 聊天机器人（[`twitch::TwitchIntegration`]，手写最小 IRC，理由见下文 §4）。入站频道 / 昵称走
+//! - [`twitch`](crate::integrations::twitch)：Twitch 聊天机器人（[`twitch::TwitchIntegration`](crate::integrations::twitch::TwitchIntegration)，手写最小 IRC，理由见下文 §4）。入站频道 / 昵称走
 //!   白名单 `^[a-z0-9_]{1,25}$`，出站剥 CR/LF、截断 400，行缓冲无换行时上限 64 KiB，重连退避 10 s → 5 min +
-//!   抖动（[`twitch::TwitchBackoff`]），`!deck` 只透出卡组名 + 卡组码。
-//! - [`http_overlay`]：OBS 浏览器源覆盖页（[`http_overlay::HttpOverlayIntegration`]，`axum`）。Host 头只认本机
+//!   抖动（[`twitch::TwitchBackoff`](crate::integrations::twitch::TwitchBackoff)），`!deck` 只透出卡组名 + 卡组码。
+//! - [`http_overlay`](crate::integrations::http_overlay)：OBS 浏览器源覆盖页（[`http_overlay::HttpOverlayIntegration`](crate::integrations::http_overlay::HttpOverlayIntegration)，`axum`）。Host 头只认本机
 //!   （防 DNS rebinding），端口非法 / 越界回退 9666。
 //! - 主播模式脱敏是纯函数，在 [`hm_domain::streamer`]；密钥存储在 [`crate::secrets`]（`keyring`）。
 //!
@@ -20,7 +20,7 @@
 //! 录像只服务三条用户可见语义，状态也只为这三条留：
 //!
 //! 1. **开局开录**（`inGame` 上沿 → `StartRecord`）；
-//! 2. **终局停录**（`inGame` 下沿 → `StopRecord`；有结果时延后 [`obs::OBS_STOP_DELAY_MS`]）；
+//! 2. **终局停录**（`inGame` 下沿 → `StopRecord`；有结果时延后 [`obs::OBS_STOP_DELAY_MS`](crate::integrations::obs::OBS_STOP_DELAY_MS)）；
 //! 3. **我们开的才停**（`owned` 为真才发 `StopRecord`；他人录像只置提示位不打断）。
 //!
 //! 其余口径：
@@ -30,13 +30,13 @@
 //!   所有权绑端点：换端点时（`obs::apply_retarget`）所有权与上下沿基准清零。
 //! - `obws` 的请求在断线时直接 `Err`，没有「`StartRecord` 应答随断线丢失」的半所有权要收敛。所有权与上下沿基准
 //!   跨重连保留，重连后先按 `GetRecordStatus` 实况收敛所有权，第一拍再按「此刻是否应在录」补断线期间错过的沿。
-//! - configure 是发一条命令给单个任务，天然串行；对账是任务主循环里固定节拍（[`obs::OBS_RECONCILE_TICK`]）的
+//! - configure 是发一条命令给单个任务，天然串行；对账是任务主循环里固定节拍（[`obs::OBS_RECONCILE_TICK`](crate::integrations::obs::OBS_RECONCILE_TICK)）的
 //!   一次 `GetRecordStatus`，无重入可能。
 //! - 退出：`stop()` 直接结束任务（之后没有消费者，不必另拒新的 `StartRecord`），其中只发一次 best-effort
 //!   `StopRecord` + 超时。退出流程要不要等 OBS 停录属于窗口 / 生命周期，归 `app.rs`。
 //!
 //! 握手超时：`obws` 的 `connect_timeout` 只管 TCP / TLS / WS 升级，整个握手由 `connect_or_shutdown`
-//! 再罩一层 [`obs::OBS_HANDSHAKE_TIMEOUT_MS`]（`obs.rs` 模块头第 3 条）。认证熔断看 `obws` 的
+//! 再罩一层 [`obs::OBS_HANDSHAKE_TIMEOUT_MS`](crate::integrations::obs::OBS_HANDSHAKE_TIMEOUT_MS)（`obs.rs` 模块头第 3 条）。认证熔断看 `obws` 的
 //! `HandshakeError::ConnectionClosed` 带的 4007/4008/4009；另有非回环地址缺省拒连、10→60 s 退避 + 抖动、
 //! 他人录像提示位 `foreign_recording`。
 //!
@@ -46,14 +46,14 @@
 //! 服务端在 `PASS`/`NICK` 之后回 `:tmi.twitch.tv NOTICE * :Login authentication failed`
 //! 而**不是**关闭 TCP 连接，因此：
 //!
-//! - 收到 [`twitch::IrcLine::AuthFail`] 即认定令牌不可用：**停止重连**（`auth_failed` 置位），
-//!   原文截断 200 字符后经 [`twitch::TwitchStatus::auth_error`] 透到状态页
+//! - 收到 [`twitch::IrcLine::AuthFail`](crate::integrations::twitch::IrcLine::AuthFail) 即认定令牌不可用：**停止重连**（`auth_failed` 置位），
+//!   原文截断 200 字符后经 [`twitch::TwitchStatus::auth_error`](crate::integrations::twitch::TwitchStatus::auth_error) 透到状态页
 //!   （`AppState.hs.twitchAuthError`，i18n `status.twitchAuthFailed`）。继续重连只会再次
 //!   失败并可能触发 Twitch 侧限流。
 //! - **复活路径是设置里的令牌变了**：`start()` 收到与当前不同的 `channel`/`oauth`/`nick`
 //!   即清空 `auth_failed` 与 `auth_error` 并重新连接。令牌可以是用户手工粘贴的，
 //!   也可以是下面的 Device Code 授权 / 续期写进来的——两者都经设置写入，走同一条路径。
-//! - **令牌获取与续期**（[`twitch_auth`]）：设置页「连接 Twitch」走 OAuth Device Code
+//! - **令牌获取与续期**（[`twitch_auth`](crate::integrations::twitch_auth)）：设置页「连接 Twitch」走 OAuth Device Code
 //!   授权（公开客户端，只要构建时注入的 `HM_TWITCH_CLIENT_ID`，**不要** client secret），拿到的令牌经
 //!   宿主写设置（`crate::context::write_host_settings`，副作用经 ipc 注册的钩子跑）落 `twitchOauth`，refresh token 与到期时刻进
 //!   集成密钥库（[`crate::secrets::KEY_TWITCH_REFRESH`]）；续期线程到期前 15 分钟用 refresh token 换新令牌。
@@ -74,14 +74,14 @@
 //! 每命令 10 s 冷却。把这些语义套在 crate 的内部循环外面，代码量与直接手写
 //! 一个只做 `PASS/NICK/JOIN/PING/PONG/PRIVMSG` 的行解析器相当，却多一层不可控。
 //!
-//! 因此 [`twitch`] 直接用 `tokio-rustls` + `webpki-roots` 建 TLS，行解析是本模块自己的
-//! [`twitch::parse_irc_line`]（各分支有单测覆盖）。
+//! 因此 [`twitch`](crate::integrations::twitch) 直接用 `tokio-rustls` + `webpki-roots` 建 TLS，行解析是本模块自己的
+//! [`twitch::parse_irc_line`](crate::integrations::twitch::parse_irc_line)（各分支有单测覆盖）。
 //!
 //! ## 5. 生命周期
 //!
 //! 三个集成都是 `start(settings, host) / stop() / status()` 三件套，由 `app.rs` 的
-//! `AppContext` 持有并在设置变更时重新 `start`。真值经 [`IntegrationHost`] 注入：
-//! 本模块给 trait 与桩实现；真值由 [`host`] 接到引擎与 `Stores`。
+//! `AppContext` 持有并在设置变更时重新 `start`。真值经 [`IntegrationHost`](crate::integrations::IntegrationHost) 注入：
+//! 本模块给 trait 与桩实现；真值由 [`host`](crate::integrations::host) 接到引擎与 `Stores`。
 
 #![deny(unsafe_code)]
 
@@ -175,7 +175,7 @@ pub trait IntegrationHost: std::fmt::Debug + Send + Sync + 'static {
 
     /// 某个集成的状态变了（连上 / 断开 / 认证熔断 / 他人录像…）。
     ///
-    /// 由集成任务旁挂的转发任务（[`forward_status_changes`]）在状态 `watch` 每次变化时调用，
+    /// 由集成任务旁挂的转发任务（`spawn_status_forwarder`）在状态 `watch` 每次变化时调用，
     /// **不在** [`host::IntegrationsState`] 锁内——真实现据此把新状态发布进帧并广播。
     /// 默认空实现：桩与单测不关心。
     fn status_changed(&self) {}

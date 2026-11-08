@@ -1,11 +1,11 @@
-//! 集成共享错误类型 [`IntegrationError`]。
+//! 集成共享错误类型 [`IntegrationError`](crate::integration_error::IntegrationError)。
 //!
 //! 分层归基础设施层：只依赖 `std` 与 `thiserror`，不引用 crate 内任何模块。单独成模块是为了让存储层的
 //! [`crate::secrets`]（`SecretStore` 的返回类型）不必经 `crate::integrations` 取错误类型——否则
 //! settings → secrets → integrations → … 照样成环。
 //!
 //! 老路径 `crate::integrations::IntegrationError` 经 `integrations/mod.rs` 的 `pub use` 照常解析，
-//! `integrations/*` 内部调用方不改。变体、`Display` 文案与 [`IntegrationError::is_expected_state`]
+//! `integrations/*` 内部调用方不改。变体、`Display` 文案与 [`IntegrationError::is_expected_state`](crate::integration_error::IntegrationError::is_expected_state)
 //! 逐字未动。
 
 /// 三个集成共享的错误类型。

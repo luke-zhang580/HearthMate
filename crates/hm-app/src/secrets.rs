@@ -1,7 +1,7 @@
 //! 密钥存储：设置（`settings.rs`，`twitchOauth` / `obsPassword`）与集成（`integrations/{host,twitch_auth}.rs`）
 //! 共用的后端 [`SecretStore`]，外加覆盖页 token 的装载与轮换。
 //!
-//! 分层归存储层，只向下引用基础设施层（错误类型 [`IntegrationError`] 所在的 [`crate::integration_error`]、`supervise`）
+//! 分层归存储层，只向下引用基础设施层（错误类型 [`IntegrationError`](crate::integration_error::IntegrationError) 所在的 [`crate::integration_error`]、`supervise`）
 //! 与外部 crate。覆盖页 token 的纯判据（`TOKEN_HEX_LEN`、[`token_is_well_formed`]、
 //! [`http_overlay_token_needs_persist`]）在 [`hm_domain::text`]；要随机数的 [`new_token`] /
 //! [`normalize_or_new_token`] 在本模块。

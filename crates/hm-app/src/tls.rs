@@ -12,7 +12,7 @@
 //! 现在由 [`crate::run`] 在建 `tauri::Builder` 之前统一装 **aws-lc-rs**：与 reqwest 自带的默认完全
 //! 同一套（`reqwest::async_impl::client::default_rustls_crypto_provider`），出网行为对所有用户不变；
 //! OBS `wss://` 随之也走 aws-lc-rs。Twitch 仍显式 `builder_with_provider(ring)`，不受进程默认影响。
-//! 诊断包 `environment.txt` 的 `tlsProvider` 行记这里装上的是什么（[`process_crypto_provider_name`]）。
+//! 诊断包 `environment.txt` 的 `tlsProvider` 行记这里装上的是什么（[`process_crypto_provider_name`](crate::tls::process_crypto_provider_name)）。
 
 use std::sync::OnceLock;
 

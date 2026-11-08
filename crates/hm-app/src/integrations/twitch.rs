@@ -436,7 +436,7 @@ const WR_SEGMENT_SEP: &str = " | ";
 
 /// `!wr` 的回复正文（用户拍板 2026-09-24）。
 ///
-/// 胜负只数非战棋（战棋「前四记 WON」不算胜，[`hm_data::matches::record::today_record_from`]）；
+/// 胜负只数非战棋（战棋「前四记 WON」不算胜，[`IntegrationHost::winrate_summary`]）；
 /// 战棋按名次单独说：
 ///
 /// - 当天**只打了战棋**：「今日战棋 n 局 · 均名次 x · 前四 y%」，Duo 用前二

@@ -5,10 +5,10 @@
 //! `[boot]`、旧进程仍在——这条链在某一步停住了，读码定不了是哪一步（事件循环没收到退出请求，或卡在清理的某一步）。
 //!
 //! 这里补两件事：
-//! - 退出清理逐步记在 [`crate::context::RuntimeFlags`] 上（[`ShutdownStage`]），`[shutdown]` 日志带每步用时；
-//! - 发起重启时起一条看门狗线程（[`request_restart`]）：到点进程还在，就按清理走到哪一步（[`watchdog_plan`]）限时落盘、
-//!   自行拉起同一可执行文件（同参数，环境照常继承）并结束本进程。新进程带 [`RESTART_WAIT_PID_ENV`]，在单实例检查
-//!   之前先等旧进程退出（[`wait_for_previous_instance`]）——否则单实例插件会把参数转交给还没退出的旧进程、自己退出。
+//! - 退出清理逐步记在 [`crate::context::RuntimeFlags`] 上（[`ShutdownStage`](crate::shutdown_stage::ShutdownStage)），`[shutdown]` 日志带每步用时；
+//! - 发起重启时起一条看门狗线程（[`request_restart`](crate::restart_guard::request_restart)）：到点进程还在，就按清理走到哪一步（[`watchdog_plan`](crate::restart_guard::watchdog_plan)）限时落盘、
+//!   自行拉起同一可执行文件（同参数，环境照常继承）并结束本进程。新进程带 [`RESTART_WAIT_PID_ENV`](crate::restart_guard::RESTART_WAIT_PID_ENV)，在单实例检查
+//!   之前先等旧进程退出（[`wait_for_previous_instance`](crate::restart_guard::wait_for_previous_instance)）——否则单实例插件会把参数转交给还没退出的旧进程、自己退出。
 
 #[cfg(windows)]
 use std::sync::atomic::{AtomicBool, Ordering};
