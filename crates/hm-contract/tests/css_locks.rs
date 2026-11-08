@@ -13,8 +13,9 @@ use std::collections::BTreeMap;
 
 use hm_contract::repo_root;
 use hm_contract::skin::{
-    base_switch_patch, contrast, derive_simple, over, parse_color, preset_bg_color, preset_skin,
-    resolve_color, skin_to_css_vars, Rgb, SkinHost, SkinSettings, SkinTone, SkinVars, PRESET_IDS,
+    base_switch_patch, contrast, derive_simple, luminance, over, parse_color, preset_bg_color,
+    preset_skin, resolve_color, rgb_to_hex, skin_hosts_vm, skin_to_css_vars, Rgb, SkinHost,
+    SkinSettings, SkinTone, SkinVars, ACCENT_POINTS, PRESET_IDS, WARN_AMBER_FALLBACK,
 };
 use hm_contract::types::SkinBase;
 
@@ -140,6 +141,23 @@ fn settings(preset: &str, base: SkinBase, bg: Option<String>) -> SkinSettings {
 /// 简单层派生后取指定宿主的令牌表（不收集提示）。
 fn vars_of(s: &SkinSettings, prefers_light: bool, host: SkinHost) -> SkinVars {
     skin_to_css_vars(&derive_simple(s, prefers_light), host, None)
+}
+
+/// 应用里该宿主实际注入的令牌表：宿主经 `skin_hosts_vm` 出表，双态联动的悬浮层换成暮云水墨 · 深色
+/// （[`vars_of`] 不经这一步）。独立面板窗与悬浮层同表。
+fn host_vars(s: &SkinSettings, prefers_light: bool, host: SkinHost) -> SkinVars {
+    // 悬浮层不透明度只进 panelAlpha、不进令牌表，取出厂值
+    let hosts = skin_hosts_vm(s, 0.94, prefers_light);
+    if host == SkinHost::Main {
+        hosts.main.css_vars
+    } else {
+        hosts.overlay.css_vars
+    }
+}
+
+/// 出厂设置下悬浮层（含独立面板窗）实际注入的令牌表：暮云水墨 · 深色。
+fn factory_overlay_vars() -> SkinVars {
+    host_vars(&SkinSettings::default(), false, SkinHost::Overlay)
 }
 
 /// 令牌值；表里没有就失败。
@@ -308,8 +326,8 @@ fn ir2_f_01_overlay_panel_blocks_equal_a_b() {
         }
     }
     // B 段里不进内联表的令牌必须全部在表里：漏一个，石板 + 浅色下它就又按主窗底色落到深面板上。
-    // 注入表的键集合与预设 / 基底无关，石板深色即可
-    let inline = vars_of(&SkinSettings::default(), false, SkinHost::Overlay);
+    // 注入表的键集合与预设 / 基底无关，出厂设置即可
+    let inline = factory_overlay_vars();
     let missing: Vec<&String> = b
         .keys()
         .filter(|k| !inline.contains_key(k.as_str()) && !PANEL_TOKENS.contains(&k.as_str()))
@@ -732,23 +750,57 @@ fn selector_subset_matches_like_the_dom() {
 /* ───────────────────────── 悬浮层图标对比度 ───────────────────────── */
 
 /// 静止态图标（二级字）与开锁角标（warn 字）压面板面 ≥3:1，深浅两套皮肤。
+/// 深色档取应用里真实的出厂悬浮层（双态联动换成的暮云水墨）与显式的石板 · 深色，浅色档取象牙。
 #[test]
 fn ir2_f_10_f_23_idle_icons_reach_3_to_1() {
-    for (label, s) in [
-        ("石板 · 深色", SkinSettings::default()),
+    let rows = [
+        (
+            "出厂悬浮层 · 暮云水墨",
+            SkinTone::Dark,
+            factory_overlay_vars(),
+        ),
+        (
+            "石板 · 深色",
+            SkinTone::Dark,
+            host_vars(
+                &settings("slate", SkinBase::Dark, None),
+                false,
+                SkinHost::Overlay,
+            ),
+        ),
         (
             "象牙 · 浅色",
-            settings("ivory", SkinBase::Light, Some("#f2f2f5".to_string())),
+            SkinTone::Light,
+            host_vars(
+                &settings("ivory", SkinBase::Light, Some("#f2f2f5".to_string())),
+                false,
+                SkinHost::Overlay,
+            ),
         ),
-    ] {
-        let vars = vars_of(&s, false, SkinHost::Overlay);
-        let bg = triple(var(&vars, "--hm-surface-rgb"));
+    ];
+    let mut faces = Vec::new();
+    for (label, tone, vars) in &rows {
+        let bg = triple(var(vars, "--hm-surface-rgb"));
+        faces.push((*label, *tone, luminance(bg)));
         for key in ["--hm-text-2", "--hm-warn-text", "--hm-text"] {
-            let fg = parse_color(var(&vars, key))
-                .unwrap_or_else(|| panic!("{label} 取不到 {key}：{}", var(&vars, key)));
+            let fg = parse_color(var(vars, key))
+                .unwrap_or_else(|| panic!("{label} 取不到 {key}：{}", var(vars, key)));
             let ratio = contrast(fg, bg);
             assert!(ratio >= 3.0, "{label} {key} 压面板面只有 {ratio:.2}:1");
         }
+    }
+    // 深色行的面板面必须比浅色行暗：两档塌成同一档时，深色那档就没人查了
+    let light = faces
+        .iter()
+        .filter(|(_, tone, _)| *tone == SkinTone::Light)
+        .map(|(_, _, lum)| *lum)
+        .fold(f64::INFINITY, f64::min);
+    assert!(light.is_finite(), "没有浅色行，明暗守卫不作数");
+    for (label, tone, lum) in &faces {
+        assert!(
+            *tone == SkinTone::Light || *lum < light,
+            "{label} 的面板面亮度 {lum:.3} 不低于浅色行的 {light:.3}，深色档没查到"
+        );
     }
 }
 
@@ -836,11 +888,11 @@ fn gem_unknown_stops(tokens: &str) -> Option<[String; 2]> {
     })
 }
 
-/// 悬浮层未知牌的「?」宝石用正文色，这里只锁算术一半：出厂皮肤的正文色压 `--hm-gem-unknown` 两端色标 ≥4.5。
+/// 悬浮层未知牌的「?」宝石用正文色，这里只锁算术一半：出厂悬浮层（[`factory_overlay_vars`]）的正文色压 `--hm-gem-unknown` 两端色标 ≥4.5。
 /// 「`#gem-unknown` 的 color 层叠胜出值是 var(--hm-text)」那一半不在本文件。
 #[test]
 fn ir2_f_12_unknown_gem_mark_reaches_4_5() {
-    let vars = vars_of(&SkinSettings::default(), false, SkinHost::Overlay);
+    let vars = factory_overlay_vars();
     let fg = parse_color(var(&vars, "--hm-text")).expect("取不到 --hm-text");
     let stops = vars
         .get("--hm-gem-unknown")
@@ -1201,4 +1253,217 @@ fn ir_h2_02_counter_proof_main_dark_text_needs_halo() {
             "{preset}：--hm-text 直接压卡图黑端 {ratio:.2}:1——反证不成立"
         );
     }
+}
+
+/* ───────────────────────── 警示字 × 强调色点 ───────────────────────── */
+
+/// 一组设置在应用里实际注入的警示字压各自底色（[`host_vars`]）：主窗压 `--hm-base`，悬浮层（含独立面板窗）压面板面，
+/// 舞台格的 `--hm-stage-warn-text` 压舞台底叠黑 / 中灰 / 白三种游戏像素里最差的那个。不足 4.5:1 的写进 `low`；
+/// 返回（琥珀回退是否触发, 主窗 / 悬浮层 / 舞台三处的最差底是不是浅底）。
+fn warn_text_faces(
+    label: &str,
+    s: &SkinSettings,
+    prefers_light: bool,
+    low: &mut Vec<String>,
+) -> (bool, [bool; 3]) {
+    let main = host_vars(s, prefers_light, SkinHost::Main);
+    let overlay = host_vars(s, prefers_light, SkinHost::Overlay);
+    let mut check = |host: &str, vars: &SkinVars, key: &str, unders: Vec<(String, Rgb)>| {
+        let fg = color_of(Some(var(vars, key)), key);
+        let (ratio, under, bg) = unders
+            .into_iter()
+            .map(|(under, bg)| (contrast(fg, bg), under, bg))
+            .min_by(|a, b| a.0.total_cmp(&b.0))
+            .expect("每处至少一种底");
+        if ratio < 4.5 {
+            low.push(format!(
+                "{label} · {host} {key} {} 压{under} {}：{ratio:.2}:1",
+                var(vars, key),
+                rgb_to_hex(bg)
+            ));
+        }
+        tone_of(bg) == SkinTone::Light
+    };
+    let base = color_of(Some(var(&main, "--hm-base")), "--hm-base");
+    let panel = triple(var(&overlay, "--hm-surface-rgb"));
+    let stage = color_of(Some(var(&overlay, "--hm-stage-bg")), "--hm-stage-bg");
+    let light = [
+        check(
+            "主窗",
+            &main,
+            "--hm-warn-text",
+            vec![("--hm-base".into(), base)],
+        ),
+        check(
+            "悬浮层",
+            &overlay,
+            "--hm-warn-text",
+            vec![("面板面".into(), panel)],
+        ),
+        check(
+            "悬浮层",
+            &overlay,
+            "--hm-stage-warn-text",
+            [0.0, 128.0, 255.0]
+                .map(|px| (format!("舞台底/像素{px}"), over(stage, gray(px))))
+                .into(),
+        ),
+    ];
+    let amber = [&main, &overlay]
+        .iter()
+        .any(|vars| var(vars, "--hm-warn") == WARN_AMBER_FALLBACK);
+    (amber, light)
+}
+
+/// 警示字（`--hm-warn-text`：「炉石未运行」、回合 ≥55s、可考虑替换等正文字）压各自底色 ≥4.5:1：全部预设 × 深 / 浅 /
+/// 跟随系统 × 六个强调色点（琥珀点让 hue 守卫把 warn 换成橙），按应用里实际注入的两套宿主令牌算（[`warn_text_faces`]）。
+#[test]
+fn warn_text_reaches_4_5_for_every_accent_point() {
+    let bases = [
+        ("深色", SkinBase::Dark, false),
+        ("浅色", SkinBase::Light, false),
+        ("跟随系统 · 系统浅色", SkinBase::Auto, true),
+        ("跟随系统 · 系统深色", SkinBase::Auto, false),
+    ];
+    let mut low = Vec::new();
+    let mut combos = 0;
+    let mut amber = 0;
+    let mut light = [0; 3];
+    for preset in PRESET_IDS {
+        for (base_label, base, prefers_light) in bases {
+            for accent in ACCENT_POINTS {
+                let s = SkinSettings {
+                    skin_accent: accent.to_string(),
+                    ..settings(preset, base, None)
+                };
+                let label = format!("{preset} · {base_label} · 强调色 {accent}");
+                let (amber_hit, faces) = warn_text_faces(&label, &s, prefers_light, &mut low);
+                combos += 1;
+                amber += usize::from(amber_hit);
+                for (n, is_light) in light.iter_mut().zip(faces) {
+                    *n += usize::from(is_light);
+                }
+            }
+        }
+    }
+    assert!(combos >= 200, "只核算了 {combos} 组设置，扫描不作数");
+    assert!(amber > 0, "琥珀回退一组都没触发，扫描不作数");
+    assert!(
+        light.iter().all(|n| *n > 0),
+        "主窗 / 悬浮层 / 舞台各算到 {light:?} 组浅底：有一处没算到浅底，扫描不作数"
+    );
+    assert!(
+        low.is_empty(),
+        "{} 处警示字压底色不足 4.5:1：\n{}",
+        low.len(),
+        low.join("\n")
+    );
+}
+
+/* ───────────────────────── 全屏层工具条静止态 ───────────────────────── */
+
+const COMPONENTS_OVERLAY: &str = "src/renderer/styles/components-overlay.css";
+
+/// 面板头的底：设计皮肤注入 `--hm-panel-head`；其余落到 `--hm-chip-bg`，`tokens.css` 的 `.panel` 段与注入表各写一份，
+/// 按较小（更透 = 更差）的 α 算。
+fn panel_head_of(vars: &SkinVars, surface: Rgb, token_chip_alpha: f64) -> Rgb {
+    if let Some(head) = vars.get("--hm-panel-head") {
+        return color_of(Some(head), "--hm-panel-head");
+    }
+    let injected = vars
+        .get("--hm-chip-bg")
+        .and_then(|v| v.strip_suffix(')'))
+        .and_then(|v| v.rsplit_once("/ "))
+        .and_then(|(_, n)| n.parse::<f64>().ok());
+    surface.with_alpha(token_chip_alpha.min(injected.unwrap_or(token_chip_alpha)))
+}
+
+/// 全屏层工具条静止态（未悬停、无 `.show`）的图标：`.panel-tools .btn` 的字色乘 `.panel-tools` 的静止不透明度（从样式表读），
+/// 压面板头、面板头叠面板玻璃 `--hm-glass`、玻璃叠游戏像素黑 / 中灰 / 白，取最差 ≥3:1（WCAG 1.4.11 非文本）。全部预设 ×
+/// 深 / 浅 / 跟随系统 × 出厂与最低悬浮层不透明度，按应用里实际注入的悬浮层令牌与 `--panel-alpha` 算。
+#[test]
+fn idle_overlay_toolbar_icons_reach_3_to_1() {
+    let css = strip_comments(&read(COMPONENTS_OVERLAY));
+    let idle =
+        decl_of(rule_body(&css, ".panel-tools {"), "opacity").expect(".panel-tools 没写不透明度");
+    let opacity: f64 = idle.parse().unwrap_or(f64::NAN);
+    assert!(
+        opacity > 0.0 && opacity <= 1.0,
+        ".panel-tools 不透明度异常：{idle}"
+    );
+    let icon =
+        decl_of(rule_body(&css, ".panel-tools .btn {"), "color").expect("工具条按钮没写字色");
+    assert!(
+        decl_of(rule_body(&css, ".panel-tools .btn .ic {"), "color").is_none(),
+        "图标不再继承按钮字色，算法前提变了"
+    );
+    assert_eq!(
+        decl_of(rule_body(&css, ".panel-header {"), "background").as_deref(),
+        Some("var(--hm-panel-head, var(--hm-chip-bg))"),
+        "面板头的底变了，算法前提变了"
+    );
+    assert_eq!(
+        decl_of(rule_body(&css, ".panel {"), "background").as_deref(),
+        Some("var(--hm-glass)"),
+        "面板的底不再是 --hm-glass，算法前提变了"
+    );
+    let tokens = read_raw(TOKENS);
+    assert!(
+        tokens.contains(
+            "--hm-glass: rgba(var(--hm-surface-rgb) / max(var(--panel-alpha, 0.86), 0.4));"
+        ),
+        "tokens.css 的 --hm-glass 公式变了，算法前提变了"
+    );
+    let token_chip_alpha: f64 = chip_alpha_literal(&tokens)
+        .and_then(|a| a.parse().ok())
+        .expect("tokens.css 里找不到 --hm-chip-bg 的面板面公式");
+    let bases = [
+        ("深色", SkinBase::Dark, false),
+        ("浅色", SkinBase::Light, false),
+        ("跟随系统 · 系统浅色", SkinBase::Auto, true),
+        ("跟随系统 · 系统深色", SkinBase::Auto, false),
+    ];
+    let mut low = Vec::new();
+    let mut combos = 0;
+    for preset in PRESET_IDS {
+        for (base_label, base, prefers_light) in bases {
+            // 悬浮层不透明度：出厂 .94 与设置下限 .4（各预设再按自己的下限钳）
+            for overlay_opacity in [0.94, 0.4] {
+                let overlay = skin_hosts_vm(
+                    &settings(preset, base, None),
+                    overlay_opacity,
+                    prefers_light,
+                )
+                .overlay;
+                let vars = &overlay.css_vars;
+                let glass_alpha = overlay.panel_alpha.unwrap_or(overlay_opacity).max(0.4);
+                let surface = triple(var(vars, "--hm-surface-rgb"));
+                let head = panel_head_of(vars, surface, token_chip_alpha);
+                let fg = resolve_css_color(&icon, vars);
+                let fg = fg.with_alpha(fg.a * opacity);
+                let ratio = [0.0, 128.0, 255.0]
+                    .map(|px| {
+                        contrast(
+                            fg,
+                            over(head, over(surface.with_alpha(glass_alpha), gray(px))),
+                        )
+                    })
+                    .into_iter()
+                    .fold(f64::INFINITY, f64::min);
+                combos += 1;
+                if ratio < 3.0 {
+                    low.push(format!(
+                        "{preset} · {base_label} · 面板不透明度 {glass_alpha}：{ratio:.2}:1"
+                    ));
+                }
+            }
+        }
+    }
+    assert!(combos >= 90, "只核算了 {combos} 组，扫描不作数");
+    assert!(
+        low.is_empty(),
+        "全屏层工具条静止态（不透明度 {idle}）图标压面板头不足 3:1，{} 组：\n{}",
+        low.len(),
+        low.join("\n")
+    );
 }

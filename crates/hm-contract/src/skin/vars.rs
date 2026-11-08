@@ -123,6 +123,16 @@ fn text_variant(color: Rgb, bg: Rgb) -> String {
     rgb_to_hex(cur)
 }
 
+/// [`text_variant`] 的起点：琥珀回退的 warn 从它的设计字色起步（已达目标时原样保留，否则按底色调整），
+/// 其余语义色从自身起步。
+fn text_seed(name: &str, amber_warn: bool, rgb: Rgb) -> Rgb {
+    if name == "warn" && amber_warn {
+        parse_color(WARN_AMBER_FALLBACK_TEXT).unwrap_or(rgb)
+    } else {
+        rgb
+    }
+}
+
 /// accent → 实底填充色：同色相往深推，直到白字 ≥ 4.5:1 或到头（最多 40 档）。
 fn fill_variant(color: Rgb) -> Rgb {
     let mut cur = snap(color);
@@ -746,12 +756,11 @@ fn status_vars(cx: &Ctx<'_>, out: &mut Out, sem: &Semantic, accent: &str, guard:
         out.set(&format!("--hm-{name}"), value.as_str());
         out.set(&format!("--hm-{name}-soft"), mix(&value, "14"));
         out.set(&format!("--hm-{name}-line"), mix(&value, "45"));
-        let text = if name == "warn" && sem.warn == WARN_AMBER_FALLBACK {
-            WARN_AMBER_FALLBACK_TEXT.to_string()
-        } else {
-            text_variant(rgb, cx.contrast_bg)
-        };
-        out.set(&format!("--hm-{name}-text"), text);
+        let seed = text_seed(name, sem.warn == WARN_AMBER_FALLBACK, rgb);
+        out.set(
+            &format!("--hm-{name}-text"),
+            text_variant(seed, cx.contrast_bg),
+        );
         // 实底圆点（首启引导「已完成 / 出错」步骤的 .num）上压白色图标 / 数字
         if name == "ok" || name == "err" {
             out.set(
@@ -853,12 +862,8 @@ fn stage_vars(cx: &Ctx<'_>, out: &mut Out, sem: &Semantic) {
         let value = scratch.ensure_contrast(&raw, bg, &raw, &["stage.", name].concat());
         let rgb = parse_color(&value).unwrap_or(MID_GRAY);
         out.set(&format!("--hm-stage-{name}"), value.as_str());
-        let text = if name == "warn" && amber_warn {
-            WARN_AMBER_FALLBACK_TEXT.to_string()
-        } else {
-            text_variant(rgb, bg)
-        };
-        out.set(&format!("--hm-stage-{name}-text"), text);
+        let seed = text_seed(name, amber_warn, rgb);
+        out.set(&format!("--hm-stage-{name}-text"), text_variant(seed, bg));
         out.set(&format!("--hm-stage-{name}-line"), mix(&value, "45"));
     }
 }

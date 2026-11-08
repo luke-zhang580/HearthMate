@@ -248,9 +248,9 @@
 }
 
 /* ---- ② 工具条 22，绝对定位锚在 header 行 2（副标题行）右端，不压行 1 的 #deck-hp；4–5 枚 20px ghost ----
-   静止态不再压到 .35：工具条只在解锁态出现（锁定态 display:none），解锁态正是用户要找工具
-   的时候，.35 叠 --hm-text-2 只有 1.5:1，静止态就是它的全部发现性。常显 --hm-text-2（非文本 ≥3:1），
-   它也是解锁态与锁定态在屏上最直接的区别之一。 */
+   全屏层静止 .75；指针移入面板、键盘焦点落进来或 .show（热键解锁后闪亮）时升到 1；独立面板窗恒为 1；
+   锁定态整块收起（display:none）。静止态图标 --hm-text-2 × .75 压面板头仍 ≥3:1（非文本），由 hm-contract
+   css_locks 的「全屏层工具条静止态图标压面板头 ≥3:1」用例按样式表里的不透明度核算，改这里要过它。 */
 .panel-tools {
   position: absolute;
   top: calc(32px * var(--bz));
@@ -259,7 +259,7 @@
   display: flex;
   align-items: center;
   gap: 2px;
-  opacity: 0.28;
+  opacity: 0.75;
   transition: opacity var(--hm-motion-fast) ease;
   z-index: 2;
 }

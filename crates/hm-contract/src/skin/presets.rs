@@ -131,7 +131,7 @@ pub const ACCENT_POINTS: [&str; 6] = [
 /// accent 落进金 / 琥珀区时，warn 自动改橙。
 pub const WARN_AMBER_FALLBACK: &str = "#e08a3c";
 
-/// 琥珀回退时 warn 的 `-text` 派生（不走 textVariant）。
+/// 琥珀回退时 warn `-text` 的起点：`text_variant` 从它出发按底色求对比度（深底上通常原样保留，浅底上压深）。
 pub(crate) const WARN_AMBER_FALLBACK_TEXT: &str = "#f0a866";
 
 /* ═══════════════════════ 默认皮肤 ═══════════════════════ */
