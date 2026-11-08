@@ -1,16 +1,15 @@
-//! 战棋血线采样（`archive/electron-ts:src/main/bgHpCurve.ts`）。
+//! 战棋血线采样。
 //!
-//! **每轮一点**（IR-B-09）：宿主在每个 `TURN` 事件都采一次样（商店阶段开始、战斗阶段开始各一次，
+//! **每轮一点**：宿主在每个 `TURN` 事件都采一次样（商店阶段开始、战斗阶段开始各一次，
 //! 同一轮里对手变了还会多采），同一轮（`TURN` 半回合折成游戏回合，见
 //! [`crate::game_turn::game_round`]）的后一次采样**覆盖**前一次，不另起一根柱。
-//! 上限按轮数给（[`BG_HP_CURVE_MAX`]），满了才从头部丢——TS 版上限 16 点又每个 `TURN` 都采，
-//! 整局只剩最后五六轮、每轮两三根柱。
+//! 上限按轮数给（[`BG_HP_CURVE_MAX`]），满了才从头部丢——若按采样点数设上限又每个 `TURN` 都留一点，
+//! 整局就只剩最后几轮、每轮两三根柱。
 //!
-//! **终局补采**（IR2-I2-05）：最后一场战斗之后没有下一个 `TURN`，`Tracker::on_game_over` 在战棋局
+//! **终局补采**：最后一场战斗之后没有下一个 `TURN`，`Tracker::on_game_over` 在战棋局
 //! 结算时再采一次（同一轮覆盖末点），出局的那场伤害才进得了曲线。
 //!
-//! 同一点三项全等不重复写。TS 版「无变化时返回同一引用，便于上游按引用判断脏」的优化在 Rust
-//! 侧表现为 [`snapshot_bg_hp`] 返回 `false`（未改动），调用方据此跳过写回。
+//! 同一点三项全等不重复写：[`snapshot_bg_hp`] 返回 `false`（未改动），调用方据此跳过写回。
 
 use crate::types::BgHpCurvePointVM;
 
@@ -66,7 +65,7 @@ mod tests {
             point(2, 40, None),
             BG_HP_CURVE_MAX
         ));
-        // opp 从缺省变成有值即算变化：同一轮就地覆盖，不另起一点（IR-B-09）
+        // opp 从缺省变成有值即算变化：同一轮就地覆盖，不另起一点
         assert!(snapshot_bg_hp(
             &mut curve,
             point(2, 40, Some(35)),
@@ -75,7 +74,7 @@ mod tests {
         assert_eq!(curve, vec![point(2, 40, Some(35))]);
     }
 
-    /// IR-B-09：同一轮（TURN 3 商店、TURN 4 战斗）的两次采样合并成一点，下一轮才追加。
+    /// 同一轮（TURN 3 商店、TURN 4 战斗）的两次采样合并成一点，下一轮才追加。
     #[test]
     fn samples_within_one_round_overwrite() {
         let mut curve = Vec::new();

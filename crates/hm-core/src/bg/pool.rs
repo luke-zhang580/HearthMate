@@ -1,5 +1,4 @@
-//! 战棋随从池（`archive/electron-ts:src/main/hs/specialCounters.ts` 的 `bgPool*` + `BgOps.noteBgPoolHolding`
-//! / `bgPoolVM`）。
+//! 战棋随从池。
 //!
 //! # 占用口径（B1）
 //!
@@ -29,7 +28,7 @@ use crate::types::{BgPoolMinionVM, BgPoolTierVM, BgPoolVM};
 /// 1→15、2→15、3→13、4→11、5→9、6→7、7→5。
 /// `@firestone-hs/reference-data` 与 `simulate-bgs-battle` 均未收录每等级份数常量，
 /// 无法交叉核对；本表为单一来源，改版后需重新核对。
-/// 单人与 Duo 同表（wiki.gg 2026-09 核对，ROADMAP §4 Q8 / D-16 结案）。
+/// 单人与 Duo 同表（wiki.gg 2026-09 核对；ROADMAP §4 Q8）。
 pub const BG_POOL_COPIES_BY_TIER: [(i64, i64); 7] =
     [(1, 15), (2, 15), (3, 13), (4, 11), (5, 9), (6, 7), (7, 5)];
 
@@ -39,10 +38,9 @@ pub const BG_POOL_MAX_TIER: i64 = 7;
 /// 酒馆等级未知（无 `techLevel`）时的份数：取 T1 口径。
 pub const BG_POOL_DEFAULT_COPIES: i64 = BG_POOL_COPIES_BY_TIER[0].1;
 
-/// 战棋随从根 id：剥金色后缀 `_G` / `_g`（TS `bgPoolBaseId`；金卡 / 三连体一条算 3 张池份）。
+/// 战棋随从根 id：剥金色后缀 `_G` / `_g`（金卡 / 三连体一条算 3 张池份）。
 ///
-/// 份数表、本函数与 [`bg_pool_copies_for_tier`] / [`bg_pool_remaining`] 只在这里实现一次
-/// （IR-G3-10：`rules::special_counters` 此前各抄一份，改为再导出本模块）。后缀判定与
+/// 份数表、本函数与 [`bg_pool_copies_for_tier`] / [`bg_pool_remaining`] 统一在本模块实现。后缀判定与
 /// [`is_golden_card_id`] 的 `(?i)_G$` 同口径，按字节做、不分配。
 #[must_use]
 pub fn bg_pool_base_id(card_id: &str) -> &str {
@@ -57,7 +55,7 @@ pub fn bg_pool_base_id(card_id: &str) -> &str {
 /// 金卡 id 前缀：池内随从的金卡多数是 `TB_BaconUps_<n>`（与普通卡 id 无字面关系）。
 const BACON_UPS_PREFIX: &str = "TB_BaconUps_";
 
-/// 占用记账用的归一（CR-15）：返回 `(池卡根 id, 是否金卡)`。
+/// 占用记账用的归一：返回 `(池卡根 id, 是否金卡)`。
 ///
 /// 1. `_G` 后缀 → 剥后缀，金卡；
 /// 2. 金卡实体（`premium`）或 `TB_BaconUps_*`：快照没有 `battlegroundsNormalDbfId`
@@ -97,7 +95,7 @@ fn pool_card_by_name_and_tier(card_id: &str, cards: &dyn CardsDb) -> Option<Stri
         .map(|c| c.id.clone())
 }
 
-/// Duo 专属随从（B3-06）：卡号 `BGDUO_*` / `BGDUO31_*` / `BGDUO33_*`…。快照没有
+/// Duo 专属随从：卡号 `BGDUO_*` / `BGDUO31_*` / `BGDUO33_*`…。快照没有
 /// `BG_DUO_EXCLUSIVE`（3166）字段，按前缀判；单人局的池子不该列出它们（build 251952 里 28 张，
 /// wiki.gg 列出的 17 张 Duo 专属全在其中）。
 #[must_use]
@@ -126,7 +124,7 @@ pub fn bg_pool_remaining(seen: i64, copies: Option<i64>) -> Option<i64> {
     copies.map(|copies| (copies - seen.max(0)).max(0))
 }
 
-/// [`build_bg_pool_vm`] 的记忆化缓存（B-12）：按卡库池身份 + 占用修订号 + 部落键 +
+/// [`build_bg_pool_vm`] 的记忆化缓存：按卡库池身份 + 占用修订号 + 部落键 +
 /// Duo 口径命中。由 [`crate::bg::ops::BgOps`] 持有，一局一份。
 #[derive(Debug, Clone)]
 pub struct BgPoolCache {
@@ -136,7 +134,7 @@ pub struct BgPoolCache {
     races_key: String,
     duo: bool,
     vm: BgPoolVM,
-    /// 这份 VM 的身份（进程内唯一，每次重建取新号；C1-08）
+    /// 这份 VM 的身份（进程内唯一，每次重建取新号）
     id: u64,
 }
 
@@ -144,7 +142,7 @@ pub struct BgPoolCache {
 static NEXT_POOL_VM_ID: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(1);
 
 impl BgPoolCache {
-    /// 这份随从池 VM 的身份（C1-08）：命中缓存时不变，重建即换新号。
+    /// 这份随从池 VM 的身份：命中缓存时不变，重建即换新号。
     ///
     /// 宿主拿它当 `bgPool` 分片的版本号——池没变就不必为了取指纹把 20–25 KB 的池再序列化一遍。
     #[must_use]
@@ -160,9 +158,9 @@ impl BgPoolCache {
     }
 }
 
-/// 组装随从池 VM（TS `BgOps.bgPoolVM`）。非战棋局由调用方返回 `None`。
+/// 组装随从池 VM。非战棋局由调用方返回 `None`。
 ///
-/// 组内序**原样沿用** [`crate::cards_db::CardsDb::bg_minions_by_tier`]（= TS 的 cost→卡名），
+/// 组内序**原样沿用** [`crate::cards_db::CardsDb::bg_minions_by_tier`]（已按 cost → 卡名排好），
 /// 档位按 tier 升序；过滤后为空的档整档不出。
 pub fn build_bg_pool_vm(
     session: &BgSession,
@@ -225,7 +223,7 @@ fn pool_minion_vm(session: &BgSession, card: &BgCard, copies: Option<i64>) -> Bg
         card_id: card.id.clone(),
         name: card.name.clone(),
         races: card.races.clone(),
-        // TS：`mine > 0 ? { seen: mine, remaining: bgPoolRemaining(mine, copies) } : { remaining: copies }`
+        // 没占用时 `seen` 缺省、`remaining` 直接给整份额；占着时才扣
         seen: (mine > 0).then_some(mine),
         remaining: if mine > 0 {
             bg_pool_remaining(mine, copies)
@@ -260,7 +258,7 @@ mod tests {
         assert_eq!(BG_POOL_COPIES_BY_TIER.len() as i64, BG_POOL_MAX_TIER);
     }
 
-    /// C1-08：缓存命中时身份不变（宿主据此复用 `bgPool` 分片、不再序列化取指纹），
+    /// 缓存命中时身份不变（宿主据此复用 `bgPool` 分片、不再序列化取指纹），
     /// 任一命中条件变了即重建换新号。
     #[test]
     fn pool_vm_identity_is_stable_on_cache_hits_and_renewed_on_rebuild() {

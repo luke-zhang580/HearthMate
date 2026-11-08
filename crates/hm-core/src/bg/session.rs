@@ -1,10 +1,9 @@
-//! 战棋会话状态（`archive/electron-ts:src/main/gameSession.ts` 的 `BgSession` 段 + `trackerModel.ts` 的战棋条目）。
+//! 战棋会话状态：一局战棋里追踪到的英雄 / 盘面 / 随从池占用 / 金币 / 选择 / 置顶等全部字段。
 //!
-//! 字段名与 TS 一一对应（蛇形化）。**只**有战棋局写这些字段，构筑热路径不碰（T-23）。
+//! 主体由战棋事件维护；模式尚未确定时的环境探测与共用揭示入口也可能更新其中的候选信息。
 //!
-//! 容器口径（规格 §2.1）：TS `Map` → [`IndexMap`]（保序），TS `Set` 里
-//! 「只判存在、顺序无所谓」的用 [`IndexSet`]，「上屏前按 `compareKey` 排序」的直接用
-//! [`BTreeSet`]（码点序 = `compareKey`，省一次排序且不可能漏排）。
+//! 容器口径：要保插入序的映射用 [`IndexMap`]；集合使用 [`IndexSet`] 保留插入序，
+//! 需要按值有序迭代的集合使用 [`BTreeSet`]。
 
 use std::collections::BTreeSet;
 use std::sync::OnceLock;
@@ -14,23 +13,22 @@ use regex::Regex;
 
 use crate::types::{BgBoardCardVM, BgBoardSnapVM, BgCardRefVM, BgHpCurvePointVM, BgTierUpVM};
 
-/// 每个英雄保留的交手阵容历史条数（TS `BG_BOARDS_MAX`）。
+/// 每个英雄保留的交手阵容历史条数。
 pub const BG_BOARDS_MAX: usize = 6;
 
-/// 随从附魔 cardId 上限：防快照膨胀（TS `MAX_BG_ENCHANT_IDS`）。
+/// 随从附魔 cardId 上限：防快照膨胀。
 pub const MAX_BG_ENCHANT_IDS: usize = 8;
 
 /// 一张金卡 / 三连体在共享池里占的份数。
 pub const BG_GOLDEN_POOL_COPIES: i64 = 3;
 
-/// `bgMinionCombat` 软上限（B-15）：超过即清理不在任何活动集合里的条目。
+/// `bgMinionCombat` 软上限：超过即清理不在任何活动集合里的条目。
 pub const BG_MINION_COMBAT_SOFT_CAP: usize = 1500;
 
-/// 交手阵容快照。TS 的 `BgBoardSnap`（trackerModel）与 `BgBoardSnapVM`（types）
-/// 形状逐字相同，Rust 侧直接复用契约类型，省掉一次无意义的搬运。
+/// 交手阵容快照：形状与契约类型 `BgBoardSnapVM` 完全相同，直接复用，省掉一次无意义的搬运。
 pub type BgBoardSnap = BgBoardSnapVM;
 
-/// 我方场上 / 商店随从的登记项（TS 的内联 `{ cardId, name, cost }`）。
+/// 我方场上 / 商店随从的登记项。
 #[derive(Debug, Clone, Default, PartialEq, Eq)]
 pub struct BgPlayMinion {
     pub card_id: String,
@@ -38,24 +36,23 @@ pub struct BgPlayMinion {
     pub cost: i64,
 }
 
-/// 随从池占用记账的一条（TS 的内联 `{ base, copies }`）。
+/// 随从池占用记账的一条。
 #[derive(Debug, Clone, Default, PartialEq, Eq)]
 pub struct BgPoolHold {
     pub base: String,
     pub copies: i64,
 }
 
-/// pid → 当前英雄技能（TS `bgHeroPowerByPid` 的值）。
+/// pid → 当前英雄技能（`bg_hero_power_by_pid` 的值）。
 ///
-/// TS 里还有一个 `exhausted`（EXHAUSTED tag 镜像，「本回合已用」）——那是喂模拟引擎的，
-/// 随模拟一起不移植。
+/// 不带 `exhausted`（EXHAUSTED tag 镜像，「本回合已用」）：那只喂模拟引擎，随模拟一起不支持。
 #[derive(Debug, Clone, Default, PartialEq, Eq)]
 pub struct BgHeroPower {
     pub card_id: String,
     pub entity_id: i64,
 }
 
-/// 英雄实体在登记前就到达的生命值标签（B3-02）。
+/// 英雄实体在登记前就到达的生命值标签。
 #[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
 pub struct BgHeroVitals {
     pub health: Option<i64>,
@@ -63,21 +60,21 @@ pub struct BgHeroVitals {
     pub damage: Option<i64>,
 }
 
-/// 任务奖励实体（TS `bgQuestRewardEids` 的值）。
+/// 任务奖励实体（`bg_quest_reward_eids` 的值）。
 #[derive(Debug, Clone, Default, PartialEq, Eq)]
 pub struct BgQuestReward {
     pub pid: i64,
     pub card_id: String,
 }
 
-/// 饰品条目（TS `BgHeroEntry.trinkets[]`）。
+/// 饰品条目（`BgHeroEntry::trinkets` 的元素）。
 #[derive(Debug, Clone, Default, PartialEq, Eq)]
 pub struct BgTrinketRef {
     pub entity_id: i64,
     pub card_id: String,
 }
 
-/// 随从的战斗属性缓存（TS `BgMinionCombat`）。
+/// 随从的战斗属性缓存。
 #[derive(Debug, Clone, Default, PartialEq, Eq)]
 pub struct BgMinionCombat {
     pub atk: i64,
@@ -95,7 +92,7 @@ pub struct BgMinionCombat {
     pub mega_windfury: bool,
 }
 
-/// 一个战棋英雄（TS `BgHeroEntry`）。
+/// 一个战棋英雄。
 #[derive(Debug, Clone, Default, PartialEq)]
 pub struct BgHeroEntry {
     pub entity_id: i64,
@@ -114,7 +111,7 @@ pub struct BgHeroEntry {
     pub tier_ups: Option<Vec<BgTierUpVM>>,
 }
 
-/// 战棋会话（TS `BgSession`）。`reset_after_game` 整份换成 [`BgSession::default`]。
+/// 战棋会话。`reset_after_game` 整份换成 [`BgSession::default`]。
 #[derive(Debug, Clone, Default)]
 pub struct BgSession {
     pub bg_mode: bool,
@@ -131,7 +128,7 @@ pub struct BgSession {
     pub bg_board_frozen: bool,
     /// 战斗阶段（我方回合结束 → 我方下个回合开始）。随从池占用的释放守卫只看它：
     /// `bg_board_frozen` 是阵容快照的冻结位，首攻置位后要留到下场战斗开始才复位，
-    /// 拿它当守卫会把整个商店阶段的卖出 / 三连一起拦下（CR-14）。
+    /// 拿它当守卫会把整个商店阶段的卖出 / 三连一起拦下。
     pub bg_in_combat: bool,
     pub bg_triples_frozen: bool,
     pub bg_play_pos: IndexMap<i64, i64>,
@@ -151,12 +148,12 @@ pub struct BgSession {
     pub bg_dark_gift_seen: bool,
     pub bg_anomaly_card_id: Option<String>,
     pub bg_my_trinkets: IndexMap<i64, String>,
-    /// 我方饰品槽位实体（`BG30_Trinket_1st/2nd`）：选定后槽位经 CHANGE_ENTITY 变成那件饰品（B3-08）。
+    /// 我方饰品槽位实体（`BG30_Trinket_1st/2nd`）：选定后槽位经 CHANGE_ENTITY 变成那件饰品。
     pub bg_my_trinket_slots: IndexSet<i64>,
     pub bg_pending_trinkets: IndexMap<i64, IndexMap<i64, String>>,
     pub bg_seen_races: BTreeSet<String>,
     pub bg_available_races: BTreeSet<String>,
-    /// 随从池占用（T-23 / B1）：基础随从 id → **我方当前占着**的份数（金卡算 3）
+    /// 随从池占用（B1）：基础随从 id → **我方当前占着**的份数（金卡算 3）
     pub bg_pool_seen: IndexMap<String, i64>,
     /// 当前被记为占用的实体 id（= `bg_pool_held` 的键集，供快速判活）
     pub bg_pool_counted: IndexSet<i64>,
@@ -165,9 +162,9 @@ pub struct BgSession {
     pub bg_gold: IndexMap<i64, i64>,
     pub bg_gold_used: IndexMap<i64, i64>,
     pub bg_gold_temp: IndexMap<i64, i64>,
-    /// 下回合额外金币（`BACON_PLAYER_EXTRA_GOLD_NEXT_TURN`，B3-16）
+    /// 下回合额外金币（`BACON_PLAYER_EXTRA_GOLD_NEXT_TURN`）
     pub bg_gold_next: IndexMap<i64, i64>,
-    /// 下回合透支（预支）金币（`BACON_PLAYER_OVERDRAWN_GOLD_NEXT_TURN`，B3-16）
+    /// 下回合透支（预支）金币（`BACON_PLAYER_OVERDRAWN_GOLD_NEXT_TURN`）
     pub bg_gold_overdrawn: IndexMap<i64, i64>,
     pub bg_blood_gem_atk: IndexMap<i64, i64>,
     pub bg_blood_gem_health: IndexMap<i64, i64>,
@@ -179,10 +176,10 @@ pub struct BgSession {
     pub bg_hero_power_by_pid: IndexMap<i64, BgHeroPower>,
     pub bg_quest_reward_eids: IndexMap<i64, BgQuestReward>,
     pub bg_hero_picks: IndexMap<i64, String>,
-    /// B3-02：英雄候选在手牌里就带了 HEALTH / ARMOR / DAMAGE，选定进 PLAY 时日志不会重发。
-    /// 手牌期被拒收（CR-17）的英雄生命先记在这里，英雄登记时补上（实体 id → 生命 / 护甲 / 伤害）。
+    /// 英雄候选在手牌里就带了 HEALTH / ARMOR / DAMAGE，选定进 PLAY 时日志不会重发。
+    /// 手牌期（尚未登记为英雄）到达的生命先记在这里，英雄登记时补上（实体 id → 生命 / 护甲 / 伤害）。
     pub bg_hero_vitals_pending: IndexMap<i64, BgHeroVitals>,
-    /* ── B3-01 / B3-03 / B3-05：真实日志形态 ── */
+    /* ── 真实日志形态 ── */
     /// 英雄实体 → 大厅 playerId（英雄实体上的 `PLAYER_ID` 标签）。
     ///
     /// 真实日志只有两个 Player 实体（本地、酒馆座位），7 名对手的英雄都挂在酒馆座位下，
@@ -204,19 +201,19 @@ pub struct BgSession {
     /// Duo：大厅 playerId → 队伍（英雄实体与本地 Player 实体上的 `BACON_DUO_TEAM_ID`）。
     /// 与 `TEAM_ID`（真实日志里恒等于 PlayerID，没有信息量）分开存。
     pub bg_duo_team_by_pid: IndexMap<i64, i64>,
-    /* ── WP-4C（F1-07）：饰品 / 黑暗赠礼选择 ── */
+    /* ── 饰品 / 黑暗赠礼选择 ── */
     /// 进行中的选择（窗口关闭后保留到认出选中项，见 [`crate::bg::offers`]）
     pub bg_offer: Option<crate::bg::offers::BgPendingOffer>,
     /// 本局已认出的选择；落库时写进 `MatchRecord.bgOfferPicks`
     pub bg_offer_picks: Vec<crate::types::MatchBgOfferPick>,
-    /* ── WASM 批 5（O-05）：本局置顶 ── */
-    /// 本局置顶（「记住置顶」关着时生效；TS 时代在渲染层模块内存里）。挂在会话上：离开战棋 / 换局整份换新即清空，
+    /* ── 本局置顶 ── */
+    /// 本局置顶（「记住置顶」关着时生效）。挂在会话上：离开战棋 / 换局整份换新即清空，
     /// 重连快照随会话带回。宿主命令 `bg-pin` 写、帧装配读（[`crate::bg::panel`]）。
     pub bg_session_pins: crate::bg::panel::BgPins,
 }
 
 impl BgSession {
-    /// 按 playerId 取英雄条目（B-07：走 `bg_player_hero` 权威映射，不扫 `heroes_bg`）。
+    /// 按 playerId 取英雄条目（走 `bg_player_hero` 权威映射，不扫 `heroes_bg`）。
     #[must_use]
     pub fn hero_entry_for_player(&self, player_id: i64) -> Option<&BgHeroEntry> {
         if player_id <= 0 {
@@ -234,7 +231,7 @@ impl BgSession {
             .filter(|id| !id.is_empty())
     }
 
-    /// Duo 队友 pid；未知返回 0（B3-05）。
+    /// Duo 队友 pid；未知返回 0。
     ///
     /// 口径优先级：本地玩家的 `BACON_DUO_TEAMMATE_PLAYER_ID` / 下个对手的
     /// `NEXT_OPPONENT_TEAMMATE_PLAYER_ID` → `BACON_DUO_TEAM_ID` 同队 → 旧的 `TEAM_ID` 同队
@@ -280,7 +277,7 @@ impl BgSession {
         (self.bg_duo_local_pid > 0).then_some(self.bg_duo_local_pid)
     }
 
-    /// 当前交手对手 pid：盘面归属 > 下一对手 > 上次交手（TS `bgSimOppPid`，B-20）。
+    /// 当前交手对手 pid：盘面归属 > 下一对手 > 上次交手。
     #[must_use]
     pub fn bg_opp_pid(&self) -> i64 {
         if self.bg_board_owner_pid != 0 {
@@ -295,7 +292,7 @@ impl BgSession {
 
 /// 英雄有效生命的**唯一**算法：生命 − 伤害 + 护甲；生命未知或已出局 → `None`。
 ///
-/// 对应 TS `bgTagEffectiveHealth`。原先仓库里有三套写法并存，第三套在伤害超过生命时
+/// 原先仓库里有三套写法并存，第三套在伤害超过生命时
 /// 会把护甲当成「还剩这么多血」，与前两套对不上；这里只此一份。
 #[must_use]
 pub fn bg_tag_effective_health(
@@ -342,7 +339,7 @@ pub fn is_golden_card_id(card_id: &str) -> bool {
     re(&RE, r"(?i)_G$").is_match(card_id)
 }
 
-/// cardId 是否像战棋英雄（TS `BgOps.looksLikeBgHero`）。
+/// cardId 是否像战棋英雄。
 ///
 /// 英雄伙伴（Buddy）id 形如 `TB_BaconShop_HERO_<n>_Buddy(_G)`，是随从不是英雄。
 #[must_use]
@@ -364,26 +361,26 @@ pub fn looks_like_bg_hero(card_id: &str) -> bool {
     card_id.starts_with("BGDUO_HERO") || card_id.starts_with("BG_Hero")
 }
 
-/// 本地玩家开局先拿到的占位英雄（B3-02）：真实日志里它以 `CONTROLLER = 本地` 进 PLAY，
+/// 本地玩家开局先拿到的占位英雄：真实日志里它以 `CONTROLLER = 本地` 进 PLAY，
 /// 选定英雄后移到 SETASIDE。酒馆座位那边也有一份（在 SETASIDE）。
 pub const BG_HERO_PLACEHOLDER: &str = "TB_BaconShop_HERO_PH";
 
-/// 占位英雄：只占住「我方英雄」这个槽，身份等真英雄到达后迁移（B3-02）。
+/// 占位英雄：只占住「我方英雄」这个槽，身份等真英雄到达后迁移。
 #[must_use]
 pub fn is_bg_hero_placeholder(card_id: &str) -> bool {
     card_id == BG_HERO_PLACEHOLDER
 }
 
 /// 克尔苏加德：本地玩家名下 SETASIDE 里的一份，对阵已出局玩家的「幽灵」时代打的英雄。
-/// 不是任何大厅玩家（B3-01）。
+/// 不是任何大厅玩家。
 #[must_use]
 pub fn is_bg_ghost_hero(card_id: &str) -> bool {
     card_id == "TB_BaconShop_HERO_KelThuzad"
 }
 
-/// 该 pid 的英雄是不是酒馆老板 Bob（TS `isBgBobController` 的判定部分）。
+/// 该 pid 的英雄是不是酒馆老板 Bob。
 ///
-/// B3-02：占位英雄 `TB_BaconShop_HERO_PH` **不是** Bob——以前把它算进来，本地玩家开局就被判成
+/// 占位英雄 `TB_BaconShop_HERO_PH` **不是** Bob——以前把它算进来，本地玩家开局就被判成
 /// 酒馆老板，英雄候选、随从池占用一概跳过，「商店」变成我方场上。
 #[must_use]
 pub fn is_bob_hero_card(card_id: &str) -> bool {
@@ -391,7 +388,7 @@ pub fn is_bob_hero_card(card_id: &str) -> bool {
     card_id == "TB_BaconShopBob" || re(&RE, r"(?i)BaconShopBob").is_match(card_id)
 }
 
-/// 本局异常卡（TS `isBgAnomalyCard`）：卡库类型优先，类型未知时才用 id 形态兜底。
+/// 本局异常卡：卡库类型优先，类型未知时才用 id 形态兜底。
 #[must_use]
 pub fn is_bg_anomaly_card(card_type: Option<&str>, card_id: &str) -> bool {
     if card_id.is_empty() {
@@ -407,7 +404,7 @@ pub fn is_bg_anomaly_card(card_type: Option<&str>, card_id: &str) -> bool {
     }
 }
 
-/// 饰品卡（TS `isBgTrinketCard`）。
+/// 饰品卡。
 #[must_use]
 pub fn is_bg_trinket_card(card_type: Option<&str>, card_id: &str) -> bool {
     if card_id.is_empty() {
@@ -423,7 +420,7 @@ pub fn is_bg_trinket_card(card_type: Option<&str>, card_id: &str) -> bool {
     }
 }
 
-/// 饰品槽位占位（`BG30_Trinket_1st` / `BG30_Trinket_2nd`）：开局就在 PLAY，选定前不是任何饰品（B3-08）。
+/// 饰品槽位占位（`BG30_Trinket_1st` / `BG30_Trinket_2nd`）：开局就在 PLAY，选定前不是任何饰品。
 #[must_use]
 pub fn is_bg_trinket_slot(card_id: &str) -> bool {
     static RE: OnceLock<Regex> = OnceLock::new();
@@ -497,7 +494,7 @@ mod tests {
         assert!(!looks_like_bg_hero(""));
         assert!(is_bob_hero_card("TB_BaconShopBob"));
         assert!(is_bob_hero_card("TB_BaconShopBob_SKIN_A"));
-        // B3-02：占位英雄不是 Bob
+        // 占位英雄不是 Bob
         assert!(!is_bob_hero_card("TB_BaconShop_HERO_PH"));
         assert!(is_bg_hero_placeholder("TB_BaconShop_HERO_PH"));
         assert!(!is_bob_hero_card("TB_BaconShop_HERO_01"));

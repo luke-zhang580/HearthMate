@@ -1,4 +1,4 @@
-//! 战棋会话操作（`archive/electron-ts:src/main/trackerBg.ts` 的 `BgOps`，去模拟）。
+//! 战棋会话操作（去模拟）。
 //!
 //! 生产事件统一由 `Tracker` 分派，经 `tracker::bg_impl` 调用本模块的领域操作。
 //!
@@ -7,9 +7,9 @@
 //! 1. `ATTACHED` 标签：先跑 `applyHandAttach`（更新 `enchParent` / `enchCards`），再调本模块；
 //! 2. `TAG_SCRIPT_DATA_NUM_1/2`：先写进 `scriptDataNum1/2`，再调本模块；
 //! 3. `turn` 事件：先把 [`BgContext::turn`] 更新成 `ev.turn`；阶段只看这个值的奇偶
-//!    （B3-03，见 [`BgOps::on_bg_turn`]），与 tracker 的 `game.my_turn` 无关。
+//!    （见 [`BgOps::on_bg_turn`]），与 tracker 的 `game.my_turn` 无关。
 //!
-//! # 真实日志形态（B3-01 / B3-05）
+//! # 真实日志形态
 //!
 //! 真实战棋日志只有两个 Player 实体：本地玩家与酒馆座位（`BACON_DUMMY_PLAYER`）。7 名对手的
 //! 排行榜英雄都在酒馆座位的 SETASIDE 里、大厅身份只在英雄的 `PLAYER_ID` 上；每场战斗在座位
@@ -44,23 +44,21 @@ use crate::types::{
     BgTierUpVM, BgVM, CardLiteVM,
 };
 
-/// 战棋追踪需要的**构筑会话上下文**（TS 里的 `this.cs.*`）。
+/// 战棋追踪需要的**构筑会话上下文**。
 ///
-/// 逐条对应 `trackerBg.ts` 实际读到的字段：
+/// 每个字段的用处：
 ///
-/// | TS | 本结构 | 用处 |
-/// | --- | --- | --- |
-/// | `cs.myPlayerId` | [`my_player_id`](Self::my_player_id) | 我方 / 对手归边，几乎每条分支都用 |
-/// | `cs.meta.gameType` | [`game_type`](Self::game_type) | `bgMode` 判定与 Duo 判定 |
-/// | `cs.game.turn` | [`turn`](Self::turn) | 盘面快照回合、升级时机、血线、英雄选择窗 |
-/// | `cs.game.inGame` | [`in_game`](Self::in_game) | 仅 `gameStart` 的「重连回同一局」分支 |
-/// | `cs.myHand` | [`my_hand`](Self::my_hand) | 「差一张三连」的手牌侧、战斗属性表保活 |
-/// | `cs.playerNames` | [`player_names`](Self::player_names) | `BgHeroVM.playerName` |
-/// | `cs.enchParent` / `cs.enchCards` | [`ench_parent`](Self::ench_parent) / [`ench_cards`](Self::ench_cards) | 随从附魔 cardId |
-/// | `cs.scriptDataNum1` / `2` | [`script_data_num1`](Self::script_data_num1) / [`script_data_num2`](Self::script_data_num2) | 附魔的两个 `TAG_SCRIPT_DATA_NUM` |
+/// - [`my_player_id`](Self::my_player_id)：我方 / 对手归边，几乎每条分支都用；
+/// - [`game_type`](Self::game_type)：`bgMode` 判定与 Duo 判定；
+/// - [`turn`](Self::turn)：盘面快照回合、升级时机、血线、英雄选择窗；
+/// - [`in_game`](Self::in_game)：保留的对局状态上下文，当前领域操作不读取；
+/// - [`my_hand`](Self::my_hand)：「差一张三连」的手牌侧、战斗属性表保活；
+/// - [`player_names`](Self::player_names)：`BgHeroVM.playerName`；
+/// - [`ench_parent`](Self::ench_parent) / [`ench_cards`](Self::ench_cards)：随从附魔 cardId；
+/// - [`script_data_num1`](Self::script_data_num1) / [`script_data_num2`](Self::script_data_num2)：附魔的两个 `TAG_SCRIPT_DATA_NUM`。
 ///
-/// **不在表里**：`cs.currentPlayerAtTurn`——战棋只用 `turn` 事件自带的 `currentPlayerId`
-/// 判开战 / 收战，不读 tracker 的快照字段。
+/// **不含** tracker 的「本回合当前玩家」快照字段：战棋按 `turn` 的正偶数判战斗，
+/// 其余判非战斗；阶段切换不依赖 `currentPlayerId`。
 #[derive(Clone, Copy)]
 pub struct BgContext<'a> {
     /// 卡库（`CardsDb`）。
@@ -90,7 +88,7 @@ impl fmt::Debug for BgContext<'_> {
     }
 }
 
-/// 附魔反向索引（B-14）：宿主 entityId → 附魔 entityId（插入序 = 附着序）。
+/// 附魔反向索引：宿主 entityId → 附魔 entityId（插入序 = 附着序）。
 ///
 /// `enchParent` 只在 `ENCHANTMENT→GRAVEYARD` 时删除、单局单调膨胀，每张快照卡都全表扫
 /// 一遍是 O(n·m)。增量维护：`ATTACHED` 标签与附魔离场各改一条；与 `enchParent` 条目数不
@@ -138,15 +136,14 @@ struct Enchants {
 
 /// 战棋会话操作。
 ///
-/// 持有 [`BgSession`] 与两份缓存（随从池 VM、附魔反向索引）。方法名与 TS `BgOps` 的公开
-/// 面一一对应（蛇形化）；`tracker::bg_impl` 在 `tracker/bg_api.rs` 上加
-/// `impl BgOps for …` 收口。
+/// 持有 [`BgSession`] 与两份缓存（随从池 VM、附魔反向索引）；`tracker::bg_impl`
+/// 为本类型实现 `tracker::bg_api::BgOps` 接缝。
 #[derive(Debug, Default)]
 pub struct BgOps {
     session: BgSession,
     ench_idx: EnchIndex,
     pool_cache: Option<BgPoolCache>,
-    /// `bg_pool_seen` 修订号（B-12）：只在占用变化时递增，替代每次广播排序拼签名
+    /// `bg_pool_seen` 修订号：只在占用变化时递增，替代每次广播排序拼签名
     pool_seen_rev: u64,
 }
 
@@ -206,7 +203,7 @@ impl BgOps {
         self.pool_seen_rev = self.pool_seen_rev.wrapping_add(1);
     }
 
-    /// 一局结束后整份换新（TS `Tracker.resetBg`：`this.bg = emptyBgSession()`）。
+    /// 一局结束后整份换新：会话、附魔索引、池缓存全部回到初始值。
     pub fn reset_after_game(&mut self) {
         self.session = BgSession::default();
         self.ench_idx = EnchIndex::default();
@@ -214,12 +211,11 @@ impl BgOps {
         self.bump_pool_seen_rev();
     }
 
-    /// 回合事件（B3-03）：战棋的阶段按 GameEntity `TURN` 的奇偶判定——奇数是商店、偶数是战斗
+    /// 回合事件：战棋的阶段按 GameEntity `TURN` 的奇偶判定——奇数是商店、偶数是战斗
     /// （HDT 同口径）。
     ///
-    /// 以前按「我方回合结束 / 开始」判：真实日志里酒馆座位每场战斗改名、`CURRENT_PLAYER`
-    /// 解析不到，`myTurn` 恒真，开战 / 收战从不触发。也不能看攻击块：攻击块恒 `Target=0`，
-    /// 且 Fishbait 之类会在招募阶段攻击。
+    /// 不以当前玩家或攻击块判阶段：酒馆座位切换会影响当前玩家信息，
+    /// 招募阶段也可能发生攻击。阶段变化统一由 `TURN` 的奇偶决定。
     pub fn on_bg_turn(&mut self, ctx: &BgContext<'_>) {
         if !self.session.bg_mode {
             return;
@@ -233,7 +229,7 @@ impl BgOps {
         self.note_bg_hp_curve(ctx);
     }
 
-    /// 战斗阶段结束 → 商店：提交交手阵容、解冻三连提示、按场上 + 手牌重算随从池占用（B3-04）。
+    /// 战斗阶段结束 → 商店：提交交手阵容、解冻三连提示、按场上 + 手牌重算随从池占用。
     fn end_bg_combat(&mut self, ctx: &BgContext<'_>) {
         self.session.bg_in_combat = false;
         self.session.bg_triples_frozen = false;
@@ -246,7 +242,7 @@ impl BgOps {
         self.refresh_bg_triples_near(ctx);
     }
 
-    /// 攻击块（B3-03）：只在战斗阶段里冻结阵容快照；招募阶段的攻击（Fishbait 等）不算开战。
+    /// 攻击块：只在战斗阶段里冻结阵容快照；招募阶段的攻击（Fishbait 等）不算开战。
     pub fn on_bg_attack(&mut self, ctx: &BgContext<'_>) {
         if !self.session.bg_mode || !self.session.bg_in_combat {
             return;
@@ -291,7 +287,7 @@ impl BgOps {
             "TEMP_RESOURCES" => {
                 self.session.bg_gold_temp.insert(player_id, value);
             }
-            // B3-16：客户端 GameTag 里没有 BACON_NUM_GOLD_NEXT_TURN / BACON_GOLD_NEXT_TURN（HearthDb 实查），
+            // 客户端 GameTag 里没有 BACON_NUM_GOLD_NEXT_TURN / BACON_GOLD_NEXT_TURN（HearthDb 实查），
             // 对应的是「下回合额外金币」与「下回合透支（预支）金币」两个标签；BLOOD_GEM_ATK/HEALTH 同样不存在
             "BACON_PLAYER_EXTRA_GOLD_NEXT_TURN" => {
                 self.session.bg_gold_next.insert(player_id, value);
@@ -333,7 +329,7 @@ impl BgOps {
         }
         let card = ctx.cards.get(card_id);
         let card_type = card.and_then(|c| c.card_type.as_deref());
-        // B3-08：饰品槽位经 CHANGE_ENTITY 变成选中的饰品（此刻槽位可能恰在 SETASIDE）；
+        // 饰品槽位经 CHANGE_ENTITY 变成选中的饰品（此刻槽位可能恰在 SETASIDE）；
         // 已在 PLAY 的我方饰品换身份同样就地更新
         if is_bg_trinket_card(card_type, card_id) && !is_bg_trinket_slot(card_id) {
             let mine_now = ctx.my_player_id > 0 && *controller == ctx.my_player_id;
@@ -345,7 +341,7 @@ impl BgOps {
                 self.note_my_trinket(*entity_id, card_id, ctx);
             }
         }
-        // B3-09：英雄候选重掷是 CHANGE_ENTITY 改写同一实体（手牌区），候选表跟着换
+        // 英雄候选重掷是 CHANGE_ENTITY 改写同一实体（手牌区），候选表跟着换
         if zone == "HAND"
             && self.session.bg_hero_picks.contains_key(entity_id)
             && (card_type == Some("HERO") || looks_like_bg_hero(card_id))
@@ -430,7 +426,7 @@ impl BgOps {
 
     /* ═════════════════════ zone 分支 ═════════════════════ */
 
-    /// 战棋 zone 主路径（TS `trackBgZone`）。
+    /// 战棋 zone 主路径。
     pub fn track_bg_zone(&mut self, ev: &PowerEvent, ctx: &BgContext<'_>) {
         let PowerEvent::Zone {
             entity_id,
@@ -451,13 +447,13 @@ impl BgOps {
             Some(t) => t == "HERO",
             None => looks_like_bg_hero(card_id),
         };
-        // WP-4C：黑暗赠礼的候选实体进了我方手牌 / 场上 = 选中了它
+        // 黑暗赠礼的候选实体进了我方手牌 / 场上 = 选中了它
         if (to == "HAND" || to == "PLAY") && ctx.my_player_id > 0 && controller == ctx.my_player_id
         {
             self.resolve_dark_gift_pick(entity_id, ctx);
         }
         // D5：英雄技能/任务奖励按日志符号 CARDTYPE 登记（读不到就不猜）；离场即清理。
-        // B3-01：归属按大厅 playerId——酒馆座位下的是本场出战者的，商店阶段的座位实体无主
+        // 归属按大厅 playerId——酒馆座位下的是本场出战者的，商店阶段的座位实体无主
         if to == "PLAY" && !card_id.is_empty() && controller != 0 {
             let owner = self.bg_owner_pid_of(controller, ctx);
             match (explicit_type, owner) {
@@ -488,11 +484,11 @@ impl BgOps {
                 .bg_hero_power_by_pid
                 .retain(|_, hp| hp.entity_id != entity_id);
         }
-        // B-14：附魔离场（调用方已 detachEnchant）→ 反向索引同步摘除
+        // 附魔离场（调用方已 detachEnchant）→ 反向索引同步摘除
         if explicit_type == Some("ENCHANTMENT") && to != "PLAY" && to != "HAND" {
             self.note_enchant_gone(entity_id, ctx);
         }
-        // B-15：进墓地 / 移出游戏的实体不会再回到场上，战斗属性条目即刻释放
+        // 实体进墓地 / 移出游戏时释放其战斗属性缓存。
         if to == "GRAVEYARD" || to == "REMOVEDFROMGAME" {
             self.session.bg_minion_combat.shift_remove(&entity_id);
         }
@@ -500,7 +496,7 @@ impl BgOps {
             self.note_bg_pool_holding(ev, ctx);
         }
         self.note_bg_hero_pick(ev, is_hero, ctx);
-        // B3-01：带大厅 PLAYER_ID 的英雄（酒馆座位 SETASIDE 里的排行榜实体）不必进 PLAY 也登记
+        // 带大厅 PLAYER_ID 的英雄（酒馆座位 SETASIDE 里的排行榜实体）不必进 PLAY 也登记
         let lobby_hero = self.session.bg_lobby_pid_by_eid.contains_key(&entity_id)
             && to != "GRAVEYARD"
             && to != "REMOVEDFROMGAME";
@@ -529,7 +525,7 @@ impl BgOps {
         }
     }
 
-    /// 战斗阶段新进 PLAY 的非我方随从 → 交手阵容（B3-01 / B3-05）。
+    /// 战斗阶段新进 PLAY 的非我方随从 → 交手阵容。
     ///
     /// 真实日志只有两个座位：对手随从都在酒馆座位下，归属看该座位此刻的出战者
     /// （`BACON_CURRENT_COMBAT_PLAYER_ID`，没有就是本场交手对手）。商店阶段座位上的随从是
@@ -601,7 +597,7 @@ impl BgOps {
             .insert(entity_id, card);
     }
 
-    /* ── 座位与身份（B3-01） ── */
+    /* ── 座位与身份 ── */
 
     /// 控制者是不是酒馆座位（非本地的那个 Player）。真实日志只有两个 Player 实体；座位 pid
     /// 由 `BACON_DUMMY_PLAYER` 或 Bob 的控制者给出，没见到之前任何非本地控制者都按座位算。
@@ -653,7 +649,7 @@ impl BgOps {
         None
     }
 
-    /// 按大厅身份登记英雄（B3-01）：英雄实体上的 `PLAYER_ID` 优先；没有时只认本地玩家控制的英雄
+    /// 按大厅身份登记英雄：英雄实体上的 `PLAYER_ID` 优先；没有时只认本地玩家控制的英雄
     /// （开局占位、选定的英雄）。酒馆座位下没有 `PLAYER_ID` 的英雄——Bob（含皮肤）、每场战斗的
     /// 英雄副本、克尔苏加德——都不是大厅玩家，不登记。
     fn register_bg_hero(
@@ -683,7 +679,7 @@ impl BgOps {
         self.ensure_bg_hero(entity_id, card_id, pid, ctx)
     }
 
-    /// 我方场上随从表维护（TS `trackBgMyPlayMinion`）。
+    /// 我方场上随从表维护。
     fn track_bg_my_play_minion(&mut self, ev: &PowerEvent, ctx: &BgContext<'_>) {
         let PowerEvent::Zone {
             entity_id,
@@ -715,7 +711,7 @@ impl BgOps {
         }
         let name = card_name(card, card_id);
         let cost = card.map_or(0, |c| c.cost);
-        // B3-05：Duo 队友在我方座位出战时，上场的是队友的阵容
+        // Duo 队友在我方座位出战时，上场的是队友的阵容
         if self.session.bg_in_combat && is_battlegrounds_duo(ctx.game_type) {
             let fighter = self.fighter_on_seat(*controller, ctx);
             if fighter != ctx.my_player_id {
@@ -732,9 +728,9 @@ impl BgOps {
         );
     }
 
-    /// 鲍勃商店随从（TS `trackBgShop`）。
+    /// 鲍勃商店随从。
     ///
-    /// B3-01：商店 = **商店阶段**酒馆座位上新进 PLAY 的随从。以前按「英雄是 Bob 的控制者」判定，
+    /// 商店 = **商店阶段**酒馆座位上新进 PLAY 的随从。以前按「英雄是 Bob 的控制者」判定，
     /// 占位英雄被当 Bob 时我方场上成了「商店」，首场战斗后座位英雄换成对手副本又不再跟踪。
     fn track_bg_shop(&mut self, ev: &PowerEvent, ctx: &BgContext<'_>) {
         let PowerEvent::Zone {
@@ -780,7 +776,7 @@ impl BgOps {
 
     /// 该 pid 是不是酒馆座位（Bob 的控制者）。
     ///
-    /// B3-02：占位英雄不算 Bob；B3-01：座位由 `BACON_DUMMY_PLAYER` / Bob 英雄的控制者确定。
+    /// 占位英雄不算 Bob；座位由 `BACON_DUMMY_PLAYER` / Bob 英雄的控制者确定。
     #[must_use]
     #[cfg(test)]
     fn is_bg_bob_controller(&self, pid: i64) -> bool {
@@ -791,9 +787,9 @@ impl BgOps {
                 .is_some_and(is_bob_hero_card)
     }
 
-    /// 战棋对局环境：异常 + 饰品 + 已见种族（TS `trackBgEnvZone`）。
+    /// 战棋对局环境：异常 + 饰品 + 已见种族。
     ///
-    /// `log_card_type` 是 zone 事件自带的日志 CARDTYPE：饰品判定优先信它（B3-08：饰品的附魔
+    /// `log_card_type` 是 zone 事件自带的日志 CARDTYPE：饰品判定优先信它（饰品的附魔
     /// `BG30_MagicItem_422e2` 之类 id 也长得像饰品，卡库查不到时会被 id 启发误收）。
     pub fn track_bg_env_zone(
         &mut self,
@@ -824,7 +820,7 @@ impl BgOps {
                 return;
             }
         }
-        // B3-08：饰品移出对局 / 进墓地即不再拥有（留在 SETASIDE 只是战斗期间暂时收起）
+        // 饰品移出对局 / 进墓地即不再拥有（留在 SETASIDE 只是战斗期间暂时收起）
         if (to == "GRAVEYARD" || to == "REMOVEDFROMGAME")
             && is_bg_trinket_card(trinket_type, card_id)
         {
@@ -842,7 +838,7 @@ impl BgOps {
         let Some(card) = card else { return };
         for race in card.races.iter().flatten() {
             if !race.is_empty() && race != "ALL" {
-                // 与 BACON_SUBSET_* 同一口径（MECHANICAL → MECH，CR-16）
+                // 与 BACON_SUBSET_* 同一口径（MECHANICAL → MECH）
                 self.session
                     .bg_seen_races
                     .insert(normalize_bg_race(race).to_string());
@@ -850,7 +846,7 @@ impl BgOps {
         }
     }
 
-    /// 噩梦礼品（Dark Gift）出现即记录（TS `noteBgDarkGift`）。
+    /// 噩梦礼品（Dark Gift）出现即记录。
     ///
     /// B2：判定只看「本局是否真出现过礼品实体/附魔」——卡库的 `DARK_GIFTS` 名单优先，
     /// 名单缺失时退回 BG36 礼品附魔 id 形态。以前按 build 号开窗，整赛季拿不到胜率。
@@ -865,9 +861,9 @@ impl BgOps {
         self.session.bg_dark_gift_seen = true;
     }
 
-    /* ═════════════════════ 饰品 / 黑暗赠礼选择（WP-4C） ═════════════════════ */
+    /* ═════════════════════ 饰品 / 黑暗赠礼选择 ═════════════════════ */
 
-    /// `discover` 的战棋分支（WP-4C，F1-07）：饰品 / 黑暗赠礼选择时刻登记候选。
+    /// `discover` 的战棋分支：饰品 / 黑暗赠礼选择时刻登记候选。
     ///
     /// 解析器每读到一行候选就重发一次快照（候选数递增、`choiceId` 不变），这里按最后一份覆盖。
     /// 不是我方的选择、不是这两类选择一律不动——普通发现不打断进行中的结算。
@@ -900,7 +896,7 @@ impl BgOps {
         }
     }
 
-    /// `discoverEnd` 的战棋分支（WP-4C）：选择窗口关闭，候选表下屏；待结算的选择保留到认出选中项。
+    /// `discoverEnd` 的战棋分支：选择窗口关闭，候选表下屏；待结算的选择保留到认出选中项。
     pub fn note_bg_offer_end(&mut self, choice_id: Option<i64>) {
         if let Some(offer) = self.session.bg_offer.as_mut() {
             if choice_id.is_none_or(|id| id == offer.choice_id) {
@@ -909,7 +905,7 @@ impl BgOps {
         }
     }
 
-    /// 黑暗赠礼结算（WP-4C）：候选实体进了我方手牌 / 场上。
+    /// 黑暗赠礼结算：候选实体进了我方手牌 / 场上。
     fn resolve_dark_gift_pick(&mut self, entity_id: i64, ctx: &BgContext<'_>) {
         let Some(pick) = self.session.bg_offer.as_ref().and_then(|offer| {
             pick_dark_gift(offer, entity_id, |eid| {
@@ -922,7 +918,7 @@ impl BgOps {
         self.session.bg_offer = None;
     }
 
-    /// 饰品登记（B3-08）：只认 **PLAY 区**的真饰品。
+    /// 饰品登记：只认 **PLAY 区**的真饰品。
     ///
     /// 真实流程：两个槽位 `BG30_Trinket_1st/2nd` 开局就在 PLAY，候选以 SETASIDE 出现后全部移出对局，
     /// 选定后槽位经 CHANGE_ENTITY 变成选中的那件（见 [`Self::apply_bg_reveal`]）；Duo 我方座位的
@@ -966,7 +962,7 @@ impl BgOps {
         self.session
             .bg_my_trinkets
             .insert(entity_id, card_id.to_string());
-        // WP-4C：槽位变成了进行中那次饰品选择的候选之一 = 选中了它
+        // 槽位变成了进行中那次饰品选择的候选之一 = 选中了它
         if let Some(pick) = self
             .session
             .bg_offer
@@ -1042,7 +1038,7 @@ impl BgOps {
 
     /* ═════════════════════ 随从池占用 ═════════════════════ */
 
-    /// 随从池占用记账（TS `noteBgPoolHolding`，口径见 [`crate::bg::pool`]）。
+    /// 随从池占用记账（口径见 [`crate::bg::pool`]）。
     pub fn note_bg_pool_holding(&mut self, ev: &PowerEvent, ctx: &BgContext<'_>) {
         let PowerEvent::Zone {
             entity_id,
@@ -1058,9 +1054,9 @@ impl BgOps {
         if !self.session.bg_mode {
             return;
         }
-        // B3-04：战斗阶段整段不记账。真实日志每场战斗都先复制我方随从（SETASIDE，
+        // 战斗阶段整段不记账。真实日志每场战斗都先复制我方随从（SETASIDE，
         // COPIED_FROM_ENTITY_ID = 原实体），原实体上场战斗、战后移出对局，副本在下个商店回合
-        // 之前进 PLAY 成为真身；CR-14 的「拦释放、跳过新进 PLAY」恰好反过来，占用会挂在消失的
+        // 之前进 PLAY 成为真身；若战斗中只「拦释放、跳过新进 PLAY」，占用会挂在消失的
         // 实体上。商店阶段开始时按「场上 + 手牌」整份重算（rebuild_bg_pool_holding）。
         if self.session.bg_in_combat {
             return;
@@ -1102,7 +1098,7 @@ impl BgOps {
         if !is_minion {
             return;
         }
-        // 金卡 TB_BaconUps_* 按同名同等级池卡归一（CR-15）
+        // 金卡 TB_BaconUps_* 按同名同等级池卡归一
         let (base, golden) = bg_pool_base_of(
             card_id,
             self.session.bg_premium_entities.contains(entity_id),
@@ -1122,11 +1118,11 @@ impl BgOps {
         self.bump_pool_seen_rev();
     }
 
-    /// 商店阶段开始时按「我方 PLAY + HAND 随从」整份重算随从池占用（B3-04）。
+    /// 商店阶段开始时按「我方 PLAY + HAND 随从」整份重算随从池占用。
     ///
     /// 战斗阶段不记账（见 [`Self::note_bg_pool_holding`]）；战斗中入手的牌（亡语给牌等）
     /// 会带进商店，这里一并计入。口径与逐条记账相同：场上取已确认的随从，手牌以日志
-    /// CARDTYPE 优先、缺失时查卡库；金卡按池卡归一记 3 份（CR-15）。
+    /// CARDTYPE 优先、缺失时查卡库；金卡按池卡归一记 3 份。
     pub fn rebuild_bg_pool_holding(&mut self, ctx: &BgContext<'_>) {
         let mut held: IndexMap<i64, BgPoolHold> = IndexMap::new();
         let hand_minion = |eid: i64, card_id: &str| -> bool {
@@ -1177,7 +1173,7 @@ impl BgOps {
 
     /* ═════════════════════ 英雄注册 ═════════════════════ */
 
-    /// 英雄注册 / 占位迁移（TS `ensureBgHero`）；返回落位的英雄实体 id。
+    /// 英雄注册 / 占位迁移；返回落位的英雄实体 id。
     pub fn ensure_bg_hero(
         &mut self,
         entity_id: i64,
@@ -1188,7 +1184,7 @@ impl BgOps {
         if entity_id == 0 {
             return None;
         }
-        // B3-02：占位英雄按「无 cardId 的占位」登记，真英雄到达时走下面的占位迁移
+        // 占位英雄按「无 cardId 的占位」登记，真英雄到达时走下面的占位迁移
         let card_id = if is_bg_hero_placeholder(card_id) {
             ""
         } else {
@@ -1213,7 +1209,7 @@ impl BgOps {
             return Some(entity_id);
         }
         // 无身份的英雄（占位英雄、身份未揭示）到达时，该 pid 已有别的占位：并进那一份，
-        // 不另建一条看不见的孤儿条目（B3-02：本地 Player 实体的占位与 PH 占位同属一人）
+        // 不另建一条看不见的孤儿条目（本地 Player 实体的占位与 PH 占位同属一人）
         if card_id.is_empty()
             && mapped_is_placeholder
             && mapped_entity_id.is_some_and(|eid| eid != entity_id)
@@ -1246,7 +1242,7 @@ impl BgOps {
         {
             return None;
         }
-        // B3-01：同一大厅玩家已有有名英雄时，后到的同 pid 英雄是战斗副本 / Duo 预建副本，
+        // 同一大厅玩家已有有名英雄时，后到的同 pid 英雄是战斗副本 / Duo 预建副本，
         // 不另起一行（以前每场战斗的英雄副本都新增一条，英雄表涨到 17 条）
         let mapped_named = mapped_entity_id
             .filter(|eid| *eid != entity_id)
@@ -1370,7 +1366,7 @@ impl BgOps {
         self.attach_pending_bg_trinkets(entity_id, player_id);
     }
 
-    /// B3-02：把登记前（手牌期）到达的生命 / 护甲 / 伤害补到英雄条目上。
+    /// 把登记前（手牌期）到达的生命 / 护甲 / 伤害补到英雄条目上。
     fn apply_pending_hero_vitals(&mut self, entity_id: i64) {
         let Some(v) = self.session.bg_hero_vitals_pending.shift_remove(&entity_id) else {
             return;
@@ -1406,7 +1402,7 @@ impl BgOps {
 
     /* ═════════════════════ 标签 ═════════════════════ */
 
-    /// 战棋标签（TS `applyBgTag`）。
+    /// 战棋标签。
     pub fn apply_bg_tag(&mut self, ev: &PowerEvent, ctx: &BgContext<'_>) {
         let PowerEvent::EntityTag {
             entity_id,
@@ -1423,7 +1419,7 @@ impl BgOps {
         };
         match tag.as_str() {
             "ATTACHED" => {
-                // 调用方的 applyHandAttach 已更新 enchParent；这里只同步反向索引（B-14）
+                // 调用方的 applyHandAttach 已更新 enchParent；这里只同步反向索引
                 self.note_enchant_attached(*entity_id, *value, ctx);
             }
             "HEALTH" | "ARMOR" | "DAMAGE" => {
@@ -1435,13 +1431,13 @@ impl BgOps {
                 if as_hero {
                     let lobby = self.session.bg_lobby_pid_by_eid.contains_key(entity_id);
                     // 没有大厅身份的英雄只在场（PLAY）时登记：三选一候选在 HAND 里带印刷 HEALTH，
-                    // 否则第一个候选会被当成「我的英雄」（CR-17）。区缺省（日志没给 ZONE）按旧口径放行。
-                    // 排行榜实体（带 PLAYER_ID，在酒馆座位的 SETASIDE）不受区限制（B3-01）
+                    // 否则第一个候选会被当成「我的英雄」。区缺省（日志没给 ZONE）按旧口径放行。
+                    // 排行榜实体（带 PLAYER_ID，在酒馆座位的 SETASIDE）不受区限制
                     if !lobby
                         && !self.session.heroes_bg.contains_key(entity_id)
                         && zone.as_deref().is_some_and(|z| z != "PLAY")
                     {
-                        // 选定进 PLAY 时日志不重发生命，先记下（B3-02）
+                        // 选定进 PLAY 时日志不重发生命，先记下
                         self.note_pending_hero_vital(*entity_id, tag, *value);
                         return;
                     }
@@ -1486,7 +1482,7 @@ impl BgOps {
                 );
             }
             "PLAYER_ID" => {
-                // B3-01：英雄实体上的大厅身份（解析器只对非 Player 实体发这个事件）。
+                // 英雄实体上的大厅身份（解析器只对非 Player 实体发这个事件）。
                 // 酒馆座位 SETASIDE 里的排行榜实体、战斗副本、Duo 预建副本都带它；副本不另起一行
                 if *value > 0 {
                     self.session.bg_lobby_pid_by_eid.insert(*entity_id, *value);
@@ -1537,7 +1533,7 @@ impl BgOps {
             }
             "NEXT_OPPONENT_PLAYER_ID" => {
                 // 日志挂在我方玩家实体；值=对手 playerId。Duo 里队友的 Player 实体也带这个标签，
-                // 只收本地玩家那条，否则队友的交手对手会覆盖我的（CR-19）
+                // 只收本地玩家那条，否则队友的交手对手会覆盖我的
                 if ctx.my_player_id <= 0 || *controller != ctx.my_player_id {
                     return;
                 }
@@ -1548,7 +1544,7 @@ impl BgOps {
         }
     }
 
-    // IR-G2-04：改 `#[expect]`（C3-10 的口径）——战棋玩家态标签的归属判定需要 entity_id /
+    // 用 `#[expect]` 而不是 `#[allow]`（不再触发时会提醒撤掉）——战棋玩家态标签的归属判定需要 entity_id /
     // controller / card_type / tag / value / ctx 一起看，拆结构体不会让调用点变清楚。
     #[expect(
         clippy::too_many_arguments,
@@ -1564,7 +1560,7 @@ impl BgOps {
         value: i64,
         ctx: &BgContext<'_>,
     ) {
-        // B3-01：名次 / 等级挂在本地 Player 实体、本地英雄与酒馆座位 SETASIDE 里的排行榜实体上；
+        // 名次 / 等级挂在本地 Player 实体、本地英雄与酒馆座位 SETASIDE 里的排行榜实体上；
         // 归属按大厅 playerId，不按控制者（7 名对手都挂在酒馆座位下）
         let Some(pid) = self.bg_player_tag_pid(entity_id, controller, card_type, ctx) else {
             return;
@@ -1590,7 +1586,7 @@ impl BgOps {
             return;
         };
         if tag == "PLAYER_TECH_LEVEL" {
-            // IR-B-01：Duo 每场战斗 TagTransfer 换座位时，本地 Player 实体的等级先清 0 再恢复原值
+            // Duo 每场战斗 TagTransfer 换座位时，本地 Player 实体的等级先清 0 再恢复原值
             // （Duo 预建副本移出对局时也清 0）。0 不是等级：不改 tech_level，更不记升本。
             // 升本只在超过已见最高等级时记——战棋等级只升不降，陈旧副本的旧值不会让它回头再记一遍。
             if value > 0 {
@@ -1636,7 +1632,7 @@ impl BgOps {
         (me > 0 && controller == me).then_some(me)
     }
 
-    /// `BACON_CURRENT_COMBAT_PLAYER_ID`（B3-05）：两个座位都有，值是此刻在该座位出战的大厅玩家。
+    /// `BACON_CURRENT_COMBAT_PLAYER_ID`：两个座位都有，值是此刻在该座位出战的大厅玩家。
     /// Duo 里一方出战者阵亡后队友接力上场，值会在同一场战斗里改变。
     fn note_bg_combat_player(
         &mut self,
@@ -1752,7 +1748,7 @@ impl BgOps {
 
     /* ═════════════════════ 附魔索引 ═════════════════════ */
 
-    /// `ATTACHED` 标签到达后同步反向索引（TS `noteEnchantAttached`）。
+    /// `ATTACHED` 标签到达后同步反向索引。
     pub fn note_enchant_attached(&mut self, ench_id: i64, parent_id: i64, ctx: &BgContext<'_>) {
         self.ench_idx.ensure(ctx.ench_parent);
         let prev = self.ench_idx.parent_of.get(&ench_id).copied();
@@ -1770,7 +1766,7 @@ impl BgOps {
         self.ench_idx.size = ctx.ench_parent.len();
     }
 
-    /// 附魔离场后从索引摘除（TS `noteEnchantGone`）。
+    /// 附魔离场后从索引摘除。
     pub fn note_enchant_gone(&mut self, ench_id: i64, ctx: &BgContext<'_>) {
         self.ench_idx.ensure(ctx.ench_parent);
         self.ench_idx.detach(ench_id);
@@ -1810,7 +1806,7 @@ impl BgOps {
 
     /* ═════════════════════ 盘面快照 ═════════════════════ */
 
-    /// 盘面卡组装（TS `makeBgBoardCard`）。
+    /// 盘面卡组装。
     pub fn make_bg_board_card(
         &mut self,
         entity_id: i64,
@@ -1861,9 +1857,9 @@ impl BgOps {
         card
     }
 
-    /// 战斗开始：冻结「差一张」快照并复制我方场上随从（TS `beginBgBoardSnap`）。
+    /// 战斗开始：冻结「差一张」快照并复制我方场上随从。
     ///
-    /// B3-03：由 GameEntity `TURN` 进入偶数回合触发（[`Self::on_bg_turn`]）。
+    /// 由 GameEntity `TURN` 进入偶数回合触发（[`Self::on_bg_turn`]）。
     pub fn begin_bg_board_snap(&mut self, ctx: &BgContext<'_>) {
         // 开战前冻结「差一张」快照：战斗克隆/阵亡会搅乱 PLAY 计数
         self.session.bg_triples_frozen = false;
@@ -1893,7 +1889,7 @@ impl BgOps {
         self.prune_bg_minion_combat(ctx);
     }
 
-    /// 交手对手阵容收束：把缓冲提交到交手英雄 / 全局槽（TS `commitBgBoardSnap`）。
+    /// 交手对手阵容收束：把缓冲提交到交手英雄 / 全局槽。
     ///
     /// 首攻时提交一次（此后冻结），回到商店时若还没提交过再提交。Duo 的出战者分桶另由
     /// [`Self::commit_bg_duo_boards`] 在战斗结束时提交。
@@ -1907,15 +1903,13 @@ impl BgOps {
         self.apply_bg_board_snap(snap, ctx);
     }
 
-    /// 战斗中实时刷新对手阵容（TS `attachBgBoardLive`）。
+    /// 战斗中实时刷新对手阵容。
     pub fn attach_bg_board_live(&mut self, ctx: &BgContext<'_>) {
         let snap = self.bg_board_buf_cards();
         self.apply_bg_board_snap(snap, ctx);
     }
 
-    /// 归属成功：更新 `lastBoard` + `boards` 历史（TS `applyBgBoardSnap`）。
-    ///
-    /// TS 的 `simNow` 参数只控制模拟的即时 / 防抖，模拟不移植后整个参数消失。
+    /// 归属成功：更新 `lastBoard` + `boards` 历史。
     fn apply_bg_board_snap(&mut self, snap: Vec<BgBoardCardVM>, ctx: &BgContext<'_>) {
         let mut target = (self.session.bg_board_owner_pid != 0)
             .then(|| {
@@ -1934,9 +1928,9 @@ impl BgOps {
                 .find(|h| h.is_next_opponent)
                 .map(|h| h.entity_id);
         }
-        // TS：`const turn = this.bg.bgBoardSnapTurn || this.cs.game.turn`
-        // ——开战发生在 turn 0 时 `bgBoardSnapTurn` 是 0（JS 里假值），收战时落的是**当前**回合，
-        // 于是同一场战斗会在历史里留下开战与收战两条。这个「怪」行为有金标锁着，照抄。
+        // 回合取 `bg_board_snap_turn`，为 0 时退回当前回合（`commit_turn`）
+        // ——开战发生在 turn 0 时快照回合是 0、被当成「没有」，收战时落的是**当前**回合，
+        // 于是同一场战斗会在历史里留下开战与收战两条。这个「怪」行为有金标锁着，保持不变。
         let turn = self.commit_turn(ctx);
         match target {
             Some(eid) => {
@@ -1964,9 +1958,9 @@ impl BgOps {
         }
     }
 
-    /// 我方场上随从快照（TS `snapshotMyCombatBoard`）。
+    /// 我方场上随从快照。
     ///
-    /// B3-05：Duo 队友在我方座位出战时，座位上是队友的阵容，不覆盖我方快照。
+    /// Duo 队友在我方座位出战时，座位上是队友的阵容，不覆盖我方快照。
     pub fn snapshot_my_combat_board(&mut self, ctx: &BgContext<'_>) {
         if self.session.bg_in_combat
             && self.fighter_on_seat(ctx.my_player_id, ctx) != ctx.my_player_id
@@ -2027,7 +2021,7 @@ impl BgOps {
         });
     }
 
-    /// Duo：战斗结束时把各出战者的阵容落盘（B3-05）。
+    /// Duo：战斗结束时把各出战者的阵容落盘。
     ///
     /// 真实 Duo 日志里一场战斗先由两队各一人出战，一方阵亡后队友接力；我方队友出战时他的随从
     /// 出现在**我方座位**上。本场没有出战的人保留上一场的盘面（不按空盘落盘）；对手一方的
@@ -2076,7 +2070,7 @@ impl BgOps {
         }
     }
 
-    /// TEAM_ID 补齐后重建四盘（TS `completeFrozenDuoTeamBoards`）。
+    /// TEAM_ID 补齐后重建四盘。
     pub fn complete_frozen_duo_team_boards(&mut self, ctx: &BgContext<'_>) {
         if !self.session.bg_board_frozen {
             return;
@@ -2104,7 +2098,7 @@ impl BgOps {
         }
     }
 
-    /// B-15：战斗属性表超过软上限时清掉不在任何活动集合里的条目。
+    /// 战斗属性表超过软上限时清掉不在任何活动集合里的条目。
     ///
     /// 手牌与商店随从的属性来自早先的 FULL_ENTITY，进场时不会重发，因此必须保留。
     pub fn prune_bg_minion_combat(&mut self, ctx: &BgContext<'_>) {
@@ -2126,7 +2120,7 @@ impl BgOps {
 
     /* ═════════════════════ 三连 / 英雄选择 / 血线 ═════════════════════ */
 
-    /// 刷新「差一张三连」快照（TS `refreshBgTriplesNear`）。
+    /// 刷新「差一张三连」快照。
     pub fn refresh_bg_triples_near(&mut self, ctx: &BgContext<'_>) {
         if self.session.bg_board_collecting || self.session.bg_triples_frozen {
             return;
@@ -2134,7 +2128,7 @@ impl BgOps {
         self.session.bg_triples_near = self.compute_bg_triples_near(ctx);
     }
 
-    /// 场+手「差一张三连」：非金色 MINION、同 cardId 恰好 2 只（TS `computeBgTriplesNear`）。
+    /// 场+手「差一张三连」：非金色 MINION、同 cardId 恰好 2 只。
     ///
     /// 不含商店（SETASIDE 混杂）；整场战斗冻结，避免 PLAY 克隆/阵亡搅乱。
     #[must_use]
@@ -2192,7 +2186,7 @@ impl BgOps {
         entry.0 += 1;
     }
 
-    /// 英雄选择阶段的候选识别（TS `trackBgHeroPick`）。
+    /// 英雄选择阶段的候选识别。
     pub fn note_bg_hero_pick(&mut self, ev: &PowerEvent, is_hero: bool, ctx: &BgContext<'_>) {
         let PowerEvent::Zone {
             entity_id,
@@ -2222,9 +2216,9 @@ impl BgOps {
             .insert(*entity_id, card_id.clone());
     }
 
-    /// 血线采样（TS `noteBgHpCurve`）。
+    /// 血线采样。
     pub fn note_bg_hp_curve(&mut self, ctx: &BgContext<'_>) {
-        // B-07：按 playerId 走权威映射，别命中匿名真英雄阶段残留的 Player 占位（health=0）
+        // 按 playerId 走权威映射，别命中匿名真英雄阶段残留的 Player 占位（health=0）
         let Some(mine_hero) = self.session.hero_entry_for_player(ctx.my_player_id) else {
             return;
         };
@@ -2249,9 +2243,9 @@ impl BgOps {
 
     /* ═════════════════════ VM ═════════════════════ */
 
-    /// 战棋面板 VM（TS `bgVM`）；非战棋局 `None`。
+    /// 战棋面板 VM；非战棋局 `None`。
     ///
-    /// 本版本不移植战斗模拟，`BgVM` 没有 `sim*` 字段（D-5）。
+    /// 本版本不移植战斗模拟，`BgVM` 没有 `sim*` 字段。
     #[must_use]
     pub fn bg_vm(&self, ctx: &BgContext<'_>) -> Option<BgVM> {
         if !self.session.bg_mode {
@@ -2267,7 +2261,7 @@ impl BgOps {
         });
         let mut out = BgVM {
             heroes,
-            // IR-B-07：Duo 的名次是队伍名次（1–4）、前二为胜；渲染层按它换着色口径
+            // Duo 的名次是队伍名次（1–4）、前二为胜；渲染层按它换着色口径
             is_duo: is_battlegrounds_duo(ctx.game_type).then_some(true),
             ..BgVM::default()
         };
@@ -2293,7 +2287,7 @@ impl BgOps {
                     )
                     .max(0)
             });
-        // B3-16：下回合金币的净调整 = 额外 − 透支（两个都没有就不显示）
+        // 下回合金币的净调整 = 额外 − 透支（两个都没有就不显示）
         let extra = self.session.bg_gold_next.get(&ctx.my_player_id).copied();
         let overdrawn = self
             .session
@@ -2366,7 +2360,7 @@ impl BgOps {
         if !hero_picks.is_empty() {
             out.hero_picks = Some(hero_picks);
         }
-        // WP-4C：饰品 / 黑暗赠礼选择窗口打开时出候选表（统计由 hm-app 叠上）
+        // 饰品 / 黑暗赠礼选择窗口打开时出候选表（统计由 hm-app 叠上）
         out.offer = bg_offer_vm(
             self.session.bg_offer.as_ref(),
             |id| name_of(ctx, id),
@@ -2378,7 +2372,7 @@ impl BgOps {
         if !self.session.bg_available_races.is_empty() {
             out.available_races = Some(sorted_races(&self.session.bg_available_races));
         }
-        // B-12：视图模型不改写会话状态。战斗中 / 冻结期读冻结快照，否则纯计算当前值
+        // 视图模型不改写会话状态。战斗中 / 冻结期读冻结快照，否则纯计算当前值
         let triples = if self.session.bg_board_collecting || self.session.bg_triples_frozen {
             self.session.bg_triples_near.clone()
         } else {
@@ -2392,13 +2386,13 @@ impl BgOps {
 
     fn hero_vms(&self, ctx: &BgContext<'_>) -> Vec<BgHeroVM> {
         let mut heroes = Vec::new();
-        // Duo 队友（B3-05 的 BACON_DUO_* 口径；单人局为 0）
+        // Duo 队友（按 BACON_DUO_* 标签判定；单人局为 0）
         let my_mate = self.session.bg_teammate_of(ctx.my_player_id);
         for hero in self.session.heroes_bg.values() {
             if hero.hero_card_id.is_empty() {
                 continue;
             }
-            // 过滤不是大厅玩家的英雄：Bob（含皮肤）、占位英雄、克尔苏加德（B3-01 / B3-02）
+            // 过滤不是大厅玩家的英雄：Bob（含皮肤）、占位英雄、克尔苏加德
             if is_bob_hero_card(&hero.hero_card_id)
                 || is_bg_hero_placeholder(&hero.hero_card_id)
                 || is_bg_ghost_hero(&hero.hero_card_id)
@@ -2420,7 +2414,7 @@ impl BgOps {
                     && hero.player_id == self.session.bg_last_combat_opp_pid)
                     .then_some(true),
                 player_name: ctx.player_names.get(&hero.player_id).cloned(),
-                // IR-B-07：队伍口径进实时 VM，渲染层据此标出队友
+                // 队伍口径进实时 VM，渲染层据此标出队友
                 is_teammate: (my_mate > 0 && hero.player_id == my_mate).then_some(true),
                 ..BgHeroVM::default()
             };
@@ -2469,7 +2463,7 @@ impl BgOps {
         if !need_board && !need_history {
             return;
         }
-        // B-12：宿主查找以前是 heroes × heroesBg 的 O(n²) 扫描，改为一次建表
+        // 宿主查找以前是 heroes × heroesBg 的 O(n²) 扫描，改为一次建表
         let mut pid_by_hero_card: IndexMap<&str, i64> = IndexMap::new();
         for hero in self.session.heroes_bg.values() {
             if !hero.hero_card_id.is_empty() {
@@ -2540,7 +2534,7 @@ impl BgOps {
             .collect()
     }
 
-    /// 随从池 VM（TS `bgPoolVM`）；非战棋局 `None`。
+    /// 随从池 VM；非战棋局 `None`。
     pub fn bg_pool_vm(&mut self, ctx: &BgContext<'_>) -> Option<BgPoolVM> {
         if !self.session.bg_mode {
             self.pool_cache = None;
@@ -2558,7 +2552,7 @@ impl BgOps {
         Some(vm)
     }
 
-    /// 上一次 [`Self::bg_pool_vm`] 给出的那份池 VM 的身份（C1-08，见 [`BgPoolCache::id`]）；
+    /// 上一次 [`Self::bg_pool_vm`] 给出的那份池 VM 的身份（见 [`BgPoolCache::id`]）；
     /// 非战棋局 / 尚未组装 / 一局结束后为 `None`。
     #[must_use]
     pub fn pool_vm_identity(&self) -> Option<u64> {
@@ -2568,9 +2562,9 @@ impl BgOps {
 
 /* ═════════════════════ 自由函数 ═════════════════════ */
 
-/// `pid` 是否与我同队（TS `isBgTeammate`），按显式会话。
+/// `pid` 是否与我同队，按显式会话。
 ///
-/// 与 [`BgSession::bg_teammate_of`] 同一个口径（IR-B-08）：`BACON_DUO_TEAMMATE_PLAYER_ID` /
+/// 与 [`BgSession::bg_teammate_of`] 同一个口径：`BACON_DUO_TEAMMATE_PLAYER_ID` /
 /// `NEXT_OPPONENT_TEAMMATE_PLAYER_ID` → `BACON_DUO_TEAM_ID` 同队 → 合成夹具才有意义的 `TEAM_ID`。
 /// 此前这里只比 `TEAM_ID`（真实日志恒等于 PlayerID），`resolve_opp_pid` 会把队友当成对手。
 #[must_use]
@@ -2581,7 +2575,7 @@ pub fn is_bg_teammate_of(session: &BgSession, pid: i64, ctx: &BgContext<'_>) -> 
     session.bg_teammate_of(ctx.my_player_id) == pid
 }
 
-/// 日志 `CARDTYPE`：`INVALID` 与缺省同义（TS 的 `ev.cardType && ev.cardType !== 'INVALID'`）。
+/// 日志 `CARDTYPE`：空串与 `INVALID` 都当缺省。
 fn explicit_card_type(card_type: Option<&str>) -> Option<&str> {
     card_type.filter(|t| !t.is_empty() && *t != "INVALID")
 }
@@ -2593,7 +2587,7 @@ fn card_name(card: Option<&CardData>, card_id: &str) -> String {
         .to_string()
 }
 
-/// TS 里到处都是的 `this.cardsDb.get(id)?.name ?? id`。
+/// 卡库里的卡名，查不到（或名字为空）时退回 cardId。
 fn name_of(ctx: &BgContext<'_>, card_id: &str) -> String {
     card_name(ctx.cards.get(card_id), card_id)
 }
@@ -2616,7 +2610,7 @@ fn append_boards_history(list: &mut Vec<BgBoardSnap>, turn: i64, cards: Vec<BgBo
     }
 }
 
-/// 对手饰品：每场战斗亮出的都是新副本实体，按 cardId 去重（B3-08）。
+/// 对手饰品：每场战斗亮出的都是新副本实体，按 cardId 去重。
 fn push_hero_trinket_card(session: &mut BgSession, hero_eid: i64, entity_id: i64, card_id: &str) {
     let Some(hero) = session.heroes_bg.get_mut(&hero_eid) else {
         return;
@@ -2655,7 +2649,7 @@ mod tests {
 
     /// 最小卡库：只喂战棋要的四项（type / name / cost / races / techLevel）。
     ///
-    /// 共用替身（C3-14）：精确 id、不查 dbf、非标准，随从池 = 有 techLevel 的卡减去排除名单
+    /// 共用替身：精确 id、不查 dbf、非标准，随从池 = 有 techLevel 的卡减去排除名单
     /// （金卡 `TB_BaconUps_*` 之类带等级却不在池里）。
     type FakeDb = MapCardsDb;
 
@@ -2850,7 +2844,7 @@ mod tests {
         }
     }
 
-    /// B1：只记我方占用。B3-01：商店阶段酒馆座位上的随从是 Bob 的商店，不开盘面收集。
+    /// B1：只记我方占用。商店阶段酒馆座位上的随从是 Bob 的商店，不开盘面收集。
     #[test]
     fn pool_holding_counts_my_side_only() {
         let db = fake_db().with("BG_A", "MINION", 0, Some(1));
@@ -2892,7 +2886,7 @@ mod tests {
         );
     }
 
-    /// B3-04：战斗阶段整段不记账（离场不释放、新进 PLAY 不计），回到商店按场上 + 手牌重算。
+    /// 战斗阶段整段不记账（离场不释放、新进 PLAY 不计），回到商店按场上 + 手牌重算。
     #[test]
     fn combat_window_does_not_refund_pool_holding() {
         let db = fake_db().with("BG_A", "MINION", 0, Some(1));
@@ -2945,13 +2939,13 @@ mod tests {
             "轮出的鱼人不再占列表，中立恒保留"
         );
 
-        // D-16：Duo 份数表与单人相同，「余 n」照常给出
+        // Duo 份数表与单人相同，「余 n」照常给出
         let mut duo = Harness::new("GT_BATTLEGROUNDS_DUO");
         let vm = duo.ops.bg_pool_vm(&duo.cs.ctx(&db)).expect("池");
         assert_eq!(vm.tiers[0].minions[0].remaining, Some(15));
     }
 
-    /// D-5：本构建不提供战斗模拟，`BgVM` 序列化出来没有任何 `sim*` 键
+    /// 本构建不提供战斗模拟，`BgVM` 序列化出来没有任何 `sim*` 键
     /// （此前恒带 `simUnsupportedReason: "unsupported"`，悬浮层据此常驻一行「暂不支持」）。
     #[test]
     fn bg_vm_carries_no_simulation_keys() {
@@ -3017,7 +3011,7 @@ mod tests {
     }
 
     /// 血线走 `bg_hero_hp` 这**唯一**一份有效生命算法；英雄行只给展示用生命 + 护甲两栏
-    /// （`BgHeroVM.effectiveHealth` 原本只喂手动模拟，C2-09 随模拟一并删掉）。
+    /// （不带 `effectiveHealth`：它原本只喂手动模拟，随模拟一并删掉）。
     #[test]
     fn hp_curve_and_hero_row_share_one_effective_health() {
         let db = fake_db();
@@ -3049,7 +3043,7 @@ mod tests {
         );
     }
 
-    /// `NEXT_OPPONENT_PLAYER_ID` 改的是全体英雄的「下个对手」标记（B3-01：按大厅 PLAYER_ID）。
+    /// `NEXT_OPPONENT_PLAYER_ID` 改的是全体英雄的「下个对手」标记（按大厅 PLAYER_ID）。
     #[test]
     fn next_opponent_flag_is_refreshed_for_all_heroes() {
         let db = fake_db();
@@ -3095,7 +3089,7 @@ mod tests {
     /// 酒馆座位的 playerId（真实日志里 PlayerID 10 / 11 / 13 之类，这里取 9）。
     const SEAT: i64 = 9;
 
-    /// GameEntity `TURN` 事件：奇数商店、偶数战斗（B3-03）。
+    /// GameEntity `TURN` 事件：奇数商店、偶数战斗。
     fn turn_at(turn: i64, current_player_id: i64) -> PowerEvent {
         PowerEvent::Turn {
             turn,
@@ -3125,7 +3119,7 @@ mod tests {
         h.feed(db, &hp);
     }
 
-    /// 真实日志的攻击块恒 `Target=0`：解析器只给攻击者（B3-03）。
+    /// 构造目标控制者未知（0）的战棋攻击事件；本组用例只给出攻击者。
     fn attack() -> PowerEvent {
         PowerEvent::Attack {
             attacker_controller: 1,
@@ -3136,7 +3130,7 @@ mod tests {
         }
     }
 
-    /// 一轮「商店 → 战斗 → 商店」的真实形态（B3-04）：开战时把我方场上随从复制到 SETASIDE，
+    /// 一轮「商店 → 战斗 → 商店」的真实形态：开战时把我方场上随从复制到 SETASIDE，
     /// 原实体上场战斗、战后移出对局，副本在下个商店回合之前进 PLAY 成为真身。
     /// `board` 是开战时我方场上的 `(原实体, 副本实体, cardId)`。返回时已回到商店阶段。
     fn run_one_combat(h: &mut Harness, db: &FakeDb, turn: i64, board: &[(i64, i64, &str)]) {
@@ -3154,7 +3148,7 @@ mod tests {
         h.feed(db, &turn_at(turn + 1, 1));
     }
 
-    /// CR-14 / B3-04：战后商店阶段卖出（副本离场）必须回补。
+    /// 战后商店阶段卖出（副本离场）必须回补。
     #[test]
     fn shop_phase_after_combat_refunds_sold_minion() {
         let db = fake_db().with("BG_A", "MINION", 0, Some(1));
@@ -3172,7 +3166,7 @@ mod tests {
         );
     }
 
-    /// CR-14 / B3-04：战后商店阶段三连——两张副本 + 新买一张离场 −3、金卡入手 +3，净 3 份（余 12）。
+    /// 战后商店阶段三连——两张副本 + 新买一张离场 −3、金卡入手 +3，净 3 份（余 12）。
     #[test]
     fn triple_in_shop_after_combat_holds_three_copies() {
         let db = fake_db().with("BG_A", "MINION", 0, Some(1));
@@ -3194,7 +3188,7 @@ mod tests {
         assert_eq!(vm.tiers[0].minions[0].remaining, Some(12));
     }
 
-    /// B3-04（CR-14 修错）：真实战斗流程里占用跟着副本走。139963 的小鬼 268 → 455 → 705：
+    /// 真实战斗流程里占用跟着副本走。139963 的小鬼 268 → 455 → 705：
     /// 开战复制、原实体战后移出对局、副本进 PLAY；战斗中的召唤物不计。回到商店后卖出副本要回补，
     /// 以前占用挂在已经消失的原实体上，卖出副本不回补。
     #[test]
@@ -3229,7 +3223,7 @@ mod tests {
         );
     }
 
-    /// CR-16 / B3-07：内存侧车给的 `MECH` 与卡库随从种族 `MECHANICAL` 同一口径——本局有机械时
+    /// 内存侧车给的 `MECH` 与卡库随从种族 `MECHANICAL` 同一口径——本局有机械时
     /// 机械随从不能整档消失；「已见种族」也按同一口径记。
     #[test]
     fn mech_subset_keeps_mechanical_minions_in_pool() {
@@ -3250,7 +3244,7 @@ mod tests {
         h.feed(&db, &zone(50, "BG_K", 1, "HAND", "PLAY"));
         let bg = h.ops.bg_vm(&h.cs.ctx(&db)).expect("VM");
         assert_eq!(bg.seen_races, Some(vec!["MECH".to_string()]));
-        // 日志里挂在随从上的 BACON_SUBSET_* 不改本局种族（B3-07）
+        // 日志里挂在随从上的 BACON_SUBSET_* 不改本局种族
         h.feed(&db, &tag(50, 1, "BG_K", "BACON_SUBSET_MURLOC", 1));
         assert_eq!(
             h.ops
@@ -3274,7 +3268,7 @@ mod tests {
         db
     }
 
-    /// CR-15：池内随从的金卡 id 是 `TB_BaconUps_*`，只剥 `_G` 归一不了；
+    /// 池内随从的金卡 id 是 `TB_BaconUps_*`，只剥 `_G` 归一不了；
     /// 快照没有 `battlegroundsNormalDbfId`，按「同名 + 同 techLevel 的池卡」归一，且按金卡记 3 份。
     #[test]
     fn tb_bacon_ups_golden_normalizes_to_pool_card() {
@@ -3299,7 +3293,7 @@ mod tests {
         assert_eq!(h.ops.session().bg_pool_seen.get("BGS_004"), None);
     }
 
-    /// CR-15：同名但 techLevel 不同的不是同一只随从，不归一（宁可不扣也不扣错）。
+    /// 同名但 techLevel 不同的不是同一只随从，不归一（宁可不扣也不扣错）。
     #[test]
     fn golden_normalization_requires_same_tier() {
         let mut db = with_ups_golden(
@@ -3335,7 +3329,7 @@ mod tests {
         }
     }
 
-    /// CR-17：英雄三选一候选在 HAND 里带印刷 HEALTH；不判区就走英雄路径会把第一个候选
+    /// 英雄三选一候选在 HAND 里带印刷 HEALTH；不判区就走英雄路径会把第一个候选
     /// 登记成「我的英雄」，真选的那个反被当成重复拒收。
     #[test]
     fn hero_candidates_in_hand_do_not_claim_my_hero() {
@@ -3380,7 +3374,7 @@ mod tests {
         typed_zone(entity_id, card_id, controller, from, to, "HERO")
     }
 
-    /// B3-02：真实日志的开局形态——本地 Player 实体先挂 `PLAYER_TECH_LEVEL`（建出无 cardId 占位），
+    /// 真实日志的开局形态——本地 Player 实体先挂 `PLAYER_TECH_LEVEL`（建出无 cardId 占位），
     /// `TB_BaconShop_HERO_PH` 带 HEALTH 进 PLAY，两名候选带印刷 HEALTH 进手牌，选定的那名进 PLAY。
     /// 占位英雄不是 Bob：候选要收、随从池要记；我方英雄是选定的那名，生命取手牌期的 HEALTH。
     #[test]
@@ -3472,7 +3466,7 @@ mod tests {
         ev
     }
 
-    /// B3-01：酒馆座位下没有 `PLAYER_ID` 的英雄（Bob 皮肤、战斗副本、克尔苏加德）不是大厅玩家；
+    /// 酒馆座位下没有 `PLAYER_ID` 的英雄（Bob 皮肤、战斗副本、克尔苏加德）不是大厅玩家；
     /// 带同一 `PLAYER_ID` 的副本不另起一行；名次挂在排行榜实体上，不按控制者。
     #[test]
     fn seat_heroes_are_keyed_by_lobby_player_id() {
@@ -3524,7 +3518,7 @@ mod tests {
         );
     }
 
-    /// B3-03：招募阶段的攻击（Fishbait 等）不算开战，不冻结任何东西。
+    /// 招募阶段的攻击（Fishbait 等）不算开战，不冻结任何东西。
     #[test]
     fn recruit_phase_attack_does_not_start_combat() {
         let db = fake_db().with("BG_A", "MINION", 0, Some(1));
@@ -3542,7 +3536,7 @@ mod tests {
         );
     }
 
-    /// B3-01 / B3-03：战斗阶段酒馆座位上新建的随从归本场交手对手（大厅 id），首攻冻结。
+    /// 战斗阶段酒馆座位上新建的随从归本场交手对手（大厅 id），首攻冻结。
     #[test]
     fn combat_seat_minions_belong_to_next_opponent() {
         let db = fake_db()
@@ -3571,8 +3565,8 @@ mod tests {
         assert_eq!(h.ops.session().bg_last_combat_opp_pid, 8);
     }
 
-    /// IR-B-08：「是否队友」只有一个口径——`is_bg_teammate_of`（tracker 的 `resolve_opp_pid` 用）
-    /// 走 `BgSession::bg_teammate_of`（B3-05 的 `BACON_DUO_*`），不再只比真实日志里恒等于
+    /// 「是否队友」只有一个口径——`is_bg_teammate_of`（tracker 的 `resolve_opp_pid` 用）
+    /// 走 `BgSession::bg_teammate_of`（按 `BACON_DUO_*` 标签），不再只比真实日志里恒等于
     /// PlayerID、毫无信息量的 `TEAM_ID`。
     #[test]
     fn is_bg_teammate_of_agrees_with_session_teammate() {
@@ -3604,7 +3598,7 @@ mod tests {
         assert!(!is_bg_teammate_of(h.ops.session(), 0, &ctx));
     }
 
-    /// B3-05：真实 Duo 的队伍关系来自本地 Player 实体的 `BACON_DUO_TEAMMATE_PLAYER_ID` /
+    /// 真实 Duo 的队伍关系来自本地 Player 实体的 `BACON_DUO_TEAMMATE_PLAYER_ID` /
     /// `NEXT_OPPONENT_TEAMMATE_PLAYER_ID` 与英雄上的 `BACON_DUO_TEAM_ID`；`TEAM_ID` 恒等于 PlayerID。
     /// 队友在我方座位出战（我方座位的 `BACON_CURRENT_COMBAT_PLAYER_ID` = 队友）时上场的是队友的阵容；
     /// 对手座位上接力上场的对手队友阵容另存。
@@ -3700,7 +3694,7 @@ mod tests {
     /// 「差一张三连」：场 + 手恰好 2 只同 cardId 的非金随从；3 只、金色（`_G` 或 PREMIUM）、
     /// 酒馆法术都不提示；英雄伙伴 `_Buddy` 是随从。战斗阶段冻结在开战前的快照
     /// （退役的 battlegrounds-763767a17dc7 / 876ac892bc98 / d283ce71a16b / 9b08743e724f /
-    /// 81f7e79d4df0 / 45cd7f6087fa / 46a45561514d / 7ed89ef8fa3e 的真实形态改写，B3-18）。
+    /// 81f7e79d4df0 / 45cd7f6087fa / 46a45561514d / 7ed89ef8fa3e 的真实形态改写）。
     #[test]
     fn triples_near_counts_board_and_hand_and_freezes_in_combat() {
         let db = fake_db()
@@ -3817,7 +3811,7 @@ mod tests {
     }
 
     /// 英雄技能 / 任务奖励按大厅 playerId 归属：我方的挂我方；对手座位在战斗中亮出的挂本场对手；
-    /// 离场清理（退役的 bgSimExtras-f728425ca084 改写，B3-01）。
+    /// 离场清理（退役的 bgSimExtras-f728425ca084 改写）。
     #[test]
     fn hero_power_and_quest_reward_are_owned_by_lobby_player() {
         let db = fake_db();
@@ -3963,7 +3957,7 @@ mod tests {
         assert_eq!(ups, vec![(2, 5), (3, 9)]);
     }
 
-    /// IR-B-01：Duo 的 TagTransfer 每场战斗把本地 Player 实体的等级清 0 再恢复——0→N 不是升本；
+    /// Duo 的 TagTransfer 每场战斗把本地 Player 实体的等级清 0 再恢复——0→N 不是升本；
     /// 陈旧副本带来的旧值（低于已见最高等级）回头再升也不记。0 不覆盖当前等级。
     #[test]
     fn tag_transfer_zero_reset_is_not_a_tier_up() {
@@ -4068,7 +4062,7 @@ mod tests {
         typed_zone(eid, card, controller, from, to, "BATTLEGROUND_TRINKET")
     }
 
-    /// B3-08：真实饰品流程（Duo 回放 build 206605 的形态）：两个槽位 `BG30_Trinket_1st/2nd` 在 PLAY，
+    /// 真实饰品流程（Duo 回放 build 206605 的形态）：两个槽位 `BG30_Trinket_1st/2nd` 在 PLAY，
     /// 四件候选进 SETASIDE 后全部移出对局，槽位经 CHANGE_ENTITY 变成选中的那件（此时槽位恰在 SETASIDE），
     /// 随后回到 PLAY。「我的饰品」只有选中的那件；以前槽位 + 候选共 6 件。
     #[test]
@@ -4143,7 +4137,7 @@ mod tests {
         assert_eq!(row, vec!["BG30_MagicItem_426"], "英雄行同一份");
     }
 
-    /// B3-09：候选 92 从 `TB_BaconShop_HERO_23` 重掷成 `BG22_HERO_003`（CHANGE_ENTITY 改写同一实体），
+    /// 候选 92 从 `TB_BaconShop_HERO_23` 重掷成 `BG22_HERO_003`（CHANGE_ENTITY 改写同一实体），
     /// 候选表要跟着换；以前只看 zone 事件，仍显示旧英雄与旧的云端场均。
     #[test]
     fn hero_pick_reroll_updates_candidate() {
@@ -4169,7 +4163,7 @@ mod tests {
         assert_eq!(picks, vec!["BG22_HERO_003", "TB_BaconShop_HERO_67"]);
     }
 
-    /// B3-06：单人局的随从池不列 Duo 专属随从（`BGDUO*`）；Duo 局照列。
+    /// 单人局的随从池不列 Duo 专属随从（`BGDUO*`）；Duo 局照列。
     #[test]
     fn solo_pool_hides_duo_exclusive_minions() {
         let db = fake_db()
@@ -4191,7 +4185,7 @@ mod tests {
         assert_eq!(ids(vm).len(), 3, "Duo 局照列专属随从");
     }
 
-    /// B3-16：下回合金币用真实标签（额外 − 透支）；不存在的旧标签名不再认。
+    /// 下回合金币用真实标签（额外 − 透支）；不存在的旧标签名不再认。
     #[test]
     fn gold_next_uses_real_extra_and_overdrawn_tags() {
         let db = fake_db();
@@ -4212,7 +4206,7 @@ mod tests {
         assert_eq!(vm.gold_next, Some(2));
     }
 
-    /// CR-19：Duo 里队友的 Player 实体也带 `NEXT_OPPONENT_PLAYER_ID`；只收本地玩家那条，
+    /// Duo 里队友的 Player 实体也带 `NEXT_OPPONENT_PLAYER_ID`；只收本地玩家那条，
     /// 否则队友的交手对手会覆盖我的，对手随从全被拒收。
     #[test]
     fn next_opponent_only_from_local_player_entity() {
@@ -4227,7 +4221,7 @@ mod tests {
         );
     }
 
-    /* ── WP-4C：饰品 / 黑暗赠礼选择 ── */
+    /* ── 饰品 / 黑暗赠礼选择 ── */
 
     fn discover(choice_id: i64, player_id: i64, source: &str, cards: &[(i64, &str)]) -> PowerEvent {
         PowerEvent::Discover {
@@ -4249,7 +4243,7 @@ mod tests {
         h.ops.bg_vm(&h.cs.ctx(db)).and_then(|vm| vm.offer)
     }
 
-    /// WP-4C：饰品四选一——窗口打开出候选表、关窗下屏、槽位换身份时认出选中项。
+    /// 饰品四选一——窗口打开出候选表、关窗下屏、槽位换身份时认出选中项。
     #[test]
     fn trinket_offer_opens_closes_and_resolves_by_slot_identity() {
         let db = fake_db()
@@ -4300,7 +4294,7 @@ mod tests {
         assert!(h.ops.session().bg_offer.is_none(), "结算后清掉待结算的选择");
     }
 
-    /// WP-4C：黑暗赠礼——候选身上的礼品从附魔反查；选中的候选进我方手牌即结算。
+    /// 黑暗赠礼——候选身上的礼品从附魔反查；选中的候选进我方手牌即结算。
     #[test]
     fn dark_gift_offer_reads_attached_gifts_and_resolves_on_hand_entry() {
         let db = fake_db()
@@ -4354,7 +4348,7 @@ mod tests {
         );
     }
 
-    /// WP-4C：别人的选择不登记；普通发现不打断待结算的饰品选择；别的 choiceId 不关窗。
+    /// 别人的选择不登记；普通发现不打断待结算的饰品选择；别的 choiceId 不关窗。
     #[test]
     fn foreign_or_plain_discovers_leave_the_pending_offer_alone() {
         let db = fake_db()

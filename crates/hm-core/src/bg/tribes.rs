@@ -1,18 +1,17 @@
-//! 战棋可用种族（生产唯一一份；`src/shared/bgTribes.ts` 只留渲染层部落条，TS 映射副本 2026-09-23 C2-15 删除）。
+//! 战棋可用种族（生产唯一一份：部落白名单与 `TAG_RACE` 整型映射只在这里定义）。
 //!
 //! 内存 `TAG_RACE` 整型与部落名的白名单映射。未命中白名单一律丢弃（fail-close），不把未知枚举当
-//! 部落展示。日志里的 `BACON_SUBSET_*` 挂在随从上、不改本局种族（B3-07），本局种族只读内存；
-//! 原先按它增删部落的 `apply_bacon_subset_tag` 与标签解析只剩单测调用，IR2-B-02 / B-09 删除。
+//! 部落展示。日志里的 `BACON_SUBSET_*` 挂在随从上、不改本局种族，本局种族只读内存。
 //!
-//! **未移植**：`racesToValidTribes`（模拟引擎的 `validTribes` 入参）、
-//! `tribesForDisplay`（渲染层，`src/shared` 按规格 §0.2 保留 TS）。
+//! 部落条的展示口径（权威部落优先、退回已见随从推导）在 `crate::bg::panel`；
+//! 模拟引擎要的 `validTribes` 入参随模拟一并不支持。
 
 use std::collections::BTreeSet;
 
-/// 酒馆战棋当前会轮换的随从种族（HearthstoneJSON `races` 字符串），按 TS 声明序。
+/// 酒馆战棋当前会轮换的随从种族（HearthstoneJSON `races` 字符串），按字母序。
 ///
 /// `ABERRATION`（畸变）：`TAG_RACE` 整型 126、子集标签 `BACON_SUBSET_ABERRATION`（HearthDb 实查；
-/// `@firestone-hs/reference-data` 3.0.211 起 `Race.ABERRATION = 126`，B3-17 / B4-15）。
+/// `@firestone-hs/reference-data` 3.0.211 起 `Race.ABERRATION = 126`）。
 pub const BG_TRIBE_RACES: [&str; 11] = [
     "ABERRATION",
     "BEAST",
@@ -27,9 +26,8 @@ pub const BG_TRIBE_RACES: [&str; 11] = [
     "UNDEAD",
 ];
 
-/// 白名单里尚无 `TAG_RACE` 整型的部落（`tests/bg_tribes_reference.rs` 读本表核对 reference-data 仍无其整型；
-/// 删 TS 前 `src/test/bgTribes.test.ts` 也照样核对）。
-/// 畸变补上 126 之后为空（B3-17）；保留这张表给下一个新部落用。
+/// 白名单里尚无 `TAG_RACE` 整型的部落（`tests/bg_tribes_reference.rs` 读本表核对 reference-data 仍无其整型）。
+/// 畸变补上 126 之后为空；保留这张表给下一个新部落用。
 pub const BG_TRIBES_WITHOUT_RACE_INT: [&str; 0] = [];
 
 /// 战棋部落 Race 整型上限（= 当前会轮换的部落数）；IPC / 内存侧车防撑大。
@@ -39,7 +37,7 @@ pub const MAX_VALID_TRIBES: usize = BG_TRIBE_RACES.len();
 ///
 /// 手写值必须与 `@firestone-hs/reference-data` 的 `Race` 枚举逐值一致
 /// （`tests/bg_tribes_reference.rs` 拿本表与仓库内夹具 `tests/fixtures/reference-data-race.json`——该包 `Race`
-/// 枚举的固化副本——逐值对拍，B-17；删 TS 前 `src/test/bgTribes.test.ts` 另直接读 npm 包对拍）。
+/// 枚举的固化副本——逐值对拍）。
 pub const BG_TAG_RACE_INT: [(i64, &str); 11] = [
     (11, "UNDEAD"),
     (14, "MURLOC"),
@@ -54,7 +52,7 @@ pub const BG_TAG_RACE_INT: [(i64, &str); 11] = [
     (126, "ABERRATION"),
 ];
 
-/// 卡库 `races` 原样字符串 → 战棋部落口径（CR-16）。
+/// 卡库 `races` 原样字符串 → 战棋部落口径。
 ///
 /// HearthstoneJSON 给机械是 `MECHANICAL`，白名单用 `MECH`；比较、
 /// 记「已见种族」前都要先过这里。其余名字原样返回。
@@ -66,7 +64,7 @@ pub fn normalize_bg_race(raw: &str) -> &str {
     }
 }
 
-/// 部落名列表 → 白名单部落集合（内存侧车 `bgRaces` 用，B3-07）：归一 `MECHANICAL` → `MECH`，
+/// 部落名列表 → 白名单部落集合（内存侧车 `bgRaces` 用）：归一 `MECHANICAL` → `MECH`，
 /// 非白名单名字丢弃。
 #[must_use]
 pub fn bg_tribe_set(races: &[String]) -> BTreeSet<String> {
@@ -88,7 +86,7 @@ pub fn race_from_tag_race_int(n: i64) -> Option<&'static str> {
 }
 
 /// 内存侧车上报的 `AvailableRaces` 整型数组 → 部落名，去重、按名字排序、上限
-/// [`MAX_VALID_TRIBES`]（对应 TS `parseMemRaceInts`）。
+/// [`MAX_VALID_TRIBES`]。
 #[must_use]
 pub fn parse_mem_race_ints(raw: &[i64]) -> Vec<String> {
     let mut out: Vec<String> = Vec::new();
@@ -104,7 +102,7 @@ pub fn parse_mem_race_ints(raw: &[i64]) -> Vec<String> {
             break;
         }
     }
-    // TS 用 `a.localeCompare(b)`，参与比较的只有 ASCII 部落名，等价于码点序
+    // 参与比较的只有 ASCII 部落名：码点序就是字母序
     out.sort();
     out
 }
@@ -113,9 +111,9 @@ pub fn parse_mem_race_ints(raw: &[i64]) -> Vec<String> {
 mod tests {
     use super::*;
 
-    /// CR-16：ABERRATION（畸变）在白名单内。`@firestone-hs/reference-data` 3.0.204 的 `Race`
-    /// 枚举与 `GameTag` 都查不到它，`TAG_RACE` 整型与 `BACON_SUBSET_` 标签名只能按名字层
-    /// B3-17：畸变的整型是 126（HearthDb / reference-data 3.0.211），侧车报上来的不再被丢掉。
+    /// ABERRATION（畸变）在白名单内。`@firestone-hs/reference-data` 3.0.204 的 `Race`
+    /// 枚举与 `GameTag` 都查不到它，`TAG_RACE` 整型与 `BACON_SUBSET_` 标签名当时只能按名字核对；
+    /// 3.0.211 起畸变的整型是 126（HearthDb 同），侧车报上来的不再被丢掉。
     #[test]
     fn aberration_is_whitelisted_by_name() {
         assert!(BG_TRIBE_RACES.contains(&"ABERRATION"));

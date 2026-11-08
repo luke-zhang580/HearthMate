@@ -1,9 +1,9 @@
-//! 战棋官方榜 MMR（`archive/electron-ts:src/main/bgLeaderboard.ts`）的**纯逻辑**部分。
+//! 战棋官方榜 MMR 的**纯逻辑**部分。
 //!
 //! 【真实响应形状】（2026-09-09 实测 hearthstone.blizzard.com，US / CN 均可）：
 //! `{ seasonId, leaderboard: { rows: [{ rank, accountid, rating }, …] }, regions, region }`。
 //! `accountid` 是 BattleTag 的昵称部分，**不含** `#discriminator`；每页 25 行，无分页元数据。
-//! Power.log 里的玩家名是完整 BattleTag（`Foo#1234`），因此匹配按 `#` 前昵称归一（B-03）。
+//! Power.log 里的玩家名是完整 BattleTag（`Foo#1234`），因此匹配按 `#` 前昵称归一。
 //! 代价：昵称跨区 / 同区都可能重名；重名时认不出是谁，不给分数（[`lookup_opp_mmr`]）。
 //!
 //! **未移植**：`fetchBgLeaderboardRegion`（含 HTTP 取页，属 IO，归 hm-app）。
@@ -14,16 +14,16 @@
 use crate::types::BgOppMmrVM;
 use hm_contract::jsfmt::js_round;
 
-/// 官方榜分区，按 TS 声明序。
+/// 官方榜分区。
 pub const BG_LEADERBOARD_REGIONS: [&str; 4] = ["US", "EU", "AP", "CN"];
 
 /// 每页固定 25 行（实测）；少于 25 行即视为最后一页。
 pub const BG_LEADERBOARD_PAGE_SIZE: usize = 25;
 
-/// 每区最多抓取的页数（B-23）：对暴雪官网的请求预算，2026-09 收窄到 4 页 / 区。
+/// 每区最多抓取的页数：对暴雪官网的请求预算，2026-09 收窄到 4 页 / 区。
 pub const BG_LEADERBOARD_MAX_PAGES: i64 = 4;
 
-/// 单次解析保留的最大行数（TS `out.length >= 200` 的上界）。
+/// 单次解析保留的最大行数：攒到这么多行即停。
 const BG_LEADERBOARD_MAX_ROWS: usize = 200;
 
 /// 榜单一行。
@@ -49,7 +49,7 @@ pub fn bg_leaderboard_url(region: &str, page: i64) -> String {
     bg_leaderboard_url_for(region, page, false)
 }
 
-/// 某区某页的 URL，按模式选榜（B3-11）：Duo 是另一张榜 `leaderboardId=battlegroundsduo`
+/// 某区某页的 URL，按模式选榜：Duo 是另一张榜 `leaderboardId=battlegroundsduo`
 /// （2026-09 实查，与单人榜头名分数 23721 vs 18027，不是同一张）。
 #[must_use]
 pub fn bg_leaderboard_url_for(region: &str, page: i64, duo: bool) -> String {
@@ -66,7 +66,7 @@ pub fn bg_leaderboard_url_for(region: &str, page: i64, duo: bool) -> String {
 
 /// 解析 `leaderboardsData` 响应里的行。形状不对 / 字段不合法的行整条丢弃。
 ///
-/// 对应 TS `parseBgLeaderboardRows`：名字非空且 ≤64 字符，`rating` 有限且 >0
+/// 保留条件：名字非空且 ≤64 字符，`rating` 有限且 >0
 /// （四舍五入取整），`rank` 有限且 >0 才保留（向下取整）。
 #[must_use]
 pub fn parse_bg_leaderboard_rows(json: &serde_json::Value) -> Vec<BgLeaderboardRow> {
@@ -83,8 +83,7 @@ pub fn parse_bg_leaderboard_rows(json: &serde_json::Value) -> Vec<BgLeaderboardR
             continue;
         };
         let name = name.trim();
-        // TS 的 `name.length > 64` 数的是 UTF-16 码元；战网名是 3–12 个字符，
-        // 这里用码点数，落差只会出现在远超上限的构造输入上。
+        // 上限 64 按 Rust char 数量检查；这不是 UTF-16 码元数。
         if name.is_empty() || name.chars().count() > 64 {
             continue;
         }
@@ -125,7 +124,7 @@ pub fn leaderboard_name_key(raw_name: &str) -> String {
 
 /// 榜单索引：归一昵称 → （首行, 重名行数）。
 ///
-/// 对应 TS `leaderboardIndex`（TS 用 `WeakMap` 按数组身份缓存；Rust 侧由调用方持有本结构）。
+/// 由调用方持有并复用（榜单一换就重建），这里不做缓存。
 #[derive(Debug, Clone, Default)]
 pub struct LeaderboardIndex {
     entries: indexmap::IndexMap<String, (BgLeaderboardRow, usize)>,
@@ -241,7 +240,7 @@ mod tests {
         assert!(parse_bg_leaderboard_rows(&json!(7)).is_empty());
     }
 
-    /// 评分取整按 JS `Math.round`：`2^52 + 1` 这类 `(x + 0.5).floor()` 会进错的值原样保留，`.5` 朝 +∞。
+    /// 评分取整走 `js_round`：`2^52 + 1` 这类 `(x + 0.5).floor()` 会进错的值原样保留，`.5` 朝 +∞。
     #[test]
     fn rating_rounds_like_math_round() {
         let parsed = parse_bg_leaderboard_rows(&json!({
@@ -261,7 +260,7 @@ mod tests {
         assert_eq!(leaderboard_name_key(""), "");
     }
 
-    /// 自 hm-data 侧重复实现并入（TD-01）：单次响应最多留 200 行；同名取榜单顺序第一条。
+    /// 自 hm-data 侧重复实现并入：单次响应最多留 200 行；同名取榜单顺序第一条。
     #[test]
     fn parse_caps_each_response_at_two_hundred_rows() {
         let source = (0..205)
@@ -348,7 +347,7 @@ mod tests {
         assert!(bg_leaderboard_url("US", 0).ends_with("page=1"));
         assert!(bg_leaderboard_url("CN", 99).ends_with("page=4"));
         assert!(bg_leaderboard_url("EU", 2).contains("region=EU"));
-        // B3-11：Duo 局查 Duo 榜
+        // Duo 局查 Duo 榜
         assert!(bg_leaderboard_url("EU", 1).contains("leaderboardId=battlegrounds&"));
         assert!(bg_leaderboard_url_for("EU", 1, true).contains("leaderboardId=battlegroundsduo&"));
         assert_eq!(BG_LEADERBOARD_REGIONS.len(), 4);

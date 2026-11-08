@@ -1,12 +1,8 @@
-//! 战棋视图纯函数（`src/shared/bgView.ts` 中主进程会用到的部分）。
+//! 战棋视图纯函数：只有**追踪路径**要用的几支——随从池的部落过滤，以及落库时要写进战绩的
+//! 上一场战斗盘面（`snapshot_bg_board_export`）。盘面 JSON 的**导入**方向随手动模拟一起不支持。
 //!
-//! `src/shared` 按规格 §0.2 原样保留为 TS，本模块只搬**追踪路径**要用的几支：
-//! 随从池的部落过滤，以及落库时要写进战绩的上一场战斗盘面（`snapshotBgBoardExport`）。
-//! 盘面 JSON 的**导入**方向随手动模拟一起不移植；
-//! `bgMainStructureSlice` / `bgMainValuesSlice` / `BG_SIM_ITERS` 是渲染层的增量渲染指纹，留在 TS。
-//!
-//! 对手盘面的选取（[`pick_opp_combat_source`]）同时喂战棋面板「上次战斗」对手那一列（WASM 批 5 O-05，
-//! [`crate::bg::panel`]）：面板的其余口径都在那个模块里。
+//! 对手盘面的选取（[`pick_opp_combat_source`]）同时喂战棋面板「上次战斗」对手那一列
+//! （[`crate::bg::panel`]）：面板的其余口径都在那个模块里。
 
 use std::collections::BTreeSet;
 
@@ -16,12 +12,12 @@ use crate::types::{
     BgBoardCardVM, BgBoardSnapVM, BgHeroVM, BgVM, MatchBgCombat, MatchBgCombatMinion,
 };
 
-/// 单张随从最多导出的附魔数（TS `MAX_EXPORT_ENCHANTS`）。
+/// 单张随从最多导出的附魔数。
 const MAX_EXPORT_ENCHANTS: usize = 8;
 
 /// 本局可用部落下，该随从是否还会出现在酒馆。
 ///
-/// - `available` 为空 = 本局部落未知（内存侧车没给 AvailableRaces；B3-07 起日志侧不再转发）：不过滤，
+/// - `available` 为空 = 本局部落未知（内存侧车没给 AvailableRaces；日志里的 `BACON_SUBSET_*` 不改它）：不过滤，
 ///   宁可多列也不要在部落信息缺失时凭空把半个池子藏起来。
 /// - 无种族 / 含 `ALL` 的随从（中立与全部落牌）不受轮换影响，恒保留。
 #[must_use]
@@ -32,7 +28,7 @@ pub fn bg_minion_in_available_races(races: &[String], available: &BTreeSet<Strin
     if races.is_empty() {
         return true;
     }
-    // 卡库给 `MECHANICAL`、部落集合是 `MECH`：比较前统一口径（CR-16）
+    // 卡库给 `MECHANICAL`、部落集合是 `MECH`：比较前统一口径
     races.iter().any(|race| {
         let race = normalize_bg_race(race);
         race == "ALL" || available.contains(race)
@@ -70,7 +66,7 @@ mod tests {
         assert!(!bg_minion_in_available_races(&races(&["MURLOC"]), &av));
     }
 
-    /// CR-16：卡库原样给 `MECHANICAL`，`BACON_SUBSET_*` 归一成 `MECH`——比较前必须统一口径，
+    /// 卡库原样给 `MECHANICAL`，`BACON_SUBSET_*` 归一成 `MECH`——比较前必须统一口径，
     /// 否则本局有机械时机械随从整档消失。
     #[test]
     fn card_db_mechanical_matches_mech_subset() {
@@ -87,7 +83,7 @@ mod tests {
         ));
     }
 
-    /// CR-16：ABERRATION（畸变）进白名单后同样按名字比对。
+    /// ABERRATION（畸变）进白名单后同样按名字比对。
     #[test]
     fn aberration_minions_follow_the_subset() {
         let av = available(&["ABERRATION"]);
@@ -98,9 +94,9 @@ mod tests {
 
 /* ═════════════════════ 上一场战斗盘面（落库用） ═════════════════════ */
 
-/// 盘面卡 → 导出行（TS `bgBoardMinionToJson`）。
+/// 盘面卡 → 导出行。
 ///
-/// 假值不写出来：TS 侧 `if (c.taunt) out.taunt = true` 只在真值时落键，
+/// 假值不写出来：各项特性只在真值时落键，
 /// 于是 `taunt: false` 与「没有这个键」在 JSON 里是同一形态，金标比对按后者。
 #[must_use]
 pub fn bg_board_minion_to_json(c: &BgBoardCardVM) -> MatchBgCombatMinion {
@@ -146,13 +142,12 @@ pub fn bg_board_minion_to_json(c: &BgBoardCardVM) -> MatchBgCombatMinion {
     }
 }
 
-/// 回合最大的那份盘面（TS `latestHeroBoard`）。
+/// 回合最大的那份盘面。
 fn latest_hero_board(boards: Option<&Vec<BgBoardSnapVM>>) -> Option<&BgBoardSnapVM> {
     boards?.iter().max_by_key(|b| b.turn)
 }
 
-/// [`pick_opp_combat_source`] 挑中的那份对手盘面与它所属的英雄（TS `pickOppCombatBoard` 的
-/// `{ turn, cards, label }`：`label` 就是 `hero.name`）。
+/// [`pick_opp_combat_source`] 挑中的那份对手盘面与它所属的英雄（列标题取 `hero.name`）。
 #[derive(Debug, Clone, Copy)]
 pub struct OppCombatPick<'a> {
     /// 盘面所属的英雄（战棋面板「上次战斗」对手那一列的标题取它的名字）
@@ -162,7 +157,7 @@ pub struct OppCombatPick<'a> {
     pub cards: &'a [BgBoardCardVM],
 }
 
-/// 挑一份对手盘面并带上它所属的英雄（TS `pickOppCombatBoard`）：最近交手 → 下个对手 → 任一有盘英雄
+/// 挑一份对手盘面并带上它所属的英雄：最近交手 → 下个对手 → 任一有盘英雄
 /// （按回合降序）→ 退回 `lastBoard`。
 #[must_use]
 pub fn pick_opp_combat_source(heroes: &[BgHeroVM]) -> Option<OppCombatPick<'_>> {
@@ -179,8 +174,8 @@ pub fn pick_opp_combat_source(heroes: &[BgHeroVM]) -> Option<OppCombatPick<'_>> 
             });
         }
     }
-    // `max_by_key` 在并列时取**后**一个，而 TS 的 sort 是稳定降序、并列取先出现的那个；
-    // 这里显式按 (turn, 逆序下标) 取最大，保住「同回合取先出现的英雄」
+    // `max_by_key` 在并列时取**后**一个，而这里要的是并列取先出现的那个；
+    // 显式按 (turn, 逆序下标) 取最大，保住「同回合取先出现的英雄」
     if let Some((hero, board)) = heroes
         .iter()
         .filter_map(|h| latest_hero_board(h.boards.as_ref()).map(|b| (h, b)))
@@ -215,19 +210,17 @@ pub fn pick_opp_combat_source(heroes: &[BgHeroVM]) -> Option<OppCombatPick<'_>> 
     })
 }
 
-/// 挑一份对手盘面（TS `pickOppCombatBoard`，只要回合与卡牌；口径见 [`pick_opp_combat_source`]）。
+/// 挑一份对手盘面（只要回合与卡牌；口径见 [`pick_opp_combat_source`]）。
 #[must_use]
 pub fn pick_opp_combat_board(heroes: &[BgHeroVM]) -> Option<(i64, Vec<BgBoardCardVM>)> {
     pick_opp_combat_source(heroes).map(|p| (p.turn, p.cards.to_vec()))
 }
 
-/// 上一场战斗的双方盘面（TS `snapshotBgBoardExport`）；双方都空时返回 `None`。
+/// 上一场战斗的双方盘面；双方都空时返回 `None`。
 ///
-/// 战绩里存的是不带 `v` 的那一份（`MatchBgCombat`）——TS 落库前也做 `const { v, ...combat }`。
-/// 补回 `v` 的是渲染层的「复制盘面」按钮（`appMatches/detail.ts`），它写的是字面量 `v: 1`，
-/// 而本模块产出的其实是 v2 形态（带附魔 / 有效生命 / 异常 / 可用部落）。那处不一致在 TS 侧
-/// 就存在，不是本模块的口径问题。该按钮已随 WP-4C 删除，`bgLastCombat` 的去留待拍板，
-/// 见 `docs/ROADMAP.md` §3.8 R5。
+/// 战绩里存的是不带 `v` 的那一份（`MatchBgCombat`）；本模块产出的是 v2 形态
+/// （带附魔 / 有效生命 / 异常 / 可用部落）。曾经补回字面量 `v: 1` 的渲染层「复制盘面」按钮已删除，
+/// `bgLastCombat` 的去留待拍板，见 `docs/ROADMAP.md` §3.8 R5。
 #[must_use]
 pub fn snapshot_bg_board_export(bg: &BgVM) -> Option<MatchBgCombat> {
     let mine: &[BgBoardCardVM] = bg
@@ -261,8 +254,7 @@ pub fn snapshot_bg_board_export(bg: &BgVM) -> Option<MatchBgCombat> {
         opp_hero: opponent
             .map(|h| h.hero_card_id.clone())
             .filter(|id| !id.is_empty()),
-        // TS 是 `simTiers?.mine ?? hero.techLevel`；Rust 从不产出 simTiers（D-5 已删该字段），
-        // 所以直接取英雄自己的酒馆等级
+        // 酒馆等级直接取英雄自己的 `techLevel`（模拟给的 `simTiers` 随模拟一并删除）
         my_tier: positive(me.and_then(|h| h.tech_level)),
         opp_tier: positive(opponent.and_then(|h| h.tech_level)),
         my_health: (my_health > 0).then_some(my_health),
@@ -369,7 +361,7 @@ mod board_export_tests {
         assert!(pick_opp_combat_board(&[hero("H_EMPTY")]).is_none());
     }
 
-    /// 并列回合取**先出现**的那个英雄：TS 用的是稳定降序 sort + 取第 0 个。
+    /// 并列回合取**先出现**的那个英雄（稳定降序排序后取第 0 个的语义）。
     /// 裸 `max_by_key` 并列时取后一个，会静默反过来，所以这条单独钉住。
     #[test]
     fn tied_turns_pick_the_first_hero_in_order() {
