@@ -2,23 +2,15 @@
 //! 层叠求值的断言不在这里，归台账 D2 类；锁定态拖柄与拉伸把手、独立面板窗拖动区、解锁态角标说明、告警行省略已改成
 //! hm-browser cascade-smoke 的 `LAYOUT-OVL-LOCK` / `LAYOUT-OVL-SOLO` / `LAYOUT-OVL-PANEL` 在真页面里量。
 
+//! 已迁出的布局断言见 hm-browser 的 LAYOUT-PAGES 与 LAYOUT-OVL-{BG,TEXT,SKIN,ARENA}。
+
 use serde_json::{Map, Value};
 
 use super::{
-    index_of, locale, must, must_not, read, read_raw, strip_block_comments, text,
-    without_at_blocks, COMP_OVERLAY, OVERLAY, TOKENS,
+    index_of, locale, must, must_not, read, read_raw, strip_block_comments, text, COMP_OVERLAY,
+    OVERLAY, TOKENS,
 };
 use crate::util::js_re;
-
-/// 按行首取规则体：从行首精确匹配 `\n<选择器> {`（免得命中 `.a .b {` 里的 `.b {`），返回从那里到
-/// 其后第一个 `}` 之前的文本（含选择器本身）。
-fn rule_at_line<'a>(css: &'a str, selector_line: &str) -> &'a str {
-    let at = css
-        .find(&format!("\n{selector_line} {{"))
-        .unwrap_or_else(|| panic!("样式里找不到 {selector_line}"));
-    let end = index_of(css, "}", at).unwrap_or(css.len());
-    &css[at..end]
-}
 
 /// 先去注释，按首次出现取规则体（选择器须写全）。
 fn rule_body_nc(css: &str, head: &str) -> String {
@@ -37,33 +29,6 @@ fn locales() -> (Map<String, Value>, Map<String, Value>) {
 }
 
 /* ───────────────────────── 落位与锁定态 ───────────────────────── */
-
-/// 面板高度按缩放前坐标写；奥秘候选独立按视口、字号与用户倍率缩放一次（UI-06）。
-#[test]
-fn ui_06_panel_max_height_and_secret_font_scale() {
-    let css = read_raw(OVERLAY);
-    must(
-        rule_at_line(&css, ".panel"),
-        r"max-height: calc\(82vh / var\(--overlay-scale, 1\)\);",
-        ".panel 高度上限要按缩放前坐标写",
-    );
-    let secrets = rule_at_line(&css, ".secret-cands");
-    must(
-        secrets,
-        r"--hm-type-scale: calc\(var\(--hm-viewport-scale\) \* var\(--overlay-font-scale, 1\) \* var\(--overlay-user-scale, 1\)\);",
-        "独立奥秘候选保留视口、字号与用户倍率",
-    );
-    must(
-        secrets,
-        r"--fs: calc\(var\(--hm-fs-14\) \* var\(--hm-type-scale\)\);",
-        "字号使用统一阶梯",
-    );
-    must_not(
-        secrets,
-        r"--fs:[^;]*var\(--overlay-scale",
-        "奥秘候选字号不得再乘自动基准",
-    );
-}
 
 /// 独立面板窗的设置提示与实际行为一致（按模式分窗、全屏层保留贴屏部件；IR-F-03，G35）。
 #[test]
@@ -125,62 +90,6 @@ fn ir_f_19_grip_is_bottom_right_and_unlock_paths_listed() {
         // 整层显隐热键（Alt+H）不是锁定键：不得写成「按热键解锁」（F2-02）
         must_not(z, r"Alt\+H|热键解锁", key);
     }
-}
-
-/// 竞技场「推荐」胶囊只在一处定义，高度随 vh 字号走（不再钉 18px，4K 下字高溢出底色；IR-F-14，G38）。
-#[test]
-fn ir_f_14_arena_badge_single_rule_sized_by_vh() {
-    // 只看常规层：@media（forced-colors 兜底）里的同名选择器是有意的条件覆盖
-    let top_level = |rel: &str| without_at_blocks(&strip_block_comments(&read_raw(rel), ""));
-    let comp = top_level(COMP_OVERLAY);
-    let ovl = top_level(OVERLAY);
-    let heads = |css: &str| {
-        js_re(r"(^|[},]\s*)\.arena-draft-card-badge\s*[,{]")
-            .find_iter(css)
-            .count()
-    };
-    assert_eq!(
-        heads(&comp),
-        0,
-        "components-overlay.css 仍有一份 .arena-draft-card-badge（与 overlay.css 冲突）"
-    );
-    assert_eq!(
-        heads(&ovl),
-        1,
-        "overlay.css 应恰有一条 .arena-draft-card-badge 主规则"
-    );
-    let badge = rule_body_nc(&ovl, ".arena-draft-card-badge {");
-    must_not(
-        &badge,
-        r"(^|;)\s*height:",
-        "胶囊仍钉死高度（px 高度压不住 vh 字号）",
-    );
-    must(
-        &badge,
-        r"font-size: max\(var\(--hm-fs-12\), calc\(var\(--hm-fs-12\) \* var\(--hm-type-scale\)\)\);",
-        "胶囊保留原型的 12px 下限，并随大视口与字号设置放大",
-    );
-    must(
-        &badge,
-        r"padding: max\(3px, 0\.278vh\) max\(12px, 1\.111vh\);",
-        "胶囊保留原型的 3px / 12px 内距下限，并随 vh 放大",
-    );
-    // 置格顶中央（「推荐」ok 胶囊置格顶中央 -0.8vh）：定位属性一并落在这一条里
-    must(&badge, "position: absolute;", "胶囊绝对定位");
-    must(&badge, r"top: -0\.8vh;", "胶囊置格顶");
-}
-
-/// 环境区单列之后卡名 chip 上限为整行宽，不再按 120px 把英文卡名截成省略号（IR-F-10 收口，G39）。
-#[test]
-fn ir_f_10_trinket_chip_max_width_full_row() {
-    let css = read_raw(OVERLAY);
-    let chip = rule_body_nc(&css, ".bg-env-trinket {");
-    must(&chip, "max-width: 100%;", "卡名 chip 仍有固定像素上限");
-    must_not(&chip, r"max-width: \d+px;", "卡名 chip 仍有固定像素上限");
-    // 单列前提（IR-F-10 的修复）仍在：环境区是纵向 flex，不是两行按列增长的网格
-    let env = rule_body_nc(&css, ".bg-env {");
-    must(&env, "flex-direction: column;", "环境区应单列");
-    must_not(&env, "grid-auto-flow: column", "环境区仍按列增长");
 }
 
 /* ───────────────────────── 解锁态角标与文案 ───────────────────────── */

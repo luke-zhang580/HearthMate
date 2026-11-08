@@ -122,7 +122,7 @@ fn string_end(s: &[char], i: usize) -> usize {
 }
 
 /// 从 `i` 开始的一段要抹掉的区间 `[from, to)`（注释 / 字符串 / 原始串 / 字符字面量）；不是则 None。
-fn masked_span_at(s: &[char], i: usize) -> Option<(usize, usize)> {
+pub(crate) fn masked_span_at(s: &[char], i: usize) -> Option<(usize, usize)> {
     let ch = s[i];
     let next = at(s, i + 1);
     if ch == '/' && next == Some('/') {

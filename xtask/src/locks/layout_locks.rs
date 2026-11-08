@@ -1,10 +1,6 @@
-//! 主窗样式里按数值核算或全文件检查的几条锁：浅色卡牌行的卡名底片、forced-colors 兜底、中文数值徽章的半角括号、
-//! 分段说明的对齐；外加「容器 ≤1099 时其余页取消粘顶」的规则锁——真页面里能量的只有卡组库侧栏（同一容器查询里的
-//! `.tab > .lib-view > .is-sticky` 选得中它：约 800px 容器下 static、≥1100 时 sticky），改成冒烟留到下一批，先按样式表原文
-//! 留着；条形统计每行不认 subgrid 时的退路列宽同理（认 subgrid 的浏览器直接丢掉那条，量不到），也按原文留着。
-//! 全是 `main.css` / `components-main.css` / `tokens.css` 与 `locales/zh-CN.json` 的文本断言。
-//! 借 CSS 写法间接守布局的那些（断点、粘顶、行高、折行、列线、焦点环、卡牌行插图）已改成 hm-browser cascade-smoke 的
-//! `LAYOUT-SETTINGS` / `LAYOUT-PAGES` / `LAYOUT-OVL-PANEL` 在真页面里量。
+//! 主窗样式的源码锁：浅色卡牌行底片、forced-colors、数值徽章与不认 subgrid 时的列宽退路。
+//! 断点、粘顶、行高、分段说明、折行和列线由 hm-browser 的 LAYOUT-SETTINGS / LAYOUT-PAGES /
+//! LAYOUT-OVL-PANEL 在页面里量；subgrid 退路在支持 subgrid 的浏览器不会生效，仍在此读样式原文。
 
 use super::{
     flat_rules, forced_colors_block, locale, must, must_not, read_min, slice_to,
@@ -67,16 +63,6 @@ fn last_decl(css: &str, sel: &str, prop: &str) -> Option<String> {
                 .map(|v| v.trim().to_string())
         })
         .next_back()
-}
-
-/// 取 main.css 里某条容器查询的块体（从行首的 at-rule 到块尾的顶格 `}`）。按行首匹配而不是 indexOf：注释里提到
-/// 断点时（「见 @container (max-width: …)」）不能被当成规则本身。找不到返回空串。
-fn container_block<'a>(css: &'a str, query: &str) -> &'a str {
-    let head = js_re(&format!(r"(?m)^@container {} \{{\n", regex::escape(query)));
-    match head.find(css) {
-        None => "",
-        Some(m) => slice_to(css, m.start(), "\n}\n", m.start()),
-    }
 }
 
 /// 浅色皮肤：卡图行上的白字都要有底片，一个类名都不能漏。主窗卡牌行（`.hm-cardrow`）浅色下改走正文
@@ -170,27 +156,6 @@ fn light_skin_tile_rows_all_have_name_backing() {
     );
 }
 
-/// 窄屏取消粘顶的规则确实存在（其余页 ≤1099），卡组库 / 战绩之类的页面不受 D2-30 断点下调影响。
-#[test]
-fn narrow_unsticky_rule_exists_and_excludes_780_pages() {
-    let main = read(MAIN);
-    let query = container_block(&main, "(max-width: 1099px)");
-    assert!(!query.is_empty(), "main.css 缺窄屏容器查询");
-    must(
-        query,
-        r"\.is-sticky\s*\{\s*position:\s*static",
-        "窄屏未取消粘顶",
-    );
-    // 卡组 / 竞技场 / 设置三页断点降到 780，此处必须排除它们，否则两条规则会在 780–1099 区间同时命中（D2-30 #1+#8）
-    for id in ["#tab-deck", "#tab-arena", "#tab-settings"] {
-        must(
-            query,
-            &format!(r":not\({id}\)"),
-            &format!("1099px 断点必须排除 {id}——它已降到 780（D2-30 #1+#8）"),
-        );
-    }
-}
-
 /// 中文数值徽章改半角括号（全角会把 76px 数值列撑得更宽）。
 #[test]
 fn ir_e2_02_zh_bar_line_uses_ascii_parens() {
@@ -236,25 +201,6 @@ fn bar_row_non_subgrid_fallback_keeps_value_column_open() {
             &format!("退路列宽的数值列不能是死上限：{c}"),
         );
     }
-}
-
-/// .seg-help 改右对齐竖排，别再用 grid-auto-flow:column 从卡片左缘横铺两句（IR-H2-12）。
-#[test]
-fn ir_h2_12_seg_help_right_aligned_column() {
-    let css = read(COMP_MAIN);
-    let block = block_to_line_brace(&css, ".seg-help {", "components-main.css 缺 .seg-help");
-    assert!(block.len() > 10, ".seg-help 规则体扫空了，断言不作数");
-    must_not(
-        block,
-        r"grid-auto-flow:\s*column",
-        "IR-H2-12：grid-auto-flow:column 会让两句说明各自撑满内容宽度、从卡片左缘起铺",
-    );
-    must(
-        block,
-        r"align-items:\s*flex-end",
-        "缺 align-items:flex-end——两句说明应贴右缘",
-    );
-    must(block, r"text-align:\s*right", "缺 text-align:right");
 }
 
 /// 主窗专有组件（侧栏导航当前项 / 分段选中项 / 状态页结论条）补 forced-colors 兜底（UI-18-r1）。

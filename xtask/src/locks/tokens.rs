@@ -6,6 +6,8 @@
 //! - 「每个类选择器都有 DOM 来源」（D1-15）的来源：hm-ui（字符串字面量、`format!` 占位符前后缀、`class:` 开关、
 //!   两份 trunk 页、`boot.js`）与 hm-app 的 `class="…"`；另加宿主设置行表 `hm-domain/src/settings_ui_schema.rs`
 //!   的字符串（依赖规则 id 即行类名 `dep-*`，由 hm-ui `row_class` 原样拼进 class）。还没有产出点的类登记进交接表。
+//!
+//! 已迁出的布局断言见 hm-browser 的 LAYOUT-PAGES 与 LAYOUT-OVL-{BG,TEXT,SKIN,ARENA}。
 
 use std::collections::{BTreeMap, HashMap, HashSet};
 
@@ -48,21 +50,6 @@ fn glass_floor_is_literal_04() {
     }
 }
 
-/// v2.2 主题指定实心卡条；未指定时旧主题仍随 --panel-alpha 联动。
-#[test]
-fn row_bg_follows_panel_alpha() {
-    // prettier 会把长声明折行，断言前先把空白压平：这里查的是「联动公式在不在」，不是排版
-    let css = js_re(r"\s+").replace_all(&read(TOKENS), " ").into_owned();
-    for pat in [
-        r"--hm-row-bg: var\(--hm-design-row-bg, rgba\( ?var\(--hm-row-rgb\) / calc\(",
-        r"--hm-row-bg-hover: var\(--hm-design-row-bg, rgba\( ?var\(--hm-row-rgb\) / calc\(",
-        // 公式必须真的引用 --panel-alpha，否则「拉到 0.4 只有缝隙透出」会原样复发
-        r"--hm-row-bg: var\(--hm-design-row-bg, rgba\([^;]*var\(--panel-alpha",
-    ] {
-        assert!(js_re(pat).is_match(&css), "行底联动公式缺 /{pat}/");
-    }
-}
-
 /* ───────────────────────── 悬浮层字号 ───────────────────────── */
 
 /// 悬浮层字号走统一阶梯与缩放兜底公式，不再有裸 px 字号。
@@ -81,17 +68,6 @@ fn overlay_css_has_no_bare_px_font_size() {
         "悬浮层 CSS 仍有裸 px 字号：\n{}",
         bare.join("\n")
     );
-}
-
-/// 缩放后字号不得低于语言下限（英文 11px、中文 12px）。
-#[test]
-fn overlay_css_uses_language_font_floor_formula() {
-    let hits =
-        js_re(r"max\(var\(--fs[^)]*\),\s*calc\(var\(--hm-fs-11\)\s*/\s*var\(--hm-type-transform")
-            .find_iter(&read(OVERLAY))
-            .count();
-    // 零匹配守卫：规范 §2.2 列了 13 个类要用这条公式，少于 8 处说明根本没落实
-    assert!(hits >= 8, "兜底公式只出现 {hits} 处，§2.2 要求覆盖 13 个类");
 }
 
 /* ───────────────────────── 窗口底色 ───────────────────────── */

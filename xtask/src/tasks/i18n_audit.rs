@@ -145,9 +145,8 @@ static UI_DICT_CALL_RE: LazyLock<Regex> = LazyLock::new(|| {
     )
 });
 /// hm-ui `view!` 里的 `data-i18n="…"` / `data-i18n-tip` / `data-i18n-aria` / `data-i18n-placeholder`：标出节点文案的键。
-static UI_DATA_I18N_RE: LazyLock<Regex> = LazyLock::new(|| {
-    util::js_re(r#"data-i18n(?:-[a-z]+)*="([a-zA-Z][a-zA-Z0-9_-]*\.[a-zA-Z0-9_.-]+)""#)
-});
+static UI_DATA_I18N_RE: LazyLock<Regex> =
+    LazyLock::new(|| util::js_re(r#"data-i18n(?:-[a-z]+)*\s*=\s*"([^"\r\n]+)""#));
 static RUST_FORMAT_RE: LazyLock<Regex> =
     LazyLock::new(|| util::js_re(r#"format!\(<ws>*"([a-zA-Z][a-zA-Z0-9_.-]*\.)\{"#));
 /// `tr.fmt_plural("<key>", …)` / `i18n.format_plural("<key>", …)` / `fmt_plural_num(tr, "<key>", …)` /
@@ -350,7 +349,7 @@ fn rust_plural_call_keys(text: &str) -> Vec<&str> {
 /// 取词入口里的字面键（核对缺键用；复数调用另见 [`rust_plural_call_keys`]）：
 /// - 各 crate：`.t("…")`（hm-ui `Tr` 与宿主 `I18n` 同名）；`.text("…")`（integrations 的 `host.text` 也取文案，设置取值
 ///   的同名方法键不带点，只认带点的）；契约 `UiText::key` / `UiText::with_vars`；
-/// - 只在 hm-ui：[`UI_DICT_CALL_RE`] 与 `data-i18n*` 属性，键带点。这几个方法名在宿主 crate 里另有 JSON / 设置 / 内存
+/// - 只在 hm-ui：[`UI_DICT_CALL_RE`] 的带点键，以及 `data-i18n*` 属性的任意非空字面键。这几个方法名在宿主 crate 里另有 JSON / 设置 / 内存
 ///   读取的同名方法（hm-memory 的 `.get("Blizzard.T5.Services.ServiceManager")`），那里不算取词。
 fn literal_dict_keys<'h>(rel: &str, prod: &'h str) -> Vec<&'h str> {
     let mut forms: Vec<&Regex> = vec![&*RUST_T_RE, &*RUST_TEXT_RE, &*UI_TEXT_KEY_RE];
@@ -1099,6 +1098,30 @@ mod tests {
                 (host, "m.core"),
             ]
         );
+    }
+
+    /// data-i18n 专属属性不限制带点形状；普通无点字符串、注释及测试块仍不纳入生产缺词。
+    #[test]
+    fn data_i18n_attributes_keep_nonempty_literal_keys_without_dots() {
+        let zh_keys = vec!["known".to_owned()];
+        let locale_keys = zh_keys.iter().cloned().collect();
+        let mut scan = scan_for(&locale_keys, &zh_keys);
+        scan.scan_rust("crates/hm-ui/src/x.rs", r#"
+            fn render() {
+                let ordinary = "ordinarystring";
+                json.get("ordinarykey");
+                view! { <span data-i18n="missingkey" data-i18n-tip="missing.tip"
+                    data-i18n-aria = "missingaria" data-i18n-placeholder="known" data-i18n-empty=""></span> }
+                // <span data-i18n="commentkey"></span>
+            }
+            #[cfg(test)] mod tests { fn f() { view! { <span data-i18n="testkey"></span> } } }
+        "#);
+        let keys: Vec<&str> = scan
+            .missing_static
+            .iter()
+            .map(|(_, k)| k.as_str())
+            .collect();
+        assert_eq!(keys, ["missingkey", "missing.tip", "missingaria"]);
     }
 
     /// 生产与测试都不引用的键进门禁，排在其余问题之后。

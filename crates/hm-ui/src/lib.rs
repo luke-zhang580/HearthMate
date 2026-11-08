@@ -48,8 +48,6 @@ mod value_de;
 #[cfg(test)]
 mod size_main_tests;
 #[cfg(test)]
-mod source_gate_tests;
-#[cfg(test)]
 mod test_support;
 
 use std::rc::Rc;

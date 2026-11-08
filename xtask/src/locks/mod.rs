@@ -24,6 +24,7 @@ mod shell_fixes;
 mod tokens;
 mod ts_port_ci;
 mod ts_port_wf;
+mod view_markup;
 
 /// 两窗共用的令牌 + 卡牌行基组。
 const TOKENS: &str = "src/renderer/styles/tokens.css";
@@ -124,34 +125,6 @@ fn forced_colors_block<'a>(css: &'a str, rel: &str) -> &'a str {
     panic!("{rel} 的 forced-colors 段花括号不配对")
 }
 
-/// 剔除 `@media` / `@supports` 整块（按花括号配对；条件样式不参与常规层的扫描）。
-fn without_at_blocks(css: &str) -> String {
-    let at_rule = js_re(r"@(?:media|supports)[^{]*\{");
-    let mut src = css.to_string();
-    while let Some(m) = at_rule.find(&src) {
-        let at = m.start();
-        let bytes = src.as_bytes();
-        let mut i = m.end() - 1;
-        let mut depth = 0i32;
-        while i < bytes.len() {
-            match bytes[i] {
-                b'{' => depth += 1,
-                b'}' => {
-                    depth -= 1;
-                    if depth == 0 {
-                        break;
-                    }
-                }
-                _ => {}
-            }
-            i += 1;
-        }
-        let end = (i + 1).min(src.len());
-        src = format!("{}{}", &src[..at], &src[end..]);
-    }
-    src
-}
-
 /// `css.matchAll(/([^{}]+)\{([^{}]*)\}/g)` 的（选择器列表原文, 规则体）。
 fn flat_rules(css: &str) -> Vec<(String, String)> {
     js_re(r"([^{}]+)\{([^{}]*)\}")
@@ -228,23 +201,6 @@ fn rust_str_list(src: &str, head: &str, what: &str) -> Vec<String> {
         "{what}：{head} 里一项都没读到，扫描不作数"
     );
     items
-}
-
-/// hm-ui 悬浮层页按序挂的三张样式表（契约常量 `hm_contract::overlay::OVERLAY_STYLESHEETS`，`crates/hm-ui/src/boot.rs`
-/// 的 `Page::stylesheets` 直接用它；hm-ui 的 `overlay.html` 不挂静态样式表，由 `prepare_document` 按页插入）。
-/// 加载顺序的前提都读这里。
-fn overlay_sheet_names() -> Vec<String> {
-    let names = rust_str_list(
-        &read("crates/hm-contract/src/overlay.rs"),
-        "pub const OVERLAY_STYLESHEETS",
-        "悬浮层样式表",
-    );
-    assert!(
-        names.len() >= 3,
-        "悬浮层只挂了 {} 张样式表，扫描不作数",
-        names.len()
-    );
-    names
 }
 
 /// Rust 源码的轻量词法：去掉注释（换成等长空白，保留换行）后的文本，以及全部字符串字面量的内容（普通 / 原始

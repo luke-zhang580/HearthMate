@@ -5,12 +5,8 @@ xtask/src/locks/copy.rs::ir_d_24_uninstall_deletes_credentials  1  # 存量：�
 xtask/src/locks/dom_i18n.rs::every_bg_tribe_has_race_copy  1  # 存量：hm-core bg/tribes.rs 的 BG_TRIBE_RACES 每一族都有 race.* 文案键
 xtask/src/locks/dom_i18n.rs::host_use_refs_resolve_and_sprite_comes_from_icons_svg  2  # 存量：hm-ui boot.rs 运行期从 icons.svg 注入 sprite，hm-ui 源码里的 <use href="#i-*"> 都能解析
 xtask/src/locks/dom_i18n.rs::renderer_icon_literals_exist  1  # 存量：扫 hm-ui 全部源码，代码里的 i-* 图标字面量都在 icons.svg 里
-xtask/src/locks/overlay_ui.rs::d1_13_low_sample_not_faded_and_no_hardcoded_cjk_content  2  # 存量：低样本样式的前提，hm-ui 三选一 / 留牌舞台源码里头行、注记确有产出点
-xtask/src/locks/overlay_ui.rs::d2_08_bg_env_rows_wrap_past_bg_chip_height  2  # 存量：hm-contract OVERLAY_STYLESHEETS 的加载顺序，与 hm-ui 战棋环境区三行同时挂 .bg-chip
-xtask/src/locks/overlay_ui.rs::ir_f_10_bg_env_single_column_text_rows_wrap  1  # 存量：hm-ui 战棋环境区源码不再造金币行，MMR 行挂 .bg-env-text
-xtask/src/locks/shell_fixes.rs::p2_21_last_board_shown_by_css_hover  1  # 存量：hm-ui overlay/bg/heroes.rs 的阵容浮层恒挂 .bg-last-board、宽限靠 linger 类
-xtask/src/locks/shell_fixes.rs::p2_30_arena_stage_handle_and_whitelist  3  # 存量：hm-ui 三选一舞台的拖柄节点、drag.rs 的落盘键、hm-contract overlay.rs 穿透白名单含拖柄
 xtask/src/locks/shell_fixes.rs::p3_deck_source_none_is_not_auto  1  # 存量：hm-contract types.rs 的 DeckSource 三态线上名与 DeckVM.source 用它
 xtask/src/locks/tokens.rs::d1_15_every_class_selector_has_a_dom_source  3  # 存量：每个类选择器都有 DOM 来源（扫 hm-app src、hm-ui src 与 hm-domain settings_ui_schema.rs 的类名产出）
 xtask/tests/settings_ui_de_tables.rs::checker_reports_each_kind_of_drift  1  # 存量：hm-contract settings_ui.rs 手写反序列化表对照的变异自测
 xtask/tests/settings_ui_de_tables.rs::handwritten_tables_follow_the_serde_attributes  1  # 存量：hm-contract settings_ui.rs 的手写反序列化表与 serde 属性逐字段一致（W-9 / W-12 不 derive）
+xtask/src/locks/view_markup.rs::view_attributes_have_no_bare_gt  1  # K2 crate 级 lint：迁自 hm-ui，扫描整个 hm-ui view! 属性的裸 >，避免宏静默吞属性

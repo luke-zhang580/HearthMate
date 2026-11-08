@@ -160,7 +160,7 @@ REVIEW §4.1～§4.6 的正文（计划 §4）与本次整并发现的计划未�
 | 编号 | 级别 | 问题与剩余工作 | 状态 |
 | --- | --- | --- | --- |
 | IR2-F-05 | P2 | 悬浮层左侧面板（对手 / 战棋 / 竞技场）的默认落位在 16:9 / 16:10 / 4:3 下压住出牌历史栏，只有 ≥21:9 才让开（`hm-ui/src/overlay/geometry.rs` 的 `overlay_default_panel_pos` 只处理右侧）；IR2 验收要求压住比例 ≤50%。**2026-11-06 用户拍板（§4 D12）**：16:9 及更宽时左侧面板默认宽度收窄到 262 设计宽，16:10、4:3 维持 280，不加拖开提示（§4 D7）。已实施：`ce9573ea`（16:9 及更宽时左侧面板缺省宽 262）；对手面板的出厂 / 复位宽改为“自动”，这条才对它生效（`df7a6cd9`，C 代定的乙，用户 11-08 随 D27 第 4 项一并同意）；`df7a6cd9` 之前保存过设置的，盘上仍是 280 宽，需切到专家模式、在设置 →「悬浮层」组底部点一次「重置悬浮层布局」才改用自动宽（U-5 不做迁移）。剩：真机核对（验收计划 IR2-F-05）。右侧面板压「结束回合」估算区的容差见 §3.10 与 §4 D16。1366×768 / 1280×720 接受约八成遮挡，不再按客户区高收窄（§4 D20） | 已实施，待真机 |
-| D1-10 全角标点 | P3 | hm-ui 源码字符串里写死的全角标点会出现在英文界面里；现有 `every_literal_i18n_key_exists_in_both_locales` 只查键。做法：在 `crates/hm-ui/src/source_gate_tests.rs` 复用现成的注释 / 字符串 / 测试块遮罩，加一条扫描（原 TS 台账“登记 r16”） | 未做 |
+| D1-10 全角标点 | P3 | hm-ui 源码字符串里写死的全角标点会出现在英文界面里；现有 `cargo xtask i18n-audit` 只查键。做法：在 `xtask/src/tasks/i18n_audit.rs` 复用现成的注释 / 字符串 / 测试块遮罩，加一条扫描（原 TS 台账“登记 r16”） | 未做 |
 
 ### 3.8 产品功能、数据来源与合规
 
@@ -430,5 +430,5 @@ cargo xtask pre-push
   设置内容与壳层已拆开，设置写盘走 `SettingsState` 锁外路径，品质档案走 `Stores::flush_quality`。`LockRank` 全序现为 17 项（含仅测试的 Engine 秩）；竞技场、卡库、云统计与战绩的锁序在各领域内闭合，卡组库热读使用独立发布句柄。
   不得持存储锁等待引擎命令或同步广播；清除先经引擎命令排出既有产出，再进同一持久化 FIFO，回包前回喂会话与原型历史。
 - 战绩记录 `myHero` / `oppHero` 为具名字段（紧跟 `bgOfferPicks`）。`MatchRecord` / `SavedDeck` 的 `extra` 与 `MATCH_RECORD_KEYS` 已删（E-20 `5543f0bd`），本构建不认识的键读入即丢。
-- Leptos `view!` 属性值里含 `>` 必须加花括号，否则会被当成标签结束（r9 曾因此让战绩回放「下一步」按钮失效，`94da61de`）；现由 hm-ui `source_gate_tests.rs` 的 `view_attributes_have_no_bare_gt` 门禁兜底。
+- Leptos `view!` 属性值里含 `>` 必须加花括号，否则会被当成标签结束（r9 曾因此让战绩回放「下一步」按钮失效，`94da61de`）；现由 xtask `locks/view_markup.rs` 的 `view_attributes_have_no_bare_gt` 门禁兜底。
 - 手牌久持 / `turnsInHand` 一律按「游戏回合」`game_round(t) = ceil(t/2)`（`hm-core/src/game_turn.rs`；双方各走一次算一回合）。
