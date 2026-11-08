@@ -423,6 +423,7 @@ roundtrip_default!(
     GraveVM,
     // IR-E-08
     HotkeyRegisterFailure,
+    HostErrorVM,
     HsVM,
     HsWindowVM,
     // IR-E-05
@@ -639,6 +640,19 @@ fn literal_enums_roundtrip_every_value() {
     check(
         &[AffectKind::CostReduce, AffectKind::Buff],
         &["costReduce", "buff"],
+    );
+    // 线上名即短因键 `err.kind.<kind>` 的后缀
+    check(
+        &[
+            ErrKind::Perm,
+            ErrKind::Busy,
+            ErrKind::Disk,
+            ErrKind::Timeout,
+            ErrKind::Net,
+            ErrKind::Missing,
+            ErrKind::Other,
+        ],
+        &["perm", "busy", "disk", "timeout", "net", "missing", "other"],
     );
     check(
         &[

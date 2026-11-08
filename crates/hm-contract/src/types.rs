@@ -2159,6 +2159,38 @@ pub enum SecretIssueKind {
     BackendError,
 }
 
+/// 宿主一次失败的类别（线上名即短因键 `err.kind.<kind>` 的后缀）：在错误源头按 `io::ErrorKind`、Windows 系统错误码与
+/// HTTP 失败的种类判定（`hm_core::err_kind`），界面按它取短因，系统给的原文进悬停提示。
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default, Serialize, Deserialize)]
+#[serde(rename_all = "lowercase")]
+pub enum ErrKind {
+    /// 权限不足（拒绝访问，含安全软件拦截）
+    Perm,
+    /// 文件被其他程序占用
+    Busy,
+    /// 磁盘空间不足
+    Disk,
+    /// 网络超时
+    Timeout,
+    /// 连不上服务器（解析不了域名、被拒、断网）
+    Net,
+    /// 文件或目录不存在
+    Missing,
+    /// 源头判不出类别：界面按原文兜底（`HTTP 503` 这类短码照写，像系统错误串的写「发生系统错误」）
+    #[default]
+    Other,
+}
+
+contract! {
+    /// 宿主一次失败：`kind` 决定界面上的短因，`detail` 是原文（悬停提示与日志；`kind` 为 `other` 时界面按它兜底）。
+    pub struct HostErrorVM {
+        pub kind: ErrKind,
+        pub detail: String,
+    }
+}
+
+impl Eq for HostErrorVM {}
+
 /// `HsVM.restoreNotice.kind`：本次启动「从备份恢复」换入的结论（B4-08）。
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Default, Serialize, Deserialize)]
 #[serde(rename_all = "lowercase")]
@@ -2394,8 +2426,9 @@ contract! {
     pub struct PendingMatchWritesVM {
         pub retrying: i64,
         pub failed: i64,
+        /// 待重投文件读写出了问题（读失败 / 损坏已留底 / 写不进去）。i18n: status.pendingMatchesSpillError
         #[serde(skip_serializing_if = "Option::is_none")]
-        pub spill_error: Option<String>,
+        pub spill_error: Option<HostErrorVM>,
     }
 }
 
@@ -2475,8 +2508,9 @@ contract! {
         pub process_detection_error: Option<bool>,
         #[serde(skip_serializing_if = "Option::is_none")]
         pub log_config_changed: Option<bool>,
+        /// log.config 写不进去的原因；正常时缺省。i18n: logConfig.error
         #[serde(skip_serializing_if = "Option::is_none")]
-        pub log_config_error: Option<String>,
+        pub log_config_error: Option<HostErrorVM>,
         /// 炉石在跑过了宽限期、最新会话目录里却没有对局日志（F2-01）；正常时缺省。
         /// i18n: logConfig.silent
         #[serde(skip_serializing_if = "Option::is_none")]
@@ -2776,8 +2810,9 @@ contract! {
         pub downloaded_bytes: Option<i64>,
         #[serde(skip_serializing_if = "Option::is_none")]
         pub total_bytes: Option<i64>,
+        /// 最近一次卡表下载失败的原因（成功装上新表时清掉）。i18n: cards.error
         #[serde(skip_serializing_if = "Option::is_none")]
-        pub error: Option<String>,
+        pub error: Option<HostErrorVM>,
         #[serde(skip_serializing_if = "Option::is_none")]
         pub related_error: Option<CardsDbRelatedError>,
         #[serde(skip_serializing_if = "Option::is_none")]

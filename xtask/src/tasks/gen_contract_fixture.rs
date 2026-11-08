@@ -323,7 +323,10 @@ const STATE_TEMPLATE: &str = r##"{
     "processRunning": true,
     "processDetectionError": false,
     "logConfigChanged": true,
-    "logConfigError": "no log.config",
+    "logConfigError": {
+      "kind": "perm",
+      "detail": "Access is denied. (os error 5)"
+    },
     "logsSilent": true,
     "hsPathRejected": "notHs",
     "logIngestError": "catchup budget exceeded",
@@ -368,7 +371,10 @@ const STATE_TEMPLATE: &str = r##"{
     "pendingMatchWrites": {
       "retrying": 2,
       "failed": 1,
-      "spillError": "EACCES"
+      "spillError": {
+        "kind": "disk",
+        "detail": "There is not enough space on the disk. (os error 112)"
+      }
     },
     "lostMatches": {
       "count": 1,
@@ -586,7 +592,10 @@ const STATE_TEMPLATE: &str = r##"{
     "status": "ready",
     "locale": "zhCN",
     "count": 5123,
-    "error": "none",
+    "error": {
+      "kind": "net",
+      "detail": "network error: offline"
+    },
     "relatedError": {
       "message": "page failed",
       "page": 3,

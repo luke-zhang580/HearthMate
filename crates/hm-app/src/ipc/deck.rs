@@ -303,7 +303,7 @@ fn decklib_failure(err: &hm_data::decklib::DeckLibraryError) -> IpcResult {
             reply.with_reason(hm_core::types::UiText::key("err.kind.readOnly"))
         }
         hm_data::decklib::DeckLibraryError::Fs(e) => {
-            reply.with_reason(hm_domain::status_page::user_err_toast(&e.to_string()))
+            reply.with_reason(hm_domain::status_page::err_toast_text(&e.host_error()))
         }
         _ => reply,
     }

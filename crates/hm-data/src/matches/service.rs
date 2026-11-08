@@ -29,7 +29,7 @@ const REJUDGE_BACKUP_FILES: &[&str] = &crate::fs::backup::MATCH_STORE_FILES;
 struct PendingQueue {
     pending: Vec<PendingMatchWrite>,
     failed: Vec<FailedMatchWrite>,
-    spill_error: Option<String>,
+    spill_error: Option<hm_core::types::HostErrorVM>,
 }
 #[derive(Debug, Default)]
 struct LostMatches {
@@ -100,7 +100,9 @@ impl MatchService {
         if store.clear_recovery_pending() {
             // 未提交清除留下的新边界不能当成用户已清除；也不能覆盖尚待还原的旧队列。
             spill.block_writes();
-            read.error = Some("clear recovery incomplete; restore file access and restart".into());
+            read.error = Some(super::pending::spill_note(
+                "clear recovery incomplete; restore file access and restart",
+            ));
         }
         let service = Self {
             transaction: Mutex::new(()),
@@ -780,7 +782,7 @@ impl MatchService {
                 Err(crate::fs::FsError::io(
                     "spill",
                     &self.user_data.join(PENDING_MATCHES_FILE),
-                    std::io::Error::other(error),
+                    std::io::Error::other(error.detail),
                 ))
             })
     }
@@ -797,7 +799,7 @@ impl MatchService {
                 return Err(FsError::io(
                     "spill",
                     &self.user_data.join(PENDING_MATCHES_FILE),
-                    std::io::Error::other(error),
+                    std::io::Error::other(error.detail),
                 ));
             }
             let _store = lock(&self.store);
@@ -857,7 +859,7 @@ impl MatchService {
         self.persist_queue();
         if let Some(error) = lock(&self.queue).spill_error.clone() {
             let mut result = ClearMatchesResult::failed(ClearMatchesError::Flush);
-            result.detail = Some(error);
+            result.detail = Some(error.detail);
             return result;
         }
         let mut boundary = lock(&self.spill).next_clear_boundary();

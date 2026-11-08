@@ -80,6 +80,9 @@ pub mod match_stats;
 /// 跨 crate 共用的小纯函数（SHA-256、公历换算）。
 pub mod util;
 
+/// 宿主错误的类别：按 `io::ErrorKind` 与 Windows 系统错误码判定（契约 `ErrKind`）。
+pub mod err_kind;
+
 /// 对局类型 / 赛制字面量与判定谓词（`isBattlegroundsType` 等）：定义在 [`hm_contract::game_type`]（`hm-ui` 直接调），
 /// 这里重导出给宿主。
 pub use hm_contract::game_type;

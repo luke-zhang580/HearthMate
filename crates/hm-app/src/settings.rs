@@ -145,8 +145,26 @@ pub enum SettingsError {
     /// 读失败会话内一律拒写：原文件保持原样等待下次启动恢复
     #[error("{SETTINGS_LOAD_FAILED}")]
     LoadFailed,
-    #[error("设置落盘失败：{0}")]
-    Write(String),
+    /// 没写成：类别在源头判定（回包短因据此取），原文只进日志
+    #[error("设置落盘失败：{}", .0.detail)]
+    Write(hm_core::types::HostErrorVM),
+}
+
+impl SettingsError {
+    fn io(e: &std::io::Error) -> Self {
+        Self::Write(hm_core::types::HostErrorVM {
+            kind: hm_core::err_kind::of_io(e),
+            detail: e.to_string(),
+        })
+    }
+
+    /// 判不出类别的失败（凭据后端、序列化、宿主上下文未装配）。
+    pub(crate) fn other(detail: impl Into<String>) -> Self {
+        Self::Write(hm_core::types::HostErrorVM {
+            kind: hm_core::err_kind::ErrKind::Other,
+            detail: detail.into(),
+        })
+    }
 }
 
 /// 一次落盘成功后的密钥记账：`(next_secrets, next_synced)`——密钥的磁盘形态与确定在后端里的明文。
@@ -233,9 +251,8 @@ impl SettingsWrite {
         io_probe::note();
         let (body, next_secrets, next_synced) = self.persist_payload(touched)?;
         let text = serde_json::to_string_pretty(&Value::Object(body))
-            .map_err(|e| SettingsError::Write(e.to_string()))?;
-        write_settings_file(&self.file, text.as_bytes())
-            .map_err(|e| SettingsError::Write(e.to_string()))?;
+            .map_err(|e| SettingsError::other(e.to_string()))?;
+        write_settings_file(&self.file, text.as_bytes()).map_err(|e| SettingsError::io(&e))?;
         Ok((next_secrets, next_synced))
     }
 
@@ -293,7 +310,7 @@ impl SettingsWrite {
                 // 读不出来产生的运行时空值 ≠ 用户主动清空
                 if dirty && on_disk.is_some_and(|v| !v.is_empty()) {
                     write_secret(self.secrets.as_ref(), key, "")
-                        .map_err(|e| SettingsError::Write(secret_error_detail(e)))?;
+                        .map_err(|e| SettingsError::other(secret_error_detail(e)))?;
                     touched.push(key.to_string());
                     next_synced.remove(key);
                     String::new()
@@ -315,7 +332,7 @@ impl SettingsWrite {
                         next_synced.insert(key.to_string(), plain.clone());
                         placeholder
                     }
-                    Err(e) if dirty => return Err(SettingsError::Write(secret_error_detail(e))),
+                    Err(e) if dirty => return Err(SettingsError::other(secret_error_detail(e))),
                     Err(e) => {
                         // 用户没改这个密钥、后端又坏了：保留磁盘原样，别把它擦掉
                         tracing::warn!("[settings] 写凭据失败 {key}：{e}");

@@ -38,7 +38,7 @@
 //!
 //! BLD-13（2026-11-07）是测量口径更正，不是放宽：补上漏扫（`xtask/` 作引用来源、hm-app 作定义方），并且
 //! 同名字段 / 变量、够不着的 crate、递归、传递不可达都不再给 `pub fn` 续命。旧上限 45 是漏数的结果；
-//! [`DEAD_PUB_FN_MAX`] 按新口径落地时的实测值重定，新识别的条目见 `target/A-tools/dead-code-bld13.md`，
+//! [`DEAD_PUB_FN_MAX`] 按新口径落地时的实测值重定，
 //! 之后随死代码删除逐批下调。
 
 use std::collections::{HashMap, HashSet};
@@ -53,12 +53,12 @@ use crate::util;
 
 /// 生产不可达的 `pub fn` 上限（零引用 + 仅测试引用；r8：47；r10：45；BLD-13 新口径落地实测 94；
 /// A7 那批落地后实测 72；A8 那批落地后实测 57；A8 收尾与 E-17j 之后实测 55；A9-3 之后实测 34；
-/// A8-5 之后实测 19；E-30 之后实测 11；E-31 之后实测 5；见头注释）。只许下调。
+/// A8-5 之后实测 19；E-30 之后实测 11；E-31 之后实测 5；E-34a 之后实测 4；见头注释）。只许下调。
 const DEAD_PUB_FN_MAX: usize = 4;
 
 /// `Result<_, String>` 的棘轮上限（2026-10-18 卡库与战绩持久化保留 FsError 后实测 49；
-/// A8-5 之后实测 41）。只许减少。
-const STRING_ERROR_RESULT_MAX: usize = 41;
+/// A8-5 之后实测 41；卡表下载保留 HttpError 后实测 40）。只许减少。
+const STRING_ERROR_RESULT_MAX: usize = 40;
 
 /// 扫描自检：定义方 crate 里扫到的 `pub fn` 不超过这个数就说明扫描坏了（路径 / 正则失灵时棘轮会空转变绿）。
 /// 同 JS 版用例的 `defs > 500`；r15d 时实仓约 1700。

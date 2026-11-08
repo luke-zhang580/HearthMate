@@ -449,7 +449,10 @@ mod tests {
             vec![("st-cards", StatusRowKind::Warn)]
         );
         db.latest_build = Some(200);
-        db.error = Some("gate".into());
+        db.error = Some(hm_contract::types::HostErrorVM {
+            detail: "gate".into(),
+            ..Default::default()
+        });
         assert_eq!(
             ids(&status_health(&input(&hs, &db, &game, flags))),
             vec![("st-cards", StatusRowKind::Warn)]
@@ -638,7 +641,10 @@ mod tests {
         assert_eq!(h.pill, pill_text("status.health.pending", Some(2), false));
         flags.overlay_enabled = true;
         flags.click_through_locked = true;
-        hs.log_config_error = Some("EPERM".into());
+        hs.log_config_error = Some(hm_contract::types::HostErrorVM {
+            kind: hm_contract::types::ErrKind::Perm,
+            detail: "Access is denied. (os error 5)".into(),
+        });
         let h = status_health(&input(&hs, &db, &game, flags));
         assert_eq!(ids(&h), vec![("st-logconfig", StatusRowKind::Err)]);
         assert_eq!(h.first_err.as_deref(), Some("st-logconfig"));

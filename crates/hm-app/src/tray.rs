@@ -528,7 +528,7 @@ mod tests {
             self.steps.borrow_mut().push(format!("toggle {key}"));
             self.result
                 .clone()
-                .map_err(crate::settings::SettingsError::Write)
+                .map_err(crate::settings::SettingsError::other)
         }
 
         fn apply_click_through(&self, locked: bool) {

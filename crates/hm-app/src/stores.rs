@@ -3163,7 +3163,10 @@ mod tests {
         let s = open(dir.path());
         s.with_cards_mut(|db| {
             db.status = hm_data::cards::db::CardsDbStatus::Downloading;
-            db.error = Some("boom".to_string());
+            db.error = Some(hm_core::types::HostErrorVM {
+                kind: hm_core::types::ErrKind::Net,
+                detail: "boom".to_string(),
+            });
             db.source = Some(hm_data::cards::db::CardsDbSource::Bundled);
             db.build = Some(1);
             db.last_related_error = Some(hm_data::cards::db::RelatedErrorInfo {
@@ -4073,8 +4076,8 @@ exports.RELATED_CARDS_DATA = {
         assert_eq!(vm.status, hm_core::types::CardsDbStatus::Ready, "保留旧库");
         assert!(
             vm.error
-                .as_deref()
-                .is_some_and(|e| e.contains("card table")),
+                .as_ref()
+                .is_some_and(|e| e.detail.contains("card table")),
             "拒收原因留在 cardsDb.error：{:?}",
             vm.error
         );
@@ -4090,8 +4093,8 @@ exports.RELATED_CARDS_DATA = {
         let vm = s.cards_db_vm();
         assert!(vm
             .error
-            .as_deref()
-            .is_some_and(|e| e.contains("card table")));
+            .as_ref()
+            .is_some_and(|e| e.detail.contains("card table")));
         assert!(s.with_cards(|db| db.shares_index_with(&old)));
         assert_eq!(vm.latest_build, Some(build), "等待数据源：线上不比卡库新");
     }

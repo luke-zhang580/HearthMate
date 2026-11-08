@@ -41,7 +41,8 @@
 
 use std::path::{Path, PathBuf};
 
-use hm_core::types::MatchRecord;
+use hm_core::err_kind::{of_io, ErrKind};
+use hm_core::types::{HostErrorVM, MatchRecord};
 use serde::{Deserialize, Serialize};
 use serde_json::{Map, Value};
 
@@ -231,7 +232,15 @@ pub struct PendingSpillRead {
     /// 永久失败列表。
     pub failed: Vec<FailedMatchWrite>,
     /// 读盘问题，含已留底的损坏 / 旧构建文件；是否拒写看 [`PendingMatchSpill::write_blocked`]。
-    pub error: Option<String>,
+    pub error: Option<HostErrorVM>,
+}
+
+/// 队列文件自己的问题（损坏、认不出、拒写）：没有系统错误可判类别。
+pub(crate) fn spill_note(detail: impl Into<String>) -> HostErrorVM {
+    HostErrorVM {
+        kind: ErrKind::Other,
+        detail: detail.into(),
+    }
 }
 
 /// `pending-matches.json` 的读写（TS `PendingMatchSpill`）。
@@ -410,15 +419,18 @@ impl PendingMatchSpill {
     /// 读队列（TS `read`）。任何「没能确认磁盘内容已被安全保留」的情形都置位拒写。
     pub fn read(&mut self) -> PendingSpillRead {
         let existed = self.file.exists();
-        let mut error: Option<String> = None;
+        let mut error: Option<HostErrorVM> = None;
         let raw = read_json_object_safe(&self.file, &self.clock);
         if let Some(io_error) = raw.read_error {
             // I/O 故障不等于内容损坏：fsSafe 刻意保留了原文件，这里必须一起把写盘闸门关上。
             self.load_failed = true;
-            error = Some(io_error.to_string());
+            error = Some(HostErrorVM {
+                kind: of_io(&io_error),
+                detail: io_error.to_string(),
+            });
         }
         if let Some(info) = raw.corrupt {
-            error = Some(self.note_corrupt_backup(info.backup.as_deref()));
+            error = Some(spill_note(self.note_corrupt_backup(info.backup.as_deref())));
         }
         let mut map = raw.value;
         self.catchup_cleared_matches = match read_clear_metadata(&mut map) {
@@ -428,7 +440,7 @@ impl PendingMatchSpill {
                 if has_spill_queue(&map) {
                     // 与损坏同口径整份复制留底（含队列条目）；可写才按空队列重建，拒写时队列照常读进内存。
                     let backup = copy_corrupt(&self.file, &self.clock);
-                    error = Some(self.note_corrupt_backup(backup.as_deref()));
+                    error = Some(spill_note(self.note_corrupt_backup(backup.as_deref())));
                     if !self.load_failed {
                         map.clear();
                     }
@@ -437,7 +449,7 @@ impl PendingMatchSpill {
             }
             Err(invalid) => {
                 self.load_failed = true;
-                error = Some(invalid.to_string());
+                error = Some(spill_note(invalid.to_string()));
                 None
             }
         };
@@ -446,7 +458,9 @@ impl PendingMatchSpill {
         // 根是合法对象但两个队列都不在：内容无法识别且没被备份过，同样不得覆盖。
         if existed && error.is_none() && !has_spill_queue(&map) {
             self.load_failed = true;
-            error = Some("unrecognized spill file (refusing to overwrite)".into());
+            error = Some(spill_note(
+                "unrecognized spill file (refusing to overwrite)",
+            ));
         }
         PendingSpillRead {
             pending: pending_arr
@@ -473,16 +487,16 @@ impl PendingMatchSpill {
         format!("corrupt spill file (backed up as {name})")
     }
 
-    /// 写队列（TS `write`）；返回错误信息（成功 `None`）。
+    /// 写队列（TS `write`）；返回错误（成功 `None`）。
     ///
     /// 空队列写成空的 v1 文件，不再隐式删档。
     pub fn write(
         &mut self,
         pending: &[PendingMatchWrite],
         failed: &[FailedMatchWrite],
-    ) -> Option<String> {
+    ) -> Option<HostErrorVM> {
         if self.load_failed {
-            return Some(PENDING_SPILL_LOAD_FAILED.to_string());
+            return Some(spill_note(PENDING_SPILL_LOAD_FAILED));
         }
         let body = PendingMatchFile {
             v: 1,
@@ -493,8 +507,9 @@ impl PendingMatchSpill {
         write_json_atomic(&self.file, &body, None, AtomicWriteOptions::durable())
             .err()
             .map(|e| {
-                let text = e.to_string();
-                text.chars().take(200).collect()
+                let mut error = e.host_error();
+                error.detail = error.detail.chars().take(200).collect();
+                error
             })
     }
 }
@@ -801,8 +816,8 @@ mod tests {
         assert!(read.error.is_some());
         assert!(spill.write_blocked());
         assert_eq!(
-            spill.write(&[], &[]).as_deref(),
-            Some(PENDING_SPILL_LOAD_FAILED),
+            spill.write(&[], &[]),
+            Some(spill_note(PENDING_SPILL_LOAD_FAILED)),
             "拒写模式下既不覆盖也不删除"
         );
         assert!(file.exists());
@@ -845,8 +860,10 @@ mod tests {
             "整份留底"
         );
         assert_eq!(
-            read.error.as_deref(),
-            Some("corrupt spill file (backed up as pending-matches.json.corrupt-42)")
+            read.error,
+            Some(spill_note(
+                "corrupt spill file (backed up as pending-matches.json.corrupt-42)"
+            ))
         );
         assert!(!spill.write_blocked(), "留底成功即可覆盖：{original}");
         assert!(
@@ -888,16 +905,18 @@ mod tests {
             let mut spill = PendingMatchSpill::new(&file, Clock::Fixed(42));
             let read = spill.read();
             assert_eq!(
-                read.error.as_deref(),
-                Some("corrupt spill file (backup failed; refusing to overwrite)"),
+                read.error,
+                Some(spill_note(
+                    "corrupt spill file (backup failed; refusing to overwrite)"
+                )),
                 "{original}"
             );
             assert!(spill.write_blocked());
             assert_eq!(read.pending, vec![pending(7)]);
             assert_eq!(read.failed.len(), 1);
             assert_eq!(
-                spill.write(&[], &[]).as_deref(),
-                Some(PENDING_SPILL_LOAD_FAILED)
+                spill.write(&[], &[]),
+                Some(spill_note(PENDING_SPILL_LOAD_FAILED))
             );
             assert_eq!(std::fs::read_to_string(&file).expect("原件"), original);
         }

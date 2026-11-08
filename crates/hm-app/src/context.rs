@@ -75,7 +75,8 @@ pub struct ShellState {
     pub hs_pid: Option<u32>,
     /// `log.config` 被我们改过（需要重启炉石）
     pub log_config_changed: bool,
-    pub log_config_error: Option<String>,
+    /// `log.config` 写不进去的类别与原文
+    pub log_config_error: Option<hm_core::types::HostErrorVM>,
     /// 日志摄入故障（TS `hs.logIngestError`）
     pub log_ingest_error: Option<String>,
     /// OBS：炉石刚退出后等一帧全新的对局状态，避免残留状态误开录（TS `obsAwaitingFreshGameState`）
@@ -916,7 +917,10 @@ pub fn apply_hs_log_config(
         HsLogConfigRun::Skipped => {}
         HsLogConfigRun::NoLocalAppData => {
             // 状态页显示「日志配置不可用」而不是假装成功
-            ctx.log_config_error = Some(LOG_CONFIG_NO_LOCALAPPDATA.to_string());
+            ctx.log_config_error = Some(hm_core::types::HostErrorVM {
+                kind: hm_core::err_kind::ErrKind::Other,
+                detail: LOG_CONFIG_NO_LOCALAPPDATA.to_string(),
+            });
             ctx.log_config_changed = false;
         }
         HsLogConfigRun::Done(result) => apply_log_config_result(ctx, result, now_ms),
@@ -953,7 +957,10 @@ pub fn apply_log_config_result(
             );
         }
         Err(e) => {
-            ctx.log_config_error = Some(clip_log_config_error(&e.to_string(), 300));
+            ctx.log_config_error = Some(hm_core::types::HostErrorVM {
+                kind: hm_core::err_kind::of_io(&e),
+                detail: clip_log_config_error(&e.to_string(), 300),
+            });
             ctx.log_config_changed = false;
         }
     }
@@ -1022,9 +1029,7 @@ pub(crate) fn write_host_settings(
 ) -> Result<Vec<String>, crate::settings::SettingsError> {
     use tauri::Manager as _;
     let Some(state) = app.try_state::<AppContext>() else {
-        return Err(crate::settings::SettingsError::Write(
-            "宿主上下文未装配".to_string(),
-        ));
+        return Err(crate::settings::SettingsError::other("宿主上下文未装配"));
     };
     let ctx: &AppContext = &state;
     ctx.write_host_settings_gated(patch, |prev_hotkey| {

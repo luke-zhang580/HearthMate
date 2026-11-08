@@ -215,7 +215,10 @@ fn recheck_log_config_blocking(
     let now = crate::logging::now_ms();
     let (changed, error) = ctx.with(|c| {
         crate::context::apply_hs_log_config(c, log_config, now);
-        (c.log_config_changed, c.log_config_error.clone())
+        (
+            c.log_config_changed,
+            c.log_config_error.as_ref().map(|e| e.detail.clone()),
+        )
     });
     // 安装目录的 client.config 随同一次重试重做（写不进去时状态页那一行据此更新）
     crate::app::refresh_client_config(&ctx, smoke, true);

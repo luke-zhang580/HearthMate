@@ -87,19 +87,19 @@ fn refresh_cards_blocking(app: AppHandle) -> IpcReply<()> {
     // 4. 本地 meta 重载 + 版本号
     stores.reload_local_meta();
     crate::bus::broadcast(&app);
-    // 本次下载失败：卡库只在成功装上新表时清 `error`（`mark_loaded`），强制下载失败时写上原文
+    // 本次下载失败：卡库只在成功装上新表时清 `error`（`mark_loaded`），强制下载失败时写上类别与原文
     let failed = stores.cards_db_vm().error;
-    refresh_failed_reply(failed.as_deref())
+    refresh_failed_reply(failed.as_ref())
 }
 
-/// `refresh-cards` 的回包（r13，b2-09）：本次强制下载留下的错误原文为空 → 成功（线上 `null`）；否则失败信封
-/// `{ ok: false, error: "download", reason: <短因> }`，短因与状态行同一个 `status_page::user_err`（TS `userErrText` 口径）。
-fn refresh_failed_reply(error: Option<&str>) -> IpcReply<()> {
-    match error.filter(|e| !hm_contract::jsfmt::js_trim(e).is_empty()) {
+/// `refresh-cards` 的回包（r13，b2-09）：本次强制下载没留下错误 → 成功（线上 `null`）；否则失败信封
+/// `{ ok: false, error: "download", reason: <短因> }`，短因与状态行同一个 `status_page::err_text`。
+fn refresh_failed_reply(error: Option<&hm_core::types::HostErrorVM>) -> IpcReply<()> {
+    match error {
         None => IpcReply::Data(()),
-        Some(raw) => IpcReply::Failed(
+        Some(err) => IpcReply::Failed(
             hm_contract::ipc::IpcResult::failure("download")
-                .with_reason(hm_domain::status_page::user_err(raw)),
+                .with_reason(hm_domain::status_page::err_text(err)),
         ),
     }
 }
@@ -798,30 +798,37 @@ mod tests {
     }
 
     /// r13 b2-09：`refresh-cards` 本次强制下载失败 → 失败信封带宿主短因（与状态行 `cards.error{err}` 同一个
-    /// `user_err`，TS `userErrText` 口径）；没有错误原文（或只剩空白）→ 成功 `null`，线上字节与旧版相同。
+    /// `err_text`）；没有错误 → 成功 `null`，线上字节与旧版相同。
     #[test]
     fn refresh_reply_carries_the_short_reason_of_a_failed_download() {
-        use hm_core::types::UiText;
+        use hm_core::types::{ErrKind, HostErrorVM, UiText};
+        let err = |kind: ErrKind, detail: &str| HostErrorVM {
+            kind,
+            detail: detail.into(),
+        };
         assert_eq!(wire(&super::refresh_failed_reply(None)), json!(null));
-        assert_eq!(wire(&super::refresh_failed_reply(Some("  "))), json!(null));
-        let failed = super::refresh_failed_reply(Some(
-            "error sending request for url (https://api.hearthstonejson.com/v1/latest/zhCN/cards.json): dns error",
-        ));
+        let failed = super::refresh_failed_reply(Some(&err(
+            ErrKind::Net,
+            "network error: error sending request for url (https://api.hearthstonejson.com/v1/latest/zhCN/cards.json)",
+        )));
         assert_eq!(
             wire(&failed),
             json!({ "ok": false, "error": "download", "reason": { "key": "err.kind.net" } })
         );
-        // 认不出、也不像系统错误串的原文（宿主已本地化 / 短码）原样作短因
-        match super::refresh_failed_reply(Some("HTTP 503")) {
+        // 判不出类别、也不像系统错误串的原文（短码）原样作短因
+        match super::refresh_failed_reply(Some(&err(ErrKind::Other, "HTTP 503"))) {
             IpcReply::Failed(f) => assert_eq!(f.reason.as_deref(), Some(&UiText::raw("HTTP 503"))),
-            IpcReply::Data(()) => panic!("有错误原文应回失败信封"),
+            IpcReply::Data(()) => panic!("有错误应回失败信封"),
         }
-        // 像系统错误串（Windows 路径）但认不出种类 → 通用「发生错误」
-        match super::refresh_failed_reply(Some("weird failure at C:\\cards\\x.json")) {
+        // 像系统错误串（Windows 路径）但判不出类别 → 通用「发生错误」
+        match super::refresh_failed_reply(Some(&err(
+            ErrKind::Other,
+            "weird failure at C:\\cards\\x.json",
+        ))) {
             IpcReply::Failed(f) => {
                 assert_eq!(f.reason.as_deref(), Some(&UiText::key("err.kind.other")));
             }
-            IpcReply::Data(()) => panic!("有错误原文应回失败信封"),
+            IpcReply::Data(()) => panic!("有错误应回失败信封"),
         }
     }
 

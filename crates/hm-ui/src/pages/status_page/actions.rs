@@ -477,8 +477,8 @@ async fn repick_hs_path(tr: Tr) {
 
 /// 「我已重启 / 重试」（TS `recheckStatus`）：当场重探 log.config，再取一份最新快照看结论。
 ///
-/// err 时 toast 的文案与该行 `.v` 相同（`logConfig.error{err: userErr(..)}`，短因由宿主判定）：直接取快照里
-/// `status.page` 的 `st-logconfig` 行渲染，渲染层不复刻短因正则。重新渲染整页不用手动触发：宿主重探后已广播新帧。
+/// 写失败与否看快照里 `status.page` 的 `st-logconfig` 行：宿主只在 `hs.logConfigError` 有值时给 err 档，toast 的文案
+/// 与该行 `.v` 相同（`logConfig.error{err}`，短因由宿主判定）。重新渲染整页不用手动触发：宿主重探后已广播新帧。
 async fn recheck(ctx: AppCtx) {
     let tr = ctx.tr;
     // 重算失败不挡住后面的刷新（TS 同）；失败已落宿主日志
@@ -495,17 +495,14 @@ async fn recheck(ctx: AppCtx) {
             return;
         }
     };
-    let hs = &snapshot["hs"];
-    let error = hs["logConfigError"].as_str().is_some_and(|e| !e.is_empty());
-    let changed = hs["logConfigChanged"].as_bool().unwrap_or(false);
+    let changed = snapshot["hs"]["logConfigChanged"]
+        .as_bool()
+        .unwrap_or(false);
     let dict = tr.now();
-    if error {
+    let failed = snapshot_row(&snapshot, "st-logconfig").filter(|row| row.tone == StatusTone::Err);
+    if let Some(row) = failed {
         let lang = lang_or_default(snapshot["lang"].as_str().unwrap_or(""));
-        let text = snapshot_row(&snapshot, "st-logconfig")
-            .filter(|row| row.tone == StatusTone::Err)
-            .map(|row| ui_text::render(tr, &row.text, &lang))
-            .unwrap_or_else(|| dict.format("logConfig.error", &[("err", "")]));
-        toast(ToastKind::Err, text);
+        toast(ToastKind::Err, ui_text::render(tr, &row.text, &lang));
     } else if changed {
         toast(ToastKind::Warn, dict.text("logConfig.stillPending"));
     } else {

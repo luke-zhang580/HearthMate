@@ -29,13 +29,13 @@ use std::sync::LazyLock;
 use hm_contract::jsfmt::js_to_fixed;
 use hm_contract::jsfmt::js_trim;
 use hm_contract::types::{
-    CardsDbRelatedError, CardsDbStatus, CardsDbVM, CatchupPhase, GameVM, HotkeyFailureReason,
-    HotkeyRegisterFailure, HsVM, HsWindowMode, HttpOverlayErrorKind, HttpOverlayErrorVM,
-    IngestIssue, IngestIssueKind, MemReaderVM, RankDetail, RankMedal, RankTier, RestoreNoticeKind,
-    SecretIssueKind, SessionBgBucket, SessionRecapVM, StatusActionKind, StatusActionVM,
-    StatusGroup, StatusHealthVM, StatusHeroVM, StatusPageGroupVM, StatusPageRowVM, StatusPageVM,
-    StatusPreviewVM, StatusRowKind, StatusSessionMetricVM, StatusSessionVM, StatusToastVM,
-    StatusTone, StoreIssue, StoreIssueKind, StoreKind, UiMode, UiText, UiTextFormat,
+    CardsDbRelatedError, CardsDbStatus, CardsDbVM, CatchupPhase, ErrKind, GameVM, HostErrorVM,
+    HotkeyFailureReason, HotkeyRegisterFailure, HsVM, HsWindowMode, HttpOverlayErrorKind,
+    HttpOverlayErrorVM, IngestIssue, IngestIssueKind, MemReaderVM, RankDetail, RankMedal, RankTier,
+    RestoreNoticeKind, SecretIssueKind, SessionBgBucket, SessionRecapVM, StatusActionKind,
+    StatusActionVM, StatusGroup, StatusHealthVM, StatusHeroVM, StatusPageGroupVM, StatusPageRowVM,
+    StatusPageVM, StatusPreviewVM, StatusRowKind, StatusSessionMetricVM, StatusSessionVM,
+    StatusToastVM, StatusTone, StoreIssue, StoreIssueKind, StoreKind, UiMode, UiText, UiTextFormat,
 };
 use regex::Regex;
 
@@ -325,7 +325,38 @@ fn mb_text(bytes: i64) -> String {
     js_to_fixed(bytes.max(0) as f64 / (1024.0 * 1024.0), 1)
 }
 
-/* ───────────────────────────── 宿主错误原文 → 短因（`ui/errText.ts`） ───────────────────────────── */
+/* ───────────────────────────── 宿主错误 → 短因 ───────────────────────────── */
+
+/// 宿主错误的短因（状态行口径）：源头判出了类别就取 `err.kind.*`；判不出的按原文兜底（[`user_err`]）。
+#[must_use]
+pub fn err_text(err: &HostErrorVM) -> UiText {
+    kind_text(err, user_err)
+}
+
+/// 没地方悬停看原文的位置（toast、首启引导步骤）用的 [`err_text`]：兜底口径同 [`user_err_toast`]。
+#[must_use]
+pub fn err_toast_text(err: &HostErrorVM) -> UiText {
+    kind_text(err, user_err_toast)
+}
+
+fn kind_text(err: &HostErrorVM, fallback: fn(&str) -> UiText) -> UiText {
+    match err.kind {
+        ErrKind::Perm => k("err.kind.perm"),
+        ErrKind::Busy => k("err.kind.busy"),
+        ErrKind::Disk => k("err.kind.disk"),
+        ErrKind::Timeout => k("err.kind.timeout"),
+        ErrKind::Net => k("err.kind.net"),
+        ErrKind::Missing => k("err.kind.missing"),
+        ErrKind::Other => fallback(&err.detail),
+    }
+}
+
+/// 宿主错误的原文（悬停提示）。
+fn err_tip(err: Option<&HostErrorVM>) -> Option<UiText> {
+    tip_of(err.map(|e| e.detail.as_str()))
+}
+
+/* ───────────────────────────── 只剩原文时的兜底（`ui/errText.ts`） ───────────────────────────── */
 
 fn compile(pattern: &str) -> Regex {
     Regex::new(pattern).expect("状态页短因正则（编译期常量）")
@@ -423,11 +454,6 @@ fn user_err_or(raw: &str, other: &str) -> UiText {
     } else {
         UiText::raw(text)
     }
-}
-
-/// 宿主错误串「有值」时的短因（TS 先换短因再判真值：只剩空白即视为没有，`app.ts`）。
-fn shown_err(raw: Option<&str>) -> Option<UiText> {
-    raw.filter(|e| !js_trim(e).is_empty()).map(user_err)
 }
 
 /// `cnFallbackErrText`（`errText.ts`）：国服兜底失败的宿主英文 Display → 短因。
@@ -562,14 +588,14 @@ fn scene_label(raw: &str) -> UiText {
 
 /// 日志配置行（`app.ts` 的 `renderLogConfigRow`，F2-01）。
 fn log_config_line(hs: &HsVM, s: &StatusPageSettings) -> Line {
-    if let Some(err) = hs.log_config_error.as_deref().filter(|e| !e.is_empty()) {
+    if let Some(err) = &hs.log_config_error {
         return Line::new(
             StatusTone::Err,
-            UiText::with_vars("logConfig.error", [("err", user_err(err))]),
+            UiText::with_vars("logConfig.error", [("err", err_text(err))]),
         )
         .act(act(StatusActionKind::Recheck, "act.retry"))
         .act(act(StatusActionKind::CopyLogConfig, "act.copyConfig"))
-        .tip(tip_of(Some(err)));
+        .tip(err_tip(Some(err)));
     }
     if flag_on(hs.log_config_changed) {
         let line = Line::new(StatusTone::Warn, k("logConfig.changed"));
@@ -622,7 +648,7 @@ fn cards_line(db: &CardsDbVM) -> Line {
     match db.status {
         CardsDbStatus::Ready => {
             let (text, tone, refresh) = cards_ready_row(db);
-            let line = Line::new(tone, text).tip(tip_of(db.error.as_deref()));
+            let line = Line::new(tone, text).tip(err_tip(db.error.as_ref()));
             if refresh {
                 line.act(act(StatusActionKind::RefreshCards, "act.refreshNow"))
             } else {
@@ -632,27 +658,30 @@ fn cards_line(db: &CardsDbVM) -> Line {
         CardsDbStatus::Downloading => Line::new(StatusTone::Info, cards_downloading_text(db)),
         CardsDbStatus::Error => Line::new(
             StatusTone::Err,
-            cards_error_text(db.error.as_deref(), user_err),
+            cards_error_text(db.error.as_ref(), err_text),
         )
         .act(act(StatusActionKind::RefreshCards, "act.retry"))
-        .tip(tip_of(db.error.as_deref())),
+        .tip(err_tip(db.error.as_ref())),
         CardsDbStatus::Idle => Line::new(StatusTone::Info, k("cards.idle")),
     }
 }
 
-/// 卡库加载失败的一句：宿主给了原因就接短因（`short` 选状态行 / 引导步骤的短因口径），原因为空只说失败。
-pub(crate) fn cards_error_text(error: Option<&str>, short: fn(&str) -> UiText) -> UiText {
-    match error.filter(|e| !js_trim(e).is_empty()) {
+/// 卡库加载失败的一句：宿主给了原因就接短因（`short` 选状态行 / 引导步骤的短因口径），没有原因只说失败。
+pub(crate) fn cards_error_text(
+    error: Option<&HostErrorVM>,
+    short: fn(&HostErrorVM) -> UiText,
+) -> UiText {
+    match error {
         Some(err) => UiText::with_vars("cards.error", [("err", short(err))]),
         None => k("cards.errorNoDetail"),
     }
 }
 
 /// 卡库就绪时的状态行（`ui/cardsStatus.ts` 的 `cardsReadyRow`，IR-C-09 ③ / IR-E-13 / IR2-E-18）：
-/// 文案、档位、要不要「立即刷新」。原因先换成短因（`app.ts`）。落后于游戏时写「游戏 N / 卡库 M」，卡库 build
+/// 文案、档位、要不要「立即刷新」。原因按类别写短因。落后于游戏时写「游戏 N / 卡库 M」，卡库 build
 /// 不知道时只写游戏 build。
 fn cards_ready_row(db: &CardsDbVM) -> (UiText, StatusTone, bool) {
-    let err = shown_err(db.error.as_deref());
+    let err = db.error.as_ref().map(err_text);
     let next = db.catchup_next_at.filter(|t| *t != 0).map(|t| {
         UiText::with_vars(
             "cards.nextCheck",
@@ -891,12 +920,12 @@ fn pending_matches_line(hs: &HsVM) -> Option<Line> {
         "status.pendingMatchesDetail",
         [("retrying", num(p.retrying)), ("failed", num(p.failed))],
     );
-    let spill = p.spill_error.as_deref().filter(|e| !e.is_empty());
+    let spill = p.spill_error.as_ref();
     let mut parts = vec![detail];
     if let Some(err) = spill {
         parts.push(UiText::with_vars(
             "status.pendingMatchesSpillError",
-            [("err", user_err(err))],
+            [("err", err_text(err))],
         ));
     }
     let tone = if p.failed != 0 || spill.is_some() || lost.is_some() {
@@ -913,7 +942,7 @@ fn pending_matches_line(hs: &HsVM) -> Option<Line> {
     Some(
         Line::new(tone, text)
             .act(act(StatusActionKind::OpenDataDir, "act.openDataDir"))
-            .tip(match (tip_of(p.spill_error.as_deref()), lost_at) {
+            .tip(match (err_tip(spill), lost_at) {
                 (Some(spill), Some(last)) => Some(UiText::join(vec![spill, last], "; ")),
                 (spill, last) => spill.or(last),
             }),
@@ -2040,6 +2069,13 @@ mod tests {
         StatusPageRowVM, StatusVM,
     };
 
+    fn host_err(kind: ErrKind, detail: &str) -> HostErrorVM {
+        HostErrorVM {
+            kind,
+            detail: detail.into(),
+        }
+    }
+
     /// 一切正常的底（照 `src/test/fixtures/entry.ts` 的 `baseState`）：找到炉石与日志目录、炉石在跑、卡库就绪、
     /// 云统计已拉到、侧车已附加、无边框窗口已跟随；悬浮层 / 云统计 / 内存读取开着、引导已完成、会话开着。
     struct Fx {
@@ -2564,7 +2600,10 @@ mod tests {
             game_build: Some(101),
             latest_build: Some(101),
             catchup_next_at: Some(NEXT_AT),
-            error: Some("card table: entry count collapsed".into()),
+            error: Some(host_err(
+                ErrKind::Other,
+                "card table: entry count collapsed",
+            )),
             ..ready_db()
         };
         let (text, tone, refresh) = cards_ready_row(&behind);
@@ -2577,7 +2616,7 @@ mod tests {
         );
         assert_eq!((tone, refresh), (StatusTone::Warn, true));
         let current = CardsDbVM {
-            error: Some("HTTP 503".into()),
+            error: Some(host_err(ErrKind::Other, "HTTP 503")),
             ..ready_db()
         };
         let (text, tone, refresh) = cards_ready_row(&current);
@@ -2586,42 +2625,47 @@ mod tests {
             "cards.readyWithError|n=1000,count=1000,locale=zhCN,err=HTTP 503"
         );
         assert_eq!((tone, refresh), (StatusTone::Warn, true));
+        // 源头判出了类别：短因按类别，不看原文
+        let offline = CardsDbVM {
+            error: Some(host_err(ErrKind::Net, "network error: offline")),
+            ..ready_db()
+        };
+        assert_eq!(
+            render(&cards_ready_row(&offline).0),
+            "cards.readyWithError|n=1000,count=1000,locale=zhCN,err=err.kind.net"
+        );
         let (text, tone, refresh) = cards_ready_row(&ready_db());
         assert_eq!(render(&text), "cards.ready|count=1000,locale=zhCN");
         assert_eq!((tone, refresh), (StatusTone::Ok, false));
-        // 只剩空白的错误串按「没有」算（TS 先换短因再判真值）
-        let blank = CardsDbVM {
-            error: Some("   ".into()),
-            ..ready_db()
-        };
-        assert_eq!(cards_ready_row(&blank).1, StatusTone::Ok);
     }
 
     /// 状态行上的卡库：就绪时「立即刷新」只在要刷新时给；失败给「重试」，原文进悬停（IR2-E-35）；下载中给字节进度。
     #[test]
     fn cards_row_actions_tip_and_download_progress() {
         let mut fx = Fx::healthy();
+        // 连不上数据源：原文是本地化的 Winsock 报错，短因按源头判定的类别
         fx.db = CardsDbVM {
             status: CardsDbStatus::Error,
-            error: Some("EPERM: operation not permitted, open 'C:\\x\\cards.json'".into()),
+            error: Some(host_err(
+                ErrKind::Net,
+                "network error: tcp connect error: 由于目标计算机积极拒绝，无法连接。 (os error 10061)",
+            )),
             ..fx.db.clone()
         };
         let row = fx.row("st-cards").expect("卡库行恒在");
-        assert_eq!(render(&row.text), "cards.error|err=err.kind.perm");
+        assert_eq!(render(&row.text), "cards.error|err=err.kind.net");
         assert_eq!(row.tone, StatusTone::Err);
         assert_eq!(
             labels(&row.actions),
             vec![(StatusActionKind::RefreshCards, "act.retry", None)]
         );
-        assert!(tip(&row).starts_with("EPERM: operation not permitted"));
-        // 宿主没给原因（缺省或只剩空白）：只说加载失败，不补占位，也没有悬停
-        for error in [None, Some("  ".to_string())] {
-            fx.db.error = error;
-            let row = fx.row("st-cards").expect("卡库行恒在");
-            assert_eq!(render(&row.text), "cards.errorNoDetail");
-            assert_eq!(row.tone, StatusTone::Err);
-            assert!(row.tip_raw.is_none());
-        }
+        assert!(tip(&row).starts_with("network error: tcp connect error"));
+        // 宿主没给原因：只说加载失败，不补占位，也没有悬停
+        fx.db.error = None;
+        let row = fx.row("st-cards").expect("卡库行恒在");
+        assert_eq!(render(&row.text), "cards.errorNoDetail");
+        assert_eq!(row.tone, StatusTone::Err);
+        assert!(row.tip_raw.is_none());
         fx.db = CardsDbVM {
             status: CardsDbStatus::Downloading,
             downloaded_bytes: Some(512),
@@ -2652,7 +2696,7 @@ mod tests {
         assert!(page.footer_tip, "独占全屏时页脚提示露出");
         // 日志配置写失败：行上两个动作，没有对应设置行 → 不补「去设置」
         let mut fx = Fx::healthy();
-        fx.hs.log_config_error = Some("EPERM".into());
+        fx.hs.log_config_error = Some(host_err(ErrKind::Perm, "Access is denied. (os error 5)"));
         assert_eq!(
             labels(&fx.page().hero.fixes),
             vec![
@@ -3295,6 +3339,42 @@ mod tests {
         assert_eq!(mb_text(3 * 1024 * 1024 + 734_003), "3.7");
     }
 
+    /// 源头判出了类别就按类别写短因，原文是哪种语言的报错都不看；判不出的（`other`）按原文兜底。
+    #[test]
+    fn host_error_short_reason_follows_the_kind() {
+        let r = |kind: ErrKind, detail: &str| render(&err_text(&host_err(kind, detail)));
+        assert_eq!(
+            r(
+                ErrKind::Busy,
+                "Der Prozess kann nicht auf die Datei zugreifen, da sie von einem anderen Prozess \
+                 verwendet wird. (os error 32)"
+            ),
+            "err.kind.busy"
+        );
+        assert_eq!(r(ErrKind::Perm, "拒绝访问。 (os error 5)"), "err.kind.perm");
+        assert_eq!(r(ErrKind::Disk, "no storage space"), "err.kind.disk");
+        assert_eq!(r(ErrKind::Timeout, "request timed out"), "err.kind.timeout");
+        assert_eq!(r(ErrKind::Net, "network error: offline"), "err.kind.net");
+        assert_eq!(
+            r(ErrKind::Missing, "系统找不到指定的路径。 (os error 3)"),
+            "err.kind.missing"
+        );
+        assert_eq!(r(ErrKind::Other, "  HTTP 503  "), "HTTP 503");
+        assert_eq!(
+            r(ErrKind::Other, "write D:\\data\\settings.json 失败：boom"),
+            "err.kind.other"
+        );
+        let toast = |kind: ErrKind, detail: &str| render(&err_toast_text(&host_err(kind, detail)));
+        assert_eq!(
+            toast(ErrKind::Perm, "拒绝访问。 (os error 5)"),
+            "err.kind.perm"
+        );
+        assert_eq!(
+            toast(ErrKind::Other, "write D:\\data\\settings.json 失败：boom"),
+            "err.kind.otherToast"
+        );
+    }
+
     /// `ui/errText.ts` 的 `userErrText`：认得出的换短因，像系统错误串的换「发生错误」，其余原样；ASCII 词界。
     #[test]
     fn user_err_short_reasons() {
@@ -3344,10 +3424,6 @@ mod tests {
             "\u{85}宿主已本地化的原因\u{85}"
         );
         assert_eq!(tip_of(Some("\u{85}")), Some(UiText::raw("\u{85}")));
-        assert_eq!(
-            shown_err(Some("\u{85}")).as_ref().map(render).as_deref(),
-            Some("\u{85}")
-        );
     }
 
     /// U12：`user_err_toast` 只把兜底的「（悬停查看详情）」换成 toast 口径的 `err.kind.otherToast`，短因 / 原样分支同 `user_err`。
@@ -3499,10 +3575,12 @@ mod tests {
             "status.pendingMatchesDetail|retrying=2,failed=0"
         );
         assert_eq!(row.tone, StatusTone::Warn);
+        let full = "write C:\\Users\\x\\AppData\\Roaming\\HearthMate\\pending-matches.json 失败：\
+                    Auf dem Datenträger ist nicht genügend Speicherplatz vorhanden. (os error 112)";
         fx.hs.pending_match_writes = Some(PendingMatchWritesVM {
             retrying: 0,
             failed: 1,
-            spill_error: Some("ENOSPC: no space left on device".into()),
+            spill_error: Some(host_err(ErrKind::Disk, full)),
         });
         let row = fx.row("st-pending-matches").expect("露出");
         assert_eq!(
@@ -3510,7 +3588,7 @@ mod tests {
             "status.pendingMatchesDetail|retrying=0,failed=1; status.pendingMatchesSpillError|err=err.kind.disk"
         );
         assert_eq!(row.tone, StatusTone::Err);
-        assert_eq!(tip(&row), "ENOSPC: no space left on device");
+        assert_eq!(tip(&row), full);
         assert_eq!(
             labels(&row.actions),
             vec![(StatusActionKind::OpenDataDir, "act.openDataDir", None)]

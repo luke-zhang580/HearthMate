@@ -481,7 +481,8 @@ pub struct CardsDb {
 
     pub status: CardsDbStatus,
     pub locale: String,
-    pub error: Option<String>,
+    /// 最近一次卡表下载失败的类别与原文（[`CardsDownloadError`]）。
+    pub error: Option<hm_core::types::HostErrorVM>,
     /// 卡库下载成功但写盘失败（D-03）：内存已可用，只记状态供状态页。
     pub persist_error: Option<String>,
     /// `refresh_related` 抓取成功但写盘失败。
@@ -2110,6 +2111,36 @@ enum Comparison {
 /// 卡表下载的条数劣化闸门（B4-19）：新卡表不足当前同语言卡库的这个比例即拒收、保留旧库。
 pub const CARDS_DOWNLOAD_MIN_RATIO: f64 = 0.9;
 
+/// 卡表下载失败：状态页按 [`CardsDownloadError::host_error`] 的类别写短因，原文进悬停提示。
+#[derive(Debug, thiserror::Error)]
+enum CardsDownloadError {
+    #[error(transparent)]
+    Http(#[from] HttpError),
+    /// 数据源回了 304，本地却没有与之对应的卡表。
+    #[error("HTTP 304 without matching cached cards")]
+    NotModifiedWithoutCache,
+    #[error(transparent)]
+    Json(#[from] serde_json::Error),
+    #[error(transparent)]
+    Payload(#[from] snapshot::CardsPayloadError),
+    /// 条数劣化闸门拒收（[`snapshot_regression`] 的原因）。
+    #[error("{0}")]
+    Regression(String),
+}
+
+impl CardsDownloadError {
+    fn host_error(&self) -> hm_core::types::HostErrorVM {
+        let kind = match self {
+            Self::Http(e) => e.err_kind(),
+            _ => hm_core::err_kind::ErrKind::Other,
+        };
+        hm_core::types::HostErrorVM {
+            kind,
+            detail: self.to_string(),
+        }
+    }
+}
+
 /// 卡表缓存文件名里的版本号；卡表形态变了就加一（v7：`card-support-questions.md` Q21 的 `elite`）。
 const CARDS_CACHE_VERSION: u32 = 7;
 
@@ -2265,7 +2296,7 @@ impl CardsLoadPlan {
         http: &dyn HttpClient,
         build: Option<i64>,
         progress: &mut dyn FnMut(u64, Option<u64>),
-    ) -> Result<CardsDownload, String> {
+    ) -> Result<CardsDownload, CardsDownloadError> {
         let latest_url = self.sources.hsjson_cards_url(&self.locale);
         let (response, url, stamp) = match build {
             Some(build) => {
@@ -2276,18 +2307,15 @@ impl CardsLoadPlan {
                         tracing::info!(
                             "[cards] 数据源没有 build {build} 的目录（HTTP {status}），改取 latest 别名"
                         );
-                        let response = self
-                            .fetch_cards_response(http, &latest_url, Some(build), progress)
-                            .map_err(|e| e.to_string())?;
+                        let response =
+                            self.fetch_cards_response(http, &latest_url, Some(build), progress)?;
                         (response, latest_url, None)
                     }
-                    Err(e) => return Err(e.to_string()),
+                    Err(e) => return Err(e.into()),
                 }
             }
             None => {
-                let response = self
-                    .fetch_cards_response(http, &latest_url, None, progress)
-                    .map_err(|e| e.to_string())?;
+                let response = self.fetch_cards_response(http, &latest_url, None, progress)?;
                 (response, latest_url, None)
             }
         };
@@ -2297,16 +2325,16 @@ impl CardsLoadPlan {
                 .as_ref()
                 .filter(|v| v.matches(&url, &self.locale, build))
                 .cloned()
-                .ok_or_else(|| "HTTP 304 without matching cached cards".to_string())?;
+                .ok_or(CardsDownloadError::NotModifiedWithoutCache)?;
             validator.etag = response.etag.or(validator.etag);
             validator.last_modified = response.last_modified.or(validator.last_modified);
             return Ok(CardsDownload::NotModified(validator));
         }
         if !(200..300).contains(&response.status) {
-            return Err(HttpError::Status(response.status).to_string());
+            return Err(HttpError::Status(response.status).into());
         }
-        let json: Value = serde_json::from_slice(&response.body).map_err(|e| e.to_string())?;
-        let cards = map_hsjson_cards(&json).map_err(|e| e.to_string())?;
+        let json: Value = serde_json::from_slice(&response.body)?;
+        let cards = map_hsjson_cards(&json)?;
         let records = (!stamp.is_some_and(mechanics::covers_build))
             .then(|| mechanics::card_records(json))
             .flatten();
@@ -2988,7 +3016,7 @@ pub fn load_cards_phased<A: CardsDbAccess + ?Sized>(
                 }
             });
             match snapshot_regression("card table", raw.len(), current, CARDS_DOWNLOAD_MIN_RATIO) {
-                Some(reason) => Err(reason),
+                Some(reason) => Err(CardsDownloadError::Regression(reason)),
                 None => Ok(download),
             }
         });
@@ -3067,7 +3095,7 @@ pub fn load_cards_phased<A: CardsDbAccess + ?Sized>(
         }
         Err(e) => {
             let kept = db.with_db(|d| {
-                d.error = Some(e);
+                d.error = Some(e.host_error());
                 // 同语言旧数据仍在内存（含内置快照）：刷新失败不降级
                 let kept = d.loaded_locale.as_deref() == Some(locale) && !d.index.cards.is_empty();
                 if kept {
@@ -4804,11 +4832,9 @@ mod tests {
         reopened.load(&stub, "zhCN", false);
         assert!(stub.last_request(&url).unwrap().headers.is_empty());
         assert_eq!(reopened.get("CARD").unwrap().cost, 3);
-        assert!(reopened
-            .error
-            .as_deref()
-            .unwrap()
-            .contains("304 without matching"));
+        let error = reopened.error.clone().unwrap();
+        assert!(error.detail.contains("304 without matching"), "{error:?}");
+        assert_eq!(error.kind, hm_core::err_kind::ErrKind::Other);
 
         // 正文写入失败必须保留旧 meta，不能发布新 validator。
         let meta = std::fs::read(reopened.meta_path("zhCN")).unwrap();
@@ -5051,9 +5077,10 @@ mod tests {
         assert!(db.get("OLD_1").is_some());
         assert!(
             db.error
-                .as_deref()
-                .is_some_and(|e| e.contains("error sending request")),
-            "{:?}",
+                .as_ref()
+                .is_some_and(|e| e.kind == hm_core::err_kind::ErrKind::Net
+                    && e.detail.contains("error sending request")),
+            "连不上判成「网络不可达」，原文留着：{:?}",
             db.error
         );
 
@@ -5091,10 +5118,12 @@ mod tests {
         assert_eq!(db.status, CardsDbStatus::Ready, "保留缓存");
         assert_eq!(db.build, Some(251_951));
         assert_eq!(db.latest_build, Some(251_952));
-        assert!(
-            db.error.as_deref().is_some_and(|e| e.contains("503")),
-            "{:?}",
-            db.error
+        assert_eq!(
+            db.error,
+            Some(hm_core::types::HostErrorVM {
+                kind: hm_core::err_kind::ErrKind::Other,
+                detail: "HTTP 503".into(),
+            })
         );
         let _ = std::fs::remove_dir_all(&dir);
     }
@@ -5712,8 +5741,9 @@ mod tests {
         assert_eq!(db.status, CardsDbStatus::Ready);
         assert!(
             db.error
-                .as_deref()
-                .is_some_and(|e| e.contains("card table")),
+                .as_ref()
+                .is_some_and(|e| e.kind == hm_core::err_kind::ErrKind::Other
+                    && e.detail.contains("card table")),
             "{:?}",
             db.error
         );

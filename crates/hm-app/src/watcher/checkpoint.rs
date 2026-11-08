@@ -634,7 +634,10 @@ mod tests {
         let pending = |retrying, spill: Option<&str>| PendingMatchWritesVM {
             retrying,
             failed: 1,
-            spill_error: spill.map(str::to_owned),
+            spill_error: spill.map(|detail| hm_core::types::HostErrorVM {
+                detail: detail.to_owned(),
+                ..Default::default()
+            }),
         };
         assert_eq!(
             unsaved_matches(report(1), saved, 2, Some(&pending(3, None))),

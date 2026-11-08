@@ -40,7 +40,7 @@ use serde_json::{Map, Value};
 
 use crate::status_input::{flag_on, text_on, StatusInput};
 use crate::status_page::{
-    cards_downloading_text, cards_error_text, hs_path_act, hs_path_missing_text, user_err_toast,
+    cards_downloading_text, cards_error_text, err_toast_text, hs_path_act, hs_path_missing_text,
     StatusPageSettings,
 };
 use crate::ui_mode::ui_mode_show_patch;
@@ -139,11 +139,11 @@ fn hs_path_step(input: &StatusInput<'_>, s: &StatusPageSettings) -> OnboardStepV
 /// 第 2 步：日志配置（`app.ts:1058-1074`，F2-01）。
 fn log_config_step(input: &StatusInput<'_>) -> OnboardStepVM {
     let hs = input.hs;
-    let err = hs.log_config_error.as_deref().filter(|e| !e.is_empty());
+    let err = hs.log_config_error.as_ref();
     let changed = flag_on(hs.log_config_changed);
     let silent = err.is_none() && !changed && flag_on(hs.logs_silent);
     let text = match err {
-        Some(e) => UiText::with_vars("logConfig.error", [("err", user_err_toast(e))]),
+        Some(e) => UiText::with_vars("logConfig.error", [("err", err_toast_text(e))]),
         None if changed => UiText::key("onboard.hint.logConfigChanged"),
         None if silent => UiText::key("logConfig.silent"),
         None => UiText::key("logConfig.ok"),
@@ -181,7 +181,7 @@ fn cards_step(input: &StatusInput<'_>) -> OnboardStepVM {
             ],
         ),
         CardsDbStatus::Downloading => cards_downloading_text(db),
-        CardsDbStatus::Error => cards_error_text(db.error.as_deref(), user_err_toast),
+        CardsDbStatus::Error => cards_error_text(db.error.as_ref(), err_toast_text),
         // 尚未开始：说这一步会做什么，不复述下方状态行的「尚未加载」
         CardsDbStatus::Idle => UiText::key("onboard.hint.cards"),
     };
@@ -426,7 +426,7 @@ mod tests {
     use crate::ui_mode::{NORMAL_MODULE_OFF, UI_MODE_SHOW_KEYS};
     use hm_contract::counters_ui::counter_side_available;
     use hm_contract::ipc::CounterModeOverride;
-    use hm_contract::types::{CardsDbVM, GameVM, HsVM, SPECIAL_COUNTER_IDS};
+    use hm_contract::types::{CardsDbVM, ErrKind, GameVM, HostErrorVM, HsVM, SPECIAL_COUNTER_IDS};
     use serde_json::json;
 
     fn healthy_hs() -> HsVM {
@@ -788,15 +788,22 @@ mod tests {
                 .steps
                 .swap_remove(1)
         };
+        let host_err = |kind: ErrKind, detail: &str| HostErrorVM {
+            kind,
+            detail: detail.into(),
+        };
         let err = step2(HsVM {
-            log_config_error: Some("EPERM: operation not permitted".into()),
+            log_config_error: Some(host_err(ErrKind::Perm, "拒绝访问。 (os error 5)")),
             ..healthy_hs()
         });
         assert!(err.err && !err.done);
         assert_eq!(render(&err.text), "logConfig.error|err=err.kind.perm");
         assert_eq!(err.action.expect("按钮").label_key, "act.retry");
         let weird = step2(HsVM {
-            log_config_error: Some("weird failure at D:\\data\\log.config".into()),
+            log_config_error: Some(host_err(
+                ErrKind::Other,
+                "weird failure at D:\\data\\log.config",
+            )),
             ..healthy_hs()
         });
         assert_eq!(
@@ -847,7 +854,10 @@ mod tests {
         // U12：引导步骤没有悬停，认不出的系统错误串落 toast 口径「详情已记入日志」，不出现「（悬停查看详情）」
         let weird = step3(CardsDbVM {
             status: CardsDbStatus::Error,
-            error: Some("EWEIRD: something".into()),
+            error: Some(host_err(
+                ErrKind::Other,
+                "rename D:\\data\\cards-zhCN-v7.json 失败：boom",
+            )),
             ..CardsDbVM::default()
         });
         assert_eq!(render(&weird.text), "cards.error|err=err.kind.otherToast");

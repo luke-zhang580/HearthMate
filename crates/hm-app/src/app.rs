@@ -3395,7 +3395,10 @@ mod tests {
         c.hs_process_running = true;
         c.hs_process_detection_error = true;
         c.log_config_changed = true;
-        c.log_config_error = Some("denied".to_string());
+        c.log_config_error = Some(hm_core::types::HostErrorVM {
+            kind: hm_core::types::ErrKind::Perm,
+            detail: "denied".to_string(),
+        });
         c.update_available = Some("v9.9.9".to_string());
         c.update_check_error = Some("offline".to_string());
         c.hotkey_register_failures = vec![hm_core::types::HotkeyRegisterFailure {
@@ -3574,8 +3577,11 @@ mod tests {
         assert!(c.log_config_error.is_none() && !c.log_config_changed);
         apply_hs_log_config(&mut c, HsLogConfigRun::NoLocalAppData, T);
         assert_eq!(
-            c.log_config_error.as_deref(),
-            Some(hm_domain::log_config_text::LOG_CONFIG_NO_LOCALAPPDATA)
+            c.log_config_error,
+            Some(hm_core::types::HostErrorVM {
+                kind: hm_core::types::ErrKind::Other,
+                detail: hm_domain::log_config_text::LOG_CONFIG_NO_LOCALAPPDATA.to_string(),
+            })
         );
         apply_hs_log_config(
             &mut c,
@@ -3649,7 +3655,11 @@ mod tests {
             1,
         );
         assert!(!c.log_config_changed);
-        assert!(c.log_config_error.is_some());
+        assert_eq!(
+            c.log_config_error.as_ref().map(|e| e.kind),
+            Some(hm_core::types::ErrKind::Perm),
+            "类别按 io 错误在源头判定"
+        );
         assert!(!super::note_hs_launch(&mut c, Some(7), Some(0)));
         assert!(!c.log_config_changed);
     }
@@ -4623,7 +4633,10 @@ mod tests {
         let dir = tempfile::tempdir().expect("临时目录");
         let mut c = ctx(dir.path());
         c.hs_install_dir = r"C:\HS".to_string();
-        c.log_config_error = Some("denied".to_string());
+        c.log_config_error = Some(hm_core::types::HostErrorVM {
+            kind: hm_core::types::ErrKind::Perm,
+            detail: "denied".to_string(),
+        });
         c.hotkey_register_failures = vec![hm_core::types::HotkeyRegisterFailure {
             key: "hotkeyToggleOverlay".to_string(),
             accel: "Alt+H".to_string(),
@@ -4632,7 +4645,10 @@ mod tests {
         c.update_available = Some("v1.0.0".to_string());
         let hs = hs_json(&c, &DataPlane::default());
         assert_eq!(hs["hsPath"], serde_json::json!(r"C:\HS"));
-        assert_eq!(hs["logConfigError"], serde_json::json!("denied"));
+        assert_eq!(
+            hs["logConfigError"],
+            serde_json::json!({ "kind": "perm", "detail": "denied" })
+        );
         assert_eq!(
             hs["hotkeyRegisterFailures"][0]["accel"],
             serde_json::json!("Alt+H")

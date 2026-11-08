@@ -139,6 +139,21 @@ pub enum HttpError {
     Network(String),
 }
 
+impl HttpError {
+    /// 界面短因的类别：超时与连不上各是一类；其余（`HTTP 503` 这类状态码、体积超限、重定向被拒）判不出，界面按原文兜底。
+    #[must_use]
+    pub fn err_kind(&self) -> hm_core::err_kind::ErrKind {
+        use hm_core::err_kind::ErrKind;
+        match self {
+            HttpError::Timeout => ErrKind::Timeout,
+            HttpError::Network(_) => ErrKind::Net,
+            HttpError::Status(_) | HttpError::TooLarge { .. } | HttpError::RedirectRejected(_) => {
+                ErrKind::Other
+            }
+        }
+    }
+}
+
 /// 确定性失败不重试（TS `retryable`）：4xx（除 408 / 429）、重定向目标被拒、体积超限。
 #[must_use]
 pub fn retryable(error: &HttpError) -> bool {

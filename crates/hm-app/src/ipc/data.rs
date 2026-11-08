@@ -1030,7 +1030,7 @@ pub(crate) fn delete_backups_blocking(
                 "write"
             };
             DeleteBackupsReply::failed(code)
-                .with_reason(hm_domain::status_page::user_err(&e.to_string()))
+                .with_reason(hm_domain::status_page::err_text(&e.host_error()))
         }
     }
 }
@@ -1235,10 +1235,10 @@ fn restore_invalid(defect: &hm_data::fs::backup_verify::BackupDefect) -> Restore
     RestoreDataReply::failed("invalid").with_reason(reason)
 }
 
-/// 暂存失败的回包：`{ ok: false, error: "write", reason }`——`reason` 是 IO 错误原文的短因（`status_page::user_err`，
-/// TS `userErrText` 口径：权限 / 占用 / 磁盘 / 文件缺失… 认不出的系统错误串写「发生错误」）。r13，b2-09。
+/// 暂存失败的回包：`{ ok: false, error: "write", reason }`——`reason` 是按 IO 错误类别写的短因
+/// （`status_page::err_text`：权限 / 占用 / 磁盘 / 文件缺失…，判不出的按原文兜底）。r13，b2-09。
 fn restore_write_failed(e: &hm_data::fs::FsError) -> RestoreDataReply {
-    RestoreDataReply::failed("write").with_reason(hm_domain::status_page::user_err(&e.to_string()))
+    RestoreDataReply::failed("write").with_reason(hm_domain::status_page::err_text(&e.host_error()))
 }
 
 /// 通道 `clear-matches`：清除全部战绩（先备份后清空，M-01 / Q1a）。
@@ -2887,7 +2887,7 @@ mod tests {
         );
     }
 
-    /// r13 b2-09：暂存失败（`write`）带上 IO 错误原文的短因（TS `userErrText` 口径，`status_page::user_err`），
+    /// r13 b2-09：暂存失败（`write`）带上按 IO 错误类别写的短因（`status_page::err_text`），
     /// 其余失败（`empty` / `cancel` / `forbidden`）照旧不带——线上字节不变。
     #[test]
     fn restore_write_failure_carries_the_short_reason() {
