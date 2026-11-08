@@ -793,9 +793,9 @@ mod tests {
         }
     }
 
-    /// `encode-deck` 按入参逐条锁住线上字节：`format` 只认正有限数、截断取整（`2.7` 编成 2；`0.5` 截成 0
-    /// 后编码器拒、回 `error`）；英雄 / 牌 / 备牌的数值只认正整数（`637.0` 这类整值浮点照收），牌行多出的元素
-    /// 不看；任一条不合法（含 `sideboards: null`）整条回 `badData`。
+    /// `encode-deck` 按入参逐条锁住线上字节：`format` 只认不小于 1 的有限数、截断取整（`2.7` 编成 2；`0.5`
+    /// 回 `badData`）；英雄 / 牌 / 备牌的数值只认正整数（`637.0` 这类整值浮点照收），牌行多出的元素不看；
+    /// 任一条不合法（含 `sideboards: null`）整条回 `badData`。
     #[test]
     fn encode_deck_reply_bytes_follow_the_payload_rules() {
         use hm_core::deckstring::{encode_deckstring, DeckDefinition, SideboardCard};
@@ -822,13 +822,10 @@ mod tests {
             reply(json!({ "format": 2.7, "heroes": [637.0], "cards": [[315, 2.0, 9], [316, 1]] })),
             encoded(2, Vec::new())
         );
-        assert_eq!(
-            reply(json!({ "format": 0.5, "heroes": [637], "cards": [[315, 2], [316, 1]] })),
-            r#"{"ok":false,"error":"error"}"#
-        );
         for bad in [
             json!({ "format": "2", "heroes": [637], "cards": [] }),
             json!({ "format": -1, "heroes": [637], "cards": [] }),
+            json!({ "format": 0.5, "heroes": [637], "cards": [[315, 2], [316, 1]] }),
             json!({ "format": 2, "heroes": [637, 0], "cards": [] }),
             json!({ "format": 2, "heroes": [637], "cards": [[315, 2], [316]] }),
             json!({ "format": 2, "heroes": [637], "cards": [[315, 2], [316, 41]] }),

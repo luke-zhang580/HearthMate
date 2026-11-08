@@ -540,7 +540,7 @@ fn positive_int(v: Option<&Value>) -> Option<i64> {
 pub fn parse_encode_deck(raw: Option<&Value>) -> Option<DeckDefinition> {
     let o = obj(raw)?;
     let format = o.get("format").and_then(Value::as_f64)?;
-    if !format.is_finite() || format <= 0.0 {
+    if !format.is_finite() || format < 1.0 {
         return None;
     }
     let heroes_raw = o.get("heroes")?.as_array()?;
@@ -577,7 +577,7 @@ pub fn parse_encode_deck(raw: Option<&Value>) -> Option<DeckDefinition> {
         }
     }
     Some(DeckDefinition {
-        // 只判正有限数、截断取整：(0, 1) 截成 0，由编码器拒（回 `error` 而非 `badData`）
+        // 截断取整；不足 1 的上面已拒，截不出 0
         format: format as i64,
         heroes,
         cards,
@@ -1497,6 +1497,10 @@ mod tests {
         assert!(parse_encode_deck(Some(&json!({"heroes": [7], "cards": []}))).is_none());
         assert!(
             parse_encode_deck(Some(&json!({"format": 0, "heroes": [7], "cards": []}))).is_none()
+        );
+        // 截断后是 0 的也是载荷不对（回 `badData`），不留给编码器去拒
+        assert!(
+            parse_encode_deck(Some(&json!({"format": 0.5, "heroes": [7], "cards": []}))).is_none()
         );
         assert!(
             parse_encode_deck(Some(&json!({"format": 2, "heroes": [], "cards": []}))).is_none()
