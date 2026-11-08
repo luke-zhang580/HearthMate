@@ -185,7 +185,7 @@ pub fn arena_context(input: &StatusInput<'_>) -> bool {
             .as_ref()
             .and_then(|m| m.arena_choices.as_ref())
             .is_some_and(|c| !c.is_empty())
-        || hm_core::game_type::is_arena_type(input.game.game_type.as_deref())
+        || hm_contract::game_type::is_arena_type(input.game.game_type.as_deref())
         || input.has_arena_match
 }
 

@@ -1445,7 +1445,7 @@ fn rank_detail_text(detail: Option<&RankDetail>) -> Option<UiText> {
 
 /// 内存行里的战棋分（`ui/sessionStrip.ts` 的 `memBgRatingText`，IR-B-06）：Duo 局读 Duo 分，其余读单人分。
 fn mem_bg_rating_text(mr: &MemReaderVM, game_type: Option<&str>) -> Option<UiText> {
-    if hm_core::game_type::is_battlegrounds_duo(game_type) {
+    if hm_contract::game_type::is_battlegrounds_duo(game_type) {
         mr.bg_duos_rating
             .map(|n| UiText::with_vars("status.memReader.bgDuosRating", [("n", num(n))]))
     } else {
