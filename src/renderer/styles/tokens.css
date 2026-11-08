@@ -15,7 +15,7 @@
    规则：
      · 面积色一律 rgba(var(--hm-surface-rgb) / α) 或 rgba(var(--hm-row-rgb) / …)；
        薄叠加层（hover / active / 骨架）用白或黑 alpha
-     · --hm-glass 下限字面 .4（§2.1），浅色 .55 由 JS 钳 --panel-alpha
+     · --hm-glass 下限字面 .4，浅色 .55 由 `hm_contract::skin::clamp_panel_alpha` 钳制，`hm_ui::skin::apply_vm` 写入 --panel-alpha
      · 无外部字体（CSP），系统栈；不依赖 Electron，普通浏览器可渲染
      · 带「[LOCK]」注释的声明被源码文本锁或冒烟用例引用，改之前先查对应用例
    ===================================================================== */
@@ -37,9 +37,9 @@
   --hm-surface-3: rgba(0, 0, 0, 0.28); /* 输入框凹底、分段控件轨道 */
   --hm-glass-blur: 14px;
   --hm-glass-saturate: 1.25;
-  --hm-stage-bg: rgba(12, 12, 16, 0.82); /* 三选一舞台统计格底（不随皮肤 / 浅色变） */
-  /* 舞台格上的文字 / 语义色 / 细线（D2-05）：舞台底恒深，这套恒取深色版，B 段不覆盖；
-     skin.ts 按舞台底色另算一份注入（色盲方案照换），overlay.css 在舞台容器内重映射 */
+  --hm-stage-bg: rgba(12, 12, 16, 0.82); /* 三选一舞台统计格默认底；皮肤注入可覆盖 */
+  /* 舞台格上的文字 / 语义色 / 细线：这里是深色回退值，B 段不覆盖；
+     `hm_contract::skin::vars::stage_vars` 按实际舞台底色派生，`hm_ui::skin::apply_vm` 注入，overlay.css 在舞台容器内重映射 */
   --hm-stage-text: #f2f2f4;
   --hm-stage-text-2: rgba(242, 242, 244, 0.64);
   --hm-stage-text-3: rgba(242, 242, 244, 0.5);
@@ -60,17 +60,17 @@
   --hm-stage-unknown-text: color-mix(in srgb, #8a93a8 78%, #fff);
   --hm-stage-unknown-line: color-mix(in srgb, #8a93a8 45%, transparent);
   --hm-mask-bg: #1a1c22; /* 主播遮罩，alpha 恒 1，任何层不可改 */
-  --hm-panel-image: none; /* 皮肤底图层（§7.6） */
+  --hm-panel-image: none; /* 皮肤底图层 */
   --hm-panel-size: cover;
   --hm-panel-position: center;
-  --hm-panel-mask: 0.55; /* 范围 .3–.9（§7.1 / §7.5 / §7.6 同值） */
+  --hm-panel-mask: 0.55; /* 范围 .3–.9（设置项 `skinBgMask` 与皮肤注入都按这个范围钳） */
   --hm-panel-blur: 6px;
   --hm-tile-text-bg: transparent; /* 浅色皮肤下卡图 tile 文字底衬 */
 
   /* ---- 2.1.2 线与文字 ---- */
   --hm-line: rgba(255, 255, 255, 0.08); /* 默认 1px 线 */
   --hm-line-strong: rgba(255, 255, 255, 0.14); /* 分组线、表头线、弹层边 */
-  /* 薄叠加层四件（UI-09）：原先各处写死白 alpha，浅色主题下直接消失；B 段给黑 alpha */
+  /* 薄叠加层四件：原先各处写死白 alpha，浅色主题下直接消失；B 段给黑 alpha */
   --hm-scroll-thumb: rgba(255, 255, 255, 0.22); /* 滚动条滑块（主窗静止态再按 64% 淡化） */
   --hm-skel: rgba(255, 255, 255, 0.06); /* 骨架屏占位条 */
   --hm-grid: rgba(255, 255, 255, 0.06); /* 图表网格线 */
@@ -79,18 +79,18 @@
   --hm-text-2: rgba(242, 242, 244, 0.64); /* 二级（实效 #a2a2a4，7.2:1） */
   /* 三级：11px 标注 / 版本号 / 指标标签 / 表头用它，须 ≥4.5:1——而且要按「卡片里再叠一层卡片」算
      （指标小卡、组卡器过滤区、竞技场摘要块：base + 两层 --hm-surface-1）。原 .5 在 base 上 4.85，
-     嵌套卡面只剩 4.39（IR2-E-03）；.55：base 5.62 · 卡片 5.35 · 嵌套卡面 4.99 · 卡片 + 悬停 4.67 */
+     嵌套卡面只剩 4.39；.55：base 5.62 · 卡片 5.35 · 嵌套卡面 4.99 · 卡片 + 悬停 4.67 */
   --hm-text-3: rgba(242, 242, 244, 0.55);
   --hm-text-on-accent: #ffffff;
   --hm-text-on-tile: #ffffff;
-  /* 以下三条只给主窗控件用，B 段不覆盖（B 段令牌须进皮肤内联表或悬浮层面板块，见 css_locks 的 IR2-F-01） */
+  /* 以下三条只给主窗控件用，B 段不覆盖（B 段令牌须进皮肤内联表或悬浮层面板块，见 `hm-contract/tests/css_locks.rs` 的面板令牌注入检查） */
   --hm-knob: #ffffff; /* 滑杆 thumb 底（配 --hm-control-stroke 描边） */
   --hm-scrim: rgba(0, 0, 0, 0.5); /* 模态遮罩 */
   --hm-swatch-ring: color-mix(in srgb, var(--hm-text) 35%, transparent); /* 色点描边，随字色翻转明暗 */
   --hm-text-shadow:
     0 1px 1px rgba(0, 0, 0, 0.85), 0 0 2px rgba(0, 0, 0, 0.6); /* C 双层，替换 17 处字面 */
   --hm-on-tile-halo: rgba(0, 0, 0, 0.85); /* 压在卡图上的单色图标描边（marks / trig） */
-  /* 悬浮层面板底不透明度 < .7 时的文字光晕（UI-07，html[data-halo='on']）：面板底透出亮色游戏画面时
+  /* 悬浮层面板底不透明度 < .7 时的文字光晕（html[data-halo='on']）：面板底透出亮色游戏画面时
      把浅字托住；浅色皮肤（深字）在 B 段换成亮晕 */
   --hm-text-halo: 0 0 2px rgba(0, 0, 0, 0.9), 0 0 4px rgba(0, 0, 0, 0.55);
   --hm-gem-text-shadow: var(--hm-text-shadow);
@@ -117,10 +117,10 @@
   /* ---- 2.1.3 强调与状态（-soft 14% 底 / -line 45% 边 / -text 提亮字） ---- */
   --hm-accent: #3b8de0; /* 5.3:1；可交互 / 当前 / 关联；primary 底；预算条 normal 段 */
   --hm-accent-hover: #5aa0e8; /* 6.6:1 */
-  --hm-accent-active: #2a72c0; /* §8 primary active */
+  --hm-accent-active: #2a72c0; /* 按下态强调色 */
   --hm-accent-text: #8fbfef; /* 9.4:1 深底上强调文字（替换 #8cc4ff / #9cc7ff / #7ab8ff） */
   /* 实底填充（primary 按钮底，上压 --hm-text-on-accent 白字）：accent 本身对白字只有 3.46:1，
-     不达 AA 4.5（改进计划 UI-08）。三档都按「白字 ≥4.5:1」取值，hover / active 只往深走 */
+     不达 AA 4.5。三档都按「白字 ≥4.5:1」取值，hover / active 只往深走 */
   --hm-accent-fill: #2a72c8; /* 白字 4.84:1 */
   --hm-accent-fill-hover: #2668b7; /* 白字 5.61:1 */
   --hm-accent-fill-active: #235fa6; /* 白字 6.44:1 */
@@ -131,15 +131,15 @@
   --hm-err: #d05a4e; /* 4.6:1；= 语义 bad；rope 段 */
   --hm-err-text: #e88579; /* 7.0:1 */
   /* 状态色实底（首启引导「已完成 / 出错」步骤的圆点，上压白色图标 / 数字）：--hm-ok / --hm-err
-     本身只保「对底 ≥3:1」，压白字只有 2.57 / 4.00:1（IR-E2-05-r1）。与 accent-fill 同口径往深走到
-     白字 ≥4.5:1；skin.ts 对任何皮肤 / 色盲方案按同一个派生（fillVariant）注入 */
+     本身只保「对底 ≥3:1」，压白字只有 2.57 / 4.00:1。与 accent-fill 同口径往深走到
+     白字 ≥4.5:1；`hm_contract::skin::vars::status_vars` 对皮肤 / 色盲方案用 `fill_variant` 派生，界面注入 */
   --hm-ok-fill: #478352; /* 白字 4.53:1；叠卡片 3.6:1 */
   --hm-err-fill: #cc4a3e; /* 白字 4.55:1；叠卡片 3.6:1 */
   /* 控件边界描边（开关轨道 / 滑杆 thumb）：非文本对比度（WCAG 1.4.11）要 ≥3:1，--hm-line-strong
      叠卡片只有 1.4–1.6:1。借三级字——皮肤层已按「卡片 / 侧栏 / 输入框 ≥4.5:1」给它兜底，
-     任何预设 / 自定义底色都跟着走（IR-E2-05-r1） */
+     任何预设 / 自定义底色都跟着走 */
   --hm-control-stroke: var(--hm-text-3);
-  --hm-info: var(--hm-accent); /* 独立 token，值同 accent（§0.2 #10） */
+  --hm-info: var(--hm-accent); /* 独立 token，值同 accent（状态六态各有自己的 token） */
   --hm-info-text: var(--hm-accent-text);
   --hm-sample: #9a8fb0; /* 6.0:1；示例 / 样本不足 / 估算 / 疑似 */
   --hm-sample-text: #b9b0d0; /* 8.8:1 */
@@ -154,20 +154,20 @@
   --hm-wr-high: var(--hm-ok); /* 胜率 ≥56；.bar-fill 之类的实心色块用这条，饱和度要够 */
   --hm-wr-mid: var(--hm-text-2); /* 45–56（灰，不再黄） */
   --hm-wr-low: var(--hm-err); /* <45 */
-  /* IR-E2-05：--hm-wr-high/-low 同时被当背景（.bar-fill 进度条）和文字（.wr-high/.wr-low
+  /* --hm-wr-high/-low 同时被当背景（.bar-fill 进度条）和文字（.wr-high/.wr-low
      数字、.deck-row .pct）两种口径使用；.bar-fill 需要饱和色，直接把共享令牌改 -text 会让
      进度条变暗。作字口径单独开两条：--hm-ok/--hm-err 本身只保「对底 ≥3:1」，压在卡片 /
-     悬停行 / 展开行上分别只有约 4.09–4.4:1，UI-08 改了 --hm-err 的兄弟路径（td.loss /
+     悬停行 / 展开行上分别只有约 4.09–4.4:1，此前只改了 --hm-err 的兄弟路径（td.loss /
      .res-loss）但漏了这两条，一并改指 -text。 */
   --hm-wr-high-text: var(--hm-ok-text);
   --hm-wr-low-text: var(--hm-err-text);
   --hm-tie: #8e8e93; /* 平局（背景口径：趋势柱 / 条形填充） */
-  /* IR-E2-05（r5 验收打回）：战绩表在 .card 里，行底是「base + 卡片 + 悬停 / 展开」三层叠加，
+  /* 战绩表在 .card 里，行底是「base + 卡片 + 悬停 / 展开」三层叠加，
      --hm-tie 直接作字在卡片 + 悬停行只有 3.96:1、卡片 + 展开行 4.18:1（此前按两层算得 4.5 / 4.7，
      漏了卡片那层）。作字提一档：卡片 6.36 / 卡片 + 悬停 5.02 / 卡片 + 展开 5.29。 */
   --hm-tie-text: #a1a1a6;
 
-  /* 派生：-soft / -line（color-mix，§2.1.3 表头公式） */
+  /* 派生：-soft / -line（color-mix，-soft 14% 底 / -line 45% 边） */
   --hm-accent-soft: color-mix(in srgb, var(--hm-accent) 14%, transparent);
   --hm-accent-line: color-mix(in srgb, var(--hm-accent) 45%, transparent);
   --hm-ok-soft: color-mix(in srgb, var(--hm-ok) 14%, transparent);
@@ -205,7 +205,7 @@
   --z-tip: 60;
   --z-fatal: 1100;
   /* JS 注入、此处只给缺省：--body-zoom / --panel-alpha / --arena-draft-font-scale / --overlay-scale / --overlay-font-scale
-     （--overlay-scale = 面板实际缩放，含自动基准；--overlay-user-scale = 用户倍率，给按 vh 落位的部件用，UI-06） */
+     （--overlay-scale = 面板实际缩放，含自动基准；--overlay-user-scale = 用户倍率，给按 vh 落位的部件用） */
 
   /* 主窗间距阶（4pt 基准）。只定义有引用的档；悬浮层按 --body-zoom / --overlay-scale 缩放，不用这组。
      2026-09-19 删过一组零引用的间距令牌，加新档时同样要有实际引用。 */
@@ -216,14 +216,14 @@
   --hm-space-5: 20px; /* 模态框内边距 */
   --hm-space-6: 24px; /* 页面上下边距 */
 
-  /* ---- 职业色派生（§2.1.4 尾 / §3.1） ---- */
+  /* ---- 职业色派生（各职业取值见 E 段职业色表） ---- */
   --klass: #7f8fa6; /* NEUTRAL / 缺省 */
   --klass-soft-pct: 22%; /* PRIEST 36% / ROGUE 32% 补救见 E 段 */
   --klass-soft: color-mix(in srgb, var(--klass) var(--klass-soft-pct), transparent);
   --klass-line: color-mix(in srgb, var(--klass) 55%, transparent);
 
-  /* ---- §3.2 稀有度宝石（上 → 下） ----
-     宝石上压 13px 粗体白字（费用），两端色标对白字都要 ≥4.5:1（IR2-E-10，按不计投影 / 描边的严格口径）。
+  /* ---- 稀有度宝石（上 → 下） ----
+     宝石上压 13px 粗体白字（费用），两端色标对白字都要 ≥4.5:1（按不计投影 / 描边的严格口径）。
      修前上段白字：普通 3.22 / 稀有 3.32 / 史诗 4.45 / 传说 2.25（像素实测中段 3.82 / 3.69 / — / 2.58）；
      现上段 4.71 / 4.87 / 4.73 / 4.72，下段 7.50 / 6.66 / 7.90 / 8.22。同色相压暗，稀有度仍一眼可分 */
   --hm-gem-common: linear-gradient(180deg, #6e747d, #50555d);
@@ -233,16 +233,16 @@
   --hm-gem-unknown: linear-gradient(180deg, #48484a, #3a3a3c);
   --hm-gem-star: #f0c348; /* 传说宝石右上 6px i-star-f */
 
-  /* ---- §3.3 品质三色 ---- */
+  /* ---- 品质三色 ---- */
   --hm-q-gold: #f0c348; /* 金卡 i-star-f 11.0:1 */
   --hm-q-diamond: #7fd0ff; /* 钻石 i-diamond-f 10.7:1 */
   --hm-q-signature: #ff8fb8; /* 异画 i-brush-f 8.6:1 */
 
-  /* ---- §3.4 费用变化 ---- */
+  /* ---- 费用变化 ---- */
   --hm-cost-down: #7ee2a0; /* 11.5:1 对手面板手牌的费用修正「−n」（`.cost-delta.down`）与图例通道 ③ 色块 */
   --hm-cost-up: #ff8a80; /* 8.0:1 对手面板手牌的费用修正「+n」（`.cost-delta.up`） */
 
-  /* ---- §3.7 DK 符文（不随 accent 变） ---- */
+  /* ---- DK 符文（不随 accent 变） ---- */
   --hm-rune-blood: #d32f2f;
   --hm-rune-frost: #3b8de0;
   --hm-rune-unholy: #1e9e5a;
@@ -278,7 +278,7 @@ body.solo-panel,
    用法：overlay.html 的 <html data-host="overlay">；独立面板窗也是这份 HTML（另挂 body.solo-panel），
    缺省值同样从 <html> 继承。**不要**再在 body.solo-panel 上重设 --hm-surface-rgb：皮肤把面色与
    按面色校过对比度的文字令牌一起写在 <html> 行内，body 上的规则会盖掉继承来的注入值——
-   非「象牙」预设 + 浅色基底时独立窗成了浅面配浅字（IR-H2-02-r1，soloPanelSurfaceSkin.test 锁）。
+   非「象牙」预设 + 浅色基底时独立窗成了浅面配浅字（`hm_contract` 的 `ir_h2_02_r1_solo_body_keeps_injected_surface` 用例锁）。
    --------------------------------------------------------------------- */
 html[data-host='overlay'] {
   --hm-surface-rgb: 15 16 22;
@@ -304,7 +304,7 @@ html[lang^='zh'] {
 }
 
 /* ---------------------------------------------------------------------
-   B 段 · 浅色覆盖 html[data-base="light"]（只覆盖 §2.1 表「浅」列有值的 token）
+   B 段 · 浅色覆盖 html[data-base="light"]（只覆盖浅色下取值不同的 token）
    --------------------------------------------------------------------- */
 html[data-base='light'] {
   --hm-base: #f2f2f5;
@@ -325,14 +325,14 @@ html[data-base='light'] {
   --hm-grid: rgba(0, 0, 0, 0.07);
   --hm-track: rgba(0, 0, 0, 0.08);
   --hm-text: #1c1c1e; /* 15.2:1 */
-  /* 二 / 三级：D1-08 按「叠在卡片 / 侧栏 / 输入框上」核算，.62 的三级字只有 4.41–4.47:1 → .66；
+  /* 二 / 三级：按「叠在卡片 / 侧栏 / 输入框上」核算，.62 的三级字只有 4.41–4.47:1 → .66；
      二级同步 .64 → .74，保持二级深于三级 */
   --hm-text-2: rgba(28, 28, 30, 0.74); /* base 上 6.8:1 */
   --hm-text-3: rgba(28, 28, 30, 0.66); /* base 5.2 · 侧栏 5.05 · 输入框 4.98:1 */
   --hm-text-shadow: none;
   --hm-on-tile-halo: rgba(255, 255, 255, 0.92); /* 浅色皮肤下 --hm-mark 是深色，描白才拱得出来 */
   --hm-text-halo:
-    0 0 2px rgba(255, 255, 255, 0.95), 0 0 4px rgba(255, 255, 255, 0.6); /* 深字配亮晕（UI-07） */
+    0 0 2px rgba(255, 255, 255, 0.95), 0 0 4px rgba(255, 255, 255, 0.6); /* 深字配亮晕 */
   --hm-gem-text-shadow:
     0 1px 0 #3a3a3c, 0 -1px 0 #3a3a3c, 1px 0 0 #3a3a3c, -1px 0 0 #3a3a3c; /* B 四向描边，gem 仍白字 */
   --hm-accent: #2468c4; /* 4.9:1 */
@@ -343,12 +343,12 @@ html[data-base='light'] {
   --hm-accent-fill-hover: #1f5cb0; /* 白字 6.53:1 */
   --hm-accent-fill-active: #1a4f99; /* 白字 8.01:1 */
   --hm-ok: #2e7a40;
-  --hm-ok-text: #256535; /* -text 深一档：压 -soft 叠卡片 / 侧栏 / 输入框 ≥4.7:1（D1-08） */
+  --hm-ok-text: #256535; /* -text 深一档：压 -soft 叠卡片 / 侧栏 / 输入框 ≥4.7:1 */
   --hm-warn: #93601a;
   --hm-warn-text: #7d5214;
   --hm-err: #b5453a;
   --hm-err-text: #9c3a30;
-  --hm-ok-fill: #2e7a40; /* 浅色 ok / err 本身压白字已 5.28 / 5.42:1（IR-E2-05-r1） */
+  --hm-ok-fill: #2e7a40; /* 浅色 ok / err 本身压白字已 5.28 / 5.42:1 */
   --hm-err-fill: #b5453a;
   --hm-sample: #6f6390;
   --hm-sample-text: #5e5380;
@@ -357,12 +357,12 @@ html[data-base='light'] {
   --hm-mark: #3a3f52;
   --hm-tone-resource: #1f7fa8;
   --hm-tie: #6b6b70;
-  /* IR-E2-05：浅色下 --hm-tie 直接作字（.res-tie）只有约 4.4:1（展开行更低），
+  /* 浅色下 --hm-tie 直接作字（.res-tie）只有约 4.4:1（展开行更低），
      -text 深一档到卡片 6.24 / 卡片 + 悬停 5.47 / 卡片 + 展开行（accent-soft）5.20，同 -text 家族口径 */
   --hm-tie-text: #54545a;
 }
-/* 浅色 + 悬浮层宿主：--hm-surface-rgb 244 244 248（§7.7）；alpha 钳 ≥.55 由 JS 写 --panel-alpha，CSS 仍字面 .4。
-   独立面板窗同样继承 <html> 上的这份（皮肤注入时是行内值），不单独挂 body.solo-panel（IR-H2-02-r1） */
+/* 浅色 + 悬浮层宿主：--hm-surface-rgb 244 244 248；alpha 由 `hm_contract::skin::clamp_panel_alpha` 钳到 ≥.55，再由 `hm_ui::skin::apply_vm` 写 --panel-alpha，CSS 仍字面 .4。
+   独立面板窗同样继承 <html> 上的这份（皮肤注入时是行内值），不单独挂 body.solo-panel */
 html[data-base='light'][data-host='overlay'] {
   --hm-surface-rgb: 244 244 248;
 }
@@ -371,7 +371,7 @@ html[data-base='light'],
 html[data-base='light'] body {
   color-scheme: light;
 }
-/* 悬浮层 / 独立面板窗：压在**面板面**上的薄叠加层、单色图标、光晕按面板面的明暗取（IR2-F-01）。
+/* 悬浮层 / 独立面板窗：压在**面板面**上的薄叠加层、单色图标、光晕按面板面的明暗取。
    data-base 看的是主窗底色（shared/skin.resolvedSurfaceTone），面板面是 overlay.surfaceRgb，两者可以不同档：
    · 石板等深面板预设 + 浅色基底（普通模式「外观 · 浅色」、跟随系统 + 系统浅色）：data-base=light 而面板仍深，
      上面 B 段的深色标记 #3a3f52 压深面板 1.5–1.8:1（奥秘触发标签、手牌标记图标）→ 回深色值（= A 段）；
@@ -423,10 +423,10 @@ html[data-host='overlay'][data-tile-tone='light'] body {
 /* ---------------------------------------------------------------------
    C 段 · 旧名派生（已清空）
 
-   §0.1 #2 原本写「旧名是一等公民，永久保留，不排期删除」。2026-09-19 用户裁决
+   原先的口径是「旧名是一等公民，永久保留，不排期删除」。2026-09-19 用户裁决
    改为：零 var() 引用的旧名别名一律清除，新代码只用 A–C 段令牌名。最后 13 个仍被
    main.css 引用的旧名（--surface / --text / --border / --accent / --radius-sm …）
-   2026-09-23 随 D1-15 全部迁移到 --hm-* 并删除，本段只留作索引。
+   2026-09-23 全部迁移到 --hm-* 并删除，本段只留作索引。
    --------------------------------------------------------------------- */
 
 /* ---------------------------------------------------------------------
@@ -434,7 +434,7 @@ html[data-host='overlay'][data-tile-tone='light'] body {
    --------------------------------------------------------------------- */
 /* color-scheme: dark 的字面声明只留 main.css 一份（源码文本锁要求 main.css 有这条）；
    这里曾经也写过同选择器同声明的一份，被 main.css 同特异性的同名规则覆盖，
-   是彻底的死代码，2026-09-23 IR-E2-08 删除。 */
+   是彻底的死代码，2026-09-23 删除。 */
 body {
   margin: 0;
   background: var(--hm-base);
@@ -493,7 +493,7 @@ a:hover {
   animation: hm-spin 900ms linear infinite;
 } /* i-loading 匀速 900ms */
 
-/* ---- 字体阶 utility（§2.2 主窗 px 表；其余字阶从未被任何 DOM 使用，2026-09-23 D1-15 删除，
+/* ---- 字体阶 utility（只留 .t-meta / .t-3；其余字阶从未被任何 DOM 使用，2026-09-23 删除，
    组件直接写 font 简写） ---- */
 .t-meta {
   font: 500 var(--hm-fs-11)/14px var(--hm-font);
@@ -504,7 +504,7 @@ a:hover {
   color: var(--hm-text-3);
 }
 
-/* ---- 状态六态：设置局部 --st 系列，供 .badge/.note/.toast/.banner/.form-msg 使用（§4.1） ---- */
+/* ---- 状态六态：设置局部 --st 系列，供 .badge/.note/.toast/.banner/.form-msg 使用 ---- */
 .ok,
 [data-state='ok'] {
   --st: var(--hm-ok);
@@ -548,7 +548,7 @@ a:hover {
   --st-line: var(--hm-unknown-line);
 }
 
-/* ---- 数据语义形状 ▲ ▼ ● ? ○（§2.4 / §3.8 / §8）：8px 字形（主窗除「?」外改 CSS 画，见本段末 UI10），随语义 token 上色，
+/* ---- 数据语义形状 ▲ ▼ ● ? ○：8px 字形（主窗除「?」外改 CSS 画，见下面主窗形状规则），随语义 token 上色，
         默认 ::after 紧跟数字后 2px（规范）；.pre 变体用 ::before 前置（图例行 / 徽章前） ---- */
 .shape {
   display: inline-flex;
@@ -623,14 +623,14 @@ html:not([data-host='overlay']) .shape.pre.neutral::before {
 .wr-low {
   color: var(--hm-wr-low-text);
 }
-/* 胜 / 负 / 平：永远带字，700。三条都走 -text——UI-08 只改了 .res-loss，
-   .res-win / .res-tie 直接拿原色作字在浅色卡片 / 悬停 / 展开行上只有 3.8–4.4:1（IR-E2-05） */
+/* 胜 / 负 / 平：永远带字，700。三条都走 -text——此前只改了 .res-loss，
+   .res-win / .res-tie 直接拿原色作字在浅色卡片 / 悬停 / 展开行上只有 3.8–4.4:1 */
 .res-win {
   color: var(--hm-ok-text);
   font-weight: 700;
 }
 .res-loss {
-  /* 文字走 -text：--hm-err 作字在悬浮层行底上只有 3.87:1（UI-08） */
+  /* 文字走 -text：--hm-err 作字在悬浮层行底上只有 3.87:1 */
   color: var(--hm-err-text);
   font-weight: 700;
 }
@@ -752,7 +752,7 @@ html[data-base='light']:not([data-class-scheme='frame']) [data-klass='ROGUE'] {
   --klass: #8e8e93;
 }
 
-/* 职业点 8px：我方实心 / 对手 2px 环空心；都加 1px 黑描边（§6.2） */
+/* 职业点 8px：我方实心 / 对手 2px 环空心；都加 1px 黑描边 */
 .klass-dot {
   width: 8px;
   height: 8px;
@@ -848,9 +848,9 @@ html[data-base='light']:not([data-class-scheme='frame']) [data-klass='ROGUE'] {
 }
 .gem.r-unknown {
   background: var(--hm-gem-unknown);
-  /* 正文色（NEW-ui-css-04，两窗同源）：二级字 rgba(242,242,244,.64) 合成到深灰渐变上端 #48484a 只有
+  /* 正文色（两窗同源）：二级字 rgba(242,242,244,.64) 合成到深灰渐变上端 #48484a 只有
      4.45:1（中点 4.83 / 下端 5.23，13px 粗体需 4.5）；--hm-text #f2f2f4 为 8.16 / 9.11 / 10.15。
-     悬浮层 .row.unknown .gem 已由 IR2-F-12 改正文色，这里补上主窗与悬浮层共用的基础档 */
+     悬浮层 .row.unknown .gem 使用正文色，这里补上主窗与悬浮层共用的基础档 */
   color: var(--hm-text);
   outline: 1px dashed rgba(255, 255, 255, 0.35);
   outline-offset: -2px;
@@ -920,8 +920,8 @@ html[data-base='light']:not([data-class-scheme='frame']) [data-klass='ROGUE'] {
 /* ---------------------------------------------------------------------
    S 段 · 两窗共用组件
    为什么在这里：规范原把组件整块分成 F（主窗）/ G（悬浮层），但下面这几块两个宿主
-   都真的在用——悬浮层工具条造 `.btn ghost xs` 与 `.btn-row`，致命横幅两窗共用
-   shared/fatal.ts 造的 `.banner err fatal`，`.chip / .badge / .note` 两窗都造；
+   都在用——悬浮层工具条使用 `.btn ghost xs` 与 `.btn-row`，`.chip / .badge / .note` 两窗都用；
+   主窗致命横幅由 `hm_ui::fatal::ensure_banner` 建 `.banner err fatal`，悬浮层另用 `#overlay-fatal`；
    反过来主窗的卡组页 / 组卡器 / 卡牌弹层用的是 G 段那套卡牌行基组（`.hm-cardrow`、
    `.deck-row`、`.pop-rel-row` 与它们的 `.shade`）与 `#card-pop` 的子元素样式。
    按宿主拆文件时把它们留在两窗都加载的 tokens.css 里，否则拆完就是一边少半套样式。
@@ -1268,7 +1268,7 @@ html[data-base='light']:not([data-class-scheme='frame']) [data-klass='ROGUE'] {
   background: var(--hm-row-bg);
   overflow: hidden;
   color: var(--hm-text-on-tile);
-  /* 卡图按行高等比缩放、贴右对齐（§6.3 认牌口径）。tile 原图 256×59：
+  /* 卡图按行高等比缩放、贴右对齐。tile 原图 256×59：
      `auto 100%` 落在行右端的就是原画本身，不拉伸也不纵切，露出的宽度 = 行高 × 256/59。
      曾用的 `cover` 是按行宽铺满：256×59 先放大到约 64px 高再纵切掉 58%，整条只剩一截
      色带——「看不清是哪张牌」正出在这里。左侧留白交给 .gem/.name 的名牌区，art 左缘的
@@ -1334,9 +1334,9 @@ html[data-base='light']:not([data-class-scheme='frame']) [data-klass='ROGUE'] {
 /* 浅色皮肤下卡图 tile 上的白字必须加底片，否则浅底卡图上整列卡名直接看不见。
    这张名单与上面的白字卡牌行对应：悬浮层 .row / .secret-row、主窗 .hm-cardrow。
    深色皮肤下 --hm-tile-text-bg 是 transparent，这条等于不生效，两边都安全。
-   IR-H2-02-r2：「浅」要按卡图行真正压着的面来判——data-base 看主窗底色，悬浮层 / 独立面板窗的
+   「浅」要按卡图行真正压着的面来判——data-base 看主窗底色，悬浮层 / 独立面板窗的
    面板面（overlay.surfaceRgb）可以与它不同档（「象牙」+ 深色基底 / 跟随系统深色：主窗深、面板浅，
-   白字压浅名牌区 1.22:1）。宿主注入器按面板面另挂 data-tile-tone（shared/skin.tileSurfaceTone），
+   白字压浅名牌区 1.22:1）。`hm_contract::skin::tile_surface_tone` 按面板面判档，`hm_ui::skin::apply_vm` 写 data-tile-tone，
    下面三组浅面配方两个属性都认。 */
 html[data-base='light'] .row .name > span,
 html[data-base='light'] .hm-cardrow .name > span,
@@ -1348,11 +1348,11 @@ html[data-tile-tone='light'] .secret-row .name > span {
   padding: 0 4px;
   border-radius: 3px;
 }
-/* IR-H2-02：行态卡名（关联 / 已知取 --hm-accent-text、身份未知 --hm-text-2、已用尽 --hm-text-3）
+/* 行态卡名（关联 / 已知取 --hm-accent-text、身份未知 --hm-text-2、已用尽 --hm-text-3）
    不是白字，压在上面那张 55% 黑底片上「象牙」下只有 1.5–2.4:1；换成深色主题那套浅色字也只到
    2–3:1（黑底片叠浅色名牌区的合成底约 #6a6a6a）。这几类改垫**面板面色**底片：行态色本来就是
    对着面板面色（--hm-surface-rgb）校的对比度，垫上同色底，卡名伸进全亮卡图也不掉到 4.5:1 以下
-  （.94 = 黑 / 白卡图上全部预设 ≥4.59:1，lightTileRowStates.test 核算）。主窗卡组页同名单同毛病。 */
+  （.94 = 黑 / 白卡图上全部预设 ≥4.59:1，`hm_contract` 的 `ir_h2_02_light_tile_row_states_reach_4_5` 用例核算）。主窗卡组页同名单同毛病。 */
 html[data-base='light'] .row.linked .name > span,
 html[data-base='light'] .row.known .name > span,
 html[data-base='light'] .row.unknown .name > span,
@@ -1380,7 +1380,7 @@ html[data-tile-tone='light'] .hm-cardrow.unknown .gem {
 .row .marks,
 .hm-cardrow .marks {
   /* marks 槽正落在贴右的全亮卡图上，单色 14px 图标原样放上去会被原画吃掉。
-     §6.3 不许给它们加底板（那是 .cnt / .hand-mark 的做法），所以补一圈 halo；
+     marks 图标不加底板（那是 .cnt / .hand-mark 的做法），所以补一圈 halo；
      halo 随皮肤翻面（深色底描黑、浅色底描白），两边都拱得出轮廓。 */
   filter: drop-shadow(0 0 1.5px var(--hm-on-tile-halo));
 }
@@ -1497,7 +1497,7 @@ html[data-tile-tone='light'] .hm-cardrow.unknown .gem {
 .hm-cardrow.depleted {
   opacity: 0.5;
 }
-/* 通道 ④ 悬浮层（IR2-F-08）：已用尽 / 已排除要一眼看出「淡了一档」，但卡名、宝石数字、剩余张数、
+/* 通道 ④ 悬浮层：已用尽 / 已排除要一眼看出「淡了一档」，但卡名、宝石数字、剩余张数、
    触发标签仍要 ≥3:1。此前整行 .5（已排除 .32）再叠三级字，合成后卡名 2.0–2.2、浅色宝石数字 1.1、
    奥秘已排除行 1.5–2.9，全主题读不出。现在整行只淡到 .8，其余层级交给行内各自负责：
    · 卡图：.shade 底下垫一层 .5 面板面色，原画淡出但认得出是哪张；
@@ -1539,7 +1539,7 @@ html[data-tile-tone='light'] .hm-cardrow.unknown .gem {
 .row.stolen {
   border: 0;
 } /* 内容改为 marks 规则，无边框 */
-/* 留 / 换 / 中（§3.5）：胶囊占 pct 槽 */
+/* 留 / 换 / 中：胶囊占 pct 槽 */
 /* 调度行右端有「留牌率 + 留/换胶囊」约 90px 的字，正压在贴右的全亮卡图上。
    本行不靠原画认牌（卡名就在左边、又只有起手 3–4 张），所以整条 art 压到 .28 的可见度：
    留个色调够认，字仍读得出。其余行型不受影响。 */
@@ -1750,7 +1750,7 @@ html[data-tile-tone='light'] .hm-cardrow.unknown .gem {
 }
 /* 文字模式（非卡牌锚点）：宽 220。
    悬浮层 #card-pop 自己定宽（border-box，含 8px padding + 1px 边），内层 .pop-text 若也定宽 220
-   就比宿主内容区宽出一截，被 overflow:hidden 裁掉行尾（英文图例「…/ signatur」，D2-23）：
+   就比宿主内容区宽出一截，被 overflow:hidden 裁掉行尾（英文图例「…/ signatur」）：
    宿主定宽、内层随宿主。主窗 #main-card-pop 不定宽，内层这 220 就是它的宽，保持不变。 */
 #card-pop.text-mode,
 .pop-text {
@@ -1789,8 +1789,8 @@ html[data-tile-tone='light'] .hm-cardrow.unknown .gem {
   flex: none;
 }
 
-/* 皮肤底图的 body 层（§7.6）：主窗铺在 body 上，悬浮层铺在 .panel 上（后者在
-   components-overlay.css）。skin.ts 对两个宿主都往 body 挂 .has-bg-image，所以这两条共用。 */
+/* 皮肤底图的 body 层：主窗铺在 body 上，悬浮层铺在 .panel 上（后者在
+   components-overlay.css）。`hm_ui::skin::toggle_bg_image` 在两个宿主的 body 上切换 .has-bg-image，所以这两条共用。 */
 .has-bg-image body::before,
 body.has-bg-image::before {
   /* 主窗 body 底图 */
@@ -1875,7 +1875,7 @@ body.has-bg-image::after {
 }
 
 /* ---------------------------------------------------------------------
-   H 段 · 动效（§2.5）：三类；transform / opacity only；reduced-motion 全 0
+   H 段 · 旋转 / 显隐 / 位移 / 背景提示与折叠；reduced-motion 将过渡和动画时长归零
    --------------------------------------------------------------------- */
 @keyframes hm-spin {
   to {
@@ -1951,7 +1951,7 @@ body.has-bg-image::after {
   }
 }
 /* ---------------------------------------------------------------------
-   Windows 高对比度 / 强制配色（forced-colors，UI-18）：系统接管配色时 box-shadow 被丢弃、背景色被
+   Windows 高对比度 / 强制配色（forced-colors）：系统接管配色时 box-shadow 被丢弃、背景色被
    换成 Canvas——靠内阴影 / 彩底 / 伪元素色条表达的状态（焦点环、关联 / 已知左缘线、推荐外框、悬停）
    整片消失。这里只放两个窗口共用的卡牌行与焦点环，改用 outline / border + 系统色关键字；
    悬浮层专有的（协同高亮、舞台推荐格、留牌徽章、手牌标记）在 overlay.css 同名段。
@@ -1985,7 +1985,7 @@ body.has-bg-image::after {
   }
 }
 
-/* 旧 :root 值整体回退开关（§9.5 useLegacyTiles）：html[data-legacy] 由构建期常量 / localStorage 写入；此处只留钩子 */
+/* 旧 :root 值整体回退开关：此处只留 html[data-legacy] 钩子，目前没有代码写这个属性 */
 html[data-legacy] {
   /* 旧值由 main.css / overlay.css 历史块提供 */
 }
