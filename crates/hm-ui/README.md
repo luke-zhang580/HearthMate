@@ -2,20 +2,20 @@
 
 HearthMate 渲染层 Rust→WASM 重写（用户已拍板档 3）：Leptos CSR + trunk + 手写 wasm-bindgen 桥（仍经
 `window.__TAURI__`），依赖宿主共用的契约 crate `hm-contract`。批 0（r7-wasm0b）是骨架 + PoC 实测；**批 1**
-（WASM-BRIEF-w1）起是正式实现：主窗壳 M-00 + 反馈 M-09 + 公共卡牌部件 + 卡组页 M-03 / 竞技场页 M-07 /
+（WASM-BRIEF-w1；各批 `WASM-BRIEF-*` 规约都不入库）起是正式实现：主窗壳 M-00 + 反馈 M-09 + 公共卡牌部件 + 卡组页 M-03 / 竞技场页 M-07 /
 分享图 M-10；**批 2**（r9）已完成状态页 M-01 / 首启 M-02 / 卡组库 M-04 / 组卡器 M-05 / 战绩页 M-06。批 1–2 均不切发布；**批 3**（r12）已合入设置页 / 皮肤单源 / 主窗投影；**r13 起主窗、r15 起悬浮层与独立面板都由本 crate 出货**，TS 主窗与 TS 悬浮层已在 r15 删除。
 
 **已接入构建、发布与 CI**（r13 w3-switch；现行的装配、CSP、回退与 CI 见 [docs/rust/02-装配现状与出包.md](../../docs/rust/02-装配现状与出包.md) §7 / §8）：`tauri.conf.json`
 主窗 url 是 `index.html`，`beforeBuildCommand` / `beforeDevCommand` 是 `cargo xtask build-ui [--dev]`（调 trunk）→ `cargo xtask stage-tauri` →
 `cargo xtask verify-bundle`，stage 把主窗包与悬浮层包装进 `dist/tauri` 根；6 个 CI 作业装 wasm32 + trunk 0.21.14 并先出本 crate 的产物，`rust.yml` 的 `package` 出包作业
-（r15 从 windows 测试作业拆出）另跑两包体积门禁。r13 时「主窗 url 改回 `renderer/index.html` 即回退」（R13-X1）随 r15 删 TS 主窗取消，没有运行期回退。本 crate 仍被根
+（r15b 从 windows 测试作业拆出，`1c323b1e`）另跑两包体积门禁。r13 时「主窗 url 改回 `renderer/index.html` 即回退」（R13-X1）随 r15 删 TS 主窗取消，没有运行期回退。本 crate 仍被根
 `Cargo.toml` 的 `exclude` 排除，是自带 `[workspace]` 的独立工作区：根 `Cargo.lock` 与 `cargo test --workspace` 不含它（理由见
 `Cargo.toml` 头注释）。
 
 ## 结构
 
-入口按「主窗 main + 悬浮层 overlay」组织（C.md §4.5），**两个 wasm 包**（w-size 报告 §3.5 / §10.5：悬浮层窗最多
-5 个 webview 各实例化一次，只该载自己的代码）：
+入口按「主窗 main + 悬浮层 overlay」组织，**两个 wasm 包**（w-size 报告 §3.5 / §10.5：悬浮层窗最多
+5 个 webview 各实例化一次，只该载自己的代码；报告不入库，拆包提交 `602e967c`）：
 
 | 包       | bin（Cargo `[[bin]]`）                        | 页面           | 内容                                                                              |
 | -------- | --------------------------------------------- | -------------- | --------------------------------------------------------------------------------- |
@@ -257,8 +257,8 @@ gzip -9 -n -c dist/hm-ui-overlay_bg.wasm | wc -c     # 悬浮层包
 ../hm-browser/target/debug/hm-browser measure --sizes-only   # 逐文件 raw / gzip / brotli（先 cargo build --manifest-path ../hm-browser/Cargo.toml）
 ```
 
-分包后两个包各量各的（测量工具（原 `measure.mjs`，现 `hm-browser measure`）的「wasm gzip 合计」把两个包加在一起，只作参考）；阈值由 ui-gate 按包设
-（w-size 报告 §10.8 与 w-size-apply 报告的实测修订），下面 600 KB 的合包预算已不适用。
+分包后两个包各量各的（测量工具（原 `measure.mjs`，现 `hm-browser measure`）的「wasm gzip 合计」把两个包加在一起，只作参考）；阈值按包设、以 `size-budget.json` 为准
+（分包时依据 w-size 报告 §10.8 与 w-size-apply 报告的实测修订，两份报告都不入库），下面 600 KB 的合包预算已不适用。
 
 预算参考（第二轮独立审阅时定的参考值）：**wasm gz ≤ 600 KB ⚑**（估计 Leptos 基线 150–400 KB gz；serde_json 与 Leptos 自带的 server_fn
 是主要变量）。
