@@ -1,20 +1,10 @@
-//! CSS / 文案源码锁里要按皮肤令牌算对比度的那几条（r15-css-locks；用户 2026-10-08 拍板 U4 = A：读 CSS / locales
+//! CSS / 文案源码锁里要按皮肤令牌算对比度的那几条（用户 2026-10-08 拍板 U4 = A：读 CSS / locales
 //! 文本断言的 TS 用例迁成 cargo 原生用例）。
 //!
 //! 同族其余纯文本锁在 `xtask/src/locks/`（`cargo test -p xtask`，用 xtask 已有的 regex）。下面几条要调本 crate 的
 //! 真实令牌派生（`skin_to_css_vars` / `derive_simple` / `contrast` / `over`），放在本 crate 的集成测试里，xtask 不必
 //! 为它们新增依赖。本 crate 不依赖 regex（依赖白名单，见 Cargo.toml），TS 断言里的正则在这几条里都是字面量或
 //! 固定形状，按子串 / 手写扫描比对，逐处注明。
-//!
-//! | TS 用例 | 本文件 |
-//! | --- | --- |
-//! | `overlayUiLocks`「D2-06：战棋英雄名走 --hm-text，浅色皮肤下压在 .98 shade 上仍读得出」 | [`d2_06_bg_hero_name_reads_on_098_shade`] |
-//! | `overlayPanelToneSkin`「IR2-F-01：悬浮层宿主两块面板令牌与 A / B 段逐字相同，且判据只认 data-tile-tone」 | [`ir2_f_01_overlay_panel_blocks_equal_a_b`] |
-//! | `overlayPanelToneSkin`「IR2-F-01：反证——只按 data-base 取值时，石板 + 浅色下深色标记与浅色浮起面确实读不出」 | [`ir2_f_01_counter_proof_base_only_unreadable`] |
-//! | `soloPanelSurfaceSkin`「IR-H2-02-r1：独立面板窗的面色继承皮肤注入值——样式表不得在 body.solo-panel 上重设 --hm-surface-rgb」 | [`ir_h2_02_r1_solo_body_keeps_injected_surface`] |
-//! | `overlayR7Units`「IR2-F-10 / F-23：静止态图标（二级字）与开锁角标（warn 字）压面板面 ≥3:1，深浅两套皮肤」 | [`ir2_f_10_f_23_idle_icons_reach_3_to_1`] |
-//! | `overlayR7Units`「R9-X1：HUD 胶囊里继承正文色的单色图标压胶囊底 ≥3:1（WCAG 1.4.11）…」 | [`r9_x1_hud_icons_on_chip_bg_reach_3_to_1`] |
-//! | `overlayR7Units`「IR2-F-12：悬浮层未知牌的「?」宝石用正文色」的算术一半 | [`ir2_f_12_unknown_gem_mark_reaches_4_5`] |
 //!
 //! 改锚：悬浮层宿主按序加载的样式表从 TS `src/renderer/overlay.html` 的 `<link>`（随批 5 删除）改读 hm-ui
 //! `crates/hm-ui/src/boot.rs` 的 `Page::stylesheets`；`happy-dom` 的 `body.matches(selector)` 换成下面只认简单选择器的
@@ -44,7 +34,7 @@ fn read(rel: &str) -> String {
     text
 }
 
-/// 读仓库文件，不设长度守卫（TS overlayR7Units 的 `read`）。
+/// 读仓库文件，不设长度守卫。
 fn read_raw(rel: &str) -> String {
     std::fs::read_to_string(repo_root!().join(rel)).unwrap_or_else(|e| panic!("读不到 {rel}：{e}"))
 }

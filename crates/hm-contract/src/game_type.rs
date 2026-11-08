@@ -159,7 +159,7 @@ impl FormatType {
     }
 }
 
-/// 是否战棋类对局（TS `src/shared/matches.ts:isBattlegroundsType`）：覆盖全部战棋变体。
+/// 是否战棋类对局：覆盖全部战棋变体。
 #[must_use]
 pub fn is_battlegrounds_type(game_type: Option<&str>) -> bool {
     game_type.is_some_and(|gt| gt.starts_with("GT_BATTLEGROUNDS"))
@@ -171,7 +171,7 @@ pub fn is_battlegrounds_duo(game_type: Option<&str>) -> bool {
     game_type.is_some_and(|gt| gt.contains("BATTLEGROUNDS_DUO"))
 }
 
-/// 构筑双人模式（37.0 新增 `GT_HEARTHSTONE_DUOS_RANDOMS` = 14 / `GT_HEARTHSTONE_DUOS_TEAMS` = 15，F1-01）。
+/// 构筑双人模式（37.0 新增 `GT_HEARTHSTONE_DUOS_RANDOMS` = 14 / `GT_HEARTHSTONE_DUOS_TEAMS` = 15）。
 ///
 /// 解析器把数值写法统一成名字；尚未支持，只做兜底（不记战绩、告警行提示），与战棋双人（`GT_BATTLEGROUNDS_DUO*`）无关。
 #[must_use]
@@ -191,7 +191,7 @@ pub fn is_mercenaries_type(game_type: Option<&str>) -> bool {
     game_type.is_some_and(|gt| gt.starts_with("GT_MERCENARIES"))
 }
 
-/// 不使用玩家构筑卡组的模式（IR2-I-01）：战棋全部变体、佣兵。
+/// 不使用玩家构筑卡组的模式：战棋全部变体、佣兵。
 ///
 /// 这类对局排队不写 Decks.log，追踪器手上的「当前卡组」只是上一局构筑留下的，落库时
 /// `deckCode` / `deckName` 必须为空；读侧（卡组战绩 / 卡组库统计）也按它排除已落库的旧记录，
@@ -204,7 +204,7 @@ pub fn is_deckless_type(game_type: Option<&str>) -> bool {
     is_battlegrounds_type(game_type) || is_mercenaries_type(game_type)
 }
 
-/// 适合按对手原型归类的对局（WP-4A / F1-03）：构筑 PvP——天梯、休闲、好友对战。
+/// 适合按对手原型归类的对局：构筑 PvP——天梯、休闲、好友对战。
 ///
 /// 竞技场 / 乱斗 / 练习 / 战棋里对手的牌不来自任何构筑原型：不判定、不回填、不进对阵矩阵。
 /// 缺 `gameType` 的旧记录同样不算（判不出是不是构筑）。
@@ -229,7 +229,7 @@ mod tests {
         is_battlegrounds_type, is_deckless_type, is_mercenaries_type, FormatType, GameType,
     };
 
-    /// IR2-I-01：只有战棋与佣兵算「不用构筑卡组」；竞技场 / 乱斗 / 构筑 / 缺类型的旧记录都不算。
+    /// 只有战棋与佣兵算「不用构筑卡组」；竞技场 / 乱斗 / 构筑 / 缺类型的旧记录都不算。
     #[test]
     fn deckless_types_are_battlegrounds_and_mercenaries_only() {
         for gt in [
@@ -258,7 +258,7 @@ mod tests {
         );
     }
 
-    /// WP-4A：只有构筑 PvP 进原型统计。
+    /// 只有构筑 PvP 进原型统计。
     #[test]
     fn archetype_eligibility_is_constructed_pvp_only() {
         for gt in ["GT_RANKED", "GT_CASUAL", "GT_VS_FRIEND"] {

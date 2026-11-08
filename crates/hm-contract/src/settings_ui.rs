@@ -1,4 +1,4 @@
-//! 设置页宿主元数据（WASM 批 3，M-08，台账 `ir2/raw/C.md` §1.1）：行 / 控件 / 依赖规则 / 普通模式排布。
+//! 设置页宿主元数据：行 / 控件 / 依赖规则 / 普通模式排布。
 //!
 //! 此前这些全在 TS：行元数据 `src/shared/settingsMeta.ts` 的 `SETTING_ROWS`（控件 / 分组 / 文案键 / 依赖类），
 //! 依赖规则 `src/renderer/src/appSettings.ts` 的 `DEP_RULES`（11 条，一行多依赖取 AND），普通模式平铺
@@ -9,7 +9,7 @@
 //! `get-settings-ui-schema` 一次下发（静态数据，不进帧、不进设置分片）。
 //!
 //! 除纯类型外，这里还放 hm-ui 设置页直接调的几个**纯函数**（无 IO、只读设置的 JSON 映射）：依赖求值
-//! [`dep_rule_on`] / [`deps_on`]（多依赖取 AND，IR-G1c-08）、档位判定 [`detail_level_of`] / 档位补丁
+//! [`dep_rule_on`] / [`deps_on`]（多依赖取 AND）、档位判定 [`detail_level_of`] / 档位补丁
 //! [`detail_level_patch`]、[`expert_active_anchors`]。它们要在 wasm 里随本地乐观值即时重算（点开关后
 //! 依赖行立刻灰 / 亮），不能等宿主回帧；宿主侧的单测调同一份。设置以 `serde_json::Map` 传入：hm-ui 每次
 //! 渲染把 `AppSettings` 序列化一次即可，规则按键名取值，不必为每条规则写一个字段访问器。
@@ -41,7 +41,7 @@ macro_rules! settings_ui_literal {
 }
 
 settings_ui_literal! {
-    /// 设置页折叠组（TS `SettingGroup`）；[`SettingsUiSchema::groups`] 的顺序即左侧导航顺序。
+    /// 设置页折叠组；[`SettingsUiSchema::groups`] 的顺序即左侧导航顺序。
     pub enum SettingGroup {
         #[default]
         Appearance,
@@ -56,7 +56,7 @@ settings_ui_literal! {
 }
 
 settings_ui_literal! {
-    /// 行根标签（TS `SettingRowMeta.tag`）：点击目标唯一的行用 `label`（点标签即切开关），分段 / 多按钮行用 `div`。
+    /// 行根标签：点击目标唯一的行用 `label`（点标签即切开关），分段 / 多按钮行用 `div`。
     pub enum SettingRowTag {
         #[default]
         Label,
@@ -81,13 +81,13 @@ settings_ui_literal! {
 }
 
 settings_ui_literal! {
-    /// 普通模式平铺里**按条件**出现的行（TS `normalRowWanted` / `normalRow`）。行上的 `enabledWhen` / `hintHiddenWhen`
+    /// 普通模式平铺里**按条件**出现的行。行上的 `enabledWhen` / `hintHiddenWhen`
     /// 用同一种条件取值（r14：此前 hm-ui 按行 id 特判 `set-updates`）。
     pub enum SettingNormalWhen {
         /// 只在本构建配置了更新源时出（`hs.updateSourceConfigured`，IR2-G-15：出厂构建不放一行死开关）
         #[default]
         UpdateSourceConfigured,
-        /// 只在有专家设置偏离出厂值时出（[`expert_active_anchors`] 非空，IR2-D-13）
+        /// 只在有专家设置偏离出厂值时出（[`expert_active_anchors`] 非空）
         ExpertActive,
     }
 }
@@ -156,7 +156,7 @@ settings_ui_contract! {
     }
 }
 
-/// 行前后夹带的小标题 / 说明（TS `SettingAside`），跟着行一起生成才不会走散。
+/// 行前后夹带的小标题 / 说明，跟着行一起生成才不会走散。
 ///
 /// 线上按 `kind` 内部打标；反序列化手写（见本文件 [`aside_from_value`]），线上形状与 derive 版相同。
 #[derive(Debug, Clone, PartialEq, Serialize)]
@@ -181,7 +181,7 @@ settings_ui_contract! {
 }
 
 settings_ui_contract! {
-    /// 「正在生效的专家设置」的一项（TS `EXPERT_ACTIVE`）：值偏离出厂值即算在生效。
+    /// 「正在生效的专家设置」的一项：值偏离出厂值即算在生效。
     pub struct SettingExpertActiveEntry {
         pub key: String,
         /// 出厂值（宿主取 `AppSettings::default()`）
@@ -215,7 +215,7 @@ pub enum SettingControl {
         min: f64,
         max: f64,
         step: f64,
-        /// 回显单位：缺省 = 百分比；给出 = 原值取整加此单位（TS `PX_RANGE_KEYS` 的 `px`）
+        /// 回显单位：缺省 = 百分比；给出 = 原值取整加此单位
         #[serde(default, skip_serializing_if = "Option::is_none")]
         unit: Option<String>,
     },
@@ -310,7 +310,7 @@ settings_ui_contract! {
         /// 说明槽的附加 CSS 类（照抄 TS，如 `hint` / `hint hidden`）
         #[serde(default, skip_serializing_if = "Option::is_none")]
         pub hint_class: Option<String>,
-        /// 「更多说明」ⓘ 的文案键（IR2-G-20）
+        /// 「更多说明」ⓘ 的文案键
         #[serde(default, skip_serializing_if = "Option::is_none")]
         pub hint_tip_key: Option<String>,
         /// 竖排（标签在上、控件占满一行）
@@ -685,7 +685,7 @@ pub fn dep_rule_on(rule: &SettingDepRule, settings: &Map<String, Value>) -> bool
     }
 }
 
-/// 一行（或一块挂着依赖类的区域）可不可用：`deps` 里每条规则都成立才可用（IR-G1c-08：取 AND——此前按
+/// 一行（或一块挂着依赖类的区域）可不可用：`deps` 里每条规则都成立才可用（取 AND——此前按
 /// 规则顺序逐条写、后写覆盖前写，悬浮层关着时回合音量被「回合提示音」那条重新启用）。依赖行套依赖行时，
 /// 内层的 `deps` 已写全外层规则（宿主表驱动测试锁住这条闭包），所以这里不必再沿祖先链叠加。
 /// 不认识的规则 id 不改结论（同 TS：没有规则的类不参与判定）。
@@ -699,7 +699,7 @@ pub fn deps_on(deps: &[String], rules: &[SettingDepRule], settings: &Map<String,
     })
 }
 
-/// 当前设置落在哪一档（TS `detailLevelOf`）；逐个改出来的组合哪档都不命中时 `None`（分段全不高亮）。
+/// 当前设置落在哪一档；逐个改出来的组合哪档都不命中时 `None`（分段全不高亮）。
 #[must_use]
 pub fn detail_level_of<'a>(
     keys: &[String],
@@ -715,7 +715,7 @@ pub fn detail_level_of<'a>(
         .map(|level| level.value.as_str())
 }
 
-/// 点一档写回的补丁（TS `detailPatch`）：`keys` 每个键都写死值，档内的开、其余关。
+/// 点一档写回的补丁：`keys` 每个键都写死值，档内的开、其余关。
 #[must_use]
 pub fn detail_level_patch(keys: &[String], level: &SettingDetailLevel) -> Map<String, Value> {
     keys.iter()
@@ -794,7 +794,7 @@ mod tests {
         assert!(!dep_rule_on(&manual, &settings(json!({}))));
     }
 
-    /// IR-G1c-08：多依赖取 AND——悬浮层关着、回合提示音开着时回合音量不可用；不认识的 id 不改结论。
+    /// 多依赖取 AND——悬浮层关着、回合提示音开着时回合音量不可用；不认识的 id 不改结论。
     #[test]
     fn multi_dependency_rows_take_and() {
         let rules = [
@@ -1010,7 +1010,7 @@ mod tests {
         assert_eq!(back, schema);
     }
 
-    /// r14（LOG-r12 §6.2「4 处设置行特判可进 schema」）：现场填字槽的文案、可用条件、说明槽显隐条件按 camelCase 写在行末，
+    /// 现场填字槽的文案、可用条件、说明槽显隐条件按 camelCase 写在行末，
     /// 缺省一律不写出（没用到的行线上字节同旧版）；往返不失真。
     #[test]
     fn slot_text_and_row_conditions_wire_shape() {
@@ -1406,7 +1406,7 @@ mod tests {
             );
         }
     }
-    /// W-9 / W-12（w3-size-settings）：结构体去掉 derive 的反序列化后，整行 / 整份元数据、按钮 / 选项 / 档位 / 专家项 /
+    /// 结构体去掉 derive 的反序列化后，整行 / 整份元数据、按钮 / 选项 / 档位 / 专家项 /
     /// 依赖规则的完整形状、缺省字段缺键 / 为 `null`、多余字段、缺必填、类型不对、非对象输入，结果都与 derive 版相同。
     #[test]
     fn structs_deserialize_like_the_derived_versions() {

@@ -24,9 +24,9 @@ use crate::skin::{SkinBase, SkinClassScheme, SkinSemanticScheme};
 pub struct SkinVM {
     /// `--hm-*` → 值，逐键写进 `documentElement.style`（底图 `--hm-panel-image` 的 `file://` 仍由渲染层换成资产协议地址）
     pub css_vars: IndexMap<String, String>,
-    /// `html[data-base]`：真实底色的明暗（IR-E2-06，不是名义基底）
+    /// `html[data-base]`：真实底色的明暗（不是名义基底）
     pub base: SkinTone,
-    /// `html[data-tile-tone]`：卡图行所在面板面的明暗（IR-H2-02-r2；主窗与 base 同值）
+    /// `html[data-tile-tone]`：卡图行所在面板面的明暗（主窗与 base 同值）
     pub tile_tone: SkinTone,
     /// `html[data-class-scheme]`
     pub class_scheme: SkinClassScheme,
@@ -84,7 +84,7 @@ fn host_vm(skin: &SkinJson, s: &SkinSettings, overlay_opacity: f64, host: SkinHo
         tile_tone,
         class_scheme: skin.semantic.class_scheme,
         semantic_scheme: skin.semantic.semantic_scheme,
-        // 「浅色 ≥ .55」护的是浅面板压游戏画面时的深字，按面板面明暗判（IR2-F-01，与 data-tile-tone 同源）
+        // 「浅色 ≥ .55」护的是浅面板压游戏画面时的深字，按面板面明暗判（与 data-tile-tone 同源）
         panel_alpha: (host != SkinHost::Main)
             .then(|| clamp_panel_alpha(overlay_opacity, &s.skin_preset, tile_tone)),
     }

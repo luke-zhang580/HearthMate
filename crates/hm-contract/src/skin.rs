@@ -1,4 +1,4 @@
-//! 皮肤引擎（WASM 重写批 3，M-08；台账 `ir2/raw/C.md` §1.1 M-08 行 / §5.1 批 3 行）：**纯函数、无 IO**。
+//! 皮肤引擎：**纯函数、无 IO**。
 //!
 //! 原在渲染层 `src/shared/skin.ts`（令牌取值见 UI-DESIGN-SPEC §2.1）：颜色解析 / 对比度 / 高级层 JSON 校验 /
 //! 简单层 → 完整皮肤派生 / `--hm-*` 令牌表 / 内置预设 / 职业色 / 局内 alpha 钳制。下沉到这里之后：
@@ -12,33 +12,6 @@
 //! 放在 `hm-contract` 的理由与 [`crate::deck_rules`] 相同：`hm-core` 带 ICU / regex 进不了 wasm。
 //! 本模块只用 serde / serde_json / indexmap：TS 的三条颜色正则、`Number()` / `String(n)` / `Math.round`
 //! 的口径在 `color` 子模块里手写等价实现（JS 语义垫片的取舍见那里的模块头）。
-//!
-//! # TS → Rust
-//!
-//! | TS（`src/shared/skin.ts`） | Rust |
-//! | --- | --- |
-//! | `SKIN_SCHEMA_VERSION` / `MAX_SKIN_JSON_BYTES` / `FILL_MIN_CONTRAST` | [`SKIN_SCHEMA_VERSION`] / [`MAX_SKIN_JSON_BYTES`] / [`FILL_MIN_CONTRAST`] |
-//! | `SkinBase`（两档） / `SkinBaseSetting`（三档） | [`SkinTone`] / [`crate::types::SkinBase`] |
-//! | `SkinColor` / `SkinImage` / `SkinJson` | [`SkinColor`] / [`SkinImage`] / [`SkinJson`]（分段结构体） |
-//! | `SkinIssue` / `SKIN_ISSUE_CODES` | [`SkinIssue`] / [`SKIN_ISSUE_CODES`]（[`SkinIssueCode`]） |
-//! | `SkinHost` | [`SkinHost`] |
-//! | `resolveSkinBase` | [`resolve_skin_base`] |
-//! | `parseColor` / `isColor` / `parseRgbTriple` | [`parse_color`] / [`is_color`] / [`parse_rgb_triple`] |
-//! | `contrast` / `over` / `hueTooClose` | [`contrast`] / [`over`] / [`hue_too_close`] |
-//! | `CLASS_COLORS` / `classColor` | [`class_colors`] / [`class_color`] |
-//! | `SEMANTIC_SCHEMES` / `ACCENT_POINTS` / `WARN_AMBER_FALLBACK` | [`semantic_scheme_colors`] / [`ACCENT_POINTS`] / [`WARN_AMBER_FALLBACK`] |
-//! | `DEFAULT_SKIN` / `PRESET_IDS` / `presetSkin` | [`default_skin`] / [`PRESET_IDS`] / [`preset_skin`] |
-//! | `SkinSettings` / `SKIN_SETTING_DEFAULTS` | [`SkinSettings`]（`Default` 即出厂值） |
-//! | `deriveSimple` | [`derive_simple`] |
-//! | `isFactoryBgColor` / `presetBgColor` / `baseSwitchPatch` | [`is_factory_bg_color`] / [`preset_bg_color`] / [`base_switch_patch`] |
-//! | `utf8Bytes` | `str::len`（Rust 字符串本身就是 UTF-8） |
-//! | `resolveColor` | [`resolve_color`] |
-//! | `validateSkin(string \| object, fallback)` | [`validate_skin_str`] / [`validate_skin_value`] |
-//! | `resolvedSurfaceTone` / `tileSurfaceTone` | [`resolved_surface_tone`] / [`tile_surface_tone`] |
-//! | `skinToCssVars` | [`skin_to_css_vars`] |
-//! | `STAGE_STATUS_NAMES` | [`STAGE_STATUS_NAMES`] |
-//! | `clampPanelAlpha` | [`clamp_panel_alpha`] |
-//! | 渲染层注入器 `renderer/src/skin.ts` 的 `resolveSkin` + 宿主属性 | [`resolve_skin`] + [`skin_frame_vm`] |
 //!
 //! # 与 TS 有意不同的三处（都是 TS 的边角缺陷，产出只在畸形输入上不同）
 //!
@@ -417,7 +390,7 @@ pub struct SkinSemantic {
     pub semantic_scheme: SkinSemanticScheme,
 }
 
-/// 一份完整皮肤（TS `SkinJson`）。JSON 形状与 TS 相同（导出 / 另存的就是它）。
+/// 一份完整皮肤。JSON 形状与 TS 相同（导出 / 另存的就是它）。
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct SkinJson {
@@ -435,7 +408,7 @@ pub struct SkinJson {
     pub semantic: SkinSemantic,
 }
 
-/* ═══════════════════════ 提示（D1-09） ═══════════════════════ */
+/* ═══════════════════════ 提示 ═══════════════════════ */
 
 /// 校验 / 守卫 / 兜底产生的提示码：渲染层按 `skin.issue.<code>` 取当前语言的模板格式化。
 ///
@@ -544,7 +517,7 @@ pub enum SkinIssueParam {
     Text(String),
 }
 
-/// 一条提示：只有码与参数，人话由渲染层按 locale 拼（D1-09）。
+/// 一条提示：只有码与参数，人话由渲染层按 locale 拼。
 #[derive(Debug, Clone, PartialEq)]
 pub struct SkinIssue {
     pub code: SkinIssueCode,
@@ -591,7 +564,7 @@ impl SkinIssue {
 /// 一条皮肤提示的线上形状（TS `shared/skin.ts` 的 `SkinIssue`：`{ code, params? }`，结构上可直接喂给设置页的
 /// `skinIssueText` / `renderSkinNotes`）。
 ///
-/// 宿主皮肤闸的原因随回包下发（r10-accept-fix4 / R10-X1）：`skin-import` 的 `SkinImportReply.issues`、
+/// 宿主皮肤闸的原因随回包下发：`skin-import` 的 `SkinImportReply.issues`、
 /// `set-setting` 的 `IpcApplied.skinIssues`、`restore-prev-settings` 的 `RestorePrevSettingsReply.skinIssues`。
 /// 渲染：模板键 `skin.issue.<code>`，变量即 `params`；`params.n` 为数时走复数（`fmtPlural`，英文 n = 1 取 `.one`）。
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
@@ -605,7 +578,7 @@ pub struct SkinIssueVM {
 
 /* ═══════════════════════ 取色 ═══════════════════════ */
 
-/// 按基底取颜色字符串，非法（含成对对象那一侧非法）返回 `None`（TS 私有 `pickColor`）。
+/// 按基底取颜色字符串，非法（含成对对象那一侧非法）返回 `None`。
 pub(crate) fn pick_color(c: &SkinColor, base: SkinTone) -> Option<&str> {
     match c {
         SkinColor::Single(s) => is_color(s).then_some(s.as_str()),
@@ -639,13 +612,13 @@ pub(crate) fn pick_color_raw(raw: &Value, base: SkinTone) -> Option<&str> {
     }
 }
 
-/// 取最终生效的颜色字符串（[`SkinColor`] → 字符串），非法时用 `fallback`（TS `resolveColor`）。
+/// 取最终生效的颜色字符串（[`SkinColor`] → 字符串），非法时用 `fallback`。
 #[must_use]
 pub fn resolve_color(c: &SkinColor, base: SkinTone, fallback: &str) -> String {
     pick_color(c, base).unwrap_or(fallback).to_string()
 }
 
-/// 颜色（或 `"r g b"` 三元组）的明暗档；解析不了返回 `None`（TS 私有 `toneOf`）。
+/// 颜色（或 `"r g b"` 三元组）的明暗档；解析不了返回 `None`。
 pub(crate) fn tone_of(value: &str) -> Option<SkinTone> {
     let c = match parse_rgb_triple(value) {
         Some(triple) => color::triple_rgb(&triple, (0.0, 0.0, 0.0)),

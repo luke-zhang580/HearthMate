@@ -14,7 +14,7 @@ pub enum CounterSide {
     Opp,
 }
 
-/// 计数器三态可见性（`src/shared/counters.ts` 的 `CounterVis`）。
+/// 计数器三态可见性。
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Default, Serialize, Deserialize)]
 pub enum CounterVis {
     #[default]
@@ -27,7 +27,7 @@ pub enum CounterVis {
 }
 
 contract! {
-    /// 单个计数器的双方可见性（`src/shared/counters.ts` 的 `CounterSideModes`）。
+    /// 单个计数器的双方可见性。
     pub struct CounterSideModes {
         pub mine: CounterVis,
         pub opp: CounterVis,
@@ -98,17 +98,17 @@ pub enum SpecialCounterId {
     OverloadGame,
     SpellMana,
     LibramReduction,
-    /// 兆示层数（CATACLYSM，B2-21）
+    /// 兆示层数（CATACLYSM）
     Herald,
-    /// 上一回合打出的种族 / 学派（Kindred 的激活条件，B2-21）
+    /// 上一回合打出的种族 / 学派（Kindred 的激活条件）
     Kindred,
-    /// 时空大盗拉法姆：已打出的不同拉法姆（B2-21）
+    /// 时空大盗拉法姆：已打出的不同拉法姆
     Rafaam,
-    /// 克苏恩技能已触发种数（黑暗帝国的统治，F1-01）
+    /// 克苏恩技能已触发种数（黑暗帝国的统治）
     CthunAbilities,
-    /// 恩佐斯：本局召唤的亡语随从数（F1-01）
+    /// 恩佐斯：本局召唤的亡语随从数
     DeathrattleSummons,
-    /// 亚煞极：本局施放随从实际消耗的法力（F1-01）
+    /// 亚煞极：本局施放随从实际消耗的法力
     MinionMana,
     SecretsTriggered,
     /// 全场随从阵亡：本局与本回合（HDT `MinionsDiedThisGame` / `MinionsDiedThisTurn`，`card-support-questions.md` Q17）

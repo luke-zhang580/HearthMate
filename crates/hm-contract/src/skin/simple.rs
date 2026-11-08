@@ -25,7 +25,7 @@ pub const fn resolve_skin_base(value: SkinBase, prefers_light: bool) -> SkinTone
     }
 }
 
-/// [`derive_simple`] 需要的设置切片：12 个 `skin*` 设置键（TS `SkinSettings`）。
+/// [`derive_simple`] 需要的设置切片：12 个 `skin*` 设置键。
 ///
 /// `Default` = 出厂值（TS `SKIN_SETTING_DEFAULTS`，与 `AppSettings::default()` 的皮肤段同值）。
 #[derive(Debug, Clone, PartialEq, serde::Serialize, serde::Deserialize)]
@@ -75,13 +75,13 @@ impl SkinSettings {
     }
 }
 
-/// 简单层 → 完整皮肤（TS `deriveSimple`）。
+/// 简单层 → 完整皮肤。
 ///
 /// 顺序：内置预设打底 → 简单层控件覆盖（§7.1 / §7.8 三层回退的前两层；高级层 JSON 由调用方再经
 /// [`super::validate_skin_str`] 覆盖）。`prefers_light` 只在 `skin_base == Auto` 时用得上；宿主与纯函数
 /// 测试读不到系统偏好时传 `false`（按深色算）。
 ///
-/// 底色与基底必须同档（D2-01）。纯色背景与基底明暗相反时分两种：出厂底色（设置默认 `#151517`、
+/// 底色与基底必须同档。纯色背景与基底明暗相反时分两种：出厂底色（设置默认 `#151517`、
 /// 任一预设在任一侧的默认）= 用户没动过，让位给基底；用户自己挑的底色 = 明确意图，底色说了算，
 /// 整套调色板跟着它的明暗走。
 #[must_use]
@@ -144,7 +144,7 @@ pub fn derive_simple(s: &SkinSettings, prefers_light: bool) -> SkinJson {
 /// 浅色基底下主窗面积色的 RGB 源（= tokens.css B 段 / 象牙预设）。
 const LIGHT_SURFACE_RGB: &str = "246 246 249";
 
-/// 单值的线色 / 字色只适合另一侧：主窗这一侧让位给默认，另一侧保留原值（O-06：舞台格恒深，按深色支取色）。
+/// 单值的线色 / 字色只适合另一侧：主窗这一侧让位给默认，另一侧保留原值（舞台格恒深，按深色支取色）。
 fn fit_other_side(cur: &SkinColor, dflt: &SkinColor, base: SkinTone) -> SkinColor {
     match cur {
         SkinColor::Single(v) if !v.is_empty() => {
@@ -160,7 +160,7 @@ fn fit_other_side(cur: &SkinColor, dflt: &SkinColor, base: SkinTone) -> SkinColo
     }
 }
 
-/// 预设里只写了一侧的颜色在对侧基底下不适用：回落到默认调色板在该侧的值（TS 私有 `fitPaletteToBase`）。
+/// 预设里只写了一侧的颜色在对侧基底下不适用：回落到默认调色板在该侧的值。
 ///
 /// 面（底 / 侧栏 / 浮起面 / 面积 RGB）要与基底同档，画在面上的线与文字要与基底反档。成对颜色本来就按
 /// 基底取，不受影响。
@@ -226,8 +226,8 @@ fn factory_bg_colors() -> Vec<String> {
     set
 }
 
-/// 这个背景色是不是「出厂的」——设置默认 `#151517`，或任一内置预设在任一侧的默认底色
-/// （TS `isFactoryBgColor`）。用户没动过背景色时它只是某一侧的默认，基底换了就该让位（D2-01）。
+/// 这个背景色是不是「出厂的」——设置默认 `#151517`，或任一内置预设在任一侧的默认底色。
+/// 用户没动过背景色时它只是某一侧的默认，基底换了就该让位。
 #[must_use]
 pub fn is_factory_bg_color(color: &str) -> bool {
     parse_color(color)
@@ -260,7 +260,7 @@ pub struct BaseSwitchPatch {
     pub skin_bg_color: Option<String>,
 }
 
-/// 设置页切「基底」时一并要写的键（D2-01；TS `baseSwitchPatch`）：当前背景色与新基底明暗相反时，
+/// 设置页切「基底」时一并要写的键：当前背景色与新基底明暗相反时，
 /// 连同背景色一起写成该预设在新基底下的底色。`auto` 按点下时的系统偏好落档。
 #[must_use]
 pub fn base_switch_patch(s: &SkinSettings, next: SkinBase, prefers_light: bool) -> BaseSwitchPatch {

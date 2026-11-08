@@ -1,7 +1,7 @@
 //! cardId 集合前缀归一与多键互查（D-17 的唯一实现；TS `src/shared/cardId.ts`）。
 //!
-//! r15（r15-ovl-host-gaps）从 `hm_core::card_id` 移到这里：`hm-ui` 只依赖本 crate，悬浮层卡牌大图的 meta 行要按卡 id
-//! 多键回查 `metaStats`（TS `overlay.ts` `buildPopMetaLine` → `metaOf`），此前只能在 `hm-ui`
+//! r15 从 `hm_core::card_id` 移到这里：`hm-ui` 只依赖本 crate，悬浮层卡牌大图的 meta 行要按卡 id
+//! 多键回查 `metaStats`，此前只能在 `hm-ui`
 //! `overlay/zoom.rs` 逐行平移一份，与宿主没有任何对拍——D-17「别处不得自造多键查找」在渲染层破了口。
 //! 现收成本模块一份：宿主经 `hm_core::card_id` 重导出调用（原路径与全部调用点不变），`hm-ui` 直接调。
 //! 幸运币判定 `is_the_coin` 要正则、多键集合 `group_id_set` 只有宿主用，二者留在 `hm_core::card_id`。
@@ -41,8 +41,8 @@ pub fn strip_set_prefix(card_id: &str) -> &str {
     card_id
 }
 
-/// `CORE_` / `VAN_` 复刻与基础 id 的互查键：`[原 id, 剥前缀 id, CORE_+剥前缀, VAN_+剥前缀]`，去重保序
-/// （TS `cardIdLookupKeys`）。空 id 没有键，独立核心卡不参与别名互查。
+/// `CORE_` / `VAN_` 复刻与基础 id 的互查键：`[原 id, 剥前缀 id, CORE_+剥前缀, VAN_+剥前缀]`，去重保序。
+/// 空 id 没有键，独立核心卡不参与别名互查。
 ///
 /// 查表两端都用它建键 / 取键即可对上（解包键、云端表键与对局 id 的前缀写法不一致）。
 #[must_use]
@@ -71,7 +71,7 @@ pub fn card_id_lookup_keys(card_id: &str) -> Vec<String> {
 mod tests {
     use super::{card_id_lookup_keys, strip_set_prefix};
 
-    /// 与 TS 复刻逐条对拍过的向量（原 `src/shared/contract/vectors.ts` 的 `stripSetPrefix`），
+    /// 与 TS 复刻逐条对拍过的向量，
     /// 外加 `replace` 非全局（只剥一次）、小写 `van_`、非 ASCII 余串三条边界。
     #[test]
     fn strip_set_prefix_matches_ts_vectors() {

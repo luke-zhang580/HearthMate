@@ -1,5 +1,5 @@
-//! 设置页「计数器」组的纯规则（M-08 ①，WASM 重写批 3；台账 `ir2/raw/C.md` §1.1 M-08 行）：
-//! 57 个专用计数器 × 我方 / 对手的三态表、待确认写入层（IR-E-22）、按 tone 分的五个小节与「已改动」计数。
+//! 设置页「计数器」组的纯规则：
+//! 57 个专用计数器 × 我方 / 对手的三态表、待确认写入层、按 tone 分的五个小节与「已改动」计数。
 //!
 //! 原在渲染层 `src/renderer/src/settingsCounters.ts`（表的构建、待确认层、小节标题）与 `src/shared/counters.ts`
 //! （tone 分类表、对手侧可得表、`counterVisSelectValue`）、`src/shared/uiMode.ts`（`uiModeCounterModes`）。
@@ -15,24 +15,6 @@
 //! （[`PendingCounterModes::overrides`]）。
 //!
 //! 与本 crate 其余模块同约束：不做 IO、不读时钟；只依赖本 crate 的契约类型。
-//!
-//! # TS → Rust
-//!
-//! | TS | Rust |
-//! | --- | --- |
-//! | `counters.ts` `CounterTone` / `COUNTER_TONES` | [`CounterSection`] / [`COUNTER_SECTIONS`]（改名免得与悬浮层徽章的 tone 撞名；线上字面量同 `data-tone`） |
-//! | `counters.ts` `SPECIAL_COUNTER_TONE[id]` | [`counter_section`] |
-//! | `counters.ts` `counterSideAvailable` / `SINGLETON_COUNTER_IDS` / `OPP_UNAVAILABLE_COUNTER_IDS` | [`counter_side_available`] |
-//! | `counters.ts` `counterVisSelectValue` | [`counter_vis_select_value`] |
-//! | `uiMode.ts` `uiModeCounterModes` | [`ui_mode_counter_modes`] |
-//! | `settingsCounters.ts` `pendingCounterModes`（`Map<"id.side", CounterVis>`） | [`PendingCounterModes`] |
-//! | `settingsCounters.ts` `counterModeValue` | [`PendingCounterModes::value`] |
-//! | `visSelect` change 里「以 state ⊕ 待确认层为底重建全表」 | [`PendingCounterModes::merged`] |
-//! | `syncCounterModesUi` 里「state 已追平待确认值 → 撤掉该格」 | [`PendingCounterModes::reconcile`] |
-//! | 提交失败时 `pendingCounterModes.delete(key)` | [`PendingCounterModes::clear`] |
-//! | `toneCounts` / `syncToneFolds` / `sideChanged` | [`counter_table`]（[`CounterTableVM`]） |
-//! | `TONE_LABEL_KEYS` / `VIS_LABEL_KEYS` / `sideLabel` / `` `counter.${id}` `` | [`CounterSection::label_key`] / [`vis_label_key`] / [`side_label_key`] / [`counter_label_key`] |
-//! | `applyCounterSearch` 的逐行命中 | [`counter_row_matches`] |
 
 use crate::ipc::{CounterModeOverride, CounterSide};
 use crate::types::{
@@ -42,9 +24,9 @@ use crate::types::{
 
 /* ───────────────────────────── 五个小节（tone） ───────────────────────────── */
 
-/// 设置页「计数器」组的五个小节（规范 §5.7：回合 / 对局 / 资源 / 部落 / 卡牌，IR-E-04 / D2-30 #3）。
+/// 设置页「计数器」组的五个小节（规范 §5.7：回合 / 对局 / 资源 / 部落 / 卡牌）。
 ///
-/// TS 叫 `CounterTone`；悬浮层徽章（O-03）另有自己的 tone（把「对局」叫 `game`），这里改叫 section 免得两份类型撞名。
+/// TS 叫 `CounterTone`；悬浮层徽章另有自己的 tone（把「对局」叫 `game`），这里改叫 section 免得两份类型撞名。
 /// [`CounterSection::as_str`] 即 `index.html` 的 `data-tone` 值。
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
 pub enum CounterSection {
@@ -77,7 +59,7 @@ impl CounterSection {
         }
     }
 
-    /// 小节名的文案键（TS `TONE_LABEL_KEYS`）。
+    /// 小节名的文案键。
     #[must_use]
     pub fn label_key(self) -> &'static str {
         match self {
@@ -186,9 +168,9 @@ pub fn counter_section(id: SpecialCounterId) -> CounterSection {
 
 /* ───────────────────────────── 单格口径 ───────────────────────────── */
 
-/// 计数器在该侧是否可设置 / 可渲染（TS `counterSideAvailable`）：我方恒可；对手侧排除单例计数器
+/// 计数器在该侧是否可设置 / 可渲染：我方恒可；对手侧排除单例计数器
 /// （`SINGLETON_COUNTER_IDS` = 无界空宇，双方合计一份）与对手日志不可得的（`OPP_UNAVAILABLE_COUNTER_IDS` =
-/// 发现次数 / 手牌龙数）。`drawn` 的对手抽牌**张数**可得（C-22：设置页此前多禁了这一项）。
+/// 发现次数 / 手牌龙数）。`drawn` 的对手抽牌**张数**可得（设置页此前多禁了这一项）。
 #[must_use]
 pub fn counter_side_available(id: SpecialCounterId, side: CounterSide) -> bool {
     side == CounterSide::Mine
@@ -200,7 +182,7 @@ pub fn counter_side_available(id: SpecialCounterId, side: CounterSide) -> bool {
         )
 }
 
-/// 下拉回读（TS `counterVisSelectValue`）：只认 `always` / `never`，其余一律当 `auto`。
+/// 下拉回读：只认 `always` / `never`，其余一律当 `auto`。
 #[must_use]
 pub fn counter_vis_select_value(value: &str) -> CounterVis {
     match value {
@@ -210,8 +192,8 @@ pub fn counter_vis_select_value(value: &str) -> CounterVis {
     }
 }
 
-/// 模式 → `counterModes` 全表（TS `uiMode.ts` 的 `uiModeCounterModes`）：普通一律 `auto`；专家把 `auto`
-/// 抬成 `always`、手调的 `never` 保留（IR2-G-03）；对手侧不可得的恒 `auto`。`read` 给出「当前值」
+/// 模式 → `counterModes` 全表：普通一律 `auto`；专家把 `auto`
+/// 抬成 `always`、手调的 `never` 保留；对手侧不可得的恒 `auto`。`read` 给出「当前值」
 /// （宿主 `set-ui-mode`：落盘 ⊕ 请求带来的待确认层；渲染层：[`PendingCounterModes::value`]）。
 #[must_use]
 pub fn ui_mode_counter_modes(
@@ -245,7 +227,7 @@ pub fn ui_mode_counter_modes(
 pub const COUNTER_VIS_OPTIONS: [CounterVis; 3] =
     [CounterVis::Auto, CounterVis::Always, CounterVis::Never];
 
-/// 选项文案键（TS `VIS_LABEL_KEYS`）。
+/// 选项文案键。
 #[must_use]
 pub fn vis_label_key(vis: CounterVis) -> &'static str {
     match vis {
@@ -255,7 +237,7 @@ pub fn vis_label_key(vis: CounterVis) -> &'static str {
     }
 }
 
-/// 表头 / 可访问名里的「我方 / 对手」文案键（TS `sideLabel`）。
+/// 表头 / 可访问名里的「我方 / 对手」文案键。
 #[must_use]
 pub fn side_label_key(side: CounterSide) -> &'static str {
     match side {
@@ -271,7 +253,7 @@ pub fn counter_label_key(id: SpecialCounterId) -> String {
     format!("counter.{}", id.as_str())
 }
 
-/// 计数器搜索的逐行命中（TS `applyCounterSearch`）：查询去首尾空白、转小写；空查询全中；否则计数器名
+/// 计数器搜索的逐行命中：查询去首尾空白、转小写；空查询全中；否则计数器名
 /// （已按界面语言取好的 `t(counter.<id>)`）或 id 的小写形式包含查询即中。小节「有命中就展开、无命中整节收起」
 /// 由渲染层按行结论汇总。
 #[must_use]
@@ -280,9 +262,9 @@ pub fn counter_row_matches(id: SpecialCounterId, name: &str, query: &str) -> boo
     q.is_empty() || name.to_lowercase().contains(&q) || id.as_str().to_lowercase().contains(&q)
 }
 
-/* ───────────────────────────── 待确认写入层（IR-E-22 / R-16） ───────────────────────────── */
+/* ───────────────────────────── 待确认写入层 ───────────────────────────── */
 
-/// 单格改动的本地待确认层（TS `settingsCounters.pendingCounterModes`，R-16）。
+/// 单格改动的本地待确认层。
 ///
 /// 宿主 `counterModes` 是全键表，每次提交都要重建整张表；连续改两格时，第二次若以尚未回流的落盘值为底，会把
 /// 第一格改回旧值。所以表上的「当前值」一律 = 待确认层优先、落盘值其次（[`Self::value`]），提交的整表也按它
@@ -317,7 +299,7 @@ impl PendingCounterModes {
             .map(|c| c.vis)
     }
 
-    /// 当前生效值（TS `counterModeValue`）：待确认层优先，否则落盘值，表里没有的格当 `auto`。
+    /// 当前生效值：待确认层优先，否则落盘值，表里没有的格当 `auto`。
     #[must_use]
     pub fn value(
         &self,
@@ -349,7 +331,7 @@ impl PendingCounterModes {
             .collect()
     }
 
-    /// 新帧到达：落盘值已追平待确认值的格撤掉（TS `syncCounterModesUi`）。落盘值与待确认值不同的格留着——
+    /// 新帧到达：落盘值已追平待确认值的格撤掉。落盘值与待确认值不同的格留着——
     /// 那是还没回流的改动，或已被别处改写（下一次提交仍以待确认值为准，与 TS 同）。
     pub fn reconcile(&mut self, saved: &CounterModes) {
         self.cells.retain(|c| {
@@ -361,7 +343,7 @@ impl PendingCounterModes {
     }
 
     /// 待确认层的全部格（插入序）：`set-ui-mode` 入参 `pendingCounterModes` 原样带上（`.to_vec()`），宿主以
-    /// 「落盘 ⊕ 这一层」为底拼专家补丁（IR-E-22）。
+    /// 「落盘 ⊕ 这一层」为底拼专家补丁。
     #[must_use]
     pub fn overrides(&self) -> &[CounterModeOverride] {
         &self.cells
@@ -415,7 +397,7 @@ pub struct CounterSectionVM {
     /// 否则 `fmt('settings.counterTone.summary', {tone, total})`
     pub summary: UiText,
     /// 首帧的展开态（规范 §5.7「默认只展开含『已改动』项的小节」）= `changed > 0`；首帧之后尊重用户手动开合，
-    /// 渲染层不要每帧按它重置（TS `toneFoldsInitialized`）
+    /// 渲染层不要每帧按它重置
     pub default_open: bool,
     /// 本节的行，按 `SPECIAL_COUNTER_IDS` 的顺序
     pub rows: Vec<CounterRowVM>,
@@ -436,7 +418,7 @@ pub struct CounterTableVM {
 ///
 /// - 每格显示值 = [`PendingCounterModes::value`]；
 /// - 「已改动」基线 = 当前界面模式开关会写的值（`ui_mode_counter_modes(mode, |_, _| auto)`：普通全 `auto`、专家可设置的
-///   一侧 `always`）；一格「已改动」= 可设置 && 值非 `auto` && 值 ≠ 基线（TS `sideChanged`）；
+///   一侧 `always`）；一格「已改动」= 可设置 && 值非 `auto` && 值 ≠ 基线；
 /// - 调用前先 [`PendingCounterModes::reconcile`]（TS 在同一轮 `syncCounterModesUi` 里先撤已追平的格）。
 #[must_use]
 pub fn counter_table(
@@ -576,7 +558,7 @@ mod tests {
         let totals: Vec<usize> = table.sections.iter().map(|s| s.total).collect();
         assert_eq!(
             totals,
-            // F1-01：克苏恩技能、恩佐斯亡语召唤、亚煞极法力归卡牌节；Q17：全场阵亡、大法术、友方攻击、对角色施法、治疗量归对局节，
+            // 克苏恩技能、恩佐斯亡语召唤、亚煞极法力归卡牌节；Q17：全场阵亡、大法术、友方攻击、对角色施法、治疗量归对局节，
             // 野兽进场归部落节，鲜血符文、虚空灵魂、被绑的大法师、伊森德雷、巨像、死亡之翼减费、葛拉卡、基尔加丹、
             // 星界自动机、青玉展品、新兵增益、星灵减费、阿沙隆、魔网、小行星归卡牌节；R12：本回合连击牌、
             // 敌方英雄本回合受击归回合节；第十二轮 L2b：弃牌数、邪能法术数归对局节，雷弗拉尔归卡牌节；
@@ -737,7 +719,7 @@ mod tests {
         );
     }
 
-    /// 同一格改两次原位覆盖（TS `Map.set`）：`overrides` 只留一条、插入序不变；宿主 `ui_mode_plan` 按最后一条读，两边一致。
+    /// 同一格改两次原位覆盖：`overrides` 只留一条、插入序不变；宿主 `ui_mode_plan` 按最后一条读，两边一致。
     #[test]
     fn pending_layer_keeps_one_cell_per_side_in_insertion_order() {
         let mut pending = PendingCounterModes::default();
@@ -778,7 +760,7 @@ mod tests {
             CounterVis::Never,
         );
         assert_eq!(pending.overrides().len(), 3);
-        // 叠在模式补丁上：专家把待确认层里的 auto 抬成 always、never 保留（IR-E-22 / IR2-G-03）
+        // 叠在模式补丁上：专家把待确认层里的 auto 抬成 always、never 保留
         let saved = default_counter_modes();
         let modes =
             ui_mode_counter_modes(UiMode::Expert, |id, side| pending.value(&saved, id, side));
@@ -786,7 +768,7 @@ mod tests {
         assert_eq!(modes[&SpecialCounterId::Fatigue].opp, CounterVis::Never);
     }
 
-    /// uiMode.test「uiModeCounterModes：专家把 auto 抬成 always，但保留用户手调的 never」；对手侧不可得的恒 auto（C-22）。
+    /// uiMode.test「uiModeCounterModes：专家把 auto 抬成 always，但保留用户手调的 never」；对手侧不可得的恒 auto。
     #[test]
     fn ui_mode_counter_modes_matches_ts() {
         let id = SPECIAL_COUNTER_IDS[0];

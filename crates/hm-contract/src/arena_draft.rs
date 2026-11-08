@@ -1,4 +1,4 @@
-//! 竞技场选秀悬浮层的渲染契约（WASM 批 5 O-06，台账 `ir2/raw/C.md` §1.1）：`AppState.arenaDraft`。
+//! 竞技场选秀悬浮层的渲染契约：`AppState.arenaDraft`。
 //!
 //! 此前「舞台上画三张父卡的四格还是一枚原因胶囊、每格写什么数字上什么色、提示里说哪几句、独立竞技场窗
 //! 列表的右侧与胜率格写什么、重抽参考的建议行与分节文案」全在渲染层：`src/renderer/src/overlayConstructed/arena.ts`
@@ -20,7 +20,7 @@
 //! # 不在这里的
 //!
 //! - 舞台几何（1.4H × H、默认居中、拖拽落位 `overlayPosArena`）与格内字号（`overlayStageScale`）：归 `hm-ui::geometry`；
-//! - 舞台 / 列表面板整块显不显：`AppState.overlay` 的 `panels.arenaStage` / `solo.arena`（w4-host-overlay）；
+//! - 舞台 / 列表面板整块显不显：`AppState.overlay` 的 `panels.arenaStage` / `solo.arena`；
 //! - 固定标签（列表标题 `overlay.arenaDraft`、礼包标记 `arena.offerPackage`、整组分提示 `arena.packageTip`、
 //!   重抽分节标题 `arena.redraftTitle` 与其提示 `arena.redraftTip`、推荐胶囊 `arena.offerRecommended`）：
 //!   不随数据变，渲染层直接取词。
@@ -67,12 +67,12 @@ pub enum ArenaDraftListKind {
     Waiting,
 }
 
-/// 舞台格数值的类名（TS `appendArenaStat` 的 `valueClass`）；线上字面量就是 CSS 类名。缺省 = 不挂类名。
+/// 舞台格数值的类名；线上字面量就是 CSS 类名。缺省 = 不挂类名。
 ///
 /// 形状通道（§3.8）：`impact-pos` 补 ▲（`shape('good')`）、`impact-neg` 补 ▼（`shape('bad')`），其余不补。
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
 pub enum ArenaStatTone {
-    /// 影响值为正（`overlayMath.ts` 的 `arenaImpactTone`）
+    /// 影响值为正
     #[serde(rename = "impact-pos")]
     ImpactPos,
     /// 影响值为负

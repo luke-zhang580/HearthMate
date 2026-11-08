@@ -705,7 +705,7 @@ fn normal_mode_layout_ports_normal_rows() {
         relabel,
         vec![("set-skin-base", "settings.group.appearance")]
     );
-    // F2-02 / D-19：锁定悬浮层与内存读取在普通模式里有出口
+    // 锁定悬浮层与内存读取在普通模式里有出口
     for id in ["set-clickthrough", "set-memory-reader"] {
         assert_eq!(row(&schema, id).mode, SettingRowMode::Both, "#{id}");
     }
@@ -861,7 +861,7 @@ fn expert_active_entries_port_the_ts_table() {
 /* ─────────────────────────────── 夹带节点与个别行（rendererSettingsRows 平移） ─────────────────────────────── */
 
 /// 夹带节点跟着行：模块组两条小标题 + 卡组面板说明、奥秘助手说明挂在开关行上、主播组三条提示、
-/// 回合音量下的说明、模式开关行前的「引导」小标题；模糊行没有说明（IR2-E-20）。
+/// 回合音量下的说明、模式开关行前的「引导」小标题；模糊行没有说明。
 #[test]
 fn asides_and_hints_sit_on_their_rows() {
     let schema = schema();
@@ -1098,7 +1098,7 @@ fn schema_round_trips_and_keeps_the_wire_shape() {
     assert_eq!(back, schema);
 }
 
-/// r14（LOG-r12 §6.2 P3「4 处设置行特判可进 schema」）：此前 hm-ui 通用行按行 id / 键名写死的四处改由表给，TS 原值写死对拍：
+/// 此前 hm-ui 通用行按行 id / 键名写死的四处改由表给，TS 原值写死对拍：
 /// ① 页面现场填字的三个槽（TS `renderSettings` 的 `tOr`：好友对战的标签 / 说明、「没配更新源」说明）；② 「没配更新源」说明
 /// 只在没配时露出（`hintHiddenWhen`）；③ 「检查更新」只在配了更新源时可用（`enabledWhen`）；④ 底图模糊的数值标签按 px
 /// （TS `PX_RANGE_KEYS = new Set(['skinBgBlur'])`）。每一项只出现在 TS 那几行上，其余行一律缺省（前端对各行一视同仁）。

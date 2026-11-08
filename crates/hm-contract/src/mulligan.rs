@@ -19,7 +19,7 @@ pub enum MulliganAdvice {
 }
 
 contract! {
-    /// 调度记录里的一张牌（WP-4B，F1-02）。
+    /// 调度记录里的一张牌。
     pub struct MatchMulliganCard {
         pub card_id: String,
         /// 写入战绩时解析好的卡名（同 `MatchPlayedCard.name`）
@@ -31,7 +31,7 @@ contract! {
 }
 
 contract! {
-    /// 我方调度记录（WP-4B，F1-02）：`MatchRecord.mulligan`。
+    /// 我方调度记录：`MatchRecord.mulligan`。
     ///
     /// 列表都不含幸运币（后手由 `coin` 表达）；同名多张各占一项。
     pub struct MatchMulligan {
@@ -48,7 +48,7 @@ contract! {
 }
 
 contract! {
-    /// 留牌统计里的一张牌（WP-4B，F1-02）。
+    /// 留牌统计里的一张牌。
     ///
     /// 「次数」按起手里的每一张算（起手两张同名是两次决策）；「胜率」按局算：
     /// 这一局至少留下一张即算「留下的局」，出现在起手却一张没留算「换掉的局」。平局不进分母。
@@ -90,7 +90,7 @@ contract! {
 }
 
 contract! {
-    /// 留牌统计的一组：一套卡组 × 一个对阵职业（WP-4B，F1-02）。
+    /// 留牌统计的一组：一套卡组 × 一个对阵职业。
     pub struct MulliganGroupStat {
         /// 卡组键：牌表指纹（与 `MatchSummary.byDeckList` 同键）；没有卡组码的对局归 `_`
         pub deck_key: String,
@@ -126,7 +126,7 @@ contract! {
 }
 
 contract! {
-    /// 留牌统计（WP-4B，F1-02）：`MatchSummary.mulligan`。
+    /// 留牌统计：`MatchSummary.mulligan`。
     pub struct MulliganSummary {
         /// 筛选范围内带调度记录的局数
         pub games: i64,
@@ -138,7 +138,7 @@ contract! {
 }
 
 contract! {
-    /// 单局「留牌对比」里的一张起手（WASM 批 2；TS `src/shared/matchInsights.ts` 的 `mulliganDecisions`）。
+    /// 单局「留牌对比」里的一张起手。
     pub struct MulliganDecisionVM {
         pub card_id: String,
         pub name: String,
@@ -154,8 +154,8 @@ contract! {
 }
 
 contract! {
-    /// 单局「留牌对比」（WASM 批 2；TS `matchInsights.ts` 的 `mulliganDecisions` / `mulliganDrawn` /
-    /// `mulliganAdviceAgreement`）：`get-match-detail` 的明细（`MatchDetailReply.mulliganView`）由宿主从
+    /// 单局「留牌对比」：
+    /// `get-match-detail` 的明细（`MatchDetailReply.mulliganView`）由宿主从
     /// `MatchRecord.mulligan` 派生附上；起手为空（旧记录 / 战棋）时整项缺省。
     pub struct MatchMulliganViewVM {
         /// 起手逐张，按发牌顺序

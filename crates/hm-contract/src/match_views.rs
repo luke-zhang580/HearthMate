@@ -1,7 +1,6 @@
-//! 战绩页 / 卡组库各卡片的展示投影（WASM 批 2 补缺，r10-gaps-a；台账 `ir2/raw/C.md` §4.3「前端不重算宿主
-//! 口径」）。
+//! 战绩页 / 卡组库各卡片的展示投影（WASM 批 2 补缺）。
 //!
-//! 批 2 的 hm-ui 页面（w2-ui-decklib / w2-ui-matches-a / w2-ui-matches-b）有一批数值暂按 TS 公式在前端现算：
+//! 批 2 的 hm-ui 页面有一批数值暂按 TS 公式在前端现算：
 //! 四宫格横条的胜率与色阶、战棋统计卡的场均与百分比、原型对阵格的胜率与色阶、战棋场均名次的形状阈值……
 //! 这一波由宿主（`hm_data::matches::panels` 等）按同一口径算好、附在回包上，hm-ui 只读。
 //!
@@ -14,7 +13,7 @@ use serde::{Deserialize, Serialize};
 use crate::macros::contract;
 
 contract! {
-    /// 胜负分桶条的一行（WASM 批 1；TS `appMatches/charts.ts` 的 `renderBarSummary` / `appendBarRow`）：
+    /// 胜负分桶条的一行：
     /// 胜率、色阶由宿主算好，行序即展示顺序。
     pub struct WlBarRowVM {
         /// 桶键（对手职业 / 我方职业 / 月份 `YYYY-MM`；`_` = 未知）
@@ -30,7 +29,7 @@ contract! {
     }
 }
 
-/// 胜率色阶（WASM 批 1）：≥56 高 / ≥45 中 / 其余低，口径同 `src/shared/arena.ts` 的 `arenaOfferWrTone`
+/// 胜率色阶：≥56 高 / ≥45 中 / 其余低，口径同 `src/shared/arena.ts` 的 `arenaOfferWrTone`
 /// （渲染层 `wrTone`）。线上字面量就是渲染层的 CSS 类名；形状通道一一对应（高 `good` / 中 `neutral` /
 /// 低 `bad`，即 `wrShapeClass`）。宿主由 `hm_data::matches::record::wr_tone` 算好随 VM 下发，
 /// 渲染层不再自己比阈值。
@@ -56,7 +55,7 @@ impl WrTone {
         }
     }
 
-    /// 形状通道的类名（TS `wrShapeClass`）：高 `good` / 中 `neutral` / 低 `bad`。
+    /// 形状通道的类名：高 `good` / 中 `neutral` / 低 `bad`。
     #[must_use]
     pub const fn shape_class(self) -> &'static str {
         match self {
@@ -115,7 +114,7 @@ view_contract! {
         pub vs_class: Vec<WlBarRowVM>,
         /// 先后手（键 `play` / `coin`）：同上
         pub by_coin: Vec<WlBarRowVM>,
-        /// 时长（键 `short` / `mid` / `long`）：固定短 / 中 / 长，其余未知键按摘要顺序跟在后面（IR2-E-25）
+        /// 时长（键 `short` / `mid` / `long`）：固定短 / 中 / 长，其余未知键按摘要顺序跟在后面
         pub by_duration: Vec<WlBarRowVM>,
     }
 }
@@ -123,7 +122,7 @@ view_contract! {
 view_contract! {
     /// 战棋统计卡英雄表的一行（TS `charts.ts` 的 `renderBgStats` 英雄表、`bgInsights.ts` 的 `renderDuoHeroes`）。
     pub struct MatchBgHeroRowVM {
-        /// 基础英雄 id（摘要按基础英雄聚合的键，B3-10）：单人表据此悬停出英雄大图
+        /// 基础英雄 id（摘要按基础英雄聚合的键）：单人表据此悬停出英雄大图
         pub card_id: String,
         pub name: String,
         pub games: i64,
@@ -164,9 +163,9 @@ view_contract! {
 }
 
 view_contract! {
-    /// 战棋统计卡（`MatchSummary.bgStats`）：单人 / Duo 两桶（B3-11，Duo 以前二为胜）。两桶都缺省时整卡收起。
+    /// 战棋统计卡（`MatchSummary.bgStats`）：单人 / Duo 两桶（Duo 以前二为胜）。两桶都缺省时整卡收起。
     pub struct MatchBgStatsVM {
-        /// 单人桶；单人 0 局时缺省（总览与英雄表整块收起，IR2-E-23 / IR-B-06-r1）
+        /// 单人桶；单人 0 局时缺省（总览与英雄表整块收起）
         #[serde(default, skip_serializing_if = "Option::is_none")]
         pub solo: Option<MatchBgBucketStatsVM>,
         /// Duo 桶；Duo 0 局时缺省
@@ -176,7 +175,7 @@ view_contract! {
 }
 
 view_contract! {
-    /// 原型对阵矩阵一格的展示投影（TS `appMatches/archetypeMatrix.ts` 的 `rateOf` / `fillBucketCell`）。
+    /// 原型对阵矩阵一格的展示投影。
     pub struct ArchetypeCellVM {
         /// 胜率 0–100（平局不进分母）；没有分出胜负的局时缺省（格里不写胜率、说明里写「—」）
         #[serde(default, skip_serializing_if = "Option::is_none")]
@@ -212,7 +211,7 @@ mod tests {
         }
     }
 
-    /// 胜率色阶的形状通道（TS `wrShapeClass`）：高 ▲ `good` / 中 ● `neutral` / 低 ▼ `bad`。
+    /// 胜率色阶的形状通道：高 ▲ `good` / 中 ● `neutral` / 低 ▼ `bad`。
     #[test]
     fn wr_tone_shape_class_follows_the_tone() {
         assert_eq!(

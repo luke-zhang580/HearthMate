@@ -4,7 +4,7 @@
 //! `AppState` 及其子 VM、设置 `AppSettings`、战绩 / 竞技场 / 卡组库记录、卡面详情（[`types`]），
 //! 以及宿主自己拼的 IPC 回包（[`ipc`]）。
 //!
-//! 2026-09-24 从 `hm-core` 抽出（WASM 重写批 0，台账 `ir2/raw/C.md` §4.4 / §5.1）：将来的
+//! 2026-09-24 从 `hm-core` 抽出：将来的
 //! `hm-ui`（Leptos → wasm32）只依赖本 crate，与宿主共用同一份 Rust 类型。所以这里只放**纯类型**：
 //!
 //! - 依赖只有 serde / serde_json / indexmap；不得引入 regex、
@@ -12,14 +12,14 @@
 //! - 类型上的方法只留 `Default`、serde 名往返（`names` 模块里的 `as_str` / `from_key`）与不含业务
 //!   计算的构造辅助（`IpcResult::success` 一类）；带业务计算的派生留在 `hm-core`
 //!   （如 `hm_core::ipc::archive_summary_from_index`）。
-//! - 例外是几份**纯规则、无 IO** 的模块：[`deck_rules`]（WASM 批 2，M-05：组卡器的合法性、份数上限、
+//! - 例外是几份**纯规则、无 IO** 的模块：[`deck_rules`]（组卡器的合法性、份数上限、
 //!   职业表、曲线分桶；不带 ICU——卡名比较器由调用方注入），以及批 3 设置页（M-08）的 [`counters_ui`]
 //!   （计数器三态表与待确认层）、[`hotkey`]（热键捕获与加速键口径）、[`prev_settings`]（「恢复上一个」快照槽位）。
 //!   它们要同时给 `hm-ui` 与宿主调，而 `hm-ui` 只依赖本 crate；宿主也直接从本 crate 引。
-//! - 同理的 [`skin`]（WASM 批 3，M-08）：皮肤引擎（颜色解析 / 对比度 / 高级层校验 / 简单层派生 /
+//! - 同理的 [`skin`]：皮肤引擎（颜色解析 / 对比度 / 高级层校验 / 简单层派生 /
 //!   `--hm-*` 令牌表 / 预设）与宿主出的 `SkinFrameVM`。设置页编辑器（`hm-ui`）预览与宿主 `set-setting` /
 //!   `skin-import` 的校验共用这一份；不带 regex，TS 正则的口径手写等价扫描。
-//! - [`bg_panel`]（WASM 批 5，O-05）的两条随从池筛选规则（生效种族 / 种族比对）：筛选的选中值是视图状态、留在
+//! - [`bg_panel`]（O-05）的两条随从池筛选规则（生效种族 / 种族比对）：筛选的选中值是视图状态、留在
 //!   `hm-ui`，判定口径放这里与契约同处。
 //! - [`settings_guard`]：设置写入两侧共用的判定（密钥占位、悬浮层可写键白名单、`OverlayAnchor::is_valid`、安装目录
 //!   形状）与代理地址形状的共享测试向量，宿主入口校验与界面即时校验调同一份。
@@ -56,65 +56,65 @@ pub mod ipc;
 /// 契约枚举的线上字面量往返（`as_str` / `from_key`）：孤儿规则要求 inherent impl 与类型同 crate。
 mod names;
 
-/// 组卡器规则（M-05）：纯函数、无 IO、可编到 wasm32；`hm-ui` 与宿主都直接调同一份。
+/// 组卡器规则：纯函数、无 IO、可编到 wasm32；`hm-ui` 与宿主都直接调同一份。
 pub mod deck_rules;
 
-/// 悬浮层阶段机 `AppState.overlay`（WASM 批 4 O-00）：场景 / 阶段标记 / 面板显隐 / 自动展开的形状；宿主经
+/// 悬浮层阶段机 `AppState.overlay`：场景 / 阶段标记 / 面板显隐 / 自动展开的形状；宿主经
 /// `hm_core::overlay_vm` 判定并重导出。
 pub mod overlay;
 
-/// 设置页「计数器」组的纯规则（M-08 ①，WASM 批 3）：三态表、待确认层、五小节与「已改动」计数；`hm-ui` 直接调，
+/// 设置页「计数器」组的纯规则：三态表、待确认层、五小节与「已改动」计数；`hm-ui` 直接调，
 /// 宿主 `set-ui-mode` 的计数器补丁调同一份。
 pub mod counters_ui;
 
-/// 全局热键的捕获与加速键口径（M-08 ②，WASM 批 3；IR2-C-02 / IR2-J-12）：`KeyboardEvent` → `global-hotkey` 可解析的
+/// 全局热键的捕获与加速键口径：`KeyboardEvent` → `global-hotkey` 可解析的
 /// 加速键、落盘值归一、同一组合判定；`hm-ui` 直接调，宿主设置净化 / 注册前调同一份。
 pub mod hotkey;
 
-/// 「恢复上一个 / 恢复上次设置」快照槽位（M-08 ③，WASM 批 3；IR2-G-25）：`prevSettingsSnapshot` 两类快照的读写与恢复补丁、
+/// 「恢复上一个 / 恢复上次设置」快照槽位：`prevSettingsSnapshot` 两类快照的读写与恢复补丁、
 /// `restore-prev-settings` 命令的契约；宿主命令 / `set-ui-mode` 与 `hm-ui` 设置页调同一份。
 pub mod prev_settings;
 
-/// 悬浮层计数徽章的契约（WASM 批 4 O-03，`AppState.counterBadges`）；宿主经 `hm_core::counters::badges` 产出。
+/// 悬浮层计数徽章的契约（`AppState.counterBadges`）；宿主经 `hm_core::counters::badges` 产出。
 pub mod badges;
 
-/// 战绩页 / 卡组库卡片的展示投影（WASM 批 2 补缺，r10）：四宫格行、战棋统计卡、原型对阵格、名次色档。
+/// 战绩页 / 卡组库卡片的展示投影（WASM 批 2 补缺）：四宫格行、战棋统计卡、原型对阵格、名次色档。
 pub mod match_views;
 
 /// 战绩列表的全范围排序与稳定游标顺序，宿主和 WASM 使用同一规则。
 pub mod match_sort;
 
-/// 设置页宿主元数据（M-08，WASM 批 3）：行 / 控件 / 依赖规则 / 普通模式排布的契约类型，外加 `hm-ui` 设置页
+/// 设置页宿主元数据：行 / 控件 / 依赖规则 / 普通模式排布的契约类型，外加 `hm-ui` 设置页
 /// 直接调的依赖求值 / 档位判定等纯函数（无 IO，同 [`deck_rules`] 的例外）。宿主 `hm_domain::settings_ui_schema`
 /// 填表、经 `get-settings-ui-schema` 下发。
 pub mod settings_ui;
 
-/// 皮肤引擎（M-08，WASM 批 3）：纯函数、无 IO、可编到 wasm32；`hm-ui` 与宿主都直接调同一份。
+/// 皮肤引擎：纯函数、无 IO、可编到 wasm32；`hm-ui` 与宿主都直接调同一份。
 pub mod skin;
 
-/// 竞技场选秀悬浮层的契约（WASM 批 5 O-06，`AppState.arenaDraft`）：舞台三张父卡的评分格 / 原因胶囊 / 重抽建议行、
+/// 竞技场选秀悬浮层的契约（`AppState.arenaDraft`）：舞台三张父卡的评分格 / 原因胶囊 / 重抽建议行、
 /// 独立竞技场窗列表的行文案；宿主经 `hm_data::arena::draft_view` 产出。
 pub mod arena_draft;
 
-/// 悬浮层贴屏部件的内容契约（WASM 批 4 O-04 / O-07d）：留牌舞台逐格评分与对手手牌标记胶囊
+/// 悬浮层贴屏部件的内容契约：留牌舞台逐格评分与对手手牌标记胶囊
 /// （`OverlayVM.mulligan` / `.handMarkers`）；宿主经 `hm_core::overlay_stage` 产出并重导出。
 pub mod overlay_stage;
 
-/// 构筑对手面板 / 奥秘 / 墓地 / 持续物 / 场面标记的宿主口径（WASM 批 4 O-02）：对局态 VM 上语义字段引用的枚举
+/// 构筑对手面板 / 奥秘 / 墓地 / 持续物 / 场面标记的宿主口径：对局态 VM 上语义字段引用的枚举
 /// （手牌来源 / 入手回合 / 墓地机制池 / 场面关键词）与 `AppState.oppPanel` 的形状；宿主经 `hm_core::opp_panel` 判定并重导出。
 pub mod opp_panel;
 
-/// 悬浮层构筑·卡组面板的契约（WASM 批 4 O-01）：抽牌概率 / meta 胜率行 / 来源注记 / 手牌来源与费用档、面板级的告警行
+/// 悬浮层构筑·卡组面板的契约：抽牌概率 / meta 胜率行 / 来源注记 / 手牌来源与费用档、面板级的告警行
 /// 与底栏胶囊（`AppState.deckPanel`）；宿主经 `hm_core::deck_panel` 判定并重导出。
 pub mod deck_panel;
 
-/// 悬浮层战棋面板 `AppState.bgPanel` 与置顶命令 `bg-pin` 的契约（WASM 批 5 O-05），外加 `hm-ui` 随从池筛选直接调的两条
+/// 悬浮层战棋面板 `AppState.bgPanel` 与置顶命令 `bg-pin` 的契约，外加 `hm-ui` 随从池筛选直接调的两条
 /// 纯规则；宿主经 `hm_core::bg::panel` 判定并重导出。
 pub mod bg_panel;
 
-/// JS 内建语义口径的纯函数（r13，NEW-r10-panels-03 起）：`toFixed`、`Math.round`、`String(number)`、`trim` 的空白集、
+/// JS 内建语义口径的纯函数（NEW-r10-panels-03 起）：`toFixed`、`Math.round`、`String(number)`、`trim` 的空白集、
 /// `decodeURIComponent` 等各一份实现；宿主直接调，`hm-ui` 的 wasm 目标只调不走 Rust 浮点格式化的
-/// 那几个（W-7）。
+/// 那几个。
 pub mod jsfmt;
 
 /// cardId 集合前缀归一与多键互查（D-17 唯一实现，r15 从 `hm_core::card_id` 移来）：宿主经 `hm_core::card_id` 重导出，

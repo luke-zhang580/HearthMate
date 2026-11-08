@@ -1,4 +1,4 @@
-//! 主播模式脱敏（`archive/electron-ts:src/main/streamerMode.ts` + `src/shared/streamer.ts`）。
+//! 主播模式脱敏。
 //!
 //! 纯函数，无 IO、无 tokio。只在 `streamerMode` 开启时由广播出口
 //! （`buildState` / `get-matches`）对**下发副本**做选择性替换，
@@ -25,7 +25,7 @@
 
 use hm_contract::types::{AppState, MatchRecord};
 
-/* ═══════════════════════════ 对手名脱敏（streamerMode.ts） ═══════════════════════════ */
+/* ═══════════════════════════ 对手名脱敏 ═══════════════════════════ */
 
 /// BattleTag 形态（如 `Player#1234`）才视为玩家名。
 ///
@@ -153,7 +153,7 @@ mod tests {
         }
     }
 
-    /// `streamerMode.test.ts:25` —— 构筑对手名替换为脱敏文案，底层数据不动。
+    /// 构筑对手名替换为脱敏文案，底层数据不动。
     #[test]
     fn masks_constructed_opponent_name() {
         let mut source = AppState::default();
@@ -170,7 +170,7 @@ mod tests {
         assert!(out.bg.is_none());
     }
 
-    /// `streamerMode.test.ts:41` —— 对手名缺省时不动 opp 分支。
+    /// 对手名缺省时不动 opp 分支。
     #[test]
     fn leaves_absent_opponent_name_alone() {
         let mut out = AppState::default();
@@ -178,7 +178,7 @@ mod tests {
         assert_eq!(out.opp.name, None);
     }
 
-    /// `streamerMode.test.ts:47` —— 战棋多玩家 BattleTag 依次脱敏，保留自己与英雄卡名。
+    /// 战棋多玩家 BattleTag 依次脱敏，保留自己与英雄卡名。
     #[test]
     fn masks_bg_battle_tags_in_order() {
         let mut out = AppState {
@@ -215,7 +215,7 @@ mod tests {
         );
     }
 
-    /// `streamerMode.test.ts:71` —— 战网名与官方榜 MMR 在主播模式剥掉。
+    /// 战网名与官方榜 MMR 在主播模式剥掉。
     #[test]
     fn strips_player_names_and_opp_mmr() {
         let mut out = AppState {
@@ -254,7 +254,7 @@ mod tests {
         assert_eq!(src_bg.opp_mmr.as_ref().map(|m| m[0].rating), Some(9000));
     }
 
-    /// `streamerMode.test.ts:90` —— 全部为英雄卡名时 bg 分支什么都不改。
+    /// 全部为英雄卡名时 bg 分支什么都不改。
     #[test]
     fn leaves_pure_hero_names_untouched() {
         let mut out = AppState {
@@ -295,7 +295,7 @@ mod tests {
         assert_eq!(names, ["对手", "对手"]);
     }
 
-    /// `streamerMode.test.ts:99` —— 每条 `oppName` 脱敏，`myName` 与其余字段保留。
+    /// 每条 `oppName` 脱敏，`myName` 与其余字段保留。
     #[test]
     fn masks_match_records() {
         let rec = |ts: i64, opp: Option<&str>| MatchRecord {
@@ -318,7 +318,7 @@ mod tests {
         assert_eq!(source[0].opp_name.as_deref(), Some("Foe#1234"));
     }
 
-    /// `streamerMode.test.ts:121` —— BattleTag 形态识别与昵称截取。
+    /// BattleTag 形态识别与昵称截取。
     #[test]
     fn battle_tag_shape() {
         assert!(looks_like_battle_tag("Player#1234"));
@@ -330,7 +330,7 @@ mod tests {
         assert!(!looks_like_battle_tag("#abc"));
     }
 
-    /// `streamerMode.test.ts:130` —— 占位替换（窗口期 / 显隐 / 定时器归渲染层 `shared/streamer.ts`）。
+    /// 占位替换（窗口期 / 显隐 / 定时器归渲染层 `shared/streamer.ts`）。
     #[test]
     fn mask_opponent_n_template() {
         assert_eq!(format_mask_opponent_n("对手 {n}", 2), "对手 2");

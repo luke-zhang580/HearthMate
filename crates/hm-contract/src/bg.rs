@@ -38,7 +38,7 @@ contract! {
         pub name: Option<String>,
         pub atk: i64,
         pub health: i64,
-        /// 盘面导出 v2（B-10）：附加效果 cardId，pro 引擎 enchantments 来源
+        /// 盘面导出 v2：附加效果 cardId，pro 引擎 enchantments 来源
         #[serde(skip_serializing_if = "Option::is_none")]
         pub enchant_card_ids: Option<Vec<String>>,
     }
@@ -57,7 +57,7 @@ contract! {
         pub my_tier: Option<i64>,
         #[serde(skip_serializing_if = "Option::is_none")]
         pub opp_tier: Option<i64>,
-        /// 盘面导出 v2（B-10）：有效生命（生命 + 护甲）
+        /// 盘面导出 v2：有效生命（生命 + 护甲）
         #[serde(skip_serializing_if = "Option::is_none")]
         pub my_health: Option<i64>,
         #[serde(skip_serializing_if = "Option::is_none")]
@@ -72,7 +72,7 @@ contract! {
 contract! {
     /// 酒馆战棋：阵容中的单张随从（TS 旧稿 `extends BgMinionTraits`，父字段平铺）。
     ///
-    /// **线上只有身份与身材**（`cardId / name / cost / atk / health`，C2-09）：关键词与附魔
+    /// **线上只有身份与身材**（`cardId / name / cost / atk / health`）：关键词与附魔
     /// 只喂 `bg::view::bg_board_minion_to_json` → `MatchRecord.bgLastCombat`（战绩落库与盘面导出），
     /// 渲染层零读取（悬浮层阵容行只画费用 / 名字 / 身材），每帧热帧里历次阵容 × 8 英雄的这些键
     /// 白白传输。于是一律 `#[serde(skip)]`：Rust 侧照常采集、落库，线上不带它们。
@@ -227,7 +227,7 @@ contract! {
         pub is_last_combat_opponent: Option<bool>,
         #[serde(skip_serializing_if = "Option::is_none")]
         pub last_board: Option<Vec<BgBoardCardVM>>,
-        /// 战网名（日志 PlayerName）；未解析时缺省。**Rust 内部用，不上线**（C2-09）：
+        /// 战网名（日志 PlayerName）；未解析时缺省。**Rust 内部用，不上线**：
         /// 只用来查官方榜对手 MMR（`app.rs`）与主播模式判定，渲染层零读取。
         #[serde(skip)]
         pub player_name: Option<String>,
@@ -237,12 +237,12 @@ contract! {
         /// 该英雄已获得的饰品（若日志可见）
         #[serde(skip_serializing_if = "Option::is_none")]
         pub trinkets: Option<Vec<BgCardRefVM>>,
-        /// 该英雄的英雄技能 cardId（日志 HERO_POWER 实体；D5）。**不上线**（C2-09）：原本只喂战斗
+        /// 该英雄的英雄技能 cardId（日志 HERO_POWER 实体；D5）。**不上线**：原本只喂战斗
         /// 模拟（R1 不移植），渲染层零读取；采集逻辑有单测，日后做「对手技能 / 任务奖励」展示时去掉
         /// `skip` 并补 `{cardId, name}` 即可。
         #[serde(skip)]
         pub hero_power_card_id: Option<String>,
-        /// 该英雄在场的任务奖励 cardId（日志 BATTLEGROUND_QUEST_REWARD；D5）。**不上线**（C2-09，同上）。
+        /// 该英雄在场的任务奖励 cardId（日志 BATTLEGROUND_QUEST_REWARD；D5）。**不上线**（同上）。
         #[serde(skip)]
         pub quest_rewards: Option<Vec<String>>,
         /// 酒馆升级时机（等级升高时的回合）
@@ -256,7 +256,7 @@ contract! {
         pub top1_pct: Option<f64>,
         #[serde(skip_serializing_if = "Option::is_none")]
         pub cloud_n: Option<i64>,
-        /// Duo：我方队友那一行（IR-B-07）
+        /// Duo：我方队友那一行
         #[serde(skip_serializing_if = "Option::is_none")]
         pub is_teammate: Option<bool>,
     }
@@ -292,14 +292,14 @@ contract! {
     }
 }
 
-/* ───────── WP-4C：战棋饰品 / 黑暗赠礼选择统计（F1-07 / PR-08） ─────────
+/* ───────── 战棋饰品 / 黑暗赠礼选择统计 ─────────
  *
  * 选择时刻（饰品四选一、黑暗赠礼三选一）在候选旁显示平均名次与选取率。两路数据：
  * Firestone 公开统计（云统计开关下，D-11 自用口径）与本机战绩派生；战绩里的选择记录
  * 是新增的可选字段 `MatchRecord.bgOfferPicks`（旧记录缺省，R2）。
  */
 
-/// `BgOfferVM.kind` / `MatchBgOfferPick.kind`：选择类型（WP-4C）。
+/// `BgOfferVM.kind` / `MatchBgOfferPick.kind`：选择类型。
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Default, Serialize, Deserialize)]
 pub enum BgOfferKind {
     /// 饰品四选一（第 6 回合小型 / 第 9 回合大型）
@@ -312,7 +312,7 @@ pub enum BgOfferKind {
 }
 
 contract! {
-    /// 选择时刻的一个候选（`BgOfferVM.candidates[]`，WP-4C）。
+    /// 选择时刻的一个候选（`BgOfferVM.candidates[]`）。
     pub struct BgOfferCandidateVM {
         pub card_id: String,
         pub name: String,
@@ -344,7 +344,7 @@ contract! {
 }
 
 contract! {
-    /// 饰品 / 黑暗赠礼选择时刻的候选表（`BgVM.offer`，WP-4C）。
+    /// 饰品 / 黑暗赠礼选择时刻的候选表（`BgVM.offer`）。
     pub struct BgOfferVM {
         pub kind: BgOfferKind,
         pub candidates: Vec<BgOfferCandidateVM>,
@@ -352,7 +352,7 @@ contract! {
 }
 
 contract! {
-    /// 战绩里的一次饰品 / 黑暗赠礼选择（`MatchRecord.bgOfferPicks[]`，WP-4C）。
+    /// 战绩里的一次饰品 / 黑暗赠礼选择（`MatchRecord.bgOfferPicks[]`）。
     pub struct MatchBgOfferPick {
         pub kind: BgOfferKind,
         /// 本次给出的候选（统计口径 id，按候选顺序）
@@ -362,7 +362,7 @@ contract! {
     }
 }
 
-/// 今日会话三格看哪个战棋桶（TS `ui/sessionStrip.ts` 的 `sessionBgBucket`）。
+/// 今日会话三格看哪个战棋桶。
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Default, Serialize, Deserialize)]
 pub enum SessionBgBucket {
     #[default]

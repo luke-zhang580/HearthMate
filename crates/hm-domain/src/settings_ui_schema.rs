@@ -1,21 +1,8 @@
-//! 设置页宿主元数据（WASM 批 3，M-08）：[`settings_ui_schema`] 填 `hm_contract::settings_ui::SettingsUiSchema`，
+//! 设置页宿主元数据：[`settings_ui_schema`] 填 `hm_contract::settings_ui::SettingsUiSchema`，
 //! 经 `get-settings-ui-schema` 下发给 hm-ui 设置页（通用行组件按表渲染，W-1：设置行只写一份 view）。
 //!
 //! WP-2C W4 / P4-1：整文件从 hm-app `src/settings/ui_schema.rs` 下沉到这里（测试随 `settings_ui_schema_tests.rs` 搬来），
 //! 调用方直接从本模块引。原先的 `super::…`（hm-app `settings`）改指 [`crate::settings_rules`]。
-//!
-//! # TS → Rust 对应
-//!
-//! | TS | Rust |
-//! | --- | --- |
-//! | `shared/settingsMeta.ts` `SETTING_ROWS`（72 行，审阅台账写的「59 行」是 index.html 手写时代的行数） | [`ROWS`] 中 `mode != normalOnly` 且非手写的 72 行 |
-//! | `index.html` 手写的模式开关行 `[data-ui-mode-row]`、备份行 `#set-data-backup-row` | [`ROWS`] 的 `set-ui-mode` / `set-data-backup-row` |
-//! | `appSettings.ts` 现场建的「显示内容」`#set-detail-level`、「正在生效的专家设置」`#set-expert-active` | [`ROWS`] 的两条 `normalOnly` 行 |
-//! | `appSettings.ts` `DEP_RULES`（12 条）与 `syncDepDisabled` 的 AND | [`DEP_RULES`] + `hm_contract::settings_ui::deps_on` |
-//! | `appSettings.ts` `NORMAL_ROWS` / `NORMAL_RELABEL` / `normalRowWanted` | [`NORMAL_ORDER`] + 行的 `normalLabelKey` / `normalWhen` |
-//! | `appSettings.ts` `DETAIL_KEYS` / `DETAIL_ON` / `DETAIL_LABELS` | `detailLevel` 控件（键与「标准」档取 `ui_mode::ui_mode_show_patch(normal)`） |
-//! | `appSettings.ts` `EXPERT_ACTIVE` | [`EXPERT_ACTIVE`]（出厂值取 `AppSettings::default()`） |
-//! | `index.html` 的导航按钮 / 组标题 | [`GROUPS`] |
 //!
 //! # 与 `SETTING_SCHEMA` 同源
 //!
@@ -64,7 +51,7 @@ struct RowDef {
     mode: SettingRowMode,
     normal_label_key: Option<&'static str>,
     normal_when: Option<SettingNormalWhen>,
-    /// 标签槽现场填的文案：`(文案键, 缺键回退句)`（TS `renderSettings` 的 `tOr`）
+    /// 标签槽现场填的文案：`(文案键, 缺键回退句)`
     label_text: Option<(&'static str, &'static str)>,
     /// 说明槽现场填的文案：`(文案键, 缺键回退句)`
     hint_text: Option<(&'static str, &'static str)>,
@@ -200,7 +187,7 @@ pub const DEP_RULES: [(&str, &str, Option<&str>); 12] = [
     // 「启动时最小化到托盘」只在关窗最小化到托盘时才有意义
     (D_TRAY, "minimizeToTray", None),
     (D_STREAMER, "streamerMode", None),
-    // 代理地址只在「出网代理 = 手动指定」时生效（宿主只在 manual 时读它，IR2-G-17）
+    // 代理地址只在「出网代理 = 手动指定」时生效（宿主只在 manual 时读它）
     (D_PROXY_MANUAL, "proxyMode", Some("manual")),
     // 背景两组：纯色 / 底图各自的子项
     (D_SKIN_COLOR, "skinBgMode", Some("color")),
@@ -268,7 +255,7 @@ const ACCENT_DOTS: &[(&str, &str)] = &[
 /* ─────────────────────────────── 按钮与固定文案 ─────────────────────────────── */
 
 const HOTKEY_CLEAR_LABEL_KEY: &str = "settings.hotkeyClear";
-/// IR2-E-37：空值行的占位写清「未设置 · 点击后按组合键」
+/// 空值行的占位写清「未设置 · 点击后按组合键」
 const HOTKEY_PLACEHOLDER_KEY: &str = "settings.hotkeyUnset";
 const SKIN_BG_THUMB_ID: &str = "skin-bg-thumb";
 const SKIN_BG_PICK: Btn = Btn {
@@ -289,7 +276,7 @@ const HS_PATH_BROWSE: Btn = Btn {
     icon: Some("i-folder"),
     variant: SettingButtonVariant::Secondary,
 };
-/// 数据与备份（IR2-G-05）：备份 / 恢复 / 打开备份目录同处一行
+/// 数据与备份：备份 / 恢复 / 打开备份目录同处一行
 const BACKUP_BUTTONS: &[Btn] = &[
     Btn {
         id: "btn-settings-backup",
@@ -424,14 +411,14 @@ const ROWS: &[RowDef] = &[
         ..BASE
     },
     RowDef {
-        // 「模糊仅作用于底图」这行说明已删（IR2-E-20）：标签原话复述
+        // 「模糊仅作用于底图」这行说明已删：标签原话复述
         id: "set-skin-bg-blur",
         key: Some("skinBgBlur"),
         label_key: Some("skin.blur"),
         deps: &[D_SKIN_IMAGE],
         tag: SettingRowTag::Div,
         new_in: V091,
-        // 数值标签按 px 显示（TS `PX_RANGE_KEYS`）
+        // 数值标签按 px 显示
         control: Ctl::Range {
             step: 1.0,
             unit: Some("px"),
@@ -480,7 +467,7 @@ const ROWS: &[RowDef] = &[
         control: Ctl::Select(SKIN_SEMANTIC_SCHEME),
         ..BASE
     },
-    /* ── 悬浮层（IR2-G-23：不透明度 / 大小 / 字号两种模式下都在本组） ── */
+    /* ── 悬浮层（不透明度 / 大小 / 字号两种模式下都在本组） ── */
     RowDef {
         id: "set-overlay",
         key: Some("overlayEnabled"),
@@ -508,7 +495,7 @@ const ROWS: &[RowDef] = &[
         ..BASE
     },
     RowDef {
-        // 锁上之后普通模式也得能在这里解（F2-02）
+        // 锁上之后普通模式也得能在这里解
         id: "set-clickthrough",
         key: Some("clickThroughLocked"),
         group: SettingGroup::Overlay,
@@ -627,7 +614,7 @@ const ROWS: &[RowDef] = &[
         ..BASE
     },
     RowDef {
-        // 依赖行套依赖行：回合音量 = 回合提示音 AND 悬浮层（IR-G1c-08）
+        // 依赖行套依赖行：回合音量 = 回合提示音 AND 悬浮层
         id: "set-turn-volume",
         key: Some("turnSoundVolume"),
         group: SettingGroup::Overlay,
@@ -660,7 +647,7 @@ const ROWS: &[RowDef] = &[
         group: SettingGroup::Modules,
         label_key: Some("settings.showCounters"),
         deps: &[D_OVERLAY],
-        // 「点击卡牌可查看大图与它生成的牌」挪到「卡组面板」小标题下（IR2-E-20）
+        // 「点击卡牌可查看大图与它生成的牌」挪到「卡组面板」小标题下
         before: &[
             Aside::Title("settings.modules.deckPanel"),
             Aside::Hint("settings.hint3"),
@@ -716,7 +703,7 @@ const ROWS: &[RowDef] = &[
         ..BASE
     },
     RowDef {
-        // 奥秘助手说明挂在本行（IR2-E-20：原挂在计数器组末尾）
+        // 奥秘助手说明挂在本行（原挂在计数器组末尾）
         id: "set-show-secrets",
         key: Some("showSecrets"),
         group: SettingGroup::Modules,
@@ -792,7 +779,7 @@ const ROWS: &[RowDef] = &[
         ..BASE
     },
     RowDef {
-        // F2-05：安装目录不必手敲，右侧「浏览…」
+        // 安装目录不必手敲，右侧「浏览…」
         id: "set-hspath",
         key: Some("hsPath"),
         group: SettingGroup::System,
@@ -858,7 +845,7 @@ const ROWS: &[RowDef] = &[
         ..BASE
     },
     RowDef {
-        // 说明槽默认藏着，没配更新源时由页面填字露出；普通模式只在配了更新源时出这一行（IR2-G-15）
+        // 说明槽默认藏着，没配更新源时由页面填字露出；普通模式只在配了更新源时出这一行
         id: "set-updates",
         key: Some("checkUpdates"),
         group: SettingGroup::System,
@@ -877,7 +864,7 @@ const ROWS: &[RowDef] = &[
         ..BASE
     },
     RowDef {
-        // IR2-G-20 / IR2-D-02：行内说明 ≤60 字，WPAD → PAC → 固定代理 → 直连的细节进「更多说明」
+        // 行内说明 ≤60 字，WPAD → PAC → 固定代理 → 直连的细节进「更多说明」
         id: "set-proxy-mode",
         key: Some("proxyMode"),
         group: SettingGroup::System,
@@ -888,7 +875,7 @@ const ROWS: &[RowDef] = &[
         ..BASE
     },
     RowDef {
-        // IR2-G-17：只在「出网代理 = 手动指定」时可填
+        // 只在「出网代理 = 手动指定」时可填
         id: "set-proxy-url",
         key: Some("proxyUrl"),
         group: SettingGroup::System,
@@ -902,7 +889,7 @@ const ROWS: &[RowDef] = &[
         ..BASE
     },
     RowDef {
-        // WP-4F / F1-08：卡图连不上时按卡名去国服官网卡库取中文卡图（缺省关）
+        // 卡图连不上时按卡名去国服官网卡库取中文卡图（缺省关）
         id: "set-cn-cards-fallback",
         key: Some("cnCardsFallback"),
         group: SettingGroup::System,
@@ -961,7 +948,7 @@ const ROWS: &[RowDef] = &[
         ..BASE
     },
     RowDef {
-        // D-19：内存读取放行进普通模式，与云统计并列（F2-07 / F2-19）
+        // 内存读取放行进普通模式，与云统计并列
         id: "set-memory-reader",
         key: Some("memoryReaderEnabled"),
         group: SettingGroup::System,
@@ -974,7 +961,7 @@ const ROWS: &[RowDef] = &[
         ..BASE
     },
     RowDef {
-        // 普通模式专属（IR2-D-13）：只在专家模式露出、却在普通模式照常生效的设置偏离出厂值时出
+        // 普通模式专属：只在专家模式露出、却在普通模式照常生效的设置偏离出厂值时出
         id: "set-expert-active",
         group: SettingGroup::System,
         label_key: Some("settings.expertActive"),
@@ -991,7 +978,7 @@ const ROWS: &[RowDef] = &[
         group: SettingGroup::System,
         label_key: Some("settings.uiMode"),
         hint_key: Some("settings.uiModeHint"),
-        // NEW-ui-flow-02：切换会改写哪些设置、怎么退回的全文在 ⓘ
+        // 切换会改写哪些设置、怎么退回的全文在 ⓘ
         hint_tip_key: Some("settings.uiModeHintMore"),
         tag: SettingRowTag::Div,
         control: Ctl::UiMode,
@@ -1170,7 +1157,7 @@ const ROWS: &[RowDef] = &[
         ..BASE
     },
     RowDef {
-        // index.html 手写行：备份 / 恢复 / 打开备份目录（IR2-G-05），普通模式平铺也带这一行
+        // index.html 手写行：备份 / 恢复 / 打开备份目录，普通模式平铺也带这一行
         id: "set-data-backup-row",
         group: SettingGroup::Data,
         label_key: Some("settings.dataBackup"),
@@ -1196,7 +1183,7 @@ const ROWS: &[RowDef] = &[
     },
 ];
 
-/// 普通模式平铺的行顺序（TS `NORMAL_ROWS`）；专家模式开关固定收尾。
+/// 普通模式平铺的行顺序；专家模式开关固定收尾。
 pub const NORMAL_ORDER: [&str; 19] = [
     "set-lang",
     "set-autolaunch",
@@ -1223,7 +1210,7 @@ pub const NORMAL_ORDER: [&str; 19] = [
 /// 「标准」档与档位键全集不在这里：取 `ui_mode::ui_mode_show_patch(normal)`（专家切普通后必然落在「标准」）。
 const DETAIL_LITE_ON: [&str; 3] = ["showGrave", "showBgPanel", "showOppHandMarkers"];
 
-/// 只在专家模式露出、却在普通模式照常生效的高影响设置（TS `EXPERT_ACTIVE`）：`(键, 设置行锚点)`。
+/// 只在专家模式露出、却在普通模式照常生效的高影响设置：`(键, 设置行锚点)`。
 /// 出厂值不抄，取 `AppSettings::default()`。
 pub const EXPERT_ACTIVE: [(&str, &str); 15] = [
     ("extraWindows", "set-extra-windows"),
@@ -1508,7 +1495,7 @@ fn build_control(key: Option<&str>, ctl: Ctl, defaults: &Map<String, Value>) -> 
             dots,
         } => SettingControl::Color {
             reset_id: s(reset_id),
-            // 「恢复默认」色 = 出厂值（背景色在浅色基底下由页面按当前预设改取预设底色，D2-01）
+            // 「恢复默认」色 = 出厂值（背景色在浅色基底下由页面按当前预设改取预设底色）
             reset_color: default_str(defaults, key),
             reset_aria_key: s(reset_aria_key),
             hex_id: opt(hex_id),
@@ -1548,7 +1535,7 @@ fn build_control(key: Option<&str>, ctl: Ctl, defaults: &Map<String, Value>) -> 
     }
 }
 
-/// 「显示内容」两档（TS `DETAIL_KEYS` / `DETAIL_ON`）：档位键与「标准」档取普通模式补丁——补丁里没有
+/// 「显示内容」两档：档位键与「标准」档取普通模式补丁——补丁里没有
 /// `showSession`（它也管状态页今日会话，档位不碰），值为真的即标准档打开的键。
 fn detail_level_control() -> SettingControl {
     let normal = crate::ui_mode::ui_mode_show_patch(UiMode::Normal);

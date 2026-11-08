@@ -269,7 +269,7 @@ fn rgb_func_parts(s: &str) -> Option<[Option<String>; 4]> {
     (c.eat(')') && c.at_end()).then_some(nums)
 }
 
-/// 解析颜色；非法（含黑名单片段）返回 `None`（TS `parseColor`）。
+/// 解析颜色；非法（含黑名单片段）返回 `None`。
 ///
 /// 只接受 `#rgb` / `#rgba` / `#rrggbb` / `#rrggbbaa` 与 `rgb()` / `rgba()`；首尾空白先剥掉，
 /// 剥完超过 64 个 UTF-16 码元也拒绝。`rgb()` 的三个通道取整（`Math.round`），alpha 夹进 0–1

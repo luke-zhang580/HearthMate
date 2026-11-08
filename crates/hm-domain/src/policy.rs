@@ -1,4 +1,4 @@
-//! 悬浮层 / 剪贴板 / 窗口恢复的**纯策略**（`archive/electron-ts:src/main/overlayPolicy.ts` 的 Rust 对位）。
+//! 悬浮层 / 剪贴板 / 窗口恢复的**纯策略**。
 //!
 //! 这里不碰 Tauri、不碰文件系统：与 TS 侧一样，所有判定都是可直接单测的纯函数，
 //! hm-app 的 `overlay.rs` / `windows.rs` / `clipboard.rs` 只负责把事实喂进来、把结论作用到窗口上。
@@ -7,38 +7,11 @@
 //! 从 hm-app `src/policy.rs` 整文件下沉到本 crate，调用方直接从本模块引。吃 `hm_memory::protocol::HsWindow`
 //! 原始快照的几个函数（`hs_window_fingerprint`、`hs_window_to_vm`、`overlay_placement` 的入参转换）
 //! 与对拍 `ipc::validate` 的契约用例留在 hm-app 的 `policy.rs`——本 crate 不依赖 hm-memory。
-//!
-//! # TS → Rust 对应
-//!
-//! | TS (`overlayPolicy.ts`) | Rust |
-//! | --- | --- |
-//! | `overlayShouldShow` | [`overlay_should_show`] |
-//! | `overlaySceneFlags` | [`overlay_scene_flags`] |
-//! | `hideOverlayWhenHsExited` | [`hide_overlay_when_hs_exited`] |
-//! | `hsWindowFingerprint` | `hm_app::policy::hs_window_fingerprint`（留 hm-app） |
-//! | `hsWindowToVM` | `hm_app::policy::hs_window_to_vm`（留 hm-app） |
-//! | `hsWindowFresh` / `HS_WINDOW_STALE_MS` | [`hs_window_fresh`] / [`HS_WINDOW_STALE_MS`] |
-//! | `overlayTargetBounds` | [`overlay_target_bounds`] |
-//! | `overlayClickThroughIgnore` | [`click_through_should_ignore`]（锁定态、Alt 临时交互与矩形命中一并判） |
-//! | `overlayIgnoringForceRefreshSeed` | 调用处直接写 `!locked` |
-//! | `windowVisibilityAction` | [`WindowVisibilityAction`] / [`window_visibility_action`] |
-//! | `mainWindowCloseShouldHide` | [`main_window_close_should_hide`] |
-//! | `shouldFlashTurn` | [`should_flash_turn`] |
-//! | `clipboardPollIntervalMs` / `clipboardHiddenToTray` | [`clipboard_poll_interval_ms`] / [`clipboard_hidden_to_tray`] |
-//! | `trayDisabledShouldRevealMain` | [`tray_disabled_should_reveal_main`] |
-//! | `shouldStayAliveForTray` | [`should_stay_alive_for_tray`]（经 [`exit_request_plan`] 接到 `ExitRequested`） |
-//! | `nextDeckCode` | [`next_deck_code`] |
-//! | `EXTRA_PANELS` / `extraPanel*` | [`ExtraPanel`] 及其方法 |
-//! | `OVERLAY_HOTKEY_BINDINGS` | [`OVERLAY_HOTKEY_BINDINGS`]（`parseOverlayHotkeyPayload` 是接收端校验，归渲染层） |
-//! | `LostWindowRebuildGate` | [`LostWindowRebuildGate`] |
-//! | `updateCheckShouldSchedule` | [`update_check_should_schedule`] |
-//! | `stateContentKey` | `hm_app::state::StateFrame::hot_key` |
-//! | `rendererWebPreferences` | **不移植**：Tauri 的 webview 没有 preload / sandbox 那套开关 |
 
 use hm_contract::overlay::{OverlayHotkeyAction, OverlayHotkeyPayload, OverlayRectVM};
 use hm_contract::types::{DipRect, HsWindowVM};
 
-/// 多窗口 `state` 推送合并窗口（TS `BROADCAST_DEBOUNCE_MS`）。
+/// 多窗口 `state` 推送合并窗口。
 pub const BROADCAST_DEBOUNCE_MS: u64 = 80;
 
 /// 跟窗采样节拍：进程内 `hm_memory::window::WindowTracker` 每 150 ms 采一次（规格 §2.4）。
@@ -80,7 +53,7 @@ pub struct OverlayShowInput {
     pub hs_minimized: Option<bool>,
     /// 设置项 `overlayHideWhenUnfocused`
     pub hide_when_unfocused: bool,
-    /// 前台窗口是**本进程的悬浮层 / 独立面板窗**（UI-01）。
+    /// 前台窗口是**本进程的悬浮层 / 独立面板窗**。
     ///
     /// 独立面板窗可聚焦（搜索框要收键盘），用户点它时前台就变成 HearthMate：
     /// 若仍按「炉石不在前台」处理，150 ms 后失焦隐藏，面板闪没。这种情况下用户仍在「玩炉石」，
@@ -113,14 +86,14 @@ pub fn overlay_should_show(o: &OverlayShowInput) -> bool {
     if o.streamer_mode {
         return true;
     }
-    // 前台是自家悬浮层 / 面板时按「炉石在前台」算（UI-01）
+    // 前台是自家悬浮层 / 面板时按「炉石在前台」算
     if o.hide_when_unfocused && o.hs_foreground == Some(false) && !o.own_overlay_foreground {
         return false;
     }
     true
 }
 
-/// 前台窗口句柄是不是本进程的悬浮层 / 独立面板之一（UI-01）。
+/// 前台窗口句柄是不是本进程的悬浮层 / 独立面板之一。
 ///
 /// 句柄按 `isize` 比（Win32 `HWND` 的整数值）；`0` / 缺省 = 没有前台窗口，不算。
 /// 主窗**不**在 `own` 里：切到主窗就是离开了游戏，照常失焦隐藏。
@@ -129,10 +102,10 @@ pub fn foreground_is_own_overlay(foreground: Option<isize>, own: &[isize]) -> bo
     foreground.is_some_and(|h| h != 0 && own.contains(&h))
 }
 
-/// 场景标志（TS `overlaySceneFlags`）。
+/// 场景标志。
 ///
 /// Arena.log 已离开选秀态（做好准备等）时，勿因内存里残留的三选一或 DRAFT 场景吊着悬浮层；
-/// 地下竞技场输后重抽（REDRAFTING）仍是选秀态（B3-12，谓词见 `arena_offer_ui_drafting`）。
+/// 地下竞技场输后重抽（REDRAFTING）仍是选秀态（谓词见 `arena_offer_ui_drafting`）。
 #[must_use]
 pub fn overlay_scene_flags(
     scene: Option<&str>,
@@ -146,7 +119,7 @@ pub fn overlay_scene_flags(
     (gameplay, scene == Some("DRAFT") || has_arena_choices)
 }
 
-/// 运行平台（AR-07）。
+/// 运行平台。
 ///
 /// 取代与 `std::env::consts::OS` 的字符串比较：那张表是 Node 的 `process.platform`
 /// 口径（`"win32"`），Rust 的是 `"windows"`——照抄过来的 `== "win32"` 在 Windows 上恒假，
@@ -174,13 +147,13 @@ impl Platform {
     }
 }
 
-/// Windows 上炉石已退出则隐藏 overlay；其它平台不跟进程走（TS `hideOverlayWhenHsExited`）。
+/// Windows 上炉石已退出则隐藏 overlay；其它平台不跟进程走。
 #[must_use]
 pub fn hide_overlay_when_hs_exited(platform: Platform, hs_process_running: bool) -> bool {
     platform.is_windows() && !hs_process_running
 }
 
-/// 窗口显隐动作（TS `windowVisibilityAction`）：避免无变化时反复调用 show/hide。
+/// 窗口显隐动作：避免无变化时反复调用 show/hide。
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum WindowVisibilityAction {
     Show,
@@ -201,13 +174,13 @@ pub fn window_visibility_action(should_show: bool, is_visible: bool) -> WindowVi
 
 // `hs_window_fingerprint` / `hs_window_to_vm`（吃 `hm_memory::protocol::HsWindow`）留在 hm-app `policy.rs`。
 
-/// 跟窗快照是否还新鲜（TS `hsWindowFresh`）。
+/// 跟窗快照是否还新鲜。
 #[must_use]
 pub fn hs_window_fresh(vm: Option<&HsWindowVM>, now: i64, ttl_ms: i64) -> bool {
     vm.is_some_and(|v| now - v.updated_at < ttl_ms)
 }
 
-/// 全屏透明窗的目标矩形（TS `overlayTargetBounds`）。
+/// 全屏透明窗的目标矩形。
 ///
 /// 能跟窗就贴炉石**客户区**（O2/O3——舞台按客户区算，任务栏不再啃掉 40px），
 /// 否则回落到显示器工作区（跟窗关闭 / `present=false` / 快照过期 / 客户区过小）。
@@ -231,7 +204,7 @@ fn followable_hs_window(hs_window: Option<&HsWindowVM>, now: i64) -> Option<&HsW
     })
 }
 
-/// 跟窗目标怎么下发给悬浮层（IR-D-23）。
+/// 跟窗目标怎么下发给悬浮层。
 #[derive(Debug, Clone, PartialEq)]
 pub enum OverlayPlacement {
     /// 贴炉石客户区：直接下发**物理**像素（炉石的客户区本来就是物理像素，不绕逻辑坐标）。
@@ -279,7 +252,7 @@ pub struct PhysicalClient {
     pub h: i32,
 }
 
-/// 跟窗目标（IR-D-23）：能跟窗（同 [`overlay_target_bounds`] 的新鲜度与尺寸门槛）时直接给炉石
+/// 跟窗目标：能跟窗（同 [`overlay_target_bounds`] 的新鲜度与尺寸门槛）时直接给炉石
 /// 客户区的**物理**像素（`client` 取自同一帧的原始快照，`present=false` 或无客户区为 `None`），
 /// 否则回落工作区（逻辑像素）。hm-app 的 `policy::overlay_placement` 吃原始快照、转好后调这里。
 ///
@@ -318,7 +291,7 @@ pub fn overlay_placement_for_client(
 
 /// 几何缓存是否已与跟窗目标一致（一致就别再下发）。
 ///
-/// 按**物理**外框比（IR-D-23）：缓存的几何来自窗口事件（物理像素）与设几何后的回写；逻辑比对在
+/// 按**物理**外框比：缓存的几何来自窗口事件（物理像素）与设几何后的回写；逻辑比对在
 /// 混合 DPI 下会把「落在错误位置」判成「已相等」。逻辑目标按缓存里的缩放换算（同 tao）。
 #[must_use]
 pub fn overlay_placement_matches(geom: &OverlayGeom, placement: &OverlayPlacement) -> bool {
@@ -331,7 +304,7 @@ pub fn overlay_placement_matches(geom: &OverlayGeom, placement: &OverlayPlacemen
 ///
 /// `rects` 为空（前端还没上报 / 面板全收起）时一律忽略——这正是「透明层不该吃掉点击」的缺省。
 ///
-/// 锁定态（D-12，WP-3A）：平时恒穿透、连命中测试都不做；**按住 Alt** 时照未锁定一样按矩形
+/// 锁定态：平时恒穿透、连命中测试都不做；**按住 Alt** 时照未锁定一样按矩形
 /// 命中测试——光标压在面板上即临时取消穿透（看说明 / 滚动奥秘候选 / 悬停调度评分块），
 /// 松开 Alt 的下一拍恢复。Tauri 的 `set_ignore_cursor_events(true)` 没有 Electron
 /// `forward:true` 那样的鼠标转发，webview 在穿透态收不到任何事件，所以 Alt 只能由 Rust 侧读
@@ -353,7 +326,7 @@ pub fn click_through_should_ignore(
     !rects.iter().any(|r| r.contains(x, y))
 }
 
-/// 悬浮层窗口几何的缓存（AR-09）：**物理像素**的外框左上角 + 内容区尺寸、缩放、可见性。
+/// 悬浮层窗口几何的缓存：**物理像素**的外框左上角 + 内容区尺寸、缩放、可见性。
 ///
 /// 穿透轮询 60 fps，旧实现每拍 4 次跨线程往返主线程（`is_visible` / `scale_factor` /
 /// `outer_position` / `inner_size`），主线程一卡穿透就跟着停。现在只在建窗 / 设几何 /
@@ -400,10 +373,10 @@ impl OverlayGeom {
     }
 }
 
-/// 穿透轮询一拍的结论（AR-09：只吃缓存的几何）。
+/// 穿透轮询一拍的结论（只吃缓存的几何）。
 ///
 /// `None` = 这一拍什么都不做（没有悬浮层 / 未显示 / 缩放非法）；否则 `Some(ignore)`。
-/// 光标是屏幕物理像素，矩形是相对窗口左上角的逻辑像素。`alt_down` 只在锁定态有意义（D-12）。
+/// 光标是屏幕物理像素，矩形是相对窗口左上角的逻辑像素。`alt_down` 只在锁定态有意义。
 #[must_use]
 pub fn click_through_decision(
     geom: Option<&OverlayGeom>,
@@ -419,13 +392,13 @@ pub fn click_through_decision(
     Some(click_through_should_ignore(locked, alt_down, rects, cursor))
 }
 
-/// 主进程 → 悬浮层的「Alt 临时交互」通道（D-12）：载荷是 `bool`（进入 / 退出）。
+/// 主进程 → 悬浮层的「Alt 临时交互」通道：载荷是 `bool`（进入 / 退出）。
 ///
 /// 退出时 webview 已经又被设成穿透、收不到任何鼠标事件——Alt 唤出的说明 / 卡牌大图没有
 /// `mouseout` 可以收起，只能由宿主推一条事件告诉它。
 pub const OVERLAY_PEEK_CHANNEL: &str = hm_contract::ipc::events::OVERLAY_PEEK;
 
-/// 这一拍是否处于「锁定 + 按住 Alt + 光标压在面板上」的临时交互态（D-12）。
+/// 这一拍是否处于「锁定 + 按住 Alt + 光标压在面板上」的临时交互态。
 ///
 /// `ignore` 是同一拍 [`click_through_decision`] 的结论：只有锁定态下被 Alt 解除的那一种才算。
 #[must_use]
@@ -433,7 +406,7 @@ pub fn alt_peek_active(locked: bool, alt_down: bool, ignore: bool) -> bool {
     locked && alt_down && !ignore
 }
 
-/// 前端上报（`overlay-set-ignore`）的穿透请求落到期望值上（D-12）。
+/// 前端上报（`overlay-set-ignore`）的穿透请求落到期望值上。
 ///
 /// - 未锁定：照前端请求（与 TS `overlayClickThroughIgnore(false, x)` 同）；
 /// - 锁定且不在 Alt 临时交互态：恒穿透（同 TS）；
@@ -451,7 +424,7 @@ pub fn overlay_ignore_from_request(locked: bool, peek: bool, request: bool, curr
 
 /* ───────────────────────── 主窗 / 托盘 / 剪贴板 ───────────────────────── */
 
-/// 托盘模式：非退出关闭改隐藏（TS `mainWindowCloseShouldHide`）。
+/// 托盘模式：非退出关闭改隐藏。
 ///
 /// `tray_present` 是硬前提——托盘建不出来时仍去隐藏，会得到一个「窗口没了、托盘也没有」的僵尸进程。
 #[must_use]
@@ -463,13 +436,13 @@ pub fn main_window_close_should_hide(
     !is_quitting && minimize_to_tray && tray_present
 }
 
-/// 托盘驻留：有托盘且非退出时，窗口全关也不退出（TS `shouldStayAliveForTray`）。
+/// 托盘驻留：有托盘且非退出时，窗口全关也不退出。
 #[must_use]
 pub fn should_stay_alive_for_tray(has_tray: bool, is_quitting: bool) -> bool {
     has_tray && !is_quitting
 }
 
-/* ───────────────────────── 显示器增删 / 缩放（CR-54） ───────────────────────── */
+/* ───────────────────────── 显示器增删 / 缩放 ───────────────────────── */
 
 /// 一台显示器的几何指纹：物理位置 / 尺寸、工作区、缩放（缩放按位存，便于 `Eq`）。
 #[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord)]
@@ -547,12 +520,12 @@ impl DisplayWatch {
     }
 }
 
-/// 一台显示器的逻辑几何（A2-03）：整屏与工作区，都按**该屏自己的**缩放换算（物理 / scale）。
+/// 一台显示器的逻辑几何：整屏与工作区，都按**该屏自己的**缩放换算（物理 / scale）。
 ///
 /// 与面板几何的换算口径一致：hm-app `windows` 存面板位置时用的是窗口所在屏的缩放，
 /// tao 建窗时也按「逻辑坐标 × 某屏缩放落在该屏内」挑**枚举顺序第一块**屏。混合 DPI 下不同屏的
 /// 逻辑矩形会互相重叠（低 DPI 主屏 + 高 DPI 副屏时，副屏左段的逻辑坐标同时落在主屏里），光凭逻辑
-/// 坐标分不清是哪块屏、重叠相等时两边都取靠前的主屏（IR2-J-05）。所以面板另存物理左上角并按物理
+/// 坐标分不清是哪块屏、重叠相等时两边都取靠前的主屏。所以面板另存物理左上角并按物理
 /// 像素复位（`windows::resolve_extra_panel_placement`），按逻辑矩形匹配只是没有物理坐标的旧数据的回落。
 #[derive(Debug, Clone, PartialEq)]
 pub struct MonitorArea {
@@ -580,7 +553,7 @@ pub fn gap_distance_sq(a: &DipRect, b: &DipRect) -> f64 {
     dx * dx + dy * dy
 }
 
-/// 矩形落在哪块显示器上（A2-03，Electron `screen.getDisplayMatching` 的对位；Windows 上
+/// 矩形落在哪块显示器上（Electron `screen.getDisplayMatching` 的对位；Windows 上
 /// Chromium 走 `MonitorFromRect(MONITOR_DEFAULTTONEAREST)`）：
 /// 重叠面积最大者；与任何屏都不重叠（副屏拔掉、坐标漂出去）取空隙最近者；
 /// 同分取枚举顺序靠前的。没有显示器返回 `None`（调用方回落主屏）。
@@ -606,7 +579,7 @@ pub fn display_matching(rect: &DipRect, monitors: &[MonitorArea]) -> Option<usiz
     nearest.map(|(i, _)| i)
 }
 
-/// `RunEvent::ExitRequested` 怎么处理（TS `before-quit` + `window-all-closed` 两段合一，CR-52 / CR-53）。
+/// `RunEvent::ExitRequested` 怎么处理（TS `before-quit` + `window-all-closed` 两段合一）。
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum ExitRequestPlan {
     /// 我方正在重建主窗，暂时没有窗口：仅拦下隐式窗口全关退出。
@@ -631,13 +604,13 @@ pub struct ExitRequestInput {
     pub is_quitting: bool,
     /// OBS 集成在跑（TS `ctx.obsClient` 非空）。
     pub obs_running: bool,
-    /// 已经为 OBS 拦过一次（TS `obsQuitSettled`）。
+    /// 已经为 OBS 拦过一次。
     pub obs_settled: bool,
     /// 这次退出拦得住（Tauri 的 `restart()` 拦不住）。
     pub can_prevent: bool,
 }
 
-/// 退出时先等 OBS 停录；已 settle 过就不再拦（`obs.ts:170 obsShouldHoldQuit`）。
+/// 退出时先等 OBS 停录；已 settle 过就不再拦。
 ///
 /// 从 hm-app `integrations/obs.rs` 搬来（WP-2C W1 / P1-1），那边留 `pub use`。
 #[must_use]
@@ -660,7 +633,7 @@ pub fn exit_request_plan(input: ExitRequestInput) -> ExitRequestPlan {
     ExitRequestPlan::Shutdown
 }
 
-/// 第二个实例启动时本进程怎么办（单实例插件的回调，IR2-J-13）。
+/// 第二个实例启动时本进程怎么办（单实例插件的回调）。
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum SecondInstancePlan {
     /// 常态：把主窗拉到前台（Electron 版 `second-instance` 同语义）
@@ -680,13 +653,13 @@ pub fn second_instance_plan(is_quitting: bool, smoke: bool) -> SecondInstancePla
     }
 }
 
-/// 关掉「常驻托盘图标」（托盘被拆）时要不要把主窗拉回来（TS `trayDisabledShouldRevealMain`）：主窗藏着且不是冒烟。
+/// 关掉「常驻托盘图标」（托盘被拆）时要不要把主窗拉回来：主窗藏着且不是冒烟。
 #[must_use]
 pub fn tray_disabled_should_reveal_main(visible: bool, smoke: bool) -> bool {
     !visible && !smoke
 }
 
-/// 「我方回合」提醒闪哪扇窗的任务栏按钮（IR2-D-03）。
+/// 「我方回合」提醒闪哪扇窗的任务栏按钮。
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum TurnFlashTarget {
     /// 主窗在任务栏上（可见，含最小化）：闪主窗（TS `mainWin.flashFrame(true)` 同口径）
@@ -708,13 +681,13 @@ pub fn turn_flash_target(main_on_taskbar: bool, hs_hwnd: Option<isize>) -> TurnF
     }
 }
 
-/// `inGame` 且 `myTurn` 从 false→true 时任务栏闪烁（TS `shouldFlashTurn`）。
+/// `inGame` 且 `myTurn` 从 false→true 时任务栏闪烁。
 #[must_use]
 pub fn should_flash_turn(notify_enabled: bool, my_turn: bool, last_my_turn: bool) -> bool {
     notify_enabled && my_turn && !last_my_turn
 }
 
-/// 剪贴板轮询节拍（TS `clipboardPollIntervalMs`）：托盘隐藏且炉石未运行时降频。
+/// 剪贴板轮询节拍：托盘隐藏且炉石未运行时降频。
 #[must_use]
 pub fn clipboard_poll_interval_ms(hidden_to_tray: bool, hs_running: bool) -> u64 {
     if hidden_to_tray && !hs_running {
@@ -754,14 +727,14 @@ pub fn update_check_should_schedule(check_updates: bool, already_scheduled: bool
     check_updates && !already_scheduled
 }
 
-/// 卡组库里的下一套（「下一套卡组」的**唯一**实现：热键与悬浮层工具条都经宿主走到这里，IR2-C-06）。
+/// 卡组库里的下一套（「下一套卡组」的**唯一**实现：热键与悬浮层工具条都经宿主走到这里）。
 ///
 /// - 库为空 → `None`；当前卡组不在库里（手动粘贴的临时牌表、竞技场套牌）→ 库里第一套。
-/// - 当前卡组先按码文本、认不出再按**牌表指纹**在库里定位（IR-G-04：同一副牌的另一种写法——游戏收藏
+/// - 当前卡组先按码文本、认不出再按**牌表指纹**在库里定位（同一副牌的另一种写法——游戏收藏
 ///   复制的官方码、旧码缺尾 0x00、多 owner 备牌排序——文本不同，按文本比较会认不出、回到第一套）。
 /// - 从当前位置往后（到底回绕）找第一套**牌表与当前不同**的：库里同一牌表存了多份（连点两次「保存
 ///   当前卡组」即得同码两份；游戏码与组卡器码各存一份即同牌表两份）时，旧实现「下一套」恰好是另一份
-///   同牌表、导入后什么都没变，原地打转、永远到不了真正的下一套（IR2-C-06）。
+///   同牌表、导入后什么都没变，原地打转、永远到不了真正的下一套。
 /// - 库里每一套都与当前同牌表（只存了这一套，或存了它的几份）→ `None`：没有可换的。
 #[must_use]
 pub fn next_deck_code(decks: &[String], current_code: Option<&str>) -> Option<String> {
@@ -786,7 +759,7 @@ pub fn next_deck_code(decks: &[String], current_code: Option<&str>) -> Option<St
 
 /* ───────────────────────────── 独立面板 ───────────────────────────── */
 
-/// 四个独立面板（TS `EXTRA_PANELS`）。
+/// 四个独立面板。
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
 pub enum ExtraPanel {
     Deck,
@@ -882,7 +855,7 @@ impl ExtraPanel {
     }
 }
 
-/// 独立面板窗显隐的输入（IR-F-02）。
+/// 独立面板窗显隐的输入。
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
 pub struct ExtraPanelShowInput {
     /// 全屏层该不该显示（[`overlay_should_show`] 的结论）
@@ -893,7 +866,7 @@ pub struct ExtraPanelShowInput {
     pub arena_drafting: bool,
 }
 
-/// 某一扇独立面板窗该不该显示（IR-F-02）。
+/// 某一扇独立面板窗该不该显示。
 ///
 /// 全屏层该显示是前提；再按面板所属模式分：选秀期只出竞技场窗，战棋局只出战棋窗，其余
 /// （构筑 / 竞技场对局、预览）只出卡组与对手两扇。旧口径四扇窗同一个结论：构筑局里战棋 /
@@ -935,7 +908,7 @@ impl OverlayHotkey {
     }
 }
 
-/// 热键设置键 → 动作（TS `OVERLAY_HOTKEY_BINDINGS`）。
+/// 热键设置键 → 动作。
 ///
 /// `toggle-lock` 与 `next-deck` 的**权威动作在主进程**（改设置 / 换卡组），
 /// 推送只是让悬浮层能就地给一句反馈；`toggle-panel` 纯粹是渲染层的显隐，主进程只转发。
@@ -984,9 +957,9 @@ pub const OVERLAY_HOTKEY_BINDINGS: [(&str, OverlayHotkey); 6] = [
     ),
 ];
 
-/// 加速键归一：去首尾空白，空白串 = 未配置（TS `overlayHotkeyAccel`）。
+/// 加速键归一：去首尾空白，空白串 = 未配置。
 ///
-/// 口径单源在 [`hm_contract::hotkey::normalize_accel`]（M-08 ②，WASM 批 3 下沉到 `hm-contract`）：设置页捕获器
+/// 口径单源在 [`hm_contract::hotkey::normalize_accel`]（WASM 批 3 下沉到 `hm-contract`）：设置页捕获器
 /// （`hm-ui`）、设置净化与注册前（`hotkeys::parse_accelerator`）共用这一份。
 #[must_use]
 pub fn normalize_hotkey_accel(raw: &str) -> String {
@@ -1002,7 +975,7 @@ pub const LOST_WINDOW_REBUILD_MAX: u32 = 5;
 /// 再建次数统计窗口。
 pub const LOST_WINDOW_REBUILD_WINDOW_MS: i64 = 60_000;
 
-/// 窗口丢失后是否允许再建（TS `lostWindowRebuildAllowed`）。
+/// 窗口丢失后是否允许再建。
 ///
 /// 应用退出 / 我方主动 destroy / 用户点关闭 → 绝不再建（避免退出死循环）。
 #[must_use]
@@ -1018,7 +991,7 @@ pub fn lost_window_rebuild_allowed(
     should_be_visible
 }
 
-/// 时间窗耗尽则重置计数；窗内超过上限则拒绝（TS `lostWindowRebuildBudgetOk`）。
+/// 时间窗耗尽则重置计数；窗内超过上限则拒绝。
 #[must_use]
 pub fn lost_window_rebuild_budget_ok(
     attempts: u32,
@@ -1033,7 +1006,7 @@ pub fn lost_window_rebuild_budget_ok(
     (attempts < max_attempts, false)
 }
 
-/// 防抖 + 次数上限的再建闸门（TS `LostWindowRebuildGate`）。
+/// 防抖 + 次数上限的再建闸门。
 ///
 /// Rust 侧把「调度」交还给调用方：`request` 只回答「现在准不准再建、要不要等防抖」，
 /// 真正的定时器在 hm-app `windows` 里用 `tauri::async_runtime` 起——
@@ -1144,7 +1117,7 @@ pub enum RecoveryPlan {
     Skip(&'static str),
 }
 
-/// 窗口丢失后的补建编排（AR-10）：[`LostWindowRebuildGate`] 真正接进来的那一层。
+/// 窗口丢失后的补建编排：[`LostWindowRebuildGate`] 真正接进来的那一层。
 ///
 /// 口径与 TS `mainWindows.ts` 一致：悬浮层一道闸门，四个独立面板**共用**一道闸门
 /// （400 ms 防抖把同一阵崩溃里丢的几扇合成一次补建，60 s 内至多 5 次）。
@@ -1160,11 +1133,11 @@ pub struct WindowRecovery {
     overlay_created: bool,
     /// 崩溃风暴的日志只打一次，别每 150 ms 刷屏
     storm_logged: bool,
-    /// 主窗渲染进程失败后的 reload 闸门（IR2-D-01：与补建同一套防抖 / 60 s 至多 5 次）
+    /// 主窗渲染进程失败后的 reload 闸门（与补建同一套防抖 / 60 s 至多 5 次）
     main_reload_gate: LostWindowRebuildGate,
     /// 主窗崩溃风暴只告警一次（弹框 + error 日志）；浏览器进程反复退出（不再自动重启）共用这一位
     main_storm_announced: bool,
-    /// 本进程已因 WebView2 浏览器进程退出要求过整应用重启（IR2-D-01 ②）：其余 webview 随后各报一次，只算同一次
+    /// 本进程已因 WebView2 浏览器进程退出要求过整应用重启：其余 webview 随后各报一次，只算同一次
     browser_restart_requested: bool,
     /// 上一个进程因浏览器进程退出而自动重启的时刻（墙钟毫秒，宿主经环境变量交下来）
     prior_browser_restart_ms: Option<i64>,
@@ -1281,7 +1254,7 @@ impl WindowRecovery {
         self.panels_pending.clear();
     }
 
-    /// 主窗渲染进程失败（IR2-D-01）：要不要 reload、多久之后。风暴（60 s 内已 reload 5 次）时停手，
+    /// 主窗渲染进程失败：要不要 reload、多久之后。风暴（60 s 内已 reload 5 次）时停手，
     /// 并且只在这一轮风暴的第一次要求告警。
     pub fn on_main_render_failed(&mut self, is_quitting: bool, now_ms: i64) -> RenderFailurePlan {
         if is_quitting {
@@ -1304,12 +1277,12 @@ impl WindowRecovery {
         self.main_reload_gate.fire();
     }
 
-    /// 记下上一个进程因浏览器进程退出而自动重启的时刻（IR2-D-01 ②；宿主从继承的环境变量读出，没有为 `None`）。
+    /// 记下上一个进程因浏览器进程退出而自动重启的时刻（宿主从继承的环境变量读出，没有为 `None`）。
     pub fn set_prior_browser_restart(&mut self, at_ms: Option<i64>) {
         self.prior_browser_restart_ms = at_ms;
     }
 
-    /// WebView2 浏览器进程退出（IR2-D-01 ②）：主窗、悬浮层、各面板共用的 WebView2 环境已失效，reload 必然失败
+    /// WebView2 浏览器进程退出：主窗、悬浮层、各面板共用的 WebView2 环境已失效，reload 必然失败
     /// （真机 `0x8007139F`），只能整应用重启一次。每扇 webview 各报一次，只有第一次要求重启；上一个进程因同一原因
     /// 重启后不到 [`BROWSER_RESTART_COOLDOWN_MS`] 又退出 → 不再重启（免得无限重启），告警一次。
     pub fn on_browser_process_exited(&mut self, now_ms: i64) -> RenderFailurePlan {
@@ -1330,10 +1303,10 @@ impl WindowRecovery {
     }
 }
 
-/// 浏览器进程退出后自动重启的冷却（IR2-D-01 ②）：上一个进程因此重启后这么久之内又退出，就不再自动重启。
+/// 浏览器进程退出后自动重启的冷却：上一个进程因此重启后这么久之内又退出，就不再自动重启。
 pub const BROWSER_RESTART_COOLDOWN_MS: i64 = 60_000;
 
-/* ─────────────────────── WebView2 渲染进程失败（IR2-D-01） ─────────────────────── */
+/* ─────────────────────── WebView2 渲染进程失败 ─────────────────────── */
 
 /// `COREWEBVIEW2_PROCESS_FAILED_KIND` 的取值（WebView2 SDK；与 `webview2-com-sys` 同值）。
 pub mod process_failed_kind {
@@ -1407,7 +1380,7 @@ impl RenderProcessFailure {
     }
 }
 
-/// 渲染进程失败之后怎么办（IR2-D-01）。
+/// 渲染进程失败之后怎么办。
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum RenderFailurePlan {
     /// 主窗：`ms` 后 reload（防抖 + 60 s 内至多 5 次）
@@ -1420,7 +1393,7 @@ pub enum RenderFailurePlan {
     /// 主窗崩溃风暴：不再 reload；`announce` 为真时告警一次（error 日志 + 原生错误框）。
     /// 浏览器进程在自动重启后的冷却期内又退出，同样落到这里（不再重启）
     Storm { announce: bool },
-    /// WebView2 浏览器进程退出（IR2-D-01 ②）：环境已失效，reload / 原地补建都救不回来——整应用重启一次
+    /// WebView2 浏览器进程退出：环境已失效，reload / 原地补建都救不回来——整应用重启一次
     /// （主窗、悬浮层、面板一并重建）。同一进程里只给一次，其余 webview 的同一事件得 [`Self::AlreadyPending`]
     RestartApp,
     /// 渲染进程初次未响应：先停写状态流、待整份重发；宿主另在恢复期内观察有效心跳，持续无响应才恢复窗口。
@@ -1435,7 +1408,7 @@ pub const SKIP_SELF_HEALING: &str = "WebView2 会自行重启这个子进程，�
 /// 不是本应用登记的窗口。
 pub const SKIP_UNKNOWN_WINDOW: &str = "不是本应用登记的窗口";
 
-/// [`RenderFailurePlan`] 的判定（纯状态机，IR2-D-01）。
+/// [`RenderFailurePlan`] 的判定（纯状态机）。
 ///
 /// 只有「浏览器进程退出」（整个 WebView2 环境没了，每扇 webview 各报一次）与「渲染进程退出」
 /// （崩溃 / 被杀 / OOM）需要恢复：渲染进程退出时主窗 reload，悬浮层 / 面板销毁后补建；浏览器进程退出时
@@ -1511,7 +1484,7 @@ mod tests {
         }
     }
 
-    /// A2-03：Electron `screen.getDisplayMatching`（Windows 上是 `MonitorFromRect(…NEAREST)`）
+    /// Electron `screen.getDisplayMatching`（Windows 上是 `MonitorFromRect(…NEAREST)`）
     /// 的对位——重叠面积最大者；都不重叠取最近；没有显示器为 `None`。
     #[test]
     fn display_matching_prefers_largest_overlap_then_nearest() {
@@ -1584,7 +1557,7 @@ mod tests {
         );
     }
 
-    /// AR-09：穿透轮询只吃缓存的几何——窗口未显示 / 缓存缺失时不动作，
+    /// 穿透轮询只吃缓存的几何——窗口未显示 / 缓存缺失时不动作，
     /// 混合 DPI（1.5）与非零原点下命中换算正确。
     #[test]
     fn click_through_decision_uses_cached_geometry_only() {
@@ -1625,7 +1598,7 @@ mod tests {
             click_through_decision(Some(&geom), true, false, &rects, inside),
             Some(true)
         );
-        // 锁定 + 按住 Alt（D-12）：照常命中测试，压在面板上即临时取消穿透
+        // 锁定 + 按住 Alt：照常命中测试，压在面板上即临时取消穿透
         assert_eq!(
             click_through_decision(Some(&geom), true, true, &rects, inside),
             Some(false)
@@ -1652,7 +1625,7 @@ mod tests {
         assert!((back.x - 1_000.0).abs() < 1e-9 && (back.height - 720.0).abs() < 1e-9);
     }
 
-    /// UI-01：点了一下悬浮层 / 独立面板（前台变成本进程的这扇窗）不算失焦，不隐藏。
+    /// 点了一下悬浮层 / 独立面板（前台变成本进程的这扇窗）不算失焦，不隐藏。
     #[test]
     fn clicking_our_own_overlay_does_not_count_as_unfocused() {
         let o = OverlayShowInput {
@@ -1778,7 +1751,7 @@ mod tests {
             overlay_scene_flags(Some("GAMEPLAY"), true, Some("DRAFTING")),
             (true, true)
         );
-        // B3-12：地下竞技场输后重抽（REDRAFTING）也是选秀态，悬浮层照常进竞技场态
+        // 地下竞技场输后重抽（REDRAFTING）也是选秀态，悬浮层照常进竞技场态
         assert_eq!(
             overlay_scene_flags(Some("DRAFT"), true, Some("REDRAFTING")),
             (false, true)
@@ -1830,7 +1803,7 @@ mod tests {
         assert_eq!(overlay_target_bounds(None, &fallback, 1).height, 1040.0);
     }
 
-    /// IR-D-23：几何缓存按物理外框与跟窗目标比对。旧口径落错的位置（按悬浮层 150% 换算出的
+    /// 几何缓存按物理外框与跟窗目标比对。旧口径落错的位置（按悬浮层 150% 换算出的
     /// (4320,0,2880,1620)）不得被判成「已相等」；设完物理几何后的缓存与目标相等，不再重复下发。
     #[test]
     fn overlay_geometry_cache_compares_physical_bounds() {
@@ -1934,7 +1907,7 @@ mod tests {
     /// IR-G-04（A3-07 的兄弟路径）：「下一套卡组」热键按**牌表指纹**认当前卡组，不按码文本。
     ///
     /// 同一副牌的两种写法（组卡器编码 vs 游戏收藏复制的官方码、多 owner 备牌排序、旧码缺尾 0x00）
-    /// 文本不同：按文本比较认不出当前是库里第几套，回到第 1 套；渲染层早已按指纹认（panel.ts）。
+    /// 文本不同：按文本比较认不出当前是库里第几套，回到第 1 套；渲染层早已按指纹认。
     #[test]
     fn next_deck_code_matches_by_deck_list_not_text() {
         use base64::Engine as _;
@@ -2012,7 +1985,7 @@ mod tests {
         );
     }
 
-    /// D-12（WP-3A）：锁定态按住 Alt 的临时交互状态机。
+    /// 锁定态按住 Alt 的临时交互状态机。
     ///
     /// 一段完整的按键序列（锁定 → 指针在面板上 → 按下 Alt → 前端又报一次 ignore=true →
     /// 松开 Alt），逐拍核对期望值与「临时交互态」的进出，外加两条旁路：未锁定时 Alt 无意义、
@@ -2086,7 +2059,7 @@ mod tests {
         );
     }
 
-    /// CR-54：显示器布局变化探测（TS `screen` 三事件 → 这里轮询比对）。
+    /// 显示器布局变化探测（TS `screen` 三事件 → 这里轮询比对）。
     #[test]
     fn display_watch_detects_add_remove_and_scale() {
         let sig = |x: i32, scale: f64| DisplaySig {
@@ -2116,7 +2089,7 @@ mod tests {
         assert!(watch.observe(vec![sig(0, 1.5)]), "缩放变化");
     }
 
-    /// CR-52 / CR-53：`ExitRequested` 的三种去向。
+    /// `ExitRequested` 的三种去向。
     #[test]
     fn exit_request_plan_covers_tray_obs_and_restart() {
         let base = ExitRequestInput {
@@ -2204,7 +2177,7 @@ mod tests {
         assert_eq!(next_deck_code(&[], Some("a")), None);
     }
 
-    /// IR2-C-06：卡组库里同一牌表存了多份时，「下一套」前进到真正的下一套，不在两份之间原地打转。
+    /// 卡组库里同一牌表存了多份时，「下一套」前进到真正的下一套，不在两份之间原地打转。
     ///
     /// 审阅复现的两组输入：`[a, b, c]` 里 a、b 同牌表不同写法（游戏收藏码 vs 组卡器码），当前 = b——
     /// 旧实现单遍按「文本或指纹相同」取首个，在 a 处命中 → 下一套 = b → 导入 b 无变化，永远到不了 c；
@@ -2328,7 +2301,7 @@ mod tests {
         assert!(!gate.pending());
     }
 
-    /// AR-10：闸门真正接进补建路径——首建不吃防抖；丢失后 400 ms 防抖、60 s 内至多 5 次；
+    /// 闸门真正接进补建路径——首建不吃防抖；丢失后 400 ms 防抖、60 s 内至多 5 次；
     /// 同一阵里丢的几个面板合成一次补建；主动销毁 / 用户关闭 / 退出 / 不该显示时写明理由不补建。
     #[test]
     fn window_recovery_debounces_budgets_and_explains_skips() {
@@ -2424,7 +2397,7 @@ mod tests {
         assert!(!lost_window_rebuild_allowed(false, false, false, false));
     }
 
-    /// IR2-D-01：伪造 `ProcessFailed` 事件——主窗走 reload（防抖、60 s 内至多 5 次，超限停手且只告警
+    /// 伪造 `ProcessFailed` 事件——主窗走 reload（防抖、60 s 内至多 5 次，超限停手且只告警
     /// 一次，过了时间窗再恢复），悬浮层 / 面板走销毁重建，退出中与自愈子进程不动；初次未响应先停写状态流。
     #[test]
     fn render_process_failures_reload_main_rebuild_overlays_and_stop_on_storm() {
@@ -2546,7 +2519,7 @@ mod tests {
         assert_eq!(RenderProcessFailure::default().kind_name(), "unreadable");
     }
 
-    /// 真机缺陷 #1（IR2-D-01 ②）：浏览器进程退出后环境已失效，reload 必然失败（`0x8007139F`）——不论哪扇窗先报，
+    /// 真机缺陷 #1：浏览器进程退出后环境已失效，reload 必然失败（`0x8007139F`）——不论哪扇窗先报，
     /// 都只要求一次整应用重启，其余 webview 的同一事件不重复；不认识的窗口与退出中不动。上一个进程因此重启后
     /// 60 s 内又退出 → 不再重启、只告警一次；过了冷却期照常重启。
     #[test]

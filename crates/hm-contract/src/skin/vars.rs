@@ -123,7 +123,7 @@ fn text_variant(color: Rgb, bg: Rgb) -> String {
     rgb_to_hex(cur)
 }
 
-/// accent → 实底填充色（UI-08）：同色相往深推，直到白字 ≥ 4.5:1 或到头（最多 40 档）。
+/// accent → 实底填充色：同色相往深推，直到白字 ≥ 4.5:1 或到头（最多 40 档）。
 fn fill_variant(color: Rgb) -> Rgb {
     let mut cur = snap(color);
     for _ in 0..40 {
@@ -321,7 +321,7 @@ impl Guard<'_> {
     }
 }
 
-/// 图标 / 细线色在一组承载面上都 ≥ 3:1（IR2-E-06）：不够时同色相逐档（L ±.02）朝远离这组面的方向走，
+/// 图标 / 细线色在一组承载面上都 ≥ 3:1：不够时同色相逐档（L ±.02）朝远离这组面的方向走，
 /// 按落盘后的十六进制判定；走到明度边界仍不够就停在边界。承载面第一项定方向。
 fn ensure_non_text_on_faces(value: &str, faces: &[Rgb]) -> String {
     let (Some(c), Some(first)) = (parse_color(value), faces.first()) else {
@@ -367,7 +367,7 @@ fn css_url(src: &str) -> String {
 
 /* ───────────────────────── 明暗判据 ───────────────────────── */
 
-/// 真实底色的明暗档（IR-E2-06）：`skin.base` 只是调色板挑的哪一套（名义），真正画在屏上的底色是
+/// 真实底色的明暗档：`skin.base` 只是调色板挑的哪一套（名义），真正画在屏上的底色是
 /// `--hm-base`（`surface.baseColor` 解出来那个）。宿主属性 `data-base` / `color-scheme` 按它定。
 #[must_use]
 pub fn resolved_surface_tone(skin: &SkinJson) -> SkinTone {
@@ -380,7 +380,7 @@ pub fn resolved_surface_tone(skin: &SkinJson) -> SkinTone {
     SkinTone::of_rgb(parse_color(&base_color).unwrap_or(Rgb::opaque(21.0, 21.0, 23.0)))
 }
 
-/// 卡图行（tile）所在面板面的明暗档（IR-H2-02-r2 / IR2-F-01）：主窗与 `data-base` 同口径；悬浮层 /
+/// 卡图行（tile）所在面板面的明暗档：主窗与 `data-base` 同口径；悬浮层 /
 /// 独立面板窗看面板面 `overlay.surfaceRgb`。宿主注入器把它写成 `html[data-tile-tone]`。
 #[must_use]
 pub fn tile_surface_tone(skin: &SkinJson, host: SkinHost) -> SkinTone {
@@ -417,7 +417,7 @@ struct Ctx<'a> {
     light: bool,
     base_color: String,
     bg_rgb: Rgb,
-    /// 真实底色明暗（D2-01）
+    /// 真实底色明暗
     surf_base: SkinTone,
     /// 对比底：主窗是底色，悬浮层 / solo 是面板面
     contrast_bg: Rgb,
@@ -435,7 +435,7 @@ struct Semantic {
     warn: String,
 }
 
-/// 面 / 线（D2-01 / IR2-F-01）：侧栏 / 浮起面 / 线按真实底色或面板面的明暗取；面与底色不同档、
+/// 面 / 线：侧栏 / 浮起面 / 线按真实底色或面板面的明暗取；面与底色不同档、
 /// 线与底色同档时回落到默认调色板在该侧的值。
 fn surfaces(cx: &Ctx<'_>, out: &mut Out) {
     let skin = cx.skin;
@@ -525,7 +525,7 @@ fn texts(cx: &Ctx<'_>, out: &mut Out, guard: &mut Guard<'_>) {
         "--hm-text-3",
         guard.ensure_contrast(&tertiary, cx.contrast_bg, &tertiary_dflt, "text.tertiary"),
     );
-    // 主窗二 / 三级字的 AA 护栏（D1-08 / D2-01）：叠在侧栏 / 卡片 / 输入框 / 嵌套卡片上也要 ≥ 4.5:1
+    // 主窗二 / 三级字的 AA 护栏：叠在侧栏 / 卡片 / 输入框 / 嵌套卡片上也要 ≥ 4.5:1
     if cx.host == SkinHost::Main {
         let mut layers = vec![
             cx.bg_rgb,
@@ -539,7 +539,7 @@ fn texts(cx: &Ctx<'_>, out: &mut Out, guard: &mut Guard<'_>) {
         for t in thin {
             layers.push(over(t, cx.bg_rgb));
         }
-        // 卡片里再叠一层卡片（IR2-E-03）
+        // 卡片里再叠一层卡片
         layers.push(over(thin[0], over(thin[0], cx.bg_rgb)));
         for key in ["--hm-text-2", "--hm-text-3"] {
             let v = ensure_aa_alpha(out.get(key), &layers);
@@ -612,7 +612,7 @@ fn semantic(cx: &Ctx<'_>) -> Semantic {
     }
 }
 
-/// 强调色 + hue 守卫（§2.1.3）+ 对比度兜底 + 主窗图标护栏（IR2-E-06）。改写 `sem.warn`（琥珀回退）。
+/// 强调色 + hue 守卫（§2.1.3）+ 对比度兜底 + 主窗图标护栏。改写 `sem.warn`（琥珀回退）。
 fn accent_color(cx: &Ctx<'_>, out: &Out, sem: &mut Semantic, guard: &mut Guard<'_>) -> String {
     let skin = cx.skin;
     let d = def();
@@ -702,7 +702,7 @@ fn accent_vars(cx: &Ctx<'_>, out: &mut Out, accent: &str) {
         },
     );
     // primary 按钮底：accent 对白字常常不到 4.5:1（默认 #3b8de0 只有 3.46:1），另派生一档实底；
-    // hover / active 只往深走（UI-08）
+    // hover / active 只往深走
     let fill = fill_variant(rgb);
     out.set("--hm-accent-fill", rgb_to_hex(fill));
     out.set(
@@ -752,7 +752,7 @@ fn status_vars(cx: &Ctx<'_>, out: &mut Out, sem: &Semantic, accent: &str, guard:
             text_variant(rgb, cx.contrast_bg)
         };
         out.set(&format!("--hm-{name}-text"), text);
-        // 实底圆点（首启引导「已完成 / 出错」步骤的 .num）上压白色图标 / 数字（IR-E2-05-r1）
+        // 实底圆点（首启引导「已完成 / 出错」步骤的 .num）上压白色图标 / 数字
         if name == "ok" || name == "err" {
             out.set(
                 &format!("--hm-{name}-fill"),
@@ -765,10 +765,10 @@ fn status_vars(cx: &Ctx<'_>, out: &mut Out, sem: &Semantic, accent: &str, guard:
     out.set("--hm-wr-low", "var(--hm-err)");
 }
 
-/// `--hm-stage-*`：舞台格（固定 `--hm-stage-bg`）上的文字 / 语义色 / 细线（§6.12 / §7.7，D2-05）。
+/// `--hm-stage-*`：舞台格（固定 `--hm-stage-bg`）上的文字 / 语义色 / 细线（§6.12 / §7.7）。
 ///
 /// 舞台底是半透明的，背后是游戏画面：明暗按「叠在中灰上」判。皮肤与舞台同向时直接抄已算好的那套
-/// （深色皮肤零变化）；反向时按同向皮肤的口径重算一套（O-06：浅色皮肤下的舞台与深色皮肤下同色）。
+/// （深色皮肤零变化）；反向时按同向皮肤的口径重算一套（浅色皮肤下的舞台与深色皮肤下同色）。
 fn stage_vars(cx: &Ctx<'_>, out: &mut Out, sem: &Semantic) {
     let skin = cx.skin;
     let d = def();
@@ -964,7 +964,7 @@ fn tail_vars(cx: &Ctx<'_>, out: &mut Out) {
     out.set("--hm-motion-enter", ms(js_round(m.base * 0.94)));
 }
 
-/// 完整皮肤 → `--hm-*` 表（TS `skinToCssVars`）。
+/// 完整皮肤 → `--hm-*` 表。
 ///
 /// `host` 决定表面 RGB、对比底与底图层取主窗还是悬浮层的那一份；`Solo` 与 `Overlay` 同表。
 /// `warnings` 给了就收集回退 / 守卫产生的提示（§7.8 回退原因行）。

@@ -26,21 +26,20 @@ pub enum StatusTone {
 /// [`UiText::format`]：要按界面语言本地化的数值（渲染层用 `Intl` 格式化，宿主不预先拼串）。
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Default, Serialize, Deserialize)]
 pub enum UiTextFormat {
-    /// epoch ms → `new Date(num).toLocaleString(lang)`（TS `ui/statusRows.ts` 的 `localTime`）
+    /// epoch ms → `new Date(num).toLocaleString(lang)`
     #[default]
     #[serde(rename = "localTime")]
     LocalTime,
     /// epoch ms → `new Date(num).toLocaleTimeString(lang, { hour: '2-digit', minute: '2-digit' })`
-    ///（TS `ui/cardsStatus.ts` 的 `clockText`）
     #[serde(rename = "clock")]
     Clock,
-    /// 字节数 → `formatByteCount(num, lang)`（TS `src/shared/format.ts`）
+    /// 字节数 → `formatByteCount(num, lang)`
     #[serde(rename = "bytes")]
     Bytes,
 }
 
 contract! {
-    /// 一段由宿主定稿的界面文案（WASM 批 2）：键 + 变量，渲染层只取词插值，不拼句。
+    /// 一段由宿主定稿的界面文案：键 + 变量，渲染层只取词插值，不拼句。
     ///
     /// 渲染规则（按字段先到先得，与 TS `shared/i18n.ts` 的 `t` / `fmt` / `fmtPlural` 同口径）：
     /// 1. `parts` 有值：各段依次渲染，以分隔连接——`sepKey` 有值用 `t(sepKey)`，否则 `sep`（缺省空串）；

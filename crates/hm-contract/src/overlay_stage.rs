@@ -1,17 +1,15 @@
-//! 悬浮层贴屏部件的内容契约（WASM 批 4 O-04 / O-07d，台账 `ir2/raw/C.md` §1.1）：留牌贴牌舞台的逐格评分
+//! 悬浮层贴屏部件的内容契约：留牌贴牌舞台的逐格评分
 //! （[`crate::overlay::OverlayVM::mulligan`]）与对手手牌标记层的逐张胶囊（[`crate::overlay::OverlayVM::hand_markers`]）。
 //!
-//! 此前「舞台上每一格写什么、徽章挂什么色、胶囊上露哪几格、卡名裁到几个字」全在渲染层
-//! （`src/renderer/src/overlayConstructed/mulligan.ts` 的 `mulliganAdvice` / `renderMulliganOnCards`，
-//! `oppHandMarkers.ts` 的 `buildMarkerChip`，`src/shared/overlay/panel.ts` 的 `mulliganOfferCards` /
-//! `mullKeepTone` / `mullKeepAdviceTrusted` / `oppHandMarkerTurn` / `oppHandMarkerName`）。批 4 起由宿主
+//! 此前「舞台上每一格写什么、徽章挂什么色、胶囊上露哪几格、卡名裁到几个字」全在渲染层。
+//! 批 4 起由宿主
 //! （`hm_core::overlay_stage`）按同一套分支算好下发。
 //!
 //! # 分工
 //!
 //! - 显隐门在 [`crate::overlay::OverlayPanelsVM`]（`mulliganStage` / `oppHandMarkers`）；这里只放门开着时的内容；
 //! - 几何（舞台矩形与拖动落位、扇形偏移、拥挤错排、胶囊字号）留给 `hm-ui::geometry`；
-//! - 主播遮罩的 20 s 窗口是对局态 `GameVM.streamerMaskUntil`（O-07g），不在这里。
+//! - 主播遮罩的 20 s 窗口是对局态 `GameVM.streamerMaskUntil`，不在这里。
 //!
 //! 只放纯类型（本 crate 的规矩见 `lib.rs` 模块头）。
 
@@ -57,7 +55,7 @@ stage_contract! {
         /// 格子头行的样本量（样本 1.2k）；没有样本量缺省
         #[serde(skip_serializing_if = "Option::is_none")]
         pub sample: Option<UiText>,
-        /// 格的整段悬停提示（r14，TS `mulligan.ts`：`[c.name || c.cardId, advice.keepTitle].filter(Boolean).join(' · ')`），
+        /// 格的整段悬停提示（TS `mulligan.ts`：`[c.name || c.cardId, advice.keepTitle].filter(Boolean).join(' · ')`），
         /// 渲染层原样写进 `data-tip` / `title`。卡名（空时用 cardId）之后，有留牌率时再接 ` · ` 与「留牌一句」
         ///（`mulliganAdvice` 99–112 的 `keepTitle`）：`meta.keep`（留牌率 / 留牌胜率）+ 来源注记（换行接示例数据或云统计
         /// 来源句；留牌率与留牌胜率有一项从非切片总表补回时不带切片）+ ` · ` 样本 N（原值，不压缩）。卡名、cardId 与
@@ -118,7 +116,7 @@ stage_contract! {
         /// 久持（在手满 4 个游戏回合）：只压一档字色；只写 true
         #[serde(skip_serializing_if = "Option::is_none")]
         pub aged: Option<bool>,
-        /// 入手的游戏回合（r14）：与 `turn` 胶囊文字里的数同一个（悬停键值表「入手回合」行用它，不必从 `turn` 的变量里
+        /// 入手的游戏回合：与 `turn` 胶囊文字里的数同一个（悬停键值表「入手回合」行用它，不必从 `turn` 的变量里
         /// 抠）；调度期（起手、或回合标签还没落地）缺省
         #[serde(default, skip_serializing_if = "Option::is_none")]
         pub round: Option<i64>,

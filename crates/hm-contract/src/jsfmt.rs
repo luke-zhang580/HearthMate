@@ -1,4 +1,4 @@
-//! JS 内建语义口径的纯函数（r13，NEW-r10-panels-03 起）：宿主与 `hm-ui` 下发 / 显示的数字和文本要与 TS 渲染层逐字相同，
+//! JS 内建语义口径的纯函数（NEW-r10-panels-03 起）：宿主与 `hm-ui` 下发 / 显示的数字和文本要与 TS 渲染层逐字相同，
 //! 而 Rust 的默认语义在边界上与 JS 不同——`format!` 与 `Number.prototype.toFixed` 在「恰好一半」时取舍不同，`f64::round`
 //! 与 `Math.round` 在负半轴的 .5 上不同，`Display` 没有 JS 的指数写法，`char::is_whitespace` 与 JS 空白差 U+FEFF / U+0085，
 //! `u8::from_str_radix` 会收 `decodeURIComponent` 拒收的 `%+F`。
@@ -9,7 +9,7 @@
 //! round / Number→String / 百分号解码等同样散有多份副本，口径以本模块为准。宿主直接调用。
 //!
 //! 纯函数、无 IO、可编到 wasm32（同 [`crate::deck_rules`] 的例外）。但 [`js_to_fixed`]、[`js_number_to_string`]、
-//! [`compact_count`] 走 Rust 浮点格式化：hm-ui 的 wasm 目标不得调用（W-7），那边交给 JS，只在原生单测里拿它们作替身。
+//! [`compact_count`] 走 Rust 浮点格式化：hm-ui 的 wasm 目标不得调用，那边交给 JS，只在原生单测里拿它们作替身。
 
 /// JS `Number.prototype.toFixed(digits)`。
 ///

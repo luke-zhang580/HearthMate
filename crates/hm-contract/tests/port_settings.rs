@@ -1,5 +1,5 @@
-//! 批 3 末删 TS 前的单测平移（r13 w3-test-port）：设置页相关 TS 用例里**属于逻辑**、既有 Rust 用例还没逐条覆盖、
-//! 又能在契约层（`hm_contract`）直接表达的断言。逐条映射见 `impl/r13/reports/w3-test-port.md`。
+//! 批 3 末删 TS 前的单测平移：设置页相关 TS 用例里**属于逻辑**、既有 Rust 用例还没逐条覆盖、
+//! 又能在契约层（`hm_contract`）直接表达的断言。
 //!
 //! - uiMode.test「模式判定一律写 !== expert —— 缺 state 时必须安全地落到普通」的数据面（Rust 里是枚举，缺省即普通）；
 //! - uiMode.test 三条删除锁（helpLevel / 关键牌 / 记牌器统计区块）：扫描面从 `src/shared` + `src/renderer/src` 换成
@@ -64,8 +64,8 @@ fn color_skin(preset: &str, base: SkinBase, bg: &str) -> SkinSettings {
     }
 }
 
-/// hm-ui `rows::bg_echo`（私有）的组成链：简单层派生出的底色按派生后的基底取值；纯色模式下与存盘值不同即「让位」
-/// （TS `syncEffectiveBgColorUi`）。返回（取色器回显的底色, hex 旁是否标注「跟随基底」）。
+/// hm-ui `rows::bg_echo`（私有）的组成链：简单层派生出的底色按派生后的基底取值；纯色模式下与存盘值不同即「让位」。
+/// 返回（取色器回显的底色, hex 旁是否标注「跟随基底」）。
 fn bg_echo(s: &SkinSettings, prefers_light: bool) -> (String, bool) {
     let skin = derive_simple(s, prefers_light);
     let effective = resolve_color(&skin.surface.base_color, skin.base, &s.skin_bg_color);
@@ -196,7 +196,7 @@ fn colour_picker_echoes_the_effective_background() {
         bg_echo(&color_skin("slate", SkinBase::Dark, "#151517"), false),
         ("#151517".to_string(), false)
     );
-    // D2-01：点「浅色」的补丁连同底色一起写；按补丁落盘后取色器回显新底色（不再是让位态）
+    // 点「浅色」的补丁连同底色一起写；按补丁落盘后取色器回显新底色（不再是让位态）
     let before = color_skin("slate", SkinBase::Dark, "#151517");
     let patch = base_switch_patch(&before, SkinBase::Light, false);
     assert_eq!(patch.skin_base, SkinBase::Light);

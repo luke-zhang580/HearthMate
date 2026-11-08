@@ -1,4 +1,4 @@
-//! 全局热键的捕获与加速键口径（M-08 ②，WASM 重写批 3；IR2-C-02 / IR2-J-12）：**纯函数、无 IO**。
+//! 全局热键的捕获与加速键口径：**纯函数、无 IO**。
 //!
 //! 原在渲染层 `src/renderer/src/appSettings.ts` 的热键捕获段（`mainKeyOf` / `HOTKEY_NAMED_KEYS` / `accelFromEvent`、
 //! 捕获框 keydown 的 Escape / Backspace / Delete 分支、本应用内重复判定 `normAccel` / `hotkeyClashLabel`）与宿主
@@ -12,26 +12,15 @@
 //!   都走这一份；
 //! - 「是不是同一个组合」（[`parse_accel`] / [`same_accel`] / [`hotkey_clash`]）：照 `global-hotkey` 的
 //!   `parse_hotkey` / `parse_key`（非 macOS 分支：`CommandOrControl` = Ctrl）解析成「修饰键集合 + 键码名」比较，与宿主
-//!   注册前的去重（`hotkey_plan` 按 `Shortcut::id()`，IR2-J-12）同一口径——宿主用例逐项对拍两边的解析结论。
+//!   注册前的去重（`hotkey_plan` 按 `Shortcut::id()`）同一口径——宿主用例逐项对拍两边的解析结论。
 //!   旧渲染层按「小写 + 修饰键排序」的文本比较（`normAccel`）把 `Control+H` / `Ctrl+H` 当成不同组合，宿主却当成
 //!   同一个、注册时报 `duplicate`；解析不了的串才退回那套文本比较。
 //!
 //! 本模块不依赖 serde（也不需要）：入参是渲染层从 `KeyboardEvent` 取出的几个字段，结论是普通 Rust 值。
-//!
-//! # TS → Rust
-//!
-//! | TS | Rust |
-//! | --- | --- |
-//! | `HOTKEY_NAMED_KEYS` + `mainKeyOf` 的字母 / 数字 / 小键盘 / F 键分支 | [`CAPTURE_KEYS`] / [`main_key_of`] |
-//! | `accelFromEvent` | [`accel_from_event`] |
-//! | 捕获框 keydown（Escape 退出 / Backspace·Delete 清空 / 组合键写入） | [`capture_keydown`]，结论 [`HotkeyCapture`] |
-//! | 宿主 `policy::normalize_hotkey_accel` | [`normalize_accel`] |
-//! | `normAccel` + `hotkeyClashLabel` 的比较 | [`same_accel`] / [`hotkey_clash`]（解析口径，见上） |
-//! | `global-hotkey` 的 `parse_hotkey` / `parse_key` | [`parse_accel`]，结论 [`ParsedAccel`] |
 
 /* ───────────────────────────── 捕获：KeyboardEvent → 加速键 ───────────────────────────── */
 
-/// 捕获器能产出的全部主键：`KeyboardEvent.code` → 写进设置的主键名（IR2-C-02）。
+/// 捕获器能产出的全部主键：`KeyboardEvent.code` → 写进设置的主键名。
 ///
 /// 字母 / 数字取 `code` 去掉 `Key` / `Digit` 前缀；小键盘数字写 `num0`…`num9`；F1–F24 原样；其余具名键照 TS
 /// `HOTKEY_NAMED_KEYS`——回车写 `Enter`（`global-hotkey` 不认 Electron 的 `Return`）。宿主 `hotkeys::tests` 逐项断言
@@ -135,7 +124,7 @@ pub const CAPTURE_KEYS: [(&str, &str); 93] = [
     ("Insert", "Insert"),
 ];
 
-/// `KeyboardEvent.code` → 主键名（TS `mainKeyOf`）；捕获不了的键（修饰键本身、Escape、媒体键……）回 `None`。
+/// `KeyboardEvent.code` → 主键名；捕获不了的键（修饰键本身、Escape、媒体键……）回 `None`。
 #[must_use]
 pub fn main_key_of(code: &str) -> Option<&'static str> {
     CAPTURE_KEYS
@@ -163,7 +152,7 @@ pub struct HotkeyKeydown<'a> {
     pub meta_key: bool,
 }
 
-/// keydown → 加速键串（TS `accelFromEvent`）：修饰键按 `Ctrl` / `Alt` / `Shift` / `Super` 的固定顺序在前，主键名
+/// keydown → 加速键串：修饰键按 `Ctrl` / `Alt` / `Shift` / `Super` 的固定顺序在前，主键名
 /// 在后，`+` 连接（Tauri global-shortcut 的写法）。纯修饰键、捕获不了的键、没有修饰键的非 F 键都回 `None`。
 #[must_use]
 pub fn accel_from_event(ev: &HotkeyKeydown<'_>) -> Option<String> {
@@ -192,7 +181,6 @@ pub enum HotkeyCapture {
     /// Escape：退出捕获态并失焦，不写入
     Cancel,
     /// Backspace / Delete：退出捕获态；本行已有值时弹「清空热键」确认（`confirmHotkeyClear`），本来就空则直接失焦
-    /// （IR2-E-37）
     Clear,
     /// 录到一个组合：先查本应用内重复（[`hotkey_clash`]，IR2-G-22：重复则就地提示、不写入），否则写进本行的设置键
     Accel(String),
@@ -459,7 +447,7 @@ pub fn same_accel(a: &str, b: &str) -> bool {
     }
 }
 
-/// 本应用内的热键重复（TS `hotkeyClashLabel`，IR2-G-22 / IR2-J-12）：`others` 是**其余各行**的（设置键, 当前值），
+/// 本应用内的热键重复：`others` 是**其余各行**的（设置键, 当前值），
 /// 按页面 / 注册顺序给出；返回第一个与 `want` 是同一组合的设置键（渲染层再取那一行的标签，没有标签退回它的值）。
 /// 空值的行跳过。
 #[must_use]
@@ -670,7 +658,7 @@ mod tests {
         }
     }
 
-    /// IR2-G-22 / IR2-J-12：本应用内重复按解析口径判（与宿主去重同口径）；空值跳过；解析不了时退回 `normAccel` 文本比较。
+    /// 本应用内重复按解析口径判（与宿主去重同口径）；空值跳过；解析不了时退回 `normAccel` 文本比较。
     #[test]
     fn clash_uses_the_host_dedup_rule() {
         assert!(

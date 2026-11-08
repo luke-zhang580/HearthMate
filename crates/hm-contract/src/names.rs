@@ -2,7 +2,7 @@
 //!
 //! 这些 inherent impl 原本散在 `hm-core` 各模块（`counters` / `rules::deck_affect` / `rules::oracles`）。
 //! 类型迁到本 crate 后，孤儿规则不允许别的 crate 再给它们写 inherent impl，
-//! 所以随类型一起搬来（2026-09-24，WASM 重写批 0）。它们只是 serde 名的手写镜像、不含业务计算，
+//! 所以随类型一起搬来（2026-09-24）。它们只是 serde 名的手写镜像、不含业务计算，
 //! 调用方写法不变（`id.as_str()` / `SpecialCounterId::from_key(..)`）。`TrackedMechanic::as_str` 与变体、
 //! `TRACKED_MECHANICS` 出自同一张表（`types.rs` 的 `tracked_mechanics!`），不在这里。
 //!

@@ -1,5 +1,5 @@
 //! 炉石配置文件的纯逻辑（不读写文件）：`log.config` 与安装目录 `client.config` 的最小行内修正、编码识别与
-//! 按原编码回写的字节、「需要重启炉石」与「炉石在跑却不出对局日志」的客观判定（F2-01）。
+//! 按原编码回写的字节、「需要重启炉石」与「炉石在跑却不出对局日志」的客观判定。
 //!
 //! 从 hm-app `src/log_config.rs` 搬来（WP-2C W1 / P1-2）；读盘 / 原子写（`ensure_log_config`）、
 //! `%LOCALAPPDATA%` 与会话日志目录的探测、落进 `Ctx` 的那一半留在 hm-app，调用方直接从本模块引纯逻辑；
@@ -81,7 +81,7 @@ pub fn clip_log_config_error(message: &str, max: usize) -> String {
     message.chars().take(max).collect()
 }
 
-/// 炉石配置文件（`log.config` / `client.config`）读进来时的编码（B1-12）：写回保持原样，改动只落在我们补的
+/// 炉石配置文件（`log.config` / `client.config`）读进来时的编码：写回保持原样，改动只落在我们补的
 /// ASCII 行上。
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum ConfigEncoding {
@@ -97,7 +97,7 @@ pub enum ConfigEncoding {
     Bytes,
 }
 
-/// 字节 → 文本 + 编码（B1-12）。旧实现 `read_to_string`：非 UTF-8 直接报错、四段永远不补。
+/// 字节 → 文本 + 编码。旧实现 `read_to_string`：非 UTF-8 直接报错、四段永远不补。
 #[must_use]
 pub fn decode_log_config(bytes: &[u8]) -> (String, ConfigEncoding) {
     if let Some(rest) = bytes.strip_prefix(&[0xFF, 0xFE]) {
@@ -290,9 +290,9 @@ impl ConfigDoc {
     }
 }
 
-/// 对 `log.config` 文本做**最小行内修正**（TS `editLogConfigText`）。
+/// 对 `log.config` 文本做**最小行内修正**。
 ///
-/// 行内编辑而非整档重生成（L-04）：注释、空行、未知 section / 键、文件前段的孤儿键
+/// 行内编辑而非整档重生成：注释、空行、未知 section / 键、文件前段的孤儿键
 /// 原样保留，只改动需要修正的 `key=value` 行；缺失的键插到该 section 最后一个键行之后，
 /// 缺失的 section 追加到文件尾。
 ///
@@ -472,7 +472,7 @@ fn parse_value(s: &str) -> Option<String> {
     (!v.is_empty()).then(|| v.to_string())
 }
 
-/* ─────────────── 「需要重启炉石」的客观判定（F2-01） ─────────────── */
+/* ─────────────── 「需要重启炉石」的客观判定 ─────────────── */
 
 /// 一次**真正改写了** `log.config` 的记录。
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -495,7 +495,7 @@ pub struct HsLaunch {
     pub created_ms: Option<i64>,
 }
 
-/// 写入 `log.config` 之后，炉石是否**仍需重启**才能开始输出对局日志（F2-01）。
+/// 写入 `log.config` 之后，炉石是否**仍需重启**才能开始输出对局日志。
 ///
 /// 判据：炉石只在启动时读一次 `log.config`，所以「当前在跑的那个炉石进程创建于写入之前」
 /// 才需要重启。
@@ -526,7 +526,7 @@ pub fn log_config_restart_pending(write: Option<&LogConfigWrite>, hs: &HsLaunch)
     }
 }
 
-/// 炉石启动后多久还没有任何对局日志才告警（F2-01）：登录 / 进主界面通常 20–40 s。
+/// 炉石启动后多久还没有任何对局日志才告警：登录 / 进主界面通常 20–40 s。
 pub const HS_LOGS_SILENT_GRACE_MS: i64 = 60_000;
 
 /// 最新一次炉石会话日志目录的探测结果。
@@ -540,7 +540,7 @@ pub enum SessionLogs {
     Session { power: bool, loading: bool },
 }
 
-/// 「炉石在跑、却没有输出对局日志」（F2-01）：配置写了但没生效（被还原 / 被别的工具改回 /
+/// 「炉石在跑、却没有输出对局日志」：配置写了但没生效（被还原 / 被别的工具改回 /
 /// 炉石以别的用户身份运行读的是另一份 log.config）时，状态页必须说出来，而不是全绿。
 ///
 /// 只在拿得到进程创建时间、且已过宽限期时判定；两份日志都不在（或连会话目录都没有）才算。
@@ -585,7 +585,7 @@ mod tests {
         }
     }
 
-    /// F2-01：炉石创建于写入之前 → 需要重启；创建于写入之后（真重启过）→ 不需要。
+    /// 炉石创建于写入之前 → 需要重启；创建于写入之后（真重启过）→ 不需要。
     #[test]
     fn restart_pending_follows_process_creation_time() {
         let w = LogConfigWrite {
@@ -651,7 +651,7 @@ mod tests {
         ));
     }
 
-    /// F2-01：炉石在跑过宽限期、会话目录里两份日志都没有 → 沉默；有任一份或未过宽限期 → 不报。
+    /// 炉石在跑过宽限期、会话目录里两份日志都没有 → 沉默；有任一份或未过宽限期 → 不报。
     #[test]
     fn hearthstone_silent_needs_grace_and_missing_logs() {
         let old = running(7, Some(T - HS_LOGS_SILENT_GRACE_MS - 1));
@@ -772,7 +772,7 @@ mod tests {
         );
     }
 
-    /// 行首尾空白按 JS `trim`（TS `line.trim()`）：U+FEFF 照剥，BOM 打头的 `[Power]` 仍是 section 头；U+0085 不是 JS
+    /// 行首尾空白按 JS `trim`：U+FEFF 照剥，BOM 打头的 `[Power]` 仍是 section 头；U+0085 不是 JS
     /// 空白，`\u{85}[Power]` 不算 section 头，同 TS 在文件尾另补一段 `[Power]`。
     #[test]
     fn section_headers_trim_like_js() {
@@ -802,7 +802,7 @@ mod tests {
         assert_eq!(clip_log_config_error("短", 300), "短");
     }
 
-    /// 并入自已删除的 `hm_core::log::config` 副本（TD-01）：全部达标（含大写 `True`、
+    /// 并入自已删除的 `hm_core::log::config` 副本：全部达标（含大写 `True`、
     /// 更高的 `LogLevel`、用户自己的 `[Log]` 节）时一字不改。
     #[test]
     fn fully_compliant_file_is_untouched() {

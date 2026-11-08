@@ -148,7 +148,7 @@ pub(crate) fn no_image() -> SkinImage {
     }
 }
 
-/// 出厂皮肤「石板」（TS `DEFAULT_SKIN`）。
+/// 出厂皮肤「石板」。
 #[must_use]
 pub fn default_skin() -> SkinJson {
     SkinJson {
@@ -167,8 +167,8 @@ pub fn default_skin() -> SkinJson {
         },
         text: SkinText {
             primary: SkinColor::pair("#f2f2f4", "#1c1c1e"),
-            // 浅色二 / 三级：.62 的三级字叠到卡片 / 侧栏 / 输入框上只有 4.41–4.47:1（D1-08），提到 .66；
-            // 二级同步提到 .74。深色三级 .5 → .55：卡片里再叠一层卡片只有 4.39:1（IR2-E-03）
+            // 浅色二 / 三级：.62 的三级字叠到卡片 / 侧栏 / 输入框上只有 4.41–4.47:1，提到 .66；
+            // 二级同步提到 .74。深色三级 .5 → .55：卡片里再叠一层卡片只有 4.39:1
             secondary: SkinColor::pair("rgba(242,242,244,.64)", "rgba(28,28,30,.74)"),
             tertiary: SkinColor::pair("rgba(242,242,244,.55)", "rgba(28,28,30,.66)"),
             on_tile: SkinColor::single("#ffffff"),

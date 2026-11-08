@@ -2,7 +2,7 @@
 //!
 //! 覆盖皮肤校验的基础场景：`{}` 合法、缺键回默认、未知键忽略、颜色白名单拒绝 url()、
 //! maskBg alpha 拒绝、schemaVersion 拒绝、对比度兜底、hue 守卫、浅色 alpha 钳 .55；以及之后各轮审阅
-//! 追加的矩阵扫描（D2-01 / D2-05 / UI-08 / IR-E2-05-r1 / IR2-E-06 / D1-09）。
+//! 追加的矩阵扫描。
 //!
 //! 与 TS 版只有载体上的差别：
 //! - TS 的 `isColor(null)` / `parseRgbTriple(21)` 这类「非字符串输入」在 Rust 里是类型错误，用
@@ -125,7 +125,7 @@ fn round_half_up(x: f64) -> f64 {
     (x + 0.5).floor()
 }
 
-/// sRGB 相对亮度 / 对比度：独立实现，不复用被测模块里的那份（TS `contrastRatio`）。
+/// sRGB 相对亮度 / 对比度：独立实现，不复用被测模块里的那份。
 fn contrast_ratio(fg: &str, bg: &str) -> Option<f64> {
     fn lin(c: f64) -> f64 {
         let x = c / 255.0;
@@ -172,7 +172,7 @@ fn contrast_ratio(fg: &str, bg: &str) -> Option<f64> {
     Some((l1.max(l2) + 0.05) / (l1.min(l2) + 0.05))
 }
 
-/// 多层合成后的 WCAG 对比度：layers 自底向上，每层可半透明；独立实现（TS `layeredContrast`）。
+/// 多层合成后的 WCAG 对比度：layers 自底向上，每层可半透明；独立实现。
 fn layered_contrast(fg: &str, layers: &[String]) -> f64 {
     fn parse(s: &str) -> [f64; 4] {
         let v = s.trim();
@@ -272,8 +272,8 @@ fn layers(items: &[&str]) -> Vec<String> {
     items.iter().map(|s| (*s).to_string()).collect()
 }
 
-/// 一套运行时 token 在主窗几种底上的前景对（TS `mainPairs`）：侧栏 / 侧栏当前项 / 页头 / 卡片 / 输入框 /
-/// 嵌套卡片（IR2-E-03）；状态徽章 `-text` 字压在「底 + 该色 14%」上。
+/// 一套运行时 token 在主窗几种底上的前景对：侧栏 / 侧栏当前项 / 页头 / 卡片 / 输入框 /
+/// 嵌套卡片；状态徽章 `-text` 字压在「底 + 该色 14%」上。
 fn main_pairs(vars: &SkinVars, tone: SkinTone) -> Vec<(String, f64)> {
     let th = thin(tone);
     let base = var(vars, "--hm-base");
@@ -1060,7 +1060,7 @@ fn text_tokens_readable_on_real_base_color() {
     );
 }
 
-/// primary 实底 --hm-accent-fill：任何预设 / 强调色 / 基底下白字都 ≥4.5:1，hover / active 不更浅（UI-08）
+/// primary 实底 --hm-accent-fill：任何预设 / 强调色 / 基底下白字都 ≥4.5:1，hover / active 不更浅
 #[test]
 fn accent_fill_keeps_white_text_aa() {
     let mut accents: Vec<&str> = ACCENT_POINTS.to_vec();
@@ -1115,7 +1115,7 @@ fn accent_fill_keeps_white_text_aa() {
     assert!(contrast_ratio("#ffffff", "#3b8de0").expect("颜色") < 4.5);
 }
 
-/* ─────── IR-E2-05-r1：运行期令牌 × CSS 规则的非文本对比度（读 components-main.css / main.css / tokens.css） ─────── */
+/* ─────── 运行期令牌 × CSS 规则的非文本对比度（读 components-main.css / main.css / tokens.css） ─────── */
 
 /// 读 CSS：统一换行、去块注释。
 fn css(rel: &str) -> String {
@@ -1290,7 +1290,7 @@ fn flat(layers: &[String]) -> String {
     format!("rgba({r},{g},{b},1)")
 }
 
-/// IR-E2-05-r1：任何预设 / 基底 / 强调色 / 色盲方案下，引导圆点白字 ≥4.5，开关 / 滑杆 / 下拉箭头 ≥3
+/// 任何预设 / 基底 / 强调色 / 色盲方案下，引导圆点白字 ≥4.5，开关 / 滑杆 / 下拉箭头 ≥3
 /// （运行期令牌，卡片层算全）
 #[test]
 fn non_text_contrast_of_controls_under_every_skin() {
@@ -1369,7 +1369,7 @@ fn non_text_contrast_of_controls_under_every_skin() {
     for (label, s) in &cases {
         let skin = derive_simple(s, false);
         let vars = main_vars(&skin);
-        // data-base 按真实底色明暗定（IR-E2-06），D2-01 另锁「skin.base 与真实底色同档」
+        // data-base 按真实底色明暗定，D2-01 另锁「skin.base 与真实底色同档」
         let tone = skin.base;
         let col = |raw: &str, what: &str| {
             resolve_css_color(raw, &vars, tone, &blocks, &format!("{label} {what}"), 0)
@@ -1498,7 +1498,7 @@ fn non_text_contrast_of_controls_under_every_skin() {
     );
 }
 
-/* ───────────── D2-01：浅色主题进测试矩阵（侧栏 / 页头 / 卡片 / 输入框 × 两种基底） ───────────── */
+/* ───────────── 浅色主题进测试矩阵（侧栏 / 页头 / 卡片 / 输入框 × 两种基底） ───────────── */
 
 /// 基底 × 系统偏好的四种组合（TS `[['dark', false], ['light', false], ['auto', true], ['auto', false]]`）。
 const BASE_MODES: [(SkinBase, bool); 4] = [
@@ -1517,7 +1517,7 @@ fn base_label(base: SkinBase, light: bool) -> String {
     format!("{}{sys}", base_name(base))
 }
 
-/// D2-01：基底切浅色 / 跟随系统 + 系统浅色而背景色仍是出厂深色时，主题整套变浅，侧栏 / 页头 / 卡片 / 输入框文字都 ≥4.5:1
+/// 基底切浅色 / 跟随系统 + 系统浅色而背景色仍是出厂深色时，主题整套变浅，侧栏 / 页头 / 卡片 / 输入框文字都 ≥4.5:1
 #[test]
 fn light_base_with_factory_dark_background_turns_whole_theme_light() {
     let mut cases: Vec<(String, SkinSettings, bool)> = Vec::new();
@@ -1574,7 +1574,7 @@ fn light_base_with_factory_dark_background_turns_whole_theme_light() {
     );
 }
 
-/// D2-01：自定义背景色与基底明暗相反时，底色说了算 —— 调色板整套跟着换，侧栏不会浅底浅字
+/// 自定义背景色与基底明暗相反时，底色说了算 —— 调色板整套跟着换，侧栏不会浅底浅字
 #[test]
 fn custom_background_overrides_base_tone() {
     let mut bad: Vec<String> = Vec::new();
@@ -1610,7 +1610,7 @@ fn custom_background_overrides_base_tone() {
     assert!(bad.is_empty(), "{}", bad.join("\n"));
 }
 
-/// IR2-E-06：主窗强调色当图标 / 细线用时，侧栏 / 侧栏当前项 / 卡片 / 嵌套卡片都 ≥3:1，段位标注字（--hm-accent-text）在卡片上 ≥4.5
+/// 主窗强调色当图标 / 细线用时，侧栏 / 侧栏当前项 / 卡片 / 嵌套卡片都 ≥3:1，段位标注字（--hm-accent-text）在卡片上 ≥4.5
 #[test]
 fn accent_as_icon_meets_non_text_contrast_on_main_faces() {
     let mut accents: Vec<&str> = vec!["#3b8de0", "#2468c4"];
@@ -1711,7 +1711,7 @@ fn accent_as_icon_meets_non_text_contrast_on_main_faces() {
     );
 }
 
-/// IR2-E-06：段位 / MMR 折线的末点标注是 11px 文字，走 --hm-accent-text 而不是继承 --hm-accent
+/// 段位 / MMR 折线的末点标注是 11px 文字，走 --hm-accent-text 而不是继承 --hm-accent
 #[test]
 fn rank_spark_label_uses_accent_text_token() {
     let css = read_repo("src/renderer/styles/main.css");
@@ -1733,7 +1733,7 @@ fn rank_spark_label_uses_accent_text_token() {
     );
 }
 
-/// D2-01：高级层 JSON 写出「浅基底 + 深底色」时，侧栏 / 页头 / 线跟真实底色走
+/// 高级层 JSON 写出「浅基底 + 深底色」时，侧栏 / 页头 / 线跟真实底色走
 #[test]
 fn advanced_json_light_base_with_dark_color_follows_real_base() {
     let text = json!({ "base": "light", "surface": { "baseColor": "#161820" } }).to_string();
@@ -1759,7 +1759,7 @@ fn advanced_json_light_base_with_dark_color_follows_real_base() {
     assert!(bad.is_empty(), "{}", bad.join("\n"));
 }
 
-/// D2-01：设置页切基底时，与新基底明暗相反的背景色一并换成该预设在新基底下的底色
+/// 设置页切基底时，与新基底明暗相反的背景色一并换成该预设在新基底下的底色
 #[test]
 fn base_switch_patch_rewrites_opposite_background() {
     let patch = |s: SkinSettings, next: SkinBase, pl: bool| base_switch_patch(&s, next, pl);
@@ -1818,9 +1818,9 @@ fn base_switch_patch_rewrites_opposite_background() {
     );
 }
 
-/* ───────────── D1-09：shared 层只产出码与参数，人话交给 locale ───────────── */
+/* ───────────── shared 层只产出码与参数，人话交给 locale ───────────── */
 
-/// D1-09：校验 / 守卫 / 兜底只产出 {code, params}（无中文），每个码两份 locale 都有 skin.issue.<code> 且占位符对得上
+/// 校验 / 守卫 / 兜底只产出 {code, params}（无中文），每个码两份 locale 都有 skin.issue.<code> 且占位符对得上
 #[test]
 fn issues_are_codes_with_params_and_every_code_has_locale_templates() {
     let zh: serde_json::Map<String, Value> =
@@ -1936,9 +1936,9 @@ fn placeholders(tpl: &str) -> Vec<String> {
     out
 }
 
-/* ───────────────────────── 舞台格（D2-05） ───────────────────────── */
+/* ───────────────────────── 舞台格 ───────────────────────── */
 
-/// 舞台格文字与语义色：任何预设 / 基底 / 背景色下都按深底派生，黑 / 灰 / 白游戏画面上都读得出（D2-05）
+/// 舞台格文字与语义色：任何预设 / 基底 / 背景色下都按深底派生，黑 / 灰 / 白游戏画面上都读得出
 #[test]
 fn stage_text_readable_over_any_game_pixels() {
     let mut cases: Vec<(String, SkinSettings)> = Vec::new();
@@ -1995,7 +1995,7 @@ fn stage_text_readable_over_any_game_pixels() {
     );
 }
 
-/// 舞台格与基底无关：同一预设深 / 浅两档（含「基底浅 + 背景深」混搭）舞台色一致（O-06）
+/// 舞台格与基底无关：同一预设深 / 浅两档（含「基底浅 + 背景深」混搭）舞台色一致
 #[test]
 fn stage_tokens_do_not_depend_on_base() {
     let mut compared = 0;
@@ -2066,7 +2066,7 @@ fn skin_frame_vm_matches_the_injector() {
     assert_eq!(vm.main.panel_alpha, None);
     assert_eq!(vm.overlay.panel_alpha, Some(0.4), "深色面板只受 .4 下限");
     assert!(vm.auto_light.is_none());
-    // 象牙 + 深色基底：主窗翻回深底，面板面仍是浅面 → tile 浅、alpha 钳 .55（IR2-F-01）
+    // 象牙 + 深色基底：主窗翻回深底，面板面仍是浅面 → tile 浅、alpha 钳 .55
     let ivory_dark = SkinSettings {
         skin_preset: "ivory".to_string(),
         skin_bg_color: "#f2f2f5".to_string(),
@@ -2124,7 +2124,7 @@ fn advanced_json_gate_accepts_whatever_the_renderer_could_accept() {
     }
 }
 
-/// r10-accept-fix4（R10-X1）：宿主闸的原因与 TS `validateSkin(text, 深色基底 fallback).errors` 同码同参；放行回空表；
+/// 宿主闸的原因与 TS `validateSkin(text, 深色基底 fallback).errors` 同码同参；放行回空表；
 /// 提示码的线上字面量 = `as_str`（= locale 键 `skin.issue.<code>`），`SkinIssueVM` 往返不丢参数、无参数的码不写 `params`。
 #[test]
 fn gate_issues_are_the_dark_base_errors_on_the_wire() {

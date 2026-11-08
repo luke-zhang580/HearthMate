@@ -15,7 +15,7 @@ use super::{
 };
 use crate::skin::{SkinBgFit, SkinClassScheme, SkinSemanticScheme};
 
-/// 校验结论（TS `SkinValidation`）。
+/// 校验结论。
 #[derive(Debug, Clone, PartialEq)]
 pub struct SkinValidation {
     pub ok: bool,
@@ -67,7 +67,7 @@ fn section<'a>(o: &'a Map<String, Value>, key: &str) -> &'a Map<String, Value> {
     }
 }
 
-/// 未知键计数：`raw` 里 `reference` 没有的键各计一次；两边都有的键下钻（TS 私有 `countUnknown`）。
+/// 未知键计数：`raw` 里 `reference` 没有的键各计一次；两边都有的键下钻。
 fn count_unknown(raw: &Value, reference: &Value) -> usize {
     let (Value::Object(raw), Value::Object(reference)) = (raw, reference) else {
         return 0;
@@ -96,7 +96,7 @@ struct Checked {
 }
 
 impl Checked {
-    /// 颜色字段：写了就必须按当前基底取得出合法颜色，否则进 `errors` 且不落值（TS `colorField`）。
+    /// 颜色字段：写了就必须按当前基底取得出合法颜色，否则进 `errors` 且不落值。
     fn color(&mut self, raw: Option<&Value>, path: &str) -> Option<SkinColor> {
         let raw = raw?;
         if pick_color_raw(raw, self.skin.base).is_none() {
@@ -129,7 +129,7 @@ impl Checked {
         t
     }
 
-    /// 底图层（TS 私有 `validImage`）：来源三种形式之外进 `errors`，数值夹进范围，其余非法即忽略。
+    /// 底图层：来源三种形式之外进 `errors`，数值夹进范围，其余非法即忽略。
     fn image(&mut self, raw: Option<&Value>, fallback: &SkinImage, path: &str) -> SkinImage {
         let mut out = fallback.clone();
         let Some(Value::Object(o)) = raw else {
@@ -514,7 +514,7 @@ pub fn advanced_json_accepted(text: &str) -> bool {
     advanced_json_issues(text).is_empty()
 }
 
-/// 宿主写入闸的原因（r10-accept-fix4 / R10-X1：随 `skin-import` / `set-setting` / `restore-prev-settings` 的回包下发）。
+/// 宿主写入闸的原因（随 `skin-import` / `set-setting` / `restore-prev-settings` 的回包下发）。
 ///
 /// 放行（两档基底任一 `ok`，口径见 [`advanced_json_accepted`]）回空表；不放行时回**深色基底（出厂基底）那一档**的
 /// `errors`——与 TS `validateSkin(text, fallback).errors` 同码同参（`fallback` 是深色基底时逐条相同；整份拒绝时是那一条
