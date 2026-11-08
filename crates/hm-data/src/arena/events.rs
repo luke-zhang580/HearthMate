@@ -5,7 +5,7 @@
 //! `Arena.log` 的逐行解析在 `hm_core::log::arena`，本包只消费它发出的事件：`ArenaEvent` 直接
 //! re-export 解析器的那一个类型。
 //!
-//! # 事件 → store 方法的接线（TS `mainBoot/bootArena.ts`，金标 `feedArenaLog` 同一份）
+//! # 事件 → store 方法的接线（金标 `feedArenaLog` 走同一份）
 //!
 //! | 事件 | 调用 |
 //! | --- | --- |

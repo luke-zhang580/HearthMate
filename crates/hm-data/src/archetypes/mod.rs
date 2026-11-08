@@ -1,6 +1,5 @@
-//! 对手原型库与半自动刷新。
-//!
-//! WP-4A（PR-01 / 02 / 05）新增、TS 版没有的四块：
+//! 对手原型库与半自动刷新：`db` 是原型库本体（加载、匹配、本机历史），`refresh` 是半自动刷新的
+//! 对账纯逻辑；另外四块是旧版没有、这里新增的：
 //!
 //! | 模块 | 内容 |
 //! | --- | --- |
@@ -20,7 +19,7 @@ pub use db::{ArchetypeDb, ARCHETYPE_CONFIDENCE_GATE, SINGLE_HIT_MIN_WEIGHT};
 
 /// 去掉 `CORE_` / `VAN_` 前缀，便于核心系列与经典 id 对齐比较。
 ///
-/// 口径与 [`crate::cards::strip_set_prefix`] 同一源（TS 的 `normalizeCardId` 就是它的别名）。
+/// 口径与 [`crate::cards::strip_set_prefix`] 同一源（本函数只是它的别名）。
 #[must_use]
 pub fn normalize_card_id(card_id: &str) -> &str {
     crate::cards::strip_set_prefix(card_id)

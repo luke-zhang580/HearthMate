@@ -36,7 +36,7 @@ impl ArenaMemoryApplyOutcome {
     }
 }
 
-/// TS `pickArenaMemoryDeck`：按 Firestone `ReadArenaDeck` 规则挑当前权威 slots。
+/// 按 Firestone `ReadArenaDeck` 规则挑当前权威 slots。
 ///
 /// 模式已知时**禁止跨普通 / 地下回退**（宁可不写，也不能用错模式的牌集覆盖 `ArenaStore`）；
 /// 只有模式未知时才保留启发式回退。`redraft` 只在地下模式有意义。
@@ -85,7 +85,7 @@ pub fn pick_arena_memory_deck(
         .or(decks.underground_redraft.as_deref())
 }
 
-/// TS `arenaDeckFingerprint`：`cardIdxcount|…`。
+/// 牌集指纹：`cardIdxcount|…`。
 #[must_use]
 fn arena_deck_fingerprint(slots: &[ArenaDeckEntry]) -> String {
     slots
@@ -126,8 +126,7 @@ pub type ArenaDeckFrameStats = IndexMap<String, hm_core::types::ArenaDeckFrameSt
 /// 汇总日志节流：每 60 s 或键集合变化时打一条。
 pub const ARENA_DECK_FRAME_LOG_MS: i64 = 60_000;
 
-/// TS `applyMemoryArenaDeck` 的去重状态与 A-01 影响度量（TS 的 `ctx.arenaMemoryDeckApply`
-/// + `arenaDeckFrameStats*` 三个字段）。
+/// 侧车牌集写入的去重状态，以及「只读不写」门禁各分支的命中度量（帧计数）。
 #[derive(Debug, Default)]
 pub struct ArenaMemoryDeckApply {
     last_run_id: String,
@@ -144,7 +143,7 @@ pub struct ArenaMemoryDeckApply {
 impl ArenaMemoryDeckApply {
     /// 投一帧，分别报告轮次内容和已发布统计的变化。
     ///
-    /// 门禁与 TS 一致：无进行中轮次 / 空快照**只读不写、绝不建轮**；
+    /// 门禁：无进行中轮次 / 空快照**只读不写、绝不建轮**；
     /// 侧车的 `m_undergroundActive` 只补写模式未知的进行中轮次，不覆盖手选与对局 gameType。
     ///
     /// `scene` 是同一拍 `hs.memReader.scene`（帧计数的第三维），`now` 是 epoch ms。
@@ -269,7 +268,7 @@ impl ArenaMemoryDeckApply {
 #[must_use]
 pub fn format_arena_deck_frame_stats(stats: &ArenaDeckFrameStats) -> String {
     let mut rows: Vec<(&String, i64)> = stats.iter().map(|(k, v)| (k, v.frames)).collect();
-    // 稳定排序：同帧数保持出现顺序（JS `Array.prototype.sort` 同样稳定）
+    // 稳定排序：同帧数保持出现顺序
     rows.sort_by_key(|r| std::cmp::Reverse(r.1));
     rows.iter()
         .map(|(k, n)| format!("{k}×{n}"))

@@ -14,7 +14,7 @@
 //! `arena::store::ArenaStore`：磁盘上可能还有内存里没有、也没有备份的历史，
 //! 此时任何覆盖写都是不可逆的数据丢失。
 //!
-//! 同一目标的 `.corrupt-<ts>` 只保留最新 [`CORRUPT_BACKUP_KEEP`] 份（TS L-27）。
+//! 同一目标的 `.corrupt-<ts>` 只保留最新 [`CORRUPT_BACKUP_KEEP`] 份。
 
 use std::fs;
 use std::io;
@@ -46,7 +46,7 @@ pub enum JsonCorruptKind {
     Encoding,
 }
 
-/// 内容损坏的结构化信息（TS `JsonCorruptInfo`，规格 D-02 / D-09）。
+/// 内容损坏的结构化信息。
 #[derive(Debug, Clone)]
 pub struct JsonCorruptInfo {
     /// 哪一类损坏。
@@ -73,7 +73,7 @@ impl JsonCorruptInfo {
     }
 }
 
-/// 安全读的结果（TS 里是三个回调，这里收成一个返回值）。
+/// 安全读的结果（值、读失败、损坏信息收成一个返回值，不用回调）。
 #[derive(Debug)]
 pub struct SafeRead<T> {
     /// 读到的（已清洗的）值；任何失败路径都退化为 fallback。
@@ -87,7 +87,7 @@ pub struct SafeRead<T> {
 /// [`read_json_array_safe`] 的元素级清洗选项。
 #[derive(Debug, Clone)]
 pub struct ArrayReadOptions {
-    /// 备份成功后是否用清洗结果重写原文件（TS 缺省 false）。
+    /// 备份成功后是否用清洗结果重写原文件。
     pub rewrite: bool,
     /// 重写时的 `JSON.stringify` 缩进。
     pub indent: Option<usize>,
@@ -128,7 +128,7 @@ fn read_json_root(
         Ok(read) => (read.text, read.lossy),
         Err(error) => {
             // I/O 故障不等于内容损坏；保留原文件，后续启动仍可恢复。
-            // （ENOENT 在 exists() 与读之间被删掉也走这里，与 TS 一致地视为读失败。）
+            // （ENOENT 在 exists() 与读之间被删掉也走这里，同样视为读失败。）
             return (
                 SafeRead {
                     value: None,
@@ -186,8 +186,7 @@ fn encoding_corrupt(file: &Path, clock: &Clock) -> JsonCorruptInfo {
 /// 原子重写原文件。复制失败时不重写（原文件原样保留），`backup` 缺省，
 /// 由调用方进入拒写模式。
 ///
-/// 与 TS 的一处刻意对齐：**根级失败（不存在 / 读失败 / 解析失败 / 形状不符）时
-/// 不走元素清洗**（TS 用 `raw === fallback` 的身份比较表达同一件事）。
+/// **根级失败（不存在 / 读失败 / 解析失败 / 形状不符）时不走元素清洗**，直接退化为 fallback。
 pub fn read_json_array_safe<T, F>(
     file: &Path,
     opts: &ArrayReadOptions,
@@ -291,7 +290,7 @@ pub fn backup_corrupt(file: &Path, clock: &Clock) -> Option<PathBuf> {
 
 /// 复制备份（元素级损坏 / 非法 UTF-8：原文件原位保留）；成功返回备份路径。
 ///
-/// 与 TS 的 `COPYFILE_EXCL` 同语义：目标已存在即失败，不覆盖既有备份。
+/// 目标已存在即失败，不覆盖既有备份。
 ///
 /// 最新一份 `.corrupt-*` 与当前文件**字节相同**时直接复用它，不再新复制。
 /// 有损读 / 元素级损坏不重写原文件的存储（`decks.json` / `arena.json`，以及还没攒够
@@ -364,7 +363,7 @@ pub fn prune_corrupt_backups(file: &Path, keep: usize) -> Vec<String> {
         let Some(stamp) = name.strip_prefix(&prefix) else {
             continue;
         };
-        // TS: /^\d+$/ —— 只认纯数字时间戳，别的后缀不算备份
+        // 只认纯数字时间戳，别的后缀不算备份
         let Ok(ts) = stamp.parse::<u128>() else {
             continue;
         };

@@ -1,4 +1,4 @@
-//! 环境卡组（WP-4E 的 PR-09）：Firestone 公开统计里的构筑卡组榜，浏览后经卡组库一键导入。
+//! 环境卡组：Firestone 公开统计里的构筑卡组榜，浏览后经卡组库一键导入。
 //!
 //! # 数据来源与口径
 //!
@@ -6,7 +6,7 @@
 //! （2026-09-23 实测可用，`deckStats[]` 每条带 `decklist` 卡组码、`archetypeId` / `archetypeName`、
 //! `playerClass`、`totalGames` / `winrate`）。数据归 Firestone / Zero-to-Heroes，**未获授权、仅供个人
 //! 使用**：只在云统计开关打开时请求（[`CloudStatsService::enabled`] 为假时不出网），界面如实标注来源。
-//! `base` 走用户的 `cloud-endpoints.json` 覆盖（F1-08 的镜像同样生效）；路径不进覆盖表——
+//! `base` 走用户的 `cloud-endpoints.json` 覆盖（数据源镜像同样生效）；路径不进覆盖表——
 //! 那张表的字段集是存档格式（R2），不为一个按需端点扩字段。
 //!
 //! # 时间窗拼写

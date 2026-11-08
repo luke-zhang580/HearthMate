@@ -27,8 +27,7 @@ const PAGE_MAX_BYTES: u64 = 512_000;
 const PAGE_TIMEOUT_MS: u64 = 8_000;
 
 /// 顺序抓取一个区的多页：某页失败或不足一页即停（后续页无意义）；按模式选榜（Duo 局查
-/// Duo 榜）。至少一页成功即返回已得行；全部失败返回 `None`。原先另有一个固定查单人榜的
-/// `fetch_bg_leaderboard_region`，只被单测调用，IR2-B-09 删除，单测改打本函数。
+/// Duo 榜）。至少一页成功即返回已得行；全部失败返回 `None`。
 #[must_use]
 pub fn fetch_bg_leaderboard_region_for(
     http: &dyn HttpClient,

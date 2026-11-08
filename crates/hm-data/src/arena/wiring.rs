@@ -6,7 +6,7 @@
 use super::events::{arena_draft_mode_ends_run, ArenaEvent};
 use super::store::ArenaStore;
 
-/// 事件 → store 的接线（TS `mainBoot/bootArena.ts` 的同一份）。
+/// 事件 → store 的接线。
 ///
 /// `reset_picks` 在冷启动追赶（从头重放本会话日志）时为真：`Begin` 先清掉本轮已记的选牌，
 /// 重启多少次都不会把同一次选择叠成多份；实时事件传 `false`。

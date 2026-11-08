@@ -1,11 +1,10 @@
-//! 直播选秀态：哪一轮在「进行中」、已入组的牌有哪些、三选一取哪一份
-//! （TS：`archive/electron-ts:src/main/arenaLive.ts` + `arenaPickScore.ts` 里与存储相邻的那几个纯函数）。
+//! 直播选秀态：哪一轮在「进行中」、已入组的牌有哪些、三选一取哪一份。
 //!
 //! # 本模块的边界
 //!
-//! `arenaLive.ts` 的主体（`buildArenaOfferFrom` / `scoreArenaRunPicks`）要
-//! Firestone 云统计表、卡库与每抓评分，在 `hm_data::cloud`
-//! 与 `arenaPickScore`）。这里只收本包自己就能定的两件事：
+//! 三选一的构造与整轮的逐抓评分要 Firestone 云统计表、卡库与每抓评分，不在这里
+//! （云统计在 `hm_data::cloud`，三选一的构造在 hm-app 的 `build_arena_offer`）。
+//! 这里只收本包自己就能定的两件事：
 //!
 //! 1. 哪一轮算「进行中的选秀」（[`arena_active_draft_run`]）；
 //! 2. 评分要用的「已入组牌」序列——有权威牌集就按牌集展开，否则退回选牌流水

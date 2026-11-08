@@ -15,7 +15,7 @@ use std::sync::{Arc, Mutex, RwLock};
 
 pub type ArenaClassTable = IndexMap<String, ArenaCardCloudStat>;
 pub const ARENA_CLASS_FETCH_COOLDOWN_MS: i64 = 30 * 60 * 1000;
-/// `mainCloud.ts` 里散在 `AppContext` 上的云内存态。
+/// 云统计的内存态（各表、时间戳与退避状态收在一起）。
 #[derive(Debug, Clone, Default)]
 pub struct CloudState {
     pub bg_heroes: Option<Arc<IndexMap<String, BgHeroCloudStat>>>,
@@ -40,7 +40,7 @@ pub struct CloudState {
     pub constructed_loaded: bool,
     pub constructed_format: String,
     pub constructed_selection: Option<ConstructedSelection>,
-    /// TS `cloudConstructedDeckKey`：牌表 + 切片 + 环境 + 职业的合成键。
+    /// 构筑云统计的刷新键：牌表 + 切片 + 环境 + 职业的合成键。
     pub constructed_deck_key: String,
     /// 真机缺陷 #9 诊断：已记过「构筑云统计本轮无数据」的刷新键（同一键只记一次）。
     pub constructed_miss_logged: String,
@@ -67,7 +67,7 @@ pub struct CloudState {
     pub retry: CloudRetryState,
 }
 
-/// 构筑云统计的入参（TS `refreshCloudStats` 开头从 tracker 取的那四项）。
+/// 构筑云统计的入参（刷新开始时从 tracker 取的四项）。
 #[derive(Debug, Clone, Default)]
 pub struct ConstructedInput {
     /// 当前卡组里 `initial > 0` 的 cardId（已排序）。
@@ -116,7 +116,7 @@ fn same_arena_inputs(a: &CloudState, b: &CloudState) -> bool {
 }
 
 impl CloudState {
-    /// TS `stopCloudStats()` 的清空段。
+    /// 应用云统计设置（`configure`）时清空内存态：各表、时间戳与退避归零；榜单、发现池 id、装配文件与职业分表请求编号保留。
     fn reset(&mut self) {
         let leaderboard = std::mem::take(&mut self.leaderboard_rows);
         let fetched = self.leaderboard_fetched_at;
@@ -623,7 +623,7 @@ impl CloudService {
         if arena_class_ug.as_ref().is_some_and(|m| !m.is_empty()) {
             state.arena_class_ug = arena_class_ug.map(Arc::new);
         }
-        // TS `refreshCloudStats`：新一轮全职业表到手时职业分表一并作废，
+        // 新一轮全职业表到手时职业分表一并作废，
         // 随后由 `ensure_arena_class_stats` 按当前英雄职业重拉。整轮都没拿到新数据
         // 就别清——清了只是把上一轮的好数据丢掉，下一轮照样拉不到。
         if fresh_arena_tables {
@@ -665,7 +665,7 @@ impl CloudService {
         }
         state.stats_updated_at = outcome.updated_at;
         state.stats_fetched_at = outcome.fetched_at;
-        // CR-33 遗留：陈旧缓存的落盘时间可能在未来（时钟回拨后保留原值，见 `clamp_fetched_at`），
+        // 陈旧缓存的落盘时间可能在未来（时钟回拨后保留原值，见 `clamp_fetched_at`），
         // 界面拿它显示「缓存于 …」，夹到不晚于 now，免得出现「未来时刻」。
         state.stats_stale_at = outcome.stale_at.map(|v| v.min(now as f64));
         match outcome.action {
@@ -677,7 +677,7 @@ impl CloudService {
         }
 
         // 同一领域事务内合并 meta，与本轮状态一起发布。
-        // 整轮换（TS 的 `reloadLocalMetaStats(); mergeExternal(..)`）：上一轮的云端卡不残留
+        // 整轮换：上一轮的云端卡不残留
         if let Some(map) = merge_meta {
             Arc::make_mut(&mut inner.meta).replace_external(map);
             inner.meta_revision += 1;

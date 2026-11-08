@@ -95,7 +95,7 @@ pub fn parse_constructed_meta_patch(json: &serde_json::Value) -> Option<MetaPatc
 /// Firestone `ArenaOverlayDraftStatsService` 时间窗：
 /// 用户显式选了非 `last-patch` 则尊重；默认 `last-patch` 且补丁不足 3 天 → `past-3`。
 ///
-/// `patch_date_ms` 为 `None` 表示没有补丁信息（TS 里 `patchDate == null || ''` 或解析失败）。
+/// `patch_date_ms` 为 `None` 表示没有补丁信息（补丁日缺失、空串或解析失败）。
 #[must_use]
 pub fn arena_overlay_time_slice(
     user_slice: Option<&str>,
