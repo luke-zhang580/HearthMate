@@ -1,9 +1,9 @@
-//! 自绘 tooltip `#hm-tip` 的两窗共用核心（TS `ui/tip.ts`；提示只承接「更多」，见 UI-DESIGN-SPEC §1 第 4 条）：
+//! 自绘 tooltip `#hm-tip` 的两窗共用核心（提示只承接「更多」，见 UI-DESIGN-SPEC §1 第 4 条）：
 //!
 //! 一处文档级委托接管 `[data-tip] / [data-tip-kv] / [data-tip-legend] / [data-tip-title]` 三种模板（文本 / 键值表 /
 //! 图例列表），350 ms 延迟，贴锚点上方居中、越界翻到下方并夹进视口；hover 期间摘掉原生 `title`（移开装回）；
 //! `data-tip-overflow` 只在内容真被截断时出、`data-tip-when-iconic` 只在按钮文案被窄宽规则裁掉时出。锚点按 `Element`
-//! 处理（同 TS `closest()` 的返回），**不限 HTML 元素**：卡牌行的品质 / 关联 / 来源图标是 `<svg>`。
+//! 处理（`closest()` 的返回类型），**不限 HTML 元素**：卡牌行的品质 / 关联 / 来源图标是 `<svg>`。
 //!
 //! **350 ms 计时**存 `setTimeout` 原样的 id、收起时原样清（[`crate::timers`]），回调再过一道代次闸（[`TipArming`]）：
 //! 收起 / 换锚点之后，先前挂上的计时不会再把 tip 显示出来。悬停期间观察提示属性（[`crate::tip_observer`]），
@@ -27,7 +27,7 @@ use crate::tip_observer::{title_to_restore, TipObserver};
 const SHOW_DELAY_MS: u64 = 350;
 /// 视口边距。
 const EDGE: f64 = 8.0;
-/// 锚点选择器（TS `tipTarget` 的 `closest(…)`）。
+/// 锚点选择器（交给 `closest(…)`）。
 const TIP_SELECTOR: &str = "[data-tip], [data-tip-kv], [data-tip-legend], [data-tip-title]";
 const SVG_NS: &str = "http://www.w3.org/2000/svg";
 
@@ -58,7 +58,7 @@ fn tip_pairs(raw: Option<&str>) -> Vec<(String, String)> {
 
 /// tip 落位：锚点上方居中，左右夹进视口；上方放不下翻到下方，再夹进视口。
 /// `anchor` = (left, top, width, height)，`tip` = (width, height)，`viewport` = (width, height)。
-/// 结果已取整（TS `Math.round`；夹过之后恒 ≥ [`EDGE`]，正数上 `f64::round` 与它同值）。
+/// 结果已取整（夹过之后恒 ≥ [`EDGE`]，正数上 `f64::round` 与 JS `Math.round` 同值；冒烟 `A10-W-20` 按同一公式复算落位）。
 fn place_tip(anchor: (f64, f64, f64, f64), tip: (f64, f64), viewport: (f64, f64)) -> (f64, f64) {
     let (a_left, a_top, a_w, a_h) = anchor;
     let (t_w, t_h) = tip;
@@ -74,7 +74,7 @@ fn place_tip(anchor: (f64, f64, f64, f64), tip: (f64, f64), viewport: (f64, f64)
     (left.round(), top.round())
 }
 
-/// 已取整的像素值 → `"<n>px"`（整数格式化，不链接 Rust 浮点 `Display`，体积规约 W-7）。
+/// 已取整的像素值 → `"<n>px"`（整数格式化：`cargo xtask ui-size` 查，两个 wasm 包都不得链入 Rust 浮点格式化）。
 pub(crate) fn int_px(v: f64) -> String {
     // 取整后的有限值；越界 / NaN 时 `as` 饱和成 0 或边界值，与 CSSOM 拒收非法值的结果一样无害
     format!("{}px", v as i64)
@@ -103,9 +103,8 @@ fn title_write(on_anchor: bool, title: Option<&str>) -> TitleWrite<'_> {
     }
 }
 
-/// 350 ms 计时的代次闸（TS `hideTip` 里 `clearTimeout(timer)` 的语义：收起 / 换锚点之后，先前挂上的计时**不再**
-/// 出 tip）。TS 只靠清计时；这里计时回调先核对自己仍是在途的那一次再显示，清计时没生效时旧回调照样到点，
-/// 也只会被这道闸挡掉。
+/// 350 ms 计时的代次闸（收起 / 换锚点之后，先前挂上的计时**不再**出 tip）。不只靠清计时：计时回调先核对自己
+/// 仍是在途的那一次再显示，清计时没生效时旧回调照样到点，也只会被这道闸挡掉。
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
 struct TipArming {
     last: u64,
@@ -264,7 +263,7 @@ fn new_el(doc: &web_sys::Document, tag: &str, class: &str) -> Option<web_sys::El
     Some(el)
 }
 
-/// tip 里的小图标（TS `svgIcon(name, 'ic sm')`）。
+/// tip 里的小图标。
 fn small_icon(doc: &web_sys::Document, name: &str) -> Option<web_sys::Element> {
     let svg = doc.create_element_ns(Some(SVG_NS), "svg").ok()?;
     svg.set_attribute("class", "ic sm").ok()?;
@@ -406,7 +405,7 @@ pub(crate) fn set_native_title(el: &web_sys::Element, title: Option<&str>) {
     };
 }
 
-/// TS `showFor`：锚点已 inert（350 ms 计时期间开了模态框）就收起而不是出 tip。
+/// 在锚点上出 tip；锚点已 inert（350 ms 计时期间开了模态框）就收起。
 fn show_for(target: &web_sys::Element) {
     if inert(target) {
         hide_tip();
@@ -429,7 +428,7 @@ fn show_for(target: &web_sys::Element) {
     stash_native_title(target);
 }
 
-/// 事件目标 → tip 锚点（TS `tipTarget`：`node instanceof Element` 才找，`closest` 含自身）。
+/// 事件目标 → tip 锚点（是 `Element` 才找，`closest` 含自身）。
 pub(crate) fn tip_target(node: Option<web_sys::EventTarget>) -> Option<web_sys::Element> {
     let el = node?.dyn_into::<web_sys::Element>().ok()?;
     el.closest(TIP_SELECTOR).ok().flatten()
@@ -439,7 +438,7 @@ fn watch_anchor(target: &web_sys::Element) {
     ANCHOR_OBSERVER.with_borrow_mut(|o| o.watch(target, on_anchor_mutations));
 }
 
-/// 悬停 / 聚焦到一个锚点（TS `onOver` 的后半段）：换锚点、摘原生 `title`、开始观察提示属性、挂 350 ms 计时。
+/// 悬停 / 聚焦到一个锚点：换锚点、摘原生 `title`、开始观察提示属性、挂 350 ms 计时。
 /// 已是当前锚点时什么都不做。
 pub(crate) fn hover(target: web_sys::Element) {
     if is_tip_anchor(&target) {
@@ -477,7 +476,7 @@ pub(crate) fn show_now(target: web_sys::Element) {
     show_for(&target);
 }
 
-/// TS `onOut`（mouseout / focusout，捕获阶段）：`relatedTarget` 仍在锚点里不算离开。
+/// 离开锚点（mouseout / focusout，捕获阶段）：`relatedTarget` 仍在锚点里不算离开。
 pub(crate) fn on_out(ev: web_sys::Event) {
     // MouseEvent / FocusEvent 都有 relatedTarget：经 Reflect 取，两种事件一份处理
     let ev_js: &JsValue = ev.as_ref();
@@ -493,7 +492,7 @@ pub(crate) fn on_out(ev: web_sys::Event) {
     hide_tip();
 }
 
-/// 当前锚点的提示属性被原位改写了（TS 整建换节点，悬停中的旧锚点随之脱离文档；hm-ui 原位 patch）：新 `title` 收进暂存
+/// 当前锚点的提示属性被原位改写了（hm-ui 原位 patch，悬停中的锚点不随之脱离文档）：新 `title` 收进暂存
 /// 并从节点上摘掉（不叠系统气泡，移开时 [`hide_tip`] 装回的是新值），已显示的 tip 按新属性重绘、没东西可显示就收起；
 /// 计时中的到点由 [`show_for`] 读新属性。锚点已脱离文档或已 inert 时收起。
 fn on_anchor_mutations(records: &JsValue) {
@@ -580,7 +579,7 @@ mod tests {
         assert!(tip_pairs(None).is_empty());
     }
 
-    /// 锚点选择器与 [`TIP_ATTRS`]（观察器看的提示属性）一一对应：只有原生 title / aria-label 的不算锚点（TS 选择器同）。
+    /// 锚点选择器与 [`TIP_ATTRS`]（观察器看的提示属性）一一对应：只有原生 title / aria-label 的不算锚点。
     #[test]
     fn tip_selector_lists_exactly_the_tip_attributes() {
         let listed: Vec<&str> = TIP_SELECTOR
@@ -666,7 +665,7 @@ mod tests {
         }
     }
 
-    /// fix14-prereq（R13-X3 在悬浮层的同类）：共用部件改原生 `title` 时，元素正是当前锚点就只进暂存（提示变空即清空暂存，
+    /// 共用部件改原生 `title` 时，元素正是当前锚点就只进暂存（提示变空即清空暂存，
     /// 移开时 [`hide_tip`] 不再装回 hover 前的旧值）；其余元素照常写 / 删属性。
     #[test]
     fn native_title_writes_on_the_anchor_only_restash() {
@@ -680,7 +679,7 @@ mod tests {
         assert_eq!(title_write(false, None), TitleWrite::Attr(None));
     }
 
-    /// cardRowTipDom「卡名 tip：没截断不出，截断了才出完整卡名」（r15-test-ledger G27）的两处判定：
+    /// 卡名 tip「没截断不出，截断了才出完整卡名」的两处判定：
     /// `data-tip-overflow` 只在内容真被截断时放行；移开时暂存的原生 `title` 只在锚点此刻没有 `title` 时装回。
     #[test]
     fn name_tip_only_when_truncated_and_title_is_restored() {

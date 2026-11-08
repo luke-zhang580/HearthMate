@@ -1,17 +1,17 @@
-//! M-09 反馈通道：toast、确认框、说明框。
+//! 反馈通道：toast、确认框、说明框。
 //!
 //! 页面只用函数接口：
 //! - [`toast`] / [`toast_with_action`]（另有全参数的 [`toast_opts`]：常驻条等）；档位 [`ToastKind`] 五态
 //!   （ok / info / warn / err / unknown）；
-//! - [`confirm`]`(ConfirmSpec) -> bool`（TS `confirmByKey('clearDeck')` 的写法：标题 / 正文 / 确认键取
+//! - [`confirm`]`(ConfirmSpec) -> bool`（调用方按 id 取词：标题 / 正文 / 确认键取
 //!   `modal.<id>.title` / `.body` / `.confirm`，确认键缺译时留空串 = 通用「确定」）；
-//! - [`prompt`]`(PromptSpec) -> Option<String>`（TS `promptModal`：同一个 `#hm-modal` 露出 `#hm-modal-input`，取名类
+//! - [`prompt`]`(PromptSpec) -> Option<String>`（同一个 `#hm-modal` 露出 `#hm-modal-input`，取名类
 //!   输入；页面里不再用 `window.prompt`）；
-//! - [`show_info`]`(title, build, actions) -> bool`（TS `showInfoDialog`：结构化正文 + 动作按钮；没有宿主返回
+//! - [`show_info`]`(title, build, actions) -> bool`（结构化正文 + 动作按钮；没有宿主返回
 //!   `false`，调用方自己降级）。
 //!
-//! 宿主组件 [`ToastHost`] / [`ModalHost`] / [`InfoHost`] 由主窗壳（`app::shell`）各挂一次，位置与
-//! `index.html` 相同（`#app` 之后：`#main-card-pop` → `#toast-host` → `#hm-tip` → `#hm-info` → `#hm-modal`）。
+//! 宿主组件 [`ToastHost`] / [`ModalHost`] / [`InfoHost`] 由主窗壳（`app::shell`）各挂一次，位置
+//! 在 `#app` 之后：`#main-card-pop` → `#toast-host` → `#hm-tip` → `#hm-info` → `#hm-modal`。
 
 mod info;
 mod modal;

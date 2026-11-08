@@ -1,4 +1,4 @@
-//! 主窗投影 [`MainState`]：主窗包的整帧解码类型（体积规约 W-10）。
+//! 主窗投影 [`MainState`]：主窗包的整帧解码类型（悬浮层专属字段的解码代码不进主窗包；主窗包 gz 上限由 `cargo xtask ui-size` 查）。
 //!
 //! 宿主每帧发的是整份 `hm_contract::types::AppState`（32 个顶层字段，含悬浮层专属的阶段机 / 面板 VM 与对局态
 //! 子树）；主窗各页只读其中 14 个。`MainState` 只声明这 14 个：字段名、serde 口径与 `AppState` 逐一相同
@@ -10,7 +10,7 @@
 //! 只含主窗直接读取的字段，字段名、类型、serde 口径照抄契约。设置表单按键读取的其余字段保留在 `settings_json`，
 //! 避免同一份设置同时做完整类型解码与 JSON 保留。其余顶层字段的类型与 `AppState` 相同。
 //!
-//! 保留的字段与读点（逐页核对 @ d19e0e53；「设置页」指批 3 迁移的 `#tab-settings`，对照 TS `appSettings.ts`）：
+//! 保留的字段与读点（「设置页」指 `#tab-settings`）：
 //!
 //! | 字段 | 读点 |
 //! | --- | --- |
@@ -19,7 +19,7 @@
 //! | `matches_revision` | 卡组页 `DeckFrame`、卡组库 `LibFrame` / 行统计、战绩页 `FetchFrame` |
 //! | `lang` | 交付时切 `Tr`（`state::apply_delivery`）；壳（`<html lang>` / 标题、语言快捷切换）、状态页、侧栏恢复通知、卡组库、组卡器 `lang_key`、竞技场、战绩页、卡牌大图卡图语言；设置页 |
 //! | `settings` | 壳（`ui_mode` / `last_seen_version`）、皮肤注入、状态页（HTTP 悬浮层、预览开关）、首启（`onboarding_done` / 悬浮层开关 / `counter_modes`）、侧栏、卡组库 / 环境卡组 / 原型矩阵（`cloud_stats_enabled`）、竞技场（`memory_reader_enabled` / `cloud_stats_enabled`）、战绩页（`streamer_mode` / `show_session`）；设置页整页 |
-//! | `hs`（[`MainHs`]） | 壳（`app_version` / `update_available`）、关于、状态页（`http_overlay_ready`）、组卡器（`card_sets_degraded`）、竞技场（`arena_offer` / `arena_redraft` / `arena_season`）；设置页（`http_overlay_ready` / `http_overlay_error` / `update_source_configured` / `hotkey_register_failures` / `hs_path_rejected` / `app_version`）；壳的战绩没存上提示（`lost_matches`，C8） |
+//! | `hs`（[`MainHs`]） | 壳（`app_version` / `update_available`）、关于、状态页（`http_overlay_ready`）、组卡器（`card_sets_degraded`）、竞技场（`arena_offer` / `arena_redraft` / `arena_season`）；设置页（`http_overlay_ready` / `http_overlay_error` / `update_source_configured` / `hotkey_register_failures` / `hs_path_rejected` / `app_version`）；壳的战绩没存上提示（`lost_matches`） |
 //! | `cards_db`（[`MainCardsDb`]） | 卡组页 / 卡组库（分析缓存的卡库代次：`revision` / `status` / `locale` / `count` / `build`）、复盘卡牌缓存（`revision`）、组卡器 `lang_key`（`locale`） |
 //! | `deck`（[`MainDeck`]） | 卡组页（牌表、备牌、剩余张数、来源与战绩）、卡组库（「保存当前卡组」看 `code`） |
 //! | `opp`（[`MainOpp`]） | 卡组页（`deck_imported`）；设置页主播模式乐观脱敏（读写 `name`） |
@@ -27,9 +27,9 @@
 //! | `session` | 战绩页「今日会话」卡 |
 //! | `cloud`（[`MainCloud`]） | 竞技场（`arena_classes` / `degraded`） |
 //! | `status` | 壳（`arena_context`）、侧栏（`health` / `onboarding` / 恢复通知）、状态页整页（`page`）、首启（`onboarding`）、「我已重启」回退行 |
-//! | `skin` | 批 3 皮肤单源：`crate::skin` 改读宿主 `SkinFrameVM`、设置页皮肤编辑器 |
+//! | `skin` | 皮肤单源：`crate::skin` 改读宿主 `SkinFrameVM`、设置页皮肤编辑器 |
 //!
-//! 去掉的字段（主窗零引用；TS 主窗渲染层同样不读）：`i18n`（交付帧里恒为空表，字典另走 `Tr`，见 `state` 模块头）；
+//! 去掉的字段（主窗零引用）：`i18n`（交付帧里恒为空表，字典另走 `Tr`，见 `state` 模块头）；
 //! 对局态子树 `secrets` / `grave` / `board` / `counters` / `effects` / `discover` / `bg` / `bg_pool`；meta 统计
 //! `meta_stats` / `meta_stats_sources` / `meta_stats_sample`；悬浮层专属 `overlay` / `counter_badges` /
 //! `arena_draft` / `opp_panel` / `deck_panel` / `bg_panel`。

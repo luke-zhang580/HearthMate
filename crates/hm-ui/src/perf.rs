@@ -1,4 +1,4 @@
-//! 帧驱动与打点（台账 §5.1 批 4「帧应用耗时 p95 ≤ 2 ms ⚑」的实测工具）。
+//! 帧驱动与打点（「帧应用耗时 p95 ≤ 2 ms」的实测工具）。
 //!
 //! 每 `interval` 毫秒（缺省 16）驱动一帧：
 //!   1. `performance.now()` 记 t0；
@@ -258,7 +258,7 @@ impl Driver {
         let sync = Stats::of(&self.sync_ms.borrow());
         let split = RafSplit::of(&self.apply_ms.borrow(), &self.raf_lag.borrow());
         let wall = now - self.started_at.get();
-        // 键值表一次收成对象（比逐键 `json!` 省码，s3-probe 的体积账）；键与取值同原 `json!` 写法
+        // 键值表一次收成对象（比逐键 `json!` 省码）；键与取值同原 `json!` 写法
         let fields: [(&str, serde_json::Value); 13] = [
             ("page", self.page.into()),
             ("mode", self.mode.into()),

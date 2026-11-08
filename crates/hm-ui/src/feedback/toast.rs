@@ -27,7 +27,7 @@ pub enum ToastKind {
     Info,
     Warn,
     Err,
-    /// 状态不明（`i-info`；状态页「为什么」说明 `explain`、恢复结论的 unknown 档，TS `toast('unknown', …)`）
+    /// 状态不明（`i-info`；状态页「为什么」说明 `explain`、恢复结论的 unknown 档）
     Unknown,
 }
 
@@ -43,7 +43,7 @@ impl ToastKind {
         }
     }
 
-    /// 同 TS `ICONS`。
+    /// 档位 → 图标符号（`#i-*`）。
     fn icon(self) -> &'static str {
         match self {
             Self::Ok => "#i-ok-f",
@@ -54,7 +54,7 @@ impl ToastKind {
         }
     }
 
-    /// §4.3：ok / info / unknown 4 s、warn 6 s、err 常驻（0）。
+    /// ok / info / unknown 4 s、warn 6 s、err 常驻（0）。
     fn default_duration_ms(self) -> u32 {
         match self {
             Self::Ok | Self::Info | Self::Unknown => 4000,
@@ -319,7 +319,7 @@ fn toast_view(item: ToastItem, tr: Tr) -> impl IntoView {
             </button>
         }
     });
-    // 常驻条必须给关闭键（§4.3 err 常驻带 i-close）；读作「关闭」
+    // 常驻条必须给关闭键（err 常驻带 i-close）；读作「关闭」
     let close = (duration_ms == 0).then(|| {
         view! {
             <button

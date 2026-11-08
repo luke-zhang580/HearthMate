@@ -14,7 +14,7 @@ fn pairs_dict(pairs: &[(&str, &str)]) -> HashMap<String, String> {
         .collect()
 }
 
-/// 指定语言的最小字典：只给出用例要看值的键，其余回显键名（同 TS `t()`）；同一个键写两次时后写的算。
+/// 指定语言的最小字典：只给出用例要看值的键，其余回显键名；同一个键写两次时后写的算。
 pub(crate) fn i18n_with(lang: &str, pairs: &[(&str, &str)]) -> I18n {
     I18n::new(lang.to_owned(), pairs_dict(pairs))
 }

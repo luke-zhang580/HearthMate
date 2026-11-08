@@ -1,5 +1,5 @@
 //! hm-ui 源码门禁（原生单测，随 hm-ui 门禁的 `cargo test` 跑；只读本 crate 的 `src/` 与仓库 `locales/`，不编 wasm、
-//! 不开浏览器）。r14-p3-misc 补的两条：
+//! 不开浏览器）。两条门禁：
 //!
 //! 1. **i18n 键存在性**：生产代码里以字面量引用的文案键，必须在
 //!    `locales/zh-CN.json` 与 `locales/en-US.json` 里都有。识别的写法：
@@ -13,13 +13,13 @@
 //!    不算的：注释、`#[cfg(test)]` 条目、`*_tests.rs` 整个文件；拼出来的动态键（`format!("class.{x}")`、`t_enum` 前缀）
 //!    由 `scripts/i18n-audit.mjs` 的动态键族登记管。`scripts/i18n-audit.mjs --check` 只认 `.t("…")` / `.text("…")`
 //!    两种写法，这里补齐 hm-ui 其余的取词入口。
-//! 2. **`view!` 属性值里的裸 `>`**（94da61de 的回放「下一步」按钮 `disabled=move || cur() >= …`
+//! 2. **`view!` 属性值里的裸 `>`**（回放页「下一步」按钮 `disabled=move || cur() >= …`
 //!    就是这样坏的）：rstml 把开标签里第一个不在 `{}` / `()` / `[]` 里的 `>` 当成标签结束
 //!    （`rstml-0.12.1/src/node/parse.rs:144-148` `parse_tokens_with_conflicted_ending` + `OpenTagEnd`），属性值里的
 //!    比较 / `->` / `=>` 不加花括号时其后的属性被吞成文本，编得过、行为错，原生单测与 clippy 都抓不到。这里在每个
 //!    开标签里找那个 `>`，按三条判它是不是运算符：前一字符是 `-` / `=`（`->` / `=>`）；后一字符是 `=` / `>`
 //!    （`>=` / `>>`）；所在属性值是不带花括号 / 引号的表达式，`>` 前是空白、同一行后面还接着表达式（`a > b`）。
-//!    规则沿用 r11 验收方的扫描器，先用自测片段锁住命中与不误报。
+//!    先用自测片段锁住命中与不误报。
 
 use std::collections::BTreeSet;
 use std::path::Path;
@@ -375,7 +375,7 @@ fn sources() -> Vec<(String, String)> {
     out
 }
 
-/// A10 白名单：K2 crate 级 lint：扫整个 hm-ui `src/`，字面量 i18n 键在两份 locale 里都有。
+/// 源码锁白名单：K2 crate 级 lint：扫整个 hm-ui `src/`，字面量 i18n 键在两份 locale 里都有。
 ///
 /// 门禁：hm-ui 生产代码里的字面量文案键在两份 locale 里都有。
 #[test]
@@ -547,7 +547,7 @@ fn bare_gt_lines(src: &str) -> (usize, Vec<usize>) {
     (bodies, out)
 }
 
-/// A10 白名单：K2 crate 级 lint：扫整个 hm-ui `src/`，`view!` 开标签属性里没有被当成标签结束的裸 `>`。
+/// 源码锁白名单：K2 crate 级 lint：扫整个 hm-ui `src/`，`view!` 开标签属性里没有被当成标签结束的裸 `>`。
 ///
 /// 门禁：hm-ui 全部源码（含测试代码）的 `view!` 开标签里没有被当成标签结束的运算符 `>`。
 #[test]
@@ -570,7 +570,7 @@ fn view_attributes_have_no_bare_gt() {
     );
 }
 
-/// 扫描规则的自测：94da61de 的原缺陷（多行开标签里的 `>=`）、单行比较、`->`、嵌套 `view!` 都命中；花括号包住的表达式、
+/// 扫描规则的自测：回放页的原缺陷（多行开标签里的 `>=`）、单行比较、`->`、嵌套 `view!` 都命中；花括号包住的表达式、
 /// 自闭合、字符串 / 注释里的 `>`、子节点块里的比较都不误报。
 #[test]
 fn bare_gt_scanner_flags_operators_and_spares_real_tag_ends() {

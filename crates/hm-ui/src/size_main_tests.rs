@@ -1,10 +1,10 @@
-//! r15-size-main（主窗包瘦身）的对拍与源码锁（原生单测）。
+//! 主窗包瘦身的对拍与源码锁（原生单测）。
 //!
-//! 主窗包 gz 超上限（1 052 935 > 1 050 000，@11afadb4）；本包只换写法、不改行为，每项都在这里与旧写法逐例对拍：
+//! 主窗包 gz 超上限（1 052 935 > 1 050 000）；这批改动只换写法、不改行为，每项都在这里与旧写法逐例对拍：
 //!
 //! 1. 「数据或失败信封」回包（`IpcReply<T>`）一律在回包树上按变体试（`bridge::cmd_reply` / `decode_ipc_reply`），不再交给
 //!    `cmd` / `decode_reply` / 状态页 `call`——那一路经 `IpcReply` 手写的 `Deserialize`，先把回包树深拷贝成新 `Value`，再用
-//!    serde_json `&Value` 后端解 `T`，给每个 `T` 连同 `IpcResult` / `UiText` 整套多编一份解码（同悬浮层 r15 s3-size）。
+//!    serde_json `&Value` 后端解 `T`，给每个 `T` 连同 `IpcResult` / `UiText` 整套多编一份解码。
 //! 2. 状态页「重新检测」从 `get-state` 快照里取行改在树上解（`ObjDe`），不再 `serde_json::from_value(row.clone())`。
 //! 3. 两处 `String` 排序与竞技场高胜场排序改手写稳定插入排序，省掉各自一份 driftsort。
 
@@ -366,7 +366,7 @@ fn same_refresh(tree: &Value) {
     assert_eq!(ours, theirs, "{tree}");
 }
 
-/// 通用形状 + 四个变体的真实形状（报告取 `archetype_matrix` 单测的 TS 样例）原样、逐键删掉、逐键换错类型；报告再
+/// 通用形状 + 四个变体的真实形状（报告取 `archetype_matrix` 单测的样例）原样、逐键删掉、逐键换错类型；报告再
 /// 改几处嵌套值（切片 / 差异报告 / 新增 / 未收录里的字段）。不喂数组（结构体按位置读是已知口径差，见 `check_reply`）。
 #[test]
 fn archetype_refresh_replies_decode_on_the_tree_like_the_derive() {

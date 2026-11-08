@@ -1,8 +1,7 @@
 //! 整帧状态入口：宿主三条状态流 → 合帧 → 按窗口的解码类型解出 → 整帧信号（主窗是
 //! `AppCtx.state`）。
 //!
-//! 合帧语义 [`FrameMerger`] 移植自 TS `tauri/api.ts` 的 `createStateBridge`（TS 期由 `src/test/tauriBridge.test.ts`
-//! 锁定，两份 TS 已随 r15 删除，现由本模块的原生单测锁定）：
+//! 合帧语义 [`FrameMerger`]（由本模块的原生单测锁定）：
 //! - `state` 热帧按 `seq` 单调去旧；热帧不带低频分片（[`SHARD_KEYS`]）与字典，交付前把最近
 //!   一份分片合回去；
 //! - `state-shard` / `i18n` 推送不带 seq：到达时按「已知最新 seq + 1」记数据年龄并挂起，随后那条
@@ -18,20 +17,19 @@
 //! 就不再写这些键；首帧 `get-state` 带同一声明（`snapshot_args`），回包同样只有这些键与字典。
 //! 事件回落仍是全量（全局事件只有一份载荷），由这里的键集兜住。
 //!
-//! 与 TS 的两处有意差异（行为等价，省拷贝）：
+//! 字典的两处有意取舍（省拷贝）：
 //! 1. **字典不进 `AppState.i18n`**：交付的帧里 `i18n` 恒为空表，字典另走 [`crate::i18n::Tr`]（只在字典
 //!    真变了时换一次），免得每帧深拷贝几千条键值。页面取词一律用 `Tr`（主窗投影 [`MainState`] 里没有 `i18n`）。
-//! 2. 字典恒取最新一份：TS 在「旧快照自带字典」时会让那一帧用快照里的旧字典、下一条热帧再换回
-//!    新字典；这里直接用新的。
+//! 2. 字典恒取最新一份：「旧快照自带字典」时那一帧也不用快照里的旧字典，直接用新的。
 //!
-//! **解码类型按窗口分**（[`Frame`]；体积规约 W-10）：合帧器只碰 `serde_json::Value`，与解码类型无关；解码 /
+//! **解码类型按窗口分**（[`Frame`]；每个包只链入自己那份解码代码，包体积由 `cargo xtask ui-size` 查）：合帧器只碰 `serde_json::Value`，与解码类型无关；解码 /
 //! 交付 / 接线（[`start_frames`]）对 [`Frame`] 泛型，每个 bin 只单态化自己那一份。主窗包解成
 //! [`MainState`]——`AppState` 的主窗投影（只含主窗读的 14 个顶层字段，顶层键名与线上口径同 `AppState`；子树可以是只含
-//! 主窗读到字段的精简结构，见 `app/frame.rs`），悬浮层专属与对局态子树不进主窗包的解码代码；悬浮层包（批 4 正式实现）
+//! 主窗读到字段的精简结构，见 `app/frame.rs`），悬浮层专属与对局态子树不进主窗包的解码代码；悬浮层包
 //! 定义自己的投影并实现 [`Frame`]（含自己的 [`Frame::KEYS`]）即可复用同一套合帧与接线。
 //!
-//! 帧来源经 [`crate::bridge::subscribe_frames`]（w0-channel 的每窗 Channel，替身 / 订阅失败时回落事件；
-//! 两条路给出同样的消息，合帧器不区分；两条都挂不上时挂「未处理的错误」横幅，同 TS）。
+//! 帧来源经 [`crate::bridge::subscribe_frames`]（每窗 Channel，替身 / 订阅失败时回落事件；
+//! 两条路给出同样的消息，合帧器不区分；两条都挂不上时挂「未处理的错误」横幅）。
 //! 无宿主（普通浏览器预览 / 截图）时，测量包（feature `replay`）读内置样例：`locales/<lang>.json` +
 //! `samples/appstate.sample.json`（即 `crates/hm-core/tests/fixtures/appstate.sample.json`，契约往返测试用的那份完整快照）；
 //! 出货包装配时不带这两样，无宿主按初始化失败挂 `fatal.init` 横幅。
@@ -80,7 +78,7 @@ pub type FrameSignal<F> = RwSignal<Option<Arc<F>>>;
 /// 主窗整帧信号（`AppCtx.state`）。
 pub type StateSignal = FrameSignal<MainState>;
 
-/// 低频分片键表，与 Rust `hm_contract::types::STATE_SHARD_KEYS` / TS `SHARD_KEYS` 一一对应。
+/// 低频分片键表，与 `hm_contract::types::STATE_SHARD_KEYS` 一一对应。
 pub const SHARD_KEYS: [&str; 7] = [
     "settings",
     "metaStats",
@@ -187,7 +185,7 @@ impl FrameMerger {
         }
     }
 
-    /// `i18n` 推送：照收，年龄记下界并挂起（TS `listenOwn(I18N_CHANNEL)`）。
+    /// `i18n` 推送：照收，年龄记下界并挂起。
     pub fn on_i18n(&mut self, payload: Value) {
         if let Value::Object(map) = payload {
             self.adopt_dict(map);
@@ -196,7 +194,7 @@ impl FrameMerger {
         }
     }
 
-    /// 收下一份字典；与缓存逐键相同时不置脏（w3-perf-churn：整帧补发 / 快照每次都自带同一份字典时，此前每帧都
+    /// 收下一份字典；与缓存逐键相同时不置脏（整帧补发 / 快照每次都自带同一份字典时，此前每帧都
     /// 换一次 `Tr`，订阅字典的视图闭包——竞技场轮次列表、壳的 `<html lang>` 与标题——每帧整段重跑）。
     fn adopt_dict(&mut self, dict: Map<String, Value>) {
         if self.dict.as_ref() != Some(&dict) {
@@ -226,7 +224,7 @@ impl FrameMerger {
         }
     }
 
-    /// `state` 推送：确认挂起的年龄 → 收进快照 → 交付（TS `listenOwn(STATE_CHANNEL)` + `onState`）。
+    /// `state` 推送：确认挂起的年龄 → 收进快照 → 交付。
     pub fn on_state(&mut self, payload: Value) -> Delivery {
         self.confirm_pending(seq_of(&payload));
         self.keep_newest(payload);
@@ -240,7 +238,7 @@ impl FrameMerger {
     }
 
     /// 刚交付的那一帧解不出契约（首帧前只到了热帧、分片还没到）：退回去重闸门，等快照 / 分片补齐后同一帧再交付
-    /// （NEW-hmui-b1-13：此前 seq 已推进，晚到的 `get-state` 快照 seq 更小，分片收下了却不再交付，要等下一条热帧
+    /// （此前 seq 已推进，晚到的 `get-state` 快照 seq 更小，分片收下了却不再交付，要等下一条热帧
     /// 或 renderer-ready 的整份补发才上屏）。
     pub fn reject_delivery(&mut self) {
         self.delivered_seq = self.prev_delivered_seq;
@@ -257,7 +255,7 @@ impl FrameMerger {
         }
     }
 
-    /// TS `keepNewest`：快照自带的字典 / 分片只收不比缓存旧的；seq 不小于已知最新才替换快照。本窗口不解的键（分片
+    /// 快照自带的字典 / 分片只收不比缓存旧的；seq 不小于已知最新才替换快照。本窗口不解的键（分片
     /// 与其余顶层键）收下就丢。
     fn keep_newest(&mut self, payload: Value) {
         let seq = seq_of(&payload);
@@ -289,7 +287,7 @@ impl FrameMerger {
         }
     }
 
-    /// TS `withI18n`：快照里缺的分片合回去；`i18n` 置空表（字典另走 `Tr`，见模块头）。只拷本窗口解的键：`last` 与分片
+    /// 快照里缺的分片合回去；`i18n` 置空表（字典另走 `Tr`，见模块头）。只拷本窗口解的键：`last` 与分片
     /// 缓存里只存着这些，`i18n` 也只在键表要它时才放。
     fn compose(&self, last: &Map<String, Value>) -> Value {
         let mut out = last.clone();
@@ -385,7 +383,7 @@ fn deliver_to<F: Frame>(
 }
 
 /// `get-state` 的具名参数：声明了受众（[`Frame::AUDIENCE`]）的窗口带上 `audience`，宿主按同一张
-/// 键表只回本窗口收的顶层键与字典；不声明时不带参数（`null`），与 TS 桥同口径，回包与改造前相同。
+/// 键表只回本窗口收的顶层键与字典；不声明时不带参数（`null`），回包与改造前相同。
 fn snapshot_args(audience: Option<&str>) -> Value {
     audience.map_or(Value::Null, |audience| {
         let mut args = Map::new();
@@ -394,13 +392,13 @@ fn snapshot_args(audience: Option<&str>) -> Value {
     })
 }
 
-/// 接宿主（w0-channel §2 的顺序）：订阅三条流（每窗 Channel，失败回落事件）→ `get-state` 首帧 →
+/// 接宿主：订阅三条流（每窗 Channel，失败回落事件）→ `get-state` 首帧 →
 /// `renderer-ready`（等订阅生效后再发：宿主据此把整份快照补发进这条订阅，防订阅窗口期漏帧）。
 /// 订阅与 `get-state` 都带本窗口的 [`Frame::AUDIENCE`]（[`snapshot_args`]）。
-/// `get-state` 失败即初始化失败（TS `main().catch(showFatalBanner(err, 'init'))`），交给 `on_init_error`
+/// `get-state` 失败即初始化失败，交给 `on_init_error`
 /// 落致命横幅；`get-state` 的完整快照合帧后仍解不进本窗口的解码类型（契约漂移，不是「分片还没到」）同样交给它
-/// （横幅 + `renderer-log`；r13 w3-parity-fix P3，此前只进控制台、整窗停在空壳）。热帧解码失败维持只 warn、等下一帧。
-/// 订阅失败（Channel 与事件回落都没挂上）时不发 `renderer-ready`（同 TS：`ready` 拒绝则补发请求不出），改挂「未处理的
+/// （横幅 + `renderer-log`；此前只进控制台、整窗停在空壳）。热帧解码失败维持只 warn、等下一帧。
+/// 订阅失败（Channel 与事件回落都没挂上）时不发 `renderer-ready`，改挂「未处理的
 /// 错误」横幅（[`stream_failure_detail`]；此前只进控制台，窗口停在首帧快照上、用户无从知道）。
 fn start_host<F: Frame>(state: FrameSignal<F>, tr: Tr, on_init_error: Rc<dyn Fn(String)>) {
     let merger = Rc::new(RefCell::new(FrameMerger::with_keys(F::KEYS)));
@@ -475,9 +473,8 @@ fn land_snapshot<F: Frame>(
 enum ReadyStep {
     /// 订阅成了：发 `renderer-ready`（宿主据此把整份快照补发进这条订阅）
     Ready,
-    /// TS：订阅没成时 `rendererReady()` 的 `ready.then(…)` 拒绝没人接 → 全局 `unhandledrejection` →
-    /// `showFatalBanner(reason, 'unhandled')`（主窗通栏 / 悬浮层左上一行，同时落 renderer-log）。前提是 `getState` 已成
-    /// （`main()` 没在它那里抛）；原文是拒绝值（[`stream_failure_detail`]）
+    /// 订阅没成、`get-state` 成了：挂「未处理的错误」致命横幅（主窗通栏 / 悬浮层左上一行，同时落 renderer-log）；
+    /// 原文是拒绝值（[`stream_failure_detail`]）
     Banner(String),
     /// 订阅没成、`get-state` 也失败：只留初始化失败那条横幅
     Quiet,
@@ -492,7 +489,7 @@ fn ready_step(subscribed: Result<(), String>, snapshot_ok: bool) -> ReadyStep {
     }
 }
 
-/// 状态流订阅失败时横幅里的原文：宿主拒绝的就是拒绝值本身（TS 横幅是 `errorText(e.reason)`，不带「host rejected」前缀），
+/// 状态流订阅失败时横幅里的原文：宿主拒绝的就是拒绝值本身（不带「host rejected」前缀），
 /// 其余（没有宿主桥等）照 [`bridge::BridgeError`] 的说明。
 fn stream_failure_detail(err: &bridge::BridgeError) -> String {
     match err {
@@ -574,7 +571,7 @@ pub(crate) fn track_value(source: &impl With) {
     source.with(|_| ());
 }
 
-/// 跟帧 Effect 的早退（ovl-early）：本轮输入键与上一轮（Effect 的 `prev`）相同就不做副作用、原样交回键；首跑与键变了
+/// 跟帧 Effect 的早退：本轮输入键与上一轮（Effect 的 `prev`）相同就不做副作用、原样交回键；首跑与键变了
 /// 才做。`seq` 照旧订阅（触发源不删），只换 `seq` 的同内容帧在这里零 DOM 操作。
 pub(crate) fn on_key_change<K: PartialEq>(prev: Option<K>, key: K, act: impl FnOnce()) -> K {
     if prev.as_ref() != Some(&key) {
@@ -659,7 +656,7 @@ mod tests {
         );
     }
 
-    /// r13 w3-parity-fix P3（a9a46a2e；R13-X5 补用例）：`get-state` 的完整快照合帧后仍解不进本窗口的类型（契约漂移，
+    /// `get-state` 的完整快照合帧后仍解不进本窗口的类型（契约漂移，
     /// 不是「分片还没到」）——`deliver_to` 把解码错误交回、帧不上屏、退回合帧闸门（之后契约完整的同 seq 快照照常交付）；
     /// `start_host` 的快照分支据此经 `on_init_error` 挂 `fatal.init` 横幅并落 `renderer-log`（热帧分支仍只 warn）。
     #[test]
@@ -762,7 +759,7 @@ mod tests {
         );
     }
 
-    /// 每帧都自带同一份字典（整帧补发、get-state 回包、D2 替身的 `state` 推送）时只在首帧交付字典；
+    /// 每帧都自带同一份字典（整帧补发、get-state 回包、替身的 `state` 推送）时只在首帧交付字典；
     /// 内容变了（同 seq 快照 / `i18n` 推送 / 带新字典的帧）照常交付。
     #[test]
     fn identical_dict_is_not_redelivered() {
@@ -957,9 +954,8 @@ mod tests {
         assert_eq!(snapshot_request::<Whole>(), ("get-state", Value::Null));
     }
 
-    /// 状态流订阅失败（Channel 与事件回落都没挂上）挂「未处理的错误」横幅，同 TS——
-    /// `rendererReady()` 的 `ready.then(…)` 拒绝没人接 → 全局 `unhandledrejection` → `showFatalBanner(reason, 'unhandled')`，
-    /// 横幅原文是拒绝值本身。此前只进控制台：窗口停在首帧快照上不再更新，用户无从知道。
+    /// 状态流订阅失败（Channel 与事件回落都没挂上）挂「未处理的错误」横幅，横幅原文是拒绝值本身。
+    /// 此前只进控制台：窗口停在首帧快照上不再更新，用户无从知道。
     #[test]
     fn stream_subscribe_failure_raises_the_unhandled_banner() {
         use crate::bridge::BridgeError;
@@ -981,7 +977,7 @@ mod tests {
         );
 
         // 收尾（`start_host` 经 `ready_step`）：订阅成了才发 renderer-ready；订阅失败且 get-state 已成改挂横幅、原文带下去；
-        // get-state 也失败时不挂（TS 的 main() 已在 getState 处抛、走不到 rendererReady，只留初始化失败那条）
+        // get-state 也失败时不挂（只留初始化失败那条）
         assert_eq!(ready_step(Ok(()), true), ReadyStep::Ready);
         assert_eq!(ready_step(Ok(()), false), ReadyStep::Ready);
         assert_eq!(
@@ -1012,7 +1008,7 @@ mod tests {
 
     /// hm-ui `.track()` 审计：没人读过值的 Memo 只 `track()` 订不上上游，订阅它的 Effect 不重跑；[`track_value`] 读一次
     /// 值再订阅，上游每变一次（且派生值真变了）就重跑一次。用探针 Memo 拉取计次（同 `frame_memos_do_not_subscribe_to_the_whole_frame`）：
-    /// `ImmediateEffect` 在体内首次读 Memo 会同步重入自己而卡死（r15b 门禁 @c2295d9d 实测挂住 20 分钟），生产里的订阅者都是异步 `Effect`。
+    /// `ImmediateEffect` 在体内首次读 Memo 会同步重入自己而卡死（门禁实测挂住 20 分钟），生产里的订阅者都是异步 `Effect`。
     #[test]
     fn track_value_follows_a_memo_nobody_reads() {
         use std::sync::atomic::{AtomicU32, Ordering};

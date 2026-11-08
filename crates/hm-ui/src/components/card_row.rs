@@ -1,6 +1,6 @@
-//! 公共卡牌行：`src/renderer/src/shared/cardRow.ts` 的 `buildCardRow` 移植。
+//! 公共卡牌行。
 //!
-//! DOM 与 TS 逐节点一致，槽位按 UI-DESIGN-SPEC §3.3 固定为
+//! 槽位按 UI-DESIGN-SPEC §3.3 固定为
 //! `[.shade][.gem][.name > span][.marks][.cnt][.pct]`（`.marks` 只在有标记时出现，`.pct` 只在调用方要这一列
 //! 时出现）；样式表原样复用，卡图铺法全在 CSS（`tokens.css` 的 `.shade { --art-w }` 与贴右等比、主窗
 //! `main.css` 的 `.deck-row` 按行宽 cover），这里只写 `background-image`（CSSOM，CSP 安全）。
@@ -8,15 +8,14 @@
 //! 悬浮层的四种卡牌行（[`OverlayCardRow`]、竞技场候选 / 重抽行、HUD 行、对手手牌行）共用 [`row_shell`] 这一份骨架，
 //! 各自只填 [`RowAttrs`] / [`RowSlots`]；主窗只有 [`CardRow`] 一种行，骨架直接写在组件里。
 //!
-//! 语义五通道（同在 §3.3）里本组件出四个，落位与 TS 相同：① 关联 `.linked` + `i-link` 标记；② 品质 `.q-N`（行与宝石）+
+//! 语义五通道（UI-DESIGN-SPEC §3.3）里本组件出四个：① 关联 `.linked` + `i-link` 标记；② 品质 `.q-N`（行与宝石）+
 //! marks 槽同色图标；④ 不可用 `.depleted / .excluded / .guessSeen`；⑤ 焦点 `.arena-offer-best` + `.cnt.best`。
 //! ③ 费用变化不由本组件出（原先只有已撤的我方手牌行用），对手手牌的费用修正另画、用同一组色令牌。marks 槽优先级：
 //! 品质 > 关联 > 来源，超过两枚时只画 1 枚 + 「+n」。
 //!
-//! 与 TS 的差异（报告里逐条列出）：卡图背景同步写入（TS 列表构建期可挂 IntersectionObserver 懒加载，
-//! hm-ui 的 web-sys 特性里没有 IntersectionObserver）；悬停卡牌大图不在行上绑定，由卡牌大图宿主统一委托
-//! （主窗 `card_zoom::CardZoomHost` 认 `#content`、悬浮层 `card_zoom::OverlayCardZoomHost` 认各面板正文，同 TS
-//! `bindHoverContainer`）。两窗通用：取词经 `super::use_tr()`，不依赖主窗 `AppCtx`。
+//! 卡图背景同步写入，不懒加载（hm-ui 的 web-sys 特性里没有 IntersectionObserver）；悬停卡牌大图不在行上绑定，
+//! 由卡牌大图宿主统一委托（主窗 `card_zoom::CardZoomHost` 认 `#content`、悬浮层 `card_zoom::OverlayCardZoomHost`
+//! 认各面板正文）。两窗通用：取词经 `super::use_tr()`，不依赖主窗 `AppCtx`。
 
 use std::borrow::Cow;
 
@@ -36,7 +35,7 @@ pub struct RowMark {
     pub label: Option<String>,
 }
 
-/// 一行卡牌的数据（字段对照 TS `CardRowOpts`；`tip_title` / `tip_kv` 对照调用方事后挂的 `setTipKv(row, kv, title)`）。
+/// 一行卡牌的数据。
 #[derive(Clone, Debug, PartialEq, Default)]
 pub struct CardRowData {
     /// 宝石里的费用
@@ -75,13 +74,13 @@ pub struct CardRowData {
     pub tip_title: Option<String>,
     /// 行级键值 tip（`data-tip-kv` JSON + 原生 `title` 降级文案）
     pub tip_kv: Vec<(String, String)>,
-    /// 行级单句提示（TS `setTip(row, text)` 的原生 `title` 半边）：没有键值表时作行根 `title`（行根的 `title` 归本组件
+    /// 行级单句提示的原生 `title` 半边：没有键值表时作行根 `title`（行根的 `title` 归本组件
     /// 管，调用方透传的会被抹掉）；`data-tip` 半边仍由调用方透传。只有悬浮层的三种行用（卡组联动行、对手推测行、
     /// 对手衍生行），主窗页面恒缺省
     pub tip: Option<String>,
 }
 
-/// 两窗 / 各页的差异（TS `CardRowStyle` + 调用方事后 `classList.add` 的规范类）。
+/// 两窗 / 各页的差异（行根变体与追加的规范类等）。
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct CardRowStyle {
     /// 行根变体：主窗 `deck-row` 只补全宽卡图等差异；悬浮层 `row` 使用共享基础。
@@ -90,7 +89,7 @@ pub struct CardRowStyle {
     pub extra_class: Cow<'static, str>,
     /// 主窗有卡牌详情的行可由键盘聚焦；悬浮层不增加 Tab 停靠点。
     pub keyboard_focus: bool,
-    /// 品质卡卡名 tooltip 的 i18n 键（TS `premiumNameTitle`：主窗 `deck.nameWithQuality`，悬浮层 `overlay.premiumName`）
+    /// 品质卡卡名 tooltip 的 i18n 键（主窗 `deck.nameWithQuality`，悬浮层 `overlay.premiumName`）
     pub premium_title_key: &'static str,
     /// 上述键里卡名的占位名（两窗都是 `name`）
     pub premium_name_var: &'static str,
@@ -112,7 +111,7 @@ impl Default for CardRowStyle {
     }
 }
 
-/* ───────────────────────── 纯函数（与 TS 同口径） ───────────────────────── */
+/* ───────────────────────── 纯函数 ───────────────────────── */
 
 /// 稀有度白名单：未知值不拼 class（fail-close）。
 const RARITIES: [&str; 5] = ["FREE", "COMMON", "RARE", "EPIC", "LEGENDARY"];
@@ -126,17 +125,17 @@ fn quality_icon(premium: u8) -> &'static str {
     }
 }
 
-/// 空串按缺省处理（TS 里 `if (opts.cardId)` 这类 truthy 判断）。
+/// 空串按缺省处理。
 pub(crate) fn non_empty(value: Option<&str>) -> Option<&str> {
     value.filter(|v| !v.is_empty())
 }
 
-/// 行数据的卡牌 id：空串按没有处理，不写 `data-card-id`（TS `if (opts.cardId)`）。
+/// 行数据的卡牌 id：空串按没有处理，不写 `data-card-id`。
 pub(crate) fn card_id_opt(id: &str) -> Option<String> {
     (!id.is_empty()).then(|| id.to_owned())
 }
 
-/// 行根 class：`rowClass` + 通道 ④⑤① 状态类 + `q-N` + 调用方追加类（与 TS `classList.add` 的先后一致）。
+/// 行根 class：`style_class` + 通道 ④①⑤ 状态类 + `q-N` + 调用方追加类，按此先后拼接。
 fn row_class(style_class: &str, extra: &str, d: &CardRowData) -> String {
     let mut cls = String::from(style_class);
     let flags = [
@@ -163,7 +162,7 @@ fn row_class(style_class: &str, extra: &str, d: &CardRowData) -> String {
     cls
 }
 
-/// `.gem` 的 class（TS：`'gem' + rarityClass + q-N`）。
+/// `.gem` 的 class：`gem` + 稀有度类 `r-*` + `q-N`。
 fn gem_class(rarity: Option<&str>, premium: u8) -> String {
     let mut cls = String::from("gem");
     if let Some(r) = rarity.filter(|r| RARITIES.contains(r)) {
@@ -194,7 +193,7 @@ fn pct_class(extra: &str) -> String {
     }
 }
 
-/// marks 槽的全部标记，按 §6.3 优先级：品质 > 关联 > 来源（TS `buildCardRow` 的前置逻辑）。
+/// marks 槽的全部标记，按优先级：品质 > 关联 > 来源。
 fn merged_marks(
     premium: u8,
     quality_label: Option<String>,
@@ -254,7 +253,7 @@ fn mark_icon_class(quality: Option<u8>) -> String {
     }
 }
 
-/// 行级键值 tip（TS `setTipKv(row, kv, title)`）：kv 为空时三个属性都不写。
+/// 行级键值 tip：kv 为空时三个属性都不写。
 #[derive(Clone, Debug, Default, PartialEq, Eq)]
 struct RowTip {
     /// `data-tip-kv`：`[["键","值"],…]`
@@ -372,7 +371,7 @@ impl NodeRefContainer<leptos::html::Div> for RowRef {
     }
 }
 
-/// 卡牌行骨架（TS `buildCardRow` 的槽位）：四种行共用这一份 DOM 结构，差异只在 [`RowAttrs`] 与 [`RowSlots`]。
+/// 卡牌行骨架：四种行共用这一份 DOM 结构，差异只在 [`RowAttrs`] 与 [`RowSlots`]。
 pub(crate) fn row_shell(a: RowAttrs, s: RowSlots, row_ref: RowRef) -> impl IntoView {
     let background = a.card_id.as_deref().map(card_art_tile_css);
     let cnt = s
@@ -413,11 +412,11 @@ pub(crate) fn row_shell(a: RowAttrs, s: RowSlots, row_ref: RowRef) -> impl IntoV
     }
 }
 
-/// 原位重建时要不要经 tip 委托重写行根的原生 `title`（w3-perf-churn：与 DOM 现值相同就不写，省一条 attributes 变更）。
+/// 原位重建时要不要经 tip 委托重写行根的原生 `title`（与 DOM 现值相同就不写，省一条 attributes 变更）。
 ///
 /// hover 中的锚点不走这个短路：它的 `title` 已被委托摘下暂存，DOM 现值恒为 `None`；拿它判等，提示变空
-/// （`None`）时就会跳过写入，暂存的旧值留着、移开时被装回。必须照常交给委托把暂存改成新值（r11 NEW-hmui-b1-15 口径：
-/// 悬停中数据变空，移开后不再有 title）。
+/// （`None`）时就会跳过写入，暂存的旧值留着、移开时被装回。必须照常交给委托把暂存改成新值
+/// （悬停中数据变空，移开后不再有 title）。
 fn title_write_needed(hovered: bool, current: Option<&str>, want: Option<&str>) -> bool {
     hovered || current != want
 }
@@ -549,7 +548,7 @@ fn native_title_ref(native: Option<String>) -> NodeRef<leptos::html::Div> {
 /// 一行卡牌，主窗用。
 ///
 /// 行数据按值给、行内不挂响应式闭包：行数据变了由调用方的列表闭包原位重建——tachys 对静态文本 /
-/// 属性按值比较，只改变了的那几处（同 TS `patchDeckContentValues` 的原位 patch）。此前行内五个文本 / 槽位闭包在
+/// 属性按值比较，只改变了的那几处。此前行内五个文本 / 槽位闭包在
 /// 每次原位重建时都整段换新节点（tachys 0.2.18 `reactive_graph/mod.rs:77–83` 的 `rebuild` 是 build 新的 + 卸旧的），
 /// 一行 10 条 childList。组件体在 leptos 里不跟踪信号（`untrack_with_diagnostics`），品质名 / 关联标记文案随字典
 /// 换新要靠调用方的列表闭包订阅字典（卡组页 `cards`、竞技场 `list` 都订阅了）。
@@ -742,7 +741,7 @@ mod tests {
         assert!(merged_marks(0, None, None, &[]).is_empty());
     }
 
-    // overlayR5Units.test.ts「IR-H2-06：标记槽超过两枚时只放 1 枚图标 +「+n」」
+    // 标记槽超过两枚时只放 1 枚图标 +「+n」
     #[test]
     fn marks_overflow_matches_ir_h2_06() {
         let three = vec![
@@ -771,7 +770,7 @@ mod tests {
         assert_eq!(mark_icon_class(Some(3)), "ic q q-3");
     }
 
-    /// #30：行级单句提示（TS `setTip(row, …)` = `data-tip` + 原生 `title`）在没有键值表时作行根
+    /// 行级单句提示（`data-tip` + 原生 `title`）在没有键值表时作行根
     /// `title`；有键值表时仍是键值表的降级说明；空串不挂。
     #[test]
     fn native_title_falls_back_to_the_row_tip() {

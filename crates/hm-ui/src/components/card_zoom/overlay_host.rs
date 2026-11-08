@@ -1,17 +1,15 @@
-//! 悬浮层卡牌大图宿主 `#card-pop`：TS `overlay.ts` `createOverlayCardPop` 的选项
-//! （1700–1730）、`findCardRow`（1590）、`fitPopToViewport` / `positionPop`（1760–1840），`shared/cardPop.ts` 里
-//! 悬浮层配置走的分支（`guardPopLeave`、`possiblePool` / `showPoolOnly`、`clickToPin`、`mouseCtrlPin`、`asyncArt`、
-//! `hideWhenDetailAnchorLost`、`buildMetaLine`、`onDetails` / `onPinChange` / `onHide`、`genPoolSearch`），以及
-//! `shared/cardPopText.ts` 的文字模式（工具条图例使用这个弹层，外部代码不直接写 `#card-pop`）。
+//! 悬浮层卡牌大图宿主 `#card-pop`：悬浮层专属的部分——按卡牌 id 找回锚点、裁高、离开判定、候选池、
+//! 点击钉住、Ctrl 钉住、卡图异步加载后重排、meta 行、详情 / 钉住 / 收起回调、生成池搜索，以及文字模式
+//! （工具条图例使用这个弹层，外部代码不直接写 `#card-pop`）。
 //!
 //! 与主窗共用父模块的会话、事件委托与视图；这里的函数只经 [`OverlayHost::ops`]（静态函数指针表 [`OPS`]）被父模块
 //! 调到，而 `OPS` 只在 [`OverlayCardZoomHost`] 里被引用——主窗包的调用图里没有本文件的代码。
 //! 协同高亮 / meta 行 / 悬停容器表这几样要读悬浮层帧或几何常量，由 `overlay::zoom` 经 [`OverlayZoomCfg`] 注入。
 //!
-//! 与 TS 的差异：
-//! - 文字浮窗打开时清空卡图会话（TS 只换 DOM、控制器状态照留，之后一帧 `reconcile` 会把文字浮窗挪回旧卡牌行旁）；
-//!   协同高亮照 TS 留到文字浮窗收起（`hide_text_pop` → 完整 hide → `onHide`）才清。
-//! - 图例让位（TS `releaseLegend`：指针落到卡牌锚点就摘 `.text-mode`）不单做：卡图 250 ms 后接管时文字浮窗整体撤掉。
+//! 实现上的取舍：
+//! - 文字浮窗打开时清空卡图会话（只换 DOM、留着控制器状态的话，之后一帧 `reconcile` 会把文字浮窗挪回旧卡牌行旁）；
+//!   协同高亮留到文字浮窗收起（`hide_text_pop` → 完整 hide → `on_hide`）才清。
+//! - 图例让位（指针落到卡牌锚点就摘 `.text-mode`）不单做：卡图 250 ms 后接管时文字浮窗整体撤掉。
 //! - 「可能的牌」不经 DOM 里的 JSON：锚点只挂 `data-possible-pool="1"`，候选由
 //!   [`OverlayZoomCfg::possible_of`] 按行身份回查当前帧。
 
@@ -34,29 +32,29 @@ use super::{
 use crate::components::js_number_text;
 use crate::i18n::Tr;
 
-/// 悬浮层弹层根（`overlay.html` 的 `<div id="card-pop" class="hidden">`，TS `popSelector: '#card-pop'`）。
+/// 悬浮层弹层根。
 pub(super) const POP_SEL: &str = "#card-pop";
-/// 裁高的视口余量（TS `fitPopToViewport`：`innerHeight - 16`）。
+/// 裁高的视口余量（可用高度 `innerHeight - 16`）。
 const FIT_VIEWPORT_PAD: f64 = 16.0;
-/// 裁行时行高量不到的兜底：收藏式网格 140、卡条 26；网格 gap 3（TS 同名字面量）。
+/// 裁行时行高量不到的兜底：收藏式网格 140、卡条 26；网格 gap 3。
 const FIT_ROW_FALLBACK_GALLERY: f64 = 140.0;
 const FIT_ROW_FALLBACK_STRIP: f64 = 26.0;
 const FIT_GRID_GAP: f64 = 3.0;
-/// 估算误差校正轮最多再删几行（TS `fitPopExtraRows` 缺省 `maxRows = 8`）。
+/// 估算误差校正轮最多再删几行。
 const FIT_EXTRA_MAX_ROWS: f64 = 8.0;
-/// 卡图 `max-height` 的起点 / 下限 / 步进（vh，TS `popArtMaxHeightVh` 缺省值）。
+/// 卡图 `max-height` 的起点 / 下限 / 步进（vh）。
 const ART_START_VH: f64 = 52.0;
 const ART_MIN_VH: f64 = 16.0;
 const ART_STEP_VH: f64 = 6.0;
 
 /* ───────────────────────── 对外类型 ───────────────────────── */
 
-/// 悬浮层配置（`overlay::zoom::OverlayZoom` 构造；TS `createOverlayCardPop` 里读悬浮层帧 / 几何表的那几项）。
+/// 悬浮层配置（`overlay::zoom::OverlayZoom` 构造；要读悬浮层帧 / 几何表的那几项）。
 #[derive(Clone, Copy)]
 pub(crate) struct OverlayZoomCfg {
-    /// 生成池浏览器带搜索框（TS `genPoolSearchEnabled(soloPanel)`：只在独立面板窗）
+    /// 生成池浏览器带搜索框（只在独立面板窗）
     pub gen_pool_search: bool,
-    /// 节点在不在悬停容器里（TS `OVERLAY_HOVER_CONTAINERS` 逐项 `bindHoverContainer`）
+    /// 节点在不在悬停容器里
     pub hover_root: fn(&Node) -> bool,
     /// 锚点的候选池（不订阅）：不是候选池锚点（没有 `data-possible-pool="1"`）为 `None`；是的话为本帧那一行的候选，
     /// 可能为空（未知生成牌没有候选列表）
@@ -68,9 +66,9 @@ pub(crate) struct OverlayZoomCfg {
     pub on_details_invalidated: fn(),
     /// 钉住态变化
     pub on_pin_change: fn(bool),
-    /// 收起（TS `onHide`：清协同高亮与内存悬停缓存）
+    /// 收起（清协同高亮与内存悬停缓存）
     pub on_hide: fn(),
-    /// 弹层底部 meta 行文案（TS `buildPopMetaLine`；无数据 `None`）
+    /// 弹层底部 meta 行文案（无数据 `None`）
     pub meta_line: fn(&str) -> Option<String>,
 }
 
@@ -80,7 +78,7 @@ pub(crate) struct OverlayZoomCfg {
 #[derive(Clone)]
 struct TextPop {
     title: String,
-    /// 正文（TS `cardPopText.ts` 的模板）：由调用方在宿主 owner 下渲染（工具条图例）
+    /// 正文：由调用方在宿主 owner 下渲染（工具条图例）
     rows: fn() -> AnyView,
     /// 落位：由调用方按锚点矩形自己写（工具条图例：锚点下方右对齐）
     place: fn(&HtmlElement, &DomRect),
@@ -115,7 +113,7 @@ pub(super) struct OverlayOps {
     /// 全文档按 cardId 找回锚点
     pub(super) find_anchor: fn(&str) -> Option<Element>,
     pub(super) in_hover_root: fn(&OverlayHost, &Node) -> bool,
-    /// TS `guardPopLeave`：返回 true = 这次 mouseleave 不算离开
+    /// 离开判定：返回 true = 这次 mouseleave 不算离开
     pub(super) guard_leave: fn(&HtmlElement, &MouseEvent) -> bool,
 }
 
@@ -152,9 +150,9 @@ thread_local! {
     static LISTENING: Cell<bool> = const { Cell::new(false) };
 }
 
-/* ───────────────────────── 纯函数（与 TS 同口径，原生单测） ───────────────────────── */
+/* ───────────────────────── 纯函数（原生单测） ───────────────────────── */
 
-/// TS `fitPopKeepItems`：删 `need_rows` 行后保留 `keep_items` 张（全按 JS 数值算）。
+/// 删 `need_rows` 行后保留 `keep_items` 张（全按 JS 数值算）。
 fn fit_pop_keep_items(items: f64, cols: f64, overflow: f64, row_h: f64) -> (f64, f64) {
     let rows = (items / cols).ceil();
     let need_rows = rows.min((overflow / row_h).ceil());
@@ -162,7 +160,7 @@ fn fit_pop_keep_items(items: f64, cols: f64, overflow: f64, row_h: f64) -> (f64,
     (need_rows, keep_items)
 }
 
-/// TS `fitPopExtraRows`：按一次测量的超出像素与行高算出还要删的行数（≤ `max_rows`）。
+/// 按一次测量的超出像素与行高算出还要删的行数（≤ `max_rows`）。
 fn fit_pop_extra_rows(over_px: f64, row_h: f64, max_rows: f64) -> f64 {
     if over_px <= 0.0 || row_h <= 0.0 {
         return 0.0;
@@ -170,18 +168,18 @@ fn fit_pop_extra_rows(over_px: f64, row_h: f64, max_rows: f64) -> f64 {
     0_f64.max(max_rows.min((over_px / row_h).ceil()))
 }
 
-/// TS `fitMoreTotal`：「还有 N 张」累计（二次裁剪不用小数覆盖；上次值读不出 / 是负数按 0）。张数是整数（W-7：
-/// `data-trimmed` 只有本文件按整数写，读写都不经浮点解析 / 格式化）。
+/// 「还有 N 张」累计（二次裁剪不用小数覆盖；上次值读不出 / 是负数按 0）。张数是整数：
+/// `data-trimmed` 只有本文件按整数写，读写都不经浮点解析 / 格式化。
 fn fit_more_total(prev: Option<u32>, trimmed_now: u32) -> u32 {
     prev.unwrap_or(0).saturating_add(trimmed_now)
 }
 
-/// 上次累计的 `data-trimmed`（非负整数；`NaN` / 负数 / 小数 / 空串读不出，按 TS 口径记 0）。
+/// 上次累计的 `data-trimmed`（非负整数；`NaN` / 负数 / 小数 / 空串读不出，记 0）。
 fn trimmed_attr(raw: Option<&str>) -> Option<u32> {
     raw.and_then(|v| v.trim().parse::<u32>().ok())
 }
 
-/// TS `popArtMaxHeightVh`：生成池仍超高时一次算出卡图 `max-height`（6vh 步进向下取整，下限 16vh，不超过起点）。
+/// 生成池仍超高时一次算出卡图 `max-height`（6vh 步进向下取整，下限 16vh，不超过起点）。
 fn pop_art_max_height_vh(over_px: f64, art_px: f64, inner_h: f64, start_vh: f64) -> f64 {
     if over_px <= 0.0 || inner_h <= 0.0 || art_px <= 0.0 {
         return start_vh;
@@ -207,7 +205,7 @@ fn possible_lites(cards: Vec<PossibleCardVM>) -> Arc<Vec<CardLiteVM>> {
     )
 }
 
-/// 锚点上的「可能的牌」来源（TS `usePossible = possiblePool && anchor.dataset.possiblePool === '1'`）：不是候选池锚点
+/// 锚点上的「可能的牌」来源：不是候选池锚点
 /// 不用；有候选铺候选，没有候选退回创建者 `related`。
 fn possible_src(pool: Option<Vec<PossibleCardVM>>) -> PossibleSrc {
     match pool {
@@ -225,7 +223,7 @@ fn possible_from_anchor(o: &OverlayHost, anchor: &Element) -> PossibleSrc {
     }
 }
 
-/// 侧栏有没有区块（决定 `.has-related`；TS `mountPopRelated` 只在有区块时加）。
+/// 侧栏有没有区块（决定 `.has-related`，只在有区块时加）。
 fn side_present(pool_only: bool, possible: &PossibleSrc, det: Option<&CardDetailVM>) -> bool {
     if pool_only {
         return matches!(possible, PossibleSrc::Cards(cards) if !cards.is_empty());
@@ -247,12 +245,12 @@ fn click_closes(same_card: bool, pinned: bool, visible: bool) -> bool {
     same_card && pinned && visible
 }
 
-/// 指针几何上仍在弹层矩形内（TS `pointerInsidePop`，闭区间）。
+/// 指针几何上仍在弹层矩形内（闭区间）。
 fn point_in_rect(x: f64, y: f64, left: f64, right: f64, top: f64, bottom: f64) -> bool {
     x >= left && x <= right && y >= top && y <= bottom
 }
 
-/// 网格列数（TS `colsOf`：`data-cols` 是正数就用它，否则 `.two-col` 2、其余 1）。`data-cols` 由
+/// 网格列数（`data-cols` 是正数就用它，否则 `.two-col` 2、其余 1）。`data-cols` 由
 /// `card_zoom::pop_rel_gallery_cols` 按整数写，这里按正整数读（不链 Rust 的浮点解析）。
 fn grid_cols(data_cols: Option<&str>, two_col: bool) -> f64 {
     match data_cols.and_then(|v| v.trim().parse::<u32>().ok()) {
@@ -291,7 +289,7 @@ fn clear_possible(o: &OverlayHost) {
 
 /* ───────────────────────── 差异点实现（OPS） ───────────────────────── */
 
-/// TS `showPoolOnly`：内容全部现成（锚点那一行的候选），不发 IPC、不建卡图区；池子为空时收起，不留空壳弹层。
+/// 只展示候选池：内容全部现成（锚点那一行的候选），不发 IPC、不建卡图区；池子为空时收起，不留空壳弹层。
 fn show_pool_only(o: &OverlayHost, req: ShowReq) {
     let Some(st) = store() else {
         return;
@@ -377,7 +375,7 @@ fn invalidate_details(o: &OverlayHost) {
 }
 
 fn after_details(o: &OverlayHost, card_id: &str, det: &CardDetailVM) {
-    // TS `anchor.dataset.possibleIds`：锚点取会话里最新的那个（列表重建后 reconcile 已换新锚点）
+    // 候选按锚点回查：锚点取会话里最新的那个（列表重建后 reconcile 已换新锚点）
     let pool = with_session(|s| s.anchor.clone())
         .and_then(|a| (o.cfg.possible_of)(&a))
         .unwrap_or_default();
@@ -401,7 +399,7 @@ fn in_hover_root(o: &OverlayHost, node: &Node) -> bool {
     (o.cfg.hover_root)(node)
 }
 
-/// TS `findCardRow`：全文档按 `data-card-id` 精确找；不能安全内插进选择器的 id 改为遍历 + 全等比较。
+/// 全文档按 `data-card-id` 精确找；不能安全内插进选择器的 id 改为遍历 + 全等比较。
 fn find_card_row(card_id: &str) -> Option<Element> {
     let doc = document()?;
     if attr_value_safe(card_id) {
@@ -466,7 +464,7 @@ fn trim_rows(grid: &HtmlElement, rows_to_drop: f64, trimmed: &mut u32) -> f64 {
     need_rows
 }
 
-/// 「还有 N 张」（TS：落在第一个 `.pop-related-wrap` 末尾，二次裁剪累计）。
+/// 「还有 N 张」（落在第一个 `.pop-related-wrap` 末尾，二次裁剪累计）。
 fn note_trimmed(pop: &HtmlElement, trimmed: u32, tr: Tr) {
     let wrap: Element = pop
         .query_selector(".pop-related-wrap")
@@ -493,11 +491,11 @@ fn note_trimmed(pop: &HtmlElement, trimmed: u32, tr: Tr) {
     more.set_text_content(Some(text.as_str()));
 }
 
-/// TS `fitPopToViewport`：弹层大体鼠标穿透、无法滚动，超高时先把卡条网格切双列（收藏式完整卡面已是多列，跳过），
+/// 裁高：弹层大体鼠标穿透、无法滚动，超高时先把卡条网格切双列（收藏式完整卡面已是多列，跳过），
 /// 再从尾部逐行裁掉并累加到「还有 N 张」；生成池网格已分页，不裁行；仍超高时一次算出卡图 `max-height`。
 /// 布局读取有上限（切列后 1 次、批量删行后 1 次、校正后 1 次、卡图压缩后 1 次）。
 ///
-/// 裁掉的是 Leptos 建的网格子节点（与 TS 一样直接摘 DOM）：这些格子之后只会随整块侧栏重建一起换掉，
+/// 裁掉的是 Leptos 建的网格子节点（直接摘 DOM）：这些格子之后只会随整块侧栏重建一起换掉，
 /// 摘掉的节点上残留的回退链更新只落在游离节点上，不影响文档。
 fn fit_pop_to_viewport(pop: &HtmlElement) {
     let (_, inner_h) = viewport_size();
@@ -601,7 +599,7 @@ pub(crate) fn open_text_pop(
     let Some(o) = super::overlay() else {
         return;
     };
-    // 卡图会话清空（不发 onHide：协同高亮留到文字浮窗收起时才清，同 TS 文字模式不动控制器）
+    // 卡图会话清空（不调 `on_hide`：协同高亮留到文字浮窗收起时才清）
     let _store = clear_card_session();
     set_if_ne(o.meta, None);
     clear_possible(&o);
@@ -613,11 +611,11 @@ pub(crate) fn open_text_pop(
     let gen = TEXT_GEN.get() + 1;
     TEXT_GEN.set(gen);
     let anchor: Element = anchor.clone().into();
-    // 渲染在微任务里落 DOM，rAF 回调时内容已上屏（TS 同步建完 DOM 后立刻定位）
+    // 渲染在微任务里落 DOM，rAF 回调时内容已上屏
     request_animation_frame(move || place_text_pop(gen, &anchor));
 }
 
-/// 文字浮窗落位（TS `if (anchor && document.contains(anchor)) host.position(anchor)`）。
+/// 文字浮窗落位（锚点仍在文档里才定位）。
 fn place_text_pop(gen: u64, anchor: &Element) {
     if TEXT_GEN.get() != gen || !anchor.is_connected() {
         return;
@@ -643,16 +641,16 @@ pub(crate) fn text_pop_is_open() -> bool {
     super::overlay().is_some_and(|o| o.text.try_with_untracked(Option::is_some).unwrap_or(false))
 }
 
-/// 收起文字浮窗（TS `hideTextPop` → 控制器 `hide`）；没开着时不动卡图。
+/// 收起文字浮窗；没开着时不动卡图。
 pub(crate) fn close_text_pop() {
     if text_pop_is_open() {
         zoom_hide();
     }
 }
 
-/* ───────────────────────── 悬浮层专属监听（clickToPin / mouseCtrlPin / asyncArt） ───────────────────────── */
+/* ───────────────────────── 悬浮层专属监听（点击钉住 / Ctrl 钉住 / 卡图加载） ───────────────────────── */
 
-/// 点击记牌器行：立即展示并钉住，再点同一张关闭（TS `clickToPin`，冒泡阶段，`stopPropagation`）。
+/// 点击记牌器行：立即展示并钉住，再点同一张关闭（冒泡阶段，`stopPropagation`）。
 fn on_click(ev: &Event) {
     if super::overlay().is_none() {
         return;
@@ -700,9 +698,9 @@ fn on_mousemove(ev: &Event) {
     PREV_CTRL.set(ctrl);
 }
 
-/// TS window keydown 里的 `prevCtrlKey = true`（切换本身由父模块的 keydown 监听做）。
+/// 按下 Ctrl 记下 `PREV_CTRL`（切换本身由父模块的 keydown 监听做）。
 ///
-/// Esc 收起大图（含钉住的，O37）：只有可获焦的独立面板窗收得到——全屏层 `WS_EX_NOACTIVATE`，键盘到不了，
+/// Esc 收起大图（含钉住的）：只有可获焦的独立面板窗收得到——全屏层 `WS_EX_NOACTIVATE`，键盘到不了，
 /// 那边只能用 Ctrl（穿透鼠标事件上的 ctrlKey，见 [`on_mousemove`]）。
 fn on_keydown(ev: &Event) {
     let Some(ke) = ev.dyn_ref::<KeyboardEvent>() else {
@@ -727,7 +725,7 @@ fn on_keyup(ev: &Event) {
     }
 }
 
-/// 卡图 / 关联卡图异步加载完（TS `asyncArt`：`img.onload` 与弹层捕获阶段的 `load`）：尺寸定了，重新裁高 + 定位。
+/// 卡图 / 关联卡图异步加载完（捕获阶段的 `load`）：尺寸定了，重新裁高 + 定位。
 fn on_load(ev: &Event) {
     let Some(img) = element_of(ev.target()) else {
         return;
@@ -767,7 +765,7 @@ fn install_overlay_listeners() {
     };
     listen(&doc, "click", false, on_click);
     listen(&doc, "mousemove", false, on_mousemove);
-    // load 不冒泡：捕获阶段接（TS 挂在弹层上的捕获监听）
+    // load 不冒泡：捕获阶段接
     listen(&doc, "load", true, on_load);
     listen(&win, "keydown", false, on_keydown);
     listen(&win, "keyup", false, on_keyup);
@@ -775,7 +773,7 @@ fn install_overlay_listeners() {
 
 /* ───────────────────────── 视图 ───────────────────────── */
 
-/// 「可能的牌」区块（TS `buildPopSideBlocks` 的 usePossible 分支）：`.pop-related-wrap.pop-possible`。全部列出，
+/// 「可能的牌」区块：`.pop-related-wrap.pop-possible`。全部列出，
 /// 网格超高时在区块内滚动，裁高不裁这一块。
 fn possible_section(cards: &[CardLiteVM], tr: Tr, locale: &'static str) -> Option<AnyView> {
     let group = pop_rel_group(
@@ -820,8 +818,8 @@ fn side_view(st: ZoomStore, host: OverlayHost) -> impl IntoView {
     }
 }
 
-/// `.pop-main`：卡图 + meta 行 + 固定胶囊 / 说明句（TS 的最终顺序：show 建卡图，详情到达追加 meta 行，
-/// `syncPinChrome` 每次把胶囊与说明句摘下重挂到末尾）。纯池子锚点没有 `.pop-main`，胶囊直接挂在弹层上。
+/// `.pop-main`：卡图 + meta 行 + 固定胶囊 / 说明句，按此顺序。
+/// 纯池子锚点没有 `.pop-main`，胶囊直接挂在弹层上。
 fn main_view(st: ZoomStore, host: OverlayHost) -> impl IntoView {
     move || {
         st.shown.get().map(|shown| {
@@ -846,7 +844,7 @@ fn main_view(st: ZoomStore, host: OverlayHost) -> impl IntoView {
     }
 }
 
-/// 文字模式内容（TS `openTextPop` 的骨架）：`.pop-text > .t（标题非空） + rows()`。
+/// 文字模式内容：`.pop-text > .t（标题非空） + rows()`。
 fn text_view(host: OverlayHost) -> impl IntoView {
     move || {
         let (title, rows) = host
@@ -873,7 +871,7 @@ fn side_present_now(st: ZoomStore, host: OverlayHost) -> bool {
     })
 }
 
-/// 卡牌大图跟帧核对 Effect 的一步（ovl-early）：订阅帧节拍；首跑只记键，之后帧内容纪元变了才 `act`（排核对），只换
+/// 卡牌大图跟帧核对 Effect 的一步：订阅帧节拍；首跑只记键，之后帧内容纪元变了才 `act`（排核对），只换
 /// seq 的同内容帧不排（本地重建由壳另排，同一帧时让给这里——两边同键，见 `overlay::install_synergy_repaint`）。
 fn reconcile_step(
     prev: Option<u32>,
@@ -909,7 +907,7 @@ pub(crate) fn OverlayCardZoomHost(env: ZoomEnv, cfg: OverlayZoomCfg) -> impl Int
         Some(host),
     );
     install_overlay_listeners();
-    // 帧到达、面板更新之后跟随 / 找回锚点（TS renderOverlayFrame 末尾的 reconcileCardPop；这里按帧 seq 节拍）。
+    // 帧到达、面板更新之后跟随 / 找回锚点（按帧 seq 节拍）。
     // 不经宿主帧的本地重建由壳另排（`overlay::observe_local_rebuilds` → `reconcile_card_zoom`），同一帧时让给这里
     let (tick, key) = (env.frame_tick, env.frame_key);
     Effect::new(move |prev| {
@@ -957,16 +955,15 @@ mod tests {
         }
     }
 
-    // overlayCounters.test.ts：fitPopKeepItems({ items: 8, cols: 2, overflow: 40, rowH: 29 })
     #[test]
     fn fit_pop_keep_items_matches_ts() {
         assert_eq!(fit_pop_keep_items(8.0, 2.0, 40.0, 29.0), (2.0, 4.0));
-        // trimRows 的口径（rowH = 1：overflow 即行数）：只剩 1 行时全删
+        // 行高 1 时超出量即行数：只剩 1 行时全删
         assert_eq!(fit_pop_keep_items(3.0, 4.0, 5.0, 1.0), (1.0, 0.0));
         assert_eq!(fit_pop_keep_items(9.0, 4.0, 1.0, 1.0), (1.0, 8.0));
     }
 
-    // overlayFp.test.ts「fitPopExtraRows：按一次测量算出还要删的行数，封顶 8」
+    // 按一次测量算出还要删的行数，封顶 8
     #[test]
     fn fit_pop_extra_rows_matches_ts() {
         assert_eq!(fit_pop_extra_rows(0.0, 29.0, 8.0), 0.0);
@@ -978,13 +975,13 @@ mod tests {
         assert_eq!(fit_pop_extra_rows(10.0, 0.0, 8.0), 0.0);
     }
 
-    // overlayFp.test.ts「fitMoreTotal：二次裁剪累计，不用小数覆盖」
+    // 二次裁剪累计，不用小数覆盖
     #[test]
     fn fit_more_total_matches_ts() {
         assert_eq!(fit_more_total(None, 5), 5);
         assert_eq!(fit_more_total(Some(5), 2), 7);
         assert_eq!(fit_more_total(Some(4), 0), 4);
-        // 上次值读不出/ 负数按 0
+        // 上次值读不出 / 负数按 0
         for bad in ["NaN", "-3", "", "x", "2.5"] {
             assert_eq!(fit_more_total(trimmed_attr(Some(bad)), 2), 2, "{bad:?}");
         }
@@ -993,7 +990,7 @@ mod tests {
         assert_eq!(fit_more_total(trimmed_attr(Some("7")), 3), 10);
     }
 
-    // overlayFp.test.ts「popArtMaxHeightVh：按超出像素一次算出 6vh 步进的 max-height，下限 16、上限起点」
+    // 按超出像素一次算出 6vh 步进的 max-height，下限 16、上限起点
     #[test]
     fn pop_art_max_height_vh_matches_ts() {
         assert_eq!(
@@ -1035,7 +1032,7 @@ mod tests {
         }
     }
 
-    // overlayCardPopPoolDom.test.ts 的池子：两张候选都铺出来（只有 id / 名 / 费）；不是池锚点不用；池锚点没有候选时退回
+    // 池子：两张候选都铺出来（只有 id / 名 / 费）；不是池锚点不用；池锚点没有候选时退回
     // 创建者 related
     #[test]
     fn possible_src_needs_a_pool_anchor_and_prefers_its_cards() {
@@ -1065,7 +1062,7 @@ mod tests {
         }
     }
 
-    // overlayCardPopPoolDom.test.ts「池子为空时不留一个空壳弹层」+ has-related 的口径
+    // 池子为空时不留一个空壳弹层；详情带 related 时有侧栏
     #[test]
     fn side_present_rules() {
         let cards = PossibleSrc::Cards(Arc::new(vec![lite("P1")]));
@@ -1091,7 +1088,7 @@ mod tests {
         assert!(side_present(false, &cards, Some(&CardDetailVM::default())));
     }
 
-    // overlayCardPopPoolDom.test.ts ③：再点一次同一行 = 收起
+    // 再点一次同一行 = 收起
     #[test]
     fn click_closes_only_same_pinned_visible() {
         assert!(click_closes(true, true, true));
@@ -1113,7 +1110,7 @@ mod tests {
         assert!(!point_in_rect(15.0, 9.0, 10.0, 20.0, 10.0, 20.0));
     }
 
-    /// ovl-early：卡牌大图跟帧核对首跑不排；之后只换 seq（帧内容纪元没变）不排，纪元变了才排一次。
+    /// 卡牌大图跟帧核对首跑不排；之后只换 seq（帧内容纪元没变）不排，纪元变了才排一次。
     #[test]
     fn frame_reconcile_skips_frames_with_unchanged_content() {
         use std::sync::atomic::{AtomicU32, Ordering};

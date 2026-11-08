@@ -2,10 +2,10 @@
 //!
 //! 与确认框（[`super::confirm`]）分开：确认框只有「确认 / 取消」两个结果、正文是一段纯文本；说明框的正文是
 //! 结构化节点（段落、目录行、来源列表），动作按钮各做各的事。宿主节点 `dialog#hm-info` 由壳挂一次
-//! （[`InfoHost`]，`index.html` 同款：`h2#hm-info-title` / `div#hm-info-body` / `div#hm-info-actions` + 常驻
-//! `#hm-info-close`）；没有宿主时 [`show_info`] 返回 `false`，调用方自己降级（TS 同口径）。
+//! （[`InfoHost`]：`h2#hm-info-title` / `div#hm-info-body` / `div#hm-info-actions` + 常驻
+//! `#hm-info-close`）；没有宿主时 [`show_info`] 返回 `false`，调用方自己降级。
 //!
-//! 正文与动作行是一次性内容：每次打开前清空重铺，照 TS 的写法直接操作 DOM（`#hm-info-body` 在视图里没有子节点，
+//! 正文与动作行是一次性内容：每次打开前清空重铺，直接操作 DOM（`#hm-info-body` 在视图里没有子节点，
 //! Leptos 不会去动它；动作按钮按 `[data-info-action]` 摘旧插新，常驻「关闭」不动）。Esc 关闭与焦点陷阱由
 //! `showModal()` 原生提供；关闭后焦点回到打开前的触发元素（它已脱离文档时不动）。
 //!
@@ -39,7 +39,7 @@ impl InfoAction {
     }
 }
 
-/// 正文宿主 `#hm-info-body` 的铺内容句柄（TS `build(body)` 的 `body`，外加 `infoParagraph` 一类小件）。
+/// 正文宿主 `#hm-info-body` 的铺内容句柄。
 /// 只在 [`show_info`] 的 `build` 回调里拿得到。
 pub struct InfoBody {
     doc: Document,
@@ -73,7 +73,7 @@ impl InfoBody {
         }
     }
 
-    /// 一个段落（TS `infoParagraph(text, className)`）。
+    /// 一个段落（`<p>`，带 `class`）。
     pub fn paragraph(&self, text: &str, class: &str) {
         self.push(self.el("p", class, Some(text)));
     }
@@ -103,7 +103,7 @@ impl InfoBody {
 }
 
 thread_local! {
-    /// 宿主挂着时的取词句柄（动作按钮的文案按键现取，同 TS `t(act.labelKey)`）
+    /// 宿主挂着时的取词句柄（动作按钮的文案按键现取）
     static HOST: Cell<Option<Tr>> = const { Cell::new(None) };
     /// 打开前的焦点（关闭后送回）
     static RETURN_FOCUS: RefCell<Option<HtmlElement>> = const { RefCell::new(None) };
@@ -127,7 +127,7 @@ fn close_info() {
     }
 }
 
-/// 关闭后焦点回到触发元素（TS：`close` 事件里 `opener?.isConnected && opener.focus()`）。
+/// 关闭后焦点回到触发元素（`close` 事件里调；它已脱离文档时不动）。
 fn restore_focus() {
     let opener = RETURN_FOCUS.with_borrow_mut(Option::take);
     if let Some(el) = opener.filter(|el| el.is_connected()) {

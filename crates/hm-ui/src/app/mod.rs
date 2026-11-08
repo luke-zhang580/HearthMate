@@ -1,14 +1,13 @@
-//! M-00 主窗壳（台账 C.md §1.1 M-00；TS `app.ts` 导航 / 侧栏 / 横幅 / 入口段 + `ui/deepLink.ts` /
-//! `ui/tip.ts` / `ui/disclosure.ts`）。
+//! 主窗壳：导航、侧栏、横幅、入口段、深链与两个文档级委托（tip、下拉菜单收起）。
 //!
 //! - [`AppCtx`]：整帧状态、取词句柄、当前页签，由 [`MainApp`] `provide_context`，
 //!   页面用 [`use_app`] 取；整帧的类型是主窗投影 [`MainState`]（`AppState` 里主窗读的顶层字段，`frame.rs`）；
-//! - [`Tab`]：侧栏六页 + 组卡器（`Builder`：TS 里组卡器与卡组库同页，`#builder-section`，所以它路由到
+//! - [`Tab`]：侧栏六页 + 组卡器（`Builder`：组卡器与卡组库同页，`#builder-section`，所以它路由到
 //!   卡组库页、导航高亮卡组库、深链锚点是组卡器区块）；
 //! - 导航可见性（普通 / 专家模式、竞技场「有上下文才出现」、卡组库「被点名即露出」）是纯函数，原生可测。
 //!
-//! 页面组件的约定：根节点是与 `index.html` 相同的 `<section id="tab-<key>" class="tab">`；壳只挂当前页，
-//! 并在它上屏后按 id 给 `.tab` 补 `.active`（同 TS `activateTab`），页面自己写 `class:active` 也不冲突。
+//! 页面组件的约定：根节点是 `<section id="tab-<key>" class="tab">`；壳只挂当前页，
+//! 并在它上屏后按 id 给 `.tab` 补 `.active`，页面自己写 `class:active` 也不冲突。
 
 mod backups;
 mod delegates;
@@ -22,11 +21,11 @@ use leptos::prelude::*;
 
 use crate::i18n::Tr;
 
-// 备份占用弹窗（用户 10-11 裁定）：设置页「备份数据」回包超限 / 「管理备份…」经它打开
+// 备份占用弹窗：设置页「备份数据」回包超限 / 「管理备份…」经它打开
 pub(crate) use backups::{over_cap, show_backups};
 // 深链入口（切页 + 锚点高亮；页面经它跳设置行 / 状态页按钮）
 pub(crate) use shell::{activate, deep_link};
-// 主窗整帧的解码类型（`AppState` 的主窗投影，体积规约 W-10）：页面里要写帧类型时用它；`hs` 子树是主窗精简结构
+// 主窗整帧的解码类型（`AppState` 的主窗投影，控制包体积）：页面里要写帧类型时用它；`hs` 子树是主窗精简结构
 // `MainHs`（二级投影，`frame/slim.rs`），设置页热键行按它取宿主报的注册失败
 pub use frame::{
     MainArenaRun, MainCard, MainCardsDb, MainCloud, MainDeck, MainDeckAnalysis, MainDeckStats,
@@ -152,7 +151,7 @@ impl Tab {
     }
 }
 
-/// 普通模式保留的侧栏页（TS `NORMAL_NAV_TABS`，白名单：新增页默认只给专家）。
+/// 普通模式保留的侧栏页（白名单：新增页默认只给专家）。
 const NORMAL_NAV_TABS: [Tab; 4] = [Tab::Status, Tab::Deck, Tab::Matches, Tab::Settings];
 
 /// 某页在当前模式下该不该出现在侧栏：专家全露；普通模式竞技场要「见过上下文」、
@@ -168,8 +167,8 @@ pub fn nav_tab_visible(tab: Tab, expert: bool, arena_seen: bool, decklib_named: 
     }
 }
 
-/// 侧栏某页露不露（壳用）：首帧前（`expert` 为 `None`）六项全露——TS `syncNavVisibility` 在 `!state` 时不动 DOM、
-/// index.html 静态六项全显；有帧后按 [`nav_tab_visible`]。
+/// 侧栏某页露不露（壳用）：首帧前（`expert` 为 `None`）六项全露；
+/// 有帧后按 [`nav_tab_visible`]。
 pub fn nav_tab_shown(
     tab: Tab,
     expert: Option<bool>,
@@ -179,9 +178,9 @@ pub fn nav_tab_shown(
     expert.is_none_or(|expert| nav_tab_visible(tab, expert, arena_seen, decklib_named))
 }
 
-/// 「这个人玩竞技场」的现成信号：读宿主 `StatusVM.arenaContext`（w1-host `3d880077`：
-/// 全量轮次数 / 本赛季轮次数 / 三选一评分 / SetDraftMode / 侧车候选 / 当前是竞技场局 / 活动集战绩里有竞技场局，
-/// 任一即真）。不在前端重算（NEW-hmui-b1-07：此前前端现算且缺「战绩里有竞技场局」这条兜底）。
+/// 「这个人玩竞技场」的现成信号：读宿主 `StatusVM.arenaContext`
+/// （全量轮次数 / 本赛季轮次数 / 三选一评分 / SetDraftMode / 侧车候选 / 当前是竞技场局 / 活动集战绩里有竞技场局，
+/// 任一即真）。不在前端重算（此前前端现算且缺「战绩里有竞技场局」这条兜底）。
 /// 帧里没有 `status`（手搭的样例帧）时按没有上下文；「一经出现本次会话不再隐藏」的粘滞在壳里。
 pub fn has_arena_context(state: &MainState) -> bool {
     state.status.as_ref().is_some_and(|s| s.arena_context)
@@ -195,7 +194,7 @@ pub fn update_banner_version<'a>(
     update_available.filter(|v| !v.is_empty() && *v != last_seen)
 }
 
-/// 侧栏版本号（TS `appVersionLabel`：去掉一个前导 v / V 再补 `v`）。
+/// 侧栏版本号（去掉一个前导 v / V 再补 `v`）。
 pub fn app_version_label(raw: &str) -> String {
     let bare = raw
         .strip_prefix('v')
@@ -204,7 +203,7 @@ pub fn app_version_label(raw: &str) -> String {
     format!("v{bare}")
 }
 
-/// 剪贴板横幅里的卡组码预览（TS：超过 12 字截断加省略号）。
+/// 剪贴板横幅里的卡组码预览（超过 12 字截断加省略号）。
 pub fn clipboard_preview(code: &str) -> String {
     if code.chars().count() > 12 {
         let head: String = code.chars().take(12).collect();

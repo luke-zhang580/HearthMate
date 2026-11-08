@@ -1,12 +1,12 @@
-//! 主窗状态页结论条 PoC：复刻 `src/renderer/index.html` 的主窗壳（侧栏 / 内容区）与
-//! `#tab-status` 页头 + `.status-hero`（§5.2 ②）在 ok / warn 态下 `app.ts` `layoutHeroActions` 摆好之后
+//! 主窗状态页结论条 PoC：复刻主窗壳（侧栏 / 内容区）与
+//! `#tab-status` 页头 + `.status-hero` 在 ok / warn 态下按钮摆好之后
 //! 的 DOM：常驻三颗按钮在行内，其余三颗进「更多」菜单（`.btn.item[role=menuitem]`）。CSS 零改动。
 //!
-//! 结论条文案口径同 `app.ts` 的 `renderStatusHero` / `heroErrText`（err → 复述第一条 err 行；
+//! 结论条文案口径（err → 复述第一条 err 行；
 //! 无 err 有 unknown → 复述 unknown 行；否则 warn 计数；否则「一切正常」）。
 //!
 //! 未覆盖：四组状态行、首启引导、会话条、err 态的修复动作按钮、侧栏健康胶囊、横幅（只留隐藏的致命横幅
-//! 骨架）。健康汇总宿主暂无 VM（台账 M-00：TS 扫 DOM 算出），PoC 一律读 `fixtures/status-frame.json`；
+//! 骨架）。健康汇总不读宿主 VM，PoC 一律读 `fixtures/status-frame.json`；
 //! 有宿主时只从 `get_state` 取字典。
 
 use std::cell::RefCell;
@@ -24,10 +24,9 @@ use crate::perf::{self, FrameHooks};
 
 /* ───────────────────────── PoC 帧形状 ───────────────────────── */
 //
-// 健康汇总宿主暂无契约类型（台账 M-00 的 VM 缺口 `StatusVM.health`，w1-host 在补）。PoC 保留自己的
-// 样例帧形状；正式状态页读宿主 VM。
+// 健康汇总 PoC 保留自己的样例帧形状，不读宿主的 `StatusVM.health`；正式状态页（`pages::status_page`）读宿主 VM。
 
-/// 结论条复述的那一行（对应 TS `app.ts` 的 `ErrRowSummary`：行名 + 短因）。
+/// 结论条复述的那一行（行名 + 短因）。
 #[derive(Debug, Clone, PartialEq, Default, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase", default)]
 struct RowSummary {
@@ -67,7 +66,7 @@ struct DictFrame {
     i18n: HashMap<String, String>,
 }
 
-/// 汇总档位（同 `app.ts` 的 `healthKind`：unknown 与 warn 同档）。
+/// 汇总档位（unknown 与 warn 同档）。
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 enum Kind {
     Ok,
@@ -85,7 +84,7 @@ fn kind_of(h: &HealthVM) -> Kind {
     }
 }
 
-/// 同 `app.ts` 的 `STATE_ICON`。
+/// 档位 → 状态图标（`#i-*-f` 符号）。
 fn kind_icon(kind: Kind) -> &'static str {
     match kind {
         Kind::Ok => "#i-ok-f",
@@ -213,7 +212,7 @@ fn start_data(
                 });
                 match state {
                     Some(state) if !state.i18n.is_empty() => {
-                        // `<html lang>` 随宿主语言（boot.rs 只按 URL 参数写了缺省；UI10 按 `html[lang^='zh']` 换字体栈）
+                        // `<html lang>` 随宿主语言（boot.rs 只按 URL 参数写了缺省；tokens.css 按 `html[lang^='zh']` 换字体栈）
                         if !state.lang.is_empty() {
                             crate::boot::set_root_attr("lang", &state.lang);
                         }
@@ -241,7 +240,7 @@ fn start_data(
     });
 }
 
-/// 侧栏导航按钮（同 index.html 的 `.nav-btn`；文案 `data-i18n` 由 TS 回写，这里直接取词）。
+/// 侧栏导航按钮（同 index.html 的 `.nav-btn`；文案直接取词，不靠 `data-i18n` 回写）。
 fn nav_button(
     tr: Tr,
     tab: &'static str,
@@ -353,7 +352,7 @@ pub fn page(params: Params, ready: Rc<Ready>) -> impl IntoView {
         frame_hooks(params.mode, health, rebuild, sim),
     );
 
-    // mode=rebuild：每帧整块重建结论条（对照 TS 现状的整段重写）
+    // mode=rebuild：每帧整块重建结论条（粗粒度对照）
     let hero = move || {
         rebuild.track();
         status_hero(tr, health)

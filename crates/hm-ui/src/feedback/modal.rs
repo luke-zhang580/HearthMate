@@ -1,28 +1,27 @@
-//! 确认对话框（TS `ui/modal.ts` 的宿主节点）。说明框 `dialog#hm-info` 在 `feedback::info`。
+//! 确认对话框。说明框 `dialog#hm-info` 在 `feedback::info`。
 //!
 //! 对话框结构：`dialog#hm-modal.hm-modal`（`h2#hm-modal-title` / `p#hm-modal-body` /
 //! 隐藏的 `input#hm-modal-input` / `.actions` 里「取消」`#hm-modal-cancel` +「确认」
 //! `#hm-modal-confirm`）。
 //!
-//! 行为同 TS `confirmModal`：
+//! 行为：
 //! - `true` = 点了确认；Esc（原生 `close` 事件）/ 取消 / 点遮罩都算 `false`；
 //! - **默认聚焦「取消」**（破坏性动作不该一个回车就执行）；
 //! - 点遮罩按坐标判：`showModal()` 下框内 padding 的点击 target 同样是 dialog 本体，落在包围盒外才算
 //!   遮罩；
 //! - 同一时刻只允许一个：已开着就直接回 `false`；
-//! - 关闭后焦点回到触发元素；它已脱离文档 / 聚焦不上时依次退到「同 `data-focus-key` 的新节点」→ 当前页标题（
-//!   TS `restoreFocus`；页标题聚焦不滚动，同 TS `focusHeading`）。TS 还有一级调用方给的 `fallbackFocus`，TS 里没有
-//!   调用方传它，这里不设这个字段；
+//! - 关闭后焦点回到触发元素；它已脱离文档 / 聚焦不上时依次退到「同 `data-focus-key` 的新节点」→ 当前页标题
+//!   （页标题聚焦不滚动）；
 //! - 没有宿主节点（壳没挂）时退回 `window.confirm`，不让破坏性动作变成静默执行。
 //!
-//! 带输入框的 [`prompt`] 同 TS `promptModal`：复用同一个 `dialog#hm-modal`，露出 `#hm-modal-input`：
+//! 带输入框的 [`prompt`]：复用同一个 `dialog#hm-modal`，露出 `#hm-modal-input`：
 //! - 初值写进输入框，**焦点给输入框并全选初值**（直接打字即替换）；有上限时写 `maxlength`，没有就去掉该属性；
 //! - 输入框里 Enter（非输入法组字中）= 确认；Esc / 取消 / 点遮罩回 `None`；焦点陷阱由 `showModal()` 原生提供，关闭后
 //!   焦点归还与确认框同一条路径；
-//! - 确认回「截到上限、再去掉首尾空白（JS `trim` 口径）」的值；输入为空时确认键照样可点（TS 不置灰），回 `Some("")`，
+//! - 确认回「截到上限、再去掉首尾空白（`js_trim` 口径）」的值；输入为空时确认键照样可点，回 `Some("")`，
 //!   由调用方判空；
-//! - 输入框显隐命令式切 `hidden`（TS `classList.toggle('hidden', !withInput)`），确认框不露出上一次的输入框；
-//! - 没有宿主节点时退回 `window.prompt`（TS 同一条退路）。
+//! - 输入框显隐命令式切 `hidden` 类，确认框不露出上一次的输入框；
+//! - 没有宿主节点时退回 `window.prompt`。
 
 use std::cell::{Cell, RefCell};
 
@@ -34,7 +33,7 @@ use crate::bridge::{self, document, Sender};
 use crate::i18n::Tr;
 
 /// 确认框的内容。`confirm_label` 为空串时用通用的 `modal.confirm`；
-/// `danger` 时确认键走 `.btn.danger`（§4.3 / §10「破坏性动作 danger + 二次确认」）。
+/// `danger` 时确认键走 `.btn.danger`（破坏性动作 danger + 二次确认）。
 #[derive(Clone, Debug, Default, PartialEq, Eq)]
 pub struct ConfirmSpec {
     pub title: String,
@@ -44,8 +43,8 @@ pub struct ConfirmSpec {
 }
 
 /// 取名框的内容。空串字段一律「不设」：`body` 空 = 不显示正文；`placeholder`
-/// 空 = 不写该属性（TS 节点上没有）；`confirm_label` 空 = 通用 `modal.confirm`。`max_len` 是输入框 `maxlength`（UTF-16
-/// 码元，同浏览器口径），`0` = 不限（TS `if (opts.maxLength)`）。
+/// 空 = 不写该属性；`confirm_label` 空 = 通用 `modal.confirm`。`max_len` 是输入框 `maxlength`（UTF-16
+/// 码元，同浏览器口径），`0` = 不限。
 #[derive(Clone, Debug, Default, PartialEq, Eq)]
 pub struct PromptSpec {
     pub title: String,
@@ -104,7 +103,7 @@ fn pick_focus_key(focus_return: Option<String>, focus_key: Option<String>) -> Op
         .or_else(|| focus_key.filter(|k| !k.is_empty()))
 }
 
-/// 元素的稳定焦点身份（TS `shared/dom.ts` 的 `focusKeyOf`：自己或最近祖先的 `data-focus-return` /
+/// 元素的稳定焦点身份（自己或最近祖先的 `data-focus-return` /
 /// `data-focus-key`）。整块重建前记下、重建后按它找回；确认框、卡组库列表、组卡器列表共用这一份。
 pub(crate) fn focus_key_of(el: &web_sys::Element) -> Option<String> {
     let owner = el
@@ -151,18 +150,18 @@ fn focus_key_nodes(key: &str) -> Vec<web_sys::Element> {
         .unwrap_or_default()
 }
 
-/// 依次试候选，焦点真的落上去即停（TS `refocusKey` 的循环）；返回有没有一个成功。
+/// 依次试候选，焦点真的落上去即停；返回有没有一个成功。
 fn first_focused<T>(candidates: &[T], focus: impl FnMut(&T) -> bool) -> bool {
     candidates.iter().any(focus)
 }
 
 /// 按焦点键找重建后的新节点并聚焦：同键节点**逐个**试，第一个聚焦不上（隐藏 / 禁用 / 不可聚焦）时
-/// 接着试下一个，都不行才算找不回（NEW-r11-hmui-04：此前只试第一个，失败就直接落到页标题）。
+/// 接着试下一个，都不行才算找不回（此前只试第一个，失败就直接落到页标题）。
 fn refocus_key(key: &str) -> bool {
     first_focused(&focus_key_nodes(key), focus_quietly)
 }
 
-/// 当前页标题聚焦（TS `focusHeading(document.querySelector('.tab.active'))`：补 `tabindex=-1`、不滚动）。
+/// 当前页标题聚焦（`.tab.active` 里的 h1 / h2：补 `tabindex=-1`、不滚动）。
 pub fn focus_active_heading() {
     let heading = document().and_then(|d| {
         d.query_selector(".tab.active h1, .tab.active h2")
@@ -177,9 +176,8 @@ pub fn focus_active_heading() {
     }
 }
 
-/// 焦点回触发元素；它已脱离文档 / 聚焦不上时退到同 `data-focus-key` 的新节点，再退到当前页标题（TS
-/// `restoreFocus`；NEW-hmui-b1-10：此前少了按键找回这一级，卡组库行菜单「删除」这类确认期间会被重建的触发点
-/// 会直接落到页标题）。
+/// 焦点回触发元素；它已脱离文档 / 聚焦不上时退到同 `data-focus-key` 的新节点，再退到当前页标题（此前少了按键找回
+/// 这一级，卡组库行菜单「删除」这类确认期间会被重建的触发点会直接落到页标题）。
 fn restore_focus() {
     let target = RETURN_FOCUS.with_borrow_mut(Option::take);
     let key = RETURN_KEY.with_borrow_mut(Option::take);
@@ -261,7 +259,7 @@ fn window_confirm(spec: &ConfirmSpec) -> bool {
         .unwrap_or(false)
 }
 
-/// 没有宿主节点时的退路（TS `promptModal` 同一条）：`window.prompt(title, value)`，取消回 `None`。
+/// 没有宿主节点时的退路：`window.prompt(title, value)`，取消回 `None`。
 fn window_prompt(spec: &PromptSpec) -> Option<String> {
     let raw = web_sys::window()?
         .prompt_with_message_and_default(&spec.title, &spec.value)
@@ -321,7 +319,7 @@ async fn open(
         let _focused = f.focus();
         f.select();
     } else if let Some(cancel) = element::<web_sys::HtmlElement>("hm-modal-cancel") {
-        // 默认焦点给「取消」（§4.3）
+        // 默认焦点给「取消」
         let _focused = cancel.focus();
     }
     rx.await
@@ -385,7 +383,7 @@ pub async fn prompt(spec: PromptSpec) -> Option<String> {
     ) else {
         return window_prompt(&spec);
     };
-    // 先判占用再动输入框（TS 先写值后判，第二个取名框会改掉正开着那个的输入）
+    // 先判占用再动输入框（先写值后判的话，第二个取名框会改掉正开着那个的输入）
     if busy(&dialog) {
         return None;
     }
@@ -443,7 +441,7 @@ fn on_backdrop(ev: web_sys::MouseEvent) {
 }
 
 /// `dialog#hm-modal`：壳挂一次，此后 [`confirm`] / [`prompt`] 都用它。`#hm-modal-input` 的 `hidden` 类、值、
-/// `maxlength` / `placeholder` 都由 [`prompt`] / [`confirm`] 命令式写（同 TS），这里只给初始形状。
+/// `maxlength` / `placeholder` 都由 [`prompt`] / [`confirm`] 命令式写，这里只给初始形状。
 #[component]
 pub fn ModalHost(tr: Tr) -> impl IntoView {
     let content = RwSignal::new(ModalView::default());
@@ -525,7 +523,7 @@ mod tests {
         assert!(outside_rect(rect, 310.0, 251.0));
     }
 
-    /// TS `focusKeyOf`：`data-focus-return` 优先，其次 `data-focus-key`，空串算没有（原卡组库 model 的同名用例并入这里）。
+    /// `data-focus-return` 优先，其次 `data-focus-key`，空串算没有（原卡组库 model 的同名用例并入这里）。
     #[test]
     fn focus_key_prefers_focus_return() {
         let s = |v: &str| Some(v.to_owned());
@@ -543,7 +541,7 @@ mod tests {
         assert_eq!(pick_focus_key(None, None), None);
     }
 
-    /// 同键节点逐个试（TS `refocusKey` 遍历 `querySelectorAll`），第一个聚焦不上接着试下一个，
+    /// 同键节点逐个试，第一个聚焦不上接着试下一个，
     /// 落上即停；全都不行才退到页标题。
     #[test]
     fn refocus_tries_every_same_key_node_until_one_takes_focus() {
@@ -595,7 +593,7 @@ mod tests {
         assert_eq!(clamp_utf16(&long, 64).chars().count(), 64);
     }
 
-    /// 初值只截不去空白（TS 原样写进输入框）；交出的值先截再去空白，全是空白时为空串（确认键不置灰，由调用方判空）。
+    /// 初值只截不去空白；交出的值先截再去空白，全是空白时为空串（确认键不置灰，由调用方判空）。
     #[test]
     fn prompt_values_clamp_then_trim() {
         assert_eq!(initial_value(" 我的皮肤 ", 64), " 我的皮肤 ");
