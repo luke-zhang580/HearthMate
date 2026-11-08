@@ -3,42 +3,42 @@
 //!
 //! 奥秘触发 / 复活与抽牌池 / 计数器 / 生成池 / oracle / 手牌联动这些表每个新系列都要改，
 //! 因此住在 `data/rules/*.json`，每份自带 `schema` / `gameBuild` / `generatedAt`，
-//! 启动时读一次装进 [`RuleSet`]。
+//! 启动时读一次装进 [`crate::rules::RuleSet`]。
 //!
 //! **失败策略**：读不到 / 解析失败 / schema 不符一律降级为空表并留痕
-//!（[`RuleSet::rule_data_issues`]），绝不用半份表继续跑——奥秘助手宁可什么都不排除，
+//!（[`crate::rules::RuleSet::rule_data_issues`]），绝不用半份表继续跑——奥秘助手宁可什么都不排除，
 //! 也不能按残表误排除。
 //!
 //! # 模块与 TS 的对应
 //!
 //! | Rust | TS |
 //! | --- | --- |
-//! | [`data`] | `hs/ruleData.ts` |
-//! | [`secrets`] | `hs/secrets.ts` |
-//! | [`pools`] | `hs/poolRules.ts` |
-//! | [`gen_pool`] | `hs/outFinder.ts` |
-//! | [`special_counters`] | `hs/specialCounters.ts` |
-//! | [`hand_pools`] | `hs/handPools.ts` |
-//! | [`oracles`] | `hs/oracles.ts` |
-//! | [`deck_affect`] | `hs/deckAffect.ts` |
-//! | [`deck_model`] | （Rust 新增，WP-1B）备牌区类型 / 牌库整体变形 / 开局拆分 |
-//! | [`once_per_game`] | （Rust 新增，U-8）每局一次 |
-//! | [`start_deck`] | （Rust 新增，Q24）起始牌库同组 |
-//! | [`highlights`] | 协同高亮：Firestone 19.3.2 `card-highlight/card-id-selectors.ts` 的选择器数据化 |
+//! | [`crate::rules::data`] | `hs/ruleData.ts` |
+//! | [`crate::rules::secrets`] | `hs/secrets.ts` |
+//! | [`crate::rules::pools`] | `hs/poolRules.ts` |
+//! | [`crate::rules::gen_pool`] | `hs/outFinder.ts` |
+//! | [`crate::rules::special_counters`] | `hs/specialCounters.ts` |
+//! | [`crate::rules::hand_pools`] | `hs/handPools.ts` |
+//! | [`crate::rules::oracles`] | `hs/oracles.ts` |
+//! | [`crate::rules::deck_affect`] | `hs/deckAffect.ts` |
+//! | [`crate::rules::deck_model`] | （Rust 新增，WP-1B）备牌区类型 / 牌库整体变形 / 开局拆分 |
+//! | [`crate::rules::once_per_game`] | （Rust 新增，U-8）每局一次 |
+//! | [`crate::rules::start_deck`] | （Rust 新增，Q24）起始牌库同组 |
+//! | [`crate::rules::highlights`] | 协同高亮：Firestone 19.3.2 `card-highlight/card-id-selectors.ts` 的选择器数据化 |
 //! | `meta`（规则表登记，只在测试 / `test-support` 下编译） | `hs/ruleMeta.ts` + `hs/ruleTables.ts` |
 //!
 //! # 查询函数的落点
 //!
-//! TS 侧大多是模块级自由函数（表是模块级常量）。Rust 侧表在 [`RuleSet`] 里，因此
-//! **需要查表**的函数是 [`RuleSet`] 的方法，**纯判定**的函数（`cardMatchesDrawPool` /
+//! TS 侧大多是模块级自由函数（表是模块级常量）。Rust 侧表在 [`crate::rules::RuleSet`] 里，因此
+//! **需要查表**的函数是 [`crate::rules::RuleSet`] 的方法，**纯判定**的函数（`cardMatchesDrawPool` /
 //! `cardMatchesGenPool` / `cthunPiecesCount` …）仍是自由函数。函数名一律是 TS 名的
-//! snake_case，`RulesProvider` 由 [`provider`] 逐条接上。
+//! snake_case，`RulesProvider` 由 `provider` 逐条接上。
 //!
 //! # IO 例外
 //!
-//! 规格 §1 写「hm-core 不做 IO」。[`RuleSet::load`] 是唯一例外（只用 `std::fs` 读
+//! 规格 §1 写「hm-core 不做 IO」。[`crate::rules::RuleSet::load`] 是唯一例外（只用 `std::fs` 读
 //! `data/rules/*.json`，不引任何 IO crate），与 TS `ruleData.ts` 的 `readFileSync` 同位；
-//! 需要完全无 IO 的场景用 [`RuleSet::from_texts`]。
+//! 需要完全无 IO 的场景用 [`crate::rules::RuleSet::from_texts`]。
 
 pub mod assemble;
 pub mod data;

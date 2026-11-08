@@ -880,7 +880,7 @@ impl PowerLogParser {
         sink.append(&mut self.out);
     }
 
-    /// 本局解析异常摘要：无法识别的行（口径见 [`PowerLogParser::note_malformed`]）达到
+    /// 本局解析异常摘要：无法识别的行（口径见 `PowerLogParser::note_malformed`）达到
     /// [`PARSE_ERROR_ALERT_THRESHOLD`] 才给出，正常日志偶发的畸形行不打扰。
     ///
     /// 不另设「下游派发抛异常」计数：没有回调出口，下游异常回流不进解析器。
@@ -4763,7 +4763,7 @@ impl PowerLogParser {
     }
 
     /// 取走「本局不记战绩」诊断（见 `unrecorded_notes`）。hm-core 不依赖日志框架，由宿主
-    /// 在解析器锁外写日志；不取也只留最近 [`UNRECORDED_NOTES_MAX`] 条。
+    /// 在解析器锁外写日志；不取也只留最近 `UNRECORDED_NOTES_MAX` 条。
     pub fn take_unrecorded_notes(&mut self) -> Vec<String> {
         std::mem::take(&mut self.unrecorded_notes)
     }

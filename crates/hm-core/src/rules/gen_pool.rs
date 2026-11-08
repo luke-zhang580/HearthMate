@@ -154,7 +154,7 @@ pub fn card_matches_gen_pool_shape(card: &GenPoolCard, filter: &GenPoolFilter) -
 }
 
 /// 三值形态匹配（H-109）：`Some(true)` 命中；`Some(false)` 光看卡面就能断定不在池里；`None` 判不了——
-/// 过滤器含 [`shape_needs_game_state`] 那几类条件，而卡面能判的条件都没把它排除。
+/// 过滤器含 `shape_needs_game_state` 那几类条件，而卡面能判的条件都没把它排除。
 ///
 /// 按创建者池排除对手奥秘候选时只拿 `Some(false)` 排除：按当时状态定费的来源
 ///（`MIS_303` / `YOP_029` / `EDR_520` / `RLK_545` …）不能用现在的状态倒推，

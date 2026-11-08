@@ -12,11 +12,11 @@
 //! `runeCost` / `set` / `collectible` —— 这些在 `CardLiteVM` 里根本不存在，
 //! 骨架签名无法支撑状态机。据此：
 //!
-//! - 新增 [`CardData`]（= TS `CardData` 的逐字段翻译）与 [`RuneCost`]；
+//! - 新增 [`crate::cards_db::CardData`]（= TS `CardData` 的逐字段翻译）与 [`crate::cards_db::RuneCost`]；
 //! - `get_by_alias` / `get_by_dbf` 改返回 `Option<&CardData>`（TS 返回的是索引里的对象引用，
 //!   不是拷贝；返回 `&` 才不会让每次查表都克隆七个 `String`）；
 //! - 新增 `get`（TS 的精确 id 查表，与 `get_by_alias` 的别名回退是两套语义，调用点逐处区分）；
-//! - `related_groups_of` 改返回 [`RelatedGroups`]（TS：`{ parents, tokens }`），
+//! - `related_groups_of` 改返回 [`crate::cards_db::RelatedGroups`]（TS：`{ parents, tokens }`），
 //!   原 `Vec<Vec<String>>` 与 TS 形状对不上；
 //! - `secrets_of_class` 增加 `format` 参数并返回 `Vec<CardData>`（TS 同名方法的签名）；
 //! - `special_pool_key` 改取一组候选 id（TS：`specialPoolKey(ids: readonly string[])`），
@@ -25,14 +25,14 @@
 //!
 //! `collectible_pool` 的签名已重整成 TS 的
 //! `collectiblePool(filter: GenPoolFilter, format, klass?) -> CardData[]`（`GenPoolFilter`
-//! 在 [`pool_filter`]）。
+//! 在 [`crate::cards_db::pool_filter`]）。
 //!
 //! # 战棋随从池
 //!
-//! [`CardData`] 已含 `races` / `tech_level` / `bg_pool` / `attack` / `health`，战棋单卡直接查
-//! `get`、就地借字段（不先投影成 [`BgCard`]，免得多一次克隆）；[`CardData::to_bg_card`] 只在分桶建池时用。
+//! [`crate::cards_db::CardData`] 已含 `races` / `tech_level` / `bg_pool` / `attack` / `health`，战棋单卡直接查
+//! `get`、就地借字段（不先投影成 [`crate::cards_db::BgCard`]，免得多一次克隆）；[`crate::cards_db::CardData::to_bg_card`] 只在分桶建池时用。
 //! trait 上只留 `bg_minions_by_tier`：
-//! 它要按酒馆等级分桶、按 `cost → 卡名` 排序，还要缓存（调用方按 [`BgMinionPool`] 的 `Arc`
+//! 它要按酒馆等级分桶、按 `cost → 卡名` 排序，还要缓存（调用方按 [`crate::cards_db::BgMinionPool`] 的 `Arc`
 //! 身份判缓存命中），没法从单卡查询推出来。
 
 use std::sync::Arc;
