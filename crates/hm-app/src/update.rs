@@ -21,13 +21,11 @@ pub const UPDATE_CHECK_TIMEOUT_MS: u64 = 12_000;
 pub const UPDATE_CHECK_MAX_BYTES: usize = 2 * 1024 * 1024;
 /// 运行期覆盖更新检查源的环境变量名（开发 / 自建发布仓库时用）。
 pub const UPDATE_REPO_ENV: &str = "HEARTHMATE_UPDATE_REPO";
-/// 编译期内嵌的更新检查源（`owner/repo`；空 = 未配置，EN-04 / D3）。
+/// 编译期内嵌的更新检查源（`owner/repo`；空 = 未配置）。
 ///
 /// 来源是本 crate `Cargo.toml` 的 `[package.metadata.hearthmate] update-repo`，由 `build.rs` 经
-/// `HM_UPDATE_REPO` 编进二进制，改它即触发重编。沿革：boot 曾在**运行期**按 `CARGO_MANIFEST_DIR` 读编译机上的
-/// package.json（发布件恒读不到），后改为 `include_str!` 仓库根 package.json 的 `hearthmate.updateRepo`；
-/// r7-wasm0a 起 Rust 不再读 npm 物件，这一项搬进 Cargo 元数据。
-/// 优先级仍是 `HEARTHMATE_UPDATE_REPO` > 本常量 > 空（[`resolve_update_repo`]）。
+/// `HM_UPDATE_REPO` 编进二进制，改它即触发重编。
+/// 优先级是 `HEARTHMATE_UPDATE_REPO` > 本常量 > 空（[`resolve_update_repo`]）。
 pub const BUNDLED_UPDATE_REPO: &str = env!("HM_UPDATE_REPO");
 
 /// 请求头。

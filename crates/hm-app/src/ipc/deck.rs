@@ -62,8 +62,7 @@ fn cards_db(ctx: &State<'_, AppContext>) -> Arc<hm_data::cards::CardsDb> {
 
 /// 卡组库导入时无名卡组的缺省名：**本地**时间 `YYYY-MM-DD HH:MM:SS`。
 ///
-/// TS 用 `new Date().toLocaleString()`（本地时间）；移植时换成了 UTC ISO 串，UTC+8 用户看到的
-/// 名字比本地时间少 8 h、格式也是机器口径。
+/// 不用 UTC ISO 串：UTC+8 用户看到的名字会比本地时间少 8 h、格式也是机器口径。
 #[must_use]
 pub fn deck_default_name(now_ms: i64, tz: hm_data::clock::LocalTz) -> String {
     let t = hm_data::clock::civil_from_ms(now_ms, tz.offset_minutes(now_ms));

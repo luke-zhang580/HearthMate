@@ -151,7 +151,7 @@ fn open_logs_dir_blocking(app: AppHandle) -> IpcOpenResult {
 
 /// 通道 `open-backups-dir`：确保并打开固定的 `userData/backups`。
 ///
-/// 建目录或打开失败都与 Electron 统一返回 `{ ok:false, error:"unavailable" }`。
+/// 建目录或打开失败都返回 `{ ok:false, error:"unavailable" }`。
 #[tauri::command]
 pub async fn open_backups_dir(app: AppHandle, window: Window) -> Result<IpcOpenResult, ()> {
     if let Some(denied) = crate::ipc::deny_reply(window.label(), "open-backups-dir") {
@@ -1287,7 +1287,7 @@ mod tests {
         );
     }
 
-    /// `get-about-info`：与改造前的 `json!` 逐字节相同（发布源配置 / 未配置两种）。
+    /// `get-about-info`：与手拼的 `json!` 逐字节相同（发布源配置 / 未配置两种）。
     #[test]
     fn about_info_replies_match_the_hand_built_json() {
         let paths = crate::context::AppPaths::from_user_data(

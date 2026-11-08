@@ -1,24 +1,24 @@
-//! [`IntegrationHost`] 的真实现与三个集成的宿主装配（TS `mainIntegrations.ts` 的接线段）。
+//! [`IntegrationHost`] 的真实现与三个集成的宿主装配。
 //!
 //! `integrations/mod.rs` 只给出 trait 与桩；这里把七个方法逐条接到真值上，并把
 //! [`Integrations`] 收进一份 Tauri 托管状态，供设置副作用（`SyncObs` / `SyncTwitch` /
 //! `SyncHttpOverlay`）与两条 IPC（`get-http-overlay-url` / `rotate-http-overlay-token`）调用。
 //!
-//! # 七个方法的真值来源（逐条对照 `mainIntegrations.ts`）
+//! # 七个方法的真值来源
 //!
-//! | 方法 | TS 出处 | 这里 |
-//! | --- | --- | --- |
-//! | `deck_vm` | `ctx.tracker?.deckVM()` | 引擎最近发布的快照里的 `deck`（S5 的 FrameHub，[`crate::engine_host::EngineHost::latest_deck_vm`]：不取锁） |
-//! | `winrate_summary` | `todayRecordFrom(ctx.matches.list())` | `MatchStore::list` + `today_record_from` |
-//! | `in_game` | `gameIsInProgress(ctx.tracker?.gameVM())` | 引擎发布的事实 `in_game`（S5：不取锁） |
-//! | `game_has_result` | `gameHasResult(game)` | 引擎发布的事实 `game_has_result`（S5：不取锁） |
-//! | `hs_process_running` | `ctx.hsProcessRunning` | `Ctx.hs_process_running` |
-//! | `awaiting_fresh_game_state` | `ctx.obsAwaitingFreshGameState`（读前 `obsShouldClearAwaitingFresh` 解闩） | `Ctx.obs_awaiting_fresh_game_state`（同，[`super::obs::settle_awaiting_fresh`]） |
-//! | `text` | `ctx.i18n.t(key, fallback)` | `Ctx.i18n.t` |
-//! | `status_changed` | `client.onStatusChange` / `bot.setStatusListener` → `broadcast()` | [`publish_status`]：发布进 `AppContext::shell_plane`，变了才广播（C1-01） |
+//! | 方法 | 真值来源 |
+//! | --- | --- |
+//! | `deck_vm` | 引擎最近发布的快照里的 `deck`（FrameHub，[`crate::engine_host::EngineHost::latest_deck_vm`]：不取锁） |
+//! | `winrate_summary` | `MatchStore::list` + `today_record_from` |
+//! | `in_game` | 引擎发布的事实 `in_game`（不取锁） |
+//! | `game_has_result` | 引擎发布的事实 `game_has_result`（不取锁） |
+//! | `hs_process_running` | `Ctx.hs_process_running` |
+//! | `awaiting_fresh_game_state` | `Ctx.obs_awaiting_fresh_game_state`（读前解闩，[`super::obs::settle_awaiting_fresh`]） |
+//! | `text` | `Ctx.i18n.t` |
+//! | `status_changed` | [`publish_status`]：发布进 `AppContext::shell_plane`，变了才广播 |
 //!
 //! **七条全部逐条实现**：`game_has_result` / `hs_process_running` / `awaiting_fresh_game_state` /
-//! `text` 在 trait 里没有默认体（A10 由源码锁改为类型约束）——漏写一条直接编不过；旧版
+//! `text` 在 trait 里没有默认体——漏写一条直接编不过；旧版
 //! `hs_process_running` 默认恒真，漏掉就等于「炉石没开也录像」回归。
 
 use std::sync::{Arc, Mutex};
@@ -56,7 +56,7 @@ pub struct OverlayTokenSession {
 }
 
 impl OverlayTokenSession {
-    /// 启动时的会话。顺带删掉 Electron 版留下的明文覆盖页 token 文件
+    /// 启动时的会话。顺带删掉旧版本留下的明文覆盖页 token 文件
     /// （在换入备份恢复之后，恢复带回来的那份同样删掉）；文件里有 token 时一开始就带「旧地址已失效」提示——
     /// 用户 OBS 浏览器源地址里多半还是那份 token，本版本不沿用它（明文落过盘），密钥库另行生成的新 token 对不上。
     #[must_use]
@@ -78,7 +78,7 @@ impl OverlayTokenSession {
     ///
     /// 提示位只置不清。token 重生成之后的第二次同步 `reset` 恒为 false（库里已是新 token），
     /// 旧实现每次同步都把它原样写回——用户还没去复制新地址，改一下 OBS 密码提示就没了；
-    /// 启动时覆盖页关着、之后再打开的用户则根本看不到这条提示。TS 只在创建实例时算一次。
+    /// 启动时覆盖页关着、之后再打开的用户则根本看不到这条提示。
     pub fn refresh(&mut self, store: &dyn crate::secrets::SecretStore) -> String {
         let loaded = crate::secrets::load_overlay_token(store, self.token.as_deref());
         if let Some(e) = &loaded.persist_error {

@@ -78,8 +78,7 @@ fn snapshot_reply(snapshot: Value) -> AppStateSnapshot {
 
 /// 通道 `renderer-ready`：渲染层就绪。
 ///
-/// 与 TS 的差别（刻意）：Electron 版只有 `--smoke` 消费这条，常规运行靠 `did-finish-load`
-/// 补发快照。Tauri 的 webview 没有等价事件，所以这里**常规运行下也补发**——
+/// **常规运行下也补发**快照（Tauri 的 webview 没有 `did-finish-load` 那样的事件）——
 /// 页面刷新 / 独立面板新建之后不靠下一次 broadcast 才有内容。
 #[tauri::command]
 pub async fn renderer_ready(app: AppHandle, window: Window) -> Result<IpcReply<()>, ()> {
@@ -195,7 +194,7 @@ fn set_setting_blocking(
         return applied_from(denied);
     }
     let raw = patch.unwrap_or(Value::Null);
-    // P1-7 纵深：主进程不信任前端——非主窗角色只允许写 overlayPos* / overlaySize* 与
+    // 纵深：宿主不信任前端——非主窗角色只允许写 overlayPos* / overlaySize* 与
     // 三个就地工具条键，其余（含密钥 / 集成开关）丢弃
     let scoped = if window.label() == "main" {
         raw
@@ -845,7 +844,7 @@ impl SideEffect {
         }
     }
 
-    /// 诊断名（失败时进 `applyErrors`，与 TS 的字符串逐字相同）。
+    /// 诊断名（失败时进 `applyErrors`）。
     #[must_use]
     pub fn name(&self) -> &'static str {
         match self {
@@ -955,8 +954,8 @@ pub fn side_effects_for(patch: &Map<String, Value>, prev_hotkey: &str) -> Vec<Si
 /// 设置此刻**已经落盘**，此后任何副作用失败都不等于「保存失败」：逐个执行、逐个兜底，
 /// 单步失败只记名字并继续后续步骤，返回失败的步骤名。
 fn run_side_effects(app: &AppHandle, ctx: &AppContext, steps: &[SideEffect]) -> Vec<String> {
-    // `Tracker::settings` 由宿主推（TS 里是每次 `getSettings()` 现读）。
-    // 设置此刻已落盘，先同步再跑副作用，免得副作用里读到旧值。`Ctx` 与引擎依次取、不嵌套（S5）
+    // `Tracker::settings` 由宿主推。
+    // 设置此刻已落盘，先同步再跑副作用，免得副作用里读到旧值。`Ctx` 与引擎依次取、不嵌套
     let (revision, typed) = ctx.read_settings(|c| (c.settings.revision(), c.settings.typed()));
     ctx.stores()
         .set_replay_capture_enabled(typed.save_replay_snippets);
@@ -1495,7 +1494,7 @@ mod tests {
         );
     }
 
-    /// `get-state`：回包原样携带快照那棵树（与改造前直接回 `Value` 逐字节相同），形状是 `AppState`
+    /// `get-state`：回包原样携带快照那棵树（与直接回 `Value` 逐字节相同），形状是 `AppState`
     /// （顶层键集与 `AppState` 相同；首键 `seq`、末键 `i18n`，与广播同一条拼装路径）。
     #[test]
     fn get_state_snapshot_is_wire_transparent_and_app_state_shaped() {

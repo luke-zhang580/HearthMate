@@ -1,7 +1,7 @@
 //! 渲染层日志通道 `renderer-log`。
 //!
 //! release 包没有 stderr、悬浮层没有 devtools：渲染层的 `error` / `unhandledrejection`
-//! 此前只画横幅，不落盘，诊断包里看不到。这条通道把它们写进主进程的滚动日志
+//! 此前只画横幅，不落盘，诊断包里看不到。这条通道把它们写进宿主的滚动日志
 //! （随即经 [`crate::logging`] 的脱敏、截断与同消息折叠）。
 //!
 //! 所有窗口角色可用，因此必须限流：一个死循环里抛错的面板每帧都会来一条。
@@ -75,7 +75,7 @@ pub fn parse_renderer_log(raw: Option<&Value>) -> Option<RendererLogEntry> {
     (!message.is_empty()).then_some(RendererLogEntry { level, message })
 }
 
-/// 通道 `renderer-log`：渲染层异常 / 警告落主进程日志。
+/// 通道 `renderer-log`：渲染层异常 / 警告落宿主日志。
 ///
 /// 返回 `{ ok: true, error: null }`；被限流时 `{ ok: false, error: 'rate' }`；入参不合法 `invalid`
 /// （契约 `IpcResult`）。

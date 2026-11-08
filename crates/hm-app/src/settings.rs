@@ -994,8 +994,8 @@ mod tests {
         json!({ "x": x, "y": y, "anchor": { "h": "left", "x": 0.25, "y": 0.5 } })
     }
 
-    /// 凭据只有一个构造点（安全不变量，按整个 crate 扫描、不写死文件名）：`keyring::Entry` 只在
-    /// `secrets::KeyringStore` 里构造，设置与集成共用它；服务名与产品名同源。
+    /// 源码锁白名单：K：凭据只有一个构造点（安全不变量，按整个 crate 扫描、不写死文件名）：
+    /// `keyring::Entry` 只在 `secrets::KeyringStore` 里构造，设置与集成共用它；服务名与产品名同源。
     #[test]
     fn keyring_entries_are_built_in_one_place() {
         fn walk(dir: &std::path::Path, out: &mut Vec<std::path::PathBuf>) {
@@ -2136,7 +2136,7 @@ mod tests {
             &std::fs::read_to_string(dir.path().join("settings.json")).expect("读"),
         )
         .expect("合法 JSON");
-        // 整值落成整数（与 TS 的 settings.json 逐字节兼容）
+        // 整值落成整数
         assert_eq!(v["overlayPosDeck"], anchored_pos(9, 9));
         // 显式 set 会先把待写的合并进去：拖完面板立刻改语言，两个都要在
         s.set_deferred(&patch(json!({"overlayPosOpp": anchored_pos(1, 1)})));

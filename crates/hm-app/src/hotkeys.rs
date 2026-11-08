@@ -365,8 +365,8 @@ fn on_hotkey_event(app: &AppHandle, state: ShortcutState, payload: Option<Overla
 
 /// 一次热键动作（阻塞池里：要 [`crate::blocking::OnBlockingPool`] 作入参，主线程回调里直接调编译不过）。
 ///
-/// `toggle-lock` 与 `next-deck` 的**权威动作在主进程**（改设置 / 换卡组），
-/// 推送只是让悬浮层能就地给一句反馈；`toggle-panel` 纯粹是渲染层的显隐，主进程只转发。
+/// `toggle-lock` 与 `next-deck` 的**权威动作在宿主**（改设置 / 换卡组），
+/// 推送只是让悬浮层能就地给一句反馈；`toggle-panel` 纯粹是渲染层的显隐，宿主只转发。
 fn run_hotkey(
     app: &AppHandle,
     payload: Option<OverlayHotkey>,
@@ -457,8 +457,8 @@ mod tests {
     }
 
     /// 设置页热键捕获能产出的全部主键名。
-    /// `src/test/hotkeyCapture.test.ts` 读这张表，断言捕获器的每个产出都在表里；
-    /// 这里断言表里每一项配上修饰键都能被 global-hotkey 解析。
+    /// 这里断言表里每一项配上修饰键都能被 global-hotkey 解析；与捕获器主键表双向一致见
+    /// `capture_table_matches_capture_main_keys`。
     const CAPTURE_MAIN_KEYS: &[&str] = &[
         "A", "B", "C", "D", "E", "F", "G", "H", "I", "J", "K", "L", "M", "N", "O", "P", "Q", "R",
         "S", "T", "U", "V", "W", "X", "Y", "Z", "0", "1", "2", "3", "4", "5", "6", "7", "8", "9",
@@ -510,7 +510,7 @@ mod tests {
     }
 
     /// 设置页捕获器的主键表（`hm_contract::hotkey::CAPTURE_KEYS`，`hm-ui` 调的那一份）与上面
-    /// `CAPTURE_MAIN_KEYS`（TS `hotkeyCapture.test.ts` 读的那一份）双向一致，捕获器产出的整串也都能注册。
+    /// `CAPTURE_MAIN_KEYS` 双向一致，捕获器产出的整串也都能注册。
     #[test]
     fn capture_table_matches_capture_main_keys() {
         use hm_contract::hotkey::{accel_from_event, HotkeyKeydown, CAPTURE_KEYS};

@@ -223,7 +223,7 @@ mod tests {
         )
     }
 
-    /// rendererSettingsSnapshot「IR-E-02：两个恢复入口按快照的 kind 各读各的」：槽位是对方写的，这一侧形同空——
+    /// 两个恢复入口按快照的 kind 各读各的：槽位是对方写的，这一侧形同空——
     /// 按钮禁用、不发补丁；kind 匹配时只写回自己那一类的键，并清空槽位。
     #[test]
     fn each_restore_entry_reads_only_its_own_kind() {
@@ -268,7 +268,7 @@ mod tests {
         assert!(!patch.contains_key("skinAccent"));
     }
 
-    /// r7UiBMainDom「IR2-G-25：选皮肤预设不冲掉模式快照；两个恢复入口各恢复各的」：写 skin 时保留已有的 mode；
+    /// 选皮肤预设不冲掉模式快照，两个恢复入口各恢复各的：写 skin 时保留已有的 mode；
     /// 恢复 mode 后只清 mode、skin 留着。
     #[test]
     fn skin_snapshot_keeps_mode_and_restore_clears_only_its_kind() {
@@ -379,7 +379,7 @@ mod tests {
         assert!(has_snapshot(float_v, SettingsSnapshotKind::Skin, is_key));
     }
 
-    /// settingsSnapshotLimit「按 UTF-8 字节判上限」+ composeSnapshot：两类合起来超限先舍另一类；这一类自己都
+    /// `compose_snapshot` 按 UTF-8 字节判上限：两类合起来超限先舍另一类；这一类自己都
     /// 放不下回 None；恰好 16384 字节可写、多一个字节不行。
     #[test]
     fn compose_respects_the_utf8_byte_limit() {

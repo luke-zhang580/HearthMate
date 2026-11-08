@@ -1,4 +1,4 @@
-//! 主进程运行时状态。
+//! 宿主运行时状态。
 //!
 //! [`AppContext`] 组合引擎、设置、数据服务与窗口壳层，各自拥有状态与写入边界。
 //!
@@ -1222,9 +1222,9 @@ mod tests {
         assert!(c.now_ms() > 1_700_000_000_000);
     }
 
-    /// A10 白名单：K2 crate 级 lint：扫整个 hm-app `src/`，持锁闭包里不许调窗口 getter（持锁等主线程回包即死锁）。
+    /// 源码锁白名单：K2 crate 级 lint：扫整个 hm-app `src/`，持锁闭包里不许调窗口 getter（持锁等主线程回包即死锁）。
     ///
-    /// A2-02 源码守卫：持锁闭包（`ctx.with(|c| ..)`、`IntegrationsState::with`、`Stores::with_*`、
+    /// 源码守卫：持锁闭包（`ctx.with(|c| ..)`、`IntegrationsState::with`、`Stores::with_*`、
     /// `update_overlay_geom`）里不许调窗口 getter。
     ///
     /// 非主线程上的 getter（tauri-runtime-wry 的 `getter!`）要把消息投到事件循环、阻塞等回包；

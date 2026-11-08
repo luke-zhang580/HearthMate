@@ -241,7 +241,7 @@ pub fn create_tray(app: &AppHandle) -> tauri::Result<()> {
         .tooltip("HearthMate")
         .on_tray_icon_event(move |_tray: &TrayIcon, event| {
             crate::supervise::guard_main("托盘图标事件", || {
-                // 双击托盘 = 显示主窗口（与 Electron 的 'double-click' 同）
+                // 双击托盘 = 显示主窗口
                 if let TrayIconEvent::DoubleClick { .. } = event {
                     crate::windows::show_main_window(&handle);
                 }
@@ -447,7 +447,7 @@ pub fn toggle_overlay_enabled(app: &AppHandle, _pool: OnBlockingPool) {
     );
 }
 
-/// 锁定 / 解锁鼠标穿透（O5）：**权威动作在主进程**，改设置后立即应用到悬浮层。
+/// 锁定 / 解锁鼠标穿透：**权威动作在宿主**，改设置后立即应用到悬浮层。
 ///
 /// 读改写同 [`toggle_overlay_enabled`]。
 pub fn toggle_click_through_lock(app: &AppHandle, _pool: OnBlockingPool) {

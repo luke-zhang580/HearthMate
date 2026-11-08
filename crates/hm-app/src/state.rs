@@ -85,7 +85,7 @@
 //!
 //! `get-state` 也可带同一声明（`ipc::core::get_state`）：归一同订阅
 //! （[`FrameAudience::of_subscription`]），回包由 [`StateFrame::to_state_map_for`] 按受众合回——主窗投影只带
-//! `MAIN_PROJECTION_KEYS` 与字典；没声明 / 不适用时就是 [`StateFrame::to_state_map`]，与改造前逐字节相同。
+//! `MAIN_PROJECTION_KEYS` 与字典；没声明 / 不适用时就是 [`StateFrame::to_state_map`]。
 //!
 //! # 成本口径
 //!
@@ -111,7 +111,7 @@ use tauri::ipc::{Channel, InvokeResponseBody};
 
 pub use hm_core::types::STATE_SHARD_KEYS;
 
-/// 主进程 → 渲染层的分片推送通道。
+/// 宿主 → 渲染层的分片推送通道。
 pub const STATE_SHARD_CHANNEL: &str = events::STATE_SHARD;
 /// 热帧通道。
 pub const STATE_CHANNEL: &str = events::STATE;
@@ -379,7 +379,7 @@ impl StateFrame {
     /// 按受众合回的完整 `AppState`（`get-state` 带了受众声明时用）。
     ///
     /// - 不按键裁的受众（[`FrameAudience::keeps`] 为 `None`：没声明的主窗、悬浮层类）就是 [`Self::to_state_map`]：热帧取
-    ///   **全量**，与改造前逐字节相同。`get-state` 从来不按 label 裁 `status.page` 和悬浮层类字段，这里也不裁。
+    ///   **全量**。`get-state` 从来不按 label 裁 `status.page` 和悬浮层类字段，这里也不裁。
     /// - 只收部分顶层键的受众（[`FrameAudience::MainProjection`]）：热帧取它经 Channel 收的那份裁剪版，
     ///   分片只留它收的，同一张键表。没有它那份裁剪版的帧按全量取，再按键裁。
     ///   键集与值都同它经 Channel 收到的 `renderer-ready` 整份补发。
@@ -614,7 +614,7 @@ impl HotBody {
 /// 追加在末尾）与各受众的裁剪版——与全量相同的受众不列出（投递时用全量）。
 ///
 /// 只收部分顶层键的受众（[`FrameAudience::keeps`]）：`body` 的字段与受众字段都只留它收的键（`body` 按区间挑，不再
-/// 序列化）；其余受众的 `body` 原样（与改造前逐字节相同）。
+/// 序列化）；其余受众的 `body` 原样。
 #[must_use]
 pub fn assemble_scoped(
     body: &HotBody,
@@ -1151,7 +1151,7 @@ struct FrameSub {
     inflight_bytes: u64,
     /// 其中整份重发的字节
     replay_bytes: u64,
-    /// 停写：未确认超预算 / 渲染进程未响应。停写期间常规广播一条不写
+    /// 停写：未确认超预算 / WebView2 渲染进程未响应。停写期间常规广播一条不写
     stalled: bool,
     /// 须整份重发：停写期间丢了增量，或渲染层丢弃过字典 / 分片帧（`state-stream-ack` 的 `resync: true`）
     need_resync: bool,
@@ -1630,7 +1630,7 @@ impl FrameChannels {
         }
     }
 
-    /// 把 `label` 这扇窗置为停写、待整份重发（渲染进程未响应，审阅 A08）。不重载页面：恢复靠渲染层的心跳确认。
+    /// 把 `label` 这扇窗置为停写、待整份重发（WebView2 渲染进程未响应）。不重载页面：恢复靠渲染层的心跳确认。
     /// 这扇窗没有订阅时返回 `false`。
     pub fn stall(&mut self, label: &str, why: &str) -> bool {
         match self.subs.iter_mut().find(|s| s.label == label) {
@@ -2417,7 +2417,7 @@ mod tests {
 
     /* ─────────── `get-state` 按受众出快照 ─────────── */
 
-    /// 不按键裁的受众（没声明的主窗、悬浮层类）的快照就是 `to_state_map`：全量热帧，与改造前逐字节相同。
+    /// 不按键裁的受众（没声明的主窗、悬浮层类）的快照就是 `to_state_map`：全量热帧。
     ///
     /// 主窗投影只留 `MAIN_PROJECTION_KEYS`：热帧取它的裁剪版（`status` 整份，不收对局态 7 键与悬浮层类字段），分片只留
     /// settings / cloud / skin，收下的键与全量逐值相同。没算裁剪版的帧按全量取，同样按键裁。
@@ -2898,7 +2898,7 @@ mod stream_ack_tests {
         (channel, writes)
     }
 
-    /// 前 `ok` 次写成功、之后一律失败的 Channel（渲染进程中途没了）。
+    /// 前 `ok` 次写成功、之后一律失败的 Channel（WebView2 渲染进程中途没了）。
     fn flaky(ok: usize) -> FrameChannel {
         let calls = AtomicUsize::new(0);
         FrameChannel::new(move |_| {
@@ -3310,7 +3310,7 @@ mod stream_ack_tests {
         assert_eq!(writes.load(Ordering::SeqCst), 40);
     }
 
-    /// `stall(label)`（渲染进程未响应）：置停写与 need_resync，重复调用不重复记；停写期间常规广播不写；渲染层恢复
+    /// `stall(label)`（WebView2 渲染进程未响应）：置停写与 need_resync，重复调用不重复记；停写期间常规广播不写；渲染层恢复
     /// 后的心跳确认（没有新确认）触发整份重发，重发写完恢复投递。没订阅的窗口返回 `false`。
     #[test]
     fn explicit_stall_holds_writes_until_a_heartbeat_ack_triggers_resync_a08() {

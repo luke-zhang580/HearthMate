@@ -52,7 +52,7 @@ fn focus_main_blocking(app: AppHandle, window: Window, target: Option<Value>) ->
 /// 通道 `overlay-hint-shown`：教练提示已展示一次。
 ///
 /// 悬浮层**不直写** `overlayHintsSeen`（它不在写入白名单里），只发这条无参命令，
-/// 由主进程自增并落盘，上限 9。
+/// 由宿主自增并落盘，上限 9。
 #[tauri::command]
 pub async fn overlay_hint_shown(app: AppHandle, window: Window) -> Result<IpcResult, ()> {
     crate::ipc::blocking(app, move |app| {

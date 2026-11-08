@@ -2,8 +2,7 @@
 //!
 //! # 通道名 ↔ 命令名的映射
 //!
-//! Electron 版的 55 条通道名是 **kebab-case**（`get-state` / `deck-lib-save` / …，
-//! 登记面见 `archive/electron-ts:src/main/ipcSchema.ts` 的 `IPC_CHANNEL_POLICY`）。Tauri v2 的
+//! 通道名是 **kebab-case**（`get-state` / `deck-lib-save` / …，登记在 `IPC_CHANNEL_POLICY`）。Tauri v2 的
 //! `#[tauri::command]` **不支持重命名命令本身**——`rename_all` 只作用于**参数名**，
 //! 命令名恒等于函数名。因此：
 //!
@@ -12,10 +11,9 @@
 //!
 //! 通道名里只有小写字母与 `-`，`-`→`_` 是**单射**（`tests::channel_to_command_is_injective` 锁死）。
 //!
-//! # 契约变更：位置参数 → 具名参数
+//! # 具名参数
 //!
-//! Electron 的 `ipcRenderer.invoke(channel, a, b)` 是**位置**参数；Tauri 的 `invoke` 是
-//! **具名**参数（对象）。渲染层各调用点直接传具名参数对象，参数名见下表「入参」列，
+//! Tauri 的 `invoke` 是**具名**参数（对象）。渲染层各调用点直接传具名参数对象，参数名见下表「入参」列，
 //! 一律 camelCase（Tauri 命令参数的默认 `rename_all`；注意它只作用于**参数名**，
 //! 命令名恒等于函数名）。
 //!
@@ -30,19 +28,18 @@
 //! `ipc_args_match_ts_shapes`）；通道名字面量由 xtask 的 `hm_ui_command_literals_are_registered_ipc_commands`
 //! 锁到 `IPC_COMMANDS`。
 //!
-//! 所有参数都是 `Option<Value>`：缺参等于 TS 里的 `undefined`，由校验器归一化，
+//! 所有参数都是 `Option<Value>`：缺参即 `None`，由校验器归一化，
 //! **不**让 Tauri 的反序列化先报错——那样渲染层拿到的是 Tauri 的英文异常而不是我们的错误码。
 //! 唯一的例外是 `subscribe-state-stream` 的 `onFrame`（tauri `Channel`，见 [`stream`]）：缺参 / 形状不对
 //! 由 tauri 拒掉，渲染层对任何失败都只做一件事——退回事件路径。
 //!
-//! # 契约变更：`overlay-set-ignore`
+//! # `overlay-set-ignore` 的入参
 //!
-//! TS 版入参是 `boolean`（悬浮层自己做 hover 命中测试，再告诉主进程要不要穿透）。
-//! Tauri 版改为 `{ ignore: boolean, rects?: [{x,y,w,h}] }`：
+//! 入参是 `{ ignore: boolean, rects?: [{x,y,w,h}] }`：
 //!
-//! - `ignore` 语义不变（`true` = 请求忽略鼠标），仍然是**严格 true** 才算；
+//! - `ignore`：`true` = 请求忽略鼠标，**严格 true** 才算；
 //! - `rects` 是**可交互矩形列表**（逻辑像素、相对悬浮层左上角）。Rust 侧 60 fps 轮询
-//!   `GetCursorPos` 做命中测试（规格 §2.4）——WebView2 的 hover 事件在一个
+//!   `GetCursorPos` 做命中测试——WebView2 的 hover 事件在一个
 //!   `set_ignore_cursor_events(true)` 的窗口上根本不会到达，只靠前端上报布尔值会死锁在
 //!   「穿透了 → 收不到 hover → 永远不解除穿透」。矩形上限 64 条。
 //!
@@ -56,7 +53,7 @@
 //!    `capabilities/{main,overlay,panel}.json` 按窗口 label 只列本角色该有的那些。
 //!    不在列表里的命令在**进入命令体之前**就被拒。
 //! 2. **命令体内自查**：按 `Window::label()` 求角色（[`role_of`]），不在白名单里经 [`deny_reply`]
-//!    返回 `forbidden`——与 TS 端 `ipcSenderAllowed` 同样 fail-close。
+//!    返回 `forbidden`（fail-close）。
 //!    这一道不能省：capability 是构建期配置，写错了没有运行期兜底；而且
 //!    `panel-*` 是通配匹配，将来多一个 label 不该自动获得权限。
 //!
@@ -82,7 +79,7 @@ pub mod validate;
 use hm_contract::ipc::commands;
 use serde::Serialize;
 
-/// 窗口角色，与 `archive/electron-ts:src/main/ipcSchema.ts` 的 `IpcRole` 逐值对应。
+/// 窗口角色。
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize)]
 #[serde(rename_all = "lowercase")]
 pub enum IpcRole {
@@ -116,7 +113,7 @@ pub fn role_allowed(role: Option<IpcRole>, allowed: &[IpcRole]) -> bool {
     role.is_some_and(|r| allowed.contains(&r))
 }
 
-/// 三档角色白名单（与 TS 端同名常量对应）。
+/// 三档角色白名单。
 pub const ALL_WINDOWS: &[IpcRole] = &[IpcRole::Main, IpcRole::Overlay, IpcRole::Extra];
 pub const MAIN_ONLY: &[IpcRole] = &[IpcRole::Main];
 /// 悬浮层与独立面板共用同一最小暴露面。
@@ -146,7 +143,6 @@ impl ChannelPolicy {
 /// 通道策略表：**唯一登记面**。
 ///
 /// 新增通道必须先在此登记，否则 `tests::command_list_matches_policy` 会红。
-/// 顺序照抄 `archive/electron-ts:src/main/ipcSchema.ts` 的 `IPC_CHANNEL_POLICY`，便于逐行对照审阅。
 pub const IPC_CHANNEL_POLICY: &[ChannelPolicy] = &[
     // 可选的 `audience`：取值与归一同 `subscribe-state-stream`，在命令体里就地归一，不认识的值按没声明处理，
     // 不拒。悬浮层与独立面板不传
@@ -155,9 +151,8 @@ pub const IPC_CHANNEL_POLICY: &[ChannelPolicy] = &[
         roles: ALL_WINDOWS,
         args: &["audience"],
     },
-    // 渲染层就绪信号。TS 里是 `ipcMain.on`（无返回值）；Tauri 没有 on/handle 之分，
-    // 这里是一条返回 null 的命令，且**常规运行下也有副作用**：补发该窗口的完整快照
-    // （Electron 靠 did-finish-load 做这件事，Tauri 的 webview 没有等价事件）。
+    // 渲染层就绪信号：一条返回 null 的命令，且**常规运行下也有副作用**：补发该窗口的完整快照
+    // （Tauri 的 webview 没有 did-finish-load 那样的事件）。
     ChannelPolicy {
         channel: commands::RENDERER_READY,
         roles: ALL_WINDOWS,
@@ -445,7 +440,7 @@ pub const IPC_CHANNEL_POLICY: &[ChannelPolicy] = &[
         roles: OVERLAY_WINDOWS,
         args: &["notice"],
     },
-    // 渲染层异常落主进程日志。所有窗口可用，进程内按条数 / 秒限流（见 renderer_log 模块）
+    // 渲染层异常落宿主日志。所有窗口可用，进程内按条数 / 秒限流（见 renderer_log 模块）
     ChannelPolicy {
         channel: "renderer-log",
         roles: ALL_WINDOWS,
@@ -737,7 +732,7 @@ mod tests {
     }
 
     /// 75 通道 × 3 角色的**全量**表驱动用例：每一格的期望值直接写死，
-    /// 与 `archive/electron-ts:src/main/ipcSchema.ts` 的 `IPC_CHANNEL_POLICY` 逐条对照。
+    /// 与 `IPC_CHANNEL_POLICY` 逐条对照。
     #[test]
     fn acl_matrix_matches_ipc_schema_ts() {
         /// (通道, main, overlay, extra)
@@ -903,7 +898,7 @@ mod tests {
         }
     }
 
-    /// A10 白名单：K2 crate 级 lint：扫整个 `src/ipc/`，`#[tauri::command]` 一律 async（同步命令在主线程内联、抢 Ctx 锁卡界面）。
+    /// 源码锁白名单：K2 crate 级 lint：扫整个 `src/ipc/`，`#[tauri::command]` 一律 async（同步命令在主线程内联、抢 Ctx 锁卡界面）。
     ///
     /// **没有一条**命令跑在 UI 主线程上。
     ///
@@ -1059,15 +1054,12 @@ mod tests {
         out
     }
 
-    /// A10 白名单：K2 crate 级 lint：扫整个 `src/ipc/`，命令真实形参名与 `IPC_CHANNEL_POLICY.args` 一致（形参改名后命令静默缺参）。
+    /// 源码锁白名单：K2 crate 级 lint：扫整个 `src/ipc/`，命令真实形参名与 `IPC_CHANNEL_POLICY.args` 一致（形参改名后命令静默缺参）。
     ///
     /// 扫描 `#[tauri::command]` 函数的真实形参名，剔除框架注入的 `AppHandle` /
     /// `Window` / `State<..>`，按 snake_case→camelCase 换算后与 `IPC_CHANNEL_POLICY.args`
-    /// 逐条比对。TS 期的入参名对拍（对拍向量 `ipcArgNames`，已随 r15 删 TS 删除）只比两份手抄的
-    /// 登记面（`ChannelPolicy::args` 与 api.ts 的 `IPC_ARG_NAMES`），两边都不读真实签名——形参改名（如 8397fb5 那类
-    /// `card_id`→`id`）后 Tauri 按名字取值收不到，命令**静默**按缺参运行，前一道对拍照样
-    /// 全绿（见 `ir_g_02_hand_copied_tables_miss_signature_rename` 曾经的红测）。这里直接
-    /// 读源码堵住这个盲区。
+    /// 逐条比对。形参改名（如 `card_id`→`id`）后 Tauri 按名字取值收不到，命令**静默**按缺参运行；
+    /// 只比手抄登记面、不读真实签名的对拍看不出这种改名，这里直接读源码堵住这个盲区。
     #[test]
     fn command_args_match_real_signatures() {
         let dir = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("src/ipc");
