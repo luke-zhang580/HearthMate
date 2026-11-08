@@ -777,7 +777,8 @@ async fn builder_rows(tab: &Tab) -> R<J> {
     super::wovl::mouse(tab, "mouseMoved", 1.0, 1.0, 0).await?;
     tab.settle(150).await?;
     let focus = tab.eval(BUILDER_ROW_FOCUS_JS).await?;
-    tab.click("#builder-results .card-row:first-child", true).await?;
+    tab.click("#builder-results .card-row:first-child", true)
+        .await?;
     tab.wait_for("!!document.querySelector('#builder-list .card-row')", 5_000)
         .await
         .map_err(|e| format!("{e}（真实点击搜索结果后未生成草稿行）"))?;
