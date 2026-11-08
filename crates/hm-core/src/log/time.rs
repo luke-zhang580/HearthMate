@@ -1,4 +1,4 @@
-//! `archive/electron-ts:src/main/hs/logTime.ts` 的机械翻译：炉石日志的时间锚（L7）。
+//! 炉石日志的时间锚。
 //!
 //! 日志行只有时分秒、没有日期，所以任何绝对时刻都要靠一个「锚」：
 //! - 实时行锚当前墙钟（会话可跨日，启动时的 mtime 会逐渐过期）；
@@ -13,7 +13,7 @@
 //! 只做纯算术，按「把输入当 UTC」折日——喂 epoch 就是 UTC 折日，喂**墙钟帧**
 //! （`epoch + 偏移`，见 [`LocalOffset::to_wall`]）就是本地折日。
 //! 凡是把「日志时刻」与「epoch 锚点」拼到一起的地方，都必须先把锚点换进墙钟帧、
-//! 拼完再用 [`LocalOffset::from_wall`] 换回 epoch（CR-01～03：UTC+8 下曾整体偏 8 / 16 h）。
+//! 拼完再用 [`LocalOffset::from_wall`] 换回 epoch，否则非 UTC 时区下结果会整体偏一个时区偏移。
 //!
 //! `hm-core` 不依赖时区数据：偏移由调用方注入（`hm-app` 注入系统时区，
 //! `hm_data::clock::LocalTz::local_offset`）。缺省 [`LocalOffset::utc`]，两个帧重合——
@@ -33,7 +33,7 @@ pub const FUTURE_TOLERANCE_MS: i64 = 60 * 60 * 1000;
 /// 锚点刚过午夜时，前一晚 23:xx 的行应归到前一天：单日锚定折叠里落在锚点之后超过它就回卷一天。
 pub(crate) const MIDNIGHT_ROLLBACK_WINDOW_MS: i64 = 6 * 60 * 60 * 1000;
 
-/// 本地 UTC 偏移的来源（分钟，东为正；对应 JS 的 `-new Date(ts).getTimezoneOffset()`）。
+/// 本地 UTC 偏移的来源（分钟，东为正；按 `ts` 取值，夏令时切换前后可以不同）。
 ///
 /// 一份实例贯穿 Tracker / Arena 解析器 / tail 归并，保证三处折日同源。
 /// 克隆是 `Arc` 共享，开销可忽略。
@@ -129,10 +129,10 @@ impl LocalOffset {
 
 /// 把整行拆成 `(时间段, 正文)`；不是日志行返回 `None`。
 ///
-/// 口径是 TS 的行正则 `/^[DIWE] ([\d:.]+)\s+(.*)$/`（Power / Decks / Arena / LogWatcher 共用），按 JS 语义
-/// 改写两处：`\d` 只认 ASCII 数字；`.` 排除 JS 的四个行终止符 `\n` `\r` `\u{2028}` `\u{2029}`。Rust 正则的
-/// `.` 只排除 `\n`，**行尾残留的 `\r` 会被它吃掉**——而 TS 靠这一点把「CRLF 没剥干净」的行整条丢掉
-/// （`powerLogRealFormat.test.ts`：`\r` 混进解析器会污染标签值），金标照得出这条差异，必须逐字对齐。
+/// 口径是行正则 `^[DIWE] ([0-9:.]+)\s+([^\n\r\x{2028}\x{2029}]*)$`（Power / Decks / Arena / LogWatcher 共用；
+/// 测试里的 `RE_LOG_LINE`）：时间段只认 ASCII 数字；正文排除四个行终止符 `\n` `\r` `\u{2028}` `\u{2029}`，
+/// 时间段后的分隔空白可以包含这些字符；只有剩余正文含行终止符时才拒收。
+/// 例如非空正文后的 `\r` 会使这一行被拒绝，不能推广为原始行含 `\r` 就一律拒绝。
 /// 本函数是所有日志通道的**闸门**：不匹配的行一律丢弃，下游拿到的正文必然不含 `\r`。
 ///
 /// **手写前缀解析而不跑正则**：冷启动追赶里同一行要被切三遍（预扫 ticks、Decks 交错、解析器分流），
@@ -183,7 +183,7 @@ pub fn split_log_line(line: &str) -> Option<(&str, &str)> {
     Some((&line[2..time_end], rest))
 }
 
-/// 串里有没有 JS 正则 `.` 不匹配的行终止符（`\n` `\r` `\u{2028}` `\u{2029}`）。
+/// 串里有没有行终止符（`\n` `\r` `\u{2028}` `\u{2029}`，即 [`split_log_line`] 拒收的四个）。
 ///
 /// `\u{2028}` / `\u{2029}` 的 UTF-8 是 `E2 80 A8` / `E2 80 A9`：按字节找 `\n` `\r` `0xE2`
 /// 三个候选（`memchr3`），命中 `0xE2` 再看后两个字节。
@@ -212,7 +212,7 @@ struct TimeParts<'a> {
     frac: Option<&'a str>,
 }
 
-/// 行内时间段只有时分秒（小数秒位数不定，炉石为 7 位 100ns）。手写解析，逐位等价于 TS 的时间段正则
+/// 行内时间段只有时分秒（小数秒位数不定，炉石为 7 位 100ns）。手写解析，逐位等价于时间段正则
 /// `^([0-9]{1,2}):([0-9]{2}):([0-9]{2})(?:\.([0-9]+))?$`（对拍见 `time_part_matches_the_regex_oracle`）。
 fn parse_time_part(t: &str) -> Option<TimeParts<'_>> {
     let b = t.as_bytes();
@@ -257,7 +257,7 @@ fn parse_time_part(t: &str) -> Option<TimeParts<'_>> {
 
 /// 行内时间 → 日内毫秒；无法解析返回 `None`。
 ///
-/// 小数秒沿用 TS 的 `Number('0.' + frac) * 1000` 再 `Math.floor`：两边都是 f64，
+/// 小数秒按金标口径算：`"0.<frac>"` 解析成 f64、乘 1000 再取下整，
 /// `.9999999` 一致地落到 999 而不是进位成 1000（金标向量里有这一条）。
 #[must_use]
 pub fn log_time_of_day_ms(time_part: Option<&str>) -> Option<i64> {
@@ -284,7 +284,7 @@ pub fn line_time_of_day_ms(line: &str) -> Option<i64> {
 pub fn log_time_ticks(line: &str) -> Option<i64> {
     let (time_part, _) = split_log_line(line)?;
     let TimeParts { h, m, s, frac } = parse_time_part(time_part)?;
-    // TS：`Number(frac.slice(0, 7).padEnd(7, '0'))`。缺省小数位按 0 补足到 7 位。
+    // 只取前 7 位小数，缺省小数位按 0 补足到 7 位（100ns ticks）。
     // 小数位全是 ASCII 数字（`parse_time_part` 已校验），按位累加，不再拼串再 parse。
     let raw = frac.unwrap_or("").as_bytes();
     let mut fraction = 0_i64;
@@ -314,10 +314,10 @@ pub fn session_day_start_ms(session_key: &str) -> i64 {
     civil_day_start_ms(y, m, d)
 }
 
-/// `new Date(y, m - 1, d).getTime()` 的 UTC 版。
+/// 公历年月日 → 该日 00:00 的 UTC 毫秒。
 ///
-/// JS 的 `Date` 会把越界的月 / 日**滚进**相邻月份（`new Date(2026, 12, 32)` = 2027-01-01），
-/// 这里用 Howard Hinnant 的 `days_from_civil` 复现同样的滚动语义。
+/// 越界的月 / 日**滚进**相邻月份（2026 年 13 月 32 日 = 2027-02-01），
+/// 用 Howard Hinnant 的 `days_from_civil` 实现这一滚动语义。
 #[must_use]
 pub fn civil_day_start_ms(year: i64, month: i64, day: i64) -> i64 {
     // 月份先归一到 1..=12，溢出部分滚进年；日的溢出由 days_from_civil 的公式天然承担。
@@ -327,11 +327,11 @@ pub fn civil_day_start_ms(year: i64, month: i64, day: i64) -> i64 {
     crate::util::days_from_civil(year, month, day) * DAY_MS
 }
 
-/// 锚定折叠（TS `anchoredLogTimeMs`）：把日内时刻贴到锚点所在的**本地**自然日；
+/// 锚定折叠：把日内时刻贴到锚点所在的**本地**自然日；
 /// 落在锚点之后太远就回卷一天。
 ///
-/// 本地时区必须显式给出（A1-09）：早先这里是按 UTC 折日的无参版本，生产零调用，
-/// 新调用方一旦直接用它就回到 CR-02。`anchor_ms` 与返回值都是 epoch。
+/// 本地时区必须显式给出：拿 epoch 锚点直接按 UTC 折日，在非 UTC 时区会把前一晚的行
+/// 贴到错误的自然日（UTC+8 下整体偏 8 h）。`anchor_ms` 与返回值都是 epoch。
 ///
 /// 只处理单日回卷，多日会话请用 [`LogDayCursor`]。
 #[must_use]
@@ -346,10 +346,10 @@ pub fn anchored_log_time_ms(tod_ms: i64, anchor_ms: i64, tz: &LocalOffset) -> Op
     Some(tz.from_wall(wall))
 }
 
-/// 追赶首行所在日的「文件尾锚定」推算（B1-08 / A1-01 ②）。
+/// 追赶首行所在日的「文件尾锚定」推算。
 ///
 /// 由 watcher 预扫回放区间（`tail::TickRollbackCounter`）得出：以 `Power.log` mtime
-/// 锚死最后一行，再按回退次数反推首行所在日。与 Decks 交错（CR-03）、竞技场（P2-13）同口径。
+/// 锚死最后一行，再按回退次数反推首行所在日。与 Decks 交错、竞技场的 catchup 日期对齐同口径。
 /// 两个字段都在**墙钟帧**。
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub struct CatchupDayHint {
@@ -378,15 +378,15 @@ pub fn cursor_first_line_day(day_ms: i64, reference_tod_ms: i64, tod_ms: i64) ->
 ///
 /// 日志行按文件顺序到达，时刻回退超阈值即跨日；推进后若落到「现在」之后（超容差）
 /// 说明回退是乱序而非跨日，拒绝推进。单调水位保证**同一局内**事件不回退（开局早于结算）；
-/// 新的一局由调用方 [`LogDayCursor::begin_game`] 放掉上一局的水位（IR-A-01）。
+/// 新的一局由调用方 [`LogDayCursor::begin_game`] 放掉上一局的水位。
 ///
 /// **帧无关**：起始日、上限与返回值必须同一帧。日志时刻是本地墙钟，所以调用方一律喂
 /// **墙钟帧**（起始日 = 目录名日期零点、上限 = `LocalOffset::to_wall(mtime)`），出口再逐条
-/// `LocalOffset::from_wall`（B1-07：在 epoch 帧里「epoch 午夜 + 本地时刻」跨夏令时会偏 1 h）。
+/// `LocalOffset::from_wall`（在 epoch 帧里「epoch 午夜 + 本地时刻」跨夏令时会偏 1 h）。
 #[derive(Debug, Clone, Default)]
 pub struct LogDayCursor {
     day_ms: i64,
-    /// `-1` = 尚无参照（对应 TS 的 `lastTodMs = -1`）。
+    /// `-1` = 尚无参照。
     last_tod_ms: i64,
     last_ts: i64,
 }
@@ -406,7 +406,7 @@ impl LogDayCursor {
         self.reset_with_reference(start_day_ms, -1);
     }
 
-    /// 同 [`LogDayCursor::reset`]，另给首行一个参照时刻（A1-01 ①）：`start_day_ms` 是
+    /// 同 [`LogDayCursor::reset`]，另给首行一个参照时刻：`start_day_ms` 是
     /// `reference_tod_ms` **那一刻**所在的日期。会话目录名 `Hearthstone_…_23_00_00` 的
     /// 启动时刻就是这样的参照——首行 00:37 比 23:00 回退 >1 h，即已跨午夜
     /// （与竞技场 `catchup_last_tod_ms` 取会话启动时刻同口径）。`-1` = 无参照。
@@ -425,7 +425,7 @@ impl LogDayCursor {
         self.day_ms > 0
     }
 
-    /// 新的一局开局（IR-A-01）：单调水位只在同一局内生效，开局时放掉上一局的结束时刻。
+    /// 新的一局开局：单调水位只在同一局内生效，开局时放掉上一局的结束时刻。
     ///
     /// 相邻两局跨了一天、但后一局开局时刻比前一局结束时刻早不到 [`DAY_ROLLBACK_MS`] 时，游标判不出
     /// 跨日（按乱序处理、不进日）；水位若跨局共用，后一局整局被钳到前一局结束时刻，与实时记录差出
@@ -469,7 +469,7 @@ mod tests {
         assert!(split_log_line("没有级别前缀的行").is_none());
     }
 
-    /// 行尾残留 `\r` 时整行不匹配（TS 同款：`.` 不吃 `\r`）。
+    /// 此例非空正文末尾残留 `\r`，因此整行不匹配。
     #[test]
     fn trailing_cr_rejects_the_line() {
         assert!(
@@ -482,12 +482,12 @@ mod tests {
         );
     }
 
-    /// TS 的行正则按 JS 语义改写（`\d` → `[0-9]`；`.` → 排除 JS 的四个行终止符），[`split_log_line`] 的对拍基准。
+    /// 行正则（时间段只认 ASCII 数字；正文排除四个行终止符），[`split_log_line`] 的对拍基准。
     static RE_LOG_LINE: LazyLock<Regex> = LazyLock::new(|| {
         Regex::new(r"^[DIWE] ([0-9:.]+)\s+([^\n\r\x{2028}\x{2029}]*)$").expect("RE_LOG_LINE")
     });
 
-    /// TS 的时间段正则，[`parse_time_part`] 的对拍基准。
+    /// 时间段正则，[`parse_time_part`] 的对拍基准。
     static RE_LOG_TIME_PART: LazyLock<Regex> = LazyLock::new(|| {
         Regex::new(r"^([0-9]{1,2}):([0-9]{2}):([0-9]{2})(?:\.([0-9]+))?$")
             .expect("RE_LOG_TIME_PART")
@@ -601,7 +601,7 @@ mod tests {
         out
     }
 
-    /// B1-05：手写前缀解析与 [`RE_LOG_LINE`] 逐条等价（任何一处口径漂移都会在这里红）。
+    /// 手写前缀解析与 [`RE_LOG_LINE`] 对本测试生成的每条边角输入给出相同结果。
     #[test]
     fn split_log_line_matches_the_regex_oracle() {
         let lines = edge_lines();
@@ -637,7 +637,7 @@ mod tests {
         assert_eq!(log_time_of_day_ms(None), tod_by_regex(None));
     }
 
-    /// B1-05 计时基准的输入：一半 PowerTaskList 短行、一半带中文实体名的 GameState 长行。
+    /// 计时基准的输入：一半 PowerTaskList 短行、一半带中文实体名的 GameState 长行。
     fn bench_lines() -> Vec<String> {
         (0..4000)
             .map(|i| {
@@ -660,7 +660,7 @@ mod tests {
             .collect()
     }
 
-    /// 基准输入逐行对拍（门禁里只留这一半，IR-A2-11）：手写路径与正则逐字等价。
+    /// 基准输入对拍（门禁里只留这一半）：手写路径与参考正则在每条固定基准行上结果相同。
     #[test]
     fn fast_split_agrees_with_the_regex_on_bench_lines() {
         for l in bench_lines() {
@@ -668,11 +668,11 @@ mod tests {
         }
     }
 
-    /// B1-05 计时回归（相对口径）：同一批真实形态的行，手写路径必须比正则路径快 2 倍以上
+    /// 手写前缀解析的计时回归（相对口径）：同一批真实形态的行，手写路径必须比正则路径快 2 倍以上
     /// （release 实测约 30 倍；调试档工作区代码 opt-level 0、正则库按 `opt-level = 2` 编译，
     /// 2026-09-23 实测约 3 倍）。两边交替测三轮取各自最小值。
     ///
-    /// 不进门禁（IR-A2-11）：`cargo test` 默认多线程并行、CI 是 2 核共享 runner，调试档只有
+    /// 不进门禁：`cargo test` 默认多线程并行、CI 是 2 核共享 runner，调试档只有
     /// 1.5 倍余量，被抢占时偶发红，与功能无关。按需跑：
     /// `cargo test -p hm-core --lib fast_split_is_several -- --ignored`（最好加 `--release`）。
     #[test]
@@ -793,7 +793,7 @@ mod tests {
         );
     }
 
-    /// NET-05：西半球午夜春跳（智利 2026-09-06 00:00 直接跳到 01:00）当天本地没有 00:00，
+    /// 西半球午夜春跳（智利 2026-09-06 00:00 直接跳到 01:00）当天本地没有 00:00，
     /// 本地日从跳变那一刻开始，不是前一天 23:00；午夜回拨日照常按回拨后的偏移。
     #[test]
     fn midnight_spring_forward_day_starts_at_the_jump() {
@@ -837,7 +837,7 @@ mod tests {
         assert_eq!(anchored_log_time_ms(85_800_000, 0, &utc), None);
     }
 
-    /// A1-09：折日走注入的本地时区。UTC+8 下锚点 2026-09-18 00:30（本地）=
+    /// 折日走注入的本地时区。UTC+8 下锚点 2026-09-18 00:30（本地）=
     /// 09-17 16:30Z，行 23:50 是本地前一晚 → 09-17 23:50 本地 = 09-17 15:50Z。
     /// 按 UTC 折日会贴到 09-17 23:50Z（晚 8 h）。
     #[test]

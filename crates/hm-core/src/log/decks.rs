@@ -1,5 +1,3 @@
-//! `archive/electron-ts:src/main/hs/decksLog.ts` 的机械翻译。
-//!
 //! Decks.log 解析：排队进入对局时游戏会打印当前使用的套牌（含卡组码），
 //! 这是「自动检测当前卡组」的数据来源（构筑 / 竞技场都适用）。
 //! 在收藏界面编辑卡组点「完成」时会打印 `Finished Editing Deck`，用于收藏界面的卡组同步。
@@ -12,7 +10,7 @@ use serde::{Deserialize, Serialize};
 
 use super::time::split_log_line;
 
-/// TS `DeckBlock['trigger']` 的字面量联合。
+/// 卡组块由哪种日志行触发：排队进对局、收藏界面编辑完成、登录时的收藏列表。
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub enum DeckTrigger {
@@ -21,7 +19,7 @@ pub enum DeckTrigger {
     Library,
 }
 
-/// TS `DeckBlock['queueKind']` 的字面量联合：区分竞技场开局码与构筑 / 决斗排队。
+/// 排队类型：区分竞技场开局码与构筑 / 决斗排队。
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub enum QueueKind {
@@ -30,7 +28,7 @@ pub enum QueueKind {
     Constructed,
 }
 
-/// TS 的 `interface DeckBlock`（字段名逐一对应）。
+/// Decks.log 里的一个卡组块；序列化字段名为 camelCase（`deckId` / `queueKind`）。
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct DeckBlock {
@@ -59,8 +57,8 @@ static RE_DECK_ID: LazyLock<Regex> =
 static RE_DECK_CODE: LazyLock<Regex> =
     LazyLock::new(|| Regex::new(r"^([A-Za-z0-9+/=]{16,})\s*$").expect("code"));
 
-/// TS `DecksLogParser`。三个 `on*` 回调合并为 [`DecksLogParser::handle_line`] 的返回值：
-/// 一行最多产出一个卡组块，`trigger` 即原来的回调分派键。
+/// Decks.log 解析器。三类卡组块不走回调，统一作为 [`DecksLogParser::handle_line`] 的返回值：
+/// 一行最多产出一个卡组块，`trigger` 标明它是哪一类。
 #[derive(Debug, Clone, Default)]
 pub struct DecksLogParser {
     /// 最近一次排队进对局使用的卡组（跨会话保留 `seq`，供乱斗守卫）。

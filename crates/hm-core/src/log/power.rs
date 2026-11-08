@@ -1,11 +1,9 @@
-//! `archive/electron-ts:src/main/hs/powerLog.ts` 的逐函数机械翻译。
-//!
 //! Power.log 解析器：把炉石输出的 `GameState.DebugPrintPower()` 日志流还原成
 //! 实体（entity）/ 标签（tag）状态机，并对外发出语义化事件
 //! （[`crate::events::PowerEvent`]）。参考 HearthSim 社区（HDT / Firestone）
 //! 对该日志格式的公开研究。
 //!
-//! 事件出口与 TS 的差异（回调 → 返回向量）见 [`super`] 的「取舍」一节。
+//! 事件出口不走回调、而是追加进调用方的向量，接口与回归边界见 [`super`]。
 
 use std::collections::HashSet;
 use std::num::{NonZeroI64, NonZeroU64};
@@ -18,7 +16,8 @@ use crate::events::{DiscoverChoice, PowerEvent, ZoneBlockCtx};
 
 /* ------------------------------------------------------------ 小工具 */
 
-/// JS `parseInt(s, 10)`：跳过前导空白、可选正负号、取前缀数字；无数字返回 `None`（= `NaN`）。
+/// 读取有界十进制前缀：跳过前导空白与可选正负号，先把无符号数字部分解析为 `i64`，
+/// 再应用符号。无数字或正数部分溢出时返回 `None`，因此不接受完整的 `i64::MIN` 文本。
 #[must_use]
 pub fn js_parse_int(s: &str) -> Option<i64> {
     let s = s.trim_start();
@@ -49,12 +48,12 @@ fn strict_int(s: &str) -> Option<i64> {
     s.parse().ok()
 }
 
-/// `parseInt(x, 10) || 0`（`NaN` 与 `0` 同样落 0）。
+/// 前缀整数解析失败时返回零。
 fn int_or_zero(s: &str) -> i64 {
     js_parse_int(s).unwrap_or(0)
 }
 
-/// `parseInt(x, 10) || undefined`（`NaN` 与 `0` 同样落 `None`）。
+/// 前缀整数解析失败或结果为零时返回 `None`。
 fn int_or_none(s: &str) -> Option<i64> {
     match js_parse_int(s) {
         Some(0) | None => None,
@@ -75,7 +74,7 @@ pub fn entity_is_hero(card_id: &str, tags: &IndexMap<String, String>) -> bool {
         LazyLock::new(|| Regex::new(r"(?i)_Buddy(?:_G)?$").expect("RE_BUDDY"));
     static RE_HERO_SUFFIX: LazyLock<Regex> =
         LazyLock::new(|| Regex::new(r"_HERO[0-9]*$").expect("RE_HERO_SUFFIX"));
-    // TS：`if (ct)` —— 空串是 falsy，要继续走 id 启发。
+    // 空串的 CARDTYPE 当作没有，继续走 id 启发。
     if let Some(ct) = tags.get("CARDTYPE").filter(|s| !s.is_empty()) {
         return ct == "HERO";
     }
@@ -107,7 +106,7 @@ pub const PARSE_ERROR_ALERT_THRESHOLD: u32 = 10;
 /// 「本局不记战绩」诊断待取条数上限（宿主每批取走；没人取时只留最近几局，防无界增长）。
 const UNRECORDED_NOTES_MAX: usize = 8;
 
-/// `handle_power` 里按前缀分流的结构行：前缀命中而内层正则失配 = 行格式变了（B1-13）。
+/// `handle_power` 里按前缀分流的结构行：前缀命中而内层正则失配 = 行格式变了。
 const STRUCTURAL_POWER_PREFIXES: [&str; 11] = [
     "tag=",
     "GameEntity",
@@ -132,11 +131,11 @@ const CREATOR_CARDID_TAG: &str = "HM_CREATOR_CARDID";
 const MAX_PLAY_STACK: usize = 64;
 /// 特效（`SUB_SPELL`）栈深度上限：真实日志里特效不嵌套，超限只可能是损坏日志漏了 `SUB_SPELL_END`。
 const MAX_SUB_SPELL_STACK: usize = 16;
-/// `r12-parser-spec.md` 第 2 项：发 [`PowerEvent::PowerBlockEnd`] 的卡号。POWER 块每局几百个，
+/// 发 [`PowerEvent::PowerBlockEnd`] 的卡号。POWER 块每局几百个，
 /// 只发消费侧登记过的，免得撑大金标：`BE_036` 纯净圣母（关时 `Target=` 与手牌站位算减费）、
 /// `MEND_304` 塔雅·陆行（战吼计次，Q17 5b）。Q17 5a 魔网以后往这里加，不改事件形状。
 const POWER_BLOCK_END_CARD_IDS: [&str; 2] = ["BE_036", "MEND_304"];
-/// `r12-parser-spec.md` 第 4 项：发 [`PowerEvent::SubSpellEnd`] 的特效 prefab（`SpellPrefabGUID=`
+/// 发 [`PowerEvent::SubSpellEnd`] 的特效 prefab（`SpellPrefabGUID=`
 /// 冒号前的名字）。特效每局几千条，只转发消费侧登记过的：黑角 `CATA_720` 的牌库清单修正、
 /// 动物伙伴缓冲实体（塔雅 `MEND_304` / Q17 5b）。
 const SUB_SPELL_PREFABS: [&str; 3] = [
@@ -145,7 +144,7 @@ const SUB_SPELL_PREFABS: [&str; 3] = [
     "CATAFX_TamePet_Reveal_Fadeout_Super",
 ];
 /// 只能由玩家自己排队 / 开局进入 GAMEPLAY 的场景（`SceneMgr.Mode`）：从这些界面进入对局不可能是
-/// 在观战（IR-A-02 兜底，见 [`PowerLogParser::on_scene_change`]）。
+/// 在观战（据此清掉陈旧的观战标志，见 [`PowerLogParser::on_scene_change`]）。
 const SELF_QUEUE_SCENES: [&str; 6] = [
     "TOURNAMENT",
     "DRAFT",
@@ -232,7 +231,7 @@ fn constructed_entity_tag_value(tag: &str, value: &str) -> Option<i64> {
     accepted.then_some(value)
 }
 
-/// WP-1C 新转发标签的规范名（名字或数值写法 → 名字）；不认领的返回 `None`。
+/// 奥秘职业 / 锁定、反制、预备、兆示等转发标签的规范名（名字或数值写法 → 名字）；不认领的返回 `None`。
 ///
 /// `IMBUES_THIS_GAME` 的名字写法走原有分支，这里只认领它的数值写法 `3527`。
 /// 构筑的 `CANT_PLAY`（231）与 `340` 已在入口规范成 `COUNTER`（[`stored_tag_name`]）；战棋不认领 `CANT_PLAY`。
@@ -249,13 +248,13 @@ fn wp1c_tag_name(tag: &str) -> Option<&'static str> {
     })
 }
 
-/// 拼装随从诊断每局最多记几个实体（F1-01）。
+/// 拼装随从诊断每局最多记几个实体。
 const ASSEMBLE_NOTES_MAX: usize = 20;
 
 /// 拼装随从两半的 dbf 标签：换身份时一并作废，定义收尾后按新身份补发。
 const CRAFTABLE_HALF_TAGS: [&str; 2] = ["CRAFTABLE_FIRST_HALF_DBID", "CRAFTABLE_SECOND_HALF_DBID"];
 
-/// 37.0（黑暗帝国的统治，F1-01）新标签与泰坦技能标签的规范名：名字或数值写法 → （名字，是否转发）；
+/// 37.0（黑暗帝国的统治）新标签与泰坦技能标签的规范名：名字或数值写法 → （名字，是否转发）；
 /// 不认领的返回 `None`。不转发的几项只用于「按数字收到」诊断（见 [`PowerLogParser::note_be_tag_form`]）。
 ///
 /// 泰坦技能 1–3 与古神技能 1–3 是同一组 GameTag（37.0 新名 `ACTIVATABLE_MINION_ABILITY_USED_n`），统一成泰坦旧名；
@@ -332,8 +331,8 @@ const CONSTRUCTED_KEYWORD_TAGS: [&str; 4] = ["RUSH", "CHARGE", "ELUSIVE", "IMMUN
 
 /// 构筑实体入场后（独立 ZONE 变化、推迟到块尾的打出、定义块入场或在场揭示）按卡牌类型补发的
 /// 缓存数值标签，顺序即事件顺序：随从攻 / 血 / 伤害，武器另带耐久，地标带冷却。关键词不在这里——
-/// 一律由 `emit_cached_keywords` 在其后补发；TS 数组里混在后面的关键词项在这条路径上从未发出过
-/// （消费方一直跳过关键词），已删去，`constructed_play_tags_hold_no_keywords` 用例把关。
+/// 由 `emit_cached_keywords` 在数值标签之后单独补发；数值表不放关键词，避免两路混入，
+/// `constructed_play_tags_hold_no_keywords` 用例把关。
 fn constructed_play_tags(card_type: Option<&str>) -> &'static [&'static str] {
     match card_type {
         Some("WEAPON") => &["ATK", "HEALTH", "DURABILITY", "DAMAGE"],
@@ -387,7 +386,7 @@ macro_rules! re {
     };
 }
 
-// JS 的 `\d` / `\w` 是 ASCII 类，Rust `regex` 默认按 Unicode 解释，故逐条改写成显式类；
+// 金标口径下 `\d` / `\w` 是 ASCII 类，Rust `regex` 默认按 Unicode 解释，故一律写成显式类；
 // `\b` 用 `(?-u:\b)` 钉回 ASCII 语义。
 /// `DebugPrintPower` 行的结构正则：只作 [`power_payload`] 的等价性对拍口径（测试）。
 #[cfg(test)]
@@ -395,7 +394,7 @@ static RE_POWER: LazyLock<Regex> = LazyLock::new(|| {
     Regex::new(r"^GameState\.DebugPrintPower\(\)\s+-\s?(.*)$").expect("regex RE_POWER")
 });
 
-/// `GameState.DebugPrintPower() - <payload>` 的 payload（B1-05：`strip_prefix` 手写，
+/// `GameState.DebugPrintPower() - <payload>` 的 payload（`strip_prefix` 手写，
 /// 逐位等价于 `^GameState\.DebugPrintPower\(\)\s+-\s?(.*)$`）：前缀后至少一个空白（整段吃掉）、
 /// 一个 `-`、至多再吃一个空白，其余原样是 payload。`rest` 已由 `split_log_line` 保证不含 `\n`，
 /// 正则里 `.` 的排除集与此无关。失配（前缀后没有空白 / 没有 `-`）返回 `None`。
@@ -551,7 +550,7 @@ struct PlayFrame {
     target_entity_id: Option<i64>,
     play_target: crate::events::PlayTargetObservation,
     play_target_conflicted: bool,
-    /// 块序号（[`PowerLogParser::block_seq`] 单调递增）：同一次效果 = 同一个块（B2-07）。
+    /// 块序号（[`PowerLogParser::block_seq`] 单调递增）：同一次效果 = 同一个块。
     seq: i64,
     /// 块开始时发起者的控制者（玩家实体取其 PlayerID；GameEntity / 未知为 0）。
     actor_controller: i64,
@@ -567,7 +566,7 @@ struct PlayFrame {
     secret_identity_changed: bool,
 }
 
-/// 一段进行中的特效（`SUB_SPELL_START` … `SUB_SPELL_END`，`r12-parser-spec.md` 第 4 项）。
+/// 一段进行中的特效（`SUB_SPELL_START` … `SUB_SPELL_END`）。
 #[derive(Debug, Clone)]
 struct SubSpellFrame {
     /// `SpellPrefabGUID=` 冒号前的名字。
@@ -597,7 +596,7 @@ struct PendingPlayZone {
     from_controller: Option<i64>,
     /// SHOW 定义中的费用尚未转发；冻结到打出事件发布前，保留 Some(0)。
     cost: Option<i64>,
-    /// 挂起期间块内嵌套了奥秘的 TRIGGER（如法术反制）：这次打出已被奥秘响应（CR-46）
+    /// 挂起期间块内嵌套了奥秘的 TRIGGER（如法术反制）：这次打出已被奥秘响应
     secret_triggered_in_play: bool,
     /// 同一定义块揭示了身份：Reveal 跟在这次 Zone 之后发出，tracker 先见入场再见身份。
     reveal: bool,
@@ -685,7 +684,7 @@ struct GameMetaState {
     scenario_id: Option<i64>,
 }
 
-/// 本局解析异常摘要（TS `parseErrorReport()` 的返回形状）。
+/// 本局解析异常摘要：无法识别行的计数与最后一条原文。
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct ParseErrorReport {
     pub count: u32,
@@ -694,7 +693,7 @@ pub struct ParseErrorReport {
 
 /* ------------------------------------------------------------ 解析器 */
 
-/// Power.log 解析器（TS `class PowerLogParser`）。
+/// Power.log 解析器。
 #[derive(Debug, Default)]
 pub struct PowerLogParser {
     /// 有界的上一顶层 PLAY；仅 GAME_RESET 的明确来源可以恢复。
@@ -728,7 +727,7 @@ pub struct PowerLogParser {
     emit_secret_triggered_in_play: bool,
     /// 下一次 `emit_zone_change` 改用这份冻结的观测（只由挂起打出区移动置位，发完即清）
     emit_observed: Option<ZoneObservation>,
-    /// 发起方自己的 PLAY 块里被压住的手牌换控（B2-01）：随后的 ZONE=PLAY 带发起方发出；
+    /// 发起方自己的 PLAY 块里被压住的手牌换控：随后的 ZONE=PLAY 带发起方发出；
     /// 块结束时仍没移区才补发。键是被打出的实体。
     suppressed_play_ctrl: IndexMap<i64, PendingCtrl>,
     /// `heroEntityId -> playerId`
@@ -756,10 +755,10 @@ pub struct PowerLogParser {
     /// 观战模式。客户端会话级状态：一次观战可跨多局，故 `reset_game` / `reset` 不清除，
     /// 仅标记行与 [`PowerLogParser::reset_spectating`]（日志会话重建）改变它。
     spectating: bool,
-    /// 冷启动追赶的观战守卫（CR-06）：与 `spectating` 分开存，收口撤销守卫时
+    /// 冷启动追赶的观战守卫：与 `spectating` 分开存，收口撤销守卫时
     /// 不会冲掉回放里真实读到的「正在观战」。门禁判 `spectating || catchup_guard`。
     catchup_guard: bool,
-    /// 见过的「进入观战」标记数（`Begin Spectating` / `Start Spectator Game`）：IR-A-02 兜底据此判
+    /// 见过的「进入观战」标记数（`Begin Spectating` / `Start Spectator Game`）：场景切换的观战兜底据此判
     /// 「上次场景切换以来有没有新的观战标记」。
     spectate_marks: u64,
     /// 上一次场景切换（[`PowerLogParser::on_scene_change`]）时的 `spectate_marks`。
@@ -781,7 +780,7 @@ pub struct PowerLogParser {
     local_conflict_pid: i64,
     /// 本局 `DebugPrintGame` 打印出真名（非 `UNKNOWN HUMAN PLAYER`）的玩家行数。
     ///
-    /// 「双名局」交叉校验只认这里（wp17 I-1）：天梯 / 休闲 / 竞技场只打印本地一人的 BattleTag，
+    /// 「双名局」交叉校验只认这里：天梯 / 休闲 / 竞技场只打印本地一人的 BattleTag，
     /// 对手的名字是调度期 `TAG_CHANGE` 引用时认领来的（`claim_unnamed_opponent`），不是「先被
     /// 命名者暂定为本地」的那种双名。旧口径按已命名的玩家槽数、认领也算进去：天梯局里
     /// 对手认领之后调度期再揭示一张对手的手牌 / 牌库牌（开局效果等）就判冲突，整局静默不记。
@@ -793,7 +792,7 @@ pub struct PowerLogParser {
     synthesized_start: bool,
     /// 本局经客户端内重连快照接续（`CREATE_GAME` 定夺为 reconnect）。只供不记战绩诊断用。
     resumed_from_snapshot: bool,
-    /// 「本局不记战绩」诊断（wp17 I-1）：[`PowerLogParser::emit_game_over`] 判
+    /// 「本局不记战绩」诊断：[`PowerLogParser::emit_game_over`] 判
     /// `localResolved=false` 时记一条原因，宿主经 [`PowerLogParser::take_unrecorded_notes`]
     /// 取走写日志。每局至多一条（`game_over_emitted` 守着），有界（[`UNRECORDED_NOTES_MAX`]）；
     /// 只含原因与模式 / 回合 / 时刻，不含玩家名等个人信息。不随局清零。
@@ -801,15 +800,15 @@ pub struct PowerLogParser {
     /// 其他一次性诊断（本地玩家更正等）：宿主经 [`PowerLogParser::take_diag_notes`] 取走写日志。
     /// 每局至多几条、有界（[`UNRECORDED_NOTES_MAX`]），不含玩家名。不随局清零。
     diag_notes: Vec<String>,
-    /// F1-01：本局按名字收到过的 37.0 新标签（规范名）。
+    /// 本局按名字收到过的 37.0 新标签（规范名）。
     be_named_seen: HashSet<&'static str>,
-    /// F1-01：本局已记过「按数字收到」诊断的新标签（每局每标签一次）。
+    /// 本局已记过「按数字收到」诊断的新标签（每局每标签一次）。
     be_numeric_noted: HashSet<&'static str>,
-    /// F1-01：本局已记过「拼装随从」诊断的实体（至多 [`ASSEMBLE_NOTES_MAX`] 个）。
+    /// 本局已记过「拼装随从」诊断的实体（至多 [`ASSEMBLE_NOTES_MAX`] 个）。
     assemble_noted: HashSet<i64>,
     /// synthesized 初始 `FULL_ENTITY` 枚举；首个真实 POWER/PLAY/TRIGGER 块开始后关闭。
     synthesized_snapshot_active: bool,
-    /// 对局中重打的 `CREATE_GAME`（客户端内断线重连，L2）。
+    /// 对局中重打的 `CREATE_GAME`（客户端内断线重连）。
     pending_create_game: Option<PendingCreateGame>,
     /// 待接收的 `META_DATA Meta=JOUST` 的 Info 条数（有界，防畸形日志无限吸收）。
     pending_joust_infos: i64,
@@ -822,11 +821,11 @@ pub struct PowerLogParser {
     damage_meta_targets: IndexSet<i64>,
     /// 战棋：各玩家最近一次 `NEXT_OPPONENT_PLAYER_ID`（玩家实体或其英雄上都有）。
     /// 本地玩家的那条是交手对手（`gameOver.oppName`、座位改名认领都只认它）；开局 Player 块里
-    /// 的值到达时本地玩家往往还没解析，所以按玩家先记下、用时再按本地玩家取（B3-01）。
+    /// 的值到达时本地玩家往往还没解析，所以按玩家先记下、用时再按本地玩家取。
     bg_next_opp_by_pid: IndexMap<i64, i64>,
     /// 战棋酒馆座位的别名 → 该名字属于哪个大厅玩家（0 = 座位本身 / Bob 皮肤名）。
     ///
-    /// B3-01 / B3-03：真实日志只有两个 Player 实体，酒馆座位每场战斗都被改名成交手对手的
+    /// 真实日志只有两个 Player 实体，酒馆座位每场战斗都被改名成交手对手的
     /// BattleTag（「Ragnaros, Tikilord」「LadyGagaFTW」…），`TAG_CHANGE Entity=<新名字>` 解析不到，
     /// 座位的 `CURRENT_PLAYER` 因此被丢弃。解析不到的名字映射到唯一的非本地玩家实体，
     /// 战斗回合里第一次出现的新名字记作交手对手的名字。
@@ -847,10 +846,10 @@ pub struct PowerLogParser {
     /// 「无法识别行」的累计数（不随局清零，只给测试读）。
     #[cfg(any(test, feature = "test-support"))]
     malformed_total: u64,
-    /// 本行累积的事件（TS 的 `onEvent` 回调出口）。
+    /// 本行累积的事件（出口：[`PowerLogParser::handle_line_into`] 把它们追加给调用方）。
     out: Vec<PowerEvent>,
     /// 最近一次 `BLOCK_START` 的序号。**跨局不归零**（`reset_game` / `reset` 都不动它）：
-    /// 客户端内重连时 tracker 不清会话，块序号若从头数会与断线前的撞号（B2-07 的去重表）。
+    /// 客户端内重连时 tracker 不清会话，块序号若从头数会与断线前的撞号（tracker 按块序号去重）。
     block_seq: i64,
 }
 
@@ -884,8 +883,7 @@ impl PowerLogParser {
     /// 本局解析异常摘要：无法识别的行（口径见 [`PowerLogParser::note_malformed`]）达到
     /// [`PARSE_ERROR_ALERT_THRESHOLD`] 才给出，正常日志偶发的畸形行不打扰。
     ///
-    /// TS 还统计「下游派发抛异常」（`dispatchErrorCount`）；Rust 没有回调出口，下游异常回流不进解析器，
-    /// 不设这项计数。
+    /// 不另设「下游派发抛异常」计数：没有回调出口，下游异常回流不进解析器。
     #[must_use]
     pub fn parse_error_report(&self) -> Option<ParseErrorReport> {
         (self.parse_error_count >= PARSE_ERROR_ALERT_THRESHOLD).then(|| ParseErrorReport {
@@ -901,12 +899,12 @@ impl PowerLogParser {
         self.running = false;
     }
 
-    /// 观战状态的显式写入口（L-16）。
+    /// 观战状态的显式写入口。
     pub fn set_spectating(&mut self, on: bool) {
         self.spectating = on;
     }
 
-    /// 冷启动追赶的观战守卫（L-08 / CR-06）：窗口内无法确认观战状态时，本次追赶一律不记战绩。
+    /// 冷启动追赶的观战守卫：窗口内无法确认观战状态时，本次追赶一律不记战绩。
     pub fn set_catchup_guard(&mut self, on: bool) {
         self.catchup_guard = on;
     }
@@ -919,18 +917,18 @@ impl PowerLogParser {
         self.spectate_marks_at_scene = self.spectate_marks;
     }
 
-    /// 场景切换（LoadingScreen）的观战兜底（IR-A-02）：从自己排队的界面（[`SELF_QUEUE_SCENES`]：
+    /// 场景切换（LoadingScreen）的观战兜底：从自己排队的界面（`SELF_QUEUE_SCENES`：
     /// 天梯 / 竞技场选牌 / 酒馆 / 冒险 / 乱斗 / 好友对战）进入 GAMEPLAY、且上次场景切换以来没有新的
     /// 「进入观战」标记时，清掉陈旧的观战标志。返回是否清了。
     ///
-    /// B1-02 把退出观战收窄到 `End Spectator Mode` 一个 token（`End Spectator Game` 只是单局结束），
+    /// 退出观战只认 `End Spectator Mode` 一个 token（`End Spectator Game` 只是单局结束），
     /// 仓库里却没有真实观战日志能证明它必到：好友下线 / 被踢回主界面时若只打了 `End Spectator Game`
     /// （或该行随断线丢失），本次炉石会话内自己的全部对局都会被当成观战、战绩静默不记。
     /// 「标记新不新鲜」挡住在这些界面里点开好友观战的情形（观战标记先于场景切换到达）；
     /// 连看同一好友时下一局从主界面（HUB）被拉进对局，不在兜底范围内。
     ///
-    /// 冷启动追赶的守卫（`catchup_guard`，「无法确认是否在观战」，比确知在观战更弱）同样按此撤掉
-    /// （IR-A-02-r3）：追赶期插进回放的场景切换只有晚于反扫窗口下界的才喂到这里
+    /// 冷启动追赶的守卫（`catchup_guard`，「无法确认是否在观战」，比确知在观战更弱）同样按此撤掉：
+    /// 追赶期插进回放的场景切换只有晚于反扫窗口下界的才喂到这里
     /// （宿主 `Engine::feed_catchup_batches`），窗口里没有观战标记，此后的对局就是自己的。
     /// 实时路径上守卫恒为关（追赶收口时已撤），不受影响。
     pub fn on_scene_change(&mut self, prev: Option<&str>, next: &str) -> bool {
@@ -946,7 +944,7 @@ impl PowerLogParser {
         true
     }
 
-    /// 冷启动追赶收口（IR-A-02）：追赶期 LoadingScreen 先于 Power 整段回放，回放出的观战标记
+    /// 冷启动追赶收口：追赶期 LoadingScreen 先于 Power 整段回放，回放出的观战标记
     /// 一律算「旧的」，此后第一次场景切换照常走 [`PowerLogParser::on_scene_change`] 的兜底。
     pub fn settle_spectate_marks(&mut self) {
         self.spectate_marks_at_scene = self.spectate_marks;
@@ -956,8 +954,8 @@ impl PowerLogParser {
         self.out.push(ev);
     }
 
-    /// 记一行「无法识别」（B1-13）：TS 靠 `handleLine` 捕获异常计数，Rust 解析器不抛异常，
-    /// 改为在「已知前缀命中、结构正则失配」处计数——客户端改版微调行格式时，这正是
+    /// 记一行「无法识别」：解析器不抛异常，
+    /// 在「已知前缀命中、结构正则失配」处计数——客户端改版微调行格式时，这正是
     /// 解析器静默丢行的地方。超 [`PARSE_ERROR_ALERT_THRESHOLD`] 进 `hs.logIngestError`。
     fn note_malformed(&mut self, what: &str, line: &str) {
         self.parse_error_count = self.parse_error_count.saturating_add(1);
@@ -984,8 +982,8 @@ impl PowerLogParser {
         let Some((log_time, rest)) = super::time::split_log_line(raw) else {
             return;
         };
-        // 快速路径（B1-05）：PowerTaskList 行约占一半，只解析 GameState 一路（TS 同）。
-        // 它唯一的作用是「换了通道」——待定的 CREATE_GAME 块由此收口（L2），其余直接丢弃
+        // 快速路径：PowerTaskList 行约占一半，只解析 GameState 一路。
+        // 它唯一的作用是「换了通道」——待定的 CREATE_GAME 块由此收口，其余直接丢弃
         if rest.starts_with("PowerTaskList.") {
             if self.pending_create_game.is_some() {
                 self.settle_pending_create_game();
@@ -994,7 +992,7 @@ impl PowerLogParser {
         }
 
         // 观战标记：无 GameState 前缀的独立行（HDT 同款识别）。观战局战绩不可信。
-        // token 按 HearthSim hslog（B1-02）：`Begin Spectating 1st/2nd player` /
+        // token 按 HearthSim hslog：`Begin Spectating 1st/2nd player` /
         // `Start Spectator Game` 进入，`End Spectator Mode` 退出；`End Spectator Game` 只是
         // 单局结束——连看同一好友时下一局只打 `Start Spectator Game`，按子串把它当退出会让
         // 第 2 局起的被观战对局落成自己的战绩
@@ -1017,7 +1015,7 @@ impl PowerLogParser {
             }
             return;
         }
-        // 待定的 CREATE_GAME 块只由 Power 行续写；换到别的通道即说明该块已结束（L2）
+        // 待定的 CREATE_GAME 块只由 Power 行续写；换到别的通道即说明该块已结束
         if self.pending_create_game.is_some() {
             self.settle_pending_create_game();
         }
@@ -1200,12 +1198,12 @@ impl PowerLogParser {
 
     /* -------------------------------------------------- CREATE_GAME 定夺 */
 
-    /// 定夺缓存的 `CREATE_GAME`（L2）。快照头部 `GameEntity` 的 STEP 已进入 `MAIN_*` / `FINAL_*`
+    /// 定夺缓存的 `CREATE_GAME`。快照头部 `GameEntity` 的 STEP 已进入 `MAIN_*` / `FINAL_*`
     /// 说明这局早就开打了——同一局的重连快照，而不是新对局：标 `reconnect` 让 Tracker 走
     /// 快照恢复而不是 `resetAfterGame`，并打开 `synthesized_snapshot_active`，使随后整副牌库 /
     /// 整手牌的 `CREATED→DECK/HAND` 按「快照对齐」而不是对局中「获得」处理。
     ///
-    /// 解析器是否 `running` 不参与判定（B1-03）：客户端内重连（running）与「先回主界面再重连」
+    /// 解析器是否 `running` 不参与判定：客户端内重连（running）与「先回主界面再重连」
     /// （tracker 离场时已 reset，running=false）走同一条路，由 Tracker 按自己是否仍在局内分流。
     fn settle_pending_create_game(&mut self) {
         let Some(pending) = self.pending_create_game.take() else {
@@ -1271,7 +1269,7 @@ impl PowerLogParser {
             return self.player_id_of_entity(eid);
         }
         // 裸数字是 EntityID（与 PLAYSTATE 的 `handle_play_state`、`ref_entity_id` 同口径）：是玩家
-        // 实体就取其 PlayerID，GameEntity / 非玩家实体 / 未知 id 为 0（H-116）。
+        // 实体就取其 PlayerID，GameEntity / 非玩家实体 / 未知 id 为 0。
         if RE_ALL_DIGITS.is_match(name) {
             return js_parse_int(name).map_or(0, |eid| self.player_id_of_entity(eid));
         }
@@ -1347,7 +1345,7 @@ impl PowerLogParser {
         self.entities.get(&id)?.tags.get(tag).map(String::as_str)
     }
 
-    /// `parseInt(e.tags.get(tag) ?? '0', 10)`（标签非数字时 TS 得 `NaN`，这里落 0，见模块差异表）。
+    /// 标签值按有界十进制前缀取整；缺省或解析失败时返回零。
     fn tag_int(&self, id: i64, tag: &str) -> i64 {
         self.tag_of(id, tag).map_or(0, int_or_zero)
     }
@@ -1439,7 +1437,7 @@ impl PowerLogParser {
                 return Some(eid);
             }
         }
-        // 战棋：酒馆座位每场战斗改名，解析不到的名字就是那个唯一的非本地玩家实体（B3-03）
+        // 战棋：酒馆座位每场战斗改名，解析不到的名字就是那个唯一的非本地玩家实体
         if let Some(eid) = self.bg_seat_entity_for_alias(r) {
             self.ensure_entity(eid);
             return Some(eid);
@@ -1468,7 +1466,7 @@ impl PowerLogParser {
         seats.next().is_none().then_some(seat.entity_id)
     }
 
-    /// 解析不到的玩家名 → 酒馆座位（B3-03），并按回合给别名认领主人（B3-01）。
+    /// 解析不到的玩家名 → 酒馆座位，并按回合给别名认领主人。
     fn bg_seat_entity_for_alias(&mut self, name: &str) -> Option<i64> {
         if name.is_empty() || name == "GameEntity" || name.starts_with('[') {
             return None;
@@ -1731,7 +1729,7 @@ impl PowerLogParser {
 
         if t == "CREATE_GAME" {
             // 重打 CREATE_GAME + 全量实体快照 = 断线重连。是不是重连只看 GameEntity 头部的 STEP，
-            // 先缓存该块再定夺（L2）。**不看 `running`**（B1-03 = CR-08）：断线后客户端先退回
+            // 先缓存该块再定夺。**不看 `running`**：断线后客户端先退回
             // 主界面，tracker 离场时已经 `reset()` 过解析器（running=false），重连快照照样要认出来。
             if self.pending_create_game.is_some() {
                 // 连着两行 CREATE_GAME（畸形日志）：前一块按已有内容先定夺，不静默吞掉
@@ -1777,7 +1775,7 @@ impl PowerLogParser {
             return;
         }
         // 按前缀分流，避免每行依次跑一串正则（TAG_CHANGE 是热路径）。
-        // 注意：前缀命中但内层正则失配时，TS 会**落到**下面的 META_DATA 段，这里照搬。
+        // 注意：前缀命中但内层正则失配时不 return，**落到**下面的 META_DATA 段继续往下分流。
         if t.starts_with("tag=") {
             if let Some(m) = RE_TAG.captures(t) {
                 if let Some((def_id, is_create)) =
@@ -1919,13 +1917,13 @@ impl PowerLogParser {
             return;
         }
 
-        // 结构性前缀命中、内层正则却失配（上面各分支都没 return）：Rust 口径的「无法识别行」（B1-13）
+        // 结构性前缀命中、内层正则却失配（上面各分支都没 return）：Rust 口径的「无法识别行」
         if STRUCTURAL_POWER_PREFIXES.iter().any(|p| t.starts_with(p)) {
             self.note_malformed("unrecognized power line", t);
         }
         // 其他行（特效的 `Source = …` / 畸形前缀）：关闭当前实体定义块
         self.close_pending();
-        // RESET_GAME（PowerType 10）：只发回溯标记（B2-06，⏳ 真实日志）；撤销状态只认带动作来源的
+        // RESET_GAME（PowerType 10）：只发回溯标记（⏳ 真实日志）；撤销状态只认带动作来源的
         // GAME_RESET 块（`restore_action`）
         if t == "RESET_GAME" || t.starts_with("RESET_GAME ") {
             self.live_definitions = false;
@@ -2058,7 +2056,7 @@ impl PowerLogParser {
             secret_identity_changed: false,
         });
         self.emit_secret_trigger(false);
-        // 回溯撤销最近一个动作的块（B2-06）：边界事件先发，块内的逆向区移动带 in_game_reset
+        // 回溯撤销最近一个动作的块：边界事件先发，块内的逆向区移动带 in_game_reset
         if block_type == "GAME_RESET" {
             self.emit(PowerEvent::Rewind {
                 source: "GAME_RESET".to_owned(),
@@ -2076,7 +2074,7 @@ impl PowerLogParser {
         }
     }
 
-    /// POWER 块 `BLOCK_START` 的 `Target=` 实体 id（`r12-parser-spec.md` 第 2 项）。只读引用里的 id，
+    /// POWER 块 `BLOCK_START` 的 `Target=` 实体 id。只读引用里的 id，
     /// 不像 PLAY 那样经 `resolve_ref` 回写实体表：每局几百个 POWER 块，回写引用里的区 / 控制者会
     /// 多发 counts。`Target=0` / 缺省 / 不是 POWER 块 → `None`。
     fn power_block_target(t: &str, block_type: &str) -> Option<i64> {
@@ -2105,7 +2103,7 @@ impl PowerLogParser {
     }
 
     /// 挂起到 BLOCK_END 的打出区移动遇到块内嵌套的奥秘 TRIGGER（法术反制等）：给挂起的打出打标记，
-    /// tracker 据此不按「已施放」排除其它奥秘（CR-46）。只认「打出方的对手」的奥秘（A1-05）：
+    /// tracker 据此不按「已施放」排除其它奥秘。只认「打出方的对手」的奥秘：
     /// 任务 / 支线任务 / 任务线也住在 SECRET 区，打出方自己的任务在自己的 PLAY 块里推进不是「奥秘响应了这次打出」。
     fn mark_plays_answered_by_secret(&mut self, trigger_id: i64) {
         let trigger_ctrl = self.tag_int(trigger_id, "CONTROLLER");
@@ -2140,7 +2138,7 @@ impl PowerLogParser {
             .is_some_and(|e| entity_is_hero(&e.card_id, &e.tags));
         let Some(target_id) = target else {
             // 战棋的攻击块恒 `Target=0`（真实日志 2019 / 2022 / 2024 全部如此）：
-            // 只发攻击者，供战斗阶段首攻冻结阵容（B3-03）
+            // 只发攻击者，供战斗阶段首攻冻结阵容
             if self.is_bg() {
                 self.emit(PowerEvent::Attack {
                     attacker_controller,
@@ -2224,7 +2222,7 @@ impl PowerLogParser {
         }
     }
 
-    /// 白名单卡牌（[`POWER_BLOCK_END_CARD_IDS`]）的 POWER 块结束（`r12-parser-spec.md` 第 2 项）：
+    /// 白名单卡牌（[`POWER_BLOCK_END_CARD_IDS`]）的 POWER 块结束：
     /// 带块开始时发起者的控制者、`BLOCK_START` 的 `Target=` 实体与该控制者手牌此刻的站位快照。
     /// 卡号按块结束时的实体表取（块内揭示的身份也算）。战棋不发。
     fn emit_power_block_end(&mut self, frame: &PlayFrame) {
@@ -2271,7 +2269,7 @@ impl PowerLogParser {
         out
     }
 
-    /// `SUB_SPELL_START` / `Targets[i] = …` / `SUB_SPELL_END`（`r12-parser-spec.md` 第 4 项）。这些行
+    /// `SUB_SPELL_START` / `Targets[i] = …` / `SUB_SPELL_END`。这些行
     /// 一直只用来关闭当前实体定义块（照旧）；现在另记特效栈，`SUB_SPELL_END` 时按白名单 prefab 发
     /// [`PowerEvent::SubSpellEnd`]。认领了这一行返回 `true`；`Source = …` 行不认领（`SUB_SPELL_START`
     /// 已带 `Source=`），照旧走「其他行」。
@@ -2406,7 +2404,7 @@ impl PowerLogParser {
         if let Some(m) = RE_GI_BUILD.captures(t) {
             self.meta.build_number = js_parse_int(&m[1]);
         } else if let Some(m) = RE_GI_GAMETYPE.captures(t) {
-            // F1-01：构筑双人模式（37.0）的数值写法统一成名字；类型变化时记一行「未支持的模式」
+            // 构筑双人模式（37.0）的数值写法统一成名字；类型变化时记一行「未支持的模式」
             let gt = match &m[1] {
                 "14" => "GT_HEARTHSTONE_DUOS_RANDOMS",
                 "15" => "GT_HEARTHSTONE_DUOS_TEAMS",
@@ -2502,7 +2500,7 @@ impl PowerLogParser {
             .collect();
         if named.len() >= 2 {
             // 好友局真实行序：调度期揭示先锁定本地（弱启发），双方真名随后才到。揭示只发生在
-            // 本地玩家身上，本地槽也被命名 → 与名字解析同等可信（CR-09）。名字先到的旧行序
+            // 本地玩家身上，本地槽也被命名 → 与名字解析同等可信。名字先到的旧行序
             // 走下面单名分支、由 note_setup_reveal 交叉校验，不受影响
             let local_named = self
                 .players
@@ -2633,7 +2631,7 @@ impl PowerLogParser {
         }
         // 只有 DebugPrintGame 同批打印了双方真名（好友局 / 观战）时「先被命名者」才是暂定的；
         // 对手名字是调度期认领来的（天梯 / 休闲 / 竞技场）不算双名：本地已由唯一打印的 BattleTag
-        // 确认，调度期对手的牌被揭示（开局效果等）不是反证（wp17 I-1）
+        // 确认，调度期对手的牌被揭示（开局效果等）不是反证
         if controller != self.local_player_id
             && self.local_via_names
             && self.local_conflict_pid == 0
@@ -2666,7 +2664,7 @@ impl PowerLogParser {
                 None => 0,
             };
         } else {
-            // TS 无 break：同名多槽时取**最后**一个匹配
+            // 不提前退出：同名多槽时取**最后**一个匹配
             for p in self.players.values() {
                 if p.name.as_deref() == Some(r) {
                     pid = p.player_id;
@@ -2748,12 +2746,12 @@ impl PowerLogParser {
             }
         }
 
-        // WP-1C：奥秘职业 / 锁定、反制、预备、兆示等标签（名字与数值两种写法都认，统一成名字转发）
+        // 奥秘职业 / 锁定、反制、预备、兆示等标签（名字与数值两种写法都认，统一成名字转发）
         if self.forward_secret_and_counter_tag(id, tag, value) {
             return;
         }
 
-        // F1-01：泰坦 / 古神技能、克苏恩技能、拼装等 37.0 标签（名字与数值写法都认，统一成名字转发）
+        // 泰坦 / 古神技能、克苏恩技能、拼装等 37.0 标签（名字与数值写法都认，统一成名字转发）
         if let Some((name, forward)) = be_tag_name(tag) {
             self.note_be_tag_form(id, raw_tag, name);
             if forward {
@@ -2762,7 +2760,7 @@ impl PowerLogParser {
             }
         }
 
-        // B3-07：`BACON_SUBSET_*` 在真实日志（2019 / 2022 / 2024）里都挂在随从上，标记随从属于哪个子集，
+        // `BACON_SUBSET_*` 在真实日志（2019 / 2022 / 2024）里都挂在随从上，标记随从属于哪个子集，
         // GameEntity 上从来没有；本局可用种族只能读内存（HDT 同口径），日志侧不再转发。
 
         match tag {
@@ -2868,9 +2866,9 @@ impl PowerLogParser {
             | "NUM_TIMES_HERO_POWER_USED_THIS_GAME"
             | "RESOURCES"
             | "RESOURCES_USED"
-            // IR-A2-02：硬币 / 激活后的临时水晶，不转发会导致剩余法力少报
+            // 硬币 / 激活后的临时水晶，不转发会导致剩余法力少报
             | "TEMP_RESOURCES"
-            // B3-16：战棋下回合金币 / 血宝石的真实标签名（HearthDb）
+            // 战棋下回合金币 / 血宝石的真实标签名（HearthDb）
             | "BACON_PLAYER_EXTRA_GOLD_NEXT_TURN"
             | "BACON_PLAYER_OVERDRAWN_GOLD_NEXT_TURN"
             | "BACON_BLOODGEMBUFFATKVALUE"
@@ -2986,7 +2984,7 @@ impl PowerLogParser {
             }
             "PREMIUM" => {
                 // 战棋三连提示必须按实体品质排除金色随从，不能依赖并不通用的 `_G` cardId 约定。
-                // 注意：这一支**不带** cardType / zone（与 TS 逐字段一致）。
+                // 注意：这一支**不带** cardType / zone（金标口径的事件形状）。
                 let ev = PowerEvent::EntityTag {
                     pending_two_mana_cancelled: false,
                     entity_id: id,
@@ -3003,7 +3001,7 @@ impl PowerLogParser {
             | "QUEST_PROGRESS_TOTAL"
             | "PLAYER_LEADERBOARD_PLACE"
             | "PLAYER_TECH_LEVEL"
-            // 战棋身份 / Duo（B3-01 / B3-05）：出战者、队友、队伍、酒馆座位标记
+            // 战棋身份 / Duo：出战者、队友、队伍、酒馆座位标记
             | "BACON_CURRENT_COMBAT_PLAYER_ID"
             | "BACON_DUO_TEAMMATE_PLAYER_ID"
             | "NEXT_OPPONENT_TEAMMATE_PLAYER_ID"
@@ -3021,7 +3019,7 @@ impl PowerLogParser {
                 self.emit_entity_tag(id, tag, value);
             }
             "USED_REWIND" => {
-                // 回溯已使用（GameTag 3945，B2-06）：独立 TAG_CHANGE 值变大即一次回溯边界
+                // 回溯已使用（GameTag 3945）：独立 TAG_CHANGE 值变大即一次回溯边界
                 // （定义块 / 重连快照里的初值不是边界）
                 if !self.is_entity_definition(id)
                     && int_or_zero(value) > old.as_deref().map_or(0, int_or_zero)
@@ -3101,8 +3099,8 @@ impl PowerLogParser {
             if suppress_hand_control {
                 // 发起方 PLAY 块里的揭示定义块（对手打出的牌先 SHOW_ENTITY 再移区）同样可能带
                 // 手牌换控：对手的伪装随从打到我方一侧。与块外「CONTROLLER 先于 ZONE」同口径压住，
-                // 随后的 ZONE=PLAY 带着发起方发出；块尾仍在手里才补发换控（IR-A-04，B2-01 未覆盖的
-                // 行序）。定义块内 ZONE 已先变时换控照旧并进那条 zone 事件
+                // 随后的 ZONE=PLAY 带着发起方发出；块尾仍在手里才补发换控。
+                // 定义块内 ZONE 已先变时换控照旧并进那条 zone 事件
                 self.suppressed_play_ctrl.insert(id, suppressed);
                 definition.count_dirty = true;
             } else {
@@ -3113,14 +3111,14 @@ impl PowerLogParser {
             }
         } else if self.pending_play_zones.iter().any(|p| p.entity_id == id) {
             // 打出的区移动已挂起（ZONE 先于 CONTROLLER）：换控并进那条 zone 事件
-            // （controller = 新控制者、from_controller = 发起方），不另发「换控」（B2-01）
+            // （controller = 新控制者、from_controller = 发起方），不另发「换控」
             self.emit_counts();
         } else if self.tag_of(id, "ZONE") == Some("HAND")
             && self.play_actor_controller(id) == Some(from_c)
         {
             // 发起方自己的 PLAY 块里手牌换控（伪装随从打到另一侧，CONTROLLER 先于 ZONE）：
             // 这是打出的一部分，不是「偷牌」。先压住，随后的 ZONE=PLAY 带着发起方发出；
-            // 块结束时仍在手里（没有移区）才补发这条换控（B2-01）
+            // 块结束时仍在手里（没有移区）才补发这条换控
             self.suppressed_play_ctrl.insert(id, suppressed);
             self.emit_counts();
         } else {
@@ -3155,7 +3153,7 @@ impl PowerLogParser {
         }
     }
 
-    /// B3-01：只有 Player 实体上的 `PLAYER_ID` 定义玩家槽。战棋英雄实体也带它（大厅身份），
+    /// 只有 Player 实体上的 `PLAYER_ID` 定义玩家槽。战棋英雄实体也带它（大厅身份），
     /// 以前一律改写玩家槽：本地玩家的槽被指到英雄实体，7 名对手各生出一个假玩家槽。
     /// 非 Player 实体的改发 entityTag，由战棋包按大厅身份建档。
     fn apply_player_id_tag(&mut self, id: i64, tag: &str, value: &str) {
@@ -3231,8 +3229,7 @@ impl PowerLogParser {
             match definition.zone.as_mut() {
                 Some(pz) => pz.to = value.to_owned(),
                 None => {
-                    // 移动前控制者：若本块已有控制权变化取其旧值（含 PLAY 块里被压住的手牌换控，
-                    // B2-01），否则取当前值
+                    // 移动前控制者：若本块已有控制权变化取其旧值（含 PLAY 块里被压住的手牌换控），否则取当前值
                     let suppressed = self.suppressed_play_ctrl.shift_remove(&id);
                     let from_ctrl = match (definition.ctrl, suppressed) {
                         (Some(c), _) | (None, Some(c)) => c.from,
@@ -3251,7 +3248,7 @@ impl PowerLogParser {
         if self.defer_play_zone(id, &from_zone, value, false) {
             return;
         }
-        // PLAY 块里被压住的手牌换控（B2-01）：这次移区不是挂起的那条打出，换控随它一起发出
+        // PLAY 块里被压住的手牌换控：这次移区不是挂起的那条打出，换控随它一起发出
         let from_ctrl = self.suppressed_play_ctrl.shift_remove(&id).map(|c| c.from);
         self.emit_zone_change(id, &from_zone, value, from_ctrl, false, false);
         if value == "PLAY" {
@@ -3280,7 +3277,7 @@ impl PowerLogParser {
                 self.emit_pending_play_zone(Some(oldest));
             }
             // 移动前控制者取 PLAY 块发起方（块开始时的控制者）：伪装随从「可打到任意一侧」，
-            // 块内 CONTROLLER 可能先于 ZONE 改成另一方，此时标签值已是新控制者（B2-01）
+            // 块内 CONTROLLER 可能先于 ZONE 改成另一方，此时标签值已是新控制者
             let fc = self
                 .play_actor_controller(id)
                 .unwrap_or_else(|| self.tag_int(id, "CONTROLLER"));
@@ -3643,7 +3640,7 @@ impl PowerLogParser {
             return;
         }
         self.hero_emitted.insert(player_id);
-        // 英雄实体自己的 CLASS 标签（IR2-I-04）：卡库还没收录的新英雄皮肤靠它定职业。
+        // 英雄实体自己的 CLASS 标签：卡库还没收录的新英雄皮肤靠它定职业。
         // NEUTRAL（战棋英雄）不转发——与「没有这个标签」同义
         let card_class = self
             .tag_by_alias(hero_entity_id, &CLASS_ALIASES)
@@ -3783,7 +3780,7 @@ impl PowerLogParser {
         observed
     }
 
-    /// 这次区移动所在的块上下文（B2-07 / CR-50 / B2-06 / R20 / 第十二轮）：最内层块的序号与发起方、
+    /// 这次区移动所在的块上下文：最内层块的序号与发起方、
     /// CREATOR 的控制者、是否在 GAME_RESET 块内、抽牌来源、最内层 POWER / TRIGGER 块的发起实体；
     /// 构筑另带本实体 PLAY 的目标观测、目标实体、到此刻为止的实付法力与来源事实。
     fn zone_block_ctx(&self, id: i64) -> ZoneBlockCtx {
@@ -3993,7 +3990,7 @@ impl PowerLogParser {
             .filter(|c| *c != 0)
     }
 
-    /// PLAY 块结束：被压住的手牌换控（B2-01）若到块尾都没有移区，按原样补发。
+    /// PLAY 块结束：被压住的手牌换控若到块尾都没有移区，按原样补发。
     fn release_suppressed_play_ctrl(&mut self) {
         let Some(actor) = self.play_stack.last().map(|b| b.entity_id) else {
             return;
@@ -4015,7 +4012,7 @@ impl PowerLogParser {
         self.emit_counts();
     }
 
-    /// 奥秘入区后补发它的 `CLASS` 与（已带锁时的）`SECRET_LOCKED`（B2-03 / B2-04）。
+    /// 奥秘入区后补发它的 `CLASS` 与（已带锁时的）`SECRET_LOCKED`。
     ///
     /// 两者都写在 FULL_ENTITY 定义块里、先于延迟到块尾的 Zone 事件就位；跟在 Zone 之后发，
     /// tracker 收到时奥秘已经在 `active_secrets` 里。
@@ -4118,7 +4115,7 @@ impl PowerLogParser {
         self.diag_notes.push(note);
     }
 
-    /// F1-01：37.0 标签的转发（`name` 已是 [`be_tag_name`] 给的规范名）。
+    /// 37.0 标签的转发（`name` 已是 [`be_tag_name`] 给的规范名）。
     ///
     /// | 标签 | 转发 | 用途 |
     /// | --- | --- | --- |
@@ -4153,7 +4150,7 @@ impl PowerLogParser {
         }
     }
 
-    /// F1-01 诊断：4500–5000 区间的新标签按数字收到、且本局没按名字收到过时记一次（每局每标签一次），
+    /// 新标签形态诊断：4500–5000 区间的新标签按数字收到、且本局没按名字收到过时记一次（每局每标签一次），
     /// 用来确认 37.0 客户端把它们打印成名字还是数字。
     fn note_be_tag_form(&mut self, id: i64, raw: &str, name: &'static str) {
         if !raw.starts_with(|c: char| c.is_ascii_digit()) {
@@ -4170,7 +4167,7 @@ impl PowerLogParser {
         ));
     }
 
-    /// F1-01 诊断：拼装随从第一次带上后半 dbf 或 `ASSEMBLED_MINION` 时记一行（每局至多 [`ASSEMBLE_NOTES_MAX`] 个实体），
+    /// 拼装随从诊断：第一次带上后半 dbf 或 `ASSEMBLED_MINION` 时记一行（每局至多 [`ASSEMBLE_NOTES_MAX`] 个实体），
     /// 记录两半与目标，供实际候选 / 成品时序校准（1 是选择哨兵，>1 是来源 dbf）。
     fn note_assembled(&mut self, id: i64) {
         if self.assemble_noted.len() >= ASSEMBLE_NOTES_MAX || !self.assemble_noted.insert(id) {
@@ -4192,22 +4189,22 @@ impl PowerLogParser {
         aliases.iter().find_map(|a| self.tag_of(id, a))
     }
 
-    /// 实体是任务 / 支线任务 / 任务线（它们也住在 SECRET 区，A1-05）。
+    /// 实体是任务 / 支线任务 / 任务线（它们也住在 SECRET 区）。
     fn is_quest_entity(&self, id: i64) -> bool {
         QUEST_TAG_ALIASES
             .iter()
             .any(|a| self.tag_of(id, a).is_some_and(|v| v != "0"))
     }
 
-    /// WP-1C 新转发的标签；认领了（无论是否发出事件）返回 `true`。
+    /// 奥秘职业 / 锁定、反制、预备、兆示等转发标签；认领了（无论是否发出事件）返回 `true`。
     ///
     /// | 标签 | 转发 | 用途 |
     /// | --- | --- | --- |
-    /// | `CLASS`（199） | SECRET 区实体的块外变更（入区时另由 [`Self::emit_secret_entry_tags`] 发） | 奥秘按职业取池（B2-03） |
-    /// | `SECRET_LOCKED`（2676） | 块外变更 | 锁定期间不排除（B2-04） |
-    /// | `CANT_PLAY`（231，仅构筑）；兼容旧输入 `COUNTER`（340） | 块外变更，规范为 COUNTER | 被反制的法术不计法术类计数（B2-15） |
-    /// | `PREPARE` / `PREPARE_REVEALED`（4354 / 4459） | 手牌实体的块外变更 | 对手手牌「已预备」（B2-20） |
-    /// | `HERALD_COLOSSAL_AMOUNT`（4327） | 玩家计数（`PlayerTag`，CONTROLLER 兜底） | 兆示层数（B2-21） |
+    /// | `CLASS`（199） | SECRET 区实体的实体定义块外变更（入区时另由 [`Self::emit_secret_entry_tags`] 发） | 奥秘按职业取池 |
+    /// | `SECRET_LOCKED`（2676） | 实体定义块外变更 | 锁定期间不排除 |
+    /// | `CANT_PLAY`（231，仅构筑）；兼容旧输入 `COUNTER`（340） | 实体定义块外变更，规范为 COUNTER | 转发规范化的反制状态供 tracker 消费 |
+    /// | `PREPARE` / `PREPARE_REVEALED`（4354 / 4459） | 手牌实体的实体定义块外变更 | 对手手牌「已预备」 |
+    /// | `HERALD_COLOSSAL_AMOUNT`（4327） | 玩家计数（`PlayerTag`，CONTROLLER 兜底） | 兆示层数 |
     /// | `3527` | 同 `IMBUES_THIS_GAME`（HDT 按数值读灌注计数） | 灌注计数的数值写法 |
     fn forward_secret_and_counter_tag(&mut self, id: i64, tag: &str, value: &str) -> bool {
         let Some(name) = wp1c_tag_name(tag) else {
@@ -4239,7 +4236,7 @@ impl PowerLogParser {
                 }
             }
             _ => {
-                // PREPARE / PREPARE_REVEALED：只看手牌里的块外变更（定义块里的初值不是「预备」动作）
+                // PREPARE / PREPARE_REVEALED：只看手牌里的实体定义块外变更（定义块里的初值不是「预备」动作）
                 if !in_def && self.tag_of(id, "ZONE") == Some("HAND") {
                     self.emit_named_entity_tag(id, name, value);
                 }
@@ -4650,7 +4647,7 @@ impl PowerLogParser {
             Some(m) if m != "PLAYING" && m != "INVALID" => {
                 result = if m == "CONCEDED" { "LOST" } else { m }.to_owned();
             }
-            // 本地玩家都没认出来时没有「对手」可言：取第一个玩家的结果取反等于随机猜边（CR-11）
+            // 本地玩家都没认出来时没有「对手」可言：取第一个玩家的结果取反等于随机猜边
             _ if local_pid == 0 => {}
             _ => {
                 // 反推：用对手的结果取反（对手投降 / 离开 = 我方胜）
@@ -4870,9 +4867,9 @@ mod tests {
     use crate::events::PowerEvent;
     use indexmap::IndexMap;
 
-    /// A10 白名单：K2 crate 级 lint：`clippy::cognitive_complexity` 豁免站点数只降不升（IR-G2-04）。
+    /// crate 级 lint 白名单：`clippy::cognitive_complexity` 豁免站点数只降不升。
     ///
-    /// IR-G2-04：`#[expect(clippy::cognitive_complexity)]` 站点数只登记「降」不登记「升」——
+    /// `#[expect(clippy::cognitive_complexity)]` 站点数只登记「降」不登记「升」——
     /// `Cargo.toml` 的 `[workspace.lints.clippy]` 注释里手写了站点数，本用例把它变成会
     /// 红的机械断言。LOG-06 拆分 `handle_power`（31/40）与 `apply_tag`（38/40）后本文件已无豁免站点：
     /// 新增超标函数时这条用例会先红，逼着一并去改 `Cargo.toml` 那段注释里的数字
@@ -4905,7 +4902,7 @@ mod tests {
         out
     }
 
-    /// B1-05：`power_payload` 与原结构正则逐条等价（前缀后空白的有无 / 多少、`-` 后空白的种类）。
+    /// `power_payload` 与参考结构正则在本测试列出的空白形态上结果相同（前缀后空白的有无 / 多少、`-` 后空白的种类）。
     #[test]
     fn power_payload_matches_the_regex_oracle() {
         let heads = [
@@ -4942,7 +4939,7 @@ mod tests {
         }
     }
 
-    /// B1-05 快速路径不改语义：PowerTaskList 行仍要给待定的 `CREATE_GAME` 收口（L2 的「换了通道」），
+    /// PowerTaskList 快速路径不改语义：这些行仍要给待定的 `CREATE_GAME` 收口（「换了通道」），
     /// 快速返回时漏掉这一步，gameStart 就会推迟到后面的行甚至丢失。
     #[test]
     fn power_task_list_line_still_settles_a_pending_create_game() {
@@ -5061,8 +5058,8 @@ mod tests {
             .collect()
     }
 
-    /// B3-01：英雄实体上的 `PLAYER_ID` 不改写玩家槽（以前本地槽被指到英雄、对手各生一个假槽），
-    /// 而是作为 entityTag 交给战棋包；B3-03：酒馆座位改名后的名字解析到座位，`CURRENT_PLAYER`
+    /// 英雄实体上的 `PLAYER_ID` 不改写玩家槽（以前本地槽被指到英雄、对手各生一个假槽），
+    /// 而是作为 entityTag 交给战棋包；酒馆座位改名后的名字解析到座位，`CURRENT_PLAYER`
     /// 不再丢弃；战斗回合里第一次出现的新名字认作交手对手（下个对手 4 号）的 BattleTag；
     /// 攻击块 `Target=0` 在战棋局也发攻击事件。
     #[test]
@@ -5123,7 +5120,7 @@ mod tests {
         )));
     }
 
-    /// CR-11：没认出本地玩家（`local_pid == 0`）时不能拿「第一个玩家的结果取反」当我方结果——
+    /// 没认出本地玩家（`local_pid == 0`）时不能拿「第一个玩家的结果取反」当我方结果——
     /// 那等于随机猜边，本地输了会显示「胜」。
     #[test]
     fn game_over_without_local_player_is_unknown() {
@@ -5159,7 +5156,7 @@ mod tests {
         assert_eq!(over, ("UNKNOWN".to_string(), false));
     }
 
-    /// CR-06：追赶守卫收口（`set_catchup_guard(false)`）不得冲掉回放中读到的「正在观战」。
+    /// 追赶守卫收口（`set_catchup_guard(false)`）不得冲掉回放中读到的「正在观战」。
     #[test]
     fn catchup_guard_release_keeps_replayed_spectating() {
         let mut p = PowerLogParser::new();
@@ -5241,7 +5238,7 @@ mod tests {
         feed(p, &refs)
     }
 
-    /// wp17 I-1：不记战绩的局留一条诊断（原因 + 模式 / 回合 / 时刻），不含玩家名；记战绩的局
+    /// 不记战绩的局留一条诊断（原因 + 模式 / 回合 / 时刻），不含玩家名；记战绩的局
     /// 不留；每局至多一条、取走即清；没人取时只留最近 `UNRECORDED_NOTES_MAX` 条。
     #[test]
     fn unrecorded_game_leaves_one_diagnostic_note_without_names() {
@@ -5277,7 +5274,7 @@ mod tests {
         assert_eq!(q.take_unrecorded_notes().len(), super::UNRECORDED_NOTES_MAX);
     }
 
-    /// B1-02：连看同一好友两局。首局前 `Begin Spectating 1st player`，局间
+    /// 连看同一好友两局。首局前 `Begin Spectating 1st player`，局间
     /// `End Spectator Game` → `Start Spectator Game`：第 2 局仍是观战，不得记成自己的战绩。
     /// 旧实现按子串把 `End Spectator Game` 当退出、又不认 `Start Spectator Game`，
     /// 第 2 局 `local_resolved = true`（玩家名解析出了「本地」= 被观战者）。
@@ -5317,7 +5314,7 @@ mod tests {
         assert_eq!(game_over_gate(&third), Some((false, Some(true))));
     }
 
-    /// B1-02 对照：`End Spectator Mode` 才是退出观战，此后自己的对局照常记。
+    /// `End Spectator Mode` 才是退出观战，此后自己的对局照常记。
     #[test]
     fn end_spectator_mode_leaves_spectating() {
         let mut p = PowerLogParser::new();
@@ -5332,7 +5329,7 @@ mod tests {
         assert_eq!(game_over_gate(&own), Some((true, None)));
     }
 
-    /// IR-A-02：观战后只打了 `End Spectator Game`，从自己排队的界面进入 GAMEPLAY 时清掉陈旧的观战标志，
+    /// 观战后只打了 `End Spectator Game`，从自己排队的界面进入 GAMEPLAY 时清掉陈旧的观战标志，
     /// 此后自己的对局照常记；刚在这些界面点开的观战（标记先于场景切换到达）与从主界面被拉进的连看不受影响。
     #[test]
     fn self_queued_gameplay_clears_stale_spectating() {
@@ -5398,7 +5395,7 @@ mod tests {
         assert!(r.on_scene_change(Some("DRAFT"), "GAMEPLAY"));
     }
 
-    /// B1-13：前缀命中、结构正则失配的行计数；本局超阈值给出摘要，`reset` 清零。
+    /// 前缀命中、结构正则失配的行计数；本局超阈值给出摘要，`reset` 清零。
     /// 旧实现全文件无自增，这条诊断整条失效（客户端改版后记牌器不动、状态页全绿）。
     #[test]
     fn malformed_structural_lines_are_counted() {
@@ -5461,7 +5458,7 @@ mod tests {
         assert!(p.parse_error_report().is_none());
     }
 
-    /// AC-S13（C4 部分）：确定性伪随机（xorshift64，固定种子、不加依赖）拼出的日志行喂给解析器，
+    /// 健壮性：确定性伪随机（xorshift64，固定种子、不加依赖）拼出的日志行喂给解析器，
     /// 不得 panic。行取自真实形态的片段，随机地截断 / 拼接 / 插入杂字节，覆盖畸形输入路径。
     #[test]
     fn pseudo_random_lines_never_panic() {
@@ -5755,7 +5752,7 @@ mod tests {
         assert_eq!((effect.atk, effect.durability), (Some(3), Some(2)));
     }
 
-    /// H-112：入场补发的数值标签表不含关键词——关键词一律由 `emit_cached_keywords` 其后补发，
+    /// 入场补发的数值标签表不含关键词——关键词一律由 `emit_cached_keywords` 其后补发，
     /// 表里混进关键词只会被白白跳过。随从表就是攻 / 血 / 伤害三项，顺序固定。
     #[test]
     fn constructed_play_tags_hold_no_keywords() {
@@ -5781,7 +5778,7 @@ mod tests {
         );
     }
 
-    /// H-112：构筑随从独立移区入场后，补发顺序是费用、攻 / 血（缓存里有的）在前、关键词在后，
+    /// 构筑随从独立移区入场后，补发顺序是费用、攻 / 血（缓存里有的）在前、关键词在后，
     /// 各发一次；没缓存的伤害不补。
     #[test]
     fn minion_entering_play_republishes_stats_then_keywords_once() {
@@ -5853,7 +5850,7 @@ mod tests {
         assert!(reveal_at(&events, 40, "DRUID") < changed, "{events:?}");
     }
 
-    /// GATE-3 / LOG-05：显式 0 与缺失不同；`initial_controller` 只在定义收尾时写入，之后的换控不补写。
+    /// 来源事实：显式 0 与缺失不同；`initial_controller` 只在定义收尾时写入，之后的换控不补写。
     #[test]
     fn origin_keeps_explicit_zero_and_freezes_the_initial_controller() {
         use crate::events::OriginCreator;
@@ -6227,7 +6224,7 @@ Info[0] = 64
         );
     }
 
-    /// LOG-03 / PERF-2：战棋事件流保持原样——构筑新增的关键词、CANT_PLAY 归一、COST 严格解析、DAMAGE
+    /// 战棋事件流保持原样——构筑新增的关键词、CANT_PLAY 归一、COST 严格解析、DAMAGE
     /// 元数据引用都不进战棋；嵌套 PLAY 的挂起移区按栈弹出；Zone 不带来源事实与打出目标观测。
     #[test]
     fn battlegrounds_event_stream_keeps_its_original_shape() {
@@ -6325,7 +6322,7 @@ Info[0] = [entityName=X id=77 zone=HAND zonePos=1 cardId=BG_X player=1]
         }
     }
 
-    /// H-116：`Player=` 是裸数字时按 EntityID 解（与 PLAYSTATE 同口径）：实体 2 是 1 号玩家、
+    /// `Player=` 是裸数字时按 EntityID 解（与 PLAYSTATE 同口径）：实体 2 是 1 号玩家、
     /// 实体 3 是 2 号玩家，GameEntity 与未知实体没有归属；不按 PlayerID 猜。
     #[test]
     fn numeric_choices_player_ref_is_an_entity_id() {
@@ -6359,7 +6356,7 @@ Info[0] = [entityName=X id=77 zone=HAND zonePos=1 cardId=BG_X player=1]
         }
     }
 
-    /// TRK-02：没等到 BLOCK_END 的 PLAY（重置对局、块栈溢出驱逐）以「未知」封口，与「仍在进行」可区分。
+    /// 没等到 BLOCK_END 的 PLAY（重置对局、块栈溢出驱逐）以「未知」封口，与「仍在进行」可区分。
     #[test]
     fn unsealed_plays_are_abandoned_on_reset_and_eviction() {
         use crate::events::{PlayResolution, PlayTargetObservation};
@@ -6401,7 +6398,7 @@ Info[0] = [entityName=X id=77 zone=HAND zonePos=1 cardId=BG_X player=1]
         assert_eq!(observation.resolution(), PlayResolution::Abandoned);
     }
 
-    /// PERF-1：检查点与解析器共享实体；之后的写入（标签、身份、来源、新实体）不得漏进快照。
+    /// 检查点与解析器共享实体；之后的写入（标签、身份、来源、新实体）不得漏进快照。
     #[test]
     fn rewind_restores_entities_written_after_the_checkpoint() {
         use crate::test_support::scenario;
@@ -6501,7 +6498,7 @@ Info[0] = [entityName=X id=77 zone=HAND zonePos=1 cardId=BG_X player=1]
 :ARMOR=5
 .";
 
-    /// ARMOR-1：FULL_ENTITY / 玩家定义不打印 0 值标签。缺省的英雄护甲与玩家法力 / 法伤标签在
+    /// FULL_ENTITY / 玩家定义不打印 0 值标签。缺省的英雄护甲与玩家法力 / 法伤标签在
     /// 排除战棋后补发 0；定义里带值或之后已写入的不补。
     #[test]
     fn live_definitions_publish_their_omitted_zero_tags() {
@@ -7372,7 +7369,7 @@ Player EntityID=3 PlayerID=2 GameAccountId=[hi=1 lo=3]
             .collect()
     }
 
-    /// CST-1：奥秘触发带根块序号，与 ActionCheckpoint 同一编号。
+    /// 奥秘触发带根块序号，与 ActionCheckpoint 同一编号。
     #[test]
     fn secret_trigger_reports_its_root_block() {
         use crate::test_support::scenario;
@@ -7409,7 +7406,7 @@ Player EntityID=3 PlayerID=2 GameAccountId=[hi=1 lo=3]
         assert_eq!(secret_roots(&events), vec![(seq + 2, seq + 1)]);
     }
 
-    /// 实体引用剥 `Entity=` 前缀与原正则 `^Entity=` 的替换逐条等价（只剥开头一次、大小写敏感）。
+    /// 实体引用剥 `Entity=` 前缀与参考正则 `^Entity=` 替换结果相同（只剥开头一次、大小写敏感）。
     #[test]
     fn entity_prefix_strip_matches_the_regex_oracle() {
         for s in [
@@ -7601,7 +7598,7 @@ Player EntityID=3 PlayerID=2 GameAccountId=[hi=1 lo=3]
         assert_eq!(counters, [(70, 1)], "{events:?}");
     }
 
-    /* ------------------------------------------------ 第十二轮（r12-parser-spec.md） */
+    /* ------------------------------------------------ 卡牌支持：标签转发 / 块关事件 / 块上下文 */
 
     /// 第十二轮第 1 项：`USE_ALTERNATE_CARD_TEXT` 的 entityTag 事件，按发出顺序。
     fn alt_text_tags(events: &[PowerEvent]) -> Vec<PowerEvent> {
@@ -7685,7 +7682,7 @@ Player EntityID=3 PlayerID=2 GameAccountId=[hi=1 lo=3]
         assert!(!tags.contains_key("955"), "数值写法在入口归一成名字");
     }
 
-    /// 第十二轮第 1 项：定义块里的值等收尾（控制者就位）再发，同 A1-11 的五个标签；与配对的
+    /// `USE_ALTERNATE_CARD_TEXT`：定义块里的值等收尾（控制者就位）再发，遵循按实体转发的构筑标签收尾顺序；与配对的
     /// `TAG_SCRIPT_DATA_NUM_6` 按日志顺序发；`SHOW_ENTITY` 里的 0 照发。
     #[test]
     fn use_alternate_card_text_in_definitions_waits_for_the_close() {

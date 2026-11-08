@@ -1,4 +1,4 @@
-//! `archive/electron-ts:src/main/hs/logWatcher.ts` 的**纯算法**部分：跨文件按日志时间归并、反向 / 正向标记扫描、
+//! 日志监视的**纯算法**部分：跨文件按日志时间归并、反向 / 正向标记扫描、
 //! 分块追赶计划、BOM / CRLF / 超长行处理。
 //!
 //! fs 轮询、目录扫描、fd 生命周期、自适应 tick 留给 `hm-app::watcher`（规格 §3「IO 与算法分离」）。
@@ -20,7 +20,7 @@ pub const MAX_REVERSE_SCAN_BYTES: u64 = 64 * 1024 * 1024;
 /// 一次追赶最多补记的对局数（L1）。窗口内 CREATE_GAME 更多时丢弃最早的若干局：
 /// 重放窗口必须有界，而最近的对局对用户最有价值。
 pub const MAX_CATCHUP_CREATE_GAMES: usize = 200;
-/// 防止损坏 / 稀疏文件中无换行的超长「行」让流式缓存无界增长（UTF-16 码元数，与 TS 同口径）。
+/// 防止损坏 / 稀疏文件中无换行的超长「行」让流式缓存无界增长（UTF-16 码元数）。
 pub const MAX_CATCHUP_LINE_CHARS: usize = 1024 * 1024;
 /// Decks/LoadingScreen/Arena 整读上限；超限只追赶尾部（与 Power.log 64 MB 反扫同哲学）。
 pub const MAX_WHOLE_CATCHUP_BYTES: u64 = 8 * 1024 * 1024;
@@ -36,7 +36,7 @@ pub const GAME_ENTITY_MARK: &str = "GameEntity EntityID=";
 pub const GAMESTATE_POWER_MARK: &str = "GameState.DebugPrintPower()";
 /// 观战标记（独立行，无 GameState 前缀；见 [`super::power`] 的观战识别）。
 ///
-/// 按 HearthSim hslog 的 token 表（B1-02）：`Begin Spectating 1st/2nd player` 与
+/// 按 HearthSim hslog 的 token 表：`Begin Spectating 1st/2nd player` 与
 /// `Start Spectator Game` 进入观战；`End Spectator Mode` 退出；`End Spectator Game`
 /// 只表示**单局**结束（连看同一好友的下一局前还会再打 `Start Spectator Game`），
 /// 不清会话级观战标志，所以不在标记表里。
@@ -60,7 +60,7 @@ pub enum TailError {
 
 /* ------------------------------------------------------------ 文本层 */
 
-/// 解码出口统一剥 BOM：Power.log 首行否则会被行首锚定的正则丢掉（L-13）。
+/// 解码出口统一剥 BOM：Power.log 首行否则会被行首锚定的正则丢掉。
 #[must_use]
 pub fn strip_bom(text: &str) -> &str {
     text.strip_prefix('\u{feff}').unwrap_or(text)
@@ -117,13 +117,13 @@ pub fn log_ingest_error_text(
     }
 }
 
-/// 进入 GAMEPLAY 后多久还一个 Power 事件都没有就告警（B1-13）。
+/// 进入 GAMEPLAY 后多久还一个 Power 事件都没有就告警。
 pub const POWER_SILENCE_ALERT_MS: i64 = 60_000;
 /// 同期至少读到多少行 Power 日志才算「有行无事件」：文件根本没在写是另一类问题
 /// （log.config / 读失败，各有自己的告警），不在这里报。
 pub const POWER_SILENCE_MIN_LINES: u64 = 50;
 
-/// 「GAMEPLAY 中 Power 有行无事件」监视（B1-13 的第二个信号）。
+/// 「GAMEPLAY 中 Power 有行无事件」监视（日志摄入异常的第二个信号，第一个是解析器的「无法识别行」计数）。
 ///
 /// 客户端改版把行前缀整个改掉时，结构前缀计数（`PowerLogParser` 的无法识别行）也数不到——
 /// 行进了解析器却一条都认不出。LoadingScreen 说在对局里、Power.log 在涨、解析器零事件
@@ -231,14 +231,14 @@ pub fn unfolded_anchored_log_times(lines: &[String], anchor_ms: i64) -> Vec<Opti
     out
 }
 
-/// 归并出的一批同源行（TS 的 `{ kind, lines }`）。
+/// 归并出的一批同源行。
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct LineBatch {
     pub kind: LogKind,
     pub lines: Vec<String>,
 }
 
-/// 行的来源通道（TS 的 `'power-lines' | 'loading-lines' | 'decks-lines'`）。
+/// 行的来源通道（Power / LoadingScreen / Decks 三个日志文件）。
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum LogKind {
     Power,
@@ -340,8 +340,6 @@ fn timed_lines(kind: LogKind, lines: &[String], anchor_ms: i64) -> Vec<TimedLine
 }
 
 /// Power/Loading 来自独立文件；同一 poll 必须按日志时间稳定交错，避免旧离场清掉新局。
-///
-/// TS：`mergePowerLoadingLines`。
 #[must_use]
 pub fn merge_lines_by_time(
     power_lines: &[String],
@@ -444,7 +442,7 @@ pub fn merge_lines_by_time(
         let p_value = p_order.unwrap_or(f64::INFINITY);
         let l_value = l_order.unwrap_or(f64::INFINITY);
         let diff = p_value - l_value;
-        // JS：`pValue - lValue || 优先级差`。`0` 与 `NaN`（两侧同为 ±Infinity）都落到优先级。
+        // 时间差为 `0` 或 `NaN`（两侧同为 ±Infinity）时都落到优先级比较。
         let cmp = if diff == 0.0 || diff.is_nan() {
             f64::from(same_time_priority(p.kind, &p.line) - same_time_priority(l.kind, &l.line))
         } else {
@@ -525,7 +523,7 @@ pub fn interleave_decks_into_batches(
         };
         let mut pending: Vec<String> = Vec::new();
         for line in &batch.lines {
-            // Decks 已发完就不再逐行算时间（正则 + 两个 Date 是 catchup 主线程的大头，L-06）
+            // Decks 已发完后跳过逐行时间解析与锚定计算
             if deck_index < decks_lines.len() {
                 let at = anchored_ticks(log_time_ticks(line), anchor);
                 if deck_line_due_at(deck_times[deck_index], at) {
@@ -554,13 +552,13 @@ pub fn interleave_decks_into_batches(
 
 /* ------------------------------------------------------------ 追赶期 Decks 交错 */
 
-/// 冷启动追赶时把存量 Decks 行按日志时间插进 Power 回放（TS `streamCatchupPower` 的内层）。
+/// 冷启动追赶时把存量 Decks 行按日志时间插进 Power 回放。
 ///
 /// 逐块喂 Power 行（[`CatchupDeckInterleave::interleave`]），返回插好 Decks 的批次；
-/// Decks 全部发完后不再逐行算时间（L-06）。
+/// Decks 全部发完后不再逐行算时间。
 ///
 /// 锚点（`*_anchor_ms`）必须已换进**墙钟帧**（`LocalOffset::anchor_to_wall`）：
-/// 行内时刻是本地时间，拿 epoch 锚折日在非 UTC 时区会整体错位（CR-03）。
+/// 行内时刻是本地时间，拿 epoch 锚折日在非 UTC 时区会整体错位。
 #[derive(Debug, Clone)]
 pub struct CatchupDeckInterleave {
     decks: Vec<String>,
@@ -574,7 +572,7 @@ pub struct CatchupDeckInterleave {
 enum PowerClock {
     /// 未预扫：锚点所在日单次午夜回卷（只对 ≤18 h 的会话成立）。
     Anchored(i64),
-    /// 预扫过回退次数：与 Decks 同一套前向展开（CR-03）。
+    /// 预扫过回退次数：与 Decks 同一套前向展开。
     Forward(ForwardDayUnfold),
 }
 
@@ -588,7 +586,7 @@ impl CatchupDeckInterleave {
         power_anchor_ms: i64,
         power_scan: Option<&TickRollbackCounter>,
     ) -> Self {
-        // Decks 与 Power 同一套「文件尾锚定 + 前向展开」（CR-03）
+        // Decks 与 Power 同一套「文件尾锚定 + 前向展开」
         let times = unfolded_forward_log_times(&decks, decks_anchor_ms);
         let power = match power_scan.and_then(|c| c.start_day_ms(power_anchor_ms)) {
             Some(day) => PowerClock::Forward(ForwardDayUnfold::new(day)),
@@ -655,14 +653,14 @@ impl CatchupDeckInterleave {
         rest
     }
 
-    /// 全部 Decks 行（含已发出的）：回放失败重试时整份放回（CR-07）。
+    /// 全部 Decks 行（含已发出的）：回放失败重试时整份放回。
     #[must_use]
     pub fn into_decks(self) -> Vec<String> {
         self.decks
     }
 }
 
-/// 一串日志行的「日内时刻回退 > 1 h」次数与末行时刻（CR-03）。
+/// 一串日志行的「日内时刻回退 > 1 h」次数与末行时刻。
 ///
 /// 判据与 [`super::time::LogDayCursor`]、竞技场的 `scan_catchup_day_rollbacks` 相同：
 /// 回退超过 [`super::time::DAY_ROLLBACK_MS`] 才算跨日（PowerTaskList 落后 GameState 几秒不算）。
@@ -701,7 +699,7 @@ impl TickRollbackCounter {
         Some(day_start_ms(last_at.floor() as i64) - self.rollbacks * DAY_MS)
     }
 
-    /// 交给 Tracker 的追赶起始日（B1-08 / A1-01 ②）：`anchor_ms` 是**墙钟帧**的 mtime。
+    /// 交给 Tracker 的追赶起始日：`anchor_ms` 是**墙钟帧**的 mtime。
     #[must_use]
     pub fn day_hint(&self, anchor_ms: i64) -> Option<super::time::CatchupDayHint> {
         let day_ms = self.start_day_ms(anchor_ms)?;
@@ -713,7 +711,7 @@ impl TickRollbackCounter {
     }
 }
 
-/// 前向日期展开（CR-03）：从 `start_day_ms` 起，日内时刻回退 > 1 h 即进一天。
+/// 前向日期展开：从 `start_day_ms` 起，日内时刻回退 > 1 h 即进一天。
 /// 无时间的行继承上一行的绝对时刻。
 #[derive(Debug, Clone)]
 pub struct ForwardDayUnfold {
@@ -794,7 +792,7 @@ fn read_range<R: Read + Seek>(reader: &mut R, start: u64, end: u64) -> Result<Ve
     Ok(buf)
 }
 
-/// `needle` 在 `haystack` 里最后一次出现的位置（B1-05：`memchr::memmem`，
+/// `needle` 在 `haystack` 里最后一次出现的位置（`memchr::memmem`，
 /// 原先逐字节比较；空 `needle` 仍按「找不到」处理，与旧口径一致）。
 fn last_index_of(haystack: &[u8], needle: &[u8]) -> Option<usize> {
     match needle {
@@ -869,7 +867,7 @@ pub fn scan_marker_offsets_with<R: Read + Seek>(
         return Ok(out);
     }
     let overlap = (mark.len() - 1) as u64;
-    // 搜索器只建一次（B1-05）；逐个命中后从下一字节续搜，保留「可重叠命中」的旧口径
+    // 搜索器只建一次；逐个命中后从下一字节续搜，保留「可重叠命中」的旧口径
     let finder = memchr::memmem::Finder::new(mark);
     let mut pos = min_pos;
     let mut frontier = min_pos;
@@ -996,7 +994,7 @@ pub fn find_line_start<R: Read + Seek>(
     Ok(if line_min == 0 { Some(0) } else { None })
 }
 
-/// 最后一个 **GameState** 路径上的 `GameEntity EntityID=` 定义行（CR-05）。
+/// 最后一个 **GameState** 路径上的 `GameEntity EntityID=` 定义行。
 ///
 /// 同一个快照 PowerTaskList 会原样回显一遍（真实日志第 3 行 GameState、第 506 行回显），
 /// 反扫先撞上的是回显；而解析器不在对局中时只认 GameState 路径，从回显起放会整局丢失。
@@ -1034,7 +1032,7 @@ pub struct PowerCatchupStart {
 
 /// 同 [`locate_power_catchup_start_with`]，不回调扫描进度。
 ///
-/// 仅测试可达（IR-A2-11）：生产入口是带回调的 `_with`（C1-07），这个包装只剩单测在护。
+/// 仅测试可达：生产入口是带回调的 `_with`，这个包装只剩单测在护。
 #[cfg(test)]
 pub fn locate_power_catchup_start<R: Read + Seek>(
     reader: &mut R,
@@ -1044,7 +1042,7 @@ pub fn locate_power_catchup_start<R: Read + Seek>(
     locate_power_catchup_start_with(reader, size, scan_min, &mut |_| {})
 }
 
-/// 定位冷启动 Power 追赶的回放起点（TS `catchupPowerLog` 的定位那一半）：
+/// 定位冷启动 Power 追赶的回放起点（只定位，不回放）：
 ///
 /// 1. 正扫窗口内**全部** `CREATE_GAME`，取最早一局（L1）；
 /// 2. 一个都没有时回退到最后一个 **GameState** `GameEntity EntityID=` 定义行
@@ -1052,7 +1050,7 @@ pub fn locate_power_catchup_start<R: Read + Seek>(
 /// 3. 都没有 / 行首超出有界窗口 → `None`（调用方跳到文件尾）。
 ///
 /// `scan_min` 是有界反扫的下界（`size - MAX_REVERSE_SCAN_BYTES`）。正扫 `CREATE_GAME` 时每扫完
-/// 一块回调一次推进的字节数（C1-07，见 [`scan_marker_offsets_with`]；各块之和 = `size - scan_min`）。
+/// 一块回调一次推进的字节数（见 [`scan_marker_offsets_with`]；各块之和 = `size - scan_min`）。
 pub fn locate_power_catchup_start_with<R: Read + Seek>(
     reader: &mut R,
     size: u64,
@@ -1094,18 +1092,18 @@ pub enum CatchupSpectate {
     Replay(String),
 }
 
-/// 观战标记反扫的下界（B1-01）：以**回放起点**往前 `window` 字节（TS `markPos - 64 MiB`）。
+/// 观战标记反扫的下界：以**回放起点**往前 `window` 字节（`line_start - 64 MiB`）。
 ///
 /// 移植时（`dc1846e`）改成了以文件尾为准的 `size - 64 MiB`：Power.log 64–128 MiB 时
 /// 窗口被收窄到 `[size-64MiB, line_start)`，找不到窗口外的 `End Spectator Mode` 就挂守卫，
-/// 追赶补记的对局一律不记（TS 照常记）。返回 `(下界, 无标记时是否挂守卫)`。
+/// 追赶补记的对局一律不记（这些局本该照常记）。返回 `(下界, 无标记时是否挂守卫)`。
 #[must_use]
 pub fn catchup_spectate_window(line_start: u64, window: u64) -> (u64, bool) {
     let min = line_start.saturating_sub(window);
     (min, min > 0)
 }
 
-/// 冷启动追赶前反扫 `[line_start - window, line_start)` 里最近的观战标记（TS `replaySpectateMarker`）。
+/// 冷启动追赶前反扫 `[line_start - window, line_start)` 里最近的观战标记。
 ///
 /// # Errors
 /// 分块读失败。
@@ -1181,11 +1179,11 @@ pub fn plan_chunks(start: u64, end: u64) -> Vec<ChunkPlan> {
     out
 }
 
-/// 增量 tail 的单行上限（UTF-8 字节，TS `logWatcher.ts` 的 `MAX_TAIL_LINE_BYTES`）。
+/// 增量 tail 的单行上限（UTF-8 字节）。
 pub const MAX_TAIL_LINE_BYTES: usize = 1024 * 1024;
 
-/// 超长行的判据：追赶按 UTF-16 码元（TS `splitCatchupLogLines` 的 `line.length`），
-/// 增量 tail 按 UTF-8 字节（TS `Tail.read` 的 `lineExceedsBytes`）。两种都按解码后的文本计长。
+/// 超长行的判据：追赶按 UTF-16 码元，
+/// 增量 tail 按 UTF-8 字节。两种都按解码后的文本计长。
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 enum LineLimit {
     Utf16Units(usize),
@@ -1193,7 +1191,7 @@ enum LineLimit {
 }
 
 /// 流式「字节块 → 日志行」：跨块的不完整 UTF-8 序列、CRLF、BOM、NUL 与超长行
-/// 全部在这里收口（TS 的 `StringDecoder` + `pumpCatchupRange` 内层循环）。
+/// 全部在这里收口。
 #[derive(Debug, Clone)]
 pub struct CatchupLineSplitter {
     carry: Vec<u8>,
@@ -1215,7 +1213,7 @@ impl CatchupLineSplitter {
         Self::with_limit(start, LineLimit::Utf16Units(max_chars))
     }
 
-    /// 增量 tail 用：超长按 UTF-8 字节数判（TS `Tail.read`）。
+    /// 增量 tail 用：超长按 UTF-8 字节数判。
     #[must_use]
     pub fn with_byte_limit(start: u64, max_bytes: usize) -> Self {
         Self::with_limit(start, LineLimit::Bytes(max_bytes))
@@ -1367,7 +1365,7 @@ mod tests {
         v.iter().map(|s| (*s).to_string()).collect()
     }
 
-    /// C1-07：定位按块推进——正扫窗口时每块回调一次，各块之和恰为扫描窗口，结论与不带回调的
+    /// 定位按块推进——正扫窗口时每块回调一次，各块之和恰为扫描窗口，结论与不带回调的
     /// 版本相同（宿主据此逐块推进「扫描」进度、在块间让出）。
     #[test]
     fn locate_reports_progress_chunk_by_chunk() {
@@ -1398,7 +1396,7 @@ mod tests {
         assert!(chunks.iter().all(|n| *n <= CATCHUP_CHUNK));
     }
 
-    /// B1-05：`memchr` 版 `index_of` / `last_index_of` 与逐字节比较的旧实现逐一等价
+    /// `memchr` 版 `index_of` / `last_index_of` 与逐字节比较的旧实现逐一等价
     /// （单字节 / 多字节 needle、自重叠 needle、越界的 `from`、空 needle）。
     #[test]
     fn memchr_scans_match_the_naive_byte_compare() {
@@ -1430,7 +1428,7 @@ mod tests {
         }
     }
 
-    /// B1-13：GAMEPLAY 里 Power 有行无事件满 60 s 才告警；有事件、离场、行太少都不报。
+    /// GAMEPLAY 里 Power 有行无事件满 60 s 才告警；有事件、离场、行太少都不报。
     #[test]
     fn power_silence_alerts_only_on_lines_without_events() {
         let mut m = PowerSilenceMonitor::default();
@@ -1539,7 +1537,7 @@ mod tests {
         assert_eq!(got.map(|(m, _)| m), Some(SPECTATE_END_MARK.to_owned()));
     }
 
-    /// B1-01：反扫下界以回放起点为准（TS `markPos - 64 MiB`），64 / 128 MiB 两个边界。
+    /// 反扫下界以回放起点为准（`line_start - 64 MiB`），64 / 128 MiB 两个边界。
     #[test]
     fn spectate_window_is_anchored_at_line_start() {
         const MIB: u64 = 1024 * 1024;
@@ -1555,7 +1553,7 @@ mod tests {
         assert_eq!(catchup_spectate_window(128 * MIB, w), (64 * MIB, true));
     }
 
-    /// B1-01：小窗口复现「窗口按文件尾算会漏掉回放起点之前的 End」。
+    /// 小窗口复现「窗口按文件尾算会漏掉回放起点之前的 End」。
     #[test]
     fn spectate_plan_scans_back_from_line_start() {
         let mut text = String::new();
@@ -1578,7 +1576,7 @@ mod tests {
         );
     }
 
-    /// B1-02：`End Spectator Game` 只是单局结束，不算退出观战；`Start Spectator Game` 算进入。
+    /// `End Spectator Game` 只是单局结束，不算退出观战；`Start Spectator Game` 算进入。
     #[test]
     fn spectate_plan_follows_hslog_tokens() {
         let plan = |body: &str| {
@@ -1638,7 +1636,7 @@ mod tests {
         assert_eq!(out, vec!["keep"]);
     }
 
-    /// CR-58：字节档按 UTF-8 字节判超长（跨块续接的半行也算进去），码元档保持按 UTF-16。
+    /// 字节档按 UTF-8 字节判超长（跨块续接的半行也算进去），码元档保持按 UTF-16。
     #[test]
     fn splitter_byte_limit_counts_utf8_bytes() {
         // 4 个汉字 = 4 码元 / 12 字节
@@ -1783,7 +1781,7 @@ mod tests {
         assert_eq!(find_line_start(&mut cur, 3, 0).expect("定位失败"), Some(0));
     }
 
-    /// CR-05：没有 `CREATE_GAME` 时回退定位必须落在 **GameState** 的 `GameEntity` 定义行，
+    /// 没有 `CREATE_GAME` 时回退定位必须落在 **GameState** 的 `GameEntity` 定义行，
     /// 而不是其后 PowerTaskList 的回显（真实日志第 3 行 vs 第 506 行）——
     /// 解析器不在对局中时只认 GameState 路径，从回显行起放会**整局丢失**。
     #[test]
@@ -1832,7 +1830,7 @@ mod tests {
         );
     }
 
-    /// CR-03：追赶期 Power 与 Decks 必须用同一套单调展开。会话 >18 h 时，Power 行按
+    /// 追赶期 Power 与 Decks 必须用同一套单调展开。会话 >18 h 时，Power 行按
     /// 「单日锚定」会把前一天的对局折到锚点当天，于是第二天才排的卡组被提前发出、
     /// 前一局绑到后来排队的卡组。
     #[test]
@@ -1881,7 +1879,7 @@ mod tests {
         assert!(!il.has_pending());
     }
 
-    /// CR-03（UTC+8 必现那一半）：mtime 是 epoch、行内时刻是本地时间，锚点不换进墙钟帧时
+    /// UTC+8 下必现：mtime 是 epoch、行内时刻是本地时间，锚点不换进墙钟帧时
     /// 单次午夜回卷的 6 h 窗口切在错的位置：本地 20:00 的 Power 行留在当天、21:00 的离场
     /// 被折到前一天，归并顺序颠倒。watcher 一律传 `LocalOffset::anchor_to_wall` 之后的锚。
     #[test]

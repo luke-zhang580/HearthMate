@@ -1,12 +1,11 @@
-//! `archive/electron-ts:src/main/hs/loadingScreen.ts` 的机械翻译：
 //! LoadingScreen.log 解析，追踪当前游戏场景（主界面 / 构筑 / 竞技场 / 对局中…），
-//! 另报加载画面的淡入完成（UI-MULL-1：牌桌出现的时刻）。
+//! 另报加载画面的淡入完成（牌桌出现的时刻）。
 
 use std::sync::LazyLock;
 
 use regex::Regex;
 
-/// 只关心 `currMode`；`prevMode` 不捕获（此前捕获组从未使用，L-26）。
+/// 只关心 `currMode`；`prevMode` 不捕获（此前捕获组从未使用）。
 static RE_SCENE: LazyLock<Regex> = LazyLock::new(|| {
     Regex::new(
         r"LoadingScreen\.OnSceneLoaded\(\) - prevMode=[0-9A-Za-z_]+ currMode=([0-9A-Za-z_]+)",
@@ -20,16 +19,16 @@ const FADE_IN_COMPLETE: &str = "LoadingScreen.OnFadeInComplete()";
 /// [`LoadingScreenParser::handle_line`] 报出的一件事。
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum LoadingEvent {
-    /// 场景**变化**为该场景（对应 TS 的 `onChange?.(next)`）
+    /// 场景**变化**为该场景（同场景的重复切换不报）
     Scene(String),
     /// `LoadingScreen.OnFadeInComplete()`：加载画面淡入完成，每次出现都报
     FadeInComplete,
 }
 
-/// TS `LoadingScreenParser`。`on_change` 回调改为 [`LoadingScreenParser::handle_line`] 的返回值。
+/// LoadingScreen.log 解析器。场景变化不走回调，作为 [`LoadingScreenParser::handle_line`] 的返回值交出。
 #[derive(Debug, Clone, Default)]
 pub struct LoadingScreenParser {
-    /// 当前场景；未知为 `None`（TS 的 `scene?: string`）。
+    /// 当前场景；未知为 `None`。
     scene: Option<String>,
 }
 

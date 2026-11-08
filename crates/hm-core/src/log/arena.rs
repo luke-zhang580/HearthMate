@@ -1,5 +1,3 @@
-//! `archive/electron-ts:src/main/hs/arenaLog.ts` 的机械翻译（去掉 `node:fs` / `node:path`）。
-//!
 //! Arena.log 解析：轮抽开始、重抽（地下竞技场）、选英雄、选牌、
 //! 以及已有牌集重放（`OnChoicesAndContents`，用于恢复进行中的轮抽）。
 //!
@@ -13,15 +11,15 @@
 //!   `DraftManager.OnChosen(): hero=HERO_…`（2026 客户端；旧客户端是 `OnHeroChosen - Hero Card =`）
 //! - `SetDraftMode - IN_REWARDS / NO_ACTIVE_DRAFT` 表示本轮结束
 //!
-//! # 与 TS 的接口差异
+//! # 接口：IO 留给宿主
 //!
-//! TS 的 `reset(sessionDir)` 会 `fs.statSync(Arena.log)` 取 mtime 当锚点、并整读该文件预扫
-//! 跨日次数。`hm-core` 不做 IO，这两件事拆成：
+//! 会话重置要靠 IO 才能拿到两样东西：Arena.log 的 mtime（当锚点）与实际追赶区间预扫出的
+//! 跨日次数（限内读全文，超限取尾部窗口）。`hm-core` 不做 IO，这两件事拆成：
 //! - [`parse_hearthstone_session_dir_start_ms`]（纯字符串）
 //! - [`scan_catchup_day_rollbacks`]（入参是**已读出的文本**）
 //! - [`ArenaLogParser::reset_with_anchor`]（由 `hm-app` 组装 [`SessionAnchor`] 后传入）
 //!
-//! 墙钟同理：TS 构造函数注入 `nowMs()`，这里作为 [`ArenaLogParser::handle_line`] 的入参。
+//! 当前 epoch 毫秒同理由宿主提供，解析器自己不取时间：作为 [`ArenaLogParser::handle_line`] 的入参传进来。
 
 use std::sync::LazyLock;
 
@@ -33,7 +31,7 @@ use super::time::{
     DAY_ROLLBACK_MS, MIDNIGHT_ROLLBACK_WINDOW_MS,
 };
 
-/// TS `type ArenaEvent` 的判别联合（`type` 为判别键，变体字段逐一对应）。
+/// Arena.log 产出的事件；序列化成以 `type` 为判别键的联合。
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(
     tag = "type",
@@ -111,14 +109,14 @@ pub fn arena_draft_mode_ends_run(mode: &str) -> bool {
 }
 
 /// 选秀态 / 三选一评分的共用谓词：`SetDraftMode=DRAFTING`，以及地下竞技场输后重抽的
-/// `REDRAFTING`（B3-12：35.2 真实日志先打它再打 `Client chooses`，重抽的 5 抓也要评分）。
+/// `REDRAFTING`（35.2 真实日志先打它再打 `Client chooses`，重抽的 5 抓也要评分）。
 /// `ACTIVE_DRAFT_DECK`（做好准备）/ `IN_REWARDS` / `NO_ACTIVE_DRAFT` 等一律隐藏；
 /// mode 未知时不禁（等 Arena.log 或侧车候选）。
 ///
-/// 生产门禁四处共用它：`ArenaStore::set_draft_mode`、`resolve_arena_live_offer`、
-/// `policy::overlay_scene_flags`、渲染层 `arenaDraftModeAllowsOffer`（`src/shared/arena.ts`）。
-/// `hm_data::arena_pick_score::arena_draft_active` 也调它（与 `overlay_scene_flags` 第二项同义，IR2-B-09）：
-/// WASM 批 4 O-00 起它进了生产——帧装配的悬浮层阶段机（`AppState.overlay` 的选秀舞台 / 列表面板）按本帧
+/// `ArenaStore::set_draft_mode`、`resolve_arena_live_offer` 与
+/// `hm_domain::policy::overlay_scene_flags` 使用这一谓词；
+/// `hm_data::arena_pick_score::arena_draft_active` 也调用它：
+/// 帧装配的悬浮层阶段机（`AppState.overlay` 的选秀舞台 / 列表面板）按本帧
 /// `hs.arenaOffer` 用它判选秀。改选秀门禁要两处一起改（窗口级 `overlay_scene_flags` / 面板级 `arena_draft_active`）。
 #[must_use]
 pub fn arena_offer_ui_drafting(mode: Option<&str>) -> bool {
@@ -128,11 +126,11 @@ pub fn arena_offer_ui_drafting(mode: Option<&str>) -> bool {
     }
 }
 
-/// 地下竞技场输后重抽的 `SetDraftMode` 值（B3-12）。
+/// 地下竞技场输后重抽的 `SetDraftMode` 值。
 pub const ARENA_REDRAFTING_MODE: &str = "REDRAFTING";
 
 /// `Client chooses` 回显窗口：真实日志把同一选择连打两行（毫秒级间隔）；
-/// 同名同 id 且相隔不超过该窗口才算回显，之后再选同一张牌是合法的新一轮选择（L-09）。
+/// 同名同 id 且相隔不超过该窗口才算回显，之后再选同一张牌是合法的新一轮选择。
 const CLIENT_CHOOSE_ECHO_WINDOW_MS: i64 = 2000;
 
 macro_rules! re {
@@ -181,7 +179,7 @@ fn basename(dir: &str) -> &str {
     }
 }
 
-/// 行内时间 → 日内毫秒（无日期）；不可解析返回 -1（TS 的 `timeOfDayMs`）。
+/// 行内时间 → 日内毫秒（无日期）；不可解析返回 -1。
 fn time_of_day_ms(time_part: Option<&str>) -> i64 {
     super::time::log_time_of_day_ms(time_part).unwrap_or(-1)
 }
@@ -285,7 +283,7 @@ struct CatchupAlign {
     reference_tod_ms: i64,
 }
 
-/// TS `class ArenaLogParser`。`onEvent` 回调改为 [`ArenaLogParser::handle_line`] 的返回值。
+/// Arena.log 解析器。事件不走回调，作为 [`ArenaLogParser::handle_line`] 的返回值交出。
 #[derive(Debug, Clone, Default)]
 pub struct ArenaLogParser {
     /// `OnChoicesAndContents` 之后进入「牌集重放」模式，解析 contains 行。
@@ -306,13 +304,13 @@ pub struct ArenaLogParser {
     /// catchup 的多日前向推进（墙钟帧）：以会话启动日起步、启动时刻作首行参照；
     /// 目录名解析不出时不就绪，catchup 退回 mtime 单次午夜回卷。
     catchup_cursor: LogDayCursor,
-    /// P2-13：待生效的 catchup 日期对齐。首个带时间的 catchup 行到达时校验后生效。
+    /// 待生效的 catchup 日期对齐。首个带时间的 catchup 行到达时校验后生效。
     catchup_align: Option<CatchupAlign>,
     /// 单调防御（仅限 mtime 单次回卷的 catchup）：折叠错误不得让事件回退。
     last_ts: i64,
     /// 单调防御（仅限实时行）：与 catchup 的钳制互不影响。
     live_last_ts: i64,
-    /// 本地 UTC 偏移（CR-01）：会话目录名与行内时刻是本地墙钟，mtime / now 是 epoch。
+    /// 本地 UTC 偏移：会话目录名与行内时刻是本地墙钟，mtime / now 是 epoch。
     /// 不随 [`ArenaLogParser::reset_with_anchor`] 清除。
     tz: LocalOffset,
 }
@@ -361,7 +359,7 @@ impl ArenaLogParser {
         }
     }
 
-    /// P2-13：把 catchup 前向推进的日期游标对齐到「文件最后一行 = Arena.log mtime」。
+    /// 把 catchup 前向推进的日期游标对齐到「文件最后一行 = Arena.log mtime」。
     ///
     /// 前向推进只在「日内时刻回退 >1h」时 +24h，两行真实相差 ≥24h 而时刻不回退
     /// （第一天 11:00 抽牌、第三天 12:00 再抽）时游标停在旧日期，整批事件被定早一天以上——
@@ -378,7 +376,7 @@ impl ArenaLogParser {
             return;
         }
         let Some(scan) = scan else { return };
-        // 游标在墙钟帧（目录名 = 本地时间），mtime 先换进同一帧再折日（CR-01）
+        // 游标在墙钟帧（目录名 = 本地时间），mtime 先换进同一帧再折日
         let anchor_day_ms = day_start_ms(self.tz.to_wall(self.session_anchor_ms));
         let base_day_ms = anchor_day_ms - scan.rollbacks * DAY_MS;
         let start_day_ms = day_start_ms(self.session_start_ms);
@@ -404,7 +402,7 @@ impl ArenaLogParser {
 
     /// 行内时间 → 绝对 ms（epoch；口径见文件头注释）；不可得返回 `None`。
     ///
-    /// 内部一律在**墙钟帧**里算（CR-01）：会话目录名与行内时刻是本地时间，
+    /// 内部一律在**墙钟帧**里算：会话目录名与行内时刻是本地时间，
     /// `now` / mtime 先 [`LocalOffset::to_wall`]，单调水位也存墙钟帧，出口再换回 epoch。
     fn resolve_line_ts(&mut self, time_part: Option<&str>, catchup: bool, now: i64) -> Option<i64> {
         let wall = self.resolve_line_wall(time_part, catchup, self.tz.anchor_to_wall(now))?;
@@ -463,7 +461,7 @@ impl ArenaLogParser {
         Some(candidate)
     }
 
-    /// 喂一行，返回该行产生的事件。`now_ms` 是墙钟（TS 构造函数注入的 `nowMs()`）。
+    /// 喂一行，返回该行产生的事件。`now_ms` 是宿主传入的当前 epoch 毫秒；解析器自行转换到墙钟帧。
     pub fn handle_line(&mut self, raw: &str, catchup: bool, now_ms: i64) -> Vec<ArenaEvent> {
         let mut out = Vec::new();
         // BOM 容错（解码出口已统一剥除，这里兜底）
@@ -520,7 +518,7 @@ impl ArenaLogParser {
 
         // 重抽开始：`OnRedraftBegin`，以及 `OnBeginRedraft` 这类同样以 `OnBegin` 开头的写法。
         // 后者必须先在这里截住——下面的 Begin 分支按 `contains("DraftManager.OnBegin")` 判新一轮，
-        // 放它过去就会把一次重抽拆成两轮（IR-B-04：旧金标正是这么固化的）
+        // 放它过去就会把一次重抽拆成两轮（旧金标正是这么固化的）
         if t.contains("DraftManager.OnRedraftBegin")
             || (t.contains("DraftManager.OnBegin") && t.contains("Redraft"))
         {
@@ -647,7 +645,6 @@ fn is_hero_power_id(card_id: &str) -> bool {
 mod tests {
     use super::*;
 
-    // 以下三条随 TD-02 从 hm-data 的镜像枚举并入（`Hero.snapshot` 改为 `Option<bool>` 口径）。
     #[test]
     fn mode_end_signals() {
         assert!(arena_draft_mode_ends_run("IN_REWARDS"));
@@ -663,7 +660,7 @@ mod tests {
         assert!(arena_offer_ui_drafting(Some("DRAFTING")));
         assert!(!arena_offer_ui_drafting(Some("ACTIVE_DRAFT_DECK")));
         assert!(!arena_offer_ui_drafting(Some("IN_REWARDS")));
-        // B3-12：地下竞技场输后重抽
+        // 地下竞技场输后重抽
         assert!(arena_offer_ui_drafting(Some("REDRAFTING")));
     }
 
@@ -708,7 +705,7 @@ mod tests {
             parse_hearthstone_session_dir_start_ms("Hearthstone_no_date"),
             0
         );
-        // 越界月 / 日按 TS 的守卫拒绝
+        // 月份不在 1..=12 或日期数不在 1..=31 时返回 0；此例验证月份 13
         assert_eq!(
             parse_hearthstone_session_dir_start_ms("Hearthstone_2026_13_01"),
             0
@@ -816,7 +813,7 @@ mod tests {
         assert!(matches!(&ev[0], ArenaEvent::Contains { card_id, .. } if card_id == "CS2_029"));
     }
 
-    /// IR-B-04：含 `Redraft` 的 DraftManager 事件一律是重抽开始，不得落进 Begin 分支开新一轮；
+    /// 含 `Redraft` 的 DraftManager 事件一律是重抽开始，不得落进 Begin 分支开新一轮；
     /// 普通 `OnBegin` 照旧是新一轮。
     #[test]
     fn redraft_lines_never_open_a_new_run() {
