@@ -11,12 +11,17 @@
 //! 2. **逐结构体默认值往返**：每个契约结构体都过一遍 `to_string → from_str`，
 //!    锁住「可选字段缺省时不写出」与「必填字段恒写出」的口径。
 
+use std::path::Path;
+
 use hm_contract::arena_draft::*;
 use hm_contract::match_views::*;
 use hm_core::types::*;
 use serde_json::Value;
 
+mod contract_sample;
+
 const SAMPLE: &str = include_str!("fixtures/appstate.sample.json");
+const SAMPLE_PATH: &str = "tests/fixtures/appstate.sample.json";
 
 /// TS 侧 `defaultSettings('en-US')` 的冻结产物——与 hm-app `tests/settings_compat.rs` 同一份夹具
 ///（生成方式与维护口径见那边的模块头）。
@@ -60,6 +65,47 @@ fn json_eq(a: &Value, b: &Value, path: &str, diffs: &mut Vec<String>) {
         _ if a == b => {}
         _ => diffs.push(format!("{path}: {a} != {b}")),
     }
+}
+
+/// 夹具逐字节就是类型化样本（`tests/contract_sample/`）的输出；`HM_CONTRACT_FIXTURE_BLESS=1` 时按样本重写夹具。
+#[test]
+fn appstate_sample_is_the_typed_sample() {
+    let path = Path::new(env!("CARGO_MANIFEST_DIR")).join(SAMPLE_PATH);
+    let on_disk = std::fs::read_to_string(&path).ok();
+    let layout = on_disk
+        .as_deref()
+        .and_then(|text| serde_json::from_str::<Value>(text).ok());
+    let want = contract_sample::render(layout.as_ref());
+    if matches!(
+        std::env::var("HM_CONTRACT_FIXTURE_BLESS").as_deref(),
+        Ok("1" | "true")
+    ) {
+        std::fs::write(&path, &want).unwrap_or_else(|e| panic!("写 {SAMPLE_PATH} 失败：{e}"));
+        println!(
+            "── HM_CONTRACT_FIXTURE_BLESS=1：{SAMPLE_PATH} 已按类型化样本重写，不是一次对拍 ──"
+        );
+        return;
+    }
+    let got = on_disk.unwrap_or_else(|| panic!("读 {SAMPLE_PATH} 失败"));
+    let diff = got
+        .lines()
+        .zip(want.lines())
+        .enumerate()
+        .find(|(_, (g, w))| g != w)
+        .map_or_else(
+            || {
+                format!(
+                    "行数不同：夹具 {}，样本 {}",
+                    got.lines().count(),
+                    want.lines().count()
+                )
+            },
+            |(i, (g, w))| format!("第 {} 行：夹具 {g}，样本 {w}", i + 1),
+        );
+    assert!(
+        got == want,
+        "夹具不是类型化样本的输出（改了 tests/contract_sample/ 就用 HM_CONTRACT_FIXTURE_BLESS=1 重写夹具，不手改）：{diff}"
+    );
 }
 
 #[test]
