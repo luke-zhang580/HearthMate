@@ -235,6 +235,7 @@ mod tests {
             hs_path: Some("C:\\Hearthstone".into()),
             logs_dir: Some("C:\\Hearthstone\\Logs".into()),
             process_running: true,
+            hs_window: Some(HsWindowVM::default()),
             ..HsVM::default()
         };
         let db = CardsDbVM {
@@ -321,6 +322,7 @@ mod tests {
             vec![
                 ("st-hspath", StatusRowKind::Err),
                 ("st-logsdir", StatusRowKind::Warn),
+                ("st-hswindow", StatusRowKind::Warn),
             ]
         );
         assert_eq!(h.kind, StatusHealthKind::Err);
@@ -395,7 +397,7 @@ mod tests {
                 ("st-hotkey", StatusRowKind::Err),
                 ("st-autolaunch", StatusRowKind::Err),
             ],
-            "侧车开着却没上报窗口 → 跟窗 warn；热键注册失败 → err"
+            "悬浮层开启但未找到窗口 → 跟窗 warn；热键注册失败 → err"
         );
         assert_eq!(h.first_err.as_deref(), Some("st-hotkey"));
     }

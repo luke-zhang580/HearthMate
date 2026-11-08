@@ -14,8 +14,9 @@
 //!
 //! 侧栏胶囊 / 结论条的计数（`StatusVM.health`，WASM 批 1）由本模块的 `row_slots` 派生：行的档位与显隐只在这里
 //! 写一次（此前批 1 在 `status.rs` 里另抄了一份只定档位的判定），[`crate::status::status_vm`] 用同一份行位（真实
-//! 设置）既出整页又算汇总。[`StatusPageSettings`] 影响文案与动作，以及 `st-mem-arena` 一行的显隐（专家模式才露出，
-//! `mem_arena_line`）；该行恒 info、不计入汇总，其余行的档位与显隐都不看设置。
+//! 设置）既出整页又算汇总。[`StatusFlags`] 承载的悬浮层、内存读取等开关会影响相关行的显隐与档位。
+//! [`StatusPageSettings`] 影响文案与动作，以及 `st-mem-arena` 一行的显隐（专家模式才露出，
+//! `mem_arena_line`）；该行恒 info、不计入汇总。
 //!
 //! # 留在渲染层的
 //!
@@ -153,7 +154,7 @@ pub(crate) fn row_slots(input: &StatusInput<'_>, s: &StatusPageSettings) -> Vec<
     let hs = input.hs;
     let f = input.flags;
     vec![
-        // ── 游戏 ──
+        // ── 对局 ──
         slot(
             "st-hspath",
             Game,
@@ -1546,7 +1547,7 @@ fn hs_window_mode(mode: Option<HsWindowMode>) -> Option<(&'static str, &'static 
 fn hs_window_line(input: &StatusInput<'_>) -> Option<Line> {
     let f = input.flags;
     let win = input.hs.hs_window.as_ref();
-    if !(f.overlay_enabled && (win.is_some() || f.memory_reader_enabled)) {
+    if !f.overlay_enabled {
         return None;
     }
     let Some(win) = win else {
@@ -2866,6 +2867,40 @@ mod tests {
             );
             assert_eq!(row.tone, StatusTone::Ok);
             assert!(row.tip_raw.is_none(), "{mode:?}");
+        }
+    }
+
+    /// 跟窗由悬浮层开关控制，内存读取开关不改变同一窗口状态的呈现。
+    #[test]
+    fn window_tracking_row_is_independent_of_memory_reader() {
+        for memory_reader_enabled in [false, true] {
+            for has_window in [false, true] {
+                for overlay_enabled in [false, true] {
+                    let mut fx = Fx::healthy();
+                    fx.flags.memory_reader_enabled = memory_reader_enabled;
+                    fx.flags.overlay_enabled = overlay_enabled;
+                    if !has_window {
+                        fx.hs.hs_window = None;
+                    }
+                    let row = fx.row("st-hswindow");
+                    if !overlay_enabled {
+                        assert!(row.is_none());
+                    } else {
+                        let row = row.expect("悬浮层开启时报告跟窗状态");
+                        assert_eq!(
+                            row.tone,
+                            if has_window {
+                                StatusTone::Ok
+                            } else {
+                                StatusTone::Warn
+                            }
+                        );
+                        if !has_window {
+                            assert_eq!(render(&row.text), "status.hsWindow.untracked");
+                        }
+                    }
+                }
+            }
         }
     }
 
