@@ -37,6 +37,7 @@ use hm_contract::types::{
     StatusPageVM, StatusPreviewVM, StatusRowKind, StatusSessionMetricVM, StatusSessionVM,
     StatusToastVM, StatusTone, StoreIssue, StoreIssueKind, StoreKind, UiMode, UiText, UiTextFormat,
 };
+use hm_core::err_kind::of_os_code;
 use regex::Regex;
 
 use crate::status_input::{flag_on, text_on, SettingsView, StatusFlags, StatusInput};
@@ -340,15 +341,23 @@ pub fn err_toast_text(err: &HostErrorVM) -> UiText {
 }
 
 fn kind_text(err: &HostErrorVM, fallback: fn(&str) -> UiText) -> UiText {
-    match err.kind {
-        ErrKind::Perm => k("err.kind.perm"),
-        ErrKind::Busy => k("err.kind.busy"),
-        ErrKind::Disk => k("err.kind.disk"),
-        ErrKind::Timeout => k("err.kind.timeout"),
-        ErrKind::Net => k("err.kind.net"),
-        ErrKind::Missing => k("err.kind.missing"),
-        ErrKind::Other => fallback(&err.detail),
+    match kind_key(err.kind) {
+        Some(key) => k(key),
+        None => fallback(&err.detail),
     }
+}
+
+/// 类别 → 短因键；`other` 没有专句，由调用方按原文兜底。
+fn kind_key(kind: ErrKind) -> Option<&'static str> {
+    Some(match kind {
+        ErrKind::Perm => "err.kind.perm",
+        ErrKind::Busy => "err.kind.busy",
+        ErrKind::Disk => "err.kind.disk",
+        ErrKind::Timeout => "err.kind.timeout",
+        ErrKind::Net => "err.kind.net",
+        ErrKind::Missing => "err.kind.missing",
+        ErrKind::Other => return None,
+    })
 }
 
 /// 宿主错误的原文（悬停提示）。
@@ -356,55 +365,46 @@ fn err_tip(err: Option<&HostErrorVM>) -> Option<UiText> {
     tip_of(err.map(|e| e.detail.as_str()))
 }
 
-/* ───────────────────────────── 只剩原文时的兜底（`ui/errText.ts`） ───────────────────────────── */
+/* ───────────────────────────── 只剩原文时的兜底 ───────────────────────────── */
 
 fn compile(pattern: &str) -> Regex {
     Regex::new(pattern).expect("状态页短因正则（编译期常量）")
 }
 
-/// `ERR_KINDS`（`errText.ts`）：按顺序匹配，超时排在网络之前。JS 的 `\b` 是 ASCII 词界，这里写 `(?-u:\b)`。
-static ERR_KINDS: LazyLock<[(Regex, &'static str); 6]> = LazyLock::new(|| {
+/// 原文里的 Windows 系统错误码：Rust `io::Error` 的原文是「系统报错 (os error N)」，报错随 Windows 语言变，错误码不变。
+static OS_ERROR_CODE: LazyLock<Regex> = LazyLock::new(|| compile(r"\(os error ([0-9]+)\)"));
+
+/// 错误码认不出时按 Rust 在 Windows 上产出的说法认：英文 / 中文 Windows 的系统报错（原文被截短、错误码丢了时）、
+/// `io::ErrorKind` 的描述、reqwest 的网络错误。按顺序匹配，超时排在网络之前。
+static ERR_PHRASES: LazyLock<[(Regex, ErrKind); 6]> = LazyLock::new(|| {
     [
         (
-            compile(
-                r"(?i)(?-u:\b)EPERM(?-u:\b)|(?-u:\b)EACCES(?-u:\b)|permission denied|access is denied|operation not permitted|拒绝访问",
-            ),
-            "err.kind.perm",
+            compile(r"(?i)access is denied|permission denied|拒绝访问"),
+            ErrKind::Perm,
         ),
         (
-            compile(
-                r"(?i)(?-u:\b)EBUSY(?-u:\b)|resource busy|being used by another process|另一个程序正在使用",
-            ),
-            "err.kind.busy",
+            compile(r"(?i)being used by another process|resource busy|另一个程序正在使用"),
+            ErrKind::Busy,
         ),
         (
-            compile(
-                r"(?i)(?-u:\b)ENOSPC(?-u:\b)|disk full|no space left|not enough space|磁盘空间不足",
-            ),
-            "err.kind.disk",
+            compile(r"(?i)not enough space on the disk|no storage space|磁盘空间不足"),
+            ErrKind::Disk,
+        ),
+        (compile(r"(?i)timed? ?out(?-u:\b)"), ErrKind::Timeout),
+        (
+            compile(r"(?i)dns error|connection refused|connection reset|error sending request"),
+            ErrKind::Net,
         ),
         (
-            compile(r"(?i)(?-u:\b)ETIMEDOUT(?-u:\b)|timed? ?out(?-u:\b)"),
-            "err.kind.timeout",
-        ),
-        (
-            compile(
-                r"(?i)getaddrinfo|(?-u:\b)ENOTFOUND(?-u:\b)|(?-u:\b)EAI_AGAIN(?-u:\b)|(?-u:\b)ECONNREFUSED(?-u:\b)|(?-u:\b)ECONNRESET(?-u:\b)|(?-u:\b)ENETUNREACH(?-u:\b)|(?-u:\b)EHOSTUNREACH(?-u:\b)|dns error|connection refused|network is unreachable|failed to connect|error sending request",
-            ),
-            "err.kind.net",
-        ),
-        (
-            compile(
-                r"(?i)(?-u:\b)ENOENT(?-u:\b)|no such file|cannot find the (?:file|path)|系统找不到",
-            ),
-            "err.kind.missing",
+            compile(r"(?i)cannot find the (?:file|path)|entity not found|系统找不到"),
+            ErrKind::Missing,
         ),
     ]
 });
 
-/// `SYSTEM_ERROR_SHAPE`（`errText.ts`）：`EXXXX:` 错误码，或带 Windows 路径（盘符 / UNC）。区分大小写。
+/// 像系统错误串：带 Windows 系统错误码，或带 Windows 路径（盘符 / UNC）。
 static SYSTEM_ERROR_SHAPE: LazyLock<Regex> =
-    LazyLock::new(|| compile(r"(?-u:\b)E[A-Z]{3,}(?-u:\b):|(?-u:\b)[A-Za-z]:\\|\\\\"));
+    LazyLock::new(|| compile(r"\(os error [0-9]+\)|(?-u:\b)[A-Za-z]:\\|\\\\"));
 
 /// `CN_FALLBACK_KINDS`（`errText.ts`）。
 static CN_FALLBACK_KINDS: LazyLock<[(Regex, &'static str); 3]> = LazyLock::new(|| {
@@ -428,8 +428,8 @@ static HTTP_SHORT_CODE: LazyLock<Regex> = LazyLock::new(|| compile(r"^HTTP [0-9]
 
 static ASCII_PRINTABLE: LazyLock<Regex> = LazyLock::new(|| compile(r"^[\x20-\x7E]+$"));
 
-/// `userErrText`（`errText.ts`）：认得出的换成短因键，认不出但像系统错误串的换成 `err.kind.other`，
-/// 其余原样（去首尾空白）。
+/// 只有原文时的短因（存档问题、恢复结论、国服兜底，以及源头判不出类别的错误）：认得出类别的换成短因键，
+/// 认不出但像系统错误串的换成 `err.kind.other`，其余原样（去首尾空白）。
 pub fn user_err(raw: &str) -> UiText {
     user_err_or(raw, "err.kind.other")
 }
@@ -446,7 +446,7 @@ fn user_err_or(raw: &str, other: &str) -> UiText {
     if text.is_empty() {
         return UiText::raw("");
     }
-    if let Some((_, key)) = ERR_KINDS.iter().find(|(re, _)| re.is_match(text)) {
+    if let Some(key) = guess_kind(text).and_then(kind_key) {
         return k(key);
     }
     if SYSTEM_ERROR_SHAPE.is_match(text) {
@@ -454,6 +454,20 @@ fn user_err_or(raw: &str, other: &str) -> UiText {
     } else {
         UiText::raw(text)
     }
+}
+
+/// 从原文认类别：先认 Windows 系统错误码（与源头同一张表），再认说法。
+fn guess_kind(text: &str) -> Option<ErrKind> {
+    OS_ERROR_CODE
+        .captures(text)
+        .and_then(|c| c[1].parse().ok())
+        .and_then(of_os_code)
+        .or_else(|| {
+            ERR_PHRASES
+                .iter()
+                .find(|(re, _)| re.is_match(text))
+                .map(|(_, kind)| *kind)
+        })
 }
 
 /// `cnFallbackErrText`（`errText.ts`）：国服兜底失败的宿主英文 Display → 短因。
@@ -2448,7 +2462,8 @@ mod tests {
     fn net_row_merges_enhancement_failures() {
         let mut fx = Fx::healthy();
         fx.db.related_error = Some(CardsDbRelatedError {
-            message: "getaddrinfo ENOTFOUND api.hearthstonejson.com".into(),
+            message: "network error: error sending request for url (https://hs.blizzard.cn/)"
+                .into(),
             ..CardsDbRelatedError::default()
         });
         fx.cloud_degraded = true;
@@ -2470,13 +2485,13 @@ mod tests {
                 ),
             ]
         );
-        assert!(!render(&row.text).contains("getaddrinfo"));
+        assert!(!render(&row.text).contains("error sending request"));
         assert!(
-            tip(&row).contains("getaddrinfo ENOTFOUND") && tip(&row).contains("network timeout")
+            tip(&row).contains("error sending request") && tip(&row).contains("network timeout")
         );
         let page = fx.page();
         assert_eq!(page.hero.tone, hm_contract::types::StatusHealthKind::Warn);
-        assert!(!render(&page.hero.lead).contains("getaddrinfo"));
+        assert!(!render(&page.hero.lead).contains("error sending request"));
         // 只有一项失败也露出
         fx.db.related_error = None;
         fx.hs.update_check_error = None;
@@ -2493,24 +2508,24 @@ mod tests {
         for (kind, text, tone) in [
             (
                 RestoreNoticeKind::Deferred,
-                "status.restoreNotice.deferred|n=2,error=EBUSY",
+                "status.restoreNotice.deferred|n=2,error=拒绝访问。 (os error 5)",
                 StatusTone::Warn,
             ),
             (
                 RestoreNoticeKind::Discarded,
-                "status.restoreNotice.discarded|n=2,error=EBUSY",
+                "status.restoreNotice.discarded|n=2,error=拒绝访问。 (os error 5)",
                 StatusTone::Warn,
             ),
             (
                 RestoreNoticeKind::Failed,
-                "status.restoreNotice.failed|n=2,error=EBUSY",
+                "status.restoreNotice.failed|n=2,error=拒绝访问。 (os error 5)",
                 StatusTone::Err,
             ),
         ] {
             fx.hs.restore_notice = Some(RestoreNoticeVM {
                 kind,
                 attempts: 2,
-                error: Some("EBUSY".into()),
+                error: Some("拒绝访问。 (os error 5)".into()),
                 ..RestoreNoticeVM::default()
             });
             let row = fx.row("st-restore").expect("露出");
@@ -3375,16 +3390,36 @@ mod tests {
         );
     }
 
-    /// `ui/errText.ts` 的 `userErrText`：认得出的换短因，像系统错误串的换「发生错误」，其余原样；ASCII 词界。
+    /// 只有原文时的兜底：先认 Windows 系统错误码（报错是哪种语言都行），再认 Rust 在 Windows 上的说法；认不出但像
+    /// 系统错误串（带错误码 / Windows 路径）的换「发生系统错误」，其余原样。
     #[test]
     fn user_err_short_reasons() {
         let r = |raw: &str| render(&user_err(raw));
         assert_eq!(
-            r("Configuration failed: EPERM: operation not permitted, open 'C:\\Users\\x\\log.config'"),
+            r("write C:\\Users\\x\\AppData\\Local\\Blizzard\\Hearthstone\\log.config 失败：拒绝访问。 (os error 5)"),
             "err.kind.perm"
         );
         assert_eq!(
-            r("getaddrinfo ENOTFOUND api.hearthstonejson.com"),
+            r("rename matches.json 失败：Der Prozess kann nicht auf die Datei zugreifen, da sie von \
+               einem anderen Prozess verwendet wird. (os error 32)"),
+            "err.kind.busy"
+        );
+        assert_eq!(
+            r("Il n'y a pas assez d'espace sur le disque. (os error 112)"),
+            "err.kind.disk"
+        );
+        assert_eq!(r("系统找不到指定的路径。 (os error 3)"), "err.kind.missing");
+        // 错误码被截掉时认 Windows 的报错原文
+        assert_eq!(
+            r("write C:\\Users\\x\\matches.json 失败：The process cannot access the file because it \
+               is being used by another process"),
+            "err.kind.busy"
+        );
+        assert_eq!(r("磁盘空间不足"), "err.kind.disk");
+        // `io::ErrorKind` 的描述、reqwest 的网络错误
+        assert_eq!(r("permission denied"), "err.kind.perm");
+        assert_eq!(
+            r("network error: error sending request for url (https://api.hearthstonejson.com/v1/latest/)"),
             "err.kind.net"
         );
         assert_eq!(
@@ -3392,22 +3427,18 @@ mod tests {
             "err.kind.timeout",
             "超时排在网络之前"
         );
+        // 认不出：带错误码或 Windows 路径的换「发生系统错误」，其余原样
         assert_eq!(
-            r("EBUSY: resource busy or locked, rename matches.json"),
-            "err.kind.busy"
+            r("由于目标计算机积极拒绝，无法连接。 (os error 10061)"),
+            "err.kind.other"
         );
-        assert_eq!(r("磁盘空间不足"), "err.kind.disk");
-        assert_eq!(
-            r("中EPERM"),
-            "err.kind.perm",
-            "非 ASCII 字符与 E 之间也是词界（JS 口径）"
-        );
-        assert_eq!(r("XEPERMY"), "XEPERMY");
         assert_eq!(r("weird failure at D:\\data\\x"), "err.kind.other");
-        assert_eq!(r("EWEIRD: something"), "err.kind.other");
         assert_eq!(r("  HTTP 503  "), "HTTP 503");
         assert_eq!(r("宿主已本地化的原因"), "宿主已本地化的原因");
         assert_eq!(r("   "), "");
+        // Node 的 errno 名与文案 Rust 不会产出，不再当短因认
+        assert_eq!(r("EBUSY: resource is locked"), "EBUSY: resource is locked");
+        assert_eq!(r("ENOENT"), "ENOENT");
     }
 
     /// 宿主错误原文去首尾空白按 JS `trim`（TS `raw.trim()`）：U+FEFF 照剥；U+0085 不是 JS 空白，留在短因与悬停原文里，
@@ -3431,10 +3462,13 @@ mod tests {
     fn user_err_toast_swaps_only_the_generic_fallback() {
         let r = |raw: &str| render(&user_err_toast(raw));
         assert_eq!(r("weird failure at D:\\data\\x"), "err.kind.otherToast");
-        assert_eq!(r("EWEIRD: something"), "err.kind.otherToast");
+        assert_eq!(
+            r("由于目标计算机积极拒绝，无法连接。 (os error 10061)"),
+            "err.kind.otherToast"
+        );
         for raw in [
-            "getaddrinfo ENOTFOUND api.hearthstonejson.com",
-            "EBUSY: resource busy or locked, rename matches.json",
+            "network error: error sending request for url (https://api.hearthstonejson.com/v1/latest/)",
+            "rename matches.json 失败：另一个程序正在使用此文件，进程无法访问。 (os error 32)",
             "  HTTP 503  ",
             "宿主已本地化的原因",
             "   ",
@@ -3491,7 +3525,7 @@ mod tests {
             "status.storeIssue.corruptElements|store=status.store.matches,backup=matches.json.bak,dropped=3,total=10,detail="
         );
         let archive = StoreIssue {
-            detail: Some("archive: EBUSY".into()),
+            detail: Some("archive: 另一个程序正在使用此文件，进程无法访问。 (os error 32)".into()),
             ..issue(StoreKind::Matches, StoreIssueKind::ReadError)
         };
         assert!(t(&archive).starts_with("status.storeIssue.archiveReadError|"));
@@ -3511,20 +3545,27 @@ mod tests {
         assert!(t(&json).starts_with("status.storeIssue.invalidJson|store=status.store.config,"));
         assert!(t(&json).ends_with(",file=meta-stats.json"), "{}", t(&json));
         let config = StoreIssue {
-            detail: Some("meta-stats.json: EACCES".into()),
+            detail: Some("meta-stats.json: 拒绝访问。 (os error 5)".into()),
             ..issue(StoreKind::Config, StoreIssueKind::ReadError)
         };
         assert!(
             t(&config).starts_with("status.storeIssue.configReadError|store=status.store.config,")
+        );
+        assert!(
+            t(&config).contains("detail=err.kind.perm"),
+            "{}",
+            t(&config)
         );
         assert!(t(&issue(StoreKind::Restore, StoreIssueKind::PersistFailed))
             .starts_with("status.storeIssue.restoreFailed|"));
         assert!(t(&issue(StoreKind::Decks, StoreIssueKind::PersistFailed))
             .starts_with("status.storeIssue.persistFailed|"));
         let mut fx = Fx::healthy();
+        let disk_full = "write C:\\Users\\x\\AppData\\Roaming\\HearthMate\\matches.json 失败：\
+                         There is not enough space on the disk. (os error 112)";
         fx.hs.store_issues = Some(vec![
             StoreIssue {
-                detail: Some("disk full".into()),
+                detail: Some(disk_full.into()),
                 ..issue(StoreKind::Matches, StoreIssueKind::PersistFailed)
             },
             issue(StoreKind::Arena, StoreIssueKind::ArchiveFailed),
@@ -3533,7 +3574,7 @@ mod tests {
         assert_eq!(row.tone, StatusTone::Err);
         assert!(render(&row.text)
             .contains("detail=err.kind.disklist.sepClausestatus.storeIssue.archiveFailed"));
-        assert_eq!(tip(&row), "disk full");
+        assert_eq!(tip(&row), disk_full);
         assert_eq!(
             labels(&row.actions),
             vec![(StatusActionKind::OpenBackups, "act.openBackup", None)]
@@ -3842,7 +3883,11 @@ mod tests {
         fx.hs.restore_notice = Some(RestoreNoticeVM {
             kind: RestoreNoticeKind::Deferred,
             attempts: 2,
-            error: Some("EBUSY: resource busy or locked".into()),
+            error: Some(
+                "rename C:\\Users\\x\\AppData\\Roaming\\HearthMate\\matches.json 失败：\
+                 另一个程序正在使用此文件，进程无法访问。 (os error 32)"
+                    .into(),
+            ),
             ts: 43,
             ..RestoreNoticeVM::default()
         });
