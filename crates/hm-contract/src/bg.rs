@@ -237,12 +237,12 @@ contract! {
         /// 该英雄已获得的饰品（若日志可见）
         #[serde(skip_serializing_if = "Option::is_none")]
         pub trinkets: Option<Vec<BgCardRefVM>>,
-        /// 该英雄的英雄技能 cardId（日志 HERO_POWER 实体；D5）。**不上线**：原本只喂战斗
-        /// 模拟（R1 不移植），渲染层零读取；采集逻辑有单测，日后做「对手技能 / 任务奖励」展示时去掉
+        /// 该英雄的英雄技能 cardId（日志 HERO_POWER 实体）。**不上线**：原本只喂战棋战斗
+        /// 模拟（本项目不做），渲染层零读取；采集逻辑有单测，日后做「对手技能 / 任务奖励」展示时去掉
         /// `skip` 并补 `{cardId, name}` 即可。
         #[serde(skip)]
         pub hero_power_card_id: Option<String>,
-        /// 该英雄在场的任务奖励 cardId（日志 BATTLEGROUND_QUEST_REWARD；D5）。**不上线**（同上）。
+        /// 该英雄在场的任务奖励 cardId（日志 BATTLEGROUND_QUEST_REWARD）。**不上线**（同上）。
         #[serde(skip)]
         pub quest_rewards: Option<Vec<String>>,
         /// 酒馆升级时机（等级升高时的回合）
