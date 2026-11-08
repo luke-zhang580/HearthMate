@@ -34,10 +34,6 @@ impl JsObject {
         self.entries.iter().find(|(k, _)| k == key).map(|(_, v)| v)
     }
 
-    pub(crate) fn contains(&self, key: &str) -> bool {
-        self.entries.iter().any(|(k, _)| k == key)
-    }
-
     /// `obj[key] = value`：已有的键原位改值；新键追加（数组下标式的键插进前段的升序位置）。
     pub(crate) fn set(&mut self, key: &str, value: JsValue) {
         if let Some(slot) = self.entries.iter_mut().find(|(k, _)| k == key) {

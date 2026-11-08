@@ -27,7 +27,8 @@ use serde::de::{
 };
 use serde_json::{json, Value};
 
-/// hm-core 契约往返测试的饱和样本（`cargo xtask gen-contract-fixture` 生成），只读。
+/// hm-core 契约往返测试的饱和样本（hm-core `tests/contract_sample/` 的类型化样本，`cargo xtask gen-contract-fixture`
+/// 写出），只读。
 const SAMPLE: &str = "../hm-core/tests/fixtures/appstate.sample.json";
 
 fn read_sample() -> Value {
@@ -886,7 +887,8 @@ impl Schema {
 
 /* ───────────────────────── 用例 ───────────────────────── */
 
-/// 契约加了字段（含嵌套结构体里的）而夹具没补，这里红；补法见 `cargo xtask gen-contract-fixture`。
+/// 契约加了字段（含嵌套结构体里的）而夹具没补，这里红；在 hm-core `tests/contract_sample/` 补值，再
+/// `cargo xtask gen-contract-fixture` 重写夹具。
 #[test]
 fn appstate_sample_covers_every_contract_path() {
     let schema = schema_of::<AppState>();
@@ -900,7 +902,7 @@ fn appstate_sample_covers_every_contract_path() {
         .collect();
     assert!(
         missing.is_empty(),
-        "{SAMPLE} 没覆盖 {} 条契约路径（改契约样本生成器补值后重跑 cargo xtask gen-contract-fixture）：\n{}\n\n\
+        "{SAMPLE} 没覆盖 {} 条契约路径（在 hm-core tests/contract_sample/ 补值后重跑 cargo xtask gen-contract-fixture）：\n{}\n\n\
          探针看不进去、其下不计路径的不透明叶子：\n{}",
         missing.len(),
         missing.join("\n"),

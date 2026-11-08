@@ -1,8 +1,8 @@
 //! 契约往返夹具 `fixtures/appstate.sample.json` 的类型化构造。
 //!
 //! [`app_state`] 用 hm-contract 的契约类型写出一整帧「每个可选字段都有值」的饱和样本，[`render`] 经 serde 把它写成
-//! 夹具文本。`contract_roundtrip` 逐字节比对夹具与 [`render`] 的输出，`HM_CONTRACT_FIXTURE_BLESS=1` 时按它重写夹具。
-//! 改了契约就改这里的样本，再重写夹具。
+//! 夹具文本。`contract_roundtrip` 逐字节比对夹具与 [`render`] 的输出，`HM_CONTRACT_FIXTURE_BLESS=1` 时按它重写夹具，
+//! `cargo xtask gen-contract-fixture` 转调的就是这一步。改了契约就改这里的样本，再重写夹具。
 //!
 //! 结构体一律逐字段写全，不用 `..Default::default()`：契约加了字段而样本没给值，这里就编不过。只有两处例外：
 //! `settings` 是出厂值加上像素位置的 `anchor`；[`ui_text`] 里嵌套的三层文案各只带一个字段。

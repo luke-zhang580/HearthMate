@@ -80,7 +80,7 @@ const TASKS: &[Task] = &[
     Task {
         names: &["gen-contract-fixture"],
         run: tasks::gen_contract_fixture::run,
-        about: "生成 Rust 契约饱和夹具",
+        about: "按 hm-core 的类型化样本重写契约饱和夹具（转调夹具测试），--check 只比对",
     },
     Task {
         names: &["build-rule-fixture"],

@@ -2,10 +2,10 @@
 //!
 //! 两层保护：
 //!
-//! 1. **饱和样本往返**：`tests/fixtures/appstate.sample.json` 由 `cargo xtask gen-contract-fixture`
-//!    生成（`settings` 段 = 出厂值 `AppSettings::default()` + 像素位置的可选 `anchor`（出厂值没有它，
-//!    饱和样本补一个以覆盖该路径），`counters` 段按契约 `CountersVM` 逐字段铺满，其余 VM 手写成
-//!    「每个可选字段都有值」）。
+//! 1. **饱和样本往返**：`tests/fixtures/appstate.sample.json` 是类型化样本 `tests/contract_sample/` 的落盘文本
+//!    （`settings` 段 = 出厂值 `AppSettings::default()` + 像素位置的可选 `anchor`（出厂值没有它，
+//!    饱和样本补一个以覆盖该路径），其余各段用契约类型逐字段写成「每个可选字段都有值」），
+//!    由 `cargo xtask gen-contract-fixture` 重写、`appstate_sample_is_the_typed_sample` 逐字节核对。
 //!    反序列化成 [`AppState`] 再序列化回来，必须与原 JSON **逐字段相等**——
 //!    字段名拼错会被 serde 当未知字段丢掉，往返比对随即变红。
 //! 2. **逐结构体默认值往返**：每个契约结构体都过一遍 `to_string → from_str`，
@@ -67,7 +67,8 @@ fn json_eq(a: &Value, b: &Value, path: &str, diffs: &mut Vec<String>) {
     }
 }
 
-/// 夹具逐字节就是类型化样本（`tests/contract_sample/`）的输出；`HM_CONTRACT_FIXTURE_BLESS=1` 时按样本重写夹具。
+/// 夹具逐字节就是类型化样本（`tests/contract_sample/`）的输出；`HM_CONTRACT_FIXTURE_BLESS=1` 时按样本重写夹具
+/// （`cargo xtask gen-contract-fixture` 转调的就是这一条）。
 #[test]
 fn appstate_sample_is_the_typed_sample() {
     let path = Path::new(env!("CARGO_MANIFEST_DIR")).join(SAMPLE_PATH);
@@ -344,8 +345,8 @@ fn default_settings_match_ts() {
     );
 }
 
-/// 饱和样本的 settings 段 = 出厂值 + 像素位置的 `anchor`（`cargo xtask gen-contract-fixture`
-/// 的 `with_anchors`），除此之外一个值都不许漂：否则样本往返测的就不是用户真拿到的那套设置。
+/// 饱和样本的 settings 段 = 出厂值 + 像素位置的 `anchor`（类型化样本 `tests/contract_sample/` 的
+/// `settings`），除此之外一个值都不许漂：否则样本往返测的就不是用户真拿到的那套设置。
 #[test]
 fn sample_settings_are_defaults_plus_saturated_anchors() {
     let original: Value = serde_json::from_str(SAMPLE).expect("夹具");
@@ -1362,7 +1363,7 @@ fn appstate_sample_is_saturated_at_the_top_level() {
         .collect();
     assert!(
         missing.is_empty(),
-        "饱和样本缺这些顶层键或值为 null（`cargo xtask gen-contract-fixture` 重新生成，生成器里补上）：{missing:?}"
+        "饱和样本缺这些顶层键或值为 null（在 tests/contract_sample/ 补上，再 `cargo xtask gen-contract-fixture` 重写夹具）：{missing:?}"
     );
     let extra: Vec<&String> = sample
         .keys()
