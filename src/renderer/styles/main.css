@@ -1368,9 +1368,8 @@ tr.match-detail-row td {
   flex: none;
 }
 
-/* 名次墙：柱轨道 BG_PLACE_WALL_TRACK_PX(40) + 2px 间距 + 一行 11px 名次标签。
-   [LOCK] renderShellFixes P2-27：`.bg-place-wall { height: 60px }` 与
-   `.bg-place-wall .col i { flex-shrink: 0 }` 两条字面锁定。 */
+/* 名次墙预留柱轨道、间距与名次标签的高度。
+   浏览器布局检查核对满格柱未被压缩、柱与标签留在墙内且没有溢出。 */
 .bg-place-wall {
   display: flex;
   gap: 6px;
@@ -2056,14 +2055,8 @@ tr.match-detail-row td {
 }
 
 /* ---------- 组卡器行 ---------- */
-/* 组卡器行：费用 / 卡名子节点（悬停弹层回退读取 .gem / .name；R-23）。
-   搜索结果行是 <button>：main.css 没有任何裸 button 选择器（按钮皮肤都挂 .btn），
-   顶部 `*{margin:0;padding:0}` 又抹掉了内边距，不补皮就是 ButtonFace 浅灰 + Arial
-   的系统按钮横在深色卡片里（P2-26）。
-   [LOCK] renderShellFixes P2-26：规则起始串 `#builder-results .card-row,\n#builder-list .card-row` + 左花括号
-   与六条字面声明逐字锁定。[FIX] IR-E2-12：原注释说「值通过 --surface / --radius-sm 等旧名
-   派生到 --hm-*，不改写成 --hm-*」，与代码相反——六条声明的值早就全是 --hm-*（旧名
-   2026-09-23 D1-15 已删），测试锁的只是这份字面文本本身，不是什么派生关系。 */
+/* 组卡器搜索结果与草稿行共用皮肤，显式覆盖原生按钮外观并继承字体。
+   浏览器检查两类真实行的计算样式、1px 边框、主题颜色与圆角，并验证搜索结果行的悬停及键盘焦点。 */
 #builder-results .card-row,
 #builder-list .card-row {
   display: flex;
@@ -2088,14 +2081,13 @@ tr.match-detail-row td {
   cursor: pointer;
 }
 
-/* [LOCK] `#builder-results .card-row:hover { … background: var(--hm-surface-hover); … }` */
+/* 搜索结果行悬停时使用主题悬停底色与强调边框。 */
 #builder-results .card-row:hover {
   background: var(--hm-surface-hover);
   border-color: var(--hm-accent-line);
 }
 
-/* 裸 button 不在全局 :focus-visible 清单里，键盘走查时必须自己给可见焦点圈。
-   [LOCK] `#builder-results .card-row:focus-visible { … outline: 2px solid var(--hm-accent); … }` */
+/* 搜索结果按钮的键盘焦点使用 2px 强调色实线描边。 */
 #builder-results .card-row:focus-visible {
   background: var(--hm-surface-hover);
   outline: 2px solid var(--hm-accent);

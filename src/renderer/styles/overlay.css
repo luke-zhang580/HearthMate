@@ -1754,12 +1754,8 @@ html[data-locked='true']:not([data-peek='true']) .panel-counters {
   white-space: nowrap;
 }
 
-/* 竞技场三选一卡下评分：对齐 Firestone 140vh 舞台 + 13/55/80 vh 三列区。
-   宽高与落位由 JS 按像素写入（shared/overlay.arenaDraftStageRect / arenaDraftStagePos）：
-   原来的 `width:140vh; max-width:100vw; left:50%; translateX(-50%)` 在视口宽高比 < 1.4 时
-   被 max-width 夹住，而内部 13vh/55vh/80vh 仍按未夹取的坐标系算 → 评分块整体右移（P2-30）。
-   舞台仍 pointer-events:none 穿透游戏，只有左上角手柄可抓着整体拖。
-   [LOCK] 本规则体不得含 max-width / transform:，且必须含 pointer-events: none。 */
+/* 竞技场三选一卡下评分舞台：尺寸与落位由 hm-ui 的 arena/stage.rs 按像素写入。
+   舞台保持鼠标穿透，左上角手柄接收拖动；浏览器检查窄屏落位与手柄交互。 */
 .arena-draft-stage {
   --hm-type-scale: var(--arena-draft-font-scale, 1);
   --hm-type-transform: 1;
@@ -1776,8 +1772,7 @@ html[data-locked='true']:not([data-peek='true']) .panel-counters {
   font-size: max(calc(var(--hm-fs-11) / var(--hm-type-transform)), calc(var(--hm-fs-13) * var(--hm-type-scale)));
 }
 
-/* 拖动手柄：与手牌弧形条同款（i-drag 22×22 圆底），舞台内唯一可交互元素。
-   [LOCK] pointer-events: auto 必须保留，否则鼠标压根点不到它。 */
+/* 拖动手柄使用 22×22 圆底；恢复 pointer-events: auto 后可独立接收拖动与双击复位。 */
 .arena-draft-stage .arena-draft-handle {
   position: absolute;
   left: 4px;
