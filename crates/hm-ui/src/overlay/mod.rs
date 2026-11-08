@@ -56,6 +56,7 @@ mod replay;
 mod route;
 mod stage;
 mod streamer;
+mod sub_chips;
 mod tip;
 mod tools;
 mod tools_pop;

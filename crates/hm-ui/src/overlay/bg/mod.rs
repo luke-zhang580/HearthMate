@@ -5,7 +5,7 @@
 //! `bgPool` 随从池档位与「余 n」）画 DOM，按下标或 cardId 对齐，不在前端重算宿主口径。渲染层自己的只有：
 //! - 视图状态（[`BgView`]：随从池折叠 / 等级手风琴 / 种族筛选 / 「上次战斗」折叠，同 TS 的模块级变量，面板生命期内保留、跨局不复位）；
 //! - 悬停延时（英雄行交手阵容 150 ms 的 `.linger`）；
-//! - 头部胶囊放不下时按保留优先级摘除（TS `renderSubChips`，只能前端量宽）；
+//! - 头部胶囊放不下时按保留优先级摘除（[`super::sub_chips`]，只能前端量宽）；
 //! - 今日战棋键值表「键」的模板裁剪（契约注明留在渲染层）。
 //!
 //! 子模块：`env`（环境区 + 生命曲线）、`offer`（选人候选 + 饰品 / 黑暗赠礼候选）、`heroes`（等待卡 + 英雄列表 + 交手阵容）、
@@ -13,7 +13,7 @@
 //! `tiles`（随从池行卡图懒加载）。
 //!
 //! 更新粒度（WASM-BRIEF-w4 §5.5）：每块内容各有自己的 `Memo`（内容不变不通知），结构（行集合）与行内数值分开——
-//! 金币每次变只改 `#bg-sub` 金币胶囊的一个文本节点、血线只改两条 `points` 与图例文本、英雄血量只改各行 `.hp`，
+//! 血线只改两条 `points` 与图例文本、英雄血量只改各行 `.hp`（头部胶囊以整枚为键，金币变了换掉那一枚），
 //! 不再像 TS 那样按指纹整建 `#bg-main`（因此也不再需要 TS 的 `restoreScrollTop`：节点不整块换新，滚动位置不被钳回 0）。
 //! 面板根节点的 `style` 归落位引擎（`bind_panel`），本模块不写。
 
@@ -35,7 +35,8 @@ use wasm_bindgen::JsCast;
 
 use super::ctx::{panel_root_class, use_overlay, OverlayCtx, PanelName};
 use super::deck::AlertLine;
-use super::layout::{bind_panel, settled_epoch, track_settled};
+use super::layout::bind_panel;
+use super::sub_chips::{SubChip, SubChipRow};
 use super::tools::{PanelToolPops, PanelTools};
 use crate::components::card_row::CardRowData;
 use crate::i18n::Tr;
@@ -71,6 +72,7 @@ pub(crate) fn BgPanel() -> AnyView {
     let show = Memo::new(move |_| {
         ctx.panel_live(PanelName::Bg) && ctx.frame.bg_panel.with(Option::is_some)
     });
+    let sub = sub_chip_memo(ctx, show);
     let st = BgView {
         pool_collapsed: RwSignal::new(true),
         open_tiers: RwSignal::new(Vec::new()),
@@ -99,7 +101,7 @@ pub(crate) fn BgPanel() -> AnyView {
                     {lock_badges(tr)}
                 </div>
                 <div class="panel-sub-row">
-                    <SubChips show=show/>
+                    <SubChipRow id="bg-sub" panel=PanelName::Bg chips=sub live=show />
                     <PanelTools panel=PanelName::Bg/>
                 </div>
             </div>
@@ -165,14 +167,6 @@ fn lock_badges(tr: Tr) -> impl IntoView {
 
 /* ───────────────────────── 头部胶囊（TS `renderBgSub`） ───────────────────────── */
 
-/// 一枚已取词的头部胶囊。
-#[derive(Clone, Debug, PartialEq, Eq)]
-struct SubChip {
-    kind: BgSubChipKind,
-    prio: i64,
-    text: String,
-}
-
 /// 胶囊的 class（TS `sub-chip ${cls}`）。
 const fn sub_chip_class(kind: BgSubChipKind) -> &'static str {
     match kind {
@@ -183,244 +177,38 @@ const fn sub_chip_class(kind: BgSubChipKind) -> &'static str {
     }
 }
 
-/// 放不下时的摘除（TS `renderSubChips`）：按保留优先级从小到大（同优先级保持页面顺序，JS 稳定排序）摘掉前 `dropped` 枚，
-/// 余下的按页面顺序返回（种类 + 优先级）。
-fn sub_visible(chips: &[SubChip], dropped: usize) -> Vec<(BgSubChipKind, i64)> {
-    let mut order: Vec<_> = chips.iter().enumerate().map(|(i, c)| (c.prio, i)).collect();
-    crate::pages::sort_pairs_by_key(&mut order);
-    let gone: Vec<usize> = order.into_iter().take(dropped).map(|(_, i)| i).collect();
-    chips
-        .iter()
-        .enumerate()
-        .filter(|(i, _)| !gone.contains(i))
-        .map(|(_, c)| (c.kind, c.prio))
-        .collect()
-}
-
-/// `#bg-sub`：回合 · 酒馆 · 金币三枚胶囊（宿主给好文案与优先级），金币胶囊挂说明（金币 · 下回合 · 血宝石）。
-///
-/// 结构（哪几枚）与文本分开：金币一变只改金币胶囊的文本节点。溢出摘除照 TS 一次摘够——量宽要等 DOM 更新完，放在
-/// `request_animation_frame` 里量，同一帧里逐枚量完再记摘除数（[`fit_sub_chips`]，审计 C-06）；摘除数按胶囊文案记账，
-/// 文案一变从 0 重来（同 TS 每次重写后重量）。
-#[component]
-fn SubChips(show: Memo<bool>) -> impl IntoView {
-    let ctx = use_overlay();
-    let chips = Memo::new(move |_| {
+/// `#bg-sub` 的胶囊：回合 · 酒馆 · 金币（宿主给好文案与优先级），金币胶囊挂说明（金币 · 下回合 · 血宝石）。
+fn sub_chip_memo(ctx: OverlayCtx, show: Memo<bool>) -> Memo<Vec<SubChip>> {
+    Memo::new(move |_| {
         if !show.get() {
             return Vec::new();
         }
         ctx.frame.bg_panel.with(|p| {
-            p.as_ref()
-                .map(|p| {
-                    p.sub
-                        .iter()
-                        .map(|c| SubChip {
-                            kind: c.kind,
-                            prio: c.prio,
-                            text: ui(ctx, &c.text),
-                        })
-                        .filter(|c| !c.text.is_empty())
-                        .collect()
+            let Some(p) = p.as_ref() else {
+                return Vec::new();
+            };
+            let gold_tip = p
+                .gold_tip
+                .as_ref()
+                .map(|t| ui(ctx, t))
+                .filter(|t| !t.is_empty());
+            p.sub
+                .iter()
+                .map(|c| SubChip {
+                    class: sub_chip_class(c.kind),
+                    prio: c.prio,
+                    text: ui(ctx, &c.text),
+                    icon: None,
+                    tip: if c.kind == BgSubChipKind::Gold {
+                        gold_tip.clone()
+                    } else {
+                        None
+                    },
                 })
-                .unwrap_or_default()
+                .filter(|c| !c.text.is_empty())
+                .collect()
         })
-    });
-    let gold_tip = Memo::new(move |_| {
-        if !show.get() {
-            return None;
-        }
-        ctx.frame
-            .bg_panel
-            .with(|p| {
-                p.as_ref()
-                    .and_then(|p| p.gold_tip.as_ref())
-                    .map(|t| ui(ctx, t))
-            })
-            .filter(|t| !t.is_empty())
-    });
-    let dropped = RwSignal::new((Vec::<SubChip>::new(), 0_usize));
-    let visible = Memo::new(move |_| chips.with(|c| dropped.with(|d| sub_shown(c, d))));
-    let host = NodeRef::<leptos::html::Span>::new();
-    // 文案变了（哪怕留下的仍是那几枚）也要重量：金币从一位数变两位数就可能放不下（TS 每次重写后都量）。样式环境换代
-    // （样式表落定、换语言换字体栈、强制配色开关，`layout::restyle`）同样重量，且旧摘除数作废（NEW-r15a-ovl-perf-1-02）
-    Effect::new(move |seen: Option<u32>| {
-        chips.track();
-        visible.track();
-        track_settled();
-        let now = settled_epoch();
-        if stale_drops(seen, now, dropped.with_untracked(|d| d.1)) {
-            dropped.set((Vec::new(), 0));
-        }
-        request_animation_frame(move || fit_sub_chips(host, chips, dropped));
-        now
-    });
-    let chip_text = move |kind: BgSubChipKind| {
-        chips.with(|c| {
-            c.iter()
-                .find(|x| x.kind == kind)
-                .map(|x| x.text.clone())
-                .unwrap_or_default()
-        })
-    };
-    view! {
-        <span class="panel-sub" id="bg-sub" node_ref=host>
-            {move || {
-                visible
-                    .get()
-                    .into_iter()
-                    .map(|(kind, prio)| {
-                        let tip = move || {
-                            if kind == BgSubChipKind::Gold { gold_tip.get() } else { None }
-                        };
-                        view! {
-                            <span
-                                class=sub_chip_class(kind)
-                                data-prio=prio.to_string()
-                                data-tip=tip
-                                title=tip
-                            >
-                                {move || chip_text(kind)}
-                            </span>
-                        }
-                            .into_any()
-                    })
-                    .collect_view()
-            }}
-        </span>
-    }
-}
-
-/// 屏上胶囊再摘的顺序（`shown` 的下标 = `#bg-sub` 子元素顺序）：按保留优先级从小到大，同优先级保持页面顺序。
-/// 摘掉其中前 k 枚与 [`sub_visible`] 摘除数加 k 的结果一致（原生单测对拍）。
-fn drop_order(shown: &[(BgSubChipKind, i64)]) -> Vec<usize> {
-    let mut order: Vec<_> = shown.iter().enumerate().map(|(i, c)| (c.1, i)).collect();
-    crate::pages::sort_pairs_by_key(&mut order);
-    order.into_iter().map(|(_, i)| i).collect()
-}
-
-/// 屏上留下的胶囊：摘除数按胶囊文案记账（`(那一组胶囊, 摘除数)`），胶囊换了一组从 0 算（同 TS 每次重写后重量）。
-fn sub_shown(chips: &[SubChip], (key, n): &(Vec<SubChip>, usize)) -> Vec<(BgSubChipKind, i64)> {
-    sub_visible(chips, if key.as_slice() == chips { *n } else { 0 })
-}
-
-/// 样式纪元换了（`seen` = 上一轮看到的纪元，首轮为空）且记着摘除数时，摘除数作废、从全画重量（纯函数）：旧账是按旧
-/// 样式量的（样式表落定前的 UA 缺省样式、换语言前的字体栈），而 [`fit_round`] 同一组胶囊只摘不补，按旧样式多摘的
-/// 不会自己放回来。
-fn stale_drops(seen: Option<u32>, now: u32, dropped: usize) -> bool {
-    dropped > 0 && seen.is_some_and(|e| e != now)
-}
-
-/// 量 `#bg-sub` 并一次摘够（TS `renderSubChips`：同步循环里按保留优先级逐枚摘、每摘一枚重量 `scrollWidth > clientWidth`）。
-///
-/// 胶囊节点归 leptos 管，这里不删节点：同一个动画帧里把要摘的逐枚临时 `display:none` 再量，量完复原、一次记下摘除数；
-/// 记账引起的重绘在微任务里落地、赶在这一帧绘制之前（审计 C-06：此前每个 rAF 只多摘一枚，要摘 ≥2 枚时多出 1–2 帧溢出态）。
-/// 量不到宽度（面板隐藏）时全留给 CSS 裁切；屏上节点数与模型对不上（重绘还没落地）时不量，等下一次。
-///
-/// 回声不量（r15 s3）：本函数记了摘除数 → `visible` 变 → Effect 又排一轮。这一轮若胶囊仍是记账的那一组，屏上正是刚才
-/// 量到「放得下」的状态（临时 `display:none` 与 leptos 摘掉节点是同一个布局，[`drop_order`] 与 [`sub_visible`] 对拍），
-/// 再读宽必然放得下，跳过；只跳紧接着的那一轮，胶囊变了（键对不上）或之后别的触发照量。
-fn fit_sub_chips(
-    host: NodeRef<leptos::html::Span>,
-    chips: Memo<Vec<SubChip>>,
-    dropped: RwSignal<(Vec<SubChip>, usize)>,
-) {
-    thread_local! {
-        /// 上一轮刚记过摘除数（下一轮是它引起的回声）
-        static ECHO: std::cell::Cell<bool> = const { std::cell::Cell::new(false) };
-    }
-    let armed = ECHO.replace(false);
-    let Some(Some(el)) = host.try_get_untracked() else {
-        return;
-    };
-    let overflows = || {
-        let width = el.client_width();
-        width > 0 && el.scroll_width() > width
-    };
-    let children = || {
-        let mut nodes = Vec::new();
-        let mut next = el.first_element_child();
-        while let Some(node) = next {
-            next = node.next_element_sibling();
-            nodes.push(node);
-        }
-        nodes
-    };
-    let mut hidden: Vec<web_sys::HtmlElement> = Vec::new();
-    let hide = |node: &web_sys::Element| {
-        let Some(node) = node.dyn_ref::<web_sys::HtmlElement>() else {
-            return false;
-        };
-        if web_sys::HtmlElement::style(node)
-            .set_property("display", "none")
-            .is_err()
-        {
-            return false;
-        }
-        hidden.push(node.clone());
-        true
-    };
-    let record = chips
-        .try_with_untracked(|c| {
-            dropped
-                .try_with_untracked(|d| {
-                    fit_round(armed, c, d, overflows, children, hide).map(|n| (c.to_vec(), n))
-                })
-                .flatten()
-        })
-        .flatten();
-    for node in hidden {
-        // 胶囊本来没有行内样式：整条摘掉，不留空 `style=""`
-        let _restored = node.remove_attribute("style");
-    }
-    if let Some(next) = record {
-        ECHO.set(true);
-        dropped.set(next);
-    }
-}
-
-/// [`fit_sub_chips`] 的一轮（量宽 / 取节点 / 临时隐藏注入，原生单测直接驱动）：`armed` = 上一轮刚记过账。
-///
-/// 回声（`armed` 且胶囊仍是记账的那一组）不读宽、回 `None`；放得下、已全摘、屏上节点数与模型对不上也回 `None`。
-/// 否则同一轮里按 [`drop_order`] 逐枚 `hide`、每摘一枚重量，放得下或 `hide` 失败即停；摘了 ≥1 枚回
-/// `Some(新摘除数)`，调用方据此**一次**记账（复原临时样式、置回声标记都在调用方）。
-fn fit_round<N>(
-    armed: bool,
-    chips: &[SubChip],
-    (key, n): &(Vec<SubChip>, usize),
-    mut overflows: impl FnMut() -> bool,
-    nodes: impl FnOnce() -> Vec<N>,
-    mut hide: impl FnMut(&N) -> bool,
-) -> Option<usize> {
-    let same = key.as_slice() == chips;
-    if armed && *n > 0 && same {
-        return None;
-    }
-    if !overflows() {
-        return None;
-    }
-    let base = if same { *n } else { 0 };
-    if base >= chips.len() {
-        return None;
-    }
-    let shown = sub_visible(chips, base);
-    let nodes = nodes();
-    if nodes.len() != shown.len() {
-        return None;
-    }
-    let mut extra = 0;
-    for i in drop_order(&shown) {
-        if !overflows() {
-            break;
-        }
-        let Some(node) = nodes.get(i) else {
-            break;
-        };
-        if !hide(node) {
-            break;
-        }
-        extra += 1;
-    }
-    (extra > 0).then_some(base + extra)
+    })
 }
 
 /* ───────────────────────── 共用小件 ───────────────────────── */
@@ -801,205 +589,6 @@ where
 mod tests {
     use super::*;
 
-    fn chip(kind: BgSubChipKind, prio: i64) -> SubChip {
-        SubChip {
-            kind,
-            prio,
-            text: format!("{kind:?}"),
-        }
-    }
-
-    /// D2-30 #4：放不下时按保留优先级从回合开始摘（金币 > 酒馆 > 回合），余下保持页面顺序。
-    #[test]
-    fn sub_chips_drop_lowest_priority_first() {
-        let chips = [
-            chip(BgSubChipKind::Turn, 1),
-            chip(BgSubChipKind::Tier, 2),
-            chip(BgSubChipKind::Gold, 3),
-        ];
-        assert_eq!(
-            sub_visible(&chips, 0),
-            vec![
-                (BgSubChipKind::Turn, 1),
-                (BgSubChipKind::Tier, 2),
-                (BgSubChipKind::Gold, 3)
-            ]
-        );
-        assert_eq!(
-            sub_visible(&chips, 1),
-            vec![(BgSubChipKind::Tier, 2), (BgSubChipKind::Gold, 3)]
-        );
-        assert_eq!(sub_visible(&chips, 2), vec![(BgSubChipKind::Gold, 3)]);
-        assert!(sub_visible(&chips, 3).is_empty());
-        assert!(sub_visible(&chips, 9).is_empty());
-        // 页面顺序与优先级不一致时：仍按优先级摘、按页面顺序留
-        let odd = [chip(BgSubChipKind::Gold, 3), chip(BgSubChipKind::Turn, 1)];
-        assert_eq!(sub_visible(&odd, 1), vec![(BgSubChipKind::Gold, 3)]);
-        assert_eq!(sub_chip_class(BgSubChipKind::Gold), "sub-chip bg-sub-gold");
-    }
-
-    /// C-06：同一帧里一次摘够——DOM 上按 [`drop_order`] 临时藏掉前 k 枚，与记账摘除数加 k 后 [`sub_visible`] 留下的
-    /// 一致（含页面顺序与优先级不一致、已摘过若干枚的起点）。
-    #[test]
-    fn drop_order_matches_sub_visible_after_more_drops() {
-        let sets = [
-            vec![
-                chip(BgSubChipKind::Turn, 1),
-                chip(BgSubChipKind::Tier, 2),
-                chip(BgSubChipKind::Gold, 3),
-            ],
-            vec![
-                chip(BgSubChipKind::Gold, 3),
-                chip(BgSubChipKind::Turn, 1),
-                chip(BgSubChipKind::Tier, 1),
-            ],
-        ];
-        for chips in &sets {
-            for base in 0..=chips.len() {
-                let shown = sub_visible(chips, base);
-                let order = drop_order(&shown);
-                for k in 0..=shown.len() {
-                    let gone = &order[..k];
-                    let kept: Vec<_> = shown
-                        .iter()
-                        .enumerate()
-                        .filter(|(i, _)| !gone.contains(i))
-                        .map(|(_, c)| *c)
-                        .collect();
-                    assert_eq!(kept, sub_visible(chips, base + k), "base {base} + {k}");
-                }
-            }
-        }
-        assert_eq!(
-            drop_order(&[(BgSubChipKind::Gold, 3), (BgSubChipKind::Turn, 1)]),
-            [1, 0]
-        );
-    }
-
-    /// C-06 / r15 s3（A10 由源码锁改行为）：一轮里逐枚摘、每摘一枚重量，放得下即停、只回一次摘除数；回声那一轮不读宽；
-    /// 节点数对不上 / 已全摘 / 放得下 / 隐藏失败都不多摘。
-    #[test]
-    fn fit_sub_chips_drops_all_in_one_frame() {
-        use std::cell::{Cell, RefCell};
-        let chips = vec![
-            chip(BgSubChipKind::Gold, 3),
-            chip(BgSubChipKind::Turn, 1),
-            chip(BgSubChipKind::Tier, 2),
-        ];
-        let fresh = (Vec::new(), 0);
-        // 量宽：隐藏到 `fits_at` 枚就放得下；记读宽次数
-        let reads = Cell::new(0);
-        let hidden = RefCell::new(Vec::<usize>::new());
-        let round = |armed: bool, d: &(Vec<SubChip>, usize), nodes: usize, fits_at: usize| {
-            reads.set(0);
-            hidden.borrow_mut().clear();
-            fit_round(
-                armed,
-                &chips,
-                d,
-                || {
-                    reads.set(reads.get() + 1);
-                    hidden.borrow().len() < fits_at
-                },
-                || (0..nodes).collect(),
-                |i: &usize| {
-                    hidden.borrow_mut().push(*i);
-                    true
-                },
-            )
-        };
-
-        assert_eq!(round(false, &fresh, 3, 2), Some(2), "要摘两枚：同一轮摘完");
-        assert_eq!(*hidden.borrow(), [1, 2], "按优先级从小到大（回合、酒馆）");
-        assert_eq!(reads.get(), 4, "先量一次、每摘前重量、放得下即停");
-
-        let echo = (chips.clone(), 2);
-        assert_eq!(round(true, &echo, 1, 0), None, "回声那一轮");
-        assert_eq!(reads.get(), 0, "回声那一轮不读宽");
-
-        assert_eq!(
-            round(false, &(chips.clone(), 1), 2, 1),
-            Some(2),
-            "非回声（文案变宽等别的触发）：接着已记的摘除数再摘"
-        );
-        assert_eq!(*hidden.borrow(), [1], "屏上剩（金币、酒馆），再摘酒馆");
-        let changed = vec![chip(BgSubChipKind::Gold, 3)];
-        assert_eq!(
-            round(true, &(changed, 2), 3, 1),
-            Some(1),
-            "胶囊换了一组（键对不上）：不算回声，从零摘"
-        );
-        assert_eq!(
-            round(true, &(chips.clone(), 0), 3, 1),
-            Some(1),
-            "上一轮没摘：不算回声"
-        );
-
-        assert_eq!(round(false, &fresh, 3, 0), None, "本来放得下");
-        assert_eq!((reads.get(), hidden.borrow().len()), (1, 0));
-        assert_eq!(
-            round(false, &fresh, 2, 3),
-            None,
-            "屏上节点数与模型对不上：等下一次"
-        );
-        assert!(hidden.borrow().is_empty());
-        assert_eq!(round(false, &(chips.clone(), 3), 0, 9), None, "已全摘");
-        assert_eq!(round(false, &fresh, 3, 9), Some(3), "永远放不下：摘完为止");
-
-        let tried = Cell::new(0);
-        let failed = fit_round(
-            false,
-            &chips,
-            &fresh,
-            || true,
-            || vec![(); 3],
-            |_: &()| {
-                tried.set(tried.get() + 1);
-                false
-            },
-        );
-        assert_eq!((failed, tried.get()), (None, 1), "隐藏失败即停、不记账");
-    }
-
-    /// NEW-r15a-ovl-perf-1-02：样式纪元换了（样式表落定 / 换语言 / 强制配色开关，`layout::restyle`）且记着摘除数时，
-    /// 旧账作废、从全画重量；首轮、同代、没摘过都不动。场景：样式表落定前按 UA 缺省样式摘了两枚，落定后成品样式三枚
-    /// 放得下——不清账时 `fit_round` 只摘不补，屏上一直只剩金币；清账后三枚全回来。Owner + 信号照组件的接法驱动。
-    #[test]
-    fn sub_chips_remeasure_from_scratch_after_restyle() {
-        assert!(!stale_drops(None, 1, 2), "首轮");
-        assert!(
-            !stale_drops(Some(1), 1, 2),
-            "同代（文案 / 摘除数变了的那几轮）"
-        );
-        assert!(!stale_drops(Some(0), 1, 0), "没摘过不必清");
-        assert!(stale_drops(Some(0), 1, 2));
-        let owner = Owner::new();
-        owner.with(|| {
-            let all = vec![
-                chip(BgSubChipKind::Turn, 1),
-                chip(BgSubChipKind::Tier, 2),
-                chip(BgSubChipKind::Gold, 3),
-            ];
-            let chips = RwSignal::new(all.clone());
-            let dropped = RwSignal::new((all.clone(), 2_usize));
-            let visible = Memo::new(move |_| chips.with(|c| dropped.with(|d| sub_shown(c, d))));
-            assert_eq!(
-                visible.get(),
-                vec![(BgSubChipKind::Gold, 3)],
-                "按旧样式摘了两枚"
-            );
-            let fits = dropped.with_untracked(|d| {
-                fit_round(false, &all, d, || false, Vec::<()>::new, |_: &()| true)
-            });
-            assert_eq!(fits, None, "成品样式放得下：fit_round 不补回");
-            assert_eq!(visible.get().len(), 1, "不清账就一直缺两枚");
-            if stale_drops(Some(0), 1, dropped.with_untracked(|d| d.1)) {
-                dropped.set((Vec::new(), 0));
-            }
-            assert_eq!(visible.get().len(), 3, "清账后全画，下一轮按新样式量");
-        });
-    }
-
     /// `ui/tip.ts`：setTip 空串不写；setTipKv 空表不写、有标题才写 data-tip-title；先 setTip 再 setTipKv 时 title 被改写。
     #[test]
     fn tip_attrs_follow_set_tip_and_set_tip_kv() {
@@ -1040,6 +629,7 @@ mod tests {
         assert_eq!(atk_hp(Some(3), Some(4)), "3/4");
         assert_eq!(atk_hp(Some(3), None), "");
         assert_eq!(atk_hp(None, Some(4)), "");
+        assert_eq!(sub_chip_class(BgSubChipKind::Gold), "sub-chip bg-sub-gold");
     }
 
     /// 阵容行 → 悬浮层卡牌行：费用 / 名字 / cardId 原样，交手阵容右列为空，「上次战斗」右列是身材。

@@ -24,6 +24,8 @@ use crate::json::J;
 /// ovl-pre-1 四项的真 DOM 场景（A10-W-17 ～ 20）：子模块，复用本模块私有的起页 / 推帧 / 稳定助手与探针。
 #[path = "wovl_ovlpre1.rs"]
 mod ovlpre1;
+#[path = "wovl_subchips.rs"]
+mod subchips;
 
 /// 台账 §3.3 两条 D2 探针 P-G27 / P-G25 的真 DOM 场景（A10-W-29 / 30，NEW-a10L-02）：子模块，同样复用本模块私有助手。
 #[path = "wovl_pg.rs"]

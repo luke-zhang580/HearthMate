@@ -46,7 +46,7 @@ const BG_BIG_UNFORCED: &str =
 /// - `__hmHover(i)`：对卡组面板主牌库第 i 行的 tip 锚点派发 `mouseover`（不动真鼠标：行挪到光标下不会引起真 mouseout /
 ///   mouseover 把 tip 换走）；`__hmTipShown()` / `__hmTip()`：tip 显隐、锚点是否在文档、落位与按 `tip.rs` `place_tip`
 ///   公式从锚点当前矩形算出的应在位置；`__hmPlay(ix)`：推帧隐藏当前可见主牌库第 ix 行，保留其余行的稳定键。
-const OVLPRE1_JS: &str = r"(() => {
+pub(super) const OVLPRE1_JS: &str = r"(() => {
   const root = () => document.documentElement;
   const log = [];
   window.__hmLangLog = log;
@@ -156,14 +156,14 @@ async fn forced_colors(tab: &Tab, on: bool) -> R<()> {
 }
 
 /// 战棋副标题的一步：页内执行 `edit`，稳定后量 `__hmBgSubs()`。
-async fn bg_step(tab: &Tab, edit: &str) -> R<J> {
+pub(super) async fn bg_step(tab: &Tab, edit: &str) -> R<J> {
     tab.eval(edit).await?;
     raf_settle(tab, 300).await?;
     tab.eval("window.__hmBgSubs()").await
 }
 
 /// 战棋副标题「当场重画」：金币文案先换再换回 `gold`（胶囊换一组，摘除数从 0 按此刻样式重量），同状态下的正确 chip 数。
-async fn bg_fresh(tab: &Tab, gold: &str) -> R<J> {
+pub(super) async fn bg_fresh(tab: &Tab, gold: &str) -> R<J> {
     bg_step(tab, "window.__hmBgSub('金币 99/99')").await?;
     bg_step(tab, &format!("window.__hmBgSub('{gold}')")).await
 }
