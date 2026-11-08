@@ -510,6 +510,8 @@ pub struct ConstructedSession {
     /// 英雄卡（补丁日 / 新皮肤上架）时退回它。
     pub hero_classes: IndexMap<i64, String>,
     pub counts: Counts,
+    /// 对局态。其中 `game_type` / `format_type` 恒为空：局类型与赛制只记在 `meta`，
+    /// 要读就读 `meta` 或 `Tracker::game_vm()`（它把两项从 `meta` 填回）。
     pub game: GameVM,
     pub meta: GameMeta,
     pub my_name: Option<String>,

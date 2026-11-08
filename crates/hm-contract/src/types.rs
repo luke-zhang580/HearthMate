@@ -98,7 +98,7 @@ contract! {
         pub depleted: Option<bool>,
         /// 手牌条件已满足的原因（第十二轮 L3b：希尔瓦娜斯的胜利 / 怨毒焰魔 / 威拉诺兹 / 智者野语者 / 顽强防御者等
         /// `poolRules.json` `deckCondition` 带 `conditionKind` 的牌）：只在我方主列表、对局中且条件确定满足时给
-        /// `cond.*` 文案；不满足、拿不准或不是条件牌时缺省（U-7）。
+        /// `cond.*` 文案；不满足、拿不准或不是条件牌时缺省。
         #[serde(default, skip_serializing_if = "Option::is_none")]
         pub condition_met: Option<UiText>,
     }
@@ -815,7 +815,7 @@ contract! {
         /// 行右侧的关键词短标（嘲讽 / 圣盾 / 剧毒 … 固定顺序）；有才写（WASM 批 4 O-02）
         #[serde(default, skip_serializing_if = "Option::is_none")]
         pub marks: Option<Vec<crate::opp_panel::BoardKeywordMark>>,
-        /// 身材「攻/血」，缺一项写 `?`；两项都没有时缺省（WASM 批 4 O-02）
+        /// 身材「攻/血」，缺的一项留空（`/4`、`5/`）；两项都没有时缺省
         #[serde(default, skip_serializing_if = "Option::is_none")]
         pub atk_hp: Option<String>,
         /// Complete current keyword/state labels; supersedes the compact `marks` when present.
@@ -2586,8 +2586,9 @@ contract! {
         /// i18n: status.httpOverlay.reason.*
         #[serde(skip_serializing_if = "Option::is_none")]
         pub http_overlay_error: Option<HttpOverlayErrorVM>,
-        /// 旧的浏览器源地址已失效：http-overlay.token 曾持久化但本机解不开而被重新生成；旧版明文 token 文件里有
-        /// token 时启动即置。i18n: status.httpOverlay.tokenReset
+        /// 旧的浏览器源地址已失效：启动时删掉的旧版明文 token 文件里有 token，或密钥库 `httpOverlayToken`
+        /// 条目读不出 / 不合法、只能新生成 token 时置；用户主动换 token 之前一直带着。
+        /// i18n: status.httpOverlay.tokenReset
         #[serde(skip_serializing_if = "Option::is_none")]
         pub http_overlay_token_reset: Option<bool>,
         /// Firestone 数据源自报更新时间（epoch ms）
@@ -3580,7 +3581,7 @@ contract! {
         /// 旧记录与战棋缺省（R2：旧战绩照读）
         #[serde(default, skip_serializing_if = "Option::is_none")]
         pub mulligan: Option<MatchMulligan>,
-        /// WP-4C（F1-07）：战棋饰品 / 黑暗赠礼的选择记录（本机统计的来源）；旧记录与非战棋局缺省
+        /// 战棋饰品 / 黑暗赠礼的选择记录（本机统计的来源）；非战棋局与没认出选择的局缺省
         #[serde(skip_serializing_if = "Option::is_none")]
         pub bg_offer_picks: Option<Vec<MatchBgOfferPick>>,
         /// 我方英雄的卡牌 id（日志里的英雄身份，可能是皮肤）：卡库暂缺这张英雄时 `myClass` 留空，

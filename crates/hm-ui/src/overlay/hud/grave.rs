@@ -2,7 +2,7 @@
 //! 亡语 / 鱼人，两侧同一套）、阵亡随从（一只只列一次，池归属是行内标记）→「被弃」→「被磨」。
 //!
 //! 只读宿主：合计（`GraveVM.mineTotal` / `.oppTotal`）、要出的池徽章及顺序（`GravePoolsVM.badges`）、阵亡行的池标记
-//! （`GraveCardVM.poolMarks`）都由 `hm_core::opp_panel::decorate_grave` 给，行序是宿主 VM 的序（kind → cost → 卡名）。
+//! （`GraveCardVM.poolMarks`）都由 `hm_core::game_view::decorate_grave` 给，行序是宿主 VM 的序（kind → cost → 卡名）。
 //! 本侧合计缺省 = 宿主说「不知道」（本局历史有缺口——重连 / 中途接入，缺口期间进墓地的牌没看到，H-162）：区头只写
 //! 「墓地」不带 ×N，逐行也不写「×N」（行上的 `count` 只是下界），行本身照列（身份是观测到的）；U-7：拿不准就不显示。
 //!
