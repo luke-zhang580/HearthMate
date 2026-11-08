@@ -4082,6 +4082,27 @@ pub enum ArenaStatContext {
     Warrior,
 }
 
+impl ArenaStatContext {
+    /// 职业分表对应的职业码（`MAGE` 等，即 `class.<职业码>` 文案键的后半）；全职业表没有职业，回 `None`。
+    #[must_use]
+    pub const fn class_code(self) -> Option<&'static str> {
+        match self {
+            Self::Global => None,
+            Self::Deathknight => Some("DEATHKNIGHT"),
+            Self::Demonhunter => Some("DEMONHUNTER"),
+            Self::Druid => Some("DRUID"),
+            Self::Hunter => Some("HUNTER"),
+            Self::Mage => Some("MAGE"),
+            Self::Paladin => Some("PALADIN"),
+            Self::Priest => Some("PRIEST"),
+            Self::Rogue => Some("ROGUE"),
+            Self::Shaman => Some("SHAMAN"),
+            Self::Warlock => Some("WARLOCK"),
+            Self::Warrior => Some("WARRIOR"),
+        }
+    }
+}
+
 contract! {
     /// 竞技场逐 pick 评分面板。
     pub struct ArenaOfferVM {
@@ -5270,6 +5291,30 @@ mod tests {
             assert_eq!(serde_json::to_value(lang).expect("序列化"), lang.tag());
             assert_eq!(Lang::from_tag(lang.tag()), lang);
             assert_eq!(Lang::from_tag(lang.card_locale()), lang);
+        }
+    }
+
+    /// 职业分表的职业码就是线上小写名的大写；全职业表没有职业码。
+    #[test]
+    fn arena_stat_context_class_code() {
+        use ArenaStatContext as C;
+        assert_eq!(C::Global.class_code(), None);
+        for ctx in [
+            C::Deathknight,
+            C::Demonhunter,
+            C::Druid,
+            C::Hunter,
+            C::Mage,
+            C::Paladin,
+            C::Priest,
+            C::Rogue,
+            C::Shaman,
+            C::Warlock,
+            C::Warrior,
+        ] {
+            let wire = serde_json::to_value(ctx).expect("序列化");
+            let wire = wire.as_str().expect("线上是字符串");
+            assert_eq!(ctx.class_code(), Some(wire.to_ascii_uppercase().as_str()));
         }
     }
 }

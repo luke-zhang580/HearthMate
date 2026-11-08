@@ -536,23 +536,10 @@ fn mode_text(mode: ArenaStatsMode) -> UiText {
 
 /// 职业分表的样本口径：「{职业} 职业样本」（职业名 `class.<大写>`）；`global` 不在这里写。
 fn class_stats_text(ctx: ArenaStatContext) -> Option<UiText> {
-    let class_key = match ctx {
-        ArenaStatContext::Global => return None,
-        ArenaStatContext::Deathknight => "class.DEATHKNIGHT",
-        ArenaStatContext::Demonhunter => "class.DEMONHUNTER",
-        ArenaStatContext::Druid => "class.DRUID",
-        ArenaStatContext::Hunter => "class.HUNTER",
-        ArenaStatContext::Mage => "class.MAGE",
-        ArenaStatContext::Paladin => "class.PALADIN",
-        ArenaStatContext::Priest => "class.PRIEST",
-        ArenaStatContext::Rogue => "class.ROGUE",
-        ArenaStatContext::Shaman => "class.SHAMAN",
-        ArenaStatContext::Warlock => "class.WARLOCK",
-        ArenaStatContext::Warrior => "class.WARRIOR",
-    };
+    let code = ctx.class_code()?;
     Some(UiText::with_vars(
         "arena.statsClass",
-        [("klass", UiText::key(class_key))],
+        [("klass", UiText::key(format!("class.{code}")))],
     ))
 }
 

@@ -319,20 +319,7 @@ fn synergy_list(tr: Tr, synergies: &[String]) -> String {
 
 /// 统计口径 chip（`arena.statsClass` / `arena.statsGlobal`）；职业表写职业名（缺译回原文，R-21）。
 fn stats_class_label(tr: Tr, context: Option<&ArenaStatContext>) -> Option<String> {
-    let name = match context? {
-        ArenaStatContext::Global => return None,
-        ArenaStatContext::Deathknight => "DEATHKNIGHT",
-        ArenaStatContext::Demonhunter => "DEMONHUNTER",
-        ArenaStatContext::Druid => "DRUID",
-        ArenaStatContext::Hunter => "HUNTER",
-        ArenaStatContext::Mage => "MAGE",
-        ArenaStatContext::Paladin => "PALADIN",
-        ArenaStatContext::Priest => "PRIEST",
-        ArenaStatContext::Rogue => "ROGUE",
-        ArenaStatContext::Shaman => "SHAMAN",
-        ArenaStatContext::Warlock => "WARLOCK",
-        ArenaStatContext::Warrior => "WARRIOR",
-    };
+    let name = context?.class_code()?;
     let klass = t_enum(tr, "class", Some(name));
     Some(tr.fmt("arena.statsClass", &[("klass", klass.as_str())]))
 }
