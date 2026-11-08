@@ -1,7 +1,6 @@
-//! 进程内内存读取与跟窗（`memoryReader.ts` 的侧车管理 → 进程内线程，规格 §2.4）。
+//! 进程内内存读取与跟窗。
 //!
-//! Electron 版把 `HmReader.exe` 当子进程管（spawn / 握手 / 重启退避 / 帧解析）。
-//! Tauri 版**不再需要那个进程**：`hm-memory` 同时提供 lib，跟窗与内存读取直接在
+//! **不起 `HmReader.exe` 子进程**：`hm-memory` 同时提供 lib，跟窗与内存读取直接在
 //! 进程内线程里跑，少一次进程间序列化、少一份 exe、少一套重启逻辑。
 //! `HmReader.exe` 仍保留给外部工具（规格 §1）。
 //!
@@ -571,7 +570,7 @@ fn memory_reader_tick(
             // 重新打开时从头附着，并立刻采样
             *reader = hm_memory::runner::App::new(hm_memory::offsets::embedded_table());
             *cadence = ReaderCadence::new();
-            // 只取引擎锁（S5）
+            // 只给引擎线程排一条命令，不进 `Ctx`
             let changed = ctx.engine().set_memory(None, None);
             if changed {
                 crate::bus::broadcast(app);
@@ -603,7 +602,7 @@ fn memory_reader_tick(
         tracing::info!("{line}");
     }
 
-    // 只取引擎锁（S5：不在 `Ctx` 里等喂行）
+    // 只给引擎线程排命令，不在 `Ctx` 里等喂行
     let assembly = assembly_update(
         &frame,
         vm.offsets_suspect != Some(true),

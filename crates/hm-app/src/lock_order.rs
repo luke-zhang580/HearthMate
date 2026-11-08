@@ -55,8 +55,8 @@ pub enum LockRank {
     Settings,
     /// 窗口与进程壳层叶子；保留原 ctx 秩名称，锁内不做 IO 或借出引擎。
     Ctx,
-    /// FrameHub 的发布槽（[`crate::engine_host::FrameHub`]；IR2-A-08 入秩）：**叶子**，只换 / 克隆 `Arc`。
-    /// 引擎锁内发布事实、`Ctx` 锁内读事实都是正序
+    /// FrameHub 的发布槽（[`crate::engine_host::FrameHub`]）：**叶子**，只换 / 克隆 `Arc`。
+    /// 引擎线程发布事实、`Ctx` 锁内读事实都是正序
     FrameHub,
 }
 

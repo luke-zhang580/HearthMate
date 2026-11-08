@@ -39,9 +39,9 @@ fn patch(v: serde_json::Value) -> serde_json::Map<String, serde_json::Value> {
 
 /// 两条线程（watcher / 定时器）并发 `drain_engine`，持久化线程的投递顺序必须等于取走顺序。
 ///
-/// 每条线程在引擎锁内写一个递增编号的侧车牌集（编号在锁内发放，于是「写」按锁序编号），
-/// 随后取走投递：取走顺序下投出的编号严格递增。取走与入队若不在同一次持锁内（回退 AR-08），
-/// 后取走的一份可能先入队，投递序列里就会出现逆序。
+/// 每条线程借出引擎写一个递增编号的侧车牌集（借出由测试夹具闸串行化，编号在借出期间发放，
+/// 于是「写」按借出顺序编号），随后取走投递：取走顺序下投出的编号严格递增。取走与入队若不在
+/// 引擎线程的同一个命令里，后取走的一份可能先入队，投递序列里就会出现逆序。
 #[test]
 fn concurrent_drains_reach_the_persister_in_take_order() {
     let (app, _dir) = mock_app_with_ctx(&[]);
@@ -642,7 +642,7 @@ fn process_check_tick_broadcasts_install_dir_changes() {
     );
 }
 
-/// 广播接线端到端——引擎写入 → 建帧（引擎锁 → `Ctx` 短持 → 锁外序列化）→ 每扇窗各收到
+/// 广播接线端到端——引擎写入 → 建帧（引擎线程发布 → `Ctx` 短持 → 锁外序列化）→ 每扇窗各收到
 /// 一份热帧，seq 随之前进。
 #[test]
 fn deliver_frame_carries_engine_writes_to_every_window() {

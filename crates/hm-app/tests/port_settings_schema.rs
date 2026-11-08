@@ -1,6 +1,5 @@
-//! 批 3 末删 TS 前的单测平移：宿主设置 schema 与设置页元数据（`settings::ui_schema`）上，
-//! `uiMode.test.ts` / `rendererSettingsRows.test.ts` / `settingsR5Dom.test.ts` 里还没被 `settings::ui_schema_tests`、
-//! `onboarding::tests`、`settings::tests` 逐条覆盖的逻辑断言。
+//! 宿主设置 schema 与设置页元数据（`settings::ui_schema`）上，`settings::ui_schema_tests`、
+//! `onboarding::tests`、`settings::tests` 没有逐条覆盖的逻辑断言。
 //!
 //! 表驱动守卫「`SETTING_SCHEMA` 每个键在设置页恰好一行，或登记为隐藏」已在
 //! `settings::ui_schema_tests::every_schema_key_has_exactly_one_row_or_is_registered_hidden`，这里不重复。
@@ -22,7 +21,7 @@ use serde_json::{json, Map, Value};
 
 /* ───────────────────────── 公共工具 ───────────────────────── */
 
-/// 读仓库里的文本文件（统一换行，同 TS 用例的 `read`）。
+/// 读仓库里的文本文件（统一换行）。
 fn read_repo(rel: &str) -> String {
     let text = std::fs::read_to_string(hm_contract::repo_root!().join(rel))
         .unwrap_or_else(|e| panic!("读 {rel} 失败：{e}"))
@@ -74,10 +73,10 @@ fn row<'a>(schema: &'a SettingsUiSchema, id: &str) -> &'a SettingRowSchema {
         .unwrap_or_else(|| panic!("缺行 #{id}"))
 }
 
-/* ───────────────────────── uiMode.test ───────────────────────── */
+/* ───────────────────────── uiMode ───────────────────────── */
 
-/// uiMode.test「uiMode：默认值 / 枚举值已归 Rust 设置层」：TS 那条是读 `settings.rs` 原文的源码锁，这里按行为断言——
-/// `uiMode` 是两值枚举键；当前设置版本 3；全新安装是普通模式。
+/// `uiMode` 的默认值 / 枚举值归设置层，按行为断言：`uiMode` 是两值枚举键；当前设置版本 3；
+/// 全新安装是普通模式。
 #[test]
 fn ui_mode_setting_is_a_two_value_enum_and_factory_is_normal() {
     assert_eq!(
@@ -98,7 +97,7 @@ fn ui_mode_setting_is_a_two_value_enum_and_factory_is_normal() {
     );
 }
 
-/// uiMode.test「对手手牌标记层两档都出」的登记面：两个设置键在 SETTING_SCHEMA 里 kind 对；开关进模块开关全集、不进
+/// 对手手牌标记层两档都出，这里管登记面：两个设置键在 SETTING_SCHEMA 里 kind 对；开关进模块开关全集、不进
 /// NORMAL_MODULE_OFF、两档补丁都打开；设置页有开关行，位置键登记为隐藏（靠拖柄与「复位悬浮层布局」改）。
 #[test]
 fn opp_hand_markers_are_registered_on_every_surface() {
@@ -143,13 +142,13 @@ fn opp_hand_markers_are_registered_on_every_surface() {
     );
 }
 
-/* ───────────────────────── rendererSettingsRows ───────────────────────── */
+/* ───────────────────────── 设置页行表 ───────────────────────── */
 
-/// rendererSettingsRows「D1-03：『复位悬浮层布局』补丁覆盖全部 overlayPos* / overlaySize* 键，值等于出厂值」的宿主半边：
+/// 「复位悬浮层布局」补丁覆盖全部 overlayPos* / overlaySize* 键、值等于出厂值，这里管宿主那半边：
 /// 布局键取自 `SETTING_SCHEMA`（新位置键只登记在宿主也要红），与出厂设置快照 `fixtures/ts-default-settings.json` 的布局键
 /// 逐一相同，宿主出厂值与夹具值都等于复位值（位置键 `{-1,-1}`、尺寸键 `{w:280,h:-1}`）。补丁那半边在 hm-ui
 /// `pages/settings/actions.rs` 的 `layout_reset_patch_covers_every_layout_key`：`layout_reset_patch()` 整份等于同一夹具的
-/// 布局键与值。两段经夹具传递，等价于「补丁覆盖 `SETTING_SCHEMA` 的全部布局键、值等于出厂值」（A10：此前这里按原文读
+/// 布局键与值。两段经夹具传递，等价于「补丁覆盖 `SETTING_SCHEMA` 的全部布局键、值等于出厂值」（此前这里按原文读
 /// hm-ui 私有函数 `layout_reset_patch` 的源码取键）。
 #[test]
 fn overlay_layout_keys_match_the_ts_fixture_with_factory_values() {
@@ -204,13 +203,13 @@ fn overlay_layout_keys_match_the_ts_fixture_with_factory_values() {
     }
 }
 
-/// rendererSettingsRows 的结构断言里，`ui_schema_tests` 还没逐项钉住的那部分（DOM 细节——子节点顺序、图标按钮类名、
-/// tooltip 落地——由 w3-d2-main 截图对拍覆盖）：
+/// 设置页行表的结构断言里，`ui_schema_tests` 还没逐项钉住的那部分（DOM 细节——子节点顺序、图标按钮类名、
+/// tooltip 落地——由截图对拍覆盖）：
 /// - 「行骨架与旧手写 HTML 同形」：开关行是 label、挂悬浮层依赖类、标签 / 说明文案键照旧；
 /// - 「各控件形态」：底图铺法下拉的选项带文案键；
 /// - 「专用控件」：密钥带眼睛（aria 跟着语言走）、热键带清除、强调色 6 个预设点 + 复位、背景色没有预设点而有十六进制
 ///   回显槽、两个复位按钮的 aria 文案键；
-/// - 「夹带节点」：IR2-E-20 删掉的常驻迁移提示没回到悬浮层组；
+/// - 「夹带节点」：已删掉的常驻迁移提示没回到悬浮层组；
 /// - 「端到端：深链能定位到生成出来的行」的数据面：深链目标是元数据里的行 id，假锚点不在。
 #[test]
 fn settings_rows_keep_their_ts_control_shapes() {
@@ -300,7 +299,7 @@ fn settings_rows_keep_their_ts_control_shapes() {
     );
 }
 
-/// rendererSettingsRows「端到端：普通模式把平铺行搬进平铺容器」的后半：内存读取行在普通模式也在，行上挂的说明键
+/// 普通模式下内存读取行也在，行上挂的说明键
 /// 是 `settings.memoryReaderHint`，两份 locale 的正文不再是 C# 侧车时代的「需 .NET 编译 sidecar」，且说清它用于什么。
 #[test]
 fn memory_reader_row_is_in_normal_mode_with_a_current_hint() {
@@ -323,12 +322,12 @@ fn memory_reader_row_is_in_normal_mode_with_a_current_hint() {
     }
 }
 
-/* ───────────────────────── settingsR5Dom / uiMode.test：显示内容两档 ───────────────────────── */
+/* ───────────────────────── 显示内容两档 ───────────────────────── */
 
-/// settingsR5Dom「拍板 IR-E-17：普通模式『简洁』保留战棋面板与对手手牌标记，说明如实列出关掉的项」的说明部分（档位
+/// 普通模式「简洁」保留战棋面板与对手手牌标记、说明如实列出关掉的项，这里管说明部分（档位
 /// 补丁本身在 `ui_schema_tests::detail_levels_port_ir_e_17`）：行上的说明键是 `settings.overlayDensityHint`；按元数据算出
 /// 「标准有、简洁没有」的每个模块，两份说明都点了名；两档都显示的墓地 / 战棋面板 / 手牌标记也写明。
-/// 外加 uiMode.test「普通模式『显示内容』只有 简洁 / 标准」：「全部」档的文案键一并删掉、不留孤儿。
+/// 另外普通模式「显示内容」只有 简洁 / 标准：「全部」档的文案键一并删掉、不留孤儿。
 #[test]
 fn detail_level_hint_names_what_minimal_hides_and_keeps() {
     let schema = settings_ui_schema();
@@ -353,7 +352,7 @@ fn detail_level_hint_names_what_minimal_hides_and_keeps() {
         .map(String::as_str)
         .collect();
     assert!(!off.is_empty(), "两档没有差别，扫描不作数");
-    // 模块 → 两份说明里的叫法（TS 用例原表）
+    // 模块 → 两份说明里的叫法
     let words: [(&str, &str, &str); 4] = [
         ("showOpponentPanel", "对手面板", "opponent panel"),
         ("showSecrets", "奥秘", "secrets"),
@@ -388,9 +387,8 @@ fn detail_level_hint_names_what_minimal_hides_and_keeps() {
     }
 }
 
-/// uiMode.test「普通模式的搜索会告诉用户『还有 N 项在专家模式下』」的文案面（hm-ui 设置页脚注 `filter_note` 读这三把键；
-/// 命中计数是 DOM 扫描，由截图对拍覆盖）+ settingsR5Dom「拍板 IR-E-04：『高级』开关整行删掉（HTML / CSS / 文案一起）」
-/// 的文案面。
+/// 两处文案面：普通模式的搜索会告诉用户「还有 N 项在专家模式下」（hm-ui 设置页脚注 `filter_note` 读这三把键；
+/// 命中计数是 DOM 扫描，由截图对拍覆盖）；「高级」开关整行删掉（HTML / CSS / 文案一起）。
 #[test]
 fn settings_filter_note_keys_exist_and_retired_advanced_key_is_gone() {
     for lang in ["zh-CN", "en-US"] {

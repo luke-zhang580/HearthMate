@@ -1,12 +1,11 @@
 //! 用户数据目录与平台路径。
 //!
-//! **向后兼容是硬约束**（规格 §0.3）：Windows 上必须与 Electron 的
-//! `app.getPath('userData')` 落在同一处，老用户升级零迁移。Electron 的 userData =
-//! `%APPDATA%\<productName>`，而 `package.json` 的 `build.productName` 与
-//! `tauri.conf.json` 的 `productName` 都是 `HearthMate`，所以是 `%APPDATA%\HearthMate`。
+//! **数据目录的位置是硬约束**（旧版数据兼容）：Windows 上固定 `%APPDATA%\HearthMate`，与旧版
+//! 同一处，老用户升级零迁移。目录名是 [`PRODUCT_NAME`]，与 `tauri.conf.json` 的 `productName` 同为
+//! `HearthMate`。
 //!
 //! Linux 只是开发宿主，按 XDG 走 `$XDG_CONFIG_HOME/HearthMate`（未设则
-//! `$HOME/.config/HearthMate`）——与 Electron 在 Linux 上的 `~/.config/<name>` 同形。
+//! `$HOME/.config/HearthMate`）。
 
 use std::path::{Path, PathBuf};
 
@@ -79,7 +78,7 @@ impl EnvVars {
     }
 }
 
-/// 日志目录：`<userData>/logs`（沿用 Electron 版的 2 MB × 5 滚动口径，规格 §2.4）。
+/// 日志目录：`<userData>/logs`（2 MB × 5 份滚动，见 [`crate::logging`]）。
 #[must_use]
 pub fn logs_dir() -> Option<PathBuf> {
     user_data_dir().map(|d| d.join("logs"))
@@ -153,7 +152,7 @@ mod tests {
     #[test]
     fn windows_uses_appdata_roaming() {
         let dir = user_data_dir_from(&env(r"C:\Users\me\AppData\Roaming", "", "")).expect("路径");
-        // 与 Electron app.getPath('userData') 逐字一致
+        // 与旧版同一目录
         assert_eq!(
             dir.to_string_lossy(),
             r"C:\Users\me\AppData\Roaming\HearthMate"

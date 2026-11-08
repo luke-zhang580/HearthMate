@@ -421,7 +421,7 @@ pub fn sync_cloud_stats(app: &AppHandle) {
 
 /// 按当前英雄职业补拉竞技场职业分表。
 ///
-/// TS 在 `flushState` 里 fire-and-forget 地调它；这里同样不阻塞广播——
+/// 每次推帧后的钩子里调（`app::after_flush_now`），不阻塞广播——
 /// 缺表判定在锁内做完（廉价），真正要出网才起 `spawn_blocking`。
 ///
 /// 普通 / 地下**各判各的**。上游常见「一个 200 一个 404」，用「有一份就不再拉」
@@ -495,7 +495,7 @@ pub fn spawn_leaderboard_loop(app: &AppHandle) {
                 return;
             }
             // 模式判定在退避判定之前：非战棋时连时间戳都不该被碰
-            // C1-05 / S5：读引擎发布的事实，不取 `Ctx`、不等引擎锁
+            // 读引擎发布的事实，不取 `Ctx`、不排引擎线程的队
             let (bg_present, game_type) = ctx.engine().facts().bg_leaderboard_probe();
             if !hm_data::cloud::orchestrate::bg_leaderboard_wanted(bg_present, game_type.as_deref())
             {

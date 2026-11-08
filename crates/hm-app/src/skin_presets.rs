@@ -1,4 +1,4 @@
-//! 命名用户皮肤预设：与 Electron `archive/electron-ts:src/main/skinFiles.ts` 共用磁盘口径。
+//! 命名用户皮肤预设，磁盘口径与旧版相同。
 //!
 //! `userData/skins/index.json` 只放摘要；每槽 `<id>/skin.json + background-*`。
 
@@ -12,7 +12,7 @@ const INDEX_VERSION: i64 = 1;
 /// 皮肤预设读写的失败原因。
 ///
 /// IPC 边界（`ipc::shell` 的 `skin-preset-*`）一律回 `{ ok: false, error: "write" }`（前端依赖这个码），
-/// 这里的 `Display` 只进日志，文本与改造前的错误串逐字相同。
+/// 这里的 `Display` 只进日志，文本逐条钉住（`error_display_matches_legacy_strings`）。
 #[derive(Debug, thiserror::Error)]
 pub enum SkinPresetError {
     #[error("invalid name")]
@@ -825,7 +825,7 @@ mod tests {
         let _ = std::fs::remove_dir_all(user);
     }
 
-    /// 枚举化后的 `Display` 与原错误串逐字相同（日志口径不变）。
+    /// `Display` 文本逐条钉住，日志口径不变。
     #[test]
     fn error_display_matches_legacy_strings() {
         use super::SkinPresetError as E;

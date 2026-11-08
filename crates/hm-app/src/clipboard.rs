@@ -1,21 +1,21 @@
-//! 剪贴板卡组码监听（`mainShell.ts` 的剪贴板段）。
+//! 剪贴板卡组码监听。
 //!
 //! 轮询剪贴板文本，发现**新的**卡组码就给主窗发 `clipboard-deck` 事件。
 //! 节拍由 [`hm_domain::policy::clipboard_poll_interval_ms`] 决定：托盘隐藏且炉石未运行时降频
 //! （8 s），否则 2 s。窗口重新显示时立即扫一次，避免漏掉卡组码。
 //! 主窗藏在托盘时（U14）另发一条系统通知把人叫回来，通知不点名卡组码（[`hidden_deck_notice`]）。
-//! r15 R14：通知有开关（`clipboardNotify`，默认开）；同一卡组码只发一次，主窗就绪补扫不重复发（[`deck_notice_once`]）。
+//! 通知有开关（`clipboardNotify`，默认开）；同一卡组码只发一次，主窗就绪补扫不重复发（[`deck_notice_once`]）。
 //! Windows 通知点击经 WinRT 激活回调调度回主线程，复用托盘的主窗显示与剪贴板补扫入口；
 //! 此回调只在当前进程仍运行时有效。
 //!
 //! # 载荷是**一个字符串**
 //!
-//! TS：`mainWin.webContents.send('clipboard-deck', result.notify)`，`notify` 就是卡组码。
-//! 前端 shim 也按字符串收（`createEventFanout<string>`，非字符串一律丢弃），
+//! `clipboard-deck` 事件的载荷就是卡组码本身。
+//! 前端也按字符串收（非字符串一律丢弃），
 //! 所以这里发对象会被静默丢掉——曾经就是这样，整条剪贴板导入提示都到不了渲染层。
 //!
-//! 判定同样不自己写：形状判定挡不住「`AAE` 开头但解不开的 base64」，而 TS 用的是
-//! `extractDeckstring`（逐行找出**能真正解码**的那一行），hm-core 的同名函数是它的逐行翻译。
+//! 判定同样不自己写：形状判定挡不住「`AAE` 开头但解不开的 base64」，所以用 hm-core 的
+//! `extract_deckstring`（逐行找出**能真正解码**的那一行）。
 
 use tauri::{AppHandle, Manager as _};
 use tauri_plugin_clipboard_manager::ClipboardExt as _;
@@ -34,7 +34,7 @@ pub fn poll_clipboard(app: &AppHandle) {
     let Some(ctx) = app.try_state::<AppContext>() else {
         return;
     };
-    // 当前卡组码读引擎发布的事实（S5：不取引擎锁）
+    // 当前卡组码读引擎发布的事实（不排引擎线程的队）
     let current = ctx.engine().deck_code();
     let notify = ctx.with(|c| {
         let result = hm_core::deckstring::clipboard_deck_if_changed(

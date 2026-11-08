@@ -1,67 +1,43 @@
 //! # 外部集成：OBS 录像 / Twitch 聊天机器人 / OBS 浏览器源 HTTP 覆盖页 / 主播模式脱敏 / 密钥存储
 //!
-//! 对应 TS 的 `archive/electron-ts:src/main/{obs,twitchBot,httpOverlay,mainIntegrations,streamerMode}.ts`
-//! 与 `src/shared/streamer.ts`（现行模块划分见 `docs/rust/00-架构与阶段.md` §3 的 `hm-app::integrations` 一行）。
+//! 现行模块划分见 `docs/rust/00-架构与阶段.md` §3 的 `hm-app::integrations` 一行。
 //!
-//! ## 1. TS → Rust 对应表
+//! ## 1. 模块分工
 //!
-//! | TS 符号（文件:导出） | Rust 对应 | 备注 |
-//! | --- | --- | --- |
-//! | `obs.ts:obsAuthString` | `obws` 内部的 Identify 鉴权 | 本端不再自算 |
-//! | `obs.ts:obsCloseIsFatalAuth` / `OBS_CLOSE_*` | [`obs::obs_close_is_fatal_auth`] | 4007 / 4008 / 4009 熔断 |
-//! | `obs.ts:applyReconnectJitter` | [`hm_data::backoff::jitter_ms`] | ±15% |
-//! | `obs.ts:isLoopbackObsUrl` | [`obs::is_loopback_obs_url`] | ws/wss + 127.0.0.0/8 / localhost / ::1 |
-//! | `obs.ts:obsClientConfigFromSettings` | [`obs::ObsConfig::from_settings`] | |
-//! | `obs.ts:obsEffectiveInGame` / `obsShouldClearAwaitingFresh` | [`obs::obs_effective_in_game`] / [`obs::obs_should_clear_awaiting_fresh`] | |
-//! | `obs.ts:obsRecordTransition` + `obsRecordShould*` | [`obs::obs_record_transition`] + [`obs::ObsRecordAction`] | |
-//! | `obs.ts:ObsClient` | [`obs::ObsIntegration`] | 状态位按审阅建议砍半，见 §2 |
-//! | `twitchBot.ts:parseIrcLine` | [`twitch::parse_irc_line`] | |
-//! | `twitchBot.ts:takeIrcLines` | [`twitch::take_irc_lines`] | 64 KiB 无换行上限 |
-//! | `twitchBot.ts:normalizeIrcName` / `normalizeOauthToken` | [`twitch::normalize_irc_name`] / [`twitch::normalize_oauth_token`] | 入站白名单 `^[a-z0-9_]{1,25}$` |
-//! | `twitchBot.ts:sanitizeOutboundMessage` | [`twitch::sanitize_outbound_message`] | 出站剥 CR/LF，截断 400 |
-//! | `twitchBot.ts:twitchReplyFormat` | [`twitch::twitch_reply_format`] | `{w}` / `{l}` 占位 |
-//! | `twitchBot.ts:twitchNextReconnectDelay` | [`twitch::TwitchBackoff`] | 10 s → 5 min + 抖动 |
-//! | `twitchBot.ts:twitchDeckShare` | [`twitch::twitch_deck_share`] | 只透出卡组名 + 卡组码 |
-//! | `twitchBot.ts:TwitchBot` | [`twitch::TwitchIntegration`] | 手写最小 IRC，见 §3 |
-//! | `httpOverlay.ts:isAllowedHostHeader` | [`http_overlay::is_allowed_host_header`] | 防 DNS rebinding |
-//! | `httpOverlay.ts:httpOverlayListenPort` | [`http_overlay::http_overlay_listen_port`] | 非法 / 越界回退 9666 |
-//! | `httpOverlay.ts:buildDeckHtml` / `escapeHtml` | [`http_overlay::build_deck_html`] / [`http_overlay::escape_html`] | HTML/CSS/JS 模板整段搬 |
-//! | `httpOverlay.ts:deckToOverlayJson` | [`http_overlay::OverlayDeckJson::from_deck_vm`] | |
-//! | `httpOverlay.ts:HttpOverlayServer` | [`http_overlay::HttpOverlayIntegration`] | `axum` |
-//! | `mainIntegrations.ts:encryptSecretForDisk` / `decryptSecretFromDisk` | [`crate::secrets`] 整模块 | `safeStorage` → `keyring`，见 §4 |
-//! | `streamerMode.ts` + `shared/streamer.ts` | [`hm_domain::streamer`] 整模块 | 纯函数 |
+//! - [`obs`]：OBS 自动录制（[`obs::ObsIntegration`]；传输、协议与 Identify 鉴权都由 `obws` 做）。认证类关闭码
+//!   4007 / 4008 / 4009 熔断（[`obs::obs_close_is_fatal_auth`]），只连本机地址（[`obs::is_loopback_obs_url`]），
+//!   重连抖动 ±15%（[`hm_data::backoff::jitter_ms`]）；状态位见 §2。
+//! - [`twitch`]：Twitch 聊天机器人（[`twitch::TwitchIntegration`]，手写最小 IRC，理由见 §4）。入站频道 / 昵称走
+//!   白名单 `^[a-z0-9_]{1,25}$`，出站剥 CR/LF、截断 400，行缓冲无换行时上限 64 KiB，重连退避 10 s → 5 min +
+//!   抖动（[`twitch::TwitchBackoff`]），`!deck` 只透出卡组名 + 卡组码。
+//! - [`http_overlay`]：OBS 浏览器源覆盖页（[`http_overlay::HttpOverlayIntegration`]，`axum`）。Host 头只认本机
+//!   （防 DNS rebinding），端口非法 / 越界回退 9666。
+//! - 主播模式脱敏是纯函数，在 [`hm_domain::streamer`]；密钥存储在 [`crate::secrets`]（`keyring`）。
 //!
-//! 未搬（属于别的包）：`mainIntegrations.ts` 里的 `MemoryReaderService` 编排（→ `hm-memory` /
-//! `app.rs` / `ipc`）、`applyNetworkFetch` / `applyProxySettings`（→ `hm-data::net`）、
-//! `applyPendingSidecarEnrichment` / `applyMemoryArenaDeckFromReader`（→ `stores.rs` / `memory.rs`）。
+//! ## 2. OBS 录像的状态位
 //!
-//! ## 2. 砍掉的 OBS 状态位清单
-//!
-//! 审阅结论：`archive/electron-ts:src/main/obs.ts` 的 `ObsClient` 为了「端点迁移期间不丢录像所有权」堆了
-//! 一套跨连接的多版本状态机，实际只服务三条用户可见语义。本移植**只保留**：
+//! 录像只服务三条用户可见语义，状态也只为这三条留：
 //!
 //! 1. **开局开录**（`inGame` 上沿 → `StartRecord`）；
 //! 2. **终局停录**（`inGame` 下沿 → `StopRecord`；有结果时延后 [`obs::OBS_STOP_DELAY_MS`]）；
 //! 3. **我们开的才停**（`owned` 为真才发 `StopRecord`；他人录像只置提示位不打断）。
 //!
-//! 逐条砍掉的 TS 字段 / 机制：
+//! 其余口径：
 //!
-//! | TS 字段 / 机制 | 行 | 砍掉的理由 |
-//! | --- | --- | --- |
-//! | `recordingIntentGeneration` | 193 | 只用来让端点迁移不覆盖更新的意图；迁移已砍，意图退化为单一 `desired` 布尔 |
-//! | `recordingIntentBlocked` | 195 | 退出收尾期拒新 `StartRecord`；改为 `stop()` 直接结束任务，任务结束后没有消费者 |
-//! | `recordingStarting` | 199 | `StartRecord` 响应可能随断线丢失时的「半所有权」；`obws` 的请求在断线时直接 `Err`。所有权与上下沿基准跨重连保留，重连后先按 `GetRecordStatus` 实况收敛所有权（IR-D-08），第一拍再按「此刻是否应在录」补断线期间错过的沿（IR2-J-04，TS 的 `desiredRecording` 收敛同口径） |
-//! | `recordingStartingStopAttempts` | 201 | 上条的有界收敛计数，随之消失 |
-//! | `recordingEndpoint` | 202 | 所有权绑端点：换端点时（`obs::apply_retarget`）所有权与上下沿基准清零 |
-//! | `endpointMigration` + `deferConfiguration` + `deferredConfigureTimer` | 204 / 340 / 211 | 「把本应用的录像从旧端点迁到新端点」不做。改设置（地址 / 密码）不重启任务、发 `Retarget` 给它：本端正在录就等这段录像停下再切（IR2-J-14，口径 ①「在录时推迟重建」），没在录立即切；只改「允许远程」连命令都不发 |
-//! | `configureChain` + `configureGeneration` | 209 / 210 | 串行化 configure 的链式 Promise；Rust 侧 configure 是发一条命令给单个任务，天然串行 |
-//! | `reconcilePromise` / `reconcileRequested` / `scheduleRecordingReconcile` | 206 / 207 / 208 | 重入保护与失败重试；对账改为任务主循环里固定节拍（[`obs::OBS_RECONCILE_TICK`]）的一次 `GetRecordStatus`，无重入可能 |
-//! | `settleAndDisconnect` / `orderedStop` | 454 / 467 | 退出前抢在 `StartRecord` 之后插入有序 `StopRecord`；改为 `stop()` 里一次 best-effort `StopRecord` + 超时 |
-//! | `obsShouldHoldQuit` / `obsHoldQuitShouldBlock` | 165 / 160 | 退出流程的 `preventDefault`，属于窗口/生命周期，归 `app.rs` |
+//! - 录像意图只有一个 `desired` 布尔，不做「把本应用的录像从旧端点迁到新端点」。改设置（地址 / 密码）不重启
+//!   任务、发 `Retarget` 给它：本端正在录就等这段录像停下再切，没在录立即切；只改「允许远程」连命令都不发。
+//!   所有权绑端点：换端点时（`obs::apply_retarget`）所有权与上下沿基准清零。
+//! - `obws` 的请求在断线时直接 `Err`，没有「`StartRecord` 应答随断线丢失」的半所有权要收敛。所有权与上下沿基准
+//!   跨重连保留，重连后先按 `GetRecordStatus` 实况收敛所有权，第一拍再按「此刻是否应在录」补断线期间错过的沿。
+//! - configure 是发一条命令给单个任务，天然串行；对账是任务主循环里固定节拍（[`obs::OBS_RECONCILE_TICK`]）的
+//!   一次 `GetRecordStatus`，无重入可能。
+//! - 退出：`stop()` 直接结束任务（之后没有消费者，不必另拒新的 `StartRecord`），其中只发一次 best-effort
+//!   `StopRecord` + 超时。退出流程要不要等 OBS 停录属于窗口 / 生命周期，归 `app.rs`。
 //!
-//! 保留但换实现：握手超时（`obws` 的 `connect_timeout`）、认证熔断（`obws` 的
-//! `HandshakeError::ConnectionClosed` 带的 4007/4008/4009）、非回环拒连、
-//! 10→60 s 退避 + 抖动、他人录像提示位 `foreign_recording`。
+//! 握手超时：`obws` 的 `connect_timeout` 只管 TCP / TLS / WS 升级，整个握手由 `connect_or_shutdown`
+//! 再罩一层 [`obs::OBS_HANDSHAKE_TIMEOUT_MS`]（`obs.rs` 模块头第 3 条）。认证熔断看 `obws` 的
+//! `HandshakeError::ConnectionClosed` 带的 4007/4008/4009；另有非回环地址缺省拒连、10→60 s 退避 + 抖动、
+//! 他人录像提示位 `foreign_recording`。
 //!
 //! ## 3. Twitch 令牌过期口径
 //!
@@ -117,8 +93,7 @@ pub mod twitch_auth;
 
 // 密钥存储已提到顶层 `crate::secrets`（WP-2C W2 / P2-3，切法 B8；W3 调用点全部直引后旧路径垫片已删）。
 
-/// 今日战绩（`archive/electron-ts:src/main/matchRecord.ts:todayRecordFrom` 的返回形状 `{ w, l }`，
-/// IR-H2-04 起另带战棋名次）。
+/// 今日战绩：非战棋的胜负 `{ w, l }`，另带战棋名次。
 ///
 /// Twitch 的 `!wr` 用它作 `{w}` / `{l}` 的替换值；只打了战棋 / 混打时另说战棋名次
 /// （[`twitch::wr_reply`]）。
@@ -150,9 +125,7 @@ impl From<hm_data::matches::record::TodayRecord> for WinrateSummary {
 
 /// 集成读取应用状态的唯一入口。
 ///
-/// TS 侧这些值是 `mainIntegrations.ts` 里对 `AppContext` 的直接字段访问
-/// （`ctx.tracker?.deckVM()` / `todayRecordFrom(ctx.matches.list())` /
-/// `gameIsInProgress(ctx.tracker?.gameVM())`）。Rust 侧收敛成一个 trait：
+/// 这些值收敛成一个 trait：
 ///
 /// - 本包不依赖 hm-core 的 tracker，也不依赖 hm-data 的战绩库；
 /// - 集成任务在自己的 tokio 任务里跑，需要 `Send + Sync + 'static`；
@@ -162,18 +135,17 @@ impl From<hm_data::matches::record::TodayRecord> for WinrateSummary {
 ///
 /// # 方法表
 ///
-/// | 方法 | TS 出处 | 默认实现 | 用在哪 |
-/// | --- | --- | --- | --- |
-/// | [`deck_vm`](IntegrationHost::deck_vm) | `ctx.tracker?.deckVM()` | 无（必须实现） | Twitch `!deck`、HTTP 覆盖页 `/deck` 与 `/deck.json` |
-/// | [`winrate_summary`](IntegrationHost::winrate_summary) | `todayRecordFrom(ctx.matches.list())` | 无（必须实现） | Twitch `!wr` |
-/// | [`in_game`](IntegrationHost::in_game) | `gameIsInProgress(ctx.tracker?.gameVM())` | 无（必须实现） | OBS 开录 / 停录的上下沿 |
-/// | [`game_has_result`](IntegrationHost::game_has_result) | `gameHasResult(game)` | `false` | 终局有结果时延后 3 s 停录 |
-/// | [`hs_process_running`](IntegrationHost::hs_process_running) | `ctx.hsProcessRunning` | `true` | Windows 上炉石没在跑就不许开录 |
-/// | [`awaiting_fresh_game_state`](IntegrationHost::awaiting_fresh_game_state) | `ctx.obsAwaitingFreshGameState` | `false` | 重连后等新对局，避免残留状态误开录 |
-/// | [`text`](IntegrationHost::text) | `ctx.i18n.t(key, fallback)` | 返回 `fallback` | Twitch 回复文案走 locales（A-29） |
+/// | 方法 | 用在哪 |
+/// | --- | --- |
+/// | [`deck_vm`](IntegrationHost::deck_vm) | Twitch `!deck`、HTTP 覆盖页 `/deck` 与 `/deck.json` |
+/// | [`winrate_summary`](IntegrationHost::winrate_summary) | Twitch `!wr` |
+/// | [`in_game`](IntegrationHost::in_game) | OBS 开录 / 停录的上下沿 |
+/// | [`game_has_result`](IntegrationHost::game_has_result) | 终局有结果时延后 3 s 停录 |
+/// | [`hs_process_running`](IntegrationHost::hs_process_running) | Windows 上炉石没在跑就不许开录 |
+/// | [`awaiting_fresh_game_state`](IntegrationHost::awaiting_fresh_game_state) | 重连后等新对局，避免残留状态误开录 |
+/// | [`text`](IntegrationHost::text) | Twitch 回复文案走 locales |
 ///
-/// 带默认实现的四条是为了让桩实现与单测只写前三条；[`host`] 必须逐条接真值，
-/// 否则 `hsProcessRunning` 恒真会让「炉石没开也录像」回归。
+/// [`host`] 必须逐条接真值（为什么这几条不给默认实现，见 [`game_has_result`](IntegrationHost::game_has_result)）。
 pub trait IntegrationHost: std::fmt::Debug + Send + Sync + 'static {
     /// 当前我方卡组面板；无对局 / 无卡组时 `None`。
     fn deck_vm(&self) -> Option<DeckVM>;
@@ -503,7 +475,7 @@ pub(crate) mod test_host {
         }
     }
 
-    /// 与 `httpOverlay.test.ts` 的夹具同形：火球术 ×2（4 费）、冰枪术 ×1（1 费），
+    /// 固定夹具：火球术 ×2（4 费）、冰枪术 ×1（1 费），
     /// 备牌区一组（乐队经理精英牛头人酋长 → 乐队成员甲 / 乙）。
     #[must_use]
     pub fn fixture_deck() -> DeckVM {

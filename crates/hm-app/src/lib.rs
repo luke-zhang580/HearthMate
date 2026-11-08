@@ -3,8 +3,8 @@
 //! HearthMate 的 Tauri v2 壳：窗口 / 悬浮层 / 托盘 / 热键 / 自启 / 剪贴板 / 设置 /
 //! IPC 命令 / 状态广播 / 日志 / 诊断 / 集成 / 更新检查。
 //!
-//! 本 crate 承担原 `archive/electron-ts:src/main/**` 里与 Electron 绑定的那一半（规格 §3 末四行），
-//! 并且是唯一允许出现 Win32 `unsafe` 调用的地方（另一处是 hm-memory 的 FFI）。
+//! 库代码里 `unsafe` 只允许出现在三处：本 crate 的 Win32 调用处、hm-memory 的 FFI、hm-data `clock.rs`
+//! 读系统时区的一处 Win32 调用。
 //!
 //! # 注入件与占位点
 //!
@@ -18,7 +18,7 @@
 //! | --- | --- |
 //! | [`engine_host::EngineHost`] 里的 [`engine::Engine`] | `hm_core::tracker::Tracker` + `PowerLogParser` / `DecksLogParser` / `ArenaLogParser` / `LoadingScreenParser` |
 //! | [`watcher::TailState::read_new`] | `hm_core::log::tail::CatchupLineSplitter`；归并走 `merge_lines_by_time` / `interleave_decks_into_batches`，冷启动走 `locate_power_catchup_start_with`（按块回调推进）+ `plan_chunks` |
-//! | [`app::serial_frame`] 的对局态（引擎锁内 [`app::EngineFrameInput::collect`]） | [`engine::Engine::state_snapshot`]（`game`/`deck`/`opp`/`secrets`/`grave`/`board`/`counters`/`effects`/`discover`/`session`/`bg`/`bgPool`） |
+//! | [`app::serial_frame`] 的对局态（引擎线程发布、[`app::EngineFrameInput::collect`] 复制） | [`engine::Engine::state_snapshot`]（`game`/`deck`/`opp`/`secrets`/`grave`/`board`/`counters`/`effects`/`discover`/`session`/`bg`/`bgPool`） |
 //! | [`app::serial_frame`] 的数据面（两把锁外 [`app::compose_frame`] 叠加） | [`app::DataPlane`]（cardsDb / cloud / metaStats 三片 / 两个 revision / hs 的竞技场与落库队列字段） |
 //! | [`app::maybe_flash_turn`] 的 `my_turn` | [`engine::Engine::my_turn`] |
 //! | [`memory`] 的内存读取那一半 | [`memory::spawn_memory_reader`]：`hm_memory::runner::App` 进程内线程 → [`engine::frame_to_mem_reader`] |
@@ -62,7 +62,7 @@
 //!    `GetCursorPos` 是物理像素，命中测试按窗口 `scale_factor` 换算，混合 DPI 多显示器待核。
 //! 2. **跟窗**：`hm_memory::WindowTracker` 的采样在真机上的开销与 DPI 换算；
 //!    独占全屏（`HsWindowMode::Fullscreen`）下置顶窗画不上去，状态页要提示改无边框（O4）。
-//! 3. **置顶层级**：Electron 有 `screen-saver` 档，Tauri 只有布尔量
+//! 3. **置顶层级**：Tauri 只有布尔量，没有分档
 //!    （[`hm_domain::policy::OVERLAY_ALWAYS_ON_TOP`]）；盖不盖得住炉石待核。
 //! 4. **任务栏闪烁**：[`app::maybe_flash_turn`] 已接 Win32 `FlashWindowEx`，真实任务栏行为待核。
 //! 5. **托盘**：图标在 Windows 各 DPI 档（16/20/24/32）下的清晰度；双击展开主窗。
@@ -236,7 +236,7 @@ pub fn run() {
     #[cfg(not(any(target_os = "android", target_os = "ios")))]
     {
         builder = builder.plugin(tauri_plugin_single_instance::init(|app, _argv, _cwd| {
-            // 第二个实例：把主窗拉到前台（Electron 版 second-instance 同语义）；本进程正在退出时
+            // 第二个实例：把主窗拉到前台；本进程正在退出时
             // 改为收尾完重启一次（见 app::on_second_instance）
             supervise::guard_main("单实例回调", || app::on_second_instance(app));
         }));
@@ -353,7 +353,7 @@ pub fn run() {
 /// 进程错误模式：`SEM_FAILCRITICALERRORS | SEM_NOOPENFILEERRORBOX`。
 ///
 /// 安装目录探测、日志目录轮询会对不存在 / 无介质的盘符调 `exists`；未设这两位时空读卡器、无盘光驱
-/// 会弹系统模态框「驱动器中没有磁盘」（Node 主进程里 libuv 初始化时替 Electron 版设过，Rust 版要自己设）。
+/// 会弹系统模态框「驱动器中没有磁盘」，所以要自己设。
 #[cfg(windows)]
 fn suppress_critical_error_dialogs() {
     use windows_sys::Win32::System::Diagnostics::Debug::{
@@ -430,7 +430,7 @@ pub(crate) fn show_native_error(title: &str, text: &str) {
     native_message_box(title, text, MB_OK | MB_ICONERROR);
 }
 
-/// 原生「是 / 否」错误框（无父窗口、阻塞到用户选择），选「是」返回 `true`。渲染进程反复崩溃的告警用
+/// 原生「是 / 否」错误框（无父窗口、阻塞到用户选择），选「是」返回 `true`。WebView2 渲染进程反复崩溃的告警用
 /// （另起线程调，不占主线程）；按钮文字由系统按系统语言显示。
 #[cfg(windows)]
 pub(crate) fn ask_native_yes_no(title: &str, text: &str) -> bool {

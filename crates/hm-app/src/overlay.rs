@@ -11,8 +11,8 @@
 //!
 //! # 为什么穿透要轮询光标而不是听 hover
 //!
-//! Electron 版让渲染层自己听 `mouseenter/leave` 再打 `overlay-set-ignore(false/true)`。
-//! 那条路在 Tauri/WebView2 上走不通：窗口一旦 `set_ignore_cursor_events(true)`，
+//! 让渲染层自己听 `mouseenter/leave` 再打 `overlay-set-ignore(false/true)`，
+//! 这条路在 Tauri/WebView2 上走不通：窗口一旦 `set_ignore_cursor_events(true)`，
 //! **鼠标消息根本不会到达 webview**，于是「穿透了 → 收不到 hover → 永远不解除穿透」。
 //! 所以命中测试必须在 Rust 侧做（通道 `overlay-set-ignore` 的入参因此改成矩形列表，
 //! 见 [`crate::ipc`] 头注释）。
@@ -65,7 +65,7 @@ fn overlay_show_facts<R: tauri::Runtime>(app: &AppHandle<R>) -> OverlayShowFacts
     };
     // `Arena.log` 的 `SetDraftMode` 住在 `ArenaStore`（锁外），先取好再进 `Ctx` 锁
     let draft_mode = ctx.stores().arena().draft_mode();
-    // 对局那三项读引擎发布的事实（S5：不取引擎锁，也不在 `Ctx` 锁内等喂行）
+    // 对局那三项读引擎发布的事实（不排引擎线程的队，也不在 `Ctx` 锁内等喂行）
     let facts = ctx.engine().facts();
     let settings = ctx.read_settings(|c| c.settings.typed());
     ctx.with(|c| {
@@ -120,8 +120,8 @@ fn overlay_placement_target(app: &AppHandle) -> policy::OverlayPlacement {
 
 /// 把全屏透明窗贴到炉石客户区。
 ///
-/// 此前 Electron 版贴的是显示器 workArea：窄边框全屏 + 可见任务栏时窗口比游戏矮约 40 px，
-/// 而留牌 / 竞技场舞台按窗口 `innerHeight` 算，卡位整体偏移。贴客户区之后舞台几何自然对齐。
+/// 不贴显示器 workArea：窄边框全屏 + 可见任务栏时 workArea 比游戏矮约 40 px，
+/// 而留牌 / 竞技场舞台按窗口 `innerHeight` 算，卡位会整体偏移。贴客户区之后舞台几何自然对齐。
 ///
 /// 跟窗下发**物理**像素：炉石客户区本来就是物理像素；绕一圈逻辑坐标的话 tao 按悬浮层
 /// 当前所在屏的缩放换回物理，混合 DPI 下首次贴窗落错。几何缓存同样按物理外框比对。

@@ -19,7 +19,7 @@
 //!
 //! | 平台 | 后端 | 说明 |
 //! | --- | --- | --- |
-//! | Windows | `keyring` → **凭据管理器**（Credential Manager） | 目标平台，与 Electron 的 DPAPI 同一信任边界 |
+//! | Windows | `keyring` → **凭据管理器**（Credential Manager） | 目标平台，与 DPAPI 同一信任边界 |
 //! | 其它（Linux 开发机） | [`FileStore`]：用户数据目录下 `secrets.json`，`0600` | **明文**，只为让开发机能跑通；见下 |
 //!
 //! Linux 上**刻意不接** `keyring` 的 secret-service：本项目的目标平台只有 Windows
@@ -56,11 +56,11 @@ pub const ALL_SECRET_KEYS: &[&str] = &[
 
 /// 凭据管理器里的服务名。Windows 凭据的 Target Name 是 **`<键名>.<服务名>`**（keyring 3 windows-native：
 /// `format!("{user}.{service}")`，user = 键名），即 `twitchOauth.HearthMate` 这种**后缀**形态
-/// （旧注释写成「前缀」/`HearthMate.<key>`，照它写的清理脚本删不到）。NSIS 卸载钩子与
-/// `installerHardening.test.ts` 按这个形态核对。
+/// （旧注释写成「前缀」/`HearthMate.<key>`，照它写的清理脚本删不到）。NSIS 卸载钩子按这个形态删凭据，
+/// xtask 的源码锁 `ir_d_24_uninstall_deletes_credentials` 核对两边一致。
 pub const KEYRING_SERVICE: &str = "HearthMate";
 
-/// Electron 版留在 userData 下的明文覆盖页 token 文件；不沿用，启动时删掉（[`remove_legacy_overlay_token_file`]）。
+/// 旧版留在 userData 下的明文覆盖页 token 文件；不沿用，启动时删掉（[`remove_legacy_overlay_token_file`]）。
 pub(crate) const LEGACY_OVERLAY_TOKEN_FILE: &str = "http-overlay.token";
 
 /// 文件回落后端的文件名。
@@ -367,15 +367,8 @@ pub fn new_token() -> String {
     hex::encode(bytes)
 }
 
-/// 取出（必要时生成并落盘）覆盖页 token。
-///
-/// 对应 TS `mainIntegrations.ts` `syncHttpOverlay` 的前半段：
-///
-/// | TS 分支 | 这里 |
-/// | --- | --- |
-/// | 读 `http-overlay.token` 文件 | [`SecretStore::get`] |
-/// | 形状不合法 → 重新生成 | [`normalize_or_new_token`] |
-/// | 内容变了才写盘 | [`http_overlay_token_needs_persist`] |
+/// 取出（必要时生成并落盘）覆盖页 token：从密钥库读（[`SecretStore::get`]），形状不合法就重新生成
+/// （[`normalize_or_new_token`]），内容变了才写回（[`http_overlay_token_needs_persist`]）。
 ///
 /// 取值优先级：密钥库里的合法 token → `in_memory`（本会话已在用的 token）→ 新生成。
 ///
@@ -450,7 +443,7 @@ pub struct LegacyOverlayTokenFile {
     pub removed: bool,
 }
 
-/// 删掉 Electron 版留在 `user_data` 下的明文覆盖页 token 文件（`http-overlay.token`）。
+/// 删掉旧版留在 `user_data` 下的明文覆盖页 token 文件（`http-overlay.token`）。
 ///
 /// 删之前只看里面是不是一个 token（[`LegacyOverlayTokenFile::had_token`]），不沿用它：明文落过盘，现役 token 由
 /// 密钥库另行生成，调用方据此提示旧地址已失效。文件不存在什么也不做；删不掉记一条 warn，下次启动再删（届时照样报）。
@@ -699,7 +692,7 @@ mod tests {
         assert!(store.writes.lock().expect("记账锁").is_empty());
     }
 
-    /// Electron 版的明文 `http-overlay.token` 不沿用：存在就删掉，并报里面是不是一个 token（形状不对的不算）；
+    /// 旧版的明文 `http-overlay.token` 不沿用：存在就删掉，并报里面是不是一个 token（形状不对的不算）；
     /// 不存在什么也不做；删不掉（这里用同名目录占位）只记 warn，原样留着，不 panic。
     #[test]
     fn legacy_plaintext_token_file_is_deleted() {

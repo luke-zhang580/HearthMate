@@ -1,12 +1,12 @@
-//! Twitch 聊天机器人（`archive/electron-ts:src/main/twitchBot.ts` → 手写最小 IRC + `tokio-rustls`）。
+//! Twitch 聊天机器人（手写最小 IRC + `tokio-rustls`）。
 //!
 //! 连 `irc.chat.twitch.tv:6697`（TLS），`PASS oauth:… / NICK / JOIN #channel`，
 //! 回 `PING` 的 `PONG`，只认 `!deck`（含 `!卡组`）与 `!wr` 两条命令，每条 10 s 冷却。
 //!
 //! 为什么不用 `twitch-irc` crate，见 [`crate::integrations`] 模块头 §4；
-//! 令牌过期口径见 §3。
+//! 令牌过期口径见同一模块头 §3。
 //!
-//! # 安全边界（逐条对应 TS）
+//! # 安全边界
 //!
 //! - **入站白名单**：频道 / 昵称必须满足 `^[a-z0-9_]{1,25}$`（[`normalize_irc_name`]），
 //!   不满足是**拒绝**而不是修补——悄悄换身份比停机更糟；
@@ -115,7 +115,7 @@ fn notice_is_auth_failure(message: &str) -> bool {
 /// 解析单行 Twitch IRC。
 ///
 /// 覆盖 PING / 001 / JOIN / 登录失败 NOTICE / PRIVMSG 命令（`!deck` | `!卡组` | `!wr`）。
-/// TS 用正则，这里手写扫描——分支一一对应，行为由单测对齐。
+/// 手写扫描，不用正则；各分支由单测覆盖。
 #[must_use]
 pub fn parse_irc_line(line: &str) -> IrcLine {
     let raw = line.strip_suffix('\r').unwrap_or(line);
@@ -212,9 +212,8 @@ pub fn parse_irc_line(line: &str) -> IrcLine {
 
 /// 把 chunk 拼进行缓冲并切出完整行；超长无换行时丢弃残余。
 ///
-/// 与 TS 的差异：TS 在 `string` 上按 UTF-16 码元计长，这里按**字节**计长。
-/// 两者只影响 64 KiB 异常流量的门限判定，对正常 IRC 行没有可观察差别；
-/// 改按字节是为了让解码点落在**完整的一行**上——按字符缓冲会在多字节序列被
+/// 上限按**字节**而非字符计长：只影响 64 KiB 异常流量的门限判定，对正常 IRC 行没有可观察差别；
+/// 按字节是为了让解码点落在**完整的一行**上——按字符缓冲会在多字节序列被
 /// TCP 分片切开时解出替换字符。
 pub fn take_irc_lines(buf: &mut Vec<u8>, chunk: &[u8], max_buf: usize) -> Vec<String> {
     buf.extend_from_slice(chunk);
@@ -238,11 +237,12 @@ pub fn take_irc_lines(buf: &mut Vec<u8>, chunk: &[u8], max_buf: usize) -> Vec<St
 
 /* ══════════════════════════════ 入站白名单与出站净化 ══════════════════════════════ */
 
-/// JS `[\u0000-\u001f\u007f\s]` 的逐字等价集合。
+/// 要剥掉的字符：C0 控制字符、DEL，以及 U+0020、U+00A0、U+1680、U+2000–U+200A、U+2028、U+2029、
+/// U+202F、U+205F、U+3000、U+FEFF 这组空白。
 ///
 /// 刻意**不用** [`char::is_control`] / [`char::is_whitespace`]：前者多含 C1 控制字符
-/// （U+0080–U+009F），后者含 U+0085 却不含 U+FEFF，与 JS 的 `\s` 两边都对不上。
-/// 剥与不剥会改变白名单结果（被剥掉的字符不会让校验失败），所以按 JS 逐字照抄。
+/// （U+0080–U+009F），后者含 U+0085 却不含 U+FEFF，与上面这组两边都对不上。
+/// 剥与不剥会改变白名单结果（被剥掉的字符不会让校验失败），所以集合逐个列死。
 fn is_js_control_or_space(c: char) -> bool {
     matches!(c, '\u{0}'..='\u{1f}' | '\u{7f}')
         || matches!(
@@ -363,8 +363,7 @@ pub fn twitch_reply_format(text: &str, vars: &[(&str, String)]) -> String {
 /// [`TWITCH_RECONNECT_MIN_MS`] 起翻倍、封顶 [`TWITCH_RECONNECT_MAX_MS`]，每次等待另加 ±15% 抖动；
 /// **某次 session 曾入房成功，下一次重连就回到下限**。
 ///
-/// TS 在 `setConnected(true)` 里把 `reconnectDelayMs` 复位成 `RECONNECT_MIN_MS`；OBS 在
-/// `obs_task` 连上时同样复位。移植时 Rust 只在任务开头设了一次初值、入房后从不复位——
+/// 入房后必须复位（OBS 在 `obs_task` 连上时同样复位）：只在任务开头设一次初值、入房后从不复位的话，
 /// 常驻数日、经历几次睡眠唤醒后，之后每次断线都要等 4–5 min 才重连。
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
 pub struct TwitchBackoff {
@@ -1122,10 +1121,10 @@ mod tests {
         // 长度上限 25
         assert_eq!(normalize_irc_name(&"a".repeat(25)), Some("a".repeat(25)));
         assert_eq!(normalize_irc_name(&"a".repeat(26)), None);
-        // 注入尝试：TS 是「先剥控制字符再校验」，所以 CR/LF 被吃掉后两段会**粘成一个名字**
+        // 注入尝试：先剥控制字符再校验，所以 CR/LF 被吃掉后两段会**粘成一个名字**
         // 并通过白名单（`chan\r\nQUIT` → `chanquit`）。这不是漏洞——出站永远不会带上
         // CR/LF（[`sanitize_outbound_message`] + [`IrcWriter::send_raw`] 两道），
-        // 只是名字被改写。已用 node 对拍 TS 的 `normalizeIrcName`，此处按原口径固定。
+        // 只是名字被改写。此处按这一口径固定。
         assert_eq!(
             normalize_irc_name("chan\r\nQUIT"),
             Some("chanquit".to_owned())
@@ -1136,12 +1135,12 @@ mod tests {
         assert!(!irc_name_is_valid("A"));
     }
 
-    /// JS `[\u0000-\u001f\u007f\s]` 的逐字等价（含 BOM，不含 U+0085）。
+    /// 剥离集合的边界：制表符、空格、U+00A0、BOM（U+FEFF）、U+3000 剥掉，U+0085 保留。
     #[test]
     fn control_and_space_stripping_matches_js() {
         assert_eq!(strip_control_and_space("a\tb c\u{a0}d\u{feff}e"), "abcde");
         assert_eq!(strip_control_and_space("a\u{3000}b"), "ab");
-        // U+0085（NEL）不在 JS \s 里，必须保留 —— 保留才能让白名单如期拒掉它
+        // U+0085（NEL）不在剥离集合里，必须保留 —— 保留才能让白名单如期拒掉它
         assert_eq!(strip_control_and_space("a\u{85}b"), "a\u{85}b");
         assert_eq!(normalize_irc_name("chan\u{85}"), None);
     }
@@ -1609,7 +1608,7 @@ mod tests {
             reply("zh-CN", one),
             "今日战棋 1 局 · 均名次 1.0 · 前四 100%"
         );
-        // 纯非战棋：与旧回复逐字相同
+        // 纯非战棋：只有胜负，不带战棋那段
         let plain = WinrateSummary {
             w: 2,
             l: 5,
@@ -1624,7 +1623,7 @@ mod tests {
     /// 直接驱动 [`handle_line`]，不需要真的连 Twitch。
     #[tokio::test]
     async fn command_dispatch_and_cooldown() {
-        /// 带 locales 的宿主：`twitchBot.test.ts` 的 `dict` 等价物。
+        /// 带 locales 的宿主。
         #[derive(Debug)]
         struct Localized(StubHost);
         impl IntegrationHost for Localized {
@@ -1785,7 +1784,7 @@ mod tests {
         );
     }
 
-    /// 常量口径守卫（`twitchBot.test.ts` 的 `assert.equal(TWITCH_*, …)`）。
+    /// 常量口径守卫：建连 / 登录超时、心跳、空闲断链、行缓冲与出站长度上限的取值。
     #[test]
     fn constants_match_ts() {
         assert_eq!(TWITCH_TLS_TIMEOUT_MS, 10_000);

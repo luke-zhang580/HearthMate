@@ -2,25 +2,24 @@
 //!
 //! 传输与协议由 [`obws`] 负责：Hello (op 0) → Identify (op 1) → Identified (op 2)、
 //! `StartRecord` / `StopRecord` / `GetRecordStatus` 的请求-响应对账、以及
-//! v5 规范的鉴权串计算。本模块负责 TS 侧那些**策略**：非回环拒连、认证类关闭码熔断、
+//! v5 规范的鉴权串计算。本模块负责**策略**：非回环拒连、认证类关闭码熔断、
 //! 10→60 s 指数退避 + ±15% 抖动、以及砍到三条的录像语义。
 //!
-//! 砍掉的状态位清单见 [`crate::integrations`] 模块头 §2。
+//! 状态位的取舍见 [`crate::integrations`] 模块头 §2。
 //!
-//! # 与 TS 的行为差异（真机复验项）
+//! # 连接口径（真机复验项）
 //!
-//! 1. `obws` 0.15 默认校验 OBS Studio ≥ 30.2 与 obs-websocket ^5.5，TS 版只要是 v5 就连。
+//! 1. `obws` 0.15 默认校验 OBS Studio ≥ 30.2 与 obs-websocket ^5.5；本模块只要求 obs-websocket 是 v5。
 //!    为了不把老 OBS 用户挡在外面，[`connect_obs`] 显式传 `DangerousConnectConfig`
 //!    跳过两处版本校验；代价是 `obws` 每次连接会打一行 "dangerous configuration is being
 //!    used" 的 `warn!`。
-//! 2. TS 把 `eventSubscriptions` 设成 0（一条事件都不订阅）。`obws` 在**关闭** `events`
-//!    特性时同样发 `EventSubscription::NONE`，所以本包不启用 `events`。
-//! 3. TS 的 `WebSocket` 是全局实现，握手超时自己拿 timer（`armHandshakeTimer`）罩住**整个**握手；
-//!    `obws` 的 `ConnectConfig::connect_timeout` 只覆盖 TCP 与 WS 升级，等 Identified / GetVersion
-//!    没有超时。所以本模块在外面再罩一层同值的 [`OBS_HANDSHAKE_TIMEOUT_MS`]，并让建连与停机
+//! 2. 一条事件都不订阅（`eventSubscriptions` = 0）。`obws` 在**关闭** `events`
+//!    特性时发的就是 `EventSubscription::NONE`，所以本包不启用 `events`。
+//! 3. 握手超时要罩住**整个**握手，而 `obws` 的 `ConnectConfig::connect_timeout` 只覆盖 TCP 与 WS 升级，
+//!    等 Identified / GetVersion 没有超时。所以本模块在外面再罩一层 [`OBS_HANDSHAKE_TIMEOUT_MS`]，并让建连与停机
 //!    命令一起 `select!`（[`connect_or_shutdown`]）——OBS 回了 Hello 之后卡住时任务不再
 //!    永远挂在连接阶段，连接期间关掉集成也能立即退出。
-//! 4. **`wss://` 真走 TLS**：TS 的 `new WebSocket(url)` 按 scheme 选明文 / TLS。
+//! 4. **`wss://` 真走 TLS**：按 scheme 选明文 / TLS。
 //!    `obws` 开了 `tls` 特性，[`parse_obs_endpoint`] 把 scheme 记进 [`ObsEndpoint::tls`]，
 //!    [`obs_connect_config`] 原样传给 `ConnectConfig::tls`：`wss` 只走 TLS（rustls + webpki
 //!    根证书，证书须由公共 CA 签发、主机名匹配），TLS 握手失败按普通连接失败退避重试，
@@ -169,12 +168,12 @@ pub struct ObsEndpoint {
 
 /// `ws://host:port` / `wss://host:port` → [`ObsEndpoint`]，供 `obws::Client::connect_with_config` 使用。
 ///
-/// TS 侧把整条 URL 交给 `new WebSocket(url)`；`obws` 只收 host + port + tls，所以这里拆一次。
+/// `obws` 只收 host + port + tls，所以这里把整条 URL 拆一次。
 /// 其余 scheme、缺 host、解析不了的地址一律 `None`（调用方回 [`IntegrationError::ObsBadUrl`]）。
 ///
 /// 端口：
 /// - `ws://` 没写端口时用 [`OBS_DEFAULT_PORT`]（obs-websocket 自己的默认值）而不是 ws 的 80；
-/// - `wss://` 按 scheme 默认值 443（与 TS 的 `new WebSocket` 一致）：obs-websocket 本身不提供 TLS，
+/// - `wss://` 按 scheme 默认值 443：obs-websocket 本身不提供 TLS，
 ///   `wss` 端点只会是 TLS 反向代理，惯例就是 443。`url` 会把与 scheme 默认值相同的端口规范化掉
 ///   （`wss://h:443` 的 `port()` 是 `None`），所以这里必须用 `port_or_known_default`，否则用户
 ///   显式写的 `:443` 会被当成「没写」而连到 4455。
@@ -202,7 +201,7 @@ pub fn obs_process_allows_recording(
     crate::hs_path::hs_process_allows_action(platform, hs_process_running)
 }
 
-/// `obs.ts` `obsEffectiveInGame`。
+/// 录像按「在局」算：追踪器认为在局、进程闸门放行、且不在等新对局。
 #[must_use]
 pub fn obs_effective_in_game(
     tracker_in_game: bool,
@@ -472,12 +471,11 @@ struct Running {
     task: JoinHandle<()>,
 }
 
-/// OBS 自动录制集成（`obs.ts:ObsClient` + `mainIntegrations.ts:{syncObsClient,maybeObsRecord}`）。
+/// OBS 自动录制集成。
 ///
 /// 生命周期：[`start`](Self::start) / [`stop`](Self::stop) / [`status`](Self::status)。
 /// 录像的上下沿判定在集成自己的 tokio 任务里按 [`OBS_RECONCILE_TICK`] 轮询
-/// [`IntegrationHost::in_game`]，不需要外部每帧调用（TS 是 `broadcast()` 里调
-/// `maybeObsRecord()`）。
+/// [`IntegrationHost::in_game`]，不需要外部每帧调用。
 #[derive(Debug, Default)]
 pub struct ObsIntegration {
     running: Option<Running>,
@@ -795,8 +793,8 @@ fn classify_auth_error(err: &obws::error::Error, has_password: bool) -> Option<O
     if !obs_close_is_fatal_auth(code) {
         return None;
     }
-    // 没配密码却被 4009 踢：TS 在收到带 salt/challenge 的 Hello 时就提前熔断成
-    // 'auth-required'；obws 把 Identify 发出去才被踢，成因一样，文案也一样。
+    // 没配密码却被 4009 踢：obws 把 Identify 发出去才被踢，成因是 OBS 要密码，
+    // 按 `AuthRequired` 报。
     Some(if has_password {
         ObsAuthError::AuthFailed
     } else {
@@ -1217,7 +1215,7 @@ mod tests {
         identify["d"]["authentication"].clone()
     }
 
-    /// 简单向量（期望值由 node:crypto 预计算），走生产的 [`connect_obs`]。
+    /// 简单向量（期望值由独立实现预先算好），走生产的 [`connect_obs`]。
     #[tokio::test]
     async fn auth_vector_simple() {
         let auth = identify_authentication("salt", "challenge", |e| async move {
@@ -1279,7 +1277,7 @@ mod tests {
         assert!(obws_close_code_matches_ts());
     }
 
-    /// `obsAuth.test.ts` 的 `isLoopbackObsUrl` 口径。
+    /// 缺省只认本机地址：ws/wss + 127.0.0.0/8、localhost、::1；其余协议与非法 URL 一律不算。
     #[test]
     fn loopback_only_by_default() {
         assert!(is_loopback_obs_url("ws://127.0.0.1:4455"));

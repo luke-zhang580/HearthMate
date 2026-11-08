@@ -7,24 +7,23 @@
 //! | `GET /deck`（含 `/deck/`） | 自包含 HTML（深色透明底、金色系），内嵌 token 供页面每 2 s 轮询 | `text/html; charset=utf-8`、`no-store`、`nosniff` |
 //! | `GET /deck.json` | 当前卡组 JSON | `application/json; charset=utf-8`、`no-store`、`nosniff` |
 //!
-//! 三道门，顺序与 TS 一致：
+//! 三道门，依次：
 //!
 //! 1. **Host 头校验**在路由之前（[`host_guard`]）——服务本就只绑 127.0.0.1，此检查用于挡
 //!    DNS rebinding（攻击域名解析到 127.0.0.1 后从浏览器同源读本服务）。不合法直接 403，
-//!    连 404 都不给（与 TS `handle()` 的第一段一致）。
+//!    连 404 都不给。
 //! 2. **token 校验**（[`token_matches`]）：query `?token=` 或请求头 `x-overlay-token`，
 //!    **先各自 SHA-256 再常量时间比较**——长度差异也不泄露时序。不匹配 401。
 //! 3. 路由；其余一律 404。
 //!
 //! 页面自身的 CSP 是 `default-src 'none'` 基线（内容均已转义，CSP 是纵深兜底）。
 //!
-//! # 与 TS 的差异（连接层超时口径）
+//! # 连接层超时口径
 //!
-//! Node 版在 `http.Server` 上显式设了 `timeout` 15 s / `headersTimeout` 10 s /
-//! `requestTimeout` 10 s / `maxConnections` 32。Rust 侧用 `hyper` 的连接构建器复现前两项
-//! （[`HEADER_READ_TIMEOUT`]、[`CONNECTION_TIMEOUT`]），`maxConnections` 用一个
-//! [`tokio::sync::Semaphore`] 复现（[`MAX_CONNECTIONS`]）；`requestTimeout` 在本服务里
-//! 与 `headersTimeout` 同义（没有请求体），不单列。
+//! 单连接存活 15 s、读请求头 10 s、并发连接 32。读请求头超时设在 `hyper` 的连接构建器上
+//! （[`HEADER_READ_TIMEOUT`]），单连接存活用 `tokio::time::timeout` 罩整条连接（[`CONNECTION_TIMEOUT`]），
+//! 并发上限用一个 [`tokio::sync::Semaphore`]（[`MAX_CONNECTIONS`]）；本服务没有请求体，整条请求的超时
+//! 与读请求头的超时同义，不单列。
 
 use std::{
     net::{Ipv4Addr, SocketAddr},
@@ -62,11 +61,11 @@ pub const DEFAULT_HTTP_OVERLAY_PORT: u16 = 9666;
 /// 口径常量，只在用例里断言取值；监听是同步完成的（见 [`HttpOverlayIntegration::start`]），
 /// 不需要就绪轮询。
 pub const HTTP_OVERLAY_READY_POLL_MS: u64 = 150;
-/// 请求头读取超时（Node 的 `server.headersTimeout`）。
+/// 请求头读取超时。
 pub const HEADER_READ_TIMEOUT: Duration = Duration::from_secs(10);
-/// 单连接存活上限（Node 的 `server.timeout`）。
+/// 单连接存活上限。
 pub const CONNECTION_TIMEOUT: Duration = Duration::from_secs(15);
-/// 并发连接上限（Node 的 `server.maxConnections`）。
+/// 并发连接上限。
 pub const MAX_CONNECTIONS: usize = 32;
 /// accept 持续失败（句柄耗尽等）时的退避起点与上限（毫秒）：从起点起每连败一次翻倍，到上限为止。
 const ACCEPT_BACKOFF_MIN_MS: u64 = 100;
@@ -125,8 +124,8 @@ pub struct OverlayDeckJson {
 }
 
 impl OverlayDeckJson {
-    /// 备牌区张数取 `remaining`（TS 是 `c.remaining ?? c.initial ?? 0`，
-    /// `CardVM` 在 Rust 侧两者都是非可选 `i64`，`remaining` 恒有值）。
+    /// 备牌区张数取 `remaining`（`CardVM` 的 `remaining` 与 `initial` 都是非可选 `i64`，
+    /// `remaining` 恒有值，不必回落 `initial`）。
     #[must_use]
     pub fn from_deck_vm(deck: &DeckVM) -> Self {
         Self {
@@ -1042,7 +1041,7 @@ async fn serve(listener: TcpListener, router: Router, mut shutdown: watch::Recei
             }
         };
         let Ok(permit) = Arc::clone(&limit).try_acquire_owned() else {
-            // 超出 maxConnections：直接丢弃连接（Node 的 maxConnections 同样是拒绝）
+            // 超出并发连接上限：直接丢弃连接
             drop(stream);
             continue;
         };

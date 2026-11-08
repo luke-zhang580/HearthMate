@@ -1,12 +1,11 @@
 //! 主窗 / 全屏悬浮层 / 独立面板的创建与几何。
 //!
-//! # 与 Electron 的两处差异（待真机复验）
+//! # 两处平台口径（待真机复验）
 //!
-//! 1. **工作区**：Electron 的 `screen.getPrimaryDisplay().workArea` 会扣掉任务栏；
-//!    Tauri 的 [`tauri::window::Monitor::work_area`] 同样给工作区，但在 Linux/X11 上
+//! 1. **工作区**：Tauri 的 [`tauri::window::Monitor::work_area`] 给扣掉任务栏的工作区，但在 Linux/X11 上
 //!    某些 WM 会返回整屏。悬浮层跟窗成功时用的是炉石客户区，回落路径才吃这个值。
-//! 2. **置顶层级**：Electron 有 `screen-saver` 档，Tauri 只有布尔量（见
-//!    [`hm_domain::policy::OVERLAY_ALWAYS_ON_TOP`]）。独占全屏下两者都画不上去（O4）。
+//! 2. **置顶层级**：Tauri 只有布尔量，没有分档（见
+//!    [`hm_domain::policy::OVERLAY_ALWAYS_ON_TOP`]）。独占全屏下画不上去。
 
 use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
 use std::sync::Mutex;
@@ -50,7 +49,7 @@ use crate::window_handles::{main_window, overlay_window, raise_main_window};
 /// 悬浮层页 `overlay.html` 都装配在 `dist/tauri` 根（悬浮层包 `hm-ui-overlay.js` / `_bg.wasm` 同在根下，悬浮层页过
 /// `stageHtml` / `stage_html`、CSP 与 `tauri.conf.json` 逐字相同）。主窗页由 `tauri.conf.json` 的 `app.windows[0].url`
 /// 决定（只能是 `index.html`；r15 删掉 TS 主窗，回退需 revert 删除提交，见 `docs/rust/02-装配现状与出包.md` §7.3），本模块
-/// 不写主窗 URL——托盘 / 单实例 / 深链 / 渲染进程崩溃后的 `reload()` 都按 label [`MAIN_LABEL`] 找窗、不导航。
+/// 不写主窗 URL——托盘 / 单实例 / 深链 / WebView2 渲染进程崩溃后的 `reload()` 都按 label [`MAIN_LABEL`] 找窗、不导航。
 /// 悬浮层与独立面板是运行期建的窗口，路径只能写在这里（建窗 URL 由私有函数 `overlay_window_path` 拼）——改前端布局要跟着改这一行。
 ///
 /// r15（U1 一步到位）：悬浮层与 4 扇独立面板恒载 hm-ui 悬浮层页。r14 的悬浮层引擎试用开关（隐藏设置键、
@@ -166,7 +165,7 @@ impl SavedBounds {
     }
 }
 
-/// TS `extraPanelRequestedSize`。
+/// 面板要的内尺寸：存过的宽 / 高（> 0）照用，否则取缺省 300 × 600；再抬到最小尺寸。
 #[must_use]
 pub fn extra_panel_requested_size(saved: SavedBounds) -> (f64, f64) {
     (
@@ -1013,8 +1012,8 @@ const PANEL_FOCUS: FocusSpec = FocusSpec {
 
 /// 建全屏透明置顶不可聚焦窗。
 ///
-/// `transparent + decorations(false) + always_on_top + skip_taskbar + focusable(false) + focused(false)`
-/// （规格 §2.4，与 Electron 的 `focusable: false` 同口径）。两个焦点参数各管一件事：
+/// `transparent + decorations(false) + always_on_top + skip_taskbar + focusable(false) + focused(false)`。
+/// 两个焦点参数各管一件事：
 ///
 /// - `focusable(false)`：Windows 上 tao 给窗口加 `WS_EX_NOACTIVATE`，**点它也不激活**——
 ///   未锁定时点面板，前台与键盘焦点仍留在炉石（此前只有 `focused(false)`，
@@ -1022,8 +1021,8 @@ const PANEL_FOCUS: FocusSpec = FocusSpec {
 ///   tao 每次按自己的标志位重建扩展样式（穿透开关 `set_ignore_cursor_events` 每拍都可能触发）
 ///   都会重新加上它，不会被穿透切换冲掉；鼠标消息照常送达 WebView（悬停 / 点击 / 指针捕获拖拽），
 ///   D-12 的 Alt 读的是全局键态（`GetAsyncKeyState`），与焦点无关。
-///   代价：全屏层永远收不到键盘，输入框 / 需要键盘的交互只放独立面板窗（`pop.ts` 的
-///   `genPoolSearchEnabled` 等前端设计本就按此约束）。
+///   代价：全屏层永远收不到键盘，输入框 / 需要键盘的交互只放独立面板窗（hm-ui 生成池浏览器的
+///   搜索框只在面板窗带，见 `gen_pool_search_enabled`）。
 /// - `focused(false)`：建窗与之后每次 `show()` 都走 `SW_SHOWNOACTIVATE`（显示不抢焦点）。
 ///
 /// 悬浮层不是用户能关的窗：`CloseRequested` 一律拦下（见 `close_request_plan`）。
@@ -1083,7 +1082,7 @@ pub fn create_overlay_window(app: &AppHandle) -> Result<(), WindowError> {
         ctx.set_own_overlay_hwnd(OVERLAY_LABEL, native_handle(&win));
     }
     attach_lost_window_watcher(app, &win, None);
-    // 渲染进程挂了之后销毁重建
+    // WebView2 渲染进程挂了之后销毁重建
     attach_process_failed_watch(&win);
     Ok(())
 }
@@ -1091,7 +1090,7 @@ pub fn create_overlay_window(app: &AppHandle) -> Result<(), WindowError> {
 /// 建一个独立面板窗。
 ///
 /// `focused(false)`：tao 据此记下「不聚焦」标记，建窗与之后**每次** `show()` 都走
-/// `SW_SHOWNOACTIVATE`，等同 Electron 的 `showInactive()`。否则 Alt-Tab 回炉石、切换对局模式时
+/// `SW_SHOWNOACTIVATE`（显示但不激活）。否则 Alt-Tab 回炉石、切换对局模式时
 /// 面板每次重新显示都走 `SW_SHOW`：要么抢走炉石前台，要么任务栏按钮闪个不停。
 /// 面板**不**设 `focusable(false)`：用户主动点它（搜索框、Tab 键导航）时照常激活、照常收键盘。
 ///
@@ -1160,7 +1159,7 @@ pub fn create_extra_panel_window(app: &AppHandle, panel: ExtraPanel) -> Result<(
         .note_created(hm_domain::policy::LostWindow::Panel(panel));
     ctx.set_own_overlay_hwnd(panel.label(), native_handle(&win));
     attach_lost_window_watcher(app, &win, Some(panel));
-    // 渲染进程挂了之后销毁重建
+    // WebView2 渲染进程挂了之后销毁重建
     attach_process_failed_watch(&win);
     Ok(())
 }
@@ -1211,7 +1210,7 @@ pub fn retitle_extra_panels<R: tauri::Runtime>(app: &AppHandle<R>) -> usize {
 /// 时怎么办。
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 enum CloseRequestPlan {
-    /// 全屏悬浮层：`prevent_close`。它不是用户能关的窗（Electron 版 `focusable: false` 本就轮不到
+    /// 全屏悬浮层：`prevent_close`。它不是用户能关的窗（`focusable(false)` 下本就轮不到
     /// 它收 Alt+F4），显隐走托盘 / 热键 / 设置；这里是 `focusable(false)` 之外的第二道闸。
     /// 我方收尾（主窗关闭 / 退出）一律 `destroy()`，不经 `CloseRequested`，不受影响。
     Prevent,
@@ -1612,7 +1611,7 @@ pub(crate) fn render_failure_dialog_text(logs_dir: &std::path::Path) -> String {
     )
 }
 
-/// 主窗救不回来时告诉用户（Electron 版 `announceMainLoadFailure` 的对位）：Windows 上另起线程弹
+/// 主窗救不回来时告诉用户：Windows 上另起线程弹
 /// 原生「是 / 否」框（不占主线程），选「是」立即重启（此前只有「确定」，没有出路）。
 fn announce_main_render_failure<R: tauri::Runtime>(app: &AppHandle<R>) {
     let text = render_failure_dialog_text(&crate::paths::early_logs_dir());
@@ -2440,8 +2439,8 @@ pub(crate) fn apply_visibility_with(
         .and_then(|c| cached_visibility(c, &label))
         .unwrap_or_else(|| win.query_visible());
     match hm_domain::policy::window_visibility_action(should_show, visible) {
-        // 显示不抢焦点：悬浮层与独立面板建窗时都设了 focused(false)（面板见 IR2-J-03），
-        // tao 的「不聚焦」标记常驻，之后每次 show() 都走 SW_SHOWNOACTIVATE（= Electron showInactive）
+        // 显示不抢焦点：悬浮层与独立面板建窗时都设了 focused(false)（面板见 `create_extra_panel_window`），
+        // tao 的「不聚焦」标记常驻，之后每次 show() 都走 SW_SHOWNOACTIVATE（显示但不激活）
         A::Show => {
             if win.show_window() {
                 note_visibility(ctx, &label, true);
@@ -2518,10 +2517,9 @@ mod tests {
     use hm_domain::policy::{ExtraPanel, MonitorArea};
     use serde_json::json;
 
-    /// r13 w3-switch 切到 WASM 主窗，r15 删掉 TS 主窗（`scripts/lib/mainWindow.mjs`，回退见
-    /// `docs/rust/02-装配现状与出包.md` §7.3）。配置里只有主窗一扇窗、label 仍是 [`hm_domain::labels::MAIN_LABEL`]（帧裁剪 / 托盘 /
-    /// 单实例 / 深链 / reload 都按 label，不看 URL），url 只能是 WASM 主窗 `index.html`——与 `build.rs` 的
-    /// `MAIN_ENTRY` 同一页；悬浮层 / 面板窗运行期建、恒载 hm-ui 悬浮层页（见下面的接线守卫）。
+    /// 配置里只有主窗一扇窗、label 是 [`hm_domain::labels::MAIN_LABEL`]（帧裁剪 / 托盘 / 单实例 / 深链 / reload 都按
+    /// label，不看 URL），url 只能是 WASM 主窗 `index.html`——与 `build.rs` 的 `MAIN_ENTRY` 同一页（回退见
+    /// `docs/rust/02-装配现状与出包.md` §7.3）；悬浮层 / 面板窗运行期建、恒载 hm-ui 悬浮层页（见下面的接线守卫）。
     /// 宿主 CSP 只在 script-src 多 `'wasm-unsafe-eval'`，任何指令都不放行 `'unsafe-eval'` / `'unsafe-inline'`。
     #[test]
     fn tauri_conf_main_window_is_the_wasm_page() {
@@ -3649,7 +3647,7 @@ mod tests {
         use super::{overlay_window_path, OVERLAY_PAGE};
         use hm_domain::policy::EXTRA_PANELS;
 
-        // 与 xtask / scripts 的 mainWindow 口径同值：hm-ui 悬浮层页装在 frontendDist 根，不在 renderer/ 下
+        // 与 xtask `main_window::OVERLAY_PAGE` 同值：hm-ui 悬浮层页装在 frontendDist 根，不在 renderer/ 下
         assert_eq!(OVERLAY_PAGE, "overlay.html");
         assert_eq!(overlay_window_path(None), "overlay.html");
         let urls: Vec<String> = EXTRA_PANELS

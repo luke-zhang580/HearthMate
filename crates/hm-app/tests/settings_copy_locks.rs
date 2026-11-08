@@ -31,7 +31,7 @@ fn rows() -> Vec<SettingRowSchema> {
     settings_ui_schema().rows
 }
 
-/// r7UiBUnits「IR2-G-20：设置行说明 ≤60 字（宿主行表全部 78 行）；超出的细节有「更多说明」键且两种语言都在」
+/// 设置行说明 ≤60 字（宿主行表全部 78 行）；超出的细节有「更多说明」键且两种语言都在。
 #[test]
 fn ir2_g_20_setting_hints_at_most_60_chars() {
     let zh = locale("zh-CN");
@@ -71,7 +71,7 @@ fn ir2_g_20_setting_hints_at_most_60_chars() {
     assert!(long.is_empty(), "这些设置行说明超过 60 字：{long:?}");
 }
 
-/// r7UiBUnits「IR2-G-20：带「实验」角标的行，标签里不再重复「实验性」」
+/// 带「实验」角标的行，标签里不再重复「实验性」。
 #[test]
 fn ir2_g_20_badged_labels_do_not_repeat_badge() {
     let zh = locale("zh-CN");
@@ -98,7 +98,7 @@ fn ir2_g_20_badged_labels_do_not_repeat_badge() {
     }
 }
 
-/// proxyPacHint「IR2-D-02：「更多说明」两语种都在，写清 WPAD → PAC → 固定代理 → 直连与环境变量优先」
+/// 代理模式行的「更多说明」两语种都在，写清 WPAD → PAC → 固定代理 → 直连与环境变量优先。
 #[test]
 fn ir2_d_02_proxy_hint_more_explains_order() {
     let rows = rows();
@@ -138,7 +138,7 @@ fn ir2_d_02_proxy_hint_more_explains_order() {
     }
 }
 
-/// copyR7a「IR2-D-12：「战棋时间窗」行的说明是时间窗自己的，不再借挂 MMR 的「无其它可选切片」」
+/// 「战棋时间窗」行的说明是时间窗自己的，不再借挂 MMR 的「无其它可选切片」。
 #[test]
 fn ir2_d_12_bg_time_slice_hint_is_its_own() {
     let rows = rows();

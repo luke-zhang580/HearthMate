@@ -7,10 +7,9 @@ rust-version.workspace = true
 license.workspace = true
 publish = false
 
-# 更新检查源（D3 / EN-04）：GitHub `owner/repo`，空 = 不检查更新（出厂即空）。build.rs 按行读出、经
+# 更新检查源：GitHub `owner/repo`，空 = 不检查更新（出厂即空）。build.rs 按行读出、经
 # `HM_UPDATE_REPO` 编进二进制（`update::BUNDLED_UPDATE_REPO`）；运行期环境变量 `HEARTHMATE_UPDATE_REPO`
-# 优先，填了非法值即明确关闭。原在仓库根 package.json 的 `hearthmate.updateRepo`（r7-wasm0a：Rust 不再
-# include_str! npm 物件）。只写一行 `update-repo = "owner/repo"`，不要跨行、不要转义。
+# 优先，填了非法值即明确关闭。只写一行 `update-repo = "owner/repo"`，不要跨行、不要转义。
 [package.metadata.hearthmate]
 update-repo = ""
 
@@ -93,7 +92,7 @@ url.workspace = true
 tauri-plugin-single-instance.workspace = true
 
 # Win32 直调：悬浮层穿透命中测试的 GetCursorPos（overlay.rs）、首启语言 GetUserDefaultLocaleName（app.rs）。
-# 密钥：Windows 凭据管理器（Electron safeStorage 的对位物）。非 Windows 走 secrets（crates/hm-app/src/secrets.rs）的
+# 密钥：Windows 凭据管理器。非 Windows 走 secrets（crates/hm-app/src/secrets.rs）的
 # 明文文件回落（目标平台只有 Windows；Linux 的 secret-service 需要 DBus，无头开发机上必然失败，
 # 还会拖进十余个只在 Linux 有意义的依赖）。
 [target.'cfg(windows)'.dependencies]
