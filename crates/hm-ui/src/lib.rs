@@ -4,7 +4,7 @@
 //! 迁移已结束。新实现按 Rust / Leptos 的组件与状态边界维护，不再要求与归档 TS 逐行对应。
 //! 行为契约以 hm-contract 和现有回归场景为准；历史 TS 路径仅作为来源说明。
 //!
-//! 入口按「主窗 main + 悬浮层 overlay」组织（C.md §4.5），**两个 wasm 包**（w-size 报告 §3.5 / §10.5：悬浮层窗
+//! 入口按「主窗 main + 悬浮层 overlay」组织，**两个 wasm 包**（w-size 报告 §3.5 / §10.5：悬浮层窗
 //! 最多 5 个 webview 各实例化一次，只该载自己的代码）。本库放全部模块，两个 bin 各调一个入口函数，悬浮层包的
 //! 调用图里没有主窗页面，链接期就被剥掉：
 //! - [`run_main_window`]（bin `hm-ui`，`index.html`）：主窗壳 [`app::MainApp`]——侧栏导航、页签路由（`pages`）、
@@ -43,7 +43,7 @@ mod tree_de;
 mod ui_text;
 mod value_de;
 
-// 源码门禁（原生单测）：i18n 键存在性、`view!` 属性值里的裸 `>`（r14-p3-misc）
+// 源码门禁（原生单测）：i18n 键存在性、`view!` 属性值里的裸 `>`
 #[cfg(test)]
 mod size_main_tests;
 #[cfg(test)]
@@ -61,7 +61,7 @@ use crate::app::MainApp;
 fn start(entry: boot::Entry) -> boot::Params {
     // panic 文本打到控制台（wasm 里默认只有 `unreachable`）
     console_error_panic_hook::set_once();
-    // 全局致命兜底（TS `bindFatalHandlers`，R-02）：window error / unhandledrejection 与 panic（挂在上一行的
+    // 全局致命兜底：window error / unhandledrejection 与 panic（挂在上一行的
     // hook 之后）→ 顶部致命横幅 + `renderer-log` 落主进程日志；须在挂载之前
     fatal::install();
     boot::Params::from_location(entry)

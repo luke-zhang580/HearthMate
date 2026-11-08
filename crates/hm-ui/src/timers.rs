@@ -1,11 +1,11 @@
-//! 计时句柄原样存、原样清（r14-timers；fix13-tip 在 `app/delegates.rs` 的写法抽成共用助手，主窗包与悬浮层包共用）。
+//! 计时句柄原样存、原样清（fix13-tip 在 `app/delegates.rs` 的写法抽成共用助手，主窗包与悬浮层包共用）。
 //!
 //! leptos 的计时句柄是 **i32**：`TimeoutHandle(i32)` / `IntervalHandle(i32)`（leptos_dom 0.8.8 `helpers.rs:266` /
 //! `:411`），挂计时走 web-sys `set_timeout_with_callback_and_timeout_and_arguments_0`（返回 `Result<i32, _>`，
 //! `helpers.rs:320-326`），清除走 `clear_timeout_with_handle(i32)` / `clear_interval_with_handle(i32)`（`:272` / `:417`）。
 //! wasm-bindgen 按 ToInt32 收 JS 返回值：D2 截图台（Playwright `clock.install`）的假时钟 id 从 1e12 起，
 //! `1000000000011` 截成 `-727379957`，`clearTimeout` 清了个不存在的 id（静默无效）——去抖多跑、悬停计时到点照出、
-//! toast / 宽限计时清不掉，截图里出现「只有 WASM 才有」的差异（fix13-tip 报告 §1 / §5）。真机 WebView2 / WKWebView
+//! toast / 宽限计时清不掉，截图里出现「只有 WASM 才有」的差异。真机 WebView2 / WKWebView
 //! 的原生 id 是从 1 起的小整数，i32 装得下，不受影响。
 //!
 //! 这里同 TS 存 `ReturnType<typeof setTimeout>` 的原数：返回值是 JS 数值，按 f64 的位存进 [`Timer`]，清的时候把同一个
@@ -95,7 +95,7 @@ pub(crate) fn timeout(cb: impl FnOnce() + 'static, delay: Duration) -> Option<Ti
 
 fn timeout_boxed(cb: Box<dyn FnOnce()>, delay: Duration) -> Result<Timer, JsValue> {
     // 同 leptos `closure_once`（`helpers.rs:150-161`）：FnMut 包 FnOnce 的 `Closure::new` + `into_js_value()`，JS 函数被
-    // 回收时 Rust 闭包随之释放，被 clear 取消、从未调用的计时也一样（R13-X10，与 int/r13 49ef34b1 的 tip 计时同写法）。
+    // 回收时 Rust 闭包随之释放，被 clear 取消、从未调用的计时也一样（与 int/r13 49ef34b1 的 tip 计时同写法）。
     // 不用 `Closure::once_into_js`：它只在被调用时释放，取消的计时（去抖 / 悬停最常见）连同捕获的元素永久泄漏。
     // 也不把 `Closure` 存进 [`Timer`]、clear 时 drop：回调里嵌套触发 clear 会 drop 正在执行的闭包（[`Timer`] 只存 id）。
     let mut cb = Some(cb);
@@ -239,7 +239,7 @@ mod tests {
 
     /// A10 白名单：K2 crate 级 lint：扫 hm-ui 全部生产源码，禁 leptos 的 i32 计时句柄 / 挂计时入口、web-sys 的 i32
     /// 清除入口与 `once_into_js`（不写死某函数某段写法；原生测试无 JS 计时器可驱动行为）。
-    /// 源码锁（r14-timers）：hm-ui 生产代码里不再出现 leptos 的 i32 计时句柄 / 挂计时入口与 web-sys 的 i32 清除入口，
+    /// 源码锁：hm-ui 生产代码里不再出现 leptos 的 i32 计时句柄 / 挂计时入口与 web-sys 的 i32 清除入口，
     /// 要存句柄的计时一律经本模块（[`timeout`] / [`interval`] / [`timeout_js`]）。
     #[test]
     fn hm_ui_source_has_no_i32_timer_handles() {
@@ -250,7 +250,7 @@ mod tests {
             "set_interval_with_handle",
             "clear_timeout_with_handle",
             "clear_interval_with_handle",
-            // R13-X10：只在被调用时释放，被 clear 取消的计时连同捕获的元素泄漏
+            // 只在被调用时释放，被 clear 取消的计时连同捕获的元素泄漏
             "once_into_js",
         ];
         let sources = production_sources();

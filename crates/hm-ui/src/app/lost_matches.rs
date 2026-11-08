@@ -54,7 +54,7 @@ fn show(ctx: AppCtx, key: &'static str, n: i64) {
     let dict = ctx.tr.now();
     let n_text = n.to_string();
     let vars = [("n", n_text.as_str())];
-    // 多局句带局数，按复数取（英文 `.one` 变体，D1-10）；键写字面量，两版 i18n 审计才认得出它的 `.one` 变体
+    // 多局句带局数，按复数取（英文 `.one` 变体）；键写字面量，两版 i18n 审计才认得出它的 `.one` 变体
     let text = match key {
         "lostMatch.toastMany" => dict.format_plural("lostMatch.toastMany", n, &vars),
         _ => dict.format(key, &vars),

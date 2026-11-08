@@ -1,11 +1,11 @@
 //! 主窗的两个文档级委托（M-00「全局框架」）：
 //!
-//! 1. **自绘 tooltip** `#hm-tip`（TS `ui/tip.ts`）：模板、落位、350 ms 计时与原生 `title` 暂存在两窗共用的
+//! 1. **自绘 tooltip** `#hm-tip`：模板、落位、350 ms 计时与原生 `title` 暂存在两窗共用的
 //!    [`crate::tip`]，这里只挂主窗的监听，并按模态框挡锚点：**模态框**（`showModal()` 打开的 `dialog:modal`）开着时
 //!    框外是 inert 的，TS 的委托收不到那里的指针 / 焦点事件，开框前挂上的计时由开框时焦点移走的 `focusout` 收掉。这里不
 //!    依赖那一下事件，直接按 inert 口径判：框外锚点不挂、不出，开框前已挂上 / 已显示的随后收起（w-d2b D-5，见
 //!    [`behind_modal`]）。滚动 / 失焦 / Esc 立即收起。
-//! 2. **下拉菜单收起**（TS `ui/disclosure.ts`，IR2-G-19）：`details.hero-more` / `details.decklib-more`
+//! 2. **下拉菜单收起**：`details.hero-more` / `details.decklib-more`
 //!    在菜单外按下指针、焦点移出、Esc 时收起，Esc 且焦点在菜单里时回到它的 `<summary>`。
 //!
 //! 两者都挂在 document 上（捕获阶段），页面重建节点也不用重新绑定；安装一次，伴随页面整个生命周期。

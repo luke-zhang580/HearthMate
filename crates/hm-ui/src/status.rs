@@ -25,7 +25,7 @@ use crate::perf::{self, FrameHooks};
 /* ───────────────────────── PoC 帧形状 ───────────────────────── */
 //
 // 健康汇总宿主暂无契约类型（台账 M-00 的 VM 缺口 `StatusVM.health`，w1-host 在补）。PoC 保留自己的
-// 样例帧形状；正式状态页（批 2）读宿主 VM。
+// 样例帧形状；正式状态页读宿主 VM。
 
 /// 结论条复述的那一行（对应 TS `app.ts` 的 `ErrRowSummary`：行名 + 短因）。
 #[derive(Debug, Clone, PartialEq, Default, Serialize, Deserialize)]
@@ -35,7 +35,7 @@ struct RowSummary {
     reason: String,
 }
 
-/// 状态页健康汇总（对应 TS `app.ts` 的 `HealthCounts`）。
+/// 状态页健康汇总。
 #[derive(Debug, Clone, PartialEq, Default, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase", default)]
 struct HealthVM {

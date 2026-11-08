@@ -1,4 +1,4 @@
-//! 悬浮层卡牌大图宿主 `#card-pop`（WASM 批 4 O-07b，w4-zoom）：TS `overlay.ts` `createOverlayCardPop` 的选项
+//! 悬浮层卡牌大图宿主 `#card-pop`：TS `overlay.ts` `createOverlayCardPop` 的选项
 //! （1700–1730）、`findCardRow`（1590）、`fitPopToViewport` / `positionPop`（1760–1840），`shared/cardPop.ts` 里
 //! 悬浮层配置走的分支（`guardPopLeave`、`possiblePool` / `showPoolOnly`、`clickToPin`、`mouseCtrlPin`、`asyncArt`、
 //! `hideWhenDetailAnchorLost`、`buildMetaLine`、`onDetails` / `onPinChange` / `onHide`、`genPoolSearch`），以及
@@ -12,7 +12,7 @@
 //! - 文字浮窗打开时清空卡图会话（TS 只换 DOM、控制器状态照留，之后一帧 `reconcile` 会把文字浮窗挪回旧卡牌行旁）；
 //!   协同高亮照 TS 留到文字浮窗收起（`hide_text_pop` → 完整 hide → `onHide`）才清。
 //! - 图例让位（TS `releaseLegend`：指针落到卡牌锚点就摘 `.text-mode`）不单做：卡图 250 ms 后接管时文字浮窗整体撤掉。
-//! - 「可能的牌」不经 DOM 里的 JSON（TS `data-possible-json`）：锚点只挂 `data-possible-pool="1"`，候选由
+//! - 「可能的牌」不经 DOM 里的 JSON：锚点只挂 `data-possible-pool="1"`，候选由
 //!   [`OverlayZoomCfg::possible_of`] 按行身份回查当前帧。
 
 use std::cell::Cell;
@@ -61,12 +61,12 @@ pub(crate) struct OverlayZoomCfg {
     /// 锚点的候选池（不订阅）：不是候选池锚点（没有 `data-possible-pool="1"`）为 `None`；是的话为本帧那一行的候选，
     /// 可能为空（未知生成牌没有候选列表）
     pub possible_of: fn(&Element) -> Option<Vec<PossibleCardVM>>,
-    /// 详情到达（TS `onDetails` → `popSynergy.note`）：cardId、详情、锚点的候选（TS `anchor.dataset.possibleIds`）、
+    /// 详情到达：cardId、详情、锚点的候选、
     /// 当前是否钉住
     pub on_details: fn(&str, &CardDetailVM, &[PossibleCardVM], bool),
     /// 详情来源变更或开始新请求：清理旧详情的协同缓存。
     pub on_details_invalidated: fn(),
-    /// 钉住态变化（TS `onPinChange` → `popSynergy.setLocked`）
+    /// 钉住态变化
     pub on_pin_change: fn(bool),
     /// 收起（TS `onHide`：清协同高亮与内存悬停缓存）
     pub on_hide: fn(),
@@ -86,7 +86,7 @@ struct TextPop {
     place: fn(&HtmlElement, &DomRect),
 }
 
-/// 「可能的牌」来源（TS `buildPopSideBlocks` 的 `usePossible`）：不用 / 用创建者 `related` / 用锚点那一行的候选。
+/// 「可能的牌」来源：不用 / 用创建者 `related` / 用锚点那一行的候选。
 #[derive(Clone, Debug, Default, PartialEq)]
 enum PossibleSrc {
     #[default]
@@ -99,7 +99,7 @@ enum PossibleSrc {
 
 /// 父模块在差异点调的函数（只在本文件实现）。
 pub(super) struct OverlayOps {
-    /// 没有卡面身份的锚点（TS `showPoolOnly`）
+    /// 没有卡面身份的锚点
     pub(super) show_pool_only: fn(&OverlayHost, ShowReq),
     /// 每次 show 之前：撤文字浮窗、清 meta 行、定「可能的牌」来源
     pub(super) begin_show: fn(&OverlayHost, Option<&Element>, bool),
@@ -110,9 +110,9 @@ pub(super) struct OverlayOps {
     pub(super) invalidate_details: fn(&OverlayHost),
     pub(super) on_pin_change: fn(&OverlayHost, bool),
     pub(super) on_hide: fn(&OverlayHost),
-    /// 落位前裁高（TS `fitPopToViewport`）
+    /// 落位前裁高
     pub(super) fit: fn(&HtmlElement),
-    /// 全文档按 cardId 找回锚点（TS `findCardRow`）
+    /// 全文档按 cardId 找回锚点
     pub(super) find_anchor: fn(&str) -> Option<Element>,
     pub(super) in_hover_root: fn(&OverlayHost, &Node) -> bool,
     /// TS `guardPopLeave`：返回 true = 这次 mouseleave 不算离开
@@ -146,7 +146,7 @@ pub(super) struct OverlayHost {
 thread_local! {
     /// 文字浮窗的打开序号：rAF 落位时核对，期间换了内容 / 收起就不再落旧位置
     static TEXT_GEN: Cell<u64> = const { Cell::new(0) };
-    /// 穿透鼠标事件上的 ctrlKey 上一值（TS `prevCtrlKey`）
+    /// 穿透鼠标事件上的 ctrlKey 上一值
     static PREV_CTRL: Cell<bool> = const { Cell::new(false) };
     /// 悬浮层专属监听器只挂一次
     static LISTENING: Cell<bool> = const { Cell::new(false) };
@@ -242,7 +242,7 @@ fn side_present(pool_only: bool, possible: &PossibleSrc, det: Option<&CardDetail
     }
 }
 
-/// 点击行（TS `clickToPin`）：再点已钉住、正显示的同一张 = 收起。
+/// 点击行：再点已钉住、正显示的同一张 = 收起。
 fn click_closes(same_card: bool, pinned: bool, visible: bool) -> bool {
     same_card && pinned && visible
 }
@@ -253,7 +253,7 @@ fn point_in_rect(x: f64, y: f64, left: f64, right: f64, top: f64, bottom: f64) -
 }
 
 /// 网格列数（TS `colsOf`：`data-cols` 是正数就用它，否则 `.two-col` 2、其余 1）。`data-cols` 由
-/// `card_zoom::pop_rel_gallery_cols` 按整数写，这里按正整数读（W-7：不链 Rust 的浮点解析）。
+/// `card_zoom::pop_rel_gallery_cols` 按整数写，这里按正整数读（不链 Rust 的浮点解析）。
 fn grid_cols(data_cols: Option<&str>, two_col: bool) -> f64 {
     match data_cols.and_then(|v| v.trim().parse::<u32>().ok()) {
         Some(n) if n > 0 => f64::from(n),
@@ -435,9 +435,9 @@ fn guard_leave(pop: &HtmlElement, ev: &MouseEvent) -> bool {
     )
 }
 
-/* ───────────────────────── 裁高（TS fitPopToViewport） ───────────────────────── */
+/* ───────────────────────── 裁高 ───────────────────────── */
 
-/// 删网格尾部若干行（TS `trimRows`），返回按行数算的删除量；`trimmed` 累加删掉的张数。
+/// 删网格尾部若干行，返回按行数算的删除量；`trimmed` 累加删掉的张数。
 fn trim_rows(grid: &HtmlElement, rows_to_drop: f64, trimmed: &mut u32) -> f64 {
     let cols = grid_cols(
         grid.get_attribute("data-cols").as_deref(),
@@ -495,7 +495,7 @@ fn note_trimmed(pop: &HtmlElement, trimmed: u32, tr: Tr) {
 
 /// TS `fitPopToViewport`：弹层大体鼠标穿透、无法滚动，超高时先把卡条网格切双列（收藏式完整卡面已是多列，跳过），
 /// 再从尾部逐行裁掉并累加到「还有 N 张」；生成池网格已分页，不裁行；仍超高时一次算出卡图 `max-height`。
-/// 布局读取有上限（切列后 1 次、批量删行后 1 次、校正后 1 次、卡图压缩后 1 次，O-15）。
+/// 布局读取有上限（切列后 1 次、批量删行后 1 次、校正后 1 次、卡图压缩后 1 次）。
 ///
 /// 裁掉的是 Leptos 建的网格子节点（与 TS 一样直接摘 DOM）：这些格子之后只会随整块侧栏重建一起换掉，
 /// 摘掉的节点上残留的回退链更新只落在游离节点上，不影响文档。
@@ -588,9 +588,9 @@ fn fit_pop_to_viewport(pop: &HtmlElement) {
     }
 }
 
-/* ───────────────────────── 文字模式（TS cardPopText.ts） ───────────────────────── */
+/* ───────────────────────── 文字模式 ───────────────────────── */
 
-/// 打开文字浮窗（TS `openTextPop`）：撤掉卡图（互斥）、`#card-pop` 只留 `.text-mode`，内容换成
+/// 打开文字浮窗：撤掉卡图（互斥）、`#card-pop` 只留 `.text-mode`，内容换成
 /// `.pop-text > .t + rows()`，上屏后按 `place` 落位。悬浮层宿主没挂时什么也不做。
 pub(crate) fn open_text_pop(
     title: &str,
@@ -685,7 +685,7 @@ fn on_click(ev: &Event) {
     });
 }
 
-/// 悬浮层 focusable:false：用穿透鼠标事件上的 ctrlKey 上升沿模拟按 Ctrl（TS `mouseCtrlPin`）。
+/// 悬浮层 focusable:false：用穿透鼠标事件上的 ctrlKey 上升沿模拟按 Ctrl。
 fn on_mousemove(ev: &Event) {
     let Some(me) = ev.dyn_ref::<MouseEvent>() else {
         return;
@@ -775,8 +775,8 @@ fn install_overlay_listeners() {
 
 /* ───────────────────────── 视图 ───────────────────────── */
 
-/// 「可能的牌」区块（TS `buildPopSideBlocks` 的 usePossible 分支）：`.pop-related-wrap.pop-possible`。全部列出
-/// （MARK-1），网格超高时在区块内滚动，裁高不裁这一块。
+/// 「可能的牌」区块（TS `buildPopSideBlocks` 的 usePossible 分支）：`.pop-related-wrap.pop-possible`。全部列出，
+/// 网格超高时在区块内滚动，裁高不裁这一块。
 fn possible_section(cards: &[CardLiteVM], tr: Tr, locale: &'static str) -> Option<AnyView> {
     let group = pop_rel_group(
         "pop-title",
@@ -788,7 +788,7 @@ fn possible_section(cards: &[CardLiteVM], tr: Tr, locale: &'static str) -> Optio
     Some(view! { <div class="pop-related-wrap pop-possible">{group}</div> }.into_any())
 }
 
-/// 侧栏（TS `buildPopSideBlocks` → `mountPopRelated`）：纯池子锚点立即铺池；其余详情到达后铺
+/// 侧栏：纯池子锚点立即铺池；其余详情到达后铺
 /// [可能的牌 | 来源 / 衍生物] + 动态关联。
 fn side_view(st: ZoomStore, host: OverlayHost) -> impl IntoView {
     move || {
@@ -984,7 +984,7 @@ mod tests {
         assert_eq!(fit_more_total(None, 5), 5);
         assert_eq!(fit_more_total(Some(5), 2), 7);
         assert_eq!(fit_more_total(Some(4), 0), 4);
-        // 上次值读不出（TS 的 NaN）/ 负数按 0
+        // 上次值读不出/ 负数按 0
         for bad in ["NaN", "-3", "", "x", "2.5"] {
             assert_eq!(fit_more_total(trimmed_attr(Some(bad)), 2), 2, "{bad:?}");
         }

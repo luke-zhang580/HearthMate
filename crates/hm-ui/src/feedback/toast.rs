@@ -5,7 +5,7 @@
 //!   `components-main.css`（CSS 零改动）。
 //!
 //! 规格：ok / info 4 s、warn 6 s、**err 常驻带关闭键**；hover 暂停（移开重新计满时长）；最多叠 3 条，
-//! 叠满时挤掉最旧的一条**可自动消失、无动作**的（IR2-G-09）——常驻条与带动作的条受保护（`data-keep`），
+//! 叠满时挤掉最旧的一条**可自动消失、无动作**的——常驻条与带动作的条受保护（`data-keep`），
 //! 全是受保护的条时允许叠到 5 条，再多才挤最旧的。没有宿主（`ToastHost` 未挂）时打到控制台，不静默吞掉。
 //!
 //! 实现：条目放在宿主组件创建的信号里（条目是 `Send` 的纯数据）；动作回调（`Fn() + 'static`，不必
@@ -64,7 +64,7 @@ impl ToastKind {
     }
 }
 
-/// 可选项（TS `ToastOptions`）。
+/// 可选项。
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
 pub struct ToastOpts {
     /// 强制常驻（err 默认常驻，无需显式传）
@@ -84,7 +84,7 @@ pub fn effective_duration_ms(kind: ToastKind, opts: ToastOpts) -> u32 {
     }
 }
 
-/// 叠满腾位（TS `makeRoom`）：返回按序要挤掉的下标（对照的是挤之前的列表）。
+/// 叠满腾位：返回按序要挤掉的下标（对照的是挤之前的列表）。
 /// `keeps[i]` = 第 i 条受保护（常驻或带动作）。
 pub fn evictions(keeps: &[bool]) -> Vec<usize> {
     const MAX_STACK: usize = 3;
@@ -224,12 +224,12 @@ fn push(kind: ToastKind, text: String, action: Option<(String, Rc<dyn Fn()>)>, o
     }
 }
 
-/// 显示一条 toast（WASM-BRIEF-w1 §2 约定签名）。
+/// 显示一条 toast。
 pub fn toast(kind: ToastKind, text: String) {
     push(kind, text, None, ToastOpts::default());
 }
 
-/// 带一个文字动作的 toast（WASM-BRIEF-w1 §2 约定签名）：点动作后执行回调并收起。
+/// 带一个文字动作的 toast：点动作后执行回调并收起。
 /// `duration_ms = 0` 用该档默认时长；带动作的条受保护、不会被后来的「已保存」挤掉。
 pub fn toast_with_action(
     kind: ToastKind,
@@ -319,7 +319,7 @@ fn toast_view(item: ToastItem, tr: Tr) -> impl IntoView {
             </button>
         }
     });
-    // 常驻条必须给关闭键（§4.3 err 常驻带 i-close）；读作「关闭」（D1-05）
+    // 常驻条必须给关闭键（§4.3 err 常驻带 i-close）；读作「关闭」
     let close = (duration_ms == 0).then(|| {
         view! {
             <button

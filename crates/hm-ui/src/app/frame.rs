@@ -1,4 +1,4 @@
-//! 主窗投影 [`MainState`]：主窗包的整帧解码类型（体积规约 W-10；w-size 报告 §3.6 / §7 R-2）。
+//! 主窗投影 [`MainState`]：主窗包的整帧解码类型（体积规约 W-10）。
 //!
 //! 宿主每帧发的是整份 `hm_contract::types::AppState`（32 个顶层字段，含悬浮层专属的阶段机 / 面板 VM 与对局态
 //! 子树）；主窗各页只读其中 14 个。`MainState` 只声明这 14 个：字段名、serde 口径与 `AppState` 逐一相同
@@ -34,7 +34,7 @@
 //! `meta_stats` / `meta_stats_sources` / `meta_stats_sample`；悬浮层专属 `overlay` / `counter_badges` /
 //! `arena_draft` / `opp_panel` / `deck_panel` / `bg_panel`。
 //!
-//! **设置的原始 JSON**（[`MainState::settings_json`]，r13 w3-size-r13）：设置页的依赖规则 / 档位 / 行值按 camelCase 键名取值，
+//! **设置的原始 JSON**（[`MainState::settings_json`]）：设置页的依赖规则 / 档位 / 行值按 camelCase 键名取值，
 //! 要一份 `AppSettings` 线上形状的映射。此前设置页每帧把 `settings` 整份再序列化一遍（`AppSettings: Serialize` 只为这一处
 //! 链进主窗包）；现在交付时把帧里的 `settings` 子树原样拿走（[`Frame::keep_raw`]，按值移出、不拷贝），只把数规整成
 //! `AppSettings` 序列化会给的形态（[`settings_wire_map`]），两者逐键相等（单测锁住）。不进 serde：投影字段、线上键都不变。
@@ -89,7 +89,7 @@ pub struct MainState {
 }
 
 impl Frame for MainState {
-    // 投影的 14 个顶层键（线上名，按 `AppState` 声明序；契约单源，宿主按同一张表裁主窗投影的订阅，r14-frame-keys）
+    // 投影的 14 个顶层键（线上名，按 `AppState` 声明序；契约单源，宿主按同一张表裁主窗投影的订阅）
     const KEYS: &'static [&'static str] = &hm_contract::ipc::MAIN_PROJECTION_KEYS;
     const AUDIENCE: Option<&'static str> = Some(hm_contract::ipc::STATE_STREAM_AUDIENCE_MAIN);
 

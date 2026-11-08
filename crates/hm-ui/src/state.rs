@@ -1,9 +1,9 @@
-//! 整帧状态入口（WASM-BRIEF-w1 §2）：宿主三条状态流 → 合帧 → 按窗口的解码类型解出 → 整帧信号（主窗是
+//! 整帧状态入口：宿主三条状态流 → 合帧 → 按窗口的解码类型解出 → 整帧信号（主窗是
 //! `AppCtx.state`）。
 //!
 //! 合帧语义 [`FrameMerger`] 移植自 TS `tauri/api.ts` 的 `createStateBridge`（TS 期由 `src/test/tauriBridge.test.ts`
-//! 锁定，C3-02 / IR-G-05；两份 TS 已随 r15 删除，现由本模块的原生单测锁定）：
-//! - `state` 热帧按 `seq` 单调去旧；热帧不带低频分片（[`SHARD_KEYS`]）与字典（M-04），交付前把最近
+//! 锁定，两份 TS 已随 r15 删除，现由本模块的原生单测锁定）：
+//! - `state` 热帧按 `seq` 单调去旧；热帧不带低频分片（[`SHARD_KEYS`]）与字典，交付前把最近
 //!   一份分片合回去；
 //! - `state-shard` / `i18n` 推送不带 seq：到达时按「已知最新 seq + 1」记数据年龄并挂起，随后那条
 //!   `state` 到了再确认成它的 seq；`get-state` 回包（完整快照）只在自己的 seq 不小于这个年龄时才覆盖
@@ -11,11 +11,11 @@
 //! - 交付给订阅者的帧按 seq 去重（`deliveredSeq`）；交付的帧解不出契约（分片还没到时的热帧）时退回闸门
 //!   （[`FrameMerger::reject_delivery`]），晚到的快照 / 分片补齐后同一帧照样补交付。
 //!
-//! **按窗口的键集**（r14-frame-keys，w3-size-r13 §3.2）：合帧器只拷、只留本窗口解码的顶层键（[`Frame::KEYS`]，主窗是
+//! **按窗口的键集**：合帧器只拷、只留本窗口解码的顶层键（[`Frame::KEYS`]，主窗是
 //! `hm_contract::ipc::MAIN_PROJECTION_KEYS` 的 14 键）——快照 / 热帧里别的键收下就丢、不进 `last`，推送来的分片不在表里的
 //! 不存，交付时不再每帧深拷贝主窗不读的 metaStats（宿主上限 1 万张卡，0.3–3 MB）与对局态子树。键表为空（缺省）时与
 //! 改造前逐行同义。订阅时另把 [`Frame::AUDIENCE`] 声明给宿主（`subscribe-state-stream` 的 `audience`），宿主经 Channel
-//! 就不再写这些键；首帧 `get-state` 带同一声明（`snapshot_args`，r14-getstate-audience），回包同样只有这些键与字典。
+//! 就不再写这些键；首帧 `get-state` 带同一声明（`snapshot_args`），回包同样只有这些键与字典。
 //! 事件回落仍是全量（全局事件只有一份载荷），由这里的键集兜住。
 //!
 //! 与 TS 的两处有意差异（行为等价，省拷贝）：
@@ -205,7 +205,7 @@ impl FrameMerger {
         }
     }
 
-    /// `state-shard` 推送：总是最新的，照收，年龄记下界并挂起（TS `adoptPushedShards`）。本窗口不解的分片不存；
+    /// `state-shard` 推送：总是最新的，照收，年龄记下界并挂起。本窗口不解的分片不存；
     /// 载荷按值拿走、不再拷贝。
     pub fn on_shard(&mut self, payload: Value) {
         let Value::Object(mut map) = payload else {
@@ -233,7 +233,7 @@ impl FrameMerger {
         self.deliver()
     }
 
-    /// `get-state` 回包（完整快照）：收进快照 → 交付（TS `getState`）。
+    /// `get-state` 回包（完整快照）：收进快照 → 交付。
     pub fn on_snapshot(&mut self, payload: Value) -> Delivery {
         self.keep_newest(payload);
         self.deliver()
@@ -329,7 +329,7 @@ impl FrameMerger {
 
 /// 合好的整帧 → 本窗口的解码类型（[`Frame::decode`]；在 `&Value` 上就地解，不再拷一份；帧里本窗口不读的键按未知字段跳过）。后端是只认
 /// 对象形态结构体的 [`crate::value_de::ObjDe`]（与 `serde_json` 的 `&Value` 后端同口径，只少了「数组按位置读成结构体」
-/// 那一路的代码，w4-size）；回包解码（`bridge`）用同一个后端，契约类型在 wasm 里只编一份。
+/// 那一路的代码）；回包解码（`bridge`）用同一个后端，契约类型在 wasm 里只编一份。
 pub fn decode_frame<F: Frame>(frame: &Value) -> Result<F, serde_json::Error> {
     F::decode(frame)
 }
@@ -384,7 +384,7 @@ fn deliver_to<F: Frame>(
     rejected
 }
 
-/// `get-state` 的具名参数（r14-getstate-audience）：声明了受众（[`Frame::AUDIENCE`]）的窗口带上 `audience`，宿主按同一张
+/// `get-state` 的具名参数：声明了受众（[`Frame::AUDIENCE`]）的窗口带上 `audience`，宿主按同一张
 /// 键表只回本窗口收的顶层键与字典；不声明时不带参数（`null`），与 TS 桥同口径，回包与改造前相同。
 fn snapshot_args(audience: Option<&str>) -> Value {
     audience.map_or(Value::Null, |audience| {
@@ -401,7 +401,7 @@ fn snapshot_args(audience: Option<&str>) -> Value {
 /// 落致命横幅；`get-state` 的完整快照合帧后仍解不进本窗口的解码类型（契约漂移，不是「分片还没到」）同样交给它
 /// （横幅 + `renderer-log`；r13 w3-parity-fix P3，此前只进控制台、整窗停在空壳）。热帧解码失败维持只 warn、等下一帧。
 /// 订阅失败（Channel 与事件回落都没挂上）时不发 `renderer-ready`（同 TS：`ready` 拒绝则补发请求不出），改挂「未处理的
-/// 错误」横幅（[`stream_failure_detail`]；LOG-r13 §6.3 P3，此前只进控制台，窗口停在首帧快照上、用户无从知道）。
+/// 错误」横幅（[`stream_failure_detail`]；此前只进控制台，窗口停在首帧快照上、用户无从知道）。
 fn start_host<F: Frame>(state: FrameSignal<F>, tr: Tr, on_init_error: Rc<dyn Fn(String)>) {
     let merger = Rc::new(RefCell::new(FrameMerger::with_keys(F::KEYS)));
     leptos::task::spawn_local(async move {
@@ -642,7 +642,7 @@ mod tests {
         assert!(decode(&frame).is_err(), "缺 settings 等必填分片");
     }
 
-    /// NEW-hmui-b1-13：首帧前热帧（seq 18）先到、解不出契约 → 退回闸门；晚到的 get-state 快照（seq 17）带来分片后，
+    /// 首帧前热帧（seq 18）先到、解不出契约 → 退回闸门；晚到的 get-state 快照（seq 17）带来分片后，
     /// 同一帧合回分片补交付，之后不再重复交付。
     #[test]
     fn rejected_hot_frame_is_redelivered_once_late_snapshot_brings_shards() {
@@ -762,7 +762,7 @@ mod tests {
         );
     }
 
-    /// w3-perf-churn：每帧都自带同一份字典（整帧补发、get-state 回包、D2 替身的 `state` 推送）时只在首帧交付字典；
+    /// 每帧都自带同一份字典（整帧补发、get-state 回包、D2 替身的 `state` 推送）时只在首帧交付字典；
     /// 内容变了（同 seq 快照 / `i18n` 推送 / 带新字典的帧）照常交付。
     #[test]
     fn identical_dict_is_not_redelivered() {
@@ -808,7 +808,7 @@ mod tests {
         );
     }
 
-    /* ─────────── r14-frame-keys：按窗口的键集 ─────────── */
+    /* ─────────── 按窗口的键集 ─────────── */
 
     /// 不覆写键集 / 受众的解码类型（`Frame` 的缺省常量）：整帧照收。
     #[derive(serde::Deserialize)]
@@ -931,7 +931,7 @@ mod tests {
         assert_eq!(whole.lang(), "zh-CN");
     }
 
-    /* ─────────── r14-getstate-audience：首帧 `get-state` 带受众 ─────────── */
+    /* ─────────── 首帧 `get-state` 带受众 ─────────── */
 
     /// 首帧 `get-state` 带本窗口声明的受众：主窗是 `{"audience":"mainProjection"}`；不声明的窗口不带参数（`null`），同改造前。
     /// 接线：`start_host` 发的就是 [`snapshot_request`]`::<F>()`。
@@ -957,7 +957,7 @@ mod tests {
         assert_eq!(snapshot_request::<Whole>(), ("get-state", Value::Null));
     }
 
-    /// LOG-r13 §6.3 P3（fix14-prereq）：状态流订阅失败（Channel 与事件回落都没挂上）挂「未处理的错误」横幅，同 TS——
+    /// 状态流订阅失败（Channel 与事件回落都没挂上）挂「未处理的错误」横幅，同 TS——
     /// `rendererReady()` 的 `ready.then(…)` 拒绝没人接 → 全局 `unhandledrejection` → `showFatalBanner(reason, 'unhandled')`，
     /// 横幅原文是拒绝值本身。此前只进控制台：窗口停在首帧快照上不再更新，用户无从知道。
     #[test]

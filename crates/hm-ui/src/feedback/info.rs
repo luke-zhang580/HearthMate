@@ -20,7 +20,7 @@ use web_sys::{Document, Element, HtmlDialogElement, HtmlElement};
 
 use crate::i18n::Tr;
 
-/// 说明框的一颗动作按钮（TS `InfoDialogAction`）：`button.btn.secondary[data-info-action=<键>]`，排在「关闭」之前。
+/// 说明框的一颗动作按钮：`button.btn.secondary[data-info-action=<键>]`，排在「关闭」之前。
 pub struct InfoAction {
     /// 按钮文案键（同时写进 `data-info-action`）
     pub label_key: &'static str,
@@ -135,7 +135,7 @@ fn restore_focus() {
     }
 }
 
-/// 打开说明框（TS `showInfoDialog`）：标题 + `build` 往清空后的正文里铺内容 + `actions`（插在常驻「关闭」之前），
+/// 打开说明框：标题 + `build` 往清空后的正文里铺内容 + `actions`（插在常驻「关闭」之前），
 /// 焦点落到「关闭」。已开着时就地换内容（焦点记忆保留第一次打开时的触发元素）。宿主缺失返回 `false`。
 pub fn show_info(title: &str, build: impl FnOnce(&InfoBody), actions: Vec<InfoAction>) -> bool {
     let Some(tr) = HOST.get() else {

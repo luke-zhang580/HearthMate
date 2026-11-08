@@ -1,4 +1,4 @@
-//! 公共卡牌行：`src/renderer/src/shared/cardRow.ts` 的 `buildCardRow` 移植（WASM 批 1，w1-cards）。
+//! 公共卡牌行：`src/renderer/src/shared/cardRow.ts` 的 `buildCardRow` 移植。
 //!
 //! DOM 与 TS 逐节点一致，槽位按 UI-DESIGN-SPEC §3.3 固定为
 //! `[.shade][.gem][.name > span][.marks][.cnt][.pct]`（`.marks` 只在有标记时出现，`.pct` 只在调用方要这一列
@@ -11,7 +11,7 @@
 //! 语义五通道（同在 §3.3）里本组件出四个，落位与 TS 相同：① 关联 `.linked` + `i-link` 标记；② 品质 `.q-N`（行与宝石）+
 //! marks 槽同色图标；④ 不可用 `.depleted / .excluded / .guessSeen`；⑤ 焦点 `.arena-offer-best` + `.cnt.best`。
 //! ③ 费用变化不由本组件出（原先只有已撤的我方手牌行用），对手手牌的费用修正另画、用同一组色令牌。marks 槽优先级：
-//! 品质 > 关联 > 来源，超过两枚时只画 1 枚 + 「+n」（IR-H2-06）。
+//! 品质 > 关联 > 来源，超过两枚时只画 1 枚 + 「+n」。
 //!
 //! 与 TS 的差异（报告里逐条列出）：卡图背景同步写入（TS 列表构建期可挂 IntersectionObserver 懒加载，
 //! hm-ui 的 web-sys 特性里没有 IntersectionObserver）；悬停卡牌大图不在行上绑定，由卡牌大图宿主统一委托
@@ -25,7 +25,7 @@ use leptos::tachys::html::node_ref::NodeRefContainer;
 
 use super::{card_art_tile_css, premium_tier};
 
-/// marks 槽里的一枚 14px 图标（TS `RowMark`）。
+/// marks 槽里的一枚 14px 图标。
 #[derive(Clone, Debug, PartialEq, Eq, Default)]
 pub struct RowMark {
     /// `icons.svg` 里的 symbol id，不带 `#`（如 `i-sparkle` / `i-gift` / `i-link`）
@@ -114,10 +114,10 @@ impl Default for CardRowStyle {
 
 /* ───────────────────────── 纯函数（与 TS 同口径） ───────────────────────── */
 
-/// 稀有度白名单（TS `RARITY_CLASS`）：未知值不拼 class（fail-close）。
+/// 稀有度白名单：未知值不拼 class（fail-close）。
 const RARITIES: [&str; 5] = ["FREE", "COMMON", "RARE", "EPIC", "LEGENDARY"];
 
-/// 品质 → marks 槽图标（TS `QUALITY_ICON`）。
+/// 品质 → marks 槽图标。
 fn quality_icon(premium: u8) -> &'static str {
     match premium {
         1 => "i-star-f",
@@ -220,7 +220,7 @@ fn merged_marks(
     out
 }
 
-/// marks 槽实际画几枚（TS `marksShownCount`）：≤2 原样，超过 2 只画 1 枚、其余合成「+n」。
+/// marks 槽实际画几枚：≤2 原样，超过 2 只画 1 枚、其余合成「+n」。
 pub(crate) fn marks_shown_count(total: usize) -> usize {
     if total <= 2 {
         total
@@ -288,7 +288,7 @@ fn row_tip(kv: &[(String, String)], title: Option<&str>) -> RowTip {
 
 /* ───────────────────────── 视图 ───────────────────────── */
 
-/// marks 槽（TS `buildMarks`）：`<div class="marks">` + ≤2 枚 `<svg class="ic…">` + 可选 `<span class="more">`。
+/// marks 槽：`<div class="marks">` + ≤2 枚 `<svg class="ic…">` + 可选 `<span class="more">`。
 pub(crate) fn marks_slot(all: Vec<RowMark>) -> impl IntoView {
     let shown = marks_shown_count(all.len());
     let more = more_badge(&all, shown).map(|(text, tip)| {
@@ -309,7 +309,7 @@ pub(crate) fn marks_slot(all: Vec<RowMark>) -> impl IntoView {
     view! { <div class="marks">{icons}{more}</div> }
 }
 
-/// 事后补的单枚标记（TS `addMarks`）：`<span class="marks">` 里一枚不带说明的图标；`href` 带 `#`。
+/// 事后补的单枚标记：`<span class="marks">` 里一枚不带说明的图标；`href` 带 `#`。
 pub(crate) fn single_mark(href: String) -> impl IntoView {
     view! {
         <span class="marks">
@@ -415,7 +415,7 @@ pub(crate) fn row_shell(a: RowAttrs, s: RowSlots, row_ref: RowRef) -> impl IntoV
 
 /// 原位重建时要不要经 tip 委托重写行根的原生 `title`（w3-perf-churn：与 DOM 现值相同就不写，省一条 attributes 变更）。
 ///
-/// hover 中的锚点不走这个短路（R13-X3）：它的 `title` 已被委托摘下暂存，DOM 现值恒为 `None`；拿它判等，提示变空
+/// hover 中的锚点不走这个短路：它的 `title` 已被委托摘下暂存，DOM 现值恒为 `None`；拿它判等，提示变空
 /// （`None`）时就会跳过写入，暂存的旧值留着、移开时被装回。必须照常交给委托把暂存改成新值（r11 NEW-hmui-b1-15 口径：
 /// 悬停中数据变空，移开后不再有 title）。
 fn title_write_needed(hovered: bool, current: Option<&str>, want: Option<&str>) -> bool {
@@ -546,9 +546,9 @@ fn native_title_ref(native: Option<String>) -> NodeRef<leptos::html::Div> {
     row_ref
 }
 
-/// 一行卡牌（TS `buildCardRow`），主窗用。
+/// 一行卡牌，主窗用。
 ///
-/// 行数据按值给、行内不挂响应式闭包（w3-perf-churn）：行数据变了由调用方的列表闭包原位重建——tachys 对静态文本 /
+/// 行数据按值给、行内不挂响应式闭包：行数据变了由调用方的列表闭包原位重建——tachys 对静态文本 /
 /// 属性按值比较，只改变了的那几处（同 TS `patchDeckContentValues` 的原位 patch）。此前行内五个文本 / 槽位闭包在
 /// 每次原位重建时都整段换新节点（tachys 0.2.18 `reactive_graph/mod.rs:77–83` 的 `rebuild` 是 build 新的 + 卸旧的），
 /// 一行 10 条 childList。组件体在 leptos 里不跟踪信号（`untrack_with_diagnostics`），品质名 / 关联标记文案随字典
@@ -697,7 +697,7 @@ mod tests {
     #[test]
     fn gem_class_whitelists_rarity_and_adds_quality() {
         assert_eq!(gem_class(None, 0), "gem");
-        // C2-17：拼小写 r-legendary（传说宝石星标的 CSS 只认小写）
+        // 拼小写 r-legendary（传说宝石星标的 CSS 只认小写）
         assert_eq!(gem_class(Some("LEGENDARY"), 0), "gem r-legendary");
         assert_eq!(gem_class(Some("MYTHIC"), 0), "gem");
         assert_eq!(gem_class(Some("legendary"), 0), "gem");
@@ -771,7 +771,7 @@ mod tests {
         assert_eq!(mark_icon_class(Some(3)), "ic q q-3");
     }
 
-    /// w4-parity-audit-b #30：行级单句提示（TS `setTip(row, …)` = `data-tip` + 原生 `title`）在没有键值表时作行根
+    /// #30：行级单句提示（TS `setTip(row, …)` = `data-tip` + 原生 `title`）在没有键值表时作行根
     /// `title`；有键值表时仍是键值表的降级说明；空串不挂。
     #[test]
     fn native_title_falls_back_to_the_row_tip() {
@@ -804,7 +804,7 @@ mod tests {
         assert_eq!(row_tip(&kv, Some("")).title, None);
     }
 
-    /// R13-X3：悬停中的行提示变空 → 移开后不再有 title（r11 NEW-hmui-b1-15）。按 tip 委托的暂存口径模拟一行：悬停
+    /// 悬停中的行提示变空 → 移开后不再有 title。按 tip 委托的暂存口径模拟一行：悬停
     /// 350 ms 后委托摘下 `title` 暂存（`stash_native_title`），`set_native_title` 在 hover 锚点上只改暂存、不在上面写属性，
     /// 移开时 `hide_tip` 装回暂存值；行数据原位重建时由 [`title_write_needed`] 决定要不要交给委托。
     #[test]

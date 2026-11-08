@@ -8,14 +8,14 @@
 //! - `true` = 点了确认；Esc（原生 `close` 事件）/ 取消 / 点遮罩都算 `false`；
 //! - **默认聚焦「取消」**（破坏性动作不该一个回车就执行）；
 //! - 点遮罩按坐标判：`showModal()` 下框内 padding 的点击 target 同样是 dialog 本体，落在包围盒外才算
-//!   遮罩（D1-04）；
+//!   遮罩；
 //! - 同一时刻只允许一个：已开着就直接回 `false`；
-//! - 关闭后焦点回到触发元素；它已脱离文档 / 聚焦不上时依次退到「同 `data-focus-key` 的新节点」→ 当前页标题（UI-10，
+//! - 关闭后焦点回到触发元素；它已脱离文档 / 聚焦不上时依次退到「同 `data-focus-key` 的新节点」→ 当前页标题（
 //!   TS `restoreFocus`；页标题聚焦不滚动，同 TS `focusHeading`）。TS 还有一级调用方给的 `fallbackFocus`，TS 里没有
 //!   调用方传它，这里不设这个字段；
 //! - 没有宿主节点（壳没挂）时退回 `window.confirm`，不让破坏性动作变成静默执行。
 //!
-//! 带输入框的 [`prompt`] 同 TS `promptModal`（D1-18）：复用同一个 `dialog#hm-modal`，露出 `#hm-modal-input`：
+//! 带输入框的 [`prompt`] 同 TS `promptModal`：复用同一个 `dialog#hm-modal`，露出 `#hm-modal-input`：
 //! - 初值写进输入框，**焦点给输入框并全选初值**（直接打字即替换）；有上限时写 `maxlength`，没有就去掉该属性；
 //! - 输入框里 Enter（非输入法组字中）= 确认；Esc / 取消 / 点遮罩回 `None`；焦点陷阱由 `showModal()` 原生提供，关闭后
 //!   焦点归还与确认框同一条路径；
@@ -33,7 +33,7 @@ use wasm_bindgen::{JsCast, JsValue};
 use crate::bridge::{self, document, Sender};
 use crate::i18n::Tr;
 
-/// 确认框的内容（WASM-BRIEF-w1 §2 约定字段）。`confirm_label` 为空串时用通用的 `modal.confirm`；
+/// 确认框的内容。`confirm_label` 为空串时用通用的 `modal.confirm`；
 /// `danger` 时确认键走 `.btn.danger`（§4.3 / §10「破坏性动作 danger + 二次确认」）。
 #[derive(Clone, Debug, Default, PartialEq, Eq)]
 pub struct ConfirmSpec {
@@ -43,7 +43,7 @@ pub struct ConfirmSpec {
     pub danger: bool,
 }
 
-/// 取名框的内容（TS `promptModal` 的 `PromptOptions`）。空串字段一律「不设」：`body` 空 = 不显示正文；`placeholder`
+/// 取名框的内容。空串字段一律「不设」：`body` 空 = 不显示正文；`placeholder`
 /// 空 = 不写该属性（TS 节点上没有）；`confirm_label` 空 = 通用 `modal.confirm`。`max_len` 是输入框 `maxlength`（UTF-16
 /// 码元，同浏览器口径），`0` = 不限（TS `if (opts.maxLength)`）。
 #[derive(Clone, Debug, Default, PartialEq, Eq)]
@@ -156,7 +156,7 @@ fn first_focused<T>(candidates: &[T], focus: impl FnMut(&T) -> bool) -> bool {
     candidates.iter().any(focus)
 }
 
-/// 按焦点键找重建后的新节点并聚焦（TS `refocusKey`）：同键节点**逐个**试，第一个聚焦不上（隐藏 / 禁用 / 不可聚焦）时
+/// 按焦点键找重建后的新节点并聚焦：同键节点**逐个**试，第一个聚焦不上（隐藏 / 禁用 / 不可聚焦）时
 /// 接着试下一个，都不行才算找不回（NEW-r11-hmui-04：此前只试第一个，失败就直接落到页标题）。
 fn refocus_key(key: &str) -> bool {
     first_focused(&focus_key_nodes(key), focus_quietly)
@@ -219,7 +219,7 @@ fn initial_value(value: &str, max: u32) -> &str {
     clamp_utf16(value, max)
 }
 
-/// 确认时交出的值：先截到上限（浏览器对键入的约束），再去首尾空白（TS `input.value.trim()`）。全是空白时为空串。
+/// 确认时交出的值：先截到上限（浏览器对键入的约束），再去首尾空白。全是空白时为空串。
 fn submit_value(raw: &str, max: u32) -> String {
     js_trim(clamp_utf16(raw, max)).to_owned()
 }
@@ -293,7 +293,7 @@ fn confirm_text(tr: Tr, label: String) -> (String, String) {
     (confirm, dict.text("modal.cancel"))
 }
 
-/// 两种对话框共用的开框骨架（TS `openModal`）。`input` 为 `Some(上限)` 时是取名框。确认回 `Some`，其余回 `None`。
+/// 两种对话框共用的开框骨架。`input` 为 `Some(上限)` 时是取名框。确认回 `Some`，其余回 `None`。
 async fn open(
     store: Store,
     dialog: web_sys::HtmlDialogElement,
@@ -327,7 +327,7 @@ async fn open(
     rx.await
 }
 
-/// 弹确认框（WASM-BRIEF-w1 §2 约定签名）。`true` = 用户点了确认。
+/// 弹确认框。`true` = 用户点了确认。
 pub async fn confirm(spec: ConfirmSpec) -> bool {
     confirm_content(spec, None).await
 }
@@ -376,7 +376,7 @@ pub(crate) async fn confirm_content(
     open(store, dialog, view, None).await.is_some()
 }
 
-/// 弹取名框（TS `promptModal`，D1-18）。确认回截到上限、去掉首尾空白的输入（可能是空串，调用方判空）；取消 / Esc /
+/// 弹取名框。确认回截到上限、去掉首尾空白的输入（可能是空串，调用方判空）；取消 / Esc /
 /// 点遮罩 / 已有对话框开着都回 `None`。
 pub async fn prompt(spec: PromptSpec) -> Option<String> {
     let (Some((store, dialog)), Some(input)) = (
@@ -543,7 +543,7 @@ mod tests {
         assert_eq!(pick_focus_key(None, None), None);
     }
 
-    /// NEW-r11-hmui-04：同键节点逐个试（TS `refocusKey` 遍历 `querySelectorAll`），第一个聚焦不上接着试下一个，
+    /// 同键节点逐个试（TS `refocusKey` 遍历 `querySelectorAll`），第一个聚焦不上接着试下一个，
     /// 落上即停；全都不行才退到页标题。
     #[test]
     fn refocus_tries_every_same_key_node_until_one_takes_focus() {
