@@ -131,6 +131,7 @@ r14 不切发布（出货 TS 悬浮层，hm-ui 悬浮层页由隐藏设置键 `o
 | `layout` / `drag` / `hit` / `geometry`                          | 落位 / 缩放 / 自动高、拖拽 / 拉伸 / 待回显、穿透与命中矩形上报 / Alt 窥视、几何纯函数      |
 | `tools` / `tools_pop` / `legend` / `calib` / `streamer` / `tip` | 工具条与弹层、图例、校准层、主播遮罩、`#hm-tip` 自绘 tooltip 委托                          |
 | `deck/` · `opp/` · `hud/`                                       | 卡组面板（含等待卡 / 回合行 / 告警行 / 底栏）、对手面板、两面板共用 HUD 区块与贴屏奥秘候选 |
+| `sub_chips`                                                     | 三块面板（卡组 / 对手 / 战棋）头部的副标题胶囊；放不下时按保留优先级摘掉                   |
 | `badges` · `stage/`                                             | 计数徽章；留牌舞台与对手手牌标记层                                                         |
 | `zoom`（连同 `components/card_zoom`、`card_row`）               | 悬浮层卡牌大图宿主、协同高亮、内存读卡悬停（`components/**` 去掉对主窗 `AppCtx` 的硬依赖） |
 | `bg/` · `arena/`                                                | 战棋面板（全屏 + 独立窗）；竞技场三选一舞台与独立竞技场窗列表                              |
