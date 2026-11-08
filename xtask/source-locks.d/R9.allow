@@ -1,11 +1,11 @@
 # R9：测试里用 read_to_string / 读文件助手读 .rs 源码的那批用例
-crates/hm-app/src/context.rs::locked_closures_never_call_window_getters  1  # K2 crate 级 lint：扫整个 hm-app src，持锁闭包里不调窗口 getter（持锁等主线程回包即死锁，A2-02）
-crates/hm-app/src/integrations/mod.rs::runtime_bound_calls_only_in_allowlisted_async_bodies  1  # K2 crate 级 lint：扫整个 hm-app src，要求 Tokio 上下文的调用只在异步上下文 / 白名单里（A2-01 启动即崩）
-crates/hm-app/src/ipc/mod.rs::command_args_match_real_signatures  1  # K2 crate 级 lint：扫整个 src/ipc，命令真实形参名与 IPC_CHANNEL_POLICY.args 一致（改名后静默缺参，IR-G-02）
-crates/hm-app/src/ipc/mod.rs::every_command_is_async  1  # K2 crate 级 lint：扫整个 src/ipc，tauri 命令一律 async（同步命令在主线程内联卡界面，AR-01）
-crates/hm-app/src/supervise.rs::production_locks_never_give_up_on_poison  1  # K2 crate 级 lint：扫整个 hm-app src 生产代码，锁毒化不放弃（IR2-J-09）
+crates/hm-app/src/context.rs::locked_closures_never_call_window_getters  1  # K2 crate 级 lint：扫整个 hm-app src，持锁闭包里不调窗口 getter（持锁等主线程回包即死锁）
+crates/hm-app/src/integrations/mod.rs::runtime_bound_calls_only_in_allowlisted_async_bodies  1  # K2 crate 级 lint：扫整个 hm-app src，要求 Tokio 上下文的调用只在异步上下文 / 白名单里（否则启动即崩）
+crates/hm-app/src/ipc/mod.rs::command_args_match_real_signatures  1  # K2 crate 级 lint：扫整个 src/ipc，命令真实形参名与 IPC_CHANNEL_POLICY.args 一致（改名后静默缺参）
+crates/hm-app/src/ipc/mod.rs::every_command_is_async  1  # K2 crate 级 lint：扫整个 src/ipc，tauri 命令一律 async（同步命令在主线程内联卡界面）
+crates/hm-app/src/supervise.rs::production_locks_never_give_up_on_poison  1  # K2 crate 级 lint：扫整个 hm-app src 生产代码，锁毒化不放弃
 crates/hm-contract/tests/port_settings.rs::retired_features_stay_retired  2  # K2 crate 级 lint：扫 hm-ui / hm-contract 全部源码与样式表、locale，已删功能不回流
-crates/hm-core/src/log/power.rs::cognitive_complexity_expect_sites_do_not_grow_silently  1  # K2 单文件计数（非 crate 级）：只读 power.rs 自身 `mod tests {` 之前的生产段，clippy::cognitive_complexity 豁免站点 = 0（IR-G2-04 上限，与 Cargo.toml 注释同数）；全工作区计数与同一上限在 xtask lint-attrs
+crates/hm-core/src/log/power.rs::cognitive_complexity_expect_sites_do_not_grow_silently  1  # K2 单文件计数（非 crate 级）：只读 power.rs 自身 `mod tests {` 之前的生产段，clippy::cognitive_complexity 豁免站点 = 0（上限与 Cargo.toml 注释同数）；全工作区计数与同一上限在 xtask lint-attrs
 crates/hm-domain/src/settings_ui_schema_tests.rs::hm_ui_click_dispatch_ids_exist  3  # K2 crate 级 lint（编排者 10-09 裁定 K2）：只读 hm-ui 设置页两份源码——pages/settings/actions.rs 的 click_button 分派分支与同目录 mod.rs 的手写按钮字面量（不扫整个 hm-ui），与宿主设置 schema 的按钮 id 跨工作区对拍
 crates/hm-ui/src/source_gate_tests.rs::every_literal_i18n_key_exists_in_both_locales  1  # K2 crate 级 lint：扫整个 hm-ui src，字面量 i18n 键在两份 locale 里都有
 crates/hm-ui/src/source_gate_tests.rs::view_attributes_have_no_bare_gt  1  # K2 crate 级 lint：扫整个 hm-ui src，view! 开标签属性里没有裸 >

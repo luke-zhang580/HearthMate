@@ -1,31 +1,30 @@
-# 发布流水线（EN-11）：推 `v*` tag → 断言版本一致 → 出 msi + nsis → SHA256SUMS → draft Release。
+# 发布流水线：推 `v*` tag → 断言版本一致 → 出 msi + nsis → SHA256SUMS → draft Release。
 #
 # - 版本号：tag（去掉 v）== Cargo 工作区 == crates/hm-app/tauri.conf.json，由 `cargo xtask versions --tag` 断言
-#   （三方一致平时也由构建链末步 verify-bundle 锁住，这里只多一条 tag）；2026-10-10（r15）起 JS 版断言与
-#   JS 依赖清单一起退场；
+#   （三方一致平时也由构建链末步 verify-bundle 锁住，这里只多一条 tag）；
 # - 只建 **draft**：人看过产物与校验和再手动发布。更新检查读的是 `releases/latest`，
 #   draft 不算 latest，所以流水线跑完不会立刻把用户推到新版本；
 # - 签名维持非目标（ROADMAP §5）：安装包未签名，SmartScreen 会提示，发布说明里写明；
-# - 门禁不在这里重跑（金标审计除外，见 golden-audit 作业，IR2-B-01）：tag 指向的提交在推分支时
+# - 门禁不在这里重跑（金标审计除外，见 golden-audit 作业）：tag 指向的提交在推分支时
 #   已由 rust.yml（含 Windows 装包 smoke 与文案键审计）与 cascade-smoke-rs.yml（hm-browser 门禁 + Rust 版真层叠冒烟，
-#   2026-10-10 用户裁定转必过）判过。E1-04 起不再靠人工「确认那几条是绿的」：第一个作业 ci-gate 用 check-runs API
+#   2026-10-10 用户裁定转必过）判过。不靠人工「确认那几条是绿的」：第一个作业 ci-gate 用 check-runs API
 #   断言这个提交上这两份工作流的每个作业最新一次都是 success，才放行 build（ubuntu 1x、
 #   几秒钟，不重跑任何门禁）。所以要**先推分支、等 CI 全绿，再打 tag**；rust.yml 对纯文档提交不触发、
 #   cascade-smoke-rs.yml 只按路径触发，缺检查时先推 candidate/<完整 SHA> 标签补验同一提交；两份工作流
 #   都支持这一入口，不受文档路径过滤影响，也不触发本发布工作流。v* tag 要打在跑过它们的提交上（发版提交改了版本号——含
 #   crates/hm-app/tauri.conf.json，在两者的触发范围里——自然会触发）。CI 没跑完就打了 tag：等它绿了
 #   在 Actions 页面 Re-run 本工作流即可。windows-verify.yml 也在 v* tag 上触发，与发版并行，不在断言里。
-# - E1-01：写权限与构建代码隔离。build 作业只读令牌、检出不留凭据（persist-credentials: false）、
+# - 写权限与构建代码隔离。build 作业只读令牌、检出不留凭据（persist-credentials: false）、
 #   不读写任何缓存（不复用缓存里的 cargo-tauri 与依赖产物），出包 + SHA256SUMS 后只传 workflow
 #   artifact；publish 作业才有 contents: write，它不检出代码、不跑任何构建脚本，只下载 artifact、
 #   核对 SHA256SUMS、gh release create。600 多个 crate 的 build.rs / proc-macro、trunk / xtask 构建任务、
 #   tauri-cli 任何一个被投毒，都拿不到能改 Release 的令牌。
-# - tag 名一律经 env 交给脚本（E1-02），不把 `${{ github.ref_name }}` 直接内插进 shell。
+# - tag 名一律经 env 交给脚本，不把 `${{ github.ref_name }}` 直接内插进 shell。
 #
 # 成本：ci-gate 在 ubuntu（1x，1 分钟内，CI 不绿就不花 windows 的钱）；build 在 windows runner（2x 计费），
 # 不用缓存、每次源码装 tauri-cli，2 核冷编译估 50–60 分钟；publish 在 ubuntu（1x，1 分钟内）。只在打 tag 时跑。
 #
-# E1-02：第三方 action 一律钉 40 位 commit SHA（行尾注释写版本号），升级走 .github/dependabot.yml 的每周 PR。
+# 第三方 action 一律钉 40 位 commit SHA（行尾注释写版本号），升级走 .github/dependabot.yml 的每周 PR。
 name: Release
 
 on:
@@ -46,12 +45,11 @@ env:
   CARGO_INCREMENTAL: '0'
 
 jobs:
-  # E1-04：发版前断言 CI 结论。只读 check-runs，不检出、不跑任何构建代码。
+  # 发版前断言 CI 结论。只读 check-runs，不检出、不跑任何构建代码。
   # 必需项 = rust.yml 与 cascade-smoke-rs.yml 的全部作业（check-run 名就是作业的 name:，没写 name 时是
   # 作业 id）；cascade-smoke-rs.yml 两项（hm-browser 门禁与 Rust 版冒烟）2026-10-10 起进清单（用户裁定冒烟转必过）。
   # 每项取这个提交上最新的一次（id 最大，re-run 会产生新的一次），必须 completed + success。
-  # 作业改名 / 增删时同步下面的清单（xtask 用例 ts_port_ci::release_ci_gate_lists_every_gate_workflow_job 会拦；
-  # 原 TS 用例 src/test/ciWorkflows.test.ts 已随 r15 删 TS 删除）。
+  # 作业改名 / 增删时同步下面的清单（xtask 用例 ts_port_ci::release_ci_gate_lists_every_gate_workflow_job 会拦）。
   ci-gate:
     name: CI must be green on the tagged commit
     runs-on: ubuntu-24.04
@@ -102,11 +100,11 @@ jobs:
             exit 1
           fi
 
-  # IR2-B-01：发版前自己把金标审计按**全部历史**跑一遍，与分支拓扑、「哪次推送的检查最新」无关。
+  # 发版前自己把金标审计按**全部历史**跑一遍，与分支拓扑、「哪次推送的检查最新」无关。
   # ci-gate 只认 tag 提交上每个检查名最新的一次：越界 bless 若在别的分支推送时红过、又经合并推送
-  # 在另一次检查里判绿（IR-G2-02 之后 push 口径排除远端其它分支，合并即可洗绿），ci-gate 看到的是
+  # 在另一次检查里判绿（push 口径若排除远端其它分支，合并即可洗绿），ci-gate 看到的是
   # 绿的那次。这里不看任何历史检查结论，直接逐提交重审；只装钉版 Rust 工具链 + 编 xtask，不跑构建、不读写缓存
-  # （同 build 作业的 E1-01 口径；xtask 不开 gen 特性，冷编约 22 个 crate）——10 → 15，超时只是止损上限。
+  # （同 build 作业的隔离口径；xtask 不开 gen 特性，冷编约 22 个 crate）——10 → 15，超时只是止损上限。
   # 已推送的越界提交只能在 fixtures/golden/AUDIT.waive 登记豁免（见 xtask/src/tasks/golden_diff.rs）。
   golden-audit:
     name: golden bless audit (full history)
@@ -132,7 +130,7 @@ jobs:
     needs: [ci-gate, golden-audit]
     runs-on: windows-latest
     # 不用缓存、每次冷编译（源码装 tauri-cli + release LTO），2 核 runner 估 50–60 分钟：75 → 90 留余量。
-    # r13 w3-switch：再加源码装 trunk（约 10–15 分钟）与 hm-ui release 构建（fat LTO + wasm-opt，约 5–12 分钟）——90 → 120
+    # 再加源码装 trunk（约 10–15 分钟）与 hm-ui release 构建（fat LTO + wasm-opt，约 5–12 分钟）——90 → 120
     timeout-minutes: 120
     permissions:
       contents: read
@@ -144,10 +142,10 @@ jobs:
       # 发版作业不读写任何缓存（缓存可能由别的作业写入）
       - uses: ./.github/actions/rust-toolchain
         with:
-          # hm-ui 主窗包（r13 w3-switch）
+          # hm-ui 主窗包
           targets: wasm32-unknown-unknown
-      # 最先断言：版本不一致（含 MSI 不收的预发行号，E1-03）时不值得花二十分钟编译。紧跟工具链之后、在源码装
-      # trunk / tauri-cli 之前，是作业里第一个跑的检查。xtask 冷编（本作业不读写缓存，E1-01）约 22 个 crate（离线
+      # 最先断言：版本不一致（含 MSI 不收的预发行号）时不值得花二十分钟编译。紧跟工具链之后、在源码装
+      # trunk / tauri-cli 之前，是作业里第一个跑的检查。xtask 冷编（本作业不读写缓存）约 22 个 crate（离线
       # 生成器在 gen 特性后面，不编 hm-data），仍远小于后面的出包；先按 --locked 编（cargo xtask 别名不带 --locked）。tag 名只经 env 传。
       - name: Build xtask
         run: cargo build --locked -p xtask
@@ -156,8 +154,8 @@ jobs:
         env:
           TAG: ${{ github.ref_name }}
         run: cargo xtask versions --tag "$TAG"
-      # r13 w3-switch：主窗是 WASM，beforeBuildCommand 第一步 cargo xtask build-ui 要 trunk（钉 0.21.14 = Trunk.toml 的
-      # trunk-version >=0.21.14 实际所用版本）。本作业不读写缓存（E1-01），每次按 --locked 从 crates.io 源码装；
+      # 主窗是 WASM，beforeBuildCommand 第一步 cargo xtask build-ui 要 trunk（钉 0.21.14 = Trunk.toml 的
+      # trunk-version >=0.21.14 实际所用版本）。本作业不读写缓存，每次按 --locked 从 crates.io 源码装；
       # wasm-bindgen-cli 0.2.128 / binaryen version_123 由 trunk 构建时从 GitHub Releases 现下（同样不缓存）。
       # CI 环境下 build-ui 自动加 --locked（crates/hm-ui/Cargo.lock 没跟上即红）。
       - name: Install trunk
@@ -210,7 +208,7 @@ jobs:
             throw "$exe 里没有指向 hearthmate.pdb 的调试目录（被 strip 了？）"
           }
           Write-Host ("PDB：{0}，{1:N1} MiB（{2} 字节）" -f $pdb, ($len / 1MB), $len)
-      # E1-11：安装包体积预算（上限与理由见 xtask/src/tasks/installer_size.rs 头注释），超标不发版
+      # 安装包体积预算（上限与理由见 xtask/src/tasks/installer_size.rs 头注释），超标不发版
       - name: Installer size budget
         run: cargo xtask installer-size target/release/bundle
       # 收集产物 + SHA256SUMS（`sha256sum -c` 兼容格式：小写十六进制、两个空格、LF、无 BOM）
@@ -239,7 +237,7 @@ jobs:
           path: ${{ steps.collect.outputs.dir }}
           if-no-files-found: error
           retention-days: 30
-          # A3-06：同一 run 内产物名不能重复；「重跑失败作业」时覆盖上次尝试的同名产物，否则先撞 409
+          # 同一 run 内产物名不能重复；「重跑失败作业」时覆盖上次尝试的同名产物，否则先撞 409
           overwrite: true
 
   publish:

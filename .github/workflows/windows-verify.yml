@@ -4,18 +4,15 @@
 # 于 1486d9b 因 GitHub Actions 免费额度被整体砍掉，退成 ci.yml 里的单 ubuntu 作业。代价是
 # 当时审阅台账（docs/REVIEW.md，2026-10-11 已删除）§8 的一整批事项失去自动化证据。
 #
-# 2026-09-22：Electron 主进程归档到 archive/electron-ts 之后，本工作流原来的 package 作业
-#（electron-builder 打包、NSIS 静默装卸、便携版与 asar 内 require(esm) 的 smoke）整体删除——
-# 出包与装卸现在是 Tauri 的事，由 .github/workflows/rust.yml 的 package 作业（tauri build + installer smoke (windows)，
-# r15 外审 C1 从 windows 测试作业拆出）出 msi + nsis。
+# 出包与装卸由 .github/workflows/rust.yml 的 package 作业（tauri build + installer smoke (windows)）出 msi + nsis。
 # Windows 上的前端构建链与全量 cargo test（含侧车 crates/hm-memory 的 Win32 分支）由 rust.yml 的 windows 作业每次推送都跑。
 # 这里只剩 rust.yml 不出的那份产物：侧车按发布口径的 msvc 产物 HmReader 与清单（sidecar 作业）；以及依赖审计
-#（deps-audit 作业，cargo deny，r15 U6）。
+#（deps-audit 作业，cargo deny）。
 #
 # 成本约束（仓库保持私有）：私有仓库的 Actions 分钟按套餐扣，且 **windows runner 按 2 倍计费**。
 # 因此 sidecar 作业**不在每次 push 上跑**，只在下面三种情况触发：
 #   · workflow_dispatch —— 需要证据时手动跑（改了侧车后）
-#   · schedule —— 每周一次，保证 §8 的证据不会长期过期
+#   · schedule —— 每周一次，保证侧车真机证据不会长期过期
 #   · push tags v* —— 发版前必须绿
 # 单次只冷编 xtask 与侧车（不装 trunk、不构建前端、不跑测试）。
 # 若要临时加密验证频率，用 workflow_dispatch 手动跑，不要改成 on.push。
@@ -23,11 +20,7 @@
 #（cargo deny，1x 计费、约 1–2 分钟）；Windows 的 sidecar 作业用作业级 if 只认上面三种事件，分支 push / PR 时跳过、
 # 不花 2 倍计费。定时任务只跑默认分支（master），分支和候选验证由 push / PR 补齐。
 #
-# 2026-10-10（r15，用户裁定删 TS、去 JS 工具链）：r15-ci-steps 并存期的 JS 工具链安装、JS 依赖审计（U6 已由 deps-audit
-# 作业接替）、TS 单测与每个「(xtask)」步骤正上方的 JS 步骤一并删除。
-# 并存期原文见 `git show d207e510:.github/workflows/windows-verify.yml`。
-#
-# E1-02：第三方 action 一律钉 40 位 commit SHA（行尾注释写版本号），升级走 .github/dependabot.yml 的每周 PR。
+# 第三方 action 一律钉 40 位 commit SHA（行尾注释写版本号），升级走 .github/dependabot.yml 的每周 PR。
 name: Windows verify
 
 on:
@@ -71,7 +64,7 @@ jobs:
       # 产物名按二进制哈希取，旧件被本步清掉，只上传本次的产物与 current.json。
       - name: Build sidecar
         run: cargo xtask build-sidecar --out-dir build/sidecar-dist
-      # EN-14：HmReader.<hash>.exe + current.json 作真机证据上传（安装包不带它，current.json 在仓库内无消费者）
+      # HmReader.<hash>.exe + current.json 作真机证据上传（安装包不带它，current.json 在仓库内无消费者）
       - name: Upload sidecar
         uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
@@ -79,10 +72,9 @@ jobs:
           path: build/sidecar-dist/
           if-no-files-found: error
           retention-days: 14
-          # A3-06：同一 run 内产物名不能重复；「重跑失败作业」时覆盖上次尝试的同名产物，否则先撞 409
+          # 同一 run 内产物名不能重复；「重跑失败作业」时覆盖上次尝试的同名产物，否则先撞 409
           overwrite: true
-  # r15 用户裁定 U6：原 test 作业里 JS 依赖审计的替代（那一步已随 JS 工具链删除），依赖审计由
-  # cargo-deny 做：RustSec 公告（advisories）+ 许可证（licenses，口径同 scripts/licenses/about.toml 的 accepted），
+  # 依赖审计由 cargo-deny 做：RustSec 公告（advisories）+ 许可证（licenses，口径同 scripts/licenses/about.toml 的 accepted），
   # 配置在仓库根 deny.toml（范围限出货平台、排除开发依赖）；hm-browser 用 crates/hm-browser/deny.toml（只多审 linux）。
   # 外部审阅 R10：再加 bans（通配版本红、重复版本告警）与 sources（只认 crates.io，git / 未知 registry 红）；
   # 根工作区、hm-ui、hm-browser（后两个是独立工作区）三份 Cargo.lock 各跑一遍；除每周 / 发版 tag / 手动外，push 与

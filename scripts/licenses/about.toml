@@ -1,4 +1,4 @@
-# cargo-about 配置（E1-12）：生成随安装包分发的 THIRD-PARTY-NOTICES.txt。
+# cargo-about 配置：生成随安装包分发的 THIRD-PARTY-NOTICES.txt。
 # 用法：cargo xtask notices（xtask/src/tasks/notices.rs）；需 cargo-about 0.9.3：
 # `cargo install cargo-about --version 0.9.3 --locked --features cli`。版本钉在 notices.rs 的
 # CARGO_ABOUT_VERSION，不符时不生成——不同版本扫出的许可证文件不同；升级时连同本注释一起改并重新生成。
@@ -19,7 +19,7 @@ workarounds = ["chrono", "ring", "rustls", "unicode-ident"]
 private = { ignore = true }
 
 # 允许出现在安装包里的许可证。新增依赖带来清单外的许可证时生成会失败，
-# 需要人工确认其二进制分发条件后再加进来（E1-12：运行期没有 GPL / LGPL）。
+# 需要人工确认其二进制分发条件后再加进来（运行期没有 GPL / LGPL）。
 accepted = [
     "0BSD",
     "Apache-2.0",
@@ -41,7 +41,7 @@ accepted = [
 ]
 
 # ---------------------------------------------------------------------------------------------
-# IR-G3-04：crate 包里缺许可证文件、或几种许可证拼在一个文件里时，cargo-about 找不到对应正文就
+# crate 包里缺许可证文件、或几种许可证拼在一个文件里时，cargo-about 找不到对应正文就
 # 回退成 SPDX 模板（MIT 的 `<year> <copyright holders>`、BSD 的 `<year> <owner>`、ISC 模板写死的
 # 「Internet Systems Consortium」版权行），不满足「附上上述版权声明」。下面逐个指到真实原文。
 #

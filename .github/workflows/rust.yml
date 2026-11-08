@@ -1,18 +1,15 @@
 # Rust 工作区门禁（docs/rust/00-架构与阶段.md §5.2）：crates/** 的门禁、前端构建链、文案键审计与出包（触发面见 on:）。
 #
 # 成本控制：ubuntu 作业 1x 计费、同分支旧运行自动取消、硬超时。
-# windows（测试）与 package（出包，r15 外审 C1 从 windows 拆出）两个作业是 2x 计费，但 Tauri 的 Windows 产物（WebView2 / NSIS / MSI）只有真机能出，
+# windows（测试）与 package（出包，从 windows 拆出）两个作业是 2x 计费，但 Tauri 的 Windows 产物（WebView2 / NSIS / MSI）只有真机能出，
 # 且这是本项目唯一的分发目标，值这个钱。
 #
-# E1-02：第三方 action 一律钉 40 位 commit SHA（行尾注释写版本号），升级走 .github/dependabot.yml 的每周 PR。
+# 第三方 action 一律钉 40 位 commit SHA（行尾注释写版本号），升级走 .github/dependabot.yml 的每周 PR。
 #
-# 2026-10-10（r15，用户裁定删 TS、去 JS 工具链）：仓库已没有 JS 依赖清单 / TS / .mjs，r15-ci-steps 并存期
-# 的 JS 工具链安装与每个「(xtask)」步骤正上方的 JS 步骤一并删除，xtask 步骤与 Build xtask 留下，步骤名去掉「(xtask)」
-# （package 作业的体积门禁改回「hm-ui size budget」）。装配 frontendDist 的作业里构建链与 tauri.conf.json 的
+# 装配 frontendDist 的作业里构建链与 tauri.conf.json 的
 # before*Command 同链：build-ui [--dev] → stage-tauri → verify-bundle；后面 clippy / cargo test 编 hm-app 时嵌进去的
 # 就是它装配的 dist/tauri。每个作业先 `cargo build --locked -p xtask`（「Build xtask」，同 scripts/pre-push.sh）：
-# `cargo xtask` 别名不带 --locked。linux 作业接入去 JS 工具链的判据（见该作业「JS toolchain gone」一步）。
-# 并存期的 JS + xtask 双跑原文见 `git show d207e510:.github/workflows/rust.yml`。
+# `cargo xtask` 别名不带 --locked。linux 作业跑去 JS 工具链的判据（见该作业「JS toolchain gone」一步）。
 name: Rust
 
 on:
@@ -22,8 +19,8 @@ on:
         description: Full commit SHA expected on the selected ref
         required: true
         type: string
-  # EN-03：原来的 paths 白名单漏掉金标、data/rules、卡库快照、locales、src/**（Rust 测试读 TS 源码做
-  # 跨语言自锁）与前端构建链，跨语言锁在 CI 形同虚设、纯前端改动也不重出安装包。改成反向排除：
+  # 触发面用反向排除：paths 白名单容易漏掉金标、data/rules、卡库快照、locales、前端构建链这类测试与出包的输入，
+  # 漏了的改动既不跑测试也不重出安装包。
   # 只有纯文档与 windows-verify.yml 的改动不触发，其余一律跑（文案键审计读的 locales/** 与 crates/**、
   # 候选身份脚本 scripts/check-candidate*.sh 都在触发面里）。
   push:
@@ -44,7 +41,7 @@ permissions:
   contents: read
 
 concurrency:
-  # IR-G2-03：head_ref（PR，裸分支名）与 github.ref（push，带 refs/heads/ 前缀）算出的组名
+  # head_ref（PR，裸分支名）与 github.ref（push，带 refs/heads/ 前缀）算出的组名
   # 对不上，开着 PR 的分支每推一次 windows 作业跑两遍。
   # 用 github.ref_name（push 时同样是裸分支名）。
   group: rust-${{ github.workflow }}-${{ github.head_ref || github.ref_name }}
@@ -57,9 +54,9 @@ env:
   CARGO_INCREMENTAL: '0'
 
 jobs:
-  # EN-13c：金标 bless 审计。A3-01 起逐提交核对：范围内每个改了 fixtures/golden/** 的提交，都必须
-  # 同提交改 fixtures/golden/BLESS.allow，且它的每一处金标变动都要被**它自己的**清单覆盖——R7 每轮
-  # 覆盖重写清单，原先拿最新一轮的清单审整段 base..HEAD，跨多轮 bless 的推送必红（62bf5df 那次 14 处）。
+  # 金标 bless 审计，逐提交核对：范围内每个改了 fixtures/golden/** 的提交，都必须
+  # 同提交改 fixtures/golden/BLESS.allow，且它的每一处金标变动都要被**它自己的**清单覆盖——每轮 bless
+  # 覆盖重写清单，拿最新一轮的清单审整段 base..HEAD 的话，跨多轮 bless 的推送必红（62bf5df 那次 14 处）。
   # 清单引入之前的提交按历史 bless 跳过；合并提交只审解决冲突时新产生的改动（规则见 fixtures/golden/README.md）。
   # 只要 git 历史加审计任务本身，ubuntu 1x 计费。装钉版 Rust 工具链 + 编 xtask（rust-cache 命中后约半分钟；冷编约
   # 22 个 crate：离线生成器连同 hm-data 在 gen 特性后面，这里不编）；超时只是止损上限。
@@ -90,9 +87,9 @@ jobs:
         id: xtask
         run: cargo build --locked -p xtask
       # 范围由 xtask 按事件推（golden_diff.rs 的 resolve_audit_excludes）：PR 排除 base 分支的提交
-      # （快速反馈）；push（含首推）审**全部历史**（IR2-B-01）——原先排除远端其它分支已有的提交，
+      # （快速反馈）；push（含首推）审**全部历史**——原先排除远端其它分支已有的提交，
       # 越界 bless 先推到分支 X、再合进 Y 推送即可洗绿；清单引入之前的提交按历史 bless 跳过、合并
-      # 提交只审自己产生的改动，全部历史实测 91 个提交 4 秒左右。IR-G2-02：不按 before 取范围。
+      # 提交只审自己产生的改动，全部历史实测 91 个提交 4 秒左右。不按 before 取范围。
       # 发版前 release.yml 的 golden-audit 作业再独立跑一遍全部历史。
       # 三个事件参数只经 env 传（不在脚本里内插表达式）。
       - name: golden-diff --audit
@@ -101,7 +98,7 @@ jobs:
           PUSH_BEFORE: ${{ github.event.before }}
           BRANCH: ${{ github.ref_name }}
         run: cargo xtask golden-diff --audit --pr-base "$PR_BASE" --push-before "$PUSH_BEFORE" --branch "$BRANCH"
-      # EN-09：文案键审计（缺键 / 孤儿键 / 占位符不一致）；本地 pre-push 的 i18n-audit 步骤同一条命令。
+      # 文案键审计（缺键 / 孤儿键 / 占位符不一致）；本地 pre-push 的 i18n-audit 步骤同一条命令。
       # 与金标审计互不依赖：金标审计红了照跑，一次看全两项结论
       - name: i18n-audit
         if: ${{ !cancelled() && steps.xtask.outcome == 'success' }}
@@ -110,11 +107,11 @@ jobs:
   linux:
     name: fmt + clippy + test (ubuntu)
     runs-on: ubuntu-24.04
-    # EN-13c：覆盖率要再编一遍插桩版工作区（cargo-llvm-cov 用独立的 target/llvm-cov-target），
-    # 30 → 45 分钟。WP-0B：私有仓库标准 runner 是 2 核，冷缓存下 clippy + test + 插桩再编一遍估 40 分钟上下，
+    # 覆盖率要再编一遍插桩版工作区（cargo-llvm-cov 用独立的 target/llvm-cov-target），
+    # 30 → 45 分钟。私有仓库标准 runner 是 2 核，冷缓存下 clippy + test + 插桩再编一遍估 40 分钟上下，
     # 45 分钟没有余量；超时的运行存不下缓存，下一次照样冷——45 → 60，超时只是止损上限
-    # r13 w3-switch：前端产物多了 hm-ui（trunk debug 档），冷缓存再加 10 分钟上下（源码装 trunk + hm-ui 依赖）——60 → 75
-    # r15 外审 A4：本作业加跑 hm-ui wasm32 clippy 与原生测试（再编一遍 hm-ui 的 wasm32 check 档与原生测试档），冷缓存约再加 10–15 分钟——75 → 90
+    # 前端产物多了 hm-ui（trunk debug 档），冷缓存再加 10 分钟上下（源码装 trunk + hm-ui 依赖）——60 → 75
+    # 本作业加跑 hm-ui wasm32 clippy 与原生测试（再编一遍 hm-ui 的 wasm32 check 档与原生测试档），冷缓存约再加 10–15 分钟——75 → 90
     timeout-minutes: 90
     env:
       # 磁盘：clippy 产物 + 几十个各自静态链接 tauri / reqwest / aws-lc 的测试二进制（全量 debuginfo）
@@ -138,12 +135,12 @@ jobs:
       # hm-app 的 tauri.conf.json 指定 frontendDist: ../../dist/tauri，
       # `tauri::generate_context!` 在**编译期**就要求该目录存在——所以 Rust 作业
       # 也得先把前端产物生出来（见下面的构建链）。
-      # EN-10：工具链版本只在 rust-toolchain.toml 写一处，由本地 action 读出后装上
+      # 工具链版本只在 rust-toolchain.toml 写一处，由本地 action 读出后装上
       - uses: ./.github/actions/rust-toolchain
         with:
-          # llvm-tools-preview：cargo-llvm-cov 要它的 llvm-profdata / llvm-cov（EN-13c）
+          # llvm-tools-preview：cargo-llvm-cov 要它的 llvm-profdata / llvm-cov
           components: rustfmt, clippy, llvm-tools-preview
-          # r13 w3-switch：hm-ui 主窗包（WASM）进 frontendDist
+          # hm-ui 主窗包（WASM）进 frontendDist
           targets: wasm32-unknown-unknown
       - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2.9.3
         with:
@@ -156,7 +153,7 @@ jobs:
           # 缺省只在作业成功时存缓存：后面的步骤（装包 smoke、覆盖率…）一红，依赖产物就白编了，
           # 下一次（含「重跑失败作业」）又是冷编译。只缓存依赖、不缓存工作区 crate，存失败现场也安全
           cache-on-failure: true
-      # r13 w3-switch：主窗是 WASM（tauri.conf.json 主窗 url = index.html），stage-tauri 要 crates/hm-ui/dist。
+      # 主窗是 WASM（tauri.conf.json 主窗 url = index.html），stage-tauri 要 crates/hm-ui/dist。
       # trunk 钉 0.21.14（Trunk.toml 的 trunk-version >=0.21.14 实际所用版本），rust-cache 缓存 ~/.cargo/bin，命中即跳过
       # 源码编译；本作业只编译 / clippy / 测 hm-app，hm-ui 用 debug 档（--dev，不跑 fat LTO / wasm-opt）
       - name: Install trunk
@@ -186,7 +183,7 @@ jobs:
           sudo apt-get install -y --no-install-recommends \
             libwebkit2gtk-4.1-dev libgtk-3-dev librsvg2-dev \
             libayatana-appindicator3-dev libssl-dev patchelf
-      # IR-G3-05：第三方声明按 Windows msvc 目标的实际依赖闭包核对（cargo metadata --filter-platform，
+      # 第三方声明按 Windows msvc 目标的实际依赖闭包核对（cargo metadata --filter-platform，
       # 不编译）。构建链末段 verify-bundle 里的同名自检只看声明与 Cargo.lock 同步——只改特性、锁不变时它看不出来，
       # 这一步能看出来。本地 pre-push 的 notices 步骤同一条命令
       - name: Third-party notices cover the Windows runtime closure
@@ -196,32 +193,31 @@ jobs:
       # 本地 pre-push 的 fmt-hm-ui 步骤在查。命令与 xtask/src/tasks/pre_push.rs 的 fmt-hm-ui 逐字相同（ci_gates_are_covered
       # 锁 CI 的每条 cargo fmt / clippy / test 门禁本地都有）。
       - run: cargo fmt --manifest-path crates/hm-ui/Cargo.toml --all -- --check
-      # 去 JS 工具链的判据（r15-ci-steps §7；用户 10-10 裁定删 TS）：git ls-files 里 *.ts / *.mjs / JS 依赖清单 /
+      # 去 JS 工具链的判据：git ls-files 里 *.ts / *.mjs / JS 依赖清单 /
       # tsconfig 计数为 0，且 .github/workflows/*.yml 的非注释行不再调用 JS 工具链（判据全文见该任务的头注释；任务名
       # 自身的调用行由其 SELF_COMMAND 豁免）。秒级、不编译，放在 clippy 之前快速失败；本地 pre-push 同名步骤同一条命令。
       - name: JS toolchain gone
         run: cargo xtask de-npm-check
-      # lint 属性守卫（allow / 缺 reason 的 expect）：TS 时代另有 JS 版，现在只剩这里与 pre-push 的 lint-attrs 步骤
+      # lint 属性守卫（allow / 缺 reason 的 expect）：只在这里与 pre-push 的 lint-attrs 步骤跑
       - name: Lint attributes
         run: cargo xtask lint-attrs
-      # WP-2C P0-1：模块环棘轮（外审 A1 / A2 防回退）。各 crate 的成环模块数 / 最大 SCC / 成环模块只降不升、降了也红
+      # 模块环棘轮（防回退）。各 crate 的成环模块数 / 最大 SCC / 成环模块只降不升、降了也红
       # （按报错回写 xtask/mod-cycles.json）；measured.at 为 "pending" 的 crate 只报实测、不判红。只读源码、不编译；
       # 本地 pre-push 的 mod-cycles 步骤同一条命令（ci_gates_are_covered 锁两边都有）
       - name: Module cycles ratchet
         run: cargo xtask mod-cycles --check
-      # IR2-B-04 / B-09：生产不可达 pub fn 与 Result<_, String> 只降不升。TS 时代随 npm test 在 ci.yml /
-      # windows-verify.yml 跑，删 npm 后只在这里（R15c-X1）；只读源码、不编译。本地 pre-push 的 dead-pub-fns 步骤
+      # 生产不可达 pub fn 与 Result<_, String> 只降不升，CI 里只在这里跑；只读源码、不编译。本地 pre-push 的 dead-pub-fns 步骤
       # 同一条命令（ci_gates_are_covered 锁两边都有）
       - name: Dead pub fns ratchet
         run: cargo xtask dead-pub-fns
       - run: cargo clippy --locked --workspace --all-targets --all-features -- -D warnings
-      # r15-ci-steps（§3.3 步骤 5 的用例数下限，不依赖删 TS）：cargo test 改由 xtask min-tests 跑。它照
-      # xtask/min-tests.json 的 workspace 套登记的命令（与原来这一步逐字相同：test --locked --workspace --all-features）
+      # cargo test 由 xtask min-tests 跑（带用例数下限）。它照
+      # xtask/min-tests.json 的 workspace 套登记的命令（test --locked --workspace --all-features）
       # 跑一遍、输出原样转打，再数 libtest 的 `test result:` 行：零匹配、有失败 / 被过滤、二进制数或通过数低于下限、
-      # 下限落后实测 10% 以上都红（接替 run-tests.mjs 的 MIN_TESTS，防「门禁零匹配静默全绿」）。下限由编排者按门禁
-      # 实测回写，落后时报错里直接给出该回写的数。hm-ui 套在下面单列一步（A4）。
+      # 下限落后实测 10% 以上都红（防「门禁零匹配静默全绿」）。下限由编排者按门禁
+      # 实测回写，落后时报错里直接给出该回写的数。hm-ui 套在下面单列一步。
       # pre_push.rs 的 ci_gates_are_covered 要求 CI 里有一条逐字的 cargo test 门禁行，由 windows 作业那一步满足。
-      # r15 外审 C9：HM_TEST_TIME_SCALE 是测试里靠墙钟的时长（stores_lock_tests 压测的 run_for / stall 与排先后的
+      # HM_TEST_TIME_SCALE 是测试里靠墙钟的时长（stores_lock_tests 压测的 run_for / stall 与排先后的
       # 等待）的放大系数，缺省 1、读取处见 crates/hm-app/src/stores_lock_tests.rs 的 time_scale()。2 核 ubuntu
       # runner 上几十个测试二进制并发跑，线程被挤时 200 ms 不一定够让前一个线程走到锁前——取 3，只放大等待、
       # 不改判死锁的相对口径（run_for 与 stall 同比放大），代价是这几个用例各多几秒。
@@ -229,21 +225,21 @@ jobs:
         env:
           HM_TEST_TIME_SCALE: '3'
         run: cargo xtask min-tests --run --suite workspace
-      # r15 ext A4 / C2：hm-ui 是独立工作区（根 Cargo.toml 的 exclude），根上的 clippy / cargo test 都不覆盖它，原先
+      # hm-ui 是独立工作区（根 Cargo.toml 的 exclude），根上的 clippy / cargo test 都不覆盖它，原先
       # 只有本地 pre-push 的 clippy-hm-ui 与 min-tests 的 hm-ui 套在查。clippy 按 wasm32（出货目标；本作业已装该
       # target），命令与 xtask/src/tasks/pre_push.rs 的 clippy-hm-ui 逐字相同（ci_gates_are_covered 锁）；原生单测
       # 照 xtask/min-tests.json 的 hm-ui 套登记的命令跑并判用例数下限，口径同上一步。
       - run: cargo clippy --locked --manifest-path crates/hm-ui/Cargo.toml --target wasm32-unknown-unknown --all-targets -- -D warnings
       - name: hm-ui native tests + floor (xtask min-tests)
         run: cargo xtask min-tests --run --suite hm-ui
-      # EN-13c：Rust 覆盖率只作 artifact、不设阈值、不参与判绿（原 ci.yml 的 TS 覆盖率同口径，已随 TS 删除）。
+      # Rust 覆盖率只作 artifact、不设阈值、不参与判绿。
       # 放在 cargo test 之后单独跑而不是替换它：llvm-cov 缺省不跑 doctest，替换会悄悄缩小门禁面。
       # 产物写进 target/（已 .gitignore），不影响下面的「工作区必须干净」。
       # continue-on-error：测试已由前面的 min-tests 判过，这一步只可能因插桩 / 工具链出问题而失败，不该染红作业
       - name: Coverage (cargo llvm-cov, lcov, no threshold)
         continue-on-error: true
         env:
-          # 同上一步（C9）；插桩二进制更慢，但这一步不判绿，沿用 3
+          # 同上一步；插桩二进制更慢，但这一步不判绿，沿用 3
           HM_TEST_TIME_SCALE: '3'
         run: cargo llvm-cov --locked --workspace --all-features --lcov --output-path target/lcov.info
       - name: Upload Rust coverage (lcov)
@@ -254,9 +250,9 @@ jobs:
           path: target/lcov.info
           if-no-files-found: warn
           retention-days: 14
-          # A3-06：同一 run 内产物名不能重复；「重跑失败作业」时覆盖上次尝试的同名产物，否则先撞 409
+          # 同一 run 内产物名不能重复；「重跑失败作业」时覆盖上次尝试的同名产物，否则先撞 409
           overwrite: true
-      # 测试不该让工作区变脏——脏了说明有东西写到了别处。EN-14：`git diff --exit-code`
+      # 测试不该让工作区变脏——脏了说明有东西写到了别处。`git diff --exit-code`
       # 看不见新增的未跟踪文件（恰恰是「写到了别处」最常见的形态），改用 porcelain。
       - name: Working tree must stay clean
         shell: bash
@@ -268,7 +264,7 @@ jobs:
             exit 1
           fi
 
-  # E1-05：cfg(windows) 代码的 lint 门禁。linux 作业的 clippy 只编 Linux 分支，windows 作业只跑
+  # cfg(windows) 代码的 lint 门禁。linux 作业的 clippy 只编 Linux 分支，windows 作业只跑
   # cargo test（rustc 警告不算失败）——hm-memory、hm-app 的托盘 / 自启 / 进程探测等 Win32 分支原先
   # 不在任何 -D warnings 门禁里，未用变量 / clippy 违例会在主线静默积累。
   # 这里在 ubuntu 上交叉 clippy x86_64-pc-windows-gnu：代码里没有 target_env 条件，gnu 与发布用的
@@ -281,7 +277,7 @@ jobs:
   windows-clippy:
     name: clippy (x86_64-pc-windows-gnu, cross)
     runs-on: ubuntu-24.04
-    # r13 w3-switch：前端产物多了 hm-ui（trunk debug 档），冷缓存再加 10 分钟上下——30 → 45
+    # 前端产物多了 hm-ui（trunk debug 档），冷缓存再加 10 分钟上下——30 → 45
     timeout-minutes: 45
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
@@ -290,7 +286,7 @@ jobs:
         run: bash scripts/check-candidate.sh
       - uses: ./.github/actions/rust-toolchain
         with:
-          # wasm32：hm-ui 主窗包（r13 w3-switch，同 linux 作业）
+          # wasm32：hm-ui 主窗包（同 linux 作业）
           targets: x86_64-pc-windows-gnu, wasm32-unknown-unknown
           components: clippy
       - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2.9.3
@@ -325,21 +321,21 @@ jobs:
           sudo apt-get install -y --no-install-recommends gcc-mingw-w64-x86-64
       - run: cargo clippy --locked --target x86_64-pc-windows-gnu --workspace --all-targets --all-features -- -D warnings
 
-  # 编译两遍是有意的（EN-14 评估后保留）：`cargo test` 是 debug 档，`cargo tauri build` 是
+  # 编译两遍是有意的（评估后保留）：`cargo test` 是 debug 档，`cargo tauri build` 是
   # release 档（opt-level z + LTO + custom-protocol 特性），两者产物不能复用；把测试挪到 release
   # 档会让每个测试二进制都跑一遍 LTO，更慢。能省的只有 tauri-cli 本身（已缓存）。
-  # r15 外审 C1 / N1 / R8：两遍编译拆成两个作业——本作业（windows）只跑 debug 全量测试；hm-ui release 构建、
+  # 两遍编译拆成两个作业——本作业（windows）只跑 debug 全量测试；hm-ui release 构建、
   # 两道体积门禁、tauri 出包与装包 / smoke / replay / 卸载挪到下面的 package 作业（needs: windows），
   # 测试红了不再白跑 release LTO 出包，体积门禁红了也不会把测试结论挡掉。
   windows:
     name: test (windows)
     runs-on: windows-latest
-    # EN-06：出包后加装包 → smoke → replay → 卸载（实测应在 5 分钟内），60 → 75 分钟。
-    # WP-0B：2 核 Windows 冷缓存下 debug 全量测试 + 源码装 tauri-cli + release LTO 出包估 70–85 分钟，
+    # 出包后加装包 → smoke → replay → 卸载（实测应在 5 分钟内），60 → 75 分钟。
+    # 2 核 Windows 冷缓存下 debug 全量测试 + 源码装 tauri-cli + release LTO 出包估 70–85 分钟，
     # 62bf5df 那次首跑红在装包步骤、没存下缓存，下一次仍是冷编译——75 → 100，超时只是止损上限
     #（smoke / replay / 卸载各有自己的秒级超时，卡死拖不满它）
-    # r13 w3-switch：多了 trunk（源码装，rust-cache 命中后跳过）与 hm-ui release 构建（fat LTO + wasm-opt）——100 → 120
-    # r15 外审 C1：出包段拆到 package 作业，本作业只剩源码装 trunk + debug 档 hm-ui + debug 全量测试，
+    # 多了 trunk（源码装，rust-cache 命中后跳过）与 hm-ui release 构建（fat LTO + wasm-opt）——100 → 120
+    # 出包段拆到 package 作业，本作业只剩源码装 trunk + debug 档 hm-ui + debug 全量测试，
     # 冷缓存估 50–60 分钟——120 → 90
     timeout-minutes: 90
     steps:
@@ -353,7 +349,7 @@ jobs:
         run: ./scripts/doctor.Tests.ps1
       - uses: ./.github/actions/rust-toolchain
         with:
-          # hm-ui 主窗包（r13 w3-switch）
+          # hm-ui 主窗包
           targets: wasm32-unknown-unknown
       - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2.9.3
         with:
@@ -389,14 +385,14 @@ jobs:
       # （缺省遇到第一个红的二进制就停，2x 计费的作业每轮只暴露一处）；任一失败照样判红
       - name: cargo test (windows)
         env:
-          # r15 外审 C9：墙钟时长放大系数（口径见 linux 作业的 cargo test 步骤）。Windows runner 同为 2 核，线程调度与
+          # 墙钟时长放大系数（口径见 linux 作业的 cargo test 步骤）。Windows runner 同为 2 核，线程调度与
           # 文件系统（Defender 实时扫描临时目录）都比 ubuntu 慢，取 4
           HM_TEST_TIME_SCALE: '4'
         run: cargo test --locked --workspace --all-features --no-fail-fast
 
-  # r15 外审 C1 / N1 / R8：出包段（从 windows 作业拆出）。needs: windows——Windows 测试红了就不开本作业，
+  # 出包段（从 windows 作业拆出）。needs: windows——Windows 测试红了就不开本作业，
   # 不白跑 2x 计费 runner 上最贵的 release LTO 出包；拆开后体积门禁红也不会再把测试结论挡掉。
-  # 两作业不传产物：测试是 debug 档、出包是 release 档（见上面 EN-14），出包的 beforeBuildCommand 还会把前端整条链
+  # 两作业不传产物：测试是 debug 档、出包是 release 档（见上面「编译两遍是有意的」），出包的 beforeBuildCommand 还会把前端整条链
   # 再跑一遍，传 dist / target 省不下编译，只多一次上传下载。产物（安装包）照旧由本作业上传。
   # hm-ui 体积门禁紧跟 release 档 build-ui，量的是本作业那次的产物；安装包体积门禁紧跟出包。
   package:
@@ -410,13 +406,13 @@ jobs:
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
-          # R13-X7：hm-ui 体积门禁带 --base（上一放行头），要放行分支的历史（merge-base）与基线提交里的预算文件
+          # hm-ui 体积门禁带 --base（上一放行头），要放行分支的历史（merge-base）与基线提交里的预算文件
           #（git show），浅克隆拿不到。仓库打包约 32 MB，全量检出多几秒
           fetch-depth: 0
       - name: Verify candidate identity
         shell: bash
         run: bash scripts/check-candidate.sh
-      # R13-X7：hm-ui 体积门禁的 --base = 上一放行头，即放行分支 feat/rust-rewrite 上、本次改动之前的那个头：
+      # hm-ui 体积门禁的 --base = 上一放行头，即放行分支 feat/rust-rewrite 上、本次改动之前的那个头：
       # - 推放行分支本身：推送前的分支头（github.event.before；强推后不在引用上时按 SHA 补取一次）；
       # - 其余（PR、推 int/* / wp* 等分支，以及首推 / 取不到 before）：本提交与 origin/feat/rust-rewrite 的 merge-base
       #  （分出点上的放行头）——同一分支红过一次再推也还是对放行头比，不会被「对上一次推送比」洗绿。
@@ -453,7 +449,7 @@ jobs:
           echo "base=$base" >> "$GITHUB_OUTPUT"
       - uses: ./.github/actions/rust-toolchain
         with:
-          # hm-ui 主窗包（r13 w3-switch）
+          # hm-ui 主窗包
           targets: wasm32-unknown-unknown
       - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2.9.3
         with:
@@ -462,13 +458,13 @@ jobs:
             crates/hm-ui -> target
           # trunk 的工具缓存（Windows 上是 %LOCALAPPDATA%\trunkrs\trunk\cache）：wasm-bindgen-cli 与 binaryen
           cache-directories: ~/AppData/Local/trunkrs/trunk/cache
-          # r14-infra：release 档 hm-ui 带 --remap-path-prefix（RUSTFLAGS 进 cargo 指纹），映射口径变了就改这个后缀换键，
+          # release 档 hm-ui 带 --remap-path-prefix（RUSTFLAGS 进 cargo 指纹），映射口径变了就改这个后缀换键，
           # 否则旧缓存命中即不回存、依赖每次重编。映射定义见 xtask/src/tasks/build_ui.rs 的 REMAP_*
           key: hm-ui-remap-v1
           # 缺省只在作业成功时存缓存：后面的步骤（装包 smoke、覆盖率…）一红，依赖产物就白编了，
           # 下一次（含「重跑失败作业」）又是冷编译。只缓存依赖、不缓存工作区 crate，存失败现场也安全
           cache-on-failure: true
-      # r13 w3-switch：主窗是 WASM。这里出 release 档（与出包同口径），后面 cargo tauri build 的 beforeBuildCommand
+      # 主窗是 WASM。这里出 release 档（与出包同口径），后面 cargo tauri build 的 beforeBuildCommand
       # 再跑一遍 build-ui 时依赖与链接产物都已在 crates/hm-ui/target，只剩 wasm-bindgen / wasm-opt
       - name: Install trunk
         shell: bash
@@ -483,16 +479,16 @@ jobs:
         run: cargo build --locked -p xtask
       - name: Build hm-ui (main window, release)
         run: cargo xtask build-ui
-      # R12-X1：hm-ui 两包体积门禁——上限 / 量法 / 棘轮都在 crates/hm-ui/size-budget.json（与编排者 ui-gate 同一份）。
+      # hm-ui 两包体积门禁——上限 / 量法 / 棘轮都在 crates/hm-ui/size-budget.json（与编排者 ui-gate 同一份）。
       # 挑本作业：CI 里只有它（与 release.yml）出 release 档 hm-ui，debug 档不代表体积；上一步 release 档带
       # --remap-path-prefix，wasm 里残留构建机路径时 ui-size 直接红。
       # 量法是 GNU gzip -9 -n 的输出字节数：Windows runner 用 Git Bash 自带的 GNU gzip，所以走 bash。
-      # R13-X1：主窗开关判定只在 xtask 的 main_window 一处，ui-size 自己判（不在这里加 if:）；r15 删 TS 主窗后
+      # 主窗开关判定只在 xtask 的 main_window 一处，ui-size 自己判（不在这里加 if:）；
       # build-ui 遇到非 WASM 主窗直接报错。
       - name: hm-ui size budget
         shell: bash
         env:
-          # R13-X7：上一放行头（Resolve size-budget base 步骤）；为空时不带 --base（那一步已打 ::warning::）
+          # 上一放行头（Resolve size-budget base 步骤）；为空时不带 --base（那一步已打 ::warning::）
           SIZE_BASE: ${{ steps.sizebase.outputs.base }}
         run: |
           args=()
@@ -506,8 +502,8 @@ jobs:
           printf '%s\n' "$out" | grep -F '预警：' \
             | sed -e 's/%/%25/g' -e 's/^\[ui-size\] /::warning title=hm-ui size budget::/' || true
           exit "$rc"
-      # EN-10：精确版本 + --locked（原先 `^2` 每次源码编译且版本浮动）。Cargo.lock 里是 tauri 2.11.6
-      # （E1-06：GHSA-w28w-mhc8-qvjv），tauri-cli 2.x 的最新稳定版仍是 2.11.5（同一小版本线）；
+      # 精确版本 + --locked（原先 `^2` 每次源码编译且版本浮动）。Cargo.lock 里是 tauri 2.11.6
+      # （GHSA-w28w-mhc8-qvjv），tauri-cli 2.x 的最新稳定版仍是 2.11.5（同一小版本线）；
       # 升级 tauri 时一并核对这里。rust-cache 默认缓存 ~/.cargo/bin，
       # 命中后这一步直接跳过编译。
       - name: Install tauri-cli
@@ -555,7 +551,7 @@ jobs:
             throw "$exe 里没有指向 hearthmate.pdb 的调试目录（被 strip 了？）"
           }
           Write-Host ("PDB：{0}，{1:N1} MiB（{2} 字节）" -f $pdb, ($len / 1MB), $len)
-      # EN-14：只在出包成功后上传（原先 always() 会在编译失败时再报一条「找不到文件」的噪声）。
+      # 只在出包成功后上传（原先 always() 会在编译失败时再报一条「找不到文件」的噪声）。
       # 放在装包 smoke 之前：smoke 红了也留得下安装包供下载复现。
       - name: Record installer identities
         shell: pwsh
@@ -582,13 +578,13 @@ jobs:
             target/release/bundle/installers-manifest.json
           if-no-files-found: error
           retention-days: 14
-          # A3-06：同一 run 内产物名不能重复；「重跑失败作业」时覆盖上次尝试的同名产物，否则先撞 409
+          # 同一 run 内产物名不能重复；「重跑失败作业」时覆盖上次尝试的同名产物，否则先撞 409
           overwrite: true
-      # E1-11：安装包体积预算（上限与理由见 xtask/src/tasks/installer_size.rs 头注释）；放在上传之后，超标时仍能下载下来看
+      # 安装包体积预算（上限与理由见 xtask/src/tasks/installer_size.rs 头注释）；放在上传之后，超标时仍能下载下来看
       - name: Installer size budget
         run: cargo xtask installer-size target/release/bundle
-      # ── EN-06：装好的包真的能跑 ────────────────────────────────────────────────
-      # 静默装 NSIS 包（/CURRENTUSER 免 UAC）。A3-02：installMode=both 时 Tauri 的 NSIS 模板在 .onInit
+      # ── 装好的包真的能跑 ────────────────────────────────────────────────
+      # 静默装 NSIS 包（/CURRENTUSER 免 UAC）。installMode=both 时 Tauri 的 NSIS 模板在 .onInit
       # 末尾无条件 MULTIUSER_INIT，MultiUser.nsh 的 CURRENTUSER 分支把 $INSTDIR 改写成
       # %LOCALAPPDATA%\Programs\<productName>——/D= 被覆盖（原先按 /D=%RUNNER_TEMP%\hm-install 找
       # hearthmate.exe 必然落空，诊断用的 Get-ChildItem 还在目录不存在时先抛异常）。所以不传 /D=，装完读
@@ -716,7 +712,7 @@ jobs:
           if ($body -ne 'SMOKE_OK') { throw "replay 附带的 smoke 失败：$body" }
       # 静默卸载后安装目录必须删净（目录取自装包步骤读出的注册表）。NSIS 卸载器会把自己拷到 %TEMP% 再
       # 异步执行，原进程立即返回，所以轮询目录消失（上限 60 s）；「应用和功能」卸载项没删掉只告警。
-      # IR2-J-16：带 /DELETEAPPDATA（installer-hooks.nsh 的 PREUNINSTALL，与卸载页勾「删除应用程序数据」
+      # 带 /DELETEAPPDATA（installer-hooks.nsh 的 PREUNINSTALL，与卸载页勾「删除应用程序数据」
       # 等价）真跑一遍数据清理钩子：卸载前种下 %APPDATA%\HearthMate 标记文件与一条 HearthMate 凭据
       # （Target Name = <键>.HearthMate，与 keyring 同形），卸载后断言两者都没了。
       - name: Uninstall (silent) and verify clean
@@ -754,7 +750,7 @@ jobs:
             throw "卸载后安装目录未删净：$dir"
           }
           Write-Host "安装目录已删净（含 hearthmate.pdb）：$dir"
-          # IR2-J-16：数据目录与凭据（同一段卸载代码里、紧随安装目录之后执行）
+          # 数据目录与凭据（同一段卸载代码里、紧随安装目录之后执行）
           $deadline = (Get-Date).AddSeconds(30)
           while ((Test-Path -LiteralPath $data) -and ((Get-Date) -lt $deadline)) { Start-Sleep -Milliseconds 500 }
           if (Test-Path -LiteralPath $data) { throw "带 /DELETEAPPDATA 卸载后用户数据目录仍在：$data" }
