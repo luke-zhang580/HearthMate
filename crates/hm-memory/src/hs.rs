@@ -634,7 +634,7 @@ impl<'a, M: Mem> Reader<'a, M> {
 
     /* ---------------- 竞技场三选一 ---------------- */
 
-    /// Firestone ArenaInfoReader.ReadCardOptions：DraftDisplay.s_instance.m_choices[i].m_cardID。
+    /// Firestone `ArenaInfoReader.ReadCardOptions`：`DraftDisplay.s_instance.m_choices[i].m_cardID`。
     pub fn read_arena_choices(&self) -> ArenaChoices {
         let mut out = ArenaChoices::default();
         let mut bits = String::new();
