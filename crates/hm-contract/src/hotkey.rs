@@ -5,11 +5,11 @@
 //!
 //! 放在 `hm-contract`：设置页（`hm-ui`，wasm32）与宿主都直接调同一份——
 //!
-//! - 捕获器的产出（[`accel_from_event`]）只会是 `global-hotkey 0.8`（Tauri 全局热键插件的解析器）认的写法：主键名表
-//!   [`CAPTURE_KEYS`] 逐项由宿主 `hotkeys::tests` 断言可解析（并与那边 `CAPTURE_MAIN_KEYS` 双向对拍）；
-//! - 落盘值的归一（[`normalize_accel`]）：宿主设置净化（`settings.rs` 热键键）与注册前（`hotkeys::parse_accelerator`）
+//! - 捕获器的产出（[`accel_from_event`](crate::hotkey::accel_from_event)）只会是 `global-hotkey 0.8`（Tauri 全局热键插件的解析器）认的写法：主键名表
+//!   [`CAPTURE_KEYS`](crate::hotkey::CAPTURE_KEYS) 逐项由宿主 `hotkeys::tests` 断言可解析（并与那边 `CAPTURE_MAIN_KEYS` 双向对拍）；
+//! - 落盘值的归一（[`normalize_accel`](crate::hotkey::normalize_accel)）：宿主设置净化（`settings.rs` 热键键）与注册前（`hotkeys::parse_accelerator`）
 //!   都走这一份；
-//! - 「是不是同一个组合」（[`parse_accel`] / [`same_accel`] / [`hotkey_clash`]）：照 `global-hotkey` 的
+//! - 「是不是同一个组合」（[`parse_accel`](crate::hotkey::parse_accel) / [`same_accel`](crate::hotkey::same_accel) / [`hotkey_clash`](crate::hotkey::hotkey_clash)）：照 `global-hotkey` 的
 //!   `parse_hotkey` / `parse_key`（非 macOS 分支：`CommandOrControl` = Ctrl）解析成「修饰键集合 + 键码名」比较，与宿主
 //!   注册前的去重（`hotkey_plan` 按 `Shortcut::id()`）同一口径——宿主用例逐项对拍两边的解析结论。
 //!   旧渲染层按「小写 + 修饰键排序」的文本比较（`normAccel`）把 `Control+H` / `Ctrl+H` 当成不同组合，宿主却当成

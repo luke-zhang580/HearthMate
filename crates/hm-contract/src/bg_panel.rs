@@ -5,8 +5,8 @@
 //! 种族 chips 怎么排、今日战棋看哪个桶、名次分布怎么摘要、饰品 / 黑暗赠礼候选的云端与本机两栏怎么写」
 //! 全在渲染层（`src/renderer/src/overlayBg.ts` + `overlayBg/*.ts`、`src/shared/overlay/bg.ts`、`src/shared/bgTribes.ts`），
 //! 本局置顶还存在渲染层的模块内存里（全屏层与独立战棋窗各一份）。批 5 起由宿主（`hm_core::bg::panel`）按同一口径判定、
-//! 随帧下发 [`BgPanelVM`]（只发悬浮层类窗口）；本局置顶挪进宿主（战棋会话），读写经类型化命令 `bg-pin`
-//! （[`BgPinRequest`] / [`BgPinReply`]）。
+//! 随帧下发 [`BgPanelVM`](crate::bg_panel::BgPanelVM)（只发悬浮层类窗口）；本局置顶挪进宿主（战棋会话），读写经类型化命令 `bg-pin`
+//! （[`BgPinRequest`](crate::bg_panel::BgPinRequest) / [`BgPinReply`](crate::bg_panel::BgPinReply)）。
 //!
 //! # 与 `BgVM` / `BgPoolVM` 的分工
 //!
@@ -17,8 +17,8 @@
 //! # 仍留在渲染层的
 //!
 //! 折叠 / 展开态（随从池、等级手风琴、「上次战斗」）、随从池当前选中的种族（视图状态；生效值与筛选用本模块的
-//! [`bg_pool_effective_race`] / [`bg_pool_race_matches`]）、血线之外的几何、悬停延时、键值表「键」的取词裁剪
-//! （今日战棋的 [`BgSessionMetricVM::label_key`]：文案模板去掉 `{n}` 与尾部 `×`）。
+//! [`bg_pool_effective_race`](crate::bg_panel::bg_pool_effective_race) / [`bg_pool_race_matches`](crate::bg_panel::bg_pool_race_matches)）、血线之外的几何、悬停延时、键值表「键」的取词裁剪
+//! （今日战棋的 [`BgSessionMetricVM::label_key`](crate::bg_panel::BgSessionMetricVM::label_key)：文案模板去掉 `{n}` 与尾部 `×`）。
 //!
 //! 只放纯类型与两条不含业务计算的筛选规则（同 [`crate::overlay`] 的例外）：`hm-ui` 只依赖本 crate。
 

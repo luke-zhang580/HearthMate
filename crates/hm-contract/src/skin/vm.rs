@@ -3,7 +3,7 @@
 //! 一份皮肤设置在不同宿主产出的令牌表不同（主窗 / 悬浮层的面积 RGB、对比底、底图层；悬浮层另钳
 //! `--panel-alpha`），基底「跟随系统」时还取决于系统深浅色——后者只有 webview 知道。所以宿主一次给齐：
 //! 主窗一套、悬浮层一套（独立面板窗与悬浮层同表），`auto` 基底时再给系统浅色那两套
-//! （[`SkinFrameVM::auto_light`]），渲染层按 `prefers-color-scheme` 挑。
+//! （[`SkinFrameVM::auto_light`](crate::skin::SkinFrameVM::auto_light)），渲染层按 `prefers-color-scheme` 挑。
 //!
 //! 随低频分片 `skin` 下发（`STATE_SHARD_KEYS`），只在皮肤输入变化时重发，不进热帧。
 

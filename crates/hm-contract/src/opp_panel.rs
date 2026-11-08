@@ -7,15 +7,15 @@
 //! 判定、随帧下发。形状分两类：
 //!
 //! 1. **对局态 VM 上的语义字段**：宿主 tracker 组装时就填、进 `tracker_vm` 金标。本模块只定义它们引用的枚举 / 小结构——
-//!    [`OppHandSource`] / [`OppHandTurnLabelVM`]（`OppHandCardVM.sourceKind` / `.turnLabel`）、[`GravePoolKey`]
+//!    [`OppHandSource`](crate::opp_panel::OppHandSource) / [`OppHandTurnLabelVM`](crate::opp_panel::OppHandTurnLabelVM)（`OppHandCardVM.sourceKind` / `.turnLabel`）、[`GravePoolKey`](crate::opp_panel::GravePoolKey)
 //!    （`GravePoolsVM.badges` / `GraveCardVM.poolMarks`）；字段本身追加在 `types.rs` 各结构体末尾。
-//! 2. **对手面板 VM**（[`OppPanelVM`]，`AppState.oppPanel`，只发悬浮层类窗口）：要读设置、云统计、预览开关或主播脱敏
+//! 2. **对手面板 VM**（[`OppPanelVM`](crate::opp_panel::OppPanelVM)，`AppState.oppPanel`，只发悬浮层类窗口）：要读设置、云统计、预览开关或主播脱敏
 //!    之后的名字才定得下来的那部分——头部副标题 chip 与完整提示（含云端环境胜率）、对手手牌分区的计数与调度标签、
 //!    面板里各区块显隐、奥秘助手的标题 / 「可能 x/y」/ 演示数据 / 贴屏浮窗门。
 //!
 //! 窗口与整块面板的显隐仍归 `AppState.overlay`（`hm_contract::overlay`）；本模块只管对手面板**里面**。
 //!
-//! 只放形状，外加一张演示奥秘常量表（[`DEMO_SECRETS`]）：`hm-ui` 画演示行、宿主算演示标题计数共用这一份，而
+//! 只放形状，外加一张演示奥秘常量表（[`DEMO_SECRETS`](crate::opp_panel::DEMO_SECRETS)）：`hm-ui` 画演示行、宿主算演示标题计数共用这一份，而
 //! `hm-ui` 只依赖本 crate。
 
 use serde::{Deserialize, Serialize};

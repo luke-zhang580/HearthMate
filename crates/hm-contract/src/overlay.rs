@@ -5,9 +5,9 @@
 //! `autoExpandKeys`，`src/renderer/src/overlay.ts` 的 `applyPhase` / `applyDefaultBlockSets` 与各面板
 //! render 函数开头的显隐分支。批 4 起由宿主（`hm_core::overlay_vm`）按同一套分支判定、随帧下发。
 //!
-//! 这里只放形状，外加两条不含业务计算的折叠键命名规则（[`spare_fold_key`] / [`overlay_fold_family`]）：
-//! 渲染层应用 [`OverlayVM::auto_expand`] 时要按族比对「本局已自动展开过」，而 `hm-ui` 只依赖本 crate。
-//! 另有可交互矩形的点命中判定 [`OverlayRectVM::contains`]（宿主穿透轮询用；固有方法须与类型同 crate）。
+//! 这里只放形状，外加两条不含业务计算的折叠键命名规则（[`spare_fold_key`](crate::overlay::spare_fold_key) / [`overlay_fold_family`](crate::overlay::overlay_fold_family)）：
+//! 渲染层应用 [`OverlayVM::auto_expand`](crate::overlay::OverlayVM::auto_expand) 时要按族比对「本局已自动展开过」，而 `hm-ui` 只依赖本 crate。
+//! 另有可交互矩形的点命中判定 [`OverlayRectVM::contains`](crate::overlay::OverlayRectVM::contains)（宿主穿透轮询用；固有方法须与类型同 crate）。
 //!
 //! # 与窗口级显隐的分工
 //!

@@ -3,9 +3,9 @@
 //! 颜色解析 / 对比度 / 高级层 JSON 校验 / 简单层 → 完整皮肤派生 / `--hm-*` 令牌表 / 内置预设 / 职业色 /
 //! 局内 alpha 钳制（令牌取值见 UI-DESIGN-SPEC §2.1），宿主与渲染层共用这一份实现：
 //!
-//! - **宿主**（`hm-app`）每次皮肤设置变化算一份 [`SkinFrameVM`]，随低频分片
+//! - **宿主**（`hm-app`）每次皮肤设置变化算一份 [`SkinFrameVM`](crate::skin::SkinFrameVM)，随低频分片
 //!   `skin` 下发（主窗 / 悬浮层各一套令牌表 + 宿主属性；基底「跟随系统」时另带系统浅色那一套）；
-//!   `set-setting` 写 `skinAdvancedJson`、`skin-import` 读文件时用同一份 [`advanced_json_accepted`] 校验；
+//!   `set-setting` 写 `skinAdvancedJson`、`skin-import` 读文件时用同一份 [`advanced_json_accepted`](crate::skin::advanced_json_accepted) 校验；
 //! - **`hm-ui`**（wasm32，只依赖本 crate）的设置页皮肤编辑器直接调本模块做预览与回退原因行。
 //!
 //! 放在 `hm-contract` 的理由与 [`crate::deck_rules`] 相同：`hm-core` 带 ICU / regex 进不了 wasm。

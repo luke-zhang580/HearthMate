@@ -7,10 +7,10 @@
 //!
 //! - 对局态的逐行事实挂在既有结构体末尾（`CardVM.drawOdds` / `.meta` / `.linked` / `.hidden` / `.depleted`、
 //!   `DeckVM.linkKeys` / `.oddsColumn` / `.metaNotes`、`DeckKnownCardVM.sourceText` / `.positionText`），进 `tracker_vm` 金标；
-//! - 面板级、只画在悬浮层类窗口的几样（告警行、底栏「今日」与思考胶囊）放 [`DeckPanelVM`]，挂 `AppState.deckPanel`
+//! - 面板级、只画在悬浮层类窗口的几样（告警行、底栏「今日」与思考胶囊）放 [`DeckPanelVM`](crate::deck_panel::DeckPanelVM)，挂 `AppState.deckPanel`
 //!   （帧按窗口裁剪：主窗整键不带）。
 //!
-//! 这里只放形状（本 crate 的规矩见 `lib.rs` 模块头）；文案一律 [`UiText`]（渲染规则见其文档）。
+//! 这里只放形状（本 crate 的规矩见 `lib.rs` 模块头）；文案一律 [`UiText`](crate::presentation::UiText)（渲染规则见其文档）。
 
 use serde::{Deserialize, Serialize};
 

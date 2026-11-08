@@ -14,11 +14,11 @@
 //!
 //! # 谁调
 //!
-//! - 宿主 `restore-prev-settings`（`hm-app::ipc::core`）：在设置串行闸下读落盘槽位、按 [`restore_patch`] 拼补丁、
+//! - 宿主 `restore-prev-settings`（`hm-app::ipc::core`）：在设置串行闸下读落盘槽位、按 [`restore_patch`](crate::prev_settings::restore_patch) 拼补丁、
 //!   净化、按到达序写、跑副作用——替代渲染层自己拼 `set-setting` 补丁（TS `restorePrev`）；
-//! - 宿主 `set-ui-mode`（`hm-app::onboarding::ui_mode_plan`）：`mode` 快照经 [`compose_snapshot`]；
-//! - `hm-ui` 设置页：两个恢复按钮的可用态（[`has_snapshot`]）、恢复时按帧里的槽位预拼同一份补丁（[`restore_patch`]，逐键
-//!   记账、画廊换肤预览），外观预设 / 重置外观写 `skin` 快照（[`compose_snapshot`]，上限 [`PREV_SETTINGS_SNAPSHOT_MAX_BYTES`]）。
+//! - 宿主 `set-ui-mode`（`hm-app::onboarding::ui_mode_plan`）：`mode` 快照经 [`compose_snapshot`](crate::prev_settings::compose_snapshot)；
+//! - `hm-ui` 设置页：两个恢复按钮的可用态（[`has_snapshot`](crate::prev_settings::has_snapshot)）、恢复时按帧里的槽位预拼同一份补丁（[`restore_patch`](crate::prev_settings::restore_patch)，逐键
+//!   记账、画廊换肤预览），外观预设 / 重置外观写 `skin` 快照（[`compose_snapshot`](crate::prev_settings::compose_snapshot)，上限 [`PREV_SETTINGS_SNAPSHOT_MAX_BYTES`](crate::prev_settings::PREV_SETTINGS_SNAPSHOT_MAX_BYTES)）。
 //!
 //! 只依赖 serde / serde_json（可编到 wasm32），不做 IO、不读时钟。
 

@@ -9,13 +9,13 @@
 //! `encode-deck` / `search-cards` / `hero-dbf-for-class` 入参校验，`hm-data` 卡组分析的曲线分桶。
 //!
 //! 约束与本 crate 其余模块相同：不做 IO、不读时钟、不查卡库，本模块连 serde 都不用。卡的稀有度 / 费用 /
-//! 职业 / dbfId 由调用方从契约回包（[`SearchCardRow`] / [`DecodedDeckCard`]）或 VM 里取来传入。
+//! 职业 / dbfId 由调用方从契约回包（[`SearchCardRow`](crate::ipc::SearchCardRow) / [`DecodedDeckCard`](crate::ipc::DecodedDeckCard)）或 VM 里取来传入。
 //!
 //! # 卡名排序不在这里定口径（IR2-A-12 / IR2-C-04）
 //!
 //! 草稿行序是「费用 → 卡名」，卡名口径是 ICU `zh-Hans-CN` 默认整理（汉字按拼音、汉字先于拉丁字母），
-//! 与宿主 `hm_core::collate::compare_card_name` 相同。ICU 数据不进 wasm，所以 [`sort_draft`] /
-//! [`compare_draft_cards`] 只定结构（费用优先、同费按卡名、稳定排序），卡名比较器由调用方注入：
+//! 与宿主 `hm_core::collate::compare_card_name` 相同。ICU 数据不进 wasm，所以 [`sort_draft`](crate::deck_rules::sort_draft) /
+//! [`compare_draft_cards`](crate::deck_rules::compare_draft_cards) 只定结构（费用优先、同费按卡名、稳定排序），卡名比较器由调用方注入：
 //!
 //! - 宿主（和宿主侧单测）传 `hm_core::collate::compare_card_name`；
 //! - `hm-ui` 传 `js_sys::Intl::Collator(['zh-Hans-CN','zh'])` 的 `compare`。
@@ -27,27 +27,27 @@
 //!
 //! | TS | Rust |
 //! | --- | --- |
-//! | `DECK_STANDARD_SIZE` / `DECK_MAX_SIZE` | [`DECK_STANDARD_SIZE`] / [`DECK_MAX_SIZE`] |
-//! | 私有 `ENCODE_MAX_KINDS` / `ENCODE_MAX_COPIES`（= `parseEncodeDeck` 的 120 / 40） | [`ENCODE_MAX_KINDS`] / [`ENCODE_MAX_COPIES`] |
-//! | `BuilderDraftProblem` | [`DraftProblem`] |
-//! | `builderDraftProblems` | [`draft_problems`] |
-//! | `builderCanEncode` / `builderIsLegalDeck` | [`can_encode`] / [`is_legal_deck`] |
-//! | `builderTotal` | [`draft_total`] |
-//! | `builderMaxCopies` | [`max_copies`] |
-//! | `builderCapFor` | [`cap_for`] |
-//! | `builderCanAdd` | [`can_add`]，结论 [`AddVerdict`] |
-//! | `builderEncodeProblem` | [`encode_problem`]，结论 [`EncodeProblem`] |
-//! | `compareBuilderDraftCards` | [`compare_draft_cards`] / [`sort_draft`]（卡名比较器注入） |
-//! | `BUILDER_FORMAT_WILD` / `BUILDER_FORMAT_STANDARD` | [`BUILDER_FORMAT_WILD`] / [`BUILDER_FORMAT_STANDARD`] |
-//! | `builderStandardSetsStaleVisible` | [`standard_sets_stale_visible`] |
-//! | `appBuilder` 的 `BUILDER_CLASSES` 与 `.includes` | [`BUILDER_CLASSES`] / [`is_builder_class`] |
-//! | `curve.ts` 的 `manaCurveBucket` / `picksToCurve` | [`mana_curve_bucket`] / [`draft_curve`] |
-//! | `appBuilder` 的 `BuilderCard` | [`DraftCard`] |
-//! | 搜索结果行点击 | [`DraftCard::from_search_row`] + [`add_one`] |
-//! | 草稿行「−」 | [`remove_one`] |
-//! | `loadBuilderCode` 的建行与排序 | [`DraftCard::from_decoded`] / [`draft_from_decoded`] |
-//! | `runBuilderSearch` 的起查门槛 | [`search_query_ready`] |
-//! | `encode()` 的拦截提示 | [`encode_gate`]，结论 [`EncodeGate`] |
+//! | `DECK_STANDARD_SIZE` / `DECK_MAX_SIZE` | [`DECK_STANDARD_SIZE`](crate::deck_rules::DECK_STANDARD_SIZE) / [`DECK_MAX_SIZE`](crate::deck_rules::DECK_MAX_SIZE) |
+//! | 私有 `ENCODE_MAX_KINDS` / `ENCODE_MAX_COPIES`（= `parseEncodeDeck` 的 120 / 40） | [`ENCODE_MAX_KINDS`](crate::deck_rules::ENCODE_MAX_KINDS) / [`ENCODE_MAX_COPIES`](crate::deck_rules::ENCODE_MAX_COPIES) |
+//! | `BuilderDraftProblem` | [`DraftProblem`](crate::deck_rules::DraftProblem) |
+//! | `builderDraftProblems` | [`draft_problems`](crate::deck_rules::draft_problems) |
+//! | `builderCanEncode` / `builderIsLegalDeck` | [`can_encode`](crate::deck_rules::can_encode) / [`is_legal_deck`](crate::deck_rules::is_legal_deck) |
+//! | `builderTotal` | [`draft_total`](crate::deck_rules::draft_total) |
+//! | `builderMaxCopies` | [`max_copies`](crate::deck_rules::max_copies) |
+//! | `builderCapFor` | [`cap_for`](crate::deck_rules::cap_for) |
+//! | `builderCanAdd` | [`can_add`](crate::deck_rules::can_add)，结论 [`AddVerdict`](crate::deck_rules::AddVerdict) |
+//! | `builderEncodeProblem` | [`encode_problem`](crate::deck_rules::encode_problem)，结论 [`EncodeProblem`](crate::deck_rules::EncodeProblem) |
+//! | `compareBuilderDraftCards` | [`compare_draft_cards`](crate::deck_rules::compare_draft_cards) / [`sort_draft`](crate::deck_rules::sort_draft)（卡名比较器注入） |
+//! | `BUILDER_FORMAT_WILD` / `BUILDER_FORMAT_STANDARD` | [`BUILDER_FORMAT_WILD`](crate::deck_rules::BUILDER_FORMAT_WILD) / [`BUILDER_FORMAT_STANDARD`](crate::deck_rules::BUILDER_FORMAT_STANDARD) |
+//! | `builderStandardSetsStaleVisible` | [`standard_sets_stale_visible`](crate::deck_rules::standard_sets_stale_visible) |
+//! | `appBuilder` 的 `BUILDER_CLASSES` 与 `.includes` | [`BUILDER_CLASSES`](crate::deck_rules::BUILDER_CLASSES) / [`is_builder_class`](crate::deck_rules::is_builder_class) |
+//! | `curve.ts` 的 `manaCurveBucket` / `picksToCurve` | [`mana_curve_bucket`](crate::deck_rules::mana_curve_bucket) / [`draft_curve`](crate::deck_rules::draft_curve) |
+//! | `appBuilder` 的 `BuilderCard` | [`DraftCard`](crate::deck_rules::DraftCard) |
+//! | 搜索结果行点击 | [`DraftCard::from_search_row`](crate::deck_rules::DraftCard::from_search_row) + [`add_one`](crate::deck_rules::add_one) |
+//! | 草稿行「−」 | [`remove_one`](crate::deck_rules::remove_one) |
+//! | `loadBuilderCode` 的建行与排序 | [`DraftCard::from_decoded`](crate::deck_rules::DraftCard::from_decoded) / [`draft_from_decoded`](crate::deck_rules::draft_from_decoded) |
+//! | `runBuilderSearch` 的起查门槛 | [`search_query_ready`](crate::deck_rules::search_query_ready) |
+//! | `encode()` 的拦截提示 | [`encode_gate`](crate::deck_rules::encode_gate)，结论 [`EncodeGate`](crate::deck_rules::EncodeGate) |
 
 use core::cmp::Ordering;
 

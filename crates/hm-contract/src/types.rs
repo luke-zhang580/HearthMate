@@ -19,9 +19,9 @@
 //! | `interface X { … }` | `#[derive(Serialize, Deserialize)] #[serde(rename_all = "camelCase")] struct X` |
 //! | `f?: T` | `Option<T>` + `#[serde(skip_serializing_if = "Option::is_none")]`（TS 的 `JSON.stringify` 会省略 undefined，金标比对按「缺省 = 不存在」） |
 //! | `'a' \| 'b'` | `enum` + 逐个 `#[serde(rename = "…")]` |
-//! | `Record<string, T>` | [`IndexMap<String, T>`]（保序；`Map` 语义被依赖处同样用它） |
+//! | `Record<string, T>` | [`IndexMap<String, T>`](indexmap::IndexMap)（保序；`Map` 语义被依赖处同样用它） |
 //! | `interface X extends Y` | 把 Y 的字段**平铺**进 X（TS 的 extends 在 JSON 上就是平铺；不用 `serde(flatten)`：带它的结构体报不出字段表，契约路径与字段集合的核对都看不进去） |
-//! | 内联对象字面量 | 提升为具名结构体，名字用 `<宿主><字段>`，如 [`DeckRunes`] |
+//! | 内联对象字面量 | 提升为具名结构体，名字用 `<宿主><字段>`，如 [`DeckRunes`](crate::types::DeckRunes) |
 //!
 //! # 数字类型选择
 //!

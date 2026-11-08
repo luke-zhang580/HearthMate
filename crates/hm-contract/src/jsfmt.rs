@@ -8,8 +8,8 @@
 //! `arena::draft_view::js_to_fixed`、`hm-ui` `pages::to_fixed`），两种算法各自正确但互不对拍，现收成本模块一份；trim /
 //! round / Number→String / 百分号解码等同样散有多份副本，口径以本模块为准。宿主直接调用。
 //!
-//! 纯函数、无 IO、可编到 wasm32（同 [`crate::deck_rules`] 的例外）。但 [`js_to_fixed`]、[`js_number_to_string`]、
-//! [`compact_count`] 走 Rust 浮点格式化：hm-ui 的 wasm 目标不得调用，那边交给 JS，只在原生单测里拿它们作替身。
+//! 纯函数、无 IO、可编到 wasm32（同 [`crate::deck_rules`] 的例外）。但 [`js_to_fixed`](crate::jsfmt::js_to_fixed)、[`js_number_to_string`](crate::jsfmt::js_number_to_string)、
+//! [`compact_count`](crate::jsfmt::compact_count) 走 Rust 浮点格式化：hm-ui 的 wasm 目标不得调用，那边交给 JS，只在原生单测里拿它们作替身。
 
 /// JS `Number.prototype.toFixed(digits)`。
 ///

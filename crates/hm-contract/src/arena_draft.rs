@@ -8,9 +8,9 @@
 //!
 //! 候选与重抽参考的**数据**（名字 / 费用 / 稀有度 / `wrTone` / 推荐 / 样本少 / 礼包子卡 / 替换张数）照旧在
 //! `hs.arenaOffer.cards` / `hs.arenaRedraft.cards`（主窗竞技场页也读）；本 VM 只放悬浮层要的**展示投影**，
-//! 不重复数据字段。列表行 [`ArenaDraftListVM::rows`] 与 `hs.arenaOffer.cards`、重抽行
-//! [`ArenaDraftRedraftVM::rows`] 与 `hs.arenaRedraft.cards` 都是同序一一对应（同一帧同一份数据算出）；舞台的三张
-//! 父卡 [`ArenaDraftStageVM::cards`] 是自足的（舞台只画评分，不画名字 / 费用）。
+//! 不重复数据字段。列表行 [`ArenaDraftListVM::rows`](crate::arena_draft::ArenaDraftListVM::rows) 与 `hs.arenaOffer.cards`、重抽行
+//! [`ArenaDraftRedraftVM::rows`](crate::arena_draft::ArenaDraftRedraftVM::rows) 与 `hs.arenaRedraft.cards` 都是同序一一对应（同一帧同一份数据算出）；舞台的三张
+//! 父卡 [`ArenaDraftStageVM::cards`](crate::arena_draft::ArenaDraftStageVM::cards) 是自足的（舞台只画评分，不画名字 / 费用）。
 //!
 //! # 不在这里的
 //!

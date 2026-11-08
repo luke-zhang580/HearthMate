@@ -6,10 +6,10 @@
 //! 表上每一格的「当前值」= **落盘值 ⊕ 渲染层待确认层**（用户刚改、`set-setting` 还没回流的那几格）。
 //! 待确认层只存在于窗口里，宿主看不见；小节标题「已改动 n 项」要跟着本地待确认层先变、
 //! 不等 IPC 往返。所以表的派生放在这里：`hm-ui` 持有
-//! [`PendingCounterModes`]，每帧调 [`counter_table`]；宿主 `set-ui-mode` 拼专家补丁时读的是同一份
-//! [`ui_mode_counter_modes`] / [`counter_side_available`]（`hm_domain::onboarding` 直接调），
+//! [`PendingCounterModes`](crate::counters_ui::PendingCounterModes)，每帧调 [`counter_table`](crate::counters_ui::counter_table)；宿主 `set-ui-mode` 拼专家补丁时读的是同一份
+//! [`ui_mode_counter_modes`](crate::counters_ui::ui_mode_counter_modes) / [`counter_side_available`](crate::counters_ui::counter_side_available)（`hm_domain::onboarding` 直接调），
 //! 待确认层随请求的 `pendingCounterModes` 带过去
-//! （[`PendingCounterModes::overrides`]）。
+//! （[`PendingCounterModes::overrides`](crate::counters_ui::PendingCounterModes::overrides)）。
 //!
 //! 与本 crate 其余模块同约束：不做 IO、不读时钟；只依赖本 crate 的契约类型。
 

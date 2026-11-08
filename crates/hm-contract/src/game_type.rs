@@ -12,12 +12,12 @@
 //!
 //! | 判定 | 口径 | 原先的副本 |
 //! | --- | --- | --- |
-//! | [`is_battlegrounds_type`] | `GT_BATTLEGROUNDS` 前缀（单人 / 双人 / 好友 / 未来变体） | `hm-core/{log/power,bg/session,tracker/model}.rs`、`hm-data/matches/record.rs`、`hm-ui/pages/matches/store.rs::is_bg_type`，外加 `hm-data/matches/pending.rs` / `hm-data/cloud/{orchestrate,parse}.rs` 内联 |
-//! | [`is_battlegrounds_duo`] | 含 `BATTLEGROUNDS_DUO` | `hm-core/bg/session.rs::bg_is_duo`、`hm-ui/pages/matches/store.rs::is_duo_type`，外加 `hm-core/tracker/{mod,constructed}.rs` 内联 |
-//! | [`is_arena_type`] | `GT_ARENA` / `GT_UNDERGROUND_ARENA` | `hm-core/tracker/{mod,constructed}.rs`、`hm-data/{arena/runs,cloud/parse}.rs`、`hm-ui/app/mod.rs::is_arena_game_type` |
-//! | [`is_mercenaries_type`] | `GT_MERCENARIES` 前缀 | `hm-core/tracker/model.rs` |
-//! | [`is_deckless_type`] | 战棋全部变体 + 佣兵（不用玩家构筑卡组的模式） | 新增 |
-//! | [`FormatType`] | `FT_*` 字面量 | `hm-core/tracker/secrets.rs`、`hm-data/matches/{view,pending}.rs` 内联 |
+//! | [`is_battlegrounds_type`](crate::game_type::is_battlegrounds_type) | `GT_BATTLEGROUNDS` 前缀（单人 / 双人 / 好友 / 未来变体） | `hm-core/{log/power,bg/session,tracker/model}.rs`、`hm-data/matches/record.rs`、`hm-ui/pages/matches/store.rs::is_bg_type`，外加 `hm-data/matches/pending.rs` / `hm-data/cloud/{orchestrate,parse}.rs` 内联 |
+//! | [`is_battlegrounds_duo`](crate::game_type::is_battlegrounds_duo) | 含 `BATTLEGROUNDS_DUO` | `hm-core/bg/session.rs::bg_is_duo`、`hm-ui/pages/matches/store.rs::is_duo_type`，外加 `hm-core/tracker/{mod,constructed}.rs` 内联 |
+//! | [`is_arena_type`](crate::game_type::is_arena_type) | `GT_ARENA` / `GT_UNDERGROUND_ARENA` | `hm-core/tracker/{mod,constructed}.rs`、`hm-data/{arena/runs,cloud/parse}.rs`、`hm-ui/app/mod.rs::is_arena_game_type` |
+//! | [`is_mercenaries_type`](crate::game_type::is_mercenaries_type) | `GT_MERCENARIES` 前缀 | `hm-core/tracker/model.rs` |
+//! | [`is_deckless_type`](crate::game_type::is_deckless_type) | 战棋全部变体 + 佣兵（不用玩家构筑卡组的模式） | 新增 |
+//! | [`FormatType`](crate::game_type::FormatType) | `FT_*` 字面量 | `hm-core/tracker/secrets.rs`、`hm-data/matches/{view,pending}.rs` 内联 |
 
 /// 代码里按名字判断过的对局类型（其余取值原样留在字符串里，不强制归类）。
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]

@@ -8,8 +8,8 @@
 //! `get-settings-ui-schema` 一次下发（静态数据，不进帧、不进设置分片）。
 //!
 //! 除纯类型外，这里还放 hm-ui 设置页直接调的几个**纯函数**（无 IO、只读设置的 JSON 映射）：依赖求值
-//! [`dep_rule_on`] / [`deps_on`]（多依赖取 AND）、档位判定 [`detail_level_of`] / 档位补丁
-//! [`detail_level_patch`]、[`expert_active_anchors`]。它们要在 wasm 里随本地乐观值即时重算（点开关后
+//! [`dep_rule_on`](crate::settings_ui::dep_rule_on) / [`deps_on`](crate::settings_ui::deps_on)（多依赖取 AND）、档位判定 [`detail_level_of`](crate::settings_ui::detail_level_of) / 档位补丁
+//! [`detail_level_patch`](crate::settings_ui::detail_level_patch)、[`expert_active_anchors`](crate::settings_ui::expert_active_anchors)。它们要在 wasm 里随本地乐观值即时重算（点开关后
 //! 依赖行立刻灰 / 亮），不能等宿主回帧；宿主侧的单测调同一份。设置以 `serde_json::Map` 传入：hm-ui 每次
 //! 渲染把 `AppSettings` 序列化一次即可，规则按键名取值，不必为每条规则写一个字段访问器。
 //!
@@ -157,7 +157,7 @@ settings_ui_contract! {
 
 /// 行前后夹带的小标题 / 说明，跟着行一起生成才不会走散。
 ///
-/// 线上按 `kind` 内部打标；反序列化手写（见本文件 [`aside_from_value`]），线上形状与 derive 版相同。
+/// 线上按 `kind` 内部打标；反序列化实现 [`serde::Deserialize`]（内部由 `aside_from_value` 转换），线上形状与 derive 版相同。
 #[derive(Debug, Clone, PartialEq, Serialize)]
 #[serde(
     tag = "kind",
@@ -197,7 +197,7 @@ settings_ui_contract! {
 /// `skin-remove-image`；`uiMode` 走 `set-ui-mode`；`detailLevel` 一次写档位的全部键（[`detail_level_patch`]）；
 /// `actions` / `expertActive` 不写设置。
 ///
-/// 线上按 `kind` 内部打标（序列化仍用 derive）；反序列化手写（见本文件 [`control_from_value`]），线上形状与
+/// 线上按 `kind` 内部打标（序列化仍用 derive）；反序列化实现 [`serde::Deserialize`]（内部由 `control_from_value` 转换），线上形状与
 /// derive 版相同。
 #[derive(Debug, Clone, PartialEq, Default, Serialize)]
 #[serde(
