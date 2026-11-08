@@ -1,15 +1,15 @@
 # 待修复问题
 
-用户 2026-11-05 曾将下列两项记为择期。**2026-11-08 改口：纳入本轮，须在最终 G1 之前修完**（ROADMAP §4 D30）。口径按本机 Firestone **19.3.2**（线程 G 解包，`target/firestone-g`）。本批已按方案甲 keep_fill / 影子锁测入库。
+用户 2026-11-05 曾将下列两项记为择期。**2026-11-08 改口：纳入本轮，须在最终 G1 之前修完**（ROADMAP §4 D30）。口径按本机 Firestone **19.3.2**（线程 G 解包，`target/firestone-g`）。两项已修（`b097d5f0`，方案甲 keep_fill / 影子锁测），待最终 G1 统一回归。
 
 取证说明：线程 G 的对话本身没有单独写 B001 / B002 结论。下面是用 G 留下的解包脚本 `target/firestone-g/tools/dump_modules.py` 从已美化的 `pretty/main.js` 抽出的卡模块与解析器（安装包 19.3.2，公开 GitHub `0a30f066` 早于这些卡的现行实现，不以公开仓为准）。
 
 ## B001 法术重定向后的历史目标归属
 
-- 状态：**已修复（本批，方案甲 keep_fill）**。
+- 状态：**已修（`b097d5f0`），待最终 G1 统一回归**（方案甲 keep_fill）。
 - 影响：女伯爵莉亚德琳 `BT_334` / `CORE_BT_334`、话痨鹦鹉 `VAC_407`。
 - 场景：法术 PLAY 块先带一个 Target，随后被扰咒术等改写 `CARD_TARGET`，或同一 PLAY 内目标被清零。
-- 当前处理：`power.rs` 的 `note_play_target` 按 PLAY 首次正目标 keep_fill（已有正目标则忽略之后的 `CARD_TARGET` 改写 / 清零）。
+- 当前处理：`power.rs` 的 `note_play_target` 按 PLAY 首次正目标 keep_fill（已有正目标则忽略之后的 `CARD_TARGET` 改写 / 清零）。尚无正目标时遇到畸形 `CARD_TARGET`（非数字或负数），本次目标保持未知（U-7）；已有正目标时畸形值与改写一样忽略。
 - 依据：[Q12.1](docs/card-support-questions.md#q121-被重定向的法术按原目标还是实际目标计入)。
 
 ### Firestone 19.3.2 怎么做
@@ -24,11 +24,11 @@
 
 ### 本仓库要实现的改动
 
-**2026-11-09 扰咒术日志后选定方案甲**：改全局 `note_play_target`（keep_fill）。已定：冻结已出现的正目标、`Target=0` 仍允许 CARD_TARGET 补全、对手莉亚德琳不做手牌贴身份、VAC_407 非角色不在本条扩大。本批已入库。
+**2026-11-09 扰咒术日志后选定方案甲**：改全局 `note_play_target`（keep_fill）。已定：冻结已出现的正目标、`Target=0` 仍允许 CARD_TARGET 补全、对手莉亚德琳不做手牌贴身份、VAC_407 非角色不在本条扩大。已修（`b097d5f0`），待最终 G1 统一回归。
 
 ## B002 暗脉女勋爵影子的法术绑定
 
-- 状态：**已修复（本批，影子锁测）**（本体预览已有；影子 token 按 Firestone **不做绑定**）。
+- 状态：**已修（`b097d5f0`），待最终 G1 统一回归**（影子锁测；本体预览已有；影子 token 按 Firestone **不做绑定**）。
 - 影响：影子「具象暗影」`REV_373t`、附魔「黑暗常驻」`REV_373e`；本体 `REV_373` / `CORE_REV_373`。
 - 当前处理：本体 lastShadow 已验收；影子不套用本体随后变化的 lastShadow。
 - 依据：[Q12.2](docs/card-support-questions.md#q122-暗脉女勋爵影子保存的法术如何从日志核实)。
@@ -91,7 +91,7 @@ Firestone 把「套牌施法历史」和「回放动作条上的 CARD_TARGET」�
 
 - 本体 lastShadow 金标已有（含反制、对手侧、重连清空）。
 - `REV_373t` 不在 `genPool.json`，动态相关为隐藏；`data/related-cards.json` 按 dbfId，不含卡号字符串 `REV_373`（静态子卡若有，是官网 childIds，不是法术绑定）。
-- 收口是「影子不显示绑定」：代码路径本来如此；本批已加**锁测**（打出暗影后查 `REV_373t` 仍无动态池）和 `gen_pool.rs` 模块注释。
+- 收口是「影子不显示绑定」：代码路径本来如此；`b097d5f0` 已加**锁测**（打出暗影后查 `REV_373t` 仍无动态池）和 `gen_pool.rs` 模块注释。
 
 `rule-cards.json` 子集里有 `REV_373` 卡面，没有 `REV_373t` / `REV_373e` 条目；完整 256589 CardDefs 的 token 文案以 Q12.2 为准。
 
@@ -122,7 +122,7 @@ Firestone 把「套牌施法历史」和「回放动作条上的 CARD_TARGET」�
 4. 第 28772–28796 行：嵌套 `TRIGGER` 扰咒术 `TriggerKeyword=SECRET`。生成 `tt_010a` 扰咒师 id=194（1 攻 3 血，`CONTROLLER=2`，本机场面）。紧接着 **`TAG_CHANGE Entity=27 tag=CARD_TARGET value=194`**：改写打在**法术实体（PLAY 发起者）**上，原 11 → 扰咒师 194。
 5. 第 28861–28865 行：法术 `POWER` 块 `Target=194`；`META_DATA OVERRIDE_HISTORY` + `HISTORY_TARGET Info=194`。结算与历史条用**实际**目标；三张洗入牌库的复制 `DISPLAYED_CREATOR=27`。
 
-本批 keep_fill：`note_play_target(27, "194")` 见已有正目标 11，忽略改写、历史保持 11。Firestone 只读第 2 步的 `parentAction.Target=11`，不读第 4 步。
+keep_fill（`b097d5f0`）：`note_play_target(27, "194")` 见已有正目标 11，忽略改写、历史保持 11。Firestone 只读第 2 步的 `parentAction.Target=11`，不读第 4 步。
 
 本会话另有两局（法师 vs 法师、法师 vs 死亡骑士）未触发扰咒术；第一局留牌里出现过 `tt_010` id=30，未打出。
 

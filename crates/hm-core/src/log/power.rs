@@ -3966,13 +3966,19 @@ impl PowerLogParser {
         else {
             return;
         };
-        // B001 keep_fill（与 Firestone 19.3.2 一致）：按 PLAY 首次正目标计入。
-        // 同值重复直接 return；已有正目标则忽略之后的 CARD_TARGET 改写和清零，不置 Unknown。
-        // 尚无正目标（缺省或 0）时允许第一次正 CARD_TARGET 补全。
+        // B001 keep_fill：只认 PLAY 首次正目标，之后的 CARD_TARGET 改写与清零一律忽略，
+        // 这一点与 Firestone 19.3.2 一致。块头 `Target=0` 或缺省时允许第一次正 CARD_TARGET
+        // 补全，是本仓库保留的口径（Firestone 只读 `parentAction.Target`）。
+        // 尚无正目标时遇到畸形值（`target` 为 `None`），本次目标按未知处理（U-7）。
         if frame.play_target_conflicted || frame.target_entity_id == target {
             return;
         }
         if frame.target_entity_id.is_some_and(|id| id > 0) {
+            return;
+        }
+        if target.is_none() {
+            frame.play_target.set(crate::events::PlayTarget::Unknown);
+            frame.play_target_conflicted = true;
             return;
         }
         if target.is_some_and(|id| id > 0) {
@@ -6200,6 +6206,122 @@ mod tests {
             )),
             [want, want],
             "同值 no-op"
+        );
+    }
+
+    /// B001 keep_fill：块头 `Target=0` 后补上的正目标同样冻结。扰咒术真实形状：块头带己方随从、
+    /// 揭示时同值 CARD_TARGET，随后嵌套的奥秘 TRIGGER 召唤对方随从并把法术的 CARD_TARGET 改过去，
+    /// 封口后仍按块头的己方随从计入。
+    #[test]
+    fn play_target_keep_fill_ignores_rewrites_after_a_fill_and_from_a_secret() {
+        use crate::events::{PlayResolution, PlayTarget};
+        let want = PlayResolution::Sealed {
+            target: PlayTarget::Character {
+                controller: 1,
+                minion: true,
+            },
+            countered: false,
+        };
+        let sealed = |script: &str| {
+            run_both_ways(script)
+                .map(|events| zone_ctx(&events, 100, "PLAY").play_target.resolution())
+        };
+        const SETUP: &str = "+90 CS2_200
+:t=M
+:p=1
+:z=PLAY
++91 CS2_172
+:t=M
+:p=2
+:z=PLAY
++100 CS2_061
+:t=S
+:p=1
+:z=HAND
+";
+        assert_eq!(
+            sealed(&format!(
+                "{SETUP}>PLAY 100 0\n@100 CARD_TARGET=90\n@100 CARD_TARGET=91\n@100 z=PLAY\n."
+            )),
+            [want, want],
+            "补全后再改写"
+        );
+        const REDIRECT: &str = "+186 tt_010
+:t=S
+:p=2
+:z=SECRET
+>PLAY 100 90
+~100 CS2_061
+:p=1
+:t=S
+:z=PLAY
+:CARD_TARGET=90
+>TRIGGER 186 0 SECRET
++194 tt_010a
+:t=M
+:p=2
+:z=PLAY
+@100 CARD_TARGET=194
+.
+>POWER 100 194
+.
+.";
+        assert_eq!(
+            sealed(&format!("{SETUP}{REDIRECT}")),
+            [want, want],
+            "嵌套奥秘 TRIGGER 改写"
+        );
+    }
+
+    /// B001：尚无正目标时，畸形 CARD_TARGET（非数字、负数）把本次目标定为未知，之后的正目标也
+    /// 不再补全；已有正目标时畸形值与改写一样忽略。
+    #[test]
+    fn play_target_malformed_card_target_is_unknown_without_a_positive_target() {
+        use crate::events::{PlayResolution, PlayTarget};
+        let sealed = |target| PlayResolution::Sealed {
+            target,
+            countered: false,
+        };
+        let unknown = sealed(PlayTarget::Unknown);
+        let friendly = sealed(PlayTarget::Character {
+            controller: 1,
+            minion: true,
+        });
+        let resolve = |script: &str| {
+            run_both_ways(script)
+                .map(|events| zone_ctx(&events, 100, "PLAY").play_target.resolution())
+        };
+        const SETUP: &str = "+90 CS2_200
+:t=M
+:p=1
+:z=PLAY
++100 CS2_061
+:t=S
+:p=1
+:z=HAND
+";
+        for bad in ["abc", "-1"] {
+            assert_eq!(
+                resolve(&format!(
+                    "{SETUP}>PLAY 100 0\n@100 CARD_TARGET={bad}\n@100 z=PLAY\n."
+                )),
+                [unknown, unknown],
+                "Target=0 后畸形值 {bad}"
+            );
+        }
+        assert_eq!(
+            resolve(&format!(
+                "{SETUP}>PLAY 100 0\n@100 CARD_TARGET=abc\n@100 CARD_TARGET=90\n@100 z=PLAY\n."
+            )),
+            [unknown, unknown],
+            "畸形值之后不再补全"
+        );
+        assert_eq!(
+            resolve(&format!(
+                "{SETUP}>PLAY 100 90\n@100 CARD_TARGET=abc\n@100 z=PLAY\n."
+            )),
+            [friendly, friendly],
+            "已有正目标时忽略畸形值"
         );
     }
 
