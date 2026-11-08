@@ -90,8 +90,8 @@ cargo xtask golden-diff --audit --pr-base <PR base> --push-before <push before> 
   - **`raw` 不放行「修改」这条口径引入之前的历史 bless**（IR-G-01）：与上面「清单引入之前」是两码
     事——那几轮提交（027c7f2、d1296ae、dd76458、22d42b2、4de56c5、fa28792 等）当时树里已经有
     `BLESS.allow`，只是 `raw` 的口径更宽松，靠它整目录放行过 real-bg-\* 的改动并且真的通过了当时
-    的 CI。追溯性判它们越界既改不了历史又没有意义，所以按引入这条新口径的提交（脚本里的
-    `markerSinceCommit(…, RAW_STRICT_MARKER)`）分界：之前的提交继续按旧口径审（`raw` 命中即放行、`records.json` 不算
+    的 CI。追溯性判它们越界既改不了历史又没有意义，所以按引入这条新口径的提交（`xtask/src/tasks/golden_diff.rs` 里的
+    `marker_since_commit(…, RAW_STRICT_MARKER)`）分界：之前的提交继续按旧口径审（`raw` 命中即放行、`records.json` 不算
     可比对文件），自那次提交起（含）的提交一律按新口径。**不需要改这些历史提交或迁移
     `BLESS.allow`**——只对新提交生效。「之后」按**后代或提交时间晚于分界提交**算（IR2-B-01）：
     从分界之前的旧基线分出的分支上、之后才写的 bless 同样走新口径。IR2-B-08 的「数组长度变化逐下标
@@ -338,8 +338,8 @@ added / removed，同 IR2-B-08 之后的审计口径；`bg.heroes` 在身份重�
 | `774b0ad` | IR-B-01 Duo 升本不随每场战斗重复 | duo vm.json、records.json | 我方 `bg.heroes[*].techLevel` 0→4、`tierUps` 去掉 9 条重复并修正 3 条的回合 / 等级；records 新增 `bgLastCombat.myTier` | 合理连带（条目本意） |
 
 复核用的脚本只读 git 对象（`git show <C>^:<file>` / `git show <C>:<file>`）做逐路径求差，不跑任何实现；
-结论依据是提交说明与当前实现（`crates/hm-core/src/tracker/mod.rs` 的 `resolve_opp_pid`、
-`crates/hm-core/src/tracker/constructed.rs` 的 `on_counts`、渲染层 `overlayConstructed/opp.ts`）。
+结论依据是提交说明与复核时（2026-09-24）的实现（`crates/hm-core/src/tracker/mod.rs` 的 `resolve_opp_pid`、
+`crates/hm-core/src/tracker/constructed.rs` 的 `on_counts`、渲染层 `overlayConstructed/opp.ts`；TS 悬浮层已随 r15 删除，对手面板现在是 `crates/hm-ui/src/overlay/opp/`）。
 
 ## Power case 是怎么收集来的
 

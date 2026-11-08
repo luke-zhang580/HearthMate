@@ -5,7 +5,7 @@
 | `appstate.sample.json`                        | 契约往返用的 `AppState` 饱和样本                                                      | `tests/contract_roundtrip.rs`、hm-ui 若干单测（`include_str!`） | `cargo xtask gen-contract-fixture`                                                               |
 | `reference-data-race.json`                    | `@firestone-hs/reference-data` 的 `Race` 枚举（`TAG_RACE` 整型 ↔ 种族名）             | `tests/bg_tribes_reference.rs`                                  | 见下文，手工刷新                                                                                 |
 | `power-log/spellpower-minion-2026-11-01.log`  | 真实 Power.log 片段：对手法伤随从入场、离场（`CURRENT_SPELLPOWER_BASE` 1 → 0）        | `tests/spell_power_base.rs`                                     | 见下文「power-log 片段」                                                                         |
-| `power-log/spellpower-double-2026-11-05.log`  | 真实 Power.log 片段：`SPELLPOWER_DOUBLE` 1 → 0                                        | `tests/spell_power_base.rs`                                     | 见下文「power-log 片段」                                                                         |
+| `power-log/spellpower-double-2026-11-05.log`  | 真实 Power.log 片段：`SPELLPOWER_DOUBLE` 1 → 0                                        | `tests/spell_power_base.rs`、`src/log/power.rs` 单测            | 见下文「power-log 片段」                                                                         |
 | `power-log/damage-gauntlet-2026-11-05.log`    | 真实 Power.log 片段：英雄受击带 `Meta=DAMAGE`，随后护甲触发推高 `DAMAGE` 而没有元数据 | `tests/damage_meta_only.rs`                                     | 见下文「power-log 片段」                                                                         |
 | `power-log/damage-alexstrasza-2026-11-01.log` | 真实 Power.log 片段：阿莱克丝塔萨把英雄生命设为 15，没有元数据                        | `tests/damage_meta_only.rs`                                     | 见下文「power-log 片段」                                                                         |
 | `power-log/armor-absorb-2026-11-01.log`       | 真实 Power.log 片段：英雄护甲全吸收、部分吸收，随从受击；法术指向随从                 | `tests/armor_absorbed.rs`、`src/log/power.rs` 单测              | 见下文「power-log 片段」                                                                         |
@@ -23,7 +23,7 @@
 - 包：`@firestone-hs/reference-data` **3.0.211**（与去 npm 前 `package.json` 钉的版本相同）；
 - 文件：包内 `dist/enums/race.js`（tsc 编出的数字枚举，CRLF 行尾），sha256 记在夹具的 `source.sha256`；
 - 包地址：`https://registry.npmjs.org/@firestone-hs/reference-data/-/reference-data-3.0.211.tgz`，
-  `package-lock.json` 记的 integrity 为
+  去 npm 前（`3b299438` 删除之前）`package-lock.json` 记的 integrity 为
   `sha512-6uylO+T4gVLuaOOkFBnvGUSX9YTpMcDcVzC56InEYIgC5HuYp2m8aOtLrG+SpZvfUDT91RsXVGHa/adLfqg/LQ==`。
 
 **许可与署名**：`@firestone-hs/reference-data` 以 MIT 许可证发布——这是包 `package.json` 的 `license`
@@ -75,8 +75,8 @@ cargo test -p hm-core --test bg_tribes_reference   # 不带变量整跑一遍
 
 1. 用 `git diff` 看枚举变了什么；
 2. 新部落有了整型：补进 `src/bg/tribes.rs` 的 `BG_TAG_RACE_INT`，并从 `BG_TRIBES_WITHOUT_RACE_INT` 里删掉；
-3. 仓库里还有 `package.json` 时（去 npm 之前），把它钉的 reference-data 版本改成同一个——
-   `fixture_version_matches_the_pinned_npm_package` 会比对两边版本。
+3. 去 npm 之前这一步是把仓库 `package.json` 钉的 reference-data 版本改成同一个，由用例
+   `fixture_version_matches_the_pinned_npm_package` 比对两边；`3b299438` 删 npm 清单时这条用例一并删除，现在不用做。
 
 夹具不要手改：`refresh_fixture_from_race_js` 会按刷新器的排版重渲染一遍，与仓库里的文件逐字节比对。
 

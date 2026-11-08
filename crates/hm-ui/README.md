@@ -7,7 +7,7 @@ HearthMate 渲染层 Rust→WASM 重写（用户已拍板档 3）：Leptos CSR +
 
 **已接入构建、发布与 CI**（r13 w3-switch；现行的装配、CSP、回退与 CI 见 [docs/rust/02-装配现状与出包.md](../../docs/rust/02-装配现状与出包.md) §7 / §8）：`tauri.conf.json`
 主窗 url 是 `index.html`，`beforeBuildCommand` / `beforeDevCommand` 是 `cargo xtask build-ui [--dev]`（调 trunk）→ `cargo xtask stage-tauri` →
-`cargo xtask verify-bundle`，stage 把主窗包与悬浮层包装进 `dist/tauri` 根；7 个 CI 作业装 wasm32 + trunk 0.21.14 并先出本 crate 的产物，`rust.yml` 的 `package` 出包作业
+`cargo xtask verify-bundle`，stage 把主窗包与悬浮层包装进 `dist/tauri` 根；6 个 CI 作业装 wasm32 + trunk 0.21.14 并先出本 crate 的产物，`rust.yml` 的 `package` 出包作业
 （r15 从 windows 测试作业拆出）另跑两包体积门禁。r13 时「主窗 url 改回 `renderer/index.html` 即回退」（R13-X1）随 r15 删 TS 主窗取消，没有运行期回退。本 crate 仍被根
 `Cargo.toml` 的 `exclude` 排除，是自带 `[workspace]` 的独立工作区：根 `Cargo.lock` 与 `cargo test --workspace` 不含它（理由见
 `Cargo.toml` 头注释）。
@@ -38,19 +38,19 @@ HearthMate 渲染层 Rust→WASM 重写（用户已拍板档 3）：Leptos CSR +
 | `src/main.rs` / `src/bin/hm-ui-overlay.rs` | w-size-apply | 两个 bin：各一行，调上面的入口函数                                                                                                   |
 | `src/boot.rs`                              | w1-shell     | URL 参数（`Page::{Main, Overlay, Status}`、包内收口 `Entry`）、`<html>` 属性、按页插样式表、注入 `icons.svg`、就绪闸门               |
 | `src/app/`                                 | w1-shell     | M-00 主窗壳：`AppCtx` / `Tab` / `use_app()`、侧栏导航、横幅栈、页签路由、`#hm-tip` tooltip 与下拉菜单委托                            |
-| `src/tip_observer.rs`                      | 两窗共用     | 当前提示锚点的属性观察与原生标题暂存；语言 / 数据变化和同任务移开时保留当前文案，各窗口负责渲染与定位                               |
+| `src/tip_observer.rs`                      | 两窗共用     | 当前提示锚点的属性观察与原生标题暂存；语言 / 数据变化和同任务移开时保留当前文案，各窗口负责渲染与定位                                |
 | `src/state.rs`                             | w1-shell     | 三流合帧器 `FrameMerger`（复刻 TS `createStateBridge`）→ `AppCtx.state`                                                              |
 | `src/bridge.rs`                            | w1-shell     | 类型化命令 `cmd<Req, Resp>`、`subscribe_frames`、单播事件、Promise → Future、同源 fetch、localStorage                                |
 | `src/i18n.rs`                              | w1-shell     | 字典信号 `Tr`：`t` / `get` / `fmt` / `fmt_plural` / `enum_or_empty` / `now`（zh / en 两档手写复数）                                  |
 | `src/skin.rs`                              | w1-shell     | 皮肤注入：宿主 `SkinFrameVM` 挑一套写 token / 宿主属性 / 缓存（主窗 `install`，悬浮层 `install_with` + `overlay_vm`）                |
 | `src/feedback/`                            | w1-shell     | M-09：`toast` / `toast_with_action` / `confirm(ConfirmSpec)` 与 `#toast-host` / `#hm-modal` / `#hm-info` 宿主                        |
 | `src/components/`                          | w1-cards     | 主窗卡牌行 `CardRow`、悬浮层 `OverlayCardRow` + O-07b 卡牌大图 `CardZoomHost` / `show_card_zoom` / `hide_card_zoom`                  |
-| `src/pages/`                               | w1-pages     | M-03 `DeckPage`、M-07 `ArenaPage`、M-10 `share::build_share_image`                                                                   |
+| `src/pages/`                               | w1-pages     | M-01 状态页、M-02 首启、M-03 卡组页、M-04 卡组库、M-05 组卡器、M-06 战绩页、M-07 竞技场页、M-08 设置页、M-10 分享图                  |
 | `src/overlay/`                             | w4-shell 等  | 悬浮层（批 4 / 5）：壳 `mod` / `frame` / `ctx` / `phase` / `route` / `host` / `hotkey` / `chime` / `replay`，面板分包                |
 | `src/status.rs`                            | PoC          | 悬浮层包：状态页结论条（`?page=status`，帧耗时打点页）                                                                               |
 | `src/perf.rs`                              | PoC          | 帧驱动与打点，结果写 `#hm-perf` 隐藏节点（状态页 PoC 与悬浮层回放 `overlay/replay.rs` 共用）                                         |
 | `fixtures/*`                               | PoC / w4-d2  | 状态页样例帧 `status-frame.json`；悬浮层回放帧 `overlay-replay.ndjson`（w4-d2 产出，一行一帧；没有时用样例快照两帧交替）             |
-| `tools/measure.mjs`                        | PoC          | 已删（r15 去 npm），由 `crates/hm-browser` 的 `hm-browser measure` 接替                                                   |
+| `tools/measure.mjs`                        | PoC          | 已删（r15 去 npm），由 `crates/hm-browser` 的 `hm-browser measure` 接替                                                              |
 
 出货包无宿主时显示初始化失败横幅（`fatal.init`）；预览请用 `cargo xtask build-ui --measure` 或 hm-browser 的替身宿主。
 测量包（feature `replay`）无宿主时读的样例整帧是 `crates/hm-core/tests/fixtures/appstate.sample.json`（契约往返测试那份），
@@ -62,7 +62,7 @@ HearthMate 渲染层 Rust→WASM 重写（用户已拍板档 3）：Leptos CSR +
 `smoke/wovl.rs`），语法错误时宿主替身 `window.__TAURI__` 不存在，依赖它回包的场景都会红；`boot.js` 是两页唯一的引导脚本
 （`index.html` 经 trunk `pattern_script`、`overlay.html` 直接引用），语法错误时 wasm 挂不上、全部页面场景红，另有
 TSPORT-B-01～03（`smoke/tsport_b.rs`）直接跑产物里的 `boot.js` 逐条断言预写皮肤、致命横幅、日志 / 诊断按钮。
-`async-*.js` 和 `tooltip-updates.js` 由各自 Rust 场景载入，针对真实 WASM 验证异步结果、提示更新等行为；提示场景使用合成 DOM 指针事件和程序化聚焦，不作为物理输入可达性的证据。
+`async-*.js`、`tooltip-updates.js`、`export-focus.js` 与 `overlay-count-contrast.js` 由各自 Rust 场景载入，针对真实 WASM 验证异步结果、提示更新等行为；提示场景使用合成 DOM 指针事件和程序化聚焦，不作为物理输入可达性的证据。
 冒烟覆盖实际执行到的语法和行为；未执行的分支、未用变量等仍需审阅，语法检查也不能代替完整场景运行。
 
 渲染迁移已经结束，维护时不再要求与归档 TS 逐行对应。组件、状态与异步操作按 Rust / Leptos 边界组织，行为由共享契约与回归场景验证；历史 TS 文件名仅用于追溯来源。
@@ -94,7 +94,7 @@ TSPORT-B-01～03（`smoke/tsport_b.rs`）直接跑产物里的 `boot.js` 逐条�
 
 ## 批 3 设置页与主窗投影（r12）
 
-- **设置页**（`src/pages/settings/`，`#tab-settings`）：7 组 / 导航 / 普通专家显隐；**76 行由宿主 `get-settings-ui-schema` 驱动的通用行**（`rows.rs`，行 / 控件 / 依赖灰显 / 普通模式排布全来自宿主元数据，前端不另存清单）；`set-setting` 每键保存点 + `skinIssues`；动作行（`actions.rs`：恢复上一个、恢复默认、布局复位等）。三个子组件：
+- **设置页**（`src/pages/settings/`，`#tab-settings`）：7 组 / 导航 / 普通专家显隐；**80 行由宿主 `get-settings-ui-schema` 驱动的通用行**（`rows.rs`，行 / 控件 / 依赖灰显 / 普通模式排布全来自宿主元数据，前端不另存清单）；`set-setting` 每键保存点 + `skinIssues`；动作行（`actions.rs`：恢复上一个、恢复默认、布局复位等）。三个子组件：
   - `CountersSection`（`counters.rs`）：`counter_table` 五小节 / 三态格 / 待确认层 `counter_pending`；
   - `HotkeyRow`（`hotkey.rs`）：`capture_keydown` / `hotkey_clash` / 注册失败提示；
   - `SkinEditor(children)`（`skin.rs` / `skin/`）：画廊 / 简单层即时预览 / 高级层校验导入导出 / 用户预设（命名走页内取名框 `feedback::prompt`，r13 w3-feedback-prompt；`window.prompt` 只在缺 `#hm-modal` 宿主节点时作退路）。
@@ -110,7 +110,7 @@ r14 不切发布（出货 TS 悬浮层，hm-ui 悬浮层页由隐藏设置键 `o
 
 - **入口**：`overlay::page(params, ready)`（签名同 PoC，`lib.rs` 不改）。PoC 的 `DeckStore` / 宽松镜像类型 / 合成帧与
   它的 JSON 夹具已删。模块与归属表见 `src/overlay/mod.rs` 头注释。
-- **整帧**：悬浮层投影 `overlay::frame::OverlayState`（`AppState` 32 个顶层键里的 24 个；`counters` / `metaStats` 是瘦身结构）。
+- **整帧**：悬浮层投影 `overlay::frame::OverlayState`（`AppState` 32 个顶层键里的 25 个；`counters` / `metaStats` 是瘦身结构）。
   合帧器只拷 `OVERLAY_FRAME_KEYS`（`state::Frame::KEYS`）；受众不声明，宿主按窗口 label 给全量。
 - **上下文**：`overlay::ctx::use_overlay()` → `OverlayCtx { state, tr, solo, frame, ui }`。面板读 `ctx.frame.<子树>`（`Memo`，
   子树内容不变不通知），渲染层状态在 `ctx.ui`（折叠表 / 热键收起 / Alt 窥视 / 工具弹层 / 指针操作 / 淡入）。面板根
