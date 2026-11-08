@@ -771,7 +771,7 @@
       files: [],
     }),
     save_share_image: () => ({ ok: true, path: 'C:\\Users\\player\\Pictures\\share.png' }),
-    search_cards: () => ({ cards: [], truncated: false }),
+    search_cards: () => ({ cards: SC.searchCards || [], truncated: false }),
     get_deck_stats: () => ({
       ok: true,
       error: null,

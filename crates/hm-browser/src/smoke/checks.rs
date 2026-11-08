@@ -117,6 +117,10 @@ pub enum CheckFn {
     LayoutOvlPanel,
     LayoutOvlStage,
     LayoutOvlSolo,
+    LayoutOvlBg,
+    LayoutOvlText,
+    LayoutOvlSkin,
+    LayoutOvlArena,
 }
 
 pub const CHECKS: &[Check] = &[
@@ -592,6 +596,30 @@ pub const CHECKS: &[Check] = &[
         needs_settings_schema: false,
         run: CheckFn::LayoutOvlSolo,
     },
+    Check {
+        id: "LAYOUT-OVL-BG",
+        title: "WASM 悬浮层战棋：环境区纵向单列、6 个部落换行全可见、超长英文 MMR 行折行不裁、较长英文饰品名不截；英雄组悬停展开上次交手阵容、宽限后收起",
+        needs_settings_schema: false,
+        run: CheckFn::LayoutOvlBg,
+    },
+    Check {
+        id: "LAYOUT-OVL-TEXT",
+        title: "WASM 悬浮层：钉住的协同来源行悬停时描边仍是协同档、普通行悬停照常描边；英文图例弹层内层不宽于宿主、文字不被裁",
+        needs_settings_schema: false,
+        run: CheckFn::LayoutOvlText,
+    },
+    Check {
+        id: "LAYOUT-OVL-SKIN",
+        title: "WASM 悬浮层：最小档字号不低于语言下限；奥秘候选随字号 / 用户倍率变、随自动基准只缩放一次；面板高度上限屏上恒为 82vh；低不透明度挂光晕、行底变透、浅色面板面亮晕、主播遮罩不吃光晕",
+        needs_settings_schema: false,
+        run: CheckFn::LayoutOvlSkin,
+    },
+    Check {
+        id: "LAYOUT-OVL-ARENA",
+        title: "WASM 悬浮层三选一舞台：空白处穿透、拖柄接指针且进穿透载荷；评分区顶对齐、注记横跨三格垫深底；推荐胶囊定位 / 字号 / 内距守下限随视口放大；英文界面伪元素无中文",
+        needs_settings_schema: false,
+        run: CheckFn::LayoutOvlArena,
+    },
 ];
 
 impl Smoke {
@@ -674,6 +702,10 @@ impl Smoke {
             | CheckFn::LayoutOvlPanel
             | CheckFn::LayoutOvlStage
             | CheckFn::LayoutOvlSolo
+            | CheckFn::LayoutOvlBg
+            | CheckFn::LayoutOvlText
+            | CheckFn::LayoutOvlSkin
+            | CheckFn::LayoutOvlArena
             | CheckFn::SkinPreviewContrast
             | CheckFn::OverlayCountContrast
             | CheckFn::OverlayNameContrast
@@ -736,7 +768,11 @@ impl Smoke {
             | CheckFn::LayoutOvlLock
             | CheckFn::LayoutOvlPanel
             | CheckFn::LayoutOvlStage
-            | CheckFn::LayoutOvlSolo => self.run_tail_check(which).await,
+            | CheckFn::LayoutOvlSolo
+            | CheckFn::LayoutOvlBg
+            | CheckFn::LayoutOvlText
+            | CheckFn::LayoutOvlSkin
+            | CheckFn::LayoutOvlArena => self.run_tail_check(which).await,
             other => Err(format!(
                 "run_late_check 收到前段场景 {other:?}（应由 run_check 派发）"
             )),
@@ -772,6 +808,10 @@ impl Smoke {
             CheckFn::LayoutOvlPanel => self.layout_ovl_panel().await,
             CheckFn::LayoutOvlStage => self.layout_ovl_stage().await,
             CheckFn::LayoutOvlSolo => self.layout_ovl_solo().await,
+            CheckFn::LayoutOvlBg => self.layout_ovl_bg().await,
+            CheckFn::LayoutOvlText => self.layout_ovl_text().await,
+            CheckFn::LayoutOvlSkin => self.layout_ovl_skin().await,
+            CheckFn::LayoutOvlArena => self.layout_ovl_arena().await,
             CheckFn::StreamTransport => self.stream_transport().await,
             CheckFn::OverlayArenaReset => self.overlay_arena_reset().await,
             CheckFn::OvlSubChips => self.ovl_subchips().await,
@@ -2390,7 +2430,7 @@ mod tests {
 
     #[test]
     fn js_checks_keep_their_order_then_a10_scenarios() {
-        assert_eq!(CHECKS.len(), 86);
+        assert_eq!(CHECKS.len(), 90);
         assert_eq!(CHECKS[0].id, "OVERLAY-MAX-HEALTH");
         assert_eq!(CHECKS[1].id, "OVERLAY-PANEL-DRAG");
         let checks = &CHECKS[2..];
@@ -2403,7 +2443,7 @@ mod tests {
         // 元数据：W-O6 的皮肤 VM 夹具由同一步导出）；RR-02～05 异步与无损回归 3 条；R25 异步详情 / 分页 / 回放重试及提示更新 4 条，导出焦点与皮肤预览对比度各 1 条。
         // 其后是状态流两条路、竞技场舞台双击复位与副标题胶囊重删各 1 条；再后是悬浮层本地重建观察（`wovl_rebuild.rs`）与 boot.js
         // 共享向量对拍（`tsport_b.rs` 的 `tsp_b05`），最后是布局类源码锁迁来的场景（LAYOUT-*，设置页那条要设置页元数据）。
-        assert_eq!(checks.len(), 84);
+        assert_eq!(checks.len(), 88);
         assert_eq!(
             checks.iter().filter(|c| c.needs_settings_schema).count(),
             17
@@ -2435,7 +2475,7 @@ mod tests {
         assert_eq!(checks[74].id, "OVL-SUBCHIPS");
         assert_eq!(checks[75].id, "A10-W-32");
         assert_eq!(checks[76].id, "TSPORT-B-05");
-        let layout: Vec<&str> = checks[77..84].iter().map(|c| c.id).collect();
+        let layout: Vec<&str> = checks[77..88].iter().map(|c| c.id).collect();
         assert_eq!(
             layout,
             [
@@ -2445,7 +2485,11 @@ mod tests {
                 "LAYOUT-OVL-LOCK",
                 "LAYOUT-OVL-PANEL",
                 "LAYOUT-OVL-STAGE",
-                "LAYOUT-OVL-SOLO"
+                "LAYOUT-OVL-SOLO",
+                "LAYOUT-OVL-BG",
+                "LAYOUT-OVL-TEXT",
+                "LAYOUT-OVL-SKIN",
+                "LAYOUT-OVL-ARENA",
             ]
         );
     }

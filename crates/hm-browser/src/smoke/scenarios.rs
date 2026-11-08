@@ -905,8 +905,21 @@ pub fn scenario(name: &str, repo: &Path, lang: &str, settings: &J) -> R<J> {
             }
             sc
         }
-        "matches-bg" => {
-            jobj! { "label" => "main", "state" => state, "matches" => build_bg_matches(now), "archived" => J::Arr(vec![]) }
+        "matches-bg" | "matches-bg-top1" => {
+            let mut matches = build_bg_matches(now);
+            // 名次墙全落一档：战棋局一律第 1 名，满格柱要完整放进墙里
+            if name == "matches-bg-top1" {
+                if let J::Arr(records) = &mut matches {
+                    for r in records
+                        .iter_mut()
+                        .filter(|r| r.get("gameType").as_str() == Some("GT_BATTLEGROUNDS"))
+                    {
+                        r.set("bgPlace", 1);
+                        r.set("result", "WON");
+                    }
+                }
+            }
+            jobj! { "label" => "main", "state" => state, "matches" => matches, "archived" => J::Arr(vec![]) }
         }
         "status-ok" => wrap(
             "main",
@@ -920,6 +933,34 @@ pub fn scenario(name: &str, repo: &Path, lang: &str, settings: &J) -> R<J> {
             );
             sc.set("noChannel", true);
             sc
+        }
+        "onboarding" => {
+            let st = wasm_status(healthy_state(&base, &state, lang, now), "ok", &[]);
+            let settings = st
+                .get("settings")
+                .spread(jobj! { "onboardingDone" => false, "onboardingStep" => 2 });
+            let steps = (0..5)
+                .map(|i| {
+                    jobj! {
+                        "done" => i < 2,
+                        "err" => false,
+                        "loading" => false,
+                        "text" => jobj! { "raw" => format!("第 {} 步", i + 1) },
+                    }
+                })
+                .collect();
+            let onboarding = st.at(&["status", "onboarding"]).spread(jobj! {
+                "active" => true,
+                "steps" => J::Arr(steps),
+                "ready" => 2,
+            });
+            let status = st
+                .get("status")
+                .spread(jobj! { "onboarding" => onboarding });
+            wrap(
+                "main",
+                st.spread(jobj! { "settings" => settings, "status" => status }),
+            )
         }
         "status-err-many" => {
             let healthy = healthy_state(&base, &state, lang, now);
@@ -1014,6 +1055,15 @@ pub fn scenario(name: &str, repo: &Path, lang: &str, settings: &J) -> R<J> {
         "decklib-long" => {
             let mut sc = wrap("main", expert(&state));
             sc.set("deckLib", build_deck_lib(now));
+            // 组卡器搜卡回包（替身 `search_cards`）：量结果行的皮肤
+            sc.set(
+                "searchCards",
+                J::Arr(vec![
+                    jobj! { "runeCost" => jobj! { "blood" => 0, "frost" => 0, "unholy" => 0 }, "deckEligible" => true, "type" => "SPELL", "cardId" => "CS2_029", "name" => "火球术", "cost" => 4, "rarity" => "FREE", "cardClass" => "MAGE", "dbfId" => 315 },
+                    jobj! { "runeCost" => jobj! { "blood" => 0, "frost" => 0, "unholy" => 0 }, "deckEligible" => true, "type" => "SPELL", "cardId" => "CS2_032", "name" => "烈焰风暴", "cost" => 7, "rarity" => "FREE", "cardClass" => "MAGE", "dbfId" => 877 },
+                    jobj! { "runeCost" => jobj! { "blood" => 0, "frost" => 0, "unholy" => 0 }, "deckEligible" => true, "type" => "SPELL", "cardId" => "EX1_279", "name" => "炎爆术", "cost" => 10, "rarity" => "EPIC", "cardClass" => "MAGE", "dbfId" => 1087 },
+                ]),
+            );
             sc
         }
         // A10 W-main（见 [`super::wmain`]）：样例帧本身就是普通模式

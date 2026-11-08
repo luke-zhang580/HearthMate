@@ -254,6 +254,31 @@ impl Smoke {
     }
 }
 
+impl Smoke {
+    /// 卡组库「我的卡组」两栏（`#tab-decklib > .lib-view > .col-8` 与侧栏 `aside.is-sticky`）的几何与侧栏 position。
+    async fn decklib_columns(&self, w: i64, h: i64) -> R<J> {
+        self.with_page(
+            "decklib-long",
+            OpenOpts::main(w, h, "zh-CN"),
+            async |tab: &Tab| {
+                goto(tab, "decklib").await?;
+                tab.wait_for(
+                    "document.querySelectorAll('.decklib-item').length >= 1",
+                    10_000,
+                )
+                .await?;
+                tab.eval(&columns_js(
+                    "tab-decklib",
+                    ":scope > .lib-view > .col-8",
+                    ":scope > .lib-view > aside.is-sticky",
+                ))
+                .await
+            },
+        )
+        .await
+    }
+}
+
 /// 两列页（卡组 `.col-7` / `.col-5`、竞技场 `#arena-main` / `#arena-side`）主栏与粘顶侧栏的几何与侧栏的计算 position。
 fn columns_js(tab_id: &str, main_sel: &str, side_sel: &str) -> String {
     format!(
@@ -267,6 +292,21 @@ fn columns_js(tab_id: &str, main_sel: &str, side_sel: &str) -> String {
   }})()"
     )
 }
+
+/// 首页引导卡底部的两句模式说明（`.seg-help`）：卡片内容区右缘、说明块与两段的矩形、每段每一行文字的右端。
+const SEG_HELP_JS: &str = "(() => {
+    const box = window.__lyBox;
+    const card = document.getElementById('onboard-card');
+    const help = card && card.querySelector(':scope > .seg-help');
+    const ps = help ? [...help.querySelectorAll(':scope > p')] : [];
+    const f = (v) => Math.round(v * 10) / 10;
+    const lineRights = ps.map((p) => { const r = document.createRange(); r.selectNodeContents(p);
+      return [...r.getClientRects()].map((x) => f(x.right)); });
+    let innerR = null;
+    if (card) { const c = getComputedStyle(card);
+      innerR = f(card.getBoundingClientRect().right - parseFloat(c.paddingRight) - parseFloat(c.borderRightWidth)); }
+    return { shown: window.__lyShown(help), innerR, help: box(help), ps: ps.map(box), lineRights };
+  })()";
 
 /// 卡组页：元信息区 chip 的间距与垂直居中、主窗卡组行插图的 background-size 与淡出宽（`.shade` 里挂一个
 /// `width: var(--art-w)` 的探针量出来）。
@@ -485,14 +525,20 @@ impl Smoke {
                     },
                 )
                 .await?;
-            judge_columns(&mut bad, &format!("卡组 {w}"), &deck, w >= 1000);
-            judge_columns(&mut bad, &format!("竞技场 {w}"), &arena, w >= 1000);
+            let decklib = self.decklib_columns(w, h).await?;
+            judge_columns(&mut bad, &format!("卡组 {w}"), &deck, w >= 1000, 780.0);
+            judge_columns(&mut bad, &format!("竞技场 {w}"), &arena, w >= 1000, 780.0);
+            judge_columns(&mut bad, &format!("卡组库 {w}"), &decklib, false, 1100.0);
             if w >= 1000 {
                 judge_deck_rows(&mut bad, &deck);
             }
             detail.set(&format!("deck{w}"), deck);
             detail.set(&format!("arena{w}"), arena);
+            detail.set(&format!("decklibCols{w}"), decklib);
         }
+        let decklib_wide = self.decklib_columns(1400, 900).await?;
+        judge_columns(&mut bad, "卡组库 1400", &decklib_wide, true, 1100.0);
+        detail.set("decklibCols1400", decklib_wide);
         let decklib = self
             .with_page(
                 "decklib-long",
@@ -507,14 +553,33 @@ impl Smoke {
                     let toast = tab.eval(TOAST_JS).await?;
                     let expand = tab.eval(DECKLIB_EXPAND_JS).await?;
                     let search = tab.eval(BUILDER_SEARCH_JS).await?;
-                    Ok(jobj! { "toast" => toast, "expand" => expand, "builderSearch" => search })
+                    let rows = builder_rows(tab).await?;
+                    Ok(jobj! { "toast" => toast, "expand" => expand, "builderSearch" => search, "builderRows" => rows })
                 },
             )
             .await?;
         judge_decklib(&mut bad, &decklib);
         judge_toast(&mut bad, decklib.get("toast"));
         judge_builder_search(&mut bad, decklib.get("builderSearch"));
+        judge_builder_rows(&mut bad, decklib.get("builderRows"));
         detail.set("decklib1000", decklib);
+        let seg_help = self
+            .with_page(
+                "onboarding",
+                OpenOpts::main(1000, 700, "zh-CN"),
+                async |tab: &Tab| {
+                    goto(tab, "status").await?;
+                    tab.wait_for(
+                        "!!document.querySelector('#onboard-card:not(.hidden) > .seg-help')",
+                        10_000,
+                    )
+                    .await?;
+                    tab.eval(SEG_HELP_JS).await
+                },
+            )
+            .await?;
+        judge_seg_help(&mut bad, &seg_help);
+        detail.set("segHelp1000", seg_help);
         let matches = self
             .with_page(
                 "matches-table",
@@ -549,28 +614,48 @@ impl Smoke {
             .await?;
         judge_bars(&mut bad, &bars);
         detail.set("bars1280", bars);
+        let wall = self
+            .with_page(
+                "matches-bg-top1",
+                OpenOpts::main(1000, 700, "zh-CN"),
+                async |tab: &Tab| {
+                    goto(tab, "matches").await?;
+                    tab.click("#matches-views [data-view=\"bg\"]", true).await?;
+                    tab.wait_for("!!document.querySelector('.bg-place-wall .col i')", 10_000)
+                        .await?;
+                    tab.settle(200).await?;
+                    tab.eval(PLACE_WALL_JS).await
+                },
+            )
+            .await?;
+        judge_place_wall(&mut bad, &wall);
+        detail.set("placeWall1000", wall);
         Ok(outcome(
             bad,
             detail,
             "卡组 / 竞技场：1000×700（容器 ≥780）主栏与侧栏并排、侧栏粘顶（top = 页头高 + 页签间距），820×600（≤779）侧栏落到主栏下方、不粘顶；\
+             卡组库（分栏在 display: contents 的包裹层里）：1400×900（容器 ≥1100）两列并排、侧栏粘顶，1000×700 / 820×600 侧栏落到主栏下方、不粘顶；\
+             首页引导卡底部两句模式说明上下排开、贴卡片内容区右缘、每行右对齐；\
              「复制卡组码」弹出的 toast 正文写无空格长路径后折行、不越出 toast；卡组库行高下限 56px，点「编辑」后行挂 is-expanded、随表单长高不裁内容、职业方块顶对齐；\
              组卡器搜索框与同视图的导入卡组码框同底色，两框 focus() 后都确为 activeElement，搜索框聚焦样式与之不同于未聚焦、与导入框聚焦时相同，根元素 color-scheme 深色；卡组元信息 chip 相邻有间距、垂直居中；主窗卡组行插图 cover、淡出宽 = 行宽；\
+             组卡器搜出的结果行去掉原生按钮外观、底色 = surface-1、指针悬停换 surface-hover、键盘焦点有 2px 强调色描边；卡组元信息 chip 相邻有间距、垂直居中；主窗卡组行插图 cover、淡出宽 = 行宽；\
              战绩筛选（英文，展开「更多筛选」）：下拉宽在 120–200 且至少一枚按内容放宽、换上超长选项停在 200；两枚文字筛选框下外边距 0、高随内容、宽夹在 140–220；\
              战绩首行键盘焦点：各格强调色 inset 上下描边、首尾格补左右边、行不画 outline；\
+             战棋视图名次全落第 1 名：满格柱按写定的像素高完整放进名次墙、标签可见、墙不溢出；\
              「按职业」写四位数战绩后，页面实际宽与 211px（四列刚成立时单卡内容区的最窄宽）两档：各行轨道列线与宽一致且 ≥32px、数值不压轨道、无横向溢出，非条形子项独占一整行",
         ))
     }
 }
 
 /// 两列页：宽档并排 + 侧栏粘顶；窄档侧栏在主栏下方 + 不粘顶。
-fn judge_columns(bad: &mut Vec<String>, tag: &str, r: &J, wide: bool) {
+fn judge_columns(bad: &mut Vec<String>, tag: &str, r: &J, wide: bool, breakpoint: f64) {
     let (main, side) = (r.get("main"), r.get("side"));
     if main.is_nullish() || side.is_nullish() {
         bad.push(format!("{tag}：主栏 / 侧栏没挂出：{}", r.to_compact()));
         return;
     }
     let container = r.get("container").num();
-    if wide != (container >= 780.0) {
+    if wide != (container >= breakpoint) {
         bad.push(format!("{tag}：#content 宽 {container} 不在预期断点档"));
     }
     let beside = side.get("l").num() >= main.get("r").num() - 1.0
@@ -591,6 +676,221 @@ fn judge_columns(bad: &mut Vec<String>, tag: &str, r: &J, wide: bool) {
             main.to_compact(),
             side.to_compact()
         ));
+    }
+}
+
+/// 引导卡的两句模式说明：上下两行排开、说明块贴卡片内容区右缘、每一行文字的右端都贴说明块右缘（右对齐）。
+fn judge_seg_help(bad: &mut Vec<String>, r: &J) {
+    let ps = r.get("ps").items();
+    if !r.get("shown").truthy() || ps.len() != 2 {
+        bad.push(format!("引导卡的两句模式说明没挂出：{}", r.to_compact()));
+        return;
+    }
+    let help_r = r.get("help").get("r").num();
+    if ps[1].get("t").num() < ps[0].get("b").num() - 0.5 {
+        bad.push(format!(
+            "引导卡两句说明应上下排开：{}",
+            r.get("ps").to_compact()
+        ));
+    }
+    if (help_r - r.get("innerR").num()).abs() > 1.0 {
+        bad.push(format!(
+            "引导卡说明块应贴卡片内容区右缘：说明右缘 {help_r} / 内容区右缘 {}",
+            r.get("innerR").num()
+        ));
+    }
+    let off: Vec<f64> = r
+        .get("lineRights")
+        .items()
+        .iter()
+        .flat_map(|p| p.items().iter().map(J::num).collect::<Vec<_>>())
+        .filter(|x| (x - help_r).abs() > 1.5)
+        .collect();
+    if !off.is_empty() {
+        bad.push(format!(
+            "引导卡说明应右对齐：说明块右缘 {help_r}，行尾 {off:?}"
+        ));
+    }
+}
+
+/// 组卡器搜出的第一枚结果行：`appearance`、底色与 `--hm-surface-1` / `--hm-surface-hover` 的计算值、键盘焦点的描边。
+const BUILDER_ROW_JS: &str = "(() => {
+    const row = document.querySelector('#builder-results .card-row');
+    if (!row) return { missing: true };
+    const p = document.createElement('i');
+    row.appendChild(p);
+    const tok = (v, prop) => { p.style.cssText = `${prop}: var(${v})`; return getComputedStyle(p)[prop]; };
+    const surface1 = tok('--hm-surface-1', 'background-color');
+    const hover = tok('--hm-surface-hover', 'background-color');
+    const accent = tok('--hm-accent', 'color');
+    const text = tok('--hm-text', 'color');
+    const line = tok('--hm-line', 'color');
+    const radius = tok('--hm-radius-md', 'border-top-left-radius');
+    p.remove();
+    const c = getComputedStyle(row);
+    const parent = getComputedStyle(row.parentElement);
+    const r = row.getBoundingClientRect();
+    return { appearance: c.appearance, bg: c.backgroundColor, surface1, hover, accent,
+      color: c.color, text, borderColor: c.borderTopColor, line, borderWidth: c.borderTopWidth,
+      borderStyle: c.borderTopStyle, radius: c.borderTopLeftRadius, wantRadius: radius,
+      font: [c.fontFamily, c.fontSize, c.fontWeight, c.fontStyle, c.lineHeight],
+      parentFont: [parent.fontFamily, parent.fontSize, parent.fontWeight, parent.fontStyle, parent.lineHeight],
+      rect: { l: r.left, t: r.top, w: r.width, h: r.height } };
+  })()";
+
+/// 指针停在结果行上时的底色。
+const BUILDER_ROW_BG_JS: &str =
+    "getComputedStyle(document.querySelector('#builder-results .card-row')).backgroundColor";
+
+/// 结果行拿到键盘焦点（`focusVisible`）后的描边。
+const BUILDER_ROW_FOCUS_JS: &str = "(() => {
+    const row = document.querySelector('#builder-results .card-row');
+    row.focus({ focusVisible: true });
+    const c = getComputedStyle(row);
+    const out = { style: c.outlineStyle, width: c.outlineWidth, color: c.outlineColor, visible: row.matches(':focus-visible') };
+    row.blur();
+    return out;
+  })()";
+
+/// 组卡器搜卡（关键词两个字过门槛，200 ms 防抖）→ 量第一枚结果行，指针移上去量悬停底色，再给键盘焦点量描边。
+async fn builder_rows(tab: &Tab) -> R<J> {
+    tab.eval(
+        "(() => { const s = document.getElementById('builder-search'); s.value = '火球'; \
+         s.dispatchEvent(new Event('input', { bubbles: true })); return true; })()",
+    )
+    .await?;
+    tab.wait_for(
+        "document.querySelectorAll('#builder-results .card-row').length >= 1",
+        5_000,
+    )
+    .await
+    .map_err(|e| format!("{e}（组卡器搜索回包未生成结果行）"))?;
+    let base = tab.eval(BUILDER_ROW_JS).await?;
+    let r = base.get("rect");
+    let (x, y) = (
+        r.get("l").num() + r.get("w").num() / 2.0,
+        r.get("t").num() + r.get("h").num() / 2.0,
+    );
+    super::wovl::mouse(tab, "mouseMoved", x, y, 0).await?;
+    tab.settle(150).await?;
+    let hover_bg = tab.eval(BUILDER_ROW_BG_JS).await?;
+    super::wovl::mouse(tab, "mouseMoved", 1.0, 1.0, 0).await?;
+    tab.settle(150).await?;
+    let focus = tab.eval(BUILDER_ROW_FOCUS_JS).await?;
+    tab.click("#builder-results .card-row:first-child", true).await?;
+    tab.wait_for("!!document.querySelector('#builder-list .card-row')", 5_000)
+        .await
+        .map_err(|e| format!("{e}（真实点击搜索结果后未生成草稿行）"))?;
+    super::wovl::mouse(tab, "mouseMoved", 1.0, 1.0, 0).await?;
+    tab.settle(150).await?;
+    let list = tab
+        .eval(&BUILDER_ROW_JS.replace("#builder-results", "#builder-list"))
+        .await?;
+    Ok(base.spread(jobj! { "hoverBg" => hover_bg, "focus" => focus, "list" => list }))
+}
+
+/// 组卡器结果行：原生按钮外观去掉、底色 = surface-1，悬停换 surface-hover，键盘焦点 2px 实线强调色描边。
+fn judge_builder_rows(bad: &mut Vec<String>, r: &J) {
+    for (tag, row) in [("results", r), ("list", r.get("list"))] {
+        if row.is_nullish()
+            || row.get("missing").truthy()
+            || row.get("appearance").as_str() != Some("none")
+            || row.get("bg") != row.get("surface1")
+            || row.get("color") != row.get("text")
+            || row.get("borderColor") != row.get("line")
+            || row.get("borderWidth").as_str() != Some("1px")
+            || row.get("borderStyle").as_str() != Some("solid")
+            || row.get("radius") != row.get("wantRadius")
+            || row.get("font").items().len() != 5
+            || row.get("font") != row.get("parentFont")
+        {
+            bad.push(format!(
+                "组卡器 {tag} 行皮肤 / 字体继承不符：{}",
+                row.to_compact()
+            ));
+        }
+    }
+
+    if r.get("missing").truthy() {
+        bad.push("组卡器搜不出结果行".to_owned());
+        return;
+    }
+    if r.get("appearance").as_str() != Some("none") {
+        bad.push(format!(
+            "组卡器结果行应去掉原生按钮外观：appearance={}",
+            r.get("appearance").to_compact()
+        ));
+    }
+    if r.get("bg") != r.get("surface1") {
+        bad.push(format!(
+            "组卡器结果行底色应为 surface-1：{} / {}",
+            r.get("bg").to_compact(),
+            r.get("surface1").to_compact()
+        ));
+    }
+    if r.get("hoverBg") != r.get("hover") {
+        bad.push(format!(
+            "组卡器结果行悬停应换 surface-hover：{} / {}",
+            r.get("hoverBg").to_compact(),
+            r.get("hover").to_compact()
+        ));
+    }
+    let f = r.get("focus");
+    if !f.get("visible").truthy()
+        || f.get("style").as_str() != Some("solid")
+        || f.get("width").as_str() != Some("2px")
+        || f.get("color") != r.get("accent")
+    {
+        bad.push(format!(
+            "组卡器结果行键盘焦点应有 2px 强调色实线描边：{} / 强调色 {}",
+            f.to_compact(),
+            r.get("accent").to_compact()
+        ));
+    }
+}
+
+/// 战棋视图里每面名次墙：墙的矩形与溢出、每根柱写定的高（`style.height`）与计算高、柱与标签的矩形。
+const PLACE_WALL_JS: &str = "(() => {
+    const box = window.__lyBox;
+    return [...document.querySelectorAll('.bg-place-wall')].filter((w) => w.getClientRects().length > 0).map((w) => ({
+      wall: box(w), overflow: w.scrollHeight - w.clientHeight,
+      cols: [...w.querySelectorAll(':scope > .col')].map((c) => { const i = c.querySelector(':scope > i');
+        const label = c.querySelector(':scope > span');
+        return { set: parseFloat(i.style.height), got: parseFloat(getComputedStyle(i).height), bar: box(i), label: box(label) }; }),
+    }));
+  })()";
+
+/// 名次墙：全落一档时那根满格柱的计算高 = 写定的高（不被压缩），柱与标签都在墙内，墙不溢出。
+fn judge_place_wall(bad: &mut Vec<String>, r: &J) {
+    let walls = r.items();
+    if walls.is_empty() {
+        bad.push("战棋视图没挂出名次墙".to_owned());
+        return;
+    }
+    for w in walls {
+        let wall = w.get("wall");
+        let cols = w.get("cols").items();
+        let full = cols
+            .iter()
+            .max_by(|a, b| a.get("set").num().total_cmp(&b.get("set").num()));
+        let Some(full) = full else {
+            bad.push(format!("名次墙没有柱：{}", w.to_compact()));
+            continue;
+        };
+        let inside = |b: &J| {
+            b.get("t").num() >= wall.get("t").num() - 0.5
+                && b.get("b").num() <= wall.get("b").num() + 0.5
+        };
+        if (full.get("got").num() - full.get("set").num()).abs() > 0.5
+            || !inside(full.get("bar"))
+            || !inside(full.get("label"))
+            || w.get("overflow").num() > 0.5
+        {
+            bad.push(format!(
+                "名次墙满格柱应完整可见、不被压缩或裁切：{}",
+                w.to_compact()
+            ));
+        }
     }
 }
 

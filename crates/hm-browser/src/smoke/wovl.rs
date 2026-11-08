@@ -44,6 +44,10 @@ mod rebuild;
 #[path = "wovl_layout.rs"]
 mod ovl_layout;
 
+/// 布局锁迁移的战棋、协同、字号与竞技场场景。
+#[path = "wovl_layout2.rs"]
+mod ovl_layout2;
+
 /// WASM 悬浮层页（相对 frontendDist）。r15 删 TS 悬浮层后它就是唯一的悬浮层页 [`super::OVERLAY_PAGE`]，这里留同名别名，
 /// A10 W-ovl 各场景的写法不变。
 pub const OVERLAY_PAGE_WASM: &str = super::OVERLAY_PAGE;
