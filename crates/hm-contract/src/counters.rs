@@ -164,10 +164,12 @@ pub enum SpecialCounterId {
     /// 每张召唤动物伙伴的牌会召唤几个 = 1 + 本局塔雅·陆行多召唤的个数（游戏给的玩家标签 `EXTRA_ANIMAL_COMPANION`，
     /// HDT `ExtraAnimalCompanionCounter` 同源；`card-support-questions.md` Q17）
     AnimalCompanion,
+    /// 本局以恰好 2 费打出的牌数（HDT `CardsPlayedFor2ManaCounter`：青玉守卫 / 玉莲帮捣蛋鬼，`card-support-questions.md` Q17）
+    TwoMana,
 }
 
 /// 全部专用计数器的有序全集（设置页计数器表的节内行序取它）。
-pub const SPECIAL_COUNTER_IDS: [SpecialCounterId; 88] = {
+pub const SPECIAL_COUNTER_IDS: [SpecialCounterId; 89] = {
     use SpecialCounterId as C;
     [
         C::Fatigue,
@@ -258,6 +260,7 @@ pub const SPECIAL_COUNTER_IDS: [SpecialCounterId; 88] = {
         C::FelSpells,
         C::Renferal,
         C::AnimalCompanion,
+        C::TwoMana,
     ]
 };
 

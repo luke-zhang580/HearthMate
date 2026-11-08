@@ -371,6 +371,10 @@
       "animalCompanion": {
         "mine": "auto",
         "opp": "auto"
+      },
+      "twoMana": {
+        "mine": "auto",
+        "opp": "auto"
       }
     },
     "showGrave": true,
@@ -2342,7 +2346,11 @@
     "myAnimalCompanion": 327,
     "oppAnimalCompanion": 328,
     "myAnimalCompanionSynergy": false,
-    "oppAnimalCompanionSynergy": true
+    "oppAnimalCompanionSynergy": true,
+    "myTwoMana": 329,
+    "oppTwoMana": 330,
+    "myTwoManaSynergy": false,
+    "oppTwoManaSynergy": true
   },
   "effects": {
     "mine": [

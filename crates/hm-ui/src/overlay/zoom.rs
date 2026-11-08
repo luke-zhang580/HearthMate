@@ -612,6 +612,7 @@ mod tests {
             label: label.to_owned(),
             cards: vec![lite(id)],
             pool_source: None,
+            unknown_count: None,
         };
         let det = CardDetailVM {
             dynamic: Some(DynamicRelatedVM {

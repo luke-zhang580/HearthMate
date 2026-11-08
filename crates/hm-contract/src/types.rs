@@ -887,6 +887,11 @@ contract! {
         /// 本分支的取材来源（标题与空态跟着分支走，IR-A2-07）
         #[serde(skip_serializing_if = "Option::is_none")]
         pub pool_source: Option<PoolSource>,
+        /// 确定在本支池内、但身份被游戏隐藏的张数（我方 / 对手牌库里没揭示的牌），与整块的
+        /// `unknownCount` 同口径：只在确定属于这一支时才给，拿不准时整支不出。界面按它在这一支里画
+        /// 背面牌、页签上计入总数；多于一支时整块不再给合计（归属分不到某一支），只看各支的这一项。
+        #[serde(skip_serializing_if = "Option::is_none")]
+        pub unknown_count: Option<i64>,
     }
 }
 
@@ -1663,6 +1668,17 @@ contract! {
         pub my_animal_companion_synergy: Option<bool>,
         #[serde(default, skip_serializing_if = "Option::is_none")]
         pub opp_animal_companion_synergy: Option<bool>,
+        /// 本局以恰好 2 费打出的牌数：打出者自己 PLAY 块里实付 `NUM_RESOURCES_SPENT_THIS_GAME` 增量恰为 2 的打出，
+        /// 任何牌型都算、被反制的也算（法力已付），英雄技能不算（没有时缺省；HDT `CardsPlayedFor2ManaCounter`，
+        /// `card-support-questions.md` Q17）。
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        pub my_two_mana: Option<i64>,
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        pub opp_two_mana: Option<i64>,
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        pub my_two_mana_synergy: Option<bool>,
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        pub opp_two_mana_synergy: Option<bool>,
     }
 }
 

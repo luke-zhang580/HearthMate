@@ -117,6 +117,7 @@ fn create_with_maker(p: &mut PowerLogParser, t: &mut Tracker, entity_id: i64, ca
 
 fn tag(entity_id: i64, card_id: &str, tag: &str, value: i64) -> PowerEvent {
     PowerEvent::EntityTag {
+        pending_two_mana_cancelled: false,
         entity_id,
         controller: 1,
         card_id: card_id.into(),

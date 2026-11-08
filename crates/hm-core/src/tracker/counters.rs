@@ -933,6 +933,10 @@ impl Tracker {
             //（4629，HDT `ExtraAnimalCompanionCounter` 同源；全量快照会重发，不受断线缺口影响；复审 G2-L5c-2）
             my_animal_companion: non_zero(my_of(&cs.extra_animal_companion)),
             opp_animal_companion: non_zero(opp_of(&cs.extra_animal_companion)),
+            // 以恰好 2 费打出的牌数（HDT `CardsPlayedFor2ManaCounter`）：区移动流水线按打出者 PLAY 块的实付记，
+            // 战棋不记（`note_two_mana_play`），所以战棋金标不随这项变动
+            my_two_mana: non_zero(cs.my_two_mana),
+            opp_two_mana: non_zero(cs.opp_two_mana),
             ..CountersVM::default()
         }
     }
@@ -1459,6 +1463,10 @@ impl Tracker {
         vm.opp_animal_companion_synergy = only_true(Some(
             r.count_played_against(&self.cs.opp_played, T::TalyaIds) > 0,
         ));
+        // 2 费打出（HDT `CardsPlayedFor2ManaCounter.RelatedCards`）：我方按牌表 / 手牌 / 已打出，对手按亮出过的
+        // 与导入的牌表；对手侧「值 > 2 也自动显示」在徽章层另判（`counters/badges.rs`）
+        vm.my_two_mana_synergy = only_true(touches(&my_ids, T::TwoManaCounterCards));
+        vm.opp_two_mana_synergy = only_true(touches(&opp_ids, T::TwoManaCounterCards));
 
         (my_ceaseless, opp_ceaseless)
     }
@@ -1530,7 +1538,7 @@ fn counters_all_zero(vm: &CountersVM) -> bool {
             opp_leyline_trigger my_asteroid opp_asteroid my_combo_this_turn opp_combo_this_turn
             my_enemy_hero_hits_this_turn opp_enemy_hero_hits_this_turn my_discarded opp_discarded
             my_fel_spells opp_fel_spells my_renferal opp_renferal my_animal_companion
-            opp_animal_companion;
+            opp_animal_companion my_two_mana opp_two_mana;
         optional_lists: my_kindred_races opp_kindred_races my_kindred_schools opp_kindred_schools
             my_ashalon opp_ashalon;
         flags:
@@ -1578,7 +1586,8 @@ fn counters_all_zero(vm: &CountersVM) -> bool {
             my_enemy_hero_hits_this_turn_synergy opp_enemy_hero_hits_this_turn_synergy
             my_discarded_synergy opp_discarded_synergy my_fel_spells_synergy
             opp_fel_spells_synergy my_renferal_synergy opp_renferal_synergy
-            my_animal_companion_synergy opp_animal_companion_synergy;
+            my_animal_companion_synergy opp_animal_companion_synergy my_two_mana_synergy
+            opp_two_mana_synergy;
     }
 }
 

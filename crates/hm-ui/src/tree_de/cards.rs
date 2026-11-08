@@ -182,6 +182,7 @@ pub(super) fn related_branch(v: &Value) -> Result<DynamicRelatedBranchVM, Error>
         label: f.req("label")?,
         cards: f.req_with("cards", card_lites)?,
         pool_source: f.opt_with("poolSource", enums::pool_source)?,
+        unknown_count: f.opt("unknownCount")?,
     })
 }
 

@@ -285,6 +285,7 @@ impl Tracker {
                 value,
                 card_type,
                 zone,
+                ..
             } => self.on_entity_tag(
                 ev,
                 TagEv {
@@ -705,6 +706,8 @@ impl Tracker {
         self.note_deck_reverse_play(&ev);
         // 本回合连击牌（R12）：在流水线把这张登进 `turn_played` 之前判回溯重放
         self.note_combo_play_this_turn(&ev);
+        // 以恰好 2 费打出的牌：打出者自己 PLAY 块里第一条区移动带的实付
+        self.note_two_mana_play(&ev);
 
         // ---- ZONE_PIPELINE ----
         self.apply_deck_zone(&ev, from_mine, az_copy);
@@ -968,6 +971,8 @@ impl Tracker {
             return;
         }
         let cs = &mut self.cs;
+        cs.two_mana_payers.clear();
+        cs.two_mana_payment_order.clear();
         cs.hero_vitals.clear();
         cs.hero_atk.clear();
         cs.board.clear();
@@ -1656,6 +1661,16 @@ impl Tracker {
 
     /// TS `onEntityTag`。`raw` 是 `ev` 借自的那条事件，原样交给战棋实现。
     fn on_entity_tag(&mut self, raw: &PowerEvent, ev: TagEv<'_>) {
+        self.note_two_mana_cancel(
+            &ev,
+            matches!(
+                raw,
+                PowerEvent::EntityTag {
+                    pending_two_mana_cancelled: true,
+                    ..
+                }
+            ),
+        );
         if self.note_hand_and_keyword_tag(&ev) {
             return;
         }
@@ -5396,6 +5411,83 @@ impl Tracker {
         }
         let n = self.cs.combo_this_turn.entry(player).or_insert(0);
         *n = n.saturating_add(1);
+    }
+
+    /// Count an observed two-mana payment once; an ordinary countered card still counts.
+    /// A payer cancellation before publication is carried by the parser on the delayed zone.
+    fn note_two_mana_play(&mut self, ev: &ZoneEv<'_>) {
+        if self.bg.bg_mode || ev.block_ctx.play_payment != Some(2) || ev.from == "PLAY" {
+            return;
+        }
+        let player = ev.from_controller.unwrap_or(ev.controller);
+        let (Some(seq), Some(payer)) = (
+            ev.block_ctx
+                .first_play_zone_seq
+                .map(std::num::NonZeroI64::get),
+            ev.block_ctx
+                .play_payer_entity
+                .map(std::num::NonZeroI64::get),
+        ) else {
+            return;
+        };
+        if player <= 0 || !self.cs.two_mana_blocks.insert((seq, ev.entity_id)) {
+            return;
+        }
+        let Some(order) = ev
+            .block_ctx
+            .play_payment_order
+            .map(std::num::NonZeroU64::get)
+        else {
+            return;
+        };
+        let latest = self
+            .cs
+            .two_mana_payment_order
+            .get(&player)
+            .is_none_or(|old| order >= *old);
+        if latest {
+            self.cs.two_mana_payment_order.insert(player, order);
+        }
+        if ev.block_ctx.play_payer_cancelled {
+            if latest {
+                self.cs.two_mana_payers.shift_remove(&player);
+            }
+            return;
+        }
+        if latest {
+            self.cs.two_mana_payers.insert(player, payer);
+        }
+        let n = if player == self.cs.my_player_id {
+            &mut self.cs.my_two_mana
+        } else {
+            &mut self.cs.opp_two_mana
+        };
+        *n = n.saturating_add(1);
+    }
+
+    /// Match the real payer entity, not its card or a guessed PlayerID offset.
+    /// A cancellation attached to a pending payment consumes the old binding
+    /// without decrementing that older count. Repeated tags cannot consume it twice.
+    fn note_two_mana_cancel(&mut self, ev: &TagEv<'_>, pending: bool) {
+        if self.bg.bg_mode || ev.tag != "COUNTER" || ev.value <= 0 {
+            return;
+        }
+        let player = self
+            .cs
+            .two_mana_payers
+            .iter()
+            .find_map(|(&player, &payer)| (payer == ev.entity_id).then_some(player));
+        let Some(player) = player else { return };
+        self.cs.two_mana_payers.shift_remove(&player);
+        if pending {
+            return;
+        }
+        let n = if player == self.cs.my_player_id {
+            &mut self.cs.my_two_mana
+        } else {
+            &mut self.cs.opp_two_mana
+        };
+        *n = n.saturating_sub(1).max(0);
     }
 
     /// 狡诈的郊狼（`TIME_047`，R12）：英雄每受到一次伤害按英雄的控制者记一次。每条 `Meta=DAMAGE` 的受击者各算

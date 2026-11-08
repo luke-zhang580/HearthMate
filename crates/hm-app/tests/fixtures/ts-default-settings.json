@@ -362,6 +362,10 @@
     "animalCompanion": {
       "mine": "auto",
       "opp": "auto"
+    },
+    "twoMana": {
+      "mine": "auto",
+      "opp": "auto"
     }
   },
   "showGrave": true,

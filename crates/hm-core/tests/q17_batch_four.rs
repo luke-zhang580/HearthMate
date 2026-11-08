@@ -66,6 +66,7 @@ fn feed(t: &mut Tracker, evs: Vec<PowerEvent>) {
 
 fn attached(entity_id: i64, controller: i64, card_id: &str) -> PowerEvent {
     PowerEvent::EntityTag {
+        pending_two_mana_cancelled: false,
         entity_id,
         controller,
         card_id: card_id.into(),

@@ -348,6 +348,10 @@ pub(super) fn counters() -> CountersVM {
         opp_animal_companion: Some(328),
         my_animal_companion_synergy: Some(false),
         opp_animal_companion_synergy: Some(true),
+        my_two_mana: Some(329),
+        opp_two_mana: Some(330),
+        my_two_mana_synergy: Some(false),
+        opp_two_mana_synergy: Some(true),
     }
 }
 

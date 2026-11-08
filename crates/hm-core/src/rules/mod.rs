@@ -600,7 +600,7 @@ mod tests {
         // 亚基巨怪 / 狡诈的郊狼两张（85 → 87）；TD-E-109：tracker 写死的两位古神协同表与四古神表（87 → 90）；
         // 第十二轮 L2b 弃牌数 / 邪能法术数 / 雷弗拉尔 3 张（90 → 93）；第 5b 批动物伙伴 / 塔雅 3 张（93 → 96，L5c）；
         // 复审 G2-L5c-4：锐目侦察兵 `LOOKOUT_IDS` 从 `tracker/pools.rs` 迁出（96 → 97，L17）
-        assert_eq!(rules.special_counters().tables().len(), 97);
+        assert_eq!(rules.special_counters().tables().len(), 98);
         // TD-E-109：此前写死在 tracker 里的卡号迁进各表的新段
         assert_eq!(rules.secrets().faceless_enigma().len(), 1);
         assert_eq!(rules.secrets().past_secret_enchantments().len(), 3);
@@ -1255,27 +1255,30 @@ mod tests {
         assert!(rules.hand_condition_of("TIME_449").is_none());
     }
 
-    /// 多分支生成池只有一个合计未知数，界面分不到各支，所以不能有哪一支确定装着身份隐藏的牌
-    /// （手牌 / 牌库来源、不附加卡牌条件）。要登记这样的分支，先给契约加逐支的未知数。
+    /// 多分支生成池的形状约束。手牌 / 牌库来源、不附加卡牌条件的裸分支是允许的：每支有自己的
+    /// `unknownCount`，宿主按支数隐藏牌，界面把背面牌画在那一支的页签里（纠缠宿命 `TIME_432` 的我方 /
+    /// 对手牌库两支就是这种形状）。要守的是界面与查询依赖的形状：`branches` 写了就不能是空表（空表会
+    /// 让顶层过滤器退化成裸收藏池）；每支 `label` 非空且同一池里不重复（页签文案键 `pop.pool_<label>`、
+    /// 按标签取支都靠它）；分支过滤器里不再嵌套 `branches`（宿主只在最外层展开分支，嵌套的展不开、整支不出）。
     #[test]
-    fn no_gen_pool_branch_can_certainly_hold_hidden_cards() {
-        use super::gen_pool::{GenPoolFilter, GenPoolSource};
+    fn gen_pool_branches_keep_a_displayable_shape() {
         let rules = RuleSet::load(&repo_rules_dir());
         let mut found = Vec::new();
         for (id, filter) in rules.gen_pool().rules() {
-            for b in filter.branches.iter().flatten() {
-                let hidden_zone = matches!(
-                    b.filter.source,
-                    Some(GenPoolSource::Hand | GenPoolSource::Deck | GenPoolSource::OppDeck)
-                );
-                let bare = GenPoolFilter {
-                    source: None,
-                    exclude_self: None,
-                    any_class: None,
-                    ..b.filter.clone()
-                } == GenPoolFilter::default();
-                if hidden_zone && bare {
-                    found.push(format!("{id}:{}", b.label));
+            let Some(branches) = filter.branches.as_deref() else {
+                continue;
+            };
+            if branches.is_empty() {
+                found.push(format!("{id}: branches 为空表"));
+            }
+            let mut labels: Vec<&str> = Vec::new();
+            for b in branches {
+                if b.label.is_empty() || labels.contains(&b.label.as_str()) {
+                    found.push(format!("{id}:{:?} 标签为空或重复", b.label));
+                }
+                labels.push(&b.label);
+                if b.filter.branches.is_some() {
+                    found.push(format!("{id}:{} 嵌套了 branches", b.label));
                 }
             }
         }

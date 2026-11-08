@@ -51,8 +51,9 @@ pub(super) fn relative_source_side(source: GenPoolSource, query: MatchSide) -> M
     }
 }
 
-/// 同一隐藏区域被 OR / 多分支反复引用只计一次；各区域的未知张数分别相加。
-/// 根契约没有逐分支未知数，这里表示整项查询涉及的未知范围，非某分支的命中数。
+/// 同一隐藏区域被 OR 子池反复引用只计一次；各区域的未知张数分别相加。
+/// 一份对应一个池：无分支时是整块，多分支时每支各算一份、填进该支的 `unknownCount`
+///（我方 / 对手牌库的背面牌各归各的页签），所以这里是「这一个池涉及的未知范围」。
 #[derive(Default)]
 pub(super) struct PoolUnknowns {
     counts: [[i64; 3]; 2],

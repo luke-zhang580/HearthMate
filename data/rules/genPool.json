@@ -1268,7 +1268,6 @@
             "label": "mine",
             "filter": {
               "source": "deck",
-              "types": ["MINION", "SPELL", "WEAPON"],
               "excludeSelf": false
             }
           },
@@ -1276,7 +1275,6 @@
             "label": "opp",
             "filter": {
               "source": "oppDeck",
-              "types": ["MINION", "SPELL", "WEAPON"],
               "excludeSelf": false
             }
           }

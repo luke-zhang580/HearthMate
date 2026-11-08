@@ -1,8 +1,9 @@
-# 本轮：删除界面不再读取的我方手牌 VM 与我方场面旧关键词短标。
-# 逐份独立复核：336 份 VM 中精确改变 123 份，删除 125 个键：
-# deck.hand 出现在 122 份，board.mine[*].marks 出现在 3 份，其中 2 份重叠。
-# 删除指定键后逐值、键序与实际重放输出相同；opp（含 opp.hand）完全不变。
-# 全部 1664 个金标文件集合不变，其他 VM / events / inputs / records 逐字节不变。
-# 本轮仅允许下列两种删除，不继承前一轮墓地合计规则。
-removed:deck.hand
-removed:board.mine[*].marks
+# 本轮D60/61：2份金标仅新增10个叶值，逐叶报告在d60-61-run/golden-review.md。
+# myTwoMana=3 / oppTwoMana=2来自真实日志5笔首own-PLAY付款；默认/清洗twoMana两侧auto。
+# xtask对新增对象记父key；仅下列6个精确路径，无通配符，无删除/改值授权。
+added:counters.myTwoMana
+added:counters.oppTwoMana
+counters added:defaultCounterModes.twoMana
+counters added:sanitizeCounterModes[2].out.twoMana
+counters added:sanitizeCounterModes[3].out.twoMana
+counters added:sanitizeCounterModes[4].out.twoMana

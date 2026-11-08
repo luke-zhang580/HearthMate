@@ -1416,6 +1416,7 @@ impl BgOps {
             value,
             card_type,
             zone,
+            ..
         } = ev
         else {
             return;
@@ -2838,6 +2839,7 @@ mod tests {
 
     fn tag(entity_id: i64, controller: i64, card_id: &str, tag: &str, value: i64) -> PowerEvent {
         PowerEvent::EntityTag {
+            pending_two_mana_cancelled: false,
             entity_id,
             controller,
             card_id: card_id.to_string(),
@@ -3322,6 +3324,7 @@ mod tests {
         zone: &str,
     ) -> PowerEvent {
         PowerEvent::EntityTag {
+            pending_two_mana_cancelled: false,
             entity_id,
             controller: 1,
             card_id: card_id.to_string(),

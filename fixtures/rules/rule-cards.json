@@ -20038,6 +20038,20 @@
       "text": "Battlecry: Draw 2 cards. If they're both minions,& gain Charge ."
     },
     {
+      "id": "JAIL_470",
+      "name": "Lotus Troublemaker",
+      "type": "MINION",
+      "cost": 3,
+      "cardClass": "ROGUE",
+      "mechanics": [
+        "BATTLECRY"
+      ],
+      "rarity": "RARE",
+      "set": "ESCAPEFROM_VIOLET_HOLD",
+      "collectible": true,
+      "text": "Battlecry: Deal 1 damage to a random enemy. Shoot 1 time! (While in hand or deck play cards for 2 Mana to shoot more!)"
+    },
+    {
       "id": "JAIL_474",
       "name": "Jade Guardians",
       "type": "SPELL",

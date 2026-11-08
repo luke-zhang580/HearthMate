@@ -370,6 +370,8 @@ pub enum CounterTable {
     AnimalCompanionUpgradeIds,
     /// 动物伙伴计数的激活牌：会召唤动物伙伴的牌 + 升级三张 + 塔雅。
     AnimalCompanionCounterCards,
+    /// 2 费打出计数的激活牌：青玉守卫 / 玉莲帮捣蛋鬼（HDT `CardsPlayedFor2ManaCounter.RelatedCards`）。
+    TwoManaCounterCards,
 }
 
 impl CounterTable {
@@ -478,12 +480,13 @@ impl CounterTable {
             T::LookoutIds => "LOOKOUT_IDS",
             T::AnimalCompanionUpgradeIds => "ANIMAL_COMPANION_UPGRADE_IDS",
             T::AnimalCompanionCounterCards => "ANIMAL_COMPANION_COUNTER_CARDS",
+            T::TwoManaCounterCards => "TWO_MANA_COUNTER_CARDS",
         }
     }
 }
 
 /// 全部 [`CounterTable`]，顺序与 `COUNTER_TABLE_NAMES` 一致。
-pub const COUNTER_TABLES_ALL: [CounterTable; 97] = {
+pub const COUNTER_TABLES_ALL: [CounterTable; 98] = {
     use CounterTable as T;
     [
         T::DragonCounterCards,
@@ -583,6 +586,7 @@ pub const COUNTER_TABLES_ALL: [CounterTable; 97] = {
         T::LookoutIds,
         T::AnimalCompanionUpgradeIds,
         T::AnimalCompanionCounterCards,
+        T::TwoManaCounterCards,
     ]
 };
 

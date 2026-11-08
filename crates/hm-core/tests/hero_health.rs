@@ -3,6 +3,7 @@ use hm_core::{events::PowerEvent, test_support::MapCardsDb, tracker::Tracker};
 
 fn vital(entity_id: i64, controller: i64, tag: &str, value: i64) -> PowerEvent {
     PowerEvent::EntityTag {
+        pending_two_mana_cancelled: false,
         entity_id,
         controller,
         card_id: format!("HERO_{controller}"),

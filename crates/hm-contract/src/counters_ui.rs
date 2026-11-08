@@ -100,7 +100,8 @@ pub fn counter_section(id: SpecialCounterId) -> CounterSection {
         | C::TargetSpells
         | C::Healed
         | C::Discarded
-        | C::FelSpells => S::Match,
+        | C::FelSpells
+        | C::TwoMana => S::Match,
         C::Fatigue
         | C::Corpses
         | C::CorpsesSpent
@@ -560,7 +561,8 @@ mod tests {
             // 星界自动机、青玉展品、新兵增益、星灵减费、阿沙隆、魔网、小行星归卡牌节；本回合连击牌、
             // 敌方英雄本回合受击归回合节；弃牌数、邪能法术数归对局节，雷弗拉尔归卡牌节；
             // 动物伙伴（塔雅计次）归卡牌节。
-            vec![5, 24, 7, 12, 40],
+            // 2 费打出的牌数（HDT `CardsPlayedFor2ManaCounter`）与弃牌数同为通用对局量，归对局节。
+            vec![5, 25, 7, 12, 40],
             "与 TS SPECIAL_COUNTER_TONE 逐节条数一致"
         );
         // 节内行序 = SPECIAL_COUNTER_IDS 的顺序
@@ -621,14 +623,14 @@ mod tests {
                 "settings.counterTone.summary",
                 [
                     ("tone", UiText::key("settings.counterTone.match")),
-                    ("total", UiText::raw("24")),
+                    ("total", UiText::raw("25")),
                 ],
             )
         );
         assert_eq!(table.changed, 2);
         assert_eq!(
             table.note,
-            UiText::plural("settings.counterChanged", 2, [("rest", UiText::raw("86"))])
+            UiText::plural("settings.counterChanged", 2, [("rest", UiText::raw("87"))])
         );
     }
 

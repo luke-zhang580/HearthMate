@@ -96,6 +96,7 @@ fn tag(
     zone: &str,
 ) -> PowerEvent {
     PowerEvent::EntityTag {
+        pending_two_mana_cancelled: false,
         entity_id,
         controller,
         card_id: card_id.into(),

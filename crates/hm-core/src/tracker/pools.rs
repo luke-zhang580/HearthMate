@@ -713,6 +713,7 @@ impl Tracker {
                 label: b.label.clone(),
                 cards: lite(cards),
                 pool_source: None,
+                unknown_count: None,
             })
             .collect();
         Some(DynamicRelatedVM {
@@ -1011,6 +1012,7 @@ impl Tracker {
             label: label.into(),
             cards: cards.iter().map(CardData::to_lite).collect(),
             pool_source: None,
+            unknown_count: None,
         })
         .collect();
         Some(Some(DynamicRelatedVM {
@@ -1052,7 +1054,6 @@ impl Tracker {
         let klass = klass.as_deref();
         if let Some(branches) = filter.branches.as_deref().filter(|b| !b.is_empty()) {
             let mut out: Vec<DynamicRelatedBranchVM> = Vec::new();
-            let mut unknown = PoolUnknowns::default();
             for b in branches {
                 // 单支展不开就整支不出（不是整块隐藏）：另一支还能看
                 let Some(raw) =
@@ -1065,22 +1066,28 @@ impl Tracker {
                 if !branch_unknown.certainly_in(&b.filter) {
                     continue;
                 }
-                unknown.merge(branch_unknown);
                 let cards = exclude_gen_pool_self(card_id, &b.filter, raw);
                 out.push(DynamicRelatedBranchVM {
                     label: b.label.clone(),
                     cards: cards.iter().map(CardData::to_lite).collect(),
                     // 分支各有来源（`TIME_432` 我方 / 对手牌库），不能丢（IR-A2-07）
                     pool_source: b.filter.source.map(pool_source_of),
+                    // 确定在这一支里的隐藏牌按支计：纠缠宿命的我方 / 对手牌库各自的背面牌归到各自的页签
+                    unknown_count: branch_unknown.count(),
                 });
             }
             let first = out.first()?.clone();
+            // 只剩一支时整块的合计就是这一支的；多于一支时合计分不到某一支，不给（界面按支画背面牌）
+            let unknown_count = match out.as_slice() {
+                [single] => single.unknown_count,
+                _ => None,
+            };
             return Some(DynamicRelatedVM {
                 kind: DynamicRelatedKind::Genpool,
                 cards: first.cards,
                 pool_source: first.pool_source,
                 branches: Some(out),
-                unknown_count: unknown.count(),
+                unknown_count,
                 ..DynamicRelatedVM::default()
             });
         }

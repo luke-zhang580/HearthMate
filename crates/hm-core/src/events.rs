@@ -16,6 +16,7 @@
 //!
 //! 事件流本身由 [`crate::log::power`] 产出；本模块只定义形状。
 
+use std::num::{NonZeroI64, NonZeroU64};
 use std::sync::{Arc, LazyLock, Mutex, MutexGuard, PoisonError};
 
 use indexmap::IndexMap;
@@ -285,6 +286,10 @@ pub enum PowerEvent {
 
     /// 实体标签变更。
     EntityTag {
+        /// Matching payer cancellation already belongs to an unpublished payment.
+        /// Internal ordering fact; other tag consumers and event JSON are unchanged.
+        #[serde(skip)]
+        pending_two_mana_cancelled: bool,
         entity_id: i64,
         controller: i64,
         card_id: String,
@@ -414,6 +419,16 @@ pub struct ZoneBlockCtx {
     /// 的区移动之前，所以它就是该块的实付；该实体在同一块内随后的移动（法术 PLAY→GRAVEYARD）
     /// 也带同一数值。
     pub play_payment: Option<i64>,
+    /// This entity's own PLAY sequence, present only on its first observed Zone.
+    /// The first observation consumes this identity even when payment is absent or not two.
+    pub first_play_zone_seq: Option<NonZeroI64>,
+    /// The positive player entity observed on the payment tag, never inferred from PlayerID.
+    /// Zero remains unknown; compact nonzero facts keep the event allocation-free.
+    pub play_payer_entity: Option<NonZeroI64>,
+    /// Observation order of this two-mana payment, independent of Zone publication.
+    pub play_payment_order: Option<NonZeroU64>,
+    /// That payer cancelled this payment before its delayed zone event was published.
+    pub play_payer_cancelled: bool,
     /// 本次移动时的来源事实；只在原始日志路径流转，不写入事件 JSON。
     /// 装箱：内联会让每个 `PowerEvent` 都按它的尺寸复制（clippy `large_enum_variant`）。
     pub origin: Option<Box<EntityOriginObservation>>,
@@ -1056,6 +1071,7 @@ mod tests {
                 value: 0,
             },
             PowerEvent::EntityTag {
+                pending_two_mana_cancelled: false,
                 entity_id: 1,
                 controller: 1,
                 card_id: String::new(),

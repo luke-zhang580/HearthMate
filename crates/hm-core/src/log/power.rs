@@ -8,6 +8,7 @@
 //! 事件出口与 TS 的差异（回调 → 返回向量）见 [`super`] 的「取舍」一节。
 
 use std::collections::HashSet;
+use std::num::{NonZeroI64, NonZeroU64};
 use std::sync::{Arc, LazyLock};
 
 use indexmap::{IndexMap, IndexSet};
@@ -555,7 +556,12 @@ struct PlayFrame {
     /// 块开始时发起者的控制者（玩家实体取其 PlayerID；GameEntity / 未知为 0）。
     actor_controller: i64,
     /// PLAY 的实际付款；对手付费后才 SHOW_ENTITY，需到块尾按已公开类型结算。
-    payment: Option<(i64, i64)>,
+    payment: Option<(i64, i64, i64)>,
+    /// None before the first Zone; Some(None) freezes an observed Zone without payment.
+    first_zone_payment: Option<Option<i64>>,
+    payment_cancelled: bool,
+    payment_published: bool,
+    payment_order: Option<u64>,
     /// 明确的奥秘触发；空身份等同块 SHOW_ENTITY，发出后清空。
     secret_trigger: Option<String>,
     secret_identity_changed: bool,
@@ -734,6 +740,11 @@ pub struct PowerLogParser {
     last_turn: i64,
     current_player_id: i64,
     play_stack: Vec<PlayFrame>,
+    /// Payment observation clock; delayed outer Zones must not replace newer payments.
+    two_mana_payment_order: u64,
+    /// Real payer -> latest published or consumed payment (order, PLAY sequence, pending cancel).
+    /// Provisional totals stay on their frame; a pre-Zone 2 -> 3 cannot hide an older payment.
+    last_two_mana_payment: IndexMap<i64, (u64, i64, bool)>,
     /// 进行中的特效（[`SubSpellFrame`]），`SUB_SPELL_END` 出栈时按白名单 prefab 发事件。
     sub_spells: Vec<SubSpellFrame>,
     results_by_pid: IndexMap<i64, String>,
@@ -2032,6 +2043,10 @@ impl PowerLogParser {
             seq: self.block_seq,
             actor_controller,
             payment: None,
+            first_zone_payment: None,
+            payment_cancelled: false,
+            payment_published: false,
+            payment_order: None,
             secret_trigger,
             secret_identity_changed: false,
         });
@@ -2173,7 +2188,7 @@ impl PowerLogParser {
             self.release_suppressed_play_ctrl();
         }
         if let Some(frame) = self.play_stack.pop() {
-            if let Some((player_id, spent)) = frame.payment {
+            if let Some((player_id, _, spent)) = frame.payment {
                 let card_type = self.tag_of(frame.entity_id, "CARDTYPE");
                 let minion = card_type == Some("MINION");
                 let played_card = !self.is_bg() && card_type.is_some_and(|ct| ct != "HERO_POWER");
@@ -2966,6 +2981,7 @@ impl PowerLogParser {
                 // 战棋三连提示必须按实体品质排除金色随从，不能依赖并不通用的 `_G` cardId 约定。
                 // 注意：这一支**不带** cardType / zone（与 TS 逐字段一致）。
                 let ev = PowerEvent::EntityTag {
+                    pending_two_mana_cancelled: false,
                     entity_id: id,
                     controller: self.tag_int(id, "CONTROLLER"),
                     card_id: self.card_id_of(id),
@@ -3290,6 +3306,7 @@ impl PowerLogParser {
 impl PowerLogParser {
     fn emit_entity_tag(&mut self, id: i64, tag: &str, value: &str) {
         let ev = PowerEvent::EntityTag {
+            pending_two_mana_cancelled: false,
             entity_id: id,
             controller: self.tag_int(id, "CONTROLLER"),
             card_id: self.card_id_of(id),
@@ -3671,6 +3688,26 @@ impl PowerLogParser {
                 .play_stack
                 .iter()
                 .any(|b| b.block_type == "TRIGGER" && b.entity_id == id);
+        if let Some(seq) = block_ctx.first_play_zone_seq.map(NonZeroI64::get) {
+            if let Some(frame) = self.play_stack.iter_mut().find(|b| b.seq == seq) {
+                frame.payment_published = true;
+                if let (Some(payer), Some(order)) = (
+                    block_ctx.play_payer_entity.map(NonZeroI64::get),
+                    block_ctx.play_payment_order.map(NonZeroU64::get),
+                ) {
+                    if from != "PLAY"
+                        && block_ctx.play_payment == Some(2)
+                        && self
+                            .last_two_mana_payment
+                            .get(&payer)
+                            .is_none_or(|last| order >= last.0)
+                    {
+                        self.last_two_mana_payment
+                            .insert(payer, (order, frame.seq, block_ctx.play_payer_cancelled));
+                    }
+                }
+            }
+        }
         let ev = PowerEvent::Zone {
             entity_id: id,
             card_id: self.card_id_of(id),
@@ -3706,21 +3743,37 @@ impl PowerLogParser {
     fn note_play_payment(&mut self, id: i64, value: i64, old: Option<&str>) {
         let player_id = self.player_id_of_entity(id);
         let spent = value.saturating_sub(old.map_or(0, int_or_zero));
+        let counted_card = !self.is_bg()
+            && self
+                .play_stack
+                .last()
+                .is_some_and(|b| self.tag_of(b.entity_id, "CARDTYPE") != Some("HERO_POWER"));
         if let Some(frame) = self.play_stack.last_mut().filter(|b| {
             b.block_type == "PLAY" && b.actor_controller == player_id && player_id != 0 && spent > 0
         }) {
-            let total = frame.payment.map_or(0, |(_, n)| n).saturating_add(spent);
-            frame.payment = Some((player_id, total));
+            let total = frame.payment.map_or(0, |(_, _, n)| n).saturating_add(spent);
+            frame.payment = Some((player_id, id, total));
+            if counted_card && total == 2 && frame.payment_order.is_none() {
+                self.two_mana_payment_order = self.two_mana_payment_order.saturating_add(1);
+                let order = self.two_mana_payment_order;
+                frame.payment_order = Some(order);
+            }
         }
     }
 
     /// CREATOR 标签值为创建者实体 id，解析其 cardId；CREATOR_DBID 直接透传 dbfId。
-    fn zone_observation(&self, id: i64) -> ZoneObservation {
-        ZoneObservation {
+    fn zone_observation(&mut self, id: i64) -> ZoneObservation {
+        let observed = ZoneObservation {
             creator_card_id: self.creator_card_id_of(id),
             creator_dbf_id: self.tag_of(id, "CREATOR_DBID").and_then(int_or_none),
             block_ctx: self.zone_block_ctx(id),
+        };
+        if let Some(seq) = observed.block_ctx.first_play_zone_seq.map(NonZeroI64::get) {
+            if let Some(frame) = self.play_stack.iter_mut().find(|b| b.seq == seq) {
+                frame.first_zone_payment = Some(observed.block_ctx.play_payment);
+            }
         }
+        observed
     }
 
     /// 这次区移动所在的块上下文（B2-07 / CR-50 / B2-06 / R20 / 第十二轮）：最内层块的序号与发起方、
@@ -3746,7 +3799,7 @@ impl PowerLogParser {
                 own_play
                     .and_then(|b| b.target_entity_id)
                     .filter(|target| *target > 0),
-                own_play.and_then(|b| b.payment).map(|(_, spent)| spent),
+                own_play.and_then(|b| b.payment).map(|(_, _, spent)| spent),
                 self.origin_observation(id).map(Box::new),
             )
         };
@@ -3767,6 +3820,30 @@ impl PowerLogParser {
             play_target,
             play_target_entity,
             play_payment,
+            first_play_zone_seq: if self.is_bg() {
+                None
+            } else {
+                own_play
+                    .filter(|b| b.first_zone_payment.is_none())
+                    .and_then(|b| NonZeroI64::new(b.seq))
+            },
+            play_payer_entity: if self.is_bg() {
+                None
+            } else {
+                own_play
+                    .and_then(|b| b.payment)
+                    .map(|(_, payer, _)| payer)
+                    .filter(|payer| *payer > 0)
+                    .and_then(NonZeroI64::new)
+            },
+            play_payment_order: if self.is_bg() {
+                None
+            } else {
+                own_play
+                    .and_then(|b| b.payment_order)
+                    .and_then(NonZeroU64::new)
+            },
+            play_payer_cancelled: !self.is_bg() && own_play.is_some_and(|b| b.payment_cancelled),
             origin,
             draw_source_card_id: effect_block.filter(|b| b.entity_id != id).and_then(|b| {
                 let card_id = self.card_id_of(b.entity_id);
@@ -3956,8 +4033,65 @@ impl PowerLogParser {
     }
 
     /// 以规范名转发实体标签（日志里可能是数值写法，tracker 只认名字）。
+    /// The first Zone keeps its observed payment even if a later tag increases the frame total.
+    /// Before that Zone exists, a provisional total of two can still receive a payer cancellation.
+    fn pending_two_mana_payment(&self, frame: &PlayFrame) -> bool {
+        if frame.payment_published {
+            return false;
+        }
+        match frame.first_zone_payment {
+            Some(payment) => payment == Some(2),
+            None => frame.payment.is_some_and(|(_, _, amount)| amount == 2),
+        }
+    }
+
+    /// Select one still-applicable pending payment or the latest published/consumed payment.
+    fn note_pending_two_mana_cancel(&mut self, payer: i64, tag: &str, value: &str) -> bool {
+        if self.is_bg() || tag != "COUNTER" || strict_int(value).is_none_or(|n| n <= 0) {
+            return false;
+        }
+        let mut latest = self.last_two_mana_payment.get(&payer).copied();
+        for frame in &self.play_stack {
+            let Some(order) = frame.payment_order else {
+                continue;
+            };
+            if frame.payment.is_some_and(|(_, entity, _)| entity == payer)
+                && self.pending_two_mana_payment(frame)
+                && latest.is_none_or(|last| order > last.0)
+            {
+                latest = Some((order, frame.seq, frame.payment_cancelled));
+            }
+        }
+        let Some((order, seq, cancelled_pending)) = latest else {
+            return false;
+        };
+        // A consumed target stays a barrier rather than falling back to an older payment.
+        if cancelled_pending {
+            return true;
+        }
+        let Some(at) = self.play_stack.iter().position(|frame| frame.seq == seq) else {
+            return false;
+        };
+        if !self.pending_two_mana_payment(&self.play_stack[at]) {
+            return false;
+        }
+        self.play_stack[at].payment_cancelled = true;
+        for pending in &mut self.pending_play_zones {
+            let ctx = &mut pending.observed.block_ctx;
+            if pending.block_seq == seq
+                && ctx.play_payment_order.map(NonZeroU64::get) == Some(order)
+            {
+                ctx.play_payer_cancelled = true;
+            }
+        }
+        self.last_two_mana_payment.insert(payer, (order, seq, true));
+        true
+    }
+
     fn emit_named_entity_tag(&mut self, id: i64, name: &str, value: &str) {
+        let pending_two_mana_cancelled = self.note_pending_two_mana_cancel(id, name, value);
         let ev = PowerEvent::EntityTag {
+            pending_two_mana_cancelled,
             entity_id: id,
             controller: self.tag_int(id, "CONTROLLER"),
             card_id: self.card_id_of(id),
@@ -4360,6 +4494,7 @@ impl PowerLogParser {
         if let Some(attached) = attached.filter(|s| !s.is_empty()) {
             if self.tag_of(id, "CARDTYPE") == Some("ENCHANTMENT") {
                 let ev = PowerEvent::EntityTag {
+                    pending_two_mana_cancelled: false,
                     entity_id: id,
                     controller: self.tag_int(id, "CONTROLLER"),
                     card_id: self.card_id_of(id),
@@ -4646,6 +4781,8 @@ impl PowerLogParser {
         self.zero_tag_definitions.clear();
         self.live_definitions = false;
         self.pending_play_zones.clear();
+        self.two_mana_payment_order = 0;
+        self.last_two_mana_payment.clear();
         self.suppressed_play_ctrl.clear();
         self.hero_wanted.clear();
         self.current_hero_by_pid.clear();
@@ -6882,6 +7019,7 @@ Info[0] = [entityName=X id=77 zone=HAND zonePos=1 cardId=BG_X player=1]
         zone: &str,
     ) -> PowerEvent {
         PowerEvent::EntityTag {
+            pending_two_mana_cancelled: false,
             entity_id,
             controller,
             card_id: card_id.to_owned(),

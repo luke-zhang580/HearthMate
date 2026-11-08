@@ -187,11 +187,17 @@ fn dynamic_empty_ok(kind: DynamicRelatedKind) -> bool {
     )
 }
 
-/// 动态关联区块是否出现（TS `dynamicSection` 的早退条件）。宿主确定在池里的隐藏牌单独也出（背面朝上）；
-/// 多分支时宿主的 `unknownCount` 是各分支合计，背面牌归不到某一支，整块不出（U-7）。
+/// 动态关联区块是否出现（TS `dynamicSection` 的早退条件）。宿主确定在池里的隐藏牌单独也出（背面朝上）。
+/// 多分支时背面牌按支算：哪一支带着自己的 `unknownCount`，背面牌就画在那一支的页签里，整块照出；
+/// 一支都没带、只有整块合计的旧形状，合计归不到某一支，整块不出（拿不准就不显示）。
 fn dynamic_visible(dy: &DynamicRelatedVM) -> bool {
-    if hidden_count(dy).is_some() && dy.branches.as_ref().is_some_and(|b| b.len() > 1) {
-        return false;
+    if let Some(branches) = dy.branches.as_deref().filter(|b| b.len() > 1) {
+        if branches.iter().any(|b| branch_hidden_count(b).is_some()) {
+            return true;
+        }
+        if hidden_count(dy).is_some() {
+            return false;
+        }
     }
     !dy.cards.is_empty() || hidden_count(dy).is_some() || dynamic_empty_ok(dy.kind)
 }
@@ -199,6 +205,11 @@ fn dynamic_visible(dy: &DynamicRelatedVM) -> bool {
 /// 游戏隐藏了身份、宿主确定在这个池里的张数（只在确定属于时才给）。
 fn hidden_count(dy: &DynamicRelatedVM) -> Option<i64> {
     dy.unknown_count.filter(|n| *n > 0)
+}
+
+/// 同上，按分支：宿主确定在这一支里的隐藏牌。
+fn branch_hidden_count(branch: &DynamicRelatedBranchVM) -> Option<i64> {
+    branch.unknown_count.filter(|n| *n > 0)
 }
 
 /// 来源 / 衍生物各显示几张（TS `relatedSection`：合计不超过 16，来源优先）。
@@ -1942,9 +1953,22 @@ impl PoolData {
         }
     }
 
-    /// 背面牌张数（多分支时整块已不出，这里只会是单支或无分支）。
-    fn backs(&self) -> Option<i64> {
-        self.dynamic().and_then(hidden_count)
+    /// 当前页签的背面牌张数：有分支时取这一支自己的 `unknownCount`，无分支取整块的。
+    /// 只给了整块合计的单支旧形状照整块判（宿主给单支池时两处写的是同一个数）。
+    fn backs(&self, branch: usize) -> Option<i64> {
+        let dy = self.dynamic()?;
+        let branches = self.branches();
+        if branches.is_empty() {
+            return hidden_count(dy);
+        }
+        let own = branch_hidden_count(branches.get(branch)?);
+        own.or_else(|| (branches.len() == 1).then(|| hidden_count(dy)).flatten())
+    }
+
+    /// 任一页签有背面牌。它们费用、类型都不明，搜索词跨页签保留，所以有一支带背面牌时整个浏览器都不出搜索框。
+    fn has_backs(&self) -> bool {
+        let tabs = self.branches().len().max(1);
+        (0..tabs).any(|branch| self.backs(branch).is_some())
     }
 }
 
@@ -2008,13 +2032,15 @@ fn pool_chip_view(
 }
 
 /// 分支页签（TS：点当前页签回到第 0 个分支；换分支清掉费用 / 类型 / 身材 / 机制筛选与页码，保留搜索词）。
+/// 页签上的张数 = 这一支的已知牌 + 它自己的背面牌。
 fn branch_chips(data: &PoolData, ctl: PoolCtl, tr: Tr) -> Vec<AnyView> {
     let current = ctl.branch.get().to_string();
     data.branches()
         .iter()
         .enumerate()
         .map(|(i, b)| {
-            let label = format!("{} ×{}", branch_label(tr, &b.label), b.cards.len());
+            let total = (b.cards.len() as i64).saturating_add(data.backs(i).unwrap_or(0));
+            let label = format!("{} ×{total}", branch_label(tr, &b.label));
             pool_chip(label, i.to_string(), Some(current.clone()), move |next| {
                 ctl.branch
                     .set(next.and_then(|n| n.parse().ok()).unwrap_or(0));
@@ -2146,11 +2172,12 @@ fn filter_chips(data: &PoolData, ctl: PoolCtl, tr: Tr) -> Vec<AnyView> {
 /// 当前页的网格（TS `paint()` 的 listHost 段）：标题 `来源 ×筛后张数`，空页给按来源分的空态。
 fn pool_list(data: &PoolData, ctl: PoolCtl, tr: Tr, locale: &'static str) -> AnyView {
     let f = ctl.filter.get();
-    let (cards, source) = data.active(ctl.branch.get());
+    let branch = ctl.branch.get();
+    let (cards, source) = data.active(branch);
     let shown = pool_filter(cards, &f);
     let page = gen_pool_page_clamp(ctl.page.get(), shown.len(), GEN_PAGE);
-    // 背面牌（有它时不出筛选，`shown` 即全部已知牌）排在最后一页末尾；标题写总数
-    let backs = data.backs();
+    // 当前页签的背面牌（有它时这一支不出筛选，`shown` 即全部已知牌）排在最后一页末尾；标题写总数
+    let backs = data.backs(branch);
     let heading = format!(
         "{} ×{}",
         tr.fmt(gen_pool_heading_key(source), &[]),
@@ -2249,8 +2276,9 @@ fn gen_pool_browser(data: &PoolData, tr: Tr, locale: &'static str, search: bool)
             view! { <div class="pop-meta">{text}</div><div class="pop-rel-more">{build}</div> }
                 .into_any()
         });
-    // 隐藏身份的牌费用、类型都不明，按条件筛不出它们：有背面牌时不出筛选与搜索
-    let filterable = data.backs().is_none();
+    // 隐藏身份的牌费用、类型都不明，按条件筛不出它们：有背面牌的页签不出筛选 chip；搜索词跨页签保留，
+    // 所以任一页签有背面牌时整个浏览器都不出搜索框
+    let searchable = search && !data.has_backs();
     let data = data.clone();
     let ctl = PoolCtl {
         branch: RwSignal::new(0),
@@ -2266,16 +2294,20 @@ fn gen_pool_browser(data: &PoolData, tr: Tr, locale: &'static str, search: bool)
         let label = branch_label(tr, &data.branches()[0].label);
         view! { <div class="pop-meta">{label}</div> }.into_any()
     });
-    let chips = filterable.then(|| {
+    let chips = {
         let data = data.clone();
-        view! { <div class="pop-cost-chips">{move || filter_chips(&data, ctl, tr)}</div> }
-    });
+        move || {
+            data.backs(ctl.branch.get()).is_none().then(|| {
+                view! { <div class="pop-cost-chips">{filter_chips(&data, ctl, tr)}</div> }
+            })
+        }
+    };
     let list = {
         let data = data.clone();
         move || pool_list(&data, ctl, tr, locale)
     };
     let pager = move || pool_pager(&data, ctl, tr);
-    let search_box = (search && filterable).then(|| {
+    let search_box = searchable.then(|| {
         view! {
             <input
                 type="search"
@@ -2719,6 +2751,7 @@ mod tests {
             label: label.to_owned(),
             cards: vec![card("A", 1)],
             pool_source: None,
+            unknown_count: None,
         };
         let mut genpool = DynamicRelatedVM {
             kind: DynamicRelatedKind::Genpool,
@@ -2728,9 +2761,42 @@ mod tests {
         };
         assert!(dynamic_visible(&genpool), "单支：背面牌归这一支");
         genpool.branches = Some(vec![branch("mine"), branch("opp")]);
-        assert!(!dynamic_visible(&genpool), "多分支的合计未知数归不到某一支");
+        assert!(
+            !dynamic_visible(&genpool),
+            "旧形状：多分支只有合计未知数，归不到某一支"
+        );
         genpool.unknown_count = None;
         assert!(dynamic_visible(&genpool));
+        // 逐支未知数：各支的背面牌归各支，有牌或有背面牌的支在就出
+        let hidden = |label: &str, cards: Vec<CardLiteVM>, n: i64| DynamicRelatedBranchVM {
+            label: label.to_owned(),
+            cards,
+            pool_source: None,
+            unknown_count: Some(n),
+        };
+        genpool.branches = Some(vec![
+            hidden("mine", vec![card("A", 1)], 2),
+            hidden("opp", Vec::new(), 25),
+        ]);
+        assert!(dynamic_visible(&genpool), "两支各带自己的未知数");
+        genpool.branches = Some(vec![
+            hidden("mine", Vec::new(), 0),
+            hidden("opp", Vec::new(), 25),
+        ]);
+        assert!(dynamic_visible(&genpool), "只有对手支有背面牌也出");
+        genpool.unknown_count = Some(3);
+        assert!(
+            dynamic_visible(&genpool),
+            "有逐支未知数时整块合计不再决定可见性"
+        );
+        genpool.branches = Some(vec![
+            hidden("mine", Vec::new(), 0),
+            hidden("opp", Vec::new(), 0),
+        ]);
+        assert!(
+            !dynamic_visible(&genpool),
+            "逐支都是 0 等于没给：仍是只有合计的旧形状"
+        );
         assert_eq!(related_hidden_count(20, 16, 0), 4);
         assert_eq!(related_split(20, 3), (16, 0));
         assert_eq!(related_split(2, 30), (2, 14));
@@ -2947,6 +3013,7 @@ mod tests {
             label: label.to_owned(),
             cards: vec![card("A", 1)],
             pool_source: None,
+            unknown_count: None,
         };
         dy.branches = Some(vec![branch("selfDraws"), branch("oppDraws")]);
         let labels: Vec<&str> = drawpool_branches(&dy)
@@ -3220,7 +3287,9 @@ mod tests {
         };
         assert_eq!(root.active(3).0.len(), 1);
         assert_eq!(root.active(3).1, Some(PoolSource::Hand));
-        assert_eq!(root.backs(), Some(2));
+        assert_eq!(root.backs(0), Some(2));
+        assert_eq!(root.backs(3), Some(2), "无分支：取整块，页签下标无关");
+        assert!(root.has_backs());
         let branched = PoolData {
             detail: Arc::new(CardDetailVM {
                 dynamic: Some(DynamicRelatedVM {
@@ -3228,6 +3297,7 @@ mod tests {
                         label: "mine".to_owned(),
                         cards: vec![card("B", 2), card("C", 3)],
                         pool_source: Some(PoolSource::Died),
+                        unknown_count: None,
                     }]),
                     cards: vec![card("A", 1)],
                     pool_source: Some(PoolSource::Hand),
@@ -3241,11 +3311,60 @@ mod tests {
         assert_eq!(branched.active(0).1, Some(PoolSource::Died));
         assert!(branched.active(1).0.is_empty());
         assert_eq!(branched.active(1).1, None);
-        assert_eq!(branched.backs(), None, "宿主没给未知数就没有背面牌");
+        assert_eq!(branched.backs(0), None, "宿主没给未知数就没有背面牌");
+        assert!(!branched.has_backs());
         let mut marked = branched.clone();
         let dy = Arc::make_mut(&mut marked.detail).dynamic.as_mut().unwrap();
+        dy.unknown_count = Some(3);
+        assert_eq!(
+            marked.backs(0),
+            Some(3),
+            "单支只给了整块合计的旧形状照整块判"
+        );
+        let dy = Arc::make_mut(&mut marked.detail).dynamic.as_mut().unwrap();
         dy.unknown_count = Some(0);
-        assert_eq!(marked.backs(), None, "0 张不画背面牌");
+        assert_eq!(marked.backs(0), None, "0 张不画背面牌");
+        // 多分支：背面牌各归各的页签；页签越界没有
+        let two = PoolData {
+            detail: Arc::new(CardDetailVM {
+                dynamic: Some(DynamicRelatedVM {
+                    branches: Some(vec![
+                        DynamicRelatedBranchVM {
+                            label: "mine".to_owned(),
+                            cards: vec![card("B", 2)],
+                            pool_source: Some(PoolSource::Deck),
+                            unknown_count: Some(2),
+                        },
+                        DynamicRelatedBranchVM {
+                            label: "opp".to_owned(),
+                            cards: Vec::new(),
+                            pool_source: Some(PoolSource::OppDeck),
+                            unknown_count: Some(25),
+                        },
+                    ]),
+                    cards: vec![card("B", 2)],
+                    pool_source: Some(PoolSource::Deck),
+                    ..DynamicRelatedVM::default()
+                }),
+                ..CardDetailVM::default()
+            }),
+            part: None,
+        };
+        assert_eq!(two.backs(0), Some(2), "我方页签只画我方牌库的背面牌");
+        assert_eq!(two.backs(1), Some(25), "对手页签画对手牌库的");
+        assert_eq!(two.backs(2), None);
+        assert!(two.has_backs());
+        let encoded = serde_json::to_value(&*two.detail).unwrap();
+        assert_eq!(
+            encoded["dynamic"]["branches"][1]["unknownCount"],
+            serde_json::json!(25),
+            "分支的未知数以 unknownCount 上线"
+        );
+        assert_eq!(
+            Some(&*two.detail),
+            crate::tree_de::card_detail(&encoded).unwrap().as_ref(),
+            "分支的 unknownCount 经树解码不丢"
+        );
         Arc::make_mut(&mut marked.detail).dynamic_parts = Some(
             [root.dynamic().unwrap(), marked.dynamic().unwrap()]
                 .into_iter()
@@ -3267,9 +3386,9 @@ mod tests {
         );
         for (part, expected) in [(0, Some(2)), (1, None)] {
             marked.part = Some(part);
-            assert_eq!(marked.backs(), expected, "半段各读自己的未知数");
+            assert_eq!(marked.backs(0), expected, "半段各读自己的未知数");
         }
         marked.part = Some(2);
-        assert!(marked.backs().is_none());
+        assert!(marked.backs(0).is_none());
     }
 }

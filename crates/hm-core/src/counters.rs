@@ -82,7 +82,7 @@ pub enum HistoryKind {
 /// | 来源 | 计数器 |
 /// | --- | --- |
 /// | 标签（`Tag`） | `fatigue`（FATIGUE）、`atk`（场上随从 ATK）、`corpses` / `corpsesSpent`、`excavate`、`maxResources`、`overload` / `overloadGame`、`heroPower`（NUM_TIMES_HERO_POWER_USED_THIS_GAME）、`cthun` / `cthunShattered` / `cthunAbilities`、`jade`、`galakrond`（INVOKE_COUNTER）、`imbue`、`starship`、`starshipPieces`（场上零件）、`dragonsInHand`（手牌）、`herald`、`healed`（AMOUNT_HEALED_THIS_GAME）、`asteroid`（玩家标签 3559）、`animalCompanion`（玩家标签 4629，L17 改读） |
-/// | 整局累计（`Game`） | `died` / `diedAll` / `drawn`、`schools` / `secrets` / `holy` / `spellsPlayed` / `spellMana` / `voidSoul` / `bigSpells` / `colossus` / `targetSpells`、`dragons` / `menagerie` / `classPlayed` / `otherClass` / `combo` / `pogo` / `libram` / `libramReduction` / `relic` / `chaoticTendril` / `rafaam` / `bloodRunes` / `notInDeck`、`watchPost` / `shuffled` / `discovers` / `heroAttacks` / `locationsUsed` / `damageOnTurn` / `friendlyAttacks`、`dragonsSummoned` / `piratesSummoned` / `treants` / `earthenGolem` / `beastsSummoned` / `deathrattleSummons`、`treantsDead` / `volatileSkeleton` / `elwynnBoar` / `archmage` / `ysondre`（墓地）、`ceaseless`、`minionMana`、`secretsTriggered`、`elementalStreak`（跨回合连击）、`abyssalCurse` / `deathwing` / `golakka` / `kiljaeden`（`TAG_SCRIPT_DATA_NUM_*` 按实体 / 控制者累计的最近值或和）、`automaton` / `jadeDisplay` / `recruitBuff` / `protoss`（附魔进场计数）、`ashalon`（附魔上的 `TAG_SCRIPT_DATA_NUM_1/2`）、`leyline`（三段里的减费段数 `LeylineCostEnchantments` 附魔进场计数；效果 / 触发两段虽是玩家标签 4288 / 4283，同一枚徽章按最弱的一段归类）、`discarded`（墓地）、`felSpells`（学派施放数）、`renferal`（打出记录） |
+/// | 整局累计（`Game`） | `died` / `diedAll` / `drawn`、`schools` / `secrets` / `holy` / `spellsPlayed` / `spellMana` / `voidSoul` / `bigSpells` / `colossus` / `targetSpells`、`dragons` / `menagerie` / `classPlayed` / `otherClass` / `combo` / `pogo` / `libram` / `libramReduction` / `relic` / `chaoticTendril` / `rafaam` / `bloodRunes` / `notInDeck`、`watchPost` / `shuffled` / `discovers` / `heroAttacks` / `locationsUsed` / `damageOnTurn` / `friendlyAttacks`、`dragonsSummoned` / `piratesSummoned` / `treants` / `earthenGolem` / `beastsSummoned` / `deathrattleSummons`、`treantsDead` / `volatileSkeleton` / `elwynnBoar` / `archmage` / `ysondre`（墓地）、`ceaseless`、`minionMana`、`secretsTriggered`、`elementalStreak`（跨回合连击）、`abyssalCurse` / `deathwing` / `golakka` / `kiljaeden`（`TAG_SCRIPT_DATA_NUM_*` 按实体 / 控制者累计的最近值或和）、`automaton` / `jadeDisplay` / `recruitBuff` / `protoss`（附魔进场计数）、`ashalon`（附魔上的 `TAG_SCRIPT_DATA_NUM_1/2`）、`leyline`（三段里的减费段数 `LeylineCostEnchantments` 附魔进场计数；效果 / 触发两段虽是玩家标签 4288 / 4283，同一枚徽章按最弱的一段归类）、`discarded`（墓地）、`felSpells`（学派施放数）、`renferal`（打出记录）、`twoMana`（打出时的实付） |
 /// | 回合窗口（`Turn`） | `played`、`spells`、`elementals`、`kindred`、`comboThisTurn`、`enemyHeroHitsThisTurn` |
 ///
 /// `TAG_SCRIPT_DATA_NUM_*` 与 `ATTACHED` 一类按实体记的值归 `Game`，不归 `Tag`：全量快照里这些标签在定义块内
@@ -180,7 +180,8 @@ pub fn reads_history(id: SpecialCounterId) -> HistoryKind {
         | C::Leyline
         | C::Discarded
         | C::FelSpells
-        | C::Renferal => K::Game,
+        | C::Renferal
+        | C::TwoMana => K::Game,
     }
 }
 
@@ -231,7 +232,7 @@ mod tests {
         for id in SPECIAL_COUNTER_IDS {
             assert_eq!(SpecialCounterId::from_key(id.as_str()), Some(id));
         }
-        assert_eq!(SPECIAL_COUNTER_IDS.len(), 88);
+        assert_eq!(SPECIAL_COUNTER_IDS.len(), 89);
         assert_eq!(SpecialCounterId::from_key("nope"), None);
     }
 
@@ -270,7 +271,7 @@ mod tests {
         }
         let out = sanitize_counter_modes(Some(&serde_json::Value::Object(old)))
             .expect("对象应产出模式表");
-        assert_eq!(out.len(), 88);
+        assert_eq!(out.len(), 89);
         let libram = out
             .get(&SpecialCounterId::LibramReduction)
             .expect("老键仍在");
@@ -312,6 +313,7 @@ mod tests {
             SpecialCounterId::FelSpells,
             SpecialCounterId::Renferal,
             SpecialCounterId::AnimalCompanion,
+            SpecialCounterId::TwoMana,
         ] {
             let row = out.get(&id).expect("新键已补齐");
             assert_eq!((row.mine, row.opp), (CounterVis::Auto, CounterVis::Auto));
@@ -364,7 +366,7 @@ mod tests {
                 .iter()
                 .filter(|id| counter_side_available(**id, CounterSide::Opp))
                 .count(),
-            85
+            86
         );
     }
 
@@ -373,7 +375,7 @@ mod tests {
     #[test]
     fn counter_tone_matches_special_counter_tone() {
         use super::{counter_tone, CounterBadgeTone as T};
-        let want: [(&str, T); 88] = [
+        let want: [(&str, T); 89] = [
             ("fatigue", T::Resource),
             ("died", T::Match),
             ("drawn", T::Match),
@@ -462,6 +464,7 @@ mod tests {
             ("felSpells", T::Match),
             ("renferal", T::Card),
             ("animalCompanion", T::Card),
+            ("twoMana", T::Match),
         ];
         let got: Vec<(&str, T)> = SPECIAL_COUNTER_IDS
             .iter()
@@ -476,7 +479,7 @@ mod tests {
     #[test]
     fn reads_history_matches_the_classification_table() {
         use super::{reads_history, HistoryKind as K};
-        let want: [(&str, K); 88] = [
+        let want: [(&str, K); 89] = [
             ("fatigue", K::Tag),
             ("died", K::Game),
             ("drawn", K::Game),
@@ -565,6 +568,7 @@ mod tests {
             ("felSpells", K::Game),
             ("renferal", K::Game),
             ("animalCompanion", K::Tag),
+            ("twoMana", K::Game),
         ];
         let got: Vec<(&str, K)> = SPECIAL_COUNTER_IDS
             .iter()
@@ -615,7 +619,7 @@ mod tests {
             "dragons": { "mine": "always", "opp": "bogus" }
         })))
         .expect("对象应产出模式表");
-        assert_eq!(out.len(), 88);
+        assert_eq!(out.len(), 89);
         let row = out
             .get(&SpecialCounterId::Dragons)
             .expect("dragons 必在表内");

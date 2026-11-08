@@ -114,6 +114,7 @@ impl SpecialCounterId {
             C::FelSpells => "felSpells",
             C::Renferal => "renferal",
             C::AnimalCompanion => "animalCompanion",
+            C::TwoMana => "twoMana",
         }
     }
 

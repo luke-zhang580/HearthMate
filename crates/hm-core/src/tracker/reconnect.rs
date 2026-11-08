@@ -8,7 +8,7 @@
 //!
 //! | 组 | 键 | 策略 |
 //! | --- | --- | --- |
-//! | history | 95 项：标量 45 / Map 8 / Set 5 / 深拷贝 10（TS `RECONNECT_HISTORY_*_KEYS` 四张表的后继；Map 里 2 项是未来的时光流汇的账，第十二轮 L4b）、IR-A-03 补收 14、对手奥秘推断 3（IR2-I2-04）、来源账 / 一次性账 / 奥秘触发次数 / 备牌区 10 | 合成局与离场后重连无条件恢复（其中 5 项走重放命中，见下） |
+//! | history | 97 项：标量 47 / Map 8 / Set 5 / 深拷贝 10（TS `RECONNECT_HISTORY_*_KEYS` 四张表的后继；Map 里 2 项是未来的时光流汇的账，第十二轮 L4b）、IR-A-03 补收 14、对手奥秘推断 3（IR2-I2-04）、来源账 / 一次性账 / 奥秘触发次数 / 备牌区 10 | 合成局与离场后重连无条件恢复（其中 5 项走重放命中，见下） |
 //! | oracle | `myPlayed` / `oppPlayed` / `playTimeline` / `heldSpellCasts` / `fizzleSnapshot` / `lastBattlecryCardId`（Rust 另加调度记录 `mulligan_capture`，WP-4B），共 7 项 | 无条件恢复 |
 //! | deck | `created` / `myDeckOrigin` / `myDeckDebited` / `myDeckGenerated` / `pendingDeckExit`（Rust 另加牌库实体的创建者 `my_deck_creator`，IR-A2-06-r1），共 6 项 | 仅当 `activeCode` 与快照一致 |
 //!
@@ -109,7 +109,7 @@ pub struct ReconnectHistory {
     /// Q17 5b：动物伙伴升级记录——来自 `SUB_SPELL_END` 特效事件，快照重放看不到（塔雅计次改读玩家标签 4629，
     /// 全量快照会重发，不进这里；复审 G2-L5c-2）。
     pub companion_upgrades: Vec<super::session::CompanionUpgrade>,
-    // ── 标量（TS `RECONNECT_HISTORY_SCALAR_KEYS` 的后继，45 项）──
+    // ── 标量（TS `RECONNECT_HISTORY_SCALAR_KEYS` 的后继，47 项）──
     pub death_seq: i64,
     pub my_minions_died: i64,
     pub opp_minions_died: i64,
@@ -152,6 +152,9 @@ pub struct ReconnectHistory {
     pub opp_minion_mana: i64,
     pub my_not_in_deck_played: i64,
     pub opp_not_in_deck_played: i64,
+    /// 本局以恰好 2 费打出的牌数：打出时的实付只在那个 PLAY 块里出现一次，快照重放重建不出来。
+    pub my_two_mana: i64,
+    pub opp_two_mana: i64,
     pub opp_deck_imported: bool,
     pub mulligan_count: i64,
     pub opening_coin_play: Option<crate::types::CoinPlay>,
@@ -312,6 +315,8 @@ pub fn capture_reconnect_history(cs: &ConstructedSession) -> ReconnectHistory {
         opp_minion_mana: cs.opp_minion_mana,
         my_not_in_deck_played: cs.my_not_in_deck_played,
         opp_not_in_deck_played: cs.opp_not_in_deck_played,
+        my_two_mana: cs.my_two_mana,
+        opp_two_mana: cs.opp_two_mana,
         opp_deck_imported: cs.opp_deck_imported,
         mulligan_count: cs.mulligan_count,
         opening_coin_play: cs.opening_coin_play,
@@ -412,6 +417,8 @@ pub fn restore_reconnect_history(cs: &mut ConstructedSession, h: &ReconnectHisto
     cs.opp_minion_mana = h.opp_minion_mana;
     cs.my_not_in_deck_played = h.my_not_in_deck_played;
     cs.opp_not_in_deck_played = h.opp_not_in_deck_played;
+    cs.my_two_mana = h.my_two_mana;
+    cs.opp_two_mana = h.opp_two_mana;
     cs.opp_deck_imported = h.opp_deck_imported;
     cs.mulligan_count = h.mulligan_count;
     cs.opening_coin_play = h.opening_coin_play;
@@ -688,6 +695,8 @@ mod tests {
             my_watch_posts_summoned: _, opp_watch_posts_summoned: _,
             my_deathrattle_summons: _, opp_deathrattle_summons: _, my_minion_mana: _, opp_minion_mana: _,
             my_not_in_deck_played: _, opp_not_in_deck_played: _, opp_deck_imported: _,
+            // 2 费打出的牌数：打出时的实付只在那个 PLAY 块里出现一次，快照重放重建不出
+            my_two_mana: _, opp_two_mana: _,
             mulligan_count: _, opening_coin_play: _, my_spell_schools: _, opp_spell_schools: _,
             opp_deck_origin: _, entity_drawers: _, opp_premium: _, my_hand_creator: _, opp_deck_debited: _,
             // 未来的时光流汇（第十二轮 L4b）：召唤它的随从可能已离场，快照重放推不回来
@@ -756,7 +765,7 @@ mod tests {
             turn_start_wall: _, turn_played: _, turn_drawn: _, turn_graved: _,
             combo_this_turn: _, combo_unknown_this_turn: _, hero_hits_this_turn: _,
             // ── 不进快照：按实体 / 按块的去重表（对应的打出、洗入、奥秘触发已记进上面的历史账）──
-            countered: _, shuffle_blocks: _, play_seq: _, secret_trigger_blocks: _,
+            countered: _, shuffle_blocks: _, play_seq: _, secret_trigger_blocks: _, two_mana_blocks: _, two_mana_payers: _, two_mana_payment_order: _,
             // ── 不进快照：只活在变异体自己那个 PLAY 块里的待定复制（块尾就消费掉）──
             mutant_copies: _,
             // ── 不进快照：重连 / 中途接入所在的回合看不全，重连时置为未知 ──
@@ -799,6 +808,8 @@ mod tests {
         cs.opp_think_ms = 34_000;
         cs.my_watch_posts_summoned = 3;
         cs.opp_watch_posts_summoned = 2;
+        cs.my_two_mana = 4;
+        cs.opp_two_mana = 1;
         let snap = capture_reconnect_snapshot(&cs, 0, None, &IndexMap::new());
 
         let mut fresh = ConstructedSession::default();
@@ -815,6 +826,7 @@ mod tests {
         assert_eq!((fresh.my_think_ms, fresh.opp_think_ms), (12_000, 34_000));
         assert_eq!(fresh.my_watch_posts_summoned, 3);
         assert_eq!(fresh.opp_watch_posts_summoned, 2);
+        assert_eq!((fresh.my_two_mana, fresh.opp_two_mana), (4, 1));
     }
 
     /// H-165（U-5）：圣母给对手手牌的费用修正不进重连快照——快照里没有这个键，恢复出来的会话里它是空的。

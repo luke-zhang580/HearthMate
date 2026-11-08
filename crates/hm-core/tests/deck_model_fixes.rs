@@ -279,6 +279,7 @@ fn deck_order_shuffle_is_scoped_to_player_and_plain_reveal_has_no_edge() {
 
 fn entity_tag(entity_id: i64, controller: i64, card_id: &str, tag: &str, value: i64) -> PowerEvent {
     PowerEvent::EntityTag {
+        pending_two_mana_cancelled: false,
         entity_id,
         controller,
         card_id: card_id.into(),
@@ -420,6 +421,7 @@ fn tag_in(
     value: i64,
 ) -> PowerEvent {
     PowerEvent::EntityTag {
+        pending_two_mana_cancelled: false,
         entity_id,
         controller,
         card_id: card_id.into(),

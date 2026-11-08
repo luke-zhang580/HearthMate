@@ -739,6 +739,12 @@ impl SpecialCounterTables {
                 HDT_HSJSON,
                 RuleExpect::text("(?i)(animal|beast) companion"),
             );
+            // 2 费打出的牌数（HDT `CardsPlayedFor2ManaCounter.RelatedCards`）：两张卡文都写「for 2 Mana」
+            push(
+                "TWO_MANA_COUNTER_CARDS",
+                HDT_HSJSON,
+                RuleExpect::text("(?i)for 2 mana"),
+            );
         }
         // 两张「圣契减费来源」表的 id 是代码常量（不来自 JSON），因此不走上面的闭包。
         out.push(rule_table(
@@ -785,7 +791,7 @@ macro_rules! counter_tables {
         }
 
         /// 全部白名单表名（与 `data/rules/specialCounters.json` 的 `tables` 键同集）。
-        pub const COUNTER_TABLE_NAMES: [&str; 97] = [$($key,)*];
+        pub const COUNTER_TABLE_NAMES: [&str; 98] = [$($key,)*];
     };
 }
 
@@ -991,6 +997,8 @@ counter_tables! {
     animal_companion_upgrade_ids => "ANIMAL_COMPANION_UPGRADE_IDS",
     /// 动物伙伴计数的激活牌：会召唤动物伙伴的牌（HDT `AnimalCompanionCounter.RelatedCards`）+ 升级三张 + 塔雅。（Q17 第 5b 批）
     animal_companion_counter_cards => "ANIMAL_COMPANION_COUNTER_CARDS",
+    /// 2 费打出计数的激活牌：青玉守卫 `JAIL_474`、玉莲帮捣蛋鬼 `JAIL_470`（HDT `CardsPlayedFor2ManaCounter.RelatedCards`）。
+    two_mana_counter_cards => "TWO_MANA_COUNTER_CARDS",
 }
 
 /* ────────────────────────────── 纯函数与常量 ────────────────────────────── */

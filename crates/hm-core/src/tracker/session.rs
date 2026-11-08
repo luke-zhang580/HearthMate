@@ -616,6 +616,19 @@ pub struct ConstructedSession {
     /// 本局打出的非起始卡组牌。
     pub my_not_in_deck_played: i64,
     pub opp_not_in_deck_played: i64,
+    /// 本局以恰好 2 费打出的牌数（HDT `CardsPlayedFor2ManaCounter`，`card-support-questions.md` Q17）：打出者自己
+    /// PLAY 块里的入场带的实付（`ZoneBlockCtx::play_payment`）恰为 2 就记一张，任何牌型、被反制的都算，
+    /// 英雄技能块里没有它自己的区移动所以天然不算。
+    pub my_two_mana: i64,
+    pub opp_two_mana: i64,
+    /// 已计过 2 费打出的 `(块序号, 实体)`：同一块里重复观察到的同一张入场不重复计。
+    pub two_mana_blocks: IndexSet<(i64, i64)>,
+    /// Last counted payment per side, keyed by PlayerID and holding its real payer entity.
+    /// Consumed once on cancellation; cleared on reconnect rather than restored.
+    pub two_mana_payers: IndexMap<i64, i64>,
+    /// Newest observed payment per side, including consumed cancellations.
+    /// An older deferred Zone still counts but cannot become the last cancellable payment.
+    pub two_mana_payment_order: IndexMap<i64, u64>,
     /// 玩家标签 OVERLOAD_THIS_GAME。
     pub overload_this_game: IndexMap<i64, i64>,
     /// 我方手牌实体的创建者卡牌 id。

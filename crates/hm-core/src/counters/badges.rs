@@ -1035,7 +1035,27 @@ fn counter_spec(id: SpecialCounterId, c: &CountersVM, s: Pick, x: &Ctx<'_>) -> O
             ),
             |v| v.saturating_add(1).to_string(),
         ),
+        // 以恰好 2 费打出的牌数（HDT `CardsPlayedFor2ManaCounter`）：我方只在本侧有青玉守卫 / 玉莲帮捣蛋鬼时
+        // 自动显示；对手侧亮出过协同牌、或值已超过 2 时自动显示
+        C::TwoMana => {
+            let n = s.n_opt(c.my_two_mana, c.opp_two_mana);
+            shown(
+                int(n),
+                two_mana_auto(
+                    s.opp,
+                    n,
+                    s.on(c.my_two_mana_synergy, c.opp_two_mana_synergy),
+                    x.bg,
+                ),
+            )
+        }
     }
+}
+
+/// 2 费打出的自动显示（HDT `CardsPlayedFor2ManaCounter.ShouldShow`）：我方只看协同牌（本侧牌表 / 手牌 / 已打出有
+/// 青玉守卫或玉莲帮捣蛋鬼）；对手侧除协同牌外，值已超过 2 也显示（HDT 的「Counter > 2」）。战棋不出。
+fn two_mana_auto(opp_side: bool, n: i64, synergy: bool, bg: bool) -> bool {
+    !bg && (synergy || (opp_side && n > 2))
 }
 
 /// 按回合清零的窗口量（R12）：Auto 同 [`synergy_counter`]（Firestone `cards` 门控），另加「对局中」——
@@ -2357,6 +2377,73 @@ mod tests {
         }
     }
 
+    /// 既定产品自动显示口径：我方协同，对手协同或值超过 2；战棋不出。
+    /// 对手侧协同牌或值 > 2 任一满足即显示（恰好 2 不显示）；战棋两侧都不出。
+    #[test]
+    fn two_mana_auto_follows_visibility_contract() {
+        use super::two_mana_auto;
+        for (opp, n, synergy, bg, want) in [
+            (false, 0, true, false, true),
+            (false, 0, false, false, false),
+            (false, 9, false, false, false),
+            (true, 0, true, false, true),
+            (true, 2, false, false, false),
+            (true, 3, false, false, true),
+            (true, 3, false, true, false),
+            (false, 1, true, true, false),
+        ] {
+            assert_eq!(
+                two_mana_auto(opp, n, synergy, bg),
+                want,
+                "opp={opp} n={n} synergy={synergy} bg={bg}"
+            );
+        }
+    }
+
+    /// 2 费打出（HDT `CardsPlayedFor2ManaCounter`）：我方有青玉守卫 / 玉莲帮捣蛋鬼才自动显示（0 也显示），没有时
+    /// 打出再多也不显示；对手侧没亮出协同牌时值 ≤ 2 不显示、> 2 显示；归对局色；Always 连 0 也出。
+    #[test]
+    fn two_mana_badges_show_for_synergy_or_opponent_count_above_two() {
+        use SpecialCounterId as C;
+        let mut fx = Fx::new();
+        fx.counters.my_two_mana = Some(5);
+        fx.counters.opp_two_mana = Some(2);
+        let b = fx.badges();
+        assert!(
+            find(&b, C::TwoMana, MINE).is_none(),
+            "我方 5 张但没有协同牌：不自动显示"
+        );
+        assert!(
+            find(&b, C::TwoMana, OPP).is_none(),
+            "对手 2 张、没亮出协同牌：不自动显示"
+        );
+        fx.counters.my_two_mana_synergy = Some(true);
+        fx.counters.opp_two_mana = Some(3);
+        let b = fx.badges();
+        assert_eq!(mine_text(&b, C::TwoMana), "5");
+        let opp = find(&b, C::TwoMana, OPP).expect("对手 3 张：值 > 2 自动显示");
+        assert_eq!(render(&opp.text, &[]), "3");
+        assert_eq!(opp.tone, CounterBadgeTone::Match);
+        // 有协同、还没打出：0 也显示
+        let mut fresh = Fx::new();
+        fresh.counters.opp_two_mana_synergy = Some(true);
+        let b = fresh.badges();
+        let opp = find(&b, C::TwoMana, OPP).expect("对手亮出过协同牌");
+        assert_eq!(render(&opp.text, &[]), "0");
+        assert!(find(&b, C::TwoMana, MINE).is_none());
+        // Always：没有数据也出 0
+        let b = Fx::new()
+            .mode(C::TwoMana, CounterVis::Always, CounterVis::Always)
+            .badges();
+        assert_eq!(mine_text(&b, C::TwoMana), "0");
+        assert!(find(&b, C::TwoMana, OPP).is_some());
+        // 战棋不出
+        fx.game_type = "GT_BATTLEGROUNDS";
+        let b = fx.badges();
+        assert!(find(&b, C::TwoMana, MINE).is_none());
+        assert!(find(&b, C::TwoMana, OPP).is_none());
+    }
+
     /// 标签 / 悬停详情 / 小节：标签恒 `counter.<id>`，详情 = `标签 · 数值` 换行接 `counterTip.<id>`
     /// （TS `counterBadgeTitle`）；字典缺解释时解释段为空串（不显示键名）。
     #[test]
@@ -2457,7 +2544,7 @@ mod tests {
         assert_eq!(s.vis(C::Fatigue, MINE), CounterVis::Never);
         assert_eq!(s.vis(C::Fatigue, OPP), CounterVis::Auto, "未知值不覆盖");
         assert_eq!(s.vis(C::Rafaam, MINE), CounterVis::Auto);
-        assert_eq!(s.counter_modes.len(), 88);
+        assert_eq!(s.counter_modes.len(), 89);
 
         let empty = BadgeSettings::from_settings_json(&serde_json::Value::Null);
         assert!(!empty.show_counters);

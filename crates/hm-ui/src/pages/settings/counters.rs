@@ -467,7 +467,7 @@ mod tests {
     use super::*;
 
     /// 渲染用的 `(节序, 行序)` 与 `counter_table` 的下标逐项对上（格值按下标取，错一位整列串行）；
-    /// 节内行数 3 / 16 / 7 / 11 / 21（settingsR5Dom「57 行按 tone 分进五个小节」；F1-01 克苏恩技能计数进第五节，58 行）。
+    /// 当前五节行数为 5 / 25 / 7 / 12 / 40；TwoMana 归入对局节。
     #[test]
     fn render_order_matches_the_table_indices() {
         let table = counter_table(
@@ -483,7 +483,7 @@ mod tests {
             assert_eq!(table.sections[i].section, section);
             counts.push(ids.len());
         }
-        assert_eq!(counts, [5, 24, 7, 12, 40]);
+        assert_eq!(counts, [5, 25, 7, 12, 40]);
     }
 
     /// 搜索掩码按节：每节的位恰是本节行序 0..n，单节不过 64 行（见 [`SearchMasks`]），各节合起来是全部计数器。
