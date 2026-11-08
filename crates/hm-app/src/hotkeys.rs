@@ -386,9 +386,9 @@ fn run_hotkey(
     Ok(())
 }
 
-/// 切换到卡组库里的下一套（O5）：与悬浮层工具条的 `deck-lib-next` 同走
-/// [`crate::deck_switch::switch_to_next_deck`]（「下一套卡组」只剩宿主这一份实现；WP-2C P4-2
-/// 从命令面 `ipc::deck` 抽到同层服务，热键不再向上引用 ipc）；库为空 / 库里没有别的牌表时什么也不做。
+/// 切换到卡组库里的下一套：与悬浮层工具条的 `deck-lib-next` 同走
+/// [`crate::deck_switch::switch_to_next_deck`]（「下一套卡组」只剩宿主这一份实现，在同层服务里，
+/// 热键不向上引用 ipc）；库为空 / 库里没有别的牌表时什么也不做。
 fn switch_to_next_deck(app: &AppHandle) -> Result<(), HotkeyError> {
     let Some(ctx) = app.try_state::<AppContext>() else {
         return Err(HotkeyError::NoContext);
@@ -420,7 +420,7 @@ pub fn send_overlay_hotkey<R: tauri::Runtime>(app: &AppHandle<R>, hotkey: Overla
     }
 }
 
-/// 状态页透出（D4）：仅在值变化时广播，避免设置保存路径上的重复推送。
+/// 状态页透出：仅在值变化时广播，避免设置保存路径上的重复推送。
 fn set_hotkey_register_failures(app: &AppHandle, failed: Vec<HotkeyRegisterFailure>) {
     let Some(ctx) = app.try_state::<AppContext>() else {
         return;
@@ -654,7 +654,7 @@ mod tests {
         }
     }
 
-    /// AR-04 回归：悬浮层 + 1 个独立面板时，一次热键每扇悬浮窗**只收一份**。
+    /// 悬浮层 + 1 个独立面板时，一次热键每扇悬浮窗**只收一份**。
     ///
     /// 旧实现对每扇窗 `win.emit(..)`，而 Tauri v2 的 `WebviewWindow::emit` 是全局广播
     /// （所有监听器都收）→ 悬浮层收 2 份，toggle-panel 翻两次等于没翻；主窗也被波及。

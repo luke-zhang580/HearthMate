@@ -103,8 +103,8 @@ impl SkinShardMemo {
     }
 }
 
-/// 皮肤输入指纹：[`SKIN_FP_KEYS`] 的原始 JSON 值逐个入哈希（只读不拷贝；高级层文本最长 64 KB——P3-4 起只在
-/// 设置分片换了时算，不再每帧算）。
+/// 皮肤输入指纹：[`SKIN_FP_KEYS`] 的原始 JSON 值逐个入哈希（只读不拷贝；高级层文本最长 64 KB——只在
+/// 设置分片换了时算，不每帧算）。
 #[must_use]
 pub fn skin_fingerprint(settings: &Value) -> u64 {
     let mut h = std::collections::hash_map::DefaultHasher::new();

@@ -23,8 +23,8 @@ use serde_json::Value;
 use tauri::{AppHandle, Manager as _, Window};
 
 use crate::context::AppContext;
-// 限流闸 `RendererLogGate` 与它的窗口常量在 L0 叶子 `crate::renderer_log_gate`（WP-2C B4：`context` 持有它，
-// 不能向上引用 ipc）；W3 / P3-2b 起旧路径垫片已删，一律直引新位置。
+// 限流闸 `RendererLogGate` 与它的窗口常量在基础设施层叶子 `crate::renderer_log_gate`（`context` 持有它，
+// 不能向上引用 ipc），一律直引这个位置。
 
 /// 单条正文上限（字符）；前端先截一次，这里再兜底。
 pub const RENDERER_LOG_MAX_CHARS: usize = 4000;

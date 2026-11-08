@@ -12,7 +12,7 @@
 //! | `analyze-deck` | `hm_core::deckstring::decode` + `hm_data::cards::analysis::analyze_deck` |
 //! | `encode-deck` / `decode-deck` | `hm_core::deckstring::{encode,decode}_deckstring` |
 //! | `deck-lib-*` 五条 | `hm_data::decklib::DeckLibrary`（经 `Stores`） |
-//! | `deck-lib-next` | [`crate::deck_switch::switch_to_next_deck`]（L3 服务，与热键共用，定位规则 `policy::next_deck_code`） |
+//! | `deck-lib-next` | [`crate::deck_switch::switch_to_next_deck`]（服务层，与热键共用，定位规则 `policy::next_deck_code`） |
 //!
 //! # 回包
 //!
@@ -296,7 +296,7 @@ fn deck_lib_save_blocking(
 /// 卡组库写失败的信封：`{ ok: false, error: <decklib_error_code> }`。
 fn decklib_failure(err: &hm_data::decklib::DeckLibraryError) -> IpcResult {
     let reply = IpcResult::failure(decklib_error_code(err));
-    // 外审 U5：写盘失败 / 启动读失败拒写带短因（[`IpcResult::reason`]），删除失败的 toast 拼进句子；错误码不变
+    // 写盘失败 / 启动读失败拒写带短因（[`IpcResult::reason`]），删除失败的 toast 拼进句子；错误码不变
     match err {
         hm_data::decklib::DeckLibraryError::LoadFailed => {
             reply.with_reason(hm_core::types::UiText::key("err.kind.readOnly"))
@@ -525,7 +525,7 @@ fn decode_deck_blocking(
 /// `decode-deck` 的业务体（与命令分开，便于用真卡库测线上形状）。
 ///
 /// 成功 `{ ok: true, error: null, format, heroes, cards, sideboards, heroClass? }`（键序同原 `{ ...ipcOk(), … }`
-/// 手拼）；抠不出卡组码 `badData`，解码失败 `error`（不回传原始 message，M10）。
+/// 手拼）；抠不出卡组码 `badData`，解码失败 `error`（不回传原始 message）。
 #[must_use]
 pub(crate) fn decode_reply(
     text: &str,
@@ -704,7 +704,7 @@ mod tests {
             wire(&super::import_reply(Some(IpcErrorCode::Invalid))),
             r#"{"ok":false,"error":"invalid"}"#
         );
-        // 外审 U5：错误码不变，末尾追加短因（读失败拒写 → `err.kind.readOnly`）
+        // 错误码不变，末尾追加短因（读失败拒写 → `err.kind.readOnly`）
         assert_eq!(
             wire(&super::decklib_failure(&DeckLibraryError::LoadFailed)),
             r#"{"ok":false,"error":"deckLibraryLoadFailed","reason":{"key":"err.kind.readOnly"}}"#

@@ -223,7 +223,7 @@ fn set_setting_blocking(
         Err(e) => {
             tracing::warn!("[settings] 保存失败：{e}");
             let mut failed = applied_failure(IpcErrorCode::Write);
-            // 外审 U5：toast 不再只说「设置保存失败」，带上短因（权限 / 占用 / 磁盘满 / 本次会话拒写）
+            // toast 不只说「设置保存失败」，带上短因（权限 / 占用 / 磁盘满 / 本次会话拒写）
             failed.reason = Some(Box::new(write_failure_reason(&e)));
             return with_skin_issues(failed, skin_issues);
         }
@@ -659,7 +659,7 @@ fn applied_from(result: IpcResult) -> IpcApplied {
     }
 }
 
-/// 设置没写成的短因（外审 U5，[`IpcApplied::reason`]）：启动时读失败、本次会话一律拒写 → `err.kind.readOnly`；
+/// 设置没写成的短因（[`IpcApplied::reason`]）：启动时读失败、本次会话一律拒写 → `err.kind.readOnly`；
 /// 落盘失败按源头判定的类别写短因（toast 口径，判不出的落 `err.kind.otherToast`）。
 pub(crate) fn write_failure_reason(e: &SettingsError) -> hm_core::types::UiText {
     match e {
@@ -694,7 +694,7 @@ pub(crate) struct PatchWrite<'a> {
 /// 跑副作用整段串行。否则两条同键的读改写会交错——两边都以为旧热键是 A，各注销一次 A、各注册
 /// 一个新值，泄漏一个全局热键。纯几何补丁（面板拖动 / 缩放）不排这把锁：它只改内存、合并写，
 /// 副作用只有广播；排在「开独立面板同步建 4 个 WebView2」之类的慢副作用后面会超过渲染层 1.5 s 的
-/// 回显超时，面板先闪回旧位置再跳到新位置。M6：几何补丁不在拖动路径上同步写盘；同键上已过期的写
+/// 回显超时，面板先闪回旧位置再跳到新位置。几何补丁不在拖动路径上同步写盘；同键上已过期的写
 /// 被剔除。
 ///
 /// 从命令体里抽出来，接线测试直接并发驱动它（此前回退串行闸也没有测试会红）。
@@ -715,7 +715,7 @@ pub(crate) fn write_setting_patch<'a>(
     }
 }
 
-/// 宿主自发设置写的副作用（WP-2C W4 / P4-3）：[`crate::context::write_host_settings`] 的执行器，`lib::run` 启动时经
+/// 宿主自发设置写的副作用：[`crate::context::write_host_settings`] 的执行器，`lib::run` 启动时经
 /// [`crate::context::register_host_settings_effects`] 注册。写段（串行闸 → 读旧热键 → 落盘）随宿主写设置搬到了
 /// context（Twitch 授权落令牌不再向上引用命令面）；这里只按写前的旧热键算清单、逐步隔离执行，返回失败的步骤名。
 /// 调用时串行闸仍在写段手里（持到副作用跑完）。
@@ -823,7 +823,7 @@ pub enum SideEffect {
     SyncCloudStats,
     SyncMetaDemoMode,
     SyncMemoryReader,
-    /// 手填安装目录（`hsPath`）：当场重算安装目录与 F2-05 拒绝原因，变了就推帧
+    /// 手填安装目录（`hsPath`）：当场重算安装目录与拒绝原因，变了就推帧
     RefreshHsInstallDir,
     /// 打开主播模式必须立刻推脱敏快照，不能走 80 ms 合并
     StreamerFlush,
@@ -1132,7 +1132,7 @@ mod tests {
         );
     }
 
-    /// IR-D-17 接线守卫：`skin-remove-image` / `skin-preset-select` / `skin-preset-delete` 在 invoke
+    /// 接线守卫：`skin-remove-image` / `skin-preset-select` / `skin-preset-delete` 在 invoke
     /// 包装层领号，命令体先认领（被 ACL 拒掉的也认领）再按到达序写；不得再走「此刻到达」的
     /// `ctx.write_settings(`。指纹取的参数名必须与入参登记面（`IPC_CHANNEL_POLICY` 的 `args`）
     /// 一致，否则包装层与命令体的指纹对不上、号永远认领不到。
@@ -1283,7 +1283,7 @@ mod tests {
         assert!(s2.contains(&SideEffect::RegisterHotkeys));
     }
 
-    /// r15 U3：托盘建 / 拆看 `trayResident`，两键任一改动都要重同步托盘（各推一次）。
+    /// 托盘建 / 拆看 `trayResident`，两键任一改动都要重同步托盘（各推一次）。
     #[test]
     fn tray_resident_or_minimize_change_syncs_tray_once() {
         let count = |s: Vec<SideEffect>| s.iter().filter(|x| **x == SideEffect::SyncTray).count();
@@ -1516,17 +1516,17 @@ mod tests {
             .keys()
             .map(String::as_str)
             .collect();
-        // `status`（WASM 批 1 w1-host 的 StatusVM）是 Option + skip_serializing_if：默认值不写出，快照里恒有
+        // `status`（StatusVM）是 Option + skip_serializing_if：默认值不写出，快照里恒有
         want.insert("status");
-        // `overlay`（WASM 批 4 O-00 的悬浮层阶段机）同上：可选字段、快照里恒有
+        // `overlay`（悬浮层阶段机）同上：可选字段、快照里恒有
         want.insert("overlay");
-        // `counterBadges`（WASM 批 4 O-03 的计数徽章）同上：可选字段，快照里恒有
+        // `counterBadges`（计数徽章）同上：可选字段，快照里恒有
         want.insert("counterBadges");
-        // `oppPanel`（WASM 批 4 O-02 的对手面板）同上：可选字段，快照里恒有
+        // `oppPanel`（对手面板）同上：可选字段，快照里恒有
         want.insert("oppPanel");
-        // `deckPanel`（WASM 批 4 O-01 的卡组面板告警行 / 底栏胶囊）同上：可选字段，快照里恒有
+        // `deckPanel`（卡组面板告警行 / 底栏胶囊）同上：可选字段，快照里恒有
         want.insert("deckPanel");
-        // `skin`（WASM 批 3 的 SkinFrameVM）同样默认不写出；它是分片，快照里恒有
+        // `skin`（SkinFrameVM）同样默认不写出；它是分片，快照里恒有
         want.insert("skin");
         assert_eq!(keys, want, "get-state 的顶层键集必须就是 AppState 的字段集");
         assert_eq!(map.keys().next().map(String::as_str), Some("seq"));
@@ -1770,9 +1770,9 @@ mod set_ui_mode_tests {
         assert_eq!(snapshot["mode"]["uiMode"], json!("normal"));
     }
 
-    /// IR-E-22（NEW-w2-status-05 的宿主侧）：到达序 1 = 设置页改一格计数器（`set-setting { counterModes }`），2 = 紧接着
+    /// 到达序 1 = 设置页改一格计数器（`set-setting { counterModes }`），2 = 紧接着
     /// 切专家；命令体按 2 → 1 执行。切专家读到的是旧表；seq 1 的整表随后因同键已被 seq 2 写过而整份剔除。请求带上渲染层
-    /// 的待确认层时刚改的那一格保住（never 不抬）；不带（批 2 hm-ui 写死空层）就被冲成专家默认 always——这正是要防的。
+    /// 的待确认层时刚改的那一格保住（never 不抬）；不带（写死空层）就被冲成专家默认 always——这正是要防的。
     #[test]
     fn pending_counter_layer_survives_a_reordered_set_setting() {
         for (with_pending, want_mine) in [(true, "never"), (false, "always")] {
@@ -2067,9 +2067,9 @@ mod bg_pin_tests {
         );
     }
 
-    /// A10（替代 A2-09 / IR-D-17 / AR-01 的源码锁）：设置写段都在设置串行闸下跑——闸被别人占着时写不完、
+    /// 设置写段都在设置串行闸下跑——闸被别人占着时写不完、
     /// 放闸后照常写完；纯几何补丁（拖动路径）不排闸。驱动的是命令体抽出来的写段本身（命令体绑死 `AppHandle<Wry>`）。
-    /// 宿主自发的设置写（Twitch 落令牌，WP-2C W4 / P4-3 搬到 context）同样排闸。
+    /// 宿主自发的设置写（Twitch 落令牌，在 context）同样排闸。
     ///
     /// 两段墙钟按 `HM_TEST_TIME_SCALE` 放大（口径同 `stores_lock_tests::time_scale`）；
     /// 纯几何补丁在闸还占着时按 `done_wait` 等，机器负载高时不误红。
@@ -2324,7 +2324,7 @@ mod write_reason_tests {
     use crate::settings::SettingsError;
     use hm_contract::ipc::IpcErrorCode;
 
-    /// 外审 U5：设置没写成时回包带短因——本次会话拒写与落盘 IO 错误各有一句（渲染层拼进「设置保存失败：…」），
+    /// 设置没写成时回包带短因——本次会话拒写与落盘 IO 错误各有一句（渲染层拼进「设置保存失败：…」），
     /// 错误码仍是 `write`；没有短因的失败（越权 / 入参不对）与改前同字节。
     #[test]
     fn write_failure_reason_names_the_cause() {

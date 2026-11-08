@@ -84,7 +84,7 @@ pub fn update_source_configured(owner_repo: &str) -> bool {
     github_releases_latest_url(owner_repo).is_some()
 }
 
-/// 更新检查源解析（E-07 / ROADMAP D3）。
+/// 更新检查源解析（ROADMAP D3）。
 ///
 /// 环境变量 `HEARTHMATE_UPDATE_REPO` 优先，其次编译期内嵌的 `bundled`（生产传 [`BUNDLED_UPDATE_REPO`]）。
 /// 两者都必须是 `owner/repo` 形状，否则视为未配置（回空串 → 不检查更新）；环境变量填了非法值即明确关闭，

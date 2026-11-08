@@ -74,7 +74,7 @@ impl I18n {
 
 /// 设置写入的到达序。
 ///
-/// 命令异步化（AR-01）之后，`set-setting` 的命令体跑在阻塞线程池里：tokio 任务的起跑顺序、
+/// 命令异步化之后，`set-setting` 的命令体跑在阻塞线程池里：tokio 任务的起跑顺序、
 /// `spawn_blocking` 的到达顺序、`settings_serial`（std Mutex，Windows 上是 SRWLOCK）的放行顺序
 /// 都不等于 invoke 顺序。同一个键连写两次（勾选后又取消、连点色点）时旧值可能后落盘。
 ///
@@ -170,8 +170,8 @@ impl SettingsSequencer {
 
     /// 记下这些键在 `seq` 生效，并交回记之前的水位。
     ///
-    /// 写盘挪到 设置内容 锁外之后，「剔除 → 改内存 → 记账」仍须在同一次 设置内容 持锁内完成（A2-09：
-    /// 两条并发的写不能交错），而写盘结论要等锁外 IO 回来才知道——所以先记账，写盘失败再
+    /// 写盘挪到 设置内容 锁外之后，「剔除 → 改内存 → 记账」仍须在同一次 设置内容 持锁内完成
+    /// （两条并发的写不能交错），而写盘结论要等锁外 IO 回来才知道——所以先记账，写盘失败再
     /// [`SettingsSequencer::finish_applied`] 撤销。
     pub fn mark_applied_undoable<'a>(
         &self,
@@ -412,7 +412,7 @@ impl SettingsState {
         let _io = self.io.lock();
         let staged = self.mutate(|c| {
             order.drop_stale(patch, seq);
-            // r15 U3：「不常驻托盘 + 关窗最小化」自动纠正；补上的键随补丁一起记账、算副作用
+            // 「不常驻托盘 + 关窗最小化」自动纠正；补上的键随补丁一起记账、算副作用
             hm_domain::settings_rules::couple_tray_patch(c.settings.raw(), patch);
             if patch.is_empty() {
                 return None;
@@ -445,7 +445,7 @@ impl SettingsState {
         let order = &self.order;
         let _io = self.io.lock();
         let staged = self.mutate(|c| {
-            // U2：锁定键按生效值翻转（与托盘勾选、悬浮层看到的同一个值），写入后临时解锁让位于落盘值
+            // 锁定键按生效值翻转（与托盘勾选、悬浮层看到的同一个值），写入后临时解锁让位于落盘值
             let current = if key == "clickThroughLocked" {
                 c.settings.click_through_locked()
             } else {

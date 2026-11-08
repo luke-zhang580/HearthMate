@@ -70,11 +70,11 @@ fn subscribe_state_stream_blocking(
     })
 }
 
-/// 通道 `state-stream-ack`（审阅 A08）：渲染层确认这条订阅上累计已应用的消息条数（契约见
+/// 通道 `state-stream-ack`：渲染层确认这条订阅上累计已应用的消息条数（契约见
 /// `hm_contract::ipc::STATE_STREAM_MAX_UNACKED` 一带的说明）。
 ///
 /// 入参 `sub`（订阅回包里的代次）/ `received`（累计已应用条数），照惯例是 `Option<Value>`、在命令体里取非负整数；
-/// 可选 `resync`（审阅 A08 复核）：缺省 / `null` 即 `false`，`true` 表示渲染层丢弃过字典 / 分片帧、请求整份重发
+/// 可选 `resync`：缺省 / `null` 即 `false`，`true` 表示渲染层丢弃过字典 / 分片帧、请求整份重发
 /// （宿主先按常规处理 `received`，再对这条订阅置 `need_resync`；同一订阅每 2 s 至多受理一次，降级的窗口不受理，
 /// 多余的只记 debug），不是布尔即 `invalid`。身份取调用窗口的 label，不看载荷。回包 `IpcResult`：接受 `{ ok: true }`；
 /// 形状不对 `invalid`；旧代 `staleSub`；越界 `outOfRange`；这扇窗没有订阅 `notSubscribed`（都不是故障，只记
@@ -161,7 +161,7 @@ fn state_stream_ack_blocking(
 mod tests {
     use serde_json::json;
 
-    /// `resync` 入参（审阅 A08 复核）：缺省 / null 即 false，布尔照收，其余形状交回 None（命令回 invalid）。
+    /// `resync` 入参：缺省 / null 即 false，布尔照收，其余形状交回 None（命令回 invalid）。
     #[test]
     fn resync_flag_defaults_to_false_and_rejects_non_bool_a08r2() {
         assert_eq!(super::resync_flag(None), Some(false));

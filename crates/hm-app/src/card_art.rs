@@ -72,7 +72,7 @@ pub fn content_type_of(bytes: &[u8], key: &str) -> &'static str {
 
 /// 回源工作线程数（有界，2–4）。
 pub const ART_FETCH_WORKERS: usize = 3;
-/// 协议请求未命中时最多等回源多久（IR-C-13 起与单次回源超时同为 5 s：上游不可达时
+/// 协议请求未命中时最多等回源多久（与单次回源超时同为 5 s：上游不可达时
 /// 首屏 tile 在 5 s 内给出确定结果，旧值 10 s 期间 tile 一直空白）。
 pub const ART_WAIT_TIMEOUT: std::time::Duration = std::time::Duration::from_secs(5);
 /// 品质预加载的完成预算：CDN 两档（各 5 s）+ 官网检索（2 × 15 s）+ 品质图（5 s），
@@ -145,7 +145,7 @@ pub struct ArtFetchPool {
     /// 官网检索额度只由回源管线消费；卡面详情现在只读本地。
     official_limiter: CardArtLimiter,
     inflight: std::sync::Mutex<std::collections::HashMap<String, std::sync::Arc<ArtWaiter>>>,
-    /// 负缓存：键 → **到期时刻**（IR-C-13 起两种时长共用一张表）。
+    /// 负缓存：键 → **到期时刻**（两种时长共用一张表）。
     failed: std::sync::Mutex<std::collections::HashMap<String, std::time::Instant>>,
     /// 只在内存里的图：键 → (到期时刻, 字节)。原画代图（真机缺陷 #15）与写盘失败的回源结果，
     /// 见 [`ART_FALLBACK_TTL`]。
@@ -653,7 +653,7 @@ mod tests {
         assert!(rl.allow(CARD_DETAILS_FETCH_WINDOW_MS + 1), "整窗滑出后恢复");
     }
 
-    /// 外审 A15：官网检索在途（HTTP 桩卡在闸门上）时，`official` 锁在 [`UNBLOCKED_WITHIN`] 内取得到——以前整段持锁
+    /// 官网检索在途（HTTP 桩卡在闸门上）时，`official` 锁在 [`UNBLOCKED_WITHIN`] 内取得到——以前整段持锁
     /// 出网，并发的品质卡详情（哪怕命中缓存）都排在它后面。放行后结果照常写回，再查命中、不再出网。
     #[test]
     fn official_fetch_runs_outside_the_cache_lock() {
@@ -1303,7 +1303,7 @@ mod tests {
     }
 
     /// 真机缺陷 #15：战棋衍生随从 `render` 档 404 时，普通键经 `bgs` 档当次回图（`render` 档仍先试）；
-    /// 品质键照 IR2-A-15 只收品质图，`render` 与 `bgs` 两档都不碰。
+    /// 品质键只收品质图，`render` 与 `bgs` 两档都不碰。
     #[test]
     fn battlegrounds_render_key_falls_back_to_bgs_tier() {
         use hm_data::net::http_client::StubHttpClient;

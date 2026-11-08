@@ -17,7 +17,7 @@ pub use frame::{EngineFrameInput, EngineHsInput};
 /// 发布槽：写者整份换新，读者克隆一个 `Arc`（FrameHub 的积木）。
 ///
 /// 读写锁只护着一个指针：持锁时间是一次 `Arc` 克隆 / 替换。**叶子**，持着它不取任何别的锁；
-/// IR2-A-08 起带秩（[`LockRank::FrameHub`]，锁序最后）：actor 发布、`Ctx` 锁内读都是正序，
+/// 带秩（[`LockRank::FrameHub`]，锁序最后）：actor 发布、`Ctx` 锁内读都是正序，
 /// 持着它再取任何锁在 debug 构建里当场报出。
 #[derive(Debug)]
 pub struct Published<T> {
@@ -123,7 +123,7 @@ impl EngineFacts {
     }
 }
 
-/// 最近一次发布的引擎事实与完整快照（S5 / D-3 的 FrameHub）。
+/// 最近一次发布的引擎事实与完整快照。
 #[derive(Debug, Default)]
 pub struct FrameHub {
     facts: Published<EngineFacts>,

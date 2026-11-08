@@ -1,4 +1,4 @@
-//! U6（外部审阅）：Twitch Device Code 授权的宿主命令 `twitch-auth`。
+//! Twitch Device Code 授权的宿主命令 `twitch-auth`。
 //!
 //! 入参 `{ payload: { action: "start" | "status" | "open" | "cancel" | "disconnect" } }`（契约
 //! `TwitchAuthRequest`，严格反序列化），回包 `IpcReply<TwitchAuthReply>`：成功是数据形状

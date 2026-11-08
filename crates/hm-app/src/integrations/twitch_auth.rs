@@ -1,4 +1,4 @@
-//! Twitch Device Code 授权（外部审阅 U6）：申请设备码 → 用户在 Twitch 页面输入代码 → 宿主按 `interval` 轮询拿令牌 →
+//! Twitch Device Code 授权：申请设备码 → 用户在 Twitch 页面输入代码 → 宿主按 `interval` 轮询拿令牌 →
 //! 写 `twitchOauth`（经设置写入凭据管理器）与续期记录（[`crate::secrets::KEY_TWITCH_REFRESH`]）→ 过期前用 refresh token 续期。
 //!
 //! # 应用 ID
@@ -33,7 +33,7 @@
 //! 串行：它只在本模块取，取它之后才进设置串行闸；没有任何持着设置串行闸的路径会取它，不成环。两把都不进锁秩系统
 //! （[`crate::lock_order`] 模块头：只读 / 只换的叶子锁与「只在本模块最外层取」的闸不入秩）。
 //!
-//! 持着 `STORE_GATE` 不发网络请求（外部审阅 R5）：授权落盘先取登录名（至多 15 s）再取闸，取闸后核一次代号（持闸只短取流程槽
+//! 持着 `STORE_GATE` 不发网络请求：授权落盘先取登录名（至多 15 s）再取闸，取闸后核一次代号（持闸只短取流程槽
 //! 这把叶子锁），这期间已被取消 / 重新开始 / 断开就什么也不写；续期先持闸读记录与令牌、放闸发请求（至多 15 s，
 //! 期间「断开」/ 授权落盘不被卡住），回来再取闸核对令牌与记录都没变才落盘，变了（断开 / 重新授权 / 手工换令牌）就丢掉这次结果。
 //! 续期线程发现的授权故障（[`ERR_REVOKED`] / [`ERR_REFRESH_LOST`]）记进流程槽（[`AuthFlow::flag`]），`status` 回包带出来，
@@ -100,7 +100,7 @@ pub const ERR_HTTP: IpcErrorCode = IpcErrorCode::Http;
 /// 原因码：回包形状不对（缺字段、授权页不在白名单、令牌字符不合法、体过大）
 pub const ERR_BAD_REPLY: IpcErrorCode = IpcErrorCode::BadReply;
 /// 原因码：当前没有等待中的流程（`open`）或流程已被新的 `start` / `cancel` / `disconnect` 取代（被顶掉的那次 `start`
-/// 一律回它，设置页显示「已被取消，或被新的连接请求取代」，外部审阅 R12）
+/// 一律回它，设置页显示「已被取消，或被新的连接请求取代」）
 pub const ERR_NOT_WAITING: IpcErrorCode = IpcErrorCode::NotWaiting;
 /// 原因码：系统浏览器打不开
 pub const ERR_OPEN: IpcErrorCode = IpcErrorCode::Open;
@@ -830,7 +830,7 @@ pub struct PollJob {
 /// # Errors
 ///
 /// 原因码：[`ERR_NETWORK`] / [`ERR_HTTP`] / [`ERR_BAD_REPLY`]；申请期间又来了一次 `start`（或 `cancel` / `disconnect`）
-/// 回 [`ERR_NOT_WAITING`]——申请本身失败了也回它（这一轮已被取代，失败原因不再相干；外部审阅 R12）。
+/// 回 [`ERR_NOT_WAITING`]——申请本身失败了也回它（这一轮已被取代，失败原因不再相干）。
 pub fn begin(
     flow: &AuthFlow,
     client_id: &str,
@@ -1557,7 +1557,7 @@ mod tests {
     }
 
     /// 续期请求在途时先跑 `during`（模拟此刻点了断开 / 手工换了令牌），再吐 `reply`。`during` 里取落盘闸：续期若持着闸发
-    /// 请求，这里会死锁（R5 的回归）。
+    /// 请求，这里会死锁。
     struct DuringHttp<'a> {
         store: &'a MemStore,
         during: fn(&MemStore),
@@ -2233,7 +2233,7 @@ mod tests {
         assert!(store.record().is_some());
     }
 
-    /// R12：申请设备码期间被新的 `start`（或取消 / 断开）顶掉——被顶掉的一轮回 `notWaiting`（申请本身失败了也一样，
+    /// 申请设备码期间被新的 `start`（或取消 / 断开）顶掉——被顶掉的一轮回 `notWaiting`（申请本身失败了也一样，
     /// 不再报网络 / HTTP 之类的不相干原因），不动新一轮的槽；回包带这个码，设置页据此显示「已被取消，或被新的连接请求取代」。
     #[test]
     fn superseded_begin_reports_not_waiting() {
@@ -2353,7 +2353,7 @@ mod tests {
         assert_eq!(store.record().expect("记录").refresh_token, "r3");
     }
 
-    /// R6：refresh token 被撤销时令牌一并清掉（设置页不再显示已连接），结论带 `revoked` 故障；手工换过令牌只作废记录。
+    /// refresh token 被撤销时令牌一并清掉（设置页不再显示已连接），结论带 `revoked` 故障；手工换过令牌只作废记录。
     #[test]
     fn revoked_refresh_clears_the_token_and_replaced_tokens_drop_the_record() {
         let now = 5_000_000;
@@ -2404,7 +2404,7 @@ mod tests {
         assert!(!auto_refresh_of(&store));
     }
 
-    /// R5：续期请求不持落盘闸发——在途时点「断开」立刻办成（持闸会在这里死锁）；请求回来后发现令牌已断开 / 已换，
+    /// 续期请求不持落盘闸发——在途时点「断开」立刻办成（持闸会在这里死锁）；请求回来后发现令牌已断开 / 已换，
     /// 新令牌与撤销结论一概不落盘。
     #[test]
     fn refresh_request_runs_outside_the_store_gate_and_yields_to_disconnect() {
@@ -2460,7 +2460,7 @@ mod tests {
         assert_eq!((step, step.fault()), (RefreshStep::Superseded, None));
     }
 
-    /// R5：续期换上新令牌后记录没存下——结论带 `refreshLost` 故障（不再只记日志）；下一拍记录按对不上令牌作废。
+    /// 续期换上新令牌后记录没存下——结论带 `refreshLost` 故障（不再只记日志）；下一拍记录按对不上令牌作废。
     #[test]
     fn lost_record_after_refresh_is_reported() {
         let now = 5_000_000;

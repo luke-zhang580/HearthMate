@@ -115,7 +115,7 @@ fn decode_db_path(bytes: &[u8]) -> String {
     text.replace('/', "\\")
 }
 
-/// 运行中的炉石进程映像路径 → 安装目录（B1-04 / F2-04 的第三来源）。
+/// 运行中的炉石进程映像路径 → 安装目录（第三来源）。
 ///
 /// 静态候选与 product.db 都落空、而进程探测已拿到 pid 时，`Hearthstone.exe` 的父目录就是
 /// 安装目录（中文路径、非常规盘符都能覆盖）。映像名不是 `Hearthstone.exe` 时不认。
@@ -412,7 +412,7 @@ pub fn detect_hs_install_dirs(program_data: Option<&str>) -> Vec<String> {
     }
 }
 
-/* ---- 安装目录解析的缓存节奏（M5） ---- */
+/* ---- 安装目录解析的缓存节奏 ---- */
 
 /// 命中后的缓存时长：安装目录一旦找到就几乎不会变。
 pub const HS_DIR_HIT_TTL_MS: i64 = 10 * 60_000;
@@ -573,7 +573,7 @@ pub fn hs_process_state_should_broadcast(
     running != last_running || had_detection_error
 }
 
-/* ─────────── 会话目录（从 watcher.rs 搬来，WP-2C B7：log_config 探测会话日志不再经 watcher） ─────────── */
+/* ─────────── 会话目录（从 watcher.rs 搬来：log_config 探测会话日志不再经 watcher） ─────────── */
 
 /// 会话目录名的前缀（`Logs/Hearthstone_2026_09_19_10_11_12`）。
 const SESSION_PREFIX: &str = "Hearthstone_";
@@ -653,7 +653,7 @@ pub fn find_newest_session_dir(logs_dir: &std::path::Path) -> Option<std::path::
     newest_session_dir(&entries).map(|n| logs_dir.join(n))
 }
 
-/* ─────────── 会话锚（从 watcher.rs 搬来，WP-2C W4 / P4-3：store_tasks 回填竞技场不再经 watcher） ─────────── */
+/* ─────────── 会话锚（从 watcher.rs 搬来：store_tasks 回填竞技场不再经 watcher） ─────────── */
 
 /// 文件 mtime（epoch 毫秒）；取不到按 0。
 #[must_use]

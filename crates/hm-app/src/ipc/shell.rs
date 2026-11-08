@@ -177,7 +177,7 @@ pub async fn open_backups_dir(app: AppHandle, window: Window) -> Result<IpcOpenR
 /// 通道 `recheck-log-config`：引导第 2 步「我已重启」、状态页「重试」「复制配置」。
 ///
 /// 炉石退出时会重写 `log.config`，所以「改过 → 提示重启」的结论在玩家真重启后必须重算，
-/// 不能只靠启动那一次。F2-01 起「需要重启」只按炉石进程创建时间与写入时间判定：这里先**当场
+/// 不能只靠启动那一次。「需要重启」只按炉石进程创建时间与写入时间判定：这里先**当场
 /// 探一次进程**（玩家刚重启，别等下一拍 2 s），再重跑自检（连同安装目录 `client.config` 的日志大小上限）；
 /// 文件已合规不再等于「已生效」。
 /// 返回形状是 `ipcOk()` 加 `changed`（= 仍需重启），另带 `path` / `config`（写入失败时
@@ -310,7 +310,7 @@ pub const BUILD_DATE: &str = env!("HM_BUILD_DATE");
 
 /// 「关于」页要的一包信息：版本 / 构建 / 两个目录 / 发布源。纯函数，便于单测。
 ///
-/// WASM 批 0 ①起回契约类型 `AboutInfo`（字段序与原 `json!` 相同，线上字节不变）。
+/// 回契约类型 `AboutInfo`（字段序与原 `json!` 相同，线上字节不变）。
 #[must_use]
 pub fn about_info(paths: &crate::context::AppPaths, update_repo: &str) -> AboutInfo {
     AboutInfo {
@@ -325,7 +325,7 @@ pub fn about_info(paths: &crate::context::AppPaths, update_repo: &str) -> AboutI
             .locales
             .parent()
             .map_or_else(String::new, |p| p.to_string_lossy().into_owned()),
-        // 只在形状合法（owner/repo）时给出；未配置 = 空串，前端据此不出「检查更新」（D3）
+        // 只在形状合法（owner/repo）时给出；未配置 = 空串，前端据此不出「检查更新」
         update_repo: if crate::update::update_source_configured(update_repo) {
             update_repo.to_string()
         } else {
@@ -364,7 +364,7 @@ pub fn app_dir_of(
 }
 
 /// 通道 `open-app-dir`：「关于」页打开数据目录 / 应用日志目录 / 许可证与第三方声明所在目录
-/// （入参 `kind`: `data` | `logs` | `licenses`，`licenses` 为 IR-G3-04 新增）。
+/// （入参 `kind`: `data` | `logs` | `licenses`）。
 #[tauri::command]
 pub async fn open_app_dir(
     app: AppHandle,
@@ -456,7 +456,7 @@ fn rotate_reply(
     }
 }
 
-/* ───────────────────────── 皮肤文件面（§7.1-3 / §7.4） ───────────────────────── */
+/* ───────────────────────── 皮肤文件面 ───────────────────────── */
 
 /// 通道 `skin-pick-image`：选底图。
 ///
@@ -550,7 +550,7 @@ fn skin_image_ext(path: &std::path::Path) -> Option<String> {
     SKIN_IMAGE_EXTS.contains(&ext.as_str()).then_some(ext)
 }
 
-/// 回收 `skins/current` 下除 `keep` 外的全部文件（A03）。
+/// 回收 `skins/current` 下除 `keep` 外的全部文件。
 fn cleanup_skins_except(dir: &std::path::Path, keep: Option<&std::path::Path>) {
     let Ok(entries) = std::fs::read_dir(dir) else {
         return;
@@ -714,7 +714,7 @@ fn skin_read_import(path: &std::path::Path) -> IpcReply<SkinImportReply> {
     if !parsed.is_object() {
         return IpcReply::failed(IpcErrorCode::BadData);
     }
-    // 语义校验（schemaVersion / 颜色白名单 / 图片来源 / 主播遮罩不透明）：WASM 批 3 起宿主与渲染层
+    // 语义校验（schemaVersion / 颜色白名单 / 图片来源 / 主播遮罩不透明）：宿主与渲染层
     // 用同一份皮肤引擎（`hm_contract::skin`，[`crate::skin_vm::skin_import_issues`]）。语义不合格**不是**
     // `badData`——原文照回、原因随 `issues`，渲染层照修前（6fd4357b）把原文填进编辑框、逐条列 `skin.issue.*`、
     // 不落盘（这道闸只用来给出原因）
@@ -1060,7 +1060,7 @@ pub(crate) fn skin_image_filter_name(i18n: &crate::context::I18n) -> String {
 mod tests {
     use super::is_skin_import_name;
 
-    /// UI12（A10：源码锁换成行为）：底图对话框的筛选项名走字典（`dialog.filter.image`），不再写死英文；缺键回落中文。
+    /// 底图对话框的筛选项名走字典（`dialog.filter.image`），不再写死英文；缺键回落中文。
     #[test]
     fn skin_image_filter_name_is_localized() {
         let mut i18n = crate::context::I18n::default();
@@ -1078,7 +1078,7 @@ mod tests {
     use std::path::Path;
 
     /// 皮肤预设的任何失败在 IPC 边界都回错误码 `write`（前端依赖）。
-    /// 关于页信息包——版本 / 构建 / 目录齐全；未配置发布源时 updateRepo 为空串（D3）。
+    /// 关于页信息包——版本 / 构建 / 目录齐全；未配置发布源时 updateRepo 为空串。
     #[test]
     fn about_info_has_build_dirs_and_hides_unconfigured_repo() {
         let paths = crate::context::AppPaths::from_user_data(
@@ -1098,7 +1098,7 @@ mod tests {
             super::about_info(&paths, "owner/repo").update_repo,
             "owner/repo"
         );
-        // open-app-dir 只认白名单三种（IR-G3-04 新增 licenses：locales 的父目录，
+        // open-app-dir 只认白名单三种（licenses = locales 的父目录：
         // LICENSE / NOTICE / THIRD-PARTY-NOTICES.txt 与 locales/ 装在同一个资源根）
         assert_eq!(
             super::app_dir_of(&paths, Some(&serde_json::json!("data"))),
@@ -1131,7 +1131,7 @@ mod tests {
     }
 
     /// 打开日志 / 备份目录走 Rust 侧的 `tauri-plugin-opener`（不经 JS ACL），因此主窗
-    /// capability 既不需要 opener 权限（EN-08 最小化），也不得残留已弃用的 shell 权限。
+    /// capability 既不需要 opener 权限（最小化），也不得残留已弃用的 shell 权限。
     #[test]
     fn main_capability_has_no_shell_or_opener_permission() {
         let path = Path::new(env!("CARGO_MANIFEST_DIR")).join("capabilities/main.json");

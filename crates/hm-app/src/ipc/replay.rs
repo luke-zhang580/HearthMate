@@ -3,13 +3,13 @@
 //! | 通道 | 入参 | 返回 |
 //! | --- | --- | --- |
 //! | `get-match-replay` | `key`：战绩键（`source:<sourceKey>`） | `{ ok: true, error: null, replay: MatchReplayVM }`（`IpcReply<MatchReplayReply>`）；没有片段 `notFound`、片段损坏 `corrupt`、读盘失败 `io` |
-//! | `get-meta-decks` | `query`：`{ format: 'standard' \| 'wild' }` | `{ ok: true, error: null, data: MetaDecksVM }`（`IpcReply<MetaDecksReply>`）；云统计关闭 `disabled`（**不出网**，D-11）、取不到 `unavailable` |
+//! | `get-meta-decks` | `query`：`{ format: 'standard' \| 'wild' }` | `{ ok: true, error: null, data: MetaDecksVM }`（`IpcReply<MetaDecksReply>`）；云统计关闭 `disabled`（**不出网**）、取不到 `unavailable` |
 //!
 //! 两条都只读：片段由对局结束时的落库链写（`crate::drain::deliver_drain`），这里只读回
 //! `<userData>/replays/` 并用 hm-core 重放；环境卡组的「一键导入」走既有 `deck-lib-save`
 //! （卡组码解码与卡组库存储不另起一套）。命令体都在阻塞线程池里跑，不持 `Ctx` 锁做 IO。
 //!
-//! 回放单次就可能解压 + 重放上百 MiB（审阅 A07），`get-match-replay` 另过
+//! 回放单次就可能解压 + 重放上百 MiB，`get-match-replay` 另过
 //! [`crate::replay_gate::ReplayGate`]：同一（战绩键, 界面语言, 卡库修订号）的请求合并成一次计算。
 //! 同时执行不超过 [`crate::replay_gate::REPLAY_MAX_CONCURRENT`]，在途至多 8 路，超出直接回 `busy`；
 //! 排到时已无人等待就不开工。闸挂在 `AppContext`
@@ -132,7 +132,7 @@ pub async fn get_meta_decks(
 
 /// `get-meta-decks` 的业务体：取云服务工作副本（开关 / 切片按当前设置），锁外出网。
 ///
-/// 云统计关着直接回 `disabled`，**一个请求都不发**（D-11「关掉云统计即不请求」）。
+/// 云统计关着直接回 `disabled`，**一个请求都不发**。
 pub(crate) fn meta_decks_payload(stores: &Stores, format: &str) -> IpcReply<MetaDecksReply> {
     let load = match stores.cloud().query_meta_decks(
         format,
@@ -287,7 +287,7 @@ mod tests {
         let dir = tempfile::tempdir().expect("临时目录");
         let stores = test_stores(dir.path());
         let dict = zh_dict();
-        // 旧记录（没有来源键）与没有片段的局：notFound，目录也不会被建出来（R2）
+        // 旧记录（没有来源键）与没有片段的局：notFound，目录也不会被建出来
         for key in ["legacy:abc", "ts:123", "source:", ""] {
             assert_eq!(
                 match_replay_payload(&stores, &dict, key)["error"],

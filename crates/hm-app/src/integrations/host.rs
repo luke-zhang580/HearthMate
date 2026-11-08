@@ -39,8 +39,8 @@ pub struct IntegrationsState {
     pub secrets: Box<dyn crate::secrets::SecretStore>,
     /// 注入给集成的真值宿主
     pub host: Arc<dyn IntegrationHost>,
-    /// 覆盖页 token 的会话态：本会话在用的 token（密钥库写不进 / 读不出时沿用它，OBS 地址不漂移，
-    /// CR-40 / IR-D-15）+ 粘性的「旧地址已失效」提示位（IR-D-11）。叶子锁：持有期间只做密钥库 IO，
+    /// 覆盖页 token 的会话态：本会话在用的 token（密钥库写不进 / 读不出时沿用它，OBS 地址不漂移）+
+    /// 粘性的「旧地址已失效」提示位。叶子锁：持有期间只做密钥库 IO，
     /// 不取 [`IntegrationsState::inner`]。
     pub overlay_token: Mutex<OverlayTokenSession>,
 }
@@ -141,9 +141,9 @@ impl AppHost {
     }
 }
 
-/// 覆盖页 / Twitch `!deck` 的卡组：读引擎最近发布的快照（S5 的 FrameHub）——**不取 `Ctx` 锁、不等引擎锁**。
+/// 覆盖页 / Twitch `!deck` 的卡组：读引擎最近发布的快照（FrameHub）——**不取 `Ctx` 锁、不等引擎锁**。
 ///
-/// C1-05 起不再为一个字段装整份快照；S5 起连引擎锁都不取（覆盖页每客户端 2 s 一次，
+/// 不为一个字段装整份快照，也不取引擎锁（覆盖页每客户端 2 s 一次，
 /// 旧实现每次都在 `Ctx` 内排在喂行后面）。
 #[must_use]
 pub fn host_deck_vm(ctx: &AppContext) -> Option<DeckVM> {

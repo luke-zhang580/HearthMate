@@ -216,7 +216,7 @@ fn get_match_summary_blocking(
 
 /// `get-match-summary` 的业务体（与命令分开，便于用真存储做行为测试）。
 ///
-/// 摘要本体 + 宿主派生的展示投影（WASM 批 1 分享图数字；批 2 段位折线 / MMR 曲线 / 月度趋势 / 筛选选项 /
+/// 摘要本体 + 宿主派生的展示投影（分享图数字、段位折线 / MMR 曲线 / 月度趋势 / 筛选选项 /
 /// 战棋四格，见 `MatchStore::summary_reply`）。存储层的摘要本体与金标不带这些字段，只在回包上附。
 pub(crate) fn match_summary_payload(
     stores: &crate::stores::Stores,
@@ -253,7 +253,7 @@ fn get_archive_summary_blocking(
 /// `get-archive-summary` 的业务体。
 ///
 /// 只读归档按月聚合索引（一次 `archive_index()`，命中内存 / 盘上索引就不重读归档）：`total` 含战棋、
-/// `months` 只算非战棋，其余字段由这两项派生，形状由契约类型定义（IR2-C-05 一类收口）。
+/// `months` 只算非战棋，其余字段由这两项派生，形状由契约类型定义。
 /// 不接筛选、不看「含归档」开关：概览描述的是归档本身。
 pub(crate) fn archive_summary_payload(stores: &crate::stores::Stores) -> ArchiveSummaryReply {
     stores.matches().archive_summary()
@@ -694,7 +694,7 @@ pub async fn save_share_image(
 /// 分享图已落盘、但没能复制进剪贴板时，成功回包上附带的标记（不是失败码，`ok` 仍为 `true`）。
 const SHARE_CLIPBOARD_FAILED: &str = "clipboard";
 
-/// 分享图落盘成功的回包：`{ ok: true, path }`；没复制进剪贴板时另带 `error: "clipboard"`（M1）。
+/// 分享图落盘成功的回包：`{ ok: true, path }`；没复制进剪贴板时另带 `error: "clipboard"`。
 ///
 /// 两个渲染层都先认 `ok && path`，这个附注不改变现有分支；文案 `matches.share.ok` 只说「已保存」，
 /// 复制成功时的 `matches.share.okCopied` 由渲染层按「没有这个附注」挑。
@@ -783,7 +783,7 @@ fn decode_base64(text: &str) -> Option<Vec<u8>> {
 /// 顺序是硬要求：先冲刷（设置合并写 / 竞技场防抖 / 品质 / 重试队列），再复制；
 /// 复制走暂存目录 `.hearthmate-backup-<pid>-<ms>.tmp`，全部就绪后 `rename` 原子发布。
 ///
-/// `includeReplays`（审阅 A03 跟进，设置页「备份包含回放片段」复选框）：缺省带回放片段整树，严格 `false` 才不带
+/// `includeReplays`（设置页「备份包含回放片段」复选框）：缺省带回放片段整树，严格 `false` 才不带
 /// （[`validate::parse_backup_include_replays`]）。
 #[tauri::command]
 pub async fn backup_data(
@@ -822,7 +822,7 @@ fn backup_context_reply(ctx: &AppContext, include_replays: bool) -> BackupDataRe
 /// `backup-data` 设置冲刷之后的业务体（便于用真存储测）：先冲刷存储（失败即 `write`），
 /// 再在各自的锁内复制。成功 `{ ok: true, copied, path }`（整树里有没跟随的链接时追加 `skippedLinks`），
 /// 失败 `{ ok: false, copied: [], error: "write" }`。
-/// `include_replays = false` 不带回放片段整树（审阅 A03 跟进）。
+/// `include_replays = false` 不带回放片段整树。
 pub(crate) fn backup_stores_reply(
     stores: &crate::stores::Stores,
     parent: &std::path::Path,
@@ -858,7 +858,7 @@ fn run_backup(parent: &std::path::Path, user_data: &std::path::Path, version: &s
     run_backup_replays(parent, user_data, version, true)
 }
 
-/// [`run_backup`] 可选不带回放片段（`includeReplays: false`，审阅 A03 跟进）。
+/// [`run_backup`] 可选不带回放片段（`includeReplays: false`）。
 #[cfg(test)]
 fn run_backup_replays(
     parent: &std::path::Path,
@@ -884,7 +884,7 @@ fn run_backup_with(
 ) -> BackupDataReply {
     let now = crate::logging::now_ms();
     let iso = crate::logging::iso_ms(now);
-    // 审阅 A03：缺省含回放片段；设置页「备份包含回放片段」取消勾选时 `includeReplays: false` 只带皮肤树
+    // 缺省含回放片段；设置页「备份包含回放片段」取消勾选时 `includeReplays: false` 只带皮肤树
     let trees = hm_data::fs::backup::backup_trees(include_replays);
     match hm_data::fs::backup::publish_backup_with_links(
         parent, user_data, version, &iso, now, "", trees, copy_files,
@@ -1129,7 +1129,7 @@ pub async fn restore_data(
         let handle = app.clone();
         schedule_restore_restart(
             std::time::Duration::from_millis(RESTORE_RESTART_DELAY_MS),
-            // 用户裁定 2026-11-07（round-14 §14.3 第 7 条）：恢复备份后的重启也接重启看门狗——必须走
+            // 用户裁定 2026-11-07：恢复备份后的重启也接重启看门狗——必须走
             // `restart_guard::request_restart`（先起看门狗再 `request_restart`），不得改回裸
             // `handle.request_restart()`：事件循环没收到退出请求 / 清理卡住时就没有新进程，用户看到
             // 「即将重启」却一直停在旧数据上。看门狗限时落盘写的仍是旧目录（暂存槽与 `.restore-pending.json`
@@ -1222,7 +1222,7 @@ fn confirm_restore_blocking(prepared: hm_data::fs::restore::PreparedRestore) -> 
     }
 }
 
-/// 备份没通过恢复前校验的回包（审阅 A01）：`{ ok: false, error: "invalid", reason }`——`reason` 是缺陷类别的键
+/// 备份没通过恢复前校验的回包：`{ ok: false, error: "invalid", reason }`——`reason` 是缺陷类别的键
 /// `restore.defect.*`，带得出问题文件名的给 `{file}`（原样文本）；摘要 / 解析错误等细节只进日志（上面那条 warn）。
 /// 校验发生在预览副本中，不通过时只清预览，当前数据与此前已确认的恢复计划都不动。
 fn restore_invalid(defect: &hm_data::fs::backup_verify::BackupDefect) -> RestoreDataReply {
@@ -1239,13 +1239,13 @@ fn restore_invalid(defect: &hm_data::fs::backup_verify::BackupDefect) -> Restore
 }
 
 /// 暂存失败的回包：`{ ok: false, error: "write", reason }`——`reason` 是按 IO 错误类别写的短因
-/// （`status_page::err_text`：权限 / 占用 / 磁盘 / 文件缺失…，判不出的按原文兜底）。r13，b2-09。
+/// （`status_page::err_text`：权限 / 占用 / 磁盘 / 文件缺失…，判不出的按原文兜底）。
 fn restore_write_failed(e: &hm_data::fs::FsError) -> RestoreDataReply {
     RestoreDataReply::failed(IpcErrorCode::Write)
         .with_reason(hm_domain::status_page::err_text(&e.host_error()))
 }
 
-/// 通道 `clear-matches`：清除全部战绩（先备份后清空，M-01 / Q1a）。
+/// 通道 `clear-matches`：清除全部战绩（先备份后清空，ROADMAP Q1）。
 ///
 /// 二次确认只在渲染层的 `<dialog class="hm-modal">` 里做（UI 规范 §4.3）；这里再弹一个
 /// 原生框，用户点一次按钮要连着确认两遍，两遍的措辞还几乎一样。恢复同样由应用内预览框确认。
@@ -1302,7 +1302,7 @@ pub(crate) fn clear_matches_reply(
     }
 }
 
-/// 通道 `export-diagnostics`：日志 + 脱敏设置 + 环境说明，用户选目录后落一个文件夹（M1）。
+/// 通道 `export-diagnostics`：日志 + 脱敏设置 + 环境说明，用户选目录后落一个文件夹。
 #[tauri::command]
 pub async fn export_diagnostics(
     app: AppHandle,
@@ -1373,7 +1373,7 @@ mod tests {
         assert!(!ctx.read_settings(|c| c.settings.deferred_pending()));
     }
 
-    /// M1：分享图落盘成功即成功形状；没复制进剪贴板只多一个 `error: "clipboard"` 附注，`ok` / `path` 不变。
+    /// 分享图落盘成功即成功形状；没复制进剪贴板只多一个 `error: "clipboard"` 附注，`ok` / `path` 不变。
     #[test]
     fn share_saved_reply_marks_clipboard_failure_only() {
         let path = std::path::Path::new("/tmp/hm-share.png");
@@ -1531,7 +1531,7 @@ mod tests {
             .all(|r| r.get("archived").is_none()));
     }
 
-    /// `myName` / `scenarioId` / `bgLastCombat` 照常落盘（R2），但渲染层零读者，不随分页下发。
+    /// `myName` / `scenarioId` / `bgLastCombat` 照常落盘，但渲染层零读者，不随分页下发。
     #[test]
     fn match_page_rows_drop_unread_persisted_fields() {
         let dir = tempfile::tempdir().expect("临时目录");
@@ -1716,7 +1716,7 @@ mod tests {
         })
     }
 
-    /// r6-archive（回包契约化 IR2-C-05 一类）：`get-archive-summary` 回
+    /// `get-archive-summary` 回
     /// `ArchiveSummaryReply`——原有 `total`（含战棋）/ `months`（只算非战棋，升序）不变，另给非战棋 /
     /// 战棋局数与非战棋的月份范围；只有战棋归档时 `months` 为空、范围缺省。月中 12:00 UTC 的时间戳在
     /// 任何时区都落在同一个自然月。
@@ -1762,7 +1762,7 @@ mod tests {
         assert_eq!(month_keys, vec!["2025-12", "2026-01"], "月份升序");
         assert_eq!(out["firstMonth"], json!("2025-12"));
         assert_eq!(out["lastMonth"], json!("2026-01"));
-        // r10 补缺：总胜率（1 胜 1 负 1 平 → 50%）、胜负平合计、按月横条新 → 旧
+        // 总胜率（1 胜 1 负 1 平 → 50%）、胜负平合计、按月横条新 → 旧
         assert_eq!(out["rate"], json!(50));
         assert_eq!(
             out["nonBgWl"],
@@ -2034,9 +2034,9 @@ mod tests {
         );
     }
 
-    /// IR2-I-05（用户裁决）：清除全部战绩时竞技场轮次的胜负固化快照（`ArenaRun.tally`）一并清零——
+    /// 用户裁决（ROADMAP D7）：清除全部战绩时竞技场轮次的胜负固化快照（`ArenaRun.tally`）一并清零——
     /// 轮次行（走增量缓存，指纹含 tally）立刻变 0-0；撤销清除（换回清除前备份包，包里带 arena.json）
-    /// 一并恢复原值。r7-data 原先保留快照：清完战绩竞技场页各轮照旧 3-1。
+    /// 一并恢复原值。
     #[test]
     fn clearing_matches_zeroes_arena_run_tallies_and_undo_restores_them() {
         let dir = tempfile::tempdir().expect("临时目录");
@@ -2413,7 +2413,7 @@ mod tests {
         );
     }
 
-    /// round-14 §14.3 第 7 条（用户裁定 2026-11-07）：确认恢复后的重启排期——toast 时长内不发起（回复先回渲染层），
+    /// 用户裁定 2026-11-07：确认恢复后的重启排期——toast 时长内不发起（回复先回渲染层），
     /// 到点经注入的重启入口发起**一次**，原因串 `restore-data`（`[shutdown] 发起整应用重启（restore-data）`）。
     /// 生产接的是 `restart_guard::request_restart`（先起看门狗）：MockRuntime 的 `request_exit` 未实现、看门狗
     /// 也不能在测试进程里起（到点会拉起新进程并结束本进程），所以这里只能接记录型替身；那一行胶水见
@@ -2579,7 +2579,7 @@ mod tests {
         );
     }
 
-    /// WASM 批 2（M-06「摘要为唯一口径」）：`get-match-summary` 回包附段位折线 / MMR 曲线 / 月度趋势 / 筛选选项
+    /// 摘要为唯一口径：`get-match-summary` 回包附段位折线 / MMR 曲线 / 月度趋势 / 筛选选项
     /// （与分享图数字一样恒给），只有战棋局时附战棋四格；存储层的摘要本体（金标口径）照旧不带。
     /// `get-match-detail` 附单局留牌对比（只在有调度记录的那局）。
     #[test]
@@ -2623,7 +2623,7 @@ mod tests {
         assert_eq!(reply.month_trend.as_ref().map(|t| t.bars.len()), Some(1));
         assert!(reply.share_card.is_some());
         assert!(reply.bg_only_metrics.is_none(), "有构筑局：不换战棋四格");
-        // r10 补缺：四宫格行 / 战棋统计卡 / 留牌百分比随回包附上
+        // 四宫格行 / 战棋统计卡 / 留牌百分比随回包附上
         assert_eq!(
             reply
                 .bar_rows
@@ -2705,7 +2705,7 @@ mod tests {
             wire(&page.records[0]).get("mulliganView").is_none(),
             "没有调度记录的行不写这个键"
         );
-        // r10 补缺：战棋行带基础英雄 id（去 `_SKIN_*`），构筑行不写这个键
+        // 战棋行带基础英雄 id（去 `_SKIN_*`），构筑行不写这个键
         let hero_ids: Vec<Option<&str>> = page
             .records
             .iter()
@@ -2942,7 +2942,7 @@ mod tests {
         );
     }
 
-    /// 审阅 A03 跟进：`includeReplays: false`（设置页取消勾选「备份包含回放片段」）的备份包不含 `replays/`；
+    /// `includeReplays: false`（设置页取消勾选「备份包含回放片段」）的备份包不含 `replays/`；
     /// 缺省（`true`）照旧带上回放片段。
     #[test]
     fn backup_without_replays_leaves_the_replays_tree_out() {
@@ -3022,7 +3022,7 @@ mod tests {
         std::fs::remove_file(&link).expect("删链接");
     }
 
-    /// 审阅 A01 收尾：坏备份目录（正文解析不了 / 清单读不懂）→ `{ ok: false, error: "invalid", reason }`，不是 `write`；
+    /// 坏备份目录（正文解析不了 / 清单读不懂）→ `{ ok: false, error: "invalid", reason }`，不是 `write`；
     /// `reason` 按缺陷类别给 `restore.defect.*`、带出问题文件名；不排重启、不留暂存与标记。
     #[test]
     fn restore_rejects_a_corrupt_backup_as_invalid() {

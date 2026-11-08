@@ -12,8 +12,8 @@
 //!
 //! tauri 2.11 的事件投递是「对每个有该事件 JS 监听的 webview 各 `eval` 一次」
 //! （`event/listener.rs::emit_js_filter`），**定向** `emit_to(label)` 也不例外：不匹配的窗口
-//! 照样把整份载荷当 JS 字面量解析一遍，只是不回调（ids 为空也不短路）。AR-04 把每帧改成
-//! 「逐窗定向」之后，K 扇窗每帧就是 K 次 emit × K 次 eval = **K² 次**解析。
+//! 照样把整份载荷当 JS 字面量解析一遍，只是不回调（ids 为空也不短路）。若每帧改成
+//! 「逐窗定向」，K 扇窗每帧就是 K 次 emit × K 次 eval = **K² 次**解析。
 //!
 //! 所以常规广播一律**全局 emit 一次**（K 次 eval，每窗恰好一次）：
 //!
@@ -28,7 +28,7 @@
 //!
 //! 前端 shim 的监听仍带本窗口目标（`listenOwn`）：全局事件对它照样命中（tauri
 //! `match_any_or_filter` 在无过滤时全放行），而别的定向事件（热键 / 剪贴板 / 聚焦）
-//! 不会被它误吃。隐藏窗口照收全局帧——与 AR-04 之前、之后都一样（节流在渲染层的 rAF）。
+//! 不会被它误吃。隐藏窗口照收全局帧（节流在渲染层的 rAF）。
 //!
 //! # 每窗 Channel
 //!
@@ -211,7 +211,7 @@ impl ShardValue {
 
 /// 从一份引擎快照提取构筑云统计上下文，组帧前据此安排刷新。
 ///
-/// 从 `engine.rs` 搬来（WP-2C W1 / P1-3，切法 B6）：帧层不再反向依赖引擎。
+/// 从 `engine.rs` 搬来：帧层不再反向依赖引擎。
 #[derive(Debug, Clone, Default, PartialEq)]
 pub struct ConstructedCloudKeys {
     /// 当前卡组的 `(cardId, initial)`。
@@ -1097,24 +1097,24 @@ impl Broadcaster {
 /// 状态流 Channel（`tauri::ipc::Channel` 的缺省载荷：原始字节 / JSON 串）。
 pub type FrameChannel = Channel<InvokeResponseBody>;
 
-/// 每窗未确认消息的条数上限（审阅 A08；取值理由见契约常量 `hm_contract::ipc::STATE_STREAM_MAX_UNACKED`）。
+/// 每窗未确认消息的条数上限（取值理由见契约常量 `hm_contract::ipc::STATE_STREAM_MAX_UNACKED`）。
 pub const MAX_UNACKED_MSGS: usize = hm_contract::ipc::STATE_STREAM_MAX_UNACKED;
 
-/// 每窗未确认消息的字节上限（审阅 A08；取值理由见契约常量 `hm_contract::ipc::STATE_STREAM_MAX_UNACKED_BYTES`）。
+/// 每窗未确认消息的字节上限（取值理由见契约常量 `hm_contract::ipc::STATE_STREAM_MAX_UNACKED_BYTES`）。
 pub const MAX_UNACKED_BYTES: u64 = hm_contract::ipc::STATE_STREAM_MAX_UNACKED_BYTES;
 
-/// 一扇窗（按 label）跨订阅遗留的未确认字节上限（审阅 A08）：64 MiB。
+/// 一扇窗（按 label）跨订阅遗留的未确认字节上限：64 MiB。
 ///
 /// 页面重载后旧订阅没确认的消息还留在 tauri 的 `ChannelDataIpcQueue` 里（只在关窗 / 关 webview 时清，应用侧调不到
 /// `remove_webview_entries`），每次重载至多留下一份在途预算（4 MiB）外加一份整份重发；累计超过 16 份预算还在涨，
-/// 说明这扇窗在反复重载且每次都卡住——再写只会继续堆内存，于是停写（降级），重建窗口留给 r16。
+/// 说明这扇窗在反复重载且每次都卡住——再写只会继续堆内存，于是停写（降级）。
 pub const MAX_ORPHANED_BYTES: u64 = 64 * 1024 * 1024;
 
 /// 请求过整份重发之后又收到这么多次确认（含心跳，约 2–8 s）仍没发出去，就再请求一次——防重发任务异常退出后
 /// 这扇窗永远停写。
 const RESYNC_RETRY_ACKS: u64 = 8;
 
-/// 同一订阅受理渲染层 resync 请求（`state-stream-ack` 带 `resync: true`）的最短间隔（审阅 A08 复核）：2 s。
+/// 同一订阅受理渲染层 resync 请求（`state-stream-ack` 带 `resync: true`）的最短间隔：2 s。
 ///
 /// 界面侧自己限速（同一订阅 2 s 内至多一次、连续 3 次后退避到 10 s）；这里是宿主侧的硬上限，多余的请求只记 debug
 /// 并忽略（不报错）。
@@ -1155,7 +1155,7 @@ struct FrameSub {
     stalled: bool,
     /// 须整份重发：停写期间丢了增量，或渲染层丢弃过字典 / 分片帧（`state-stream-ack` 的 `resync: true`）
     need_resync: bool,
-    /// 上一份整份重发写出的最后一条消息的序号（审阅 A08 复核）：渲染层确认越过它之前，这份重发算「未确认完」，
+    /// 上一份整份重发写出的最后一条消息的序号：渲染层确认越过它之前，这份重发算「未确认完」，
     /// 新的重发请求只合并进 `resync_pending`、不叠发；确认越过它时清掉
     replay_end: Option<u64>,
     /// 上一份整份重发未确认完期间又来了重发请求（`renderer-ready` / 停写恢复 / resync）：确认越过 `replay_end`
@@ -1163,7 +1163,7 @@ struct FrameSub {
     resync_pending: bool,
     /// 上次受理渲染层 resync 请求的时刻（同一订阅每 [`RESYNC_REQUEST_MIN_INTERVAL`] 至多受理一次）
     last_resync_request: Option<Instant>,
-    /// 限速窗口内到达的 resync 请求（审阅 A08 最终复核）：不丢，窗口一开由后续任一确认（含心跳）受理。
+    /// 限速窗口内到达的 resync 请求：不丢，窗口一开由后续任一确认（含心跳）受理。
     /// 渲染层发出请求即清自己的待办，宿主按收到时刻限速——IPC 延迟会把两次相隔 > 2 s 的请求压到 < 2 s 到达
     resync_deferred: bool,
     /// 这扇窗跨订阅遗留的未确认字节已超 [`MAX_ORPHANED_BYTES`]（订阅时定）：一条不写
@@ -1325,7 +1325,7 @@ impl FrameSub {
         self.resync_pending = true;
     }
 
-    /// 渲染层丢弃过字典 / 分片帧、请求整份重发（`state-stream-ack` 的 `resync: true`，审阅 A08 复核）：降级不受理；
+    /// 渲染层丢弃过字典 / 分片帧、请求整份重发（`state-stream-ack` 的 `resync: true`）：降级不受理；
     /// 同一订阅每 [`RESYNC_REQUEST_MIN_INTERVAL`] 至多受理一次，多余的只记 debug。受理即置 `need_resync`，何时发
     /// 照合并规则（[`Self::replay_wanted`]）。
     fn request_resync(&mut self, now: Instant) {
@@ -1388,7 +1388,7 @@ impl FrameSub {
     }
 
     /// 本批第一条定向补发时判定一次（整份重发作为一个整体，只在开始前看预算）：降级不发；上一份整份重发还没确认完
-    /// 不发、合并进 `resync_pending`（审阅 A08 复核：重复的 `renderer-ready` / 积压的确认重试不叠发整份快照）；
+    /// 不发、合并进 `resync_pending`（重复的 `renderer-ready` / 积压的确认重试不叠发整份快照）；
     /// 停写中且在途还没降到一半以下不发；其余整份发完，单份快照超预算也一次发完。
     fn may_start_replay(&mut self) -> bool {
         if self.degraded {
@@ -1417,7 +1417,7 @@ impl FrameSub {
     }
 }
 
-/// 一扇窗（按 label）跨订阅遗留的未确认字节（审阅 A08）。窗口销毁才清。
+/// 一扇窗（按 label）跨订阅遗留的未确认字节。窗口销毁才清。
 #[derive(Debug, Default)]
 struct Orphaned {
     bytes: u64,
@@ -1434,7 +1434,7 @@ pub struct FrameChannels {
     subs: Vec<FrameSub>,
     /// 上一次分配的订阅代次（0 = 还没分配过；契约里 0 表示「宿主不收确认」）
     last_sub: u64,
-    /// 按窗口 label 记的跨订阅遗留（审阅 A08）
+    /// 按窗口 label 记的跨订阅遗留
     orphaned: HashMap<String, Orphaned>,
     /// 页面重载 / 写失败摘订阅后保留最后进展；窗口销毁才清，未响应恢复不会丢掉已到达的心跳。
     retired_progress: HashMap<String, (u64, u64)>,
@@ -1501,7 +1501,7 @@ impl FrameChannels {
         self.subscribe_tracked(label, audience, channel).1
     }
 
-    /// 同 [`Self::subscribe_as`]，另交回这条订阅的代次（审阅 A08：`subscribe-state-stream` 回包的 `sub`）。
+    /// 同 [`Self::subscribe_as`]，另交回这条订阅的代次（`subscribe-state-stream` 回包的 `sub`）。
     ///
     /// 被替换的旧订阅没确认的字节记进这扇窗的跨订阅遗留（[`MAX_ORPHANED_BYTES`]）；遗留已超上限时新订阅一登记即降级。
     pub fn subscribe_tracked(
@@ -1588,13 +1588,13 @@ impl FrameChannels {
             .is_some_and(|o| o.bytes > MAX_ORPHANED_BYTES)
     }
 
-    /// 渲染层的一次确认（`state-stream-ack`，审阅 A08），不带 resync 请求：见 [`Self::ack_with`]。
+    /// 渲染层的一次确认（`state-stream-ack`），不带 resync 请求：见 [`Self::ack_with`]。
     #[cfg(test)]
     pub fn ack(&mut self, label: &str, sub: u64, received: u64) -> StreamAck {
         self.ack_with(label, sub, received, false, Instant::now())
     }
 
-    /// 渲染层的一次确认（`state-stream-ack`，审阅 A08 / A08 复核）：`sub` 必须是这扇窗当前的订阅、`received` 不得
+    /// 渲染层的一次确认（`state-stream-ack`）：`sub` 必须是这扇窗当前的订阅、`received` 不得
     /// 超过已写出的条数；累计确认只扣已确认的那部分。
     ///
     /// `resync` 为真（渲染层丢弃过字典 / 分片帧）时先按常规处理 `received`，再对这条订阅置 `need_resync`
@@ -1642,7 +1642,7 @@ impl FrameChannels {
         }
     }
 
-    /// 诊断快照（审阅 A08）：各订阅的确认账与停写 / 降级状态，外加各 label 的跨订阅遗留。
+    /// 诊断快照：各订阅的确认账与停写 / 降级状态，外加各 label 的跨订阅遗留。
     #[must_use]
     pub fn diagnostics(&self) -> Value {
         let windows: Map<String, Value> = self
@@ -1686,11 +1686,11 @@ impl FrameChannels {
 
     /// 按顺序把一批消息写进各窗的 Channel（[`crate::bus::dispatch`] 在广播锁内调：写出顺序与 seq 同序）。
     ///
-    /// - [`EmitTarget::All`]：写给每个订阅，受在途预算约束（审阅 A08）：降级 / 停写中的不写，再写就超预算的就地停写；
+    /// - [`EmitTarget::All`]：写给每个订阅，受在途预算约束：降级 / 停写中的不写，再写就超预算的就地停写；
     /// - [`EmitTarget::Window`]：只写给那扇窗的订阅（没有订阅时 `routed[i]` 为假，调用方走事件）。这是
     ///   `renderer-ready` / 确认触发的整份重发，作为一个整体只在本批第一条前判定一次
     ///   （[`FrameSub::may_start_replay`]），判定发就整份写完（不看预算）并恢复投递；判定不发也算已接手（不回落事件）。
-    ///   每条订阅至多一份未确认完的整份重发：上一份没确认完时判定不发、合并成一份待发（审阅 A08 复核）；
+    ///   每条订阅至多一份未确认完的整份重发：上一份没确认完时判定不发、合并成一份待发；
     /// - 每个订阅按自己的受众挑字节：[`Emit::views`] 里有它的受众就写裁剪版，否则写全量；
     /// - 不属于状态流的消息（[`StreamKind::from_event`] 认不出）不经 Channel；
     /// - `alive(label)` 为假（窗口已不在）的订阅先整条摘掉；写失败的本批不再写、批末摘掉。
@@ -1709,7 +1709,7 @@ impl FrameChannels {
                 continue;
             };
             let full = encode_stream_message(kind, &e.payload);
-            // 只编有订阅的受众那几份（r14-frame-keys：主窗投影那份在没有 hm-ui 主窗订阅时没人收）
+            // 只编有订阅的受众那几份（主窗投影那份在没有 hm-ui 主窗订阅时没人收）
             let views: Vec<(FrameAudience, Vec<u8>)> = e
                 .views
                 .iter()
@@ -2822,7 +2822,7 @@ mod channel_tests {
     }
 }
 
-/// 状态流消费者确认与在途预算（审阅 A08）：不起窗口，`Channel::new` 的回调直接抓包 / 计数。
+/// 状态流消费者确认与在途预算：不起窗口，`Channel::new` 的回调直接抓包 / 计数。
 ///
 /// 大消息一律写进只计数的 Channel（[`sink`]），不让抓包把测试内存撑大；单测峰值约 3 份最大载荷（≤ 20 MiB）。
 #[cfg(test)]
@@ -3345,7 +3345,7 @@ mod stream_ack_tests {
         assert_eq!(decoded(&got).len(), 6);
     }
 
-    /* ───── 审阅 A08 复核：整份重发按订阅合并、未确认期间不叠发；确认可带 resync 请求 ───── */
+    /* ───── 整份重发按订阅合并、未确认期间不叠发；确认可带 resync 请求 ───── */
 
     /// 给 `label` 定向整份重发一次（字典 → 分片 → 热帧，共 3 条），交回投递结论。
     fn ready(
@@ -3512,7 +3512,7 @@ mod stream_ack_tests {
         );
     }
 
-    /// 审阅 A08 最终复核的反例：界面两次 resync 相隔 2.1 s，第一次 IPC 晚到 0.4 s，宿主收到间隔只有 1.7 s——
+    /// 限速的反例：界面两次 resync 相隔 2.1 s，第一次 IPC 晚到 0.4 s，宿主收到间隔只有 1.7 s——
     /// 第二次不得丢：推迟到限速窗口开后，由不带 resync 的心跳确认受理并要一份整份重发。
     #[test]
     fn resync_arriving_inside_the_window_is_deferred_not_dropped_a08r3() {

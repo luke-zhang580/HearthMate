@@ -493,7 +493,7 @@ pub const IPC_CHANNEL_POLICY: &[ChannelPolicy] = &[
         args: &[],
     },
     // 三条状态流改走每窗 `tauri::ipc::Channel`。每扇窗都要收状态流，
-    // 所以三档角色都放行；入参是 tauri 的 Channel（不经本模块的校验器）。r14-frame-keys 追加可选的 `audience`
+    // 所以三档角色都放行；入参是 tauri 的 Channel（不经本模块的校验器）。另有可选的 `audience`
     // （订阅方声明的受众，`state::FrameAudience::of_subscription` 就地归一：不认识的值按没声明处理，不拒）
     ChannelPolicy {
         channel: "subscribe-state-stream",
@@ -527,15 +527,15 @@ pub const IPC_CHANNEL_POLICY: &[ChannelPolicy] = &[
         roles: OVERLAY_WINDOWS,
         args: &["payload"],
     },
-    // r15 外部审阅 U6：Twitch Device Code 授权。入口只在主窗设置页（主播组「Twitch 账号」一行）；入参按契约
+    // Twitch Device Code 授权。入口只在主窗设置页（主播组「Twitch 账号」一行）；入参按契约
     // `TwitchAuthRequest` 严格反序列化，形状不对回 invalid
     ChannelPolicy {
         channel: "twitch-auth",
         roles: MAIN_ONLY,
         args: &["payload"],
     },
-    // 审阅 A08（r16 缓解）：状态流的消费者确认。每扇收状态流的窗都要发，三档角色都放行；身份取调用窗口 label。
-    // 入参 `sub` / `received` 是非负整数，在命令体里就地取（形状不对回 invalid）；可选 `resync`（A08 复核）：
+    // 状态流的消费者确认。每扇收状态流的窗都要发，三档角色都放行；身份取调用窗口 label。
+    // 入参 `sub` / `received` 是非负整数，在命令体里就地取（形状不对回 invalid）；可选 `resync`：
     // 缺省 / null 即 false，true 请求整份重发（渲染层丢弃过字典 / 分片帧），不是布尔回 invalid
     ChannelPolicy {
         channel: commands::STATE_STREAM_ACK,

@@ -106,7 +106,7 @@ pub struct ShellState {
     pub hotkey_register_failures: Vec<hm_core::types::HotkeyRegisterFailure>,
     pub auto_launch_error: Option<hm_core::types::HostErrorVM>,
     pub last_clipboard_text: String,
-    /// 最近一次宣告过（推横幅 / 判过要不要发通知）的剪贴板卡组码（r15 R14 / NEW-tray-01）。主窗就绪补扫只清
+    /// 最近一次宣告过（推横幅 / 判过要不要发通知）的剪贴板卡组码。主窗就绪补扫只清
     /// `last_clipboard_text`、不清这个：补扫重推横幅，但同一卡组码不再发系统通知。
     pub last_announced_deck: String,
     /// 剪贴板轮询的节拍与循环代际（写：`clipboard::sync_clipboard_watch`）
@@ -326,7 +326,7 @@ pub struct ShellPlane {
     pub extra_deck_window_ready: bool,
 }
 
-/* ─────────── 住在上下文里的纯数据状态（从 integrations / clipboard 搬来，WP-2C B4：context 不向上引用它们） ─────────── */
+/* ─────────── 住在上下文里的纯数据状态（从 integrations / clipboard 搬来：context 不向上引用它们） ─────────── */
 
 /// 三个集成进帧的状态快照（`AppState.hs` 的 8 个字段的原料）。
 ///
@@ -442,8 +442,8 @@ pub struct AppContext {
     /// 于是「seq 顺序 = 构建顺序 = 投递顺序」，不会再出现
     /// 「新 seq 带旧对局态 / 旧数据面」（数据面原先在取本锁之前采）或旧帧的分片晚于新帧到达。
     /// 锁序：本锁 → `Ctx` / `Stores` 各锁；**`Ctx` 锁内、任何存储锁内都不得取本锁**
-    /// （IR2-A-08 入秩：[`crate::lock_order::LockRank::Broadcaster`]，debug 构建断言）。
-    /// 主线程不取本锁（窗口销毁时的按窗口清账已随 D-4 删除）。
+    /// （带秩：[`crate::lock_order::LockRank::Broadcaster`]，debug 构建断言）。
+    /// 主线程不取本锁（窗口销毁时不按窗口清账）。
     broadcast: crate::lock_order::OrderedMutex<Broadcaster>,
     /// 状态流的每窗 Channel 订阅表，见 [`crate::state::FrameChannels`]。
     /// 带秩（[`crate::lock_order::LockRank::FrameChannels`]：存储锁之后、`Ctx` 之前）：投递时持着广播锁取，
@@ -486,7 +486,7 @@ pub struct AppContext {
     /// 锁定态「按住 Alt 临时交互」是否生效中。原子量、锁外：
     /// 60 fps 穿透轮询写，`overlay-set-ignore` 命令线程读（见 [`AppContext::overlay_peek`]）。
     overlay_peek: AtomicBool,
-    /// `get-match-replay` 的请求闸（审阅 A07）：同键合并、全局限并发、无人等待不开工，见
+    /// `get-match-replay` 的请求闸：同键合并、全局限并发、无人等待不开工，见
     /// [`crate::replay_gate::ReplayGate`]。闸内自带叶子锁，与别的锁无嵌套。
     replay_gate: crate::replay_gate::MatchReplayGate,
     restore: Mutex<RestoreState>,
@@ -623,7 +623,7 @@ impl AppContext {
         &self.engine
     }
 
-    /// 编排层的「现在」（epoch ms，C1-09：系统时钟；测试可经 `AppContext::set_clock` 钉住）。
+    /// 编排层的「现在」（epoch ms，系统时钟；测试可经 `AppContext::set_clock` 钉住）。
     #[must_use]
     pub fn now_ms(&self) -> i64 {
         #[cfg(test)]
@@ -646,7 +646,7 @@ impl AppContext {
     }
 
     /// 广播水位 + 串行化锁（见字段文档）。**不要在 [`AppContext::with`] 的闭包里调。**
-    /// IR2-A-08：带秩——持着任何存储锁 / 引擎 / `Ctx` 时取它，debug 构建当场 panic。
+    /// 带秩——持着任何存储锁 / 引擎 / `Ctx` 时取它，debug 构建当场 panic。
     pub fn broadcaster(&self) -> crate::lock_order::Ranked<MutexGuard<'_, Broadcaster>> {
         self.broadcast.lock()
     }
@@ -815,7 +815,7 @@ impl AppContext {
         self.settings.write_settings(patch)
     }
 
-    /// 宿主自发的设置写段（U6，[`write_host_settings`]；WP-2C W4 / P4-3 自 `ipc::core` 搬来）：取
+    /// 宿主自发的设置写段（[`write_host_settings`]）：取
     /// [`Self::settings_serial`] → 读旧热键 → 按「此刻到达」领号写（[`Self::write_settings`]）→ 以旧热键调
     /// `effects` 跑副作用，串行闸**持到副作用跑完**。与 `set-setting` 同一把闸、同一顺序。
     ///
@@ -875,7 +875,7 @@ impl AppContext {
         }))
     }
 
-    /// `get-match-replay` 的请求闸（审阅 A07）。闸本身是 `Arc` 句柄，跨 `await` 持有时克隆一份。
+    /// `get-match-replay` 的请求闸。闸本身是 `Arc` 句柄，跨 `await` 持有时克隆一份。
     #[must_use]
     pub(crate) fn replay_gate(&self) -> &crate::replay_gate::MatchReplayGate {
         &self.replay_gate
@@ -903,7 +903,7 @@ impl AppContext {
     }
 }
 
-/* ─────────── log.config 自检的锁内落账（从 log_config.rs 搬来，WP-2C B7：log_config 不再向上引用 context） ─────────── */
+/* ─────────── log.config 自检的锁内落账（从 log_config.rs 搬来：log_config 不再向上引用 context） ─────────── */
 
 /// 锁内那一半：把 [`run_hs_log_config`](crate::log_config::run_hs_log_config) 的结论写进 [`ShellState`]（纯内存，随 `state` 下发）。
 pub fn apply_hs_log_config(
@@ -993,7 +993,7 @@ pub fn apply_client_config(ctx: &mut ShellState, run: crate::log_config::ClientC
     changed
 }
 
-/* ─────────── 宿主自发的设置写（从 ipc/core.rs 搬来，WP-2C W4 / P4-3：Twitch 授权落令牌不再向上引用命令面） ─────────── */
+/* ─────────── 宿主自发的设置写（从 ipc/core.rs 搬来：Twitch 授权落令牌不再向上引用命令面） ─────────── */
 
 /// 设置副作用执行器：入参是**已落盘**的补丁与写前的 `hotkeyToggleOverlay`，返回失败的步骤名。
 ///
@@ -1013,7 +1013,7 @@ pub fn register_host_settings_effects(run: HostSettingsEffectsFn) {
     let _ = HOST_SETTINGS_EFFECTS.set(run);
 }
 
-/// 宿主自己发起的设置写（U6：Twitch 授权落令牌 / 断开清令牌，[`crate::integrations::twitch_auth`]）。
+/// 宿主自己发起的设置写（Twitch 授权落令牌 / 断开清令牌，[`crate::integrations::twitch_auth`]）。
 ///
 /// 写段见 [`AppContext::write_host_settings_gated`]（与 `set-setting` 同一把串行闸）；副作用走注册进来的
 /// [`HostSettingsEffectsFn`]。补丁由宿主拼好，不经渲染层的净化 / 角色裁剪。返回失败的副作用步骤名
@@ -1670,7 +1670,7 @@ mod tests {
             .is_none());
     }
 
-    /// WP-2C W4 / P4-3（审阅 W4 的 P3 建议）：宿主自发写设置的副作用在串行闸**内**跑——副作用执行时
+    /// 宿主自发写设置的副作用在串行闸**内**跑——副作用执行时
     /// `settings_serial` 仍被这次写持着（与 `set-setting` 同一把闸、同一顺序），副作用恰跑一次、拿到写前的
     /// 旧热键、此刻补丁已落进内存；副作用跑完闸就放。落盘失败时不跑副作用，闸照样放。
     ///

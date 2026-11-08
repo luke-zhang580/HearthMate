@@ -85,7 +85,7 @@ fn secret_error_detail(e: IntegrationError) -> String {
 /// 临时文件名 `.<base>.<pid>.<hex>.tmp`、Windows 杀软 / 句柄占用时 rename 有限重试、
 /// 失败清掉残留；启动时由 [`SettingsStore::load`] 清理别的进程留下的过期临时文件。
 ///
-/// M6：设置**不** fsync（rename 仍是原子的，崩溃最坏回到上一份完整设置）；
+/// 设置**不** fsync（rename 仍是原子的，崩溃最坏回到上一份完整设置）；
 /// 战绩 / 竞技场这类不可再生的记录仍走 fsync 档。
 fn write_settings_file(file: &Path, body: &[u8]) -> std::io::Result<()> {
     hm_data::fs::write_file_atomic(file, body, hm_data::fs::AtomicWriteOptions::fast())
@@ -115,7 +115,7 @@ struct CorruptNote {
 }
 
 /// `SettingsWrite::persist_payload` 的产物：落盘体 + 本次写成功的密钥磁盘形态 +
-/// 此后凭据后端里确定存着的明文（AR-11 的「未变化不重写」判据）。
+/// 此后凭据后端里确定存着的明文（「未变化不重写」的判据）。
 type PersistPayload = (
     Map<String, Value>,
     BTreeMap<String, String>,
@@ -390,20 +390,20 @@ pub struct SettingsStore {
     /// 逐键的密钥缺失原因：`SECRET_KEYS` 里查得到值但用不了的才登记；
     /// 用户重填成功（[`SettingsStore::commit_written`]）即清掉。
     secret_issues: BTreeMap<String, SecretIssueKind>,
-    /// 待写的合并结果（M6）
+    /// 待写的合并结果
     deferred_pending: bool,
     /// 内存设置的修订号：内容每变一次（含回滚）递增（`settings` 分片的版本号）
     revision: u64,
     /// 脱敏副本的记忆化：`(revision, 副本)`，见 [`SettingsStore::redacted_shard`]
     redacted_memo: Option<(u64, std::sync::Arc<Value>)>,
-    /// U2：本会话里首启预览临时解锁期间有人显式写过 `clickThroughLocked`（托盘 / 热键 / 悬浮层锁定按钮 /
+    /// 本会话里首启预览临时解锁期间有人显式写过 `clickThroughLocked`（托盘 / 热键 / 悬浮层锁定按钮 /
     /// 设置页），之后不再临时解锁、以落盘值为准。只在内存里，不落盘。见 [`SettingsStore::onboarding_preview_unlocked`]
     preview_unlock_released: bool,
-    /// r15 R13：本会话里有人把 `overlayPreview` 写成开（且此后还没进过真实对局）。临时解锁只认「这一次运行里
+    /// 本会话里有人把 `overlayPreview` 写成开（且此后还没进过真实对局）。临时解锁只认「这一次运行里
     /// 真的开了预览」：`overlayPreview` 会落盘，重启后盘上的开不算数；真实对局开局即收回（[`SettingsStore::note_real_game`]）。
     /// 只在内存里，不落盘。
     preview_armed: bool,
-    /// r15 R13：宿主最近一次报来的「真实对局进行中」（[`SettingsStore::note_real_game`]）；对局中不临时解锁。
+    /// 宿主最近一次报来的「真实对局进行中」（[`SettingsStore::note_real_game`]）；对局中不临时解锁。
     in_real_game: bool,
     /// 加载时 `settings.json` 是否不存在（全新安装 / 被清空重建）。
     ///
@@ -500,7 +500,7 @@ impl SettingsStore {
         for (k, v) in clean {
             data.insert(k, v);
         }
-        // r15 U3：读盘遗留的「不常驻 + 关窗最小化」（手改文件）同样纠正
+        // 读盘遗留的「不常驻 + 关窗最小化」（手改文件）同样纠正
         couple_tray_patch(&Map::new(), &mut data);
         store.data = data;
 
@@ -585,11 +585,11 @@ impl SettingsStore {
         self.data.get(key).and_then(Value::as_bool).unwrap_or(false)
     }
 
-    /// U2（外审 review-41c644fd，用户裁定 §10）：首启引导第 4 步预览悬浮层期间**临时解锁**穿透，好让新用户
+    /// 首启引导第 4 步预览悬浮层期间**临时解锁**穿透（用户裁定），好让新用户
     /// 拖动 / 调整面板（新装出厂锁定）。
     ///
     /// 条件：落盘值是锁定、引导未完成（`onboardingDone` 假）、总开关与预览都开着、本会话没有显式写过锁定键。
-    /// r15 R13 再加两条：预览是**本次运行里**打开的（盘上遗留的 `overlayPreview: true` 不算，重启即收回），且此后
+    /// 另加两条：预览是**本次运行里**打开的（盘上遗留的 `overlayPreview: true` 不算，重启即收回），且此后
     /// 没进过真实对局、眼下也不在对局中（[`Self::note_real_game`]）——用户关掉引导卡没点「不再显示」、从状态页开着
     /// 预览进了对局，悬浮层不会一直解锁。
     /// **只在读侧生效、从不写盘**：预览关掉、引导完成或「不再显示」、总开关关掉，同一次写入之后条件即不成立，
@@ -607,7 +607,7 @@ impl SettingsStore {
             && !self.in_real_game
     }
 
-    /// r15 R13：宿主报「真实对局进行中」的电平（引擎发布的 `in_game`），可每拍重复调。开局（假 → 真）收回首启预览的
+    /// 宿主报「真实对局进行中」的电平（引擎发布的 `in_game`），可每拍重复调。开局（假 → 真）收回首启预览的
     /// 临时解锁：本次预览作废，要再解锁得重新打开预览；对局中即使开预览也不解锁。
     ///
     /// 返回生效锁定态（[`Self::click_through_locked`]）是否因此变了——变了调用方要重建托盘勾选、重发设置分片
@@ -725,11 +725,11 @@ impl SettingsStore {
                 self.dirty_secrets.insert(key.to_string(), ());
             }
         }
-        // U2：临时解锁期间显式写锁定键 = 用户自己定了，此后按落盘值（写的是与落盘相同的 true 也算）
+        // 临时解锁期间显式写锁定键 = 用户自己定了，此后按落盘值（写的是与落盘相同的 true 也算）
         if patch.contains_key("clickThroughLocked") && self.onboarding_preview_unlocked() {
             self.preview_unlock_released = true;
         }
-        // r15 R13：本次运行里打开预览才算数（关掉即撤销；写失败回滚成关时条件里的 `overlayPreview` 自然不成立）
+        // 本次运行里打开预览才算数（关掉即撤销；写失败回滚成关时条件里的 `overlayPreview` 自然不成立）
         if let Some(on) = patch.get("overlayPreview").and_then(Value::as_bool) {
             self.preview_armed = on;
         }
@@ -939,7 +939,7 @@ impl SettingsStore {
             }
         }
         let mut value = self.redacted();
-        // U2：分片里给生效值（两种悬浮层引擎都读 `settings.clickThroughLocked`）；条件只随设置写入变，
+        // 分片里给生效值（悬浮层读 `settings.clickThroughLocked`）；条件只随设置写入变，
         // 每次写入都会递增 revision，记忆化照常成立
         if self.onboarding_preview_unlocked() {
             if let Some(obj) = value.as_object_mut() {
@@ -952,8 +952,8 @@ impl SettingsStore {
     }
 }
 
-/// 状态页 / 首启引导的设置读取口（WP-2C W3 / P3-1）：`StatusFlags::from_settings` 与
-/// `StatusPageSettings::from_settings` 下沉到 hm-domain 后改为泛型 `S: SettingsView`，这里转调同名固有方法
+/// 状态页 / 首启引导的设置读取口：`StatusFlags::from_settings` 与
+/// `StatusPageSettings::from_settings` 在 hm-domain 里是泛型 `S: SettingsView`，这里转调同名固有方法
 /// （`click_through_locked` 是叠首启预览临时解锁后的生效值）。
 impl hm_domain::status_input::SettingsView for SettingsStore {
     fn get(&self, key: &str) -> Option<&Value> {
@@ -1034,7 +1034,7 @@ mod tests {
     }
 
     /// 带锚点的位置经 IPC 写入 → 落盘 → 重启读回，`typed()` 拿得到同一个锚点；
-    /// E-Q6：只有像素、没有锚点的位置读盘时整项非法，回落出厂哨兵，下次落盘写的也是哨兵。
+    /// 只有像素、没有锚点的位置读盘时整项非法，回落出厂哨兵，下次落盘写的也是哨兵。
     #[test]
     fn anchored_pos_survives_restart_and_pixel_only_pos_falls_back_to_sentinel() {
         use hm_core::types::{OverlayAnchor, OverlayAnchorEdge};
@@ -1163,7 +1163,7 @@ mod tests {
         )
     }
 
-    /// r15 U3：托盘两项的四种组合。只有「不常驻 + 关窗最小化」非法，按补丁意图纠正。
+    /// 托盘两项的四种组合。只有「不常驻 + 关窗最小化」非法，按补丁意图纠正。
     #[test]
     fn couple_tray_patch_fixes_only_the_hidden_window_without_tray_combo() {
         let run = |cur: Value, p: Value| {
@@ -1227,7 +1227,7 @@ mod tests {
         );
     }
 
-    /// r15 U3：读盘遗留的非法组合（手改文件）加载时同样纠正，不出现无处可回的隐藏窗口。
+    /// 读盘遗留的非法组合（手改文件）加载时同样纠正，不出现无处可回的隐藏窗口。
     #[test]
     fn load_corrects_stored_tray_combo_without_resident_tray() {
         let dir = tempfile::tempdir().expect("临时目录");
@@ -1322,7 +1322,7 @@ mod tests {
         assert!(s.flag("clickThroughLocked"), "缺键回落出厂值");
     }
 
-    /// U2：首启引导预览期间临时解锁——只改读侧（生效值 / 下发分片），盘上始终是锁定；预览关掉 / 引导完成 /
+    /// 首启引导预览期间临时解锁——只改读侧（生效值 / 下发分片），盘上始终是锁定；预览关掉 / 引导完成 /
     /// 总开关关掉即恢复；重启（含崩溃 / 强退）后盘上仍是锁定；临时解锁期间显式写锁定键后以落盘值为准。
     #[test]
     fn onboarding_preview_unlocks_temporarily_without_touching_disk() {
@@ -1345,7 +1345,7 @@ mod tests {
         assert_eq!(shard_locked(&mut s), json!(false), "下发分片给生效值");
         assert!(s.flag("clickThroughLocked"), "落盘值不动");
         assert_eq!(disk(dir.path())["clickThroughLocked"], json!(true));
-        // 强退 / 崩溃：不经任何收尾直接重读，盘上仍锁定；r15 R13：预览位还开着，但不是这次运行里打开的，不再临时解锁
+        // 强退 / 崩溃：不经任何收尾直接重读，盘上仍锁定；预览位还开着，但不是这次运行里打开的，不再临时解锁
         let reopened = store_in(dir.path());
         assert!(reopened.flag("clickThroughLocked"));
         assert!(reopened.flag("overlayPreview"), "预览位照常落盘");
@@ -1384,8 +1384,8 @@ mod tests {
         assert!(!s.onboarding_preview_unlocked());
     }
 
-    /// r15 R13：临时解锁只在预览真的在进行时生效——重启后盘上遗留的预览位不算，要重新打开预览；真实对局开局即收回，
-    /// 对局中开预览也不解锁，散局后要再打开一次预览。U2 原意不变：引导第 4 步打开预览就能拖。
+    /// 临时解锁只在预览真的在进行时生效——重启后盘上遗留的预览位不算，要重新打开预览；真实对局开局即收回，
+    /// 对局中开预览也不解锁，散局后要再打开一次预览。原意不变：引导第 4 步打开预览就能拖。
     #[test]
     fn preview_unlock_ends_at_restart_and_real_game() {
         let dir = tempfile::tempdir().expect("临时目录");
@@ -1498,7 +1498,7 @@ mod tests {
 
     /// `fresh()` 必须按「加载时文件是否存在」定死，不能用 `text("lang").is_empty()`
     /// 代替——`data` 在 `load()` 里先铺 `default_settings_map()`（lang 非空），叠盘上的值后
-    /// 那个判断恒为假，用它来判断「是不是全新安装」是死代码（app.rs 的 IR-D-05 修复正是踩了
+    /// 那个判断恒为假，用它来判断「是不是全新安装」是死代码（app.rs 曾经踩过
     /// 这个坑）。
     #[test]
     fn fresh_reflects_whether_settings_file_existed_before_load() {
@@ -2429,7 +2429,7 @@ mod tests {
         }
     }
 
-    /// IR-D-20 的兜底：补偿写也失败时，把这个密钥从同步缓存里移除，下一次成功保存按内存值重写。
+    /// 兜底：补偿写也失败时，把这个密钥从同步缓存里移除，下一次成功保存按内存值重写。
     #[test]
     fn uncompensated_secret_is_rewritten_by_the_next_save() {
         use std::sync::atomic::Ordering::SeqCst;

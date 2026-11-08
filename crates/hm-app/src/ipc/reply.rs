@@ -8,9 +8,9 @@
 
 use hm_contract::ipc::{IpcApplied, IpcErrorCode, IpcOpenResult};
 
-/// 设置已落盘，但部分副作用未生效（A05）。空列表与 `IpcResult::success()` 同形，避免调用方误判失败。
+/// 设置已落盘，但部分副作用未生效。空列表与 `IpcResult::success()` 同形，避免调用方误判失败。
 ///
-/// WASM 批 0 ①起直接回契约类型：`set-lang` / `set-setting` 的回包是 `IpcApplied` 本身。
+/// 直接回契约类型：`set-lang` / `set-setting` 的回包是 `IpcApplied` 本身。
 #[must_use]
 pub fn ok_applied(failed: &[String]) -> IpcApplied {
     IpcApplied {
@@ -25,7 +25,7 @@ pub fn ok_applied(failed: &[String]) -> IpcApplied {
 /// `open-logs-dir` 的三态：找到即 `{ok:true}`，
 /// 找不到时**不带** `error` 字段，只有真的打开失败才带。
 ///
-/// WASM 批 0 ①起直接回契约类型：三条打开目录命令的回包是 `IpcOpenResult` 本身。
+/// 直接回契约类型：三条打开目录命令的回包是 `IpcOpenResult` 本身。
 #[must_use]
 pub fn open_dir_result(found: bool, error: Option<IpcErrorCode>) -> IpcOpenResult {
     IpcOpenResult {
@@ -38,7 +38,7 @@ pub fn open_dir_result(found: bool, error: Option<IpcErrorCode>) -> IpcOpenResul
 /// 短因同一份判定）给 `notFound` / `denied` / `noSpace` / `busy`，目标是目录 / 已存在这类写不成的给 `write`，其余回
 /// `fallback`。
 ///
-/// **绝不回传原始 message**（M10）：里面常含 userData 绝对路径、临时文件名，
+/// **绝不回传原始 message**：里面常含 userData 绝对路径、临时文件名，
 /// 主播模式下这些会直接出现在直播画面的 toast 里。取证靠日志文件。
 #[must_use]
 pub fn caught_error(e: &std::io::Error, fallback: IpcErrorCode) -> IpcErrorCode {

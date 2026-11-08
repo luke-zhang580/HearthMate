@@ -349,7 +349,7 @@ fn off_main(app: &AppHandle, action: fn(&AppHandle, OnBlockingPool)) {
 pub(crate) enum TrayToggle {
     /// 悬浮层总开关（`overlayEnabled`）。
     Overlay,
-    /// 锁定鼠标穿透（`clickThroughLocked`，O5）。
+    /// 锁定鼠标穿透（`clickThroughLocked`）。
     ClickThroughLock,
 }
 
@@ -369,7 +369,7 @@ impl TrayToggle {
     }
 }
 
-/// 托盘开关一次翻转的执行面（A10：替掉钉两个开关 `Err` 分支的源码锁）。生产接 [`TauriTrayToggle`]，
+/// 托盘开关一次翻转的执行面。生产接 [`TauriTrayToggle`]，
 /// 测试接记录型替身（可注入写设置失败）。
 pub(crate) trait TrayToggleEffects {
     /// 读、取反、改内存一次持锁（[`AppContext::toggle_setting_flag`]）。`Ok(None)` = 此刻已有
@@ -383,7 +383,7 @@ pub(crate) trait TrayToggleEffects {
     fn broadcast(&self);
 }
 
-/// 托盘开关的可测主体。写设置失败时也重建菜单（U9）：勾选项点下去时系统已自行翻转勾选态，
+/// 托盘开关的可测主体。写设置失败时也重建菜单：勾选项点下去时系统已自行翻转勾选态，
 /// 设置没写成（内存已回滚）就按实际值扳回来。
 pub(crate) fn tray_toggle_steps(toggle: TrayToggle, fx: &impl TrayToggleEffects) {
     let on = match fx.toggle_flag(toggle.setting_key()) {
@@ -545,8 +545,8 @@ mod tests {
         }
     }
 
-    /// U9：两个开关写设置失败时也要重建菜单——勾选项点击时系统已自行翻转勾选态，不重建菜单就和
-    /// （已回滚的）设置对不上；失败时不下发穿透、不广播。A10：经效果替身注入失败，替掉钉 `Err` 分支的源码锁。
+    /// 两个开关写设置失败时也要重建菜单——勾选项点击时系统已自行翻转勾选态，不重建菜单就和
+    /// （已回滚的）设置对不上；失败时不下发穿透、不广播。经效果替身注入失败。
     #[test]
     fn tray_toggle_failures_resync_the_menu() {
         let failed = || Err("磁盘满".to_string());

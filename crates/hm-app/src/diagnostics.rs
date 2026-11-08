@@ -214,7 +214,7 @@ pub struct DiagnosticsState {
     pub renderer_log: Value,
     /// 最近一次发布的 `arenaDeckFrameStats`（不随 `memReader` 断开而消失；Q6 取证用）
     pub arena_deck_frame_stats: Value,
-    /// 状态流快照（审阅 A08，[`crate::state::FrameChannels::diagnostics`]）：各窗订阅的在途 / 确认账、
+    /// 状态流快照（[`crate::state::FrameChannels::diagnostics`]）：各窗订阅的在途 / 确认账、
     /// 停写 / 待整份重发 / 降级，外加各窗跨订阅遗留字节。键是窗口 label，值全是计数与布尔，无隐私
     pub state_stream: Value,
     /// 持久化队列的容量、积压、高水位与等待时间；只有计数，不含战绩或玩家信息。
@@ -242,7 +242,7 @@ pub fn diagnostics_state_json(state: &DiagnosticsState) -> Value {
     redact_state_value(raw, &state.known_names)
 }
 
-/// 采一份诊断快照（与 `get-state` 同口径）：数据面、引擎侧与状态流帧表锁外先采（S5：引擎只取引擎锁；
+/// 采一份诊断快照（与 `get-state` 同口径）：数据面、引擎侧与状态流帧表锁外先采（引擎只取引擎锁；
 /// 帧表锁不在 `Ctx` 锁内取），`HsVM` 在 `Ctx` 锁内组装。
 fn collect_state(
     ctx: &AppContext,
@@ -252,7 +252,7 @@ fn collect_state(
     let engine = ctx.engine().snapshot();
     let data = crate::app::DataPlane::collect(ctx, &engine);
     // 限流闸与帧计数都住在上下文 / 存储里，锁外先取好
-    // 直接借上下文里的闸取快照，diagnostics 不向上引用 ipc（WP-2C B4）
+    // 直接借上下文里的闸取快照，diagnostics 不向上引用 ipc
     let renderer_log = ctx.renderer_log_gate(|g| g.stats());
     // 下面几处序列化的都是只含字符串键与数值字段的计数结构，失败不了；`null` 只表示「没有这一项」
     let arena_deck_frame_stats = data
@@ -267,7 +267,7 @@ fn collect_state(
         engine.local_player_name.clone(),
         engine.snapshot.opp.name.clone(),
     );
-    // 审阅 A08：状态流的在途 / 停写 / 遗留（帧表锁单独取、马上放）
+    // 状态流的在途 / 停写 / 遗留（帧表锁单独取、马上放）
     let state_stream = ctx.frame_channels().diagnostics();
     let persistence_queue = persister.map_or(Value::Null, |p| {
         serde_json::to_value(p.stats()).expect("持久化队列计数只有数值字段")
@@ -474,7 +474,7 @@ pub fn collect_environment(app: &AppHandle, iso: &str) -> DiagnosticsEnvironment
             .as_ref()
             .and_then(|w| w.mode)
             .map(|m| format!("{m:?}").to_lowercase()),
-        // Tauri 版不再有侧车进程（规格 §2.4）
+        // 内存读取在进程内，没有侧车进程
         memory_impl: "in-process (hm-memory lib)".to_string(),
         secret_backend,
         versions: environment_versions(ctx.update_repo()),
@@ -482,8 +482,8 @@ pub fn collect_environment(app: &AppHandle, iso: &str) -> DiagnosticsEnvironment
 }
 
 /// 环境说明末尾的版本 / 实现行：tauri 版本、更新仓库、进程级 TLS 加密实现（出网与
-/// OBS `wss://` 用的是哪套 rustls 加密实现，排查中间盒握手问题时要看）、出网代理口径（IR2-D-02：
-/// 「跟随系统」这次走的是 WPAD、PAC、固定代理还是直连，见 [`crate::system_proxy::proxy_route_report`]）。
+/// OBS `wss://` 用的是哪套 rustls 加密实现，排查中间盒握手问题时要看）、出网代理口径
+/// （「跟随系统」这次走的是 WPAD、PAC、固定代理还是直连，见 [`crate::system_proxy::proxy_route_report`]）。
 #[must_use]
 pub fn environment_versions(update_repo: &str) -> Vec<(String, String)> {
     vec![
@@ -797,7 +797,7 @@ mod tests {
         );
         assert_eq!(v["arenaDeckFrameStats"]["run:nonEmpty:DRAFT"]["frames"], 3);
         assert_eq!(v["rendererLog"]["dropped"], 2);
-        // 审阅 A08：状态流快照只有窗口 label、计数与布尔，原样进包
+        // 状态流快照只有窗口 label、计数与布尔，原样进包
         assert_eq!(
             v["stateStream"]["windows"]["overlay"]["inflightBytes"],
             65_536
@@ -818,7 +818,7 @@ mod tests {
         assert_eq!(v["hs"]["note"], "url?token=*** color #123456");
     }
 
-    /// 审阅 A08：诊断快照从上下文的帧表取状态流——停写中的窗口、待整份重发在包里看得见；没有订阅时是空表。
+    /// 诊断快照从上下文的帧表取状态流——停写中的窗口、待整份重发在包里看得见；没有订阅时是空表。
     #[test]
     fn collected_state_carries_state_stream_snapshot() {
         let dir = tempfile::tempdir().expect("临时目录");

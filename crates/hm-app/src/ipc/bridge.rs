@@ -18,7 +18,7 @@ use tauri::{AppHandle, Manager as _, State, Window};
 
 use crate::context::AppContext;
 
-/// 教练提示的展示次数上限（§7.5）。
+/// 教练提示的展示次数上限。
 pub const OVERLAY_HINTS_MAX: i64 = 9;
 
 /// 通道 `focus-main`：把主窗拉到前台并跳到某页签 / 锚点。
