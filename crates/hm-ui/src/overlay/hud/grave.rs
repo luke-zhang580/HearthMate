@@ -4,7 +4,8 @@
 //! 只读宿主：合计（`GraveVM.mineTotal` / `.oppTotal`）、要出的池徽章及顺序（`GravePoolsVM.badges`）、阵亡行的池标记
 //! （`GraveCardVM.poolMarks`）都由 `hm_core::game_view::decorate_grave` 给，行序是宿主 VM 的序（kind → cost → 卡名）。
 //! 本侧合计缺省 = 宿主说「不知道」（本局历史有缺口——重连 / 中途接入，缺口期间进墓地的牌没看到）：区头只写
-//! 「墓地」不带 ×N，逐行也不写「×N」（行上的 `count` 只是下界），行本身照列（身份是观测到的）；U-7：拿不准就不显示。
+//! 「墓地」不带 ×N，逐行也不写「×N」（行上的 `count` 只是下界），行本身照列（身份是观测到的）；
+//! 拿不准就不显示。
 //!
 //! 折叠态不在壳的折叠表里，是本包的 [`super::grave_collapsed`]（工具条「区块」弹层也读写它），新一局（`OverlayVM.matchKey`
 //! 变了）回到展开（TS `applyDefaultBlockSets` 的 `setGraveCollapsed(…, false)`）。复位由 [`install_grave_reset`] 在常驻的

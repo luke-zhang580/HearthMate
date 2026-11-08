@@ -377,7 +377,8 @@ impl Pick {
     }
 }
 
-/// 57 条规格（`overlayHud.ts`，每臂注 TS 起始行）：`None` = 该侧无数据（连 Always 也隐藏）。
+/// 57 条规格（每臂注 `overlayHud.ts` 起始行，行号以提交 `6fd4357b` 为准）：
+/// `None` = 该侧无数据（连 Always 也隐藏）。
 fn counter_spec(id: SpecialCounterId, c: &CountersVM, s: Pick, x: &Ctx<'_>) -> Option<Spec> {
     use SpecialCounterId as C;
     match id {

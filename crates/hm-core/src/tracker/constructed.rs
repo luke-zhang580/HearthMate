@@ -4061,7 +4061,8 @@ impl Tracker {
     }
 
     /// Public SECRET-zone objectives are ongoing spells, not completed quests.
-    /// 构筑里补充事实未知的牌分不清是不是持续法术 / 任务（OBJECTIVE、QUESTLINE 都是补充标签），按 U-7 不判。
+    /// 构筑里补充事实未知的牌分不清是不是持续法术 / 任务（OBJECTIVE、QUESTLINE 都是补充标签），
+    /// 拿不准就不判。
     fn secret_effect_kind(&self, card_id: Option<&str>) -> Option<EffectKind> {
         let card = self.cards.get_by_alias(card_id.filter(|c| !c.is_empty())?);
         if !self.bg.bg_mode

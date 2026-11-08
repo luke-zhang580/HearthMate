@@ -566,7 +566,7 @@ pub trait RulesProvider: Send + Sync {
     /* ─────── 卡组模型（`data/rules/deckModel.json`，都带「不知道」的默认实现） ─────── */
 
     /// 备牌区主人的类型。先按卡牌 id，查不到再按 dbf；未登记返回 `None`，
-    /// 未登记的主人不输出备牌区分组（剩余张数拿不准，按 U-7 不显示）。
+    /// 未登记的主人不输出备牌区分组（剩余张数拿不准就不显示）。
     fn sideboard_kind(&self, owner_card_id: Option<&str>, owner_dbf: i64) -> Option<SideboardKind> {
         let _ = (owner_card_id, owner_dbf);
         None

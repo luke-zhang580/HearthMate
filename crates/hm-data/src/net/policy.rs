@@ -122,7 +122,7 @@ impl FetchPolicy {
 /// [`retryable`] 按变体判是否重试。
 #[derive(Debug, thiserror::Error)]
 pub enum HttpError {
-    /// 非 2xx（含耗尽跳数的重定向）。
+    /// 非 2xx（含耗尽跳数的重定向）。`Display` 逐字保持 `HTTP <status>`。
     #[error("HTTP {0}")]
     Status(u16),
     /// 声明或实际体积超过 `max_bytes`。消息前缀 `response too large` 与 TS 一致。

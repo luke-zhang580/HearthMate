@@ -6,6 +6,14 @@
 //! 行为按同一套文件边界拆成多个 `impl Tracker` 块。子类的私有 getter（`get cs()` 等）
 //! 因此消失，调用点一律 `self.cs` / `self.cards`。
 //!
+//! 这套边界就是 `tracker*.ts` 的文件划分：`constructed`、`deck`、`opp`、`match_`、`reconnect`、
+//! `views`、`counters`、`secrets`、`pools`、`related` 各接一个文件（`match_` 带尾下划线是因为
+//! `match` 是关键字）；`condition_hints` 是原实现没有的一块，管手牌条件提示里本局 / 本回合 /
+//! 上回合 / 牌库张数 / 起始随从总消耗的条件区块与 `condition_met_reason`。外部依赖走 trait
+//! 接缝：`rules_api` 的实现在 `rules_impl`，`bg_api` 的在 `bg_impl`，`decks_impl` 是
+//! `DecksSource` 对 `DecksLogParser` 的实现。deckstring 无接缝：hm-core 自己就是编解码所有者，
+//! `deck` 与 `opp` 直接调 `crate::deckstring`。
+//!
 //! ## [`crate::tracker::rules_api::RulesProvider`] 方法表（逐 TS 调用点的完整对照见该模块文档）
 //!
 //! | 方法 | TS 导出 |

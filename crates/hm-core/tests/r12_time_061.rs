@@ -5,7 +5,7 @@
 //! 小鬼马仔亡语的置底沿用 2026-10-30 真实日志的行序，陷害的置顶沿用同一天的选择行）。
 //!
 //! 反转次数：只在能确定战吼恰好结算一次时翻；施放方场上有布莱恩·铜须、本局打出过深岩矿工布莱恩、
-//! 或沙德沃克重放越时因果时，次数拿不准，按 U-7 清掉施放方的顶 / 底标记（身份保留）。
+//! 或沙德沃克重放越时因果时，次数拿不准，就清掉施放方的顶 / 底标记（身份保留）。
 
 use hm_core::events::PowerEvent;
 use hm_core::log::power::PowerLogParser;
@@ -101,7 +101,7 @@ fn frame_up_top(t: &mut Tracker, p: &mut PowerLogParser, copy: i64, original: i6
     t.feed_power_events(&ev, false, true);
 }
 
-/// 我方牌库的全部位置情报都已作废、身份仍在（U-7 的「清掉」）。
+/// 我方牌库的全部位置情报都已作废、身份仍在（拿不准就清掉）。
 fn assert_my_marks_cleared(t: &Tracker) {
     assert!(edge(t, true, Top).is_empty(), "顶标记清掉");
     assert!(edge(t, true, Bottom).is_empty(), "底标记清掉");

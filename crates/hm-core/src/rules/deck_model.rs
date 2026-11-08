@@ -46,7 +46,7 @@ pub const SCHEMA: &str = "hearthmate.rules.deckModel/1";
 /// `merge` 的份数上限：一张备牌 ×N 并入牌库，N 超过一副构筑卡组的张数只可能是笔误。
 pub const MERGE_COPIES_MAX: i64 = 40;
 
-/// 备牌区类型。未登记的主人不输出备牌区分组（剩余张数拿不准，按 U-7 不显示）。
+/// 备牌区类型。未登记的主人不输出备牌区分组（剩余张数拿不准就不显示）。
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum SideboardKind {
     /// 备牌区的牌 ×`copies` 在组卡时并入牌库（Commander Beatrix）：按主牌条目记账、参与抽牌概率，
