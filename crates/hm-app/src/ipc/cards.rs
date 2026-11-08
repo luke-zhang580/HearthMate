@@ -304,28 +304,7 @@ pub(crate) fn search_payload(
         };
         let rows = hits
             .into_iter()
-            .map(|c| SearchCardRow {
-                construction: db.construction_of(c.dbf_id),
-                rune_cost: {
-                    let r = c.rune_cost.unwrap_or_default();
-                    hm_core::types::DeckRunes {
-                        blood: r.blood,
-                        frost: r.frost,
-                        unholy: r.unholy,
-                    }
-                },
-                deck_eligible: c.is_constructed_card(),
-                standard_legal: db.standard_legality(c.set.as_deref()),
-                card_id: c.id.clone(),
-                name: c.name.clone(),
-                cost: c.cost,
-                dbf_id: Some(c.dbf_id),
-                rarity: c.rarity.clone(),
-                card_class: c.card_class.clone(),
-                card_type: c.card_type.clone(),
-                // NEW-w2-deck-matches-01：多职业牌带上全部职业，组卡器判职业冲突与搜卡命中同口径
-                classes: c.classes.clone().filter(|v| !v.is_empty()),
-            })
+            .map(|c| search_card_row(db, c))
             .collect::<Vec<_>>();
         (rows, truncated)
     });
@@ -333,6 +312,32 @@ pub(crate) fn search_payload(
     SearchCardsReply {
         cards: rows,
         truncated,
+    }
+}
+
+/// 搜索命中的线上投影；无有效编号时不把占位值写成 `dbfId`。
+fn search_card_row(db: &hm_data::cards::CardsDb, c: &hm_core::cards_db::CardData) -> SearchCardRow {
+    SearchCardRow {
+        construction: db.construction_of(c.dbf_id),
+        rune_cost: {
+            let r = c.rune_cost.unwrap_or_default();
+            hm_core::types::DeckRunes {
+                blood: r.blood,
+                frost: r.frost,
+                unholy: r.unholy,
+            }
+        },
+        deck_eligible: c.is_constructed_card(),
+        standard_legal: db.standard_legality(c.set.as_deref()),
+        card_id: c.id.clone(),
+        name: c.name.clone(),
+        cost: c.cost,
+        dbf_id: (c.dbf_id > 0).then_some(c.dbf_id),
+        rarity: c.rarity.clone(),
+        card_class: c.card_class.clone(),
+        card_type: c.card_type.clone(),
+        // 多职业牌带上全部职业，组卡器判职业冲突与搜卡命中同口径
+        classes: c.classes.clone().filter(|v| !v.is_empty()),
     }
 }
 
@@ -678,6 +683,36 @@ mod tests {
             fireball["cards"][0].get("classes").is_none(),
             "单职业牌不带 classes：{fireball}"
         );
+    }
+
+    /// 无编号的牌不进入搜索索引；线上投影也不能把 0 写成有效编号。
+    #[test]
+    fn search_rows_without_dbf_omit_the_id() {
+        let dir = tempfile::tempdir().expect("临时目录");
+        let s = test_stores(dir.path());
+        test_load_cards(
+            &s,
+            &json!([
+                { "id": "TST_NODBF", "dbfId": 0, "name": "无编号测试牌", "cost": 1, "type": "SPELL",
+                  "rarity": "COMMON", "cardClass": "NEUTRAL", "set": "CORE", "collectible": true },
+                { "id": "CS2_029", "dbfId": 315, "name": "火球术", "cost": 4, "type": "SPELL",
+                  "rarity": "FREE", "cardClass": "MAGE", "set": "CORE", "collectible": true }
+            ]),
+        );
+        let none = search_payload(&s, &validate::parse_card_search(Some(&json!("无编号"))));
+        let rows = none["cards"].as_array().expect("数组");
+        assert!(rows.is_empty(), "无编号的牌不进入搜索索引：{none}");
+        let projected = s.with_cards(|db| {
+            let card = db.get("TST_NODBF").expect("夹具已加载，只有搜索索引排除它");
+            wire(&super::search_card_row(db, card))
+        });
+        assert_eq!(projected["cardId"], json!("TST_NODBF"));
+        assert!(
+            projected.get("dbfId").is_none(),
+            "没有 dbfId 的牌不写 0：{projected}"
+        );
+        let fireball = search_payload(&s, &validate::parse_card_search(Some(&json!("火球"))));
+        assert_eq!(fireball["cards"][0]["dbfId"], json!(315));
     }
 
     #[test]

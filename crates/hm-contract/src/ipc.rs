@@ -446,7 +446,7 @@ ipc_contract! {
         pub card_id: String,
         pub name: String,
         pub cost: i64,
-        /// 宿主每行都给；渲染层旧声明是可选，保持可选
+        /// 卡库里没有 dbfId 的牌（记 0）缺省
         #[serde(skip_serializing_if = "Option::is_none")]
         pub dbf_id: Option<i64>,
         #[serde(skip_serializing_if = "Option::is_none")]
