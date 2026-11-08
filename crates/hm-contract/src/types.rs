@@ -2867,12 +2867,9 @@ pub enum OverlayAnchorEdge {
 }
 
 contract! {
-    /// 悬浮层位置的「锚边 + 比例」（TS `OverlayAnchor`，WP-3A · D-7）。
-    ///
-    /// 旧版只存绝对像素：换分辨率 / 窗口化 / DPI 之后面板要么跑出屏外被夹到边上，要么缩在
-    /// 一角。现在按「贴哪条边、离边多远（占客户区的比例）」存，`y` 一律是上缘 ÷ 客户区高
-    /// （炉石 UI 纵向随客户区高等比缩放）。挂在 [`OverlayPixelPos::anchor`] 上，同一对象里的
-    /// `x` / `y` 像素值照写，回退到旧构建仍读得懂（R2 双向）。
+    /// 悬浮层位置的「锚边 + 比例」：按「贴哪条边、离边多远（占客户区的比例）」存，换分辨率 /
+    /// 窗口化 / DPI 之后面板仍落在同一相对位置；`y` 一律是上缘 ÷ 客户区高（炉石 UI 纵向随
+    /// 客户区高等比缩放）。挂在 [`OverlayPixelPos::anchor`] 上；渲染层只按它落位。
     pub struct OverlayAnchor {
         pub h: OverlayAnchorEdge,
         pub x: f64,
@@ -2887,8 +2884,8 @@ contract! {
 pub struct OverlayPixelPos {
     pub x: f64,
     pub y: f64,
-    /// WP-3A（D-7）：锚边 + 比例。有它时渲染层按它落位，`x` / `y` 只留给旧构建；
-    /// 缺省 = 旧版像素位置（首次在可信客户区里渲染时由渲染层迁移并回写）。
+    /// 锚边 + 比例，渲染层只按它落位；缺省或不合法 = 没有锚点，按缺省落位（出厂值与复位都写不带锚点的
+    /// `{-1,-1}`）；`x` / `y` 渲染层不读，只用来认拖动提交的宿主回显。
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub anchor: Option<OverlayAnchor>,
 }
