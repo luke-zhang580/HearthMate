@@ -25386,6 +25386,32 @@
       "text": "Discover a Dragon. Manathirst (7): Summon a 5/5 Drake with Taunt ."
     },
     {
+      "id": "RLK_919",
+      "name": "Anachronos",
+      "type": "MINION",
+      "cost": 7,
+      "cardClass": "PALADIN",
+      "mechanics": [
+        "BATTLECRY"
+      ],
+      "races": [
+        "DRAGON"
+      ],
+      "rarity": "LEGENDARY",
+      "set": "RETURN_OF_THE_LICH_KING",
+      "collectible": true,
+      "text": "Battlecry: Send all other minions 2 turns into the future."
+    },
+    {
+      "id": "RLK_919e",
+      "name": "Time Travel",
+      "type": "ENCHANTMENT",
+      "cost": 0,
+      "cardClass": "PALADIN",
+      "set": "RETURN_OF_THE_LICH_KING",
+      "text": "Sending a minion 2 turns into the future."
+    },
+    {
       "id": "SCH_141",
       "name": "High Abbess Alura",
       "type": "MINION",
@@ -31297,6 +31323,27 @@
       "set": "WHIZBANGS_WORKSHOP",
       "collectible": true,
       "text": "Battlecry: Draw a Demon. Deathrattle: Swap places with it."
+    },
+    {
+      "id": "TOY_529",
+      "name": "Wheel of DEATH!!!",
+      "type": "SPELL",
+      "cost": 8,
+      "cardClass": "WARLOCK",
+      "spellSchool": "SHADOW",
+      "rarity": "LEGENDARY",
+      "set": "WHIZBANGS_WORKSHOP",
+      "collectible": true,
+      "text": "Destroy your deck. In 5 turns, destroy the enemy hero."
+    },
+    {
+      "id": "TOY_529e1",
+      "name": "Wheel of Death Counter",
+      "type": "ENCHANTMENT",
+      "cost": 0,
+      "cardClass": "WARLOCK",
+      "set": "WHIZBANGS_WORKSHOP",
+      "text": "Your hero dies in 5 turns."
     },
     {
       "id": "TOY_602",

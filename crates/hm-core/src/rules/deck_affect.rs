@@ -328,13 +328,25 @@ pub struct PlayerEffectRule {
 }
 
 /// 附魔实体上记进度的数值标签；`countdown` 为 `true` 时值在倒数，进度 = 总数 − 值。
+///
+/// `total` 可缺省：没有总数的进度把游戏给的脚本值**原样**显示成一个数字（死亡轮盘 `TOY_529e1`，
+/// HDT 2698623 `Counters/WheelOfDeathTurnsCounter.cs` 也只显示数字），有总数的写成「x/y」。
+/// `countdown` 只对有总数的进度有意义（没有总数就没有「总数 − 值」可算），两者并写的条目装表时丢弃并留痕。
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase", deny_unknown_fields)]
 pub struct EffectProgressRule {
     pub tag: ScriptDataTag,
-    pub total: i64,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub total: Option<i64>,
     #[serde(default)]
     pub countdown: bool,
+}
+
+impl EffectProgressRule {
+    /// 没有总数却写了倒数：矛盾条目，装表时丢弃。
+    fn countdown_without_total(self) -> bool {
+        self.countdown && self.total.is_none()
+    }
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
@@ -441,13 +453,29 @@ impl DeckAffectTables {
         let granted_mechanics =
             granted_mechanics(loader, raw.and_then(|v| v.get(GRANTED_MECHANICS_KEY)));
         let (src, verified) = super::data::src_and_verified(raw);
+        let mut player_effects: IndexMap<String, PlayerEffectRule> = loader.typed_record(
+            FILE,
+            "playerEffects",
+            raw.and_then(|v| v.get("playerEffects")),
+        );
+        // 进度没有总数却写了倒数：没有「总数 − 值」可算，条目自相矛盾，丢弃并留痕
+        player_effects.retain(|key, rule| {
+            let contradictory = rule
+                .progress
+                .is_some_and(EffectProgressRule::countdown_without_total);
+            if contradictory {
+                loader.note(
+                    FILE,
+                    format!(
+                        "playerEffects 条目 {key} 的 progress 没有 total 却写了 countdown，已丢弃"
+                    ),
+                );
+            }
+            !contradictory
+        });
         Self {
             rules,
-            player_effects: loader.typed_record(
-                FILE,
-                "playerEffects",
-                raw.and_then(|v| v.get("playerEffects")),
-            ),
+            player_effects,
             copied_from_opponent_creators,
             passive_hero_powers,
             granted_mechanics,
@@ -510,8 +538,8 @@ impl DeckAffectTables {
             // （永久、条件、临时与学派份数，见 [`PlayerEffectMode`]）。
             rule_table(
                 "PERMANENT_PLAYER_EFFECTS",
-                "HearthSim/Hearthstone-Deck-Tracker 2698623 EffectSystem (156 effects), HearthDb 47b0fa0 IDs + CardDefs 256589; BE_337e2 charges verified in local 2026-11-01 Power.log; HDT counters AvianaElunesChosenTurnCounter / TyrandeSpellsPlayedCounter (EDR_895t / EDR_464e2 progress) verified in local 2026-11-01 / 2026-11-05 Power.log",
-                "2026-11-05",
+                "HearthSim/Hearthstone-Deck-Tracker 2698623 EffectSystem (156 effects), HearthDb 47b0fa0 IDs + CardDefs 256589; BE_337e2 charges verified in local 2026-11-01 Power.log; HDT counters AvianaElunesChosenTurnCounter / TyrandeSpellsPlayedCounter (EDR_895t / EDR_464e2 progress) verified in local 2026-11-01 / 2026-11-05 Power.log; HDT counters WheelOfDeathTurnsCounter / AnachronosTurnCounter (TOY_529e1 / RLK_919e progress, target both) from the counter sources only, no local Power.log sample yet",
+                "2026-11-08",
                 self.player_effects.keys().cloned(),
                 Some(RuleExpect::types(&["ENCHANTMENT"])),
                 None,
@@ -976,5 +1004,88 @@ mod tests {
         let t = super::DeckAffectTables::load(&mut empty);
         assert!(!t.grants_mechanic("DRG_235e", "DEATHRATTLE"));
         assert!(empty.issues().is_empty(), "{:?}", empty.issues());
+    }
+
+    /// 进度的总数可缺省（原样显示值）；有总数的照旧；没有总数却写了倒数的条目装表时丢弃并留痕。
+    /// 落盘时缺省的总数不写出来。
+    #[test]
+    fn progress_total_is_optional_and_countdown_needs_a_total() {
+        use super::{EffectProgressRule, ScriptDataTag};
+        let mut texts = indexmap::IndexMap::new();
+        texts.insert(
+            super::FILE.to_owned(),
+            serde_json::json!({
+                "schema": super::SCHEMA,
+                "src": "test",
+                "verified": "2026-11-08",
+                "rules": {},
+                "playerEffects": {
+                    "RAW_1e": {
+                        "cardId": "RAW_1", "unique": false, "mode": "temporary", "target": "both",
+                        "progress": { "tag": "TAG_SCRIPT_DATA_NUM_1" }
+                    },
+                    "TOTAL_1e": {
+                        "cardId": "TOTAL_1", "unique": false, "mode": "temporary",
+                        "progress": { "tag": "TAG_SCRIPT_DATA_NUM_2", "total": 2 }
+                    },
+                    "DOWN_1e": {
+                        "cardId": "DOWN_1", "unique": false, "mode": "temporary",
+                        "progress": { "tag": "TAG_SCRIPT_DATA_NUM_1", "total": 3, "countdown": true }
+                    },
+                    "BAD_1e": {
+                        "cardId": "BAD_1", "unique": false, "mode": "temporary",
+                        "progress": { "tag": "TAG_SCRIPT_DATA_NUM_1", "countdown": true }
+                    }
+                }
+            })
+            .to_string(),
+        );
+        let mut loader = crate::rules::data::RuleLoader::from_texts(texts);
+        let t = super::DeckAffectTables::load(&mut loader);
+        let progress = |id: &str| {
+            t.player_effect_of(id)
+                .unwrap_or_else(|| panic!("{id} 应在表里"))
+                .progress
+                .expect("带进度")
+        };
+        assert_eq!(
+            progress("RAW_1e"),
+            EffectProgressRule {
+                tag: ScriptDataTag::Num1,
+                total: None,
+                countdown: false
+            }
+        );
+        assert_eq!(
+            progress("TOTAL_1e"),
+            EffectProgressRule {
+                tag: ScriptDataTag::Num2,
+                total: Some(2),
+                countdown: false
+            }
+        );
+        assert_eq!(
+            progress("DOWN_1e"),
+            EffectProgressRule {
+                tag: ScriptDataTag::Num1,
+                total: Some(3),
+                countdown: true
+            }
+        );
+        assert!(
+            t.player_effect_of("BAD_1e").is_none(),
+            "没有总数却写了倒数的条目不进表"
+        );
+        let issues: Vec<String> = loader.issues().iter().map(ToString::to_string).collect();
+        assert_eq!(issues.len(), 1, "{issues:?}");
+        assert!(
+            issues[0].contains("BAD_1e") && issues[0].contains("countdown"),
+            "{issues:?}"
+        );
+        let back = serde_json::to_value(progress("RAW_1e")).expect("应能序列化");
+        assert!(back.get("total").is_none(), "缺省的总数不落盘：{back}");
+        assert_eq!(back["tag"], "TAG_SCRIPT_DATA_NUM_1");
+        let back = serde_json::to_value(progress("TOTAL_1e")).expect("应能序列化");
+        assert_eq!(back["total"], 2);
     }
 }

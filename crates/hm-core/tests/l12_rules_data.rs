@@ -1,7 +1,7 @@
 //! 基线 B6 块（`data/rules`）复审 H-133 / H-136 的用例锁（第十二轮 L12）。
 //!
 //! * H-136：`deckAffect.json` `playerEffects` 的附魔 → 来源卡映射与 `unique` / `mode` / `target` /
-//!   `progress` 逐条固定。锁表 158 行（取值 2026-11-07）的依据分两份：
+//!   `progress` 逐条固定。锁表 160 行（取值 2026-11-08）的依据分三份：
 //!   - 156 条（B6 审阅时未改过的条目）与 HDT `2698623` EffectSystem 的 156 个效果类逐条核对过
 //!     （显示卡、UniqueEffect、EffectDuration、EffectTarget 全部一致；HDT 的 5 个 MultipleTurns 效果
 //!     `ETC_335e` / `TTN_851e` / `TTN_854e` / `TTN_908e` / `WW_341e` 本项目记 `temporary`，只在附魔在场时显示）；
@@ -9,6 +9,10 @@
 //!     总数 / 倒数取自 HDT 的计数器类 `TyrandeSpellsPlayedCounter` / `AvianaElunesChosenTurnCounter`
 //!     （不是 EffectSystem），并在本机 2026-11-01 / 2026-11-05 的 Power.log 核过（`rules/deck_affect.rs`
 //!     登记表 `PERMANENT_PLAYER_EFFECTS` 的 src 一并写了这两份来源；口径见 `card-support-questions.md` Q17）。
+//!   - `TOY_529e1`（死亡轮盘 → 死亡轮盘计数）/ `RLK_919e`（阿纳克洛斯 → 时间旅行）两条取自 HDT 2698623 的计数器类
+//!     `WheelOfDeathTurnsCounter` / `AnachronosTurnCounter`：死亡轮盘只显示 `TAG_SCRIPT_DATA_NUM_1` 的数字（不写总数），
+//!     阿纳克洛斯显示 `TAG_SCRIPT_DATA_NUM_2` 的「n / 2」；附魔控制者未核实，两条都 `target: both`。本机日志与夹具
+//!     都没有样本，进度值的含义待真机验收（2026-11-08）。
 //!
 //!   改动即红：改表先改这里，并写明依据。
 //! * H-133：蓄谋诈骗犯 `VAC_333`“重放你上一张来自另一个职业的牌”——“另一”修饰的是职业，不是本牌，
@@ -43,7 +47,8 @@ fn rules() -> RuleSet {
 }
 
 /// 每行 `附魔 来源卡 unique mode target progress`：`U` / `-` 是 unique 真假；`mode` 缺省写 `permanent`、
-/// `target` 缺省写 `self`；`progress` 写 `标签:总数[:countdown]`，没有写 `-`。
+/// `target` 缺省写 `self`；`progress` 写 `标签:总数[:countdown]`（没有总数、原样显示值的写 `标签:-`），
+/// 没有进度写 `-`。
 const PLAYER_EFFECTS: &str = "AT_086e AT_086 - temporary enemy -
 AV_109e AV_109 - temporary self -
 BAR_705e BAR_705 U temporary enemy -
@@ -128,6 +133,7 @@ RLK_207e RLK_207 - conditional self -
 RLK_527e2 RLK_527 U temporary self -
 RLK_656e RLK_656 - temporary self -
 RLK_706e3 RLK_706 - permanent self -
+RLK_919e RLK_919 - temporary both TAG_SCRIPT_DATA_NUM_2:2
 SCH_158e SCH_158 - conditional self -
 SCH_233e SCH_233 - conditional self -
 SCH_237e SCH_237 - conditional self -
@@ -160,6 +166,7 @@ TOY_383e TOY_383 - permanent self -
 TOY_501e TOY_501 - conditional self -
 TOY_512e1 TOY_512 - conditional self -
 TOY_521e TOY_521 - temporary self -
+TOY_529e1 TOY_529 - temporary both TAG_SCRIPT_DATA_NUM_1:-
 TOY_800e1 TOY_800 - temporary self -
 TOY_850e TOY_850 - temporary self -
 TRL_302e TRL_302 - temporary self -
@@ -222,8 +229,8 @@ fn target(word: &str) -> PlayerEffectTarget {
     }
 }
 
-/// `标签:总数[:countdown]` → `(tag, total, countdown)`。
-fn progress(word: &str) -> Option<(ScriptDataTag, i64, bool)> {
+/// `标签:总数[:countdown]` → `(tag, total, countdown)`；总数写 `-` 表示没有总数（原样显示值）。
+fn progress(word: &str) -> Option<(ScriptDataTag, Option<i64>, bool)> {
     if word == "-" {
         return None;
     }
@@ -233,7 +240,10 @@ fn progress(word: &str) -> Option<(ScriptDataTag, i64, bool)> {
         "TAG_SCRIPT_DATA_NUM_2" => ScriptDataTag::Num2,
         other => panic!("未知进度标签 {other}"),
     };
-    let total = parts[1].parse().expect("进度总数");
+    let total = match parts[1] {
+        "-" => None,
+        n => Some(n.parse().expect("进度总数")),
+    };
     Some((tag, total, parts.get(2) == Some(&"countdown")))
 }
 
@@ -274,7 +284,7 @@ fn player_effects_match_the_locked_table() {
             problems.push(format!("{id}：表里 {got:?} ≠ 锁表 {want:?}"));
         }
     }
-    assert_eq!(seen.len(), 158, "锁表行数");
+    assert_eq!(seen.len(), 160, "锁表行数");
     let (ok, bad) = rules.rule_tables_checked();
     assert!(bad.is_empty(), "{bad:?}");
     let registered = ok

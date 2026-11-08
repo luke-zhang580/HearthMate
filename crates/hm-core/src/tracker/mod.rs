@@ -1949,6 +1949,10 @@ impl Tracker {
     /// `AvianaElunesChosenTurnCounter` / `TyrandeSpellsPlayedCounter`). With more than one live copy
     /// of the enchantment on that side HDT stops counting too, so none is given. A live enchantment
     /// without the tag reads 0: definitions do not print zero values.
+    ///
+    /// A rule without a total shows the script value as it is (HDT 2698623
+    /// `Counters/WheelOfDeathTurnsCounter.cs` prints the bare number); with a total the row reads
+    /// 「x/y」 (`Counters/AnachronosTurnCounter.cs` prints `n / 2`).
     fn effect_progress(
         &self,
         entity_id: i64,
@@ -1958,7 +1962,7 @@ impl Tracker {
     ) -> Option<crate::types::UiText> {
         use crate::rules::deck_affect::ScriptDataTag;
         use crate::types::UiText;
-        if rule.total <= 0 {
+        if rule.total.is_some_and(|total| total <= 0) {
             return None;
         }
         let live = self
@@ -1983,17 +1987,15 @@ impl Tracker {
             ScriptDataTag::Num2 => &self.cs.script_data_num2,
         };
         let value = values.get(&entity_id).copied().unwrap_or(0);
-        let done = if rule.countdown {
-            rule.total - value
-        } else {
-            value
-        }
-        .clamp(0, rule.total);
+        let Some(total) = rule.total else {
+            return Some(UiText::raw(value.to_string()));
+        };
+        let done = if rule.countdown { total - value } else { value }.clamp(0, total);
         Some(UiText::with_vars(
             "overlay.questProgress",
             [
                 ("x", UiText::raw(done.to_string())),
-                ("y", UiText::raw(rule.total.to_string())),
+                ("y", UiText::raw(total.to_string())),
             ],
         ))
     }

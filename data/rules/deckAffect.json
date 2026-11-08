@@ -2,8 +2,8 @@
   "schema": "hearthmate.rules.deckAffect/1",
   "gameBuild": "256589",
   "generatedAt": "2026-09-19",
-  "src": "HSJSON enUS cards.json; delta reviewed against HSJSON 256589 and https://github.com/HearthSim/hsdata/blob/31b034c26f24b8a66ece845ffd03c1ca397b9a02/CardDefs.xml; variant identities: HDT@2698623dc0e91491671a614ae176f9db68831aa7 and HSJSON 256589 card text (2026-11-05); deck highlights: HDT@2698623dc0e91491671a614ae176f9db68831aa7 ICardWithHighlight and HSJSON 256589 enUS/zhCN card text (2026-11-06); Rafaams for TIME_005t2: CardDefs 256589 tag 3928 (the 11 TIME_005 cards, 2026-11-07); TD-E-109 (2026-11-07): passiveHeroPowers BE_004p (HSJSON 256589 HERO_POWER), formerly hardcoded in hm-core tracker/constructed.rs; grantedMechanics (H-119): HSJSON 256589 enUS card text of DRG_235e / LOOT_500e and their sources DRG_235 / LOOT_500, cross-checked against Firestone CDN cards_zhCN; every ENCHANTMENT whose text has Deathrattle and whose source card says \"in your hand\" was reviewed, the two are the only ones in constructed (2026-11-07)",
-  "verified": "2026-11-07",
+  "src": "HSJSON enUS cards.json; delta reviewed against HSJSON 256589 and https://github.com/HearthSim/hsdata/blob/31b034c26f24b8a66ece845ffd03c1ca397b9a02/CardDefs.xml; variant identities: HDT@2698623dc0e91491671a614ae176f9db68831aa7 and HSJSON 256589 card text (2026-11-05); deck highlights: HDT@2698623dc0e91491671a614ae176f9db68831aa7 ICardWithHighlight and HSJSON 256589 enUS/zhCN card text (2026-11-06); Rafaams for TIME_005t2: CardDefs 256589 tag 3928 (the 11 TIME_005 cards, 2026-11-07); TD-E-109 (2026-11-07): passiveHeroPowers BE_004p (HSJSON 256589 HERO_POWER), formerly hardcoded in hm-core tracker/constructed.rs; grantedMechanics (H-119): HSJSON 256589 enUS card text of DRG_235e / LOOT_500e and their sources DRG_235 / LOOT_500, cross-checked against Firestone CDN cards_zhCN; every ENCHANTMENT whose text has Deathrattle and whose source card says \"in your hand\" was reviewed, the two are the only ones in constructed (2026-11-07); turn counters TOY_529e1 / RLK_919e (progress without / with a total, target both): HDT@2698623dc0e91491671a614ae176f9db68831aa7 Counters/WheelOfDeathTurnsCounter.cs and Counters/AnachronosTurnCounter.cs, HSJSON 256589 card text, no local Power.log sample yet (2026-11-08)",
+  "verified": "2026-11-08",
   "rules": {
     "EX1_145": {
       "affect": "costReduce",
@@ -544,6 +544,13 @@
       "cardId": "RLK_706",
       "unique": false
     },
+    "RLK_919e": {
+      "cardId": "RLK_919",
+      "unique": false,
+      "mode": "temporary",
+      "target": "both",
+      "progress": { "tag": "TAG_SCRIPT_DATA_NUM_2", "total": 2 }
+    },
     "SCH_158e": {
       "cardId": "SCH_158",
       "unique": false,
@@ -706,6 +713,13 @@
       "cardId": "TOY_521",
       "unique": false,
       "mode": "temporary"
+    },
+    "TOY_529e1": {
+      "cardId": "TOY_529",
+      "unique": false,
+      "mode": "temporary",
+      "target": "both",
+      "progress": { "tag": "TAG_SCRIPT_DATA_NUM_1" }
     },
     "TOY_800e1": {
       "cardId": "TOY_800",

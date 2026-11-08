@@ -993,11 +993,11 @@ fn player_effects() {
             ("unique", ""),
         ],
     );
-    eq!(rows.len() => 158);
-    // Inventory lock (HDT EffectSystem list plus the Aviana / Tyrande counters, sorted rows + LF).
-    // The lifecycle takes mode / target from this data, so two rows are pinned to card text:
-    // Loatheb (enemy), King Tide (both players).
-    eq!(hm_core::util::sha256_hex(format!("{}\n",rows.join("\n")).as_bytes()) => "9500a9360799ce2fcab79f14a3606bfa6241c78fe564bc4cf63695c95e1f4fd5");
+    eq!(rows.len() => 160);
+    // Inventory lock (HDT EffectSystem list plus the Aviana / Tyrande / Wheel of Death / Anachronos
+    // counters, sorted rows + LF). The lifecycle takes mode / target from this data, so two rows are
+    // pinned to card text: Loatheb (enemy), King Tide (both players).
+    eq!(hm_core::util::sha256_hex(format!("{}\n",rows.join("\n")).as_bytes()) => "aa0b2aabeb919a44f4752e0d611d976c3a78fe5603019083f41d04bc6f8ae98d");
     for (id, want) in rows![("FP1_030e", "temporary enemy"); ("VAC_524e", "temporary both")] {
         eq!(format!("{} {}", field(&rules[id], "mode", ""), field(&rules[id], "target", "")) => want, "{id}");
     }
