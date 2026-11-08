@@ -1074,27 +1074,29 @@ fn net_line(input: &StatusInput<'_>) -> Option<Line> {
     Some(line.tip((!tips.is_empty()).then(|| UiText::join(tips, "\n"))))
 }
 
-/// 冷启动追赶进度（`app.ts` 的 `renderCatchupRow`，C2-08）：过程提示，info。
+/// 冷启动追赶进度：过程提示，info。总量未知（`bytes_total <= 0`）时只写阶段，不写 MB 与百分比。
 fn catchup_line(hs: &HsVM) -> Option<Line> {
     let c = hs.catchup.as_ref()?;
-    let total = c.bytes_total.max(0);
-    let pct = if total > 0 {
-        ((c.bytes_done as f64 / total as f64) * 100.0)
-            .floor()
-            .min(100.0)
-    } else {
-        0.0
-    };
-    let phase = match c.phase {
+    let phase = k(match c.phase {
         CatchupPhase::Scan => "status.catchup.scan",
         CatchupPhase::Replay => "status.catchup.replay",
-    };
+    });
+    let total = c.bytes_total;
+    if total <= 0 {
+        return Some(Line::new(
+            StatusTone::Info,
+            UiText::with_vars("status.catchup.preparing", [("phase", phase)]),
+        ));
+    }
+    let pct = ((c.bytes_done as f64 / total as f64) * 100.0)
+        .floor()
+        .min(100.0);
     Some(Line::new(
         StatusTone::Info,
         UiText::with_vars(
             "status.catchup.progress",
             [
-                ("phase", k(phase)),
+                ("phase", phase),
                 ("done", UiText::raw(mb_text(c.bytes_done))),
                 ("total", UiText::raw(mb_text(total))),
                 ("pct", UiText::raw(pct.to_string())),
@@ -3756,7 +3758,7 @@ mod tests {
         assert!(fx.row("st-pending-matches").is_none(), "计数 0 当作没丢");
     }
 
-    /// 冷启动追赶（C2-08）：info，阶段 / MB / 百分比。
+    /// 冷启动追赶：info，阶段 / MB / 百分比。
     #[test]
     fn catchup_row_progress() {
         let mut fx = Fx::healthy();
@@ -3771,6 +3773,54 @@ mod tests {
             "status.catchup.progress|phase=status.catchup.replay,done=1.3,total=5.0,pct=25"
         );
         assert_eq!(row.tone, StatusTone::Info);
+    }
+
+    /// 冷启动追赶总量未知（`bytes_total <= 0`）：只写阶段，不写 MB 与百分比。
+    #[test]
+    fn catchup_row_without_total_shows_phase_only() {
+        let mut fx = Fx::healthy();
+        for (phase, key, total) in [
+            (CatchupPhase::Scan, "status.catchup.scan", 0),
+            (CatchupPhase::Replay, "status.catchup.replay", -1),
+        ] {
+            fx.hs.catchup = Some(CatchupVM {
+                phase,
+                bytes_done: 1_310_720,
+                bytes_total: total,
+            });
+            let row = fx.row("st-catchup").expect("露出");
+            assert_eq!(
+                render(&row.text),
+                format!("status.catchup.preparing|phase={key}")
+            );
+            assert_eq!(row.tone, StatusTone::Info);
+        }
+    }
+
+    /// 冷启动追赶总量已知：哪怕只有 1 字节也照原句写数字与百分比（已做超过总量时封顶 100）。
+    #[test]
+    fn catchup_row_with_total_keeps_progress_sentence() {
+        let mut fx = Fx::healthy();
+        fx.hs.catchup = Some(CatchupVM {
+            phase: CatchupPhase::Scan,
+            bytes_done: 0,
+            bytes_total: 1,
+        });
+        let row = fx.row("st-catchup").expect("露出");
+        assert_eq!(
+            render(&row.text),
+            "status.catchup.progress|phase=status.catchup.scan,done=0.0,total=0.0,pct=0"
+        );
+        fx.hs.catchup = Some(CatchupVM {
+            phase: CatchupPhase::Replay,
+            bytes_done: 6_291_456,
+            bytes_total: 5_242_880,
+        });
+        let row = fx.row("st-catchup").expect("露出");
+        assert_eq!(
+            render(&row.text),
+            "status.catchup.progress|phase=status.catchup.replay,done=6.0,total=5.0,pct=100"
+        );
     }
 
     /// 集成行：OBS 动作按成因、Twitch 登录失败复述原文、浏览器源 token 重生成去设置。

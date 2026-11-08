@@ -1830,6 +1830,7 @@
   "onboard.privacy.cloudHint": "从 Firestone（static.zerotoheroes.com）下载公开的环境统计；对方服务器只能看到下载请求本身（如 IP 地址）。关掉后竞技场入组胜率 / 选取率、环境卡组与战棋统计不再显示，记牌与战绩照常。",
   "status.catchup": "日志追赶",
   "status.catchup.progress": "正在追赶历史日志：{phase} {done} / {total} MB（{pct}%）",
+  "status.catchup.preparing": "正在追赶历史日志：{phase}…",
   "status.catchup.scan": "扫描",
   "status.catchup.replay": "回放",
   "settings.restoreGuide.title": "从备份恢复战绩与设置",

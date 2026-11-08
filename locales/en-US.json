@@ -1830,6 +1830,7 @@
   "onboard.privacy.cloudHint": "Downloads public meta stats from Firestone (static.zerotoheroes.com); their server only sees the download request itself (such as your IP address). Turned off, Arena pick win rates / pick rates, meta decks and Battlegrounds stats go away; tracking and match history keep working.",
   "status.catchup": "Log catch-up",
   "status.catchup.progress": "Catching up on earlier logs: {phase} {done} / {total} MB ({pct}%)",
+  "status.catchup.preparing": "Catching up on earlier logs: {phase}…",
   "status.catchup.scan": "scanning",
   "status.catchup.replay": "replaying",
   "settings.restoreGuide.title": "Restore matches and settings from a backup",
