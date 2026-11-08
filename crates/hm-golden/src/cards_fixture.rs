@@ -1,7 +1,7 @@
-//! 金标对拍用的卡库（**仅测试**）：种子类 case 的内存卡库 [`FixtureCardsDb`]，以及把快照直接注入
+//! 金标对拍用的卡库（**仅测试**）：种子类 case 的内存卡库 [`FixtureCardsDb`](crate::cards_fixture::FixtureCardsDb)，以及把快照直接注入
 //! **生产卡库**（`hm_data::cards::CardsDb`）的入口。
 //!
-//! [`FixtureCardsDb`] 只实现卡库里被 tracker / 战棋用到的那一面；
+//! [`FixtureCardsDb`](crate::cards_fixture::FixtureCardsDb) 只实现卡库里被 tracker / 战棋用到的那一面；
 //! 它存在的理由是 `"fake"` case 的卡表是导出器录下的**种子操作序列**，生产库没有对应的注入点。
 //! 原战棋包的 `cards.rs`（`GoldenCardsDb`，只实现战棋三项、构筑面留空）与本文件功能重叠，已删除。
 //!
@@ -9,10 +9,10 @@
 //!
 //! | `meta.cardsDb` | 来源 | 构造 |
 //! | --- | --- | --- |
-//! | `"fake"` | 同目录 `cards.json`（**可重放的种子操作序列**） | [`FixtureCardsDb::from_seed_file`] |
-//! | `"snapshot"` | 固定历史 `fixtures/golden/cards/cards-snapshot-255026.json.gz` | 生产卡库 [`replay_production_db`] |
+//! | `"fake"` | 同目录 `cards.json`（**可重放的种子操作序列**） | [`FixtureCardsDb::from_seed_file`](crate::cards_fixture::FixtureCardsDb::from_seed_file) |
+//! | `"snapshot"` | 固定历史 `fixtures/golden/cards/cards-snapshot-255026.json.gz` | 生产卡库 `replay_production_db`（需启用 `test-support`） |
 //!
-//! [`FixtureCardsDb::from_snapshot`] 仍在：`tests/cards_db_parity.rs` 用它与生产库逐项对拍（夹具若被简化过头，
+//! [`FixtureCardsDb::from_snapshot`](crate::cards_fixture::FixtureCardsDb::from_snapshot) 仍在：`tests/cards_db_parity.rs` 用它与生产库逐项对拍（夹具若被简化过头，
 //! 那条测试先红），`tests/rules.rs` 用它核对规则表里的卡 id。
 //!
 //! 种子操作只有两种（导出器录的就是这两个注入点）：
@@ -133,7 +133,7 @@ impl FixtureCardsDb {
 
     /// 从 zhCN 快照文件建库，并叠加 `hm_data` 机制补充表里该 build 的条目。喂的是随包快照：
     /// `tests/cards_db_parity.rs` 拿它与生产库逐项对拍，`tests/rules.rs` 拿它核对规则表里的卡 id；
-    /// 金标 `meta.cardsDb == "snapshot"` 的重放走生产库 [`replay_production_db`]。
+    /// 金标 `meta.cardsDb == "snapshot"` 的重放走生产库 `replay_production_db`（需启用 `test-support`）。
     pub fn from_snapshot(path: &Path) -> Result<Self, String> {
         let bytes = std::fs::read(path).map_err(|e| format!("{}: {e}", path.display()))?;
         let mut gz = flate2::read::GzDecoder::new(&bytes[..]);
