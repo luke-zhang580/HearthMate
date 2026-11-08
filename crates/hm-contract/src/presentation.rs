@@ -5,9 +5,9 @@ use serde::{Deserialize, Serialize};
 
 use crate::macros::contract;
 
-/// 状态页一行的色档（`.kv` 行类；TS `app.ts` 的六态里状态行实际写出的五态，`sample` 不用于状态行）。
+/// 状态页一行的色档（`.kv` 行类；`sample` 不用于状态行）。
 ///
-/// 缺省 `info`：同 TS `stateKind('')`（无状态的说明行）。只有 `err` / `warn` / `unknown` 计入健康汇总。
+/// 缺省 `info`（无状态的说明行）。只有 `err` / `warn` / `unknown` 计入健康汇总。
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Default, Serialize, Deserialize)]
 pub enum StatusTone {
     #[serde(rename = "ok")]
@@ -41,7 +41,7 @@ pub enum UiTextFormat {
 contract! {
     /// 一段由宿主定稿的界面文案：键 + 变量，渲染层只取词插值，不拼句。
     ///
-    /// 渲染规则（按字段先到先得，与 TS `shared/i18n.ts` 的 `t` / `fmt` / `fmtPlural` 同口径）：
+    /// 渲染规则（按字段先到先得）：
     /// 1. `parts` 有值：各段依次渲染，以分隔连接——`sepKey` 有值用 `t(sepKey)`，否则 `sep`（缺省空串）；
     /// 2. `key` 有值：字典里**没有**这个键且给了 `fallback` → 渲染 `fallback`；否则 `plural` 有值 →
     ///    `fmtPlural(key, plural, vars)`（`{n}` = `plural`，英文 n = 1 取 `<key>.one`），`vars` 有值 →
@@ -59,7 +59,7 @@ contract! {
         /// 走复数时的计数（`fmtPlural(key, n, vars)`）
         #[serde(skip_serializing_if = "Option::is_none")]
         pub plural: Option<i64>,
-        /// 字典里没有 `key` 时改用这段（TS `state.i18n[key] ?? fmtOr(…)` 一类回退）
+        /// 字典里没有 `key` 时改用这段
         #[serde(skip_serializing_if = "Option::is_none")]
         pub fallback: Option<Box<UiText>>,
         /// 原样文本

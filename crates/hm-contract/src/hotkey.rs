@@ -1,8 +1,7 @@
 //! 全局热键的捕获与加速键口径：**纯函数、无 IO**。
 //!
-//! 原在渲染层 `src/renderer/src/appSettings.ts` 的热键捕获段（`mainKeyOf` / `HOTKEY_NAMED_KEYS` / `accelFromEvent`、
-//! 捕获框 keydown 的 Escape / Backspace / Delete 分支、本应用内重复判定 `normAccel` / `hotkeyClashLabel`）与宿主
-//! `hm-app::policy` 的加速键归一（`normalize_hotkey_accel`）。
+//! 包括热键捕获（主键名、捕获框 keydown 的 Escape / Backspace / Delete 分支、本应用内重复判定）与
+//! 落盘值的加速键归一。
 //!
 //! 放在 `hm-contract`：设置页（`hm-ui`，wasm32）与宿主都直接调同一份——
 //!
@@ -132,7 +131,7 @@ pub fn main_key_of(code: &str) -> Option<&'static str> {
         .map(|&(_, key)| key)
 }
 
-/// F1–F24 的主键名（无修饰键也可单独成热键；TS `/^F\d{1,2}$/`）。
+/// F1–F24 的主键名（无修饰键也可单独成热键）。
 fn is_function_key(key: &str) -> bool {
     F_CODES.contains(&key)
 }
@@ -173,7 +172,7 @@ pub fn accel_from_event(ev: &HotkeyKeydown<'_>) -> Option<String> {
     Some(parts.join("+"))
 }
 
-/// 捕获框（已进入捕获态）对一次 keydown 的处理结论（TS `bindOneHotkeyInput` 的 keydown 监听）。渲染层一律先
+/// 捕获框（已进入捕获态）对一次 keydown 的处理结论。渲染层一律先
 /// `preventDefault()`。
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum HotkeyCapture {
@@ -181,13 +180,13 @@ pub enum HotkeyCapture {
     Cancel,
     /// Backspace / Delete：退出捕获态；本行已有值时弹「清空热键」确认（`confirmHotkeyClear`），本来就空则直接失焦
     Clear,
-    /// 录到一个组合：先查本应用内重复（[`hotkey_clash`]，IR2-G-22：重复则就地提示、不写入），否则写进本行的设置键
+    /// 录到一个组合：先查本应用内重复（[`hotkey_clash`]：重复则就地提示、不写入），否则写进本行的设置键
     Accel(String),
     /// 别的键（纯修饰键、裸字母……）：保持捕获态，什么也不做
     Ignore,
 }
 
-/// keydown → 捕获结论。判定顺序照 TS：先看 `key` 是不是 Escape，再看 Backspace / Delete（带修饰键也算），最后才按
+/// keydown → 捕获结论。判定顺序：先看 `key` 是不是 Escape，再看 Backspace / Delete（带修饰键也算），最后才按
 /// `code` 拼组合。
 #[must_use]
 pub fn capture_keydown(ev: &HotkeyKeydown<'_>) -> HotkeyCapture {
@@ -420,7 +419,7 @@ fn parse_key(token: &str) -> Option<&'static str> {
         .or_else(|| up.strip_prefix("NUM").and_then(numpad_code))
 }
 
-/// TS `normAccel`：段去空白、转小写、去空段，修饰键排序 + 主键（最后一段）在后。只在解析不了时兜底比较用。
+/// 文本归一：段去空白、转小写、去空段，修饰键排序 + 主键（最后一段）在后。只在解析不了时兜底比较用。
 fn norm_accel_text(accel: &str) -> String {
     let mut parts: Vec<String> = accel
         .split('+')
@@ -434,7 +433,7 @@ fn norm_accel_text(accel: &str) -> String {
 }
 
 /// 两个加速键是不是同一个组合：都解析得了按 [`ParsedAccel`] 比（= 宿主 `Shortcut::id()` 口径）；任一解析不了退回
-/// TS `normAccel` 的文本比较。空白串（未配置）与任何串都不算同一个。
+/// 文本归一后的比较（`norm_accel_text`）。空白串（未配置）与任何串都不算同一个。
 #[must_use]
 pub fn same_accel(a: &str, b: &str) -> bool {
     if a.trim().is_empty() || b.trim().is_empty() {
@@ -476,7 +475,7 @@ mod tests {
         }
     }
 
-    /// hotkeyCapture.test「IR2-C-02：回车记成 Enter」：`Ctrl+Enter`、`Alt+Shift+Enter`；裸回车不成热键。
+    /// 回车记成 Enter：`Ctrl+Enter`、`Alt+Shift+Enter`；裸回车不成热键。
     #[test]
     fn enter_is_captured_as_enter_not_return() {
         assert_eq!(main_key_of("Enter"), Some("Enter"));
@@ -657,7 +656,7 @@ mod tests {
         }
     }
 
-    /// 本应用内重复按解析口径判（与宿主去重同口径）；空值跳过；解析不了时退回 `normAccel` 文本比较。
+    /// 本应用内重复按解析口径判（与宿主去重同口径）；空值跳过；解析不了时退回 `norm_accel_text` 文本比较。
     #[test]
     fn clash_uses_the_host_dedup_rule() {
         assert!(

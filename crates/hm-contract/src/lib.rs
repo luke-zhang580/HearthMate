@@ -13,13 +13,13 @@
 //!   计算的构造辅助（`IpcResult::success` 一类）；带业务计算的派生留在 `hm-core`
 //!   （如 `hm_core::ipc::archive_summary_from_index`）。
 //! - 例外是几份**纯规则、无 IO** 的模块：[`deck_rules`]（组卡器的合法性、份数上限、
-//!   职业表、曲线分桶；不带 ICU——卡名比较器由调用方注入），以及批 3 设置页（M-08）的 [`counters_ui`]
+//!   职业表、曲线分桶；不带 ICU——卡名比较器由调用方注入），以及设置页的 [`counters_ui`]
 //!   （计数器三态表与待确认层）、[`hotkey`]（热键捕获与加速键口径）、[`prev_settings`]（「恢复上一个」快照槽位）。
 //!   它们要同时给 `hm-ui` 与宿主调，而 `hm-ui` 只依赖本 crate；宿主也直接从本 crate 引。
 //! - 同理的 [`skin`]：皮肤引擎（颜色解析 / 对比度 / 高级层校验 / 简单层派生 /
 //!   `--hm-*` 令牌表 / 预设）与宿主出的 `SkinFrameVM`。设置页编辑器（`hm-ui`）预览与宿主 `set-setting` /
-//!   `skin-import` 的校验共用这一份；不带 regex，TS 正则的口径手写等价扫描。
-//! - [`bg_panel`]（O-05）的两条随从池筛选规则（生效种族 / 种族比对）：筛选的选中值是视图状态、留在
+//!   `skin-import` 的校验共用这一份；不带 regex，颜色格式按手写扫描判定。
+//! - [`bg_panel`] 的两条随从池筛选规则（生效种族 / 种族比对）：筛选的选中值是视图状态、留在
 //!   `hm-ui`，判定口径放这里与契约同处。
 //! - [`settings_guard`]：设置写入两侧共用的判定（密钥占位、悬浮层可写键白名单、`OverlayAnchor::is_valid`、安装目录
 //!   形状）与代理地址形状的共享测试向量，宿主入口校验与界面即时校验调同一份。
@@ -50,7 +50,7 @@ pub mod counters;
 /// 渲染契约的顶层聚合与旧类型路径的兼容入口。
 pub mod types;
 
-/// IPC 返回形状（契约的一部分；D-1 / S7）。
+/// IPC 返回形状（契约的一部分）。
 pub mod ipc;
 
 /// 契约枚举的线上字面量往返（`as_str` / `from_key`）：孤儿规则要求 inherent impl 与类型同 crate。
@@ -78,7 +78,7 @@ pub mod prev_settings;
 /// 悬浮层计数徽章的契约（`AppState.counterBadges`）；宿主经 `hm_core::counters::badges` 产出。
 pub mod badges;
 
-/// 战绩页 / 卡组库卡片的展示投影（WASM 批 2 补缺）：四宫格行、战棋统计卡、原型对阵格、名次色档。
+/// 战绩页 / 卡组库卡片的展示投影：四宫格行、战棋统计卡、原型对阵格、名次色档。
 pub mod match_views;
 
 /// 战绩列表的全范围排序与稳定游标顺序，宿主和 WASM 使用同一规则。
@@ -112,12 +112,12 @@ pub mod deck_panel;
 /// 纯规则；宿主经 `hm_core::bg::panel` 判定并重导出。
 pub mod bg_panel;
 
-/// JS 内建语义口径的纯函数（NEW-r10-panels-03 起）：`toFixed`、`Math.round`、`String(number)`、`trim` 的空白集、
+/// JS 内建语义口径的纯函数：`toFixed`、`Math.round`、`String(number)`、`trim` 的空白集、
 /// `decodeURIComponent` 等各一份实现；宿主直接调，`hm-ui` 的 wasm 目标只调不走 Rust 浮点格式化的
 /// 那几个。
 pub mod jsfmt;
 
-/// cardId 集合前缀归一与多键互查（D-17 唯一实现，r15 从 `hm_core::card_id` 移来）：宿主经 `hm_core::card_id` 重导出，
+/// cardId 集合前缀归一与多键互查（全仓唯一实现，从 `hm_core::card_id` 移来）：宿主经 `hm_core::card_id` 重导出，
 /// `hm-ui` 卡牌大图 meta 行直接调，取代它此前逐行平移的副本。
 pub mod card_id;
 

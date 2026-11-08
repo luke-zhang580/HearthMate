@@ -17,8 +17,7 @@ use super::vars::{resolved_surface_tone, skin_to_css_vars, tile_surface_tone};
 use super::{SkinHost, SkinJson, SkinTone};
 use crate::skin::{SkinBase, SkinClassScheme, SkinSemanticScheme};
 
-/// 一个宿主窗口要注入的全部皮肤内容（渲染层注入器 `renderer/src/skin.ts` 的 `applySkinFromSettings`
-/// 写进 `documentElement` 的那些）。
+/// 一个宿主窗口要注入的全部皮肤内容（渲染层写进 `documentElement` 的那些）。
 #[derive(Debug, Clone, PartialEq, Default, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct SkinVM {
@@ -32,7 +31,7 @@ pub struct SkinVM {
     pub class_scheme: SkinClassScheme,
     /// `html[data-semantic-scheme]`
     pub semantic_scheme: SkinSemanticScheme,
-    /// `--panel-alpha`（§7.7 预设钳制后的悬浮层不透明度）；主窗缺省
+    /// `--panel-alpha`（预设钳制后的悬浮层不透明度）；主窗缺省
     #[serde(skip_serializing_if = "Option::is_none")]
     pub panel_alpha: Option<f64>,
 }
@@ -58,8 +57,8 @@ pub struct SkinFrameVM {
     pub auto_light: Option<SkinHostsVM>,
 }
 
-/// 简单层 + 高级层 → 生效皮肤（渲染层注入器的 `resolveSkin` 去掉令牌表那一半）：
-/// 预设打底 → 简单层 → 高级层（校验 `ok` 才采纳，§7.8 三层回退）。
+/// 简单层 + 高级层 → 生效皮肤（不含令牌表）：
+/// 预设打底 → 简单层 → 高级层（校验 `ok` 才采纳，三层回退）。
 #[must_use]
 pub fn resolve_skin(s: &SkinSettings, prefers_light: bool) -> SkinJson {
     let simple = derive_simple(s, prefers_light);

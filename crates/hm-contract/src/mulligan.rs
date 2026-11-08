@@ -73,7 +73,7 @@ contract! {
         pub advice_agree: i64,
         /// `kept_decided` 达到样本下限（`MulliganSummary.minSample`）；否则界面灰显「样本不足」
         pub reliable: bool,
-        /// 留牌率 `kept / offered`，0–100 整数（r10 补缺，TS `mulligan.ts` 的 `pctOrNull`；`get-match-summary`
+        /// 留牌率 `kept / offered`，0–100 整数（`get-match-summary`
         /// 回包附上，下同）；分母为 0 时缺省（写「—」）
         #[serde(default, skip_serializing_if = "Option::is_none")]
         pub keep_rate: Option<i64>,
@@ -115,7 +115,7 @@ contract! {
         pub reliable: bool,
         /// 按起手张次降序
         pub cards: Vec<MulliganCardStat>,
-        /// 胜率 `wins / decided`，0–100 整数（r10 补缺，TS `renderGroupLine`；`get-match-summary` 回包附上）；
+        /// 胜率 `wins / decided`，0–100 整数（`get-match-summary` 回包附上）；
         /// 没有分出胜负的局时缺省（写「—」）
         #[serde(default, skip_serializing_if = "Option::is_none")]
         pub win_rate: Option<i64>,

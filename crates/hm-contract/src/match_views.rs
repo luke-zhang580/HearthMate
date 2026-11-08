@@ -1,12 +1,11 @@
-//! 战绩页 / 卡组库各卡片的展示投影（WASM 批 2 补缺）。
+//! 战绩页 / 卡组库各卡片的展示投影。
 //!
-//! 批 2 的 hm-ui 页面有一批数值暂按 TS 公式在前端现算：
 //! 四宫格横条的胜率与色阶、战棋统计卡的场均与百分比、原型对阵格的胜率与色阶、战棋场均名次的形状阈值……
-//! 这一波由宿主（`hm_data::matches::panels` 等）按同一口径算好、附在回包上，hm-ui 只读。
+//! 由宿主（`hm_data::matches::panels` 等）统一算好、附在回包上，hm-ui 只读。
 //!
 //! 本模块拥有展示投影及共用的分桶行、胜率色阶；挂到聚合契约上的字段（`MatchSummary.barRows` / `bgStats`、
 //! `DeckStats.rateTone`、`ArchiveSummaryReply.monthRows` …）写在各自的结构体末尾，口径照
-//! [`crate::types`] 模块头：`Option` + `skip_serializing_if`（TS `f?: T`）。
+//! [`crate::types`] 模块头：`Option` + `skip_serializing_if`。
 
 use serde::{Deserialize, Serialize};
 
@@ -29,9 +28,8 @@ contract! {
     }
 }
 
-/// 胜率色阶：≥56 高 / ≥45 中 / 其余低，口径同 `src/shared/arena.ts` 的 `arenaOfferWrTone`
-/// （渲染层 `wrTone`）。线上字面量就是渲染层的 CSS 类名；形状通道一一对应（高 `good` / 中 `neutral` /
-/// 低 `bad`，即 `wrShapeClass`）。宿主由 `hm_data::matches::record::wr_tone` 算好随 VM 下发，
+/// 胜率色阶：≥56 高 / ≥45 中 / 其余低。线上字面量就是渲染层的 CSS 类名；形状通道一一对应（高 `good` / 中 `neutral` /
+/// 低 `bad`）。宿主由 `hm_data::matches::record::wr_tone` 算好随 VM 下发，
 /// 渲染层不再自己比阈值。
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Default, Serialize, Deserialize)]
 pub enum WrTone {
@@ -76,7 +74,7 @@ macro_rules! view_contract {
     };
 }
 
-/// 战棋场均名次的色档（TS `appMatches/ui.ts` 的 `placeShape`，§3.6）：≤3.5 好 / ≥5 差 / 其余中。
+/// 战棋场均名次的色档：≤3.5 好 / ≥5 差 / 其余中。
 ///
 /// 线上字面量就是渲染层的形状类名（`value shape good|neutral|bad`）。宿主由
 /// `hm_data::matches::record::place_tone` 算好随 VM 下发，渲染层不再自己比 3.5 / 5。
@@ -104,8 +102,7 @@ impl PlaceTone {
 }
 
 view_contract! {
-    /// 战绩页「分桶统计」四宫格（`MatchSummary.barRows`；TS `appMatches/charts.ts` 的 `renderMatchCharts`
-    /// 四宫格段 + `renderBarSummary` / `appendBarRow` / `durationOrdered`）：行序即展示顺序，胜率 / 色阶已算好。
+    /// 战绩页「分桶统计」四宫格（`MatchSummary.barRows`）：行序即展示顺序，胜率 / 色阶已算好。
     /// 只算非战棋局（摘要同口径）。
     pub struct MatchBarRowsVM {
         /// 我方职业：局数降序（同局数保持摘要顺序）
@@ -120,7 +117,7 @@ view_contract! {
 }
 
 view_contract! {
-    /// 战棋统计卡英雄表的一行（TS `charts.ts` 的 `renderBgStats` 英雄表、`bgInsights.ts` 的 `renderDuoHeroes`）。
+    /// 战棋统计卡英雄表的一行。
     pub struct MatchBgHeroRowVM {
         /// 基础英雄 id（摘要按基础英雄聚合的键）：单人表据此悬停出英雄大图
         pub card_id: String,
@@ -139,8 +136,7 @@ view_contract! {
 }
 
 view_contract! {
-    /// 战棋统计卡的一桶（单人 / Duo）：总览四格、名次墙与英雄表（TS `renderBgStats` 的单人段、
-    /// `bgInsights.ts` 的 `renderBgDuoOverview`）。
+    /// 战棋统计卡的一桶（单人 / Duo）：总览四格、名次墙与英雄表。
     pub struct MatchBgBucketStatsVM {
         pub games: i64,
         /// 有名次的局数

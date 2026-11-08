@@ -1,7 +1,7 @@
-//! 颜色工具（TS `skin.ts`「颜色工具」段）与 JS 语义垫片。
+//! 颜色工具与 JS 语义垫片。
 //!
-//! TS 版靠三条正则（`COLOR_BLOCKLIST` / `HEX_RE` / `RGB_RE`）与 `Number()` / `String(n)` / `Math.round`
-//! 定口径；本 crate 不用 regex（要进 wasm），这里逐条手写等价的扫描器。凡是 JS 内建语义与 Rust 默认不同、
+//! 颜色格式判定（黑名单片段 / 十六进制 / `rgb()`）与 `Number()` / `String(n)` / `Math.round`
+//! 的口径：本 crate 不用 regex（要进 wasm），这里逐条手写扫描器。凡是 JS 内建语义与 Rust 默认不同、
 //! 又会改变产出的地方都单独垫一层（数字解析之外都用 [`crate::jsfmt`] 那一份）：
 //!
 //! - **空白**：JS 的 `\s` / `String.prototype.trim` 认 WhiteSpace + LineTerminator（含 U+FEFF、不含
@@ -13,8 +13,6 @@
 //! - **取整**：`Math.round` 是「.5 往 +∞」（[`js_round`]），Rust 的 `f64::round` 是「.5 远离 0」。
 
 /// 一个颜色：0–255 通道（合成 / HSL 往返的中间值可带小数），`a` 为 0–1。
-///
-/// TS `interface Rgb { r; g; b; a }`。
 #[derive(Debug, Clone, Copy, PartialEq)]
 pub struct Rgb {
     pub r: f64,
@@ -30,7 +28,7 @@ impl Rgb {
         Rgb { r, g, b, a: 1.0 }
     }
 
-    /// 同色、换 alpha（TS 的 `{ ...c, a }`）。
+    /// 同色、换 alpha。
     #[must_use]
     pub const fn with_alpha(self, a: f64) -> Self {
         Rgb {
@@ -48,7 +46,7 @@ pub(crate) use crate::jsfmt::{
     is_js_space, js_number_to_string as js_num_str, js_round, js_trim, utf16_len,
 };
 
-/// TS 私有 `clamp`：有限数夹进 `[min, max]`，NaN / ±Infinity 一律落到 `min`。
+/// 有限数夹进 `[min, max]`，NaN / ±Infinity 一律落到 `min`。
 pub(crate) fn js_clamp(n: f64, min: f64, max: f64) -> f64 {
     if n.is_finite() {
         n.clamp(min, max)
@@ -140,7 +138,7 @@ fn is_str_decimal_literal(s: &str) -> bool {
 
 /* ───────────────────────── 解析 ───────────────────────── */
 
-/// §7.2 颜色白名单的黑名单片段（TS `COLOR_BLOCKLIST = /url\(|var\(|expression|calc\(|;|@|\/\*/i`）。
+/// 颜色白名单的黑名单片段（按 ASCII 小写后的子串比）。
 const COLOR_BLOCKLIST: [&str; 7] = ["url(", "var(", "expression", "calc(", ";", "@", "/*"];
 
 fn blocked(s: &str) -> bool {
@@ -148,7 +146,7 @@ fn blocked(s: &str) -> bool {
     COLOR_BLOCKLIST.iter().any(|p| lower.contains(p))
 }
 
-/// TS `HEX_RE`：`#` + 3 / 4 / 6 / 8 位十六进制（大小写不敏感）。
+/// `#` + 3 / 4 / 6 / 8 位十六进制（大小写不敏感）。
 fn parse_hex(s: &str) -> Option<Rgb> {
     let hex = s.strip_prefix('#')?;
     if !matches!(hex.len(), 3 | 4 | 6 | 8) || !hex.bytes().all(|b| b.is_ascii_hexdigit()) {
@@ -314,20 +312,20 @@ pub fn parse_color(value: &str) -> Option<Rgb> {
     })
 }
 
-/// 合法性检查（不关心值，只关心「能不能写进 CSS」；TS `isColor`）。
+/// 合法性检查（不关心值，只关心「能不能写进 CSS」）。
 #[must_use]
 pub fn is_color(value: &str) -> bool {
     parse_color(value).is_some()
 }
 
-/// `#rrggbb`（通道先取整、夹进 0–255；alpha 丢弃；TS 私有 `rgbToHex`）。
+/// `#rrggbb`（通道先取整、夹进 0–255；alpha 丢弃）。
 #[must_use]
 pub fn rgb_to_hex(c: Rgb) -> String {
     let h = |n: f64| js_round(n).clamp(0.0, 255.0) as u8;
     format!("#{:02x}{:02x}{:02x}", h(c.r), h(c.g), h(c.b))
 }
 
-/// `"r g b"` 三整数（§7.2：surfaceRgb / rowRgb / shadeRgb 只接受这种形式；TS `parseRgbTriple`）。
+/// `"r g b"` 三整数（surfaceRgb / rowRgb / shadeRgb 只接受这种形式）。
 ///
 /// 按空白切成恰好三段，每段按 `Number()` 读成 0–255 的整数（所以 `1e2`、`0x10` 也算），
 /// 回写成以单个空格分隔的十进制。
@@ -351,7 +349,7 @@ pub fn parse_rgb_triple(value: &str) -> Option<String> {
         })
 }
 
-/// 已校验过的 `"r g b"` 串 → 不透明色；缺段时按 `fallback` 补（TS `split(' ').map(Number)` + `?? 默认`）。
+/// 已校验过的 `"r g b"` 串 → 不透明色；缺段时按 `fallback` 补。
 pub(crate) fn triple_rgb(value: &str, fallback: (f64, f64, f64)) -> Rgb {
     let mut it = value.split(' ').map(js_number);
     Rgb::opaque(
@@ -466,7 +464,7 @@ pub(crate) fn hue_distance(a: f64, b: f64) -> f64 {
     }
 }
 
-/// §2.1.3 hue 守卫：两色「过近」= 色相差 < 30°，且不满足「色相差 ≥ 15° 且 HLS 明度差 ≥ .3」的明度豁免。
+/// hue 守卫：两色「过近」= 色相差 < 30°，且不满足「色相差 ≥ 15° 且 HLS 明度差 ≥ .3」的明度豁免。
 #[must_use]
 pub fn hue_too_close(a: Rgb, b: Rgb) -> bool {
     let ha = to_hsl(a);
@@ -479,7 +477,7 @@ pub fn hue_too_close(a: Rgb, b: Rgb) -> bool {
     !exempt
 }
 
-/// 同色相调明度（§7.2 对比度兜底的 L±20 与各派生档）：明度夹进 .03–.97，结果不透明。
+/// 同色相调明度（对比度兜底的 L±20 与各派生档）：明度夹进 .03–.97，结果不透明。
 pub(crate) fn adjust_lightness(c: Rgb, towards_light: bool, step: f64) -> Rgb {
     let hsl = to_hsl(c);
     let delta = if towards_light { step } else { -step };

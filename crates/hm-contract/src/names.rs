@@ -21,7 +21,7 @@ use crate::types::{
 };
 
 impl SpecialCounterId {
-    /// 序列化名（= TS 数组里的字面量，camelCase）。
+    /// 序列化名（camelCase；设置 `counterModes` 的键，不可改）。
     #[must_use]
     pub fn as_str(self) -> &'static str {
         use SpecialCounterId as C;

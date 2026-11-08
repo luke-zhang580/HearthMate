@@ -16,7 +16,7 @@
 //! | [`is_battlegrounds_duo`] | 含 `BATTLEGROUNDS_DUO` | `hm-core/bg/session.rs::bg_is_duo`、`hm-ui/pages/matches/store.rs::is_duo_type`，外加 `hm-core/tracker/{mod,constructed}.rs` 内联 |
 //! | [`is_arena_type`] | `GT_ARENA` / `GT_UNDERGROUND_ARENA` | `hm-core/tracker/{mod,constructed}.rs`、`hm-data/{arena/runs,cloud/parse}.rs`、`hm-ui/app/mod.rs::is_arena_game_type` |
 //! | [`is_mercenaries_type`] | `GT_MERCENARIES` 前缀 | `hm-core/tracker/model.rs` |
-//! | [`is_deckless_type`] | 战棋全部变体 + 佣兵（不用玩家构筑卡组的模式） | 新增（IR2-I-01） |
+//! | [`is_deckless_type`] | 战棋全部变体 + 佣兵（不用玩家构筑卡组的模式） | 新增 |
 //! | [`FormatType`] | `FT_*` 字面量 | `hm-core/tracker/secrets.rs`、`hm-data/matches/{view,pending}.rs` 内联 |
 
 /// 代码里按名字判断过的对局类型（其余取值原样留在字符串里，不强制归类）。

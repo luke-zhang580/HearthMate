@@ -849,7 +849,7 @@ fn derive_simple_background_modes() {
     assert_eq!(low.surface.image.mask, 0.3);
 }
 
-/// 九个内置预设都能产出完整 token 表，且 name 与 id 一致
+/// 全部内置预设都能产出完整 token 表，且 name 与 id 一致
 #[test]
 fn presets_produce_full_token_tables() {
     assert_eq!(PRESET_IDS.len(), 12);

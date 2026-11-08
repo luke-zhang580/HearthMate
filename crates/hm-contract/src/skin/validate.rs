@@ -1,4 +1,4 @@
-//! 高级层 JSON 校验（§7.2 / §7.8；TS `skin.ts`「校验」段的 `validateSkin`）。
+//! 高级层 JSON 校验。
 //!
 //! 三层回退：字段非法 → 回该字段默认（进 `errors`，整份 `ok = false`）；对比不足 → 同色相 L±20 → 回默认
 //! （令牌表派生时处理，进 `warnings`）；`schemaVersion` 高于当前 → 整份拒绝。
@@ -25,11 +25,11 @@ pub struct SkinValidation {
     pub tokens: SkinVars,
     pub warnings: Vec<SkinIssue>,
     pub errors: Vec<SkinIssue>,
-    /// 被忽略的未知键数量（§7.2：未知键忽略并列出计数；未知子树只计一次、不下钻）
+    /// 被忽略的未知键数量（未知键忽略并列出计数；未知子树只计一次、不下钻）
     pub unknown_keys: usize,
 }
 
-/// 底图来源：`asset:` 随包只读图（TS `IMAGE_SRC_ASSET = /^asset:[A-Za-z0-9._-]{1,64}\.(?:png|jpg|jpeg|webp)$/`）。
+/// 底图来源：`asset:` 随包只读图（形如 `/^asset:[A-Za-z0-9._-]{1,64}\.(?:png|jpg|jpeg|webp)$/`）。
 fn is_asset_src(src: &str) -> bool {
     let Some(name) = src.strip_prefix("asset:") else {
         return false;
@@ -79,7 +79,7 @@ fn count_unknown(raw: &Value, reference: &Value) -> usize {
         .sum()
 }
 
-/// 数值字段：是 JSON 数才夹进范围（TS `typeof x === 'number'` + `clamp`）。
+/// 数值字段：是 JSON 数才夹进范围。
 fn num_field(m: &Map<String, Value>, key: &str, min: f64, max: f64) -> Option<f64> {
     m.get(key)
         .and_then(Value::as_f64)
@@ -109,7 +109,7 @@ impl Checked {
     /// 允许写空串的颜色字段（契约：`accent.hover` / `accent.text` 空串 = 交给派生，`status.info` 空串 = 跟随强调色）。
     /// 空串原样保留、不进 `errors`；其余同 [`Self::color`]。普通模式「外观」改强调色时会把 hover / text 置空
     /// （`simple.rs`），旧口径把这份皮肤自己判成非法：专家模式「另存为预设」、导出再导入都被拦下
-    /// （wp17 真机 U-3，冒烟 W-U3 实测；TS 版同样如此）。
+    /// （真机实测；hm-browser 冒烟 `skin-save-preset` 覆盖）。
     fn derivable_color(&mut self, raw: Option<&Value>, path: &str) -> Option<SkinColor> {
         if raw.and_then(Value::as_str) == Some("") {
             return Some(SkinColor::single(""));
@@ -296,7 +296,7 @@ impl Checked {
             }
         }
         if let Some(v) = overlay.get("maskBg") {
-            // §3.9 硬拒绝：主播遮罩 alpha 恒 1，任何层不可覆盖
+            // 硬拒绝：主播遮罩 alpha 恒 1，任何层不可覆盖
             match v.as_str().and_then(|s| parse_color(s).map(|c| (s, c))) {
                 None => self
                     .errors
@@ -434,7 +434,7 @@ fn check_value(raw: &Value, fallback: &SkinJson) -> Result<Checked, SkinIssue> {
     Ok(c)
 }
 
-/// 出厂皮肤的 JSON 树（未知键计数的参照；键集与 TS `DEFAULT_SKIN` 相同）。
+/// 出厂皮肤的 JSON 树（未知键计数的参照）。
 ///
 /// 给 `null` 会让任何皮肤都数不出未知键，所以失败要响亮。
 fn default_skin_tree() -> &'static Value {
@@ -487,7 +487,7 @@ fn finish(checked: Result<Checked, SkinIssue>, fallback: &SkinJson) -> SkinValid
     }
 }
 
-/// 高级层 JSON 文本校验（TS `validateSkin(string, fallback)`）。`fallback` 通常是简单层派生的皮肤
+/// 高级层 JSON 文本校验。`fallback` 通常是简单层派生的皮肤
 /// （[`super::derive_simple`]），非法字段回落到它的值；整份拒绝时原样返回它。
 #[must_use]
 pub fn validate_skin_str(input: &str, fallback: &SkinJson) -> SkinValidation {
@@ -497,7 +497,7 @@ pub fn validate_skin_str(input: &str, fallback: &SkinJson) -> SkinValidation {
     )
 }
 
-/// 已解析的高级层对象校验（TS `validateSkin(object, fallback)`）。
+/// 已解析的高级层对象校验。
 #[must_use]
 pub fn validate_skin_value(raw: &Value, fallback: &SkinJson) -> SkinValidation {
     finish(check_value(raw, fallback), fallback)
@@ -516,7 +516,7 @@ pub fn advanced_json_accepted(text: &str) -> bool {
 /// 宿主写入闸的原因（随 `skin-import` / `set-setting` / `restore-prev-settings` 的回包下发）。
 ///
 /// 放行（两档基底任一 `ok`，口径见 [`advanced_json_accepted`]）回空表；不放行时回**深色基底（出厂基底）那一档**的
-/// `errors`——与 TS `validateSkin(text, fallback).errors` 同码同参（`fallback` 是深色基底时逐条相同；整份拒绝时是那一条
+/// `errors`——与 [`validate_skin_str`]`(text, fallback).errors` 同码同参（`fallback` 是深色基底时逐条相同；整份拒绝时是那一条
 /// 原因：体积 / 解析 / 非对象 / schemaVersion）。只收 `errors`：`warnings` 不挡写入，渲染层本地校验时自会列出。
 #[must_use]
 pub fn advanced_json_issues(text: &str) -> Vec<SkinIssue> {

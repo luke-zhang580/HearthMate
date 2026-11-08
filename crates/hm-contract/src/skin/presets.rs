@@ -1,5 +1,4 @@
-//! 默认皮肤、九个内置预设、语义层表与局内 alpha 钳制（TS `skin.ts`「语义层表 / 默认皮肤 / 职业色 /
-//! 局内钳制」段）。
+//! 默认皮肤、内置预设、语义层表、职业色与局内 alpha 钳制。
 
 use std::sync::OnceLock;
 
@@ -52,7 +51,7 @@ const CLASS_COLORS_LIGHT: [(&str, &str); 5] = [
     ("ROGUE", "#b8a52e"),
 ];
 
-/// 某方案的职业色表（TS `CLASS_COLORS[scheme]`，键为大写职业名）。
+/// 某方案的职业色表（键为大写职业名）。
 #[must_use]
 pub fn class_colors(scheme: SkinClassScheme) -> &'static [(&'static str, &'static str)] {
     match scheme {
@@ -84,7 +83,7 @@ pub fn class_color(klass: &str, scheme: SkinClassScheme, base: SkinTone) -> &'st
         .unwrap_or("#7f8fa6")
 }
 
-/// 一套语义色方案（TS `SEMANTIC_SCHEMES[scheme]`）；`warn` 有值表示该方案下 warn 必须换色。
+/// 一套语义色方案；`warn` 有值表示该方案下 warn 必须换色。
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub struct SemanticSchemeColors {
     pub ok: &'static str,
@@ -252,7 +251,7 @@ fn one(v: &str) -> SkinColor {
     SkinColor::single(v)
 }
 
-/// 内置预设 → 完整皮肤（TS `presetSkin`：只写与默认不同的部分，在默认皮肤上逐键覆盖）。
+/// 内置预设 → 完整皮肤（预设只写与默认不同的部分，在默认皮肤上逐键覆盖）。
 /// 未知 id 回默认皮肤。
 #[must_use]
 pub fn preset_skin(id: &str) -> SkinJson {

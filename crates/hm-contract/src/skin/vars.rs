@@ -1,7 +1,7 @@
-//! 完整皮肤 → `--hm-*` 令牌表（TS `skin.ts`「SkinJson → --hm-*」段的 `skinToCssVars` 及其护栏）。
+//! 完整皮肤 → `--hm-*` 令牌表（[`skin_to_css_vars`] 及其护栏）。
 //!
 //! 本模块只产出令牌的**字符串值**，不碰 DOM：仍在用的旧名（`--surface / --accent / --radius-sm …`）
-//! 由 tokens.css C 段 `var()` 自动跟随，这里**不写旧名**（§7.5）。
+//! 由 tokens.css C 段 `var()` 自动跟随，这里**不写旧名**。
 
 use super::color::{
     adjust_lightness, hue_distance, hue_of, js_clamp, js_num_str, js_round, triple_rgb,
@@ -303,7 +303,7 @@ impl Guard<'_> {
         }
     }
 
-    /// 对比度兜底（§7.2）：< 3:1 时同色相 L±20，仍不足回 `fallback` 并提示。
+    /// 对比度兜底：< 3:1 时同色相 L±20，仍不足回 `fallback` 并提示。
     fn ensure_contrast(&mut self, value: &str, bg: Rgb, fallback: &str, path: &str) -> String {
         let Some(c) = parse_color(value) else {
             return fallback.to_string();
@@ -392,7 +392,7 @@ pub fn tile_surface_tone(skin: &SkinJson, host: SkinHost) -> SkinTone {
 
 /* ───────────────────────── 令牌表 ───────────────────────── */
 
-/// 令牌表构建器（插入序即输出序；同名再写保持原位，与 JS 对象一致）。
+/// 令牌表构建器（插入序即输出序；同名再写保持原位）。
 struct Out(SkinVars);
 
 impl Out {
@@ -612,7 +612,7 @@ fn semantic(cx: &Ctx<'_>) -> Semantic {
     }
 }
 
-/// 强调色 + hue 守卫（§2.1.3）+ 对比度兜底 + 主窗图标护栏。改写 `sem.warn`（琥珀回退）。
+/// 强调色 + hue 守卫 + 对比度兜底 + 主窗图标护栏。改写 `sem.warn`（琥珀回退）。
 fn accent_color(cx: &Ctx<'_>, out: &Out, sem: &mut Semantic, guard: &mut Guard<'_>) -> String {
     let skin = cx.skin;
     let d = def();
@@ -765,7 +765,7 @@ fn status_vars(cx: &Ctx<'_>, out: &mut Out, sem: &Semantic, accent: &str, guard:
     out.set("--hm-wr-low", "var(--hm-err)");
 }
 
-/// `--hm-stage-*`：舞台格（固定 `--hm-stage-bg`）上的文字 / 语义色 / 细线（§6.12 / §7.7）。
+/// `--hm-stage-*`：舞台格（固定 `--hm-stage-bg`）上的文字 / 语义色 / 细线。
 ///
 /// 舞台底是半透明的，背后是游戏画面：明暗按「叠在中灰上」判。皮肤与舞台同向时直接抄已算好的那套
 /// （深色皮肤零变化）；反向时按同向皮肤的口径重算一套（浅色皮肤下的舞台与深色皮肤下同色）。
@@ -892,7 +892,7 @@ fn stage_status_raw(
     }
 }
 
-/// 悬浮层面、底图层（§7.6）、圆角与动效。
+/// 悬浮层面、底图层、圆角与动效。
 fn tail_vars(cx: &Ctx<'_>, out: &mut Out) {
     let skin = cx.skin;
     let ov = &skin.overlay;
@@ -967,7 +967,7 @@ fn tail_vars(cx: &Ctx<'_>, out: &mut Out) {
 /// 完整皮肤 → `--hm-*` 表。
 ///
 /// `host` 决定表面 RGB、对比底与底图层取主窗还是悬浮层的那一份；`Solo` 与 `Overlay` 同表。
-/// `warnings` 给了就收集回退 / 守卫产生的提示（§7.8 回退原因行）。
+/// `warnings` 给了就收集回退 / 守卫产生的提示（回退原因行）。
 #[must_use]
 pub fn skin_to_css_vars(
     skin: &SkinJson,

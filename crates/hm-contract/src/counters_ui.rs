@@ -1,17 +1,14 @@
 //! 设置页「计数器」组的纯规则：
-//! 57 个专用计数器 × 我方 / 对手的三态表、待确认写入层、按 tone 分的五个小节与「已改动」计数。
-//!
-//! 原在渲染层 `src/renderer/src/settingsCounters.ts`（表的构建、待确认层、小节标题）与 `src/shared/counters.ts`
-//! （tone 分类表、对手侧可得表、`counterVisSelectValue`）、`src/shared/uiMode.ts`（`uiModeCounterModes`）。
+//! 专用计数器 × 我方 / 对手的三态表、待确认写入层、按 tone 分的五个小节与「已改动」计数。
 //!
 //! # 为什么是纯函数而不是宿主 VM
 //!
-//! 表上每一格的「当前值」= **落盘值 ⊕ 渲染层待确认层**（用户刚改、`set-setting` 还没回流的那几格，TS
-//! `pendingCounterModes`）。待确认层只存在于窗口里，宿主看不见；小节标题「已改动 n 项」要跟着本地待确认层先变、
-//! 不等 IPC 往返（TS `syncToneFolds` 在 change 里就调）。所以表的派生放在这里：`hm-ui` 持有
+//! 表上每一格的「当前值」= **落盘值 ⊕ 渲染层待确认层**（用户刚改、`set-setting` 还没回流的那几格）。
+//! 待确认层只存在于窗口里，宿主看不见；小节标题「已改动 n 项」要跟着本地待确认层先变、
+//! 不等 IPC 往返。所以表的派生放在这里：`hm-ui` 持有
 //! [`PendingCounterModes`]，每帧调 [`counter_table`]；宿主 `set-ui-mode` 拼专家补丁时读的是同一份
-//! [`ui_mode_counter_modes`] / [`counter_side_available`]（`hm_domain::onboarding` 直接调，
-//! 口径与 w2-host-status 的计数器补丁是同一份代码），待确认层随请求的 `pendingCounterModes` 带过去
+//! [`ui_mode_counter_modes`] / [`counter_side_available`]（`hm_domain::onboarding` 直接调），
+//! 待确认层随请求的 `pendingCounterModes` 带过去
 //! （[`PendingCounterModes::overrides`]）。
 //!
 //! 与本 crate 其余模块同约束：不做 IO、不读时钟；只依赖本 crate 的契约类型。
@@ -24,9 +21,9 @@ use crate::types::{
 
 /* ───────────────────────────── 五个小节（tone） ───────────────────────────── */
 
-/// 设置页「计数器」组的五个小节（规范 §5.7：回合 / 对局 / 资源 / 部落 / 卡牌）。
+/// 设置页「计数器」组的五个小节（回合 / 对局 / 资源 / 部落 / 卡牌）。
 ///
-/// TS 叫 `CounterTone`；悬浮层徽章另有自己的 tone（把「对局」叫 `game`），这里改叫 section 免得两份类型撞名。
+/// 悬浮层徽章另有自己的 tone（把「对局」叫 `game`），这里叫 section 免得两份类型撞名。
 /// [`CounterSection::as_str`] 即 `index.html` 的 `data-tone` 值。
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
 pub enum CounterSection {
@@ -37,7 +34,7 @@ pub enum CounterSection {
     Card,
 }
 
-/// 五个小节的页面顺序（= 悬浮层徽章优先级 turn > game > resource > tribe > card，§6.6）。
+/// 五个小节的页面顺序（= 悬浮层徽章优先级 turn > game > resource > tribe > card）。
 pub const COUNTER_SECTIONS: [CounterSection; 5] = [
     CounterSection::Turn,
     CounterSection::Match,
@@ -72,13 +69,13 @@ impl CounterSection {
     }
 }
 
-/// 每个计数器归哪一节（TS `SPECIAL_COUNTER_TONE`，取值与悬浮层 `COUNTER_SPECS` 的 tone 逐项一致，`game` ≡ `match`）。
+/// 每个计数器归哪一节（取值与悬浮层 `COUNTER_SPECS` 的 tone 逐项一致，`game` ≡ `match`）。
 #[must_use]
 pub fn counter_section(id: SpecialCounterId) -> CounterSection {
     use CounterSection as S;
     use SpecialCounterId as C;
     match id {
-        // R12：亚基巨怪 / 狡诈的郊狼的两个窗口量按回合清零，归回合节
+        // 亚基巨怪 / 狡诈的郊狼的两个窗口量按回合清零，归回合节
         C::Played | C::Atk | C::Spells | C::ComboThisTurn | C::EnemyHeroHitsThisTurn => S::Turn,
         C::Died
         | C::Drawn
@@ -247,7 +244,7 @@ pub fn side_label_key(side: CounterSide) -> &'static str {
 }
 
 /// 计数器名的文案键（`counter.<id>`，i18n 审计的动态族 `counter.`）。下拉的可访问名是
-/// `t(counter_label_key) + " " + t(side_label_key)`（TS `visSelect` 的 aria-label）。
+/// `t(counter_label_key) + " " + t(side_label_key)`。
 #[must_use]
 pub fn counter_label_key(id: SpecialCounterId) -> String {
     format!("counter.{}", id.as_str())
@@ -270,7 +267,7 @@ pub fn counter_row_matches(id: SpecialCounterId, name: &str, query: &str) -> boo
 /// 第一格改回旧值。所以表上的「当前值」一律 = 待确认层优先、落盘值其次（[`Self::value`]），提交的整表也按它
 /// 拼（[`Self::merged`]）。待确认值在落盘追平（[`Self::reconcile`]）或提交失败（[`Self::clear`]）时撤掉。
 ///
-/// 每格（id × 侧）至多一条；再改同一格原位覆盖（TS `Map.set` 同键不改插入位置）。
+/// 每格（id × 侧）至多一条；再改同一格原位覆盖（同键不改插入位置）。
 #[derive(Debug, Clone, Default, PartialEq)]
 pub struct PendingCounterModes {
     cells: Vec<CounterModeOverride>,
@@ -314,7 +311,7 @@ impl PendingCounterModes {
         })
     }
 
-    /// 「落盘 ⊕ 待确认层」的整张表：单格改动提交 `set-setting { counterModes }` 用（TS `visSelect` 的 change）。
+    /// 「落盘 ⊕ 待确认层」的整张表：下拉改一格时提交 `set-setting { counterModes }` 用。
     #[must_use]
     pub fn merged(&self, saved: &CounterModes) -> CounterModes {
         SPECIAL_COUNTER_IDS
@@ -332,7 +329,7 @@ impl PendingCounterModes {
     }
 
     /// 新帧到达：落盘值已追平待确认值的格撤掉。落盘值与待确认值不同的格留着——
-    /// 那是还没回流的改动，或已被别处改写（下一次提交仍以待确认值为准，与 TS 同）。
+    /// 那是还没回流的改动，或已被别处改写（下一次提交仍以待确认值为准）。
     pub fn reconcile(&mut self, saved: &CounterModes) {
         self.cells.retain(|c| {
             let stored = saved
@@ -396,14 +393,14 @@ pub struct CounterSectionVM {
     /// `<summary>` 文案：有改动 `fmtPlural('settings.counterTone.summaryChanged', n, {tone, total})`，
     /// 否则 `fmt('settings.counterTone.summary', {tone, total})`
     pub summary: UiText,
-    /// 首帧的展开态（规范 §5.7「默认只展开含『已改动』项的小节」）= `changed > 0`；首帧之后尊重用户手动开合，
+    /// 首帧的展开态（默认只展开含「已改动」项的小节）= `changed > 0`；首帧之后尊重用户手动开合，
     /// 渲染层不要每帧按它重置
     pub default_open: bool,
     /// 本节的行，按 `SPECIAL_COUNTER_IDS` 的顺序
     pub rows: Vec<CounterRowVM>,
 }
 
-/// 设置页「计数器」组整张表（TS `ensureCounterModesUi` + `syncCounterModesUi` + `syncToneFolds` 的数据面）。
+/// 设置页「计数器」组整张表的数据面。
 #[derive(Debug, Clone, PartialEq)]
 pub struct CounterTableVM {
     /// 恒五节，页面顺序 [`COUNTER_SECTIONS`]
@@ -414,12 +411,12 @@ pub struct CounterTableVM {
     pub note: UiText,
 }
 
-/// 整张表（TS `toneCounts` / `syncToneFolds` / `syncCounterModesUi` 的回显值）。
+/// 整张表的回显值。
 ///
 /// - 每格显示值 = [`PendingCounterModes::value`]；
 /// - 「已改动」基线 = 当前界面模式开关会写的值（`ui_mode_counter_modes(mode, |_, _| auto)`：普通全 `auto`、专家可设置的
 ///   一侧 `always`）；一格「已改动」= 可设置 && 值非 `auto` && 值 ≠ 基线；
-/// - 调用前先 [`PendingCounterModes::reconcile`]（TS 在同一轮 `syncCounterModesUi` 里先撤已追平的格）。
+/// - 调用前先 [`PendingCounterModes::reconcile`]（同一轮里先撤已追平的格）。
 #[must_use]
 pub fn counter_table(
     saved: &CounterModes,
@@ -497,7 +494,7 @@ pub fn counter_table(
     }
 }
 
-/// 行数 → `fmtPlural` 的 `n`（≤ 57，不会溢出）。
+/// 行数 → `fmtPlural` 的 `n`（不超过计数器总数，不会溢出）。
 fn count_i64(n: usize) -> i64 {
     i64::try_from(n).unwrap_or(i64::MAX)
 }
@@ -558,15 +555,15 @@ mod tests {
         let totals: Vec<usize> = table.sections.iter().map(|s| s.total).collect();
         assert_eq!(
             totals,
-            // 克苏恩技能、恩佐斯亡语召唤、亚煞极法力归卡牌节；Q17：全场阵亡、大法术、友方攻击、对角色施法、治疗量归对局节，
+            // 克苏恩技能、恩佐斯亡语召唤、亚煞极法力归卡牌节；全场阵亡、大法术、友方攻击、对角色施法、治疗量归对局节，
             // 野兽进场归部落节，鲜血符文、虚空灵魂、被绑的大法师、伊森德雷、巨像、死亡之翼减费、葛拉卡、基尔加丹、
-            // 星界自动机、青玉展品、新兵增益、星灵减费、阿沙隆、魔网、小行星归卡牌节；R12：本回合连击牌、
-            // 敌方英雄本回合受击归回合节；第十二轮 L2b：弃牌数、邪能法术数归对局节，雷弗拉尔归卡牌节；
-            // Q17 第 5b 批动物伙伴（塔雅计次）归卡牌节。
+            // 星界自动机、青玉展品、新兵增益、星灵减费、阿沙隆、魔网、小行星归卡牌节；本回合连击牌、
+            // 敌方英雄本回合受击归回合节；弃牌数、邪能法术数归对局节，雷弗拉尔归卡牌节；
+            // 动物伙伴（塔雅计次）归卡牌节。
             vec![5, 24, 7, 12, 40],
             "与 TS SPECIAL_COUNTER_TONE 逐节条数一致"
         );
-        // 节内行序 = SPECIAL_COUNTER_IDS 的顺序（TS 逐个 append 进所属小节）
+        // 节内行序 = SPECIAL_COUNTER_IDS 的顺序
         let turn: Vec<SpecialCounterId> = section(&table, CounterSection::Turn)
             .rows
             .iter()
@@ -635,7 +632,7 @@ mod tests {
         );
     }
 
-    /// 「已改动」的基线跟界面模式走（TS `sideChanged` + `uiModeCounterModes(mode, () => 'auto')`）：专家模式下 always 是模式
+    /// 「已改动」的基线跟界面模式走：专家模式下 always 是模式
     /// 默认、不算改动；普通模式下 always 是手调；auto 两档都不算；对手侧不可得的格永不算改动。
     #[test]
     fn changed_baseline_follows_the_ui_mode() {
@@ -794,7 +791,7 @@ mod tests {
         ));
     }
 
-    /// 下拉回读、选项 / 侧别文案键与 TS 表同；搜索命中口径（名称或 id，大小写不敏感，空查询全中）。
+    /// 下拉回读、选项 / 侧别文案键逐项断言；搜索命中口径（名称或 id，大小写不敏感，空查询全中）。
     #[test]
     fn labels_select_values_and_search() {
         assert_eq!(counter_vis_select_value("always"), CounterVis::Always);

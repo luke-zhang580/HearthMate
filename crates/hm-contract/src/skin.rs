@@ -1,13 +1,12 @@
 //! 皮肤引擎：**纯函数、无 IO**。
 //!
-//! 原在渲染层 `src/shared/skin.ts`（令牌取值见 UI-DESIGN-SPEC §2.1）：颜色解析 / 对比度 / 高级层 JSON 校验 /
-//! 简单层 → 完整皮肤派生 / `--hm-*` 令牌表 / 内置预设 / 职业色 / 局内 alpha 钳制。下沉到这里之后：
+//! 颜色解析 / 对比度 / 高级层 JSON 校验 / 简单层 → 完整皮肤派生 / `--hm-*` 令牌表 / 内置预设 / 职业色 /
+//! 局内 alpha 钳制（令牌取值见 UI-DESIGN-SPEC §2.1），宿主与渲染层共用这一份实现：
 //!
 //! - **宿主**（`hm-app`）每次皮肤设置变化算一份 [`SkinFrameVM`]，随低频分片
 //!   `skin` 下发（主窗 / 悬浮层各一套令牌表 + 宿主属性；基底「跟随系统」时另带系统浅色那一套）；
 //!   `set-setting` 写 `skinAdvancedJson`、`skin-import` 读文件时用同一份 [`advanced_json_accepted`] 校验；
-//! - **`hm-ui`**（wasm32，只依赖本 crate）的设置页皮肤编辑器直接调本模块做预览与回退原因行；
-//! - TS 悬浮层改读 `SkinFrameVM`（下一包）之后，皮肤只剩这一份实现。
+//! - **`hm-ui`**（wasm32，只依赖本 crate）的设置页皮肤编辑器直接调本模块做预览与回退原因行。
 //!
 //! 放在 `hm-contract` 的理由与 [`crate::deck_rules`] 相同：`hm-core` 带 ICU / regex 进不了 wasm。
 //! 本模块只用 serde / serde_json / indexmap：颜色格式判定与 `Number()` / `String(n)` / `Math.round`
@@ -178,12 +177,12 @@ pub const SKIN_SCHEMA_VERSION: i64 = 1;
 /// 高级层 JSON 的体积上限（UTF-8 字节；宿主 `skinAdvancedJson` 设置键与 `skin-import` 同值）。
 pub const MAX_SKIN_JSON_BYTES: usize = 64 * 1024;
 
-/// `--hm-*` 令牌表：键 → 值，插入序 = TS `skinToCssVars` 的写入序。
+/// `--hm-*` 令牌表：键 → 值，插入序 = [`skin_to_css_vars`] 的写入序。
 pub type SkinVars = IndexMap<String, String>;
 
 /* ═══════════════════════ 基底与宿主 ═══════════════════════ */
 
-/// 确定的明暗两档（TS `SkinBase`；设置里带 `auto` 的三档是 [`crate::types::SkinBase`]）。
+/// 确定的明暗两档（设置里带 `auto` 的三档是 [`crate::types::SkinBase`]）。
 ///
 /// `SkinVM.base` / `SkinVM.tileTone` 的线上字面量即 `html[data-base]` / `html[data-tile-tone]` 的值。
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Default, Serialize, Deserialize)]
@@ -196,7 +195,7 @@ pub enum SkinTone {
 }
 
 impl SkinTone {
-    /// 相对亮度 < .5 记深（TS 全文件同一口径）。
+    /// 相对亮度 < .5 记深（全模块同一口径）。
     #[must_use]
     pub fn of_rgb(c: Rgb) -> SkinTone {
         if luminance(c) < 0.5 {
@@ -218,11 +217,11 @@ pub enum SkinHost {
 
 /* ═══════════════════════ SkinJson ═══════════════════════ */
 
-/// 颜色值：字符串，或 `{ dark, light }` 成对对象（按基底取值；TS `SkinColor`）。
+/// 颜色值：字符串，或 `{ dark, light }` 成对对象（按基底取值）。
 ///
-/// 成对对象的两侧原样留 JSON 值：TS 取值是 `pair.light ?? pair.dark`，一侧写成非字符串（如 `42`）
+/// 成对对象的两侧原样留 JSON 值：按基底取那一侧、缺省才回落到另一侧；一侧写成非字符串（如 `42`）
 /// 时**不会**回落到另一侧、而是整体判非法——用 `Option<String>` 表达不了这一点。`None` 表示缺省或
-/// `null`（`??` 的两种空值）。
+/// `null`（两种空值）。
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 #[serde(untagged)]
 pub enum SkinColor {
@@ -255,7 +254,7 @@ impl SkinColor {
         })
     }
 
-    /// 是不是空串（TS 里 `''` 是唯一的假值颜色：`sidebarColor || baseColor`）。
+    /// 是不是空串（空串当「没给」：如侧栏色为空时取底色）。
     #[must_use]
     pub fn is_blank(&self) -> bool {
         matches!(self, SkinColor::Single(s) if s.is_empty())
@@ -388,7 +387,7 @@ pub struct SkinSemantic {
     pub semantic_scheme: SkinSemanticScheme,
 }
 
-/// 一份完整皮肤。JSON 形状与 TS 相同（导出 / 另存的就是它）。
+/// 一份完整皮肤（导出 / 另存的 JSON 就是它）。
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct SkinJson {
@@ -504,9 +503,9 @@ impl SkinIssueCode {
     }
 }
 
-/// 提示参数值（TS `Record<string, string | number>` 的值；`n` 为数时渲染层走复数）。
+/// 提示参数值（`n` 为数时渲染层走复数）。
 ///
-/// 线上是裸数 / 裸串（`untagged`，TS `number | string`）。数按 serde_json 的 f64 口径写出（`64.0`），JS 读进来
+/// 线上是裸数 / 裸串（`untagged`）。数按 serde_json 的 f64 口径写出（`64.0`），JS 读进来
 /// 就是 `64`；Rust 渲染方（hm-ui）插值时须按 JS `String(n)` 口径格式化（`64`，不是 `64.0`）。
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 #[serde(untagged)]
@@ -544,7 +543,7 @@ impl SkinIssue {
         }
     }
 
-    /// 线上形状（[`SkinIssueVM`]）：参数按产出序；没有参数时 `params` 缺省（同 TS `issue(code)` 不带 `params`）。
+    /// 线上形状（[`SkinIssueVM`]）：参数按产出序；没有参数时 `params` 缺省。
     #[must_use]
     pub fn to_vm(&self) -> SkinIssueVM {
         SkinIssueVM {
@@ -559,8 +558,7 @@ impl SkinIssue {
     }
 }
 
-/// 一条皮肤提示的线上形状（TS `shared/skin.ts` 的 `SkinIssue`：`{ code, params? }`，结构上可直接喂给设置页的
-/// `skinIssueText` / `renderSkinNotes`）。
+/// 一条皮肤提示的线上形状（`{ code, params? }`）。
 ///
 /// 宿主皮肤闸的原因随回包下发：`skin-import` 的 `SkinImportReply.issues`、
 /// `set-setting` 的 `IpcApplied.skinIssues`、`restore-prev-settings` 的 `RestorePrevSettingsReply.skinIssues`。

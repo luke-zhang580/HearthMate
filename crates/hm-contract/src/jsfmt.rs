@@ -173,7 +173,7 @@ pub fn percent_decode(s: &str) -> Option<String> {
     String::from_utf8(out).ok()
 }
 
-/// TS `compactCount`：大样本压成 `1.2k` / `3.4M`。`|n| ≥ 1e6` 写一位小数的 M、`≥ 1000` 写一位小数的 k（末尾 `.0` 去掉），
+/// 大样本压成 `1.2k` / `3.4M`。`|n| ≥ 1e6` 写一位小数的 M、`≥ 1000` 写一位小数的 k（末尾 `.0` 去掉），
 /// 其余写 `String(Math.round(n))`；非有限值写空串。
 #[must_use]
 pub fn compact_count(n: f64) -> String {
@@ -194,8 +194,8 @@ pub fn compact_count(n: f64) -> String {
     }
 }
 
-/// TS `formatMmSs`：`m:ss`（分钟不补零），满一小时写 `h:mm:ss`；秒数向下取整，负数按 0。只用于计时秒数：非有限值也按 0
-/// （TS 原版会写出 `NaN:NaN` / `Infinity:NaN:NaN`，不复刻）。
+/// `m:ss`（分钟不补零），满一小时写 `h:mm:ss`；秒数向下取整，负数按 0。只用于计时秒数：非有限值也按 0
+/// （不写出 `NaN:NaN` / `Infinity:NaN:NaN`）。
 #[must_use]
 pub fn format_mm_ss(total_sec: f64) -> String {
     let sec = if total_sec.is_finite() && total_sec > 0.0 {
@@ -520,7 +520,7 @@ mod tests {
         }
     }
 
-    /// 期望值即 TS `compactCount(n)`。
+    /// `compact_count` 的期望值逐条写死。
     #[test]
     fn compact_count_matches_ts() {
         let cases: &[(f64, &str)] = &[

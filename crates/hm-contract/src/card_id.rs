@@ -1,8 +1,8 @@
-//! cardId 集合前缀归一与多键互查（D-17 的唯一实现；TS `src/shared/cardId.ts`）。
+//! cardId 集合前缀归一与多键互查（全仓唯一实现）。
 //!
-//! r15 从 `hm_core::card_id` 移到这里：`hm-ui` 只依赖本 crate，悬浮层卡牌大图的 meta 行要按卡 id
+//! 从 `hm_core::card_id` 移到这里：`hm-ui` 只依赖本 crate，悬浮层卡牌大图的 meta 行要按卡 id
 //! 多键回查 `metaStats`，此前只能在 `hm-ui`
-//! `overlay/zoom.rs` 逐行平移一份，与宿主没有任何对拍——D-17「别处不得自造多键查找」在渲染层破了口。
+//! `overlay/zoom.rs` 逐行平移一份，与宿主没有任何对拍——「别处不得自造多键查找」在渲染层破了口。
 //! 现收成本模块一份：宿主经 `hm_core::card_id` 重导出调用（原路径与全部调用点不变），`hm-ui` 直接调。
 //! 幸运币判定 `is_the_coin` 要正则、多键集合 `group_id_set` 只有宿主用，二者留在 `hm_core::card_id`。
 //!
@@ -18,10 +18,9 @@ fn is_independent_set_card(card_id: &str) -> bool {
     card_id.eq_ignore_ascii_case("CORE_EDR_001")
 }
 
-/// 剥去 `CORE_` / `VAN_` 集合前缀（大小写不敏感，只剥一次；TS `stripSetPrefix` 的
-/// `replace(/^(CORE_|VAN_)/i, '')`）。已确认不是复刻的独立核心卡保留原 id。
+/// 剥去 `CORE_` / `VAN_` 集合前缀（大小写不敏感，只剥一次）。已确认不是复刻的独立核心卡保留原 id。
 ///
-/// TS 返回新串；这里返回入参的切片（零拷贝），调用方需要 `String` 时自行 `to_owned`。
+/// 返回入参的切片（零拷贝），调用方需要 `String` 时自行 `to_owned`。
 #[must_use]
 pub fn strip_set_prefix(card_id: &str) -> &str {
     if is_independent_set_card(card_id) {
@@ -71,8 +70,8 @@ pub fn card_id_lookup_keys(card_id: &str) -> Vec<String> {
 mod tests {
     use super::{card_id_lookup_keys, strip_set_prefix};
 
-    /// 与 TS 复刻逐条对拍过的向量，
-    /// 外加 `replace` 非全局（只剥一次）、小写 `van_`、非 ASCII 余串三条边界。
+    /// 逐条对拍的向量，
+    /// 外加只剥一次、小写 `van_`、非 ASCII 余串三条边界。
     #[test]
     fn strip_set_prefix_matches_ts_vectors() {
         let cases = [
@@ -82,7 +81,7 @@ mod tests {
             ("CS2_029", "CS2_029"),
             ("CORE", "CORE"),
             ("", ""),
-            // TS 的 `replace` 不带 g：只剥一次
+            // 只剥一次
             ("CORE_VAN_X", "VAN_X"),
             ("van_EX1_609", "EX1_609"),
             // 前缀之后是多字节字符：余串从字符边界起，不 panic
@@ -95,7 +94,7 @@ mod tests {
         }
     }
 
-    /// 同上，`vectors.ts` 的 `cardIdLookupKeys`：原 id 打头、剥前缀其次、再按 `CORE_` → `VAN_` 补，去重保序；空 id 无键。
+    /// 同上，多键：原 id 打头、剥前缀其次、再按 `CORE_` → `VAN_` 补，去重保序；空 id 无键。
     #[test]
     fn lookup_keys_match_ts_vectors() {
         let cases: [(&str, &[&str]); 6] = [
@@ -114,7 +113,7 @@ mod tests {
         }
     }
 
-    /// 建键 / 取键两端对得上（D-17 的用途本身）：同一张牌的三种写法，任一写法的键集都含另外两种写法。
+    /// 建键 / 取键两端对得上（多键互查的用途本身）：同一张牌的三种写法，任一写法的键集都含另外两种写法。
     #[test]
     fn lookup_keys_link_every_spelling_of_one_card() {
         let spellings = ["EX1_609", "CORE_EX1_609", "VAN_EX1_609"];

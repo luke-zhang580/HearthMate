@@ -1,11 +1,10 @@
 //! 设置页宿主元数据：行 / 控件 / 依赖规则 / 普通模式排布。
 //!
-//! 此前这些全在 TS：行元数据 `src/shared/settingsMeta.ts` 的 `SETTING_ROWS`（控件 / 分组 / 文案键 / 依赖类），
-//! 依赖规则 `src/renderer/src/appSettings.ts` 的 `DEP_RULES`（11 条，一行多依赖取 AND），普通模式平铺
-//! `NORMAL_ROWS` / `NORMAL_RELABEL` / `normalRowWanted`，以及两条只在普通模式出现的行（「显示内容」档位、
-//! 「正在生效的专家设置」）。宿主 `hm-app::settings::ui_schema` 按本模块的类型填表——数值范围取
+//! 包括行元数据（控件 / 分组 / 文案键 / 依赖类）、依赖规则（一行多依赖取 AND）、普通模式平铺与换标签，
+//! 以及两条只在普通模式出现的行（「显示内容」档位、「正在生效的专家设置」）。宿主
+//! `hm_domain::settings_ui_schema` 按本模块的类型填表——数值范围取
 //! `SETTING_NUM_RANGES`、选项值域取 `setting_enum_values` / 白名单、数字框默认值与「专家设置出厂值」取
-//! `AppSettings::default()`、档位取 `uiModeShowPatch(normal)`，与 `SETTING_SCHEMA` 同源——经类型化命令
+//! `AppSettings::default()`、档位取 `ui_mode_show_patch(normal)`，与 `SETTING_SCHEMA` 同源——经类型化命令
 //! `get-settings-ui-schema` 一次下发（静态数据，不进帧、不进设置分片）。
 //!
 //! 除纯类型外，这里还放 hm-ui 设置页直接调的几个**纯函数**（无 IO、只读设置的 JSON 映射）：依赖求值
@@ -47,7 +46,7 @@ settings_ui_literal! {
         Appearance,
         Overlay,
         Modules,
-        /// 计数器三态表（本组没有通用行，表格由 w3-host-counters 的宿主口径另出）
+        /// 计数器三态表（本组没有通用行，表格由 `counters_ui` 另出）
         Counters,
         System,
         Streamer,
@@ -65,7 +64,7 @@ settings_ui_literal! {
 }
 
 settings_ui_literal! {
-    /// 这一行在哪种界面模式下露出（TS `NORMAL_ROWS` 与「普通模式专属行」）。
+    /// 这一行在哪种界面模式下露出（普通模式平铺名单与「普通模式专属行」）。
     ///
     /// 专家模式按组折叠铺全部 `expertOnly` + `both` 行；普通模式只按 [`SettingsUiSchema::normal_order`]
     /// 平铺 `both` + `normalOnly` 行（折叠组与导航整体退场）。
@@ -82,9 +81,9 @@ settings_ui_literal! {
 
 settings_ui_literal! {
     /// 普通模式平铺里**按条件**出现的行。行上的 `enabledWhen` / `hintHiddenWhen`
-    /// 用同一种条件取值（r14：此前 hm-ui 按行 id 特判 `set-updates`）。
+    /// 用同一种条件取值（hm-ui 不按行 id 特判 `set-updates`）。
     pub enum SettingNormalWhen {
-        /// 只在本构建配置了更新源时出（`hs.updateSourceConfigured`，IR2-G-15：出厂构建不放一行死开关）
+        /// 只在本构建配置了更新源时出（`hs.updateSourceConfigured`：出厂构建不放一行死开关）
         #[default]
         UpdateSourceConfigured,
         /// 只在有专家设置偏离出厂值时出（[`expert_active_anchors`] 非空）
@@ -135,11 +134,11 @@ settings_ui_contract! {
 }
 
 settings_ui_contract! {
-    /// 页面现场填字的槽的文案（TS `renderSettings` 按槽 id 写的 `tOr(key, fallback)`：好友对战行的标签 / 说明、「没配更新源」
-    /// 说明）：槽不挂 `data-i18n`（同 TS），字典里缺这个键时写回退句。
+    /// 页面现场填字的槽的文案（好友对战行的标签 / 说明、「没配更新源」
+    /// 说明）：槽不挂 `data-i18n`，字典里缺这个键时写回退句。
     pub struct SettingSlotText {
         pub key: String,
-        /// 字典缺键时的回退句（TS `tOr` 的第二参）
+        /// 字典缺键时的回退句
         pub fallback: String,
     }
 }
@@ -171,7 +170,7 @@ pub enum SettingAside {
 }
 
 settings_ui_contract! {
-    /// 「显示内容」的一档（普通模式专属行，TS `DETAIL_ON` / `DETAIL_LABELS`）。
+    /// 「显示内容」的一档（普通模式专属行）。
     pub struct SettingDetailLevel {
         pub value: String,
         pub label_key: String,
@@ -191,7 +190,7 @@ settings_ui_contract! {
     }
 }
 
-/// 一行的控件形态（TS `SettingControl`，按 `kind` 区分）。
+/// 一行的控件形态（按 `kind` 区分）。
 ///
 /// 写回方式由形态决定：`switch` / `range` / `number` / `select` / `text` / `seg` / `color` / `secret` /
 /// `hotkey` 按行的 `key` 走 `set-setting`；`lang` 走 `set-lang`；`image` 走 `skin-pick-image` /
@@ -289,7 +288,7 @@ pub enum SettingControl {
 }
 
 settings_ui_contract! {
-    /// 设置页的一行（TS `SettingRowMeta`，外加手写的模式开关行 / 备份行与两条普通模式专属行）。
+    /// 设置页的一行（模式开关行 / 备份行与两条普通模式专属行也用它）。
     pub struct SettingRowSchema {
         /// 控件（或行根）的 DOM id，深链 / 普通模式平铺 / 搜索定位的锚点
         pub id: String,
@@ -307,7 +306,7 @@ settings_ui_contract! {
         /// 说明槽 id：由页面现场填字或现场显隐的说明
         #[serde(default, skip_serializing_if = "Option::is_none")]
         pub hint_id: Option<String>,
-        /// 说明槽的附加 CSS 类（照抄 TS，如 `hint` / `hint hidden`）
+        /// 说明槽的附加 CSS 类（如 `hint` / `hint hidden`）
         #[serde(default, skip_serializing_if = "Option::is_none")]
         pub hint_class: Option<String>,
         /// 「更多说明」ⓘ 的文案键
@@ -346,10 +345,10 @@ settings_ui_contract! {
         /// 说明槽（`hintId`）现场填的文案（与 `hintKey` 二选一）
         #[serde(default, skip_serializing_if = "Option::is_none")]
         pub hint_text: Option<SettingSlotText>,
-        /// 控件只在条件成立时可用（TS `#set-updates` 没配更新源时禁用），与 `deps` 同时生效
+        /// 控件只在条件成立时可用（如 `#set-updates` 没配更新源时禁用），与 `deps` 同时生效
         #[serde(default, skip_serializing_if = "Option::is_none")]
         pub enabled_when: Option<SettingNormalWhen>,
-        /// 说明槽在条件成立时藏起、不填字（TS `#set-updates-nosource` 配了更新源就切 `.hidden`）
+        /// 说明槽在条件成立时藏起、不填字（如配了更新源就藏起 `#set-updates-nosource`）
         #[serde(default, skip_serializing_if = "Option::is_none")]
         pub hint_hidden_when: Option<SettingNormalWhen>,
         /// 出厂值（宿主取 `AppSettings::default()` 里 `key` 那一格的原值）：只给按 `key` 写 `set-setting` 的控件，
@@ -360,7 +359,7 @@ settings_ui_contract! {
 }
 
 settings_ui_contract! {
-    /// 一条依赖规则（TS `DEP_RULES` 的一项）：`equals` 缺省 = 布尔键为真；给出 = 字符串键等于该值。
+    /// 一条依赖规则：`equals` 缺省 = 布尔键为真；给出 = 字符串键等于该值。
     pub struct SettingDepRule {
         /// 规则 id，同时是挂在依赖行上的 CSS 类名
         pub id: String,
@@ -670,12 +669,12 @@ impl<'de> Deserialize<'de> for SettingAside {
 
 /* ───────────────────────────── 纯函数（hm-ui 与宿主共用） ───────────────────────────── */
 
-/// JS 的 `Boolean(value)`，只用于布尔设置键：缺键 / 非布尔一律当关。
+/// 布尔设置键的真值：缺键 / 非布尔一律当关。
 fn flag(settings: &Map<String, Value>, key: &str) -> bool {
     settings.get(key).and_then(Value::as_bool).unwrap_or(false)
 }
 
-/// 一条依赖规则在给定设置下是否成立（TS `DEP_RULES[i].on(s)`）。
+/// 一条依赖规则在给定设置下是否成立。
 #[must_use]
 pub fn dep_rule_on(rule: &SettingDepRule, settings: &Map<String, Value>) -> bool {
     match &rule.equals {
@@ -687,7 +686,7 @@ pub fn dep_rule_on(rule: &SettingDepRule, settings: &Map<String, Value>) -> bool
 /// 一行（或一块挂着依赖类的区域）可不可用：`deps` 里每条规则都成立才可用（取 AND——此前按
 /// 规则顺序逐条写、后写覆盖前写，悬浮层关着时回合音量被「回合提示音」那条重新启用）。依赖行套依赖行时，
 /// 内层的 `deps` 已写全外层规则（宿主表驱动测试锁住这条闭包），所以这里不必再沿祖先链叠加。
-/// 不认识的规则 id 不改结论（同 TS：没有规则的类不参与判定）。
+/// 不认识的规则 id 不改结论（没有规则的类不参与判定）。
 #[must_use]
 pub fn deps_on(deps: &[String], rules: &[SettingDepRule], settings: &Map<String, Value>) -> bool {
     deps.iter().all(|id| {
@@ -722,7 +721,7 @@ pub fn detail_level_patch(keys: &[String], level: &SettingDetailLevel) -> Map<St
         .collect()
 }
 
-/// 偏离出厂值的专家设置 → 各自设置行的锚点（按表序，TS `expertActiveAnchors`）。
+/// 偏离出厂值的专家设置 → 各自设置行的锚点（按表序）。
 #[must_use]
 pub fn expert_active_anchors<'a>(
     entries: &'a [SettingExpertActiveEntry],
@@ -764,7 +763,7 @@ mod tests {
         xs.iter().map(|s| (*s).to_string()).collect()
     }
 
-    /// 布尔规则看真值、等值规则看字符串；缺键 / 类型不对一律不成立（TS 的 `undefined` 为假）。
+    /// 布尔规则看真值、等值规则看字符串；缺键 / 类型不对一律不成立。
     #[test]
     fn dep_rule_reads_flags_and_equality() {
         let overlay = rule("dep-overlay", "overlayEnabled", None);

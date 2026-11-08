@@ -1,5 +1,4 @@
-//! 简单层（设置 → 外观）→ 完整皮肤，以及「基底与底色同档」（D2-01）的几处派生（TS `skin.ts`
-//! 「简单层 → SkinJson」「基底与底色同档」两段）。
+//! 简单层（设置 → 外观）→ 完整皮肤，以及「基底与底色同档」的几处派生。
 
 use super::color::{js_clamp, rgb_to_hex};
 use super::presets::{def, no_image, preset_skin, PRESET_IDS};
@@ -9,7 +8,7 @@ use super::{
 };
 use crate::skin::{SkinBase, SkinBgFit, SkinBgMode, SkinClassScheme, SkinSemanticScheme};
 
-/// `auto` → 按系统偏好落档；其余原样返回（幂等，可重复调用；TS `resolveSkinBase`）。
+/// `auto` → 按系统偏好落档；其余原样返回（幂等，可重复调用）。
 #[must_use]
 pub const fn resolve_skin_base(value: SkinBase, prefers_light: bool) -> SkinTone {
     match value {
@@ -27,7 +26,7 @@ pub const fn resolve_skin_base(value: SkinBase, prefers_light: bool) -> SkinTone
 
 /// [`derive_simple`] 需要的设置切片：12 个 `skin*` 设置键。
 ///
-/// `Default` = 出厂值（TS `SKIN_SETTING_DEFAULTS`，与 `AppSettings::default()` 的皮肤段同值）。
+/// `Default` = 出厂值（与 `AppSettings::default()` 的皮肤段同值）。
 #[derive(Debug, Clone, PartialEq, serde::Serialize, serde::Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct SkinSettings {
@@ -77,7 +76,7 @@ impl SkinSettings {
 
 /// 简单层 → 完整皮肤。
 ///
-/// 顺序：内置预设打底 → 简单层控件覆盖（§7.1 / §7.8 三层回退的前两层；高级层 JSON 由调用方再经
+/// 顺序：内置预设打底 → 简单层控件覆盖（三层回退的前两层；高级层 JSON 由调用方再经
 /// [`super::validate_skin_str`] 覆盖）。`prefers_light` 只在 `skin_base == Auto` 时用得上；宿主与纯函数
 /// 测试读不到系统偏好时传 `false`（按深色算）。
 ///
@@ -235,7 +234,7 @@ pub fn is_factory_bg_color(color: &str) -> bool {
         .is_some_and(|c| factory_bg_colors().contains(&rgb_to_hex(c)))
 }
 
-/// 某预设在某基底下的出厂底色（预设只写了对侧的底色时回落到默认调色板的该侧；TS `presetBgColor`）。
+/// 某预设在某基底下的出厂底色（预设只写了对侧的底色时回落到默认调色板的该侧）。
 #[must_use]
 pub fn preset_bg_color(preset: &str, base: SkinTone) -> String {
     let id = if preset.starts_with("custom:") {

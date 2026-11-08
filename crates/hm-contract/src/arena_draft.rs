@@ -1,12 +1,7 @@
 //! 竞技场选秀悬浮层的渲染契约：`AppState.arenaDraft`。
 //!
-//! 此前「舞台上画三张父卡的四格还是一枚原因胶囊、每格写什么数字上什么色、提示里说哪几句、独立竞技场窗
-//! 列表的右侧与胜率格写什么、重抽参考的建议行与分节文案」全在渲染层：`src/renderer/src/overlayConstructed/arena.ts`
-//! 的 `renderArenaDraftUnderCards` / `renderArenaRedraftStage` / `renderArenaDraftMiss` /
-//! `renderArenaDraftListPanel` / `appendArenaRedraftSection` 与它们调的 `arenaOfferTip` /
-//! `arenaPackageScoreText` / `arenaDraftNote` / `arenaDraftMissReason` / `arenaOfferStatsMissing`，外加
-//! `overlayMath.ts` 的 `arenaImpactTone` / `arenaOfferParentCards` 与 `shared/overlay/panel.ts` 的
-//! `arenaOfferScoreLabel` / `arenaSynergyI18nKey`。批 5 起由宿主（`hm_data::arena::draft_view`）按同一套分支
+//! 「舞台上画三张父卡的四格还是一枚原因胶囊、每格写什么数字上什么色、提示里说哪几句、独立竞技场窗
+//! 列表的右侧与胜率格写什么、重抽参考的建议行与分节文案」由宿主（`hm_data::arena::draft_view`）
 //! 判定、随帧下发；渲染层只按它建 DOM。
 //!
 //! # 与 `hs.arenaOffer` / `hs.arenaRedraft` 的分工
@@ -41,20 +36,20 @@ macro_rules! arena_draft_contract {
     };
 }
 
-/// 全屏舞台画什么（TS `renderArenaDraftPanel` 全屏分支的三选一）。
+/// 全屏舞台画什么（三选一）。
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Default, Serialize, Deserialize)]
 #[serde(rename_all = "lowercase")]
 pub enum ArenaDraftStageKind {
-    /// 三张父卡的评分格（`renderArenaDraftUnderCards`）
+    /// 三张父卡的评分格
     Offer,
-    /// 重抽改牌阶段：只有一行「可考虑替换」（`renderArenaRedraftStage`）
+    /// 重抽改牌阶段：只有一行「可考虑替换」
     Redraft,
-    /// 一枚原因胶囊（`renderArenaDraftMiss`）：读不到三张父卡，或三张父卡的统计全缺
+    /// 一枚原因胶囊：读不到三张父卡，或三张父卡的统计全缺
     #[default]
     Miss,
 }
 
-/// 独立竞技场窗的列表面板画什么（TS `renderArenaDraftListPanel` 的三支）。
+/// 独立竞技场窗的列表面板画什么（三支）。
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Default, Serialize, Deserialize)]
 #[serde(rename_all = "lowercase")]
 pub enum ArenaDraftListKind {
@@ -69,7 +64,7 @@ pub enum ArenaDraftListKind {
 
 /// 舞台格数值的类名；线上字面量就是 CSS 类名。缺省 = 不挂类名。
 ///
-/// 形状通道（§3.8）：`impact-pos` 补 ▲（`shape('good')`）、`impact-neg` 补 ▼（`shape('bad')`），其余不补。
+/// 形状通道：`impact-pos` 补 ▲（`shape('good')`）、`impact-neg` 补 ▼（`shape('bad')`），其余不补。
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
 pub enum ArenaStatTone {
     /// 影响值为正

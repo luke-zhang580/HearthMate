@@ -5,7 +5,7 @@ use serde::{Deserialize, Serialize};
 use crate::macros::contract;
 
 contract! {
-    /// 战绩/剪贴板里的战棋随从快照（TS 旧稿 `extends BgMinionTraits`，父字段平铺；D-1 删了那个只剩测试在用的基形状）。
+    /// 战绩/剪贴板里的战棋随从快照（字段平铺）。
     pub struct MatchBgCombatMinion {
         // ── 战斗特征（原 BgMinionTraits） ──
         #[serde(skip_serializing_if = "Option::is_none")]
@@ -70,7 +70,7 @@ contract! {
 }
 
 contract! {
-    /// 酒馆战棋：阵容中的单张随从（TS 旧稿 `extends BgMinionTraits`，父字段平铺）。
+    /// 酒馆战棋：阵容中的单张随从（字段平铺）。
     ///
     /// **线上只有身份与身材**（`cardId / name / cost / atk / health`）：关键词与附魔
     /// 只喂 `bg::view::bg_board_minion_to_json` → `MatchRecord.bgLastCombat`（战绩落库与盘面导出），
@@ -295,8 +295,8 @@ contract! {
 /* ───────── 战棋饰品 / 黑暗赠礼选择统计 ─────────
  *
  * 选择时刻（饰品四选一、黑暗赠礼三选一）在候选旁显示平均名次与选取率。两路数据：
- * Firestone 公开统计（云统计开关下，D-11 自用口径）与本机战绩派生；战绩里的选择记录
- * 是新增的可选字段 `MatchRecord.bgOfferPicks`（旧记录缺省，R2）。
+ * Firestone 公开统计（云统计开关下，仅供个人使用）与本机战绩派生；战绩里的选择记录
+ * 是新增的可选字段 `MatchRecord.bgOfferPicks`（旧记录与非战棋局缺省）。
  */
 
 /// `BgOfferVM.kind` / `MatchBgOfferPick.kind`：选择类型。

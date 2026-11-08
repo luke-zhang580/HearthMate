@@ -11,7 +11,7 @@ macro_rules! contract {
     };
 }
 
-/// 同上，但**不**派生 `Default`——用于手写 `Default`（照抄 TS 出厂值）的类型。
+/// 同上，但**不**派生 `Default`——用于手写 `Default`（出厂值）的类型。
 macro_rules! contract_custom_default {
     ($(#[$meta:meta])* pub struct $name:ident { $($body:tt)* }) => {
         $(#[$meta])*

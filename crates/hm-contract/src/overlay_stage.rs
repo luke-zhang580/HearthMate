@@ -1,9 +1,8 @@
 //! 悬浮层贴屏部件的内容契约：留牌贴牌舞台的逐格评分
 //! （[`crate::overlay::OverlayVM::mulligan`]）与对手手牌标记层的逐张胶囊（[`crate::overlay::OverlayVM::hand_markers`]）。
 //!
-//! 此前「舞台上每一格写什么、徽章挂什么色、胶囊上露哪几格、卡名裁到几个字」全在渲染层。
-//! 批 4 起由宿主
-//! （`hm_core::overlay_stage`）按同一套分支算好下发。
+//! 「舞台上每一格写什么、徽章挂什么色、胶囊上露哪几格、卡名裁到几个字」由宿主
+//! （`hm_core::overlay_stage`）算好下发。
 //!
 //! # 分工
 //!
@@ -55,9 +54,9 @@ stage_contract! {
         /// 格子头行的样本量（样本 1.2k）；没有样本量缺省
         #[serde(skip_serializing_if = "Option::is_none")]
         pub sample: Option<UiText>,
-        /// 格的整段悬停提示（TS `mulligan.ts`：`[c.name || c.cardId, advice.keepTitle].filter(Boolean).join(' · ')`），
-        /// 渲染层原样写进 `data-tip` / `title`。卡名（空时用 cardId）之后，有留牌率时再接 ` · ` 与「留牌一句」
-        ///（`mulliganAdvice` 99–112 的 `keepTitle`）：`meta.keep`（留牌率 / 留牌胜率）+ 来源注记（换行接示例数据或云统计
+        /// 格的整段悬停提示，
+        /// 渲染层原样写进 `data-tip` / `title`。卡名（空时用 cardId）之后，有留牌率时再接 ` · ` 与「留牌一句」：
+        /// `meta.keep`（留牌率 / 留牌胜率）+ 来源注记（换行接示例数据或云统计
         /// 来源句；留牌率与留牌胜率有一项从非切片总表补回时不带切片）+ ` · ` 样本 N（原值，不压缩）。卡名、cardId 与
         /// 留牌数据全空时缺省
         #[serde(default, skip_serializing_if = "Option::is_none")]
@@ -185,7 +184,7 @@ mod tests {
         let back: OppHandMarkerChipVM = serde_json::from_value(v).expect("反序列化");
         assert_eq!(back, chip);
 
-        // r14 追加的 tip / round：有值时线上键名 camelCase，往返不变
+        // tip / round：有值时线上键名 camelCase，往返不变
         let titled = MulliganStageCardVM {
             tip: Some(UiText::join(
                 vec![UiText::raw("火球术"), UiText::key("meta.keep")],

@@ -34,11 +34,9 @@ contract! {
     }
 }
 
-/// 专用计数器 id（源自 `src/shared/counters.ts` 的 `SPECIAL_COUNTER_IDS`；全集见 [`SPECIAL_COUNTER_IDS`]，
-/// 条目数以该数组为准，不在注释里另记）。
+/// 专用计数器 id（全集见 [`SPECIAL_COUNTER_IDS`]，条目数以该数组为准，不在注释里另记）。
 ///
-/// TS 侧由 `as const` 数组推导联合类型；Rust 侧写成枚举，[`SPECIAL_COUNTER_IDS`]
-/// 保持与 TS 同序，`counters.test` 的「键集 = 数组」在 Rust 侧由本模块的用例对应。
+/// [`SPECIAL_COUNTER_IDS`] 列出全部变体并定下顺序。
 ///
 /// serde 不用派生，按 `names.rs` 的名字表手写：派生会在两个 wasm 包里各生成逐变体的分派 / 比较链与变体名表，
 /// 每加一个计数器两包都跟着涨。线上名 = `as_str` = 原派生的 camelCase 名（设置 `counterModes` 的键），不可改。
@@ -153,22 +151,22 @@ pub enum SpecialCounterId {
     Leyline,
     /// 小行星的额外伤害（HDT `AsteroidExtraDamageCounter`，`card-support-questions.md` Q17）
     Asteroid,
-    /// 本回合打出的连击牌数（Firestone `aqirGoliath`：亚基巨怪 `BE_721` 每张减 (2)，R12）
+    /// 本回合打出的连击牌数（Firestone `aqirGoliath`：亚基巨怪 `BE_721` 每张减 (2)）
     ComboThisTurn,
-    /// 本回合敌方英雄受到伤害的次数（Firestone `heroDamageInstancesThisTurn`：狡诈的郊狼 `TIME_047` 每次减 (1)，R12）
+    /// 本回合敌方英雄受到伤害的次数（Firestone `heroDamageInstancesThisTurn`：狡诈的郊狼 `TIME_047` 每次减 (1)）
     EnemyHeroHitsThisTurn,
-    /// 本局弃掉的牌数（Firestone `cardsDiscarded`：地狱公爵 / 鲜血女王兰娜瑟尔，第十二轮 L2b）
+    /// 本局弃掉的牌数（Firestone `cardsDiscarded`：地狱公爵 / 鲜血女王兰娜瑟尔）
     Discarded,
-    /// 本局施放的邪能法术数（Firestone `felSpells`：贪婪的邪能钓鱼者，第十二轮 L2b）
+    /// 本局施放的邪能法术数（Firestone `felSpells`：贪婪的邪能钓鱼者）
     FelSpells,
-    /// 本局打出雷弗拉尔的次数（Firestone `renferalTheMalignant`，第十二轮 L2b）
+    /// 本局打出雷弗拉尔的次数（Firestone `renferalTheMalignant`）
     Renferal,
     /// 每张召唤动物伙伴的牌会召唤几个 = 1 + 本局塔雅·陆行多召唤的个数（游戏给的玩家标签 `EXTRA_ANIMAL_COMPANION`，
-    /// HDT `ExtraAnimalCompanionCounter` 同源；`card-support-questions.md` Q17 第 5b 批 / 第十二轮第 12 族）
+    /// HDT `ExtraAnimalCompanionCounter` 同源；`card-support-questions.md` Q17）
     AnimalCompanion,
 }
 
-/// 与 TS `SPECIAL_COUNTER_IDS` 同序同集。
+/// 全部专用计数器的有序全集（设置页计数器表的节内行序取它）。
 pub const SPECIAL_COUNTER_IDS: [SpecialCounterId; 88] = {
     use SpecialCounterId as C;
     [
@@ -263,11 +261,10 @@ pub const SPECIAL_COUNTER_IDS: [SpecialCounterId; 88] = {
     ]
 };
 
-/// `Record<SpecialCounterId, CounterSideModes>`。键是闭合枚举，仍用 [`IndexMap`] 保序
-///（规格 §2.1：`Record` → `IndexMap`），顺序与 [`SPECIAL_COUNTER_IDS`] 一致。
+/// 每个专用计数器双方的显示模式。键是闭合枚举，仍用 [`IndexMap`] 保序，顺序与 [`SPECIAL_COUNTER_IDS`] 一致。
 pub type CounterModes = IndexMap<SpecialCounterId, CounterSideModes>;
 
-/// TS `defaultCounterModes()`：[`SPECIAL_COUNTER_IDS`] 全部条目双方都是 `auto`。
+/// 出厂计数器模式：[`SPECIAL_COUNTER_IDS`] 全部条目双方都是 `auto`。
 #[must_use]
 pub fn default_counter_modes() -> CounterModes {
     SPECIAL_COUNTER_IDS
