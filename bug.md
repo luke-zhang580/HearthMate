@@ -1,21 +1,185 @@
 # 待修复问题
 
-按用户 2026-11-05 的决定，下列两项登记后择期修复。它们尚未解决；不阻止继续实现、验收其他已确认的卡牌功能。
+用户 2026-11-05 曾将下列两项记为择期。**2026-11-08 改口：纳入本轮，须在最终 G1 之前修完**（ROADMAP §4 D30）。口径按本机 Firestone **19.3.2**（线程 G 解包，`target/firestone-g`）。代码尚未按此改；改完前内部仍按未知、界面不显示相关候选（U-7）。
+
+取证说明：线程 G 的对话本身没有单独写 B001 / B002 结论。下面是用 G 留下的解包脚本 `target/firestone-g/tools/dump_modules.py` 从已美化的 `pretty/main.js` 抽出的卡模块与解析器（安装包 19.3.2，公开 GitHub `0a30f066` 早于这些卡的现行实现，不以公开仓为准）。
 
 ## B001 法术重定向后的历史目标归属
 
-- 状态：择期修复（用户明确延期）。
+- 状态：**口径已定（跟 Firestone），实现未入库**（2026-11-08 改口须 G1 前落地）。
 - 影响：女伯爵莉亚德琳 `BT_334` / `CORE_BT_334`、话痨鹦鹉 `VAC_407`。
-- 场景：法术原本指向友方或敌方角色，随后被扰咒术等效果重定向，或同一 PLAY 内目标被清除。当前证据不能确定历史候选应按原目标还是实际目标记录。
-- 当前处理：正目标冲突或清零保持未知，不把某一目标猜成确定结果。
-- 后续修复：取得可核对的游戏规则或完整原始日志，确认目标口径；同时验证双方、跨读取批次、换控 / 死亡后重复目标标签，以及最后一张符合条件的法术。
-- 依据与既有排查：[Q12.1](docs/card-support-questions.md#q121-被重定向的法术按原目标还是实际目标计入)。
+- 场景：法术 PLAY 块先带一个 Target，随后被扰咒术等改写 `CARD_TARGET`，或同一 PLAY 内目标被清零。
+- 当前处理（HEAD）：`power.rs` 的 `note_play_target` 在正目标改写或清零时把本次 PLAY 标成未知。
+- 依据：[Q12.1](docs/card-support-questions.md#q121-被重定向的法术按原目标还是实际目标计入)。
+
+### Firestone 19.3.2 怎么做
+
+1. **只在 CARD_PLAYED 记一次目标**，来源是 PLAY 块的 `Target`（手牌进 PLAY 那一刻），不是事后的 `CARD_TARGET` 标签。解析器 `libs/power-log-parser/src/lib/parsers/card-played-from-hand-parser.ts`：`targetId = parentAction.Target`，写入事件的 `TargetEntityId`。束里没有按 `GameTag.CARD_TARGET` 改写施法历史的解析器。
+2. **被反制的法术不进历史**（`updateSpellsPlayedThisMatch(isCardCountered ? null : card, …)`）。
+3. **友方 / 敌方按「当时这副套牌的英雄 + 场面」分类**（`DeckState.updateSpellsPlayedThisMatch`）：目标实体 ID 在本侧 `board ∪ hero` 里 → `spellsPlayedOnFriendlyEntities`（若还在 `board` 上再进 `spellsPlayedOnFriendlyMinions`）；有目标但不在本侧 → `spellsPlayedOnEnemyEntities`；没有目标则两边都不进。
+4. **莉亚德琳**（`libs/game-state/src/lib/services/cards/lady-liadrin.ts`）：候选池 = 友方列表里所有有 `cardId` 的法术，按时间顺序、允许重复。只有对手侧、且所有入选法术都是同一张时，才把生成物猜成那一张；我方生成物只给池、不猜单卡。
+5. **话痨鹦鹉**（`libs/game-state/src/lib/services/cards/global/chatty-macaw.ts`）：相关卡 = 敌方列表的**最后一张**（`at(-1)`）。空则无相关卡。
+
+结论：**按原目标（PLAY 块首次 Target）计入，不跟随后续重定向 / 清零。** 这就是「跟 Firestone 一样」。
+
+### 本仓库要实现的改动
+
+未裁定「改全局还是只给这两张卡」之前，不要把改 `note_play_target` 当已定。两套写法见文末开工单。已定：冻结已出现的正目标、`Target=0` 仍允许 CARD_TARGET 补全、对手莉亚德琳不做手牌贴身份、VAC_407 非角色不在本条扩大。
 
 ## B002 暗脉女勋爵影子的法术绑定
 
-- 状态：择期修复（用户明确延期）。
-- 影响：暗脉女勋爵生成的影子「具象暗影」`REV_373t` 及附魔「黑暗常驻」`REV_373e`；本体 `REV_373` / `CORE_REV_373` 的最后暗影法术预览已单独实现并验收。
-- 场景：本体生成影子后又施放暗影法术，影子应保留其生成时绑定的法术。现有来源尚不能证明附魔中的法术如何编码、绑定到哪次效果。
-- 当前处理：影子不套用本体随时间变化的最后暗影法术池，绑定未知时不伪造候选。
-- 后续修复：取得带本体、影子、附魔及随后施法的原始日志，确认绑定编码与生命周期；覆盖重复战吼、复制、复活、换控、沉默和附魔移除。
-- 依据与既有排查：[Q12.2](docs/card-support-questions.md#q122-暗脉女勋爵影子保存的法术如何从日志核实)。已扫描的 6 份原始日志无对应正样本。
+- 状态：**口径已定（跟 Firestone），实现未入库**（本体预览已有；影子 token 按 Firestone **不做绑定**）。
+- 影响：影子「具象暗影」`REV_373t`、附魔「黑暗常驻」`REV_373e`；本体 `REV_373` / `CORE_REV_373`。
+- 当前处理：本体 lastShadow 已验收；影子不套用本体随后变化的 lastShadow。
+- 依据：[Q12.2](docs/card-support-questions.md#q122-暗脉女勋爵影子保存的法术如何从日志核实)。
+
+### Firestone 19.3.2 怎么做
+
+1. **只有本体模块** `libs/game-state/src/lib/services/cards/global/lady-darkvein.ts`：`getRelatedCards` = `spellsPlayedThisMatch` 里学派为暗影的**最后一张**（`filter(…SHADOW).pop()`）。没有 `REV_373t` / `REV_373e` 卡模块。
+2. 协同高亮：本体只高亮我方手牌 / 牌库里的暗影法术（`card_highlights` 的 `spell ∧ shadow`），不是影子上的绑定。
+3. 静态关联表：`REV_373` / `CORE_REV_373` → `REV_373t`（衍生关系），不含法术绑定。
+4. `CARDS_THAT_REMEMBER_SPELLS_PLAYED`（指挥官西瓦拉等）名单里**没有**暗脉女勋爵。
+
+结论：**跟 Firestone 一样只做本体「本局最后一张暗影法术」预览；影子 token 不显示绑定法术、不从附魔猜 script tag。** 现有「影子不抄本体随后变化的 lastShadow」与此一致。本条收口不要求再解 `REV_373e` 的编码。
+
+### 本仓库要实现的改动
+
+1. 核对本体 `REV_373` / `CORE_REV_373` 的 lastShadow 与 Firestone 相同：本局成功施放（不含被反制）的暗影法术取最后一张。已有 CS-R19 矩阵则只补文档，不改行为。
+2. `REV_373t`：继续无绑定候选（未知则不出，U-7）。在规则 / 注释里写明「与 Firestone 19.3.2 一致，不是漏做」。
+3. 不要把本体后来打出的暗影法术回写到已经生成的影子上。
+
+## 开工前核对（2026-11-09）
+
+下列是按「现在就要改代码」把 HEAD、金标、Firestone 19.3.2 解包对过之后仍缺的信息和数据。能补的已写在下面；标了 **不确定** 的不擅自选，等裁定。
+
+### 已核对、可直接用的事实
+
+- 解包仍在本机：`target/firestone-g/pretty/main.js`、`extract/mod-lady-liadrin.js`、`mod-chatty-macaw.js`、`mod-lady-darkvein.js`（不入库）。公开 GitHub `0a30f066` 过时，不以它为准。
+- 真实日志样本（仓库内）：`crates/hm-core/tests/fixtures/power-log/armor-absorb-2026-11-01.log` 第 1301–1304 行，致聋术 `JAM_022` 的 `BLOCK_START … Target=[… id=137 …]` **已经带正目标**，紧接着同一实体 `CARD_TARGET value=137`（同值，不是改写）。说明常见有目标法术在 PLAY 块头就有 `Target=`。
+- HEAD 解析器：`crates/hm-core/src/log/power.rs` `handle_block_start` 读 PLAY 的 `Target=`；`note_play_target`（约 3957 行）在随后 `CARD_TARGET` 改写或清零时把本次 PLAY 标成未知。`events.rs` 写明「第一段 Zone 可能早于 CARD_TARGET」，读者在 `BLOCK_END` 封口前看到的是未完成。
+- 消费：`data/rules/genPool.json` — `BT_334` `castTarget: friendly`（`CORE_BT_334` 剥前缀命中）；`VAC_407` `castTarget: enemy` + `lastPlayed`；`REV_373` lastShadow（`CORE_REV_373` 同样剥前缀）。**没有** `REV_373t` / `REV_373e` 行；`gen_pool.rs`：无规则则调用方隐藏。
+- 金标：`crates/hm-golden/tests/card_support.rs` `cast_history` 表（约 488–503 行）和 `S1|REV_373 …`（约 300–302 行）。合成夹具 `stage_cast` 展开为 `BLOCK_START … Target={initial}`，额外标签写在 Zone 之后、`BLOCK_END` 之前。
+- Firestone `CardTargetParser`（`pretty/main.js` ~37676）只给**回放动作条**合并 POWER/TRIGGER 的 target，**不**回写 `spellsPlayedOnFriendlyEntities` / `spellsPlayedOnEnemyEntities`。莉亚德琳 / 鹦鹉走的是 `CARD_PLAYED` 那一次的 `parentAction.Target`。
+- 仓库内 **没有** 扰咒术 `tt_010` / `CORE_tt_010` 改写 `CARD_TARGET` 的原始 Power.log。
+
+### B001：HEAD 金标对照（改代码时必须一起改期望）
+
+`cast_history` 列：目标类型 | 相对控制者 | PLAY 的 Target 实体 | 块内附加 | 莉亚德琳期望 | 话痨鹦鹉期望。
+
+| 行 | 现期望 | 若冻结 PLAY 首次正目标 |
+| --- | --- | --- |
+| `M\|1\|90\|\|CS2_061\|` | 莉亚德琳 `CS2_061`，鹦鹉空 | 不变 |
+| `M\|2\|0\|@100 CARD_TARGET=90\|\|CS2_061` | PLAY Target=0，靠 CARD_TARGET 补敌方 90；鹦鹉 `CS2_061` | **已裁定不变**（维持补全） |
+| `M\|1\|90\|@100 CARD_TARGET=0\|?\|?` | 清零 → 两边未知 | 应变为莉亚德琳 `CS2_061`，鹦鹉空 |
+| `M\|1\|90\|@100 CARD_TARGET=91;@100 CARD_TARGET=90\|?\|?` | 改写 → 两边未知 | 应变为莉亚德琳 `CS2_061`，鹦鹉空（夹具没有实体 91，只证明「改写被忽略」） |
+| `LOCATION\|2\|90\|\|\|?` | 敌方非角色：莉亚德琳空，鹦鹉未知 | 本条不扩大；仍是 Q12 的 VAC_407 非角色资格 |
+
+`H|1|90|@90 p=2;@100 267=90`：先按控制者 1 冻结，再换控。这是「观察时冻结」，与 B001 的重定向不是同一件事，现期望应保持。
+
+### B001：会碰到的其它读者（改 `note_play_target` 就是改全局）
+
+同一份 `PlayTargetObservation` 还被：
+
+- 扰咒术奥秘排除（`session.rs` `require_minion_target`：封口时目标须是随从）
+- 角色目标施放计数 `PlayTimeline::character_casts`
+- 恶念变异体 `CATA_697` 的 `play_target_entity`（正 id 才写入 Zone 块上下文）
+- 一切 `castTarget` 生成池，不只有莉亚德琳 / 鹦鹉
+
+Firestone 把「套牌施法历史」和「回放动作条上的 CARD_TARGET」分成两路。本仓库只有这一路。**改全局还是只给这两张卡仍等扰咒术日志**（见开工单）。`castTarget` 规则表里目前只有 `BT_334` 与 `VAC_407`。
+
+### B002：HEAD 已与 Firestone 对齐的部分
+
+- 本体 lastShadow 金标已有（含反制、对手侧、重连清空）。
+- `REV_373t` 不在 `genPool.json`，动态相关为隐藏；`data/related-cards.json` 按 dbfId，不含卡号字符串 `REV_373`（静态子卡若有，是官网 childIds，不是法术绑定）。
+- 收口若只是「影子不显示绑定」，代码路径已经如此。缺的是**锁测**（打出暗影后查 `REV_373t` 仍无动态池）和注释（JSON 规则表不能写注释，注释只能落在 `gen_pool.rs` / 本文件）。
+
+`rule-cards.json` 子集里有 `REV_373` 卡面，没有 `REV_373t` / `REV_373e` 条目；完整 256589 CardDefs 的 token 文案以 Q12.2 为准。
+
+### 缺的数据（补不了的）
+
+1. 扰咒术（或其它重定向）打出后，`CARD_TARGET` 是打在**法术实体**上，还是打在别的实体上。HEAD 的 `note_play_target` 只在 `CARD_TARGET` 的实体 id 等于该 PLAY 块发起者时才会改写。没有原始日志就不能声称「扰咒术一定走这条路径」。
+2. PLAY 块 `Target=0`、之后才出现正 `CARD_TARGET` 的真实对局日志：已裁定维持补全，**不挡开工**。
+3. 暗脉女勋爵生成影子后再施放暗影法术的原始日志：B002 已裁定不靠它关单。
+
+### 已裁定（2026-11-09）
+
+- **B002 收口**：金标锁「打出暗影后 `REV_373t` 仍无动态池」+ `gen_pool.rs` / 本文件注释即可关单，不要求真机悬停。
+- **扰咒术日志**：用户尚未打；随后打一把再交会话目录。B001 的解析器改哪一层 **等这份日志**，不用合成用例先收口。
+- **B002 暂不单独入库**：与 B001 一起再动。
+- **`Target=0` 后补 `CARD_TARGET`**：维持 HEAD。B001 只冻结**已经出现过的正目标**；块头 `Target=0` 仍允许用后来的正 `CARD_TARGET` 补全。现有金标 `M|2|0|@100 CARD_TARGET=90` 的鹦鹉期望不动。
+- **对手莉亚德琳手牌贴身份**：B001 不做。悬停对手莉亚德琳仍只给完整池；不把对手手里的生成物标成某一张法术。
+
+### 仍等日志才裁定
+
+- **改全局 `note_play_target`，还是另开一份「首次目标」只给莉亚德琳 / 鹦鹉**：等扰咒术那把里 `CARD_TARGET` 打在哪个实体上、是否改写 PLAY 块目标，再选。未选之前不改 B001 代码。
+
+本机 `C:\Program Files (x86)\Hearthstone\Logs` 最新会话是 `Hearthstone_2026_11_05_21_43_50`（11-05 23:54）。对全部会话的 `Power.log` 搜 `tt_010` / `CORE_tt_010`：**无命中**。11-09 尚未出现新会话。
+
+## 开工单（2026-11-09）
+
+按「现在就要改代码」把步骤、文件、期望、命令写齐。B002 材料已齐，可单独入库。B001 差扰咒术日志，两套补丁都写在下面，裁定前不合。
+
+### B002（材料齐，可先做）
+
+生产卡库 `data/cards-snapshot-zhCN.json.gz` 有 `REV_373t`（dbfId 79311，具象暗影）和 `REV_373e`。`dynamic_related_for` 对 `REV_373t` 不会走附魔反查 / 实体关联白名单（那些只认 `EDR_494` / `RLK_086` / `BE_055t` 等），也没有 genPool 行，结果是隐藏。
+
+1. `crates/hm-core/src/rules/gen_pool.rs` 模块注释补一句：`REV_373t` / `REV_373e` 故意不登记；与 Firestone 19.3.2 一致，影子不显示绑定法术（B002）。JSON 规则表不能写注释。
+2. `crates/hm-golden/tests/card_support.rs` `cast_history`：在已有 `pool(&t, "REV_373", "EX1_622")` 之后加 `pool(&t, "REV_373t", "?")`；重连后、以及后来打出 `EX1_302` 本体变为 `EX1_302` 时，影子仍是 `"?"`。本文件体积约 73 KB，上限 128 KB。
+3. 不改 `genPool.json` 的 `REV_373` 行，不给 `REV_373t` 加规则。
+4. 本文件 B002 状态改为已收口，并删 README / ROADMAP 里「影子绑定待修」的措辞（与关单同时）。
+
+命令：`cargo test -p hm-golden --test card_support cast_history`
+
+### B001 已定、两套方案共用的改动
+
+金标 `cast_history` 只改这两行（`M|2|0|@100 CARD_TARGET=90` **不改**）：
+
+- `M|1|90|@100 CARD_TARGET=0|?|?` → `M|1|90|@100 CARD_TARGET=0|CS2_061|`
+- `M|1|90|@100 CARD_TARGET=91;@100 CARD_TARGET=90|?|?` → `M|1|90|@100 CARD_TARGET=91;@100 CARD_TARGET=90|CS2_061|`
+
+`H|1|90|@90 p=2;@100 267=90`、`LOCATION|2|90`、反制行都不动。
+
+`note_play_target` 的 **keep_fill** 口径（两套都要用，只是作用范围不同）：
+
+```
+已有正目标（target_entity_id > 0）：忽略后来的 CARD_TARGET 改写和清零，不置 Unknown。
+尚无正目标（缺省或 0）：允许第一次正 CARD_TARGET 补上（现有金标 M|2|0 那行）。
+同值重复：直接 return（HEAD 已如此）。
+```
+
+HEAD 现在是「已有正目标再变 → Unknown」。注释在 `power.rs` 约 3969–3970 行与 `events.rs` 约 419 行（「矛盾的目标不推断归属」）要随选定方案改。
+
+`constructed.rs` 的 `spellbender_needs_a_spell_on_a_minion` 用的是「PLAY Target 与 CARD_TARGET 同值」，不是改写，期望不变。
+
+### B001 方案甲：改全局 `note_play_target`（等日志后若选这项）
+
+文件：`crates/hm-core/src/log/power.rs` `note_play_target`。`play_target_conflicted` 不再置 true；可留字段以免大范围改结构，也可删——以能否过 `cargo test -p hm-core` 为准，不另开需求。
+
+后果（不另改消费侧）：莉亚德琳 / 鹦鹉、海洋号子 `character_casts`（`VAC_332`）、扰咒术奥秘排除，封口后都看到原目标。`play_target_entity` 在冲突时 HEAD 本来就不改写，恶念变异体 `CATA_697` 这条不受影响。
+
+### B001 方案乙：只给莉亚德琳 / 鹦鹉（等日志后若选这项）
+
+`note_play_target` 冲突仍标 Unknown。另存一份冻结的首次正目标：
+
+1. `PlayFrame` 增加首次正目标（实体 id + 当时的 `PlayTarget`），只在 keep_fill 补全时写，之后不改。
+2. 经 `ZoneBlockCtx` 进 `PlayTimeline` 的 `RecordedCast`（现结构只有共享的 `PlayTargetObservation`）。
+3. `pools.rs` `timeline_cards` 在 `filter.cast_target` 有值时读这份冻结目标，不读封口后的 Unknown。`records()` / `character_casts` / `require_minion_target` 仍读原来的 observation。
+
+这比方案甲多改 `events.rs`、`model.rs`、`constructed.rs` 记账。没有日志前不写这些字段。
+
+### B001 仍缺、本机补不了的数据
+
+1. 扰咒术原始 Power.log：`CARD_TARGET` 的 Entity 是不是该 PLAY 的法术实体、value 是否从原随从改成新随从。没有就不能选甲或乙。
+2. 日志里请同时保留该 PLAY 的 `BLOCK_START … Target=` 行。
+
+交日志时给会话目录即可，例如 `C:\Program Files (x86)\Hearthstone\Logs\Hearthstone_<日期>\Power.log`。
+
+### 开工命令（选定方案后）
+
+```
+cargo test -p hm-golden --test card_support cast_history
+cargo test -p hm-core spellbender_needs_a_spell_on_a_minion
+cargo test -p hm-core play_target
+```
+
+不要跑最终 G1、不要推送。B001 与 W4 hm-browser 无文件重叠，可并行；不要在未关的 W4 hm-core 窗里改 `power.rs` 同一段（若该窗仍开）。
