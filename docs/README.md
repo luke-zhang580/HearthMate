@@ -23,7 +23,7 @@
 | [rust/00-架构与阶段.md](rust/00-架构与阶段.md) | 规格 | 现行架构：已定取舍、crate 划分与依赖方向、契约、事件与命令、金标口径、模块划分、共同约束 | 架构变化时更新；增删事件或命令时同步 §2.2 |
 | [rust/02-装配现状与出包.md](rust/02-装配现状与出包.md) | 规格 | 命令落地表、Windows 出包、候选补验、用户升级说明、与 Electron 版的差异、主窗装配 / CSP / 回退（§7）、CI 里的前端构建（§8） | 增删命令时同步 §2 |
 | [rust/03-补丁日与规则维护.md](rust/03-补丁日与规则维护.md) | SOP | 录真实日志、上线当天检查清单、要更新的文件与验证、金标扩样、出新版前的验证、回退、补丁维护记录与口径备忘（§8） | 每次补丁维护后补充 |
-| [ui-design/](ui-design/README.md) | 规格 | UI-DESIGN-SPEC v2.1、SCREENS v2.1、v3 单文件交互原型（2026-11-07 实施完成；设计说明、v1 画板与截图、令牌与图标参考副本已移到项目外归档） | 视觉规范变化时更新 |
+| [ui-design/](ui-design/README.md) | 规格 | UI-DESIGN-SPEC v2.1、SCREENS v2.1（v3 改版 2026-11-07 实施完成；v3 交互原型与设计说明、v1 画板与截图、令牌与图标参考副本都已移到项目外归档） | 视觉规范变化时更新 |
 | [archive/2026-11-06-技术债改进计划.md](archive/2026-11-06-技术债改进计划.md) | 整改中的计划 | 仓库里唯一留在 `archive/` 的文档：技术债改进计划（E 维护，见下文「归档」） | 只更新各条状态；收口冻结后移到项目外归档 |
 
 ## 归档
@@ -53,6 +53,7 @@
 | `archive/ui-design-PROTOTYPE-v3.md` | 原 `docs/ui-design/PROTOTYPE-v3.md`：2026-11-06 批准的 v3 界面改版设计说明（审查结论、主窗与悬浮层原型、实施方案、§8.1 逐项提交号与体积、§8.5 验收实测、§9 拍板结果）；2026-11-07 实施完成，长期有效的规范已并入 `ui-design/UI-DESIGN-SPEC.md` / `SCREENS.md` v2.1；章节号不变，CSS 注释里的「v3 §n」指这里 |
 | `archive/ui-design-REVIEW-CRITIC-2026-09-12.md` | 对 FINAL-SPEC v1.0 的独立评审（规范已由 v2.0 取代） |
 | `ui-design/prototype/boards/`（12 块画板）、`ui-design/preview/`（10 张截图）、`ui-design/tokens.css`、`ui-design/icons.svg` | 2026-09 v1 原型的画板与截图，以及只为还原画板留着的令牌 / 图标参考副本；已被 v2.0 / v3 取代（用户第十四轮定彻底删除，项目外留一份） |
+| `ui-design/prototype/README.md`、`ui-design/prototype/v3.html` | 2026-11-06 批准的 v3 单文件交互原型（8 屏，主窗浅色 / 深色两态）及其目录说明；v3 改版 2026-11-07 实施完成后，2026-11-08 按用户第十六轮裁定移出（ROADMAP §4 D28 第 5 项）（取回用 `git show a9c73a70:docs/<原路径>`） |
 
 更早删除的 `REVIEW.md`、两份改进计划和两份独立审阅见 git 历史（删除前最后一版 `0130d221`）。
 
