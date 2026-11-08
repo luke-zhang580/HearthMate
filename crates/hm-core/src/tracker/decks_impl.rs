@@ -1,5 +1,5 @@
 //! `impl DecksSource for DecksLogParser`：把 Decks.log 解析器接到
-//! 追踪器的卡组来源接缝上（四条接线之三）。
+//! 追踪器的卡组来源接缝上（三条接线之三）。
 //!
 //! # 逐项对照
 //!

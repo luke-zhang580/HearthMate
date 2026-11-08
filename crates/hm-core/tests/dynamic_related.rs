@@ -23,7 +23,6 @@ use hm_core::log::power::PowerLogParser;
 use hm_core::rules::RuleSet;
 use hm_core::test_support::scenario::{dealt, header, lines};
 use hm_core::test_support::MapCardsDb;
-use hm_core::tracker::deckstring_impl::HmDeckstring;
 use hm_core::tracker::Tracker;
 use hm_core::types::{AffectKind, CardQueryContext, DynamicRelatedKind, MatchSide, PoolSource};
 use indexmap::IndexMap;
@@ -173,7 +172,6 @@ fn import_deck(t: &mut Tracker, cards: &[(i64, i64)]) {
 fn tracker() -> Tracker {
     Tracker::new(Box::new(tiny_db(deck_cards())))
         .with_rules(Box::new(repo_rules()))
-        .with_deckstring(Box::new(HmDeckstring))
         .with_now(Box::new(|| 1_789_819_200_000))
 }
 
@@ -415,7 +413,6 @@ fn fandral_lists_choose_one_cards_in_the_deck_as_affected() {
     ));
     let mut t = Tracker::new(Box::new(tiny_db(cards)))
         .with_rules(Box::new(repo_rules()))
-        .with_deckstring(Box::new(HmDeckstring))
         .with_now(Box::new(|| 1_789_819_200_000));
     start(&mut t);
     import_deck(&mut t, &[(970, 2), (101, 2)]);
@@ -465,7 +462,6 @@ fn tracker_with(extra: Vec<CardData>) -> Tracker {
     cards.extend(extra);
     Tracker::new(Box::new(tiny_db(cards)))
         .with_rules(Box::new(repo_rules()))
-        .with_deckstring(Box::new(HmDeckstring))
         .with_now(Box::new(|| 1_789_819_200_000))
 }
 
@@ -730,9 +726,7 @@ fn draw_pool_needs_an_imported_deck() {
         card("TTN_908", 96917, "十字军光环", 4, "SPELL"),
         card("YOP_011t", 95401, "审判圣契", 7, "WEAPON"),
     ]);
-    let mut t = Tracker::new(Box::new(tiny_db(cards)))
-        .with_rules(Box::new(repo_rules()))
-        .with_deckstring(Box::new(HmDeckstring));
+    let mut t = Tracker::new(Box::new(tiny_db(cards))).with_rules(Box::new(repo_rules()));
     start(&mut t);
     import_deck(
         &mut t,
@@ -854,9 +848,7 @@ fn gen_pool_branches_carry_their_pool_source() {
     holy.spell_school = Some("HOLY".into());
     cards.push(holy);
     cards.push(card("BE_153t", 129250, "Final Reckoning", 2, "SPELL"));
-    let mut t = Tracker::new(Box::new(tiny_db(cards)))
-        .with_rules(Box::new(repo_rules()))
-        .with_deckstring(Box::new(HmDeckstring));
+    let mut t = Tracker::new(Box::new(tiny_db(cards))).with_rules(Box::new(repo_rules()));
     start(&mut t);
     let unknown = t.dynamic_related("BE_703").unwrap();
     let branches = unknown.branches.unwrap();
@@ -1616,9 +1608,7 @@ fn rev246_hides_while_the_deck_has_unknown_copies() {
 /// 空规则表（`NoRules`）下这三支一律不出：宁可什么都不显示，也不按残表乱显示。
 #[test]
 fn without_rules_the_three_branches_stay_silent() {
-    let mut t = Tracker::new(Box::new(tiny_db(deck_cards())))
-        .with_deckstring(Box::new(HmDeckstring))
-        .with_now(Box::new(|| 0));
+    let mut t = Tracker::new(Box::new(tiny_db(deck_cards()))).with_now(Box::new(|| 0));
     start(&mut t);
     import_deck(&mut t, &[(101, 2)]);
     t.cs.my_hand.insert(11, "S_1".into());
@@ -1663,8 +1653,9 @@ fn seed_mixed_hand(t: &mut Tracker) -> PowerLogParser {
 
 /* ─────────────── IR2-I2-03：经典模式的收藏池生成 ─────────────── */
 
-/// 格式感知的卡库替身：`collectible_pool` 按生产卡库（`hm-data` 的 `cards/db.rs`）的口径裁
-/// `VANILLA`——经典只取 `VANILLA`，其余格式一律排除（共用替身 `MapCardsDb` 不看格式）。
+/// 格式感知的卡库替身：`collectible_pool` 按生产卡库（`hm-data` 的 `cards/db.rs`）同一条
+/// [`hm_core::cards_db::format_allows`] 裁 `VANILLA`——经典只取 `VANILLA`，其余格式一律排除
+/// （共用替身 `MapCardsDb` 不看格式；这里的卡都带系列，标准 / 竞技场白名单一律放行）。
 struct VanillaAwareDb(MapCardsDb);
 
 impl hm_core::cards_db::CardsDb for VanillaAwareDb {
@@ -1693,11 +1684,12 @@ impl hm_core::cards_db::CardsDb for VanillaAwareDb {
         format: hm_core::cards_db::CardPoolFormat,
         klass: Option<&str>,
     ) -> Vec<CardData> {
-        let classic = format == hm_core::cards_db::CardPoolFormat::Classic;
         self.0
             .collectible_pool(filter, format, klass)
             .into_iter()
-            .filter(|c| (c.set.as_deref() == Some("VANILLA")) == classic)
+            .filter(|c| {
+                hm_core::cards_db::format_allows(format, c.set.as_deref(), |_| true, |_| true)
+            })
             .collect()
     }
     fn class_of(&self, card_id: &str) -> Option<String> {
@@ -1816,9 +1808,7 @@ fn start_deck_groups_gate_random_generation() {
     {
         cards.push(card(id, 61_001 + i as i64, id, 2, "MINION"));
     }
-    let mut t = Tracker::new(Box::new(tiny_db(cards)))
-        .with_rules(Box::new(repo_rules()))
-        .with_deckstring(Box::new(HmDeckstring));
+    let mut t = Tracker::new(Box::new(tiny_db(cards))).with_rules(Box::new(repo_rules()));
     start(&mut t);
     t.feed_power_events(
         &[PowerEvent::Hero {

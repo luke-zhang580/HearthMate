@@ -877,6 +877,16 @@ mod tests {
         assert_eq!(extract_deckstring("no deck here"), None);
     }
 
+    /// 真实 Decks.log 里的一条竞技场开局码（`tracker_smoke` 用同一条）：狂野格式、单英雄、共 30 张。
+    #[test]
+    fn decodes_the_arena_opening_code() {
+        let code = "AAEBAd7wBBWe+Qan/Aaq/Abl/galhQe0jwfBjweFlQfSlweLmAf8rwePsQfQsgfTsgftsgeEvQem4Aeo4Aer4Afg9gfm9gcDw/wGp+AH++AHAangBwMA";
+        let d = decode_deckstring(code).expect("竞技场码应能解出");
+        assert_eq!(d.format, 1);
+        assert_eq!(d.heroes.len(), 1);
+        assert_eq!(d.cards.iter().map(|(_, n)| *n).sum::<i64>(), 30);
+    }
+
     /// 基础英雄表与组卡器职业表（`deck_rules::BUILDER_CLASSES`，M-05 单源）同集同序：职业下拉里的每一项
     /// 都有基础英雄 cardId，编码时 `hero-dbf-for-class` 不会因为表里缺职业而回 `heroMissing`。
     #[test]

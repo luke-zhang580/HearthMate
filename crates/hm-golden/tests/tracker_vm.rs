@@ -20,7 +20,7 @@
 //! | 战棋 | [`hm_core::bg::BgOps`]（`impl BgOps for BgOps`，见 `tracker::bg_impl`） |
 //! | 解析器 | [`PowerLogParser`]：`input.log` 的行现场解析成事件，不读 `events.jsonl` |
 //! | Decks.log | [`DecksLogParser`]（`impl DecksSource for DecksLogParser`） |
-//! | 卡组码 | [`HmDeckstring`]（`impl DeckstringCodec`，包着 `hm_core::deckstring`） |
+//! | 卡组码 | tracker 直接调 `hm_core::deckstring`（无注入点） |
 //! | `power.reset()` | [`Tracker::with_power_reset`] 钩回同一个解析器 |
 //!
 //! # 两个曾经「无法复现输入」的桶都已消失
@@ -91,7 +91,6 @@ use hm_core::deck_panel::{attach_deck_panel, DeckPanelSettings, MetaTables};
 use hm_core::log::decks::DecksLogParser;
 use hm_core::log::power::PowerLogParser;
 use hm_core::log::time::LocalOffset;
-use hm_core::tracker::deckstring_impl::HmDeckstring;
 use hm_core::tracker::Tracker;
 use hm_core::types::{AppState, MatchRecord};
 use hm_golden::cards_fixture::{replay_production_db, FixtureCardsDb};
@@ -228,7 +227,6 @@ fn run_case_with(
         .with_rules(Box::new(rules.as_ref().clone()))
         .with_bg(Box::new(hm_core::bg::BgOps::new()))
         .with_decks(Box::new(DecksLogParser::new()))
-        .with_deckstring(Box::new(HmDeckstring))
         .with_power_reset(Box::new(move || {
             if let Ok(mut p) = on_reset.lock() {
                 p.reset();

@@ -17,7 +17,6 @@ use hm_core::events::PowerEvent;
 use hm_core::log::power::PowerLogParser;
 use hm_core::rules::RuleSet;
 use hm_core::test_support::scenario;
-use hm_core::tracker::deckstring_impl::HmDeckstring;
 use hm_core::tracker::Tracker;
 
 fn rules() -> RuleSet {
@@ -69,11 +68,7 @@ fn local() -> PowerEvent {
 }
 
 fn start() -> (Tracker, PowerLogParser) {
-    let mut t = scenario::ready(
-        scenario::empty(cards())
-            .with_rules(Box::new(rules()))
-            .with_deckstring(Box::new(HmDeckstring)),
-    );
+    let mut t = scenario::ready(scenario::empty(cards()).with_rules(Box::new(rules())));
     let mut p = PowerLogParser::new();
     let head = scenario::header(&mut p);
     t.feed_power_events(&head, false, true);

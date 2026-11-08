@@ -229,7 +229,7 @@ impl Tracker {
                 .get_by_alias(&c.card_id)
                 .map(|c| c.dbf_id)
                 .filter(|n| *n > 1),
-            Half::Open => None,
+            Half::Open | Half::Invalid => None,
             Half::Dbf(dbf) => Some(dbf),
         };
         let mut halves = [0; 2];

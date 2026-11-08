@@ -46,7 +46,6 @@
 //! | `with_rules` | `hm_core::rules::RuleSet::load(<随包 data/rules>)`（[`Engine::new`] 的 `rules_dir`） |
 //! | `with_bg` | [`hm_core::bg::BgOps::new`] |
 //! | `with_decks` | [`DecksBridge`]（与 [`Engine`] 共享同一个 `DecksLogParser`） |
-//! | `with_deckstring` | [`hm_core::tracker::deckstring_impl::HmDeckstring`] |
 //! | `with_power_reset` | 本包 `PowerLogParser::reset`（解析器因此是 `Arc<Mutex<_>>`） |
 //! | `with_now` / `with_local_offset` / `with_log_anchor` | `hm_data::clock` / 系统时区（`LocalTz::System.local_offset()`） / watcher 读好的 mtime |
 //! | `with_on_change` / `with_on_match` | `Signals` 的变更位 / 待落库战绩队列 |
@@ -99,7 +98,6 @@ use hm_core::log::tail::{self, LineBatch, LogKind};
 use hm_core::overlay_vm::ClientTable;
 use hm_core::rules::RuleSet;
 use hm_core::tracker::decks_impl::block_triggers_sync;
-use hm_core::tracker::deckstring_impl::HmDeckstring;
 use hm_core::tracker::{
     ArchetypeDb, DeckCandidate, DecksSource, Tracker, DETACH_GRACE_MS, POST_GAME_CLEAR_MS,
 };
@@ -511,7 +509,6 @@ impl Engine {
                 parser: Arc::clone(&decks),
                 sink: Arc::clone(&deck_block_sink),
             }))
-            .with_deckstring(Box::new(HmDeckstring))
             // TS `clearAfterGame` 的 `this.power.reset()`：跨局实体 id 会复用，不清的话
             // 上一局的卡面会被带进新局。四个 `clear_after_game` 触发点都会调到这里。
             .with_power_reset(Box::new(move || {

@@ -3,6 +3,7 @@
 use crate::rules::assemble::AssembleRelation;
 use crate::types::{CardDynamicPartVM, CardQueryContext};
 
+use super::assemble::Half;
 use super::{card_details::CardRelatedContext, Tracker};
 
 impl Tracker {
@@ -25,14 +26,10 @@ impl Tracker {
             if offered.is_some_and(|n| usize::from(n) != half + 1) {
                 continue;
             }
-            let dbf = halves.map_or(0, |h| h[half]);
-            if dbf == 1 || dbf < 0 {
-                continue;
-            }
-            let source = if dbf > 1 {
-                self.cards.get_by_dbf(dbf)
-            } else {
-                self.cards.get_by_alias(id)
+            let source = match Half::of(halves.map_or(0, |h| h[half])) {
+                Half::Open | Half::Invalid => continue,
+                Half::Dbf(dbf) => self.cards.get_by_dbf(dbf),
+                Half::Own => self.cards.get_by_alias(id),
             };
             let Some(source) = source else { continue };
             let Some(table) = self

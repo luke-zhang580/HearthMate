@@ -4,6 +4,7 @@
 
 use crate::cards_db::CardData;
 use crate::collate::compare_card_name;
+use crate::deckstring::{decode_deckstring, extract_deckstring};
 use crate::markers::{
     dedup_possible_cards, hand_buff_vms, mechanic_markers, mechanic_markers_from_pool,
     possible_pool_worth_showing, PossibleCardInput,
@@ -18,10 +19,10 @@ use super::{hand_age_rounds, Tracker};
 impl Tracker {
     /// 导入对手卡组码（TS `importOpponentDeck`）；失败返回 `Err("invalid")`。
     pub fn import_opponent_deck(&mut self, text: &str) -> Result<(), &'static str> {
-        let Some(code) = self.deckstring.extract(text) else {
+        let Some(code) = extract_deckstring(text) else {
             return Err("invalid");
         };
-        let Ok(def) = self.deckstring.decode(&code) else {
+        let Ok(def) = decode_deckstring(&code) else {
             return Err("invalid");
         };
         self.cs.opp_deck.clear();

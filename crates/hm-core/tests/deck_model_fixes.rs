@@ -1078,19 +1078,7 @@ fn ir_a_04_opp_disguised_ctrl_in_show_entity_block_leaves_no_ghost() {
 
 /* ─────────────── B2-02 / B2-18 / B2-16：备牌区类型与牌库整体变形（deckModel.json） ─────────────── */
 
-use hm_core::tracker::deck::{DeckstringCodec, DecodedDeck, SideboardCard};
-
-/// 不解码真码：直接给出一副预设的解码结果。
-struct FakeCodec(DecodedDeck);
-
-impl DeckstringCodec for FakeCodec {
-    fn extract(&self, text: &str) -> Option<String> {
-        Some(text.to_owned())
-    }
-    fn decode(&self, _code: &str) -> Result<DecodedDeck, String> {
-        Ok(self.0.clone())
-    }
-}
+use hm_core::tracker::deck::{DecodedDeck, SideboardCard};
 
 fn counts(my_deck: i64) -> PowerEvent {
     PowerEvent::Counts {
@@ -1128,11 +1116,12 @@ fn beatrix_cards() -> Vec<CardData> {
     ]
 }
 
+/// 真码绑定：`deck` 经生产编码器编成卡组码再交给 tracker 解（解码按单张 / 双张 / 其余分组，
+/// 牌表顺序与这里写的不同；下面的断言都按 `card_id` 找行，不依赖顺序）。
 fn bound(cards: Vec<CardData>, deck: DecodedDeck, deal: &str) -> (Tracker, PowerLogParser) {
-    let mut t = tracker(cards)
-        .with_rules(Box::new(repo_rules()))
-        .with_deckstring(Box::new(FakeCodec(deck)));
-    t.set_active_deck("code").expect("绑卡组");
+    let mut t = tracker(cards).with_rules(Box::new(repo_rules()));
+    t.set_active_deck(&scenario::deck_code(&deck))
+        .expect("绑卡组");
     begun(t, deal)
 }
 
@@ -1191,9 +1180,13 @@ fn b2_02_beatrix_copies_join_the_deck_model() {
 /// B2-02：导入对手卡组码时同口径并入。
 #[test]
 fn b2_02_beatrix_copies_join_imported_opp_deck() {
-    let (mut t, _) = bound(beatrix_cards(), DecodedDeck::default(), "");
-    t = t.with_deckstring(Box::new(FakeCodec(beatrix_deck())));
-    t.import_opponent_deck("code").expect("导入对手卡组");
+    // 我方不绑卡组（空的 `DecodedDeck` 编不成码，也与对手导入无关），只要规则表在
+    let (mut t, _) = begun(
+        tracker(beatrix_cards()).with_rules(Box::new(repo_rules())),
+        "",
+    );
+    t.import_opponent_deck(&scenario::deck_code(&beatrix_deck()))
+        .expect("导入对手卡组");
     let bruiser =
         t.cs.opp_deck
             .get(126618)

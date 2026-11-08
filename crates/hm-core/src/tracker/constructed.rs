@@ -1819,6 +1819,8 @@ impl Tracker {
         }
         // HDT AssembledHalves: first=trigger, second=effect. A choice entity sets the half it
         // does NOT provide to 1; the other (dbf) half is the one it offers (`offered_half`).
+        // 负值原样存下，由 `assemble::Half::of` 标成非法：实时路径（`hm-memory` / `live_assemble`）
+        // 读到负半段整条拒收，日志路径则把它标成非法，让每个消费方都按「拿不准」处理。
         if ev.tag == "CRAFTABLE_FIRST_HALF_DBID" || ev.tag == "CRAFTABLE_SECOND_HALF_DBID" {
             let half = usize::from(ev.tag == "CRAFTABLE_SECOND_HALF_DBID");
             if let Some(slot) = self

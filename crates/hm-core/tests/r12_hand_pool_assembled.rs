@@ -14,8 +14,9 @@ use std::path::PathBuf;
 use hm_core::cards_db::CardData;
 use hm_core::rules::gen_pool::GenPoolSource;
 use hm_core::rules::RuleSet;
-use hm_core::test_support::scenario::{self, pool_cards, prepare_pool};
+use hm_core::test_support::scenario::{self, ctx, pool_cards, prepare_pool};
 use hm_core::tracker::Tracker;
+use hm_core::types::MatchSide;
 
 /// 山岭野熊 `AV_337`（嘲讽。亡语：…）与白鸽学徒 `TIME_037`（战吼：…）的 dbf，拼装半段标签按 dbf 指向捐献卡。
 const BEAR: i64 = 70245;
@@ -192,6 +193,110 @@ fn assembled_hand_minions_follow_their_trigger_half() {
         let mut t = tracker();
         prepare_pool(&mut t, "H1", "EX1_096:2:2", Some(&log));
         assert_eq!(pool(&t, "BAR_325"), want(expected), "{name}");
+    }
+}
+
+/// 负的半段值（解析器把 `-1` 原样传来；实时路径对负半段整条拒收）在日志路径原样存进 `cs.assembled`，
+/// 由 `Half::of` 标成非法，每个消费方都按「拿不准就不给」处理：手牌池整块不出、拼装文字不取、
+/// 半段关系不借印刷卡；另一半合法的 dbf 照常解析；数值写法的标签（`4572`）同样；
+/// 之后合法的更新覆盖掉负值即恢复正常。
+#[test]
+fn negative_half_values_are_invalid_everywhere() {
+    let first = |value: i64| {
+        format!(
+            "{};:CRAFTABLE_FIRST_HALF_DBID={value}",
+            held(101, "AV_337", 1, 3)
+        )
+    };
+    /// 名字、实体 101 的卡、场景行、`cs.assembled[101]`、亡语手牌池、半段关系里出现的（半段, 来源卡）。
+    type Case = (
+        &'static str,
+        &'static str,
+        String,
+        Option<[i64; 2]>,
+        &'static str,
+        &'static [(u8, &'static str)],
+    );
+    let cases: [Case; 6] = [
+        (
+            "negative first half only",
+            "AV_337",
+            first(-1),
+            Some([-1, 0]),
+            "?",
+            &[],
+        ),
+        (
+            "negative first half by numeric tag",
+            "AV_337",
+            format!("{};:4572=-1", held(101, "AV_337", 1, 3)),
+            Some([-1, 0]),
+            "?",
+            &[],
+        ),
+        (
+            "negative first half next to a valid effect half",
+            "AV_337",
+            assembled(101, "AV_337", 1, 3, -1, DOVE),
+            Some([-1, DOVE]),
+            "?",
+            &[(2, "TIME_037")],
+        ),
+        (
+            "negative effect half next to a valid trigger half",
+            "AV_337",
+            assembled(101, "AV_337", 1, 3, DOVE, -1),
+            Some([DOVE, -1]),
+            "?",
+            &[],
+        ),
+        (
+            "negative halves overwritten by valid ones",
+            "AV_337",
+            format!(
+                "{};@101 CRAFTABLE_FIRST_HALF_DBID={DOVE};@101 CRAFTABLE_SECOND_HALF_DBID=0",
+                assembled(101, "AV_337", 1, 3, -1, -7)
+            ),
+            Some([DOVE, 0]),
+            "EX1_096",
+            &[],
+        ),
+        (
+            "valid halves overwritten by a negative one",
+            "TIME_037",
+            format!(
+                "{};@101 CRAFTABLE_SECOND_HALF_DBID=-1",
+                assembled(101, "TIME_037", 1, 3, BEAR, 0)
+            ),
+            Some([BEAR, -1]),
+            "?",
+            &[],
+        ),
+    ];
+    for (name, card_id, log, halves, expected, parts) in cases {
+        let mut t = tracker();
+        prepare_pool(&mut t, "H1", "EX1_096:2:2", Some(&log));
+        assert_eq!(t.cs.assembled.get(&101).copied(), halves, "{name}");
+        assert_eq!(pool(&t, "BAR_325"), want(expected), "{name}");
+        let detail = t.card_related_context(card_id, Some(&ctx(MatchSide::Me, Some(101))));
+        let all_valid = halves.is_some_and(|h| h.iter().all(|n| *n >= 0));
+        assert_eq!(
+            detail.assemble.is_some(),
+            all_valid,
+            "{name}：拼装文字只在两半都合法时才有"
+        );
+        let got: Vec<(u8, String)> = detail
+            .dynamic_parts
+            .as_deref()
+            .expect("拼装实体的详情走拼装关系")
+            .iter()
+            .map(|p| (p.half, p.source.card_id.clone()))
+            .collect();
+        let want_parts: Vec<(u8, String)> = parts
+            .iter()
+            .map(|(half, id)| (*half, (*id).to_owned()))
+            .collect();
+        assert_eq!(got, want_parts, "{name}");
     }
 }
 

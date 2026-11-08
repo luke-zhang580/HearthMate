@@ -12,7 +12,6 @@ use hm_core::events::PowerEvent;
 use hm_core::log::power::PowerLogParser;
 use hm_core::test_support::scenario::{dealt, header, lines};
 use hm_core::test_support::MapCardsDb;
-use hm_core::tracker::deckstring_impl::HmDeckstring;
 use hm_core::tracker::Tracker;
 use hm_core::types::OwnHandCardVM;
 
@@ -51,9 +50,7 @@ fn cards() -> Vec<CardData> {
 }
 
 fn tracker() -> Tracker {
-    Tracker::new(Box::new(tiny_db(cards())))
-        .with_deckstring(Box::new(HmDeckstring))
-        .with_now(Box::new(|| 1_789_819_200_000))
+    Tracker::new(Box::new(tiny_db(cards()))).with_now(Box::new(|| 1_789_819_200_000))
 }
 
 /// 导入一份真卡组码（`dbfId` 必须落在上面的卡库里，否则抽牌会被当成「获得」）。

@@ -4,6 +4,7 @@ use crate::types::{
     AssembleComponentVM, CardDynamicPartVM, CardQueryContext, DynamicRelatedVM, MatchSide,
 };
 
+use super::assemble::Half;
 use super::Tracker;
 
 #[derive(Debug, Default)]
@@ -63,9 +64,12 @@ impl Tracker {
                     .then(|| self.assemble_choice_text(entity, card_id))
                     .flatten()
             });
+            // Any half that is not the entity's own (a donor dbf, an open slot or an
+            // invalid value) needs the assembled relations; the printed card's static
+            // relations cannot answer for it. Invalid halves resolve to nothing there.
             if self
                 .detail_assembled_halves(entity)
-                .is_some_and(|halves| halves != [0, 0])
+                .is_some_and(|halves| halves.map(Half::of) != [Half::Own, Half::Own])
             {
                 self.resolve_assembled_relations(card_id, query, &mut result);
                 return result;

@@ -52,6 +52,7 @@ use crate::types::{
     DynamicRelatedVM, GraveKind, GraveVM, MatchSide, OracleKind, PoolSource,
 };
 
+use super::assemble::Half;
 use super::related::{
     card_is_other_class, collect_grave_gen_pool_cards, exclude_gen_pool_self, fizzle_hand_preview,
     hand_affect_cards, last_played_turn_of, mixtape_oracle_cards, oracle_cards_from_ids,
@@ -1920,10 +1921,10 @@ impl Tracker {
         let Some(halves) = self.assembled_halves(entity_id) else {
             return HandMechanics::Printed;
         };
-        let mut sources = halves.into_iter().map(|dbf| match dbf {
-            0 => Some(card),
-            n if n > 1 => self.cards.get_by_dbf(n),
-            _ => None,
+        let mut sources = halves.into_iter().map(|dbf| match Half::of(dbf) {
+            Half::Own => Some(card),
+            Half::Dbf(dbf) => self.cards.get_by_dbf(dbf),
+            Half::Open | Half::Invalid => None,
         });
         let trigger = sources.next().flatten();
         let effect = sources.next().flatten();
@@ -2274,10 +2275,12 @@ impl Tracker {
         }
         let mut shared: Option<&[String]> = None;
         for (eid, id) in &self.cs.my_hand {
-            let effect = self
-                .assembled_halves(*eid)
-                .filter(|halves| halves[1] > 1)
-                .and_then(|halves| self.cards.get_by_dbf(halves[1]));
+            let effect = match self.assembled_effect_half(*eid) {
+                Half::Dbf(dbf) => self.cards.get_by_dbf(dbf),
+                Half::Own | Half::Open => None,
+                // 效果半段非法：不知道这张是不是同名候选，聚合行整块不出
+                Half::Invalid => return None,
+            };
             if self.rules.oracle_base_id(id) != want
                 && !effect.is_some_and(|c| self.rules.oracle_base_id(&c.id) == want)
             {
@@ -2297,11 +2300,19 @@ impl Tracker {
         ))
     }
 
+    /// 拼装实体的效果半段（后半）：来源卡 dbf、实体自己的（没拼装也算），或日志里的非法值。
+    fn assembled_effect_half(&self, entity_id: i64) -> Half {
+        self.assembled_halves(entity_id)
+            .map_or(Half::Own, |[_, effect]| Half::of(effect))
+    }
+
+    /// 效果半段非法时这张牌的身份拿不准，持有记录不出。
     fn held3_entity_history(&self, entity_id: i64, want: &str) -> Option<&[String]> {
         let current = self.cs.my_hand.get(&entity_id)?;
-        let effect = match self.assembled_halves(entity_id) {
-            Some([_, effect]) if effect > 1 => self.cards.get_by_dbf(effect)?.id.as_str(),
-            _ => current.as_str(),
+        let effect = match self.assembled_effect_half(entity_id) {
+            Half::Dbf(dbf) => self.cards.get_by_dbf(dbf)?.id.as_str(),
+            Half::Own | Half::Open => current.as_str(),
+            Half::Invalid => return None,
         };
         let record = self.cs.held_spell_casts.get(&entity_id)?;
         // 记录仍按原身份写入；不同效果的拼装卡不能借用原卡持有期。

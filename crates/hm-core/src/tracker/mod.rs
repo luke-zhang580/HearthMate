@@ -27,7 +27,7 @@
 //! | `hs/secrets` / `hs/oracles` / `hs/poolRules` / `hs/specialCounters` … | [`rules_api`] | trait；实现是 `crate::tracker::rules_impl`（`impl RulesProvider for RuleSet`） |
 //! | `trackerBg.ts` | [`bg_api`] | trait；实现是 `crate::tracker::bg_impl`（`impl BgOps for bg::BgOps`） |
 //! | `hs/decksLog.ts` 被 tracker 用到的那一面 | [`decks_impl`] | `impl DecksSource for DecksLogParser` |
-//! | `deckstring.ts` 被 tracker 用到的那一面 | [`deckstring_impl`] | `impl DeckstringCodec for HmDeckstring` |
+//! | `deckstring.ts` 被 tracker 用到的那一面 | （无接缝） | hm-core 自己就是编解码所有者：[`deck`] / [`opp`] 直接调 [`crate::deckstring`] |
 //!
 //! ## [`rules_api::RulesProvider`] 方法表（逐 TS 调用点的完整对照见该模块文档）
 //!
@@ -121,7 +121,6 @@
 //! | [`Tracker::with_rules`] | `crate::rules::RuleSet::load(data/rules)` | 奥秘不排除、协同不点亮、oracle 不识别 |
 //! | [`Tracker::with_bg`] | [`crate::bg::BgOps::new`] | 战棋面板恒空、战棋局解析不出对手 |
 //! | [`Tracker::with_decks`] | [`crate::log::decks::DecksLogParser`]（行经 [`Tracker::feed_decks`]） | 自动绑定卡组失效 |
-//! | [`Tracker::with_deckstring`] | [`deckstring_impl::HmDeckstring`] | **卡组一张都绑不上**（`applyActiveDeck` 解不开码） |
 //! | [`Tracker::with_power_reset`] | 宿主那份 `PowerLogParser::reset` | 跨局实体 id 复用把上一局卡面带进新局 |
 //! | [`Tracker::with_now`] / [`Tracker::with_local_offset`] / [`Tracker::with_log_anchor`] | 真墙钟 / 本地时区 / `Power.log` mtime | 时间锚与思考计时失真 |
 //! | [`Tracker::with_on_change`] / [`Tracker::with_on_match`] | 宿主的变更信号 / 待落库战绩队列 | 前端不刷新 / 战绩丢失 |
@@ -146,7 +145,6 @@ pub mod counters;
 pub mod deck;
 mod deck_reverse;
 pub mod decks_impl;
-pub mod deckstring_impl;
 pub mod live_assemble;
 pub mod match_;
 pub mod model;
@@ -181,7 +179,6 @@ use crate::types::{
 };
 
 use bg_api::{BgCtx, BgOps, BgReadCtx, NoBg};
-use deck::{DeckstringCodec, NoDeckstring};
 
 use model::{
     effect_kind_order, empty_game, is_battlegrounds_type, is_unrecorded_game_type, push_effect_vm,
@@ -374,8 +371,6 @@ pub struct Tracker {
     rules: Box<dyn RulesProvider>,
     bg_ops: Box<dyn BgOps>,
     decks: Box<dyn DecksSource>,
-    /// 卡组码编解码（[`crate::deckstring`]）。
-    deckstring: Box<dyn DeckstringCodec>,
     quality: Box<dyn QualityStore>,
     archetypes: Option<Box<dyn ArchetypeDb>>,
     /// TS `getSettings()`。TS 每次读最新值；Rust 侧由宿主在变更时经 [`Tracker::set_settings`] 推。
@@ -489,7 +484,6 @@ impl Tracker {
             rules: Box::new(NoRules),
             bg_ops: Box::new(NoBg),
             decks: Box::new(NoDecks),
-            deckstring: Box::new(NoDeckstring),
             quality: Box::new(MemoryQualityStore::default()),
             archetypes: None,
             settings: AppSettings::default(),
@@ -563,13 +557,6 @@ impl Tracker {
     #[must_use]
     pub fn with_decks(mut self, decks: Box<dyn DecksSource>) -> Self {
         self.decks = decks;
-        self
-    }
-
-    /// 注入卡组码编解码（[`crate::deckstring`]）。
-    #[must_use]
-    pub fn with_deckstring(mut self, deckstring: Box<dyn DeckstringCodec>) -> Self {
-        self.deckstring = deckstring;
         self
     }
 

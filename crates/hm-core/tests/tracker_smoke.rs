@@ -8,7 +8,6 @@ use hm_core::log::power::PowerLogParser;
 use hm_core::rules::RuleSet;
 use hm_core::test_support::scenario::{dealt, header, lines, parse};
 use hm_core::test_support::MapCardsDb;
-use hm_core::tracker::deckstring_impl::HmDeckstring;
 use hm_core::tracker::Tracker;
 use hm_core::types::{CoinPlay, GraveKind, MatchRecord};
 use std::path::PathBuf;
@@ -468,11 +467,9 @@ fn ai_games_are_not_recorded() {
 /// 必须为空——旧实现照写，战棋前四（WON）因此记进这副构筑卡组的战绩。
 #[test]
 fn battlegrounds_after_constructed_records_no_deck() {
-    // 真实 Decks.log 里的一串卡组码（`replay_e2e` 同款，HmDeckstring 解得开）
+    // 真实 Decks.log 里的一串卡组码（`replay_e2e` 同款，`hm_core::deckstring` 解得开）
     const CODE: &str = "AAEBAd7wBBWe+Qan/Aaq/Abl/galhQe0jwfBjweFlQfSlweLmAf8rwePsQfQsgfTsgftsgeEvQem4Aeo4Aer4Afg9gfm9gcDw/wGp+AH++AHAangBwMA";
-    let mut t = tracker(vec![])
-        .with_decks(Box::new(DecksLogParser::new()))
-        .with_deckstring(Box::new(HmDeckstring));
+    let mut t = tracker(vec![]).with_decks(Box::new(DecksLogParser::new()));
     let seen: Arc<Mutex<Vec<MatchRecord>>> = Arc::default();
     let sink = Arc::clone(&seen);
     t = t.with_on_match(Box::new(move |rec, _| {

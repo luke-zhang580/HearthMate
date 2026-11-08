@@ -1,5 +1,5 @@
 //! `impl RulesProvider for RuleSet`：把 [`crate::rules::RuleSet`] 接到
-//! [`crate::tracker::rules_api::RulesProvider`] 上（四条接线之一）。
+//! [`crate::tracker::rules_api::RulesProvider`] 上（三条接线之一）。
 //!
 //! tracker 只声明了 trait 形状（15 项）并给出 `NoRules`
 //! 空实现，规则层只提供表与查询函数。本模块是两边的唯一焊点，**不含任何新逻辑**

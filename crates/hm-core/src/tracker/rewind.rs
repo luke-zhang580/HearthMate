@@ -73,28 +73,19 @@ impl Tracker {
 mod tests {
     use crate::events::PowerEvent;
     use crate::log::power::PowerLogParser;
-    use crate::test_support::scenario::{card, game, power, started};
+    use crate::test_support::scenario::{card, deck_code, game, power, started};
     use crate::test_support::MapCardsDb;
-    use crate::tracker::deck::{DeckstringCodec, DecodedDeck};
+    use crate::tracker::deck::DecodedDeck;
     use crate::tracker::Tracker;
 
-    struct FakeCodec(DecodedDeck);
-
-    impl DeckstringCodec for FakeCodec {
-        fn extract(&self, text: &str) -> Option<String> {
-            Some(text.to_owned())
-        }
-        fn decode(&self, _code: &str) -> Result<DecodedDeck, String> {
-            Ok(self.0.clone())
-        }
-    }
-
-    fn deck(cards: &[(i64, i64)]) -> DecodedDeck {
-        DecodedDeck {
+    /// A real deckstring for `cards` (hero 7, wild); the tracker decodes it for real.
+    fn deck(cards: &[(i64, i64)]) -> String {
+        deck_code(&DecodedDeck {
             heroes: vec![7],
             cards: cards.to_vec(),
+            format: 1,
             ..DecodedDeck::default()
-        }
+        })
     }
 
     fn feed(t: &mut Tracker, events: &[PowerEvent]) {
@@ -112,20 +103,30 @@ mod tests {
         PowerEvent::ActionRollback { block_seq: 1 }
     }
 
+    /// `(dbf, initial, remaining)` per opponent deck row, ordered by dbf: the decoded
+    /// deckstring lists singles before pairs, so the map's insertion order is not the
+    /// order the test spelled the deck in.
     fn opp_remaining(t: &Tracker) -> Vec<(i64, i64, i64)> {
-        t.cs.opp_deck
-            .values()
-            .map(|e| (e.dbf_id, e.initial, e.remaining))
-            .collect()
+        let mut rows: Vec<_> =
+            t.cs.opp_deck
+                .values()
+                .map(|e| (e.dbf_id, e.initial, e.remaining))
+                .collect();
+        rows.sort_unstable();
+        rows
     }
 
     fn draw(p: &mut PowerLogParser, t: &mut Tracker, eid: i64) {
         power(p, t, &format!("@{eid} z=HAND"), 1);
     }
 
+    /// Deckstring of the opponent deck the three rollback tests import.
+    fn opp_code() -> String {
+        deck(&[(21, 2), (22, 1)])
+    }
+
     fn opp_tracker() -> (Tracker, PowerLogParser) {
         let mut t = started(vec![card("O1", 21, "MINION"), card("O2", 22, "MINION")]);
-        t.deckstring = Box::new(FakeCodec(deck(&[(21, 2), (22, 1)])));
         let mut p = game(&mut t, "50:O1:2:DECK 51:O2:2:DECK 52:O2:2:DECK");
         draw(&mut p, &mut t, 50);
         (t, p)
@@ -136,7 +137,7 @@ mod tests {
         let (mut t, mut p) = opp_tracker();
         feed(&mut t, &[checkpoint()]);
         draw(&mut p, &mut t, 51);
-        t.import_opponent_deck("code").expect("import");
+        t.import_opponent_deck(&opp_code()).expect("import");
         assert_eq!(opp_remaining(&t), [(21, 2, 1), (22, 1, 0)]);
 
         feed(&mut t, &[rollback()]);
@@ -154,7 +155,7 @@ mod tests {
     #[test]
     fn opponent_clear_after_checkpoint_survives_rollback() {
         let (mut t, _) = opp_tracker();
-        t.import_opponent_deck("code").expect("import");
+        t.import_opponent_deck(&opp_code()).expect("import");
         feed(&mut t, &[checkpoint()]);
         t.clear_opponent_deck();
         feed(&mut t, &[rollback()]);
@@ -166,7 +167,7 @@ mod tests {
     #[test]
     fn untouched_opponent_import_rolls_back_with_the_game() {
         let (mut t, mut p) = opp_tracker();
-        t.import_opponent_deck("code").expect("import");
+        t.import_opponent_deck(&opp_code()).expect("import");
         feed(&mut t, &[checkpoint()]);
         draw(&mut p, &mut t, 51);
         assert_eq!(opp_remaining(&t), [(21, 2, 1), (22, 1, 0)]);
@@ -177,11 +178,10 @@ mod tests {
     #[test]
     fn card_refresh_after_checkpoint_is_redone_on_rollback() {
         let mut t = started(vec![card("A", 11, "MINION")]);
-        t.deckstring = Box::new(FakeCodec(deck(&[(99, 1)])));
         let mut p = game(&mut t, "10:NEW_X:1:DECK");
         t.deck.add(11, 2);
         t.deck.add(99, 1);
-        t.import_opponent_deck("code").expect("import");
+        t.import_opponent_deck(&deck(&[(99, 1)])).expect("import");
         draw(&mut p, &mut t, 10);
         assert_eq!(t.dbf_of("NEW_X"), None);
         assert_eq!(t.opp_dbf_of("NEW_X"), None);

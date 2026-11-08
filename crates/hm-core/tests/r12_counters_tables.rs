@@ -17,7 +17,6 @@ use hm_core::log::power::PowerLogParser;
 use hm_core::rules::RuleSet;
 use hm_core::test_support::scenario::{dealt, header, lines};
 use hm_core::test_support::MapCardsDb;
-use hm_core::tracker::deckstring_impl::HmDeckstring;
 use hm_core::tracker::Tracker;
 use hm_core::types::{SpecialCounterId, UiText};
 use std::path::PathBuf;
@@ -65,8 +64,7 @@ fn begun(deal: &str) -> (Tracker, PowerLogParser) {
     ]);
     let mut t = Tracker::new(Box::new(db))
         .with_now(Box::new(|| 1_789_819_200_000))
-        .with_rules(Box::new(repo_rules()))
-        .with_deckstring(Box::new(HmDeckstring));
+        .with_rules(Box::new(repo_rules()));
     let mut p = PowerLogParser::new();
     feed(&mut t, &header(&mut p));
     feed(

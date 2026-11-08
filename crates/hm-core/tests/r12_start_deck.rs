@@ -17,7 +17,6 @@ use hm_core::log::power::PowerLogParser;
 use hm_core::rules::RuleSet;
 use hm_core::test_support::scenario::{dealt, lines, ranked_header};
 use hm_core::test_support::MapCardsDb;
-use hm_core::tracker::deckstring_impl::HmDeckstring;
 use hm_core::tracker::Tracker;
 use hm_core::types::{CardQueryContext, DynamicRelatedKind, MatchSide};
 use std::path::PathBuf;
@@ -87,7 +86,6 @@ fn tracker() -> Tracker {
     };
     Tracker::new(Box::new(db))
         .with_rules(Box::new(repo_rules()))
-        .with_deckstring(Box::new(HmDeckstring))
         .with_now(Box::new(|| 1_789_819_200_000))
 }
 

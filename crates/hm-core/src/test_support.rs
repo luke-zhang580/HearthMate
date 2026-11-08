@@ -508,6 +508,14 @@ Player EntityID=3 PlayerID=2 GameAccountId=[hi=1 lo=3]
         }
     }
 
+    /// A real deckstring for `def`, ready for `set_active_deck` / `import_opponent_deck`.
+    /// hm-core owns the codec and the tracker decodes for real, so tests feed real codes.
+    /// Decoding groups cards by count (singles, pairs, rest): the decoded card order is
+    /// not the order given here.
+    pub fn deck_code(def: &crate::deckstring::DeckDefinition) -> String {
+        crate::deckstring::encode_deckstring(def).expect("test deck encodes")
+    }
+
     pub fn expand(line: &str) -> String {
         if line.starts_with(['@', ':']) {
             let (prefix, tag) = if let Some(tag) = line.strip_prefix('@') {

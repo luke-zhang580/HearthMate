@@ -20,7 +20,6 @@ use std::sync::{Arc, Mutex, OnceLock};
 use hm_core::bg::BgSession;
 use hm_core::log::power::PowerLogParser;
 use hm_core::log::tail::{CatchupLineSplitter, MAX_CATCHUP_LINE_CHARS};
-use hm_core::tracker::deckstring_impl::HmDeckstring;
 use hm_core::tracker::Tracker;
 use hm_core::types::{BgOfferKind, BgPoolVM, BgVM, GameVM, MatchRecord, OppVM};
 use hm_golden::cards_fixture::replay_production_db;
@@ -60,7 +59,6 @@ impl Replay {
             .with_now(Box::new(|| NOW_MS))
             .with_rules(Box::new(shared_rules().as_ref().clone()))
             .with_bg(Box::new(hm_core::bg::BgOps::new()))
-            .with_deckstring(Box::new(HmDeckstring))
             .with_power_reset(Box::new(move || {
                 if let Ok(mut p) = on_reset.lock() {
                     p.reset();

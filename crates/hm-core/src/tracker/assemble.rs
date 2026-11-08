@@ -1,6 +1,6 @@
 //! Entity halves follow HDT's AssembledHalves / RelatedCardsManager (2698623dc0e9).
 //! 哨兵值：1 是待选实体空着的那一半（它提供的是另一半），0 保留实体自己的那一半，
-//! 大于 1 是来源卡 dbf。
+//! 大于 1 是来源卡 dbf；负数是日志里的非法值，按「拿不准」处理。
 
 use crate::card_id::strip_set_prefix;
 use crate::types::AssembleComponentVM;
@@ -12,10 +12,13 @@ use super::Tracker;
 pub(super) enum Half {
     /// 1：待选实体上空着、由拼装目标补上的那一半。
     Open,
-    /// 0：保留实体自己的那一半（不合法的负数也按它算）。
+    /// 0：保留实体自己的那一半。
     Own,
     /// 大于 1：来源卡的 dbf。
     Dbf(i64),
+    /// 负数：日志里的非法半段值，谁都不信——不借印刷卡、不进池、文字不取。
+    /// 实时路径（`hm-memory` / `live_assemble`）读到负半段整条拒收；日志路径原样存下，由这里标成非法。
+    Invalid,
 }
 
 impl Half {
@@ -23,17 +26,18 @@ impl Half {
         match sentinel {
             1 => Self::Open,
             n if n > 1 => Self::Dbf(n),
-            _ => Self::Own,
+            0 => Self::Own,
+            _ => Self::Invalid,
         }
     }
 }
 
 /// The half a choice entity offers: the other half carries the sentinel 1.
+/// An invalid value on the offered side means the offer is unreadable.
 pub(super) fn offered_half(halves: [i64; 2]) -> Option<u8> {
     match halves.map(Half::of) {
-        [Half::Open, Half::Open] => None,
-        [_, Half::Open] => Some(1),
-        [Half::Open, _] => Some(2),
+        [Half::Own | Half::Dbf(_), Half::Open] => Some(1),
+        [Half::Open, Half::Own | Half::Dbf(_)] => Some(2),
         _ => None,
     }
 }
@@ -45,18 +49,26 @@ impl Tracker {
             .or_else(|| self.cs.assembled.get(&entity).copied())
     }
 
+    /// The halves of an assembled (not merely offered) entity: no open slot and at least
+    /// one half that is not the entity's own. An invalid half counts — the entity is
+    /// assembled with parts nobody can read, so callers treat it as unknown rather
+    /// than falling back to the printed card.
     pub(super) fn assembled_halves(&self, entity: i64) -> Option<[i64; 2]> {
         let halves = self.detail_assembled_halves(entity)?;
         let kinds = halves.map(Half::of);
-        (!kinds.contains(&Half::Open) && kinds.iter().any(|h| matches!(h, Half::Dbf(_))))
-            .then_some(halves)
+        (!kinds.contains(&Half::Open)
+            && kinds
+                .iter()
+                .any(|h| matches!(h, Half::Dbf(_) | Half::Invalid)))
+        .then_some(halves)
     }
 
-    /// 这一半的文字从哪张卡取：来源 dbf 那张，否则实体自己（`id`）。
+    /// 这一半的文字从哪张卡取：来源 dbf 那张，否则实体自己（`id`）；非法半段没有文字。
     fn half_source<'a>(&'a self, sentinel: i64, id: &'a str) -> Option<&'a str> {
         match Half::of(sentinel) {
             Half::Dbf(dbf) => self.cards.get_by_dbf(dbf).map(|c| c.id.as_str()),
             Half::Open | Half::Own => Some(id),
+            Half::Invalid => None,
         }
     }
 

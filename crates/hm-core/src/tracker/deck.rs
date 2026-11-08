@@ -1,6 +1,7 @@
 //! `archive/electron-ts:src/main/trackerDeck.ts` 的机械翻译：卡组绑定 / 备牌区 / 品质 / `deckVM`。
 
 use crate::collate::compare_card_name;
+use crate::deckstring::{decode_deckstring, extract_deckstring};
 use crate::rules::deck_model::SideboardKind;
 use crate::types::{
     CardLiteVM, CardVM, CreatedCardVM, DeckPositionNamed, DeckRunes, DeckSource, DeckVM,
@@ -13,29 +14,6 @@ use super::{hand_age_rounds, DeckCandidate, Tracker};
 /// 卡组码解码结果（TS `deckstring.decodeDeckstring` 的返回）与其中的备牌区条目，
 /// 直接用编解码层的类型，tracker 侧不另抄一份。
 pub use crate::deckstring::{DeckDefinition as DecodedDeck, SideboardCard};
-
-/// 卡组码编解码（`archive/electron-ts:src/main/deckstring.ts` 被 tracker 用到的那一面）。
-///
-/// 实现是 [`super::deckstring_impl`]（包着 [`crate::deckstring`]）；这里只声明接缝。
-pub trait DeckstringCodec: Send + Sync {
-    /// TS `extractDeckstring(text)`：从粘贴文本里抠出卡组码。
-    fn extract(&self, text: &str) -> Option<String>;
-    /// TS `decodeDeckstring(code)`；非法码返回 `Err`（TS 抛异常）。
-    fn decode(&self, code: &str) -> Result<DecodedDeck, String>;
-}
-
-/// 无卡组码支持：任何文本都抠不出码，任何码都解不开。
-#[derive(Debug, Default, Clone, Copy)]
-pub struct NoDeckstring;
-
-impl DeckstringCodec for NoDeckstring {
-    fn extract(&self, _text: &str) -> Option<String> {
-        None
-    }
-    fn decode(&self, _code: &str) -> Result<DecodedDeck, String> {
-        Err("deckstring codec not installed".into())
-    }
-}
 
 impl Tracker {
     /// 自动检测候选（TS `autoCandidate`）。
@@ -52,8 +30,11 @@ impl Tracker {
     }
 
     /// 手动导入卡组码（TS `importDeck`）；成功返回 `Ok(())`。
+    ///
+    /// 码从粘贴文本里直接按 [`extract_deckstring`] 抠：卡组码编解码由 hm-core 自己
+    /// （[`crate::deckstring`]）持有，tracker 不设注入点。
     pub fn set_active_deck(&mut self, text: &str) -> Result<(), &'static str> {
-        let Some(code) = self.deckstring.extract(text) else {
+        let Some(code) = extract_deckstring(text) else {
             return Err("invalid");
         };
         self.manual_code = Some(code);
@@ -99,8 +80,7 @@ impl Tracker {
         };
         self.active_code = Some(code.clone());
         self.active_source = source;
-        let decoded = self.deckstring.decode(&code);
-        let Ok(def) = decoded else {
+        let Ok(def) = decode_deckstring(&code) else {
             // 坏码直接解绑，不留着上一份牌表
             self.unbind_active_deck();
             return;
@@ -637,19 +617,8 @@ impl Tracker {
 
 #[cfg(test)]
 mod tests {
-    use super::{DeckstringCodec, DecodedDeck, SideboardCard};
-    use crate::test_support::scenario::{card, empty, game, power};
-
-    struct FakeCodec(DecodedDeck);
-
-    impl DeckstringCodec for FakeCodec {
-        fn extract(&self, text: &str) -> Option<String> {
-            Some(text.to_owned())
-        }
-        fn decode(&self, _code: &str) -> Result<DecodedDeck, String> {
-            Ok(self.0.clone())
-        }
-    }
+    use super::{DecodedDeck, SideboardCard};
+    use crate::test_support::scenario::{card, deck_code, empty, game, power};
 
     fn rules() -> crate::rules::RuleSet {
         let mut texts = indexmap::IndexMap::new();
@@ -692,13 +661,13 @@ mod tests {
             card("CS2_029", 315, "SPELL"),
         ])
         .with_rules(Box::new(rules()));
-        t.deckstring = Box::new(FakeCodec(DecodedDeck {
+        let code = deck_code(&DecodedDeck {
             heroes: vec![7],
             cards: vec![(11, 27), (90749, 1), (500, 1), (315, 1)],
             sideboards: vec![sideboard(90749), sideboard(500)],
             format: 2,
-        }));
-        t.set_active_deck("code").expect("bind");
+        });
+        t.set_active_deck(&code).expect("bind");
         let mut p = game(&mut t, "40:CS2_029:1:DECK");
         let expected = vec![("ETC_080".to_owned(), vec![1])];
         assert_eq!(groups(&t), expected);
