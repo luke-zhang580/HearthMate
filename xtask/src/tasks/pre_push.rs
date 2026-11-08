@@ -8,7 +8,7 @@
 //! | fmt-hm-ui | `cargo fmt --manifest-path crates/hm-ui/Cargo.toml --all -- --check` | rust.yml linux（hm-ui 是独立工作区，根 fmt 不覆盖） |
 //! | fmt-hm-browser | `cargo fmt --manifest-path crates/hm-browser/Cargo.toml --all -- --check` | cascade-smoke-rs.yml hm-browser（同为独立工作区） |
 //! | clippy | `cargo clippy --locked --workspace --all-targets --all-features -- -D warnings`（含 xtask） | rust.yml linux |
-//! | clippy-hm-ui | hm-ui 按 `wasm32-unknown-unknown` 的 clippy `-D warnings` | rust.yml linux（外审 A4） |
+//! | clippy-hm-ui | hm-ui 按 `wasm32-unknown-unknown` 的 clippy `-D warnings` | rust.yml linux |
 //! | clippy-hm-browser | `cargo clippy --locked --manifest-path crates/hm-browser/Cargo.toml --all-targets -- -D warnings` | cascade-smoke-rs.yml hm-browser |
 //! | lint-attrs | `cargo xtask lint-attrs` | rust.yml linux |
 //! | de-npm-check | `cargo xtask de-npm-check`（去 npm 判据：仓库里不许再有 JS 工具链的入口） | rust.yml linux |

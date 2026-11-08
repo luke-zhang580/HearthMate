@@ -3,7 +3,7 @@
 //! 单个安装包上限 40 MiB（总闸）；`scripts/installer-size-baseline.json` 登记了某种类（`msi` / `nsis`）
 //! 的实测时，该种类上限 = 实测 × (1 + headroom)（缺省 20%，向下取整），且不超过总闸。
 //!
-//! 含 PDB（C13）：安装包里 hearthmate.pdb 与 hearthmate.exe 并列（release 档 strip = "none" +
+//! 含 PDB：安装包里 hearthmate.pdb 与 hearthmate.exe 并列（release 档 strip = "none" +
 //! debug = "line-tables-only"）；按行表级 PDB 约为 exe 的 1.5～2.5 倍、LZMA / CAB 约压到 1/4 估，每个安装包
 //! 预计 +6～11 MB。总闸与基线规则不变，回填基线时以含 PDB 的实测为准。
 //!

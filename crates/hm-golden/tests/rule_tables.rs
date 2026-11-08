@@ -525,7 +525,7 @@ fn production_db() -> hm_data::cards::CardsDb {
     hm_golden::cards_fixture::production_snapshot_db(&snapshot, &dir).expect("生产库读 enUS 快照")
 }
 
-/// R21b 补充表自检：来源卡与衍生卡的 id、dbfId 都与随包快照一致，衍生卡不是魔法效果；
+/// 衍生卡补充表（hm-data `data/related-supplement.json`）自检：来源卡与衍生卡的 id、dbfId 都与随包快照一致，衍生卡不是魔法效果；
 /// 官网 childIds 或 Firestone 已经补上的条目要从补充表删掉（这里会红）。
 #[test]
 fn related_supplement_matches_the_bundled_snapshot() {
@@ -704,7 +704,7 @@ fn push_gen_pool_contradictions(
     }
     if let Some(any) = filter.any.as_deref() {
         // 按运行期的合并口径查（`merged_for_any_branch`：父级的 ids / 回合类键不下沉、其余键子池缺省继承父级），
-        // 否则父级职业键 + 子池 `ids` + `playerClassOrNeutral` 这类写法护栏放行、运行期却被父级压过（复审 G1 第 4 条）
+        // 否则父级职业键 + 子池 `ids` + `playerClassOrNeutral` 这类写法护栏放行、运行期却被父级压过
         for sub in any {
             push_gen_pool_contradictions(table, id, &filter.merged_for_any_branch(sub), out);
         }

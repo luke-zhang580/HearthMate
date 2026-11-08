@@ -1,4 +1,4 @@
-//! 偏移表（D8：外置 + 版本探测）。
+//! 偏移表（外置 + 版本探测）。
 //!
 //! 内嵌一份 `offsets/unity-mono-x64.json`，`--offsets <path>` 可整表覆盖而不必重新发版——
 //! 炉石换 Unity 版本时只要补一条 entry，不必改代码。字段名与 HmReader.cs 的 `MonoOffsets`

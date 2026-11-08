@@ -280,9 +280,7 @@ pub fn case_events(dir: &Path) -> Result<Vec<hm_core::events::PowerEvent>, Strin
     Ok(events)
 }
 
-/// canonical JSON 比较：`1` 与 `1.0` 视为相等，浮点允许 `abs < 1e-9` 的末位差。
-///
-/// 规格 §2.3：「允许的差异只有浮点末位」。
+/// canonical JSON 比较：`1` 与 `1.0` 视为相等，浮点允许 `abs < 1e-9` 的末位差，别的差异都不放过。
 #[must_use]
 pub fn json_eq_canonical(a: &serde_json::Value, b: &serde_json::Value) -> bool {
     use serde_json::Value;

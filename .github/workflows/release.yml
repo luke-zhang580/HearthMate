@@ -164,7 +164,7 @@ jobs:
       # 不走缓存，每次按 --locked 从 crates.io 源码装
       - name: Install tauri-cli
         run: cargo install tauri-cli --version 2.11.5 --locked
-      # 外部审阅 R2 / U6：Twitch 应用 ID 只在编译期由 option_env!("HM_TWITCH_CLIENT_ID") 编进 hm-app
+      # Twitch 应用 ID 只在编译期由 option_env!("HM_TWITCH_CLIENT_ID") 编进 hm-app
       # （crates/hm-app/src/integrations/twitch_auth.rs），仓库里不放。这里取仓库 Actions 的同名 variable（首选：Device
       # Code 流程用 public client，ID 不是机密，本来就原样编进 exe）或 secret，经 GITHUB_ENV 交给下一步的编译。
       # 去掉空白（含换行，防止往 GITHUB_ENV 多写一行）。缺值不挡发版（不变红），只发 ::warning 并写进作业摘要。
@@ -189,7 +189,7 @@ jobs:
       # beforeBuildCommand 会先跑 `cargo xtask build-ui && cargo xtask stage-tauri && cargo xtask verify-bundle`
       - name: tauri build (msi + nsis)
         run: cargo tauri build --config crates/hm-app/tauri.conf.json -- --locked
-      # C13（用户裁定 2026-10-10）：发布档保留 PDB（根 Cargo.toml [profile.release] 的 strip = "none" +
+      # 用户裁定（2026-10-10）：发布档保留 PDB（根 Cargo.toml [profile.release] 的 strip = "none" +
       # debug = "line-tables-only"），NSIS / MSI 都把它装到与 hearthmate.exe 并列。上一步里先链接、后打包，中间插不进
       # 步骤：PDB 缺失时打包本身已经红（installer-hooks.nsh 编译期 !error、hearthmate-pdb.wxs 的 light LGHT0103）。
       # 这里再明确断言一遍，并核对 exe 的调试目录确实指向它（strip 回退成 debuginfo / symbols 时链接参数是

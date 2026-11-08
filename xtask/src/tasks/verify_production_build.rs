@@ -265,7 +265,7 @@ fn check_manifest(root: &str) -> crate::Result<()> {
     )
 }
 
-// ── 2. 内置卡库快照（D1）：文件在位且没有悄悄撑大安装包 ─────────────────────────
+// ── 2. 内置卡库快照：文件在位且没有悄悄撑大安装包 ─────────────────────────────
 
 fn check_snapshots(root: &str) -> crate::Result<()> {
     for locale in SNAPSHOT_LOCALES {

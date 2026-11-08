@@ -12,7 +12,7 @@
 //! | 「任务卡负信号压制同职业兄弟原型」 | [`quest_exclude_card_suppresses_sibling`] |
 //! | 「CORE_ 前缀归一化对真实数据生效」 | [`core_prefix_normalization_on_real_data`] |
 //! | 「同职业各原型 coreCards 互不相交（归一化后）」 | [`same_class_core_cards_are_disjoint`] |
-//! | 「D12 内置带机读补丁号，与散文注释一致」 | [`builtin_patch_tag_matches_comment`] |
+//! | 「内置带机读补丁号，与散文注释一致」 | [`builtin_patch_tag_matches_comment`] |
 //!
 //! 打分类断言（前四条）只看门槛：给每个条目临时补上当前证据、全部核心牌当特征牌再判。
 //! 叫名字的口径由后几条锁住：证据字段能由云端证据文件重算出来、热门卡组任何时刻都不叫错名字。
@@ -365,7 +365,7 @@ fn builtin_patch_tag_matches_comment() {
         comment.contains(patch),
         "机读补丁号须与 _comment 里的说法一致（patch={patch}）"
     );
-    // D12：只比主版本，小版本翻篇不算过期；构建号不下结论
+    // 只比主版本，小版本翻篇不算过期；构建号不下结论
     assert!(!db.is_stale(Some(patch)));
     assert!(!db.is_stale(Some("251952")), "客户端构建号不是版本串");
     let next_major = archetype_patch_number(Some(patch)).expect("patch") / 100 + 1;

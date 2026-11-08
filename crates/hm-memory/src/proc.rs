@@ -10,7 +10,7 @@ use crate::mem::Mem;
 pub const PROC_NAME: &str = "Hearthstone.exe";
 /// Mono 运行时模块名，同时是帧里 `module` 字段的取值。
 pub const MONO_DLL: &str = "mono-2.0-bdwgc.dll";
-/// Unity 版本探测用模块（D8 的偏移表选表依据）。
+/// Unity 版本探测用模块（偏移表的选表依据）。
 pub const UNITY_DLL: &str = "UnityPlayer.dll";
 /// 启动期不要碰进程：战网「正在运行炉石传说」时 Unity 仍在加载，闪屏也已经有主窗口。
 pub const MIN_PROCESS_AGE_SEC: u64 = 8;
@@ -348,7 +348,7 @@ mod imp {
         out
     }
 
-    /// `UnityPlayer.dll` 的文件版本 → "2022.3.20"，供偏移表选表（D8）。
+    /// `UnityPlayer.dll` 的文件版本 → "2022.3.20"，供偏移表选表。
     fn unity_version(path: &str) -> Option<String> {
         let wide: Vec<u16> = path.encode_utf16().chain(std::iter::once(0)).collect();
         let mut handle: u32 = 0;

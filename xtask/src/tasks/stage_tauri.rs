@@ -98,7 +98,7 @@ const HM_UI_SOURCES: [&str; 10] = [
     "src/renderer/icons.svg",
 ];
 
-/// 装配文件数锁（A4）：hm-ui 产物按排除表装配进 `dist/tauri` 后应恰好是这些文件（`/` 分隔、相对装配根，已排序），
+/// 装配文件数锁：hm-ui 产物按排除表装配进 `dist/tauri` 后应恰好是这些文件（`/` 分隔、相对装配根，已排序），
 /// 多一个少一个都红（[`staged_list_problems`]）。主窗包两个文件名带 trunk filehash（`Trunk.toml` `filehash = true`，
 /// 不补前导零的 u64 十六进制），按 [`staged_shape`] 归一成 `{hash}`；悬浮层包文件名固定。
 /// 来源：验收装配实测 14 个（`--measure` 包的 dist 19 个，排除 fixtures / locales / samples 5 个后同为这 14 个）。
@@ -130,7 +130,7 @@ fn staged_shape(rel: &str) -> String {
 }
 
 /// 装配清单（`StagePlan::keep`）与 [`EXPECTED_STAGED`] 逐项比较（按形状计数，同形状出现两次——如两份不同 hash
-/// 的主窗包——也算多了）→ 问题列表（先「多了」后「少了」，各按路径排序；A4）。
+/// 的主窗包——也算多了）→ 问题列表（先「多了」后「少了」，各按路径排序）。
 fn staged_list_problems<S: AsRef<str>>(keep: &[S]) -> Vec<String> {
     let mut extra: BTreeMap<String, Vec<String>> = BTreeMap::new();
     for rel in keep {
@@ -448,7 +448,7 @@ fn stage_hm_ui(
         )
         .into());
     }
-    // 文件数锁（A4）：放在两页自检之后，缺页 / 缺必需文件先报更具体的原因
+    // 文件数锁：放在两页自检之后，缺页 / 缺必需文件先报更具体的原因
     let unexpected = staged_list_problems(&plan.keep);
     if !unexpected.is_empty() {
         return Err(format!(
@@ -834,7 +834,7 @@ mod tests {
         assert!(!tmp.0.join(STAGE_DIR).exists(), "失败时不该动 live stage");
     }
 
-    /// 期望清单本身——14 个、已排序无重复，含两页与主窗运行期必需文件（`HM_UI_REQUIRED`；A4）。
+    /// 期望清单本身——14 个、已排序无重复，含两页与主窗运行期必需文件（`HM_UI_REQUIRED`）。
     #[test]
     fn expected_staged_list_is_locked() {
         assert_eq!(EXPECTED_STAGED.len(), 14, "r15c 验收装配实测 14 个");
@@ -868,7 +868,7 @@ mod tests {
         );
     }
 
-    /// 装配清单逐项比较——恰好相等无问题；多了 / 少了 / 两份主窗包各报一条（A4）。
+    /// 装配清单逐项比较——恰好相等无问题；多了 / 少了 / 两份主窗包各报一条。
     #[test]
     fn staged_list_problems_flag_extra_and_missing() {
         let real: Vec<String> = EXPECTED_STAGED
@@ -915,7 +915,7 @@ mod tests {
         );
     }
 
-    /// stage_hm_ui 装配清单多一个文件即红（假 dist 恰好是期望的 14 个时通过，见上一条用例的 `(14, 4)`；A4）。
+    /// stage_hm_ui 装配清单多一个文件即红（假 dist 恰好是期望的 14 个时通过，见上一条用例的 `(14, 4)`）。
     #[test]
     fn stage_hm_ui_rejects_unexpected_files() {
         let (ui, host) = csps();

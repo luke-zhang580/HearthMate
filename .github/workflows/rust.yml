@@ -189,7 +189,7 @@ jobs:
       - name: Third-party notices cover the Windows runtime closure
         run: cargo xtask notices --check
       - run: cargo fmt --all -- --check
-      # U5（10-08 裁定：格式门禁只留 cargo fmt）：hm-ui 是独立工作区，根上的 `cargo fmt --all` 不覆盖它，原先只有
+      # 格式门禁只留 cargo fmt（10-08 裁定）。hm-ui 是独立工作区，根上的 `cargo fmt --all` 不覆盖它，原先只有
       # 本地 pre-push 的 fmt-hm-ui 步骤在查。命令与 xtask/src/tasks/pre_push.rs 的 fmt-hm-ui 逐字相同（ci_gates_are_covered
       # 锁 CI 的每条 cargo fmt / clippy / test 门禁本地都有）。
       - run: cargo fmt --manifest-path crates/hm-ui/Cargo.toml --all -- --check
@@ -516,7 +516,7 @@ jobs:
           fi
       # tauri.conf.json 的 beforeBuildCommand 会再跑一遍 `cargo xtask build-ui && cargo xtask stage-tauri && cargo xtask verify-bundle`；
       # `--` 之后的参数原样交给 cargo build
-      # 外部审阅 R2 / U6：同 release.yml 的「Twitch client id」步——取仓库 Actions 的 variable / secret
+      # 同 release.yml 的「Twitch client id」步——取仓库 Actions 的 variable / secret
       # HM_TWITCH_CLIENT_ID，经 GITHUB_ENV 交给 tauri build 编进 hm-app；缺值只发 ::warning，不挡出包。
       - name: Twitch client id (R2 / U6)
         shell: bash
@@ -532,7 +532,7 @@ jobs:
           echo "已注入 HM_TWITCH_CLIENT_ID（${#id} 字符）"
       - name: tauri build (msi + nsis)
         run: cargo tauri build --config crates/hm-app/tauri.conf.json -- --locked
-      # C13（用户裁定 2026-10-10）：发布档保留 PDB（根 Cargo.toml [profile.release] 的 strip = "none" +
+      # 用户裁定（2026-10-10）：发布档保留 PDB（根 Cargo.toml [profile.release] 的 strip = "none" +
       # debug = "line-tables-only"），NSIS / MSI 都把它装到与 hearthmate.exe 并列。上一步里先链接、后打包，中间插不进
       # 步骤：PDB 缺失时打包本身已经红（installer-hooks.nsh 编译期 !error、hearthmate-pdb.wxs 的 light LGHT0103）。
       # 这里再明确断言一遍，并核对 exe 的调试目录确实指向它（strip 回退成 debuginfo / symbols 时链接参数是
@@ -643,7 +643,7 @@ jobs:
           }
           Write-Host "已安装：$exe"
           "exe=$exe" >> $env:GITHUB_OUTPUT
-          # C13：PDB 与 exe 并列（installer-hooks.nsh 的 NSIS_HOOK_POSTINSTALL），dbghelp 按 exe 调试目录里的文件名在同目录找
+          # PDB 与 exe 并列（installer-hooks.nsh 的 NSIS_HOOK_POSTINSTALL），dbghelp 按 exe 调试目录里的文件名在同目录找
           $pdb = Join-Path $dir ([IO.Path]::ChangeExtension($binary, '.pdb'))
           if (-not (Test-Path -LiteralPath $pdb)) { throw "安装目录里没有 $(Split-Path -Leaf $pdb)（C13：PDB 要与 exe 并列）" }
           Write-Host "已安装：$pdb"
@@ -745,7 +745,7 @@ jobs:
             Get-Process -ErrorAction SilentlyContinue |
               Where-Object { $_.Path -and $_.Path.StartsWith($dir, [StringComparison]::OrdinalIgnoreCase) } |
               ForEach-Object { Write-Host "仍在运行：$($_.Id) $($_.Path)" }
-            # C13：PDB 由 NSIS_HOOK_POSTUNINSTALL 删（模板的 RMDir 在钩子之前，钩子删完 PDB 再补 RMDir）
+            # PDB 由 NSIS_HOOK_POSTUNINSTALL 删（模板的 RMDir 在钩子之前，钩子删完 PDB 再补 RMDir）
             if (Test-Path -LiteralPath (Join-Path $dir 'hearthmate.pdb')) { throw "卸载后 hearthmate.pdb 仍在：$dir" }
             throw "卸载后安装目录未删净：$dir"
           }

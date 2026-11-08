@@ -427,7 +427,7 @@ fn generation_limits_agree_between_the_two_dbs() {
     }
 }
 
-/// R21b 补充表：补充表涉及的每张卡，两库给出相同的母卡与衍生卡（两库都只读卡库快照，官网关联数据与
+/// 衍生卡补充表（hm-data `data/related-supplement.json`）：补充表涉及的每张卡，两库给出相同的母卡与衍生卡（两库都只读卡库快照，官网关联数据与
 /// Firestone 包都不装，差别只可能来自补充表的接法）。
 #[test]
 fn related_supplement_agrees_between_the_two_dbs() {

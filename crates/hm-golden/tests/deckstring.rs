@@ -7,7 +7,7 @@
 //!
 //! # `HM_GOLDEN_BLESS=1`：编码口径变更时重写金标
 //!
-//! 与 `tests/tracker_vm.rs` 同一开关（R7）。只重写**编码产物**——`vectors.json` 的
+//! 与 `tests/tracker_vm.rs` 同一开关。只重写**编码产物**——`vectors.json` 的
 //! `reencoded` 与 `random-valid.json` 的 `code`；解码 / 指纹 / 错误消息照常比对，不受 bless 影响。
 //!
 //! ```text

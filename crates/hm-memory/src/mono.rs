@@ -1112,7 +1112,7 @@ mod tests {
 
     #[test]
     fn root_domain_decodes_rip_relative_mov() {
-        // 48 8B 05 <disp32> C3：有效地址 = fn + 7 + disp
+        // `48 8B 05 <disp32> C3`：有效地址 = fn + 7 + disp
         let mut mem = FakeMem::new();
         let fn_addr = 0x1_0000_0000u64;
         let mut code = vec![0x48, 0x8b, 0x05];

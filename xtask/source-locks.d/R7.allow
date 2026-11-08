@@ -1,2 +1,2 @@
-# R7：windows.rs / tray.rs / hotkeys.rs / app.rs / lib.rs / wiring_tests.rs
+# 本组：windows.rs / tray.rs / hotkeys.rs / app.rs / lib.rs / wiring_tests.rs
 crates/hm-app/src/lib.rs::critical_error_dialogs_are_suppressed_first_thing  1  # Windows 专属：run() 首行必须先关系统错误弹窗（SEM_FAILCRITICALERRORS | SEM_NOOPENFILEERRORBOX），Win32 错误模式位只在 Windows 目标上存在，无替身可测（编排者 10-09 裁 K）

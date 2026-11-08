@@ -3,7 +3,7 @@
 //! 读 `fixtures/golden/cloud/<endpoint>/{input.json,parsed.json}`：
 //! 输入是写死的确定性载荷，期望是录金标时解析器的**真实产物**。
 //!
-//! 对拍口径（规格 §2.3）：canonical JSON 逐字段相等，`1` 与 `1.0` 视为相等，
+//! 对拍口径：canonical JSON 逐字段相等，`1` 与 `1.0` 视为相等，
 //! 浮点允许 `abs < 1e-9` 的末位差（由 [`hm_golden::json_eq_canonical`] 实现）。
 //!
 //! 七组：`bg-hero-stats` / `arena-class-stats` / `constructed-archetypes` /

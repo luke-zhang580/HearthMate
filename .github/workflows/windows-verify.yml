@@ -16,7 +16,7 @@
 #   · push tags v* —— 发版前必须绿
 # 单次只冷编 xtask 与侧车（不装 trunk、不构建前端、不跑测试）。
 # 若要临时加密验证频率，用 workflow_dispatch 手动跑，不要改成 on.push。
-# 例外（外部审阅 R10，R25-02 扩面）：push / PR 到 feat/rust-rewrite 或 master，以及 candidate/<SHA> 标签也触发，但只跑 ubuntu 上的 deps-audit
+# 例外：push / PR 到 feat/rust-rewrite 或 master，以及 candidate/<SHA> 标签也触发，但只跑 ubuntu 上的 deps-audit
 #（cargo deny，1x 计费、约 1–2 分钟）；Windows 的 sidecar 作业用作业级 if 只认上面三种事件，分支 push / PR 时跳过、
 # 不花 2 倍计费。定时任务只跑默认分支（master），分支和候选验证由 push / PR 补齐。
 #
@@ -30,7 +30,7 @@ on:
     - cron: '17 4 * * 1'
   push:
     tags: ['v*', 'candidate/**']
-    # R10：分支与 candidate 标签只跑 deps-audit；v* tag 保留全部作业。
+    # 分支与 candidate 标签只跑 deps-audit；v* tag 保留全部作业。
     branches: ['feat/rust-rewrite', 'master']
   pull_request:
     branches: ['feat/rust-rewrite', 'master']
@@ -45,7 +45,7 @@ concurrency:
 jobs:
   sidecar:
     name: Windows 侧车产物（HmReader）
-    # R10 起分支 push / PR 也触发本工作流（只为 deps-audit）；本作业仍只在手动 / 每周 / v* tag 上跑（windows 2 倍计费）
+    # 分支 push / PR 也触发本工作流（只为 deps-audit）；本作业仍只在手动 / 每周 / v* tag 上跑（windows 2 倍计费）
     if: ${{ github.event_name == 'workflow_dispatch' || github.event_name == 'schedule' || startsWith(github.ref, 'refs/tags/v') }}
     runs-on: windows-latest
     # 只冷编 xtask 与侧车（不装 trunk、不构建前端、不跑测试）；超时只是止损上限
@@ -76,7 +76,7 @@ jobs:
           overwrite: true
   # 依赖审计由 cargo-deny 做：RustSec 公告（advisories）+ 许可证（licenses，口径同 scripts/licenses/about.toml 的 accepted），
   # 配置在仓库根 deny.toml（范围限出货平台、排除开发依赖）；hm-browser 用 crates/hm-browser/deny.toml（只多审 linux）。
-  # 外部审阅 R10：再加 bans（通配版本红、重复版本告警）与 sources（只认 crates.io，git / 未知 registry 红）；
+  # 再加 bans（通配版本红、重复版本告警）与 sources（只认 crates.io，git / 未知 registry 红）；
   # 根工作区、hm-ui、hm-browser（后两个是独立工作区）三份 Cargo.lock 各跑一遍；除每周 / 发版 tag / 手动外，push 与
   # PR 到 feat/rust-rewrite 也跑。只跑 cargo metadata、不编译，用 ubuntu（1x 计费）。
   deps-audit:

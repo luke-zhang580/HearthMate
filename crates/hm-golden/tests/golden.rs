@@ -8,7 +8,7 @@ use std::path::Path;
 #[test]
 fn golden_layout_is_present() {
     let root = hm_golden::require_golden();
-    // 规格 §2.3 的目录清单；缺哪一档就说明检出不完整或夹具被误删。
+    // 金标的六档目录；缺哪一档就说明检出不完整或夹具被误删。
     for sub in ["power", "deckstring", "rules", "cloud", "matches", "arena"] {
         assert!(
             root.join(sub).is_dir(),
