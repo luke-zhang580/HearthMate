@@ -14,6 +14,7 @@
 
 use std::sync::Arc;
 
+use hm_contract::jsfmt::js_round;
 use hm_contract::settings_ui::{
     deps_on, detail_level_of, expert_active_anchors, SettingAside, SettingButton,
     SettingButtonVariant, SettingColorDot, SettingControl, SettingExpertActiveEntry, SettingGroup,
@@ -26,7 +27,7 @@ use serde_json::Value;
 use super::actions::{self, Dot};
 use super::{dom, hotkey, SettingsCtx, MANAGE_BACKUPS_BTN};
 use crate::i18n::Tr;
-use crate::pages::{icon, js_num, js_round, t_or};
+use crate::pages::{icon, js_num, t_or};
 
 /* ───────────────────────── 纯函数 ───────────────────────── */
 

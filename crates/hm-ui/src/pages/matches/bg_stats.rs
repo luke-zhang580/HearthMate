@@ -12,6 +12,7 @@
 //! [`pct_text`] / [`signed_delta`] 也给今日会话卡用（会话数据来自帧上的 `SessionRecapVM`）。
 
 use crate::app::MainMatchSummary as MatchSummary;
+use hm_contract::jsfmt::js_round;
 use hm_contract::match_views::{MatchBgBucketStatsVM, MatchBgHeroRowVM};
 use hm_contract::types::MatchRatingCurveVM;
 use leptos::prelude::*;
@@ -22,7 +23,7 @@ use super::trend::showing_latest;
 use super::MatchesCtx;
 use crate::app::use_app;
 use crate::i18n::Tr;
-use crate::pages::{js_num, js_round, to_fixed};
+use crate::pages::{js_num, to_fixed};
 
 /// 名次墙的轨道高度（px，`shared/overlay/geometry.ts` 的 `BG_PLACE_WALL_TRACK_PX`）。
 const PLACE_WALL_TRACK_PX: i64 = 40;

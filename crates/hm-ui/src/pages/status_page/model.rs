@@ -2,10 +2,11 @@
 //!
 //! 只做「宿主判定之后的排版」——每行说什么、什么色档、给什么动作全由宿主 `StatusPageVM` 定，这里不重判。
 
+use hm_contract::jsfmt::{is_js_space, js_round};
 use hm_contract::settings_guard::SECRET_PLACEHOLDER;
 use hm_contract::types::{StatusActionKind, StatusActionVM, StatusHealthKind, StatusTone, UiText};
 
-use crate::pages::{js_num, js_round};
+use crate::pages::js_num;
 
 /// `.kv` 行类（TS `setStateClass(row, kind)`：六态类名单源；`hidden` / `kv` 不动）。
 pub(crate) fn kv_class(tone: StatusTone) -> &'static str {
@@ -196,8 +197,8 @@ fn http_url_shape(url: &str) -> bool {
     let host_ok = rest
         .chars()
         .next()
-        .is_some_and(|c| !c.is_whitespace() && !matches!(c, '/' | '?' | '#'));
-    host_ok && !rest.chars().any(char::is_whitespace)
+        .is_some_and(|c| !is_js_space(c) && !matches!(c, '/' | '?' | '#'));
+    host_ok && !rest.chars().any(is_js_space)
 }
 
 /// `maskedHttpOverlayUrl(url)`（`src/shared/settingsMeta.ts`）：query 里第一个 `token=`（不分大小写）只留末 6 位，
@@ -422,6 +423,25 @@ mod tests {
         assert_eq!(masked_http_overlay_url("http:///x"), "••••••", "主机段为空");
         assert_eq!(masked_http_overlay_url("http://h/a b"), "••••••", "含空白");
         assert_eq!(masked_http_overlay_url(""), "••••••");
+    }
+
+    /// 地址形状里的空白按 JS 正则 `\s` 算：U+FEFF 是空白，U+0085 不是（与 Rust `char::is_whitespace` 正相反）。
+    #[test]
+    fn url_shape_whitespace_follows_js_regex() {
+        assert_eq!(masked_http_overlay_url("http://h/a\u{feff}b"), "••••••");
+        assert_eq!(
+            masked_http_overlay_url("http://\u{feff}h/"),
+            "••••••",
+            "主机段首字符"
+        );
+        assert_eq!(
+            masked_http_overlay_url("http://h/a\u{85}b"),
+            "http://h/a\u{85}b"
+        );
+        assert_eq!(
+            masked_http_overlay_url("http://\u{85}h/"),
+            "http://\u{85}h/"
+        );
     }
 
     #[test]

@@ -8,6 +8,7 @@
 
 use std::time::Duration;
 
+use hm_contract::jsfmt::format_mm_ss;
 use hm_contract::types::UiText;
 use leptos::prelude::*;
 
@@ -118,21 +119,6 @@ fn turn_model(
         head: TurnHead::Idle,
         mine: false,
         clock,
-    }
-}
-
-/// `shared/format.ts` 的 `formatMmSs`：`m:ss`，满小时 `h:mm:ss`（负数按 0）。
-pub(super) fn format_mm_ss(total_sec: f64) -> String {
-    let sec = if total_sec.is_finite() && total_sec > 0.0 {
-        total_sec.floor() as i64
-    } else {
-        0
-    };
-    let (h, m, s) = (sec / 3600, (sec % 3600) / 60, sec % 60);
-    if h > 0 {
-        format!("{h}:{m:02}:{s:02}")
-    } else {
-        format!("{m}:{s:02}")
     }
 }
 
@@ -445,18 +431,6 @@ fn schedule_tick(
 mod tests {
     use super::*;
     use crate::test_support::tr_with;
-
-    /// hm-core `deck_panel` 1778–1782 的 `formatMmSs` 向量（同一份 TS `shared/format.ts`）。
-    #[test]
-    fn format_mm_ss_matches_ts() {
-        assert_eq!(format_mm_ss(0.0), "0:00");
-        assert_eq!(format_mm_ss(65.0), "1:05");
-        assert_eq!(format_mm_ss(65.9), "1:05");
-        assert_eq!(format_mm_ss(-3.0), "0:00");
-        assert_eq!(format_mm_ss(3600.0), "1:00:00");
-        assert_eq!(format_mm_ss(3661.0), "1:01:01");
-        assert_eq!(format_mm_ss(f64::NAN), "0:00");
-    }
 
     fn near(a: f64, b: f64) -> bool {
         (a - b).abs() < 1e-9

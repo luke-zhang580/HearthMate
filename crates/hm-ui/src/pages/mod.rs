@@ -75,8 +75,8 @@ pub(crate) async fn send_settings(patch: &serde_json::Value) -> Option<IpcApplie
 ///
 /// W-7（悬浮层包不链 Rust 的浮点格式化 flt2dec；悬浮层的舞台 / 手牌标记 / 字号倍率 / 大图 meta / 皮肤透明度都经这里）：
 /// `|x| < 1e15` 的整数走 `i64` 整型格式化（转 `i64` 无截断，`-0` → `0`）；其余在 wasm 里交给 JS
-/// `Number#toString`（[`crate::components::js_number_text`]，即 `String(n)` 本身），原生单测退回 Rust `Display`——
-/// 两者在 `1e-6 ≤ |x| < 1e21` 逐字相同（同为最短往返），这之外 wasm 侧按 JS 写指数（比 Rust `Display` 更贴 TS）。
+/// `Number#toString`（[`crate::components::js_number_text`]，即 `String(n)` 本身），原生单测换成与宿主同一份的
+/// `hm_contract::jsfmt::js_number_to_string`（同为 `String(n)` 口径，指数写法也相同）。
 pub(crate) fn js_num(x: f64) -> String {
     if x.is_nan() {
         return "NaN".to_owned();
@@ -96,24 +96,13 @@ fn js_num_fraction(x: f64) -> String {
     crate::components::js_number_text(x)
 }
 
-/// [`js_num`] 的非整数 / 超大数分支（原生单测）：JS 不在，用同口径的 Rust `Display`（只编进原生目标）。
+/// [`js_num`] 的非整数 / 超大数分支（原生单测）：JS 不在，用宿主那份 `String(n)`（只编进原生目标）。
 #[cfg(not(target_arch = "wasm32"))]
 fn js_num_fraction(x: f64) -> String {
-    format!("{x}")
+    hm_contract::jsfmt::js_number_to_string(x)
 }
 
-/// JS `Math.round`：恰好一半时朝 +∞（`Math.round(-2.5) === -2`；Rust `round` 是远离 0）。
-pub(crate) fn js_round(x: f64) -> f64 {
-    if !x.is_finite() {
-        return x;
-    }
-    let floor = x.floor();
-    if x - floor >= 0.5 {
-        floor + 1.0
-    } else {
-        floor
-    }
-}
+pub(crate) use hm_contract::jsfmt::js_round;
 
 /// JS `Number.prototype.toFixed(digits)`：浏览器直接调用原生实现，避免把 Rust 浮点格式化链入 wasm。
 /// 与 `ui_text::to_fixed1` 同一口径；原生单测仍用宿主契约的逐位实现。
@@ -642,12 +631,13 @@ mod tests {
         assert_eq!(js_num(f64::NEG_INFINITY), "-Infinity");
     }
 
+    /// 原生构建里的小数 / 超大数分支同样按 JS `String(n)` 写指数，与 wasm 里交给 JS 的结果逐字相同。
     #[test]
-    fn js_round_rounds_half_toward_positive_infinity() {
-        assert_eq!(js_round(2.5), 3.0);
-        assert_eq!(js_round(-2.5), -2.0);
-        assert_eq!(js_round(61.4), 61.0);
-        assert_eq!(js_round(61.5), 62.0);
+    fn js_num_writes_exponents_like_js() {
+        assert_eq!(js_num(1e21), "1e+21");
+        assert_eq!(js_num(-1.5e21), "-1.5e+21");
+        assert_eq!(js_num(1.5e-7), "1.5e-7");
+        assert_eq!(js_num(1e-6), "0.000001");
     }
 
     #[test]

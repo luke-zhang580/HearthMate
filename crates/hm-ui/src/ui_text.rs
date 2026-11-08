@@ -14,11 +14,12 @@
 
 use std::cell::RefCell;
 
+use hm_contract::jsfmt::js_round;
 use hm_contract::types::{UiText, UiTextFormat};
 use wasm_bindgen::JsValue;
 
 use crate::i18n::{I18n, Tr};
-use crate::pages::{js_num, js_options, js_round, lang_or_default};
+use crate::pages::{js_num, js_options, lang_or_default};
 
 /// A compact row preserves every label in its separate tooltip.
 #[inline(never)]

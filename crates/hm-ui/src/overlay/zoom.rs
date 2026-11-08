@@ -359,7 +359,7 @@ fn meta_num_value(n: f64) -> f64 {
     if n.fract() == 0.0 {
         n
     } else {
-        crate::pages::js_round(n * 10.0) / 10.0
+        hm_contract::jsfmt::js_round(n * 10.0) / 10.0
     }
 }
 

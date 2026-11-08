@@ -3,13 +3,13 @@
 //! 只读宿主：竞技场发现池命中（`DiscoverCardVM.inArenaPool`）与构筑云统计抽到胜率（`.wr` / `.wrN`，宿主
 //! `attachDiscoverWr` 挂的；不回退 `metaStats`——样本库会把演示胜率画成真数）。胜率按 TS `Math.round` 取整后填文案。
 
+use hm_contract::jsfmt::js_round;
 use hm_contract::types::{DiscoverCardVM, DiscoverVM};
 use leptos::prelude::*;
 
 use super::{hud_row, row_class, rows_shape, swap_block, HudRowData};
 use crate::i18n::Tr;
 use crate::overlay::ctx::{use_overlay, PanelName};
-use crate::pages::js_round;
 
 /// 区块头（TS：有来源牌名写「发现 · 名字」，否则「发现」）。
 pub(super) fn discover_head(tr: Tr, d: &DiscoverVM) -> String {
