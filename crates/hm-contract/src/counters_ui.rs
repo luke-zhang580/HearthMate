@@ -494,7 +494,7 @@ pub fn counter_table(
     }
 }
 
-/// 行数 → `fmtPlural` 的 `n`（不超过计数器总数，不会溢出）。
+/// 行数 → 复数取词 `fmt_plural` 的 `n`（不超过计数器总数，不会溢出）。
 fn count_i64(n: usize) -> i64 {
     i64::try_from(n).unwrap_or(i64::MAX)
 }

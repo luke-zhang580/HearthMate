@@ -98,7 +98,7 @@ fn ui_mode_falls_back_to_normal_and_is_always_on_the_wire() {
     );
 }
 
-/// 源码锁白名单（`xtask/source-locks.d`）登记的 K2 crate 级 lint：扫 hm-ui / hm-contract 全部源码、样式表与 locale，
+/// 源码锁白名单：K2 crate 级 lint：扫 hm-ui / hm-contract 全部源码、样式表与 locale，
 /// 已删功能（helpLevel / 关键牌 / 抽牌统计）不得回流。
 ///
 /// 三条删除锁：「helpLevel 已彻底删除」「关键牌（gameChangers）已彻底移除」「抽牌概率只回来『每行下一抽 %』」，

@@ -1147,7 +1147,7 @@ const ROWS: &[RowDef] = &[
         ..BASE
     },
     RowDef {
-        // D5：内置示例 meta 是合成占位数，默认不上屏；只有截图 / 演示才需要，留在数据组
+        // 内置示例 meta 是合成占位数，默认不上屏；只有截图 / 演示才需要，留在数据组
         id: "set-meta-demo-mode",
         key: Some("metaDemoMode"),
         group: SettingGroup::Data,

@@ -923,7 +923,7 @@ fn asides_and_hints_sit_on_their_rows() {
     }
 }
 
-/// 演示模式开关（D5）：落在数据组、挂 metaDemoMode、文案与说明齐备；好友对战行的标签 / 说明由页面现场填。
+/// 演示模式开关：落在数据组、挂 metaDemoMode、文案与说明齐备；好友对战行的标签 / 说明由页面现场填。
 #[test]
 fn data_group_rows_keep_their_shapes() {
     let schema = schema();
@@ -1182,7 +1182,7 @@ fn former_frontend_special_cases_live_in_the_table() {
     );
 }
 
-/// 源码锁白名单（`xtask/source-locks.d`）登记的 K2 crate 级 lint（编排者 10-09 裁定）——跨工作区按钮 id 对拍（宿主 schema ↔ hm-ui `click_button` 分派），hm-domain 调不到 hm-ui；只读 hm-ui 设置页 `actions.rs` 与 `mod.rs` 两份；
+/// 源码锁白名单：K2 crate 级 lint（编排者 10-09 裁定）——跨工作区按钮 id 对拍（宿主 schema ↔ hm-ui `click_button` 分派），hm-domain 调不到 hm-ui；只读 hm-ui 设置页 `actions.rs` 与 `mod.rs` 两份；
 /// 可替代的做法：hm-ui 抽 `fn button_of(id) -> Option<SettingsButton>`，宿主把 schema 按钮 id 导出成 JSON 向量给 hm-ui 用例读。
 ///
 /// 风险：hm-ui 设置页按按钮 id 分派动作（`actions::click_button`），宿主改了表里的按钮 id 时前端不报错、

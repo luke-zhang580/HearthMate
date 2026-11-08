@@ -7,7 +7,7 @@ use crate::macros::contract;
 contract! {
     /// 战绩/剪贴板里的战棋随从快照（字段平铺）。
     pub struct MatchBgCombatMinion {
-        // ── 战斗特征（原 BgMinionTraits） ──
+        // ── 战斗特征 ──
         #[serde(skip_serializing_if = "Option::is_none")]
         pub cost: Option<i64>,
         #[serde(skip_serializing_if = "Option::is_none")]
@@ -104,7 +104,7 @@ contract! {
         /// 挂在该随从上的附魔 cardId（磁力 / 临时亡语等）。上限 8。
         #[serde(skip)]
         pub enchant_card_ids: Option<Vec<String>>,
-        /// B5：与 enchantCardIds **逐下标对齐**的 TAG_SCRIPT_DATA_NUM_1。
+        /// 与 enchantCardIds **逐下标对齐**的 TAG_SCRIPT_DATA_NUM_1。
         /// 长度不等于 enchantCardIds 时整体丢弃（宁可不传也不错配）。
         #[serde(skip)]
         pub enchant_script_nums: Option<Vec<i64>>,
@@ -268,7 +268,7 @@ contract! {
         pub card_id: String,
         pub name: String,
         pub races: Vec<String>,
-        /// B1：**我方当前占用**的份数（金卡算 3），不是「本局见过的份数」
+        /// **我方当前占用**的份数（金卡算 3），不是「本局见过的份数」
         #[serde(skip_serializing_if = "Option::is_none")]
         pub seen: Option<i64>,
         /// 份数表未知（表外等级）时缺省

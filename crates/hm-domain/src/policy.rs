@@ -13,7 +13,7 @@ use hm_contract::types::{DipRect, HsWindowVM};
 /// 多窗口 `state` 推送合并窗口。
 pub const BROADCAST_DEBOUNCE_MS: u64 = 80;
 
-/// 跟窗采样节拍：进程内 `hm_memory::window::WindowTracker` 每 150 ms 采一次（规格 §2.4）。
+/// 跟窗采样节拍：进程内 `hm_memory::window::WindowTracker` 每 150 ms 采一次。
 pub const HS_WINDOW_POLL_MS: u64 = 150;
 
 /// 穿透命中测试节拍：60 fps。
@@ -698,10 +698,10 @@ pub fn clipboard_hidden_to_tray(tray_present: bool, visible: bool) -> bool {
     tray_present && !visible
 }
 
-/// C8：「刚才那局战绩没能保存」系统通知的节流窗：同一次运行里 10 分钟最多一条。
+/// 「刚才那局战绩没能保存」系统通知的节流窗：同一次运行里 10 分钟最多一条。
 pub const LOST_MATCH_NOTICE_THROTTLE_MS: i64 = 10 * 60 * 1000;
 
-/// C8：本次运行又有对局没存上之后，该不该发系统通知。
+/// 本次运行又有对局没存上之后，该不该发系统通知。
 ///
 /// 主窗看得见时不发（主窗自己弹 toast）；看不见（藏在托盘 / 最小化，游戏中常见）才发，且距上一条已发出的
 /// 通知不足 [`LOST_MATCH_NOTICE_THROTTLE_MS`] 不发。`last_sent` 是本次运行上一条发出的时刻，没发过为 `None`。
@@ -2594,7 +2594,7 @@ mod tests {
         );
     }
 
-    /// C8：战绩没存上的系统通知——主窗看得见不发；看不见时首条照发，之后 10 分钟内不再发，满 10 分钟再发。
+    /// 战绩没存上的系统通知——主窗看得见不发；看不见时首条照发，之后 10 分钟内不再发，满 10 分钟再发。
     #[test]
     fn lost_match_notice_is_hidden_only_and_throttled() {
         use super::{lost_match_notice_due, LOST_MATCH_NOTICE_THROTTLE_MS};
