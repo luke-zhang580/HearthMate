@@ -48,8 +48,7 @@ pub struct CounterBadgeVM {
     /// 数值（`.counter-val`）
     pub text: UiText,
     /// 悬停详情（title 与文字浮窗正文）：`标签 · 数值` 换行接 `counterTip.<id>`
-    #[serde(skip_serializing_if = "Option::is_none")]
-    pub tip: Option<UiText>,
+    pub tip: UiText,
     /// 默认收起态里露出（每侧前 6 枚；锁定穿透时全为 true）；false 的计入「+N」，渲染层展开后照样画
     pub visible: bool,
     /// 数值本身是坏消息（疲劳即将致命）：`.bad` + ▼ 形状；只写 `true`

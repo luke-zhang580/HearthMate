@@ -345,7 +345,7 @@ impl Tracker {
                     let card = self.cards.get_by_dbf(e.dbf_id);
                     CardVM {
                         card_id: card.map(|c| c.id.clone()).unwrap_or_default(),
-                        dbf_id: Some(e.dbf_id),
+                        dbf_id: e.dbf_id,
                         name: card.map_or_else(|| format!("#{}", e.dbf_id), |c| c.name.clone()),
                         cost: card.map_or(0, |c| c.cost),
                         rarity: card.and_then(|c| c.rarity.clone()),

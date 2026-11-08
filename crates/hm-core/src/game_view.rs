@@ -120,9 +120,12 @@ fn grave_pool_badges(pools: &GravePoolsVM) -> Vec<GravePoolKey> {
 
 /// 这张牌在不在本侧某个机制池里（TS `gravePoolCardIds(pool).has(cardId)`；池没有牌表时恒假）。
 fn in_pool(pools: Option<&GravePoolsVM>, key: GravePoolKey, card_id: &str) -> bool {
-    pools
-        .and_then(|p| pool_badge(p, key).cards.as_deref())
-        .is_some_and(|cards| cards.iter().any(|c| c.card_id == card_id))
+    pools.is_some_and(|p| {
+        pool_badge(p, key)
+            .cards
+            .iter()
+            .any(|c| c.card_id == card_id)
+    })
 }
 
 /// 阵亡行的池标记：只给 `died`（弃掉 / 爆牌的牌不在任何机制池里）。
@@ -430,16 +433,15 @@ mod tests {
         GravePoolBadgeVM {
             count,
             names: ids.iter().map(|s| (*s).to_string()).collect(),
-            cards: Some(
-                ids.iter()
-                    .map(|id| GravePoolCardVM {
-                        card_id: (*id).to_string(),
-                        name: (*id).to_string(),
-                        cost: 1,
-                        count: 1,
-                    })
-                    .collect(),
-            ),
+            cards: ids
+                .iter()
+                .map(|id| GravePoolCardVM {
+                    card_id: (*id).to_string(),
+                    name: (*id).to_string(),
+                    cost: 1,
+                    count: 1,
+                })
+                .collect(),
         }
     }
 

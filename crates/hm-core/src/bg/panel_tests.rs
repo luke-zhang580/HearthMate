@@ -1304,11 +1304,10 @@ fn session_line_picks_the_bucket() {
     assert!(session_of(&SessionRecapVM::default(), "GT_BATTLEGROUNDS", true).is_none());
 }
 
-/// NEW-r10-panels-02（r13）：今日战棋一行与卡组面板「今日」胶囊同一「键 + 值」形状——四项都是带 `{n}` 的短句，
-/// `labelTemplate` 恒为 `true`，且两种语言的键文案确实带 `{n}`、按 TS `label` 裁剪后不空（卡组面板侧的同一守卫在
-/// `deck_panel::tests::session_row_template_flag_matches_locale_placeholder`）。
+/// 今日战棋一行的四项都是带 `{n}` 的短句（渲染层恒按短句裁剪键值表的键）：两种语言的键文案确实带 `{n}`、按短句
+/// 裁剪后不空（卡组面板侧的同一守卫在 `deck_panel::tests::session_row_template_flag_matches_locale_placeholder`）。
 #[test]
-fn session_metrics_share_the_template_row_shape() {
+fn session_metrics_are_template_rows() {
     let full = SessionRecapVM {
         bg_games: 2,
         bg_avg_place: Some(3.5),
@@ -1326,11 +1325,6 @@ fn session_metrics_share_the_template_row_shape() {
     let duo = session_of(&full, "GT_BATTLEGROUNDS_DUO", true).expect("Duo 局有今日一行");
     let metrics: Vec<&BgSessionMetricVM> = solo.metrics.iter().chain(duo.metrics.iter()).collect();
     assert_eq!(metrics.len(), 8, "两桶各四项");
-    let v = serde_json::to_value(metrics[0]).expect("序列化");
-    assert_eq!(
-        v["labelTemplate"], true,
-        "线上形状与 SessionPillRowVM 同名同义"
-    );
     for lang in ["zh-CN", "en-US"] {
         let path = std::path::Path::new(env!("CARGO_MANIFEST_DIR"))
             .join("../../locales")
@@ -1340,7 +1334,6 @@ fn session_metrics_share_the_template_row_shape() {
         let dict: serde_json::Map<String, Value> =
             serde_json::from_str(&text).expect("字典是扁平的 JSON 对象");
         for m in &metrics {
-            assert_eq!(m.label_template, Some(true), "{}", m.label_key);
             let raw = dict
                 .get(&m.label_key)
                 .and_then(Value::as_str)

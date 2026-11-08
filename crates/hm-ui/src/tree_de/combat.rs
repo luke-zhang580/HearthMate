@@ -24,7 +24,7 @@ fn counter_badge(v: &Value) -> Result<CounterBadgeVM, Error> {
         tone: f.req("tone")?,
         label: f.req("label")?,
         text: f.req("text")?,
-        tip: f.opt("tip")?,
+        tip: f.req("tip")?,
         visible: f.req("visible")?,
         danger: f.opt("danger")?,
         zero: f.opt("zero")?,
@@ -170,7 +170,7 @@ fn grave_badge(v: &Value) -> Result<GravePoolBadgeVM, Error> {
     Ok(GravePoolBadgeVM {
         count: f.req("count")?,
         names: f.req("names")?,
-        cards: f.opt_with("cards", grave_pool_cards)?,
+        cards: f.req_with("cards", grave_pool_cards)?,
     })
 }
 

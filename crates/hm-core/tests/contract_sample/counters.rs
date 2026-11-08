@@ -358,7 +358,7 @@ pub(super) fn counter_badges() -> Vec<CounterBadgeVM> {
         tone: CounterBadgeTone::Resource,
         label: ui_text("status.health.errors"),
         text: ui_text("status.health.errors"),
-        tip: Some(ui_text("status.health.errors")),
+        tip: ui_text("status.health.errors"),
         visible: true,
         danger: Some(true),
         zero: Some(true),

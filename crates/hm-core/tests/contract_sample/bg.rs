@@ -302,7 +302,6 @@ pub(super) fn bg_panel() -> BgPanelVM {
             metrics: vec![BgSessionMetricVM {
                 label_key: "session.duoAvg".into(),
                 value: "2.3".into(),
-                label_template: Some(true),
             }],
             places: Some("1×1 · 4×1".into()),
         }),

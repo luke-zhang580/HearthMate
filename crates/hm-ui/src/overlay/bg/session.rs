@@ -1,7 +1,7 @@
 //! 战棋面板顶部的「今日战棋」一行 `#bg-session`（TS `overlayBg/session.ts`，D2-24 / IR-B-06 / C2-09）。
 //!
 //! 选桶（Duo 局看 Duo 桶、单人优先、只打 Duo 时看 Duo 桶）、有值的几项、行内文案与名次分布都是宿主结论
-//! （`BgPanelVM.session`）；留在渲染层的只有键值表「键」的取词裁剪（契约 `BgSessionMetricVM.labelTemplate`）。
+//! （`BgPanelVM.session`）；留在渲染层的只有键值表「键」的取词裁剪（四项的 `labelKey` 都是带 `{n}` 的行内短句）。
 //! 节点是骨架里的常驻节点，没有数据时挂 `hidden`、清空内容与提示。
 
 use hm_contract::bg_panel::{BgSessionLineVM, BgSessionMetricVM};
@@ -25,14 +25,9 @@ fn template_label(raw: &str) -> String {
     }
 }
 
-/// 一项的键（`labelTemplate` 为真时按模板裁剪，否则直接 `t(labelKey)`）。
+/// 一项的键：按模板裁剪。
 fn metric_label(tr: Tr, m: &BgSessionMetricVM) -> String {
-    let raw = tr.get(&m.label_key);
-    if m.label_template == Some(true) {
-        template_label(&raw)
-    } else {
-        raw
-    }
+    template_label(&tr.get(&m.label_key))
 }
 
 /// 键值表：有值的几项 + 名次分布（只进键值表，行内放不下），标题 `session.title`。

@@ -18,7 +18,7 @@
 //!
 //! 折叠 / 展开态（随从池、等级手风琴、「上次战斗」）、随从池当前选中的种族（视图状态；生效值与筛选用本模块的
 //! [`bg_pool_effective_race`] / [`bg_pool_race_matches`]）、血线之外的几何、悬停延时、键值表「键」的取词裁剪
-//! （今日战棋的 [`BgSessionMetricVM::label_key`]：[`BgSessionMetricVM::label_template`] 为 `true` 时文案模板去掉 `{n}` 与尾部 `×`）。
+//! （今日战棋的 [`BgSessionMetricVM::label_key`]：文案模板去掉 `{n}` 与尾部 `×`）。
 //!
 //! 只放纯类型与两条不含业务计算的筛选规则（同 [`crate::overlay`] 的例外）：`hm-ui` 只依赖本 crate。
 
@@ -367,18 +367,13 @@ bg_panel_contract! {
 bg_panel_contract! {
     /// 今日战棋的一项（TS `bgSessionBits` 的一项）：行内 `fmt(labelKey, {n: value})`；键值表的键 = 文案模板去掉 `{n}` 与尾部 `×`。
     ///
-    /// 「键 + 值」行的下发形状与卡组面板「今日」胶囊的 [`crate::deck_panel::SessionPillRowVM`] 统一（r13，NEW-r10-panels-02）：
-    /// `labelKey` + `labelTemplate`（缺省 = 键值表的键直接 `t(labelKey)`；`true` = `labelKey` 是带 `{n}` 的行内短句，键值表的键
-    /// 按 TS `tLabel` 裁剪）。本表四项都是短句，恒给 `true`。
+    /// 四项的 `labelKey` 都是带 `{n}` 的行内短句，渲染层一律把短句裁剪成键值表的键（卡组面板「今日」胶囊的
+    /// [`crate::deck_panel::SessionPillRowVM`] 要靠 `labelTemplate` 区分，这里不需要）。
     pub struct BgSessionMetricVM {
         /// 文案键：单人 `session.bgAvg` / `bgTop1` / `bgTop4` / `bgRating`，Duo `session.duoAvg` / `duoTop1` / `duoTop2` / `duoRating`
         pub label_key: String,
         /// 值（JS `String(n)`；段位变化带正号）
         pub value: String,
-        /// 键文案是带 `{n}` 占位的行内短句：键值表的键去掉 `{n}` 与句尾的 `×` 再修剪（空串时回退原文；TS `overlayBg/session.ts`
-        /// 的 `label`、`overlayHud.ts` 的 `tLabel`）；同 [`crate::deck_panel::SessionPillRowVM::label_template`]（r13 追加，恒 `true`）
-        #[serde(default, skip_serializing_if = "Option::is_none")]
-        pub label_template: Option<bool>,
     }
 }
 

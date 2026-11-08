@@ -1219,7 +1219,7 @@ fn badge(id: SpecialCounterId, side: CounterSide, spec: Spec, visible: bool) -> 
         tone: counter_tone(id),
         label,
         text: spec.text,
-        tip: Some(tip),
+        tip,
         visible,
         danger: spec.danger.then_some(true),
         zero: zero.then_some(true),
@@ -2371,7 +2371,7 @@ mod tests {
         let fatigue = find(&b, C::Fatigue, MINE).expect("疲劳");
         assert_eq!(fatigue.tone, CounterBadgeTone::Resource);
         assert_eq!(render(&fatigue.label, &dict), "疲劳");
-        let tip = fatigue.tip.as_ref().expect("悬停详情恒给");
+        let tip = &fatigue.tip;
         assert_eq!(render(tip, &dict), "疲劳 · 1\n下一次疲劳伤害");
         assert_eq!(render(tip, &[("counter.fatigue", "疲劳")]), "疲劳 · 1\n");
     }

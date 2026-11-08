@@ -5061,7 +5061,6 @@
       "metrics": [
         {
           "labelKey": "session.duoAvg",
-          "labelTemplate": true,
           "value": "2.3"
         }
       ],

@@ -30,7 +30,7 @@ pub(super) fn deck() -> DeckVM {
         hand_size: 4,
         cards: vec![CardVM {
             card_id: "CS2_029".into(),
-            dbf_id: Some(315),
+            dbf_id: 315,
             name: "火球术".into(),
             cost: 4,
             rarity: Some("COMMON".into()),
@@ -60,7 +60,7 @@ pub(super) fn deck() -> DeckVM {
             owner_name: "乐队经理".into(),
             cards: vec![CardVM {
                 card_id: "CS2_029".into(),
-                dbf_id: Some(315),
+                dbf_id: 315,
                 name: "火球术".into(),
                 cost: 4,
                 rarity: Some("COMMON".into()),
@@ -223,7 +223,7 @@ pub(super) fn opp() -> OppVM {
         mulligan_count: 3,
         deck: vec![CardVM {
             card_id: "CS2_029".into(),
-            dbf_id: Some(315),
+            dbf_id: 315,
             name: "火球术".into(),
             cost: 4,
             rarity: Some("COMMON".into()),
@@ -403,32 +403,32 @@ pub(super) fn grave() -> GraveVM {
             resurrect: GravePoolBadgeVM {
                 count: 3,
                 names: vec!["A".into(), "B".into()],
-                cards: Some(vec![GravePoolCardVM {
+                cards: vec![GravePoolCardVM {
                     card_id: "CS2_029".into(),
                     name: "火球术".into(),
                     cost: 4,
                     count: 1,
-                }]),
+                }],
             },
             deathrattle: GravePoolBadgeVM {
                 count: 1,
                 names: vec!["C".into()],
-                cards: Some(vec![GravePoolCardVM {
+                cards: vec![GravePoolCardVM {
                     card_id: "EX1_012".into(),
                     name: "血法师萨尔诺斯".into(),
                     cost: 2,
                     count: 1,
-                }]),
+                }],
             },
             murloc: GravePoolBadgeVM {
                 count: 1,
                 names: vec!["D".into()],
-                cards: Some(vec![GravePoolCardVM {
+                cards: vec![GravePoolCardVM {
                     card_id: "CS2_168".into(),
                     name: "鱼人袭击者".into(),
                     cost: 1,
                     count: 1,
-                }]),
+                }],
             },
             badges: Some(vec![
                 GravePoolKey::Resurrect,
@@ -440,32 +440,32 @@ pub(super) fn grave() -> GraveVM {
             resurrect: GravePoolBadgeVM {
                 count: 1,
                 names: vec!["E".into()],
-                cards: Some(vec![GravePoolCardVM {
+                cards: vec![GravePoolCardVM {
                     card_id: "CS2_032".into(),
                     name: "暴风雪".into(),
                     cost: 6,
                     count: 1,
-                }]),
+                }],
             },
             deathrattle: GravePoolBadgeVM {
                 count: 1,
                 names: vec!["F".into()],
-                cards: Some(vec![GravePoolCardVM {
+                cards: vec![GravePoolCardVM {
                     card_id: "FP1_007".into(),
                     name: "蛛魔之卵".into(),
                     cost: 2,
                     count: 1,
-                }]),
+                }],
             },
             murloc: GravePoolBadgeVM {
                 count: 1,
                 names: vec!["G".into()],
-                cards: Some(vec![GravePoolCardVM {
+                cards: vec![GravePoolCardVM {
                     card_id: "EX1_506".into(),
                     name: "鱼人猎潮者".into(),
                     cost: 2,
                     count: 1,
-                }]),
+                }],
             },
             badges: Some(vec![GravePoolKey::Resurrect, GravePoolKey::Murloc]),
         }),

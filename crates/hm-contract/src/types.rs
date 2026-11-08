@@ -71,8 +71,7 @@ contract! {
     /// 我方记牌器里的一张牌。
     pub struct CardVM {
         pub card_id: String,
-        #[serde(skip_serializing_if = "Option::is_none")]
-        pub dbf_id: Option<i64>,
+        pub dbf_id: i64,
         pub name: String,
         pub cost: i64,
         #[serde(skip_serializing_if = "Option::is_none")]
@@ -728,8 +727,7 @@ contract! {
     pub struct GravePoolBadgeVM {
         pub count: i64,
         pub names: Vec<String>,
-        #[serde(skip_serializing_if = "Option::is_none")]
-        pub cards: Option<Vec<GravePoolCardVM>>,
+        pub cards: Vec<GravePoolCardVM>,
     }
 }
 
@@ -769,7 +767,7 @@ contract! {
 contract! {
     /// 场上随从（入场序号 = 亡语触发顺序近似）。
     pub struct BoardMinionVM {
-        /// Exact live entity; absent for aggregate rows.
+        /// 场上这只随从的实体编号
         #[serde(default, skip_serializing_if = "Option::is_none")]
         pub entity_id: Option<i64>,
         /// Actual assembled text, or the offered half only; never a predicted combination.
@@ -2006,7 +2004,7 @@ contract! {
 contract! {
     /// 发现/选择助手的一个候选。
     pub struct DiscoverCardVM {
-        /// Exact live entity; absent for aggregate rows.
+        /// 候选牌的实体编号
         #[serde(default, skip_serializing_if = "Option::is_none")]
         pub entity_id: Option<i64>,
         /// 1 = trigger half, 2 = effect half; absent for ordinary choices.

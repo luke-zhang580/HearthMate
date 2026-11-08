@@ -134,7 +134,7 @@ fn pool_badge_of(cards: &[CardData], grave: &IndexMap<String, GraveEntry>) -> Gr
             .take(TITLE_LIMIT)
             .map(|c| c.name.clone())
             .collect(),
-        cards: Some(listed),
+        cards: listed,
     }
 }
 

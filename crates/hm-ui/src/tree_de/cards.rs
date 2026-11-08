@@ -239,7 +239,7 @@ pub(super) fn card(v: &Value) -> Result<CardVM, Error> {
     let f = Fields::of(v, "CardVM")?;
     Ok(CardVM {
         card_id: f.req("cardId")?,
-        dbf_id: f.opt("dbfId")?,
+        dbf_id: f.req("dbfId")?,
         name: f.req("name")?,
         cost: f.req("cost")?,
         rarity: f.opt("rarity")?,

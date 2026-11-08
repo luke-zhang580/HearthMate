@@ -214,7 +214,7 @@ fn text_of(b: &CounterBadgeVM) -> Option<&UiText> {
 }
 
 fn tip_of(b: &CounterBadgeVM) -> Option<&UiText> {
-    b.tip.as_ref()
+    Some(&b.tip)
 }
 
 /// 徽章的一段文案（r15-ovl-perf-rows）：本枚徽章或语言变了时渲染（缺省空串）。改前三段各写一份闭包、每段 `lang.get()`
@@ -289,7 +289,7 @@ mod tests {
             tone: CounterBadgeTone::Resource,
             label: UiText::key(format!("counter.{}", id.as_str())),
             text: UiText::default(),
-            tip: None,
+            tip: UiText::default(),
             visible,
             danger: None,
             zero: None,
@@ -346,12 +346,20 @@ mod tests {
         assert_eq!(opp.len(), 2);
     }
 
-    /// r15-ovl-perf-rows：单枚徽章三段文案的取段函数——数值取 `text`、提示取 `tip`（缺省没有）、名称取 `label`。
+    /// r15-ovl-perf-rows：单枚徽章三段文案的取段函数——数值取 `text`、提示取 `tip`（缺省空文案）、名称取 `label`。
     /// `Badge` 里三段各经 `badge_text` 按取段函数收窄、不整枚克隆，是性能写法，不再锁源码文本。
     #[test]
     fn badge_segments_pick_text_tip_and_label() {
         assert_eq!(text_of(&nine()[0]), Some(&UiText::default()));
-        assert_eq!(tip_of(&nine()[0]), None);
+        assert_eq!(tip_of(&nine()[0]), Some(&UiText::default()));
+        let tr = crate::test_support::tr_with(&[]);
+        assert_eq!(
+            ui_text::render(tr, tip_of(&nine()[0]).unwrap(), "zh-CN"),
+            ""
+        );
+        let mut with_tip = nine().remove(0);
+        with_tip.tip = UiText::raw("提示");
+        assert_eq!(tip_of(&with_tip), Some(&UiText::raw("提示")));
         assert_eq!(
             label_of(&nine()[0]),
             Some(&UiText::key("counter.fatigue".to_owned()))

@@ -134,6 +134,7 @@ fn counters_sample_is_saturated() {
 fn optional_fields_are_omitted_when_absent() {
     let card = CardVM {
         card_id: "CS2_029".into(),
+        dbf_id: 315,
         name: "火球术".into(),
         cost: 4,
         initial: 2,
@@ -142,7 +143,7 @@ fn optional_fields_are_omitted_when_absent() {
     };
     assert_eq!(
         serde_json::to_string(&card).expect("序列化"),
-        r#"{"cardId":"CS2_029","name":"火球术","cost":4,"initial":2,"remaining":1}"#
+        r#"{"cardId":"CS2_029","dbfId":315,"name":"火球术","cost":4,"initial":2,"remaining":1}"#
     );
 }
 

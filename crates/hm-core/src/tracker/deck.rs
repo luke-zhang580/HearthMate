@@ -252,7 +252,7 @@ impl Tracker {
                     // 手牌条件已满足的标记（第十二轮 L3b）：只看我方，不满足 / 拿不准缺省
                     condition_met: self.condition_met_reason(&card_id),
                     card_id,
-                    dbf_id: Some(e.dbf_id),
+                    dbf_id: e.dbf_id,
                     name: card.map_or_else(|| format!("#{}", e.dbf_id), |c| c.name.clone()),
                     // Zilliax 一类：卡库里本体 0 费，真实费用是模块之和（B2-18）
                     cost: self
@@ -320,7 +320,7 @@ impl Tracker {
                         let card_id = card.map(|c| c.id.clone()).unwrap_or_default();
                         CardVM {
                             card_id: card_id.clone(),
-                            dbf_id: Some(*dbf),
+                            dbf_id: *dbf,
                             name: card.map_or_else(|| format!("#{dbf}"), |c| c.name.clone()),
                             cost: card.map_or(0, |c| c.cost),
                             rarity: card.and_then(|c| c.rarity.clone()),

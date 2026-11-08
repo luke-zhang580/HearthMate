@@ -307,7 +307,7 @@ mod tests {
         GravePoolBadgeVM {
             count,
             names: names.iter().map(|n| (*n).to_owned()).collect(),
-            cards: Some(Vec::<GravePoolCardVM>::new()),
+            cards: Vec::<GravePoolCardVM>::new(),
         }
     }
 

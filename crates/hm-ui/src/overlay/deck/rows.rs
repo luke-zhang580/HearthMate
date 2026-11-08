@@ -899,7 +899,7 @@ mod tests {
         );
         let flips: [fn(&mut CardVM); 12] = [
             |c| c.card_id.push('x'),
-            |c| c.dbf_id = Some(1),
+            |c| c.dbf_id += 1,
             |c| c.name.push('x'),
             |c| c.cost += 1,
             |c| c.rarity = Some("EPIC".to_owned()),
