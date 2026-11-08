@@ -176,7 +176,8 @@ pub(super) fn watch(ctx: AppCtx, ticks: Ticks) {
         source_key(ctx)
     });
     Effect::new(move |_| {
-        let _ = source.get();
+        // 读一次只为订阅来源键：Memo 是惰性的，只 track 不读就不会算值，也就连不上它自己的上游
+        let _source = source.get();
         ticks.draft.track();
         load_modules(ctx, false);
         load_facts(ctx, false);

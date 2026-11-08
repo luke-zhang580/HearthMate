@@ -247,18 +247,20 @@ impl SecretToggle {
         let handle = crate::timers::timeout(
             move || {
                 // 组件已卸载时信号已释放：try_update 返回 None，不 panic
-                let _ = pending.try_update(Vec::clear);
+                pending.try_update(Vec::clear);
             },
             SECRET_ECHO_TIMEOUT,
         );
-        let _ = self.timer.try_set_value(handle);
+        // 已卸载时存不进去：计时照样到点，回调里的 try_update 空转
+        self.timer.try_set_value(handle);
     }
 
     fn clear_timer(self) {
         if let Some(Some(handle)) = self.timer.try_get_value() {
             handle.clear();
         }
-        let _ = self.timer.try_set_value(None);
+        // 已卸载时没有要清的句柄
+        self.timer.try_set_value(None);
     }
 }
 

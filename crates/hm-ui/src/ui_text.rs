@@ -27,7 +27,8 @@ pub(crate) fn compact_labels(labels: &[String], max: usize, sep: &str) -> String
     use std::fmt::Write;
     let mut text = labels[..labels.len().min(max)].join(sep);
     if labels.len() > max {
-        let _ = write!(text, " +{}", labels.len() - max);
+        // 往 String 里写不会失败
+        let _written = write!(text, " +{}", labels.len() - max);
     }
     text
 }

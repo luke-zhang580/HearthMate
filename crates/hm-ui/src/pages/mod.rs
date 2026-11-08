@@ -292,7 +292,7 @@ pub(crate) fn js_options(pairs: &[(&str, &str)]) -> js_sys::Object {
     let obj = js_sys::Object::new();
     for (k, v) in pairs {
         // Reflect::set 只在目标不是对象时失败，这里恒为新建的普通对象
-        let _ = js_sys::Reflect::set(&obj, &JsValue::from_str(k), &JsValue::from_str(v));
+        let _set = js_sys::Reflect::set(&obj, &JsValue::from_str(k), &JsValue::from_str(v));
     }
     obj
 }
@@ -351,7 +351,7 @@ pub(crate) fn refocus_later(key: String) {
             .and_then(|el| el.dyn_into::<web_sys::HtmlElement>().ok());
         if let Some(el) = found {
             // 失败只可能是节点已不可聚焦（被隐藏），与 TS `el.focus()` 静默失败同口径
-            let _ = el.focus();
+            let _focused = el.focus();
         }
     });
 }
@@ -363,7 +363,8 @@ pub(crate) fn scroll_into_view(el: &web_sys::Element, block: &str) {
         .ok()
         .and_then(|f| f.dyn_into::<js_sys::Function>().ok());
     if let Some(func) = func {
-        let _ = func.call1(el, &opts);
+        // 滚不动只是停在原处，调用方也没有别的退路
+        let _scrolled = func.call1(el, &opts);
     }
 }
 

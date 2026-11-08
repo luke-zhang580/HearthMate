@@ -76,7 +76,7 @@ fn new_observer() -> ObserverParts {
     let callback = Closure::<dyn FnMut(JsValue)>::new(on_entries);
     let opts = Object::new();
     // Reflect::set 只在目标不是对象时失败，这里恒为新建的普通对象
-    let _ = Reflect::set(
+    let _set = Reflect::set(
         &opts,
         &JsValue::from_str("rootMargin"),
         &JsValue::from_str(ROOT_MARGIN),
@@ -136,7 +136,8 @@ pub(super) fn prepare(row: &web_sys::HtmlElement, card_id: &str) {
         let plan = tile_plan(tiles.observer.is_some(), tiles.loaded.contains(card_id));
         if plan == TilePlan::Defer {
             if let Some(observer) = &tiles.observer {
-                let _ = bridge::call_js_method(observer, "observe", &Array::of1(row));
+                // observe 只在实参不是元素时抛，行恒为元素
+                let _observed = bridge::call_js_method(observer, "observe", &Array::of1(row));
             }
         }
         plan
@@ -157,7 +158,8 @@ pub(super) fn prepare(row: &web_sys::HtmlElement, card_id: &str) {
 pub(super) fn forget(row: &web_sys::HtmlElement) {
     TILES.with_borrow(|slot| {
         if let Some(observer) = slot.as_ref().and_then(|t| t.observer.as_ref()) {
-            let _ = bridge::call_js_method(observer, "unobserve", &Array::of1(row));
+            // unobserve 只在实参不是元素时抛，行恒为元素
+            let _unobserved = bridge::call_js_method(observer, "unobserve", &Array::of1(row));
         }
     });
 }

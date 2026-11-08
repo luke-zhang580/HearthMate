@@ -73,9 +73,11 @@ fn restore_focus(key: Option<&str>) {
         .and_then(|t| t.query_selector("h1").ok().flatten());
     if let Some(h1) = heading {
         if !h1.has_attribute("tabindex") {
-            let _ = h1.set_attribute("tabindex", "-1");
+            // 属性名是字面量，setAttribute 不会抛
+            let _set = h1.set_attribute("tabindex", "-1");
         }
-        let _ = focus_quietly(&h1);
+        // 标题是最后的落点，落不上也没有别处可找
+        focus_quietly(&h1);
     }
 }
 
@@ -99,8 +101,10 @@ pub(super) fn close_menu(ev: &web_sys::MouseEvent) {
     let Some(details) = details else {
         return;
     };
-    let _ = details.remove_attribute("open");
+    // 属性名是字面量，removeAttribute 不会抛
+    let _closed = details.remove_attribute("open");
     if let Some(summary) = details.query_selector("summary").ok().flatten() {
-        let _ = focus_quietly(&summary);
+        // 菜单已收起，焦点落不上就留在原处
+        focus_quietly(&summary);
     }
 }

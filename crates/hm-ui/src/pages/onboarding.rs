@@ -515,7 +515,7 @@ fn privacy_row(tr: Tr, vm: CardMemo, t: OnboardToggleVM) -> impl IntoView {
         spawn_local(async move {
             let saved = write_setting(tr, patch).await;
             // 卡片已卸载时信号已释放：try_update 返回 None，不 panic
-            let _ = local.try_update(|l| *l = settle_toggle(*l, v, saved));
+            local.try_update(|l| *l = settle_toggle(*l, v, saved));
         });
     };
     view! {

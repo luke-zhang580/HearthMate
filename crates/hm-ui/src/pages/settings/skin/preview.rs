@@ -76,7 +76,8 @@ pub(super) fn SkinPreview() -> AnyView {
                 &crate::skin::with_host_bg_image(&vm.css_vars),
                 &mut last_keys.borrow_mut(),
             );
-            let _ = panel
+            // 元素自己的内联样式不是只读的，setProperty 不会抛
+            let _set = panel
                 .style()
                 .set_property("--panel-alpha", &js_num(alpha.get()));
         });

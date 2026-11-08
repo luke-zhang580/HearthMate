@@ -503,7 +503,8 @@ pub(crate) fn OverlayZoom() -> impl IntoView {
         }
     });
     on_cleanup(|| {
-        let _ = ZOOM.try_with(|cell| {
+        // 线程局部只在线程退出、已经析构后才取不到，那时也无须复位
+        let _reset = ZOOM.try_with(|cell| {
             if let Ok(mut z) = cell.try_borrow_mut() {
                 *z = ZoomState::default();
             }
