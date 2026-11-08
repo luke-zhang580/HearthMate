@@ -1,7 +1,5 @@
 //! 悬浮层穿透 / 日志目录 / log.config / OBS 浏览器源 / 皮肤文件面。
 //!
-//! 对应 TS 的 `registerShellIpc` + `registerBgIpc` + `registerSkinIpc`。
-//!
 //! 18 条命令的回包全部类型化（契约 `hm_contract::ipc`，线上字节不变，
 //! 本模块 `tests` 里的 `*_replies_match_the_hand_built_json` 逐条对拍改造前的 `json!` / `reply::*`）：
 //!
@@ -51,10 +49,9 @@ use crate::ipc::{reply, validate};
 
 /// 通道 `overlay-set-ignore`：上报可交互矩形并请求穿透状态。
 ///
-/// **入参已变**（见 [`crate::ipc`] 头注释）：`{ ignore: bool, rects?: [{x,y,w,h}] }`。
-/// 整个对象是**一个**位置参数，因此形参名按前端登记面叫 `payload`
-/// （`src/renderer/src/tauri/api.ts` 的 `IPC_ARG_NAMES['overlay-set-ignore'] = ['payload']`
-/// ——那份表是唯一登记面，名字对不上 Tauri 就静默喂 `None`）。
+/// 入参（见 [`crate::ipc`] 头注释）：`{ ignore: bool, rects?: [{x,y,w,h}] }`。
+/// 整个对象是**一个**参数，形参名按登记面（`IPC_CHANNEL_POLICY`）叫 `payload`
+/// ——名字对不上 Tauri 就静默喂 `None`。
 ///
 /// `rects` 存进上下文，由 `overlay.rs` 的 60 fps 轮询做命中测试；`ignore` 仍是
 /// 「前端请求的穿透状态」，与锁定态、Alt 临时交互态一起过
@@ -126,7 +123,7 @@ fn open_logs_dir_blocking(app: AppHandle) -> IpcOpenResult {
         std::path::Path::new(p).exists()
     });
     if dir.is_empty() {
-        // 没找到时给一句提示（TS 在主窗上弹 message box），然后回 { ok:false }（无 error 字段）
+        // 没找到时弹框给一句提示，然后回 { ok:false }（无 error 字段）
         let msg = ctx.read_settings(|c| {
             c.i18n
                 .t(
@@ -539,7 +536,7 @@ fn skin_install_image(app: &AppHandle, picked: &std::path::Path) -> IpcReply<Ski
     }
     cleanup_skins_except(&current_dir, Some(&dest));
     crate::bus::broadcast(app);
-    // 成功返回 { ok:true, url }（**没有 error 字段**，与 TS 同）
+    // 成功返回 { ok:true, url }（**没有 error 字段**）
     IpcReply::Data(SkinPickImageReply { ok: true, url })
 }
 
@@ -674,7 +671,7 @@ fn saved_path_failed(result: IpcResult) -> IpcSavedPath {
     }
 }
 
-/// TS `isSkinImportName`：`*.hmskin.json` / `*.json`（大小写不敏感）。
+/// 可导入的皮肤文件名：`*.hmskin.json` / `*.json`（大小写不敏感）。
 fn is_skin_import_name(path: &std::path::Path) -> bool {
     path.file_name()
         .and_then(|n| n.to_str())
@@ -720,7 +717,7 @@ fn skin_read_import(path: &std::path::Path) -> IpcReply<SkinImportReply> {
     // 语义校验（schemaVersion / 颜色白名单 / 图片来源 / 主播遮罩不透明）：WASM 批 3 起宿主与渲染层
     // 用同一份皮肤引擎（`hm_contract::skin`，[`crate::skin_vm::skin_import_issues`]）。语义不合格**不是**
     // `badData`——原文照回、原因随 `issues`，渲染层照修前（6fd4357b）把原文填进编辑框、逐条列 `skin.issue.*`、
-    // 不落盘（它本来就只在本地 `validateSkin.ok` 时落盘，这道闸在 TS 出货期没有防御收益，只用来给出原因）
+    // 不落盘（这道闸只用来给出原因）
     let issues = crate::skin_vm::skin_import_issues(&text);
     if issues.is_empty() {
         IpcReply::Data(SkinImportReply::of(text))
@@ -793,7 +790,7 @@ fn select_preset_settings(
 /// 预设里的高级层皮肤 JSON 过与 `set-setting` 同一道宿主皮肤闸（[`crate::skin_vm::screen_skin_patch`]）。
 /// 过不了就**整次不写**、回 `badData`——与 `set-setting`「摘掉坏键、其余照写」不同：选预设是一个整体，只写
 /// `skinPreset = custom:<id>` 而高级层留着上一份，界面会显示一套不是这个预设的皮肤。正常路径不会触发（设置页
-/// 另存预设前本地校验过），只有预设文件被手改、或旧版本留下的才会；TS 设置页对任何失败码都提示「选择预设失败」。
+/// 另存预设前本地校验过），只有预设文件被手改、或旧版本留下的才会。
 fn preset_select_patch(
     id: &str,
     selection: &crate::skin_presets::UserSkinSelection,
@@ -1461,7 +1458,7 @@ mod tests {
             &json!({ "ok": false, "error": "badData" }),
         );
         // 形状对、语义不对（颜色白名单 / schemaVersion）**不是** `badData`——原文照回（渲染层照修前填进编辑框），
-        // 宿主皮肤闸的原因随 `issues`（码 + 变量，与 TS validateSkin 的 errors 同口径）
+        // 宿主皮肤闸的原因随 `issues`（码 + 变量）
         let evil = dir.path().join("evil.hmskin.json");
         let evil_text = r#"{"surface":{"baseColor":"url(http://evil/x.png)"}}"#;
         std::fs::write(&evil, evil_text).expect("写样本");

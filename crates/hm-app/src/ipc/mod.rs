@@ -121,7 +121,7 @@ pub const OVERLAY_WINDOWS: &[IpcRole] = &[IpcRole::Overlay, IpcRole::Extra];
 /// 只有全屏悬浮层：穿透上报作用在悬浮层窗口上，主窗 / 独立面板持有它只是多给的权限面。
 pub const OVERLAY_ONLY: &[IpcRole] = &[IpcRole::Overlay];
 
-/// 一条通道的登记项（TS `IpcChannelPolicy` + 通道名）。
+/// 一条通道的登记项。
 #[derive(Debug, Clone, Copy)]
 pub struct ChannelPolicy {
     /// kebab-case 通道名（渲染层书写的那个）
@@ -1121,7 +1121,7 @@ mod tests {
                 .map(|p| format!("allow-{}", p.channel))
                 .collect();
             assert_eq!(perms, want, "{file} 的命令权限与登记面不一致");
-            // 非命令权限只准出现白名单里的几项（前端 `tauri/api.ts` 只用 core.invoke /
+            // 非命令权限只准出现白名单里的几项（前端只用 core.invoke /
             // convertFileSrc / event.listen；前两者不经 ACL），`core:default` 与任何插件权限都算越权。
             let extra: BTreeSet<String> = json["permissions"]
                 .as_array()

@@ -134,8 +134,8 @@ impl ArtWaiter {
 /// 现在：下载在锁外（[`hm_data::art::cache::fetch_card_art_upstream_from`]），只有落盘 / 淘汰
 /// （[`hm_data::art::cache::CardArtCache::store_fetched`]）取锁。
 ///
-/// 在途键带结果槽（[`ArtWaiter`]），协议请求可以等这一次回源的结果再回 200 / 404
-/// （TS `cardArtCache` 的口径是 await 回源、当次回图）；回源全失败记负缓存 [`ART_NEGATIVE_TTL`]，
+/// 在途键带结果槽（[`ArtWaiter`]），协议请求可以等这一次回源的结果再回 200 / 404；
+/// 回源全失败记负缓存 [`ART_NEGATIVE_TTL`]，
 /// 等回源超时记短负缓存 [`ART_TIMEOUT_NEGATIVE_TTL`]。
 ///
 /// 工作线程懒启动；任务自带 `Arc<dyn ArtSink>`（生产是 `Stores`），池本身不持有它（sink 析构即关通道、
@@ -533,7 +533,7 @@ fn persist_or_hold(job: &ArtJob, file: &std::path::Path, bytes: Vec<u8>) {
 ///
 /// 磁盘命中即返回字节；普通图未命中最多等 [`ART_WAIT_TIMEOUT`]，品质预加载等 [`ART_PREMIUM_WAIT_TIMEOUT`]。
 /// UI 并行展示普通图，品质请求晚到时由 `onload` 升级；不因 5 秒预算提前丢掉升级机会。
-/// 回源拿到了就当次回图（写盘失败时回内存里那份），否则 404（TS `cardArtCache` 同口径——旧实现
+/// 回源拿到了就当次回图（写盘失败时回内存里那份），否则 404（旧实现
 /// 当次回 404、只在后台排回源，而列表行 tile 是 CSS 背景图，没有 error 事件也没有回退链，要等容器重建才补上）。
 /// 回源全失败记负缓存 [`ART_NEGATIVE_TTL`]，等满超时记短负缓存 [`ART_TIMEOUT_NEGATIVE_TTL`]，
 /// 期间同一张图直接 404。
@@ -881,7 +881,7 @@ mod tests {
         wait_until("回源收尾", || stores.art_fetch().inflight() == 0);
     }
 
-    /// 未命中时等这一次回源的结果、当次回 200（TS 口径）。旧实现当次回 404，
+    /// 未命中时等这一次回源的结果、当次回 200。旧实现当次回 404，
     /// 列表行 tile 是 CSS 背景图、没有回退链，要等容器重建才补上。
     #[test]
     fn miss_waits_for_the_fetch_and_serves_the_image() {

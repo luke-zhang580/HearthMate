@@ -58,7 +58,7 @@ pub fn product_db_path(program_data: Option<&str>) -> String {
 /// `Hearthstone_Data`、`HearthstoneXxx`。返回去重后的 Windows 路径。
 ///
 /// 扫描按**字节**进行（任意二进制字节都不会让整段读不出来），切出的路径段再按 UTF-8 解码
-/// （protobuf 字符串是 UTF-8；TS 的 `db.toString('latin1')` 把 `D:\游戏\Hearthstone`
+/// （protobuf 字符串是 UTF-8；按 latin1 解码会把 `D:\游戏\Hearthstone`
 /// 还原成 `D:\æ¸¸æ…`，`exists` 必然失败）。不是合法 UTF-8 时才回落 latin1（旧口径）。
 #[must_use]
 pub fn hs_install_dirs_from_product_db(db: &[u8]) -> Vec<String> {
@@ -655,7 +655,7 @@ pub fn find_newest_session_dir(logs_dir: &std::path::Path) -> Option<std::path::
 
 /* ─────────── 会话锚（从 watcher.rs 搬来，WP-2C W4 / P4-3：store_tasks 回填竞技场不再经 watcher） ─────────── */
 
-/// 文件 mtime（epoch 毫秒）；取不到按 0（= TS 里 stat 失败的分支）。
+/// 文件 mtime（epoch 毫秒）；取不到按 0。
 #[must_use]
 pub fn mtime_ms(meta: &std::fs::Metadata) -> i64 {
     meta.modified()
@@ -686,7 +686,7 @@ pub(crate) fn sibling_log(
     p
 }
 
-/// `Arena.log` 的会话锚（TS `arenaParser.reset(sessionDir)` 里建立的那一束）。
+/// `Arena.log` 的会话锚。
 ///
 /// 实时 catchup（`watcher`）与离线回填（`store_tasks`）共用这一份，两边锚点逐字相同。
 #[must_use]

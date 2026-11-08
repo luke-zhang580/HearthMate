@@ -33,7 +33,7 @@ use crate::supervise::lock_recover;
 
 /* ─────────────────────────────── 路径 ─────────────────────────────── */
 
-/// 启动期解析一次的路径（TS 里散在 `main.ts` / `bootStores.ts`）。
+/// 启动期解析一次的路径。
 #[derive(Debug, Clone)]
 pub struct AppPaths {
     /// `%APPDATA%\HearthMate`（Windows）/ `$XDG_CONFIG_HOME/HearthMate`（Linux）

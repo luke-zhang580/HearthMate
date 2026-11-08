@@ -94,7 +94,7 @@ fn write_settings_file(file: &Path, body: &[u8]) -> std::io::Result<()> {
 
 /* ─────────────────────────────── Store ─────────────────────────────── */
 
-/// 存档问题（TS `StoreIssue` 的子集；完整类型在 `hm_core::types`）。
+/// 存档问题（子集；完整类型在 `hm_core::types`）。
 #[derive(Debug, Clone, PartialEq)]
 pub struct SettingsIssue {
     pub kind: StoreIssueKind,
@@ -595,7 +595,7 @@ impl SettingsStore {
     /// **只在读侧生效、从不写盘**：预览关掉、引导完成或「不再显示」、总开关关掉，同一次写入之后条件即不成立，
     /// 恢复原锁定态；应用退出 / 崩溃 / 强退时盘上始终是原来的 `clickThroughLocked: true`，不会留成解锁。
     /// 读穿透的各处（窗口穿透下发、穿透轮询、悬浮层阶段机开关、状态页、托盘勾选、下发渲染层的设置分片）
-    /// 一律经 [`SettingsStore::click_through_locked`]，两种悬浮层引擎（TS / WASM）读的都是分片里的生效值。
+    /// 一律经 [`SettingsStore::click_through_locked`]，悬浮层读的是分片里的生效值。
     #[must_use]
     pub fn onboarding_preview_unlocked(&self) -> bool {
         self.flag("clickThroughLocked")
@@ -750,7 +750,7 @@ impl SettingsStore {
         }))
     }
 
-    /// 高频几何写入的合并入口（M6，TS `setDeferred`）：只改内存并置位待写。
+    /// 高频几何写入的合并入口：只改内存并置位待写。
     ///
     /// 真正的 400 ms 防抖定时器由调用方（`ipc::core`）起——丢掉最后一次面板位置无所谓，
     /// 卡住命令线程才是真问题。
@@ -778,7 +778,7 @@ impl SettingsStore {
 
     /// 退出 / 备份前把待写结果落盘；无待写时是空操作。失败记账并保留待写状态，供后续冲刷重试。
     ///
-    /// 失败记下时刻（状态页不再显示 ts=0）、成功清掉错误（TS 异步合并写同口径）——
+    /// 失败记下时刻（状态页不再显示 ts=0）、成功清掉错误——
     /// 旧实现一次瞬时失败后「设置落盘失败」一直挂到下一次显式 `set`。
     ///
     /// 就地做 IO；`Ctx` 里的设置走 [`crate::context::AppContext::flush_settings`]。
@@ -1830,7 +1830,7 @@ mod tests {
 
     #[test]
     fn corrupt_backup_uses_ts_naming_and_is_pruned() {
-        // 坏档备份名与 TS 一致（`settings.json.corrupt-<ts>`），且只留最新 5 份
+        // 坏档备份名 `settings.json.corrupt-<ts>`，且只留最新 5 份
         let dir = tempfile::tempdir().expect("临时目录");
         for ts in 1..=6 {
             std::fs::write(dir.path().join(format!("settings.json.corrupt-{ts}")), "{")

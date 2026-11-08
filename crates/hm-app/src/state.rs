@@ -1,6 +1,6 @@
 //! 状态装配、分片与广播。
 //!
-//! 广播的三条硬约束，与 TS 完全一致：
+//! 广播的三条硬约束：
 //!
 //! 1. **顺序**：先 `i18n`、再 `state-shard`、最后 `state`。前端 shim 靠「分片先到」把它们
 //!    合回 `AppState`，反了渲染层第一帧就看不到 `state.settings`。
@@ -121,7 +121,7 @@ pub const I18N_CHANNEL: &str = events::I18N;
 /// 一份分片集合：键取自 [`STATE_SHARD_KEYS`]。
 pub type StateShards = Map<String, Value>;
 
-/// 把整份 state 拆成「热帧」与「分片」（TS `splitStateShards`；只剩测试用）。
+/// 把整份 state 拆成「热帧」与「分片」（只剩测试用）。
 ///
 /// 先整份克隆（`Map` 的克隆连值树一起复制），再把分片键从克隆里挪进分片表。
 #[cfg(test)]
@@ -274,7 +274,7 @@ pub struct StateFrame {
     pub seq: i64,
     /// 热帧 JSON：`AppState` 去掉 `seq` / `i18n` / 分片键
     hot_json: Arc<str>,
-    /// `hot_json` 的内容指纹（TS `overlayPolicy.stateContentKey`；不含 `seq`）
+    /// `hot_json` 的内容指纹（不含 `seq`）
     pub hot_key: u64,
     /// 本帧语言（`i18n` 事件的判变依据）
     pub lang: String,
@@ -930,7 +930,7 @@ impl Emit {
 
 /// 广播器：把「这一帧该发什么」算清楚，真正的 `emit` 留给调用方。
 ///
-/// 抽成纯状态机是为了能对拍 TS 的三条硬约束（顺序 / 去重 / 补发）而不必起窗口。
+/// 抽成纯状态机是为了不起窗口就能测三条硬约束（顺序 / 去重 / 补发）。
 /// 水位是**全局一份**：常规广播全局投递，所有窗口收到的是同一串增量。
 #[derive(Debug, Default)]
 pub struct Broadcaster {
@@ -1009,7 +1009,7 @@ impl Broadcaster {
     /// 一次广播：算出这一帧要**全局**发出的消息（顺序已排好）。
     ///
     /// `i18n` 只在语言与已发的不一致时补发；分片只发 revision 变了的；热帧内容、分片、
-    /// 语言都没变时整帧跳过（TS `flushState` 的 `unchanged && !shardsPending`）。
+    /// 语言都没变时整帧跳过。
     /// 与窗口数无关：K 扇窗也只是每条消息一次投递。
     pub fn flush(&mut self, frame: &StateFrame, i18n: &Arc<str>) -> Vec<Emit> {
         let key = frame.hot_key;
@@ -1050,7 +1050,7 @@ impl Broadcaster {
         out
     }
 
-    /// 新窗口 / 刷新后立即补发当前快照（TS `pushStateToWindow`，由 `renderer-ready` 触发）。
+    /// 新窗口 / 刷新后立即补发当前快照（由 `renderer-ready` 触发）。
     ///
     /// 只定向发给这一扇窗：字典 + 全部分片 + 热帧，一定是全量（分片与热帧照常带受众裁剪版，那扇窗经 Channel 收流时
     /// 按自己的受众挑）。**不动全局水位**：

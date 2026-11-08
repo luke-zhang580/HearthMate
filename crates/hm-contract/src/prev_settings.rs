@@ -1,9 +1,7 @@
-//! 「恢复上一个 / 恢复上次设置」快照槽位（IR-E-02 → IR2-G-25）：`prevSettingsSnapshot` 的
+//! 「恢复上一个 / 恢复上次设置」快照槽位：`prevSettingsSnapshot` 的
 //! 两类快照的读、写、恢复，以及 `restore-prev-settings` 命令的契约。
 //!
-//! 原在渲染层 `src/renderer/src/appSettings.ts` 的快照段（`parseSnapshotSlot` / `serializeSnapshotSlot` /
-//! `composeSnapshot` / `snapshotOf` / `readSnapshot` / `hasSnapshot` / `restorePrev`）；w2-host-status 起宿主
-//! `hm-app::onboarding` 为 `set-ui-mode` 抄过一份 `mode` 类的写法，现在两边都调这里。
+//! 渲染层与宿主（`set-ui-mode` 写 `mode` 类快照、恢复命令拼补丁）都调这里。
 //!
 //! # 槽位格式
 //!
@@ -29,7 +27,7 @@ use serde_json::{Map, Value};
 pub const PREV_SETTINGS_SNAPSHOT_KEY: &str = "prevSettingsSnapshot";
 
 /// 快照体积上限：16 KiB，按 **UTF-8 字节**计。与宿主净化 `settings::setting_json_max_bytes("prevSettingsSnapshot")`
-/// 同值（`hm-app` 用例锁住）；TS `settingsMeta.PREV_SETTINGS_SNAPSHOT_MAX_BYTES` 同值。
+/// 同值（`hm-app` 用例锁住）。
 pub const PREV_SETTINGS_SNAPSHOT_MAX_BYTES: usize = 16 * 1024;
 
 /// 快照的两类。顺序即序列化顺序（`mode` 在前）。
@@ -118,8 +116,8 @@ pub fn has_snapshot(raw: &str, kind: SettingsSnapshotKind, is_key: impl Fn(&str)
         .any(|key| is_key(key.as_str()))
 }
 
-/// 被改动键的旧值（TS `snapshotOf` 的取值段）：按 `keys` 的顺序从当前设置里取，跳过 `prevSettingsSnapshot` 本身，
-/// 当前设置里没有的键不写（TS 取到 `undefined`，`JSON.stringify` 省略）。
+/// 被改动键的旧值：按 `keys` 的顺序从当前设置里取，跳过 `prevSettingsSnapshot` 本身，
+/// 当前设置里没有的键不写。
 #[must_use]
 pub fn snapshot_body<'a>(
     current: &Map<String, Value>,
@@ -153,7 +151,7 @@ pub fn compose_snapshot(
     (json.len() <= limit).then_some(json)
 }
 
-/// 「恢复上一个 / 恢复上次设置」的补丁（TS `restorePrev` 的拼补丁段）：这一类快照里、`is_key` 认的、不是
+/// 「恢复上一个 / 恢复上次设置」的补丁：这一类快照里、`is_key` 认的、不是
 /// `prevSettingsSnapshot` 本身的键原样写回，并把槽位里**只有这一类**清掉（另一类留着）。没有可恢复的键回
 /// `None`（不发补丁、不提示）。补丁未净化：调用方照常过设置净化（快照里已不合法的旧值由净化丢掉）。
 #[must_use]
@@ -341,7 +339,7 @@ mod tests {
     }
 
     /// 恢复补丁只写现行设置键、不写 `prevSettingsSnapshot` 本身；快照里一个现行键都没有时不发补丁（按钮却可能亮着——
-    /// TS `hasSnapshot` 不排除 `prevSettingsSnapshot`，照抄）。
+    /// `has_snapshot` 不排除 `prevSettingsSnapshot`）。
     #[test]
     fn restore_writes_only_known_keys() {
         let slot = json!({ "__v": 2, "mode": { "uiMode": "normal", "gone": 1, "prevSettingsSnapshot": "x" } }).to_string();
@@ -374,7 +372,7 @@ mod tests {
                 "{junk}"
             );
         }
-        // `__v` 按数值比（JS `parsed.__v === 2` 对 2.0 也成立）
+        // `__v` 按数值比（2.0 也算 2）
         let float_v = r##"{"__v":2.0,"skin":{"skinAccent":"#abcdef"}}"##;
         assert!(has_snapshot(float_v, SettingsSnapshotKind::Skin, is_key));
     }

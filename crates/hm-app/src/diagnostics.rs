@@ -1,4 +1,4 @@
-//! 诊断包导出（`logFile.ts` 的第二半 + `mainIpcHandlers` 的 `export-diagnostics`，M1）。
+//! 诊断包导出（`export-diagnostics`）。
 //!
 //! 产物是一个文件夹：滚动日志若干份 + 脱敏设置 + 环境说明 + 状态快照
 //! （`state.redacted.json`：HsVM 与 memReader，验收计划 §2.2 E 看 `hoverCardId`、
@@ -302,7 +302,7 @@ fn collect_state(
     diagnostics_state_json(&state)
 }
 
-/// 导出到 `dest/<诊断目录名>/`（TS `export-diagnostics` 的主体）。
+/// 导出到 `dest/<诊断目录名>/`（`export-diagnostics` 的主体）。
 ///
 /// 返回 IPC 回包（契约 `hm_contract::ipc::DiagnosticsExportReply`）：成功 `{ ok:true, path, files }`，
 /// 失败 `{ ok:false, error:'write' }`（宿主状态没装配好时 `unavailable`）。
@@ -396,7 +396,7 @@ fn write_diagnostics_payload(
     let mut missing = Vec::new();
     for (source, name) in logs {
         // 按字节读、有损解码——日志尾行被截在多字节字符中间（进程被杀 / 正在写）时，
-        // 旧实现 `read_to_string` 整份跳过，诊断包里偏偏缺了出事那份日志（TS 是二进制复制）
+        // 旧实现 `read_to_string` 整份跳过，诊断包里偏偏缺了出事那份日志
         let bytes = match std::fs::read(source) {
             Ok(bytes) => bytes,
             Err(e) => {

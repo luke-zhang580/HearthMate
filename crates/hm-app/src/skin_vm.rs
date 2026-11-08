@@ -9,8 +9,7 @@
 //!    直接复用，连指纹都不算；设置改过才算**皮肤输入指纹**——改的不是皮肤键就复用、不重发。指纹即分片
 //!    版本号（同指纹 ⇒ 同内容，纯函数）。
 //! 2. **`set-setting` 写入闸**（[`screen_skin_patch`]）：补丁里的 `skinAdvancedJson` 过一遍
-//!    `advanced_json_issues`，不过就从补丁里摘掉（TS 设置页本就「只在 validateSkin.ok 时落盘」，
-//!    宿主此前只验「是 JSON 对象」）；P3-2 起摘掉的原因随回包 `IpcApplied.skinIssues` 回给渲染层。
+//!    `advanced_json_issues`，不过就从补丁里摘掉；摘掉的原因随回包 `IpcApplied.skinIssues` 回给渲染层。
 //! 3. **`skin-import` 读入闸**（[`skin_import_issues`]）：同一份校验。不收**不再**回 `badData`——原文照回、
 //!    原因随 `SkinImportReply.issues`（渲染层照修前填进编辑框、逐条列原因、不落盘）；`badData` 只留给形状不对。
 //!
@@ -42,7 +41,7 @@ pub(crate) use hm_contract::skin::draft::{
     catalog as draft_catalog, default_thumb, evaluate as evaluate_draft,
 };
 
-/// 决定 `SkinFrameVM` 的设置键：12 个 `skin*` 键 + `overlayOpacity`（TS 注入器 `SKIN_FP_KEYS` 同表）。
+/// 决定 `SkinFrameVM` 的设置键：12 个 `skin*` 键 + `overlayOpacity`。
 pub const SKIN_FP_KEYS: [&str; 13] = [
     "skinPreset",
     "skinBase",
@@ -477,7 +476,7 @@ mod tests {
     }
 
     /// 写入闸：坏的高级层 JSON 从补丁里摘掉，其余键照写；好的（含空串 = `{}`）放行。摘掉时回原因
-    /// （线上形状 = TS `SkinIssue`），没摘回 `None`。
+    /// （线上形状 = `SkinIssue`），没摘回 `None`。
     #[test]
     fn set_setting_screen_drops_invalid_advanced_json_only() {
         let mut bad = Map::new();
@@ -525,7 +524,7 @@ mod tests {
         assert_eq!(other.len(), 1);
     }
 
-    /// 读入闸与写入闸同口径（回原因而不是布尔）：收下回空表；不收回码 + 变量，线上形状 = TS `SkinIssue`。
+    /// 读入闸与写入闸同口径（回原因而不是布尔）：收下回空表；不收回码 + 变量，线上形状 = `SkinIssue`。
     #[test]
     fn import_gate_uses_the_same_validation() {
         assert!(skin_import_issues(r#"{"schemaVersion":1,"name":"夜"}"#).is_empty());
@@ -534,7 +533,7 @@ mod tests {
                 .expect("序列化"),
             json!([{ "code": "badColor", "params": { "path": "surface.baseColor" } }])
         );
-        // 无变量的码不带 params（同 TS `issue(code)`）
+        // 无变量的码不带 params
         assert_eq!(
             serde_json::to_value(skin_import_issues(
                 r#"{"overlay":{"maskBg":"rgba(0,0,0,.5)"}}"#

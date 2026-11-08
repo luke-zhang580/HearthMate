@@ -5,7 +5,7 @@
 //!
 //! # 返回形状：不是所有命令都有 `{ok,error}` 信封
 //!
-//! 逐条对照 `mainIpcHandlers.ts`，下面几条**返回裸数据**，加信封会让既有 UI 分支全走错（越权时才是
+//! 下面几条**返回裸数据**，加信封会让既有 UI 分支全走错（越权时才是
 //! `forbidden` 信封，经 `IpcReply::Failed` 写出）：
 //!
 //! | 通道 | 返回 |
@@ -83,7 +83,7 @@ pub(crate) fn filter_of(query: &validate::MatchFilterQuery) -> MatchFilter {
     }
 }
 
-/// 主播模式的对手名替换文案（TS `streamerMaskLabels().opponent`）。
+/// 主播模式的对手名替换文案。
 ///
 /// 键是 `mask.opponent`——`streamer.opponent` 在 `locales/` 里根本不存在，取它只会一路
 /// 回落到硬编码的「对手」，英文界面的战绩列表于是显示中文。
@@ -655,7 +655,7 @@ fn png_size(bytes: &[u8]) -> Option<(f64, f64)> {
 
 /// 通道 `save-share-image`：把渲染层画好的分享图落盘，写成之后再复制进剪贴板。
 ///
-/// 复制对位 TS `clipboard.writeImage`（M1）：PNG 经 tauri `image-png` 特性解码，Windows
+/// 复制：PNG 经 tauri `image-png` 特性解码，Windows
 /// 使用显式剪贴板窗口所有者。复制失败不算失败（图已经在盘上），只记 warn，回包仍是成功形状，
 /// 另带 `error: "clipboard"`（见 `share_saved_reply`）供渲染层区分；落盘与错误码口径不变。
 #[tauri::command]
@@ -683,7 +683,7 @@ pub async fn save_share_image(
             Ok(()) => share_saved_reply(&path, copy_share_image(&app, &png)),
             Err(e) => {
                 tracing::warn!("[share] 保存失败：{e}");
-                // TS 这一条的兜底码是 'error' 而不是 'write'
+                // 这一条的兜底码是 'error' 而不是 'write'
                 IpcSavedPath::failure(IpcErrorCode::Error)
             }
         }
@@ -2241,7 +2241,7 @@ mod tests {
         assert_eq!(s.with_matches(|m| m.len()), 200, "备份之后那 50 局照常落库");
     }
 
-    /// 备份前冲刷口径——重试队列 spill 写不出时必须回 `write`（TS 同），
+    /// 备份前冲刷口径——重试队列 spill 写不出时必须回 `write`，
     /// 否则正在重试的战绩不进备份包，界面却显示成功。
     #[test]
     fn backup_fails_when_pending_spill_cannot_be_written() {

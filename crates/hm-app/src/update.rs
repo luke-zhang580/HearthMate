@@ -404,7 +404,7 @@ mod tests {
             resolve_update_repo(|_| Some(String::new()), "pkg/repo"),
             "pkg/repo"
         );
-        // 环境变量脏 → 整体视为未配置（不回落内嵌值，与 TS 同）
+        // 环境变量脏 → 整体视为未配置（不回落内嵌值）
         assert_eq!(
             resolve_update_repo(|_| Some("not a repo".to_string()), "pkg/repo"),
             ""

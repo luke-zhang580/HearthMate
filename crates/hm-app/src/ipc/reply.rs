@@ -1,9 +1,9 @@
-//! IPC 返回形状（`archive/electron-ts:src/main/ipcSchema.ts` 的 `ipcOk` / `ipcErr` / … 一族）。
+//! IPC 返回形状。
 //!
 //! 形状由契约类型定义（`hm_contract::ipc::{IpcResult, IpcApplied, IpcSavedPath, IpcOpenResult}`），
 //! 这里只负责构造并序列化。
 //!
-//! 渲染层按 `{ ok, error }` 判定，形状**逐字段**对齐 TS——多一个字段、少一个字段
+//! 渲染层按 `{ ok, error }` 判定，形状**逐字段**固定——多一个字段、少一个字段
 //! 都会让既有 UI 分支走错，所以每个构造器都有用例锁死序列化结果。
 
 use hm_contract::ipc::{IpcApplied, IpcErrorCode, IpcOpenResult};
@@ -85,7 +85,7 @@ mod tests {
             wire(&open_dir_result(false, Some(IpcErrorCode::Denied))),
             r#"{"ok":false,"error":"denied"}"#
         );
-        // 找到时即使给了错误码也不带（与 TS `ipcOpenDirResult` 同）
+        // 找到时即使给了错误码也不带
         assert_eq!(
             wire(&open_dir_result(true, Some(IpcErrorCode::Denied))),
             r#"{"ok":true}"#

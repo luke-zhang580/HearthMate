@@ -163,7 +163,7 @@ fn set_lang_blocking(
 
 /// 通道 `set-setting`：设置补丁 + 副作用。
 ///
-/// 两段式（TS P2-33）：
+/// 两段式：
 /// 1. **只有「设置本身没写成」才回 `ipcWrite`**——`set` 失败时内存已回滚，确实等于没落盘；
 /// 2. 落盘之后的副作用逐个隔离执行，单步失败只记名字，经 `applyErrors` 回给渲染层。
 #[tauri::command]
@@ -243,9 +243,8 @@ fn set_setting_blocking(
 
 /// 通道 `set-ui-mode`：普通 / 专家模式的宿主原子写。
 ///
-/// 此前渲染层拼好整份补丁（`uiMode` + 12 个模块开关 + 57×2 计数器表 + 快照）再 `set-setting`；现在渲染层只说
-/// 「切到哪一档、从哪里切」，宿主在设置串行闸下读当前值、按 TS `uiMode.ts` 的口径拼补丁、按到达序写、跑副作用
-/// （`write_ui_mode`）。与 `set-setting` 同一把串行闸、同一个到达序（invoke 包装层领号，指纹参数 `payload`），
+/// 渲染层只说「切到哪一档、从哪里切」，宿主在设置串行闸下读当前值、拼补丁（`hm_domain::onboarding::ui_mode_plan`）、
+/// 按到达序写、跑副作用（`write_ui_mode`）。与 `set-setting` 同一把串行闸、同一个到达序（invoke 包装层领号，指纹参数 `payload`），
 /// 两者交错时同键以后到达的为准。回包 `{ ok: true, snapshotSkipped, applyErrors? }`；入参不对 `invalid`、
 /// 没写成 `write`、越权 `forbidden`。
 #[tauri::command]
@@ -416,7 +415,7 @@ fn restore_prev_settings_blocking(
     });
     match saved {
         Some(Ok(true)) => {}
-        // 这一类没有可恢复的键（TS `if (!keys.length) return`），或整份补丁已被更晚到达的写覆盖：不跑副作用
+        // 这一类没有可恢复的键，或整份补丁已被更晚到达的写覆盖：不跑副作用
         None | Some(Ok(false)) => return not_restored,
         Some(Err(e)) => {
             tracing::warn!("[settings] restore-prev-settings 保存失败：{e}");
@@ -454,7 +453,7 @@ pub(crate) struct RestorePrevWrite<'a> {
 
 /// `restore-prev-settings` 的「取串行闸 → 读落盘槽位拼补丁 → 净化 → 按到达序写」段。
 ///
-/// 「现行设置键」= 设置 schema 登记的键（TS `key in s`）；快照里已不合法的旧值由净化丢掉（与 TS 经 `set-setting` 同）。
+/// 「现行设置键」= 设置 schema 登记的键；快照里已不合法的旧值由净化丢掉。
 /// 抽出来是为了让单测直接驱动它（命令体绑死 `AppHandle<Wry>`）。
 pub(crate) fn write_restore_prev(
     ctx: &AppContext,
@@ -503,8 +502,8 @@ pub(crate) fn write_restore_prev(
 /// 此前本局置顶存在渲染层的模块内存里（全屏层与独立战棋窗各一份），「记住」时渲染层自己拼 `bgPinned*` 补丁再
 /// `set-setting`；现在渲染层只说翻转哪一项 / 开还是关，宿主在设置串行闸下读当前设置与战棋会话里的
 /// 本局置顶，按 `hm_core::bg::panel::bg_pin_plan` 决定改本局置顶还是写设置（`write_bg_pin`）：写设置时按到达序写、跑副作用，
-/// 只改本局置顶时直接推一帧。与 `set-setting` 同一把串行闸、同一个到达序（invoke 包装层领号，指纹参数 `payload`）——TS 悬浮层
-/// 照旧 `set-setting` 写这三个键，两者交错时同键以后到达的为准。回包 `{ ok: true, pins, applyErrors? }`；入参不对 `invalid`、
+/// 只改本局置顶时直接推一帧。与 `set-setting` 同一把串行闸、同一个到达序（invoke 包装层领号，指纹参数 `payload`），
+/// 两者交错时同键以后到达的为准。回包 `{ ok: true, pins, applyErrors? }`；入参不对 `invalid`、
 /// 设置没写成 `write`、越权 `forbidden`（置顶入口只在悬浮层与独立面板）。
 #[tauri::command]
 pub async fn bg_pin(
@@ -764,7 +763,7 @@ fn settings_invoke_arg(command: &str) -> Option<Option<&'static str>> {
         SET_UI_MODE_COMMAND => Some(Some("payload")),
         // 恢复快照与同键 `set-setting` / `set-ui-mode`（快照槽位、皮肤 / 模式键）竞速
         RESTORE_PREV_SETTINGS_COMMAND => Some(Some("payload")),
-        // 「记住置顶」时写 `bgPinned*` / `bgPinsRemember`，与 TS 悬浮层同键的 `set-setting` 竞速
+        // 「记住置顶」时写 `bgPinned*` / `bgPinsRemember`，与同键的 `set-setting` 竞速
         BG_PIN_COMMAND => Some(Some("payload")),
         _ => None,
     }
@@ -801,7 +800,7 @@ pub fn note_settings_invoke<R: tauri::Runtime>(message: &tauri::ipc::InvokeMessa
     ctx.settings_order().issue(fingerprint);
 }
 
-/// `set-setting` 之后要跑的副作用（TS 的 `steps` 数组）。
+/// `set-setting` 之后要跑的副作用。
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum SideEffect {
     /// 重载字典 → 重建托盘文案 → 广播（→ 后台切卡库语言）
@@ -871,7 +870,7 @@ impl SideEffect {
     }
 }
 
-/// 补丁 → 副作用清单（纯函数，顺序与 TS 逐条一致，便于单测）。
+/// 补丁 → 副作用清单（纯函数，便于单测）。
 #[must_use]
 pub fn side_effects_for(patch: &Map<String, Value>, prev_hotkey: &str) -> Vec<SideEffect> {
     let has = |k: &str| patch.contains_key(k);
@@ -1159,8 +1158,7 @@ mod tests {
         assert_eq!(settings_invoke_arg(SKIN_REMOVE_IMAGE_COMMAND), Some(None));
         assert_eq!(settings_invoke_arg("skin_preset_list"), None);
 
-        // 指纹取的参数名 = 通道登记面的入参名（r7-wasm0a 起对 Rust 单源 `IPC_CHANNEL_POLICY` 比，不再读
-        // api.ts；TS 期的渲染层 `IPC_ARG_NAMES` 与对拍向量 `ipcArgNames` 已随 r15 删 TS 删除）
+        // 指纹取的参数名 = 通道登记面（`IPC_CHANNEL_POLICY`）的入参名
         for command in [
             SET_SETTING_COMMAND,
             SET_LANG_COMMAND,

@@ -1,4 +1,4 @@
-//! 全局热键组（`mainShell.ts` 的热键段，O5）。
+//! 全局热键组。
 //!
 //! 七个键：整层开关 `hotkeyToggleOverlay` + [`hm_domain::policy::OVERLAY_HOTKEY_BINDINGS`] 的六个。
 //! 任一热键改动都要**整组重注册**（逐个注销上一轮注册成功的键，再逐个注册这一轮的）。
@@ -57,7 +57,7 @@ use hm_domain::policy::{self, OverlayHotkey, OVERLAY_HOTKEY_BINDINGS};
 /// 整层开关热键的设置键（其余六个在 [`OVERLAY_HOTKEY_BINDINGS`]）。
 const TOGGLE_OVERLAY_KEY: &str = "hotkeyToggleOverlay";
 
-/// 解析加速键；空白与非法串都回 `None`（TS `overlayHotkeyAccel` + 注册失败兜底）。
+/// 解析加速键；空白与非法串都回 `None`。
 #[must_use]
 pub fn parse_accelerator(raw: &str) -> Option<Shortcut> {
     let accel = policy::normalize_hotkey_accel(raw);

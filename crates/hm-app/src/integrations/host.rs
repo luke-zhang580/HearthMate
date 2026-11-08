@@ -194,8 +194,8 @@ impl IntegrationHost for AppHost {
     }
 
     fn awaiting_fresh_game_state(&self) -> bool {
-        // 读之前先按「tracker 不在对局中就解闩」收一次（TS `maybeObsRecord` 开头）；
-        // `in_game` 读引擎发布的事实，`Ctx` 只短持改闩（S5）
+        // 读之前先按「tracker 不在对局中就解闩」收一次；
+        // `in_game` 读引擎发布的事实，`Ctx` 只短持改闩
         self.ctx().is_some_and(|ctx| {
             let in_game = host_in_game(&ctx);
             ctx.with(|c| {
@@ -317,7 +317,7 @@ pub fn obs_running(app: &AppHandle) -> bool {
         .is_some_and(|state| state.with(|i| i.obs.is_running()))
 }
 
-/// 退出前等 OBS 收尾（TS `obs.settleAndDisconnect(OBS_SETTLE_QUIT_MS)`）：
+/// 退出前等 OBS 收尾：
 /// 把 OBS 实例从锁里**换出来**再等，不持 `IntegrationsState` 锁跨 await。
 pub async fn settle_obs(app: &AppHandle, timeout: std::time::Duration) {
     let Some(state) = app.try_state::<IntegrationsState>() else {

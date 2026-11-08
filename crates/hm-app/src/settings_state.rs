@@ -43,7 +43,7 @@ impl I18n {
         *self = Self::read(dir, lang);
     }
 
-    /// 取一条文案；缺失时回落到 `fallback`（TS `t(key, fallback)`）。
+    /// 取一条文案；缺失时回落到 `fallback`。
     #[must_use]
     pub fn t<'a>(&'a self, key: &str, fallback: &'a str) -> &'a str {
         self.dict

@@ -1,4 +1,4 @@
-//! 托盘与托盘图标（`mainShell.ts` 的托盘段 + `trayIcon.ts`）。
+//! 托盘与托盘图标。
 //!
 //! 图形与 `src/renderer/icons.svg` 的 `i-deck` 同一语义：一张带顶部色带的卡牌轮廓，
 //! 4× 超采样后降采样，按主屏缩放出 16–48 px 各档（UI11），边缘干净，且随包零资源文件。
@@ -144,7 +144,7 @@ fn downsample(src: &Canvas, size: usize, scale: usize) -> Vec<u8> {
     out
 }
 
-/// 画一张 `size × size` 的托盘图标位图（RGBA，TS `drawTrayIconBitmap`）。
+/// 画一张 `size × size` 的托盘图标位图（RGBA）。
 #[must_use]
 pub fn draw_tray_icon_bitmap(size: usize, scale: usize) -> Vec<u8> {
     let s = size * scale;
@@ -463,7 +463,7 @@ pub fn toggle_click_through_lock(app: &AppHandle, _pool: OnBlockingPool) {
     );
 }
 
-/// 按 `trayResident` 建 / 拆托盘（TS `syncTray`；r15 U3 起与「关窗最小化」`minimizeToTray` 分开，
+/// 按 `trayResident` 建 / 拆托盘（与「关窗最小化」`minimizeToTray` 分开，
 /// 后者只管关窗行为，依赖常驻托盘）。
 ///
 /// # Errors

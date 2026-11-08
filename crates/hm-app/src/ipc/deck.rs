@@ -72,7 +72,7 @@ pub fn deck_default_name(now_ms: i64, tz: hm_data::clock::LocalTz) -> String {
     )
 }
 
-/// 导入类命令的回包（原 `reply::import_result`，TS `ipcImportResult`）：引擎没回错误码即
+/// 导入类命令的回包（原 `reply::import_result`）：引擎没回错误码即
 /// `{ ok: true, error: null }`，否则 `{ ok: false, error: <码> }`。
 /// `import-deck` / `import-opp-deck` / `import-opp-from-match` 共用。
 #[must_use]
@@ -163,9 +163,8 @@ fn deck_lib_list_blocking(window: Window, ctx: State<'_, AppContext>) -> IpcRepl
 
 /// 通道 `deck-lib-next`：悬浮层 / 独立面板工具条的「下一套卡组」。
 ///
-/// 与热键同走 [`crate::deck_switch::switch_to_next_deck`]（WP-2C P4-2 从本模块抽到 L3 服务）；此前
-/// 工具条在渲染层自己定位（TS `nextDeckIndex`，先全表找文本相同、再找指纹相同），热键走 Rust（单遍取
-/// 「文本或指纹相同」的首个），两份规则不同、同牌表多份时都会原地打转。回包是契约类型 `IpcResult`：
+/// 与热键同走 [`crate::deck_switch::switch_to_next_deck`]（服务层），「下一套卡组」只有这一份定位规则。
+/// 回包是契约类型 `IpcResult`：
 /// 换上 `{ ok: true, error: null }`；库为空 `empty`、库里只有与当前同牌表的卡组 `noOther`、导入失败为
 /// 引擎的错误码、越权 `forbidden`。
 #[tauri::command]
@@ -188,7 +187,7 @@ fn deck_lib_next_blocking(app: &AppHandle, window: &Window) -> IpcResult {
 
 /// 通道 `analyze-deck`：解码卡组码后算曲线 / 类型 / 尘 / 符文；失败返回 `null`。
 ///
-/// 口径同 TS：入参允许整段分享文本（`preferredDeckstring` 先抠码），解码失败一律 `null`
+/// 入参允许整段分享文本（`preferredDeckstring` 先抠码），解码失败一律 `null`
 /// （不是错误壳——组卡器每敲一个字符都会调它）。
 #[tauri::command]
 pub async fn analyze_deck(
@@ -411,8 +410,8 @@ fn deck_lib_save_current_blocking(window: Window, ctx: State<'_, AppContext>) ->
     if let Some(denied) = crate::ipc::deny_reply(window.label(), "deck-lib-save-current") {
         return denied;
     }
-    // 当前没有卡组时 TS 回 ipcNoDeck。只取引擎锁、只算要用的两件 VM（S5 / C1-05：
-    // 旧实现在 `Ctx` 锁内装整份 12 个 VM 的快照）
+    // 当前没有卡组时回 `IpcErrorCode::NoDeck`。只取引擎锁、只算要用的两件 VM
+    // （旧实现在 `Ctx` 锁内装整份 12 个 VM 的快照）
     let snapshot = ctx.engine().snapshot();
     let raw_code = snapshot
         .snapshot
@@ -484,8 +483,8 @@ pub(crate) fn encode_reply(payload: Option<&Value>) -> EncodeDeckReply {
         return EncodeDeckReply::failed(IpcErrorCode::BadData);
     };
     match hm_core::deckstring::encode_deckstring(&def) {
-        // 编码失败绝不回传原始 message（M10）：deckstring 的错误文本不是 kebab 码，
-        // TS `ipcCaughtError` 同样落到 fallback
+        // 编码失败绝不回传原始 message：deckstring 的错误文本不是 kebab 码，
+        // 一律回 `error`
         Err(e) => {
             tracing::warn!("[ipc] encode-deck 失败：{e}");
             EncodeDeckReply::failed(IpcErrorCode::Error)
