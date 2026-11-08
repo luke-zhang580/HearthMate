@@ -242,8 +242,8 @@ pub fn diagnostics_state_json(state: &DiagnosticsState) -> Value {
     redact_state_value(raw, &state.known_names)
 }
 
-/// 采一份诊断快照（与 `get-state` 同口径）：数据面、引擎侧与状态流帧表锁外先采（引擎只取引擎锁；
-/// 帧表锁不在 `Ctx` 锁内取），`HsVM` 在 `Ctx` 锁内组装。
+/// 采一份诊断快照（与 `get-state` 同口径）：数据面、引擎侧与状态流帧表在 `Ctx` 锁外先采；
+/// 引擎侧短持 FrameHub 发布槽读锁克隆快照，不排引擎线程队列。`HsVM` 在 `Ctx` 锁内组装。
 fn collect_state(
     ctx: &AppContext,
     iso: &str,

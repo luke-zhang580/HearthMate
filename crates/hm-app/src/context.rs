@@ -617,7 +617,7 @@ impl AppContext {
 
     /// 对局引擎的宿主（S5）。**在 [`AppContext::with`] 的闭包之外**用：写入走
     /// 具体的有界消息入口，读者走发布快照
-    /// （[`crate::engine_host::EngineHost::facts`] / [`crate::engine_host::EngineHost::snapshot`]，不取锁）。
+    /// （[`crate::engine_host::EngineHost::facts`] / [`crate::engine_host::EngineHost::snapshot`]，不排引擎线程队列；短持 FrameHub 发布槽读锁）。
     #[must_use]
     pub fn engine(&self) -> &crate::engine_host::EngineHost {
         &self.engine
@@ -646,7 +646,7 @@ impl AppContext {
     }
 
     /// 广播水位 + 串行化锁（见字段文档）。**不要在 [`AppContext::with`] 的闭包里调。**
-    /// 带秩——持着任何存储锁 / 引擎 / `Ctx` 时取它，debug 构建当场 panic。
+    /// 带秩——持有 `LockRank::Broadcaster` 之后声明的任意秩锁时取它，debug 构建当场 panic。
     pub fn broadcaster(&self) -> crate::lock_order::Ranked<MutexGuard<'_, Broadcaster>> {
         self.broadcast.lock()
     }

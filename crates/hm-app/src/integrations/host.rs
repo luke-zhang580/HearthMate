@@ -8,10 +8,10 @@
 //!
 //! | 方法 | 真值来源 |
 //! | --- | --- |
-//! | `deck_vm` | 引擎最近发布的快照里的 `deck`（FrameHub，[`crate::engine_host::EngineHost::latest_deck_vm`]：不取锁） |
+//! | `deck_vm` | 引擎最近发布的快照里的 `deck`（FrameHub，[`crate::engine_host::EngineHost::latest_deck_vm`]：不排引擎线程队列；短持 FrameHub 发布槽读锁） |
 //! | `winrate_summary` | `MatchStore::today`（系统本地时区的今日会话汇总） |
-//! | `in_game` | 引擎发布的事实 `in_game`（不取锁） |
-//! | `game_has_result` | 引擎发布的事实 `game_has_result`（不取锁） |
+//! | `in_game` | 引擎发布的事实 `in_game`（不排引擎线程队列；短持 FrameHub 发布槽读锁） |
+//! | `game_has_result` | 引擎发布的事实 `game_has_result`（不排引擎线程队列；短持 FrameHub 发布槽读锁） |
 //! | `hs_process_running` | `Ctx.hs_process_running` |
 //! | `awaiting_fresh_game_state` | `Ctx.obs_awaiting_fresh_game_state`（读前解闩，[`super::obs::settle_awaiting_fresh`]） |
 //! | `text` | `Ctx.i18n.t` |
@@ -141,22 +141,22 @@ impl AppHost {
     }
 }
 
-/// 覆盖页 / Twitch `!deck` 的卡组：读引擎最近发布的快照（FrameHub）——**不取 `Ctx` 锁、不等引擎锁**。
+/// 覆盖页 / Twitch `!deck` 的卡组：读引擎最近发布的快照（FrameHub）——不取 `Ctx` 锁，不排引擎线程队列；短持发布槽读锁。
 ///
-/// 不为一个字段装整份快照，也不取引擎锁（覆盖页每客户端 2 s 一次，
+/// 克隆已发布快照的 `Arc` 后读取卡组，不向引擎线程发命令（覆盖页每客户端 2 s 一次，
 /// 旧实现每次都在 `Ctx` 内排在喂行后面）。
 #[must_use]
 pub fn host_deck_vm(ctx: &AppContext) -> Option<DeckVM> {
     ctx.engine().latest_deck_vm()
 }
 
-/// OBS 开录 / 停录的上沿：是否在对局中（读引擎发布的事实，不取锁）。
+/// OBS 开录 / 停录的上沿：是否在对局中（不排引擎线程队列；短持 FrameHub 发布槽读锁）。
 #[must_use]
 pub fn host_in_game(ctx: &AppContext) -> bool {
     ctx.engine().facts().in_game
 }
 
-/// OBS 停录判据：本局已有结果（读引擎发布的事实，不取锁；OBS 开着时每 500 ms 一次）。
+/// OBS 停录判据：本局已有结果（不排引擎线程队列；短持 FrameHub 发布槽读锁；OBS 开着时每 500 ms 一次）。
 #[must_use]
 pub fn host_game_has_result(ctx: &AppContext) -> bool {
     ctx.engine().facts().game_has_result

@@ -15,8 +15,8 @@
 //!
 //! `AssertUnwindSafe` 的依据：panic 之后本拍的私有状态整体丢弃重建；跨拍共享的只有
 //! `AppContext`（`Ctx` 锁毒化时 [`crate::context::AppContext::with`] 已按「继续使用既有状态」处理）、
-//! 存储层（各自的锁同样按毒化恢复）与引擎宿主（不在 `Ctx` 里；引擎槽毒化同样按「继续使用」
-//! 处理）——引擎内部的解析器锁不随循环重建，
+//! 存储层（各自的锁同样按毒化恢复）与引擎宿主（不在 `Ctx` 里；FrameHub 发布槽的读写锁毒化后
+//! 继续使用既有快照）——引擎内部的解析器锁不随循环重建，
 //! 中毒时先重置解析器、清中毒标记再继续（`engine::lock_or_recover`）。
 //! `AppContext::runtime()` 下的安装目录缓存 / 显示器基线与滚动日志的锁同样按毒化恢复
 //! （[`lock_recover`](crate::supervise::lock_recover)；此前三处 `lock()` 失败即放弃，一次 panic 之后整会话失效）。

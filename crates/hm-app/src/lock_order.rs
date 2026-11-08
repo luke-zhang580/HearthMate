@@ -24,12 +24,12 @@ use std::sync::{Mutex, MutexGuard, RwLock, RwLockReadGuard, RwLockWriteGuard};
 #[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Hash)]
 pub enum LockRank {
     /// 设置类命令的串行闸（`AppContext::settings_serial`）：持着它跑设置副作用，
-    /// 其中 `StreamerFlush` 同步推帧（→ 广播锁 → 存储 / 引擎 / `Ctx`）
+    /// 其中 `StreamerFlush` 同步推帧（→ 广播锁 → 采存储、已发布引擎快照、设置与壳层）
     SettingsSerial,
     /// 设置落盘闸：持它短取设置内容准备作业及记账；文件和凭据 IO 在内容锁外。
     SettingsIo,
     /// 广播水位 + 串行化锁（`AppContext::broadcast`）：帧装配持着它采数据面
-    /// （全部存储锁）、引擎、`Ctx`、FrameHub；**持着任何存储锁 / 引擎 / `Ctx` 都不得取它**
+    /// （各存储锁）、已发布引擎快照、设置与壳层；**持有后续任意秩锁时都不得取它**（包括测试引擎交换闸）
     Broadcaster,
     /// 引擎夹具交换闸（测试借出引擎时串行化）。生产引擎为专用线程单写者，没有这把锁。
     #[cfg(test)]

@@ -279,7 +279,7 @@ pub fn ensure_cards_current(app: &AppHandle) {
         return;
     }
     let stores = ctx.stores();
-    // 引擎发布的事实（不取锁）
+    // 引擎发布的事实（不排引擎线程队列；短持 FrameHub 发布槽读锁）
     let game_build = ctx.engine().facts().build_number;
     stores.note_game_build(game_build);
     if !stores.claim_cards_catchup(Clock::System.now_ms()) {

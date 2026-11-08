@@ -27,7 +27,7 @@
 //! （[`hotkey_plan`]）；注销也不再调插件的全量注销，逐个注销上一轮登记过的键（[`HotkeyRegistry`]）。
 //!
 //! 热键回调本身在主线程上：回调体只做投递（`spawn_blocking`），写设置 / 读卡组库 /
-//! 取引擎锁都在阻塞池里，事件循环不跟着停；回调入口经 [`crate::supervise::guard_main`] 兜住 panic。
+//! 等待引擎命令回复都在阻塞池里，事件循环不跟着停；回调入口经 [`crate::supervise::guard_main`] 兜住 panic。
 //!
 //! # 加速键语法
 //!
@@ -347,7 +347,7 @@ fn wanted_hotkeys(settings: &crate::settings::SettingsStore) -> Vec<WantedHotkey
 
 /// 热键回调（事件循环主线程上）：只认按下、只做投递。
 ///
-/// 写设置（含凭据管理器）、读卡组库（会碰磁盘缓存）、取引擎锁都在阻塞池里做：旧实现在主线程上
+/// 写设置（含凭据管理器）、读卡组库（会碰磁盘缓存）、等待引擎命令回复都在阻塞池里做：旧实现在主线程上
 /// 同步做，日志追赶的大批次持引擎锁期间按「下一套卡组」，所有窗口一起停摆。
 fn on_hotkey_event(app: &AppHandle, state: ShortcutState, payload: Option<OverlayHotkey>) {
     // 只响应按下，否则一次按键会触发两遍（按下 + 抬起）

@@ -410,7 +410,7 @@ fn deck_lib_save_current_blocking(window: Window, ctx: State<'_, AppContext>) ->
     if let Some(denied) = crate::ipc::deny_reply(window.label(), "deck-lib-save-current") {
         return denied;
     }
-    // 当前没有卡组时回 `IpcErrorCode::NoDeck`。只取引擎锁、只算要用的两件 VM
+    // 当前没有卡组时回 `IpcErrorCode::NoDeck`。短持 FrameHub 发布槽读锁克隆已发布快照，再取 deck / game 字段
     // （旧实现在 `Ctx` 锁内装整份 12 个 VM 的快照）
     let snapshot = ctx.engine().snapshot();
     let raw_code = snapshot

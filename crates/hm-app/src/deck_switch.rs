@@ -2,7 +2,7 @@
 //! `ipc::deck`（通道 `deck-lib-next`）与全局热键 `hotkeys`（`next-deck`）共用。
 //!
 //! 放在服务层：热键（服务层）不必向上引用命令面，hotkeys → ipc 不成环；两头都向下调本模块。
-//! 本模块只依赖 `context`（运行核层）、`bus`（总线层）与 `policy`（hm-domain 垫片）。
+//! 本模块通过 `context` 访问存储与引擎宿主，切换成功后经 `bus` 广播；定位策略由引擎命令处理器调用。
 
 use hm_contract::ipc::IpcErrorCode;
 use tauri::AppHandle;
@@ -26,8 +26,8 @@ pub(crate) enum NextDeckOutcome {
 ///（`hotkeys::switch_to_next_deck`）与悬浮层工具条（`deck-lib-next`）都走这里，定位规则只在
 /// [`hm_domain::policy::next_deck_code`] 一处（同牌表多份跳过、不原地打转）。
 ///
-/// 卡组码取自卡组库（锁外：`DeckLibrary` 的读会碰磁盘缓存）；「当前是哪套 → 换下一套」在同一次
-/// 引擎持锁内（不进 `Ctx`）。真的换了才广播。
+/// 卡组码先通过卡组库存储锁读取（可能访问磁盘缓存），放锁后提交 `NextDeck` 命令；
+/// 「当前是哪套 → 换下一套」在单写者引擎线程的同一次命令内完成（不进 `Ctx`）。真的换了才广播。
 pub(crate) fn switch_to_next_deck<R: tauri::Runtime>(
     app: &AppHandle<R>,
     ctx: &AppContext,
