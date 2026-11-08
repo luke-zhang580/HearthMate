@@ -64,9 +64,10 @@
 ### 2.2 字体阶与 0.7× 缩放防崩兜底公式
 
 - **字体栈**：`--hm-font: "Inter", "HarmonyOS Sans SC", "PingFang SC", "Microsoft YaHei UI", system-ui, sans-serif`；数字列强制启用 `font-variant-numeric: tabular-nums`。
-- **悬浮层字号兜底公式**：`.panel` 基准字号为 `calc(13px * var(--overlay-font-scale, 1))`。为防止用户在 `0.7×` 面板缩放下出现 `<9px` 的不可读文字，所有小于 `1em` 的子元素统一采用变量兜底：
+- **字号阶梯与悬浮层兜底公式**：两窗文本统一用 `tokens.css` 的七级字号 `--hm-fs-11/12/13/14/16/20/24`（`--hm-fs-28` 只给主窗指标卡大数），英文最小 11px，中文界面（`html[lang^='zh']`）最小 12px。悬浮层面板里的子元素先乘用户字号倍率 `--hm-type-scale`（即 `--overlay-font-scale`），再按面板缩放 `--hm-type-transform`（即 `--overlay-scale`）兜住屏上最小字号；留牌 / 竞技场舞台另按客户区高缩放（`overlay.css`）：
   ```css
-  font-size: max(var(--fs), calc(9px / var(--overlay-scale, 1)));
+  --fs: calc(var(--hm-fs-12) * var(--hm-type-scale));
+  font-size: max(var(--fs), calc(var(--hm-fs-11) / var(--hm-type-transform)));
   ```
 - **低不透明度文字光晕兜底 (`html[data-halo="on"]`)**：当实际 `--panel-alpha < 0.70` 时，窗壳自动挂载 `data-halo="on"`，为面板文字注入 `--hm-text-halo`（深色黑晕 / 浅色白晕），不依赖占用 GPU 且在透明 WebView2 中无效的 `backdrop-filter` 即可确保木质棋盘上的锐利可读性。
 
@@ -80,7 +81,7 @@
 - **4 类独立单面板宿主 (`?panel=deck|opp|bg|arena`)**：挂 `body.solo-panel`，填满独立窗口，支持副屏摆放与 OBS 窗口源捕获。
 - **左侧面板缺省宽**：客户区 16:9 及更宽时，左侧面板缺省设计宽 262（`overlay/geometry.rs` 的 `LEFT_PANEL_W_WIDE`），16:10 / 4:3 维持 280（ROADMAP §4 D12，`ce9573ea`）。对手面板出厂 / 复位宽为「自动」（`df7a6cd9`）；此前存过 280 宽的，要在设置里点一次「复位布局」才改用自动宽。
 
-### 3.2 面板头部 `.panel-header` 与就地工具条 `.panel-tools` (`deck/header.rs`, `opp/header.rs`, `tools.rs`, `tools_pop.rs`)
+### 3.2 面板头部 `.panel-header` 与就地工具条 `.panel-tools` (`deck/header.rs`, `opp/header.rs`, `sub_chips.rs`, `tools.rs`, `tools_pop.rs`)
 
 1. **第一行 `.panel-title-row`**：
    - **面板身份圆点 `.klass-dot[data-klass]`**：我方面板为 **8px 实心职业色圆点**；对手面板为 **2px 环空心职业色圆点**（0.2 秒区分面板归属，无需左侧粗色条）。
@@ -118,9 +119,9 @@
 
 针对实机构筑天梯悬浮窗（如 40 血宇宙/王子牧全金卡组）中暴露的视觉噪点与割裂感，制定以下 6 项强制美化规范：
 
-1. **消除卡图左缘“腰斩竖向黑缝”（`--hm-row-rgb` 与 `--hm-shade-rgb` 同源 S 曲线羽化）**：
+1. **消除卡图左缘“腰斩竖向黑缝”（`.row .shade` 与行底同用 `--hm-row-rgb` 羽化）**：
    - **旧版痛点**：`.row` 底色 `--hm-row-rgb (35,36,43)` 与 `.row .shade` 遮罩终点色 `--hm-shade-rgb (15,16,22)` 存在明显色差，导致每张卡牌行中央（`--art-w: 118px` 处）出现一条生硬的深黑竖向接缝。
-   - **精修方案**：强制 `--hm-row-rgb` 与 `--hm-shade-rgb` 使用**完全相同的基准色值**（风格 E 为 `34, 38, 48`，风格 C 为 `255, 255, 255`），并将 `.row .shade` 升级为余弦 S 曲线五段平滑渐变（`0% → 38% → 70% → 96% → 100%`），让右侧原画如水墨般自然融入行底。
+   - **精修方案**：`.row .shade` 直接用行底同一个 `--hm-row-rgb`（风格 E 为 `34, 38, 48`，风格 C 为 `255, 255, 255`）作渐变色。渐变站点以卡图实际宽 `--art-w`（行高 × 256 / 59）为基准，由右向左，透明度在卡图宽的 36% 处为 .14、56% 处为 .68、72% 处起直到行左缘保持 .96，让右侧原画自然融入行底（`tokens.css` 的 `.row .shade`）。
 2. **告别全金卡组“满屏黄星 `★` + 2px 粗金框”双重轰炸**：
    - **旧版痛点**：全金卡组在每行 `.marks` 渲染高饱和黄色五角星 `★` (`i-star-f`)，同时 `.gem` 又画 `2px` 粗金内框与传说右上角标星，25 行叠出 50+ 个金色噪点。
    - **精修方案**：移除牌库行右侧冗余的 `★` 品质星标；将 `.gem` 从撑满行高的 `24×27px` 直角块精简为 **`20×20px` 圆角微缩铭牌（`border-radius: 5px`，左留 `3px` 呼吸边距）**，采用低饱和釉彩稀有度底色（普通灰釉 / 稀有青金 / 史诗紫晶 / 传说琥珀金），金卡仅以细腻微光边体现。
@@ -129,10 +130,10 @@
    - **精修方案**：单张 `.cnt-single`（`×1`）采用紧凑、无描边底片，多张 `.cnt-multi`（如 `维伦，流亡者领袖 ×2`、`未知牌 ×27`）采用较宽的描边胶囊，以间距、字重和边框区分。两者的底色均为不透明 `rgb(var(--hm-surface-rgb))`，字色均为配对的 `--hm-text`；金色只保留在多张边框。数量落在卡图区域，不能用透明底或额外淡化文字来降噪。`R25-OVERLAY-COUNT-CONTRAST` 覆盖内置预设及明暗面色/行色组合的 `×1/×2`，要求 ≥4.5:1；不把该结果外推为任意自定义字色的保证。
 4. **顶栏去灰雾、去方框化与工具条悬停渐显（Header De-boxing）**：
    - **旧版痛点**：牧师职业色 `#d8d8d8` 在顶部 `56px` 渐变下形成浑浊灰雾；第二行挤入 4 个带框 `.sub-chip`（`牧师 / 狂野 / 1-6 (14%) / 后手`）与 5 个常驻工具图标，视觉极其局促。
-   - **精修方案**：取消浑浊大面积顶栏灰雾，改为顶部 `2px` 精致职业/主题色饰线；第二行 `.sub-chip` 去方框化，合并为干净的圆点分隔微排版 `狂野 · 后手 · 1-6 (14%)`（标题已含职业名时自动省去重复职业芯片）；右侧 5 枚 `.panel-tools` 图标平时静默半隐（`opacity: 0.25`），鼠标移入面板时平滑浮现（`opacity: 1`）。
+   - **精修方案**：取消浑浊大面积顶栏灰雾，改为顶部 `2px` 精致职业/主题色饰线；第二行 `.sub-chip` 去方框化，合并为干净的圆点分隔微排版 `狂野 · 后手 · 1-6 (14%)`（标题已含职业名时自动省去重复职业芯片）；右侧 5 枚 `.panel-tools` 图标平时静默半隐（`opacity: 0.28`；独立面板窗常显），鼠标移入面板时平滑浮现（`opacity: 1`）。
 5. **备牌（E.T.C.）与局内衍生分区树状缩进层级**：
    - **旧版痛点**：`v 乐队经理精英牛头人酋长 · 备牌 ×3` 与 `获得 / 洗入的牌` 标题平铺直叙，子卡与主牌库混为一谈。
-   - **精修方案**：分区标题 `.sep` 增加左侧 `2.5px` 语义色竖标，冗长前缀精简为 `牛头人酋长 · 备牌`；备牌与衍生子卡容器增加 `6px` 左缩进与 `1px` 纵向树状引导线（`.v2-sub-group`），并搭配紧凑微胶囊标明来源（`衍生` / `洗入`）。
+   - **精修方案**：分区标题 `.sep` 增加左侧 `2.5px` 语义色竖标，冗长前缀精简为 `牛头人酋长 · 备牌`；备牌改成主人行正下方的内联抽屉 `.sideboard-host > .sideboard-drawer`（左缩进 `6px`、`1.5px` 纵向引导线，主人行挂 `✦ 备牌 N ▾` 小胶囊）；获得 / 洗入的衍生行 `[data-deck-gained='1']` 左缩进 `6px`、带 `1px` 纵向引导线（`overlay.css`）。
 6. **底部计数器条“零值自动静默”与底栏无框微排版**：
    - **旧版痛点**：第 3 回合底部常驻一整排 `阵亡 0 | 本回合 0 | 场攻 0 | 学派 0 | +48`，全是无意义的 `0`；底栏 `牌库 52 · 手牌 8` 与 `思考 0:29` 又套两层厚方框。
    - **精修方案**：默认**静默隐藏未触发的 `0` 值计数器**，仅高亮展示当前有意义的活跃指标（如 `已抽 4 (1)`、`疲劳 1`），右侧常驻 `+N` 按钮 `button.counter-more` 按需展开全部；锁定且没按 Alt 时先藏零值（全是零时不藏）、再限高两行，按住 Alt（`html[data-peek]`）全部恢复（v3 §6.1，`0dcb66ea`）。底栏 `.panel-footer` 去除冗余内嵌胶囊框，分两行（v3 §6.1，`0dcb66ea`）：第一行左 `牌库 52 · 手牌 8`、右 `⏱ 思考 0:29 / 1:27`，第二行 `今日 3-2 · 连胜 1`；胶囊整枚换行，不用省略号截断。
@@ -142,19 +143,19 @@
 - **我方面板 `#deck-body`**（按 CSS `order` 排布）：
   - `#deck-alert`（`.alert-line` 22px，合并最紧要一条告警 + `+n`）
   - `order: -1` `DiscoverSection`（`hud/discover.rs`，`.discover-block`：发现期间常显，展示候选卡与 `抽到 X%`）
-  - `order: 1` `DeckKnown`（`deck/sections.rs`，`牌库已知 ×N`：`牌库顶` / `牌库底`）
-  - `order: 2` **主牌库列表**（`剩余 N / M` + `.draw-odds` 下抽概率条 + 按费用排序 `.row` + 耗尽置底 `.row.depleted`；宿主判定手牌条件已满足的行在 `.marks` 挂一枚 `i-ok`，悬停写「条件已满足 · 原因」，第十二轮 `96227254`）
-  - `order: 3` `Sideboard`（`fold: spare:<id>`，牛头人酋长 / 奇利亚斯模块备牌，默认展开，带左缩进树状引导线）
-  - `order: 4` `CreatedInHand / CreatedInDeck`（局内衍生洗入，带左缩进树状引导线）
-  - `order: 5` `EffectsSection`（`hud/effects.rs`，`场上持续物`：任务进度 `2/5` / 完成 `✓`、武器攻耐、地标耐久与冷却）
-  - `order: 6` `PlayOrderSection`（`hud/play_order.rs`，`随从入场序`：`#1`、`#2` 结算顺位与词条）
-  - `order: 8` `GraveSection`（`hud/grave.rs`，`墓地 ×N`：顶部 `.grave-pool-badges` `可复活 M / 亡语 K / 种族 J` + 阵亡随从 `#i-skull` + `.sep.grave-sub` `被弃 / 被磨`；本局历史有缺口（重连 / 中途接入）时宿主不给合计与机制池，区头只写 `墓地`、逐行不写 `×N`、徽章不出，行照列（H-162 / H-117））
+  - `order: 0` **主牌库列表**（`deck/rows.rs`：按费用排序 `.row` + 耗尽置底 `.row.depleted`；`.cnt` 写剩余张数 `×n`（卡组整体变形时不写），`.pct` 写下一抽概率、悬停给 2 / 3 抽内累计；宿主判定手牌条件已满足的行在 `.marks` 挂一枚 `i-ok`，悬停写「条件已满足 · 原因」，第十二轮 `96227254`）
+  - `order: 1` 牌库已知（`deck/known.rs`：紧跟主列表，分 `牌库顶已知 ×N`、`牌库底已知 ×N` 两段，不可折叠）
+  - 备牌（`deck/rows.rs`，牛头人酋长 / 奇利亚斯模块）：主人卡在主列表里时，悬停或点击主人行，在它正下方展开 `.sideboard-host > .sideboard-drawer` 抽屉（默认收起，带左缩进引导线）；主人卡不在可见主列表时，才在 `order: 2` 退回折叠块 `.sideboard-block`（钥匙 `spare:<主人卡 id>`）
+  - `order: 3` 获得 / 洗入的牌（`deck/rows.rs`：普通档不出分节标题 `获得 / 洗入的牌`、行照留；行带左缩进引导线 `[data-deck-gained='1']`；身份未知的牌合成一行牌背「×N」）
+  - `order: 5` `EffectsSection`（`hud/effects.rs`，区头 `场上`：任务进度 `2/5` / 完成 `✓`、武器攻耐、地标耐久与冷却）
+  - `order: 6` `PlayOrderSection`（`hud/play_order.rs`，区头 `我方入场序` / `对手入场序`：`#1`、`#2` 结算顺位与词条）
+  - `order: 8` `GraveSection`（`hud/grave.rs`，`墓地 ×N`：顶部 `.grave-pool-badges` `可复活随从 M / 亡语 K / 鱼人 J` + 阵亡随从（亡语随从标 `#i-skull`、鱼人标 `#i-tribe`）+ `.sep.grave-sub` `被弃 / 被摧毁`；本局历史有缺口（重连 / 中途接入）时宿主不给合计与机制池，区头只写 `墓地`、逐行不写 `×N`、徽章不出，行照列（H-162 / H-117））
 - **对手面板 `#opp-body`**（按 CSS `order` 排布）：
   - `order: -2` `SecretsSection`（`hud/secrets.rs`，`.secret-block`：`奥秘 ×N` + `剩余 x/y`（`.sep-count.pill`），含明牌 `.secret-known` 与左键点击排除/恢复的 `.secret-row`，右侧展示 `.secret-trigs` 触发条件芯片 `法术 / 随从 / 打脸 / 攻击`）
   - `order: -1` `HandSection`（`opp/hand.rs`，`对手手牌`：`已知 M/N` + `调度换 K 张`，已知牌渲染 `.row.known`，身份隐藏但带候选池或具名池的渲染 `.row.unknown`（牌背 `.gem.r-unknown.back`，不写文字），带 `#i-sparkle / #i-steal / #i-forge / #i-bolt / #i-gift / #i-hourglass` 标记与 `.pool-tag` 来源池；身份未知、也没有候选池或具名池的牌合成一行压缩行 `.row.unknown.opp-pack`，排在手牌区最后：牌背宝石 +「×N」+ `.chips` 逐张胶囊（按手牌位置从左到右；入手回合「起手 / 回合 n」+ 第一枚来源图标，久持压一档字色，悬停给与整行相同的键值表）（v3 §6.2，`99415107`））
     - 费用修正（第十二轮 `96227254`）：宿主给了改费（纯净圣母）时，行内宝石后、压缩行胶囊里多一个小号「−n / +n」（`.cost-delta.down` / `.up`，色走 §3.3 通道 ③；0 不画；宝石仍写宿主给的费用），键值表多一行「费用修正」（值如「−5（纯净圣母）」）。
   - `order: 0` `PlayedSection`（`opp/lists.rs`，`.sep.primary` `已使用的牌 ×N`）
-  - `order: 1` `KnownSection`（`牌库已知`）+ `GuessSection`（`opp/guess.rs`，`牌库（推算）` + 「推测」小签 `.sample-tag`：展示原型匹配概率 `94.2%`，已打出标 `已见`；“下回合打不出”变淡已按 ROADMAP §4 D19 第 5 项去掉）+ `PackageSection`（`opp/lists.rs`，`传说组 · 本机学习`：`对手打出了 X，同组可能还有：` + `未见`）
+  - `order: 1` `KnownSection`（`牌库已知`）+ `GuessSection`（`opp/guess.rs`，`牌库（推算）` + 「推测」小签 `.sample-tag`：展示原型匹配概率 `94.2%`，已打出标 `已见`；“下回合打不出”变淡已按 ROADMAP §4 D19 第 5 项去掉）+ `PackageSection`（`opp/lists.rs`，`传说组 · 本机学习`：`对手打出了 X，同组其他牌：` + `未见`）
   - `order: 2` `SummonedSection`（`衍生 / 召唤`，含 `.row.gift` 礼物牌）
   - `order: 5/6/8` 对手场上持续物 / 入场序 / 墓地。
 - **底部计数器条 `#deck-counters` / `#opp-counters` (`overlay/badges.rs`)**：
@@ -168,7 +169,7 @@
 
 ### 3.6 起手留牌舞台 `#mulligan-stage` (`overlay/stage/mulligan.rs`)
 
-- **舞台几何**：`1.4H × H` 居中舞台（与竞技场舞台同几何），左上角配 `#mulligan-handle`（`svg#i-drag` + `.handle-label` `起手留牌`），主体 `#mulligan-options[data-count="3|4"]` 严格对齐炉石起手 3 张（先手）或 4 张（后手）候选牌（自动过滤幸运币）。
+- **舞台几何**：`1.4H × H` 居中舞台（与竞技场舞台同几何），左上角配 `#mulligan-handle`（`svg#i-drag` + `.handle-label` `留牌评分`），主体 `#mulligan-options[data-count="3|4"]` 严格对齐炉石起手 3 张（先手）或 4 张（后手）候选牌（自动过滤幸运币）。
 - **单卡组件 `<section class="mulligan-card-widget [mull-offer-best]" data-card-id="...">`**：
   1. **顶部建议胶囊 `.mulligan-card-badge`**：
      - `.mull-adv-keep`：`建议留 ▲`（`--hm-ok-soft` 底 + `--hm-ok` 字）
@@ -188,27 +189,27 @@
    - **`Offer` 态**：在 `#arena-draft-options` 下渲染 3 个 `<section class="arena-draft-card-widget [arena-offer-best] [arena-offer-low-data]">`：
      - **推荐胶囊 `.arena-draft-card-badge`**：最优项顶部居中展示 `推荐 ▲`。
      - **样本头 `.arena-draft-card-head`**：左侧 `<span class="sample">样本 3.8k</span>`，不重复写卡名，避免挤占格宽。2026-11-06 起按 ROADMAP §4 D18 的 R4 不再追加“入组样本少”标记（原为 `<span class="low"><span class="shape sample pre">○</span>入组样本少</span>`），样本量照常显示。
-     - **固定 4 项核心指标 `.arena-draft-stat`**（严格按源码顺序）：
+     - **至多 4 项核心指标 `.arena-draft-stat`**（严格按源码顺序；没有值的格不出，ROADMAP §4 D15（U-7）与 D17「无数值占位不显示」）：
        1. `抽到影响`（`arena.offerDrawnImpactLabel`）：如 `+2.15 ▲`
        2. `对套牌影响`（`arena.offerDeckImpactLabel`）：如 `+1.40 ▲` / `-0.20 ▼`
        3. `选取率`（`arena.offerPickRateLabel`）：如 `64.2%`
        4. `6+胜选取率`（`arena.offerPickRateHighLabel`）：如 `71.8%`
-     - **第 5 项：地下竞技场传说礼包指标 `.arena-draft-stat.arena-draft-package`**（当存在传说礼包 `pkg_mean` 时渲染）：
-       - `label`：`整组`，`value`：`58.6 / 56.2 · 3/3`（整组均分 / 最低单卡分 · 有效样本数）。
+     - **第 5 项：地下竞技场传说礼包指标 `.arena-draft-stat.arena-draft-package`**（候选是传说组父卡、宿主给了整组均分时渲染）：
+       - `label`：`整组 均 / 低`，`value`：`58.6 / 56.2`（整组均分 / 最低单卡分）；只有部分组员有数据时补「 · 2/3」（有数据的张数 / 组员数）。
      - **舞台底部胶囊**：
-       - `.arena-draft-note`：`地下竞技场 · 全职业样本`
-       - `.arena-draft-redraft`：`可考虑替换：弱卡一 ×2 · 弱卡二 ×1`
+       - `.arena-draft-note`：`地下竞技场统计 · 全职业样本`
+       - `.arena-draft-redraft`：`重抽参考 · 可考虑替换：弱卡一 ×2 · 弱卡二 ×1`
    - **`Redraft` 态（地下竞技场战败重抽阶段）**：单独渲染 `.arena-draft-redraft` 替换建议胶囊。
    - **`Miss` 态**：渲染 `.arena-draft-miss` 原因说明胶囊。
    - **拖柄 `.arena-draft-handle`**：拖动写回 `overlayPosArena`；双击拖柄单独复位（只发 `overlayPosArena = {x:-1,y:-1}`，舞台与独立选秀面板共用这个键、一起回缺省；拖动刚松手或第二下有位移的双击不复位；缺陷 #12，ROADMAP §4 D26，`ae1d92f8`）。
 2. **独立选秀面板 `#arena-draft-panel` (`?panel=arena`, `arena/list.rs`)**：
-   - **候选列表**：主卡 `.row[.arena-offer-best]` 显示费用宝石、卡名、`.arena-offer-package-score`（`整组 均 58.6 · 低 56.2`）、`.cnt`（`推荐` / `评分 X`）与 `.pct`（胜率）；其下缩进渲染礼包附属子卡 `.row.arena-offer-package`，带 `<span class="arena-offer-package-mark">礼包</span>` 标识。
-   - **重抽参考区块 (`build_redraft_section`)**：`.sep`（`重抽参考`）+ `.arena-redraft-sub`（`最低的 5 张可考虑替换`）+ `.row.arena-redraft-replace`（带 `#i-warn-f` 与 `可考虑替换 N 张`）。
+   - **候选列表**：主卡 `.row[.arena-offer-best]` 显示费用宝石、卡名、`.arena-offer-package-score`（`整组 均 58.6 · 低 56.2`）、`.cnt`（`推荐` / `评分 X`）与 `.pct`（胜率）；其下缩进渲染礼包附属子卡 `.row.arena-offer-package`，带 `<span class="arena-offer-package-mark">礼包内</span>` 标识。
+   - **重抽参考区块 (`build_redraft_section`)**：`.sep`（`重抽参考`）+ `.arena-redraft-sub`（`当前牌组按云端入组胜率从低到高排列，分数最低的 5 张标为「可考虑替换」`）+ `.row.arena-redraft-replace`（带 `#i-warn-f` 与 `可考虑替换 N 张`）。
 
-### 3.8 酒馆战棋面板 `#bg-panel` (`overlay/bg/mod.rs`, `env.rs`, `offer.rs`, `heroes.rs`, `combat.rs`, `session.rs`, `pool.rs`)
+### 3.8 酒馆战棋面板 `#bg-panel` (`overlay/bg/mod.rs`, `env.rs`, `offer.rs`, `heroes.rs`, `combat.rs`, `session.rs`, `pool.rs`, `pins.rs`)
 
 1. **头部 `#bg-sub`**：固定展示 `回合 N` · `酒馆 T4` · `金币 N` 三枚 `.sub-chip`。
-2. **今日战报条 `#bg-session` (`session.rs`)**：`今日 N 局 · 场均 X · Top 4 ×Y · 第一 ×Z · 净 +M`。
+2. **今日战报条 `#bg-session` (`session.rs`)**：`战棋场均 X · 吃鸡 Y · 前四 Z · 段位 +M`（只出有值的项；Duo 局换成 `Duo 场均` / `Duo 第一` / `前二` / `Duo 分`；今日名次分布只进悬停键值表）。
 3. **单列自适应环境盒 `.bg-env` (`env.rs`)**：依次展示畸变 `.bg-env-anomaly`、我方饰品 `.bg-env-trinkets`、本局有效与禁用种族 `.bg-env-tribes`、差一张三连提醒 `.want`、商店刷出已置顶随从高亮 `.pinned` 及对手 MMR。
 4. **生命趋势双折线 `.bg-hp-curve` (`bg/mod.rs`)**：左侧 `svg` 绘制我方实线 `polyline.me`（`--hm-ok`）与下家对手虚线 `polyline.opp`（`--hm-err`），右侧 `.bg-hp-legend` 显示双方当前血量。
 5. **英雄与饰品选择辅助 `.bg-hero-picks` & `.bg-offer` (`offer.rs`)**：展示云端场均名次、前四率、第一率与本机样本数。
