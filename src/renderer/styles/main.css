@@ -2877,8 +2877,9 @@ tr.match-detail-row td {
      flex 的溢出量按「basis × shrink」分摊：细条 100 × 3、职业名 内容宽 × 1，职业名每行仍要分走
      3–15px，少 1px 就出省略号，而细条还停在 47–87px——出厂 1000×700 下 11 行职业名全截
      （「法…」「Demon H…」）。现在挤不下时只有细条让宽，缩到它的下限为止。
-     职业名不会被挤出行外：右栏梯队卡的宽度不小于梯队行的 min-content（名次 + tile + 最长职业名
-     + 胜率 + 细条下限，职业名 nowrap 按全宽计入）；右栏本身越出栅格列是 IR2-E-12 另案。 */
+     职业名不会被挤出行外：梯队行的 min-content（名次 + tile + 最长职业名 + 胜率 + 细条下限 + 间距，
+     职业名 nowrap 按全宽计入）要放得进梯队卡；两栏窄档另行收紧定宽件才放得下（见下方 @container 一块）。
+     右栏本身不被它撑出栅格列，靠的是 #arena-side 的 min-width: 0。 */
   flex: 1 0 auto;
   white-space: nowrap;
 }
@@ -2888,9 +2889,8 @@ tr.match-detail-row td {
   font-size: var(--hm-fs-12);
 }
 
-/* 细条宽 100px 是上限：竞技场两列断点降到 780 后右栏最窄约 231px（卡内约 200），名次 16 + 职业
-   tile 20 + 胜率 + 4 个 8px 间距 + 100px 细条已经超出（D2-30 · 780 口径）。职业名不收缩（见上），
-   挤不下时整行只有细条让宽，最窄 32px（IR2-E-02）。 */
+/* 细条宽 100px 是上限：两栏最窄（内容区 780）时梯队卡内约 204px，名次 + tile + 胜率 + 间距 + 100px 细条
+   已经超出。职业名不收缩（见上），挤不下时整行只有细条让宽，最窄 32px。 */
 .arena-ladder-track {
   flex: 0 1 100px;
   min-width: 32px;
@@ -2900,6 +2900,26 @@ tr.match-detail-row td {
   display: block;
   height: 100%;
   border-radius: 4px;
+}
+
+/* 两栏窄档（内容区 780–1099）：竞技场 8/4 的右栏窄，内容区 780 时梯队卡内只有约 204px，而英文最长一行
+   「Demon Hunter」（名次 16 + tile 20 + 职业名约 86 + 胜率约 42 + 细条下限 32 + 四道 8px 间距 + 行内距 4）
+   要约 232px。这一档四道间距收到 4px、行内距归零、名次列 14px，梯队卡左右内距 14 → 10，合计让出约 30px；
+   单列与 1100 以上右栏够宽，不收。 */
+@container (min-width: 780px) and (max-width: 1099px) {
+  .arena-class-ladder {
+    padding-left: 10px;
+    padding-right: 10px;
+  }
+
+  .arena-class-ladder .row {
+    gap: 4px;
+    padding: 0;
+  }
+
+  .arena-ladder-rank {
+    width: 14px;
+  }
 }
 
 /* 样本量尾注：跟在数值后的小一号灰字，不另占一格（U9） */
