@@ -239,8 +239,8 @@
   --hm-q-signature: #ff8fb8; /* 异画 i-brush-f 8.6:1 */
 
   /* ---- §3.4 费用变化 ---- */
-  --hm-cost-down: #7ee2a0; /* 11.5:1 数字变绿 + 下角 ▼ */
-  --hm-cost-up: #ff8a80; /* 8.0:1 数字变红 + 上角 ▲ */
+  --hm-cost-down: #7ee2a0; /* 11.5:1 对手面板手牌的费用修正「−n」（`.cost-delta.down`）与图例通道 ③ 色块 */
+  --hm-cost-up: #ff8a80; /* 8.0:1 对手面板手牌的费用修正「+n」（`.cost-delta.up`） */
 
   /* ---- §3.7 DK 符文（不随 accent 变） ---- */
   --hm-rune-blood: #d32f2f;

@@ -97,7 +97,7 @@ fn row_vars(row: &RowSummary) -> [(&str, &str); 2] {
     [("row", row.row.as_str()), ("reason", row.reason.as_str())]
 }
 
-/// 结论条文案（同 `renderStatusHero` + `heroErrText`）。
+/// 结论条文案。
 fn lead_text(tr: Tr, h: &HealthVM) -> String {
     if h.err > 0 {
         return match &h.first_err {

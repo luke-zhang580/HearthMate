@@ -59,7 +59,7 @@ pub(crate) struct OverlayZoomCfg {
     /// 锚点的候选池（不订阅）：不是候选池锚点（没有 `data-possible-pool="1"`）为 `None`；是的话为本帧那一行的候选，
     /// 可能为空（未知生成牌没有候选列表）
     pub possible_of: fn(&Element) -> Option<Vec<PossibleCardVM>>,
-    /// 详情到达：cardId、详情、锚点的候选、
+    /// 详情到达：卡牌 id、详情、锚点的候选、
     /// 当前是否钉住
     pub on_details: fn(&str, &CardDetailVM, &[PossibleCardVM], bool),
     /// 详情来源变更或开始新请求：清理旧详情的协同缓存。
@@ -110,7 +110,7 @@ pub(super) struct OverlayOps {
     pub(super) on_hide: fn(&OverlayHost),
     /// 落位前裁高
     pub(super) fit: fn(&HtmlElement),
-    /// 全文档按 cardId 找回锚点
+    /// 全文档按卡牌 id 找回锚点
     pub(super) find_anchor: fn(&str) -> Option<Element>,
     pub(super) in_hover_root: fn(&OverlayHost, &Node) -> bool,
     /// 离开判定：返回 true = 这次 mouseleave 不算离开

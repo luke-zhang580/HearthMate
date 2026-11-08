@@ -15,7 +15,7 @@ dist = "dist"
 # 从站点根取资源。与装配路径绑定：`cargo xtask stage-tauri` 把本产物装配在
 # frontendDist（dist/tauri）的**根**，主窗页 = tauri.conf.json 主窗 url `index.html`；装配路径改到
 # 子目录时这里要同步改成 "/<子目录>/"。实测脚本 hm-browser measure 与
-# scripts/cascade-smoke 也都把产物挂在根上。
+# hm-browser cascade-smoke 也都把产物挂在根上。
 public_url = "/"
 filehash = true
 minify = "on_release"

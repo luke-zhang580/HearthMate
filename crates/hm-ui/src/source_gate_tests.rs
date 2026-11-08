@@ -5,14 +5,13 @@
 //!    `locales/zh-CN.json` 与 `locales/en-US.json` 里都有。识别的写法：
 //!    - 取词方法 `.t("…")` / `.get("…")` / `.fmt("…", …)` / `.fmt_plural("…", …)`（[`crate::i18n::Tr`]）与
 //!      `.text` / `.text_or` / `.format` / `.format_or` / `.format_plural`（[`crate::i18n::I18n`]），字面量须是
-//!      「段.段」形状（与 `scripts/i18n-audit.mjs` 对 `.text("…")` 的口径相同；`.get("lang")` 这类不带点的是 JSON 取键）；
+//!      「段.段」形状（与 `cargo xtask i18n-audit` 对 `.text("…")` 的口径相同；`.get("lang")` 这类不带点的是 JSON 取键）；
 //!    - 首参是取词句柄的辅助函数 `t_or(tr, "…", …)` / `fmt_plural_num(tr, "…", …)`，以及 `UiText::key("…")` /
 //!      `UiText::with_vars("…", …)`；
 //!    - `view!` 里的 `data-i18n="…"` / `data-i18n-placeholder` / `data-i18n-aria` / `data-i18n-tip`（值任意形状）。
 //!
 //!    不算的：注释、`#[cfg(test)]` 条目、`*_tests.rs` 整个文件；拼出来的动态键（`format!("class.{x}")`、`t_enum` 前缀）
-//!    由 `scripts/i18n-audit.mjs` 的动态键族登记管。`scripts/i18n-audit.mjs --check` 只认 `.t("…")` / `.text("…")`
-//!    两种写法，这里补齐 hm-ui 其余的取词入口。
+//!    由 `cargo xtask i18n-audit` 的动态键族登记管。
 //! 2. **`view!` 属性值里的裸 `>`**（回放页「下一步」按钮 `disabled=move || cur() >= …`
 //!    就是这样坏的）：rstml 把开标签里第一个不在 `{}` / `()` / `[]` 里的 `>` 当成标签结束
 //!    （`rstml-0.12.1/src/node/parse.rs:144-148` `parse_tokens_with_conflicted_ending` + `OpenTagEnd`），属性值里的

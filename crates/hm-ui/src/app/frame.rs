@@ -6,9 +6,9 @@
 //! 按未知字段跳过——它们的子 VM 反序列化代码不再被主窗包引用，LTO 一并剥掉。页面照旧
 //! `ctx.state.with(|s| s.as_ref().map(|s| s.settings.…))`，读的字段名不变。
 //!
-//! **二级投影**：`settings` / `hs` / `cards_db` / `opp` / `game` / `cloud` / `status.health` 使用主窗精简结构（`frame/slim.rs`），
+//! **二级投影**：`settings` / `hs` / `cards_db` / `deck` / `opp` / `game` / `cloud` / `status` 使用主窗精简结构（`frame/slim.rs`），
 //! 只含主窗直接读取的字段，字段名、类型、serde 口径照抄契约。设置表单按键读取的其余字段保留在 `settings_json`，
-//! 避免同一份设置同时做完整类型解码与 JSON 保留。其余顶层字段的类型与 `AppState` 相同。
+//! 避免同一份设置同时做完整类型解码与 JSON 保留。`session`、`skin` 与 `seq` / `arena_revision` / `matches_revision` / `lang` 的类型与 `AppState` 相同。
 //!
 //! 保留的字段与读点（「设置页」指 `#tab-settings`）：
 //!
