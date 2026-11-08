@@ -3966,15 +3966,16 @@ impl PowerLogParser {
         else {
             return;
         };
-        // 同一实体的后续标签不能用换控后的归属覆盖首次观测。
-        // 正目标改写或清零尚无单卡结算证据，保留未知。
+        // B001 keep_fill（与 Firestone 19.3.2 一致）：按 PLAY 首次正目标计入。
+        // 同值重复直接 return；已有正目标则忽略之后的 CARD_TARGET 改写和清零，不置 Unknown。
+        // 尚无正目标（缺省或 0）时允许第一次正 CARD_TARGET 补全。
         if frame.play_target_conflicted || frame.target_entity_id == target {
             return;
         }
-        if target.is_none() || frame.target_entity_id.is_some_and(|id| id > 0) {
-            frame.play_target.set(crate::events::PlayTarget::Unknown);
-            frame.play_target_conflicted = true;
-        } else {
+        if frame.target_entity_id.is_some_and(|id| id > 0) {
+            return;
+        }
+        if target.is_some_and(|id| id > 0) {
             frame.target_entity_id = target;
             frame.play_target.set(observed);
         }
@@ -6142,6 +6143,64 @@ mod tests {
                 "闪电箭指向对手英雄（实体 76），chunk {chunk}"
             );
         }
+    }
+
+    /// B001 keep_fill：已有正目标则忽略 CARD_TARGET 改写 / 清零；Target=0 允许第一次正目标补全；同值 no-op。
+    #[test]
+    fn play_target_keep_fill_ignores_rewrite_and_zero() {
+        use crate::events::{PlayResolution, PlayTarget};
+        let want = PlayResolution::Sealed {
+            target: PlayTarget::Character {
+                controller: 1,
+                minion: true,
+            },
+            countered: false,
+        };
+        let sealed = |script: &str| {
+            run_both_ways(script)
+                .map(|events| zone_ctx(&events, 100, "PLAY").play_target.resolution())
+        };
+        const SETUP: &str = "+90 CS2_200
+:t=M
+:p=1
+:z=PLAY
++91 CS2_172
+:t=M
+:p=2
+:z=PLAY
++100 CS2_061
+:t=S
+:p=1
+:z=HAND
+";
+        assert_eq!(
+            sealed(&format!(
+                "{SETUP}>PLAY 100 90\n@100 CARD_TARGET=91\n@100 z=PLAY\n."
+            )),
+            [want, want],
+            "改写被忽略"
+        );
+        assert_eq!(
+            sealed(&format!(
+                "{SETUP}>PLAY 100 90\n@100 CARD_TARGET=0\n@100 z=PLAY\n."
+            )),
+            [want, want],
+            "清零被忽略"
+        );
+        assert_eq!(
+            sealed(&format!(
+                "{SETUP}>PLAY 100 0\n@100 CARD_TARGET=90\n@100 z=PLAY\n."
+            )),
+            [want, want],
+            "0 后补全"
+        );
+        assert_eq!(
+            sealed(&format!(
+                "{SETUP}>PLAY 100 90\n@100 CARD_TARGET=90\n@100 z=PLAY\n."
+            )),
+            [want, want],
+            "同值 no-op"
+        );
     }
 
     /// LOG-04：严格数值解析不吃前缀、空白与 `+`；冻结费用、补发的站位、DAMAGE 元数据遇到畸形值都不当 0。

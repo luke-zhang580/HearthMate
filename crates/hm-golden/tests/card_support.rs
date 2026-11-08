@@ -494,8 +494,8 @@ M|0|90||?|?
 LOCATION|1|90|||
 LOCATION|2|90|||?
 M|1|0|||
-M|1|90|@100 CARD_TARGET=0|?|?
-M|1|90|@100 CARD_TARGET=91;@100 CARD_TARGET=90|?|?
+M|1|90|@100 CARD_TARGET=0|CS2_061|
+M|1|90|@100 CARD_TARGET=91;@100 CARD_TARGET=90|CS2_061|
 M|1|90|@100 CANT_PLAY=1||
 M|1|90|@100 231=1||
 M|1|90|@100 340=1||
@@ -526,10 +526,13 @@ M|1|90|@100 231=1;@100 COUNTER=0|CS2_061|"
     let mut p = effect_parser();
     seed_pool(&mut t, &mut p, "S", 1, 200, "EX1_622");
     pool(&t, "REV_373", "EX1_622");
+    pool(&t, "REV_373t", "?");
     send!(t; &[E::GameStart { synthesized: None, reconnect: Some(true), log_time: None }]);
     pool(&t, "REV_373", "?");
+    pool(&t, "REV_373t", "?");
     seed_pool(&mut t, &mut p, "S", 1, 201, "EX1_302");
     pool(&t, "REV_373", "EX1_302");
+    pool(&t, "REV_373t", "?");
     pool(&t, "BT_334", "?");
     let mut p = stage_cast(&mut t, 1, "EX1_302", &["M", "1", "90"], "", 1, false);
     pool(&t, "REV_373", "?");

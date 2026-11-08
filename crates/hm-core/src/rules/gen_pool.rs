@@ -11,6 +11,7 @@
 //!（米米尔隆 `BE_588`，H 01:21 (b)），`excludePlayerClass` / `classOnly` 同样逐张生效。
 //! 职业未解析且非 `anyClass` / `poolClasses` 时不猜测。
 //! 复刻 ID（`WON_` / `Core_` 等）单独入表，不把未核实的同名卡猜进来。
+//! `REV_373t` / `REV_373e` 故意不登记；与 Firestone 19.3.2 一致，影子 token 不显示绑定法术（B002）。
 //!
 //! | TS | Rust |
 //! | --- | --- |
