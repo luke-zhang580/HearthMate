@@ -110,7 +110,7 @@ r14 不切发布（出货 TS 悬浮层，hm-ui 悬浮层页由隐藏设置键 `o
 
 - **入口**：`overlay::page(params, ready)`（签名同 PoC，`lib.rs` 不改）。PoC 的 `DeckStore` / 宽松镜像类型 / 合成帧与
   它的 JSON 夹具已删。模块与归属表见 `src/overlay/mod.rs` 头注释。
-- **整帧**：悬浮层投影 `overlay::frame::OverlayState`（`AppState` 32 个顶层键里的 25 个；`counters` / `metaStats` 是瘦身结构）。
+- **整帧**：悬浮层投影 `overlay::frame::OverlayState`（`AppState` 32 个顶层键里的 25 个；`counters` / `metaStats` / `cardsDb` 是瘦身结构，`settings` / `hs` / `game` / `opp` / `deck` / `bg` 走 `overlay/frame/slim.rs` 的二级投影）。
   合帧器只拷 `OVERLAY_FRAME_KEYS`（`state::Frame::KEYS`）；受众不声明，宿主按窗口 label 给全量。
 - **上下文**：`overlay::ctx::use_overlay()` → `OverlayCtx { state, tr, solo, frame, ui }`。面板读 `ctx.frame.<子树>`（`Memo`，
   子树内容不变不通知），渲染层状态在 `ctx.ui`（折叠表 / 热键收起 / Alt 窥视 / 工具弹层 / 指针操作 / 淡入）。面板根

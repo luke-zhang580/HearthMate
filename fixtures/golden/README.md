@@ -3,8 +3,8 @@
 Rust 重构（docs/rust/00-架构与阶段.md §2.3）的逐字段对拍基准：`crates/hm-golden` 读这里的每个
 case，跑 hm-core / hm-data，与这里的 JSON 逐字节比对。
 
-**口径（ROADMAP R7）**：TS 主进程与导出器（原 `npm run dump-golden`）已归档到分支
-`archive/electron-ts`，这些文件不再是「另一份实现的产出」，而是 **Rust 自己的回归快照**。
+**口径（ROADMAP R7）**：TS 主进程与导出器（原 `npm run dump-golden`）已删除，历史在
+`dab45be` 及之前的提交里（`git show <提交>:<路径>` 可取），这些文件不再是「另一份实现的产出」，而是 **Rust 自己的回归快照**。
 没有第二个实现可以重跑，契约变动只能把当前 Rust 产出写回，再逐路径核对只动了该动的地方。
 下文「Power case 是怎么收集来的」「已消除的非确定性」「初版导出」描述的是初版 TS 导出，
 保留作来源说明。
@@ -156,7 +156,7 @@ fixtures/golden/
 
 - 所有 `.json` / `.jsonl` 都是 **canonical JSON**：对象键按 UTF-16 码元序、`-0` 写作 `0`、
   无任何多余空白、文件末尾一个换行。Rust 实现是 `hm_golden::canonical_json_file`
-  （初版 TS 实现 `src/main/tools/canonicalJson.ts` 在 `archive/electron-ts`）。
+  （初版 TS 实现 `src/main/tools/canonicalJson.ts`，`git show dab45be:src/main/tools/canonicalJson.ts` 可取）。
 - `vm.json` 的键固定为
   `game / deck / opp / secrets / grave / board / counters / effects / discover / bg / bgPool`（取自 `Tracker` 的同名
   VM getter）加上 r10 起由宿主口径现算的 `overlay / counterBadges / oppPanel / deckPanel / bgPanel` 共 16 个
@@ -345,10 +345,10 @@ added / removed，同 IR2-B-08 之后的审计口径；`bg.heroes` 在身份重�
 
 ## Power case 是怎么收集来的
 
-TS 主进程归档前，既有约 1.5 万行引擎测试用 `archive/electron-ts:src/main/test/fixtures/powerLog.ts` 的 DSL 就地拼行，
+TS 主进程归档前，既有约 1.5 万行引擎测试用原 TS `src/main/test/fixtures/powerLog.ts`（`git show dab45be:src/main/test/fixtures/powerLog.ts`）的 DSL 就地拼行，
 `feedPower(` 有近 700 处调用点，没有任何集中的 case 表。因此当时用**录制钩子**而不是手抄：
 
-1. `archive/electron-ts:src/main/tools/goldenRecord.ts` 被 `node --import` 预载进 `node --test` 的每个子进程；
+1. 原 TS `src/main/tools/goldenRecord.ts`（`git show dab45be:src/main/tools/goldenRecord.ts`）被 `node --import` 预载进 `node --test` 的每个子进程；
 2. 它包装 `Tracker.prototype.feedPower` 与 `PowerLogParser.prototype.handleLine`，
    把行序列（连同 `catchup` / `catchupFinal` 标志）按实例累积；
    用 `node:test` 的**根级 beforeEach/afterEach** 取当前用例名与文件；
@@ -388,7 +388,7 @@ TS 主进程归档前，既有约 1.5 万行引擎测试用 `archive/electron-ts
 | 临时目录名 | 不进金标（仅用于构造 MatchStore / ArenaStore 的磁盘状态） |
 | gzip 头 MTIME | Node `zlib.gzipSync` 恒写 0，同输入同档位输出逐字节确定 |
 
-交叉校验当年见 `archive/electron-ts:src/main/test/goldenSelfCheck.test.ts`（随机抽 20 个 power case 重放并断言与
+交叉校验当年见原 TS `src/main/test/goldenSelfCheck.test.ts`（`git show dab45be:src/main/test/goldenSelfCheck.test.ts`；随机抽 20 个 power case 重放并断言与
 落盘一致，且同一 case 连续重放两次字节相同）；该测试随 TS 主进程一起归档，现由 Rust 侧的金标 bless / 审计流程（R7）承担同等作用。
 
 ## 初版导出（TS，2026-09-19）

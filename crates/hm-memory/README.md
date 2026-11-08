@@ -9,8 +9,8 @@ HearthMate 的只读内存读取库 + 侧车二进制。读的是日志拿不到
 - **应用本体（lib）**：`hm-app::memory` 在进程内 OS 线程里直接调本 crate 的
   `runner::App` / `WindowTracker`，**不 spawn 子进程**，安装包也不带 `HmReader.exe`。
 - **外部工具（bin `HmReader`）**：独立进程，stdout 逐行输出 JSON（协议见 `docs/侧车协议v2.md`，
-  逐字节不变）。Electron 版曾以子进程方式消费它，该实现已归档到
-  `archive/electron-ts:src/main/memoryReader.ts`；主线上没有 bin 的消费者。
+  逐字节不变）。Electron 版曾以子进程方式消费它，该实现是原 TS
+  `src/main/memoryReader.ts`（`git show dab45be:src/main/memoryReader.ts`）；主线上没有 bin 的消费者。
 
 **边界**：只做 `OpenProcess(PROCESS_VM_READ | PROCESS_QUERY_INFORMATION)` + `ReadProcessMemory`，
 不注入、不写内存、不创建远程线程、不调用游戏内函数。交叉编译产物的导入表可自证：
@@ -70,7 +70,7 @@ cargo test -p hm-memory
 `cargo xtask build-sidecar`（`xtask/src/tasks/build_sidecar.rs`；JS 版 `scripts/build-sidecar.mjs` 已随 de-npm 删除，
 参数与指纹算法照旧：`--out-dir` 缺省 `build/sidecar-dist`，`--target <triple>` 可指定目标；Windows 优先 msvc、缺工具链回落 gnu）发布不可变产物 `HmReader.<sha256 前 16 位>.exe` 与 `current.json`
 （`file` / `sourceHash` / `buildHash` / `binaryHash`），供外部工具与 `windows-verify.yml` 的证据产物使用；
-`current.json` 在仓库内没有消费者（归档分支上的 `resolveSidecarManifest` 曾对产物名与哈希前缀做硬校验，
+`current.json` 在仓库内没有消费者（`dab45be` 里 `src/main/memoryReader.ts` 的 `resolveSidecarManifest` 曾对产物名与哈希前缀做硬校验，
 格式因此保持不变，不要手工改名）。低配开发机可用 `HEARTHMATE_CARGO_JOBS=2` 限制 cargo 并行度。
 
 ## 命令行
@@ -138,11 +138,11 @@ bgRating/arenaMiss/arenaDraft/hoverCard/bgShop/bgRaces/l3note/diag`）名称、�
 `schema` 升位（改的是 `offsets/unity-mono-x64.json` 的 `schema` 字段，握手行的 `offsetsSchema` 就取自它；
 `offsets.rs` 的 `EMBEDDED_SCHEMA` 只在测试里编译、给门禁用例作对照，要跟着改成同一个值），并在 `docs/侧车协议v2.md` 登记——外部消费方按
 `offsetsSchema` 前缀判兼容。主线上已无需同步的 TS 常量（原 `SIDECAR_OFFSETS_FAMILY` 随
-`archive/electron-ts:src/main/memoryReader.ts` 归档）。
+`src/main/memoryReader.ts` 删除，`git show dab45be:src/main/memoryReader.ts` 可取）。
 
 ## 测试
 
-`cargo test` 全部在 host 上跑（无 Win32）：协议向量（抄自 `archive/electron-ts:src/main/test/memoryReader.test.ts`）、
+`cargo test` 全部在 host 上跑（无 Win32）：协议向量（抄自原 TS `src/main/test/memoryReader.test.ts`，`git show dab45be:src/main/test/memoryReader.test.ts` 可取）、
 偏移表加载与选表、PE 导出表（合成 PE 夹具）、rip 相对地址解码、Mono 对象图（合成堆：类表、
 静态区、MonoString、List、NetCache 字典、竞技场三选一与牌集、悬停 / 商店 / 部落、拼装界面的候选、
 按钮映射、读中变化与预算耗尽）、`hsWindow` 的 mode 判定与矩形范围校验、采样节奏（含拼装热态）、
