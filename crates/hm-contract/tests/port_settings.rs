@@ -127,7 +127,7 @@ fn retired_features_stay_retired() {
     ] {
         files.push(root.join(rel));
     }
-    // 小写比较（TS 的 /…/i）：helpLevel / gameChanger / gc-strip / gc-card / drawStats / draw-stats / drawBucket /
+    // 小写比较（不分大小写）：helpLevel / gameChanger / gc-strip / gc-card / drawStats / draw-stats / drawBucket /
     // COST_BUCKETS / manaCurveMini / mana-curve / oppHoldChance
     let banned = [
         "helplevel",

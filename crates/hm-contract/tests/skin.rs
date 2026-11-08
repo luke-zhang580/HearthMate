@@ -5,7 +5,7 @@
 //! 追加的矩阵扫描。
 //!
 //! 写法上的两点：
-//! - `isColor(null)` / `parseRgbTriple(21)` 这类「非字符串输入」在 Rust 里是类型错误，用
+//! - 「非字符串输入」（颜色给 `null`、三元组给数字）在 Rust 里是类型错误，用
 //!   `Value::as_str` 走一遍同样得「不合法」；
 //! - 对比度 / 合成工具（`contrast_ratio` / `layered_contrast`）独立实现、不复用被测模块；读 CSS 与 locale 的
 //!   用例直接读仓库文件。
@@ -246,7 +246,7 @@ fn tone_of_color(value: &str) -> SkinTone {
     }
 }
 
-/// 薄叠加层不经 JS 注入，取 tokens.css A / B 段的静态值（与 tokens.test 同源的四个数）。
+/// 薄叠加层不经 JS 注入，取 tokens.css A / B 段的静态值（四个数）。
 struct Thin {
     card: &'static str,
     active: &'static str,
@@ -318,7 +318,7 @@ fn main_pairs(vars: &SkinVars, tone: SkinTone) -> Vec<(String, f64)> {
     out
 }
 
-/// 舞台底 `--hm-stage-bg`（半透明）叠在一种游戏像素上的实际底色（十六进制；TS `stageOver`）。
+/// 舞台底 `--hm-stage-bg`（半透明）叠在一种游戏像素上的实际底色（十六进制）。
 fn stage_over(stage_bg: &str, game: f64) -> String {
     let inner = stage_bg
         .split_once('(')
@@ -334,7 +334,7 @@ fn stage_over(stage_bg: &str, game: f64) -> String {
     format!("#{}{}{}", mix(p[0]), mix(p[1]), mix(p[2]))
 }
 
-/* ───────────────────────── 颜色白名单（§7.2 B 规则） ───────────────────────── */
+/* ───────────────────────── 颜色白名单 ───────────────────────── */
 
 /// 颜色白名单：只接受 #rgb / #rrggbb / #rrggbbaa / rgb() / rgba()
 #[test]
@@ -383,9 +383,9 @@ fn color_parse_expands_short_hex_and_normalizes_alpha() {
     assert_eq!(json!(21).as_str().and_then(parse_rgb_triple), None);
 }
 
-/* ───────────────────────── validateSkin 基本契约 ───────────────────────── */
+/* ───────────────────────── 高级层校验基本契约 ───────────────────────── */
 
-/// validateSkin：`{}` 合法，且逐字回默认皮肤
+/// 高级层校验：`{}` 合法，且逐字回默认皮肤
 #[test]
 fn validate_empty_object_is_ok_and_equals_default() {
     let d = default_skin();
@@ -401,7 +401,7 @@ fn validate_empty_object_is_ok_and_equals_default() {
     assert!(validate(json!({})).ok);
 }
 
-/// validateSkin：缺键回默认，只覆盖写了的那几个
+/// 高级层校验：缺键回默认，只覆盖写了的那几个
 #[test]
 fn validate_missing_keys_fall_back_to_defaults() {
     let d = default_skin();
@@ -412,7 +412,7 @@ fn validate_missing_keys_fall_back_to_defaults() {
     assert_eq!(r.skin.overlay.row_rgb, d.overlay.row_rgb);
 }
 
-/// validateSkin：未知键忽略并计数（不报错）
+/// 高级层校验：未知键忽略并计数（不报错）
 #[test]
 fn validate_counts_unknown_keys_without_failing() {
     let r = validate(json!({
@@ -425,7 +425,7 @@ fn validate_counts_unknown_keys_without_failing() {
     assert!(has_code(&r.warnings, SkinIssueCode::UnknownKeys));
 }
 
-/// validateSkin：非法颜色进 errors 且不落值
+/// 高级层校验：非法颜色进 errors 且不落值
 #[test]
 fn validate_rejects_bad_colors_without_applying_them() {
     let r = validate(json!({ "surface": { "baseColor": "url(http://evil/x.png)" } }));
@@ -439,7 +439,7 @@ fn validate_rejects_bad_colors_without_applying_them() {
     );
 }
 
-/// validateSkin：schemaVersion 高于当前 → 整份拒绝
+/// 高级层校验：schemaVersion 高于当前 → 整份拒绝
 #[test]
 fn validate_rejects_newer_schema_version_whole() {
     let r = validate(json!({
@@ -461,7 +461,7 @@ fn validate_rejects_newer_schema_version_whole() {
     assert!(validate(json!({ "schemaVersion": SKIN_SCHEMA_VERSION })).ok);
 }
 
-/// validateSkin：主播遮罩 maskBg 必须完全不透明（§3.9 硬拒绝）
+/// 高级层校验：主播遮罩 maskBg 必须完全不透明（硬拒绝）
 #[test]
 fn validate_requires_opaque_streamer_mask() {
     assert!(validate(json!({ "overlay": { "maskBg": "#1a1c22" } })).ok);
@@ -471,7 +471,7 @@ fn validate_requires_opaque_streamer_mask() {
     assert!(!validate(json!({ "overlay": { "maskBg": "#1a1c2280" } })).ok);
 }
 
-/// validateSkin：glassMinAlpha 不是可配置键，只给 warn
+/// 高级层校验：glassMinAlpha 不是可配置键，只给 warn
 #[test]
 fn validate_glass_min_alpha_only_warns() {
     let r = validate(json!({ "overlay": { "glassMinAlpha": 0 } }));
@@ -479,7 +479,7 @@ fn validate_glass_min_alpha_only_warns() {
     assert!(has_code(&r.warnings, SkinIssueCode::GlassMinAlpha));
 }
 
-/// validateSkin：图片来源三种形式之外一律拒绝
+/// 高级层校验：图片来源三种形式之外一律拒绝
 #[test]
 fn validate_image_sources_are_whitelisted() {
     assert!(validate(json!({ "surface": { "image": { "src": "asset:texture-1.jpg" } } })).ok);
@@ -505,7 +505,7 @@ fn validate_image_sources_are_whitelisted() {
     assert!(!validate(json!({ "surface": { "image": { "src": huge } } })).ok);
 }
 
-/// validateSkin：底图色罩钳进 .3–.9（三处同值）
+/// 高级层校验：底图色罩钳进 .3–.9（三处同值）
 #[test]
 fn validate_clamps_image_mask_and_blur() {
     assert_eq!(
@@ -534,7 +534,7 @@ fn validate_clamps_image_mask_and_blur() {
     );
 }
 
-/// validateSkin：v1 语义层只接受两个枚举，颜色键忽略并 warn
+/// 高级层校验：v1 语义层只接受两个枚举，颜色键忽略并 warn
 #[test]
 fn validate_semantic_layer_accepts_only_two_enums() {
     let r = validate(json!({
@@ -563,7 +563,7 @@ fn validate_semantic_layer_accepts_only_two_enums() {
     );
 }
 
-/// validateSkin：motion.reduce 只能加严
+/// 高级层校验：motion.reduce 只能加严
 #[test]
 fn validate_motion_reduce_can_only_tighten() {
     assert!(
@@ -579,7 +579,7 @@ fn validate_motion_reduce_can_only_tighten() {
     assert!(has_code(&r.warnings, SkinIssueCode::MotionReduce));
 }
 
-/// validateSkin：超 64KB 与坏 JSON 直接失败
+/// 高级层校验：超 64KB 与坏 JSON 直接失败
 #[test]
 fn validate_rejects_oversized_and_malformed_json() {
     let d = default_skin();
@@ -623,7 +623,7 @@ fn hue_guard_definition() {
     assert!(hue_too_close(p("#0a2a4a"), p("#9ccbf5")));
 }
 
-/// hue 守卫：accent 落进琥珀区时改 warn，不动 accent（§2.1.3 处理分支一）
+/// hue 守卫：accent 落进琥珀区时改 warn，不动 accent
 #[test]
 fn hue_guard_amber_accent_moves_warn_not_accent() {
     let mut warnings = Vec::new();
@@ -655,7 +655,7 @@ fn hue_guard_snaps_accent_to_a_prevalidated_point() {
 
 /* ───────────────────────── 注入表 ───────────────────────── */
 
-/// skinToCssVars：只写 --hm-*，绝不写旧名（旧名由 tokens.css C 段派生）
+/// `skin_to_css_vars`：只写 --hm-*，绝不写旧名（旧名由 tokens.css C 段派生）
 #[test]
 fn css_vars_only_write_hm_prefixed_names() {
     let vars = main_vars(&default_skin());
@@ -677,7 +677,7 @@ fn css_vars_only_write_hm_prefixed_names() {
     }
 }
 
-/// skinToCssVars：主窗与悬浮层取不同的 surfaceRgb（§7.5 映射）
+/// `skin_to_css_vars`：主窗与悬浮层取不同的 surfaceRgb
 #[test]
 fn css_vars_surface_rgb_differs_by_host() {
     let d = default_skin();
@@ -699,7 +699,7 @@ fn is_mix(s: &str, pct: &str) -> bool {
         .is_some_and(|i| s[i + HEAD.len()..].contains(&format!(" {pct}%, transparent)")))
 }
 
-/// skinToCssVars：六态齐全且各带 -soft / -line / -text 派生
+/// `skin_to_css_vars`：六态齐全且各带 -soft / -line / -text 派生
 #[test]
 fn css_vars_six_states_with_derivatives() {
     let vars = main_vars(&default_skin());
@@ -722,7 +722,7 @@ fn css_vars_six_states_with_derivatives() {
     );
 }
 
-/// skinToCssVars：色盲方案强制换 ok / err / sample，high-contrast 与 deuteranopia 另换 warn
+/// `skin_to_css_vars`：色盲方案强制换 ok / err / sample，high-contrast 与 deuteranopia 另换 warn
 #[test]
 fn css_vars_colorblind_schemes_force_semantic_colors() {
     for scheme in [
@@ -745,7 +745,7 @@ fn css_vars_colorblind_schemes_force_semantic_colors() {
     }
 }
 
-/// skinToCssVars：底图 url() 只吐我们自己产出的三种前缀，且不可越出 url()
+/// `skin_to_css_vars`：底图 url() 只吐我们自己产出的三种前缀，且不可越出 url()
 #[test]
 fn css_vars_panel_image_url_and_size() {
     let with_img = validate(
@@ -765,7 +765,7 @@ fn css_vars_panel_image_url_and_size() {
     assert_eq!(var(&main_vars(&default_skin()), "--hm-panel-image"), "none");
 }
 
-/// skinToCssVars：motion.reduce 把动效时长清零
+/// `skin_to_css_vars`：motion.reduce 把动效时长清零
 #[test]
 fn css_vars_motion_reduce_zeroes_durations() {
     let vars = main_vars(&validate(json!({ "motion": { "reduce": true } })).skin);
@@ -776,7 +776,7 @@ fn css_vars_motion_reduce_zeroes_durations() {
 
 /* ───────────────────────── 简单层 / 预设 / 浅色 ───────────────────────── */
 
-/// resolveSkinBase：auto 按系统偏好落档，其余原样且幂等（U10）
+/// `resolve_skin_base`：auto 按系统偏好落档，其余原样且幂等
 #[test]
 fn resolve_skin_base_follows_system_only_for_auto() {
     assert_eq!(resolve_skin_base(SkinBase::Auto, true), SkinTone::Light);
@@ -795,7 +795,7 @@ fn resolve_skin_base_follows_system_only_for_auto() {
     assert_eq!(resolve_skin_base(once, false), SkinTone::Light);
 }
 
-/// deriveSimple：skinBase=auto 时基底由 prefersLight 决定，缺省按深色
+/// `derive_simple`：skinBase=auto 时基底由 prefersLight 决定，缺省按深色
 #[test]
 fn derive_simple_auto_base_follows_prefers_light() {
     let auto = SkinSettings {
@@ -818,7 +818,7 @@ fn derive_simple_auto_base_follows_prefers_light() {
     assert_eq!(derive_simple(&dark, true).base, SkinTone::Dark);
 }
 
-/// deriveSimple：纯色模式清空底图，图片模式两个宿主同图
+/// `derive_simple`：纯色模式清空底图，图片模式两个宿主同图
 #[test]
 fn derive_simple_background_modes() {
     assert_eq!(derive_simple(&simple(), false).surface.image.src, "");
@@ -915,7 +915,7 @@ fn panel_alpha_clamp_and_literal_css_floor() {
         "非有限值回默认 .86，而不是掉到下限"
     );
 
-    // CSS 侧自证：tokens.css 与 overlay.css 的 --hm-glass 必须留字面 .4（§3.9 / §5.2）
+    // CSS 侧自证：tokens.css 与 overlay.css 的 --hm-glass 必须留字面 .4
     for rel in [
         "src/renderer/styles/tokens.css",
         "src/renderer/styles/overlay.css",
@@ -1333,7 +1333,7 @@ fn non_text_contrast_of_controls_under_every_skin() {
     let mut cases: Vec<(String, SkinSettings)> = Vec::new();
     for preset in PRESET_IDS {
         if preset == "photo" {
-            continue; // 底色由底图决定（同 D2-01）
+            continue; // 底色由底图决定
         }
         for base in [SkinBase::Dark, SkinBase::Light] {
             for bg in bg_set(preset) {
@@ -1369,7 +1369,7 @@ fn non_text_contrast_of_controls_under_every_skin() {
     for (label, s) in &cases {
         let skin = derive_simple(s, false);
         let vars = main_vars(&skin);
-        // data-base 按真实底色明暗定，D2-01 另锁「skin.base 与真实底色同档」
+        // data-base 按真实底色明暗定；「skin.base 与真实底色同档」由简单层派生另行保证
         let tone = skin.base;
         let col = |raw: &str, what: &str| {
             resolve_css_color(raw, &vars, tone, &blocks, &format!("{label} {what}"), 0)
@@ -1500,7 +1500,7 @@ fn non_text_contrast_of_controls_under_every_skin() {
 
 /* ───────────── 浅色主题进测试矩阵（侧栏 / 页头 / 卡片 / 输入框 × 两种基底） ───────────── */
 
-/// 基底 × 系统偏好的四种组合（TS `[['dark', false], ['light', false], ['auto', true], ['auto', false]]`）。
+/// 基底 × 系统偏好的四种组合。
 const BASE_MODES: [(SkinBase, bool); 4] = [
     (SkinBase::Dark, false),
     (SkinBase::Light, false),
@@ -1622,7 +1622,7 @@ fn accent_as_icon_meets_non_text_contrast_on_main_faces() {
     let mut cases: Vec<(String, SkinSettings, bool)> = Vec::new();
     for preset in PRESET_IDS {
         if preset == "photo" {
-            continue; // 底色由底图决定（同 D2-01）
+            continue; // 底色由底图决定
         }
         for (base, light) in BASE_MODES {
             for acc in &accents {
@@ -2050,9 +2050,9 @@ fn stage_tokens_do_not_depend_on_base() {
     );
 }
 
-/* ───────────────────────── 宿主 VM（本包新增，TS 无对应） ───────────────────────── */
+/* ───────────────────────── 宿主 VM ───────────────────────── */
 
-/// `skin_frame_vm`：主窗 / 悬浮层两套与 TS 注入器同口径（data-base 按真实底色、data-tile-tone 按面板面、
+/// `skin_frame_vm`：主窗 / 悬浮层两套（data-base 按真实底色、data-tile-tone 按面板面、
 /// 悬浮层钳 `--panel-alpha`），`auto` 基底另带系统浅色两套。
 #[test]
 fn skin_frame_vm_matches_the_injector() {
@@ -2124,7 +2124,7 @@ fn advanced_json_gate_accepts_whatever_the_renderer_could_accept() {
     }
 }
 
-/// 宿主闸的原因与 TS `validateSkin(text, 深色基底 fallback).errors` 同码同参；放行回空表；
+/// 宿主闸的原因与 `validate_skin_str(text, 深色基底 fallback).errors` 同码同参；放行回空表；
 /// 提示码的线上字面量 = `as_str`（= locale 键 `skin.issue.<code>`），`SkinIssueVM` 往返不丢参数、无参数的码不写 `params`。
 #[test]
 fn gate_issues_are_the_dark_base_errors_on_the_wire() {
@@ -2145,7 +2145,7 @@ fn gate_issues_are_the_dark_base_errors_on_the_wire() {
         assert!(advanced_json_issues(ok).is_empty(), "{ok}");
         assert!(advanced_json_accepted(ok), "{ok}");
     }
-    // 不放行：深色基底那一档的 errors，逐条同 validateSkin
+    // 不放行：深色基底那一档的 errors，逐条同 `validate_skin_str`
     let two = json!({
         "surface": { "line": "url(x)" },
         "overlay": { "maskBg": "rgba(0,0,0,.5)" }
@@ -2180,7 +2180,7 @@ fn gate_issues_are_the_dark_base_errors_on_the_wire() {
     );
 }
 
-/// wp17 真机 U-3（冒烟 W-U3）：普通模式「外观」改过强调色，`derive_simple` 把 `accent.hover` / `accent.text`
+/// 真机问题（hm-browser 冒烟 `skin-save-preset` 覆盖）：普通模式「外观」改过强调色，`derive_simple` 把 `accent.hover` / `accent.text`
 /// 置空交给派生；这份皮肤序列化后要能原样通过高级层校验——旧口径把空串判成非法颜色，专家模式「另存为预设」
 /// 弹「accent.hover 不是合法颜色」、预设存不进去，导出再导入同样被拦。`status.info` 空串（跟随强调色）同理。
 /// 非空的非法颜色照旧报错。

@@ -51,7 +51,7 @@ fn rule_body<'a>(css: &'a str, selector: &str) -> &'a str {
     }
 }
 
-/// 去掉 CSS 块注释（`/\/\*[\s\S]*?\*\//g` → `''`；未闭合的 `/*` 原样留着，同 JS 正则不命中）。
+/// 去掉 CSS 块注释（等价于把 `/\/\*[\s\S]*?\*\//g` 的命中换成空串；未闭合的 `/*` 原样留着）。
 fn strip_comments(s: &str) -> String {
     let mut out = String::with_capacity(s.len());
     let mut rest = s;
@@ -124,7 +124,7 @@ fn decl_table(body: &str) -> BTreeMap<String, String> {
     map
 }
 
-/// 皮肤设置：出厂值上换预设 / 基底 / 底色（TS `{ ...SKIN_SETTING_DEFAULTS, ...patch }`）。
+/// 皮肤设置：出厂值上换预设 / 基底 / 底色。
 fn settings(preset: &str, base: SkinBase, bg: Option<String>) -> SkinSettings {
     let mut s = SkinSettings {
         skin_preset: preset.to_string(),
@@ -137,7 +137,7 @@ fn settings(preset: &str, base: SkinBase, bg: Option<String>) -> SkinSettings {
     s
 }
 
-/// `skinToCssVars(deriveSimple(s, prefersLight), host, {})`。
+/// 简单层派生后取指定宿主的令牌表（不收集提示）。
 fn vars_of(s: &SkinSettings, prefers_light: bool, host: SkinHost) -> SkinVars {
     skin_to_css_vars(&derive_simple(s, prefers_light), host, None)
 }
@@ -511,8 +511,8 @@ fn matches(selector: &str, el: &El<'_>) -> bool {
     compounds(selector).is_some_and(|parts| match_from(&parts, el))
 }
 
-/// 悬浮层宿主按序加载的样式表（TS 读 overlay.html 的 `<link>`）：hm-ui 引导与本文件共用契约常量
-/// [`hm_contract::overlay::OVERLAY_STYLESHEETS`]（A10：此前读 hm-ui `boot.rs` 源码取表）。
+/// 悬浮层宿主按序加载的样式表：hm-ui 引导与本文件共用契约常量
+/// [`hm_contract::overlay::OVERLAY_STYLESHEETS`]（不读 hm-ui `boot.rs` 源码取表）。
 fn overlay_sheets() -> Vec<String> {
     hm_contract::overlay::OVERLAY_STYLESHEETS
         .iter()
@@ -776,7 +776,7 @@ fn r9_x1_hud_icons_on_chip_bg_reach_3_to_1() {
         token_alpha > 0.0 && token_alpha <= 1.0,
         "--hm-chip-bg 不透明度异常：{literal}"
     );
-    // 跟随系统 = skinBase 'auto' + 系统深 / 浅（deriveSimple 第二参）
+    // 跟随系统 = skinBase 'auto' + 系统深 / 浅（`derive_simple` 第二参）
     let bases = [
         ("深色", SkinBase::Dark, false),
         ("浅色", SkinBase::Light, false),
@@ -984,7 +984,7 @@ fn main_underlays(vars: &SkinVars) -> Vec<(String, Rgb)> {
     out
 }
 
-/// 每个预设在浅色基底下的皮肤令牌（底色取该预设的浅色底，避免 deriveSimple 按底色翻回深色）。
+/// 每个预设在浅色基底下的皮肤令牌（底色取该预设的浅色底，避免 `derive_simple` 按底色翻回深色）。
 fn light_vars(host: SkinHost) -> Vec<(&'static str, SkinVars)> {
     PRESET_IDS
         .into_iter()
