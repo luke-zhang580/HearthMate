@@ -3,7 +3,7 @@
 //! # `dynamicRelated` 的分派顺序
 //!
 //! 每局一次（U-8）→ Q8 历史池（复生 / 黑暗之赐 / 星舰发射）→ 附魔反查（第十二轮第 9 / 13 族，
-//! [`Tracker::r12_enchant_link_related`]）→ 实体关联标签（第十二轮第 6 项，[`Tracker::entity_link_related`]）→
+//! `Tracker::r12_enchant_link_related`）→ 实体关联标签（第十二轮第 6 项，`Tracker::entity_link_related`）→
 //! 备牌区 → 机制池（`poolKindOf`）→
 //! 显式生成多分支 → 牌库清单（`deck_list_of`）→ 牌库加成 / 抽牌池（`deckAffectOf` + `drawPoolOf`）→
 //! 生成池（`genPoolOf`）→ Oracle（`oracleOf`）。
@@ -775,9 +775,9 @@ impl Tracker {
     ///
     /// 过滤器带 `startDeck` 的（孤胆游侠雷诺 `WW_0700` 等 9 张「如果你的套牌里没有相同的牌」、妖术长官 `JAIL_806`
     /// 「如果你的套牌中没有法术牌」——enUS "If your deck started with no duplicates / spells"，R12 L3a）看的是
-    /// **起始卡组**（[`Self::my_start_deck_copies`]，卡组带 Beatrix 的 merge 备牌区时不出）而不是当前牌库，
+    /// **起始卡组**（`Self::my_start_deck_copies`，卡组带 Beatrix 的 merge 备牌区时不出）而不是当前牌库，
     /// 列表随之改用“起始卡组里的重复牌 / 法术”标题；条件已满足仍用 `pop.conditionMet`。
-    /// 同段登记的手牌条件（本局 / 本回合 / 上回合 / 牌库张数 / 起始随从总消耗）走 [`Tracker::condition_hint_for`]。
+    /// 同段登记的手牌条件（本局 / 本回合 / 上回合 / 牌库张数 / 起始随从总消耗）走 `Tracker::condition_hint_for`。
     #[must_use]
     pub fn deck_condition_for(&self, card_id: &str, side: MatchSide) -> Option<DynamicRelatedVM> {
         if let Some(rule) = self.rules.hand_condition_of(card_id) {
