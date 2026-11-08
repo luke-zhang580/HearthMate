@@ -188,7 +188,7 @@
 ### 3.7 竞技场三选一贴牌舞台 `#arena-draft-stage` 与独立选秀面板 `#arena-draft-panel` (`overlay/arena/stage.rs`, `arena/list.rs`)
 
 1. **全屏三选一贴牌舞台 `#arena-draft-stage` (`ArenaDraftStageKind`)**：
-   - **`Offer` 态**：在 `#arena-draft-options` 下渲染 3 个 `<section class="arena-draft-card-widget [arena-offer-best] [arena-offer-low-data]">`：
+   - **`Offer` 态**：在 `#arena-draft-options` 下渲染 3 个 `<section class="arena-draft-card-widget [arena-offer-best]">`：
      - **推荐胶囊 `.arena-draft-card-badge`**：最优项顶部居中展示 `推荐 ▲`。
      - **样本头 `.arena-draft-card-head`**：左侧 `<span class="sample">样本 3.8k</span>`，不重复写卡名，避免挤占格宽。2026-11-06 起按 ROADMAP §4 D18 的 R4 不再追加“入组样本少”标记（原为 `<span class="low"><span class="shape sample pre">○</span>入组样本少</span>`），样本量照常显示。
      - **至多 4 项核心指标 `.arena-draft-stat`**（严格按源码顺序；没有值的格不出，ROADMAP §4 D15（U-7）与 D17「无数值占位不显示」）：
@@ -210,16 +210,16 @@
 
 ### 3.8 酒馆战棋面板 `#bg-panel` (`overlay/bg/mod.rs`, `env.rs`, `offer.rs`, `heroes.rs`, `combat.rs`, `session.rs`, `pool.rs`, `pins.rs`)
 
-1. **头部 `#bg-sub`**：固定展示 `回合 N` · `酒馆 T4` · `金币 N` 三枚 `.sub-chip`。
+1. **头部 `#bg-sub`**：按已知数据展示 `回合 N`、`酒馆 N`、`金币 N`，神祇攻防都有值时再加 `神祇 A/H`；各项为 `.sub-chip`，宽度不足时按保留优先级隐藏。
 2. **今日战报条 `#bg-session` (`session.rs`)**：`战棋场均 X · 吃鸡 Y · 前四 Z · 段位 +M`（只出有值的项；Duo 局换成 `Duo 场均` / `Duo 第一` / `前二` / `Duo 分`；今日名次分布只进悬停键值表）。
 3. **单列自适应环境盒 `.bg-env` (`env.rs`)**：依次展示畸变 `.bg-env-anomaly`、我方饰品 `.bg-env-trinkets`、本局有效与禁用种族 `.bg-env-tribes`、差一张三连提醒 `.want`、商店刷出已置顶随从高亮 `.pinned` 及对手 MMR。
-4. **生命趋势双折线 `.bg-hp-curve` (`bg/mod.rs`)**：左侧 `svg` 绘制我方实线 `polyline.me`（`--hm-ok`）与下家对手虚线 `polyline.opp`（`--hm-err`），右侧 `.bg-hp-legend` 显示双方当前血量。
+4. **生命趋势 `.bg-hp-curve` (`bg/env.rs`)**：左侧 `svg` 绘制我方实线 `polyline.me`（`--hm-ok`）与对手虚线 `polyline.opp`（`--hm-err`）；对手优先取上一场战斗对手，没有记录时才取下家。右侧 `.bg-hp-legend` 显示我方最新采样值与对手最近一次有值的采样；没有对手采样时不画对手线及其图例。
 5. **英雄与饰品选择辅助 `.bg-hero-picks` & `.bg-offer` (`offer.rs`)**：展示云端场均名次、前四率、第一率与本机样本数。
 6. **8 人排行榜 `.bg-hero-group` 与悬停阵容记忆 `.bg-last-board` (`heroes.rs`)**：
    - 每行 `.bg-hero-row[.next-opp][.me][.teammate]` 显示名次 `.bg-place.{top1|top4|bottom}`、头像、英雄名、下家箭头 `svg.next-ic`、血量 `.hp[.low]`、酒馆等级与最近升本回合 `.bg-tier`（`T4 ↑7`）、云端均名 `.bg-cloud-avg`。
    - 悬停任一英雄展开 `.bg-last-board`，展示其上次已知阵容随从卡片（含攻击/生命与嘲讽/圣盾词条）、近 2–3 回合阵容演化及本局交手次数。
 7. **上次战斗阵容复盘 `.bg-combat-block` (`combat.rs`)**：可折叠展示上一场战斗我方、队友、对手的随从攻防结算快照。
-8. **随从池与置顶浏览器 `#bg-pool-host` (`pool.rs`)**：顶部种族筛选芯片 + 📌 置顶操作栏 + `已置顶 ×N` 分组 + `1 本 ~ 6 本` 折叠手风琴（每行 `.row[.pinned]` 显示 `余 M（见 K）` 与 `.bg-pin` 按钮）。
+8. **随从池与置顶浏览器 `#bg-pool-host` (`pool.rs`)**：顶部种族筛选芯片 + 📌 置顶操作栏 + `已置顶 ×N` 分组 + 按实际池等级生成的折叠手风琴（筛选后为空的等级不出）；每行 `.row[.pinned]` 在份数已知时显示 `共 K · 我方 N`，并带 `.bg-pin` 按钮。
 
 ### 3.9 卡牌大图弹层与生成池筛选器 `#card-pop` (`overlay/zoom.rs`, `components/card_zoom.rs`)
 
@@ -252,7 +252,7 @@
    - 「战棋」：战棋统计卡（含八名次墙 `.bg-place-wall`）。
 5. **竞技场页 `#tab-arena` (`pages/arena.rs`)**：
    - 右侧 `.arena-season` 按 **普通竞技场（5 胜 2 负制）** 与 **地下竞技场（12 胜 3 负制）** 分列统计本季场次、胜负、场均胜场与高胜套数；下方展示职业胜率梯队 `.arena-class-ladder`。
-   - 左侧置顶进行中轮次卡（含 30 格抓位进度、法力曲线、本手三选一 44px 双行推荐卡片与已选套牌列表）。
+   - 左侧置顶进行中轮次卡（含「已选 N 张」计数、模式下拉、法力曲线、本手三选一 44px 双行推荐卡片与已选套牌列表）。
 6. **设置页 `#tab-settings` (`pages/settings/`)**：
    - 左侧 sticky 分组导航 `.settings-nav`（**外观置顶** / 悬浮层 / 模块 / 计数器 / 系统 / 主播工具 / 数据）；分组导航只在专家模式出现，普通模式不出分组导航，外观以外的折叠组也收起，不属于专家专用（`expertOnly`）的设置行按 `normalOrder` 平铺进 `#settings-normal`；每组旁的「已改 n」数当前值偏离出厂值的行，为 0 不出，英文只写数字、悬停给全称（v3 §5.7，`3e0c111a`）。
    - 每行说明 `.setting-row > .hnt` 只占一行，悬停、键盘聚焦或搜索命中时展开全文（纯样式，读屏仍读全文；`679c3b13`）。「悬浮层缩放」0.7×–1.4×，旧值读入钳到 1.4×（ROADMAP §4 D12，`e8449604`）。
