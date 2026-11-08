@@ -24,6 +24,7 @@ pub mod assemble_pools;
 pub mod cn_official;
 pub mod db;
 pub mod firestone;
+mod highlight_tags;
 pub mod mechanics;
 pub mod official;
 pub mod related;

@@ -101,6 +101,16 @@ pub fn gen_pool_needs_klass(filter: &GenPoolFilter) -> bool {
             .iter()
             .any(|sub| gen_pool_needs_klass(&filter.merged_with(sub)));
     }
+    if let Some(all) = filter.all.as_deref().filter(|a| !a.is_empty()) {
+        let base = GenPoolFilter {
+            all: None,
+            ..filter.clone()
+        };
+        return gen_pool_needs_klass(&base)
+            || all
+                .iter()
+                .any(|sub| gen_pool_needs_klass(&base.merged_with(sub)));
+    }
     if filter.ids.as_deref().is_some_and(|ids| !ids.is_empty()) {
         // 精确 id 集只在写了职业条件时逐张按职业筛：职业拿不准 → 整块不出，不能整集照列
         return filter.exclude_player_class == Some(true)
@@ -181,6 +191,24 @@ pub fn card_matches_gen_pool_shape_known(
         }
         return (!undecided).then_some(false);
     }
+    if let Some(all) = filter.all.as_deref().filter(|a| !a.is_empty()) {
+        let base = GenPoolFilter {
+            all: None,
+            ..filter.clone()
+        };
+        let mut unknown = false;
+        for result in std::iter::once(card_matches_gen_pool_shape_known(card, &base)).chain(
+            all.iter()
+                .map(|sub| card_matches_gen_pool_shape_known(card, sub)),
+        ) {
+            match result {
+                Some(false) => return Some(false),
+                None => unknown = true,
+                Some(true) => {}
+            }
+        }
+        return (!unknown).then_some(true);
+    }
     if !card_matches_gen_pool_fields(card, filter) {
         return Some(false);
     }
@@ -218,8 +246,25 @@ fn card_matches_gen_pool_fields(card: &GenPoolCard, filter: &GenPoolFilter) -> b
             return false;
         }
     }
+    if let Some(any_of) = filter.mechanics.as_deref().filter(|m| !m.is_empty()) {
+        if !card
+            .mechanics
+            .as_deref()
+            .unwrap_or_default()
+            .iter()
+            .any(|m| any_of.contains(m))
+        {
+            return false;
+        }
+    }
     if let Some(race) = &filter.race {
         if !matches_minion_race(card.races.as_deref().unwrap_or_default(), race) {
+            return false;
+        }
+    }
+    if let Some(any_of) = filter.races.as_deref().filter(|r| !r.is_empty()) {
+        let races = card.races.as_deref().unwrap_or_default();
+        if !any_of.iter().any(|race| matches_minion_race(races, race)) {
             return false;
         }
     }
@@ -257,6 +302,16 @@ fn card_matches_gen_pool_fields(card: &GenPoolCard, filter: &GenPoolFilter) -> b
     if filter.rarity.is_some() && card.rarity != filter.rarity {
         return false;
     }
+    if filter.exclude_rarity.is_some() && card.rarity == filter.exclude_rarity {
+        return false;
+    }
+    if filter
+        .exclude_classes
+        .as_deref()
+        .is_some_and(|excluded| card_in_classes(card, excluded))
+    {
+        return false;
+    }
     if filter.cost.is_some_and(|c| card.cost != c) {
         return false;
     }
@@ -275,13 +330,45 @@ fn card_matches_gen_pool_fields(card: &GenPoolCard, filter: &GenPoolFilter) -> b
     {
         return false;
     }
+    // 上限只对带攻击 / 生命的牌成立：法术没有攻击力，不算「攻击力小于 n」
+    if filter
+        .max_attack
+        .is_some_and(|a| !card.attack.is_some_and(|x| x <= a))
+    {
+        return false;
+    }
     if filter.health.is_some() && card.health != filter.health {
+        return false;
+    }
+    if filter
+        .max_health
+        .is_some_and(|h| !card.health.is_some_and(|x| x <= h))
+    {
         return false;
     }
     if filter.odd_attack == Some(true) && !card.attack.is_some_and(|a| a % 2 == 1) {
         return false;
     }
     true
+}
+
+/// 这张卡属于 `classes` 里的任一职业：多职业卡看 `classes`，单职业卡看 `cardClass`（中立牌即 `NEUTRAL`）。
+fn card_in_classes(card: &GenPoolCard, classes: &[String]) -> bool {
+    let own: Vec<&str> = card
+        .classes
+        .as_deref()
+        .unwrap_or_default()
+        .iter()
+        .map(String::as_str)
+        .filter(|c| !c.is_empty())
+        .collect();
+    if !own.is_empty() {
+        return own.iter().any(|c| classes.iter().any(|x| x == c));
+    }
+    card.card_class
+        .as_deref()
+        .filter(|c| !c.is_empty())
+        .is_some_and(|cc| classes.iter().any(|x| x == cc))
 }
 
 /// 职业匹配：`poolClasses` > `excludePlayerClass` > `anyClass` > 玩家职业 + 中立
@@ -356,6 +443,16 @@ pub fn card_matches_gen_pool(
             .iter()
             .any(|sub| card_matches_gen_pool(card, &filter.merged_with(sub), klass));
     }
+    if let Some(all) = filter.all.as_deref().filter(|a| !a.is_empty()) {
+        let base = GenPoolFilter {
+            all: None,
+            ..filter.clone()
+        };
+        return card_matches_gen_pool(card, &base, klass)
+            && all
+                .iter()
+                .all(|sub| card_matches_gen_pool(card, &base.merged_with(sub), klass));
+    }
     card_matches_gen_pool_shape(card, filter) && card_matches_gen_pool_class(card, filter, klass)
 }
 
@@ -383,7 +480,7 @@ fn rule_card_ids(rules: &IndexMap<String, GenPoolFilter>) -> IndexSet<String> {
     fn collect(filter: &GenPoolFilter, ids: &mut IndexSet<String>) {
         ids.extend(filter.ids.iter().flatten().cloned());
         ids.extend(filter.exclude_ids.iter().flatten().cloned());
-        for sub in filter.any.iter().flatten() {
+        for sub in filter.any.iter().chain(&filter.all).flatten() {
             collect(sub, ids);
         }
         for branch in filter.branches.iter().flatten() {
@@ -732,6 +829,87 @@ mod tests {
         assert_eq!(card_matches_gen_pool_shape_known(&spell, &f), Some(false));
     }
 
+    /// 任一命中的机制 / 种族集、攻血上限、排除稀有度 / 职业：Firestone 选择器 `or(battlecry, deathrattle)` /
+    /// `or(beast, undead)` / `attackLessThan(n)` / `healthLessThan(n)` / `not(legendary)` / `not(paladin)` 的卡面口径。
+    #[test]
+    fn any_of_lists_and_upper_bounds_match_card_faces() {
+        let filter =
+            |json: serde_json::Value| -> GenPoolFilter { serde_json::from_value(json).unwrap() };
+        let shape = card_matches_gen_pool_shape;
+        let mut minion = card("NEUTRAL", None);
+        minion.mechanics = Some(vec!["DEATHRATTLE".to_owned()]);
+        minion.races = Some(vec!["UNDEAD".to_owned()]);
+        minion.attack = Some(2);
+        minion.health = Some(1);
+        minion.rarity = Some("LEGENDARY".to_owned());
+        let mut spell = card("MAGE", None);
+        spell.card_type = Some("SPELL".to_owned());
+
+        let f = filter(serde_json::json!({ "mechanics": ["BATTLECRY", "DEATHRATTLE"] }));
+        assert!(shape(&minion, &f));
+        assert!(!shape(&spell, &f), "没有任一机制");
+        let f = filter(serde_json::json!({ "mechanics": ["BATTLECRY"] }));
+        assert!(!shape(&minion, &f));
+        // 与 `mechanic` 并写时两者都要满足
+        let f = filter(
+            serde_json::json!({ "mechanic": "TAUNT", "mechanics": ["BATTLECRY", "DEATHRATTLE"] }),
+        );
+        assert!(!shape(&minion, &f));
+
+        let f = filter(serde_json::json!({ "races": ["BEAST", "UNDEAD"] }));
+        assert!(shape(&minion, &f));
+        assert!(!shape(&spell, &f));
+        let mut amalgam = minion.clone();
+        amalgam.races = Some(vec!["ALL".to_owned()]);
+        assert!(shape(&amalgam, &f), "ALL 命中任一种族");
+        let f = filter(serde_json::json!({ "races": ["BEAST", "MECHANICAL"] }));
+        assert!(!shape(&minion, &f));
+
+        let f = filter(serde_json::json!({ "type": "MINION", "maxAttack": 2 }));
+        assert!(shape(&minion, &f));
+        let f = filter(serde_json::json!({ "type": "MINION", "maxAttack": 1 }));
+        assert!(!shape(&minion, &f));
+        let f = filter(serde_json::json!({ "maxAttack": 2 }));
+        assert!(!shape(&spell, &f), "没有攻击力的牌不算小于");
+        let f = filter(serde_json::json!({ "type": "MINION", "maxHealth": 1 }));
+        assert!(shape(&minion, &f));
+        let f = filter(serde_json::json!({ "type": "MINION", "maxHealth": 0 }));
+        assert!(!shape(&minion, &f));
+        let f = filter(serde_json::json!({ "maxHealth": 1 }));
+        assert!(!shape(&spell, &f));
+
+        let f = filter(serde_json::json!({ "type": "MINION", "excludeRarity": "LEGENDARY" }));
+        assert!(!shape(&minion, &f));
+        let f = filter(serde_json::json!({ "type": "MINION", "excludeRarity": "EPIC" }));
+        assert!(shape(&minion, &f));
+
+        // 排除职业是卡面事实：中立不被 PALADIN 排除，单职业看 cardClass，多职业看 classes
+        let f = filter(serde_json::json!({ "type": "MINION", "excludeClasses": ["PALADIN"] }));
+        assert!(shape(&minion, &f));
+        assert!(!shape(&card("PALADIN", None), &f));
+        assert!(!shape(
+            &card("NEUTRAL", Some(vec!["PALADIN", "PRIEST"])),
+            &f
+        ));
+        assert!(shape(&card("NEUTRAL", Some(vec!["ROGUE", "PRIEST"])), &f));
+        let f = filter(serde_json::json!({ "excludeClasses": ["NEUTRAL"] }));
+        assert!(!shape(&card("NEUTRAL", None), &f));
+        assert!(shape(&card("MAGE", None), &f));
+
+        // 子池合并沿用父值
+        let parent = filter(serde_json::json!({
+            "races": ["BEAST"], "mechanics": ["BATTLECRY"], "maxAttack": 3, "maxHealth": 3,
+            "excludeRarity": "LEGENDARY", "excludeClasses": ["PALADIN"]
+        }));
+        let merged = parent.merged_with(&GenPoolFilter::default());
+        assert_eq!(merged.races, parent.races);
+        assert_eq!(merged.mechanics, parent.mechanics);
+        assert_eq!(merged.max_attack, Some(3));
+        assert_eq!(merged.max_health, Some(3));
+        assert_eq!(merged.exclude_rarity.as_deref(), Some("LEGENDARY"));
+        assert_eq!(merged.exclude_classes, parent.exclude_classes);
+    }
+
     #[test]
     fn exact_ids_normalize_set_prefix() {
         let f = GenPoolFilter {
@@ -777,5 +955,44 @@ mod tests {
                 "generated / manual 都递归收集并去重"
             );
         }
+    }
+
+    #[test]
+    fn conjunction_preserves_unknown_and_parent_constraints() {
+        let c = GenPoolCard {
+            card_type: Some("MINION".into()),
+            mechanics: Some(vec!["BATTLECRY".into(), "DISCOVER".into()]),
+            ..GenPoolCard::default()
+        };
+        let run =
+            |value| card_matches_gen_pool_shape_known(&c, &serde_json::from_value(value).unwrap());
+        assert_eq!(
+            run(serde_json::json!({"all":[{"mechanic":"BATTLECRY"},{"mechanic":"DISCOVER"}]})),
+            Some(true)
+        );
+        assert_eq!(
+            run(serde_json::json!({"type":"SPELL","all":[{"mechanic":"BATTLECRY"}]})),
+            Some(false)
+        );
+        assert_eq!(
+            run(serde_json::json!({"all":[{"costState":"remainingMana"},{"type":"MINION"}]})),
+            None
+        );
+        assert_eq!(
+            run(serde_json::json!({"all":[{"costState":"remainingMana"},{"type":"SPELL"}]})),
+            Some(false)
+        );
+        let parent: GenPoolFilter = serde_json::from_value(serde_json::json!({"all":[{"mechanic":"BATTLECRY"}],"any":[{"all":[{"mechanic":"DISCOVER"}]}]})).unwrap();
+        let child = &parent.any.as_ref().unwrap()[0];
+        assert_eq!(
+            parent
+                .merged_for_any_branch(child)
+                .all
+                .as_ref()
+                .unwrap()
+                .len(),
+            2
+        );
+        assert_eq!(card_matches_gen_pool_shape_known(&c, &parent), Some(true));
     }
 }

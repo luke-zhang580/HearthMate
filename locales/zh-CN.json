@@ -734,6 +734,7 @@
   "pop.possiblePool": "候选",
   "pop.sideboard": "备牌",
   "pop.affected": "受影响的牌",
+  "pop.synergy": "协同牌",
   "pop.drawPool": "抽牌池（牌库剩余）",
   "pop.drawPoolEmpty": "牌库中已无符合条件的牌",
   "pop.conditionBlockers": "让条件不成立的牌",

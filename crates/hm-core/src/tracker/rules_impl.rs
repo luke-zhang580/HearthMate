@@ -29,6 +29,7 @@
 //! | `pool_kind_of` | [`RuleSet::pool_kind_of`] |
 //! | `draw_pool_of` / `gen_pool_of` / `deck_affect_of` | [`RuleSet::draw_pool_of`] / [`RuleSet::gen_pool_of`] / [`RuleSet::deck_affect_of`]（直接借出规则层的过滤器，不复制） |
 //! | `deck_list_of` / `deck_condition_of` / `hand_condition_of` | [`RuleSet::deck_list_of`] / [`RuleSet::deck_condition_of`] / [`RuleSet::hand_condition_of`]（同上） |
+//! | `highlight_of` | [`RuleSet::highlight_of`]（协同高亮，`card-support-questions.md` Q28；同上直接借出） |
 //! | `copies_from_opponent` | `deck_affect()` 的同名查询（`copiedFromOpponentCreators`，IR-A2-06-r1 / r2） |
 //! | `enchantment_grants_mechanic` | `deck_affect().grants_mechanic`（`grantedMechanics`，H-119） |
 //! | `sideboard_kind` / `deck_taint_on_play` / `deck_consumed_at_start` | [`RuleSet::sideboard_kind`] / `deck_model()` 的同名查询 |
@@ -48,6 +49,7 @@ use crate::types::OracleKind;
 use crate::rules::deck_affect::DeckAffectRule;
 use crate::rules::deck_model::SideboardKind;
 use crate::rules::gen_pool::GenPoolFilter;
+use crate::rules::highlights::HighlightRule;
 use crate::rules::pools::{DeckListRule, DrawPoolFilter, HandCondition, PoolKind};
 use crate::rules::secrets::{RelatedCardLite, SecretTrigger, SecretTriggerCtx, SecretTriggerInfo};
 use crate::rules::special_counters::{
@@ -180,6 +182,10 @@ impl RulesProvider for RuleSet {
 
     fn deck_affect_of(&self, card_id: &str) -> Option<&DeckAffectRule> {
         RuleSet::deck_affect_of(self, card_id)
+    }
+
+    fn highlight_of(&self, card_id: &str) -> Option<&HighlightRule> {
+        RuleSet::highlight_of(self, card_id)
     }
 
     fn player_effect_of(

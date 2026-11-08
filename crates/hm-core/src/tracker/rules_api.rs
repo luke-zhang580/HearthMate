@@ -58,6 +58,7 @@ use crate::cards_db::CardData;
 use crate::rules::deck_affect::DeckAffectRule;
 use crate::rules::deck_model::SideboardKind;
 use crate::rules::gen_pool::GenPoolFilter;
+use crate::rules::highlights::HighlightRule;
 use crate::rules::pools::{DeckListRule, DrawPoolFilter, HandCondition};
 use crate::types::OracleKind;
 
@@ -527,6 +528,13 @@ pub trait RulesProvider: Send + Sync {
 
     /// TS `deckAffect.deckAffectOf`。
     fn deck_affect_of(&self, card_id: &str) -> Option<&DeckAffectRule> {
+        let _ = card_id;
+        None
+    }
+
+    /// 协同高亮规则（`highlights.json`，`card-support-questions.md` Q28；Rust 新增，TS 无对应）：悬停查询卡时我方手牌 /
+    /// 牌库 / 场上该点亮哪些牌。按 `card_id_lookup_keys` 剥前缀查；默认 `None` = 「没有这张表」，什么都不亮。
+    fn highlight_of(&self, card_id: &str) -> Option<&HighlightRule> {
         let _ = card_id;
         None
     }

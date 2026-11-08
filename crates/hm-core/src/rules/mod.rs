@@ -24,6 +24,7 @@
 //! | [`deck_model`] | （Rust 新增，WP-1B）备牌区类型 / 牌库整体变形 / 开局拆分 |
 //! | [`once_per_game`] | （Rust 新增，U-8）每局一次 |
 //! | [`start_deck`] | （Rust 新增，Q24）起始牌库同组 |
+//! | [`highlights`] | 协同高亮：Firestone 19.3.2 `card-highlight/card-id-selectors.ts` 的选择器数据化 |
 //! | `meta`（规则表登记，只在测试 / `test-support` 下编译） | `hs/ruleMeta.ts` + `hs/ruleTables.ts` |
 //!
 //! # 查询函数的落点
@@ -46,6 +47,7 @@ pub mod deck_model;
 pub mod fabled;
 pub mod gen_pool;
 pub mod hand_pools;
+pub mod highlights;
 #[cfg(any(test, feature = "test-support"))]
 pub mod meta;
 pub mod once_per_game;
@@ -61,6 +63,7 @@ use data::{RuleDataIssue, RuleLoader};
 use deck_affect::{DeckAffectRule, DeckAffectTables};
 use deck_model::{DeckModelTables, SideboardKind};
 use gen_pool::{GenPoolFilter, GenPoolTables};
+use highlights::{HighlightRule, HighlightTables};
 #[cfg(any(test, feature = "test-support"))]
 use meta::{RuleMetaError, RuleTable};
 use once_per_game::{OncePerGameRule, OncePerGameTables};
@@ -80,7 +83,7 @@ type RuleTableRows = fn(&RuleSet) -> Vec<Result<RuleTable, RuleMetaError>>;
 ///
 /// 写成字面量的三个文件名必须与 `pools` / `deck_affect` / `assemble` 模块私有的 `FILE` 相同。
 #[cfg(any(test, feature = "test-support"))]
-const RULE_FILES: [(&str, RuleTableRows); 10] = [
+const RULE_FILES: [(&str, RuleTableRows); 11] = [
     ("poolRules.json", |s| s.pools.rule_tables()),
     (gen_pool::FILE, |s| s.gen_pool.rule_tables()),
     (oracles::FILE, |s| s.oracles.rule_tables()),
@@ -91,6 +94,7 @@ const RULE_FILES: [(&str, RuleTableRows); 10] = [
     ("assemble.json", |s| s.assemble.rule_tables()),
     (once_per_game::FILE, |s| s.once_per_game.rule_tables()),
     (start_deck::FILE, |s| s.start_deck.rule_tables()),
+    (highlights::FILE, |s| s.highlights.rule_tables()),
 ];
 
 /// 全部外置规则表的装载结果。
@@ -108,6 +112,7 @@ pub struct RuleSet {
     assemble: assemble::AssembleTables,
     once_per_game: OncePerGameTables,
     start_deck: StartDeckTables,
+    highlights: HighlightTables,
     game_build: String,
     issues: Vec<RuleDataIssue>,
 }
@@ -149,6 +154,7 @@ impl RuleSet {
         let assemble = assemble::AssembleTables::load(loader);
         let once_per_game = OncePerGameTables::load(loader);
         let start_deck = StartDeckTables::load(loader);
+        let highlights = HighlightTables::load(loader);
         // 各表的 `verified` 格式已由各自的 `load` 经 `RuleLoader::verified_noted` 留痕（规则表登记本身只在测试 /
         // test-support 下编译，不在这里构建）
         let mut set = Self {
@@ -162,6 +168,7 @@ impl RuleSet {
             assemble,
             once_per_game,
             start_deck,
+            highlights,
             game_build: loader.rule_game_build().to_owned(),
             issues: loader.issues().to_vec(),
         };
@@ -239,6 +246,13 @@ impl RuleSet {
     #[must_use]
     pub fn start_deck(&self) -> &StartDeckTables {
         &self.start_deck
+    }
+
+    /// 协同高亮表（Q28）；查询走 [`RuleSet::highlight_of`]，整表只给规则表校验看。
+    #[cfg(any(test, feature = "test-support"))]
+    #[must_use]
+    pub fn highlights(&self) -> &HighlightTables {
+        &self.highlights
     }
 
     /// 牌库 / 手牌联动表。
@@ -367,6 +381,12 @@ impl RuleSet {
     #[must_use]
     pub fn deck_affect_of(&self, card_id: &str) -> Option<&DeckAffectRule> {
         self.deck_affect.deck_affect_of(card_id)
+    }
+
+    /// 查询卡 → 协同高亮规则（精确 id 优先，再按系列前缀回退）。
+    #[must_use]
+    pub fn highlight_of(&self, card_id: &str) -> Option<&HighlightRule> {
+        self.highlights.highlight_of(card_id)
     }
 
     /* ───────────── 规则表登记（只给金标对拍与规则表校验用，测试 / test-support 下编译） ───────────── */
@@ -591,6 +611,17 @@ mod tests {
         assert_eq!(rules.deck_model().sideboards().len(), 4);
         assert_eq!(rules.deck_model().taint_on_play().len(), 6);
         assert_eq!(rules.deck_model().consumed_at_start().len(), 1);
+        // 静态高亮表按来源卡号登记，多分支保留各自区域。
+        assert_eq!(rules.highlights().rules().len(), 687);
+        assert_eq!(
+            rules
+                .highlights()
+                .rules()
+                .values()
+                .filter(|r| r.branches.is_some())
+                .count(),
+            28
+        );
 
         let (tables, bad) = rules.rule_tables_checked();
         assert!(bad.is_empty(), "登记失败：{bad:?}");

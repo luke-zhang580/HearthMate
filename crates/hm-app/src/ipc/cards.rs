@@ -166,6 +166,10 @@ fn card_detail(
     detail.assemble = resolved.assemble;
     detail.dynamic_parts = resolved.dynamic_parts;
     detail.condition = resolved.condition;
+    detail.highlight = resolved.highlight.filter(|_| {
+        resolved.query_side == Some(hm_core::types::MatchSide::Me)
+            && !resolved.suppress_creator_relations
+    });
     detail.query_side = resolved.query_side;
     detail
 }
@@ -225,6 +229,7 @@ fn details_payload(
         premium_image,
         dynamic,
         condition: None,
+        highlight: None,
     }
 }
 
@@ -995,6 +1000,38 @@ mod tests {
     }
 
     #[test]
+    fn highlight_is_independent_and_requires_accepted_local_context() {
+        let dir = tempfile::tempdir().expect("temporary directory");
+        let stores = related_stores(dir.path());
+        for side in [None, Some(MatchSide::Me), Some(MatchSide::Opp)] {
+            for suppress in [false, true] {
+                let resolved = CardRelatedContext {
+                    query_side: side,
+                    suppress_creator_relations: suppress,
+                    dynamic: Some(DynamicRelatedVM::default()),
+                    dynamic_parts: Some(Vec::new()),
+                    condition: Some(DynamicRelatedVM::default()),
+                    highlight: Some(hm_contract::types::HighlightVM::default()),
+                    ..CardRelatedContext::default()
+                };
+                let detail = stores.with_cards(|db| super::card_detail(db, "TST_700", resolved));
+                assert_eq!(
+                    detail.highlight.is_some(),
+                    side == Some(MatchSide::Me) && !suppress
+                );
+                assert_eq!(detail.dynamic.is_some(), !suppress);
+                assert_eq!(detail.dynamic_parts.is_some(), !suppress);
+                assert_eq!(detail.condition.is_some(), !suppress);
+                let body = wire(&IpcReply::Data(Some(detail)));
+                assert_eq!(
+                    body.get("highlight").is_some(),
+                    side == Some(MatchSide::Me) && !suppress
+                );
+            }
+        }
+    }
+
+    #[test]
     fn exact_hidden_creator_policy_clears_pools_but_keeps_the_card_face() {
         use hm_core::types::{AssembleComponentVM, CardDynamicPartVM};
         let dir = tempfile::tempdir().expect("temporary directory");
@@ -1007,6 +1044,7 @@ mod tests {
             dynamic: Some(DynamicRelatedVM::default()),
             dynamic_parts: Some(vec![CardDynamicPartVM::default()]),
             condition: Some(DynamicRelatedVM::default()),
+            highlight: Some(hm_contract::types::HighlightVM::default()),
         };
         let detail = s.with_cards(|db| super::card_detail(db, "TST_700", resolved));
         assert_eq!(
@@ -1016,6 +1054,7 @@ mod tests {
         assert!(detail.parents.is_empty() && detail.related.is_empty());
         assert!(detail.assemble.is_none() && detail.dynamic.is_none());
         assert!(detail.dynamic_parts.is_none() && detail.condition.is_none());
+        assert!(detail.highlight.is_none());
         assert_eq!(detail.query_side, Some(MatchSide::Opp));
         let body = wire(&IpcReply::Data(Some(detail)));
         assert!(body.get("suppressCreatorRelations").is_none());
@@ -1155,5 +1194,122 @@ mod tests {
             answer(|| crate::card_art::error_response(StatusCode::NOT_FOUND)),
             Some(StatusCode::NOT_FOUND)
         );
+    }
+
+    /// 真实卡库与日志输入经过引擎宿主、规则查询和帧装配，导出浏览器使用的原始回包。
+    #[test]
+    #[ignore = "explicit host projection export to a dedicated output directory"]
+    fn export_highlight_host_projection() {
+        use crate::app::{build_frame_with, DataPlane, EngineFrameInput};
+        use hm_core::deckstring::DeckDefinition;
+        use hm_core::test_support::scenario::deck_code;
+        use std::{path::PathBuf, sync::Arc};
+        let out = PathBuf::from(std::env::var_os("HM_D63_EXPORT_DIR").expect("export directory"));
+        let input: serde_json::Value =
+            serde_json::from_slice(&std::fs::read(out.join("input.json")).expect("frozen input"))
+                .unwrap();
+        let snapshot: serde_json::Value = serde_json::from_slice(
+            &std::fs::read(out.join("cards-snapshot.json")).expect("frozen cards"),
+        )
+        .unwrap();
+        assert_eq!(snapshot["build"], 256589);
+        let root = PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("../..");
+        let cache = tempfile::tempdir().unwrap();
+        let mut db = hm_data::cards::CardsDb::new(cache.path(), Default::default());
+        db.load_from_array_with_build(
+            serde_json::from_value(snapshot["cards"].clone()).unwrap(),
+            snapshot["build"].as_i64(),
+        );
+        let db = Arc::new(db);
+        let dir = tempfile::tempdir().unwrap();
+        let ctx = crate::context::test_context(dir.path());
+        ctx.with(|s| s.hs_process_running = true);
+        let mut i18n = crate::context::I18n::default();
+        i18n.load(&root.join("locales"), "zh-CN");
+        ctx.replace_i18n(i18n);
+        ctx.engine().install(crate::engine::Engine::new(
+            db.clone(),
+            "zhCN",
+            &root.join("data/rules"),
+        ));
+        let definition: DeckDefinition = serde_json::from_value(input["deck"].clone()).unwrap();
+        let code = deck_code(&definition);
+        ctx.engine()
+            .with(|e| {
+                e.tracker_mut()
+                    .set_active_deck(&code)
+                    .expect("production deck code");
+                let loading: Vec<String> =
+                    serde_json::from_value(input["loading"].clone()).unwrap();
+                e.feed_loading(&loading);
+            })
+            .expect("installed engine");
+        let mut exported = Vec::new();
+        for (index, phase) in input["phases"].as_array().unwrap().iter().enumerate() {
+            let raw: Vec<String> = serde_json::from_value(phase["power"].clone()).unwrap();
+            ctx.engine()
+                .with(|e| e.feed_power(&raw, false))
+                .expect("installed engine");
+            let started = ctx
+                .engine()
+                .read(|e| e.tracker().game_vm().match_started_at)
+                .flatten()
+                .expect("parser started match");
+            let mut replies = Vec::new();
+            for query in phase["queries"].as_array().unwrap() {
+                let id = query["cardId"].as_str().unwrap();
+                let side = query["side"].as_str().unwrap();
+                let context = json!({"side":side,"matchStartedAt":started + query["staleOffset"].as_i64().unwrap_or(0)});
+                let resolved = tauri::async_runtime::block_on(super::resolve_card_context(
+                    ctx.engine(),
+                    id,
+                    Some(&context),
+                ));
+                let detail = super::card_detail(&db, id, resolved);
+                let value = wire(&detail);
+                for expected in query["mustContain"].as_array().unwrap() {
+                    assert!(
+                        value["highlight"]["targets"]
+                            .as_array()
+                            .is_some_and(|v| v.contains(expected)),
+                        "{}: missing {expected}, actual {}",
+                        query["name"],
+                        value["highlight"]
+                    );
+                }
+                for forbidden in query["mustNotContain"].as_array().unwrap() {
+                    assert!(
+                        !value["highlight"]["targets"]
+                            .as_array()
+                            .is_some_and(|v| v.contains(forbidden)),
+                        "{}: unexpected {forbidden}",
+                        query["name"]
+                    );
+                }
+                if query["highlightAbsent"] == true {
+                    assert!(
+                        value.get("highlight").is_none(),
+                        "{}: {value}",
+                        query["name"]
+                    );
+                }
+                replies.push(json!({"name":query["name"],"request":{"cardId":id,"context":context},"reply":value}));
+            }
+            let frame_input = EngineFrameInput::collect(ctx.engine());
+            let settings = ctx.frame_settings(true);
+            let frame = ctx
+                .with(|shell| {
+                    build_frame_with(
+                        shell,
+                        settings,
+                        frame_input,
+                        index as i64 + 1,
+                        &DataPlane::default(),
+                    )
+                })
+                .to_state_map();
+            exported.push(json!({"phase":phase["name"],"frame":frame,"queries":replies}));
+        }
+        std::fs::write(out.join("host-projection.json"), serde_json::to_vec_pretty(&json!({"input":input,"deckCode":code,"cardsBuild":snapshot["build"],"phases":exported})).unwrap()).unwrap();
     }
 }

@@ -1,0 +1,8640 @@
+{
+  "schema": "hearthmate.rules.highlights/1",
+  "gameBuild": "256589",
+  "generatedAt": "2026-11-08",
+  "src": "Firestone 19.3.2 libs/game-state/src/lib/card-highlight/card-id-selectors.ts and selector hooks in libs/game-state/src/lib/services/cards/*.ts; static card predicates with the independently versioned firestone-card-tags.json reference facts; conjunctions use all; game-state-only selectors are excluded.",
+  "verified": "2026-11-08",
+  "rules": {
+    "AT_017": {
+      "zones": [
+        "hand",
+        "deck"
+      ],
+      "filter": {
+        "race": "DRAGON"
+      }
+    },
+    "AT_024": {
+      "zones": [
+        "hand",
+        "deck"
+      ],
+      "filter": {
+        "race": "DEMON"
+      }
+    },
+    "AT_024e": {
+      "zones": [
+        "hand",
+        "deck"
+      ],
+      "filter": {
+        "race": "DEMON"
+      }
+    },
+    "AT_032": {
+      "zones": [
+        "hand",
+        "deck"
+      ],
+      "filter": {
+        "race": "PIRATE"
+      }
+    },
+    "AT_045": {
+      "zones": [
+        "hand",
+        "deck"
+      ],
+      "filter": {
+        "type": "MINION"
+      }
+    },
+    "AT_047": {
+      "zones": [
+        "hand",
+        "deck"
+      ],
+      "filter": {
+        "race": "TOTEM"
+      }
+    },
+    "AT_049": {
+      "zones": [
+        "hand",
+        "deck"
+      ],
+      "filter": {
+        "ids": [
+          "WON_135",
+          "OG_279",
+          "OG_280"
+        ]
+      }
+    },
+    "AT_065": {
+      "zones": [
+        "hand",
+        "deck"
+      ],
+      "filter": {
+        "type": "MINION",
+        "mechanic": "TAUNT"
+      }
+    },
+    "AT_068": {
+      "zones": [
+        "hand",
+        "deck"
+      ],
+      "filter": {
+        "type": "MINION",
+        "mechanic": "TAUNT"
+      }
+    },
+    "AT_070": {
+      "zones": [
+        "hand",
+        "deck"
+      ],
+      "filter": {
+        "race": "PIRATE"
+      }
+    },
+    "AT_071": {
+      "zones": [
+        "hand",
+        "deck"
+      ],
+      "filter": {
+        "race": "DRAGON"
+      }
+    },
+    "AT_096": {
+      "zones": [
+        "hand",
+        "deck"
+      ],
+      "filter": {
+        "race": "MECHANICAL"
+      }
+    },
+    "AT_116": {
+      "zones": [
+        "hand",
+        "deck"
+      ],
+      "filter": {
+        "race": "DRAGON"
+      }
+    },
+    "AT_123": {
+      "zones": [
+        "hand",
+        "deck"
+      ],
+      "filter": {
+        "race": "DRAGON"
+      }
+    },
+    "AV_114": {
+      "zones": [
+        "hand",
+        "deck"
+      ],
+      "filter": {
+        "type": "SPELL"
+      }
+    },
+    "AV_210": {
+      "zones": [
+        "hand",
+        "deck"
+      ],
+      "filter": {
+        "type": "SPELL",
+        "mechanic": "CHOOSE_ONE"
+      }
+    },
+    "AV_308": {
+      "zones": [
+        "hand",
+        "deck"
+      ],
+      "filter": {
+        "type": "SPELL",
+        "any": [
+          {
+            "spellSchool": "FEL"
+          },
+          {
+            "mechanic": "GENERATES_FEL_SPELL"
+          }
+        ]
+      }
+    },
+    "AV_334": {
+      "zones": [
+        "hand",
+        "deck"
+      ],
+      "filter": {
+        "race": "BEAST"
+      }
+    },
+    "AV_601": {
+      "zones": [
+        "hand",
+        "deck"
+      ],
+      "filter": {
+        "type": "MINION",
+        "mechanic": "DEATHRATTLE"
+      }
+    },
+    "BAR_040": {
+      "zones": [
+        "hand",
+        "deck"
+      ],
+      "filter": {
+        "race": "MURLOC"
+      }
+    },
+    "BAR_041": {
+      "zones": [
+        "hand",
+        "deck"
+      ],
+      "filter": {
+        "race": "MURLOC"
+      }
+    },
+    "BAR_061": {
+      "zones": [
+        "hand",
+        "deck"
+      ],
+      "filter": {
+        "any": [
+          {
+            "type": "WEAPON"
+          },
+          {
+            "mechanic": "EQUIPS_WEAPON"
+          }
+        ]
+      }
+    },
+    "BAR_062": {
+      "zones": [
+        "hand",
+        "deck"
+      ],
+      "filter": {
+        "race": "MURLOC"
+      }
+    },
+    "BAR_063": {
+      "zones": [
+        "hand",
+        "deck"
+      ],
+      "filter": {
+        "race": "MURLOC"
+      }
+    },
+    "BAR_064": {
+      "zones": [
+        "hand",
+        "deck"
+      ],
+      "filter": {
+        "any": [
+          {
+            "type": "SPELL",
+            "mechanic": "DEAL_DAMAGE"
+          },
+          {
+            "all": [
+              {
+                "mechanic": "DEAL_DAMAGE"
+              },
+              {
+                "mechanic": "GENERATES_SPELL"
+              }
+            ]
+          }
+        ]
+      }
+    },
+    "BAR_082": {
+      "zones": [
+        "hand",
+        "deck"
+      ],
+      "filter": {
+        "mechanic": "DEATHRATTLE"
+      }
+    },
+    "BAR_307": {
+      "zones": [
+        "hand",
+        "deck"
+      ],
+      "filter": {
+        "type": "SPELL"
+      }
+    },
+    "BAR_308": {
+      "zones": [
+        "hand",
+        "deck"
+      ],
+      "filter": {
+        "type": "SPELL"
+      }
+    },
+    "BAR_317": {
+      "zones": [
+        "hand",
+        "deck"
+      ],
+      "filter": {
+        "any": [
+          {
+            "mechanic": "BATTLECRY"
+          },
+          {
+            "mechanic": "COMBO"
+          }
+        ]
+      }
+    },
+    "BAR_322": {
+      "zones": [
+        "hand",
+        "deck"
+      ],
+      "filter": {
+        "ids": [
+          "CORE_CS2_074",
+          "CS2_074",
+          "VAN_CS2_074",
+          "CORE_ICC_221",
+          "ICC_221",
+          "YOP_015",
+          "YOP_015t",
+          "BAR_321",
+          "BAR_318"
+        ]
+      }
+    },
+    "BAR_537": {
+      "zones": [
+        "hand",
+        "deck"
+      ],
+      "filter": {
+        "type": "MINION",
+        "mechanic": "TAUNT"
+      }
+    },
+    "BAR_549": {
+      "zones": [
+        "hand",
+        "deck"
+      ],
+      "branches": [
+        {
+          "label": "option1",
+          "zones": [
+            "hand",
+            "deck"
+          ],
+          "filter": {
+            "type": "MINION",
+            "mechanic": "TAUNT"
+          }
+        },
+        {
+          "label": "option2",
+          "zones": [
+            "hand",
+            "deck"
+          ],
+          "filter": {
+            "type": "MINION"
+          }
+        }
+      ]
+    },
+    "BAR_720": {
+      "zones": [
+        "hand",
+        "deck"
+      ],
+      "filter": {
+        "type": "SPELL",
+        "any": [
+          {
+            "spellSchool": "NATURE"
+          },
+          {
+            "mechanic": "GENERATES_NATURE_SPELL"
+          }
+        ]
+      }
+    },
+    "BAR_735": {
+      "zones": [
+        "hand",
+        "deck"
+      ],
+      "filter": {
+        "any": [
+          {
+            "mechanic": "RESTORE_HEALTH",
+            "excludeIds": [
+              "DAL_040",
+              "FP1_001",
+              "GDB_454",
+              "OG_147"
+            ]
+          },
+          {
+            "mechanic": "LIFESTEAL"
+          }
+        ]
+      }
+    },
+    "BAR_743": {
+      "zones": [
+        "hand",
+        "deck"
+      ],
+      "filter": {
+        "type": "SPELL",
+        "any": [
+          {
+            "spellSchool": "NATURE"
+          },
+          {
+            "mechanic": "GENERATES_NATURE_SPELL"
+          }
+        ]
+      }
+    },
+    "BAR_748": {
+      "zones": [
+        "hand",
+        "deck"
+      ],
+      "filter": {
+        "mechanic": "FREEZE",
+        "excludeIds": [
+          "VAC_429"
+        ]
+      }
+    },
+    "BAR_841": {
+      "zones": [
+        "hand",
+        "deck"
+      ],
+      "filter": {
+        "type": "MINION",
+        "mechanic": "TAUNT"
+      }
+    },
+    "BAR_854": {
+      "zones": [
+        "hand",
+        "deck"
+      ],
+      "filter": {
+        "race": "ELEMENTAL"
+      }
+    },
+    "BAR_860": {
+      "zones": [
+        "hand",
+        "deck"
+      ],
+      "filter": {
+        "race": "MURLOC"
+      }
+    },
+    "BAR_881": {
+      "zones": [
+        "hand",
+        "deck"
+      ],
+      "filter": {
+        "type": "MINION"
+      }
+    },
+    "BAR_902": {
+      "zones": [
+        "hand",
+        "deck"
+      ],
+      "filter": {
+        "type": "SPELL",
+        "any": [
+          {
+            "spellSchool": "HOLY"
+          },
+          {
+            "mechanic": "GENERATES_HOLY_SPELL"
+          }
+        ]
+      }
+    },
+    "BAR_918": {
+      "zones": [
+        "hand",
+        "deck"
+      ],
+      "filter": {
+        "any": [
+          {
+            "type": "SPELL",
+            "spellSchool": "SHADOW",
+            "minCost": 1
+          },
+          {
+            "mechanic": "GENERATES_SHADOW_SPELL",
+            "minCost": 1
+          },
+          {
+            "ids": [
+              "WORK_017"
+            ]
+          }
+        ]
+      }
+    },
+    "BE_169": {
+      "zones": [
+        "hand",
+        "deck"
+      ],
+      "filter": {
+        "any": [
+          {
+            "type": "WEAPON"
+          },
+          {
+            "mechanic": "EQUIPS_WEAPON"
+          }
+        ]
+      }
+    },
+    "BE_171": {
+      "zones": [
+        "hand",
+        "deck"
+      ],
+      "branches": [
+        {
+          "label": "option1",
+          "zones": [
+            "hand",
+            "deck"
+          ],
+          "filter": {
+            "type": "SPELL",
+            "spellSchool": "HOLY"
+          }
+        },
+        {
+          "label": "option2",
+          "zones": [
+            "hand",
+            "deck"
+          ],
+          "filter": {
+            "type": "SPELL",
+            "spellSchool": "FROST"
+          }
+        },
+        {
+          "label": "option3",
+          "zones": [
+            "hand",
+            "deck"
+          ],
+          "filter": {
+            "type": "SPELL",
+            "spellSchool": "ARCANE"
+          }
+        },
+        {
+          "label": "option4",
+          "zones": [
+            "hand",
+            "deck"
+          ],
+          "filter": {
+            "type": "SPELL",
+            "spellSchool": "SHADOW"
+          }
+        },
+        {
+          "label": "option5",
+          "zones": [
+            "hand",
+            "deck"
+          ],
+          "filter": {
+            "type": "SPELL",
+            "spellSchool": "NATURE"
+          }
+        },
+        {
+          "label": "option6",
+          "zones": [
+            "hand",
+            "deck"
+          ],
+          "filter": {
+            "type": "SPELL",
+            "spellSchool": "FIRE"
+          }
+        },
+        {
+          "label": "option7",
+          "zones": [
+            "hand",
+            "deck"
+          ],
+          "filter": {
+            "type": "SPELL",
+            "spellSchool": "FEL"
+          }
+        }
+      ]
+    },
+    "BE_207": {
+      "zones": [
+        "hand",
+        "deck"
+      ],
+      "filter": {
+        "type": "MINION"
+      }
+    },
+    "BE_223": {
+      "zones": [
+        "hand",
+        "deck"
+      ],
+      "filter": {
+        "any": [
+          {
+            "type": "SPELL",
+            "spellSchool": "SHADOW"
+          },
+          {
+            "mechanic": "GENERATES_SHADOW_SPELL"
+          },
+          {
+            "ids": [
+              "WORK_017"
+            ]
+          }
+        ]
+      }
+    },
+    "BE_303": {
+      "zones": [
+        "hand",
+        "deck"
+      ],
+      "branches": [
+        {
+          "label": "option1",
+          "zones": [
+            "hand",
+            "deck"
+          ],
+          "filter": {
+            "type": "SPELL",
+            "spellSchool": "HOLY"
+          }
+        },
+        {
+          "label": "option2",
+          "zones": [
+            "hand",
+            "deck"
+          ],
+          "filter": {
+            "type": "SPELL",
+            "spellSchool": "FROST"
+          }
+        },
+        {
+          "label": "option3",
+          "zones": [
+            "hand",
+            "deck"
+          ],
+          "filter": {
+            "type": "SPELL",
+            "spellSchool": "ARCANE"
+          }
+        },
+        {
+          "label": "option4",
+          "zones": [
+            "hand",
+            "deck"
+          ],
+          "filter": {
+            "type": "SPELL",
+            "spellSchool": "SHADOW"
+          }
+        },
+        {
+          "label": "option5",
+          "zones": [
+            "hand",
+            "deck"
+          ],
+          "filter": {
+            "type": "SPELL",
+            "spellSchool": "NATURE"
+          }
+        },
+        {
+          "label": "option6",
+          "zones": [
+            "hand",
+            "deck"
+          ],
+          "filter": {
+            "type": "SPELL",
+            "spellSchool": "FIRE"
+          }
+        },
+        {
+          "label": "option7",
+          "zones": [
+            "hand",
+            "deck"
+          ],
+          "filter": {
+            "type": "SPELL",
+            "spellSchool": "FEL"
+          }
+        }
+      ]
+    },
+    "BE_553t": {
+      "zones": [
+        "hand",
+        "deck",
+        "play"
+      ],
+      "filter": {
+        "type": "MINION",
+        "race": "MECHANICAL"
+      }
+    },
+    "BE_701": {
+      "zones": [
+        "hand",
+        "deck"
+      ],
+      "filter": {
+        "type": "MINION"
+      }
+    },
+    "BE_723": {
+      "zones": [
+        "hand",
+        "deck"
+      ],
+      "filter": {
+        "mechanic": "COMBO"
+      }
+    },
+    "BE_725": {
+      "zones": [
+        "hand",
+        "deck"
+      ],
+      "filter": {
+        "type": "MINION",
+        "mechanic": "COMBO"
+      }
+    },
+    "BE_729": {
+      "zones": [
+        "hand",
+        "deck"
+      ],
+      "filter": {
+        "type": "SPELL"
+      }
+    },
+    "BOT_104": {
+      "zones": [
+        "hand",
+        "deck"
+      ],
+      "filter": {
+        "race": "MECHANICAL"
+      }
+    },
+    "BOT_286": {
+      "zones": [
+        "hand",
+        "deck"
+      ],
+      "filter": {
+        "mechanic": "DEATHRATTLE"
+      }
+    },
+    "BOT_508": {
+      "zones": [
+        "hand",
+        "deck"
+      ],
+      "filter": {
+        "mechanic": "DEATHRATTLE"
+      }
+    },
+    "BRM_004": {
+      "zones": [
+        "hand",
+        "deck"
+      ],
+      "filter": {
+        "race": "DRAGON"
+      }
+    },
+    "BRM_018": {
+      "zones": [
+        "hand",
+        "deck"
+      ],
+      "filter": {
+        "race": "DRAGON"
+      }
+    },
+    "BRM_034": {
+      "zones": [
+        "hand",
+        "deck"
+      ],
+      "filter": {
+        "race": "DRAGON"
+      }
+    },
+    "BT_131": {
+      "zones": [
+        "hand",
+        "deck"
+      ],
+      "filter": {
+        "any": [
+          {
+            "type": "SPELL"
+          },
+          {
+            "mechanic": "GENERATES_SPELL"
+          }
+        ]
+      }
+    },
+    "BT_262": {
+      "zones": [
+        "hand",
+        "deck"
+      ],
+      "filter": {
+        "race": "DRAGON"
+      }
+    },
+    "BT_305": {
+      "zones": [
+        "hand",
+        "deck"
+      ],
+      "filter": {
+        "type": "MINION"
+      }
+    },
+    "BT_416": {
+      "zones": [
+        "hand",
+        "deck"
+      ],
+      "filter": {
+        "race": "DEMON"
+      }
+    },
+    "BT_711": {
+      "zones": [
+        "hand",
+        "deck"
+      ],
+      "filter": {
+        "type": "SPELL",
+        "mechanic": "SECRET"
+      }
+    },
+    "CAP_000": {
+      "zones": [
+        "hand",
+        "deck",
+        "play"
+      ],
+      "filter": {
+        "type": "MINION",
+        "mechanic": "STEALTH"
+      }
+    },
+    "CAP_001": {
+      "zones": [
+        "hand",
+        "deck",
+        "play"
+      ],
+      "filter": {
+        "type": "MINION",
+        "mechanic": "STEALTH"
+      }
+    },
+    "CAP_005": {
+      "zones": [
+        "hand",
+        "deck",
+        "play"
+      ],
+      "filter": {
+        "type": "MINION",
+        "mechanic": "STEALTH"
+      }
+    },
+    "CAP_006": {
+      "zones": [
+        "hand",
+        "deck",
+        "play"
+      ],
+      "filter": {
+        "type": "MINION",
+        "mechanic": "STEALTH"
+      }
+    },
+    "CAP_101": {
+      "zones": [
+        "hand",
+        "deck"
+      ],
+      "filter": {
+        "race": "PIRATE"
+      }
+    },
+    "CAP_104": {
+      "zones": [
+        "hand",
+        "deck",
+        "play"
+      ],
+      "filter": {
+        "race": "PIRATE"
+      }
+    },
+    "CAP_405t5": {
+      "zones": [
+        "hand",
+        "deck",
+        "play"
+      ],
+      "filter": {
+        "type": "MINION"
+      }
+    },
+    "CAP_405t7": {
+      "zones": [
+        "hand",
+        "deck"
+      ],
+      "filter": {
+        "type": "MINION"
+      }
+    },
+    "CAP_801": {
+      "zones": [
+        "hand",
+        "deck",
+        "play"
+      ],
+      "filter": {
+        "type": "MINION"
+      }
+    },
+    "CAP_804": {
+      "zones": [
+        "hand",
+        "deck",
+        "play"
+      ],
+      "branches": [
+        {
+          "label": "option1",
+          "zones": [
+            "hand",
+            "deck",
+            "play"
+          ],
+          "filter": {
+            "type": "MINION",
+            "mechanic": "REBORN"
+          }
+        },
+        {
+          "label": "option2",
+          "zones": [
+            "hand",
+            "deck",
+            "play"
+          ],
+          "filter": {
+            "type": "MINION"
+          }
+        }
+      ]
+    },
+    "CATA_111": {
+      "zones": [
+        "hand",
+        "deck"
+      ],
+      "filter": {
+        "race": "DRAGON"
+      }
+    },
+    "CATA_133": {
+      "zones": [
+        "hand",
+        "deck"
+      ],
+      "filter": {
+        "type": "MINION"
+      }
+    },
+    "CATA_138": {
+      "zones": [
+        "hand",
+        "deck"
+      ],
+      "filter": {
+        "type": "MINION"
+      }
+    },
+    "CATA_180": {
+      "zones": [
+        "hand",
+        "deck"
+      ],
+      "filter": {
+        "race": "MURLOC",
+        "maxCost": 3
+      }
+    },
+    "CATA_209": {
+      "zones": [
+        "hand",
+        "deck"
+      ],
+      "branches": [
+        {
+          "label": "option1",
+          "zones": [
+            "hand",
+            "deck"
+          ],
+          "filter": {
+            "type": "SPELL",
+            "mechanic": "DEAL_DAMAGE"
+          }
+        },
+        {
+          "label": "option2",
+          "zones": [
+            "hand",
+            "deck"
+          ],
+          "filter": {
+            "type": "SPELL"
+          }
+        }
+      ]
+    },
+    "CATA_216": {
+      "zones": [
+        "hand",
+        "deck"
+      ],
+      "filter": {
+        "any": [
+          {
+            "mechanic": "RESTORE_HEALTH",
+            "excludeIds": [
+              "DAL_040",
+              "FP1_001",
+              "GDB_454",
+              "OG_147"
+            ]
+          },
+          {
+            "mechanic": "LIFESTEAL"
+          }
+        ]
+      }
+    },
+    "CATA_301": {
+      "zones": [
+        "hand",
+        "deck"
+      ],
+      "branches": [
+        {
+          "label": "option1",
+          "zones": [
+            "hand",
+            "deck"
+          ],
+          "filter": {
+            "mechanic": "RESTORE_HEALTH",
+            "excludeIds": [
+              "DAL_040",
+              "FP1_001",
+              "GDB_454",
+              "OG_147"
+            ]
+          }
+        },
+        {
+          "label": "option2",
+          "zones": [
+            "hand",
+            "deck"
+          ],
+          "filter": {
+            "mechanic": "LIFESTEAL"
+          }
+        }
+      ]
+    },
+    "CATA_308": {
+      "zones": [
+        "hand",
+        "deck",
+        "play"
+      ],
+      "filter": {
+        "types": [
+          "MINION",
+          "SPELL",
+          "WEAPON",
+          "LOCATION"
+        ],
+        "rarity": "LEGENDARY"
+      }
+    },
+    "CATA_458": {
+      "zones": [
+        "hand",
+        "deck"
+      ],
+      "branches": [
+        {
+          "label": "option1",
+          "zones": [
+            "hand",
+            "deck"
+          ],
+          "filter": {
+            "any": [
+              {
+                "type": "SPELL",
+                "mechanic": "DEAL_DAMAGE"
+              },
+              {
+                "all": [
+                  {
+                    "mechanic": "DEAL_DAMAGE"
+                  },
+                  {
+                    "mechanic": "GENERATES_SPELL"
+                  }
+                ]
+              }
+            ]
+          }
+        },
+        {
+          "label": "option2",
+          "zones": [
+            "hand",
+            "deck"
+          ],
+          "filter": {
+            "any": [
+              {
+                "type": "SPELL"
+              },
+              {
+                "mechanic": "GENERATES_SPELL"
+              }
+            ]
+          }
+        }
+      ]
+    },
+    "CATA_472": {
+      "zones": [
+        "hand",
+        "deck"
+      ],
+      "filter": {
+        "type": "MINION",
+        "mechanic": "END_OF_TURN",
+        "excludeIds": [
+          "TIME_706"
+        ]
+      }
+    },
+    "CATA_473": {
+      "zones": [
+        "hand",
+        "deck",
+        "play"
+      ],
+      "filter": {
+        "type": "MINION",
+        "any": [
+          {
+            "mechanic": "DIVINE_SHIELD"
+          },
+          {
+            "mechanic": "GIVES_DIVINE_SHIELD"
+          }
+        ]
+      }
+    },
+    "CATA_480": {
+      "zones": [
+        "hand",
+        "deck"
+      ],
+      "filter": {
+        "type": "MINION",
+        "mechanic": "END_OF_TURN",
+        "excludeIds": [
+          "TIME_706"
+        ]
+      }
+    },
+    "CATA_487": {
+      "zones": [
+        "hand",
+        "deck"
+      ],
+      "filter": {
+        "type": "SPELL",
+        "mechanic": "DEAL_DAMAGE"
+      }
+    },
+    "CATA_553t": {
+      "zones": [
+        "hand",
+        "deck"
+      ],
+      "filter": {
+        "race": "DRAGON"
+      }
+    },
+    "CATA_554": {
+      "zones": [
+        "hand",
+        "deck"
+      ],
+      "filter": {
+        "race": "DRAGON"
+      }
+    },
+    "CATA_563": {
+      "zones": [
+        "hand",
+        "deck"
+      ],
+      "filter": {
+        "type": "SPELL",
+        "maxCost": 4
+      }
+    },
+    "CATA_613": {
+      "zones": [
+        "hand",
+        "deck"
+      ],
+      "filter": {
+        "type": "MINION"
+      }
+    },
+    "CATA_786": {
+      "zones": [
+        "hand",
+        "deck"
+      ],
+      "filter": {
+        "type": "SPELL"
+      }
+    },
+    "CATA_979": {
+      "zones": [
+        "hand"
+      ],
+      "filter": {
+        "type": "SPELL"
+      }
+    },
+    "CFM_325": {
+      "zones": [
+        "hand",
+        "deck"
+      ],
+      "filter": {
+        "any": [
+          {
+            "type": "WEAPON"
+          },
+          {
+            "mechanic": "EQUIPS_WEAPON"
+          }
+        ]
+      }
+    },
+    "CFM_334": {
+      "zones": [
+        "hand",
+        "deck"
+      ],
+      "filter": {
+        "race": "BEAST"
+      }
+    },
+    "CFM_626": {
+      "zones": [
+        "hand",
+        "deck"
+      ],
+      "filter": {
+        "type": "MINION"
+      }
+    },
+    "CFM_637": {
+      "zones": [
+        "hand",
+        "deck"
+      ],
+      "filter": {
+        "race": "PIRATE"
+      }
+    },
+    "CFM_650": {
+      "zones": [
+        "hand",
+        "deck"
+      ],
+      "filter": {
+        "race": "MURLOC"
+      }
+    },
+    "CFM_651": {
+      "zones": [
+        "hand",
+        "deck"
+      ],
+      "filter": {
+        "any": [
+          {
+            "type": "WEAPON"
+          },
+          {
+            "mechanic": "EQUIPS_WEAPON"
+          }
+        ]
+      }
+    },
+    "CFM_662": {
+      "zones": [
+        "hand",
+        "deck",
+        "play"
+      ],
+      "filter": {
+        "race": "DRAGON"
+      }
+    },
+    "CFM_753": {
+      "zones": [
+        "hand",
+        "deck"
+      ],
+      "filter": {
+        "type": "MINION"
+      }
+    },
+    "CFM_754": {
+      "zones": [
+        "hand",
+        "deck"
+      ],
+      "filter": {
+        "type": "MINION"
+      }
+    },
+    "CFM_816": {
+      "zones": [
+        "hand",
+        "deck"
+      ],
+      "filter": {
+        "race": "BEAST"
+      }
+    },
+    "CORE_AT_047": {
+      "zones": [
+        "hand",
+        "deck"
+      ],
+      "filter": {
+        "race": "TOTEM"
+      }
+    },
+    "CORE_AT_123": {
+      "zones": [
+        "hand",
+        "deck"
+      ],
+      "filter": {
+        "race": "DRAGON"
+      }
+    },
+    "CORE_BOT_104": {
+      "zones": [
+        "hand",
+        "deck"
+      ],
+      "filter": {
+        "race": "MECHANICAL"
+      }
+    },
+    "CORE_BT_416": {
+      "zones": [
+        "hand",
+        "deck"
+      ],
+      "filter": {
+        "race": "DEMON"
+      }
+    },
+    "CORE_CATA_001": {
+      "zones": [
+        "hand",
+        "deck"
+      ],
+      "filter": {
+        "race": "DEMON"
+      }
+    },
+    "CORE_CFM_753": {
+      "zones": [
+        "hand",
+        "deck"
+      ],
+      "filter": {
+        "type": "MINION"
+      }
+    },
+    "CORE_CS2_146": {
+      "zones": [
+        "hand",
+        "deck"
+      ],
+      "filter": {
+        "any": [
+          {
+            "type": "WEAPON"
+          },
+          {
+            "mechanic": "EQUIPS_WEAPON"
+          }
+        ]
+      }
+    },
+    "CORE_DMF_511": {
+      "zones": [
+        "hand",
+        "deck"
+      ],
+      "filter": {
+        "mechanic": "COMBO"
+      }
+    },
+    "CORE_EDR_002": {
+      "zones": [
+        "hand",
+        "deck"
+      ],
+      "filter": {
+        "race": "UNDEAD"
+      }
+    },
+    "CORE_ETC_523": {
+      "zones": [
+        "hand",
+        "deck"
+      ],
+      "filter": {
+        "any": [
+          {
+            "mechanic": "RESTORE_HEALTH",
+            "excludeIds": [
+              "DAL_040",
+              "FP1_001",
+              "GDB_454",
+              "OG_147"
+            ]
+          },
+          {
+            "mechanic": "LIFESTEAL"
+          }
+        ]
+      }
+    },
+    "CORE_EX1_049": {
+      "zones": [
+        "hand",
+        "deck"
+      ],
+      "filter": {
+        "type": "MINION"
+      }
+    },
+    "CORE_EX1_084": {
+      "zones": [
+        "hand",
+        "deck"
+      ],
+      "filter": {
+        "type": "MINION",
+        "maxAttack": 3
+      }
+    },
+    "CORE_EX1_095": {
+      "zones": [
+        "hand",
+        "deck"
+      ],
+      "filter": {
+        "any": [
+          {
+            "type": "SPELL"
+          },
+          {
+            "mechanic": "GENERATES_SPELL"
+          }
+        ]
+      }
+    },
+    "CORE_EX1_100": {
+      "zones": [
+        "hand",
+        "deck"
+      ],
+      "filter": {
+        "any": [
+          {
+            "type": "SPELL"
+          },
+          {
+            "mechanic": "GENERATES_SPELL"
+          }
+        ]
+      }
+    },
+    "CORE_EX1_103": {
+      "zones": [
+        "hand",
+        "deck"
+      ],
+      "filter": {
+        "race": "MURLOC"
+      }
+    },
+    "CORE_EX1_144": {
+      "zones": [
+        "hand",
+        "deck"
+      ],
+      "filter": {
+        "type": "MINION"
+      }
+    },
+    "CORE_EX1_410": {
+      "zones": [
+        "hand",
+        "deck"
+      ],
+      "filter": {
+        "mechanic": "GIVES_ARMOR"
+      }
+    },
+    "CORE_EX1_507": {
+      "zones": [
+        "hand",
+        "deck"
+      ],
+      "filter": {
+        "race": "MURLOC"
+      }
+    },
+    "CORE_EX1_509": {
+      "zones": [
+        "hand",
+        "deck"
+      ],
+      "filter": {
+        "race": "MURLOC"
+      }
+    },
+    "CORE_FP1_031": {
+      "zones": [
+        "hand",
+        "deck"
+      ],
+      "filter": {
+        "mechanic": "DEATHRATTLE"
+      }
+    },
+    "CORE_GIL_534": {
+      "zones": [
+        "hand",
+        "deck"
+      ],
+      "filter": {
+        "any": [
+          {
+            "type": "WEAPON"
+          },
+          {
+            "mechanic": "EQUIPS_WEAPON"
+          },
+          {
+            "mechanic": "GIVES_HERO_ATTACK"
+          }
+        ]
+      }
+    },
+    "CORE_GVG_021": {
+      "zones": [
+        "hand",
+        "deck"
+      ],
+      "filter": {
+        "race": "DEMON"
+      }
+    },
+    "CORE_ICC_052": {
+      "zones": [
+        "hand",
+        "deck"
+      ],
+      "filter": {
+        "mechanic": "DEATHRATTLE"
+      }
+    },
+    "CORE_ICC_092": {
+      "zones": [
+        "hand",
+        "deck"
+      ],
+      "filter": {
+        "type": "MINION"
+      }
+    },
+    "CORE_ICC_204": {
+      "zones": [
+        "hand",
+        "deck"
+      ],
+      "filter": {
+        "type": "SPELL",
+        "mechanic": "SECRET"
+      }
+    },
+    "CORE_ICC_238": {
+      "zones": [
+        "hand",
+        "deck"
+      ],
+      "filter": {
+        "type": "MINION"
+      }
+    },
+    "CORE_ICC_701": {
+      "zones": [
+        "hand",
+        "deck"
+      ],
+      "filter": {
+        "type": "SPELL",
+        "cost": 1
+      }
+    },
+    "CORE_ICC_858": {
+      "zones": [
+        "hand",
+        "deck"
+      ],
+      "filter": {
+        "type": "MINION",
+        "any": [
+          {
+            "mechanic": "DIVINE_SHIELD"
+          },
+          {
+            "mechanic": "GIVES_DIVINE_SHIELD"
+          }
+        ]
+      }
+    },
+    "CORE_KAR_006": {
+      "zones": [
+        "hand",
+        "deck"
+      ],
+      "filter": {
+        "type": "SPELL",
+        "mechanic": "SECRET"
+      }
+    },
+    "CORE_KAR_036": {
+      "zones": [
+        "hand",
+        "deck"
+      ],
+      "filter": {
+        "any": [
+          {
+            "type": "SPELL"
+          },
+          {
+            "mechanic": "GENERATES_SPELL"
+          }
+        ]
+      }
+    },
+    "CORE_KAR_065": {
+      "zones": [
+        "hand",
+        "deck"
+      ],
+      "filter": {
+        "race": "BEAST"
+      }
+    },
+    "CORE_LOE_077": {
+      "zones": [
+        "hand",
+        "deck"
+      ],
+      "filter": {
+        "mechanic": "BATTLECRY"
+      }
+    },
+    "CORE_LOOT_231": {
+      "zones": [
+        "hand",
+        "deck"
+      ],
+      "filter": {
+        "any": [
+          {
+            "type": "SPELL"
+          },
+          {
+            "mechanic": "GENERATES_SPELL"
+          }
+        ]
+      }
+    },
+    "CORE_MAW_023": {
+      "zones": [
+        "hand",
+        "deck"
+      ],
+      "filter": {
+        "mechanic": "COPIES_FROM_OPPONENT"
+      }
+    },
+    "CORE_MAW_031": {
+      "zones": [
+        "hand",
+        "deck"
+      ],
+      "filter": {
+        "mechanic": "INFUSE"
+      }
+    },
+    "CORE_NEW1_018": {
+      "zones": [
+        "hand",
+        "deck"
+      ],
+      "filter": {
+        "any": [
+          {
+            "type": "WEAPON"
+          },
+          {
+            "mechanic": "EQUIPS_WEAPON"
+          }
+        ]
+      }
+    },
+    "CORE_NEW1_027": {
+      "zones": [
+        "hand",
+        "deck"
+      ],
+      "filter": {
+        "race": "PIRATE"
+      }
+    },
+    "CORE_NX2_028": {
+      "zones": [
+        "hand",
+        "deck"
+      ],
+      "filter": {
+        "any": [
+          {
+            "type": "WEAPON"
+          },
+          {
+            "mechanic": "EQUIPS_WEAPON"
+          },
+          {
+            "mechanic": "GIVES_HERO_ATTACK"
+          }
+        ]
+      }
+    },
+    "CORE_REV_011": {
+      "zones": [
+        "hand",
+        "deck"
+      ],
+      "filter": {
+        "mechanic": "COPIES_FROM_OPPONENT"
+      }
+    },
+    "CORE_REV_242": {
+      "zones": [
+        "hand",
+        "deck"
+      ],
+      "filter": {
+        "mechanic": "IMP"
+      }
+    },
+    "CORE_REV_332": {
+      "zones": [
+        "hand",
+        "deck"
+      ],
+      "filter": {
+        "type": "MINION"
+      }
+    },
+    "CORE_REV_338": {
+      "zones": [
+        "hand",
+        "deck"
+      ],
+      "filter": {
+        "type": "MINION"
+      }
+    },
+    "CORE_REV_351": {
+      "zones": [
+        "hand",
+        "deck"
+      ],
+      "filter": {
+        "race": "BEAST"
+      }
+    },
+    "CORE_REV_841": {
+      "zones": [
+        "hand",
+        "deck"
+      ],
+      "filter": {
+        "mechanic": "SECRET"
+      }
+    },
+    "CORE_REV_900": {
+      "zones": [
+        "hand",
+        "deck"
+      ],
+      "filter": {
+        "mechanic": "SECRET"
+      }
+    },
+    "CORE_RLK_083": {
+      "zones": [
+        "hand",
+        "deck"
+      ],
+      "filter": {
+        "any": [
+          {
+            "type": "SPELL"
+          },
+          {
+            "mechanic": "GENERATES_SPELL"
+          }
+        ]
+      }
+    },
+    "CORE_RLK_121": {
+      "zones": [
+        "hand",
+        "deck"
+      ],
+      "filter": {
+        "race": "UNDEAD"
+      }
+    },
+    "CORE_RLK_567": {
+      "zones": [
+        "hand",
+        "deck"
+      ],
+      "filter": {
+        "any": [
+          {
+            "type": "SPELL"
+          },
+          {
+            "mechanic": "GENERATES_SPELL"
+          }
+        ]
+      }
+    },
+    "CORE_RLK_814": {
+      "zones": [
+        "hand",
+        "deck"
+      ],
+      "filter": {
+        "any": [
+          {
+            "type": "SPELL",
+            "spellSchool": "SHADOW"
+          },
+          {
+            "mechanic": "GENERATES_SHADOW_SPELL"
+          },
+          {
+            "ids": [
+              "WORK_017"
+            ]
+          }
+        ]
+      }
+    },
+    "CORE_TRL_111": {
+      "zones": [
+        "hand",
+        "deck"
+      ],
+      "filter": {
+        "race": "BEAST"
+      }
+    },
+    "CORE_TSC_827": {
+      "zones": [
+        "hand",
+        "deck"
+      ],
+      "filter": {
+        "any": [
+          {
+            "type": "SPELL"
+          },
+          {
+            "mechanic": "GENERATES_SPELL"
+          }
+        ]
+      }
+    },
+    "CORE_UNG_800": {
+      "zones": [
+        "hand",
+        "deck"
+      ],
+      "filter": {
+        "type": "MINION",
+        "mechanic": "DEATHRATTLE"
+      }
+    },
+    "CORE_WC_042": {
+      "zones": [
+        "hand",
+        "deck"
+      ],
+      "filter": {
+        "race": "ELEMENTAL"
+      }
+    },
+    "CORE_WON_141": {
+      "zones": [
+        "hand",
+        "deck"
+      ],
+      "filter": {
+        "type": "MINION",
+        "hasRace": true
+      }
+    },
+    "CORE_WON_142": {
+      "zones": [
+        "hand",
+        "deck"
+      ],
+      "filter": {
+        "type": "MINION",
+        "hasRace": true
+      }
+    },
+    "CORE_WW_329": {
+      "zones": [
+        "hand",
+        "deck"
+      ],
+      "filter": {
+        "type": "MINION",
+        "mechanic": "TAUNT"
+      }
+    },
+    "CS2_146": {
+      "zones": [
+        "hand",
+        "deck"
+      ],
+      "filter": {
+        "any": [
+          {
+            "type": "WEAPON"
+          },
+          {
+            "mechanic": "EQUIPS_WEAPON"
+          }
+        ]
+      }
+    },
+    "CS2_227": {
+      "zones": [
+        "hand",
+        "deck"
+      ],
+      "filter": {
+        "type": "MINION"
+      }
+    },
+    "CS3_008": {
+      "zones": [
+        "hand",
+        "deck"
+      ],
+      "filter": {
+        "any": [
+          {
+            "type": "WEAPON"
+          },
+          {
+            "mechanic": "EQUIPS_WEAPON"
+          }
+        ]
+      }
+    },
+    "CS3_012": {
+      "zones": [
+        "hand",
+        "deck"
+      ],
+      "filter": {
+        "any": [
+          {
+            "type": "SPELL"
+          },
+          {
+            "mechanic": "GENERATES_SPELL"
+          }
+        ]
+      }
+    },
+    "CS3_022": {
+      "zones": [
+        "hand",
+        "deck"
+      ],
+      "filter": {
+        "any": [
+          {
+            "type": "WEAPON"
+          },
+          {
+            "mechanic": "EQUIPS_WEAPON"
+          }
+        ]
+      }
+    },
+    "DAL_010": {
+      "zones": [
+        "hand",
+        "deck"
+      ],
+      "filter": {
+        "type": "MINION"
+      }
+    },
+    "DAL_077": {
+      "zones": [
+        "hand",
+        "deck"
+      ],
+      "filter": {
+        "race": "MURLOC"
+      }
+    },
+    "DAL_539": {
+      "zones": [
+        "hand",
+        "deck"
+      ],
+      "filter": {
+        "type": "SPELL",
+        "minCost": 5
+      }
+    },
+    "DAL_561": {
+      "zones": [
+        "hand",
+        "deck"
+      ],
+      "filter": {
+        "race": "DEMON"
+      }
+    },
+    "DAL_573": {
+      "zones": [
+        "hand",
+        "deck"
+      ],
+      "filter": {
+        "type": "SPELL",
+        "mechanic": "SECRET"
+      }
+    },
+    "DAL_726": {
+      "zones": [
+        "hand",
+        "deck"
+      ],
+      "filter": {
+        "race": "MURLOC"
+      }
+    },
+    "DAL_732": {
+      "zones": [
+        "hand",
+        "deck"
+      ],
+      "filter": {
+        "any": [
+          {
+            "type": "SPELL",
+            "mechanic": "CHOOSE_ONE"
+          },
+          {
+            "all": [
+              {
+                "mechanic": "CHOOSE_ONE"
+              },
+              {
+                "mechanic": "GENERATES_SPELL"
+              }
+            ]
+          }
+        ]
+      }
+    },
+    "DAL_799": {
+      "zones": [
+        "hand",
+        "deck"
+      ],
+      "filter": {
+        "any": [
+          {
+            "mechanic": "RESTORE_HEALTH",
+            "excludeIds": [
+              "DAL_040",
+              "FP1_001",
+              "GDB_454",
+              "OG_147"
+            ]
+          },
+          {
+            "mechanic": "LIFESTEAL"
+          }
+        ]
+      }
+    },
+    "DED_006": {
+      "zones": [
+        "hand",
+        "deck"
+      ],
+      "filter": {
+        "race": "PIRATE"
+      }
+    },
+    "DEEP_012": {
+      "zones": [
+        "hand",
+        "deck"
+      ],
+      "filter": {
+        "any": [
+          {
+            "type": "WEAPON"
+          },
+          {
+            "mechanic": "EQUIPS_WEAPON"
+          }
+        ]
+      }
+    },
+    "DEEP_015": {
+      "zones": [
+        "hand",
+        "deck"
+      ],
+      "branches": [
+        {
+          "label": "option1",
+          "zones": [
+            "hand",
+            "deck"
+          ],
+          "filter": {
+            "race": "MECHANICAL"
+          }
+        },
+        {
+          "label": "option2",
+          "zones": [
+            "hand",
+            "deck"
+          ],
+          "filter": {
+            "race": "UNDEAD"
+          }
+        }
+      ]
+    },
+    "DINO_400": {
+      "zones": [
+        "hand",
+        "deck"
+      ],
+      "filter": {
+        "mechanic": "GIVES_ARMOR"
+      }
+    },
+    "DINO_402": {
+      "zones": [
+        "hand",
+        "deck"
+      ],
+      "filter": {
+        "type": "MINION",
+        "excludeRarity": "LEGENDARY"
+      }
+    },
+    "DINO_403": {
+      "zones": [
+        "hand",
+        "deck"
+      ],
+      "filter": {
+        "type": "MINION"
+      }
+    },
+    "DINO_405": {
+      "zones": [
+        "hand",
+        "deck"
+      ],
+      "filter": {
+        "type": "MINION"
+      }
+    },
+    "DINO_406": {
+      "zones": [
+        "hand",
+        "deck"
+      ],
+      "filter": {
+        "race": "ELEMENTAL"
+      }
+    },
+    "DINO_417": {
+      "zones": [
+        "hand",
+        "deck"
+      ],
+      "filter": {
+        "type": "MINION"
+      }
+    },
+    "DINO_419": {
+      "zones": [
+        "hand",
+        "deck"
+      ],
+      "filter": {
+        "race": "BEAST"
+      }
+    },
+    "DINO_421": {
+      "zones": [
+        "hand",
+        "deck"
+      ],
+      "filter": {
+        "type": "MINION"
+      }
+    },
+    "DINO_432": {
+      "zones": [
+        "hand",
+        "deck"
+      ],
+      "filter": {
+        "type": "MINION"
+      }
+    },
+    "DMF_113": {
+      "zones": [
+        "hand",
+        "deck"
+      ],
+      "branches": [
+        {
+          "label": "option1",
+          "zones": [
+            "hand",
+            "deck"
+          ],
+          "filter": {
+            "race": "DEMON"
+          }
+        },
+        {
+          "label": "option2",
+          "zones": [
+            "hand",
+            "deck"
+          ],
+          "filter": {
+            "type": "MINION"
+          }
+        }
+      ]
+    },
+    "DMF_217": {
+      "zones": [
+        "hand",
+        "deck"
+      ],
+      "filter": {
+        "mechanic": "OUTCAST"
+      }
+    },
+    "DMF_511": {
+      "zones": [
+        "hand",
+        "deck"
+      ],
+      "filter": {
+        "mechanic": "COMBO"
+      }
+    },
+    "DMF_524": {
+      "zones": [
+        "hand"
+      ],
+      "branches": [
+        {
+          "label": "option1",
+          "zones": [
+            "hand"
+          ],
+          "filter": {
+            "race": "DRAGON"
+          }
+        },
+        {
+          "label": "option2",
+          "zones": [
+            "hand"
+          ],
+          "filter": {
+            "race": "MECHANICAL"
+          }
+        },
+        {
+          "label": "option3",
+          "zones": [
+            "hand"
+          ],
+          "filter": {
+            "race": "PIRATE"
+          }
+        }
+      ]
+    },
+    "DRG_006": {
+      "zones": [
+        "hand",
+        "deck"
+      ],
+      "filter": {
+        "race": "DRAGON"
+      }
+    },
+    "DRG_007": {
+      "zones": [
+        "hand",
+        "deck"
+      ],
+      "filter": {
+        "race": "DRAGON"
+      }
+    },
+    "DRG_023": {
+      "zones": [
+        "hand",
+        "deck"
+      ],
+      "filter": {
+        "race": "PIRATE"
+      }
+    },
+    "DRG_033": {
+      "zones": [
+        "hand",
+        "deck"
+      ],
+      "filter": {
+        "race": "DRAGON"
+      }
+    },
+    "DRG_049": {
+      "zones": [
+        "hand",
+        "deck"
+      ],
+      "filter": {
+        "race": "DRAGON"
+      }
+    },
+    "DRG_056": {
+      "zones": [
+        "hand",
+        "deck"
+      ],
+      "filter": {
+        "race": "PIRATE"
+      }
+    },
+    "DRG_059": {
+      "zones": [
+        "hand",
+        "deck"
+      ],
+      "filter": {
+        "race": "MECHANICAL"
+      }
+    },
+    "DRG_070": {
+      "zones": [
+        "hand",
+        "deck"
+      ],
+      "filter": {
+        "race": "DRAGON"
+      }
+    },
+    "DRG_081": {
+      "zones": [
+        "hand",
+        "deck"
+      ],
+      "filter": {
+        "race": "DRAGON"
+      }
+    },
+    "DRG_201": {
+      "zones": [
+        "hand",
+        "deck"
+      ],
+      "filter": {
+        "race": "DRAGON"
+      }
+    },
+    "DRG_205": {
+      "zones": [
+        "hand",
+        "deck"
+      ],
+      "filter": {
+        "race": "DRAGON"
+      }
+    },
+    "DRG_219": {
+      "zones": [
+        "hand",
+        "deck"
+      ],
+      "filter": {
+        "race": "DRAGON"
+      }
+    },
+    "DRG_223": {
+      "zones": [
+        "hand",
+        "deck"
+      ],
+      "filter": {
+        "mechanic": "OVERLOAD"
+      }
+    },
+    "DRG_233": {
+      "zones": [
+        "hand",
+        "deck"
+      ],
+      "filter": {
+        "race": "DRAGON"
+      }
+    },
+    "DRG_235": {
+      "zones": [
+        "hand",
+        "deck"
+      ],
+      "filter": {
+        "race": "DRAGON"
+      }
+    },
+    "DRG_304": {
+      "zones": [
+        "hand",
+        "deck"
+      ],
+      "filter": {
+        "race": "DRAGON"
+      }
+    },
+    "DRG_307": {
+      "zones": [
+        "hand",
+        "deck"
+      ],
+      "filter": {
+        "race": "DRAGON"
+      }
+    },
+    "DRG_314": {
+      "zones": [
+        "hand",
+        "deck"
+      ],
+      "filter": {
+        "mechanic": "IS_TREANT"
+      }
+    },
+    "DRG_318": {
+      "zones": [
+        "hand",
+        "deck"
+      ],
+      "filter": {
+        "race": "DRAGON"
+      }
+    },
+    "DRG_319": {
+      "zones": [
+        "hand",
+        "deck"
+      ],
+      "filter": {
+        "mechanic": "IS_TREANT"
+      }
+    },
+    "DRG_322": {
+      "zones": [
+        "hand",
+        "deck"
+      ],
+      "filter": {
+        "race": "DRAGON"
+      }
+    },
+    "DRG_500": {
+      "zones": [
+        "hand",
+        "deck"
+      ],
+      "filter": {
+        "race": "DRAGON"
+      }
+    },
+    "DS1_175": {
+      "zones": [
+        "hand",
+        "deck"
+      ],
+      "filter": {
+        "race": "BEAST"
+      }
+    },
+    "DS1_178": {
+      "zones": [
+        "hand",
+        "deck"
+      ],
+      "filter": {
+        "race": "BEAST"
+      }
+    },
+    "EDR_254": {
+      "zones": [
+        "hand",
+        "deck"
+      ],
+      "filter": {
+        "any": [
+          {
+            "type": "SPELL"
+          },
+          {
+            "mechanic": "GENERATES_SPELL"
+          }
+        ]
+      }
+    },
+    "EDR_258": {
+      "zones": [
+        "hand",
+        "deck"
+      ],
+      "filter": {
+        "any": [
+          {
+            "mechanic": "DIVINE_SHIELD"
+          },
+          {
+            "mechanic": "GIVES_DIVINE_SHIELD"
+          }
+        ]
+      }
+    },
+    "EDR_464": {
+      "zones": [
+        "hand",
+        "deck"
+      ],
+      "filter": {
+        "any": [
+          {
+            "type": "SPELL"
+          },
+          {
+            "mechanic": "GENERATES_SPELL"
+          }
+        ]
+      }
+    },
+    "EDR_472": {
+      "zones": [
+        "hand",
+        "deck"
+      ],
+      "filter": {
+        "type": "SPELL",
+        "minCost": 5
+      }
+    },
+    "EDR_480": {
+      "zones": [
+        "hand",
+        "deck"
+      ],
+      "filter": {
+        "race": "BEAST"
+      }
+    },
+    "EDR_654": {
+      "zones": [
+        "hand",
+        "deck"
+      ],
+      "filter": {
+        "all": [
+          {
+            "mechanic": "DISCOVER"
+          },
+          {
+            "mechanic": "REF_DARK_GIFT"
+          }
+        ]
+      }
+    },
+    "EDR_816": {
+      "zones": [
+        "hand",
+        "deck"
+      ],
+      "filter": {
+        "type": "MINION"
+      }
+    },
+    "EDR_847": {
+      "zones": [
+        "hand",
+        "deck"
+      ],
+      "filter": {
+        "excludeIds": [
+          "EDR_860",
+          "EDR_888",
+          "FIR_921"
+        ],
+        "any": [
+          {
+            "mechanic": "IMBUE"
+          },
+          {
+            "mechanic": "REF_IMBUE"
+          }
+        ]
+      }
+    },
+    "EDR_849": {
+      "zones": [
+        "hand",
+        "deck"
+      ],
+      "filter": {
+        "type": "MINION"
+      }
+    },
+    "EDR_889": {
+      "zones": [
+        "hand",
+        "deck"
+      ],
+      "filter": {
+        "race": "DRAGON"
+      }
+    },
+    "END_003p": {
+      "zones": [
+        "hand",
+        "deck"
+      ],
+      "filter": {
+        "race": "UNDEAD"
+      }
+    },
+    "END_021": {
+      "zones": [
+        "hand",
+        "deck"
+      ],
+      "filter": {
+        "any": [
+          {
+            "type": "MINION"
+          },
+          {
+            "type": "WEAPON"
+          },
+          {
+            "mechanic": "EQUIPS_WEAPON"
+          }
+        ]
+      }
+    },
+    "END_033": {
+      "zones": [
+        "hand",
+        "deck"
+      ],
+      "filter": {
+        "race": "DRAGON"
+      }
+    },
+    "ETC_068": {
+      "zones": [
+        "hand",
+        "deck"
+      ],
+      "filter": {
+        "ids": [
+          "ETC_070",
+          "ETC_069"
+        ]
+      }
+    },
+    "ETC_069": {
+      "zones": [
+        "hand",
+        "deck"
+      ],
+      "filter": {
+        "ids": [
+          "ETC_068",
+          "ETC_070"
+        ]
+      }
+    },
+    "ETC_075": {
+      "zones": [
+        "hand",
+        "deck"
+      ],
+      "filter": {
+        "any": [
+          {
+            "type": "WEAPON"
+          },
+          {
+            "mechanic": "EQUIPS_WEAPON"
+          }
+        ]
+      }
+    },
+    "ETC_102": {
+      "zones": [
+        "hand",
+        "deck"
+      ],
+      "filter": {
+        "any": [
+          {
+            "type": "WEAPON"
+          },
+          {
+            "mechanic": "EQUIPS_WEAPON"
+          }
+        ]
+      }
+    },
+    "ETC_106": {
+      "zones": [
+        "hand",
+        "deck"
+      ],
+      "filter": {
+        "race": "MECHANICAL"
+      }
+    },
+    "ETC_121": {
+      "zones": [
+        "hand",
+        "deck"
+      ],
+      "filter": {
+        "type": "MINION",
+        "hasRace": true
+      }
+    },
+    "ETC_317": {
+      "zones": [
+        "hand",
+        "deck"
+      ],
+      "filter": {
+        "type": "MINION"
+      }
+    },
+    "ETC_324": {
+      "zones": [
+        "hand",
+        "deck"
+      ],
+      "filter": {
+        "any": [
+          {
+            "mechanic": "DIVINE_SHIELD"
+          },
+          {
+            "mechanic": "GIVES_DIVINE_SHIELD"
+          }
+        ]
+      }
+    },
+    "ETC_330": {
+      "zones": [
+        "hand",
+        "deck"
+      ],
+      "filter": {
+        "any": [
+          {
+            "type": "SPELL",
+            "spellSchool": "HOLY"
+          },
+          {
+            "mechanic": "GENERATES_HOLY_SPELL"
+          }
+        ]
+      }
+    },
+    "ETC_335": {
+      "zones": [
+        "hand",
+        "deck"
+      ],
+      "filter": {
+        "any": [
+          {
+            "type": "SPELL"
+          },
+          {
+            "mechanic": "GENERATES_SPELL"
+          }
+        ]
+      }
+    },
+    "ETC_337": {
+      "zones": [
+        "hand",
+        "deck"
+      ],
+      "filter": {
+        "type": "MINION",
+        "any": [
+          {
+            "mechanic": "DIVINE_SHIELD"
+          },
+          {
+            "mechanic": "GIVES_DIVINE_SHIELD"
+          }
+        ]
+      }
+    },
+    "ETC_338": {
+      "zones": [
+        "hand",
+        "deck"
+      ],
+      "filter": {
+        "type": "MINION"
+      }
+    },
+    "ETC_350": {
+      "zones": [
+        "hand",
+        "deck"
+      ],
+      "filter": {
+        "type": "MINION",
+        "hasRace": true
+      }
+    },
+    "ETC_356": {
+      "zones": [
+        "hand",
+        "deck"
+      ],
+      "filter": {
+        "mechanic": "OVERLOAD"
+      }
+    },
+    "ETC_371": {
+      "zones": [
+        "hand",
+        "deck"
+      ],
+      "filter": {
+        "mechanic": "OVERLOAD"
+      }
+    },
+    "ETC_372": {
+      "zones": [
+        "hand",
+        "deck"
+      ],
+      "filter": {
+        "type": "MINION",
+        "hasRace": true
+      }
+    },
+    "ETC_405": {
+      "zones": [
+        "hand",
+        "deck"
+      ],
+      "filter": {
+        "mechanic": "OUTCAST"
+      }
+    },
+    "ETC_420": {
+      "zones": [
+        "hand",
+        "deck"
+      ],
+      "filter": {
+        "type": "MINION"
+      }
+    },
+    "ETC_424": {
+      "zones": [
+        "hand",
+        "deck"
+      ],
+      "filter": {
+        "type": "MINION",
+        "mechanic": "DEATHRATTLE"
+      }
+    },
+    "ETC_518": {
+      "zones": [
+        "hand",
+        "deck"
+      ],
+      "filter": {
+        "mechanic": "COMBO"
+      }
+    },
+    "ETC_523": {
+      "zones": [
+        "hand",
+        "deck"
+      ],
+      "filter": {
+        "any": [
+          {
+            "mechanic": "RESTORE_HEALTH",
+            "excludeIds": [
+              "DAL_040",
+              "FP1_001",
+              "GDB_454",
+              "OG_147"
+            ]
+          },
+          {
+            "mechanic": "LIFESTEAL"
+          }
+        ]
+      }
+    },
+    "ETC_533": {
+      "zones": [
+        "hand",
+        "deck"
+      ],
+      "filter": {
+        "type": "MINION"
+      }
+    },
+    "ETC_536": {
+      "zones": [
+        "hand",
+        "deck"
+      ],
+      "filter": {
+        "type": "SPELL"
+      }
+    },
+    "ETC_742": {
+      "zones": [
+        "hand",
+        "deck"
+      ],
+      "filter": {
+        "cost": 1
+      }
+    },
+    "ETC_813": {
+      "zones": [
+        "hand",
+        "deck"
+      ],
+      "filter": {
+        "mechanic": "OVERLOAD"
+      }
+    },
+    "ETC_831": {
+      "zones": [
+        "hand",
+        "deck"
+      ],
+      "filter": {
+        "race": "BEAST"
+      }
+    },
+    "ETC_833": {
+      "zones": [
+        "hand",
+        "deck"
+      ],
+      "filter": {
+        "any": [
+          {
+            "type": "SPELL"
+          },
+          {
+            "mechanic": "GENERATES_SPELL"
+          }
+        ]
+      }
+    },
+    "EX1_049": {
+      "zones": [
+        "hand",
+        "deck"
+      ],
+      "filter": {
+        "type": "MINION"
+      }
+    },
+    "EX1_080": {
+      "zones": [
+        "hand",
+        "deck"
+      ],
+      "filter": {
+        "type": "SPELL",
+        "mechanic": "SECRET"
+      }
+    },
+    "EX1_084": {
+      "zones": [
+        "hand",
+        "deck"
+      ],
+      "filter": {
+        "type": "MINION",
+        "maxAttack": 3
+      }
+    },
+    "EX1_095": {
+      "zones": [
+        "hand",
+        "deck"
+      ],
+      "filter": {
+        "any": [
+          {
+            "type": "SPELL"
+          },
+          {
+            "mechanic": "GENERATES_SPELL"
+          }
+        ]
+      }
+    },
+    "EX1_103": {
+      "zones": [
+        "hand",
+        "deck"
+      ],
+      "filter": {
+        "race": "MURLOC"
+      }
+    },
+    "EX1_144": {
+      "zones": [
+        "hand",
+        "deck"
+      ],
+      "filter": {
+        "type": "MINION"
+      }
+    },
+    "EX1_185": {
+      "zones": [
+        "hand",
+        "deck"
+      ],
+      "filter": {
+        "race": "DEMON"
+      }
+    },
+    "EX1_244": {
+      "zones": [
+        "hand",
+        "deck"
+      ],
+      "filter": {
+        "type": "MINION",
+        "race": "TOTEM"
+      }
+    },
+    "EX1_410": {
+      "zones": [
+        "hand",
+        "deck"
+      ],
+      "filter": {
+        "mechanic": "GIVES_ARMOR"
+      }
+    },
+    "EX1_507": {
+      "zones": [
+        "hand",
+        "deck"
+      ],
+      "filter": {
+        "race": "MURLOC"
+      }
+    },
+    "EX1_508": {
+      "zones": [
+        "hand",
+        "deck"
+      ],
+      "filter": {
+        "race": "MURLOC"
+      }
+    },
+    "EX1_509": {
+      "zones": [
+        "hand",
+        "deck"
+      ],
+      "filter": {
+        "race": "MURLOC"
+      }
+    },
+    "EX1_536": {
+      "zones": [
+        "hand",
+        "deck"
+      ],
+      "filter": {
+        "mechanic": "SECRET"
+      }
+    },
+    "EX1_591": {
+      "zones": [
+        "hand",
+        "deck"
+      ],
+      "branches": [
+        {
+          "label": "option1",
+          "zones": [
+            "hand",
+            "deck"
+          ],
+          "filter": {
+            "mechanic": "RESTORE_HEALTH",
+            "excludeIds": [
+              "DAL_040",
+              "FP1_001",
+              "GDB_454",
+              "OG_147"
+            ]
+          }
+        },
+        {
+          "label": "option2",
+          "zones": [
+            "hand",
+            "deck"
+          ],
+          "filter": {
+            "mechanic": "LIFESTEAL"
+          }
+        }
+      ]
+    },
+    "EX1_608": {
+      "zones": [
+        "hand",
+        "deck"
+      ],
+      "filter": {
+        "type": "SPELL"
+      }
+    },
+    "FIR_904": {
+      "zones": [
+        "hand",
+        "deck"
+      ],
+      "filter": {
+        "any": [
+          {
+            "type": "SPELL",
+            "spellSchool": "FEL"
+          },
+          {
+            "mechanic": "GENERATES_FEL_SPELL"
+          }
+        ]
+      }
+    },
+    "FIR_906": {
+      "zones": [
+        "hand",
+        "deck"
+      ],
+      "branches": [
+        {
+          "label": "option1",
+          "zones": [
+            "hand",
+            "deck"
+          ],
+          "filter": {
+            "type": "SPELL",
+            "any": [
+              {
+                "spellSchool": "NATURE"
+              },
+              {
+                "mechanic": "GENERATES_NATURE_SPELL"
+              }
+            ]
+          }
+        },
+        {
+          "label": "option2",
+          "zones": [
+            "hand",
+            "deck"
+          ],
+          "filter": {
+            "type": "MINION"
+          }
+        }
+      ]
+    },
+    "FIR_908": {
+      "zones": [
+        "hand",
+        "deck"
+      ],
+      "filter": {
+        "type": "MINION"
+      }
+    },
+    "FIR_910": {
+      "zones": [
+        "hand",
+        "deck"
+      ],
+      "filter": {
+        "type": "SPELL",
+        "any": [
+          {
+            "spellSchool": "FIRE"
+          },
+          {
+            "mechanic": "GENERATES_FIRE_SPELL"
+          }
+        ]
+      }
+    },
+    "FIR_914": {
+      "zones": [
+        "hand",
+        "deck"
+      ],
+      "filter": {
+        "type": "MINION"
+      }
+    },
+    "FIR_922": {
+      "zones": [
+        "hand",
+        "deck"
+      ],
+      "filter": {
+        "all": [
+          {
+            "mechanic": "DISCOVER"
+          },
+          {
+            "mechanic": "REF_DARK_GIFT"
+          }
+        ]
+      }
+    },
+    "FIR_923": {
+      "zones": [
+        "hand",
+        "deck"
+      ],
+      "filter": {
+        "minCost": 8
+      }
+    },
+    "FIR_928": {
+      "zones": [
+        "hand",
+        "deck"
+      ],
+      "filter": {
+        "type": "MINION"
+      }
+    },
+    "FIR_956": {
+      "zones": [
+        "hand",
+        "deck"
+      ],
+      "filter": {
+        "all": [
+          {
+            "mechanic": "DISCOVER"
+          },
+          {
+            "mechanic": "REF_DARK_GIFT"
+          }
+        ]
+      }
+    },
+    "FIR_960": {
+      "zones": [
+        "hand",
+        "deck"
+      ],
+      "filter": {
+        "race": "BEAST"
+      }
+    },
+    "FIR_961": {
+      "zones": [
+        "hand",
+        "deck"
+      ],
+      "filter": {
+        "type": "SPELL",
+        "minCost": 5
+      }
+    },
+    "FP1_031": {
+      "zones": [
+        "hand",
+        "deck"
+      ],
+      "filter": {
+        "mechanic": "DEATHRATTLE"
+      }
+    },
+    "GDB_122": {
+      "zones": [
+        "hand",
+        "deck"
+      ],
+      "filter": {
+        "race": "DEMON"
+      }
+    },
+    "GDB_126": {
+      "zones": [
+        "hand",
+        "deck"
+      ],
+      "filter": {
+        "race": "DEMON"
+      }
+    },
+    "GDB_127": {
+      "zones": [
+        "hand",
+        "deck"
+      ],
+      "filter": {
+        "any": [
+          {
+            "type": "SPELL",
+            "spellSchool": "SHADOW"
+          },
+          {
+            "ids": [
+              "WORK_017"
+            ]
+          },
+          {
+            "mechanic": "GENERATES_SHADOW_SPELL"
+          }
+        ]
+      }
+    },
+    "GDB_135": {
+      "zones": [
+        "hand",
+        "deck"
+      ],
+      "filter": {
+        "race": "DRAENEI"
+      }
+    },
+    "GDB_136t": {
+      "zones": [
+        "hand",
+        "deck"
+      ],
+      "filter": {
+        "any": [
+          {
+            "type": "SPELL"
+          },
+          {
+            "mechanic": "GENERATES_SPELL"
+          }
+        ]
+      }
+    },
+    "GDB_228": {
+      "zones": [
+        "hand",
+        "deck"
+      ],
+      "filter": {
+        "race": "DRAENEI"
+      }
+    },
+    "GDB_229": {
+      "zones": [
+        "hand",
+        "deck"
+      ],
+      "filter": {
+        "race": "DRAENEI"
+      }
+    },
+    "GDB_231": {
+      "zones": [
+        "hand",
+        "deck"
+      ],
+      "filter": {
+        "race": "DRAENEI"
+      }
+    },
+    "GDB_232": {
+      "zones": [
+        "hand",
+        "deck"
+      ],
+      "filter": {
+        "race": "DRAENEI"
+      }
+    },
+    "GDB_305": {
+      "zones": [
+        "hand",
+        "deck"
+      ],
+      "filter": {
+        "race": "ELEMENTAL"
+      }
+    },
+    "GDB_333": {
+      "zones": [
+        "hand",
+        "deck"
+      ],
+      "filter": {
+        "any": [
+          {
+            "type": "WEAPON"
+          },
+          {
+            "mechanic": "EQUIPS_WEAPON"
+          }
+        ]
+      }
+    },
+    "GDB_439": {
+      "zones": [
+        "hand",
+        "deck"
+      ],
+      "filter": {
+        "type": "MINION"
+      }
+    },
+    "GDB_441": {
+      "zones": [
+        "hand",
+        "deck"
+      ],
+      "branches": [
+        {
+          "label": "option1",
+          "zones": [
+            "hand",
+            "deck"
+          ],
+          "filter": {
+            "mechanic": "RESTORE_HEALTH",
+            "excludeIds": [
+              "DAL_040",
+              "FP1_001",
+              "GDB_454",
+              "OG_147",
+              "TTN_039"
+            ]
+          }
+        },
+        {
+          "label": "option2",
+          "zones": [
+            "hand",
+            "deck"
+          ],
+          "filter": {
+            "type": "MINION"
+          }
+        }
+      ]
+    },
+    "GDB_444": {
+      "zones": [
+        "hand",
+        "deck"
+      ],
+      "filter": {
+        "race": "DRAENEI"
+      }
+    },
+    "GDB_448": {
+      "zones": [
+        "hand",
+        "deck"
+      ],
+      "filter": {
+        "type": "MINION",
+        "mechanic": "BATTLECRY"
+      }
+    },
+    "GDB_450": {
+      "zones": [
+        "hand",
+        "deck"
+      ],
+      "filter": {
+        "race": "DRAENEI"
+      }
+    },
+    "GDB_455": {
+      "zones": [
+        "hand",
+        "deck"
+      ],
+      "filter": {
+        "race": "DRAENEI"
+      }
+    },
+    "GDB_457": {
+      "zones": [
+        "hand",
+        "deck"
+      ],
+      "filter": {
+        "type": "MINION"
+      }
+    },
+    "GDB_460": {
+      "zones": [
+        "hand",
+        "deck"
+      ],
+      "filter": {
+        "type": "MINION"
+      }
+    },
+    "GDB_469": {
+      "zones": [
+        "hand",
+        "deck"
+      ],
+      "branches": [
+        {
+          "label": "option1",
+          "zones": [
+            "hand",
+            "deck"
+          ],
+          "filter": {
+            "type": "MINION",
+            "mechanic": "REBORN"
+          }
+        },
+        {
+          "label": "option2",
+          "zones": [
+            "hand",
+            "deck"
+          ],
+          "filter": {
+            "type": "MINION"
+          }
+        }
+      ]
+    },
+    "GDB_475": {
+      "zones": [
+        "hand",
+        "deck"
+      ],
+      "filter": {
+        "type": "MINION"
+      }
+    },
+    "GDB_720": {
+      "zones": [
+        "hand",
+        "deck"
+      ],
+      "filter": {
+        "race": "DRAENEI"
+      }
+    },
+    "GDB_722": {
+      "zones": [
+        "hand",
+        "deck"
+      ],
+      "filter": {
+        "race": "DRAENEI"
+      }
+    },
+    "GDB_841": {
+      "zones": [
+        "hand",
+        "deck"
+      ],
+      "filter": {
+        "any": [
+          {
+            "mechanic": "DISCOVER"
+          },
+          {
+            "all": [
+              {
+                "mechanic": "BATTLECRY"
+              },
+              {
+                "mechanic": "REF_DISCOVER"
+              }
+            ]
+          }
+        ]
+      }
+    },
+    "GDB_843": {
+      "zones": [
+        "hand",
+        "deck"
+      ],
+      "filter": {
+        "any": [
+          {
+            "mechanic": "DISCOVER"
+          },
+          {
+            "all": [
+              {
+                "mechanic": "BATTLECRY"
+              },
+              {
+                "mechanic": "REF_DISCOVER"
+              }
+            ]
+          }
+        ]
+      }
+    },
+    "GDB_861": {
+      "zones": [
+        "hand",
+        "deck"
+      ],
+      "filter": {
+        "race": "DRAENEI"
+      }
+    },
+    "GDB_875": {
+      "zones": [
+        "hand",
+        "deck"
+      ],
+      "filter": {
+        "mechanic": "COMBO"
+      }
+    },
+    "GDB_878": {
+      "zones": [
+        "hand",
+        "deck"
+      ],
+      "filter": {
+        "race": "MURLOC"
+      }
+    },
+    "GDB_881": {
+      "zones": [
+        "hand",
+        "deck"
+      ],
+      "filter": {
+        "mechanic": "COMBO"
+      }
+    },
+    "GIL_534": {
+      "zones": [
+        "hand",
+        "deck"
+      ],
+      "filter": {
+        "any": [
+          {
+            "type": "WEAPON"
+          },
+          {
+            "mechanic": "EQUIPS_WEAPON"
+          },
+          {
+            "mechanic": "GIVES_HERO_ATTACK"
+          }
+        ]
+      }
+    },
+    "GIL_601": {
+      "zones": [
+        "hand",
+        "deck"
+      ],
+      "filter": {
+        "race": "DRAGON"
+      }
+    },
+    "GVG_004": {
+      "zones": [
+        "hand",
+        "deck"
+      ],
+      "filter": {
+        "race": "MECHANICAL"
+      }
+    },
+    "GVG_005": {
+      "zones": [
+        "hand",
+        "deck"
+      ],
+      "filter": {
+        "type": "MINION"
+      }
+    },
+    "GVG_010": {
+      "zones": [
+        "hand",
+        "deck"
+      ],
+      "filter": {
+        "type": "SPELL",
+        "mechanic": "DEAL_DAMAGE"
+      }
+    },
+    "GVG_021": {
+      "zones": [
+        "hand",
+        "deck"
+      ],
+      "filter": {
+        "race": "DEMON"
+      }
+    },
+    "GVG_029": {
+      "zones": [
+        "hand",
+        "deck"
+      ],
+      "filter": {
+        "type": "MINION"
+      }
+    },
+    "GVG_035": {
+      "zones": [
+        "hand",
+        "deck"
+      ],
+      "filter": {
+        "race": "BEAST"
+      }
+    },
+    "GVG_040": {
+      "zones": [
+        "hand",
+        "deck"
+      ],
+      "filter": {
+        "race": "MURLOC"
+      }
+    },
+    "GVG_046": {
+      "zones": [
+        "hand",
+        "deck"
+      ],
+      "filter": {
+        "race": "BEAST"
+      }
+    },
+    "GVG_075": {
+      "zones": [
+        "hand",
+        "deck"
+      ],
+      "filter": {
+        "race": "PIRATE"
+      }
+    },
+    "ICC_052": {
+      "zones": [
+        "hand",
+        "deck"
+      ],
+      "filter": {
+        "mechanic": "DEATHRATTLE"
+      }
+    },
+    "ICC_092": {
+      "zones": [
+        "hand",
+        "deck"
+      ],
+      "filter": {
+        "type": "MINION"
+      }
+    },
+    "ICC_204": {
+      "zones": [
+        "hand",
+        "deck"
+      ],
+      "filter": {
+        "type": "SPELL",
+        "mechanic": "SECRET"
+      }
+    },
+    "ICC_238": {
+      "zones": [
+        "hand",
+        "deck"
+      ],
+      "filter": {
+        "type": "MINION"
+      }
+    },
+    "ICC_701": {
+      "zones": [
+        "hand",
+        "deck"
+      ],
+      "filter": {
+        "type": "SPELL",
+        "cost": 1
+      }
+    },
+    "ICC_858": {
+      "zones": [
+        "hand",
+        "deck"
+      ],
+      "filter": {
+        "type": "MINION",
+        "any": [
+          {
+            "mechanic": "DIVINE_SHIELD"
+          },
+          {
+            "mechanic": "GIVES_DIVINE_SHIELD"
+          }
+        ]
+      }
+    },
+    "JAIL_029": {
+      "zones": [
+        "hand",
+        "deck",
+        "play"
+      ],
+      "filter": {
+        "type": "MINION"
+      }
+    },
+    "JAIL_118": {
+      "zones": [
+        "hand",
+        "deck",
+        "play"
+      ],
+      "branches": [
+        {
+          "label": "option1",
+          "zones": [
+            "play"
+          ],
+          "filter": {
+            "type": "MINION",
+            "excludeClasses": [
+              "PALADIN"
+            ]
+          }
+        },
+        {
+          "label": "option2",
+          "zones": [
+            "hand",
+            "deck"
+          ],
+          "filter": {
+            "type": "MINION",
+            "excludeClasses": [
+              "PALADIN"
+            ]
+          }
+        }
+      ]
+    },
+    "JAIL_326": {
+      "zones": [
+        "hand",
+        "deck",
+        "play"
+      ],
+      "filter": {
+        "type": "MINION"
+      }
+    },
+    "JAIL_329": {
+      "zones": [
+        "hand",
+        "deck",
+        "play"
+      ],
+      "branches": [
+        {
+          "label": "option1",
+          "zones": [
+            "hand",
+            "deck",
+            "play"
+          ],
+          "filter": {
+            "type": "MINION",
+            "poolClasses": [
+              "PALADIN"
+            ]
+          }
+        },
+        {
+          "label": "option2",
+          "zones": [
+            "hand",
+            "deck"
+          ],
+          "filter": {
+            "any": [
+              {
+                "type": "WEAPON"
+              },
+              {
+                "mechanic": "EQUIPS_WEAPON"
+              },
+              {
+                "mechanic": "GIVES_HERO_ATTACK"
+              }
+            ]
+          }
+        }
+      ]
+    },
+    "JAIL_376": {
+      "zones": [
+        "hand",
+        "deck"
+      ],
+      "filter": {
+        "type": "MINION"
+      }
+    },
+    "JAIL_387": {
+      "zones": [
+        "hand",
+        "deck"
+      ],
+      "branches": [
+        {
+          "label": "option1",
+          "zones": [
+            "hand",
+            "deck"
+          ],
+          "filter": {
+            "type": "MINION"
+          }
+        },
+        {
+          "label": "option2",
+          "zones": [
+            "hand",
+            "deck"
+          ],
+          "filter": {
+            "type": "MINION",
+            "rarity": "LEGENDARY"
+          }
+        }
+      ]
+    },
+    "JAIL_395": {
+      "zones": [
+        "hand",
+        "deck",
+        "play"
+      ],
+      "filter": {
+        "type": "MINION",
+        "mechanic": "DEATHRATTLE"
+      }
+    },
+    "JAIL_432": {
+      "zones": [
+        "hand",
+        "deck"
+      ],
+      "filter": {
+        "mechanic": "COPIES_FROM_OPPONENT"
+      }
+    },
+    "JAIL_433": {
+      "zones": [
+        "hand",
+        "deck"
+      ],
+      "filter": {
+        "mechanic": "COPIES_FROM_OPPONENT"
+      }
+    },
+    "JAIL_446hp": {
+      "zones": [
+        "hand",
+        "deck",
+        "play"
+      ],
+      "filter": {
+        "type": "MINION"
+      }
+    },
+    "JAIL_447t": {
+      "zones": [
+        "hand",
+        "deck"
+      ],
+      "filter": {
+        "type": "MINION"
+      }
+    },
+    "JAIL_453": {
+      "zones": [
+        "hand",
+        "deck"
+      ],
+      "filter": {
+        "mechanic": "PREPARE"
+      }
+    },
+    "JAIL_455": {
+      "zones": [
+        "play"
+      ],
+      "filter": {
+        "type": "MINION"
+      }
+    },
+    "JAIL_457": {
+      "zones": [
+        "hand",
+        "deck"
+      ],
+      "filter": {
+        "type": "MINION"
+      }
+    },
+    "JAIL_503": {
+      "zones": [
+        "hand"
+      ],
+      "filter": {
+        "mechanic": "IS_COIN"
+      }
+    },
+    "JAIL_718": {
+      "zones": [
+        "hand",
+        "deck"
+      ],
+      "filter": {
+        "type": "SPELL"
+      }
+    },
+    "JAIL_721": {
+      "zones": [
+        "hand",
+        "deck"
+      ],
+      "filter": {
+        "any": [
+          {
+            "race": "DEMON"
+          },
+          {
+            "mechanic": "SUMMONS_DEMON"
+          }
+        ]
+      }
+    },
+    "JAIL_800hp1": {
+      "zones": [
+        "hand",
+        "deck"
+      ],
+      "filter": {
+        "type": "MINION"
+      }
+    },
+    "JAIL_800hp2": {
+      "zones": [
+        "hand",
+        "deck"
+      ],
+      "filter": {
+        "type": "MINION",
+        "mechanic": "BATTLECRY"
+      }
+    },
+    "JAIL_802": {
+      "zones": [
+        "hand",
+        "deck"
+      ],
+      "filter": {
+        "type": "MINION",
+        "mechanic": "BATTLECRY"
+      }
+    },
+    "JAIL_850": {
+      "zones": [
+        "hand",
+        "deck"
+      ],
+      "filter": {
+        "type": "MINION"
+      }
+    },
+    "JAIL_880": {
+      "zones": [
+        "hand",
+        "deck"
+      ],
+      "filter": {
+        "type": "MINION",
+        "mechanic": "DEATHRATTLE"
+      }
+    },
+    "JAIL_890": {
+      "zones": [
+        "hand",
+        "deck"
+      ],
+      "filter": {
+        "type": "MINION"
+      }
+    },
+    "JAIL_913": {
+      "zones": [
+        "hand",
+        "deck",
+        "play"
+      ],
+      "filter": {
+        "type": "MINION"
+      }
+    },
+    "JAIL_997": {
+      "zones": [
+        "hand",
+        "deck",
+        "play"
+      ],
+      "filter": {
+        "type": "MINION"
+      }
+    },
+    "JAIL_998": {
+      "zones": [
+        "hand",
+        "deck",
+        "play"
+      ],
+      "filter": {
+        "type": "MINION"
+      }
+    },
+    "JAM_005": {
+      "zones": [
+        "hand",
+        "deck"
+      ],
+      "filter": {
+        "type": "MINION",
+        "mechanic": "DEATHRATTLE"
+      }
+    },
+    "JAM_008": {
+      "zones": [
+        "hand",
+        "deck"
+      ],
+      "filter": {
+        "race": "UNDEAD"
+      }
+    },
+    "JAM_014": {
+      "zones": [
+        "hand",
+        "deck"
+      ],
+      "filter": {
+        "type": "MINION"
+      }
+    },
+    "JAM_035": {
+      "zones": [
+        "hand",
+        "deck"
+      ],
+      "filter": {
+        "any": [
+          {
+            "type": "WEAPON"
+          },
+          {
+            "mechanic": "EQUIPS_WEAPON"
+          }
+        ]
+      }
+    },
+    "KAR_006": {
+      "zones": [
+        "hand",
+        "deck"
+      ],
+      "filter": {
+        "type": "SPELL",
+        "mechanic": "SECRET"
+      }
+    },
+    "KAR_036": {
+      "zones": [
+        "hand",
+        "deck"
+      ],
+      "filter": {
+        "any": [
+          {
+            "type": "SPELL"
+          },
+          {
+            "mechanic": "GENERATES_SPELL"
+          }
+        ]
+      }
+    },
+    "KAR_041": {
+      "zones": [
+        "hand",
+        "deck"
+      ],
+      "filter": {
+        "type": "MINION"
+      }
+    },
+    "KAR_065": {
+      "zones": [
+        "hand",
+        "deck"
+      ],
+      "filter": {
+        "race": "BEAST"
+      }
+    },
+    "KAR_092": {
+      "zones": [
+        "hand",
+        "deck"
+      ],
+      "filter": {
+        "type": "SPELL",
+        "mechanic": "SECRET"
+      }
+    },
+    "LEG_RLK_710": {
+      "zones": [
+        "hand",
+        "deck"
+      ],
+      "filter": {
+        "type": "SPELL"
+      }
+    },
+    "LOE_019": {
+      "zones": [
+        "hand",
+        "deck"
+      ],
+      "filter": {
+        "type": "MINION",
+        "mechanic": "DEATHRATTLE"
+      }
+    },
+    "LOE_077": {
+      "zones": [
+        "hand",
+        "deck"
+      ],
+      "filter": {
+        "mechanic": "BATTLECRY"
+      }
+    },
+    "LOE_113": {
+      "zones": [
+        "hand",
+        "deck"
+      ],
+      "filter": {
+        "race": "MURLOC"
+      }
+    },
+    "LOOT_080t2": {
+      "zones": [
+        "hand",
+        "deck"
+      ],
+      "filter": {
+        "type": "SPELL",
+        "mechanic": "SECRET"
+      }
+    },
+    "LOOT_080t3": {
+      "zones": [
+        "hand",
+        "deck"
+      ],
+      "filter": {
+        "type": "SPELL",
+        "mechanic": "SECRET"
+      }
+    },
+    "LOOT_161": {
+      "zones": [
+        "hand",
+        "deck"
+      ],
+      "filter": {
+        "type": "MINION"
+      }
+    },
+    "LOOT_329": {
+      "zones": [
+        "hand",
+        "deck"
+      ],
+      "filter": {
+        "type": "MINION"
+      }
+    },
+    "LOOT_410": {
+      "zones": [
+        "hand",
+        "deck"
+      ],
+      "filter": {
+        "race": "DRAGON"
+      }
+    },
+    "LOOT_517": {
+      "zones": [
+        "hand",
+        "deck"
+      ],
+      "filter": {
+        "mechanic": "BATTLECRY"
+      }
+    },
+    "MAW_009t": {
+      "zones": [
+        "hand",
+        "deck",
+        "play"
+      ],
+      "filter": {
+        "race": "BEAST"
+      }
+    },
+    "MAW_023": {
+      "zones": [
+        "hand",
+        "deck"
+      ],
+      "filter": {
+        "mechanic": "COPIES_FROM_OPPONENT"
+      }
+    },
+    "MAW_031": {
+      "zones": [
+        "hand",
+        "deck"
+      ],
+      "filter": {
+        "mechanic": "INFUSE"
+      }
+    },
+    "MAW_101": {
+      "zones": [
+        "hand",
+        "deck"
+      ],
+      "filter": {
+        "type": "SPELL",
+        "mechanic": "SECRET"
+      }
+    },
+    "MEND_044": {
+      "zones": [
+        "hand",
+        "deck"
+      ],
+      "filter": {
+        "type": "MINION"
+      }
+    },
+    "MEND_300": {
+      "zones": [
+        "hand",
+        "deck"
+      ],
+      "filter": {
+        "ids": [
+          "CORE_NEW1_031",
+          "NEW1_031",
+          "VAN_NEW1_031",
+          "OG_211",
+          "CORE_OG_211",
+          "LOOT_217",
+          "NEW1_034",
+          "NEW1_032",
+          "NEW1_033",
+          "MEND_300",
+          "MEND_303",
+          "MEND_307",
+          "MEND_304",
+          "MEND_301",
+          "EDR_853"
+        ]
+      }
+    },
+    "MEND_303": {
+      "zones": [
+        "hand",
+        "deck"
+      ],
+      "filter": {
+        "ids": [
+          "CORE_NEW1_031",
+          "NEW1_031",
+          "VAN_NEW1_031",
+          "OG_211",
+          "CORE_OG_211",
+          "LOOT_217",
+          "NEW1_034",
+          "NEW1_032",
+          "NEW1_033",
+          "MEND_300",
+          "MEND_303",
+          "MEND_307",
+          "MEND_304",
+          "MEND_301",
+          "EDR_853"
+        ]
+      }
+    },
+    "MEND_305": {
+      "zones": [
+        "hand",
+        "deck"
+      ],
+      "filter": {
+        "race": "BEAST"
+      }
+    },
+    "MEND_307": {
+      "zones": [
+        "hand",
+        "deck"
+      ],
+      "filter": {
+        "ids": [
+          "CORE_NEW1_031",
+          "NEW1_031",
+          "VAN_NEW1_031",
+          "OG_211",
+          "CORE_OG_211",
+          "LOOT_217",
+          "NEW1_034",
+          "NEW1_032",
+          "NEW1_033",
+          "MEND_300",
+          "MEND_303",
+          "MEND_307",
+          "MEND_304",
+          "MEND_301",
+          "EDR_853"
+        ]
+      }
+    },
+    "MEND_804": {
+      "zones": [
+        "hand",
+        "deck"
+      ],
+      "filter": {
+        "ids": [
+          "CS2_101t",
+          "VAN_CS2_101t",
+          "CS2_101t2",
+          "CS2_101t3",
+          "CS2_101t4",
+          "CS2_101t5",
+          "CS2_101t6",
+          "CS2_101t7",
+          "CS2_101t8",
+          "MEND_802",
+          "MEND_900",
+          "MEND_800",
+          "MEND_801",
+          "MEND_803",
+          "MEND_804",
+          "OG_273"
+        ]
+      }
+    },
+    "MIS_101": {
+      "zones": [
+        "hand",
+        "deck"
+      ],
+      "filter": {
+        "mechanic": "SPEND_CORPSE"
+      }
+    },
+    "MIS_709": {
+      "zones": [
+        "hand",
+        "deck"
+      ],
+      "filter": {
+        "any": [
+          {
+            "type": "SPELL",
+            "spellSchool": "HOLY"
+          },
+          {
+            "mechanic": "GENERATES_HOLY_SPELL"
+          }
+        ]
+      }
+    },
+    "MIS_710": {
+      "zones": [
+        "hand",
+        "deck"
+      ],
+      "filter": {
+        "any": [
+          {
+            "type": "WEAPON"
+          },
+          {
+            "mechanic": "EQUIPS_WEAPON"
+          },
+          {
+            "mechanic": "GIVES_HERO_ATTACK"
+          }
+        ]
+      }
+    },
+    "MIS_902": {
+      "zones": [
+        "hand",
+        "deck"
+      ],
+      "filter": {
+        "race": "MECHANICAL"
+      }
+    },
+    "NEW1_018": {
+      "zones": [
+        "hand",
+        "deck"
+      ],
+      "filter": {
+        "any": [
+          {
+            "type": "WEAPON"
+          },
+          {
+            "mechanic": "EQUIPS_WEAPON"
+          }
+        ]
+      }
+    },
+    "NEW1_027": {
+      "zones": [
+        "hand",
+        "deck"
+      ],
+      "filter": {
+        "race": "PIRATE"
+      }
+    },
+    "NX2_002": {
+      "zones": [
+        "hand",
+        "deck"
+      ],
+      "filter": {
+        "any": [
+          {
+            "type": "SPELL"
+          },
+          {
+            "mechanic": "GENERATES_SPELL"
+          }
+        ]
+      }
+    },
+    "NX2_028": {
+      "zones": [
+        "hand",
+        "deck"
+      ],
+      "filter": {
+        "any": [
+          {
+            "type": "WEAPON"
+          },
+          {
+            "mechanic": "EQUIPS_WEAPON"
+          },
+          {
+            "mechanic": "GIVES_HERO_ATTACK"
+          }
+        ]
+      }
+    },
+    "NX2_035": {
+      "zones": [
+        "hand",
+        "deck"
+      ],
+      "filter": {
+        "any": [
+          {
+            "type": "SPELL"
+          },
+          {
+            "mechanic": "GENERATES_SPELL"
+          }
+        ]
+      }
+    },
+    "OG_291": {
+      "zones": [
+        "hand",
+        "deck"
+      ],
+      "filter": {
+        "type": "MINION"
+      }
+    },
+    "OG_292": {
+      "zones": [
+        "hand",
+        "deck"
+      ],
+      "filter": {
+        "type": "MINION",
+        "mechanic": "DEATHRATTLE"
+      }
+    },
+    "OG_310": {
+      "zones": [
+        "hand",
+        "deck"
+      ],
+      "filter": {
+        "type": "MINION",
+        "maxHealth": 1
+      }
+    },
+    "OG_313": {
+      "zones": [
+        "hand",
+        "deck"
+      ],
+      "filter": {
+        "race": "BEAST"
+      }
+    },
+    "ONY_026": {
+      "zones": [
+        "hand",
+        "deck"
+      ],
+      "branches": [
+        {
+          "label": "option1",
+          "zones": [
+            "hand",
+            "deck"
+          ],
+          "filter": {
+            "type": "SPELL",
+            "any": [
+              {
+                "spellSchool": "HOLY"
+              },
+              {
+                "mechanic": "GENERATES_HOLY_SPELL"
+              }
+            ]
+          }
+        },
+        {
+          "label": "option2",
+          "zones": [
+            "hand",
+            "deck"
+          ],
+          "filter": {
+            "any": [
+              {
+                "type": "SPELL",
+                "spellSchool": "SHADOW"
+              },
+              {
+                "type": "SPELL",
+                "mechanic": "GENERATES_SHADOW_SPELL"
+              },
+              {
+                "ids": [
+                  "WORK_017"
+                ]
+              }
+            ]
+          }
+        }
+      ]
+    },
+    "REV_011": {
+      "zones": [
+        "hand",
+        "deck"
+      ],
+      "filter": {
+        "mechanic": "COPIES_FROM_OPPONENT"
+      }
+    },
+    "REV_242": {
+      "zones": [
+        "hand",
+        "deck"
+      ],
+      "filter": {
+        "mechanic": "IMP"
+      }
+    },
+    "REV_245": {
+      "zones": [
+        "hand",
+        "deck"
+      ],
+      "filter": {
+        "type": "MINION",
+        "mechanic": "IMP"
+      }
+    },
+    "REV_332": {
+      "zones": [
+        "hand",
+        "deck"
+      ],
+      "filter": {
+        "type": "MINION"
+      }
+    },
+    "REV_338": {
+      "zones": [
+        "hand",
+        "deck"
+      ],
+      "filter": {
+        "type": "MINION"
+      }
+    },
+    "REV_351": {
+      "zones": [
+        "hand",
+        "deck"
+      ],
+      "filter": {
+        "race": "BEAST"
+      }
+    },
+    "REV_374": {
+      "zones": [
+        "hand",
+        "deck"
+      ],
+      "filter": {
+        "any": [
+          {
+            "type": "SPELL",
+            "spellSchool": "SHADOW"
+          },
+          {
+            "type": "SPELL",
+            "mechanic": "GENERATES_SHADOW_SPELL"
+          },
+          {
+            "ids": [
+              "WORK_017"
+            ]
+          }
+        ]
+      }
+    },
+    "REV_829": {
+      "zones": [
+        "hand",
+        "deck"
+      ],
+      "filter": {
+        "type": "SPELL",
+        "mechanic": "SECRET"
+      }
+    },
+    "REV_841": {
+      "zones": [
+        "hand",
+        "deck"
+      ],
+      "filter": {
+        "mechanic": "SECRET"
+      }
+    },
+    "REV_900": {
+      "zones": [
+        "hand",
+        "deck"
+      ],
+      "filter": {
+        "mechanic": "SECRET"
+      }
+    },
+    "REV_921": {
+      "zones": [
+        "hand",
+        "deck"
+      ],
+      "filter": {
+        "race": "TOTEM"
+      }
+    },
+    "REV_959": {
+      "zones": [
+        "hand",
+        "deck"
+      ],
+      "filter": {
+        "mechanic": "SECRET"
+      }
+    },
+    "REV_961": {
+      "zones": [
+        "hand"
+      ],
+      "filter": {
+        "poolClasses": [
+          "PALADIN"
+        ]
+      }
+    },
+    "RLK_119": {
+      "zones": [
+        "hand",
+        "deck"
+      ],
+      "filter": {
+        "race": "UNDEAD"
+      }
+    },
+    "RLK_121": {
+      "zones": [
+        "hand",
+        "deck"
+      ],
+      "filter": {
+        "race": "UNDEAD"
+      }
+    },
+    "RLK_123": {
+      "zones": [
+        "hand",
+        "deck"
+      ],
+      "filter": {
+        "race": "UNDEAD"
+      }
+    },
+    "RLK_207": {
+      "zones": [
+        "hand",
+        "deck"
+      ],
+      "filter": {
+        "mechanic": "OUTCAST"
+      }
+    },
+    "RLK_512": {
+      "zones": [
+        "hand",
+        "deck"
+      ],
+      "filter": {
+        "any": [
+          {
+            "type": "SPELL"
+          },
+          {
+            "mechanic": "GENERATES_SPELL"
+          }
+        ]
+      }
+    },
+    "RLK_527": {
+      "zones": [
+        "hand",
+        "deck"
+      ],
+      "filter": {
+        "race": "DRAGON"
+      }
+    },
+    "RLK_529": {
+      "zones": [
+        "hand",
+        "deck"
+      ],
+      "filter": {
+        "race": "UNDEAD"
+      }
+    },
+    "RLK_536": {
+      "zones": [
+        "hand",
+        "deck"
+      ],
+      "filter": {
+        "mechanic": "DEATHRATTLE"
+      }
+    },
+    "RLK_537": {
+      "zones": [
+        "hand",
+        "deck"
+      ],
+      "filter": {
+        "race": "UNDEAD"
+      }
+    },
+    "RLK_540": {
+      "zones": [
+        "hand",
+        "deck"
+      ],
+      "filter": {
+        "type": "MINION",
+        "race": "UNDEAD"
+      }
+    },
+    "RLK_541": {
+      "zones": [
+        "hand",
+        "deck"
+      ],
+      "filter": {
+        "any": [
+          {
+            "type": "SPELL",
+            "spellSchool": "ARCANE"
+          },
+          {
+            "mechanic": "GENERATES_ARCANE_SPELL"
+          }
+        ]
+      }
+    },
+    "RLK_567": {
+      "zones": [
+        "hand",
+        "deck"
+      ],
+      "filter": {
+        "any": [
+          {
+            "type": "SPELL"
+          },
+          {
+            "mechanic": "GENERATES_SPELL"
+          }
+        ]
+      }
+    },
+    "RLK_592": {
+      "zones": [
+        "hand",
+        "deck"
+      ],
+      "filter": {
+        "race": "UNDEAD"
+      }
+    },
+    "RLK_609": {
+      "zones": [
+        "hand",
+        "deck"
+      ],
+      "filter": {
+        "any": [
+          {
+            "type": "SPELL",
+            "spellSchool": "FIRE"
+          },
+          {
+            "mechanic": "GENERATES_FIRE_SPELL"
+          }
+        ]
+      }
+    },
+    "RLK_655": {
+      "zones": [
+        "hand",
+        "deck"
+      ],
+      "filter": {
+        "race": "UNDEAD"
+      }
+    },
+    "RLK_658": {
+      "zones": [
+        "hand",
+        "deck"
+      ],
+      "filter": {
+        "race": "UNDEAD"
+      }
+    },
+    "RLK_659": {
+      "zones": [
+        "hand",
+        "deck"
+      ],
+      "filter": {
+        "type": "MINION"
+      }
+    },
+    "RLK_710": {
+      "zones": [
+        "hand",
+        "deck"
+      ],
+      "filter": {
+        "type": "SPELL"
+      }
+    },
+    "RLK_711": {
+      "zones": [
+        "hand",
+        "deck"
+      ],
+      "filter": {
+        "type": "MINION"
+      }
+    },
+    "RLK_814": {
+      "zones": [
+        "hand",
+        "deck"
+      ],
+      "filter": {
+        "any": [
+          {
+            "type": "SPELL",
+            "spellSchool": "SHADOW"
+          },
+          {
+            "mechanic": "GENERATES_SHADOW_SPELL"
+          },
+          {
+            "ids": [
+              "WORK_017"
+            ]
+          }
+        ]
+      }
+    },
+    "RLK_815": {
+      "zones": [
+        "hand",
+        "deck"
+      ],
+      "filter": {
+        "race": "UNDEAD"
+      }
+    },
+    "RLK_823": {
+      "zones": [
+        "hand",
+        "deck"
+      ],
+      "filter": {
+        "race": "UNDEAD"
+      }
+    },
+    "RLK_824": {
+      "zones": [
+        "hand",
+        "deck"
+      ],
+      "filter": {
+        "race": "UNDEAD"
+      }
+    },
+    "RLK_826": {
+      "zones": [
+        "hand",
+        "deck"
+      ],
+      "filter": {
+        "type": "SPELL",
+        "any": [
+          {
+            "spellSchool": "ARCANE"
+          },
+          {
+            "mechanic": "GENERATES_ARCANE_SPELL"
+          }
+        ]
+      }
+    },
+    "RLK_827": {
+      "zones": [
+        "hand",
+        "deck"
+      ],
+      "filter": {
+        "any": [
+          {
+            "type": "WEAPON"
+          },
+          {
+            "mechanic": "EQUIPS_WEAPON"
+          },
+          {
+            "mechanic": "GIVES_HERO_ATTACK"
+          }
+        ]
+      }
+    },
+    "RLK_828": {
+      "zones": [
+        "hand",
+        "deck",
+        "play"
+      ],
+      "filter": {
+        "type": "MINION"
+      }
+    },
+    "RLK_829": {
+      "zones": [
+        "hand",
+        "deck"
+      ],
+      "filter": {
+        "race": "UNDEAD"
+      }
+    },
+    "RLK_915": {
+      "zones": [
+        "hand",
+        "deck"
+      ],
+      "filter": {
+        "race": "DRAGON"
+      }
+    },
+    "RLK_916": {
+      "zones": [
+        "hand",
+        "deck"
+      ],
+      "filter": {
+        "race": "DRAGON"
+      }
+    },
+    "RLK_927": {
+      "zones": [
+        "hand",
+        "deck"
+      ],
+      "filter": {
+        "type": "MINION",
+        "poolClasses": [
+          "PALADIN"
+        ]
+      }
+    },
+    "RLK_957": {
+      "zones": [
+        "hand",
+        "deck"
+      ],
+      "filter": {
+        "race": "UNDEAD"
+      }
+    },
+    "RLK_958": {
+      "zones": [
+        "hand",
+        "deck"
+      ],
+      "filter": {
+        "race": "UNDEAD"
+      }
+    },
+    "SCH_301": {
+      "zones": [
+        "hand",
+        "deck"
+      ],
+      "filter": {
+        "type": "SPELL",
+        "mechanic": "DEAL_DAMAGE"
+      }
+    },
+    "SCH_352": {
+      "zones": [
+        "hand",
+        "deck"
+      ],
+      "filter": {
+        "type": "MINION"
+      }
+    },
+    "SCH_513": {
+      "zones": [
+        "hand",
+        "deck"
+      ],
+      "filter": {
+        "any": [
+          {
+            "mechanic": "RESTORE_HEALTH",
+            "excludeIds": [
+              "DAL_040",
+              "FP1_001",
+              "GDB_454",
+              "OG_147"
+            ]
+          },
+          {
+            "mechanic": "LIFESTEAL"
+          }
+        ]
+      }
+    },
+    "SCH_519": {
+      "zones": [
+        "hand",
+        "deck"
+      ],
+      "filter": {
+        "any": [
+          {
+            "type": "WEAPON"
+          },
+          {
+            "mechanic": "EQUIPS_WEAPON"
+          }
+        ]
+      }
+    },
+    "SCH_530": {
+      "zones": [
+        "hand",
+        "deck"
+      ],
+      "filter": {
+        "mechanic": "SPELLPOWER"
+      }
+    },
+    "SCH_609": {
+      "zones": [
+        "hand",
+        "deck",
+        "play"
+      ],
+      "filter": {
+        "type": "MINION"
+      }
+    },
+    "SCH_613": {
+      "zones": [
+        "hand",
+        "deck"
+      ],
+      "filter": {
+        "type": "SPELL",
+        "minCost": 5
+      }
+    },
+    "SCH_702": {
+      "zones": [
+        "hand",
+        "deck"
+      ],
+      "filter": {
+        "race": "DEMON"
+      }
+    },
+    "SC_020": {
+      "zones": [
+        "hand",
+        "deck"
+      ],
+      "filter": {
+        "type": "LOCATION"
+      }
+    },
+    "SC_023": {
+      "zones": [
+        "hand",
+        "deck"
+      ],
+      "filter": {
+        "type": "LOCATION"
+      }
+    },
+    "SC_412t": {
+      "zones": [
+        "hand",
+        "deck"
+      ],
+      "filter": {
+        "type": "MINION"
+      }
+    },
+    "SW_012": {
+      "zones": [
+        "hand",
+        "deck"
+      ],
+      "filter": {
+        "any": [
+          {
+            "type": "SPELL",
+            "spellSchool": "SHADOW"
+          },
+          {
+            "mechanic": "GENERATES_SHADOW_SPELL"
+          },
+          {
+            "ids": [
+              "WORK_017"
+            ]
+          }
+        ]
+      }
+    },
+    "SW_025": {
+      "zones": [
+        "hand",
+        "deck"
+      ],
+      "filter": {
+        "type": "MINION",
+        "mechanic": "BATTLECRY"
+      }
+    },
+    "SW_027": {
+      "zones": [
+        "hand",
+        "deck"
+      ],
+      "filter": {
+        "race": "PIRATE"
+      }
+    },
+    "SW_032": {
+      "zones": [
+        "hand",
+        "deck"
+      ],
+      "filter": {
+        "race": "ELEMENTAL"
+      }
+    },
+    "SW_048": {
+      "zones": [
+        "hand",
+        "deck"
+      ],
+      "filter": {
+        "type": "MINION",
+        "any": [
+          {
+            "mechanic": "DIVINE_SHIELD"
+          },
+          {
+            "mechanic": "GIVES_DIVINE_SHIELD"
+          }
+        ]
+      }
+    },
+    "SW_419": {
+      "zones": [
+        "hand",
+        "deck"
+      ],
+      "filter": {
+        "type": "MINION",
+        "maxCost": 2
+      }
+    },
+    "SW_462": {
+      "zones": [
+        "hand",
+        "deck"
+      ],
+      "filter": {
+        "any": [
+          {
+            "type": "SPELL",
+            "spellSchool": "FIRE"
+          },
+          {
+            "mechanic": "GENERATES_FIRE_SPELL"
+          }
+        ]
+      }
+    },
+    "TID_002": {
+      "zones": [
+        "hand",
+        "deck"
+      ],
+      "filter": {
+        "any": [
+          {
+            "type": "SPELL",
+            "spellSchool": "NATURE"
+          },
+          {
+            "mechanic": "GENERATES_NATURE_SPELL"
+          }
+        ]
+      }
+    },
+    "TID_003": {
+      "zones": [
+        "hand",
+        "deck"
+      ],
+      "filter": {
+        "race": "MURLOC"
+      }
+    },
+    "TID_004": {
+      "zones": [
+        "hand",
+        "deck"
+      ],
+      "filter": {
+        "race": "MURLOC"
+      }
+    },
+    "TID_074": {
+      "zones": [
+        "hand",
+        "deck"
+      ],
+      "filter": {
+        "any": [
+          {
+            "type": "SPELL"
+          },
+          {
+            "mechanic": "GENERATES_SPELL"
+          }
+        ]
+      }
+    },
+    "TID_078": {
+      "zones": [
+        "hand",
+        "deck"
+      ],
+      "filter": {
+        "type": "MINION",
+        "mechanic": "DEATHRATTLE"
+      }
+    },
+    "TID_085": {
+      "zones": [
+        "hand",
+        "deck"
+      ],
+      "filter": {
+        "any": [
+          {
+            "type": "SPELL",
+            "spellSchool": "HOLY"
+          },
+          {
+            "mechanic": "GENERATES_HOLY_SPELL"
+          }
+        ]
+      }
+    },
+    "TID_706": {
+      "zones": [
+        "hand",
+        "deck"
+      ],
+      "filter": {
+        "any": [
+          {
+            "type": "SPELL",
+            "spellSchool": "FEL"
+          },
+          {
+            "mechanic": "GENERATES_FEL_SPELL"
+          }
+        ]
+      }
+    },
+    "TIME_019": {
+      "zones": [
+        "hand",
+        "deck"
+      ],
+      "filter": {
+        "mechanic": "PALADIN_AURA"
+      }
+    },
+    "TIME_022": {
+      "zones": [
+        "hand",
+        "deck"
+      ],
+      "filter": {
+        "excludeIds": [
+          "TIME_022"
+        ],
+        "any": [
+          {
+            "mechanic": "DORMANT"
+          },
+          {
+            "mechanic": "REF_DORMANT"
+          }
+        ]
+      }
+    },
+    "TIME_030": {
+      "zones": [
+        "hand",
+        "deck"
+      ],
+      "filter": {
+        "type": "MINION"
+      }
+    },
+    "TIME_062": {
+      "zones": [
+        "hand",
+        "deck"
+      ],
+      "filter": {
+        "race": "DRAGON"
+      }
+    },
+    "TIME_064": {
+      "zones": [
+        "hand",
+        "deck"
+      ],
+      "filter": {
+        "any": [
+          {
+            "mechanic": "BATTLECRY"
+          },
+          {
+            "mechanic": "DEATHRATTLE"
+          },
+          {
+            "mechanic": "END_OF_TURN",
+            "excludeIds": [
+              "TIME_706"
+            ]
+          }
+        ]
+      }
+    },
+    "TIME_100": {
+      "zones": [
+        "hand",
+        "deck"
+      ],
+      "filter": {
+        "type": "MINION"
+      }
+    },
+    "TIME_213": {
+      "zones": [
+        "hand",
+        "deck"
+      ],
+      "filter": {
+        "any": [
+          {
+            "type": "SPELL",
+            "spellSchool": "NATURE"
+          },
+          {
+            "mechanic": "GENERATES_NATURE_SPELL"
+          }
+        ]
+      }
+    },
+    "TIME_214": {
+      "zones": [
+        "hand",
+        "deck"
+      ],
+      "filter": {
+        "type": "SPELL",
+        "mechanic": "DEAL_DAMAGE",
+        "spellSchool": "NATURE"
+      }
+    },
+    "TIME_428": {
+      "zones": [
+        "hand",
+        "deck"
+      ],
+      "filter": {
+        "type": "MINION"
+      }
+    },
+    "TIME_429": {
+      "zones": [
+        "hand",
+        "deck"
+      ],
+      "filter": {
+        "type": "MINION"
+      }
+    },
+    "TIME_447": {
+      "zones": [
+        "hand",
+        "deck"
+      ],
+      "filter": {
+        "type": "MINION"
+      }
+    },
+    "TIME_614": {
+      "zones": [
+        "hand",
+        "deck"
+      ],
+      "filter": {
+        "any": [
+          {
+            "mechanic": "RESTORE_HEALTH",
+            "excludeIds": [
+              "DAL_040",
+              "FP1_001",
+              "GDB_454",
+              "OG_147"
+            ]
+          },
+          {
+            "mechanic": "LIFESTEAL"
+          },
+          {
+            "type": "WEAPON"
+          },
+          {
+            "mechanic": "EQUIPS_WEAPON"
+          },
+          {
+            "mechanic": "GIVES_HERO_ATTACK"
+          },
+          {
+            "mechanic": "COSTS_HEALTH"
+          }
+        ]
+      }
+    },
+    "TIME_702": {
+      "zones": [
+        "hand",
+        "deck"
+      ],
+      "filter": {
+        "type": "MINION"
+      }
+    },
+    "TIME_871": {
+      "zones": [
+        "hand",
+        "deck"
+      ],
+      "filter": {
+        "type": "MINION"
+      }
+    },
+    "TLC_220": {
+      "zones": [
+        "hand",
+        "deck"
+      ],
+      "filter": {
+        "race": "ELEMENTAL"
+      }
+    },
+    "TLC_224": {
+      "zones": [
+        "hand",
+        "deck"
+      ],
+      "filter": {
+        "any": [
+          {
+            "type": "SPELL",
+            "spellSchool": "FIRE"
+          },
+          {
+            "mechanic": "GENERATES_FIRE_SPELL"
+          }
+        ]
+      }
+    },
+    "TLC_228": {
+      "zones": [
+        "hand",
+        "deck"
+      ],
+      "filter": {
+        "race": "ELEMENTAL"
+      }
+    },
+    "TLC_233": {
+      "zones": [
+        "hand",
+        "deck",
+        "play"
+      ],
+      "filter": {
+        "type": "MINION",
+        "maxAttack": 2
+      }
+    },
+    "TLC_254": {
+      "zones": [
+        "hand",
+        "deck"
+      ],
+      "filter": {
+        "type": "MINION",
+        "hasRace": true
+      }
+    },
+    "TLC_256": {
+      "zones": [
+        "hand",
+        "deck"
+      ],
+      "filter": {
+        "any": [
+          {
+            "type": "SPELL"
+          },
+          {
+            "mechanic": "GENERATES_SPELL"
+          }
+        ]
+      }
+    },
+    "TLC_257": {
+      "zones": [
+        "hand",
+        "deck"
+      ],
+      "filter": {
+        "type": "MINION"
+      }
+    },
+    "TLC_365": {
+      "zones": [
+        "hand",
+        "deck"
+      ],
+      "filter": {
+        "any": [
+          {
+            "mechanic": "DISCOVER"
+          },
+          {
+            "all": [
+              {
+                "mechanic": "BATTLECRY"
+              },
+              {
+                "mechanic": "REF_DISCOVER"
+              }
+            ]
+          }
+        ]
+      }
+    },
+    "TLC_450": {
+      "zones": [
+        "hand",
+        "deck"
+      ],
+      "filter": {
+        "mechanic": "REF_TEMPORARY",
+        "excludeIds": [
+          "TLC_446",
+          "TLC_450"
+        ]
+      }
+    },
+    "TLC_460t": {
+      "zones": [
+        "hand",
+        "deck"
+      ],
+      "filter": {
+        "any": [
+          {
+            "mechanic": "DISCOVER"
+          },
+          {
+            "all": [
+              {
+                "mechanic": "BATTLECRY"
+              },
+              {
+                "mechanic": "REF_DISCOVER"
+              }
+            ]
+          }
+        ]
+      }
+    },
+    "TLC_483": {
+      "zones": [
+        "hand",
+        "deck"
+      ],
+      "filter": {
+        "any": [
+          {
+            "mechanic": "DISCOVER"
+          },
+          {
+            "all": [
+              {
+                "mechanic": "BATTLECRY"
+              },
+              {
+                "mechanic": "REF_DISCOVER"
+              }
+            ]
+          }
+        ]
+      }
+    },
+    "TLC_601": {
+      "zones": [
+        "hand",
+        "deck"
+      ],
+      "filter": {
+        "mechanic": "GIVES_ARMOR"
+      }
+    },
+    "TLC_817t": {
+      "zones": [
+        "hand",
+        "deck"
+      ],
+      "filter": {
+        "any": [
+          {
+            "type": "SPELL",
+            "spellSchool": "HOLY"
+          },
+          {
+            "mechanic": "GENERATES_HOLY_SPELL"
+          }
+        ]
+      }
+    },
+    "TLC_817t2": {
+      "zones": [
+        "hand",
+        "deck"
+      ],
+      "filter": {
+        "any": [
+          {
+            "type": "SPELL",
+            "spellSchool": "SHADOW"
+          },
+          {
+            "mechanic": "GENERATES_SHADOW_SPELL"
+          },
+          {
+            "ids": [
+              "WORK_017"
+            ]
+          }
+        ]
+      }
+    },
+    "TLC_819": {
+      "zones": [
+        "hand",
+        "deck"
+      ],
+      "branches": [
+        {
+          "label": "option1",
+          "zones": [
+            "hand",
+            "deck"
+          ],
+          "filter": {
+            "any": [
+              {
+                "type": "SPELL",
+                "spellSchool": "HOLY"
+              },
+              {
+                "mechanic": "GENERATES_HOLY_SPELL"
+              }
+            ]
+          }
+        },
+        {
+          "label": "option2",
+          "zones": [
+            "hand",
+            "deck"
+          ],
+          "filter": {
+            "any": [
+              {
+                "type": "SPELL",
+                "spellSchool": "SHADOW"
+              },
+              {
+                "mechanic": "GENERATES_SHADOW_SPELL"
+              },
+              {
+                "ids": [
+                  "WORK_017"
+                ]
+              }
+            ]
+          }
+        }
+      ]
+    },
+    "TLC_822": {
+      "zones": [
+        "hand",
+        "deck"
+      ],
+      "filter": {
+        "race": "BEAST"
+      }
+    },
+    "TLC_823": {
+      "zones": [
+        "hand",
+        "deck"
+      ],
+      "filter": {
+        "race": "BEAST"
+      }
+    },
+    "TLC_828": {
+      "zones": [
+        "hand",
+        "deck",
+        "play"
+      ],
+      "filter": {
+        "race": "BEAST"
+      }
+    },
+    "TLC_836": {
+      "zones": [
+        "hand",
+        "deck"
+      ],
+      "branches": [
+        {
+          "label": "option1",
+          "zones": [
+            "hand",
+            "deck"
+          ],
+          "filter": {
+            "type": "MINION",
+            "cost": 1
+          }
+        },
+        {
+          "label": "option2",
+          "zones": [
+            "hand",
+            "deck"
+          ],
+          "filter": {
+            "cost": 1,
+            "any": [
+              {
+                "type": "SPELL"
+              },
+              {
+                "mechanic": "GENERATES_SPELL"
+              }
+            ]
+          }
+        }
+      ]
+    },
+    "TLC_EVENT_400": {
+      "zones": [
+        "hand",
+        "deck"
+      ],
+      "filter": {
+        "any": [
+          {
+            "race": "BEAST"
+          },
+          {
+            "race": "UNDEAD"
+          }
+        ]
+      }
+    },
+    "TOY_340t1": {
+      "zones": [
+        "hand",
+        "deck"
+      ],
+      "filter": {
+        "any": [
+          {
+            "type": "SPELL"
+          },
+          {
+            "mechanic": "GENERATES_SPELL"
+          }
+        ]
+      }
+    },
+    "TOY_350": {
+      "zones": [
+        "hand",
+        "deck"
+      ],
+      "filter": {
+        "race": "BEAST"
+      }
+    },
+    "TOY_359": {
+      "zones": [
+        "hand",
+        "deck"
+      ],
+      "filter": {
+        "race": "BEAST"
+      }
+    },
+    "TOY_390": {
+      "zones": [
+        "hand",
+        "deck"
+      ],
+      "filter": {
+        "type": "SPELL"
+      }
+    },
+    "TOY_501t": {
+      "zones": [
+        "hand",
+        "deck"
+      ],
+      "filter": {
+        "mechanic": "BATTLECRY"
+      }
+    },
+    "TOY_505": {
+      "zones": [
+        "hand",
+        "deck"
+      ],
+      "filter": {
+        "race": "PIRATE"
+      }
+    },
+    "TOY_511": {
+      "zones": [
+        "hand",
+        "deck"
+      ],
+      "filter": {
+        "race": "PIRATE"
+      }
+    },
+    "TOY_515": {
+      "zones": [
+        "hand",
+        "deck"
+      ],
+      "filter": {
+        "type": "MINION",
+        "cost": 1
+      }
+    },
+    "TOY_518": {
+      "zones": [
+        "hand",
+        "deck"
+      ],
+      "filter": {
+        "race": "PIRATE"
+      }
+    },
+    "TOY_603": {
+      "zones": [
+        "hand",
+        "deck"
+      ],
+      "filter": {
+        "race": "MECHANICAL"
+      }
+    },
+    "TOY_604t": {
+      "zones": [
+        "hand",
+        "deck"
+      ],
+      "filter": {
+        "race": "MECHANICAL",
+        "mechanic": "DEATHRATTLE"
+      }
+    },
+    "TOY_651": {
+      "zones": [
+        "hand",
+        "deck"
+      ],
+      "filter": {
+        "mechanic": "GIVES_ARMOR"
+      }
+    },
+    "TOY_801b": {
+      "zones": [
+        "hand",
+        "deck"
+      ],
+      "filter": {
+        "type": "SPELL",
+        "mechanic": "DEAL_DAMAGE"
+      }
+    },
+    "TOY_807": {
+      "zones": [
+        "hand",
+        "deck"
+      ],
+      "filter": {
+        "any": [
+          {
+            "type": "SPELL",
+            "mechanic": "DEAL_DAMAGE"
+          },
+          {
+            "mechanic": "SPELLPOWER"
+          }
+        ]
+      }
+    },
+    "TOY_810": {
+      "zones": [
+        "hand",
+        "deck"
+      ],
+      "filter": {
+        "type": "MINION"
+      }
+    },
+    "TOY_821": {
+      "zones": [
+        "hand",
+        "deck"
+      ],
+      "filter": {
+        "any": [
+          {
+            "type": "SPELL",
+            "spellSchool": "FROST"
+          },
+          {
+            "mechanic": "GENERATES_FROST_SPELL"
+          }
+        ]
+      }
+    },
+    "TOY_825t2": {
+      "zones": [
+        "hand",
+        "deck"
+      ],
+      "filter": {
+        "race": "UNDEAD"
+      }
+    },
+    "TOY_828t": {
+      "zones": [
+        "hand",
+        "deck"
+      ],
+      "filter": {
+        "race": "UNDEAD"
+      }
+    },
+    "TOY_877": {
+      "zones": [
+        "hand",
+        "deck"
+      ],
+      "filter": {
+        "type": "MINION"
+      }
+    },
+    "TOY_881": {
+      "zones": [
+        "hand",
+        "deck"
+      ],
+      "filter": {
+        "type": "MINION",
+        "any": [
+          {
+            "mechanic": "DIVINE_SHIELD"
+          },
+          {
+            "mechanic": "GIVES_DIVINE_SHIELD"
+          }
+        ]
+      }
+    },
+    "TOY_891": {
+      "zones": [
+        "hand",
+        "deck"
+      ],
+      "filter": {
+        "type": "LOCATION"
+      }
+    },
+    "TRL_111": {
+      "zones": [
+        "hand",
+        "deck"
+      ],
+      "filter": {
+        "race": "BEAST"
+      }
+    },
+    "TRL_127": {
+      "zones": [
+        "hand",
+        "deck"
+      ],
+      "filter": {
+        "race": "PIRATE"
+      }
+    },
+    "TRL_310": {
+      "zones": [
+        "hand",
+        "deck"
+      ],
+      "filter": {
+        "race": "ELEMENTAL"
+      }
+    },
+    "TRL_323": {
+      "zones": [
+        "hand",
+        "deck"
+      ],
+      "filter": {
+        "race": "DRAGON"
+      }
+    },
+    "TRL_326": {
+      "zones": [
+        "hand",
+        "deck"
+      ],
+      "filter": {
+        "race": "DRAGON"
+      }
+    },
+    "TRL_327": {
+      "zones": [
+        "hand",
+        "deck"
+      ],
+      "filter": {
+        "type": "MINION",
+        "mechanic": "RUSH"
+      }
+    },
+    "TRL_360": {
+      "zones": [
+        "hand",
+        "deck"
+      ],
+      "filter": {
+        "type": "MINION"
+      }
+    },
+    "TRL_501": {
+      "zones": [
+        "hand",
+        "deck"
+      ],
+      "branches": [
+        {
+          "label": "option1",
+          "zones": [
+            "hand",
+            "deck"
+          ],
+          "filter": {
+            "mechanic": "RESTORE_HEALTH",
+            "excludeIds": [
+              "DAL_040",
+              "FP1_001",
+              "GDB_454",
+              "OG_147"
+            ]
+          }
+        },
+        {
+          "label": "option2",
+          "zones": [
+            "hand",
+            "deck"
+          ],
+          "filter": {
+            "mechanic": "LIFESTEAL"
+          }
+        }
+      ]
+    },
+    "TRL_569": {
+      "zones": [
+        "hand",
+        "deck"
+      ],
+      "filter": {
+        "race": "DRAGON"
+      }
+    },
+    "TSC_002": {
+      "zones": [
+        "hand",
+        "deck"
+      ],
+      "filter": {
+        "any": [
+          {
+            "type": "WEAPON"
+          },
+          {
+            "mechanic": "EQUIPS_WEAPON"
+          },
+          {
+            "mechanic": "GIVES_HERO_ATTACK"
+          }
+        ]
+      }
+    },
+    "TSC_017": {
+      "zones": [
+        "hand",
+        "deck"
+      ],
+      "filter": {
+        "any": [
+          {
+            "type": "SPELL"
+          },
+          {
+            "mechanic": "GENERATES_SPELL"
+          }
+        ]
+      }
+    },
+    "TSC_020": {
+      "zones": [
+        "hand",
+        "deck"
+      ],
+      "filter": {
+        "type": "SPELL"
+      }
+    },
+    "TSC_023": {
+      "zones": [
+        "hand",
+        "deck"
+      ],
+      "filter": {
+        "race": "NAGA"
+      }
+    },
+    "TSC_054": {
+      "zones": [
+        "hand",
+        "deck"
+      ],
+      "filter": {
+        "race": "MECHANICAL"
+      }
+    },
+    "TSC_058": {
+      "zones": [
+        "hand",
+        "deck"
+      ],
+      "filter": {
+        "race": "NAGA"
+      }
+    },
+    "TSC_059": {
+      "zones": [
+        "hand",
+        "deck"
+      ],
+      "filter": {
+        "race": "MECHANICAL"
+      }
+    },
+    "TSC_060": {
+      "zones": [
+        "hand",
+        "deck"
+      ],
+      "filter": {
+        "type": "SPELL",
+        "any": [
+          {
+            "spellSchool": "HOLY"
+          },
+          {
+            "mechanic": "GENERATES_HOLY_SPELL"
+          }
+        ]
+      }
+    },
+    "TSC_064": {
+      "zones": [
+        "hand",
+        "deck"
+      ],
+      "filter": {
+        "any": [
+          {
+            "type": "SPELL"
+          },
+          {
+            "mechanic": "GENERATES_SPELL"
+          }
+        ]
+      }
+    },
+    "TSC_071": {
+      "zones": [
+        "hand",
+        "deck"
+      ],
+      "filter": {
+        "any": [
+          {
+            "type": "SPELL"
+          },
+          {
+            "mechanic": "GENERATES_SPELL"
+          }
+        ]
+      }
+    },
+    "TSC_073": {
+      "zones": [
+        "hand",
+        "deck"
+      ],
+      "filter": {
+        "any": [
+          {
+            "type": "SPELL"
+          },
+          {
+            "mechanic": "GENERATES_SPELL"
+          }
+        ]
+      }
+    },
+    "TSC_212": {
+      "zones": [
+        "hand",
+        "deck"
+      ],
+      "filter": {
+        "any": [
+          {
+            "type": "SPELL"
+          },
+          {
+            "mechanic": "GENERATES_SPELL"
+          }
+        ]
+      }
+    },
+    "TSC_215": {
+      "zones": [
+        "hand",
+        "deck"
+      ],
+      "filter": {
+        "race": "NAGA"
+      }
+    },
+    "TSC_218": {
+      "zones": [
+        "hand",
+        "deck"
+      ],
+      "filter": {
+        "any": [
+          {
+            "type": "SPELL"
+          },
+          {
+            "mechanic": "GENERATES_SPELL"
+          }
+        ]
+      }
+    },
+    "TSC_609": {
+      "zones": [
+        "hand",
+        "deck"
+      ],
+      "filter": {
+        "any": [
+          {
+            "type": "SPELL"
+          },
+          {
+            "mechanic": "GENERATES_SPELL"
+          }
+        ]
+      }
+    },
+    "TSC_614": {
+      "zones": [
+        "hand",
+        "deck"
+      ],
+      "filter": {
+        "race": "MURLOC"
+      }
+    },
+    "TSC_620": {
+      "zones": [
+        "hand",
+        "deck"
+      ],
+      "branches": [
+        {
+          "label": "option1",
+          "zones": [
+            "hand",
+            "deck"
+          ],
+          "filter": {
+            "any": [
+              {
+                "type": "SPELL"
+              },
+              {
+                "mechanic": "GENERATES_SPELL"
+              }
+            ]
+          }
+        },
+        {
+          "label": "option2",
+          "zones": [
+            "hand",
+            "deck"
+          ],
+          "filter": {
+            "race": "NAGA"
+          }
+        }
+      ]
+    },
+    "TSC_630": {
+      "zones": [
+        "hand",
+        "deck"
+      ],
+      "branches": [
+        {
+          "label": "option1",
+          "zones": [
+            "hand",
+            "deck"
+          ],
+          "filter": {
+            "type": "SPELL",
+            "any": [
+              {
+                "spellSchool": "FIRE"
+              },
+              {
+                "mechanic": "GENERATES_FIRE_SPELL"
+              }
+            ]
+          }
+        },
+        {
+          "label": "option2",
+          "zones": [
+            "hand",
+            "deck"
+          ],
+          "filter": {
+            "type": "SPELL",
+            "any": [
+              {
+                "spellSchool": "NATURE"
+              },
+              {
+                "mechanic": "GENERATES_NATURE_SPELL"
+              }
+            ]
+          }
+        },
+        {
+          "label": "option3",
+          "zones": [
+            "hand",
+            "deck"
+          ],
+          "filter": {
+            "type": "SPELL",
+            "any": [
+              {
+                "spellSchool": "FROST"
+              },
+              {
+                "mechanic": "GENERATES_FROST_SPELL"
+              }
+            ]
+          }
+        }
+      ]
+    },
+    "TSC_632": {
+      "zones": [
+        "hand",
+        "deck"
+      ],
+      "filter": {
+        "race": "MECHANICAL"
+      }
+    },
+    "TSC_635": {
+      "zones": [
+        "hand",
+        "deck"
+      ],
+      "branches": [
+        {
+          "label": "option1",
+          "zones": [
+            "hand",
+            "deck"
+          ],
+          "filter": {
+            "any": [
+              {
+                "type": "SPELL",
+                "spellSchool": "FIRE"
+              },
+              {
+                "mechanic": "GENERATES_FIRE_SPELL"
+              }
+            ]
+          }
+        },
+        {
+          "label": "option2",
+          "zones": [
+            "hand",
+            "deck"
+          ],
+          "filter": {
+            "any": [
+              {
+                "type": "SPELL",
+                "spellSchool": "NATURE"
+              },
+              {
+                "mechanic": "GENERATES_NATURE_SPELL"
+              }
+            ]
+          }
+        },
+        {
+          "label": "option3",
+          "zones": [
+            "hand",
+            "deck"
+          ],
+          "filter": {
+            "any": [
+              {
+                "type": "SPELL",
+                "spellSchool": "FROST"
+              },
+              {
+                "mechanic": "GENERATES_FROST_SPELL"
+              }
+            ]
+          }
+        }
+      ]
+    },
+    "TSC_649": {
+      "zones": [
+        "hand",
+        "deck"
+      ],
+      "filter": {
+        "race": "MECHANICAL"
+      }
+    },
+    "TSC_651": {
+      "zones": [
+        "hand",
+        "deck"
+      ],
+      "filter": {
+        "race": "NAGA"
+      }
+    },
+    "TSC_652": {
+      "zones": [
+        "hand",
+        "deck"
+      ],
+      "filter": {
+        "type": "SPELL"
+      }
+    },
+    "TSC_657": {
+      "zones": [
+        "hand",
+        "deck"
+      ],
+      "filter": {
+        "any": [
+          {
+            "type": "SPELL"
+          },
+          {
+            "mechanic": "GENERATES_SPELL"
+          }
+        ]
+      }
+    },
+    "TSC_753": {
+      "zones": [
+        "hand",
+        "deck"
+      ],
+      "filter": {
+        "race": "MURLOC"
+      }
+    },
+    "TSC_823": {
+      "zones": [
+        "hand",
+        "deck"
+      ],
+      "filter": {
+        "any": [
+          {
+            "type": "SPELL"
+          },
+          {
+            "mechanic": "GENERATES_SPELL"
+          }
+        ]
+      }
+    },
+    "TSC_923": {
+      "zones": [
+        "hand",
+        "deck"
+      ],
+      "filter": {
+        "type": "SPELL",
+        "mechanic": "DEAL_DAMAGE"
+      }
+    },
+    "TSC_927t": {
+      "zones": [
+        "hand",
+        "deck"
+      ],
+      "filter": {
+        "type": "MINION"
+      }
+    },
+    "TSC_928": {
+      "zones": [
+        "hand",
+        "deck"
+      ],
+      "filter": {
+        "race": "MECHANICAL"
+      }
+    },
+    "TSC_936": {
+      "zones": [
+        "hand",
+        "deck"
+      ],
+      "filter": {
+        "any": [
+          {
+            "type": "SPELL"
+          },
+          {
+            "mechanic": "GENERATES_SPELL"
+          }
+        ]
+      }
+    },
+    "TSC_939": {
+      "zones": [
+        "hand",
+        "deck"
+      ],
+      "filter": {
+        "any": [
+          {
+            "type": "WEAPON"
+          },
+          {
+            "mechanic": "EQUIPS_WEAPON"
+          }
+        ]
+      }
+    },
+    "TSC_946": {
+      "zones": [
+        "hand",
+        "deck"
+      ],
+      "filter": {
+        "any": [
+          {
+            "type": "SPELL",
+            "mechanic": "DEAL_DAMAGE"
+          },
+          {
+            "all": [
+              {
+                "mechanic": "DEAL_DAMAGE"
+              },
+              {
+                "mechanic": "GENERATES_SPELL"
+              }
+            ]
+          }
+        ]
+      }
+    },
+    "TTN_079": {
+      "zones": [
+        "hand",
+        "deck"
+      ],
+      "filter": {
+        "type": "MINION"
+      }
+    },
+    "TTN_087": {
+      "zones": [
+        "hand",
+        "deck"
+      ],
+      "filter": {
+        "type": "MINION",
+        "any": [
+          {
+            "race": "MECHANICAL"
+          },
+          {
+            "race": "BEAST"
+          }
+        ]
+      }
+    },
+    "TTN_479": {
+      "zones": [
+        "hand",
+        "deck"
+      ],
+      "filter": {
+        "race": "ELEMENTAL"
+      }
+    },
+    "TTN_503": {
+      "zones": [
+        "hand",
+        "deck"
+      ],
+      "filter": {
+        "mechanic": "CHOOSE_ONE"
+      }
+    },
+    "TTN_729": {
+      "zones": [
+        "hand",
+        "deck"
+      ],
+      "filter": {
+        "mechanic": "FORGE"
+      }
+    },
+    "TTN_730t": {
+      "zones": [
+        "hand",
+        "deck"
+      ],
+      "filter": {
+        "race": "MECHANICAL"
+      }
+    },
+    "TTN_732": {
+      "zones": [
+        "hand",
+        "deck"
+      ],
+      "filter": {
+        "mechanic": "MAGNETIC"
+      }
+    },
+    "TTN_830": {
+      "zones": [
+        "hand",
+        "deck"
+      ],
+      "filter": {
+        "type": "SPELL",
+        "any": [
+          {
+            "spellSchool": "NATURE"
+          },
+          {
+            "mechanic": "GENERATES_NATURE_SPELL"
+          }
+        ]
+      }
+    },
+    "TTN_831": {
+      "zones": [
+        "hand",
+        "deck"
+      ],
+      "filter": {
+        "any": [
+          {
+            "type": "SPELL",
+            "spellSchool": "NATURE"
+          },
+          {
+            "mechanic": "GENERATES_NATURE_SPELL"
+          }
+        ]
+      }
+    },
+    "TTN_833": {
+      "zones": [
+        "hand",
+        "deck"
+      ],
+      "filter": {
+        "mechanic": "OVERLOAD"
+      }
+    },
+    "TTN_842": {
+      "zones": [
+        "hand",
+        "deck"
+      ],
+      "filter": {
+        "type": "SPELL"
+      }
+    },
+    "TTN_854": {
+      "zones": [
+        "hand",
+        "deck"
+      ],
+      "filter": {
+        "race": "MECHANICAL"
+      }
+    },
+    "TTN_926b": {
+      "zones": [
+        "hand",
+        "deck"
+      ],
+      "filter": {
+        "mechanic": "IS_TREANT"
+      }
+    },
+    "ULD_131p": {
+      "zones": [
+        "hand",
+        "deck"
+      ],
+      "filter": {
+        "mechanic": "CHOOSE_ONE"
+      }
+    },
+    "ULD_151": {
+      "zones": [
+        "hand",
+        "deck"
+      ],
+      "filter": {
+        "race": "BEAST"
+      }
+    },
+    "ULD_171": {
+      "zones": [
+        "hand",
+        "deck"
+      ],
+      "filter": {
+        "type": "MINION",
+        "race": "TOTEM"
+      }
+    },
+    "ULD_173": {
+      "zones": [
+        "hand",
+        "deck"
+      ],
+      "filter": {
+        "mechanic": "OVERLOAD"
+      }
+    },
+    "ULD_240": {
+      "zones": [
+        "hand",
+        "deck"
+      ],
+      "filter": {
+        "type": "SPELL",
+        "mechanic": "SECRET"
+      }
+    },
+    "ULD_256": {
+      "zones": [
+        "hand",
+        "deck"
+      ],
+      "filter": {
+        "type": "MINION",
+        "mechanic": "TAUNT"
+      }
+    },
+    "ULD_291p": {
+      "zones": [
+        "hand",
+        "deck"
+      ],
+      "filter": {
+        "mechanic": "BATTLECRY"
+      }
+    },
+    "ULD_413": {
+      "zones": [
+        "hand",
+        "deck"
+      ],
+      "filter": {
+        "race": "TOTEM"
+      }
+    },
+    "UNG_073": {
+      "zones": [
+        "hand",
+        "deck"
+      ],
+      "filter": {
+        "race": "MURLOC"
+      }
+    },
+    "UNG_085": {
+      "zones": [
+        "hand",
+        "deck"
+      ],
+      "filter": {
+        "type": "MINION"
+      }
+    },
+    "UNG_202": {
+      "zones": [
+        "hand",
+        "deck"
+      ],
+      "filter": {
+        "race": "ELEMENTAL"
+      }
+    },
+    "UNG_800": {
+      "zones": [
+        "hand",
+        "deck"
+      ],
+      "filter": {
+        "type": "MINION",
+        "mechanic": "DEATHRATTLE"
+      }
+    },
+    "UNG_832": {
+      "zones": [
+        "hand",
+        "deck"
+      ],
+      "filter": {
+        "any": [
+          {
+            "type": "SPELL"
+          },
+          {
+            "mechanic": "GENERATES_SPELL"
+          }
+        ]
+      }
+    },
+    "UNG_900": {
+      "zones": [
+        "hand",
+        "deck"
+      ],
+      "filter": {
+        "type": "MINION",
+        "mechanic": "DEATHRATTLE"
+      }
+    },
+    "UNG_917t1": {
+      "zones": [
+        "hand",
+        "deck",
+        "play"
+      ],
+      "filter": {
+        "race": "BEAST"
+      }
+    },
+    "VAC_338t2": {
+      "zones": [
+        "hand",
+        "deck"
+      ],
+      "filter": {
+        "type": "MINION"
+      }
+    },
+    "VAC_409": {
+      "zones": [
+        "hand",
+        "deck"
+      ],
+      "filter": {
+        "type": "MINION",
+        "mechanic": "BATTLECRY"
+      }
+    },
+    "VAC_435": {
+      "zones": [
+        "hand",
+        "deck"
+      ],
+      "filter": {
+        "any": [
+          {
+            "type": "SPELL"
+          },
+          {
+            "mechanic": "GENERATES_SPELL"
+          }
+        ]
+      }
+    },
+    "VAC_436": {
+      "zones": [
+        "hand",
+        "deck"
+      ],
+      "filter": {
+        "type": "MINION",
+        "mechanic": "DEATHRATTLE"
+      }
+    },
+    "VAC_503": {
+      "zones": [
+        "hand",
+        "deck"
+      ],
+      "filter": {
+        "mechanic": "DEATHRATTLE"
+      }
+    },
+    "VAC_507": {
+      "zones": [
+        "hand",
+        "deck"
+      ],
+      "filter": {
+        "type": "SPELL",
+        "maxCost": 2
+      }
+    },
+    "VAC_513": {
+      "zones": [
+        "hand",
+        "deck"
+      ],
+      "filter": {
+        "mechanic": "FREEZE",
+        "excludeIds": [
+          "VAC_429"
+        ]
+      }
+    },
+    "VAC_521": {
+      "zones": [
+        "hand",
+        "deck"
+      ],
+      "filter": {
+        "type": "SPELL",
+        "minCost": 5
+      }
+    },
+    "VAC_524": {
+      "zones": [
+        "hand",
+        "deck"
+      ],
+      "filter": {
+        "any": [
+          {
+            "type": "SPELL"
+          },
+          {
+            "mechanic": "GENERATES_SPELL"
+          }
+        ]
+      }
+    },
+    "VAC_529": {
+      "zones": [
+        "hand",
+        "deck"
+      ],
+      "filter": {
+        "type": "LOCATION"
+      }
+    },
+    "VAC_701": {
+      "zones": [
+        "hand",
+        "deck"
+      ],
+      "filter": {
+        "any": [
+          {
+            "type": "WEAPON"
+          },
+          {
+            "mechanic": "EQUIPS_WEAPON"
+          }
+        ]
+      }
+    },
+    "VAC_919": {
+      "zones": [
+        "hand",
+        "deck"
+      ],
+      "filter": {
+        "any": [
+          {
+            "type": "SPELL",
+            "mechanic": "DEAL_DAMAGE"
+          },
+          {
+            "all": [
+              {
+                "mechanic": "DEAL_DAMAGE"
+              },
+              {
+                "mechanic": "GENERATES_SPELL"
+              }
+            ]
+          }
+        ]
+      }
+    },
+    "VAC_927": {
+      "zones": [
+        "hand",
+        "deck"
+      ],
+      "filter": {
+        "race": "PIRATE"
+      }
+    },
+    "VAC_932": {
+      "zones": [
+        "hand",
+        "deck"
+      ],
+      "filter": {
+        "type": "MINION",
+        "minAttack": 5
+      }
+    },
+    "VAC_937": {
+      "zones": [
+        "hand",
+        "deck"
+      ],
+      "filter": {
+        "race": "PIRATE"
+      }
+    },
+    "VAC_938": {
+      "zones": [
+        "hand",
+        "deck"
+      ],
+      "filter": {
+        "race": "PIRATE"
+      }
+    },
+    "VAC_952": {
+      "zones": [
+        "hand",
+        "deck"
+      ],
+      "filter": {
+        "type": "MINION",
+        "mechanic": "DEATHRATTLE"
+      }
+    },
+    "VAC_954": {
+      "zones": [
+        "hand",
+        "deck"
+      ],
+      "branches": [
+        {
+          "label": "option1",
+          "zones": [
+            "hand",
+            "deck"
+          ],
+          "filter": {
+            "type": "SPELL",
+            "spellSchool": "HOLY"
+          }
+        },
+        {
+          "label": "option2",
+          "zones": [
+            "hand",
+            "deck"
+          ],
+          "filter": {
+            "type": "SPELL",
+            "spellSchool": "FROST"
+          }
+        },
+        {
+          "label": "option3",
+          "zones": [
+            "hand",
+            "deck"
+          ],
+          "filter": {
+            "type": "SPELL",
+            "spellSchool": "ARCANE"
+          }
+        },
+        {
+          "label": "option4",
+          "zones": [
+            "hand",
+            "deck"
+          ],
+          "filter": {
+            "type": "SPELL",
+            "spellSchool": "SHADOW"
+          }
+        },
+        {
+          "label": "option5",
+          "zones": [
+            "hand",
+            "deck"
+          ],
+          "filter": {
+            "type": "SPELL",
+            "spellSchool": "NATURE"
+          }
+        },
+        {
+          "label": "option6",
+          "zones": [
+            "hand",
+            "deck"
+          ],
+          "filter": {
+            "type": "SPELL",
+            "spellSchool": "FIRE"
+          }
+        },
+        {
+          "label": "option7",
+          "zones": [
+            "hand",
+            "deck"
+          ],
+          "filter": {
+            "type": "SPELL",
+            "spellSchool": "FEL"
+          }
+        }
+      ]
+    },
+    "VAC_956": {
+      "zones": [
+        "hand",
+        "deck"
+      ],
+      "filter": {
+        "type": "LOCATION"
+      }
+    },
+    "VAN_CS2_146": {
+      "zones": [
+        "hand",
+        "deck"
+      ],
+      "filter": {
+        "any": [
+          {
+            "type": "WEAPON"
+          },
+          {
+            "mechanic": "EQUIPS_WEAPON"
+          }
+        ]
+      }
+    },
+    "VAN_CS2_227": {
+      "zones": [
+        "hand",
+        "deck"
+      ],
+      "filter": {
+        "type": "MINION"
+      }
+    },
+    "VAN_DS1_175": {
+      "zones": [
+        "hand",
+        "deck"
+      ],
+      "filter": {
+        "race": "BEAST"
+      }
+    },
+    "VAN_DS1_178": {
+      "zones": [
+        "hand",
+        "deck"
+      ],
+      "filter": {
+        "race": "BEAST"
+      }
+    },
+    "VAN_EX1_049": {
+      "zones": [
+        "hand",
+        "deck"
+      ],
+      "filter": {
+        "type": "MINION"
+      }
+    },
+    "VAN_EX1_080": {
+      "zones": [
+        "hand",
+        "deck"
+      ],
+      "filter": {
+        "type": "SPELL",
+        "mechanic": "SECRET"
+      }
+    },
+    "VAN_EX1_084": {
+      "zones": [
+        "hand",
+        "deck"
+      ],
+      "filter": {
+        "type": "MINION",
+        "maxAttack": 3
+      }
+    },
+    "VAN_EX1_095": {
+      "zones": [
+        "hand",
+        "deck"
+      ],
+      "filter": {
+        "any": [
+          {
+            "type": "SPELL"
+          },
+          {
+            "mechanic": "GENERATES_SPELL"
+          }
+        ]
+      }
+    },
+    "VAN_EX1_103": {
+      "zones": [
+        "hand",
+        "deck"
+      ],
+      "filter": {
+        "race": "MURLOC"
+      }
+    },
+    "VAN_EX1_144": {
+      "zones": [
+        "hand",
+        "deck"
+      ],
+      "filter": {
+        "type": "MINION"
+      }
+    },
+    "VAN_EX1_145": {
+      "zones": [
+        "hand",
+        "deck"
+      ],
+      "filter": {
+        "any": [
+          {
+            "type": "SPELL"
+          },
+          {
+            "mechanic": "GENERATES_SPELL"
+          }
+        ]
+      }
+    },
+    "VAN_EX1_244": {
+      "zones": [
+        "hand",
+        "deck"
+      ],
+      "filter": {
+        "type": "MINION",
+        "race": "TOTEM"
+      }
+    },
+    "VAN_EX1_410": {
+      "zones": [
+        "hand",
+        "deck"
+      ],
+      "filter": {
+        "mechanic": "GIVES_ARMOR"
+      }
+    },
+    "VAN_EX1_507": {
+      "zones": [
+        "hand",
+        "deck"
+      ],
+      "filter": {
+        "race": "MURLOC"
+      }
+    },
+    "VAN_EX1_508": {
+      "zones": [
+        "hand",
+        "deck"
+      ],
+      "filter": {
+        "race": "MURLOC"
+      }
+    },
+    "VAN_EX1_509": {
+      "zones": [
+        "hand",
+        "deck"
+      ],
+      "filter": {
+        "race": "MURLOC"
+      }
+    },
+    "VAN_EX1_536": {
+      "zones": [
+        "hand",
+        "deck"
+      ],
+      "filter": {
+        "mechanic": "SECRET"
+      }
+    },
+    "VAN_EX1_591": {
+      "zones": [
+        "hand",
+        "deck"
+      ],
+      "branches": [
+        {
+          "label": "option1",
+          "zones": [
+            "hand",
+            "deck"
+          ],
+          "filter": {
+            "mechanic": "RESTORE_HEALTH",
+            "excludeIds": [
+              "DAL_040",
+              "FP1_001",
+              "GDB_454",
+              "OG_147"
+            ]
+          }
+        },
+        {
+          "label": "option2",
+          "zones": [
+            "hand",
+            "deck"
+          ],
+          "filter": {
+            "mechanic": "LIFESTEAL"
+          }
+        }
+      ]
+    },
+    "VAN_EX1_608": {
+      "zones": [
+        "hand",
+        "deck"
+      ],
+      "filter": {
+        "type": "SPELL"
+      }
+    },
+    "VAN_NEW1_018": {
+      "zones": [
+        "hand",
+        "deck"
+      ],
+      "filter": {
+        "any": [
+          {
+            "type": "WEAPON"
+          },
+          {
+            "mechanic": "EQUIPS_WEAPON"
+          }
+        ]
+      }
+    },
+    "VAN_NEW1_020": {
+      "zones": [
+        "hand",
+        "deck"
+      ],
+      "filter": {
+        "any": [
+          {
+            "type": "SPELL"
+          },
+          {
+            "mechanic": "GENERATES_SPELL"
+          }
+        ]
+      }
+    },
+    "VAN_NEW1_027": {
+      "zones": [
+        "hand",
+        "deck"
+      ],
+      "filter": {
+        "race": "PIRATE"
+      }
+    },
+    "WC_004": {
+      "zones": [
+        "hand",
+        "deck"
+      ],
+      "filter": {
+        "race": "BEAST"
+      }
+    },
+    "WC_006": {
+      "zones": [
+        "hand",
+        "deck"
+      ],
+      "filter": {
+        "type": "SPELL",
+        "any": [
+          {
+            "spellSchool": "NATURE"
+          },
+          {
+            "mechanic": "GENERATES_NATURE_SPELL"
+          }
+        ]
+      }
+    },
+    "WC_007": {
+      "zones": [
+        "hand",
+        "deck"
+      ],
+      "filter": {
+        "race": "BEAST"
+      }
+    },
+    "WC_024": {
+      "zones": [
+        "hand",
+        "deck"
+      ],
+      "filter": {
+        "any": [
+          {
+            "type": "WEAPON"
+          },
+          {
+            "mechanic": "EQUIPS_WEAPON"
+          }
+        ]
+      }
+    },
+    "WC_042": {
+      "zones": [
+        "hand",
+        "deck"
+      ],
+      "filter": {
+        "race": "ELEMENTAL"
+      }
+    },
+    "WON_009": {
+      "zones": [
+        "hand",
+        "deck"
+      ],
+      "filter": {
+        "race": "BEAST"
+      }
+    },
+    "WON_011": {
+      "zones": [
+        "hand",
+        "deck"
+      ],
+      "filter": {
+        "race": "BEAST"
+      }
+    },
+    "WON_012": {
+      "zones": [
+        "hand",
+        "deck"
+      ],
+      "filter": {
+        "type": "MINION"
+      }
+    },
+    "WON_015": {
+      "zones": [
+        "hand",
+        "deck"
+      ],
+      "filter": {
+        "mechanic": "CHOOSE_ONE"
+      }
+    },
+    "WON_035": {
+      "zones": [
+        "hand",
+        "deck"
+      ],
+      "filter": {
+        "race": "MECHANICAL"
+      }
+    },
+    "WON_085": {
+      "zones": [
+        "hand",
+        "deck"
+      ],
+      "filter": {
+        "ids": [
+          "WON_135",
+          "OG_279",
+          "OG_280"
+        ]
+      }
+    },
+    "WON_093": {
+      "zones": [
+        "hand",
+        "deck"
+      ],
+      "filter": {
+        "race": "DEMON"
+      }
+    },
+    "WON_138": {
+      "zones": [
+        "hand",
+        "deck"
+      ],
+      "filter": {
+        "race": "PIRATE"
+      }
+    },
+    "WON_140": {
+      "zones": [
+        "hand",
+        "deck"
+      ],
+      "filter": {
+        "race": "DRAGON"
+      }
+    },
+    "WON_141": {
+      "zones": [
+        "hand",
+        "deck"
+      ],
+      "filter": {
+        "type": "MINION",
+        "hasRace": true
+      }
+    },
+    "WON_142": {
+      "zones": [
+        "hand",
+        "deck"
+      ],
+      "filter": {
+        "type": "MINION",
+        "hasRace": true
+      }
+    },
+    "WON_146": {
+      "zones": [
+        "hand",
+        "deck"
+      ],
+      "filter": {
+        "race": "DRAGON"
+      }
+    },
+    "WON_162": {
+      "zones": [
+        "hand",
+        "deck"
+      ],
+      "filter": {
+        "race": "BEAST"
+      }
+    },
+    "WON_300": {
+      "zones": [
+        "hand",
+        "deck"
+      ],
+      "filter": {
+        "race": "BEAST"
+      }
+    },
+    "WON_305": {
+      "zones": [
+        "hand",
+        "deck"
+      ],
+      "filter": {
+        "race": "BEAST"
+      }
+    },
+    "WON_310": {
+      "zones": [
+        "hand",
+        "deck"
+      ],
+      "filter": {
+        "type": "MINION",
+        "maxHealth": 1
+      }
+    },
+    "WON_329": {
+      "zones": [
+        "hand",
+        "deck"
+      ],
+      "filter": {
+        "race": "DRAGON"
+      }
+    },
+    "WON_336": {
+      "zones": [
+        "hand",
+        "deck"
+      ],
+      "filter": {
+        "any": [
+          {
+            "type": "SPELL"
+          },
+          {
+            "mechanic": "GENERATES_SPELL"
+          }
+        ]
+      }
+    },
+    "WON_347": {
+      "zones": [
+        "hand",
+        "deck"
+      ],
+      "filter": {
+        "race": "BEAST"
+      }
+    },
+    "WON_351": {
+      "zones": [
+        "hand",
+        "deck"
+      ],
+      "filter": {
+        "any": [
+          {
+            "type": "WEAPON"
+          },
+          {
+            "mechanic": "EQUIPS_WEAPON"
+          }
+        ]
+      }
+    },
+    "WORK_002": {
+      "zones": [
+        "hand",
+        "deck"
+      ],
+      "filter": {
+        "type": "MINION",
+        "attack": 1
+      }
+    },
+    "WORK_005": {
+      "zones": [
+        "hand",
+        "deck"
+      ],
+      "filter": {
+        "any": [
+          {
+            "type": "WEAPON"
+          },
+          {
+            "mechanic": "EQUIPS_WEAPON"
+          }
+        ]
+      }
+    },
+    "WORK_009": {
+      "zones": [
+        "hand",
+        "deck"
+      ],
+      "filter": {
+        "type": "MINION"
+      }
+    },
+    "WORK_015": {
+      "zones": [
+        "hand",
+        "deck"
+      ],
+      "filter": {
+        "type": "MINION"
+      }
+    },
+    "WORK_041": {
+      "zones": [
+        "hand",
+        "deck"
+      ],
+      "filter": {
+        "type": "LOCATION"
+      }
+    },
+    "WORK_042": {
+      "zones": [
+        "hand",
+        "deck"
+      ],
+      "filter": {
+        "type": "MINION"
+      }
+    },
+    "WORK_063": {
+      "zones": [
+        "hand",
+        "deck"
+      ],
+      "filter": {
+        "type": "SPELL"
+      }
+    },
+    "WW_003": {
+      "zones": [
+        "hand",
+        "deck",
+        "other"
+      ],
+      "filter": {
+        "any": [
+          {
+            "mechanic": "EXCAVATE"
+          },
+          {
+            "mechanic": "QUICKDRAW"
+          },
+          {
+            "mechanic": "TRADEABLE"
+          },
+          {
+            "rarity": "LEGENDARY"
+          }
+        ]
+      }
+    },
+    "WW_329": {
+      "zones": [
+        "hand",
+        "deck"
+      ],
+      "filter": {
+        "type": "MINION",
+        "mechanic": "TAUNT"
+      }
+    },
+    "WW_335": {
+      "zones": [
+        "hand",
+        "deck"
+      ],
+      "filter": {
+        "any": [
+          {
+            "type": "SPELL",
+            "spellSchool": "HOLY"
+          },
+          {
+            "mechanic": "GENERATES_HOLY_SPELL"
+          }
+        ]
+      }
+    },
+    "WW_337t": {
+      "zones": [
+        "hand",
+        "deck"
+      ],
+      "filter": {
+        "type": "MINION"
+      }
+    },
+    "WW_347": {
+      "zones": [
+        "hand",
+        "deck"
+      ],
+      "filter": {
+        "type": "MINION",
+        "mechanic": "TAUNT"
+      }
+    },
+    "WW_367": {
+      "zones": [
+        "hand",
+        "deck"
+      ],
+      "filter": {
+        "type": "MINION",
+        "mechanic": "TAUNT"
+      }
+    },
+    "WW_394": {
+      "zones": [
+        "hand",
+        "deck"
+      ],
+      "filter": {
+        "cost": 1
+      }
+    },
+    "WW_397": {
+      "zones": [
+        "hand",
+        "deck"
+      ],
+      "filter": {
+        "race": "ELEMENTAL"
+      }
+    },
+    "WW_407": {
+      "zones": [
+        "hand",
+        "deck"
+      ],
+      "filter": {
+        "any": [
+          {
+            "type": "SPELL"
+          },
+          {
+            "mechanic": "GENERATES_SPELL"
+          }
+        ]
+      }
+    },
+    "WW_409": {
+      "zones": [
+        "hand",
+        "deck"
+      ],
+      "branches": [
+        {
+          "label": "option1",
+          "zones": [
+            "hand",
+            "deck"
+          ],
+          "filter": {
+            "race": "NAGA"
+          }
+        },
+        {
+          "label": "option2",
+          "zones": [
+            "hand",
+            "deck"
+          ],
+          "filter": {
+            "type": "SPELL",
+            "any": [
+              {
+                "spellSchool": "FEL"
+              },
+              {
+                "mechanic": "GENERATES_FEL_SPELL"
+              }
+            ]
+          }
+        },
+        {
+          "label": "option3",
+          "zones": [
+            "hand",
+            "deck"
+          ],
+          "filter": {
+            "any": [
+              {
+                "type": "WEAPON"
+              },
+              {
+                "mechanic": "EQUIPS_WEAPON"
+              }
+            ]
+          }
+        }
+      ]
+    },
+    "WW_423": {
+      "zones": [
+        "hand",
+        "deck"
+      ],
+      "filter": {
+        "type": "MINION"
+      }
+    },
+    "WW_435": {
+      "zones": [
+        "hand",
+        "deck",
+        "play"
+      ],
+      "filter": {
+        "race": "BEAST"
+      }
+    },
+    "WW_819": {
+      "zones": [
+        "hand",
+        "deck"
+      ],
+      "filter": {
+        "race": "DRAGON"
+      }
+    },
+    "WW_820": {
+      "zones": [
+        "hand",
+        "deck"
+      ],
+      "filter": {
+        "race": "DRAGON"
+      }
+    },
+    "WW_826": {
+      "zones": [
+        "hand",
+        "deck"
+      ],
+      "filter": {
+        "race": "DRAGON"
+      }
+    },
+    "WW_906": {
+      "zones": [
+        "hand",
+        "deck"
+      ],
+      "filter": {
+        "cost": 4
+      }
+    },
+    "YOD_022": {
+      "zones": [
+        "hand",
+        "deck"
+      ],
+      "filter": {
+        "type": "MINION"
+      }
+    },
+    "YOD_042": {
+      "zones": [
+        "hand",
+        "deck"
+      ],
+      "filter": {
+        "any": [
+          {
+            "type": "SPELL"
+          },
+          {
+            "mechanic": "GENERATES_SPELL"
+          }
+        ]
+      }
+    },
+    "YOG_082": {
+      "zones": [
+        "hand",
+        "deck"
+      ],
+      "filter": {
+        "any": [
+          {
+            "type": "SPELL",
+            "mechanic": "DEAL_DAMAGE"
+          },
+          {
+            "all": [
+              {
+                "mechanic": "DEAL_DAMAGE"
+              },
+              {
+                "mechanic": "GENERATES_SPELL"
+              }
+            ]
+          }
+        ]
+      }
+    },
+    "YOG_300": {
+      "zones": [
+        "hand",
+        "deck"
+      ],
+      "branches": [
+        {
+          "label": "option1",
+          "zones": [
+            "hand",
+            "deck"
+          ],
+          "filter": {
+            "mechanic": "RESTORE_HEALTH",
+            "excludeIds": [
+              "DAL_040",
+              "FP1_001",
+              "GDB_454",
+              "OG_147"
+            ]
+          }
+        },
+        {
+          "label": "option2",
+          "zones": [
+            "hand",
+            "deck"
+          ],
+          "filter": {
+            "mechanic": "LIFESTEAL"
+          }
+        }
+      ]
+    },
+    "YOG_505": {
+      "zones": [
+        "hand",
+        "deck",
+        "play"
+      ],
+      "filter": {
+        "type": "MINION"
+      }
+    },
+    "YOG_509": {
+      "zones": [
+        "hand",
+        "deck"
+      ],
+      "filter": {
+        "type": "MINION"
+      }
+    },
+    "YOG_512": {
+      "zones": [
+        "hand",
+        "deck"
+      ],
+      "filter": {
+        "race": "UNDEAD"
+      }
+    },
+    "YOG_513": {
+      "zones": [
+        "hand",
+        "deck"
+      ],
+      "filter": {
+        "type": "MINION",
+        "race": "UNDEAD"
+      }
+    },
+    "YOG_522": {
+      "zones": [
+        "hand",
+        "deck"
+      ],
+      "filter": {
+        "any": [
+          {
+            "type": "SPELL"
+          },
+          {
+            "mechanic": "GENERATES_SPELL"
+          }
+        ]
+      }
+    },
+    "YOG_527": {
+      "zones": [
+        "hand",
+        "deck"
+      ],
+      "filter": {
+        "race": "MECHANICAL"
+      }
+    },
+    "YOP_016": {
+      "zones": [
+        "hand",
+        "deck"
+      ],
+      "filter": {
+        "type": "SPELL",
+        "mechanic": "SECRET"
+      }
+    }
+  }
+}

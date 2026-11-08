@@ -145,6 +145,7 @@ pub mod counters;
 pub mod deck;
 mod deck_reverse;
 pub mod decks_impl;
+mod highlights;
 pub mod live_assemble;
 pub mod match_;
 pub mod model;

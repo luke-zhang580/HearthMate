@@ -277,7 +277,7 @@ fn cell_view(c: &CellData) -> AnyView {
         }
     });
     view! {
-        <section class=c.class data-card-id=c.card_id.clone() data-tip=tip.clone() title=tip>
+        <section class=c.class data-card-side="me" data-card-zone="hand" data-card-id=c.card_id.clone() data-tip=tip.clone() title=tip>
             // 没有建议文案时徽章留同高占位（空文本会塌成只剩内边距，故垫一个不换行空格），避免各格统计框错位。
             <div
                 class=c.badge_class.clone()

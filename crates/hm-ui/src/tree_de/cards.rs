@@ -3,8 +3,8 @@
 use hm_contract::types::{
     ArenaOfferCard, ArenaOfferVM, ArenaPackageHintVM, AssembleComponentVM, AssemblePoolVM,
     CardDetailVM, CardDynamicPartVM, CardLiteVM, CardVM, CreatedCardVM, DeckKnownCardVM,
-    DeckPosition, DeckPositionNamed, DynamicRelatedBranchVM, DynamicRelatedVM, OppCardVM,
-    OppGuessCardVM, OppHandCardVM, OppSummonedVM, PossibleCardVM, SideboardGroupVM,
+    DeckPosition, DeckPositionNamed, DynamicRelatedBranchVM, DynamicRelatedVM, HighlightVM,
+    OppCardVM, OppGuessCardVM, OppHandCardVM, OppSummonedVM, PossibleCardVM, SideboardGroupVM,
 };
 use serde_json::{Error, Value};
 
@@ -138,10 +138,16 @@ pub(crate) fn card_detail(v: &Value) -> Result<Option<CardDetailVM>, Error> {
         premium_image: f.opt("premiumImage")?,
         dynamic: f.opt_with("dynamic", dynamic_related)?,
         condition: f.opt_with("condition", dynamic_related)?,
+        highlight: f.opt_with("highlight", highlight)?,
     }))
 }
 
 struct_readers! {
+    fn highlight -> HighlightVM {
+        req cards: card_lites,
+        opt targets,
+    }
+
     pub(super) fn dynamic_related -> DynamicRelatedVM {
         req kind: enums::dynamic_related_kind,
         opt oracle_kind: enums::oracle_kind,
@@ -371,6 +377,71 @@ pub(super) fn sideboards(v: &Value) -> Result<Vec<SideboardGroupVM>, Error> {
 
 #[cfg(test)]
 mod tests {
+    #[test]
+    fn highlight_targets_decode_exactly_and_missing_qualification_fails_closed() {
+        use hm_contract::types::{HighlightTargetVM, HighlightTargetZone, HighlightVM};
+        let detail = CardDetailVM {
+            highlight: Some(HighlightVM {
+                cards: Vec::new(),
+                targets: [
+                    HighlightTargetZone::Hand,
+                    HighlightTargetZone::Deck,
+                    HighlightTargetZone::Board,
+                ]
+                .into_iter()
+                .map(|zone| HighlightTargetVM {
+                    card_id: "VAN_EX1_259".into(),
+                    zone,
+                })
+                .collect(),
+            }),
+            ..CardDetailVM::default()
+        };
+        let mut value = serde_json::to_value(&detail).unwrap();
+        assert_eq!(super::card_detail(&value).unwrap(), Some(detail));
+        value["highlight"]
+            .as_object_mut()
+            .unwrap()
+            .remove("targets");
+        let decoded = super::card_detail(&value).unwrap().unwrap();
+        assert!(decoded.highlight.unwrap().targets.is_empty());
+        for invalid in [serde_json::Value::Null, serde_json::json!(3)] {
+            value["highlight"]["targets"] = invalid;
+            assert!(super::card_detail(&value).is_err());
+            assert!(serde_json::from_value::<CardDetailVM>(value.clone()).is_err());
+        }
+        for target in [
+            serde_json::json!({"cardId":"EX1_259", "zone":"other"}),
+            serde_json::json!({"cardId":"EX1_259"}),
+            serde_json::json!({"zone":"deck"}),
+        ] {
+            value["highlight"]["targets"] = serde_json::json!([target]);
+            assert!(super::card_detail(&value).is_err());
+            assert!(serde_json::from_value::<CardDetailVM>(value.clone()).is_err());
+        }
+    }
+
+    #[test]
+    fn independent_highlight_round_trips_with_all_related_blocks() {
+        use hm_contract::types::{CardDetailVM, CardDynamicPartVM, DynamicRelatedVM};
+        let detail = CardDetailVM {
+            dynamic: Some(DynamicRelatedVM::default()),
+            dynamic_parts: Some(vec![CardDynamicPartVM::default()]),
+            condition: Some(DynamicRelatedVM::default()),
+            highlight: Some(HighlightVM::default()),
+            ..CardDetailVM::default()
+        };
+        let value = serde_json::to_value(&detail).unwrap();
+        assert_eq!(super::card_detail(&value).unwrap(), Some(detail));
+        let value = serde_json::to_value(CardDetailVM::default()).unwrap();
+        assert!(value.get("highlight").is_none());
+        assert!(super::card_detail(&value)
+            .unwrap()
+            .unwrap()
+            .highlight
+            .is_none());
+    }
+
     use super::*;
     use crate::value_de::parity::check_tree_with;
     use serde_json::json;

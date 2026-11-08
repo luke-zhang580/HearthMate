@@ -734,6 +734,7 @@
   "pop.possiblePool": "Candidates",
   "pop.sideboard": "Sideboard",
   "pop.affected": "Affected cards",
+  "pop.synergy": "Synergies",
   "pop.drawPool": "Draw pool (remaining)",
   "pop.drawPoolEmpty": "No matching cards left in deck",
   "pop.conditionBlockers": "Cards blocking the condition",

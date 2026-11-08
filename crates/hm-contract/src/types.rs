@@ -954,6 +954,33 @@ contract! {
     }
 }
 
+/// 实际命中的我方区域；上游 Other 目前只确认场上随从，映射为 Board。
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Default, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub enum HighlightTargetZone {
+    #[default]
+    Hand,
+    Deck,
+    Board,
+}
+
+contract! {
+    /// 精确卡号在该实际区域通过了至少一个过滤分支，不代表其他区域也命中。
+    pub struct HighlightTargetVM {
+        pub card_id: String,
+        pub zone: HighlightTargetZone,
+    }
+}
+
+contract! {
+    /// 展示清单与涂色资格在同一次匹配中生成；不改变动态池的联动规则。
+    pub struct HighlightVM {
+        pub cards: Vec<CardLiteVM>,
+        #[serde(default)]
+        pub targets: Vec<HighlightTargetVM>,
+    }
+}
+
 contract! {
     /// 卡面详情（`get-card-details` IPC）。
     pub struct CardDetailVM {
@@ -987,6 +1014,9 @@ contract! {
         /// `card-support-questions.md` Q16：“如果你的牌库里没有 X”的条件区块，与 `dynamic` 并存、不替换它。
         #[serde(default, skip_serializing_if = "Option::is_none")]
         pub condition: Option<DynamicRelatedVM>,
+        /// 与动态池、拼装半段及条件区块独立的我方协同高亮。
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        pub highlight: Option<HighlightVM>,
     }
 }
 

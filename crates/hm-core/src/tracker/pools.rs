@@ -1913,6 +1913,7 @@ impl Tracker {
                     HandMechanics::Unknown => {
                         let rest = GenPoolFilter {
                             mechanic: None,
+                            mechanics: None,
                             exclude_mechanic: None,
                             ..filter.clone()
                         };
@@ -2793,25 +2794,19 @@ enum HandMechanics {
     Unknown,
 }
 
-/// 叶子过滤器读到的机制条件（`mechanic` / `excludeMechanic`）；`any` 在叶子之前已展开。
+/// 叶子过滤器读到的机制条件（`mechanic` / `excludeMechanic` / 任一命中的 `mechanics`）；`any` 在叶子之前已展开。
 fn gen_pool_mechanic_keys(filter: &GenPoolFilter) -> impl Iterator<Item = &str> {
     filter
         .mechanic
         .iter()
         .chain(filter.exclude_mechanic.iter())
+        .chain(filter.mechanics.iter().flatten())
         .map(String::as_str)
 }
 
 /// 过滤器（含 `any` 各支）点名补充标签（CDB-2）。
 fn gen_pool_names_supplement(filter: &GenPoolFilter) -> bool {
-    filter
-        .mechanic
-        .as_deref()
-        .is_some_and(is_supplement_mechanic)
-        || filter
-            .exclude_mechanic
-            .as_deref()
-            .is_some_and(is_supplement_mechanic)
+    gen_pool_mechanic_keys(filter).any(is_supplement_mechanic)
         || filter.any.iter().flatten().any(gen_pool_names_supplement)
 }
 
@@ -2821,6 +2816,11 @@ fn without_supplement_conditions(filter: &GenPoolFilter) -> GenPoolFilter {
     GenPoolFilter {
         mechanic: keep(&filter.mechanic),
         exclude_mechanic: keep(&filter.exclude_mechanic),
+        // 任一命中的机制集只要含一个补充标签，整个集合都说不准，一并去掉
+        mechanics: filter
+            .mechanics
+            .clone()
+            .filter(|list| !list.iter().any(|m| is_supplement_mechanic(m))),
         highest_cost: None,
         highest_distinct: None,
         last_died: None,

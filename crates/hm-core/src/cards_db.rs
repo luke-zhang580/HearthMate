@@ -308,6 +308,41 @@ pub const SUPPLEMENT_ACTIONS: [&str; 7] = [
     "ASSEMBLE", "IMBUE", "INVOKE", "ADAPT", "RECRUIT", "COMBO", "DORMANT",
 ];
 
+/// 只供协同高亮使用的派生标签；普通生成池不读取这张表。
+pub const HIGHLIGHT_TAGS: [&str; 31] = [
+    "END_OF_TURN",
+    "EQUIPS_WEAPON",
+    "GIVES_DIVINE_SHIELD",
+    "GENERATES_SPELL",
+    "GENERATES_ARCANE_SPELL",
+    "GENERATES_FEL_SPELL",
+    "GENERATES_FIRE_SPELL",
+    "GENERATES_FROST_SPELL",
+    "GENERATES_HOLY_SPELL",
+    "GENERATES_NATURE_SPELL",
+    "GENERATES_SHADOW_SPELL",
+    "DEAL_DAMAGE",
+    "RESTORE_HEALTH",
+    "GIVES_HERO_ATTACK",
+    "GIVES_ARMOR",
+    "COPIES_FROM_OPPONENT",
+    "SUMMONS_DEMON",
+    "COSTS_HEALTH",
+    "SPEND_CORPSE",
+    "IMP",
+    "PREPARE",
+    "KINDRED",
+    "PALADIN_AURA",
+    "REF_DORMANT",
+    "REF_TEMPORARY",
+    "REF_DISCOVER",
+    "REF_IMBUE",
+    "REF_DARK_GIFT",
+    "REF_PREPARE",
+    "IS_COIN",
+    "IS_TREANT",
+];
+
 /// 一张牌的补充事实（[`SUPPLEMENT_TAGS`] 与 [`SUPPLEMENT_ACTIONS`]）掌握到什么程度。
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum MechanicFacts {
@@ -437,6 +472,11 @@ pub trait CardsDb: Send + Sync {
         }
     }
 
+    /// 精确卡号的高亮派生标签。表外、构建或身份不匹配时为 None，不能当成空标签集。
+    fn highlight_tags(&self, _card_id: &str) -> Option<&[String]> {
+        None
+    }
+
     /// 卡牌职业（中立为 `NEUTRAL`）。TS：`getByAlias(cardId)?.cardClass`。
     fn class_of(&self, card_id: &str) -> Option<String>;
 
@@ -527,6 +567,9 @@ impl<T: CardsDb + ?Sized> CardsDb for Arc<T> {
     fn mechanic_facts(&self, card_id: &str) -> MechanicFacts {
         T::mechanic_facts(self, card_id)
     }
+    fn highlight_tags(&self, card_id: &str) -> Option<&[String]> {
+        T::highlight_tags(self, card_id)
+    }
     fn class_of(&self, card_id: &str) -> Option<String> {
         T::class_of(self, card_id)
     }
@@ -609,6 +652,9 @@ mod tests {
         fn mechanic_facts(&self, _: &str) -> MechanicFacts {
             MechanicFacts::Inherited
         }
+        fn highlight_tags(&self, _: &str) -> Option<&[String]> {
+            Some(&[])
+        }
         fn class_of(&self, _: &str) -> Option<String> {
             None
         }
@@ -649,6 +695,7 @@ mod tests {
             .assemble_card_pool("X", AssembleMode::Constructed, None)
             .is_some());
         assert_eq!(db.mechanic_facts("X"), MechanicFacts::Inherited);
+        assert_eq!(db.highlight_tags("X"), Some(&[][..]));
         assert_eq!(
             db.arena_set_legality("CORE"),
             Some(true),

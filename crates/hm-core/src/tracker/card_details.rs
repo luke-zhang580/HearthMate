@@ -22,6 +22,7 @@ pub struct CardRelatedContext {
     pub dynamic_parts: Option<Vec<CardDynamicPartVM>>,
     /// `card-support-questions.md` Q16 condition block, shown next to `dynamic`.
     pub condition: Option<DynamicRelatedVM>,
+    pub highlight: Option<crate::types::HighlightVM>,
 }
 
 impl Tracker {
@@ -79,6 +80,7 @@ impl Tracker {
                 .is_some_and(|halves| halves.map(Half::of) != [Half::Own, Half::Own])
             {
                 self.resolve_assembled_relations(card_id, query, &mut result);
+                self.attach_highlight(&mut result);
                 return result;
             }
         }
@@ -93,6 +95,7 @@ impl Tracker {
             self.resolve_assembled_relations(card_id, query, &mut result);
             // An ordinary printed card still owns its normal static relationships.
             result.effect_id = Some(card_id.to_owned());
+            self.attach_highlight(&mut result);
             return result;
         }
         result.dynamic = result
@@ -103,7 +106,17 @@ impl Tracker {
             .effect_id
             .as_deref()
             .and_then(|id| self.deck_condition_for(id, query.side));
+        self.attach_highlight(&mut result);
         result
+    }
+
+    fn attach_highlight(&self, result: &mut CardRelatedContext) {
+        if result.query_side == Some(MatchSide::Me) && !result.suppress_creator_relations {
+            result.highlight = result
+                .effect_id
+                .as_deref()
+                .and_then(|id| self.highlight_related(id, MatchSide::Me));
+        }
     }
 
     /// Only the current hidden hand record can bind a displayed creator to this request.

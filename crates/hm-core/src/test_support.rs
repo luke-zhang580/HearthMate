@@ -84,6 +84,8 @@ pub struct MapCardsDb {
     pub bg_pool: BgPoolRule,
     /// 补充事实未知的牌（精确 id，CDB-2）。
     pub unknown_facts: Vec<String>,
+    /// 精确卡号对应的独立高亮派生标签；不并入卡面 mechanics。
+    pub highlight_tags: IndexMap<String, Vec<String>>,
     /// 拼装牌 → 观测统计（不分模式与职业）。
     pub assemble: IndexMap<String, crate::cards_db::AssembleCardPool>,
 }
@@ -106,6 +108,7 @@ impl Default for MapCardsDb {
             arena_set_names: None,
             bg_pool: BgPoolRule::Empty,
             unknown_facts: Vec::new(),
+            highlight_tags: IndexMap::new(),
             assemble: IndexMap::new(),
         }
     }
@@ -254,6 +257,11 @@ impl CardsDb for MapCardsDb {
             .filter(|c| c.collectible)
             .filter(|c| self.gen_pool_verdict_depends_on_facts(c, filter, klass))
             .count()
+    }
+
+    fn highlight_tags(&self, card_id: &str) -> Option<&[String]> {
+        self.cards.get(card_id)?;
+        self.highlight_tags.get(card_id).map(Vec::as_slice)
     }
 
     fn mechanic_facts(&self, card_id: &str) -> MechanicFacts {

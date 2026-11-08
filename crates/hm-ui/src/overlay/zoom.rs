@@ -20,7 +20,7 @@ use std::cell::RefCell;
 use std::collections::{HashMap, HashSet};
 
 use hm_contract::card_id::{card_id_lookup_keys, strip_set_prefix};
-use hm_contract::types::{CardDetailVM, PossibleCardVM};
+use hm_contract::types::{CardDetailVM, HighlightTargetZone, PossibleCardVM};
 use leptos::prelude::*;
 use wasm_bindgen::JsCast;
 use web_sys::{DomRect, Element, HtmlElement, Node};
@@ -69,6 +69,51 @@ fn synergy_key_set(card_id: &str, det: &CardDetailVM, pool: &[PossibleCardVM]) -
         .chain(pool_ids(pool))
         .map(|id| strip_set_prefix(id).to_owned())
         .collect()
+}
+
+/// 原有跨面板联动与精确区域高亮分别缓存；重涂和钉住不丢失资格。
+#[derive(Default)]
+struct SynergyKeys {
+    dynamic: HashSet<String>,
+    highlights: HashSet<(String, HighlightTargetZone)>,
+}
+
+fn synergy_keys(card_id: &str, det: &CardDetailVM, pool: &[PossibleCardVM]) -> SynergyKeys {
+    SynergyKeys {
+        dynamic: synergy_key_set(card_id, det, pool),
+        highlights: det
+            .highlight
+            .iter()
+            .filter(|_| det.query_side == Some(hm_contract::types::MatchSide::Me))
+            .flat_map(|h| &h.targets)
+            .filter(|target| !target.card_id.is_empty())
+            .map(|target| (target.card_id.clone(), target.zone))
+            .collect(),
+    }
+}
+
+/// 仅已知拥有者的行标记提供区域事实；牌组面板还含墓地与备牌，不能整块当牌库。
+fn deck_target_zone(
+    main: Option<&str>,
+    gained: Option<&str>,
+    known: Option<&str>,
+) -> Option<HighlightTargetZone> {
+    (main == Some("1") || gained == Some("1") || matches!(known, Some("top" | "bottom")))
+        .then_some(HighlightTargetZone::Deck)
+}
+
+fn highlight_linked(
+    card_id: Option<&str>,
+    side: Option<&str>,
+    zone: Option<HighlightTargetZone>,
+    keys: &HashSet<(String, HighlightTargetZone)>,
+) -> bool {
+    let (Some(id), Some("me"), Some(zone)) = (card_id.filter(|id| !id.is_empty()), side, zone)
+    else {
+        return false;
+    };
+    keys.iter()
+        .any(|(key, target_zone)| key == id && *target_zone == zone)
 }
 
 /// 某个 `[data-card-id]` 元素该不该带 `.synergy`（TS `synergyLinked`）：自身键在集合里（来源自身只在
@@ -126,12 +171,7 @@ fn anchor_pool(anchor: &Element) -> Option<Vec<PossibleCardVM>> {
 
 /// 按键集合给全文档 `[data-card-id]` 涂三档（TS `applySynergyKeys`）。`toggle` 写同值不产生 DOM 变更，
 /// 所以每帧重涂只改真变了的行。
-fn apply_synergy_keys(
-    hover_card_id: &str,
-    keys: &HashSet<String>,
-    include_self: bool,
-    locked: bool,
-) {
+fn apply_synergy_keys(hover_card_id: &str, keys: &SynergyKeys, include_self: bool, locked: bool) {
     let Some(list) = document().and_then(|d| d.query_selector_all("[data-card-id]").ok()) else {
         return;
     };
@@ -140,14 +180,38 @@ fn apply_synergy_keys(
         let Some(el) = list.item(i).and_then(|n| n.dyn_into::<Element>().ok()) else {
             continue;
         };
-        let [linked, src, lock] = synergy_marks(
+        let [dynamic_linked, src, _] = synergy_marks(
             el.get_attribute("data-card-id").as_deref(),
             &anchor_pool(&el).unwrap_or_default(),
             hover_key,
-            keys,
+            &keys.dynamic,
             include_self,
             locked,
         );
+        let side = el
+            .closest("[data-card-side]")
+            .ok()
+            .flatten()
+            .and_then(|owner| owner.get_attribute("data-card-side"));
+        let zone = if el.closest(".play-order-block").ok().flatten().is_some() {
+            Some(HighlightTargetZone::Board)
+        } else if el.get_attribute("data-card-zone").as_deref() == Some("hand") {
+            Some(HighlightTargetZone::Hand)
+        } else {
+            deck_target_zone(
+                el.get_attribute("data-deck-main").as_deref(),
+                el.get_attribute("data-deck-gained").as_deref(),
+                el.get_attribute("data-deck-known").as_deref(),
+            )
+        };
+        let linked = dynamic_linked
+            || highlight_linked(
+                el.get_attribute("data-card-id").as_deref(),
+                side.as_deref(),
+                zone,
+                &keys.highlights,
+            );
+        let lock = locked && (linked || src);
         let classes = el.class_list();
         for (name, on) in [
             (SYNERGY, linked),
@@ -179,10 +243,10 @@ struct ZoomState {
     /// 悬浮层上下文（`OverlayZoom` 挂载时登记；卡牌大图的回调与异步任务里没有 owner，取不到 context）
     ctx: Option<OverlayCtx>,
     /// 弹层路径：来源卡 + 键集合（TS `createPopSynergy` 的 cardId / keys）
-    pop: Option<(String, HashSet<String>)>,
+    pop: Option<(String, SynergyKeys)>,
     /// 内存读卡悬停：当前卡与键集合
     mem_hover: String,
-    mem_keys: Option<HashSet<String>>,
+    mem_keys: Option<SynergyKeys>,
     /// 正在取详情的那张（同一张不重复发 IPC）
     mem_pending: Option<String>,
     /// 内容来源失效后，旧的同卡请求也不能恢复缓存。
@@ -205,7 +269,7 @@ fn zoom_ctx() -> Option<OverlayCtx> {
 
 /// 弹层详情到达（TS `onDetails` → `popSynergy.note`）：算键集合、涂一遍并记下。
 fn note_pop_synergy(card_id: &str, det: &CardDetailVM, pool: &[PossibleCardVM], locked: bool) {
-    let keys = synergy_key_set(card_id, det, pool);
+    let keys = synergy_keys(card_id, det, pool);
     apply_synergy_keys(card_id, &keys, false, locked);
     ZOOM.with_borrow_mut(|z| z.pop = Some((card_id.to_owned(), keys)));
 }
@@ -318,7 +382,7 @@ fn apply_mem_hover() {
         }
         match det {
             Some(det) => {
-                let keys = synergy_key_set(&id, &det, &[]);
+                let keys = synergy_keys(&id, &det, &[]);
                 apply_synergy_keys(&id, &keys, true, false);
                 ZOOM.with_borrow_mut(|z| z.mem_keys = Some(keys));
             }
@@ -672,6 +736,126 @@ mod tests {
             synergy_marks(Some(""), &[], "H1", &mem, true, true),
             [false, false, false]
         );
+    }
+
+    #[test]
+    fn highlight_scope_preserves_side_region_and_exact_version() {
+        use hm_contract::types::{HighlightTargetVM, HighlightVM};
+        let det = CardDetailVM {
+            query_side: Some(hm_contract::types::MatchSide::Me),
+            highlight: Some(HighlightVM {
+                cards: vec![lite("EX1_259")],
+                targets: vec![HighlightTargetVM {
+                    card_id: "EX1_259".into(),
+                    zone: HighlightTargetZone::Hand,
+                }],
+            }),
+            ..CardDetailVM::default()
+        };
+        let set = synergy_keys("SRC", &det, &[]);
+        assert_eq!(set.dynamic, keys(&["SRC"]));
+        for (id, side, zone, expected) in [
+            (
+                Some("EX1_259"),
+                Some("me"),
+                Some(HighlightTargetZone::Hand),
+                true,
+            ),
+            (
+                Some("EX1_259"),
+                Some("opp"),
+                Some(HighlightTargetZone::Hand),
+                false,
+            ),
+            (
+                Some("EX1_259"),
+                Some("me"),
+                Some(HighlightTargetZone::Deck),
+                false,
+            ),
+            (
+                Some("VAN_EX1_259"),
+                Some("me"),
+                Some(HighlightTargetZone::Hand),
+                false,
+            ),
+            (
+                Some("EX1_259"),
+                None,
+                Some(HighlightTargetZone::Hand),
+                false,
+            ),
+            (Some("EX1_259"), Some("me"), None, false),
+            (None, Some("me"), Some(HighlightTargetZone::Hand), false),
+        ] {
+            assert_eq!(highlight_linked(id, side, zone, &set.highlights), expected);
+        }
+        let without = synergy_keys("SRC", &CardDetailVM::default(), &[]);
+        assert!(without.highlights.is_empty());
+    }
+
+    #[test]
+    fn scoped_targets_keep_multiple_regions_and_do_not_restrict_old_dynamic() {
+        use hm_contract::types::{CardDynamicPartVM, HighlightTargetVM, HighlightVM};
+        let dynamic = |id: &str| DynamicRelatedVM {
+            cards: vec![lite(id)],
+            ..DynamicRelatedVM::default()
+        };
+        let detail = CardDetailVM {
+            query_side: Some(hm_contract::types::MatchSide::Me),
+            dynamic: Some(dynamic("SHADOWED_ROOT")),
+            dynamic_parts: Some(vec![CardDynamicPartVM {
+                dynamic: dynamic("ASSEMBLED"),
+                ..CardDynamicPartVM::default()
+            }]),
+            highlight: Some(HighlightVM {
+                cards: vec![lite("EX1_259")],
+                targets: [HighlightTargetZone::Hand, HighlightTargetZone::Deck]
+                    .into_iter()
+                    .map(|zone| HighlightTargetVM {
+                        card_id: "EX1_259".into(),
+                        zone,
+                    })
+                    .collect(),
+            }),
+            ..CardDetailVM::default()
+        };
+        let set = synergy_keys("SRC", &detail, &[]);
+        assert_eq!(set.dynamic, keys(&["SRC", "ASSEMBLED"]));
+        assert!(synergy_linked(
+            Some("CORE_ASSEMBLED"),
+            &[],
+            "SRC",
+            &set.dynamic,
+            false
+        ));
+        for zone in [HighlightTargetZone::Hand, HighlightTargetZone::Deck] {
+            assert!(highlight_linked(
+                Some("EX1_259"),
+                Some("me"),
+                Some(zone),
+                &set.highlights
+            ));
+        }
+        assert!(!highlight_linked(
+            Some("EX1_259"),
+            Some("me"),
+            Some(HighlightTargetZone::Board),
+            &set.highlights
+        ));
+        for (main, gained, known) in [
+            (Some("1"), None, None),
+            (None, Some("1"), None),
+            (None, None, Some("top")),
+            (None, None, Some("bottom")),
+        ] {
+            assert_eq!(
+                deck_target_zone(main, gained, known),
+                Some(HighlightTargetZone::Deck)
+            );
+        }
+        assert_eq!(deck_target_zone(None, None, None), None);
+        assert_eq!(deck_target_zone(Some("0"), None, Some("other")), None);
     }
 
     #[test]

@@ -709,6 +709,56 @@ fn push_gen_pool_contradictions(
             push_gen_pool_contradictions(table, id, &filter.merged_for_any_branch(sub), out);
         }
     }
+    if let Some(all) = &filter.all {
+        if all.is_empty() {
+            out.push(format!("{table}:{id} all 为空"));
+        }
+        let base = GenPoolFilter {
+            all: None,
+            any: None,
+            ..filter.clone()
+        };
+        fn conjuncts<'a>(filter: &'a GenPoolFilter, terms: &mut Vec<&'a GenPoolFilter>) {
+            terms.push(filter);
+            for child in filter.all.iter().flatten() {
+                conjuncts(child, terms);
+            }
+        }
+        let mut terms = vec![&base];
+        for sub in all {
+            conjuncts(sub, &mut terms);
+        }
+        for sub in all {
+            push_gen_pool_contradictions(table, id, sub, out);
+        }
+        for (i, left) in terms.iter().enumerate() {
+            for right in terms.iter().skip(i + 1) {
+                if let (Some(a), Some(b)) = (&left.card_type, &right.card_type) {
+                    if a != b {
+                        out.push(format!("{table}:{id} all 类型冲突 {a}/{b}"));
+                    }
+                }
+                for (name, a, b) in [
+                    ("cost", left.cost, right.cost),
+                    ("attack", left.attack, right.attack),
+                    ("health", left.health, right.health),
+                ] {
+                    if a.is_some() && b.is_some() && a != b {
+                        out.push(format!("{table}:{id} all {name} 精确值冲突"));
+                    }
+                }
+                let flat = |f: &GenPoolFilter| GenPoolFilter {
+                    any: None,
+                    all: None,
+                    branches: None,
+                    ..f.clone()
+                };
+                let (a, b) = (flat(left), flat(right));
+                push_gen_pool_contradictions(table, id, &a.merged_with(&b), out);
+                push_gen_pool_contradictions(table, id, &b.merged_with(&a), out);
+            }
+        }
+    }
     let ty = filter.card_type.as_deref();
     if filter.race.is_some() && ty == Some("SPELL") {
         out.push(format!(
@@ -722,6 +772,7 @@ fn push_gen_pool_contradictions(
             ty.unwrap_or("?")
         ));
     }
+    push_any_of_and_bound_contradictions(table, id, filter, out);
     if filter.player_class_or_neutral == Some(true) {
         if !filter.ids.as_deref().is_some_and(|ids| !ids.is_empty()) {
             out.push(format!(
@@ -752,6 +803,332 @@ fn push_gen_pool_contradictions(
             ));
         }
     }
+}
+
+/// 任一命中的机制 / 种族集、攻血上限、排除稀有度 / 职业（协同高亮引入的键）的自相矛盾：空集合什么都命中不了；
+/// `races` / 攻血上限写在法术上恒空；排除的机制 / 稀有度 / 职业把要求的那一个也排掉；上限低于下限或低于精确值。
+fn push_any_of_and_bound_contradictions(
+    table: &str,
+    id: &str,
+    filter: &GenPoolFilter,
+    out: &mut Vec<String>,
+) {
+    let ty = filter.card_type.as_deref();
+    if filter
+        .mechanics
+        .as_deref()
+        .is_some_and(<[String]>::is_empty)
+    {
+        out.push(format!("{table}:{id} mechanics 为空集（什么都命中不了）"));
+    }
+    if let Some(excluded) = filter.exclude_mechanic.as_deref() {
+        if filter.mechanic.as_deref() == Some(excluded) {
+            out.push(format!(
+                "{table}:{id} mechanic 与 excludeMechanic 同为 {excluded}"
+            ));
+        }
+        if filter
+            .mechanics
+            .as_deref()
+            .is_some_and(|m| m.len() == 1 && m[0] == excluded)
+        {
+            out.push(format!(
+                "{table}:{id} mechanics 只剩 {excluded} 却又 excludeMechanic 它"
+            ));
+        }
+    }
+    if let Some(races) = filter.races.as_deref() {
+        if races.is_empty() {
+            out.push(format!("{table}:{id} races 为空集（什么都命中不了）"));
+        }
+        if ty == Some("SPELL") {
+            out.push(format!(
+                "{table}:{id} type:SPELL 却写了 races（只对随从有意义）"
+            ));
+        }
+    }
+    for (key, value) in [
+        ("maxAttack", filter.max_attack),
+        ("maxHealth", filter.max_health),
+    ] {
+        let Some(bound) = value else { continue };
+        if bound < 0 {
+            out.push(format!("{table}:{id} {key} 为负（什么都命中不了）"));
+        }
+        if ty == Some("SPELL") {
+            out.push(format!(
+                "{table}:{id} type:SPELL 却写了 {key}（法术没有攻击 / 生命）"
+            ));
+        }
+    }
+    if let (Some(max), Some(min)) = (filter.max_attack, filter.min_attack) {
+        if max < min {
+            out.push(format!("{table}:{id} maxAttack {max} < minAttack {min}"));
+        }
+    }
+    if let (Some(max), Some(exact)) = (filter.max_attack, filter.attack) {
+        if exact > max {
+            out.push(format!("{table}:{id} attack {exact} > maxAttack {max}"));
+        }
+    }
+    if let (Some(max), Some(exact)) = (filter.max_health, filter.health) {
+        if exact > max {
+            out.push(format!("{table}:{id} health {exact} > maxHealth {max}"));
+        }
+    }
+    if let Some(excluded) = filter.exclude_rarity.as_deref() {
+        if excluded.is_empty() {
+            out.push(format!("{table}:{id} excludeRarity 为空串"));
+        }
+        if filter.rarity.as_deref() == Some(excluded) {
+            out.push(format!(
+                "{table}:{id} rarity 与 excludeRarity 同为 {excluded}"
+            ));
+        }
+    }
+    if let Some(excluded) = filter.exclude_classes.as_deref() {
+        if excluded.is_empty() {
+            out.push(format!("{table}:{id} excludeClasses 为空集"));
+        }
+        if filter
+            .pool_classes
+            .as_deref()
+            .is_some_and(|pool| !pool.is_empty() && pool.iter().all(|c| excluded.contains(c)))
+        {
+            out.push(format!("{table}:{id} poolClasses 全被 excludeClasses 排掉"));
+        }
+    }
+}
+
+/// 反证：新键的护栏对空集合、法术上的种族 / 攻血上限、自我排除、上下限倒置都报红，正常写法不报。
+#[test]
+fn any_of_and_bound_guards_reject_misuse() {
+    let check = |json: serde_json::Value| -> Vec<String> {
+        let filter: GenPoolFilter = serde_json::from_value(json).expect("过滤器应可反序列化");
+        let mut out = Vec::new();
+        push_gen_pool_contradictions("HIGHLIGHT_RULES", "X", &filter, &mut out);
+        out
+    };
+    for ok in [
+        serde_json::json!({ "mechanics": ["BATTLECRY", "DEATHRATTLE"] }),
+        serde_json::json!({ "type": "MINION", "races": ["BEAST", "UNDEAD"] }),
+        serde_json::json!({ "type": "MINION", "maxAttack": 2, "minAttack": 1 }),
+        serde_json::json!({ "type": "MINION", "maxHealth": 1, "health": 1 }),
+        serde_json::json!({ "type": "MINION", "excludeRarity": "LEGENDARY", "rarity": "EPIC" }),
+        serde_json::json!({ "type": "MINION", "excludeClasses": ["PALADIN"], "poolClasses": ["PALADIN", "PRIEST"] }),
+        serde_json::json!({ "mechanics": ["BATTLECRY", "DEATHRATTLE"], "excludeMechanic": "DEATHRATTLE" }),
+    ] {
+        assert!(check(ok.clone()).is_empty(), "{ok}");
+    }
+    for (bad, count) in [
+        (serde_json::json!({ "mechanics": [] }), 1),
+        (
+            serde_json::json!({ "type": "SPELL", "races": ["BEAST"] }),
+            1,
+        ),
+        (serde_json::json!({ "races": [] }), 1),
+        (serde_json::json!({ "type": "SPELL", "maxAttack": 2 }), 1),
+        (serde_json::json!({ "maxHealth": -1 }), 1),
+        (serde_json::json!({ "maxAttack": 1, "minAttack": 2 }), 1),
+        (serde_json::json!({ "maxAttack": 1, "attack": 2 }), 1),
+        (serde_json::json!({ "maxHealth": 1, "health": 2 }), 1),
+        (
+            serde_json::json!({ "rarity": "LEGENDARY", "excludeRarity": "LEGENDARY" }),
+            1,
+        ),
+        (serde_json::json!({ "excludeRarity": "" }), 1),
+        (serde_json::json!({ "excludeClasses": [] }), 1),
+        (
+            serde_json::json!({ "poolClasses": ["PALADIN"], "excludeClasses": ["PALADIN", "MAGE"] }),
+            1,
+        ),
+        (
+            serde_json::json!({ "mechanic": "TAUNT", "excludeMechanic": "TAUNT" }),
+            1,
+        ),
+        (
+            serde_json::json!({ "mechanics": ["TAUNT"], "excludeMechanic": "TAUNT" }),
+            1,
+        ),
+        // 藏在分支 / any 子池里同样查
+        (
+            serde_json::json!({ "branches": [{ "label": "x", "filter": { "type": "SPELL", "maxAttack": 2 } }] }),
+            1,
+        ),
+        (
+            serde_json::json!({ "any": [{ "races": [] }, { "type": "MINION" }] }),
+            1,
+        ),
+    ] {
+        assert_eq!(check(bad.clone()).len(), count, "{bad}");
+    }
+}
+
+/// 协同高亮表（`highlights.json`，`card-support-questions.md` Q28）：每条的卡号都在随包 enUS 快照里、区域非空、
+/// 过滤器不自相矛盾；表的规模不塌（Firestone 19.3.2 选择器里能用静态卡面谓词表达的有六百多张）。
+#[test]
+fn highlight_rules_exist_in_the_snapshot_and_are_not_self_contradictory() {
+    let names = snapshot_en_names();
+    let set = rules();
+    let table = set.highlights();
+    assert!(
+        table.rules().len() == 687,
+        "协同高亮只有 {} 条，扫描面塌了？",
+        table.rules().len()
+    );
+    let mut problems = Vec::new();
+    for (id, rule) in table.rules() {
+        if !names.contains_key(id) {
+            problems.push(format!("{id} 不在随包 enUS 快照里"));
+        }
+        if rule.zones.is_empty() {
+            problems.push(format!("{id} zones 为空"));
+        }
+        for filter in rule.filters() {
+            push_gen_pool_contradictions("HIGHLIGHT_RULES", id, filter, &mut problems);
+            if let Some(key) = hm_core::rules::highlights::non_static_key(filter) {
+                problems.push(format!("{id} 用了对局状态键 {key}"));
+            }
+        }
+    }
+    assert!(problems.is_empty(), "协同高亮表：\n{}", problems.join("\n"));
+    // 登记进规则表：来源卡与点名的卡各一张（夹具存在性由 `every_table_id_exists_in_hsjson_fixture` 核）
+    let registered: BTreeSet<String> = tables(&set).into_iter().map(|t| t.name).collect();
+    assert!(registered.contains("HIGHLIGHT_RULES"));
+    assert!(registered.contains("HIGHLIGHT_NAMED_IDS"));
+}
+
+/// 规则里用到的机制 / 种族 / 学派取值必须在「随包 enUS 快照出现过的值 ∪ 补充表」之内（用户 2026-11-08 裁定，线程 C 转达）：
+/// 高亮表另纳入独立派生标签白名单；普通生成池不能借此通过不存在的机制取值。
+/// 直接走原始 JSON（`data/rules/*.json` 全部文件、任意嵌套深度）：`mechanic` / `excludeMechanic` / `mechanics` /
+/// `race` / `races` / `spellSchool` / 手牌条件的 `school`，装表逻辑丢掉的条目也一并核。
+#[test]
+fn rule_filter_values_exist_in_the_card_pool() {
+    use hm_core::cards_db::{SUPPLEMENT_ACTIONS, SUPPLEMENT_TAGS};
+    let path = repo_root!()
+        .join("data")
+        .join("cards-snapshot-enUS.json.gz");
+    let file = std::fs::File::open(&path).expect("读随包 enUS 快照");
+    let doc: serde_json::Value =
+        serde_json::from_reader(flate2::read::GzDecoder::new(std::io::BufReader::new(file)))
+            .expect("快照是 gzip JSON");
+    let mut mechanics: BTreeSet<String> = SUPPLEMENT_TAGS
+        .iter()
+        .chain(SUPPLEMENT_ACTIONS.iter())
+        .map(|s| (*s).to_owned())
+        .collect();
+    let mut races = BTreeSet::new();
+    let mut schools = BTreeSet::new();
+    for card in doc["cards"].as_array().expect("快照带 cards") {
+        for m in card["mechanics"].as_array().into_iter().flatten() {
+            if let Some(m) = m.as_str() {
+                mechanics.insert(m.to_owned());
+            }
+        }
+        for r in card["races"].as_array().into_iter().flatten() {
+            if let Some(r) = r.as_str() {
+                races.insert(r.to_owned());
+            }
+        }
+        if let Some(r) = card["race"].as_str() {
+            races.insert(r.to_owned());
+        }
+        if let Some(s) = card["spellSchool"].as_str() {
+            schools.insert(s.to_owned());
+        }
+    }
+    assert!(
+        mechanics.len() > 100 && races.len() > 10 && schools.len() >= 7,
+        "快照取值面塌了？"
+    );
+
+    fn walk(
+        file: &str,
+        path: &str,
+        value: &serde_json::Value,
+        universe: &[(&str, &BTreeSet<String>)],
+        seen: &mut usize,
+        out: &mut Vec<String>,
+    ) {
+        match value {
+            serde_json::Value::Object(map) => {
+                for (key, child) in map {
+                    let here = format!("{path}.{key}");
+                    let pool = match key.as_str() {
+                        "mechanic" | "excludeMechanic" | "mechanics" => Some(universe[0].1),
+                        "race" | "races" => Some(universe[1].1),
+                        "spellSchool" | "school" => Some(universe[2].1),
+                        _ => None,
+                    };
+                    if let Some(pool) = pool {
+                        let values: Vec<&str> = match child {
+                            serde_json::Value::String(s) => vec![s.as_str()],
+                            serde_json::Value::Array(items) => {
+                                items.iter().filter_map(serde_json::Value::as_str).collect()
+                            }
+                            _ => Vec::new(),
+                        };
+                        for v in values {
+                            *seen += 1;
+                            if !pool.contains(v) {
+                                out.push(format!("{file}:{here} = {v}"));
+                            }
+                        }
+                        continue;
+                    }
+                    walk(file, &here, child, universe, seen, out);
+                }
+            }
+            serde_json::Value::Array(items) => {
+                for (i, child) in items.iter().enumerate() {
+                    walk(file, &format!("{path}[{i}]"), child, universe, seen, out);
+                }
+            }
+            _ => {}
+        }
+    }
+
+    let mut highlight_mechanics = mechanics.clone();
+    highlight_mechanics.extend(
+        hm_core::cards_db::HIGHLIGHT_TAGS
+            .iter()
+            .map(|s| (*s).to_owned()),
+    );
+    let mut seen = 0usize;
+    let mut problems = Vec::new();
+    let mut files = 0usize;
+    for entry in std::fs::read_dir(hm_golden::rules_dir()).expect("读 data/rules") {
+        let entry = entry.expect("目录项");
+        let name = entry.file_name().to_string_lossy().into_owned();
+        if !name.ends_with(".json") {
+            continue;
+        }
+        files += 1;
+        let text =
+            std::fs::read_to_string(entry.path()).unwrap_or_else(|e| panic!("读 {name}：{e}"));
+        let doc: serde_json::Value =
+            serde_json::from_str(&text).unwrap_or_else(|e| panic!("{name} 不是 JSON：{e}"));
+        let universe = [
+            (
+                "mechanic",
+                if name == "highlights.json" {
+                    &highlight_mechanics
+                } else {
+                    &mechanics
+                },
+            ),
+            ("race", &races),
+            ("spellSchool", &schools),
+        ];
+        walk(&name, "", &doc, &universe, &mut seen, &mut problems);
+    }
+    assert!(files >= 11, "只扫到 {files} 份规则文件？");
+    assert!(seen >= 800, "只核到 {seen} 个取值，扫描面塌了？");
+    assert!(
+        problems.is_empty(),
+        "规则取值不在随包快照 ∪ 补充表里（Firestone 自定义机制 / 快照没有的种族只会让过滤器恒空）：\n{}",
+        problems.join("\n")
+    );
 }
 
 /// 反证：`playerClassOrNeutral` 护栏对「没有 ids」「与别的职业口径并写」都报红，
@@ -1052,7 +1429,8 @@ fn keyed_tables(set: &RuleSet) -> Vec<KeyedTable> {
             continue;
         }
         out.push(KeyedTable {
-            exact_first: t.name == "DRAW_POOL_RULES",
+            // 协同高亮按 `card_id_lookup_keys` 查：先精确 id，再剥前缀 / 换系列前缀
+            exact_first: t.name == "DRAW_POOL_RULES" || t.name == "HIGHLIGHT_RULES",
             name: t.name.clone(),
             keys: t.ids.iter().cloned().collect(),
         });
@@ -1529,5 +1907,116 @@ fn explicit_gen_pool_ids_never_name_hero_skins() {
     assert!(
         mimiron.iter().all(|id| !id.starts_with("HERO_")),
         "BE_588 名单仍含英雄皮肤"
+    );
+}
+
+fn is_exact_coin_highlight(id: &str, rule: &hm_core::rules::highlights::HighlightRule) -> bool {
+    id == "JAIL_503"
+        && rule.zones == [hm_core::rules::highlights::HighlightZone::Hand]
+        && rule.branches.is_none()
+        && rule.filter.as_ref()
+            == Some(&GenPoolFilter {
+                mechanic: Some("IS_COIN".to_owned()),
+                ..GenPoolFilter::default()
+            })
+}
+
+#[test]
+fn every_highlight_branch_matches_a_collectible_card_or_the_exact_coin_set() {
+    use hm_core::cards_db::CardsDb as _;
+    let db = production_db();
+    let names = snapshot_en_names();
+    let candidates: Vec<_> = names
+        .keys()
+        .filter_map(|id| db.get(id))
+        .filter(|c| c.collectible)
+        .collect();
+    let table: serde_json::Value =
+        serde_json::from_str(include_str!("../../hm-data/data/firestone-card-tags.json"))
+            .expect("tag table");
+    let entries = table["builds"]["19.3.2@2026-11-07"]["cards"]
+        .as_object()
+        .expect("exact entries");
+    let coins: Vec<_> = entries
+        .iter()
+        .filter(|(_, row)| {
+            row["tags"]
+                .as_array()
+                .expect("tags")
+                .iter()
+                .any(|v| v == "IS_COIN")
+        })
+        .map(|(id, row)| {
+            let card = db.get(id).expect("coin exists in bundled snapshot");
+            assert_eq!(card.id, *id);
+            assert_eq!(Some(card.dbf_id), row["dbfId"].as_i64());
+            assert!(!card.collectible);
+            assert!(db
+                .highlight_tags(id)
+                .expect("exact tag facts")
+                .iter()
+                .any(|tag| tag == "IS_COIN"));
+            card
+        })
+        .collect();
+    assert_eq!(coins.len(), 68);
+    let set = rules();
+    let coin_rule = set
+        .highlights()
+        .highlight_of("JAIL_503")
+        .expect("coin source");
+    assert!(is_exact_coin_highlight("JAIL_503", coin_rule));
+    assert!(
+        !is_exact_coin_highlight("OTHER", coin_rule),
+        "ordinary empty rules have no token exception"
+    );
+    let mut changed = coin_rule.clone();
+    changed
+        .zones
+        .push(hm_core::rules::highlights::HighlightZone::Deck);
+    assert!(!is_exact_coin_highlight("JAIL_503", &changed));
+    changed = coin_rule.clone();
+    changed.filter.as_mut().unwrap().mechanic = Some("NO_MATCH".into());
+    assert!(!is_exact_coin_highlight("JAIL_503", &changed));
+    let mut empty = Vec::new();
+    for (id, rule) in set.highlights().rules() {
+        for (index, filter) in rule.filters().enumerate() {
+            let matches = |card: &&hm_core::cards_db::CardData| {
+                hm_core::rules::highlights::highlight_filter_matches(&db, card, filter)
+                    == Some(true)
+            };
+            let regular = candidates.iter().any(matches);
+            let exact_coins = is_exact_coin_highlight(id, rule) && coins.iter().all(matches);
+            if !regular && !exact_coins {
+                empty.push(format!("{id} branch {index}"));
+            }
+        }
+    }
+    assert!(empty.is_empty(), "zero-match highlight branches: {empty:?}");
+}
+
+#[test]
+fn conjunction_guard_checks_conflicts_across_terms() {
+    for value in [
+        serde_json::json!({"all":[{"type":"SPELL"},{"race":"BEAST"}]}),
+        serde_json::json!({"all":[{"mechanic":"BATTLECRY"},{"excludeMechanic":"BATTLECRY"}]}),
+        serde_json::json!({"all":[{"minAttack":4},{"maxAttack":2}]}),
+        serde_json::json!({"all":[{"cost":1},{"cost":2}]}),
+        serde_json::json!({"all":[{"type":"SPELL"},{"all":[{"race":"BEAST"}]}]}),
+    ] {
+        let filter = serde_json::from_value(value).expect("filter");
+        let mut out = Vec::new();
+        push_gen_pool_contradictions("HIGHLIGHT_RULES", "X", &filter, &mut out);
+        assert!(!out.is_empty());
+    }
+    let filter = serde_json::from_value(
+        serde_json::json!({"all":[{"mechanic":"BATTLECRY"},{"mechanic":"REF_DISCOVER"}]}),
+    )
+    .expect("filter");
+    let mut out = Vec::new();
+    push_gen_pool_contradictions("HIGHLIGHT_RULES", "X", &filter, &mut out);
+    assert!(
+        out.is_empty(),
+        "distinct required mechanics can coexist: {out:?}"
     );
 }

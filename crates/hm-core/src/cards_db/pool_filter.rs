@@ -150,6 +150,10 @@ pub struct GenPoolFilter {
     pub types: Option<Vec<String>>,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub mechanic: Option<String>,
+    /// 机制任一命中即可（Firestone `or(battlecry, deathrattle, …)`，协同高亮 `TIME_064` / `BAR_317`）；
+    /// 与 `mechanic` 并写时两者都要满足。
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub mechanics: Option<Vec<String>>,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub exclude_mechanic: Option<String>,
     /// 指定生成器的独立禁配（例如净化的龙巢不能发现瑞亚丝塔萨）。
@@ -157,6 +161,9 @@ pub struct GenPoolFilter {
     pub exclude_ids: Option<Vec<String>>,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub race: Option<String>,
+    /// 种族任一命中即可（Firestone `or(beast, undead)`，协同高亮 `TLC_EVENT_400` / `TTN_087`）；`ALL` 同样命中。
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub races: Option<Vec<String>>,
     /// 至少两种不同随从类型；ALL 同样符合（如 Tortotem）。
     #[serde(skip_serializing_if = "Option::is_none")]
     pub multiple_races: Option<bool>,
@@ -175,6 +182,9 @@ pub struct GenPoolFilter {
     pub unplayed_minion_type: Option<bool>,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub rarity: Option<String>,
+    /// 排除某个稀有度（Firestone `not(legendary)`，协同高亮 `DINO_402`）。
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub exclude_rarity: Option<String>,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub cost: Option<i64>,
     #[serde(skip_serializing_if = "Option::is_none")]
@@ -197,11 +207,17 @@ pub struct GenPoolFilter {
     /// 攻击力下限（如 Giant Anaconda 从手牌召唤 ≥5 攻）。
     #[serde(skip_serializing_if = "Option::is_none")]
     pub min_attack: Option<i64>,
+    /// 攻击力上限（Firestone `attackLessThan(n)` 写成 `n - 1`，协同高亮 `TLC_233` / `EX1_084`）；没有攻击力的牌不命中。
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub max_attack: Option<i64>,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub odd_attack: Option<bool>,
     /// 精确生命值（如 Jepetto 的 1 血已打出随从）。
     #[serde(skip_serializing_if = "Option::is_none")]
     pub health: Option<i64>,
+    /// 生命值上限（Firestone `healthLessThan(n)` 写成 `n - 1`，协同高亮 `OG_310`）；没有生命值的牌不命中。
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub max_health: Option<i64>,
     /// 缺省 true：Discover 不会发现来源卡自身（游戏规则）。
     ///
     /// 随机生成 / 召唤 / 施放（Add a random …）可以产生自身（`BOT_533` 自己就是元素），
@@ -222,6 +238,10 @@ pub struct GenPoolFilter {
     /// 有此字段时不看玩家职业，也不走 `anyClass` / `classOnly`。
     #[serde(skip_serializing_if = "Option::is_none")]
     pub pool_classes: Option<Vec<String>>,
+    /// 排除这些职业的牌（Firestone `not(paladin)`，协同高亮 `JAIL_118`）：多职业卡看 `classes`，任一在列即排除；
+    /// 中立牌只有列出 `NEUTRAL` 才排除。卡面事实，不看玩家职业。
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub exclude_classes: Option<Vec<String>>,
     /// 缺省 `collectible`；其余为对局内集合。
     #[serde(skip_serializing_if = "Option::is_none")]
     pub source: Option<GenPoolSource>,
@@ -231,6 +251,9 @@ pub struct GenPoolFilter {
     /// OR 子池（如 Beast / Secret / weapon）；命中任一即可。
     #[serde(skip_serializing_if = "Option::is_none")]
     pub any: Option<Vec<GenPoolFilter>>,
+    /// 合取子过滤器；父级条件及每个子过滤器都必须命中。
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub all: Option<Vec<GenPoolFilter>>,
     /// Choose One 等互斥分支，分别展示。
     #[serde(skip_serializing_if = "Option::is_none")]
     pub branches: Option<Vec<GenPoolBranch>>,
@@ -310,12 +333,14 @@ impl GenPoolFilter {
             card_type: sub.card_type.clone().or_else(|| self.card_type.clone()),
             types: sub.types.clone().or_else(|| self.types.clone()),
             mechanic: sub.mechanic.clone().or_else(|| self.mechanic.clone()),
+            mechanics: sub.mechanics.clone().or_else(|| self.mechanics.clone()),
             exclude_mechanic: sub
                 .exclude_mechanic
                 .clone()
                 .or_else(|| self.exclude_mechanic.clone()),
             exclude_ids: sub.exclude_ids.clone().or_else(|| self.exclude_ids.clone()),
             race: sub.race.clone().or_else(|| self.race.clone()),
+            races: sub.races.clone().or_else(|| self.races.clone()),
             multiple_races: sub.multiple_races.or(self.multiple_races),
             spell_school: sub
                 .spell_school
@@ -325,6 +350,10 @@ impl GenPoolFilter {
             uncast_spell_school: sub.uncast_spell_school.or(self.uncast_spell_school),
             unplayed_minion_type: sub.unplayed_minion_type.or(self.unplayed_minion_type),
             rarity: sub.rarity.clone().or_else(|| self.rarity.clone()),
+            exclude_rarity: sub
+                .exclude_rarity
+                .clone()
+                .or_else(|| self.exclude_rarity.clone()),
             cost: sub.cost.or(self.cost),
             cost_state: sub.cost_state.or(self.cost_state),
             relative_cost: sub
@@ -336,8 +365,10 @@ impl GenPoolFilter {
             max_cost: sub.max_cost.or(self.max_cost),
             attack: sub.attack.or(self.attack),
             min_attack: sub.min_attack.or(self.min_attack),
+            max_attack: sub.max_attack.or(self.max_attack),
             odd_attack: sub.odd_attack.or(self.odd_attack),
             health: sub.health.or(self.health),
+            max_health: sub.max_health.or(self.max_health),
             exclude_self: sub.exclude_self.or(self.exclude_self),
             any_class: sub.any_class.or(self.any_class),
             class_only: sub.class_only.or(self.class_only),
@@ -346,9 +377,17 @@ impl GenPoolFilter {
                 .pool_classes
                 .clone()
                 .or_else(|| self.pool_classes.clone()),
+            exclude_classes: sub
+                .exclude_classes
+                .clone()
+                .or_else(|| self.exclude_classes.clone()),
             source: sub.source.or(self.source),
             exclude_player_class: sub.exclude_player_class.or(self.exclude_player_class),
             any: sub.any.clone(),
+            all: match (&self.all, &sub.all) {
+                (Some(a), Some(b)) => Some(a.iter().chain(b).cloned().collect()),
+                (a, b) => b.clone().or_else(|| a.clone()),
+            },
             branches: sub.branches.clone().or_else(|| self.branches.clone()),
             died_this_turn: sub.died_this_turn.or(self.died_this_turn),
             died_after_my_last_turn: sub.died_after_my_last_turn.or(self.died_after_my_last_turn),

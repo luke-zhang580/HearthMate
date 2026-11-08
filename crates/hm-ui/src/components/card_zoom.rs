@@ -232,7 +232,8 @@ fn has_side_blocks(det: &CardDetailVM) -> bool {
 }
 
 fn has_dynamic_blocks(det: &CardDetailVM) -> bool {
-    det.condition.as_ref().is_some_and(dynamic_visible)
+    det.highlight.as_ref().is_some_and(|h| !h.cards.is_empty())
+        || det.condition.as_ref().is_some_and(dynamic_visible)
         || det.dynamic_parts.as_ref().map_or_else(
             || det.dynamic.as_ref().is_some_and(dynamic_visible),
             |parts| parts.iter().any(|p| dynamic_visible(&p.dynamic)),
@@ -1816,6 +1817,8 @@ fn dynamic_section(
             let half = part.half;
             blocks.push(view! { <div data-assemble-half=half data-pool-source-card=source>{label}{body}</div> }.into_any());
         }
+        blocks.extend(condition_section(det, tr, locale));
+        blocks.extend(highlight_section(det, tr, locale));
         return (blocks.len() > lead).then(|| blocks.into_any());
     }
     let data = PoolData {
@@ -1824,7 +1827,9 @@ fn dynamic_section(
     };
     let main = dynamic_pool_section(&data, det.query_side, tr, locale, search);
     let condition = condition_section(det, tr, locale);
-    (main.is_some() || condition.is_some()).then(|| view! { {main}{condition} }.into_any())
+    let highlight = highlight_section(det, tr, locale);
+    (main.is_some() || condition.is_some() || highlight.is_some())
+        .then(|| view! { {main}{condition}{highlight} }.into_any())
 }
 
 /// 「对手视角」说明（查询方是对手时出）。
@@ -1858,6 +1863,19 @@ fn dynamic_pool_section(
         "pop-related-wrap pop-dynamic"
     };
     Some(view! { <div class=class>{perspective}{body}</div> }.into_any())
+}
+
+/// 独立协同清单与生成池、拼装区块及抽牌条件并存。
+fn highlight_section(det: &CardDetailVM, tr: Tr, locale: &'static str) -> Option<AnyView> {
+    let highlight = det.highlight.as_ref().filter(|h| !h.cards.is_empty())?;
+    let body = pop_rel_group(
+        "pop-title",
+        tr.get("pop.synergy"),
+        highlight.cards.iter().collect(),
+        None,
+        locale,
+    );
+    Some(view! { <div class="pop-related-wrap pop-dynamic pop-highlight">{body}</div> }.into_any())
 }
 
 /// `card-support-questions.md` Q16 的条件区块：抽牌池形态，排在动态区块后面，两块并存。列表为空只留标题
@@ -2587,6 +2605,34 @@ pub fn CardZoomHost() -> impl IntoView {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn highlight_is_visible_alongside_every_dynamic_shape() {
+        use hm_contract::types::CardDynamicPartVM;
+        let highlight = DynamicRelatedVM {
+            kind: DynamicRelatedKind::Affected,
+            cards: vec![card("MATCH", 1)],
+            ..DynamicRelatedVM::default()
+        };
+        for parts in [
+            None,
+            Some(Vec::new()),
+            Some(vec![CardDynamicPartVM::default()]),
+        ] {
+            let mut detail = CardDetailVM {
+                dynamic_parts: parts,
+                highlight: Some(hm_contract::types::HighlightVM {
+                    cards: highlight.cards.clone(),
+                    targets: Vec::new(),
+                }),
+                ..CardDetailVM::default()
+            };
+            assert!(has_dynamic_blocks(&detail));
+            detail.condition = Some(highlight.clone());
+            detail.dynamic = Some(highlight.clone());
+            assert!(has_dynamic_blocks(&detail));
+        }
+    }
 
     fn place(
         prefer_left: bool,

@@ -1982,6 +1982,15 @@ impl hm_core::CardsDb for CardsDb {
         self.assemble_pools.pool(card_id, mode, class).cloned()
     }
 
+    fn highlight_tags(&self, card_id: &str) -> Option<&[String]> {
+        let card = self
+            .index
+            .by_id
+            .get(card_id)
+            .and_then(|i| self.index.cards.get(*i))?;
+        super::highlight_tags::tags(card, self.index.exact_build)
+    }
+
     fn mechanic_facts(&self, card_id: &str) -> MechanicFacts {
         self.index
             .by_id
@@ -3360,6 +3369,80 @@ mod tests {
 
     fn db_in(dir: &Path) -> CardsDb {
         CardsDb::new(dir, CardsDbOptions::default())
+    }
+
+    #[test]
+    fn highlight_facts_follow_the_real_loader_build_proof_and_exact_identity() {
+        use std::io::Write as _;
+        let dir = tmp_dir("highlight-build-proof");
+        let bundled = dir.join("bundled");
+        std::fs::create_dir_all(&bundled).unwrap();
+        let cards = json!([
+            {"id":"EX1_259", "dbfId":629, "name":"Lightning Storm", "cost":3, "type":"SPELL", "set":"EXPERT1"},
+            {"id":"VAN_EX1_259", "dbfId":69637, "name":"Classic Lightning Storm", "cost":3, "type":"SPELL", "set":"VANILLA"}
+        ]);
+        let snapshot = snapshot::CardsSnapshot {
+            v: snapshot::CARDS_SNAPSHOT_VERSION,
+            locale: "zhCN".into(),
+            build: 256_589,
+            generated_at: "2026-11-08".into(),
+            cards: map_hsjson_cards(&cards).unwrap(),
+        };
+        let mut gz = flate2::write::GzEncoder::new(Vec::new(), flate2::Compression::fast());
+        gz.write_all(
+            snapshot::encode_cards_snapshot(&snapshot)
+                .unwrap()
+                .as_bytes(),
+        )
+        .unwrap();
+        std::fs::write(
+            bundled.join(cards_snapshot_file_name("zhCN")),
+            gz.finish().unwrap(),
+        )
+        .unwrap();
+        let mut db = CardsDb::new(
+            dir.join("exact"),
+            CardsDbOptions {
+                bundled_dir: Some(bundled),
+                ..CardsDbOptions::default()
+            },
+        );
+        db.load(&StubHttpClient::new(), "zhCN", false);
+        assert_eq!(db.source, Some(CardsDbSource::Bundled));
+        assert_eq!(
+            hm_core::CardsDb::highlight_tags(&db, "EX1_259").unwrap(),
+            ["DEAL_DAMAGE"]
+        );
+        assert_eq!(hm_core::CardsDb::highlight_tags(&db, "VAN_EX1_259"), None);
+        assert_eq!(hm_core::CardsDb::highlight_tags(&db, "CORE_EX1_259"), None);
+        assert_eq!(
+            hm_core::CardsDb::highlight_tags(&db.snapshot_copy(), "EX1_259").unwrap(),
+            ["DEAL_DAMAGE"]
+        );
+
+        let stub = StubHttpClient::new();
+        stub.route_bytes(
+            snapshot::HSJSON_LATEST_INDEX_URL,
+            snapshot::hsjson_fixture::latest_index(256_589),
+        );
+        stub.route_json(snapshot::hsjson_cards_url("zhCN"), &cards);
+        let mut estimated = db_in(&dir.join("estimated"));
+        estimated.load(&stub, "zhCN", true);
+        assert_eq!(estimated.build, Some(256_589));
+        assert_eq!(estimated.index.exact_build, None);
+        assert_eq!(
+            hm_core::CardsDb::highlight_tags(&estimated, "EX1_259"),
+            None
+        );
+        let mut changed = card("EX1_259", 630, 3.0);
+        db.load_from_array_with_build(vec![changed.clone()], Some(256_589));
+        assert_eq!(hm_core::CardsDb::highlight_tags(&db, "EX1_259"), None);
+        changed.dbf_id = 629;
+        db.load_from_array_with_build(vec![changed.clone()], Some(256_590));
+        assert_eq!(hm_core::CardsDb::highlight_tags(&db, "EX1_259"), None);
+        db.load_from_array_with_build(vec![changed], None);
+        assert_eq!(hm_core::CardsDb::highlight_tags(&db, "EX1_259"), None);
+        std::fs::remove_dir_all(&dir).unwrap();
     }
 
     fn any_class() -> GenPoolFilter {
