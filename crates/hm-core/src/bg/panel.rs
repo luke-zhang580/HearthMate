@@ -1,36 +1,18 @@
-//! 战棋面板宿主 VM（WASM 批 5 O-05；台账 `ir2/raw/C.md` §1.1 O-05 行）：`AppState.bgPanel` 的唯一判定入口
+//! 战棋面板宿主 VM：`AppState.bgPanel` 的唯一判定入口
 //! [`bg_panel_vm`]，以及置顶（随从 / 种族）的口径与 `bg-pin` 命令的读写决策 [`bg_pin_plan`]。
 //!
 //! 契约形状在 `hm_contract::bg_panel`，这里全量重导出。宿主帧装配（`hm-app` 的 `compose_frame`）在叠完云端场均 /
-//! 英雄候选 / 对手 MMR、做完主播脱敏之后每帧调一次；TS 渲染层本波照旧自己算（发布仍是 TS 悬浮层），WASM 悬浮层
-//! （批 5）读这里的结论。
-//!
-//! # TS → Rust 逐项对照
-//!
-//! | TS | Rust |
-//! | --- | --- |
-//! | `overlayBg/main.ts` `renderBgSub` / `bgGoldRowText` | `sub_chips` / `gold_tip` |
-//! | `overlayBg/main.ts` `renderBgEnvRow`；`shared/overlay/bg.ts` `bgEnvRowShouldShow` / `bgShopCompletesTriple` / `bgShopPinMark` / `bgPoolRaceIndex` / `bgPoolRacesOf`；`shared/bgTribes.ts` `tribesForDisplay` | `env_vm` / `shop_chips` / `bg_shop_completes_triple` / `bg_shop_pin_mark` / `tribes_vm` |
-//! | `overlayBg/main.ts` `fillBgHpCurve` / `hpPolylinePoints` | `hp_curve_vm` / `hp_polyline_points` |
-//! | `overlayBg/main.ts` `renderBgHeroPicks` | `hero_pick_rows` |
-//! | `overlayBg/main.ts` `renderBgOffer` / `bgOfferCloudText` / `bgOfferMineText`；`shared/overlay/bg.ts` `bgOfferCloudView` / `bgOfferMineView` | `offer_vm` / `offer_cloud_text` / `offer_mine_text` / `offer_cloud_view` / `offer_mine_view` |
-//! | `overlayBg/main.ts` `renderBgMain` 英雄行段；`shared/overlay/bg.ts` `bgHeroHpText` / `bgTrinketNames` / `bgRecentBoards` / `latestHeroBoard` | `hero_row` / `hero_tier` / `hero_cloud` / `hero_board` |
-//! | `overlayBg/combat.ts` `renderBgLastCombatSection` / `buildCombatColumns`；`shared/overlay/bg.ts` `pickOppCombatBoard` / `bgLastCombatShouldShow` / `bgCombatColHasTurn` | `last_combat_vm`；[`crate::bg::view::pick_opp_combat_source`] |
-//! | `overlayBg/session.ts` `renderBgSessionRecap` / `bgSessionBits`；`shared/overlay/bg.ts` `bgSessionBucket` / `bgPlacesSummary` | `session_line` / [`crate::deck_panel::session_bg_bucket`] / `bg_places_summary` |
-//! | `overlayBg/pool.ts` `renderBgPoolSection` / `poolMinionRow`；`shared/overlay/bg.ts` `bgPoolRaces` / `bgPoolPinnedMinions` | `pool_vm` |
-//! | `overlayBg/pins.ts` `toggleBgPin` / `setBgPinsRemember` / `syncBgPinsSession`；`shared/overlay/bg.ts` `bgPinsToggle` / `bgPinsEffective` / `bgMinionPinned` / `bgRacePinned` / `bgPinRace` / `bgBaseMinionId` | [`bg_pin_plan`]；`bg_pins_toggle` / `bg_pins_effective` / `bg_minion_pinned` / `bg_race_pinned` / `bg_pin_race` / `bg_base_minion_id` |
-//! | `overlayMath.ts` `cloudSliceLabel`、`overlay.ts` `tEnum` | `cloud_slice_label`、`enum_text` |
-//! | `overlayBg.ts` `renderBgAlert`；`shared/overlay/panel.ts` `ingestAlertKeys`（IR-F-07，r13 补） | `bg_alerts`；[`crate::deck_panel::IngestAlertFlags`]（与卡组面板告警行同一份） |
+//! 英雄候选 / 对手 MMR、做完主播脱敏之后每帧调一次，悬浮层只读这里的结论。
 //!
 //! # 置顶的读写口径
 //!
 //! - **生效的置顶**：设置 `bgPinsRemember` 为 `true` 时取设置里的 `bgPinnedMinions` / `bgPinnedRaces`（跨局），否则取宿主
 //!   内存里的本局置顶 [`BgPins`]——它挂在战棋会话上（`BgSession.bg_session_pins`），离开战棋 / 换局（会话整份换新）即清空，
-//!   重连快照随会话一起带回。TS 时代本局置顶在渲染层模块内存里、全屏层与独立战棋窗各一份，现在两扇窗看同一份。
+//!   重连快照随会话一起带回；全屏层与独立战棋窗看的是同一份。
 //! - **写**：只经 `bg-pin`（[`bg_pin_plan`] 决策、宿主在设置串行闸下落地）：没开「记住」时翻转只改本局置顶；开着时翻转
 //!   只写那一类的设置列表；打开「记住」把本局这份写进设置，关掉「记住」把当前这份留在本局、设置里的两份清空。随从按根 id
 //!   （剥 CORE_ / VAN_ 与金色 _G）、种族按部落口径（MECHANICAL 记成 MECH）记，每类最多 [`BG_PINS_MAX`] 项、超出丢最早的。
-//!   TS 悬浮层照旧 `set-setting` 写这三个设置键（悬浮层可写键白名单里仍有它们），宿主读到的就是它写下的值。
+//!   悬浮层也可以经 `set-setting` 直接写这三个设置键（它们在悬浮层可写键白名单里），宿主读到的就是它写下的值。
 
 pub use hm_contract::bg_panel::*;
 
@@ -50,7 +32,7 @@ use crate::types::{
 };
 use hm_contract::jsfmt::{js_number_to_string, js_round, js_to_fixed, js_trim};
 
-/// 每类置顶上限（TS `BG_PINS_MAX`；与宿主设置净化的 `MAX_SETTING_ID_LIST` 同值）。
+/// 每类置顶上限（与宿主设置净化的 `MAX_SETTING_ID_LIST` 同值）。
 pub const BG_PINS_MAX: usize = 64;
 
 /// 英雄有效生命（生命 + 护甲）低于它时血量挂 `.low`。
@@ -76,7 +58,7 @@ pub struct BgPins {
     pub races: Vec<String>,
 }
 
-/// [`bg_panel_vm`] / [`bg_pin_plan`] 读的设置（键名同 TS `state.settings.*`）：帧装配读下发给渲染层的那份设置分片，
+/// [`bg_panel_vm`] / [`bg_pin_plan`] 读的设置（各字段注释是对应的设置键与缺省）：帧装配读下发给渲染层的那份设置分片，
 /// `bg-pin` 读设置存储。
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct BgPanelSettings {
@@ -97,7 +79,7 @@ pub struct BgPanelSettings {
 }
 
 impl BgPanelSettings {
-    /// 从设置对象读（缺键 / 类型不符按 TS 的缺省口径）。
+    /// 从设置对象读（缺键 / 类型不符按各字段注明的缺省）。
     #[must_use]
     pub fn from_settings_map(settings: &Map<String, Value>) -> Self {
         let text = |key: &str, fallback: &str| {
@@ -160,7 +142,7 @@ pub struct BgPanelInput<'a> {
     /// 宿主内存里的本局置顶
     pub session_pins: &'a BgPins,
     pub settings: &'a BgPanelSettings,
-    /// 「整局视图可能不可信」三条告警的判定输入（`IngestAlertFlags::of(game, hs)`，与卡组面板告警行同一份；r13）
+    /// 「整局视图可能不可信」三条告警的判定输入（`IngestAlertFlags::of(game, hs)`，与卡组面板告警行同一份）
     pub ingest: IngestAlertFlags,
 }
 
@@ -172,7 +154,7 @@ pub fn bg_panel_vm(i: &BgPanelInput<'_>) -> BgPanelVM {
     let bg = i.bg;
     let s = i.settings;
     let pins = bg_pins_effective(s, i.session_pins);
-    // IR-B-07：Duo 的名次是队伍名次（1–4）、前二为胜，着色口径跟着换
+    // Duo 的名次是队伍名次（1–4）、前二为胜，着色口径跟着换
     let top_cut = if bg.is_duo.unwrap_or(false) { 2 } else { 4 };
     let session = if s.show_session {
         i.session.and_then(|x| session_line(x, i.game_type))
@@ -195,8 +177,8 @@ pub fn bg_panel_vm(i: &BgPanelInput<'_>) -> BgPanelVM {
     }
 }
 
-/// 战棋面板告警行（IR-F-07，TS `overlayBg.ts` `renderBgAlert`）：只有「整局视图可能不可信」三条（战棋局卡组面板整块隐藏，
-/// 这三条在战棋局里只能画在 `#bg-alert`），按紧要程度排好；一条都没有时缺省（收起）。NEW-r10-panels-06。
+/// 战棋面板告警行：只有「整局视图可能不可信」三条（战棋局卡组面板整块隐藏，
+/// 这三条在战棋局里只能画在 `#bg-alert`），按紧要程度排好；一条都没有时缺省（收起）。
 fn bg_alerts(ingest: IngestAlertFlags) -> Option<Vec<PanelAlertVM>> {
     let mut alerts = ingest.alerts();
     sort_alerts(&mut alerts);
@@ -205,27 +187,27 @@ fn bg_alerts(ingest: IngestAlertFlags) -> Option<Vec<PanelAlertVM>> {
 
 /* ═════════════════════════ 通用 ═════════════════════════ */
 
-/// 整数原样（JS `String(n)`）。
+/// 整数原样（十进制，不加千分位）。
 fn n_text(n: i64) -> UiText {
     UiText::raw(n.to_string())
 }
 
-/// `bg.turnLabel{n: 游戏回合}`（TS `fmt('bg.turnLabel', { n: bgRound(turn) })`）。
+/// `bg.turnLabel{n: 游戏回合}`：`turn` 先折成游戏回合再填进去。
 fn turn_label(turn: i64) -> UiText {
     UiText::with_vars("bg.turnLabel", [("n", n_text(game_round(turn)))])
 }
 
-/// 有限数才算（TS `typeof v === 'number' && Number.isFinite(v)`）。
+/// 有限数才算（NaN / ±∞ 当缺省）。
 fn finite(v: Option<f64>) -> Option<f64> {
     v.filter(|x| x.is_finite())
 }
 
-/// JS `String(Math.round(x * 10) / 10)`（血线坐标）。
+/// 血线坐标：保留一位小数（`js_round` 四舍五入后由 `js_number_to_string` 出最短数字串）。
 fn js_round1(x: f64) -> String {
     js_number_to_string(js_round(x * 10.0) / 10.0)
 }
 
-/// 悬浮层的枚举翻译 `tEnum(prefix, raw)`（`overlay.ts` → `i18nEnumValue`）：缺 raw 留空，字典里没有
+/// 悬浮层的枚举翻译 `tEnum(prefix, raw)`：缺 raw 留空，字典里没有
 /// `<prefix>.<raw>` 时原样写 raw。
 fn enum_text(prefix: &str, raw: &str) -> UiText {
     if raw.is_empty() {
@@ -243,7 +225,7 @@ fn race_chip(race: &str, pinned: bool) -> BgRaceChipVM {
     }
 }
 
-/// 云统计切片的展示名（TS `overlayMath.ts` 的 `cloudSliceLabel`）：登记过的切片走文案键（字典里没有时写原值），其余原样。
+/// 云统计切片的展示名：登记过的切片走文案键（字典里没有时写原值），其余原样。
 fn cloud_slice_label(value: &str) -> UiText {
     let key = match value {
         "legend-diamond" => "slice.legend-diamond",
@@ -299,12 +281,12 @@ fn cloud_detail_parts(top4: Option<f64>, top1: Option<f64>, n: Option<i64>) -> V
 
 /* ═════════════════════════ 置顶 ═════════════════════════ */
 
-/// 战棋随从根 id（TS `bgBaseMinionId`）：剥 `CORE_` / `VAN_` 前缀与金色 `_G` 后缀（不分大小写）；商店对三连、置顶比对用。
+/// 战棋随从根 id：剥 `CORE_` / `VAN_` 前缀与金色 `_G` 后缀（不分大小写）；商店对三连、置顶比对用。
 fn bg_base_minion_id(card_id: &str) -> &str {
     bg_pool_base_id(strip_set_prefix(card_id))
 }
 
-/// 置顶种族口径（TS `bgPinRace`）：去首尾空白、转大写，`MECHANICAL` 记成 `MECH`（同 `tribes::normalize_bg_race`）。
+/// 置顶种族口径：去首尾空白、转大写，`MECHANICAL` 记成 `MECH`（同 `tribes::normalize_bg_race`）。
 fn bg_pin_race(race: &str) -> String {
     let upper = js_trim(race).to_uppercase();
     if upper == "MECHANICAL" {
@@ -314,7 +296,7 @@ fn bg_pin_race(race: &str) -> String {
     }
 }
 
-/// 置顶比对键（TS `pinKey`）。
+/// 置顶比对键。
 fn pin_key(kind: BgPinKind, id: &str) -> String {
     match kind {
         BgPinKind::Minion => bg_base_minion_id(js_trim(id)).to_string(),
@@ -322,7 +304,7 @@ fn pin_key(kind: BgPinKind, id: &str) -> String {
     }
 }
 
-/// 翻转一项置顶（TS `bgPinsToggle`）：没有就追加（超上限丢最早的），有就去掉；键为空时原样交回。
+/// 翻转一项置顶：没有就追加（超上限丢最早的），有就去掉；键为空时原样交回。
 fn bg_pins_toggle(pins: &BgPins, kind: BgPinKind, id: &str) -> BgPins {
     let key = pin_key(kind, id);
     if key.is_empty() {
@@ -359,7 +341,7 @@ fn bg_pins_toggle(pins: &BgPins, kind: BgPinKind, id: &str) -> BgPins {
     }
 }
 
-/// 生效的置顶（TS `bgPinsEffective`）：打开「记住」用设置里的（跨局），否则用宿主内存里的本局置顶。
+/// 生效的置顶：打开「记住」用设置里的（跨局），否则用宿主内存里的本局置顶。
 fn bg_pins_effective(settings: &BgPanelSettings, session: &BgPins) -> BgPins {
     if settings.pins_remember {
         BgPins {
@@ -371,7 +353,7 @@ fn bg_pins_effective(settings: &BgPanelSettings, session: &BgPins) -> BgPins {
     }
 }
 
-/// 这只随从本身被置顶（TS `bgMinionPinned`：按根 id 比）。
+/// 这只随从本身被置顶（按根 id 比）。
 fn bg_minion_pinned(card_id: &str, pins: &BgPins) -> bool {
     let key = pin_key(BgPinKind::Minion, card_id);
     !key.is_empty()
@@ -381,13 +363,13 @@ fn bg_minion_pinned(card_id: &str, pins: &BgPins) -> bool {
             .any(|x| pin_key(BgPinKind::Minion, x) == key)
 }
 
-/// 这个种族被置顶（TS `bgRacePinned`：按部落口径比；`ALL` 只匹配置顶了的 `ALL`）。
+/// 这个种族被置顶（按部落口径比；`ALL` 只匹配置顶了的 `ALL`）。
 fn bg_race_pinned(race: &str, pins: &BgPins) -> bool {
     let key = bg_pin_race(race);
     !key.is_empty() && pins.races.iter().any(|x| bg_pin_race(x) == key)
 }
 
-/// 商店高亮（TS `bgShopPinMark`）：随从本身被置顶 → minion；它的种族被置顶（全部落随从 `ALL` 算任一种族）→ race；
+/// 商店高亮：随从本身被置顶 → minion；它的种族被置顶（全部落随从 `ALL` 算任一种族）→ race；
 /// 种族查不到（商店 VM 不带种族、池里也没有）时只看随从本身。
 fn bg_shop_pin_mark(card_id: &str, races: Option<&[String]>, pins: &BgPins) -> Option<BgPinKind> {
     if card_id.is_empty() {
@@ -420,7 +402,7 @@ fn pins_vm(pins: &BgPins, remember: bool) -> BgPinsVM {
 }
 
 /// 此刻生效的置顶（契约形状）：帧里 `bgPanel.pins` 与 `bg-pin` 回包同一口径——打开「记住」用设置里的两份列表，否则用本局
-/// 置顶（[`bg_pins_effective`]）。`bg-pin` 写完后在同一把设置串行闸下用它重读，回包即「提交时的快照」（NEW-r10-panels-04）。
+/// 置顶（`bg_pins_effective`）。`bg-pin` 写完后在同一把设置串行闸下用它重读，回包即「提交时的快照」。
 #[must_use]
 pub fn bg_pins_vm(settings: &BgPanelSettings, session: &BgPins) -> BgPinsVM {
     pins_vm(
@@ -437,16 +419,16 @@ pub struct BgPinPlan {
     /// 写进设置的补丁（`bgPinsRemember` / `bgPinnedMinions` / `bgPinnedRaces`）；空 = 不写
     pub patch: Map<String, Value>,
     /// 决策预期的置顶（补丁全部写成时的生效值）。命令回包不用它：补丁可能被更晚到达的写按到达序剔除，宿主写完后
-    /// 用 [`bg_pins_vm`] 重读提交时的快照（NEW-r10-panels-04）
+    /// 用 [`bg_pins_vm`] 重读提交时的快照
     pub pins: BgPinsVM,
 }
 
-/// `bg-pin` 的决策（TS `overlayBg/pins.ts` 的 `toggleBgPin` / `setBgPinsRemember`）；入参缺字段回 `None`（命令回 `invalid`）。
+/// `bg-pin` 的决策；入参缺字段回 `None`（命令回 `invalid`）。
 ///
 /// - `toggle`：没开「记住」→ 只改本局置顶；开着 → 只写那一类的设置列表（`bgPinnedMinions` 或 `bgPinnedRaces`）；
 ///   翻转后与当前相同（键为空）时什么都不做；
 /// - `remember`：打开 → 本局这份写进设置（`{bgPinsRemember: true, 两份列表}`）；关掉 → 当前这份留在本局、设置里的
-///   两份清空（`{bgPinsRemember: false, [], []}`）；与当前状态相同时什么都不做（TS 渲染层总是发「取反」，同值只会是
+///   两份清空（`{bgPinsRemember: false, [], []}`）；与当前状态相同时什么都不做（渲染层总是发「取反」，同值只会是
 ///   连点 / 两扇窗交错，照写会拿本局置顶冲掉记住的那份）。
 #[must_use]
 pub fn bg_pin_plan(
@@ -527,8 +509,8 @@ pub fn bg_pin_plan(
 
 /* ═════════════════════════ 头部 / 环境区 ═════════════════════════ */
 
-/// 头部「回合 · 酒馆 · 金币」（TS `renderBgSub`）：回合 = `game.turn` 折成游戏回合（`> 0` 才出）、酒馆 = 我方英雄等级、
-/// 金币 = `bg.gold`；缺哪项不出哪一枚。
+/// 头部胶囊：回合由 `game.turn` 折成游戏回合（`> 0` 才出），酒馆取我方英雄等级，金币取 `bg.gold`。
+/// 神祇胶囊需要 `deity_atk` 与 `deity_health` 都有值；各项按回合、酒馆、金币、神祇的优先级排列。
 fn sub_chips(bg: &BgVM, turn: i64) -> Vec<BgSubChipVM> {
     let mut chips = Vec::new();
     if turn > 0 {
@@ -567,7 +549,7 @@ fn sub_chips(bg: &BgVM, turn: i64) -> Vec<BgSubChipVM> {
     chips
 }
 
-/// 金币胶囊的说明（TS `bgGoldRowText`）：金币 · 下回合额外 · 血宝石，有金币才有。
+/// 金币胶囊的说明：金币 · 下回合额外 · 血宝石，有金币才有。
 fn gold_tip(bg: &BgVM) -> Option<UiText> {
     let gold = bg.gold?;
     let mut parts = vec![UiText::with_vars("bg.gold", [("n", n_text(gold))])];
@@ -586,8 +568,8 @@ fn gold_tip(bg: &BgVM) -> Option<UiText> {
     Some(UiText::join(parts, " · "))
 }
 
-/// 部落条（TS `tribesForDisplay`）：权威 `availableRaces` 里的白名单部落优先，否则退回已见随从推导（标近似）；
-/// 按名字排序（TS `localeCompare`，参与比较的只有大写 ASCII 部落名，等价于码点序）。
+/// 部落条：权威 `availableRaces` 里的白名单部落优先，否则退回已见随从推导（标近似）；
+/// 按名字排序（参与比较的只有大写 ASCII 部落名，码点序就是字母序）。
 fn tribes_vm(available: Option<&[String]>, seen: Option<&[String]>) -> Option<BgTribesVM> {
     let whitelisted = |list: Option<&[String]>| -> Vec<String> {
         let mut out: Vec<String> = list
@@ -616,7 +598,7 @@ fn tribes_vm(available: Option<&[String]>, seen: Option<&[String]>) -> Option<Bg
     })
 }
 
-/// 商店这张是否补齐「差一张三连」（TS `bgShopCompletesTriple`：场 + 手已有一对，按根 id 比）。
+/// 商店这张是否补齐「差一张三连」（场 + 手已有一对，按根 id 比）。
 fn bg_shop_completes_triple(shop_card_id: &str, near: Option<&[BgCardRefVM]>) -> bool {
     let Some(near) = near.filter(|n| !n.is_empty()) else {
         return false;
@@ -657,8 +639,7 @@ fn shop_chip(
     }
 }
 
-/// 商店 chips（与 `bg.shop` 逐下标对齐）。商店 VM 不带种族：从随从池按根 id 查（TS `bgPoolRaceIndex` / `bgPoolRacesOf`，
-/// 同根 id 后出现的覆盖先出现的，同 `Map.set`）。
+/// 商店 chips（与 `bg.shop` 逐下标对齐）。商店 VM 不带种族：从随从池按根 id 查（同根 id 后出现的覆盖先出现的）。
 fn shop_chips(bg: &BgVM, pool: Option<&BgPoolVM>, pins: &BgPins) -> Vec<BgShopChipVM> {
     let Some(shop) = bg.shop.as_ref().filter(|s| !s.is_empty()) else {
         return Vec::new();
@@ -698,8 +679,8 @@ fn opp_mmr_text(bg: &BgVM) -> Option<UiText> {
     Some(UiText::join(parts, " · "))
 }
 
-/// 环境区（TS `renderBgEnvRow` + `bgEnvRowShouldShow`）：异常 / 饰品 / 部落 / 三连 / 血线 / 商店 / MMR 任一有才出。
-/// 金币不在这里（D2-30 #4：在头部胶囊）。
+/// 环境区：异常 / 饰品 / 部落 / 三连 / 血线 / 商店 / MMR 任一有才出。
+/// 金币不在这里（在头部胶囊）。
 fn env_vm(bg: &BgVM, pool: Option<&BgPoolVM>, pins: &BgPins) -> Option<BgEnvVM> {
     let non_empty = |list: Option<&Vec<BgCardRefVM>>| list.is_some_and(|l| !l.is_empty());
     let tribes = tribes_vm(bg.available_races.as_deref(), bg.seen_races.as_deref());
@@ -719,7 +700,7 @@ fn env_vm(bg: &BgVM, pool: Option<&BgPoolVM>, pins: &BgPins) -> Option<BgEnvVM> 
     })
 }
 
-/// 一条血线的 points（TS `hpPolylinePoints`）：只收有值的点（对手缺省的回合跳过、线段直接连到下一个点）；
+/// 一条血线的 points：只收有值的点（对手缺省的回合跳过、线段直接连到下一个点）；
 /// 只有一个点时画成贯穿画布的一小段横线（单点 polyline 不可见）。
 fn hp_polyline_points(values: &[Option<i64>], max_hp: f64) -> String {
     let n = values.len();
@@ -739,7 +720,7 @@ fn hp_polyline_points(values: &[Option<i64>], max_hp: f64) -> String {
         })
         .collect();
     if let [(_, y)] = pts.as_slice() {
-        // TS `${0},${y} ${HP_PLOT_W},${y}`
+        // 单点：从 x=0 画到 x=HP_PLOT_W 的一段横线
         return format!("0,{y} 100,{y}");
     }
     pts.iter()
@@ -748,7 +729,7 @@ fn hp_polyline_points(values: &[Option<i64>], max_hp: f64) -> String {
         .join(" ")
 }
 
-/// 生命曲线行（TS `fillBgHpCurve`）：我方 / 对手两条折线 + 两项图例（带最新值）+ 最近 8 个回合的键值表。
+/// 生命曲线行：我方 / 对手两条折线 + 两项图例（带最新值）+ 最近 8 个回合的键值表。
 fn hp_curve_vm(curve: &[BgHpCurvePointVM]) -> Option<BgHpCurveVM> {
     let last = curve.last()?;
     let max_hp = curve
@@ -788,7 +769,7 @@ fn hp_curve_vm(curve: &[BgHpCurvePointVM]) -> Option<BgHpCurveVM> {
 
 /* ═════════════════════════ 候选 ═════════════════════════ */
 
-/// 选人阶段的候选表（TS `renderBgHeroPicks`）：「场均 · 前四 · 冠军 · 样本」；云端没有场均时这一栏为空，只留英雄名。
+/// 选人阶段的候选表：「场均 · 前四 · 冠军 · 样本」；云端没有场均时这一栏为空，只留英雄名。
 fn hero_pick_rows(bg: &BgVM) -> Option<Vec<BgHeroPickRowVM>> {
     let picks = bg.hero_picks.as_ref().filter(|p| !p.is_empty())?;
     Some(
@@ -807,7 +788,7 @@ fn hero_pick_rows(bg: &BgVM) -> Option<Vec<BgHeroPickRowVM>> {
     )
 }
 
-/// 候选的云端一栏（TS `bgOfferCloudView`）：云统计开着且 Firestone 有场均时才有（黑暗赠礼没有公开统计）。
+/// 候选的云端一栏：云统计开着且 Firestone 有场均时才有（黑暗赠礼没有公开统计）。
 #[derive(Debug, Clone, PartialEq, Eq)]
 struct OfferCloudView {
     /// 平均名次，两位小数
@@ -817,7 +798,7 @@ struct OfferCloudView {
     n: Option<i64>,
 }
 
-/// 候选的本机一栏（TS `bgOfferMineView`）：出现过或选过才有。
+/// 候选的本机一栏：出现过或选过才有。
 #[derive(Debug, Clone, PartialEq, Eq)]
 struct OfferMineView {
     /// 选了它的局都没名次时缺省
@@ -863,7 +844,7 @@ fn picks_text(picked: i64, offered: i64) -> UiText {
     )
 }
 
-/// 云端一栏文案（TS `bgOfferCloudText`）；没有数值时为空。
+/// 云端一栏文案；没有数值时为空。
 fn offer_cloud_text(view: Option<&OfferCloudView>) -> UiText {
     let Some(OfferCloudView { avg, pick, n }) = view else {
         return UiText::default();
@@ -884,7 +865,7 @@ fn offer_cloud_text(view: Option<&OfferCloudView>) -> UiText {
     UiText::join(bits, " · ")
 }
 
-/// 本机一栏文案（TS `bgOfferMineText`）；没有数值时为空。
+/// 本机一栏文案；没有数值时为空。
 fn offer_mine_text(view: Option<&OfferMineView>) -> UiText {
     let Some(OfferMineView {
         avg,
@@ -910,7 +891,7 @@ fn offer_mine_text(view: Option<&OfferMineView>) -> UiText {
     UiText::join(bits, " · ")
 }
 
-/// 候选的名字（黑暗赠礼接礼品名；礼品名缺省或是空串时只写名字，同 TS 的真值判断）。
+/// 候选的名字（黑暗赠礼接礼品名；礼品名缺省或是空串时只写名字）。
 fn offer_label(c: &BgOfferCandidateVM, dark_gift: bool) -> UiText {
     let name = UiText::raw(c.name.as_str());
     let gift = c
@@ -923,7 +904,7 @@ fn offer_label(c: &BgOfferCandidateVM, dark_gift: bool) -> UiText {
     }
 }
 
-/// 饰品 / 黑暗赠礼选择块（TS `renderBgOffer`）：选择窗口关着（没有候选）时缺省；数据来源写进标题提示（D-11）。
+/// 饰品 / 黑暗赠礼选择块：选择窗口关着（没有候选）时缺省；数据来源写进标题提示。
 fn offer_vm(offer: Option<&BgOfferVM>, s: &BgPanelSettings) -> Option<BgOfferPanelVM> {
     let offer = offer.filter(|o| !o.candidates.is_empty())?;
     let dark_gift = offer.kind == BgOfferKind::DarkGift;
@@ -1005,7 +986,7 @@ fn hero_board(h: &BgHeroVM) -> Option<BgHeroBoardVM> {
     if !has_last && boards.is_none() {
         return None;
     }
-    // 回合倒序；同回合保持原顺序（TS 的稳定 sort）
+    // 回合倒序；同回合保持原顺序（稳定排序）
     let mut order: Vec<usize> = (0..boards.map_or(0, |b| b.len())).collect();
     if let Some(list) = boards {
         order.sort_by_key(|&i| std::cmp::Reverse(list[i].turn));
@@ -1034,7 +1015,7 @@ fn hero_board(h: &BgHeroVM) -> Option<BgHeroBoardVM> {
     })
 }
 
-/// 英雄列表一行（TS `renderBgMain` 英雄行段）。
+/// 英雄列表一行。
 fn hero_row(h: &BgHeroVM, top_cut: i64, s: &BgPanelSettings) -> BgHeroRowVM {
     BgHeroRowVM {
         hero_card_id: h.hero_card_id.clone(),
@@ -1092,7 +1073,7 @@ fn teammate_title(key: &str, hero_name: Option<&str>) -> Vec<UiText> {
         .collect()
 }
 
-/// 「上次战斗」区块（TS `renderBgLastCombatSection` / `buildCombatColumns`）：我方与对手都没有盘面时缺省。
+/// 「上次战斗」区块：我方与对手都没有盘面时缺省。
 fn last_combat_vm(bg: &BgVM) -> Option<BgLastCombatVM> {
     let opp = pick_opp_combat_source(&bg.heroes);
     let mine = bg.my_combat_board.as_ref();
@@ -1140,7 +1121,7 @@ fn last_combat_vm(bg: &BgVM) -> Option<BgLastCombatVM> {
     })
 }
 
-/// 今日名次墙（下标 0 = 第 1 名的次数）→ `1×2 · 3×1`，只列出现过的名次；全 0 / 缺省回 `None`（TS `bgPlacesSummary`）。
+/// 今日名次墙（下标 0 = 第 1 名的次数）→ `1×2 · 3×1`，只列出现过的名次；全 0 / 缺省回 `None`。
 fn bg_places_summary(places: Option<&[i64]>) -> Option<String> {
     let parts: Vec<String> = places
         .unwrap_or(&[])
@@ -1152,10 +1133,10 @@ fn bg_places_summary(places: Option<&[i64]>) -> Option<String> {
     (!parts.is_empty()).then(|| parts.join(" · "))
 }
 
-/// 「今日战棋」一行（TS `renderBgSessionRecap` / `bgSessionBits`）：按桶取四项（有值才出）。名次分布照 TS 读单人桶的
-/// `bgPlaces`（Duo 桶也是——见报告「口径疑点」）。
+/// 「今日战棋」一行：按桶取四项（有值才出）。名次分布固定读单人桶的
+/// `bgPlaces`（Duo 桶也读这一份；Duo 名次要不要另记待拍板）。
 fn session_line(session: &SessionRecapVM, game_type: Option<&str>) -> Option<BgSessionLineVM> {
-    // 选桶（TS `bgSessionBucket`，IR-B-06）与卡组面板「今日」胶囊、主窗状态页会话条同一份（P4：此前本模块另抄一份）
+    // 选桶与卡组面板「今日」胶囊、主窗状态页会话条同一份（P4：此前本模块另抄一份）
     let bucket = crate::deck_panel::session_bg_bucket(Some(session), game_type)?;
     let int = |n: Option<i64>| n.map(|n| n.to_string());
     let signed = |n: Option<i64>| {
@@ -1218,9 +1199,9 @@ fn session_line(session: &SessionRecapVM, game_type: Option<&str>) -> Option<BgS
 
 /* ═════════════════════════ 随从池 ═════════════════════════ */
 
-/// 随从池的置顶 / 种族派生（TS `renderBgPoolSection` / `poolMinionRow` / `bgPoolRaces` / `bgPoolPinnedMinions`）。
+/// 随从池的置顶 / 种族派生。
 fn pool_vm(pool: &BgPoolVM, pins: &BgPins) -> BgPoolPanelVM {
-    // 池里出现过的种族原名，按名字排序（TS `localeCompare`；种族名是大写 ASCII，等价于码点序）
+    // 池里出现过的种族原名，按名字排序（种族名是大写 ASCII，码点序就是字母序）
     let mut races: BTreeSet<&str> = BTreeSet::new();
     // 根 id → (等级, 原 cardId)：同根 id 取池里第一次出现的那只
     let mut first_by_key: HashMap<&str, (i64, &str)> = HashMap::new();

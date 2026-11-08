@@ -1,6 +1,5 @@
-//! 战棋面板宿主 VM（WASM 批 5 O-05）的用例：平移 `bgPinsDom` / `bgOfferDom` / `bgOverlayDom` / `overlayBgPoolDom` /
-//! `overlayBgSessionDuoDom` / `overlayBgDuoTeamDom` 里的口径断言（DOM 节点身份 / 指纹 / 增量渲染那部分是渲染层的事，
-//! 留给 hm-ui），外加 `shared/overlay/bg.ts` 纯函数与宿主新增的 `bg-pin` 决策。
+//! 战棋面板宿主 VM 的用例：置顶、候选、悬浮层主区、随从池、今日一行、Duo 队伍的口径断言
+//! （DOM 节点身份 / 指纹 / 增量渲染那部分是渲染层的事，留给 hm-ui），外加面板纯函数与宿主的 `bg-pin` 决策。
 //!
 //! 挂在 `panel` 模块下（`#[path]`），可直接调本模块的私有判定函数。
 
@@ -14,7 +13,7 @@ use serde_json::json;
 
 /* ───────────────────────── 夹具 ───────────────────────── */
 
-/// 用例里用到的文案（与 TS 用例的 I18N 同值；缺的键按 `UiText` 规则写键名 / 回退值）。
+/// 用例里用到的文案（缺的键按 `UiText` 规则写键名 / 回退值）。
 const ZH: &[(&str, &str)] = &[
     ("bg.gold", "金币 {n}"),
     ("bg.goldNext", "下回合 {n}"),
@@ -196,7 +195,7 @@ fn remember(on: bool) -> BgPinRequest {
 
 /* ───────────────────────── 置顶：纯函数（bgPinsDom） ───────────────────────── */
 
-/// bgPinsDom「F1-05 纯函数：置顶按根 id / 部落口径翻转，记住时用设置里的那份」。
+/// 置顶按根 id / 部落口径翻转，记住时用设置里的那份。
 #[test]
 fn pins_toggle_by_root_id_and_tribe_key() {
     let empty = BgPins::default();
@@ -248,7 +247,7 @@ fn pins_effective_follow_remember() {
     );
 }
 
-/// bgPinsDom「F1-05 纯函数：商店高亮判定——随从本身 > 种族（ALL 命中任一）> 无」。
+/// 商店高亮判定——随从本身 > 种族（ALL 命中任一）> 无。
 #[test]
 fn shop_pin_mark_minion_over_race() {
     let pins = BgPins {
@@ -286,7 +285,7 @@ fn shop_pin_mark_minion_over_race() {
     );
 }
 
-/// bgPinsDom「F1-05 纯函数：池的种族索引按根 id 查；置顶分组按置顶顺序、池里没有的跳过」。
+/// 池的种族索引按根 id 查；置顶分组按置顶顺序、池里没有的跳过。
 #[test]
 fn pool_race_index_and_pinned_group_order() {
     let pool = BgPoolVM {
@@ -332,7 +331,7 @@ fn pool_race_index_and_pinned_group_order() {
 
 /* ───────────────────────── 置顶：读写口径（bgPinsDom） ───────────────────────── */
 
-/// bgPinsDom「F1-05：随从池点图钉置顶 → 池顶『已置顶』分组 + 商店里这张描边；再点取消」。
+/// 随从池点图钉置顶 → 池顶「已置顶」分组 + 商店里这张描边；再点取消。
 #[test]
 fn session_pin_marks_pool_group_and_shop() {
     let s = factory();
@@ -386,7 +385,7 @@ fn session_pin_marks_pool_group_and_shop() {
     assert!(vm.env.expect("有商店").shop.iter().all(|c| c.pin.is_none()));
 }
 
-/// bgPinsDom「F1-05：选中种族后『置顶该种族』→ 同种族的商店随从描边；换局本局置顶清空」。
+/// 选中种族后「置顶该种族」→ 同种族的商店随从描边；换局本局置顶清空。
 #[test]
 fn race_pin_marks_chip_rows_and_same_race_shop() {
     let s = factory();
@@ -418,14 +417,14 @@ fn race_pin_marks_chip_rows_and_same_race_shop() {
     assert_eq!(murloc.pin, Some(BgPinKind::Race));
     assert_eq!(murloc.tip.as_ref().map(zh).as_deref(), Some("已置顶的种族"));
 
-    // 换局：本局置顶挂在战棋会话上，会话整份换新即清空（TS `syncBgPinsSession`）
+    // 换局：本局置顶挂在战棋会话上，会话整份换新即清空
     let mut ops = BgOps::new();
     ops.session_mut().bg_session_pins = session;
     ops.reset_after_game();
     assert_eq!(ops.session().bg_session_pins, BgPins::default());
 }
 
-/// bgPinsDom「F1-05：『记住置顶』打开时置顶写进设置（跨局），生效的是设置里那份」。
+/// 「记住置顶」打开时置顶写进设置（跨局），生效的是设置里那份。
 #[test]
 fn remember_moves_pins_between_session_and_settings() {
     // 本局先置顶一张，再打开「记住」：当前这份带进设置
@@ -532,7 +531,7 @@ fn settings_parse_with_ts_defaults() {
 
 /* ───────────────────────── 候选（bgOfferDom / bgOverlayDom） ───────────────────────── */
 
-/// bgOfferDom「F1-07 纯函数」：本机出现过或选过就给场均（有名次时）/ 选取率 / 次数，不设样本门槛；云端开着且有场均才给，
+/// 本机出现过或选过就给场均（有名次时）/ 选取率 / 次数，不设样本门槛；云端开着且有场均才给，
 /// 样本数有就带上、多少都不标记。
 #[test]
 fn offer_views_carry_values_without_sample_thresholds() {
@@ -606,7 +605,7 @@ fn offer_bg(kind: BgOfferKind, candidates: Vec<BgOfferCandidateVM>) -> BgVM {
     }
 }
 
-/// bgOfferDom「F1-07：饰品候选同时列 Firestone 与本机统计」：没有数值的那一栏为空（线上是空 `UiText`），本机选得少也照常
+/// 饰品候选同时列 Firestone 与本机统计：没有数值的那一栏为空（线上是空 `UiText`），本机选得少也照常
 /// 给选取率与次数。
 #[test]
 fn trinket_offer_rows_render_cloud_and_mine() {
@@ -671,7 +670,7 @@ fn trinket_offer_rows_render_cloud_and_mine() {
     );
 }
 
-/// bgOfferDom「F1-07：云统计关闭时云端一栏为空，标题提示换成只看本机」。
+/// 云统计关闭时云端一栏为空，标题提示换成只看本机。
 #[test]
 fn offer_with_cloud_off_leaves_the_cloud_column_empty() {
     let bg = offer_bg(
@@ -692,7 +691,7 @@ fn offer_with_cloud_off_leaves_the_cloud_column_empty() {
     assert_eq!(zh(&offer.hint), "云统计已关闭：只看本机");
 }
 
-/// bgOfferDom「F1-07：黑暗赠礼候选带礼品名（认不出时只写随从名），没有选择窗口时不出块」。
+/// 黑暗赠礼候选带礼品名（认不出时只写随从名），没有选择窗口时不出块。
 #[test]
 fn dark_gift_rows_carry_gift_names() {
     let bg = offer_bg(
@@ -736,7 +735,7 @@ fn dark_gift_rows_carry_gift_names() {
         .is_none());
 }
 
-/// bgOverlayDom「悬浮层战棋主区：选人阶段渲染候选表」：缺云端数据时数据栏为空，只留英雄名。
+/// 选人阶段出候选表：缺云端数据时数据栏为空，只留英雄名。
 #[test]
 fn hero_picks_render_cloud_or_leave_the_stat_empty() {
     let bg = BgVM {
@@ -777,7 +776,7 @@ fn hero_picks_render_cloud_or_leave_the_stat_empty() {
 
 /* ───────────────────────── 头部 / 环境区 / 血线（bgOverlayDom） ───────────────────────── */
 
-/// bgOverlayDom「IR-F-10：对手 MMR 行是可折行的文本行；金币行已移出环境区（D2-30 #4）」：金币只在头部胶囊与它的说明里。
+/// 对手 MMR 行是可折行的文本行；金币不在环境区，只在头部胶囊与它的说明里。
 #[test]
 fn env_has_mmr_and_shop_while_gold_lives_in_the_header() {
     let mut me = hero("TB_BaconShop_HERO_01");
@@ -859,7 +858,7 @@ fn env_has_mmr_and_shop_while_gold_lives_in_the_header() {
     assert!(bare.gold_tip.is_none());
 }
 
-/// 商店补三连（TS `bgShopCompletesTriple`：场 + 手已有一对，按根 id 比）与提示合并。
+/// 商店补三连（场 + 手已有一对，按根 id 比）与提示合并。
 #[test]
 fn shop_chip_flags_triples_by_root_id() {
     let bg = BgVM {
@@ -928,7 +927,7 @@ fn race_chip_text_blank_without_race() {
     assert_eq!(zh(&race_chip("MURLOC", false).text), "MURLOC");
 }
 
-/// bgOverlayDom「血线只变数字时原位 patch」那条的数据口径：点串按 100×28 画布、单点画成横线；图例带最新值。
+/// 血线的数据口径：点串按 100×28 画布、单点画成横线；图例带最新值。
 #[test]
 fn hp_curve_points_legend_and_tip() {
     let point = |turn: i64, mine: i64, opp: Option<i64>| BgHpCurvePointVM { turn, mine, opp };
@@ -980,7 +979,7 @@ fn hp_curve_points_legend_and_tip() {
 
 /* ───────────────────────── 英雄列表（overlayBgDuoTeamDom 等） ───────────────────────── */
 
-/// overlayBgDuoTeamDom「IR-B-07：Duo 局按前二着色；单人局仍按前四」。
+/// Duo 局按前二着色；单人局仍按前四。
 #[test]
 fn place_tone_follows_duo_cut() {
     let with_place = |id: &str, place: i64| {
@@ -1134,7 +1133,7 @@ fn hero_row_hp_tier_cloud_trinkets_and_board() {
 
 /* ───────────────────────── 上次战斗 / 今日战棋 ───────────────────────── */
 
-/// bgOverlayDom「D-5 / F2-11：『上次战斗』只剩阵容回看」与 Duo 四列：对手那一列取最近交手的英雄，标题带英雄名与回合。
+/// 「上次战斗」只剩阵容回看（没有模拟结果）；Duo 时四列：对手那一列取最近交手的英雄，标题带英雄名与回合。
 #[test]
 fn last_combat_columns_and_opponent_pick() {
     let minion = |id: &str| BgBoardCardVM {
@@ -1244,7 +1243,7 @@ fn session_of(session: &SessionRecapVM, game_type: &str, show: bool) -> Option<B
     .session
 }
 
-/// overlayBgSessionDuoDom「IR-B-06：战棋面板今日一行——Duo 局看 Duo 桶，单人局单人优先，只打 Duo 时看 Duo 桶」。
+/// 战棋面板今日一行——Duo 局看 Duo 桶，单人局单人优先，只打 Duo 时看 Duo 桶。
 #[test]
 fn session_line_picks_the_bucket() {
     let both = SessionRecapVM {
@@ -1355,9 +1354,9 @@ fn session_metrics_are_template_rows() {
     }
 }
 
-/// NEW-r10-panels-06 / IR-F-07（TS `overlayBg.ts` `renderBgAlert` + `shared/overlay/panel.ts` `ingestAlertKeys`）：战棋面板
-/// 告警行只有「整局视图可能不可信」三条，判定与卡组面板同一份（`IngestAlertFlags::of`），按紧要程度排好（err 在 warn 前、
-/// 同档保持出处顺序）；一条都没有时缺省。追赶丢事件只在局内算，日志摄入错误是空串不算。
+/// 战棋面板告警行只有「整局视图可能不可信」三条，判定与卡组面板同一份（`IngestAlertFlags::of`），
+/// 按紧要程度排好（err 在 warn 前、同档保持出处顺序）；一条都没有时缺省。
+/// 追赶丢事件只在局内算，日志摄入错误是空串不算。
 #[test]
 fn bg_alert_line_carries_the_three_ingest_alerts() {
     use crate::types::{GameVM, HsVM, StatusTone};
@@ -1463,9 +1462,9 @@ fn pool_race_chips_list_this_game_only() {
     assert_eq!(bg_pool_effective_race(Some("BEAST"), &chips), Some("BEAST"));
 }
 
-/* ───────────────────────── JS 数字口径 ───────────────────────── */
+/* ───────────────────────── 数字串口径（jsfmt） ───────────────────────── */
 
-/// `toFixed` 按精确十进制展开、恰好一半取大；`Math.round(x*10)/10` 的写法与 JS 数字串一致。
+/// `js_to_fixed` 按精确十进制展开、恰好一半取大；`js_round1` 给出的数字串与线上 / 金标口径一致。
 #[test]
 fn js_number_formatting_matches_ts() {
     for (x, digits, want) in [
@@ -1489,8 +1488,8 @@ fn js_number_formatting_matches_ts() {
     assert_eq!(js_round1(0.0), "0");
 }
 
-/// 血线坐标按 JS `String(Math.round(x * 10) / 10)`：x·10 恰为 0.49999999999999994 时 `Math.round` 得 0（写成
-/// `(x + 0.5).floor()` 会进成 1）；落到 [−0.05, 0) 的 −0 照 `String(-0)` 写 0；非有限值照 JS 写 `Infinity`。
+/// 血线坐标走 `js_round1`：x·10 恰为 0.49999999999999994 时 `js_round` 得 0（写成
+/// `(x + 0.5).floor()` 会进成 1）；落到 [−0.05, 0) 的 −0 写 0；非有限值写 `Infinity`。
 #[test]
 fn hp_coordinates_round_like_math_round() {
     assert_eq!(js_round1(0.049999999999999996), "0");
@@ -1498,7 +1497,7 @@ fn hp_coordinates_round_like_math_round() {
     assert_eq!(js_round1(f64::INFINITY), "Infinity");
 }
 
-/// 置顶种族去首尾空白按 JS `trim`：U+FEFF 与全角空格去掉，U+0085（NEL）不是 JS 空白、照留。
+/// 置顶种族去首尾空白走 `js_trim`：U+FEFF 与全角空格去掉，U+0085（NEL）不算空白、照留。
 #[test]
 fn pin_race_trims_like_js() {
     assert_eq!(bg_pin_race("\u{feff} beast \u{3000}"), "BEAST");
