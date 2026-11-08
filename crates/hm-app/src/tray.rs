@@ -222,13 +222,22 @@ pub fn sync_tray_icon_scale(app: &AppHandle) {
     }
 }
 
+/// 托盘建不出来的原因（调用方降级为「没有托盘」）。
+#[derive(Debug, thiserror::Error)]
+pub enum TrayError {
+    #[error("上下文未装配")]
+    NoContext,
+    #[error(transparent)]
+    Tauri(#[from] tauri::Error),
+}
+
 /// 建托盘（TS `createTray`）。已存在时是空操作。
 ///
 /// # Errors
 ///
 /// 没有状态栏宿主的桌面环境会让托盘建不出来。**这不是致命错误**：降级为「没有托盘」，
 /// 关窗照常退出（[`hm_domain::policy::main_window_close_should_hide`] 的 `tray_present` 前提）。
-pub fn create_tray(app: &AppHandle) -> Result<(), String> {
+pub fn create_tray(app: &AppHandle) -> tauri::Result<()> {
     if app.tray_by_id(TRAY_ID).is_some() {
         return Ok(());
     }
@@ -245,8 +254,7 @@ pub fn create_tray(app: &AppHandle) -> Result<(), String> {
                 }
             });
         })
-        .build(app)
-        .map_err(|e| e.to_string())?;
+        .build(app)?;
     let _ = tray;
     TRAY_ICON_SIDE.store(side, Ordering::Relaxed);
     if let Some(ctx) = app.try_state::<AppContext>() {
@@ -467,10 +475,10 @@ pub fn toggle_click_through_lock(app: &AppHandle, _pool: OnBlockingPool) {
 ///
 /// # Errors
 ///
-/// 托盘建不出来时返回错误串；调用方已降级（`tray_present` 保持 false）。
-pub fn sync_tray(app: &AppHandle) -> Result<(), String> {
+/// 上下文未装配，或托盘建不出来；调用方已降级（`tray_present` 保持 false）。
+pub fn sync_tray(app: &AppHandle) -> Result<(), TrayError> {
     let Some(ctx) = app.try_state::<AppContext>() else {
-        return Err("上下文未装配".to_string());
+        return Err(TrayError::NoContext);
     };
     if ctx.read_settings(|c| c.settings.flag("trayResident")) {
         let r = create_tray(app);
@@ -480,7 +488,7 @@ pub fn sync_tray(app: &AppHandle) -> Result<(), String> {
         } else {
             sync_tray_menu(app);
         }
-        return r;
+        return Ok(r?);
     }
     destroy_tray(app);
     let smoke = ctx.smoke();

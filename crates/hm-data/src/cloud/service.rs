@@ -496,7 +496,7 @@ impl CloudStatsService {
             _ => (CloudEndpointFailReason::Network, Some(e.to_string())),
         })?;
         parse_maybe_gz_json(&buf, GUNZIP_MAX_BYTES)
-            .map_err(|e| (CloudEndpointFailReason::InvalidPayload, Some(e)))
+            .map_err(|e| (CloudEndpointFailReason::InvalidPayload, Some(e.to_string())))
     }
 
     /// 新鲜数据时间只累进（D-04）。

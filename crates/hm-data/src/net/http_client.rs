@@ -249,35 +249,52 @@ impl HttpResponse {
     }
 }
 
+/// gunzip 失败（[`gunzip_limited`]）。
+#[derive(Debug, thiserror::Error)]
+pub enum GunzipError {
+    #[error("gunzip failed: {0}")]
+    Io(#[from] std::io::Error),
+    /// 解压产物超过上限（防 gzip 炸弹）
+    #[error("gunzip output too large (> {limit})")]
+    TooLarge { limit: u64 },
+}
+
+/// `.gz.json` 正文解不出 JSON（[`parse_maybe_gz_json`]）。
+#[derive(Debug, thiserror::Error)]
+pub enum GzJsonError {
+    #[error(transparent)]
+    Gunzip(#[from] GunzipError),
+    #[error(transparent)]
+    Json(#[from] serde_json::Error),
+}
+
 /// `.gz.json` 端点正文解码（`fetchSafe.ts` 的 `parseMaybeGzJson`，D-35）。
 ///
 /// 先按明文解析（部分 CDN 已在传输层解压），失败再 gunzip。`max_output` 对应
 /// TS 的 `maxOutputLength`：解压产物超限即失败，不把 64 MB 的炸弹读进内存。
 ///
 /// # Errors
-/// 明文与 gunzip 两条路都解析不出 JSON 时返回错误文本。
-pub fn parse_maybe_gz_json(buf: &[u8], max_output: u64) -> Result<serde_json::Value, String> {
+/// 明文与 gunzip 两条路都解析不出 JSON。
+pub fn parse_maybe_gz_json(buf: &[u8], max_output: u64) -> Result<serde_json::Value, GzJsonError> {
     if let Ok(value) = serde_json::from_slice::<serde_json::Value>(buf) {
         return Ok(value);
     }
     let plain = gunzip_limited(buf, max_output)?;
-    serde_json::from_slice(&plain).map_err(|e| e.to_string())
+    Ok(serde_json::from_slice(&plain)?)
 }
 
 /// 带产物上限的 gunzip（`zlib.gunzip({ maxOutputLength })`）。
 ///
 /// # Errors
-/// 解压失败或产物超过 `max_output` 时返回错误文本。
-pub fn gunzip_limited(buf: &[u8], max_output: u64) -> Result<Vec<u8>, String> {
+/// 解压失败或产物超过 `max_output`。
+pub fn gunzip_limited(buf: &[u8], max_output: u64) -> Result<Vec<u8>, GunzipError> {
     use std::io::Read as _;
     let mut out = Vec::new();
     // `take(max+1)`：多读一个字节就能判定「超限」而不是「刚好等于上限」。
     let mut reader = flate2::read::GzDecoder::new(buf).take(max_output.saturating_add(1));
-    reader
-        .read_to_end(&mut out)
-        .map_err(|e| format!("gunzip failed: {e}"))?;
+    reader.read_to_end(&mut out)?;
     if out.len() as u64 > max_output {
-        return Err(format!("gunzip output too large (> {max_output})"));
+        return Err(GunzipError::TooLarge { limit: max_output });
     }
     Ok(out)
 }

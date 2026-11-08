@@ -942,18 +942,63 @@ fn match_clear_journal_path(file: &Path) -> PathBuf {
     parent_dir(file).join("matches.clear-journal.json")
 }
 
+/// 清空回滚时某个文件没还原成（[`rollback_clear`]）：`file` 是目标文件名，文字进 `clear-recovery` 存档问题的 `detail`。
+#[derive(Debug, thiserror::Error)]
+enum ClearRestoreError {
+    #[error("{file}: read backup: {source}")]
+    ReadBackup {
+        file: String,
+        source: std::io::Error,
+    },
+    #[error("{file}: read current: {source}")]
+    ReadCurrent {
+        file: String,
+        source: std::io::Error,
+    },
+    #[error("{file}: write: {source}")]
+    Write {
+        file: String,
+        source: std::io::Error,
+    },
+    #[error("{file}: write: {source}")]
+    WriteQueue { file: String, source: FsError },
+    #[error("{file}: parse {which}: {source}")]
+    Parse {
+        file: String,
+        which: &'static str,
+        source: serde_json::Error,
+    },
+    /// 队列形状认不出（不是对象 / 队列不是数组 / 两个队列都没有）：不覆盖尚未确认的待重投记录
+    #[error("{file}: {which}{shape}")]
+    Shape {
+        file: String,
+        which: &'static str,
+        shape: &'static str,
+    },
+}
+
 /// 读后直写，避免 `copy` 在部分平台 / mock 下走 rename 撞上 WAL 故障注入（TS `restoreFileFromBackup`）。
 ///
 /// 没有副本（未登记或已不存在）视为无事可做；读副本或写回失败返回 `Err`（TD-11：不再吞掉）。
-fn restore_file_from_backup(dest: &Path, backup: Option<&PathBuf>) -> Result<(), String> {
+fn restore_file_from_backup(
+    dest: &Path,
+    backup: Option<&PathBuf>,
+) -> Result<(), ClearRestoreError> {
     let Some(backup) = backup else {
         return Ok(());
     };
     if !backup.exists() {
         return Ok(());
     }
-    let data = fs::read(backup).map_err(|e| format!("{}: read backup: {e}", base_name(dest)))?;
-    fs::write(dest, data).map_err(|e| format!("{}: write: {e}", base_name(dest)))
+    let file = || base_name(dest);
+    let data = fs::read(backup).map_err(|source| ClearRestoreError::ReadBackup {
+        file: file(),
+        source,
+    })?;
+    fs::write(dest, data).map_err(|source| ClearRestoreError::Write {
+        file: file(),
+        source,
+    })
 }
 
 /// `detail` 是否是归档读失败（[`MatchStore::note_archive_read_issue`] 写的前缀）。
@@ -3640,7 +3685,7 @@ fn rollback_clear(
     let mut failures = Vec::new();
     let mut restore = |dest: &Path, backup: Option<&PathBuf>, slot: &mut Option<PathBuf>| {
         if let Err(error) = restore_file_from_backup(dest, backup) {
-            failures.push(error);
+            failures.push(error.to_string());
             *slot = backup.cloned();
         }
     };
@@ -3658,7 +3703,7 @@ fn rollback_clear(
     if let Some(pending) = pending_file {
         // A3-03：待重投队列按合并还原——这一次与下一次重试之间，本会话的 spill 会写进它
         if let Err(error) = merge_pending_from_backup(pending, journal.pending_backup.as_ref()) {
-            failures.push(error);
+            failures.push(error.to_string());
             left.pending_backup = journal.pending_backup.clone();
         }
     }
@@ -3668,7 +3713,10 @@ fn rollback_clear(
 /// 把清空前的待重投队列**并回**当前文件（A3-03）：副本里的条目在前，当前文件里多出来的
 /// （本会话 spill 进去的）接在后面；同一条（整条 JSON 相同）只留一份。
 /// 仅当前文件不存在时直接还原；读失败或队列形状不明时保留两份文件，不能覆盖尚未确认的待重投记录。
-fn merge_pending_from_backup(dest: &Path, backup: Option<&PathBuf>) -> Result<(), String> {
+fn merge_pending_from_backup(
+    dest: &Path,
+    backup: Option<&PathBuf>,
+) -> Result<(), ClearRestoreError> {
     let Some(backup) = backup else {
         return Ok(());
     };
@@ -3676,24 +3724,40 @@ fn merge_pending_from_backup(dest: &Path, backup: Option<&PathBuf>) -> Result<()
         return Ok(());
     }
     let name = base_name(dest);
-    let saved = crate::fs::read_text_file_with_retry(backup)
-        .map_err(|e| format!("{name}: read backup: {e}"))?;
-    let parse = |text: &str, source: &str| {
-        let value = serde_json::from_str::<Value>(text)
-            .map_err(|e| format!("{name}: parse {source}: {e}"))?;
+    let saved = crate::fs::read_text_file_with_retry(backup).map_err(|source| {
+        ClearRestoreError::ReadBackup {
+            file: name.clone(),
+            source,
+        }
+    })?;
+    let parse = |text: &str, which: &'static str| {
+        let shape = |shape: &'static str| ClearRestoreError::Shape {
+            file: name.clone(),
+            which,
+            shape,
+        };
+        let value =
+            serde_json::from_str::<Value>(text).map_err(|source| ClearRestoreError::Parse {
+                file: name.clone(),
+                which,
+                source,
+            })?;
         let Value::Object(map) = value else {
-            return Err(format!("{name}: {source} is not a pending queue object"));
+            return Err(shape(" is not a pending queue object"));
         };
         let mut recognized = false;
-        for list in ["pending", "failed"] {
+        for (list, not_array) in [
+            ("pending", ".pending is not an array"),
+            ("failed", ".failed is not an array"),
+        ] {
             match map.get(list) {
                 Some(Value::Array(_)) => recognized = true,
-                Some(_) => return Err(format!("{name}: {source}.{list} is not an array")),
+                Some(_) => return Err(shape(not_array)),
                 None => {}
             }
         }
         if !recognized {
-            return Err(format!("{name}: {source} has no pending queues"));
+            return Err(shape(" has no pending queues"));
         }
         Ok(map)
     };
@@ -3701,7 +3765,9 @@ fn merge_pending_from_backup(dest: &Path, backup: Option<&PathBuf>) -> Result<()
     let current = match crate::fs::read_text_file_with_retry(dest) {
         Ok(text) => Some(parse(&text.text, "current")?),
         Err(error) if error.kind() == std::io::ErrorKind::NotFound => None,
-        Err(error) => return Err(format!("{name}: read current: {error}")),
+        Err(source) => {
+            return Err(ClearRestoreError::ReadCurrent { file: name, source });
+        }
     };
     if let Some(current) = current {
         for list in ["pending", "failed"] {
@@ -3726,7 +3792,7 @@ fn merge_pending_from_backup(dest: &Path, backup: Option<&PathBuf>) -> Result<()
         Some(1),
         AtomicWriteOptions::durable(),
     )
-    .map_err(|e| format!("{name}: write: {e}"))
+    .map_err(|source| ClearRestoreError::WriteQueue { file: name, source })
 }
 
 /// `MatchSummary` 自身也是一个胜负桶（TS 里 `interface MatchSummary extends MatchSummaryBucket`）。
@@ -6052,7 +6118,11 @@ mod tests {
         fs::remove_file(&pending).expect("移除文件");
         fs::create_dir(&pending).expect("模拟不可读文件");
         let error = merge_pending_from_backup(&pending, Some(&backup)).expect_err("读失败");
-        assert!(error.contains("read current"), "{error}");
+        assert!(
+            matches!(error, ClearRestoreError::ReadCurrent { .. }),
+            "{error}"
+        );
+        assert!(error.to_string().contains("read current"), "{error}");
         assert!(pending.is_dir());
         fs::remove_dir(&pending).expect("解除读失败");
 
@@ -6088,7 +6158,10 @@ mod tests {
                 .open(&pending)
                 .expect("锁住读权限");
             let error = merge_pending_from_backup(&pending, Some(&backup)).expect_err("拒绝覆盖");
-            assert!(error.contains("read current"), "{error}");
+            assert!(
+                matches!(error, ClearRestoreError::ReadCurrent { .. }),
+                "{error}"
+            );
             drop(locked);
             let kept: Value =
                 serde_json::from_str(&fs::read_to_string(&pending).expect("读回")).expect("JSON");

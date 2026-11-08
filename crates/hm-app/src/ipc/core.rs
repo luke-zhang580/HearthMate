@@ -1018,12 +1018,14 @@ fn run_one(app: &AppHandle, ctx: &AppContext, step: &SideEffect) -> Result<(), S
             crate::overlay::apply_overlay_ignore(app, true);
             Ok(())
         }
-        SideEffect::RegisterHotkeys => crate::hotkeys::register_overlay_hotkeys(app),
+        SideEffect::RegisterHotkeys => {
+            crate::hotkeys::register_overlay_hotkeys(app).map_err(|e| e.to_string())
+        }
         SideEffect::SyncTrayMenu => {
             crate::tray::sync_tray_menu(app);
             Ok(())
         }
-        SideEffect::SyncTray => crate::tray::sync_tray(app),
+        SideEffect::SyncTray => crate::tray::sync_tray(app).map_err(|e| e.to_string()),
         // 设置页主动改了「开机自启」：打开时连同任务管理器的「已禁用」一起置回启用（IR2-J-06）
         SideEffect::ApplyAutoLaunch => {
             crate::app::apply_auto_launch_user_toggle(app).map_err(|e| e.to_string())

@@ -159,6 +159,22 @@ impl HotkeyRegistry {
     }
 }
 
+/// 热键执行面的失败（只进日志）。
+#[derive(Debug, thiserror::Error)]
+pub enum HotkeyError {
+    #[error("上下文未装配")]
+    NoContext,
+    /// 排不进事件循环主线程（事件循环已退出）
+    #[error("排不进主线程：{0}")]
+    MainThread(#[source] tauri::Error),
+    /// 插件拒绝注册 / 注销（多为组合被别的程序占用）
+    #[error(transparent)]
+    Plugin(#[from] tauri_plugin_global_shortcut::Error),
+    /// 换下一套卡组时引擎拒绝导入（导入错误码）
+    #[error("换卡组失败：{0}")]
+    NextDeck(String),
+}
+
 /// 热键注册的执行面（IR2-J-01）。生产 = 插件 + 事件循环主线程（`PluginBackend`）；
 /// 测试 = 复刻插件锁语义的替身。
 ///
@@ -166,13 +182,17 @@ impl HotkeyRegistry {
 /// （[`schedule_apply`] / [`schedule_clear`] 是仅有的两个入口）。
 pub(crate) trait HotkeyBackend: Clone + Send + 'static {
     /// 把任务投到事件循环主线程；已在主线程上时就地执行。
-    fn run_on_main(&self, task: Box<dyn FnOnce() + Send>) -> Result<(), String>;
+    fn run_on_main(&self, task: Box<dyn FnOnce() + Send>) -> Result<(), HotkeyError>;
     /// 上一轮注册成功的键。
     fn registry(&self) -> &HotkeyRegistry;
     /// 注销一个（主线程上）。
-    fn unregister(&self, shortcut: Shortcut) -> Result<(), String>;
+    fn unregister(&self, shortcut: Shortcut) -> Result<(), HotkeyError>;
     /// 注册一个并挂回调（主线程上）。
-    fn register(&self, shortcut: Shortcut, payload: Option<OverlayHotkey>) -> Result<(), String>;
+    fn register(
+        &self,
+        shortcut: Shortcut,
+        payload: Option<OverlayHotkey>,
+    ) -> Result<(), HotkeyError>;
     /// 一轮的失败清单（实现方离开主线程再写 `Ctx` / 广播）。
     fn report(&self, failed: Vec<HotkeyRegisterFailure>);
 }
@@ -181,7 +201,7 @@ pub(crate) trait HotkeyBackend: Clone + Send + 'static {
 pub(crate) fn schedule_apply<B: HotkeyBackend>(
     backend: &B,
     plan: Vec<PlannedHotkey>,
-) -> Result<(), String> {
+) -> Result<(), HotkeyError> {
     let b = backend.clone();
     backend.run_on_main(Box::new(move || {
         let failed = apply_on_main(&b, plan);
@@ -190,7 +210,7 @@ pub(crate) fn schedule_apply<B: HotkeyBackend>(
 }
 
 /// 注销全部（退出清理），同样投到主线程（IR2-J-01）；不回报。
-pub(crate) fn schedule_clear<B: HotkeyBackend>(backend: &B) -> Result<(), String> {
+pub(crate) fn schedule_clear<B: HotkeyBackend>(backend: &B) -> Result<(), HotkeyError> {
     let b = backend.clone();
     backend.run_on_main(Box::new(move || {
         let _ = apply_on_main(&b, Vec::new());
@@ -248,22 +268,25 @@ impl PluginBackend {
 }
 
 impl HotkeyBackend for PluginBackend {
-    fn run_on_main(&self, task: Box<dyn FnOnce() + Send>) -> Result<(), String> {
-        self.app.run_on_main_thread(task).map_err(|e| e.to_string())
+    fn run_on_main(&self, task: Box<dyn FnOnce() + Send>) -> Result<(), HotkeyError> {
+        self.app
+            .run_on_main_thread(task)
+            .map_err(HotkeyError::MainThread)
     }
 
     fn registry(&self) -> &HotkeyRegistry {
         self.app.state::<HotkeyRegistry>().inner()
     }
 
-    fn unregister(&self, shortcut: Shortcut) -> Result<(), String> {
-        self.app
-            .global_shortcut()
-            .unregister(shortcut)
-            .map_err(|e| e.to_string())
+    fn unregister(&self, shortcut: Shortcut) -> Result<(), HotkeyError> {
+        Ok(self.app.global_shortcut().unregister(shortcut)?)
     }
 
-    fn register(&self, shortcut: Shortcut, payload: Option<OverlayHotkey>) -> Result<(), String> {
+    fn register(
+        &self,
+        shortcut: Shortcut,
+        payload: Option<OverlayHotkey>,
+    ) -> Result<(), HotkeyError> {
         let handle = self.app.clone();
         self.app
             .global_shortcut()
@@ -271,8 +294,8 @@ impl HotkeyBackend for PluginBackend {
                 crate::supervise::guard_main("全局热键", || {
                     on_hotkey_event(&handle, event.state(), payload);
                 });
-            })
-            .map_err(|e| e.to_string())
+            })?;
+        Ok(())
     }
 
     fn report(&self, failed: Vec<HotkeyRegisterFailure>) {
@@ -289,10 +312,10 @@ impl HotkeyBackend for PluginBackend {
 ///
 /// # Errors
 ///
-/// 上下文未装配，或排不进主线程（事件循环已退出）时返回错误串。
-pub fn register_overlay_hotkeys(app: &AppHandle) -> Result<(), String> {
+/// 上下文未装配，或排不进主线程（事件循环已退出）。
+pub fn register_overlay_hotkeys(app: &AppHandle) -> Result<(), HotkeyError> {
     let Some(ctx) = app.try_state::<AppContext>() else {
-        return Err("上下文未装配".to_string());
+        return Err(HotkeyError::NoContext);
     };
     let wanted = ctx.read_settings(|c| wanted_hotkeys(&c.settings));
     schedule_apply(&PluginBackend::new(app), hotkey_plan(wanted))
@@ -349,7 +372,7 @@ fn run_hotkey(
     app: &AppHandle,
     payload: Option<OverlayHotkey>,
     pool: crate::blocking::OnBlockingPool,
-) -> Result<(), String> {
+) -> Result<(), HotkeyError> {
     let Some(payload) = payload else {
         // 整层开关
         crate::tray::toggle_overlay_enabled(app, pool);
@@ -367,12 +390,12 @@ fn run_hotkey(
 /// 切换到卡组库里的下一套（O5）：与悬浮层工具条的 `deck-lib-next` 同走
 /// [`crate::deck_switch::switch_to_next_deck`]（IR2-C-06，「下一套卡组」只剩宿主这一份实现；WP-2C P4-2
 /// 从命令面 `ipc::deck` 抽到同层服务，热键不再向上引用 ipc）；库为空 / 库里没有别的牌表时什么也不做。
-fn switch_to_next_deck(app: &AppHandle) -> Result<(), String> {
+fn switch_to_next_deck(app: &AppHandle) -> Result<(), HotkeyError> {
     let Some(ctx) = app.try_state::<AppContext>() else {
-        return Err("上下文未装配".to_string());
+        return Err(HotkeyError::NoContext);
     };
-    if let NextDeckOutcome::Failed(e) = crate::deck_switch::switch_to_next_deck(app, &ctx) {
-        return Err(e);
+    if let NextDeckOutcome::Failed(code) = crate::deck_switch::switch_to_next_deck(app, &ctx) {
+        return Err(HotkeyError::NextDeck(code));
     }
     Ok(())
 }
@@ -747,12 +770,19 @@ mod lock_order_tests {
 
     use super::{
         apply_on_main, hotkey_plan, parse_accelerator, schedule_apply, schedule_clear,
-        HotkeyBackend, HotkeyRegistry, PlannedHotkey,
+        HotkeyBackend, HotkeyError, HotkeyRegistry, PlannedHotkey,
     };
     use hm_domain::policy::OverlayHotkey;
 
     type Task = Box<dyn FnOnce() + Send>;
     type Hook = Box<dyn FnOnce() + Send>;
+
+    /// 插件报的错（替身用插件自己的错误类型）。
+    fn plugin_error(message: &str) -> HotkeyError {
+        HotkeyError::Plugin(tauri_plugin_global_shortcut::Error::GlobalHotkey(
+            message.to_string(),
+        ))
+    }
 
     struct Inner {
         main_tx: Mutex<mpsc::Sender<Task>>,
@@ -851,8 +881,8 @@ mod lock_order_tests {
         /// **先取锁，再持锁把任务投到主线程并阻塞等回包**（`lib.rs:194-226`，最坏情形）。
         fn plugin_call(
             &self,
-            op: impl FnOnce(&mut HashMap<u32, Arc<AtomicUsize>>) -> Result<(), String>,
-        ) -> Result<(), String> {
+            op: impl FnOnce(&mut HashMap<u32, Arc<AtomicUsize>>) -> Result<(), HotkeyError>,
+        ) -> Result<(), HotkeyError> {
             if self.on_main() {
                 return op(&mut lock(&self.0.shortcuts));
             }
@@ -868,7 +898,7 @@ mod lock_order_tests {
             }));
             if rx.recv_timeout(self.0.timeout).is_err() {
                 self.0.deadlocked.store(true, Ordering::SeqCst);
-                return Err("主线程在等插件锁、本线程持锁在等主线程：互等".to_string());
+                return Err(plugin_error("主线程在等插件锁、本线程持锁在等主线程：互等"));
             }
             op(&mut guard)
         }
@@ -891,7 +921,7 @@ mod lock_order_tests {
     }
 
     impl HotkeyBackend for FakePlugin {
-        fn run_on_main(&self, task: Task) -> Result<(), String> {
+        fn run_on_main(&self, task: Task) -> Result<(), HotkeyError> {
             if self.on_main() {
                 task();
             } else {
@@ -904,7 +934,7 @@ mod lock_order_tests {
             &self.0.registry
         }
 
-        fn unregister(&self, shortcut: Shortcut) -> Result<(), String> {
+        fn unregister(&self, shortcut: Shortcut) -> Result<(), HotkeyError> {
             self.plugin_call(move |m| {
                 m.remove(&shortcut.id());
                 Ok(())
@@ -915,11 +945,11 @@ mod lock_order_tests {
             &self,
             shortcut: Shortcut,
             _payload: Option<OverlayHotkey>,
-        ) -> Result<(), String> {
+        ) -> Result<(), HotkeyError> {
             let rejected = lock(&self.0.rejected).contains(&shortcut.id());
             self.plugin_call(move |m| {
                 if rejected {
-                    return Err("HotKey already registered".to_string());
+                    return Err(plugin_error("HotKey already registered"));
                 }
                 m.insert(shortcut.id(), Arc::new(AtomicUsize::new(0)));
                 Ok(())

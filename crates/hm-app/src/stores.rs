@@ -359,6 +359,17 @@ fn lossy_config_issue(file_name: &str) -> StoreIssue {
     }
 }
 
+/// 备份前冲刷没成的那一项（[`Stores::flush_for_backup`]）：任何一项失败都放弃备份。
+#[derive(Debug, thiserror::Error)]
+pub enum BackupFlushError {
+    #[error("pending-matches: {0}")]
+    PendingMatches(#[source] hm_data::fs::FsError),
+    #[error("arena flush failed")]
+    Arena,
+    #[error("quality flush failed")]
+    Quality,
+}
+
 /// 「从备份恢复」换入结论的种类（B4-08）。
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum RestoreNoticeKind {
@@ -2312,17 +2323,17 @@ impl Stores {
     /// 存储一变脏「备份」就恒失败，恰是最需要先手动备份的时候。真的写不出仍中止。
     ///
     /// # Errors
-    /// spill 失败（原因原样带回）或竞技场 / 品质有脏数据却写不出。
-    pub fn flush_for_backup(&self) -> Result<(), String> {
+    /// spill 失败（带上文件层错误）或竞技场 / 品质有脏数据却写不出。
+    pub fn flush_for_backup(&self) -> Result<(), BackupFlushError> {
         self.matches
             .flush()
-            .map_err(|error| format!("pending-matches: {error}"))?;
+            .map_err(BackupFlushError::PendingMatches)?;
         // 经落盘闸（IR2-H-03）：与 flush 循环的锁外作业串行，旧作业不会晚于这一次落地
         if !self.flush_arena() && !self.arena.write_blocked() {
-            return Err("arena flush failed".to_string());
+            return Err(BackupFlushError::Arena);
         }
         if !self.flush_quality().0 && !self.with_quality(|q| q.write_blocked()) {
-            return Err("quality flush failed".to_string());
+            return Err(BackupFlushError::Quality);
         }
         Ok(())
     }
@@ -4857,12 +4868,11 @@ exports.RELATED_CARDS_DATA = {
             s.with_arena(|a| a.is_dirty() && a.write_blocked()),
             "夹具：竞技场拒写且变脏"
         );
-        assert_eq!(s.flush_for_backup(), Ok(()));
+        assert!(s.flush_for_backup().is_ok());
         std::fs::create_dir(ud.join("quality.json")).expect("占位目录");
         assert!(s.with_quality(|q| q.set(7, 2)));
-        assert_eq!(
-            s.flush_for_backup(),
-            Err("quality flush failed".to_string()),
+        assert!(
+            matches!(s.flush_for_backup(), Err(super::BackupFlushError::Quality)),
             "真实写失败仍中止"
         );
     }

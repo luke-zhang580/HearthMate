@@ -97,9 +97,10 @@ impl ClearMatchesResult {
 ///
 /// `package`：调用方已经写好的标准备份包（F2-13，`backups/*-pre-clear`，含快照 / WAL / 归档 / 待重投，
 /// 按 keep=3 修剪）；结果的 `backup_path` / `backups` 就是它，`clear_all` 出错时备份同样已在。
-pub fn run_clear_matches<C>(package: &Path, clear_all: C) -> ClearMatchesResult
+/// `clear_all` 的错误由调用方记日志、填 `detail`，这里只看成败。
+pub fn run_clear_matches<C, E>(package: &Path, clear_all: C) -> ClearMatchesResult
 where
-    C: FnOnce() -> Result<i64, String>,
+    C: FnOnce() -> Result<i64, E>,
 {
     let (ok, cleared, error) = match clear_all() {
         Ok(cleared) => (true, cleared, None),
@@ -133,7 +134,7 @@ mod tests {
         std::fs::write(dir.path().join("matches.json"), b"[]").expect("写");
         std::fs::write(dir.path().join("matches.json.wal"), b"").expect("写");
         let package = package(dir.path());
-        let out = run_clear_matches(&package, || Ok(4));
+        let out = run_clear_matches(&package, || Ok::<_, ()>(4));
         assert!(out.ok);
         assert_eq!(out.cleared, 4);
         assert_eq!(out.backup_path.as_deref(), Some(package.as_path()));
@@ -153,7 +154,7 @@ mod tests {
     fn clear_failure_keeps_backup_path() {
         let dir = tempfile::tempdir().expect("临时目录");
         let package = package(dir.path());
-        let out = run_clear_matches(&package, || Err("boom".to_string()));
+        let out = run_clear_matches(&package, || Err::<i64, _>("boom"));
         assert!(!out.ok);
         assert_eq!(out.cleared, 0);
         assert_eq!(out.error, Some(ClearMatchesError::Write));
@@ -168,7 +169,7 @@ mod tests {
     #[test]
     fn diagnostics_attach_steps_and_detail() {
         let package = PathBuf::from("/u/backups/hearthmate-backup-x-pre-clear");
-        let out = run_clear_matches(&package, || Ok(1)).with_diagnostics(&[], Some(""));
+        let out = run_clear_matches(&package, || Ok::<_, ()>(1)).with_diagnostics(&[], Some(""));
         assert_eq!((out.steps.as_ref(), out.detail.as_ref()), (None, None));
         let out = out.with_diagnostics(&["journal".to_string()], Some("disk full"));
         assert_eq!(out.steps, Some(vec!["journal".to_string()]));

@@ -931,11 +931,7 @@ impl MatchService {
                 }
                 result
             })
-            .map_err(|error| {
-                let text = error.to_string();
-                store_error = Some(error);
-                text
-            })
+            .map_err(|error| store_error = Some(error))
         });
         if out.ok {
             out.undo_backup = Some(undo);
