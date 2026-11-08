@@ -17,12 +17,12 @@
 
 ## 1 核心设计原则（5 条可裁决铁律）
 
-1. **先过 27px 卡牌行，再谈其他。**
-   任何视觉决定先在 `280 × 27px` 的局内卡牌行 `.row` 上验证「0.5 秒扫视能否读懂」。一行最多 **3 个视觉焦点**：费用宝石 `.gem`、卡名 `.name`、右侧主数值 `.pct`（或徽章槽）。`.marks` 是低权重单色图标（最多显示 2 枚，超出收敛为 `1 枚 + "+n"`），不算焦点；推荐/状态徽章占 `.pct` 槽，永不并列挤压卡名。
+1. **先过 26px 卡牌行，再谈其他。**
+   任何视觉决定先在局内卡牌行 `.row`（行高 26px，面板缺省宽 262 或 280，见 §3.1）上验证「0.5 秒扫视能否读懂」。一行最多 **3 个视觉焦点**：费用宝石 `.gem`、卡名 `.name`、右侧主数值 `.pct`（或徽章槽）。`.marks` 是低权重单色图标（最多显示 2 枚，超出收敛为 `1 枚 + "+n"`），不算焦点；推荐/状态徽章占 `.pct` 槽，永不并列挤压卡名。
 2. **一色制 + 六态 + 五形。**
    全产品每个主题只有一个主强调色 `--hm-accent`（代表可交互 / 当前 / 关联）；四个语义状态（`ok / warn / err / info`）各有固定的「图标 + 色彩 token + 文案模式」，首页「系统状态」的“未知”档沿用 `info` 图标、配 `--hm-unknown` 色；数据语义携带无障碍几何形状 **`▲ ▼ ●`**（形状是第一通道，颜色是第二通道）。按 ROADMAP §4 D15（U-7）与 D18 第 6 项（R4），拿不准的内容不显示、不再用 `?` 标注，样本少照常显示数值、不再加 `○`。职业色只出现在面板顶部色带、职业点 `.klass-dot`、职业方块 `.klass-tile` 三处。
 3. **源码契约零破坏（不改 ID、不破锁、皮肤可变）。**
-   所有 DOM `id`、`data-setting`、`data-i18n`、`.row` / `.ohm-chip` / `.mulligan-card-widget` / `.arena-draft-card-widget` 结构、穿透白名单选择器（`.panel / .arena-draft-handle / #mulligan-handle / #opp-hand-markers-handle / .pop-pin-hint`）以及单元测试锁定的字面 CSS 声明原样保留。带 `data-i18n` 的节点内不放子元素，图标永远作为兄弟 `<svg class="ic">` 节点。
+   所有 DOM `id`、`data-setting`、`data-i18n`、`.row` / `.ohm-chip` / `.mulligan-card-widget` / `.arena-draft-card-widget` 结构、穿透白名单选择器（`overlay/geometry.rs` 的 `OVERLAY_IGNORE_CLOSEST_SEL`，共 13 项，含 `.panel`、`.arena-draft-handle`、`.mulligan-handle`、`.ohm-handle`、`.pop-pin-hint`；xtask `locks/shell_fixes.rs` 读它断言）以及单元测试锁定的字面 CSS 声明原样保留。带 `data-i18n` 的节点内不放子元素，图标永远作为兄弟 `<svg class="ic">` 节点。
 4. **可见面先有最短表达，Tooltip / 弹层只承接「更多」。**
    在鼠标穿透锁定态（`clickThroughLocked`）、全屏贴牌舞台或 0.5 秒快速扫视场景下，核心结论必须直接呈现在可见面上（图标 / 数值 / ≤4 字胶囊）；`#card-pop`（含 `.text-mode` 文字模式）与主窗 `#hm-tip` 仅用于补充解释与键值明细。
 5. **素雅克制禁止清单（一票否决）。**
@@ -45,8 +45,8 @@
 | `--hm-surface-3` | `#F0EEE8` | `#2B303B` | 输入框、`select`、只读代码框底色 |
 | `--hm-surface-rgb` | 主窗 `250 249 245` / 悬浮层 `248 247 242` | 主窗 `24 26 32` / 悬浮层 `24 27 34` | 面板玻璃基底 RGB（配合 `--panel-alpha`）；按宿主取 `surface.surface_rgb` / `overlay.surface_rgb`（`vars.rs` `surfaces`） |
 | `--hm-row-rgb` | `255 255 255` | `34 38 48` | 局内卡牌行 `.row` 联动底色 RGB |
-| `--hm-glass` | `rgba(var(--hm-surface-rgb) / max(var(--panel-alpha, .86), .4))` | 同左（浅色基底下 JS 钳制 `--panel-alpha ≥ .55`） | 面板背景，字面下限 `.4` 自证 |
-| `--hm-row-bg` | `rgba(var(--hm-row-rgb) / calc(.55 + .45 * var(--panel-alpha, .86)))` | 同左 | 行底随面板透明度平滑联动 |
+| `--hm-glass` | `rgba(var(--hm-surface-rgb) / max(var(--panel-alpha, .86), .4))` | 同左（宿主按 `skin/presets.rs` 的 `clamp_panel_alpha` 钳 `--panel-alpha`：面板面为浅色时 ≥ .55） | 面板背景，字面下限 `.4` 自证（xtask `locks/tokens.rs` 断言不许变量化） |
+| `--hm-row-bg` | `rgb(255 255 255)` | `rgb(34 38 48)` | C / E 取 `vars.rs` `design_surfaces` 写的 `--hm-design-row-bg` 实底，不随面板透明度变；其余预设没有这个令牌，回落 `rgba(var(--hm-row-rgb) / calc(.55 + .45 * var(--panel-alpha, .86)))`，随面板透明度联动（`tokens.css`） |
 | `--hm-stage-bg` | `rgba(250, 249, 245, 0.94)` | `rgba(24, 27, 34, 0.93)` | 起手留牌 `#mulligan-stage` 与竞技场 `#arena-draft-stage` 数据盒底色 |
 | `--hm-pop-bg` | `rgba(252, 251, 248, 0.98)` | `rgba(28, 32, 40, 0.98)` | `#card-pop`、`.tools-pop`、`#hm-tip` 实心高可读弹层底色 |
 | `--hm-text` | `#1A1917`（浓墨黑） | `#ECEAE4`（亚麻宣纸白） | 一级主文字、核心数值 |
@@ -55,15 +55,17 @@
 | `--hm-line` | `rgba(26, 25, 23, 0.085)` | `rgba(236, 234, 228, 0.075)` | 常规 1px 分隔线与卡片边框 |
 | `--hm-line-strong` | `rgba(26, 25, 23, 0.16)` | `rgba(236, 234, 228, 0.15)` | 悬浮窗外框、弹层外框、表头强分隔线 |
 | `--hm-accent` | `#3568D4`（普鲁士蓝） | `#73A2CC`（暮云青蓝） | 唯一主强调色（选中 / 关联 / 当前回合 / 焦点环） |
-| `--hm-ok` / `-text` | `#237B52` | `#56B886` | 正向状态 / 建议留 / 推荐 / 胜率 ≥56%（恒配 `▲` 或 `✓`） |
-| `--hm-warn` / `-text` | `#B87314` | `#D99B43` | 警告状态 / 需重启 / 可考虑替换 / 回合 ≥55s |
-| `--hm-err` / `-text` | `#C43B3B` | `#DF6C6C` | 错误状态 / 建议换 / 血量 <15 / 胜率 <45%（恒配 `▼`） |
-| `--hm-sample` / `-text` | `#7055B8` | `#A38CE0` | 次要标识：牌库「推测」小签、奥秘标题饰线、获得牌连线、示例数据；R4 之后不再表示样本少，不配 `○` |
+| `--hm-ok` | `#237B52` | `#56B886` | 正向状态 / 建议留 / 推荐 / 胜率 ≥56%（恒配 `▲` 或 `✓`） |
+| `--hm-warn` | `#B87314` | `#D99B43` | 警告状态 / 需重启 / 可考虑替换 / 回合 ≥55s |
+| `--hm-err` | `#C43B3B` | `#DF6C6C` | 错误状态 / 建议换 / 血量 <15 / 胜率 <45%（恒配 `▼`） |
+| `--hm-sample` | `#7055B8` | `#A38CE0` | 次要标识：牌库「推测」小签、奥秘标题饰线、获得牌连线、示例数据；R4 之后不再表示样本少，不配 `○` |
 | `--hm-unknown` | `#616875` | `#8A93A8` | “未知 / 无数据”语气：首页「系统状态」的未知档、没有统计的留牌徽章（`.mull-adv-none` 虚线框）、键值表里的未知值；U-7 之后不配 `?`，身份隐藏的牌画牌背 |
+
+状态色的 `-text` 档（`--hm-ok-text` 等）不取上表的值：`vars.rs` 的 `status_vars` 用 `text_variant` 在承载面上朝 ≥7:1 逐档加深或提亮（最多 6 档）。风格 E 的 ok / warn 本身已过 7:1，`-text` 与原色相同；其余都另派生一档。
 
 ### 2.2 字体阶与 0.7× 缩放防崩兜底公式
 
-- **字体栈**：`--hm-font: "Inter", "HarmonyOS Sans SC", "PingFang SC", "Microsoft YaHei UI", system-ui, sans-serif`；数字列强制启用 `font-variant-numeric: tabular-nums`。
+- **字体栈**：中文界面（`html[lang^='zh']`）为 `--hm-font: "Inter", "HarmonyOS Sans SC", "PingFang SC", "Microsoft YaHei UI", system-ui, sans-serif`，英文界面为 `"Inter", "Segoe UI", system-ui, sans-serif`（`tokens.css`）；数字列强制启用 `font-variant-numeric: tabular-nums`。
 - **字号阶梯与悬浮层兜底公式**：两窗文本统一用 `tokens.css` 的七级字号 `--hm-fs-11/12/13/14/16/20/24`（`--hm-fs-28` 只给主窗指标卡大数），英文最小 11px，中文界面（`html[lang^='zh']`）最小 12px。悬浮层面板里的子元素先乘用户字号倍率 `--hm-type-scale`（即 `--overlay-font-scale`），再按面板缩放 `--hm-type-transform`（即 `--overlay-scale`）兜住屏上最小字号；留牌 / 竞技场舞台另按客户区高缩放（`overlay.css`）：
   ```css
   --fs: calc(var(--hm-fs-12) * var(--hm-type-scale));
@@ -88,7 +90,7 @@
    - **标题 `.panel-title`**：`#deck-title` / `#opp-title` / `#bg-title` / `#arena-draft-title`（保留 `min-width: 0` 单行省略）。
    - **锁定角标 `.lock-badge`**：仅在 `html[data-locked="true"]` 下显示 `i-lock`。
    - **英雄状态胶囊组 `#deck-hp` / `#opp-hp` (`hud/hp.rs`)**：
-     - 我方：`♥ 生命+护甲`（生命 `<15` 时挂 `[data-hp-low]` 变 `--hm-err-soft` 底 + `--hm-err-text` 字 + `▼`）、`⚔ 攻击`、`✨ 法强`、`💎 法力`。
+     - 我方：生命+护甲（`i-heart-f`；生命 `<15` 时挂 `[data-hp-low]` 变 `--hm-err-soft` 底 + `--hm-err-text` 字 + `▼`）、攻击（`i-sword`）、法强（`i-spell`）、法力（`i-mana`）；图标都是 `icons.svg` 的单色 SVG（`hud/hp.rs`）。
      - 对手：除血甲/攻/法强/法力外，包含 `.hud-pill.hand`（`手牌 N`）、`.hud-pill.deck`（`牌库 N`）、`.hud-pill.secret`（`奥秘 N`）。
      - 两侧末尾：英雄关键词胶囊 `.hud-pill.keywords`（圣盾 / 扰魔 / 冻结等，宿主拼好的文案，最多显示两项、其余折成「+n」，悬停列全部；图标 `i-shield`，`i-sparkle` 在图例里表示「生成」，不再借用）。
 2. **第二行 `.panel-sub-row`**：
@@ -104,7 +106,7 @@
        - `切换卡组 (Deck)`：快速切换下一套或已保存卡组。
        - `图例 (Legend)`：唤起 `#card-pop.text-mode` 渲染 16 项视觉符号图例（五通道色块、八枚标记图标、三种数据形状 `▲ ▼ ●`；`legend.rs`）。
 
-### 3.3 27px 卡牌行 `.row` 与五通道语义编码 (`components-overlay.css`)
+### 3.3 26px 卡牌行 `.row` 与五通道语义编码 (`tokens.css`、`overlay.css`)
 
 - **固定槽位**：`[.shade 卡图渐隐底] [.gem 费用宝石 20×20 圆角内嵌] [.name 卡名 flex:1] [.marks 来源 / 条件单色图标 ≤2] [.cnt 数量标签：×1 紧凑无描边底片 / ≥×2 描边胶囊] [.pct 概率/胜率/推荐槽 34px]`。
 - **覆盖窗卡名底片**：普通卡名、已知/关联、未知、已用尽分别按各自字色配底片，优先融入行色或面板色；对比不足时才使用黑/白实底。保留自定义 `text.onTile` 的 RGB，半透明字在最佳底上仍不足时仅提升不透明度并沿用皮肤修正提示。普通/已知/未知卡名要求 ≥4.5:1，保留整行淡化的已用尽卡名按既有 ≥3:1；斜体、删除线和长名省略保留。主窗卡牌配方单独验收。
@@ -152,7 +154,7 @@
   - `order: 8` `GraveSection`（`hud/grave.rs`，`墓地 ×N`：顶部 `.grave-pool-badges` `可复活随从 M / 亡语 K / 鱼人 J` + 阵亡随从（亡语随从标 `#i-skull`、鱼人标 `#i-tribe`）+ `.sep.grave-sub` `被弃 / 被摧毁`；本局历史有缺口（重连 / 中途接入）时宿主不给合计与机制池，区头只写 `墓地`、逐行不写 `×N`、徽章不出，行照列（H-162 / H-117））
 - **对手面板 `#opp-body`**（按 CSS `order` 排布）：
   - `order: -2` `SecretsSection`（`hud/secrets.rs`，`.secret-block`：`奥秘 ×N` + `剩余 x/y`（`.sep-count.pill`），含明牌 `.secret-known` 与左键点击排除/恢复的 `.secret-row`，右侧展示 `.secret-trigs` 触发条件芯片 `法术 / 随从 / 打脸 / 攻击`）
-  - `order: -1` `HandSection`（`opp/hand.rs`，`对手手牌`：`已知 M/N` + `调度换 K 张`，已知牌渲染 `.row.known`，身份隐藏但带候选池或具名池的渲染 `.row.unknown`（牌背 `.gem.r-unknown.back`，不写文字），带 `#i-sparkle / #i-steal / #i-forge / #i-bolt / #i-gift / #i-hourglass` 标记与 `.pool-tag` 来源池；身份未知、也没有候选池或具名池的牌合成一行压缩行 `.row.unknown.opp-pack`，排在手牌区最后：牌背宝石 +「×N」+ `.chips` 逐张胶囊（按手牌位置从左到右；入手回合「起手 / 回合 n」+ 第一枚来源图标，久持压一档字色，悬停给与整行相同的键值表）（v3 §6.2，`99415107`））
+  - `order: -1` `HandSection`（`opp/hand.rs`，`对手手牌`：`已知 M/N` + `调度换 K 张`，已知牌渲染 `.row.known`，身份隐藏但带候选池或具名池的渲染 `.row.unknown`（牌背 `.gem.r-unknown.back`，不写文字），带 `#i-sparkle / #i-steal / #i-deck / #i-forge / #i-bolt / #i-gift / #i-buff / #i-hourglass` 标记（`opp/hand.rs` 的 `hand_marks`）与 `.pool-tag` 来源池；身份未知、也没有候选池或具名池的牌合成一行压缩行 `.row.unknown.opp-pack`，排在手牌区最后：牌背宝石 +「×N」+ `.chips` 逐张胶囊（按手牌位置从左到右；入手回合「起手 / 回合 n」+ 第一枚来源图标，久持压一档字色，悬停给与整行相同的键值表）（v3 §6.2，`99415107`））
     - 费用修正（第十二轮 `96227254`）：宿主给了改费（纯净圣母）时，行内宝石后、压缩行胶囊里多一个小号「−n / +n」（`.cost-delta.down` / `.up`，色走 §3.3 通道 ③；0 不画；宝石仍写宿主给的费用），键值表多一行「费用修正」（值如「−5（纯净圣母）」）。
   - `order: 0` `PlayedSection`（`opp/lists.rs`，`.sep.primary` `已使用的牌 ×N`）
   - `order: 1` `KnownSection`（`牌库已知`）+ `GuessSection`（`opp/guess.rs`，`牌库（推算）` + 「推测」小签 `.sample-tag`：展示原型匹配概率 `94.2%`，已打出标 `已见`；“下回合打不出”变淡已按 ROADMAP §4 D19 第 5 项去掉）+ `PackageSection`（`opp/lists.rs`，`传说组 · 本机学习`：`对手打出了 X，同组其他牌：` + `未见`）
@@ -231,12 +233,12 @@
 ## 4 桌面主窗口规范（对应 `crates/hm-ui/src/pages/`）
 
 1. **外壳与侧边栏 `#sidebar` (`196px`)**：
-   - 顶部 `#logo` + 6 个扁平导航项 `.nav-btn[data-tab]`（`首页 / 卡组 / 卡组库 / 战绩 / 竞技场 / 设置`），无左侧粗色条，选中态采用 `--hm-surface-active` 底 + `--hm-accent` 图标与文字。
+   - 顶部 `#logo` + 6 个扁平导航项 `.nav-btn[data-tab]`（`首页 / 卡组 / 卡组库 / 战绩 / 竞技场 / 设置`），无左侧粗色条，选中态采用 `--hm-accent-soft` 底、`--hm-accent-text` 字与 `--hm-accent` 图标（`components-main.css` 的 `.nav-btn.active`）。专家模式六项全露；普通模式（出厂档）只露首页 / 卡组 / 战绩 / 设置，竞技场在宿主报告有竞技场上下文或被深链点名后露出，卡组库被深链点名后露出，露出后本次会话不再收起（`app/mod.rs` 的 `nav_tab_visible`、`app/shell.rs`）。
    - 中部健康胶囊 `#health-pill` 只在异常时出现（`n 项待处理` / `n 项错误`）；底部常驻悬浮层小卡（跟随状态 + 预览 / 锁定），侧栏收成 56px 图标栏时收起。
    - 底部 `#sidebar-footer`：版本号 `#version`（点击打开「关于与数据授权说明」弹窗 `#hm-info`）+ 中英切换 `#btn-lang-quick`。
 2. **首页 `#tab-status`（导航「首页」，页标题同名；`pages/status_page.rs`、`pages/status_page/home.rs`）**：
    - 页头：标题旁写当天日期，右侧是「预览悬浮层」。
-   - 首启五步就绪旅程 `#onboard-card`（找炉石目录 → 写 `log.config` 并检测进程重启 → 缓存卡牌库 → 预览悬浮层 → 选择「精简 / 推荐 / 全部」三档信息量并自动保存 `prevSettingsSnapshot` 供一键回滚），完成前置顶。
+   - 首启五步就绪旅程 `#onboard-card`（找炉石目录 → 写 `log.config` 并检测进程重启 → 缓存卡牌库 → 预览悬浮层 → 选择「普通 / 专家」界面模式（`uiMode`；`f0c2b884` 起替掉原 `helpLevel` 的「精简 / 推荐 / 全部」三档）并自动保存 `prevSettingsSnapshot` 供一键回滚），完成前置顶。
    - 其下从上到下：结论条 `.status-hero`（只在警告 / 出错时出现，只放修复动作；首启未完成时写“就绪 n / 5”）；当前卡组 + 今日会话（`#status-session-strip` 改成卡片）；上一局（不带筛选的第一页，可点「复盘」跳到战绩页展开那一局）+ 快捷操作（刷新卡牌、打开日志目录、导出诊断包、悬浮层设置；预览在页头，预览 / 锁定在侧栏小卡；原型的「最近 5 局」为腾体积没做，见项目外归档的 PROTOTYPE-v3 §5.2）；今日会话回顾（从战绩页搬来）；「系统状态」抬头复述健康汇总那句，四组 `.st-group`（游戏 / 数据 / 集成 / 系统，未启用项自动隐藏）正常时收起、异常时自动展开，异常项右侧提供 `.kv-act` 一键修复按钮。原今日会话指标条 `.metric-strip` 已删。
 3. **卡组页 `#tab-deck` 与卡组库 `#tab-decklib` (`pages/deck.rs`, `decklib.rs`, `builder.rs`)**：
    - 7:5 双栏布局：左侧 34px `.hm-cardrow` 卡牌列表（与悬浮层共享五通道语义），右侧本套对阵胜率条 `#deck-matchup` 与我方 / 对手卡组码导入。
@@ -252,6 +254,6 @@
    - 右侧 `.arena-season` 按 **普通竞技场（5 胜 2 负制）** 与 **地下竞技场（12 胜 3 负制）** 分列统计本季场次、胜负、场均胜场与高胜套数；下方展示职业胜率梯队 `.arena-class-ladder`。
    - 左侧置顶进行中轮次卡（含 30 格抓位进度、法力曲线、本手三选一 44px 双行推荐卡片与已选套牌列表）。
 6. **设置页 `#tab-settings` (`pages/settings/`)**：
-   - 左侧 sticky 分组导航 `.settings-nav`（**外观置顶** / 悬浮层 / 模块 / 计数器 / 系统 / 主播工具 / 数据）；每组旁的「已改 n」数当前值偏离出厂值的行，为 0 不出，英文只写数字、悬停给全称（v3 §5.7，`3e0c111a`）。
+   - 左侧 sticky 分组导航 `.settings-nav`（**外观置顶** / 悬浮层 / 模块 / 计数器 / 系统 / 主播工具 / 数据）；分组导航只在专家模式出现，普通模式不出分组导航，外观以外的折叠组也收起，不属于专家专用（`expertOnly`）的设置行按 `normalOrder` 平铺进 `#settings-normal`；每组旁的「已改 n」数当前值偏离出厂值的行，为 0 不出，英文只写数字、悬停给全称（v3 §5.7，`3e0c111a`）。
    - 每行说明 `.setting-row > .hnt` 只占一行，悬停、键盘聚焦或搜索命中时展开全文（纯样式，读屏仍读全文；`679c3b13`）。「悬浮层缩放」0.7×–1.4×，旧值读入钳到 1.4×（ROADMAP §4 D12，`e8449604`）。
    - **外观组 (`settings.group.appearance`)**：顶部为「推荐主题」块 `.skin-featured-block`：标题行右侧是「恢复上一个」文字按钮 `.skin-restore`（没有皮肤快照时禁用），下面只给 **C+E 双态联动**（横跨两列）、**风格 C 素雅宣纸**、**风格 E 暮云水墨** 三张推荐卡，标题行与三张卡同属一个搜索单元；色盲 / 高对比等其余内置预设与自定义预设折叠在 `details.skin-more-presets`「更多主题与自定义预设」里（v3 §5.7，`a3c7c3e8`）。其下为深浅基底切换 + 纯色/背景图设置 + 强调色 6 预置色点（带色相冲突守卫）+ **不透明度 / 缩放 / 字号三滑杆** + 职业色与色盲方案 + 高级 JSON 折叠编辑器；右侧配 sticky 实时迷你预览窗 `.skin-preview`。
