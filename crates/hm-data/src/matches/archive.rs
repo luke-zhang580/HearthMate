@@ -1,5 +1,4 @@
-//! 战绩归档与按月索引（TS：`archive/electron-ts:src/main/stats.ts` 的 `matchArchivePath` /
-//! `appendMatchArchive` / `readMatchArchive` / `decodeArchiveIndex` / `archiveIndexFrom`）。
+//! 战绩归档与按月索引。
 //!
 //! # 文件与字节
 //!
@@ -41,7 +40,7 @@ use super::record::{is_battlegrounds_type, match_month_key, sanitize_match_recor
 use crate::clock::LocalTz;
 use crate::fs::FsError;
 
-/// 归档索引格式版本；口径变化时 +1，旧索引直接重建（TS `MATCH_ARCHIVE_INDEX_VERSION`）。
+/// 归档索引格式版本；口径变化时 +1，旧索引直接重建。
 pub const MATCH_ARCHIVE_INDEX_VERSION: i64 = 1;
 
 /// 去掉末尾扩展名（大小写不敏感），对应 TS 的 `.replace(/\.json$/i, '')`。
@@ -53,7 +52,7 @@ fn strip_ext_ci(path: &str, ext: &str) -> String {
     }
 }
 
-/// `matches.json` → `matches.archive.jsonl`（TS `matchArchivePath`）。
+/// `matches.json` → `matches.archive.jsonl`。
 #[must_use]
 pub fn match_archive_path(file: &Path) -> PathBuf {
     let text = file.to_string_lossy();
@@ -81,7 +80,7 @@ pub struct MatchArchiveIndex {
 }
 
 impl MatchArchiveIndex {
-    /// 空索引（TS `emptyArchiveIndex`）。
+    /// 空索引。
     #[must_use]
     pub fn empty() -> Self {
         Self {
@@ -127,7 +126,7 @@ impl MatchArchiveIndex {
     }
 }
 
-/// 索引反序列化（TS `decodeArchiveIndex`）：版本 / 字段不符一律当缺失（重建成本只是一次顺序读）。
+/// 索引反序列化：版本 / 字段不符一律当缺失（重建成本只是一次顺序读）。
 #[must_use]
 pub fn decode_archive_index(text: &str) -> Option<MatchArchiveIndex> {
     let parsed: Value = serde_json::from_str(text).ok()?;
@@ -185,7 +184,7 @@ pub(crate) fn decode_archive_index_value(parsed: &Value) -> Option<MatchArchiveI
     })
 }
 
-/// 由归档记录算按月聚合（TS `archiveIndexFrom`）：索引重建与测试共用。
+/// 由归档记录算按月聚合：索引重建与测试共用。
 #[must_use]
 pub fn archive_index_from(records: &[MatchRecord], size: u64, tz: LocalTz) -> MatchArchiveIndex {
     archive_index_from_iter(records.iter(), size, tz)
@@ -208,7 +207,7 @@ pub fn archive_index_from_iter<'a>(
     index
 }
 
-/// 一次追加写下的位置（B4-02：存储层据此**增量**更新索引与归档缓存，不再整份重读）。
+/// 一次追加写下的位置（存储层据此**增量**更新索引与归档缓存，不再整份重读）。
 #[derive(Debug, Clone, PartialEq, Eq, Default)]
 pub struct ArchiveAppend {
     /// 追加前的文件字节数（= 追加前索引 / 缓存的指纹）。
@@ -329,7 +328,7 @@ pub(crate) fn read_match_archive_lines_map<T>(
     }
 }
 
-/// 带位置读归档的前 `limit` 字节（IR2-H-11：导出在锁外读归档，只读取快照那一刻的字节数，
+/// 带位置读归档的前 `limit` 字节（导出在锁外读归档，只读取快照那一刻的字节数，
 /// 之后的滚动追加不进本次导出；截断点恰是当时的文件尾，不会切在半行里）。
 /// 句柄由快照捕获，不重新打开可能已被清除替换的路径。
 /// 完整前缀读取成功后逐行投影，避免 CSV 也同时保留全部完整记录；短读不返回部分结果。
@@ -353,7 +352,7 @@ pub(crate) fn read_match_archive_lines_upto<T>(
     Ok(archive_lines(&bytes).map(project).collect())
 }
 
-/// 按位置回读一行（B4-02：轻量缓存里只有投影，分页结果页的整条记录从文件取）。
+/// 按位置回读一行（轻量缓存里只有投影，分页结果页的整条记录从文件取）。
 #[must_use]
 pub fn read_match_archive_line_at(
     handle: &mut fs::File,
@@ -367,16 +366,16 @@ pub fn read_match_archive_line_at(
     parse_match_archive_line(&buf)
 }
 
-/// 读取归档文件（TS `readMatchArchive`）：跳过空行与半行；读不到（含读失败）返回空表。
+/// 读取归档文件：跳过空行与半行；读不到（含读失败）返回空表。
 ///
 /// 只给不关心「读失败」的调用方（工具 / 测试）用；存储层走 [`read_match_archive_checked`]，
-/// 否则一次读失败会被当成「归档是空的」建索引落盘（B4-01）。
+/// 否则一次读失败会被当成「归档是空的」建索引落盘。
 #[must_use]
 pub fn read_match_archive(file: &Path) -> Vec<MatchRecord> {
     read_match_archive_checked(file).unwrap_or_default()
 }
 
-/// 读取归档文件，区分「不存在 = 空」与「读失败 = 错误」（B4-01）。
+/// 读取归档文件，区分「不存在 = 空」与「读失败 = 错误」。
 ///
 /// 按**字节**切行、逐行有损解码（CR-31 同口径）：截在多字节字符中间的半行只算坏行，
 /// GBK 字节换成 U+FFFD 后该行 JSON 仍合法就保留（TS `readFileSync(file, 'utf8')` 同口径）。
@@ -402,10 +401,10 @@ pub fn parse_match_archive_bytes(bytes: &[u8]) -> Vec<MatchRecord> {
         .collect()
 }
 
-/// 归档文件的字节数（TS `archiveSize`）：不存在算 0。
+/// 归档文件的字节数：不存在算 0。
 ///
 /// # Errors
-/// stat 失败（权限 / 占用 / 路径非法）——那不是「没有归档」（TD-E-132）。
+/// stat 失败（权限 / 占用 / 路径非法）——那不是「没有归档」。
 pub fn archive_size(file: &Path) -> Result<u64, std::io::Error> {
     match fs::metadata(file) {
         Ok(meta) => Ok(meta.len()),
@@ -470,7 +469,7 @@ mod tests {
         assert_eq!(got[1].ts, 3);
     }
 
-    /// B4-01：半行截在多字节 UTF-8 中间（追加中途被杀 / 掉电）。旧实现 `read_to_string`
+    /// 半行截在多字节 UTF-8 中间（追加中途被杀 / 掉电）。旧实现 `read_to_string`
     /// 整份失败 → 一条都读不出；现在只丢那一行（TS `readMatchArchive` 口径）。
     #[test]
     fn utf8_torn_half_line_only_drops_that_line() {
@@ -498,7 +497,7 @@ mod tests {
         assert_eq!(read_match_archive(&file).len(), 1);
     }
 
-    /// B4-01：读不到（不存在）是「空」，读失败是错误——两者必须分开。
+    /// 读不到（不存在）是「空」，读失败是错误——两者必须分开。
     #[test]
     fn checked_read_separates_missing_from_unreadable() {
         let dir = tempfile::tempdir().expect("临时目录");

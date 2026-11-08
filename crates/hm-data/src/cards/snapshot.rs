@@ -1,6 +1,6 @@
 //! HearthstoneJSON 原始 `cards.json` → [`CardDataWire`] 的裁剪与校验，以及内置卡库快照的编解码。
 //!
-//! 对应 `archive/electron-ts:src/main/cardsSnapshot.ts`。裁剪规则与随包快照脚本共用同一实现，避免
+//! 裁剪规则与随包快照脚本共用同一实现，避免
 //! 「内置快照」与「在线刷新后的缓存」字段口径漂移。
 //!
 //! # 磁盘格式
@@ -24,7 +24,7 @@ pub fn hsjson_cards_url(locale: &str) -> String {
     format!("https://api.hearthstonejson.com/v1/latest/{locale}/cards.json")
 }
 
-/// 指定 build 的 HearthstoneJSON 卡表 URL（IR-C-09-r1：运行期按目录索引给出的 build 下载）。
+/// 指定 build 的 HearthstoneJSON 卡表 URL（运行期按目录索引给出的 build 下载）。
 #[must_use]
 pub fn hsjson_build_cards_url(build: i64, locale: &str) -> String {
     format!("https://api.hearthstonejson.com/v1/{build}/{locale}/cards.json")
@@ -32,7 +32,7 @@ pub fn hsjson_build_cards_url(build: i64, locale: &str) -> String {
 
 /// HearthstoneJSON 当前 build 的目录索引；正文里第一个 `/v1/<数字>` 即最新 build 号。
 ///
-/// 2026-09-24 线上核对（IR-C-09-r1）：`/v1/latest/` 是 `tree` 生成的 HTML 目录页（约 8 KB），内容与
+/// 2026-09-24 线上核对：`/v1/latest/` 是 `tree` 生成的 HTML 目录页（约 8 KB），内容与
 /// `/v1/<build>/` 目录页逐字节相同（同一 ETag），首个链接即 `/v1/<build>`；`/v1/latest`（无斜杠）是
 /// 302 到相对地址 `/v1/latest/`，Location 里**没有** build 号。`/v1/` 根目录页（约 168 KB）只列
 /// 190920（2023-12）以来的 86 个 build、升序（第一个是最旧的），更早的 build 目录仍在但不列，
@@ -112,7 +112,7 @@ fn is_valid_rune_cost(v: &Value) -> bool {
     })
 }
 
-/// 磁盘缓存 schema 深校验（TS 的 `isValidCardData`），防止异型数组 / 嵌套字段进入业务逻辑。
+/// 磁盘缓存 schema 深校验，防止异型数组 / 嵌套字段进入业务逻辑。
 #[must_use]
 pub fn is_valid_card_data(v: &Value) -> bool {
     let Some(o) = v.as_object() else {
@@ -166,7 +166,7 @@ pub fn is_valid_card_data(v: &Value) -> bool {
     true
 }
 
-/// 整份卡表 schema 校验（TS 的 `isValidCardsArray`）：非空数组且逐条合法。
+/// 整份卡表 schema 校验：非空数组且逐条合法。
 #[must_use]
 pub fn is_valid_cards_array(v: &Value) -> bool {
     v.as_array()
@@ -195,7 +195,7 @@ fn require_finite_field(
     }
 }
 
-/// 单张原始卡的校验 + 裁剪（TS 的 `mapHsjsonCard`）。
+/// 单张原始卡的校验 + 裁剪。
 ///
 /// # Errors
 /// 结构异常返回 [`CardsPayloadError`]；TS 侧抛错，口径一致（不重试）。
@@ -322,7 +322,7 @@ pub fn map_hsjson_card(value: &Value) -> Result<CardDataWire, CardsPayloadError>
     Ok(mapped)
 }
 
-/// 整份 `cards.json` → `CardDataWire[]`（TS 的 `mapHsjsonCards`）。
+/// 整份 `cards.json` → `CardDataWire[]`。
 ///
 /// # Errors
 /// 非数组 / 超过 10 万条 / 任一卡裁剪失败 / 裁剪产物二次校验不过。
@@ -378,7 +378,7 @@ pub fn decode_cards_snapshot(text: &str) -> Option<CardsSnapshot> {
     .then_some(snapshot)
 }
 
-/// 线上响应夹具（IR-C-09-r1）：测试里当作 HearthstoneJSON 的返回，测试本身不联网。
+/// 线上响应夹具：测试里当作 HearthstoneJSON 的返回，测试本身不联网。
 #[cfg(test)]
 pub(crate) mod hsjson_fixture {
     /// `GET https://api.hearthstonejson.com/v1/latest/` 2026-09-24 05:53 UTC 实抓正文的摘录
@@ -454,7 +454,7 @@ mod tests {
         assert_eq!(parse_hsjson_build("no build here"), None);
     }
 
-    /// IR-C-09-r1：锁住线上目录页的真实形态（2026-09-24 实抓摘录）——首个链接 `/v1/251952`
+    /// 锁住线上目录页的真实形态（2026-09-24 实抓摘录）——首个链接 `/v1/251952`
     /// 不带斜杠；`/v1/latest`（无斜杠）302 的 Location 是 `/v1/latest/`，里面没有 build 号。
     #[test]
     fn real_latest_index_yields_its_build() {

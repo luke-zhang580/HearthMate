@@ -1,4 +1,4 @@
-//! 每局 Power.log 片段（WP-4E / F1-10）：对局结束时截下本局日志、gzip 压缩存进
+//! 每局 Power.log 片段：对局结束时截下本局日志、gzip 压缩存进
 //! `<userData>/replays/`，战绩页凭记录的 `sourceKey` 找回，用 `hm_core::replay` 重放出逐回合快照。
 //!
 //! **全新文件，不碰任何旧格式**（R2）：目录或文件不存在一律当「这局没有片段」，战绩照常。
@@ -8,7 +8,7 @@
 //! 宿主（hm-app 的 `Engine::feed_power`）把每一行 Power.log 连同**这一行解析出的事件**交进来：
 //!
 //! 1. 看到 `GameState.DebugPrintPower() - CREATE_GAME` 行开始攒「头部」——解析器要等 GameEntity 的
-//!    STEP 标签才能定夺这是新局还是断线重连（B1-03），`GameStart` 事件会晚几十行到；
+//!    STEP 标签才能定夺这是新局还是断线重连，`GameStart` 事件会晚几十行到；
 //! 2. `GameStart`：新局就开一段新片段（上一段没结算的作废），键 =
 //!    [`match_source_key_for_session`]（与 Tracker 写进战绩的 `sourceKey` 同口径）；重连就把头部接到
 //!    在途片段后面（同一局，战绩也沿用首个 CREATE_GAME 的来源键）；崩溃重连的合成开局不留片段；
@@ -71,7 +71,7 @@ pub const SNIPPET_TOTAL_MAX_BYTES: u64 = 256 * 1024 * 1024;
 pub const SNIPPET_RAW_MAX_BYTES: u64 = 96 * 1024 * 1024;
 /// 单段压缩后上限（字节，按编码器已吐出的字节估算）。
 pub const SNIPPET_GZ_MAX_BYTES: u64 = 24 * 1024 * 1024;
-/// 读片段时压缩字节的上限（NET-03）：停写时编码器里还压着未吐出的数据，收尾冲出的缓冲区与头部成员会让
+/// 读片段时压缩字节的上限：停写时编码器里还压着未吐出的数据，收尾冲出的缓冲区与头部成员会让
 /// 文件略超 [`SNIPPET_GZ_MAX_BYTES`]；多留 1 MiB，自己写出的截断片段不会被判超限。
 pub const SNIPPET_GZ_READ_MAX_BYTES: u64 = SNIPPET_GZ_MAX_BYTES + 1024 * 1024;
 /// 读片段时解压后的上限（字节）：防解压炸弹，略大于原文上限加头部。
@@ -244,7 +244,7 @@ pub struct SnippetCapture {
     completed: VecDeque<CapturedSnippet>,
     raw_max: u64,
     gz_max: u64,
-    /// 冷启动追赶期间盘上已有片段的文件名主干（IR2-H-07）：这些局写盘时本就会被跳过
+    /// 冷启动追赶期间盘上已有片段的文件名主干：这些局写盘时本就会被跳过
     /// （[`save_snippet`] 同键不重写），开局时就不开流式压缩。追赶收口时清空。
     existing: HashSet<String>,
     /// 当前这一局因「片段已存在」没开段（同一局的断线重连也跟着跳过）。
@@ -279,7 +279,7 @@ impl SnippetCapture {
     }
 
     /// 冷启动追赶开始前交进来：盘上已有片段的文件名主干（[`existing_snippet_stems`]）。追赶期间
-    /// 这些局不开流式压缩（IR2-H-07：旧实现每行照样 gzip 进本局片段，收尾后写盘时才发现同键已存在）。
+    /// 这些局不开流式压缩（旧实现每行照样 gzip 进本局片段，收尾后写盘时才发现同键已存在）。
     /// 追赶收口时传空集。
     pub fn set_existing_stems(&mut self, stems: HashSet<String>) {
         self.existing = stems;
@@ -360,7 +360,7 @@ impl SnippetCapture {
                 return;
             }
             if self.skipping_existing {
-                // 这一局的片段已在盘上（IR2-H-07）：重连那一段同样不压
+                // 这一局的片段已在盘上：重连那一段同样不压
                 return;
             }
         }
@@ -372,7 +372,7 @@ impl SnippetCapture {
             return;
         };
         if !self.existing.is_empty() && self.existing.contains(&snippet_stem(&key)) {
-            // 追赶重放的旧局、片段已在盘上（写盘时本就不重写）：不开流式压缩（IR2-H-07）
+            // 追赶重放的旧局、片段已在盘上（写盘时本就不重写）：不开流式压缩
             self.skipping_existing = true;
             return;
         }
@@ -499,7 +499,7 @@ pub fn snippet_stem(source_key: &str) -> String {
     }
 }
 
-/// 片段目录里现有片段的文件名主干（IR2-H-07：冷启动追赶据此跳过「片段已存在」的旧局的流式压缩）。
+/// 片段目录里现有片段的文件名主干（冷启动追赶据此跳过「片段已存在」的旧局的流式压缩）。
 /// 目录不存在 / 读不了返回空集（退回照常压缩、写盘时再按存在性跳过）。
 #[must_use]
 pub fn existing_snippet_stems(dir: &Path) -> HashSet<String> {
@@ -741,7 +741,7 @@ mod tests {
         );
     }
 
-    /// NET-03：比写入上限大、读取上限以内的有效片段能解码、能从盘上读回（以前读写共用一个上限）。
+    /// 比写入上限大、读取上限以内的有效片段能解码、能从盘上读回（以前读写共用一个上限）。
     #[test]
     fn snippet_between_write_and_read_caps_is_readable() {
         let tmp = tempfile::tempdir().unwrap();
@@ -765,7 +765,7 @@ mod tests {
         );
     }
 
-    /// NET-03：压缩上限按编码器已吐出的字节截断，收尾后整个文件会超出写入上限，但超出量在读取余量之内。
+    /// 压缩上限按编码器已吐出的字节截断，收尾后整个文件会超出写入上限，但超出量在读取余量之内。
     #[test]
     fn truncated_snippet_overshoots_the_write_cap_within_the_read_margin() {
         const GZ_MAX: u64 = 64 * 1024;
@@ -979,7 +979,7 @@ mod tests {
         assert_eq!(snip.meta.lines, 8);
     }
 
-    /// IR2-H-07：冷启动追赶期间，盘上已有片段的旧局不开流式压缩（连同它的断线重连那一段）；
+    /// 冷启动追赶期间，盘上已有片段的旧局不开流式压缩（连同它的断线重连那一段）；
     /// 目录列出的主干与写盘用的主干同口径；收口传空集后照常截取。
     #[test]
     fn existing_snippets_are_not_recompressed_during_catchup() {

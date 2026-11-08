@@ -1,4 +1,4 @@
-//! 标准 / 竞技场卡池的运行期派生（`archive/electron-ts:src/main/cardSets.ts`）。
+//! 标准 / 竞技场卡池的运行期派生。
 //!
 //! 派生 + 回落：标准取官网卡牌库 `?set=standard` 的 dbfId 回查本地卡表 set 码；
 //! 竞技场复用已抓的 Firestone 发现池卡 id 反推，仅接受与官方赛季名单完全一致的结果；
@@ -36,7 +36,7 @@ pub enum CardSetsDeriveResult {
     },
 }
 
-/// 由「一组卡」反推系列集合（TS 的 `deriveSetsFrom`）。
+/// 由「一组卡」反推系列集合。
 ///
 /// `set_of` 回查不到的卡直接跳过——本地卡表比上游旧一个补丁时，新卡查不到很正常，
 /// 闸门看的是命中数而不是缺口数。

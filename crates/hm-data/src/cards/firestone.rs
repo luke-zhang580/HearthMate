@@ -1,4 +1,4 @@
-//! Firestone 解包快照（`archive/electron-ts:src/main/firestonePack.ts` + `firestoneExtract.ts`）。
+//! Firestone 解包快照。
 //!
 //! `RELATED_CARDS` / `DARK_GIFTS` / 具名分组 / 公开端点的结构校验、择优加载与查询。
 //!
@@ -83,7 +83,7 @@ impl Default for FirestonePack {
     }
 }
 
-/// 空包（TS 的 `emptyFirestonePack`）。版本 `"0"` 是「没有解包」的哨兵。
+/// 空包。版本 `"0"` 是「没有解包」的哨兵。
 #[must_use]
 pub fn empty_firestone_pack() -> FirestonePack {
     FirestonePack {
@@ -122,7 +122,7 @@ fn is_string_list(v: &Value, max: usize) -> bool {
         .is_some_and(|a| a.len() <= max && a.iter().all(|x| x.as_str().is_some_and(is_card_id)))
 }
 
-/// 解包快照结构校验（TS 的 `isValidFirestonePack`）。
+/// 解包快照结构校验。
 #[must_use]
 pub fn is_valid_firestone_pack(v: &Value) -> bool {
     let Some(o) = v.as_object() else {
@@ -174,7 +174,7 @@ pub fn is_valid_firestone_pack(v: &Value) -> bool {
     }
 }
 
-/// 版本串比较（TS 的 `compareFirestoneVersion`）：逐段数值比较，缺段当 0。
+/// 版本串比较：逐段数值比较，缺段当 0。
 #[must_use]
 pub fn compare_firestone_version(a: &str, b: &str) -> std::cmp::Ordering {
     let parse = |s: &str| -> Vec<i64> {
@@ -356,7 +356,7 @@ pub fn find_local_firestone() -> Result<FirestoneInstall, FirestoneExtractError>
     }
 }
 
-/// 从一组候选文件里挑最优解包快照（TS 的 `loadFirestonePack`）。
+/// 从一组候选文件里挑最优解包快照。
 ///
 /// 择优口径：版本高者胜；同版本取 `extractedAt` 更晚者。全部不可用时返回空包。
 #[must_use]
@@ -429,10 +429,10 @@ where
 
 /* ───────── hs/handPools.ts 的具名池判定（CardsDb::special_pool_key 依赖） ───────── */
 
-/// 池内每一张都在组里才算（单源在 `hm_core::rules::hand_pools`，TD-03）。
+/// 池内每一张都在组里才算（单源在 `hm_core::rules::hand_pools`）。
 pub use hm_core::rules::hand_pools::{pool_matches_group, SPECIAL_HAND_POOLS};
 
-/// 这组牌属于哪个具名池（TS 的 `specialPoolKeyOf`）；按白名单顺序取第一个全中的。
+/// 这组牌属于哪个具名池；按白名单顺序取第一个全中的。
 #[must_use]
 pub fn special_pool_key_of(ids: &[&str], groups: &IndexMap<String, Vec<String>>) -> Option<String> {
     if ids.is_empty() || groups.is_empty() {

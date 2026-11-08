@@ -1,21 +1,4 @@
 //! 卡库 / 内置快照 / 卡牌系列 / 官方卡表 / 衍生关系 / 卡组分析。
-//!
-//! # TS → Rust
-//!
-//! | TS | Rust |
-//! | --- | --- |
-//! | `archive/electron-ts:src/main/cards.ts` 的 `CardData` | [`CardData`]（= [`hm_core::cards_db::CardData`]），磁盘形态见 [`CardDataWire`] |
-//! | `archive/electron-ts:src/main/cards.ts` 的 `CardsDb` 类 | [`db::CardsDb`] |
-//! | `archive/electron-ts:src/main/cards.ts` 的 `cardDetailsLite` / `cardDetailsPayload` | [`hm_core::cards_db::CardData::to_lite`] + hm-app `ipc/cards.rs` 的 `get_card_details` 组装 |
-//! | `archive/electron-ts:src/main/cardsSnapshot.ts` | [`snapshot`] |
-//! | `archive/electron-ts:src/main/cardSets.ts` | [`sets`] |
-//! | `archive/electron-ts:src/main/officialCards.ts` | [`official`] |
-//! | （TS 版没有；F1-08 / WP-4F 国服官网卡库兜底） | [`cn_official`] |
-//! | `archive/electron-ts:src/main/relatedData.ts` | [`related`] |
-//! | `archive/electron-ts:src/main/firestonePack.ts` + `firestoneExtract.ts` | [`firestone`] |
-//! | `archive/electron-ts:src/main/deckAnalysis.ts` | [`analysis`] |
-//! | `src/shared/cardId.ts` | [`strip_set_prefix`] / [`card_id_lookup_keys`] / [`is_the_coin`]（转自 [`hm_core::card_id`]） |
-//! | `archive/electron-ts:src/main/collate.ts` | [`compare_card_name`] / [`compare_key`]（转自 [`hm_core::collate`]，ICU4X zh 定序） |
 
 //! # 内存形态与磁盘形态是两个类型
 //!
@@ -58,7 +41,7 @@ pub use hm_core::collate::{compare_card_name, compare_key};
 use serde::{Deserialize, Serialize};
 use std::cmp::Ordering;
 
-/// 卡牌库条目的**磁盘 / 网络形态**（`archive/electron-ts:src/main/cards.ts` 的 `CardData`）。
+/// 卡牌库条目的**磁盘 / 网络形态**。
 ///
 /// **磁盘格式**：`cards-<locale>-v7.json` 就是这个结构的数组；字段名 camelCase，可选字段缺省即不写。
 ///

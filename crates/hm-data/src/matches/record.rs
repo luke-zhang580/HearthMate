@@ -19,26 +19,6 @@
 //! [`clip_utf16`] 按码元计数但只在字符边界切断：正好切开一个代理对时 Rust 少留一个
 //! 字符（JS 会留下一个孤立代理）。除了「恰好在上限处劈开一个星际平面字符」这一种情况，
 //! 两边结果完全一致。
-//!
-//! # TS → Rust 对应表
-//!
-//! | TS | Rust |
-//! | --- | --- |
-//! | `sanitizeMatchRecord` | [`sanitize_match_record`] |
-//! | `sanitizeMatchRank` | [`sanitize_match_rank`] |
-//! | `matchRecordKey` | [`match_record_key`] |
-//! | `recordMatchesKey` | [`record_matches_key`] |
-//! | `matchIdentityPayload` | [`match_identity_payload`] |
-//! | `sameMatchFingerprint` | [`same_match_fingerprint`] |
-//! | `sameStableSourceMatch` | [`same_stable_source_match`] |
-//! | `collisionFamilyPrefix` / `collisionSourceKey` | [`collision_family_prefix`] / [`collision_source_key`] |
-//! | `stableStringify` / `recordsSnapshotHash` | [`stable_stringify`] / [`records_snapshot_hash`] |
-//! | `matchMonthKey` / `matchDurationBucket` | [`match_month_key`] / [`match_duration_bucket`] |
-//! | `matchOppNameHits` / `matchNoteHits` | [`match_opp_name_hits`] / [`match_note_hits`] |
-//! | `matchRateFromWl` / `matchWlOf` | [`match_rate_from_wl`] / [`match_wl_of`] |
-//! | `arenaOfferWrTone`（渲染层 `wrTone`） | [`wr_tone`]（WASM 批 1：随 VM 下发） |
-//! | `matchStreakFrom` / `todayRecordFrom` | 连胜由 `hm-core` 的 `tracker::match_`（带「战棋不计连胜」过滤，IR-H2-04）与 [`streak_of_newest_first`] 计算；此处原有的 `match_streak_from` 不带战棋过滤、生产零调用，IR2-B-09 删除 / [`today_record_from_session`] |
-//! | `rankMedalParts` / `matchRankScore` | [`rank_label`] / [`match_rank_score`]（WASM 批 2：段位折线随战绩摘要下发，IR2-C-01） |
 
 // 通用统计口径定义在纯逻辑层；保留原有公开路径。
 use hm_contract::match_views::PlaceTone;
@@ -167,9 +147,9 @@ fn sanitize_timeline(value: Option<&Value>) -> Option<Vec<MatchTimelinePlay>> {
 /// `hm-domain` 状态页共用）；这里转出，`hm_data::matches::record::{rank_label, RANK_STAR_LEVEL_MAX}` 路径不变。
 pub use hm_core::rank::{rank_label, RANK_STAR_LEVEL_MAX};
 
-/// 段位徽章清洗（TS `sanitizeMatchRank`）：`league` / `stars` / `legend` 三项全缺即 `None`。
+/// 段位徽章清洗：`league` / `stars` / `legend` 三项全缺即 `None`。
 ///
-/// 口径（IR2-C-01，字段语义见 [`RankMedal`]）：
+/// 口径（字段语义见 [`RankMedal`]）：
 /// - `stars` 是 `StarLevel`，保留 0–50。旧口径夹到 0–10，把白银及以上全压成 10（段位折线一条
 ///   「青铜 1」直线）。大于 50 不是段位（传说另看 `legend`），直接丢弃，不夹成 50——夹了会把
 ///   「传说但没读到名次」编成钻石 1；
@@ -203,11 +183,11 @@ pub fn sanitize_match_rank(raw: Option<&Value>) -> Option<RankMedal> {
 
 /// 传说名次的上限（与 [`sanitize_match_rank`] 的 `legend` 夹取同源；TS `MATCH_RANK_LEGEND_MAX`）。
 pub const MATCH_RANK_LEGEND_MAX: i64 = 20_000;
-/// 段位折线的传说分基数（TS `MATCH_RANK_LEGEND_BASE`，P2-31）：传说分 = 基数 − 名次，恒 ≥ 51，
+/// 段位折线的传说分基数：传说分 = 基数 − 名次，恒 ≥ 51，
 /// 严格高于任何非传说分（StarLevel 1–50）。
 pub const MATCH_RANK_LEGEND_BASE: i64 = MATCH_RANK_LEGEND_MAX + RANK_STAR_LEVEL_MAX + 1;
 
-/// 段位折线的打分（TS `matchRankScore`，IR2-C-01 / P2-31）：传说 = [`MATCH_RANK_LEGEND_BASE`] − 名次
+/// 段位折线的打分：传说 = [`MATCH_RANK_LEGEND_BASE`] − 名次
 /// （名次越小越高；超出上限的脏值先夹到上限，不掉出传说域）；非传说按 StarLevel 单调（越高越好）。
 /// `league` 是联赛 id、不参与（旧实现的 `league×10−stars` 在青铜段方向是反的）。读不出段位
 /// （[`rank_label`] 为 `None`）时不进折线。
@@ -338,7 +318,7 @@ fn sanitize_bg_minion(raw: &Value) -> Option<MatchBgCombatMinion> {
 /// 调度记录里每张列表的上限（起手最多 4 张 + 特殊规则，留足余量；防脏数据撑爆一条记录）。
 const MULLIGAN_CARDS_MAX: usize = 16;
 
-/// `MatchRecord.mulligan` 的清洗（WP-4B，F1-02）。
+/// `MatchRecord.mulligan` 的清洗。
 ///
 /// 旧记录没有这个键 → `None`（R2：旧战绩照读）。不是对象、或 `initial` 清洗后为空 → 整体丢弃；
 /// 逐张要求 `cardId` 是非空字符串，`name` 缺省回落 cardId；`advice` 只在 `initial` 里认三个字面量。
@@ -398,7 +378,7 @@ const MAX_BG_OFFER_PICKS: usize = 16;
 /// 单次选择最多保留的候选数（饰品四选一、黑暗赠礼三选一）。
 const MAX_BG_OFFER_CANDIDATES: usize = 8;
 
-/// 战棋饰品 / 黑暗赠礼选择记录的清洗（WP-4C，F1-07）。
+/// 战棋饰品 / 黑暗赠礼选择记录的清洗。
 ///
 /// `kind` 必须认识、`chosen` 非空，否则这一条丢弃；整段没有可用条目 → 缺省。
 /// 旧记录本来就没有这个键（R2），读进来就是 `None`。
@@ -439,10 +419,10 @@ fn sanitize_bg_offer_picks(raw: Option<&Value>) -> Option<Vec<MatchBgOfferPick>>
     (!out.is_empty()).then_some(out)
 }
 
-/// `ts` 的上下界（JS `Date` 能表示的范围，±1e8 天）；超出的整条丢弃（TD-E-139）。
+/// `ts` 的上下界（JS `Date` 能表示的范围，±1e8 天）；超出的整条丢弃。
 const MATCH_TS_ABS_MAX: f64 = 8.64e15;
 
-/// 一条战绩的清洗（TS `sanitizeMatchRecord`）。返回 `None` = 该条整体丢弃。
+/// 一条战绩的清洗。返回 `None` = 该条整体丢弃。
 ///
 /// 硬性必填只有两项：`|ts| ≤ 8.64e15` 的有限数与 `result ∈ {WON, LOST, TIED}`。
 ///
@@ -494,7 +474,7 @@ pub fn sanitize_match_record(raw: &Value) -> Option<MatchRecord> {
     })
 }
 
-/// `MatchRecord.oppArchetype` 的清洗（WP-4A / F1-03）：形状不对只丢这一项，**不丢整条战绩**。
+/// `MatchRecord.oppArchetype` 的清洗：形状不对只丢这一项，**不丢整条战绩**。
 ///
 /// 必须有非空 `id`；`cloudId` 只收整值数字；`backfilled` 只认 `true`。旧版本写过的 `confidence` / `ambiguous`
 /// 读到就丢（原型只给确定结论）。
@@ -519,7 +499,7 @@ fn opt_num(value: Option<i64>) -> Value {
     value.map_or(Value::Null, |n| json!(n))
 }
 
-/// 对局身份载荷（TS `matchIdentityPayload`）：与 TS 的 `JSON.stringify([...])` 逐字节相同。
+/// 对局身份载荷：与 TS 的 `JSON.stringify([...])` 逐字节相同。
 ///
 /// 数组里的 `undefined` 会被 `JSON.stringify` 写成 `null`——这里用 [`Value::Null`] 表达同一件事。
 #[must_use]
@@ -556,7 +536,7 @@ fn sha256_hex(input: &str) -> String {
     hm_core::util::sha256_hex(input.as_bytes())
 }
 
-/// WAL / 归档去重用的稳定键（TS `matchRecordKey`）。
+/// WAL / 归档去重用的稳定键。
 #[must_use]
 pub fn match_record_key(record: &MatchRecord) -> String {
     match &record.source_key {
@@ -565,7 +545,7 @@ pub fn match_record_key(record: &MatchRecord) -> String {
     }
 }
 
-/// 记录是否命中某个键（TS `recordMatchesKey`）：旧记录额外接受 `ts:<ts>`。
+/// 记录是否命中某个键：旧记录额外接受 `ts:<ts>`。
 #[must_use]
 pub fn record_matches_key(record: &MatchRecord, key: &str) -> bool {
     if match_record_key(record) == key {
@@ -574,7 +554,7 @@ pub fn record_matches_key(record: &MatchRecord, key: &str) -> bool {
     record.source_key.as_ref().is_none_or(String::is_empty) && key == format!("ts:{}", record.ts)
 }
 
-/// 指纹相同（TS `sameMatchFingerprint`）：身份载荷相同且 timeline 逐字段相同。
+/// 指纹相同：身份载荷相同且 timeline 逐字段相同。
 #[must_use]
 pub fn same_match_fingerprint(left: &MatchRecord, right: &MatchRecord) -> bool {
     match_identity_payload(left) == match_identity_payload(right) && left.timeline == right.timeline
@@ -598,8 +578,8 @@ const SAME_MATCH_TS_TOLERANCE_MS: u64 = 30_000;
 ///
 /// 常规口径 ±30 s。`sourceKey` **完全相同**（不是碰撞族的分流键）时不再比时刻：sourceKey 是
 /// 会话目录名 + CREATE_GAME 行 100 ns 精度时刻串的摘要，同键而结果 / 回合 / 职业 / 对手 / 开局码都相容的
-/// 「另一局」实际不存在；同键两条的 ts 分歧只来自时刻推算——冷启动追赶的日期游标推错日（A1-01）、
-/// 被 Power.log 修改时间钳住（CR-01）、截断后写回按实时口径折到当天（真机缺陷 #3，wp17 A-3）。
+/// 「另一局」实际不存在；同键两条的 ts 分歧只来自时刻推算——冷启动追赶的日期游标推错日、
+/// 被 Power.log 修改时间钳住、截断后写回按实时口径折到当天（真机缺陷 #3）。
 /// 这些都曾让同一局走碰撞键多记一条；A1-01 ③ 原先只容忍 24 h 整数倍（±30 s），钳位与按当天折日接不住。
 /// 合并时时刻以先落库的那条为准（`merge_replay_into`）。
 fn same_match_ts(left: &MatchRecord, right: &MatchRecord) -> bool {
@@ -630,14 +610,14 @@ pub fn same_stable_source_match(left: &MatchRecord, right: &MatchRecord) -> bool
         && compatible(left.deck_code.as_ref(), right.deck_code.as_ref())
 }
 
-/// 碰撞族前缀（TS `collisionFamilyPrefix`）：`collision:v2:<sha256(sourceKey)[0..16]>:`。
+/// 碰撞族前缀：`collision:v2:<sha256(sourceKey)[0..16]>:`。
 #[must_use]
 pub fn collision_family_prefix(source_key: &str) -> String {
     let root_hash = &sha256_hex(source_key)[..16];
     format!("collision:v2:{root_hash}:")
 }
 
-/// 碰撞分流键（TS `collisionSourceKey`）：族前缀 + `sha256(rootKey \0 身份载荷)`。
+/// 碰撞分流键：族前缀 + `sha256(rootKey \0 身份载荷)`。
 #[must_use]
 pub fn collision_source_key(record: &MatchRecord, root_source_key: &str) -> String {
     let payload = format!("{root_source_key}\u{0}{}", match_identity_payload(record));
@@ -674,7 +654,7 @@ pub fn stable_stringify(value: &Value) -> String {
     }
 }
 
-/// WAL 检查点的全量快照哈希（TS `recordsSnapshotHash`）：每次压缩写一个，开档重放遇到检查点时算一次对照。
+/// WAL 检查点的全量快照哈希：每次压缩写一个，开档重放遇到检查点时算一次对照。
 #[must_use]
 pub fn records_snapshot_hash(records: &[MatchRecord]) -> String {
     // 给 `null` 会让任意两份快照的哈希相同，检查点对照形同虚设
@@ -691,7 +671,7 @@ pub fn match_month_key(ts: i64, tz: LocalTz) -> String {
     format!("{}-{:02}", civil.year, civil.month)
 }
 
-/// 战绩时长桶（TS `matchDurationBucket`）：<5 分钟 / 5–15 分钟 / >15 分钟。
+/// 战绩时长桶：<5 分钟 / 5–15 分钟 / >15 分钟。
 #[must_use]
 pub fn match_duration_bucket(sec: i64) -> &'static str {
     if sec < 300 {
@@ -703,7 +683,7 @@ pub fn match_duration_bucket(sec: i64) -> &'static str {
     }
 }
 
-/// 对手名筛选（TS `matchOppNameHits`）：大小写不敏感子串；`Foo` 能打上 `Foo#1234`。
+/// 对手名筛选：大小写不敏感子串；`Foo` 能打上 `Foo#1234`。
 #[must_use]
 pub fn match_opp_name_hits(opp_name: Option<&str>, query: &str) -> bool {
     let q = query.trim().to_lowercase();
@@ -718,7 +698,7 @@ pub fn match_opp_name_hits(opp_name: Option<&str>, query: &str) -> bool {
     full.split('#').next().unwrap_or("").contains(&q)
 }
 
-/// 笔记筛选（TS `matchNoteHits`）：空查询恒真；缺笔记按空串比。
+/// 笔记筛选：空查询恒真；缺笔记按空串比。
 #[must_use]
 pub fn match_note_hits(note: Option<&str>, query: &str) -> bool {
     let q = query.trim().to_lowercase();
@@ -748,7 +728,7 @@ pub fn place_tone(avg: f64) -> PlaceTone {
     }
 }
 
-/// 一组记录的战绩汇总（TS `matchWlOf`）。
+/// 一组记录的战绩汇总。
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
 pub struct MatchWl {
     /// 胜。
@@ -785,7 +765,7 @@ pub fn match_wl_of(results: &[&str]) -> MatchWl {
     wl
 }
 
-/// 已按 ts **降序**的记录求连胜 / 连败（TS `streakOfNewestFirst`）。平局打断。
+/// 已按 ts **降序**的记录求连胜 / 连败。平局打断。
 #[must_use]
 pub fn streak_of_newest_first(newest: &[&str]) -> Option<StreakVM> {
     let first = *newest.first()?;
@@ -851,9 +831,9 @@ pub struct TodayRecord {
     pub bg_duo: TodayBgRecord,
 }
 
-/// 今日战绩（TS `todayRecordFrom`）：按**本地**日历日（now 所在日 00:00）过滤。
+/// 今日战绩：按**本地**日历日（now 所在日 00:00）过滤。
 ///
-/// IR-H2-04：与战绩页 / 今日会话 / 悬浮层「今日 W-L」同口径，胜负只数非战棋局（战棋「前四记 WON」
+/// 与战绩页 / 今日会话 / 悬浮层「今日 W-L」同口径，胜负只数非战棋局（战棋「前四记 WON」
 /// 不算胜）；战棋按名次单独累计（单人前四、Duo 前二），Twitch `!wr` 据此在只打战棋 / 混打时
 /// 回名次指标（用户拍板 2026-09-24）。
 #[must_use]
@@ -895,7 +875,7 @@ pub(crate) fn today_record_from_session(
     out
 }
 
-/// 是否战棋类对局（TS `isBattlegroundsType`；单源在 `hm_core::game_type`，AR-13）。
+/// 是否战棋类对局（TS `isBattlegroundsType`；单源在 `hm_core::game_type`）。
 pub use hm_core::game_type::is_battlegrounds_type;
 
 #[cfg(test)]
@@ -918,7 +898,7 @@ mod tests {
         }
     }
 
-    /// IR-H2-04：今日战绩（Twitch `!wr`）只数非战棋局——战棋前四记 WON 不再算进「今日 xW-yL」，
+    /// 今日战绩（Twitch `!wr`）只数非战棋局——战棋前四记 WON 不再算进「今日 xW-yL」，
     /// 与悬浮层「今日 W-L」同口径；昨天的局照旧不计。
     #[test]
     fn today_record_excludes_battlegrounds() {
@@ -1166,7 +1146,7 @@ mod tests {
         );
     }
 
-    /// TD-E-139：`ts` 只收 JS `Date` 能表示的 ±8.64e15 ms（含端点），超出的整条丢弃；时刻差不溢出。
+    /// `ts` 只收 JS `Date` 能表示的 ±8.64e15 ms（含端点），超出的整条丢弃；时刻差不溢出。
     #[test]
     fn ts_outside_the_js_date_range_is_rejected_and_distances_never_overflow() {
         for ts in [8.64e15, -8.64e15] {
@@ -1191,7 +1171,7 @@ mod tests {
         assert!(same_match_ts(&at(30_000), &at(0)));
     }
 
-    /// IR2-C-01：`stars` 是 StarLevel（1 = 青铜 10 … 50 = 钻石 1），落库保留 1–50；旧口径夹到 0–10，
+    /// `stars` 是 StarLevel（1 = 青铜 10 … 50 = 钻石 1），落库保留 1–50；旧口径夹到 0–10，
     /// 白银及以上全被压成 10。量程标记 `starScale` 只认 50；有 `stars` 却没有标记的旧记录只丢 `stars`，
     /// `league` / `legend` 照留（传说名次照进段位折线），三项都没了才整枚缺省。
     #[test]
@@ -1402,13 +1382,13 @@ mod tests {
             legend_label(321)
         );
 
-        // E-08：非传说按 StarLevel；传说 = 基数 − 名次
+        // 非传说按 StarLevel；传说 = 基数 − 名次
         assert_eq!(score(medal(Some(5), Some(3), None)), Some(3));
         assert_eq!(
             score(medal(None, None, Some(120))),
             Some(MATCH_RANK_LEGEND_BASE - 120)
         );
-        // P2-31：最差的传说也高于最高的非传说；名次越小分越高；超出上限的脏值不掉出传说域
+        // 最差的传说也高于最高的非传说；名次越小分越高；超出上限的脏值不掉出传说域
         let top_star = score(medal(Some(5), Some(50), None)).expect("钻石 1");
         let low_star = score(medal(Some(5), Some(1), None)).expect("青铜 10");
         let worst = score(medal(None, None, Some(20_000))).expect("传说");
@@ -1421,7 +1401,7 @@ mod tests {
         assert_eq!(worst, 51, "传说分域下界 = 非传说上界 + 1");
     }
 
-    /// WP-4C（R2）：旧记录没有 `bgOfferPicks` → 缺省；新记录原样读回；非法条目逐条丢弃。
+    /// R2：旧记录没有 `bgOfferPicks` → 缺省；新记录原样读回；非法条目逐条丢弃。
     #[test]
     fn bg_offer_picks_are_optional_and_sanitized() {
         let old = sanitize_match_record(&json!({ "ts": 1, "result": "WON", "bgPlace": 3 }))
@@ -1534,7 +1514,7 @@ mod tests {
         );
     }
 
-    /// WP-4A（R2）：旧记录没有 `oppArchetype` 照读；新字段原样往返；形状不对只丢这一项。
+    /// R2：旧记录没有 `oppArchetype` 照读；新字段原样往返；形状不对只丢这一项。
     #[test]
     fn opp_archetype_is_optional_and_sanitized() {
         let base = json!({ "ts": 1, "result": "WON", "turns": 5, "durationSec": 60 });
@@ -1608,7 +1588,7 @@ mod tests {
         assert!(same_match_fingerprint(&legacy, &tagged));
     }
 
-    /// WP-4B（F1-02）R2：旧战绩没有 `mulligan` 照读、缺省不写出；新字段清洗后 JSON 往返一字不差
+    /// 旧战绩没有 `mulligan` 照读、缺省不写出；新字段清洗后 JSON 往返一字不差
     /// （WAL / 归档 / spill 读回都走 `sanitize_match_record`，漏掉这个键重启后调度记录就没了）。
     #[test]
     fn mulligan_is_optional_and_round_trips() {
@@ -1675,7 +1655,7 @@ mod tests {
         }
     }
 
-    /// r10 补缺：战棋场均名次色档与 TS `placeShape`（`appMatches/ui.ts`）同阈值——hm-ui 原
+    /// r10 补缺：战棋场均名次色档与 TS `placeShape` 同阈值——hm-ui 原
     /// `metrics::place_shape_thresholds` 的三点（3.5 / 4.2 / 5）与 `rendererBgSplit.test.ts`「IR-H2-04」
     /// 指标卡④ 的 3.3（`value shape good`）平移过来，边界两侧各补一点。
     #[test]

@@ -1,5 +1,4 @@
-//! 战绩存储（TS：`archive/electron-ts:src/main/{stats,matchRecord,matchesClear,pendingMatches}.ts` +
-//! `src/shared/matches.ts`）。
+//! 战绩存储。
 //!
 //! | 子模块 | 管什么 |
 //! | --- | --- |
@@ -18,7 +17,7 @@
 //! # 卡组码 → 牌表指纹
 //!
 //! `deckStats()` 要把「同一副牌的多个卡组码」并到一起（摘要里的 `byDeckList` 随 IR-G1c-11 删除），
-//! 这需要 `deckListFingerprint`（TS `archive/electron-ts:src/main/deckstring.ts`）。本包声明 [`DeckFingerprint`]
+//! 这需要 `deckListFingerprint`。本包声明 [`DeckFingerprint`]
 //! 这个注入点：生产（`hm-app` 的 `Stores::open`）注入 [`CoreDeckFingerprint`]，
 //! 即转调 `hm_core::deckstring::deck_list_fingerprint`；`MatchStoreOptions::fingerprint`
 //! 缺省时仍是 [`NoDeckFingerprint`]（按卡组码原文聚合，只给单测与工具用）。
@@ -53,7 +52,7 @@ pub use store::{
     ArchetypeRejudge, ClearOptions, DeckStats, MatchStore, MatchStoreError, MatchStoreOptions,
 };
 
-/// 卡组码 → 牌表指纹（TS `deckListFingerprint`）。
+/// 卡组码 → 牌表指纹。
 ///
 /// 返回 `None` 表示「这串码解不出牌表」，调用方回退到卡组码原文本身作为键。
 pub trait DeckFingerprint: std::fmt::Debug + Send + Sync {
@@ -74,10 +73,10 @@ impl DeckFingerprint for NoDeckFingerprint {
     }
 }
 
-/// 生产实现：转调 [`hm_core::deckstring::deck_list_fingerprint`]（TS `deckListFingerprint`）。
+/// 生产实现：转调 [`hm_core::deckstring::deck_list_fingerprint`]。
 ///
 /// 同一牌表的不同卡组码（卡序不同、带不带分享头、备牌区尾字节差异）得到同一指纹，
-/// `deckStats` 才会并成一桶（CR-24）。
+/// `deckStats` 才会并成一桶。
 #[derive(Debug, Clone, Copy, Default)]
 pub struct CoreDeckFingerprint;
 

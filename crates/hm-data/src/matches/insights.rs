@@ -1,4 +1,4 @@
-//! 战绩的二次统计（WP-4B）：留牌统计（F1-02）；单局「留牌对比」（WASM 批 2，[`match_mulligan_view`]）。
+//! 战绩的二次统计：留牌统计；单局「留牌对比」（[`match_mulligan_view`]）。
 //!
 //! 纯函数：输入是**已按页面筛选过**的战绩（[`super::MatchStore::summary`] 的同一遍循环里收集），
 //! 输出进 `MatchSummary.mulligan`，随摘要一起按筛选键缓存。
@@ -262,8 +262,8 @@ pub fn mulligan_summary<'a>(
     })
 }
 
-/// 单局「留牌对比」（WASM 批 2；TS `src/shared/matchInsights.ts` 的 `mulliganDecisions` /
-/// `mulliganDrawn` / `mulliganAdviceAgreement`）：随 `get-match-detail` 下发（`MatchDetailReply.mulliganView`）。
+/// 单局「留牌对比」：
+/// 随 `get-match-detail` 下发（`MatchDetailReply.mulliganView`）。
 ///
 /// - 逐张决策按起手顺序；同名多张时前面的先记为换掉，换掉的张数与 `replaced` 一致；
 /// - 换入 = 调度后手牌减去留下的起手（多重集差，保序）；

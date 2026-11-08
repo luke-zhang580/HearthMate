@@ -1,4 +1,4 @@
-//! 战绩筛选（TS：`archive/electron-ts:src/main/stats.ts` 的 `MatchFilter` / `matchesFilter`）。
+//! 战绩筛选。
 //!
 //! 页 / 汇总 / CSV 导出共用这一处口径。**空串等于不筛**——TS 里靠 `if (filter?.x && …)`
 //! 的真值判断表达，渲染层的 `matchPageFilterOf` 正是把缺省项补成空串再传过来的，
@@ -10,7 +10,7 @@ use hm_core::types::{MatchRecord, RankTier};
 use super::record::{match_duration_bucket, match_month_key, match_note_hits, match_opp_name_hits};
 use crate::clock::LocalTz;
 
-/// 战绩筛选条件（TS `MatchFilter`）。每项都是「空 = 不筛」。
+/// 战绩筛选条件。每项都是「空 = 不筛」。
 #[derive(Debug, Clone, Default, PartialEq, Eq)]
 pub struct MatchFilter {
     /// 模式（`GT_RANKED` …）。
@@ -62,7 +62,7 @@ impl MatchFilter {
             && active(&self.rank_tier).is_none()
     }
 
-    /// 连胜 / 连败专用的「去掉结果筛选」副本（TS `computeSummary` 里的 `streakFilter`）。
+    /// 连胜 / 连败专用的「去掉结果筛选」副本。
     ///
     /// 结果筛选只影响列表 / 汇总，**不能删除中间败局后伪造连续胜负**。
     #[must_use]
@@ -98,7 +98,7 @@ impl MatchFilter {
     }
 }
 
-/// 单条记录是否命中筛选（TS `matchesFilter`）。
+/// 单条记录是否命中筛选。
 #[must_use]
 pub fn matches_filter(record: &MatchRecord, filter: Option<&MatchFilter>, tz: LocalTz) -> bool {
     let Some(filter) = filter else { return true };

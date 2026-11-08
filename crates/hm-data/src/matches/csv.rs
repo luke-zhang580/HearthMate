@@ -1,5 +1,4 @@
-//! 战绩 CSV 导出（TS：`archive/electron-ts:src/main/stats.ts` 的 `CSV_HEADERS` / `csvEscape` /
-//! `matchesToCsv` / `formatLocalIso`）。
+//! 战绩 CSV 导出。
 //!
 //! # 字节级格式
 //!
@@ -21,7 +20,7 @@ use hm_core::types::MatchRecord;
 
 use crate::clock::{civil_from_ms, LocalTz};
 
-/// CSV 列头（TS `CSV_HEADERS`），顺序即列序。
+/// CSV 列头，顺序即列序。
 pub const CSV_HEADERS: [&str; 18] = [
     "time",
     "gameType",
@@ -70,7 +69,7 @@ fn looks_like_formula(v: &str) -> bool {
     matches!(rest.chars().next(), Some('=' | '+' | '-' | '@'))
 }
 
-/// CSV 字段转义（TS `csvEscape`）。
+/// CSV 字段转义。
 #[must_use]
 pub fn csv_escape(v: &str) -> String {
     let formula = looks_like_formula(v);
@@ -114,7 +113,7 @@ pub(super) fn project_csv_record(record: MatchRecord) -> MatchRecord {
     }
 }
 
-/// 将战绩导出为 UTF-8 CSV（带 BOM），便于 Excel 打开（TS `matchesToCsv`）。
+/// 将战绩导出为 UTF-8 CSV（带 BOM），便于 Excel 打开。
 #[must_use]
 pub fn matches_to_csv(records: &[MatchRecord], tz: LocalTz) -> String {
     let mut lines: Vec<String> = Vec::with_capacity(records.len() + 1);

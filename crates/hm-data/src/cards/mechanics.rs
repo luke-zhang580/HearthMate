@@ -3,12 +3,12 @@
 //! distinct from the CORRUPT action.
 //!
 //! This table is the only source of these facts: snapshots keep HearthstoneJSON's own mechanics and
-//! the facts are layered on when the index is built (CDB-3). It holds the bundled snapshot's build and
+//! the facts are layered on when the index is built. It holds the bundled snapshot's build and
 //! the golden replay build. A card table known to be exactly a covered build — downloaded from the
 //! build's own directory, the bundled snapshot, or a cache whose meta records a matching body SHA-256
-//! (CDB-4) — gets that build's facts. Any other table inherits the newest covered build's facts card by
+//! — gets that build's facts. Any other table inherits the newest covered build's facts card by
 //! card, only where the card's HearthstoneJSON record (dbfId, text, mechanics, referencedTags, type,
-//! cost) is the same as in that build; new and edited cards have unknown facts (CDB-2).
+//! cost) is the same as in that build; new and edited cards have unknown facts.
 
 use std::collections::{BTreeMap, BTreeSet, HashMap};
 use std::sync::LazyLock;
@@ -251,7 +251,7 @@ mod tests {
         )))
     }
 
-    /// CDB-5: the bundled table is readable by this build, every entry is a well-formed exact identity,
+    /// the bundled table is readable by this build, every entry is a well-formed exact identity,
     /// and both bundled snapshots have facts for their build, generated with the current tag list (part of
     /// the CDB-2 release check). D5-09: the table holds exactly the bundled build (the one uncovered tables
     /// inherit from) and the golden replay build.
@@ -360,7 +360,7 @@ mod tests {
         }
     }
 
-    /// CDB-3: layering the facts is idempotent, so a snapshot that already carries some of them (older
+    /// layering the facts is idempotent, so a snapshot that already carries some of them (older
     /// generators baked facts in) ends up identical to a pure HearthstoneJSON one.
     #[test]
     fn supplement_is_idempotent_over_already_supplemented_cards() {
@@ -392,7 +392,7 @@ mod tests {
         serde_json::from_value(value).unwrap()
     }
 
-    /// CDB-2: a card inherits only when every compared field is the same; null equals absent, and a
+    /// a card inherits only when every compared field is the same; null equals absent, and a
     /// field outside the comparison (name, flavor) does not matter.
     #[test]
     fn only_unchanged_records_inherit() {
@@ -449,7 +449,7 @@ mod tests {
         assert!(card_records(json!({ "id": "x" })).is_none());
     }
 
-    /// CDB-2: exact covered tables are reviewed; an inheriting table takes the source build's facts for
+    /// exact covered tables are reviewed; an inheriting table takes the source build's facts for
     /// unchanged cards only; an uncovered table without a comparison knows nothing.
     #[test]
     fn facts_sources_mark_each_card() {

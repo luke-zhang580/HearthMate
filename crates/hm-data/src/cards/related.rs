@@ -1,4 +1,4 @@
-//! 衍生卡关系数据（`archive/electron-ts:src/main/relatedData.ts`）：官网卡牌库内部 API 的
+//! 衍生卡关系数据：官网卡牌库内部 API 的
 //! `childIds`（母卡 → 衍生卡）与 `parentId`（衍生卡 → 母卡），均以 dbfId 表示。
 //!
 //! # 磁盘格式
@@ -62,7 +62,7 @@ pub struct RelatedData {
     pub construction: Option<ConstructionData>,
 }
 
-/// 空快照（TS 的 `emptyRelatedData`）。
+/// 空快照。
 #[must_use]
 pub fn empty_related_data() -> RelatedData {
     RelatedData::default()
@@ -85,7 +85,7 @@ fn is_dbf_key(key: &str) -> bool {
         && key.parse::<i64>().is_ok_and(|n| n <= 9_007_199_254_740_991)
 }
 
-/// `RelatedData` 结构校验（TS 的 `isValidRelatedData`），供读磁盘快照时防截断 / 损坏。
+/// `RelatedData` 结构校验，供读磁盘快照时防截断 / 损坏。
 #[must_use]
 pub fn is_valid_related_data(v: &Value) -> bool {
     let Some(o) = v.as_object() else {
@@ -128,7 +128,7 @@ pub fn related_data_entry_count(data: &RelatedData) -> usize {
     data.children.len() + data.parents.len()
 }
 
-/// 抓取失败：携带失败页码与已尝试次数（TS 的 `RelatedFetchError`）。
+/// 抓取失败：携带失败页码与已尝试次数。
 #[derive(Debug, Clone, PartialEq, Eq, thiserror::Error)]
 #[error("{message}")]
 pub struct RelatedFetchError {
@@ -255,7 +255,7 @@ fn parse_construction(
     Ok(facts)
 }
 
-/// 分页全量抓取官网衍生关系（TS 的 `fetchRelatedFromBlizzard`）。
+/// 分页全量抓取官网衍生关系。
 ///
 /// 传输层重试由 [`HttpClient`] 按 `max_attempts` 完成；结构校验与 `pageCount` 一致性
 /// 是确定性失败，在重试之外判定。
