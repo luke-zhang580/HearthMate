@@ -1,8 +1,8 @@
-//! 悬浮层计数徽章的渲染契约（WASM 批 4，O-03；台账 `ir2/raw/C.md` §1.1）。
+//! 悬浮层计数徽章的渲染契约。
 //!
 //! 宿主 `hm_core::counters::badges` 逐帧产出 [`CounterBadgeVM`](crate::badges::CounterBadgeVM) 列表挂到 `AppState.counterBadges`：
 //! 每枚徽章显不显、写什么字、属于哪一节、默认收起态露不露、要不要上危险色，全由宿主判定；渲染层只按它建
-//! 徽章，不再读 `CountersVM` 的原始字段自己判 Auto / 拼数值（TS `overlayHud.ts` 的 `COUNTER_SPECS`）。
+//! 徽章，不再读 `CountersVM` 的原始字段自己判 Auto / 拼数值。
 //!
 //! 只放纯类型（本 crate 的规矩见 `lib.rs` 模块头）。派生写在这里而不借 `types.rs` 的 `contract!` 宏：宏是那个
 //! 文件私有的；且 `SpecialCounterId` 没有 `Default`，[`CounterBadgeVM`](crate::badges::CounterBadgeVM) 也就不派生 `Default`。
@@ -12,8 +12,8 @@ use serde::{Deserialize, Serialize};
 use crate::counters::{CounterSide, SpecialCounterId};
 use crate::presentation::UiText;
 
-/// 徽章所属小节（色调点 / 分组）：与设置页「计数器」组的五个小节同一张表（TS `src/shared/counters.ts` 的
-/// `CounterTone` / `SPECIAL_COUNTER_TONE`）。悬浮层 `overlayHud.ts` 把「对局」叫 `game`，与这里的 `match` 同义。
+/// 徽章所属小节（色调点 / 分组）：与设置页「计数器」组的五个小节同一张表。
+/// 悬浮层 `overlayHud.ts` 把「对局」叫 `game`，与这里的 `match` 同义。
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Default, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub enum CounterBadgeTone {

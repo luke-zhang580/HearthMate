@@ -14,7 +14,7 @@
 //!   没有 `core.Channel` 或订阅失败时回落三个事件；两条路产出同样的 [`FrameMsg`]，`state.rs` 与页面不区分。
 //!   Channel 路径按条回执（`state-stream-ack`，审阅 A08 消费者背压；节流在 `stream_ack.rs`），事件回落不回执。
 //! - **单播事件** [`listen_event`] / [`listen_raw`]：`clipboard-deck` / `focus-main` / `overlay-notify` /
-//!   `main-hidden-to-tray`，一律只收发给本窗口的（同 TS `listenOwn`，AR-04）。
+//!   `main-hidden-to-tray`，一律只收发给本窗口的（同 TS `listenOwn`）。
 //!
 //! Promise → Future 用本文件的 [`promise_future`]（Promise 回调 + 单次信道，不引
 //! wasm-bindgen-futures 直接依赖——依赖白名单只放行 hm-contract）；`async fn` 由
@@ -192,7 +192,7 @@ fn invoke_with(cmd: &str, args: Option<&JsValue>) -> Result<Promise, BridgeError
         .map_err(|e| BridgeError::Rejected(js_error_text(&e)))
 }
 
-/// 类型化命令（WASM-BRIEF-w1 §2 约定签名）。
+/// 类型化命令。
 ///
 /// - `name`：通道名（`"get-arena-runs"`）或命令名（`"get_arena_runs"`）；
 /// - `req`：具名参数对象，形状与 TS `IPC_ARG_NAMES` 一致（如 `set-lang` 传 `{"lang": "en-US"}`）。
@@ -202,7 +202,7 @@ fn invoke_with(cmd: &str, args: Option<&JsValue>) -> Result<Promise, BridgeError
 /// 失败信封 `{ ok: false, error }` 不在这里拆：要区分就用 [`cmd_reply`]（回包 `hm_contract::ipc::IpcReply<T>`，
 /// 不经它的 `Deserialize` 深拷贝回包树）；把 `Resp` 直接写成 `IpcReply<T>` 也行，只是大回包多一份拷贝。
 ///
-/// 只是 [`call`] + [`decode_reply`] 的薄壳（r13 w3-size-r13）：发命令、等回包的异步状态机全窗口只有 [`call`] 一份，
+/// 只是 [`call`] + [`decode_reply`] 的薄壳：发命令、等回包的异步状态机全窗口只有 [`call`] 一份，
 /// 每个 `<Req, Resp>` 只单态化请求序列化与回包解码两小段。
 pub async fn cmd<Req, Resp>(name: &str, req: &Req) -> Result<Resp, BridgeError>
 where
@@ -215,7 +215,7 @@ where
 }
 
 /// 类型化命令，回包是非信封的契约类型、按 `data` 解（大回包用 `tree_de` 的字段读取器）：请求序列化、失败口径与上报同
-/// [`cmd`]。解码函数经函数指针存进异步状态机、不再内联，每个调用点还多一份状态机：只给多处共用的写入口用（体积，W-9），
+/// [`cmd`]。解码函数经函数指针存进异步状态机、不再内联，每个调用点还多一份状态机：只给多处共用的写入口用（体积），
 /// 单处调用照旧在自己的 async 块里 [`call`] 再 [`decode_reply_with`]。
 pub(crate) async fn cmd_with<Req: Serialize + ?Sized, T>(
     name: &str,
@@ -256,7 +256,7 @@ pub(crate) fn decode_reply_with<T>(
 }
 
 /// 类型化命令，回包是「数据或失败信封」：同 `cmd::<Req, IpcReply<T>>`，解码走 [`decode_ipc_reply`]（大回包少一份整树
-/// 深拷贝，NEW-r11-size-split-01）。
+/// 深拷贝）。
 pub async fn cmd_reply<Req, T>(name: &str, req: &Req) -> Result<IpcReply<T>, BridgeError>
 where
     Req: Serialize + ?Sized,
@@ -284,8 +284,8 @@ const IPC_REPLY_MISMATCH: &str = "data did not match any variant of untagged enu
 /// [`call`] 的回包树 → `IpcReply<T>`：与 `hm_contract::ipc::IpcReply` 手写的 `Deserialize` 同序同义——先试数据形状 `T`，
 /// 再试失败信封 `IpcResult`，都不是时报 untagged 原文案（成败与报错文本逐例对拍，见单测）。区别只在路径：那份 impl
 /// 要对任意反序列化器通用，第一步先把输入整棵读成一份新的 `Value` 才能逐变体试；输入本来就是 [`call`] 给的树时，
-/// 这一步等于把整个回包深拷贝一遍（战绩分页 / 摘要 / 原型矩阵 / 卡组库这类大回包的内存峰值多一份，
-/// NEW-r11-size-split-01）。这里直接在同一棵树上试两次，不拷贝。
+/// 这一步等于把整个回包深拷贝一遍（战绩分页 / 摘要 / 原型矩阵 / 卡组库这类大回包的内存峰值多一份）。
+/// 这里直接在同一棵树上试两次，不拷贝。
 pub fn decode_ipc_reply<T: DeserializeOwned>(
     name: &str,
     reply: &Value,
@@ -326,7 +326,7 @@ pub(crate) fn ipc_reply_from_tree_with<T>(
 const ARCHETYPE_REFRESH_MISMATCH: &str =
     "data did not match any variant of untagged enum ArchetypeRefreshReply";
 
-/// `refresh-archetypes` 的回包树 → `ArchetypeRefreshReply`（r15-size-main）：与它 derive 的 `#[serde(untagged)]` 同序同义
+/// `refresh-archetypes` 的回包树 → `ArchetypeRefreshReply`：与它 derive 的 `#[serde(untagged)]` 同序同义
 /// ——依次试报告、已写入、已撤销、失败信封，都不是时报 untagged 原文案（成败、变体、报错文本逐例对拍，见
 /// `size_main_tests`）。区别只在路径：derive 版先把回包缓冲成 serde 的 `Content`，再用 `ContentRefDeserializer` 逐变体
 /// 试，给报告整棵（`DraftSlice` / `ArchetypeDiffReport` / `DraftAddition` / `DraftSkipped` …）编一份 `Content` 后端
@@ -388,7 +388,7 @@ fn report_decode(name: &str, err: &BridgeError) {
     }
 }
 
-/// 经 `renderer-log`（EN-07）落主进程日志；无宿主时什么也不做，日志通道本身失败不再上报（避免循环）。
+/// 经 `renderer-log` 落主进程日志；无宿主时什么也不做，日志通道本身失败不再上报（避免循环）。
 fn send_renderer_log(message: String) {
     if !has_tauri() {
         return;
@@ -401,8 +401,8 @@ fn send_renderer_log(message: String) {
 
 /// JSON 文本 → `T`：先解成 `serde_json::Value`，再在树上解（[`ObjDe`]）。
 ///
-/// 整个 wasm 里契约类型只走「`Value` 树 + [`ObjDe`]」这一个反序列化后端（整帧也是，见 `state.rs::decode_frame`）：直接 `from_str::<T>` 会给每个回包类型再编一份 `&str` 后端，单类型解码代码翻倍（w-size 报告
-/// §3.6 / §10.6、写法规约 W-9）。解码成功时结果与 `from_str::<T>` 相同；失败时的报错文本不带行列号。
+/// 整个 wasm 里契约类型只走「`Value` 树 + [`ObjDe`]」这一个反序列化后端（整帧也是，见 `state.rs::decode_frame`）：直接 `from_str::<T>` 会给每个回包类型再编一份 `&str` 后端，单类型解码代码翻倍（
+/// 写法规约 W-9）。解码成功时结果与 `from_str::<T>` 相同；失败时的报错文本不带行列号。
 fn decode_text<T: DeserializeOwned>(text: &str) -> Result<T, BridgeError> {
     let tree =
         serde_json::from_str::<Value>(text).map_err(|e| BridgeError::Decode(e.to_string()))?;
@@ -418,7 +418,7 @@ pub fn fire(name: &'static str) {
     });
 }
 
-/// 页面拉取失败但界面只画失败态时用：控制台打一条，再经 `renderer-log`（EN-07）落主进程日志，
+/// 页面拉取失败但界面只画失败态时用：控制台打一条，再经 `renderer-log` 落主进程日志，
 /// 免得「整页加载失败、诊断包里什么都没有」（w-d2：竞技场回包缺必填字段时就是这样）。
 /// 无宿主（D2 / 单测）时只打控制台；回包解码失败已由 [`cmd`] 按命令名落过（限流），这里不再重复发。
 pub fn report_error(what: &str, err: &BridgeError) {
@@ -699,7 +699,7 @@ fn frame_listener(
 /// 状态流实际走的传输（日志 / 报告用）。
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum FrameTransport {
-    /// 每窗 `tauri::ipc::Channel`（w0-channel，`subscribe-state-stream`）
+    /// 每窗 `tauri::ipc::Channel`（`subscribe-state-stream`）
     Channel,
     /// 回落：`event.listen("state" | "state-shard" | "i18n")`（替身宿主没有 `core.Channel`、订阅被拒）
     Events,
@@ -744,7 +744,7 @@ fn byte_of(n: f64) -> Option<u8> {
 /// 一条 Channel 字节消息 → [`FrameMsg`]（1 字节流标签 + 与事件载荷逐字节相同的 JSON，
 /// `hm_contract::ipc::decode_stream_message`）。空消息 / 未知标签 / 坏 JSON 返回 `None`（整条丢弃）。
 ///
-/// 先 `str::from_utf8` 再 `from_str`，不用 `from_slice`（r15 s3-size）：wasm 里 JSON 文本解析只留 `StrRead` 一份
+/// 先 `str::from_utf8` 再 `from_str`，不用 `from_slice`：wasm 里 JSON 文本解析只留 `StrRead` 一份
 /// （`call` / 事件回落 / 回包都走 `from_str`），`from_slice` 会把 `SliceRead` 整套解析器再编一份（twiggy @30915638
 /// 约 9 K raw）。成败与结果不变：`SliceRead` 对字符串里的非法 UTF-8 本来就报错（`InvalidUnicodeCodePoint`），
 /// 字符串外的非 ASCII 字节在 JSON 里本来就是语法错，所以「整段是合法 UTF-8」正是 `from_slice` 能成功的前提；
@@ -937,7 +937,7 @@ fn ack_close(link: &AckCell) {
     });
 }
 
-/// 走每窗 Channel 订阅（w0-channel）：`new __TAURI__.core.Channel()`，`onmessage` 按首字节分流，
+/// 走每窗 Channel 订阅：`new __TAURI__.core.Channel()`，`onmessage` 按首字节分流，
 /// `invoke('subscribe_state_stream', { onFrame, audience? })`（`audience` 见 [`subscribe_frames`]）。成功返回 `true`；
 /// 没有 `core.Channel` / 订阅失败返回 `false`（Channel 回调就地停用，调用方改挂事件）。
 ///
@@ -1016,7 +1016,7 @@ async fn subscribe_channel(sink: &FrameSink, audience: Option<&str>) -> bool {
         Err(err) => Err(JsValue::from_str(&err.to_string())),
     };
     // 同 `decode_value` 解 `IpcReply`（JSON 文本 → 树 → 解码），只是树上直接按变体试（[`ipc_reply_from_tree_with`]）、
-    // 不经 `IpcReply` 手写的 `Deserialize`：那一路会给 `IpcResult` / `UiText` 多编一份 `serde_json` `&Value` 后端（r15 s3-size）
+    // 不经 `IpcReply` 手写的 `Deserialize`：那一路会给 `IpcResult` / `UiText` 多编一份 `serde_json` `&Value` 后端
     let sub = reply
         .ok()
         .and_then(|v| serde_json::from_str::<Value>(&reply_text(&v)).ok())
@@ -1032,10 +1032,10 @@ async fn subscribe_channel(sink: &FrameSink, audience: Option<&str>) -> bool {
     sub.is_some()
 }
 
-/// 订阅三条状态流（WASM-BRIEF-w1 §2 `subscribe_frames(cb)`），挂上后返回实际传输——调用方随后
+/// 订阅三条状态流，挂上后返回实际传输——调用方随后
 /// `get-state`、再发 `renderer-ready`（w0-channel §2 的顺序：订阅 → get_state → renderer_ready）。
 ///
-/// `audience`：订阅 Channel 时向宿主声明的受众（`crate::state::Frame::AUDIENCE`，r14-frame-keys）；`None` = 不声明，宿主按
+/// `audience`：订阅 Channel 时向宿主声明的受众（`crate::state::Frame::AUDIENCE`）；`None` = 不声明，宿主按
 /// 窗口 label 定受众。回落到事件时不起作用（全局事件没法按窗口给不同载荷）。
 ///
 /// 先走每窗 Channel（原始字节 → [`decode_frame_bytes`]，不再过一遍 JS 对象）；没有 `core.Channel`
@@ -1216,7 +1216,7 @@ mod tests {
             .contains("missing field"));
     }
 
-    /// NEW-hmui-b1-05：回包解码失败按命令名限流——同一命令（两种写法算一个）只落第一次，日志通道自己不报。
+    /// 回包解码失败按命令名限流——同一命令（两种写法算一个）只落第一次，日志通道自己不报。
     #[test]
     fn decode_failures_are_reported_once_per_command() {
         let mut seen = HashSet::new();
@@ -1254,7 +1254,7 @@ mod tests {
         assert_eq!(decode_frame_bytes(b"s{not json"), None, "坏 JSON");
     }
 
-    /// r15 s3-size：[`decode_frame_bytes`] 由 `from_slice` 改为 `from_utf8` + `from_str` 后，成败与结果逐例同
+    /// [`decode_frame_bytes`] 由 `from_slice` 改为 `from_utf8` + `from_str` 后，成败与结果逐例同
     /// `from_slice`（合法 / 非法 UTF-8 在字符串内外、截断、代理对、BOM、尾随垃圾、整帧样例）。
     #[test]
     fn frame_bytes_decode_same_as_from_slice() {
@@ -1386,7 +1386,7 @@ mod tests {
         ));
     }
 
-    /// NEW-r11-size-split-01：[`decode_ipc_reply`] 不经 `IpcReply` 的手写 `Deserialize`（那一路先把回包树深拷贝一份），
+    /// [`decode_ipc_reply`] 不经 `IpcReply` 的手写 `Deserialize`（那一路先把回包树深拷贝一份），
     /// 成败、变体、报错文本与它逐例相同（输入形状同 hm-contract `ipc_reply_deserialize_matches_derived_untagged`）。
     #[test]
     fn ipc_reply_from_tree_matches_the_contract_impl() {
@@ -1423,7 +1423,7 @@ mod tests {
             same::<Vec<i64>>(input);
             same::<bool>(input);
             same::<Value>(input);
-            // r15 s3-size：悬浮层包改走树上解码的四个回包类型（`set-setting` / `deck-lib-list` / `bg-pin` /
+            // 悬浮层包改走树上解码的四个回包类型（`set-setting` / `deck-lib-list` / `bg-pin` /
             // `get-card-details`）
             same::<hm_contract::ipc::IpcApplied>(input);
             same::<Vec<hm_contract::types::SavedDeck>>(input);

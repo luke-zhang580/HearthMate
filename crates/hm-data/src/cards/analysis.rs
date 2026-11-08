@@ -1,16 +1,8 @@
-//! 卡组分析（`archive/electron-ts:src/main/deckAnalysis.ts`）。
+//! 卡组分析。
 //!
-//! D-25 口径：`curve` / `types` / `rarity` / `dust` / `runes` 为主卡组 + 备牌区合计；
+//! `curve` / `types` / `rarity` / `dust` / `runes` 为主卡组 + 备牌区合计；
 //! `sideboard` 单列备牌区的张数 / 曲线 / 尘。卡牌库查不到的 dbfId **不计入曲线**，
 //! 只计 `unknownCards`。
-//!
-//! # TS → Rust
-//!
-//! | TS | Rust |
-//! | --- | --- |
-//! | `analyzeDeck(def, cardsDb)` | [`analyze_deck`] |
-//! | `src/shared/curve.ts` 的 `manaCurveBucket` | [`mana_curve_bucket`] |
-//! | `DeckDefinition`（`archive/electron-ts:src/main/deckstring.ts`） | [`DeckDefinitionLike`]（只要用得上的三个字段） |
 //!
 //! 输出结构用 `hm_core::types::DeckAnalysis`（契约，`analyze-deck` IPC 直出）。
 
@@ -47,12 +39,12 @@ pub struct DeckDefinitionLike {
 
 /// 卡组分析 / 竞技场已选牌：0–6 各一桶，7+ 进索引 7；非法或负费按 0。
 ///
-/// 实现只有一份，在 `hm_contract::deck_rules`（M-05）：渲染层组卡器的草稿曲线
+/// 实现只有一份，在 `hm_contract::deck_rules`：渲染层组卡器的草稿曲线
 /// （hm-ui）调的是同一个函数。这里重导出，`hm_data::cards::analysis::mana_curve_bucket` 旧路径照旧可用。
 pub use hm_contract::deck_rules::mana_curve_bucket;
 
 /// 一组费用 → 0–7+ 八档法力曲线（TS `src/shared/curve.ts` 的 `picksToCurve`，与卡组分析 `curve` 同桶
-/// [`mana_curve_bucket`]）。竞技场页已选牌曲线由宿主按它算好随行下发（WASM 批 1，`ArenaRunRow.curve`）。
+/// [`mana_curve_bucket`]）。竞技场页已选牌曲线由宿主按它算好随行下发（`ArenaRunRow.curve`）。
 #[must_use]
 pub fn mana_curve(costs: impl IntoIterator<Item = f64>) -> Vec<i64> {
     let mut curve = vec![0_i64; 8];
@@ -250,7 +242,7 @@ mod tests {
         assert_eq!(out.dust, 0);
     }
 
-    /// WASM 批 1：`mana_curve` 与 TS `picksToCurve` 同一组输入（`src/test/sharedModules.test.ts` 的法力曲线用例）。
+    /// `mana_curve` 与 TS `picksToCurve` 同一组输入（`src/test/sharedModules.test.ts` 的法力曲线用例）。
     #[test]
     fn mana_curve_matches_ts_picks_to_curve() {
         assert_eq!(

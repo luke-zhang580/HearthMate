@@ -1,4 +1,4 @@
-//! 设置页热键行的控件：只读捕获框 + 「清除」按钮（M-08 ②，WASM 批 3）。
+//! 设置页热键行的控件：只读捕获框 + 「清除」按钮。
 //!
 //! 对照：DOM 照 `src/renderer/src/settingsRows.ts` 的 `hotkey` 分支（两件直接落在 `.ctl` 里，不包一层）；行为照
 //! `src/renderer/src/appSettings.ts` 热键段（`bindOneHotkeyInput` / `hotkeyDupText` / `hotkeyClashLabel` /
@@ -10,10 +10,10 @@
 //! - keydown（捕获态下一律 `preventDefault`）→ [`capture_keydown`]：Escape 退出并失焦；Backspace / Delete 退出，本行有值
 //!   弹「清空热键」确认（`modal.hotkeyClear.*`，IR2-E-37：没值直接失焦、不弹）；录到组合先查本应用内重复
 //!   （[`hotkey_clash`]，IR2-G-22：重复就地提示、不写入），否则经设置页写回事务 `SettingsCtx::write` 写
-//!   `{ <本行键>: 组合 }`（保存点 / 本地先回显 / 失败撤回与行内提示 / 帧追平才撤，与其他行同一套，r13 ⑥）；其余键保持捕获态；
+//!   `{ <本行键>: 组合 }`（保存点 / 本地先回显 / 失败撤回与行内提示 / 帧追平才撤，与其他行同一套）；其余键保持捕获态；
 //! - 行内错误（`.setting-error-msg[data-local]` + `i-err-f`，挂在行根末尾，同 TS `setRowError`）：宿主注册失败
 //!   （`hs.hotkeyRegisterFailures`）优先，`duplicate` 点名先占用的那一行；否则本页被拒的重复组合——占用它的那一行
-//!   改掉后提示随之撤下、记录删掉（r8）。捕获框同时挂 `.is-invalid`。
+//!   改掉后提示随之撤下、记录删掉。捕获框同时挂 `.is-invalid`。
 //!
 //! 行内错误挂在 `.ctl` 之外（行根的最后一个子节点），组件自己的视图够不着，照 TS 用 DOM 接口就地增删（锚点是捕获框，
 //! `closest('.setting-row, .row')`）。
@@ -116,7 +116,7 @@ fn error_text(
 ) -> String {
     if let Some((accel, dup_of)) = failure {
         return match dup_of {
-            // IR2-J-12：宿主判为本应用内重复，点名先占用的那一行（TS `hotkeyRowLabel`：认不出的键原样）
+            // 宿主判为本应用内重复，点名先占用的那一行（TS `hotkeyRowLabel`：认不出的键原样）
             Some(of) => {
                 let name = label_key_of(rows, of).map_or_else(|| of.to_owned(), |k| tr.get(k));
                 tr.fmt(
@@ -144,7 +144,7 @@ fn error_text(
     )
 }
 
-/// 确认框里点名的动作的文案键（TS `hotkeyActionLabel`，IR2-G-07）：整层开关单给一句动作名；其余行的标签就是动作。
+/// 确认框里点名的动作的文案键：整层开关单给一句动作名；其余行的标签就是动作。
 fn action_label_key<'a>(key: &str, label_key: Option<&'a str>) -> &'a str {
     match label_key {
         Some(k) if key != TOGGLE_OVERLAY => k,
@@ -152,7 +152,7 @@ fn action_label_key<'a>(key: &str, label_key: Option<&'a str>) -> &'a str {
     }
 }
 
-/// 「清除」不可点：依赖未开（`.dep.off`），或本行没设置（IR2-E-37）。
+/// 「清除」不可点：依赖未开（`.dep.off`），或本行没设置。
 fn clear_disabled(dep_off: bool, value: &str) -> bool {
     dep_off || value.trim().is_empty()
 }
@@ -256,7 +256,7 @@ impl Cap {
         })
     }
 
-    /// 捕获态下的 keydown（TS `bindOneHotkeyInput`）。
+    /// 捕获态下的 keydown。
     fn on_key(self, ev: &web_sys::KeyboardEvent) {
         if !self.capturing.get_untracked() {
             return;
@@ -279,7 +279,7 @@ impl Cap {
             }
             HotkeyCapture::Clear => {
                 self.stop();
-                // IR2-E-37：本来就没设置，没有什么可清，不弹确认
+                // 本来就没设置，没有什么可清，不弹确认
                 if self.value.get_untracked().trim().is_empty() {
                     self.blur();
                 } else {
@@ -288,7 +288,7 @@ impl Cap {
             }
             HotkeyCapture::Accel(accel) => {
                 if self.clashes(&accel) {
-                    // IR2-G-22：与本应用另一行重复——就地说「已被『X』使用」且不写入
+                    // 与本应用另一行重复——就地说「已被『X』使用」且不写入
                     self.dup.set(Some(accel));
                 } else {
                     self.dup.set(None);
@@ -300,7 +300,7 @@ impl Cap {
         }
     }
 
-    /// 写本行（TS `writeSetting`，r13 ⑥）：走设置页写回事务 `SettingsCtx::write`——亮保存点、刚录的组合经待确认层先回显、
+    /// 写本行：走设置页写回事务 `SettingsCtx::write`——亮保存点、刚录的组合经待确认层先回显、
     /// 写失败撤回 + `toast.settingFailed` + 行内 `.setting-error-msg.hint`、写成但重新注册失败（`applyErrors`）warn toast，
     /// 写成后等帧追平再撤，与其他行同一套。宿主注册失败的行内原因随帧走（[`host_failure`]）。
     fn write(self, accel: String) {
@@ -353,7 +353,7 @@ impl Cap {
 ///
 /// - `row`：这一行的 schema（`control` 应是 `SettingControl::Hotkey`；`key` 是七个热键键之一）；
 /// - `value`：本行生效值（`SettingsCtx::settings` 的 `row.key` 那一键：帧 ⊕ 待确认层）；
-/// - `disabled`：依赖未开（通用行判出 `.dep.off` 的同一个结论）——捕获框与「清除」一起置灰（TS `syncDepDisabled`）。
+/// - `disabled`：依赖未开（通用行判出 `.dep.off` 的同一个结论）——捕获框与「清除」一起置灰。
 ///
 /// 行表（其余热键行的键 / 标签）读 `SettingsCtx.schema`；宿主注册失败读帧里的 `hs`。
 #[component]
@@ -524,7 +524,7 @@ mod tests {
     }
 
     /// 判重的「其余各行」：只取热键行、跳过本行、页面顺序；判重按 global-hotkey 解析口径（`Control+Enter` ≡ `Ctrl+Enter`，
-    /// IR2-J-12；`Ctrl+Return` 解析不了、不算同一组合），点名的是第一行。
+    /// `Ctrl+Return` 解析不了、不算同一组合），点名的是第一行。
     #[test]
     fn clash_names_the_first_other_row_with_the_same_combo() {
         let rows = rows();
@@ -633,7 +633,7 @@ mod tests {
         );
     }
 
-    /// IR2-E-37：没设置的行「清除」不可点；依赖未开时也不可点。IR2-G-07：确认框里整层开关单给一句动作名，其余用行标签。
+    /// 没设置的行「清除」不可点；依赖未开时也不可点。确认框里整层开关单给一句动作名，其余用行标签。
     #[test]
     fn clear_button_and_confirm_wording() {
         assert!(clear_disabled(false, "  "));

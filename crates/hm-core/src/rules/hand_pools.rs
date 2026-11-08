@@ -1,17 +1,9 @@
-//! 对手手牌特殊池与附魔（TS: `archive/electron-ts:src/main/hs/handPools.ts`）。
+//! 对手手牌特殊池与附魔。
 //!
 //! Firestone 具名组 + `ATTACHED` 附魔。只认解包 `groups` 白名单，不猜卡名。
 //! 组表由 `hm-data`（`data/firestone-pack.json` 的 `groups`）提供，本模块只做匹配。
 //!
-//! | TS | Rust |
-//! | --- | --- |
-//! | `SPECIAL_HAND_POOLS` / `SpecialHandPool` | [`SPECIAL_HAND_POOLS`] / [`SpecialHandPool`] |
-//! | `poolMatchesGroup` | [`pool_matches_group`] |
-//! | `specialPoolKeyOf` | [`special_pool_key_of`] |
-//! | `applyHandAttach` / `adoptHandBuffs` / `detachEnchant` / `clearHandBuffs` | `tracker::constructed` 的同名私有方法（`ConstructedSession` 上的状态迁移） |
-//! | `handBuffVMs` | `tracker::opp` |
-//!
-//! IR2-B-02（C2-12 ②）：本模块原先另有一份 `HandEnchantState`（附魔四件 + `hand_buff_vms`），
+//! 本模块原先另有一份 `HandEnchantState`（附魔四件 + `hand_buff_vms`），
 //! 生产零调用、只被本文件单测调用——「生产走 A、单测护副本 B」。已删除；生产那份由
 //! `hm-golden` 的 `tracker_vm` 金标（`power/oppHand-*` 带 `buffs` 的 case）对拍。
 

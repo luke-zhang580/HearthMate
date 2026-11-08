@@ -819,7 +819,7 @@ macro_rules! slim_schema {
             }
             pub play_index: i64 => [req];
             pub titan_used: Option<i64> => [opt];
-            /// 技能总数（古神 4；缺省按泰坦 3，F1-01）
+            /// 技能总数（古神 4；缺省按泰坦 3）
             #[serde(default)]
             pub titan_max: Option<i64> => [opt];
             #[serde(default)]

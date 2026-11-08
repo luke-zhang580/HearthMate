@@ -1,4 +1,4 @@
-//! 悬浮层投影 [`OverlayState`]：悬浮层包的整帧解码类型（体积规约 W-10；WASM-BRIEF-w4 §4.1）。
+//! 悬浮层投影 [`OverlayState`]：悬浮层包的整帧解码类型（体积规约 W-10）。
 //!
 //! 宿主每帧发整份 `hm_contract::types::AppState`（32 个顶层字段）；悬浮层（全屏层 + 4 扇独立面板窗）只读其中 25 个。
 //! `OverlayState` 只声明这 25 个：字段名、serde 口径与 `AppState` 同名字段相同（`camelCase`；`Option` 缺键即
@@ -8,11 +8,11 @@
 //! - `meta_stats`：按卡 id 的 [`MetaLite`] 表，只取卡牌大图 meta 行要的两项（w4-zoom 读；整表不进 Memo，现查）。
 //! - `cards_db`：只取修订号，让已打开的卡牌详情在卡库更新后重新取数。
 //!
-//! **二级投影**（w4-size，做法同主窗 r14-proj2）：只部分读取的六个子树 `settings` / `hs` / `game` / `opp` / `deck` / `bg`
+//! **二级投影**（做法同主窗 r14-proj2）：只部分读取的六个子树 `settings` / `hs` / `game` / `opp` / `deck` / `bg`
 //! 换成 `slim.rs` 的精简结构（[`OvlSettings`] / [`OvlHs`] / [`OvlGame`] / [`OvlOpp`] / [`OvlDeck`] / [`OvlBg`]），只声明
 //! 悬浮层读到的字段，口径与契约逐字段相同（见 `slim.rs` 模块头）。
 //!
-//! 合帧器只拷 / 只留 [`OVERLAY_FRAME_KEYS`] 里的顶层键（`state::Frame::KEYS`，r14-frame-keys），帧里其余的键收下即丢。
+//! 合帧器只拷 / 只留 [`OVERLAY_FRAME_KEYS`] 里的顶层键（`state::Frame::KEYS`），帧里其余的键收下即丢。
 //!
 //! 去掉的字段（悬浮层零引用，见 `tests::OVERLAY_DROPPED`）：`arenaRevision` / `matchesRevision`（主窗刷新计数）、
 //! `i18n`（字典另走 `Tr`）、`session`（由 `deckPanel.session` / `bgPanel.session` 取代）、
@@ -98,7 +98,7 @@ pub struct OverlayState {
     pub discover: Option<DiscoverVM>,
     pub bg: Option<OvlBg>,
     pub bg_pool: Option<BgPoolVM>,
-    /// 卡牌大图 meta 行（w4-zoom）：按卡 id 的瘦身表
+    /// 卡牌大图 meta 行：按卡 id 的瘦身表
     pub meta_stats: Option<HashMap<String, MetaLite>>,
     pub meta_stats_sample: bool,
     pub overlay: Option<OverlayVM>,

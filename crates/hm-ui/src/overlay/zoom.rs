@@ -1,19 +1,19 @@
-//! 悬浮层卡牌大图（WASM 批 4 O-07b，w4-zoom）：壳在骨架 `#card-pop` 的位置放 [`OverlayZoom`]，它从 `OverlayCtx`
+//! 悬浮层卡牌大图：壳在骨架 `#card-pop` 的位置放 [`OverlayZoom`]，它从 `OverlayCtx`
 //! 构造 `ZoomEnv` / `OverlayZoomCfg` 交给 `components::card_zoom::OverlayCardZoomHost`（弹层本体、事件委托、裁高、
 //! 文字模式都在那边）；这里放要读悬浮层帧的几样：
 //!
 //! - **协同高亮**（TS `shared/synergy.ts` + `overlay.ts` 1634–1700 的 `popSynergy` / `applyMemSynergy`）：三档 class
-//!   `.synergy`（受影响）/ `.synergy-src`（来源）/ `.synergy-locked`（钉住整组）；键集合只留 `HashSet`（O-21），
+//!   `.synergy`（受影响）/ `.synergy-src`（来源）/ `.synergy-locked`（钉住整组）；键集合只留 `HashSet`，
 //!   面板重建后按缓存重涂——壳在每帧与本地重建（折叠 / 视图状态等不经宿主帧的 DOM 增删）后的 rAF 里调
 //!   [`synergy_repaint`]，本地重建时先经 [`reconcile_card_pop`] 核对大图锚点；
-//! - **内存读卡悬停**（TS `applyMemHover`）：`hs.memReader.hoverCardId` 变了才取详情，同一张牌按缓存键重涂；
+//! - **内存读卡悬停**：`hs.memReader.hoverCardId` 变了才取详情，同一张牌按缓存键重涂；
 //!   弹层显示时一概不涂；
-//! - **meta 行**（TS `buildPopMetaLine`）：按卡 id 多键回查投影里的瘦身 `metaStats`（[`card_id_lookup_keys`] 取
-//!   `hm_contract::card_id`，与宿主同一份，D-17），竞技场局（宿主 `game.isArena`）样本不足时写「胜率 —（竞技场样本不足）」；
-//! - **文字模式入口**（TS `cardPopText.ts`）：[`show_text_pop_custom`]（工具条图例）、[`text_pop_open`]、
+//! - **meta 行**：按卡 id 多键回查投影里的瘦身 `metaStats`（[`card_id_lookup_keys`] 取
+//!   `hm_contract::card_id`，与宿主同一份），竞技场局（宿主 `game.isArena`）样本不足时写「胜率 —（竞技场样本不足）」；
+//! - **文字模式入口**：[`show_text_pop_custom`]（工具条图例）、[`text_pop_open`]、
 //!   [`hide_text_pop`]——`#card-pop` 只由卡牌大图宿主一家管 class 与子节点，外部代码不直接写。
 //!
-//! 宿主口径：meta 行只是查表 + 拼宿主文案（宿主没有 meta 行 VM，WASM-BRIEF-w4 §6）；协同键集合是渲染层的
+//! 宿主口径：meta 行只是查表 + 拼宿主文案（宿主没有 meta 行 VM）；协同键集合是渲染层的
 //! 「哪些行该亮」判断（TS 同样在渲染层算），不涉及宿主统计口径。
 
 use std::cell::RefCell;
@@ -35,7 +35,7 @@ use crate::components::card_zoom::{
 use crate::components::js_number_text;
 use crate::i18n::I18n;
 
-/// 三档协同高亮 class（TS `SYNERGY_CLASSES`）。
+/// 三档协同高亮 class。
 const SYNERGY: &str = "synergy";
 const SYNERGY_SRC: &str = "synergy-src";
 const SYNERGY_LOCKED: &str = "synergy-locked";
@@ -50,7 +50,7 @@ fn pool_ids(pool: &[PossibleCardVM]) -> impl Iterator<Item = &str> {
         .filter(|id| !id.is_empty())
 }
 
-/// 悬停协同键集合（TS `synergyKeySet`）：来源卡 + 衍生物 + 母卡 + 动态关联（含全部分支）+ 锚点的候选池，全部剥前缀。
+/// 悬停协同键集合：来源卡 + 衍生物 + 母卡 + 动态关联（含全部分支）+ 锚点的候选池，全部剥前缀。
 fn synergy_key_set(card_id: &str, det: &CardDetailVM, pool: &[PossibleCardVM]) -> HashSet<String> {
     let dynamic = det
         .dynamic
@@ -116,7 +116,7 @@ fn highlight_linked(
         .any(|(key, target_zone)| key == id && *target_zone == zone)
 }
 
-/// 某个 `[data-card-id]` 元素该不该带 `.synergy`（TS `synergyLinked`）：自身键在集合里（来源自身只在
+/// 某个 `[data-card-id]` 元素该不该带 `.synergy`：自身键在集合里（来源自身只在
 /// `include_self` 时算），或它的「可能的牌」里有来源卡。
 fn synergy_linked(
     el_card_id: Option<&str>,
@@ -169,7 +169,7 @@ fn anchor_pool(anchor: &Element) -> Option<Vec<PossibleCardVM>> {
     Some(pool.unwrap_or_default())
 }
 
-/// 按键集合给全文档 `[data-card-id]` 涂三档（TS `applySynergyKeys`）。`toggle` 写同值不产生 DOM 变更，
+/// 按键集合给全文档 `[data-card-id]` 涂三档。`toggle` 写同值不产生 DOM 变更，
 /// 所以每帧重涂只改真变了的行。
 fn apply_synergy_keys(hover_card_id: &str, keys: &SynergyKeys, include_self: bool, locked: bool) {
     let Some(list) = document().and_then(|d| d.query_selector_all("[data-card-id]").ok()) else {
@@ -223,7 +223,7 @@ fn apply_synergy_keys(hover_card_id: &str, keys: &SynergyKeys, include_self: boo
     }
 }
 
-/// 摘掉全文档的三档高亮（TS `clearSynergy`）。
+/// 摘掉全文档的三档高亮。
 fn clear_synergy() {
     let Some(list) = document().and_then(|d| d.query_selector_all(SYNERGY_ANY_SEL).ok()) else {
         return;
@@ -267,14 +267,14 @@ fn zoom_ctx() -> Option<OverlayCtx> {
     ZOOM.with_borrow(|z| z.ctx)
 }
 
-/// 弹层详情到达（TS `onDetails` → `popSynergy.note`）：算键集合、涂一遍并记下。
+/// 弹层详情到达：算键集合、涂一遍并记下。
 fn note_pop_synergy(card_id: &str, det: &CardDetailVM, pool: &[PossibleCardVM], locked: bool) {
     let keys = synergy_keys(card_id, det, pool);
     apply_synergy_keys(card_id, &keys, false, locked);
     ZOOM.with_borrow_mut(|z| z.pop = Some((card_id.to_owned(), keys)));
 }
 
-/// 钉住 / 取消钉住（TS `onPinChange` → `popSynergy.setLocked`）：只换 `.synergy-locked`，不重新取详情。
+/// 钉住 / 取消钉住：只换 `.synergy-locked`，不重新取详情。
 fn lock_pop_synergy(locked: bool) {
     ZOOM.with_borrow(|z| {
         if let Some((card_id, keys)) = &z.pop {
@@ -317,7 +317,7 @@ fn mem_hover_card(ctx: OverlayCtx) -> Option<Option<String>> {
         .flatten()
 }
 
-/// 内存读卡悬停协同高亮（TS `applyMemHover`）：弹层显示时一概不涂；同一张牌按缓存键重涂；换了牌先摘旧高亮、
+/// 内存读卡悬停协同高亮：弹层显示时一概不涂；同一张牌按缓存键重涂；换了牌先摘旧高亮、
 /// 取详情后再涂（游戏里悬停的那张自己也亮，`include_self`）。
 fn apply_mem_hover() {
     let Some(ctx) = zoom_ctx() else {
@@ -409,7 +409,7 @@ pub(crate) fn reconcile_card_pop() {
     card_zoom::reconcile_card_zoom();
 }
 
-/* ───────────────────────── meta 行（TS buildPopMetaLine） ───────────────────────── */
+/* ───────────────────────── meta 行 ───────────────────────── */
 
 /// 按卡 id 多键回查（TS `metaOf`：`cardIdLookupKeys` 依次试）。
 fn meta_of<'a>(map: &'a HashMap<String, MetaLite>, card_id: &str) -> Option<&'a MetaLite> {
@@ -427,12 +427,12 @@ fn meta_num_value(n: f64) -> f64 {
     }
 }
 
-/// TS `overlayMetaNum`（`String(n)` 走 JS，W-7）。
+/// TS `overlayMetaNum`（`String(n)` 走 JS）。
 fn meta_num(n: f64) -> String {
     js_number_text(meta_num_value(n))
 }
 
-/// meta 行文案（TS `buildPopMetaLine`）：只写有值的胜率 / 留牌率（缺的那项不写，都缺不出这一行）；有数值就照常
+/// meta 行文案：只写有值的胜率 / 留牌率（缺的那项不写，都缺不出这一行）；有数值就照常
 /// 显示（R4，不按样本量加标记）；`sample` 时补「示例数据」后缀。`num` 是数字格式（产品 [`meta_num`]）。
 fn meta_line_text(
     meta: &MetaLite,
@@ -482,7 +482,7 @@ fn meta_line_for(card_id: &str) -> Option<String> {
 
 /* ───────────────────────── 宿主配置 ───────────────────────── */
 
-/// 生成池浏览器带不带搜索框（TS `genPoolSearchEnabled`，P2-24）：全屏悬浮层 focusable:false 拿不到键盘，只在独立面板窗带。
+/// 生成池浏览器带不带搜索框：全屏悬浮层 focusable:false 拿不到键盘，只在独立面板窗带。
 fn gen_pool_search_enabled(solo: Option<PanelName>) -> bool {
     solo.is_some()
 }
@@ -499,7 +499,7 @@ fn in_hover_containers(node: &Node) -> bool {
     HOVER_SEL.with(|sel| el.closest(sel).ok().flatten().is_some())
 }
 
-/* ───────────────────────── 文字模式入口（TS cardPopText.ts） ───────────────────────── */
+/* ───────────────────────── 文字模式入口 ───────────────────────── */
 
 /// 卡牌大图会话已完整收起（含钉住的、含 `onHide` 清协同高亮）的凭据：只能经 [`hide_card_zoom_session`] 拿到，
 /// [`show_text_pop_custom`] 要它——文字模式本身只清卡图会话、不发 `onHide`，图例「先收卡图再进文字模式」
@@ -531,7 +531,7 @@ pub(crate) fn text_pop_open() -> bool {
     card_zoom::text_pop_is_open()
 }
 
-/// 收起文字浮窗（TS `hideTextPop`）；没开着时不动卡图。
+/// 收起文字浮窗；没开着时不动卡图。
 pub(crate) fn hide_text_pop() {
     card_zoom::close_text_pop();
 }

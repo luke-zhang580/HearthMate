@@ -3,11 +3,11 @@
 //! `#card-pop` 只由 w4-zoom 一家管（编排者裁定）：图例经 `zoom::show_text_pop_custom(凭据, title, rows, anchor, place)`
 //! 进文字模式，与卡牌大图互斥也由它负责；这里只给内容（[`legend_rows`]）与落位（[`place_legend`]）。
 //!
-//! DOM（TS `showLegend`）：`#card-pop.text-mode > .pop-text > .t(图例) + 16 × .legend-row`，每行前导依次是
+//! DOM：`#card-pop.text-mode > .pop-text > .t(图例) + 16 × .legend-row`，每行前导依次是
 //! 五通道色块 `span.sw`（`background` 走 CSSOM）、八枚标记图标 `svg.ic`、三个数据形状 `span.shape.<tone>`，
 //! 后面跟一个文字 `span`。落位在按钮正下方、右缘对齐按钮右缘，夹进视口（不是卡牌大图那套偏左落位）。
 //!
-//! 开关：再点一次图例按钮收起（IR2-F-07）；面板外按下 / 点别的工具 / 锁定时收起。「图例开着」= 本模块记着
+//! 开关：再点一次图例按钮收起；面板外按下 / 点别的工具 / 锁定时收起。「图例开着」= 本模块记着
 //! 开过 **且** zoom 的文字模式还开着——卡牌大图接管 `#card-pop` 后文字模式自然关掉，不必像 TS 那样在卡牌锚点
 //! mouseover 时手动「放生」（`releaseLegend`）；计数徽章的文字浮窗也走文字模式，有这个本地标记才不会把它当成图例收掉。
 
@@ -17,7 +17,7 @@ use leptos::prelude::*;
 
 use crate::i18n::Tr;
 
-/// 落位的视口边距与按钮下方间距（TS `showLegend`）。
+/// 落位的视口边距与按钮下方间距。
 const MARGIN: f64 = 8.0;
 const GAP_BELOW: f64 = 6.0;
 /// 量不到尺寸（尚未布局）时的兜底（TS `offsetWidth || 220`、`offsetHeight || 260`）。
@@ -34,7 +34,7 @@ const LEGEND_CHANNELS: [(&str, &str); 5] = [
 ];
 
 /// 标记图标（`href` 带 `#`）+ 文案键。「已预备」的图标与对手面板行 / 手牌标记层同源
-/// （TS `OPP_HAND_PREPARED_ICON = 'i-bolt'`，IR-F-16）。
+/// （TS `OPP_HAND_PREPARED_ICON = 'i-bolt'`）。
 const LEGEND_MARKS: [(&str, &str); 8] = [
     ("#i-sparkle", "legend.mark.created"),
     ("#i-gift", "legend.mark.gift"),
@@ -54,7 +54,7 @@ const LEGEND_SHAPES: [(&str, &str); 3] = [
 ];
 
 thread_local! {
-    /// 图例开过（TS `legendOpen`）；真正「开着」还要 zoom 的文字模式开着，见模块头
+    /// 图例开过；真正「开着」还要 zoom 的文字模式开着，见模块头
     static LEGEND_OPEN: Cell<bool> = const { Cell::new(false) };
     /// 图例行取词用的句柄：`rows` 在 zoom 宿主的 Owner 下执行，不依赖本包上下文
     static LEGEND_TR: Cell<Option<Tr>> = const { Cell::new(None) };
@@ -151,7 +151,7 @@ fn legend_rows() -> AnyView {
     view! { {channels} {marks} {shapes} }.into_any()
 }
 
-/// 打开图例（TS `showLegend`），锚在被点的图例按钮上。先完整收起卡牌大图会话（TS `cardPopCtl.hide()` → `onHide`
+/// 打开图例，锚在被点的图例按钮上。先完整收起卡牌大图会话（TS `cardPopCtl.hide()` → `onHide`
 /// → `popSynergy.clear()`，审计 a #110）：文字模式本身只清卡图会话、不发 `onHide`，不先收的话悬停 / 钉住那张牌的
 /// 协同描边会一直亮到图例收起。顺序由类型保证：[`super::zoom::show_text_pop_custom`] 要 `hide_card_zoom_session` 交回的凭据。
 fn show_legend(tr: Tr, anchor: &web_sys::HtmlElement) {
@@ -162,7 +162,7 @@ fn show_legend(tr: Tr, anchor: &web_sys::HtmlElement) {
     super::zoom::show_text_pop_custom(zoom_hidden, &title, legend_rows, anchor, place_legend);
 }
 
-/// 收起图例（TS `hideLegend`）：图例没开着时什么也不做（不碰计数徽章的文字浮窗、也不碰卡牌大图）。
+/// 收起图例：图例没开着时什么也不做（不碰计数徽章的文字浮窗、也不碰卡牌大图）。
 pub(crate) fn hide_legend() {
     let open = legend_open();
     LEGEND_OPEN.set(false);
@@ -171,7 +171,7 @@ pub(crate) fn hide_legend() {
     }
 }
 
-/// 图例按钮：开着就收起，否则打开（IR2-F-07：图例按钮是开关）。
+/// 图例按钮：开着就收起，否则打开（图例按钮是开关）。
 pub(crate) fn toggle_legend(tr: Tr, anchor: &web_sys::HtmlElement) {
     if legend_open() {
         hide_legend();

@@ -1,8 +1,8 @@
-//! 今日会话回顾卡 `#matches-session`（F1-04，M-06；对照 `src/renderer/src/appMatches/bgInsights.ts` 的
+//! 今日会话回顾卡 `#matches-session`（对照 `src/renderer/src/appMatches/bgInsights.ts` 的
 //! `renderSessionReview` / `sessionBucket` / `sessionRecordText`）。
 //!
 //! 数据只读整帧的 `state.session`（宿主 `SessionRecapVM`，「今日会话」开关 `settings.showSession` 打开时才看），
-//! 不依赖战绩页的筛选与摘要。IR-H2-04：胜负 / 连胜只算非战棋局（宿主同口径）；当天只打了战棋时卡片照样出现，
+//! 不依赖战绩页的筛选与摘要。胜负 / 连胜只算非战棋局（宿主同口径）；当天只打了战棋时卡片照样出现，
 //! 头部写「今日战棋 n 局，不计胜负」，下面只有战棋两组（单人 / Duo）。TS 的内容指纹由 `Memo` 按值比较代替。
 
 use hm_contract::types::{SessionRecapVM, StreakResult};
@@ -240,7 +240,7 @@ mod tests {
 
     #[test]
     fn bg_only_day_shows_both_buckets() {
-        // IR-H2-04：只打了战棋的一天也要出卡（战棋两组），头部写「不计胜负」
+        // 只打了战棋的一天也要出卡（战棋两组），头部写「不计胜负」
         let tr = dict();
         let s = SessionRecapVM {
             bg_games: 3,

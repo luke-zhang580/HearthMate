@@ -1,4 +1,4 @@
-//! 战绩页各卡片的展示投影（WASM 批 2 补缺，r10-gaps-a；台账 `ir2/raw/C.md` §4.3「前端不重算宿主口径」）。
+//! 战绩页各卡片的展示投影（WASM 批 2 补缺）。
 //!
 //! 批 2 的 hm-ui 战绩页（w2-ui-matches-a / -b）有一批数值暂按 TS 公式在前端现算，缺字段清单见两包报告。
 //! 这里按同一口径算好，类型在 `hm_contract::match_views` 与既有契约结构体的末尾字段：
@@ -28,7 +28,7 @@ use super::view::{wl_bar_row, wl_bar_rows_by_total};
 /// 时长桶的固定顺序（短 / 中 / 长，口径同 [`super::match_duration_bucket`]；TS `charts.ts` 的 `DURATION_ORDER`）。
 const DURATION_ORDER: [&str; 3] = ["short", "mid", "long"];
 
-/// 百分比取整（JS `Math.round(part / whole * 100)`）；`whole ≤ 0` 时 `None`（TS `pctOrNull`）。
+/// 百分比取整（JS `Math.round(part / whole * 100)`）；`whole ≤ 0` 时 `None`。
 fn pct(part: i64, whole: i64) -> Option<i64> {
     if whole > 0 {
         Some(((part as f64 / whole as f64) * 100.0).round() as i64)
@@ -38,7 +38,7 @@ fn pct(part: i64, whole: i64) -> Option<i64> {
 }
 
 /// 「分桶统计」四宫格（TS `renderMatchCharts` 的四处 `renderBarSummary`）：职业 / 对阵职业 / 先后手按局数
-/// 降序（同局数保持摘要顺序）；时长是有序类别，固定短 / 中 / 长，其余未知键按摘要顺序跟在后面（IR2-E-25，
+/// 降序（同局数保持摘要顺序）；时长是有序类别，固定短 / 中 / 长，其余未知键按摘要顺序跟在后面（
 /// `durationOrdered` + `keepOrder`）。行内胜率 / 色阶同 [`wl_bar_row`]。
 pub(super) fn match_bar_rows(summary: &MatchSummary) -> MatchBarRowsVM {
     let durations = &summary.by_duration;
@@ -73,7 +73,7 @@ fn pct_of(part: Option<i64>, whole: i64) -> Option<i64> {
     part.and_then(|part| pct(part, whole))
 }
 
-/// 名次墙（TS `renderBgStats` / `renderBgDuoOverview`）：档数须是 `slots`（单人 8 / Duo 4），负数记 0；档数不对或
+/// 名次墙：档数须是 `slots`（单人 8 / Duo 4），负数记 0；档数不对或
 /// 全为 0 时为空（不画）。Duo 墙 TS 不夹负数，界面柱高本就按 `max(0, n)` 画，结果相同。
 fn place_wall(places: &[i64], slots: usize) -> Vec<i64> {
     let wall: Vec<i64> = if places.len() == slots {
@@ -100,8 +100,8 @@ fn bg_hero_row(card_id: &str, hero: &MatchSummaryBgHero, top: Option<i64>) -> Ma
     }
 }
 
-/// 战棋统计卡的一桶（TS `renderBgStats` 单人段 / `renderBgDuoOverview`）：`duo` 时前二率读 `top2`（Duo 以前二为胜，
-/// B3-11 / IR-B-06）、名次墙 4 档，否则前四率读 `top4`、名次墙 8 档。英雄按局数降序（JS 稳定排序：同局数保持
+/// 战棋统计卡的一桶（TS `renderBgStats` 单人段 / `renderBgDuoOverview`）：`duo` 时前二率读 `top2`（Duo 以前二为胜）、
+/// 名次墙 4 档，否则前四率读 `top4`、名次墙 8 档。英雄按局数降序（JS 稳定排序：同局数保持
 /// 摘要顺序）。
 fn bg_bucket_stats(bucket: &MatchSummaryBg, duo: bool) -> MatchBgBucketStatsVM {
     let n = bucket.place_n;
@@ -126,7 +126,7 @@ fn bg_bucket_stats(bucket: &MatchSummaryBg, duo: bool) -> MatchBgBucketStatsVM {
 }
 
 /// 战棋统计卡（TS `renderBgStats` + `renderBgDuoOverview` / `renderDuoHeroes`，摘要为唯一口径 IR2-A-01）：单人桶
-/// 有局时给 `solo`、Duo 桶有局时给 `duo`；只打 Duo 时单人总览与英雄表整块收起（IR2-E-23 / IR-B-06-r1）。
+/// 有局时给 `solo`、Duo 桶有局时给 `duo`；只打 Duo 时单人总览与英雄表整块收起。
 /// MMR 曲线另见 `bgRatingSeries`（[`super::view`]）。
 pub(super) fn match_bg_stats(summary: &MatchSummary) -> MatchBgStatsVM {
     MatchBgStatsVM {
@@ -155,7 +155,7 @@ pub(super) fn attach_mulligan_rates(summary: &mut MulliganSummary) {
     }
 }
 
-/// `get-archive-summary` 回包上的展示投影（TS `renderArchiveOverview`）：非战棋归档的胜负平合计与总胜率
+/// `get-archive-summary` 回包上的展示投影：非战棋归档的胜负平合计与总胜率
 /// （决出局为 0 时缺省，界面写「—」），按月横条新 → 旧（与战绩表同序，行同 [`wl_bar_row`]）。
 ///
 /// 只有战棋归档（`months` 为空）时合计为 0、胜率缺省、按月条为空——界面按 `nonBgTotal` 换成一句说明。

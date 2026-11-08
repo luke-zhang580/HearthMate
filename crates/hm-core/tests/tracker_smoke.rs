@@ -13,7 +13,7 @@ use hm_core::types::{CoinPlay, GraveKind, MatchRecord};
 use std::path::PathBuf;
 use std::sync::{Arc, Mutex};
 
-/// 最小卡库（共用替身，C3-14）：按 id 建表，别名只做 `CORE_`/`VAN_` 回退，职业按别名取。
+/// 最小卡库（共用替身）：按 id 建表，别名只做 `CORE_`/`VAN_` 回退，职业按别名取。
 fn tiny_db(cards: Vec<CardData>) -> MapCardsDb {
     MapCardsDb {
         alias_lookup: true,
@@ -157,7 +157,7 @@ Player EntityID=3 PlayerID=2 GameAccountId=[hi=1 lo=3]
     assert_eq!(t.game_vm().local_unresolved, None);
 }
 
-/// localPlayer 未解析时的事件缓冲（TS `pending` 环形缓冲，P3-25）：满 `MAX_PENDING` 再进一条就丢最旧的
+/// localPlayer 未解析时的事件缓冲（TS `pending` 环形缓冲）：满 `MAX_PENDING` 再进一条就丢最旧的
 /// 一条、保序；丢过就置 `GameVM.pendingOverflow`，本局内不再清；localPlayer 到达后剩下的按原序重放。
 #[test]
 fn pending_buffer_drops_the_oldest_past_max_pending_and_replays_the_rest_in_order() {
@@ -397,7 +397,7 @@ fn remaining_mana_counts_overload_through_resources_used() {
     );
 }
 
-/// IR-A2-02：解析器须转发 `TEMP_RESOURCES`（硬币 / 激活后临时水晶），否则少报。
+/// 解析器须转发 `TEMP_RESOURCES`（硬币 / 激活后临时水晶），否则少报。
 #[test]
 fn remaining_mana_adds_temp_resources() {
     let mut t = tracker(vec![]);
@@ -462,7 +462,7 @@ fn ai_games_are_not_recorded() {
     assert_eq!(seen.lock().map(|n| *n).unwrap_or(99), 0);
 }
 
-/// IR2-I-01：同一次游戏启动里先打构筑、再打战棋 / 佣兵。战棋排队不写 Decks.log，追踪器手上仍是
+/// 同一次游戏启动里先打构筑、再打战棋 / 佣兵。战棋排队不写 Decks.log，追踪器手上仍是
 /// 上一局构筑的排队卡组（回到构筑还要用，不清）；但战棋 / 佣兵的战绩落库时 `deckCode` / `deckName`
 /// 必须为空——旧实现照写，战棋前四（WON）因此记进这副构筑卡组的战绩。
 #[test]
@@ -549,7 +549,7 @@ fn battlegrounds_after_constructed_records_no_deck() {
     );
 }
 
-/// IR2-I-04：卡库还没收录的新英雄皮肤（补丁日 / 商城上新）——战绩的我方 / 对手职业退回英雄实体
+/// 卡库还没收录的新英雄皮肤（补丁日 / 商城上新）——战绩的我方 / 对手职业退回英雄实体
 /// 自己的 `CLASS` 标签，不再永久记成空（分职业统计进「未知」、职业筛选漏局、对手原型不判）。
 #[test]
 fn match_record_class_falls_back_to_the_hero_class_tag() {

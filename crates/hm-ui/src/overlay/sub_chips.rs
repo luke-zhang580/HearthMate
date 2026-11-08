@@ -1,4 +1,4 @@
-//! 三块面板（卡组 / 对手 / 战棋）头部副标题行的胶囊（TS `ui.ts` `renderSubChips`）：放不下时按保留优先级从低到高摘掉，
+//! 三块面板（卡组 / 对手 / 战棋）头部副标题行的胶囊：放不下时按保留优先级从低到高摘掉，
 //! 同档按页面顺序。
 //!
 //! 这是只能前端做的排版：TS 逐个 `remove()` 再量 `scrollWidth`；这里先把全部胶囊画上，下一帧量一次各枚的布局盒、
@@ -24,7 +24,7 @@ use super::layout::{
     on_frame, request_refit, settled_epoch, track_settled, use_viewport, Viewport,
 };
 
-/// 一枚胶囊（TS `SubChip`）。整枚当 `<For>` 的键：哪一项变了都换新节点，删减 / 复原时其余胶囊的节点不动。
+/// 一枚胶囊。整枚当 `<For>` 的键：哪一项变了都换新节点，删减 / 复原时其余胶囊的节点不动。
 #[derive(Clone, Debug, PartialEq, Eq, Hash)]
 pub(super) struct SubChip {
     /// 整个 class（`sub-chip` 加种类类名）

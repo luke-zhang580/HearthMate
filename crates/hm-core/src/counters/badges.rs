@@ -1,22 +1,6 @@
-//! 悬浮层计数徽章（WASM 批 4，O-03；台账 `ir2/raw/C.md` §1.1）：两侧徽章「显不显、写什么字、属于哪一节、
+//! 悬浮层计数徽章：两侧徽章「显不显、写什么字、属于哪一节、
 //! 默认收起态露不露、要不要上危险色」的宿主口径，产出 [`hm_contract::badges::CounterBadgeVM`] 列表挂到 `AppState.counterBadges`
 //! （`hm-app` 的 `compose_frame`）。
-//!
-//! # TS 出处（行号以 6fd4357b 为准）
-//!
-//! | TS | Rust |
-//! | --- | --- |
-//! | `overlayHud.ts:861-1328` `COUNTER_SPECS`（57 条：数值文案 + Auto 口径） | `counter_spec` 逐条（每臂注 TS 行号） |
-//! | `overlayHud.ts:815-859` `num` / `flag` / `cardCounter` / `synergyCounter` | `Pick` / `card_counter` / `synergy_counter` |
-//! | `overlayHud.ts:1408-1433` `visibleCounters`（侧可得 → 有值 → 三态，id 序即 DOM 序） | `side_badges` |
-//! | `overlayHud.ts:1436` / `1450-1455` `COUNTER_MAX_SHOWN` / `counterShownCount`（默认 6 枚，锁定全显） | `COUNTER_MAX_SHOWN` → [`hm_contract::badges::CounterBadgeVM::visible`] |
-//! | `overlayHud.ts:1343-1354` `counterSemantics`（疲劳将致命 → `.bad` ▼） | [`hm_contract::badges::CounterBadgeVM::danger`] |
-//! | `overlayHud.ts:1373-1381` `applyCounterTone`（值为 `'0'` → `.zero`） | [`hm_contract::badges::CounterBadgeVM::zero`] |
-//! | `overlayHud.ts:1356-1358` + `overlay/counters.ts:165-168` `counterTipText` / `counterBadgeTitle` | [`hm_contract::badges::CounterBadgeVM::tip`] |
-//! | `overlayHud.ts:1383-1401` `counterBadge`（标签 `counter.<id>`、`tone-*` 类） | [`hm_contract::badges::CounterBadgeVM::label`] / [`hm_contract::badges::CounterBadgeVM::tone`] |
-//! | `overlay/counters.ts` 的 Auto / 文案纯函数（`fatigueAutoVisible` …… `overloadLabel`） | 本模块同名私有函数 |
-//! | `overlay/panel.ts:10-12` `playedThisTurnVisible`、`:98-107` `i18nEnumValue`（悬浮层 `tEnum`） | `played_this_turn_visible` / `enum_text` |
-//! | `counters.ts` `shouldShowCounter` / `counterSideAvailable` / `SPECIAL_COUNTER_TONE` | [`crate::counters::should_show_counter`] / [`crate::counters::counter_side_available`] / [`crate::counters::counter_tone`] |
 //!
 //! # 仍留在渲染层的
 //!
@@ -43,7 +27,7 @@ use super::{
 
 pub use hm_contract::badges::{CounterBadgeTone, CounterBadgeVM};
 
-/// 本局历史的缺口（复审 H-152；由 [`crate::tracker::Tracker::history_gap`] 给）：客户端内重连、离场后重连、
+/// 本局历史的缺口（由 [`crate::tracker::Tracker::history_gap`] 给）：客户端内重连、离场后重连、
 /// 中途接入之后，按事件累计的计数只是下界。`turn` 是缺口之后观测到的第一个回合号（缺口止于该回合，该回合及
 /// 更早的可能缺记录；还没观测到回合号为 `None`）。
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -52,7 +36,7 @@ pub struct HistoryGap {
 }
 
 impl HistoryGap {
-    /// 这类计数在当前回合 `turn` 还信不信（U-7：拿不准就不显示）。`Tag` 不受影响；`Game` 整局不信；`Turn` 要等到
+    /// 这类计数在当前回合 `turn` 还信不信（拿不准就不显示）。`Tag` 不受影响；`Game` 整局不信；`Turn` 要等到
     /// 缺口回合 `g` + 2 之后——`g+1` / `g+2` 两侧各完整走完一个回合，「本回合 / 上一回合」两段窗口才都落在缺口之后
     ///（上一回合只在本方回合结束时归档，缺口落在哪一方的回合上不可知，按最坏情况等两个回合号）；缺口回合还没
     /// 观测到时一律不信。
@@ -67,7 +51,7 @@ impl HistoryGap {
     }
 }
 
-/// 追踪器明确说「不知道」数值的（计数器，侧）（复审 H-151；由 [`crate::tracker::Tracker::unknown_counters`] 给）：
+/// 追踪器明确说「不知道」数值的（计数器，侧）（由 [`crate::tracker::Tracker::unknown_counters`] 给）：
 /// `TAG_SCRIPT_DATA_NUM_*` 观测作废后账上只剩作废标记，而 [`CountersVM`] 里死亡之翼 / 葛拉卡 / 基尔加丹的
 /// `Option<i64>` 只有「没有」（缺省 = 0）没有「不知道」，所以另走这张表：该侧这项任何模式（含 Always）都不出。
 pub type UnknownCounter = (SpecialCounterId, CounterSide);
@@ -82,7 +66,7 @@ pub struct UnreachableCounter {
     pub side: CounterSide,
 }
 
-/// 每侧默认最多露出的枚数（`overlayHud.ts:1436` `COUNTER_MAX_SHOWN`，规范 §6.6）；其余进「+N」。
+/// 每侧默认最多露出的枚数（规范 §6.6）；其余进「+N」。
 const COUNTER_MAX_SHOWN: usize = 6;
 
 /// 本侧牌库张数不可知时的占位（TS `deck?.totalRemaining ?? 99`）：够大，不触发「≤ 6 / ≤ 3」两条阈值。
@@ -91,10 +75,10 @@ const DECK_LEFT_UNKNOWN: i64 = 99;
 /// 克苏恩本体身材（Firestone CthunParser：DEFAULT + tag），`overlay/counters.ts` 的 `CTHUN_BASE_ATK/HP`。
 const CTHUN_BASE: i64 = 6;
 
-/// 无界空宇基础费用（`overlay/counters.ts` 的 `CEASELESS_BASE_COST`）。
+/// 无界空宇基础费用。
 const CEASELESS_BASE_COST: i64 = 100;
 
-/// 纳迦巨人基础费用（`overlay/counters.ts` 的 `NAGA_GIANT_BASE_COST`）。
+/// 纳迦巨人基础费用。
 const NAGA_GIANT_BASE_COST: i64 = 20;
 
 /// 徽章区读的三项设置（TS 读 `state.settings.showCounters` / `.counterModes` / `.clickThroughLocked`）。
@@ -157,19 +141,19 @@ pub struct BadgeInput<'a> {
     pub opp_class: Option<&'a str>,
     /// `deck.totalRemaining`（没有卡组时 `None`，按 99）：我方疲劳的 Auto 与危险色按它
     pub my_deck_left: Option<i64>,
-    /// `opp.deckCount`：对手疲劳的 Auto 与危险色按它（各自的牌库，WP-4b #12）
+    /// `opp.deckCount`：对手疲劳的 Auto 与危险色按它（各自的牌库）
     pub opp_deck_left: i64,
     /// 该侧有法术的施放结果再也观测不到（[`crate::tracker::Tracker::spell_results_lost`]）：
     /// 依赖施放结果的计数连 Always 也不显示。`AppState` 不携带，由帧装配从 tracker 取。
     pub my_spell_results_lost: bool,
     pub opp_spell_results_lost: bool,
-    /// 本局历史的缺口（复审 H-152，[`crate::tracker::Tracker::history_gap`]）：按事件累计的计数
+    /// 本局历史的缺口（[`crate::tracker::Tracker::history_gap`]）：按事件累计的计数
     /// （[`reads_history`] 的 `Game` / `Turn`）两侧连 Always 也不显示，回合窗口类在缺口回合之后重新可信。
     /// `AppState` 不携带，由帧装配从 tracker 取（[`Self::with_history_gap`]）；`None` = 没有缺口。
     pub history_gap: Option<HistoryGap>,
     /// `game.turn`：回合窗口类计数（[`HistoryKind::Turn`]）的缺口门按它判断
     pub turn: i64,
-    /// 追踪器明确说「不知道」的（计数器，侧）（复审 H-151，[`crate::tracker::Tracker::unknown_counters`]）：
+    /// 追踪器明确说「不知道」的（计数器，侧）（[`crate::tracker::Tracker::unknown_counters`]）：
     /// 任何模式都不出。`AppState` 不携带，由帧装配从 tracker 取（[`Self::with_unknown`]）；空表 = 都知道。
     pub unknown: &'a [UnknownCounter],
     /// 自动档按本局模式的可用卡池收起的（计数器，侧）（[`crate::tracker::Tracker::unreachable_counters`]）：
@@ -211,14 +195,14 @@ impl<'a> BadgeInput<'a> {
         self
     }
 
-    /// 叠上 tracker 给的本局历史缺口（复审 H-152）。
+    /// 叠上 tracker 给的本局历史缺口。
     #[must_use]
     pub fn with_history_gap(mut self, gap: Option<HistoryGap>) -> Self {
         self.history_gap = gap;
         self
     }
 
-    /// 叠上 tracker 给的「不知道」的计数（复审 H-151）。
+    /// 叠上 tracker 给的「不知道」的计数。
     #[must_use]
     pub fn with_unknown(mut self, unknown: &'a [UnknownCounter]) -> Self {
         self.unknown = unknown;
@@ -235,9 +219,9 @@ impl<'a> BadgeInput<'a> {
 
 /// 本帧两侧要画的徽章：我方在前、对手在后，各侧按 [`crate::types::SPECIAL_COUNTER_IDS`] 的顺序（= TS `COUNTER_SPECS`）。
 ///
-/// 每侧逐个计数器（TS `visibleCounters`）：该侧不可得（单例 / 对手日志不可得）跳过 → 该侧施放结果丢失（H-40）
-/// 或本局历史有缺口（H-152，`hidden_by_history_gap`）而这项按事件累计的跳过、连 Always 也不显示 → tracker 说
-/// 这项「不知道」（H-151，[`BadgeInput::unknown`]）跳过、连 Always 也不显示 → 该侧无数据（深渊诅咒缺标签）跳过、
+/// 每侧逐个计数器：该侧不可得（单例 / 对手日志不可得）跳过 → 该侧施放结果丢失
+/// 或本局历史有缺口（`hidden_by_history_gap`）而这项按事件累计的跳过、连 Always 也不显示 → tracker 说
+/// 这项「不知道」（[`BadgeInput::unknown`]）跳过、连 Always 也不显示 → 该侧无数据（深渊诅咒缺标签）跳过、
 /// 连 Always 也不显示 → 三态判定（never 压过一切、always 连 0 也显示、auto 交给本条口径——但 tracker 说这项
 /// 「相关卡在本局模式用不了、该侧也没出现过」（[`BadgeInput::unreachable`]）时 auto 不出）。
 /// 计数器模块关着、或本帧没有 `counters` 时为空表。
@@ -279,7 +263,7 @@ fn side_badges(
     let results_lost = pick.pick(input.my_spell_results_lost, input.opp_spell_results_lost);
     let mut shown = 0usize;
     for id in SPECIAL_COUNTER_IDS {
-        // 对手侧不可得 / 单例：与设置页同表（counterSideAvailable，C-22）
+        // 对手侧不可得 / 单例：与设置页同表（counterSideAvailable）
         if !counter_side_available(id, side) {
             continue;
         }
@@ -289,7 +273,7 @@ fn side_badges(
         if hidden_by_history_gap(id, input.history_gap, input.turn) {
             continue;
         }
-        // tracker 明确说这项不知道（观测作废，H-151）：连 Always 也隐藏
+        // tracker 明确说这项不知道（观测作废）：连 Always 也隐藏
         if input.unknown.contains(&(id, side)) {
             continue;
         }
@@ -343,7 +327,7 @@ fn hidden_by_history_gap(id: SpecialCounterId, gap: Option<HistoryGap>, turn: i6
     gap.is_some_and(|gap| !gap.trusts(reads_history(id), turn))
 }
 
-/// 一条规格在本侧算出的结果（TS `CounterSpec.value` / `.auto` + `counterSemantics`）。
+/// 一条规格在本侧算出的结果。
 #[derive(Debug)]
 struct Spec {
     text: UiText,
@@ -351,7 +335,7 @@ struct Spec {
     danger: bool,
 }
 
-/// 本侧上下文（TS `CounterCtx`）。
+/// 本侧上下文。
 #[derive(Debug)]
 struct Ctx<'a> {
     in_game: bool,
@@ -393,7 +377,7 @@ impl Pick {
     }
 }
 
-/// 57 条规格（`overlayHud.ts:861-1328`，每臂注 TS 起始行）：`None` = 该侧无数据（连 Always 也隐藏）。
+/// 57 条规格（`overlayHud.ts`，每臂注 TS 起始行）：`None` = 该侧无数据（连 Always 也隐藏）。
 fn counter_spec(id: SpecialCounterId, c: &CountersVM, s: Pick, x: &Ctx<'_>) -> Option<Spec> {
     use SpecialCounterId as C;
     match id {
@@ -821,7 +805,7 @@ fn counter_spec(id: SpecialCounterId, c: &CountersVM, s: Pick, x: &Ctx<'_>) -> O
             s.on(c.my_rafaam_synergy, c.opp_rafaam_synergy),
             |v| format!("{v}/9"),
         ),
-        // F1-01：克苏恩技能已触发种数（4 种全触发后克苏恩，帝国之眼效果三倍）；字段缺省即 0
+        // 克苏恩技能已触发种数（4 种全触发后克苏恩，帝国之眼效果三倍）；字段缺省即 0
         C::CthunAbilities => card_counter(
             x,
             s.n_opt(c.my_cthun_abilities, c.opp_cthun_abilities),
@@ -982,7 +966,7 @@ fn counter_spec(id: SpecialCounterId, c: &CountersVM, s: Pick, x: &Ctx<'_>) -> O
             |v| format!("-{v}"),
         ),
         // `card-support-questions.md` Q17：阿沙隆记下的进化，只列卡名；没有进化时写 0（同亲缘的写法），
-        // 只在真有进化时自动显示——「总是」模式下也要有一枚（IR-G3-02 ②）
+        // 只在真有进化时自动显示——「总是」模式下也要有一枚
         C::Ashalon => {
             let names = s
                 .pick(c.my_ashalon.as_deref(), c.opp_ashalon.as_deref())
@@ -1014,7 +998,7 @@ fn counter_spec(id: SpecialCounterId, c: &CountersVM, s: Pick, x: &Ctx<'_>) -> O
             shown(UiText::raw(format!("2+{extra}")), !x.bg && extra > 0)
         }
         // R12：亚基巨怪——本回合打出的连击牌数（每张减 (2)），只在本侧有亚基巨怪时自动显示
-        //（值缺省 = 这一回合没看全或有说不准的牌，整格不出，连 Always 也不出；复审 G2-L2c-1 / G2-L2c-2）
+        //（值缺省 = 这一回合没看全或有说不准的牌，整格不出，连 Always 也不出）
         C::ComboThisTurn => turn_window_counter(
             x,
             s.pick(c.my_combo_this_turn, c.opp_combo_this_turn)?,
@@ -1117,7 +1101,7 @@ fn shown(text: UiText, auto: bool) -> Option<Spec> {
     })
 }
 
-/// 疲劳（`overlayHud.ts:862-870` + `counterSemantics` 的疲劳分支）。
+/// 疲劳（`overlayHud.ts` + `counterSemantics` 的疲劳分支）。
 fn fatigue(c: &CountersVM, s: Pick, x: &Ctx<'_>) -> Spec {
     let side = s.n(c.my_fatigue, c.opp_fatigue);
     let damage = fatigue_next_damage(side);
@@ -1155,8 +1139,8 @@ fn corpses(n: i64, c: &CountersVM, s: Pick, x: &Ctx<'_>) -> Option<Spec> {
     )
 }
 
-/// 深渊诅咒（`overlayHud.ts:1076-1091`）：缺 `TAG_SCRIPT_DATA_NUM_1` 整侧隐藏（含 Always）；协同门控只能让
-/// 「已有标签但当前为 0」的一侧亮出来，不会凭空造一个 0（WP-4b #16）。
+/// 深渊诅咒：缺 `TAG_SCRIPT_DATA_NUM_1` 整侧隐藏（含 Always）；协同门控只能让
+/// 「已有标签但当前为 0」的一侧亮出来，不会凭空造一个 0。
 fn abyssal_curse(c: &CountersVM, s: Pick, x: &Ctx<'_>) -> Option<Spec> {
     let damage = s.pick(c.my_abyssal_curse, c.opp_abyssal_curse)?;
     shown(
@@ -1194,8 +1178,8 @@ fn int(n: i64) -> UiText {
     UiText::raw(n.to_string())
 }
 
-/// 悬浮层的枚举翻译 `ui.tEnum(prefix, raw)`（`overlay.ts:228` → `i18nEnumValue`）：字典里没有
-/// `<prefix>.<raw>` 时原样写 raw。缺 raw 的项不写（U-7）：列表只列确定的项，计数照常。
+/// 悬浮层的枚举翻译 `ui.tEnum(prefix, raw)`：字典里没有
+/// `<prefix>.<raw>` 时原样写 raw。缺 raw 的项不写：列表只列确定的项，计数照常。
 fn enum_text(prefix: &str, raw: &str) -> Option<UiText> {
     (!raw.is_empty()).then(|| UiText::key(format!("{prefix}.{raw}")).or_missing(UiText::raw(raw)))
 }
@@ -1220,7 +1204,7 @@ fn spaced(parts: Vec<UiText>) -> UiText {
     UiText::join(parts, " ")
 }
 
-/// 法术学派（`overlayHud.ts:912-916`）：`学派×次数` 以空格连接；一个都没有写 `0`。
+/// 法术学派：`学派×次数` 以空格连接；一个都没有写 `0`。
 fn schools_text(list: &[SpellSchoolCountVM]) -> UiText {
     if list.is_empty() {
         return UiText::raw("0");
@@ -1238,7 +1222,7 @@ fn schools_text(list: &[SpellSchoolCountVM]) -> UiText {
     )
 }
 
-/// 延系（`overlayHud.ts:1307-1316`）：上一回合的种族在前、学派在后，以空格连接；一个都没有写 `0`。
+/// 延系：上一回合的种族在前、学派在后，以空格连接；一个都没有写 `0`。
 fn kindred_text(races: Option<&[String]>, schools: Option<&[String]>) -> UiText {
     let races = races.unwrap_or_default();
     let schools = schools.unwrap_or_default();
@@ -1254,7 +1238,7 @@ fn kindred_text(races: Option<&[String]>, schools: Option<&[String]>) -> UiText 
     )
 }
 
-/// 一枚徽章（TS `counterBadge` + `applyCounterTone` + `counterTipText`）。
+/// 一枚徽章。
 fn badge(id: SpecialCounterId, side: CounterSide, spec: Spec, visible: bool) -> CounterBadgeVM {
     let label = UiText::key(format!("counter.{}", id.as_str()));
     // 悬停详情 = `counterBadgeTitle(label, value, tOr('counterTip.<id>', ''))`：`标签 · 数值\n解释`。每个 id 两份
@@ -1366,7 +1350,7 @@ fn overload_label(owed: i64, locked: i64) -> String {
     }
 }
 
-/// `playedThisTurnVisible`（`overlay/panel.ts:10-12`）：结算 / 非对局不显示「本回合出牌」。
+/// `playedThisTurnVisible`：结算 / 非对局不显示「本回合出牌」。
 fn played_this_turn_visible(in_game: bool, played: i64) -> bool {
     in_game && played > 0
 }
@@ -1403,7 +1387,7 @@ mod tests {
         text.raw.clone().unwrap_or_default()
     }
 
-    /// 一帧的输入夹具（`overlayHudDom.test.ts` 的 `makeState`）：天梯对局中、法师对战士、两侧牌库 30、
+    /// 一帧的输入夹具：天梯对局中、法师对战士、两侧牌库 30、
     /// 计数器模块开、模式表空（全 auto）、未锁定。
     struct Fx {
         counters: CountersVM,
@@ -1541,7 +1525,7 @@ mod tests {
         }
     }
 
-    /// 复审 H-152：历史有缺口时，按事件累计的计数（整局 / 回合窗口）两侧连 Always 也不出，读标签的照出；
+    /// 历史有缺口时，按事件累计的计数（整局 / 回合窗口）两侧连 Always 也不出，读标签的照出；
     /// 缺口回合还没观测到（`turn: None`）时回合窗口类也不出；缺口止于第 g 回合则 g、g+1、g+2 回合窗口类仍不出，
     /// g+3 起恢复；整局类此后一直不出。没有缺口时三类都照常。
     #[test]
@@ -1607,7 +1591,7 @@ mod tests {
         assert_eq!(mine_text(&b, C::MaxResources), "5");
     }
 
-    /// 复审 H-152：门与分类表一致——全 Always、有缺口（回合未知）时，我方剩下的恰是 `Tag` 类（按 id 表顺序），
+    /// 门与分类表一致——全 Always、有缺口（回合未知）时，我方剩下的恰是 `Tag` 类（按 id 表顺序），
     /// 对手侧同样（再去掉对手不可得的三项）。
     #[test]
     fn history_gap_leaves_exactly_the_tag_counters() {
@@ -1632,7 +1616,7 @@ mod tests {
         assert_eq!(ids(&b, OPP), opp_tags);
     }
 
-    /// 复审 H-151：tracker 说「不知道」的那（计数器，侧）连 Always 也不出，只影响点名的那一侧那一项；
+    /// tracker 说「不知道」的那（计数器，侧）连 Always 也不出，只影响点名的那一侧那一项；
     /// 表空时死亡之翼 / 葛拉卡 / 基尔加丹的缺省照旧（Always 出 0，Auto 有协同出 0）。
     #[test]
     fn unknown_counters_hide_exactly_the_named_side() {
@@ -1719,7 +1703,7 @@ mod tests {
         assert!(find(&never.badges(), C::SecretsTriggered, MINE).is_none());
     }
 
-    /* ───────────── overlayCounters.test.ts：纯函数 ───────────── */
+    /* ───────────── 纯函数 ───────────── */
 
     /// overlayCounters「playedThisTurnVisible：只在对局中且出过牌时显示」。
     #[test]
@@ -1795,9 +1779,9 @@ mod tests {
         assert_eq!(overload_label(2, 3), "2/3");
     }
 
-    /* ───────────── overlayHudDom.test.ts：徽章行为 ───────────── */
+    /* ───────────── 徽章行为 ───────────── */
 
-    /// overlayHudDom「计数徽章：疲劳危险色按各自牌库判断」（WP-4b #12）：我方牌库只剩 2 张、对手 30 张，
+    /// overlayHudDom「计数徽章：疲劳危险色按各自牌库判断」：我方牌库只剩 2 张、对手 30 张，
     /// 只有我方那枚是危险色；反过来亦然。两侧都设 always 才比得出同一帧里两枚上色不同。
     #[test]
     fn fatigue_danger_follows_each_sides_own_deck() {
@@ -1844,7 +1828,7 @@ mod tests {
         assert!(find(&b, C::Fatigue, OPP).is_none());
     }
 
-    /// overlayHudDom「深渊诅咒接上协同门控」（WP-4b #16）：有标签但当前为 0，靠协同亮出来；缺标签整侧隐藏，
+    /// overlayHudDom「深渊诅咒接上协同门控」：有标签但当前为 0，靠协同亮出来；缺标签整侧隐藏，
     /// 协同不得凭空造一个 0。
     #[test]
     fn abyssal_curse_synergy_gate_needs_the_tag() {
@@ -1983,7 +1967,7 @@ mod tests {
 
     /* ───────────── sharedModules.test.ts「IR-G3-02」 ───────────── */
 
-    /// IR-G3-02 ②：每个计数器恰好登记一条规格——全 Always、深渊诅咒有标签、连击与奥秘触发有数时，我方 57 枚按 id 表
+    /// 每个计数器恰好登记一条规格——全 Always、深渊诅咒有标签、连击与奥秘触发有数时，我方 57 枚按 id 表
     /// 顺序一枚不缺，对手侧 54 枚（去掉单例与对手不可得的三项）。
     #[test]
     fn every_counter_id_has_exactly_one_badge_under_always() {
@@ -2443,7 +2427,7 @@ mod tests {
     }
 
     /// `card-support-questions.md` Q17 第 3 批：死亡之翼减费写“-n”，葛拉卡与基尔加丹写“+n/+n”；友方攻击、野兽进场、对角色施法只在本侧有对应卡时
-    /// 自动显示。连击在补充事实拿不准（缺省）时不显示（CDB-2）。
+    /// 自动显示。连击在补充事实拿不准（缺省）时不显示。
     #[test]
     fn q17_batch_three_badges() {
         use SpecialCounterId as C;
@@ -2624,8 +2608,8 @@ mod tests {
         assert!(find(&b, C::TwoMana, OPP).is_none());
     }
 
-    /// 标签 / 悬停详情 / 小节：标签恒 `counter.<id>`，详情 = `标签 · 数值` 换行接 `counterTip.<id>`
-    /// （TS `counterBadgeTitle`）；字典缺解释时解释段为空串（不显示键名）。
+    /// 标签 / 悬停详情 / 小节：标签恒 `counter.<id>`，详情 = `标签 · 数值` 换行接 `counterTip.<id>`；
+    /// 字典缺解释时解释段为空串（不显示键名）。
     #[test]
     fn label_tip_and_tone_of_a_badge() {
         let dict = [

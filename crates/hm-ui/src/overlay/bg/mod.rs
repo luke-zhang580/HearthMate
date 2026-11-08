@@ -1,4 +1,4 @@
-//! O-05 战棋面板（WASM 批 5，包 w5-bg）：`#bg-panel` 整块，全屏悬浮层与独立战棋窗（`?panel=bg`）共用一份 DOM。
+//! O-05 战棋面板：`#bg-panel` 整块，全屏悬浮层与独立战棋窗（`?panel=bg`）共用一份 DOM。
 //!
 //! 平移 TS `overlayBg.ts` + `overlayBg/{main,pool,combat,session,pins,state}.ts`（约 1 450 行）。判定与拼句全在宿主：
 //! `AppState.bgPanel`（[`BgPanelVM`]，`hm_core::bg::panel` 产出），本模块只读它与原样数据（`bg` 英雄 / 阵容 / 异常 / 饰品、
@@ -12,7 +12,7 @@
 //! `combat`（「上次战斗」）、`session`（今日战棋一行）、`pool`（随从池）、`pins`（置顶命令 `bg-pin` 与置顶操作条）、
 //! `tiles`（随从池行卡图懒加载）。
 //!
-//! 更新粒度（WASM-BRIEF-w4 §5.5）：每块内容各有自己的 `Memo`（内容不变不通知），结构（行集合）与行内数值分开——
+//! 更新粒度：每块内容各有自己的 `Memo`（内容不变不通知），结构（行集合）与行内数值分开——
 //! 血线只改两条 `points` 与图例文本、英雄血量只改各行 `.hp`（头部胶囊以整枚为键，金币变了换掉那一枚），
 //! 不再像 TS 那样按指纹整建 `#bg-main`（因此也不再需要 TS 的 `restoreScrollTop`：节点不整块换新，滚动位置不被钳回 0）。
 //! 面板根节点的 `style` 归落位引擎（`bind_panel`），本模块不写。
@@ -58,7 +58,7 @@ struct BgView {
     combat_collapsed: RwSignal<bool>,
 }
 
-/// 战棋面板（TS `renderBgPanel`）：整块 `#bg-panel`，静态骨架同 `overlay.html` 2407–2492 行。
+/// 战棋面板：整块 `#bg-panel`，静态骨架同 `overlay.html` 2407–2492 行。
 ///
 /// 内容只在面板该出时渲染（TS 不在显示时根本不调 `renderBgPanel`）：全屏层看 `overlay.panels.bg`、独立战棋窗看
 /// `overlay.solo.bg`、别的独立面板窗里恒不出（`OverlayCtx::panel_live`）；根节点 class（含显隐与热键收起）一律交给
@@ -79,7 +79,7 @@ pub(crate) fn BgPanel() -> AnyView {
         race: RwSignal::new(None),
         combat_collapsed: RwSignal::new(true),
     };
-    // 告警行（TS `renderBgAlert`，IR-F-07）：三条已由宿主排好，形状同卡组面板告警行。用 Memo（审计 R-8）：
+    // 告警行：三条已由宿主排好，形状同卡组面板告警行。用 Memo：
     // 每帧金币 / 血量变了告警没变时等值不通知，`AlertLine` 不再每帧克隆一份再比
     let alerts = Memo::new(move |_| {
         if !show.get() {
@@ -165,7 +165,7 @@ fn lock_badges(tr: Tr) -> impl IntoView {
     }
 }
 
-/* ───────────────────────── 头部胶囊（TS `renderBgSub`） ───────────────────────── */
+/* ───────────────────────── 头部胶囊 ───────────────────────── */
 
 /// 胶囊的 class（TS `sub-chip ${cls}`）。
 const fn sub_chip_class(kind: BgSubChipKind) -> &'static str {
@@ -370,7 +370,7 @@ impl BoardCard {
         }
     }
 
-    /// 「上次战斗」列里的行：右侧是身材（TS `bgCombatAtkHp`）。
+    /// 「上次战斗」列里的行：右侧是身材。
     fn with_stats(c: &BgBoardCardVM) -> Self {
         Self {
             right: atk_hp(c.atk, c.health),
@@ -390,7 +390,7 @@ impl BoardCard {
     }
 }
 
-/// 身材「攻/血」（TS `bgCombatAtkHp`）：两项都有才写，否则空串。原样拼数字，不是宿主口径。
+/// 身材「攻/血」：两项都有才写，否则空串。原样拼数字，不是宿主口径。
 fn atk_hp(atk: Option<i64>, health: Option<i64>) -> String {
     match (atk, health) {
         (Some(a), Some(h)) => format!("{a}/{h}"),
@@ -427,7 +427,7 @@ where
 /// 一行英雄的宿主数据：原样行 `bg.heroes[ix]` + 派生行 `bgPanel.heroes[ix]`（逐下标对齐）。
 type HeroSrc = (BgHeroVM, BgHeroRowVM);
 
-/// 英雄行与交手阵容各读本行的哪一半（r15-ovl-perf-s2）：[`hero_src`] 只比较、只克隆这一半，另一半留缺省。改前两块都
+/// 英雄行与交手阵容各读本行的哪一半：[`hero_src`] 只比较、只克隆这一半，另一半留缺省。改前两块都
 /// 每帧整份比较两份行（含阵容快照里的全部卡牌），不带阵容的行也照比。两半合起来正好是两份行的全部字段（用例锁）。
 #[derive(Clone, Copy, Debug, PartialEq)]
 enum HeroPart {
@@ -438,7 +438,7 @@ enum HeroPart {
 }
 
 /// 上一份的这一半与本帧相同（借用上比较，不克隆）。本帧两份行穷尽解构（不带 `..`）：两份行加了字段这里编不过，逼着
-/// 决定新字段归哪一半、并写进比较（NEW-r15a-ovl-perf-1-05；[`take_part`] 同）。
+/// 决定新字段归哪一半、并写进比较（[`take_part`] 同）。
 fn same_part(part: HeroPart, (ph, pr): &HeroSrc, h: &BgHeroVM, r: &BgHeroRowVM) -> bool {
     let BgHeroVM {
         hero_card_id,
@@ -544,7 +544,7 @@ fn take_part(part: HeroPart, h: &BgHeroVM, r: &BgHeroRowVM) -> HeroSrc {
     }
 }
 
-/// [`hero_src`] 的一步（r15-ovl-perf-rows）：这一半在借用上与上一份比较，相等就原样留下（不克隆、不通知），不等才克隆。
+/// [`hero_src`] 的一步：这一半在借用上与上一份比较，相等就原样留下（不克隆、不通知），不等才克隆。
 fn hero_step(
     part: HeroPart,
     prev: Option<Option<HeroSrc>>,
@@ -652,7 +652,7 @@ mod tests {
         assert_eq!(BoardCard::with_stats(&card).row_data().right, "3/4");
     }
 
-    /// r15-ovl-perf-rows：一行英雄的两份行在借用上比较——相等不克隆、不通知；任一份变了、行出现 / 消失才通知。
+    /// 一行英雄的两份行在借用上比较——相等不克隆、不通知；任一份变了、行出现 / 消失才通知。
     #[test]
     fn hero_step_skips_equal_rows() {
         let h = BgHeroVM {
@@ -725,7 +725,7 @@ mod tests {
         (h, r)
     }
 
-    /// r15-ovl-perf-s2：两半合起来正好是两份行的全部字段——英雄行一半不含阵容、阵容一半只含阵容；各自只在自己那一半变了时通知。
+    /// 两半合起来正好是两份行的全部字段——英雄行一半不含阵容、阵容一半只含阵容；各自只在自己那一半变了时通知。
     #[test]
     fn hero_parts_split_the_rows_exactly() {
         let (h, r) = full_hero();
@@ -778,7 +778,7 @@ mod tests {
         assert!(same_part(HeroPart::Board, &board, &h, &r));
     }
 
-    /// NEW-r15a-ovl-perf-1-05：逐字段变异——两份行每次只改一个字段，`same_part` 的结论都等于「`take_part` 前后两份
+    /// 逐字段变异——两份行每次只改一个字段，`same_part` 的结论都等于「`take_part` 前后两份
     /// 相等」，且正好一半察觉（每个字段归且只归一半）。变异表覆盖全部线上字段（按序列化后的键数核对：加字段漏写变异
     /// 用例会失败）。
     #[test]

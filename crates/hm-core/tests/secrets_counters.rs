@@ -1,5 +1,5 @@
 //! 奥秘助手与新机制计数器（2026-09-23 改进计划 WP-1C：B2-03 / 04 / 05 / 11 / 12 / 14 / 15 /
-//! 17 / 20 / 21、A1-05）。
+//! 17 / 20 / 21）。
 //!
 //! 每条先按旧行为写成红测再修绿。区移动经 [`PowerLogParser`] 产生后喂 [`Tracker`]；
 //! 其它事件（回合 / 揭示 / 发现 / 标签 / 元信息）仍可直接构造。牵涉解析器转发的条目
@@ -19,7 +19,7 @@ use std::path::PathBuf;
 const TEST_STANDARD_SETS: [&str; 2] = ["CORE", "TIME_TRAVEL"];
 const TEST_ARENA_SETS: [&str; 2] = ["CORE", "REVENDRETH"];
 
-/// IR-G2-05：手抄的 `TinyDb`（按格式裁剪奥秘池：职业匹配、`VANILLA` 只在经典出、竞技场按
+/// 手抄的 `TinyDb`（按格式裁剪奥秘池：职业匹配、`VANILLA` 只在经典出、竞技场按
 /// 系列白名单）改用共用替身 `hm_core::test_support::MapCardsDb`——`SecretPoolRule::ByClassAndFormat`
 /// 就是给这份逐职业 / 逐赛制的奥秘池过滤逻辑加的三态开关。其余方法用缺省值：`is_standard_set`
 /// 原逐 set 判定（只认 `TEST_STANDARD_SETS`）在 hm-core 内部没有任何调用点（唯二调用方
@@ -1010,7 +1010,7 @@ fn a1_05_own_quest_trigger_does_not_mark_the_play() {
     );
 }
 
-/// 对照：对手奥秘在我方 PLAY 块里 TRIGGER，照旧打标记（CR-46）。
+/// 对照：对手奥秘在我方 PLAY 块里 TRIGGER，照旧打标记。
 #[test]
 fn a1_05_opponent_secret_trigger_still_marks_the_play() {
     let events = parse(&quest_log(50));

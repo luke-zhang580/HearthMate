@@ -5,7 +5,7 @@
 //! 反馈口径照 TS：设置写入失败 `settings.saveFailed` err toast；打开目录 / 导出诊断包失败 err toast；
 //! 按钮 loading 态只切 `.is-loading` + `disabled`（不量宽写 `min-width`，同 `pages/deck.rs`）。
 //! 命令失败（桥拒绝 / 回包解不开）一律先 [`bridge::report_error`] 落宿主日志，再按 TS 给反馈；写设置 / 切模式的
-//! 失败信封（`ok: false`）同样落日志（[`report_refused`]，NEW-hmui-b2-01）。
+//! 失败信封（`ok: false`）同样落日志（[`report_refused`]）。
 
 use hm_contract::ipc::{IpcReply, SetUiModeRequest, UiModeSource};
 use hm_contract::types::{StatusActionKind, StatusActionVM, StatusPageRowVM, StatusTone, UiText};
@@ -52,13 +52,13 @@ const RECHECK_LOG_CONFIG: &str = "recheck-log-config";
 const REFRESH_CARDS: &str = "refresh-cards";
 const EXPORT_DIAGNOSTICS: &str = "export-diagnostics";
 
-/// `settings.saveFailed`（TS `SAVE_FAILED`）。
+/// `settings.saveFailed`。
 fn save_failed(tr: Tr) -> String {
     tr.now()
         .text_or("settings.saveFailed", "Failed to save setting")
 }
 
-/// `set-ui-mode` 写失败 toast 的文案键，照 TS 两个入口各自的写法（LOG-r13 §6.2）：设置页模式开关（`writeUiMode` →
+/// `set-ui-mode` 写失败 toast 的文案键，照 TS 两个入口各自的写法：设置页模式开关（`writeUiMode` →
 /// `writeSettings`）是 `toast.settingFailed`，首启第 5 步（`applyUiMode` → `writeSetting`）是 `settings.saveFailed`。
 fn ui_mode_failed_key(source: UiModeSource) -> &'static str {
     match source {
@@ -113,7 +113,7 @@ async fn call_reply<T>(
     res
 }
 
-/// 失败信封（`{ ok: false, error }`）也落宿主日志（NEW-hmui-b2-01）：诊断包里要看得出「写入被宿主拒了」，
+/// 失败信封（`{ ok: false, error }`）也落宿主日志：诊断包里要看得出「写入被宿主拒了」，
 /// 与桥失败同一条 `renderer_log` 通道，原因码记成拒绝文本。
 pub(crate) fn report_refused(name: &str, code: Option<&str>) {
     bridge::report_error(
@@ -202,7 +202,7 @@ fn dispatch(action: &StatusActionVM) -> Dispatch {
         }),
         StatusActionKind::OpenAbout => Dispatch::OpenAbout,
         StatusActionKind::OpenArchetypes => Dispatch::OpenArchetypes,
-        // 侧车「重试」：关掉再打开，触发宿主重新附加（TS `retryMemoryReader`）
+        // 侧车「重试」：关掉再打开，触发宿主重新附加
         StatusActionKind::RetryMemoryReader => Dispatch::Write(vec![
             json!({ "memoryReaderEnabled": false }),
             json!({ "memoryReaderEnabled": true }),
@@ -258,7 +258,7 @@ pub(crate) fn action_button(
 
 /* ───────────────────────── 结论条常驻按钮 ───────────────────────── */
 
-/// 「刷新卡牌数据」（TS `runRefreshCards`）：`#btn-refresh-cards` 转圈；本次下载失败 / 桥拒绝时 err toast。
+/// 「刷新卡牌数据」：`#btn-refresh-cards` 转圈；本次下载失败 / 桥拒绝时 err toast。
 pub(crate) fn refresh_cards(env: Env) {
     let busy = env.refresh_busy;
     if busy.get_untracked() {
@@ -271,7 +271,7 @@ pub(crate) fn refresh_cards(env: Env) {
         busy.set(false);
         let short = match res {
             Ok(IpcReply::Data(())) => return,
-            // r13 b2-09：本次强制下载失败时宿主回失败信封（带短因 `IpcResult.reason`）。r13 曾同 TS 只落日志不 toast；
+            // 本次强制下载失败时宿主回失败信封（带短因 `IpcResult.reason`）。r13 曾同 TS 只落日志不 toast；
             // 真机验收 M26（用户 10-08 裁定：显示宿主给的短因）起弹「卡牌数据加载失败：短因」，通用短因换 toast 措辞
             // （不带「悬停查看详情」，见 [`ui_text::failed_why_text`]）
             Ok(IpcReply::Failed(failed)) => {
@@ -325,7 +325,7 @@ fn refresh_failed_text(
     })
 }
 
-/// 「导出诊断包」（TS `runExportDiagnostics`）：成功给出落地目录；取消不提示。
+/// 「导出诊断包」：成功给出落地目录；取消不提示。
 pub(crate) fn export_diagnostics(env: Env) {
     let busy = env.diag_busy;
     if busy.get_untracked() {
@@ -409,8 +409,8 @@ async fn open_dir(
     toast(ToastKind::Err, error);
 }
 
-/// 预览开关的补丁（TS `previewTogglePatch`）：`settings` = 当前帧的（总开关, 预览）；总开关关着时一次写两键
-/// （「启用并预览」，IR2-G-12），否则翻转预览；首帧前当作打开。
+/// 预览开关的补丁：`settings` = 当前帧的（总开关, 预览）；总开关关着时一次写两键
+/// （「启用并预览」），否则翻转预览；首帧前当作打开。
 fn preview_patch(settings: Option<(bool, bool)>) -> Value {
     match settings {
         Some((false, _)) => json!({ "overlayEnabled": true, "overlayPreview": true }),
@@ -419,7 +419,7 @@ fn preview_patch(settings: Option<(bool, bool)>) -> Value {
     }
 }
 
-/// 预览开关（TS `runTogglePreview`）。
+/// 预览开关。
 pub(crate) fn toggle_preview(env: Env) {
     let busy = env.preview_busy;
     if busy.get_untracked() {
@@ -439,7 +439,7 @@ pub(crate) fn toggle_preview(env: Env) {
 
 /* ───────────────────────── 修复动作 ───────────────────────── */
 
-/// 「重新选择」安装目录（TS `repickHsPath`）：与设置页「浏览…」同一条命令，结果走 toast。
+/// 「重新选择」安装目录：与设置页「浏览…」同一条命令，结果走 toast。
 async fn repick_hs_path(tr: Tr) {
     let res = call(PICK_HS_DIR, Value::Null, crate::tree_de::pick_hs_dir).await;
     let dict = tr.now();
@@ -475,7 +475,7 @@ async fn repick_hs_path(tr: Tr) {
     }
 }
 
-/// 「我已重启 / 重试」（TS `recheckStatus`）：当场重探 log.config，再取一份最新快照看结论。
+/// 「我已重启 / 重试」：当场重探 log.config，再取一份最新快照看结论。
 ///
 /// 写失败与否看快照里 `status.page` 的 `st-logconfig` 行：宿主只在 `hs.logConfigError` 有值时给 err 档，toast 的文案
 /// 与该行 `.v` 相同（`logConfig.error{err}`，短因由宿主判定）。重新渲染整页不用手动触发：宿主重探后已广播新帧。
@@ -522,10 +522,10 @@ fn snapshot_row(snapshot: &Value, id: &str) -> Option<StatusPageRowVM> {
         .and_then(|row| crate::tree_de::status_row(row).ok())
 }
 
-/// log.config 的缺省位置：回包没带路径时（非 Windows 宿主）给用户看的写法（TS `LOG_CONFIG_PATH_HINT`）。
+/// log.config 的缺省位置：回包没带路径时（非 Windows 宿主）给用户看的写法。
 const LOG_CONFIG_PATH_HINT: &str = "%LOCALAPPDATA%\\Blizzard\\Hearthstone\\log.config";
 
-/// 「复制配置」（TS `copyLogConfig`）：向宿主要所需配置全文与路径，放进剪贴板并告诉用户粘贴到哪。
+/// 「复制配置」：向宿主要所需配置全文与路径，放进剪贴板并告诉用户粘贴到哪。
 async fn copy_log_config(tr: Tr) {
     let reply = match call_reply(
         RECHECK_LOG_CONFIG,
@@ -566,16 +566,15 @@ struct UiModeArgs {
 }
 
 /// 切界面模式（首启第 5 步 TS `applyUiMode`；批 3 设置页模式开关 `writeUiMode` 也走这里）：宿主在设置串行闸下拼补丁、
-/// 按到达序写（宿主报告 §1.5）。入参由 `pages::counter_pending::ui_mode_request` 拼——计数器待确认层随请求带上
-/// （IR-E-22），首启另带本会话已发出、未回流的第 4 步落盘（TS `markedPreview`）。返回是否写成（设置页据此决定模式预览撤不撤，
-/// r13 w3-settings-write ①）。
+/// 按到达序写。入参由 `pages::counter_pending::ui_mode_request` 拼——计数器待确认层随请求带上，
+/// 首启另带本会话已发出、未回流的第 4 步落盘。返回是否写成（设置页据此决定模式预览撤不撤）。
 pub(crate) async fn set_ui_mode(tr: Tr, payload: SetUiModeRequest) -> bool {
     let failed_key = ui_mode_failed_key(payload.source);
     let args = UiModeArgs { payload };
     let res = bridge::cmd_reply_with(SET_UI_MODE, &args, crate::tree_de::set_ui_mode).await;
     match res {
         Ok(IpcReply::Data(reply)) => {
-            // 「恢复上次设置」快照放不下：这次不可回滚，要让用户知道（TS `toast.snapshotTooLarge`）
+            // 「恢复上次设置」快照放不下：这次不可回滚，要让用户知道
             if reply.snapshot_skipped {
                 toast(
                     ToastKind::Warn,
@@ -785,7 +784,7 @@ mod tests {
     }
 
     /// `set-ui-mode` 的具名参数包一层 `payload`（`IPC_ARG_NAMES['set-ui-mode'] = ['payload']`，宿主
-    /// `parse_set_ui_mode` 读的就是这一层），计数器待确认层原样在里面（IR-E-22）。
+    /// `parse_set_ui_mode` 读的就是这一层），计数器待确认层原样在里面。
     #[test]
     fn ui_mode_args_wrap_the_request_in_payload() {
         use hm_contract::ipc::{CounterModeOverride, CounterSide, UiModeSource};
@@ -841,7 +840,7 @@ mod tests {
         assert!(!err_text(&d, &BridgeError::NoHost).is_empty());
     }
 
-    /// LOG-r13 §6.2：`set-ui-mode` 写失败 toast 照 TS 分入口——设置页模式开关 `toast.settingFailed`（`writeSettings`），
+    /// `set-ui-mode` 写失败 toast 照 TS 分入口——设置页模式开关 `toast.settingFailed`（`writeSettings`），
     /// 首启第 5 步 `settings.saveFailed`（`writeSetting`）。
     #[test]
     fn ui_mode_write_failure_toast_key_follows_ts() {

@@ -1,10 +1,10 @@
-//! 第十二轮 L14（复审 H-151）：畸形的 `TAG_SCRIPT_DATA_NUM_1` 不当数值。
+//! 第十二轮 L14：畸形的 `TAG_SCRIPT_DATA_NUM_1` 不当数值。
 //!
 //! 解析器把构筑里畸形的 `TAG_SCRIPT_DATA_NUM_1`（整数之外的写法，如 `5x`）记成 −1 作废观测（`log/power.rs` 的
 //! `entity_tag_value`，LOG-04）；tracker 消费侧统一经 `constructed.rs` 的 `script_num` 把负值读成 `None`，并把该
 //! 实体 / 控制者记成**作废标记**（账上值 `None`，区别于「没见过」的无键）：深渊诅咒、死亡之翼减费、葛拉卡、
 //! 基尔加丹的计数器回「不知道」——既不是 −1，也不是旧值，也不是「没见过」的 0——徽章任何模式（含 Always）都不出，
-//! 直到下一次正常观测恢复（U-7）。死亡之翼按附魔实体记、取本侧之和：任一张作废整侧的和都不知道。
+//! 直到下一次正常观测恢复。死亡之翼按附魔实体记、取本侧之和：任一张作废整侧的和都不知道。
 //! `TAG_SCRIPT_DATA_NUM_2` 解析器不做严格解析，负值只会以字面 `-1` 出现，消费侧同一口径。
 //!
 //! 阿沙隆的两格进化（`TLC_229t14e` 的 `NUM_1/2`）同口径：作废的那格记 −1，本侧名单整枚「不知道」；效果进度
@@ -514,7 +514,7 @@ fn effect_progress_is_unknown_after_a_malformed_observation() {
         t.cs.script_data_invalid.contains(&(500, 1)),
         "记成（实体, NUM_1）的作废标记"
     );
-    // 同实体正常的 NUM_2 不清 NUM_1 的作废标记（复审 H-164）
+    // 同实体正常的 NUM_2 不清 NUM_1 的作废标记
     log(&mut t, &mut p, "@500 TAG_SCRIPT_DATA_NUM_2=1");
     assert!(t.cs.script_data_invalid.contains(&(500, 1)));
     assert_eq!(

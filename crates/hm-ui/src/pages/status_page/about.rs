@@ -1,4 +1,4 @@
-//! 「关于」对话框（F2-14；TS `ui/about.ts` 的 `openAbout`）。
+//! 「关于」对话框。
 //!
 //! 入口：状态页修复动作 `openAbout`（侧车偏移可疑）、侧栏版本号、更新横幅「查看」。经说明框
 //! `feedback::show_info`（壳挂的 `dialog#hm-info`）打开；正文结构与 TS 逐元素相同：`p.about-version` →
@@ -19,7 +19,7 @@ use crate::feedback::{show_info, toast, InfoAction, InfoBody, ToastKind};
 use crate::i18n::I18n;
 use crate::pages::go_settings;
 
-/// 数据来源与授权（D-11，顺序即显示顺序；TS `ABOUT_SOURCE_KEYS`）。
+/// 数据来源与授权（顺序即显示顺序；TS `ABOUT_SOURCE_KEYS`）。
 const ABOUT_SOURCE_KEYS: [&str; 6] = [
     "about.source.cards",
     "about.source.relatedCards",
@@ -29,7 +29,7 @@ const ABOUT_SOURCE_KEYS: [&str; 6] = [
     "about.source.blizzard",
 ];
 
-/// 回落用的版本号：帧里的 `hs.appVersion`（TS `fallbackVersion`）。
+/// 回落用的版本号：帧里的 `hs.appVersion`。
 fn fallback_version(ctx: AppCtx) -> String {
     ctx.state.with_untracked(|s| {
         s.as_deref()
@@ -40,7 +40,7 @@ fn fallback_version(ctx: AppCtx) -> String {
     })
 }
 
-/// 打开「关于」（TS `openAbout`）：宿主取不到信息时按帧里的版本号降级出框，其余标「—」。
+/// 打开「关于」：宿主取不到信息时按帧里的版本号降级出框，其余标「—」。
 pub(crate) fn open_about(ctx: AppCtx) {
     spawn_local(async move {
         let info = match bridge::cmd_reply_with(
@@ -174,7 +174,7 @@ fn show(ctx: AppCtx, info: &AboutInfo) {
                 &info.logs_dir,
                 "logs",
             ));
-            // IR-G3-04：许可证 / 第三方声明入口
+            // 许可证 / 第三方声明入口
             body.push(dir_row(
                 body,
                 &dict,

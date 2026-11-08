@@ -3969,7 +3969,7 @@ impl PowerLogParser {
         // B001 keep_fill：只认 PLAY 首次正目标，之后的 CARD_TARGET 改写与清零一律忽略，
         // 这一点与 Firestone 19.3.2 一致。块头 `Target=0` 或缺省时允许第一次正 CARD_TARGET
         // 补全，是本仓库保留的口径（Firestone 只读 `parentAction.Target`）。
-        // 尚无正目标时遇到畸形值（`target` 为 `None`），本次目标按未知处理（U-7）。
+        // 尚无正目标时遇到畸形值（`target` 为 `None`），本次目标按未知处理。
         if frame.play_target_conflicted || frame.target_entity_id == target {
             return;
         }

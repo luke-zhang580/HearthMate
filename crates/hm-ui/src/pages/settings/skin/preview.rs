@@ -60,7 +60,7 @@ pub(super) fn SkinPreview() -> AnyView {
         input.with(|i| {
             floor.map_or_else(
                 || vm.with(|v| v.panel_alpha.unwrap_or(i.opacity)),
-                // 不用 clamp：下界不是常量时它的断言消息会把 f64 Debug 链进主窗包（W-7）
+                // 不用 clamp：下界不是常量时它的断言消息会把 f64 Debug 链进主窗包
                 |floor| i.opacity.max(floor).min(1.0),
             )
         })

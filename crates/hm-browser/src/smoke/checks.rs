@@ -297,7 +297,7 @@ pub const CHECKS: &[Check] = &[
         needs_settings_schema: false,
         run: CheckFn::W16,
     },
-    // r15 删 TS 前补锁（tsport-b）：TS 用例删掉后仍出货的 boot.js 与主窗样式 UI10 兜底（见 [`super::tsport_b`]）
+    // r15 删 TS 前补锁：TS 用例删掉后仍出货的 boot.js 与主窗样式 UI10 兜底（见 [`super::tsport_b`]）
     Check {
         id: "TSPORT-B-01",
         title: "hm-ui boot.js 首屏预写皮肤（R13-X2）：主窗包在 import 胶水 JS 之前按缓存预写 <html>（白名单 / ≤200 字 / meta）；关闭 / 损坏 / 存储不可用 / 悬浮层包静默跳过，都照常 init",
@@ -409,7 +409,7 @@ pub const CHECKS: &[Check] = &[
         needs_settings_schema: false,
         run: CheckFn::W30,
     },
-    // r15d d-twitch：出货包没有 Twitch 应用 ID 时设置页不露「连接 Twitch」（见 [`super::wmain`]）
+    // 出货包没有 Twitch 应用 ID 时设置页不露「连接 Twitch」（见 [`super::wmain`]）
     Check {
         id: "A10-W-31",
         title: "WASM 主窗「连接 Twitch」按宿主应用 ID 显隐（r15d d-twitch）：twitch-auth 回包标未配置时整块不在、手工令牌行照旧；标已配置时块在、排在手工令牌行之前",
@@ -718,7 +718,7 @@ impl Smoke {
         }
     }
 
-    /// r15 删 TS 前补锁（tsport-b）与切默认 WASM 悬浮层前补的场景（A10-W-17 ~ 30）及其后的主窗场景（A10-W-31）：从 [`Self::run_check`] 拆出来，
+    /// r15 删 TS 前补锁与切默认 WASM 悬浮层前补的场景（A10-W-17 ~ 30）及其后的主窗场景：从 [`Self::run_check`] 拆出来，
     /// 压住单个 match 的认知复杂度（clippy cognitive_complexity 上限 40）。
     async fn run_late_check(&self, which: CheckFn) -> R<Outcome> {
         match which {
@@ -834,7 +834,7 @@ impl Smoke {
         tab.settle(300).await
     }
 
-    /* ───────── H-95 ───────── */
+    /* ────────────────── */
     /// 同一份首页帧开两次：默认替身给 `core.Channel`，场景 `status-ok-events` 不给。两次都经 `__HM_MOCK__.patchState`
     /// 推一帧改卡组名，等首页卡组卡换字，再数订阅与回执——回执只在 Channel 路径发，回落事件时一条都不该有。
     async fn stream_transport(&self) -> R<Outcome> {
@@ -876,7 +876,7 @@ impl Smoke {
         ))
     }
 
-    /* ───────── IR-H-01 ───────── */
+    /* ────────────────── */
     /// 对话框真的居中（量对话框在视口里的几何位置，不看样式表怎么写）。
     async fn h01(&self) -> R<Outcome> {
         self.with_page("modal", OpenOpts::main(1280, 800, "zh-CN"), async |tab: &Tab| {
@@ -895,7 +895,7 @@ impl Smoke {
         .await
     }
 
-    /* ───────── IR-H-02 ───────── */
+    /* ────────────────── */
     /// 结论条的换行与截断，与 [`Self::e01`] 分工：
     /// 这里量文案不越出卡片、图标与文案同一行；[`Self::e01`] 量文案两行截断（-webkit-box + line-clamp 2 + overflow hidden）、
     /// overflow-wrap:anywhere 的计算值、按钮行先折到文案下方且贴右，并另加一例无断点超长原因。
@@ -916,7 +916,7 @@ impl Smoke {
         .await
     }
 
-    /* ───────── IR2-E-01 ───────── */
+    /* ────────────────── */
     async fn e01(&self) -> R<Outcome> {
         let cases: [(&str, &str, i64, i64); 8] = [
             ("status-ok", "zh-CN", 820, 600),
@@ -976,7 +976,7 @@ impl Smoke {
         ))
     }
 
-    /* ───────── IR2-E-02 ───────── */
+    /* ────────────────── */
     /// 竞技场职业梯队窄列：量职业名不截断、细条宽在 32–100px、行内容不溢出行盒（细条可收缩、有下限，职业名不收缩）。
     async fn e02(&self) -> R<Outcome> {
         let mut detail = Vec::new();
@@ -1055,7 +1055,7 @@ impl Smoke {
         ))
     }
 
-    /* ───────── IR-E2-03 ───────── */
+    /* ────────────────── */
     async fn e203(&self) -> R<Outcome> {
         let tables = [
             (
@@ -1122,7 +1122,7 @@ impl Smoke {
         ))
     }
 
-    /* ───────── IR-E2-02 ───────── */
+    /* ────────────────── */
     /// 数值真的贴列右缘（量数值文字与列的几何，不看样式表怎么写）。
     async fn e202(&self) -> R<Outcome> {
         self.with_page("matches-table", OpenOpts::main(1280, 900, "zh-CN"), async |tab: &Tab| {
@@ -1148,7 +1148,7 @@ impl Smoke {
         .await
     }
 
-    /* ───────── IR-E2-04 ───────── */
+    /* ────────────────── */
     async fn e204(&self) -> R<Outcome> {
         self.with_page("matches-export", OpenOpts::main(1000, 700, "en-US"), async |tab: &Tab| {
             Self::goto_tab(tab, "matches").await?;
@@ -1174,7 +1174,7 @@ impl Smoke {
         .await
     }
 
-    /* ───────── IR2-E-07 ───────── */
+    /* ────────────────── */
     async fn e07(&self) -> R<Outcome> {
         let mut detail = Vec::new();
         for lang in ["zh-CN", "en-US"] {
@@ -1220,7 +1220,7 @@ impl Smoke {
         ))
     }
 
-    /* ───────── IR2-E-04 ───────── */
+    /* ────────────────── */
     async fn e04(&self) -> R<Outcome> {
         self.with_page("settings-expert", OpenOpts::main(1280, 800, "zh-CN"), async |tab: &Tab| {
             Self::goto_tab(tab, "settings").await?;
@@ -1256,7 +1256,7 @@ impl Smoke {
         .await
     }
 
-    /* ───────── IR2-E-31 ───────── */
+    /* ────────────────── */
     async fn e31(&self) -> R<Outcome> {
         self.with_page("settings-expert", OpenOpts::main(1280, 800, "en-US"), async |tab: &Tab| {
             Self::goto_tab(tab, "settings").await?;
@@ -1286,7 +1286,7 @@ impl Smoke {
         .await
     }
 
-    /* ───────── IR2-E-05 ───────── */
+    /* ────────────────── */
     async fn e05(&self) -> R<Outcome> {
         self.with_page("settings-expert", OpenOpts::main(1000, 700, "zh-CN"), async |tab: &Tab| {
             Self::goto_tab(tab, "settings").await?;
@@ -1307,7 +1307,7 @@ impl Smoke {
         .await
     }
 
-    /* ───────── IR2-E-08 ───────── */
+    /* ────────────────── */
     async fn e08(&self) -> R<Outcome> {
         let mut detail = Vec::new();
         for lang in ["zh-CN", "en-US"] {
@@ -1344,7 +1344,7 @@ impl Smoke {
         ))
     }
 
-    /* ───────── IR2-E-24 ───────── */
+    /* ────────────────── */
     async fn e24(&self) -> R<Outcome> {
         self.with_page("matches-mixed", OpenOpts::main(1000, 700, "en-US"), async |tab: &Tab| {
             Self::goto_tab(tab, "matches").await?;
@@ -1385,7 +1385,7 @@ impl Smoke {
         .await
     }
 
-    /* ───────── IR2-E-43 ───────── */
+    /* ────────────────── */
     async fn e43(&self) -> R<Outcome> {
         self.with_page("decklib-long", OpenOpts::main(820, 600, "zh-CN"), async |tab: &Tab| {
             Self::goto_tab(tab, "decklib").await?;
@@ -1483,7 +1483,7 @@ impl Smoke {
         ))
     }
 
-    /* ───────────── 悬浮层几何（IR2 r7-overlay） ───────────── */
+    /* ───────────── 悬浮层几何（IR2） ───────────── */
 
     /// 逐个视口开悬浮层页、量一次，汇总成 `{ pass, detail }`。
     async fn overlay_cases(
@@ -1552,7 +1552,7 @@ impl Smoke {
         Ok((pass, J::Arr(detail)))
     }
 
-    /* ───────── IR2-F-02 ───────── */
+    /* ────────────────── */
     async fn f02(&self) -> R<Outcome> {
         let cases: Vec<OvlCase> = [(1280, 800), (1366, 768), (1920, 1080), (2560, 1080)]
             .into_iter()
@@ -1596,7 +1596,7 @@ impl Smoke {
         ))
     }
 
-    /* ───────── IR2-F-03 ───────── */
+    /* ────────────────── */
     async fn f03(&self) -> R<Outcome> {
         let views = [
             (1920, 1080, 1.6),
@@ -1659,7 +1659,7 @@ impl Smoke {
         ))
     }
 
-    /* ───────── IR2-F-04 ───────── */
+    /* ────────────────── */
     async fn f04(&self) -> R<Outcome> {
         let mut big = OvlCase::new("ovl-mulligan", 1920, 1080);
         big.label = Some("s1.4".to_owned());
@@ -1709,7 +1709,7 @@ impl Smoke {
         ))
     }
 
-    /* ───────── IR2-F-05 ───────── */
+    /* ────────────────── */
     async fn f05(&self) -> R<Outcome> {
         let cases = [
             OvlCase::new("ovl-constructed", 1366, 768),
@@ -1752,7 +1752,7 @@ impl Smoke {
         ))
     }
 
-    /* ───────── IR2-F-06 ───────── */
+    /* ────────────────── */
     async fn f06(&self) -> R<Outcome> {
         let cases: Vec<OvlCase> = ["ovl-mulligan", "ovl-waiting", "ovl-constructed"]
             .into_iter()
@@ -2022,7 +2022,7 @@ fn frame_reasons(r: &J) -> Vec<String> {
     out
 }
 
-/// IR2-E-01：结论条文案的可见性与预览入口的位置（页面里执行）。
+/// 结论条文案的可见性与预览入口的位置（页面里执行）。
 const READ_HERO_LEAD: &str = r"(() => {
     const hero = document.querySelector('.status-hero');
     const lead = document.getElementById('status-hero-lead');
@@ -2278,7 +2278,7 @@ fn judge_hero(scenario: &str, m: &J) -> (bool, J) {
     )
 }
 
-/* ───────────── IR-E2-03：表头 sticky ───────────── */
+/* ───────────── 表头 sticky ───────────── */
 
 /// 读当前滚动位置下表头 / 页头 / 行的几何（run.mjs `readSticky`）
 async fn read_sticky(tab: &Tab, table: &str) -> R<J> {
@@ -2439,7 +2439,7 @@ mod tests {
         // 切默认 WASM 悬浮层前补场景：ovl-pre-1 4 条（A10-W-17 ~ 20）、锁定角标 / 切语言 / 折叠 / 工具弹层 4 条
         // （hb-lock-l5：A10-W-21 ~ 24）、命中矩形 / panic 恢复 4 条（hb-hit-panic：A10-W-25 ~ 28）、台账 D2 探针
         // P-G27 / P-G25 2 条（hb-pg：A10-W-29 / 30）、「连接 Twitch」按应用 ID 显隐 1 条（r15d d-twitch：A10-W-31）；
-        // 审阅 2026-10-11 A04 ~ A06 竞态回归 3 条（AUDIT-A04 ~ 06）；wp17 真机疑点实测 2 条（W-U3 / W-O6，都要设置页
+        // 审阅 2026-10-11 A04 ~ A06 竞态回归 3 条（AUDIT-A04 ~ 06）；wp17 真机疑点实测 2 条（都要设置页
         // 元数据：W-O6 的皮肤 VM 夹具由同一步导出）；RR-02～05 异步与无损回归 3 条；R25 异步详情 / 分页 / 回放重试及提示更新 4 条，导出焦点与皮肤预览对比度各 1 条。
         // 其后是状态流两条路、竞技场舞台双击复位与副标题胶囊重删各 1 条；再后是悬浮层本地重建观察（`wovl_rebuild.rs`）与 boot.js
         // 共享向量对拍（`tsport_b.rs` 的 `tsp_b05`），最后是布局类源码锁迁来的场景（LAYOUT-*，设置页那条要设置页元数据）。

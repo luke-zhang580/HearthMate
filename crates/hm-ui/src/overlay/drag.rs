@@ -1,10 +1,10 @@
-//! 悬浮层拖拽 / 拉伸 / 待回显（WASM 批 4，w4-frame）：TS `overlayFrame.ts` 104–175（`isPointerHeld` /
+//! 悬浮层拖拽 / 拉伸 / 待回显：TS `overlayFrame.ts` 104–175（`isPointerHeld` /
 //! `resolvePendingPos` / 待回显记忆）、409–606（`startDrag` / `bindDrag` / `bindResize` / `commitDrag` /
 //! `commitResize` / `commitPointerOps`）与 630–699 的指针收尾（`bindOverlayPointerChrome`；
 //! 其中穿透 / Alt 窥视两条分支调 `hit.rs`）。
 //!
 //! - **面板**（[`super::layout::bind_panel`] 登记）：标题栏（`.panel-header`，没有就整块）拖动位置、直属
-//!   `.resize-grip` 拉伸尺寸。拖动 / 拉伸中位置与尺寸归指针管（UI-04），落位引擎整帧不碰这块节点。
+//!   `.resize-grip` 拉伸尺寸。拖动 / 拉伸中位置与尺寸归指针管，落位引擎整帧不碰这块节点。
 //! - **舞台与遮罩**（[`bind_stage_drag`]）：留牌 / 三选一 / 手牌标记三枚专属拖柄（相对居中缺省记 `center` 锚点；
 //!   三选一的拖柄另认双击复位，[`on_arena_dblclick`]），
 //!   主播遮罩两片（整块即拖柄，比例键存 0–1 屏幕比例，TS `RATIO_POS_KEYS`）。舞台 / 遮罩的落位由调用方按几何写，
@@ -15,7 +15,7 @@
 //!   旧值；写入请求在途时一直保留提交值，回包后才启动 [`PENDING_ECHO_TIMEOUT_MS`] 等待回显；拒写立即让位。
 //!   TS 是惰性的（下一帧渲染时才判超时），这里另挂一次定时器在超时后通知订阅方重算（没有新帧也会让位）。
 //!
-//! 锁定穿透态（D-8 / D-12）不开始拖拽与拉伸。独立面板窗不绑任何拖拽（窗口由 OS / `-webkit-app-region` 拖动）。
+//! 锁定穿透态不开始拖拽与拉伸。独立面板窗不绑任何拖拽（窗口由 OS / `-webkit-app-region` 拖动）。
 
 use std::cell::{Cell, RefCell};
 use std::time::Duration;
@@ -36,7 +36,7 @@ use super::layout::{self, Prop, VIEW_MARGIN};
 
 /* ───────────────────────── 常量（TS 同名） ───────────────────────── */
 
-/// 拖拽门槛（IR2-F-14）：按下后任一轴位移 ≥3px 才算拖；不到门槛松手 = 单击，不挪面板、不提交。
+/// 拖拽门槛：按下后任一轴位移 ≥3px 才算拖；不到门槛松手 = 单击，不挪面板、不提交。
 pub(crate) const DRAG_THRESHOLD_PX: f64 = 3.0;
 /// 回显等待上限：超过即认为主进程没照写（拒写 / 夹取），回到设置值（值在契约里，冒烟按它等弹回）。
 pub(crate) const PENDING_ECHO_TIMEOUT_MS: f64 =
@@ -47,7 +47,7 @@ const RESIZE_MAX_W: f64 = 420.0;
 /// 拉伸的最小高（TS `Math.max(160, …)`）与「动过高度」的门槛（TS `Math.abs(dh) >= 3`）。
 const RESIZE_MIN_H: f64 = 160.0;
 const RESIZE_H_TOUCH_PX: f64 = 3.0;
-/// 比例坐标落盘后的浮点抖动容差（TS `samePoint`）。
+/// 比例坐标落盘后的浮点抖动容差。
 const SAME_POINT_EPS: f64 = 1e-6;
 /// 越过门槛的拖动松手后这么久之内的双击不复位（缺陷 #12）：两次点击之间有位移时浏览器仍会派发 `dblclick`。
 const RESET_AFTER_DRAG_MS: f64 = 500.0;
@@ -97,7 +97,7 @@ pub(crate) fn bind_stage_drag(
     on_cleanup(move || detach_stage(key));
 }
 
-/// 这块节点正被指针拖着 / 拉着（TS `isPointerHeld`，UI-04）：每帧落位会按设置值重写位置与尺寸，而设置值要等
+/// 这块节点正被指针拖着 / 拉着：每帧落位会按设置值重写位置与尺寸，而设置值要等
 /// 松手提交、主进程回显之后才更新——拖动中照写就会把它一帧一帧拽回旧位置，所以拖动 / 拉伸中的节点整帧不碰。
 /// 在 Effect / Memo 里调用时订阅拖拽纪元（松手、待回显超时后会再通知一次）。
 pub(crate) fn pointer_held(el: &Element) -> bool {
@@ -116,7 +116,7 @@ pub(crate) fn resolve_pending_ratio(el: &Element, saved: OverlayRatioPos) -> Ove
 }
 
 /// 本帧该用的像素位置（TS `resolvePendingPos` 的像素键版本），不订阅（落位引擎在 rAF 里用：响应式上下文之外读信号，
-/// debug 构建会告警）：同 [`resolve_pending_ratio`]；提交值带锚点（D-7），合并口径同 TS `{ ...saved, ...pending }`。
+/// debug 构建会告警）：同 [`resolve_pending_ratio`]；提交值带锚点，合并口径同 TS `{ ...saved, ...pending }`。
 pub(super) fn pending_pixel_untracked(el: &Element, saved: OverlayPixelPos) -> OverlayPixelPos {
     match take_pending(el, (saved.x, saved.y), js_sys::Date::now()) {
         Some(p) => OverlayPixelPos {
@@ -138,7 +138,7 @@ enum Target {
 }
 
 impl Target {
-    /// 提交时写的位置设置键（TS `DragPosKey`）。
+    /// 提交时写的位置设置键。
     const fn setting_key(self) -> &'static str {
         match self {
             Self::Panel(PanelName::Deck) => "overlayPosDeck",
@@ -152,7 +152,7 @@ impl Target {
         }
     }
 
-    /// 比例键（TS `RATIO_POS_KEYS`）：存 0–1 屏幕比例、分辨率无关；其余存像素 + 锚点。
+    /// 比例键：存 0–1 屏幕比例、分辨率无关；其余存像素 + 锚点。
     const fn is_ratio(self) -> bool {
         matches!(
             self,
@@ -160,7 +160,7 @@ impl Target {
         )
     }
 
-    /// 提交时记哪种锚点（D-7）：有专属手柄的三类舞台记 `center`，其余（标题栏拖的面板、遮罩）记 `edge`。
+    /// 提交时记哪种锚点：有专属手柄的三类舞台记 `center`，其余（标题栏拖的面板、遮罩）记 `edge`。
     const fn anchor(self) -> AnchorMode {
         match self {
             Self::Stage(StageKey::Mulligan | StageKey::Arena | StageKey::OppHandMarkers) => {
@@ -173,7 +173,7 @@ impl Target {
     }
 }
 
-/// 拉伸写的尺寸键与一并重记的位置键（TS `SIZE_POS_KEY`，D-7）。只有卡组 / 对手面板可拉伸。
+/// 拉伸写的尺寸键与一并重记的位置键。只有卡组 / 对手面板可拉伸。
 const fn size_keys(p: PanelName) -> Option<(&'static str, &'static str)> {
     match p {
         PanelName::Deck => Some(("overlaySizeDeck", "overlayPosDeck")),
@@ -271,7 +271,7 @@ pub(super) fn track_epoch() {
     EPOCH.with(|e| e.track());
 }
 
-/// 拖拽纪元的当前值（读值即订阅；跟帧 Effect 的早退键，ovl-early）。
+/// 拖拽纪元的当前值（读值即订阅；跟帧 Effect 的早退键）。
 pub(super) fn epoch() -> u64 {
     EPOCH.with(|e| e.get())
 }
@@ -298,7 +298,7 @@ pub(super) fn pending_size_w(el: &Element) -> Option<f64> {
     DRAG.with_borrow(|d| d.pending_size.iter().find(|p| p.el == *el).map(|p| p.w))
 }
 
-/// 本帧该用的尺寸（TS `resolvePendingSize`）：设置已回显同值或超时 → 清掉、用设置值。
+/// 本帧该用的尺寸：设置已回显同值或超时 → 清掉、用设置值。
 pub(super) fn resolve_pending_size(el: &Element, saved: &OverlaySize) -> (f64, f64) {
     let now = js_sys::Date::now();
     DRAG.with_borrow_mut(|d| {
@@ -399,7 +399,7 @@ fn pending_alive(pending: (f64, f64), saved: Option<(f64, f64)>, at: f64, now: f
     !echoed && !pending_expired(at, now)
 }
 
-/// 位移到了拖拽门槛（IR2-F-14）：任一轴 ≥3px。
+/// 位移到了拖拽门槛：任一轴 ≥3px。
 fn past_threshold(start: (f64, f64), now: (f64, f64)) -> bool {
     (now.0 - start.0).abs() >= DRAG_THRESHOLD_PX || (now.1 - start.1).abs() >= DRAG_THRESHOLD_PX
 }
@@ -428,7 +428,7 @@ fn committed_height(h_touched: bool, offset_h: f64, prev_h: Option<f64>) -> f64 
     }
 }
 
-/// 元素此刻位置的「像素 + 锚点」（TS `anchoredPos`，D-7）：落位按锚点，`x` / `y` 一并写入。
+/// 元素此刻位置的「像素 + 锚点」：落位按锚点，`x` / `y` 一并写入。
 fn anchored(px: Xy, width: f64, vw: f64, vh: f64, mode: AnchorMode) -> OverlayPixelPos {
     OverlayPixelPos {
         x: px.x,
@@ -574,7 +574,7 @@ fn on_panel_pointerdown(p: PanelName, panel: &HtmlElement, resizable: bool, ev: 
     let Some(pe) = ev.dyn_ref::<PointerEvent>() else {
         return;
     };
-    // 锁定穿透态（D-8 / D-12）：按住 Alt 落到面板上是看说明 / 滚列表，不是校准
+    // 锁定穿透态：按住 Alt 落到面板上是看说明 / 滚列表，不是校准
     if pe.button() != 0 || layout::locked_now() {
         return;
     }
@@ -623,7 +623,7 @@ fn on_stage_pointerdown(key: StageKey, stage: &HtmlElement, handle: &HtmlElement
     start_drag(Target::Stage(key), stage, capture.clone(), pe);
 }
 
-/// 竞技场舞台拖柄双击（缺陷 #12）：舞台回默认位置。双击前的两次单击位移不到门槛、什么都不写（IR2-F-14），
+/// 竞技场舞台拖柄双击（缺陷 #12）：舞台回默认位置。双击前的两次单击位移不到门槛、什么都不写，
 /// 整个双击只发这一个补丁；拖动刚松手的双击不算（[`reset_due`]）。舞台与独立选秀面板共用 `overlayPosArena`，
 /// 面板也一起回默认位置。写回失败不提示，舞台留在设置值的位置（同拖动拒写）。
 fn on_arena_dblclick(_ev: &Event) {
@@ -645,11 +645,11 @@ fn on_arena_dblclick(_ev: &Event) {
     }
 }
 
-/// 以指针捕获开始拖拽（TS `startDrag`）：指针移出窗口仍持续收到 move / up，不会卡在拖拽态。
+/// 以指针捕获开始拖拽：指针移出窗口仍持续收到 move / up，不会卡在拖拽态。
 fn start_drag(target: Target, el: &HtmlElement, capture: Element, pe: &PointerEvent) {
     // 捕获失败（指针已失效等）退化为无捕获拖拽，仍有 buttons 自愈兜底
     let _captured = capture.set_pointer_capture(pe.pointer_id());
-    // 拖动中画出避让区（UX-1，CSS html[data-dragging]）：校准就发生在这一刻
+    // 拖动中画出避让区（CSS html[data-dragging]）：校准就发生在这一刻
     set_dragging(true);
     let (x, y) = (f64::from(pe.client_x()), f64::from(pe.client_y()));
     let op = DragOp {
@@ -856,7 +856,7 @@ fn resize_move(x: f64, y: f64) {
     }
 }
 
-/// 拖动 / 拉伸收尾（TS `commitPointerOps`）：pointerup / cancel / blur / 丢 up 的自愈路径统一走这里，幂等。
+/// 拖动 / 拉伸收尾：pointerup / cancel / blur / 丢 up 的自愈路径统一走这里，幂等。
 fn commit_pointer_ops() {
     commit_drag();
     commit_resize();
@@ -872,7 +872,7 @@ fn commit_drag() {
     if let Target::Panel(_) = op.target {
         layout::set_pointer_op(None);
     }
-    // 单击（位移不到门槛）：没挪过，什么都不写（IR2-F-14）。但仍涨拖拽纪元：按住期间落位 / 遮罩的跟帧 Effect 因
+    // 单击（位移不到门槛）：没挪过，什么都不写。但仍涨拖拽纪元：按住期间落位 / 遮罩的跟帧 Effect 因
     // `held_untracked` / `pointer_held` 跳过了写位置，ovl-early 后同内容帧不再重排，松手要靠纪元把那一拍补回来（work-fe 预审 P3）
     if !op.moved {
         touch_epoch();
@@ -885,7 +885,7 @@ fn commit_drag() {
     let node: &Element = op.el.as_ref();
     let mut patch = Map::new();
     if op.target.is_ratio() {
-        // 主播遮罩按屏幕比例（0–1）记忆，分辨率无关（量纲由类型区分，O-12）
+        // 主播遮罩按屏幕比例（0–1）记忆，分辨率无关（量纲由类型区分）
         let ratio = OverlayRatioPos {
             x: ratio_of(f64::from(op.el.offset_left()), vw),
             y: ratio_of(f64::from(op.el.offset_top()), vh),
@@ -902,7 +902,7 @@ fn commit_drag() {
         );
         patch_insert(&mut patch, key, &ratio);
     } else {
-        // 像素位置键：像素 + 锚边比例一起写（D-7）
+        // 像素位置键：像素 + 锚边比例一起写
         let px = Xy {
             x: f64::from(op.el.offset_left()),
             y: f64::from(op.el.offset_top()),
@@ -943,7 +943,7 @@ fn commit_resize() {
     );
     let prev_h = layout::saved_size(op.panel).map(|s| s.h);
     let h = committed_height(op.h_touched, f64::from(op.el.offset_height()), prev_h);
-    // 位置按新宽重记锚点（D-7）：贴右的面板拉宽后若只改宽不改锚点，下一帧右缘回到旧锚点、整块往左一跳
+    // 位置按新宽重记锚点：贴右的面板拉宽后若只改宽不改锚点，下一帧右缘回到旧锚点、整块往左一跳
     let px = Xy {
         x: f64::from(op.el.offset_left()),
         y: f64::from(op.el.offset_top()),

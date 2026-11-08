@@ -3,7 +3,7 @@
 //!
 //! 游标按战绩键存在页内状态（`steps`，保插入序）：进入逐步回放时整条时间轴换结构（多出步进条与「至此打出」），
 //! 单步只改高亮 / 控件 / 累计出牌（细粒度信号，TS 的 `applyMatchReplayDom`）。自动播放 900 ms 一步，走到
-//! 最后一步、行被折叠或离开本页即停。方向键只驱动仍展开的步进行（R-09），焦点在输入控件里不接管。
+//! 最后一步、行被折叠或离开本页即停。方向键只驱动仍展开的步进行，焦点在输入控件里不接管。
 
 use std::cell::RefCell;
 use std::collections::HashSet;
@@ -64,7 +64,7 @@ fn put_step(steps: &mut Vec<(String, i64)>, key: &str, step: i64) {
     }
 }
 
-/// 折叠一行时删掉它的游标（`dropReplayCursor`，R-10）。
+/// 折叠一行时删掉它的游标（`dropReplayCursor`）。
 pub(super) fn drop_step(steps: &mut Vec<(String, i64)>, key: &str) {
     steps.retain(|(k, _)| k != key);
 }

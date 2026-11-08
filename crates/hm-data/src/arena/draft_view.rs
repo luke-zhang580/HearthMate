@@ -1,33 +1,11 @@
-//! 竞技场选秀悬浮层的展示投影（WASM 批 5 O-06，台账 `ir2/raw/C.md` §1.1）：本帧 `hs.arenaOffer` /
+//! 竞技场选秀悬浮层的展示投影：本帧 `hs.arenaOffer` /
 //! `hs.arenaRedraft` / 侧车状态 + 两项设置 → [`ArenaDraftVM`]（`AppState.arenaDraft`）。
 //!
 //! 契约形状在 `hm_contract::arena_draft`，这里是唯一的判定入口
 //! [`arena_draft_vm`]；宿主帧装配（`hm-app` 的 `compose_frame`）在选秀界面进行中且不在对局时每帧调一次。
-//! TS 悬浮层本波照旧自己算（发布仍是 TS 悬浮层），WASM 悬浮层（批 5）读这里的结论。
+//! TS 悬浮层本波照旧自己算（发布仍是 TS 悬浮层），WASM 悬浮层读这里的结论。
 //!
-//! # TS → Rust 逐函数对照（`src/renderer/src/overlayConstructed/arena.ts` 除注明外）
-//!
-//! | TS | Rust |
-//! | --- | --- |
-//! | `arenaDraftMissReason`（五档原因） | `draft_miss_reason` |
-//! | `arenaOfferStatsMissing`（IR-F-17） | `stats_missing` / `card_has_stats` |
-//! | `arenaStatsMissReason` | `stats_miss_reason` |
-//! | `renderArenaDraftMiss` 的 `refHint`（`原因 · arena.missRefHint`） | `stage_vm` 末支 |
-//! | `arenaPackageScoreText` | `package_score_text` |
-//! | `appendArenaPackageStat` 的数值 | `package_cell` |
-//! | `arenaRedraftCandidates` + `arenaRedraftLine` | `redraft_hint` |
-//! | `arenaOfferTip` | `offer_tip_parts` |
-//! | `appendArenaStat` 的四格（含 `overlayMath.ts` `arenaImpactTone`） | `impact_cell` / `rate_cell` |
-//! | `appendArenaCardHead` 的样本量（`shared/format.ts` `compactCount`） | `widget_vm` 的 `sample` / `compact_count` |
-//! | `arenaDraftNote` | `stage_note` |
-//! | `renderArenaDraftUnderCards`（`overlayMath.ts` `arenaOfferParentCards`、`withHead`） | `stage_vm` / `parent_cards` |
-//! | `renderArenaRedraftStage` | `stage_vm` 的 redraft 支 |
-//! | `renderArenaDraftListPanel` 的副标题 / 三支 / 行 | `list_vm` / `list_sub` / `row_vm` |
-//! | `appendArenaRedraftSection` | `redraft_section` / `redraft_row` |
-//! | `shared/overlay/panel.ts` `arenaOfferScoreLabel` | `score_label` |
-//! | `shared/overlay/panel.ts` `arenaSynergyI18nKey` + `tOr` | `synergy_text` |
-//!
-//! 已在宿主的不再重复：胜率色阶（`ArenaOfferCard.wrTone`，WASM 批 1）、稀有度（`ArenaOfferCard.rarity`，IR2-E-19）、
+//! 已在宿主的不再重复：胜率色阶（`ArenaOfferCard.wrTone`）、稀有度（`ArenaOfferCard.rarity`）、
 //! 选秀判定（`arena_pick_score::{arena_draft_active, arena_draft_panel_visible}`，调用方用它决定给不给本 VM）。
 //!
 //! # 数字口径
@@ -82,7 +60,7 @@ pub fn arena_draft_vm(input: &ArenaDraftInput<'_>) -> ArenaDraftVM {
 
 /// 全屏舞台（TS `renderArenaDraftPanel` 的 `underCards` 分支）：三张父卡且有统计 → 评分格；三张父卡统计全缺 →
 /// 原因胶囊（不带参考榜指引，那张榜吃同一份云统计）；没有三张父卡但重抽有可标的牌 → 建议行；
-/// 否则 → 五档原因胶囊 + 主窗参考榜指引（F2-10）。
+/// 否则 → 五档原因胶囊 + 主窗参考榜指引。
 fn stage_vm(input: &ArenaDraftInput<'_>, redraft_hint: Option<UiText>) -> ArenaDraftStageVM {
     if let Some(offer) = input.offer {
         let parents = parent_cards(&offer.cards);
@@ -177,7 +155,7 @@ fn hero_stage_vm(
     }
 }
 
-/// 直播三选一只取父卡（不含礼包子卡），最多 3 张（`overlayMath.ts` `arenaOfferParentCards`）。
+/// 直播三选一只取父卡（不含礼包子卡），最多 3 张。
 fn parent_cards(cards: &[ArenaOfferCard]) -> Vec<&ArenaOfferCard> {
     cards
         .iter()
@@ -223,7 +201,7 @@ fn impact_cell(label_key: &str, value: Option<f64>) -> Option<ArenaDraftStatVM> 
     })
 }
 
-/// 影响值色阶：正 / 负 / 零（`overlayMath.ts` `arenaImpactTone`）。
+/// 影响值色阶：正 / 负 / 零。
 fn impact_tone(v: f64) -> ArenaStatTone {
     if v > 0.0 {
         ArenaStatTone::ImpactPos
@@ -359,7 +337,7 @@ fn redraft_row(card: &ArenaRedraftCardVM) -> ArenaDraftRedraftRowVM {
 
 /* ───────────────────────── 原因与共用文案 ───────────────────────── */
 
-/// 选秀期没有可用候选时的原因（F2-10，`arenaDraftMissReason`）：按可操作性排——没开内存读取 → 权限被拒 →
+/// 选秀期没有可用候选时的原因（`arenaDraftMissReason`）：按可操作性排——没开内存读取 → 权限被拒 →
 /// 偏移可能失配 → 读不到候选 → 仍在等待。
 fn draft_miss_reason(input: &ArenaDraftInput<'_>) -> UiText {
     let mr = input.mem_reader;
@@ -386,7 +364,7 @@ fn stats_miss_reason(cloud_stats_enabled: bool) -> UiText {
     })
 }
 
-/// 候选的统计是不是全缺（IR-F-17，`arenaOfferStatsMissing`）：一张都没有任何一项统计。空列表不算全缺。
+/// 候选的统计是不是全缺（`arenaOfferStatsMissing`）：一张都没有任何一项统计。空列表不算全缺。
 fn stats_missing(cards: &[&ArenaOfferCard]) -> bool {
     !cards.is_empty() && cards.iter().all(|c| !card_has_stats(c))
 }
@@ -671,7 +649,7 @@ mod tests {
         }
     }
 
-    /// `overlayArenaAssistDom.test.ts` 的 `REDRAFT`：两张标了替换（一张两份全标）、一张强卡不标。
+    /// 两张标了替换（一张两份全标）、一张强卡不标。
     fn redraft_fixture() -> ArenaRedraftVM {
         let row =
             |id: &str, name: &str, cost: i64, count: i64, score: f64, replace: Option<i64>| {

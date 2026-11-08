@@ -3,7 +3,7 @@
 //!
 //! 原样数据（身份 / 名字 / 名次数字 / 等级数字 / 阵容卡牌）读 `bg.heroes[i]`，派生（名次色档、血量文案、升本回合、云端胶囊、
 //! 饰品名、阵容取哪份）读与之逐下标对齐的 `bgPanel.heroes[i]`。结构 = 以 [`RowKey`]（cardId + 同 cardId 第几个 + 带不带阵容）
-//! 为键的 `<For>`：宿主每帧按名次重排时只挪行节点，不整段新建 + 卸旧（r15-ovl-perf ①）；每行按行键在行键表里找本帧下标
+//! 为键的 `<For>`：宿主每帧按名次重排时只挪行节点，不整段新建 + 卸旧；每行按行键在行键表里找本帧下标
 //! （`row_at`，只在行键表变了时重找），英雄行与阵容各读本行的一半（`HeroPart`，各自只比较自己那一半）。
 //! 行内每块各有 `Memo`：战斗阶段每帧只有各行 `.hp` 的文本 / class 在变，名次 / 等级 / 场均 / 阵容只在自己变了时重建那一小块。
 
@@ -24,7 +24,7 @@ use crate::overlay::frame::OvlBgHero as BgHeroVM;
 pub(super) fn HeroList() -> impl IntoView {
     let ctx = use_overlay();
     // 结构：每个英雄一个行键（cardId + 同 cardId 第几个 + 带不带悬停阵容——决定外面包不包 `.bg-hero-group`）
-    // 在借用上比较（r15-ovl-perf-rows）：英雄序列没变不分配、不通知（改前每次 `bgPanel` 变都整份重建行键再比较）
+    // 在借用上比较：英雄序列没变不分配、不通知（改前每次 `bgPanel` 变都整份重建行键再比较）
     let keys = Memo::new_owning(move |prev: Option<Vec<RowKey>>| {
         ctx.frame.bg_panel.with(|p| {
             let heroes = p.as_ref().map(|p| p.heroes.as_slice()).unwrap_or_default();
@@ -93,7 +93,7 @@ fn key_index(keys: &[RowKey], card_id: &str, nth: usize) -> Option<usize> {
         .position(|k| k.card_id == card_id && k.nth == nth)
 }
 
-/// 一行的本帧下标（`hero_src` 的输入）：重排后跟着走。读的是列表层的行键表（r15-ovl-perf-s2）——只在英雄序列 / 带不带
+/// 一行的本帧下标（`hero_src` 的输入）：重排后跟着走。读的是列表层的行键表——只在英雄序列 / 带不带
 /// 阵容变了时重找；改前每行（带阵容的行两份）每帧订阅整份 `bgPanel`、按 cardId 扫一遍 heroes。
 fn row_at(keys: Memo<Vec<RowKey>>, row: &RowKey) -> Memo<Option<usize>> {
     let (card_id, nth) = (row.card_id.clone(), row.nth);
@@ -115,7 +115,7 @@ fn waiting_card(tr: Tr) -> impl IntoView {
     }
 }
 
-/// 英雄行与阵容浮层的 hover 容器（P2-21）：展开由 CSS `.bg-hero-group:hover` 驱动，JS 只留 150 ms 的 `.linger` 宽限
+/// 英雄行与阵容浮层的 hover 容器：展开由 CSS `.bg-hero-group:hover` 驱动，JS 只留 150 ms 的 `.linger` 宽限
 /// （斜向滑出 / 短暂越界不闪没）。同一时刻至多一个计时器，组件卸载时清掉。
 #[component]
 fn HeroGroup(at: Memo<Option<usize>>) -> impl IntoView {
@@ -195,7 +195,7 @@ impl HeroIdent {
     }
 }
 
-/// [`HeroRow`] 身份块的一步（r15-ovl-perf-s2）：与上一份在借用上相等就原样留下（不克隆两段字符串、不通知）。
+/// [`HeroRow`] 身份块的一步：与上一份在借用上相等就原样留下（不克隆两段字符串、不通知）。
 fn ident_step(prev: Option<Option<HeroIdent>>, s: Option<&HeroSrc>) -> (Option<HeroIdent>, bool) {
     match (prev, s) {
         (Some(Some(p)), Some((h, _))) if p.same(h) => (Some(p), false),
@@ -236,7 +236,7 @@ const fn hp_class(low: bool) -> &'static str {
     }
 }
 
-/// 本行英雄（[`hero_src`]）一个字段的记忆（r15-ovl-perf-s4）：借用上比较（[`memo_step`]），没变不克隆、不通知；行已
+/// 本行英雄（[`hero_src`]）一个字段的记忆：借用上比较（[`memo_step`]），没变不克隆、不通知；行已
 /// 移出或该字段缺省时 `None`。改前各块用 `hero_memo` 在本行任一字段变了（战斗阶段多是血量）时把自己那块整份克隆一次
 /// 再比较（饰品 / 名次提示 / 等级键值表 / 场均四块都在克隆）。`pick` 用函数指针：每种字段类型只单态化一份。
 fn row_field<T>(src: Memo<Option<HeroSrc>>, pick: fn(&HeroSrc) -> Option<&T>) -> Memo<Option<T>>
@@ -248,7 +248,7 @@ where
 
 /// 一个英雄行 `.bg-hero-row`（本帧下标 `at`，见 `row_at`）。
 ///
-/// r15-ovl-perf-s4：字段记忆在借用上比较（[`row_field`]）、小值按值比较（`hero_memo` 只取 `Copy` 值），本行只有血量变的帧
+/// 字段记忆在借用上比较（[`row_field`]）、小值按值比较（`hero_memo` 只取 `Copy` 值），本行只有血量变的帧
 /// 只重跑 `.hp` 文本（低血翻转时才动 class）；只有名次数字 / 色档 / 提示变的帧只改名次 tile 的数字文本 / class / 提示
 /// 属性，tile 只在「有没有名次 / 是不是第 1 名（星）」翻转时重建。等级与场均照旧整块重建，但只在自己变了时。
 #[component]
@@ -331,7 +331,7 @@ fn HeroRow(at: Memo<Option<usize>>) -> impl IntoView {
 }
 
 /// 名次 tile 20×20：第 1 名画星，其余画名次数字；名次未解析时不建（宿主 `place` 缺省）。结构只随 `star`（是不是第 1 名）
-/// 重建，数字 / 色档 class / 提示各自原位改（r15-ovl-perf-s4；改前名次任一项变都重建整块、重渲染提示）。
+/// 重建，数字 / 色档 class / 提示各自原位改（改前名次任一项变都重建整块、重渲染提示）。
 fn place_tile(
     star: bool,
     tone: Memo<Option<Option<BgPlaceTone>>>,
@@ -359,7 +359,7 @@ fn place_tile(
     }
 }
 
-/// 自己那行的实心圆点 / Duo 队友的队伍圆点（IR-B-07，提示写明是队友）；都不是时不出。
+/// 自己那行的实心圆点 / Duo 队友的队伍圆点（提示写明是队友）；都不是时不出。
 fn me_dot(tr: Tr, mine: bool, mate: bool) -> Option<AnyView> {
     if mine {
         Some(view! { <span class="me-dot"></span> }.into_any())
@@ -518,7 +518,7 @@ impl BoardView {
     }
 }
 
-/// [`HeroBoard`] 的一步（r15-ovl-perf-s4）：本行阵容那一半（`hero_src` Board 半）变了时，先在借用上与上一份要画的阵容
+/// [`HeroBoard`] 的一步：本行阵容那一半（`hero_src` Board 半）变了时，先在借用上与上一份要画的阵容
 /// 比较，相等就原样留下（不分配、不通知、不重建卡牌行）；不等才重新解析。改前每次都整份 `board_view`（逐张克隆卡名 /
 /// cardId、拼历史名单）再比较。
 fn board_step(
@@ -707,7 +707,7 @@ mod tests {
         key_index(&row_keys(heroes), card_id, nth)
     }
 
-    /// r15-ovl-perf-s2：在行键表里找下标与改前「在派生行里数第 nth 个同 cardId」同判。
+    /// 在行键表里找下标与改前「在派生行里数第 nth 个同 cardId」同判。
     #[test]
     fn key_index_matches_scanning_the_rows() {
         let scan = |heroes: &[BgHeroRowVM], card_id: &str, nth: usize| {
@@ -740,7 +740,7 @@ mod tests {
         }
     }
 
-    /// r15-ovl-perf-s2：身份块在借用上比较——只有名字 / cardId / 三个标记变了才通知。
+    /// 身份块在借用上比较——只有名字 / cardId / 三个标记变了才通知。
     #[test]
     fn ident_step_skips_equal_idents() {
         let h = BgHeroVM {
@@ -777,7 +777,7 @@ mod tests {
         }
     }
 
-    /// r15-ovl-perf ①：选人前占位英雄 cardId 重复时靠 `nth` 区分，键两两不同；`key_index` 按 (cardId, nth) 找回各自下标。
+    /// 选人前占位英雄 cardId 重复时靠 `nth` 区分，键两两不同；`key_index` 按 (cardId, nth) 找回各自下标。
     #[test]
     fn hero_row_keys_unique_with_duplicate_card_ids() {
         let heroes = [
@@ -847,7 +847,7 @@ mod tests {
         );
     }
 
-    /// r15-ovl-perf-rows：`keys_match` 与「重建行键再比较」同判——英雄序列、带不带阵容、张数任一变了都不匹配；只有
+    /// `keys_match` 与「重建行键再比较」同判——英雄序列、带不带阵容、张数任一变了都不匹配；只有
     /// 非结构字段（血量文案）变了照旧匹配（不分配、不通知）。
     #[test]
     fn keys_match_agrees_with_rebuilt_keys() {
@@ -886,7 +886,7 @@ mod tests {
         assert_eq!(row_keys(&hp), keys);
     }
 
-    /// r15-ovl-perf-s4：`names_eq` 与「拼出名单再比较」同判（含空盘 / 唯一空名字为空串、分隔符错位、顺序颠倒）。
+    /// `names_eq` 与「拼出名单再比较」同判（含空盘 / 唯一空名字为空串、分隔符错位、顺序颠倒）。
     #[test]
     fn names_eq_agrees_with_names_line() {
         let sets: [&[&str]; 6] = [&[], &[""], &["甲"], &["甲", "乙"], &["", ""], &["—"]];
@@ -907,7 +907,7 @@ mod tests {
         assert!(!names_eq("甲", None));
     }
 
-    /// r15-ovl-perf-s4：阵容一步——要画的阵容没变（借用上比较）不通知、不重建；卡名 / 费用 / 取哪份 / 历史名单 / 历史标签 /
+    /// 阵容一步——要画的阵容没变（借用上比较）不通知、不重建；卡名 / 费用 / 取哪份 / 历史名单 / 历史标签 /
     /// 交手次数任一变了都通知，结果等于重新解析；`same` 与「重新解析再比较」同判。
     #[test]
     fn board_step_skips_equal_views() {

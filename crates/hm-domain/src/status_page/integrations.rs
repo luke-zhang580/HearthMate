@@ -42,7 +42,7 @@ pub(super) fn http_overlay_failed_line(err: &HttpOverlayErrorVM) -> Line {
     }
 }
 
-/// 云端数据行（`app.ts` + `ui/statusRows.ts` 的 `renderCloudStatsRow`，D-04 / IR2-G-02）：
+/// 云端数据行：
 /// 降级 info → 只有过期缓存 warn → 有时钟 ok → 拉取中 warn；关闭收起。
 pub(super) fn cloud_line(input: &StatusInput<'_>) -> Option<Line> {
     if !input.flags.cloud_stats_enabled {
@@ -58,7 +58,7 @@ pub(super) fn cloud_line(input: &StatusInput<'_>) -> Option<Line> {
             UiText::with_vars("status.cloudStats.stale", [("t", local_time(stale))]),
         ));
     }
-    // `cloudStatusClock`（`panel.ts`）：源自报 > 0 优先，否则本地抓取 > 0
+    // `cloudStatusClock`：源自报 > 0 优先，否则本地抓取 > 0
     let clock = hs
         .cloud_stats_updated_at
         .filter(|t| *t > 0)
@@ -72,7 +72,7 @@ pub(super) fn cloud_line(input: &StatusInput<'_>) -> Option<Line> {
     })
 }
 
-/// 侧车读到的 SceneMgr.Mode 编号 → `scene.*` 后缀（`app.ts` 的 `MEM_SCENE_NAMES`）；认不出的不上屏。
+/// 侧车读到的 SceneMgr.Mode 编号 → `scene.*` 后缀；认不出的不上屏。
 pub(super) fn mem_scene_name(scene: Option<i64>) -> Option<&'static str> {
     Some(match scene? {
         1 => "STARTUP",
@@ -100,8 +100,8 @@ pub(super) fn rank_tier_key(tier: RankTier) -> &'static str {
     }
 }
 
-/// 单个段位（`ui/rankText.ts` 的 `rankText`）：`钻石 5` / `传说 #1234`；可读段位口径复用
-/// w2-host-matches 的 [`hm_core::rank::rank_label`]（= TS `rankMedalParts`，IR2-C-01；WP-2C W3 从 hm-data 下沉）。
+/// 单个段位：`钻石 5` / `传说 #1234`；可读段位口径复用
+/// w2-host-matches 的 [`hm_core::rank::rank_label`]（= TS `rankMedalParts`，WP-2C W3 从 hm-data 下沉）。
 pub(super) fn rank_text(medal: &RankMedal) -> Option<UiText> {
     let label = hm_core::rank::rank_label(medal)?;
     match (label.legend, label.tier, label.n) {
@@ -116,7 +116,7 @@ pub(super) fn rank_text(medal: &RankMedal) -> Option<UiText> {
     }
 }
 
-/// 标准 / 狂野两档（`ui/rankText.ts` 的 `rankDetailText`）：`标准 钻石 5 / 狂野 传说 #1234`。
+/// 标准 / 狂野两档：`标准 钻石 5 / 狂野 传说 #1234`。
 pub(super) fn rank_detail_text(detail: Option<&RankDetail>) -> Option<UiText> {
     let detail = detail?;
     let parts: Vec<UiText> = [
@@ -129,7 +129,7 @@ pub(super) fn rank_detail_text(detail: Option<&RankDetail>) -> Option<UiText> {
     (!parts.is_empty()).then(|| UiText::join(parts, " / "))
 }
 
-/// 内存行里的战棋分（`ui/sessionStrip.ts` 的 `memBgRatingText`，IR-B-06）：Duo 局读 Duo 分，其余读单人分。
+/// 内存行里的战棋分：Duo 局读 Duo 分，其余读单人分。
 pub(super) fn mem_bg_rating_text(mr: &MemReaderVM, game_type: Option<&str>) -> Option<UiText> {
     if hm_contract::game_type::is_battlegrounds_duo(game_type) {
         mr.bg_duos_rating
@@ -140,7 +140,7 @@ pub(super) fn mem_bg_rating_text(mr: &MemReaderVM, game_type: Option<&str>) -> O
     }
 }
 
-/// 内存侧车行（`app.ts`）：未读到 / 权限被拒 / 未附加 warn +「重试」；附加正常时告警短因排在段位之前，
+/// 内存侧车行：未读到 / 权限被拒 / 未附加 warn +「重试」；附加正常时告警短因排在段位之前，
 /// 偏移可疑给「关于」。
 pub(super) fn mem_line(input: &StatusInput<'_>) -> Option<Line> {
     if !input.flags.memory_reader_enabled {
@@ -219,7 +219,7 @@ pub(super) fn mem_attached_line(hs: &HsVM, mr: &MemReaderVM, game: &GameVM) -> L
     line.tip((!diag.is_empty()).then(|| UiText::join(diag, "\n")))
 }
 
-/// 窗口模式 → （文案键, 悬停里的线上原值）（`app.ts` 的 `hsWindowModeKey`）；模式不知道时 `None`。
+/// 窗口模式 → （文案键, 悬停里的线上原值）；模式不知道时 `None`。
 pub(super) fn hs_window_mode(mode: Option<HsWindowMode>) -> Option<(&'static str, &'static str)> {
     match mode? {
         HsWindowMode::Windowed => Some(("status.hsWindow.mode.windowed", "windowed")),
@@ -266,7 +266,7 @@ pub(super) fn hs_window_line(input: &StatusInput<'_>) -> Option<Line> {
     })
 }
 
-/// 侧车牌集帧计数（`app.ts` + `arenaDeckFrameStatsText`，IR2-G-21）：只在专家模式、
+/// 侧车牌集帧计数：只在专家模式、
 /// 侧车开着且有数据时露出；帧数降序（稳定）、`键×帧数` 以 ` · ` 连接，info。
 pub(super) fn mem_arena_line(input: &StatusInput<'_>, s: &StatusPageSettings) -> Option<Line> {
     if !(input.flags.memory_reader_enabled && s.ui_mode == UiMode::Expert) {

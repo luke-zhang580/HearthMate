@@ -1,4 +1,4 @@
-//! 卡组库页的少量 DOM 操作：整块变更后的焦点找回（TS `preserveFocus`，UI-10）、菜单项点完收起下拉；
+//! 卡组库页的少量 DOM 操作：整块变更后的焦点找回、菜单项点完收起下拉；
 //! 剪贴板写入转出 [`crate::bridge::write_clipboard`]。
 
 use leptos::prelude::*;
@@ -9,7 +9,7 @@ pub(super) use crate::bridge::write_clipboard;
 use crate::feedback::{focus_key_of, focus_quietly};
 use crate::pages::attr_selector;
 
-/* ───────────────────────── 焦点找回（UI-10） ───────────────────────── */
+/* ───────────────────────── 焦点找回 ───────────────────────── */
 
 /// 变更前记下的焦点：是否在 `#decklib-list` 里、它的焦点身份。
 #[derive(Clone, Debug, Default)]

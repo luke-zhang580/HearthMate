@@ -203,7 +203,7 @@ fn bar_row_non_subgrid_fallback_keeps_value_column_open() {
     }
 }
 
-/// 主窗专有组件（侧栏导航当前项 / 分段选中项 / 状态页结论条）补 forced-colors 兜底（UI-18-r1）。
+/// 主窗专有组件（侧栏导航当前项 / 分段选中项 / 状态页结论条）补 forced-colors 兜底。
 #[test]
 fn ui_18_r1_main_window_forced_colors_fallbacks() {
     let comp = read(COMP_MAIN);
@@ -245,8 +245,7 @@ fn system_color(body: &str, prop: &str) -> String {
         .unwrap_or_else(|| panic!("缺 {prop}（系统色关键字）：{body}"))
 }
 
-/// forced-colors 下开关用系统色自绘（轨道描边 + knob 着色、开 / 关两态可分），滑杆轨道与皮肤选中卡不再消失
-/// （UI-18-r2）。
+/// forced-colors 下开关用系统色自绘（轨道描边 + knob 着色、开 / 关两态可分），滑杆轨道与皮肤选中卡不再消失。
 #[test]
 fn ui_18_r2_forced_colors_switch_range_and_skin_card() {
     let main = read(MAIN);

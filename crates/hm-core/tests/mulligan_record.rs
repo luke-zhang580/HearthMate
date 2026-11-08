@@ -1,4 +1,4 @@
-//! WP-4B（F1-02）：调度记录从 Power 事件走到 `MatchRecord.mulligan`。
+//! 调度记录从 Power 事件走到 `MatchRecord.mulligan`。
 //!
 //! 状态机本身的分支在 `tracker::mulligan` 的单测里；这里验证它接进 Tracker 之后的整条链：
 //! 事件缓冲 / 重放、战棋排除、幸运币两路证据、结算时写进战绩。

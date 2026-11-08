@@ -96,7 +96,7 @@ pub struct UserThenBundled {
     pub user_error: Option<io::Error>,
 }
 
-/// 用户目录优先、随包数据兜底地读同名 JSON（TS `userThenBundledJson`）。
+/// 用户目录优先、随包数据兜底地读同名 JSON。
 #[must_use]
 pub fn user_then_bundled(user_dir: &Path, bundled_dir: &Path, file_name: &str) -> UserThenBundled {
     let user_path = user_dir.join(file_name);
@@ -115,7 +115,7 @@ pub fn user_then_bundled(user_dir: &Path, bundled_dir: &Path, file_name: &str) -
     }
 }
 
-/// 衍生关系候选（TS `relatedCardsJsonPaths`）：用户缓存、随包快照，各带文件修改时刻（epoch 毫秒，取不到为 0）。
+/// 衍生关系候选：用户缓存、随包快照，各带文件修改时刻（epoch 毫秒，取不到为 0）。
 #[must_use]
 pub fn related_candidates(cards_cache: &Path, bundled_dir: &Path) -> Vec<(Value, i64)> {
     [

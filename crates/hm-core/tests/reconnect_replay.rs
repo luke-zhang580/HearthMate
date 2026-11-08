@@ -1,9 +1,9 @@
-//! 重连快照重放的回归（IR2 第二轮审阅 I2 / I 组，r7-core）。
+//! 重连快照重放的回归（IR2 第二轮审阅 I2 / I 组）。
 //!
 //! 仓库里没有真实的「客户端内重连」Power.log（`fixtures/golden/power/reconnect*` 都是合成的，
 //! 见 `impl/r7/reports/r7-core.md` 的真机项）；这里按解析器的真实产出构造：重连的日志行走
 //! [`PowerLogParser`]，断言它发出的事件形态，再喂 [`Tracker`]。不经解析器、手写事件的旧用例
-//! （`constructed_fixes.rs` 的 CR-45）恰好漏掉了 `Turn{N, 0}` 这一条（IR2-I2-01）。
+//! （`constructed_fixes.rs` 的 CR-45）恰好漏掉了 `Turn{N, 0}` 这一条。
 //!
 //! 每条先按旧行为写成红测，再修到绿。
 
@@ -95,7 +95,7 @@ fn card(id: &str, dbf_id: i64, card_type: &str) -> CardData {
 }
 
 fn tracker(cards: Vec<CardData>) -> Tracker {
-    // 共用替身（C3-14）：精确 id、职业按 id 取、奥秘池 = 卡库里全部带 SECRET 机制的牌
+    // 共用替身：精确 id、职业按 id 取、奥秘池 = 卡库里全部带 SECRET 机制的牌
     let db = MapCardsDb {
         class_lookup: true,
         secrets_by_mechanic: SecretPoolRule::AllMechanic,
@@ -458,9 +458,9 @@ fn turns_of(evs: &[PowerEvent]) -> Vec<(i64, i64)> {
         .collect()
 }
 
-/* ─────────────── IR2-I2-01：重放的 Turn{N, 0} 不是回合翻转 ─────────────── */
+/* ─────────────── 重放的 Turn{N, 0} 不是回合翻转 ─────────────── */
 
-/// IR2-I2-01：我方回合里收到「当前玩家 = 0」的回合事件——不判翻转、不触发「我方回合结束」
+/// 我方回合里收到「当前玩家 = 0」的回合事件——不判翻转、不触发「我方回合结束」
 /// 奥秘排除、不滚本回合 / 元素连击计数器。
 #[test]
 fn ir2_i2_01_turn_without_current_player_is_not_a_flip() {
@@ -477,7 +477,7 @@ fn ir2_i2_01_turn_without_current_player_is_not_a_flip() {
     assert_eq!(t.cs.elementals_this_turn.mine, 1);
 }
 
-/// IR2-I2-01：客户端内重连（断线时是我方回合），重连日志过真实解析器：先 `Turn{7, 0}`
+/// 客户端内重连（断线时是我方回合），重连日志过真实解析器：先 `Turn{7, 0}`
 /// （GameEntity 块的 TURN）再 `Turn{7, 1}`（Player 块的 CURRENT_PLAYER）。追踪器不得当成
 /// 两次回合翻转。
 #[test]
@@ -522,7 +522,7 @@ fn ir2_i2_01_in_client_reconnect_on_my_turn_is_not_an_end_of_turn() {
     );
 }
 
-/// IR2-I2-01 ③：「断线先回主界面再重连」——快照恢复的对手元素连击与延系「上回合」不得被
+/// 「断线先回主界面再重连」——快照恢复的对手元素连击与延系「上回合」不得被
 /// 重放里的 `Turn{N, 我}` 当成「对手回合结束」滚掉（清场后的 `my_turn = false` 曾让它判成翻转）。
 #[test]
 fn ir2_i2_01_reconnect_after_leave_keeps_opp_turn_history() {
@@ -559,9 +559,9 @@ fn ir2_i2_01_reconnect_after_leave_keeps_opp_turn_history() {
     );
 }
 
-/* ─────────────── IR2-I2-02：客户端内重连以快照为准重建在场集合 ─────────────── */
+/* ─────────────── 客户端内重连以快照为准重建在场集合 ─────────────── */
 
-/// IR2-I2-02：客户端内重连后，断线期间离场的随从 / 奥秘不留幽灵；原在场、重放成
+/// 客户端内重连后，断线期间离场的随从 / 奥秘不留幽灵；原在场、重放成
 /// `CREATED→GRAVEYARD` 的随从按「断线期间阵亡」进墓地、计阵亡数；仍在场的保留场序。
 #[test]
 fn ir2_i2_02_in_client_reconnect_rebuilds_the_board_from_the_snapshot() {
@@ -618,7 +618,7 @@ fn ir2_i2_02_in_client_reconnect_rebuilds_the_board_from_the_snapshot() {
     assert_eq!(t.cs.history.minions_died.mine, 1);
 }
 
-/// IR2-I2-02：快照里根本没重放的在场实体（持续物 / 随从 / 我方手牌）也不留幽灵——
+/// 快照里根本没重放的在场实体（持续物 / 随从 / 我方手牌）也不留幽灵——
 /// 第一条非快照的区移动到达即收尾。
 #[test]
 fn ir2_i2_02_entities_missing_from_the_snapshot_are_dropped() {
@@ -646,7 +646,7 @@ fn ir2_i2_02_entities_missing_from_the_snapshot_are_dropped() {
     assert!(t.cs.reconnect_board_replay.is_idle(), "收尾后基线清空");
 }
 
-/// IR2-I2-02：断线跨过我方抽牌——那张原卡组牌以 `CREATED→HAND` 重放，牌库侧等不到
+/// 断线跨过我方抽牌——那张原卡组牌以 `CREATED→HAND` 重放，牌库侧等不到
 /// `from:'DECK'` 的扣账。按手牌基线补扣卡组条目并计一次抽牌；断线前就在手的不重复扣。
 #[test]
 fn ir2_i2_02_draw_while_disconnected_is_debited_from_the_deck() {
@@ -685,7 +685,7 @@ fn ir2_i2_02_draw_while_disconnected_is_debited_from_the_deck() {
     );
 }
 
-/// IR2-I2-02：有创建者的（断线期间生成进手）不是从牌库抽的，不扣卡组。
+/// 有创建者的（断线期间生成进手）不是从牌库抽的，不扣卡组。
 #[test]
 fn ir2_i2_02_generated_card_in_the_snapshot_is_not_debited() {
     let (mut t, mut p) = begun(tracker(vec![card("D", 14, "MINION")]), "23::1:DECK");
@@ -772,7 +772,7 @@ fn ir2_i2_02_generated_card_in_the_snapshot_is_not_debited() {
     assert_eq!(t.deck.get(14).map(|e| e.remaining), Some(1));
 }
 
-/// IR2-I2-02：同一路径经真实解析器——重连快照里墓地实体、场上实体、手牌逐个 `FULL_ENTITY`；
+/// 同一路径经真实解析器——重连快照里墓地实体、场上实体、手牌逐个 `FULL_ENTITY`；
 /// 断线期间对手奥秘已触发（快照里没有），我方回合已结束（`Turn{9,0}` → `Turn{9,2}`）。
 #[test]
 fn ir2_i2_02_parser_driven_reconnect_rebuilds_the_board() {
@@ -1008,9 +1008,9 @@ fn ir2_i2_02_parser_driven_reconnect_rebuilds_the_board() {
     );
 }
 
-/* ─────────────── IR2-I2-04：离场后重连保留对手奥秘的自动排除 ─────────────── */
+/* ─────────────── 离场后重连保留对手奥秘的自动排除 ─────────────── */
 
-/// IR2-I2-04：「断线回主界面再重连」——对手奥秘此前累积的自动排除随快照回来（只回填给重放
+/// 「断线回主界面再重连」——对手奥秘此前累积的自动排除随快照回来（只回填给重放
 /// 命中的奥秘）；断线期间离场的奥秘不留幽灵。
 #[test]
 fn ir2_i2_04_reconnect_after_leave_keeps_secret_eliminations() {
@@ -1052,7 +1052,7 @@ fn ir2_i2_04_reconnect_after_leave_keeps_secret_eliminations() {
     );
 }
 
-/* ─────────────── IR2-I-03：战棋局离场后重连保留战棋会话 ─────────────── */
+/* ─────────────── 战棋局离场后重连保留战棋会话 ─────────────── */
 
 fn bg_meta() -> PowerEvent {
     PowerEvent::GameMeta {
@@ -1063,7 +1063,7 @@ fn bg_meta() -> PowerEvent {
     }
 }
 
-/// IR2-I-03：战棋局「断线先回主界面再重连」——整份战棋会话随快照回来（饰品 / 黑暗赠礼选择、
+/// 战棋局「断线先回主界面再重连」——整份战棋会话随快照回来（饰品 / 黑暗赠礼选择、
 /// 血线、英雄候选、各英雄的历史阵容与升本记录），战绩的 `bgOfferPicks` 不只剩重连后的部分。
 #[test]
 fn ir2_i_03_battlegrounds_reconnect_after_leave_keeps_the_session() {
@@ -1114,7 +1114,7 @@ fn ir2_i_03_new_game_after_leave_does_not_inherit_the_session() {
     assert!(t.bg.bg_offer_picks.is_empty(), "新局不吸入上一局的快照");
 }
 
-/* ─────────────── H-157：历史缺口之后作废牌库位置情报（顶 / 底 / 序号），身份保留 ─────────────── */
+/* ─────────────── 历史缺口之后作废牌库位置情报（顶 / 底 / 序号），身份保留 ─────────────── */
 
 /// 对手的陷害（`CAP_403`）把我方牌库里的 `original` 置顶（写法同 `r12_time_061.rs::frame_up_top`）：选项是
 /// SETASIDE 里以 `LINKED_ENTITY` 指向库牌的副本 `copy`，选择行（`EntityChoices` / `EntitiesChosen`）经解析器
@@ -1253,7 +1253,7 @@ fn assert_new_marks_still_recorded(t: &mut Tracker, p: &mut PowerLogParser) {
     );
 }
 
-/// H-157 ①：客户端内重连（同一局重打 CREATE_GAME + 全量快照）。会话留在内存里，断线前的「牌库顶 X / 底 Z」
+/// 客户端内重连（同一局重打 CREATE_GAME + 全量快照）。会话留在内存里，断线前的「牌库顶 X / 底 Z」
 /// 与序号也原样在，但快照只给实体在哪个区、不给牌库内顺序——断线期间的洗牌 / 倒转 / 顶底抽牌看不见。重连后
 /// 顶 / 底都不出、序号表清空，已知身份仍在（面板里的牌名不丢），之后新的置顶照常记。
 #[test]
@@ -1277,7 +1277,7 @@ fn h157_in_client_reconnect_forgets_deck_order_but_keeps_identities() {
     assert_new_marks_still_recorded(&mut t, &mut p);
 }
 
-/// H-157 ②：离场后重连（`on_scene` HUB 存快照并清场 → GAMEPLAY → 重连快照头，写法同
+/// 离场后重连（`on_scene` HUB 存快照并清场 → GAMEPLAY → 重连快照头，写法同
 /// `r12_history_gap_badges.rs::reconnect_after_leave_restores_the_evidence_but_hides_event_badges`）。
 /// `restore_reconnect_snapshot` 的 history 组把 `deck_positions` 与已知牌的位置原样带回，随后的缺口钩子作废它们：
 /// 身份仍在、顶 / 底 / 序号都不出，之后新的置顶照常记。

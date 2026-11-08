@@ -1042,8 +1042,8 @@ fn keyword_filters(cx: &Cx, s: &str, filter: &mut JsObject) -> crate::Result<()>
 /// 子句的类型词：写明「随从 / 法术 / 武器 / 地标」的限类型；只写「牌」（card）的**不写 `types`**，返回 `true`。
 ///
 /// 以前只写「牌」会补 `types: [MINION, SPELL, WEAPON]`，把地标 / 英雄牌排在候选外（`genPool.json` 里 68 条池）。
-/// Firestone 19.3.2 的候选基池（`libs/game-state/src/lib/related-cards/dynamic-pools.ts` 的 `getBaseCards` /
-/// `filterCards`）不按卡牌类型过滤，地标 / 英雄牌只要可收藏且赛制合法就在池里，只有卡模块显式写
+/// Firestone 19.3.2 的候选基池
+/// 不按卡牌类型过滤，地标 / 英雄牌只要可收藏且赛制合法就在池里，只有卡模块显式写
 /// `hasCorrectType` 才限类型；卡文只写「牌」的卡模块都没有这个谓词（`card-support-questions.md` Q8）。
 fn default_type(re: &Re, s: &str, filter: &mut JsObject) -> crate::Result<bool> {
     let mut plain_card = false;
@@ -1404,7 +1404,7 @@ mod tests {
     }
 
     /// 卡文只写「牌」（card）的池不写 `types`——Firestone 19.3.2 的候选基池
-    /// （`libs/game-state/src/lib/related-cards/dynamic-pools.ts`）不按卡牌类型过滤，地标 / 英雄牌也在候选里；
+    /// 不按卡牌类型过滤，地标 / 英雄牌也在候选里；
     /// 写明「随从 / 法术 / 武器」的照旧限类型。光秃秃的「Discover a card.」是空过滤器（本职业或中立的任意牌），
     /// 不再当「没理解」跳过；真正什么都没认出来的子句照旧 `empty-filter`。
     #[test]

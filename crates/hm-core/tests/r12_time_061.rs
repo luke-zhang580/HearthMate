@@ -4,7 +4,7 @@
 //! `ZONE_POSITION` 序号（`Index(n)`，1 = 顶，等于张数 = 底）与效果显式置顶 / 置底（`Named`，
 //! 小鬼马仔亡语的置底沿用 2026-10-30 真实日志的行序，陷害的置顶沿用同一天的选择行）。
 //!
-//! 反转次数（G3-C1）：只在能确定战吼恰好结算一次时翻；施放方场上有布莱恩·铜须、本局打出过深岩矿工布莱恩、
+//! 反转次数：只在能确定战吼恰好结算一次时翻；施放方场上有布莱恩·铜须、本局打出过深岩矿工布莱恩、
 //! 或沙德沃克重放越时因果时，次数拿不准，按 U-7 清掉施放方的顶 / 底标记（身份保留）。
 
 use hm_core::events::PowerEvent;
@@ -317,7 +317,7 @@ fn pulled_into_play_does_not_reverse() {
     assert_eq!(t.cs.history.deck_positions.get(&41), Some(&(1, 1)));
 }
 
-/// 回溯（B2-06）：动作检查点回滚到打出前，GAME_RESET 内重放这次打出 → 只反转一次，不叠加。
+/// 回溯：动作检查点回滚到打出前，GAME_RESET 内重放这次打出 → 只反转一次，不叠加。
 #[test]
 fn rewind_replay_reverses_exactly_once() {
     let (mut t, mut p) = begun();
@@ -348,7 +348,7 @@ fn rewind_replay_reverses_exactly_once() {
     assert_eq!(t.cs.history.deck_positions.get(&43), Some(&(1, 1)));
 }
 
-/// 序号与张数对不上（U-7）：镜像不出可靠的位置就清掉，身份保留；显式的顶 / 底（对手的陷害置顶）照翻。
+/// 序号与张数对不上：镜像不出可靠的位置就清掉，身份保留；显式的顶 / 底（对手的陷害置顶）照翻。
 #[test]
 fn inconsistent_index_is_dropped_instead_of_guessed() {
     let (mut t, mut p) = begun();
@@ -507,7 +507,7 @@ fn shudderwock_replaying_the_battlecry_clears_the_marks() {
     assert_my_marks_cleared(&t);
 }
 
-/// 复审 H-163：历史有缺口（客户端内重连）后打出越时因果——缺口期间打出的深岩矿工布莱恩 / 越时因果都不在打出记录里，
+/// 历史有缺口（客户端内重连）后打出越时因果——缺口期间打出的深岩矿工布莱恩 / 越时因果都不在打出记录里，
 /// 翻几次拿不准：缺口后才知道的顶牌不翻一次，而是作废全部位置情报（身份保留），打出照记。
 #[test]
 fn a_history_gap_voids_the_marks_instead_of_flipping() {

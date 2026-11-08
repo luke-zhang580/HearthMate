@@ -46,7 +46,7 @@ pub mod pool_filter;
 use self::pool_filter::GenPoolFilter;
 use crate::types::CardLiteVM;
 
-/// 死亡骑士符文消耗（TS `CardData.runeCost`）。
+/// 死亡骑士符文消耗。
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
 pub struct RuneCost {
     pub blood: i64,
@@ -54,7 +54,7 @@ pub struct RuneCost {
     pub unholy: i64,
 }
 
-/// 卡库里的一张牌（`archive/electron-ts:src/main/cards.ts` 的 `CardData` 逐字段翻译）。
+/// 卡库里的一张牌。
 ///
 /// 字段名按 TS 同名字段转写；`type` 是 Rust 关键字，改名 `card_type`。
 #[derive(Debug, Clone, PartialEq, Default)]
@@ -179,7 +179,7 @@ pub struct RelatedGroups {
     pub tokens: Vec<CardData>,
 }
 
-/// TS `CardPoolFormat`（`archive/electron-ts:src/main/cards.ts`）：奥秘候选 / 生成池的格式裁剪档。
+/// TS `CardPoolFormat`：奥秘候选 / 生成池的格式裁剪档。
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
 pub enum CardPoolFormat {
     /// 只取标准合法系列。
@@ -189,9 +189,9 @@ pub enum CardPoolFormat {
     Wild,
     /// 不出候选。
     None,
-    /// 本赛季竞技场 / 地下竞技场卡池（B2-05；系列由卡库按官方赛季白名单派生）。
+    /// 本赛季竞技场 / 地下竞技场卡池（系列由卡库按官方赛季白名单派生）。
     Arena,
-    /// 经典模式：只取 `VANILLA` 系列（B2-05；其余格式一律排除 `VANILLA`）。
+    /// 经典模式：只取 `VANILLA` 系列（其余格式一律排除 `VANILLA`）。
     Classic,
 }
 
@@ -219,7 +219,7 @@ pub fn format_allows(
 
 /// 日志 `CLASS` 标签值（HearthDb `CardClass` 枚举名或其数值）→ 数值码。
 ///
-/// 解析器把 SECRET 区实体的 `CLASS` 以 `EntityTag` 转发（B2-03），`EntityTag.value` 是整数，
+/// 解析器把 SECRET 区实体的 `CLASS` 以 `EntityTag` 转发，`EntityTag.value` 是整数，
 /// 两头都经这张表换算；表外的名字返回 `None`（不转发，候选池退回英雄职业）。
 #[must_use]
 pub fn card_class_code(raw: &str) -> Option<i64> {
@@ -393,7 +393,7 @@ pub type BgMinionPool = Arc<IndexMap<i64, Vec<BgCard>>>;
 ///
 /// 全部方法取 `&self`：卡库在启动后只读，解析线程与 IPC 线程会并发查询。
 pub trait CardsDb: Send + Sync {
-    /// 按精确 cardId 取卡（TS `CardsDb.get`）。
+    /// 按精确 cardId 取卡。
     ///
     /// **与 [`CardsDb::get_by_alias`] 不是同义词**：TS 在 41 处调用点逐处区分了两者，
     /// `get` 不做 `CORE_`/`VAN_` 回退，翻译时不得互换。
@@ -509,7 +509,7 @@ pub trait CardsDb: Send + Sync {
             .map_or_else(|| card_id.to_string(), |c| c.name.clone())
     }
 
-    /// 当前随从池按酒馆等级分组（对应 TS `CardsDb.bgMinionsByTier`）。
+    /// 当前随从池按酒馆等级分组。
     ///
     /// 只含 `isBattlegroundsPoolMinion`（`CardData.bgPool`）且 `techLevel` 有值的随从；
     /// 组内已按 `cost → compare_card_name(name)` 排好，hm-core 侧**原样保序**。

@@ -1,20 +1,13 @@
-//! 专用计数器 id 表与 Auto/Always/Never 模式（TS: `src/shared/counters.ts`）。
-//!
-//! | TS | Rust |
-//! | --- | --- |
-//! | `CounterVis` / `CounterSideModes` / `CounterModes` | [`crate::types::CounterVis`] / [`crate::types::CounterSideModes`] / [`crate::types::CounterModes`] |
-//! | `SPECIAL_COUNTER_IDS` / `SpecialCounterId` | [`crate::types::SPECIAL_COUNTER_IDS`] / [`crate::types::SpecialCounterId`] |
-//! | `defaultCounterModes`（`hs/specialCounters`） | [`crate::types::default_counter_modes`] |
-//! | `sanitizeCounterModes`（`hs/specialCounters`） | [`crate::counters::sanitize_counter_modes`] |
+//! 专用计数器 id 表与 Auto/Always/Never 模式。
 //!
 //! TS 侧 `SPECIAL_COUNTER_IDS` 是 `SpecialCounterId` 的唯一定义源；Rust 侧两者都在
 //! [`crate::types`]（P0-A 契约），本模块只补设置清洗。id 的字符串往返（`as_str` / `from_key`）
 //! 随类型迁到 `hm-contract`（2026-09-24，孤儿规则要求 inherent impl 与类型同 crate），调用写法不变。
 //!
-//! WASM 批 4（O-03）起悬浮层计数徽章由宿主判定（[`crate::counters::badges`]），渲染层原先独享的几条口径随之移到这里。「侧可显」与
+//! WASM 批 4 起悬浮层计数徽章由宿主判定（[`crate::counters::badges`]），渲染层原先独享的几条口径随之移到这里。「侧可显」与
 //! 「小节分组」两张表的**唯一定义**在 `hm_contract::counters_ui`（设置页 `hm-ui` 与宿主 `set-ui-mode` 都直接调）：
 //! 本模块重导出 [`crate::counters::counter_side_available`]，[`crate::counters::counter_tone`] 由
-//! `counters_ui::counter_section` 一一映射（r13，NEW-r10-frames-02 / B-09：此前两边各抄一份、互不对拍）：
+//! `counters_ui::counter_section` 一一映射（此前两边各抄一份、互不对拍）：
 //!
 //! | TS（`src/shared/counters.ts`） | Rust |
 //! | --- | --- |
@@ -30,16 +23,16 @@ pub use crate::types::{
     SPECIAL_COUNTER_IDS,
 };
 pub use hm_contract::badges::CounterBadgeTone;
-/// 计数器在该侧是否可设置 / 可渲染（TS `counterSideAvailable`）：唯一定义在 `hm_contract::counters_ui`（设置页的专家补丁
+/// 计数器在该侧是否可设置 / 可渲染：唯一定义在 `hm_contract::counters_ui`（设置页的专家补丁
 /// `hm-app::onboarding` 与悬浮层徽章 [`crate::counters::badges`] 读同一份）。
 pub use hm_contract::counters_ui::counter_side_available;
 
 use hm_contract::counters_ui::{counter_section, CounterSection};
 
-/// 悬浮层计数徽章（WASM 批 4，O-03）：`AppState.counterBadges` 的宿主口径。
+/// 悬浮层计数徽章：`AppState.counterBadges` 的宿主口径。
 pub mod badges;
 
-/// 三态可见性（TS `shouldShowCounter`）：`never` 压过一切、`always` 连 0 也显示、`auto` 交给协同判定。
+/// 三态可见性：`never` 压过一切、`always` 连 0 也显示、`auto` 交给协同判定。
 #[must_use]
 pub fn should_show_counter(mode: CounterVis, auto: bool) -> bool {
     match mode {
@@ -62,7 +55,7 @@ pub fn counter_tone(id: SpecialCounterId) -> CounterBadgeTone {
     }
 }
 
-/// 计数器的数值从哪来（复审 H-152）：决定本局历史有缺口（客户端内重连、离场后重连、中途接入——
+/// 计数器的数值从哪来：决定本局历史有缺口（客户端内重连、离场后重连、中途接入——
 /// `PlayTimeline::mark_history_gap` 的几条路）之后，徽章还能不能当确定值显示。
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum HistoryKind {
@@ -77,7 +70,7 @@ pub enum HistoryKind {
     Turn,
 }
 
-/// 每个计数器的历史来源（复审 H-152）——穷举 [`SpecialCounterId`]，加计数器时必须在这里归类。
+/// 每个计数器的历史来源——穷举 [`SpecialCounterId`]，加计数器时必须在这里归类。
 ///
 /// | 来源 | 计数器 |
 /// | --- | --- |
@@ -185,7 +178,7 @@ pub fn reads_history(id: SpecialCounterId) -> HistoryKind {
     }
 }
 
-/// 读取设置里的计数器模式表（TS `hs/specialCounters.sanitizeCounterModes`）。
+/// 读取设置里的计数器模式表。
 ///
 /// 非对象（含 `null` / 数组 / 字符串）返回 `None`；对象则在全 `auto` 的默认表上
 /// 逐项覆盖，未知键与非法值一律忽略。
@@ -236,7 +229,7 @@ mod tests {
         assert_eq!(SpecialCounterId::from_key("nope"), None);
     }
 
-    /// AR-13：计数器 id 表在 Rust 侧的三处登记互相一致——[`SPECIAL_COUNTER_IDS`] 不重复、
+    /// 计数器 id 表在 Rust 侧的三处登记互相一致——[`SPECIAL_COUNTER_IDS`] 不重复、
     /// [`SpecialCounterId`] 的 serde 名（设置 `counterModes` 的键）等于 `as_str`、
     /// `default_counter_modes()` 的键序等于 id 表。
     #[test]
@@ -320,7 +313,7 @@ mod tests {
         }
     }
 
-    /// IR-G3-02（`src/test/sharedModules.test.ts`）：`shouldShowCounter` 三态——never 压过一切、always 连 0 也
+    /// `shouldShowCounter` 三态——never 压过一切、always 连 0 也
     /// 显示、auto 交给协同判定。TS 表里 `undefined` 两行在 Rust 侧对应「模式表缺这一格按 auto」，见
     /// `badges::tests::missing_mode_reads_as_auto`。
     #[test]
@@ -342,7 +335,7 @@ mod tests {
         }
     }
 
-    /// IR-G3-02 ①：对手侧不可得 / 单例计数器表（`counterSideAvailable`）——我方恒可用；对手侧只排除
+    /// 对手侧不可得 / 单例计数器表（`counterSideAvailable`）——我方恒可用；对手侧只排除
     /// 单例（无界空宇）与对手日志不可得（发现次数 / 手牌龙数）；对手抽牌**张数**可得，`drawn` 不在内。
     #[test]
     fn counter_side_available_matches_the_shared_tables() {
@@ -370,7 +363,7 @@ mod tests {
         );
     }
 
-    /// IR-E-04（`src/test/rendererR5Units.test.ts`）：每个计数器归哪一节与 TS `SPECIAL_COUNTER_TONE` 逐项相同
+    /// 每个计数器归哪一节与 TS `SPECIAL_COUNTER_TONE` 逐项相同
     /// （悬浮层 `COUNTER_SPECS` 的 `game` ≡ 这里的 `match`）；顺序即 [`SPECIAL_COUNTER_IDS`]。
     #[test]
     fn counter_tone_matches_special_counter_tone() {
@@ -473,7 +466,7 @@ mod tests {
         assert_eq!(got, want);
     }
 
-    /// 复审 H-152：每个计数器的历史来源逐项钉死（标签 / 整局累计 / 回合窗口），顺序即 [`SPECIAL_COUNTER_IDS`]；
+    /// 每个计数器的历史来源逐项钉死（标签 / 整局累计 / 回合窗口），顺序即 [`SPECIAL_COUNTER_IDS`]；
     /// 加计数器时这里与 `reads_history` 一起改。玩家标签那一列与 `specialCounters.json` 的 `playerCounterTags`
     /// 对得上（疲劳走 `FATIGUE` 事件、场攻 / 星舰零件 / 手牌龙数读当前区状态）。
     #[test]
@@ -582,7 +575,7 @@ mod tests {
         );
     }
 
-    /// NEW-r10-frames-02 / B-09（r13）：悬浮层徽章与设置页读的「侧可显」「小节分组」是同一份——全部计数器 × 两侧逐格对拍
+    /// 悬浮层徽章与设置页读的「侧可显」「小节分组」是同一份——全部计数器 × 两侧逐格对拍
     /// 徽章路径（本模块）与设置页路径（`hm_contract::counters_ui`，`hm-ui` 设置页与 `set-ui-mode` 用），徽章色调的线上字面量
     /// 等于设置页小节的 `data-counter-tone`。哪天有人在这里另抄一份表又改了一边，这条先红（C-22 当年修过的同类分叉）。
     #[test]

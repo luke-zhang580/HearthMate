@@ -38,7 +38,7 @@ pub(super) struct RunesModel {
     pub chips: Vec<(&'static str, String)>,
 }
 
-/// JS `String(n)`（W-7：不链 Rust 浮点格式化）：整数直接按整数写；非整数交给 JS `Number#toString`（全 crate 同一份
+/// JS `String(n)`（不链 Rust 浮点格式化）：整数直接按整数写；非整数交给 JS `Number#toString`（全 crate 同一份
 /// [`crate::pages::js_num`]）。`DeckRecord.rate` 是宿主 `round(w / decided * 100)`，恒为整数。
 fn js_number(n: f64) -> String {
     crate::pages::js_num(n)
@@ -134,7 +134,7 @@ pub(super) fn header_memo(env: DeckEnv) -> Memo<Option<HeaderModel>> {
     })
 }
 
-/// `.panel-title-row`：职业点、标题、锁 / 解锁角标（行为由 w4-tools 的全局委托接）、我方血量胶囊（w4-opp-b）。
+/// `.panel-title-row`：职业点、标题、锁 / 解锁角标（行为由 w4-tools 的全局委托接）、我方血量胶囊。
 #[component]
 pub(super) fn DeckTitleRow(header: Memo<Option<HeaderModel>>) -> impl IntoView {
     let tr = use_overlay().tr;

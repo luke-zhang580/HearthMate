@@ -1,4 +1,4 @@
-//! 战棋饰品统计（WP-4C，F1-07 / PR-08）：Firestone `bgs/trinket-stats/<时间窗>/overview-from-hourly.gz.json`。
+//! 战棋饰品统计：Firestone `bgs/trinket-stats/<时间窗>/overview-from-hourly.gz.json`。
 //!
 //! 载荷形状（2026-09-23 实抓，夹具 `fixtures/cloud/bg-trinket-stats.json`）：
 //!
@@ -13,7 +13,7 @@
 //! `mmr-100` 取顶层字段，其余取对应分层。某层 `dataPoints` 为 0 时 Firestone 给 `placement: 0`、
 //! `pickRate: null`，这类行一律丢弃，不把 0 当成名次。
 //!
-//! 数据来源 Firestone / Zero-to-Heroes，未获授权、仅供个人使用（D-11）；只在云统计开关打开时请求。
+//! 数据来源 Firestone / Zero-to-Heroes，未获授权、仅供个人使用；只在云统计开关打开时请求。
 
 use indexmap::IndexMap;
 use serde::{Deserialize, Serialize};

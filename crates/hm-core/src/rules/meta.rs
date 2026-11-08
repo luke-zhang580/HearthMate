@@ -1,20 +1,14 @@
-//! 规则表来源规范（TS: `archive/electron-ts:src/main/hs/ruleMeta.ts` + `ruleTables.ts`，C-12）。
+//! 规则表来源规范。
 //!
 //! 每张硬编码卡牌 id 表都登记为一条 [`RuleTable`]，带 `src`（数据来源）与 `verified`
 //!（最近一次逐 id 核对日期）。`crates/hm-golden/tests/rule_tables.rs` 用
 //! `fixtures/rules/rule-cards.json`（HearthstoneJSON enUS 子集，`cargo xtask build-rule-fixture`
 //! 生成）逐表校验「id 存在」与「类型 / 机制 / 系列 / 名称 / 卡文符合表语义」，并核对标准 /
-//! 竞技场卡池里每张奥秘都有触发规则（B2-10；TS 侧 `ruleTables.test` 随归档删除后在 Rust 侧重建）。
+//! 竞技场卡池里每张奥秘都有触发规则（TS 侧 `ruleTables.test` 随归档删除后在 Rust 侧重建）。
 //!
 //! 登记只给金标对拍与规则表校验用，生产不构建：本模块与各表的 `rule_tables()` 只在测试 /
 //! `test-support` 下编译；`verified` 的格式在装表时另行留痕（[`super::data::RuleLoader::verified_noted`]），
 //! 宿主的规则数据告警照旧看得到。
-//!
-//! | TS | Rust |
-//! | --- | --- |
-//! | `RuleTable` / `RuleExpect` | [`RuleTable`] / [`RuleExpect`] |
-//! | `ruleTable(...)` | [`rule_table`] |
-//! | `ALL_RULE_TABLES` | [`super::RuleSet::rule_tables`] |
 //!
 //! # 与 TS 的差异（已登记）
 //!

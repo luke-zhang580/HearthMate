@@ -1,22 +1,7 @@
-//! 竞技场逐 pick 评分（`archive/electron-ts:src/main/arenaPickScore.ts`）：Firestone overlay 口径 + 透明卡组修正。
+//! 竞技场逐 pick 评分：Firestone overlay 口径 + 透明卡组修正。
 //!
 //! 三张候选只认内存侧车读到的 cardId，不从牌池或参考榜推断。
 //! 分数只来自已拉取的 Firestone 公开统计；缺样本不下伪分、不推荐。
-//!
-//! # TS → Rust
-//!
-//! | TS | Rust |
-//! | --- | --- |
-//! | `pickArenaCloudMap` / `pickArenaStatBundle` | [`pick_arena_cloud_map`] / [`pick_arena_stat_bundle`] |
-//! | `arenaHeroCardClass` / `arenaClassContext` | [`arena_hero_card_class`] / [`arena_class_context`] |
-//! | `arenaStatIdKeys` / `lookupArenaStat` / `lookupArenaStatForOffer` | 同名 snake_case |
-//! | `arenaCurveBin` / `arenaDeckAdj` | [`arena_curve_bin`] / [`arena_deck_adj`] |
-//! | `scoreArenaOffer` / `scoreArenaPicksSequential` | [`score_arena_offer`] / [`score_arena_picks_sequential`] |
-//! | `parseArenaDraftChoices` / `parseArenaDraftPackages` / `parseArenaPackagePopup` | [`sanitize_arena_draft_choices`] / [`sanitize_arena_draft_packages`] / [`sanitize_arena_package_popup`]（候选由进程内侧车帧给出，不再解析 JSON） |
-//! | `flattenArenaOfferWithPackages` | [`flatten_arena_offer_with_packages`] |
-//! | `arenaStatsAsMeta` / `mergeArenaMetaInto` | [`arena_stats_as_meta`] / [`merge_arena_meta_exclusive`]（IR-C-14 改口径：表外牌不再给构筑 `wr`） |
-//! | —（WP-4D，F1-06 a：传说组整组分） | [`apply_arena_package_scores`] |
-//! | —（WP-4D，F1-06 b：地下竞技场重抽整副排序） | [`rank_arena_redraft`] |
 //!
 //! 输出结构用 `hm_core::types::{ArenaOfferCard, ArenaWrKind, ArenaRedraftCardVM}`（契约，直出 IPC）。
 
@@ -44,7 +29,7 @@ pub enum ArenaStatsMode {
 }
 
 /// 按模式挑表。**普通 / 地下统计表不可交叉回退**；
-/// 模式未知时仅 live 选秀可选用「当前有数据的那张表」，**普通优先**（B3-13：普通是默认入口，
+/// 模式未知时仅 live 选秀可选用「当前有数据的那张表」，**普通优先**（普通是默认入口，
 /// 新一轮普通选秀在第一局 / 第一次重抽之前 `run.mode` 未知，旧口径先取地下表打分）。
 #[must_use]
 pub fn pick_arena_cloud_map<'a, T>(
@@ -71,7 +56,7 @@ pub fn pick_arena_cloud_map<'a, T>(
 
 /// 一个模式下的全职业表 + 职业分表。
 ///
-/// 两张表都是**借用**（IR2-H-01 / H-04）：旧实现 `by_class` 按值持有，调用方每帧 / 每次重建
+/// 两张表都是**借用**：旧实现 `by_class` 按值持有，调用方每帧 / 每次重建
 /// 都把「职业 → 卡表」整张深拷贝两份（每职业约 1500–3000 行），只为了选出其中一张。
 #[derive(Debug, Default)]
 pub struct ArenaStatBundle<'a, T> {
@@ -273,7 +258,7 @@ pub fn arena_wr_covered(
     wr_row(hit, ARENA_MIN_WR_SAMPLE).is_some()
 }
 
-/// 竞技场对局的 meta 合并（C2-04；IR-C-14 用户拍板口径）：`wr` 一列**只留竞技场口径**。
+/// 竞技场对局的 meta 合并（IR-C-14 用户拍板口径）：`wr` 一列**只留竞技场口径**。
 ///
 /// - 竞技场表里样本够的牌：`wr / wrN / wrReliable` 换成竞技场入组（或每抓）胜率；
 /// - 其余牌（表里没有，或样本 < [`ARENA_MIN_WR_SAMPLE`]）：**不再保留构筑 `wr`**——清空 `wr`、标
@@ -282,7 +267,7 @@ pub fn arena_wr_covered(
 ///   （没有数据不等于样本不够）。
 ///
 /// 旧实现（`merge_arena_meta_into`）只覆盖表内够样本的牌，其余牌保留构筑 `wr` 与云端注记：同一列混着
-/// 竞技场入组胜率与构筑天梯胜率（IR-C-14 = IR-G-08）。留牌 / 抽到胜率等其余指标原样保留。
+/// 竞技场入组胜率与构筑天梯胜率。留牌 / 抽到胜率等其余指标原样保留。
 #[must_use]
 pub fn merge_arena_meta_exclusive(
     base: Option<&IndexMap<String, MetaCardStats>>,
@@ -347,7 +332,7 @@ fn clamp_adj(n: f64, lo: f64, hi: f64) -> f64 {
     (n * 10.0).round() / 10.0
 }
 
-/// 一张候选牌的卡面信息（TS 的 `ArenaOfferLookupCard`）。
+/// 一张候选牌的卡面信息。
 #[derive(Debug, Clone, Default, PartialEq)]
 pub struct ArenaOfferLookupCard {
     pub name: Option<String>,
@@ -356,7 +341,7 @@ pub struct ArenaOfferLookupCard {
     pub classes: Vec<String>,
     pub card_type: Option<String>,
     pub races: Vec<String>,
-    /// 稀有度（卡库原值，IR2-E-19）：只透传到 [`ArenaOfferCard::rarity`] 给宝石着色，不参与打分
+    /// 稀有度（卡库原值）：只透传到 [`ArenaOfferCard::rarity`] 给宝石着色，不参与打分
     pub rarity: Option<String>,
 }
 
@@ -522,7 +507,7 @@ pub fn score_arena_offer(input: &ScoreArenaOfferInput<'_>) -> Vec<ArenaOfferCard
                 .filter(|n| !n.is_empty())
                 .unwrap_or_else(|| card_id.clone()),
             cost: cost_of(info.as_ref()) as i64,
-            // IR2-E-19：竞技场选牌行 / 三选一候选的宝石按稀有度着色（此前全灰，含传说）
+            // 竞技场选牌行 / 三选一候选的宝石按稀有度着色（此前全灰，含传说）
             rarity: info
                 .as_ref()
                 .and_then(|i| i.rarity.clone())
@@ -531,7 +516,7 @@ pub fn score_arena_offer(input: &ScoreArenaOfferInput<'_>) -> Vec<ArenaOfferCard
         };
         if let Some((wr, wr_kind, n)) = wr_row(st, OVERLAY_WR_MIN_N) {
             row.wr = Some(wr);
-            // WASM 批 1：色阶随行下发（选牌格 / 候选行的 pct 类名与形状），渲染层不再比阈值；
+            // 色阶随行下发（选牌格 / 候选行的 pct 类名与形状），渲染层不再比阈值；
             // `wr_row` 只放行有限值，与 TS `p.wr != null && Number.isFinite(p.wr)` 同一道门
             row.wr_tone = Some(hm_core::match_stats::wr_tone(wr));
             row.wr_kind = Some(wr_kind);
@@ -606,7 +591,7 @@ pub fn score_arena_offer(input: &ScoreArenaOfferInput<'_>) -> Vec<ArenaOfferCard
         cards.push(row);
     }
 
-    // 推荐排序（A-15）：样本可靠 → rankScore（impact 口径）→ 样本量 → 胜率
+    // 推荐排序：样本可靠 → rankScore（impact 口径）→ 样本量 → 胜率
     // → 入组口径优先 → 高胜挑选率差。`wrKind` 只作末位平手键。
     let mut best: Option<usize> = None;
     let mut best_reliable = -1i32;
@@ -714,14 +699,14 @@ pub fn score_arena_picks_sequential(
     out
 }
 
-/* ─────────────────── 地下竞技场辅助（WP-4D，F1-06 a / b） ─────────────────── */
+/* ─────────────────── 地下竞技场辅助（F1-06 a / b） ─────────────────── */
 
 /// 一张已打分候选的「评分」：`rankScore`（有职业均值时即选后卡组投影）优先，缺则退到主胜率。
 fn offer_card_score(card: &ArenaOfferCard) -> Option<f64> {
     card.rank_score.or(card.wr).filter(|s| s.is_finite())
 }
 
-/// 传说组整组分（F1-06 a）：给每张带礼包子卡的父卡挂上整组（父卡 + 子卡）的均分 / 最低分，
+/// 传说组整组分：给每张带礼包子卡的父卡挂上整组（父卡 + 子卡）的均分 / 最低分，
 /// 并按整组分改推荐。
 ///
 /// 输入是 [`flatten_arena_offer_with_packages`] 摊平后的候选列表（子卡带 `isPackageCard` +
@@ -796,7 +781,7 @@ pub fn apply_arena_package_scores(cards: &mut [ArenaOfferCard]) {
     cards[best].recommended = Some(true);
 }
 
-/// 地下竞技场每次输后重抽的张数（F1-06 b：「可考虑替换」最多标这么多张）。
+/// 地下竞技场每次输后重抽的张数（「可考虑替换」最多标这么多张）。
 pub const ARENA_REDRAFT_REPLACE_N: usize = 5;
 
 /// [`rank_arena_redraft`] 的输入。
@@ -845,7 +830,7 @@ fn redraft_replace_eligible(row: &ArenaRedraftCardVM) -> bool {
         && row.n.unwrap_or(0) as f64 >= ARENA_MIN_WR_SAMPLE
 }
 
-/// 地下竞技场输后重抽的整副排序（F1-06 b）。
+/// 地下竞技场输后重抽的整副排序。
 ///
 /// 每张牌按**空牌组**单独打分（与三选一 `rankScore` 同口径：有职业均值时 = 职业均值 + 入组影响，
 /// 即入组胜率；没有时 = 主胜率），同 id 合并计数，按分从低到高排；再从最低的往上，
@@ -955,7 +940,7 @@ fn arena_id_list_strict(ids: &[String]) -> Option<Vec<String>> {
 
 const ARENA_PACKAGE_MAX: usize = 12;
 
-/// 进程内侧车帧的三选一候选（C2-14）：只接受恰好 3 张、全部合法（与 HDT `Choices.Count is 0 or 3` 同闸）。
+/// 进程内侧车帧的三选一候选：只接受恰好 3 张、全部合法（与 HDT `Choices.Count is 0 or 3` 同闸）。
 #[must_use]
 pub fn sanitize_arena_draft_choices(ids: &[String]) -> Option<Vec<String>> {
     (ids.len() == 3)
@@ -963,7 +948,7 @@ pub fn sanitize_arena_draft_choices(ids: &[String]) -> Option<Vec<String>> {
         .flatten()
 }
 
-/// 进程内侧车帧的礼包子卡（C2-14）：与三选一对齐的恰好 3 组、组长 ≤12；组内非法 id 逐张丢、不整组否决。
+/// 进程内侧车帧的礼包子卡：与三选一对齐的恰好 3 组、组长 ≤12；组内非法 id 逐张丢、不整组否决。
 #[must_use]
 pub fn sanitize_arena_draft_packages(groups: &[Vec<String>]) -> Option<Vec<Vec<String>>> {
     if groups.len() != 3 || groups.iter().any(|g| g.len() > ARENA_PACKAGE_MAX) {
@@ -983,7 +968,7 @@ pub fn sanitize_arena_draft_packages(groups: &[Vec<String>]) -> Option<Vec<Vec<S
     )
 }
 
-/// 进程内侧车帧的礼包弹层（C2-14，Firestone `ArenaPackageCardOptions`）：1–16 张、全部合法。
+/// 进程内侧车帧的礼包弹层（Firestone `ArenaPackageCardOptions`）：1–16 张、全部合法。
 #[must_use]
 pub fn sanitize_arena_package_popup(ids: &[String]) -> Option<Vec<String>> {
     (1..=16)
@@ -1027,7 +1012,7 @@ pub fn flatten_arena_offer_with_packages(
 /// 直播 offer 生命周期。
 ///
 /// 有本帧内存候选用计算值；仅 `DRAFT` 场景允许回放上一帧（防侧车漏帧）；
-/// Arena.log 离开选秀态（DRAFTING / REDRAFTING 之外，B3-12）或离开 `DRAFT` 场景必须清空——
+/// Arena.log 离开选秀态（DRAFTING / REDRAFTING 之外）或离开 `DRAFT` 场景必须清空——
 /// Mono 常残留上次 `m_choices`，不能只靠侧车候选。
 #[must_use]
 pub fn resolve_arena_live_offer<T: Clone>(
@@ -1054,7 +1039,7 @@ pub fn resolve_arena_live_offer<T: Clone>(
 
 /// 选秀中判定（TS `renderArenaDraftPanel` 的 `drafting`；与 `hm-app` `policy::overlay_scene_flags` 第二项同义）。
 ///
-/// 生产读点：`hm-app` 帧装配的悬浮层阶段机（`AppState.overlay`，WASM 批 4 O-00），入参取本帧 `hs`。
+/// 生产读点：`hm-app` 帧装配的悬浮层阶段机（`AppState.overlay`），入参取本帧 `hs`。
 #[must_use]
 pub fn arena_draft_active(
     scene: Option<&str>,
@@ -1187,7 +1172,7 @@ mod tests {
             pick_arena_cloud_map(Some(ArenaStatsMode::Normal), None, Some(&ug), true);
         assert!(missing.is_none());
         assert_eq!(mode, Some(ArenaStatsMode::Normal));
-        // 模式未知 + 允许回退 → 普通优先（B3-13：新一轮普通选秀还没有对局也没有重抽时
+        // 模式未知 + 允许回退 → 普通优先（新一轮普通选秀还没有对局也没有重抽时
         // run.mode 未知，普通是默认入口；旧实现先取地下表，普通三选一拿地下胜率打分）
         let (fallback, mode) = pick_arena_cloud_map(None, Some(&normal), Some(&ug), true);
         assert_eq!(mode, Some(ArenaStatsMode::Normal));
@@ -1362,7 +1347,7 @@ mod tests {
         assert!(cards[0].recommended.is_none());
     }
 
-    /// IR2-E-19：候选与逐抓评分都带卡库稀有度（渲染层宝石据此出 `r-legendary` 等类与传说星标）；
+    /// 候选与逐抓评分都带卡库稀有度（渲染层宝石据此出 `r-legendary` 等类与传说星标）；
     /// 卡库查不到 / 稀有度为空串时缺省（不下发空串）。修前 `ArenaOfferCard` 没有这个字段，
     /// 竞技场选牌行与三选一候选的宝石一律按普通卡的灰底画，传说也没有星标。
     #[test]
@@ -1544,7 +1529,7 @@ mod tests {
         );
     }
 
-    /// B3-12：地下竞技场输后重抽先打 `SetDraftMode - REDRAFTING` 再打 `Client chooses`
+    /// 地下竞技场输后重抽先打 `SetDraftMode - REDRAFTING` 再打 `Client chooses`
     /// （35.2 真实日志）。重抽的 5 抓也要评分：三选一不清空、仍算选秀态。
     #[test]
     fn redrafting_counts_as_drafting() {
@@ -1673,7 +1658,7 @@ mod tests {
             .is_some_and(|s| s.contains(&"RELATED".to_string())));
     }
 
-    /* ───────── WP-4D（F1-06 a）：传说组整组分 ───────── */
+    /* ───────── 传说组整组分 ───────── */
 
     fn score_plain(
         stats: &IndexMap<String, ArenaCardCloudStat>,
@@ -1819,7 +1804,7 @@ mod tests {
         assert!(list[0].recommended.is_none());
     }
 
-    /* ───────── WP-4D（F1-06 b）：地下竞技场重抽整副排序 ───────── */
+    /* ───────── 地下竞技场重抽整副排序 ───────── */
 
     fn redraft(
         stats: &IndexMap<String, ArenaCardCloudStat>,

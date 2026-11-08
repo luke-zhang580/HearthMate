@@ -38,7 +38,7 @@ fn on_keydown(ev: web_sys::Event) {
     }
 }
 
-/// 装全局 tooltip 委托（TS `installTips`）。幂等：重复调用只绑一次。
+/// 装全局 tooltip 委托。幂等：重复调用只绑一次。
 /// 焦点也触发（键盘用户拿得到同一份说明），滚动 / 失焦 / Esc 立即收起。
 pub(crate) fn install_tips() {
     if INSTALLED.get() {

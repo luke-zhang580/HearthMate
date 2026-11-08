@@ -139,7 +139,7 @@ impl StartDeckTables {
         gates.values().all(|ok| *ok)
     }
 
-    /// 规则表登记（C-12）：每组一张。
+    /// 规则表登记：每组一张。
     #[cfg(any(test, feature = "test-support"))]
     pub(super) fn rule_tables(&self) -> Vec<Result<RuleTable, RuleMetaError>> {
         let Some(source) = &self.source else {

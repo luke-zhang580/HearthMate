@@ -138,7 +138,7 @@ pub struct GenPoolBranch {
 
 /// 生成 / 发现池的声明式过滤器。
 ///
-/// 拒未知键（IR-A-07）：`"spellschool"` 这类拼错会丢掉一条约束、让池静默放宽；
+/// 拒未知键：`"spellschool"` 这类拼错会丢掉一条约束、让池静默放宽；
 /// 反序列化失败的条目由 `typed_record` 丢弃并留痕。
 #[derive(Debug, Clone, Default, PartialEq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase", deny_unknown_fields)]
@@ -192,7 +192,7 @@ pub struct GenPoolFilter {
     #[serde(skip_serializing_if = "Option::is_none")]
     pub relative_cost: Option<GenPoolRelativeCost>,
     /// `costState` / `relativeCost` 的状态只在来源的**战吼**结算那一刻读取（`true`）：来源实体离手后战吼已经
-    /// 结算，当前的手牌数 / 攻击 / 武器 / 同伴费用都不再是当时的输入，带实体的查询不出（B1-2 / H-118，与
+    /// 结算，当前的手牌数 / 攻击 / 武器 / 同伴费用都不再是当时的输入，带实体的查询不出（与
     /// `RemainingMana` 分支同口径）。`false` 记录“虽是战吼牌，但亡语 / 持续效果会再读状态”（`WW_814` /
     /// `JAIL_122`），在场照常展开。只对带 `costState` / `relativeCost` 的规则有意义。
     #[serde(skip_serializing_if = "Option::is_none")]
@@ -221,7 +221,7 @@ pub struct GenPoolFilter {
     /// 缺省 true：Discover 不会发现来源卡自身（游戏规则）。
     ///
     /// 随机生成 / 召唤 / 施放（Add a random …）可以产生自身（`BOT_533` 自己就是元素），
-    /// `build-genpool.mjs` 对非 Discover 子句一律写 `excludeSelf: false`（C-06）。
+    /// `build-genpool.mjs` 对非 Discover 子句一律写 `excludeSelf: false`。
     #[serde(skip_serializing_if = "Option::is_none")]
     pub exclude_self: Option<bool>,
     /// true：不限职业；缺省为玩家职业 + 中立。
@@ -300,7 +300,7 @@ pub struct GenPoolFilter {
     /// 不要把别套 Improved 奥秘混进来。
     #[serde(skip_serializing_if = "Option::is_none")]
     pub ids: Option<Vec<String>>,
-    /// true：精确 id 集（`ids`）也按发现的通用口径「本方职业 + 中立」逐张裁剪；本方职业拿不准时整块不出（U-7）。
+    /// true：精确 id 集（`ids`）也按发现的通用口径「本方职业 + 中立」逐张裁剪；本方职业拿不准时整块不出。
     ///
     /// `ids` 缺省整集照列、不看职业（固定 token 集本就不分职业）。米米尔隆 `BE_588` 的名单是 Firestone
     /// `discover-offerings` 全体玩家合并观测，各职业的牌混在一起，Firestone `mimiron.ts` 展示前再过
@@ -455,7 +455,7 @@ impl GenPoolFilter {
         }
     }
 
-    /// 是否属于「时间线相对过滤器」：下列条件任一成立即走出牌时间线（TS 的 `timelineCards`）。
+    /// 是否属于「时间线相对过滤器」：下列条件任一成立即走出牌时间线。
     #[must_use]
     pub fn needs_play_timeline(&self) -> bool {
         self.last_played == Some(true)

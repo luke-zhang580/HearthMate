@@ -53,7 +53,7 @@ struct DeckFrame {
     format_type: Option<String>,
     /// `deckMetaInMatch(inGame, !!result)`：对局中或结算画面
     in_match: bool,
-    /// 分析缓存键前缀 = 卡库代次（D1-16：状态 / 语言 / 张数 / build 任一换代，旧分析自然落空；与卡组库同一口径）
+    /// 分析缓存键前缀 = 卡库代次（状态 / 语言 / 张数 / build 任一换代，旧分析自然落空；与卡组库同一口径）
     db_gen: String,
     matches_revision: i64,
     opp_deck_imported: bool,
@@ -149,7 +149,7 @@ fn start_analysis(frame: Memo<DeckFrame>) {
 }
 
 /// 本套对阵的统计按需补取（TS `ensureDeckStats` 的取数半边）：缺失或 matchesRevision 过期时发一次
-/// `get-deck-stats`；回包数字没变不触发重建（IR2-H-02）。在途时修订前进由回包就地追平（A05）：本 effect 只订阅
+/// `get-deck-stats`；回包数字没变不触发重建。在途时修订前进由回包就地追平（A05）：本 effect 只订阅
 /// 帧，统计回包不会让它重跑。组件体内调一次（挂载登记随本页卸载撤销）。
 fn start_stats(frame: Memo<DeckFrame>) {
     analysis_cache::hold_stats();
@@ -402,7 +402,7 @@ fn list_key(items: &[ListItem]) -> String {
     key
 }
 
-/// 牌表两级重建（TS `renderDeck` 的结构 / 数值两级指纹，P2-15b）选哪一支：结构键没变留在原支（原位重建，静态行只改
+/// 牌表两级重建（TS `renderDeck` 的结构 / 数值两级指纹）选哪一支：结构键没变留在原支（原位重建，静态行只改
 /// 剩余张数与抽光 class），变了换到另一支。`last` = 上次的结构键与所在支。
 fn list_branch(last: &mut (String, bool), items: &[ListItem]) -> bool {
     let key = list_key(items);
@@ -584,7 +584,7 @@ fn matchup_model(
     }
 }
 
-/// 导入失败文案按宿主原因码分（`deckImportErrText`，IR-E-15）。
+/// 导入失败文案按宿主原因码分（`deckImportErrText`）。
 fn import_err_text(tr: Tr, error: Option<&str>) -> String {
     if error == Some("unavailable") {
         tr.t("deck.import.unavailable")()
@@ -746,7 +746,7 @@ fn clear_opp_spec(tr: Tr) -> ConfirmSpec {
 
 thread_local! {
     /// 我方导入表单的提示 `#import-msg`（TS 的 DOM 节点常驻、内容跨页保留）：放在页外的底账里，剪贴板横幅在别的页
-    /// 导入时也写这里，回到卡组页照样看得到（IR2-G-08 三入口同一套反馈；NEW-hmui-b1-09）。不挂页面 Owner。
+    /// 导入时也写这里，回到卡组页照样看得到（IR2-G-08 三入口同一套反馈）。不挂页面 Owner。
     static IMPORT_MSG: ArcRwSignal<Option<(bool, String)>> = ArcRwSignal::new(None);
     /// 两张导入表单未提交的文字与对手表单的提示（r13 §6.2 用户裁定：TS 隐藏页签保留 DOM，切页回来原样在；hm-ui 切页
     /// 整页重挂）：同 `IMPORT_MSG` 放页外底账、不挂页面 Owner。提交成功清空文字（[`clear_draft`]）或用户删光即清掉。
@@ -766,7 +766,7 @@ pub(crate) fn show_import_msg(ok: bool, text: String) {
 }
 
 /// 写卡组页 `#opp-import-msg` 的页外底账（r13 §6.2 起对手提示也跨页保留）：对手表单的导入 / 清除回包同我方
-/// （NEW-r11-hmui-02）不写页面的 `form.msg` 句柄——回包在切页后才到时那份句柄已随页面 Owner 释放，写它是空操作。
+/// 不写页面的 `form.msg` 句柄——回包在切页后才到时那份句柄已随页面 Owner 释放，写它是空操作。
 fn show_opp_msg(ok: bool, text: String) {
     OPP_MSG.with(|msg| msg.set(Some((ok, text))));
 }
@@ -796,7 +796,7 @@ fn remember_drawer(open: &'static LocalKey<Cell<bool>>, ev: &web_sys::Event) {
 }
 
 impl ImportForm {
-    /// 文字与提示接页外底账（切页不丢，r13 §6.2）；`busy` 按页。
+    /// 文字与提示接页外底账（切页不丢）；`busy` 按页。
     fn kept(text: &ArcRwSignal<String>, msg: &ArcRwSignal<Option<(bool, String)>>) -> Self {
         Self {
             text: RwSignal::from(text.clone()),
@@ -851,7 +851,7 @@ pub(crate) async fn import_as_current(tr: Tr, text: String) -> Result<(), String
 }
 
 /// 「导入」我方卡组（`#btn-import`）。结果写页外底账（[`show_import_msg`]），不写页面的 `form.msg` 句柄：回包在切页后
-/// 才到时页面 Owner 已释放，写句柄是空操作，回到卡组页就看不到这次的结果（NEW-r11-hmui-02）。
+/// 才到时页面 Owner 已释放，写句柄是空操作，回到卡组页就看不到这次的结果。
 fn import_mine(tr: Tr, form: ImportForm) {
     let text = form.text.get_untracked();
     if text.trim().is_empty() || form.busy.get_untracked() {
@@ -921,7 +921,7 @@ async fn clear_deck_cmd(name: &str) -> bool {
     false
 }
 
-/// 「清除手动卡组」（`#btn-clear-manual`）：确认后清；失败文案不再说「无法识别卡组码」（IR-E-15），同样写页外底账。
+/// 「清除手动卡组」（`#btn-clear-manual`）：确认后清；失败文案不再说「无法识别卡组码」，同样写页外底账。
 fn clear_mine(tr: Tr) {
     spawn_local(async move {
         if !confirm(clear_deck_spec(tr)).await {
@@ -957,7 +957,7 @@ pub fn DeckPage() -> impl IntoView {
     let ctx = use_app();
     let tr = ctx.tr;
     let frame = Memo::new(move |_| ctx.state.with(|s| DeckFrame::of(s.as_deref())));
-    // 两张表单的文字与提示都接页外底账（切页不丢，r13 §6.2；我方提示剪贴板横幅导入也写）
+    // 两张表单的文字与提示都接页外底账（切页不丢，我方提示剪贴板横幅导入也写）
     let mine = ImportForm::mine();
     let opp = ImportForm::opp();
     let import_ref = NodeRef::<leptos::html::Textarea>::new();
@@ -1131,7 +1131,7 @@ pub fn DeckPage() -> impl IntoView {
                             {icon("i-download", "ic")}
                             <span data-i18n="btn.import">{tr.t("btn.import")}</span>
                         </button>
-                        // IR-E-16：只有手动粘贴的卡组才有可清的
+                        // 只有手动粘贴的卡组才有可清的
                         <button
                             type="button"
                             id="btn-clear-manual"
@@ -1177,7 +1177,7 @@ pub fn DeckPage() -> impl IntoView {
                             {icon("i-download", "ic")}
                             <span data-i18n="btn.importOpp">{tr.t("btn.importOpp")}</span>
                         </button>
-                        // IR2-E-15：没导入过对手卡组时无可清
+                        // 没导入过对手卡组时无可清
                         <button
                             type="button"
                             id="btn-clear-opp"
@@ -1254,7 +1254,7 @@ mod tests {
         assert!(f.analysis_key().is_some_and(|k| k.ends_with("|AAE")));
     }
 
-    /// 分析键与卡组库同一口径（共用缓存才命中）：卡库状态按线上字面量写，不是 `Debug`（D1-16，TS `analysisKey`）。
+    /// 分析键与卡组库同一口径（共用缓存才命中）：卡库状态按线上字面量写，不是 `Debug`。
     #[test]
     fn analysis_key_uses_the_shared_card_db_generation() {
         let mut state = MainState::default();
@@ -1446,7 +1446,7 @@ mod tests {
         .expect("WlBarRowVM 样例")
     }
 
-    /// NEW-hmui-b1-08：本套对阵读宿主 `byOppRows`——行序 / 胜率 / 色阶照宿主，前端只取词；样本少不挂额外行。
+    /// 本套对阵读宿主 `byOppRows`——行序 / 胜率 / 色阶照宿主，前端只取词；样本少不挂额外行。
     #[test]
     fn bar_rows_follow_host_rows() {
         let tr = tr_with(&[
@@ -1535,7 +1535,7 @@ mod tests {
         );
     }
 
-    /// w3-perf-churn：牌表两级重建——只有剩余张数变了留在原支（原位改数值），行集合 / 顺序 / 静态展示位变了换支（整块换新）。
+    /// 牌表两级重建——只有剩余张数变了留在原支（原位改数值），行集合 / 顺序 / 静态展示位变了换支（整块换新）。
     #[test]
     fn list_branch_flips_only_when_structure_changes() {
         let tr = tr_with(&[]);
@@ -1585,7 +1585,7 @@ mod tests {
         assert_eq!(clear_reply("clear-deck", &serde_json::Value::Null), Ok(()));
     }
 
-    /// NEW-r11-hmui-02：卡组页自己的导入回包在切页后才到——页面那份 arena 句柄已随页面 Owner 释放，写它是空操作；
+    /// 卡组页自己的导入回包在切页后才到——页面那份 arena 句柄已随页面 Owner 释放，写它是空操作；
     /// 结果写页外底账（`import_mine` / `clear_mine` 改调 [`show_import_msg`]），回到卡组页新包的句柄照样读得到。
     #[test]
     fn import_result_arriving_after_leaving_the_page_reaches_the_ledger() {

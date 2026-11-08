@@ -15,7 +15,7 @@
 //!
 //! TS 的结构 / 数值两级指纹 + `patchDeckPanelValues` 在细粒度信号下改写成：
 //! - **结构 Memo**（[`DeckShape`]：主列表可见行的下标、已知牌段长度、备牌组、衍生 / 未知）——它变了对应列表
-//!   按键增删（带键 `<For>`：只增删 / 挪动变了的那几行，不整段新建 + 卸旧，w4-parity-audit-b §8 R1）；
+//!   按键增删（带键 `<For>`：只增删 / 挪动变了的那几行，不整段新建 + 卸旧）；
 //! - **行级 Memo**（每行一份 `CardRowData`，内容不变不通知）——结构没变时只有数据变了的那几行原位重建，tachys 按值比较，
 //!   只改真正变了的文本 / 属性（TS 的原位 patch 每帧对每行都写 `textContent`）。
 //!
@@ -25,7 +25,7 @@
 //! # 壳与别包的接口
 //!
 //! 面板根节点交 w4-frame 的 `bind_panel`（本包不在根上写 `style`）；显隐类走壳的 `panel_root_class`。内嵌
-//! `<PanelTools/>` / `<PanelToolPops/>`（w4-tools）、`<CounterBadges/>`（w4-badges）、我方 HUD 区块（w4-opp-b），插入点与
+//! `<PanelTools/>` / `<PanelToolPops/>`、`<CounterBadges/>`、我方 HUD 区块，插入点与
 //! TS `overlay.html` + `deck.ts` 的 append 顺序一致。[`AlertLine`] 给对手 / 战棋面板复用，[`sections::SectionHost`]
 //! 给对手面板复用（墓地 / 持续物常驻宿主）。
 
@@ -61,7 +61,7 @@ use self::sections::{SecKind, SectionHost, StageSections};
 use self::turn::TurnLine;
 use self::waiting::WaitingCard;
 
-/// 卡组面板各子组件共用的句柄（全是 `Copy`，W-11）。
+/// 卡组面板各子组件共用的句柄（全是 `Copy`）。
 #[derive(Clone, Copy)]
 pub(super) struct DeckEnv {
     /// 悬浮层窗口上下文（帧子树 Memo、取词、渲染层状态）
@@ -89,7 +89,7 @@ where
     })
 }
 
-/// 行级窄订阅（r15-ovl-perf-rows）：同 [`follow`] 在面板不可见时冻结（不订阅帧子树），值是整份卡组投影里本行的那一片。
+/// 行级窄订阅：同 [`follow`] 在面板不可见时冻结（不订阅帧子树），值是整份卡组投影里本行的那一片。
 /// `pick` 在借用上取片，与上一次相等就原样留下（不克隆、不通知，下游的行 Memo 不重算），不等才克隆一份（[`memo_step`]，
 /// 与帧子树记忆同口径）。改前每行 `deck.with(|d| 整行重拼字符串 + 比较)`：卡组里任何一处变了（手牌、已知牌、别的行），
 /// 每一行都把卡名 / 概率悬停 / 胜率行重拼一遍；改后只有本行那一片真的变了才重拼。
@@ -127,7 +127,7 @@ pub(super) struct DeckShape {
     pub gained: GainedShape,
 }
 
-/// 「获得 / 洗入」分节的结构（TS `buildDeckGained`）。
+/// 「获得 / 洗入」分节的结构。
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Default)]
 pub(super) struct GainedShape {
     pub expert: bool,
@@ -321,7 +321,7 @@ const fn alert_state(tone: StatusTone) -> &'static str {
     }
 }
 
-/// 六态 → 图标（TS `ALERT_ICON`）。`Unknown` 档的告警都是确定的事实（截断、不支持的模式等），用信息图标，不画「?」。
+/// 六态 → 图标。`Unknown` 档的告警都是确定的事实（截断、不支持的模式等），用信息图标，不画「?」。
 const fn alert_icon(tone: StatusTone) -> &'static str {
     match tone {
         StatusTone::Ok => "i-ok-f",

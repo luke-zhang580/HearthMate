@@ -2,12 +2,12 @@
 //! `handleOverlayHotkey` / `handleOverlayPeek`）。
 //!
 //! - `toggle-lock` / `next-deck`：权威动作宿主已做过（`hm-app` `hotkeys.rs::run_hotkey` 先翻设置 / 换卡组再推事件），这里
-//!   **只做反馈**（IR-F-05）——每扇收到事件的窗口各执行一遍会让锁定互相抵消、卡组连跳几套。锁上：收起工具弹层 / 图例 /
-//!   卡牌大图 / 自绘说明（事件可能先于翻转后的那一帧到达，窗壳那条路径还没看到锁定，IR-F-06）；解锁：把工具条亮几秒。
+//!   **只做反馈**——每扇收到事件的窗口各执行一遍会让锁定互相抵消、卡组连跳几套。锁上：收起工具弹层 / 图例 /
+//!   卡牌大图 / 自绘说明（事件可能先于翻转后的那一帧到达，窗壳那条路径还没看到锁定）；解锁：把工具条亮几秒。
 //!   `next-deck` 什么都不做（新卡组随下一帧到达）。
 //! - `toggle-panel`：纯渲染层的显隐，本局有效（不写 `show*` 设置——那几个键不在悬浮层写白名单里，也不该落盘）；进入新一局
-//!   放回来（IR-F-18，[`HotkeyBook`]）。
-//! - `overlay-peek`：锁定态按住 Alt 的进出（D-12）。进入：`ui.peek` → `html[data-peek]`（`phase.rs` 写）；退出：收起 Alt 唤出的
+//!   放回来（[`HotkeyBook`]）。
+//! - `overlay-peek`：锁定态按住 Alt 的进出。进入：`ui.peek` → `html[data-peek]`（`phase.rs` 写）；退出：收起 Alt 唤出的
 //!   说明与卡牌大图（含钉住的）——窗口已回到穿透，它们等不来 mouseout。
 
 use std::cell::RefCell;
@@ -42,7 +42,7 @@ impl HotkeyEvent {
     }
 }
 
-/// 「下一局开始」的判定（TS `resetHotkeyHidesOnNewMatch`）：进入新一局（本局键 `matchStartedAt` 变了；宿主没给键时按
+/// 「下一局开始」的判定：进入新一局（本局键 `matchStartedAt` 变了；宿主没给键时按
 /// 「由局外进局内」）就放回热键收起的面板；一局之内（含结算画面、局间等待）保持收起。
 #[derive(Debug, Default)]
 pub(crate) struct HotkeyBook {
@@ -73,7 +73,7 @@ impl HotkeyBook {
 enum HotkeyReaction {
     /// 解锁方向：把工具条亮几秒（`tools::flash_panel_tools`）
     FlashTools,
-    /// 锁上方向：统一收起工具弹层 / 图例 / 卡牌大图 / 自绘说明（`tools::collapse_floating_pops`，IR-F-06）
+    /// 锁上方向：统一收起工具弹层 / 图例 / 卡牌大图 / 自绘说明（`tools::collapse_floating_pops`）
     CollapsePops,
     /// `toggle-panel`：只翻热键收起位（`ui.toggle_hotkey_hidden`）
     ToggleHidden(PanelName),
@@ -214,7 +214,7 @@ mod tests {
         }
     }
 
-    /// IR-F-18：只在新一局开始时放回；同一局里（含结算 / 局间等待）不放；宿主没给键时按「由局外进局内」。
+    /// 只在新一局开始时放回；同一局里（含结算 / 局间等待）不放；宿主没给键时按「由局外进局内」。
     #[test]
     fn hotkey_hides_reset_only_on_new_match() {
         let mut b = HotkeyBook::default();

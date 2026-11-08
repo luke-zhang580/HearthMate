@@ -1,4 +1,4 @@
-//! O-07f 布局校准层 `#calib-zones`（TS `overlay.ts` 431–467 `renderCalibZones`，UX-1 / WP-3A）。
+//! O-07f 布局校准层 `#calib-zones`（TS `overlay.ts` 431–467 `renderCalibZones`）。
 //!
 //! 按当前客户区画出游戏界面里悬浮层不该压住的五块避让区（几何单源 `geometry::overlay_avoid_zones`，
 //! TS `shared/overlay.overlayAvoidZones`）：`div.calib-zone[data-zone]`（`left` / `top` / `width` / `height`
@@ -6,7 +6,7 @@
 //! 根属性由壳写），这里只在客户区尺寸变了时重建（TS 的 `lastCalibKey` = 尺寸 + 语言；语言变了只改标签文字）。
 //! 独立面板窗与首帧前不画（TS：`soloPanel` 早退、`applyFrameChrome` 首帧才跑）。
 //!
-//! 订阅面（r15-ovl-perf-rows）：只有客户区尺寸信号（`resize`）与「首帧到了没有」这一次性的闩；首帧之后不订阅任何帧子树。
+//! 订阅面：只有客户区尺寸信号（`resize`）与「首帧到了没有」这一次性的闩；首帧之后不订阅任何帧子树。
 //! 改前经 `use_viewport` 订阅整份 `settings`、`started` 也订阅 `settings`——每帧都把这一层标脏、唤醒一次渲染副作用。
 //! 不按「校准模式开着」才建：避让区显隐只靠 CSS（`html[data-calib]` / `html[data-dragging]`），拖拽面板时也要露出，
 //! DOM 一直在（与 TS 同）。

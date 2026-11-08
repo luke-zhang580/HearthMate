@@ -1,4 +1,4 @@
-//! 悬浮层构筑·卡组面板的渲染契约（WASM 批 4 O-01，台账 `ir2/raw/C.md` §1.1）。
+//! 悬浮层构筑·卡组面板的渲染契约。
 //!
 //! 此前卡组面板「这一格写几成概率、悬停写哪条胜率与来源、哪一行与对手联动、抽光的行灰显还是收起、牌库顶 / 底
 //! 已知牌与手牌右端写什么、告警行与底栏『今日』『思考』两枚胶囊写什么」全在渲染层算
@@ -37,7 +37,7 @@ deck_panel_contract! {
 }
 
 deck_panel_contract! {
-    /// 一行的抽牌概率（`CardVM.drawOdds`）：超几何、牌库里每张牌等概率（TS `shared/overlay/prob.ts`）。
+    /// 一行的抽牌概率（`CardVM.drawOdds`）：超几何、牌库里每张牌等概率。
     ///
     /// 只在「概率列开着（`DeckVM.oddsColumn`）、这张牌还在牌库里、牌库非空」时给；抽光的行在列里留空串，
     /// 不写 `0.0%`。悬停提示：`overlay.drawNext` + 空格 + `pct` 一行，各累计档 `overlay.drawWithin`（`{n}` = 抽数）
@@ -62,7 +62,7 @@ pub enum MetaNoteKind {
     /// 云统计来源句，带先后手 / 对阵职业切片
     #[serde(rename = "cloud")]
     Cloud,
-    /// 云统计来源句，不带切片（胜率从非切片的原型总表补回，IR-G1c-04）
+    /// 云统计来源句，不带切片（胜率从非切片的原型总表补回）
     #[serde(rename = "cloudUnsliced")]
     CloudUnsliced,
 }
@@ -87,7 +87,7 @@ deck_panel_contract! {
 }
 
 deck_panel_contract! {
-    /// 本帧用到的胜率来源注记（`DeckVM.metaNotes`）：只给有行引用的那几条（TS `overlayMath.ts` 的 `metaSampleSuffix`）。
+    /// 本帧用到的胜率来源注记（`DeckVM.metaNotes`）：只给有行引用的那几条。
     pub struct MetaNotesVM {
         /// `meta.sampleTag`
         #[serde(skip_serializing_if = "Option::is_none")]
@@ -128,7 +128,7 @@ deck_panel_contract! {
 }
 
 deck_panel_contract! {
-    /// 底栏「今日」胶囊（`DeckPanelVM.session`，TS `overlayHud.ts` 的 `sessionFootPill`，IR-H2-04 / IR-F-13）。
+    /// 底栏「今日」胶囊（`DeckPanelVM.session`，TS `overlayHud.ts` 的 `sessionFootPill`）。
     pub struct SessionPillVM {
         /// 面文案：有非战棋局（或一局没打）写 `session.today`（W-L 只数非战棋）；当天只打了战棋写
         /// `session.todayBg` / `session.todayDuo`（场均一位小数、前四 / 前二率整数百分比）；缺哪项就换成不带它的
@@ -140,7 +140,7 @@ deck_panel_contract! {
 }
 
 deck_panel_contract! {
-    /// 卡组面板的面板级宿主口径（`AppState.deckPanel`，WASM 批 4 O-01）：只画在悬浮层类窗口（帧按窗口裁剪，主窗不带）。
+    /// 卡组面板的面板级宿主口径（`AppState.deckPanel`）：只画在悬浮层类窗口（帧按窗口裁剪，主窗不带）。
     ///
     /// 全部字段都是本帧事实与设置的纯函数（不读时钟）：内容不变时热帧去重照常生效。
     pub struct DeckPanelVM {
@@ -153,7 +153,7 @@ deck_panel_contract! {
         /// 底栏思考时间胶囊（`counter.think`，`{my}` / `{opp}` 为 `m:ss`）；设置关掉、局外无结算或局外双 0 时不给
         #[serde(skip_serializing_if = "Option::is_none")]
         pub think: Option<UiText>,
-        /// 回合行的「回合 N」（r14，TS `deck.ts` `renderTurnLine` 的 `turn` 档：`overlay.turn`，`{n}` = 游戏回合，日志
+        /// 回合行的「回合 N」（TS `deck.ts` `renderTurnLine` 的 `turn` 档：`overlay.turn`，`{n}` = 游戏回合，日志
         /// TURN 半回合已折算）：没有结算结果、对局中且 TURN > 0 时才给（TS `turnLineMode` 为 `turn`）；结算态与局外缺省
         #[serde(default, skip_serializing_if = "Option::is_none")]
         pub turn_no: Option<UiText>,

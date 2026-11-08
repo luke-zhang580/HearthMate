@@ -1,4 +1,4 @@
-//! 贴屏奥秘候选浮窗 `#secret-cands`（TS `overlayBoard.ts` `renderSecretCandidates`）：普通模式下对手奥秘的候选贴在
+//! 贴屏奥秘候选浮窗 `#secret-cands`：普通模式下对手奥秘的候选贴在
 //! 战场对手一侧（落位与避让归 w4-frame `placeSecretCands`，尺寸全在 CSS）。
 //!
 //! 行构建与交互与专家面板的奥秘助手同一套（`secrets.rs`：已确认行 / 候选行 / 左键与回车排除恢复）；浮窗不在卡牌大图的
@@ -25,7 +25,7 @@ struct FloatModel {
     rows: Vec<HudRowData>,
 }
 
-/// 右键出大图并吃掉系统菜单（TS `bindContextPop`）；已确认行与候选行都有。
+/// 右键出大图并吃掉系统菜单；已确认行与候选行都有。
 fn on_row_menu(ev: &web_sys::MouseEvent) {
     let row = ev
         .target()

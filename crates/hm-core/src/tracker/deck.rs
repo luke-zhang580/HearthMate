@@ -1,4 +1,4 @@
-//! `archive/electron-ts:src/main/trackerDeck.ts` 的机械翻译：卡组绑定 / 备牌区 / 品质 / `deckVM`。
+//! 卡组绑定 / 备牌区 / 品质 / `deckVM`。
 
 use crate::collate::compare_card_name;
 use crate::deckstring::{decode_deckstring, extract_deckstring};
@@ -16,7 +16,7 @@ use super::{DeckCandidate, Tracker};
 pub use crate::deckstring::{DeckDefinition as DecodedDeck, SideboardCard};
 
 impl Tracker {
-    /// 自动检测候选（TS `autoCandidate`）。
+    /// 自动检测候选。
     pub(crate) fn auto_candidate(&self) -> Option<DeckCandidate> {
         if !self.settings.auto_detect_deck {
             return None;
@@ -29,7 +29,7 @@ impl Tracker {
         }
     }
 
-    /// 手动导入卡组码（TS `importDeck`）；成功返回 `Ok(())`。
+    /// 手动导入卡组码；成功返回 `Ok(())`。
     ///
     /// 码从粘贴文本里直接按 [`extract_deckstring`] 抠：卡组码编解码由 hm-core 自己
     /// （[`crate::deckstring`]）持有，tracker 不设注入点。
@@ -85,7 +85,7 @@ impl Tracker {
             self.unbind_active_deck();
             return;
         };
-        // 英雄 dbf 只在这里解码一次（T-07）
+        // 英雄 dbf 只在这里解码一次
         self.active_hero_dbf = def.heroes.first().copied();
         for (dbf, count) in &def.cards {
             self.deck.add(*dbf, *count);
@@ -96,7 +96,7 @@ impl Tracker {
             let cur = m.get(&sb.card).copied().unwrap_or(0);
             m.insert(sb.card, cur + sb.count);
         }
-        // 备牌区类型（deckModel.json，B2-02）：Commander Beatrix 的复制组卡时就进牌库，
+        // 备牌区类型（deckModel.json）：Commander Beatrix 的复制组卡时就进牌库，
         // 按主牌条目记账（抽牌概率、剩余）；备牌区分组仍原样保留（弹层「组进去的牌」要用）
         for sb in &def.sideboards {
             if let Some(SideboardKind::Merge { copies }) = self.sideboard_kind_of(sb.owner) {
@@ -127,16 +127,16 @@ impl Tracker {
         }
     }
 
-    /// 备牌区主人的类型（`deckModel.json`，B2-02 / B2-18）：卡库里查得到主人就按卡牌 id，
+    /// 备牌区主人的类型（`deckModel.json`）：卡库里查得到主人就按卡牌 id，
     /// 否则按 dbf（规则表里登记了主人的 dbfId）。
     pub(crate) fn sideboard_kind_of(&self, owner_dbf: i64) -> Option<SideboardKind> {
         let owner_id = self.cards.get_by_dbf(owner_dbf).map(|c| c.id.clone());
         self.rules.sideboard_kind(owner_id.as_deref(), owner_dbf)
     }
 
-    /// 「模块是主人一部分」的备牌区（Zilliax Deluxe 3000，B2-18）：主人的费用取备牌区各卡费用之和
+    /// 「模块是主人一部分」的备牌区（Zilliax Deluxe 3000）：主人的费用取备牌区各卡费用之和
     /// （外观款 0 费不影响）。不是这种主人 / 备牌区为空时返回 `None`。
-    /// 求和口径与组卡器载入卡组码共用 [`crate::rules::deck_model::attached_owner_cost`]（NEW-core-data-04）。
+    /// 求和口径与组卡器载入卡组码共用 [`crate::rules::deck_model::attached_owner_cost`]。
     pub(super) fn attached_owner_cost(&self, owner_dbf: i64) -> Option<i64> {
         if self.sideboard_kind_of(owner_dbf) != Some(SideboardKind::Attached) {
             return None;
@@ -148,7 +148,7 @@ impl Tracker {
         )
     }
 
-    /// 过了调度：开局把自己拆掉的牌（`deckModel.json` 的 `consumedAtStart`，B2-16）剩余归零。
+    /// 过了调度：开局把自己拆掉的牌（`deckModel.json` 的 `consumedAtStart`）剩余归零。
     /// 幂等（直接置 0，不做减法），日志若另有这张牌的离库记录也不会扣两次。
     pub(crate) fn consume_start_split_cards(&mut self) {
         let doomed: Vec<i64> = self
@@ -169,7 +169,7 @@ impl Tracker {
         }
     }
 
-    /// 乱斗的卡组绑定守卫（TS `dropStaleBrawlDeck`）。
+    /// 乱斗的卡组绑定守卫。
     pub(crate) fn drop_stale_brawl_deck(&mut self) {
         if self.active_source != DeckSource::Auto {
             return;
@@ -194,7 +194,7 @@ impl Tracker {
         self.sideboard_joined.clear();
     }
 
-    /// TS `recomputeRemainingFromHistory`（T-05）。
+    /// TS `recomputeRemainingFromHistory`。
     fn recompute_remaining_from_history(&mut self) {
         // 「抽牌时无卡组可比对」被误标 foreign、现在能命中新卡组条目的，重新归属为卡组牌
         let mut hand_from_deck: Vec<String> = Vec::new();
@@ -254,7 +254,7 @@ impl Tracker {
                     card_id,
                     dbf_id: e.dbf_id,
                     name: card.map_or_else(|| format!("#{}", e.dbf_id), |c| c.name.clone()),
-                    // Zilliax 一类：卡库里本体 0 费，真实费用是模块之和（B2-18）
+                    // Zilliax 一类：卡库里本体 0 费，真实费用是模块之和
                     cost: self
                         .attached_owner_cost(e.dbf_id)
                         .unwrap_or_else(|| card.map_or(0, |c| c.cost)),
@@ -298,8 +298,8 @@ impl Tracker {
         let sideboards: Vec<SideboardGroupVM> = self
             .sideboards
             .iter()
-            // 并入牌库的备牌区（Beatrix）已在主列表里按条目记账，不再单列一组（B2-02）；
-            // 未登记的主人不知道备牌怎样离开备牌区，剩余拿不准，不出分组（U-7）
+            // 并入牌库的备牌区（Beatrix）已在主列表里按条目记账，不再单列一组；
+            // 未登记的主人不知道备牌怎样离开备牌区，剩余拿不准，不出分组
             .filter(|(owner_dbf, _)| {
                 matches!(
                     self.sideboard_kind_of(**owner_dbf),
@@ -309,7 +309,7 @@ impl Tracker {
             .map(|(owner_dbf, card_map)| {
                 let owner = self.cards.get_by_dbf(*owner_dbf);
                 let kind = self.sideboard_kind_of(*owner_dbf);
-                // 模块是主人一部分（Zilliax）：剩余跟随主人在牌库里的剩余，不等「单独打出」（B2-18）
+                // 模块是主人一部分（Zilliax）：剩余跟随主人在牌库里的剩余，不等「单独打出」
                 let follow_owner = (kind == Some(SideboardKind::Attached))
                     .then(|| self.deck.get(*owner_dbf).map(|e| e.remaining))
                     .flatten();
@@ -438,7 +438,7 @@ impl Tracker {
             // 由当前挂账推导，身份补齐后自动恢复，不把暂时未知变成整局污染（判定在 `pools.rs`，
             // 与对手侧的 `OppVM.deckModelReliable` 口径不同、按侧各一个）。
             model_tainted: self.my_deck_model_tainted().then_some(true),
-            // 联动键 / 概率列 / 来源注记由帧装配叠（`crate::deck_panel`，WASM 批 4 O-01）
+            // 联动键 / 概率列 / 来源注记由帧装配叠（`crate::deck_panel`）
             ..DeckVM::default()
         })
     }
@@ -492,7 +492,7 @@ impl Tracker {
         }
     }
 
-    /// 牌库中身份未知的牌数（TS `unknownInDeckCount`）。
+    /// 牌库中身份未知的牌数。
     #[must_use]
     pub fn unknown_in_deck_count(&self) -> i64 {
         if !self.cs.game.in_game && self.cs.game.result.is_none() {

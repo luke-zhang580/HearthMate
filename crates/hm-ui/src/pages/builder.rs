@@ -9,11 +9,11 @@
 //! 页内状态放 `thread_local` 的 [`model::BuilderMemory`]（TS 的模块级变量与常驻 DOM 同寿命：卡组库页切走
 //! 再切回，草稿 / 结果 / 下拉值照旧）；挂载中的页面登记一组刷新信号，底账某一块变了就刷新对应信号。
 //!
-//! 对外接口（`impl/r9/WASM-BRIEF-w2B.md` §3）：
+//! 对外接口：
 //! - [`BuilderSection`]：渲染 `<section id="builder-section" class="col-12">` 整块（卡组库页在原位放置）；
 //! - 存入卡组库成功后调 `crate::pages::decklib::request_reload()`（w2-ui-decklib 提供）。
 //!
-//! 与 TS 的差异（交付报告里逐条列出）：草稿行 / 结果行沿用 TS 组卡器自己的行结构（`builderRowBody`），
+//! 与 TS 的差异：草稿行 / 结果行沿用 TS 组卡器自己的行结构（`builderRowBody`），
 //! 不走公共 `CardRow`（TS 也没走 `cardRow.ts`，换成 `CardRow` 会多出 `.shade` / `.cnt` 槽、截图对拍不过）；
 //! 编码回包记下的是**取牌时**的草稿版本（TS 记回包时的版本：编码在途时改了草稿，复制会拿到旧码）。
 
@@ -114,7 +114,7 @@ thread_local! {
     /// 搜卡框 200 ms 防抖
     static SEARCH_TIMER: RefCell<Option<crate::timers::Timer>> = const { RefCell::new(None) };
     static PRIME: RefCell<Option<PrimeObserver>> = const { RefCell::new(None) };
-    /// 卡名整理序（IR2-A-12）：`Intl.Collator(['zh-Hans-CN','zh']).compare`，与 TS `CARD_NAME_COLLATOR`、
+    /// 卡名整理序：`Intl.Collator(['zh-Hans-CN','zh']).compare`，与 TS `CARD_NAME_COLLATOR`、
     /// 宿主 `hm_core::collate::compare_card_name` 同口径。只建一次（`compare` getter 返回已绑定的函数）
     static CARD_NAME_CMP: Function = js_sys::Intl::Collator::new(
         &Array::of2(&JsValue::from_str("zh-Hans-CN"), &JsValue::from_str("zh")),
@@ -247,7 +247,7 @@ fn schedule_search() {
     }
 }
 
-/// 卡池首查（D2-21）：结果区第一次进入视口时按当前筛选查一次（组卡器在卡组库页下方，进页不白查）。
+/// 卡池首查：结果区第一次进入视口时按当前筛选查一次（组卡器在卡组库页下方，进页不白查）。
 /// 没有 IntersectionObserver 的环境立即查。web-sys 没开这个特性，经 `js_sys::Reflect` 构造。
 fn prime_search(epoch: u64, target: &JsValue) {
     if with_mem(|m| m.primed) {
@@ -381,7 +381,7 @@ async fn load_code() {
 
 /* ───────────────────────── 编码 / 保存 / 复制 ───────────────────────── */
 
-/// `hero-dbf-for-class`（TS `heroDbfForBuilder`）：拿到英雄 dbfId 就返回；拿不到时按错误码（`noClass` /
+/// `hero-dbf-for-class`：拿到英雄 dbfId 就返回；拿不到时按错误码（`noClass` /
 /// `cardsUnavailable` / 其余一律 `heroMissing`）写 err 提示并返回 `None`。
 async fn hero_dbf(klass: String) -> Result<i64, String> {
     let error = if klass.is_empty() {
@@ -605,7 +605,7 @@ fn flash_row(ev: &web_sys::MouseEvent) {
     );
 }
 
-/// 草稿行「−」：整表重建后焦点留在同一张牌的「−」上；那张减没了落到剩下的第一行，全空了落到搜卡框（D1-07）。
+/// 草稿行「−」：整表重建后焦点留在同一张牌的「−」上；那张减没了落到剩下的第一行，全空了落到搜卡框。
 fn remove_card(dbf_id: i64) {
     let focus = capture_list_focus();
     let owner = with_mem(|m| {
@@ -664,7 +664,7 @@ fn finish_remove_card(dbf_id: i64, focus: Option<Option<String>>) {
 /// 草稿牌表容器的 id：致命兜底的「编辑中」判定（`fatal::MAIN_EDITING_SELECTOR`）看它下面有没有行。
 pub(crate) const LIST_ID: &str = "builder-list";
 
-/// 焦点在 `#builder-list` 里（不含容器本身）时返回它的焦点身份（TS `preserveFocus` + `focusKeyOf`）；不在为 `None`。
+/// 焦点在 `#builder-list` 里（不含容器本身）时返回它的焦点身份；不在为 `None`。
 fn capture_list_focus() -> Option<Option<String>> {
     let doc = document()?;
     let list = doc.get_element_by_id(LIST_ID)?;
@@ -790,7 +790,7 @@ fn hero_tile_klass(hero: &str) -> String {
     }
 }
 
-/// 职业下拉：方块与下拉包进同一个行内容器 `.builder-hero-pick`（D2-21：方块直接插在 select 前会自占一行）。
+/// 职业下拉：方块与下拉包进同一个行内容器 `.builder-hero-pick`（方块直接插在 select 前会自占一行）。
 fn hero_filter(tr: Tr, ticks: Ticks) -> impl IntoView {
     let options = BUILDER_CLASSES
         .iter()
@@ -930,7 +930,7 @@ fn non_empty(text: &str) -> Option<String> {
 }
 
 /// 搜索结果行（TS `builderRowBody(row, cost, name, klass, true, rarity)`）：职业后缀拆成独立的 `.t-3` 小字
-/// 并加分隔（IR-H2-01）；宝石按稀有度上色（IR2-E-19）。
+/// 并加分隔；宝石按稀有度上色。
 fn result_row(tr: Tr, card: DraftCard) -> impl IntoView {
     let suffix = card
         .card_class
@@ -1099,7 +1099,7 @@ fn draft_area(tr: Tr, ticks: Ticks) -> impl IntoView {
     }
 }
 
-/// 草稿行（TS `fillBuilderList`）：`.gem` 费用 + `.name`「卡名 ×N」+ 图标按钮「−」（不用「−」字符当图标，§2.4）。
+/// 草稿行：`.gem` 费用 + `.name`「卡名 ×N」+ 图标按钮「−」（不用「−」字符当图标，§2.4）。
 fn draft_row(card: DraftCard, remove: &str) -> impl IntoView {
     let dbf = card.dbf_id;
     let focus_key = format!("builder:minus:{dbf}");
@@ -1139,7 +1139,7 @@ fn draft_row(card: DraftCard, remove: &str) -> impl IntoView {
     }
 }
 
-/// `#builder-list`：整表随草稿重建（切语言也重建：卡名 / 「移除一张」可访问名跟着换，IR-E-11）。
+/// `#builder-list`：整表随草稿重建（切语言也重建：卡名 / 「移除一张」可访问名跟着换）。
 fn draft_list(tr: Tr, ticks: Ticks) -> impl IntoView {
     let rows = move || {
         ticks.draft.track();
@@ -1298,7 +1298,7 @@ pub(crate) fn BuilderSection() -> impl IntoView {
     ensure_hero(ctx);
     sideboard::watch(ctx, ticks);
 
-    // 「标准过滤表可能已过期」（X-07）：标准格式 + 卡牌库哨兵 degraded 才显示，随帧与格式切换更新
+    // 「标准过滤表可能已过期」：标准格式 + 卡牌库哨兵 degraded 才显示，随帧与格式切换更新
     let degraded = Memo::new(move |_| {
         ctx.state
             .with(|s| s.as_ref().and_then(|s| s.hs.card_sets_degraded))
@@ -1309,7 +1309,7 @@ pub(crate) fn BuilderSection() -> impl IntoView {
         !standard_sets_stale_visible(format, degraded.get())
     };
 
-    // 切语言后重画搜索结果（IR-E-11）：卡库按新语言重载完（cardsDb.locale 变了）要再查一次卡名才换过来，
+    // 切语言后重画搜索结果：卡库按新语言重载完（cardsDb.locale 变了）要再查一次卡名才换过来，
     // 所以按「界面语言 | 卡库语言」判；没有结果行时什么都不做。进页时也判一次（切走期间换了语言）
     let lang = Memo::new(move |_| ctx.state.with(|s| lang_key(s.as_deref())));
     Effect::new(move |_| {

@@ -1,12 +1,12 @@
 //! M-02 首启引导卡（`#onboard-card`，TS `app.ts` 895–1218 的就绪旅程 + `bindOnboardEvents`）。
 //!
 //! 五步的完成判定 / 文案 / 动作全读宿主 `OnboardingVM`（`StatusVM.onboarding`），渲染层不重判；只有宿主看不见
-//! 的窗口会话记忆留在这里（宿主报告 §1.4 / §7.2）：
-//! - 第 4 步「开过又关掉预览」（TS `previewOpenSeen`）：满足时这一步算完成，并写 `{ onboardingStep: previewStepValue }`；
-//!   宿主说「正在对局、预览位还没落盘」（`previewMarkDue`）时同样写；本会话已发出未回流的写入记 `marked`（TS `markedPreview`），
+//! 的窗口会话记忆留在这里：
+//! - 第 4 步「开过又关掉预览」：满足时这一步算完成，并写 `{ onboardingStep: previewStepValue }`；
+//!   宿主说「正在对局、预览位还没落盘」（`previewMarkDue`）时同样写；本会话已发出未回流的写入记 `marked`，
 //!   随 `set-ui-mode` 的 `previewDone` 带给宿主；
-//! - 五步全绿 400 ms 后折叠成「已就绪 · 重看引导」一行并写 `onboardingDone`（TS `collapseOnboardCard`）；
-//!   `onboardingDone` 从 true 变回 false（设置页「重新显示引导」）时复位全部会话记忆（D1-11）；
+//! - 五步全绿 400 ms 后折叠成「已就绪 · 重看引导」一行并写 `onboardingDone`；
+//!   `onboardingDone` 从 true 变回 false（设置页「重新显示引导」）时复位全部会话记忆；
 //! - 「不再显示」先就地收起再写设置；
 //! - 卡片底部两行就地开关（外审 U4：内存读取 / 云统计，宿主 `OnboardingVM.toggles`）的乐观勾选：切换后先照用户的值
 //!   显示，`set-setting` 写失败扳回宿主值。
@@ -89,7 +89,7 @@ pub(crate) fn preview_seen_closed(overlay_preview: bool) -> bool {
     session().open_seen.get() && !overlay_preview
 }
 
-/// 就绪步数（侧栏进度条与结论条「就绪 n / 5」同一口径，NEW-w2-status-03）：宿主算的完成步数（只看落盘位与
+/// 就绪步数（侧栏进度条与结论条「就绪 n / 5」同一口径）：宿主算的完成步数（只看落盘位与
 /// 「正在对局」），第 4 步宿主侧未完成而本会话「开过又关掉预览」时另加 1（TS `previewStepDone()` 含会话记忆）。
 /// 只在第 4 步宿主侧未完成时才订阅会话记忆。
 pub(crate) fn session_ready(ready: i64, preview_done: bool, overlay_preview: bool) -> i64 {
@@ -135,23 +135,23 @@ impl Track {
 /// 会话记忆此刻的值（[`plan`] 的输入）。
 #[derive(Clone, Copy, Debug, Default, PartialEq)]
 struct Memory {
-    /// 上一帧看到的 `onboardingDone`（TS `lastOnboardingDone`）
+    /// 上一帧看到的 `onboardingDone`
     last_done: Option<bool>,
     open_seen: bool,
     marked: bool,
     collapsed: bool,
-    /// 折叠计时器在走（TS `onboardCollapseTimer`）
+    /// 折叠计时器在走
     timer: bool,
 }
 
 /// 这一帧要做的事（[`install_session`] 按字段顺序执行）。
 #[derive(Clone, Copy, Debug, Default, PartialEq)]
 struct Plan {
-    /// `onboardingDone` 落盘为 true 之后又变回 false（设置页「重新显示引导」）：复位全部会话记忆（D1-11）
+    /// `onboardingDone` 落盘为 true 之后又变回 false（设置页「重新显示引导」）：复位全部会话记忆
     reset: bool,
     /// 记下「本会话见过预览开着」（TS `previewOpenSeen = true`）
     open_seen: bool,
-    /// 写第 4 步落盘 `{ onboardingStep: previewStepValue }`（TS `markPreviewDone`）
+    /// 写第 4 步落盘 `{ onboardingStep: previewStepValue }`
     mark_preview: bool,
     /// 起 400 ms 折叠计时器（TS `renderOnboard` 末段）
     start_collapse: bool,
@@ -164,7 +164,7 @@ fn plan(t: &Track, m: Memory) -> Plan {
     // 只认「已落盘为 true 之后又变回 false」：折叠计时器写 true 之前帧里仍是 false，那段不算
     let reset = m.last_done == Some(true) && !t.done;
     let m = if reset { Memory::default() } else { m };
-    // 总开关关着时预览什么也不出现，开过也不算看过（IR2-G-12）
+    // 总开关关着时预览什么也不出现，开过也不算看过
     let open_seen = t.overlay_preview && t.overlay_enabled && !m.open_seen;
     // 开过又关掉、宿主侧还没落盘，或宿主说「正在对局、预览位还没落盘」；本会话已发出未回流的不重复写
     let wants_mark = (m.open_seen && !t.overlay_preview && !t.preview_done) || t.preview_mark_due;
@@ -193,7 +193,7 @@ fn memory(ses: Session) -> Memory {
     }
 }
 
-/// 「不再显示」写入落定（b2-41 #2）：点击时先收起（同 TS `classList.add('hidden')`），写失败再露出——引导仍未完成，
+/// 「不再显示」写入落定（#2）：点击时先收起（同 TS `classList.add('hidden')`），写失败再露出——引导仍未完成，
 /// 藏着的卡片下次启动又会出现，不如当场露出（失败原因由 `write_setting` 提示）；写成功等宿主回流 `onboardingDone`。
 fn settle_dismiss(ses: Session, saved: bool) {
     if !saved {
@@ -201,7 +201,7 @@ fn settle_dismiss(ses: Session, saved: bool) {
     }
 }
 
-/// 复位会话记忆（TS `resetOnboardCard`）。
+/// 复位会话记忆。
 fn reset(ses: Session) {
     if let Some(handle) = COLLAPSE_TIMER.take() {
         handle.clear();
@@ -212,13 +212,13 @@ fn reset(ses: Session) {
     ses.dismissed.set(false);
 }
 
-/// 第 4 步落盘（TS `markPreviewDone`）：保留已选档那一位的编码由宿主算好（`previewStepValue`）。
+/// 第 4 步落盘：保留已选档那一位的编码由宿主算好（`previewStepValue`）。
 /// 去重（引导已完成 / 已发出未回流不再写）在 [`plan`]。进度记录失败不打扰用户：清掉 `marked`，下次满足条件再写。
 fn mark_preview(t: &Track, ses: Session) {
     ses.marked.set(true);
     let patch = json!({ "onboardingStep": t.preview_step_value });
     spawn_local(async move {
-        // 失败不打扰用户，日志由 send_settings 落（NEW-hmui-b2-01）
+        // 失败不打扰用户，日志由 send_settings 落
         if !send_settings(&patch).await.is_some_and(|r| r.ok) {
             ses.marked.set(false);
         }
@@ -350,8 +350,8 @@ fn mode_level(mode: UiMode) -> &'static str {
     }
 }
 
-/// 选档（TS `applyUiMode`）：引导档位分段的点击 / 方向键都走这里；在途时该项转圈。计数器待确认层随请求带上
-/// （与设置页同一份，IR-E-22），另带本会话已发出、未回流的第 4 步落盘。
+/// 选档：引导档位分段的点击 / 方向键都走这里；在途时该项转圈。计数器待确认层随请求带上
+/// （与设置页同一份），另带本会话已发出、未回流的第 4 步落盘。
 fn select_mode(env: Env, mode: UiMode, pending: RwSignal<Option<UiMode>>) {
     let Some(state) = env.ctx.state.get_untracked() else {
         return;
@@ -374,7 +374,7 @@ fn select_mode(env: Env, mode: UiMode, pending: RwSignal<Option<UiMode>>) {
     });
 }
 
-/// 分段按键的目标档（TS `ui/seg.ts` 的 `bindSeg`）：方向键在两档间回环（上下与左右等价）、Home / End 到两端；
+/// 分段按键的目标档：方向键在两档间回环（上下与左右等价）、Home / End 到两端；
 /// 无关按键 `None`（不拦截）。
 fn seg_target(key: &str, current: UiMode) -> Option<UiMode> {
     match key {
@@ -415,7 +415,7 @@ fn seg_keydown(
     select_mode(env, target, pending);
 }
 
-/// 第 5 步的 `.act`：静态 `.seg[role=radiogroup]`，选中态读 `uiModePick`（没选过档两项都不选中，IR2-G-11）。
+/// 第 5 步的 `.act`：静态 `.seg[role=radiogroup]`，选中态读 `uiModePick`（没选过档两项都不选中）。
 fn ui_mode_seg(env: Env, vm: CardMemo) -> impl IntoView {
     let tr = env.ctx.tr;
     let pending = RwSignal::new(None::<UiMode>);
@@ -603,7 +603,7 @@ pub(crate) fn onboard_card(env: Env, lang: Memo<String>) -> impl IntoView {
             settle_dismiss(ses, saved);
         });
     };
-    // 折叠行本身就是「重看引导」按钮（D1-11）：与设置页那颗按钮同一个写入
+    // 折叠行本身就是「重看引导」按钮：与设置页那颗按钮同一个写入
     let collapsed_row = move || {
         collapsed.get().then(|| {
             view! {
@@ -681,7 +681,7 @@ mod tests {
     }
 
     /// statusR5Dom「IR2-G-01：第 4 步按钮文案随预览开关切换」的会话记忆：预览关着什么都不做 → 打开（宿主回流）记下
-    /// 「见过」→ 关掉（宿主回流）写第 4 步落盘一次；回流前同样的帧不重复写（TS `markedPreview`）。
+    /// 「见过」→ 关掉（宿主回流）写第 4 步落盘一次；回流前同样的帧不重复写。
     #[test]
     fn preview_opened_then_closed_marks_step_four_once() {
         let closed = pending_track();
@@ -716,7 +716,7 @@ mod tests {
         assert!(!plan(&persisted, seen).mark_preview);
     }
 
-    /// IR2-G-12：总开关关着时预览什么也不出现，开过也不算看过——关掉后不落盘。
+    /// 总开关关着时预览什么也不出现，开过也不算看过——关掉后不落盘。
     #[test]
     fn preview_with_overlay_disabled_does_not_count() {
         let opened = Track {
@@ -752,7 +752,7 @@ mod tests {
         assert!(!plan(&due, marked).mark_preview);
     }
 
-    /// D1-11：`onboardingDone` 从 true 变回 false（「重新显示引导」）复位全部会话记忆，之后按复位后的记忆判定；
+    /// `onboardingDone` 从 true 变回 false（「重新显示引导」）复位全部会话记忆，之后按复位后的记忆判定；
     /// 折叠计时器写 true 之前帧里仍是 false（上一帧 false / 首帧）不算。
     #[test]
     fn reshow_resets_the_session_memory() {
@@ -889,7 +889,7 @@ mod tests {
         assert_eq!(m.action, Some(act));
     }
 
-    /// NEW-w2-status-03：侧栏进度与结论条「就绪 n / 5」同一口径——第 4 步宿主侧未完成、本会话开过又关掉预览时加 1；
+    /// 侧栏进度与结论条「就绪 n / 5」同一口径——第 4 步宿主侧未完成、本会话开过又关掉预览时加 1；
     /// 预览还开着 / 宿主已算进去不加（复现：只有旅程行出错时开关一次预览，两处数字此前差 1）。
     #[test]
     fn session_ready_counts_the_preview_closed_this_session() {
@@ -903,7 +903,7 @@ mod tests {
         ses.open_seen.set(false);
     }
 
-    /// NEW-r11-hmui-05（b2-41 #2）：「不再显示」先收起，写设置失败回滚露出；写成功保持收起（等宿主回流）。
+    /// #2：「不再显示」先收起，写设置失败回滚露出；写成功保持收起（等宿主回流）。
     #[test]
     fn dismiss_rolls_back_when_the_write_fails() {
         let ses = Session {

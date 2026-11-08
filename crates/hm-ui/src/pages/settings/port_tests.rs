@@ -1,4 +1,4 @@
-//! 批 3 末删 TS 前的单测平移（r13 w3-test-port）：设置页 TS 用例里属于逻辑、本页原生单测还没逐条覆盖的断言。
+//! 批 3 末删 TS 前的单测平移：设置页 TS 用例里属于逻辑、本页原生单测还没逐条覆盖的断言。
 //! 只调本页已有的 `pub(super)` 纯函数（不改生产代码）；逐条映射见 `impl/r13/reports/w3-test-port.md`。
 
 use serde_json::{json, Map, Value};

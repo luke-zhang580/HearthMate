@@ -339,7 +339,7 @@ mod tests {
         t.now = Box::new(move || now);
     }
 
-    /// APP-2: a failed read sends nothing. Read, fail, read at the hot 200 ms
+    /// a failed read sends nothing. Read, fail, read at the hot 200 ms
     /// cadence keeps the live view; only expiry falls back to the log view.
     #[test]
     fn failed_reads_keep_the_choice_until_the_capture_expires() {
@@ -360,7 +360,7 @@ mod tests {
         );
     }
 
-    /// ASM-3: after an interruption the same content is a change again.
+    /// after an interruption the same content is a change again.
     #[test]
     fn a_recovery_frame_with_the_same_content_is_a_change() {
         let (mut t, state) = choosing();
@@ -394,7 +394,7 @@ mod tests {
         assert_eq!(view(&t), None);
     }
 
-    /// ASM-5: the cheap accessor agrees with the full view.
+    /// the cheap accessor agrees with the full view.
     #[test]
     fn match_started_at_agrees_with_game_vm() {
         let both = |t: &Tracker| {

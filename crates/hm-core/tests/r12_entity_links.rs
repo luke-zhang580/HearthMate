@@ -191,7 +191,7 @@ fn hammer_lists_the_spell_named_by_display_card_on_mouseover() {
     );
 }
 
-/// 第 11 族反例：没有标签、没有实体、或 dbfId 在卡库里解析不到 → 整块不出，不退回「任意法术」池（U-7）。
+/// 第 11 族反例：没有标签、没有实体、或 dbfId 在卡库里解析不到 → 整块不出，不退回「任意法术」池。
 #[test]
 fn hammer_without_a_resolvable_tag_shows_nothing() {
     let mut t = tracker();
@@ -350,7 +350,7 @@ fn aura_without_a_nameable_target_shows_nothing() {
     );
 }
 
-/// 第 17 族：时间之沙创建进对手手牌的牌，带 `SHATTERED=1` 的才给候选；没带的不给（U-7）；别的创建者不设门槛。
+/// 第 17 族：时间之沙创建进对手手牌的牌，带 `SHATTERED=1` 的才给候选；没带的不给；别的创建者不设门槛。
 #[test]
 fn sands_of_time_created_cards_need_shattered_for_candidates() {
     let mut t = tracker();
@@ -389,7 +389,7 @@ fn sands_of_time_created_cards_need_shattered_for_candidates() {
     );
 }
 
-/// 变形不清（D-57 预审 L5d-2）：阿扎达斯之锤本身就是被发现的法术在手里经 `CHANGE_ENTITY` 变来的，新身份的 1078
+/// 变形不清：阿扎达斯之锤本身就是被发现的法术在手里经 `CHANGE_ENTITY` 变来的，新身份的 1078
 /// 写在同一个定义块里、先于揭示到达——按实体记的关联不能被变形（`identity_changed`）清掉，否则锤子永远列不出
 /// 法术。变形后定义块里没再带标签的实体同样留着旧关联（表按实体记），但新身份不在分派表里就不出。
 #[test]
@@ -436,7 +436,7 @@ fn transformed_entities_keep_their_links() {
     );
 }
 
-/// 进 `REMOVEDFROMGAME` 清掉（D-57 预审 L5d-2）：三张表（1078 / `TAG_SCRIPT_DATA_ENT_1` / `SHATTERED`）都随实体
+/// 进 `REMOVEDFROMGAME` 清掉：三张表（1078 / `TAG_SCRIPT_DATA_ENT_1` / `SHATTERED`）都随实体
 /// 离开游戏而清；进墓地不清（亡语结算期还要查）。
 #[test]
 fn links_are_forgotten_when_the_entity_is_removed_from_game() {

@@ -1,12 +1,12 @@
-//! 战棋统计卡 `#matches-bg-stats`（M-06；对照 `src/renderer/src/appMatches/charts.ts` 的 `renderBgStats`
+//! 战棋统计卡 `#matches-bg-stats`（对照 `src/renderer/src/appMatches/charts.ts` 的 `renderBgStats`
 //! 与 `appMatches/bgInsights.ts` 的 `buildPlaceWall` / `renderBgDuoOverview` / `renderDuoHeroes` /
 //! `drawRatingCurve` / `renderBgRatingCurves`）。
 //!
 //! - 单人 / Duo 两桶的总览四格、名次墙、英雄表读宿主 `bgStats`（r10 补缺，hm-data `matches::panels::match_bg_stats`：
-//!   场均、前四 / 前二 / 第一率、名次墙档数校验、英雄按局数降序都由宿主算好；B3-11，Duo 以前二为胜）；
+//!   场均、前四 / 前二 / 第一率、名次墙档数校验、英雄按局数降序都由宿主算好；Duo 以前二为胜）；
 //! - 两条 MMR 曲线读宿主新字段 `bgRatingSeries`（整个筛选范围、每条 ≤ 2000 点，首末 / 区间变化由宿主算），
 //!   `omitted > 0` 时标题补「显示最近 n 场（共 m 场）」；
-//! - 摘要缺席时整卡收起（IR2-A-01）；宿主两桶都没给（单人、Duo 都没有局）时收起。
+//! - 摘要缺席时整卡收起；宿主两桶都没给（单人、Duo 都没有局）时收起。
 //!
 //! 前端只剩格式化（场均 `toFixed(1)`、`n%`、缺省写「—」）。名次墙（[`place_wall`]）、小格（[`mini_metric`]）与
 //! [`pct_text`] / [`signed_delta`] 也给今日会话卡用（会话数据来自帧上的 `SessionRecapVM`）。
@@ -57,7 +57,7 @@ fn pct_cell(rate: Option<i64>) -> String {
     rate.map_or_else(String::new, |rate| format!("{rate}%"))
 }
 
-/// 名次墙柱高（px，`bgPlaceBarHeightPx`）：按轨道像素算，下限 2（P2-27）。
+/// 名次墙柱高（px，`bgPlaceBarHeightPx`）：按轨道像素算，下限 2。
 pub(crate) fn place_bar_height_px(count: i64, max: i64) -> i64 {
     let m = max.max(1) as f64;
     let n = count.max(0) as f64;
@@ -134,14 +134,14 @@ struct Curve {
 
 #[derive(Clone, Debug, PartialEq)]
 struct BgModel {
-    /// 单人总览四格；单人 0 局时为空（总览整行收起，IR2-E-23）
+    /// 单人总览四格；单人 0 局时为空（总览整行收起）
     overview: Vec<(String, String)>,
     /// 单人名次墙（摘要 `places` 8 档且有局时）
     wall: Vec<i64>,
     duo: Option<DuoBlock>,
     solo_curve: Option<Curve>,
     duo_curve: Option<Curve>,
-    /// 单人英雄表；`None` = 单人 0 局，整块收起（IR-B-06-r1）
+    /// 单人英雄表；`None` = 单人 0 局，整块收起
     heroes: Option<Vec<HeroRow>>,
 }
 
@@ -215,7 +215,7 @@ fn bg_model(tr: Tr, s: &MatchSummary) -> Option<BgModel> {
         return None;
     }
     let solo = stats.solo.as_ref();
-    // 单人 0 局（宿主不给 solo）时不摆 0 / — 四格（IR2-E-23）
+    // 单人 0 局（宿主不给 solo）时不摆 0 / — 四格
     let overview = solo
         .map(|b| {
             vec![
@@ -226,7 +226,7 @@ fn bg_model(tr: Tr, s: &MatchSummary) -> Option<BgModel> {
             ]
         })
         .unwrap_or_default();
-    // 名次墙只读摘要的全量 places（IR2-A-01），档数 / 全 0 校验在宿主
+    // 名次墙只读摘要的全量 places，档数 / 全 0 校验在宿主
     let wall = solo.map(|b| b.wall.clone()).unwrap_or_default();
     let series = s.bg_rating_series.as_ref();
     // 单人表挂基础英雄 id（悬停出英雄大图）
@@ -316,7 +316,7 @@ fn duo_view(tr: Tr, duo: Option<&DuoBlock>) -> impl IntoView {
         <div id="matches-bg-duo-overview" class="bg-overview metric-row">
             {overview}
         </div>
-        // IR-B-06：Duo 英雄表（前二率，Duo 以前二为胜）
+        // Duo 英雄表（前二率，Duo 以前二为胜）
         <div class="table-wrap">
             <table id="matches-bg-duo-heroes" class="table bg-heroes-table">
                 <thead>
@@ -334,7 +334,7 @@ fn duo_view(tr: Tr, duo: Option<&DuoBlock>) -> impl IntoView {
     }
 }
 
-/// 单人英雄表体：没有英雄时一行「暂无统计数据」（R-25：跨满 5 列）。
+/// 单人英雄表体：没有英雄时一行「暂无统计数据」（跨满 5 列）。
 fn heroes_body(tr: Tr, heroes: Option<&[HeroRow]>) -> AnyView {
     match heroes {
         Some([]) => view! {
@@ -438,7 +438,7 @@ pub(crate) fn BgStatsCard() -> AnyView {
             <div id="matches-bg-overview" class="bg-overview metric-row" class:hidden=overview_hidden>
                 {overview}
             </div>
-            // Duo 汇总（B3-11 分桶，WP-4B 补展示）与单人 / Duo 两条 MMR 曲线（F1-04）
+            // Duo 汇总（B3-11 分桶，WP-4B 补展示）与单人 / Duo 两条 MMR 曲线
             <div id="matches-bg-duo" class="bg-duo-block" class:hidden=duo_hidden>
                 {duo}
             </div>
@@ -460,7 +460,7 @@ pub(crate) fn BgStatsCard() -> AnyView {
                 </div>
                 {tables}
             </div>
-            // IR-B-06-r1：只打 Duo、单人 0 局时整块隐藏，不留一张空表头 + 「暂无统计数据」
+            // 只打 Duo、单人 0 局时整块隐藏，不留一张空表头 + 「暂无统计数据」
             <div id="matches-bg-heroes-wrap" class="table-wrap" class:hidden=heroes_hidden>
                 <table id="matches-bg-heroes" class="table bg-heroes-table">
                     <thead>
@@ -568,7 +568,7 @@ mod tests {
 
     #[test]
     fn duo_only_hides_solo_parts_and_uses_top2() {
-        // IR-B-06 / IR2-E-23：只打 Duo —— 单人总览与英雄表收起，Duo 块用前二率（宿主 `bgStats.duo`）
+        // 只打 Duo —— 单人总览与英雄表收起，Duo 块用前二率（宿主 `bgStats.duo`）
         let tr = tr_with(&[]);
         let s = summary(serde_json::json!({
             "bgStats": {

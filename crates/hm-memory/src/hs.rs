@@ -22,7 +22,7 @@ pub const SCENE_DRAFT: i32 = 10;
 /// SceneMgr.Mode.GAMEPLAY（对局中；悬停读取的诊断只在这一场景报）。
 pub const SCENE_GAMEPLAY: i32 = 4;
 
-/// 每帧对象探针预算（A-11）：偏移错配时深度 3 × 512 字段的递归不能耗数分钟。
+/// 每帧对象探针预算：偏移错配时深度 3 × 512 字段的递归不能耗数分钟。
 pub const PROBE_BUDGET_PER_CAPTURE: i32 = 6000;
 
 const ARENA_CLASS_NAMES: [&str; 3] = ["DraftDisplay", "DraftManager", "ArenaDraftManager"];
@@ -141,7 +141,7 @@ impl DraftDecks {
 pub struct NetCacheRead {
     pub rank: Option<Rank>,
     pub bg_rating: Option<i32>,
-    /// 战棋 Duo 分（`NetCacheBaconRatingInfo.DuosRating`，B3-11）
+    /// 战棋 Duo 分（`NetCacheBaconRatingInfo.DuosRating`）
     pub bg_duos_rating: Option<i32>,
     /// 段位或战棋分没读全时停在哪一步（帧的 `netMiss`，真机缺陷 #14 的诊断）
     pub miss: Option<String>,
@@ -243,7 +243,7 @@ impl<'a, M: Mem> Reader<'a, M> {
 
     /// NetCache.s_instance → m_netCache（字典）→ 找 MedalInfo / BaconRating。
     ///
-    /// NetCache 全量读取：段位、战棋单人分、战棋 Duo 分（B3-11：Duo 分是独立字段，
+    /// NetCache 全量读取：段位、战棋单人分、战棋 Duo 分（Duo 分是独立字段，
     /// HDT 口径 `IsBattlegroundsDuosMatch ? DuosRating : Rating`）。
     ///
     /// 真机缺陷 #14：场景照常读到、段位与战棋分一次都没读到过。读不全时把停在哪一步写进 `miss`
@@ -606,7 +606,7 @@ impl<'a, M: Mem> Reader<'a, M> {
         }
     }
 
-    /// `NetCacheBaconRatingInfo` 的单人分与 Duo 分（B3-11）。
+    /// `NetCacheBaconRatingInfo` 的单人分与 Duo 分。
     fn read_bg_ratings(&self, obj: u64) -> (Option<i32>, Option<i32>) {
         let Some(ci) = self.classes.get("NetCacheBaconRatingInfo").or_else(|| {
             let vt = self.mem.read_ptr_nz(obj)?;
@@ -882,7 +882,7 @@ impl<'a, M: Mem> Reader<'a, M> {
                 out.miss = None;
                 return out;
             }
-            // A-12：只读到旗标不算命中，继续尝试下一个候选类；旗标仍保留在 out 里
+            // 只读到旗标不算命中，继续尝试下一个候选类；旗标仍保留在 out 里
             push_bit(
                 &mut bits,
                 &format!(

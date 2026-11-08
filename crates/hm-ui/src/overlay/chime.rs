@@ -1,7 +1,7 @@
 //! 回合提示音（TS `overlay.ts` 2121–2163 `playTurnChime` + `main()` 里 `onState` 的触发判定）：轮到我方时 WebAudio 两声
 //! （880 Hz / 1320 Hz 各 120 ms，间隔 140 ms），音量随设置（夹到 [0.1, 1]）。
 //!
-//! 谁来响（TS `ownsTurnSound`）：独立面板窗开着（`extraWindows`）时由独立卡组窗响；卡组窗还没就绪（`hs.extraDeckWindowReady`
+//! 谁来响：独立面板窗开着（`extraWindows`）时由独立卡组窗响；卡组窗还没就绪（`hs.extraDeckWindowReady`
 //! 不为真）时由全屏层兜底；没开独立面板窗时只有全屏层响。首帧不响（TS `lastOverlayMyTurn` 取自首帧）。
 //!
 //! WebAudio 经 `js_sys::Reflect` 调（不加 web-sys 的 Audio* 特性，README「依赖白名单」惯例）。`AudioContext` 单例复用
@@ -18,7 +18,7 @@ use wasm_bindgen::{JsCast, JsValue};
 use super::ctx::{OverlayCtx, PanelName};
 use crate::bridge::call_js_method;
 
-/// 音量（TS `turnChimeVolume`）：夹到 `[0.1, 1]`；NaN 按下限（`clamp` 不吞 NaN，单独判）。上下限取 hm-contract 的
+/// 音量：夹到 `[0.1, 1]`；NaN 按下限（`clamp` 不吞 NaN，单独判）。上下限取 hm-contract 的
 /// [`TURN_CHIME_VOLUME_MIN`] / [`TURN_CHIME_VOLUME_MAX`]，与宿主设置净化（`SETTING_NUM_RANGES` 的 `turnSoundVolume`）同源。
 pub(crate) fn turn_chime_volume(raw: f64) -> f64 {
     if raw.is_nan() {
@@ -27,7 +27,7 @@ pub(crate) fn turn_chime_volume(raw: f64) -> f64 {
     raw.clamp(TURN_CHIME_VOLUME_MIN, TURN_CHIME_VOLUME_MAX)
 }
 
-/// 本窗口该不该响（TS `ownsTurnSound`）。
+/// 本窗口该不该响。
 pub(crate) fn owns_turn_sound(
     solo: Option<PanelName>,
     extra_windows: bool,
@@ -120,7 +120,7 @@ fn beep(ctx: &JsValue, freq: f64, when: f64, volume: f64) -> Option<()> {
     Some(())
 }
 
-/// 两声提示（TS `playTurnChime`）。
+/// 两声提示。
 fn play_turn_chime(volume: f64) {
     let Some(ctx) = audio_context() else {
         return;

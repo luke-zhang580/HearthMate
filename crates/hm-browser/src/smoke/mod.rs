@@ -3,7 +3,7 @@
 //! 起真实 Chromium 加载**已构建**的渲染层（`dist/tauri`），替身 Tauri 的 IPC 面（`crates/hm-browser/assets/tauri-mock.js`，
 //! 原样注入、不改），核对 happy-dom 量不到的层叠 / 布局回归：主窗与悬浮层几何（起于 JS 版的主窗 15 + 悬浮层 5 条），条数以 [`checks::CHECKS`] 为准、不在注释里写死；另有 A10 W-ovl 的 WASM 悬浮层（`overlay.html`）接线场景（[`wovl`] 及其子模块）、W-main / W-main2 的主窗设置页接线场景（[`wmain`]）与删 TS 前补锁场景（[`tsport_b`]）。
 //!
-//! 主窗（r13 w3-switch；r15 删 TS 主窗）：开 `crates/hm-app/tauri.conf.json` 的主窗——只能是 WASM 主窗 `index.html`。
+//! 主窗（r15 删 TS 主窗）：开 `crates/hm-app/tauri.conf.json` 的主窗——只能是 WASM 主窗 `index.html`。
 //! 悬浮层几何五条开 hm-ui 悬浮层页 `overlay.html`（r15 起唯一的悬浮层，TS 的 `renderer/overlay.html` 已删；
 //! DOM / 类名与 TS 1:1，选择器不变）。
 //! WASM 设置页的行由宿主 `get-settings-ui-schema` 下发：设置页 11 条（IR2-E 4 条 + A10-W-04 ~ 06、11 ~ 13、31）要 `HM_SMOKE_SETTINGS_SCHEMA=<settings_ui_schema() 产出的

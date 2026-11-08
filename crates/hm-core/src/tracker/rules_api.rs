@@ -48,7 +48,7 @@
 //!   `countPlayedWithType` / `countPlayedOtherClass` / `countHandWithRace` /
 //!   `uniqueMinionRaces` —— 逻辑里没有规则表，只有卡库查询，实现在 [`super::counters`]。
 //! - **改调用方状态的手牌附魔四件**：`applyHandAttach` / `adoptHandBuffs` /
-//!   `detachEnchant` / `clearHandBuffs`（`hs/handPools.ts`）—— 它们是
+//!   `detachEnchant` / `clearHandBuffs`—— 它们是
 //!   `ConstructedSession` 上的状态迁移，实现在 [`super::constructed`]。
 //!   `handBuffVMs` 同理（只要一个 `nameOf`），实现在 [`super::opp`]。
 
@@ -165,11 +165,11 @@ pub enum CounterTable {
     ComboThisTurnCounterCards,
     /// 敌方英雄本回合受击计数的激活牌：狡诈的郊狼（R12）。
     EnemyHeroHitsCounterCards,
-    /// 亡语随从召唤计数的激活牌（`BE_017`，TD-E-109）。
+    /// 亡语随从召唤计数的激活牌（`BE_017`）。
     DeathrattleSummonsCounterCards,
-    /// 随从花费法力计数的激活牌（`BE_784`，TD-E-109）。
+    /// 随从花费法力计数的激活牌（`BE_784`）。
     MinionManaCounterCards,
-    /// 四古神（各 4 项技能，`titanMax` 取 4，TD-E-109）。
+    /// 四古神（各 4 项技能，`titanMax` 取 4）。
     OldGodIds,
     /// 弃牌数计数的激活牌：地狱公爵 / 鲜血女王（第十二轮 L2b）。
     DiscardedCounterCards,
@@ -418,7 +418,7 @@ pub trait RulesProvider: Send + Sync {
     /// TS `heldOracleCap`：持有期法术记录上限。
     ///
     /// TS 返回 `Number.POSITIVE_INFINITY` 表示不封顶 —— Rust 用 `None` 表达，
-    /// 调用点（`trackerCs.ts:1992` 的 `spells.length >= cap`）据此改写成
+    /// 调用点（`trackerCs.ts` 的 `spells.length >= cap`）据此改写成
     /// 「`cap` 存在且已满才跳过」。
     fn held_oracle_cap(&self, card_id: &str) -> Option<usize>;
 
@@ -517,7 +517,7 @@ pub trait RulesProvider: Send + Sync {
         None
     }
 
-    /// 每局一次（U-8）：查询卡的规则。默认实现返回 `None` = 「没有这张表」。
+    /// 每局一次：查询卡的规则。默认实现返回 `None` = 「没有这张表」。
     fn once_per_game_of(
         &self,
         card_id: &str,
@@ -556,35 +556,35 @@ pub trait RulesProvider: Send + Sync {
     }
 
     /// 这张附魔是否已知会给宿主**赋予**印刷上没有的机制（`deckAffect.json` 的 `grantedMechanics`，
-    /// H-119；Rust 新增，TS 无对应）。手牌池按印刷机制筛手牌，某侧手里有实体挂着这样的附魔时，
+    /// Rust 新增，TS 无对应）。手牌池按印刷机制筛手牌，某侧手里有实体挂着这样的附魔时，
     /// 判该机制的手牌池整块不出。默认 `false` = 不认任何附魔。
     fn enchantment_grants_mechanic(&self, enchantment_id: &str, mechanic: &str) -> bool {
         let _ = (enchantment_id, mechanic);
         false
     }
 
-    /* ─────── 卡组模型（`data/rules/deckModel.json`，WP-1B；都带「不知道」的默认实现） ─────── */
+    /* ─────── 卡组模型（`data/rules/deckModel.json`，都带「不知道」的默认实现） ─────── */
 
-    /// 备牌区主人的类型（B2-02 / B2-18）。先按卡牌 id，查不到再按 dbf；未登记返回 `None`，
+    /// 备牌区主人的类型。先按卡牌 id，查不到再按 dbf；未登记返回 `None`，
     /// 未登记的主人不输出备牌区分组（剩余张数拿不准，按 U-7 不显示）。
     fn sideboard_kind(&self, owner_card_id: Option<&str>, owner_dbf: i64) -> Option<SideboardKind> {
         let _ = (owner_card_id, owner_dbf);
         None
     }
 
-    /// 我方打出这张后牌库整体变形 / 送进虚空，卡组模型不再可信（B2-16）。
+    /// 我方打出这张后牌库整体变形 / 送进虚空，卡组模型不再可信。
     fn deck_taint_on_play(&self, card_id: &str) -> bool {
         let _ = card_id;
         false
     }
 
-    /// 这张卡过了调度就不在牌库里（开局拆分，B2-16）。
+    /// 这张卡过了调度就不在牌库里（开局拆分）。
     fn deck_consumed_at_start(&self, card_id: &str) -> bool {
         let _ = card_id;
         false
     }
 
-    /* ─────── TD-E-109：此前写死在 tracker 里的卡号（都带「不知道」的默认实现） ─────── */
+    /* ─────── 此前写死在 tracker 里的卡号（都带「不知道」的默认实现） ─────── */
 
     /// CREATOR 是这张卡的发牌期 `CREATED → DECK` 实体算进牌库（`deckModel.json` 的
     /// `setupDeckCopyCreators`：裂魂者阿扎莉娜把 20 张对手牌库的复制洗进自己牌库）。
@@ -595,7 +595,7 @@ pub trait RulesProvider: Send + Sync {
 
     /// CREATOR 指向这张卡不能证明「本局生成」（`deckModel.json` 的 `unreliableCreators`：
     /// 视界术、威兹班、规划狂人、进化融合怪……来源账本不把它当可信创建者）。缺省实现没有表，按「不知道就不信」
-    /// 回 `true`（复审 H-166：表没装上时六张例外失效、「非起始卡组」池会列错，降级方向要与其它表一致）。
+    /// 回 `true`（表没装上时六张例外失效、「非起始卡组」池会列错，降级方向要与其它表一致）。
     fn unreliable_creator(&self, card_id: &str) -> bool {
         let _ = card_id;
         true
@@ -694,7 +694,7 @@ pub trait RulesProvider: Send + Sync {
 
 /// 空规则表：一切都「不知道」。
 ///
-/// 语义与 TS 侧「规则 JSON 缺失 → 空表降级」一致（`hs/ruleData.ts:7-8`
+/// 语义与 TS 侧「规则 JSON 缺失 → 空表降级」一致（`hs/ruleData.ts`
 /// 的「半张表比没有表更糟」口径）：不排除任何奥秘、不点亮任何协同、不识别任何 oracle。
 /// 金标对拍据此把受影响字段放进掩码，见 `crates/hm-golden/tests/tracker_vm.rs` 文件头。
 #[derive(Debug, Default, Clone, Copy)]
@@ -703,7 +703,7 @@ pub struct NoRules;
 impl RulesProvider for NoRules {
     fn oracle_base_id(&self, card_id: &str) -> String {
         // TS 的 oracleBaseId 在无规则表时仍会剥集合前缀；保持这一层，held3 的同卡归一在空表下
-        // 也只是「判不中」而非乱判（拍快照的判定已改走 `fizzle_source`，空表下一律不拍，TD-E-109）。
+        // 也只是「判不中」而非乱判（拍快照的判定已改走 `fizzle_source`，空表下一律不拍）。
         crate::card_id::strip_set_prefix(card_id).to_string()
     }
     fn oracle_of(&self, _card_id: &str) -> Option<OracleKind> {

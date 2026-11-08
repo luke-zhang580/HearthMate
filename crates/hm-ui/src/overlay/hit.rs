@@ -1,4 +1,4 @@
-//! 悬浮层鼠标穿透（WASM 批 4，w4-frame）：`setIgnore` 去重、锁定翻转同步、命中矩形上报、锁定态 Alt 窥视。
+//! 悬浮层鼠标穿透：`setIgnore` 去重、锁定翻转同步、命中矩形上报、锁定态 Alt 窥视。
 //!
 //! TS 来源：`overlayFrame.ts` 376–407（`setIgnore` / `syncClickThroughLock`）、607–628（`updateIgnoreAt` /
 //! `updateAltTip`），`tauri/api.ts` 595–760（`collectOverlayRects` / `ignoreKey` / `createIgnoreReporter`）。
@@ -12,13 +12,13 @@
 //! 一次，两次上报仍隔约 16 ms），结果与上次相同不发。命中元素**内部**的 style 写入（回合计时器每秒写 `--p`、卡条回填背景图）
 //! 不挪外框，不触发。
 //!
-//! r15-ovl-perf-s2：命中节点表缓存着，只在新增命中节点 / 锁定翻转后重查（改前每次采样整棵树 `querySelectorAll`）；
+//! 命中节点表缓存着，只在新增命中节点 / 锁定翻转后重查（改前每次采样整棵树 `querySelectorAll`）；
 //! 面板**内部**的增删 / 改类 / 显隐（数据帧的行）不再排采样，改由 ResizeObserver 在面板尺寸真变了时排（[`impact`]）。
 //!
-//! 独立面板窗不走穿透：[`install_hit_testing`] 直接返回，`set_ignore` 也早退（TS `ui.soloPanel`）。
+//! 独立面板窗不走穿透：[`install_hit_testing`] 直接返回，`set_ignore` 也早退。
 //!
 //! panic 之后（`panic = "abort"`，trap 后观察器 / rAF / `resize` 回调仍会重入 wasm）采样入口一律先看
-//! `fatal::panicked()` 早退：panic hook 已经发过一条空矩形让宿主整窗穿透，再报非空矩形会把它盖掉（NEW-r14-ovl-shell-01）。
+//! `fatal::panicked()` 早退：panic hook 已经发过一条空矩形让宿主整窗穿透，再报非空矩形会把它盖掉。
 
 use std::cell::RefCell;
 use std::time::Duration;
@@ -46,13 +46,13 @@ const RECT_MIN_INTERVAL_MS: f64 = 16.0;
 const FRAME_JITTER_MS: f64 = 4.0;
 /// 面板根（落位引擎的四块面板，`ctx::panel_root_class` 恒带 `panel`）：内部变更交给尺寸观察。
 const PANEL_SEL: &str = ".panel";
-/// 观察的属性（TS `attributeFilter`）：`data-locked` 翻转时拖柄进出上报集合（D-8），必须重采一次。
+/// 观察的属性：`data-locked` 翻转时拖柄进出上报集合，必须重采一次。
 const OBSERVED_ATTRS: [&str; 4] = ["class", "style", "hidden", "data-locked"];
 
 /// 穿透：壳根组件里调用一次，启动「指针命中 → setIgnore」与命中矩形上报（矩形集合变化才发 `overlay-set-ignore`）。
 ///
 /// - `locked` = `settings.clickThroughLocked`：首帧（设置到达）与每次翻转时同步一次穿透（TS 每帧
-///   `syncClickThroughLock`，按上次已发的锁定值早退，所以只在翻转时真干活）。IR-F-01：首帧必须发一次——宿主对空矩形
+///   `syncClickThroughLock`，按上次已发的锁定值早退，所以只在翻转时真干活）。首帧必须发一次——宿主对空矩形
 ///   恒穿透、穿透态 webview 收不到指针事件，只等指针事件就永远等不来。
 /// - `peek` = 锁定态按住 Alt 的窥视（`overlay-peek`）：退出时收起 Alt 唤出的说明（TS `handleOverlayPeek` 的
 ///   `hideTip`；壳的同一处理里还收卡牌大图，重复收起无害）。
@@ -86,7 +86,7 @@ pub(crate) fn install_hit_testing(locked: Memo<bool>, peek: RwSignal<bool>) {
 type RectKey = (bool, Vec<[f64; 4]>);
 
 struct HitState {
-    /// 穿透状态去重记忆：clickThroughLocked 翻转时上次已发值失效（O-22）
+    /// 穿透状态去重记忆：clickThroughLocked 翻转时上次已发值失效
     memo: IgnoreSendMemo,
     /// 最近一次指针位置：解锁时据此立刻重算穿透，不等下一次移动
     last_pointer: Option<(f64, f64)>,
@@ -152,7 +152,7 @@ fn lock_sync(memo: &IgnoreSendMemo, locked: bool, pointer: Option<(f64, f64)>) -
     LockSync::Recompute(pointer)
 }
 
-/// 一个命中元素的上报矩形（TS `collectOverlayRects`）：零尺寸 = 隐藏（`.hidden` 是 display:none），不占命中面积；
+/// 一个命中元素的上报矩形：零尺寸 = 隐藏（`.hidden` 是 display:none），不占命中面积；
 /// 坐标按 JS `Math.round` 取整。
 fn rounded_rect(left: f64, top: f64, width: f64, height: f64) -> Option<[f64; 4]> {
     if width <= 0.0 || height <= 0.0 {
@@ -166,7 +166,7 @@ fn rounded_rect(left: f64, top: f64, width: f64, height: f64) -> Option<[f64; 4]
     ])
 }
 
-/// 上报用的选择器：窗壳 `html[data-locked='true']`（壳每帧写）时去掉拖柄（D-8），否则整张白名单。
+/// 上报用的选择器：窗壳 `html[data-locked='true']`（壳每帧写）时去掉拖柄，否则整张白名单。
 fn rect_selector(locked_attr: Option<&str>) -> &'static str {
     overlay_rect_selector(locked_attr == Some("true"))
 }
@@ -221,7 +221,7 @@ pub(super) fn update_ignore_at(x: f64, y: f64) {
     set_ignore(!hit);
 }
 
-/// 锁定穿透态的「按住 Alt 看解释」（TS `updateAltTip`，D-12）：宿主在按住 Alt 且光标压在面板矩形上时临时取消
+/// 锁定穿透态的「按住 Alt 看解释」：宿主在按住 Alt 且光标压在面板矩形上时临时取消
 /// 穿透，这里才收得到 mousemove；按住 Alt 就是「我现在就要看」，按坐标立即命中带 `data-tip` 的节点（不等 350ms）。
 /// 未锁定时不接管（那时 hover 本来就能用，多一条路只会打架）。
 pub(super) fn update_alt_tip(alt: bool, x: f64, y: f64) {
@@ -334,7 +334,7 @@ fn on_report_settled(key: RectKey, resend: bool) {
 /// - 不用重发（成功；无宿主 / 编码 / 解码这类重发无益的失败）：连续补排计数清零，记录不动。
 /// - 宿主拒绝，但之后已发过别的内容：不动记录（那次自己回报成败）。
 /// - 宿主拒绝、记录还是这次的内容：计数加一，按 [`RESEND_BACKOFF_MS`] 退避（记录到点才作废，[`reopen_record`]）。
-///   补排用尽（宿主每次都拒：ACL / 命令未登记）后记录留着、不再作废（回到改前的基线口径，NEW-r15a-ovl-perf-1-04）：
+///   补排用尽（宿主每次都拒：ACL / 命令未登记）后记录留着、不再作废（回到改前的基线口径）：
 ///   之后同内容的自然触发被 [`claim_send`] 挡住，不再每次发 IPC、打日志；内容真变了（变更 / 尺寸 / 穿透结论翻转）
 ///   照常发。
 fn settle_record(h: &mut HitState, key: &RectKey, resend: bool) -> Option<u64> {
@@ -536,7 +536,7 @@ trait RecFacts {
     fn style_moves(&self) -> bool;
 }
 
-/// 一条变更记录的影响（r15-ovl-perf-s2）。与 TS `onMutations` 的差别只有一处：`exempt` 时（有尺寸观察、面板里没嵌命中节点），
+/// 一条变更记录的影响。与 TS `onMutations` 的差别只有一处：`exempt` 时（有尺寸观察、面板里没嵌命中节点），
 /// **面板内部**不涉及命中节点的增删 / 改类 / 显隐不排采样——它们只可能改面板自己的尺寸，尺寸真变了由 ResizeObserver 排；
 /// 面板根本身的 class / style / hidden（显隐、折叠、落位）照旧排。数据帧的行增删、行类名都落在面板内部，不再每帧整轮重量。
 /// 新增命中节点（增删或改类让节点进白名单，含 `.ohm-chips .ohm-chip` 这类按祖先类名命中的）作废节点表。
@@ -619,7 +619,7 @@ impl RecFacts for DomRec<'_> {
     }
 }
 
-/// 这条 style 变更会不会改动命中矩形（TS `styleMovesRects`，IR2-H-17）：只有命中元素自己、或它的祖先（舞台 / 浮窗
+/// 这条 style 变更会不会改动命中矩形：只有命中元素自己、或它的祖先（舞台 / 浮窗
 /// 宿主、窗壳 html / body）上的样式写入才可能挪动矩形。拿不准一律按「会」。
 fn style_moves_rects(el: &Element) -> bool {
     if let Some(doc) = document() {
@@ -648,7 +648,7 @@ mod tests {
     #[test]
     fn lock_sync_follows_ts_branches() {
         let fresh = IgnoreSendMemo::default();
-        // 首帧未锁、没有指针位置：记忆作废后报穿透（IR-F-01，必须发一次）
+        // 首帧未锁、没有指针位置：记忆作废后报穿透（必须发一次）
         assert_eq!(lock_sync(&fresh, false, None), LockSync::Recompute(None));
         // 首帧未锁、有指针位置：按它重算
         assert_eq!(
@@ -677,7 +677,7 @@ mod tests {
         );
     }
 
-    /// 命中矩形选择器与穿透白名单同表（TS overlayRectSel.test）；锁定态只去掉三枚拖柄（D-8）。
+    /// 命中矩形选择器与穿透白名单同表；锁定态只去掉三枚拖柄。
     #[test]
     fn rect_selector_is_the_click_through_whitelist() {
         assert_eq!(rect_selector(None), OVERLAY_IGNORE_CLOSEST_SEL);
@@ -762,7 +762,7 @@ mod tests {
         stale: false,
     };
 
-    /// r15-ovl-perf-s2：面板内部的行增删 / 行类名 / 显隐交给尺寸观察；面板外、面板根自身、新增命中节点照 TS 排采样。
+    /// 面板内部的行增删 / 行类名 / 显隐交给尺寸观察；面板外、面板根自身、新增命中节点照 TS 排采样。
     #[test]
     fn panel_inner_changes_wait_for_the_size_observer() {
         for kind in [RecKind::Children, RecKind::Class, RecKind::Hidden] {
@@ -863,7 +863,7 @@ mod tests {
         assert!(gap_ok(13.9));
     }
 
-    /// NEW-r14-ovl-shell-01：panic 后（trap 后 JS 回调仍会重入 wasm）采样入口什么都不做——rAF 回调 `send`、
+    /// panic 后（trap 后 JS 回调仍会重入 wasm）采样入口什么都不做——rAF 回调 `send`、
     /// MutationObserver 回调 `on_mutations`、ResizeObserver 与 `resize` 共用的 `schedule`、上报落定回调
     /// `on_report_settled`（最终发 IPC 的 `host::report_ignore` 由它自己的用例锁）。哪个入口少了这道门：`send` /
     /// `on_mutations` 会碰 JS（原生环境直接 panic），`schedule` 会把 `scheduled` 置上，`on_report_settled` 会挂退避计时。
@@ -933,7 +933,7 @@ mod tests {
         );
     }
 
-    /// W4（NEW-r15a-ovl-perf-1-04）：宿主一直拒绝时，补排用尽后同内容的自然触发不再发 IPC（也就不再打失败日志）；
+    /// W4：宿主一直拒绝时，补排用尽后同内容的自然触发不再发 IPC（也就不再打失败日志）；
     /// 内容变了照常发一次，被拒也不再补排、同内容不再重发；成功一次后计数清零，又能补排。
     #[test]
     fn exhausted_resends_stop_sending_the_same_rects() {

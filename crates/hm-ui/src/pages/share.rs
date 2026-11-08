@@ -1,9 +1,9 @@
 //! M-10 分享图（对照 `src/renderer/src/appMatches/share.ts`）：离屏 canvas 绘制 900×500（逻辑像素）
-//! 战绩卡，按 [`SHARE_SCALE`] 倍出图（UI-20：1x 在高分屏与聊天软件缩略图里发糊）。
+//! 战绩卡，按 [`SHARE_SCALE`] 倍出图（1x 在高分屏与聊天软件缩略图里发糊）。
 //!
-//! 口径逐项照 TS：只画摘要（全量口径，IR2-A-01）；场次 / 胜率 / 分职业 / 月度趋势只算非战棋局，有战棋局时
-//! 右上另起一块写场均名次 + 前四率（只打 Duo 时写前二率，IR-H2-04）；只有战棋局时下半幅换成英雄榜与名次墙
-//! （IR2-E-22）；调色板与字体栈读 `:root` 的 `--hm-*` 变量，读不到回退硬编码值（§5.5）。
+//! 口径逐项照 TS：只画摘要（全量口径）；场次 / 胜率 / 分职业 / 月度趋势只算非战棋局，有战棋局时
+//! 右上另起一块写场均名次 + 前四率（只打 Duo 时写前二率）；只有战棋局时下半幅换成英雄榜与名次墙；
+//! 调色板与字体栈读 `:root` 的 `--hm-*` 变量，读不到回退硬编码值（§5.5）。
 //!
 //! 要画的数字全读宿主 `MatchSummary.shareCard`（`MatchShareCardVM`：胜率与色阶、战棋局数 / 只有战棋、名次指标、
 //! 分职业前 5、最近 8 个月、英雄榜、名次墙与胜线），与战绩页指标卡同一个来源（NEW-hmui-b1-08：此前在这里按摘要
@@ -93,7 +93,7 @@ impl SharePalette {
     }
 }
 
-/// 胜率条颜色（UI-20）：宿主色阶 `wr-high` → ok / `wr-low` → err / 中档 text-2（中档是「无结论」，不是强调）。
+/// 胜率条颜色：宿主色阶 `wr-high` → ok / `wr-low` → err / 中档 text-2（中档是「无结论」，不是强调）。
 fn rate_color(tone: WrTone, p: &SharePalette) -> &str {
     match tone {
         WrTone::High => &p.ok,
@@ -117,11 +117,11 @@ impl ShareEnv<'_> {
     }
 }
 
-/// 战棋块副行（`appMatches/charts.ts` 的 `bgHeadlineSub`）。
+/// 战棋块副行。
 fn bg_headline_sub(tr: Tr, head: &BgPlaceHeadlineVM) -> String {
     let rate = head.rate.to_string();
     let vars = [("rate", rate.as_str())];
-    // 两支都以字面键调 fmt_plural：i18n 审计按调用点认 `<键>.one` 等复数变体（r15b NEW-ci-03）
+    // 两支都以字面键调 fmt_plural：i18n 审计按调用点认 `<键>.one` 等复数变体
     if head.duo {
         tr.fmt_plural("matches.bgAvgSubDuo", head.n, &vars)
     } else {
@@ -179,7 +179,7 @@ pub fn draw_share_image(
     // 之后一律按逻辑像素画，倍率只在这里出现一次
     c.scale(SHARE_SCALE, SHARE_SCALE);
 
-    // 背景 + 单线 1px 描边（原则 5 禁「双线框」，D1-20）
+    // 背景 + 单线 1px 描边（原则 5 禁「双线框」）
     c.set_fill_style(&p.bg);
     c.fill_rect(0.0, 0.0, SHARE_W, SHARE_H);
     c.set_stroke_style(&p.accent_dim);
@@ -211,7 +211,7 @@ pub fn draw_share_image(
     c.set_font(&env.font(12, 400));
     c.fill_text(&range, 48.0, 90.0);
 
-    // 大数字：场次（有战棋局时场次不含战棋，标签如实写明，IR-H2-04）
+    // 大数字：场次（有战棋局时场次不含战棋，标签如实写明）
     panel_box(c, env, 48.0, 240.0);
     c.set_fill_style(&p.muted);
     c.set_font(&env.font(14, 400));
@@ -278,7 +278,7 @@ pub fn draw_share_image(
         }
     }
 
-    // 只有战棋局：下半幅换成战棋内容（IR2-E-22；英雄榜与名次墙宿主按 `bgHead.duo` 取的桶）
+    // 只有战棋局：下半幅换成战棋内容（英雄榜与名次墙宿主按 `bgHead.duo` 取的桶）
     if bg_only {
         draw_bg_lower_half(c, env, card, duo);
         return;
@@ -375,7 +375,7 @@ fn draw_month_trend(c: &mut impl Canvas2d, env: &ShareEnv, months: &[WlBarRowVM]
     }
 }
 
-/// 只有战棋局时的下半幅（IR2-E-22）：左「英雄 · 前四率（Duo 前二率）」按局数取前 5，条长 = 该率、行尾写场均
+/// 只有战棋局时的下半幅：左「英雄 · 前四率（Duo 前二率）」按局数取前 5，条长 = 该率、行尾写场均
 /// 名次与率；右名次墙（单人 8 档 / Duo 4 档，胜线之后的名次标红，与战绩页名次墙同口径）。英雄榜 / 名次墙 / 胜线
 /// 都是宿主按 `bgHead.duo` 取好的桶。
 fn draw_bg_lower_half(c: &mut impl Canvas2d, env: &ShareEnv, card: &MatchShareCardVM, duo: bool) {
@@ -564,7 +564,7 @@ fn fmt_share_date(lang: &str, ts: i64) -> String {
 /// 出一张分享图，返回 PNG 的 data URL（`buildShareImageDataUrl`）；拿不到画布 / 2D 上下文时 `None`。
 ///
 /// `lang` 是界面语言（`AppState.lang`，日期范围按它格式化；空串按 `zh-CN`）。摘要须是全量口径的
-/// `get-match-summary` 回包：摘要就绪前入口按钮禁用（IR2-A-01，见战绩页页头）。
+/// `get-match-summary` 回包：摘要就绪前入口按钮禁用（见战绩页页头）。
 pub fn build_share_image(summary: &MatchSummary, tr: Tr, lang: &str) -> Option<String> {
     // 要画的数字由宿主随摘要附上（`shareCard`）；没带就不出图，入口按「坏数据」报失败（不在前端现算一份）
     let card = summary.share_card.as_ref()?;
@@ -773,7 +773,7 @@ mod tests {
         assert_eq!(rate_color(WrTone::Low, &p), p.err);
     }
 
-    /// NEW-hmui-b1-08：分职业条照宿主给的行序（宿主已按局数降序取前 5）画，颜色按宿主色阶。
+    /// 分职业条照宿主给的行序（宿主已按局数降序取前 5）画，颜色按宿主色阶。
     #[test]
     fn class_bars_draw_host_rows_in_order_and_color_by_tone() {
         let summary = MatchSummary {

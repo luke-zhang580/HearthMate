@@ -1,4 +1,4 @@
-//! 设置页「计数器」组（M-08 ①，WASM 批 3；对照 `src/renderer/src/settingsCounters.ts` 与 `index.html`
+//! 设置页「计数器」组（对照 `src/renderer/src/settingsCounters.ts` 与 `index.html`
 //! `#tab-settings` 里 `details.settings-fold[data-group="counters"]` 的内容）。
 //!
 //! [`CountersSection`] 渲染计数器组 `<summary>` **之后**的三块（组的折叠外壳 / 组标题 / 导航锚点归设置页骨架）：
@@ -9,8 +9,8 @@
 //! - 每格显示值 / 「已改动」/ 小节标题 / 总述 / 首帧展开态 = [`counter_table`]（落盘 ⊕ 待确认层）；
 //! - 待确认层是窗口级的同一份（`pages::counter_pending`，首启第 5 步与设置页模式开关的 `set-ui-mode` 也读它）：
 //!   下拉 change → `set` 后以 `merged` 整表提交 `set-setting { counterModes }`；失败 `clear` + toast
-//!   `settings.saveFailed` + 那一格留 tip；新帧到达先 `reconcile` 撤掉已追平的格（TS `syncCounterModesUi`）；
-//! - 搜索逐行命中 = [`counter_row_matches`]；有命中的小节展开、无命中的整节收起（TS `applyCounterSearch`）。
+//!   `settings.saveFailed` + 那一格留 tip；新帧到达先 `reconcile` 撤掉已追平的格；
+//! - 搜索逐行命中 = [`counter_row_matches`]；有命中的小节展开、无命中的整节收起。
 //!
 //! TS 这一组没有「批量改 / 复位」按钮：成批改写只有两条路，都不在本组的 DOM 里——单格改动按整表提交（上面的
 //! `merged`），界面模式切换由模式开关行经 `counter_pending::ui_mode_request` 让宿主整表改写；回退靠 `clear`（提交
@@ -46,7 +46,7 @@ use crate::ui_text;
 use super::SettingsMap;
 
 thread_local! {
-    /// 五个小节的展开位（bit i = `COUNTER_SECTIONS[i]`）；`None` = 还没按首帧设置定过（TS `toneFoldsInitialized`）。
+    /// 五个小节的展开位（bit i = `COUNTER_SECTIONS[i]`）；`None` = 还没按首帧设置定过。
     /// 窗口级：TS 的折叠是常驻 DOM，切页再回来保持用户手动开合；这里页面卸掉后照样记得。
     static FOLDS: Cell<Option<u64>> = const { Cell::new(None) };
 }
@@ -169,7 +169,7 @@ fn set_folds(bits: u64) {
 
 /* ───────────────────────── 视图 ───────────────────────── */
 
-/// 一格三态下拉（TS `visSelect`）。值随表（落盘 ⊕ 待确认层）回显；change 不在这里挂，由 `fieldset` 委托。
+/// 一格三态下拉。值随表（落盘 ⊕ 待确认层）回显；change 不在这里挂，由 `fieldset` 委托。
 ///
 /// 初值另写进 `<option selected>`：tachys 先建属性后挂子节点（`html/element/mod.rs:349-360`），建 `prop:value` 时
 /// 选项还不在，首次赋值落空；之后的回显照常走 `prop:value`。
@@ -209,7 +209,7 @@ fn cell_view(
     }
 }
 
-/// 一行（TS `ensureCounterModesUi` 的 `.cm-row`）：搜索藏行时 `hidden` 属性与 `.hidden` 类一起挂（作者样式给
+/// 一行：搜索藏行时 `hidden` 属性与 `.hidden` 类一起挂（作者样式给
 /// `.cm-row` 写了 `display: contents`，光靠 `hidden` 盖不住）。
 fn row_view(
     tr: Tr,
@@ -239,7 +239,7 @@ fn row_view(
     }
 }
 
-/// 一个小节 `details.fold[data-tone]`（TS `syncToneFolds`）：`<summary>` 是标题（「回合（3）· 已改动 1 项」），
+/// 一个小节 `details.fold[data-tone]`：`<summary>` 是标题（「回合（3）· 已改动 1 项」），
 /// `data-changed` 是本节已改动行数；展开态读窗口级记录（首帧按「有改动才展开」定），用户开合经 `toggle` 记回去。
 fn fold_view(
     tr: Tr,
@@ -299,7 +299,7 @@ fn fold_view(
     }
 }
 
-/// 只随落盘设置重算的记忆（LOG-r12 §6.2 P4）：订阅 `frame`（按值去重的落盘设置，热帧里设置没变就不通知）与 `also`
+/// 只随落盘设置重算的记忆：订阅 `frame`（按值去重的落盘设置，热帧里设置没变就不通知）与 `also`
 /// （页内别的依赖，如待确认层修订号），整帧只经 `with_untracked` 交给 `build`——热帧不重建、不克隆、不解析。
 pub(super) fn settled_memo<S, T>(
     frame: Memo<SettingsMap>,
@@ -406,7 +406,7 @@ pub(crate) fn CountersSection() -> impl IntoView {
         });
     };
 
-    // 搜索（TS `applyCounterSearch`）：只露命中的行；有命中的小节自动展开、无命中的整节收起
+    // 搜索：只露命中的行；有命中的小节自动展开、无命中的整节收起
     let on_search = move |ev: web_sys::Event| {
         let query = event_target_value(&ev);
         let dict = tr.now();
@@ -550,7 +550,7 @@ mod tests {
         assert_eq!(folds_with_hits(&[0; 5]), 0b1_1111, "空查询五节都算有行");
     }
 
-    /// 首帧展开态只看含已改动的节；之后手动开合按位改（TS `toneFoldsInitialized`）。
+    /// 首帧展开态只看含已改动的节；之后手动开合按位改。
     #[test]
     fn first_frame_opens_only_changed_sections() {
         let saved: CounterModes = [(
@@ -569,7 +569,7 @@ mod tests {
         assert_eq!(with_fold(0b0001, 0, true), 0b0001);
     }
 
-    /// 格值按 `(节序, 行序)` 取：待确认层优先于落盘（R-16），对手侧不可得的格照样有值（下拉 disabled 由契约判）。
+    /// 格值按 `(节序, 行序)` 取：待确认层优先于落盘，对手侧不可得的格照样有值（下拉 disabled 由契约判）。
     #[test]
     fn cells_read_saved_merged_with_pending() {
         let saved: CounterModes = [(

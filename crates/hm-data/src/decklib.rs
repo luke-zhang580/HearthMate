@@ -1,4 +1,4 @@
-//! 卡组库（TS：`archive/electron-ts:src/main/deckLibrary.ts` 的 `DeckLibrary`）。
+//! 卡组库。
 //!
 //! # 磁盘格式
 //!
@@ -23,18 +23,6 @@
 //! 三种情况都置位 `load_failed`，此后 `save` / `update` / `remove` 一律返回
 //! [`DeckLibraryError::LoadFailed`]，`compact` 直接跳过。内存里那份是**不完整**的，
 //! 写回去就等于用它覆盖用户真实的 `decks.json`。
-//!
-//! # TS → Rust 对应表
-//!
-//! | TS | Rust |
-//! | --- | --- |
-//! | `new DeckLibrary(file)` | [`DeckLibrary::open`] |
-//! | `list` / `save` / `update` / `remove` | 同名 snake_case |
-//! | `issues()` | [`DeckLibrarySnapshot::issues`] |
-//! | `deckLibraryWalPath` | [`deck_library_wal_path`] |
-//! | `DECK_LIBRARY_LOAD_FAILED` | [`DeckLibraryError::LoadFailed`] |
-//! | `MAX_SAVED_DECKS` / `MAX_DECK_WAL_OPS` | 同名大写常量 |
-//! | `deckLibDisplayName` / `deckHeroClassFromDbf` | [`deck_lib_display_name`] / 内联在 `hm-app` 的 `ipc::deck`（英雄 dbfId → 卡库查职业） |
 
 use std::fs;
 use std::io::Write;
@@ -54,12 +42,12 @@ use crate::fs::{
 use crate::matches::record::clip_utf16;
 use crate::sync::lock;
 
-/// 卡组库条数上限（TS `MAX_SAVED_DECKS`）。
+/// 卡组库条数上限。
 pub const MAX_SAVED_DECKS: usize = 1000;
 /// WAL 累计到这么多条就压成快照（TS `MAX_DECK_WAL_OPS`，规格 D-22）。
 pub const MAX_DECK_WAL_OPS: usize = 50;
 
-/// 快照文件 → WAL 文件名（TS `deckLibraryWalPath`）。
+/// 快照文件 → WAL 文件名。
 ///
 /// 名字进了备份白名单 [`crate::fs::backup::BACKUP_USER_DATA_FILES`]：
 /// 不备份 WAL 等于丢掉最近几次保存 / 删除。
@@ -88,7 +76,7 @@ pub enum DeckLibraryError {
     Fs(#[from] FsError),
 }
 
-/// 空名用时间戳兜底；已有名只 trim（TS `deckLibDisplayName`）。
+/// 空名用时间戳兜底；已有名只 trim。
 #[must_use]
 pub fn deck_lib_display_name(name: Option<&str>, fallback: &str) -> String {
     match name.map(str::trim).filter(|n| !n.is_empty()) {
@@ -97,7 +85,7 @@ pub fn deck_lib_display_name(name: Option<&str>, fallback: &str) -> String {
     }
 }
 
-/// 一条卡组的清洗（TS `sanitizeSavedDeck`）。
+/// 一条卡组的清洗。
 ///
 /// `now_ms` 用于补缺省的 `createdAt` / `updatedAt`。具名字段以外的键丢弃。
 #[must_use]
@@ -144,7 +132,7 @@ pub fn sanitize_saved_deck(raw: &Value, now_ms: i64) -> Option<SavedDeck> {
     })
 }
 
-/// 新增 / 修改卡组时的可写字段（TS `save` / `update` 的 `partial` / `patch`）。
+/// 新增 / 修改卡组时的可写字段。
 #[derive(Debug, Clone, Default)]
 pub struct DeckPatch {
     /// 卡组名。
@@ -159,7 +147,7 @@ pub struct DeckPatch {
     pub notes: Option<String>,
 }
 
-/// WAL 行（TS `DeckWalOp`）。
+/// WAL 行。
 #[derive(Debug, Clone)]
 enum DeckWalOp {
     Put(Box<SavedDeck>),
@@ -273,7 +261,7 @@ impl DeckLibrary {
             );
         }
         if let Some(info) = read.corrupt {
-            // Encoding（CR-31，非法 UTF-8 有损读入）：已复制留底即可正常运行
+            // Encoding（非法 UTF-8 有损读入）：已复制留底即可正常运行
             if info.backup.is_none() || (info.kind == JsonCorruptKind::Elements && !info.rewritten)
             {
                 lib.load_failed = true;
@@ -288,7 +276,7 @@ impl DeckLibrary {
                 None,
             );
         }
-        // 快照之后的增量操作（D-22）；**读失败时也重放**——
+        // 快照之后的增量操作；**读失败时也重放**——
         // 这些是比快照更新的真实卡组，且此后一律拒写。
         lib.replay_wal(now);
         lib.publish();
@@ -360,7 +348,7 @@ impl DeckLibrary {
         });
     }
 
-    /// 快照拷贝（TS `list()`）：调用方改动不会污染内部状态。
+    /// 快照拷贝：调用方改动不会污染内部状态。
     #[must_use]
     pub fn list(&self) -> Vec<SavedDeck> {
         self.decks.clone()
@@ -394,7 +382,7 @@ impl DeckLibrary {
         format!("{:x}{:012x}", self.clock.now_ms(), self.id_seq)
     }
 
-    /// 新增一套卡组（TS `save`）。
+    /// 新增一套卡组。
     ///
     /// # Errors
     /// 拒写模式、已达上限、或记录非法 / 落盘失败。
@@ -425,7 +413,7 @@ impl DeckLibrary {
         Ok(deck)
     }
 
-    /// 改一套卡组（TS `update`）；id 不存在返回 `Ok(None)`。
+    /// 改一套卡组；id 不存在返回 `Ok(None)`。
     ///
     /// `id` 与 `createdAt` 不可改，`updatedAt` 由本方法打。
     ///
@@ -459,7 +447,7 @@ impl DeckLibrary {
         Ok(Some(next_deck))
     }
 
-    /// 删一套卡组（TS `remove`）；返回是否真的删掉了。
+    /// 删一套卡组；返回是否真的删掉了。
     ///
     /// # Errors
     /// 拒写模式或落盘失败。
@@ -507,9 +495,9 @@ impl DeckLibrary {
         Ok(())
     }
 
-    /// 把 WAL 逐条套到快照上（TS `replayWal`）；坏行跳过，末尾坏行会被去掉。
+    /// 把 WAL 逐条套到快照上；坏行跳过，末尾坏行会被去掉。
     fn replay_wal(&mut self, now_ms: i64) {
-        // CR-31：按字节读、按字节切行；截在多字节字符中间的行只算坏行
+        // 按字节读、按字节切行；截在多字节字符中间的行只算坏行
         let bytes = match fs::read(&self.wal_file) {
             Ok(bytes) => bytes,
             Err(error) => {
@@ -571,13 +559,13 @@ impl DeckLibrary {
                 body.as_bytes(),
                 AtomicWriteOptions::durable(),
             ) {
-                // C3-12：下次启动再试，但要留痕
+                // 下次启动再试，但要留痕
                 tracing::warn!("[decks] WAL 坏行剔除重写失败（下次启动再试）：{error}");
             }
         }
     }
 
-    /// 快照压缩（TS `compact`）：全量原子重写 `decks.json`，成功后清空 WAL。
+    /// 快照压缩：全量原子重写 `decks.json`，成功后清空 WAL。
     ///
     /// 读失败时不压缩（内存可能不完整，绝不覆盖磁盘）；压缩失败只记 issue——
     /// 操作已在 WAL 里落盘，数据仍完整，下次操作会再试。
@@ -776,7 +764,7 @@ mod tests {
 
     #[test]
     fn wal_tail_cut_inside_utf8_char_is_a_bad_line_not_a_read_error() {
-        // CR-31：WAL 截在多字节 UTF-8 中间不能让整个卡组库永久拒写
+        // WAL 截在多字节 UTF-8 中间不能让整个卡组库永久拒写
         let dir = tempfile::tempdir().expect("临时目录");
         let file = dir.path().join("decks.json");
         let wal = deck_library_wal_path(&file);
@@ -798,7 +786,7 @@ mod tests {
 
     #[test]
     fn snapshot_with_invalid_utf8_is_read_lossily_and_backed_up() {
-        // CR-31：用户用 GBK 记事本存过 decks.json → 有损读 + 留底 + 记 issue，而不是永久拒写
+        // 用户用 GBK 记事本存过 decks.json → 有损读 + 留底 + 记 issue，而不是永久拒写
         let dir = tempfile::tempdir().expect("临时目录");
         let file = dir.path().join("decks.json");
         let mut body = br#"[{"id":"a","name":""#.to_vec();

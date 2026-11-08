@@ -1,9 +1,9 @@
 //! Power.log 的可再生断点。游标证明已处理的字节前缀；未结束的最后一局需回读恢复解析器。
 //! 文件身份、头部、已消费尾部和对局锚点都须匹配，失败时由 watcher 回退有界历史追赶。
 //!
-//! 版本 2 另存两项：恢复起点那一局的身份（同一局重打的 `CREATE_GAME` 起回放时交回 Tracker，
-//! WCH-01），以及战绩存储里本会话最近一局的来源键（加载时存储里必须还有它，恢复备份 / 清除
-//! 战绩之后断点随之作废，STO-5）。版本 1 的断点按无效处理。
+//! 版本 2 另存两项：恢复起点那一局的身份（同一局重打的 `CREATE_GAME` 起回放时交回 Tracker），
+//! 以及战绩存储里本会话最近一局的来源键（加载时存储里必须还有它，恢复备份 / 清除
+//! 战绩之后断点随之作废）。版本 1 的断点按无效处理。
 
 use std::fs::{File, Metadata};
 use std::io::{self, Read, Seek, SeekFrom};
@@ -203,7 +203,7 @@ impl Checkpoint {
         self
     }
 
-    /// 记下恢复起点那一局的身份（WCH-01）；没有可恢复的对局上下文时不记。
+    /// 记下恢复起点那一局的身份；没有可恢复的对局上下文时不记。
     pub(super) fn with_game(mut self, identity: Option<GameIdentity>) -> Self {
         self.game = identity
             .filter(|_| self.replay_start < self.consumed)
@@ -229,7 +229,7 @@ impl Checkpoint {
         self
     }
 
-    /// 战绩存储里本会话最近一局的来源键（STO-5）。
+    /// 战绩存储里本会话最近一局的来源键。
     pub(super) fn store_key(&self) -> Option<&str> {
         self.store_key.as_deref()
     }
@@ -351,7 +351,7 @@ mod tests {
         incompatible.version += 1;
         incompatible.save(&cache).unwrap();
         assert!(Checkpoint::load(&cache, dir.path(), &mut File::open(&path).unwrap()).is_err());
-        // 版本 1 没有本局身份与存储来源键：重连后回放会算出另一个来源键（WCH-01），按无效处理
+        // 版本 1 没有本局身份与存储来源键：重连后回放会算出另一个来源键，按无效处理
         let mut v1 = serde_json::to_value(&saved).unwrap();
         v1["version"] = 1.into();
         v1.as_object_mut().unwrap().remove("game");
@@ -655,7 +655,7 @@ mod tests {
         );
     }
 
-    /// WCH-03：after panic 与只含内存帧的投递 panic 之后断点照常推进；投递 panic 丢了战绩（健康回调
+    /// after panic 与只含内存帧的投递 panic 之后断点照常推进；投递 panic 丢了战绩（健康回调
     /// 记进丢局数）之后断点停在丢失之前，此后一直不越过。
     #[test]
     fn checkpoint_ignores_after_and_memory_only_panics_but_stops_at_lost_matches() {
@@ -733,7 +733,7 @@ mod tests {
         }
     }
 
-    /// WCH-04：日志动作没投进引擎（未装配 / 已停止）之后，本会话的断点不再越过已读的行；
+    /// 日志动作没投进引擎（未装配 / 已停止）之后，本会话的断点不再越过已读的行；
     /// 看到退出时引擎还在就最后保存一次，引擎已停则跳过。
     #[test]
     fn undelivered_lines_or_a_stopped_engine_keep_the_checkpoint() {
@@ -770,7 +770,7 @@ mod tests {
         );
     }
 
-    /// WCH-04：退出流程经通道请日志线程最后保存一次并等回执；日志线程不在或已退出时立即返回。
+    /// 退出流程经通道请日志线程最后保存一次并等回执；日志线程不在或已退出时立即返回。
     #[test]
     fn exit_checkpoint_request_waits_only_for_a_live_watcher() {
         let (app, _dir) = crate::test_support::mock_app_with_ctx(&[]);
@@ -791,7 +791,7 @@ mod tests {
         assert!(quick(), "日志线程已退出");
     }
 
-    /// WCH-02：结果出现时立即强制保存，屏障没到就推迟到下一拍；结算清场清掉结果后，强制与非强制
+    /// 结果出现时立即强制保存，屏障没到就推迟到下一拍；结算清场清掉结果后，强制与非强制
     /// 保存都按粘性的「已结束」跳过旧局（恢复起点 = 已消费位置）。
     #[test]
     fn finished_game_is_skipped_after_cleanup_and_a_deferred_forced_save() {
@@ -856,7 +856,7 @@ mod tests {
         );
     }
 
-    /// WCH-03：断点之后积了超过局数上限的日志时不整段重放，回退有界历史追赶（起点是最近 200 局
+    /// 断点之后积了超过局数上限的日志时不整段重放，回退有界历史追赶（起点是最近 200 局
     /// 里最早那一局）；没超出时照常用断点。
     #[test]
     fn oversized_replay_after_a_checkpoint_falls_back_to_the_bounded_scan() {
@@ -909,7 +909,7 @@ mod tests {
         );
     }
 
-    /// WCH-08：写断点失败时保留旧断点、告警按原因节流，下一次照常再试。
+    /// 写断点失败时保留旧断点、告警按原因节流，下一次照常再试。
     #[test]
     fn checkpoint_write_failure_keeps_the_previous_checkpoint() {
         let (app, dir) = crate::test_support::mock_app_with_ctx(&[]);
@@ -1007,7 +1007,7 @@ mod tests {
         );
     }
 
-    /// STO-5：断点记下战绩存储里本会话最近一局的来源键。恢复了打这局之前的备份（存储里没有它）后
+    /// 断点记下战绩存储里本会话最近一局的来源键。恢复了打这局之前的备份（存储里没有它）后
     /// 断点作废，重启走有界历史追赶把这局补回；清除战绩同样作废断点，被清除的对局不会回来。
     #[test]
     fn restored_or_cleared_matches_invalidate_the_checkpoint() {

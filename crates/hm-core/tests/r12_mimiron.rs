@@ -3,7 +3,7 @@
 //!
 //! `data/rules/genPool.json` 手写段 `BE_588.ids` 是 Firestone `discover-offerings` **全体玩家合并**的观测名单，
 //! 各职业的牌混在一起；Firestone 19.3.2 `mimiron.ts` 展示前再过 `canBeDiscoveredByClass(当前职业)`。规则表上
-//! 对应的开关是 `playerClassOrNeutral: true`：精确 id 集也逐张按职业筛，本方职业拿不准时整块不出（U-7）。
+//! 对应的开关是 `playerClassOrNeutral: true`：精确 id 集也逐张按职业筛，本方职业拿不准时整块不出。
 //!
 //! 规则表用仓库真表，卡库用最小替身：从名单里挑几张真卡号（职业按 HSJSON 256589），再放一张名单外的中立科技牌；
 //! 断言的是「这条规则在这些职业的牌上选中哪些」，不是生产卡库的实际张数。
@@ -162,7 +162,7 @@ fn warrior_game_follows_the_local_hero_class() {
     );
 }
 
-/// 本方职业还没解析出来：整块不出（U-7，不把全名单当候选）；没写职业开关的精确 id 规则（摩洛克 → 幸运币）
+/// 本方职业还没解析出来：整块不出（不把全名单当候选）；没写职业开关的精确 id 规则（摩洛克 → 幸运币）
 /// 不看职业照常出；英雄一解析出来米米尔隆就出。
 #[test]
 fn unknown_local_class_hides_the_whole_block() {

@@ -1,4 +1,4 @@
-//! 计数器表「待确认写入层」的窗口级存储（IR-E-22 / R-16；NEW-w2-status-05）。
+//! 计数器表「待确认写入层」的窗口级存储。
 //!
 //! TS 是 `settingsCounters.ts` 的模块级 `pendingCounterModes`（整窗口一份）：设置页计数器下拉 change 先记进这一层再
 //! `set-setting { counterModes }`，表上的当前值与小节「已改动 n 项」= 落盘 ⊕ 这一层；界面模式切换（设置页开关、首启
@@ -15,7 +15,7 @@
 //!   `with_pending(|p| p.merged(&saved))`；提交失败 → `with_pending(|p| p.clear(id, side))`；计数器表
 //!   `with_pending(|p| counter_table(&saved, mode, p))`。表要随改动立刻重算时，设置页在写入后自己递增一个页内
 //!   修订号（同 `pages::analysis_cache` 的 `track` / `touch`：`ArcRwSignal<u64>`，已有单态化），这里不放信号。新帧到达：
-//!   `with_pending(|p| p.reconcile(&saved))`（TS `syncCounterModesUi`）。
+//!   `with_pending(|p| p.reconcile(&saved))`。
 //! - [`ui_mode_request`]：`set-ui-mode` 的入参（先按帧里的落盘值撤掉已追平的格，再带上剩下的）。
 
 use std::cell::RefCell;

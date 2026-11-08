@@ -1,17 +1,7 @@
-//! 墓地机制池与抽牌池规则表（TS: `archive/electron-ts:src/main/hs/poolRules.ts`）。
+//! 墓地机制池与抽牌池规则表。
 //!
 //! 白名单覆盖「查询墓地的牌」（复活术 / 恩佐斯 / 任何鳍等），不是池内成员本身。
 //! 只认表里登记的卡，不按卡名猜：新卡要显式登记。
-//!
-//! | TS | Rust |
-//! | --- | --- |
-//! | `PoolKind` | [`PoolKind`] |
-//! | `POOL_RULES` | [`PoolTables::pool_rules`] |
-//! | `DrawPoolFilter` / `DrawPoolCard` | [`DrawPoolFilter`] / [`DrawPoolCard`] |
-//! | `DRAW_POOL_RULES` / `drawPoolOf` | [`PoolTables::draw_pool_of`] |
-//! | `hasDeclaredPoolRule` | `RuleSet::has_declared_pool_rule`（仅测试 / `test-support`，并查生成池） |
-//! | `poolKindOf` | [`super::RuleSet::pool_kind_of`] |
-//! | `cardMatchesDrawPool` | [`card_matches_draw_pool`] |
 //!
 //! `deckCondition` 段登两类条件卡：“如果你的牌库里没有 X”的 X 是一条 [`DrawPoolFilter`]
 //! （[`PoolTables::deck_condition_of`]）；带 `conditionKind` 键的是看对局状态的手牌条件
@@ -75,7 +65,7 @@ impl PoolKind {
 ///
 /// 不含发现 / 生成；无名称启发式。id 不含 `CORE_` / `VAN_`（查询时归一化）。
 ///
-/// 拒未知键（IR-A-07）：`"minCosts"` 这类拼错不是丢条目而是**丢约束**——过滤器静默放宽成
+/// 拒未知键：`"minCosts"` 这类拼错不是丢条目而是**丢约束**——过滤器静默放宽成
 /// 「牌库里所有随从」，比没有更坏。反序列化失败的条目由装表处丢弃并留痕。
 /// 键名清单见 [`DRAW_POOL_FILTER_KEYS`]（`deckAffect` 平铺同一组键时靠它拒未知键）。
 #[derive(Debug, Clone, Default, PartialEq, Serialize, Deserialize)]
@@ -107,7 +97,7 @@ pub struct DrawPoolFilter {
     pub spell_school: Option<String>,
     /// 精确卡牌 id 集（剥 `CORE_` / `VAN_` 后比较），如「抽一张圣契」列出全部圣契。
     ///
-    /// 取代原先的 `namePrefix`（IR-A2-04）：卡库按界面语言装卡名，英文前缀比本地化卡名在
+    /// 取代原先的 `namePrefix`：卡库按界面语言装卡名，英文前缀比本地化卡名在
     /// 中文界面下恒不命中。过滤器拒未知键，旧写法 `namePrefix` 装表即留痕、整条不用。
     #[serde(skip_serializing_if = "Option::is_none")]
     pub ids: Option<Vec<String>>,
@@ -162,7 +152,7 @@ pub struct DrawPoolFilter {
 /// [`DrawPoolFilter`] 在 JSON 里的全部键名（与结构体同集，单测锁住）。
 ///
 /// `deckAffect.json` 用 `#[serde(flatten)]` 把过滤器平铺进联动规则，serde 的
-/// `deny_unknown_fields` 与 `flatten` 不能同用，拒未知键只能按这张表手查（IR-A-07）。
+/// `deny_unknown_fields` 与 `flatten` 不能同用，拒未知键只能按这张表手查。
 pub const DRAW_POOL_FILTER_KEYS: [&str; 24] = [
     "type",
     "mechanic",
@@ -381,13 +371,13 @@ pub fn select_draw_pool(
     Some(out)
 }
 
-/// 补充表才有的机制标签（[`SUPPLEMENT_TAGS`] / [`SUPPLEMENT_ACTIONS`]）：补充事实未知的牌上，它们有没有都说不准（CDB-2）。
+/// 补充表才有的机制标签（[`SUPPLEMENT_TAGS`] / [`SUPPLEMENT_ACTIONS`]）：补充事实未知的牌上，它们有没有都说不准。
 #[must_use]
 pub fn is_supplement_mechanic(tag: &str) -> bool {
     SUPPLEMENT_TAGS.contains(&tag) || SUPPLEMENT_ACTIONS.contains(&tag)
 }
 
-/// 抽牌池的成员是否取决于补充事实（CDB-2）：过滤器（含 `any` 各支）点名补充标签，候选里却有补充事实未知、卡面上没有
+/// 抽牌池的成员是否取决于补充事实：过滤器（含 `any` 各支）点名补充标签，候选里却有补充事实未知、卡面上没有
 /// 这个标签、其余逐张条件都过得了的牌——它可能另带这个标签。“不在起始套牌”“费用最高 / 最低”这类集合条件不看，宁可多判拿不准。
 #[must_use]
 pub fn draw_pool_depends_on_facts<'a>(
@@ -817,7 +807,7 @@ enum HandConditionKind {
     StartMinionCost,
 }
 
-/// 手牌条件条目的 JSON 形状：`conditionKind` + 跟着类型走的参数。拒未知键（IR-A-07）；
+/// 手牌条件条目的 JSON 形状：`conditionKind` + 跟着类型走的参数。拒未知键；
 /// 参数与类型不配（缺、多、值不合法）的条目由 [`HandConditionRaw::resolve`] 拒收。
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase", deny_unknown_fields)]
@@ -920,13 +910,13 @@ impl PoolTables {
         let draw_section = raw.and_then(|v| v.get("drawPool"));
         let list_section = raw.and_then(|v| v.get("deckList"));
         let condition_section = raw.and_then(|v| v.get("deckCondition"));
-        // 段形态不对（整段不是对象）同样留痕（IR2-I2-07）
+        // 段形态不对（整段不是对象）同样留痕
         loader.object_section(FILE, "pool", pool_section);
         loader.object_section(FILE, "drawPool", draw_section);
         loader.object_section(FILE, "deckList", list_section);
         loader.object_section(FILE, "deckCondition", condition_section);
 
-        // 未知池种类一律丢弃：错的池比没有更坏。丢弃要留痕（IR-A-07）。
+        // 未知池种类一律丢弃：错的池比没有更坏。丢弃要留痕。
         let mut pool_rules: IndexMap<String, PoolKind> = IndexMap::new();
         if let Some(map) = loader.object_section(
             FILE,
@@ -1061,8 +1051,8 @@ impl PoolTables {
             .or_else(|| self.hand_condition_rules.get(strip_set_prefix(card_id)))
     }
 
-    /// 本模块规则表登记（C-12）：查询卡都是随从 / 法术 / 武器 / 英雄牌；池按条件算出的成员不在表里，过滤器点名的卡
-    /// 另登记一张（复审 H-10）。两类条件卡同登 `DECK_CONDITION_RULES`。
+    /// 本模块规则表登记：查询卡都是随从 / 法术 / 武器 / 英雄牌；池按条件算出的成员不在表里，过滤器点名的卡
+    /// 另登记一张。两类条件卡同登 `DECK_CONDITION_RULES`。
     #[cfg(any(test, feature = "test-support"))]
     pub(super) fn rule_tables(&self) -> Vec<Result<RuleTable, RuleMetaError>> {
         let Some(sources) = &self.sources else {
@@ -1186,7 +1176,7 @@ mod tests {
         assert!(!card_matches_draw_pool(&spell, &f));
     }
 
-    /// IR-A2-04：`ids` 按剥前缀后的 id 比，与卡名（界面语言）无关；旧写法 `namePrefix` 不再认。
+    /// `ids` 按剥前缀后的 id 比，与卡名（界面语言）无关；旧写法 `namePrefix` 不再认。
     #[test]
     fn exact_ids_ignore_names_and_normalize_prefix() {
         let f = DrawPoolFilter {
@@ -1331,7 +1321,7 @@ mod tests {
         assert_eq!(got.as_deref().map(ids), Some(Vec::new()));
     }
 
-    /// CDB-2：只有点名补充标签的分支、卡面上没有这个标签、其余条件过得了的未知牌才让抽牌池拿不准。
+    /// 只有点名补充标签的分支、卡面上没有这个标签、其余条件过得了的未知牌才让抽牌池拿不准。
     #[test]
     fn draw_pool_depends_on_facts_only_through_supplement_tags() {
         use super::draw_pool_depends_on_facts;
@@ -1598,7 +1588,7 @@ mod tests {
 
     /// 手牌条件（带 `conditionKind`）与牌库过滤器同登 `deckCondition` 段、各入各表、同登一张规则表；
     /// 参数与类型不配、未知键、未知类型的条目丢弃并留痕，学派归一成大写；`schoolThisTurn` 目前只收 `FIRE`
-    /// （标题写死「火焰」，G3-B5），别的学派丢弃并留痕。
+    /// （标题写死「火焰」），别的学派丢弃并留痕。
     #[test]
     fn hand_conditions_split_from_deck_filters() {
         use super::HandCondition;

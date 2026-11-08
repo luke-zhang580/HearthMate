@@ -4,7 +4,7 @@ use super::*;
 
 /* ───────────────────────────── 数据组 ───────────────────────────── */
 
-/// `#st-cards`（`app.ts`）：就绪走 [`cards_ready_row`]，下载中 info，失败 err +「重试」，未开始 info。
+/// `#st-cards`：就绪走 [`cards_ready_row`]，下载中 info，失败 err +「重试」，未开始 info。
 pub(super) fn cards_line(db: &CardsDbVM) -> Line {
     match db.status {
         CardsDbStatus::Ready => {
@@ -38,7 +38,7 @@ pub(crate) fn cards_error_text(
     }
 }
 
-/// 卡库就绪时的状态行（`ui/cardsStatus.ts` 的 `cardsReadyRow`，IR-C-09 ③ / IR-E-13 / IR2-E-18）：
+/// 卡库就绪时的状态行：
 /// 文案、档位、要不要「立即刷新」。原因按类别写短因。落后于游戏时写「游戏 N / 卡库 M」，卡库 build
 /// 不知道时只写游戏 build。
 pub(super) fn cards_ready_row(db: &CardsDbVM) -> (UiText, StatusTone, bool) {
@@ -74,7 +74,7 @@ pub(super) fn cards_ready_row(db: &CardsDbVM) -> (UiText, StatusTone, bool) {
             );
         }
         let Some(latest) = db.latest_build else {
-            // 落后且连不上数据源：数据降级，至少 warn（IR2-E-18）
+            // 落后且连不上数据源：数据降级，至少 warn
             return (
                 with_next(UiText::with_vars("cards.behindGameOffline", vars(None))),
                 StatusTone::Warn,
@@ -122,7 +122,7 @@ pub(super) fn cards_ready_row(db: &CardsDbVM) -> (UiText, StatusTone, bool) {
     )
 }
 
-/// 卡库下载在途（`ui/cardsStatus.ts` 的 `cardsDownloadingText`）：真实字节 + 可算时的百分比。
+/// 卡库下载在途：真实字节 + 可算时的百分比。
 pub(crate) fn cards_downloading_text(db: &CardsDbVM) -> UiText {
     let Some(received) = db.downloaded_bytes else {
         return k("cards.downloading");
@@ -149,7 +149,7 @@ pub(crate) fn cards_downloading_text(db: &CardsDbVM) -> UiText {
     }
 }
 
-/// `#st-update`（`app.ts`）：有新版本才露出，info。
+/// `#st-update`：有新版本才露出，info。
 pub(super) fn update_line(hs: &HsVM) -> Option<Line> {
     hs.update_available
         .as_deref()
@@ -162,7 +162,7 @@ pub(super) fn update_line(hs: &HsVM) -> Option<Line> {
         })
 }
 
-/// `#st-store`（`app.ts`）：各条按 `list.sepClause` 连起来，err +「打开备份目录」；原文进悬停。
+/// `#st-store`：各条按 `list.sepClause` 连起来，err +「打开备份目录」；原文进悬停。
 pub(super) fn store_line(hs: &HsVM) -> Option<Line> {
     let issues = hs.store_issues.as_deref().filter(|v| !v.is_empty())?;
     let details: Vec<String> = issues.iter().filter_map(store_issue_tip).collect();
@@ -211,7 +211,7 @@ pub(super) fn store_issue_tip(issue: &StoreIssue) -> Option<String> {
     }
 }
 
-/// `storeIssueText`（`app.ts`）：`{detail}` 优先按 `error` 的类别取短因，没有 `error` 时才按 `detail` 原文兜底。
+/// `storeIssueText`：`{detail}` 优先按 `error` 的类别取短因，没有 `error` 时才按 `detail` 原文兜底。
 pub(super) fn store_issue_text(issue: &StoreIssue) -> UiText {
     let detail = issue.detail.as_deref().unwrap_or("");
     let reason = issue
@@ -228,7 +228,7 @@ pub(super) fn store_issue_text(issue: &StoreIssue) -> UiText {
         ("total", num(issue.total.unwrap_or(0))),
         ("detail", reason),
     ];
-    // IR-C-06：用户可编辑的配置文件不是 UTF-8——已有损读入，不是拒写
+    // 用户可编辑的配置文件不是 UTF-8——已有损读入，不是拒写
     if let Some(file) = detail.strip_prefix("invalid-utf8:") {
         vars.push(("file", UiText::raw(js_trim(file))));
         return UiText::with_vars("status.storeIssue.invalidUtf8", vars);
@@ -246,7 +246,7 @@ pub(super) fn store_issue_text(issue: &StoreIssue) -> UiText {
         }
         StoreIssueKind::Corrupt if issue.dropped.is_some() => "status.storeIssue.corruptElements",
         StoreIssueKind::Corrupt => "status.storeIssue.corrupt",
-        // B4-01：归档读失败不拒写，只是「含归档」的视图暂缺归档记录
+        // 归档读失败不拒写，只是「含归档」的视图暂缺归档记录
         StoreIssueKind::ReadError if detail == "archive" => "status.storeIssue.archiveReadError",
         // 配置文件读不了时已改用随包数据或缺省值，应用本来也不写这些文件，不能说成拒写
         StoreIssueKind::ReadError if issue.store == StoreKind::Config => {
@@ -262,7 +262,7 @@ pub(super) fn store_issue_text(issue: &StoreIssue) -> UiText {
     UiText::with_vars(key, vars)
 }
 
-/// `#st-pending-matches`（`app.ts`，T-02）：有挂起才露出；永久失败 / spill 异常 err，其余 warn。
+/// `#st-pending-matches`：有挂起才露出；永久失败 / spill 异常 err，其余 warn。
 ///
 /// C8：本次运行有对局没能保存（`hs.lostMatches`）时同一行也露出（err），句末接「本次运行有 N 局没能保存」；
 /// 只有这一句（重试队列空着，丢在投递 panic 上）时动作是导出诊断包（详情在日志里），同追踪线程行。
@@ -322,7 +322,7 @@ pub(super) fn pending_matches_line(hs: &HsVM) -> Option<Line> {
     )
 }
 
-/// `#st-loops`（`ui/statusRows.ts` 的 `renderLoopHealthRow`，AR-05；动作 `app.ts`）。
+/// `#st-loops`（`ui/statusRows.ts` 的 `renderLoopHealthRow`，动作 `app.ts`）。
 pub(super) fn loops_line(hs: &HsVM) -> Option<Line> {
     let restarts = hs.loop_health.as_ref().map_or(0, |l| l.restarts);
     (restarts > 0).then(|| {
@@ -334,7 +334,7 @@ pub(super) fn loops_line(hs: &HsVM) -> Option<Line> {
     })
 }
 
-/// 衍生关系失败的诊断串（`app.ts`）：原文 + 有页码时的尾注。
+/// 衍生关系失败的诊断串：原文 + 有页码时的尾注。
 pub(super) fn related_error_text(e: &CardsDbRelatedError) -> UiText {
     match e.page {
         Some(page) => UiText::join(
@@ -385,8 +385,8 @@ pub(super) fn catchup_line(hs: &HsVM) -> Option<Line> {
     ))
 }
 
-/// 一条日志摄入故障（`ui/hostIssues.ts` 的 `ingestIssueText`）：七句都带计数，走复数。
-/// 每个分支都以字面键调 `UiText::plural`：i18n 审计按调用点认 `<键>.one` 等复数变体（r15b NEW-ci-03）。
+/// 一条日志摄入故障：七句都带计数，走复数。
+/// 每个分支都以字面键调 `UiText::plural`：i18n 审计按调用点认 `<键>.one` 等复数变体。
 pub(super) fn ingest_issue_text(issue: &IngestIssue) -> UiText {
     let n = issue.n;
     let file = [("file", UiText::raw(issue.file.as_str()))];
@@ -403,7 +403,7 @@ pub(super) fn ingest_issue_text(issue: &IngestIssue) -> UiText {
     }
 }
 
-/// 日志摄入行（`app.ts` + `ui/hostIssues.ts` 的 `ingestText` / `ingestTip`，IR-E-05）。
+/// 日志摄入行。
 pub(super) fn ingest_line(hs: &HsVM) -> Option<Line> {
     let issues = hs.log_ingest_issues.as_deref().unwrap_or(&[]);
     let raw = hs.log_ingest_error.as_deref().unwrap_or("");
@@ -439,7 +439,7 @@ pub(super) fn ingest_line(hs: &HsVM) -> Option<Line> {
     )
 }
 
-/// 本地玩家未识别（`app.ts`，L-23）：unknown +「了解原因」。
+/// 本地玩家未识别：unknown +「了解原因」。
 pub(super) fn local_unresolved_line(game: &GameVM) -> Option<Line> {
     flag_on(game.local_unresolved).then(|| {
         Line::new(StatusTone::Unknown, k("overlay.localUnresolved")).act(StatusActionVM {
@@ -451,7 +451,7 @@ pub(super) fn local_unresolved_line(game: &GameVM) -> Option<Line> {
     })
 }
 
-/// 「从备份恢复」结论行（`ui/statusRows.ts` 的 `renderRestoreRow`，IR2-E-09；动作 `app.ts`）：
+/// 「从备份恢复」结论行（`ui/statusRows.ts` 的 `renderRestoreRow`，动作 `app.ts`）：
 /// 延期 / 丢弃 warn、失败 err；成功只 toast 不占行。行上的 `{error}` 按类别取短因，原文进悬停。
 pub(super) fn restore_line(hs: &HsVM) -> Option<Line> {
     let notice = hs

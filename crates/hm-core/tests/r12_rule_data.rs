@@ -425,7 +425,7 @@ fn play_history_rules_follow_the_timeline() {
 }
 
 /// 「可用的」费用上限：造假者 = 剩余法力 − 造假者当前费用；月亮的祝福 = 剩余法力 − 在场英雄技能实体的当前
-/// `COST` + 灌注层数（Firestone 19.3.2 `blessing-of-the-moon.ts`，不钳零；D-57 预审 G1-L1b-1）。
+/// `COST` + 灌注层数（Firestone 19.3.2 `blessing-of-the-moon.ts`，不钳零）。
 #[test]
 fn playable_cost_states_resolve_as_upper_bounds() {
     // 多一张 0 费牧师法术：区分「上限 0 → 只剩它」与「上限为负 → 整块不出」

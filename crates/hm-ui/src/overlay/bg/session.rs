@@ -1,4 +1,4 @@
-//! 战棋面板顶部的「今日战棋」一行 `#bg-session`（TS `overlayBg/session.ts`，D2-24 / IR-B-06 / C2-09）。
+//! 战棋面板顶部的「今日战棋」一行 `#bg-session`。
 //!
 //! 选桶（Duo 局看 Duo 桶、单人优先、只打 Duo 时看 Duo 桶）、有值的几项、行内文案与名次分布都是宿主结论
 //! （`BgPanelVM.session`）；留在渲染层的只有键值表「键」的取词裁剪（四项的 `labelKey` 都是带 `{n}` 的行内短句）。

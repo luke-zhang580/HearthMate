@@ -156,7 +156,7 @@ fn reads_rank_and_bg_rating_from_net_cache() {
                 offset: 0x10,
                 is_static: false,
             },
-            // B3-11：Duo 分是独立字段
+            // Duo 分是独立字段
             FieldSpec {
                 name: "DuosRating",
                 offset: 0x14,
@@ -449,7 +449,7 @@ fn reads_hover_shop_and_races() {
     assert_eq!(r.read_available_races(), Some(vec![20, 14, 15]));
 }
 
-/// IR-D-26：`card_id_from_object` 把每个非静态字段都当指针读；字段值为 -1（`u64::MAX`）时
+/// `card_id_from_object` 把每个非静态字段都当指针读；字段值为 -1（`u64::MAX`）时
 /// `read_mono_string` 里的裸 `obj + 0x10` 在 dev / test 档溢出 panic（`cargo tauri dev` 下内存线程
 /// 反复重启、`loopHealth` 飙升）。商店列表的 `_items` 为 -1 时 `list_contents` 同理。
 /// 修后跳过垃圾字段、照常从下一个字段读出卡 id；垃圾列表读不出即 `None`。

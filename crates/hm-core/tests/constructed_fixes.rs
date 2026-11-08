@@ -31,7 +31,7 @@ fn secret(id: &str, dbf_id: i64) -> CardData {
 }
 
 fn tracker(cards: Vec<CardData>) -> Tracker {
-    // 共用替身（C3-14）：精确 id、职业按 id 取、奥秘池 = 卡库里全部带 SECRET 机制的牌
+    // 共用替身：精确 id、职业按 id 取、奥秘池 = 卡库里全部带 SECRET 机制的牌
     let db = MapCardsDb {
         class_lookup: true,
         secrets_by_mechanic: SecretPoolRule::AllMechanic,
@@ -153,9 +153,9 @@ fn opp_remaining(t: &Tracker, dbf_id: i64) -> i64 {
         .remaining
 }
 
-/* ─────────────── CR-47 ─────────────── */
+/* ────────────────────────────── */
 
-/// CR-47：被效果从手牌拉上场（无 PLAY 块、`being_played=false`）不是「打出」。
+/// 被效果从手牌拉上场（无 PLAY 块、`being_played=false`）不是「打出」。
 #[test]
 fn cr47_hand_to_play_without_play_block_is_not_a_play() {
     let (mut t, mut p) = begun(
@@ -178,7 +178,7 @@ fn cr47_hand_to_play_without_play_block_is_not_a_play() {
     assert_eq!(t.cs.played.opp.get("A"), Some(&1));
 }
 
-/// CR-47：「获得」的牌被拉上场，也不计「打出非卡组牌」。
+/// 「获得」的牌被拉上场，也不计「打出非卡组牌」。
 #[test]
 fn cr47_pulled_gained_card_is_not_counted_as_not_in_deck_played() {
     let (mut t, mut p) = begun(tracker(vec![card("A", 11, "MINION")]), "");
@@ -190,9 +190,9 @@ fn cr47_pulled_gained_card_is_not_counted_as_not_in_deck_played() {
     assert_eq!(t.cs.history.not_in_deck_played.mine, 0);
 }
 
-/* ─────────────── CR-10 ─────────────── */
+/* ────────────────────────────── */
 
-/// CR-10：对手被弹回手的原卡组牌不是「生成」，重打不计 `opp_not_in_deck_played`。
+/// 对手被弹回手的原卡组牌不是「生成」，重打不计 `opp_not_in_deck_played`。
 #[test]
 fn cr10_bounced_opp_card_is_not_marked_created() {
     let (mut t, mut p) = begun(tracker(vec![card("A", 11, "MINION")]), "20:A:2:DECK");
@@ -220,9 +220,9 @@ fn cr10_created_opp_card_still_counts() {
     assert_eq!(t.cs.history.not_in_deck_played.opp, 1);
 }
 
-/* ─────────────── CR-13 ─────────────── */
+/* ────────────────────────────── */
 
-/// CR-13：对手牌库里的「生成牌」被换控进我方牌库，不能扣对手卡组剩余。
+/// 对手牌库里的「生成牌」被换控进我方牌库，不能扣对手卡组剩余。
 #[test]
 fn cr13_control_change_of_generated_opp_deck_card_keeps_opp_remaining() {
     let (mut t, mut p) = begun(tracker(vec![card("A", 11, "MINION")]), "");
@@ -242,7 +242,7 @@ fn cr13_control_change_of_generated_opp_deck_card_keeps_opp_remaining() {
     assert_eq!(opp_remaining(&t, 11), 2, "生成牌不占原卡组");
 }
 
-/// CR-13：已扣过账的实体换控不再二次扣。
+/// 已扣过账的实体换控不再二次扣。
 #[test]
 fn cr13_control_change_does_not_double_debit() {
     let mut t = started(vec![card("A", 11, "MINION")]);
@@ -281,9 +281,9 @@ fn cr13_control_change_of_original_opp_deck_card_debits_once() {
     assert_eq!(opp_remaining(&t, 11), 1);
 }
 
-/* ─────────────── CR-49 ─────────────── */
+/* ────────────────────────────── */
 
-/// CR-49：我方牌库隐藏离开、进了对手手牌，对手打出后揭示身份——扣的是**我方**的账，
+/// 我方牌库隐藏离开、进了对手手牌，对手打出后揭示身份——扣的是**我方**的账，
 /// 不能记到对手卡组上。
 #[test]
 fn cr49_my_hidden_deck_card_played_by_opp_debits_my_side() {
@@ -298,7 +298,7 @@ fn cr49_my_hidden_deck_card_played_by_opp_debits_my_side() {
     assert!(!t.cs.pending_deck_exit.contains_key(&40));
 }
 
-/* ─────────────── CR-48 ─────────────── */
+/* ────────────────────────────── */
 
 fn secret_cards() -> Vec<CardData> {
     vec![
@@ -318,7 +318,7 @@ fn secret_setup() -> (Tracker, PowerLogParser) {
     (t, p)
 }
 
-/// B2-20：原始牌库公开 Fabled 成员才推断同组，生成牌不触发；已见成员不重复猜测。
+/// 原始牌库公开 Fabled 成员才推断同组，生成牌不触发；已见成员不重复猜测。
 #[test]
 fn b2_20_fabled_guesses_follow_original_deck_evidence() {
     let (mut t, mut p) = begun(
@@ -354,7 +354,7 @@ fn candidates(t: &Tracker) -> Vec<(String, bool)> {
         .collect()
 }
 
-/// CR-48：同一玩家在场奥秘不可同名——揭示出 S1 后，其余与它同时在场的未知奥秘不可能是 S1。
+/// 同一玩家在场奥秘不可同名——揭示出 S1 后，其余与它同时在场的未知奥秘不可能是 S1。
 #[test]
 fn cr48_revealed_secret_excludes_itself_from_other_active_secrets() {
     let (mut t, mut p) = secret_setup();
@@ -386,7 +386,7 @@ fn cr48_revealed_secret_excludes_itself_from_other_active_secrets() {
     );
 }
 
-/// CR-48：身份已知的在场奥秘（被偷来的我方奥秘）同样并入其余未知奥秘的排除。
+/// 身份已知的在场奥秘（被偷来的我方奥秘）同样并入其余未知奥秘的排除。
 #[test]
 fn cr48_known_secret_is_excluded_from_unknown_candidates() {
     let (mut t, mut p) = secret_setup();
@@ -414,9 +414,9 @@ fn cr48_known_secret_is_excluded_from_unknown_candidates() {
     assert!(got.contains(&("S1".to_string(), true)));
 }
 
-/* ─────────────── CR-45 ─────────────── */
+/* ────────────────────────────── */
 
-/// CR-45：客户端内断线重连（L2）同一局重打 CREATE_GAME + 全量快照。快照重放不得覆盖对手手牌的
+/// 客户端内断线重连（L2）同一局重打 CREATE_GAME + 全量快照。快照重放不得覆盖对手手牌的
 /// 入手回合与来源、我方入手回合、对手奥秘排除集，也不得重复计对手召唤。
 #[test]
 fn cr45_l2_snapshot_replay_keeps_live_model() {
@@ -466,7 +466,7 @@ fn cr45_l2_snapshot_replay_keeps_live_model() {
     );
 }
 
-/// CR-45：断线期间已离手的对手手牌，不在快照里就不该留成幽灵条目。
+/// 断线期间已离手的对手手牌，不在快照里就不该留成幽灵条目。
 #[test]
 fn cr45_l2_drops_opp_hand_entries_missing_from_snapshot() {
     let (mut t, mut p) = begun(
@@ -479,7 +479,7 @@ fn cr45_l2_drops_opp_hand_entries_missing_from_snapshot() {
     assert!(!t.cs.opp_hand.contains_key(&21), "快照里没有的不留");
 }
 
-/* ─────────────── CR-46 ─────────────── */
+/* ────────────────────────────── */
 
 /// 只有一条规则的桩：我方施放法术 → 排除 `S_CAT`（猫戏法一类）；其余同 `NoRules`。
 struct SpellRules(hm_core::tracker::rules_api::NoRules);
@@ -550,7 +550,7 @@ fn secret_tracker() -> (Tracker, PowerLogParser) {
     (t, p)
 }
 
-/// CR-46：法术被法术反制（PLAY 块内嵌套奥秘 TRIGGER）时，不按「已施放」排除其它奥秘。
+/// 法术被法术反制（PLAY 块内嵌套奥秘 TRIGGER）时，不按「已施放」排除其它奥秘。
 #[test]
 fn cr46_countered_spell_does_not_eliminate_other_secrets() {
     let (mut t, mut p) = secret_tracker();
@@ -573,9 +573,9 @@ fn cr46_resolved_spell_still_eliminates() {
     assert!(t.cs.active_secrets[&50].contains("S_CAT"));
 }
 
-/* ─────────────── IR2-I2-06：幸运币的「非起始卡组牌」口径两侧一致 ─────────────── */
+/* ─────────────── 幸运币的「非起始卡组牌」口径两侧一致 ─────────────── */
 
-/// IR2-I2-06：后手的幸运币打出——两侧都计入「非起始卡组牌」（对手侧 setup 阶段 CREATED→HAND 记
+/// 后手的幸运币打出——两侧都计入「非起始卡组牌」（对手侧 setup 阶段 CREATED→HAND 记
 /// 「生成」，旧实现的我方却挡在 setup 判定外，两侧口径相反）。
 #[test]
 fn ir2_i2_06_opening_coin_counts_as_not_in_deck_on_both_sides() {
@@ -592,7 +592,7 @@ fn ir2_i2_06_opening_coin_counts_as_not_in_deck_on_both_sides() {
     );
 }
 
-/// IR2-I2-06：我方在手的幸运币带「获得」标记，与对手面板的「生成」对称；开局以 CREATED→HAND
+/// 我方在手的幸运币带「获得」标记，与对手面板的「生成」对称；开局以 CREATED→HAND
 /// 放进手里的其它牌（合成夹具的起手写法）照旧不算。
 #[test]
 fn ir2_i2_06_opening_coin_in_hand_is_marked_gained() {

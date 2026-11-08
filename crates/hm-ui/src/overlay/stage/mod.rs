@@ -1,8 +1,8 @@
-//! 悬浮层贴屏舞台（WASM 批 4，包 w4-stage；WASM-BRIEF-w4 §3「w4-stage」、§4.5）：
+//! 悬浮层贴屏舞台（WASM-BRIEF-w4 §3「w4-stage」、§4.5）：
 //!
-//! - [`MulliganStage`]（`#mulligan-stage`，O-04）：留牌评分格叠在游戏换牌展示牌上方，TS
+//! - [`MulliganStage`]（`#mulligan-stage`）：留牌评分格叠在游戏换牌展示牌上方，TS
 //!   `overlayConstructed/mulligan.ts`；
-//! - [`OppHandMarkers`]（`#opp-hand-markers`，O-07d）：对手手牌扇形上每张一枚胶囊，TS
+//! - [`OppHandMarkers`]（`#opp-hand-markers`）：对手手牌扇形上每张一枚胶囊，TS
 //!   `overlayConstructed/oppHandMarkers.ts`。
 //!
 //! 两块都只读宿主 VM：显隐门是 `OverlayVM.panels.{mulliganStage, oppHandMarkers}`，内容是
@@ -11,7 +11,7 @@
 //! 拥挤错排（量胶囊实测盒，在 `request_animation_frame` 里量、写 `margin-top`）。
 //!
 //! 舞台根节点的内联 `style` 只由本模块写（[`install_stage_style`]：TS `layoutStage` / `layoutMulliganStage`）。几何
-//! 照 TS 的待回显口径（WASM-BRIEF-w4 §10 w4-frame 条，w4-parity-audit-b §9-10）：拖动中（`drag::pointer_held`）几何
+//! 照 TS 的待回显口径（WASM-BRIEF-w4 §10 w4-frame 条）：拖动中（`drag::pointer_held`）几何
 //! 整帧不碰、只写自定义属性；松手到设置回显之前用提交值（`drag::pending_pixel_untracked`）；回显同值或超时（宿主拒写 /
 //! 夹取）后回到设置值——舞台随之弹回。写不写按节点上**当前**的行内值比（不按「上次自己写的值」去重：拖柄引擎拖动时
 //! 直接改 left / top，按自记账比会漏掉弹回与下一局的复位）。拖柄交给 w4-frame 的 `bind_stage_drag`。
@@ -119,7 +119,7 @@ fn apply_stage_style(el: &web_sys::HtmlElement, next: &StageStyle, held: bool) {
     }
 }
 
-/// 舞台根节点的样式写入（TS `layoutStage` / `layoutMulliganStage`）：只在显示时写（TS 收起只挂 `.hidden`、不碰
+/// 舞台根节点的样式写入：只在显示时写（TS 收起只挂 `.hidden`、不碰
 /// style）；`style` 按节点算本帧该落的样式（位置先过待回显，见模块头），读设置 / 客户区即订阅。`pointer_held` 订阅
 /// 拖拽纪元：松手提交、待回显超时都会再跑一次——超时那次按设置值重算，节点停在拖到的位置时即被写回（宿主拒写弹回）。
 /// 节点还没挂上时等 `NodeRef` 通知。
@@ -245,7 +245,7 @@ mod tests {
         );
     }
 
-    /// w4-parity-audit-b §9-10：拖柄引擎拖动时直接改节点的 left / top；宿主拒写（无回显、1.5 s 超时）后本帧样式回到
+    /// 拖柄引擎拖动时直接改节点的 left / top；宿主拒写（无回显、1.5 s 超时）后本帧样式回到
     /// 设置值，与「上次自己写的值」相同——按自记账比会漏写、舞台停在拖到的位置；按节点当前值比则写回（弹回）。下一局
     /// 收起再显示同理（节点上留着拖到的位置）。
     #[test]

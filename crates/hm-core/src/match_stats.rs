@@ -4,7 +4,7 @@
 
 use crate::types::{MatchSummaryBucket, WrTone};
 
-/// 已汇总 W/L 的胜率（TS `matchRateFromWl`）：平局不进分母。
+/// 已汇总 W/L 的胜率：平局不进分母。
 #[must_use]
 pub fn match_rate_from_wl(w: i64, l: i64) -> i64 {
     let decided = w + l;
@@ -14,12 +14,12 @@ pub fn match_rate_from_wl(w: i64, l: i64) -> i64 {
     ((w as f64 / decided as f64) * 100.0).round() as i64
 }
 
-/// 胜率色阶的「高」下限（含）：≥56 高（TS `arenaOfferWrTone`）。
+/// 胜率色阶的「高」下限（含）：≥56 高。
 pub const WR_TONE_HIGH_MIN: f64 = 56.0;
 /// 胜率色阶的「中」下限（含）：≥45 中，其余低。
 pub const WR_TONE_MID_MIN: f64 = 45.0;
 
-/// 胜率（0–100）→ 色阶（TS `src/shared/arena.ts` 的 `arenaOfferWrTone`，渲染层 `wrTone`，WASM 批 1）。
+/// 胜率（0–100）→ 色阶（TS `src/shared/arena.ts` 的 `arenaOfferWrTone`，渲染层 `wrTone`）。
 ///
 /// 竞技场选牌 / 参考榜 / 职业梯队、卡组战绩胶囊、战绩分桶条、分享图胜率条共用这一处阈值；
 /// 渲染层按 [`WrTone`] 的字面量直接挂类名，不再自己比 56 / 45。`NaN` 与 TS 一样落到「低」
@@ -35,7 +35,7 @@ pub fn wr_tone(wr: f64) -> WrTone {
     }
 }
 
-/// 把一条结果记进胜负桶（TS `addSummaryResult`）。
+/// 把一条结果记进胜负桶。
 pub fn add_summary_result(bucket: &mut MatchSummaryBucket, result: &str) {
     bucket.total += 1;
     match result {
@@ -51,9 +51,9 @@ mod tests {
     use super::*;
     use serde_json::json;
 
-    /// WASM 批 1：胜率色阶与 TS `arenaOfferWrTone` 同一组输入逐条对拍（`src/test/sharedModules.test.ts`
+    /// 胜率色阶与 TS `arenaOfferWrTone` 同一组输入逐条对拍（`src/test/sharedModules.test.ts`
     /// 「IR-G3-02：竞技场选牌胜率色阶」）；分享图胜率条的 56 / 55 / 45 / 44 四点
-    /// （`rendererShare.test.ts`，`shareRateColor` = 高 ok / 中 muted / 低 err）一并锁住。
+    /// （`shareRateColor` = 高 ok / 中 muted / 低 err）一并锁住。
     #[test]
     fn wr_tone_matches_ts_arena_offer_wr_tone() {
         for (wr, tone) in [

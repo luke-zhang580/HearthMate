@@ -6,7 +6,7 @@
 //!   完整皮肤；「清空」= `{}`。校验与 JSON 求值通过只读草稿 IPC，使用宿主写入闸的同一份引擎。
 //! - 导入（`skin-import`）回包的读法照 r10-accept-fix4 §1 末尾：形状不对 `badData` 弹笼统提示；宿主闸不收（`issues`）时原文
 //!   照填、本地校验列原因、不落盘；本地放行而宿主不收（引擎漂移）以宿主原因为准。
-//! - 九个按钮由 [`button`] 一个函数出（W-1），点击挂在两个 `.btn-row` 上按 id 分派（W-2）。
+//! - 九个按钮由 [`button`] 一个函数出，点击挂在两个 `.btn-row` 上按 id 分派。
 
 use hm_contract::ipc::{IpcErrorCode, IpcReply};
 use hm_contract::prev_settings::PREV_SETTINGS_SNAPSHOT_KEY;
@@ -131,7 +131,7 @@ fn note(tone: Tone, text: String) -> impl IntoView {
     view! { <p class=class>{icon(tone.icon(), "ic")} {text}</p> }
 }
 
-/// 两个 `.btn-row` 的点击（W-2，按按钮 id 分派；disabled 的按钮不派发 click）。
+/// 两个 `.btn-row` 的点击（按按钮 id 分派；disabled 的按钮不派发 click）。
 fn on_button(env: SettingsCtx, ev: &web_sys::MouseEvent) {
     let Some(button) = event_element(ev).and_then(|el| closest(&el, "button")) else {
         return;
@@ -201,7 +201,7 @@ fn install_editor_sync(env: SettingsCtx) {
     });
 }
 
-/// 校验高级层文本（TS `validateAdvanced`）；`save` 时只有通过才落盘并即时预览（§7.8「应用失败不落盘」）。
+/// 校验高级层文本；`save` 时只有通过才落盘并即时预览（§7.8「应用失败不落盘」）。
 /// fallback 是当前简单层（`auto` 基底按系统偏好落档）。返回是否通过。
 async fn validate_advanced(env: SettingsCtx, save: bool) -> bool {
     let text = advanced_text(env);
@@ -238,7 +238,7 @@ async fn validate_advanced(env: SettingsCtx, save: bool) -> bool {
         return false;
     }
     if res.warnings.is_empty() {
-        // 带计数的键走复数（IR-H2-10：英文「Valid · 1 tokens overridden」）
+        // 带计数的键走复数（英文「Valid · 1 tokens overridden」）
         show_msg(Tone::Ok, MsgText::OkCount(res.token_count));
     } else {
         show_msg(Tone::Warn, MsgText::WarnCount(res.warnings.len()));
@@ -252,7 +252,7 @@ async fn validate_advanced(env: SettingsCtx, save: bool) -> bool {
     true
 }
 
-/// 「格式化」（TS `btn-skin-format`）：`JSON.stringify(JSON.parse(text.trim() || '{}'), null, 2)` 后只校验；解析失败列
+/// 「格式化」：`JSON.stringify(JSON.parse(text.trim() || '{}'), null, 2)` 后只校验；解析失败列
 /// `skin.issue.jsonParse`（`why` 是 JS 报错原文）。
 fn format_editor(env: SettingsCtx) {
     let Some(ta) = editor() else {
@@ -281,7 +281,7 @@ fn format_editor(env: SettingsCtx) {
     }
 }
 
-/// 「从当前设置生成」（TS `btn-skin-generate`）：简单层派生的完整皮肤填进编辑框并落盘。
+/// 「从当前设置生成」：简单层派生的完整皮肤填进编辑框并落盘。
 async fn generate(env: SettingsCtx) {
     let Some(ta) = editor() else {
         return;
@@ -388,7 +388,7 @@ async fn effective_draft(
         .then_some((action, sig, reply))
 }
 
-/// 「导出 JSON」（TS `btn-skin-export`）：导出当前生效的完整皮肤（简单层 + 通过校验的高级层，TS `effectiveSkin`）。
+/// 「导出 JSON」：导出当前生效的完整皮肤（简单层 + 通过校验的高级层，TS `effectiveSkin`）。
 async fn export(env: SettingsCtx) {
     let Some((_, sig, reply)) = effective_draft(env).await else {
         return;
@@ -424,7 +424,7 @@ async fn export(env: SettingsCtx) {
 
 /* ───────────────────────── 底部两个动作 ───────────────────────── */
 
-/// 「全部重置外观」（TS `resetAppearance`）：破坏性 → 确认框（danger，正文说明可从画廊撤回）；12 个 `skin*` 键回出厂值，
+/// 「全部重置外观」：破坏性 → 确认框（danger，正文说明可从画廊撤回）；12 个 `skin*` 键回出厂值，
 /// 重置前写皮肤快照（画廊「恢复上一个」能撤回）；清掉注入痕迹后按出厂值即时预览。写回失败扳回宿主那一套。
 async fn reset_appearance(env: SettingsCtx) {
     let tr = env.app.tr;
@@ -467,7 +467,7 @@ fn save_body(id: Option<&str>, name: &str, json: &str, image: &str) -> Map<Strin
     body
 }
 
-/// 「另存为预设」（TS `saveCurrentAsPreset`）：当前选中用户槽时覆盖该槽，否则新建；存前用同一份引擎再校验一遍；存成后重拉
+/// 「另存为预设」：当前选中用户槽时覆盖该槽，否则新建；存前用同一份引擎再校验一遍；存成后重拉
 /// 列表并选中它。
 async fn save_as_preset(env: SettingsCtx) {
     let tr = env.app.tr;

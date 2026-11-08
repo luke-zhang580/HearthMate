@@ -1,5 +1,3 @@
-//! `archive/electron-ts:src/main/hs/powerLog.ts` 的 `PowerEvent` 联合类型的机械翻译。
-//!
 //! TS 侧是**判别联合**（discriminated union），判别键是 `type`：
 //!
 //! ```ts
@@ -134,7 +132,7 @@ pub enum PowerEvent {
         #[serde(skip_serializing_if = "std::ops::Not::not")]
         synthesized_snapshot: bool,
         /// 这次打出的 PLAY 块内嵌套了奥秘的 TRIGGER（法术反制等先于延迟发出的 ZONE=PLAY 到达）：
-        /// 打出已被奥秘响应，不按「已施放 / 已打出」排除其它奥秘（CR-46）。为假不序列化。
+        /// 打出已被奥秘响应，不按「已施放 / 已打出」排除其它奥秘。为假不序列化。
         #[serde(skip_serializing_if = "std::ops::Not::not")]
         secret_triggered_in_play: bool,
         /// 解析器附带的块上下文（块序号 / 发起方 / CREATOR 控制者 / 抽牌来源 / 打出目标 / 来源事实 /
@@ -224,7 +222,7 @@ pub enum PowerEvent {
     Hero {
         player_id: i64,
         hero_card_id: String,
-        /// 英雄实体自己的 `CLASS` 标签（卡库 `cardClass` 口径的职业名，IR2-I-04）：卡库还没收录的
+        /// 英雄实体自己的 `CLASS` 标签（卡库 `cardClass` 口径的职业名）：卡库还没收录的
         /// 新英雄皮肤靠它定职业。标签缺席或为 `NEUTRAL`（战棋英雄）时缺省
         #[serde(default, skip_serializing_if = "Option::is_none")]
         card_class: Option<String>,
@@ -355,7 +353,7 @@ pub enum PowerEvent {
     ActionRollback { block_seq: i64 },
 
     /// 白名单卡牌（`power.rs` 的 `POWER_BLOCK_END_CARD_IDS`）的 POWER 块结束
-    /// （`r12-parser-spec.md` 第 2 项；只发关、不发开——消费侧只要关时的 `Target=` 与手牌站位）。
+    /// （只发关、不发开——消费侧只要关时的 `Target=` 与手牌站位）。
     ///
     /// `controller` 是块开始时发起者的控制者；`target_entity_id` 是 `BLOCK_START` 的 `Target=`
     /// 实体（`Target=0` / 缺省 → 缺省）；`hand_positions` 是块结束时该控制者手牌各实体的
@@ -371,7 +369,7 @@ pub enum PowerEvent {
     },
 
     /// 白名单特效（`power.rs` 的 `SUB_SPELL_PREFABS`）的 `SUB_SPELL_END`
-    /// （`r12-parser-spec.md` 第 4 项；只发关、不发开）。
+    /// （只发关、不发开）。
     ///
     /// `prefab` 是 `SpellPrefabGUID=` 冒号前的名字；`source_entity_id` 是 `SUB_SPELL_START` 的
     /// `Source=` 实体，`Source=0` 时取所在块的发起实体（不在块内则为 0，卡号空、控制者 0）；
@@ -389,9 +387,9 @@ pub enum PowerEvent {
 /// 解析器给 [`PowerEvent::Zone`] 附带的块上下文（`block_ctx`）。
 ///
 /// 「同一次效果」在日志里就是同一个块：一次「洗入 3 张」是一个块里的 3 次 CREATED→DECK，
-/// 游戏按「次」计（B2-07）；谁的效果把牌洗进了谁的牌库，看块的发起方（CR-50）。
+/// 游戏按「次」计；谁的效果把牌洗进了谁的牌库，看块的发起方。
 /// 回溯（Rewind）撤销最近一个动作时，逆向区移动发生在 GAME_RESET 块内；撤销本身以
-/// [`PowerEvent::ActionRollback`] 为准（B2-06）。
+/// [`PowerEvent::ActionRollback`] 为准。
 ///
 /// 战棋局只填块序号、发起方、CREATOR 控制者、抽牌来源与块发起实体：`play_target` 恒为已封口的
 /// 未知目标，`play_target_entity`、`play_payment` 与 `origin` 恒为 `None`（tracker 在战棋里不消费这几项）。
@@ -412,7 +410,7 @@ pub struct ZoneBlockCtx {
     pub in_game_reset: bool,
     /// 当前公开 POWER / TRIGGER 效果的卡牌；用于 DECK→HAND 的抽牌来源，区别于 CREATOR。
     pub draw_source_card_id: Option<String>,
-    /// 最内层 POWER / TRIGGER 块的发起实体 id（`r12-parser-spec.md` 第 5 项）：弃牌 / 牌库移除
+    /// 最内层 POWER / TRIGGER 块的发起实体 id：弃牌 / 牌库移除
     /// 「发生在哪个实体的块里」，两个同名实体靠它分开（[`Self::draw_source_card_id`] 只有卡号；
     /// 这里不排除移动实体自身、不按卡牌类型过滤）。不在这类块内或发起者解析不到 → `None`。
     pub block_source_entity: Option<i64>,
@@ -421,8 +419,8 @@ pub struct ZoneBlockCtx {
     /// 正 `CARD_TARGET` 补全，是本仓库保留的口径（Firestone 只读 `parentAction.Target`）。
     /// 尚无正目标时遇到畸形 `CARD_TARGET`，目标保持未知。
     pub play_target: PlayTargetObservation,
-    /// 此实体 PLAY 块 `BLOCK_START` 的 `Target=` 实体 id（块内 `CARD_TARGET` 补上的也算，
-    /// `r12-parser-spec.md` 第 3 项）；`Target=0` / 缺省 / 这次移动不是它自己的打出 → `None`。
+    /// 此实体 PLAY 块 `BLOCK_START` 的 `Target=` 实体 id（块内 `CARD_TARGET` 补上的也算）；
+    /// `Target=0` / 缺省 / 这次移动不是它自己的打出 → `None`。
     /// 战棋恒 `None`。
     pub play_target_entity: Option<i64>,
     /// 本次移动是该实体自己 PLAY 块里的移动时，该块到此刻为止打出者实际支付的法力
@@ -738,7 +736,7 @@ mod tests {
         "subSpellEnd",
     ];
 
-    /// TRK-02：放弃的 PLAY 是终态（之后的写入与封口都无效），读者看到的是「结果未知」而不是「进行中」；
+    /// 放弃的 PLAY 是终态（之后的写入与封口都无效），读者看到的是「结果未知」而不是「进行中」；
     /// 脱离解析器的副本永远封不了口，同样算放弃；共享的缺省观测不受任何写入影响。
     #[test]
     fn play_observation_resolutions() {

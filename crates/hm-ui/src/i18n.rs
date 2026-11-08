@@ -2,11 +2,11 @@
 //! 复数 zh / en 两档手写，不把 ICU 编进 wasm。
 //!
 //! 与 TS `renderer/src/shared/i18n.ts` 同口径：
-//! - `t` 缺键显示键名；`text_or` / `format_or` 缺键回退调用点给的英文文案（TS `tOr` / `fmtOr`）；
+//! - `t` 缺键显示键名；`text_or` / `format_or` 缺键回退调用点给的英文文案；
 //! - `{name}` 占位逐个替换（全部出现处）；
 //! - `fmt_plural` 在非 `other` 档且字典里有 `<key>.<cat>` 变体时用变体，`{n}` 自动注入、`vars` 里
 //!   再给 `n` 会覆盖它（TS `{ n, ...vars }`）；
-//! - `enum_or_empty` / `enum_text` 带前缀的枚举翻译（TS `tEnumOr`）：raw 缺失 → 空值文案，缺译 → 原文。
+//! - `enum_or_empty` / `enum_text` 带前缀的枚举翻译：raw 缺失 → 空值文案，缺译 → 原文。
 //!
 //! 纯逻辑都在 [`I18n`] 上（原生 `cargo test` 可测），[`Tr`] 只是包一层信号；事件回调 / 异步任务里
 //! 取词用 [`Tr::now`] 拿一份不订阅的快照（`Arc` 克隆）。
@@ -26,7 +26,7 @@ pub struct I18n {
 }
 
 /// 宿主字典到达前主窗壳的英文文案，页面名称与当前英文导航一致。
-/// 其余键在首帧前写空串——不把 `nav.status` / `deck.title` 这类原始键名闪给用户（NEW-hmui-b1-06）。
+/// 其余键在首帧前写空串——不把 `nav.status` / `deck.title` 这类原始键名闪给用户。
 const BOOT_TEXT: [(&str, &str); 8] = [
     ("app.title", "HearthMate"),
     ("nav.status", "Home"),
@@ -236,7 +236,7 @@ impl Tr {
     }
 
     /// 字典里有没有这个键（订阅字典）。「缺键走回退」一律按它判，不按「取词结果 == 键名」判：首帧前的启动字典缺键写
-    /// 空串，按键名判会把空串当成译文、不走回退（NEW-r11-hmui-03）。
+    /// 空串，按键名判会把空串当成译文、不走回退。
     pub fn has(self, key: &str) -> bool {
         self.0.with(|d| d.has(key))
     }
@@ -300,7 +300,7 @@ mod tests {
         assert_eq!(d.text_or("a.b", "Fallback"), "甲");
     }
 
-    /// NEW-hmui-b1-06：启动字典使用当前英文页面名称，其余缺键写空串（不闪原始键名）；
+    /// 启动字典使用当前英文页面名称，其余缺键写空串（不闪原始键名）；
     /// 默认字典（单测 / 悬浮层 PoC）仍回显键名。
     #[test]
     fn boot_dict_shows_static_english_and_blanks_other_keys() {
@@ -319,7 +319,7 @@ mod tests {
         );
     }
 
-    /// NEW-r11-hmui-03：「缺键走回退」按字典有没有这个键判——首帧前的启动字典缺键写空串，按「取词结果 == 键名」判会把
+    /// 「缺键走回退」按字典有没有这个键判——首帧前的启动字典缺键写空串，按「取词结果 == 键名」判会把
     /// 空串当成译文、不走回退（`pages::t_or`、`ui_text::render` 的 `fallback` 都改调这两个方法）。
     #[test]
     fn fallback_checks_presence_not_echo_even_before_the_first_frame() {

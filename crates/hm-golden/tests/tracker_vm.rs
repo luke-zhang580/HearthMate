@@ -7,9 +7,9 @@
 //! 战棋局的 `opp`）当时从比对中剔除，掩码外 413/413。三条接缝接上之后
 //! **掩码全部撤除**：`game` / `deck` / `opp` / `secrets` / `grave` / `board` /
 //! `counters` / `effects` / `discover` / `bg` / `bgPool` 十一个键逐字段相等，
-//! 目标 421/421。WASM 批 4（O-03）起再加第十三个键 `counterBadges`（第十二个是 `overlay`）：悬浮层计数徽章
+//! 目标 421/421。WASM 批 4 起再加第十三个键 `counterBadges`（第十二个是 `overlay`）：悬浮层计数徽章
 //! （`hm_core::counters::badges`，设置口径见 [`golden_badge_settings`]），首次由 bless 写入。第十四个键 `oppPanel`
-//! （WASM 批 4 O-02，对手面板，口径见 [`golden_opp_panel`]）同样首次由 bless 写入。
+//! （对手面板，口径见 [`golden_opp_panel`]）同样首次由 bless 写入。
 //!
 //! 接上的是真实现，不是对拍胶水：
 //!
@@ -42,21 +42,21 @@
 //! D-5（2026-09-23）把这些字段从契约里删掉、金标同步 bless 掉，本文件不再有任何 `sim*` 特判，
 //! `bg` 与其余十个键一样整棵比对。
 //!
-//! # 第十二个键 `overlay`（WASM 批 4 O-00）
+//! # 第十二个键 `overlay`
 //!
 //! 悬浮层阶段机 `AppState.overlay`（`hm_core::overlay_vm`）在生产里由帧装配叠上，另读 `hs` 与设置；
 //! 金标按「`hs` 缺省 + 出厂设置 + 不在选秀」从本 case 的 `game` / `deck` / `opp` / `bg` 现算
 //! （[`golden_overlay`]），锁住场景 / 本局标识 / 阶段标记 / 面板显隐 / 自动展开随对局态的走向。
 //! 新增这个键时整批 bless 一次（只增子树，其余十一个键零变化）。
 //!
-//! # 第十五个键 `deckPanel` 与 `deck` / `opp` 的逐行口径（WASM 批 4 O-01）
+//! # 第十五个键 `deckPanel` 与 `deck` / `opp` 的逐行口径
 //!
 //! 构筑·卡组面板的宿主口径（`hm_core::deck_panel::attach_deck_panel`）在生产里由帧装配叠上，另读设置与 meta / 云统计
 //! 分片；金标按「出厂设置 + 无 meta + `hs` 缺省 + 无今日会话」叠（[`golden_deck_panel_settings`]）：`deck.cards[]` 的
 //! 概率 / 联动 / 灰显、`deck.linkKeys` / `oddsColumn`、牌库顶底已知牌与手牌的标签、`opp.deck[]` 的概率 / 灰显、
 //! `opp.guess[].probPct`、`opp.deckKnown[]` 的标签，以及面板级的告警行与思考胶囊。新增时整批 bless 一次（只增）。
 //!
-//! # 第十六个键 `bgPanel`（WASM 批 5 O-05）
+//! # 第十六个键 `bgPanel`
 //!
 //! 战棋面板 `AppState.bgPanel`（`hm_core::bg::panel`）在生产里由帧装配叠上，另读设置、今日会话与宿主内存里的本局置顶；
 //! 金标按「出厂设置 + 没有今日会话 + 本局置顶为空」从本 case 的 `bg` / `bgPool` / `game` 现算（[`golden_bg_panel`]），
@@ -152,7 +152,7 @@ fn read_meta(dir: &Path) -> CaseMeta {
     }
 }
 
-/// 计数徽章金标的设置口径（`counterBadges`，WASM 批 4 O-03）：计数器模块开、模式表全 auto、未锁定穿透——
+/// 计数徽章金标的设置口径（`counterBadges`）：计数器模块开、模式表全 auto、未锁定穿透——
 /// 锁住的是各条 Auto 口径与数值文案（Always / Never 只是覆盖层，由 `hm_core::counters::badges` 的单测锁）。
 fn golden_badge_settings() -> BadgeSettings {
     BadgeSettings {
@@ -161,7 +161,7 @@ fn golden_badge_settings() -> BadgeSettings {
     }
 }
 
-/// 卡组面板金标的设置口径（`deckPanel` 与 `deck` / `opp` 的逐行口径，WASM 批 4 O-01）：出厂值（契约
+/// 卡组面板金标的设置口径（`deckPanel` 与 `deck` / `opp` 的逐行口径）：出厂值（契约
 /// `AppSettings::default()`）——概率列开、抽光的牌灰显留位、今日会话与思考时间开（金标没有今日会话，胶囊恒缺省）。
 fn golden_deck_panel_settings() -> DeckPanelSettings {
     let d = hm_core::types::AppSettings::default();
@@ -189,7 +189,7 @@ fn records_value(records: &[MatchRecord]) -> Value {
     )
 }
 
-/// 时区变体注入的日志会话（A1-06 ②）：会话键 + `Power.log` mtime（= 追赶行的日期锚）。
+/// 时区变体注入的日志会话：会话键 + `Power.log` mtime（= 追赶行的日期锚）。
 ///
 /// 金标导出从不调 `resetSession`，`log_anchor` 恒 0：追赶批次的 ts 回落到「现在」，
 /// Tracker 的追赶游标（CR-02 / A1-01 / B1-07 的换帧全在那里）在变体里整条空转。
@@ -291,7 +291,7 @@ fn run_case_with(
         tracker.feed_power_events(&events, chunk.catchup, chunk.catchup_final);
     }
 
-    // 计数徽章（WASM 批 4，O-03）读的四个 VM 先取出来：徽章与 VM 快照用同一份
+    // 计数徽章读的四个 VM 先取出来：徽章与 VM 快照用同一份
     let mut frame = AppState {
         game: tracker.game_vm(),
         deck: tracker.deck_vm(),
@@ -299,8 +299,8 @@ fn run_case_with(
         counters: tracker.counters_vm(),
         ..AppState::default()
     };
-    // 与宿主 `attach_counter_badges` 同口径：两侧「施放结果丢失」（H-40）、历史缺口（复审 H-152：重连 / 中途接入的
-    // 末帧按事件累计的徽章不出）、tracker 说「不知道」的计数（复审 H-151：`TAG_SCRIPT_DATA_NUM_*` 观测作废）
+    // 与宿主 `attach_counter_badges` 同口径：两侧「施放结果丢失」、历史缺口（重连 / 中途接入的
+    // 末帧按事件累计的徽章不出）、tracker 说「不知道」的计数（`TAG_SCRIPT_DATA_NUM_*` 观测作废）
     // 与自动档按本局模式的可用卡池收起的计数（相关卡在本模式都用不了且该侧本局没出现过）
     let unknown = tracker.unknown_counters();
     let unreachable = tracker.unreachable_counters();
@@ -314,7 +314,7 @@ fn run_case_with(
             .with_unknown(&unknown)
             .with_unreachable(&unreachable),
     );
-    // 卡组面板（WASM 批 4 O-01）：逐行口径叠进 `deck` / `opp`，面板级 VM 进第十五个键
+    // 卡组面板：逐行口径叠进 `deck` / `opp`，面板级 VM 进第十五个键
     attach_deck_panel(
         &mut frame,
         golden_deck_panel_settings(),
@@ -446,7 +446,7 @@ fn golden_bg_panel(vm: &Value) -> Result<Value, String> {
         game_type: game.game_type.as_deref(),
         session_pins: &BgPins::default(),
         settings: &settings,
-        // 告警行（IR-F-07）：与卡组面板同口径读 `game` 与缺省 `hs`（金标不带 `hs`，同 `golden_deck_panel_settings` 的约定）
+        // 告警行：与卡组面板同口径读 `game` 与缺省 `hs`（金标不带 `hs`，同 `golden_deck_panel_settings` 的约定）
         ingest: IngestAlertFlags::of(&game, &HsVM::default()),
     });
     serde_json::to_value(panel).map_err(|e| format!("bgPanel 序列化：{e}"))
@@ -700,7 +700,7 @@ fn tracker_vm_matches_golden() {
 const TZ_OFFSET_MIN: i32 = 480;
 const TZ_OFFSET_MS: i64 = TZ_OFFSET_MIN as i64 * 60_000;
 
-/// 时区变体里必须由**追赶批次**投出行内时间战绩的 case（A1-06 ②：走到 Tracker 的追赶游标）。
+/// 时区变体里必须由**追赶批次**投出行内时间战绩的 case（走到 Tracker 的追赶游标）。
 const TZ_REQUIRED_CATCHUP_CASES: &[&str] = &["logTime-d946bb89f4c9"];
 
 /// 时区变体必须覆盖到的 case（各自至少投出一条 ts 来自行内时间的战绩）：
@@ -713,7 +713,7 @@ const TZ_REQUIRED_CASES: &[&str] = &[
     "powerLog-964f6ac82ecd",
 ];
 
-/// IR2-H-08：Tracker 端到端基准（`#[ignore]`，手动或 `.github/workflows/bench.yml` 跑）：真实竞技场日志
+/// Tracker 端到端基准（`#[ignore]`，手动或 `.github/workflows/bench.yml` 跑）：真实竞技场日志
 /// 从解析、Tracker 结算到 11 个 VM 组装的整段耗时。`power_events` 的解析基准只量解析器；追赶与版本号
 /// 跳变后的首帧，耗时主要在 Tracker 与 VM 组装。只打印每轮毫秒与每行微秒；release 下先设 2 s 的宽门槛，
 /// 跑出实测后按「实测 × 2」收紧（与解析基准同口径）。
@@ -752,7 +752,7 @@ fn tracker_end_to_end_benchmark() {
     }
 }
 
-/// EN-13b：同一份 `input.log` 在 UTC+8 下重放，战绩 `ts` 必须恰好早 8 h，其余字段逐字相等。
+/// 同一份 `input.log` 在 UTC+8 下重放，战绩 `ts` 必须恰好早 8 h，其余字段逐字相等。
 ///
 /// 口径是「**同一墙钟时刻**」：UTC+8 这一轮的墙钟取 `nowMs − 8h`，于是两轮的本地墙钟
 /// 读数完全相同（行内 `HH:MM:SS` 是本地时刻），折日 / 跨午夜回卷 / 单调钳制走的是
@@ -776,7 +776,7 @@ fn tracker_tz_variant_shifts_match_ts_by_offset() {
             continue;
         }
         // 两轮注入同一个日志会话（墙钟读数相同）：会话目录名 = 墙钟前一天 00:00，
-        // mtime = 本轮「现在」。追赶批次因此走 Tracker 的追赶游标而不是回落到「现在」（A1-06 ②）
+        // mtime = 本轮「现在」。追赶批次因此走 Tracker 的追赶游标而不是回落到「现在」
         let session = |now: i64| InjectedSession {
             key: format!("Logs/{}", session_dir_name(meta.now_ms - DAY_MS)),
             mtime_ms: now,
@@ -863,7 +863,7 @@ fn tracker_tz_variant_shifts_match_ts_by_offset() {
         "行内时间派生战绩的 case 只有 {}",
         log_ts.len()
     );
-    // A1-06 ②：追赶游标必须真的被走到（战绩出自追赶批次、ts 来自行内时间）
+    // 追赶游标必须真的被走到（战绩出自追赶批次、ts 来自行内时间）
     for want in TZ_REQUIRED_CATCHUP_CASES {
         assert!(
             catchup_ts.iter().any(|c| c == want),

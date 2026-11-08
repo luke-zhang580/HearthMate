@@ -20,12 +20,12 @@ use crate::app::MainDeckStats as DeckStats;
 use crate::i18n::Tr;
 use crate::pages::{t_enum, to_fixed};
 
-/// 统计 / 分析缓存与卡组页共用（r10-gaps-b）：页内各处照旧经 `model::` 取这几个名字。
+/// 统计 / 分析缓存与卡组页共用：页内各处照旧经 `model::` 取这几个名字。
 pub(super) use crate::pages::analysis_cache::{analysis_key, stats_key, PanelState, StatsView};
 
-/* ───────────────────────── 列表加载（X-06） ───────────────────────── */
+/* ───────────────────────── 列表加载 ───────────────────────── */
 
-/// 卡组库列表的加载态（TS `DeckLibLoadState`）。
+/// 卡组库列表的加载态。
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
 pub(super) enum LoadState {
     #[default]
@@ -35,7 +35,7 @@ pub(super) enum LoadState {
     Error,
 }
 
-/// 重载的序号 / 在途位（TS `shared/deckLibReload.ts`）：默认复用在途请求；`force`（变更后重载）推进序号
+/// 重载的序号 / 在途位：默认复用在途请求；`force`（变更后重载）推进序号
 /// 另发新请求，旧请求晚回按序号整体忽略。
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
 pub(super) struct ReloadCtl {
@@ -123,7 +123,7 @@ pub(super) fn klass_attr(klass: Option<&str>) -> String {
         .to_uppercase()
 }
 
-/// 名称的 tip（D2-30 #2）：标签 / 备注不再单独占行，折进名称 tip（卡组名 + 「标签 · 标签」 + 备注，逐行）。
+/// 名称的 tip：标签 / 备注不再单独占行，折进名称 tip（卡组名 + 「标签 · 标签」 + 备注，逐行）。
 pub(super) fn name_tip(name: &str, tags: &[String], notes: &str) -> String {
     let mut lines = vec![name.to_owned()];
     if !tags.is_empty() {
@@ -172,7 +172,7 @@ pub(super) fn record_rate_class(stats: &DeckStats) -> String {
     format!("shape {} {}", tone.shape_class(), tone.as_str())
 }
 
-/// 战绩格（TS `fillDeckRecord` + `deckRecordText`）。
+/// 战绩格。
 pub(super) fn record_model(tr: Tr, view: StatsView<'_>) -> RecordModel {
     let stats = match view {
         StatsView::Failed => {
@@ -286,7 +286,7 @@ pub(super) fn rune_chips(tr: Tr, runes: &DeckRunes) -> Option<RuneChips> {
 
 /* ───────────────────────── 编辑草稿 ───────────────────────── */
 
-/// 卡组库编辑草稿（TS `deckEditDraft`）：重建时回填未保存的名称 / 标签 / 备注。
+/// 卡组库编辑草稿：重建时回填未保存的名称 / 标签 / 备注。
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub(super) struct EditDraft {
     pub(super) id: String,
@@ -364,7 +364,7 @@ pub(super) fn save_current_err_key(error: Option<&str>) -> &'static str {
     }
 }
 
-/* ───────────────────────── 环境卡组（WP-4E / PR-09） ───────────────────────── */
+/* ───────────────────────── 环境卡组 ───────────────────────── */
 
 /// 环境卡组的格式（`standard` / `wild`）。
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
@@ -402,14 +402,14 @@ pub(super) enum MetaPhase {
     Failed,
 }
 
-/// 环境卡组区的页内状态（TS 模块级 `state` / `format` / `klassFilter`）。
+/// 环境卡组区的页内状态。
 #[derive(Clone, Debug, Default)]
 pub(super) struct MetaMemory {
     pub(super) phase: MetaPhase,
     pub(super) format: MetaFormat,
     /// 职业筛选（空串 = 全部）
     pub(super) klass: String,
-    /// 加载请求序号（NEW-hmui-b2-08）：换格式重拉时旧格式回包晚到不得覆盖新格式（TS `loadMetaDecks` 同病）
+    /// 加载请求序号：换格式重拉时旧格式回包晚到不得覆盖新格式（TS `loadMetaDecks` 同病）
     seq: u64,
 }
 
@@ -439,7 +439,7 @@ pub(super) fn filter_meta_decks<'a>(decks: &'a [MetaDeckVM], klass: &str) -> Vec
         .collect()
 }
 
-/// 卡组名：上游原型名（英文短名）；缺省时用职业名（TS `metaDeckName`）。
+/// 卡组名：上游原型名（英文短名）；缺省时用职业名。
 pub(super) fn meta_deck_name(tr: Tr, deck: &MetaDeckVM) -> String {
     if deck.archetype_name.is_empty() {
         t_enum(tr, "class", Some(deck.klass.as_str()))
@@ -477,7 +477,7 @@ pub(super) fn meta_deck_stats_text(tr: Tr, deck: &MetaDeckVM) -> String {
     )
 }
 
-/// 导入卡组库时写进备注的来源说明（D-11：如实标注来源与授权状态；按导入时的界面语言固化）。
+/// 导入卡组库时写进备注的来源说明（如实标注来源与授权状态；按导入时的界面语言固化）。
 pub(super) fn meta_deck_import_note(tr: Tr, deck: &MetaDeckVM, data: &MetaDecksVM) -> String {
     let games = deck.games.to_string();
     let wr = to_fixed(deck.winrate, 1);
@@ -704,7 +704,7 @@ mod tests {
 
     #[test]
     fn reload_reuses_inflight_and_force_supersedes_old_reply() {
-        // X-06（rendererShared.test.ts）：默认复用在途；force 推进序号，旧请求晚回被忽略
+        // 默认复用在途；force 推进序号，旧请求晚回被忽略
         let mut ctl = ReloadCtl::default();
         let first = ctl.begin(false).expect("首次发起");
         assert_eq!(ctl.begin(false), None, "非 force 复用在途");
@@ -828,7 +828,7 @@ mod tests {
 
     #[test]
     fn name_tip_folds_tags_and_notes_d2_30() {
-        // D2-30 #2：标签 / 备注折进名称 tip
+        // 标签 / 备注折进名称 tip
         let tags = ["天梯".to_owned(), "标准".to_owned()];
         assert_eq!(
             name_tip("快攻猎", &tags, "后手留寒冰箭"),
@@ -1066,7 +1066,7 @@ mod tests {
         }
     }
 
-    /// NEW-hmui-b2-08：换格式重拉时旧格式的回包晚到被丢弃，只收最新一次请求。
+    /// 换格式重拉时旧格式的回包晚到被丢弃，只收最新一次请求。
     #[test]
     fn meta_load_drops_stale_replies() {
         let mut m = MetaMemory::default();

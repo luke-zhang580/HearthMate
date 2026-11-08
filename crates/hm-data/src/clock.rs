@@ -257,7 +257,7 @@ pub fn parse_past_iso8601_ms(date: Option<&str>, now: i64) -> Option<i64> {
 /// ISO-8601 / RFC3339 文本 → epoch 毫秒：`YYYY-MM-DD`，或
 /// `YYYY-MM-DD[T| ]HH:MM[:SS[.fff…]][Z|±HH[:MM]]`。
 ///
-/// crate 内唯一一份（IR-G3-10）：竞技场补丁日（`arena::season::arena_patch_date_ms`）与云统计
+/// crate 内唯一一份：竞技场补丁日（`arena::season::arena_patch_date_ms`）与云统计
 /// 载荷时间戳（`cloud::parse::payload_source_updated_at`）都走这里。此前两边各写一份，赛季那份
 /// 忽略时区偏移——`+08:00` 的补丁日晚算 8 小时，窗口边界附近的轮次归属与云统计对不上。
 ///
@@ -414,7 +414,7 @@ mod tests {
         );
     }
 
-    /// IR-G3-10：crate 内唯一的 ISO 解析器——日期 / 日期时刻 / 小数秒 / Z / ±HH:MM / ±HHMM / ±HH。
+    /// crate 内唯一的 ISO 解析器——日期 / 日期时刻 / 小数秒 / Z / ±HH:MM / ±HHMM / ±HH。
     #[test]
     fn iso8601_parses_dates_times_and_offsets() {
         let midnight = 1_788_220_800_000; // 2026-09-01T00:00:00Z

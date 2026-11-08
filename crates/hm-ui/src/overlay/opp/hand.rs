@@ -1,4 +1,4 @@
-//! 对手手牌分区（TS `opp.ts` `buildOppHandSection` + `syncOppHandCount`）：分区标题（计数「共 N 张」、调度标签）
+//! 对手手牌分区：分区标题（计数「共 N 张」、调度标签）
 //! 与逐张行（来源 / 锻造 / 预备 / 礼物 / 增益 / 久持标记、入手回合、具名生成池、候选池）。
 //!
 //! 来源四分类、身份已知、久持、入手回合都是宿主 tracker 填在 `OppHandCardVM` 上的（`sourceKind` / `known` / `aged` /
@@ -66,7 +66,7 @@ pub(super) fn HandSection() -> impl IntoView {
     };
     let pack_len = Memo::new(move |_| chip_keys.with(Vec::len));
     let has_pack = Memo::new(move |_| pack_len.get() > 0);
-    // 「共 N 张」：逐张列表漏了牌才有（IR2-F-19）；「调度换 N 张」：真换过才有
+    // 「共 N 张」：逐张列表漏了牌才有；「调度换 N 张」：真换过才有
     let count = Memo::new(move |_| {
         ctx.frame
             .opp_panel
@@ -229,7 +229,7 @@ pub(super) struct HandRow {
     pub kv: Vec<(String, String)>,
 }
 
-/// 来源 → 键值表「来源」一格的文案键（TS `OPP_HAND_SOURCE_I18N`）。
+/// 来源 → 键值表「来源」一格的文案键。
 fn source_key(source: OppHandSource) -> &'static str {
     match source {
         OppHandSource::Start => "overlay.oppHandStart",

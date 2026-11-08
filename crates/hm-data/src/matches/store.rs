@@ -1,4 +1,4 @@
-//! 战绩存储（TS：`archive/electron-ts:src/main/stats.ts` 的 `MatchStore`）。
+//! 战绩存储。
 //!
 //! # 磁盘布局与字节级格式
 //!
@@ -26,7 +26,7 @@
 //! 其余形状都是坏行：重放时丢弃；原 WAL 先复制留底为 `.corrupt-<ts>`（同快照元素级损坏），再按合法行重写，
 //! 留底失败就不重写（下次启动再试）。
 //!
-//! ## 检查点的内容身份（RR-01）
+//! ## 检查点的内容身份
 //!
 //! `compact()` 从同一份记录生成正文与 `records_snapshot_hash` 规范化摘要，
 //! 先同步检查点，再原子替换快照，最后清空 WAL。读写摘要算法相同。
@@ -44,21 +44,6 @@
 //!   也不清空尚未重放的 WAL。
 //! - `snapshot_unprotected`：磁盘可能还有内存里没有、**也没有备份**的历史
 //!   → `clear_all_with()` 直接拒绝执行。
-//!
-//! # TS → Rust 对应表
-//!
-//! | TS | Rust |
-//! | --- | --- |
-//! | `new MatchStore(file, {pendingFile})` | [`MatchStore::open`] |
-//! | `list()` / `allRecords({includeArchived})` | [`MatchStore::list`] / [`MatchStore::export_snapshot`]（锁外拼全量，IR2-H-11） |
-//! | `page(offset, limit, filter, before, opts)` | [`MatchStore::page_view`]（只投影列表行） |
-//! | `summary(filter, opts)` / `deckStats(code, name)` | [`MatchStore::summary`] / [`MatchStore::deck_stats`] |
-//! | `append` / `appendUnique` | [`MatchStore::append_unique`] |
-//! | `setNote` / `patchMissingSidecar` | [`MatchStore::set_note`] / [`MatchStore::patch_missing_sidecar`] |
-//! | `clearAll` | [`MatchStore::clear_all_with`] |
-//! | `issues()` | [`MatchStore::issues`] |
-//! | `archiveIndex` / `archivedCount` / `archiveMonths` | 同名 snake_case |
-//! | `MATCH_STORE_UNPROTECTED` | [`MatchStoreError::Unprotected`] |
 
 use std::collections::{BTreeSet, VecDeque};
 use std::fs;
@@ -100,16 +85,16 @@ use crate::fs::{
     JsonCorruptKind,
 };
 
-/// WAL 累计到这么多条就压缩快照（TS `MAX_WAL_OPS`）。
+/// WAL 累计到这么多条就压缩快照。
 const MAX_WAL_OPS: usize = 100;
-/// `summary()` 记忆化缓存条数上限（TS `SUMMARY_CACHE_MAX`）。
+/// `summary()` 记忆化缓存条数上限。
 const SUMMARY_CACHE_MAX: usize = 16;
-/// `summary_reply()` 回包缓存条数上限（M-09）：回包带逐局序列（段位折线 / MMR 曲线各 ≤2000 点），一份最多
+/// `summary_reply()` 回包缓存条数上限：回包带逐局序列（段位折线 / MMR 曲线各 ≤2000 点），一份最多
 /// 约 200 KB，所以比摘要本体的 [`SUMMARY_CACHE_MAX`] 少；常见用法是战绩页在几组筛选之间来回切。
 const SUMMARY_REPLY_CACHE_MAX: usize = 8;
 /// 容纳卡组库 200 套的整批统计，避免一次查询立即淘汰同批结果。
 const DECK_STATS_CACHE_MAX: usize = 256;
-/// 卡组码指纹记忆化上限（TS `FINGERPRINT_CACHE_MAX`）。
+/// 卡组码指纹记忆化上限。
 const FINGERPRINT_CACHE_MAX: usize = 4096;
 /// 仅存稳定键，不保留重型记录。断档或批量改写在同次查询中退回首页快照。
 const MATCH_CHANGES_MAX: usize = 256;
@@ -144,14 +129,13 @@ pub enum MatchStoreError {
     /// 这是**永久失败**：重试无意义，见 `super::pending::is_permanent_match_write_error`。
     #[error("invalid match record")]
     InvalidRecord,
-    /// 磁盘可能还有内存里没有、也没有备份的历史，`clear_all` 拒绝执行
-    /// （TS `MATCH_STORE_UNPROTECTED`）。
+    /// 磁盘可能还有内存里没有、也没有备份的历史，`clear_all` 拒绝执行。
     #[error("match-store-unprotected: snapshot could not be read or backed up")]
     Unprotected,
     /// 底层文件操作失败（磁盘满 / 权限 / WAL 写失败）：**可重试**。
     #[error(transparent)]
     Fs(#[from] FsError),
-    /// 上次「清除战绩」中断后的还原还没做完（A3-03）：待还原的文件下次重试会被副本覆盖，
+    /// 上次「清除战绩」中断后的还原还没做完：待还原的文件下次重试会被副本覆盖，
     /// 本会话往里写的东西会丢，所以拒写——**可重试**（每次写入先重试还原，成功即放行）。
     #[error("clear-recovery pending: {0}")]
     RecoveryPending(String),
@@ -173,7 +157,7 @@ impl MatchStoreError {
     }
 }
 
-/// 导出用的活动集快照 + 归档读取范围（IR2-H-11，[`MatchStore::export_snapshot`]）。
+/// 导出用的活动集快照 + 归档读取范围（[`MatchStore::export_snapshot`]）。
 ///
 /// 不借用存储：调用方在 matches 锁内取到它就放锁，[`Self::into_csv_records`] 在锁外读归档、
 /// 反序列化、去重。
@@ -246,7 +230,7 @@ fn merge_archive_before_active(
     out.into_iter().map(|(_, record)| record).collect()
 }
 
-/// 一套卡组的战绩（`get-deck-stats` IPC）：契约类型，定义在 `hm_contract::ipc`（IR2-C-05），这里保留旧路径。
+/// 一套卡组的战绩（`get-deck-stats` IPC）：契约类型，定义在 `hm_contract::ipc`，这里保留旧路径。
 pub use hm_contract::ipc::DeckStats;
 
 /// [`MatchStore::open`] 的可选参数（TS 的 `opts` + 金标注入点）。
@@ -259,7 +243,7 @@ pub struct MatchStoreOptions {
     /// 本地时区（月份键、CSV、今日战绩）。
     pub tz: LocalTz,
     /// 卡组码 → 牌表指纹。缺省 [`NoDeckFingerprint`]（按码原文聚合）；生产注入
-    /// [`super::CoreDeckFingerprint`]（`hm-app` 的 `Stores::open`，CR-24）。
+    /// [`super::CoreDeckFingerprint`]（`hm-app` 的 `Stores::open`）。
     pub fingerprint: Option<Arc<dyn DeckFingerprint>>,
 }
 
@@ -281,7 +265,7 @@ pub struct ClearOptions<'a> {
     pub catchup_cleared_matches: Option<&'a super::CatchupClearBoundary>,
 }
 
-/// WAL 行（TS `MatchWalOp`）。
+/// WAL 行。
 #[derive(Debug, Clone)]
 enum WalOp {
     Append(Box<MatchRecord>),
@@ -348,7 +332,7 @@ impl WalOp {
     }
 }
 
-/// 归档缓存里的一条（B4-02）：**轻量投影** + 稳定键 + 文件位置。
+/// 归档缓存里的一条：**轻量投影** + 稳定键 + 文件位置。
 ///
 /// 旧缓存常驻整条记录（出牌 / 时间轴，1 万条约 300 MB）；这里只留筛选 / 汇总要用的列，
 /// 分页结果页的整条记录按 `offset` / `len` 从文件回读。
@@ -380,7 +364,7 @@ struct ArchiveCache {
     size: u64,
     /// 按 ts 升序（稳定排序：同 ts 保持文件顺序）。
     entries: Vec<ArchiveEntry>,
-    /// 键 → 保留的那一条的下标（归档内同键多次时留最后一条，B4-04②）。
+    /// 键 → 保留的那一条的下标（归档内同键多次时留最后一条）。
     kept: std::collections::HashMap<String, usize>,
 }
 
@@ -438,7 +422,7 @@ impl ArchiveCache {
         )
     }
 
-    /// 追加写成功后的增量更新（B4-02）。
+    /// 追加写成功后的增量更新。
     fn extend(&mut self, records: Vec<(MatchRecord, String)>, placed: &ArchiveAppend) {
         let last_ts = self.entries.last().map(|e| e.lite.ts);
         let mut sorted = true;
@@ -481,14 +465,14 @@ fn lite_record(mut record: MatchRecord) -> MatchRecord {
     record
 }
 
-/// 按对局时刻把一条记录插进活动集（IR2-I-09）：放在最后一条 `ts <= rec.ts` 的记录之后。
+/// 按对局时刻把一条记录插进活动集：放在最后一条 `ts <= rec.ts` 的记录之后。
 ///
 /// 活动集约定时间升序（分页从尾部倒取、滚动归档从头部淘汰）。旧实现一律 `push`：落库失败进重试
 /// 队列的 20:00 那局在 20:30 重投成功时排到了 20:20 那局之后，战绩表把它显示成最新一局，滚动归档
 /// 也按插入序淘汰。从尾部往回找——实时对局几乎总是最新的，一步就停；同刻的记录保持先来后到。
 /// 对旧版本留下的乱序数组同样有确定结果（重放与实时写入走同一条规则，顺序一致）。
 ///
-/// 返回插入的下标（M-09：活动集键记忆据此同步，[`KeyEdit::Inserted`]）。
+/// 返回插入的下标（活动集键记忆据此同步，[`KeyEdit::Inserted`]）。
 fn insert_by_ts(records: &mut Vec<MatchRecord>, rec: MatchRecord) -> usize {
     let at = records
         .iter()
@@ -498,7 +482,7 @@ fn insert_by_ts(records: &mut Vec<MatchRecord>, rec: MatchRecord) -> usize {
     at
 }
 
-/// 用 `rec` 顶替第 `index` 条（IR2-I-09，WAL 重放的整条覆盖）：时刻没变原位替换；变了就挪到新时刻的
+/// 用 `rec` 顶替第 `index` 条（WAL 重放的整条覆盖）：时刻没变原位替换；变了就挪到新时刻的
 /// 位置，免得活动集的时间升序被一条改过时刻的记录打破。
 fn replace_keeping_ts_order(records: &mut Vec<MatchRecord>, index: usize, rec: MatchRecord) {
     if records[index].ts == rec.ts {
@@ -644,7 +628,7 @@ fn identity_diff_fields(old: &MatchRecord, new: &MatchRecord) -> Vec<&'static st
     out
 }
 
-/// 卡组战绩的整数化投影（IR2-H-02）：按修订号建一次（O(活动集)，每个卡组码只解一次指纹），
+/// 卡组战绩的整数化投影：按修订号建一次（O(活动集)，每个卡组码只解一次指纹），
 /// 之后每套卡组的统计只剩整数比较。
 ///
 /// 卡组库 200 套 × 活动集 2000 条：旧实现每套卡组一次 IPC、每次都在 matches 锁内全扫活动集，
@@ -770,7 +754,7 @@ impl DeckStatsIndex {
     }
 }
 
-/// 范围里的一条：活动集下标或归档缓存下标（按引用筛选，只有结果页才克隆，B4-02）。
+/// 范围里的一条：活动集下标或归档缓存下标（按引用筛选，只有结果页才克隆）。
 #[derive(Debug, Clone, Copy)]
 enum Slot {
     Active(usize),
@@ -787,7 +771,7 @@ fn summary_cache_key(filter: Option<&MatchFilter>, include_archived: bool) -> St
     )
 }
 
-/// 活动集去重键的内存记忆（M-09 / NEW-r13-host-02）：与 [`MatchStore::records`] 逐下标对齐的
+/// 活动集去重键的内存记忆：与 [`MatchStore::records`] 逐下标对齐的
 /// [`match_record_key`]。
 ///
 /// 旧实现每次「含归档」的范围（摘要 / 回包 / 分页 / 对阵矩阵 / 归档行查找）都为活动集逐条现算键：无
@@ -847,24 +831,24 @@ pub struct MatchStore {
     snapshot_unprotected: bool,
     ambiguous_wal: bool,
     issue_list: Vec<StoreIssue>,
-    /// issues 每变一次 +1（hm-app 据此发布快照，B4-02）。
+    /// issues 每变一次 +1（hm-app 据此发布快照）。
     issue_rev: u64,
     revision: u64,
     changes: VecDeque<MatchChange>,
     change_floor: u64,
     summary_cache: IndexMap<String, MatchSummary>,
-    /// `summary_reply()` 的回包缓存（M-09，NEW-w2-deck-matches-02）：键 = 数据代次 + 范围 + 筛选（范围 / 筛选
+    /// `summary_reply()` 的回包缓存：键 = 数据代次 + 范围 + 筛选（范围 / 筛选
     /// 与 `summary_cache` 同一个键，[`summary_cache_key`]），与摘要本体缓存一起在 [`MatchStore::bump_revision`]
     /// 作废。旧实现每次取都对全范围现算逐局序列，且整段在 matches 锁内。
     summary_reply_cache: IndexMap<String, MatchSummary>,
     /// 回包真正派生过几次（回归测试：同一修订内同一范围 / 筛选只派生一次）
     summary_reply_builds: u64,
     deck_stats_cache: IndexMap<String, DeckStats>,
-    /// 卡组战绩的整数化投影（IR2-H-02）：按修订号建一次，[`MatchStore::bump_revision`] 作废
+    /// 卡组战绩的整数化投影：按修订号建一次，[`MatchStore::bump_revision`] 作废
     deck_stats_index: Option<DeckStatsIndex>,
     /// 投影真正建过几次（回归测试：一次修订内 200 套卡组只建一次）
     deck_stats_index_builds: u64,
-    /// 活动集去重键的内存记忆（M-09，[`ActiveKeys`]）：`None` = 还没建或已作废，用到时现建。
+    /// 活动集去重键的内存记忆（[`ActiveKeys`]）：`None` = 还没建或已作废，用到时现建。
     active_keys: Option<ActiveKeys>,
     /// 记忆真正现建过几次（回归测试：落库 / 滚动 / 改笔记之后不重建）
     active_keys_builds: u64,
@@ -877,16 +861,16 @@ pub struct MatchStore {
     tz: LocalTz,
     /// 最近一次 `clear_all` 走到的事务步骤（TS `lastClearSteps`，供 UI 展示）。
     pub last_clear_steps: Vec<String>,
-    /// 最近一次 `clear_all` 的失败原因（TS `lastClearError`）。
+    /// 最近一次 `clear_all` 的失败原因。
     pub last_clear_error: Option<String>,
-    /// 清空中断后的还原未完成（A3-03）：`Some(原因)` 时拒写，每次写入先重试还原。
+    /// 清空中断后的还原未完成：`Some(原因)` 时拒写，每次写入先重试还原。
     recovery_blocked: Option<String>,
     /// 上一次重试还原的时刻（节流，免得每个内存帧的补录都去读一遍副本；单调时钟）。
     recovery_retry_at: Option<std::time::Instant>,
-    /// WAL 累计到这么多条才压缩（IR-C-16：压缩失败后退避 [`MAX_WAL_OPS`] 次写操作再试，
+    /// WAL 累计到这么多条才压缩（压缩失败后退避 [`MAX_WAL_OPS`] 次写操作再试，
     /// 不再每一局都整份序列化 + 失败写一遍）。成功即回到 [`MAX_WAL_OPS`]。
     next_compact_at: usize,
-    /// 测试用：`clear_all` 成功后跳过全部清理（模拟删 journal / 删副本失败，C3-03）。
+    /// 测试用：`clear_all` 成功后跳过全部清理（模拟删 journal / 删副本失败）。
     #[cfg(test)]
     skip_clear_cleanup_for_test: bool,
     #[cfg(test)]
@@ -902,7 +886,7 @@ const RECOVERY_RETRY_MIN: std::time::Duration = std::time::Duration::from_secs(1
 /// 没有它的索引按缺失处理、从归档重建一次。不进 [`MatchArchiveIndex`]（金标与 IPC 的形状不变）。
 const ARCHIVE_INDEX_ONLY_FLAG: &str = "archiveOnly";
 
-/// `clearAll` 的事务日志（TS `MatchClearJournal`）。
+/// `clearAll` 的事务日志。
 ///
 /// 多出的键一律不认：四个副本路径都是可选的，宽松解析会把别的写法读成「没有副本」，
 /// 回滚什么都不还原却报成功，所以认不出就走损坏分支（[`MatchStore::recover_interrupted_clear`]）。
@@ -942,9 +926,9 @@ impl ClearJournal {
 
 /// journal 阶段：事务进行中（启动时见到即回滚）。
 const CLEAR_PHASE_MUTATING: &str = "mutating";
-/// journal 阶段：已提交、只剩清理（启动时见到只删残留，C3-03）。
+/// journal 阶段：已提交、只剩清理（启动时见到只删残留）。
 const CLEAR_PHASE_COMMITTED: &str = "committed";
-/// journal 阶段：中断 / 失败的清空已全部回滚、只剩清理（IR-G-03）。启动时见到与 committed 同样
+/// journal 阶段：中断 / 失败的清空已全部回滚、只剩清理。启动时见到与 committed 同样
 /// 只删残留、绝不再回滚。
 const CLEAR_PHASE_ROLLED_BACK: &str = "rolled-back";
 
@@ -987,9 +971,9 @@ enum ClearRestoreError {
     },
 }
 
-/// 读后直写，避免 `copy` 在部分平台 / mock 下走 rename 撞上 WAL 故障注入（TS `restoreFileFromBackup`）。
+/// 读后直写，避免 `copy` 在部分平台 / mock 下走 rename 撞上 WAL 故障注入。
 ///
-/// 没有副本（未登记或已不存在）视为无事可做；读副本或写回失败返回 `Err`（TD-11：不再吞掉）。
+/// 没有副本（未登记或已不存在）视为无事可做；读副本或写回失败返回 `Err`（不再吞掉）。
 fn restore_file_from_backup(
     dest: &Path,
     backup: Option<&PathBuf>,
@@ -1082,7 +1066,7 @@ impl MatchStore {
         store.recover_interrupted_clear();
         // WAL 只读这一遍，而且要在快照清洗之前：认不出的检查点让整份日志不可用，快照与 WAL 原件都是恢复证据。
         let wal = store.load_wal();
-        // L-27：清理上次崩溃遗留的原子写临时文件（只清本文件、非本进程、超龄的）
+        // 清理上次崩溃遗留的原子写临时文件（只清本文件、非本进程、超龄的）
         let dir = parent_dir(file);
         let base = base_name(file);
         let _ = cleanup_stale_temp_files(
@@ -1093,7 +1077,7 @@ impl MatchStore {
             },
         );
         // 根不是数组（{} / null / 半截 JSON）时回退空数组并备份坏文件；
-        // 元素级损坏（D-02）先复制备份、再用清洗结果重写原文件，并向状态页透出。
+        // 元素级损坏先复制备份、再用清洗结果重写原文件，并向状态页透出。
         let read = read_json_array_safe(
             file,
             &ArrayReadOptions {
@@ -1126,7 +1110,7 @@ impl MatchStore {
                     }
                 }
                 JsonCorruptKind::Encoding => {
-                    // CR-31：非法 UTF-8 已有损读入、原始字节已复制留底 → 正常运行；
+                    // 非法 UTF-8 已有损读入、原始字节已复制留底 → 正常运行；
                     // 留底失败时本次启动只追加 WAL（下面同时置 unprotected）。
                     if info.backup.is_none() {
                         store.snapshot_load_failed = true;
@@ -1154,17 +1138,17 @@ impl MatchStore {
         if let Some(wal) = wal {
             store.replay_wal(wal);
         }
-        // IR2-I-09：活动集按对局时刻升序（分页从尾部倒取、滚动归档从头部淘汰）；快照不是这个顺序（手改过）
+        // 活动集按对局时刻升序（分页从尾部倒取、滚动归档从头部淘汰）；快照不是这个顺序（手改过）
         // 就在这里稳定排序一次（同刻保持原相对顺序；已有序时不动），下一次压缩落盘。
         if !store.records.is_sorted_by_key(|r| r.ts) {
             store.records.sort_by_key(|r| r.ts);
         }
-        // M-09：快照读入 / WAL 重放 / 排序都不维护活动集键记忆（也不经 bump_revision），开档裁剪之前统一
+        // 快照读入 / WAL 重放 / 排序都不维护活动集键记忆（也不经 bump_revision），开档裁剪之前统一
         // 从「没有记忆」起（裁剪按需现算被裁那几条的键），第一次用到时再建
         store.active_keys = None;
         // 超出上限（上次归档失败 / 手改的快照）：读入后先归档、再压缩快照，
         // 让磁盘立刻反映裁剪结果，避免下次启动重复归档同一批。
-        // A3-03：还原未完成时归档 / 快照可能下次被副本覆盖，先不动；WAL 认不出时原件一律不动
+        // 还原未完成时归档 / 快照可能下次被副本覆盖，先不动；WAL 认不出时原件一律不动
         if store.recovery_blocked.is_none()
             && !store.ambiguous_wal
             && store.trim_to_cap(true)
@@ -1216,25 +1200,25 @@ impl MatchStore {
     }
 
     /// 内容修订号：任何一次写入（追加 / 合并 / 补录 / 笔记 / 回填 / 清空 / 归档滚动）都 +1。
-    /// hm-app 的派生视图（对阵矩阵，IR2-H-05）据此记忆化。
+    /// hm-app 的派生视图（对阵矩阵）据此记忆化。
     #[must_use]
     pub fn revision(&self) -> u64 {
         self.revision
     }
 
-    /// issues 的变更计数：没变就不必再克隆（hm-app 的存档问题快照据此发布，B4-02）。
+    /// issues 的变更计数：没变就不必再克隆（hm-app 的存档问题快照据此发布）。
     #[must_use]
     pub fn issues_revision(&self) -> u64 {
         self.issue_rev
     }
 
-    /// 活动集只读借用（不复制；投影型调用方在锁内只取要的列，B4-02）。
+    /// 活动集只读借用（不复制；投影型调用方在锁内只取要的列）。
     #[must_use]
     pub fn records(&self) -> &[MatchRecord] {
         &self.records
     }
 
-    /// 本次启动以来的存档问题（TS `issues()`）：损坏已备份 / 读失败 / 归档失败 / 落盘失败。
+    /// 本次启动以来的存档问题：损坏已备份 / 读失败 / 归档失败 / 落盘失败。
     #[must_use]
     pub fn issues(&self) -> Vec<StoreIssue> {
         self.issue_list.clone()
@@ -1280,7 +1264,7 @@ impl MatchStore {
         self.summary_reply_cache.clear();
         self.deck_stats_cache.clear();
         self.deck_stats_index = None;
-        // M-09：活动集键记忆——本次写入已在写入点同步（sync_active_keys）的跟到新代次，没同步的整份作废
+        // 活动集键记忆——本次写入已在写入点同步（sync_active_keys）的跟到新代次，没同步的整份作废
         // （下次用到时现建：漏了同步的写入点只会慢一次，不会拿旧键去重）
         let rev = self.revision;
         self.active_keys = self
@@ -1308,7 +1292,7 @@ impl MatchStore {
         (keys.len() <= MATCH_DELTA_KEYS_MAX).then_some(keys)
     }
 
-    /// 活动集键记忆（M-09，[`ActiveKeys`]）：代次与条数都对得上才算数，否则 `None`（调用方现算或现建）。
+    /// 活动集键记忆（[`ActiveKeys`]）：代次与条数都对得上才算数，否则 `None`（调用方现算或现建）。
     ///
     /// 单元测试构建里每次都与全量重算逐条对拍——store 的全部用例因此都兼作「增量维护 = 全量重算」的检查。
     fn live_active_keys(&self) -> Option<&[String]> {
@@ -1351,7 +1335,7 @@ impl MatchStore {
         }
     }
 
-    /// 写入点同步活动集键记忆（M-09）：紧跟在改 `records` 之后、[`MatchStore::bump_revision`] 之前调用。
+    /// 写入点同步活动集键记忆：紧跟在改 `records` 之后、[`MatchStore::bump_revision`] 之前调用。
     ///
     /// 记忆不在、或不是对齐到本代次的（条数按 `edit` 倒推改动前也要对得上）就丢掉，下次现建；只有新进来 /
     /// 换掉的那一条要算键（新局都带 `sourceKey`，就是拼一个字符串）。
@@ -1388,7 +1372,7 @@ impl MatchStore {
         memo.synced = true;
     }
 
-    /// 活动集里第一条命中 `key` 的下标（[`record_matches_key`] 口径；键取自记忆，M-09）。
+    /// 活动集里第一条命中 `key` 的下标（[`record_matches_key`] 口径；键取自记忆）。
     fn active_position(&mut self, key: &str) -> Option<usize> {
         self.ensure_active_keys();
         let keys = self.active_keys_view();
@@ -1410,16 +1394,16 @@ impl MatchStore {
 
     /* ─────────────────────────── 归档可查（D4） ─────────────────────────── */
 
-    /// 归档按月聚合索引（TS `archiveIndex()`）。
+    /// 归档按月聚合索引。
     ///
     /// 盘上与内存索引只描述归档自身；本次返回时用轻量缓存扣除活动集中的同键记录。
     /// 未变的活动集复用同文件保存的查询签名与结果；签名不符才初始化归档缓存。
     /// 缓存就绪后只查询至多 2000 个活动键，活动集变化不重读归档。
-    /// 滚动归档由 [`MatchStore::trim_to_cap`] 增量更新索引与缓存（B4-02）。
+    /// 滚动归档由 [`MatchStore::trim_to_cap`] 增量更新索引与缓存。
     ///
-    /// B4-01：归档**读失败**时不建索引、不写盘、不缓存（旧实现按「0 条」建索引并落盘，
+    /// 归档**读失败**时不建索引、不写盘、不缓存（旧实现按「0 条」建索引并落盘，
     /// 恢复可读后因 size 未变一直命中「归档 0 局」），返回盘上最后一份索引（没有就空），
-    /// 并记一条 `read-error`（`detail` 以 `archive` 开头）。stat 失败同样处理（TD-E-132）。
+    /// 并记一条 `read-error`（`detail` 以 `archive` 开头）。stat 失败同样处理。
     pub fn archive_index(&mut self) -> MatchArchiveIndex {
         let size = match archive_size(&self.archive_file) {
             Ok(size) => size,
@@ -1552,7 +1536,7 @@ impl MatchStore {
 
     /// 索引只是加速件，写不进去不影响本次查询（记一条 persist-failed）。
     ///
-    /// 不 fsync（TD-E-198）：它能从归档重建——掉电后读到旧版、半截或认不出的内容，都按缺失或 `size`
+    /// 不 fsync：它能从归档重建——掉电后读到旧版、半截或认不出的内容，都按缺失或 `size`
     /// 指纹不符处理，下次查询重建；rename 仍是原子的。
     fn persist_archive_index(&mut self, index: &CachedArchiveIndex) {
         let index_file = match_archive_index_path(&self.archive_file);
@@ -1584,7 +1568,7 @@ impl MatchStore {
         self.archive_index().total
     }
 
-    /// 归档按月胜负（TS `archiveMonths()`）。生产经 `get-archive-summary` 的回包取，这里给单测、集成测试
+    /// 归档按月胜负。生产经 `get-archive-summary` 的回包取，这里给单测、集成测试
     /// （`matches_volume`）与金标对拍用。
     #[cfg(any(test, feature = "test-support"))]
     pub fn archive_months(&mut self) -> IndexMap<String, MatchSummaryBucket> {
@@ -1593,7 +1577,7 @@ impl MatchStore {
 
     /// 确保归档轻量缓存与当前文件一致；按 size 记忆化（TS `archiveRecords()` 的读取段）。
     ///
-    /// 读失败（含 stat 失败）返回 `false`（B4-01）：**不缓存**、记 issue，调用方按「这一次拿不到归档」处理。
+    /// 读失败（含 stat 失败）返回 `false`：**不缓存**、记 issue，调用方按「这一次拿不到归档」处理。
     fn ensure_archive_cache(&mut self) -> bool {
         let size = match archive_size(&self.archive_file) {
             Ok(size) => size,
@@ -1654,12 +1638,12 @@ impl MatchStore {
         }
     }
 
-    /// 范围（TS `recordsInScope`）：归档（按 ts 升序）+ 活动集，**只给下标**（B4-02）。
+    /// 范围：归档（按 ts 升序）+ 活动集，**只给下标**。
     ///
-    /// 去重（B4-04②）：同一局同时在活动集与归档时（恢复旧备份 / 「归档已写、Trim WAL 未写」
+    /// 去重：同一局同时在活动集与归档时（恢复旧备份 / 「归档已写、Trim WAL 未写」
     /// 的崩溃窗口）以活动集为准；归档内同键多次只留最后一条。
     ///
-    /// M-09（NEW-r13-host-02）：活动集的键取自内存记忆（[`ActiveKeys`]）。旧实现每次调用都为活动集逐条现算
+    /// 活动集的键取自内存记忆（[`ActiveKeys`]）。旧实现每次调用都为活动集逐条现算
     /// [`match_record_key`]，无 `sourceKey` 的旧记录每条一次 JSON + SHA-256（2000 条约 245 ms）——每次落库后、
     /// 每个新筛选、每次 `page(含归档)` / `archetype_matrix(含归档)` / 归档行查找都再付一遍。
     fn scope(&mut self, include_archived: bool) -> Vec<Slot> {
@@ -1718,8 +1702,8 @@ impl MatchStore {
         }
     }
 
-    /// 游标命中（TS `recordMatchesKey`）；归档一侧用预存的键，活动集一侧用 `active_keys`（与 `records`
-    /// 逐下标对齐，[`MatchStore::active_keys_view`]；M-09）——缺这一下标时退回现算。
+    /// 游标命中；归档一侧用预存的键，活动集一侧用 `active_keys`（与 `records`
+    /// 逐下标对齐，[`MatchStore::active_keys_view`]）——缺这一下标时退回现算。
     fn slot_matches_key(&self, slot: Slot, key: &str, active_keys: &[String]) -> bool {
         match slot {
             Slot::Active(i) => match active_keys.get(i) {
@@ -1764,12 +1748,12 @@ impl MatchStore {
     }
 
     /// 按需含归档的全量记录（TS `allRecords`；去重口径同 [`MatchStore::page_view`]）。生产的 CSV / 导出
-    /// 已全部改走 [`MatchStore::export_snapshot`]（IR2-H-11）；这里留给单测、集成测试（`matches_volume`）
+    /// 已全部改走 [`MatchStore::export_snapshot`]；这里留给单测、集成测试（`matches_volume`）
     /// 与 hm-app 的测试当「锁内全量」对拍基准，跨 crate 的测试经 `test-support` 特性取。
     ///
-    /// 要整条记录，归档部分现读一遍（不进缓存）；读失败时只给活动集并记 issue（B4-01）。
+    /// 要整条记录，归档部分现读一遍（不进缓存）；读失败时只给活动集并记 issue。
     /// 调用方持着 matches 锁时整段都在锁内——导出这类重活改走 [`MatchStore::export_snapshot`]
-    /// （IR2-H-11：锁内只克隆活动集，归档读取 / 反序列化 / 去重在锁外）。
+    /// （锁内只克隆活动集，归档读取 / 反序列化 / 去重在锁外）。
     #[cfg(any(test, feature = "test-support"))]
     pub fn all_records(&mut self, include_archived: bool) -> Vec<MatchRecord> {
         let (records, archive_error) = self
@@ -1781,7 +1765,7 @@ impl MatchStore {
         records
     }
 
-    /// 导出用的锁内快照（IR2-H-11）：只克隆活动集，并捕获归档读句柄与此刻的字节数。
+    /// 导出用的锁内快照：只克隆活动集，并捕获归档读句柄与此刻的字节数。
     ///
     /// 旧实现 CSV 导出（含归档）整段在 matches 锁内：整读归档（1 万条约 60 MB）→ 逐行反序列化 →
     /// 去重 → 生成 CSV，期间落库、局末查表、分页 / 汇总全部排队。快照是独立的值（不借用存储），
@@ -1804,7 +1788,7 @@ impl MatchStore {
         }
     }
 
-    /// 锁外读归档的结果回写（IR2-H-11；与 [`MatchStore::export_snapshot`] 配对）：读失败记
+    /// 锁外读归档的结果回写（与 [`MatchStore::export_snapshot`] 配对）：读失败记
     /// 归档读失败的 issue（`ReadError`，detail 以 `archive` 起头），成功清掉旧的那条。
     pub fn note_export_archive_read(&mut self, error: Option<&std::io::Error>) {
         match error {
@@ -1910,9 +1894,9 @@ impl MatchStore {
         }
     }
 
-    /// 汇总统计（TS `summary()`）。
+    /// 汇总统计。
     ///
-    /// IR-H2-04：顶层胜负（`w` / `l` / `tied` / `total`）、`months`、`byCoin`、`byDuration`、
+    /// 顶层胜负（`w` / `l` / `tied` / `total`）、`months`、`byCoin`、`byDuration`、
     /// `byClass` / `vsClass` 与 `streak` 只统计**非战棋**局；战棋局只进 `bg` / `bgDuo`。
     /// 筛选范围内的全部局数 = `total + bg.games + bgDuo.games`（`firstTs` / `lastTs` 仍覆盖全部）。
     ///
@@ -1952,15 +1936,15 @@ impl MatchStore {
         out
     }
 
-    /// `get-match-summary` 的回包（WASM 批 2，M-06「摘要为唯一口径」）：[`MatchStore::summary`] 本体 + 宿主
+    /// `get-match-summary` 的回包（M-06「摘要为唯一口径」）：[`MatchStore::summary`] 本体 + 宿主
     /// 派生的展示投影（[`super::view::attach_summary_views`]：分享图数字、段位折线、MMR 曲线、月度趋势、
     /// 筛选下拉选项、只有战棋局时的战棋四格）。
     ///
     /// 本体照旧按筛选键缓存（金标只比本体）；逐局序列按同一个范围、同一个筛选（含「结果」筛选；主播模式下
-    /// 也按对手名筛，与摘要本体同口径——TS 旧 `filteredMatches` 在主播模式下跳过对手名筛选，M-13）派生——
+    /// 也按对手名筛，与摘要本体同口径——TS 旧 `filteredMatches` 在主播模式下跳过对手名筛选）派生——
     /// 范围是全量（「含归档」时连归档），不再只看渲染层已加载的页。
     ///
-    /// M-09：整份回包按「数据代次 + 范围 + 筛选」缓存（`summary_reply_cache`），与摘要本体缓存同时作废
+    /// 整份回包按「数据代次 + 范围 + 筛选」缓存（`summary_reply_cache`），与摘要本体缓存同时作废
     /// （`bump_revision`：落库 / 改笔记 / 补写 / 回填 / 清除）。翻页、切回同一筛选、重进战绩页
     /// 不再在 matches 锁内重扫全范围；只有每局落库后的第一次取要现算（与摘要本体同一时机）。
     pub fn summary_reply(
@@ -2018,7 +2002,7 @@ impl MatchStore {
         fp
     }
 
-    /// `slots`：[`MatchStore::scope`] 取好的范围（B4-02：按下标取范围、按引用汇总，旧实现先深拷贝整个范围）。
+    /// `slots`：[`MatchStore::scope`] 取好的范围（按下标取范围、按引用汇总，旧实现先深拷贝整个范围）。
     fn compute_summary(
         &mut self,
         slots: &[Slot],
@@ -2068,7 +2052,7 @@ impl MatchStore {
                 place_sum: 0,
                 top4: 0,
                 top1: 0,
-                // R-18：名次墙（索引 0..7 = 第 1..8 名）与其余 bg 字段同口径
+                // 名次墙（索引 0..7 = 第 1..8 名）与其余 bg 字段同口径
                 places: vec![0; 8],
                 heroes: IndexMap::new(),
                 top2: None,
@@ -2092,7 +2076,7 @@ impl MatchStore {
             bar_rows: None,
             bg_stats: None,
         };
-        // WP-4B（F1-02）：留牌统计与其余汇总同一遍筛选
+        // 留牌统计与其余汇总同一遍筛选
         let mut mulligan_scope: Vec<&MatchRecord> = Vec::new();
         let mut game_types: Vec<String> = Vec::new();
         let mut my_classes: Vec<String> = Vec::new();
@@ -2131,7 +2115,7 @@ impl MatchStore {
             // 日期范围照常覆盖全部筛选后的记录：分享图的战棋块与胜负块同一时间段
             out.first_ts = Some(out.first_ts.map_or(record.ts, |v| v.min(record.ts)));
             out.last_ts = Some(out.last_ts.map_or(record.ts, |v| v.max(record.ts)));
-            // IR-H2-04：战棋局没有我方 / 对手职业，`result` 又是「前四记 WON」——旧实现把它们一律记进
+            // 战棋局没有我方 / 对手职业，`result` 又是「前四记 WON」——旧实现把它们一律记进
             // `_`（界面叫「未知」），分职业 / 对阵职业各多一行「未知 2-1」，按时长也混进前四率；
             // 总胜负 / 场次 / 月份 / 连胜同样把「前四」当胜。用户拍板：战棋从总胜负里拆出来——
             // 总胜负、场次、月份、先后手、按时长、分职业 / 对阵职业、连胜只统计非战棋局；
@@ -2177,7 +2161,7 @@ impl MatchStore {
                 );
                 continue;
             }
-            // B3-11：Duo（4 队、名次 1–4）与单人分桶，前四率 / 场均名次不再混算
+            // Duo（4 队、名次 1–4）与单人分桶，前四率 / 场均名次不再混算
             let duo = hm_core::game_type::is_battlegrounds_duo(record.game_type.as_deref());
             let slots: i64 = if duo { 4 } else { 8 };
             let bucket = if duo {
@@ -2215,7 +2199,7 @@ impl MatchStore {
                 }
             }
             if let Some(hero_id) = record.bg_hero_card_id.as_deref().filter(|s| !s.is_empty()) {
-                // B3-10：战绩存原 id（含皮肤），按英雄聚合时归一到基础英雄，同一英雄不因皮肤拆桶
+                // 战绩存原 id（含皮肤），按英雄聚合时归一到基础英雄，同一英雄不因皮肤拆桶
                 let hero_id = hm_core::bg::hero_picks::bg_hero_base_id(hero_id);
                 let bucket = match out.bg_duo.as_mut() {
                     Some(duo_bucket) if duo => duo_bucket,
@@ -2233,7 +2217,7 @@ impl MatchStore {
                         place_sum: 0,
                         top4: 0,
                         top1: 0,
-                        // IR-B-06：Duo 英雄表按前二判胜
+                        // Duo 英雄表按前二判胜
                         top2: duo.then_some(0),
                     }
                 });
@@ -2274,7 +2258,7 @@ impl MatchStore {
             opp_classes,
         };
         // 结果筛选只影响列表 / 汇总，不能删除中间败局后伪造连续胜负。
-        // IR-H2-04：连胜 / 连败与总胜负同口径，只数非战棋局（战棋「前四」不算胜，也不打断构筑连胜）
+        // 连胜 / 连败与总胜负同口径，只数非战棋局（战棋「前四」不算胜，也不打断构筑连胜）
         let streak_filter = filter.map(MatchFilter::without_result);
         let mut newest: Vec<&MatchRecord> = scope
             .iter()
@@ -2288,12 +2272,12 @@ impl MatchStore {
         out
     }
 
-    /// 一套卡组的战绩（TS `deckStats`）。
+    /// 一套卡组的战绩。
     ///
     /// 给了 `deck_name` 就按「同名 ∪ 同牌表」聚合：只按牌表指纹匹配意味着换一张牌统计就归零，
     /// 而玩家心里那套牌是跨小改动连续的。名字为空（竞技场、未命名卡组）时退回纯牌表匹配。
     ///
-    /// 战棋 / 佣兵记录一律不算（IR2-I-01，[`hm_core::game_type::is_deckless_type`]）：旧版本在
+    /// 战棋 / 佣兵记录一律不算（[`hm_core::game_type::is_deckless_type`]）：旧版本在
     /// 「同一次启动先构筑后战棋」时把上一局的卡组码 / 卡组名照写进了这类记录，盘上格式不动（R2），
     /// 读时排除——否则战棋前四（`WON`）会算进这副构筑卡组的胜负。
     pub fn deck_stats(&mut self, deck_code: &str, deck_name: Option<&str>) -> DeckStats {
@@ -2361,7 +2345,7 @@ impl MatchStore {
         let raw: Vec<Raw> = self
             .records
             .iter()
-            // IR2-I-01：战棋 / 佣兵不用构筑卡组，旧记录里带的码 / 名是上一局构筑残留的
+            // 战棋 / 佣兵不用构筑卡组，旧记录里带的码 / 名是上一局构筑残留的
             .filter(|r| !hm_core::game_type::is_deckless_type(r.game_type.as_deref()))
             .map(|r| {
                 (
@@ -2404,13 +2388,13 @@ impl MatchStore {
 
     /* ─────────────────────────── 写 ─────────────────────────── */
 
-    /// 追加一条战绩；冷启动 catchup 可重复重放，带稳定 `sourceKey` 的记录只接受一次（TS `appendUnique`）。
+    /// 追加一条战绩；冷启动 catchup 可重复重放，带稳定 `sourceKey` 的记录只接受一次。
     ///
     /// 返回 `true` = 这是一条新记录；`false` = 命中已有记录并按重放语义合并。
     ///
     /// # Errors
     /// 记录非法（[`MatchStoreError::InvalidRecord`]）或 WAL 写盘失败。随后的快照压缩失败不算
-    /// （记录已在 WAL 与内存里，改记 `PersistFailed`，IR-C-16）。
+    /// （记录已在 WAL 与内存里，改记 `PersistFailed`）。
     pub fn append_unique(&mut self, rec: &Value) -> Result<bool, MatchStoreError> {
         self.ensure_writable()?;
         let mut clean = sanitize_match_record(rec).ok_or(MatchStoreError::InvalidRecord)?;
@@ -2453,7 +2437,7 @@ impl MatchStore {
             }
         }
         self.append_wal(&WalOp::Append(Box::new(clean.clone())))?;
-        // IR2-I-09：新局按对局时刻插入
+        // 新局按对局时刻插入
         let at = insert_by_ts(&mut self.records, clean);
         self.sync_active_keys(KeyEdit::Inserted(at));
         self.bump_revision(Some(vec![match_record_key(&self.records[at])]));
@@ -2465,20 +2449,20 @@ impl MatchStore {
         Ok(true)
     }
 
-    /// 活动集超出上限时：最旧的记录先追加进归档文件，成功后写 WAL `trim` 并移出内存
-    /// （TS `trimToCap`）。归档失败则本轮不裁剪、不覆盖，并向状态页透出。
+    /// 活动集超出上限时：最旧的记录先追加进归档文件，成功后写 WAL `trim` 并移出内存。
+    /// 归档失败则本轮不裁剪、不覆盖，并向状态页透出。
     ///
-    /// IR-C-07：完整内容已经在归档里的记录不再追加第二份——「归档已写、Trim WAL 未写」的崩溃窗口、或
+    /// 完整内容已经在归档里的记录不再追加第二份——「归档已写、Trim WAL 未写」的崩溃窗口、或
     /// trim 记录写失败之后，下次启动同一批会再滚一次。`check_archive`（开档时）：归档缓存不在就
     /// 读一遍核对（只在开档要裁剪时发生：升级旧数据 / 上次丢了 trim）；运行期只用现成的缓存，
-    /// 不为它整份重读（B4-02）。
+    /// 不为它整份重读。
     fn trim_to_cap(&mut self, check_archive: bool) -> bool {
         if self.records.len() <= MATCH_ACTIVE_RECORDS_MAX {
             return false;
         }
         let overflow = self.records.len() - MATCH_ACTIVE_RECORDS_MAX;
         let evicted: Vec<MatchRecord> = self.records[..overflow].to_vec();
-        // M-09：有记忆就取现成的键（开档裁剪时没有记忆，只现算被裁的这几条）
+        // 有记忆就取现成的键（开档裁剪时没有记忆，只现算被裁的这几条）
         let keys: Vec<String> = match self.live_active_keys() {
             Some(active) => active[..overflow].to_vec(),
             None => evicted.iter().map(match_record_key).collect(),
@@ -2557,7 +2541,7 @@ impl MatchStore {
         }
     }
 
-    /// 滚动归档成功后**增量**更新索引与轻量缓存并写回索引（B4-02）。
+    /// 滚动归档成功后**增量**更新索引与轻量缓存并写回索引。
     ///
     /// 旧实现什么都不更新：size 一变，下一次 `page(不含归档)` 里的 `archived_count()`
     /// 就整份重读归档（1 万条 4–5 s，持 matches 锁）——满 2000 条之后是每局一次。
@@ -2608,7 +2592,7 @@ impl MatchStore {
         let _ = self.archive_index();
     }
 
-    /// 按稳定键取一条整记录：先查活动集，`include_archived` 时再查归档（IR-E-09）。
+    /// 按稳定键取一条整记录：先查活动集，`include_archived` 时再查归档。
     ///
     /// 「含归档」范围里展开的归档行也要能导入对手卡组 / 导出回放——两者只读这一条；旧实现只在
     /// 活动集里找，归档行必然「找不到」。归档一侧与 [`MatchStore::page_view`] 同口径去重（同键留最后一条、
@@ -2627,13 +2611,13 @@ impl MatchStore {
         self.materialize(&[hit]).into_iter().next()
     }
 
-    /// 按稳定键定位并更新笔记（TS `setNote`）；成功返回 `true`。
+    /// 按稳定键定位并更新笔记；成功返回 `true`。
     ///
-    /// 只认活动集：归档是只追加的 JSONL，改不了单条——归档行的笔记在渲染层只读（IR-E-09，
+    /// 只认活动集：归档是只追加的 JSONL，改不了单条——归档行的笔记在渲染层只读（
     /// 分页行带 `archived: true`）。
     ///
     /// # Errors
-    /// WAL 追加失败（压缩失败只记 issue，IR-C-16）。
+    /// WAL 追加失败（压缩失败只记 issue）。
     pub fn set_note(&mut self, key: &str, note: &str) -> Result<bool, MatchStoreError> {
         self.ensure_writable()?;
         let Some(index) = self.active_position(key) else {
@@ -2655,10 +2639,10 @@ impl MatchStore {
         Ok(true)
     }
 
-    /// 只补写缺失的侧车分数（`bgRating` / `rank`）；已有值不覆盖（TS `patchMissingSidecar`）。
+    /// 只补写缺失的侧车分数（`bgRating` / `rank`）；已有值不覆盖。
     ///
     /// # Errors
-    /// WAL 追加失败（压缩失败只记 issue，IR-C-16）。
+    /// WAL 追加失败（压缩失败只记 issue）。
     pub fn patch_missing_sidecar(
         &mut self,
         key: &str,
@@ -2872,7 +2856,7 @@ impl MatchStore {
         Ok(counts)
     }
 
-    /// 「对手原型 × 我的卡组」对阵矩阵（WP-4A / PR-02）：范围与筛选同 [`MatchStore::summary`]，
+    /// 「对手原型 × 我的卡组」对阵矩阵：范围与筛选同 [`MatchStore::summary`]，
     /// 卡组按牌表指纹合并（同 `byDeckList`）；分桶见 [`crate::archetypes::matrix`]。
     pub fn archetype_matrix(
         &mut self,
@@ -2923,7 +2907,7 @@ impl MatchStore {
     }
 
     /// 重放命中已有记录：新字段覆盖旧字段，但保留原 `sourceKey`、用户笔记与
-    /// `ts` / `durationSec`（后两者原记录缺失时才取重放值，CR-02b；TS `mergeReplayInto`）。完整合并结果无变化才不写 WAL
+    /// `ts` / `durationSec`（后两者原记录缺失时才取重放值，TS `mergeReplayInto`）。完整合并结果无变化才不写 WAL
     /// （重复 catchup 不膨胀日志）；「无变化」不看卡库解析的卡名（[`same_record_ignoring_card_names`]，§14.3 第 4 条选 B）。
     fn merge_replay_into(
         &mut self,
@@ -2933,7 +2917,7 @@ impl MatchStore {
         let existing = self.records[index].clone();
         let mut merged = clean.clone();
         merged.source_key = existing.source_key.clone();
-        // CR-02b：时刻以先落库的那条为准（实时记录的 ts / 时长是墙钟直接算的，
+        // 时刻以先落库的那条为准（实时记录的 ts / 时长是墙钟直接算的，
         // 追赶重放只能靠日志时刻折日，错一个时区就会改写正确值）；原记录缺时长才由重放补
         merged.ts = existing.ts;
         if existing.duration_sec > 0 {
@@ -2942,7 +2926,7 @@ impl MatchStore {
         if existing.note.is_some() && clean.note.is_none() {
             merged.note = existing.note.clone();
         }
-        // WP-4A：重放那份没判出原型（或当时没有原型库）时，保留已有的（含离线回填的）
+        // 重放那份没判出原型（或当时没有原型库）时，保留已有的（含离线回填的）
         if existing.opp_archetype.is_some() && clean.opp_archetype.is_none() {
             merged.opp_archetype = existing.opp_archetype.clone();
         }
@@ -2957,7 +2941,7 @@ impl MatchStore {
         if same_record_ignoring_card_names(&existing, &merged) {
             return Ok(());
         }
-        // wp18 S-2：同键重放确有字段不同才会走到这里（相同的上面已返回、不写 WAL）；记下是哪几项（只记字段名）
+        // 同键重放确有字段不同才会走到这里（相同的上面已返回、不写 WAL）；记下是哪几项（只记字段名）
         tracing::info!(
             "[matches] 同键重放与已存记录不同，覆盖写一行 WAL：{}",
             identity_diff_fields(&existing, &merged).join(",")
@@ -2973,7 +2957,7 @@ impl MatchStore {
         Ok(())
     }
 
-    /// 追加一帧 WAL（TS `appendWal`）：`"\n" + JSON + "\n"`，写完即 fsync。
+    /// 追加一帧 WAL：`"\n" + JSON + "\n"`，写完即 fsync。
     fn append_wal(&mut self, op: &WalOp) -> Result<(), MatchStoreError> {
         use std::io::Write;
         let dir = parent_dir(&self.wal_file);
@@ -2995,7 +2979,7 @@ impl MatchStore {
         Ok(())
     }
 
-    /// 写操作之后的压缩（IR-C-16）。本次写入已在 WAL 与内存里：压缩失败（磁盘将满——几 KB 的 WAL 行
+    /// 写操作之后的压缩。本次写入已在 WAL 与内存里：压缩失败（磁盘将满——几 KB 的 WAL 行
     /// 写得进、十几 MB 的快照写不进）不影响它的成功返回，改记 `PersistFailed`（`detail` 为 `compact`，
     /// 系统原因进 `error`），并退避 [`MAX_WAL_OPS`] 次写操作再试。旧实现整体返回 `Err`：宿主把已落库的局放进重试队列、
     /// 跳过侧车补录登记，之后每一局都再整份序列化 + 失败写一遍。
@@ -3027,7 +3011,7 @@ impl MatchStore {
         }
     }
 
-    /// 压缩快照（TS `compact`）。
+    /// 压缩快照。
     ///
     /// # Errors
     /// WAL 追加或原子写失败。
@@ -3075,7 +3059,7 @@ impl MatchStore {
     /// 读 WAL 并逐行解析（开档只读这一遍）。没有 WAL、读失败、有认不出的检查点时返回 `None`：
     /// 读失败与认不出的检查点都置拒写闸门并记 `read-error`，后者原件一字不动。
     fn load_wal(&mut self) -> Option<WalLoad> {
-        // CR-31：按字节读、按字节切行；截在多字节字符中间的尾行只算坏行
+        // 按字节读、按字节切行；截在多字节字符中间的尾行只算坏行
         let bytes = match fs::read(&self.wal_file) {
             Ok(bytes) => bytes,
             Err(error) => {
@@ -3181,7 +3165,7 @@ impl MatchStore {
                     body.as_bytes(),
                     AtomicWriteOptions::durable(),
                 ) {
-                    // C3-12：下次启动再试，但要留痕
+                    // 下次启动再试，但要留痕
                     tracing::warn!("[matches] WAL 坏行剔除重写失败（下次启动再试）：{error}");
                 }
             } else {
@@ -3205,7 +3189,7 @@ impl MatchStore {
                         _ => false,
                     }
                 });
-                // IR2-I-09：与实时写入同一套就位规则，重放后的顺序与写入时一致
+                // 与实时写入同一套就位规则，重放后的顺序与写入时一致
                 match existing {
                     Some(index) => {
                         replace_keeping_ts_order(&mut self.records, index, clean.clone())
@@ -3254,14 +3238,14 @@ impl MatchStore {
 
     /* ─────────────────────────── 清空 ─────────────────────────── */
 
-    /// 启动时收尾上次中断的 `clear_all`（TS `recoverInterruptedClear`）。
+    /// 启动时收尾上次中断的 `clear_all`。
     ///
-    /// TD-11：只有**全部还原成功**才删 journal；任一还原失败则记 [`StoreIssueKind::PersistFailed`]
+    /// 只有**全部还原成功**才删 journal；任一还原失败则记 [`StoreIssueKind::PersistFailed`]
     /// （`detail` 以 `clear-recovery` 开头），并把 journal 改写成只含失败项，下次启动继续重试——
     /// 已还原成功的文件不会再被旧副本覆盖。journal 读不出来（权限 / 占用）同样保留原样、记 issue。
     ///
     /// journal 认不出（非 JSON / 版本或阶段不认识 / 多出的键）：不能据以回滚，改名为 `.corrupt-<ts>`
-    /// 留底并记 [`StoreIssueKind::Corrupt`]；它登记的恢复副本原样留给用户找回（C-Q5 甲）。
+    /// 留底并记 [`StoreIssueKind::Corrupt`]；它登记的恢复副本原样留给用户找回。
     /// 改名失败时原件不动、拒写——本会话再清除一次就会覆盖它。
     ///
     /// 每次调用都从「不拒写」起算，拒写与否只看这一次的结论（写入前的重试也走这里）。
@@ -3275,7 +3259,7 @@ impl MatchStore {
             Ok(text) => text,
             Err(error) => {
                 let failures = [format!("journal: read: {error}")];
-                // 读不出 journal 就不知道哪些文件待还原：一律拒写，等下次重试（A3-03）
+                // 读不出 journal 就不知道哪些文件待还原：一律拒写，等下次重试
                 self.recovery_blocked = Some(failures[0].clone());
                 self.note_clear_recovery_issue(&failures);
                 return;
@@ -3283,7 +3267,7 @@ impl MatchStore {
         };
         let raw = match serde_json::from_str::<ClearJournal>(&text) {
             Ok(raw) if raw.v == 1 && raw.phase == CLEAR_PHASE_MUTATING => raw,
-            // C3-03：已提交的清空只剩清理没做完——删掉残留副本与 journal，绝不回滚；
+            // 已提交的清空只剩清理没做完——删掉残留副本与 journal，绝不回滚；
             // IR-G-03：已回滚完的同理
             Ok(raw)
                 if raw.v == 1
@@ -3325,10 +3309,10 @@ impl MatchStore {
 
     /// 还原收尾：无失败则收成终态并清理；有失败改写成只含失败项（改写失败则原 journal 不动）并记 issue。
     ///
-    /// A3-03：快照 / WAL / 归档还有没还原的，本会话拒写（[`MatchStore::ensure_writable`]）——
+    /// 快照 / WAL / 归档还有没还原的，本会话拒写（[`MatchStore::ensure_writable`]）——
     /// 否则下次重试用清空前副本整份覆盖，会话里新落的局会丢。待重投队列的还原是合并，不必拒写。
     ///
-    /// IR-G-03：全部还原成功时，先把 journal 原子改写成 `rolled-back`，再删恢复副本、最后删 journal。
+    /// 全部还原成功时，先把 journal 原子改写成 `rolled-back`，再删恢复副本、最后删 journal。
     /// 旧实现只删 journal：删不掉（杀软 / 索引器占着刚写的文件）时 journal 仍是 mutating、副本仍在，
     /// 下次启动再回滚一次，本会话新落的局被清空前副本整份覆盖。journal 改写失败时保留副本并拒写，
     /// 只有落盘后的 journal 已不再指向还原成功的旧副本，才允许本会话写新局。
@@ -3375,7 +3359,7 @@ impl MatchStore {
         self.note_clear_recovery_issue(failures);
     }
 
-    /// 已提交 / 已回滚清空的收尾：删恢复副本、再删 journal；删不掉只记日志（C3-03：journal 已是
+    /// 已提交 / 已回滚清空的收尾：删恢复副本、再删 journal；删不掉只记日志（journal 已是
     /// committed / rolled-back，下次启动照样只清理不回滚）。
     /// 刚写完的文件常被杀软 / 索引器短暂占住，所以删除带退避重试。
     fn cleanup_committed_clear(&self, journal_file: &Path, copies: &[PathBuf]) {
@@ -3397,7 +3381,7 @@ impl MatchStore {
         );
     }
 
-    /// 写入前的闸门（A3-03）：清空中断后的还原没做完就先重试；还原成功则从盘上重载后放行，
+    /// 写入前的闸门：清空中断后的还原没做完就先重试；还原成功则从盘上重载后放行，
     /// 否则拒写（上层把这一局放进重试队列，不丢）。重试按 [`RECOVERY_RETRY_MIN`] 节流。
     fn ensure_writable(&mut self) -> Result<(), MatchStoreError> {
         if self.ambiguous_wal {
@@ -3496,7 +3480,7 @@ impl MatchStore {
     }
 
     /// 清空全部对局记录（含 WAL 与归档），连同待重投队列里的清除边界一起提交（见 [`ClearOptions`]），
-    /// 返回删除条数（TS `clearAll`）。
+    /// 返回删除条数。
     ///
     /// 顺序按「保护先于破坏」（规格 §3.1 / M-01）：
     /// 恢复副本 → journal → 归档清空 → 快照写空 → WAL 写空 → 改内存。
@@ -3505,7 +3489,7 @@ impl MatchStore {
     ///
     /// 诊断（`last_clear_*`）先清空再过闸门：闸门拒绝（[`MatchStoreError::RecoveryPending`] /
     /// [`MatchStoreError::AmbiguousWal`] / [`MatchStoreError::Unprotected`]）时 `last_clear_error` 记下本次原因，
-    /// 回包不会带着上一次清除的步骤（DATA-01）。
+    /// 回包不会带着上一次清除的步骤。
     ///
     /// # Errors
     /// [`MatchStoreError::Unprotected`]（磁盘可能还有没备份的历史）或任一步落盘失败。
@@ -3540,7 +3524,7 @@ impl MatchStore {
         ) {
             Ok(()) => {
                 self.records = Vec::new();
-                // M-09：活动集键记忆随活动集一起清空（失败分支内存仍是 prev，记忆照旧对齐、不动）
+                // 活动集键记忆随活动集一起清空（失败分支内存仍是 prev，记忆照旧对齐、不动）
                 self.active_keys = None;
                 self.snapshot_load_failed = false;
                 self.wal_ops = 0;
@@ -3572,7 +3556,7 @@ impl MatchStore {
                 {
                     tracing::warn!("[matches] 清空失败后回写快照也失败：{write_error}");
                 }
-                // TD-11：还原有失败项时保留 journal，下次启动由 recover_interrupted_clear 重试
+                // 还原有失败项时保留 journal，下次启动由 recover_interrupted_clear 重试
                 self.finish_clear_journal(&journal_file, &journal, &left, &failures);
                 Err(error)
             }
@@ -3726,7 +3710,7 @@ fn rollback_clear(
         &mut left.archive_backup,
     );
     if let Some(pending) = pending_file {
-        // A3-03：待重投队列按合并还原——这一次与下一次重试之间，本会话的 spill 会写进它
+        // 待重投队列按合并还原——这一次与下一次重试之间，本会话的 spill 会写进它
         if let Err(error) = merge_pending_from_backup(pending, journal.pending_backup.as_ref()) {
             failures.push(error.to_string());
             left.pending_backup = journal.pending_backup.clone();
@@ -3735,7 +3719,7 @@ fn rollback_clear(
     (left, failures)
 }
 
-/// 把清空前的待重投队列**并回**当前文件（A3-03）：副本里的条目在前，当前文件里多出来的
+/// 把清空前的待重投队列**并回**当前文件：副本里的条目在前，当前文件里多出来的
 /// （本会话 spill 进去的）接在后面；同一条（整条 JSON 相同）只留一份。
 /// 仅当前文件不存在时直接还原；读失败或队列形状不明时保留两份文件，不能覆盖尚未确认的待重投记录。
 fn merge_pending_from_backup(
@@ -4003,7 +3987,7 @@ mod tests {
         })
     }
 
-    /// B3-10：战绩存原 id（含皮肤），按英雄聚合时归一到基础英雄，同一英雄不因皮肤拆成两桶。
+    /// 战绩存原 id（含皮肤），按英雄聚合时归一到基础英雄，同一英雄不因皮肤拆成两桶。
     #[test]
     fn bg_hero_summary_folds_skins_into_base_hero() {
         let dir = tempfile::tempdir().expect("临时目录");
@@ -4030,7 +4014,7 @@ mod tests {
         );
     }
 
-    /// IR-H2-04：战棋局不进分职业 / 对阵职业 / 按时长三个构筑向分项——旧实现全落 `_`（界面「未知」），
+    /// 战棋局不进分职业 / 对阵职业 / 按时长三个构筑向分项——旧实现全落 `_`（界面「未知」），
     /// 前四按 WON 混进按时长的胜负。战棋桶照常统计；缺职业的构筑局仍记 `_`。
     /// （用户拍板后总场次也不含战棋，见 `summary_totals_months_coin_and_streak_exclude_battlegrounds`。）
     #[test]
@@ -4075,7 +4059,7 @@ mod tests {
         assert_eq!(summary.bg_duo.as_ref().map(|b| b.games), Some(1));
     }
 
-    /// 计数指纹器（IR2-H-02）：数一共解了几次卡组码。
+    /// 计数指纹器：数一共解了几次卡组码。
     #[derive(Debug, Default)]
     struct CountingFingerprint(std::sync::atomic::AtomicUsize);
 
@@ -4086,7 +4070,7 @@ mod tests {
         }
     }
 
-    /// IR2-H-02：卡组库 200 套——一次修订内只建一次整数化投影、每个卡组码只解一次指纹（旧实现每套
+    /// 卡组库 200 套——一次修订内只建一次整数化投影、每个卡组码只解一次指纹（旧实现每套
     /// 卡组都全扫活动集、逐行克隆卡组码与指纹串）；口径与逐行扫描相同（同名 ∪ 同牌表、按对手职业分桶）。
     /// 落库一局后投影作废、重建一次，已解过的码不再解。
     #[test]
@@ -4198,7 +4182,7 @@ mod tests {
         );
     }
 
-    /// IR2-I-01：旧版本在「同一次启动先构筑后战棋」时，把上一局构筑的卡组码 / 卡组名写进了战棋记录
+    /// 旧版本在「同一次启动先构筑后战棋」时，把上一局构筑的卡组码 / 卡组名写进了战棋记录
     /// （佣兵同理）。盘上格式不动（R2），卡组战绩读时排除这类记录——按牌表、按卡组名两条匹配路都不收。
     #[test]
     fn deck_stats_skip_legacy_deckless_records_carrying_a_deck() {
@@ -4247,7 +4231,7 @@ mod tests {
         );
     }
 
-    /// IR2-C-01：补录的段位（StarLevel 45 = 钻石 6，带量程标记）写进 WAL，重开重放后原样读回；
+    /// 补录的段位（StarLevel 45 = 钻石 6，带量程标记）写进 WAL，重开重放后原样读回；
     /// 旧实现 sanitize 时把 stars 夹到 10（读回「青铜 1」），量程标记也会丢。
     #[test]
     fn sidecar_rank_keeps_star_level_and_scale_across_reopen() {
@@ -4331,7 +4315,7 @@ mod tests {
         assert_eq!(summary.bg.top4, 1);
     }
 
-    /// B3-11：Duo（名次 1–4）与单人分桶，前四率 / 场均名次不再混算；Duo 以前二为胜。
+    /// Duo（名次 1–4）与单人分桶，前四率 / 场均名次不再混算；Duo 以前二为胜。
     #[test]
     fn bg_summary_keeps_duo_in_its_own_bucket() {
         let dir = tempfile::tempdir().expect("临时目录");
@@ -4365,12 +4349,12 @@ mod tests {
         assert_eq!(duo.top2, Some(1), "Duo 以前二为胜");
         assert_eq!(duo.places, vec![0, 1, 0, 1]);
         assert_eq!(duo.heroes["TB_BaconShop_HERO_15"].games, 2);
-        // IR-B-06：Duo 英雄表的前二场次（单人英雄不填）
+        // Duo 英雄表的前二场次（单人英雄不填）
         assert_eq!(duo.heroes["TB_BaconShop_HERO_15"].top2, Some(1));
         assert_eq!(summary.bg.heroes["TB_BaconShop_HERO_49"].top2, None);
     }
 
-    /// WP-4B（F1-02）：留牌统计与其余汇总同一遍筛选（同一个缓存键）；筛选范围里没有调度记录时缺省。
+    /// 留牌统计与其余汇总同一遍筛选（同一个缓存键）；筛选范围里没有调度记录时缺省。
     #[test]
     fn summary_includes_mulligan_stats_under_the_same_filter() {
         let dir = tempfile::tempdir().expect("临时目录");
@@ -4453,7 +4437,7 @@ mod tests {
             .all(|g| g.opp_class.as_deref() != Some("PRIEST")));
     }
 
-    /// IR2-I-09：活动集按对局时刻排序——重试队列晚到的旧局、晚于追赶重投的 spill 局不再排在最新位置；
+    /// 活动集按对局时刻排序——重试队列晚到的旧局、晚于追赶重投的 spill 局不再排在最新位置；
     /// WAL 重放后顺序不变，旧版本留下的乱序快照开档即按时刻排好。
     #[test]
     fn late_landing_older_match_is_placed_by_ts_and_survives_reopen() {
@@ -5238,7 +5222,7 @@ mod tests {
         }
     }
 
-    /// CR-03 / TD-E-128（U-5）：`checkpoint` 行不是合法的 v1 `snapshotHash`（旧 v2、哈希坏、缺哈希）就判不出
+    /// `checkpoint` 行不是合法的 v1 `snapshotHash`（旧 v2、哈希坏、缺哈希）就判不出
     /// 提交边界——后面跟着匹配的 v1 检查点也一样：整份 WAL 不重放、不重写，快照与 WAL 原件不动、不另存副本，
     /// 拒绝一切写入并记 `wal-recovery`。换上核验过的 WAL（这里直接移走）之后照常写。
     #[test]
@@ -5331,7 +5315,7 @@ mod tests {
         }
     }
 
-    /// CR-02 / TD-E-128（U-5）：旧笔记行 `{"op":"note","ts":…}`（没有 key）按坏行丢弃、WAL 按合法行重写；
+    /// 旧笔记行 `{"op":"note","ts":…}`（没有 key）按坏行丢弃、WAL 按合法行重写；
     /// 同一份 WAL 里今天写出的行（v1 检查点 / append / 带 key 的 note / sidecar）照常重放，不判整份损坏。
     /// 重写前原 WAL 原样留底为 `matches.json.wal.corrupt-<ts>`（丢掉的旧行还能找回）；重写后再开不再另留。
     #[test]
@@ -5446,7 +5430,7 @@ mod tests {
 
     #[test]
     fn wal_tail_cut_inside_utf8_char_does_not_block_compaction() {
-        // CR-31：WAL 截在多字节 UTF-8 中间 → 只算坏尾行，战绩库照常压缩
+        // WAL 截在多字节 UTF-8 中间 → 只算坏尾行，战绩库照常压缩
         let dir = tempfile::tempdir().expect("临时目录");
         let file = dir.path().join("matches.json");
         let wal = dir.path().join("matches.json.wal");
@@ -5492,7 +5476,7 @@ mod tests {
         assert_eq!(fs::read(&backup).expect("留底"), body);
     }
 
-    /// CR-05 / TD-E-121：用户可见的备份只有调用方先写的标准备份包；存储层只写回滚用的
+    /// 用户可见的备份只有调用方先写的标准备份包；存储层只写回滚用的
     /// `.clear-restore-*`，提交后删掉，不在用户目录另留 `*.pre-clear-*`。
     #[test]
     fn clear_all_backs_up_then_empties() {
@@ -5539,7 +5523,7 @@ mod tests {
         assert!(left.is_empty(), "{left:?}");
     }
 
-    /// DATA-01：闸门拒绝清除时 `last_clear_error` 记下本次原因，上一次清除的步骤与备份路径不再残留。
+    /// 闸门拒绝清除时 `last_clear_error` 记下本次原因，上一次清除的步骤与备份路径不再残留。
     #[test]
     fn clear_gate_failures_replace_the_previous_diagnostics() {
         type Gate = (fn(&mut MatchStore), &'static str);
@@ -5579,7 +5563,7 @@ mod tests {
         }
     }
 
-    /// IR-E-09：「含归档」范围里的归档行按键取得到整条记录（导入对手卡组 / 导出回放只读这一条；
+    /// 「含归档」范围里的归档行按键取得到整条记录（导入对手卡组 / 导出回放只读这一条；
     /// 旧实现只查活动集，必然「找不到」）。笔记仍只写活动集（归档是只追加的 JSONL），归档键回 false。
     #[test]
     fn find_record_reaches_archived_rows_but_notes_stay_active_only() {
@@ -5650,7 +5634,7 @@ mod tests {
         assert!(!backup.exists(), "回滚成功后恢复副本删掉（IR-C-17）");
     }
 
-    /// journal 只有驼峰一种写法：读写同形，别的键名一律不认（CR-01）。
+    /// journal 只有驼峰一种写法：读写同形，别的键名一律不认。
     #[test]
     fn clear_journal_round_trips_camel_case_and_rejects_other_keys() {
         let camel = json!({
@@ -5670,7 +5654,7 @@ mod tests {
         assert!(serde_json::from_value::<ClearJournal>(snake).is_err());
     }
 
-    /// TD-11：还原写失败不得被吞——记 issue、保留 journal（只留下没还原成功的那几项），
+    /// 还原写失败不得被吞——记 issue、保留 journal（只留下没还原成功的那几项），
     /// 下次启动继续重试；已还原成功的文件不再被旧副本覆盖。
     #[test]
     fn interrupted_clear_rollback_failure_keeps_journal_and_notes_issue() {
@@ -5754,7 +5738,7 @@ mod tests {
         );
     }
 
-    /// C3-03：清空**已成功**之后删 journal 失败（杀软 / 索引器占着），恢复副本也没删掉——
+    /// 清空**已成功**之后删 journal 失败（杀软 / 索引器占着），恢复副本也没删掉——
     /// 旧实现 journal 恒为 `mutating`，下次启动当成中断事务回滚，「清除全部战绩」被撤销、战绩复活。
     /// 现在成功提交后先把 journal 改写成 `committed`，启动时对它只做清理。
     #[test]
@@ -5882,7 +5866,7 @@ mod tests {
         k
     }
 
-    /// IR-G-03：启动回滚**成功**之后删 journal 失败（杀软 / 索引器占着刚写的文件）——旧实现 journal
+    /// 启动回滚**成功**之后删 journal 失败（杀软 / 索引器占着刚写的文件）——旧实现 journal
     /// 仍是 mutating、恢复副本也没删，下次启动再回滚一次，本会话新落的局被清空前副本整份覆盖。
     #[test]
     fn rolled_back_clear_is_not_rolled_back_again_when_journal_removal_fails() {
@@ -5910,7 +5894,7 @@ mod tests {
         assert!(!match_clear_journal_path(&file).exists());
     }
 
-    /// IR-G-03：回滚成功后副本与 journal 都删不掉——journal 已原子收成 `rolled-back`，
+    /// 回滚成功后副本与 journal 都删不掉——journal 已原子收成 `rolled-back`，
     /// 之后每次启动都只清理、不回滚。
     #[test]
     fn rolled_back_journal_is_terminal_even_if_cleanup_fails() {
@@ -5995,7 +5979,7 @@ mod tests {
         }
     }
 
-    /// IR-G-03：journal 指向的不是本事务建的 `.clear-restore-*` 副本（手改 / 外来的 journal）——
+    /// journal 指向的不是本事务建的 `.clear-restore-*` 副本（手改 / 外来的 journal）——
     /// 回滚照样用它还原，但收尾不删它。
     #[test]
     fn rollback_cleanup_keeps_user_visible_pre_clear_backups() {
@@ -6018,7 +6002,7 @@ mod tests {
         assert!(!match_clear_journal_path(&file).exists());
     }
 
-    /// A3-03：还原失败项留在 journal 等下次启动重试时，本会话**不得**往待还原的目标写新数据——
+    /// 还原失败项留在 journal 等下次启动重试时，本会话**不得**往待还原的目标写新数据——
     /// 旧实现照常往 WAL 追加，下次启动重试用清空前副本整份覆盖 WAL，本会话新打的局消失。
     /// 现在：写入先重试还原；还原不成就拒写（上层进重试队列，不丢）；一旦还原成功，从盘上重载后照常写。
     #[cfg(unix)]
@@ -6087,7 +6071,7 @@ mod tests {
         );
     }
 
-    /// A3-03：待重投队列（pending-matches.json）的还原改为**合并**——会话里 spill 进去的记录
+    /// 待重投队列（pending-matches.json）的还原改为**合并**——会话里 spill 进去的记录
     /// 不被下次重试整份覆盖掉。
     #[test]
     fn pending_restore_merges_instead_of_overwriting() {
@@ -6194,7 +6178,7 @@ mod tests {
         }
     }
 
-    /// C-Q5 甲：认不出的 journal（半截 JSON / 版本或阶段不认识 / 多出的键）不能据以回滚——改名为
+    /// 认不出的 journal（半截 JSON / 版本或阶段不认识 / 多出的键）不能据以回滚——改名为
     /// `.corrupt-<ts>` 留底并记 Corrupt issue，之后写入照常；它登记的恢复副本没人删，留给用户找回。
     #[test]
     fn unrecognized_clear_journal_is_kept_as_evidence() {
@@ -6224,7 +6208,7 @@ mod tests {
         }
     }
 
-    /// CR-01（U-5）：旧 Rust 版写出的蛇形键 journal 不再认（`deny_unknown_fields`）：不回滚，按认不出的
+    /// 旧 Rust 版写出的蛇形键 journal 不再认（`deny_unknown_fields`）：不回滚，按认不出的
     /// journal 留底；它指向的 `.clear-restore-*` 副本原样留着。
     #[test]
     fn snake_case_clear_journal_is_quarantined_not_rolled_back() {
@@ -6256,7 +6240,7 @@ mod tests {
             .contains("snapshot_backup"));
     }
 
-    /// C-Q5 甲：认不出的 journal 改名留底失败时原件不动、本会话拒写（再清除一次会覆盖它）；
+    /// 认不出的 journal 改名留底失败时原件不动、本会话拒写（再清除一次会覆盖它）；
     /// 下一次写入前重试，留底成功即放行。
     #[cfg(windows)]
     #[test]
@@ -6349,7 +6333,7 @@ mod tests {
         fs::write(match_archive_path(file), body).expect("写归档");
     }
 
-    /// IR2-H-11：导出快照是独立的值——取完即可放锁，存储照常写入（落库 / 滚动归档），
+    /// 导出快照是独立的值——取完即可放锁，存储照常写入（落库 / 滚动归档），
     /// 锁外拼出的全量与取快照那一刻的 `all_records(true)` 一致：之后追加的活动集记录与归档行都不进来。
     #[test]
     fn export_snapshot_resolves_without_the_store() {
@@ -6435,7 +6419,7 @@ mod tests {
         }
     }
 
-    /// B4-01：归档读失败（杀软独占 / 权限抖动）不是「空归档」——旧实现按 0 条建索引并
+    /// 归档读失败（杀软独占 / 权限抖动）不是「空归档」——旧实现按 0 条建索引并
     /// **落盘**（size 为指纹），恢复可读后「归档 0 局」一直粘着；含归档的列表 / CSV 也静默缺归档。
     #[cfg(unix)]
     #[test]
@@ -6487,7 +6471,7 @@ mod tests {
         assert_eq!(store.all_records(true).len(), 5);
     }
 
-    /// B4-01：归档里有一条 UTF-8 半行（追加中途被杀）只丢那一行，其余照常计数与列出。
+    /// 归档里有一条 UTF-8 半行（追加中途被杀）只丢那一行，其余照常计数与列出。
     #[test]
     fn archive_with_torn_utf8_line_keeps_other_records() {
         let dir = tempfile::tempdir().expect("临时目录");
@@ -6742,7 +6726,7 @@ mod tests {
         assert!(store.list().iter().any(|r| r.ts == 2));
     }
 
-    /// IR-C-07：「归档已写、Trim WAL 未写」崩溃之后，下次启动同一批再裁剪一次——旧实现再追加一份，
+    /// 「归档已写、Trim WAL 未写」崩溃之后，下次启动同一批再裁剪一次——旧实现再追加一份，
     /// 归档里同一局两行、「已归档 N 局」偏大。现在开档裁剪前核对归档，已在的不再追加。
     #[test]
     fn lost_trim_does_not_archive_the_same_batch_twice() {
@@ -6810,7 +6794,7 @@ mod tests {
         assert_eq!(reopened.archived_count(), 1);
     }
 
-    /// IR-C-07：索引与「含归档」的范围同口径去重——不含归档的总数 + 已归档 == 含归档的总数；盘上聚合只描述
+    /// 索引与「含归档」的范围同口径去重——不含归档的总数 + 已归档 == 含归档的总数；盘上聚合只描述
     /// 归档。之后开档直接复用（不为局数解析 JSONL），活动集变了只扣重叠；坏查询缓存、时区口径改变都重建。
     #[test]
     fn archive_index_is_reused_and_subtracts_the_current_active_set() {
@@ -6903,7 +6887,7 @@ mod tests {
     }
 
     /// 盘上索引缺口径标记 `archiveOnly`（逐行计数、`months` 含战棋、扣过当时活动集的旧口径，日历对得上也一样）
-    /// 一律当缺失、从归档重建：同键算一局、战棋只进 `total` 不进 `months`（IR-H2-04③）、活动集里有的查询时
+    /// 一律当缺失、从归档重建：同键算一局、战棋只进 `total` 不进 `months`、活动集里有的查询时
     /// 再扣。写回的索引只描述归档，下次开档直接复用。
     #[test]
     fn archive_index_without_archive_only_marker_is_rebuilt() {
@@ -7010,7 +6994,7 @@ mod tests {
         }
     }
 
-    /// IR-C-16：记录已写进 WAL 与内存之后，同一次调用里的快照压缩失败（磁盘将满：几 KB 的 WAL 行
+    /// 记录已写进 WAL 与内存之后，同一次调用里的快照压缩失败（磁盘将满：几 KB 的 WAL 行
     /// 写得进、十几 MB 的快照写不进）不再让 `append` 返回 `Err`——旧实现宿主把已落库的局放进重试队列、
     /// 跳过侧车补录，之后每一局都再整份序列化 + 失败写一遍。现在记 `PersistFailed`，退避 100 次写操作再试。
     #[test]
@@ -7078,7 +7062,7 @@ mod tests {
         assert_eq!(err.to_string(), "invalid match record");
     }
 
-    /// WASM 批 2（M-06）：`summary_reply` 的逐局序列与摘要同一个范围、同一个筛选——「含归档」时连归档一起
+    /// `summary_reply` 的逐局序列与摘要同一个范围、同一个筛选——「含归档」时连归档一起
     /// 按时间排，「结果」筛选照样生效（与渲染层旧的 `filteredMatches` 同口径）；摘要本体不带派生字段。
     #[test]
     fn summary_reply_series_follow_scope_and_filter() {
@@ -7153,7 +7137,7 @@ mod tests {
         );
     }
 
-    /// M-09（NEW-w2-deck-matches-02）：`summary_reply` 回包按「数据代次 + 范围 + 筛选」缓存。同一修订内重复取
+    /// `summary_reply` 回包按「数据代次 + 范围 + 筛选」缓存。同一修订内重复取
     /// 不再派生（命中与清空两级缓存后的现算逐字段相同）；范围 / 筛选不同各算各的；落库 / 改笔记 / 清除让缓存
     /// 与摘要本体一起作废，回包立刻反映新数据；摘要本体不被回包的派生字段污染。
     #[test]
@@ -7266,7 +7250,7 @@ mod tests {
         assert_eq!(scores(&cleared), Vec::<i64>::new());
     }
 
-    /// M-09：回包缓存有上限（每份带逐局序列），超出时按插入序淘汰最早的一份。
+    /// 回包缓存有上限（每份带逐局序列），超出时按插入序淘汰最早的一份。
     #[test]
     fn summary_reply_cache_is_bounded() {
         let dir = tempfile::tempdir().expect("临时目录");
@@ -7289,7 +7273,7 @@ mod tests {
         assert_eq!(store.summary_reply_builds, builds + 1, "最早的一份已被淘汰");
     }
 
-    /// CR-04（U-5）：`dedup` / `monthsNonBg` 两个一次性重建标记退役——带 `archiveOnly` 与当前日历的盘上索引
+    /// `dedup` / `monthsNonBg` 两个一次性重建标记退役——带 `archiveOnly` 与当前日历的盘上索引
     /// 直接复用，不因缺这两个键整份重读归档；写出的索引也不再带它们。
     #[test]
     fn archive_index_without_retired_markers_is_reused() {
@@ -7315,7 +7299,7 @@ mod tests {
         assert!(store.archive_cache.is_none(), "没有为它重读归档");
     }
 
-    /// CR-08（C-Q6 甲）：带 `sourceKey` 的记录不再顶替 ±30 s 内无 `sourceKey` 的旧记录（「同局升级」），
+    /// 带 `sourceKey` 的记录不再顶替 ±30 s 内无 `sourceKey` 的旧记录（「同局升级」），
     /// 另记一条；旧记录与它的笔记原样保留。写入与 WAL 重放同口径。
     #[test]
     fn sourced_record_no_longer_replaces_a_keyless_one() {
@@ -7373,7 +7357,7 @@ mod tests {
         );
     }
 
-    /// TD-E-131：范围下标的不变量（归档下标只在归档缓存在时出现）破了就按同一句话 panic；
+    /// 范围下标的不变量（归档下标只在归档缓存在时出现）破了就按同一句话 panic；
     /// 不再静默换成活动集第 0 条、空记录或「不命中」。
     #[test]
     fn slot_accessors_panic_on_a_broken_scope_invariant() {
@@ -7418,7 +7402,7 @@ mod tests {
         }
     }
 
-    /// TD-E-132：归档 stat 失败（权限 / 占用 / 路径非法）是读失败而不是「没有归档」：记归档读失败的 issue，
+    /// 归档 stat 失败（权限 / 占用 / 路径非法）是读失败而不是「没有归档」：记归档读失败的 issue，
     /// 沿用最后已知的索引，不把「已归档 N 局」清零。
     #[test]
     fn archive_stat_failure_is_a_read_error_not_an_empty_archive() {
@@ -7452,12 +7436,12 @@ mod tests {
     }
 }
 
-/// WP-4A（F1-03，R2）：对手原型回填 / 对阵矩阵的读写测试（单独成文件，免与本文件的大测试块冲突）。
+/// F1-03，R2：对手原型回填 / 对阵矩阵的读写测试（单独成文件，免与本文件的大测试块冲突）。
 #[cfg(test)]
 #[path = "store_archetype_tests.rs"]
 mod archetype_tests;
 
-/// M-09（NEW-r13-host-02）：活动集去重键内存记忆的对拍 / 失效条件测试（单独成文件，免与本文件的大测试块冲突）。
+/// 活动集去重键内存记忆的对拍 / 失效条件测试（单独成文件，免与本文件的大测试块冲突）。
 #[cfg(test)]
 #[path = "store_active_keys_tests.rs"]
 mod active_keys_tests;

@@ -1,7 +1,7 @@
-//! 第十二轮（`r12-parser-spec.md` 第 3 / 4 / 5 项）消费侧：块发起实体、PLAY 目标实体与 `SUB_SPELL_END`。
-//! 解析器已转发 `block_source_entity` / `play_target_entity` / `subSpellEnd`（A1-15）；本文件只测
+//! 第十二轮消费侧：块发起实体、PLAY 目标实体与 `SUB_SPELL_END`。
+//! 解析器已转发 `block_source_entity` / `play_target_entity` / `subSpellEnd`；本文件只测
 //! tracker 怎么用它们：黑角 `CATA_720` 的烧牌账、宝石囤积者 `CATA_897` 的弃牌身份、遗宝挖掘工 `TLC_109`
-//! 的同稀有度发现池、恶念变异体 `CATA_697` 的复制身份。每族一条正例、一条「信息不足不猜」（U-7）。
+//! 的同稀有度发现池、恶念变异体 `CATA_697` 的复制身份。每族一条正例、一条「信息不足不猜」。
 //!
 //! 事件一律由场景行经解析器产生（`lanes/COMMON.md` 21:05 补充），不手写 zone 事件字面量。
 
@@ -621,7 +621,7 @@ fn mutant_copy_stays_unknown_when_the_target_is_hidden() {
     assert!(t.cs.mutant_copies.is_empty(), "我方的不走待定表");
 }
 
-/* ───────────────────── 历史缺口 / 来源过滤 / 身份时刻 / 重放与回溯（D-57 预审 L5b-1 ～ L5b-5） ───────────────────── */
+/* ───────────────────── 历史缺口 / 来源过滤 / 身份时刻 / 重放与回溯 ───────────────────── */
 
 /// 三本账都是按事件累计的历史：客户端内重连之后，不带实体的汇总整块不出（缺口期间打出的那只整条缺失，汇总
 /// 清单不能当完整的给，与通用弃牌池 H-117 同口径）；带实体的悬停只看那一只，它的战吼在缺口前记完整了，照常给。
@@ -691,7 +691,7 @@ fn summaries_hide_after_a_history_gap_while_per_entity_hovers_stay() {
     );
 }
 
-/// DeckBurn 是通用复用特效：来源卡不是黑角时不记账（L5b-2）——别的牌将来用同一特效烧牌，不能混进
+/// DeckBurn 是通用复用特效：来源卡不是黑角时不记账——别的牌将来用同一特效烧牌，不能混进
 /// 黑角的汇总清单。被烧的牌本身照常走墓地。
 #[test]
 fn deck_burn_from_another_source_card_is_not_blackhorns() {
@@ -720,7 +720,7 @@ fn deck_burn_from_another_source_card_is_not_blackhorns() {
     assert!(ids(&t, "CATA_720", MatchSide::Me, None).is_none());
 }
 
-/// 烧掉的牌身份取烧掉那一刻（L5b-3）：一张牌抽到手（第一次离库时是 CHEAP_A）、在手里变形成 CHEAP_B、洗回牌库、
+/// 烧掉的牌身份取烧掉那一刻：一张牌抽到手（第一次离库时是 CHEAP_A）、在手里变形成 CHEAP_B、洗回牌库、
 /// 再被黑角烧掉，账里记的是烧掉那条区移动带的卡号 `CHEAP_B`（`grave_entity_cards`），不看「第一次离库时的身份」。
 #[test]
 fn burned_card_identity_is_taken_at_burn_time_not_first_deck_exit() {
@@ -769,7 +769,7 @@ fn burned_card_identity_is_taken_at_burn_time_not_first_deck_exit() {
     );
 }
 
-/// 快照重放不是效果（L5b-5）：客户端内重连把对手手里一张 `CREATOR` = 囤积者、身份未知的牌以 `CREATED → HAND`
+/// 快照重放不是效果：客户端内重连把对手手里一张 `CREATOR` = 囤积者、身份未知的牌以 `CREATED → HAND`
 /// 重放，它不在囤积者的亡语块里，不按弃掉的那张标身份；账本身不重置。
 #[test]
 fn snapshot_replay_does_not_name_hoarder_returns() {
@@ -810,7 +810,7 @@ fn snapshot_replay_does_not_name_hoarder_returns() {
     );
 }
 
-/// 回溯块里的区移动不是效果（L5b-5）：GAME_RESET 块（哪怕嵌在囤积者 / 挖掘工自己的块里）里的区移动不进账。
+/// 回溯块里的区移动不是效果：GAME_RESET 块（哪怕嵌在囤积者 / 挖掘工自己的块里）里的区移动不进账。
 #[test]
 fn game_reset_moves_do_not_enter_the_ledgers() {
     let mut t = tracker();

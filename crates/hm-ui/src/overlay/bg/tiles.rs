@@ -1,7 +1,7 @@
-//! 随从池行卡图懒加载（审计 C-41）：TS `shared/dom.ts` `makeTileLazyLoader` + `overlayBg/state.ts` 的共享实例
+//! 随从池行卡图懒加载：TS `shared/dom.ts` `makeTileLazyLoader` + `overlayBg/state.ts` 的共享实例
 //! `bgPoolTiles`（`rootMargin: '120px'`，root = 视口）。
 //!
-//! - 行挂上时（[`prepare`]）：本窗口已回填过的卡图（IR2-H-14，只记 cardId，窗口生命期内不清）直接写背景；否则背景留空、
+//! - 行挂上时（[`prepare`]）：本窗口已回填过的卡图（只记 cardId，窗口生命期内不清）直接写背景；否则背景留空、
 //!   挂 `data-tile-src = cardId` 交给观察器，进入视口（含 120px 预读）才写 `background-image`、摘掉 `data-tile-src`、
 //!   停止观察这一行。
 //! - 行卸下时（[`forget`]）：停止观察（TS 在整建前 `reset()` 断开全部旧目标；这里行是逐行建 / 拆的，逐行断开），
@@ -20,7 +20,7 @@ use wasm_bindgen::JsCast;
 use crate::bridge;
 use crate::components::card_art_tile_css;
 
-/// 待回填的卡图 id 挂在行上的属性（TS `row.dataset.tileSrc`）。
+/// 待回填的卡图 id 挂在行上的属性。
 const TILE_SRC_ATTR: &str = "data-tile-src";
 /// 预读边距（TS `makeTileLazyLoader(rootMargin = '120px')`）。
 const ROOT_MARGIN: &str = "120px";
@@ -168,7 +168,7 @@ pub(super) fn forget(row: &web_sys::HtmlElement) {
 mod tests {
     use super::*;
 
-    /// TS `makeTileLazyLoader`：没有观察器同步写；本窗口回填过的同一张直接写（IR2-H-14，不先清空等下一帧）；其余等进视口。
+    /// TS `makeTileLazyLoader`：没有观察器同步写；本窗口回填过的同一张直接写（不先清空等下一帧）；其余等进视口。
     #[test]
     fn tile_plan_follows_ts_lazy_loader() {
         assert_eq!(

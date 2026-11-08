@@ -303,7 +303,7 @@ impl MatchService {
         for item in live {
             let patched = match item.kind {
                 SidecarEnrichKind::Bg | SidecarEnrichKind::Bgduo => {
-                    // B3-11：Duo 局补 Duo 分
+                    // Duo 局补 Duo 分
                     let pick = if item.kind == SidecarEnrichKind::Bgduo {
                         duos_rating
                     } else {
@@ -441,7 +441,7 @@ impl MatchService {
                     "[matches] 落库失败（{}）：{err}",
                     match_write_failure_note(reason)
                 );
-                // IR-G-09：清空还原未完成的拒写不计次
+                // 清空还原未完成的拒写不计次
                 let next_attempts = if counts_toward_attempts(&err) {
                     attempts.saturating_add(1)
                 } else {
@@ -910,7 +910,7 @@ impl MatchService {
                 return result;
             }
         };
-        // 存储层的错误保留类型（DATA-01）：闸门拒绝（RecoveryPending / AmbiguousWal / Unprotected）与写盘失败
+        // 存储层的错误保留类型：闸门拒绝（RecoveryPending / AmbiguousWal / Unprotected）与写盘失败
         // 都进日志；原因随回包的 `detail` 返回（存储层已先清掉上一次清除的诊断）。
         let mut store_error = None;
         let mut out = super::clear::run_clear_matches(&undo, || {
@@ -1082,7 +1082,7 @@ mod tests {
         let vm = s.lost_matches_vm().expect("仍在");
         assert_eq!((vm.count, vm.last_at), (3, 1_700_000_000_000));
     }
-    /// DATA-01：闸门拒绝清除时，回包带本次原因，不带上一次清除的步骤与备份路径。
+    /// 闸门拒绝清除时，回包带本次原因，不带上一次清除的步骤与备份路径。
     #[test]
     fn clear_rejected_by_a_gate_reports_its_reason_not_stale_diagnostics() {
         use crate::matches::clear::ClearMatchesError;

@@ -1,4 +1,4 @@
-//! 卡牌库（`archive/electron-ts:src/main/cards.ts` 的 `CardsDb` 类）。
+//! 卡牌库。
 //!
 //! 来自 HearthstoneJSON（<https://hearthstonejson.com>），按语言缓存到本地；冷启动可用随包
 //! 裁剪快照兜底。实现 [`hm_core::CardsDb`]，供 hm-core 的解析与 VM 组装查询。
@@ -157,7 +157,7 @@ pub const KNOWN_COLLECTIBLE_SETS_2026_10: [&str; 49] = [
 ];
 
 /// [`PAST_SETS_256589`] 核对到的卡库 build；别的 build 上过去系列池按未知处理。只是**估计**为该 build 的卡表
-/// （按 `latest/` 别名下载、或 meta 没有正文证明的缓存）也按未知处理，判据是 `CardIndex::exact_build`（H-103）。
+/// （按 `latest/` 别名下载、或 meta 没有正文证明的缓存）也按未知处理，判据是 `CardIndex::exact_build`。
 pub const PAST_SETS_BUILD: i64 = 256_589;
 
 /// build 256589 的过去系列：Firestone 显式 Wild 系列对照 HSJSON 系列码，
@@ -217,9 +217,9 @@ const DEFAULT_CACHE_TTL_MS: i64 = 7 * 24 * 60 * 60 * 1000;
 /// `/v1/latest/` 目录索引实测 8 KB；256 KB 足够。
 const LATEST_INDEX_MAX_BYTES: u64 = 256 * 1024;
 /// HearthstoneJSON `cards.json` 实测 zhCN ≈ 10 MB（2026-09，36 022 张；gzip 传输约 2 MB）；
-/// 64 MB 是解压后的上限，留足余量（D-08）。
+/// 64 MB 是解压后的上限，留足余量。
 const CARDS_JSON_MAX_BYTES: u64 = 64 * 1024 * 1024;
-/// `secrets_of_class` / `collectible_pool` 缓存条数上限（C-24）。
+/// `secrets_of_class` / `collectible_pool` 缓存条数上限。
 const POOL_CACHE_MAX: usize = 64;
 /// 母卡上限：浮窗最多列 8 张。
 pub const RELATED_PARENTS_MAX: usize = 8;
@@ -235,7 +235,7 @@ pub fn is_card_cache_fresh(mtime_ms: i64, now_ms: i64, ttl_ms: i64) -> bool {
     now_ms - mtime_ms <= ttl_ms
 }
 
-/// 冒烟模式下只在有缓存时才加载（TS 的 `cardsLoadOnReady`）。
+/// 冒烟模式下只在有缓存时才加载。
 #[must_use]
 pub fn cards_load_on_ready(smoke: bool, has_cache: bool) -> bool {
     !smoke || has_cache
@@ -293,7 +293,7 @@ pub fn sentinel_known_sets() -> IndexSet<String> {
         .collect()
 }
 
-/// 赛季过期哨兵（P1-6b）：统计已知基线外的「未知新系列」可收藏卡。
+/// 赛季过期哨兵：统计已知基线外的「未知新系列」可收藏卡。
 ///
 /// fail-open——`degraded` 仅用于警示日志 / 状态，不改变卡池行为。
 pub fn arena_sets_sentinel<'a>(
@@ -324,11 +324,11 @@ pub fn arena_sets_sentinel<'a>(
     }
 }
 
-/// 卡池格式（TS 的 `CardPoolFormat`）。转自 hm-core：tracker 选池与本库裁剪用同一个类型。
+/// 卡池格式。转自 hm-core：tracker 选池与本库裁剪用同一个类型。
 pub use hm_core::cards_db::CardPoolFormat;
 
 /// 普通随机生成不出的机制（只约束普通生成；`ids` 池与指名该机制的池照常）：泰坦（官方 TITANS FAQ、26.0.4）、
-/// 古神（Black Empire 开发者答疑）、奇闻 Fabled 及其附带的 Fabled+（POOL-5，ClayByte 确认，见
+/// 古神（Black Empire 开发者答疑）、奇闻 Fabled 及其附带的 Fabled+（ClayByte 确认，见
 /// `card-support-questions.md` Q4）、任务（官方 2019-11-01 文章“与任务一样……不能被随机效果生成”），以及带
 /// CardDefs 标签 `DONT_PICK_FROM_SUBSETS` 的牌（用户第九轮裁定按标志排除；日志出现由随机生成产生的反例就改回候选，
 /// 见 `card-support-questions.md` Q25）。夹具库（hm-golden `cards_fixture`）引用同一份。
@@ -375,7 +375,7 @@ pub const ARENA_GENERATION_RESTRICTED_IDS: [&str; 14] = [
     "END_000",
 ];
 
-/// 不进生成 / 发现池与奥秘池的系列（RPL-3）：英雄皮肤，以及旧核心影子版本——卡面停在旧数值（如灵魂掠夺者 6 费、
+/// 不进生成 / 发现池与奥秘池的系列：英雄皮肤，以及旧核心影子版本——卡面停在旧数值（如灵魂掠夺者 6 费、
 /// 集体诉讼律师缺德莱尼），狂野池按卡名去重时会留下影子版本、丢掉现行卡面。`VANILLA` 另按格式判（经典只出它，
 /// 其余格式都不出）。夹具库（hm-golden `cards_fixture`）引用同一份。
 pub const UNGENERATABLE_SETS: [&str; 2] = ["HERO_SKINS", "CORE_HIDDEN"];
@@ -426,7 +426,7 @@ pub struct RelatedErrorInfo {
     pub attempts: Option<i64>,
 }
 
-/// 搜索用预建索引条目（D-20）。
+/// 搜索用预建索引条目。
 #[derive(Debug, Clone)]
 struct SearchEntry {
     idx: usize,
@@ -438,7 +438,7 @@ struct SearchEntry {
     rarity_bucket: String,
 }
 
-/// 组卡器搜索过滤（TS `searchCollectible` 的 `filter`）。
+/// 组卡器搜索过滤。
 #[derive(Debug, Clone, Default, PartialEq, Eq)]
 pub struct SearchFilter {
     pub card_class: Option<String>,
@@ -475,7 +475,7 @@ enum Membership {
 /// 卡牌库。
 #[derive(Debug)]
 pub struct CardsDb {
-    /// 卡表与各索引（B4-14：`Arc` 共享——只读快照 [`CardsDb::snapshot_copy`] 与工作库共用
+    /// 卡表与各索引（`Arc` 共享——只读快照 [`CardsDb::snapshot_copy`] 与工作库共用
     /// 同一份，不再常驻两份、也不再为了建快照从磁盘缓存重读一遍）。整份换新、永不就地改。
     index: std::sync::Arc<CardIndex>,
 
@@ -483,7 +483,7 @@ pub struct CardsDb {
     pub locale: String,
     /// 最近一次卡表下载失败的类别与原文（[`CardsDownloadError`]）。
     pub error: Option<hm_core::types::HostErrorVM>,
-    /// 卡库下载成功但写盘失败（D-03）：内存已可用，只记状态供状态页。
+    /// 卡库下载成功但写盘失败：内存已可用，只记状态供状态页。
     pub persist_error: Option<String>,
     /// `refresh_related` 抓取成功但写盘失败。
     pub related_persist_error: Option<String>,
@@ -512,7 +512,7 @@ pub struct CardsDb {
     cache_ttl_ms: i64,
     download_max_attempts: u32,
     download_retry_base_delay: Duration,
-    /// 卡表 / build 目录的基址（F1-08 / WP-4F：`cloud-endpoints.json` 的 `cardsApiBase` 镜像）。
+    /// 卡表 / build 目录的基址（`cloud-endpoints.json` 的 `cardsApiBase` 镜像）。
     sources: DataSourceBases,
 
     related: RelatedData,
@@ -532,7 +532,7 @@ pub struct CardsDb {
     derived_arena: Option<IndexSet<String>>,
     standard_sets_state: PoolState,
     arena_sets_state: PoolState,
-    /// 标准系列上次派生时的 build（CR-32：与竞技场派生分开记，互不冒签）。
+    /// 标准系列上次派生时的 build（与竞技场派生分开记，互不冒签）。
     standard_sets_build: Option<i64>,
     /// 竞技场系列上次派生时的 build（只记录，不做跳过判据）。
     arena_sets_build: Option<i64>,
@@ -556,7 +556,7 @@ pub struct CardsDbOptions {
     pub download_retry_base_delay: Duration,
     /// 随包卡库快照所在目录（打包后为 `<appPath>/data`）。
     pub bundled_dir: Option<PathBuf>,
-    /// 数据源基址（F1-08 / WP-4F）：卡表与 build 目录走 `sources.cards_api`，缺省即 HearthstoneJSON。
+    /// 数据源基址：卡表与 build 目录走 `sources.cards_api`，缺省即 HearthstoneJSON。
     pub sources: DataSourceBases,
 }
 
@@ -628,7 +628,7 @@ impl CardsDb {
         db
     }
 
-    /// 只读快照（B4-14）：卡表与索引按 `Arc` 共享，其余（衍生关系 / Firestone 包 / 系列派生 /
+    /// 只读快照：卡表与索引按 `Arc` 共享，其余（衍生关系 / Firestone 包 / 系列派生 /
     /// 状态）复制一份，池缓存从空开始。旧口径是从磁盘缓存重建——常驻两份卡库（每份约 80 MB），
     /// 而缓存落盘失败时 Tracker 用旧库、界面用新库。
     #[must_use]
@@ -685,7 +685,7 @@ impl CardsDb {
         std::sync::Arc::ptr_eq(&self.index, &other.index)
     }
 
-    /// 语言码归一（TS 的 `CardsDb.localeOf`）。
+    /// 语言码归一。
     #[must_use]
     pub fn locale_of(lang: &str) -> &'static str {
         hm_contract::types::Lang::from_tag(lang).card_locale()
@@ -696,7 +696,7 @@ impl CardsDb {
         std::mem::replace(&mut self.changed, false)
     }
 
-    /// 当前卡数（TS 的 `count`）。
+    /// 当前卡数。
     #[must_use]
     pub fn count(&self) -> usize {
         self.index.cards.len()
@@ -727,7 +727,7 @@ impl CardsDb {
         self.cache_dir.join("card-sets-v1.json")
     }
 
-    /// 该语言是否已有当前版本的本地缓存。看本地路径时删掉同语言旧版本（复审 H-82）。
+    /// 该语言是否已有当前版本的本地缓存。看本地路径时删掉同语言旧版本。
     #[must_use]
     pub fn has_cache(&self, locale: &str) -> bool {
         prune_stale_cache_versions(&self.cache_dir, locale);
@@ -736,7 +736,7 @@ impl CardsDb {
 
     /* ---------------- 加载 ---------------- */
 
-    /// 只读本地缓存（不下载）：离线回放工具用（D-32）。成功返回 `true`。
+    /// 只读本地缓存（不下载）：离线回放工具用。成功返回 `true`。
     pub fn load_cache_only(&mut self, locale: &str) -> bool {
         let cell = ExclusiveCardsDb(std::cell::RefCell::new(self));
         load_cards_cache_only_phased(&cell, locale)
@@ -772,7 +772,7 @@ impl CardsDb {
     /// - 下载失败时：目标 locale 有可用数据（内存或磁盘）才报 `Ready`，否则 `Error`。
     ///
     /// 这是独占借用的便捷入口；共享库（[`CardsService`](crate::cards::service::CardsService) 的 `Mutex`）
-    /// 走 [`load_cards_phased`]，两者是**同一段**分段流程（AR-02），只是「锁」换成了 `&mut`。
+    /// 走 [`load_cards_phased`]，两者是**同一段**分段流程，只是「锁」换成了 `&mut`。
     pub fn load(&mut self, http: &dyn HttpClient, locale: &str, force_download: bool) {
         self.load_with_progress(http, locale, force_download, |_, _| {});
     }
@@ -820,7 +820,7 @@ impl CardsDb {
         self.mark_content_changed();
     }
 
-    /// 落盘结果记账（D-03：失败只记 `persist_error`，内存已可用）。
+    /// 落盘结果记账（失败只记 `persist_error`，内存已可用）。
     fn note_persist(&mut self, result: Result<(), crate::fs::FsError>) {
         match result {
             Ok(()) => self.persist_error = None,
@@ -872,7 +872,7 @@ impl CardsDb {
 
     /* ---------------- 查询 ---------------- */
 
-    /// 精确 id 查询（TS 的 `get`）。
+    /// 精确 id 查询。
     #[must_use]
     pub fn get(&self, card_id: &str) -> Option<&CardData> {
         self.index
@@ -901,7 +901,7 @@ impl CardsDb {
             .map(|idx| &self.index.cards[*idx])
     }
 
-    /// 卡牌职业（TS 的 `classOf`）。
+    /// 卡牌职业。
     #[must_use]
     pub fn class_of(&self, card_id: &str) -> Option<String> {
         self.get_by_alias(card_id)
@@ -1025,7 +1025,7 @@ impl CardsDb {
     }
 
     /// 当前战棋随从池：仅 `bgPool` 为真**且** `techLevel` 有值的随从，按酒馆等级分组，
-    /// 组内 `cost → compare_card_name(name)`（TS `bgMinionsByTier`）。
+    /// 组内 `cost → compare_card_name(name)`。
     ///
     /// 返回的 [`BgMinionPool`] 是缓存里的那一个 `Arc`：TS 侧同名方法带缓存、调用方按
     /// `Map` 身份判命中，Rust 侧对应 [`std::sync::Arc::ptr_eq`]。缓存只在
@@ -1063,7 +1063,7 @@ impl CardsDb {
     }
 
     /// 某职业当前所有可收藏奥秘（奥秘助手候选池），按卡名去重；标准模式排除已退环境系列，
-    /// 不可生成系列（[`UNGENERATABLE_SETS`]，RPL-3）与生成池同口径排除。
+    /// 不可生成系列（[`UNGENERATABLE_SETS`]）与生成池同口径排除。
     ///
     /// `known_secret` 对应 TS 的 `SECRET_TRIGGERS[normalizeSecretId(id)]`（规则表在 `hm_core::rules`）：
     /// 同名多版本时优先保留触发规则表覆盖的版本。传 `|_| false` 即退化为「先到先得」。
@@ -1510,7 +1510,7 @@ impl CardsDb {
     /// 从官网卡牌库 `?set=standard` 派生当前标准系列。
     ///
     /// `build` 未变且已有派生结果时直接跳过——一次轮换只值得拉一遍。
-    /// 共享库走 [`refresh_standard_sets_phased`]（出网不持锁，AR-02）。
+    /// 共享库走 [`refresh_standard_sets_phased`]（出网不持锁）。
     pub fn refresh_standard_sets(&mut self, http: &dyn HttpClient, force: bool) -> bool {
         let cell = ExclusiveCardsDb(std::cell::RefCell::new(self));
         refresh_standard_sets_phased(&cell, http, force)
@@ -1694,8 +1694,8 @@ impl CardsDb {
     /// 从官网卡牌库 API 重新抓取衍生关系并缓存。
     ///
     /// 返回内存内容是否改变。有效结果始终尝试落盘，写失败记
-    /// [`CardsDb::related_persist_error`]，不撤销内存更新（D-03）。劣化闸门见 [`snapshot_regression`]。
-    /// 共享库走 [`refresh_related_phased`]（出网 / 落盘不持锁，AR-02）。
+    /// [`CardsDb::related_persist_error`]，不撤销内存更新。劣化闸门见 [`snapshot_regression`]。
+    /// 共享库走 [`refresh_related_phased`]（出网 / 落盘不持锁）。
     pub fn refresh_related(&mut self, http: &dyn HttpClient, save_to: &Path) -> bool {
         let cell = ExclusiveCardsDb(std::cell::RefCell::new(self));
         refresh_related_phased(&cell, http, save_to)
@@ -1859,7 +1859,7 @@ impl CardsDb {
         out.into_values().collect()
     }
 
-    /// 一张卡的「相关衍生卡」，按角色分组（TS 的 `relatedGroupsOf`）。
+    /// 一张卡的「相关衍生卡」，按角色分组。
     #[must_use]
     pub fn related_groups(&self, card_id: &str) -> RelatedGroups {
         let base = self.get_by_alias(card_id);
@@ -1961,11 +1961,11 @@ impl hm_core::CardsDb for CardsDb {
     }
 
     fn past_pool(&self, filter: &GenPoolFilter, klass: Option<&str>) -> Option<Vec<CardData>> {
-        // H-103：只认卡表**确定**就是 [`PAST_SETS_BUILD`]（`CardIndex::exact_build`，CDB-4 口径：随包快照 /
+        // 只认卡表**确定**就是 [`PAST_SETS_BUILD`]（`CardIndex::exact_build`，CDB-4 口径：随包快照 /
         // 按 build 目录下载 / meta 证明正文），不看 [`CardsDb::build`]——按 `latest/` 别名下载的卡表 `build`
         // 只是保守估计，估计值恰好是 256589 而卡表不是时，系列成员与 Q26 的旧版本排除名单都对不上，池会缺牌
-        // 或多牌；继承（CDB-2）只证明记录相同的那些牌的事实，不证明整张卡表的系列成员与该 build 一致。
-        // 拿不准就不给（U-7）。
+        // 或多牌；继承只证明记录相同的那些牌的事实，不证明整张卡表的系列成员与该 build 一致。
+        // 拿不准就不给。
         if self.index.exact_build != Some(PAST_SETS_BUILD) {
             return None;
         }
@@ -2039,11 +2039,11 @@ impl hm_core::CardsDb for CardsDb {
 
 /* ═══════════════════════ 内部类型与工具 ═══════════════════════ */
 
-/* ═══════════════════════ 分段加载（AR-02） ═══════════════════════ */
+/* ═══════════════════════ 分段加载 ═══════════════════════ */
 
 /// 分段操作要借用卡库的那把「锁」。
 ///
-/// AR-02：`load` / `refresh_standard_sets` / `refresh_related` 以前整段在 `RwLock` 写锁内跑，
+/// `load` / `refresh_standard_sets` / `refresh_related` 以前整段在 `RwLock` 写锁内跑，
 /// 探测 + 下载最长 8 s + 3×15 s，期间广播 / `get-state` / 组卡器搜索全部排队。
 /// 现在拆成 **plan（锁内、纯内存）→ fetch（无锁：磁盘读 / 出网 / 建索引）→ commit（锁内、字段交换）**，
 /// 每一次 [`CardsDbAccess::with_db`] 都只持锁做内存操作。
@@ -2086,10 +2086,10 @@ struct CardsLoadPlan {
 struct LocalCardsRead {
     source: CardsDbSource,
     build: Option<i64>,
-    /// 补充事实的来源（CDB-4 / CDB-2）：随包快照就是它的 build；缓存要 meta 证明正文就是 build，或记着与
+    /// 补充事实的来源：随包快照就是它的 build；缓存要 meta 证明正文就是 build，或记着与
     /// 这份正文对得上的继承比对。
     facts: FactsSource,
-    /// 随包快照顶替了 build 更旧的用户缓存（B4-09）：装上后立即落成用户缓存。
+    /// 随包快照顶替了 build 更旧的用户缓存：装上后立即落成用户缓存。
     supersedes_cache: bool,
     /// 卡表本体（磁盘形态）。
     cards: Vec<CardDataWire>,
@@ -2108,7 +2108,7 @@ enum CardsDownload {
     },
 }
 
-/// 下载到的卡表与上一份审阅过的 build 的比对（CDB-2）。
+/// 下载到的卡表与上一份审阅过的 build 的比对。
 #[derive(Debug)]
 enum Comparison {
     /// 卡表就是审阅过的 build，或没有可比的。
@@ -2122,7 +2122,7 @@ enum Comparison {
     Retry,
 }
 
-/// 卡表下载的条数劣化闸门（B4-19）：新卡表不足当前同语言卡库的这个比例即拒收、保留旧库。
+/// 卡表下载的条数劣化闸门：新卡表不足当前同语言卡库的这个比例即拒收、保留旧库。
 pub const CARDS_DOWNLOAD_MIN_RATIO: f64 = 0.9;
 
 /// 卡表下载失败：状态页按 [`CardsDownloadError::host_error`] 的类别写短因，原文进悬停提示。
@@ -2159,7 +2159,7 @@ impl CardsDownloadError {
 const CARDS_CACHE_VERSION: u32 = 7;
 
 /// 同语言旧版本的卡表缓存（`cards-<locale>-v<N>.json` 与 `.meta.json`，N 不是 [`CARDS_CACHE_VERSION`]）不会再被读，
-/// 读本地时删掉；缓存能重新下载，不留 `.corrupt-*` 备份（复审 H-82）。
+/// 读本地时删掉；缓存能重新下载，不留 `.corrupt-*` 备份。
 fn prune_stale_cache_versions(dir: &Path, locale: &str) {
     let Ok(entries) = std::fs::read_dir(dir) else {
         return;
@@ -2198,7 +2198,7 @@ impl CardsLoadPlan {
             self.sources.hsjson_build_cards_url(b, &self.locale)
         }) {
             let build = cached.build;
-            // B4-09：随包快照比缓存新（较久没联网后升级了 HearthMate，而启动探测 / 下载又失败）
+            // 随包快照比缓存新（较久没联网后升级了 HearthMate，而启动探测 / 下载又失败）
             // 就改用随包——旧实现有缓存就不看随包，离线时旧缓存永远压过更新的随包快照
             if let Some(cached_build) = build {
                 let bundled =
@@ -2369,7 +2369,7 @@ impl CardsLoadPlan {
         })
     }
 
-    /// 下载到的卡表的补充事实（CDB-2）：卡表就是审阅过的 build 时直接用；否则取上一份审阅过的 build 的同语言
+    /// 下载到的卡表的补充事实：卡表就是审阅过的 build 时直接用；否则取上一份审阅过的 build 的同语言
     /// 记录（按 build 目录）逐卡比对，记录相同的卡沿用它的事实。
     fn download_facts(
         &self,
@@ -2466,8 +2466,8 @@ impl CardsLoadPlan {
     /// 落盘卡表 + build 元数据（**无锁**）。
     ///
     /// `exact`：卡表确定就是 `build`（按 build 目录下载 / 随包快照）。只有这时 meta 才记正文摘要，
-    /// 读回时据此把 `build` 当补充事实的版本（CDB-4）；按 `latest/` 别名下载的只盖比新旧用的 build。
-    /// `comparison`：与上一份审阅过的 build 的比对，连同正文摘要记进 meta（CDB-2）。
+    /// 读回时据此把 `build` 当补充事实的版本；按 `latest/` 别名下载的只盖比新旧用的 build。
+    /// `comparison`：与上一份审阅过的 build 的比对，连同正文摘要记进 meta。
     fn persist(
         &self,
         raw: &[CardDataWire],
@@ -2524,7 +2524,7 @@ impl CardsLoadPlan {
 struct CachedCards {
     cards: Vec<CardDataWire>,
     build: Option<i64>,
-    /// 补充事实的来源：meta 证明正文就是审阅过的 `build`（CDB-4），或记着与这份正文对得上的继承比对（CDB-2）；
+    /// 补充事实的来源：meta 证明正文就是审阅过的 `build`，或记着与这份正文对得上的继承比对；
     /// 否则未知。
     facts: FactsSource,
     validator: Option<CardsValidator>,
@@ -2580,7 +2580,7 @@ fn read_cached_cards(
 /// 读一份 `cards-*.json` 缓存正文；缺失返回 `None`，解析 / 校验失败删除坏文件后返回 `None`（自愈）。
 /// `with_hash` 时一并算出正文的 SHA-256（与 [`CardsLoadPlan::persist`] 记下的同口径）。
 ///
-/// B4-12：**读失败（I/O）不删**——杀软 / 共享冲突占用一次就删掉 6.5 MB 缓存、整份重下，
+/// **读失败（I/O）不删**——杀软 / 共享冲突占用一次就删掉 6.5 MB 缓存、整份重下，
 /// 旧实现把读失败与内容损坏混为一谈。读按字节 + 退避重试，有损解码。
 fn read_cards_cache_body(
     cache: &Path,
@@ -2600,7 +2600,7 @@ fn read_cards_cache_body(
         }
     };
     let hash = with_hash.then(|| hm_core::util::sha256_hex(text.as_bytes()));
-    // 直接反序列化成类型化结构（IR2-H-10）：旧实现先整棵 `serde_json::Value` 校验、再 `from_value`
+    // 直接反序列化成类型化结构：旧实现先整棵 `serde_json::Value` 校验、再 `from_value`
     // 二次反序列化，读盘瞬时文本 + Value 树 + 类型化三份并存（卡库常驻数十 MB 的量级）
     match serde_json::from_str::<Vec<CardDataWire>>(&text) {
         Ok(cards) if super::valid_wire_cards(&cards) => Some((cards, hash)),
@@ -2668,7 +2668,7 @@ fn load_assemble_pools(dir: &Path) -> AssemblePools {
     }
 }
 
-/// 只看随包快照的 build 号（B4-09）：解压开头 4 KB、找头部的 `"locale"` 与 `"build"`，
+/// 只看随包快照的 build 号：解压开头 4 KB、找头部的 `"locale"` 与 `"build"`，
 /// 不解析整份卡表——每次有缓存的启动都要比一次，不能多付一次完整解压。
 fn peek_bundled_snapshot_build(dir: Option<&Path>, locale: &str) -> Option<i64> {
     use std::io::Read as _;
@@ -2730,9 +2730,9 @@ struct CardIndex {
     facts: Vec<MechanicFacts>,
     /// 补充事实来自哪个审阅过的 build（[`CardsDb::facts_build`]）。
     facts_build: Option<i64>,
-    /// 卡表**确定**就是哪个审阅过的 build（CDB-4 口径：随包快照、按 build 目录下载、meta 证明正文，即补充事实
-    /// 来源是 `FactsSource::Exact`）。按 `latest/` 别名下载、`build` 只是保守估计的卡表，以及继承（CDB-2）与
-    /// 未知事实的卡表都是 `None`——`facts_build` 在继承时也写成审阅 build，分不出两者，过去系列池只认这里（H-103）。
+    /// 卡表**确定**就是哪个审阅过的 build（随包快照、按 build 目录下载、meta 证明正文，即补充事实
+    /// 来源是 `FactsSource::Exact`）。按 `latest/` 别名下载、`build` 只是保守估计的卡表，以及继承与
+    /// 未知事实的卡表都是 `None`——`facts_build` 在继承时也写成审阅 build，分不出两者，过去系列池只认这里。
     /// 随 `index` 的 `Arc` 进只读快照（[`CardsDb::snapshot_copy`]）。
     exact_build: Option<i64>,
     by_id: IndexMap<String, usize>,
@@ -2809,8 +2809,8 @@ impl CardIndex {
     }
 }
 
-/// token 命名兜底的反向索引（P2-21a）：id 中每个小写 `t` 之前的前缀 → 以
-/// `<前缀>t…` 命名的非魔法效果卡。`t` 之后只允许短小写 / 数字尾巴（D-31）。
+/// token 命名兜底的反向索引：id 中每个小写 `t` 之前的前缀 → 以
+/// `<前缀>t…` 命名的非魔法效果卡。`t` 之后只允许短小写 / 数字尾巴。
 fn build_token_index(cards: &[CardData]) -> IndexMap<String, Vec<usize>> {
     let mut token_by_base: IndexMap<String, Vec<usize>> = IndexMap::new();
     let mut adds: Vec<(String, usize)> = Vec::new();
@@ -2842,7 +2842,7 @@ fn build_token_index(cards: &[CardData]) -> IndexMap<String, Vec<usize>> {
     token_by_base
 }
 
-/// 组卡器搜索索引（D-20）：只含可放入构筑主牌的卡面，字段大小写化一次。
+/// 组卡器搜索索引：只含可放入构筑主牌的卡面，字段大小写化一次。
 fn build_search_index(cards: &[CardData]) -> Vec<SearchEntry> {
     cards
         .iter()
@@ -2873,7 +2873,7 @@ fn build_search_index(cards: &[CardData]) -> Vec<SearchEntry> {
         .collect()
 }
 
-/// 分段加载（AR-02）：与旧的整段 `load` 逐步同义，但**每次持锁只做内存操作**。
+/// 分段加载：与旧的整段 `load` 逐步同义，但**每次持锁只做内存操作**。
 ///
 /// | 段 | 持锁 | 做什么 |
 /// | --- | --- | --- |
@@ -2892,7 +2892,7 @@ fn build_search_index(cards: &[CardData]) -> Vec<SearchEntry> {
 /// 以免读者被加载者挡住。
 ///
 /// 返回卡表有没有换（装了新索引）：`false` 时工作库的卡表原样，调用方不必换只读快照、不必重推
-/// 引擎（IR-C-09：追版本刷新每 30 min 一轮，旧实现每轮都换快照，引擎池缓存全作废）。
+/// 引擎（追版本刷新每 30 min 一轮，旧实现每轮都换快照，引擎池缓存全作废）。
 pub fn load_cards_phased<A: CardsDbAccess + ?Sized>(
     db: &A,
     http: &dyn HttpClient,
@@ -2903,12 +2903,12 @@ pub fn load_cards_phased<A: CardsDbAccess + ?Sized>(
     let mut plan = db.with_db(|d| d.begin_load(locale));
 
     // 已按这个语言装好时先探 build，不重读缓存。线上更旧或离线保留内存；相同 build
-    // 也条件复核（IR-C-09-r2：同号可能重传），304 保留索引，200 仍过完整校验。
+    // 也条件复核（同号可能重传），304 保留索引，200 仍过完整校验。
     // B2-09 的追版本刷新每 30 min 一轮：HSJSON 没为某个客户端热修 build 单独发布、或暂时连不上时，
     // 旧实现每轮都整份重读约 10 MB 缓存、重建索引、换只读快照、重推引擎（池缓存全作废）。
     let mut skip_local = force_download;
-    // 本轮探到的线上 build（外层 `Some` = 这一轮探过；内层 `None` = 探测失败）。下载按它的 build 目录取
-    // （IR-C-09-r1），不拿上一轮留下的 `latest_build`（CR-35：会话中途可能已换了补丁）。
+    // 本轮探到的线上 build（外层 `Some` = 这一轮探过；内层 `None` = 探测失败）。下载按它的 build 目录取，
+    // 不拿上一轮留下的 `latest_build`（会话中途可能已换了补丁）。
     let mut probed: Option<Option<i64>> = None;
     if !force_download {
         let loaded_build = db.with_db(|d| {
@@ -2951,7 +2951,7 @@ pub fn load_cards_phased<A: CardsDbAccess + ?Sized>(
             d.mark_loaded(local.source, local.build);
             d.card_validator = local.validator;
         });
-        // B4-09：随包顶替了更旧的缓存——立刻落成用户缓存，离线也不再回到旧缓存
+        // 随包顶替了更旧的缓存——立刻落成用户缓存，离线也不再回到旧缓存
         if local.supersedes_cache {
             if let Some(cards) = bundled_cards.as_ref() {
                 let result =
@@ -2988,8 +2988,7 @@ pub fn load_cards_phased<A: CardsDbAccess + ?Sized>(
     // 走到这里就一定下载：**先**标 `Downloading`、报 0 字节，再补探 build（int-r6）。
     // 补探只是在选取哪个 build 目录，属于下载这一段。先探再标的话，强制刷新 / 无本地数据时，
     // 界面在这次出网（最长 8 s 超时）期间停在旧状态：点「重试」后「卡牌数据错误」原样挂着，
-    // 无本地数据时停在 idle；帧也要等补探结束才广播。这与「一开始下载就看得到」
-    // （C2-06 / AR-02）不一致。
+    // 无本地数据时停在 idle；帧也要等补探结束才广播。这与「一开始下载就看得到」不一致。
     db.with_db(|d| {
         d.status = CardsDbStatus::Downloading;
         d.mark_changed();
@@ -3020,7 +3019,7 @@ pub fn load_cards_phased<A: CardsDbAccess + ?Sized>(
             let CardsDownload::Updated { cards: raw, .. } = &download else {
                 return Ok(download);
             };
-            // B4-19：条数劣化闸门——HSJSON 某次发布不完整（合法 JSON、卡数骤减）时整份替换会让
+            // 条数劣化闸门——HSJSON 某次发布不完整（合法 JSON、卡数骤减）时整份替换会让
             // 大量卡名退化成 cardId 直到下个 build；不足当前同语言卡库的 90% 即拒收、保留旧库
             let current = db.with_db(|d| {
                 if d.loaded_locale.as_deref() == Some(locale) {
@@ -3064,7 +3063,7 @@ pub fn load_cards_phased<A: CardsDbAccess + ?Sized>(
             mut validator,
             records,
         }) => {
-            // 按 build 目录下载的（IR-C-09-r1）：卡表就是这个 build，直接盖章。
+            // 按 build 目录下载的：卡表就是这个 build，直接盖章。
             // 回落到 `latest/` 别名的（build 未知 / 镜像没有逐 build 目录）：下载后**重探**（CR-35：
             // 会话中途上线新补丁再点「刷新卡库」，拿旧值盖章会让下次启动再整份下载一遍）；与下载前探到的
             // 不一致时取**较小**的——下载期间上游换了 build 时别名给的可能仍是旧卡表，盖大号会把它标成新
@@ -3081,14 +3080,14 @@ pub fn load_cards_phased<A: CardsDbAccess + ?Sized>(
                     after.or(before).or_else(|| db.with_db(|d| d.latest_build))
                 }
             };
-            // 审阅过的 build 只认按 build 目录取到的卡表（CDB-4）：别名卡表盖的 build 只是保守估计，与其它卡表
-            // 一样逐卡比对上一份审阅过的 build（CDB-2）
+            // 审阅过的 build 只认按 build 目录取到的卡表：别名卡表盖的 build 只是保守估计，与其它卡表
+            // 一样逐卡比对上一份审阅过的 build
             let (facts, comparison) = plan.download_facts(http, stamp, records);
             if matches!(comparison, Comparison::Retry) {
                 validator = None;
             }
             let index = CardIndex::build(raw.clone(), &facts);
-            // D-03：先入内存再 best-effort 落盘。
+            // 先入内存再 best-effort 落盘。
             db.with_db(|d| {
                 d.install_index(index, locale);
                 d.latest_build = after.or(target).or(build);
@@ -3144,7 +3143,7 @@ pub fn load_cards_phased<A: CardsDbAccess + ?Sized>(
     }
 }
 
-/// [`CardsDb::load_cache_only`] 的分段版：读文件与建索引都在锁外（AR-02）。
+/// [`CardsDb::load_cache_only`] 的分段版：读文件与建索引都在锁外。
 pub fn load_cards_cache_only_phased<A: CardsDbAccess + ?Sized>(db: &A, locale: &str) -> bool {
     let plan = db.with_db(|d| d.begin_load(locale));
     let loaded = read_cached_cards(&plan.cache, read_cache_meta_at(&plan.meta), |b| {
@@ -3212,7 +3211,7 @@ pub fn refresh_standard_sets_phased<A: CardsDbAccess + ?Sized>(
     changed
 }
 
-/// 分段刷新衍生卡关系（AR-02）：抓取（无锁）→ 劣化闸门 + 换内存（锁内）→ 落盘（无锁）→ 记账（锁内）。
+/// 分段刷新衍生卡关系：抓取（无锁）→ 劣化闸门 + 换内存（锁内）→ 落盘（无锁）→ 记账（锁内）。
 ///
 /// 语义与 [`CardsDb::refresh_related`] 相同（后者就是走这里）。
 pub fn refresh_related_phased<A: CardsDbAccess + ?Sized>(
@@ -3285,7 +3284,7 @@ struct CardsCacheMeta {
     #[serde(default, skip_serializing_if = "Option::is_none")]
     validator: Option<CardsValidator>,
     /// 卡表确定就是 `build`（按 build 目录下载 / 随包快照）时记下的正文 SHA-256；读回一致才把 `build`
-    /// 当补充事实的版本（CDB-4）。
+    /// 当补充事实的版本。
     #[serde(
         rename = "bodySha256",
         default,
@@ -3300,7 +3299,7 @@ struct CardsCacheMeta {
     facts_inherit: Option<FactsInherit>,
 }
 
-/// 卡表不是审阅过的 build 时，与上一份审阅过的 build（`from`）逐卡比对的结果（CDB-2）。
+/// 卡表不是审阅过的 build 时，与上一份审阅过的 build（`from`）逐卡比对的结果。
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
 struct FactsInherit {
@@ -3333,7 +3332,7 @@ impl CardsValidator {
     }
 }
 
-/// token 命名约定：`<母卡id>t` 后只允许 0–4 个小写字母 / 数字（TS 的 `TOKEN_SUFFIX_RE`）。
+/// token 命名约定：`<母卡id>t` 后只允许 0–4 个小写字母 / 数字。
 fn token_suffix_ok(suffix: &str) -> bool {
     suffix.len() <= 4
         && suffix
@@ -3781,7 +3780,7 @@ mod tests {
         token.card_type = Some("MINION".into());
         let mut ench = card("EDR_100t9e", 3, 0.0);
         ench.card_type = Some("ENCHANTMENT".into());
-        // D-31：`Story_` 里的 t 后面跟长尾巴，不建键
+        // `Story_` 里的 t 后面跟长尾巴，不建键
         let story = card("Story_01_Thing_Long", 4, 1.0);
         db.load_from_array(vec![parent, token, ench, story]);
         let groups = db.related_groups("EDR_100");
@@ -3984,7 +3983,7 @@ mod tests {
         assert!(db
             .secrets_of_class_with("MAGE", CardPoolFormat::None, |_| false)
             .is_empty());
-        // B2-05：经典只出 VANILLA；竞技场按赛季白名单（EXPERT1 / GVG 不在 36.0 池里）
+        // 经典只出 VANILLA；竞技场按赛季白名单（EXPERT1 / GVG 不在 36.0 池里）
         db.clear_pool_caches();
         let classic = db.secrets_of_class_with("MAGE", CardPoolFormat::Classic, |_| false);
         assert_eq!(
@@ -4097,7 +4096,7 @@ mod tests {
         let _ = std::fs::remove_dir_all(&dir);
     }
 
-    /// RPL-3：旧核心影子版本（CORE_HIDDEN）不进狂野生成池与奥秘池——以前同名去重先到先得，
+    /// 旧核心影子版本（CORE_HIDDEN）不进狂野生成池与奥秘池——以前同名去重先到先得，
     /// 留下的是影子版的过期卡面（6 费）而不是现行的 5 费版本。
     #[test]
     fn core_hidden_shadows_stay_out_of_generation_and_secret_pools() {
@@ -4133,7 +4132,7 @@ mod tests {
         let _ = std::fs::remove_dir_all(&dir);
     }
 
-    /// POOL-5：普通生成池比照泰坦排除奇闻（FABLED / FABLED_PLUS）；`ids` 池与指名该机制的池照常。
+    /// 普通生成池比照泰坦排除奇闻（FABLED / FABLED_PLUS）；`ids` 池与指名该机制的池照常。
     #[test]
     fn fabled_cards_stay_out_of_ordinary_generation_pools() {
         let dir = tmp_dir("fabled");
@@ -4230,7 +4229,7 @@ mod tests {
             .map(|cards| cards.into_iter().map(|c| c.id).collect())
     }
 
-    /// H-103 ①：随包快照就是 [`PAST_SETS_BUILD`]（卡表确定是该 build）→ 过去系列池有值；只读快照同一份索引。
+    /// 随包快照就是 [`PAST_SETS_BUILD`]（卡表确定是该 build）→ 过去系列池有值；只读快照同一份索引。
     #[test]
     fn past_pool_is_given_for_the_bundled_snapshot_of_its_build() {
         use std::io::Write as _;
@@ -4275,9 +4274,9 @@ mod tests {
         let _ = std::fs::remove_dir_all(&dir);
     }
 
-    /// H-103 ②：按 `latest/` 别名下载、`build` 只是保守估计恰好等于 [`PAST_SETS_BUILD`] 的卡表，补充事实不管是
-    /// 未知还是继承（记录逐卡全同也一样——继承不证明系列成员与该 build 一致），过去系列池都按未知处理（U-7）；
-    /// 落盘重开、以及只盖了 build 没有正文证明的缓存（CDB-4）同样如此。
+    /// 按 `latest/` 别名下载、`build` 只是保守估计恰好等于 [`PAST_SETS_BUILD`] 的卡表，补充事实不管是
+    /// 未知还是继承（记录逐卡全同也一样——继承不证明系列成员与该 build 一致），过去系列池都按未知处理；
+    /// 落盘重开、以及只盖了 build 没有正文证明的缓存同样如此。
     #[test]
     fn past_pool_is_withheld_when_the_build_is_only_estimated() {
         let cards = past_pool_cards();
@@ -4356,7 +4355,7 @@ mod tests {
         assert_eq!(past_pool_ids(&reopened), None);
         let _ = std::fs::remove_dir_all(&dir);
 
-        // 只盖了 build、没有正文证明的缓存（CDB-4）
+        // 只盖了 build、没有正文证明的缓存
         let dir = tmp_dir("past-unproven-cache");
         seed_cache(&dir, PAST_SETS_BUILD, &cards);
         let mut db = db_in(&dir);
@@ -4366,7 +4365,7 @@ mod tests {
         let _ = std::fs::remove_dir_all(&dir);
     }
 
-    /// H-103 ③：按 build 目录下载到的卡表就是 [`PAST_SETS_BUILD`] → 有值；meta 记了正文摘要，重开仍确定。
+    /// 按 build 目录下载到的卡表就是 [`PAST_SETS_BUILD`] → 有值；meta 记了正文摘要，重开仍确定。
     #[test]
     fn past_pool_is_given_for_a_build_directory_download() {
         let dir = tmp_dir("past-build-dir");
@@ -4989,7 +4988,7 @@ mod tests {
         let _ = std::fs::remove_dir_all(dir);
     }
 
-    /// F1-08 / WP-4F：`cardsApiBase` 配了镜像，build 探测与卡表下载都走镜像，缺省地址一次都不碰；
+    /// `cardsApiBase` 配了镜像，build 探测与卡表下载都走镜像，缺省地址一次都不碰；
     /// 只读快照（`snapshot_copy`）带着同一份基址。
     #[test]
     fn load_downloads_from_the_configured_mirror() {
@@ -5039,7 +5038,7 @@ mod tests {
 
     #[test]
     fn forced_refresh_reprobes_build_after_download() {
-        // CR-35：强制刷新不能拿启动时缓存的 latest_build 盖章（跨补丁后下次启动会再下一遍）
+        // 强制刷新不能拿启动时缓存的 latest_build 盖章（跨补丁后下次启动会再下一遍）
         let dir = tmp_dir("force-build");
         let stub = StubHttpClient::new();
         stub.route_bytes(
@@ -5118,7 +5117,7 @@ mod tests {
         }
     }
 
-    /// IR-C-09-r1：卡表按目录索引给出的 build 目录下载（`/v1/<build>/<locale>/cards.json`），不走
+    /// 卡表按目录索引给出的 build 目录下载（`/v1/<build>/<locale>/cards.json`），不走
     /// `latest/` 别名。2026-09-24 实抓：`/v1/latest/` 索引 `cf-cache-status: REVALIDATED` 的同时，
     /// `latest/zhCN/cards.json` 是 `UPDATING`、`age: 284`——CDN 正拿旧副本应答（两者都是
     /// `stale-while-revalidate=1800`、各自缓存）。旧实现按别名下载、再探索引盖章：旧卡表被盖成新
@@ -5232,7 +5231,7 @@ mod tests {
         let _ = std::fs::remove_dir_all(&dir);
     }
 
-    /// IR-C-09-r1：build 目录因超时 / 5xx 失败时不再回落到别名多等一轮（别名同源，大概率同样失败）；
+    /// build 目录因超时 / 5xx 失败时不再回落到别名多等一轮（别名同源，大概率同样失败）；
     /// 只有 403 / 404（镜像没有逐 build 目录）才回落。
     #[test]
     fn build_directory_outage_does_not_fall_back_to_the_alias() {
@@ -5263,7 +5262,7 @@ mod tests {
         let _ = std::fs::remove_dir_all(&dir);
     }
 
-    /// IR-C-09-r1：启动时本地 build **高于**探到的线上 build（CDN 拿旧索引应答 / 镜像落后）也算最新，
+    /// 启动时本地 build **高于**探到的线上 build（CDN 拿旧索引应答 / 镜像落后）也算最新，
     /// 不下载——旧口径要求相等，会去下一份更旧的卡表把新卡库换掉（与「已装好先探 build」口径不一致）。
     #[test]
     fn startup_keeps_a_cache_newer_than_the_probed_build() {
@@ -5301,7 +5300,7 @@ mod tests {
         let _ = std::fs::remove_dir_all(&dir);
     }
 
-    /// IR-C-09-r1：镜像没有逐 build 目录、回落到 `latest/` 别名时，下载前后两次探测不一致（下载期间
+    /// 镜像没有逐 build 目录、回落到 `latest/` 别名时，下载前后两次探测不一致（下载期间
     /// 上游换了 build）就按**较小**的盖章——别名给的可能还是旧卡表。旧实现拿下载后那次盖章，
     /// 旧卡表被标成新 build。盖小号的代价只是下一轮再下一次；`latest_build` 记新的，状态页与追版本都
     /// 看得到「数据源已有新 build」。
@@ -5338,7 +5337,7 @@ mod tests {
         let _ = std::fs::remove_dir_all(&dir);
     }
 
-    /// CDB-4：缓存 meta 的 build 只有证明卡表就是它时才当补充事实的版本——meta 记的正文摘要一致，
+    /// 缓存 meta 的 build 只有证明卡表就是它时才当补充事实的版本——meta 记的正文摘要一致，
     /// 或摘要一致的 validator 来自这个 build 的目录；否则事实未知（TIME_211 不带 FABLED）。
     #[test]
     fn cached_build_is_a_facts_version_only_when_the_body_is_proven() {
@@ -5382,7 +5381,7 @@ mod tests {
         let _ = std::fs::remove_dir_all(&dir);
     }
 
-    /// CDB-4：按 build 目录下载的卡表带补充事实、meta 记正文摘要；回落到别名的只盖保守的 build，
+    /// 按 build 目录下载的卡表带补充事实、meta 记正文摘要；回落到别名的只盖保守的 build，
     /// 事实未知、不记摘要。重开读缓存与下载时同口径。
     #[test]
     fn only_build_directory_downloads_carry_facts() {
@@ -5436,7 +5435,7 @@ mod tests {
         .expect("json")
     }
 
-    /// CDB-2：卡表不是审阅过的 build 时，按 build 目录取上一份审阅过的 build（256589）的同语言卡表逐卡比对：
+    /// 卡表不是审阅过的 build 时，按 build 目录取上一份审阅过的 build（256589）的同语言卡表逐卡比对：
     /// 记录相同的卡沿用它的补充事实，新卡与改过的卡事实未知；比对结果随正文摘要记进 meta，重开照用。
     #[test]
     fn uncovered_build_inherits_facts_of_unchanged_cards() {
@@ -5551,7 +5550,7 @@ mod tests {
         }
     }
 
-    /// CDB-2：比对用的卡表这次取不到（超时 / 5xx）时事实全部未知，不记比对、不留 validator，下一次下载整份重下
+    /// 比对用的卡表这次取不到（超时 / 5xx）时事实全部未知，不记比对、不留 validator，下一次下载整份重下
     /// 再比；数据源压根没有那份卡表（404）时记下“比不了”、留着 validator，换审阅 build 之前不再重下。
     #[test]
     fn unreachable_reviewed_table_leaves_facts_unknown() {
@@ -5620,7 +5619,7 @@ mod tests {
         }
     }
 
-    /// CDB-2：meta 里的继承比对只在正文摘要对得上、且比的就是当前的继承来源时才用；比对过时（审阅 build 已换）
+    /// meta 里的继承比对只在正文摘要对得上、且比的就是当前的继承来源时才用；比对过时（审阅 build 已换）
     /// 或摘要对不上时事实未知，并作废 validator 让下一次下载整份重下、重新比对。
     #[test]
     fn stale_or_foreign_inheritance_records_are_ignored() {
@@ -5707,7 +5706,7 @@ mod tests {
         let _ = std::fs::remove_dir_all(&dir);
     }
 
-    /// B4-09：随包快照 build 新于用户缓存时改用随包并落成缓存——旧实现有缓存就不看随包，
+    /// 随包快照 build 新于用户缓存时改用随包并落成缓存——旧实现有缓存就不看随包，
     /// 较久没联网后升级、启动探测又失败时一直用旧缓存，新卡显示成 cardId。
     #[test]
     fn newer_bundled_snapshot_supersedes_older_cache_offline() {
@@ -5805,7 +5804,7 @@ mod tests {
     }
 
     /// `cards-<locale>-v6.json` 与它的 meta 不是缓存（加 `elite` 字段时升到 v7，旧缓存里没有这个字段，
-    /// `card-support-questions.md` Q21）：不算已有缓存、离线与只读缓存都不读它，读本地时删掉（复审 H-82）；
+    /// `card-support-questions.md` Q21）：不算已有缓存、离线与只读缓存都不读它，读本地时删掉；
     /// 别的语言的旧缓存等那个语言读本地时再删。
     #[test]
     fn stale_cache_versions_are_never_read_and_get_removed() {
@@ -5846,7 +5845,7 @@ mod tests {
         let _ = std::fs::remove_dir_all(&dir);
     }
 
-    /// B4-19：下载结果条数骤减（上游发布不完整）时拒收、保留旧库并记错误。
+    /// 下载结果条数骤减（上游发布不完整）时拒收、保留旧库并记错误。
     #[test]
     fn collapsed_card_table_download_is_rejected() {
         let dir = tmp_dir("collapse");
@@ -5890,7 +5889,7 @@ mod tests {
         let _ = std::fs::remove_dir_all(&dir);
     }
 
-    /// B4-12：缓存读失败（杀软 / 共享冲突）不是损坏，不得删文件。
+    /// 缓存读失败（杀软 / 共享冲突）不是损坏，不得删文件。
     #[cfg(unix)]
     #[test]
     fn unreadable_cache_is_not_deleted() {
@@ -5915,7 +5914,7 @@ mod tests {
         let _ = std::fs::remove_dir_all(&dir);
     }
 
-    /// IR2-H-10：缓存直接反序列化成类型化卡表（不再先建整棵 `Value` 树再二次反序列化）；
+    /// 缓存直接反序列化成类型化卡表（不再先建整棵 `Value` 树再二次反序列化）；
     /// 类型表达不了的几条（空数组、空 id / name、非正 dbfId）与字段类型不符照旧判坏、删除自愈。
     #[test]
     fn cache_reads_typed_in_one_pass_and_rejects_bad_rows() {
@@ -5994,7 +5993,7 @@ mod tests {
 
     #[test]
     fn arena_derivation_does_not_stamp_standard_build() {
-        // CR-32：竞技场派生落盘时不能把标准系列的 build 盖章一起刷新
+        // 竞技场派生落盘时不能把标准系列的 build 盖章一起刷新
         let dir = tmp_dir("sets-stamp");
         std::fs::write(
             dir.join("card-sets-v1.json"),

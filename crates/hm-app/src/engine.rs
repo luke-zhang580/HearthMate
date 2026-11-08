@@ -3,19 +3,6 @@
 //! 引擎归 [`crate::engine_host::EngineHost`] 的专用线程独占：命令层、watcher、内存线程与定时器
 //! 都把输入作为具体命令排给它，读者读它发布的事实与帧快照。
 //!
-//! # TS → Rust 对应
-//!
-//! | TS | Rust |
-//! | --- | --- |
-//! | `mainBoot/bootTracker.ts` 里 `new Tracker(cardsDb, getSettings)` 那一段 | [`Engine::new`] |
-//! | `tracker.ts` 的 `feedPower(lines, catchup, catchupFinal)` | [`Engine::feed_power`] |
-//! | `tracker.ts` 的 `decks.handleLine` → `syncDeck` | [`Engine::feed_decks`] |
-//! | `tracker.ts` 的 `loading.onChange` → `onScene` | [`Engine::feed_loading`] |
-//! | `arenaStore` 的 `ArenaLogParser.handleLine` 接线 | [`Engine::feed_arena`]（事件经 `take_arena_chunk` 交给 `Stores::on_arena_event`） |
-//! | `main.ts:buildState` 的对局态那一半（`game`/`deck`/`opp`/…） | [`Engine::state_snapshot`] |
-//! | `postGameTimer` / `detachTimer` / `matchRetryTimer` | [`crate::engine_timers::spawn_engine_timers`] |
-//! | `memoryReader.ts` 的 `lineToMemState` | [`frame_to_mem_reader`] |
-//!
 //! # 线程模型
 //!
 //! | 谁 | 跑在哪 | 交给引擎什么 |
@@ -114,7 +101,7 @@ const MATCH_QUEUE_MAX: usize = 256;
 ///
 /// 现在只剩 Decks.log 卡组块两处沿用它；竞技场事件本身改为 [`ARENA_QUEUE_HARD_MAX`] + 分块投递。
 const ARENA_QUEUE_MAX: usize = 4096;
-/// 竞技场事件队列的**硬**上限（CR-29）。
+/// 竞技场事件队列的**硬**上限。
 ///
 /// 正常情况下永远碰不到：[`crate::drain::drain_engine`] 每拍按 [`ARENA_DRAIN_CHUNK`] 分块把积压投完，
 /// 追赶期整读的 Arena.log 至多 8 MiB（约十万行）。只有投递长时间停摆才会触顶，此时按
@@ -129,7 +116,7 @@ pub const ARENA_DRAIN_CHUNK: usize = 4096;
 /// 正常淡入总在兜底之前到；从不写淡入行的客户端最多比牌桌出现晚约 6 s 才贴舞台。
 const CLIENT_TABLE_FADE_IN_FALLBACK_MS: i64 = 12_000;
 
-/// 入队竞技场事件；触顶时丢最旧的**一整份**，返回丢了几条（CR-29）。
+/// 入队竞技场事件；触顶时丢最旧的**一整份**，返回丢了几条。
 ///
 /// 「一整份」= 队头若是牌集快照头 `ContainsBegin`，连同其后的快照体（`Contains` 与
 /// `Hero { snapshot: true }`）一起丢；队头残留的孤儿快照体同样清掉——孤儿 `Contains` 没有快照头定轮次，
@@ -164,7 +151,7 @@ pub fn push_arena_event_bounded(
     dropped
 }
 
-/// 战绩入投递队列（A1-02）。
+/// 战绩入投递队列。
 ///
 /// 追赶失败后整段重放（[`Engine::restart_power_catchup`]）会把首轮已投、还没被定时 drain
 /// 带走的同一局再投一次：追赶投出的记录若与队列里一条**追赶**记录 `sourceKey` 相同，
@@ -192,7 +179,7 @@ pub fn push_match_deduped(
     queue.push((record, catchup));
 }
 
-/// 一串待落库战绩里最后一局要落库的来源键（STO-5；好友局在「记录好友对战」关着时不落库，不算）。
+/// 一串待落库战绩里最后一局要落库的来源键（好友局在「记录好友对战」关着时不落库，不算）。
 fn persisted_key<'a>(
     records: impl DoubleEndedIterator<Item = &'a (MatchRecord, bool)>,
     record_friendly: bool,
@@ -207,7 +194,7 @@ fn persisted_key<'a>(
 
 /* ═════════════════════════ 注入件 ═════════════════════════ */
 
-/// 取引擎内部锁；**中毒时自愈**（C3-04，把 AR-05「panic 后重建」延伸到引擎）。
+/// 取引擎内部锁；**中毒时自愈**（把 AR-05「panic 后重建」延伸到引擎）。
 ///
 /// 持锁方 panic（如 `PowerLogParser::handle_line_into` 在某一行上 panic）后，监督器会捕获并
 /// 重启日志循环；但这些锁住在 [`Engine`] 里、不随循环重建，原先所有调用点都是
@@ -311,8 +298,8 @@ struct Signals {
 /// 对局引擎：解析器 + 状态机 + 一层供 hm-app 取用的缓存。
 pub struct Engine {
     tracker: Tracker,
-    /// Power.log 解析器。**共享**：`Tracker::on_power_reset`（TS `clearAfterGame` 里的
-    /// `this.power.reset()`）要在一局收尾时清它的实体表，而那个回调住在 `tracker` 里，
+    /// Power.log 解析器。**共享**：`Tracker::on_power_reset`
+    /// 要在一局收尾时清它的实体表，而那个回调住在 `tracker` 里，
     /// 拿不到 `&mut Engine`——所以解析器归两边共持。
     power: Arc<Mutex<PowerLogParser>>,
     /// 与 `Tracker::decks` 同一份（[`DecksBridge`]）。
@@ -327,12 +314,12 @@ pub struct Engine {
     /// 本地偏移（Tracker / 竞技场解析器 / watcher 同源，[`Engine::local_offset`]）。
     local_offset: hm_core::log::time::LocalOffset,
     loading: LoadingScreenParser,
-    /// 客户端牌桌是否已出现（UI-MULL-1，留牌舞台的门）：只由 [`Engine::loading`] 报出的场景切换 / 淡入推进，
+    /// 客户端牌桌是否已出现（留牌舞台的门）：只由 [`Engine::loading`] 报出的场景切换 / 淡入推进，
     /// 实时与追赶第 2 步走同一个 [`Engine::feed_loading`]；随该解析器一起复位为 `Unknown`。
     client_table: ClientTable,
     /// [`ClientTable::Loading`] 等淡入的兜底到期时刻（epoch ms，见 [`CLIENT_TABLE_FADE_IN_FALLBACK_MS`]）。
     client_table_due: Option<i64>,
-    /// 冷启动追赶期按日志时间插进 Power 回放的场景切换（IR-A-02-r1）：独立的一份解析器，只为
+    /// 冷启动追赶期按日志时间插进 Power 回放的场景切换：独立的一份解析器，只为
     /// 观战兜底推算「上一个场景」，不碰 [`Engine::loading`] 与 Tracker 的场景。
     catchup_scenes: LoadingScreenParser,
     /// 本轮追赶是否已经收到过 Power 批次（含 watcher 的空边界批次，IR-A-02-r2 / r3）：之前到的场景
@@ -344,7 +331,7 @@ pub struct Engine {
 
     /// `LogWatcher` 的追赶降级文案（`hs.logIngestError` 的前半段）。
     watcher_error: Option<String>,
-    /// 同一组 watcher 问题的结构化形态（`hs.logIngestIssues` 的前半段，IR-E-05）。
+    /// 同一组 watcher 问题的结构化形态（`hs.logIngestIssues` 的前半段）。
     watcher_issues: Vec<hm_core::types::IngestIssue>,
     /// 冷启动追赶进度（`hs.catchup`）。
     catchup: Option<CatchupVM>,
@@ -352,13 +339,13 @@ pub struct Engine {
     mem: Option<MemReaderVM>,
     /// 内存读到的竞技场牌集，等 [`crate::drain::drain_engine`] 取走。
     mem_arena_deck: Option<hm_memory::protocol::ArenaDraft>,
-    /// Arena.log 事件与它的 `catchup` 旗标，等 [`crate::drain::drain_engine`] 分块取走（CR-29）。
+    /// Arena.log 事件与它的 `catchup` 旗标，等 [`crate::drain::drain_engine`] 分块取走。
     arena_events: VecDeque<(ArenaEvent, bool)>,
     /// 队列触顶后整份丢弃的事件数（降级标记，进 `hs.logIngestError`）。
     arena_dropped: usize,
-    /// 「GAMEPLAY 中 Power 有行无事件」监视（B1-13，进 `hs.logIngestError`）。
+    /// 「GAMEPLAY 中 Power 有行无事件」监视（进 `hs.logIngestError`）。
     power_silence: tail::PowerSilenceMonitor,
-    /// 上次交给驱动方的 `hs.logIngestError`（IR-D-01：翻转即要广播，见
+    /// 上次交给驱动方的 `hs.logIngestError`（翻转即要广播，见
     /// [`Engine::take_ingest_changed_at`]）。
     ingest_published: Option<String>,
     /// Decks.log 解析出的卡组块，等 [`crate::drain::drain_engine`] 取走（竞技场开局码绑定）。
@@ -370,28 +357,28 @@ pub struct Engine {
     /// 结算后清场 / 解绑宽限的到期时刻（epoch ms）；`None` = 未排。
     post_game_due: Option<i64>,
     detach_due: Option<i64>,
-    /// `bgPool` 分片的记忆化（C1-08）：池 VM 身份 → 上次给出的分片（同一个 `Arc`）。
+    /// `bgPool` 分片的记忆化：池 VM 身份 → 上次给出的分片（同一个 `Arc`）。
     bg_pool_shard: Option<(u64, crate::state::ShardValue)>,
-    /// 本局 Power.log 片段截取（WP-4E / F1-10）：`feed_power` 逐行喂，`drain` 按战绩来源键取走，
+    /// 本局 Power.log 片段截取：`feed_power` 逐行喂，`drain` 按战绩来源键取走，
     /// 由 [`crate::drain::deliver_drain`] 在持久化线程上写进 `<userData>/replays/`。
     snippets: hm_data::matches::snippet::SnippetCapture,
-    /// 主播遮罩主贴片的窗口起点（WASM 批 4 O-07g）：设置下发时记「对局中途打开」的沿，出快照时只做比较
+    /// 主播遮罩主贴片的窗口起点：设置下发时记「对局中途打开」的沿，出快照时只做比较
     /// （`GameVM.streamerMaskUntil`；组帧不读时钟）。
     streamer_mask: hm_core::overlay_stage::StreamerMaskClock,
     /// 毒行跳过（外审 C5）：四个逐行入口经它记在途行、跳过毒行；日志循环 panic 后经
     /// [`Engine::note_line_panic`] 记账。不随 `reset_session` 清（毒行与计数保留到进程退出）。
     line_guard: LineGuard,
-    /// 最近一局已出 GameOver（WCH-02）：离场与结算清场会清掉结果，日志断点仍要知道旧局已结束。
+    /// 最近一局已出 GameOver：离场与结算清场会清掉结果，日志断点仍要知道旧局已结束。
     /// 下一个非重连开局才清；换会话、Power.log 截断、追赶重放时作废。
     game_ended: bool,
-    /// 本会话最近一局要落库的战绩来源键（STO-5）：日志断点据此确认存储没有被恢复 / 清除换掉。
+    /// 本会话最近一局要落库的战绩来源键：日志断点据此确认存储没有被恢复 / 清除换掉。
     last_recorded_key: Option<String>,
-    /// 日志断点交回的断线前本局身份（WCH-01），等回放出的第一个开局：是重连开局才交给 Tracker，
+    /// 日志断点交回的断线前本局身份，等回放出的第一个开局：是重连开局才交给 Tracker，
     /// 真实开局即作废；本轮追赶结束、重放或换会话时丢弃，不会留到别的会话里。
     resume_identity: Option<hm_core::tracker::reconnect::GameIdentity>,
 }
 
-/// 日志断点要的引擎事实（WCH-01 / WCH-02 / STO-5），随每次日志动作的回包交给 watcher。
+/// 日志断点要的引擎事实，随每次日志动作的回包交给 watcher。
 #[derive(Debug, Clone, Default, PartialEq, Eq)]
 pub struct CheckpointGame {
     /// 最近一局已经结束：清场后仍为真，直到下一个非重连开局（[`Engine::checkpoint_game`]）。
@@ -437,9 +424,9 @@ pub struct EngineDrain {
     /// 免得测试 / 重放路径漏写这一项就把好友局静默吞掉。
     pub skip_friendly_matches: bool,
     /// 取走这一拍时的内存侧车快照（`hs.memReader` 那一份）：战绩落库前叠 `bgRating` / `rank`
-    /// 与补录队列（CR-22）、竞技场 Pick 前的礼包面卡映射（CR-25）、侧车牌集帧计数的场景（CR-28）。
+    /// 与补录队列、竞技场 Pick 前的礼包面卡映射、侧车牌集帧计数的场景。
     pub mem: Option<MemReaderVM>,
-    /// 与 `matches` 里要落库的战绩同键的本局 Power.log 片段（WP-4E）；好友局不记时不带。
+    /// 与 `matches` 里要落库的战绩同键的本局 Power.log 片段；好友局不记时不带。
     pub snippets: Vec<hm_data::matches::snippet::CapturedSnippet>,
 }
 
@@ -470,7 +457,7 @@ impl Engine {
         Self::with_local_tz(cards, locale, rules_dir, hm_data::clock::LocalTz::System)
     }
 
-    /// 同 [`Engine::new`]，但本地时区由调用方给出（A1-06 / B1-14：测试注入 `LocalTz::Fixed`）。
+    /// 同 [`Engine::new`]，但本地时区由调用方给出（测试注入 `LocalTz::Fixed`）。
     ///
     /// 这一份偏移贯穿 Tracker、竞技场解析器，并经 [`Engine::local_offset`] 交给
     /// `watcher`（tail 归并 / 追赶交错的墙钟帧换算），保证三处同源。
@@ -524,7 +511,7 @@ impl Engine {
                 change_sig.changed.store(true, Ordering::Release);
             }))
             .with_on_match(Box::new(move |record, catchup| {
-                // 待落库战绩：中毒时原样保留，丢了就是丢战绩；按 sourceKey 去重（A1-02）
+                // 待落库战绩：中毒时原样保留，丢了就是丢战绩；按 sourceKey 去重
                 let mut q = lock_keep(&match_sig.matches, "待落库战绩队列");
                 push_match_deduped(&mut q, record, catchup);
             }));
@@ -618,7 +605,7 @@ impl Engine {
 
     /// 同步设置（TS 的 `getSettings()` 是每次现读；Rust 侧由宿主在变更时推）。
     ///
-    /// 设置下发是事件：主播模式由关切开的那一刻在这里记（O-07g，TS `noteStreamerGameFlow` 的 `reset`），
+    /// 设置下发是事件：主播模式由关切开的那一刻在这里记，
     /// 时钟与 `Tracker::game_start_wall` 同一个（`hm_data::clock::system_now_ms`），两个起点可以直接比。
     pub fn apply_settings(&mut self, settings: AppSettings) {
         if !settings.save_replay_snippets {
@@ -646,8 +633,8 @@ impl Engine {
         self.tracker.set_archetypes(archetypes);
     }
 
-    /// 本地偏移：watcher 的 tail 归并与追赶交错用它把 mtime 锚点换进墙钟帧（CR-03），
-    /// 与 Tracker / 竞技场解析器同一份（A1-06 / B1-14）。
+    /// 本地偏移：watcher 的 tail 归并与追赶交错用它把 mtime 锚点换进墙钟帧，
+    /// 与 Tracker / 竞技场解析器同一份。
     #[must_use]
     pub fn local_offset(&self) -> &hm_core::log::time::LocalOffset {
         &self.local_offset
@@ -690,8 +677,8 @@ impl Engine {
 
     /// 冷启动追赶 Power 回放的一批（watcher 的 `replay_power_stream_with_scenes` 交出的批次）。
     ///
-    /// `Power` / `Decks` 同 `feed_batches(batches, true)`。`Loading` 是按日志时间插进来的场景切换
-    /// （IR-A-02-r1），**只喂观战兜底**（[`hm_core::log::power::PowerLogParser::on_scene_change`]）：
+    /// `Power` / `Decks` 同 `feed_batches(batches, true)`。`Loading` 是按日志时间插进来的场景切换，
+    /// **只喂观战兜底**（[`hm_core::log::power::PowerLogParser::on_scene_change`]）：
     /// 场景本身在追赶第 2 步已整批交给 Tracker（TS 同序，离场事件先于对局回放），这里不重放，
     /// 免得 Tracker 二次清场。
     ///
@@ -724,7 +711,7 @@ impl Engine {
     }
 
     /// 追赶期插进来的场景切换只喂观战兜底（见 [`Engine::feed_catchup_batches`]）：清陈旧的观战
-    /// 标志，或撤掉追赶守卫（IR-A-02-r3）。
+    /// 标志，或撤掉追赶守卫。
     fn note_catchup_scenes(&mut self, lines: &[String]) {
         for line in lines {
             if !self.line_guard.enter(LineSource::Loading, line) {
@@ -771,14 +758,14 @@ impl Engine {
                 }
                 let before = events.len();
                 p.handle_line_into(line, &mut events);
-                // 本局片段（WP-4E）：原文 + 这一行解析出的事件；纯内存（流式压缩），不做 IO
+                // 本局片段：原文 + 这一行解析出的事件；纯内存（流式压缩），不做 IO
                 if self.tracker.settings.save_replay_snippets {
                     self.snippets.observe_line(line, &events[before..], session);
                 }
             }
             // 这一批的行都处理完了；之后投给 Tracker 的事件不归因到某一行
             self.line_guard.leave();
-            // 「本局不记战绩」诊断（wp17 I-1）与本地玩家更正等（真机缺陷 #7）：锁内只取走，锁外写日志
+            // 「本局不记战绩」诊断与本地玩家更正等（真机缺陷 #7）：锁内只取走，锁外写日志
             (p.take_unrecorded_notes(), p.take_diag_notes())
         };
         self.power_silence.on_power(lines.len(), events.len());
@@ -798,7 +785,7 @@ impl Engine {
         self.arm_timers();
     }
 
-    /// 日志断点的「最近一局已结束」（WCH-02）：按事件顺序，GameOver 置位、非重连开局清除。
+    /// 日志断点的「最近一局已结束」：按事件顺序，GameOver 置位、非重连开局清除。
     /// 重连开局（含 STEP 已到 `FINAL_*` 的重打快照）仍是同一局，不清。
     fn note_game_boundaries(&mut self, events: &[hm_core::events::PowerEvent]) {
         use hm_core::events::PowerEvent;
@@ -813,7 +800,7 @@ impl Engine {
         }
     }
 
-    /// 断点交回的本局身份只给回放出的第一个开局（WCH-01）：重连开局（同一局重打的 CREATE_GAME）
+    /// 断点交回的本局身份只给回放出的第一个开局：重连开局（同一局重打的 CREATE_GAME）
     /// 在它之前种进 Tracker，真实开局则作废。
     fn seed_resumed_game(&mut self, events: &[hm_core::events::PowerEvent]) {
         use hm_core::events::PowerEvent;
@@ -828,7 +815,7 @@ impl Engine {
         }
     }
 
-    /// watcher 预扫回放区间得出的追赶起始日（B1-08 / A1-01 ②）；在首批追赶行之前调。
+    /// watcher 预扫回放区间得出的追赶起始日；在首批追赶行之前调。
     pub fn set_catchup_day_hint(&mut self, hint: Option<hm_core::log::time::CatchupDayHint>) {
         self.tracker.set_catchup_day_hint(hint);
     }
@@ -841,23 +828,23 @@ impl Engine {
 
     /// TS `power-catchup-end` → `tracker.finishPowerCatchup()`。
     pub fn finish_power_catchup(&mut self) {
-        // 追赶收口：实时对局照常截取片段（IR2-H-07）
+        // 追赶收口：实时对局照常截取片段
         self.snippets
             .set_existing_stems(std::collections::HashSet::new());
         self.resume_identity = None;
-        // IR-A-02：追赶期 LoadingScreen 先于 Power 整段回放，回放出的观战标记一律算旧的
-        // （追赶窗口内的场景切换已按时间插进回放喂过兜底，IR-A-02-r1）
+        // 追赶期 LoadingScreen 先于 Power 整段回放，回放出的观战标记一律算旧的
+        // （追赶窗口内的场景切换已按时间插进回放喂过兜底）
         lock_power(&self.power).settle_spectate_marks();
         self.reset_catchup_scenes();
         self.tracker.finish_power_catchup();
         self.arm_timers();
     }
 
-    /// TS `spectate-guard`（L-08：Begin/End 必须配对）。
+    /// TS `spectate-guard`（Begin/End 必须配对）。
     ///
-    /// 走解析器独立的 `catchup_guard` 而不是 `set_spectating`（CR-06）：收口撤销守卫时
+    /// 走解析器独立的 `catchup_guard` 而不是 `set_spectating`：收口撤销守卫时
     /// 不能冲掉追赶回放里真实读到的「正在观战」。回放中晚于反扫窗口下界的「自己排队 → 对局」
-    /// 会提前撤掉它（IR-A-02-r3，见 [`Engine::feed_catchup_batches`]）。
+    /// 会提前撤掉它（见 [`Engine::feed_catchup_batches`]）。
     pub fn set_spectate_guard(&mut self, begin: bool) {
         lock_power(&self.power).set_catchup_guard(begin);
     }
@@ -891,7 +878,7 @@ impl Engine {
     /// TS `loading.onChange` → `tracker.onScene`：每次场景变化都交给 Tracker（CR-12：
     /// 只交最后一个会丢掉同一批里「离场 → 回场」的离场，上一局残留不清）。
     ///
-    /// 场景切换与淡入同时推进 [`ClientTable`]（UI-MULL-1）。追赶第 2 步整批喂的也是这里，追赶收口时的
+    /// 场景切换与淡入同时推进 [`ClientTable`]。追赶第 2 步整批喂的也是这里，追赶收口时的
     /// 牌桌状态与实时逐行喂到同一位置时相同；兜底时限从处理到那一行起算，不按行内时刻。
     pub fn feed_loading(&mut self, lines: &[String]) {
         let mut changed = false;
@@ -914,7 +901,7 @@ impl Engine {
             self.advance_client_table(ClientTable::from_scene(&scene));
             self.client_table_due = (self.client_table == ClientTable::Loading)
                 .then_some(now + CLIENT_TABLE_FADE_IN_FALLBACK_MS);
-            // IR-A-02：自己排队进对局时清掉陈旧的观战标志（解析器的锁随语句结束放掉，
+            // 自己排队进对局时清掉陈旧的观战标志（解析器的锁随语句结束放掉，
             // 下面 `Tracker::on_scene` 的清场回调会再锁一次）
             if lock_power(&self.power).on_scene_change(prev.as_deref(), &scene) {
                 tracing::info!(
@@ -1004,7 +991,7 @@ impl Engine {
         self.tracker.reset_session(key);
     }
 
-    /// 冷启动 Power 追赶回放中途读失败、下一拍整段重放之前（A1-02）：
+    /// 冷启动 Power 追赶回放中途读失败、下一拍整段重放之前：
     /// 清 Power / Decks 解析器（Decks 行由 watcher 整份放回、重放时再喂），并作废 Tracker 的
     /// 追赶状态（[`Tracker::restart_power_catchup`]）。首轮已投、未落库的同一局在投递队列里
     /// 按 `sourceKey` 去重（[`push_match_deduped`]）；已落库的由 `append_unique` 合并——
@@ -1020,7 +1007,7 @@ impl Engine {
         self.arm_timers();
     }
 
-    /// 文件被截断（炉石重开了同名文件）：只重置**被截断的那个**文件的解析器（B1-06）。
+    /// 文件被截断（炉石重开了同名文件）：只重置**被截断的那个**文件的解析器。
     ///
     /// Power.log 截断视同新会话（解析器与 Tracker 一起按同一会话键重建）；其余各清各的——
     /// 旧实现任一文件截断就清掉三个解析器，Decks / Arena 被外部工具截断时本局余下的
@@ -1064,7 +1051,7 @@ impl Engine {
         };
     }
 
-    /// 日志根目录瞬时不可读：排一次解绑宽限（TS `detachTimer`，L-22）。
+    /// 日志根目录瞬时不可读：排一次解绑宽限。
     pub fn arm_detach(&mut self, now_ms: i64) {
         if self.detach_due.is_none() {
             self.detach_due = Some(now_ms + DETACH_GRACE_MS);
@@ -1104,7 +1091,7 @@ impl Engine {
 
     /// 取走「自上次以来 `onChange` 触发过没有」（驱动方据此决定要不要广播）。
     ///
-    /// 另把 `hs.logIngestError` 的翻转算进来（IR-D-01，见 [`Engine::take_ingest_changed_at`]）。
+    /// 另把 `hs.logIngestError` 的翻转算进来（见 [`Engine::take_ingest_changed_at`]）。
     pub fn take_changed(&mut self) -> bool {
         self.take_changed_at(hm_data::clock::system_now_ms())
     }
@@ -1116,10 +1103,10 @@ impl Engine {
         changed || ingest
     }
 
-    /// `hs.logIngestError` 与上次交给驱动方的值不同吗（取走即记账，IR-D-01）。
+    /// `hs.logIngestError` 与上次交给驱动方的值不同吗（取走即记账）。
     ///
     /// 这一项在装帧时现算（watcher 降级 + 解析异常 + GAMEPLAY 无事件 + 竞技场积压），其中
-    /// 「GAMEPLAY 有行无事件」（B1-13）按时间到点成立，而它的触发条件恰好是 tracker 零事件——
+    /// 「GAMEPLAY 有行无事件」按时间到点成立，而它的触发条件恰好是 tracker 零事件——
     /// `on_change` 从不触发。不在这里比对，告警成立 / 消失都没有任何路径推帧。
     pub fn take_ingest_changed_at(&mut self, now: i64) -> bool {
         let current = self.log_ingest_error_at(now);
@@ -1159,7 +1146,7 @@ impl Engine {
 
     /// 本局是否已有结果（`game.result` 非空；OBS 停录判据）。
     ///
-    /// C1-05：`game_vm` 的 `result` 原样取自会话里的 `game`，不必为这一个字段装整份快照
+    /// `game_vm` 的 `result` 原样取自会话里的 `game`，不必为这一个字段装整份快照
     /// （12 个 VM，持 `Ctx` 约 0.36 ms，OBS 开着时每 500 ms 一次）。
     #[must_use]
     pub fn game_has_result(&self) -> bool {
@@ -1171,7 +1158,7 @@ impl Engine {
             .is_some_and(|r| !r.is_empty())
     }
 
-    /// 日志断点要的引擎事实（WCH-01 / WCH-02 / STO-5）。
+    /// 日志断点要的引擎事实。
     ///
     /// 「已结束」只在没有进行中的对局时成立：GameOver 之后又进了一局（包括 Tracker 把重连开局当作
     /// 新局接管的情形）就必须保留这一局的恢复上下文。
@@ -1194,13 +1181,13 @@ impl Engine {
         }
     }
 
-    /// 日志断点从同一局重打的 `CREATE_GAME` 起回放之前，交回断线前的本局身份（WCH-01）。
+    /// 日志断点从同一局重打的 `CREATE_GAME` 起回放之前，交回断线前的本局身份。
     /// 等回放出的第一个开局再决定交不交给 Tracker（见 `seed_resumed_game`）。
     pub fn resume_game_identity(&mut self, identity: hm_core::tracker::reconnect::GameIdentity) {
         self.resume_identity = Some(identity);
     }
 
-    /// 战棋榜循环的两个判据（C1-05）：是否战棋局（= 快照的 `bg` 非空：战棋 VM 只在
+    /// 战棋榜循环的两个判据：是否战棋局（= 快照的 `bg` 非空：战棋 VM 只在
     /// `bg_mode` 时给出）与 `game.gameType`。
     #[must_use]
     pub fn bg_leaderboard_probe(&self) -> (bool, Option<String>) {
@@ -1216,7 +1203,7 @@ impl Engine {
         self.tracker.deck_vm()
     }
 
-    /// 竞技场对局的（模式, 我方职业）：`metaStats` 叠加竞技场胜率的键（C2-04，TS
+    /// 竞技场对局的（模式, 我方职业）：`metaStats` 叠加竞技场胜率的键（TS
     /// `arenaModeFromGameType(game.gameType)` + `game.myClass`）。非竞技场对局返回 `None`。
     #[must_use]
     pub fn arena_meta_keys(&self) -> Option<(hm_core::types::ArenaMode, Option<String>)> {
@@ -1237,7 +1224,7 @@ impl Engine {
         if let Some(key) = persisted_key(matches.iter(), record_friendly) {
             self.last_recorded_key = Some(key);
         }
-        // 片段只跟着要落库的战绩走（好友局关了记录就不留片段，WP-4E）
+        // 片段只跟着要落库的战绩走（好友局关了记录就不留片段）
         let snippets = matches
             .iter()
             .filter(|_| self.tracker.settings.save_replay_snippets)
@@ -1274,7 +1261,7 @@ impl Engine {
     pub fn log_ingest_error_at(&self, now: i64) -> Option<String> {
         let report = lock_power(&self.power).parse_error_report();
         let mut text = tail::log_ingest_error_text(self.watcher_error.as_deref(), report.as_ref());
-        // B1-13：LoadingScreen 说在对局里、Power.log 在涨、解析器零事件
+        // LoadingScreen 说在对局里、Power.log 在涨、解析器零事件
         if let Some(lines) = self.power_silence.alert(now) {
             let note = tail::power_silence_text(lines);
             text = Some(text.map_or_else(|| note.clone(), |t| format!("{t}; {note}")));
@@ -1292,7 +1279,7 @@ impl Engine {
             return text;
         }
         // CR-29 的降级标记：竞技场事件积压触顶、整份丢过快照。与其余几段同为英文诊断串
-        // （IR-E-05：界面文案走 `hs.logIngestIssues` + i18n，这里只进悬停提示与日志）
+        // （界面文案走 `hs.logIngestIssues` + i18n，这里只进悬停提示与日志）
         let note = format!(
             "Arena.log: event backlog full, dropped {} oldest events",
             self.arena_dropped
@@ -1300,7 +1287,7 @@ impl Engine {
         Some(text.map_or_else(|| note.clone(), |t| format!("{t}; {note}")))
     }
 
-    /// `hs.logIngestIssues`：与 [`Engine::log_ingest_error_at`] 同一组问题的结构化形态（IR-E-05）。
+    /// `hs.logIngestIssues`：与 [`Engine::log_ingest_error_at`] 同一组问题的结构化形态。
     ///
     /// 宿主不再拼句子：渲染层按 `kind` 取 i18n 模板、代入 `n` / `file`，`detail` 只进悬停提示。
     /// 旧实现把 watcher 的英文串、解析器的英文串与竞技场积压的中文串（全角分号）拼成一句，
@@ -1356,7 +1343,7 @@ impl Engine {
         self.watcher_error = text;
     }
 
-    /// watcher 侧的降级问题（结构化，IR-E-05；与 [`Engine::set_watcher_error`] 同源同时调用）。
+    /// watcher 侧的降级问题（结构化，与 [`Engine::set_watcher_error`] 同源同时调用）。
     pub fn set_watcher_issues(&mut self, issues: Vec<hm_core::types::IngestIssue>) {
         self.watcher_issues = issues;
     }
@@ -1440,13 +1427,13 @@ impl Engine {
     pub fn state_snapshot(&mut self) -> AppState {
         let session = self.session_recap();
 
-        // B3-07：本局可用种族只有内存给得出（日志里的 BACON_SUBSET_* 挂在随从上），写进战棋会话，
+        // 本局可用种族只有内存给得出（日志里的 BACON_SUBSET_* 挂在随从上），写进战棋会话，
         // 随从池按它过滤、BgVM.availableRaces 同一份
         if let Some(races) = self.mem.as_ref().and_then(|m| m.bg_races.clone()) {
             self.tracker.note_bg_memory_races(&races);
         }
         let mut bg = self.tracker.bg_vm();
-        // 内存商店覆盖日志商店（TS main.ts:536-549）
+        // 内存商店覆盖日志商店
         if let Some(bg) = bg.as_mut() {
             if let Some(mem) = self.mem.as_ref() {
                 if let Some(shop) = mem.bg_shop.as_ref().filter(|s| !s.is_empty()) {
@@ -1469,7 +1456,7 @@ impl Engine {
         }
 
         let mut game = self.tracker.game_vm();
-        // WASM 批 4 O-07g：主播遮罩主贴片的 20 s 窗口。两个起点都是事件时刻记下的墙钟（本局开始 / 设置下发），
+        // 主播遮罩主贴片的 20 s 窗口。两个起点都是事件时刻记下的墙钟（本局开始 / 设置下发），
         // 这里只比较不读时钟：同内容的两帧仍然相等
         game.streamer_mask_until = self.streamer_mask.mask_until(
             game.in_game,
@@ -1499,7 +1486,7 @@ impl Engine {
     }
 
     /// 今日战绩（`session`；设置关掉时为 `None`）。输入是存储回喂的当日战绩行，不随历史回放变化，
-    /// 追赶期间照常发布（WCH-07）。
+    /// 追赶期间照常发布。
     #[must_use]
     pub fn session_recap(&self) -> Option<hm_core::types::SessionRecapVM> {
         self.tracker
@@ -1508,7 +1495,7 @@ impl Engine {
             .then(|| self.tracker.session_vm(&self.session_rows))
     }
 
-    /// `bgPool` 分片（C1-08）：`pool` 是本帧 [`Engine::state_snapshot`] 取出的随从池。
+    /// `bgPool` 分片：`pool` 是本帧 [`Engine::state_snapshot`] 取出的随从池。
     ///
     /// 版本号用引擎的池身份（`Tracker::bg_pool_identity`）：池没变时直接复用上次的分片
     /// （同一个 `Arc`、同一个 revision），不再为了取指纹把 20–25 KB 的池序列化一遍；
@@ -1617,7 +1604,7 @@ impl Engine {
 
 /* ═════════════════════════ 内存快照换算 ═════════════════════════ */
 
-/// `hm_memory::Frame` → `hs.memReader`（TS `lineToMemState`）。
+/// `hm_memory::Frame` → `hs.memReader`。
 ///
 /// **不含 `hsWindow`**：跟窗那一路由 [`crate::memory::spawn_window_tracker`] 独占
 /// （TS 侧 `memStateForWire` 也是把 `hsWindow` 删掉再上线的）。
@@ -1628,14 +1615,14 @@ pub fn frame_to_mem_reader(frame: &hm_memory::Frame) -> MemReaderVM {
         scene: frame.scene.map(i64::from),
         bg_rating: frame.bg_rating.map(i64::from),
         bg_duos_rating: frame.bg_duos_rating.map(i64::from),
-        // 偏移失准时读出的是垃圾串：一律过卡 id 形状校验（C2-14，TS `lineToMemState`）
+        // 偏移失准时读出的是垃圾串：一律过卡 id 形状校验
         hover_card_id: frame
             .hover_card
             .clone()
             .filter(|id| hm_data::arena_pick_score::is_arena_card_id(id)),
         offsets_suspect: (frame.diag == Some(hm_memory::protocol::DIAG_OFFSETS_SUSPECT))
             .then_some(true),
-        // F2-10：权限被拒与「没读到三张候选」的诊断串进 VM，状态页 / 竞技场舞台据此说出原因
+        // 权限被拒与「没读到三张候选」的诊断串进 VM，状态页 / 竞技场舞台据此说出原因
         access_denied: (frame.diag == Some(hm_memory::protocol::DIAG_ACCESS_DENIED))
             .then_some(true),
         arena_miss: frame.arena_miss.clone().filter(|m| !m.is_empty()),
@@ -1645,7 +1632,7 @@ pub fn frame_to_mem_reader(frame: &hm_memory::Frame) -> MemReaderVM {
         vm.rank = format_rank(rank);
         vm.rank_detail = rank_detail(rank);
     }
-    // 竞技场候选 / 战棋商店过卡 id 形状校验（C2-14）：侧车偏移失准时垃圾串不进评分与商店显示
+    // 竞技场候选 / 战棋商店过卡 id 形状校验：侧车偏移失准时垃圾串不进评分与商店显示
     if let Some(draft) = frame.arena_draft.as_ref() {
         use hm_data::arena_pick_score as score;
         vm.arena_choices = draft
@@ -1683,10 +1670,10 @@ pub fn frame_to_mem_reader(frame: &hm_memory::Frame) -> MemReaderVM {
     vm
 }
 
-/// 偏移失准（`offsetsSuspect`）时不采信 mono 里读出的卡 id（IR-B-10）：竞技场候选 / 礼包 / 弹层、
+/// 偏移失准（`offsetsSuspect`）时不采信 mono 里读出的卡 id：竞技场候选 / 礼包 / 弹层、
 /// 战棋商店、悬停卡一律丢掉。
 ///
-/// 上面的形状校验（C2-14）与侧车源端 `looks_like_card_id` 同一谓词，挡不住偏移失准时读到的字段名 /
+/// 上面的形状校验与侧车源端 `looks_like_card_id` 同一谓词，挡不住偏移失准时读到的字段名 /
 /// 枚举名（`Default`、`m_minions` 都「长得像 id」）；宿主这一层手里没有卡库，能做的只有「疑点期
 /// 不采信」。场景 / 段位 / 战棋分 / 部落不是卡 id，照常下发（状态页要靠它们判断偏移是否恢复）。
 /// 锁存的疑点（后续帧不再带 `diag`）由 [`crate::memory`] 的读取线程同样调用本函数。
@@ -1717,7 +1704,7 @@ fn format_rank(rank: &hm_memory::protocol::Rank) -> Option<String> {
 
 /// TS `rankDetailFromLine`：`legend <= 0` 不算数；三项全无即整档缺省。
 ///
-/// 侧车的 `stars` 是 `StarLevel`（1–50）：带上量程标记 `starScale = 50`（IR2-C-01），落库后据此与
+/// 侧车的 `stars` 是 `StarLevel`（1–50）：带上量程标记 `starScale = 50`，落库后据此与
 /// 旧版本夹到 0–10 的记录区分开。
 fn rank_detail(rank: &hm_memory::protocol::Rank) -> Option<RankDetail> {
     let medal = |m: &hm_memory::protocol::RankMedal| -> Option<RankMedal> {
@@ -1750,7 +1737,7 @@ mod tests {
     use hm_memory::protocol::{Rank, RankMedal};
     use std::sync::Arc;
 
-    /// F2-10：权限被拒与「没读到三张候选」的诊断进 MemReaderVM（此前都只剩「什么都没有」）。
+    /// 权限被拒与「没读到三张候选」的诊断进 MemReaderVM（此前都只剩「什么都没有」）。
     #[test]
     fn mem_reader_vm_surfaces_access_denied_and_arena_miss() {
         let mut denied = hm_memory::Frame::detached(Some(7));
@@ -1780,8 +1767,8 @@ mod tests {
         Engine::new(Arc::new(db), "zhCN", &rules_dir())
     }
 
-    /// C2-14：侧车偏移失准（`offsetsSuspect`）时 mono 里读出的是垃圾串——候选 / 礼包 / 弹层 /
-    /// 商店 / 悬停卡都要过卡 id 形状校验（TS `lineToMemState`），不许进评分与商店显示。
+    /// 侧车偏移失准（`offsetsSuspect`）时 mono 里读出的是垃圾串——候选 / 礼包 / 弹层 /
+    /// 商店 / 悬停卡都要过卡 id 形状校验，不许进评分与商店显示。
     #[test]
     fn memory_frame_rejects_malformed_card_ids() {
         use hm_memory::protocol::{ArenaDraft, Frame};
@@ -1828,7 +1815,7 @@ mod tests {
         assert_eq!(vm.hover_card_id.as_deref(), Some("CS2_029"));
     }
 
-    /// IR-B-10：C2-14 的卡 id 形状校验与侧车源端同一谓词，偏移失准时读到的字段名 / 枚举名这类
+    /// C2-14 的卡 id 形状校验与侧车源端同一谓词，偏移失准时读到的字段名 / 枚举名这类
     /// 「像 id」的串（`Default` / `m_minions`）照样过——这一层零增益。`offsetsSuspect` 的帧一律不采信
     /// 候选 / 礼包 / 弹层 / 商店 / 悬停卡；合法 id（`TB_BaconShop_HERO_xx`、`BG31_xxx_G`、`CORE_xxx`、
     /// `_t` 衍生）在正常帧里照样通过。
@@ -1903,8 +1890,8 @@ mod tests {
         assert!(e.state_snapshot().game.in_game);
     }
 
-    /// WCH-02：「最近一局已结束」是粘性的——结算清场清掉结果之后断点仍跳过旧局，下一个非重连开局才清。
-    /// WCH-01：断点交回的本局身份只给回放出的第一个开局，且只在它是重连开局时使用。
+    /// 「最近一局已结束」是粘性的——结算清场清掉结果之后断点仍跳过旧局，下一个非重连开局才清。
+    /// 断点交回的本局身份只给回放出的第一个开局，且只在它是重连开局时使用。
     #[test]
     fn checkpoint_game_end_is_sticky_and_resumed_identity_only_feeds_a_reconnect() {
         use hm_core::tracker::reconnect::GameIdentity;
@@ -1952,7 +1939,7 @@ mod tests {
         );
     }
 
-    /// O-07g（TS `noteStreamerGameFlow` + `streamerMaskWithinWindow`）：主播遮罩主贴片的窗口进 `GameVM`。
+    /// 主播遮罩主贴片的窗口进 `GameVM`。
     /// 主播模式关着 / 局外不给；对局中由关切开，起点改为那一刻（晚于本局开始）；再下发一次没有沿，不动。
     #[test]
     fn streamer_mask_window_follows_game_start_and_switch_on() {
@@ -1993,7 +1980,7 @@ mod tests {
         assert_eq!(e.state_snapshot().game.streamer_mask_until, None);
     }
 
-    /// C1-05：OBS / 覆盖页 / 战棋榜改走窄接口，整局逐段与整份快照同口径
+    /// OBS / 覆盖页 / 战棋榜改走窄接口，整局逐段与整份快照同口径
     /// （真实竞技场日志从开局一路喂到结算）。
     #[test]
     fn narrow_accessors_match_the_full_snapshot() {
@@ -2017,7 +2004,7 @@ mod tests {
         assert!(saw_game && saw_result, "夹具要从开局走到结算");
     }
 
-    /// C3-04：解析器持锁 panic 后（监督器重启日志循环），引擎必须自愈继续解析；
+    /// 解析器持锁 panic 后（监督器重启日志循环），引擎必须自愈继续解析；
     /// 原先每次 `feed_power` 的 `if let Ok(..)` 都跳过，整场会话静默不再解析任何行。
     #[test]
     fn poisoned_power_parser_lock_recovers_and_keeps_parsing() {
@@ -2032,7 +2019,7 @@ mod tests {
         assert!(!e.power.is_poisoned(), "恢复后应清掉中毒标记");
     }
 
-    /// C3-04：Decks.log 解析器（与 `Tracker::decks` 共持的那把锁）同样自愈。
+    /// Decks.log 解析器（与 `Tracker::decks` 共持的那把锁）同样自愈。
     #[test]
     fn poisoned_decks_parser_lock_recovers() {
         let mut e = engine();
@@ -2129,7 +2116,7 @@ mod tests {
         let d = rank_detail(&rank).expect("有结构化段位");
         assert_eq!(d.standard.as_ref().and_then(|m| m.league), Some(3));
         assert_eq!(d.wild.as_ref().and_then(|m| m.legend), Some(120));
-        // IR2-C-01：有 StarLevel 就带量程标记（落库后与旧版本夹到 0–10 的记录区分）；没有星级不带
+        // 有 StarLevel 就带量程标记（落库后与旧版本夹到 0–10 的记录区分）；没有星级不带
         assert_eq!(d.standard.as_ref().and_then(|m| m.star_scale), Some(50));
         assert_eq!(d.wild.as_ref().and_then(|m| m.star_scale), None);
         // 三项全无 → 整档缺省
@@ -2225,7 +2212,7 @@ mod tests {
         assert_eq!(via_trait(&bare, CardPoolFormat::Classic), ["VAN_TTN_X"]);
     }
 
-    /// CR-12：同一批 Loading 行里「离场 → 回场」两次场景变化都要交给 Tracker，
+    /// 同一批 Loading 行里「离场 → 回场」两次场景变化都要交给 Tracker，
     /// 只处理最后一个会丢掉中间的离场（上一局的结算残留不清）。
     #[test]
     fn loading_batch_replays_every_scene_change() {
@@ -2246,7 +2233,7 @@ mod tests {
         );
     }
 
-    /// A1-02：追赶首轮投出的战绩还在投递队列里（定时 drain 还没带走）时回放读失败、整段重放：
+    /// 追赶首轮投出的战绩还在投递队列里（定时 drain 还没带走）时回放读失败、整段重放：
     /// `restart_power_catchup` 之后同一局只留一条，ts 与首轮逐位相同（本地 21:41:38.948）。
     /// 旧行为只清解析器：Tracker 的日期游标停在失败点 22:40，重放出的同一局 ts 被钳过去，
     /// 队列里两条、落库走碰撞键复制。
@@ -2298,7 +2285,7 @@ mod tests {
         );
     }
 
-    /// 真机缺陷 #3（wp17 A-3）：冷启动追赶记下一局后，Power.log 被截断、又原样写回（watcher 从头按实时口径重读）。
+    /// 真机缺陷 #3：冷启动追赶记下一局后，Power.log 被截断、又原样写回（watcher 从头按实时口径重读）。
     /// 重读出的这一局必须与首轮那条是「同一局」：同 sourceKey、结果 / 模式 / 回合 / 职业 / 对手 / 开局码一致，
     /// `append_unique` 才会合并而不是另发 `collision:v2` 键多记一条。断言失败时逐字段打出差异。
     #[test]
@@ -2370,7 +2357,7 @@ mod tests {
         assert!(bad.is_empty(), "重读与首轮应是同一局：{bad:#?}");
     }
 
-    /// wp17 I-1：冷启动追赶一份多局拼接的 Power.log（天梯：胜 / 负 / 调度期揭示了对手一张牌库牌），
+    /// 冷启动追赶一份多局拼接的 Power.log（天梯：胜 / 负 / 调度期揭示了对手一张牌库牌），
     /// 三局都落库、结果逐局对得上、都标追赶、来源键各不相同。
     ///
     /// 拼法：真实竞技场对局改 `GameType=GT_RANKED`；第 2 局把终局 PLAYSTATE 的双方互换成负局；
@@ -2443,7 +2430,7 @@ mod tests {
         assert_eq!(keys.len(), 3, "来源键各不相同：{keys:?}");
     }
 
-    /// WP-4E / F1-10：真实竞技场对局按轮询批次喂进引擎，结算那一拍的 drain 连同战绩带出**同键**的
+    /// 真实竞技场对局按轮询批次喂进引擎，结算那一拍的 drain 连同战绩带出**同键**的
     /// 本局 Power.log 片段；写盘 → 读回 → hm-core 重放，结果 / 对局类型 / 末回合与实时追踪一致。
     /// 片段接线回退（不喂 / 不认领）时这里没有片段，红。
     #[test]
@@ -2552,7 +2539,7 @@ mod tests {
         assert_eq!(q.len(), 4);
     }
 
-    /// B1-06：对局中 Decks.log / Arena.log 被截断重建，只清它们自己的解析器；
+    /// 对局中 Decks.log / Arena.log 被截断重建，只清它们自己的解析器；
     /// Power 解析器照常跑完这局（旧实现三个解析器全清：`running = false`，余下行全被忽略，
     /// 本局不记录、悬浮层停住）。
     #[test]
@@ -2690,7 +2677,7 @@ mod tests {
         assert_eq!(ended, 1);
     }
 
-    /// B1-13：两路「日志格式漂移」信号都进 `hs.logIngestError`（正向用例）。
+    /// 两路「日志格式漂移」信号都进 `hs.logIngestError`（正向用例）。
     #[test]
     fn log_format_drift_surfaces_in_ingest_error() {
         let now = hm_data::clock::system_now_ms();
@@ -2737,7 +2724,7 @@ mod tests {
         assert!(f.log_ingest_error_at(later).is_none());
     }
 
-    /// IR-E-05：日志摄入故障下发结构化形态（kind / n / file / detail），渲染层按 i18n 拼句；
+    /// 日志摄入故障下发结构化形态（kind / n / file / detail），渲染层按 i18n 拼句；
     /// 同一组问题的诊断串（`hs.logIngestError`，只进悬停）不再混进中文句子与全角分号。
     #[test]
     fn ingest_issues_are_structured_and_the_diagnostic_is_english_only() {
@@ -2789,7 +2776,7 @@ mod tests {
         );
     }
 
-    /// IR-D-01：B1-13「GAMEPLAY 有行无事件」告警按时间到点成立——驱动方必须拿到广播信号。
+    /// B1-13「GAMEPLAY 有行无事件」告警按时间到点成立——驱动方必须拿到广播信号。
     /// 告警在装帧时现算，而「有行无事件」恰好是 tracker 零事件、`on_change` 从不触发：旧实现
     /// `take_changed()` 恒为 false，整局没有任何路径推帧，状态页 / 悬浮层的告警行一直不出现。
     #[test]
@@ -2845,7 +2832,7 @@ mod tests {
         format!("D {at} LoadingScreen.OnFadeInComplete()")
     }
 
-    /// UI-MULL-1：牌桌状态随 LoadingScreen 推进（时刻取自真机 10-14 那局），淡入那一下要推帧。
+    /// 牌桌状态随 LoadingScreen 推进（时刻取自真机 10-14 那局），淡入那一下要推帧。
     #[test]
     fn client_table_follows_scene_and_fade_in() {
         let mut e = engine();
@@ -2937,7 +2924,7 @@ mod tests {
         assert!(e.client_table_due.is_none(), "换会话撤兜底");
     }
 
-    /// CR-29：追赶期一次喂进整份 Arena.log（牌集快照逐张一行，轻松超过 4096 条事件），
+    /// 追赶期一次喂进整份 Arena.log（牌集快照逐张一行，轻松超过 4096 条事件），
     /// 一条都不能丢——旧实现丢最旧，恰好丢掉快照头 `ContainsBegin`，剩下的孤儿 `Contains`
     /// 会污染当前轮或建幽灵轮。现在按块取走（每块不超过 [`super::ARENA_DRAIN_CHUNK`]）。
     #[test]

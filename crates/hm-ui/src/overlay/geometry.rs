@@ -21,7 +21,7 @@ pub(crate) struct Xy {
     pub y: f64,
 }
 
-/// 屏上矩形（像素）：避让计算的公共形状（TS `OverlayScreenRect`）。
+/// 屏上矩形（像素）：避让计算的公共形状。
 #[derive(Clone, Copy, Debug, PartialEq, Default)]
 pub(crate) struct Rect {
     pub x: f64,
@@ -101,14 +101,14 @@ pub(crate) fn counter_host_needs_refit(prev: (usize, f64), next: (usize, f64)) -
     prev.0 != next.0 || prev.1 != next.1
 }
 
-/* ───────────────────────── D-7：锚边 + 比例 ───────────────────────── */
+/* ───────────────────────── 锚边 + 比例 ───────────────────────── */
 
 /// 位置里带的锚点，合法才返回（TS `validOverlayAnchor(pos.anchor)`）。
 fn valid_anchor_of(pos: &OverlayPixelPos) -> Option<&OverlayAnchor> {
     pos.anchor.as_ref().filter(|a| a.is_valid())
 }
 
-/// 像素落位 → 锚边 + 比例（D-7）。`width` 是屏上的实际宽（面板要乘缩放，舞台就是自身宽）。
+/// 像素落位 → 锚边 + 比例。`width` 是屏上的实际宽（面板要乘缩放，舞台就是自身宽）。
 ///
 /// - `Edge`：面板中线落在客户区哪一半就贴哪条边；`x` = 近边到该边的距离 ÷ 客户区宽；
 /// - `Center`：`x` = 中线相对客户区中线的偏移 ÷ 客户区**高**；
@@ -178,7 +178,7 @@ pub(crate) fn resolve_overlay_panel_pos(
     valid_anchor_of(pos).map(|a| overlay_pixel_from_anchor(a, width, inner_w, inner_h))
 }
 
-/* ───────────────────────── UI-02 / UX-1：默认落位与避让带 ───────────────────────── */
+/* ───────────────────────── 默认落位与避让带 ───────────────────────── */
 
 /// 炉石核心牌桌区的横向跨度（左, 右）：任何宽高比下都按 4:3 居中、随客户区高缩放。
 pub(crate) fn hs_board_span(inner_w: f64, inner_h: f64) -> (f64, f64) {
@@ -207,7 +207,7 @@ pub(crate) struct AvoidZone {
     pub h: f64,
 }
 
-/// 游戏界面里悬浮层不该压住的地方（UI-02 / UX-1），顺序同 TS：endTurn / history / heroOpp / heroMine / oppHand。
+/// 游戏界面里悬浮层不该压住的地方，顺序同 TS：endTurn / history / heroOpp / heroMine / oppHand。
 ///
 /// 系数一律以**客户区高**为单位、相对 4:3 牌桌区取，数值是 1080p 画面的估值——**待真机校准**。
 pub(crate) fn overlay_avoid_zones(inner_w: f64, inner_h: f64) -> Vec<AvoidZone> {
@@ -273,7 +273,7 @@ pub(crate) fn overlay_edge_gap(inner_h: f64) -> f64 {
     mx(4.0, js_round(mx(1.0, inner_h) * 0.006))
 }
 
-/// 我方面板贴边后压住结束回合按钮估算区的比例达到这一档，默认上缘就改到按钮下方（IR2-F-05）。
+/// 我方面板贴边后压住结束回合按钮估算区的比例达到这一档，默认上缘就改到按钮下方。
 const END_TURN_YIELD_RATIO: f64 = 0.25;
 
 /// 左侧面板（对手 / 战棋）在 16:9 及更宽客户区上的缺省设计宽：280 会压住出牌历史栏约三分之二，262 压不过半。
@@ -289,7 +289,7 @@ pub(crate) fn overlay_left_panel_width(inner_w: f64, inner_h: f64, fallback: f64
     }
 }
 
-/// 面板默认落位（UI-02 / IR2-F-05）：按客户区比例贴紧屏边，我方面板必要时整块让到结束回合按钮下方。
+/// 面板默认落位：按客户区比例贴紧屏边，我方面板必要时整块让到结束回合按钮下方。
 /// 我方（`Right`）贴右、对手 / 战棋 / 竞技场（`Left`）贴左；上缘 10% 客户区高。
 pub(crate) fn overlay_default_panel_pos(
     side: PanelSide,
@@ -324,7 +324,7 @@ pub(crate) fn overlay_default_panel_pos(
     Xy { x, y }
 }
 
-/// 面板上缘避让（IR2-F-04）：面板横向与任一矩形相交、且上缘在它底边之上时，把上缘压到它下方 `gap` 处。
+/// 面板上缘避让：面板横向与任一矩形相交、且上缘在它底边之上时，把上缘压到它下方 `gap` 处。
 /// 只用 `panel` 的 `x` / `y` / `w`（`h` 不用）。只往下挪，不改横向。
 pub(crate) fn overlay_panel_top_avoiding(panel: Rect, rects: &[Rect], gap: f64) -> f64 {
     let mut y = panel.y;
@@ -340,7 +340,7 @@ pub(crate) fn overlay_panel_top_avoiding(panel: Rect, rects: &[Rect], gap: f64) 
     y
 }
 
-/// 三选一 / 留牌舞台格内字号倍率（IR2-F-18）= 字号倍率 × 「悬浮层大小」，取三位小数。
+/// 三选一 / 留牌舞台格内字号倍率 = 字号倍率 × 「悬浮层大小」，取三位小数。
 /// TS 的 `undefined` 由调用方先取设置值；非有限 / ≤ 0 按 1。
 pub(crate) fn overlay_stage_scale(font_scale: f64, user_scale: f64) -> f64 {
     js_round(pos_or_one(font_scale) * pos_or_one(user_scale) * 1000.0) / 1000.0
@@ -356,7 +356,7 @@ pub(crate) struct MulliganRectsInput {
     pub scale: f64,
 }
 
-/// 留牌评分格在屏上的估算矩形（IR2-F-04），与 overlay.css 的留牌舞台同一套 vh 公式。
+/// 留牌评分格在屏上的估算矩形，与 overlay.css 的留牌舞台同一套 vh 公式。
 /// 舞台落位 `stage_x` / `stage_y` 由调用方按 [`arena_draft_stage_pos`] 算好传入。
 pub(crate) fn mulligan_stats_rects(i: &MulliganRectsInput) -> Vec<Rect> {
     let vh = mx(1.0, i.inner_h) / 100.0;
@@ -403,7 +403,7 @@ pub(crate) struct SecretCandsPlacement {
     pub font_px: f64,
 }
 
-/// 奥秘候选浮窗落位（IR2-F-03）。缺省与 overlay.css 同口径：左缘 `50% + 24vh`、宽 19em、字号
+/// 奥秘候选浮窗落位。缺省与 overlay.css 同口径：左缘 `50% + 24vh`、宽 19em、字号
 /// `max(1.3vh × 字号倍率 × 悬浮层大小, 9px)`。我方面板挡在浮窗右侧时先缩宽（不窄于 13em），
 /// 仍放不下再整体左移。
 pub(crate) fn secret_cands_placement(i: &SecretCandsInput) -> SecretCandsPlacement {
@@ -444,12 +444,12 @@ pub(crate) fn clamp_overlay_panel_pos(pos: Xy, inner_w: f64, inner_h: f64, margi
     }
 }
 
-/* ───────────────────────── UI-06：缩放与面板尺寸 ───────────────────────── */
+/* ───────────────────────── 缩放与面板尺寸 ───────────────────────── */
 
-/// UI-06：自动基准缩放的参照客户区高（1080p = 1）。
+/// 自动基准缩放的参照客户区高（1080p = 1）。
 pub(crate) const OVERLAY_BASE_REF_H: f64 = 1080.0;
 
-/// 自动基准缩放（UI-06）：面板随客户区高度等比缩放，夹在 0.8–2；坏输入回落 1。
+/// 自动基准缩放：面板随客户区高度等比缩放，夹在 0.8–2；坏输入回落 1。
 pub(crate) fn overlay_base_scale(inner_h: f64) -> f64 {
     if !inner_h.is_finite() || inner_h <= 0.0 {
         return 1.0;
@@ -472,7 +472,7 @@ pub(crate) fn overlay_panel_width(w: f64, fallback: f64) -> f64 {
     }
 }
 
-/// 自动高度面板的上限（IR-F-08），单位是缩放前的像素。屏上占用 = 上限 × 缩放，须同时不超过客户区高的 82%、
+/// 自动高度面板的上限，单位是缩放前的像素。屏上占用 = 上限 × 缩放，须同时不超过客户区高的 82%、
 /// 底边不越过客户区（留 [`overlay_edge_gap`]）；不低于 `min_h`（TS 缺省 160），贴底时宁可越界。
 pub(crate) fn overlay_panel_auto_max_height(top: f64, inner_h: f64, scale: f64, min_h: f64) -> f64 {
     let h_ = mx(1.0, inner_h);
@@ -512,7 +512,7 @@ pub(crate) struct ZoomKeyInput<'a> {
 
 /// 正文 zoom 的去重键：`explicit|fontScale|overlayScale|width|height|innerWxinnerH`（TS 键的字段与顺序）。
 /// 只拿来与上一次的键比相等（`layout::enqueue_zoom`），不上 DOM、不跟 TS 比串：四个浮点按位（`to_bits`）写成整数——
-/// 不链 Rust 的 f64 格式化（W-7，同 `layout.rs` 的布局签名）。最短往返的 `Display` 本就与值一一对应，按位比相等与按串比
+/// 不链 Rust 的 f64 格式化（同 `layout.rs` 的布局签名）。最短往返的 `Display` 本就与值一一对应，按位比相等与按串比
 /// 只差在 NaN 载荷（不同载荷的 NaN 按位算变了，多重算一次缩放，无害）。
 pub(crate) fn overlay_panel_zoom_key(i: &ZoomKeyInput<'_>) -> String {
     format!(
@@ -549,7 +549,7 @@ pub(crate) fn mask_tile_pixel(ratio: f64, inner: f64, margin: f64) -> f64 {
 /// 竞技场三选一评分舞台的宽高比（Firestone 140vh × 100vh）。
 const ARENA_DRAFT_STAGE_W_PER_H: f64 = 1.4;
 
-/// 竞技场三选一评分舞台几何（P2-30）：永远是 1.4H × H，不被视口宽度夹取；默认位置水平居中（可为负）。
+/// 竞技场三选一评分舞台几何：永远是 1.4H × H，不被视口宽度夹取；默认位置水平居中（可为负）。
 pub(crate) fn arena_draft_stage_rect(inner_w: f64, inner_h: f64) -> StageRect {
     let h = mx(1.0, inner_h);
     let w = mx(1.0, inner_w);
@@ -562,7 +562,7 @@ pub(crate) fn arena_draft_stage_rect(inner_w: f64, inner_h: f64) -> StageRect {
     }
 }
 
-/// 评分舞台落位（P2-30 / D-7）：带合法锚点按锚点折算（舞台类是 `Center`），夹进视口内至少留 `margin` 可抓；
+/// 评分舞台落位：带合法锚点按锚点折算（舞台类是 `Center`），夹进视口内至少留 `margin` 可抓；
 /// 没有合法锚点（首帧前，或出厂值与复位写的 `{-1,-1}`）走 `rect` 的居中默认值，`x` / `y` 不读。三类舞台（三选一 /
 /// 留牌 / 对手手牌标记）共用。
 pub(crate) fn arena_draft_stage_pos(
@@ -585,7 +585,7 @@ pub(crate) fn arena_draft_stage_pos(
     }
 }
 
-/* ───────────────────────── 对手手牌标记层（WP-2；Firestone opponent-card-infos 逐字口径） ───────────────────────── */
+/* ───────────────────────── 对手手牌标记层（Firestone opponent-card-infos 逐字口径） ───────────────────────── */
 
 /// Firestone `opponent-card-infos` 扇形落位表（原始整数 × 0.2 → vh）。下标 `手牌数 - 1`（1–12），
 /// 内层下标是手牌数组下标（0 起，已按 ZONE_POSITION 排好）。
@@ -664,7 +664,7 @@ pub(crate) struct OhmChipBox {
     pub h: f64,
 }
 
-/// 对手手牌标记的错排（IR2-F-02）：按胶囊实际宽高从左到右逐张排，与已排好的相交就往下错一排，返回每张下移的排数
+/// 对手手牌标记的错排：按胶囊实际宽高从左到右逐张排，与已排好的相交就往下错一排，返回每张下移的排数
 /// （0 = 原位）。每排下移 `row_step` 像素；`max_drop`（TS 缺省 4）排都放不下时取压得最少、同样少取更靠后的一排。
 pub(crate) fn opp_hand_marker_drops(
     boxes: &[OhmChipBox],
@@ -743,7 +743,7 @@ pub(crate) fn overlay_drag_pos(
     }
 }
 
-/// 内容区自然高度（IR2-F-06）：**可见**子元素里最低的下缘 − 最高的上缘 + 上下内距。
+/// 内容区自然高度：**可见**子元素里最低的下缘 − 最高的上缘 + 上下内距。
 /// 入参每项 `(top, height, visible)`；隐藏的不算；没有可见项得 0。
 pub(crate) fn measure_visible_span(items: &[(f64, f64, bool)], pad: f64) -> f64 {
     let mut top = f64::INFINITY;
@@ -764,7 +764,7 @@ pub(crate) fn measure_visible_span(items: &[(f64, f64, bool)], pad: f64) -> f64 
 /// 固定高度面板内容缩小的下限：再小字就读不清了，宁可滚动。
 pub(crate) const BODY_ZOOM_FIT_MIN: f64 = 0.7;
 
-/// 固定高度面板的内容缩放（IR2-F-06）：只缩不放；装得下 1；缩到 ≥0.7 能装下按比例；0.7 也装不下不缩（滚动）。
+/// 固定高度面板的内容缩放：只缩不放；装得下 1；缩到 ≥0.7 能装下按比例；0.7 也装不下不缩（滚动）。
 pub(crate) fn body_zoom_fit(avail: f64, natural: f64) -> f64 {
     if natural.is_nan() || natural <= 0.0 || avail.is_nan() || avail <= 0.0 || natural <= avail {
         return 1.0;
@@ -799,7 +799,7 @@ pub(crate) fn body_zoom_needs_fix(now: f64, avail: f64, slop: f64) -> bool {
 pub(crate) use hm_contract::overlay::OVERLAY_IGNORE_CLOSEST_SEL;
 use hm_contract::overlay::OVERLAY_RECT_SEL_LOCKED;
 
-/// 悬浮层的悬停容器与它们的可命中块 `(container, hit)`（WP-3A · D1-02）。`hit` 必须在
+/// 悬浮层的悬停容器与它们的可命中块 `(container, hit)`。`hit` 必须在
 /// [`OVERLAY_IGNORE_CLOSEST_SEL`] 里。TS 表里的 `reach` 全是 `'pointer'`（`'memory'` 预留未用），这里不带。
 pub(crate) const OVERLAY_HOVER_CONTAINERS: &[(&str, &str)] = &[
     ("#deck-body", ".panel"),
@@ -815,7 +815,7 @@ pub(crate) const OVERLAY_HOVER_CONTAINERS: &[(&str, &str)] = &[
 #[cfg(test)]
 pub(crate) use hm_contract::overlay::OVERLAY_DRAG_HANDLE_SELS;
 
-/// 命中矩形上报用的选择器（WP-3A · D-8）：未锁定 = 整张白名单；锁定 = 去掉拖柄。
+/// 命中矩形上报用的选择器：未锁定 = 整张白名单；锁定 = 去掉拖柄。
 pub(crate) fn overlay_rect_selector(locked: bool) -> &'static str {
     if locked {
         OVERLAY_RECT_SEL_LOCKED
@@ -824,13 +824,13 @@ pub(crate) fn overlay_rect_selector(locked: bool) -> &'static str {
     }
 }
 
-/// O-08：进度条改 `transform: scaleX`，填充比例 0–1（`pct` 0–100，非有限按 0）。
+/// 进度条改 `transform: scaleX`，填充比例 0–1（`pct` 0–100，非有限按 0）。
 pub(crate) fn turn_progress_scale(pct: f64) -> f64 {
     let p = if pct.is_finite() { pct } else { 0.0 };
     mx(0.0, mn(1.0, p / 100.0))
 }
 
-/// O-22：穿透状态去重的记忆。`None` = 还没发过 / 还没见过。
+/// 穿透状态去重的记忆。`None` = 还没发过 / 还没见过。
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Default)]
 pub(crate) struct IgnoreSendMemo {
     pub last_sent: Option<bool>,
@@ -845,7 +845,7 @@ pub(crate) struct IgnoreSend {
     pub memo: IgnoreSendMemo,
 }
 
-/// O-22：`clickThroughLocked` 翻转时上次已发值失效，必须重发；否则只在最终值变化时发。
+/// `clickThroughLocked` 翻转时上次已发值失效，必须重发；否则只在最终值变化时发。
 /// 形状照 TS `nextIgnoreSend(memo, locked, ignore)`（编排者给的 `now` 参数 TS 里没有，不加）。
 pub(crate) fn next_ignore_send(memo: &IgnoreSendMemo, locked: bool, ignore: bool) -> IgnoreSend {
     let value = locked || ignore;
@@ -868,7 +868,7 @@ pub(crate) enum RatioPosState {
     Invalid,
 }
 
-/// O-12：主播遮罩位置必须是 0–1 比例；像素值误入（> 1）报告非法。`{-1,-1}`（任一轴 < 0）是「用默认」哨兵。
+/// 主播遮罩位置必须是 0–1 比例；像素值误入（> 1）报告非法。`{-1,-1}`（任一轴 < 0）是「用默认」哨兵。
 pub(crate) fn ratio_pos_state(pos: Option<&OverlayRatioPos>) -> RatioPosState {
     let Some(p) = pos else {
         return RatioPosState::Default;
@@ -926,7 +926,7 @@ mod tests {
 
     /* ── overlayPlacement.test.ts（16）的可平移部分 ── */
 
-    // D-8：锁定态命中矩形选择器去掉三枚拖柄，其余照报；未锁定原样
+    // 锁定态命中矩形选择器去掉三枚拖柄，其余照报；未锁定原样
     #[test]
     fn d8_locked_rect_selector_drops_the_three_drag_handles() {
         assert_eq!(overlay_rect_selector(false), OVERLAY_IGNORE_CLOSEST_SEL);
@@ -962,7 +962,7 @@ mod tests {
         assert_eq!(mull, Some(&("#mulligan-options", ".mulligan-card-stats")));
     }
 
-    // UI-06：自动基准 = 客户区高 / 1080，夹 0.8–2；实际缩放再乘用户倍率
+    // 自动基准 = 客户区高 / 1080，夹 0.8–2；实际缩放再乘用户倍率
     #[test]
     fn ui06_base_scale_and_effective_scale() {
         near(overlay_base_scale(1080.0), 1.0);
@@ -982,7 +982,7 @@ mod tests {
         near(overlay_effective_scale(1.0, 1000.0), 0.926);
     }
 
-    // IR-F-08：自动高度上限按上缘与缩放折算
+    // 自动高度上限按上缘与缩放折算
     #[test]
     fn ir_f08_auto_max_height() {
         let gap = overlay_edge_gap(1080.0);
@@ -1024,7 +1024,7 @@ mod tests {
         );
     }
 
-    // D-7：同一客户区里像素 → 锚点 → 像素逐像素还原（拖完松手不跳）
+    // 同一客户区里像素 → 锚点 → 像素逐像素还原（拖完松手不跳）
     #[test]
     fn d7_pixel_anchor_pixel_roundtrip() {
         for (w, h) in [
@@ -1064,7 +1064,7 @@ mod tests {
         }
     }
 
-    // D-7：面板中线决定贴哪条边；x 是近边到该边的比例，y 是上缘 ÷ 客户区高
+    // 面板中线决定贴哪条边；x 是近边到该边的比例，y 是上缘 ÷ 客户区高
     #[test]
     fn d7_anchor_values() {
         let a = overlay_anchor_from_pixel(
@@ -1096,7 +1096,7 @@ mod tests {
         near_anchor(&a, OverlayAnchorEdge::Center, 0.08889, 0.0);
     }
 
-    // D-7：换分辨率 / 宽高比后位置仍合理
+    // 换分辨率 / 宽高比后位置仍合理
     #[test]
     fn d7_resolution_change_keeps_edge_and_stage_offset() {
         let right = overlay_anchor_from_pixel(
@@ -1198,7 +1198,7 @@ mod tests {
         near_xy(clamp_overlay_panel_pos(p, 1000.0, 800.0, 60.0), 0.0, 80.0);
     }
 
-    // UX-1：避让区按 4:3 牌桌区与客户区高取，五块、落在客户区内
+    // 避让区按 4:3 牌桌区与客户区高取，五块、落在客户区内
     #[test]
     fn ux1_avoid_zones() {
         assert_eq!(hs_board_span(1920.0, 1080.0), (240.0, 1680.0));
@@ -1277,7 +1277,7 @@ mod tests {
         }
     }
 
-    // UI-02：默认落位按客户区比例贴紧屏边
+    // 默认落位按客户区比例贴紧屏边
     #[test]
     fn ui02_default_panel_pos() {
         let (w, h) = (1920.0, 1080.0);
@@ -1339,7 +1339,7 @@ mod tests {
         })
     }
 
-    // IR2-F-03：奥秘浮窗与我方面板互避
+    // 奥秘浮窗与我方面板互避
     #[test]
     fn ir2_f03_secret_cands_avoid_panel() {
         for (w, h, user) in [
@@ -1397,7 +1397,7 @@ mod tests {
         near(hd.width, 267.0);
     }
 
-    // IR2-F-04：留牌评分格压住面板时面板上缘让到评分格下方
+    // 留牌评分格压住面板时面板上缘让到评分格下方
     #[test]
     fn ir2_f04_mulligan_rects_and_top_avoiding() {
         let rects_for = |w: f64, h: f64, scale: f64, count: usize| {
@@ -1466,7 +1466,7 @@ mod tests {
             ),
             opp.y,
         );
-        // 评分格宽随格内字号倍率放大（IR2-F-18），列宽封顶
+        // 评分格宽随格内字号倍率放大，列宽封顶
         let at = |scale: f64| {
             mulligan_stats_rects(&MulliganRectsInput {
                 inner_h: 1080.0,
@@ -1481,7 +1481,7 @@ mod tests {
         assert!(k14[0].w <= (128.0 * 10.8) / 4.0);
     }
 
-    // IR2-F-05：16:10 / 4:3 / 1366×768 上我方面板缺省落位让到结束回合下方
+    // 16:10 / 4:3 / 1366×768 上我方面板缺省落位让到结束回合下方
     #[test]
     fn ir2_f05_default_pos_yields_to_end_turn() {
         for (w, h) in [
@@ -1524,7 +1524,7 @@ mod tests {
         );
     }
 
-    // IR2-F-06：内容高只量可见子元素；固定高度面板只缩不放
+    // 内容高只量可见子元素；固定高度面板只缩不放
     #[test]
     fn ir2_f06_visible_span_and_body_zoom() {
         near(
@@ -1546,7 +1546,7 @@ mod tests {
         near(body_zoom_refit(0.72, 400.0, 500.0), 0.7);
     }
 
-    // IR2-F-18：舞台格内字号倍率 = 字号 × 悬浮层大小（坏值按 1）
+    // 舞台格内字号倍率 = 字号 × 悬浮层大小（坏值按 1）
     #[test]
     fn ir2_f18_stage_scale() {
         near(overlay_stage_scale(1.0, 1.4), 1.4);
@@ -1780,7 +1780,7 @@ mod tests {
             inner_h: 1080.0,
         };
         let k = overlay_panel_zoom_key(&base);
-        // 字段顺序同 TS 键；浮点按位写整数（W-7：不经 f64 格式化）
+        // 字段顺序同 TS 键；浮点按位写整数（不经 f64 格式化）
         assert_eq!(
             k,
             format!(
@@ -1854,7 +1854,7 @@ mod tests {
     }
 
     /// rendererShared「OVERLAY_IGNORE_CLOSEST_SEL：固定态提示条 .pop-pin-hint 可点击」与「衍生牌完整卡面 .pop-rel-card
-    /// 可点击」（r15-test-ledger §4.3）：两项都在穿透白名单里；它们不是拖柄，锁定态的矩形选择器也照样上报。
+    /// 可点击」：两项都在穿透白名单里；它们不是拖柄，锁定态的矩形选择器也照样上报。
     #[test]
     fn pinned_pop_hint_and_related_cards_stay_clickable() {
         let all = selectors(OVERLAY_IGNORE_CLOSEST_SEL);

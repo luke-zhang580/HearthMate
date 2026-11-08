@@ -1,7 +1,7 @@
 //! 牌库顶 / 底已知牌两段（TS `deckKnown.ts` 的 `buildDeckKnownSection`，卡组面板以 `preferSource: true` 调用：右端写
 //! 已知来源，位置已由分节标题说明）。已知牌一行（[`known_row`]）也给对手面板的牌库已知段用（`preferSource: false`）。
 //!
-//! 文案读宿主 `DeckKnownCardVM.sourceText` / `.positionText`（WASM 批 4 O-01）。刻意**不可折叠**（同 TS：通常只有一到
+//! 文案读宿主 `DeckKnownCardVM.sourceText` / `.positionText`。刻意**不可折叠**（同 TS：通常只有一到
 //! 三行、是本局确定性最高的信息，给它折叠钥匙就要进「跨局重置 + 场景默认展开集」）。空数组整段不出。
 
 use hm_contract::types::DeckKnownCardVM;
@@ -53,7 +53,7 @@ pub(in crate::overlay) fn known_row(
 /// `top` = 牌库顶（`data-deck-known="top"`），否则牌库底（`"bottom"`）。
 ///
 /// 段只在出没时建 / 卸；张数变了只改标题里的 `×n` 与增删那一行（按下标的带键 `<For>`），换语言只改标题文字——不再整段
-/// 新建 + 卸旧（w4-parity-audit-b §8 R1 / R3）。
+/// 新建 + 卸旧。
 #[component]
 pub(super) fn KnownSection(env: DeckEnv, top: bool, count: Memo<usize>) -> impl IntoView {
     let tr = env.ctx.tr;

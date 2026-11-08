@@ -1,4 +1,4 @@
-//! 本地 meta 卡牌表现（`archive/electron-ts:src/main/metaStats.ts`）。
+//! 本地 meta 卡牌表现。
 //!
 //! 用户目录优先、内置 `data/meta-stats.json` 兜底；可合入云端统计。
 //!
@@ -6,23 +6,12 @@
 //!
 //! `<userData>/meta-stats.json` 与随包 `data/meta-stats.json`：
 //! `{ version?, _sample?: boolean, cards: { "<cardId>": MetaCardStats } }`。与 TS 逐字节兼容。
-//!
-//! # TS → Rust
-//!
-//! | TS | Rust |
-//! | --- | --- |
-//! | `MetaCardStats` | [`MetaCardStats`]（数值用 `f64`，见 [`crate::cloud::parse`] 模块头） |
-//! | `MetaStatsDb` 类 | [`MetaStatsDb`] |
-//! | `sanitizeStats` / `pruneMetricBundle` | [`sanitize_stats`] |
-//! | `mergeMetricBundlesWeighted` / `replaceMetricBundles` / `applyMetricBundle` | [`MetaCardStats`] 的三个 `*_bundle` 方法 |
-//! | `discoverWrFromStats` | [`discover_wr_from_stats`] |
-//! | `loadFromFiles` 的 `signature` 记忆化（M-26） | [`MetaStatsDb::load_from_sources`] 的 `signature` 参数 |
 
 use indexmap::IndexMap;
 use serde::{Deserialize, Serialize};
 use serde_json::Value;
 
-/// 单文件 / 单次合入的条目护栏（D-36）。
+/// 单文件 / 单次合入的条目护栏。
 pub const MAX_META_CARDS: usize = 10_000;
 
 /// 单卡 meta 表现（胜率 / 调度留牌）。
@@ -149,7 +138,7 @@ impl MetaCardStats {
             .all(|b| self.value(*b).is_none() && self.n(*b).is_none())
     }
 
-    /// 合法束修剪（TS 的 `pruneMetricBundle`）。
+    /// 合法束修剪。
     ///
     /// `reliable === true` 但无百分比 → 整束清掉；既无百分比也无分母 → 清掉孤立元数据。
     fn prune_bundle(&mut self, b: MetricBundle) {
@@ -169,7 +158,7 @@ impl MetaCardStats {
         }
     }
 
-    /// 整指标束替换（TS 的 `applyMetricBundle`）。
+    /// 整指标束替换。
     ///
     /// 有值即原子替换 value + N + reliable + sliced；没有值的孤立元数据只填空槽。
     fn apply_bundle(&mut self, incoming: &Self, b: MetricBundle) {
@@ -201,14 +190,14 @@ impl MetaCardStats {
         }
     }
 
-    /// 规范化别名重复时按完整指标组替换（TS 的 `replaceMetricBundles`）。
+    /// 规范化别名重复时按完整指标组替换。
     pub fn replace_bundles(&mut self, incoming: &Self) {
         for b in METRIC_BUNDLES {
             self.apply_bundle(incoming, b);
         }
     }
 
-    /// 同一规范化 id 的两个别名条目按分母加权合并（D-05，TS 的 `mergeMetricBundlesWeighted`）。
+    /// 同一规范化 id 的两个别名条目按分母加权合并。
     ///
     /// 两边都带分母 → `value = Σ value×N / ΣN`、`N` 相加、`reliable` 需两边同时可靠；
     /// 任一边缺分母 → 退回「完整指标组替换」。
@@ -259,7 +248,7 @@ impl MetaCardStats {
 /// 不另写同形副本——生产下发的与契约测试守着的是同一份。
 pub use hm_core::types::{MetaStatSource, MetaStatSourceEntry};
 
-/// 空库时不下 sample 标（TS 的 `metaStatsSampleFlag`）。
+/// 空库时不下 sample 标。
 #[must_use]
 pub fn meta_stats_sample_flag(empty: bool, sample: bool) -> bool {
     !empty && sample
@@ -282,7 +271,7 @@ pub fn discover_wr_from_stats(
     Some((wr, st.wr_n))
 }
 
-/// 单条 JSON → [`MetaCardStats`]（TS 的 `sanitizeStats`）。
+/// 单条 JSON → [`MetaCardStats`]。
 ///
 /// 百分比须在 0–100；样本量取整且 ≤ 1e12；三个 boolean 各自透传；随后修剪不合法束。
 /// 全空返回 `None`。
@@ -340,7 +329,7 @@ pub struct MetaStatsDb {
     last_loaded: Option<LoadedMeta>,
     /// 已合入的云端条目（归一化 id → 已清洗的统计，逐次 [`MetaStatsDb::merge_external`] 累积）。
     ///
-    /// CR-34：切演示模式 / 刷新卡库都会从 `last_loaded` 重建可见视图；以前重建即丢掉云 meta，
+    /// 切演示模式 / 刷新卡库都会从 `last_loaded` 重建可见视图；以前重建即丢掉云 meta，
     /// 而协调层的 `constructed_loaded` 仍为 true、不会重拉。现在重建后把这份重新套上；
     /// 真要退回纯本地（换卡组作废云数据）时调 [`MetaStatsDb::clear_external`]。
     cloud_overlay: IndexMap<String, MetaCardStats>,
@@ -544,7 +533,7 @@ impl MetaStatsDb {
         entries.into_iter().take(MAX_META_CARDS).collect()
     }
 
-    /// 从一次加载结果重建可见视图，再把已合入的云端条目重新套上（CR-34）。
+    /// 从一次加载结果重建可见视图，再把已合入的云端条目重新套上。
     fn restore(&mut self, loaded: &LoadedMeta) {
         self.restore_local(loaded);
         if !self.cloud_overlay.is_empty() {
@@ -954,7 +943,7 @@ mod tests {
 
     #[test]
     fn cloud_overlay_survives_demo_toggle_and_reload() {
-        // CR-34：切演示模式 / 刷新卡库（同签名重载）不能丢掉已合并的云 meta
+        // 切演示模式 / 刷新卡库（同签名重载）不能丢掉已合并的云 meta
         let mut db = MetaStatsDb::new();
         let src = [source("user", json!({ "cards": { "A": { "wr": 50 } } }))];
         db.load_from_sources(&src, "sig", Some(false));

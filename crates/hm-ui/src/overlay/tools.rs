@@ -31,7 +31,7 @@ use crate::i18n::Tr;
 
 /// 解锁后工具条亮出来的时长（TS `flashPanelTools(ms = 2600)`）。
 const FLASH_MS: u64 = 2600;
-/// 提示停留按字数放宽：每字 60 ms（TS `shared/format.ts` `READING_MS_PER_CHAR`）。
+/// 提示停留按字数放宽：每字 60 ms。
 const READING_MS_PER_CHAR: u64 = 60;
 /// 教练提示最多出现的次数（TS `coachVisible`：`< 3`）。
 const COACH_HINT_MAX: i64 = 3;
@@ -104,13 +104,13 @@ const fn tip_once_id(panel: PanelName) -> &'static str {
     }
 }
 
-/// 停留时长按字数放宽（TS `readingMs`）：≥ 字数（码点）× 60 ms，且不短于 `min_ms`。
+/// 停留时长按字数放宽：≥ 字数（码点）× 60 ms，且不短于 `min_ms`。
 fn reading_ms(text: &str, min_ms: u64) -> u64 {
     let chars = u64::try_from(text.chars().count()).unwrap_or(u64::MAX);
     min_ms.max(chars.saturating_mul(READING_MS_PER_CHAR))
 }
 
-/// 「下一套」的失败回包 → 一次性提示键（TS `switchToNextDeck`，NEW-ui-css-05）：只认 `empty` / `noOther`，
+/// 「下一套」的失败回包 → 一次性提示键：只认 `empty` / `noOther`，
 /// 引擎错误码 / `forbidden` 各有自己的报错口径，这里不重复报。
 fn next_deck_error_key(error: Option<&str>) -> Option<&'static str> {
     match error {
@@ -122,7 +122,7 @@ fn next_deck_error_key(error: Option<&str>) -> Option<&'static str> {
 
 /* ───────────────────────── 模块状态 ───────────────────────── */
 
-/// 一次性提示行（TS `showToolTipOnce`）：各面板最后一次的文案（收起后保留，同 TS 只改显隐）+ 当前亮着哪块。
+/// 一次性提示行：各面板最后一次的文案（收起后保留，同 TS 只改显隐）+ 当前亮着哪块。
 #[derive(Clone, Debug, Default, PartialEq)]
 struct TipOnce {
     text: [String; 4],
@@ -140,13 +140,13 @@ thread_local! {
     static TIP_ONCE_TIMER: Cell<Option<crate::timers::Timer>> = const { Cell::new(None) };
     /// 「锁定前提示一次」：本会话第一次点锁只出提示行（§6.1 ③）
     static LOCK_HINT_SHOWN: Cell<bool> = const { Cell::new(false) };
-    /// 卡组库缓存（TS `deckLibCache`）：切换卡组弹层与无卡组卡的教练行共用；`None` = 还没拉过
+    /// 卡组库缓存：切换卡组弹层与无卡组卡的教练行共用；`None` = 还没拉过
     static DECK_LIB: ArcRwSignal<Option<Vec<SavedDeck>>> = ArcRwSignal::new(None);
-    /// 后台探测在途（TS `deckLibProbe`）
+    /// 后台探测在途
     static DECK_LIB_PROBE: Cell<bool> = const { Cell::new(false) };
-    /// 教练提示的会话内计数（TS `sessionHintsSeen`），见 [`report_coach_hint_if_shown`]
+    /// 教练提示的会话内计数，见 [`report_coach_hint_if_shown`]
     static SESSION_HINTS: ArcRwSignal<i64> = ArcRwSignal::new(0);
-    /// 本轮等待态已上报过（TS `hintReportedThisEpisode`）
+    /// 本轮等待态已上报过
     static COACH_REPORTED: Cell<bool> = const { Cell::new(false) };
     /// 全局委托已装（[`install_tool_delegates`] 幂等）
     static DELEGATES: Cell<bool> = const { Cell::new(false) };
@@ -190,14 +190,14 @@ pub(super) fn set_setting_one(key: &str, value: Value) {
     host::set_setting_detached(patch);
 }
 
-/// 收起全部工具弹层（TS `closeToolPops()`）。
+/// 收起全部工具弹层。
 pub(super) fn close_tool_pops(ctx: OverlayCtx) {
     if ctx.ui.tool_pop.get_untracked().is_some() {
         ctx.ui.tool_pop.set(None);
     }
 }
 
-/// 拉卡组库并刷新缓存（TS `loadDeckLib`）：通道失败当空库（按钮给「卡组库为空」而不是静默什么都不做）。
+/// 拉卡组库并刷新缓存：通道失败当空库（按钮给「卡组库为空」而不是静默什么都不做）。
 pub(super) async fn load_deck_lib() -> Vec<SavedDeck> {
     let decks = match host::deck_lib_list().await {
         Ok(decks) => decks,
@@ -210,7 +210,7 @@ pub(super) async fn load_deck_lib() -> Vec<SavedDeck> {
     decks
 }
 
-/// 出一行一次性提示（TS `showToolTipOnce`），`ms` 后收起。
+/// 出一行一次性提示，`ms` 后收起。
 pub(super) fn show_tip_once(panel: PanelName, text: String, ms: u64) {
     tip_once_signal().update(|t| {
         t.text[panel as usize] = text;
@@ -231,8 +231,8 @@ pub(super) fn show_tip_once(panel: PanelName, text: String, ms: u64) {
     }
 }
 
-/// 切到卡组库的下一套（TS `switchToNextDeck`）：定位与导入都在宿主 `deck-lib-next`（与「下一套卡组」热键同一个
-/// 函数，IR2-C-06）；`empty` / `noOther` 两种失败各给一行一次性提示（NEW-ui-css-05）。失败不做局部回滚：
+/// 切到卡组库的下一套：定位与导入都在宿主 `deck-lib-next`（与「下一套卡组」热键同一个
+/// 函数）；`empty` / `noOther` 两种失败各给一行一次性提示。失败不做局部回滚：
 /// state 回推是唯一事实来源。
 pub(super) fn switch_to_next_deck(tr: Tr, panel: PanelName) {
     leptos::task::spawn_local(async move {
@@ -251,7 +251,7 @@ pub(super) fn switch_to_next_deck(tr: Tr, panel: PanelName) {
     });
 }
 
-/// 换上卡组库里点名的那一套（TS `applyDeck`）：失败静默（面板仍显示原卡组，不会「显示换了实际没换」）。
+/// 换上卡组库里点名的那一套：失败静默（面板仍显示原卡组，不会「显示换了实际没换」）。
 pub(super) fn apply_deck(code: String) {
     leptos::task::spawn_local(async move {
         if let Err(err) = host::import_deck(code).await {
@@ -262,7 +262,7 @@ pub(super) fn apply_deck(code: String) {
 
 /* ───────────────────────── 对外接口（别的包调用） ───────────────────────── */
 
-/// 锁定 / 锁定热键 / Alt 窥视外的统一收起（TS `collapseFloatingPops`，IR-F-06）：工具弹层、图例、卡牌大图
+/// 锁定 / 锁定热键 / Alt 窥视外的统一收起：工具弹层、图例、卡牌大图
 /// （含钉住的）、自绘说明。壳在「锁上」那一帧与 toggle-lock 热键（锁定方向）时调；解锁不收。
 pub(crate) fn collapse_floating_pops() {
     if let Some(ctx) = CTX.get() {
@@ -292,7 +292,7 @@ pub(crate) fn flash_panel_tools() {
     }
 }
 
-/// 卡组库里有没有存货（TS `deckLibHasDecks`，IR2-G-26）：订阅缓存；还没拉过时后台拉一次，回来后订阅方重画
+/// 卡组库里有没有存货：订阅缓存；还没拉过时后台拉一次，回来后订阅方重画
 /// （w4-deck 无卡组卡的教练行：有存货就指向工具条「卡组」）。工具条「卡组」弹层重新拉库也会刷新它。
 pub(crate) fn deck_lib_has_decks() -> bool {
     let has = deck_lib().with(|lib| lib.as_ref().map(|decks| !decks.is_empty()));
@@ -305,18 +305,18 @@ pub(crate) fn deck_lib_has_decks() -> bool {
     has.unwrap_or(false)
 }
 
-/// 教练提示还该不该出（TS `coachVisible`）：`max(宿主落盘计数, 会话内计数) < 3`；订阅会话内计数。
+/// 教练提示还该不该出：`max(宿主落盘计数, 会话内计数) < 3`；订阅会话内计数。
 /// `hints_seen` = `settings.overlayHintsSeen`。
 pub(crate) fn coach_visible(hints_seen: i64) -> bool {
     hints_seen.max(session_hints().get()) < COACH_HINT_MAX
 }
 
-/* ───────────────────────── 点击分派（TS onToolClick） ───────────────────────── */
+/* ───────────────────────── 点击分派 ───────────────────────── */
 
 fn on_tool_click(ctx: OverlayCtx, panel: PanelName, kind: &str, btn: &web_sys::Element) {
     if kind == "legend" {
         close_tool_pops(ctx);
-        // 再点一次收起（IR2-F-07：图例按钮是开关）
+        // 再点一次收起（图例按钮是开关）
         if let Some(anchor) = btn.dyn_ref::<web_sys::HtmlElement>() {
             legend::toggle_legend(ctx.tr, anchor);
         }
@@ -335,7 +335,7 @@ fn on_tool_click(ctx: OverlayCtx, panel: PanelName, kind: &str, btn: &web_sys::E
     }
 }
 
-/// 锁定按钮（§6.1 ③）：本会话第一次只出提示行，再点才锁并通知主窗。停留按字数放宽（IR2-G-20 / NEW-overlay-01）。
+/// 锁定按钮（§6.1 ③）：本会话第一次只出提示行，再点才锁并通知主窗。停留按字数放宽。
 fn lock_click(ctx: OverlayCtx, panel: PanelName) {
     let i18n = ctx.tr.now();
     if !LOCK_HINT_SHOWN.replace(true) {
@@ -472,7 +472,7 @@ fn on_outside_pointerdown(ev: web_sys::Event) {
     legend::hide_legend();
 }
 
-/// 锁定角标即解锁键（TS `bindLockBadges`，IR2-G-04）：按住 Alt 时宿主临时取消穿透，点标题行这枚锁即写
+/// 锁定角标即解锁键：按住 Alt 时宿主临时取消穿透，点标题行这枚锁即写
 /// `clickThroughLocked: false`；没锁时什么也不做（角标本就不显示，防误触）。
 fn on_lock_badge_click(ev: web_sys::Event) {
     let on_badge =
@@ -494,7 +494,7 @@ fn on_lock_badge_click(ev: web_sys::Event) {
 /// 帧末上报教练提示（TS `reportCoachHintIfShown`，§6.13 / D2-03）：等待卡真的在屏上（卡片没收起、卡组面板也没被
 /// 藏、教练行有内容）才算用户看见，每轮等待态（`body[data-phase]` 出现到消失）只报一次。
 ///
-/// 会话内计数（TS `sessionHintsSeen`）照 TS 只在通道失败时 +1（`host::overlay_hint_shown` 的失败回调，审计 a #105）：
+/// 会话内计数照 TS 只在通道失败时 +1（`host::overlay_hint_shown` 的失败回调，审计 a #105）：
 /// 此前每报一次就 +1，会话中途宿主把 `overlayHintsSeen` 清零（恢复默认）后本会话不再出教练行。
 fn report_coach_hint_if_shown() {
     let Some(doc) = document() else {
@@ -563,7 +563,7 @@ pub(crate) fn install_tool_delegates() {
         add_doc_listener(&doc, "pointerdown", on_outside_pointerdown);
         add_doc_listener(&doc, "click", on_lock_badge_click);
     }
-    // 每帧（与热键收起变化）在面板渲染之后判一次：rAF 晚于本帧全部 render effect（微任务）。ovl-early：只换 seq 的
+    // 每帧（与热键收起变化）在面板渲染之后判一次：rAF 晚于本帧全部 render effect（微任务）。只换 seq 的
     // 同内容帧不判（等待卡 / 卡组面板 / `body[data-phase]` 都随段变）
     Effect::new(move |prev| {
         coach_step(prev, ctx.frame.seq, ctx.ui.hotkey_hidden, || {
@@ -672,7 +672,7 @@ mod tests {
         }
     }
 
-    /// ovl-early：教练提示判定只在帧内容纪元或热键收起变了时排 rAF（只换 seq 的同内容帧不排）。
+    /// 教练提示判定只在帧内容纪元或热键收起变了时排 rAF（只换 seq 的同内容帧不排）。
     #[test]
     fn coach_hint_check_skips_frames_with_unchanged_inputs() {
         use std::sync::atomic::{AtomicU32, Ordering};

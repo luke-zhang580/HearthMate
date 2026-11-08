@@ -2,12 +2,12 @@
 //! `renderArenaDraftMiss` / `layoutArenaDraftStage` / `hideArenaDraftUi`；骨架同 `overlay.html` 2373 行起）。
 //!
 //! 内容只读 `ArenaDraftVM.stage`；显隐读 `OverlayVM.panels.arenaStage`（选秀进行中且不在对局）再叠热键收起
-//! （TS `applyHotkeyPanelHides` 里「全屏层的『显隐：竞技场面板』收的是舞台」，IR-F-09）。几何与格内字号是前端排版：
+//! （TS `applyHotkeyPanelHides` 里「全屏层的『显隐：竞技场面板』收的是舞台」）。几何与格内字号是前端排版：
 //! 舞台宽高 = 1.4H × H、落位按 `overlayPosArena`（`arena_draft_stage_rect` / `arena_draft_stage_pos`），字号倍率 =
-//! 字号 × 悬浮层大小（`overlay_stage_scale`，IR2-F-18），全部经 CSSOM 写在舞台根节点上（CSP 不许 `style="…"`）。
+//! 字号 × 悬浮层大小（`overlay_stage_scale`），全部经 CSSOM 写在舞台根节点上（CSP 不许 `style="…"`）。
 //! 拖柄的拖动 / 写回设置归 w4-frame 的 `bind_stage_drag`；落位时照 TS `layoutArenaDraftStage` 先问 `pointer_held`
 //! （拖动中整帧不碰）、再过待回显（松手到回显之间用提交值；宿主拒写 / 夹取时 1.5 s 后回到设置值），写之前与行内样式
-//! 当前值比（拖动直接改过 left / top，不能按「上次写入值」去重，审计 C-57）。
+//! 当前值比（拖动直接改过 left / top，不能按「上次写入值」去重）。
 
 use hm_contract::arena_draft::{
     ArenaDraftStageKind, ArenaDraftStageVM, ArenaDraftStatVM, ArenaDraftWidgetVM, ArenaStatTone,
@@ -175,7 +175,7 @@ struct StageGeom {
     y: f64,
 }
 
-/// 舞台几何（TS `layoutArenaDraftStage`）：宽高 1.4H × H，落位按 `pos`（已过待回显；`None` = 首帧前，用缺省居中）。
+/// 舞台几何：宽高 1.4H × H，落位按 `pos`（已过待回显；`None` = 首帧前，用缺省居中）。
 fn stage_geom(vw: f64, vh: f64, pos: Option<&OverlayPixelPos>) -> StageGeom {
     let rect = arena_draft_stage_rect(vw, vh);
     let at = arena_draft_stage_pos(pos, &rect, vw, vh, STAGE_GRAB_MARGIN);
@@ -197,7 +197,7 @@ fn style_writes(g: StageGeom, current: impl Fn(&str) -> String) -> Vec<(&'static
         .collect()
 }
 
-/// 一轮落位要改写的行内样式（TS `layoutArenaDraftStage`，C-57）：先问 `held`（拖动 / 拉伸中整轮不碰，也不动待回显；
+/// 一轮落位要改写的行内样式：先问 `held`（拖动 / 拉伸中整轮不碰，也不动待回显；
 /// 生产 = [`pointer_held`]，顺带订阅拖拽纪元），再按 `pending(设置值)` 落位（松手到回显之间用提交值；生产 =
 /// [`pending_pixel_untracked`]，首帧前没有设置值时不问），最后与 `current` 当前值比、相同不写（[`style_writes`]）。
 fn stage_layout(
@@ -231,7 +231,7 @@ fn stat_view(c: StatCell) -> impl IntoView {
     }
 }
 
-/// `span.sample` 的子节点：没有样本量时不写文本节点（审计 C-49：TS 无子节点；模型里仍是空串，三格行高一致）。
+/// `span.sample` 的子节点：没有样本量时不写文本节点（TS 无子节点；模型里仍是空串，三格行高一致）。
 fn sample_text(sample: String) -> Option<String> {
     (!sample.is_empty()).then_some(sample)
 }
@@ -250,7 +250,7 @@ fn widget_view(w: Widget) -> impl IntoView {
     let head = head.map(|h| {
         view! {
             <div class="arena-draft-card-head">
-                // 没有样本量时不留空文本节点（审计 C-49：TS `span.sample` 无子节点）
+                // 没有样本量时不留空文本节点（TS `span.sample` 无子节点）
                 <span class="sample">{sample_text(h.sample)}</span>
             </div>
         }
@@ -345,7 +345,7 @@ pub(super) fn stage_root() -> impl IntoView {
             .with(|s| s.as_ref().map(|s| s.overlay_pos_arena.clone()));
         Some((vp.w, vp.h, saved))
     });
-    // 格内字号倍率 = 字号 × 悬浮层大小（IR2-F-18）
+    // 格内字号倍率 = 字号 × 悬浮层大小
     let font_scale = Memo::new(move |_| {
         if !active.get() {
             return None;
@@ -360,7 +360,7 @@ pub(super) fn stage_root() -> impl IntoView {
     let handle_ref = NodeRef::<leptos::html::Div>::new();
     bind_stage_drag(StageKey::Arena, stage_ref, handle_ref);
 
-    // 落位（TS `layoutArenaDraftStage`）：舞台不在屏上时不碰 style（TS 只在渲染舞台时落位）。拖动中的舞台归指针管
+    // 落位：舞台不在屏上时不碰 style（TS 只在渲染舞台时落位）。拖动中的舞台归指针管
     // （`pointer_held` 早退，同时订阅拖拽纪元：松手提交、待回显超时都会再排一次）；松手到回显之间用提交值，宿主拒写 /
     // 夹取时超时后回到设置值（TS `resolvePendingPos`，1.5 s）；与行内样式当前值比，相同不写
     Effect::new(move |_| {
@@ -725,7 +725,7 @@ mod tests {
         }
     }
 
-    /// C-57：与节点上当前值比——拖动把 left / top 改到别处、宿主拒写（设置值没变）时照样写回设置值（TS 1.5 s 后弹回）；
+    /// 与节点上当前值比——拖动把 left / top 改到别处、宿主拒写（设置值没变）时照样写回设置值（TS 1.5 s 后弹回）；
     /// 当前值相同的属性不写。几何同 TS：1.4H × H，没拖过（{-1,-1}）水平居中。
     #[test]
     fn stage_style_writes_compare_with_current_dom() {

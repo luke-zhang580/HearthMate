@@ -1,5 +1,4 @@
-//! 备份包与恢复入口（TS：`archive/electron-ts:src/main/fsSafe.ts` 的 `BACKUP_*` / `backup*` /
-//! `listCorruptBackups` / `restoreUserDataFiles` / `userDataFile`）。
+//! 备份包与恢复入口。
 //!
 //! # 备份包长什么样
 //!
@@ -15,10 +14,10 @@
 //! ```
 //!
 //! 写入过程先落在 `.hearthmate-backup-<pid>-<nowMs>.tmp` 暂存目录，成功后整体改名——
-//! 与单文件原子写同一思路（中途失败不会留下半个备份包）。目录一律经 [`remove_dir_via_tomb`] 删除
-//! （NET-10），没删净的残留与没删掉的暂存目录由 [`sweep_backup_leftovers`] 补删。
+//! 与单文件原子写同一思路（中途失败不会留下半个备份包）。目录一律经 [`remove_dir_via_tomb`] 删除，
+//! 没删净的残留与没删掉的暂存目录由 [`sweep_backup_leftovers`] 补删。
 //!
-//! # 链接（NET-04）
+//! # 链接
 //!
 //! 符号链接与 junction 一律不跟随（既可越出用户目录，也可形成无限递归）。整树里遇到的链接跳过、
 //! 记日志，发布备份时写进清单的 `skippedLinks`，并随发布结果交回调用方（「备份」按钮的回包据此提示用户，
@@ -26,24 +25,6 @@
 //! 恢复前安置旧文件（`restore` 的内部目录落包）也走同一套复制，链接不会再让落包失败。
 //! 白名单单文件本身是链接时仍整包拒绝（[`FsError::EscapesUserData`]）：这些文件由应用原子写出，
 //! 是链接说明被人为替换过，宁可失败也不发布缺核心存储的包。
-//!
-//! # TS → Rust 对应表
-//!
-//! | TS | Rust |
-//! | --- | --- |
-//! | `BACKUP_USER_DATA_FILES` | [`BACKUP_USER_DATA_FILES`] |
-//! | `BACKUP_USER_DATA_TREES` | [`BACKUP_USER_DATA_TREES`] |
-//! | `backupDirStamp(iso)` | [`backup_dir_stamp`] |
-//! | `backupDestDir(parent, stamp)` | [`backup_dest_dir`] |
-//! | `backupStagingDir(parent, pid, nowMs)` | [`backup_staging_dir`] |
-//! | `isBackupDirName(name)` | [`is_backup_dir_name`] |
-//! | `backupCopyUserDataFiles` | [`backup_copy_user_data_files`] |
-//! | `backupCopyUserDataTree` | [`backup_copy_user_data_tree`] |
-//! | `restoreUserDataFiles` | [`crate::fs::restore::stage_restore`]（暂存 + 重启前换入；IR2-B-02 删了只在测试里用的同名副本） |
-//! | `listCorruptBackups` | `list_corrupt_backups_from`（按文件名分组；生产没有调用方，只在测试里编；读目录的磁盘版已删） |
-//! | `backupDigestOf` / `backupFileDigest` | [`BackupManifestEntry`]（sha256 由调用方提供，见下） |
-//! | `backupManifestJson` | [`backup_manifest_json`] |
-//! | `userDataFile` / `backupJoin` | [`user_data_file`] / [`backup_join`] |
 
 use std::fs;
 use std::io;
@@ -58,7 +39,7 @@ use super::FsError;
 /// manifest 的 `files` 按这个顺序排。
 pub const BACKUP_USER_DATA_FILES: [&str; USER_DATA_FILES.len()] = file_names(Pick::All);
 
-/// 用户数据文件表（TD-E-192）：备份白名单、清除前备份、战绩备份、恢复前正文校验都从这里派生，文件名只在这里写一遍。
+/// 用户数据文件表：备份白名单、清除前备份、战绩备份、恢复前正文校验都从这里派生，文件名只在这里写一遍。
 pub const USER_DATA_FILES: [UserDataFile; 13] = [
     UserDataFile::json("matches.json", JsonRoot::Array)
         .match_store()
@@ -75,11 +56,11 @@ pub const USER_DATA_FILES: [UserDataFile; 13] = [
         .match_store()
         .pre_clear(),
     UserDataFile::json("decks.json", JsonRoot::Array),
-    // 卡组库的增量 WAL（D-22）：不备份等于丢掉最近几次保存 / 删除
+    // 卡组库的增量 WAL：不备份等于丢掉最近几次保存 / 删除
     UserDataFile::lines("decks.json.wal"),
     UserDataFile::json("settings.json", JsonRoot::Object),
     UserDataFile::json("arena.json", JsonRoot::RunsObject).pre_clear(),
-    // 本机「传说 → 组卡」表（WP-4D，F1-06 c）：选秀时一局局攒下来的，重下载不回来
+    // 本机「传说 → 组卡」表：选秀时一局局攒下来的，重下载不回来
     UserDataFile::json("arena-packages.json", JsonRoot::Object),
     UserDataFile::json("quality.json", JsonRoot::Object),
     UserDataFile::json("meta-stats.json", JsonRoot::Object),
@@ -237,7 +218,7 @@ pub const MATCH_STORE_ARCHIVE: &str = file_names::<1>(Pick::MatchStoreArchive)[0
 
 /// 需要整树复制的用户资源；相对 userData 的单层目录名。
 ///
-/// - `skins`：皮肤底图与命名预设（IR-C-11）；
+/// - `skins`：皮肤底图与命名预设；
 /// - `replays`：逐回合回放片段（`matches::snippet::SNIPPET_DIR`，审阅 A03）——战绩按 `sourceKey`
 ///   索引它们，不进包则换机 / 重装恢复后战绩回来、回放全是 `notFound`。目录受保留上限约束
 ///   （`SNIPPET_KEEP_MAX` 个 / `SNIPPET_TOTAL_MAX_BYTES`），单包最多多出这么大。
@@ -305,7 +286,7 @@ pub fn replays_dir_bytes(user_data: &Path) -> u64 {
     total
 }
 
-/// 备份清单格式版本（TS `BACKUP_MANIFEST_FORMAT`）。
+/// 备份清单格式版本。
 pub const BACKUP_MANIFEST_FORMAT: u32 = 2;
 /// 备份包统一落在 `userData/backups`。
 pub const BACKUPS_DIR_NAME: &str = "backups";
@@ -320,10 +301,10 @@ pub fn backups_dir(user_data: &Path) -> PathBuf {
 pub const BACKUP_MANIFEST_NOTE: &str =
     "Integration secrets are kept in the OS credential store (Windows Credential Manager) and are not included; they may need to be re-entered.";
 
-/// 备份目录名前缀（TS `BACKUP_DIR_PREFIX`）。
+/// 备份目录名前缀。
 pub(crate) const BACKUP_DIR_PREFIX: &str = "hearthmate-backup-";
 
-/// ISO 时间戳改成目录名安全片段（TS `backupDirStamp`）：`:` 与 `.` 换成 `-`。
+/// ISO 时间戳改成目录名安全片段：`:` 与 `.` 换成 `-`。
 #[must_use]
 pub fn backup_dir_stamp(iso: &str) -> String {
     iso.chars()
@@ -331,19 +312,19 @@ pub fn backup_dir_stamp(iso: &str) -> String {
         .collect()
 }
 
-/// 备份包目录（TS `backupDestDir`）。
+/// 备份包目录。
 #[must_use]
 pub fn backup_dest_dir(parent: &Path, stamp: &str) -> PathBuf {
     parent.join(format!("{BACKUP_DIR_PREFIX}{stamp}"))
 }
 
-/// 备份写入过程的暂存目录（TS `backupStagingDir`）。
+/// 备份写入过程的暂存目录。
 #[must_use]
 pub fn backup_staging_dir(parent: &Path, pid: u32, now_ms: i64) -> PathBuf {
     parent.join(format!(".hearthmate-backup-{pid}-{now_ms}.tmp"))
 }
 
-/// 目录名是否是本应用产出的备份包（TS `isBackupDirName`）。
+/// 目录名是否是本应用产出的备份包。
 #[must_use]
 pub fn is_backup_dir_name(name: &str) -> bool {
     name.starts_with(BACKUP_DIR_PREFIX)
@@ -377,7 +358,7 @@ pub fn backup_restore_start_dir(user_data: &Path) -> PathBuf {
     }
 }
 
-/// 用户目录下的**单层**文件/目录名；拒绝 `../` 与子路径（TS `userDataFile`）。
+/// 用户目录下的**单层**文件/目录名；拒绝 `../` 与子路径。
 ///
 /// # Errors
 /// `file_name` 不是单层文件名时返回 [`FsError::EscapesUserData`]。
@@ -396,7 +377,7 @@ pub fn user_data_file(user_data: &Path, file_name: &str) -> Result<PathBuf, FsEr
     Ok(user_data.join(file_name))
 }
 
-/// 用户目录下的相对路径（备份皮肤树用）；拒绝 `.` / `..` 与绝对路径（TS `userDataRel`）。
+/// 用户目录下的相对路径（备份皮肤树用）；拒绝 `.` / `..` 与绝对路径。
 ///
 /// # Errors
 /// 段里含 `.` / `..`、为空、或结果逃出 `user_data` 时返回 [`FsError::EscapesUserData`]。
@@ -423,7 +404,7 @@ pub fn user_data_rel(user_data: &Path, rel: &str) -> Result<PathBuf, FsError> {
     Ok(dest)
 }
 
-/// 备份包内的路径拼接（TS `backupJoin`）：含分隔符走相对路径校验，否则走单层文件名校验。
+/// 备份包内的路径拼接：含分隔符走相对路径校验，否则走单层文件名校验。
 ///
 /// # Errors
 /// 同 [`user_data_file`] / [`user_data_rel`]。
@@ -435,7 +416,7 @@ pub fn backup_join(root: &Path, name: &str) -> Result<PathBuf, FsError> {
     }
 }
 
-/// 逐个复制白名单文件（TS `backupCopyUserDataFiles`）；返回实际复制的文件名。
+/// 逐个复制白名单文件；返回实际复制的文件名。
 ///
 /// 缺文件跳过（不造空档），任一复制失败即整体返回错误（调用方据此放弃并清暂存目录）。
 ///
@@ -469,8 +450,8 @@ pub fn backup_copy_user_data_files(
     Ok(copied)
 }
 
-/// 复制 userData 下的一棵目录树（TS `backupCopyUserDataTree`）；返回 POSIX 相对路径。缺目录跳过，
-/// 链接跳过并记日志（NET-04）。
+/// 复制 userData 下的一棵目录树；返回 POSIX 相对路径。缺目录跳过，
+/// 链接跳过并记日志。
 ///
 /// # Errors
 /// 路径越界或复制失败。
@@ -486,7 +467,7 @@ pub fn backup_copy_user_data_tree(
 #[derive(Debug, Default)]
 struct TreeCopy {
     copied: Vec<String>,
-    /// 没跟随的链接（NET-04），发布时写进清单的 `skippedLinks`。
+    /// 没跟随的链接，发布时写进清单的 `skippedLinks`。
     skipped_links: Vec<String>,
 }
 
@@ -496,7 +477,7 @@ fn copy_tree(rel_dir: &str, user_data: &Path, dest_dir: &Path) -> Result<TreeCop
     Ok(out)
 }
 
-/// 符号链接与 junction（NET-01）。只看 `is_symlink()`：std 在 Windows 上要求重解析标签带名称代理位，
+/// 符号链接与 junction。只看 `is_symlink()`：std 在 Windows 上要求重解析标签带名称代理位，
 /// OneDrive 云文件占位符、重复数据删除文件等其他重解析点是普通文件 / 目录——以前另查
 /// `FILE_ATTRIBUTE_REPARSE_POINT`，把它们当链接，云同步目录里的备份恢复不了、清除前备份也失败。
 fn is_link(meta: &fs::Metadata) -> bool {
@@ -518,7 +499,7 @@ fn walk_tree(
         Err(error) if error.kind() == std::io::ErrorKind::NotFound => return Ok(()),
         Err(error) => return Err(FsError::io("metadata", &src, error)),
     };
-    // 链接和 Windows junction 不能跟随：既可越出用户目录，也可形成无限递归。跳过并记下（NET-04）。
+    // 链接和 Windows junction 不能跟随：既可越出用户目录，也可形成无限递归。跳过并记下。
     if is_link(&meta) {
         tracing::warn!(
             "[backup] 跳过链接 {}（不跟随符号链接 / junction）",
@@ -581,7 +562,7 @@ fn walk_tree(
     Ok(())
 }
 
-/// 备份清单里的一条（TS `BackupManifestEntry`）。
+/// 备份清单里的一条。
 ///
 /// `sha256` 由调用方（hm-app）算——本包不引 sha2 依赖；
 /// 战绩存储自己的内容摘要口径见 `matches::store`（v1 规范化内容摘要）。
@@ -605,13 +586,13 @@ struct BackupManifest<'a> {
     files: &'a [String],
     /// 逐文件摘要；恢复前校验要求它在（空 userData 的备份是空数组）。
     entries: &'a [BackupManifestEntry],
-    /// 整树里没跟随的链接（NET-04）；没有时不写。
+    /// 整树里没跟随的链接；没有时不写。
     #[serde(skip_serializing_if = "<[String]>::is_empty")]
     skipped_links: &'a [String],
     note: &'static str,
 }
 
-/// 备份清单 JSON 文本（TS `backupManifestJson`）：2 空格缩进 + 末尾换行。
+/// 备份清单 JSON 文本：2 空格缩进 + 末尾换行。
 ///
 /// # Errors
 /// 序列化失败。
@@ -639,7 +620,7 @@ pub fn backup_manifest_json(
     Ok(text)
 }
 
-/// 清除战绩前自动写的标准备份包，目录名后缀（F2-13）：`hearthmate-backup-<stamp>-pre-clear`。
+/// 清除战绩前自动写的标准备份包，目录名后缀：`hearthmate-backup-<stamp>-pre-clear`。
 ///
 /// 仍以 [`is_backup_dir_name`] 的前缀开头，「从备份恢复」能认出它；只含战绩那几个文件与竞技场轮次档，
 /// 恢复它只撤销清除，不动设置 / 卡组库。
@@ -651,16 +632,16 @@ pub const PRE_REJUDGE_BACKUP_SUFFIX: &str = "-pre-archetype-rejudge";
 /// 清除前备份里的文件（[`USER_DATA_FILES`] 里标了 `pre_clear` 的：战绩快照 + WAL + 归档 + 待重投队列 +
 /// 竞技场轮次档）。
 ///
-/// `arena.json`（IR2-I-05，用户裁决）：清除全部战绩时竞技场轮次的胜负固化快照（`ArenaRun.tally`）一并清零，
+/// `arena.json`（用户裁决）：清除全部战绩时竞技场轮次的胜负固化快照（`ArenaRun.tally`）一并清零，
 /// 撤销清除要一并恢复——撤销换回的就是这份清除前的轮次档（同一时刻的战绩与轮次，口径一致）。
 /// 代价：清除与撤销之间新记下的轮次改动随之回到清除前（冷启动追赶会从 Arena.log 补回当前会话的选牌）。
 pub const PRE_CLEAR_BACKUP_FILES: [&str; file_count(Pick::PreClear)] = file_names(Pick::PreClear);
 
-/// 清除前备份包最多留几份（IR-C-17：每次清除一份整库归档，永不修剪时漫游配置越滚越大）。
+/// 清除前备份包最多留几份（每次清除一份整库归档，永不修剪时漫游配置越滚越大）。
 pub const PRE_CLEAR_BACKUP_KEEP: usize = 3;
 
 /// 只留 `backups/` 下最新 `keep` 份清除前备份包（名字以 [`PRE_CLEAR_BACKUP_SUFFIX`] 结尾），
-/// 返回删掉的目录（IR-C-17）。经 [`remove_dir_via_tomb`] 删，删不掉的整包原样保留。
+/// 返回删掉的目录。经 [`remove_dir_via_tomb`] 删，删不掉的整包原样保留。
 pub fn prune_pre_clear_backups(user_data: &Path, keep: usize) -> Vec<PathBuf> {
     // discover_backup_dirs 已按名字倒序：时间戳名即新 → 旧
     let mut dirs: Vec<PathBuf> = discover_backup_dirs(user_data)
@@ -690,7 +671,7 @@ pub fn prune_pre_clear_backups(user_data: &Path, keep: usize) -> Vec<PathBuf> {
 /// 删除中目录的改名前缀：不以 [`BACKUP_DIR_PREFIX`] 开头，不会被当成备份包列出或恢复。
 const TOMB_PREFIX: &str = ".hm-deleting-";
 
-/// 删一个目录，不留「删了一半、仍以原名出现」的残缺目录（NET-10：备份包、备份暂存目录与恢复用的目录都这样删）。
+/// 删一个目录，不留「删了一半、仍以原名出现」的残缺目录（备份包、备份暂存目录与恢复用的目录都这样删）。
 ///
 /// 先在同级原子改名为 `.hm-deleting-<名>-<纳秒>`：改名失败（Windows 上目录里有文件被占用时即失败）= 一个文件都
 /// 没动，原样返回错误；改名成功后整树删除，删不净的残留只记日志，由 [`sweep_tombs`] 补删。
@@ -738,7 +719,7 @@ pub(crate) fn sweep_tombs(root: &Path) {
     }
 }
 
-/// `backups/` 的清扫（NET-10）：补删删除残留，以及发布失败又没删掉的暂存目录
+/// `backups/` 的清扫：补删删除残留，以及发布失败又没删掉的暂存目录
 /// `.hearthmate-backup-<pid>-<ms>.tmp`——不属于本进程、且名字里的时刻已超过
 /// [`super::atomic::STALE_TEMP_MAX_AGE_MS`]（与原子写临时文件同一口径）。失败只记日志。
 pub(crate) fn sweep_backup_leftovers(user_data: &Path, now_ms: i64) {
@@ -798,11 +779,11 @@ pub struct PublishedBackup {
     pub skipped_links: Vec<String>,
 }
 
-/// 发布一个备份包（TS `backup-data` 的后半段；「备份」按钮与清除前备份共用，F2-13）。
+/// 发布一个备份包（TS `backup-data` 的后半段；「备份」按钮与清除前备份共用）。
 ///
 /// 暂存目录 `.hearthmate-backup-<pid>-<ms>.tmp` → `copy_files` 复制白名单文件 →
 /// `trees` 里的整树复制（空切片 = 不带整树；只认 [`BACKUP_USER_DATA_TREES`] 里的名字——恢复也只认这些，
-/// 审阅 A03；树里的链接跳过并记进清单 `skippedLinks`，NET-04）→ 逐文件 sha256 写 manifest →
+/// 审阅 A03；树里的链接跳过并记进清单 `skippedLinks`）→ 逐文件 sha256 写 manifest →
 /// 整体改名为 `hearthmate-backup-<stamp><dir_suffix>`。任一步失败清掉暂存目录、返回错误；暂存目录删不掉时
 /// 记日志，由 [`sweep_backup_leftovers`] 补删。
 ///
@@ -810,7 +791,7 @@ pub struct PublishedBackup {
 ///
 /// # Errors
 /// 建暂存目录 / 复制 / 读回算摘要 / 写 manifest / 改名任一失败。
-// IR-G2-04：改 `#[expect]`（C3-10 的口径）——8 个参数确实超过默认阈值 7，
+// 改 `#[expect]`（C3-10 的口径）——8 个参数确实超过默认阈值 7，
 // 拆结构体会让调用点（备份 / 清除战绩前置备份两处）各自多包一层，暂不做。
 #[expect(
     clippy::too_many_arguments,
@@ -927,7 +908,7 @@ pub struct CorruptBackupGroup {
     pub backups: Vec<String>,
 }
 
-/// 恢复入口的候选（TS `listCorruptBackups`）：把 `.corrupt-<ts>` 残留按目标文件归类。
+/// 恢复入口的候选：把 `.corrupt-<ts>` 残留按目标文件归类。
 ///
 /// 目标按名字升序，每组内部按时间戳降序（新的在前）。
 #[cfg(test)]
@@ -1054,7 +1035,7 @@ mod tests {
         }
     }
 
-    /// 链接（Windows 上是 junction）不跟随：整树复制跳过并记下（NET-04，以前整包失败），白名单单文件
+    /// 链接（Windows 上是 junction）不跟随：整树复制跳过并记下（以前整包失败），白名单单文件
     /// 本身是链接仍拒绝；体积统计同口径不计入。junction 仍被认作链接（NET-01 去掉重解析属性判断后）。
     #[cfg(any(windows, unix))]
     #[test]
@@ -1091,7 +1072,7 @@ mod tests {
         fs::remove_dir(&nested).unwrap();
     }
 
-    /// NET-04：备份照常发布，树里的链接不进包、写进清单 `skippedLinks`，也随发布结果交回调用方；
+    /// 备份照常发布，树里的链接不进包、写进清单 `skippedLinks`，也随发布结果交回调用方；
     /// 没有链接时清单不出现这个键。
     #[cfg(any(windows, unix))]
     #[test]
@@ -1155,7 +1136,7 @@ mod tests {
         attributes & FILE_ATTRIBUTE_REPARSE_POINT != 0 && reparse_tag & NAME_SURROGATE != 0
     }
 
-    /// NET-01：符号链接与 junction 是链接；OneDrive 云文件与重复数据删除文件只是带重解析点的普通文件。
+    /// 符号链接与 junction 是链接；OneDrive 云文件与重复数据删除文件只是带重解析点的普通文件。
     #[test]
     fn only_name_surrogate_reparse_points_count_as_links() {
         const REPARSE_POINT: u32 = 0x400;
@@ -1227,7 +1208,7 @@ mod tests {
         );
     }
 
-    /// TD-E-192：各份清单都从用户数据文件表派生——备份白名单即全表（顺序同表），清除前备份只带战绩四件与
+    /// 各份清单都从用户数据文件表派生——备份白名单即全表（顺序同表），清除前备份只带战绩四件与
     /// 竞技场轮次档，战绩备份在写事务内整份复制快照 / WAL / 待重投、归档单独按句柄复制；正文口径：
     /// 战绩 / 卡组库快照是数组、竞技场是 `{runs}`、WAL 与归档按行、其余是对象。
     #[test]
@@ -1305,7 +1286,7 @@ mod tests {
         assert_eq!(user_data_body("store-versions.json"), None);
     }
 
-    /// NET-10：改名再删的目录不留原名，也不留 `.hm-deleting-*`；目录不存在报 `NotFound`；占着这个名字的
+    /// 改名再删的目录不留原名，也不留 `.hm-deleting-*`；目录不存在报 `NotFound`；占着这个名字的
     /// 普通文件不动（只删目录）。
     #[test]
     fn tomb_removal_leaves_nothing_behind() {
@@ -1337,7 +1318,7 @@ mod tests {
         assert!(!dest.join("settings.json").exists());
     }
 
-    /// F2-13：清除前备份以标准前缀命名，「从备份恢复」认得出；最新一份按名字倒序取。
+    /// 清除前备份以标准前缀命名，「从备份恢复」认得出；最新一份按名字倒序取。
     #[test]
     fn pre_clear_backup_is_discoverable_and_latest_wins() {
         let dir = tempfile::tempdir().expect("临时目录");
@@ -1376,7 +1357,7 @@ mod tests {
         );
     }
 
-    /// NET-10：修剪清除前备份不能删成「名字还在、文件缺了一半」的残缺包（以前直接 `remove_dir_all`，
+    /// 修剪清除前备份不能删成「名字还在、文件缺了一半」的残缺包（以前直接 `remove_dir_all`，
     /// 包里有文件被占用时删到一半失败，残包照样列出、计入占用，恢复时才报不完整）。
     #[cfg(windows)]
     #[test]

@@ -1,6 +1,6 @@
 //! 战棋经 [`Tracker`] 的生产路径（`constructed.rs` / `mod.rs` 的回合与首攻分支 →
 //! `tracker::bg_impl` 细口）回归。`bg::ops` 的领域测试同样经 Tracker 分派，
-//! 本文件保留跨多事件的回合 / 首攻状态机整链路回归（CR-14）。
+//! 本文件保留跨多事件的回合 / 首攻状态机整链路回归。
 
 use hm_core::cards_db::CardData;
 use hm_core::events::PowerEvent;
@@ -22,7 +22,7 @@ fn minion(id: &str) -> CardData {
 }
 
 fn tracker() -> Tracker {
-    // 共用替身（C3-14）：战棋随从池按 `bg_pool` 标记与 techLevel 分桶
+    // 共用替身：战棋随从池按 `bg_pool` 标记与 techLevel 分桶
     let db = MapCardsDb {
         bg_pool: BgPoolRule::BgPoolFlag,
         ..MapCardsDb::from_cards([minion("BG_A")])
@@ -90,7 +90,7 @@ fn remaining(t: &mut Tracker) -> Option<i64> {
     t.bg_pool_vm().expect("战棋局有池").tiers[0].minions[0].remaining
 }
 
-/// CR-14：经生产路径打完一场战斗回到商店，卖出回补、三连净 3 份（余 12）。
+/// 经生产路径打完一场战斗回到商店，卖出回补、三连净 3 份（余 12）。
 #[test]
 fn shop_after_combat_releases_pool_holding_through_tracker() {
     let mut t = tracker();
@@ -115,7 +115,7 @@ fn shop_after_combat_releases_pool_holding_through_tracker() {
     assert_eq!(remaining(&mut t), Some(12), "三连守恒：金卡 3 份");
 }
 
-/// B3-07：真实日志里 `BACON_SUBSET_*` 挂在随从上（标记随从属于哪个子集），GameEntity 上没有，
+/// 真实日志里 `BACON_SUBSET_*` 挂在随从上（标记随从属于哪个子集），GameEntity 上没有，
 /// 本局可用种族只有内存侧车给得出（HDT 同口径）。侧车种族要进随从池过滤，而不只是展示字段。
 #[test]
 fn memory_races_filter_pool_through_tracker() {
@@ -189,7 +189,7 @@ fn triples_near(t: &mut Tracker) -> Vec<String> {
         .collect()
 }
 
-/// IR-B-11：退役合成金标 battlegrounds-45cd7f6087fa 护的那条——卡库查不到的手牌随从（新卡 /
+/// 退役合成金标 battlegrounds-45cd7f6087fa 护的那条——卡库查不到的手牌随从（新卡 /
 /// 卡库未就绪）靠日志 `CARDTYPE=MINION` 照样提示三连。改写后的 `bg::ops` 单测里所有卡都在假卡库里，
 /// 这条分支（`known_minion` 且卡库无类型）没人护。经 Tracker 生产入口。
 #[test]
@@ -200,7 +200,7 @@ fn triples_near_counts_unknown_hand_minions_by_log_cardtype() {
     assert_eq!(triples_near(&mut t), vec!["X_NEW".to_owned()]);
 }
 
-/// IR-B-11：金卡 id（`_G` 后缀）不计三连——与 PREMIUM 标记是两条路，改写后的单测只测了后者。
+/// 金卡 id（`_G` 后缀）不计三连——与 PREMIUM 标记是两条路，改写后的单测只测了后者。
 #[test]
 fn golden_card_ids_do_not_count_toward_triples() {
     let db = MapCardsDb {
@@ -221,7 +221,7 @@ fn golden_card_ids_do_not_count_toward_triples() {
     assert_eq!(triples_near(&mut t), vec!["BG_A".to_owned()]);
 }
 
-/// IR2-I2-05：血线只在 `TURN` 事件采样，最后一场战斗之后没有下一个 `TURN`——结算时补采一点
+/// 血线只在 `TURN` 事件采样，最后一场战斗之后没有下一个 `TURN`——结算时补采一点
 /// （同一轮就地覆盖末点），出局时曲线末点与英雄表一致是 0 血，而不是停在开战前的血量。
 #[test]
 fn hp_curve_takes_a_final_sample_at_game_over() {

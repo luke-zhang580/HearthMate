@@ -1,4 +1,4 @@
-//! `Stores` 锁序的回归测试（A2-04 = C1-02）。
+//! `Stores` 锁序的回归测试。
 //!
 //! std `RwLock` 在有写者排队时挡住新读者（写优先，防写者饿死）。于是两把锁只要有一处
 //! 「先 A 后 B」、另一处「先 B 后 A」，哪怕两边都只是读锁，再各来一个排队的写者就能成环。
@@ -448,7 +448,7 @@ fn arena_rows_project_pick_count_and_curve_consistently() {
     assert!(first.high_win_rank.is_none());
 }
 
-/// A2-08：存储 flush 一拍（写盘防抖 / 竞技场静默窗 / 重试队列）**不 await 云刷新**——一轮云统计
+/// 存储 flush 一拍（写盘防抖 / 竞技场静默窗 / 重试队列）**不 await 云刷新**——一轮云统计
 /// 7+ 个端点顺序出网（单端点超时 15 s），内联等待期间静默窗不提交、脏数据不落盘、重试队列不重投。
 /// 一拍只拿得到 [`super::FlushHost`]：云刷新只能经同步的 `spawn_constructed_cloud_refresh`「另起」
 /// （类型上就没有可 await 的云 future）。这里用记录桩驱动真 `store_flush_tick`：合并窗到期且开着云统计
@@ -513,7 +513,7 @@ fn store_flush_tick_spawns_the_cloud_round_and_never_awaits_it() {
     assert_eq!(off.spawned.load(Ordering::SeqCst), 0, "云统计关着不起");
 }
 
-/// R25-06：旧卡组刷新在真实 HTTP 闸门上等待时，连续换牌表、环境和留牌切片。
+/// 旧卡组刷新在真实 HTTP 闸门上等待时，连续换牌表、环境和留牌切片。
 /// 驱动生产 flush 节拍完成补刷，走真实端点解析/缓存/发布链，不直接注入云状态。
 #[test]
 fn store_flush_tick_catches_up_latest_cloud_identity_after_blocked_round() {

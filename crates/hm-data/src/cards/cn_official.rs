@@ -1,4 +1,4 @@
-//! 国服官网卡牌浏览器（<https://hs.blizzard.cn/cards/>）数据接口的适配层（F1-08 / D-21，WP-4F）。
+//! 国服官网卡牌浏览器（<https://hs.blizzard.cn/cards/>）数据接口的适配层。
 //!
 //! # 端点与数据格式
 //!

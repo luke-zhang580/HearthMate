@@ -161,7 +161,7 @@ fn positions_are_taken_at_block_end_not_before_the_play() {
     );
 }
 
-/// `Target=0`（没有目标 / 解析不出）：不猜，所有手牌都不改（U-7）。
+/// `Target=0`（没有目标 / 解析不出）：不猜，所有手牌都不改。
 #[test]
 fn no_target_changes_nothing() {
     let mut t = tracker();
@@ -219,7 +219,7 @@ fn discount_leaves_with_the_card() {
     );
 }
 
-/// 变身清掉（D-57 预审 L5a-2）：对手手里带修正的牌在手里原地变身——`CHANGE_ENTITY` 换卡号，解析器只发带
+/// 变身清掉：对手手里带修正的牌在手里原地变身——`CHANGE_ENTITY` 换卡号，解析器只发带
 /// `identity_changed` 的揭示、没有区移动——附魔随之脱落，修正作废，读点回 `None`；隐藏的牌与身份已亮出的牌都清；
 /// 同一手里没变身的照旧。变身后再被另一张圣母减费从头累计，不叠在作废的旧值上。
 #[test]
@@ -377,7 +377,7 @@ fn block_end_waits_for_local_player_like_other_game_events() {
     assert_eq!(deltas(&t, &[30, 31, 32]), [Some(-4), Some(-5), Some(-4)]);
 }
 
-/// 客户端内重连（D-57 预审 L5a-1）：断线期间带 −5 的目标 32 被打出，快照重放给的是 `CREATED → PLAY`
+/// 客户端内重连：断线期间带 −5 的目标 32 被打出，快照重放给的是 `CREATED → PLAY`
 /// （不是 `from == HAND`）——条目照样清掉，之后 32 弹回手（同一实体）不会把旧的 −5 读出来；重放到对手手里的
 /// 30 / 31 / 33 / 34 跨过了缺口（期间可能又被减过），修正未知 → `None`，哪怕之后再记到新的减费也不显示；
 /// 缺口之后新进手的 40 与弹回手的 32 被第二张圣母减的费是看全的，照常给；「未知」的牌离过手再回来就不再未知。

@@ -6,7 +6,7 @@
 //! 名单里的普瑞斯托女士 `SW_078` 触发，重连缺口由场景行版的快照头（重打 `CREATE_GAME`、GameEntity 已在
 //! `MAIN_ACTION`）经新解析器产生。每族至少一条满足、
 //! 一条不满足、一条拿不准（`None`），以及 `condition_met_reason` 的原因键；打出 / 起始卡组里有卡库查不到的牌
-//! 一律 `None`（R12 预审 G3-B2 / G3-B6），卡组带 Beatrix 的 merge 备牌区时威拉诺兹不出（G3-B1）。
+//! 一律 `None`（R12 预审 G3-B2 / G3-B6），卡组带 Beatrix 的 merge 备牌区时威拉诺兹不出。
 //!
 //! 卡文（`cards_zhCN.gz.json`，build 256589）：希尔瓦娜斯的胜利「如果你使用过本牌的其他复制」、怨毒焰魔
 //! 「如果你在本回合中施放过火焰法术」、威拉诺兹「如果你的套牌中随从牌的法力值消耗之和为100」、年迈的荒语者 /
@@ -382,7 +382,7 @@ fn baleful_blazer_needs_a_fire_spell_this_turn() {
     );
 }
 
-/// U-7（G3-B2 / G3-B6）：本回合打出的牌卡库查不到时不知道它是不是火焰法术，整块不出、原因为空；
+/// 本回合打出的牌卡库查不到时不知道它是不是火焰法术，整块不出、原因为空；
 /// 见到一张火焰法术就确定满足，之后再打出查不到的牌也不改；回合换了，上回合的未知牌不再碍事。
 #[test]
 fn baleful_blazer_hides_when_a_card_played_this_turn_is_unknown() {
@@ -479,7 +479,7 @@ fn wizened_wildspeaker_wants_no_minion_last_turn() {
     assert_eq!(reason(&t, "MEND_041"), None);
 }
 
-/// U-7（G3-B6）：上回合打出的牌卡库查不到时不知道它是不是随从，年迈的荒语者 / 根心之石整块不出、原因为空；
+/// 上回合打出的牌卡库查不到时不知道它是不是随从，年迈的荒语者 / 根心之石整块不出、原因为空；
 /// 那张牌滑出“上回合”窗口后恢复判定。
 #[test]
 fn wizened_wildspeaker_hides_when_a_card_played_last_turn_is_unknown() {
@@ -614,7 +614,7 @@ fn vyranoth_sums_the_starting_minions() {
     assert_eq!(hint(&t, "CATA_213"), met());
 }
 
-/// U-7（G3-B1 / G3-B6）：起始卡组里有卡库查不到的条目时不知道随从总消耗，整块不出；卡组带指挥官碧阿崔克丝的
+/// 起始卡组里有卡库查不到的条目时不知道随从总消耗，整块不出；卡组带指挥官碧阿崔克丝的
 /// merge 备牌区（并入的 10 张算不算起始卡组还没有真机证据）时也不出，与“套牌里没有相同的牌”同一份起始卡组清单；
 /// 主卡组里只是带这张牌、备牌区没选牌时照常计（她本身是 5 费随从）。
 #[test]

@@ -1,10 +1,10 @@
-//! 设置页通用行（W-1：76 行一份 view；TS `settingsRows.buildSettingRow` / `appendControl` / `labelNativeControl` /
+//! 设置页通用行（76 行一份 view；TS `settingsRows.buildSettingRow` / `appendControl` / `labelNativeControl` /
 //! `hintMoreButton` 与 `appSettings.ts` 的回显 / 依赖灰显 / 保存点 / 行内错误）。
 //!
 //! 一行的 DOM：行根 `label` 或 `div`，类 `setting-row row[ col][ dep dep-…]`，子节点依次是
 //! `.lbl`、`[.badge.sample]`、`[.badge.info.new-in]`、`[.hnt]`、`.ctl`（ⓘ 打头 + 控件）、`.save-dot`，行内错误追加在末尾。
 //!
-//! label 关联口径照 R9-X5（r10-accept-fix2）：
+//! label 关联口径照 R9-X5：
 //! - 行根是 `<label>` 的一律写 `for=<控件 id>`（ⓘ 排在控件前也抢不走关联）；
 //! - 行根是 `div` 且有原生控件 / 分段的：`.lbl` 给 id `<id>-lbl`，控件挂 `aria-labelledby`（模式开关 `#set-ui-mode-lbl` 同此）；
 //! - ⓘ `button.hnt-more` 在 `.ctl` 打头，click 只 `preventDefault`（卡片上的委托里做，不拦冒泡）。
@@ -178,7 +178,7 @@ pub(super) fn hit_range(text: &str, q: &str) -> Option<(usize, usize)> {
     (text.is_char_boundary(start) && text.is_char_boundary(end)).then_some((start, end))
 }
 
-/// 滑杆数值标签（TS `rangeLabelText`）：行给了单位（底图模糊 `px`）写原值取整加单位（`6px`），否则百分比。
+/// 滑杆数值标签：行给了单位（底图模糊 `px`）写原值取整加单位（`6px`），否则百分比。
 pub(super) fn range_label(value: f64, unit: Option<&str>) -> String {
     match unit {
         Some(unit) => format!("{}{unit}", js_round(value) as i64),
@@ -302,7 +302,7 @@ fn hint_text(env: SettingsCtx, schema: &SettingsUiSchema, row: &SettingRowSchema
         .unwrap_or_default()
 }
 
-/// 文字里的搜索命中词包一层 `<mark>`（TS `highlightUnit`）；槽位经 [`dom::hl_slot`] 接搜索词。
+/// 文字里的搜索命中词包一层 `<mark>`；槽位经 [`dom::hl_slot`] 接搜索词。
 pub(super) fn hl(text: String, q: &str) -> AnyView {
     match hit_range(&text, q) {
         Some((start, end)) => {
@@ -330,9 +330,9 @@ pub(super) struct RowMeta {
     /// 控件禁用（依赖未开，或行的 `enabledWhen` 不成立：「检查更新」在没配更新源时）
     disabled: bool,
     dot: Option<Dot>,
-    /// 这一键最近一次写回失败（TS `syncSettingErrorUi` 的 `.setting-error-msg.hint`）
+    /// 这一键最近一次写回失败
     failed: bool,
-    /// 行内错误（TS `setRowError`）：显式登记的优先，其次是安装目录 / 代理地址的就地校验
+    /// 行内错误：显式登记的优先，其次是安装目录 / 代理地址的就地校验
     err: Option<String>,
 }
 
@@ -462,7 +462,7 @@ fn fold_slot(env: SettingsCtx, schema: &Arc<SettingsUiSchema>, idx: usize) -> An
     (move || here.get().then(|| row_view(env, &schema, idx, false))).into_any()
 }
 
-/// 行前后夹带的节点（TS `asideNode`）。
+/// 行前后夹带的节点。
 fn aside_view(tr: Tr, aside: &SettingAside) -> AnyView {
     match aside {
         SettingAside::SectionTitle { label_key } => {
@@ -511,7 +511,7 @@ fn row_button(tr: Tr, b: &SettingButton, meta: Memo<RowMeta>) -> AnyView {
     .into_any()
 }
 
-/// 「更多说明 ⓘ」（IR2-G-20 / R9-X5）：悬停出 tip、读屏读 aria-label；click 的 `preventDefault` 在卡片委托里。
+/// 「更多说明 ⓘ」：悬停出 tip、读屏读 aria-label；click 的 `preventDefault` 在卡片委托里。
 fn tip_button(tr: Tr, key: String) -> impl IntoView {
     let tip = key.clone();
     let aria = key.clone();
@@ -565,7 +565,7 @@ pub(super) fn row_view(
         let key = k.clone();
         view! { <span class="badge sample" data-i18n=k>{tr_key(tr, key)}</span> }
     });
-    // 「新」角标（IR2-G-16）：默认藏着，只给 newIn == 当前版本的行露出
+    // 「新」角标：默认藏着，只给 newIn == 当前版本的行露出
     let new_badge = row.new_in.clone().map(|v| {
         view! {
             <span
@@ -666,7 +666,7 @@ fn hint_view(
     })
 }
 
-/// 每行右侧 16px 保存点（TS `setSaveDot`）：写入中 `i-loading`、成功 `i-ok-f` 1.2 s 后淡出、失败 `i-err-f` 常驻。
+/// 每行右侧 16px 保存点：写入中 `i-loading`、成功 `i-ok-f` 1.2 s 后淡出、失败 `i-err-f` 常驻。
 fn save_dot(tr: Tr, meta: Memo<RowMeta>) -> impl IntoView {
     let class = move || match meta.with(|m| m.dot) {
         Some(Dot::Saving) => "save-dot info",
@@ -1080,7 +1080,7 @@ fn text_input(
     )
 }
 
-/// 密钥：`span.input-wrap > input[type=password] + 眼睛`，已设置时 `.ctl` 末尾挂「已设置」（TS `syncSecretUi`）。
+/// 密钥：`span.input-wrap > input[type=password] + 眼睛`，已设置时 `.ctl` 末尾挂「已设置」。
 /// `ids` = [控件 id, 眼睛 id, 眼睛 aria 文案键]；眼睛的显隐切换在卡片委托里（只改 DOM，同 TS `bindSecretEyes`）。
 fn secret_view(
     tr: Tr,
@@ -1458,7 +1458,7 @@ mod tests {
         assert_eq!(fill_pct(f64::NAN, 0.0, 1.0), "50%");
     }
 
-    /// r14：页面现场填字的槽（宿主表的 `labelText` / `hintText`）照 TS `tOr`：字典有键取译文、缺键写表给的回退句；
+    /// 页面现场填字的槽（宿主表的 `labelText` / `hintText`）照 TS `tOr`：字典有键取译文、缺键写表给的回退句；
     /// 有固定文案键的行仍按键取词。
     #[test]
     fn slot_text_follows_ts_t_or() {

@@ -1,4 +1,4 @@
-//! 明细行的「逐回合复盘」（WP-4E / F1-10；对照 `appMatches/boardReplay.ts`）。
+//! 明细行的「逐回合复盘」（对照 `appMatches/boardReplay.ts`）。
 //!
 //! 数据来自宿主 `get-match-replay`：对局结束时本机保存的 Power.log 片段经 hm-core 重放出的逐回合快照
 //! （双方生命 / 手牌 / 牌库 / 法力 / 场面 / 本回合打出；战棋是每轮的生命 / 酒馆等级 / 名次 / 阵容）与文字
@@ -388,7 +388,7 @@ pub(super) fn section(tr: Tr, key: String) -> impl IntoView {
     move || state.get().map(|st| untrack(|| section_view(tr, &key, st)))
 }
 
-/// 操作区的开合按钮（只给带来源键的战绩；沙漏图标与「逐条显示出牌」的 ▷ 区分，IR2-E-34）。
+/// 操作区的开合按钮（只给带来源键的战绩；沙漏图标与「逐条显示出牌」的 ▷ 区分）。
 pub(super) fn toggle_button(tr: Tr, key: String) -> impl IntoView {
     let k_open = key.clone();
     let open = Memo::new(move |_| sto(|s| s.board.with(|b| b.contains_key(&k_open))));

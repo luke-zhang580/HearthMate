@@ -1,4 +1,4 @@
-//! 炉石日志目录轮询与四文件 tail 的 **IO 那一半**（`hs/logWatcher.ts`）。
+//! 炉石日志目录轮询与四文件 tail 的 **IO 那一半**。
 //!
 //! 纯算法（跨文件归并、反扫、分块、行切分）全在 `hm_core::log::tail`；
 //! 本模块只负责：
@@ -55,15 +55,15 @@ mod checkpoint;
 pub const POLL_ACTIVE_MS: u64 = 400;
 /// 炉石没在跑时的轮询节拍。
 pub const POLL_IDLE_MS: u64 = 1800;
-/// 静默多久后降到 [`POLL_IDLE_MS`]（TS `IDLE_AFTER_MS`）。
+/// 静默多久后降到 [`POLL_IDLE_MS`]。
 pub const IDLE_AFTER_MS: i64 = 8_000;
-/// 单次增量读上限（TS `MAX_TAIL_READ_BYTES`）：追赶期日志能有几十 MB，一次全读会把内存顶爆。
+/// 单次增量读上限：追赶期日志能有几十 MB，一次全读会把内存顶爆。
 pub const MAX_TAIL_READ_BYTES: u64 = 4 * 1024 * 1024;
-/// 连续几次增量读失败才进 `logIngestError`（TS `INCREMENTAL_READ_ALERT_FAILURES`）。
+/// 连续几次增量读失败才进 `logIngestError`。
 pub const INCREMENTAL_READ_ALERT_FAILURES: u32 = 3;
-/// 追赶进度上报节流（TS `CATCHUP_PROGRESS_MS`）：逐块上报会把广播变成新的抖动源。
+/// 追赶进度上报节流：逐块上报会把广播变成新的抖动源。
 pub const CATCHUP_PROGRESS_MS: i64 = 200;
-/// 回放区间不超过这么大时整段只读一遍、留在内存里，预扫（跨日回退计数）与回放共用（IR2-H-07）。
+/// 回放区间不超过这么大时整段只读一遍、留在内存里，预扫（跨日回退计数）与回放共用。
 ///
 /// 旧实现对回放区间读两遍（预扫一遍切行算 ticks、回放再按块读一遍）；回放区间最多覆盖 64 MiB 的定位
 /// 窗口，更大的区间仍分块读两遍，峰值内存有界。
@@ -87,7 +87,7 @@ fn catchup_single_read_max() -> u64 {
 /// 我们关心的四个日志文件。
 pub const WATCHED_FILES: [&str; 4] = ["Power.log", "LoadingScreen.log", "Decks.log", "Arena.log"];
 
-/// LoadingScreen 的场景切换行（`hm_core::log::loading` 只认这一种），追赶期留给观战兜底（IR-A-02-r1）。
+/// LoadingScreen 的场景切换行（`hm_core::log::loading` 只认这一种），追赶期留给观战兜底。
 const SCENE_LINE_MARK: &str = "LoadingScreen.OnSceneLoaded()";
 
 /// 四个文件在 [`WATCHED_FILES`]、`LogWatcher` 的 tail 与追赶槽里的下标（顺序 = TS `initSession` 的建表顺序）。
@@ -106,7 +106,7 @@ pub fn is_truncated(size: u64, offset: u64) -> bool {
 
 /// 单个文件的 tail 游标。行切分（BOM / CRLF / NUL / 超长行 / 跨块 UTF-8）全托给
 /// `hm_core::log::tail::CatchupLineSplitter` 的字节档（超长按 UTF-8 字节判，
-/// 与 TS `Tail.read` 的 `lineExceedsBytes(l, MAX_TAIL_LINE_BYTES)` 同口径，CR-58）。
+/// 与 TS `Tail.read` 的 `lineExceedsBytes(l, MAX_TAIL_LINE_BYTES)` 同口径）。
 #[derive(Debug)]
 pub struct TailState {
     path: PathBuf,
@@ -116,15 +116,15 @@ pub struct TailState {
     anchor_ms: i64,
     /// 本轮有没有新增内容。
     grew: bool,
-    /// 本次读检测到截断（CR-04）：每次 [`TailState::read_new`] 开头清零，截断分支置位。
+    /// 本次读检测到截断：每次 [`TailState::read_new`] 开头清零，截断分支置位。
     /// 不能用 `offset == 0` 推断——截断后同一次读若读到新内容，offset 已经前进了。
     truncated: bool,
     /// 连续读失败次数（ENOENT 不计）。
     failures: u32,
     last_error: Option<String>,
-    /// 本次 [`TailState::read_new`] 读失败（ENOENT 不算）：同拍其它文件的行要暂存（B1-15）。
+    /// 本次 [`TailState::read_new`] 读失败（ENOENT 不算）：同拍其它文件的行要暂存。
     read_failed: bool,
-    /// 跳到文件尾时读不到长度（WCH-09）：下一次读先重试跳尾，不把历史当新行读。
+    /// 跳到文件尾时读不到长度：下一次读先重试跳尾，不把历史当新行读。
     seek_end_pending: bool,
 }
 
@@ -174,7 +174,7 @@ impl TailState {
         self.read_failed
     }
 
-    /// 把增量起点钉到已解析的行边界（TS `Tail.seekTo`）。
+    /// 把增量起点钉到已解析的行边界。
     pub fn seek_to(&mut self, offset: u64) {
         self.offset = offset;
         self.seek_end_pending = false;
@@ -182,7 +182,7 @@ impl TailState {
     }
 
     /// 跳到文件末尾（追赶降级 / 跳过时用）。文件还没生成时从 0 起（之后写出的都是新行）；其他读失败
-    /// 保持原偏移、记一次读失败，跳尾留到下一次读重试（WCH-09）：偏移落到 0 会把整份历史当实时行重放。
+    /// 保持原偏移、记一次读失败，跳尾留到下一次读重试：偏移落到 0 会把整份历史当实时行重放。
     pub fn seek_to_end(&mut self) {
         match std::fs::metadata(&self.path) {
             Ok(meta) => self.seek_to(meta.len()),
@@ -274,7 +274,7 @@ fn error_label(e: &std::io::Error) -> String {
         .map_or_else(|| e.to_string(), |c| format!("os error {c}"))
 }
 
-/// 冷启动追赶 / 整文件重放的失败原因（TD-12）。
+/// 冷启动追赶 / 整文件重放的失败原因。
 ///
 /// `Display` 与改造前的错误串逐字相同：它进 `Slot::last_error`，随 `hs.logIngestError`
 /// 上屏，也是 `--replay` 冒烟的报错行。
@@ -360,12 +360,12 @@ impl<R: std::io::Seek, F: FnMut() -> bool> std::io::Seek for CancellableReader<'
 
 /* ─────────────────────── 读失败时的跨文件暂存 ─────────────────────── */
 
-/// 某个文件读失败时，同拍其它文件已读出的行最多暂存多久（B1-15）。
+/// 某个文件读失败时，同拍其它文件已读出的行最多暂存多久。
 ///
 /// 杀软 / 备份软件独占通常几秒；超时照常放行，免得一个一直读不了的文件把其它文件也卡住。
 pub const HOLD_ON_READ_FAILURE_MS: i64 = 8_000;
 
-/// 跨文件归并的暂存区（B1-15）：Power / Loading / Decks 任一本拍读失败时，其余文件已读出的行
+/// 跨文件归并的暂存区：Power / Loading / Decks 任一本拍读失败时，其余文件已读出的行
 /// 偏移已前进、不能丢，先攒着，等失败的那个补读成功后一起归并。
 ///
 /// 场景：结算后 Power.log 被独占数秒，期间 LoadingScreen 写出离场——离场先送达会让
@@ -412,7 +412,7 @@ impl HeldLines {
     }
 }
 
-/// 本拍的截断集合 → 重置动作（B1-06）。下标同 [`WATCHED_FILES`]（Power / Loading / Decks / Arena）。
+/// 本拍的截断集合 → 重置动作。下标同 [`WATCHED_FILES`]（Power / Loading / Decks / Arena）。
 ///
 /// 按文件分别处理：旧实现任一文件（含 Arena / Decks）截断就把 Power / Decks / Loading
 /// 三个解析器全清——Decks.log 被外部工具截断重建时，Power 解析器停在 `running = false`，
@@ -429,7 +429,7 @@ pub fn truncation_resets(truncated: [bool; 4]) -> crate::engine::TruncationReset
 
 /* ─────────────────────────── 追赶槽 ─────────────────────────── */
 
-/// 一个文件的冷启动追赶状态（TS `CatchupSlot`）。
+/// 一个文件的冷启动追赶状态。
 #[derive(Debug, Clone, Default)]
 struct Slot {
     pending: bool,
@@ -467,14 +467,14 @@ impl Slot {
 
 /* ─────────────────────────── 断点记账 ─────────────────────────── */
 
-/// 日志线程等持久化屏障的上限（WCH-06）：队列已空时只剩正在执行的那一件，等不到就推迟到下一拍。
+/// 日志线程等持久化屏障的上限：队列已空时只剩正在执行的那一件，等不到就推迟到下一拍。
 const CHECKPOINT_BARRIER_WAIT: std::time::Duration = std::time::Duration::from_millis(200);
 /// 推迟的保存多久后再试：持久化队列忙时不每拍都去等屏障。
 const CHECKPOINT_RETRY_MS: i64 = 1_000;
-/// 断点暂停推进 / 保存失败的告警：同一原因首条立刻记，之后每这么久汇总一条（WCH-03 / WCH-06）。
+/// 断点暂停推进 / 保存失败的告警：同一原因首条立刻记，之后每这么久汇总一条。
 const CHECKPOINT_LOG_SUMMARY_MS: i64 = 10 * 60 * 1000;
 
-/// 投递记账（WCH-04）：有一次没投进引擎就记下；投进去的带回最新的断点事实。
+/// 投递记账：有一次没投进引擎就记下；投进去的带回最新的断点事实。
 #[derive(Debug, Default)]
 struct Delivery {
     undelivered: bool,
@@ -492,7 +492,7 @@ impl Delivery {
     }
 }
 
-/// 上次成功保存断点时的持久化收据、丢局累计（WCH-03）与片段写盘失败累计（STO-5）。
+/// 上次成功保存断点时的持久化收据、丢局累计与片段写盘失败累计。
 /// 都是进程内累计值，只看增量。
 #[derive(Debug, Clone, Copy, Default)]
 struct SavedReceipt {
@@ -518,7 +518,7 @@ struct SavedReceiptUpdate {
     snippet_failures: u64,
 }
 
-/// 断点暂停推进与保存失败的告警节流（WCH-03 / WCH-06）：同一原因首条立刻记，之后每
+/// 断点暂停推进与保存失败的告警节流：同一原因首条立刻记，之后每
 /// [`CHECKPOINT_LOG_SUMMARY_MS`] 汇总一条；恢复推进时记一条。
 #[derive(Debug, Default)]
 struct SaveLog {
@@ -564,7 +564,7 @@ impl SaveLog {
 
 /* ─────────────────────────── LogWatcher ─────────────────────────── */
 
-/// 四文件的 tail 集合 + 会话目录跟踪（TS `LogWatcher`）。
+/// 四文件的 tail 集合 + 会话目录跟踪。
 #[derive(Debug)]
 pub struct LogWatcher {
     logs_dir: Option<PathBuf>,
@@ -577,32 +577,32 @@ pub struct LogWatcher {
     pending_decks: Vec<String>,
     pending_decks_anchor: i64,
     /// 追赶第 2 步整读到的 LoadingScreen 场景切换行（已整批交给 Tracker）：Power 回放时再按日志
-    /// 时间插进去，只喂观战兜底（IR-A-02-r1）。
+    /// 时间插进去，只喂观战兜底。
     pending_scenes: Vec<String>,
     pending_scenes_anchor: i64,
     last_growth_at: i64,
     progress: Option<CatchupVM>,
     progress_at: i64,
-    /// 本次追赶因无法有界确认观战状态而置了守卫，收口时必须配对撤销（L-08）。
+    /// 本次追赶因无法有界确认观战状态而置了守卫，收口时必须配对撤销。
     spectate_guard: bool,
     /// 本地偏移（与 Engine 里 Tracker / 竞技场解析器同源）：tail 归并的 mtime 锚点
-    /// 必须先换进墙钟帧再与行内本地时刻折日（CR-03）。
+    /// 必须先换进墙钟帧再与行内本地时刻折日。
     tz: LocalOffset,
-    /// 某文件读失败时暂存的其它文件行（B1-15）。
+    /// 某文件读失败时暂存的其它文件行。
     held: HeldLines,
     /// 成功落盘的日志断点；对局状态不序列化，重启回读最后一局的上下文。
     checkpoint: Option<checkpoint::Checkpoint>,
     replay_floor: Option<u64>,
     checkpoint_attempt_at: i64,
-    /// 有一次强制保存（追赶收口 / 对局刚出结果 / 退出）还没走完：不等节流间隔再试（WCH-02）。
+    /// 有一次强制保存（追赶收口 / 对局刚出结果 / 退出）还没走完：不等节流间隔再试。
     checkpoint_force: bool,
-    /// 推迟的保存最早何时再试（持久化队列忙，WCH-06）。
+    /// 推迟的保存最早何时再试（持久化队列忙）。
     checkpoint_retry_at: i64,
-    /// 本会话有日志动作没投进引擎（WCH-04）：断点不再越过它们，直到换会话 / Power.log 截断。
+    /// 本会话有日志动作没投进引擎：断点不再越过它们，直到换会话 / Power.log 截断。
     undelivered: bool,
-    /// 最近一次投递后引擎给出的断点事实（WCH-01 / WCH-02 / STO-5）。
+    /// 最近一次投递后引擎给出的断点事实。
     game: CheckpointGame,
-    /// 已确认在战绩存储里的来源键（STO-5，免得每次保存都去存储里查）。
+    /// 已确认在战绩存储里的来源键（免得每次保存都去存储里查）。
     verified_store_key: Option<String>,
     saved_receipt: SavedReceipt,
     save_log: SaveLog,
@@ -651,7 +651,7 @@ impl LogWatcher {
         }
     }
 
-    /// 下一拍的间隔（TS `desiredPollMs`）。
+    /// 下一拍的间隔。
     #[must_use]
     pub fn poll_interval_ms(&self, hs_running: bool, now: i64) -> u64 {
         // 刚有增长：即使进程探测滞后，也保持高频以免漏行
@@ -661,7 +661,7 @@ impl LogWatcher {
         if !hs_running {
             return POLL_IDLE_MS;
         }
-        // P2-14：增量读正在失败时 grew 恒 false，按原逻辑会降到 IDLE 轮询——
+        // 增量读正在失败时 grew 恒 false，按原逻辑会降到 IDLE 轮询——
         // 表现得像「炉石没在跑」。读失败期间保持高频，恢复后第一时间跟上。
         if self.tails.iter().flatten().any(|t| t.failures > 0) {
             return POLL_ACTIVE_MS;
@@ -706,7 +706,7 @@ impl LogWatcher {
         (!parts.is_empty()).then(|| parts.join("; "))
     }
 
-    /// `hs.logIngestIssues` 的 watcher 那一半（IR-E-05）：与 [`LogWatcher::ingest_error`] 同源，
+    /// `hs.logIngestIssues` 的 watcher 那一半：与 [`LogWatcher::ingest_error`] 同源，
     /// 但不拼句子——渲染层按 i18n 说，读失败原因（`os error N` 等）只进悬停提示。
     #[must_use]
     pub fn ingest_issues(&self) -> Vec<hm_core::types::IngestIssue> {
@@ -781,7 +781,7 @@ impl LogWatcher {
         self.tails.as_ref().map(|tails| &tails[POWER])
     }
 
-    /// 投一次日志动作，返回是否需要广播；投递结果记进断点账（WCH-04）。
+    /// 投一次日志动作，返回是否需要广播；投递结果记进断点账。
     fn feed<R: Runtime>(&mut self, app: &AppHandle<R>, input: LogInput) -> bool {
         let mut delivery = Delivery::default();
         let changed = delivery.note(ingest(app, input));
@@ -803,7 +803,7 @@ impl LogWatcher {
 
     /* ────────────────────── 会话 ────────────────────── */
 
-    /// 日志根不可读：解绑（TS `detachSession`）。
+    /// 日志根不可读：解绑。
     fn detach<R: Runtime>(&mut self, app: &AppHandle<R>) {
         self.logs_dir = None;
         self.pending_decks.clear();
@@ -823,7 +823,7 @@ impl LogWatcher {
         crate::bus::broadcast(app);
     }
 
-    /// 切到新的会话目录（TS `initSession`）。
+    /// 切到新的会话目录。
     fn init_session<R: Runtime>(&mut self, app: &AppHandle<R>, dir: &Path) {
         tracing::info!("[watcher] 切换会话目录：{}", dir.display());
         self.session_dir = Some(dir.to_path_buf());
@@ -864,7 +864,7 @@ impl LogWatcher {
             ctx.engine()
                 .reset_session(key.clone(), power_anchor, arena_anchor)
         }) {
-            // tail 归并 / 追赶交错与 Tracker、竞技场解析器同一份偏移（A1-06 / B1-14）
+            // tail 归并 / 追赶交错与 Tracker、竞技场解析器同一份偏移
             self.tz = tz;
         }
         ctx_set_logs_dir(app, Some(key));
@@ -966,7 +966,7 @@ impl LogWatcher {
         let watcher_error = self.ingest_error();
         let watcher_issues = self.ingest_issues();
 
-        // `set_log_anchor` 仍给 epoch；归并在墙钟帧里折日（CR-03，见 `merge_poll_batches`）
+        // `set_log_anchor` 仍给 epoch；归并在墙钟帧里折日（见 `merge_poll_batches`）
         let batches = merge_poll_batches(
             &self.tz,
             PollLines {
@@ -977,7 +977,7 @@ impl LogWatcher {
             [pa, la, da],
         );
         if batches.is_empty() && arena_lines.is_empty() && !truncated {
-            // 无新行：仅在 `hs.logIngestError` 变化时才广播（IR-D-01：与上次交给驱动方的值比，
+            // 无新行：仅在 `hs.logIngestError` 变化时才广播（与上次交给驱动方的值比，
             // 不只比同一拍前后——解析计数 / GAMEPLAY 无事件告警按时间到点的翻转也要推帧）
             let changed = self.feed(
                 app,
@@ -1010,7 +1010,7 @@ impl LogWatcher {
         if changed || drained {
             crate::bus::broadcast(app);
         }
-        // WCH-02：结果从无到有时立即保存，不等节流——离场与结算清场随后就会清掉结果
+        // 结果从无到有时立即保存，不等节流——离场与结算清场随后就会清掉结果
         if self.game.ended && !was_ended {
             self.checkpoint_force = true;
         }
@@ -1051,7 +1051,7 @@ impl LogWatcher {
                     if !lines.is_empty() {
                         self.feed(app, LogInput::Loading(lines.clone()));
                     }
-                    // 场景切换行留一份：Power 回放时按日志时间插进去，只喂观战兜底（IR-A-02-r1）
+                    // 场景切换行留一份：Power 回放时按日志时间插进去，只喂观战兜底
                     self.pending_scenes = lines
                         .into_iter()
                         .filter(|l| l.contains(SCENE_LINE_MARK))
@@ -1099,7 +1099,7 @@ impl LogWatcher {
         }
     }
 
-    /// 整读一个小文件（TS `readCatchupWholeFile`）：超 8 MiB 只取尾部。
+    /// 整读一个小文件：超 8 MiB 只取尾部。
     fn read_whole(&mut self, idx: usize) -> Result<Vec<String>, CatchupError> {
         let path = self.tail(idx).path.clone();
         let meta = match std::fs::metadata(&path) {
@@ -1164,8 +1164,8 @@ impl LogWatcher {
         } else {
             self.checkpoint = None;
             // 正扫窗口内**全部** CREATE_GAME 取最早一局（L1）；没有就回退 GameState 的
-            // `GameEntity` 定义行（powerLog 会合成伪对局，不记战绩）。定位口径见 `tail`（CR-05）。
-            // 逐块推进「扫描」进度（C1-07：64 MiB 窗口约 0.5 s，旧实现整段不可见、进度一步跳满）
+            // `GameEntity` 定义行（powerLog 会合成伪对局，不记战绩）。定位口径见 `tail`。
+            // 逐块推进「扫描」进度（64 MiB 窗口约 0.5 s，旧实现整段不可见、进度一步跳满）
             let scan_min = size.saturating_sub(MAX_REVERSE_SCAN_BYTES);
             self.begin_phase(CatchupPhase::Scan, size - scan_min);
             self.publish_progress(app, true);
@@ -1210,7 +1210,7 @@ impl LogWatcher {
             return self.skip_power(app, size);
         }
 
-        // 观战守卫：回放前一次反扫观战标记（L-08：finally 无条件配对）；
+        // 观战守卫：回放前一次反扫观战标记（finally 无条件配对）；
         // 交回场景交错的时间边界（IR-A-02-r2 / r3）
         let scene_boundary = self
             .replay_spectate_marker(
@@ -1223,13 +1223,13 @@ impl LogWatcher {
             )
             .await;
         if cancellation.check(true) {
-            // 观战标记行可能已进解析器：同一会话下一拍重试时要从干净的追赶状态开始（WCH-05）
+            // 观战标记行可能已进解析器：同一会话下一拍重试时要从干净的追赶状态开始
             self.feed(app, LogInput::RestartCatchup);
             return Err(CatchupError::Cancelled);
         }
         let scene_boundary = scene_boundary?;
         if let Some(identity) = resume {
-            // WCH-01：恢复起点若是同一局重打的 CREATE_GAME，回放出的重连开局沿用断线前的来源键
+            // 恢复起点若是同一局重打的 CREATE_GAME，回放出的重连开局沿用断线前的来源键
             self.feed(app, LogInput::ResumeGame(identity));
         }
 
@@ -1260,8 +1260,8 @@ impl LogWatcher {
     }
 
     /// 读日志断点（R10）并确认它还能用：文件身份与前缀指纹（[`checkpoint::Checkpoint::load`]）、
-    /// 战绩存储里还有断点之前落库的最近一局（STO-5：恢复备份 / 清除战绩会把它换掉）、补读量在
-    /// 有界窗口之内（WCH-03）。
+    /// 战绩存储里还有断点之前落库的最近一局（恢复备份 / 清除战绩会把它换掉）、补读量在
+    /// 有界窗口之内。
     ///
     /// 交回能用的断点；补读超出窗口时另交回断点的恢复起点，调用方改走有界历史追赶后记下跳过的一段。
     fn usable_checkpoint<R: Runtime>(
@@ -1295,7 +1295,7 @@ impl LogWatcher {
             );
             return Ok((None, None));
         }
-        // WCH-03：断点冻结过时，它之后可能积了整个会话的日志；超出历史窗口或局数上限就不整段重放
+        // 断点冻结过时，它之后可能积了整个会话的日志；超出历史窗口或局数上限就不整段重放
         let pending = size.saturating_sub(saved.replay_start);
         let over = if pending > MAX_REVERSE_SCAN_BYTES {
             true
@@ -1329,7 +1329,7 @@ impl LogWatcher {
         Ok((Some(saved), None))
     }
 
-    /// 窗口内没有任何对局标记：跳到文件尾，只发存量 Decks（TS `finishSkip`）。
+    /// 窗口内没有任何对局标记：跳到文件尾，只发存量 Decks。
     fn skip_power<R: Runtime>(
         &mut self,
         app: &AppHandle<R>,
@@ -1417,8 +1417,8 @@ impl LogWatcher {
             }
         });
         if result.is_err() {
-            // CR-07：Decks 整份放回、下次从头重试；A1-02：解析器与 Tracker 的追赶状态
-            // （日期游标、在途对局）一起作废，重放才与首轮逐位同构。会话取消同样处理（WCH-05）：
+            // Decks 整份放回、下次从头重试；A1-02：解析器与 Tracker 的追赶状态
+            // （日期游标、在途对局）一起作废，重放才与首轮逐位同构。会话取消同样处理：
             // 新会话目录可能随即消失，下一拍仍回放这一份日志；只是不计失败预算
             self.pending_decks = decks;
             self.feed(app, LogInput::RestartCatchup);
@@ -1445,7 +1445,7 @@ impl LogWatcher {
             tail::CatchupSpectate::Clear => None,
             tail::CatchupSpectate::Guard => {
                 // 更老的观战状态无法在有界窗口内确认：禁用本次 catchup 记战绩，直到窗口之内
-                // 从自己排队的界面进对局（IR-A-02-r3）
+                // 从自己排队的界面进对局
                 self.spectate_guard = true;
                 self.feed(app, LogInput::SpectateGuard(true));
                 let (floor, _) = tail::catchup_spectate_window(line_start, MAX_REVERSE_SCAN_BYTES);
@@ -1478,7 +1478,7 @@ impl LogWatcher {
     ///
     /// 记一行 INFO：L1 的「追赶花了多久 / 停在哪个偏移」在真机排查时是第一手证据。
     ///
-    /// FinishCatchup 会清掉已结束对局；断点要的「已结束」是引擎的粘性信号（WCH-02），随回包交回，
+    /// FinishCatchup 会清掉已结束对局；断点要的「已结束」是引擎的粘性信号，随回包交回，
     /// 不受清场影响，重启时不再重放最后一场已结束对局。
     fn finish_catchup<R: Runtime>(&mut self, app: &AppHandle<R>) {
         tracing::info!(
@@ -1510,7 +1510,7 @@ impl LogWatcher {
         crate::bus::broadcast(app);
     }
 
-    /// 日志线程看到退出时最后保存一次（WCH-04）。引擎还在收输入时与平时同样过屏障；
+    /// 日志线程看到退出时最后保存一次。引擎还在收输入时与平时同样过屏障；
     /// 引擎已停（退出流程正在排空）时跳过：这时越过的行不能保证都已落盘。
     pub fn save_on_exit<R: Runtime>(&mut self, app: &AppHandle<R>) {
         self.save_checkpoint(app, true);
@@ -1519,7 +1519,7 @@ impl LogWatcher {
     /// 只在已完整消费且战绩已落盘后推进；写失败保留旧断点，最多多重放，不跳过未保存对局。
     ///
     /// `force` 跳过 10 秒节流（追赶收口、对局刚出结果、退出）。持久化队列忙时推迟到稍后再试，
-    /// 不在日志线程上等屏障（WCH-06）；推迟的强制保存不等节流间隔。
+    /// 不在日志线程上等屏障；推迟的强制保存不等节流间隔。
     fn save_checkpoint<R: Runtime>(&mut self, app: &AppHandle<R>, force: bool) {
         let force = force || self.checkpoint_force;
         if !self.checkpoint_ready() {
@@ -1540,7 +1540,7 @@ impl LogWatcher {
         let Some(ctx) = app.try_state::<AppContext>() else {
             return;
         };
-        // 退出时引擎已停：此后的行没有交给引擎（WCH-04）
+        // 退出时引擎已停：此后的行没有交给引擎
         if ctx.engine().is_stopped() {
             return;
         }
@@ -1585,7 +1585,7 @@ impl LogWatcher {
     }
 
     /// 能不能谈断点：追赶已收口、本会话的行都交给了引擎、Power.log 没有降级或读失败、没有暂存行。
-    /// 小日志各有有界整读，它们降级不影响 Power 断点（WCH-03）。
+    /// 小日志各有有界整读，它们降级不影响 Power 断点。
     fn checkpoint_ready(&self) -> bool {
         !self.catchup_pending()
             && !self.undelivered
@@ -1605,7 +1605,7 @@ impl LogWatcher {
         (consumed > 0 && !current).then_some(consumed)
     }
 
-    /// 断点能否越过已消费的行（WCH-03 / WCH-06）：持久化 FIFO 排空并取得收据（队列里还有东西就推迟，
+    /// 断点能否越过已消费的行：持久化 FIFO 排空并取得收据（队列里还有东西就推迟，
     /// 不在日志线程上等它），且上次成功保存之后没有已消费的对局只留在内存里。
     fn durable_gate<R: Runtime>(&self, app: &AppHandle<R>, ctx: &AppContext) -> SaveGate {
         let receipt = match app.try_state::<crate::drain::DrainPersister>() {
@@ -1647,7 +1647,7 @@ impl LogWatcher {
     }
 
     /// 闸门只拦「断点停在原地、重启重放能补回」的丢失，累计却是进程级的，所以凡是旧丢失再也补不回
-    /// 的起点都要把基线重设到当前累计（WCH-03 / STO-5）：
+    /// 的起点都要把基线重设到当前累计：
     /// - 回放从恢复起点重来：此前丢掉的对局与片段都会重投 / 补写（日志线程 panic 重建后基线归零，
     ///   也靠这里）；
     /// - 换会话：断点只认当前会话，旧会话的丢失拦住新会话的断点也补不回；
@@ -1669,7 +1669,7 @@ impl LogWatcher {
             crate::drain::snippet_write_failures(&stores.paths().user_data);
     }
 
-    /// 捕获并原子写入断点：带上恢复起点那一局的身份（WCH-01）与战绩存储里最近一局的来源键（STO-5）。
+    /// 捕获并原子写入断点：带上恢复起点那一局的身份与战绩存储里最近一局的来源键。
     fn write_checkpoint(
         &mut self,
         ctx: &AppContext,
@@ -1698,7 +1698,7 @@ impl LogWatcher {
             floor,
             self.checkpoint.as_ref(),
         )?;
-        // in_game=false 也可能是断线离场，仍要保留重连上下文；只有确认旧局已结束才跳过它（WCH-02）
+        // in_game=false 也可能是断线离场，仍要保留重连上下文；只有确认旧局已结束才跳过它
         let saved = if self.game.ended {
             saved.without_game_context()
         } else {
@@ -1714,7 +1714,7 @@ impl LogWatcher {
         Ok(saved)
     }
 
-    /// 断点里记的战绩来源键（STO-5）：引擎报的本会话最近一局已在存储里就用它；还在待写队列里
+    /// 断点里记的战绩来源键：引擎报的本会话最近一局已在存储里就用它；还在待写队列里
     /// （或判了永久失败）时沿用上一份断点的那一个，它在保存 / 加载时都确认过。
     fn persisted_store_key(&mut self, ctx: &AppContext) -> Option<String> {
         if let Some(key) = self.game.recorded_key.clone() {
@@ -1735,7 +1735,7 @@ impl LogWatcher {
     }
 }
 
-/// 已消费的对局是否还有只留在内存里的（WCH-03）；有就交回原因，断点停在原地，重启后重放补回。
+/// 已消费的对局是否还有只留在内存里的；有就交回原因，断点停在原地，重启后重放补回。
 ///
 /// - 收据与丢局数都是进程内累计值，只看上次成功保存之后的增量。after / 杂务 panic、只含内存帧的
 ///   投递 panic 不丢日志里的对局；投递 panic 丢掉的对局由健康回调记进丢局数，两者都增长才算。
@@ -1759,7 +1759,7 @@ fn unsaved_matches(
     None
 }
 
-/// 断点补读超出有界窗口、改走有界历史追赶后跳过的那一段（WCH-03）：这里面尚未落库的对局不会补记。
+/// 断点补读超出有界窗口、改走有界历史追赶后跳过的那一段：这里面尚未落库的对局不会补记。
 fn note_skipped_replay(from: Option<u64>, start: u64) {
     if let Some(from) = from.filter(|from| *from < start) {
         tracing::warn!(
@@ -1773,7 +1773,7 @@ fn note_skipped_replay(from: Option<u64>, start: u64) {
 /// 一块插好 Decks 的批次，或收尾补发的剩余 Decks 行。
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum ReplayOut {
-    /// 文件尾锚定的首行日期（B1-08 / A1-01 ②），交给 `Engine::set_catchup_day_hint`。
+    /// 文件尾锚定的首行日期，交给 `Engine::set_catchup_day_hint`。
     DayHint(Option<hm_core::log::time::CatchupDayHint>),
     Batches(Vec<LineBatch>),
     RestDecks(Vec<String>),
@@ -1794,7 +1794,7 @@ pub struct ReplayClock<'a> {
     pub power_anchor: i64,
 }
 
-/// 追赶期交错回放的 LoadingScreen 场景行（IR-A-02-r1）：只喂观战兜底，不重放场景。
+/// 追赶期交错回放的 LoadingScreen 场景行：只喂观战兜底，不重放场景。
 #[derive(Debug, Clone, Copy)]
 pub struct CatchupScenes<'a> {
     /// `LoadingScreen.OnSceneLoaded` 行（追赶第 2 步整读得到、已整批交给 Tracker 的那一份）
@@ -1824,7 +1824,7 @@ pub struct PollLines<'a> {
 /// 再把 Decks 行按时间插进去。
 ///
 /// `anchors` 是 `[Power, Loading, Decks]` 的 **epoch** mtime；行内时刻是本地墙钟，所以这里先按
-/// `tz` 换进墙钟帧再折日（CR-03）。换帧收在本函数里（B1-14）：以前三处调用点各自换，
+/// `tz` 换进墙钟帧再折日。换帧收在本函数里：以前三处调用点各自换，
 /// `LogWatcher` / `replay_log_file` 的时区又不可注入，删掉换帧全套测试照绿。
 #[must_use]
 pub fn merge_poll_batches(
@@ -1846,12 +1846,12 @@ pub fn merge_poll_batches(
 /// 分块读、切行、插 Decks，每块经 `feed` 交出并让出一次（L1）。
 ///
 /// `decks` 进来是整份存量 Decks 行；成功返回时已全部发出（清空），**读失败时整份放回**，
-/// 调用方重置解析器后从头重试（CR-07）。
+/// 调用方重置解析器后从头重试。
 ///
-/// 先预扫一遍 `[start, end)` 数 Power 行的跨日回退（CR-03）：Decks 交错与 Tracker 的追赶
-/// 起始日（[`ReplayOut::DayHint`]，B1-08）走同一套「文件尾锚定 + 前向展开」——以前只在
-/// 有 Decks 时才预扫，Tracker 从目录名日期起算，跨多日 / 中途起放时整体早 1–N 天（A1-01）。
-/// 两个锚点传 **epoch**（mtime），这里按 `clock.tz` 换进墙钟帧（CR-03 / B1-14：换帧收在
+/// 先预扫一遍 `[start, end)` 数 Power 行的跨日回退：Decks 交错与 Tracker 的追赶
+/// 起始日（[`ReplayOut::DayHint`]）走同一套「文件尾锚定 + 前向展开」——以前只在
+/// 有 Decks 时才预扫，Tracker 从目录名日期起算，跨多日 / 中途起放时整体早 1–N 天。
+/// 两个锚点传 **epoch**（mtime），这里按 `clock.tz` 换进墙钟帧（换帧收在
 /// 本函数里，`Fixed(480)` 的用例才守得住它）。
 pub async fn replay_power_stream<R: std::io::Read + std::io::Seek>(
     reader: &mut R,
@@ -1870,7 +1870,7 @@ pub async fn replay_power_stream<R: std::io::Read + std::io::Seek>(
 }
 
 /// 同 [`replay_power_stream`]，外加把 LoadingScreen 的场景切换按日志时间插进 Power 回放
-/// （IR-A-02-r1：追赶窗口内「陈旧观战 → 自己排队」的观战兜底）。插进来的是 `LogKind::Loading`
+/// （追赶窗口内「陈旧观战 → 自己排队」的观战兜底）。插进来的是 `LogKind::Loading`
 /// 批次，只交给 [`crate::engine::Engine::feed_catchup_batches`] 的观战兜底，不重放场景。
 ///
 /// 场景行与 Decks 走同一套「文件尾锚定 + 前向展开」（复用 [`tail::CatchupDeckInterleave`]，
@@ -1935,7 +1935,7 @@ async fn replay_power_stream_controlled<R: std::io::Read + std::io::Seek>(
     let boundary = scenes
         .boundary
         .filter(|b| !scenes.lines.is_empty() && hm_core::log::time::log_time_ticks(b).is_some());
-    // 区间不大时整段只读一遍（IR2-H-07）：预扫与回放都从这份内存里切块。读失败发生在取走 Decks 之前，
+    // 区间不大时整段只读一遍：预扫与回放都从这份内存里切块。读失败发生在取走 Decks 之前，
     // 与旧实现预扫失败同口径（Decks 原样留在调用方）
     let cached: Option<Vec<u8>> = if end.saturating_sub(start) <= catchup_single_read_max() {
         Some(read_range(reader, start, end, cancelled).await?)
@@ -2014,12 +2014,12 @@ async fn replay_power_stream_controlled<R: std::io::Read + std::io::Seek>(
     if interleave.has_pending() {
         feed(ReplayOut::RestDecks(interleave.take_rest()));
     }
-    // 整份交回：调用方收尾核对会话时若发现已取消，仍要整份放回、从头重放（WCH-05）
+    // 整份交回：调用方收尾核对会话时若发现已取消，仍要整份放回、从头重放
     *decks = interleave.into_decks();
     Ok(splitter.line_boundary())
 }
 
-/// 一块 Power 行 → 插好场景切换与 Decks 的批次（IR-A-02-r1）：场景切换先按时间插（批次改标
+/// 一块 Power 行 → 插好场景切换与 Decks 的批次：场景切换先按时间插（批次改标
 /// `Loading`），再在每段 Power 行里插 Decks。两个交错器各自按原顺序看到全部 Power 行，
 /// 各自的前向展开状态互不干扰。没有场景行时与只插 Decks 完全相同。
 fn interleave_chunk(
@@ -2064,7 +2064,7 @@ fn boundary_batches(scenes: &mut tail::CatchupDeckInterleave, boundary: &str) ->
     out
 }
 
-/// 挂追赶守卫时场景交错的时间边界（IR-A-02-r3）：反扫窗口下界 `floor` 之后第一整行带时间的行。
+/// 挂追赶守卫时场景交错的时间边界：反扫窗口下界 `floor` 之后第一整行带时间的行。
 ///
 /// `floor` 落在行中时那半行不算（恰在行首时也跳过一行：边界晚一点只会更保守）；只探一个
 /// [`tail::CATCHUP_CHUNK`]、不越过 `end`（回放起点），末尾没读到换行的半行不要。探不到返回 `None`。
@@ -2104,7 +2104,7 @@ fn first_timed_line_after<R: std::io::Read + std::io::Seek>(
         .map(str::to_owned))
 }
 
-/// 整段读回放区间（IR2-H-07）：逐块读满、每块让出一次；读到 EOF 就停（返回可能短于区间）。
+/// 整段读回放区间：逐块读满、每块让出一次；读到 EOF 就停（返回可能短于区间）。
 async fn read_range<R: std::io::Read + std::io::Seek>(
     reader: &mut R,
     start: u64,
@@ -2128,7 +2128,7 @@ async fn read_range<R: std::io::Read + std::io::Seek>(
     Ok(out)
 }
 
-/// 一个追赶分块的字节：整段已在内存里（`cached`，起点 `base`）就切片借出，否则现读（IR2-H-07）。
+/// 一个追赶分块的字节：整段已在内存里（`cached`，起点 `base`）就切片借出，否则现读。
 /// 内存里那份比区间短（读到了 EOF）时，越过末尾的分块是空的——调用方按「读不满 = EOF」收口。
 fn chunk_bytes<'a, R: std::io::Read + std::io::Seek>(
     cached: Option<&'a [u8]>,
@@ -2151,7 +2151,7 @@ fn chunk_bytes<'a, R: std::io::Read + std::io::Seek>(
     }
 }
 
-/// 读满一个追赶分块（B1-11）：一次 `read` 读不满不代表 EOF（网络盘 / 杀软扫描常见短读），
+/// 读满一个追赶分块：一次 `read` 读不满不代表 EOF（网络盘 / 杀软扫描常见短读），
 /// 读到 0 字节才算到头（TS `logWatcher` 同口径）。返回可能短于分块长度——那才是真 EOF。
 fn read_chunk<R: std::io::Read + std::io::Seek>(
     reader: &mut R,
@@ -2214,7 +2214,7 @@ async fn scan_power_rollbacks<R: std::io::Read + std::io::Seek>(
 /* ─────────────────────────── 驱动 ─────────────────────────── */
 
 /// 在专用线程执行完整日志动作。panic 会回到 watcher 的既有监督边界，保留毒行计数与重建。
-/// 没有上下文时按「没投进引擎」交回（WCH-04）。
+/// 没有上下文时按「没投进引擎」交回。
 fn ingest<R: Runtime>(app: &AppHandle<R>, input: LogInput) -> Ingested {
     app.try_state::<AppContext>()
         .map_or_else(Ingested::default, |ctx| ctx.engine().ingest(input))
@@ -2298,7 +2298,7 @@ pub fn replay_log_file(
     if !arena_lines.is_empty() {
         engine.feed_arena(&arena_lines, true, crate::logging::now_ms());
     }
-    // 与实时轮询同一口径（CR-03）；偏移取引擎那一份，与 Tracker 同源（B1-14）
+    // 与实时轮询同一口径；偏移取引擎那一份，与 Tracker 同源
     let tz = engine.local_offset().clone();
     let batches = merge_poll_batches(
         &tz,
@@ -2319,15 +2319,15 @@ pub fn replay_log_file(
     Ok(())
 }
 
-/// 起日志轮询线程（TS `watcher.start()`）。
+/// 起日志轮询线程。
 ///
-/// **专用 OS 线程**（C1-07，同 hm-memory 的口径）：一拍里全是同步文件 IO——`read_dir` /
+/// **专用 OS 线程**（同 hm-memory 的口径）：一拍里全是同步文件 IO——`read_dir` /
 /// `metadata` / 增量读、追赶期整读 ≤8 MiB、定位反扫 ≤64 MiB（约 0.5 s）、逐块回放——
 /// 以前作为 tokio 任务跑在工作线程上（数量 = 核数），追赶期间独占一个工作线程，穿透 / 广播 /
 /// 跟窗在同一运行时里排队。现在一拍用 `tauri::async_runtime::block_on` 就地驱动在本线程上
 /// （tokio 的 `block_on` 在调用线程上 poll，不占工作线程；拍内的 `yield_now` / 计时照常可用）。
 ///
-/// 每拍经 [`crate::supervise::Supervisor::tick_async`] 隔离 panic（AR-05，登记为
+/// 每拍经 [`crate::supervise::Supervisor::tick_async`] 隔离 panic（登记为
 /// [`crate::supervise::LoopId::LogWatcher`]）：panic 后按退避等一会儿、**换一个全新的
 /// [`LogWatcher`]**（旧的可能停在追赶半途）再继续——下一拍按「会话目录变了」重新
 /// `init_session`，与冷启动同一条路。重建之前先给 panic 所在的那一行记账（外审 C5，
@@ -2344,7 +2344,7 @@ pub fn spawn_log_watcher(app: &AppHandle) {
     }
 }
 
-/// 退出流程请日志线程最后保存一次断点的通道（WCH-04）：日志线程平时在它上面等下一拍，请求随到随醒；
+/// 退出流程请日志线程最后保存一次断点的通道：日志线程平时在它上面等下一拍，请求随到随醒；
 /// 请求里带回执。
 #[derive(Debug)]
 pub struct WatcherExit(std::sync::mpsc::Sender<std::sync::mpsc::Sender<()>>);
@@ -2450,7 +2450,7 @@ mod tests {
         assert!(newest_session_dir(&[]).is_none());
     }
 
-    /// B1-10 ①：只收完整时间戳；残留的 `Hearthstone_backup` 不得按字典序恒胜。
+    /// 只收完整时间戳；残留的 `Hearthstone_backup` 不得按字典序恒胜。
     #[test]
     fn session_dir_ignores_non_timestamp_names() {
         let dirs = vec![
@@ -2471,7 +2471,7 @@ mod tests {
         ));
     }
 
-    /// B1-10 ②：秋季回拨后 01:10 重开的新会话名字比 01:45 那个小，按创建时间取最新。
+    /// 秋季回拨后 01:10 重开的新会话名字比 01:45 那个小，按创建时间取最新。
     #[test]
     fn session_dir_prefers_creation_time_over_name() {
         let dirs = vec![
@@ -2502,7 +2502,7 @@ mod tests {
         );
     }
 
-    /// CR-58：增量 tail 的超长行按 **UTF-8 字节**判（TS `Tail.read` → `lineExceedsBytes`，
+    /// 增量 tail 的超长行按 **UTF-8 字节**判（TS `Tail.read` → `lineExceedsBytes`，
     /// `MAX_TAIL_LINE_BYTES` = 1 MiB）。旧实现按 UTF-16 码元：40 万个汉字（1.2 MB）的一行照收不误。
     #[test]
     fn tail_drops_line_over_byte_budget_even_if_utf16_short() {
@@ -2573,7 +2573,7 @@ mod tests {
         assert_eq!(tail.offset(), 6);
     }
 
-    /// CR-04：截断后**同一次**读就读到了新内容（offset 已前进），也必须报告截断，
+    /// 截断后**同一次**读就读到了新内容（offset 已前进），也必须报告截断，
     /// 否则调用方不重置解析器、沿用旧实体表。
     #[test]
     fn truncation_with_fresh_content_is_reported() {
@@ -2641,7 +2641,7 @@ mod tests {
         let text = w.ingest_error().expect("有文案");
         assert!(text.contains("incremental read failing"), "{text}");
         assert!(text.contains("; "), "两段用分号连接：{text}");
-        // IR-E-05：同一组问题的结构化形态（渲染层按 i18n 拼句，读失败原因只进悬停）
+        // 同一组问题的结构化形态（渲染层按 i18n 拼句，读失败原因只进悬停）
         use hm_core::types::IngestIssueKind;
         let issues = w.ingest_issues();
         assert_eq!(issues.len(), 2);
@@ -2727,7 +2727,7 @@ mod tests {
         }
     }
 
-    /// CR-07：Power 追赶中途读失败时，已取走的 Decks 行必须整份放回（重试从头回放），
+    /// Power 追赶中途读失败时，已取走的 Decks 行必须整份放回（重试从头回放），
     /// 否则已发出的那部分永久丢失、重试时前面的对局绑不上卡组。
     ///
     /// 只有「分块读两遍」的路径（区间大于 [`super::CATCHUP_SINGLE_READ_MAX`]）会在回放中途读盘：
@@ -2787,7 +2787,7 @@ mod tests {
         assert_eq!(decks, original, "失败后整份 Decks 放回，等重试从头回放");
     }
 
-    /// 数一共读了多少字节的读者（IR2-H-07）。
+    /// 数一共读了多少字节的读者。
     struct CountingReader {
         inner: std::io::Cursor<Vec<u8>>,
         bytes: usize,
@@ -2972,7 +2972,7 @@ mod tests {
         assert_eq!(decks, original_decks, "取消不能丢失调用方持有的 Decks 行");
     }
 
-    /// IR2-H-07 ①：回放区间只读一遍——跨日回退预扫与回放共用同一份字节（旧实现先预扫读一遍、
+    /// 回放区间只读一遍——跨日回退预扫与回放共用同一份字节（旧实现先预扫读一遍、
     /// 回放再按块读一遍 ≈ 2 × 区间）。读取字节总和 ≤ 1.05 × 区间，且每一行照常回放；
     /// 强制走分块两遍的路径时逐行结果相同。
     #[tokio::test]
@@ -3037,7 +3037,7 @@ mod tests {
         );
     }
 
-    /// B1-08：没有 Decks 也要预扫回放区间，把文件尾锚定的首行日期**最先**交给 Tracker。
+    /// 没有 Decks 也要预扫回放区间，把文件尾锚定的首行日期**最先**交给 Tracker。
     #[tokio::test]
     async fn replay_emits_tail_day_hint_first_even_without_decks() {
         const DAY1: i64 = 1_789_603_200_000; // 2026-09-17 00:00（墙钟帧）
@@ -3198,7 +3198,7 @@ mod tests {
         format!("D {at}.0000000 ================== {token} ==================")
     }
 
-    /// IR-A-02-r1：IR-A-02 只兜住实时路径——冷启动追赶时 LoadingScreen 先于 Power 整段回放、不与
+    /// IR-A-02 只兜住实时路径——冷启动追赶时 LoadingScreen 先于 Power 整段回放、不与
     /// Power 交错，场景兜底在观战标记被回放出来之前就跑完了。追赶窗口内「观战一局 → 只打
     /// End Spectator Game → 回主界面 → 竞技场 → 自己排队」的那一局仍按观战拦下，重启 HearthMate
     /// 后追赶补记不出来。修后场景切换按日志时间插进 Power 回放，只喂观战兜底：这一局照常补记。
@@ -3302,7 +3302,7 @@ mod tests {
         );
     }
 
-    /// IR-A-02-r2：观战那一局整段早于回放起点（它的 CREATE_GAME 不在 64 MiB 窗口里，窗口内最早的一局
+    /// 观战那一局整段早于回放起点（它的 CREATE_GAME 不在 64 MiB 窗口里，窗口内最早的一局
     /// 就是自己排队的这一局）时，反扫只重放 `Begin Spectating`，其后「回主界面 → 竞技场 → 自己排队」的
     /// 场景切换也全都早于回放起点。r1 以「回放区间第一批 Power 行」为界，这些切换一律只推进场景状态、
     /// 不喂兜底，窗口内第一局仍按观战拦下。修后按日志时间、以重放的观战标记为界：晚于标记的切换照常喂兜底。
@@ -3345,7 +3345,7 @@ mod tests {
         );
     }
 
-    /// IR-A-02-r3：回放起点之前 64 MiB 内找不到任何观战标记（窗口又没到文件头）时挂追赶守卫，整次追赶
+    /// 回放起点之前 64 MiB 内找不到任何观战标记（窗口又没到文件头）时挂追赶守卫，整次追赶
     /// 一律不补记——自己排队进的对局也拦。守卫是「无法确认」，比「确知在观战」更弱：反扫窗口之内（按日志
     /// 时间晚于窗口下界那一行）从自己排队的界面进对局、其间没有观战标记，此后的对局就是自己的，撤守卫照常补记。
     /// 对照：早于窗口下界的「自己排队 → 对局」不能撤（它与窗口下界之间可能有没扫到的观战标记）；
@@ -3393,7 +3393,7 @@ mod tests {
         );
     }
 
-    /// IR-A-02-r1：场景切换按日志时间插进 Power 回放（批次标 Loading）：回放起点之前的排在最前、
+    /// 场景切换按日志时间插进 Power 回放（批次标 Loading）：回放起点之前的排在最前、
     /// 两行 Power 之间的插在中间、最后一行 Power 之后的收尾补发；没有场景行时批次与只插 Decks 相同。
     #[tokio::test]
     async fn catchup_scene_lines_interleave_by_log_time() {
@@ -3533,7 +3533,7 @@ mod tests {
         );
     }
 
-    /// IR-A-02-r3：挂守卫时的时间边界取反扫窗口下界之后第一整行带时间的行——下界落在行中时那半行
+    /// 挂守卫时的时间边界取反扫窗口下界之后第一整行带时间的行——下界落在行中时那半行
     /// 不算、不带时间的行跳过；探测范围内没有完整的带时间行给 `None`。
     #[test]
     fn guard_boundary_is_the_first_timed_line_after_the_window_floor() {
@@ -3675,7 +3675,7 @@ mod tests {
         }
     }
 
-    /// B1-11：短读不是 EOF。旧实现一次 `read` 读不满就 `break`：回放提前收口，剩余字节
+    /// 短读不是 EOF。旧实现一次 `read` 读不满就 `break`：回放提前收口，剩余字节
     /// 改走增量（`catchup = false`）——旧对局按「现在」锚定时间、脱离观战守卫、按实时局落库。
     #[tokio::test]
     async fn short_reads_do_not_end_the_replay() {
@@ -3721,7 +3721,7 @@ mod tests {
         assert_eq!(boundary, size, "续读点在文件尾");
     }
 
-    /// B1-06：截断标志按文件映射到各自的重置动作（下标同 `WATCHED_FILES`）。
+    /// 截断标志按文件映射到各自的重置动作（下标同 `WATCHED_FILES`）。
     #[test]
     fn truncation_maps_to_per_file_resets() {
         use crate::engine::TruncationResets;
@@ -3745,7 +3745,7 @@ mod tests {
         assert!(!super::truncation_resets([false; 4]).any());
     }
 
-    /// B1-15：有文件读失败时其余两路先暂存，补读成功后一起归并；超时放行；截断丢旧行。
+    /// 有文件读失败时其余两路先暂存，补读成功后一起归并；超时放行；截断丢旧行。
     #[test]
     fn held_lines_wait_for_the_failed_file() {
         let v = |s: &[&str]| s.iter().map(|x| (*x).to_string()).collect::<Vec<_>>();
@@ -3778,7 +3778,7 @@ mod tests {
         assert_eq!(out[1], v(&["new"]));
     }
 
-    /// B1-15：`read_failed` 只记本次读（ENOENT 不算），下一次读开头清零。
+    /// `read_failed` 只记本次读（ENOENT 不算），下一次读开头清零。
     #[test]
     fn read_failed_flag_is_per_read() {
         let dir = tempfile::tempdir().expect("临时目录");
@@ -3803,7 +3803,7 @@ mod tests {
         assert_eq!(error_label(&e2), "boom");
     }
 
-    /// WCH-09：跳到文件尾时读不到长度（不是文件不存在）：保持原偏移、记一次读失败，下一次读先重试
+    /// 跳到文件尾时读不到长度（不是文件不存在）：保持原偏移、记一次读失败，下一次读先重试
     /// 跳尾——偏移落到 0 会把整份历史当实时行重放。文件还没生成时照旧从 0 起。
     #[test]
     fn seek_to_end_keeps_the_offset_when_the_length_is_unreadable() {
@@ -3836,7 +3836,7 @@ mod tests {
         );
     }
 
-    /// WCH-05：回放时检测到会话取消（新会话目录建好又被删掉），Decks 行整份放回、引擎的追赶状态
+    /// 回放时检测到会话取消（新会话目录建好又被删掉），Decks 行整份放回、引擎的追赶状态
     /// 作废，不计失败预算；下一拍仍在原会话里从头追赶，这一局照常补记。
     #[test]
     fn cancelled_replay_puts_decks_back_and_the_next_tick_replays_cleanly() {
@@ -3896,7 +3896,7 @@ mod tests {
         );
     }
 
-    /// TD-12：`CatchupError` 的 `Display` 与原错误串逐字相同（进 `logIngestError` 上屏）。
+    /// `CatchupError` 的 `Display` 与原错误串逐字相同（进 `logIngestError` 上屏）。
     #[test]
     fn catchup_error_display_matches_legacy_strings() {
         use super::CatchupError;

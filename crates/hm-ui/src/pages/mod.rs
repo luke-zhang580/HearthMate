@@ -1,9 +1,9 @@
-//! 主窗页面（WASM 批 1，w1-pages；台账 `ir2/raw/C.md` §1.1 M-03 / M-07 / M-10）：
+//! 主窗页面：
 //!
 //! - [`deck`]：M-03 实时卡组页（对照 `src/renderer/src/appDeck.ts` + `appDeckLib.ts` 的 `renderDeckMatchup`）；
 //! - [`arena`]：M-07 竞技场页（对照 `src/renderer/src/appArena.ts`）；
 //! - [`share`]：M-10 分享图（对照 `src/renderer/src/appMatches/share.ts`；入口是战绩页页头的分享按钮）；
-//! - [`matches`]：M-06 战绩页（WASM 批 2，对照 `src/renderer/src/appMatches.ts` + `appMatches/*.ts`）；
+//! - [`matches`]：M-06 战绩页（对照 `src/renderer/src/appMatches.ts` + `appMatches/*.ts`）；
 //! - [`analysis_cache`]：卡组页与卡组库页共用的分析 / 战绩统计缓存（TS `appDeckLib.ts` 的模块级 Map）；
 //! - [`counter_pending`]：计数器表「待确认写入层」的窗口级存储（TS `settingsCounters.ts` 的模块级 Map，首启 / 设置页共用）。
 //!
@@ -24,7 +24,7 @@ pub mod matches;
 pub mod onboarding;
 // 分享图入口在战绩页（批 2 接上 `build_share_image`）；只剩确实无生产调用的项各自带 expect
 pub mod share;
-// M-08 设置页（WASM 批 3）
+// M-08 设置页
 pub mod settings;
 pub mod status_page;
 
@@ -90,7 +90,7 @@ pub(crate) fn js_num(x: f64) -> String {
     js_num_fraction(x)
 }
 
-/// [`js_num`] 的非整数 / 超大数分支（wasm）：JS `Number#toString`，不链 Rust 浮点格式化（W-7）。
+/// [`js_num`] 的非整数 / 超大数分支（wasm）：JS `Number#toString`，不链 Rust 浮点格式化。
 #[cfg(target_arch = "wasm32")]
 fn js_num_fraction(x: f64) -> String {
     crate::components::js_number_text(x)
@@ -117,8 +117,8 @@ pub(crate) fn to_fixed(x: f64, digits: u32) -> String {
 #[cfg(not(target_arch = "wasm32"))]
 pub(crate) use hm_contract::jsfmt::js_to_fixed as to_fixed;
 
-/// JS `parseFloat`：跳过前导空白，取最长的十进制数字前缀（`"56px"` → 56）；没有数字为 `None`（JS 的 NaN）。
-/// wasm 里直接交给 JS（W-7：悬浮层包不链 Rust 的浮点解析）。
+/// JS `parseFloat`：跳过前导空白，取最长的十进制数字前缀（`"56px"` → 56）；没有数字为 `None`。
+/// wasm 里直接交给 JS（悬浮层包不链 Rust 的浮点解析）。
 #[cfg(target_arch = "wasm32")]
 pub(crate) fn parse_float_prefix(raw: &str) -> Option<f64> {
     Some(js_sys::parse_float(raw)).filter(|v| !v.is_nan())
@@ -200,7 +200,7 @@ pub(crate) fn parse_float_prefix(raw: &str) -> Option<f64> {
 /* ───────────────────────── 小表排序 ───────────────────────── */
 
 /// 按 `.0` 升序的稳定排序（同 `sort_by_key(|p| p.0)`：只在前一项**严格**更大时后移，同键保持原序）。手写插入排序，
-/// 只给竞技场「高胜场次」这类小表用；省掉该元素类型一份 driftsort（twiggy @11afadb4 约 4 K raw，r15-size-main）。
+/// 只给竞技场「高胜场次」这类小表用；省掉该元素类型一份 driftsort（twiggy @11afadb4 约 4 K raw）。
 pub(crate) fn sort_pairs_by_key<T>(v: &mut [(i64, T)]) {
     for i in 1..v.len() {
         let mut j = i;
@@ -226,7 +226,7 @@ pub(crate) fn db_gen_of(db: &MainCardsDb) -> String {
 
 /* ───────────────────────── 取词辅助 ───────────────────────── */
 
-/// 主窗 `tEnum(prefix, raw)`（`shared/format.ts`）：raw 缺失时留空（不写「未知」占位）；缺译写原文。
+/// 主窗 `tEnum(prefix, raw)`：raw 缺失时留空（不写「未知」占位）；缺译写原文。
 pub(crate) fn t_enum(tr: Tr, prefix: &str, raw: Option<&str>) -> String {
     match raw.filter(|r| !r.is_empty()) {
         Some(r) => tr.enum_or_empty(prefix, Some(r)),
@@ -234,12 +234,12 @@ pub(crate) fn t_enum(tr: Tr, prefix: &str, raw: Option<&str>) -> String {
     }
 }
 
-/// `tOr(key, fallback)`：字典里没有这个键时用回退文案（按键在不在判，首帧前的启动字典同样回退，NEW-r11-hmui-03）。
+/// `tOr(key, fallback)`：字典里没有这个键时用回退文案（按键在不在判，首帧前的启动字典同样回退）。
 pub(crate) fn t_or(tr: Tr, key: &str, fallback: String) -> String {
     tr.get_or(key, fallback)
 }
 
-/// 卡组名展示（TS `displayDeckName`）：按 [`deck_name_or_mode`] 取名，取不到时「我的卡组」。卡组页与悬浮层卡组面板的
+/// 卡组名展示：按 [`deck_name_or_mode`] 取名，取不到时「我的卡组」。卡组页与悬浮层卡组面板的
 /// 标题共用。
 pub(crate) fn display_deck_name(
     tr: Tr,
@@ -380,9 +380,9 @@ pub(crate) fn scroll_to_later(selector: String, block: &'static str) {
     });
 }
 
-/// 深链到设置页某一行（TS `ui/deepLink.ts` 的 `deepLinkSetting`）：经壳的 `crate::app::deep_link` 切页签，并把
+/// 深链到设置页某一行：经壳的 `crate::app::deep_link` 切页签，并把
 /// 行 id 交给页签同步——上屏后滚到该行并高亮 1.2 s（命中宿主取最近的 `.setting-row / .kv / .fold / .card`）。
-/// 行 id 收 `&str`：状态页的锚点来自宿主 VM（w2-ui-status）；空串 = 只切页签。
+/// 行 id 收 `&str`：状态页的锚点来自宿主 VM；空串 = 只切页签。
 ///
 /// 壳定位前先展开包含该行的折叠组，并在普通模式下临时显示目标组。
 pub(crate) fn go_settings(ctx: AppCtx, row_id: &str) {
@@ -537,7 +537,7 @@ pub(crate) fn metric(m: MetricModel) -> impl IntoView {
     }
 }
 
-/// 法力曲线柱高百分比（`shared/overlay/geometry.ts` 的 `curveBarHeightPct`）。
+/// 法力曲线柱高百分比。
 pub(crate) fn curve_bar_height_pct(count: i64, max: i64) -> i64 {
     js_round(count as f64 / max.max(1) as f64 * 100.0) as i64
 }
@@ -618,7 +618,7 @@ mod tests {
         assert_eq!(js_num(f64::NAN), "NaN");
     }
 
-    /// W-7：整数走 `i64` 整型格式化（wasm 里不经 JS、不链 flt2dec），与 JS `String(n)` 逐字相同——负数、大整数、
+    /// 整数走 `i64` 整型格式化（wasm 里不经 JS、不链 flt2dec），与 JS `String(n)` 逐字相同——负数、大整数、
     /// `i64` 精度内的上界；`1e15` 起与小数同走 `js_num_fraction`，非有限值照 JS。
     #[test]
     fn js_num_integers_take_the_integer_path() {

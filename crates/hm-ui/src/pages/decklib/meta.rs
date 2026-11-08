@@ -1,4 +1,4 @@
-//! 卡组库「环境卡组」区（WP-4E / PR-09，对照 `src/renderer/src/appMetaDecks.ts`）：Firestone 公开统计里的
+//! 卡组库「环境卡组」区（对照 `src/renderer/src/appMetaDecks.ts`）：Firestone 公开统计里的
 //! 构筑卡组榜，一键导入卡组库。
 //!
 //! D-11 自用口径照旧：
@@ -33,8 +33,8 @@ use crate::feedback::{toast, ToastKind};
 use crate::i18n::Tr;
 use crate::pages::{fmt_time, icon, lang_or_default, t_enum};
 
-/// 加载环境卡组（TS `loadMetaDecks`）：开关关着连 IPC 都不发（双保险，宿主那边也会回 `disabled`）。请求带序号，
-/// 换格式重拉时旧格式的回包晚到直接丢弃（NEW-hmui-b2-08；TS 同病，非回归）。
+/// 加载环境卡组：开关关着连 IPC 都不发（双保险，宿主那边也会回 `disabled`）。请求带序号，
+/// 换格式重拉时旧格式的回包晚到直接丢弃（TS 同病，非回归）。
 async fn load_meta(ctx: AppCtx) {
     let enabled = ctx
         .state
@@ -63,7 +63,7 @@ async fn load_meta(ctx: AppCtx) {
     }
 }
 
-/// 导入一套环境卡组（TS `importMetaDeck`）：名称取原型名、标签「环境卡组」、备注如实写来源（D-11）。
+/// 导入一套环境卡组：名称取原型名、标签「环境卡组」、备注如实写来源。
 fn import_meta(tr: Tr, deck: &MetaDeckVM, data: &MetaDecksVM, busy: RwSignal<bool>) {
     if busy.get_untracked() {
         return;
@@ -79,7 +79,7 @@ fn import_meta(tr: Tr, deck: &MetaDeckVM, data: &MetaDecksVM, busy: RwSignal<boo
         let res: Result<IpcResult, _> = bridge::cmd("deck_lib_save", &SaveArgs { payload }).await;
         if matches!(res, Ok(ref r) if r.ok) {
             toast(ToastKind::Ok, tr.get("metaDecks.imported"));
-            // 变更后必须 force 重载（X-06）；与组卡器保存同走一个入口
+            // 变更后必须 force 重载；与组卡器保存同走一个入口
             request_reload();
         } else {
             if let Err(err) = &res {
@@ -235,7 +235,7 @@ fn ready_view(tr: Tr, data: &Arc<MetaDecksVM>, klass: &str, lang: &str) -> AnyVi
     .into_any()
 }
 
-/// `#meta-decks-body` 的内容（TS `renderMetaDecks`）：语言 / 开关 / 阶段 / 格式 / 职业任一变了整块重建
+/// `#meta-decks-body` 的内容：语言 / 开关 / 阶段 / 格式 / 职业任一变了整块重建
 /// （同 TS 指纹；matchesRevision 等无关帧字段不触发）。
 fn meta_body(env: Env, enabled: bool, lang: &str) -> AnyView {
     let tr = env.tr;

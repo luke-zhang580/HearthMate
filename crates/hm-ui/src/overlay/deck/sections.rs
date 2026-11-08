@@ -22,7 +22,7 @@ use super::super::hud::{
 };
 use super::DeckEnv;
 
-/// 常驻宿主的种类（TS `sections.ts` 的 `Kind`）。
+/// 常驻宿主的种类。
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub(crate) enum SecKind {
     Grave,
@@ -39,7 +39,7 @@ const fn host_key(kind: SecKind, side: Side) -> &'static str {
     }
 }
 
-/// 墓地 / 持续物的常驻宿主（TS `appendSectionHost` + `renderSectionHost`）：宿主节点常在、按面板区块序写 `order`，
+/// 墓地 / 持续物的常驻宿主：宿主节点常在、按面板区块序写 `order`，
 /// 内容是 w4-opp-b 的区块组件，`live` 为假（面板不跟帧）时卸下。
 #[component]
 pub(crate) fn SectionHost(

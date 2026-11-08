@@ -2,7 +2,7 @@
 //! `toggleMatchExpand` / `renderMatchesEmpty`、`appMatches/paging.ts`、`ui.ts` 的骨架行）。
 //!
 //! 表体按「记录键 + 行指针」做键控 diff（`For`）：展开 / 折叠只插拔那一行的明细行、「加载更早」只追加
-//! （U5）、内容没变的行不重建——TS 为此写的整表指纹（`fingerprint.ts`）与「笔记编辑中跳过重建」在这里由
+//! （U5）、内容没变的行不重建——TS 为此写的整表指纹与「笔记编辑中跳过重建」在这里由
 //! 细粒度信号直接承担。切语言时每行的文字整体重画（同 TS 指纹含 lang）。
 //!
 //! 宿主已按筛选过滤分页（`get-match-page` 带十键筛选），前端不再二次筛（TS `filteredMatches` 的本地复筛随之
@@ -105,7 +105,7 @@ fn opp_text(tr: Tr, m: &MatchPageRow, is_bg: bool) -> String {
     }
 }
 
-/// 结果列（§3.6 永远带字）：（类, 第 1 名加星, 文案）。战棋写名次，Duo 以前二为胜（IR-B-06）。
+/// 结果列（§3.6 永远带字）：（类, 第 1 名加星, 文案）。战棋写名次，Duo 以前二为胜。
 fn result_cell(tr: Tr, m: &MatchPageRow, is_bg: bool) -> (&'static str, bool, String) {
     if let Some(place) = m.bg_place.filter(|_| is_bg) {
         let win_cut = if is_battlegrounds_duo(m.game_type.as_deref()) {
@@ -203,7 +203,7 @@ fn cap_text(
 
 /* ───────────────────────── 行 ───────────────────────── */
 
-/// 展开 / 折叠一行（`toggleMatchExpand`）：折叠即停它的播放、删游标（R-10）；逐回合复盘的 VM 不随折叠删
+/// 展开 / 折叠一行（`toggleMatchExpand`）：折叠即停它的播放、删游标；逐回合复盘的 VM 不随折叠删
 /// （重开仍停在原回合），交给复盘缓存按上限回收（审阅 A07）。
 fn toggle_expand(key: &str) {
     let open = sto(|s| s.expanded.with_untracked(|e| e.contains(key)));
@@ -243,7 +243,7 @@ fn row_cells(tr: Tr, lang: &str, row: &Row, has_note: Memo<bool>) -> impl IntoVi
     let is_bg = is_battlegrounds_type(m.game_type.as_deref());
     let time = fmt_time(lang, m.ts);
     let mode = t_enum(tr, "gt", m.game_type.as_deref());
-    // IR-H2-04：战棋局没有职业，「我方」列写英雄名
+    // 战棋局没有职业，「我方」列写英雄名
     let mine = match m.bg_hero_name.as_deref().filter(|n| is_bg && !n.is_empty()) {
         Some(name) => name.to_owned(),
         None => t_enum(tr, "class", m.my_class.as_deref()),
@@ -263,7 +263,7 @@ fn row_cells(tr: Tr, lang: &str, row: &Row, has_note: Memo<bool>) -> impl IntoVi
     };
     let turns = m.turns.to_string();
     let note_tip = tr.get("matches.hasNote");
-    // IR2-D-14：战棋局「我方」格悬停出英雄大图（格上 data-card-id）；其余挂「截断才出」的 tip（IR2-E-24）
+    // 战棋局「我方」格悬停出英雄大图（格上 data-card-id）；其余挂「截断才出」的 tip
     let mine_cell = if hero.is_empty() {
         let tip = mine.clone();
         view! { <td style:display=move || column_display(2) data-tip=tip.clone() title=tip data-tip-overflow="">{mine}</td> }.into_any()
@@ -273,7 +273,7 @@ fn row_cells(tr: Tr, lang: &str, row: &Row, has_note: Memo<bool>) -> impl IntoVi
     };
     let (mode_tip, opp_tip) = (mode.clone(), opp.clone());
     view! {
-        // NEW-ui-css-02：时间与笔记标记放进弹性容器，放不下只截时间文字，标记恒在
+        // 时间与笔记标记放进弹性容器，放不下只截时间文字，标记恒在
         <td>
             <span class="match-time-cell">
                 <span class="match-time">{time}</span>
@@ -300,7 +300,7 @@ fn row_cells(tr: Tr, lang: &str, row: &Row, has_note: Memo<bool>) -> impl IntoVi
     }
 }
 
-/// 一行对局 + 展开时紧跟的明细行。不挂 role=button（UI-17）：行保持 row 语义，可展开性由 aria-expanded
+/// 一行对局 + 展开时紧跟的明细行。不挂 role=button：行保持 row 语义，可展开性由 aria-expanded
 /// 表达，Enter / 空格由 keydown 接管。
 fn row_view(env: Env, row: Row) -> impl IntoView {
     let key = row_key(&row);
@@ -392,7 +392,7 @@ fn skeleton_rows() -> impl IntoView {
         .collect_view()
 }
 
-/// 空态：三份 `data-variant` 按「拉取失败 / 有没有筛选」切换（§5.5、IR-E-14）。
+/// 空态：三份 `data-variant` 按「拉取失败 / 有没有筛选」切换（§5.5）。
 fn empty_state(env: Env, has_rows: impl Fn() -> bool + Copy + Send + 'static) -> impl IntoView {
     let tr = env.tr;
     let ctx = env.ctx;
@@ -497,7 +497,7 @@ pub(super) fn table_card(env: Env) -> impl IntoView {
             .with(|s| s.as_deref().map(|s| s.total + metrics::bg_games(s)));
         cap_text(tr, rows, limit, total, summary_total)
     });
-    // 「加载更早」：本地还有未显示的，或宿主还有更早且缓存未达上限（D-10）
+    // 「加载更早」：本地还有未显示的，或宿主还有更早且缓存未达上限
     let more_hidden = move || {
         let (rows, limit, total) = sto(|s| {
             (

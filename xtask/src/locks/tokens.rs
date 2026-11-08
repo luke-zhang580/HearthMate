@@ -134,7 +134,7 @@ fn token_hex(body: &str, name: &str, label: &str) -> String {
     .unwrap_or_else(|| panic!("{label} 里找不到 {name} 的十六进制值"))
 }
 
-/// primary 实底三档与 err 文字在两种基底上都达 AA 4.5:1（UI-08）。
+/// primary 实底三档与 err 文字在两种基底上都达 AA 4.5:1。
 #[test]
 fn ui_08_accent_fills_and_err_text_reach_aa() {
     let css = read(TOKENS);
@@ -178,7 +178,7 @@ fn ui_08_accent_fills_and_err_text_reach_aa() {
     assert!(wcag(&white, &token_hex(dark, "--hm-accent", "A 段")) < 4.5);
 }
 
-/// 四个薄叠加层令牌深色给白 alpha、浅色给黑 alpha（浅色主题下不再整片消失；UI-09）。
+/// 四个薄叠加层令牌深色给白 alpha、浅色给黑 alpha（浅色主题下不再整片消失）。
 #[test]
 fn ui_09_thin_overlays_white_on_dark_black_on_light() {
     let css = read(TOKENS);
@@ -207,7 +207,7 @@ fn ui_09_thin_overlays_white_on_dark_black_on_light() {
     }
 }
 
-/// 四种稀有度宝石渐变的两端色标对白色费用数字都 ≥4.5:1（两窗共用，不计投影 / 描边；IR2-E-10）。
+/// 四种稀有度宝石渐变的两端色标对白色费用数字都 ≥4.5:1（两窗共用，不计投影 / 描边）。
 #[test]
 fn ir2_e_10_gem_gradient_stops_hold_white_digits() {
     let css = read(TOKENS);
@@ -316,7 +316,7 @@ fn layered(fg: Rgba, layers: &[Rgba]) -> f64 {
 }
 
 /// 依赖未开启的设置行不再整行 opacity，行名 / 数值 / 键值降到三级字（≥4.5，高于压暗行 3:1 下限），说明段不再
-/// 额外压暗（IR2-E-04）。
+/// 额外压暗。
 #[test]
 fn ir2_e_04_dep_off_rows_dim_text_not_opacity() {
     let comp = read(COMP_MAIN);
@@ -529,7 +529,7 @@ fn non_text_matrix(
     checked
 }
 
-/// 引导圆点白字 ≥4.5，下拉箭头 / 开关 / 滑杆 thumb ≥3（两主题 × 真实表面逐层合成；IR-E2-05-r1）。
+/// 引导圆点白字 ≥4.5，下拉箭头 / 开关 / 滑杆 thumb ≥3（两主题 × 真实表面逐层合成）。
 #[test]
 fn ir_e2_05_r1_non_text_ui_contrast() {
     let tokens = read(TOKENS);
@@ -593,7 +593,7 @@ fn ir_e2_05_r1_non_text_ui_contrast() {
     );
 }
 
-/// 两主题的文字 / 状态徽章在卡片、侧栏、输入框、页头上都达 AA 4.5:1（浅色进测试矩阵；D1-08）。
+/// 两主题的文字 / 状态徽章在卡片、侧栏、输入框、页头上都达 AA 4.5:1（浅色进测试矩阵）。
 #[test]
 fn d1_08_text_and_badges_reach_aa_on_all_surfaces() {
     let css = read(TOKENS);
@@ -635,7 +635,7 @@ fn d1_08_text_and_badges_reach_aa_on_all_surfaces() {
                 }
             }
         }
-        // 卡片里再叠一层卡片——每叠一层 --hm-surface-1 底色抬一档，三档文字在这一层也要 ≥4.5（IR2-E-03）
+        // 卡片里再叠一层卡片——每叠一层 --hm-surface-1 底色抬一档，三档文字在这一层也要 ≥4.5
         let nested = [base, tok("--hm-surface-1"), tok("--hm-surface-1")];
         for fg in ["--hm-text", "--hm-text-2", "--hm-text-3"] {
             let r = layered(tok(fg), &nested);
@@ -659,7 +659,7 @@ fn d1_08_text_and_badges_reach_aa_on_all_surfaces() {
     );
 }
 
-/// 胜率 / 胜负「原色作字」都必须走 -text，且在卡片、卡片 + 悬停行、卡片 + 展开行三种表面达 AA（IR-E2-05）。
+/// 胜率 / 胜负「原色作字」都必须走 -text，且在卡片、卡片 + 悬停行、卡片 + 展开行三种表面达 AA。
 #[test]
 fn ir_e2_05_win_rate_text_tokens_reach_aa_on_row_surfaces() {
     let css = read(TOKENS);
@@ -742,7 +742,7 @@ fn ir_e2_05_win_rate_text_tokens_reach_aa_on_row_surfaces() {
     assert!(rows.is_empty(), "不达 AA：\n{}", rows.join("\n"));
 }
 
-/* ───────── 选择器必须有来源；同一选择器不在组件层与页面层各写一份（D1-15 = C2-16） ───────── */
+/* ───────── 选择器必须有来源；同一选择器不在组件层与页面层各写一份 ───────── */
 
 /// 五份产品样式表。
 const CSS_FILES: [&str; 5] = [TOKENS, COMP_MAIN, MAIN, COMP_OVERLAY, OVERLAY];
@@ -753,7 +753,7 @@ const CSS_FILES: [&str; 5] = [TOKENS, COMP_MAIN, MAIN, COMP_OVERLAY, OVERLAY];
 /// 修掉（删 CSS 或 hm-ui 补产出）后必须从表里删除（下面「已解决」断言会红）。
 const PENDING_DEAD: [&str; 1] = ["pop-tip"];
 
-/// 同名选择器冲突交接表（已清零，IR-F-14）。
+/// 同名选择器冲突交接表（已清零）。
 const PENDING_DUP_OVERLAY: [&str; 0] = [];
 
 /// 渲染层能产出的 class 名：完整 token、动态前缀（`format!("pq-{…}")` 的 `pq-`）、动态后缀。
@@ -881,7 +881,7 @@ fn blank_comments(css: &str) -> String {
         .into_owned()
 }
 
-/// 五份 CSS 的每个类选择器都有 DOM 来源（死样式清零；悬浮层待交接项单列；D1-15）。
+/// 五份 CSS 的每个类选择器都有 DOM 来源（死样式清零；悬浮层待交接项单列）。
 #[test]
 fn d1_15_every_class_selector_has_a_dom_source() {
     let producers = class_producers();
@@ -979,7 +979,7 @@ fn top_level_rules(rel: &str) -> BTreeMap<String, BTreeMap<String, String>> {
     out
 }
 
-/// 同一选择器不在组件层与页面层各写一份同名属性（后者静默覆盖前者，改一处不生效；D1-15）。
+/// 同一选择器不在组件层与页面层各写一份同名属性（后者静默覆盖前者，改一处不生效）。
 #[test]
 fn d1_15_no_selector_property_split_between_layers() {
     let mut bad = Vec::new();
@@ -1024,7 +1024,7 @@ fn d1_15_no_selector_property_split_between_layers() {
     );
 }
 
-/// 舞台容器把文字 / 语义色重映射到 --hm-stage-*，A 段有深色默认值、B 段不覆盖（D2-05）。
+/// 舞台容器把文字 / 语义色重映射到 --hm-stage-*，A 段有深色默认值、B 段不覆盖。
 #[test]
 fn d2_05_stage_remaps_to_stage_tokens() {
     let tokens = read(TOKENS);

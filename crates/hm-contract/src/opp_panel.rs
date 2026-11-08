@@ -1,4 +1,4 @@
-//! 构筑对手面板 / 奥秘 / 墓地 / 持续物 / 场面标记的宿主口径（WASM 批 4 O-02，台账 `ir2/raw/C.md` §1.1）。
+//! 构筑对手面板 / 奥秘 / 墓地 / 持续物 / 场面标记的宿主口径。
 //!
 //! 此前这几块「怎么分类、怎么排、显不显示、写成什么字」全在渲染层：`src/shared/overlay/panel.ts` 的
 //! `oppHandSource` / `oppHandAged` / `oppHandTurnLabel` / `sortSecretCandidates` / `graveTotalCount` /
@@ -33,7 +33,7 @@ macro_rules! opp_contract {
     };
 }
 
-/// 对手手牌的来源四分类（TS `shared/overlay/panel.ts` 的 `OppHandSource`）：「从我方偷走的」比 `origin` 更有用，
+/// 对手手牌的来源四分类：「从我方偷走的」比 `origin` 更有用，
 /// 优先于它。
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Default, Serialize, Deserialize)]
 pub enum OppHandSource {
@@ -107,7 +107,7 @@ pub enum OppSubChipKind {
 }
 
 opp_contract! {
-    /// 对手面板头部副标题的一枚 chip（TS `overlayConstructed/opp.ts` 的 `SubChip`）。
+    /// 对手面板头部副标题的一枚 chip。
     pub struct OppSubChipVM {
         /// 种类（决定样式）
         pub kind: OppSubChipKind,
@@ -150,7 +150,7 @@ opp_contract! {
 }
 
 opp_contract! {
-    /// 对手面板（`AppState.oppPanel`，WASM 批 4 O-02）：宿主按本帧对局态、设置、云统计与脱敏后的名字算好，只发悬浮层类窗口。
+    /// 对手面板（`AppState.oppPanel`）：宿主按本帧对局态、设置、云统计与脱敏后的名字算好，只发悬浮层类窗口。
     ///
     /// 全部字段都是本帧事实的纯函数（不读时钟、不带帧间状态）：内容不变时热帧去重照常生效。逐张的行（对手手牌 / 已使用 /
     /// 奥秘候选 / 墓地 / 持续物 / 入场序）仍读 `AppState` 里各自的 VM，那些 VM 上已带宿主口径的语义字段。
@@ -173,17 +173,17 @@ opp_contract! {
         /// 奥秘助手区块：本帧有真实奥秘、或用演示数据时才有
         #[serde(default, skip_serializing_if = "Option::is_none")]
         pub secrets: Option<OppSecretsVM>,
-        /// 对手面板自己的告警（r14，TS `opp.ts` `buildOppBody` 的 `alerts`）：只有「推算不可靠」一条（色档 unknown，
+        /// 对手面板自己的告警：只有「推算不可靠」一条（色档 unknown，
         /// `overlay.oppDeckGuessUnreliable`）——牌库推测段显示、导入了对手卡组且模型不可信时；没有时缺省
         #[serde(default, skip_serializing_if = "Option::is_none")]
         pub alerts: Option<Vec<PanelAlertVM>>,
-        /// 「整局视图可能不可信」三条告警（r14，TS `opp.ts` `oppIngestAlerts` → `ingestAlertKeys`：本地玩家未解析 /
+        /// 「整局视图可能不可信」三条告警（TS `opp.ts` `oppIngestAlerts` → `ingestAlertKeys`：本地玩家未解析 /
         /// 追赶丢事件 / 日志摄入异常，与 `DeckPanelVM.alerts` 里那三条同一份口径），已按紧要程度排好（err > warn）；
         /// 一条都没有时缺省。接不接由渲染层定（独立对手窗，或全屏层卡组面板被热键收起时接；卡组面板看得见时不重复）。
         /// 接时排在 `alerts` 之前：这里只有 err / warn、`alerts` 只有 unknown，两段直接拼接即是告警行的全序
         #[serde(default, skip_serializing_if = "Option::is_none")]
         pub ingest_alerts: Option<Vec<PanelAlertVM>>,
-        /// 牌库推测分节标题的键值提示（r14，TS `opp.ts` `buildOppBody` 的 `sepTip`）：原型置信度（有才给）、「推测」的
+        /// 牌库推测分节标题的键值提示：原型置信度（有才给）、「推测」的
         /// 依据（`guessInferred` 时：本机样本局数，或只有核心牌先验）；牌库推测段不显示或两行都没有时缺省
         #[serde(default, skip_serializing_if = "Option::is_none")]
         pub guess_tip: Option<Vec<OppKvRowVM>>,
@@ -198,7 +198,7 @@ opp_contract! {
     }
 }
 
-/// 预览模式的一张演示奥秘（TS `overlayHud.ts` 的 `demoSecrets`）。
+/// 预览模式的一张演示奥秘。
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub struct DemoSecret {
     /// 卡牌 id（已有 CORE 复刻，不新造 id；TS `DEMO_SECRET_IDS`）

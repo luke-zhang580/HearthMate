@@ -1,14 +1,14 @@
 //! 指标行 `#matches-metrics`（§5.5 四格：胜率 / 场次 / 连胜 / 战棋场均）与只有战棋局时换上的战棋四格
-//! `#matches-bg-metrics`（IR2-E-23）。
+//! `#matches-bg-metrics`。
 //!
 //! 对照 `appMatches.ts` 的 `renderMatchMetrics` / `renderMatchMetricsPending`、`appMatches/charts.ts` 写
 //! 连胜（`renderStreakMetric`，含摘要缺席时的加载态）与战棋场均（`renderBgAvgMetric`）的两处，以及
-//! `renderBgOnlyMetrics`。**摘要是唯一数据源**（IR2-A-01）：摘要缺席时数值留空带 `loading`，失败退避中写
+//! `renderBgOnlyMetrics`。**摘要是唯一数据源**：摘要缺席时数值留空带 `loading`，失败退避中写
 //! 「统计暂不可用」，不在已加载页上现算；缺的数值一律留空（不写占位符），连胜没有时写 0。
 //!
 //! 宿主读点：胜率 / 胜率色阶 / 战棋局数 / 战棋名次指标读 `summary.shareCard`（批 1 恒给；色阶
 //! `rateTone`、名次色档 `bgHead.avgTone` 同样恒给；样本少照常显示）；连胜读 `summary.streak`（宿主剔
-//! 「结果」筛选，IR2-C-03）；战棋四格整块读 `summary.bgOnlyMetrics`（选桶、场均、前四 / 前二率、最佳名次、
+//! 「结果」筛选）；战棋四格整块读 `summary.bgOnlyMetrics`（选桶、场均、前四 / 前二率、最佳名次、
 //! 场均色档都由宿主算好）。前端只剩格式化（一位小数、`%`）与「色阶类名 → 形状类名」的映射，不比阈值。
 
 use crate::app::MainMatchSummary as MatchSummary;
@@ -102,7 +102,7 @@ pub(super) fn bg_games(s: &MatchSummary) -> i64 {
     s.share_card.as_ref().map_or(0, |c| c.bg_games)
 }
 
-/// 范围里只有战棋局（非战棋 0 局且战棋有局，IR-H2-04 / IR2-E-23）。
+/// 范围里只有战棋局（非战棋 0 局且战棋有局）。
 pub(super) fn bg_only(s: &MatchSummary) -> bool {
     s.total == 0 && bg_games(s) > 0
 }
@@ -122,7 +122,7 @@ fn headline(s: &MatchSummary) -> Option<Head> {
 fn headline_sub(tr: Tr, head: &Head) -> String {
     let rate = head.rate.to_string();
     let vars = [("rate", rate.as_str())];
-    // 两支都以字面键调 fmt_plural：i18n 审计按调用点认 `<键>.one` 等复数变体（r15b NEW-ci-03）
+    // 两支都以字面键调 fmt_plural：i18n 审计按调用点认 `<键>.one` 等复数变体
     if head.duo {
         tr.fmt_plural("matches.bgAvgSubDuo", head.n, &vars)
     } else {
@@ -248,7 +248,7 @@ fn metrics_model(tr: Tr, input: &Input) -> Metrics {
         String::new()
     };
 
-    // 连胜只认摘要：宿主剔除「结果」筛选与战棋（C-03）；没有非战棋局时写 0
+    // 连胜只认摘要：宿主剔除「结果」筛选与战棋；没有非战棋局时写 0
     let streak_vm = s.streak.as_ref().filter(|_| total > 0);
     let (streak, streak_badge) = match streak_vm {
         Some(st) => {

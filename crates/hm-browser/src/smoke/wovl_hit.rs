@@ -1,6 +1,6 @@
 //! A10 W-hit（hb-hit-panic，A10-W-25 ~ 28）：WASM 悬浮层（`overlay.html`）的命中矩形上报（hm-ui `overlay/hit.rs`）与
 //! panic 自动恢复（hm-ui `fatal.rs` W1）——真机清单 O01 / O02 / O04 / O25 / O30 / O32 里浏览器能复现的半段。宿主据矩形
-//! 真把点击穿到游戏窗口、Windows 层叠 / DPI / WebView2 重建窗口这些只能真机验（见 hb-scenarios.md 的「未真机」）。
+//! 真把点击穿到游戏窗口、Windows 层叠 / DPI / WebView2 重建窗口这些只能真机验。
 //!
 //! 起页同 [`super::wovl`]（[`Smoke::with_wasm_overlay_opts`]：替身 [`super::MOCK_JS`]，`state` = 回放夹具第 0 帧 + 中文
 //! 词典），另挂：
@@ -15,7 +15,7 @@
 //! `.panel` 时同步派发 `resize`，hit.rs 的 `resize` 监听 `schedule()` 要 `HIT.with_borrow_mut` → `BorrowMutError`
 //! panic，走 panic hook（`fatal::on_panic`）全套：空矩形穿透、藏内容、致命行、按退避排 `location.reload`。与真 panic
 //! 的差别：事件派发吞掉内层 trap，外层帧在 panic 标记下继续跑到早退（真 panic 整栈 trap）。hit.rs 改了采样写法（不在
-//! 借用里量矩形）这条路就会失效——场景会报「panic 没触发」，届时要一个正式钩子（见 hb-scenarios.md）。
+//! 借用里量矩形）这条路就会失效——场景会报「panic 没触发」，届时要一个正式钩子。
 
 use std::time::{Duration, Instant};
 
@@ -300,10 +300,10 @@ impl Smoke {
         self.with_wasm_overlay_opts(J::obj(), init, false, f).await
     }
 
-    /// A10-W-25（O01 / O02 / O25 的上报半段，hit.rs 矩形上报）：宿主收下每次上报。起页（IR-F-01：首帧即发、无指针时
+    /// A10-W-25（O01 / O02 / O25 的上报半段，hit.rs 矩形上报）：宿主收下每次上报。起页（首帧即发、无指针时
     /// `ignore = true`）→ 关两面板 → 再开 → 按住卡组面板标题栏拖 ±160 / ±60（拖动中量一次）→ 松手（替身回显）→ 锁定
     /// （`clickThroughLocked`）→ 解锁；每步替身最后收到的矩形 = DOM 按 hm-ui 选择器量的矩形（`Math.round`）。锁定态拖柄
-    /// 不在上报里（D-8）、解锁后回来；再派发一次 `resize` 并推一帧原样内容，不多发；全程没有两次相邻的同内容上报。
+    /// 不在上报里、解锁后回来；再派发一次 `resize` 并推一帧原样内容，不多发；全程没有两次相邻的同内容上报。
     pub(super) async fn w25(&self) -> R<Outcome> {
         let res = self
             .with_hit_overlay(false, async |tab: &Tab| {
@@ -514,7 +514,7 @@ async fn ladder_step(tab: &Tab, host: &str, edit: &str, ms: u64) -> R<J> {
     Ok(jobj! { "calls" => calls, "hit" => hit })
 }
 
-/// W-27：注入一次 panic，致命行写出 `sec` 秒倒数时量一次，再等第 `gen + 1` 次起页、首帧挂出；`delay` = 新页起页时刻 −
+/// 注入一次 panic，致命行写出 `sec` 秒倒数时量一次，再等第 `gen + 1` 次起页、首帧挂出；`delay` = 新页起页时刻 −
 /// 注入时刻（ms，同一 `Date.now()` 时钟）。
 async fn panic_once(tab: &Tab, gen: usize, sec: u64) -> R<J> {
     let t = tab.eval("window.__hmPanicNow()").await?.num();
@@ -542,7 +542,7 @@ async fn panic_once(tab: &Tab, gen: usize, sec: u64) -> R<J> {
     })
 }
 
-/// W-28：注入一次 panic，等致命行写出 `needle` 后量一次；再静等 `watch_ms` 量一次（`gen` 标记还在、起页次数不变 = 没重载）。
+/// 注入一次 panic，等致命行写出 `needle` 后量一次；再静等 `watch_ms` 量一次（`gen` 标记还在、起页次数不变 = 没重载）。
 async fn panic_watch(tab: &Tab, needle: &str, watch_ms: u64) -> R<J> {
     tab.eval("window.__hmPanicNow()").await?;
     let painted = wait_soft(tab, &fatal_says(needle), 3_000).await;
@@ -554,7 +554,7 @@ async fn panic_watch(tab: &Tab, needle: &str, watch_ms: u64) -> R<J> {
 
 /* ───────── 判定 ───────── */
 
-/// W-25：首帧、每步「上报 = DOM」、显隐与锁定的场景成立性、去重。
+/// 首帧、每步「上报 = DOM」、显隐与锁定的场景成立性、去重。
 fn judge_rects(res: &J) -> Vec<String> {
     let mut bad = Vec::new();
     let boot = res.get("boot");
@@ -597,7 +597,7 @@ fn judge_rects(res: &J) -> Vec<String> {
     bad
 }
 
-/// W-25：显隐 / 拖动 / 锁定各步的场景成立性（面板真藏了、真跟了指针、拖柄真进出了上报）。
+/// 显隐 / 拖动 / 锁定各步的场景成立性（面板真藏了、真跟了指针、拖柄真进出了上报）。
 fn judge_rect_moves(bad: &mut Vec<String>, res: &J) {
     let boot_n = res.at(&["boot", "dom"]).len();
     if !res.at(&["hidden", "deck"]).is_null() || res.at(&["hidden", "dom"]).len() >= boot_n {
@@ -676,7 +676,7 @@ fn call_key(c: &J) -> String {
     )
 }
 
-/// W-26：一段完整退避（同一内容 1 + 补排上限次，间隔依次按 [`RESEND_BACKOFF_MS`]），且最后一次上报 = DOM。
+/// 一段完整退避（同一内容 1 + 补排上限次，间隔依次按 [`RESEND_BACKOFF_MS`]），且最后一次上报 = DOM。
 fn judge_ladder(bad: &mut Vec<String>, tag: &str, step: &J) {
     let calls = step.get("calls").items();
     let want = 1 + RESEND_BACKOFF_MS.len();
@@ -816,7 +816,7 @@ fn judge_reload_row(bad: &mut Vec<String>, row: &J) {
     }
 }
 
-/// W-27：两次重载后悬浮层恢复。
+/// 两次重载后悬浮层恢复。
 fn judge_restored(bad: &mut Vec<String>, restored: &J) {
     let fatal = restored.get("fatal");
     let hit = restored.get("hit");

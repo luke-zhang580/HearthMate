@@ -1,4 +1,4 @@
-//! 战棋随从池（TS `overlayBg/pool.ts`）：`#bg-pool-host` 里的 `.bg-pool-block`——种族筛选 chips、置顶操作条、
+//! 战棋随从池：`#bg-pool-host` 里的 `.bg-pool-block`——种族筛选 chips、置顶操作条、
 //! 「已置顶」分组、按酒馆等级的手风琴（默认全收起，展开的等级才建行）。
 //!
 //! 池本体（等级档 / 随从 / 「余 n」的份数）原样读低频分片 `bgPool`；种族 chips（含置顶标记）、「已置顶」分组、哪些行挂
@@ -7,7 +7,7 @@
 //! [`BgView`]（跨局保留，同 TS）。
 //!
 //! 与 TS 的差异：TS 任何变化都整建整个区块（`innerHTML = ''`）；这里结构（档位 / 行集合）与行内数值（「余 n」、置顶标记）
-//! 分开更新。行卡图照 TS 经 IntersectionObserver 懒加载（[`super::tiles`]，审计 C-41）：视口外的行先挂 `data-tile-src`、
+//! 分开更新。行卡图照 TS 经 IntersectionObserver 懒加载（[`super::tiles`]）：视口外的行先挂 `data-tile-src`、
 //! 背景留空，本窗口回填过的同一张直接写。
 
 use hm_contract::bg_panel::{
@@ -49,7 +49,7 @@ where
     })
 }
 
-/// CR-20：筛选跨局保留，但选中的种族在本局池里轮空时回落「全部」（TS 把 `bgPoolRaceFilter` 置空，之后这局再出现也不自动选回）。
+/// 筛选跨局保留，但选中的种族在本局池里轮空时回落「全部」（TS 把 `bgPoolRaceFilter` 置空，之后这局再出现也不自动选回）。
 fn race_is_stale(selected: Option<&str>, races: &[BgRaceChipVM]) -> bool {
     selected.is_some_and(|r| !r.is_empty() && r != "ALL")
         && bg_pool_effective_race(selected, races).is_none()
@@ -343,7 +343,7 @@ const fn pin_class(on: bool) -> &'static str {
     }
 }
 
-/// 随从池一行（TS `poolMinionRow`）：悬浮层卡牌行（宝石写酒馆等级——战棋随从 cost 多为 0，卡图背景懒加载）+ 行尾图钉按钮。
+/// 随从池一行：悬浮层卡牌行（宝石写酒馆等级——战棋随从 cost 多为 0，卡图背景懒加载）+ 行尾图钉按钮。
 ///
 /// DOM 与 `OverlayCardRow`（`overlay_row_style()`，`.row`）这一档完全相同——`[.shade][.gem][.name > span][.cnt]`，没有品质 /
 /// 稀有度 / 标记 / pct——外加 TS 事后 `row.append(btn)` 的 `button.bg-pin`。行类、卡名、「余 n」、图钉文案都随信号原位更新，
@@ -376,7 +376,7 @@ fn PoolRow(tier: i64, card_id: String) -> impl IntoView {
     };
     let row_ref = NodeRef::<leptos::html::Div>::new();
     if !card_id.is_empty() {
-        // 卡图背景（TS `mkRow` → `bgPoolTiles.prepare`）：挂上后交懒加载器，卸下时停止观察（TS 整建前 `reset()`）
+        // 卡图背景：挂上后交懒加载器，卸下时停止观察（TS 整建前 `reset()`）
         let tile_id = card_id.clone();
         Effect::new(move |_| {
             if let Some(row) = row_ref.get() {

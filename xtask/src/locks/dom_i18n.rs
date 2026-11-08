@@ -14,7 +14,7 @@ use std::collections::BTreeSet;
 use super::{files_with_ext, locale, read, read_raw, rust_lex, rust_sources, rust_str_list, text};
 use crate::util::{js_re, read_text};
 
-/// 文案总键数下限（「下限」而非等值；IR-G2-06）。
+/// 文案总键数下限（「下限」而非等值）。
 const EXPECTED_I18N_KEYS: usize = 1841;
 
 /// zh-CN 与 en-US 键集合完全一致，且总数不低于合并后回填的下限。
@@ -90,7 +90,7 @@ fn clear_matches_confirms_once() {
         .is_match(text(&locale("en-US"), "modal.clearMatches.body")));
 }
 
-/// 英文界面「普通模式」不再借用与「悬浮层展示档位 / 标准赛制」相同的 Standard（IR-E-20）。
+/// 英文界面「普通模式」不再借用与「悬浮层展示档位 / 标准赛制」相同的 Standard。
 #[test]
 fn ir_e_20_normal_mode_not_named_standard() {
     let en = locale("en-US");
@@ -269,7 +269,7 @@ fn renderer_icon_literals_exist() {
     );
 }
 
-/// 页面 CSP 不再放行 file:（Tauri 下皮肤底图经 convertFileSrc 走 asset 协议；EN-17）：读 hm-ui 两份 trunk 页
+/// 页面 CSP 不再放行 file:（Tauri 下皮肤底图经 convertFileSrc 走 asset 协议）：读 hm-ui 两份 trunk 页
 /// （装配后与 tauri.conf.json 的 CSP 逐字相同由 stage-tauri 锁住）。
 #[test]
 fn en_17_host_csp_has_no_file_scheme() {

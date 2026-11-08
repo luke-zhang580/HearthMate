@@ -7,7 +7,7 @@ use std::sync::Arc;
 
 pub use crate::matches::view::MatchLite;
 
-/// 卡组库里一套的极简投影（[`StoreLookups::deck_lib`]，r14）：认「当前卡组是库里哪一套」只要 id、码与牌表指纹。
+/// 卡组库里一套的极简投影（[`StoreLookups::deck_lib`]）：认「当前卡组是库里哪一套」只要 id、码与牌表指纹。
 #[derive(Debug, Clone, Default, PartialEq, Eq)]
 pub struct DeckLibLite {
     /// `SavedDeck.id`
@@ -36,11 +36,11 @@ pub struct StoreLookups {
     pub leaderboard: Arc<Vec<hm_core::bg::leaderboard::BgLeaderboardRow>>,
     /// 榜单的单人 / Duo 口径，与 `leaderboard` 来自同一云快照。
     pub leaderboard_duo: bool,
-    /// WP-4C（F1-07）：云端战棋饰品统计（云统计关闭时为空）
+    /// 云端战棋饰品统计（云统计关闭时为空）
     pub bg_trinkets: Arc<IndexMap<String, crate::cloud::bg_trinkets::BgTrinketCloudStat>>,
-    /// WP-4C（F1-07）：本机战绩派生的饰品 / 黑暗赠礼统计（单人 / Duo 分桶）
+    /// 本机战绩派生的饰品 / 黑暗赠礼统计（单人 / Duo 分桶）
     pub bg_offer_mine: Arc<hm_core::bg::offers::BgOfferPersonalStats>,
-    /// r14：卡组库逐套的极简投影，顺序同 `deck-lib-list` 的回包（`DeckVM.libDeckId` 的数据源）
+    /// 卡组库逐套的极简投影，顺序同 `deck-lib-list` 的回包（`DeckVM.libDeckId` 的数据源）
     pub deck_lib: Vec<DeckLibLite>,
 }
 
@@ -81,7 +81,7 @@ impl StoreLookups {
 /// 将存储查询快照叠到对局视图上；只查内存，不持锁、不执行 IO。
 pub fn attach_store_lookups(snapshot: &mut hm_core::types::AppState, lk: &StoreLookups) {
     // `deck.record`：同牌表战绩。按 `matchesShareDeckList` 比牌表，不是比卡组码字符串，
-    // 于是换了个名字 / 换了英雄皮肤的同一套牌仍然算同一套（TS `withDeckRecord`）。
+    // 于是换了个名字 / 换了英雄皮肤的同一套牌仍然算同一套。
     if let Some(deck) = snapshot.deck.as_mut() {
         if let Some(code) = deck.code.as_deref().filter(|c| !c.is_empty()) {
             // 当前码的指纹每帧只算一次；每行那一份在 `Stores::state_lookups()` 里按版本号算过了
@@ -90,7 +90,7 @@ pub fn attach_store_lookups(snapshot: &mut hm_core::types::AppState, lk: &StoreL
             let lib_deck_id = lk
                 .deck_lib_id_of(code, code_fingerprint.as_deref())
                 .map(str::to_owned);
-            // IR2-I-01：战棋 / 佣兵不用构筑卡组——旧版本「先构筑后战棋」时把卡组码照写进了这类记录
+            // 战棋 / 佣兵不用构筑卡组——旧版本「先构筑后战棋」时把卡组码照写进了这类记录
             // （盘上不动，R2），读时排除，否则战棋前四（WON）会算进这副卡组的战绩。
             // 主窗「当前卡组」与悬浮层卡组面板读的都是这一个 `deck.record`。
             let results: Vec<&str> = lk
@@ -107,7 +107,7 @@ pub fn attach_store_lookups(snapshot: &mut hm_core::types::AppState, lk: &StoreL
                 w: wl.w,
                 l: wl.l,
                 rate: wl.rate as f64,
-                // WASM 批 1：卡组页战绩胶囊的形状通道（TS `wrShapeClass(deck.record.rate)`）
+                // 卡组页战绩胶囊的形状通道（TS `wrShapeClass(deck.record.rate)`）
                 rate_tone: hm_core::match_stats::wr_tone(wl.rate as f64),
             });
             deck.lib_deck_id = lib_deck_id;
@@ -122,7 +122,7 @@ pub fn attach_store_lookups(snapshot: &mut hm_core::types::AppState, lk: &StoreL
             if m.opp_name.as_deref() != Some(name.as_str()) {
                 continue;
             }
-            // 战棋没有「对手」（L-21），名次换算的 WON / LOST 也不是胜负：旧记录若带了大厅玩家名也不算
+            // 战棋没有「对手」，名次换算的 WON / LOST 也不是胜负：旧记录若带了大厅玩家名也不算
             if hm_core::game_type::is_battlegrounds_type(m.game_type.as_deref()) {
                 continue;
             }
@@ -147,7 +147,7 @@ pub fn attach_store_lookups(snapshot: &mut hm_core::types::AppState, lk: &StoreL
         }
     }
 
-    // WP-4C（F1-07）：饰品 / 黑暗赠礼候选叠云端（Firestone，云统计开关下）与本机统计。
+    // 饰品 / 黑暗赠礼候选叠云端（Firestone，云统计开关下）与本机统计。
     // 本机统计按当前模式分桶：Duo 名次 1–4，不能与单人混算。
     let offer_bucket = lk.bg_offer_mine.bucket(snapshot.game.game_type.as_deref());
     if let Some(offer) = snapshot.bg.as_mut().and_then(|bg| bg.offer.as_mut()) {
@@ -157,7 +157,7 @@ pub fn attach_store_lookups(snapshot: &mut hm_core::types::AppState, lk: &StoreL
     // 战棋：云端英雄场均 / 前四 / 第一叠到已入场英雄与英雄选择候选上；官方榜 MMR 按名字查。
     if let Some(bg) = snapshot.bg.as_mut() {
         if !lk.bg_heroes.is_empty() {
-            // B3-10：云端统计的键是基础英雄 id，用皮肤的英雄去掉 `_SKIN_*` 再查
+            // 云端统计的键是基础英雄 id，用皮肤的英雄去掉 `_SKIN_*` 再查
             let cloud_stat = |id: &str| {
                 lk.bg_heroes.get(id).or_else(|| {
                     lk.bg_heroes
@@ -205,7 +205,7 @@ pub fn attach_store_lookups(snapshot: &mut hm_core::types::AppState, lk: &StoreL
     }
 }
 
-/// WP-4C（F1-07）：给饰品 / 黑暗赠礼候选叠统计（纯查表）。
+/// 给饰品 / 黑暗赠礼候选叠统计（纯查表）。
 ///
 /// - 云端只有饰品（Firestone 没有公开的黑暗赠礼统计）；查不到就不写，界面那一栏为空；
 /// - 本机统计出现过就写出现 / 选取次数（0 次选取也写，界面照常给选取率与次数）。

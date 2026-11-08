@@ -29,7 +29,7 @@ mod ovlpre1;
 #[path = "wovl_subchips.rs"]
 mod subchips;
 
-/// 台账 §3.3 两条 D2 探针 P-G27 / P-G25 的真 DOM 场景（A10-W-29 / 30，NEW-a10L-02）：子模块，同样复用本模块私有助手。
+/// 台账 §3.3 两条 D2 探针 P-G27 / P-G25 的真 DOM 场景（A10-W-29 / 30）：子模块，同样复用本模块私有助手。
 #[path = "wovl_pg.rs"]
 mod pg;
 
@@ -1001,7 +1001,7 @@ pub(super) fn crash_logs(tab: &Tab) -> Vec<String> {
 }
 
 impl Smoke {
-    /// A10-W-07（替 bg/pool.rs `pool_row_tiles_go_through_lazy_loader`，审计 C-41）：下发满足战棋非空池前提的真实回放整帧
+    /// A10-W-07（替 bg/pool.rs `pool_row_tiles_go_through_lazy_loader`）：下发满足战棋非空池前提的真实回放整帧
     ///（战棋、有随从池），点开随从池与前 3 档 → 可见区（视口 ∩ 各层裁切祖先）内的行写了 `background-image`、摘了
     /// `data-tile-src`，离可见区 ≥200px 的行背景空着、挂着 `data-tile-src`；把一行没滚到的行滚进来 → 补上背景；
     /// 收起这 3 档（行卸下）→ 观察器里不留脱离文档的行，页面无 panic / 未捕获异常。
@@ -1158,7 +1158,7 @@ impl Smoke {
         ))
     }
 
-    /// A10-W-09（替 opp/header.rs `chips_retrim_on_viewport_and_panel_size` 的 size 一路，w4-parity-audit-b #66）：对手副标题
+    /// A10-W-09（替 opp/header.rs `chips_retrim_on_viewport_and_panel_size` 的 size 一路，#66）：对手副标题
     /// 给 4 枚 chip，只推帧改「对手面板尺寸」`overlaySizeOpp.w` 280 → 420 → 280。每步面板布局宽（`offsetWidth`）须等于推的宽
     ///（原先推 640 被 CSS 夹到 420 仍判过）、`#opp-sub` 不溢出；420 时可见 chip 须等于同宽「当场重画」的基准（拉宽后补回，
     /// 44217760 修的缺陷），基准须多于 280 时（否则场景没构成删减）；改回 280 后回到初次的数。
@@ -1285,7 +1285,7 @@ impl Smoke {
         ))
     }
 
-    /// W-09 / W-14：只推帧改一侧面板宽（`push` = `__hmOppChips` / `__hmDeckChips`）280 → 420，420 时当场重画一次当基准，
+    /// 只推帧改一侧面板宽（`push` = `__hmOppChips` / `__hmDeckChips`）280 → 420，420 时当场重画一次当基准，
     /// 再改回 280；每步量 `__hmSubs()`。
     async fn width_steps(&self, push: &'static str) -> R<J> {
         self.with_wasm_overlay_opts(
@@ -1307,7 +1307,7 @@ impl Smoke {
     }
 
     /// A10-W-10（替 overlay/mod.rs `page_settles_layout_after_fonts_are_ready` 与 layout.rs
-    /// `text_measuring_effects_track_the_settled_epoch`，r15 ②）：init 脚本扣住 `document.fonts.ready`；起页、下发夹具累积到
+    /// `text_measuring_effects_track_the_settled_epoch`）：init 脚本扣住 `document.fonts.ready`；起页、下发夹具累积到
     /// 对手11回合且9张手牌的整帧（[`OHM_FRAME`]：对局中、对手手牌标记层 9 枚胶囊）、给对手副标题
     /// 4 枚 chip 并把对手面板拉到 640 → 量一次（base）；插样式表把副标题 chip / 对手手牌标记胶囊字号改大（模拟真字体
     /// 到达，不经宿主帧 / 视口变化）→ 放行前仍是旧删减：对手 / 卡组副标题溢出（stale）；放行 `fonts.ready` → 两帧内
@@ -1493,7 +1493,7 @@ fn crash_bad(bad: &mut Vec<String>, res: &J) {
     }
 }
 
-/// W-09 / W-14：280 → 420 → 420 当场重画 → 280。
+/// 280 → 420 → 420 当场重画 → 280。
 fn judge_width_steps(res: &J, side: &str) -> Vec<String> {
     let mut bad = Vec::new();
     for (step, w) in [

@@ -1,16 +1,4 @@
-//! 启动顺序、状态装配、广播与退出清理（`archive/electron-ts:src/main/main.ts` 的 Rust 对位）。
-//!
-//! | TS (`main.ts`) | Rust |
-//! | --- | --- |
-//! | `bootstrap()`（日志 / 单实例 / smoke 参数） | [`crate::run`] 里的前半段 + [`boot`] |
-//! | `onAppReady()`（store → 窗口 → 托盘 → 热键 → 服务） | [`boot`] |
-//! | `buildState()` | [`serial_frame`]（[`EngineFrameInput::collect`] → [`ShellFrameInput::collect`] → [`compose_frame`]） |
-//! | `broadcast()`（80 ms 去抖） | [`broadcast`] |
-//! | `flushState()` | [`crate::bus::flush_now`] + [`crate::bus::dispatch`] |
-//! | `maybeFlashTurn()` | [`maybe_flash_turn`] |
-//! | `checkHsProcess()` | [`spawn_hs_process_check`] |
-//! | `shutdown()` | [`shutdown`] |
-//! | `process.on('uncaughtException')` 续命 | [`crate::logging::install_panic_hook`] |
+//! 启动顺序、状态装配、广播与退出清理。
 //!
 //! # 启动顺序（与 TS 逐步对应，顺序不能乱）
 //!
@@ -58,7 +46,7 @@ fn resolve_paths(app: &AppHandle) -> AppPaths {
     AppPaths::from_user_data(user_data, locales)
 }
 
-/// 把 `<userData>/skins` 放进 asset 协议 scope（EN-02）。先建目录，让 canonicalize 后的形态也能放行。
+/// 把 `<userData>/skins` 放进 asset 协议 scope。先建目录，让 canonicalize 后的形态也能放行。
 fn allow_skin_asset_scope(app: &AppHandle, user_data: &std::path::Path) {
     if let Err(e) = std::fs::create_dir_all(crate::paths::skins_dir(user_data)) {
         tracing::warn!("[boot] 建皮肤目录失败：{e}");
@@ -73,7 +61,7 @@ fn allow_skin_asset_scope(app: &AppHandle, user_data: &std::path::Path) {
 
 /// 开发档回落：仓库根下的 `rel` 目录（`cargo run` / `cargo test` 没有打包后的 resource 目录）。
 ///
-/// **只在 debug 构建生效**（EN-01）：`CARGO_MANIFEST_DIR` 是编译机的绝对路径，release 里回落
+/// **只在 debug 构建生效**：`CARGO_MANIFEST_DIR` 是编译机的绝对路径，release 里回落
 /// 过去在用户机器上本来就不存在，而在出包机器上又恰好存在——曾经就是这样掩盖了「内置卡库快照
 /// 没打进安装包」。release 取不到 resource 目录就如实降级，由调用方报出来。
 fn dev_repo_dir(rel: &str) -> Option<std::path::PathBuf> {
@@ -110,9 +98,9 @@ fn bundled_data_dir(app: &AppHandle) -> std::path::PathBuf {
         })
 }
 
-/// 系统 locale（TS 的 `app.getLocale()`）。
+/// 系统 locale。
 ///
-/// CR-43：Windows 上 `LC_ALL` / `LANG` 通常根本不存在，只读环境变量会让中文系统首启落成英文；
+/// Windows 上 `LC_ALL` / `LANG` 通常根本不存在，只读环境变量会让中文系统首启落成英文；
 /// 先取系统 API（`GetUserDefaultLocaleName`），拿不到再读环境变量，最后按 `en-US`。
 /// Linux / macOS 没有平台分支，行为与以前一致。
 fn os_locale() -> String {
@@ -161,7 +149,7 @@ fn pick_os_locale(platform: Option<String>, env: impl Fn(&str) -> Option<String>
 /// 全新安装时按系统 locale 落一次界面语言（TS `defaultSettings(osLocale)`）；已有设置文件
 /// 时什么都不做。
 ///
-/// IR-D-05：此前用 `settings.text("lang").is_empty()` 判断「是不是全新安装」，但
+/// 此前用 `settings.text("lang").is_empty()` 判断「是不是全新安装」，但
 /// `SettingsStore::load` 已经先用 `default_settings_map()`（`lang` 落 `zh-CN`，非空）铺底，
 /// 这个条件恒为假，分支从未执行过——不管系统 locale 是什么，界面永远是中文。改用
 /// `SettingsStore::fresh()`（在 `load()` 构造时就按「文件是否存在」定死，不受默认值铺底
@@ -177,18 +165,18 @@ fn apply_fresh_install_lang(settings: &mut SettingsStore, os_locale: &str) {
             os_locale,
         )),
     );
-    // C3-12：写不进去照样按内存里的语言跑，但要留痕
+    // 写不进去照样按内存里的语言跑，但要留痕
     if let Err(e) = settings.set(&patch) {
         tracing::warn!("[boot] 首装语言写入设置失败：{e}");
     }
 }
 
-/// 启动主链路（TS `onAppReady`）。任何一步失败都降级，不 panic。
+/// 启动主链路。任何一步失败都降级，不 panic。
 pub fn boot(app: &AppHandle, smoke: bool) {
-    // 分段耗时进 `[boot]` 日志（IR2-H-09：setup 在事件循环之前同步跑，WebView2 要等它返回才开始导航）
+    // 分段耗时进 `[boot]` 日志（setup 在事件循环之前同步跑，WebView2 要等它返回才开始导航）
     let started = std::time::Instant::now();
     let paths = resolve_paths(app);
-    // 1. 日志（`run()` 已在建 Builder 之前装好，EN-07；这里拿回同一个句柄）
+    // 1. 日志（`run()` 已在建 Builder 之前装好，这里拿回同一个句柄）
     let logger = crate::logging::init_logging_once(Some(paths.logs.clone()));
     tracing::info!(
         "[boot] HearthMate {} 启动（userData={}）",
@@ -196,11 +184,11 @@ pub fn boot(app: &AppHandle, smoke: bool) {
         paths.user_data.display()
     );
 
-    // 1.2 asset 协议只放行 `<userData>/skins`（EN-02：静态 `$APPDATA` scope 落在 identifier 目录）
+    // 1.2 asset 协议只放行 `<userData>/skins`（静态 `$APPDATA` scope 落在 identifier 目录）
     allow_skin_asset_scope(app, &paths.user_data);
 
-    // 1.5 上次「从备份恢复」暂存的文件：必须在任何 store（含设置）打开之前换入（CR-44）；
-    //     结果随首帧上屏（B4-08：以前只写日志，失败时用户以为已恢复）
+    // 1.5 上次「从备份恢复」暂存的文件：必须在任何 store（含设置）打开之前换入；
+    //     结果随首帧上屏（以前只写日志，失败时用户以为已恢复）
     let restore_notice = apply_pending_restore(&paths.user_data);
 
     // 2. 设置
@@ -210,7 +198,7 @@ pub fn boot(app: &AppHandle, smoke: bool) {
         secrets,
         crate::logging::now_ms(),
     );
-    // 全新安装时 lang 按系统 locale 落一次（IR-D-05：见 apply_fresh_install_lang 的说明）
+    // 全新安装时 lang 按系统 locale 落一次（见 apply_fresh_install_lang 的说明）
     apply_fresh_install_lang(&mut settings, &os_locale());
     let lang = settings.text("lang").to_string();
 
@@ -250,7 +238,7 @@ pub fn boot(app: &AppHandle, smoke: bool) {
     }
 
     // 5. 上下文
-    // D3：运行期环境变量 > 编译期内嵌的更新源（hm-app Cargo 元数据，EN-04 / r7-wasm0a）> 空
+    // D3：运行期环境变量 > 编译期内嵌的更新源（hm-app Cargo 元数据）> 空
     let update_repo = crate::update::resolve_update_repo(
         |k| std::env::var(k).ok(),
         crate::update::BUNDLED_UPDATE_REPO,
@@ -276,7 +264,7 @@ pub fn boot(app: &AppHandle, smoke: bool) {
     let engine_started = std::time::Instant::now();
     install_engine(app);
     let engine_ms = engine_started.elapsed().as_millis();
-    // 落库链的单一持久化线程（AR-08）：`--replay` 也要走它，故在重放之前起
+    // 落库链的单一持久化线程：`--replay` 也要走它，故在重放之前起
     spawn_drain_persister(app);
     maybe_replay(app);
 
@@ -285,7 +273,7 @@ pub fn boot(app: &AppHandle, smoke: bool) {
     crate::windows::attach_main_window(app);
     tracing::debug!("[boot] 托盘");
     if let Err(e) = crate::tray::sync_tray(app) {
-        // 没有状态栏宿主：降级为「没有托盘」，关窗照常退出（M-02）
+        // 没有状态栏宿主：降级为「没有托盘」，关窗照常退出
         tracing::warn!("[boot] 托盘不可用：{e}");
     }
     tracing::debug!("[boot] 热键");
@@ -293,7 +281,7 @@ pub fn boot(app: &AppHandle, smoke: bool) {
         tracing::warn!("[boot] 热键注册：{e}");
     }
     tracing::debug!("[boot] 自启");
-    // 启动期只修 Run 值，不改任务管理器里的「已禁用」（IR2-J-06）
+    // 启动期只修 Run 值，不改任务管理器里的「已禁用」
     if let Err(e) = apply_auto_launch_on_boot(app) {
         tracing::warn!("[boot] 自启：{e}");
     }
@@ -334,7 +322,7 @@ pub fn boot_runtime(app: &AppHandle) {
     );
 }
 
-/// `RunEvent::Ready` 回调在事件循环主线程上做的事（IR2-H-09 / A2-06）。生产接 [`TauriReady`]，
+/// `RunEvent::Ready` 回调在事件循环主线程上做的事。生产接 [`TauriReady`]，
 /// 测试接记录型替身（A10：替掉钉 `boot_runtime` 函数体的源码锁）：回调里只有这几步，文件 IO、
 /// 独立面板建窗、集成同步都在 `spawn_background` 交出去的阻塞池里。
 pub(crate) trait ReadyEffects {
@@ -354,7 +342,7 @@ pub(crate) trait ReadyEffects {
     fn show_main_window(&self);
 }
 
-/// Ready 回调的可测主体：按序走 [`ReadyEffects`]；「启动时最小化到托盘」时不显示主窗（A2-06）。
+/// Ready 回调的可测主体：按序走 [`ReadyEffects`]；「启动时最小化到托盘」时不显示主窗。
 pub(crate) fn ready_steps(ctx: &AppContext, fx: &impl ReadyEffects) {
     fx.start_services();
     fx.schedule_pending_replay();
@@ -365,7 +353,7 @@ pub(crate) fn ready_steps(ctx: &AppContext, fx: &impl ReadyEffects) {
     fx.place_main_window();
     // 主窗在 tauri.conf 里 visible=false，等事件循环 Ready 后再 show：
     // 建窗阶段就 visible 会在 WebView 导航完成前闪一帧空白。
-    // 「启动时最小化到托盘」时不显示（A2-06，TS `if (!smoke && !startHidden()) show()`）：
+    // 「启动时最小化到托盘」时不显示（TS `if (!smoke && !startHidden()) show()`）：
     // 第一阶段已按同一判定 hide，这里再 show 会让每次登录都弹出主窗并抢焦点。
     if !start_hidden_now(ctx) {
         fx.show_main_window();
@@ -399,7 +387,7 @@ impl ReadyEffects for TauriReady<'_> {
 
     fn schedule_pending_replay(&self) {
         // 上次退出时 spill 的战绩重投（`Stores::on_match` 的接线此刻已完成）：交持久化线程，与落库链
-        // 同一条 FIFO，投完由它广播（IR2-H-09：旧实现在这个回调里逐条 WAL fsync，主窗 / 托盘跟着卡住）
+        // 同一条 FIFO，投完由它广播（旧实现在这个回调里逐条 WAL fsync，主窗 / 托盘跟着卡住）
         schedule_pending_replay(self.app);
     }
 
@@ -408,7 +396,7 @@ impl ReadyEffects for TauriReady<'_> {
     }
 
     fn spawn_background(&self) {
-        // 文件 IO 与建窗挪出 Ready 回调（IR2-H-09）：log.config 读改写、独立面板建窗（每扇一个 webview）、
+        // 文件 IO 与建窗挪出 Ready 回调：log.config 读改写、独立面板建窗（每扇一个 webview）、
         // 集成同步（读凭据管理器）都在阻塞池里做，事件循环先把主窗与悬浮层亮出来
         let background = self.app.clone();
         let smoke = self.smoke;
@@ -428,7 +416,7 @@ impl ReadyEffects for TauriReady<'_> {
     }
 }
 
-/// 第二阶段里挪出事件循环主线程的那一半（IR2-H-09）：独立面板建窗（从阻塞线程建窗由 Tauri 转交
+/// 第二阶段里挪出事件循环主线程的那一半：独立面板建窗（从阻塞线程建窗由 Tauri 转交
 /// 主线程，主线程此刻空着）、`log.config` 自检（读改写炉石配置）、三个集成的同步、起 Twitch 令牌续期线程（U6）。做完广播一次。
 fn boot_runtime_background(app: &AppHandle, smoke: bool) {
     let started = std::time::Instant::now();
@@ -436,7 +424,7 @@ fn boot_runtime_background(app: &AppHandle, smoke: bool) {
     if let Err(e) = crate::windows::sync_extra_windows(app) {
         tracing::warn!("[boot] 独立面板：{e}");
     }
-    // log.config 读改写在 `Ctx` 锁外，结论回锁落账（C1-06）
+    // log.config 读改写在 `Ctx` 锁外，结论回锁落账
     let log_config = crate::log_config::run_hs_log_config(smoke);
     let now = crate::logging::now_ms();
     if let Some(ctx) = app.try_state::<AppContext>() {
@@ -462,7 +450,7 @@ fn boot_runtime_background(app: &AppHandle, smoke: bool) {
     broadcast(app);
 }
 
-/// 上次退出时 spill 的战绩重投（IR2-H-09）：排进持久化线程（与落库链同一条 FIFO，投完由它广播）；
+/// 上次退出时 spill 的战绩重投：排进持久化线程（与落库链同一条 FIFO，投完由它广播）；
 /// 线程不在时退到阻塞池。重投本身逐条 `append_unique` → WAL `sync_all`，不能在事件循环主线程上做。
 fn schedule_pending_replay(app: &AppHandle) {
     let Some(ctx) = app.try_state::<AppContext>() else {
@@ -500,7 +488,7 @@ fn schedule_pending_replay(app: &AppHandle) {
     });
 }
 
-/// 冷启动装卡库并把 [`crate::engine::Engine`] 换进上下文（TS `bootStores` + `bootTracker`）。
+/// 冷启动装卡库并把 [`crate::engine::Engine`] 换进上下文。
 ///
 /// 卡库口径与 hm-data 一致：**本地缓存 → 随包快照 → 后台下载**。这里只走前两步
 /// （同步、绝不出网，见 [`crate::stores::Stores::load_cards_offline`]）；后台下载在
@@ -537,7 +525,7 @@ fn build_engine(
     engine.set_quality(Box::new(crate::stores::QualityBridge::new(&ctx.stores())));
     // 本地原型库（`opp.archetype` / 对手可能还有的核心卡）
     engine.set_archetypes(Box::new(crate::stores::ArchetypeBridge::new(&ctx.stores())));
-    // 云刷新可能先于引擎装配完成：已拿到的竞技场发现池补挂上（CR-56）
+    // 云刷新可能先于引擎装配完成：已拿到的竞技场发现池补挂上
     crate::store_tasks::sync_engine_arena_discover(&ctx.stores(), &mut engine);
     engine
 }
@@ -583,13 +571,13 @@ fn maybe_replay(app: &AppHandle) {
 
 /* ─────────────────── 引擎 → 存储的落库链 ─────────────────── */
 
-// 落库编排（drain_engine / deliver_drain / flush_drains / 今日战绩回喂）在 `crate::drain`（WP-2C 切法 B1，P2-2），
+// 落库编排（drain_engine / deliver_drain / flush_drains / 今日战绩回喂）在 `crate::drain`（WP-2C 切法 B1），
 // 与持久化线程同住（W3 收尾：调用方已直引 `crate::drain`，这里只是本模块自用的 `use`）。持久化线程的装配与 C8 通知要碰窗口 / 系统通知
 // （L3 服务），属启动装配，留在本模块。
 use crate::drain::sync_session_rows;
 use crate::drain::{deliver_drain, drain_engine, flush_drains};
 
-/// 起落库链的单一持久化线程并挂进 `app.manage`（AR-08）。
+/// 起落库链的单一持久化线程并挂进 `app.manage`。
 fn spawn_drain_persister(app: &AppHandle) {
     let Some(ctx) = app.try_state::<AppContext>() else {
         return;
@@ -609,14 +597,14 @@ fn spawn_drain_persister(app: &AppHandle) {
             let rows = sync_session_rows(&ctx, &after_stores);
             if changed || rows {
                 // 版本号刚跳：在持久化线程上、广播锁外把竞技场轮次视图与查表面建好，
-                // 80 ms 之后的那一帧只取现成的 `Arc`（IR2-H-01 / H-06）
+                // 80 ms 之后的那一帧只取现成的 `Arc`
                 prewarm_frame_memos(&ctx);
                 broadcast(&handle);
             }
             // C8：这批里又有对局没存上（投递 panic / 重试队列放弃）：主窗看不见时发系统通知
             notify_lost_matches(&handle, &after_stores, &mut lost_notice);
         },
-        // A2-05：投递 panic 只丢那一份、线程继续；计数与心跳进 `hs.loopHealth`。
+        // 投递 panic 只丢那一份、线程继续；计数与心跳进 `hs.loopHealth`。
         // 只记账、不广播（本回调不在 catch_unwind 里，保持最小）：投递 panic 的那批按「有变化」
         // 走 `after` 照常广播，计数随那一帧出去
         move |event| {
@@ -663,7 +651,7 @@ struct LostMatchNotice {
 /// 通知，同一次运行 10 分钟节流（[`hm_domain::policy::lost_match_notice_due`]）；主窗看得见时由主窗 toast 提示。
 ///
 /// 窗口可见性与发通知放进阻塞池：本回调跑在持久化线程上，退出时主线程正等它排空（[`flush_drains`]），
-/// 在这里调窗口 API 会与主线程互等到超时。窗口 API 在 `Ctx` 锁外调（A2-02）。非 Windows 不发（通知插件
+/// 在这里调窗口 API 会与主线程互等到超时。窗口 API 在 `Ctx` 锁外调。非 Windows 不发（通知插件
 /// 只在 Windows 注册，[`crate::clipboard::show_notice`] 在别处是空实现）。
 fn notify_lost_matches(
     app: &AppHandle,
@@ -718,7 +706,7 @@ fn notify_lost_matches(
 /// 换入上次暂存的备份（[`hm_data::fs::restore::apply_pending_restore`]）；不阻塞启动。
 ///
 /// 失败时 hm-data 已撤销到恢复前（暂存保留、下次启动再试，到上限才丢弃）——照旧数据启动。
-/// 结论交给界面（B4-08）：成功 / 延期 / 失败都在首帧 toast 一次，未成功的另挂一条存档问题。
+/// 结论交给界面：成功 / 延期 / 失败都在首帧 toast 一次，未成功的另挂一条存档问题。
 fn apply_pending_restore(user_data: &std::path::Path) -> Option<crate::stores::RestoreNotice> {
     use crate::stores::{RestoreNotice, RestoreNoticeKind};
     use hm_data::fs::restore::{apply_pending_restore, RestoreOutcome};
@@ -794,7 +782,7 @@ fn apply_pending_restore(user_data: &std::path::Path) -> Option<crate::stores::R
     }
 }
 
-/// 把侧车牌集帧计数的低频快照挂到 `hs.memReader` 上（TS `withArenaDeckFrameStats`，CR-28）：
+/// 把侧车牌集帧计数的低频快照挂到 `hs.memReader` 上：
 /// 没有计数时原样返回（不挂空字段）。
 fn with_arena_deck_frame_stats(
     vm: &hm_core::types::MemReaderVM,
@@ -807,10 +795,10 @@ fn with_arena_deck_frame_stats(
     out
 }
 
-/// 启动时是否隐藏主窗（TS `startHidden`）：勾了「启动时最小化」与「最小化到托盘」，且托盘真的建起来了。
+/// 启动时是否隐藏主窗：勾了「启动时最小化」与「最小化到托盘」，且托盘真的建起来了。
 ///
 /// 没有托盘就必须照常显示，否则应用等于没启动。第一阶段（[`apply_start_visibility`]）与
-/// 第二阶段（[`boot_runtime`] 末尾）共用这一个判定（A2-06）。
+/// 第二阶段（[`boot_runtime`] 末尾）共用这一个判定。
 #[must_use]
 pub fn start_hidden(start_minimized: bool, minimize_to_tray: bool, tray_present: bool) -> bool {
     start_minimized && minimize_to_tray && tray_present
@@ -827,7 +815,7 @@ fn start_hidden_now(ctx: &AppContext) -> bool {
     start_hidden(minimized, to_tray, ctx.with(|c| c.tray_present))
 }
 
-/// 启动可见性：`startMinimized` 且有托盘时不显示主窗（TS `startHidden`）。
+/// 启动可见性：`startMinimized` 且有托盘时不显示主窗。
 fn apply_start_visibility(app: &AppHandle) {
     use crate::logging::ResultExt as _;
     let Some(win) = crate::window_handles::main_window(app) else {
@@ -844,7 +832,7 @@ fn apply_start_visibility(app: &AppHandle) {
     }
 }
 
-/// 这次自启对账从哪来（IR2-J-06）。
+/// 这次自启对账从哪来。
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum AutoLaunchSource {
     /// 每次启动的例行对账：只修 Run 值（缺失 / 不带引号 / 路径过期），**不动**用户在任务管理器
@@ -859,7 +847,7 @@ pub enum AutoLaunchSource {
 #[error("{}", .0.detail)]
 pub struct AutoLaunchError(hm_core::types::HostErrorVM);
 
-/// 启动期的自启例行对账（[`AutoLaunchSource::Boot`]，IR2-J-06）：只修 Run 值，不改任务管理器里的「已禁用」。
+/// 启动期的自启例行对账（[`AutoLaunchSource::Boot`]）：只修 Run 值，不改任务管理器里的「已禁用」。
 ///
 /// # Errors
 ///
@@ -868,7 +856,7 @@ pub fn apply_auto_launch_on_boot(app: &AppHandle) -> Result<(), AutoLaunchError>
     auto_launch_on_boot(|source| apply_auto_launch(app, source)).map_err(AutoLaunchError)
 }
 
-/// 设置页主动改了「开机自启」（[`AutoLaunchSource::UserToggle`]，IR2-J-06）：打开时连同任务管理器的
+/// 设置页主动改了「开机自启」（[`AutoLaunchSource::UserToggle`]）：打开时连同任务管理器的
 /// 「已禁用」一起置回启用。
 ///
 /// # Errors
@@ -904,7 +892,7 @@ fn apply_auto_launch(
     };
     let want = ctx.read_settings(|c| c.settings.flag("autoLaunch"));
     let portable = std::env::var("PORTABLE_EXECUTABLE_FILE").ok();
-    // E1-07：Windows 上安装版与便携版都走 winreg，写带引号的 Run 值（插件的 enable() 写
+    // Windows 上安装版与便携版都走 winreg，写带引号的 Run 值（插件的 enable() 写
     // `format!("{} {}", path, args)`：不带引号、末尾多一个空格，CWE-428；也不核对路径）。
     // 便携版登记 PORTABLE_EXECUTABLE_FILE（不指向临时解压目录），安装版登记当前 exe
     #[cfg(windows)]
@@ -938,7 +926,7 @@ fn apply_auto_launch(
 }
 
 /// 只在非 Windows 目标上编（A10 类型约束，替掉 `windows_autostart_never_goes_through_the_plugin`
-/// 源码锁）：Windows 分支调它编不过，只能走 [`apply_windows_auto_launch`]（E1-07）。
+/// 源码锁）：Windows 分支调它编不过，只能走 [`apply_windows_auto_launch`]。
 #[cfg(not(windows))]
 fn apply_plugin_auto_launch(app: &AppHandle, want: bool) -> Result<(), String> {
     use tauri_plugin_autostart::ManagerExt as _;
@@ -954,7 +942,7 @@ fn apply_plugin_auto_launch(app: &AppHandle, want: bool) -> Result<(), String> {
     }
 }
 
-/// 把 exe 路径变成注册表 Run 项的单一命令（便携版与安装版共用，E1-07）。
+/// 把 exe 路径变成注册表 Run 项的单一命令（便携版与安装版共用）。
 ///
 /// 只接受绝对 Windows 路径，拒绝引号与控制字符，避免环境变量被拼成额外参数；
 /// 结果一律带引号（路径含空格时不加引号，登录时 Windows 会先试 `C:\Program.exe`）。
@@ -989,24 +977,24 @@ fn windows_path_is_absolute(path: &str) -> bool {
     drive || unc
 }
 
-/// Windows 自启要做什么（E1-07，纯函数）。
+/// Windows 自启要做什么（纯函数）。
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum WindowsAutostartPlan {
     /// 注册表已是期望状态
     Keep,
     /// 写（或改写）Run 值，并把任务管理器的 StartupApproved 置为启用（只在用户主动打开自启时）
     Write,
-    /// 只写（或改写）Run 值，StartupApproved 原样保留（启动期对账，IR2-J-06）
+    /// 只写（或改写）Run 值，StartupApproved 原样保留（启动期对账）
     RepairRun,
     /// 删 Run 值（连同 StartupApproved 残留）
     Delete,
 }
 
-/// Windows 自启计划（E1-07）：Run 值必须**逐字**等于带引号的命令
+/// Windows 自启计划：Run 值必须**逐字**等于带引号的命令
 /// （[`portable_autostart_command`]）才算已登记——插件写过的不带引号旧值、换了安装目录后的
 /// 旧路径都会被改写。要开却没有可用命令（exe 路径不合规）时不写半截值。
 ///
-/// 任务管理器里的「已禁用」（IR2-J-06）：启动期对账（[`AutoLaunchSource::Boot`]）只修 Run 值、
+/// 任务管理器里的「已禁用」：启动期对账（[`AutoLaunchSource::Boot`]）只修 Run 值、
 /// 不碰 StartupApproved——用户在任务管理器里禁用之后，下一次手动打开应用不会把它静默改回「已启用」
 /// （旧实现按插件 `is_enabled()` 口径视为未启用、每次启动都重新启用，相对 Electron 版回归）；
 /// 只有用户在设置页主动打开自启（[`AutoLaunchSource::UserToggle`]）才一并置回启用。
@@ -1043,7 +1031,7 @@ pub fn startup_approved_disabled(bytes: &[u8]) -> bool {
     bytes.len() >= 8 && !bytes.iter().rev().take(8).all(|b| *b == 0)
 }
 
-/// Windows 自启（E1-07）：安装版与便携版同一条 winreg 路径，写带引号的当前 exe。
+/// Windows 自启：安装版与便携版同一条 winreg 路径，写带引号的当前 exe。
 #[cfg(windows)]
 fn apply_windows_auto_launch(
     desired: &hm_domain::settings_rules::LoginItemSettings,
@@ -1092,7 +1080,7 @@ fn apply_windows_auto_launch(
             key.set_value(value_name, &command)
                 .map_err(|e| io_error(&e))?;
             if plan == WindowsAutostartPlan::RepairRun {
-                // 启动期对账：任务管理器里的「已禁用」是用户的选择，不改（IR2-J-06）
+                // 启动期对账：任务管理器里的「已禁用」是用户的选择，不改
                 return Ok(());
             }
             // 用户主动打开：任务管理器里禁用过就置回启用（键可能不存在，不存在就不建）。原本禁用着却
@@ -1178,13 +1166,13 @@ pub struct ShellFrameInput {
     lang: String,
     /// 脱敏后的设置分片（按修订号记忆化：命中时只克隆 `Arc`）
     settings: (u64, std::sync::Arc<Value>),
-    /// 状态页健康汇总要读的设置开关（WASM 批 1，`AppState.status`）
+    /// 状态页健康汇总要读的设置开关（`AppState.status`）
     status_flags: hm_domain::status_input::StatusFlags,
-    /// 状态页整页 / 首启引导要读的其余设置（WASM 批 2，`StatusVM.page` / `.onboarding`）
+    /// 状态页整页 / 首启引导要读的其余设置（`StatusVM.page` / `.onboarding`）
     page_settings: hm_domain::status_page::StatusPageSettings,
     /// 安装目录 `client.config` 读改写失败的原文（状态页「日志大小上限」一行，不进 `hs`）
     client_config_error: Option<hm_core::types::HostErrorVM>,
-    /// 悬浮层阶段机要读的设置开关（WASM 批 4 O-00，`AppState.overlay`）
+    /// 悬浮层阶段机要读的设置开关（`AppState.overlay`）
     overlay_flags: hm_core::overlay_vm::OverlayFlags,
 }
 
@@ -1221,12 +1209,12 @@ pub(crate) use crate::settings_state::overlay_flags_of;
 /// 数据面（`cardsDb` / `cloud` / `metaStats` 三片 / 两个 revision / `hs` 里的竞技场与
 /// 落库队列字段）由 [`crate::stores::Stores`] 提供，全部**按版本号记忆化**。
 ///
-/// 分片直接带 revision 出来（AR-06 / C1-08）：`metaStats` / `metaStatsSources` / `cloud` 用存储层
+/// 分片直接带 revision 出来：`metaStats` / `metaStatsSources` / `cloud` 用存储层
 /// 记忆化的版本号（键没变 → 同一个 `Arc<Value>`），`settings` 用 `SettingsStore` 的修订号
 /// （脱敏副本按修订号记忆化）、`bgPool` 用引擎的池身份、`metaStatsSample` 用布尔值本身——
 /// 都不再每帧克隆 + 序列化取指纹。热帧里不再夹着分片，广播时不必再拆一次。
 ///
-/// 热帧**只序列化一次**（C1-08）：数据面按字段叠进同一份类型化 `AppState`，
+/// 热帧**只序列化一次**：数据面按字段叠进同一份类型化 `AppState`，
 /// 由 [`crate::state::hot_frame_body`] 直接写成 JSON。S5 起这一步连 `Ctx` 锁都不持。
 /// 只给部分窗口的字段（`scoped_fields`）单独序列化后按受众拼回（r10-gaps-b 按窗口裁剪）：
 /// `hot_json` 是全量，`views` 是各受众收的裁剪版（悬浮层 / 面板、没声明受众的主窗，以及声明了主窗投影的 hm-ui 主窗——
@@ -1253,10 +1241,10 @@ pub fn compose_frame(
         client_table,
         ..
     } = engine;
-    // 构筑云统计的入参就取这一份快照（C1-05；叠查表 / 脱敏之前取，与引擎口径逐字段相同）
+    // 构筑云统计的入参就取这一份快照（叠查表 / 脱敏之前取，与引擎口径逐字段相同）
     // 存储与云端只能在锁外读，于是锁外整片取好、这里按键叠（TS 在 `buildState` 里就地读 store）
     attach_store_lookups(&mut snapshot, &data.lookups);
-    // 对手传说组提示（WP-4D，F1-06 c）：本机表锁外取好，卡名取引擎手上的不可变卡库快照
+    // 对手传说组提示：本机表锁外取好，卡名取引擎手上的不可变卡库快照
     // （WP-2B 适配：compose_frame 在锁外、拿不到 Ctx，卡库随 EngineFrameInput 在引擎锁内采集）
     attach_arena_package_hints(&mut snapshot, &data.arena_packages, cards.as_deref());
     // 出口脱敏必须是这一层的最后一步：oppMmr / playerName 刚在上一行叠上去（TS main.ts 同序）
@@ -1273,14 +1261,14 @@ pub fn compose_frame(
     let bg_pool_shard = bg_pool_shard.unwrap_or_else(|| {
         ShardValue::by_content(serde_json::to_value(&bg_pool).expect("BgPoolVM 是契约结构体"))
     });
-    // `hs` / `cardsDb` 由契约类型序列化（C1-01）：字段集就是 `HsVM` / `CardsDbVM` 的字段集
+    // `hs` / `cardsDb` 由契约类型序列化：字段集就是 `HsVM` / `CardsDbVM` 的字段集
     snapshot.hs = shell.hs;
     // 数据面
     snapshot.cards_db = data.cards_db.clone();
     snapshot.matches_revision = data.matches_revision;
     snapshot.arena_revision = data.arena_revision;
     snapshot.lang = shell.lang;
-    // WASM 批 1：主窗壳的宿主 VM（健康汇总 / 竞技场上下文）与 `game.isArena`，读的都是本帧已叠好的字段
+    // 主窗壳的宿主 VM（健康汇总 / 竞技场上下文）与 `game.isArena`，读的都是本帧已叠好的字段
     attach_shell_vm(
         &mut snapshot,
         shell.status_flags,
@@ -1288,11 +1276,11 @@ pub fn compose_frame(
         shell.client_config_error.as_ref(),
         data,
     );
-    // WASM 批 4 O-00：悬浮层阶段机（场景 / 阶段标记 / 面板显隐 / 自动展开），读本帧已叠好的 `hs` / 对局态
+    // 悬浮层阶段机（场景 / 阶段标记 / 面板显隐 / 自动展开），读本帧已叠好的 `hs` / 对局态
     attach_overlay_vm(&mut snapshot, shell.overlay_flags, client_table);
-    // WASM 批 4 O-04：留牌贴牌舞台的逐格评分（门在上一步的 `overlay.panels.mulliganStage`），读 metaStats 分片
+    // 留牌贴牌舞台的逐格评分（门在上一步的 `overlay.panels.mulliganStage`），读 metaStats 分片
     attach_mulligan_stage(&mut snapshot, data);
-    // WASM 批 4（O-03）：悬浮层计数徽章，读本帧 `counters` / `game` / `opp` / `deck` 与下发的那份设置分片
+    // 悬浮层计数徽章，读本帧 `counters` / `game` / `opp` / `deck` 与下发的那份设置分片
     attach_counter_badges(
         &mut snapshot,
         &shell.settings.1,
@@ -1301,15 +1289,15 @@ pub fn compose_frame(
         &unknown_counters,
         &unreachable_counters,
     );
-    // WASM 批 5（O-06）：竞技场选秀悬浮层的展示投影，读本帧 `hs` 的三选一 / 重抽 / 侧车与设置分片里的两个开关
+    // 竞技场选秀悬浮层的展示投影，读本帧 `hs` 的三选一 / 重抽 / 侧车与设置分片里的两个开关
     attach_arena_draft(&mut snapshot, &shell.settings.1);
-    // WASM 批 4（O-02）：原型云端胜率（`opp.archetype.cloudWr`）与对手面板 VM——读脱敏之后的对手名、本帧
+    // 原型云端胜率（`opp.archetype.cloudWr`）与对手面板 VM——读脱敏之后的对手名、本帧
     // `opp` / `secrets` / `game`、云统计分片与下发的那份设置分片
     attach_opp_panel(&mut snapshot, &shell.settings.1, &data.cloud.value);
-    // WASM 批 4（O-01）：构筑·卡组面板的逐行口径与面板级 VM，读本帧 `deck` / `opp` / `game` / `hs` / `session`、
+    // 构筑·卡组面板的逐行口径与面板级 VM，读本帧 `deck` / `opp` / `game` / `hs` / `session`、
     // 下发的设置分片与 meta / 云统计分片原值
     attach_deck_panel(&mut snapshot, &shell.settings.1, data);
-    // WASM 批 5（O-05）：战棋面板，读本帧已叠好云端 / 榜单并已脱敏的 `bg`、引擎带出的随从池（直接构造的输入退回
+    // 战棋面板，读本帧已叠好云端 / 榜单并已脱敏的 `bg`、引擎带出的随从池（直接构造的输入退回
     // `snapshot.bg_pool`）与本局置顶、下发的那份设置分片
     attach_bg_panel(
         &mut snapshot,
@@ -1317,17 +1305,17 @@ pub fn compose_frame(
         &bg_session_pins,
         &shell.settings.1,
     );
-    // 只给部分窗口的字段先摘下（r10-gaps-b）：其余字段照旧只序列化一次，再按受众拼回
+    // 只给部分窗口的字段先摘下：其余字段照旧只序列化一次，再按受众拼回
     let scoped = scoped_fields(&mut snapshot);
-    // seq 不进热帧（去重指纹要剥掉它），i18n 字典另走 `i18n` 事件（M-04）：`hot_frame_body` 跳过。顺手记下各顶层字段的
-    // 区间：只收部分顶层键的受众（声明了主窗投影的 hm-ui 主窗，r14-frame-keys）按区间挑字段，不再序列化一遍
+    // seq 不进热帧（去重指纹要剥掉它），i18n 字典另走 `i18n` 事件：`hot_frame_body` 跳过。顺手记下各顶层字段的
+    // 区间：只收部分顶层键的受众（声明了主窗投影的 hm-ui 主窗）按区间挑字段，不再序列化一遍
     let body = crate::state::hot_frame_body(&snapshot).unwrap_or_else(|e| {
         tracing::warn!("[broadcast] 热帧序列化失败：{e}");
         crate::state::HotBody::empty()
     });
     let hot = crate::state::assemble_scoped(&body, &scoped);
     let (settings_rev, settings) = shell.settings;
-    // WASM 批 3（M-08）：皮肤 VM 随设置一起是低频分片，按皮肤输入指纹记忆化（皮肤键没变不重算、不重发）；
+    // 皮肤 VM 随设置一起是低频分片，按皮肤输入指纹记忆化（皮肤键没变不重算、不重发）；
     // P3-4：设置分片没换（同修订号、同一个 Arc）时连指纹都不算
     let skin_shard = data.skin.shard(settings_rev, &settings);
     crate::state::StateFrame::new(
@@ -1368,23 +1356,23 @@ struct OverlayStatus<'a> {
     arena_context: bool,
 }
 
-/// 只发给部分窗口的顶层字段（r10-gaps-b，按窗口裁剪；见 [`crate::state`] 模块头「按窗口裁剪」）：从快照上摘下、
+/// 只发给部分窗口的顶层字段（按窗口裁剪；见 [`crate::state`] 模块头「按窗口裁剪」）：从快照上摘下、
 /// 单独序列化，由 [`crate::state::assemble_scoped`] 按受众拼回热帧（按这里的顺序追加在末尾——与 `AppState` 末尾的
 /// 字段序一致）。全量热帧（`get-state` / 事件回落 / 去重指纹）是各受众字段的并集；经每窗 Channel 收流的窗口只收
 /// 自己那份。两类对称：
 ///
-/// - 主窗专属：`status.page` / `status.onboarding`（状态页整页 + 首启引导，每帧 3–6 KB，w2-host-status 报告 §6）——
+/// - 主窗专属：`status.page` / `status.onboarding`（状态页整页 + 首启引导，每帧 3–6 KB）——
 ///   悬浮层 / 独立面板的 `status` 只留 `health` / `arenaContext`；
 /// - 悬浮层类专属（[`crate::state::ScopedField::overlay_only`]，主窗整键不带）：`overlay`（w4-host-overlay 的
-///   `OverlayVM`）、`arenaDraft`（w5-host-arena 的 `ArenaDraftVM`，只在选秀界面帧里有值）。批 4 的 `counterBadges`（w4-host-badges，挂 `AppState` 末尾）合并时照 `overlay` 加一行：
+///   `OverlayVM`）、`arenaDraft`（w5-host-arena 的 `ArenaDraftVM`，只在选秀界面帧里有值）。批 4 的 `counterBadges`（挂 `AppState` 末尾）合并时照 `overlay` 加一行：
 ///   `ScopedField::overlay_only("counterBadges", snapshot.counter_badges.take().map(|v| scoped_json("counterBadges", &v)))`。
-///   批 4 O-02 的 `oppPanel`（w4-host-opppanel，对手面板）同此——主窗不画对手面板；`opp.archetype.cloudWr` 在 `opp`
+///   批 4 O-02 的 `oppPanel`（对手面板）同此——主窗不画对手面板；`opp.archetype.cloudWr` 在 `opp`
 ///   里，各窗口都收。
 ///   批 4 O-01 的 `deckPanel`（w4-host-deckpanel：卡组面板告警行 / 底栏胶囊）同此。逐行口径挂在 `deck` / `opp` 里，
 ///   不裁剪（主窗卡组页也读 `deck`）。
-///   批 5 的 `bgPanel`（w5-host-bg，O-05 战棋面板）同样一行；它只在有战棋 VM 的帧里有。
+///   批 5 的 `bgPanel`（O-05 战棋面板）同样一行；它只在有战棋 VM 的帧里有。
 ///
-/// 声明了主窗投影的订阅（[`crate::state::FrameAudience::MainProjection`]，hm-ui 主窗包；r14-frame-keys）不靠这里逐键登记：
+/// 声明了主窗投影的订阅（[`crate::state::FrameAudience::MainProjection`]，hm-ui 主窗包）不靠这里逐键登记：
 /// 它只收 `hm_contract::ipc::MAIN_PROJECTION_KEYS` 里的顶层键，这里的悬浮层类字段与热帧主体里的对局态 7 键（`secrets` /
 /// `grave` / `board` / `counters` / `effects` / `discover` / `bg`）一并不收，`status` 收整份（同主窗）。主窗订阅没声明受众时
 /// 收 [`crate::state::FrameAudience::Main`] 这一份。
@@ -1426,7 +1414,7 @@ fn scoped_fields(snapshot: &mut hm_core::types::AppState) -> Vec<crate::state::S
             .take()
             .map(|vm| scoped_json("overlay", &vm)),
     ));
-    // 悬浮层计数徽章（w4-host-badges，O-03）同属悬浮层类：主窗帧不带
+    // 悬浮层计数徽章同属悬浮层类：主窗帧不带
     out.push(ScopedField::overlay_only(
         "counterBadges",
         snapshot
@@ -1434,7 +1422,7 @@ fn scoped_fields(snapshot: &mut hm_core::types::AppState) -> Vec<crate::state::S
             .take()
             .map(|badges| scoped_json("counterBadges", &badges)),
     ));
-    // 竞技场选秀悬浮层（w5-host-arena，O-06）同属悬浮层类：舞台与独立竞技场窗读，主窗帧不带
+    // 竞技场选秀悬浮层同属悬浮层类：舞台与独立竞技场窗读，主窗帧不带
     out.push(ScopedField::overlay_only(
         "arenaDraft",
         snapshot
@@ -1442,7 +1430,7 @@ fn scoped_fields(snapshot: &mut hm_core::types::AppState) -> Vec<crate::state::S
             .take()
             .map(|vm| scoped_json("arenaDraft", &vm)),
     ));
-    // 对手面板（w4-host-opppanel，O-02）同属悬浮层类：主窗不画对手面板
+    // 对手面板同属悬浮层类：主窗不画对手面板
     out.push(ScopedField::overlay_only(
         "oppPanel",
         snapshot
@@ -1450,7 +1438,7 @@ fn scoped_fields(snapshot: &mut hm_core::types::AppState) -> Vec<crate::state::S
             .take()
             .map(|panel| scoped_json("oppPanel", &panel)),
     ));
-    // 构筑·卡组面板的面板级 VM（w4-host-deckpanel，O-01：告警行 / 底栏胶囊）同属悬浮层类：主窗帧不带
+    // 构筑·卡组面板的面板级 VM（告警行 / 底栏胶囊）同属悬浮层类：主窗帧不带
     out.push(ScopedField::overlay_only(
         "deckPanel",
         snapshot
@@ -1458,7 +1446,7 @@ fn scoped_fields(snapshot: &mut hm_core::types::AppState) -> Vec<crate::state::S
             .take()
             .map(|vm| scoped_json("deckPanel", &vm)),
     ));
-    // 战棋面板（w5-host-bg，O-05）同属悬浮层类：主窗帧不带；非战棋局本帧没有这个键
+    // 战棋面板同属悬浮层类：主窗帧不带；非战棋局本帧没有这个键
     out.push(ScopedField::overlay_only(
         "bgPanel",
         snapshot
@@ -1469,12 +1457,12 @@ fn scoped_fields(snapshot: &mut hm_core::types::AppState) -> Vec<crate::state::S
     out
 }
 
-/// 主窗壳的宿主 VM（WASM 批 1）：`status`（状态页健康汇总 + 竞技场上下文，[`hm_domain::status`]）与
+/// 主窗壳的宿主 VM：`status`（状态页健康汇总 + 竞技场上下文，[`hm_domain::status`]）与
 /// `game.isArena`。纯计算：`hs` / `cardsDb` / `game` 取本帧快照，`cloud` 两项读云统计分片原值
 /// （TS 读 `state.cloud?.degraded` / `archetypesStale`，关着时分片是 `null`），「活动集里有竞技场局」
 /// 读锁外查表面的战绩投影。
 ///
-/// WASM 批 2：同一次还给出状态页整页（`status.page`）与首启引导（`status.onboarding`）——额外读设置里那几项
+/// 同一次还给出状态页整页（`status.page`）与首启引导（`status.onboarding`）——额外读设置里那几项
 /// （`page_settings`，壳层段在 `Ctx` 锁内抄好）、本帧的 `session` 与云统计分片的 `archetypesPatch`。全部是本帧
 /// 已有字段的纯函数（不读时钟），内容不变时热帧去重照常生效。`client.config` 的失败原文同样由壳层段抄好，只进
 /// 状态页那一行。
@@ -1513,7 +1501,7 @@ fn attach_shell_vm(
     snapshot.status = Some(status);
 }
 
-/// 悬浮层阶段机（WASM 批 4 O-00，[`hm_core::overlay_vm`]）：`AppState.overlay`。纯计算，读本帧已叠好的
+/// 悬浮层阶段机（[`hm_core::overlay_vm`]）：`AppState.overlay`。纯计算，读本帧已叠好的
 /// `hs`（场景 / 三选一 / SetDraftMode）、`game` / `deck` / `opp` / `bg`、引擎带出的客户端牌桌状态与壳层段抄好的
 /// 设置开关；不读时钟，内容不变时热帧去重照常生效。
 ///
@@ -1550,11 +1538,11 @@ fn attach_overlay_vm(
 /// 留牌舞台整排无留牌率诊断（真机缺陷 #9）上次记过的候选（同一组只记一次）。
 static LAST_MULLIGAN_MISS: std::sync::Mutex<String> = std::sync::Mutex::new(String::new());
 
-/// 留牌贴牌舞台的逐格评分（WASM 批 4 O-04，[`hm_core::overlay_stage::mulligan_stage_vm`]）：`AppState.overlay.mulligan`。
+/// 留牌贴牌舞台的逐格评分（[`hm_core::overlay_stage::mulligan_stage_vm`]）：`AppState.overlay.mulligan`。
 ///
 /// 只在 `overlay.panels.mulliganStage` 为真时给（门由 [`attach_overlay_vm`] 判好，这里不重判）。评分读的是下发给渲染层的
 /// 同一组分片——`metaStats` / `metaStatsSources` / `metaStatsSample` 与云统计分片的 `constructed`（`aggregate` 定可信，
-/// 整段给「留牌一句」的来源句，r14；TS `mulliganAdvice` 读的就是这几项）——所以要在数据面到手之后叠，不能放进对局态
+/// 整段给「留牌一句」的来源句，TS `mulliganAdvice` 读的就是这几项）——所以要在数据面到手之后叠，不能放进对局态
 /// VM。纯计算、不读时钟。
 fn attach_mulligan_stage(snapshot: &mut hm_core::types::AppState, data: &DataPlane) {
     let Some(overlay) = snapshot.overlay.as_mut() else {
@@ -1621,10 +1609,10 @@ fn attach_mulligan_stage(snapshot: &mut hm_core::types::AppState, data: &DataPla
     *last = key;
 }
 
-/// 悬浮层计数徽章（WASM 批 4，O-03；[`hm_core::counters::badges`]）：`AppState.counterBadges`，宿主每帧恒给
+/// 悬浮层计数徽章（[`hm_core::counters::badges`]）：`AppState.counterBadges`，宿主每帧恒给
 /// （计数器模块关着 / 本帧没有 `counters` 时为空表）。纯计算，读本帧已叠好的 `counters` / `game` / `opp` / `deck`
 /// 与下发给渲染层的那份脱敏设置分片（`showCounters` / `counterModes` / `clickThroughLocked` 都不是密钥），
-/// 以及引擎锁内带出的两侧「施放结果丢失」、本局历史缺口（复审 H-152）与「不知道」的计数（复审 H-151；快照里都没有）；
+/// 以及引擎锁内带出的两侧「施放结果丢失」、本局历史缺口与「不知道」的计数（快照里都没有）；
 /// 另有自动档按本局模式的可用卡池收起的计数（`Tracker::unreachable_counters`，快照里同样没有）；
 /// 不读时钟，内容不变时热帧去重照常生效。渲染层的「+N」展开态是窗口里的会话记忆，不进宿主。
 fn attach_counter_badges(
@@ -1647,7 +1635,7 @@ fn attach_counter_badges(
     snapshot.counter_badges = Some(badges);
 }
 
-/// 竞技场选秀悬浮层（WASM 批 5，O-06；[`hm_data::arena::draft_view`]）：`AppState.arenaDraft`。只在选秀界面进行中且
+/// 竞技场选秀悬浮层（[`hm_data::arena::draft_view`]）：`AppState.arenaDraft`。只在选秀界面进行中且
 /// 不在对局时给（与 [`attach_overlay_vm`] 的 `arena_draft_ui` 同一判定，即 `overlay.panels.arenaStage` / `solo.arena`
 /// 为真的那些帧），其余帧缺省。纯计算：读本帧 `hs.arenaOffer` / `hs.arenaRedraft` / `hs.memReader` 与下发给渲染层的
 /// 那份设置分片（`memoryReaderEnabled` 按真值判、`cloudStatsEnabled` 只认显式 `false`，同 TS `arena.ts`）；不读时钟，
@@ -1676,7 +1664,7 @@ fn attach_arena_draft(snapshot: &mut hm_core::types::AppState, settings: &Value)
     snapshot.arena_draft = Some(vm);
 }
 
-/// 构筑对手面板（WASM 批 4，O-02；[`hm_core::opp_panel`]）：先给对手原型叠云端环境胜率（`opp.archetype.cloudWr`，
+/// 构筑对手面板（[`hm_core::opp_panel`]）：先给对手原型叠云端环境胜率（`opp.archetype.cloudWr`，
 /// 进热帧、各窗口都收），再算 `AppState.oppPanel`（宿主每帧恒给，只发悬浮层类窗口，见 [`scoped_fields`]）。
 ///
 /// 纯计算，读本帧已叠好的 `opp`（历史交手已叠、对手名已按主播模式脱敏——所以必须在 `mask_opponent_names` 之后）、
@@ -1700,7 +1688,7 @@ fn attach_opp_panel(snapshot: &mut hm_core::types::AppState, settings: &Value, c
     snapshot.opp_panel = Some(panel);
 }
 
-/// 悬浮层构筑·卡组面板（WASM 批 4，O-01；[`hm_core::deck_panel`]）：`deck` / `opp` 的逐行口径（抽牌概率、meta 胜率、
+/// 悬浮层构筑·卡组面板（[`hm_core::deck_panel`]）：`deck` / `opp` 的逐行口径（抽牌概率、meta 胜率、
 /// 联动、显示已抽过滤与灰显、牌库已知牌与手牌标签）与 `AppState.deckPanel`（告警行、底栏胶囊；宿主每帧恒给）。
 ///
 /// 纯计算、锁外：设置读下发给渲染层的那份脱敏分片（四项开关都不是密钥）；meta 胜率按卡 id 在 `metaStats` /
@@ -1721,7 +1709,7 @@ fn attach_deck_panel(snapshot: &mut hm_core::types::AppState, settings: &Value, 
     );
 }
 
-/// 战棋面板（WASM 批 5，O-05；[`hm_core::bg::panel`]）：`AppState.bgPanel`，本帧有战棋 VM 时给（只发悬浮层类窗口）。
+/// 战棋面板（[`hm_core::bg::panel`]）：`AppState.bgPanel`，本帧有战棋 VM 时给（只发悬浮层类窗口）。
 /// 读本帧已叠好云端场均 / 英雄候选 / 对手 MMR 并已脱敏的 `bg`、随从池、`session` / `game`、宿主内存里的本局置顶，以及
 /// 下发给渲染层的那份脱敏设置分片（置顶三键 / 云统计开关 / 切片 / 今日会话开关都不是密钥）。纯计算、不读时钟，内容不变时
 /// 热帧去重照常生效；渲染层的折叠 / 展开 / 种族筛选是窗口里的视图状态，不进宿主。
@@ -1743,14 +1731,14 @@ fn attach_bg_panel(
             game_type: snapshot.game.game_type.as_deref(),
             session_pins,
             settings: &settings,
-            // IR-F-07：告警行读叠好的 `game` / `hs`（`attach_shell_vm` 之后才有 `hs.logIngestError`）
+            // 告警行读叠好的 `game` / `hs`（`attach_shell_vm` 之后才有 `hs.logIngestError`）
             ingest: IngestAlertFlags::of(&snapshot.game, &snapshot.hs),
         })
     });
     snapshot.bg_panel = panel;
 }
 
-/// 对手传说组提示（WP-4D，F1-06 c）：竞技场对局里按本机「传说 → 组卡」表叠 `opp.arenaPackageHints`。
+/// 对手传说组提示：竞技场对局里按本机「传说 → 组卡」表叠 `opp.arenaPackageHints`。
 ///
 /// 判定是 hm-data 的纯函数 [`hm_data::arena::packages::arena_package_hints`]；这里只取对手打出过的牌、
 /// 查卡面。非竞技场对局 / 表为空 / 没有命中时不填（缺省）。
@@ -1790,7 +1778,7 @@ fn attach_arena_package_hints(
 
 /// 一帧里的数据面快照（在 `Ctx` 锁**之外**算好再传进 [`ShellFrameInput::collect`] / [`compose_frame`]）。
 ///
-/// 进 `hs` / `cardsDb` 的字段一律是契约类型（C1-01）：[`build_hs_vm_with`] 按结构体字面量逐字段
+/// 进 `hs` / `cardsDb` 的字段一律是契约类型：[`build_hs_vm_with`] 按结构体字面量逐字段
 /// 填 `HsVM`，漏一个字段编译不过；手拼 `Map` 时代那种「数据面没带、帧里静默缺键」不再可能。
 #[derive(Debug, Clone, Default)]
 pub struct DataPlane {
@@ -1831,25 +1819,24 @@ pub struct DataPlane {
     pub update_source_configured: bool,
     /// 四个存储的存档问题（设置那一份由 [`build_hs_vm_with`] 自己加）
     pub store_issues: Vec<hm_core::types::StoreIssue>,
-    /// `hs.loopHealth`（AR-05；住在 `AppContext` 上而不在 `Ctx` 里，所以随数据面带进锁内）
+    /// `hs.loopHealth`（住在 `AppContext` 上而不在 `Ctx` 里，所以随数据面带进锁内）
     pub loop_health: hm_core::types::LoopHealthVM,
-    /// 壳层状态：三个集成的状态 + 独立卡组面板存活（C1-01 / C2-02）
+    /// 壳层状态：三个集成的状态 + 独立卡组面板存活
     pub shell: crate::context::ShellPlane,
-    /// `hs.restoreNotice`：本次启动「从备份恢复」的换入结论（B4-08，首帧 toast）
+    /// `hs.restoreNotice`：本次启动「从备份恢复」的换入结论（首帧 toast）
     pub restore_notice: Option<hm_core::types::RestoreNoticeVM>,
     /// 锁外取好的查表面（卡组战绩 / 重逢战绩 / 发现胜率 / 战棋云端英雄 / 官方榜）
     pub lookups: std::sync::Arc<StoreLookups>,
-    /// 侧车牌集帧计数的已发布快照（`hs.memReader.arenaDeckFrameStats`，CR-28）。
+    /// 侧车牌集帧计数的已发布快照（`hs.memReader.arenaDeckFrameStats`）。
     ///
-    /// C1-10：原先 `build_hs_vm` 在 `Ctx` 锁内去取进程级 static 的锁；现在住在
+    /// 原先 `build_hs_vm` 在 `Ctx` 锁内去取进程级 static 的锁；现在住在
     /// [`crate::stores::Stores`] 里、随数据面在锁外取。
     pub arena_deck_frame_stats: Option<crate::arena_mem_deck::ArenaDeckFrameStats>,
-    // ── WP-4D（F1-06） ──
     /// `hs.arenaRedraft`：地下竞技场输后重抽的整副排序
     pub arena_redraft: Option<hm_core::types::ArenaRedraftVM>,
     /// 本机「传说 → 组卡」表的查表索引（`opp.arenaPackageHints` 的数据源）
     pub arena_packages: std::sync::Arc<hm_data::arena::packages::ArenaPackageIndex>,
-    /// `hs.netHealth`（WP-4F / F1-08：离线快照模式 / 国服官网卡库兜底不可用）
+    /// `hs.netHealth`（离线快照模式 / 国服官网卡库兜底不可用）
     pub net_health: Option<hm_core::types::NetHealthVM>,
     /// 皮肤分片的记忆化（[`AppContext::skin_shards`]）：[`compose_frame`] 按本帧的设置分片取 `skin` 分片
     pub skin: std::sync::Arc<crate::skin_vm::SkinShardCache>,
@@ -1863,7 +1850,7 @@ impl DataPlane {
     pub fn collect(ctx: &AppContext, engine: &EngineFrameInput) -> Self {
         let cloud_input = ctx.read_settings(|c| crate::stores::CloudShardInput::of(&c.settings));
         let cloud_enabled = cloud_input.enabled;
-        // 竞技场对局：metaStats 叠当前模式 + 职业的竞技场胜率（C2-04）
+        // 竞技场对局：metaStats 叠当前模式 + 职业的竞技场胜率
         let arena_meta = hm_data::arena::runs::arena_mode_from_game_type(
             engine.snapshot.game.game_type.as_deref(),
         )
@@ -1928,15 +1915,15 @@ impl DataPlane {
     }
 }
 
-// 独立卡组面板的存活记账（C2-02）已搬到 `crate::windows::note_extra_deck_window`（WP-2C W4 / P4-3：
+// 独立卡组面板的存活记账已搬到 `crate::windows::note_extra_deck_window`（WP-2C W4 / P4-3：
 // windows 的 `Destroyed` 回调不再向上引用 app）。
 
-/// `AppState.hs`（状态页的数据源，类型化 `HsVM`，C1-01）：`Ctx` 的壳层字段、引擎那四项（锁外先取好）
+/// `AppState.hs`（状态页的数据源，类型化 `HsVM`）：`Ctx` 的壳层字段、引擎那四项（锁外先取好）
 /// 与数据面合成。
 ///
 /// 在 `Ctx` 锁内调，引擎那四项由调用方在引擎锁内先取好（[`EngineHsInput::collect`]，不得在 `Ctx` 锁内取）：
 /// 生产两个调用点 [`ShellFrameInput::collect`]（帧）与诊断快照都是这个顺序。原先经 `c.tracker` 现取引擎的
-/// 迁移期适配 `build_hs_vm` 已删（NEW-integ-04 = IR2-A-08-r1）。
+/// 迁移期适配 `build_hs_vm` 已删。
 ///
 /// **结构体字面量逐字段写全、不用 `..Default::default()`**：`HsVM` 新增字段时这里编译不过，
 /// 逼着装配方想清楚它从哪来——TD-01 那次 9 个字段就是在手拼 `Map` 上静默丢掉的。
@@ -1979,7 +1966,7 @@ pub fn build_hs_vm_with(
             .log_ingest_error
             .clone()
             .or_else(|| c.log_ingest_error.clone()),
-        // 常驻循环健康度（AR-05）：状态页据 restarts 露出「追踪线程已重启 N 次」
+        // 常驻循环健康度：状态页据 restarts 露出「追踪线程已重启 N 次」
         loop_health: Some(data.loop_health.clone()),
         update_available: c.update_available.clone(),
         update_check_error: c.update_check_error.clone(),
@@ -2015,20 +2002,20 @@ pub fn build_hs_vm_with(
         arena_draft_mode: data.arena_draft_mode.clone(),
         card_sets_degraded: data.card_sets_degraded.then_some(true),
         catchup: engine.catchup.clone(),
-        // F2-01：炉石在跑却没有输出对局日志
+        // 炉石在跑却没有输出对局日志
         logs_silent: c.onboard.hs_logs_silent.then_some(true),
-        // F2-05：设置里的自定义安装目录没被采用的原因码
+        // 设置里的自定义安装目录没被采用的原因码
         hs_path_rejected: c.onboard.hs_path_reject.map(|r| r.code().into()),
-        // B4-08：本次启动「从备份恢复」的换入结论（渲染层首帧 toast 一次）
+        // 本次启动「从备份恢复」的换入结论（渲染层首帧 toast 一次）
         restore_notice: data.restore_notice.clone(),
-        // WP-4D（F1-06 b）：地下竞技场输后重抽的整副排序
+        // 地下竞技场输后重抽的整副排序
         arena_redraft: data.arena_redraft.clone(),
-        // WP-4F / F1-08：离线快照模式 / 国服官网卡库兜底不可用（状态页「网络」行）
+        // 离线快照模式 / 国服官网卡库兜底不可用（状态页「网络」行）
         net_health: data.net_health.clone(),
-        // IR-E-05：日志摄入故障的结构化形态（渲染层按 i18n 拼句，诊断串只进悬停）
+        // 日志摄入故障的结构化形态（渲染层按 i18n 拼句，诊断串只进悬停）
         log_ingest_issues: (!engine.log_ingest_issues.is_empty())
             .then(|| engine.log_ingest_issues.clone()),
-        // IR-E-08：注册失败的全部热键（设置页挂到各自那一行）
+        // 注册失败的全部热键（设置页挂到各自那一行）
         hotkey_register_failures: (!c.hotkey_register_failures.is_empty())
             .then(|| c.hotkey_register_failures.clone()),
     }
@@ -2036,7 +2023,7 @@ pub fn build_hs_vm_with(
 
 /* ─────────────────────────────── 广播 ─────────────────────────────── */
 
-// 投递 / 分发 / 去抖广播 / 设置合并写在 `crate::bus`（WP-2C 切法 B1，P2-2；W3 收尾：调用方已直引，
+// 投递 / 分发 / 去抖广播 / 设置合并写在 `crate::bus`（WP-2C 切法 B1，W3 收尾：调用方已直引，
 // 这里只是本模块自用的 `use`）。建帧（`serial_frame`）与 flush 之后的上层副作用仍在本模块，经 [`install_bus_hooks`] 挂到总线上。
 use crate::bus::{broadcast, dispatch_via, SerialFrame};
 
@@ -2074,7 +2061,7 @@ fn after_flush_now(app: &AppHandle, ctx: &AppContext) {
 /// 串行构建一帧（AR-14 / C1-13 / S5）。
 ///
 /// 0. 取锁**之前**先把按版本号记忆化的两份重视图（竞技场轮次视图、查表面）建好
-///    （[`crate::stores::Stores::prewarm_frame_memos`]，IR2-H-01 / H-06）：版本号刚跳时的 O(轮次) /
+///    （[`crate::stores::Stores::prewarm_frame_memos`]）：版本号刚跳时的 O(轮次) /
 ///    O(活动集) 重建不再占着广播锁——早先 `get-state`、`renderer-ready` 补发与其它广播全排在它后面；
 /// 1. 取广播锁——所有取 `seq` 的路径都在这把锁上排队；
 /// 2. 克隆 actor 发布的完整对局快照（[`EngineFrameInput::collect`]），不等待引擎计算；
@@ -2087,7 +2074,7 @@ fn after_flush_now(app: &AppHandle, ctx: &AppContext) {
 /// 引擎发布槽与 `Ctx` 是依次取的、不嵌套；两步都在广播锁内，所以 seq 的先后 = 采快照的先后 =
 /// 投递的先后：seq 更大的帧，引擎修订号不会更小（`wiring_tests` 并发压测断言）。
 ///
-/// 数据面必须在广播锁**之内**采（C1-13）：早先放在取锁之前，两次并发构建时先采数据的
+/// 数据面必须在广播锁**之内**采：早先放在取锁之前，两次并发构建时先采数据的
 /// 那一次可能后拿到锁、拿到更大的 seq——「新 seq 带旧数据面」（更旧的 `matchesRevision` /
 /// `arenaRevision` / `hs.pendingMatchWrites`），渲染层按 revision 变化触发的重拉多跑一轮。
 ///
@@ -2124,7 +2111,7 @@ pub fn serial_frame(ctx: &AppContext, want_dict: bool) -> SerialFrame<'_> {
     }
 }
 
-/// 在广播锁外预热按版本号记忆化的重视图（IR2-H-01 / H-06）；命中时只是比一次键。
+/// 在广播锁外预热按版本号记忆化的重视图；命中时只是比一次键。
 ///
 /// **不得在广播锁 / 存储锁 / `Ctx` 锁内调**（里头要进 `Ctx` 读开关、再取存储锁构建）。
 pub fn prewarm_frame_memos(ctx: &AppContext) {
@@ -2132,9 +2119,9 @@ pub fn prewarm_frame_memos(ctx: &AppContext) {
     ctx.stores().prewarm_frame_memos(cloud_enabled);
 }
 
-/// `get-state` 的完整快照（含 i18n 字典），经同一条串行路径（AR-14）。
+/// `get-state` 的完整快照（含 i18n 字典），经同一条串行路径。
 ///
-/// 不再按窗口记账（D-4）：字典随快照给出，之后的换语言由全局 `i18n` 事件补上。
+/// 不再按窗口记账：字典随快照给出，之后的换语言由全局 `i18n` 事件补上。
 ///
 /// 全量：同 [`state_snapshot_for`] 的 [`crate::state::FrameAudience::Main`]，即没声明受众的 `get-state`。
 #[must_use]
@@ -2142,7 +2129,7 @@ pub fn state_snapshot(ctx: &AppContext) -> Value {
     state_snapshot_for(ctx, crate::state::FrameAudience::Main)
 }
 
-/// 按受众出的 `get-state` 快照（r14-getstate-audience）：热帧与分片按
+/// 按受众出的 `get-state` 快照：热帧与分片按
 /// [`crate::state::StateFrame::to_state_map_for`] 合回；字典不按受众裁，同状态流。
 ///
 /// 只有主窗投影只带 `MAIN_PROJECTION_KEYS`。其余受众与 [`state_snapshot`] 同字节，`seq` 除外，因为每次取都会前进。
@@ -2157,9 +2144,9 @@ pub fn state_snapshot_for(ctx: &AppContext, audience: crate::state::FrameAudienc
     Value::Object(state)
 }
 
-/// `renderer-ready`：给这一扇窗定向补发完整快照，经同一条串行路径（AR-14）。
+/// `renderer-ready`：给这一扇窗定向补发完整快照，经同一条串行路径。
 ///
-/// 这扇窗订阅了状态流 Channel（w0-channel）就写进它的 Channel，否则走定向事件（[`dispatch_via`]）。
+/// 这扇窗订阅了状态流 Channel 就写进它的 Channel，否则走定向事件（[`dispatch_via`]）。
 pub fn push_renderer_ready(app: &AppHandle, ctx: &AppContext, label: &str) {
     let mut sf = serial_frame(ctx, false);
     let emits = sf.broadcaster.on_renderer_ready(label, &sf.frame, &sf.i18n);
@@ -2178,10 +2165,9 @@ pub fn arena_offer_input(engine: &EngineHsInput) -> crate::stores::ArenaOfferInp
     }
 }
 
-/// 构筑云统计的四项入参（TS `constructedDeckCardIds` / `constructedMulliganSlice` /
-/// `currentConstructedCloudFormat` / `currentConstructedHeroClass`）。
+/// 构筑云统计的四项入参。
 ///
-/// 前三项全在对局引擎里（`keys` 取自本帧快照，C1-05）；`heroClass` 在对局外要回落到当前卡组的
+/// 前三项全在对局引擎里（`keys` 取自本帧快照）；`heroClass` 在对局外要回落到当前卡组的
 /// 英雄 dbfId；查表也使用同一引擎发布的卡库快照。
 fn constructed_cloud_input(
     keys: crate::state::ConstructedCloudKeys,
@@ -2212,9 +2198,9 @@ fn constructed_cloud_input(
     }
 }
 
-/// `inGame` 且 `myTurn` 从 false→true 时提醒（TS `maybeFlashTurn`）。
+/// `inGame` 且 `myTurn` 从 false→true 时提醒。
 ///
-/// 闪哪扇窗（IR2-D-03，[`hm_domain::policy::turn_flash_target`]）：主窗在任务栏上就闪主窗；出厂
+/// 闪哪扇窗（[`hm_domain::policy::turn_flash_target`]）：主窗在任务栏上就闪主窗；出厂
 /// 「关窗 = 收进托盘」时主窗没有任务栏按钮、闪了也看不见，改闪炉石窗口（玩家切回炉石即停）。
 pub fn maybe_flash_turn(app: &AppHandle) {
     let Some(ctx) = app.try_state::<AppContext>() else {
@@ -2262,12 +2248,12 @@ fn hs_window_handle(c: &ShellState) -> Option<isize> {
         .and_then(|h| isize::try_from(h).ok())
 }
 
-/// 炉石进程探测循环（TS `checkHsProcess`）。
+/// 炉石进程探测循环。
 ///
-/// **独立循环，2 s 一拍，不受 `memoryReaderEnabled` 门控**（AR-07）。旧实现 8 s 一拍且取
+/// **独立循环，2 s 一拍，不受 `memoryReaderEnabled` 门控**。旧实现 8 s 一拍且取
 /// 跟窗帧的 `present`，而跟窗被内存读取开关门控 → 关掉内存读取后 `processRunning` 恒假：
 /// OBS 永不开录、状态页显示炉石未运行。现在自己探 pid（阻塞调用进 `spawn_blocking`），
-/// 结果同时写进 `Ctx::hs_pid` 给跟窗采样复用。跟窗同样不受门控（D-19），探 pid 只用进程快照与
+/// 结果同时写进 `Ctx::hs_pid` 给跟窗采样复用。跟窗同样不受门控，探 pid 只用进程快照与
 /// 窗口枚举、不打开游戏进程（[`crate::memory::hearthstone_pid`]）。
 ///
 /// 其它平台不跟进程走（[`crate::hs_path::hs_process_running_from_probe`]），
@@ -2289,7 +2275,7 @@ pub fn spawn_hs_process_check(app: &AppHandle) {
             if ctx.with(|c| c.is_quitting) {
                 return;
             }
-            // 每拍隔离 panic（AR-05）
+            // 每拍隔离 panic
             let tick = ctx
                 .supervisor()
                 .tick_async(
@@ -2311,7 +2297,7 @@ async fn hs_process_check_tick(handle: &AppHandle) {
     let Some(ctx) = handle.try_state::<AppContext>() else {
         return;
     };
-    // 同一个 pid 的创建时间不会变：命中上一拍的就不再开进程句柄（F2-01）
+    // 同一个 pid 的创建时间不会变：命中上一拍的就不再开进程句柄
     let known = ctx.with(|c| c.onboard.hs_launch);
     let probe = tauri::async_runtime::spawn_blocking(move || probe_hs_launch(known)).await;
     let detection_error = probe.is_err();
@@ -2326,8 +2312,8 @@ async fn hs_process_check_tick(handle: &AppHandle) {
         (changed, exited)
     });
     // 文件 IO（log.config 读改写、Logs 目录探测、安装目录候选与 product.db）与跨线程窗口 getter
-    // 整体进阻塞池（IR2-J-08）：断开的映射网络盘上 `exists` 可同步阻塞数十秒，不能占住与穿透轮询 /
-    // 集成共用的 tokio 工作线程。阻塞池里的 panic 原样续抛，交给外层 `tick_async` 记账重启（AR-05）。
+    // 整体进阻塞池：断开的映射网络盘上 `exists` 可同步阻塞数十秒，不能占住与穿透轮询 /
+    // 集成共用的 tokio 工作线程。阻塞池里的 panic 原样续抛，交给外层 `tick_async` 记账重启。
     // `hs_process_io_tick` 要阻塞池凭证作入参：在这个 async 拍体里直接调编译不过
     let io_handle = handle.clone();
     match crate::blocking::spawn(move |pool| hs_process_io_tick(&io_handle, exited, smoke, pool))
@@ -2345,7 +2331,7 @@ async fn hs_process_check_tick(handle: &AppHandle) {
     }
 }
 
-/// 进程探测一拍里的文件 IO 与显示器轮询（阻塞池里，IR2-J-08）；返回是否该广播。
+/// 进程探测一拍里的文件 IO 与显示器轮询（阻塞池里）；返回是否该广播。
 fn hs_process_io_tick(
     handle: &AppHandle,
     exited: bool,
@@ -2368,37 +2354,37 @@ fn hs_process_io_tick(
 
 /// 进程探测一拍里阻塞池那一半的五步（A10：生产接 [`TauriProcessIo`]，接线测试接记录型替身）。
 pub(crate) trait ProcessIoEffects {
-    /// 炉石刚退出：重跑 `log.config` 自检并落账，返回结论是否变了（F2-01）。
+    /// 炉石刚退出：重跑 `log.config` 自检并落账，返回结论是否变了。
     fn rerun_log_config(&self) -> bool;
     /// 静默重探 Logs 目录，返回是否变了。
     fn refresh_logs(&self) -> bool;
-    /// 重算安装目录，返回目录或 F2-05 拒绝原因是否变了（IR-D-07）。
+    /// 重算安装目录，返回目录或 F2-05 拒绝原因是否变了。
     fn refresh_install_dir(&self) -> bool;
     /// 安装目录 `client.config` 的日志大小上限（[`refresh_client_config`]），返回状态页那一行是否变了。
     fn sync_client_config(&self, force: bool) -> bool;
-    /// 显示器增删 / 缩放变化时重新贴合窗口（CR-54）。
+    /// 显示器增删 / 缩放变化时重新贴合窗口。
     fn refit_on_display_change(&self);
 }
 
 /// [`hs_process_io_tick`] 的可测主体；返回是否该广播。
 pub(crate) fn process_io_steps(exited: bool, fx: &impl ProcessIoEffects) -> bool {
     let mut should_broadcast = false;
-    // 炉石退出时会重写 log.config：刚退出就重跑一遍自检，下次启动前把配置补回来（F2-01）
+    // 炉石退出时会重写 log.config：刚退出就重跑一遍自检，下次启动前把配置补回来
     if exited {
         should_broadcast |= fx.rerun_log_config();
     }
     should_broadcast |= fx.refresh_logs();
     // 安装目录：命中给长缓存，未命中按 2 的幂退避（M5）；目录或 F2-05 拒绝原因变了要推帧
-    // （IR-D-07：炉石没开时跟窗 / 内存读取 / watcher 都不广播，不在这里推就到不了设置页）
+    // （炉石没开时跟窗 / 内存读取 / watcher 都不广播，不在这里推就到不了设置页）
     should_broadcast |= fx.refresh_install_dir();
     // client.config 跟着刚算出的安装目录走：目录第一次知道或换了就写；炉石刚退出时与 log.config 自检一起重做
     should_broadcast |= fx.sync_client_config(exited);
-    // 显示器增删 / 缩放变化：Tauri 没有 screen 事件，随这一拍轮询（CR-54）
+    // 显示器增删 / 缩放变化：Tauri 没有 screen 事件，随这一拍轮询
     fx.refit_on_display_change();
     should_broadcast
 }
 
-/// 生产的 [`ProcessIoEffects`]（阻塞池线程上：没有 [`crate::blocking::OnBlockingPool`] 造不出来，IR2-J-08）。
+/// 生产的 [`ProcessIoEffects`]（阻塞池线程上：没有 [`crate::blocking::OnBlockingPool`] 造不出来）。
 struct TauriProcessIo<'a> {
     handle: &'a AppHandle,
     ctx: &'a AppContext,
@@ -2408,7 +2394,7 @@ struct TauriProcessIo<'a> {
 
 impl ProcessIoEffects for TauriProcessIo<'_> {
     fn rerun_log_config(&self) -> bool {
-        // 读改写在 `Ctx` 锁外（C1-06），结论回锁落账
+        // 读改写在 `Ctx` 锁外，结论回锁落账
         let log_config = crate::log_config::run_hs_log_config(self.smoke);
         let now = crate::logging::now_ms();
         self.ctx.with(|c| {
@@ -2449,7 +2435,7 @@ pub(crate) fn note_hs_process_probe(
         c.hs_process_running,
         c.hs_process_detection_error,
     ) || detection_error != c.hs_process_detection_error;
-    // 炉石刚退出：置 OBS「等新对局」闩（CR-51，TS `main.ts:894`）；解闩在 OBS 那一拍
+    // 炉石刚退出：置 OBS「等新对局」闩；解闩在 OBS 那一拍
     c.obs_awaiting_fresh_game_state = crate::integrations::obs::obs_awaiting_fresh_after_probe(
         c.obs_awaiting_fresh_game_state,
         c.hs_process_running,
@@ -2474,7 +2460,7 @@ pub(crate) fn probe_hs_launch(
     (pid, created)
 }
 
-/// 进程探测一拍对首启诊断的影响（F2-01）：刷新炉石快照、重算「需要重启」，返回它是否翻转。
+/// 进程探测一拍对首启诊断的影响：刷新炉石快照、重算「需要重启」，返回它是否翻转。
 pub(crate) fn note_hs_launch(
     c: &mut ShellState,
     pid: Option<u32>,
@@ -2497,7 +2483,7 @@ pub(crate) fn note_hs_launch(
     flipped
 }
 
-/// 「炉石在跑却没有对局日志」一拍（F2-01）：文件探测在锁外做，返回结论是否翻转。
+/// 「炉石在跑却没有对局日志」一拍：文件探测在锁外做，返回结论是否翻转。
 fn refresh_hs_logs_silent(ctx: &AppContext) -> bool {
     let (hs, blocked, logs_dir) = ctx.with(|c| {
         let logs_dir = crate::hs_path::resolve_hs_logs_dir(
@@ -2529,9 +2515,9 @@ fn refresh_hs_logs_silent(ctx: &AppContext) -> bool {
     })
 }
 
-/// 按缓存节奏重解析安装目录（TS `resolveHsDir` + `HsDirCache`）。
+/// 按缓存节奏重解析安装目录。
 ///
-/// 返回安装目录或 F2-05 拒绝原因是否变了（IR-D-07）：变了调用方要广播。
+/// 返回安装目录或 F2-05 拒绝原因是否变了：变了调用方要广播。
 pub(crate) fn refresh_hs_install_dir(app: &AppHandle) -> bool {
     let Some(ctx) = app.try_state::<AppContext>() else {
         return false;
@@ -2541,12 +2527,12 @@ pub(crate) fn refresh_hs_install_dir(app: &AppHandle) -> bool {
 
 /// [`refresh_hs_install_dir`] 的本体：只要上下文（单测直接驱动）。
 pub(crate) fn refresh_hs_install_dir_in(ctx: &AppContext) -> bool {
-    // 进程探测 2 s 一拍已拿到的 pid：候选与 product.db 都落空时反查映像路径（B1-04）
+    // 进程探测 2 s 一拍已拿到的 pid：候选与 product.db 都落空时反查映像路径
     let custom = ctx.read_settings(|c| c.settings.text("hsPath").to_string());
     let pid = ctx.with(|c| c.hs_pid);
     let now = crate::logging::now_ms();
-    // 缓存住在上下文里（AR-15，原函数内 static）。上一拍在持锁探测时 panic 过（监督器已重启循环）：
-    // 恢复并整份重置缓存再算（IR2-J-09：旧实现 `lock() else return false`，此后整会话不再重算）
+    // 缓存住在上下文里（原函数内 static）。上一拍在持锁探测时 panic 过（监督器已重启循环）：
+    // 恢复并整份重置缓存再算（旧实现 `lock() else return false`，此后整会话不再重算）
     let (mut cache, poisoned) = crate::supervise::lock_recover(&ctx.runtime().hs_dir_cache);
     if poisoned {
         tracing::warn!("[hs-path] 安装目录缓存锁曾被 panic 毒化：已恢复并重置缓存");
@@ -2557,13 +2543,13 @@ pub(crate) fn refresh_hs_install_dir_in(ctx: &AppContext) -> bool {
     }
     cache.probed_pid = pid;
     let exists = |p: &str| std::path::Path::new(p).exists();
-    // 自定义路径先过一遍解析（F2-05）：上一级 / 选中 exe 自动纠正，不合格记下原因给设置页，
+    // 自定义路径先过一遍解析：上一级 / 选中 exe 自动纠正，不合格记下原因给设置页，
     // 不再静默跳过、只剩一句「未找到」
     let (custom_dir, reject) = match crate::hs_path::resolve_custom_hs_path(&custom, &exists) {
         Ok(dir) => (dir, None),
         Err(r) => (None, Some(r)),
     };
-    // 静态候选只探本地固定盘（IR2-J-08：空读卡器 / 断开的网络盘上 `exists` 会弹框或阻塞数十秒）
+    // 静态候选只探本地固定盘（空读卡器 / 断开的网络盘上 `exists` 会弹框或阻塞数十秒）
     let candidates = crate::hs_path::hs_install_candidates_on_drives(
         custom_dir.as_deref(),
         crate::hs_path::probe_safe_drives(),
@@ -2603,7 +2589,7 @@ pub(crate) fn refresh_client_config(ctx: &AppContext, smoke: bool, force: bool) 
 
 /* ─────────────────────────────── 退出 ─────────────────────────────── */
 
-/// `RunEvent::ExitRequested`（TS `before-quit` + `window-all-closed`，CR-52 / CR-53）。
+/// `RunEvent::ExitRequested`。
 ///
 /// - 窗口全关（`code == None`）且托盘在、非退出中：拦下，驻留托盘；
 /// - OBS 在跑且还没拦过：拦下、置退出中，锁外等 OBS 收尾（≤ 5.5 s）后清理并以原退出码重发退出；
@@ -2612,7 +2598,7 @@ pub(crate) fn refresh_client_config(ctx: &AppContext, smoke: bool, force: bool) 
 /// 判定与三种去向的接线在 [`handle_exit_request`]（可测）；这里只把 Tauri 的 `ExitRequestApi`
 /// 与真的清理 / OBS 收尾装成 [`ExitEffects`]。
 pub fn on_exit_requested(app: &AppHandle, code: Option<i32>, api: &tauri::ExitRequestApi) {
-    // wp18 S-1：重启链逐段留痕（发起重启 → 事件循环收到退出请求 → 清理各步 → 清理完成）
+    // 重启链逐段留痕（发起重启 → 事件循环收到退出请求 → 清理各步 → 清理完成）
     tracing::info!(
         "[shutdown] 事件循环收到退出请求（{}）",
         match code {
@@ -2629,9 +2615,9 @@ pub fn on_exit_requested(app: &AppHandle, code: Option<i32>, api: &tauri::ExitRe
     handle_exit_request(&ctx, code, obs_running, &TauriExit { app, api });
 }
 
-/// `ExitRequested` 三种去向的执行面（CR-52 / CR-53）。
+/// `ExitRequested` 三种去向的执行面。
 ///
-/// C1-09 / A2-17：生产接 `ExitRequestApi` 与真的清理（`TauriExit`），接线测试接记录型替身——
+/// 生产接 `ExitRequestApi` 与真的清理（`TauriExit`），接线测试接记录型替身——
 /// 此前这段绑死 `AppHandle<Wry>` 与不可构造的 `ExitRequestApi`，三种去向回退了也没有测试会红。
 pub trait ExitEffects {
     /// 拦下这次退出（`ExitRequestApi::prevent_exit`）。
@@ -2687,7 +2673,7 @@ pub fn handle_exit_request(
     plan
 }
 
-/// 单实例插件的回调（第二个实例把参数转交过来并已自行退出，IR2-J-13）。
+/// 单实例插件的回调（第二个实例把参数转交过来并已自行退出）。
 ///
 /// 常态把主窗拉到前台；本进程正在退出时（托盘「退出」后等 OBS 收尾 / 同步清理中）拉主窗没有意义——
 /// 收尾完就没有任何实例在跑了，所以改为记下「收尾完重启一次」（`lib.rs` 的 `RunEvent::Exit` 分支
@@ -2713,7 +2699,7 @@ pub(crate) fn note_second_instance(ctx: &AppContext) -> hm_domain::policy::Secon
     plan
 }
 
-/// `RunEvent::Exit` 清理之后要不要重启一次（IR2-J-13，见 [`on_second_instance`]）。
+/// `RunEvent::Exit` 清理之后要不要重启一次（见 [`on_second_instance`]）。
 #[must_use]
 pub fn restart_after_exit_requested<R: tauri::Runtime>(app: &AppHandle<R>) -> bool {
     app.try_state::<AppContext>()
@@ -2768,28 +2754,28 @@ async fn settle_then_exit(
     exit(code.unwrap_or(0));
 }
 
-/// 退出清理（TS `shutdown`）。只跑一次；每一步都兜底，不让一个失败挡住后面的。
+/// 退出清理。只跑一次；每一步都兜底，不让一个失败挡住后面的。
 pub fn shutdown(app: &AppHandle) {
     shutdown_steps(&TauriShutdown { app });
 }
 
 /// 退出清理的各步（A2-13 / A10：生产接 [`TauriShutdown`]，测试接记录型替身断言顺序）。
 pub(crate) trait ShutdownEffects {
-    /// 抢「只跑一次」的闸门（AR-15）；`false` = 已有人清理过。
+    /// 抢「只跑一次」的闸门；`false` = 已有人清理过。
     fn claim_shutdown(&self) -> bool;
     /// 置退出中、几何补丁落盘、取消补建、排空落库链、存储检查点。
     fn checkpoint_state(&self);
     /// 集成停机（OBS 的「我们开的才停」收尾在这一步里）。
     fn stop_integrations(&self);
-    /// 面板几何先收齐再一次原子写（M-16）并销毁独立面板。
+    /// 面板几何先收齐再一次原子写并销毁独立面板。
     fn destroy_extra_windows(&self);
-    /// 热键注销（投到主线程，IR2-J-01）。
+    /// 热键注销（投到主线程）。
     fn unregister_hotkeys(&self);
     /// 销毁托盘。
     fn destroy_tray(&self);
     /// 关滚动日志文件（[`crate::restart_guard::close_logger`]）。
     fn close_logger(&self);
-    /// 记下清理走到的步骤（重启看门狗读，wp18 S-1）；替身缺省不记。
+    /// 记下清理走到的步骤（重启看门狗读）；替身缺省不记。
     fn note_stage(&self, _stage: crate::shutdown_stage::ShutdownStage) {}
 }
 
@@ -2801,7 +2787,7 @@ pub(crate) fn shutdown_steps(fx: &impl ShutdownEffects) {
     use crate::shutdown_stage::ShutdownStage as S;
     let started = std::time::Instant::now();
     tracing::info!("[shutdown] 开始清理");
-    // wp18 S-1：每步开始前记步骤（看门狗据此判断卡在哪），结束记用时；某步卡住时日志停在上一步的用时行
+    // 每步开始前记步骤（看门狗据此判断卡在哪），结束记用时；某步卡住时日志停在上一步的用时行
     // 数组逐项求值，不用会短路的 && / all：前项失败仍须尝试所有后项。
     let steps = [
         shutdown_step(fx, S::Checkpoint, || fx.checkpoint_state()),
@@ -2872,7 +2858,7 @@ struct TauriShutdown<'a> {
 
 impl ShutdownEffects for TauriShutdown<'_> {
     fn claim_shutdown(&self) -> bool {
-        // 闸门在上下文里（AR-15）；上下文都没装配上时没有可重复的清理，照跑一遍无害
+        // 闸门在上下文里；上下文都没装配上时没有可重复的清理，照跑一遍无害
         match self.app.try_state::<AppContext>() {
             Some(ctx) => ctx.runtime().claim_shutdown(),
             None => true,
@@ -2898,7 +2884,7 @@ impl ShutdownEffects for TauriShutdown<'_> {
 
     fn unregister_hotkeys(&self) {
         // `SettleObsThenExit` 在 tokio 线程上走到这里，旧实现在此持插件锁等主线程，期间按一下热键
-        // 进程就挂在退出途中（IR2-J-01）
+        // 进程就挂在退出途中
         let app = self.app;
         crate::hotkeys::unregister_overlay_hotkeys(app);
     }
@@ -2956,7 +2942,7 @@ mod tests {
     use crate::state::Broadcaster;
     use crate::stores::StoreLookups;
 
-    // 测试入口（NEW-integ-04 = IR2-A-08-r1）：生产里经 `c.tracker` 在 `Ctx` 内现取引擎的迁移期适配已删，
+    // 测试入口：生产里经 `c.tracker` 在 `Ctx` 内现取引擎的迁移期适配已删，
     // 这几个只收**裸** `Ctx`（`ctx(dir)` / `maximal_frame_inputs` 造的结构体，没经过 `AppContext::with`
     // 上锁），按生产 `serial_frame` 的顺序：先在任何锁外经 `c.tracker` 取齐引擎侧，再让 `Ctx` 只抄。
     // 手上是真 `AppContext` 时照 `extra_deck_window_ready_follows_panel_lifecycle` 那样在 `app.with`
@@ -3003,7 +2989,7 @@ mod tests {
         build_frame(c, seq, data).to_state_map()
     }
 
-    /// NEW-integ-04（= IR2-A-08-r1）：`Ctx` 锁内现取引擎（`AppContext::with` 闭包里进引擎锁）是反序，
+    /// `Ctx` 锁内现取引擎（`AppContext::with` 闭包里进引擎锁）是反序，
     /// debug 构建当场 panic（带秩锁，引擎秩在 `Ctx` 之前）。A10：替掉「生产代码里不得出现
     /// `pub fn build_state_map(` / `collect(&c.tracker)`」的源码锁——那几个适配器之所以危险，正是因为
     /// 它们在 `Ctx` 内取引擎；这里直接断言这条嵌套会被锁序拦下。
@@ -3065,7 +3051,7 @@ mod tests {
         }
     }
 
-    /// wp18 S-1：清理每步**开始前**记步骤（重启看门狗据此判断卡在哪一步、要不要自己落盘），关日志之后才记
+    /// 清理每步**开始前**记步骤（重启看门狗据此判断卡在哪一步、要不要自己落盘），关日志之后才记
     /// 「清理完成」；闸门没抢到（已清理过 / 看门狗已接手）时一步都不记。
     #[test]
     fn shutdown_notes_each_stage_before_running_it() {
@@ -3140,7 +3126,7 @@ mod tests {
         assert_eq!(ctx.runtime().shutdown_stage(), ShutdownStage::Panels);
     }
 
-    /// A2-13：退出清理里**关日志是最后一步**。旧实现先关日志再停集成 / 收面板几何 / 销毁托盘，
+    /// 退出清理里**关日志是最后一步**。旧实现先关日志再停集成 / 收面板几何 / 销毁托盘，
     /// 这些步骤的告警和「清理完成」全被丢掉（`admit` 在关闭后恒 false），排查「退出后面板位置
     /// 没存」「OBS 录像没停」时日志是空的。A10：经 [`super::ShutdownEffects`] 记录调用序列断言顺序；
     /// 闸门没抢到（AR-15 已清理过）时一步都不做。
@@ -3169,7 +3155,7 @@ mod tests {
         assert_eq!(again.take(), ["claim"], "只跑一次：闸门没抢到就不再清理");
     }
 
-    /// A2-06（= F2-06）：「启动时最小化到托盘」三项同时满足才隐藏（TS `startHidden`）；
+    /// 「启动时最小化到托盘」三项同时满足才隐藏；
     /// 没有托盘宿主时必须照常显示，否则应用等于没启动。
     #[test]
     fn start_hidden_needs_start_minimized_tray_setting_and_a_live_tray() {
@@ -3207,7 +3193,7 @@ mod tests {
         }
     }
 
-    /// A2-06 + IR2-H-09：Ready 回调（事件循环主线程）只做 [`super::ReadyEffects`] 这几步——战绩重投
+    /// Ready 回调（事件循环主线程）只做 [`super::ReadyEffects`] 这几步——战绩重投
     /// 交持久化线程、面板建窗 / `log.config` / 集成同步整体交阻塞池（`background`），不在回调里同步做；
     /// 末尾只在「非启动隐藏」时显示主窗（旧实现无条件 `show_main_window`，第一阶段刚按设置 hide 的
     /// 主窗在每次登录时又弹出来并抢焦点）。A10：替掉钉 `boot_runtime` 函数体的两条源码锁。
@@ -3241,7 +3227,7 @@ mod tests {
         assert_eq!(fx.take(), shown, "托盘没建起来：照常显示主窗");
     }
 
-    /// E1-07：Windows 自启按「Run 值是否**逐字**等于带引号的当前 exe」判定要不要重写。
+    /// Windows 自启按「Run 值是否**逐字**等于带引号的当前 exe」判定要不要重写。
     /// 插件写的旧值（不带引号、末尾多一个空格，CWE-428）与换过安装目录后的旧路径都要被纠正；
     /// 任务管理器里被禁用时与插件同口径重新启用；关掉时有值才删。
     #[test]
@@ -3285,7 +3271,7 @@ mod tests {
         assert_eq!(plan(None, false, true, None), P::Keep);
     }
 
-    /// IR2-J-06：启动期对账不把任务管理器里的「已禁用」改回「已启用」，只修 Run 值。
+    /// 启动期对账不把任务管理器里的「已禁用」改回「已启用」，只修 Run 值。
     /// 旧实现 `windows_autostart_plan(Some(cmd), true, true, Some(cmd)) == Write`：用户在任务管理器
     /// 里禁用之后手动打开一次应用，此后每次开机它又自动启动（相对 Electron 版回归）。
     #[test]
@@ -3320,7 +3306,7 @@ mod tests {
         );
     }
 
-    /// IR2-J-06：两个自启入口各自定死来源——启动期对账不把任务管理器里的「已禁用」改回启用，
+    /// 两个自启入口各自定死来源——启动期对账不把任务管理器里的「已禁用」改回启用，
     /// 设置页主动打开才一并置回启用。A10：入口经闭包驱动、接上真判定，替掉钉 `boot` 与
     /// `ipc::core` 实参的源码锁（`AutoLaunchSource` 不再由调用方传）。
     #[test]
@@ -3348,7 +3334,7 @@ mod tests {
         );
     }
 
-    /// E1-07：StartupApproved 值的「禁用」判定（与 auto-launch 同口径：末 8 字节全零 = 启用）。
+    /// StartupApproved 值的「禁用」判定（与 auto-launch 同口径：末 8 字节全零 = 启用）。
     #[test]
     fn startup_approved_disabled_matches_task_manager_encoding() {
         use super::startup_approved_disabled as disabled;
@@ -3390,7 +3376,7 @@ mod tests {
 
     /// 运行期契约测试的「全填满」夹具：`Ctx` 与数据面的每个输入都有值。
     fn maximal_frame_inputs(dir: &std::path::Path) -> (Ctx, DataPlane) {
-        // IR-D-06：预置一份带凭据占位、文件回落里却没有对应条目的 settings.json，让 obsSecretIssue /
+        // 预置一份带凭据占位、文件回落里却没有对应条目的 settings.json，让 obsSecretIssue /
         // twitchSecretIssue 在真实装配链上被点亮（而不是靠改 Ctx/DataPlane 造假字段）
         std::fs::write(
             dir.join("settings.json"),
@@ -3425,7 +3411,7 @@ mod tests {
         c.hotkey_register_failures = vec![hm_core::types::HotkeyRegisterFailure {
             key: "hotkeyToggleOverlay".to_string(),
             accel: "Alt+H".to_string(),
-            // IR2-J-12：可选字段也填满
+            // 可选字段也填满
             reason: Some(hm_core::types::HotkeyFailureReason::Duplicate),
             conflicts_with: Some("hotkeyNextDeck".to_string()),
         }];
@@ -3482,9 +3468,8 @@ mod tests {
             store_issues: vec![hm_core::types::StoreIssue::default()],
             loop_health: hm_core::types::LoopHealthVM::default(),
             restore_notice: Some(hm_core::types::RestoreNoticeVM::default()),
-            // WP-4D（F1-06 b）
             arena_redraft: Some(hm_core::types::ArenaRedraftVM::default()),
-            // WP-4F：离线快照模式
+            // 离线快照模式
             net_health: Some(hm_core::types::NetHealthVM {
                 slow: true,
                 slow_since: Some(4),
@@ -3570,7 +3555,7 @@ mod tests {
         }
     }
 
-    /// CR-51：炉石进程刚退出（在跑 → 不在跑）时置 OBS「等新对局」闩（TS `main.ts:894`），
+    /// 炉石进程刚退出（在跑 → 不在跑）时置 OBS「等新对局」闩，
     /// 残留的「对局中」状态不得在炉石重开后误触发开录。探测失败 / 本来就没跑不置。
     #[test]
     fn hs_process_exit_arms_obs_awaiting_fresh_latch() {
@@ -3587,7 +3572,7 @@ mod tests {
         assert!(!idle.obs_awaiting_fresh_game_state, "本来就没跑不置闩");
     }
 
-    /// C1-06：log.config 自检拆成「锁外 IO（`run_hs_log_config`）+ 锁内落账（`apply_hs_log_config`）」，
+    /// log.config 自检拆成「锁外 IO（`run_hs_log_config`）+ 锁内落账（`apply_hs_log_config`）」，
     /// 落账那一半是纯内存：冒烟不动、拿不到 `%LOCALAPPDATA%` 记「不可用」、读改写结论照旧落进 `Ctx`。
     #[test]
     fn log_config_check_applies_an_out_of_lock_result() {
@@ -3615,7 +3600,7 @@ mod tests {
         assert!(c.log_config_error.is_none(), "读改写成功清掉错误");
     }
 
-    /// F2-01：「我已重启」重跑发现文件已合规，不再等于「已生效」——只有炉石进程真换过
+    /// 「我已重启」重跑发现文件已合规，不再等于「已生效」——只有炉石进程真换过
     /// （创建时间晚于写入）才清「需要重启」。修前第二次自检 changed=false 直接把它清掉。
     #[test]
     fn log_config_restart_stays_pending_until_hearthstone_really_restarts() {
@@ -3768,7 +3753,7 @@ mod tests {
         assert_eq!(row(&mut c), None);
     }
 
-    /// IR-D-07：重算安装目录报「目录或 F2-05 拒绝原因变了」——进程探测一拍与 set-setting 的
+    /// 重算安装目录报「目录或 F2-05 拒绝原因变了」——进程探测一拍与 set-setting 的
     /// 重算副作用据此广播；缓存新鲜时不重算、不报变化。
     #[test]
     fn refresh_hs_install_dir_reports_reject_changes() {
@@ -3806,7 +3791,7 @@ mod tests {
         assert_eq!(ctx.with(|c| c.onboard.hs_path_reject), None);
     }
 
-    /// IR2-D-03：主窗收在托盘里（没有任务栏按钮）时「我方回合」改闪炉石窗口；主窗在任务栏上照旧闪主窗；
+    /// 主窗收在托盘里（没有任务栏按钮）时「我方回合」改闪炉石窗口；主窗在任务栏上照旧闪主窗；
     /// 炉石没在跑 / 窗口不在时不拿句柄（旧实现只闪主窗，出厂设置下提醒不可见）。
     #[test]
     fn turn_flash_falls_back_to_the_hearthstone_window_when_main_is_in_the_tray() {
@@ -3836,7 +3821,7 @@ mod tests {
         assert_eq!(super::hs_window_handle(&c), None, "窗口不在");
     }
 
-    /// IR2-J-13：退出途中收到第二实例 → 计划为「收尾完重启」并记下标记；常态只拉主窗、不记标记；
+    /// 退出途中收到第二实例 → 计划为「收尾完重启」并记下标记；常态只拉主窗、不记标记；
     /// 冒烟从不重启。接线（单实例回调 → `on_second_instance`，Exit 分支先清理后按标记重启）随 lib.rs 的
     /// 主线程入口一起钉在 `crate::tests::main_thread_entry_points_are_guarded`（A10 白名单）。
     #[test]
@@ -3859,7 +3844,7 @@ mod tests {
         );
     }
 
-    /// IR2-J-09：进程探测在持安装目录缓存锁期间 panic 过（监督器已重启循环、锁已毒化），之后的重算
+    /// 进程探测在持安装目录缓存锁期间 panic 过（监督器已重启循环、锁已毒化），之后的重算
     /// 照常进行。旧实现 `lock() else return false`：此后整会话恒报「没变」，换了目录状态页也不跟。
     #[test]
     fn refresh_hs_install_dir_recovers_from_a_poisoned_cache_lock() {
@@ -3918,7 +3903,7 @@ mod tests {
         );
     }
 
-    /* ───────── 对手传说组提示（WP-4D，F1-06 c） ───────── */
+    /* ───────── 对手传说组提示 ───────── */
 
     /// 竞技场对局里对手打出本机表里的面卡 → `opp.arenaPackageHints` 列出同组其余；
     /// 非竞技场 / 空表不叠；卡库缺卡时卡名用 id。
@@ -4035,7 +4020,7 @@ mod tests {
             (record.rate - 67.0).abs() < 1e-9,
             "胜率是 0–100 的整数百分比"
         );
-        // WASM 批 1：战绩胶囊的形状通道随行下发（67 ≥ 56 → 高），渲染层不再 wrShapeClass
+        // 战绩胶囊的形状通道随行下发（67 ≥ 56 → 高），渲染层不再 wrShapeClass
         assert_eq!(record.rate_tone, hm_core::types::WrTone::High);
     }
 
@@ -4114,7 +4099,7 @@ mod tests {
         assert_eq!(current(DECK_A, Vec::new()), None, "空库");
     }
 
-    /// IR2-I-01：旧版本「同一次启动先构筑后战棋」时，把构筑卡组码写进了战棋记录（佣兵同理）。
+    /// 旧版本「同一次启动先构筑后战棋」时，把构筑卡组码写进了战棋记录（佣兵同理）。
     /// `deck.record`（主窗「当前卡组」与悬浮层卡组面板共用这一个出口）读时排除这类记录；
     /// 战棋名次换算的 WON / LOST 也不进重逢战绩。
     #[test]
@@ -4274,7 +4259,7 @@ mod tests {
         assert_eq!(picks[0].avg_place, Some(4.2));
     }
 
-    /// B3-10：用皮肤的英雄（真实日志的候选 `TB_BaconShop_HERO_49_SKIN_A`）去掉 `_SKIN_*` 查云端统计。
+    /// 用皮肤的英雄（真实日志的候选 `TB_BaconShop_HERO_49_SKIN_A`）去掉 `_SKIN_*` 查云端统计。
     #[test]
     fn bg_cloud_stats_match_skinned_heroes_by_base_id() {
         let mut lk = lookups();
@@ -4303,7 +4288,7 @@ mod tests {
         );
     }
 
-    /// WP-4C（F1-07）：饰品候选叠 Firestone 统计（选取率换成百分比）与本机统计（按模式分桶）；
+    /// 饰品候选叠 Firestone 统计（选取率换成百分比）与本机统计（按模式分桶）；
     /// 云端没有的只叠本机，本机没出现过的不写；黑暗赠礼不查云端（没有公开统计）。
     #[test]
     fn bg_offer_candidates_get_cloud_and_personal_stats() {
@@ -4448,7 +4433,7 @@ mod tests {
         );
     }
 
-    /// EN-05：诊断快照走真 `build_hs_vm`——引擎里的 memReader（`hoverCardId`、
+    /// 诊断快照走真 `build_hs_vm`——引擎里的 memReader（`hoverCardId`、
     /// `arenaDeckFrameStats`）进 `state.redacted.json`，路径里的主目录换成 `<HOME>`。
     #[test]
     fn diagnostics_state_carries_mem_reader_from_engine() {
@@ -4489,7 +4474,7 @@ mod tests {
         let mem = &state["hs"]["memReader"];
         assert_eq!(mem["attached"], true);
         assert_eq!(mem["hoverCardId"], "CORE_CS2_029");
-        // C1-10：数据面没有计数时原样用引擎里的那份（计数不再是进程级 static，别的用例串不进来）
+        // 数据面没有计数时原样用引擎里的那份（计数不再是进程级 static，别的用例串不进来）
         assert_eq!(
             mem["arenaDeckFrameStats"]["run:nonEmpty:DRAFT"]["frames"], 7,
             "{mem}"
@@ -4734,20 +4719,20 @@ mod tests {
             .keys()
             .cloned()
             .collect();
-        // 字典另走 `i18n` 事件（M-04），热帧里刻意不带
+        // 字典另走 `i18n` 事件，热帧里刻意不带
         want.remove("i18n");
-        // WASM 批 1：`status` 在契约里是可选字段（缺省值不写出，TS 旧用例的 AppState 夹具不必补它），
+        // `status` 在契约里是可选字段（缺省值不写出，TS 旧用例的 AppState 夹具不必补它），
         // 生产装配每帧恒给
         want.insert("status".to_string());
-        // WASM 批 4 O-00：`overlay` 同为可选字段、生产装配每帧恒给
+        // `overlay` 同为可选字段、生产装配每帧恒给
         want.insert("overlay".to_string());
-        // WASM 批 4（O-03）：`counterBadges` 同样是可选字段、生产装配每帧恒给（无徽章时为空表）
+        // `counterBadges` 同样是可选字段、生产装配每帧恒给（无徽章时为空表）
         want.insert("counterBadges".to_string());
-        // w3-host-skin：`skin` 是低频分片（`STATE_SHARD_KEYS`），整图里恒有
+        // `skin` 是低频分片（`STATE_SHARD_KEYS`），整图里恒有
         want.insert("skin".to_string());
-        // WASM 批 4（O-02）：`oppPanel` 同样是可选字段、生产装配每帧恒给
+        // `oppPanel` 同样是可选字段、生产装配每帧恒给
         want.insert("oppPanel".to_string());
-        // WASM 批 4（O-01）：`deckPanel` 同样是可选字段、生产装配每帧恒给（告警为空表时也在）
+        // `deckPanel` 同样是可选字段、生产装配每帧恒给（告警为空表时也在）
         want.insert("deckPanel".to_string());
         let got: BTreeSet<String> = s.keys().cloned().collect();
         assert_eq!(got, want, "顶层键集合必须与 AppState 契约一致");
@@ -4769,7 +4754,7 @@ mod tests {
         assert_eq!(s["arenaRevision"], serde_json::json!(9));
     }
 
-    /// WASM 批 1：`status` 与 `game.isArena` 由帧装配叠上、进热帧——健康汇总读本帧的 `hs`（测试上下文
+    /// `status` 与 `game.isArena` 由帧装配叠上、进热帧——健康汇总读本帧的 `hs`（测试上下文
     /// 没有安装目录 → 安装目录 err，胶囊说「未找到炉石」），竞技场上下文与 `isArena` 读本帧对局类型；
     /// 非竞技场局 `isArena` 缺省（只写 `Some(true)`）。
     #[test]
@@ -4811,7 +4796,7 @@ mod tests {
         assert_eq!(ranked["status"]["arenaContext"], serde_json::json!(false));
     }
 
-    /// r10-gaps-b：按窗口裁剪的两类对称——状态页整页 / 首启引导只给主窗（悬浮层 / 面板的 `status` 只留 `health` /
+    /// 按窗口裁剪的两类对称——状态页整页 / 首启引导只给主窗（悬浮层 / 面板的 `status` 只留 `health` /
     /// `arenaContext`），`overlay` 只给悬浮层类（主窗整键不带）；全量热帧（`get-state` / 事件回落）两样都带，
     /// 其余字段三份相同（`scoped_fields` 的键名与契约 serde 名一致）。
     #[test]
@@ -4857,7 +4842,7 @@ mod tests {
             full["status"]["arenaContext"]
         );
         assert_eq!(lite["overlay"], full["overlay"], "悬浮层收整份 overlay");
-        // 计数徽章（O-03）、对手面板（O-02）与卡组面板（O-01）同属悬浮层类：主窗帧整键不带，悬浮层收整份
+        // 计数徽章、对手面板与卡组面板同属悬浮层类：主窗帧整键不带，悬浮层收整份
         for key in ["counterBadges", "oppPanel", "deckPanel"] {
             assert!(full.get(key).is_some(), "全量带 {key}");
             assert!(main.get(key).is_none(), "主窗帧无 {key}");
@@ -4915,7 +4900,7 @@ mod tests {
         );
     }
 
-    /// r14-frame-keys：生产装配的一帧里，声明了主窗投影的 hm-ui 主窗只收 `MAIN_PROJECTION_KEYS`——热帧恰好少对局态 7 键
+    /// 生产装配的一帧里，声明了主窗投影的 hm-ui 主窗只收 `MAIN_PROJECTION_KEYS`——热帧恰好少对局态 7 键
     /// （`secrets` / `grave` / `board` / `counters` / `effects` / `discover` / `bg`）与本帧在场的悬浮层类字段，`status` 收整份；
     /// 分片恰好少 `metaStats` / `metaStatsSources` / `metaStatsSample` / `bgPool`。没声明受众的主窗那份照旧带对局态 7 键。
     #[test]
@@ -5051,7 +5036,7 @@ mod tests {
         );
     }
 
-    /// WASM 批 4 O-00：`overlay` 由帧装配叠上、进热帧——场景 / 本局标识读本帧对局态，阶段标记读设置里的
+    /// `overlay` 由帧装配叠上、进热帧——场景 / 本局标识读本帧对局态，阶段标记读设置里的
     /// 预览开关与本帧卡组，自动展开读普通模式的开关，`extraWindows` 开着时全屏层收起列表面板。
     #[test]
     fn frame_carries_overlay_vm() {
@@ -5126,7 +5111,7 @@ mod tests {
         assert!(ov.get("phase").is_none(), "{ov}");
     }
 
-    /// O-04：调度期帧带留牌舞台的逐格评分（`overlay.mulligan`），评分读本帧下发的 metaStats / metaStatsSources /
+    /// 调度期帧带留牌舞台的逐格评分（`overlay.mulligan`），评分读本帧下发的 metaStats / metaStatsSources /
     /// metaStatsSample 与云统计 `constructed.aggregate`；门关着（离开调度）不带。
     #[test]
     fn frame_carries_mulligan_stage() {
@@ -5216,7 +5201,7 @@ mod tests {
         assert_eq!(ov["panels"]["mulliganStage"], json!(false), "{ov}");
         assert!(ov.get("mulligan").is_none(), "{ov}");
 
-        // UI-MULL-1：引擎带出的牌桌状态是门——调度中但牌桌还没淡入，不带舞台
+        // 引擎带出的牌桌状态是门——调度中但牌桌还没淡入，不带舞台
         use hm_core::overlay_vm::ClientTable;
         for (seq, table, shown) in [
             (3, ClientTable::Elsewhere, false),
@@ -5334,7 +5319,7 @@ mod tests {
         );
     }
 
-    /// WASM 批 4（O-03）：`counterBadges` 由帧装配叠上、进热帧——读本帧 `counters` / `game` / `opp` 与 `Ctx`
+    /// `counterBadges` 由帧装配叠上、进热帧——读本帧 `counters` / `game` / `opp` 与 `Ctx`
     /// 里的设置（下发给渲染层的那份分片）。计数器模块关着（出厂值）时是空表、键仍在；打开后按 Auto 口径出我方
     /// 「英雄技能」（存在协同且用过 2 次）一枚；该侧改成 never 即消失。
     #[test]
@@ -5401,7 +5386,7 @@ mod tests {
         assert_eq!(hidden["counterBadges"], serde_json::json!([]));
     }
 
-    /// TRK-02：引擎锁内带出的「施放结果丢失」进帧装配——丢失那一侧只数成功施放的徽章（连 Always 也）不出，
+    /// 引擎锁内带出的「施放结果丢失」进帧装配——丢失那一侧只数成功施放的徽章（连 Always 也）不出，
     /// 另一侧与不靠施放结果的计数照常。
     #[test]
     fn lost_spell_results_hide_that_sides_cast_badges_in_the_frame() {
@@ -5475,7 +5460,7 @@ mod tests {
         );
     }
 
-    /// WASM 批 5（O-06）：`arenaDraft` 只在选秀界面帧里有值（SetDraftMode 允许选秀、场景 DRAFT、不在对局——与
+    /// `arenaDraft` 只在选秀界面帧里有值（SetDraftMode 允许选秀、场景 DRAFT、不在对局——与
     /// `overlay.panels.arenaStage` 同一判定），内容读本帧 `hs.arenaOffer` 与设置分片里的内存读取 / 云统计开关；
     /// 悬浮层类帧收整份、主窗帧整键不带；进了对局整键缺省。
     #[test]
@@ -5569,7 +5554,7 @@ mod tests {
         assert!(contract.get("arenaDraft").is_some());
     }
 
-    /// WASM 批 4（O-02）：`opp.archetype.cloudWr` 读云统计分片、进热帧（主窗也收）；`oppPanel` 由帧装配叠上、只给悬浮层类
+    /// `opp.archetype.cloudWr` 读云统计分片、进热帧（主窗也收）；`oppPanel` 由帧装配叠上、只给悬浮层类
     /// 窗口——昵称 chip 读主播脱敏之后的名字，副标题提示带云端胜率与切片，区块显隐读设置。
     #[test]
     fn frame_carries_opp_panel() {
@@ -5656,7 +5641,7 @@ mod tests {
         assert_ne!(nick, &json!("Foo"));
     }
 
-    /// WASM 批 4（O-01）：卡组面板的逐行口径由帧装配叠进 `deck`，面板级 VM 挂 `deckPanel`——概率读本帧牌库，
+    /// 卡组面板的逐行口径由帧装配叠进 `deck`，面板级 VM 挂 `deckPanel`——概率读本帧牌库，
     /// meta 胜率按卡 id 在 `metaStats` 分片原值里多键回查（`CORE_EX1_277` 命中表里的 `EX1_277`），联动读对手生成牌的
     /// 可能牌；关掉概率设置后概率与胜率行一起撤掉。出厂设置下思考胶囊在、今日会话缺省时没有胶囊。
     #[test]
@@ -5761,7 +5746,7 @@ mod tests {
         assert!(cards[2].get("depleted").is_none());
     }
 
-    /// WASM 批 5（O-05）：`bgPanel` 由帧装配叠上——只在有战棋 VM 的帧里有、只发悬浮层类窗口（主窗帧整键不带）；
+    /// `bgPanel` 由帧装配叠上——只在有战棋 VM 的帧里有、只发悬浮层类窗口（主窗帧整键不带）；
     /// 置顶读引擎带出的本局置顶，「记住置顶」开着时改读下发设置分片里的那两份。
     #[test]
     fn frame_carries_bg_panel_for_overlay_windows_only() {
@@ -5911,7 +5896,7 @@ mod tests {
         );
     }
 
-    /// C1-01：集成状态按 TS `whenEnabled` 口径进帧——开关关着一律缺省；开着时布尔照实下发
+    /// 集成状态按 TS `whenEnabled` 口径进帧——开关关着一律缺省；开着时布尔照实下发
     /// （`false` 也下发，状态页据此显示「未连接」「启动失败」），认证错误只在有时下发。
     #[test]
     fn integration_fields_follow_when_enabled() {
@@ -5963,7 +5948,7 @@ mod tests {
         assert!(hs_json(&c, &data).get("httpOverlayTokenReset").is_none());
     }
 
-    /// IR-D-06：OBS 密码 / Twitch OAuth 在设置加载时被判定不可用时（凭据后端读失败 /
+    /// OBS 密码 / Twitch OAuth 在设置加载时被判定不可用时（凭据后端读失败 /
     /// 占位指向别的条目），要在 `hs` 里逐键标出具体原因，而不是静默折成空串——
     /// 状态页与设置页据此提示「需要重填」，用户才知道 OBS 认证失败 / 机器人不连是密钥丢了，
     /// 不是密码本身错了。同 `obsAuthError` 等字段一样套 `whenEnabled`：开关关着不下发。
@@ -6010,7 +5995,7 @@ mod tests {
         assert!(hs_off.get("twitchSecretIssue").is_none(), "关着不下发");
     }
 
-    /// C2-02：`panel-deck` 渲染层就绪 → `hs.extraDeckWindowReady = true`（全屏悬浮层让出回合
+    /// `panel-deck` 渲染层就绪 → `hs.extraDeckWindowReady = true`（全屏悬浮层让出回合
     /// 提示音）；窗口销毁 → false。别的窗口不影响；同值重复上报不算变化（不重复广播）。
     #[test]
     fn extra_deck_window_ready_follows_panel_lifecycle() {
@@ -6019,7 +6004,7 @@ mod tests {
         let app = crate::context::test_context(dir.path());
         // [lock-order] `hs_json` / `build_hs_vm`（本模块的测试入口）只收裸 `Ctx`（未经 `AppContext::with`
         // 上锁），内部经 `c.tracker` 取引擎。这里的 `app` 是真的 `AppContext`，engine 秩排在 Ctx 之前
-        // （IR2-A-08：Ctx 是叶子秩），若在 `app.with` 闭包里再走它们会反序取锁。按生产 `serial_frame`
+        // （Ctx 是叶子秩），若在 `app.with` 闭包里再走它们会反序取锁。按生产 `serial_frame`
         // 的顺序：先在 Ctx 锁外取引擎，再持 Ctx 走 `build_hs_vm_with`。
         let frame_flag = |app: &crate::context::AppContext| {
             let snapshot = app.engine().snapshot();
@@ -6046,7 +6031,7 @@ mod tests {
         assert_eq!(frame_flag(&app), serde_json::json!(false));
     }
 
-    /// C2-05：云端构筑 meta 的来源注记要带用户选的段位 / 时间切片（TS 取设置里的
+    /// 云端构筑 meta 的来源注记要带用户选的段位 / 时间切片（TS 取设置里的
     /// `constructedRank` / `constructedTime`）；旧实现恒为空串，tooltip 渲染成「标准 ·  · 」。
     /// 切片变了记忆化键也要变（否则换了段位仍发旧分片）。
     #[test]
@@ -6135,7 +6120,7 @@ mod tests {
         );
     }
 
-    /// B4-08：换入结论经数据面进 `hs.restoreNotice`（渲染层首帧 toast 一次）；没有就缺省。
+    /// 换入结论经数据面进 `hs.restoreNotice`（渲染层首帧 toast 一次）；没有就缺省。
     #[test]
     fn restore_notice_reaches_hs() {
         let dir = tempfile::tempdir().expect("临时目录");
@@ -6183,7 +6168,7 @@ mod tests {
         assert!(!crate::update::update_source_configured(""));
     }
 
-    /// AR-14：并发构建时 seq 顺序必须等于构建（也即投递）顺序。
+    /// 并发构建时 seq 顺序必须等于构建（也即投递）顺序。
     ///
     /// 旧口径先取 seq、再采数据面、再进锁：先取到 seq 的线程可能后构建，前端按 seq 单调
     /// 合并时把**更新**的那一帧当旧帧丢掉。
@@ -6222,7 +6207,7 @@ mod tests {
         );
     }
 
-    /// C1-08：设置没变时 `settings` 分片复用同一个 `Arc`、版本号不变（旧实现每帧
+    /// 设置没变时 `settings` 分片复用同一个 `Arc`、版本号不变（旧实现每帧
     /// `redacted()` 整份克隆 + 脱敏 + 序列化取指纹，都在 `Ctx` 锁内）；改了设置才换新版本。
     #[test]
     fn settings_shard_is_memoized_by_settings_revision() {
@@ -6252,7 +6237,7 @@ mod tests {
         assert_eq!(after.value["notifyTurnFlash"], serde_json::json!(true));
     }
 
-    /// C1-13：数据面在广播锁**内**采——拿到更大 seq 的帧不会带着更旧的数据面。
+    /// 数据面在广播锁**内**采——拿到更大 seq 的帧不会带着更旧的数据面。
     ///
     /// 复现：测试线程先占住广播锁；构建线程随后开始构建（旧实现此刻已把数据面采走、再去排锁）；
     /// 测试线程推进 `matchesRevision` 后才放锁。旧实现那一帧的 seq 取在放锁之后，
@@ -6292,7 +6277,7 @@ mod tests {
         assert_eq!(got, serde_json::json!(bumped), "新 seq 带旧数据面（C1-13）");
     }
 
-    /// IR2-H-01 ③ / H-06：版本号跳变之后的竞技场轮次视图重建发生在**取广播锁之前**（预热），
+    /// 版本号跳变之后的竞技场轮次视图重建发生在**取广播锁之前**（预热），
     /// 锁内的数据面只取现成的 `Arc`——旧实现在锁内整份重建，`get-state` / `renderer-ready` 补发 /
     /// 其它广播全排在后面。计数断言：选秀五抓各重建一次，其中持着广播锁的 0 次。
     #[test]
@@ -6324,7 +6309,7 @@ mod tests {
         );
     }
 
-    /// IR2-A-08 ④：广播锁排在全部存储锁之前——持着任何存储锁再取广播锁（例如在存储方法里同步推帧），
+    /// 广播锁排在全部存储锁之前——持着任何存储锁再取广播锁（例如在存储方法里同步推帧），
     /// debug 构建当场报反序，而不是等真撞上 `A → 广播锁 → A` 的环时整个进程挂死。
     #[cfg(debug_assertions)]
     #[test]
@@ -6372,7 +6357,7 @@ mod tests {
         crate::state::StateFrame::from_state_map(&state)
     }
 
-    /// AR-04 回归 + D-4（C1-03）：一次广播每扇窗恰好收到一份热帧，且热帧只投递**一次**。
+    /// AR-04 回归 + D-4：一次广播每扇窗恰好收到一份热帧，且热帧只投递**一次**。
     ///
     /// AR-04 之前逐窗 `win.emit`（全局广播）：N 扇窗 × N 份；AR-04 改成逐窗定向后每扇窗只回调
     /// 一次，但仍是 N 次 emit——tauri 对每个有监听的 webview 各 eval 一次载荷，共 N² 次解析。
@@ -6416,7 +6401,7 @@ mod tests {
         }
     }
 
-    /// D-4：`renderer-ready` 的整份补发是唯一的定向投递——只有那一扇窗回调；
+    /// `renderer-ready` 的整份补发是唯一的定向投递——只有那一扇窗回调；
     /// 窗口已不在时不投递。
     #[test]
     fn renderer_ready_replay_reaches_only_that_window() {
@@ -6459,7 +6444,7 @@ mod tests {
         );
     }
 
-    /// w0-channel：订阅了状态流 Channel 的窗口经自己的 Channel 收三条流（原始字节），没订阅的窗口照旧
+    /// 订阅了状态流 Channel 的窗口经自己的 Channel 收三条流（原始字节），没订阅的窗口照旧
     /// 收事件；全局事件照发一次（给回落窗口），投递条数口径不变。
     #[test]
     fn channel_windows_get_frames_through_their_channel_and_others_through_events() {
@@ -6494,7 +6479,7 @@ mod tests {
         assert_eq!(decode_frames(&got).len(), 2);
     }
 
-    /// w0-channel：`renderer-ready` 的整份补发对订阅了 Channel 的窗口只走 Channel（定向事件不再发），
+    /// `renderer-ready` 的整份补发对订阅了 Channel 的窗口只走 Channel（定向事件不再发），
     /// 对没订阅的窗口走定向事件（回落路径）。
     #[test]
     fn renderer_ready_replay_uses_the_channel_when_subscribed_else_events() {
@@ -6538,7 +6523,7 @@ mod tests {
         );
     }
 
-    /// w0-channel：窗口已不在 / 写失败的订阅在投递时摘掉，之后不再往死 Channel 写；关窗 / 页面重载经
+    /// 窗口已不在 / 写失败的订阅在投递时摘掉，之后不再往死 Channel 写；关窗 / 页面重载经
     /// `forget_frame_channel` 摘掉。
     #[test]
     fn dead_channels_are_dropped_and_forget_removes_the_subscription() {
@@ -6579,7 +6564,7 @@ mod tests {
         crate::bus::forget_frame_channel(app.handle(), "main"); // 没有订阅：什么也不做
     }
 
-    /// w0-channel：订阅表带秩（`frame_channels`，存储锁之后、`Ctx` 之前）——投递时持广播锁取它是正序；
+    /// 订阅表带秩（`frame_channels`，存储锁之后、`Ctx` 之前）——投递时持广播锁取它是正序；
     /// `Ctx` 锁内碰它 debug 构建当场报反序。
     #[cfg(debug_assertions)]
     #[test]
@@ -6611,7 +6596,7 @@ mod tests {
 
     #[test]
     fn os_locale_prefers_the_platform_locale() {
-        // CR-43：Windows 上 LANG / LC_ALL 通常不存在，必须以系统 API 给的 locale 为准
+        // Windows 上 LANG / LC_ALL 通常不存在，必须以系统 API 给的 locale 为准
         let no_env = |_: &str| None;
         assert_eq!(pick_os_locale(Some("zh-CN".into()), no_env), "zh-CN");
         assert_eq!(
@@ -6640,7 +6625,7 @@ mod tests {
         assert!(!os_locale().is_empty());
     }
 
-    /// IR-D-05：全新安装按系统 locale 落一次语言；已有设置文件时一个字节都不改。
+    /// 全新安装按系统 locale 落一次语言；已有设置文件时一个字节都不改。
     ///
     /// 09-22 的 CR-43 把 `os_locale()` 改成读系统 API，但调用它的分支
     /// `settings.text("lang").is_empty()` 恒为假（`SettingsStore::load` 已经用

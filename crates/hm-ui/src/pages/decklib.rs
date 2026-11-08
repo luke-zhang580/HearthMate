@@ -1,11 +1,11 @@
-//! M-04 卡组库页 + 环境卡组区（WASM 批 2 A 段，w2-ui-decklib；台账 `ir2/raw/C.md` §1.1 M-04）。
+//! M-04 卡组库页 + 环境卡组区。
 //!
 //! 对照 TS：`src/renderer/src/appDeckLib.ts`（列表 / 战绩 / 分析 / 编辑 / 删除 / 页内锚点）、
 //! `appMetaDecks.ts`（环境卡组区）、`appDeck.ts` 的卡组库表单段（新增 / 保存当前 / 重试 / 空态主动作）
 //! 与 `src/renderer/index.html` 的 `#tab-decklib`。DOM 与类名逐元素对应（验收靠 D2 截图对拍）。
 //!
 //! 模块划分：
-//! - 本文件：页面根、底账（`thread_local`）与刷新信号、列表重载（X-06）、统计补取（IR2-H-02）、新增表单；
+//! - 本文件：页面根、底账（`thread_local`）与刷新信号、列表重载、统计补取、新增表单；
 //! - [`model`]：纯逻辑（序号 / 文案 / 草稿），原生单测；统计 / 分析缓存与卡组页共用 `pages::analysis_cache`
 //!   （两页之间切换不再各发一次 `get-deck-stats` / `analyze-deck`）；
 //! - [`row`]：卡组行（战绩三态、「使用」+「更多」菜单、分析面板、编辑表单）与行上动作；
@@ -22,7 +22,7 @@
 //! 异步任务不持有页面信号：回包时经 `MOUNTED` 找到**当前挂载**的那一页的刷新信号（页面切走再切回，
 //! 旧任务的回包照样能刷新新页面；页面不在时只写底账）。
 //!
-//! 组卡器（M-05）由 `pages::builder::BuilderSection` 在本页挂载。
+//! 组卡器由 `pages::builder::BuilderSection` 在本页挂载。
 
 mod dom;
 mod meta;
@@ -58,11 +58,11 @@ struct LibFrame {
     ready: bool,
     lang: String,
     matches_revision: i64,
-    /// 卡库代次（分析缓存键前缀，D1-16）
+    /// 卡库代次（分析缓存键前缀）
     db_gen: String,
     /// 当前有卡组码（「保存当前卡组」可用，TS `syncActionButtons`）
     has_deck_code: bool,
-    /// 云统计开关（环境卡组区只在开着时向宿主要数据，D-11）
+    /// 云统计开关（环境卡组区只在开着时向宿主要数据）
     cloud_enabled: bool,
 }
 
@@ -178,7 +178,7 @@ fn mount(ticks: Ticks) {
     });
 }
 
-/// `#decklib-msg`（TS `setDeckLibMsg`）。
+/// `#decklib-msg`。
 fn set_msg(ok: bool, text: String) {
     with_lib_mut(|m| m.msg = Some(FormMsg { ok, text }));
     bump(Tick::Msg);
@@ -241,9 +241,9 @@ struct MetaQueryArgs {
     query: MetaQuery,
 }
 
-/* ───────────────────────── 列表重载（X-06） ───────────────────────── */
+/* ───────────────────────── 列表重载 ───────────────────────── */
 
-/// 重载卡组库（TS `reloadDeckLib`）：默认复用在途请求（切页 / 重试 / 只读加载）；变更后重载必须
+/// 重载卡组库：默认复用在途请求（切页 / 重试 / 只读加载）；变更后重载必须
 /// `force`，否则会拿到变更前发出的旧回包。旧请求晚回按序号整体忽略。
 async fn reload(tr: Tr, force: bool) {
     let Some(seq) = with_lib_mut(|m| m.begin_reload(force)) else {
@@ -271,12 +271,12 @@ async fn reload(tr: Tr, force: bool) {
         fail(tr.get("decklib.loadFailed"));
     }
     bump(Tick::List);
-    // 被删掉 / 改过的行会重建：焦点按 data-focus-key 找回，找不到落到第一张卡组的「使用」（UI-10）
+    // 被删掉 / 改过的行会重建：焦点按 data-focus-key 找回，找不到落到第一张卡组的「使用」
     dom::restore_focus_later(focus);
 }
 
 /// 卡组库外的变更（组卡器「保存到卡组库」、环境卡组导入）成功后让列表重拉（TS 各处
-/// `reloadDeckLib({ force: true })`）：变更后必须 force（X-06），统计失败记忆随之清空。
+/// `reloadDeckLib({ force: true })`）：变更后必须 force，统计失败记忆随之清空。
 ///
 /// 接口约定见 `impl/r9/WASM-BRIEF-w2B.md` §3（w2-ui-builder 调用）。卡组库页还没挂过时什么都不做——
 /// 列表仍是未就绪，下次进页按 [`LoadState`] 自然重拉。
@@ -286,9 +286,9 @@ pub(crate) fn request_reload() {
     }
 }
 
-/* ───────────────────────── 战绩统计补取（IR2-H-02） ───────────────────────── */
+/* ───────────────────────── 战绩统计补取 ───────────────────────── */
 
-/// 每套卡组的统计按需补取（TS `refreshDeckLibStats` → `ensureDeckStats`）：matchesRevision 变了只作废
+/// 每套卡组的统计按需补取：matchesRevision 变了只作废
 /// 失败记忆、旧值照显，缺失或过期的逐套重取；在途的不重复发（共用缓存：卡组页取过的这里直接命中）。
 fn ensure_all_stats(rev: i64) {
     let decks = with_lib(|m| m.decks.clone());
@@ -298,7 +298,7 @@ fn ensure_all_stats(rev: i64) {
     );
 }
 
-/// 战绩格「重试」（TS `retryDeckStats`）：清掉该键的失败记忆，重新补取。
+/// 战绩格「重试」：清掉该键的失败记忆，重新补取。
 fn retry_stats(key: &str, rev: i64) {
     analysis_cache::with_cache_mut(|c| c.stats.retry(key));
     analysis_cache::touch(Part::Stats);
@@ -371,7 +371,7 @@ fn save_current(tr: Tr, busy: RwSignal<bool>) {
     });
 }
 
-/// 空态主动作「新增卡组」：把焦点送进右侧表单的卡组码框（§5.4，IR2-E-36）。
+/// 空态主动作「新增卡组」：把焦点送进右侧表单的卡组码框（§5.4）。
 fn focus_code_input() {
     let Some(input) = bridge::document().and_then(|d| d.get_element_by_id("decklib-code")) else {
         return;
@@ -479,7 +479,7 @@ fn list_block(env: Env) -> impl IntoView {
                     children=move |item: DeckRow| row::deck_item(env, item).into_any()
                 />
             </div>
-            // 空态只留一句说明 + 一颗「新增卡组」（IR2-E-36）：「保存当前卡组」就在右侧表单里
+            // 空态只留一句说明 + 一颗「新增卡组」：「保存当前卡组」就在右侧表单里
             <div id="decklib-empty" class="empty-state" class:hidden=empty_hidden>
                 {icon("i-library", "ic")}
                 <div class="title" data-i18n="decklib.empty">{tr.t("decklib.empty")}</div>
@@ -541,7 +541,7 @@ fn form_card(env: Env) -> impl IntoView {
         with_lib_mut(|m| m.add_code = value.clone());
         code.set(value);
     };
-    // IR2-E-36：「保存」只在填了卡组码时可用；「保存当前卡组」只在有当前卡组时可用（TS syncActionButtons）
+    // 「保存」只在填了卡组码时可用；「保存当前卡组」只在有当前卡组时可用
     let add_disabled = move || add_busy.get() || code.with(|c| c.trim().is_empty());
     let current_disabled = move || current_busy.get() || !frame.with(|f| f.has_deck_code);
     let retry_hidden = move || {
@@ -644,7 +644,7 @@ pub fn DeckLibPage() -> impl IntoView {
         current
     });
 
-    // 统计按需补取：列表变了 / matchesRevision 变了（版本号变化本身不重建，IR2-H-02）；在途被拒的那几套由回包
+    // 统计按需补取：列表变了 / matchesRevision 变了（版本号变化本身不重建）；在途被拒的那几套由回包
     // 就地追平，本页挂着才追（A05，`analysis_cache::hold_stats`）
     analysis_cache::hold_stats();
     let store_rev = Memo::new(move |_| frame.with(|f| f.ready.then_some(f.matches_revision)));

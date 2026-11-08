@@ -348,7 +348,7 @@ impl ArenaViewBuilder<'_> {
             true,
         );
         let stats = picked.map.unwrap_or(&empty);
-        // 职业分表命中时再带一份 global 做回落（TS `globalStats`）
+        // 职业分表命中时再带一份 global 做回落
         let global_stats = match picked.stats_context.as_deref() {
             Some(ctx) if ctx != "global" => match picked.stats_mode {
                 Some(score_mod::ArenaStatsMode::Underground) => ug_bundle.global,
@@ -364,7 +364,7 @@ impl ArenaViewBuilder<'_> {
             crate::cloud::parse::arena_class_row(table, klass)
         };
         let class_wr = class_row(hero_class.as_deref()).map(|row| row.wr);
-        // 三选一的卡组修正看的是牌库里真有的牌：「组卡时并入牌库」类备牌区按份数算进去（IR2-I-08）
+        // 三选一的卡组修正看的是牌库里真有的牌：「组卡时并入牌库」类备牌区按份数算进去
         let picked_ids = active.map_or_else(Vec::new, |r| {
             let deck = arena_run_effective_deck(r);
             crate::arena::live::arena_live_deck_card_ids(&r.picks, deck.as_deref())
@@ -498,7 +498,7 @@ impl ArenaViewBuilder<'_> {
                         list.push(row);
                     }
                 }
-                // 传说组整组分（WP-4D，F1-06 a）：父卡挂整组均分 / 最低分，推荐按整组分
+                // 传说组整组分：父卡挂整组均分 / 最低分，推荐按整组分
                 score_mod::apply_arena_package_scores(&mut list);
                 offer_vm(list)
             }

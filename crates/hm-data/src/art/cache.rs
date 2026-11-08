@@ -1,5 +1,4 @@
-//! 卡图磁盘缓存（`<userData>/cards/art`）+ `card-art://` 协议的数据层
-//! （`archive/electron-ts:src/main/cardArtCache.ts`）。
+//! 卡图磁盘缓存（`<userData>/cards/art`）+ `card-art://` 协议的数据层。
 //!
 //! 职责边界：路径 / 校验 / 淘汰这些纯逻辑放这里并单测，Tauri 的
 //! `register_uri_scheme_protocol` 注册留在 hm-app（只做最小接线，见 [`super::url`] 模块头）。
@@ -24,15 +23,15 @@ use std::time::Duration;
 pub const CARD_ART_MAX_BYTES: u64 = 2 * 1024 * 1024;
 /// 缓存文件数上限；超出按 mtime 最旧淘汰。
 pub const CARD_ART_MAX_FILES: usize = 1200;
-/// 缓存总字节上限（B4-16）：512px 整卡图约 430 KB / 张，只按文件数封顶时最坏约 500 MB，
+/// 缓存总字节上限：512px 整卡图约 430 KB / 张，只按文件数封顶时最坏约 500 MB，
 /// 而目录在漫游配置 `%APPDATA%` 下。两道上限同时生效。
 pub const CARD_ART_MAX_TOTAL_BYTES: u64 = 200 * 1024 * 1024;
 /// 每落盘这么多张做一次淘汰扫描，避免每张图都 readdir（启动时另扫一次，见 [`CardArtCache::startup_sweep`]）。
 const CARD_ART_SWEEP_EVERY: u64 = 32;
-/// 命中后刷新访问时刻的最短间隔（IR-C-12）：同一张图这段时间内多次命中只写一次 mtime。
+/// 命中后刷新访问时刻的最短间隔：同一张图这段时间内多次命中只写一次 mtime。
 const CARD_ART_TOUCH_MIN_AGE: Duration = Duration::from_secs(3600);
 
-/// 读一张已缓存的卡图（空、超限或非图片文件当未命中）；命中时把 mtime 刷成现在（IR-C-12）。
+/// 读一张已缓存的卡图（空、超限或非图片文件当未命中）；命中时把 mtime 刷成现在。
 ///
 /// 淘汰按 mtime 最旧优先，而命中读取以前不刷新 mtime——实为按写入时刻的 FIFO，不是 LRU：
 /// 最早缓存下来的常用卡组、悬浮层常驻卡的图最先被删，下次显示要等回源。刷新有节流
@@ -94,7 +93,7 @@ pub fn card_art_file_path(root: &Path, art: &NormalizedCardArt) -> Option<PathBu
     (normalized == file && file.starts_with(root)).then_some(file)
 }
 
-/// 超出文件数或总字节上限时该删哪些文件（按 mtime 最旧优先，B4-16）。
+/// 超出文件数或总字节上限时该删哪些文件（按 mtime 最旧优先）。
 ///
 /// `entries` 是 `(文件名, mtime, 字节数)`。
 #[must_use]
@@ -136,7 +135,7 @@ pub fn looks_like_image(bytes: &[u8]) -> bool {
 
 /// 回源一张卡图（**不碰缓存状态**，可在任何锁外调用）：按
 /// [`super::url::card_art_upstream_urls_with`] 依次尝试，第一张像图片的即返回；基址取自覆盖文件
-/// （F1-08 / WP-4F：卡图镜像，缺省即内置基址）。原先另有一个固定走内置基址的
+/// （卡图镜像，缺省即内置基址）。原先另有一个固定走内置基址的
 /// `fetch_card_art_upstream`，生产零调用，IR2-B-09 删除。
 ///
 /// # Errors
@@ -171,7 +170,7 @@ pub struct CardArtHit {
     pub bytes: Vec<u8>,
 }
 
-/// 单次回源（每个候选 URL）的缺省超时（IR-C-13：10 s → 5 s）。上游「超时型」不可达（丢包而非拒连）时，
+/// 单次回源（每个候选 URL）的缺省超时（10 s → 5 s）。上游「超时型」不可达（丢包而非拒连）时，
 /// 回源池只有 3 条工作线程，一屏 N 张新 tile 要 N/3 × 超时才排完；协议请求那头也只等 5 s。
 pub const CARD_ART_FETCH_TIMEOUT: Duration = Duration::from_millis(5_000);
 
@@ -180,7 +179,7 @@ pub const CARD_ART_FETCH_TIMEOUT: Duration = Duration::from_millis(5_000);
 pub struct CardArtCache {
     root: PathBuf,
     fetch_timeout: Duration,
-    /// 回源基址（F1-08 / WP-4F：`cloud-endpoints.json` 的 `cardArtBase` / `premiumArtBase`）。
+    /// 回源基址（`cloud-endpoints.json` 的 `cardArtBase` / `premiumArtBase`）。
     bases: DataSourceBases,
     max_files: usize,
     max_bytes: u64,
@@ -204,7 +203,7 @@ impl CardArtCache {
         }
     }
 
-    /// 换回源基址（镜像，F1-08 / WP-4F）。
+    /// 换回源基址（镜像）。
     #[must_use]
     pub fn with_bases(mut self, bases: DataSourceBases) -> Self {
         self.bases = bases;
@@ -286,7 +285,7 @@ impl CardArtCache {
         true
     }
 
-    /// 启动时的一次整理（B4-16）：按上限淘汰 + 清掉崩溃留下的超龄临时图。
+    /// 启动时的一次整理：按上限淘汰 + 清掉崩溃留下的超龄临时图。
     ///
     /// 旧实现淘汰只靠「本会话第 32、64… 次落盘」触发、计数每次启动归零——写不满 32 张的会话
     /// 永不淘汰；原子写的 `.tmp` 残留也从来不清。返回 `(淘汰数, 清掉的临时文件数)`。
@@ -298,7 +297,7 @@ impl CardArtCache {
         (self.sweep(), temps.len())
     }
 
-    /// 按文件数与总字节两道上限淘汰最旧的缓存文件（B4-16）。返回删除数量。
+    /// 按文件数与总字节两道上限淘汰最旧的缓存文件。返回删除数量。
     pub fn sweep(&self) -> usize {
         let Ok(dir) = std::fs::read_dir(&self.root) else {
             return 0;
@@ -493,7 +492,7 @@ mod tests {
         let _ = std::fs::remove_dir_all(&dir);
     }
 
-    /// F1-08 / WP-4F：配了镜像就从镜像回源，缺省地址一次都不碰。
+    /// 配了镜像就从镜像回源，缺省地址一次都不碰。
     #[test]
     fn miss_fetches_from_the_mirror_when_configured() {
         let dir = tmp_dir("mirror");
@@ -562,7 +561,7 @@ mod tests {
         assert_eq!(std::fs::read(&file).unwrap(), PNG);
     }
 
-    /// B4-16：只按文件数封顶时整卡图最坏约 500 MB；总字节超限同样按 mtime 最旧淘汰。
+    /// 只按文件数封顶时整卡图最坏约 500 MB；总字节超限同样按 mtime 最旧淘汰。
     #[test]
     fn sweep_evicts_by_total_bytes() {
         let dir = tmp_dir("sweep-bytes");
@@ -581,7 +580,7 @@ mod tests {
         let _ = std::fs::remove_dir_all(&dir);
     }
 
-    /// IR-C-12：命中刷新访问时刻，淘汰按最近访问——旧实现命中不刷新 mtime，实为按写入时刻 FIFO，
+    /// 命中刷新访问时刻，淘汰按最近访问——旧实现命中不刷新 mtime，实为按写入时刻 FIFO，
     /// 最早缓存的常用卡图最先被删。
     #[test]
     fn hits_refresh_recency_so_sweep_is_lru() {
@@ -633,7 +632,7 @@ mod tests {
         );
     }
 
-    /// B4-16：启动整理清掉崩溃留下的超龄临时图（非本进程、超过 1 h）。
+    /// 启动整理清掉崩溃留下的超龄临时图（非本进程、超过 1 h）。
     #[test]
     fn startup_sweep_removes_stale_temp_files() {
         let dir = tmp_dir("sweep-tmp");

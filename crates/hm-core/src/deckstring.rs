@@ -1,22 +1,7 @@
-//! 炉石卡组码（deckstring）编解码（TS: `archive/electron-ts:src/main/deckstring.ts`）。
+//! 炉石卡组码（deckstring）编解码。
 //!
 //! 格式：`base64( 0x00, varint version, varint format, heroes[], x1 卡列表, x2 卡列表,
 //! (dbfId,count) 列表, 可选备牌区 )`。参考 HearthSim 社区对格式的公开描述。
-//!
-//! | TS | Rust |
-//! | --- | --- |
-//! | `DeckDefinition` / `SideboardCard` | [`crate::deckstring::DeckDefinition`] / [`crate::deckstring::SideboardCard`] |
-//! | `decodeDeckstring` | [`crate::deckstring::decode_deckstring`] |
-//! | `encodeDeckstring` | [`crate::deckstring::encode_deckstring`] |
-//! | `deckListFingerprint` | [`crate::deckstring::deck_list_fingerprint`] |
-//! | `matchesShareDeckList` | [`crate::deckstring::matches_share_deck_list`] |
-//! | `extractDeckstring` | [`crate::deckstring::extract_deckstring`] |
-//! | `preferredDeckstring` | [`crate::deckstring::preferred_deckstring`] |
-//! | `clipboardDeckIfChanged` | [`crate::deckstring::clipboard_deck_if_changed`] |
-//! | `clipboardDeckShouldNotify` | 不移植：Rust 侧就是 `Option::is_some` |
-//! | `BASIC_HERO_CARD_ID` | [`crate::deckstring::BASIC_HERO_CARD_ID`] / [`crate::deckstring::basic_hero_card_id`] |
-//! | `heroDbfForClass` | [`crate::deckstring::hero_dbf_for_class`] |
-//! | `playedToDeckCards` | [`crate::deckstring::played_to_deck_cards`] |
 //!
 //! **错误消息是契约**：ipc 层按消息文本分流，金标 `fixtures/golden/deckstring/invalid.json`
 //! 逐条锁住。[`crate::deckstring::DeckstringError`] 的 `Display` 与 TS `throw new Error(...)` 的文本逐字相同。
@@ -59,7 +44,7 @@ pub struct SideboardCard {
     pub count: i64,
 }
 
-/// 解码后的卡组定义（TS `DeckDefinition`）。
+/// 解码后的卡组定义。
 #[derive(Debug, Clone, PartialEq, Eq, Default, Serialize, Deserialize)]
 pub struct DeckDefinition {
     pub format: i64,
@@ -257,7 +242,7 @@ impl VarintWriter {
         self.bytes.push(n);
     }
 
-    /// D-11：TS 早期 `n >>> 0` 会把 dbfId 4294967301 静默截断成 5；这里显式拒绝越界。
+    /// TS 早期 `n >>> 0` 会把 dbfId 4294967301 静默截断成 5；这里显式拒绝越界。
     fn write_varint(&mut self, n: i64) -> Result<()> {
         if n < 0 || n as u64 > MAX_VARINT {
             return Err(DeckstringError::VarintOutOfRange(n));
@@ -418,7 +403,7 @@ fn to_i64(v: u64) -> i64 {
     v as i64
 }
 
-/// 同 dbfId 出现在 x1 / x2 / n 多个列表时合并张数（D-12）：
+/// 同 dbfId 出现在 x1 / x2 / n 多个列表时合并张数：
 /// 同一副牌的不同编码解出同一牌表。
 #[derive(Debug, Default)]
 struct CardAcc {
@@ -478,7 +463,7 @@ impl SideboardAcc {
 
 /// 编码卡组码。英雄 / 1 张 / 2 张 / n 张按 dbfId 升序写出，因此同一套牌多次编码结果稳定。
 ///
-/// 与 [`decode_deckstring`] **非严格对偶**（D-34）：decode 合并重复 dbfId、encode 重排顺序，
+/// 与 [`decode_deckstring`] **非严格对偶**：decode 合并重复 dbfId、encode 重排顺序，
 /// 故 `decode(encode(d)).cards` 与 `d.cards` 可能顺序不同、重复项已合并；牌表语义等价，
 /// 比较请用 [`deck_list_fingerprint`] 而不是文本相等。
 ///
@@ -539,7 +524,7 @@ pub fn encode_deckstring(def: &DeckDefinition) -> Result<String> {
         w.write_varint(id)?;
         w.write_varint(count)?;
     }
-    // CR-36：备牌区标志。游戏官方码没有备牌区时也写 varint(0) 收尾；以前省掉这个字节，
+    // 备牌区标志。游戏官方码没有备牌区时也写 varint(0) 收尾；以前省掉这个字节，
     // 编出的码与官方码文本不同，按文本比较的地方会误判「不同卡组」。解码两种形态都认。
     if def.sideboards.is_empty() {
         w.write_varint(0)?;
@@ -670,7 +655,7 @@ pub struct ClipboardDeck {
 
 /// 剪贴板轮询：文本未变则跳过；抽出卡组码且与当前卡组不同才通知。
 ///
-/// 「不同」按牌表指纹比（IR-G-04，[`matches_share_deck_list`]）：同一副牌的另一种写法
+/// 「不同」按牌表指纹比（[`matches_share_deck_list`]）：同一副牌的另一种写法
 /// （游戏收藏复制的官方码、旧码缺尾 0x00、备牌排序不同）不算新卡组，不弹横幅。
 /// `last_text` 始终更新，避免同一段无效文本反复解码。
 #[must_use]
@@ -780,7 +765,7 @@ mod tests {
 
     #[test]
     fn encoder_writes_empty_sideboard_flag_like_the_game() {
-        // CR-36：游戏官方码无备牌区时也以 varint(0) 收尾；缺了它按文本比较会误判「不同卡组」
+        // 游戏官方码无备牌区时也以 varint(0) 收尾；缺了它按文本比较会误判「不同卡组」
         let d = decode_deckstring(SAMPLE).expect("样例码应能解出");
         assert_eq!(encode_deckstring(&d).expect("编码"), SAMPLE);
         // 没有尾字节的旧码照样能解（R2：老用户存档里的码）

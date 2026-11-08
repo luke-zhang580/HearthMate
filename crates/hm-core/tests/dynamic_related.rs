@@ -30,7 +30,7 @@ use std::path::PathBuf;
 
 /* ───────────────────────────── 夹具 ───────────────────────────── */
 
-/// 最小卡库（共用替身，C3-14）：别名回退、按别名取职业、生成池按过滤器真算。
+/// 最小卡库（共用替身）：别名回退、按别名取职业、生成池按过滤器真算。
 fn tiny_db(cards: Vec<CardData>) -> MapCardsDb {
     MapCardsDb {
         alias_lookup: true,
@@ -103,7 +103,7 @@ fn deck_cards() -> Vec<CardData> {
         with_class(card("P_1", 302, "牧师的牌", 5, "MINION"), "PRIEST"),
         with_class(card("N_1", 303, "中立的牌", 2, "MINION"), "NEUTRAL"),
         with_class(card("P_2", 304, "牌库里的牧师牌", 7, "MINION"), "PRIEST"),
-        // IR-A2-06-r1：洗进牌库、带「复制对手牌」CREATOR 证据的两张
+        // 洗进牌库、带「复制对手牌」CREATOR 证据的两张
         with_class(card("P_3", 305, "洗入的敌方复制", 4, "MINION"), "PRIEST"),
         with_class(
             card("P_4", 306, "后补来源的敌方复制", 6, "MINION"),
@@ -111,7 +111,7 @@ fn deck_cards() -> Vec<CardData> {
         ),
         // 我方英雄（决定 classOfPlayer，异职业启发式靠它）
         with_class(card("HERO_08", 637, "吉安娜", 0, "HERO"), "MAGE"),
-        // IR-A2-01：EDR_001（满怀希望的树妖，中立）与 CORE_EDR_001（呓语魔橱，法师）
+        // EDR_001（满怀希望的树妖，中立）与 CORE_EDR_001（呓语魔橱，法师）
         // 剥前缀后同名 "EDR_001"，规则表按精确 id 分开登记后，两边各自的池子要对得上。
         card("SPELL_MAGE_1", 920, "法师法术甲", 2, "SPELL"),
         card("SPELL_MAGE_2", 921, "法师法术乙", 4, "SPELL"),
@@ -121,12 +121,12 @@ fn deck_cards() -> Vec<CardData> {
         with_class(card("TLC_446t2", 924, "邪能野兽甲", 3, "MINION"), "WARLOCK"),
         with_class(card("TLC_446t3", 925, "邪能野兽乙", 4, "MINION"), "WARLOCK"),
         with_class(card("TLC_446t4", 926, "邪能野兽丙", 5, "MINION"), "WARLOCK"),
-        // IR-A2-04：星际研究员（GDB_728）「抽一张圣契」；卡库按界面语言装卡名（缺省 zh-CN）
+        // 星际研究员（GDB_728）「抽一张圣契」；卡库按界面语言装卡名（缺省 zh-CN）
         with_class(card("GDB_728", 930, "星际研究员", 2, "MINION"), "PALADIN"),
         with_class(card("BT_011", 931, "正义圣契", 1, "SPELL"), "PALADIN"),
-        // IR-A2-05：洗进牌库的已知法术（职业不是法师，免得混进 CORE_EDR_001 那条法师法术池）
+        // 洗进牌库的已知法术（职业不是法师，免得混进 CORE_EDR_001 那条法师法术池）
         with_class(card("S_2", 202, "洗入的法术", 3, "SPELL"), "PRIEST"),
-        // IR-A2-06：双职业牌。跨越时空的 END_* 在快照里 cardClass 为空、只有 classes；
+        // 双职业牌。跨越时空的 END_* 在快照里 cardClass 为空、只有 classes；
         // 通灵学园等系列是 cardClass = 其一、classes = 两个
         with_classes(
             card("END_X", 940, "双职业牌（牧师/术士）", 3, "MINION"),
@@ -138,10 +138,10 @@ fn deck_cards() -> Vec<CardData> {
             Some("ROGUE"),
             &["ROGUE", "MAGE"],
         ),
-        // IR-A2-09：亡者归来（LOE_026）的鱼人池
+        // 亡者归来（LOE_026）的鱼人池
         with_race(card("MUR_1", 950, "我方鱼人", 1, "MINION"), "MURLOC"),
         with_race(card("MUR_2", 951, "对手鱼人", 2, "MINION"), "MURLOC"),
-        // IR-A2-06-r2：「复制对手牌」的生成者（心灵咒术师），供只带 CREATOR_DBID 的用例按 dbf 反查
+        // 「复制对手牌」的生成者（心灵咒术师），供只带 CREATOR_DBID 的用例按 dbf 反查
         with_class(card("EX1_193", 960, "心灵咒术师", 1, "MINION"), "PRIEST"),
     ]
 }
@@ -264,7 +264,7 @@ fn hand_affect_lists_matching_hand_cards() {
     assert_eq!(names(&vm), vec!["S_1"], "只列法术，随从不受预备影响");
 }
 
-/// UI-15：手牌来源的加成类（`SW_315`）标出手牌来源，界面据此用“会加成的手牌”标题；
+/// 手牌来源的加成类（`SW_315`）标出手牌来源，界面据此用“会加成的手牌”标题；
 /// 减费类（`EX1_145`）不标，保留原措辞。
 #[test]
 fn hand_buff_blocks_carry_the_hand_pool_source() {
@@ -382,7 +382,7 @@ fn velen_lists_only_draenei_with_battlecry_or_deathrattle() {
     );
 }
 
-/// TRK-08（U-7）：备牌区主人的类型没在 deckModel 里登记时，不知道备牌怎么取用，
+/// 备牌区主人的类型没在 deckModel 里登记时，不知道备牌怎么取用，
 /// 和卡组面板一样不列出。
 #[test]
 fn unregistered_sideboard_owner_lists_nothing() {
@@ -441,7 +441,7 @@ fn steamcleaner_lists_shuffled_in_cards_and_counts_hidden_ones() {
     assert_eq!(vm.unknown_count, Some(1));
 }
 
-/// 复审 H-9：牌库里只有身份隐藏的洗入牌时，“受影响的牌”同抽牌池一样按背面朝上计数；一张洗入牌都没有时整块不出。
+/// 牌库里只有身份隐藏的洗入牌时，“受影响的牌”同抽牌池一样按背面朝上计数；一张洗入牌都没有时整块不出。
 #[test]
 fn steamcleaner_shows_only_hidden_shuffled_cards_face_down() {
     let mut t = tracker();
@@ -652,7 +652,7 @@ fn chronogor_shows_your_draws_and_your_opponents() {
     );
 }
 
-/// U-7：菲兹尔打出前的快照预览，手牌里有身份为空的实体时整块不出，不把少掉的列表当成完整快照。
+/// 菲兹尔打出前的快照预览，手牌里有身份为空的实体时整块不出，不把少掉的列表当成完整快照。
 #[test]
 fn fizzle_preview_hides_while_a_hand_card_is_unknown() {
     let mut t = tracker();
@@ -665,7 +665,7 @@ fn fizzle_preview_hides_while_a_hand_card_is_unknown() {
     assert!(t.dynamic_related("ETC_113").is_none());
 }
 
-/// U-7：苔丝重放其他职业的牌，卡库查不到职业的已打出牌拿不准，整块不出。
+/// 苔丝重放其他职业的牌，卡库查不到职业的已打出牌拿不准，整块不出。
 #[test]
 fn tess_hides_while_a_played_card_has_no_class() {
     let mut t = tracker();
@@ -806,7 +806,7 @@ fn gen_pool_reads_the_graveyard() {
     assert_eq!(names(&vm), vec!["M_DR"], "只有亡语随从进复活池");
 }
 
-/// IR-A2-07：分支结果各带自己的来源。`VAC_457` 两支分别取我方 / 对手墓地，旧 VM 的分支
+/// 分支结果各带自己的来源。`VAC_457` 两支分别取我方 / 对手墓地，旧 VM 的分支
 /// 没有 `poolSource`，弹层标题退回「发现/生成池」、空态退回收藏池那句文案。
 #[test]
 fn gen_pool_branches_carry_their_pool_source() {
@@ -958,7 +958,7 @@ fn starting_hand_pools_follow_the_mulligan() {
     );
 }
 
-/// R22b 幼虫三张：11 张职业幼虫去掉玩家当前职业那张；职业未识别时整块不出（U-7）。
+/// R22b 幼虫三张：11 张职业幼虫去掉玩家当前职业那张；职业未识别时整块不出。
 #[test]
 fn larvae_pools_exclude_the_player_class() {
     let classes = [
@@ -1004,7 +1004,7 @@ fn larvae_pools_exclude_the_player_class() {
 }
 
 /// 没有观测统计时：拼装主体按卡面条件与职业，组件取全部可拼装随从（Firestone 没有按费用配对的规则）；
-/// 拉基没有统计又没有可靠卡面条件、或职业未识别时整块不出（U-7）。
+/// 拉基没有统计又没有可靠卡面条件、或职业未识别时整块不出。
 #[test]
 fn assemble_components_respect_source_constraints_and_hide_unknown_pools() {
     let mut cards = vec![card("HERO_08", 637, "Mage", 0, "HERO")];
@@ -1205,7 +1205,7 @@ fn draw_pool_wins_over_gen_pool() {
     assert!(vm.pool_source.is_none(), "抽牌池块不带 poolSource");
 }
 
-/// IR-A2-01：`CORE_EDR_001`（呓语魔橱，法师，`genPool{poolClasses:[MAGE],type:SPELL}`）
+/// `CORE_EDR_001`（呓语魔橱，法师，`genPool{poolClasses:[MAGE],type:SPELL}`）
 /// 与 `EDR_001`（满怀希望的树妖，中立，卡文「随机获取一张梦境牌」）剥前缀后撞成同一张表项，
 /// 生成器按剥前缀合表、树妖被当成魔橱：树妖弹层曾显示法师法术，而不是梦境牌。
 /// 规则表按精确 id 分开登记后，两个查询各自要拿到自己的池。
@@ -1245,7 +1245,7 @@ fn edr_001_core_id_collision_resolves_by_exact_id_first() {
     );
 }
 
-/// IR-A2-01：`TLC_479`（死烂巨口）卡文「亡语：随机召唤一只邪能野兽」，规则表原写成
+/// `TLC_479`（死烂巨口）卡文「亡语：随机召唤一只邪能野兽」，规则表原写成
 /// `type:SPELL + race:BEAST + spellSchool:FEL` 自相矛盾，快照上恒为空池；
 /// 邪能野兽是固定的 3 个 token（`TLC_446t2/t3/t4`），改用精确 id 固定集。
 #[test]
@@ -1264,7 +1264,7 @@ fn tlc_479_fel_beast_pool_is_the_three_named_tokens() {
     );
 }
 
-/// IR-A2-04：`GDB_728` 星际研究员「战吼和法术迸发：抽一张圣契」。抽牌池原写成
+/// `GDB_728` 星际研究员「战吼和法术迸发：抽一张圣契」。抽牌池原写成
 /// `namePrefix: "Libram of"`，拿英文前缀比**本地化**卡名——中文界面（缺省语言）下圣契叫
 /// 「正义圣契 / 智慧圣契……」，池恒空。改按 id 登记后与卡名语言无关。
 #[test]
@@ -1281,7 +1281,7 @@ fn gdb_728_libram_pool_ignores_localized_names() {
     );
 }
 
-/// IR-A2-05：B2-19 只把「已知身份的洗入牌」并进了生成池 `Deck` 源；同语义的抽牌池
+/// B2-19 只把「已知身份的洗入牌」并进了生成池 `Deck` 源；同语义的抽牌池
 /// （「抽一张 X / 从牌库召唤 X」）与 `deckAffect source:deck` 仍只看卡组条目。
 /// `DAL_173` / `TIME_870` 等 5 张同时登记了抽牌池与生成池 `Deck` 源，抽牌池先命中，
 /// B2-19 的修复对它们整段不可达。
@@ -1415,7 +1415,7 @@ fn foreign_only_rules_ignore_provenance() {
     }
 }
 
-/// IR-A2-06：「另一职业」与 tess 同一个职业判定——多职业卡看 `classes`（含我方职业即不算
+/// 「另一职业」与 tess 同一个职业判定——多职业卡看 `classes`（含我方职业即不算
 /// 他职业），单职业卡才看 `cardClass`。旧实现只看 `cardClass`：`END_*` 双职业牌（`cardClass`
 /// 为空）永远判不成他职业，`cardClass=ROGUE, classes=[ROGUE, MAGE]` 在法师手里却被判成他职业。
 #[test]
@@ -1449,7 +1449,7 @@ fn other_class_uses_the_classes_list_like_tess() {
     }
 }
 
-/// IR-A2-06-r2：直接进手牌的敌方复制——身份窃贼（`REV_253`）发现来的、思维窃取（`EX1_339`）
+/// 直接进手牌的敌方复制——身份窃贼（`REV_253`）发现来的、思维窃取（`EX1_339`）
 /// 复制的、心灵咒术师（`EX1_193`）复制的——都是凭空进手、CREATOR 指向那张复制卡。r5 把
 /// 「从对手复制」与「另一职业」拆开后只认裂魂者与「抽到却不在卡组码里」两条证据，这些一张都
 /// 不列（fail-closed 假阴性）。按「复制对手牌」的 creator 表（`deckAffect.json` 的
@@ -1505,7 +1505,7 @@ fn hand_copies_are_recognized_by_their_creator() {
     assert_eq!(names(&vm), vec!["P_1", "P_2"]);
 }
 
-/// IR-A2-06-r1：牌库侧的已知洗入牌（`created`）只按 cardId 记张数、没有逐张来源，r5 起一律
+/// 牌库侧的已知洗入牌（`created`）只按 cardId 记张数、没有逐张来源，r5 起一律
 /// 不算「从对手复制」——大主教本尼迪塔斯（`ICC_215`）洗进来的对手牌库复制在神秘访客（卡文不限
 /// 区域，`includeDeck`）的列表里一张都不出。改为按实体记下牌库里的 CREATOR：有「复制对手牌」
 /// 证据的逐张认出（CREATOR 在入库之后才补到的也算）；没有证据的洗入牌（`P_2`）照旧不列。
@@ -1572,7 +1572,7 @@ fn provenance_rules_hide_when_nothing_qualifies() {
 }
 
 /// `includeDeck` 的另一半语义：牌库里还有身份未知的牌时，拿不准它们是不是从对手复制来的，
-/// 神秘访客整块不出（U-7）；不开 `includeDeck` 的同族规则照旧隐藏。
+/// 神秘访客整块不出；不开 `includeDeck` 的同族规则照旧隐藏。
 #[test]
 fn rev246_hides_while_the_deck_has_unknown_copies() {
     let mut t = tracker();
@@ -1651,7 +1651,7 @@ fn seed_mixed_hand(t: &mut Tracker) -> PowerLogParser {
     p
 }
 
-/* ─────────────── IR2-I2-03：经典模式的收藏池生成 ─────────────── */
+/* ─────────────── 经典模式的收藏池生成 ─────────────── */
 
 /// 格式感知的卡库替身：`collectible_pool` 按生产卡库（`hm-data` 的 `cards/db.rs`）同一条
 /// [`hm_core::cards_db::format_allows`] 裁 `VANILLA`——经典只取 `VANILLA`，其余格式一律排除
@@ -1755,7 +1755,7 @@ fn vanilla_tracker(game_type: &str, format_type: &str) -> Tracker {
     t
 }
 
-/// IR2-I2-03：经典模式（`FT_CLASSIC`）的生成 / 发现池按经典池取——B2-05 只改了奥秘池，这里曾
+/// 经典模式（`FT_CLASSIC`）的生成 / 发现池按经典池取——B2-05 只改了奥秘池，这里曾
 /// 把经典当狂野，而狂野池恰好排除 `VANILLA`：候选一张经典卡都没有。
 #[test]
 fn ir2_i2_03_classic_game_generates_from_the_vanilla_pool() {

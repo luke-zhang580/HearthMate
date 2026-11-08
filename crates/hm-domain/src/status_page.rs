@@ -1,4 +1,4 @@
-//! 状态页整页的宿主 VM（`StatusVM.page`，WASM 重写批 2；台账 `ir2/raw/C.md` §1.1 M-01）。
+//! 状态页整页的宿主 VM（`StatusVM.page`）。
 //!
 //! # 从 `app.ts` 下沉了什么
 //!
@@ -12,7 +12,7 @@
 //!
 //! # 与健康汇总同一份判定
 //!
-//! 侧栏胶囊 / 结论条的计数（`StatusVM.health`，WASM 批 1）由本模块的 `row_slots` 派生：行的档位与显隐只在这里
+//! 侧栏胶囊 / 结论条的计数（`StatusVM.health`）由本模块的 `row_slots` 派生：行的档位与显隐只在这里
 //! 写一次（此前批 1 在 `status.rs` 里另抄了一份只定档位的判定），[`crate::status::status_vm`] 用同一份行位（真实
 //! 设置）既出整页又算汇总。[`StatusFlags`] 承载的悬浮层、内存读取等开关会影响相关行的显隐与档位。
 //! [`StatusPageSettings`] 影响文案与动作，以及 `st-mem-arena` 一行的显隐（专家模式才露出，
@@ -337,7 +337,7 @@ fn go(label_key: &str, anchor: &str) -> StatusActionVM {
     }
 }
 
-/// 「反复出现请导出诊断包反馈」一类行的动作（`app.ts` 的 `DIAGNOSTICS_ACT`）。
+/// 「反复出现请导出诊断包反馈」一类行的动作。
 fn diagnostics_act() -> StatusActionVM {
     act(StatusActionKind::ExportDiagnostics, "btn.exportDiagnostics")
 }
@@ -346,7 +346,7 @@ fn local_time(ms: i64) -> UiText {
     UiText::localized(UiTextFormat::LocalTime, ms as f64)
 }
 
-/// TS `tipRaw(sel, raw)` 的「原文」半边（`app.ts`）：去掉首尾空白，空串不补。是否已含在 `.v` 文案里
+/// TS `tipRaw(sel, raw)` 的「原文」半边：去掉首尾空白，空串不补。是否已含在 `.v` 文案里
 /// 由渲染层在取词后判断（`StatusPageRowVM.tipRaw` 的口径）。
 fn tip_of(raw: Option<&str>) -> Option<UiText> {
     raw.map(js_trim).filter(|t| !t.is_empty()).map(UiText::raw)
@@ -357,7 +357,7 @@ fn mb_text(bytes: i64) -> String {
     js_to_fixed(bytes.max(0) as f64 / (1024.0 * 1024.0), 1)
 }
 
-/// `hsPathAct`（`app.ts`）：被拒 →「重新选择」；未指定 →「手动指定」（深链设置页安装目录行）。
+/// `hsPathAct`：被拒 →「重新选择」；未指定 →「手动指定」（深链设置页安装目录行）。
 pub(crate) fn hs_path_act(hs: &HsVM) -> StatusActionVM {
     if hs_path_rejected_code(hs).is_some() {
         act(StatusActionKind::RepickHsPath, "act.repick")
@@ -366,7 +366,7 @@ pub(crate) fn hs_path_act(hs: &HsVM) -> StatusActionVM {
     }
 }
 
-/// 网络行（`app.ts` 的 `renderNetRow` + `ui/statusRows.ts` 的 `renderNetHealthRow`，IR2-G-02）：
+/// 网络行：
 /// 离线快照 / 国服兜底不可用 / 衍生关系 · 云统计 · 更新检查失败合成一行，一律 warn；宿主原文只进悬停。
 fn net_line(input: &StatusInput<'_>) -> Option<Line> {
     let hs = input.hs;
@@ -378,7 +378,7 @@ fn net_line(input: &StatusInput<'_>) -> Option<Line> {
         .related_error
         .as_ref()
         .filter(|e| !e.message.is_empty() || e.page.is_some());
-    // `cloudStatusDegraded(enabled, cloud?.degraded)`（`panel.ts`）
+    // `cloudStatusDegraded(enabled, cloud?.degraded)`
     let cloud = input.flags.cloud_stats_enabled && input.cloud_degraded;
     let update_err = hs.update_check_error.as_ref();
     let mut items = Vec::new();
@@ -436,7 +436,7 @@ fn net_line(input: &StatusInput<'_>) -> Option<Line> {
     Some(line.tip((!tips.is_empty()).then(|| UiText::join(tips, "\n"))))
 }
 
-/// OBS 行（`app.ts`；动作 `obsRowAct`，IR-D-06 / IR2-G-14）。
+/// OBS 行（`app.ts`；动作 `obsRowAct`）。
 fn obs_line(hs: &HsVM, f: StatusFlags) -> Option<Line> {
     if !f.obs_enabled {
         return None;
@@ -479,7 +479,7 @@ fn obs_line(hs: &HsVM, f: StatusFlags) -> Option<Line> {
     })
 }
 
-/// Twitch 行（`app.ts`，IR-D-06 / IR2-G-14）。
+/// Twitch 行。
 fn twitch_line(hs: &HsVM, f: StatusFlags) -> Option<Line> {
     if !f.twitch_enabled {
         return None;
@@ -527,7 +527,7 @@ fn http_overlay_line(hs: &HsVM, f: StatusFlags) -> Option<Line> {
     })
 }
 
-/// 浏览器源 token 重生成（`app.ts`，M-28）。
+/// 浏览器源 token 重生成。
 fn http_token_line(hs: &HsVM) -> Option<Line> {
     flag_on(hs.http_overlay_token_reset).then(|| {
         Line::new(StatusTone::Err, k("status.httpOverlay.tokenReset"))
@@ -544,7 +544,7 @@ pub fn hotkey_row_id(key: &str) -> &'static str {
     crate::settings_ui_schema::row_id_of_key(key).unwrap_or("set-hotkey")
 }
 
-/// 开机自启行（`app.ts`）。
+/// 开机自启行。
 fn autolaunch_line(hs: &HsVM) -> Option<Line> {
     hs.auto_launch_error.as_ref().map(|err| {
         Line::new(
@@ -558,7 +558,7 @@ fn autolaunch_line(hs: &HsVM) -> Option<Line> {
 
 /* ───────────────────────────── 结论条 / 组标题 / 会话条 ───────────────────────────── */
 
-/// 组标题计数（`app.ts` 的 `groupAttentionText`，IR2-E-18）：错误与待处理分开说。
+/// 组标题计数：错误与待处理分开说。
 fn group_text(err: i64, pending: i64) -> UiText {
     if err == 0 && pending == 0 {
         return k("status.normal");
@@ -576,10 +576,10 @@ fn group_text(err: i64, pending: i64) -> UiText {
     UiText::join(parts, " · ")
 }
 
-/// 首启旅程卡第 1–3 步逐条列出的状态行（`app.ts`）。
+/// 首启旅程卡第 1–3 步逐条列出的状态行。
 const JOURNEY_ROW_IDS: [&str; 3] = ["st-hspath", "st-logconfig", "st-cards"];
 
-/// err 行 → 「去设置」落到哪一行（`app.ts` 的 `ERR_SETTING_ANCHOR`，IR2-E-27）。
+/// err 行 → 「去设置」落到哪一行。
 const ERR_SETTING_ANCHOR: [(&str, &str); 8] = [
     ("st-hspath", "set-hspath"),
     ("st-hotkey", "set-hotkey"),
@@ -592,7 +592,7 @@ const ERR_SETTING_ANCHOR: [(&str, &str); 8] = [
 ];
 
 /// 结论条复述 err 行时的修复动作（`app.ts` 的 `layoutHeroActions` 前半）：行上的动作 + 登记了设置行时补
-/// 「去设置」。去重口径照 TS（IR2-E-16）：行上已有文案是「去设置」的动作，或带同一锚点的动作——TS 只在
+/// 「去设置」。去重口径照 TS：行上已有文案是「去设置」的动作，或带同一锚点的动作——TS 只在
 /// 「手动指定」（`hsPathAct`，`app.ts`）上写 `anchor`，所以「同锚点」只认它。
 fn hero_fixes(slot: &RowSlot) -> Vec<StatusActionVM> {
     let mut acts = slot
@@ -629,7 +629,7 @@ fn row_vars(slot: &RowSlot) -> [(&'static str, UiText); 2] {
     ]
 }
 
-/// err 态的结论条文案（`app.ts` 的 `heroErrText`，F2-03 / IR-H2-08）。
+/// err 态的结论条文案。
 fn hero_err_text(health: &StatusHealthVM, first: Option<&RowSlot>, hs: &HsVM) -> UiText {
     let Some(slot) =
         first.filter(|slot| slot.id != "st-hspath" || crate::status_input::hs_path_rejected(hs))
@@ -643,7 +643,7 @@ fn hero_err_text(health: &StatusHealthVM, first: Option<&RowSlot>, hs: &HsVM) ->
     }
 }
 
-/// 没有 err 时的结论条文案（`app.ts` 的 `heroPendingText`，IR2-E-18）：复述首条 warn（其次 unknown）。
+/// 没有 err 时的结论条文案：复述首条 warn（其次 unknown）。
 fn hero_pending_text(health: &StatusHealthVM, slots: &[RowSlot]) -> UiText {
     let id = health
         .first_warn
@@ -660,7 +660,7 @@ fn hero_pending_text(health: &StatusHealthVM, slots: &[RowSlot]) -> UiText {
     }
 }
 
-/// 健康总览结论条（`app.ts` 的 `renderStatusHero`，IR2-E-16）：首启旅程卡展开时，安装目录 / 日志配置 /
+/// 健康总览结论条：首启旅程卡展开时，安装目录 / 日志配置 /
 /// 卡牌数据三行的错误已在旅程卡上，结论条不再复述；错误全在旅程卡上时只说「就绪 n / 5」、不挂修复按钮。
 fn hero(
     health: &StatusHealthVM,
@@ -696,7 +696,7 @@ fn hero(
     }
 }
 
-/// 今日会话看哪个战棋桶（`ui/sessionStrip.ts` 的 `sessionBgBucket`，IR-B-06）：与悬浮层卡组面板「今日」胶囊
+/// 今日会话看哪个战棋桶：与悬浮层卡组面板「今日」胶囊
 /// 同一份口径（`hm_core::deck_panel::session_bg_bucket`，WASM 批 4 O-01 起单源）。
 fn session_bg_bucket(
     session: Option<&SessionRecapVM>,
@@ -713,7 +713,7 @@ fn metric(metric: &str, label_key: &str, value: Option<String>) -> StatusSession
     }
 }
 
-/// 三格 mini 指标（`ui/sessionStrip.ts`）：场均（一位小数）/ 前四率（Duo 前二）/ 第一率。
+/// 三格 mini 指标：场均（一位小数）/ 前四率（Duo 前二）/ 第一率。
 fn session_metrics(s: &SessionRecapVM, bucket: SessionBgBucket) -> Vec<StatusSessionMetricVM> {
     let duo = bucket == SessionBgBucket::Duo;
     let games = if duo {
@@ -761,7 +761,7 @@ fn session_metrics(s: &SessionRecapVM, bucket: SessionBgBucket) -> Vec<StatusSes
     ]
 }
 
-/// 今日会话指标条（`ui/sessionStrip.ts` 的 `renderSessionStrip` + `app.ts`，IR-E-12 / IR-H2-04）。
+/// 今日会话指标条。
 fn session_vm(
     session: Option<&SessionRecapVM>,
     game_type: Option<&str>,
@@ -812,7 +812,7 @@ fn session_vm(
     }
 }
 
-/// 结论条「预览」按钮（`app.ts`，IR2-G-12）：总开关关着时写「启用并预览」。
+/// 结论条「预览」按钮：总开关关着时写「启用并预览」。
 fn preview_vm(f: StatusFlags, s: &StatusPageSettings) -> StatusPreviewVM {
     let disabled = !f.overlay_enabled;
     let on = s.overlay_preview && !disabled;
@@ -829,12 +829,12 @@ fn preview_vm(f: StatusFlags, s: &StatusPageSettings) -> StatusPreviewVM {
     }
 }
 
-/// 页脚「独占全屏下悬浮层无法显示」（`app.ts`，IR2-G-21）：确认是独占全屏才露出，窗口模式不知道时不提示。
+/// 页脚「独占全屏下悬浮层无法显示」：确认是独占全屏才露出，窗口模式不知道时不提示。
 fn footer_tip(hs: &HsVM) -> bool {
     hs.hs_window.as_ref().and_then(|w| w.mode) == Some(HsWindowMode::Fullscreen)
 }
 
-/// 「从备份恢复」结论 toast（`app.ts` 的 `maybeToastRestoreNotice`，B4-08 / IR2-E-09）：成功 ok、
+/// 「从备份恢复」结论 toast：成功 ok、
 /// 延期 / 丢弃 warn 常驻、失败 err；按 `ts` 去重由渲染层做。
 fn restore_toast(hs: &HsVM) -> Option<StatusToastVM> {
     let notice = hs.restore_notice.as_ref()?;
@@ -924,7 +924,7 @@ pub(crate) fn status_page_vm(
     }
 }
 
-/// 测试用的文案渲染：与 TS 用例同款「键|变量」写法（`src/test/rendererStatusRows.test.ts` 的 `I18N`）——
+/// 测试用的文案渲染：与 TS 用例同款「键|变量」写法——
 /// `t` 恒返回键本身、`fmt` 写 `键|k=v,…`、`fmtPlural` 把 `n` 放在最前；分隔文案键写键本身；本地化数值写
 /// `T{ms}` / `C{ms}` / `B{n}`。`missing` 里的键当作字典缺键（走 `fallback`）。
 #[cfg(test)]

@@ -1,4 +1,4 @@
-//! 战棋主区的环境区与生命曲线（TS `overlayBg/main.ts` 的 `renderBgEnvRow` / `fillBgHpCurve` / `patchBgMainValues`）。
+//! 战棋主区的环境区与生命曲线。
 //!
 //! 环境区出不出、部落条用哪个口径、商店哪几张补三连 / 命中置顶、对手 MMR 一行都是宿主结论（`BgPanelVM.env`）；
 //! 异常 / 我方饰品 / 差一张三连三行原样画 `bg.anomaly` / `bg.myTrinkets` / `bg.triplesNear`。每一行各自一个 `Memo`：
@@ -13,7 +13,7 @@ use super::{bg_memo, kv_tip, opt, panel_memo, ui, Tip};
 use crate::overlay::ctx::{memo_step, use_overlay, OverlayCtx};
 use crate::overlay::frame::OvlBg;
 
-/// 原样战棋数据 `bg` 的一个字段（r15-ovl-perf-s4）：借用上比较（[`memo_step`]），没变不克隆、不通知；没有 `bg` 或该字段
+/// 原样战棋数据 `bg` 的一个字段：借用上比较（[`memo_step`]），没变不克隆、不通知；没有 `bg` 或该字段
 /// 缺省时 `None`。改前 `bg_memo` 在 `bg` 每次变（回放里几乎每帧）时都把异常 / 我方饰品 / 差一张三连整份克隆一次再比较。
 fn bg_field<T>(ctx: OverlayCtx, pick: fn(&OvlBg) -> Option<&T>) -> Memo<Option<T>>
 where
@@ -50,7 +50,7 @@ pub(super) fn EnvRow() -> impl IntoView {
 /// 环境区各行，顺序同 TS：异常 → 我方饰品 → 部落 → 差一张三连 → 商店 → 对手 MMR。
 fn env_block(ctx: OverlayCtx) -> impl IntoView {
     let tr = ctx.tr;
-    // 各行字段借用上比较（r15-ovl-perf-s4）；饰品 / 三连两行的外壳（标签、说明）只随「有没有」翻转重建，名单变了只重建 chip
+    // 各行字段借用上比较；饰品 / 三连两行的外壳（标签、说明）只随「有没有」翻转重建，名单变了只重建 chip
     let anomaly = bg_field(ctx, |bg| bg.anomaly.as_ref());
     let trinkets = bg_field(ctx, |bg| bg.my_trinkets.as_ref());
     let trinkets_on = bg_memo(ctx, |bg| {
@@ -197,7 +197,7 @@ fn shop_row(ctx: OverlayCtx, list: Vec<BgShopChipVM>) -> impl IntoView {
 
 /* ───────────────────────── 生命曲线 ───────────────────────── */
 
-/// 生命曲线行 `.bg-hp-curve`（D2-30 #4：我方 / 对手两条折线 + 两色图例 + 最近 8 回合键值表）。紧跟在 `.bg-env` 之后。
+/// 生命曲线行 `.bg-hp-curve`（我方 / 对手两条折线 + 两色图例 + 最近 8 回合键值表）。紧跟在 `.bg-env` 之后。
 ///
 /// 行的结构只看「有没有曲线、有没有对手线」：数值变化原位改 `points` / 图例文本 / 提示属性，不重建行
 /// （bgOverlayDom「血线只变数字时原位 patch，不重建英雄行」在这里更进一步：血线这一行本身也不换节点）。

@@ -656,7 +656,7 @@ mod tests {
         (view.payload().len(), games)
     }
 
-    /// UI-ARENA-1：落盘前结算的牌集快照新建了轮次，写盘被拒（拒写模式 / 写失败）也要让展示失效，
+    /// 落盘前结算的牌集快照新建了轮次，写盘被拒（拒写模式 / 写失败）也要让展示失效，
     /// 列表与摘要一起看到新轮次；结算没有改动时版本号不动。
     #[test]
     fn flush_settlement_invalidates_even_when_the_write_is_refused() {

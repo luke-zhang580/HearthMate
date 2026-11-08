@@ -122,7 +122,7 @@ fn same_name_family_shares_one_use_per_side() {
     assert!(!t.once_per_game_used(Me, "GIFT_01"));
 }
 
-/// 扎里米：本局已召唤过 8 条其他龙才算用掉，7 条不算；卡文是“召唤”，被拉上场的龙也算（复审 H-34）。
+/// 扎里米：本局已召唤过 8 条其他龙才算用掉，7 条不算；卡文是“召唤”，被拉上场的龙也算。
 #[test]
 fn zarimi_needs_eight_other_dragons() {
     for (others, played, used) in [(7, true, false), (8, true, true), (8, false, true)] {

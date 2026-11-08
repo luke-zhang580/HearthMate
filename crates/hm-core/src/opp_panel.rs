@@ -61,7 +61,7 @@ fn stat_of(entry: &Value) -> Option<CloudArchetypeStat> {
     })
 }
 
-/// 对手原型 → 云端环境胜率（TS `lookupOppArchetypeStat`，IR-G3-01）：`cloud` 是云统计分片（`AppState.cloud` 的 JSON
+/// 对手原型 → 云端环境胜率：`cloud` 是云统计分片（`AppState.cloud` 的 JSON
 /// 形态，关着时是 `null`）。云端表以 Firestone 原型 slug 为键：宿主给了 `cloudKey` 就只按键查（稳定口径；查不到即云端
 /// 没有这个原型，不再拿显示名去猜——中文显示名按名字永远查不到 slug）；没有键时退回按名字的三级回退。
 #[must_use]
@@ -143,7 +143,7 @@ pub struct OppPanelInput<'a> {
     /// 构筑云统计切片（[`CloudSlice::from_cloud_json`]）；只在原型查到云端胜率时用
     pub slice: Option<CloudSlice<'a>>,
     pub flags: OppPanelFlags,
-    /// 「整局视图可能不可信」三条告警的判定输入（`IngestAlertFlags::of(game, hs)`，与卡组面板 / 战棋面板告警行同一份；r14）
+    /// 「整局视图可能不可信」三条告警的判定输入（`IngestAlertFlags::of(game, hs)`，与卡组面板 / 战棋面板告警行同一份）
     pub ingest: IngestAlertFlags,
 }
 
@@ -165,7 +165,7 @@ pub fn opp_panel_vm(input: &OppPanelInput<'_>) -> OppPanelVM {
         // TS `oppDeckGuessVisible`
         guess: flags.show_opp_deck_guess && (opp.deck_imported || has_guess),
     };
-    // WP-4A / F1-09：宿主给了逐张概率 = 这一段是推测，不让百分比冒充确定结论
+    // 宿主给了逐张概率 = 这一段是推测，不让百分比冒充确定结论
     let guess_inferred = !opp.deck_imported
         && opp
             .guess
@@ -191,7 +191,7 @@ pub fn opp_panel_vm(input: &OppPanelInput<'_>) -> OppPanelVM {
 }
 
 /// 对手面板自己的告警（TS `opp.ts` `buildOppBody` 657–660）：牌库推测段显示时，导入了对手卡组但模型不可信 →
-/// 「推算不可靠」（warn，与卡组面板的牌库模型污染告警同档，不用「未知」档，U-7；不再在列表里占一行
+/// 「推算不可靠」（warn，与卡组面板的牌库模型污染告警同档，不用「未知」档，不再在列表里占一行
 /// `.placeholder`，合并进告警行）。
 fn opp_alerts(opp: &OppVM, guess_shown: bool) -> Option<Vec<PanelAlertVM>> {
     (guess_shown && opp.deck_imported && !opp.deck_model_reliable).then(|| {
@@ -234,7 +234,7 @@ fn chip(kind: OppSubChipKind, text: UiText, prio: i64) -> OppSubChipVM {
     OppSubChipVM { kind, text, prio }
 }
 
-/// 悬浮层 `tEnum('class', klass)`（`overlay/panel.ts` `i18nEnumValue`）：键 `class.<KLASS>`，缺键回退原文。
+/// 悬浮层 `tEnum('class', klass)`：键 `class.<KLASS>`，缺键回退原文。
 fn class_text(klass: &str) -> UiText {
     UiText::key(format!("class.{klass}")).or_missing(UiText::raw(klass))
 }
@@ -259,7 +259,7 @@ fn archetype_label(archetype: &OppArchetypeVM) -> UiText {
     .or_missing(fallback)
 }
 
-/// 云统计切片值（段位 / 时间窗）→ 文案键（TS `overlayMath.ts` `CLOUD_SLICE_I18N`）；表里没有的原样回显。
+/// 云统计切片值（段位 / 时间窗）→ 文案键；表里没有的原样回显。
 const CLOUD_SLICE_I18N: [(&str, &str); 15] = [
     ("legend-diamond", "slice.legend-diamond"),
     ("legend", "slice.legend"),
@@ -278,7 +278,7 @@ const CLOUD_SLICE_I18N: [(&str, &str); 15] = [
     ("mmr-100", "slice.mmr-100"),
 ];
 
-/// 构筑格式 slug → 与主窗同一组 `ft.*` 文案（TS `CLOUD_FORMAT_I18N`）。
+/// 构筑格式 slug → 与主窗同一组 `ft.*` 文案。
 const CLOUD_FORMAT_I18N: [(&str, &str); 4] = [
     ("standard", "ft.FT_STANDARD"),
     ("wild", "ft.FT_WILD"),
@@ -329,7 +329,7 @@ fn header(opp: &OppVM, slice: Option<CloudSlice<'_>>) -> (Vec<OppSubChipVM>, Opt
                 ("l", UiText::raw(history.losses.to_string())),
             ]
         };
-        // 完整句进提示；chip 里是短版（英文全句在 280px 面板的副标题里放不下，UI-16）
+        // 完整句进提示；chip 里是短版（英文全句在 280px 面板的副标题里放不下）
         parts.push(UiText::with_vars("overlay.rematch", wl()));
         chips.push(chip(
             OppSubChipKind::History,
@@ -367,8 +367,8 @@ fn header(opp: &OppVM, slice: Option<CloudSlice<'_>>) -> (Vec<OppSubChipVM>, Opt
 }
 
 /// 对手手牌分区标题上的两样（只在有手牌行时出——空手牌整段不出，不留空标题）：
-/// - 手牌总数（IR2-F-19）：以 `handSize` 为准，逐张列表漏了牌（重连、日志缺口）才写；一致时不写，
-///   手牌总数只在头部胶囊写一次。文案只用 `n`（U7-A-18），`m` 照传；
+/// - 手牌总数：以 `handSize` 为准，逐张列表漏了牌（重连、日志缺口）才写；一致时不写，
+///   手牌总数只在头部胶囊写一次。文案只用 `n`，`m` 照传；
 /// - 「调度换 N 张」：真换过才出，0 张不占位。
 fn hand_head(opp: &OppVM) -> (Option<UiText>, Option<UiText>) {
     if opp.hand.is_empty() {
@@ -396,10 +396,10 @@ fn hand_head(opp: &OppVM) -> (Option<UiText>, Option<UiText>) {
 
 /// 奥秘助手区块（TS `secretSection` + `renderSecretCandidates` 的显示门）。
 ///
-/// - 演示数据（TS `secretsUseDemo`）：不在对局、开了预览、又没有真实奥秘——标题加「(预览示例)」；
-/// - 竞技场局：候选按本赛季竞技场池收（B2-05），标题加「(竞技场池)」说明口径与天梯不同（IR-F-11）；
+/// - 演示数据：不在对局、开了预览、又没有真实奥秘——标题加「(预览示例)」；
+/// - 竞技场局：候选按本赛季竞技场池收，标题加「(竞技场池)」说明口径与天梯不同；
 /// - 「可能 x/y」：候选非空、且 x 由宿主给出（`SecretVM.possible_count`）才出——有池算不出来的奥秘时
-///   宿主给 `None`，候选表不完整，不按它重算（H-110，U-7）；
+///   宿主给 `None`，候选表不完整，不按它重算；
 /// - 贴屏浮窗门：对手场上仍有未破的奥秘（为 0 说明候选池只是残留）、且有已确认或候选的牌。
 fn secrets_section(input: &OppPanelInput<'_>) -> Option<OppSecretsVM> {
     let demo = !input.game.in_game && input.flags.overlay_preview && input.secrets.is_none();
@@ -823,7 +823,7 @@ mod tests {
 
     /* ── r14 告警行：opp.ts `buildOppBody` 657–660（推算不可靠）+ 124–134 `oppIngestAlerts`（整局告警） ── */
 
-    /// 「推算不可靠」：推测段显示（`oppDeckGuessVisible`）、导入了对手卡组、模型不可信三者同时才有；色档 warn（U-7）。
+    /// 「推算不可靠」：推测段显示（`oppDeckGuessVisible`）、导入了对手卡组、模型不可信三者同时才有；色档 warn。
     /// 平移 `overlayOppDom` 的 opp.ts 末尾分支。
     #[test]
     fn unreliable_guess_alert_needs_shown_imported_and_unreliable() {
@@ -1134,7 +1134,7 @@ mod tests {
         assert!(!sec.float_ready);
     }
 
-    /// H-110（B2-2）：有池算不出来的奥秘（过去来源池缺 / 职业未知）时宿主给 `possible_count: None`——
+    /// 有池算不出来的奥秘（过去来源池缺 / 职业未知）时宿主给 `possible_count: None`——
     /// 候选表只是已解析那部分，那张奥秘可能是表外任何一张，「可能 x/y」不出；候选照常进浮窗。
     #[test]
     fn live_secrets_pill_follows_host_possible_count() {

@@ -1,4 +1,4 @@
-//! 战棋随从 / 种族置顶（WP-4C，F1-05；TS `overlayBg/pins.ts` + `pool.ts` 的 `renderBgPinBar` / 行尾图钉）。
+//! 战棋随从 / 种族置顶（TS `overlayBg/pins.ts` + `pool.ts` 的 `renderBgPinBar` / 行尾图钉）。
 //!
 //! 本局置顶已挪进宿主（战棋会话），「记住置顶」的设置读写也在宿主：渲染层只经类型化命令 `bg-pin` 说「翻转哪一项 /
 //! 开还是关」，宿主写完推一帧，按下态与描边读随后那一帧的 `bgPanel.pins` / `bgPanel.pool`。TS 的 `syncBgPinsSession`
@@ -46,7 +46,7 @@ fn send(req: BgPinRequest) {
     });
 }
 
-/// 随从池行尾图钉的点击委托（W-2：挂在 `.bg-pool-block` 上一个 `on:click`）：点中 `.bg-pin` 时按所在行的
+/// 随从池行尾图钉的点击委托（挂在 `.bg-pool-block` 上一个 `on:click`）：点中 `.bg-pin` 时按所在行的
 /// `data-card-id`（池里的原 cardId，宿主按根 id 归一）翻转随从置顶，并止住冒泡（同 TS 按钮上的 `stopPropagation`，
 /// 免得同一下点击被卡牌大图的委托当成「点击行即钉住」）。其余点击放行。
 pub(super) fn row_pin_click(ev: web_sys::MouseEvent) {
@@ -99,7 +99,7 @@ const fn remember_class(on: bool) -> &'static str {
     }
 }
 
-/// 置顶操作条 `.bg-pin-bar`（TS `renderBgPinBar`）：选中某个种族时给「置顶该种族」开关；「记住置顶」开关常驻
+/// 置顶操作条 `.bg-pin-bar`：选中某个种族时给「置顶该种族」开关；「记住置顶」开关常驻
 /// （关 = 置顶只在本局有效，开 = 存进设置跨局保留）。
 pub(super) fn pin_bar(
     ctx: OverlayCtx,

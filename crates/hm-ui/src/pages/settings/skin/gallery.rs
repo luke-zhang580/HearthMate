@@ -1,8 +1,8 @@
 //! 预设画廊 `#skin-presets`（TS `renderPresetGallery` / `cardShell` / `paintThumb` / `presetPatch` / `applyPreset`，用户预设的
 //! 选 / 改名 / 删，首屏 C / E / 联动三张推荐，「恢复上一个」是推荐标题行右侧的文字按钮）。
 //!
-//! - 卡片只由 [`card`] 一个函数出（W-1），列表行先 `.into_any()`（W-0）；点击挂在画廊容器上，按「恢复上一个」按钮的
-//!   `.skin-restore` / 卡片的 `data-preset` / 用户槽按钮的类分派（W-2）。
+//! - 卡片只由 [`card`] 一个函数出，列表行先 `.into_any()`；点击挂在画廊容器上，按「恢复上一个」按钮的
+//!   `.skin-restore` / 卡片的 `data-preset` / 用户槽按钮的类分派。
 //! - 重建时机照 TS 签名 `lang|custom|userSig|loaded|prevSettingsSnapshot`：语言随取词订阅、用户预设表随底账订阅，帧里只看
 //!   「选中的用户槽」与快照槽位两项；其余设置（当前用户槽）在重建时不订阅地读，与 TS 同口径。
 //! - 选中态是每张卡上的细粒度闭包，「恢复上一个」可用态挂在标题行的按钮上（节点不换，键盘焦点不丢）。
@@ -36,11 +36,11 @@ use crate::i18n::{I18n, Tr};
 use crate::pages::icon;
 
 thread_local! {
-    /// 上次滚进画廊可视区的预设（TS `lastRevealedPreset`，IR2-E-33）
+    /// 上次滚进画廊可视区的预设
     static REVEALED: RefCell<String> = const { RefCell::new(String::new()) };
 }
 
-/// `custom:<id>` → `<id>`；不是用户槽时空串（TS `renderPresetGallery` 的 `custom`）。
+/// `custom:<id>` → `<id>`；不是用户槽时空串。
 fn custom_id(preset: &str) -> &str {
     preset.strip_prefix("custom:").unwrap_or("")
 }
@@ -73,7 +73,7 @@ pub(super) fn gallery(env: SettingsCtx) -> impl IntoView {
         let users = sto(|s| s.presets.get());
         build_cards(&dict, &users, marks, legacy)
     };
-    // IR2-E-33：选中项滚进画廊可视区（选中项变了、或画廊重建后再看一次；DOM 落定后的下一帧量）
+    // 选中项滚进画廊可视区（选中项变了、或画廊重建后再看一次；DOM 落定后的下一帧量）
     Effect::new(move |_| {
         marks.selected.track();
         crate::state::track_value(&slot);
@@ -315,7 +315,7 @@ fn user_card(d: &I18n, preset: &UserSkinPreset, marks: Marks) -> impl IntoView {
     }
 }
 
-/// 画廊点击（W-2）：「恢复上一个」→ 用户槽的改名 / 删除按钮 → 用户预设 → 内置预设。
+/// 画廊点击：「恢复上一个」→ 用户槽的改名 / 删除按钮 → 用户预设 → 内置预设。
 fn on_click(env: SettingsCtx, ev: &web_sys::MouseEvent) {
     let Some(target) = event_element(ev) else {
         return;
@@ -365,9 +365,9 @@ fn preset_patch(id: &str) -> Option<Map<String, Value>> {
     })
 }
 
-/// 应用内置预设（TS `applyPreset`）：先把当前皮肤存进「上一个」槽（§7.4 回滚入口），写回与预览同时发出。写回失败扳回
+/// 应用内置预设：先把当前皮肤存进「上一个」槽（§7.4 回滚入口），写回与预览同时发出。写回失败扳回
 /// 宿主那一套，签名与原因行按落盘值复位（[`super::revert_failed_write`]，同 TS 失败后 `renderSettings` 的
-/// `applyLiveSkin(落盘值)`；NEW-r13-settings-03）。
+/// `applyLiveSkin(落盘值)`）。
 fn apply_preset(env: SettingsCtx, id: &str) {
     let Some(preset) = preset_patch(id) else {
         return;
@@ -397,7 +397,7 @@ fn rename_args(id: &str, name: String) -> Value {
     payload_args(body)
 }
 
-/// 用户预设改名（TS `renameUserSkin`）：名字没变 / 取消不发；失败提示「改名失败」。
+/// 用户预设改名：名字没变 / 取消不发；失败提示「改名失败」。
 async fn rename_user_skin(tr: Tr, preset: UserSkinPreset) {
     let d = tr.now();
     let Some(name) = prompt_name(&d.text_or("skin.presetName", "Preset name"), &preset.name).await
@@ -419,7 +419,7 @@ async fn rename_user_skin(tr: Tr, preset: UserSkinPreset) {
     reload_presets(tr).await;
 }
 
-/// 删除用户预设（TS `removeUserSkin`）：破坏性 → 确认框（danger）；成功重拉列表并提示「已清除」。
+/// 删除用户预设：破坏性 → 确认框（danger）；成功重拉列表并提示「已清除」。
 async fn remove_user_skin(tr: Tr, preset: UserSkinPreset) {
     let d = tr.now();
     let confirmed = confirm(ConfirmSpec {
@@ -456,7 +456,7 @@ async fn remove_user_skin(tr: Tr, preset: UserSkinPreset) {
 }
 
 /// 推荐标题行的「恢复上一个」按钮（TS `restorePrev('skin')`）：补丁由宿主 `restore-prev-settings {kind: skin}` 在设置串行闸下按
-/// 落盘槽位拼、净化后写（只清皮肤这一类快照，IR2-G-25）；写回事务、保存点与失败提示同系统组「恢复上次设置」
+/// 落盘槽位拼、净化后写（只清皮肤这一类快照）；写回事务、保存点与失败提示同系统组「恢复上次设置」
 /// （`actions::restore_snapshot`：高级层被宿主皮肤闸摘掉时列原因、提示保存失败）。本页用同一份纯函数（`restore_patch`）
 /// 拼预览，写成才当场换肤并提示「已保存」；没有可恢复的键什么都不做。
 async fn restore_prev(env: SettingsCtx) {
@@ -487,7 +487,7 @@ async fn restore_prev(env: SettingsCtx) {
     toast(ToastKind::Ok, d.text_or("toast.saved", "Saved"));
 }
 
-/// IR2-E-33：选中项滚进画廊可视区——只在选中项变了时滚一次（每轮都滚会跟用户手动横拖打架）；画廊还没有布局（设置页
+/// 选中项滚进画廊可视区——只在选中项变了时滚一次（每轮都滚会跟用户手动横拖打架）；画廊还没有布局（设置页
 /// 没露出来）时下一轮再试。
 fn reveal_selected() {
     let Some(host) = super::document().and_then(|d| d.get_element_by_id("skin-presets")) else {

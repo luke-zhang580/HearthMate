@@ -1,9 +1,9 @@
-//! O-04 留牌贴牌舞台 `#mulligan-stage`（TS `overlayConstructed/mulligan.ts`）。
+//! O-04 留牌贴牌舞台 `#mulligan-stage`。
 //!
 //! 门与内容全是宿主的：`OverlayVM.panels.mulliganStage`（调度期且去掉幸运币后有 3–4 张）+ `OverlayVM.mulligan`
 //! （逐格徽章文案 / 色阶 / 数值 / 样本量，`hm_core::overlay_stage`）。这里只把 VM 映射成 TS
 //! `renderMulliganOnCards` 写出的 DOM（类名 / 文本），外加舞台几何（与竞技场三选一舞台同一套 1.4H × H，
-//! `overlay::geometry::arena_draft_stage_*`）与格内字号倍率 `--mulligan-font-scale`（IR2-F-18）。
+//! `overlay::geometry::arena_draft_stage_*`）与格内字号倍率 `--mulligan-font-scale`。
 //!
 //! 更新：格列表是按下标的带键 `<For>`（格数 ±1 只增删那一格，不整列重建）+ 格级 Memo（按下标取本格 VM 渲染出的文本 /
 //! 类名），格内容没变就不碰 DOM（TS 的 `contentFp` 指纹早退在细粒度信号下就是 Memo 的相等比较）。
@@ -37,12 +37,12 @@ fn stage_vm(ctx: OverlayCtx) -> Memo<Option<MulliganStageVM>> {
     })
 }
 
-/// 舞台几何 + 格内字号倍率（TS `layoutMulliganStage` + `--mulligan-font-scale`）。位置先过待回显（[`stage_pos`]：
+/// 舞台几何 + 格内字号倍率。位置先过待回显（[`stage_pos`]：
 /// 松手到回显之前用提交值，宿主拒写超时后回到设置值）。首帧前没有设置时 `None`。
 fn stage_style(ctx: OverlayCtx, vp: Viewport, el: &web_sys::Element) -> Option<StageStyle> {
     let (saved, font_scale) = ctx.frame.settings.with(|s| {
         s.as_ref().map(|s| {
-            // 格内字号 = 字号倍率 × 悬浮层大小（IR2-F-18）；舞台几何仍按 vh 对位游戏换牌卡
+            // 格内字号 = 字号倍率 × 悬浮层大小；舞台几何仍按 vh 对位游戏换牌卡
             (
                 s.overlay_pos_mulligan.clone(),
                 overlay_stage_scale(s.overlay_font_scale, s.overlay_scale),
@@ -86,7 +86,7 @@ pub(crate) fn MulliganStage() -> AnyView {
                 .map_or(0, |v| v.cards.len())
         })
     });
-    // `data-count` 只在建格子时写（TS `options.dataset.count`），收起后原样留着
+    // `data-count` 只在建格子时写，收起后原样留着
     let count_attr = Memo::new(move |prev: Option<&Option<String>>| {
         sticky(shown.get(), prev, || Some(count.get().to_string()))
     });
@@ -144,7 +144,7 @@ struct CellData {
     class: &'static str,
     /// 协同高亮锚点（`#mulligan-options` 登记在 `OVERLAY_HOVER_CONTAINERS`）
     card_id: String,
-    /// `data-tip` / `title`（TS `setTip`）
+    /// `data-tip` / `title`
     tip: Option<String>,
     /// 留牌率与留牌胜率都没有：整格不显示，只留格位（U-7 / B 清单 3.9）
     empty: bool,
@@ -163,7 +163,7 @@ struct CellData {
     wr_text: Option<String>,
 }
 
-/// 徽章色类（TS `advCls`）：宿主没给色阶时 `mull-adv-none`。
+/// 徽章色类：宿主没给色阶时 `mull-adv-none`。
 const fn adv_class(tone: Option<MulliganAdvice>) -> &'static str {
     match tone {
         Some(MulliganAdvice::Keep) => "mull-adv-keep",
@@ -182,7 +182,7 @@ const fn keep_value_class(tone: Option<MulliganAdvice>) -> &'static str {
     }
 }
 
-/// 格根类：建议留 → `mull-offer-best`（TS `recommended`）。
+/// 格根类：建议留 → `mull-offer-best`。
 const fn widget_class(tone: Option<MulliganAdvice>) -> &'static str {
     match tone {
         Some(MulliganAdvice::Keep) => "mulligan-card-widget mull-offer-best",
@@ -409,7 +409,7 @@ mod tests {
         );
     }
 
-    /// w4-parity-audit-b #125（P2-2）：格悬停读宿主整段 `MulliganStageCardVM.tip`（TS `mulligan.ts` 182：卡名 ·
+    /// 格悬停读宿主整段 `MulliganStageCardVM.tip`（TS `mulligan.ts` 182：卡名 ·
     /// 留牌一句），`data-tip` 与 `title` 同写它；宿主没给（卡名、cardId 与留牌数据全空）或取词后为空时不挂。
     #[test]
     fn cell_tip_reads_the_host_sentence() {

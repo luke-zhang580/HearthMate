@@ -1,4 +1,4 @@
-//! O-03 悬浮层计数徽章与「+N」（WASM 批 4，w4-badges；TS `overlayHud.ts` 1343–1538 的渲染段）。
+//! O-03 悬浮层计数徽章与「+N」（TS `overlayHud.ts` 1343–1538 的渲染段）。
 //!
 //! 宿主 `AppState.counterBadges`（[`CounterBadgeVM`]）已定稿每枚徽章的显隐 / 文案 / 小节 / 危险色 / 零值降级，
 //! 本模块只按它建 DOM：`COUNTER_SPECS`（TS 822–1342）不平移，`counterSemantics` 由 `danger` 取代。
@@ -8,7 +8,7 @@
 //! 子节点 `.counter-label`、`.counter-val`、危险时再接 `span.shape.bad`），最后是常驻的 `button.counter-more`。
 //!
 //! 更新粒度：徽章按 id 做键控列表，集合不变只有数值变时原位改 `.counter-val` / 提示（不重建、不打断悬停）。
-//! 展开态是组件自己的信号（不进宿主 VM），`overlay.matchKey` 变化时复位（TS `syncCountersExpandedForMatch`）。
+//! 展开态是组件自己的信号（不进宿主 VM），`overlay.matchKey` 变化时复位。
 //!
 //! 说明统一由 `overlay/tip.rs` 的 `#hm-tip` 委托显示；不再同时打开 `#card-pop` 文字浮窗，避免同一说明重复。
 
@@ -44,14 +44,14 @@ fn badge_class(tone: CounterBadgeTone, danger: bool, zero: bool) -> String {
     out
 }
 
-/// 本帧「+N」按钮的决策（TS `counterShownCount` + `syncCounterMore`）。
+/// 本帧「+N」按钮的决策。
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 struct MorePlan {
     total: usize,
     shown: usize,
     hidden: usize,
-    /// 已展开且宿主默认档有收起的枚（`visible == false`，即超过 6 枚）：按钮留着、文案换「收起」（IR2-F-13）。
-    /// 「每侧前 6 枚」只在宿主 `counters/badges.rs` 定一份，这里不重复常量（r15-ovl-host-gaps #27）
+    /// 已展开且宿主默认档有收起的枚（`visible == false`，即超过 6 枚）：按钮留着、文案换「收起」。
+    /// 「每侧前 6 枚」只在宿主 `counters/badges.rs` 定一份，这里不重复常量（#27）
     collapsible: bool,
 }
 
@@ -127,7 +127,7 @@ fn more_label(plan: MorePlan, collapse_text: &str) -> Option<String> {
     }
 }
 
-/// 本侧徽章表的一步（`Memo::new_owning` 的函数体，r15-ovl-perf-rows）：在借用上与上一份逐枚比较，相等就原样留下
+/// 本侧徽章表的一步（`Memo::new_owning` 的函数体）：在借用上与上一份逐枚比较，相等就原样留下
 /// （不克隆、不通知），不等才克隆本侧那几枚。改前 `counterBadges` 每变一次（哪一侧变都算）两侧都整份克隆再比较。
 fn side_step(
     prev: Option<Vec<CounterBadgeVM>>,
@@ -217,7 +217,7 @@ fn tip_of(b: &CounterBadgeVM) -> Option<&UiText> {
     Some(&b.tip)
 }
 
-/// 徽章的一段文案（r15-ovl-perf-rows）：本枚徽章或语言变了时渲染（缺省空串）。改前三段各写一份闭包、每段 `lang.get()`
+/// 徽章的一段文案：本枚徽章或语言变了时渲染（缺省空串）。改前三段各写一份闭包、每段 `lang.get()`
 /// 克隆一次语言串；改后 `lang.with` 不克隆，`pick` 用函数指针、三段共用一份单态化（体积不增）。不再按本段 `UiText`
 /// 二级收窄：那要多一种 `Memo<Option<UiText>>` 值类型的单态化，省下的只是数值变时标签的一次渲染。
 fn badge_text(
@@ -319,7 +319,7 @@ mod tests {
         .collect()
     }
 
-    /// r15-ovl-perf-rows：本侧表在借用上比较——别的那一侧变了不克隆、不通知；本侧变了才克隆本侧那几枚。
+    /// 本侧表在借用上比较——别的那一侧变了不克隆、不通知；本侧变了才克隆本侧那几枚。
     #[test]
     fn side_step_skips_the_other_sides_changes() {
         let mut all = nine();
@@ -346,7 +346,7 @@ mod tests {
         assert_eq!(opp.len(), 2);
     }
 
-    /// r15-ovl-perf-rows：单枚徽章三段文案的取段函数——数值取 `text`、提示取 `tip`（缺省空文案）、名称取 `label`。
+    /// 单枚徽章三段文案的取段函数——数值取 `text`、提示取 `tip`（缺省空文案）、名称取 `label`。
     /// `Badge` 里三段各经 `badge_text` 按取段函数收窄、不整枚克隆，是性能写法，不再锁源码文本。
     #[test]
     fn badge_segments_pick_text_tip_and_label() {
@@ -396,7 +396,7 @@ mod tests {
         );
     }
 
-    /// IR2-F-13：默认只露 6 枚，其余是「+3」。
+    /// 默认只露 6 枚，其余是「+3」。
     #[test]
     fn collapsed_shows_six_and_plus_n() {
         let p = more_plan(&nine(), false, false);
@@ -440,7 +440,7 @@ mod tests {
         assert!(p.button_hidden());
     }
 
-    /// r15-ovl-host-gaps #27：「收起」读宿主 `visible`，不按总数与本地常量比——宿主全标 visible（锁定口径）时即使
+    /// #27：「收起」读宿主 `visible`，不按总数与本地常量比——宿主全标 visible（锁定口径）时即使
     /// 超过 6 枚也不出「收起」；宿主标了不可见的那一侧，展开后就有「收起」。
     #[test]
     fn collapse_reads_host_visible_not_a_local_count() {

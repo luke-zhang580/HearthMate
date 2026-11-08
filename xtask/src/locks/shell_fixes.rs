@@ -10,7 +10,7 @@
 use super::{locale, must, must_not, read, read_raw, slice_to, text, MAIN};
 use crate::util::js_re;
 
-/// 组卡器标准过滤过期提示的文案（X-07）。
+/// 组卡器标准过滤过期提示的文案。
 #[test]
 fn x_07_standard_sets_stale_copy() {
     for lang in ["zh-CN", "en-US"] {
@@ -34,7 +34,7 @@ fn n02_record_failed_copy() {
     }
 }
 
-/// 组卡器搜索结果行没有卡图贴底，卡名不得沿用 tokens.css 的「压卡图白字」色阶（IR-H2-01）。
+/// 组卡器搜索结果行没有卡图贴底，卡名不得沿用 tokens.css 的「压卡图白字」色阶。
 #[test]
 fn ir_h2_01_builder_result_names_use_plain_text() {
     let css = read_raw(MAIN);

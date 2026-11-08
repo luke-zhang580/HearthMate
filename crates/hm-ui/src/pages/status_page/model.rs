@@ -68,7 +68,7 @@ pub(crate) fn hero_class(kind: Option<StatusHealthKind>) -> &'static str {
     }
 }
 
-/// 结论条主动作上限（TS `HERO_MAX_ACTIONS`）。
+/// 结论条主动作上限。
 const HERO_MAX_ACTIONS: usize = 3;
 
 /// 修复动作按钮的类：首颗 `primary`（err 态主按钮是修复动作），进菜单的加 `item`。
@@ -201,9 +201,9 @@ fn http_url_shape(url: &str) -> bool {
     host_ok && !rest.chars().any(is_js_space)
 }
 
-/// `maskedHttpOverlayUrl(url)`（`src/shared/settingsMeta.ts`）：query 里第一个 `token=`（不分大小写）只留末 6 位，
+/// `maskedHttpOverlayUrl(url)`：query 里第一个 `token=`（不分大小写）只留末 6 位，
 /// 前面换成圆点；不像 http(s) 地址的整段占位。宿主不下发带 token 的地址（不进广播帧），渲染层拉
-/// `get-http-overlay-url` 后在这里脱敏（宿主报告 §7.1）。
+/// `get-http-overlay-url` 后在这里脱敏。
 pub(crate) fn masked_http_overlay_url(url: &str) -> String {
     if !http_url_shape(url) {
         return SECRET_PLACEHOLDER.to_owned();
@@ -232,7 +232,7 @@ pub(crate) fn masked_http_overlay_url(url: &str) -> String {
     format!("{}{SECRET_PLACEHOLDER}{keep}{}", &url[..start], &url[end..])
 }
 
-/// 「关于」的发布页地址（`ui/about.ts` 的 `releasesUrl`）：只认 `owner/repo`（`[\w.-]+/[\w.-]+`）形状。
+/// 「关于」的发布页地址：只认 `owner/repo`（`[\w.-]+/[\w.-]+`）形状。
 pub(crate) fn releases_url(repo: &str) -> Option<String> {
     let repo = repo.trim();
     let (owner, name) = repo.split_once('/')?;

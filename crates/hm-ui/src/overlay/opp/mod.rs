@@ -1,4 +1,4 @@
-//! O-02 构筑对手面板主体与独立对手窗（WASM 批 4，w4-opp-a）：TS `overlayConstructed/opp.ts`（776 行）的平移。
+//! O-02 构筑对手面板主体与独立对手窗：TS `overlayConstructed/opp.ts`（776 行）的平移。
 //!
 //! `#opp-panel` 按宿主对手面板 VM 渲染，
 //! 样式表零改动。数据只读宿主 VM（`AppState.opp` 上 tracker 填好的语义字段 + `AppState.oppPanel`），前端不重算宿主
@@ -6,7 +6,7 @@
 //!
 //! # 结构
 //!
-//! - [`OppPanel`]（本文件）：面板根、工具弹层、告警行、正文区块顺序（TS `buildOppBody`）、计数徽章、底栏、拉伸角；
+//! - [`OppPanel`]（本文件）：面板根、工具弹层、告警行、正文区块顺序、计数徽章、底栏、拉伸角；
 //! - `header`：标题行（职业点 / 标题 / 锁角标 / 血量胶囊宿主）与副标题行（chip 与溢出删减、完整提示、工具条）；
 //! - `hand`：对手手牌分区（计数 / 调度标签 / 逐张来源 · 回合 · 久持）；
 //! - `guess`：牌库推测段（推测行 / 导入卡组行）与「推算不可靠」告警；
@@ -27,7 +27,7 @@
 //! - 副标题 chip 的溢出删减挪到 `requestAnimationFrame` 里量（面板落位 / 宽度由 w4-frame 在同一帧写好之后）；
 //! - 卡图背景同步写入（TS 列表构建期挂 IntersectionObserver 懒加载；与 `CardRow` 同一处差异）；
 //! - 推测行 / 衍生行的行级单句提示（TS `setTip(row, …)`）拆两半：`data-tip` 经行根透传，原生 `title` 走
-//!   `CardRowData.tip`（`CardRow` 的行根 `title` 归组件管，透传的会被抹掉；w4-parity-audit-b #30）。
+//!   `CardRowData.tip`（`CardRow` 的行根 `title` 归组件管，透传的会被抹掉；#30）。
 
 mod guess;
 mod hand;
@@ -66,7 +66,7 @@ pub(super) fn hand_drawer(card: &OppHandCardVM) -> Option<&str> {
         .or_else(|| card.drawer_card_id.as_deref().filter(|id| !id.is_empty()))
 }
 
-/// 对手面板各区块的 flex `order`（TS `ui.ts` 的 `OPP_ORDER`）：与 `overlay.css` 的类级 order 同一坐标系，同档内按
+/// 对手面板各区块的 flex `order`：与 `overlay.css` 的类级 order 同一坐标系，同档内按
 /// DOM 先后。TS 用 `el.style.order = String(n)` 写在节点上，这里同样写内联 `order`（§5.4：与 TS 相同的内联 style）。
 mod order {
     /// 奥秘助手（专家模式）
@@ -117,7 +117,7 @@ pub(crate) fn OppPanel() -> AnyView {
         if !live.get() {
             return Vec::new();
         }
-        // 卡组面板看不见时接手整局告警：独立对手窗（IR-F-07）/ 全屏层卡组面板被热键收起（IR-F-07-r1）
+        // 卡组面板看不见时接手整局告警：独立对手窗/ 全屏层卡组面板被热键收起
         let ingest = solo || (ctx.solo.is_none() && ctx.ui.panel_hidden_by_hotkey(PanelName::Deck));
         ctx.frame.opp_panel.with(|p| {
             p.as_ref()
@@ -203,7 +203,7 @@ fn OppBody() -> impl IntoView {
         })
     };
     let guess = move || guess_on.get().then(|| view! { <GuessSection /> });
-    // 墓地 / 持续物走卡组面板同一个常驻宿主（TS `sections.ts` 的 `.empty-slot.sec-host`）：宿主节点恒在、空时 CSS 折
+    // 墓地 / 持续物走卡组面板同一个常驻宿主：宿主节点恒在、空时 CSS 折
     // 0 高，区块内容由 HUD 组件按自己的数据更新，不连累面板其余部分
     view! {
         {secrets}
@@ -305,7 +305,7 @@ pub(super) fn index_keys(len: usize) -> Vec<RowKey> {
 /// 列表的两级更新（§4.5 + w4-parity-audit-b §8 R1）：带键 `<For>`——键序列变了只增删 / 挪动变化的那几行（对手抽一张 =
 /// 末尾加一行、打出一张 = 卸那一行），不整段新建 + 卸旧；每行一个行级 Memo（按行键找到本帧下标、`pick` 取本行数据），
 /// 内容变了只原位重建那一行（tachys 按值比对，只写变了的文本 / 属性）。行闭包订阅字典：`CardRow` 体内的品质卡名提示与
-/// 标记说明随换语言换新（#84；组件体本身不跟踪信号）。行视图一律 `.into_any()`（W-0）。
+/// 标记说明随换语言换新（#84；组件体本身不跟踪信号）。行视图一律 `.into_any()`。
 fn keyed_rows<T, V>(
     tr: Tr,
     keys: Memo<Vec<RowKey>>,

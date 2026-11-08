@@ -1,4 +1,4 @@
-//! 测试替身（C3-14）：[`CardsDb`] 的内存实现，单测与各 crate 的集成测试共用这一份。
+//! 测试替身：[`CardsDb`] 的内存实现，单测与各 crate 的集成测试共用这一份。
 //!
 //! 此前 13 个方法的 `impl CardsDb` 桩手抄了 8 份（hm-core 5 个集成测试、`tracker::views` /
 //! `bg::ops` 的单测、hm-data 的 `tz_catchup`），trait 加一个方法就要改 8 处。现在各处只拿
@@ -46,7 +46,7 @@ pub enum BgPoolRule {
     TechLevelExcept(Vec<String>),
 }
 
-/// 奥秘池（`secrets_of_class`）的口径（IR-G2-05：从布尔开关扩成三态，收编
+/// 奥秘池（`secrets_of_class`）的口径（从布尔开关扩成三态，收编
 /// `crates/hm-core/tests/secrets_counters.rs` 原先手抄的 `TinyDb::secrets_of_class`）。
 #[derive(Debug, Clone, Default, PartialEq, Eq)]
 pub enum SecretPoolRule {
@@ -82,7 +82,7 @@ pub struct MapCardsDb {
     /// `Some` 时 `arena_set_legality` 按这张系列名单给结论，`None` 时与 trait 默认实现一样「拿不准」。
     pub arena_set_names: Option<Vec<String>>,
     pub bg_pool: BgPoolRule,
-    /// 补充事实未知的牌（精确 id，CDB-2）。
+    /// 补充事实未知的牌（精确 id）。
     pub unknown_facts: Vec<String>,
     /// 精确卡号对应的独立高亮派生标签；不并入卡面 mechanics。
     pub highlight_tags: IndexMap<String, Vec<String>>,

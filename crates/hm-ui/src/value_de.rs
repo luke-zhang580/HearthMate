@@ -1,4 +1,4 @@
-//! 只认对象形态的 `&Value` 反序列化后端 [`ObjDe`]（体积规约 W-9 的延伸；w4-size）。
+//! 只认对象形态的 `&Value` 反序列化后端 [`ObjDe`]（体积规约 W-9 的延伸）。
 //!
 //! 与 `serde_json` 的 `impl Deserializer for &Value` 逐方法同口径（取值、错误种类与文案、「没读完的元素 / 键」检查），
 //! 只有一处不同：**结构体只收 JSON 对象**（`deserialize_struct` 遇到数组报 `invalid type: sequence`）。serde 的 derive
@@ -7,7 +7,7 @@
 //! `serialize_struct`），位置读法从不会被走到。经本后端解码时 `visit_seq` 不被实例化，链接期即剥掉。
 //!
 //! 嵌套的值（对象的值、数组的元素、枚举的载荷）继续经本后端，同一类型在 wasm 里只有这一份解码代码——调用方必须把
-//! 「同一批类型」的解码一律交给它（整帧解码 `state::decode_frame`、回放），否则同一类型会被两个后端各编一份（W-9）。
+//! 「同一批类型」的解码一律交给它（整帧解码 `state::decode_frame`、回放），否则同一类型会被两个后端各编一份。
 
 use serde::de::value::BorrowedStrDeserializer;
 use serde::de::{

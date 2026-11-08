@@ -1,4 +1,4 @@
-//! M-08 设置页（WASM 批 3，w3-ui-settings-core；台账 `ir2/raw/C.md` §1.1 M-08）：`#tab-settings` 整页骨架。
+//! M-08 设置页：`#tab-settings` 整页骨架。
 //!
 //! 对照 TS：`src/renderer/index.html` 的 `#tab-settings`（3355 起）、`appSettings.ts`（页头 / 导航 / 折叠组 / 普通模式平铺 /
 //! 搜索过滤 / 「本版本新增」/ 依赖灰显 / 写回事务 / 动作行）、`settingsRows.ts`（行生成器）、`shared/settingsMeta.ts`。
@@ -6,12 +6,12 @@
 //! - **行全部由宿主元数据驱动**：打开设置页时取一次 `get-settings-ui-schema`（`hm_contract::settings_ui::SettingsUiSchema`，
 //!   整窗口缓存），76 行由一个通用行组件 [`rows::row_view`] 按 `SettingControl.kind` 渲染（体积规约 W-1）；依赖灰显调
 //!   `hm_contract::settings_ui::deps_on`，档位 / 专家设置偏离调同模块的纯函数，前端不复刻规则。
-//! - **普通 / 专家两种形态**（TS `applyUiModeLayout`）：专家模式 7 个折叠组 + 左侧导航；普通模式导航与折叠组整体退场
+//! - **普通 / 专家两种形态**：专家模式 7 个折叠组 + 左侧导航；普通模式导航与折叠组整体退场
 //!   （`hidden` + `.hidden`），`mode != expertOnly` 的行按 `normalOrder` 平铺进 `#settings-normal`（`normalWhen` 条件行、
 //!   `normalLabelKey` 换标签）。TS 是把行节点搬来搬去；这里按「行在哪」重建，行前后夹带的小标题 / 说明留在折叠组里
 //!   （与 TS 搬行只搬 `.setting-row` 同口径）。
-//! - **写回**统一走 `set-setting`（语言走 `set-lang`、模式开关走 `set-ui-mode`），每键独立序号与保存点（TS
-//!   `shared/settingWrite.ts`），回包 `skinIssues` 记进 [`SettingsCtx::skin_issues`]、该键按失败记账（r10-accept-fix4）。
+//! - **写回**统一走 `set-setting`（语言走 `set-lang`、模式开关走 `set-ui-mode`），每键独立序号与保存点，
+//!   回包 `skinIssues` 记进 [`SettingsCtx::skin_issues`]、该键按失败记账。
 //! - 搜索过滤、导航高亮、深链露出是对 DOM 的命令式小段（[`dom`]，与 TS 同算法）：过滤单元里有计数器 / 皮肤两包渲染的节点，
 //!   只能按选择器扫。
 //!
@@ -62,9 +62,9 @@ pub(crate) type SettingsMap = Arc<Map<String, Value>>;
 pub(crate) struct HsBits {
     /// 本构建配置了更新源（`set-updates` 的可用态与普通模式条件行）
     pub(crate) update_src: bool,
-    /// 设置里的安装目录没被采用的原因码（F2-05）
+    /// 设置里的安装目录没被采用的原因码
     pub(crate) rejected: Option<String>,
-    /// 应用版本的 `major.minor.patch`（「本版本新增」，IR2-G-16）
+    /// 应用版本的 `major.minor.patch`（「本版本新增」）
     pub(crate) version: String,
     /// HTTP 浏览器源已在监听
     pub(crate) http_ready: bool,
@@ -91,7 +91,7 @@ pub(crate) struct SettingsCtx {
     /// 行 id → 行内错误（TS `setRowError`：安装目录「浏览…」被拒、热键冲突 / 注册失败等）
     pub(crate) row_errors: RwSignal<HashMap<String, String>>,
     /// 宿主皮肤闸摘掉 `skinAdvancedJson` 时回包带的原因（`set-setting` / `restore-prev-settings` 的 `skinIssues`）：
-    /// 皮肤编辑器据此在 `#skin-msg` 与原因行里列出（TS `noteSkinIssues`）
+    /// 皮肤编辑器据此在 `#skin-msg` 与原因行里列出
     pub(crate) skin_issues: RwSignal<Option<Vec<SkinIssueVM>>>,
     /// 帧里的落盘设置（不含待确认层）
     frame: Memo<SettingsMap>,
@@ -100,7 +100,7 @@ pub(crate) struct SettingsCtx {
     /// 普通模式下有专家设置偏离出厂值（`set-expert-active` 条件行）
     expert_active: Memo<bool>,
     book: RwSignal<actions::Book>,
-    /// 「本版本新增」过滤开着（TS `filterNewOnly`）
+    /// 「本版本新增」过滤开着
     new_only: RwSignal<bool>,
     /// 过滤脚注：(在过滤, 露出的单元数, 专家模式里另有的命中数)
     note: RwSignal<(bool, usize, usize)>,
@@ -108,7 +108,7 @@ pub(crate) struct SettingsCtx {
     nav: RwSignal<String>,
     /// HTTP 浏览器源地址（带 token，不进帧；拉取式）
     http_url: RwSignal<Option<String>>,
-    /// 「清除全部战绩」旁的行内结果（只放失败原因，IR2-E-41）
+    /// 「清除全部战绩」旁的行内结果（只放失败原因）
     clear_msg: RwSignal<String>,
     /// 主播组「连接 Twitch」的流程快照（外部审阅 U6，见 [`twitch`]）
     twitch: twitch::TwitchUi,
@@ -224,7 +224,7 @@ impl SettingsCtx {
     }
 }
 
-/// 「正在生效的专家设置」那一行的表项（TS `EXPERT_ACTIVE`）；元数据里没有这一行时为空。
+/// 「正在生效的专家设置」那一行的表项；元数据里没有这一行时为空。
 fn expert_entries(schema: &SettingsUiSchema) -> &[SettingExpertActiveEntry] {
     schema
         .rows
@@ -260,7 +260,7 @@ thread_local! {
     /// 整窗口一份（元数据只随构建变）：再次打开设置页不再拉取
     static SCHEMA: RefCell<Option<Arc<SettingsUiSchema>>> = const { RefCell::new(None) };
     /// 页外底账（r13 §6.2 用户裁定：TS 隐藏页签保留 DOM，搜索框原文、「只看新增」、手动收起的折叠组切页回来原样在；
-    /// hm-ui 切页整页重挂），进页时恢复。深链临时露出（`data-hm-revealed`，R12-X3）是另一回事、不进这里，照旧随切页收回。
+    /// hm-ui 切页整页重挂），进页时恢复。深链临时露出（`data-hm-revealed`）是另一回事、不进这里，照旧随切页收回。
     static SEARCH_RAW: RefCell<String> = const { RefCell::new(String::new()) };
     static NEW_ONLY: ArcRwSignal<bool> = ArcRwSignal::new(false);
     /// 收起着的折叠组（`data-group`）；不在表里的组展开（出厂默认展开）
@@ -317,7 +317,7 @@ fn schema_cached() -> bool {
 }
 
 /// 拉宿主元数据。失败（拒绝 / 失败信封 / 解码失败）照旧落日志；`auto_retry` 时先静默等 1 s 再拉一次，仍失败才在卡片里挂
-/// `.note.err` +「重试」并 err toast 一次（r13 w3-parity-fix P2-3：此前只落日志，76 行通用行全不出、页面无提示，
+/// `.note.err` +「重试」并 err toast 一次（此前只落日志，76 行通用行全不出、页面无提示，
 /// 只能切走再切回）。「重试」按钮调本函数（不再自动重试）。回包 / 定时器到点时页面可能已卸载：一律 `try_*`。
 fn load_schema(env: SettingsCtx, auto_retry: bool) {
     if env.schema.try_with_untracked(Option::is_some) != Some(false) {
@@ -401,7 +401,7 @@ pub fn SettingsPage() -> impl IntoView {
         }
     });
 
-    // 过滤面变了（搜索词 / 只看新增 / 形态 / 行集合 / 语言）：等这一轮 DOM 落定再按选择器扫一遍（TS `applySettingsFilter`）
+    // 过滤面变了（搜索词 / 只看新增 / 形态 / 行集合 / 语言）：等这一轮 DOM 落定再按选择器扫一遍
     Effect::new(move |_| {
         env.query.track();
         env.new_only.track();
@@ -442,10 +442,10 @@ pub fn SettingsPage() -> impl IntoView {
     .into_any()
 }
 
-/// 页头：标题、搜索框（Esc 清空）、「本版本新增」chip（TS `bindSettingsHeader`）。
+/// 页头：标题、搜索框（Esc 清空）、「本版本新增」chip。
 fn page_head(env: SettingsCtx, any_new: Memo<bool>) -> impl IntoView {
     let tr = env.app.tr;
-    // 原文进页外底账（切页回来回填输入框，r13 §6.2）
+    // 原文进页外底账（切页回来回填输入框）
     let on_input = move |ev: web_sys::Event| {
         let raw = event_target::<web_sys::HtmlInputElement>(&ev).value();
         remember_search(&raw);
@@ -497,7 +497,7 @@ fn page_head(env: SettingsCtx, any_new: Memo<bool>) -> impl IntoView {
     }
 }
 
-/// 左侧分组导航（普通模式整体退场）。点击：展开该组、平滑滚过去、锁住观察回调 900 ms（IR2-E-14）。
+/// 左侧分组导航（普通模式整体退场）。点击：展开该组、平滑滚过去、锁住观察回调 900 ms。
 fn nav_view(env: SettingsCtx) -> impl IntoView {
     let hidden = move || env.normal.get();
     let buttons = move || {
@@ -577,7 +577,7 @@ fn changed_count(
 }
 
 /// `.card.settings`：普通模式平铺容器 + 7 个折叠组 + 过滤脚注；行内控件的 click / change / input / keydown / focusout 都委托在
-/// 这里（W-2）。
+/// 这里。
 fn card_view(env: SettingsCtx) -> impl IntoView {
     let normal = env.normal;
     let body = move || {
@@ -657,7 +657,7 @@ fn schema_note(env: SettingsCtx) -> impl IntoView {
 /// 普通模式平铺（TS `enterNormalLayout`：`#settings-normal` 是卡片第一个子节点，行按 `normalOrder`）。
 ///
 /// 「正在生效的专家设置」那一行（`normalWhen: expertActive`）单独跟着 `expert_active` 增删：切到普通模式时宿主补丁把专家
-/// 设置复位、`expert_active` 随帧翻转，若整块平铺跟着重建，模式开关会被二次重建、焦点掉到 body（r13 ①）。
+/// 设置复位、`expert_active` 随帧翻转，若整块平铺跟着重建，模式开关会被二次重建、焦点掉到 body。
 fn normal_host(env: SettingsCtx, schema: Arc<SettingsUiSchema>) -> impl IntoView {
     move || {
         env.normal.get().then(|| {
@@ -695,7 +695,7 @@ fn normal_host(env: SettingsCtx, schema: Arc<SettingsUiSchema>) -> impl IntoView
 }
 
 /// 一个折叠组（`details.settings-fold[data-group]`，默认展开；普通模式整组 `hidden` + `.hidden`，深链临时露出的除外）。
-/// 开合进页外底账（r13 §6.2）：进页按底账恢复，`toggle` 记下。
+/// 开合进页外底账：进页按底账恢复，`toggle` 记下。
 fn fold_view(env: SettingsCtx, schema: &Arc<SettingsUiSchema>, g: &SettingGroupSchema) -> AnyView {
     let tr = env.app.tr;
     let key = group_key(g.group);
@@ -922,7 +922,7 @@ fn data_tail(env: SettingsCtx) -> impl IntoView {
     }
 }
 
-/// 过滤脚注（TS `syncFilterNote`）：空态，或普通模式下「另有 N 项在专家模式下 · 切换」。挂在卡片末尾、不在任何过滤宿主里。
+/// 过滤脚注：空态，或普通模式下「另有 N 项在专家模式下 · 切换」。挂在卡片末尾、不在任何过滤宿主里。
 fn filter_note() -> impl IntoView {
     let env = use_settings();
     let tr = env.app.tr;

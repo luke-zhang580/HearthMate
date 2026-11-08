@@ -1,8 +1,8 @@
-//! 悬浮层正式实现（WASM 批 4 / 批 5 悬浮层面板，WASM-BRIEF-w4）：全屏悬浮层 + 4 扇独立面板窗（`?panel=deck|opp|bg|arena`）
+//! 悬浮层正式实现（WASM 批 4 / 批 5 悬浮层面板）：全屏悬浮层 + 4 扇独立面板窗（`?panel=deck|opp|bg|arena`）
 //! 共用这一个入口 [`page`]。r15 起这就是出货悬浮层：TS 悬浮层（原 `src/renderer/overlay.html` + `overlay.entry.ts`）与试用开关
 //! `overlayEngine` 已删，宿主 `OVERLAY_PAGE` 恒为 hm-ui 的 `overlay.html`（`crates/hm-app/src/windows.rs`）。
 //!
-//! 壳（w4-shell，本文件 + `frame` / `ctx` / `phase` / `route` / `host` / `hotkey` / `chime` / `replay`）只做接线：
+//! 壳（本文件 + `frame` / `ctx` / `phase` / `route` / `host` / `hotkey` / `chime` / `replay`）只做接线：
 //! 整帧 → 悬浮层投影 [`frame::OverlayState`]（合帧器只拷它的 25 个键）→ 子树记忆 [`ctx::OverlayFrame`] → 经
 //! [`ctx::OverlayCtx`] 交给各面板；根属性（`html[data-locked]` / `body[data-phase]` …）、折叠表的跨局记账、热键收起、
 //! Alt 窥视、提示音、皮肤注入（`skin::install_with` + `skin::overlay_vm`）、回放驱动都在壳里。面板内部交给面板包：
@@ -131,7 +131,7 @@ fn request_repaint(local: bool) {
 }
 
 /// TS 同序：先核对卡牌大图锚点（跟随 / 找回 / 锚点丢了收起），再按缓存键重涂协同高亮与内存读卡悬停；最后核对自绘 tip
-/// 的锚点（悬停行被带键 `<For>` 挪位就跟、被摘掉就收，NEW-r15a-ovl-perf-2-03）。
+/// 的锚点（悬停行被带键 `<For>` 挪位就跟、被摘掉就收）。
 fn run_repaint() {
     let mut plan = REPAINT.get();
     let reconcile = plan.take();
@@ -143,7 +143,7 @@ fn run_repaint() {
     tip::follow_anchor();
 }
 
-/// 每帧到达后重涂协同高亮（锚点核对由卡牌大图宿主按同一 seq 做）。ovl-early：只换 seq 的同内容帧不重涂（键 = 帧内容
+/// 每帧到达后重涂协同高亮（锚点核对由卡牌大图宿主按同一 seq 做）。只换 seq 的同内容帧不重涂（键 = 帧内容
 /// 纪元，与卡牌大图宿主同键，`RepaintPlan` 的「有宿主帧」两边一致；本地重建另由 [`observe_local_rebuilds`] 排）。内存
 /// 读卡悬停在 rAF 里现查整帧的 `hs.memReader`：先把 `hs` 段读一次登记进分段器，悬停换牌必涨纪元。
 fn install_synergy_repaint(seq: Memo<i64>) {
@@ -279,7 +279,7 @@ pub fn page(params: Params, ready: Rc<Ready>) -> impl IntoView {
         crate::fatal::show_fatal(crate::fatal::FatalKind::Init, &err);
     });
     // 就绪闸门：首帧上屏（回放驱动据此开始计时）。报过一次就不再读 `state`——本轮没有订阅任何信号，Effect 自动退订，
-    // 不再每帧为幂等的 `frame_done` 跑一遍（r15 ④）
+    // 不再每帧为幂等的 `frame_done` 跑一遍
     {
         let ready = Rc::clone(&ready);
         let framed = Cell::new(false);
@@ -293,12 +293,12 @@ pub fn page(params: Params, ready: Rc<Ready>) -> impl IntoView {
             }
         });
     }
-    // 样式表落定后补量一次（胶囊宽、头部胶囊摘除、正文 zoom、对手手牌错排、计数徽章；r15 ②）：TS 的样式表是阻塞渲染的
+    // 样式表落定后补量一次（胶囊宽、头部胶囊摘除、正文 zoom、对手手牌错排、计数徽章）：TS 的样式表是阻塞渲染的
     // 静态 `<link>`，resize 时 `scheduleRender` 整体重量；这里样式表由 `prepare_document` 异步插入，闸门全开（样式表
     // 落定 + 图标注入 + 首帧上屏）后的下一帧补量（`document.fonts.ready` 见 [`settle_after_fonts`]）
     ready.on_all(|| request_animation_frame(settle_after_fonts));
     // 对局中开 / 关 Windows 高对比（`@media (forced-colors)`：胶囊已知态左边框 1px → 3px 等）：文本不变、盒子变了，
-    // 换一代样式让量宽读者重量（NEW-r15a-ovl-perf-1-01）
+    // 换一代样式让量宽读者重量
     crate::skin::on_media_change("(forced-colors: active)", layout::restyle);
     // 回放驱动（`?frames=N`）：只在测量包里（W10）
     #[cfg(any(test, feature = "replay"))]
@@ -358,7 +358,7 @@ mod tests {
         );
     }
 
-    /// ovl-early：协同重涂只在帧内容纪元变了时排（只换 seq 的同内容帧不排）；`hs` 段登记后内存读卡悬停换牌也涨纪元。
+    /// 协同重涂只在帧内容纪元变了时排（只换 seq 的同内容帧不排）；`hs` 段登记后内存读卡悬停换牌也涨纪元。
     #[test]
     fn synergy_repaint_skips_frames_with_unchanged_content() {
         use std::sync::atomic::{AtomicU32, Ordering};

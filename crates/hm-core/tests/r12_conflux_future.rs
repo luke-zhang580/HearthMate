@@ -1,6 +1,6 @@
 //! 第十二轮 L4b：未来的时光流汇（`TIME_436t2`，「发现并召唤一条消耗 ≥5 的龙，并获取一张它的复制」）的 tracker 半——
 //! 复制进手的身份 = **同一次使用**（同一个块）里**同一地标实体**刚召唤到场的随从（Firestone `cards/conflux-future.ts` 的
-//! `guessCardId` 在当前场上取最新的一个；我们以块代替，G3-D1）。块里没召唤（满场）、不在任何块里（重连快照重放，G3-D2）
+//! `guessCardId` 在当前场上取最新的一个；我们以块代替）。块里没召唤（满场）、不在任何块里（重连快照重放）
 //! 都不绑。发现池（规则半）归 L1b，这里不测。对手侧做成单张候选（`OppHandCardVM.possibleCards`）；我方侧只留账
 //! （`SessionHistory::conflux_hand_guess`，身份本就可见）。两边的地标各记各的。
 
@@ -261,7 +261,7 @@ fn other_creators_and_locations_without_a_summon_get_no_candidate() {
     assert_eq!(guess(&t, 74), None);
 }
 
-/// G3-D1：满场使用——发现的龙召唤不出来、复制照样进手。块里没有召唤，就不绑到这座地标上次召唤（已阵亡）的那条；
+/// 满场使用——发现的龙召唤不出来、复制照样进手。块里没有召唤，就不绑到这座地标上次召唤（已阵亡）的那条；
 /// 下一次正常使用照常绑，先前那张仍然不给。
 #[test]
 fn full_board_use_without_a_summon_binds_nothing() {
@@ -383,7 +383,7 @@ fn reconnect_replay_keeps_the_earlier_bindings() {
     assert_eq!(latest(&t, 50), Some("DRAGON_Y"));
 }
 
-/// G3-D2：断线期间地标又用过——新召唤的龙（64，仍在场）与新进手的复制（65）只在快照里以顶层的 `CREATED→PLAY` /
+/// 断线期间地标又用过——新召唤的龙（64，仍在场）与新进手的复制（65）只在快照里以顶层的 `CREATED→PLAY` /
 /// `CREATED→HAND` 出现，不在任何块里：既不新建绑定（65 不按快照推出的「最近召唤」猜），也不改写召唤记录；
 /// 断线前的两张绑定原样带回。
 #[test]

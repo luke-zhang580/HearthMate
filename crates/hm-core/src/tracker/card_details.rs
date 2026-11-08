@@ -258,7 +258,7 @@ mod tests {
         [("assemble.json".to_owned(), text.to_string())].into()
     }
 
-    /// APP-3: every rejected context still names the printed card, so the host
+    /// every rejected context still names the printed card, so the host
     /// keeps its parents and tokens; only match-bound results are dropped.
     #[test]
     fn rejected_contexts_keep_the_static_effect() {
@@ -302,7 +302,7 @@ mod tests {
         assert_eq!(no_query.query_side, None);
     }
 
-    /// UI-1: acceptance is reported on its own, so an accepted query for a card
+    /// acceptance is reported on its own, so an accepted query for a card
     /// without any match-bound result is still told apart from a rejected one.
     #[test]
     fn accepted_queries_report_their_side_without_a_result() {
@@ -315,7 +315,7 @@ mod tests {
         assert_eq!(r.query_side, Some(Opp));
     }
 
-    /// ASM-1: a stale review stamp turns the per-half override off for the
+    /// a stale review stamp turns the per-half override off for the
     /// printed card, which falls back to its ordinary pool instead of an
     /// explicitly empty part list; an assembled entity still gets `Some([])`.
     #[test]

@@ -4,9 +4,9 @@
 //! 胜率图例、轮次卡（头行 / 进行中的已选与模式下拉与法力曲线 / 三选一评分 / 重抽参考 / 高胜率参考 /
 //! 「选牌 N 张」开关 / 牌表 / 备牌区）、「加载更早轮次」、两份空态，右栏赛季摘要 / 职业梯队 / 高胜场次。
 //!
-//! 已落的 r7 / r8 口径：备牌区「组卡时并入牌库」类只写一行出处说明（IR2-I-08）、模式未定时「自动（首局后
-//! 确定）」占位项先插入（IR2-G-24）、逐抓格只写评分数字（IR2-E-32）、已结束轮次默认折叠（IR2-E-40）、
-//! 候选 / 逐抓宝石按稀有度着色（E-19，读宿主 `rarity`）。
+//! 已落的 r7 / r8 口径：备牌区「组卡时并入牌库」类只写一行出处说明、模式未定时「自动（首局后
+//! 确定）」占位项先插入、逐抓格只写评分数字、已结束轮次默认折叠、
+//! 候选 / 逐抓宝石按稀有度着色（读宿主 `rarity`）。
 //!
 //! 宿主口径不在前端重算：W-L 判色、已选曲线、展示张数、高胜门槛直接读类型化的宿主 VM。
 //! 页内状态（轮次缓存、折叠 / 展开、显示全部）放 `thread_local`，与 TS 的模块级变量同寿命：切走再切回
@@ -97,22 +97,22 @@ impl ArenaFrame {
 struct ArenaMemory {
     runs: Arc<Vec<ArenaRunVM>>,
     loaded: bool,
-    /// 最近一次拉取失败（R-06）：保留上次缓存、页面显示失败提示
+    /// 最近一次拉取失败：保留上次缓存、页面显示失败提示
     load_error: bool,
     show_all: bool,
     ref_collapsed: bool,
     expanded: HashSet<String>,
-    /// 拉取序号：乱序返回的旧列表不得覆盖新列表（R-06）
+    /// 拉取序号：乱序返回的旧列表不得覆盖新列表
     fetch_seq: u64,
 }
 
 thread_local! {
     static MEMORY: RefCell<ArenaMemory> = RefCell::new(ArenaMemory::default());
     static REFETCH_TIMER: RefCell<Option<crate::timers::Timer>> = const { RefCell::new(None) };
-    /// 当前挂载的那一页的信号（NEW-hmui-b1-12）：拉取回包 / 去抖定时器到点时写**此刻**挂着的页面，不写调度时捕获
+    /// 当前挂载的那一页的信号：拉取回包 / 去抖定时器到点时写**此刻**挂着的页面，不写调度时捕获
     /// 的旧页（切走又在 150 ms 内切回时，旧定时器的结果此前只写进已释放的旧信号）
     static MOUNTED: Cell<Option<ArenaStore>> = const { Cell::new(None) };
-    /// 参考榜「拉取中」计时（IR2-E-39 r8）：同 TS 模块级状态，切页往返不重置
+    /// 参考榜「拉取中」计时：同 TS 模块级状态，切页往返不重置
     static REF_RETRY: RefCell<RefRetryClock> = RefCell::new(RefRetryClock::default());
     /// 「拉取中」到点重画的定时器（TS `arenaRefStallTimer`，同时只挂一个）
     static REF_STALL_TIMER: RefCell<Option<crate::timers::Timer>> = const { RefCell::new(None) };
@@ -197,8 +197,8 @@ async fn refetch() {
     }
 }
 
-/// 150 ms 去抖后重拉（TS `scheduleArenaRefetch`）：本页不在前台时只标「未加载」，切回时由进页重拉接上。
-/// 定时器不捕获页面信号：到点按当前挂载页写（NEW-hmui-b1-12）。
+/// 150 ms 去抖后重拉：本页不在前台时只标「未加载」，切回时由进页重拉接上。
+/// 定时器不捕获页面信号：到点按当前挂载页写。
 fn schedule_refetch(ctx: AppCtx) {
     REFETCH_TIMER.with_borrow_mut(|t| {
         if let Some(handle) = t.take() {
@@ -317,7 +317,7 @@ fn synergy_list(tr: Tr, synergies: &[String]) -> String {
         .join(", ")
 }
 
-/// 统计口径 chip（`arena.statsClass` / `arena.statsGlobal`）；职业表写职业名（缺译回原文，R-21）。
+/// 统计口径 chip（`arena.statsClass` / `arena.statsGlobal`）；职业表写职业名（缺译回原文）。
 fn stats_class_label(tr: Tr, context: Option<&ArenaStatContext>) -> Option<String> {
     let name = context?.class_code()?;
     let klass = t_enum(tr, "class", Some(name));
@@ -326,7 +326,7 @@ fn stats_class_label(tr: Tr, context: Option<&ArenaStatContext>) -> Option<Strin
 
 /* ───────────────────────── 纯函数：两行卡牌行（§5.6） ───────────────────────── */
 
-/// 行内 mini stat（TS `mkOfferStat`）：`标签 值`，可带样本量尾注。
+/// 行内 mini stat：`标签 值`，可带样本量尾注。
 #[derive(Clone, Debug, PartialEq)]
 struct OfferStat {
     label: String,
@@ -393,7 +393,7 @@ enum Line1 {
     PackageMark(String),
 }
 
-/// 44px 两行行（TS `mkDeckRow` + `makeTwoLineRow`）：宝石整行高，名字 / 计数 / 徽章进上行，mini stat 进下行。
+/// 44px 两行行：宝石整行高，名字 / 计数 / 徽章进上行，mini stat 进下行。
 #[derive(Clone, Debug, Default, PartialEq)]
 struct TwoLineRow {
     /// 宝石数字（`String(cost)`）
@@ -422,7 +422,7 @@ fn display_name(name: &str, card_id: &str) -> String {
     }
 }
 
-/// 传说组整组分（WP-4D，F1-06 a）：「整组 均 55.2 · 低 51.0」，部分组员有数据时补「m/n」；普通候选为空串。
+/// 传说组整组分：「整组 均 55.2 · 低 51.0」，部分组员有数据时补「m/n」；普通候选为空串。
 fn package_score_text(tr: Tr, p: &ArenaOfferCard) -> String {
     let Some(avg) = p.package_avg.filter(|a| a.is_finite()) else {
         return String::new();
@@ -736,18 +736,18 @@ fn ref_row(tr: Tr, p: &ArenaRefCard) -> TwoLineRow {
 
 /* ───────────────────────── 纯函数：参考榜空态 / 副标题 ───────────────────────── */
 
-/// 参考榜为空的原因（IR-H2-09；顺序即优先级）。
+/// 参考榜为空的原因（顺序即优先级）。
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 enum RefEmpty {
-    /// 云统计关：info +「去设置」（IR2-E-39：只跳设置行，不替用户开联网）
+    /// 云统计关：info +「去设置」（只跳设置行，不替用户开联网）
     CloudOff,
     /// 云端降级：err +「重试」
     FetchFailed,
     /// 宿主给了空表 = 该职业（+中立）在当前统计里没有数据
     NoClassData,
-    /// 模式未定：首局后自动确定（IR2-G-24，不是警告）
+    /// 模式未定：首局后自动确定（不是警告）
     AutoMode,
-    /// 还在拉取：刚进入时不同时给「重试」，持续 20 s 仍没表才补（IR2-E-39，r8）
+    /// 还在拉取：刚进入时不同时给「重试」，持续 20 s 仍没表才补
     Loading,
 }
 
@@ -774,9 +774,9 @@ fn ref_empty_sub(tr: Tr, reason: RefEmpty) -> String {
     }
 }
 
-/* ───────────────────────── 纯函数：参考榜「拉取中」超时重试（IR2-E-39 r8） ───────────────────────── */
+/* ───────────────────────── 纯函数：参考榜「拉取中」超时重试 ───────────────────────── */
 
-/// 参考榜落在「拉取中」持续这么久仍没表才补「重试」（TS `ARENA_REF_RETRY_AFTER_MS`）。
+/// 参考榜落在「拉取中」持续这么久仍没表才补「重试」。
 const REF_RETRY_AFTER_MS: f64 = 20_000.0;
 
 /// 「拉取中」计时的底账（TS `appArena.ts` 模块级 `arenaRefLoadingSince` / `arenaRefStalled`）。
@@ -897,7 +897,7 @@ struct ModeOption {
     disabled: bool,
 }
 
-/// 模式下拉（IR2-G-24）：模式未定时「自动（首局后确定）」占位项**先**插入、预选且禁用——`<select>` 在没有
+/// 模式下拉：模式未定时「自动（首局后确定）」占位项**先**插入、预选且禁用——`<select>` 在没有
 /// 选中项时插入第一个可选项会自动选中它，占位项放后面就成了两个选中项、按规范留后一个。
 fn mode_options(tr: Tr, mode: Option<ArenaMode>) -> Vec<ModeOption> {
     let mut out = Vec::new();
@@ -953,7 +953,7 @@ fn record_text(tr: Tr, wins: i64, losses: i64) -> String {
     tr.fmt("arena.record", &[("w", w.as_str()), ("l", l.as_str())])
 }
 
-/// 历史轮次每一抓（TS `renderArenaContent` 的 picks 循环）：右侧只写评分数字（IR2-E-32），「评分」二字
+/// 历史轮次每一抓（TS `renderArenaContent` 的 picks 循环）：右侧只写评分数字，「评分」二字
 /// 进悬停键值表；胜率进 `.pct`（没有时给空串，列宽不抖）。
 fn pick_row(tr: Tr, p: &ArenaOfferCard) -> CardRowData {
     let name = display_name(&p.name, &p.card_id);
@@ -964,7 +964,7 @@ fn pick_row(tr: Tr, p: &ArenaOfferCard) -> CardRowData {
     let mut kv = Vec::new();
     if let Some(wr) = p.wr {
         kv.push((pick_wr_label(tr, p.wr_kind), pct_round(tr, wr)));
-        // 样本量：宿主的每抓评分序列化自 ArenaOfferCard，只有 n（C2-07）
+        // 样本量：宿主的每抓评分序列化自 ArenaOfferCard，只有 n
         if let Some(n) = p.n.filter(|n| *n > 0) {
             kv.push((tr.t("arena.sampleLabel")(), n.to_string()));
         }
@@ -994,7 +994,7 @@ fn pick_row(tr: Tr, p: &ArenaOfferCard) -> CardRowData {
     }
 }
 
-/// 备牌区（IR2-I-08，用户裁决）：不进牌库的按主人分组列卡；「组卡时并入牌库」类（带 `mergeCopies`）
+/// 备牌区（用户裁决）：不进牌库的按主人分组列卡；「组卡时并入牌库」类（带 `mergeCopies`）
 /// 已按份数并进牌表，这里只写一行出处说明。返回 (分组: 标题 + 行, 出处说明)。
 fn sideboard_sections(
     tr: Tr,
@@ -1316,11 +1316,11 @@ fn next_art_src<'a>(urls: &'a [String], current: Option<&str>) -> Option<&'a str
 /// 轮次头行的英雄 tile：安全占位图标常在，卡图按回退链逐档尝试，耗尽即藏起（TS `bindImgSrcFallback` 耗尽时摘掉 `<img>`，
 /// 看到的同是只剩占位图标）。
 ///
-/// `<img>` 是静态节点、回退在 `error` 回调里按当前 `src` 找下一档（w3-perf-churn）：此前图片挂在读回退档信号的
+/// `<img>` 是静态节点、回退在 `error` 回调里按当前 `src` 找下一档：此前图片挂在读回退档信号的
 /// 闭包里，轮次列表每次原位重建都整段换新 `<img>`（tachys 0.2.18 `reactive_graph/mod.rs:77–83`），重新请求卡图且
 /// 回退档归零。现在列表原位重建时 `src` 按值比较、没变不写，已回退到的档位留在节点上。
 ///
-/// 耗尽只挂 `hidden`、不摘节点（R13-X4）：节点归 tachys 管，在它之外 `remove()` 之后，原位重建把下一轮的 `src` 写到
+/// 耗尽只挂 `hidden`、不摘节点：节点归 tachys 管，在它之外 `remove()` 之后，原位重建把下一轮的 `src` 写到
 /// 脱离文档的节点上（经「无图」再回来连挂载点都没了），槽位一直丢图到切页重挂。换卡后新 `src` 加载成功（`load`）再摘掉
 /// `hidden`；`error` 与 `load` 的处理闭包随重建换新（tachys `html/event.rs` rebuild 先摘旧监听再挂新的），按的是本轮的回退链。
 fn hero_tile(card_id: Option<&str>) -> impl IntoView {
@@ -1408,7 +1408,7 @@ fn mode_reply(reply: &serde_json::Value) -> Result<ArenaModeSetResult, Option<Ip
     }
 }
 
-/// 进行中轮次的模式下拉：改值走 `set-arena-mode`；「轮次已不存在」回滚并提示，「值没变」保留用户选择（R-21）。
+/// 进行中轮次的模式下拉：改值走 `set-arena-mode`；「轮次已不存在」回滚并提示，「值没变」保留用户选择。
 fn mode_select(env: Env, run: &ArenaRunVM) -> impl IntoView {
     let tr = env.tr;
     let run_id = run.id.clone();
@@ -1448,7 +1448,7 @@ fn mode_select(env: Env, run: &ArenaRunVM) -> impl IntoView {
                 Ok(ArenaModeSetResult::Unchanged) => {}
                 Ok(ArenaModeSetResult::NotFound) => {
                     select.set_value(previous);
-                    // IR-E-14：此前静默回退，用户不知道为什么
+                    // 此前静默回退，用户不知道为什么
                     toast(ToastKind::Err, tr.t("arena.mode.notFound")());
                 }
                 Err(refused) => {
@@ -1476,7 +1476,7 @@ fn mode_select(env: Env, run: &ArenaRunVM) -> impl IntoView {
     }
 }
 
-/// 进行中轮次：已选张数 + 模式下拉 + 法力曲线（IR2-G-24：已选只写张数，不复述下拉里的统计口径）。
+/// 进行中轮次：已选张数 + 模式下拉 + 法力曲线（已选只写张数，不复述下拉里的统计口径）。
 fn draft_meta(env: Env, run: &ArenaRunVM) -> impl IntoView {
     let tr = env.tr;
     let n = run.display_count.to_string();
@@ -1493,7 +1493,7 @@ fn draft_meta(env: Env, run: &ArenaRunVM) -> impl IntoView {
     }
 }
 
-/// 深链到设置行的 note 动作（「去设置」，IR2-E-39）。
+/// 深链到设置行的 note 动作（「去设置」）。
 fn go_settings_action(env: Env, row: &'static str) -> Option<NoteAction> {
     let ctx = env.ctx;
     Some((
@@ -1510,8 +1510,8 @@ fn retry_action(env: Env) -> Option<NoteAction> {
     ))
 }
 
-/// 「拉取中」超时后补的「重试」（IR2-E-39 r8）：先清起点再强制重拉——回包重画时从头计时，
-/// 不会刚点完又挂着「重试」（TS `stalledRetry`）。
+/// 「拉取中」超时后补的「重试」：先清起点再强制重拉——回包重画时从头计时，
+/// 不会刚点完又挂着「重试」。
 fn stalled_retry_action(env: Env, run_id: &str) -> Option<NoteAction> {
     let run_id = run_id.to_owned();
     Some((
@@ -1620,7 +1620,7 @@ fn offer_panel(env: Env, frame: &ArenaFrame, run: &ArenaRunVM) -> impl IntoView 
     }
 }
 
-/// 地下竞技场重抽参考（WP-4D，F1-06 b）：宿主按云端分从低到高排好，本页照序列出。
+/// 地下竞技场重抽参考：宿主按云端分从低到高排好，本页照序列出。
 fn redraft_panel(env: Env, redraft: &ArenaRedraftVM) -> impl IntoView {
     let tr = env.tr;
     let context = stats_class_label(tr, redraft.stats_context.as_ref())
@@ -1651,7 +1651,7 @@ fn ref_panel(env: Env, frame: &ArenaFrame, run: &ArenaRunVM, collapsed: bool) ->
     };
     let sub = ref_sub(tr, frame, run);
     let aria_expanded = if collapsed { "false" } else { "true" };
-    // 「拉取中」持续 20 s 仍没表才补「重试」（IR2-E-39 r8）；拿到表 / 换成别的原因时这一步清掉起点
+    // 「拉取中」持续 20 s 仍没表才补「重试」；拿到表 / 换成别的原因时这一步清掉起点
     let stalled_retry = if ref_stalled(st, frame, run) {
         stalled_retry_action(env, &run.id)
     } else {
@@ -1691,7 +1691,7 @@ fn ref_panel(env: Env, frame: &ArenaFrame, run: &ArenaRunVM, collapsed: bool) ->
             .into_any(),
         },
         Some(cards) => {
-            // IR2-G-24：模式未定时宿主按普通竞技场统计回落——注明口径与「首局后自动校正」
+            // 模式未定时宿主按普通竞技场统计回落——注明口径与「首局后自动校正」
             let auto_note = run
                 .mode
                 .is_none()
@@ -1728,7 +1728,7 @@ fn ref_panel(env: Env, frame: &ArenaFrame, run: &ArenaRunVM, collapsed: bool) ->
     }
 }
 
-/// 「选牌 N 张」：进行中是普通小标题；已结束是展开 / 收起开关（IR2-E-40，带 `data-focus-key`）。
+/// 「选牌 N 张」：进行中是普通小标题；已结束是展开 / 收起开关（带 `data-focus-key`）。
 fn picks_title(env: Env, run: &ArenaRunVM, collapsible: bool, expanded: bool) -> AnyView {
     let tr = env.tr;
     let n = run.display_count.to_string();
@@ -1992,7 +1992,7 @@ fn high_wins_view(env: Env, lang: &str, runs: &[ArenaRunVM]) -> Option<AnyView> 
         .into_iter()
         .map(|(id, text)| {
             let on_click = move |_| {
-                // 历史轮次默认折叠（IR2-E-40）：点高胜条目顺带把那一轮的选牌展开
+                // 历史轮次默认折叠：点高胜条目顺带把那一轮的选牌展开
                 let selector = attr_selector("data-run-id", &id);
                 let rendered = web_sys::window()
                     .and_then(|w| w.document())
@@ -2059,7 +2059,7 @@ pub fn ArenaPage() -> impl IntoView {
     let lang = Memo::new(move |_| frame.with(|frame| frame.lang.clone()));
     let season_data = Memo::new(move |_| frame.with(|frame| frame.season.clone()));
     let ladder_data = Memo::new(move |_| frame.with(|frame| frame.ladders.clone()));
-    // 「拉取中」到点定时器捕获的是上次进页的信号：重进本页先撤掉，由首次渲染按本次的信号重定（IR2-E-39 r8）
+    // 「拉取中」到点定时器捕获的是上次进页的信号：重进本页先撤掉，由首次渲染按本次的信号重定
     REF_STALL_TIMER.with_borrow_mut(|t| {
         if let Some(handle) = t.take() {
             handle.clear();
@@ -2244,7 +2244,7 @@ mod tests {
 
     use super::*;
 
-    /// NEW-hmui-b1-12：旧页卸载（晚于新页挂载）不撤新页的登记——拉取回包与去抖定时器写的是此刻挂着的那一页。
+    /// 旧页卸载（晚于新页挂载）不撤新页的登记——拉取回包与去抖定时器写的是此刻挂着的那一页。
     #[test]
     fn stale_page_cleanup_keeps_the_newly_mounted_store() {
         let old = ArenaStore::restore();
@@ -2980,7 +2980,7 @@ mod tests {
         assert_eq!(stats_class_label(tr, None), None);
     }
 
-    /// R13-X4：英雄卡图回退链耗尽时藏起、不摘节点——节点在 tachys 之外被 `remove()` 之后，原位重建把下一轮的 `src`
+    /// 英雄卡图回退链耗尽时藏起、不摘节点——节点在 tachys 之外被 `remove()` 之后，原位重建把下一轮的 `src`
     /// 写到脱离文档的节点上，槽位一直丢图到切页重挂；藏起的节点照旧归 tachys 管，换卡写进新 `src`、加载成功再露出。
     #[test]
     fn hero_art_fallback_hides_when_exhausted_instead_of_removing_the_node() {

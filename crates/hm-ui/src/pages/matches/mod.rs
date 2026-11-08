@@ -1,6 +1,6 @@
 //! M-06 战绩页：筛选、分页明细、统计与回放。
 //!
-//! 两个包分工（`impl/r9/WASM-BRIEF-w2B.md` §2 / §3）：
+//! 两个包分工：
 //!
 //! - w2-ui-matches-a（本文件与下列子模块）：页框与列表——页头 IO（[`head`]）、范围说明 / 加载失败横幅、
 //!   筛选卡（[`filters`]）、指标行与只有战棋时的战棋四格（[`metrics`]）、归档概览（[`archive`]）、明细表 +
@@ -99,9 +99,9 @@ fn finish_export(busy: RwSignal<bool>, trigger: Option<web_sys::Element>) {
     });
 }
 
-/* ───────────────────────── 包间接口（WASM-BRIEF-w2B §3） ───────────────────────── */
+/* ───────────────────────── 包间接口 ───────────────────────── */
 
-/// 战绩页上下文：本页在 [`MatchesPage`] 里 `provide_context`，统计卡片（w2-ui-matches-b）用
+/// 战绩页上下文：本页在 [`MatchesPage`] 里 `provide_context`，统计卡片用
 /// `expect_context::<MatchesCtx>()` 读。各信号与本页的持久状态（[`store`]）是同一份底账，切页不丢。
 #[derive(Clone, Copy)]
 pub(crate) struct MatchesCtx {
@@ -115,7 +115,7 @@ pub(crate) struct MatchesCtx {
     pub(crate) include_archived: RwSignal<bool>,
     /// 战绩数据版本（帧里战绩变化时递增；b 的自拉取数据——原型矩阵——据此失效重拉）
     pub(crate) rev: RwSignal<u64>,
-    /// 已加载记录（`get-match-page` 各页）里有没有非战棋局（TS `renderChartsPending` 的 `hasConstructed`）：
+    /// 已加载记录（`get-match-page` 各页）里有没有非战棋局：
     /// 摘要缺席时趋势卡 / 四宫格据此决定留骨架还是收起（w-d2b D-2，见 [`trend::charts_collapsed`]）
     pub(crate) has_constructed: Memo<bool>,
 }

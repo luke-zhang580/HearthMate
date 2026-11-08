@@ -1,4 +1,4 @@
-//! 国服官网卡牌浏览器适配层的夹具测试（F1-08 / WP-4F）。
+//! 国服官网卡牌浏览器适配层的夹具测试。
 //!
 //! 夹具 `fixtures/cn-official/constructed-search-fireball.json` 是 2026-09-23 对
 //! `POST https://webapi.blizzard.cn/hs-cards-api-server/api/web/cards/constructed`

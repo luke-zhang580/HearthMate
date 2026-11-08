@@ -1,11 +1,4 @@
-//! cardId 归一化（TS: `src/shared/cardId.ts`）。
-//!
-//! | TS | Rust |
-//! | --- | --- |
-//! | `stripSetPrefix` | [`crate::card_id::strip_set_prefix`] |
-//! | `isTheCoin` | [`crate::card_id::is_the_coin`] |
-//! | `cardIdLookupKeys` | [`crate::card_id::card_id_lookup_keys`] |
-//! | `groupIdSet`（`hs/handPools.ts` / `cards.ts` 各一份） | [`crate::card_id::group_id_set`] |
+//! cardId 归一化。
 //!
 //! D-17 的唯一实现：别处不得再写 `replace(/^(CORE_|VAN_)/i, '')` 或自造多键查找。
 //!
@@ -46,7 +39,7 @@ fn coin_re() -> &'static Regex {
 
 /// 把一组 id 展成多键集合（每个 id 的 [`crate::card_id::card_id_lookup_keys`] 求并，保序去重）。
 ///
-/// 手牌具名池（`hm_core::rules::hand_pools`）与卡库的 Firestone 分组判定共用（TD-03）。
+/// 手牌具名池（`hm_core::rules::hand_pools`）与卡库的 Firestone 分组判定共用。
 #[must_use]
 pub fn group_id_set<S: AsRef<str>>(ids: &[S]) -> indexmap::IndexSet<String> {
     let mut out = indexmap::IndexSet::new();

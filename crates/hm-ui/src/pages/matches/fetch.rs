@@ -20,7 +20,7 @@ use crate::bridge::{self, BridgeError};
 use crate::feedback::{toast, ToastKind};
 use crate::i18n::Tr;
 
-/* ───────────────────────── 请求形状（TS `IPC_ARG_NAMES`） ───────────────────────── */
+/* ───────────────────────── 请求形状 ───────────────────────── */
 
 /// `{ query: … }`（`get-match-page` / `get-match-summary` 的具名参数）。
 #[derive(Serialize)]
@@ -386,7 +386,7 @@ fn schedule_retry(ctx: AppCtx) {
     }
 }
 
-/// 错误空态 / 页顶横幅的「重试」：立即重拉，不等退避计时器（IR-E-14 / IR2-E-08）。
+/// 错误空态 / 页顶横幅的「重试」：立即重拉，不等退避计时器。
 pub(super) fn retry_now(ctx: AppCtx) {
     sto(|s| s.loading.set(true));
     maybe_refetch(ctx, true);
@@ -416,7 +416,7 @@ pub(super) fn bump(ctx: AppCtx) {
         s.details.update(|d| d.clear());
         s.board.maybe_update(|b| b.retain_rows(&[]));
         s.total.set(0);
-        // 新筛选键还没有摘要：界面走「加载中」骨架，不拿旧筛选的数字顶（IR2-A-01）；切回刚失败过的键则写
+        // 新筛选键还没有摘要：界面走「加载中」骨架，不拿旧筛选的数字顶；切回刚失败过的键则写
         // 「统计暂不可用，正在重试」（失败态按键现算，TS `matchSummaryFailed`）
         s.summary.set(None);
         s.summary_failed.set(failed);
@@ -521,9 +521,9 @@ fn schedule_summary_retry(key: String) {
     }
 }
 
-/* ───────────────────────── 加载更早（paging.ts） ───────────────────────── */
+/* ───────────────────────── 加载更早 ───────────────────────── */
 
-/// 先放宽本地显示上限；本地都显示了再带游标 `before`（缓存最旧一条的键，R-28）向后翻一页并按键去重。
+/// 先放宽本地显示上限；本地都显示了再带游标 `before`（缓存最旧一条的键）向后翻一页并按键去重。
 pub(super) async fn load_older(ctx: AppCtx, tr: Tr) {
     let (len, limit, total) = sto(|s| {
         (
@@ -596,9 +596,9 @@ pub(super) async fn load_older(ctx: AppCtx, tr: Tr) {
     finish_page(ctx, seq, current);
 }
 
-/* ───────────────────────── 归档概览（archiveOverview.ts） ───────────────────────── */
+/* ───────────────────────── 归档概览 ───────────────────────── */
 
-/// 同一战绩版本号只拉一次（筛选 / 范围变化引起的分页重拉不再问，IR2-D-05）；失败保留上一份，版本号
+/// 同一战绩版本号只拉一次（筛选 / 范围变化引起的分页重拉不再问）；失败保留上一份，版本号
 /// 记账作废，下一次分页成功时再试。
 fn refresh_archive(_ctx: AppCtx) {
     let rev = book(|b| b.applied_rev).unwrap_or_default();
@@ -699,7 +699,7 @@ mod tests {
         assert_eq!(b.summary_in_flight, None);
     }
 
-    /// NEW-hmui-b2-03：摘要失败态按键现算——「失败键 A → 改到 B（在途，回包作废）→ 改回 A」时立刻是失败态；A 再失败
+    /// 摘要失败态按键现算——「失败键 A → 改到 B（在途，回包作废）→ 改回 A」时立刻是失败态；A 再失败
     /// 不重复落日志；摘要成功清掉失败键。
     #[test]
     fn summary_failure_state_follows_the_current_key() {

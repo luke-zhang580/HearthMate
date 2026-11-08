@@ -32,10 +32,10 @@
 #![deny(unsafe_code)]
 #![deny(missing_debug_implementations)]
 
-/// 卡牌机制标记与「可能牌池」裁剪（`src/shared/cardMarkers.ts` + `archive/electron-ts:src/main/cardMarkers.ts`）。
+/// 卡牌机制标记与「可能牌池」裁剪。
 pub mod markers;
 
-/// cardId 归一化（`src/shared/cardId.ts`）。
+/// cardId 归一化。
 pub mod card_id;
 
 /// 酒馆战棋追踪（**不含**战斗模拟，用户已定案不移植）。
@@ -44,16 +44,16 @@ pub mod bg;
 /// 卡库查询接口：`hm-core` 对卡库的唯一需求面。
 pub mod cards_db;
 
-/// 定序器（`archive/electron-ts:src/main/collate.ts`）：卡名按 ICU `zh-Hans-CN` 拼音，键按码点。
+/// 定序器：卡名按 ICU `zh-Hans-CN` 拼音，键按码点。
 pub mod collate;
 
-/// 共享计数器定义与三态可见性（`src/shared/counters.ts`）。
+/// 共享计数器定义与三态可见性。
 pub mod counters;
 
-/// 卡组码编解码（`archive/electron-ts:src/main/deckstring.ts`）。
+/// 卡组码编解码。
 pub mod deckstring;
 
-/// `PowerEvent` 等解析器出口事件（`archive/electron-ts:src/main/hs/powerLog.ts`）。
+/// `PowerEvent` 等解析器出口事件。
 pub mod events;
 
 /// 日志解析（`hs/powerLog` / `logTime` / `decksLog` / `arenaLog` / `loadingScreen` / tail 算法）。
@@ -65,7 +65,7 @@ pub mod rules;
 /// 对局状态机与 VM 组装（`gameSession` / `trackerCs` / `tracker*`）。
 pub mod tracker;
 
-/// 渲染契约（D-1）：定义在 [`hm_contract::types`]（纯类型 crate，WASM 重写批 0 抽出），
+/// 渲染契约：定义在 [`hm_contract::types`]（纯类型 crate，WASM 重写批 0 抽出），
 /// 这里全量重导出，`hm_core::types::X` 旧路径照旧可用。
 pub mod types {
     pub use hm_contract::types::*;
@@ -97,14 +97,14 @@ pub mod game_view;
 /// `hm-data` 战绩摘要共用）。
 pub mod rank;
 
-/// 本机 Power.log 片段 → 逐回合快照 + 文字战报（WP-4E / F1-10）。
+/// 本机 Power.log 片段 → 逐回合快照 + 文字战报。
 pub mod replay;
 
-/// 悬浮层阶段机（WASM 批 4 O-00）：场景 / 卡组面板阶段标记 / 面板显隐 / 自动展开 → `AppState.overlay`
+/// 悬浮层阶段机：场景 / 卡组面板阶段标记 / 面板显隐 / 自动展开 → `AppState.overlay`
 /// （契约形状在 `hm_contract::overlay`，这里重导出）。
 pub mod overlay_vm;
 
-/// 悬浮层贴屏部件的内容（WASM 批 4 O-04 / O-07d / O-07g）：留牌舞台逐格评分、对手手牌标记胶囊、主播遮罩窗口
+/// 悬浮层贴屏部件的内容：留牌舞台逐格评分、对手手牌标记胶囊、主播遮罩窗口
 /// （契约形状在 `hm_contract::overlay_stage`，这里重导出）。
 pub mod overlay_stage;
 
@@ -112,12 +112,12 @@ pub mod overlay_stage;
 /// 契约形状在 `hm_contract::opp_panel`；对局快照字段计算定义在 [`game_view`]。
 pub mod opp_panel;
 
-/// 悬浮层构筑·卡组面板（WASM 批 4 O-01）：抽牌概率 / 「显示已抽」过滤 / 两向联动键 / meta 胜率多键回查与来源注记 /
+/// 悬浮层构筑·卡组面板：抽牌概率 / 「显示已抽」过滤 / 两向联动键 / meta 胜率多键回查与来源注记 /
 /// 牌库已知牌与手牌标签 → `CardVM` / `DeckVM` 等末尾字段，告警行与底栏胶囊 → `AppState.deckPanel`
 ///（契约形状在 `hm_contract::deck_panel`，这里重导出）。
 pub mod deck_panel;
 
-/// 测试替身（`MapCardsDb` / `NullCardsDb`，C3-14）；只在测试或 `test-support` feature 下编译。
+/// 测试替身（`MapCardsDb` / `NullCardsDb`）；只在测试或 `test-support` feature 下编译。
 #[cfg(any(test, feature = "test-support"))]
 pub mod test_support;
 

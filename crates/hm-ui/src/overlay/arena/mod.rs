@@ -1,4 +1,4 @@
-//! O-06 竞技场选秀悬浮层（WASM 批 5，w5-arena）：全屏三选一舞台 `#arena-draft-stage`（[`ArenaStage`]）与
+//! O-06 竞技场选秀悬浮层：全屏三选一舞台 `#arena-draft-stage`（[`ArenaStage`]）与
 //! 独立竞技场窗的列表面板 `#arena-draft-panel`（[`ArenaDraftPanel`]）。平移 TS `overlayConstructed/arena.ts`。
 //!
 //! 「画哪一支、每格写什么数字上什么色、提示里说哪几句」在 r10 起已下沉到宿主（`hm_data::arena::draft_view`，
@@ -6,20 +6,7 @@
 //! 不比阈值、不拼句。前端只剩两件事：舞台几何（1.4H × H、默认居中、`overlayPosArena` 落位，`overlay::geometry`）
 //! 与格内字号变量 `--arena-draft-font-scale`（`overlay_stage_scale`）。
 //!
-//! # TS → Rust 对照
-//!
-//! | TS（`arena.ts`） | Rust |
-//! | --- | --- |
-//! | `renderArenaDraftUnderCards` / `appendArenaCardHead` / `appendArenaStat` / `appendArenaPackageStat` | `stage::stage_body` + `stage::widget_view` |
-//! | `renderArenaRedraftStage` / `arenaRedraftLine` | `StageBody::Redraft` / `stage::redraft_line` |
-//! | `renderArenaDraftMiss` | `StageBody::Miss` |
-//! | `layoutArenaDraftStage`（几何键去重） | `stage::stage_root` 的几何 `Memo` + `Effect`（与上次写入值比较） |
-//! | `hideArenaDraftUi` / 热键收起舞台（`overlay.ts` `applyHotkeyPanelHides`） | `stage::stage_root` 的 `shown` |
-//! | `renderArenaDraftListPanel` / `appendArenaRedraftSection` | `list::list_model` + `list::list_body_view` |
-//! | `renderArenaDraftPanel` 的显隐分支（`drafting` / `inGame` / `soloPanel`） | 宿主 `OverlayVM.panels.arenaStage` / `.solo.arena`（壳的 `panel_root_class`） |
-//! | 内容指纹 `lastFp.arena` | 子树 `Memo`（内容不变不通知）+ tachys 原位按值比较 |
-//!
-//! # 与 TS 的已知差异（报告 `impl/r14/reports/w5-arena.md` 逐条列出）
+//! # 与 TS 的已知差异
 //!
 //! - 舞台不在屏上时（选秀结束 / 进对局）TS 留着上一次的 DOM 不清；这里的两个内容 `Memo` 同样保留上一次的结论
 //!   （宿主此时不发 `arenaDraft`），隐藏中的节点不多做一次整块清空。

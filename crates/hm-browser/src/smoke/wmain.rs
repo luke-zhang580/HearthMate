@@ -1,9 +1,9 @@
 //! A10 W-main：hm-ui 主窗（WASM）里只在真 DOM 里成立的接线冒烟——替代 A10 清理时删掉、原生测试写不出行为断言的
-//! 三处主窗接线（报告 `impl/r15/reports/a10-cleanup.md` 的 W-main 节，IR-A10-L1 / R1a / R1b）。
+//! 三处主窗接线（IR-A10-L1 / R1a / R1b）。
 //! A10-W-11 ~ 13（W-main2，R15b1-X2）补上同三处接线里 W-04 ~ 06 没覆盖到的部分：设置页元数据拉取失败的提示 / 重试 /
 //! 卸载后防 panic（settings/mod.rs `load_schema` / `schema_note`）、`revert_failed_write` 在 actions.rs / advanced.rs 的调用点、
 //! `report_skin_refusal` 在删除预设 / 导入导出 / 移除底图的调用点。
-//! A10-W-31（r15d d-twitch）：主播组「连接 Twitch」块按宿主 `twitch-auth` 回包的 `clientIdConfigured` 显隐（出货包没有
+//! 主播组「连接 Twitch」块按宿主 `twitch-auth` 回包的 `clientIdConfigured` 显隐（出货包没有
 //! Twitch 应用 ID 时不露，手工粘贴令牌行照旧），替身按场景的 `twitchClientId` 回两种情况。
 //! W-U3（wp17 真机疑点）：外观组「另存为预设」取名框——CDP 真鼠标开框、CDP 真按 Esc 关框后焦点回触发按钮；超长名
 //!（80 个 N）真点确认后交给宿主的名字截到 64、存成不落错误 toast。
@@ -90,7 +90,7 @@ async fn follow_hspath_deeplink(tab: &Tab) -> R<()> {
 }
 
 impl Smoke {
-    /* ───────── A10-W-04（IR-A10-L1）───────── */
+    /* ────────────────── */
     pub(super) async fn w04(&self) -> R<Outcome> {
         self.with_page(
             "settings-normal",
@@ -134,7 +134,7 @@ impl Smoke {
         .await
     }
 
-    /* ───────── A10-W-05（IR-A10-R1a）───────── */
+    /* ────────────────── */
     pub(super) async fn w05(&self) -> R<Outcome> {
         self.with_page(
             "skin-write-fail",
@@ -171,7 +171,7 @@ impl Smoke {
         .await
     }
 
-    /* ───────── A10-W-06（IR-A10-R1b）───────── */
+    /* ────────────────── */
     pub(super) async fn w06(&self) -> R<Outcome> {
         let logs = "(() => ({ rlog: window.__HM_RLOG__.map((e) => JSON.stringify(e)), \
              picks: window.__HM_CALLS__.filter((c) => c.cmd === 'skin_pick_image').length }))()";
@@ -307,7 +307,7 @@ async fn reset_round(tab: &Tab) -> R<J> {
 }
 
 impl Smoke {
-    /* ───────── A10-W-11（R15b1-X2 (a)：IR-A10-L1 元数据拉取失败，NEW-a10L-01）───────── */
+    /* ───────── A10-W-11（R15b1-X2 (a)：IR-A10-L1 元数据拉取失败）───────── */
     pub(super) async fn w11(&self) -> R<Outcome> {
         self.with_page(
             "schema-fail",
@@ -511,7 +511,7 @@ impl Smoke {
     }
 }
 
-/* ───────── r15d d-twitch：A10-W-31 ───────── */
+/* ────────────────── */
 
 /// 主播组 Twitch 两行：「连接 Twitch」块（`#set-twitch-connect`，含状态槽与连接按钮）在不在、手工粘贴令牌行
 /// （`#set-twitch-oauth`）在不在、块是否排在令牌行之前、设置页查过几次 `twitch_auth`。
@@ -631,7 +631,7 @@ const STATS_PROBE: &str = "(() => { const rec = document.querySelector('.decklib
        revision: window.__HM_MOCK__.getState().matchesRevision }; })()";
 
 impl Smoke {
-    /* ───────── AUDIT-A04：旧笔记保存失败不许回滚较新的成功结果 ───────── */
+    /* ───────── 旧笔记保存失败不许回滚较新的成功结果 ───────── */
     pub(super) async fn audit_a04(&self) -> R<Outcome> {
         self.with_page(
             "matches-note-race",
@@ -719,7 +719,7 @@ impl Smoke {
         .await
     }
 
-    /* ───────── AUDIT-A05：统计请求在途时战绩修订变了，旧回包落定后要补取最新修订 ───────── */
+    /* ───────── 统计请求在途时战绩修订变了，旧回包落定后要补取最新修订 ───────── */
     pub(super) async fn audit_a05(&self) -> R<Outcome> {
         self.with_page(
             "decklib-stats-race",
@@ -756,7 +756,7 @@ impl Smoke {
         .await
     }
 
-    /* ───────── AUDIT-A06：回放关闭再打开，旧回包不许覆盖新结果 ───────── */
+    /* ───────── 回放关闭再打开，旧回包不许覆盖新结果 ───────── */
     pub(super) async fn audit_a06(&self) -> R<Outcome> {
         self.with_page(
             "matches-replay-race",
@@ -894,7 +894,7 @@ fn esc_reasons(opened: bool, first: &J, after_esc: &J) -> Vec<String> {
 }
 
 impl Smoke {
-    /* ───────── W-U3：取名框 Esc 还焦点 + 超长名截到 64 存成 ───────── */
+    /* ───────── 取名框 Esc 还焦点 + 超长名截到 64 存成 ───────── */
     pub(super) async fn w_u3(&self) -> R<Outcome> {
         self.with_page(
             "skin-save-preset",

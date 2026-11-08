@@ -1,11 +1,11 @@
-//! 窗壳与阶段（O-00）：TS `overlay.ts` 的 `applyFrameChrome`（345–422）、`applyPhase`（888–912 的标记部分）、
+//! 窗壳与阶段：TS `overlay.ts` 的 `applyFrameChrome`（345–422）、`applyPhase`（888–912 的标记部分）、
 //! `applyDefaultBlockSets` / `autoExpand`（736–824）、`markJustShown`（826–842）与 `main()` 开头的 `body.solo-panel`。
 //!
 //! 阶段与显隐的**结论**都在宿主 `OverlayVM`（`hm_core::overlay_vm`）：这里只把结论写到根节点上，外加三份宿主不留的
 //! 帧间记账——「本局每个折叠键只自动展开一次」（[`FoldBook`]）、淡入（[`just_shown_step`]）、锁上那一帧收起浮层、
 //! 「面板在独立窗」翻转那一帧收起卡牌大图（[`detached_flipped`]）。
 //!
-//! 根属性只有壳写（WASM-BRIEF-w4 §4.2）：
+//! 根属性只有壳写：
 //!
 //! | 节点 / 属性 | 值 | TS |
 //! | --- | --- | --- |
@@ -41,7 +41,7 @@ use crate::skin;
 
 /// 淡入类的停留时长（TS `markJustShown` 的 `setTimeout(…, 400)`）。
 const JUST_SHOWN_MS: u64 = 400;
-/// UI-07：面板实际不透明度低于它时文字加光晕（TS `overlayTextHaloOn`）。
+/// 面板实际不透明度低于它时文字加光晕。
 const HALO_ALPHA_BELOW: f64 = 0.7;
 
 /* ───────────────────────── 纯函数（原生单测） ───────────────────────── */
@@ -69,7 +69,7 @@ pub(crate) fn calib_attr(solo: bool, locked: bool, preview: bool) -> &'static st
     }
 }
 
-/// `html[data-halo]`（TS `overlayTextHaloOn`）：`alpha` 是本窗口实际注入的 `--panel-alpha`（没注入为 `None`）。
+/// `html[data-halo]`：`alpha` 是本窗口实际注入的 `--panel-alpha`（没注入为 `None`）。
 pub(crate) fn halo_on(alpha: Option<f64>, solo: bool) -> bool {
     !solo && alpha.is_some_and(|a| a.is_finite() && a < HALO_ALPHA_BELOW)
 }
@@ -167,7 +167,7 @@ pub(crate) fn reset_folds(folds: &mut HashMap<String, bool>) {
     }
 }
 
-/// 「本局每个折叠键只自动展开一次」的记账（TS `autoExpanded` + `lastMatchKey`）：宿主每帧给的是**本帧想要展开**的
+/// 「本局每个折叠键只自动展开一次」的记账：宿主每帧给的是**本帧想要展开**的
 /// 全集（`OverlayVM.autoExpand`，`hm_core::overlay_vm` 模块头「无帧间状态」），已展开过的不再给。
 #[derive(Debug, Default)]
 pub(crate) struct FoldBook {
@@ -268,8 +268,8 @@ pub(crate) fn install(ctx: OverlayCtx, skin_frame: Memo<Option<SkinFrameVM>>) {
         }
     }
 
-    // html[lang] 跟帧里的 `state.lang`（TS `applyFrameChrome` / `overlay.ts:346`；首帧前是 boot.rs 按 URL 参数写的缺省）。
-    // UI10 按 `html[lang^='zh']` 换 `--hm-font`：英文用户首帧到达即改成 en-US，对局中切语言即时跟（NEW-r15a-mainui-01）
+    // html[lang] 跟帧里的 `state.lang`（TS `applyFrameChrome` / `overlay.ts`；首帧前是 boot.rs 按 URL 参数写的缺省）。
+    // UI10 按 `html[lang^='zh']` 换 `--hm-font`：英文用户首帧到达即改成 en-US，对局中切语言即时跟
     let lang = ctx.frame.lang;
     Effect::new(move |_| {
         lang.with(|l| {
@@ -283,8 +283,8 @@ pub(crate) fn install(ctx: OverlayCtx, skin_frame: Memo<Option<SkinFrameVM>>) {
                 leptos::logging::warn!("[hm-ui] 写 html[lang] 失败：{err:?}");
                 return;
             }
-            // 字体栈换了、文本没变：量文本宽度的读者（胶囊量宽缓存 / 错排、头部胶囊、计数徽章、正文 zoom）换代重量
-            // （NEW-r15a-ovl-perf-1-01）。写完再换代：重量都排在 rAF / 之后的 Effect 里，读到的是新 lang
+            // 字体栈换了、文本没变：量文本宽度的读者（胶囊量宽缓存 / 错排、头部胶囊、计数徽章、正文 zoom）换代重量。
+            // 写完再换代：重量都排在 rAF / 之后的 Effect 里，读到的是新 lang
             super::layout::restyle();
         });
     });
@@ -329,7 +329,7 @@ pub(crate) fn install(ctx: OverlayCtx, skin_frame: Memo<Option<SkinFrameVM>>) {
             }
         }),
     );
-    // UI-06：面板实际缩放 = 自动基准（客户区高 / 1080，夹 0.8–2）× 用户倍率；独立面板窗由 OS 缩放，恒 1
+    // 面板实际缩放 = 自动基准（客户区高 / 1080，夹 0.8–2）× 用户倍率；独立面板窗由 OS 缩放，恒 1
     let viewport = super::layout::use_viewport();
     root_var(
         "--overlay-scale",
@@ -379,7 +379,7 @@ pub(crate) fn install(ctx: OverlayCtx, skin_frame: Memo<Option<SkinFrameVM>>) {
     install_folds(ctx);
     install_just_shown(ctx);
 
-    // IR-F-03：面板在独立窗（extraWindows）这一口径翻转时收起卡牌大图（它可能锚在刚被收起的面板行上）
+    // 面板在独立窗（extraWindows）这一口径翻转时收起卡牌大图（它可能锚在刚被收起的面板行上）
     let detached = Memo::new(move |_| {
         ctx.frame
             .settings
@@ -395,7 +395,7 @@ pub(crate) fn install(ctx: OverlayCtx, skin_frame: Memo<Option<SkinFrameVM>>) {
         now
     });
 
-    // 锁上的那一帧收起浮层（IR-F-06）：托盘 / 主窗 / 工具条三条锁定路径都经设置回推到这里
+    // 锁上的那一帧收起浮层：托盘 / 主窗 / 工具条三条锁定路径都经设置回推到这里
     let locked = Memo::new(move |_| {
         ctx.frame
             .settings
@@ -410,7 +410,7 @@ pub(crate) fn install(ctx: OverlayCtx, skin_frame: Memo<Option<SkinFrameVM>>) {
     });
 }
 
-/// 折叠表的跨局重置与「本局只自动展开一次」（TS `applyDefaultBlockSets`）。墓地两档的折叠态在 w4-opp-b 内部按
+/// 折叠表的跨局重置与「本局只自动展开一次」。墓地两档的折叠态在 w4-opp-b 内部按
 /// `match_key` 复位。
 fn install_folds(ctx: OverlayCtx) {
     let input = Memo::new(move |_| {
@@ -535,7 +535,7 @@ mod tests {
         wrote
     }
 
-    /// NEW-r15a-mainui-01：WASM 悬浮层的 `html[lang]` 跟帧里的 `state.lang`（经 `OverlayFrame.lang` 段记忆），不是恒为
+    /// WASM 悬浮层的 `html[lang]` 跟帧里的 `state.lang`（经 `OverlayFrame.lang` 段记忆），不是恒为
     /// boot 写的 zh-CN——英文用户首帧即改成 en-US（UI10 的 `html[lang^='zh']` 字体栈不再命中），对局中切语言即时跟。
     #[test]
     fn html_lang_follows_the_frame_lang() {

@@ -1,8 +1,8 @@
-//! 删 TS 前补锁（tsport-b，r15）：TS 用例整体删除之后仍随产物出货、此前只有 TS 用例在锁的两样东西，在真 Chromium 里补行为锁。
+//! 删 TS 前补锁：TS 用例整体删除之后仍随产物出货、此前只有 TS 用例在锁的两样东西，在真 Chromium 里补行为锁。
 //!
 //! - TSPORT-B-01 ~ 03：hm-ui 引导脚本 `crates/hm-ui/boot.js`（产物根目录 `boot.js`；主窗 / 悬浮层两个 WASM 包都经它起，是
 //!   wasm 起来之前唯一在跑的代码）。接替 `src/test/hmUiBootJs.test.ts` 的 4 条 happy-dom 用例（a559ba34 之后新建）。
-//! - TSPORT-B-04：主窗样式（产物 `styles/{tokens,components-main,main}.css`，WASM 主窗照样加载）的 UI10 中文最小字号兜底。
+//! - 主窗样式（产物 `styles/{tokens,components-main,main}.css`，WASM 主窗照样加载）的 UI10 中文最小字号兜底。
 //!   接替 `src/test/r8UiCascade.test.ts`「NEW-ui-css-03」里 UI10（f32afc7c）新增的断言。
 //! - 共享向量对拍（`tsp_b05`）：boot.js 与 Rust 两侧读同一份向量 `crates/hm-ui/boot-vectors.json`（选包规则、首屏预写的 token 白名单与
 //!   值长上限），JS 一侧在这里跑产物 boot.js，Rust 一侧是 hm-ui 的原生单测。
@@ -130,7 +130,7 @@ impl Smoke {
         .await
     }
 
-    /* ───────── TSPORT-B-01：hmUiBootJs「R13-X2」两条 ───────── */
+    /* ───────── hmUiBootJs「R13-X2」两条 ───────── */
     /// 原 TS 用例：`R13-X2：主窗包在 import 胶水 JS 之前按 TS primeSkinFromCache 口径预写 <html>（白名单 / ≤200 字 / meta）`
     /// 与 `R13-X2：皮肤关闭 / 缓存损坏 / localStorage 不可用时静默跳过；悬浮层包不预写；都照常 init`。
     pub(super) async fn tsp_b01(&self) -> R<Outcome> {
@@ -209,7 +209,7 @@ impl Smoke {
         ))
     }
 
-    /* ───────── TSPORT-B-02：hmUiBootJs「r13 w3-parity-fix P2-2」 ───────── */
+    /* ───────── hmUiBootJs「r13 w3-parity-fix P2-2」 ───────── */
     /// 原 TS 用例：`r13 w3-parity-fix P2-2（da22d716）：wasm 起不来时落 renderer_log 并写双语致命横幅；wasm 已挂出的横幅不覆盖`。
     pub(super) async fn tsp_b02(&self) -> R<Outcome> {
         // ① 页面里没有横幅：照 fatal.rs ensure_banner 造一个；「打开日志目录」点击 / 被拒 / 桥同步抛
@@ -328,7 +328,7 @@ impl Smoke {
         ))
     }
 
-    /* ───────── TSPORT-B-03：hmUiBootJs「外部审阅 U7」 ───────── */
+    /* ───────── hmUiBootJs「外部审阅 U7」 ───────── */
     /// 原 TS 用例：`外部审阅 U7：打开日志目录失败时横幅给出日志路径；「导出诊断」成功给目录、失败说一句、取消不提示`。
     pub(super) async fn tsp_b03(&self) -> R<Outcome> {
         let doc = write_boot_doc("", BROKEN_GLUE, false);
@@ -418,7 +418,7 @@ impl Smoke {
         ))
     }
 
-    /* ───────── TSPORT-B-04：r8UiCascade「NEW-ui-css-03」的 UI10 新增断言 ───────── */
+    /* ───────── r8UiCascade「NEW-ui-css-03」的 UI10 新增断言 ───────── */
     /// 原 TS 用例：`NEW-ui-css-03：内容区 ≤949（出厂 1000 宽）选牌行胜率格只留形状、让宽给卡名；1280 宽与参考榜不变`
     /// （a559ba34 之后 UI10 方案 2 改 / 加的字号断言）。
     pub(super) async fn tsp_b04(&self) -> R<Outcome> {

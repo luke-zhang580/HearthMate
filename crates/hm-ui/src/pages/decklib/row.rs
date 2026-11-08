@@ -45,7 +45,7 @@ fn use_deck(tr: Tr, code: String) {
     });
 }
 
-/// 「复制卡组码」：复制失败是剪贴板的事，不报「保存失败」（IR-E-15）。
+/// 「复制卡组码」：复制失败是剪贴板的事，不报「保存失败」。
 async fn copy_code(tr: Tr, code: String) {
     if dom::write_clipboard(&code).await {
         set_msg(true, tr.get("decklib.copied"));
@@ -55,7 +55,7 @@ async fn copy_code(tr: Tr, code: String) {
     }
 }
 
-/// 「分析」展开 / 收起：未缓存时发一次 `analyze-deck`（回 `null` 也缓存；IPC 拒绝不缓存、可重试并报失败，R-07）。
+/// 「分析」展开 / 收起：未缓存时发一次 `analyze-deck`（回 `null` 也缓存；IPC 拒绝不缓存、可重试并报失败）。
 /// 分析账与卡组页共用：卡组页分析过的这套直接命中，在途的不重复发。
 fn toggle_analysis(id: &str) {
     if with_lib_mut(|m| m.expanded.remove(id)) {
@@ -133,7 +133,7 @@ fn delete_deck(tr: Tr, id: String, name: String) {
         }
         let res: Result<IpcResult, _> =
             bridge::cmd("deck_lib_delete", &IdArgs { id: id.clone() }).await;
-        // 删不到（`{ ok: false, error: null }`）与写失败同说「删除失败」（IR-E-15）；桥失败另落宿主日志。
+        // 删不到（`{ ok: false, error: null }`）与写失败同说「删除失败」；桥失败另落宿主日志。
         // 外审 U5：宿主给了短因（写盘失败 / 启动读失败拒写）就拼进句子
         if !matches!(res, Ok(ref r) if r.ok) {
             let reason = match res {
@@ -312,7 +312,7 @@ fn menu_item(spec: MenuItem, action: impl Fn() + 'static) -> impl IntoView {
     }
 }
 
-/// `.decklib-actions`：主操作「使用」直出，四个次级动作收进 `i-more` 菜单（D2-30 #2：并入头行，单行 56px）。
+/// `.decklib-actions`：主操作「使用」直出，四个次级动作收进 `i-more` 菜单（并入头行，单行 56px）。
 fn actions_view(
     env: Env,
     row: &DeckRow,
@@ -421,7 +421,7 @@ fn runes_metric(tr: Tr, runes: &DeckRunes) -> AnyView {
     .into_any()
 }
 
-/// `.note.warn` 单行提示（卡库查不到的牌，IR-G1c-11）。
+/// `.note.warn` 单行提示（卡库查不到的牌）。
 fn warn_note(text: String) -> impl IntoView {
     view! {
         <p class="note warn">
@@ -573,7 +573,7 @@ pub(super) fn deck_item(env: Env, row: DeckRow) -> impl IntoView {
     let klass_data = klass_attr(row.klass.as_deref());
     let klass_raw = row.klass.clone();
     let klass_label = move || t_enum(tr, "class", klass_raw.as_deref());
-    // D2-30 #2：标签 / 备注折进名称 tip
+    // 标签 / 备注折进名称 tip
     let tip = name_tip(&row.name, &row.tags, &row.notes);
     let tip_title = tip.clone();
     let name = row.name.clone();

@@ -388,7 +388,7 @@ fn reborn_pool_forgets_minion_transformed_in_place() {
     );
 }
 
-/// 发射当时有部件的卡号未知（`PARENT_CARD` 来时没卡号）：不能把星舰加其余部件当完整清单，整块不出（U-7）；
+/// 发射当时有部件的卡号未知（`PARENT_CARD` 来时没卡号）：不能把星舰加其余部件当完整清单，整块不出；
 /// 部件都已知的另一侧发射照常列。
 #[test]
 fn starship_pool_hides_launch_with_unknown_piece() {

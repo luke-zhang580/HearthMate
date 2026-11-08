@@ -1,5 +1,5 @@
-//! 设置页对 DOM 的命令式小段（与 TS 同算法）：搜索过滤（TS `applySettingsFilter` / `settingUnits`）与命中词高亮槽
-//! （TS `highlightUnit`）、深链露出与收回（TS `revealSettingAnchor` / `clearRevealedSettingFolds`）、左侧导航随滚动高亮
+//! 设置页对 DOM 的命令式小段（与 TS 同算法）：搜索过滤与命中词高亮槽、
+//! 深链露出与收回、左侧导航随滚动高亮
 //! （TS `bindSettingsNav` 的 IntersectionObserver 观察带）、按钮 loading、底图缩略图地址（改写交
 //! `crate::skin::host_bg_image_css`）；剪贴板写入转出 [`crate::bridge::write_clipboard`]。
 //!
@@ -21,7 +21,7 @@ use crate::bridge::{self, js_prop};
 use crate::i18n::I18n;
 use crate::pages::{attr_selector, js_num};
 
-/// 过滤单元（TS `settingUnits`）：整行优先，行内的说明不单独藏。
+/// 过滤单元：整行优先，行内的说明不单独藏。
 /// `.skin-featured-block` 包推荐标题行与三张卡；`.skin-more-presets` 包折叠标题与其余预设（内层 `.skin-presets` 被祖先跳过）。
 const UNIT_SELECTOR: &str = ".setting-row, .row, .hint, .btn-row, .counter-modes-wrap, .skin-featured-block, .skin-more-presets, .skin-presets, .fold";
 
@@ -29,7 +29,7 @@ thread_local! {
     /// 当前设置页的导航高亮信号（页面卸载时清掉；滚动监听只装一次、伴随整个页面生命周期）
     static NAV: Cell<Option<RwSignal<String>>> = const { Cell::new(None) };
     static NAV_BOUND: Cell<bool> = const { Cell::new(false) };
-    /// 点导航后的「导航锁」截止时刻（ms，IR2-E-14）：平滑滚动途中不让观察带把高亮改回途经的组
+    /// 点导航后的「导航锁」截止时刻（ms）：平滑滚动途中不让观察带把高亮改回途经的组
     static NAV_LOCK: Cell<f64> = const { Cell::new(0.0) };
     /// 设置页在时观察分组折叠块的 IntersectionObserver（回调与它同寿命；页面卸载时断开）
     static NAV_IO: RefCell<Option<NavObserver>> = const { RefCell::new(None) };
@@ -39,11 +39,11 @@ thread_local! {
     static WAS_NORMAL: Cell<bool> = const { Cell::new(false) };
 }
 
-/// 深链临时露出的标记（TS `dataset.hmRevealed`）。
+/// 深链临时露出的标记。
 const REVEALED_ATTR: &str = "data-hm-revealed";
 /// 打了露出标记的全部节点（TS `querySelectorAll('[data-hm-revealed]')`，全文档）。
 const REVEALED_SEL: &str = "[data-hm-revealed]";
-/// 普通形态下「另有 N 项在专家模式下」要数的组：藏着的折叠组，深链临时露出的那组已经可见、不算（TS `hiddenMatchCount`）。
+/// 普通形态下「另有 N 项在专家模式下」要数的组：藏着的折叠组，深链临时露出的那组已经可见、不算。
 const HIDDEN_FOLDS_SEL: &str =
     "#tab-settings .settings-fold:not([data-group='appearance']):not([data-hm-revealed])";
 /// 普通形态下保持露出的组（TS `enterNormalLayout` 只藏 `:not([data-hm-revealed])` 的组）。
@@ -146,10 +146,10 @@ fn unit_matches(unit: &Element, q: &str, new_only: bool, dict: &I18n) -> bool {
     text.to_lowercase().contains(q)
 }
 
-/// 过滤一遍（TS `applySettingsFilter`）：专家形态逐组扫、没有命中的组整组收起、有命中的组展开；普通形态只扫平铺容器，
+/// 过滤一遍：专家形态逐组扫、没有命中的组整组收起、有命中的组展开；普通形态只扫平铺容器，
 /// 另数藏起来的组里还有多少条命中（深链临时露出的组不算），交给过滤脚注。
 ///
-/// 形态刚切换时先照 TS `applyUiModeLayout` 处置深链露出的标记（R12-X3，见 [`reveal_upkeep`]）：设置页的过滤 Effect 订阅
+/// 形态刚切换时先照 TS `applyUiModeLayout` 处置深链露出的标记（见 [`reveal_upkeep`]）：设置页的过滤 Effect 订阅
 /// `normal`，每次切形态都会在 DOM 落定后的 rAF 里跑到这里。
 pub(super) fn apply_filter(env: SettingsCtx) {
     let (Some(q), Some(new_only), Some(normal)) = (
@@ -222,9 +222,9 @@ pub(super) fn apply_filter(env: SettingsCtx) {
 /// 范围内摘掉 `.hidden`（普通模式整组收起）并打 `data-hm-revealed`——不改 uiMode、不落盘，排障入口不必先懂「模式」。
 /// 设置页别处的 `.hidden` 各有理由，不碰。锚点不在（设置页首次打开、元数据还在路上）时记下，元数据到了重发一次深链。
 ///
-/// 收回（R12-X3，与 TS 同时机）：壳的切页入口每次先调 [`clear_revealed`]（TS `activateTab` → `clearRevealedSettingFolds`，
-/// 含同页再点、同页深链），退出普通形态时在 [`apply_filter`] 里摘标（TS `exitNormalLayout`）；离开设置页整页卸载。
-/// 「查看」（TS `revealExpertActive`）连露几行、不先收回，同 TS。
+/// 收回（与 TS 同时机）：壳的切页入口每次先调 [`clear_revealed`]（TS `activateTab` → `clearRevealedSettingFolds`，
+/// 含同页再点、同页深链），退出普通形态时在 [`apply_filter`] 里摘标；离开设置页整页卸载。
+/// 「查看」连露几行、不先收回，同 TS。
 pub(crate) fn reveal_anchor(anchor: &str) -> bool {
     let Some(doc) = document() else {
         return false;
@@ -253,7 +253,7 @@ pub(crate) fn reveal_anchor(anchor: &str) -> bool {
     true
 }
 
-/// 收回上一次深链临时露出的节点（TS `clearRevealedSettingFolds`）：壳的切页入口 `activate` 每次都先调（导航点击、深链，
+/// 收回上一次深链临时露出的节点：壳的切页入口 `activate` 每次都先调（导航点击、深链，
 /// 含同页再点 / 同页深链），本次深链要露的在页签上屏后的 rAF 里重新露。摘标；仍是普通形态（平铺容器 `#settings-normal`
 /// 只在普通形态渲染）时藏回去——折叠组的 `class:hidden` 记着的正是「藏」，这里把 [`reveal_anchor`] 命令式摘掉的补回。
 /// 不在设置页时文档里没有标记，空转。
@@ -385,7 +385,7 @@ fn decimal_value(literal: &str) -> f64 {
 
 /* ───────────────────────── 导航 ───────────────────────── */
 
-/// 页头吸顶时的避让量（TS `pageStickyOffsetPx('tab-settings')`，IR-E2-10）：取不到为 72；页头不 sticky 只留 16；
+/// 页头吸顶时的避让量（TS `pageStickyOffsetPx('tab-settings')`）：取不到为 72；页头不 sticky 只留 16；
 /// 否则页头高 + 栅格间距（CSS 变量，读不到 / 为 0 时 56 / 16）。
 fn sticky_offset(doc: &web_sys::Document, win: &web_sys::Window) -> f64 {
     let tab = doc.get_element_by_id("tab-settings");
@@ -415,12 +415,12 @@ fn sticky_offset(doc: &web_sys::Document, win: &web_sys::Window) -> f64 {
 
 /// 设置页的分组折叠块（导航高亮的观察对象，文档序）。
 const FOLDS_SEL: &str = "#tab-settings .settings-fold[data-group]";
-/// 点导航后锁多久（TS `NAV_LOCK_MS`）。
+/// 点导航后锁多久。
 const NAV_LOCK_MS: f64 = 900.0;
-/// 锁定期间仍在滚动就顺延到停下后多久（TS `NAV_LOCK_SETTLE_MS`）。
+/// 锁定期间仍在滚动就顺延到停下后多久。
 const NAV_LOCK_SETTLE_MS: f64 = 200.0;
 
-/// 观察带（TS `bindSettingsNav` 的 `rootMargin`）：上沿让开吸顶页头，下沿收到视口上 40%。
+/// 观察带：上沿让开吸顶页头，下沿收到视口上 40%。
 fn nav_margin(offset: f64) -> String {
     format!("-{}px 0px -60% 0px", js_num(offset))
 }
@@ -471,7 +471,7 @@ fn mark_nav(group: String) {
     }
 }
 
-/// IntersectionObserver 回调（TS `bindSettingsNav`）：导航锁期间不动；滚到底高亮最后一个露着的组；否则高亮这批条目里正在相交的
+/// IntersectionObserver 回调：导航锁期间不动；滚到底高亮最后一个露着的组；否则高亮这批条目里正在相交的
 /// 最上面一组。条目的 `boundingClientRect` 由浏览器随回调算好，读它不强制布局。
 fn on_intersect(entries: JsValue) {
     if js_sys::Date::now() < NAV_LOCK.get() {
@@ -499,8 +499,8 @@ fn on_intersect(entries: JsValue) {
     }
 }
 
-/// `#content` 的滚动（TS `bindSettingsNav` 的 scroll 监听）：导航锁期间顺延锁；否则只在设置页上、且已滚到底时高亮最后一组
-/// （IR2-E-14）。各组的几何交给 IntersectionObserver——LOG-r12 §6.2 P3：此前每个滚动事件都 querySelectorAll、最多 7 次
+/// `#content` 的滚动（TS `bindSettingsNav` 的 scroll 监听）：导航锁期间顺延锁；否则只在设置页上、且已滚到底时高亮最后一组。
+/// 各组的几何交给 IntersectionObserver——LOG-r12 §6.2 P3：此前每个滚动事件都 querySelectorAll、最多 7 次
 /// `getBoundingClientRect`、2 次 `getComputedStyle`，值没变也通知导航按钮重跑。
 fn on_scroll() {
     let now = js_sys::Date::now();
@@ -598,7 +598,7 @@ fn bind_scroll() {
     }
 }
 
-/// 设置页挂载时调（TS `bindSettingsNav`）：滚动监听首帧上屏后装（只装一次）；观察器由 [`observe_folds`] 装，页面卸载时断开。
+/// 设置页挂载时调：滚动监听首帧上屏后装（只装一次）；观察器由 [`observe_folds`] 装，页面卸载时断开。
 pub(super) fn track_nav(nav: RwSignal<String>) {
     NAV.set(Some(nav));
     on_cleanup(|| {
@@ -608,7 +608,7 @@ pub(super) fn track_nav(nav: RwSignal<String>) {
     request_animation_frame(bind_scroll);
 }
 
-/// 点左栏分组（TS `bindSettingsNav`）：展开该组、按吸顶避让量平滑滚过去、锁 900 ms、高亮它。
+/// 点左栏分组：展开该组、按吸顶避让量平滑滚过去、锁 900 ms、高亮它。
 pub(super) fn nav_click(env: SettingsCtx, ev: &web_sys::MouseEvent) {
     let btn = ev
         .target()
@@ -865,7 +865,7 @@ mod tests {
         again.cleanup();
     }
 
-    /// W-7：设置页的数字解析与原先的 `str::parse::<f64>` 逐条同口径——收与拒一致，值按位相同（含 `-0` 与 NaN 的符号）。
+    /// 设置页的数字解析与原先的 `str::parse::<f64>` 逐条同口径——收与拒一致，值按位相同（含 `-0` 与 NaN 的符号）。
     /// 两组里都有 JS 直接解析会给出别的结果的输入：`Number` 把空串当 0、收 `0x10` / `0b1` / `0o7`、不认 `inf` / `infinity`，
     /// 去空白还多认 U+FEFF；`parseFloat` 取数字前缀（`56px` → 56、`1e` → 1）。
     #[test]
@@ -929,7 +929,7 @@ mod tests {
         assert!(parse_float_strict("-0").is_some_and(f64::is_sign_negative));
     }
 
-    /// H-84：推荐标题行与三张卡同一过滤单元；更多主题折叠也是单元。不要把包装类做成 `.skin-presets`
+    /// 推荐标题行与三张卡同一过滤单元；更多主题折叠也是单元。不要把包装类做成 `.skin-presets`
     ///（那条是横向 flex + overflow-x:auto，标题会被卷走）。内层 `.skin-presets` 仍在选择器里，有祖先时 `units()` 跳过。
     #[test]
     fn settings_filter_units_cover_featured_gallery() {

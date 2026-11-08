@@ -2,7 +2,7 @@
 //! 狡诈的郊狼 `TIME_047`（本回合敌方英雄受到伤害的次数，Firestone `heroDamageInstancesThisTurn`）。
 //!
 //! 区移动与 `Meta=DAMAGE` 都经解析器产生：同回合累加、回合切换清零；卡组 / 手牌 / 已打出里没有该卡时不出徽章
-//!（Firestone `cards` 门控），结算画面不残留「本回合」。值 `None` 只表示不知道（复审 G2-L2c-1 / G2-L2c-2）：这一侧
+//!（Firestone `cards` 门控），结算画面不残留「本回合」。值 `None` 只表示不知道：这一侧
 //! 本回合打出过是不是连击说不准的牌、或重连 / 中途接入所在的回合没看全时整格不出；看全了没打出 / 没受击写 0。
 
 use hm_contract::counters::CounterSide;
@@ -43,7 +43,7 @@ fn rules() -> RuleSet {
 
 /// 开局到第 3 回合（我方 = 1 行动）：我方手里两张连击牌（随从 10、法术 11）、一张非连击法术（12）与一张卡库里
 /// 没有的牌（13），对手手里一张连击随从（20）；双方英雄 64 / 66 在场（英雄要带 CARDTYPE 才算「英雄受伤」，定义块
-/// 接在开局之后）。`unknown_facts` 里的牌补充事实未知（CDB-2）。
+/// 接在开局之后）。`unknown_facts` 里的牌补充事实未知。
 fn started() -> (Tracker, PowerLogParser) {
     started_with(&[])
 }
@@ -221,7 +221,7 @@ fn aqir_goliath_counts_combo_cards_played_this_turn_and_resets_next_turn() {
 }
 
 /// 本回合打出过「是不是连击说不准」的牌（卡库查不到，或补充事实未知且卡面没写连击）：这一侧整格不出，连 Always
-/// 也不出；另一侧不受影响；下一回合从头看全了又出（复审 G2-L2c-1，口径同本局 `combo` 的 CDB-2）。
+/// 也不出；另一侧不受影响；下一回合从头看全了又出（口径同本局 `combo` 的 CDB-2）。
 #[test]
 fn combo_window_is_unknown_after_a_card_whose_combo_status_is_uncertain() {
     // 卡库里没有的牌
@@ -252,7 +252,7 @@ fn combo_window_is_unknown_after_a_card_whose_combo_status_is_uncertain() {
     assert_eq!(vm.my_combo_this_turn, Some(0), "下一回合重新看全");
     assert_eq!(vm.opp_combo_this_turn, Some(0));
 
-    // 卡库里有、但补充事实未知且卡面没写连击的牌（CDB-2：它可能另带连击）
+    // 卡库里有、但补充事实未知且卡面没写连击的牌（它可能另带连击）
     let (mut t, mut p) = started_with(&["CS2_029"]);
     t.deck.add(AQIR.1, 1);
     run(
@@ -276,7 +276,7 @@ fn combo_window_is_unknown_after_a_card_whose_combo_status_is_uncertain() {
 }
 
 /// 重连 / 中途接入所在的回合有一段没看到：两个窗口量两侧都不出，连 Always 也不出；下一个回合边界之后恢复
-///（复审 G2-L2c-2，口径同 H-30 的非公平游戏）。客户端内重连由新解析器重放 `CREATE_GAME`（GameEntity 已在
+///（口径同 H-30 的非公平游戏）。客户端内重连由新解析器重放 `CREATE_GAME`（GameEntity 已在
 /// `MAIN_ACTION`）+ 全量实体快照产生：解析器标出 `GameStart { reconnect }`，回合号 / 行动方来自快照头里
 /// GameEntity 的 `TURN` 与玩家的 `CURRENT_PLAYER`。
 #[test]

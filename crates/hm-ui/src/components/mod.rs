@@ -1,10 +1,10 @@
-//! 公共卡牌部件（WASM 批 1，包 w1-cards；台账 `ir2/raw/C.md` §5.1 批 1 行）。
+//! 公共卡牌部件。
 //!
 //! 两个子模块：`card_row` 是 `src/renderer/src/shared/cardRow.ts` 的 `buildCardRow` 移植（卡组页 /
 //! 竞技场页与悬浮层各面板共用）；`card_zoom` 是 O-07b 卡牌大图（`shared/cardPop.ts`：主窗 `#main-card-pop` 与
 //! 悬浮层 `#card-pop` 两个宿主，定位、翻边、钉住、关联卡、衍生物、动态关联与生成池浏览器）。
 //!
-//! 两窗通用（WASM 批 4，w4-zoom）：本模块不依赖主窗的 `AppCtx`——取词经 [`use_tr`]（悬浮层壳
+//! 两窗通用：本模块不依赖主窗的 `AppCtx`——取词经 [`use_tr`]（悬浮层壳
 //! `provide_context(Tr)`，主窗退回 `AppCtx.tr`），卡牌大图的宿主环境经 `card_zoom::ZoomEnv` 注入。
 //!
 //! 本文件放两者共用的卡图地址口径（`src/shared/cardArt.ts` + `renderer/src/shared/dom.ts` 的卡图段 +
@@ -24,7 +24,7 @@ use wasm_bindgen::{JsCast, JsValue};
 
 use crate::i18n::Tr;
 
-/// 两窗通用的取词句柄（WASM-BRIEF-w4 §4.5）：悬浮层壳在根组件 `provide_context(tr)`；主窗没有单独提供，
+/// 两窗通用的取词句柄：悬浮层壳在根组件 `provide_context(tr)`；主窗没有单独提供，
 /// 退回 `AppCtx.tr`（同一个句柄，主窗行为不变）。两者都没有时按 `expect_context::<Tr>()` 报错。
 pub(crate) fn use_tr() -> Tr {
     use_context::<Tr>()
@@ -32,7 +32,7 @@ pub(crate) fn use_tr() -> Tr {
         .unwrap_or_else(expect_context::<Tr>)
 }
 
-/// JS `String(n)`（W-7：浮点格式化走 `Number.prototype.toString`，不链 Rust 的 `f64` 格式化）。悬浮层的卡牌大图
+/// JS `String(n)`（浮点格式化走 `Number.prototype.toString`，不链 Rust 的 `f64` 格式化）。悬浮层的卡牌大图
 /// （裁高的「还有 N 张」、卡图 `max-height`、meta 行数字）共用；只在 wasm 里有意义，原生单测不调它。
 pub(crate) fn js_number_text(n: f64) -> String {
     js_sys::Number::from(n)
@@ -47,7 +47,7 @@ const CARD_ART_SCHEME: &str = "card-art";
 /// 未注入时的协议根（Linux / macOS 形态；无宿主的样例模式与单测都走它）。
 const DEFAULT_ART_ORIGIN: &str = "card-art://localhost/";
 
-/// 品质白名单（TS `premiumTier` / `cardArtPremiumOf`）：仅 1 / 2 / 3 有效，其余按普通卡。
+/// 品质白名单：仅 1 / 2 / 3 有效，其余按普通卡。
 fn premium_tier(premium: i64) -> u8 {
     match premium {
         1 => 1,
@@ -121,7 +121,7 @@ fn tauri_convert_file_src() -> Option<String> {
 }
 
 /// 列表行背景只取宿主小图；非法 id 不发请求。
-/// 双引号包裹（R-24：裸 `url(...)` 里一个 `)` 就能截断声明）。
+/// 双引号包裹（裸 `url(...)` 里一个 `)` 就能截断声明）。
 fn tile_css_with(origin: &str, card_id: &str) -> String {
     match card_art_id(card_id) {
         Some(id) => format!("url(\"{origin}tile/{id}.png\")"),

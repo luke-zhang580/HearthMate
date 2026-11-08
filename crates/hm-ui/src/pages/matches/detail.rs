@@ -3,8 +3,8 @@
 //! 导出回放 / 逐回合复盘）、复盘区、双方出牌与笔记。
 //!
 //! 单局留牌对比只读宿主行上的 `mulliganView`（起手逐张留 / 换、调度时建议、是否一致、换入、一致张次都由宿主
-//! 派生，WASM 批 2），前端不再现算 `mulliganDecisions`。笔记失焦保存（乐观更新 + 失败回滚 + 三态提示，
-//! §5.5 / §4.1；按键代次 + 同键串行，旧回包不撤销新结果，审阅 A04）；归档行只读并说明原因（IR-E-09）。
+//! 派生），前端不再现算 `mulliganDecisions`。笔记失焦保存（乐观更新 + 失败回滚 + 三态提示，
+//! §5.5 / §4.1；按键代次 + 同键串行，旧回包不撤销新结果，审阅 A04）；归档行只读并说明原因。
 
 use std::collections::HashSet;
 use std::sync::Arc;
@@ -174,7 +174,7 @@ enum ImportState {
     Failed,
 }
 
-/// 「导入对手卡组」（只给有对手出牌记录的行；宿主到归档里也找得到这一条，IR-E-09）。
+/// 「导入对手卡组」（只给有对手出牌记录的行；宿主到归档里也找得到这一条）。
 fn import_button(tr: Tr, key: String) -> impl IntoView {
     let busy = RwSignal::new(false);
     let state = RwSignal::new(ImportState::Idle);
@@ -228,7 +228,7 @@ fn import_button(tr: Tr, key: String) -> impl IntoView {
     }
 }
 
-/// 「导出回放」：成功 / 取消 / 失败都给反馈（R-07），按钮只进 loading 态（§4.3）。
+/// 「导出回放」：成功 / 取消 / 失败都给反馈，按钮只进 loading 态（§4.3）。
 fn export_button(tr: Tr, key: String) -> impl IntoView {
     let busy = RwSignal::new(false);
     let on_click = move |ev: web_sys::MouseEvent| {
@@ -311,8 +311,8 @@ fn hint_view(tr: Tr, hint: NoteHint) -> AnyView {
     }
 }
 
-/// 正在编辑笔记的那一行的记录键：焦点在某行明细的 `textarea.match-note` 里（TS `matchNoteEditing`）。首页刷新据此
-/// 跳过那一行的重建（NEW-hmui-b2-06）。
+/// 正在编辑笔记的那一行的记录键：焦点在某行明细的 `textarea.match-note` 里。首页刷新据此
+/// 跳过那一行的重建。
 pub(super) fn editing_note_key() -> Option<String> {
     let active = web_sys::window()?.document()?.active_element()?;
     if active.tag_name() != "TEXTAREA" || !active.class_list().contains("match-note") {
@@ -426,7 +426,7 @@ fn note_editor(
         };
         save_note(key.clone(), ta.value());
     };
-    // IR-E-09：归档是只追加的文件，笔记写不进去——只读并说明原因（不挂保存）
+    // 归档是只追加的文件，笔记写不进去——只读并说明原因（不挂保存）
     let (placeholder, hint_part) = if archived {
         (
             String::new(),
@@ -619,7 +619,7 @@ fn detail_body(env: Env, row: Row, data: DetailRow, key: String) -> impl IntoVie
         .is_some_and(|p| !p.is_empty())
         .then(|| import_button(tr, key.clone()));
     let export = export_button(tr, key.clone());
-    // 逐回合复盘（WP-4E / F1-10）：只有带来源键的战绩才可能存过本局 Power.log 片段
+    // 逐回合复盘：只有带来源键的战绩才可能存过本局 Power.log 片段
     let board_toggle = m
         .has_replay_source
         .then(|| board_replay::toggle_button(tr, key.clone()));

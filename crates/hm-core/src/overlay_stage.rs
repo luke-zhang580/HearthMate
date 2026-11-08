@@ -1,4 +1,4 @@
-//! 悬浮层贴屏部件的内容（WASM 批 4，台账 `ir2/raw/C.md` §1.1）：O-04 留牌贴牌舞台的逐格评分、O-07d 对手手牌
+//! 悬浮层贴屏部件的内容：O-04 留牌贴牌舞台的逐格评分、O-07d 对手手牌
 //! 标记层的逐张胶囊、O-07g 主播遮罩主贴片的 20 s 窗口。
 //!
 //! 契约形状在 `hm_contract::overlay_stage`（舞台 / 胶囊）与 `GameVM.streamer_mask_until`（遮罩），这里全量重导出
@@ -12,22 +12,6 @@
 //!
 //! 显隐门（留牌舞台 / 标记层出不出）是 w4-host-overlay 的 `OverlayPanelsVM`，这里不重判；几何（舞台矩形、扇形
 //! 偏移、拥挤错排、胶囊字号）留给 `hm-ui::geometry`。
-//!
-//! # TS → Rust 逐分支对照
-//!
-//! | TS | Rust |
-//! | --- | --- |
-//! | `panel.ts` `mulliganOfferCards` | `mulligan_offer_cards`（卡名比较用 [`crate::collate::compare_card_name`]，TS 是 `localeCompare`） |
-//! | `overlayMath.ts` `metaOf` / `metaSourceOf(id, 'mullKeep')`（`cardIdLookupKeys` 多键回查） | `meta_entry` / `keep_source_of` |
-//! | `panel.ts` `mullKeepTone` | 复用 [`crate::tracker::mulligan::mulligan_advice_of_keep`]（战绩调度建议同一份） |
-//! | `mulligan.ts` `mulliganAdvice`（徽章文案 / 数值 / 样本量；舞台格不区分样本可不可靠） | `stage_card` |
-//! | `mulligan.ts` 182 的格提示 + `mulliganAdvice` 的 `keepTitle`（r14；`overlayMath.ts` `metaSourceOf` / `metaSampleSuffix`） | `cell_tip` / `keep_source_of` / `keep_title`（来源注记复用 `crate::deck_panel`） |
-//! | `mulligan.ts` `renderMulliganOnCards` 的 `withHead` | [`crate::overlay_stage::mulligan_stage_vm`] 的 `with_head` |
-//! | `panel.ts` `overlayMetaNum`、`format.ts` `compactCount` | `meta_num` / [`hm_contract::jsfmt::compact_count`] |
-//! | `oppHandMarkers.ts` `sourceIcon` / `buildMarkerChip` 的各格显隐 | `marker_badge` / `marker_chip` |
-//! | `panel.ts` `oppHandMarkerTurn` / `oppHandMarkerName` / `oppHandKnown` / `oppHandAged` | `marker_turn` / `marker_round`（r14） / `marker_name` / `marker_chip` |
-//! | `geometry.ts` `oppHandMarkerCompact` | `opp_hand_markers_vm` 的 `compact` |
-//! | `streamer.ts` `streamerMaskGameStartAction` + `overlayHud.ts` `noteStreamerGameFlow` | [`crate::overlay_stage::StreamerMaskClock`] |
 //!
 //! # 主播遮罩：组帧不读时钟
 //!
@@ -66,13 +50,13 @@ pub struct MulliganStageInput<'a> {
     pub sources: &'a Value,
     /// `AppState.metaStatsSample`：整份 meta 是内置演示样本
     pub sample: bool,
-    /// `AppState.cloud` 分片原值（无数据时 `null` / `None`）：「留牌一句」的云统计来源句读其中的 `constructed`（r14）
+    /// `AppState.cloud` 分片原值（无数据时 `null` / `None`）：「留牌一句」的云统计来源句读其中的 `constructed`
     pub cloud: Option<&'a Value>,
     /// 战绩页留牌统计卡在出厂视图（不筛选、活动集）里有当前这套卡组的一组：整排原因末尾提示去那里看（第十四轮 D26）
     pub has_local: bool,
 }
 
-/// 留牌贴牌舞台的逐格内容（TS `renderMulliganOnCards` + `mulliganAdvice`）。候选不足 3 张时 `None`
+/// 留牌贴牌舞台的逐格内容。候选不足 3 张时 `None`
 /// （与 `panels.mulliganStage` 的门同口径；门由调用方先看）。
 #[must_use]
 pub fn mulligan_stage_vm(i: &MulliganStageInput<'_>) -> Option<MulliganStageVM> {
@@ -86,7 +70,7 @@ pub fn mulligan_stage_vm(i: &MulliganStageInput<'_>) -> Option<MulliganStageVM> 
         .into_iter()
         .map(|c| stage_card(c, i, constructed.as_ref()))
         .collect();
-    // 样本量写进格子（D1-13）：有一格有就都出头行
+    // 样本量写进格子：有一格有就都出头行
     let with_head = cards.iter().any(|c| c.sample.is_some());
     let miss = miss_reason(&cards, constructed.is_some(), i.has_local);
     Some(MulliganStageVM {
@@ -120,7 +104,7 @@ fn miss_reason(
     })
 }
 
-/// 贴在游戏展示牌上的调度候选（TS `mulliganOfferCards`）：去掉幸运币（后手币不在换牌区），按 ZONE_POSITION
+/// 贴在游戏展示牌上的调度候选：去掉幸运币（后手币不在换牌区），按 ZONE_POSITION
 /// （缺省记 99）、费用、卡名排；3 张或 4 张即可出，多的截到 4，不足 3 张不出。
 fn mulligan_offer_cards(hand: &[CardLiteVM]) -> Vec<&CardLiteVM> {
     let mut cards: Vec<&CardLiteVM> = hand.iter().filter(|c| !is_the_coin(&c.card_id)).collect();
@@ -232,7 +216,7 @@ fn cell_tip(c: &CardLiteVM, keep_line: UiText) -> UiText {
 /// - 正文：「留牌率 x%」，有留牌胜率时以 ` · ` 接「留牌胜率 y%」（标签与格内同一组键，缺的那项不写），数值走
 ///   `overlayMetaNum`；
 /// - 来源注记（`metaSampleSuffix(keepSource, { sliced })`）：换行接示例数据或云统计来源句；这一行同时写留牌率与留牌
-///   胜率，两项有一项是从非切片总表补回的就不按切片标（IR-G1c-04），分支与卡组面板胜率行同一份
+///   胜率，两项有一项是从非切片总表补回的就不按切片标，分支与卡组面板胜率行同一份
 ///   （[`crate::deck_panel::note_kind`] / [`crate::deck_panel::cloud_source_text`]）；
 /// - 有样本数（非 0）时再接 ` · ` + `meta.sampleN`（原值，不压缩——格子头行那一份才压缩）；
 /// - 留牌胜率有样本数（非 0）时换行接「留牌胜率 · 样本 N」。不写样本少一类的后缀。
@@ -298,7 +282,7 @@ fn pct_text(v: f64) -> UiText {
     UiText::raw(format!("{}%", meta_num(v)))
 }
 
-/// 数值展示（TS `overlayMetaNum`）：整数原样，否则四舍五入到一位小数。
+/// 数值展示：整数原样，否则四舍五入到一位小数。
 fn meta_num(n: f64) -> String {
     if n.fract() == 0.0 {
         js_number_to_string(n)
@@ -309,7 +293,7 @@ fn meta_num(n: f64) -> String {
 
 /* ═════════════════════════ O-07d 对手手牌标记层 ═════════════════════════ */
 
-/// 拥挤口径（TS `oppHandMarkerCompact`）：≥7 张时相邻两张牌只隔约 4vh，带卡名或角标的胶囊会把邻居整枚盖住。
+/// 拥挤口径：≥7 张时相邻两张牌只隔约 4vh，带卡名或角标的胶囊会把邻居整枚盖住。
 const MARKER_COMPACT_AT: usize = 7;
 
 /// 卡名宽度预算，单位半字（TS `oppHandMarkerName` 的 `budget = 4`：全宽字记 1、其余记 0.5）。
@@ -325,8 +309,8 @@ pub(crate) fn opp_hand_markers_vm(hand: &[OppHandCardVM], streamer_mode: bool) -
     }
 }
 
-/// 一枚胶囊（TS `buildMarkerChip`）。拥挤态：已知牌只留回合与宝石，未知牌只留回合与来源；
-/// 卡名、预备、增益与已知牌的来源角标都进悬停提示（D2-07 / IR2-F-02）。
+/// 一枚胶囊。拥挤态：已知牌只留回合与宝石，未知牌只留回合与来源；
+/// 卡名、预备、增益与已知牌的来源角标都进悬停提示。
 ///
 /// 身份已知（`known`：cardId 与卡名都有）与久持（`aged`）读 tracker 组装手牌时已算好的两个字段
 /// （[`crate::game_view::decorate_opp_hand`]），不按原始字段再算一遍。
@@ -352,14 +336,14 @@ fn marker_chip(c: &OppHandCardVM, compact: bool) -> OppHandMarkerChipVM {
     }
 }
 
-/// 入手的游戏回合（r14；TS `oppHandMarkerTurn` 的 `{ kind: 'turn', round }`，键值表「入手回合」行用它，
+/// 入手的游戏回合（TS `oppHandMarkerTurn` 的 `{ kind: 'turn', round }`，键值表「入手回合」行用它，
 /// `oppHandMarkers.ts` `chipTipRows` 72–75）：与 [`marker_turn`] 同一判定，调度期缺省。
 fn marker_round(c: &OppHandCardVM) -> Option<i64> {
     (c.origin != OppHandOrigin::Start && c.opening_coin != Some(true) && c.turn > 0)
         .then(|| game_round(c.turn))
 }
 
-/// 来源角标（TS `sourceIcon`）：偷取优先于锻造、礼品与生成。
+/// 来源角标：偷取优先于锻造、礼品与生成。
 fn marker_badge(c: &OppHandCardVM) -> Option<OppHandMarkerBadge> {
     if c.stolen == Some(true) {
         Some(OppHandMarkerBadge::Stolen)
@@ -374,7 +358,7 @@ fn marker_badge(c: &OppHandCardVM) -> Option<OppHandMarkerBadge> {
     }
 }
 
-/// 左端入手回合（TS `oppHandMarkerTurn`）：起手与回合标签还没落的牌（`turn <= 0`）归调度期，写「回合 0」是假精度；
+/// 左端入手回合：起手与回合标签还没落的牌（`turn <= 0`）归调度期，写「回合 0」是假精度；
 /// 其余写游戏回合（TURN 是半回合，过 [`game_round`]）。后手幸运币不写回合（空文案）：胶囊只留卡名，来源在悬停提示里。
 fn marker_turn(c: &OppHandCardVM) -> UiText {
     if c.opening_coin == Some(true) {
@@ -389,7 +373,7 @@ fn marker_turn(c: &OppHandCardVM) -> UiText {
     }
 }
 
-/// 胶囊上的卡名缩写（TS `oppHandMarkerName`）：按全宽字记 1、其余记 0.5 的宽度预算裁剪（中文四字、英文八字符
+/// 胶囊上的卡名缩写：按全宽字记 1、其余记 0.5 的宽度预算裁剪（中文四字、英文八字符
 /// 各自正好用满），裁过补省略号；至少留一个字。
 fn marker_name(name: &str) -> String {
     let chars: Vec<char> = name.chars().collect();
@@ -428,7 +412,7 @@ fn marker_wide(ch: char) -> bool {
 
 /* ═════════════════════════ O-07g 主播遮罩窗口 ═════════════════════════ */
 
-/// 默认档遮罩显示时长（TS `STREAMER_MASK_SHOW_MS`）：对局开始起约 20 秒，覆盖 VS 加载画面。
+/// 默认档遮罩显示时长：对局开始起约 20 秒，覆盖 VS 加载画面。
 const STREAMER_MASK_SHOW_MS: i64 = 20_000;
 
 /// 主播遮罩主贴片的窗口起点（TS `noteStreamerGameFlow` 的帧间状态，宿主版）。
@@ -482,7 +466,7 @@ mod tests {
     use crate::types::{CardBuffVM, PossibleCardVM};
     use serde_json::json;
 
-    /* ───────── O-04：候选排序与截断（平移 `overlayCounters.test.ts` 的 mulliganOfferCards 三条） ───────── */
+    /* ───────── 候选排序与截断（平移 `overlayCounters.test.ts` 的 mulliganOfferCards 三条） ───────── */
 
     fn lite(card_id: &str, name: &str, cost: i64, pos: Option<i64>) -> CardLiteVM {
         CardLiteVM {
@@ -533,7 +517,7 @@ mod tests {
         assert!(mulligan_offer_cards(&short).is_empty());
     }
 
-    /* ───────── O-04：逐格评分（`mulliganAdvice` 的各分支） ───────── */
+    /* ───────── 逐格评分（`mulliganAdvice` 的各分支） ───────── */
 
     fn three() -> Vec<CardLiteVM> {
         vec![
@@ -796,7 +780,7 @@ mod tests {
         assert_eq!(compact_count(2_250.0), "2.3k");
     }
 
-    /* ───────── O-07d：胶囊（平移 `overlayOppHandMarkersDom` / `overlayOppHandDenseDom` / `overlayCounters`） ───────── */
+    /* ───────── 胶囊（平移 `overlayOppHandMarkersDom` / `overlayOppHandDenseDom` / `overlayCounters`） ───────── */
 
     fn opp_card(turn: i64, origin: OppHandOrigin) -> OppHandCardVM {
         OppHandCardVM {
@@ -1020,7 +1004,7 @@ mod tests {
             ),
             titled(cloud_source_text(&src, true))
         );
-        // 留牌胜率从非切片总表补回（mullWrSliced: false）：整行不带切片（IR-G1c-04）
+        // 留牌胜率从非切片总表补回（mullWrSliced: false）：整行不带切片
         assert_eq!(
             one(
                 json!({ "mullKeep": 58.0, "mullWr": 51.0, "mullWrSliced": false }),
@@ -1250,7 +1234,7 @@ mod tests {
         assert_eq!((vm.chips[3].cost, vm.chips[3].aged), (Some(2), Some(true)));
     }
 
-    /* ───────── O-07g：主播遮罩（平移 `sharedModules`「IR-G3-02」的起点动作 / 窗口期） ───────── */
+    /* ───────── 主播遮罩（平移 `sharedModules`「IR-G3-02」的起点动作 / 窗口期） ───────── */
 
     #[test]
     fn streamer_mask_start_reset_clear_keep() {

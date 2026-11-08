@@ -162,7 +162,7 @@ impl Tracker {
             }
             // 动物伙伴升级（Q17 5b）：目标费用由 tracker 按升级账算出，偏移与封顶已算在里面，这里的偏移记 0。
             // 对手侧只有「还在对手手里、身份已知」的查询实体（弹回手的雷象一类）才加偏移——它还没打出；对手已打出的
-            // 牌与列表查询不加，那次升级已记进账（复审 H-164 ①）
+            // 牌与列表查询不加，那次升级已记进账
             GenPoolCostSource::AnimalCompanion => {
                 let queried_in_opp_hand = side == MatchSide::Opp
                     && entity.is_some_and(|e| self.cs.opp_hand.contains_key(&e));
@@ -285,7 +285,7 @@ impl Tracker {
 
     /// 实体当前有没有这个关键词。重连快照只列出部分关键词的实体（[`super::session::ConstructedSession::keywords_unlisted`]）：
     /// 表里预置的 `false` 只挡牌面回落，能确定的只有快照之后补发的真值与沉默，其余为 `None`。回落到卡面时，补充标签
-    /// （休眠、免疫等）在补充事实未知的牌上说不准：卡面没有不代表没有（CDB-2）。
+    /// （休眠、免疫等）在补充事实未知的牌上说不准：卡面没有不代表没有。
     fn relative_keyword(&self, entity: i64, card: &str, tag: &str) -> Option<bool> {
         if let Some(values) = self.cs.entity_keywords.get(&entity) {
             let silenced = values.get("SILENCED") == Some(&true);

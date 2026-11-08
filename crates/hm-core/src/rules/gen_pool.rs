@@ -1,4 +1,4 @@
-//! OutFinder 式生成 / 发现池（TS: `archive/electron-ts:src/main/hs/outFinder.ts`）。
+//! OutFinder 式生成 / 发现池。
 //!
 //! 查询卡 → 符合规则的确定集合。`source` 缺省为收藏；牌库 / 手牌 / 已亡 / 对手已亡 /
 //! 对手牌库 / 对手职业 / 本局已打出 / 对手已打出 / 本局弃牌为对局内集合。
@@ -12,16 +12,6 @@
 //! 职业未解析且非 `anyClass` / `poolClasses` 时不猜测。
 //! 复刻 ID（`WON_` / `Core_` 等）单独入表，不把未核实的同名卡猜进来。
 //! `REV_373t` / `REV_373e` 故意不登记；与 Firestone 19.3.2 一致，影子 token 不显示绑定法术（B002）。
-//!
-//! | TS | Rust |
-//! | --- | --- |
-//! | `GenPoolFilter` | [`GenPoolFilter`] |
-//! | `GENERATED_GENPOOL` / `MANUAL_GENPOOL` / `GENPOOL_RULES` | `GenPoolTables::generated`（测试访问器） / `GenPoolTables::manual`（测试访问器） / `GenPoolTables::rules`（测试访问器） |
-//! | `genPoolOf` | [`GenPoolTables::gen_pool_of`] |
-//! | `genPoolNeedsKlass` | [`gen_pool_needs_klass`] |
-//! | `cardMatchesGenPoolShape` | [`card_matches_gen_pool_shape`] |
-//! | —（Rust 新增，三值：判不了给 `None`） | [`card_matches_gen_pool_shape_known`] |
-//! | `cardMatchesGenPool` | [`card_matches_gen_pool`] |
 
 use indexmap::{IndexMap, IndexSet};
 use serde::{Deserialize, Serialize};
@@ -153,7 +143,7 @@ pub fn card_matches_gen_pool_shape(card: &GenPoolCard, filter: &GenPoolFilter) -
     card_matches_gen_pool_shape_known(card, filter) == Some(true)
 }
 
-/// 三值形态匹配（H-109）：`Some(true)` 命中；`Some(false)` 光看卡面就能断定不在池里；`None` 判不了——
+/// 三值形态匹配：`Some(true)` 命中；`Some(false)` 光看卡面就能断定不在池里；`None` 判不了——
 /// 过滤器含 `shape_needs_game_state` 那几类条件，而卡面能判的条件都没把它排除。
 ///
 /// 按创建者池排除对手奥秘候选时只拿 `Some(false)` 排除：按当时状态定费的来源
@@ -502,7 +492,7 @@ impl GenPoolTables {
         let gen_section = raw.and_then(|v| v.get("generated"));
         let man_section = raw.and_then(|v| v.get("manual"));
 
-        // 段形态不对（整段不是对象）同样留痕（IR2-I2-07）
+        // 段形态不对（整段不是对象）同样留痕
         loader.object_section(FILE, "generated", gen_section);
         loader.object_section(FILE, "manual", man_section);
         let generated = loader.typed_record::<GenPoolFilter>(
@@ -521,7 +511,7 @@ impl GenPoolTables {
         for (id, filter) in &manual {
             rules.insert(id.clone(), filter.clone());
         }
-        // 两段不重叠（复审 H-135）：生成段里被手写段覆盖的那份是死条目，内容还可能是旧口径
+        // 两段不重叠：生成段里被手写段覆盖的那份是死条目，内容还可能是旧口径
         // （如没有巨型禁配的 `AV_107`），重跑生成器或删掉手写条目时会复活。覆盖照旧生效，
         // 只留痕让 `repo_rules_load_clean` 红；`cargo xtask build-genpool` 已跳过手写段有的 id。
         let overlap: Vec<&str> = generated
@@ -581,7 +571,7 @@ impl GenPoolTables {
 
     /// 查询卡 → 生成池过滤器（id 归一化）。
     ///
-    /// IR-A2-01：`CORE_`/`VAN_` 剥前缀后同名不代表同一张卡（如 `CORE_EDR_001`
+    /// `CORE_`/`VAN_` 剥前缀后同名不代表同一张卡（如 `CORE_EDR_001`
     /// 呓语魔橱 ≠ `EDR_001` 满怀希望的树妖），先精确 id 查表，查不到再退到剥前缀，
     /// 这样碰撞的两张卡各自按精确 id 登记后就不会互相覆盖。
     #[must_use]
@@ -591,7 +581,7 @@ impl GenPoolTables {
             .or_else(|| self.rules.get(strip_set_prefix(card_id)))
     }
 
-    /// 规则表登记（C-12）：生成表的核对日期由 `cargo xtask build-genpool` 写入。
+    /// 规则表登记：生成表的核对日期由 `cargo xtask build-genpool` 写入。
     #[cfg(any(test, feature = "test-support"))]
     pub(super) fn rule_tables(&self) -> Vec<Result<RuleTable, RuleMetaError>> {
         let Some((generated, manual)) = &self.sources else {
@@ -788,7 +778,7 @@ mod tests {
         );
     }
 
-    /// H-109：按状态定费 / 相对费用 / 施法目标 / 起始牌库 / 过去来源的条件光看卡面判不了——
+    /// 按状态定费 / 相对费用 / 施法目标 / 起始牌库 / 过去来源的条件光看卡面判不了——
     /// 三值给 `None`，布尔口径仍按「不命中」（卡库查询不能把缺少状态的条件当作不限费用）；
     /// 卡面条件已经把它排除的照样是 `Some(false)`。
     #[test]

@@ -1,19 +1,19 @@
-//! O-07d 对手手牌标记层 `#opp-hand-markers`（TS `overlayConstructed/oppHandMarkers.ts`）。
+//! O-07d 对手手牌标记层 `#opp-hand-markers`。
 //!
 //! 门与胶囊内容是宿主的：`OverlayVM.panels.oppHandMarkers`（悬浮层与开关都开着、构筑对局中、对手有手牌）+
 //! `OverlayVM.handMarkers`（逐张入手回合 / 来源角标 / 预备 / 宝石 / 卡名缩写 / 增益计数 / 久持，拥挤态已裁好，
 //! `hm_core::overlay_stage`）。`chips[i]` 与 `opp.hand[i]` 同下标：弹层锚点（`data-card-id` / 候选池三件套）
 //! 与悬停键值表读 `opp.hand[i]` 的原始字段（来源档用宿主的 `sourceKind`，入手回合用胶囊上宿主给的 `round`）。
 //!
-//! 前端只做几何（O-07e，照 TS）：舞台 `min(W,H) × 0.1H` 居中方形条（`hand_markers_stage_rect`，拖过按设置落位），
+//! 前端只做几何（照 TS）：舞台 `min(W,H) × 0.1H` 居中方形条（`hand_markers_stage_rect`，拖过按设置落位），
 //! 每枚胶囊 `left: calc(50% + Lvh); top: Tvh`（Firestone 扇形表 `hand_arc_offset_vh`）、`--ohm-z` 叠序，以及拥挤错排：
 //! 量每枚胶囊的实测盒（`offsetWidth` / `offsetHeight`，量不到按 overlay.css 盒模型估），交给
-//! `opp_hand_marker_drops` 排，结果写成 `margin-top` / `data-drop` / `.lower`（`transform` 是 [LOCK]，P2-23）。
+//! `opp_hand_marker_drops` 排，结果写成 `margin-top` / `data-drop` / `.lower`（`transform` 是 [LOCK]）。
 //! 量在 `request_animation_frame` 里做（帧应用的 DOM 更新都落定之后、绘制之前），先量全部再一次写回，与 TS
 //! `layoutChipRows` 同序。缩放只作用到胶囊自身（`--ohm-scale`），舞台恒 1:1。
 //!
 //! 胶囊列表是按下标的带键 `<For>`：对手抽 / 打一张只增删末尾那一枚，其余胶囊按值原位改（扇形落位随张数变，本就要改
-//! `left` / `top`），不整列重建（w4-parity-audit-b §8 R1）。
+//! `left` / `top`），不整列重建。
 //!
 //! [LOCK] 舞台不挂 `.panel`；只有 `.ohm-chip` 与 `.ohm-handle` 吃指针（穿透白名单在 `overlay::geometry`）。
 
@@ -59,7 +59,7 @@ const fn badge_icon(b: OppHandMarkerBadge) -> &'static str {
     }
 }
 
-/// 来源档 → 文案键（TS `OPP_HAND_SOURCE_I18N`）。
+/// 来源档 → 文案键。
 const fn source_key(s: OppHandSource) -> &'static str {
     match s {
         OppHandSource::Start => "overlay.oppHandStart",
@@ -71,7 +71,7 @@ const fn source_key(s: OppHandSource) -> &'static str {
 
 /// 标记层的内容（门开着才有）：独立面板窗里恒 `None`（TS `oppHandMarkersShouldShow` 的 `soloPanel` 条件）。
 ///
-/// 在借用上与上一份比较（[`memo_step`]，r15-ovl-perf-rows）：`overlay` 子树别处变了（多半每帧都变）不克隆、不通知；
+/// 在借用上与上一份比较（[`memo_step`]）：`overlay` 子树别处变了（多半每帧都变）不克隆、不通知；
 /// 改前每帧先整份克隆 `handMarkers` 再比较。
 fn markers_vm(ctx: OverlayCtx) -> Memo<Option<OppHandMarkersVM>> {
     let solo = ctx.solo.is_some();
@@ -181,7 +181,7 @@ pub(crate) fn OppHandMarkers() -> AnyView {
     .into_any()
 }
 
-/* ───────────────────────── 拥挤错排（IR2-F-02） ───────────────────────── */
+/* ───────────────────────── 拥挤错排 ───────────────────────── */
 
 /// 错排结果：每枚胶囊下移几排 + 每排的像素（最高胶囊的屏上高度 + 2）。
 #[derive(Clone, Debug, Default, PartialEq)]
@@ -261,7 +261,7 @@ fn pos_or_one(v: f64) -> f64 {
     }
 }
 
-/// 由每枚胶囊的布局尺寸算错排（TS `layoutChipRows`）：换算成屏上矩形（以中心为原点乘 `scale`），按扇形表落位，
+/// 由每枚胶囊的布局尺寸算错排：换算成屏上矩形（以中心为原点乘 `scale`），按扇形表落位，
 /// 交给 `opp_hand_marker_drops`。`sizes` 的下标 = 手牌数组下标，张数取 `sizes.len()`。
 fn chip_layout(sizes: &[(f64, f64)], inner_h: f64, scale: f64) -> ChipLayout {
     let n = sizes.len();
@@ -345,7 +345,7 @@ thread_local! {
     static CHIP_SIZES: RefCell<ChipSizeCache> = RefCell::new(ChipSizeCache::default());
 }
 
-/// 量宽缓存键（r15 s3）：一枚胶囊里决定盒子大小的渲染值——根类（去掉错排标记 `lower`：它只配行内 `margin-top`，CSS
+/// 量宽缓存键：一枚胶囊里决定盒子大小的渲染值——根类（去掉错排标记 `lower`：它只配行内 `margin-top`，CSS
 /// 里没有按它改盒子的规则）+ 各子节点（回合 / 来源 / 预备 / 宝石 / 卡名 / 增益）的有无与文本。取自 [`chip_row`] 的结果，
 /// 与 [`chip_view`] 画的是同一份值：不从 DOM 拼（改前每轮逐枚读子节点 class / textContent），也不在 VM 侧另写一遍渲染
 /// （不漂移）。穷尽解构 `ChipRow`：加字段编不过，逼着决定它进不进键。
@@ -527,8 +527,8 @@ fn install_relayout(
         let n = keys.with(Vec::len);
         crate::state::track_value(&vp);
         crate::state::track_value(&sizing);
-        // 样式环境换代后重排一次（胶囊尺寸按文本量：样式表落定前量的是 UA 缺省样式，r15 ②；换语言换字体栈、强制配色
-        // 改边框宽时文本不变、键不变，只能靠纪元，NEW-r15a-ovl-perf-1-01）
+        // 样式环境换代后重排一次（胶囊尺寸按文本量：样式表落定前量的是 UA 缺省样式，换语言换字体栈、强制配色
+        // 改边框宽时文本不变、键不变，只能靠纪元）
         track_settled();
         if n == 0 {
             if layout.with_untracked(|l| !l.drops.is_empty()) {
@@ -708,7 +708,7 @@ fn chip_tip_rows(tr: Tr, c: &OppHandCardVM, chip: &OppHandMarkerChipVM) -> Vec<(
 }
 
 /// 键值表 → `data-tip-kv` / `data-tip-title` / 原生 `title`（TS `setTipKv(chip, rows, c.name)`）。身份未知时不写标题
-/// （U-7：不写「身份未知」），键值表照常。
+/// （不写「身份未知」），键值表照常。
 fn chip_tip(
     tr: Tr,
     c: &OppHandCardVM,
@@ -775,7 +775,7 @@ fn chip_row(
 
 /// 第 `ix` 枚胶囊：胶囊级 Memo 合本张的宿主胶囊、`opp.hand[ix]`、张数与错排结果，值没变就不碰 DOM。
 ///
-/// `card` / `chip` 在借用上比较（[`memo_step`]，r15-ovl-perf-rows）：别的牌 / 对手面板别处变了不克隆、不通知；改前每帧
+/// `card` / `chip` 在借用上比较（[`memo_step`]）：别的牌 / 对手面板别处变了不克隆、不通知；改前每帧
 /// `.cloned()` 整张再比较。
 fn marker_chip(
     ix: usize,
@@ -1124,7 +1124,7 @@ mod tests {
         .collect();
         assert_eq!(rows, expect);
 
-        // MARK-1：候选不截断，计数是完整张数
+        // 候选不截断，计数是完整张数
         c.possible_cards = Some(vec![PossibleCardVM::default(); 17]);
         let rows = chip_tip_rows(tr, &c, &chip);
         assert!(rows.contains(&(String::new(), "候选 17".to_owned())));
@@ -1190,7 +1190,7 @@ mod tests {
         assert!(possible_pool(&c), "有候选列表就挂");
     }
 
-    /// r14-host-gaps：「入手回合」行读宿主 `OppHandMarkerChipVM.round`，不再从胶囊文案 `UiText` 的变量里抠——文案键
+    /// 「入手回合」行读宿主 `OppHandMarkerChipVM.round`，不再从胶囊文案 `UiText` 的变量里抠——文案键
     /// 或变量名变了也不丢行；宿主没给 `round`（调度期）不写这一行，哪怕文案里有数字。
     #[test]
     fn entered_row_reads_the_host_round() {
@@ -1332,7 +1332,7 @@ mod tests {
         assert_eq!(calls.get(), 3);
     }
 
-    /// r15：字号（客户区 / 字号倍率 / 悬浮层大小）或字体就绪纪元变了整表作废，重新量。
+    /// 字号（客户区 / 字号倍率 / 悬浮层大小）或字体就绪纪元变了整表作废，重新量。
     #[test]
     fn chip_size_cache_clears_on_zoom_or_font_settle() {
         let mut cache = ChipSizeCache::default();
@@ -1356,7 +1356,7 @@ mod tests {
         assert_eq!(cache.size_of("a", || None), None, "根样式变了也作废");
     }
 
-    /// NEW-r15a-ovl-perf-1-01：换语言（UI10 换字体栈）后，文本与语言无关的胶囊（未知牌）键不变，也得作废重量——
+    /// 换语言（UI10 换字体栈）后，文本与语言无关的胶囊（未知牌）键不变，也得作废重量——
     /// `html[lang]` 进代；纪元换了（换语言 / 强制配色开关经 `layout::restyle`）同样作废。换回原语言同样重量（上一代已清）。
     #[test]
     fn chip_size_cache_clears_on_lang_or_restyle() {
@@ -1385,7 +1385,7 @@ mod tests {
         );
     }
 
-    /// r15：缓存条数到上限整表清掉（防无界增长）。
+    /// 缓存条数到上限整表清掉（防无界增长）。
     #[test]
     fn chip_size_cache_is_bounded() {
         let mut cache = ChipSizeCache::default();
@@ -1397,7 +1397,7 @@ mod tests {
         assert_eq!(cache.sizes.len(), 1, "满了清掉，只剩刚记的那条");
     }
 
-    /// r15 s3：量宽键只看胶囊盒子的输入——错排（`lower` / `margin-top` / `data-drop`）、落位、锚点 / 提示（`opp.hand[i]`）
+    /// 量宽键只看胶囊盒子的输入——错排（`lower` / `margin-top` / `data-drop`）、落位、锚点 / 提示（`opp.hand[i]`）
     /// 都不进键，所以 [`size_keys`] 不带错排、不带手牌算出的键与渲染出的胶囊一致；回合 / 宝石 / 卡名 / 角标 / 预备 / 增益 /
     /// 已知 / 久持变了就是另一种胶囊。
     #[test]
@@ -1747,7 +1747,7 @@ mod tests {
         ]);
         assert_eq!(handle_label_text(tr, true), "拖动对手手牌标记");
         assert_eq!(handle_label_text(tr, false), "未跟踪炉石窗口");
-        // 字典缺键：跟窗那句退回英文（TS `tOr`），未跟窗那句显示键名（TS `t`）
+        // 字典缺键：跟窗那句退回英文，未跟窗那句显示键名
         let bare = tr_lang_with("en-US", &[]);
         assert_eq!(handle_label_text(bare, true), "Drag opponent hand markers");
         assert_eq!(

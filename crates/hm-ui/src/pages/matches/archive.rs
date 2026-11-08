@@ -1,8 +1,8 @@
-//! 归档概览 `#matches-archive`（对照 `appMatches/archiveOverview.ts`，r6-archive，IR2-D-05 / C2-11）。
+//! 归档概览 `#matches-archive`（对照 `appMatches/archiveOverview.ts`）。
 //!
 //! 只描述归档本身（宿主 `get-archive-summary` 读归档按月聚合索引），**不随筛选与「含归档」变**：拉取由
 //! [`super::fetch`] 按战绩版本号去重。没有归档时整卡隐藏；只有战棋归档时不出胜率 / 月份两格，按月区换成
-//! 一句说明。胜率与按月胜负只算非战棋（IR-H2-04③）。
+//! 一句说明。胜率与按月胜负只算非战棋。
 //!
 //! 按月列表复用 w2-ui-matches-b 的横条（[`bar_row`] / [`bar_rows_view`]，与四宫格同一份 `appendBarRow`）。
 //! 总胜率、胜负平合计、按月条（新 → 旧，胜率 / 色阶 / 低样本）读宿主回包的 `rate` / `nonBgWl` / `monthRows`

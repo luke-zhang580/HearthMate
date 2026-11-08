@@ -6,7 +6,7 @@
 //! 徽章在 `counters/badges.rs` 的 Auto 口径里读它。
 //!
 //! 开局、英雄技能次数（玩家标签 `NUM_TIMES_HERO_POWER_USED_THIS_GAME`）与对手的打出都由 [`PowerLogParser`] 从
-//! 场景行产生（`test_support::scenario`），不手写事件、不直接写会话状态（复审 G2-L2a-2）。
+//! 场景行产生（`test_support::scenario`），不手写事件、不直接写会话状态。
 
 use hm_contract::counters::CounterSide;
 use hm_core::cards_db::CardData;

@@ -1,6 +1,6 @@
 //! 基线 B6 块（`data/rules`）复审 H-133 / H-136 的用例锁（第十二轮 L12）。
 //!
-//! * H-136：`deckAffect.json` `playerEffects` 的附魔 → 来源卡映射与 `unique` / `mode` / `target` /
+//! * `deckAffect.json` `playerEffects` 的附魔 → 来源卡映射与 `unique` / `mode` / `target` /
 //!   `progress` 逐条固定。锁表 160 行（取值 2026-11-08）的依据分三份：
 //!   - 156 条（B6 审阅时未改过的条目）与 HDT `2698623` EffectSystem 的 156 个效果类逐条核对过
 //!     （显示卡、UniqueEffect、EffectDuration、EffectTarget 全部一致；HDT 的 5 个 MultipleTurns 效果
@@ -15,7 +15,7 @@
 //!     都没有样本，进度值的含义待真机验收（2026-11-08）。
 //!
 //!   改动即红：改表先改这里，并写明依据。
-//! * H-133：蓄谋诈骗犯 `VAC_333`“重放你上一张来自另一个职业的牌”——“另一”修饰的是职业，不是本牌，
+//! * 蓄谋诈骗犯 `VAC_333`“重放你上一张来自另一个职业的牌”——“另一”修饰的是职业，不是本牌，
 //!   按 `card-support-questions.md` Q14 不排除同名：非潜行者先后打出两张诈骗犯，第二张重放的就是第一张。
 //! * 卡牌类型口径：`genPool.json` 里卡文只写“牌”（card）的 69 条池不限卡牌类型（地标 / 英雄牌也是候选），
 //!   锁表见 [`UNTYPED_CARD_POOLS`]；依据 `card-support-questions.md` Q8“卡牌类型口径”。
@@ -247,7 +247,7 @@ fn progress(word: &str) -> Option<(ScriptDataTag, Option<i64>, bool)> {
     Some((tag, total, parts.get(2) == Some(&"countdown")))
 }
 
-/// H-136：`playerEffects` 逐条等于锁表，锁表也不多不少。
+/// `playerEffects` 逐条等于锁表，锁表也不多不少。
 #[test]
 fn player_effects_match_the_locked_table() {
     let rules = rules();
@@ -326,8 +326,8 @@ fn player_effect_lookup_strips_the_set_prefix() {
 
 /// 卡文只写“牌”（card）、以前被生成器补成 `types: [MINION, SPELL, WEAPON]` 的 69 条——生成段 46 条
 /// （“随机 / 发现一张 X 牌”）加手写段 23 条牌库来源（`source: deck` / `oppDeck`，含纠缠宿命 `TIME_432` 的两个
-/// 牌库分支）。Firestone 19.3.2 的候选基池（`libs/game-state/src/lib/related-cards/dynamic-pools.ts` 的
-/// `getBaseCards` / `filterCards`）不按卡牌类型过滤，只有卡模块显式 `hasCorrectType` 才限类型，这 69 张的模块都
+/// 牌库分支）。Firestone 19.3.2 的候选基池
+/// 不按卡牌类型过滤，只有卡模块显式 `hasCorrectType` 才限类型，这 69 张的模块都
 /// 没有；牌库来源的池就是真实牌库内容。秘制配料 `JAIL_201` / `JAIL_201b` 更早已按同一口径放开，一并锁住。
 ///
 /// 纠缠宿命 `TIME_432` 的两个 `branches` 分支（我方 / 对手牌库）：Firestone 19.3.2
@@ -414,7 +414,7 @@ fn with_class(mut c: CardData, class: &str) -> CardData {
     c
 }
 
-/// H-133：潜行者以外的职业先后打出两张蓄谋诈骗犯，第二张重放的是第一张（同名不排除）；
+/// 潜行者以外的职业先后打出两张蓄谋诈骗犯，第二张重放的是第一张（同名不排除）；
 /// 潜行者自己打出时，诈骗犯按职业排除，重放的是更早的火球术。
 #[test]
 fn vac_333_replays_an_earlier_conman_for_a_non_rogue() {

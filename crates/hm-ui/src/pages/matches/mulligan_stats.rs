@@ -1,4 +1,4 @@
-//! 留牌统计卡 `#matches-mulligan`（F1-02，M-06；对照 `src/renderer/src/appMatches/mulligan.ts` 的**摘要级**部分：
+//! 留牌统计卡 `#matches-mulligan`（对照 `src/renderer/src/appMatches/mulligan.ts` 的**摘要级**部分：
 //! `renderMulliganStats` / `renderSelected` / `renderGroupLine` / `renderGroupTable`）。
 //!
 //! 读 `MatchesCtx.summary.mulligan`（宿主全量口径，与其余汇总同一遍筛选）：按「卡组 × 对阵职业」选一组，逐张列

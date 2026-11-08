@@ -1,4 +1,4 @@
-//! 每局一次（U-8）：卡牌 → 触发方式与“确定用掉”的证据要求（`data/rules/oncePerGame.json`）。
+//! 每局一次：卡牌 → 触发方式与“确定用掉”的证据要求（`data/rules/oncePerGame.json`）。
 //!
 //! 键为基础卡号，查询时剥 `CORE_` / `VAN_`，同名的旧核心版本共用一次。这里只有规则；
 //! 谁在什么时候用掉记在 tracker 的每局一次账本里。
@@ -32,7 +32,7 @@ pub enum OnceTrigger {
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub enum OnceCondition {
-    /// 本局召唤过的其他龙不少于 n 条（打出与召唤都算，复审 H-34）。
+    /// 本局召唤过的其他龙不少于 n 条（打出与召唤都算）。
     OtherDragonsSummoned(i64),
 }
 
@@ -140,7 +140,7 @@ impl OncePerGameTables {
         self.rules.get(strip_set_prefix(card_id)).copied()
     }
 
-    /// 规则表登记（C-12）。
+    /// 规则表登记。
     #[cfg(any(test, feature = "test-support"))]
     pub(super) fn rule_tables(&self) -> Vec<Result<RuleTable, RuleMetaError>> {
         let Some(source) = &self.source else {

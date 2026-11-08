@@ -1,7 +1,7 @@
 //! 奥秘助手区块（TS `overlayHud.ts` `secretSection` 178–228 + `overlayConstructed/secretRows.ts`）：专家模式对手面板里，
 //! 或对手面板关着时退到卡组面板（`OverlayPanelsVM.secretsInDeck`，由卡组面板在外面判，见 [`SecretsSection`]）。
 //!
-//! 行构建与交互单源（IR-F-21）：已确认行 / 候选行的数据（[`known_row`] / [`candidate_row`]）、点击 / 回车排除与恢复
+//! 行构建与交互单源：已确认行 / 候选行的数据（[`known_row`] / [`candidate_row`]）、点击 / 回车排除与恢复
 //! （[`SecretToggle`]）在这里，贴屏浮窗（`secret_cands.rs`）共用同一套，只多一个右键大图。
 //!
 //! 只读宿主：标题「奥秘 ×N（竞技场池 / 预览示例）」、「可能 x/y」、用不用演示数据都在 `OppPanelVM.secrets`；候选已按
@@ -89,9 +89,9 @@ impl SecretSource {
     }
 }
 
-/* ───────────────────────── 行数据（TS secretRows.ts） ───────────────────────── */
+/* ───────────────────────── 行数据 ───────────────────────── */
 
-/// 身份已确认的奥秘（TS `buildSecretKnownRow`）：左缘 ok 线（CSS）+ marks 槽 `i-ok-f`；只读，不能被点掉。
+/// 身份已确认的奥秘：左缘 ok 线（CSS）+ marks 槽 `i-ok-f`；只读，不能被点掉。
 pub(super) fn known_row(tr: Tr, k: &CardLiteVM) -> HudRowData {
     HudRowData {
         cost: k.cost,
@@ -104,7 +104,7 @@ pub(super) fn known_row(tr: Tr, k: &CardLiteVM) -> HudRowData {
     }
 }
 
-/// 候选行（TS `buildSecretCandidateRow`）：已排除走 `.excluded`（压暗 + 灰度 + 删除线），手动排除另挂 `.manual`、
+/// 候选行：已排除走 `.excluded`（压暗 + 灰度 + 删除线），手动排除另挂 `.manual`、
 /// 仅手动挂 `.manual-only`；触发 chip 插在 `.cnt` 之前；可键盘触达。`excluded` 是显示态（宿主口径叠乐观翻转），
 /// 行说明按宿主口径写（TS 乐观切换只翻 class、不改说明）。
 pub(super) fn candidate_row(tr: Tr, c: &SecretCardVM, excluded: bool) -> HudRowData {
@@ -136,7 +136,7 @@ fn trigger_names(tr: Tr, c: &SecretCardVM) -> Vec<String> {
         .collect()
 }
 
-/// 触发 chip（TS `secretTrigChips`）：仅手动只出一枚 `i-undo`；否则逐个触发名，条件型再补一枚「条件」小签。
+/// 触发 chip：仅手动只出一枚 `i-undo`；否则逐个触发名，条件型再补一枚「条件」小签。
 fn trig_chips(tr: Tr, c: &SecretCardVM) -> Vec<TrigChip> {
     if c.manual_only == Some(true) {
         return vec![TrigChip::Manual];
@@ -151,7 +151,7 @@ fn trig_chips(tr: Tr, c: &SecretCardVM) -> Vec<TrigChip> {
     chips
 }
 
-/// 候选行说明（TS `secretRowTip`）：会被哪些动作检验 / 条件型 / 仅手动、已排除时是谁排的，末尾是操作提示。
+/// 候选行说明：会被哪些动作检验 / 条件型 / 仅手动、已排除时是谁排的，末尾是操作提示。
 fn candidate_tip(tr: Tr, c: &SecretCardVM) -> String {
     let mut bits: Vec<String> = Vec::new();
     if c.manual_only == Some(true) {
@@ -287,7 +287,7 @@ pub(super) fn on_row_click(
     toggle.click(&card_id, source);
 }
 
-/// 候选行回车 / 空格（TS `makeKeyboardClickable`）。
+/// 候选行回车 / 空格。
 pub(super) fn on_row_key(
     ev: &web_sys::KeyboardEvent,
     toggle: SecretToggle,

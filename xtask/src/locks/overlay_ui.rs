@@ -1,4 +1,4 @@
-//! 悬浮层视觉修复的样式锁。要按皮肤令牌算对比度的一条（D2-06）在 `crates/hm-contract/tests/css_locks.rs`。
+//! 悬浮层视觉修复的样式锁。要按皮肤令牌算对比度的一条在 `crates/hm-contract/tests/css_locks.rs`。
 //!
 //! 读 hm-ui 源码的前提：
 //! - 样式表加载顺序：hm-ui `boot.rs` 的 `Page::stylesheets`；
@@ -34,7 +34,7 @@ fn light_backing_list_excludes_bg_hero_row() {
     );
 }
 
-/// 强制配色（Windows 高对比度）下靠内阴影 / 彩底表达的状态改用 outline / border + 系统色（UI-18）。
+/// 强制配色（Windows 高对比度）下靠内阴影 / 彩底表达的状态改用 outline / border + 系统色。
 #[test]
 fn ui_18_forced_colors_use_outline_and_system_colors() {
     let overlay_css = read(OVERLAY);

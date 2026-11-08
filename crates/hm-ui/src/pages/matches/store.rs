@@ -34,7 +34,7 @@ pub(super) enum Detail {
     Error,
 }
 
-/// 每次向宿主请求的条数（`MATCH_PAGE_SIZE`，D-10）。
+/// 每次向宿主请求的条数（`MATCH_PAGE_SIZE`）。
 pub(super) const PAGE_SIZE: usize = 200;
 /// 明细表首次显示的条数，「加载更早」每次再放宽这么多：一次只渲染 50 行，取数仍按整页。
 pub(super) const DISPLAY_STEP: usize = 50;
@@ -58,7 +58,7 @@ pub(super) enum IoKind {
     Info,
 }
 
-/// 逐回合复盘区的状态（`boardReplay.ts` 的 `BoardReplayState`），按战绩键存。
+/// 逐回合复盘区的状态，按战绩键存。
 #[derive(Clone, Debug, PartialEq)]
 pub(super) enum Board {
     /// 在途；`gen` 是这次打开的代次（[`BoardCache::open`] 发号），回包只认同代次（审阅 A06）
@@ -264,7 +264,7 @@ pub(super) struct PageStore {
     /// 归档局数（未勾「含归档」时宿主顺带回报；勾上后沿用上一次的数）
     pub(super) archived: ArcRwSignal<Option<i64>>,
     pub(super) display_limit: ArcRwSignal<usize>,
-    /// 首页拉取失败（IR-E-14）：成功即清
+    /// 首页拉取失败：成功即清
     pub(super) load_error: ArcRwSignal<bool>,
     /// 表格区加载态（筛选变更在途，§5.5 `.is-loading` 骨架）
     pub(super) loading: ArcRwSignal<bool>,
@@ -342,7 +342,7 @@ pub(super) struct Book {
     pub(super) in_flight: Option<String>,
     pub(super) retry_delay_ms: u64,
     pub(super) retry_timer: Option<crate::timers::Timer>,
-    /// 本页不可见期间攒下的刷新（IR2-H-05）
+    /// 本页不可见期间攒下的刷新
     pub(super) stale: bool,
     /// 已知的最新持久化修订；在途合并只提高目标，不以迟到帧倒退游标。
     pub(super) target_rev: u64,
@@ -427,7 +427,7 @@ pub(super) fn matches_ctx() -> MatchesCtx {
     })
 }
 
-/// 首页拉取失败且手上没有任何记录（IR-E-14 / IR2-E-08）；在视图闭包里调用即订阅。
+/// 首页拉取失败且手上没有任何记录；在视图闭包里调用即订阅。
 pub(super) fn load_failed() -> bool {
     sto(|s| s.load_error.get() && s.rows.with(|r| r.is_empty()))
 }
@@ -562,7 +562,7 @@ pub(super) fn current_filter_key() -> String {
 }
 
 /// 下拉选项（`facetOptions` 的保留分支）：宿主 `filterOptions` 已并上发请求时的选中值；筛选刚变、
-/// 新摘要未到时，当前选中值若不在旧选项里就补进去再排序，免得下拉把它清掉（R-05）。
+/// 新摘要未到时，当前选中值若不在旧选项里就补进去再排序，免得下拉把它清掉。
 pub(super) fn options_keeping(base: &[String], keep: &str) -> Vec<String> {
     let mut out = base.to_vec();
     if !keep.is_empty() && !out.iter().any(|v| v == keep) {
@@ -628,8 +628,7 @@ pub(super) fn merge_page(
 /// 不重建，展开中的笔记草稿 / 回放状态保住；内容变了——侧车补录——才重画那一行）。
 ///
 /// `editing`：焦点正在其笔记框里的那一行的键（TS「笔记编辑中跳过重建」）——它即便内容变了也沿用旧 `Arc`，整行连同
-/// 未失焦的草稿、「已保存」提示、导入按钮三态都不重建；新内容作为第二个返回值暂存，失焦保存成功后再换上
-/// （NEW-hmui-b2-06）。
+/// 未失焦的草稿、「已保存」提示、导入按钮三态都不重建；新内容作为第二个返回值暂存，失焦保存成功后再换上。
 pub(super) fn reuse_unchanged(
     old: &[Row],
     fresh: Vec<Row>,
@@ -1029,7 +1028,7 @@ mod tests {
         assert_eq!(keys, vec!["a", "b"]);
     }
 
-    /// NEW-hmui-b2-06：笔记编辑中的那一行内容变了也沿用旧指针（不重建、草稿不丢），新内容暂存；别的行照常换新。
+    /// 笔记编辑中的那一行内容变了也沿用旧指针（不重建、草稿不丢），新内容暂存；别的行照常换新。
     #[test]
     fn editing_row_keeps_old_pointer_and_defers_new_content() {
         let a = row(Some("a"), None, 1);

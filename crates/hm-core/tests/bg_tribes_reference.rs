@@ -1,4 +1,4 @@
-//! 战棋部落 `TAG_RACE` 整型 ↔ `@firestone-hs/reference-data` 的 `Race` 枚举对拍（B-17 / CR-16；
+//! 战棋部落 `TAG_RACE` 整型 ↔ `@firestone-hs/reference-data` 的 `Race` 枚举对拍（
 //! r15 台账 G52 / G53）。
 //!
 //! 原先由 `src/test/bgTribes.test.ts` 直接 `import { Race } from '@firestone-hs/reference-data'` 对拍
@@ -99,7 +99,7 @@ fn fixture_names_its_source_and_holds_the_whole_enum() {
     }
 }
 
-/// B-17（G52，原 `bgTribes.test.ts:49`）：Rust `BG_TAG_RACE_INT` 与 reference-data `Race` 逐值一致——
+/// B-17（G52）：Rust `BG_TAG_RACE_INT` 与 reference-data `Race` 逐值一致——
 /// 正查 `Race[race] == n`、反查 `Race[n] == race`；映射表覆盖全部有整型的部落。
 #[test]
 fn b17_tag_race_ints_match_reference_data() {
@@ -119,7 +119,7 @@ fn b17_tag_race_ints_match_reference_data() {
     );
 }
 
-/// CR-16 / B3-17（G53，原 `bgTribes.test.ts:66` 的宿主那一半）：畸变进白名单，reference-data 3.0.211 起
+/// CR-16 / B3-17（G53，原 `bgTribes.test.ts` 的宿主那一半）：畸变进白名单，reference-data 3.0.211 起
 /// `TAG_RACE` 整型 126、已补进 Rust 映射；「无整型」登记表里的部落在枚举里确实还没有整型（有了就该补进
 /// `BG_TAG_RACE_INT`）。`tribesForDisplay` 的那一句属渲染层，不在这里。
 #[test]

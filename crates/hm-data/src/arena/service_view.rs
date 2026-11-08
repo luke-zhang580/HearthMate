@@ -11,13 +11,13 @@ use std::sync::{atomic::Ordering, Arc};
 
 #[derive(Debug)]
 pub struct ArenaRunsView {
-    /// 全部轮次行（时间正序，未按赛季过滤）。每行一个 `Arc`：重建时没变的轮直接复用上一次的行（IR2-H-01）
+    /// 全部轮次行（时间正序，未按赛季过滤）。每行一个 `Arc`：重建时没变的轮直接复用上一次的行
     pub rows: Vec<Arc<ArenaRunRow>>,
     /// 赛季摘要
     pub season: crate::arena::season::ArenaSeasonRecap,
-    /// `hs.arenaSeason`（类型化，每帧直接克隆这份小对象，C1-01）
+    /// `hs.arenaSeason`（类型化，每帧直接克隆这份小对象）
     pub season_vm: hm_core::types::ArenaSeasonVM,
-    /// `hs.arenaRedraft`：进行中轮次处于重抽时的整副排序（WP-4D，F1-06 b）；与轮次行同一次构建
+    /// `hs.arenaRedraft`：进行中轮次处于重抽时的整副排序；与轮次行同一次构建
     pub redraft: Option<hm_core::types::ArenaRedraftVM>,
 }
 
@@ -274,7 +274,7 @@ fn hash_serialized<T: serde::Serialize + ?Sized>(
     let _ = serde_json::to_writer(HashWriter(hasher), value);
 }
 
-/// 一轮的内容指纹：`ArenaRun` 全部字段 + 归属到它的竞技场局 W-L / 判定模式（IR2-H-01）。
+/// 一轮的内容指纹：`ArenaRun` 全部字段 + 归属到它的竞技场局 W-L / 判定模式。
 /// 行只由这些 + 卡库 / 云表决定，后两者由缓存的 `token` 管。
 fn arena_run_content_hash(
     run: &hm_core::types::ArenaRun,
@@ -304,8 +304,8 @@ pub(super) fn run_records(
 ) {
     use crate::arena::runs as runs_mod;
     let refs: Vec<runs_mod::ArenaMatchRef<'_>> = rows.iter().map(ArenaMatchRow::as_ref).collect();
-    // D3：开局码指纹优先归轮（CR-23），时间窗只兜底。同一串码在轮次表与战绩里反复出现：
-    // 本次构建内按码记忆化，并沿用上一次构建算过的（IR2-H-01）
+    // D3：开局码指纹优先归轮，时间窗只兜底。同一串码在轮次表与战绩里反复出现：
+    // 本次构建内按码记忆化，并沿用上一次构建算过的
     let fp_memo: std::cell::RefCell<std::collections::HashMap<String, Option<String>>> =
         std::cell::RefCell::default();
     let fingerprint_of = |code: &str| -> Option<String> {
@@ -344,7 +344,7 @@ fn build_rows(
     let mut slots: Vec<Option<ArenaRowEntry>> = Vec::with_capacity(runs.len());
     let mut misses: Vec<(usize, u64, runs_mod::ArenaRunRecord)> = Vec::new();
     for (i, (run, computed)) in runs.iter().zip(computed).enumerate() {
-        // IR2-I-05：活动集滚动归档后现算会变少甚至 0-0，与固化快照取局数多的一份
+        // 活动集滚动归档后现算会变少甚至 0-0，与固化快照取局数多的一份
         let record = runs_mod::arena_run_record_with_tally(run.mode, computed, run.tally.as_ref());
         let hash = arena_run_content_hash(run, &record);
         match prev

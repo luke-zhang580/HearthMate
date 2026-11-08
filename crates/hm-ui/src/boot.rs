@@ -1,6 +1,6 @@
 //! 启动：URL 参数、文档准备（`<html>` 属性 / 按页挂样式表 / 注入图标 sprite）、就绪闸门。
 //!
-//! 入口按「主窗 main + 悬浮层 overlay」组织（台账 C.md §4.5）：两个 wasm 包（[`Entry`]）。选页规则——
+//! 入口按「主窗 main + 悬浮层 overlay」组织：两个 wasm 包（[`Entry`]）。选页规则——
 //! `?page=` 优先，其次 Tauri 窗口 label（`main` → 主窗，其余窗口 → 悬浮层），都没有时是主窗——由 `boot.js` 用来
 //! 选包（`index.html` 的 `?page=overlay|status` 改载悬浮层包），[`Params::parse`] 是同一规则的 Rust 侧（两侧读同一份向量
 //! `boot-vectors.json` 对拍）；
@@ -9,7 +9,7 @@
 //! 拆包依据：w-size 报告 §3.5 / §10.5（悬浮层包 gz 约 122 KB，合包时悬浮层窗要载整份主窗代码）。
 //!
 //! 主窗与悬浮层的样式表互斥（overlay.css 与 main.css 都给 body 定样式）。`index.html` 为首帧骨架静态挂着主窗三张
-//! （r13 w3-parity-fix P2-1：wasm 下载 / 编译期间页面已有 tokens 底色、无样式闪烁），本页要的不是这三张时（转载悬浮层包
+//! （wasm 下载 / 编译期间页面已有 tokens 底色、无样式闪烁），本页要的不是这三张时（转载悬浮层包
 //! 的入口）由 [`prepare_document`] 摘掉换挂；`overlay.html` 没有静态样式表，照旧全部由这里插。文件本身由 trunk 从
 //! `src/renderer/styles/` 原样拷到 `dist/styles/`（构建仅复制，不转换 CSS）。
 
@@ -207,7 +207,7 @@ pub struct Ready {
     css_pending: Cell<u32>,
     icons: Cell<bool>,
     frame: Cell<bool>,
-    /// 闸门全开时各跑一次的回调（[`Ready::on_all`]；悬浮层据此在异步插入的样式表落定后补量一次，r15 ②）
+    /// 闸门全开时各跑一次的回调（[`Ready::on_all`]；悬浮层据此在异步插入的样式表落定后补量一次）
     waiters: RefCell<Vec<Box<dyn FnOnce()>>>,
 }
 
@@ -297,7 +297,7 @@ pub fn set_root_attr(name: &str, value: &str) {
 
 /// 文档准备：`<html>` 属性、按页挂三张样式表、注入图标 sprite。返回就绪闸门。
 ///
-/// 样式表（P2-1）：页面里现有的样式表正好是本页要的三张且同序（`index.html` 的主窗包、`index.html?page=status`）就
+/// 样式表：页面里现有的样式表正好是本页要的三张且同序（`index.html` 的主窗包、`index.html?page=status`）就
 /// 原样沿用；不是（`index.html` 转载悬浮层包的 `?page=overlay` / 非 main 窗口，或 `overlay.html` 一张都没有）就摘掉
 /// 现有的、按页插——三条路最终挂的样式表与改前「全部由这里插」相同。
 pub fn prepare_document(params: &Params) -> Rc<Ready> {
@@ -402,7 +402,7 @@ fn append_stylesheet(
 
 /// 图标 sprite：`icons.svg` 由 trunk 拷进 dist，启动时注入一次（台账 §4.5，取代 sync-icons.mjs
 /// 「全文写进两份 HTML」）。插在 body 最前，与 TS 两份 HTML 的位置相同，`<use href="#i-*">` 照旧解析。
-/// `boot.js` 已在 wasm 挂载前注入（P2-1：页面一挂上图标就在）时不再取；它没取到才由这里补。
+/// `boot.js` 已在 wasm 挂载前注入（页面一挂上图标就在）时不再取；它没取到才由这里补。
 fn inject_icons(ready: Rc<Ready>) {
     let injected = document()
         .and_then(|d| d.query_selector("body > svg > symbol").ok().flatten())
@@ -462,7 +462,7 @@ mod tests {
         assert_eq!(Params::parse("?page=bogus", false, None).page, Page::Main);
     }
 
-    /// NEW-r11-size-split-04：`boot.js` 的选包规则（`pageParam` / `windowLabel` / `wantsOverlay`）与本文件的
+    /// `boot.js` 的选包规则（`pageParam` / `windowLabel` / `wantsOverlay`）与本文件的
     /// [`Params::parse`] 对拍——共享向量 `crates/hm-ui/boot-vectors.json` 的 `page` 段，JS 一侧由 hm-browser
     /// cascade-smoke（`smoke/tsport_b.rs`）在 Chromium 里跑产物 boot.js 的同一段规则（boot.js 选悬浮层包 ⇔ 这里解析出的页不是主窗）。
     #[test]
@@ -505,7 +505,7 @@ mod tests {
         );
     }
 
-    /// P2-1：index.html 静态挂的主窗三张只在本页要的正是它们时沿用；悬浮层页 / 顺序不同 / 一张都没有都要重挂。
+    /// index.html 静态挂的主窗三张只在本页要的正是它们时沿用；悬浮层页 / 顺序不同 / 一张都没有都要重挂。
     #[test]
     fn static_sheets_kept_only_when_they_are_the_pages_own() {
         let main: Vec<String> = ["tokens.css", "components-main.css", "main.css"]
@@ -550,7 +550,7 @@ mod tests {
         assert_eq!(Params::parse("?lang=en", false, None).lang, "en-US");
     }
 
-    /// r15 ②：闸门已全开时 `on_all` 立即执行。
+    /// 闸门已全开时 `on_all` 立即执行。
     #[test]
     fn on_all_runs_at_once_when_already_ready() {
         let ready = Ready::new(0);
@@ -563,7 +563,7 @@ mod tests {
         assert_eq!(hits.get(), 1);
     }
 
-    /// r15 ②：闸门未全开时 `on_all` 排队，等 `all()` 成立的那一刻执行一次；之后各项再报完成不再执行。
+    /// 闸门未全开时 `on_all` 排队，等 `all()` 成立的那一刻执行一次；之后各项再报完成不再执行。
     #[test]
     fn on_all_waits_until_ready_then_runs_once() {
         let ready = Ready::new(2);

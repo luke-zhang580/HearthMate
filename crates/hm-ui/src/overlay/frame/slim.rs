@@ -1,4 +1,4 @@
-//! 悬浮层二级投影（w4-size；做法同主窗 `app/frame/slim.rs`，r14-proj2）：[`super::OverlayState`] 里只部分读取的六个子树
+//! 悬浮层二级投影（做法同主窗 `app/frame/slim.rs`）：[`super::OverlayState`] 里只部分读取的六个子树
 //! `settings` / `hs` / `game` / `opp` / `deck` / `bg` 换成这里的精简结构，只声明悬浮层读到的字段。
 //!
 //! 口径与契约 `hm_contract::types::{AppSettings, HsVM, GameVM, OppVM, DeckVM, BgVM}` 逐字段相同：字段名（`camelCase`）、

@@ -1,4 +1,4 @@
-//! 对局 Oracle：查询卡 → 已观测集合（TS: `archive/electron-ts:src/main/hs/oracles.ts`）。
+//! 对局 Oracle：查询卡 → 已观测集合。
 //!
 //! **不是**发现 / 生成池。id 不含 `CORE_` / `VAN_`（查询时归一化）。无名称启发式。
 //!
@@ -12,16 +12,7 @@
 //!
 //! 未知身份只计数量，不推断。
 //!
-//! | TS | Rust |
-//! | --- | --- |
-//! | `OracleKind` | [`OracleKind`]（在 [`crate::types`]） |
-//! | `ORACLE_RULES` | `OracleTables::rules`（测试访问器） |
-//! | `oracleBaseId` | [`oracle_base_id`] |
-//! | `oracleOf` | [`OracleTables::oracle_of`] |
-//! | `heldOracleCap` | [`OracleTables::held_oracle_cap`] |
-//! | （无，Rust 新增，TD-E-109） | [`OracleTables::is_fizzle_source`]（`fizzleSources` 段） |
-//!
-//! # `fizzleSources`（TD-E-109）
+//! # `fizzleSources`
 //!
 //! `fizzle` oracle 有两张查询卡（摄影师菲兹尔 `ETC_113` 与它洗进牌库的快照 `ETC_113t`），
 //! 但**拍快照**的只有菲兹尔本体：打出它时记下当前手牌、打出前的预览要从手牌里去掉它自己。
@@ -71,9 +62,9 @@ impl OracleTables {
     pub(super) fn load(loader: &mut RuleLoader) -> Self {
         let file = loader.load_rule_file(FILE, SCHEMA);
         let raw = file.as_ref();
-        // 未知种类丢弃并留痕（IR-A-07）
+        // 未知种类丢弃并留痕
         let mut rules: IndexMap<String, OracleKind> = IndexMap::new();
-        // 段形态不对（整段不是对象）同样留痕（IR2-I2-07）
+        // 段形态不对（整段不是对象）同样留痕
         if let Some(map) = loader.object_section(FILE, "rules", raw.and_then(|v| v.get("rules"))) {
             for (id, value) in map {
                 match value.as_str().and_then(OracleKind::from_key) {
@@ -100,7 +91,7 @@ impl OracleTables {
                 }
             }
         }
-        // 拍快照的牌：非字符串项留痕后丢弃（IR2-I2-07），键按基础 id 存
+        // 拍快照的牌：非字符串项留痕后丢弃，键按基础 id 存
         let fizzle_sources: IndexSet<String> = loader
             .string_set_noted(
                 FILE,
@@ -154,7 +145,7 @@ impl OracleTables {
         self.held_cap.get(oracle_base_id(card_id)).copied()
     }
 
-    /// 规则表登记（C-12）。
+    /// 规则表登记。
     #[cfg(any(test, feature = "test-support"))]
     pub(super) fn rule_tables(&self) -> Vec<Result<RuleTable, RuleMetaError>> {
         let Some(source) = &self.source else {
@@ -169,7 +160,7 @@ impl OracleTables {
                 Some(RuleExpect::types(&["MINION", "SPELL"])),
                 &source.game_build,
             ),
-            // TD-E-109：拍快照的牌，卡文「Take a Snapshot of your current hand」
+            // 拍快照的牌，卡文「Take a Snapshot of your current hand」
             rule_table(
                 "FIZZLE_SOURCES",
                 &source.src,
@@ -195,7 +186,7 @@ mod tests {
         assert_eq!(oracle_base_id("CORE_GIL_598"), "GIL_598");
     }
 
-    /// TD-E-109：拍快照的牌按基础 id 登记与查询；`fizzle` 查询卡不等于拍快照的牌；
+    /// 拍快照的牌按基础 id 登记与查询；`fizzle` 查询卡不等于拍快照的牌；
     /// 非字符串项留痕后丢弃；登记成独立的规则表。
     #[test]
     fn fizzle_sources_load_from_their_section() {

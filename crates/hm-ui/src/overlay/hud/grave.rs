@@ -3,7 +3,7 @@
 //!
 //! 只读宿主：合计（`GraveVM.mineTotal` / `.oppTotal`）、要出的池徽章及顺序（`GravePoolsVM.badges`）、阵亡行的池标记
 //! （`GraveCardVM.poolMarks`）都由 `hm_core::game_view::decorate_grave` 给，行序是宿主 VM 的序（kind → cost → 卡名）。
-//! 本侧合计缺省 = 宿主说「不知道」（本局历史有缺口——重连 / 中途接入，缺口期间进墓地的牌没看到，H-162）：区头只写
+//! 本侧合计缺省 = 宿主说「不知道」（本局历史有缺口——重连 / 中途接入，缺口期间进墓地的牌没看到）：区头只写
 //! 「墓地」不带 ×N，逐行也不写「×N」（行上的 `count` 只是下界），行本身照列（身份是观测到的）；U-7：拿不准就不显示。
 //!
 //! 折叠态不在壳的折叠表里，是本包的 [`super::grave_collapsed`]（工具条「区块」弹层也读写它），新一局（`OverlayVM.matchKey`
@@ -137,7 +137,7 @@ struct GraveModel {
     lines: Vec<GraveLine>,
 }
 
-/// 区头文案（墓地区头与工具条「区块」弹层共用）：有合计写「墓地 ×N」；合计缺省（宿主说不知道，H-162）只写「墓地」。
+/// 区头文案（墓地区头与工具条「区块」弹层共用）：有合计写「墓地 ×N」；合计缺省（宿主说不知道）只写「墓地」。
 pub(crate) fn grave_head(tr: &I18n, total: Option<i64>) -> String {
     match total {
         Some(n) => tr.format("overlay.graveyard", &[("n", n.to_string().as_str())]),
@@ -480,7 +480,7 @@ mod tests {
         assert!(m.badges.is_empty(), "没有池数据不出徽章");
     }
 
-    /// H-162：本局历史有缺口时宿主不给合计（`mineTotal` / `oppTotal` 缺省）、也不给机制池——区头只写「墓地」不带 ×N，
+    /// 本局历史有缺口时宿主不给合计（`mineTotal` / `oppTotal` 缺省）、也不给机制池——区头只写「墓地」不带 ×N，
     /// 逐行不写「×N」（张数只是下界），行本身照列（身份是观测到的），徽章与池标记整块不出；工具条「区块」弹层的
     /// 同名一行走同一个文案。对照：合计在就照旧「墓地 ×N」+ 逐行「×N」。
     #[test]
@@ -549,7 +549,7 @@ mod tests {
             .all(|l| !matches!(l, GraveLine::Row(r) if r.right.is_empty())));
     }
 
-    /// w4-parity-audit-b #103：换局复位只看「上次见到的键」与本帧比——首跑只记键；同一局不复位；换局复位。
+    /// #103：换局复位只看「上次见到的键」与本帧比——首跑只记键；同一局不复位；换局复位。
     #[test]
     fn grave_reset_only_on_a_new_match() {
         assert!(!grave_reset_due(None, "m1"), "首跑只记键");

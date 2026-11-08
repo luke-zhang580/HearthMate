@@ -1,19 +1,19 @@
 //! 皮肤 token 注入（主窗注入点，UI-DESIGN-SPEC §2.1；TS `renderer/src/skin.ts`）。
 //!
 //! **批 3 起皮肤单源**：令牌表与宿主属性不再由前端派生，直接应用宿主下发的 `AppState.skin`
-//! （`hm_contract::skin::SkinFrameVM`，r10 w3-host-skin；宿主按皮肤输入指纹只在变化时随低频分片 `skin` 重发）：
+//! （`hm_contract::skin::SkinFrameVM`，宿主按皮肤输入指纹只在变化时随低频分片 `skin` 重发）：
 //!
 //! 1. **挑一套**（[`main_vm`]）：主窗取 `main`；基底「跟随系统」且系统偏好浅色时取 `autoLight.main`（宿主只在
 //!    基底为 auto 时给 `autoLight`）。系统深浅色切换（`matchMedia` change）即重挑，不必等宿主；
 //! 2. **注入**（同 TS `applySkinFromSettings` 的主窗分支）：`html[data-base]` / `[data-tile-tone]`（VM 的 `base` /
-//!    `tileTone`：真实底色与卡图行面板面的明暗，IR-E2-06 / IR-H2-02-r2）、`[data-class-scheme]` /
-//!    `[data-semantic-scheme]`；逐键写 `--hm-*` 并清掉上一批里这次没有的键（TS `applySkin`）；`--hm-panel-image`
-//!    的 `asset:` / `file://` 经 [`host_bg_image_css`] 换成 webview 取得到的地址（TS `hostBgImageCss`）；
+//!    `tileTone`：真实底色与卡图行面板面的明暗）、`[data-class-scheme]` /
+//!    `[data-semantic-scheme]`；逐键写 `--hm-*` 并清掉上一批里这次没有的键；`--hm-panel-image`
+//!    的 `asset:` / `file://` 经 [`host_bg_image_css`] 换成 webview 取得到的地址；
 //!    `body.has-bg-image`；挂了底图就探测一次（TS `probeBgImage`，失败摘掉底图层、给 warn toast，§7.6）；
 //! 3. **守卫**：VM 按值比较，与上次应用的那一套相同就不动（热帧每秒数帧，皮肤只在分片换时变）。设置页拖动 /
-//!    取色的本地预览（[`apply_preview`]）因此不会被下一帧盖回去（IR-E-18）；
+//!    取色的本地预览（[`apply_preview`]）因此不会被下一帧盖回去；
 //! 4. **缓存**：每次真正注入后写 `hm.skin.vars` / `hm.skin.meta`（内容没变不写，TS `writeLocal`）——两种构建同源
-//!    共用，[`prime_from_cache`]（TS `primeSkinFromCache`）首屏前铺上次生效的 token，避免换肤后重启闪一帧默认色；
+//!    共用，[`prime_from_cache`] 首屏前铺上次生效的 token，避免换肤后重启闪一帧默认色；
 //! 5. **回退开关** `hm.skin.enabled = "false"` 时完全不注入（§9.5）。
 //!
 //! 设置页皮肤编辑器（`pages::settings::skin`）用 `hm_contract::skin` 纯函数（与宿主同一份引擎）现算主窗那一套
@@ -21,7 +21,7 @@
 //! 「全部重置外观」先 [`clear`]。系统深浅色的信号由 [`prefers_light`] / [`prefers_light_now`] 读（编辑器派生
 //! `auto` 基底时要用）。帧里没有 `skin` 时不注入，界面停在首屏预写 / tokens.css 静态默认值。
 //!
-//! 两个注入点（WASM 批 4 起，w4-shell）：主窗 [`install`]（取 `main` / `autoLight.main`，底图失败给 warn toast）与悬浮层 /
+//! 两个注入点（WASM 批 4 起）：主窗 [`install`]（取 `main` / `autoLight.main`，底图失败给 warn toast）与悬浮层 /
 //! 独立面板窗 [`install_with`]`(…, `[`overlay_vm`]`, …)`（取 `overlay` / `autoLight.overlay`；那一套带 `panelAlpha`，注入时另写
 //! `--panel-alpha`，TS `injectSkinVM`；底图失败不提示——TS 悬浮层没注册 `onSkinImageFailed`）。缓存 `hm.skin.vars` /
 //! `hm.skin.meta` 两边共用同一对键（TS 同口径：各宿主写的都是本窗口刚注入的那一套，悬浮层不调首屏预写）。
@@ -80,7 +80,7 @@ pub fn sanitize_cached_vars(raw: &str) -> Vec<(String, String)> {
         .collect()
 }
 
-/// `hm.skin.meta` 缓存：上次注入时记下的**真实底色**明暗（IR-E-06，不是名义 `skinBase`）与职业色方案。
+/// `hm.skin.meta` 缓存：上次注入时记下的**真实底色**明暗（不是名义 `skinBase`）与职业色方案。
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
 pub struct CachedMeta {
     pub tone: Option<SkinTone>,
@@ -162,7 +162,7 @@ pub fn stale_keys(last: &[String], next: impl Fn(&str) -> bool) -> Vec<String> {
     last.iter().filter(|k| !next(k.as_str())).cloned().collect()
 }
 
-/* ───────────────────────── 底图地址的宿主改写（TS `shared/bridge.ts`） ───────────────────────── */
+/* ───────────────────────── 底图地址的宿主改写 ───────────────────────── */
 
 /// `url("…")` 里的地址（TS `hostBgImageCss` 的 `/^url\("(.*)"\)$/`：`.` 不匹配换行类字符）；不是这个形状或地址为空
 /// 时 `None`。
@@ -182,7 +182,7 @@ pub fn asset_name(src: &str) -> Option<&str> {
     ok.then_some(name)
 }
 
-/// `new URL('assets/skins/<名>', document.baseURI).href`（D2-26：随包纹理映射成与页面同源的绝对地址）。名字只含
+/// `new URL('assets/skins/<名>', document.baseURI).href`（随包纹理映射成与页面同源的绝对地址）。名字只含
 /// `[A-Za-z0-9._-]`，不涉编码；按相对路径解析即「去掉查询串 / 片段 → 截到最后一个 `/`」，主机后没有路径时补 `/`。
 pub fn asset_url(base_uri: &str, name: &str) -> String {
     let end = base_uri.find(['?', '#']).unwrap_or(base_uri.len());
@@ -197,7 +197,7 @@ pub fn asset_url(base_uri: &str, name: &str) -> String {
     format!("{dir}assets/skins/{name}")
 }
 
-/// `file:///…` → 资产协议收的文件系统路径（TS `filePathFromFileUrl`）：去掉 `file://`、去掉 Windows 盘符前多余的
+/// `file:///…` → 资产协议收的文件系统路径：去掉 `file://`、去掉 Windows 盘符前多余的
 /// `/`、按 `decodeURIComponent` 百分号解码（`jsfmt::percent_decode`）；非法百分号序列原样交出去（让资产协议自己 404）。
 pub fn file_path_from_file_url(url: &str) -> String {
     let mut path = url.strip_prefix("file://").unwrap_or(url);
@@ -232,7 +232,7 @@ fn convert_file_src(path: &str) -> Option<String> {
         .as_string()
 }
 
-/// 皮肤底图的 CSS 值按宿主改写（TS `hostBgImageCss`）：宿主产出的恒是 `none` 或 `url("<src>")`，`<src>` 只有三种——
+/// 皮肤底图的 CSS 值按宿主改写：宿主产出的恒是 `none` 或 `url("<src>")`，`<src>` 只有三种——
 /// 内置纹理 `asset:xxx.jpg`（换成页面同源的绝对地址）、用户选图 `file://…`（Tauri 的 webview 不放行 `file://`，换成
 /// `convertFileSrc` 的资产协议地址；无宿主时原样）、小体积 `data:`（原样）。设置页底图缩略图也走这里
 /// （`url("<src>")` 包一层再调）。
@@ -259,7 +259,7 @@ pub(crate) fn host_bg_image_css(value: &str) -> String {
 thread_local! {
     /// 上一次注入的键集合
     static LAST_KEYS: RefCell<Vec<String>> = const { RefCell::new(Vec::new()) };
-    /// 探测过的底图地址（TS `probedUrl`）：同一地址只探一次，换了地址旧探测的失败回调作废
+    /// 探测过的底图地址：同一地址只探一次，换了地址旧探测的失败回调作废
     static PROBED_URL: RefCell<String> = const { RefCell::new(String::new()) };
     /// 最近一次应用的宿主那一套（按值守卫；设置页预览没落盘时据此扳回）
     static HOST_VM: RefCell<Option<SkinVM>> = const { RefCell::new(None) };
@@ -306,7 +306,7 @@ fn toggle_bg_image(on: bool) {
     }
 }
 
-/// 内容变化才写（TS `writeLocal`）：先比本窗口记下的值（没有就读一次 localStorage），相同只记下；写失败（隐私模式 /
+/// 内容变化才写：先比本窗口记下的值（没有就读一次 localStorage），相同只记下；写失败（隐私模式 /
 /// 配额满）不记——缓存只是防闪色的优化，失败不影响功能。
 fn write_local(slot: usize, key: &str, value: &str) {
     let known = CACHE_MEMO
@@ -318,7 +318,7 @@ fn write_local(slot: usize, key: &str, value: &str) {
     CACHE_MEMO.with_borrow_mut(|memo| memo[slot] = Some(value.to_owned()));
 }
 
-/// 逐键写 `--hm-*`，并清掉上一批里这次不再出现的键（TS `applySkin`）。
+/// 逐键写 `--hm-*`，并清掉上一批里这次不再出现的键。
 fn write_vars(root: &web_sys::HtmlElement, vars: &hm_contract::skin::SkinVars) {
     LAST_KEYS.with_borrow_mut(|last| write_scoped_vars(root, vars, last));
 }
@@ -416,7 +416,7 @@ pub(crate) fn reapply() {
     }
 }
 
-/// 「全部重置外观」用（TS `clearSkin`）：把注入痕迹清干净，回到 tokens.css 静态默认；缓存 `hm.skin.vars` 写空。
+/// 「全部重置外观」用：把注入痕迹清干净，回到 tokens.css 静态默认；缓存 `hm.skin.vars` 写空。
 ///
 /// 守卫里记的宿主那一套**不清**：重置写回之前的热帧带的仍是旧 VM，清了会被当成「变了」整套写回、闪一下旧皮肤
 /// （TS 清 `lastLoopFp` 后正是如此）；写回失败由编辑器调 [`reapply`] 扳回。
@@ -446,7 +446,7 @@ pub(crate) fn clear() {
     write_local(VARS_SLOT, CACHE_KEY, "");
 }
 
-/// 首屏预写（TS `primeSkinFromCache`）：render 之前铺上次生效的 token，避免换肤后重启闪一帧默认色。
+/// 首屏预写：render 之前铺上次生效的 token，避免换肤后重启闪一帧默认色。
 pub fn prime_from_cache() {
     if !skin_enabled() {
         return;
@@ -475,7 +475,7 @@ pub fn prime_from_cache() {
     }
 }
 
-/// 底图加载失败（TS `probeBgImage` 的 `onerror`）：摘掉底图层、`--hm-panel-image` 写 `none`（§7.6 回退纯色）。
+/// 底图加载失败：摘掉底图层、`--hm-panel-image` 写 `none`（§7.6 回退纯色）。
 fn drop_bg_image() {
     toggle_bg_image(false);
     if let Some(root) = root() {
@@ -483,8 +483,8 @@ fn drop_bg_image() {
     }
 }
 
-/// 探测底图能不能真的加载（TS `probeBgImage`）：离屏 `<img>` 设 `src`，`onerror` 时回退纯色并给 warn toast
-/// （TS `app.ts` 的 `onSkinImageFailed`）。同一地址只探一次；回调到时地址已换就作废。
+/// 探测底图能不能真的加载：离屏 `<img>` 设 `src`，`onerror` 时回退纯色并给 warn toast。
+/// 同一地址只探一次；回调到时地址已换就作废。
 fn probe_bg_image(css_value: &str) {
     let url = unwrap_url(css_value);
     if url.is_empty() || PROBED_URL.with_borrow(|p| *p == url) {
@@ -559,7 +559,7 @@ pub(crate) fn prefers_light_now() -> bool {
     SCHEME.with(|s| s.get_untracked())
 }
 
-/// 主窗底图失败的 warn toast（TS `app.ts` 的 `onSkinImageFailed`）。
+/// 主窗底图失败的 warn toast。
 fn toast_image_failed() {
     if let Some(tr) = TR.get() {
         let text = tr
@@ -617,7 +617,7 @@ pub fn overlay_vm(frame: &SkinFrameVM, prefers_light: bool) -> &SkinVM {
     }
 }
 
-/// 通用注入（WASM-BRIEF-w4 §4.4）：`skin` 是本窗口的皮肤分片（悬浮层传子树 Memo，分片不变不通知）、`pick` 选主窗 / 悬浮层
+/// 通用注入：`skin` 是本窗口的皮肤分片（悬浮层传子树 Memo，分片不变不通知）、`pick` 选主窗 / 悬浮层
 /// 那一套。底图失败不提示（悬浮层压在游戏上，没有 toast 宿主）；`tr` 只记下供本模块取词。须在响应式 Owner 下调用。
 pub fn install_with(
     skin: Signal<Option<SkinFrameVM>>,
@@ -734,7 +734,7 @@ mod tests {
         assert_eq!(parse_cached_meta("garbage").tone, None);
     }
 
-    /// NEW-hmui-b1-11：首屏预写认 meta 里的 `classScheme: frame`（TS `primeSkinFromCache`），其余值不挂。
+    /// 首屏预写认 meta 里的 `classScheme: frame`，其余值不挂。
     #[test]
     fn cached_meta_reads_frame_class_scheme() {
         let meta = parse_cached_meta(r#"{"base":"dark","classScheme":"frame"}"#);

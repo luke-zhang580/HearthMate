@@ -1,4 +1,4 @@
-//! 侧栏健康胶囊 / 就绪进度（TS `app.ts` 的 `syncSidebarHealth`）+ 状态页的全局钩子。
+//! 侧栏健康胶囊 / 就绪进度+ 状态页的全局钩子。
 //!
 //! TS 的 `renderStatus` 不论当前在哪一页每帧都跑（侧栏胶囊、首启进度落盘、恢复通知 toast 都由它带出）；
 //! WASM 主窗只挂当前页，所以这些「不看页签」的部分挂在常驻的侧栏上：
@@ -6,7 +6,7 @@
 //! - 就绪进度读 `OnboardingVM.ready`（加上第 4 步「开过又关掉预览」的会话记忆，`pages::onboarding::session_ready`，
 //!   与结论条「就绪 n / 5」同一口径）；
 //! - 首启的会话记忆与折叠计时器（[`crate::pages::onboarding::install_session`]）；
-//! - 「从备份恢复」结论 toast：按 `restoreToast.id` 去重（内存 + `sessionStorage`，主窗重载也不重复弹，B4-08）；
+//! - 「从备份恢复」结论 toast：按 `restoreToast.id` 去重（内存 + `sessionStorage`，主窗重载也不重复弹）；
 //! - 底部的悬浮层小卡：跟随状态 + 预览 / 锁定。
 //!
 //! 胶囊只在警告 / 出错时出现，点了回首页。
@@ -33,7 +33,7 @@ thread_local! {
     static RESTORE_SHOWN: Cell<Option<i64>> = const { Cell::new(None) };
 }
 
-/// `sessionStorage` 里记已提示过的恢复结论（TS `RESTORE_NOTICE_KEY`）。
+/// `sessionStorage` 里记已提示过的恢复结论。
 const RESTORE_NOTICE_KEY: &str = "hm.restoreNoticeShown";
 
 /// `sessionStorage.<method>(...)`（web-sys 没开 Storage 特性，经 Reflect；存储不可用时 `None`）。
@@ -60,12 +60,12 @@ fn tone_kind(tone: StatusTone) -> ToastKind {
 }
 
 /// 恢复结论 toast 要不要弹（TS `maybeToastRestoreNotice` 的去重）：本窗口内存里记过同一 id 不弹；否则再看会话存储
-/// （主窗重载后内存清空，B4-08），记过同一 id 也不弹。`stored` 只在内存没记过时才读。
+/// （主窗重载后内存清空），记过同一 id 也不弹。`stored` 只在内存没记过时才读。
 fn restore_toast_due(shown: Option<i64>, id: i64, stored: impl FnOnce() -> Option<String>) -> bool {
     shown != Some(id) && stored().as_deref() != Some(id.to_string().as_str())
 }
 
-/// 本次启动「从备份恢复」的换入结论 toast（TS `maybeToastRestoreNotice`）：成功 / 延期 / 丢弃 / 失败各一次。
+/// 本次启动「从备份恢复」的换入结论 toast：成功 / 延期 / 丢弃 / 失败各一次。
 fn install_restore_toast(ctx: AppCtx) {
     let notice = Memo::new(move |_| {
         ctx.state.with(|s| {
@@ -303,7 +303,7 @@ pub(crate) fn sidebar_status(ctx: AppCtx) -> impl IntoView {
 mod tests {
     use super::*;
 
-    /// B4-08：同一条恢复结论本窗口只弹一次（内存记过不读存储）；主窗重载后内存清空，会话存储里记过同一 id 也不弹；
+    /// 同一条恢复结论本窗口只弹一次（内存记过不读存储）；主窗重载后内存清空，会话存储里记过同一 id 也不弹；
     /// 新 id 照弹；存储不可用（读不到）时只按内存。
     #[test]
     fn restore_toast_is_shown_once_per_id() {

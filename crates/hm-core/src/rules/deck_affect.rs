@@ -1,16 +1,7 @@
-//! 手牌 / 场面「减费或改牌库」联动（TS: `archive/electron-ts:src/main/hs/deckAffect.ts`）。
+//! 手牌 / 场面「减费或改牌库」联动。
 //!
 //! 列出当前仍受影响的牌（剩余牌库或手牌）。只收录能用声明式过滤器编码的卡；
 //! 查询 id 不含 `CORE_` / `VAN_`（与抽牌池同口径）。
-//!
-//! | TS | Rust |
-//! | --- | --- |
-//! | `DeckAffectKind` | [`AffectKind`]（在 [`crate::types`]） |
-//! | `DeckAffectRule` | [`DeckAffectRule`] |
-//! | `DECK_AFFECT_RULES` | `DeckAffectTables::rules`（测试访问器） |
-//! | `deckAffectOf` | [`DeckAffectTables::deck_affect_of`] |
-//! | `cardMatchesDeckAffect` | [`card_matches_deck_affect`] |
-//! | （无，Rust 新增） | [`entity_matches_deck_affect`] / [`HandAffectEntity`] |
 //!
 //! # 来源谓词（`gained` / `copiedFromOpponent` / `otherClass` / `includeDeck`）
 //!
@@ -31,12 +22,12 @@
 //! 同一张卡造出的牌来源混杂的（`TIME_432` 一张取自己牌库、一张取对手；「可疑的」系列与
 //! `JAIL_861` 是把复制给对手，造给自己的是发现选项）——分不清逐张来源的一律不收，宁可少列。
 //!
-//! # 入场即为永久效果的英雄技能（`passiveHeroPowers`，TD-E-109）
+//! # 入场即为永久效果的英雄技能（`passiveHeroPowers`）
 //!
 //! `playerEffects` 按附魔实体确认玩家效果；拉吉把随从变成的被动英雄技能（`BE_004p` 阳炎耀光）
 //! 没有附魔，是英雄技能实体本身进 PLAY 就该作为永久效果显示。这一段登记这类英雄技能（id → 说明），
 //! tracker 的 `play_effect_kind` 对 `HERO_POWER` 类型只认表里的（此前写死 `BE_004p`）。
-//! # 给手牌赋予机制的附魔：`grantedMechanics` 段（H-119）
+//! # 给手牌赋予机制的附魔：`grantedMechanics` 段
 //!
 //! 手牌来源的生成池按**印刷**机制筛手牌（HDT / Firestone 同口径），而龙骑士塔瑞萨 `DRG_235`
 //! 的亡语会给手牌里的龙挂上 `DRG_235e`——那张龙从此有亡语，印刷上却没有，池会漏列。日志里没有
@@ -95,7 +86,7 @@ pub enum DeckAffectSource {
 /// 发现来的受影响、卡组里带的不受影响。四个可选的来源谓词补这一维，
 /// 只对 `source: hand` 生效（`source: deck` 走剩余牌库，那里没有来源可谈）。
 ///
-/// 「从对手复制」与「另一职业」是两个谓词（IR-A2-06）：同职业内战里偷来的法师牌不是
+/// 「从对手复制」与「另一职业」是两个谓词：同职业内战里偷来的法师牌不是
 /// 「另一职业」，发现来的异职业牌也不是「从对手复制」。原先合成一个 `foreign` 布尔，
 /// 两头都错。
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
@@ -151,8 +142,8 @@ pub struct HandAffectEntity {
     /// 非本人牌库起始牌（登记在 `myHandGained` / `created` 上）
     pub gained: bool,
     /// 来源确定的敌方复制：`HandGained.foreign`（裂魂者复制，或从自己牌库抽到却不在卡组码里），
-    /// 或实体的 CREATOR 在「复制对手牌」表里（IR-A2-06-r2；牌库侧的已知洗入牌按逐张记下的
-    /// CREATOR 判，IR-A2-06-r1）。没有证据的一律不算（宁可少列，不猜）。
+    /// 或实体的 CREATOR 在「复制对手牌」表里（牌库侧的已知洗入牌按逐张记下的
+    /// CREATOR 判）。没有证据的一律不算（宁可少列，不猜）。
     pub copied_from_opponent: bool,
     /// 另一职业的牌（`tracker::related::card_is_other_class`；职业未知不算）。
     pub other_class: bool,
@@ -200,7 +191,7 @@ pub const SCHEMA: &str = "hearthmate.rules.deckAffect/1";
 /// 「复制对手牌」creator 表在规则文件里的键（IR-A2-06-r1 / r2）。
 pub const COPY_CREATORS_KEY: &str = "copiedFromOpponentCreators";
 
-/// 入场即为永久效果的英雄技能表在规则文件里的键（TD-E-109）。
+/// 入场即为永久效果的英雄技能表在规则文件里的键。
 pub const PASSIVE_HERO_POWERS_KEY: &str = "passiveHeroPowers";
 
 /// creator 表的卡文断言：卡文须说到「复制」与「对手 / 敌方」（登记进 `rule_tables` 由规则表校验核对）。
@@ -238,7 +229,7 @@ fn copy_creators(
     out
 }
 
-/// 「给手牌赋予机制的附魔」段在规则文件里的键（H-119）。
+/// 「给手牌赋予机制的附魔」段在规则文件里的键。
 pub const GRANTED_MECHANICS_KEY: &str = "grantedMechanics";
 
 /// 机制名须是 CardDefs 标签的写法（`DEATHRATTLE` / `DIVINE_SHIELD`）：大写字母与下划线。
@@ -250,8 +241,8 @@ fn is_mechanic_tag(name: &str) -> bool {
 
 /// `grantedMechanics` 段：机制 → （附魔 id（去系列前缀）→ 说明）。
 ///
-/// 机制名不是标签写法、附魔表不是对象、说明不是非空字符串的条目都丢弃并留痕
-/// （IR-A-07 口径）；登记成空表的机制不留在表里（空表登记不过规则表校验）。
+/// 机制名不是标签写法、附魔表不是对象、说明不是非空字符串的条目都丢弃并留痕；
+/// 登记成空表的机制不留在表里（空表登记不过规则表校验）。
 fn granted_mechanics(
     loader: &mut RuleLoader,
     raw: Option<&serde_json::Value>,
@@ -310,9 +301,9 @@ pub struct DeckAffectTables {
     player_effects: IndexMap<String, PlayerEffectRule>,
     /// 「复制对手牌」的生成者（去系列前缀的 id → 说明，IR-A2-06-r1 / r2）。
     copied_from_opponent_creators: IndexMap<String, String>,
-    /// 入场即为永久效果的英雄技能（去系列前缀的 id → 说明，TD-E-109）。
+    /// 入场即为永久效果的英雄技能（去系列前缀的 id → 说明）。
     passive_hero_powers: IndexMap<String, String>,
-    /// 给手牌赋予机制的附魔（机制 → 去系列前缀的附魔 id → 说明，H-119）。
+    /// 给手牌赋予机制的附魔（机制 → 去系列前缀的附魔 id → 说明）。
     granted_mechanics: IndexMap<String, IndexMap<String, String>>,
     /// 登记头；文件没装上时为 `None`：表不登记。
     #[cfg(any(test, feature = "test-support"))]
@@ -394,12 +385,12 @@ impl DeckAffectTables {
         // `affect` / `source` 是必填枚举：值非法时 serde 反序列化失败，丢弃该条目并留痕，
         // 与 TS 的 `.filter(KINDS.has(...))` 同效。
         //
-        // 键名拼错（IR-A-07）：过滤器是 `flatten` 平铺进来的，serde 的 `deny_unknown_fields`
+        // 键名拼错：过滤器是 `flatten` 平铺进来的，serde 的 `deny_unknown_fields`
         // 管不到这一层，未知键会被静默吞掉、约束随之消失（fail-open）。按两张键表手查，
         // 有未知键的条目整条丢弃并留痕；`any` 子池是直接反序列化的 [`DrawPoolFilter`]，
         // 由它自己的 `deny_unknown_fields` 拒。
         let mut rules = IndexMap::new();
-        // 非对象条目与整段形态错不再静默丢弃（IR2-I2-07）
+        // 非对象条目与整段形态错不再静默丢弃
         for (key, obj) in
             loader.object_record_noted(FILE, "rules", raw.and_then(|v| v.get("rules")))
         {
@@ -447,7 +438,7 @@ impl DeckAffectTables {
         }
         let copied_from_opponent_creators =
             copy_creators(loader, raw.and_then(|v| v.get(COPY_CREATORS_KEY)));
-        // 非字符串说明的条目丢弃并留痕（IR-A-07）；键按基础 id 存
+        // 非字符串说明的条目丢弃并留痕；键按基础 id 存
         let passive_hero_powers: IndexMap<String, String> = loader
             .string_record_noted(
                 FILE,
@@ -525,14 +516,14 @@ impl DeckAffectTables {
         &self.passive_hero_powers
     }
 
-    /// 这个英雄技能进 PLAY 就是永久效果（id 归一化，TD-E-109）。
+    /// 这个英雄技能进 PLAY 就是永久效果（id 归一化）。
     #[must_use]
     pub fn is_passive_hero_power(&self, card_id: &str) -> bool {
         self.passive_hero_powers
             .contains_key(strip_set_prefix(card_id))
     }
 
-    /// 这张附魔是否已知会给宿主赋予印刷上没有的 `mechanic`（`grantedMechanics` 段，id 归一化，H-119）。
+    /// 这张附魔是否已知会给宿主赋予印刷上没有的 `mechanic`（`grantedMechanics` 段，id 归一化）。
     /// 表外的附魔一律 `false`：不认识的附魔不当作赋予了机制，也不当作没赋予——调用方只拿它拦已知项。
     #[must_use]
     pub fn grants_mechanic(&self, enchantment_id: &str, mechanic: &str) -> bool {
@@ -541,7 +532,7 @@ impl DeckAffectTables {
             .is_some_and(|ids| ids.contains_key(strip_set_prefix(enchantment_id)))
     }
 
-    /// 规则表登记（C-12）。
+    /// 规则表登记。
     #[cfg(any(test, feature = "test-support"))]
     pub(super) fn rule_tables(&self) -> Vec<Result<RuleTable, RuleMetaError>> {
         let Some(source) = &self.source else {
@@ -571,7 +562,7 @@ impl DeckAffectTables {
                 &source.src,
                 &source.verified,
                 self.rules.keys().cloned(),
-                // 卡文必须真在改费用 / 加身材（IR-A2-03：`AV_109` 凝冰护盾、`ONY_017` 拉希奥的角
+                // 卡文必须真在改费用 / 加身材（`AV_109` 凝冰护盾、`ONY_017` 拉希奥的角
                 // 这类 TS 继承的错条目只查类型照样过）；`double` 对应「属性值翻倍」（`DEEP_036`）。
                 // 不分减费 / 加成的三张各按专有措辞放行：范达尔·鹿盔（抉择两个效果都有）、
                 // 纸板魔像（光环持续时间）、蒸汽清洁器（摧毁不在起始套牌的牌）
@@ -584,7 +575,7 @@ impl DeckAffectTables {
                 }),
                 &source.game_build,
             ),
-            // 过滤器点名的卡（复审 H-10）
+            // 过滤器点名的卡
             rule_table(
                 "DECK_AFFECT_NAMED_IDS",
                 &source.src,
@@ -612,7 +603,7 @@ impl DeckAffectTables {
                 }),
                 &source.game_build,
             ),
-            // 入场即为永久效果的英雄技能（TD-E-109）：阳炎耀光的卡文是模板占位符，只能锁类型
+            // 入场即为永久效果的英雄技能：阳炎耀光的卡文是模板占位符，只能锁类型
             rule_table(
                 "PASSIVE_HERO_POWERS",
                 &source.src,
@@ -622,7 +613,7 @@ impl DeckAffectTables {
                 &source.game_build,
             ),
         ];
-        // 给手牌赋予机制的附魔（H-119）：每种机制一张表 `<机制>_GRANTING_ENCHANTMENTS`；
+        // 给手牌赋予机制的附魔：每种机制一张表 `<机制>_GRANTING_ENCHANTMENTS`；
         // 附魔卡文必须自己写着这个机制（`DEATHRATTLE` → “deathrattle”、`DIVINE_SHIELD` → “divine shield”）。
         for (mechanic, ids) in &self.granted_mechanics {
             tables.push(rule_table(
@@ -754,7 +745,7 @@ mod tests {
         ));
     }
 
-    /// IR-A2-06：「从对手复制」与「另一职业」各判各的——同职业的敌方复制只满足前者，
+    /// 「从对手复制」与「另一职业」各判各的——同职业的敌方复制只满足前者，
     /// 发现来的他职业牌只满足后者。
     #[test]
     fn copied_and_other_class_are_independent() {
@@ -876,7 +867,7 @@ mod tests {
         );
     }
 
-    /// TD-E-109：入场即为永久效果的英雄技能按去前缀 id 登记与查询；说明非法的条目丢弃并留痕。
+    /// 入场即为永久效果的英雄技能按去前缀 id 登记与查询；说明非法的条目丢弃并留痕。
     #[test]
     fn passive_hero_powers_normalize_ids_and_record_bad_entries() {
         let mut texts = indexmap::IndexMap::new();
@@ -913,7 +904,7 @@ mod tests {
         assert_eq!(ids, Some(vec!["BE_004p".to_owned()]));
     }
 
-    /// H-119：`grantedMechanics` 按机制分表装入、查询剥前缀；机制名不是标签写法 / 附魔表不是对象 /
+    /// `grantedMechanics` 按机制分表装入、查询剥前缀；机制名不是标签写法 / 附魔表不是对象 /
     /// 说明非法的条目丢弃并留痕；每种机制登记一张 `<机制>_GRANTING_ENCHANTMENTS`，卡文断言按机制名生成。
     #[test]
     fn granted_mechanics_load_per_mechanic_and_register_tables() {

@@ -1,4 +1,4 @@
-//! 设置页 · 外观组的皮肤编辑器（WASM 批 3，w3-ui-settings-skin；台账 `ir2/raw/C.md` §1.1 M-08）。
+//! 设置页 · 外观组的皮肤编辑器。
 //!
 //! 对照 TS：`src/renderer/src/appSettings.ts` 的「外观组 · 皮肤」段（`SKIN_KEYS` 1376 行起至 `bindColorDots` 2134 行）
 //! 与 `src/renderer/index.html` `#tab-settings` 外观组（3405–3463 行）。DOM / id / 类名逐元素对应（验收靠 D2 截图对拍）。
@@ -17,7 +17,7 @@
 //! `SettingsCtx::skin_issues`，本组件据此列 `#skin-msg` 与原因行（TS `noteSkinIssues`，[`install_host_issues`]）；编辑框按
 //! `SettingsCtx::settings`（落盘 ⊕ 待确认层）回填。基底分段的 D2-01 连带写底色、背景色「恢复默认」的 `presetBgColor`、底色
 //! 「跟随基底」回显、底图缩略图与选图 / 移除由通用行请求本模块的宿主草稿结果；这几处不经 input / select
-//! 的控件的即时换肤由 core 调本模块的 [`preview_patch`]（r13 ⑦）。
+//! 的控件的即时换肤由 core 调本模块的 [`preview_patch`]。
 //!
 //! # 皮肤只有宿主一份实现
 //!
@@ -234,7 +234,7 @@ fn param_text(p: &SkinIssueParam) -> String {
     }
 }
 
-/// 皮肤提示码 → 当前语言的一句话（TS `skinIssueText`，D1-09）：模板 `skin.issue.<code>`，变量即 `params`；
+/// 皮肤提示码 → 当前语言的一句话：模板 `skin.issue.<code>`，变量即 `params`；
 /// `params.n` 是数时走复数（英文 n = 1 取 `.one`；非整数在两种语言都是 `other` 档）。
 fn issue_text(d: &I18n, issue: &SkinIssueVM) -> String {
     let key = format!("skin.issue.{}", issue.code.as_str());
@@ -256,7 +256,7 @@ fn issue_text(d: &I18n, issue: &SkinIssueVM) -> String {
 fn msg_text(d: &I18n, text: &MsgText) -> String {
     match text {
         MsgText::Issue(issue) => issue_text(d, issue),
-        // 两种计数结论各以字面键调 format_plural：i18n 审计按调用点认 `<键>.one` 复数变体（r15b NEW-ci-03）
+        // 两种计数结论各以字面键调 format_plural：i18n 审计按调用点认 `<键>.one` 复数变体
         MsgText::OkCount(n) => d.format_plural("skin.msg.ok", *n as i64, &[]),
         MsgText::WarnCount(n) => d.format_plural("skin.msg.warn", *n as i64, &[]),
         MsgText::Invalid => d.text_or("settings.saveFailed", "Invalid"),
@@ -374,7 +374,7 @@ fn skin_snapshot(d: &I18n, s: &MainSettings) -> String {
     }
 }
 
-/* ───────────────────────── 即时预览与原因行（TS applyLiveSkin） ───────────────────────── */
+/* ───────────────────────── 即时预览与原因行 ───────────────────────── */
 
 /// 原因行 / 预览的签名（TS `lastSkinSig` = 语言 + 皮肤输入；`skinBase` 在入口按系统偏好落档）。
 #[derive(Clone, Debug, PartialEq)]
@@ -405,7 +405,7 @@ fn forget_live() {
     evaluation::invalidate();
 }
 
-/// 外观组写回失败（分段 / 色点 / 「恢复默认」、画廊预设、「全部重置外观」；NEW-r13-settings-03）：令牌表扳回宿主那一套，
+/// 外观组写回失败（分段 / 色点 / 「恢复默认」、画廊预设、「全部重置外观」）：令牌表扳回宿主那一套，
 /// 签名与原因行按落盘值重算。对齐 TS：`writeSettings` 失败 → `settle` 清 `lastSettingsFp` 并 `scheduleRender` →
 /// `renderSettings` 的 `applyLiveSkin(落盘值)`，`lastSkinSig` 随之换成落盘值的签名。此前只扳令牌表：`LIVE_SIG` 停在
 /// 失败那次预览上，紧接着重点同一项时 [`apply_live`] 按签名相同短路、没有当场换肤，原因行也停在失败预览的结果上。
@@ -528,7 +528,7 @@ pub(super) fn background_echo(env: SettingsCtx) -> (String, bool) {
 }
 
 /// 外观组里不经 input / select 的控件（基底 / 背景模式分段、色点、颜色「恢复默认」、选图 / 移除底图）当场换肤（TS 各处
-/// `applyLiveSkin({ ...s, ...patch })`，r13 ⑦）：按当前帧改补丁里的皮肤键后预览（非皮肤键不认）。宿主回推的那一套照常
+/// `applyLiveSkin({ ...s, ...patch })`）：按当前帧改补丁里的皮肤键后预览（非皮肤键不认）。宿主回推的那一套照常
 /// 按值守卫应用（以宿主为准）；写回失败由调用方 `crate::skin::reapply` 扳回。
 pub(super) fn preview_patch(env: SettingsCtx, patch: &Map<String, Value>) {
     evaluation::begin_action();
@@ -543,7 +543,7 @@ pub(super) fn preview_patch(env: SettingsCtx, patch: &Map<String, Value>) {
 /// 帧回流时重算原因行（TS `renderSettings` 每轮的 `applyLiveSkin(s)`；签名没变即跳过）。
 ///
 /// 签名只随它的输入重算：落盘设置（`env.frame` 按值去重，12 个皮肤键与 `overlayOpacity`）、语言（换语言时 `Tr` 先换）、系统
-/// 深浅色。LOG-r12 §6.2 P4：此前订阅整帧，每个热帧都克隆 12 个皮肤键（高级层最大 64 KB）再比一遍。
+/// 深浅色。此前订阅整帧，每个热帧都克隆 12 个皮肤键（高级层最大 64 KB）再比一遍。
 fn install_live_notes(env: SettingsCtx) {
     let sig = live_sig_memo(env.frame, env.app.state, env.app.tr);
     Effect::new(move |_| {
@@ -610,7 +610,7 @@ fn live_input(env: SettingsCtx, ev: &web_sys::Event) {
     preview_patch(env, &[(key, value)].into_iter().collect());
 }
 
-/// 离开控件（TS 的 `blur`）：控件值与落盘值相同 = 预览没落盘（取色框按了取消），扳回宿主那一套并按落盘值重算原因行；
+/// 离开控件：控件值与落盘值相同 = 预览没落盘（取色框按了取消），扳回宿主那一套并按落盘值重算原因行；
 /// 不同 = 写回还在途，等宿主回流（TS「`settingWrites.pending.has(key)` 时不动」）。
 fn live_blur(env: SettingsCtx, ev: &web_sys::Event) {
     if !PREVIEWING.get() {
@@ -654,7 +654,7 @@ fn install_live_preview(env: SettingsCtx) {
 
 /* ───────────────────────── IPC ───────────────────────── */
 
-// 皮肤 IPC 的具名参数直接拼成 JSON 树交给非泛型的 `bridge::call`（r13 w3-size-r13；形状与此前的 `Payload` / `IdArgs` /
+// 皮肤 IPC 的具名参数直接拼成 JSON 树交给非泛型的 `bridge::call`（形状与此前的 `Payload` / `IdArgs` /
 // `NoArgs` 结构体序列化结果逐字节相同，键序同字段序）。
 const LIST_PRESETS: &str = "skin-preset-list";
 const SELECT_PRESET: &str = "skin-preset-select";
@@ -709,8 +709,8 @@ async fn with_busy<T>(id: &'static str, run: impl Future<Output = T>) -> T {
     out
 }
 
-/// core 包写回时被宿主皮肤闸摘掉的原因（`SettingsCtx::skin_issues`：`set-setting` 回包的 `skinIssues`，P3-2）→ 表单消息与
-/// 原因行（TS `writeSettings` 里的 `noteSkinIssues`）。core 包每次都是 `set(Some(…))`，同样的原因再来一次也照列。
+/// core 包写回时被宿主皮肤闸摘掉的原因（`SettingsCtx::skin_issues`：`set-setting` 回包的 `skinIssues`）→ 表单消息与
+/// 原因行。core 包每次都是 `set(Some(…))`，同样的原因再来一次也照列。
 fn install_host_issues(env: SettingsCtx) {
     Effect::new(move |_| {
         if let Some(issues) = env.skin_issues.get() {
@@ -729,7 +729,7 @@ fn ensure_presets(tr: Tr) {
     });
 }
 
-/// TS `reloadUserSkinPresets`：失败提示「读取预设失败」（IR-E-15：按动作各一句）；没有宿主（D2 静态预览 / 单测）时
+/// TS `reloadUserSkinPresets`：失败提示「读取预设失败」（按动作各一句）；没有宿主（D2 静态预览 / 单测）时
 /// 静默保留内置预设（TS「假 api 没有这条通道」）。
 async fn reload_presets(tr: Tr) -> bool {
     let res = bridge::call(LIST_PRESETS, Value::Object(Map::new()))
@@ -752,7 +752,7 @@ async fn reload_presets(tr: Tr) -> bool {
     true
 }
 
-/// 选用户预设（TS `selectUserSkinPreset`）：宿主写 `skinPreset = custom:<id>` + 槽内高级层 / 底图，本页按回包即时预览。
+/// 选用户预设：宿主写 `skinPreset = custom:<id>` + 槽内高级层 / 底图，本页按回包即时预览。
 async fn select_user_preset(env: SettingsCtx, id: String) {
     let action = evaluation::begin_action();
     let tr = env.app.tr;
@@ -836,7 +836,7 @@ mod tests {
         SkinIssue { code, params }.to_vm()
     }
 
-    /// 皮肤 IPC 的具名参数改为直接拼 JSON 树（r13 w3-size-r13）：与此前 `IdArgs` / `Payload<…>` / `NoArgs` 结构体的序列化
+    /// 皮肤 IPC 的具名参数改为直接拼 JSON 树：与此前 `IdArgs` / `Payload<…>` / `NoArgs` 结构体的序列化
     /// 逐字节相同（含键序）。
     #[test]
     fn ipc_args_match_the_former_structs() {
@@ -1014,7 +1014,7 @@ mod tests {
         }
     }
 
-    /// r13 ⑦：外观组非 input 控件（基底 / 背景模式分段、色点、「恢复默认」、选图 / 移除）写的键都能落到皮肤输入上——
+    /// 外观组非 input 控件（基底 / 背景模式分段、色点、「恢复默认」、选图 / 移除）写的键都能落到皮肤输入上——
     /// `preview_patch` 按同一份 `patch_skin` 预览，键名对不上就会漏预览。
     #[test]
     fn non_input_control_keys_patch_the_skin_input() {

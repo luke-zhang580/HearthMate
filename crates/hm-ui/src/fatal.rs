@@ -1,8 +1,8 @@
-//! 全局致命兜底（TS `renderer/src/shared/fatal.ts` 的 `bindFatalHandlers` / `showFatalBanner`，R-02 / O-02；
+//! 全局致命兜底（TS `renderer/src/shared/fatal.ts` 的 `bindFatalHandlers` / `showFatalBanner`，
 //! 验收登记 NEW-hmui-b1-03，批 3 前置）：
 //!
 //! - `window` 的 `error` / `unhandledrejection` → 顶部致命横幅「Unexpected error: …」，同时经 `renderer-log`
-//!   落主进程日志（EN-07：release 包没有 stderr，渲染层异常只在 devtools 里可见）；
+//!   落主进程日志（release 包没有 stderr，渲染层异常只在 devtools 里可见）；
 //! - panic：在 `console_error_panic_hook`（控制台打栈）之后再挂一层 hook，把 panic 文本交给同一条横幅；
 //! - 入口初始化失败（壳的 `start_frames` 回调）→ [`show_fatal`]`(FatalKind::Init, …)`，与 TS
 //!   `main().catch(showFatalBanner)` 同口径。
@@ -15,7 +15,7 @@
 //! panic 之后再来的 `error`（trap 本身会以 `RuntimeError: unreachable` 冒到 window）不再改写横幅。
 //! trap 后整窗停止响应（帧不再更新、按钮全失效；TS 的异常只中断一个回调），所以 panic 横幅在文案后追加一句
 //! 「界面已停止响应」，并在「关闭」前加一颗「重新载入」，点击处理是 `location.reload.bind(location)`（同样是纯 JS
-//! 绑定函数；r13 w3-parity-fix P2-4）。普通（非 panic）错误的横幅不变。
+//! 绑定函数）。普通（非 panic）错误的横幅不变。
 //!
 //! 横幅 DOM / 类名同 TS：页面已有 `#fatal-banner`（主窗壳 / 状态页 PoC 照 `index.html` 渲染的静态节点）就复用，
 //! 没有就照 TS `ensureBanner` 造一个（`banner err fatal fatal-banner hidden`、`role="alert"`、图标 + `.txt` 文案 +
@@ -28,7 +28,7 @@
 //! panic 常驻；不复用主窗的通栏 `#fatal-banner`（44 px 整宽、不在命中白名单里、锁定时点不到「关闭」）。全屏穿透层
 //! panic 时先发一条空矩形的 `overlay-set-ignore`（宿主对空矩形恒穿透），再画提示：trap 之后命中矩形不再上报，
 //! 宿主若沿用最后一次的矩形，面板区域会一直吞掉游戏点击。独立面板窗不走穿透，不发。trap 之后观察器 / rAF / 事件回调
-//! 仍会重入 wasm，命中矩形的采样与上报都先看 [`panicked`] 早退，免得报出非空矩形盖掉这条（NEW-r14-ovl-shell-01）。
+//! 仍会重入 wasm，命中矩形的采样与上报都先看 [`panicked`] 早退，免得报出非空矩形盖掉这条。
 //!
 //! **悬浮层 panic 的恢复**（外部审阅 W1）：悬浮层上没有可点的「重新载入」，r15 切换后也没有 TS 回退，panic 一次整层就
 //! 冻到重启。所以悬浮层 panic 时 hook 里（trap 之前）先把 `<body>` 下除 `#overlay-fatal` 外的节点全部藏起
@@ -210,7 +210,7 @@ fn hide_timer_live(due_ms: f64, now_ms: f64) -> bool {
     now_ms < due_ms
 }
 
-/// panic 横幅追加的一句与「重新载入」钮的文案（P2-4）。字典里没有这两个键（panic 早于首个字典、借用冲突退回空字典、
+/// panic 横幅追加的一句与「重新载入」钮的文案。字典里没有这两个键（panic 早于首个字典、借用冲突退回空字典、
 /// 首帧前的启动字典）时用内置双语，英文在前、中文在后。
 fn panic_texts(dict: &I18n) -> (String, String) {
     (
@@ -222,7 +222,7 @@ fn panic_texts(dict: &I18n) -> (String, String) {
     )
 }
 
-/// 账里的一个时刻（W1）：只认纯十进制数字（手写，不链 Rust 的数字解析，W-7）；空串、负号、小数点、溢出都不认。
+/// 账里的一个时刻（W1）：只认纯十进制数字（手写，不链 Rust 的数字解析）；空串、负号、小数点、溢出都不认。
 fn ledger_ms(s: &str) -> Option<u64> {
     let s = s.trim();
     if s.is_empty() {
@@ -332,7 +332,7 @@ fn main_reload_text(dict: &I18n, delay_ms: u32, editing: bool) -> String {
     }
 }
 
-/// 一条异常的上报正文（TS `rendererLogText`）：`[hm-ui] <种类>: <正文>`，截到 [`RENDERER_LOG_MAX_CHARS`]。
+/// 一条异常的上报正文：`[hm-ui] <种类>: <正文>`，截到 [`RENDERER_LOG_MAX_CHARS`]。
 pub fn log_text(kind: FatalKind, body: &str) -> String {
     format!("[hm-ui] {}: {body}", kind.label())
         .chars()
@@ -413,7 +413,7 @@ fn bind_dismiss(button: &web_sys::Element, banner: &web_sys::Element) {
     }
 }
 
-/// panic 横幅的「重新载入」（P2-4）：`.btn.secondary`（同更新横幅的动作钮）+ 刷新图标 + 文案，点击处理是
+/// panic 横幅的「重新载入」：`.btn.secondary`（同更新横幅的动作钮）+ 刷新图标 + 文案，点击处理是
 /// `location.reload.bind(location)`。`margin-left: auto` 经 CSSOM 写，把它和「关闭」并到右侧（主窗 `.fatal-banner`
 /// 是 `justify-content: space-between`，三个子节点时它会落在正中）。
 fn reload_button(doc: &web_sys::Document, label: &str) -> Option<web_sys::Element> {
@@ -731,7 +731,7 @@ fn release_click_through() {
     let _sent = crate::bridge::invoke_detached("overlay-set-ignore", &args);
 }
 
-/// panic 横幅挂出后让它看得见、点得到（R13-X5）。只在 panic 时做：trap 之后整窗冻住，只剩横幅上的纯 JS 按钮能点；
+/// panic 横幅挂出后让它看得见、点得到。只在 panic 时做：trap 之后整窗冻住，只剩横幅上的纯 JS 按钮能点；
 /// TS 的异常不冻界面，横幅同位（`#content` 顶端）、不吸顶、也不关框，hm-ui 普通错误同 TS 不动。
 /// - 主窗横幅在 `#content` 滚动区顶端：用户下滚过就看不到「界面已停止响应 / 重新载入」——同步滚回顶部（只写
 ///   `scrollTop`，`scroll` 事件异步派发，不重入 wasm）；
@@ -786,7 +786,7 @@ fn report(message: &str) {
     let _sent = crate::bridge::invoke_detached("renderer_log", &args);
 }
 
-/// 致命错误的统一出口：控制台、主进程日志、顶部横幅（TS `showFatalBanner`）。
+/// 致命错误的统一出口：控制台、主进程日志、顶部横幅。
 /// `detail` 是给人看的原文（会再按 TS `errorText` 折空白、截 200 字），`log` 是日志正文（可带栈）。
 fn raise(kind: FatalKind, detail: &str, log: &str) {
     if kind != FatalKind::Panic {
@@ -803,7 +803,7 @@ fn raise(kind: FatalKind, detail: &str, log: &str) {
         return;
     }
     let mut text = banner_text(&dict, kind, &error_text(detail, DETAIL_MAX_CHARS));
-    // panic = "abort"：hook 返回即 trap，界面从此冻住——说清楚，并给一颗 trap 后仍能点的「重新载入」（P2-4）
+    // panic = "abort"：hook 返回即 trap，界面从此冻住——说清楚，并给一颗 trap 后仍能点的「重新载入」
     let reload = (kind == FatalKind::Panic).then(|| {
         let (stalled, reload) = panic_texts(&dict);
         text.push(' ');
@@ -1011,7 +1011,7 @@ mod tests {
         );
     }
 
-    /// P2-4：panic 横幅的追加句与「重新载入」——字典有键用译文，没有（含首帧前的启动字典）用内置双语。
+    /// panic 横幅的追加句与「重新载入」——字典有键用译文，没有（含首帧前的启动字典）用内置双语。
     #[test]
     fn panic_texts_use_locale_or_bilingual_fallback() {
         let (stalled, reload) = panic_texts(&I18n::default());
@@ -1149,7 +1149,7 @@ mod tests {
             "先放开命中矩形再画提示"
         );
         assert!(hook.contains("if mode.click_through {"), "独立面板窗不发");
-        // NEW-r14-ovl-shell-01：先置位再放开（之后的命中上报一律早退），空矩形本身直发、不经 `panicked()` 门
+        // 先置位再放开（之后的命中上报一律早退），空矩形本身直发、不经 `panicked()` 门
         let set = hook.find("p.replace(true)");
         assert!(
             matches!((set, release), (Some(s), Some(r)) if s < r),
@@ -1180,7 +1180,7 @@ mod tests {
 
     /// A10 白名单：K（wasm 中止后安全）——panic hook 里不同步 `close()`（同步派发焦点事件会重入 wasm），关框 / 再滚回交给
     /// `setTimeout` + 纯 JS 绑定函数；悬浮层分支先 return。
-    /// R13-X5：panic 横幅挂出之后（只在 panic 时）`#content` 滚回顶部、打开着的 `<dialog>` 经 `setTimeout` + 纯 JS 绑定
+    /// panic 横幅挂出之后（只在 panic 时）`#content` 滚回顶部、打开着的 `<dialog>` 经 `setTimeout` + 纯 JS 绑定
     /// 函数关掉——hook 里不同步 `close()`（会同步派发焦点事件重入 wasm）。DOM 行为原生单测里跑不到，锁接线（真机核对
     /// 见报告）：用户下滚后 panic 能看到「重新载入」，模态框开着时 panic 也点得到。
     #[test]
@@ -1282,7 +1282,7 @@ mod tests {
         );
     }
 
-    /// W1（NEW-r15a-ovl-perf-1-03）：sessionStorage 不可用时按首次处理——第一次 panic 排 1 s 重载，不说「反复出错」；
+    /// W1：sessionStorage 不可用时按首次处理——第一次 panic 排 1 s 重载，不说「反复出错」；
     /// 账改记在 `window.name`，之后照样 1 / 5 / 30 s 退避、第 4 次放弃。别人的 name（不带前缀）当空账。
     #[test]
     fn overlay_reload_without_session_storage_starts_at_first_tier() {

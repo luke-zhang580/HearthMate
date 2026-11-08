@@ -220,7 +220,7 @@ fn dynamic_related_title_key_roundtrips() {
     assert!(bare.get("titleKey").is_none(), "缺省不写出");
 }
 
-/// WASM 批 5（w5-host-bg，O-05）：战棋面板与 `bg-pin` 的结构体默认值往返（类型在 `hm_contract::bg_panel`，不在
+/// 战棋面板与 `bg-pin` 的结构体默认值往返（类型在 `hm_contract::bg_panel`，不在
 /// `types` 的全量导入里，单列一条）；可选字段缺省不写出。
 #[test]
 fn bg_panel_types_roundtrip_their_default() {
@@ -330,7 +330,7 @@ fn counter_modes_cover_all_ids_in_order() {
 ///（`lang` 依系统 locale 变化，单独排除）。
 ///
 /// 对照的是 TS 默认设置的冻结产物，不是饱和样本的 settings 段：样本为覆盖 D-7 的可选 `anchor`
-/// 给像素位置补了值（IR-G-11），而出厂值没有 anchor（Rust `anchor: None`、TS `{ x: -1, y: -1 }`，
+/// 给像素位置补了值，而出厂值没有 anchor（Rust `anchor: None`、TS `{ x: -1, y: -1 }`，
 /// 首次在可信客户区渲染时才由渲染层迁移回写）。样本与出厂值的关系由下一个用例单独锁。
 #[test]
 fn default_settings_match_ts() {
@@ -402,17 +402,13 @@ roundtrip_default!(
     ArenaDeckEntry,
     ArenaOfferCard,
     ArenaOfferVM,
-    // WP-4D（F1-06）
     ArenaPackageHintVM,
     ArenaPick,
-    // WP-4D（F1-06）
     ArenaRedraftCardVM,
     ArenaRedraftVM,
     ArenaRun,
-    // IR2-I-05
     ArenaRunTally,
     ArenaSeasonVM,
-    // IR2-I-08
     ArenaSideboardEntry,
     AssembleComponentVM,
     BgBoardCardVM,
@@ -471,23 +467,21 @@ roundtrip_default!(
     GravePoolCardVM,
     GravePoolsVM,
     GraveVM,
-    // IR-E-08
     HotkeyRegisterFailure,
     HostErrorVM,
     HsVM,
     HsWindowVM,
-    // IR-E-05
     IngestIssue,
     MatchBgCombat,
     MatchBgCombatMinion,
     MatchPlayedCard,
     MatchRecord,
-    // WASM 批 1：分享图数字 / 分桶条行
+    // 分享图数字 / 分桶条行
     BgPlaceHeadlineVM,
     MatchShareBgHeroVM,
     MatchShareCardVM,
     WlBarRowVM,
-    // WASM 批 2：战绩页逐局序列 / 图表数值 / 单局留牌对比 / 可读段位
+    // 战绩页逐局序列 / 图表数值 / 单局留牌对比 / 可读段位
     MatchBgOnlyMetricsVM,
     MatchBgRatingSeriesVM,
     MatchMonthBarVM,
@@ -537,21 +531,21 @@ roundtrip_default!(
     SessionRecapVM,
     SideboardGroupVM,
     SpellSchoolCountVM,
-    // WASM 批 1：主窗壳的宿主 VM
+    // 主窗壳的宿主 VM
     StatusGroupHealthVM,
     StatusHealthRowVM,
     StatusHealthVM,
     StatusPillVM,
     StatusVM,
-    // WASM 批 2（w2-host-status）：状态页整页与首启引导
+    // 状态页整页与首启引导
     UiText,
-    // WASM 批 4（w4-host-opppanel，O-02）：对手手牌入手回合与对手面板
+    // 对手手牌入手回合与对手面板
     hm_core::opp_panel::OppHandTurnLabelVM,
     hm_core::opp_panel::OppSubChipVM,
     hm_core::opp_panel::OppPanelSectionsVM,
     hm_core::opp_panel::OppSecretsVM,
     hm_core::opp_panel::OppPanelVM,
-    // r14-host-gaps：对手面板推测分节的键值提示一行（OppPanelVM.guessTip）
+    // 对手面板推测分节的键值提示一行（OppPanelVM.guessTip）
     hm_core::opp_panel::OppKvRowVM,
     StatusActionVM,
     StatusPageRowVM,
@@ -567,7 +561,7 @@ roundtrip_default!(
     OnboardingVM,
     StoreIssue,
     StreakVM,
-    // WASM 批 5（w5-host-arena，O-06）：竞技场选秀悬浮层
+    // 竞技场选秀悬浮层
     ArenaDraftStatVM,
     ArenaDraftWidgetVM,
     ArenaDraftStageVM,
@@ -576,7 +570,7 @@ roundtrip_default!(
     ArenaDraftRedraftVM,
     ArenaDraftListVM,
     ArenaDraftVM,
-    // WASM 批 4（w4-host-deckpanel，O-01）：卡组面板的逐行口径与面板级 VM
+    // 卡组面板的逐行口径与面板级 VM
     hm_core::deck_panel::DrawWithinVM,
     hm_core::deck_panel::DrawOddsVM,
     hm_core::deck_panel::CardMetaVM,
@@ -813,7 +807,7 @@ fn literal_enums_roundtrip_every_value() {
         &["last-patch", "past-seven", "past-three"],
     );
     check(&[BgMmrSlice::Mmr100], &["mmr-100"]);
-    // IR2-J-12：热键注册失败的原因（缺省 = 系统拒绝，只有「与本应用另一项重复」写出）
+    // 热键注册失败的原因（缺省 = 系统拒绝，只有「与本应用另一项重复」写出）
     check(&[HotkeyFailureReason::Duplicate], &["duplicate"]);
     check(
         &[
@@ -872,12 +866,12 @@ fn literal_enums_roundtrip_every_value() {
         &["active", "all"],
     );
     check(&[ArenaWrKind::Deck, ArenaWrKind::Drawn], &["deck", "drawn"]);
-    // WASM 批 1：胜率色阶（字面量即渲染层 CSS 类名）
+    // 胜率色阶（字面量即渲染层 CSS 类名）
     check(
         &[WrTone::High, WrTone::Mid, WrTone::Low],
         &["wr-high", "wr-mid", "wr-low"],
     );
-    // WASM 批 2：天梯五段（字面量即 locales 的 `rank.<tier>`）
+    // 天梯五段（字面量即 locales 的 `rank.<tier>`）
     check(
         &[
             RankTier::Bronze,
@@ -888,7 +882,7 @@ fn literal_enums_roundtrip_every_value() {
         ],
         &["bronze", "silver", "gold", "platinum", "diamond"],
     );
-    // WASM 批 2（w2-host-status）：状态行色档 / 本地化数值格式 / 修复动作种类 / 会话桶
+    // 状态行色档 / 本地化数值格式 / 修复动作种类 / 会话桶
     check(
         &[
             StatusTone::Ok,
@@ -947,7 +941,7 @@ fn literal_enums_roundtrip_every_value() {
         &[SessionBgBucket::Solo, SessionBgBucket::Duo],
         &["solo", "duo"],
     );
-    // WASM 批 4（w4-host-badges，O-03）：计数徽章小节（`match` 即悬浮层旧名 `game`）
+    // 计数徽章小节（`match` 即悬浮层旧名 `game`）
     {
         use hm_core::counters::badges::CounterBadgeTone;
         check(
@@ -961,7 +955,7 @@ fn literal_enums_roundtrip_every_value() {
             &["turn", "match", "resource", "tribe", "card"],
         );
     }
-    // WASM 批 5（w5-host-arena，O-06）：竞技场选秀舞台 / 列表的分支与舞台格类名（字面量即 CSS 类名）
+    // 竞技场选秀舞台 / 列表的分支与舞台格类名（字面量即 CSS 类名）
     check(
         &[
             ArenaDraftStageKind::Offer,
@@ -1032,7 +1026,7 @@ fn literal_enums_roundtrip_every_value() {
             &["sample", "cloud", "cloudUnsliced"],
         );
     }
-    // WASM 批 5（w5-host-bg，O-05）：战棋面板的置顶类 / 命令动作 / 头部胶囊 / 名次色档 / 上次战斗的列
+    // 战棋面板的置顶类 / 命令动作 / 头部胶囊 / 名次色档 / 上次战斗的列
     {
         use hm_core::bg::panel::{BgCombatSide, BgPinKind, BgPinOp, BgPlaceTone, BgSubChipKind};
         check(&[BgPinKind::Minion, BgPinKind::Race], &["minion", "race"]);
@@ -1068,7 +1062,7 @@ fn literal_enums_roundtrip_every_value() {
         &[PlaceTone::Good, PlaceTone::Neutral, PlaceTone::Bad],
         &["good", "neutral", "bad"],
     );
-    // WASM 批 1：状态页分组 / 行档位 / 汇总档位
+    // 状态页分组 / 行档位 / 汇总档位
     check(
         &[
             StatusGroup::Game,
@@ -1302,7 +1296,7 @@ fn serde_variant_names<T: serde::de::DeserializeOwned>() -> &'static [&'static s
     })
 }
 
-/// LOG-r12 NEW-r12-mainstate-01：饱和样本的**顶层**也必须饱和——`AppState` 的每个线上键都在、且值不是 `null`。
+/// 饱和样本的**顶层**也必须饱和——`AppState` 的每个线上键都在、且值不是 `null`。
 /// 主窗投影的归类守卫（hm-ui `app::frame` 的 `every_app_state_field_is_classified`）从「样本反序列化再序列化」取顶层键：
 /// 带 `skip_serializing_if` 的新字段在样本里缺席时序列化后键就消失，守卫照样绿；可空字段写成 `null` 时上面的往返用例
 /// 也覆盖不到它的子树。键集取自 serde 自己的字段表（[`serde_field_names`]），`AppState` 加字段而样本没跟上即红。

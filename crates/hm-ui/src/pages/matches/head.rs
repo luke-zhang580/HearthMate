@@ -1,8 +1,8 @@
 //! 页头 IO（对照 `appMatches/io.ts`：导出 CSV / 分享图 / `#matches-io-msg` 行内提示；备份 / 恢复按
-//! IR2-G-05 只在设置页）、范围说明 `#matches-scope`（`syncMatchesScopeNote`，IR-E-09）与页顶加载失败横幅
-//! `#matches-load-error`（IR2-E-08）。
+//! IR2-G-05 只在设置页）、范围说明 `#matches-scope`（`syncMatchesScopeNote`）与页顶加载失败横幅
+//! `#matches-load-error`。
 //!
-//! 按钮可用性照 `app.ts` 的 `syncActionButtons`：导出要有已加载记录；分享图只画摘要（全量口径，IR2-A-01），
+//! 按钮可用性照 `app.ts` 的 `syncActionButtons`：导出要有已加载记录；分享图只画摘要（全量口径），
 //! 摘要就绪前禁用。分享图本体是 M-10 的 [`build_share_image`]（批 1 交付，这里接上按钮）。
 
 use crate::app::MainMatchSummary as MatchSummary;
@@ -209,7 +209,7 @@ fn share_button(env: Env) -> impl IntoView {
         if busy.get_untracked() {
             return;
         }
-        // IR2-A-01：摘要未到时按钮本就禁用，这里再兜一次
+        // 摘要未到时按钮本就禁用，这里再兜一次
         let Some(summary) = env.m.summary.get_untracked() else {
             return;
         };
@@ -242,7 +242,7 @@ fn share_button(env: Env) -> impl IntoView {
 }
 
 /// `#matches-io-msg`（`setIoMsg`）：16px 状态图标 + 文字，成功与失败视觉必不同；完整文本进 tooltip
-/// （长路径在 56px 定高页头里单行省略，IR-E2-04）。
+/// （长路径在 56px 定高页头里单行省略）。
 fn io_msg() -> impl IntoView {
     move || match sto(|s| s.io_msg.get()) {
         None => view! { <span id="matches-io-msg" class="hint"></span> }.into_any(),
@@ -357,7 +357,7 @@ pub(super) fn page_head(env: Env) -> impl IntoView {
     }
 }
 
-/// `#matches-scope`：勾上「含归档」后胜率 / 筛选 / 导出 / 分享都含归档，说明随之换键（IR-E-09）。
+/// `#matches-scope`：勾上「含归档」后胜率 / 筛选 / 导出 / 分享都含归档，说明随之换键。
 pub(super) fn scope_note(env: Env) -> impl IntoView {
     let key = move || {
         if env.m.include_archived.get() {
@@ -374,7 +374,7 @@ pub(super) fn scope_note(env: Env) -> impl IntoView {
     }
 }
 
-/// `#matches-load-error`：首页拉取失败且手上没有记录——页顶出错误与「重试」（IR2-E-08）。
+/// `#matches-load-error`：首页拉取失败且手上没有记录——页顶出错误与「重试」。
 pub(super) fn load_error_banner(env: Env) -> impl IntoView {
     let tr = env.tr;
     view! {

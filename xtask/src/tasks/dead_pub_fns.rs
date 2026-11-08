@@ -1,4 +1,4 @@
-//! `dead-pub-fns`：生产不可达的 `pub fn` 棘轮（IR2-B-09）与 `Result<_, String>` 棘轮（IR2-B-04）。
+//! `dead-pub-fns`：生产不可达的 `pub fn` 棘轮与 `Result<_, String>` 棘轮。
 //!
 //! 扫 `hm-core` / `hm-data` / `hm-memory` / `hm-domain` / `hm-app` 生产代码里定义的 `pub fn` / `pub(crate) fn`
 //! （含 `impl` 块里缩进的方法），统计名字在**全工作区生产代码**（`crates/` 与 `xtask/`）里另有几处出现；0 处即
@@ -9,7 +9,7 @@
 //!     `tests/`、`benches/`、`*_tests.rs`、`test_support.rs`、`hm-golden` 整个 crate，以及只在 `cfg(test)` 下
 //!     编译的 xtask 源码锁（`xtask/src/locks/`、`repo_locks.rs`）算测试；
 //!   - `xtask/` 只当引用来源（`build-cards-snapshot` 调 `covers_build` 这类），不当定义方；
-//!   - 引用 = 名字作为小写标识符出现（一行记一次）；`new` / `default` / `fmt` / `from` 跳过；不算引用的（BLD-13）：
+//!   - 引用 = 名字作为小写标识符出现（一行记一次）；`new` / `default` / `fmt` / `from` 跳过；不算引用的：
 //!     - 定义自己的签名与函数体里（递归）；已判生产不可达的 `pub fn` 函数体里（传递不可达，反复迭代到不动点）；
 //!     - 所在 crate 按 manifest 的 `hm-*` 依赖（传递闭包）够不着定义方 crate 的（hm-domain 调不到 hm-app）；
 //!     - 别的文件里的裸名字 / `self.名字` / `Self::名字`，而那个文件自己也定义了同名 `fn`（任意可见性）——
@@ -104,12 +104,12 @@ static DEF_RE: LazyLock<Regex> = LazyLock::new(|| {
 static FN_RE: LazyLock<Regex> = LazyLock::new(|| util::js_re(r"(?-u:\b)fn<ws>+([a-z_][a-z_0-9]*)"));
 static RESULT_RE: LazyLock<Regex> = LazyLock::new(|| util::js_re(r"(?-u:\b)Result<"));
 
-/// 定义方：这五个 crate 的生产 `pub fn`。hm-domain（WP-2C P0-2）：从 hm-app 下沉的 `pub fn` 不登记就静默漏数。
-/// hm-app（BLD-13）：它是 `[lib]` + 薄 `main.rs`，模块全是 `pub mod`，rustc 不对 `pub` 条目报死代码。
+/// 定义方：这五个 crate 的生产 `pub fn`。hm-domain：从 hm-app 下沉的 `pub fn` 不登记就静默漏数。
+/// hm-app：它是 `[lib]` + 薄 `main.rs`，模块全是 `pub mod`，rustc 不对 `pub` 条目报死代码。
 const DEF_CRATES: [&str; 5] = ["hm-core", "hm-data", "hm-memory", "hm-domain", "hm-app"];
 /// 不计引用的通用方法名。
 const SKIP_NAMES: [&str; 4] = ["new", "default", "fmt", "from"];
-/// 字符串错误棘轮统计的 crate。hm-domain（WP-2C P0-2）：hm-app 的
+/// 字符串错误棘轮统计的 crate。hm-domain：hm-app 的
 /// `Result<_, String>` 随模块下沉搬过去时仍计数，不会从棘轮里静默消失；新 crate 起步计 0，上限不变。
 const STRING_ERROR_CRATES: [&str; 4] = ["hm-core", "hm-data", "hm-app", "hm-domain"];
 
@@ -602,7 +602,7 @@ fn scan_dead_pub_fns(root: &Path) -> crate::Result<DeadScan> {
         .into_iter()
         .chain(list_xtask_rust_files(root)?)
     {
-        // hm-ui / hm-browser（根工作区 exclude）里的同名标识符不算本工作区的生产引用（R7-X3）
+        // hm-ui / hm-browser（根工作区 exclude）里的同名标识符不算本工作区的生产引用
         if is_outside_workspace(&rel) {
             continue;
         }
@@ -1008,7 +1008,7 @@ mod tests {
         assert_eq!(scan.defs, 0);
     }
 
-    /// BLD-13 ①：xtask 里的调用算生产引用（`build-cards-snapshot` 调 `covers_build`），但 xtask 自己的
+    /// xtask 里的调用算生产引用（`build-cards-snapshot` 调 `covers_build`），但 xtask 自己的
     /// `pub fn` 不进清单；xtask 的测试模块照旧算测试。
     #[test]
     fn xtask_is_a_reference_source_only() {
@@ -1106,7 +1106,7 @@ mod tests {
         assert_eq!(test_modules, ["locks", "repo_locks"]);
     }
 
-    /// BLD-13 ②：hm-app 的方法也是定义方（`ArtFetchPool::request` 只剩 `#[cfg(test)]` 的
+    /// hm-app 的方法也是定义方（`ArtFetchPool::request` 只剩 `#[cfg(test)]` 的
     /// `Stores::request_card_art` 调它）。不给它续命的：别的文件调自己同名私有 `fn` 的 `self.request(…)`、
     /// 同名字段 `t.request` 与变量、够不着 hm-app 的 hm-domain 里的 `g.request(…)`。只被生产不可达的
     /// `pub fn` 调用的传递判成不可达；带别的接收者 / 路径的调用（`self.inner.snapshot()`、
@@ -1306,7 +1306,7 @@ mod tests {
             .chain(names(&scan.test_only))
             .collect();
         assert!(!unreachable.contains(&"serialize_opt_f64_compact"));
-        // 唯一的生产调用在 xtask/src/tasks/build_cards_snapshot.rs（BLD-13）
+        // 唯一的生产调用在 xtask/src/tasks/build_cards_snapshot.rs
         assert!(!unreachable.contains(&"covers_build"));
         let back: Vec<String> = reflowed(&scan)
             .iter()

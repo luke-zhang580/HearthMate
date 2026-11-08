@@ -1,4 +1,4 @@
-//! 「上次战斗」区块（TS `overlayBg/combat.ts`）：可折叠的双方（Duo 四方）阵容回看。
+//! 「上次战斗」区块：可折叠的双方（Duo 四方）阵容回看。
 //!
 //! 列与列标题（含回合）、对手那一列取谁的盘面都是宿主结论（`BgPanelVM.lastCombat`）；盘面按列的 `side` 取：我方 =
 //! `bg.myCombatBoard`、队友 = `bg.duoBoards.*.board`、对手 = 宿主挑好随 VM 带上的 `oppBoard`。折叠态是渲染层的

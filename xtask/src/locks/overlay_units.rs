@@ -30,7 +30,7 @@ fn locales() -> (Map<String, Value>, Map<String, Value>) {
 
 /* ───────────────────────── 落位与锁定态 ───────────────────────── */
 
-/// 独立面板窗的设置提示与实际行为一致（按模式分窗、全屏层保留贴屏部件；IR-F-03，G35）。
+/// 独立面板窗的设置提示与实际行为一致（按模式分窗、全屏层保留贴屏部件；G35）。
 #[test]
 fn ir_f_03_extra_windows_hint_matches_behavior() {
     let (zh, en) = locales();
@@ -49,7 +49,7 @@ fn ir_f_03_extra_windows_hint_matches_behavior() {
 
 /* ───────────────────────── 告警行、教练行与推荐胶囊 ───────────────────────── */
 
-/// 教练行 / 设置提示按实际把手写「右下角」，锁定提示写全三条解锁路径（含锁定热键；IR-F-19，G37）。
+/// 教练行 / 设置提示按实际把手写「右下角」，锁定提示写全三条解锁路径（含锁定热键；G37）。
 #[test]
 fn ir_f_19_grip_is_bottom_right_and_unlock_paths_listed() {
     // 实现只有右下角 16px 把手（.resize-grip），没有「拖右缘 / 下缘」的边
@@ -87,14 +87,14 @@ fn ir_f_19_grip_is_bottom_right_and_unlock_paths_listed() {
         must(e, "(?i)tray menu", key);
         must(e, "(?i)main window", key);
         assert!(e.contains(en_lock), "en {key} lacks the lock hotkey");
-        // 整层显隐热键（Alt+H）不是锁定键：不得写成「按热键解锁」（F2-02）
+        // 整层显隐热键（Alt+H）不是锁定键：不得写成「按热键解锁」
         must_not(z, r"Alt\+H|热键解锁", key);
     }
 }
 
 /* ───────────────────────── 解锁态角标与文案 ───────────────────────── */
 
-/// 战棋今日一行英文数量不再贴在「Top 4」后（「Top 4 2」读成「前 42」；IR2-F-21）。
+/// 战棋今日一行英文数量不再贴在「Top 4」后（「Top 4 2」读成「前 42」）。
 #[test]
 fn ir2_f_21_bg_today_counts_prefixed_with_times() {
     let en = locale("en-US");
@@ -114,7 +114,7 @@ fn ir2_f_21_bg_today_counts_prefixed_with_times() {
     );
 }
 
-/// 收起的文案两种语言都在（IR2-F-17 / F-13）。
+/// 收起的文案两种语言都在。
 #[test]
 fn ir2_f_17_f_13_low_deck_sample_and_collapse_copy() {
     let (zh, en) = locales();
@@ -127,7 +127,7 @@ fn ir2_f_17_f_13_low_deck_sample_and_collapse_copy() {
 
 /* ───────────────────────── 压暗行对比度 ───────────────────────── */
 
-/// 反证：修前的整行 .5 / .32 与无底场均在同一套合成口径下确实 <3:1（算术锁不是空转；IR2-F-08 / F-09）。这里锁
+/// 反证：修前的整行 .5 / .32 与无底场均在同一套合成口径下确实 <3:1（算术锁不是空转）。这里锁
 /// 字面的一半：合成模型的两个前提（名牌区 shade .96、英雄行遮罩右端的不透明度）。反证算术本身要层叠取已用尽行 /
 /// 场均的字色与底片，归台账 D2 类。
 #[test]

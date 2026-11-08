@@ -63,7 +63,7 @@ use hm_data::matches::store::MatchStoreOptions;
 use hm_data::meta::{MetaStatsDb, MetaStatsSource};
 use hm_data::net::http_client::HttpClient;
 use hm_data::net::policy::resolve_proxy_config;
-// WP-4F / F1-08：数据源镜像、离线快照模式、国服官网卡库兜底
+// 数据源镜像、离线快照模式、国服官网卡库兜底
 use hm_data::cards::cn_official::CnCardsFallback;
 use hm_data::net::health::{HealthTrackingHttpClient, NetHealthTracker};
 use hm_data::net::sources::DataSourceBases;
@@ -74,7 +74,7 @@ use crate::lock_order::{LockRank, OrderedMutex, OrderedRwLock};
 /// 竞技场某职业的逐卡云统计表（普通 / 地下各一份；clippy::type_complexity）。
 type ArenaClassTable = IndexMap<String, ArenaCardCloudStat>;
 
-/// WP-4A（F1-03 / F1-09，PR-01 / 02 / 05）：原型库装配、历史回填、本机历史索引、对阵矩阵、
+/// WP-4A（PR-01 / 02 / 05）：原型库装配、历史回填、本机历史索引、对阵矩阵、
 /// 应用内刷新（`stores/archetype_ops.rs`；不新增锁，也不新增嵌套取锁）。
 mod archetype_ops;
 pub use archetype_ops::{
@@ -152,7 +152,7 @@ pub struct SettingsSnapshot {
     pub bg_mmr_slice: String,
     pub bg_time_slice: String,
     pub arena_time_slice: String,
-    /// 国服官网卡库兜底（WP-4F / F1-08）
+    /// 国服官网卡库兜底
     pub cn_cards_fallback: bool,
 }
 
@@ -175,7 +175,7 @@ impl SettingsSnapshot {
         }
     }
 
-    /// 设置页那几项 → [`CloudSlice`]（TS `cloudSliceFromSettings`）。
+    /// 设置页那几项 → [`CloudSlice`]。
     #[must_use]
     pub fn cloud_slice(&self) -> CloudSlice {
         use hm_data::cloud::slices as s;
@@ -198,7 +198,7 @@ impl SettingsSnapshot {
 
 /* ───────────────────────────── 云内存态 ───────────────────────────── */
 
-/// `metaStats` 分片（`Stores::meta_shard_at`）的竞技场叠加入参（C2-04，TS `buildMetaStats(game)`）：
+/// `metaStats` 分片（`Stores::meta_shard_at`）的竞技场叠加入参（TS `buildMetaStats(game)`）：
 /// 竞技场对局里把当前模式 + 职业的竞技场卡牌胜率叠进 `metaStats`（只覆盖 wr / wrN / wrReliable）。
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct ArenaMetaInput {
@@ -215,7 +215,7 @@ pub struct ArenaMetaInput {
 pub struct CloudShardInput {
     /// `cloudStatsEnabled`
     pub enabled: bool,
-    /// `constructedRank`（原样透出到 `cloud.constructed.rank`，C2-05）
+    /// `constructedRank`（原样透出到 `cloud.constructed.rank`）
     pub constructed_rank: String,
     /// `constructedTime`（原样透出到 `cloud.constructed.time`）
     pub constructed_time: String,
@@ -237,10 +237,10 @@ impl CloudShardInput {
 
 /// 按版本号记忆化的重字段（TS `main.ts` 的 `MemoCell` 一族）。
 ///
-/// 每次重建 `rev` +1：分片广播按 revision 判变（[`crate::state::ShardValue`]，AR-06），
+/// 每次重建 `rev` +1：分片广播按 revision 判变（[`crate::state::ShardValue`]），
 /// 与 TS 的「按引用判变」同义——键没变 → 同一个 `rev`、同一个 `Arc<Value>`，不深拷贝、不深比较。
 ///
-/// **只做查 / 存**（A2-04 = C1-02）：`memo` 是锁序表里的叶子，持着它不许再取任何锁，
+/// **只做查 / 存**：`memo` 是锁序表里的叶子，持着它不许再取任何锁，
 /// 所以构建一律在锁外做完再 [`Memo::store`]。
 #[derive(Debug, Default)]
 struct Memo {
@@ -251,7 +251,7 @@ struct Memo {
 }
 
 impl Memo {
-    /// 键命中时返回缓存（**先比键**：调用方据此决定要不要构建，AR-06）。
+    /// 键命中时返回缓存（**先比键**：调用方据此决定要不要构建）。
     fn hit(&self, key: &str) -> Option<crate::state::ShardValue> {
         (self.primed && self.key == key)
             .then(|| crate::state::ShardValue::versioned(self.rev, Arc::clone(&self.value)))
@@ -273,17 +273,17 @@ impl Memo {
     }
 }
 
-/// 存档问题的发布快照（B4-02）。
+/// 存档问题的发布快照。
 #[derive(Debug, Default)]
 struct IssueBoard {
-    /// 本次启动「从备份恢复」的换入结论（B4-08）
+    /// 本次启动「从备份恢复」的换入结论
     restore: Option<RestoreNotice>,
     /// 用户可编辑配置文件的读盘问题（读不了 / 不是合法 JSON / 有损读）：文件名 → 那一条；重读时按文件替换 / 清掉。
     config: IndexMap<String, StoreIssue>,
 }
 
 impl IssueBoard {
-    /// 按这一次读盘的结论更新某个配置文件的问题：读不了优先于不是合法 JSON，再优先于有损读（IR-C-06），
+    /// 按这一次读盘的结论更新某个配置文件的问题：读不了优先于不是合法 JSON，再优先于有损读，
     /// 一个文件只挂一条；都没有就清掉。
     fn note_config_read(
         &mut self,
@@ -344,7 +344,7 @@ fn invalid_json_config_issue(file_name: &str, parse_error: &str) -> StoreIssue {
     }
 }
 
-/// 用户可编辑配置文件不是 UTF-8 时挂的存档问题（IR-C-06）：`detail` = `invalid-utf8: <文件名>`。
+/// 用户可编辑配置文件不是 UTF-8 时挂的存档问题：`detail` = `invalid-utf8: <文件名>`。
 ///
 /// 旧实现只写一行 warn：记事本另存 ANSI 的 `archetypes.json` 按 U+FFFD 替换后照常生效，
 /// 原型名显示成「��」，状态页的存档问题一栏却是空的。
@@ -372,7 +372,7 @@ pub enum BackupFlushError {
     Quality,
 }
 
-/// 「从备份恢复」换入结论的种类（B4-08）。
+/// 「从备份恢复」换入结论的种类。
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum RestoreNoticeKind {
     /// 已换入。
@@ -466,7 +466,7 @@ struct StateMemo {
     cloud: Memo,
     /// [`StoreLookups`] 的类型化缓存（`Memo` 只存 `Value`，这里存的是结构体）
     lookups: Option<(String, Arc<StoreLookups>)>,
-    /// 对阵矩阵的记忆化（IR2-H-05 ④，`archetype_ops`）：键 → 结果
+    /// 对阵矩阵的记忆化（`archetype_ops`）：键 → 结果
     archetype_matrix: Option<(String, hm_data::archetypes::matrix::ArchetypeMatrix)>,
     /// 对阵矩阵真正重算的次数（回归测试）
     archetype_matrix_builds: u64,
@@ -482,7 +482,7 @@ pub use hm_data::state_view::{DeckLibLite, MatchLite, StoreLookups};
 pub(crate) struct Revisions {
     /// 本机原型库版本：库重新加载时推进，供云过期提示与对阵矩阵失效。
     archetypes_revision: AtomicI64,
-    /// 云统计循环的代际（CR-30）：**只在** [`sync_cloud_stats`](crate::store_tasks::sync_cloud_stats) 起新循环时 +1。
+    /// 云统计循环的代际：**只在** [`sync_cloud_stats`](crate::store_tasks::sync_cloud_stats) 起新循环时 +1。
     ///
     /// 与数据发布版本分离：每轮统计提交不终止周期任务。
     cloud_loop_epoch: AtomicI64,
@@ -558,7 +558,7 @@ impl ArchetypeBridge {
 }
 
 impl hm_core::tracker::ArchetypeDb for ArchetypeBridge {
-    /// 实时匹配 + 逐张推测（WP-4A / F1-09）；字段映射见 [`archetype_ops::match_with_guess`]。
+    /// 实时匹配 + 逐张推测；字段映射见 [`archetype_ops::match_with_guess`]。
     fn match_archetype(
         &self,
         klass: Option<&str>,
@@ -568,7 +568,7 @@ impl hm_core::tracker::ArchetypeDb for ArchetypeBridge {
         archetype_ops::match_with_guess(&self.0, klass, played, lang)
     }
 
-    /// 结算写入战绩的判定（WP-4A / F1-03；与历史回填同一个纯函数）。
+    /// 结算写入战绩的判定（与历史回填同一个纯函数）。
     fn classify_for_record(
         &self,
         klass: Option<&str>,
@@ -590,19 +590,19 @@ pub struct Stores {
     arena: ArenaService,
     deck_lib: OrderedMutex<DeckLibrary>,
     deck_lib_reader: DeckLibraryReader,
-    /// 品质档案的落盘串行闸（C1-06）：写盘在 `quality` 锁外，两次落盘作业不得交错
+    /// 品质档案的落盘串行闸：写盘在 `quality` 锁外，两次落盘作业不得交错
     quality_io: OrderedMutex<()>,
     quality: OrderedMutex<QualityStore>,
     archetypes: OrderedRwLock<ArchetypeDb>,
     cloud: CloudService,
     art: OrderedMutex<CardArtCache>,
-    /// 卡图缓存根目录（不可变：协议处理器算路径不取锁，AR-03）。
+    /// 卡图缓存根目录（不可变：协议处理器算路径不取锁）。
     art_root: PathBuf,
-    /// 卡图回源池（单飞 + 有界工作线程，AR-03）。
+    /// 卡图回源池（单飞 + 有界工作线程）。
     art_fetch: crate::card_art::ArtFetchPool,
     official: OrderedMutex<OfficialImagesCache>,
     http: OrderedRwLock<HttpSlot>,
-    /// 上一次比对系统代理签名的时刻（B4-07；节流，免得每张卡图都读一遍注册表）。
+    /// 上一次比对系统代理签名的时刻（节流，免得每张卡图都读一遍注册表）。
     proxy_checked_at: AtomicI64,
     /// 配置与恢复问题；战绩问题由 MatchService 的发布快照提供。
     issue_board: OrderedMutex<IssueBoard>,
@@ -612,7 +612,7 @@ pub struct Stores {
     cards_loading: AtomicBool,
     /// 品质写盘失败后的退避；竞技场退避由 ArenaService 管理。
     flush_backoff: FlushBackoff,
-    /* ── WP-4F / F1-08：国服网络 ── */
+    /* ── 国服网络 ── */
     /// 数据源基址（`cloud-endpoints.json` 的镜像覆盖；启动时读一次，之后不变）。
     data_sources: DataSourceBases,
     /// 全部出站请求的记账与「离线快照模式」判定：生产客户端外面套一层
@@ -635,7 +635,7 @@ pub(crate) fn user_related_file(paths: &StorePaths) -> PathBuf {
     paths.cards_cache.join(hm_data::data_files::RELATED_FILE)
 }
 
-/// 生产客户端外面套记账装饰器（WP-4F / F1-08）：离线快照模式下收紧超时、取消重试，结果记回 `health`。
+/// 生产客户端外面套记账装饰器：离线快照模式下收紧超时、取消重试，结果记回 `health`。
 fn tracked(client: Arc<dyn HttpClient>, health: &Arc<NetHealthTracker>) -> Arc<dyn HttpClient> {
     Arc::new(HealthTrackingHttpClient::new(client, Arc::clone(health)))
 }
@@ -650,12 +650,12 @@ fn new_cards_db(
         paths.cards_cache.clone(),
         CardsDbOptions {
             bundled_dir: Some(paths.bundled_data.clone()),
-            // WP-4F / F1-08：卡表 / build 目录走覆盖文件里的镜像
+            // 卡表 / build 目录走覆盖文件里的镜像
             sources: sources.clone(),
             ..CardsDbOptions::default()
         },
     );
-    // 全部合法候选按 mtime 择优（CR-57，TS `loadRelated`）：旧用户缓存不会永久遮蔽新版内置快照
+    // 全部合法候选按 mtime 择优：旧用户缓存不会永久遮蔽新版内置快照
     let related = hm_data::data_files::related_candidates(&paths.cards_cache, &paths.bundled_data);
     if let Some(data) = hm_data::cards::db::pick_newest_related(&related, Clock::System.now_ms()) {
         cards.set_related(data);
@@ -772,7 +772,7 @@ impl crate::card_art::ArtSink for Stores {
         }
     }
 
-    /// 国服官网卡库兜底（WP-4F / F1-08，从 card_art.rs 搬来）：设置开启、中文整卡图、卡库里查得到 dbfId 与
+    /// 国服官网卡库兜底（从 card_art.rs 搬来）：设置开启、中文整卡图、卡库里查得到 dbfId 与
     /// 中文卡名时才试。检索用卡库只读快照里的中文卡名（国服接口只有中文），按 dbfId 精确匹配；失败如实记进
     /// [`Stores::cn_fallback`]（状态页「网络」行），这里只返回有没有拿到图。
     fn cn_fallback_art(
@@ -780,7 +780,7 @@ impl crate::card_art::ArtSink for Stores {
         http: &dyn HttpClient,
         art: &hm_data::art::url::NormalizedCardArt,
     ) -> Option<Vec<u8>> {
-        // 品质键不走国服兜底（IR2-A-15）：国服接口缺金卡图时回的是普图，同样不能落进品质键
+        // 品质键不走国服兜底：国服接口缺金卡图时回的是普图，同样不能落进品质键
         if !self.cn_fallback_enabled()
             || !hm_data::cards::cn_official::cn_fallback_applies(art)
             || art.premium != hm_data::art::url::CardArtPremium::Plain
@@ -818,10 +818,10 @@ impl Stores {
     #[must_use]
     pub fn open(paths: StorePaths, settings: &SettingsSnapshot) -> Arc<Self> {
         let clock = Clock::System;
-        // WP-4F / F1-08：出站请求一律记账（离线快照模式判定）
+        // 出站请求一律记账（离线快照模式判定）
         let net_health = Arc::new(NetHealthTracker::default());
         let http: Arc<dyn HttpClient> = tracked(build_http_client(settings), &net_health);
-        // 数据源镜像（WP-4F / F1-08）与云统计端点（第 9 步）共用覆盖文件 `cloud-endpoints.json`：只读一次，
+        // 数据源镜像与云统计端点（第 9 步）共用覆盖文件 `cloud-endpoints.json`：只读一次，
         // 缺失 / 读不了 / 损坏 / 非法项回落缺省（R2），读不了与不是合法 JSON 的另挂存档问题
         let endpoints = hm_data::data_files::read_json(
             &paths
@@ -853,7 +853,7 @@ impl Stores {
                 pending_file: Some(paths.pending_matches.clone()),
                 clock,
                 tz: LocalTz::System,
-                // 牌表指纹（CR-24）：同一牌表的不同卡组码并桶（deckStats）
+                // 牌表指纹：同一牌表的不同卡组码并桶（deckStats）
                 fingerprint: Some(Arc::new(hm_data::matches::CoreDeckFingerprint)),
             },
         );
@@ -1314,7 +1314,7 @@ impl Stores {
 
     /// 当前取数客户端（跟随 `proxyMode` / `proxyUrl` 变化）。
     ///
-    /// B4-07：「跟随系统代理」时，系统代理设置只在建客户端那一刻读一次（Windows：IE 代理设置——自动检测 /
+    /// 「跟随系统代理」时，系统代理设置只在建客户端那一刻读一次（Windows：IE 代理设置——自动检测 /
     /// 设置脚本 / 固定代理 / 绕过表，IR2-D-02 起经 WinHTTP 逐地址解析；其它平台：代理环境变量）。这里出网前
     /// 比对签名（节流 [`PROXY_PROBE_INTERVAL_MS`]），变了就按同一设置重建——开机自启时 HearthMate 先于
     /// Clash / v2rayN 起来、或中途开关系统代理 / 改 PAC 地址 / 勾「自动检测设置」，都不必再重启。
@@ -1357,7 +1357,7 @@ impl Stores {
         );
         slot.client = tracked(build_http_client(&snapshot), &self.net_health);
         slot.system_sig = Some(current);
-        // 网络路径变了：离线快照模式重新判定（WP-4F）
+        // 网络路径变了：离线快照模式重新判定
         self.net_health.reset();
         Arc::clone(&slot.client)
     }
@@ -1367,7 +1367,7 @@ impl Stores {
         self.proxy_checked_at.store(0, Ordering::Relaxed);
     }
 
-    /// 设置里的代理变了：重建取数客户端（TS `applyProxySettings`）。
+    /// 设置里的代理变了：重建取数客户端。
     pub fn apply_proxy(&self, settings: &SettingsSnapshot) -> Result<(), ProxyApplyError> {
         let (client, applied) = build_http_client_checked(settings);
         let next = tracked(client, &self.net_health);
@@ -1380,7 +1380,7 @@ impl Stores {
                 slot.system_sig = Some(probe());
             }
         }
-        // WP-4F / F1-08：换了代理就重新判定离线快照模式；国服兜底开关同属网络组设置
+        // 换了代理就重新判定离线快照模式；国服兜底开关同属网络组设置
         self.net_health.reset();
         self.cn_fallback_enabled
             .store(settings.cn_cards_fallback, Ordering::Relaxed);
@@ -1392,7 +1392,7 @@ impl Stores {
         applied
     }
 
-    /* ─────────────────── 国服网络（WP-4F / F1-08） ─────────────────── */
+    /* ─────────────────── 国服网络 ─────────────────── */
 
     /// 数据源基址（镜像覆盖后的）。
     #[must_use]
@@ -1480,7 +1480,7 @@ impl Stores {
         self.arena.invalidate_matches();
     }
 
-    /// 「竞技场局战绩」版本号（竞技场轮次视图的记忆化键，IR2-H-01）。
+    /// 「竞技场局战绩」版本号（竞技场轮次视图的记忆化键）。
     /// ArenaService 与缓存一起持有这个修订号。
     pub fn bump_arena_revision(&self) -> i64 {
         self.arena.invalidate()
@@ -1490,7 +1490,7 @@ impl Stores {
 
     /// 四个存储的存档问题（TS `storeIssuesOf`；设置那一份由 `app.rs` 自己加）。
     ///
-    /// 战绩那一份读发布快照（B4-02）：每帧调用，不能排在一次数秒的分页后面；快照在取存档问题板之前
+    /// 战绩那一份读发布快照：每帧调用，不能排在一次数秒的分页后面；快照在取存档问题板之前
     /// 取好——问题板是叶子锁，持着它不碰 MatchService 的发布槽。
     #[must_use]
     pub fn store_issues(&self) -> Vec<StoreIssue> {
@@ -1510,7 +1510,7 @@ impl Stores {
         out
     }
 
-    /// 记下本次启动的「从备份恢复」换入结论（`app::boot` 在打开存储后调一次，B4-08）。
+    /// 记下本次启动的「从备份恢复」换入结论（`app::boot` 在打开存储后调一次）。
     pub fn set_restore_notice(&self, notice: RestoreNotice) {
         self.issue_board.lock().restore = Some(notice);
     }
@@ -1661,7 +1661,7 @@ impl Stores {
     ///
     /// TS `reloadLocalMetaStats`：云统计关闭、`refresh-cards`、`metaDemoMode` 改动三处调用。
     ///
-    /// CR-34：已合并的云端条目在重载后重新套上（`constructed_loaded` 仍为 true，不会重拉）；
+    /// 已合并的云端条目在重载后重新套上（`constructed_loaded` 仍为 true，不会重拉）；
     /// 要退回纯本地先调 `MetaStatsDb::clear_external`。
     pub fn reload_local_meta(&self) {
         let (files, signature) = local_meta_files(&self.paths);
@@ -1797,12 +1797,12 @@ impl Stores {
     }
 
     /// `AppState.metaStats`（TS `buildMetaStats(game)`）：本地 / 云端构筑 meta；竞技场对局里 `wr` 一列
-    /// 换成当前模式 + 职业的竞技场卡牌胜率（C2-04），竞技场表外 / 样本不足的牌不再保留构筑 `wr`
+    /// 换成当前模式 + 职业的竞技场卡牌胜率，竞技场表外 / 样本不足的牌不再保留构筑 `wr`
     /// （IR-C-14 用户拍板，见 [`hm_data::arena_pick_score::merge_arena_meta_exclusive`]）。
     /// 云快照由帧装配与其它数据面共用一份（[`crate::app::DataPlane::collect`]）。
     ///
     /// 记忆化键 = `metaStatsRevision`，竞技场对局另加（模式、职业、`arenaRevision`、竞技场云表指纹）。
-    /// **先比键再构建**（AR-06）：旧实现每帧先 `to_vm_map()` 整表转换、再发现键没变丢掉。
+    /// **先比键再构建**：旧实现每帧先 `to_vm_map()` 整表转换、再发现键没变丢掉。
     pub(crate) fn meta_shard_at(
         &self,
         cloud: &CloudSnapshot,
@@ -1844,8 +1844,8 @@ impl Stores {
     }
 
     /// `AppState.metaStatsSources`（同 [`Stores::meta_shard_at`]）。竞技场对局里换上竞技场胜率的牌 `wr` 来源记为
-    /// `local`：数值已换成竞技场胜率，不能再挂着「Firestone 构筑 · 段位 · 时间」的云端注记（C2-04）；
-    /// 表外 / 样本不足的牌 `wr` 已清空，来源一并撤掉——同样不挂构筑注记（IR-C-14）。
+    /// `local`：数值已换成竞技场胜率，不能再挂着「Firestone 构筑 · 段位 · 时间」的云端注记；
+    /// 表外 / 样本不足的牌 `wr` 已清空，来源一并撤掉——同样不挂构筑注记。
     pub(crate) fn meta_sources_shard_at(
         &self,
         cloud: &CloudSnapshot,
@@ -1885,7 +1885,7 @@ impl Stores {
     }
 
     /// meta 两片的记忆化键（TS `memoKey(metaStatsRevision, mode, myClass, arenaRevision)`，
-    /// 另加竞技场云表指纹：云刷新换表不一定抬 `arenaRevision`，C2-04）。
+    /// 另加竞技场云表指纹：云刷新换表不一定抬 `arenaRevision`）。
     fn meta_shard_key(&self, cloud: &CloudSnapshot, arena: Option<&ArenaMetaInput>) -> String {
         let meta_rev = cloud.meta_revision;
         let Some(a) = arena else {
@@ -1901,7 +1901,7 @@ impl Stores {
         )
     }
 
-    /// 竞技场对局要叠进 meta 的那张竞技场卡牌表（TS `pickArenaStatBundle(..).map`，C2-04）：职业分表
+    /// 竞技场对局要叠进 meta 的那张竞技场卡牌表（TS `pickArenaStatBundle(..).map`）：职业分表
     /// 优先、缺表回退全职业表；模式已知，普通 / 地下不交叉回退。云统计关或还没拉到时 `None`。
     fn arena_meta_table<'a>(
         &self,
@@ -1924,7 +1924,7 @@ impl Stores {
             .or(global.as_deref())
     }
 
-    /// 调度建议快照（WP-4B，F1-02）：按此刻的 meta 给战绩的起手逐张写「建议留 / 换 / 中性」
+    /// 调度建议快照：按此刻的 meta 给战绩的起手逐张写「建议留 / 换 / 中性」
     /// （`MatchRecord.mulligan.initial[*].advice`）。口径同悬浮层留牌徽章：数据不可信不给建议。
     ///
     /// 落库前取同一份云与 meta 快照；没有调度记录时不取快照。
@@ -2047,7 +2047,7 @@ impl Stores {
 
     /// `AppState.cloud`（TS `buildCloudState`，按输入键记忆化，M3）。
     ///
-    /// **先比键再构建**（AR-06）：旧实现每帧先 `build_cloud_value` 再发现键没变丢掉。
+    /// **先比键再构建**：旧实现每帧先 `build_cloud_value` 再发现键没变丢掉。
     ///
     /// 发布快照无需借领域锁；本机原型库与分片 memo 按宿主锁序访问。
     pub(crate) fn cloud_shard_at(
@@ -2095,7 +2095,7 @@ impl Stores {
         self.arena_runs_view(cloud_enabled).payload()
     }
 
-    /// `hs.arenaRedraft`（WP-4D，F1-06 b）：进行中轮次处于重抽时的整副排序（测试用；帧装配同口径就地取）。
+    /// `hs.arenaRedraft`：进行中轮次处于重抽时的整副排序（测试用；帧装配同口径就地取）。
     #[cfg(test)]
     #[must_use]
     pub fn arena_redraft(&self, cloud_enabled: bool) -> Option<hm_core::types::ArenaRedraftVM> {
@@ -2105,7 +2105,7 @@ impl Stores {
             .flatten()
     }
 
-    /// 本帧内存三选一 + 礼包子卡记进本机「传说 → 组卡」表（WP-4D，F1-06 c）。
+    /// 本帧内存三选一 + 礼包子卡记进本机「传说 → 组卡」表。
     ///
     /// 偏移失准（`offsetsSuspect`）的帧不学：那时读到的候选可能是垃圾串拼出的合法形状。
     /// 同时记为本轮最近一次见到的传说组候选（[`hm_data::arena::store::ArenaStore::note_recent_packages`]）。
@@ -2114,7 +2114,7 @@ impl Stores {
         self.arena.learn_packages(mem, self.arena_season_start())
     }
 
-    /// 本机「传说 → 组卡」表的查表索引（WP-4D；每帧一次，`Arc` 克隆）。只含本赛季见到的组。
+    /// 本机「传说 → 组卡」表的查表索引（每帧一次，`Arc` 克隆）。只含本赛季见到的组。
     #[must_use]
     pub fn arena_package_index(&self) -> Arc<hm_data::arena::packages::ArenaPackageIndex> {
         let index = self.arena.package_index();
@@ -2277,7 +2277,7 @@ impl Stores {
 
     /// 写盘防抖的一拍：脏了就落盘（TS 里是各 store 自己的 `persistDebounceMs` 定时器）。
     ///
-    /// B4-11：写失败不再每拍（250 ms）重试——磁盘满 / 只读 / 被占用时那是每秒 4 次
+    /// 写失败不再每拍（250 ms）重试——磁盘满 / 只读 / 被占用时那是每秒 4 次
     /// 「建临时文件 + fsync + rename 失败」直到退出。品质按 TS 口径 250 ms × 2ⁿ 退避、
     /// 连败 3 次（`persist_gave_up`）后停到下一次学习；竞技场按同一公式退避（上限 60 s，不放弃）。
     ///
@@ -2310,11 +2310,11 @@ impl Stores {
         self.arena.flush()
     }
 
-    /// 备份前的冲刷（TS `backup-data` 开头那一段，B4-10）：重试队列 spill、竞技场、品质
+    /// 备份前的冲刷（TS `backup-data` 开头那一段）：重试队列 spill、竞技场、品质
     /// 全部落盘，**任何一项失败即返回 `Err`**——否则备份包里是旧轮次 / 缺正在重试的战绩，
     /// 界面却报成功。与写盘退避无关：这里总是真写一次。
     ///
-    /// IR-C-03：处于拒写态的存储（竞技场读失败 / 损坏没能留底；品质读失败 / 未来版本）视为
+    /// 处于拒写态的存储（竞技场读失败 / 损坏没能留底；品质读失败 / 未来版本）视为
     /// 「无需写盘」——拒写是在保护盘上原文件，备份照常把原文件打进包。旧实现把它当写失败，
     /// 存储一变脏「备份」就恒失败，恰是最需要先手动备份的时候。真的写不出仍中止。
     ///
@@ -2324,7 +2324,7 @@ impl Stores {
         self.matches
             .flush()
             .map_err(BackupFlushError::PendingMatches)?;
-        // 经落盘闸（IR2-H-03）：与 flush 循环的锁外作业串行，旧作业不会晚于这一次落地
+        // 经落盘闸：与 flush 循环的锁外作业串行，旧作业不会晚于这一次落地
         if !self.flush_arena() && !self.arena.write_blocked() {
             return Err(BackupFlushError::Arena);
         }
@@ -2334,7 +2334,7 @@ impl Stores {
         Ok(())
     }
 
-    /// 把备份白名单复制进 `dest`（B4-03）。
+    /// 把备份白名单复制进 `dest`。
     ///
     /// 战绩的快照、WAL、待重投由 MatchService 在同一写入边界复制，归档句柄和前缀长度
     /// 在该边界捕获后锁外复制；
@@ -2419,7 +2419,7 @@ impl Stores {
         arena && quality && pending_matches
     }
 
-    /// 品质档案落盘（C1-06）：取落盘闸 → 短持 `quality` 把档案序列化成作业 → **锁外**写盘
+    /// 品质档案落盘：取落盘闸 → 短持 `quality` 把档案序列化成作业 → **锁外**写盘
     /// （durable，含 fsync）→ 短持 `quality` 记账。返回 `(写成了没有, 连败次数)`。
     ///
     /// 此前整段 `with_quality(|q| q.flush())`：fsync 期间 Tracker 在 `Ctx` 锁内经 [`QualityBridge`]
@@ -2441,7 +2441,7 @@ impl Stores {
     }
 }
 
-/// 测试探针（C1-06）：品质档案真正写盘的那一刻回调，测试据此断言「此刻不持 `quality` 锁」。
+/// 测试探针：品质档案真正写盘的那一刻回调，测试据此断言「此刻不持 `quality` 锁」。
 #[cfg(test)]
 pub(crate) mod quality_io_probe {
     use std::cell::RefCell;
@@ -2464,7 +2464,7 @@ pub(crate) mod quality_io_probe {
     }
 }
 
-/// 测试探针（NEW-core-data-01）：[`Stores::settle_arena_run_tallies`] 取完活动集投影、算好要写的分账、
+/// 测试探针：[`Stores::settle_arena_run_tallies`] 取完活动集投影、算好要写的分账、
 /// 回 `arena` 锁写入之前回调（此刻不持任何存储锁），测试在这里插入「清除全部战绩」，构造落库线程与清除
 /// 线程的交错时序。
 #[cfg(test)]
@@ -2489,7 +2489,7 @@ pub(crate) mod tally_settle_probe {
     }
 }
 
-/// 测试探针（NEW-r8-data-integ-05）：[`Stores::retry_pending_matches`] 取出批次之后、逐条投递之前回调（此刻
+/// 测试探针：[`Stores::retry_pending_matches`] 取出批次之后、逐条投递之前回调（此刻
 /// 不持任何存储锁），测试在这里插入「清除全部战绩」，构造重投批次与清除的交错时序。
 #[cfg(test)]
 pub(crate) use hm_data::matches::service::retry_batch_probe;
@@ -2526,13 +2526,13 @@ fn arena_stat_bundle(
     }
 }
 
-/// 当前线程是否持着广播锁（回归测试据此断言「O(轮次) 的构建不在广播锁内」，IR2-H-01）。
+/// 当前线程是否持着广播锁（回归测试据此断言「O(轮次) 的构建不在广播锁内」）。
 #[cfg(test)]
 fn under_broadcast_lock() -> bool {
     crate::lock_order::held_ranks().contains(&LockRank::Broadcaster)
 }
 
-/// 写盘退避（B4-11）：下次允许尝试的时刻。
+/// 写盘退避：下次允许尝试的时刻。
 #[derive(Debug, Default)]
 struct FlushBackoff {
     quality_next_at: AtomicI64,
@@ -2574,7 +2574,7 @@ fn build_cloud_value(
     })
 }
 
-/// `AppState.cloud`（TS `buildCloudState`）按契约类型 [`hm_core::types::CloudVM`] 逐字段构造（IR-D-30）。
+/// `AppState.cloud` 按契约类型 [`hm_core::types::CloudVM`] 逐字段构造。
 ///
 /// 旧实现用 `Map` + `json!` 手拼：契约类型零构造、键名与大小写只靠人眼对齐，改字段时静态守卫照不出
 /// （C2-05 的 rank / time 空串就出在这段）。现在字段集由类型决定，运行期键集另有对拍测试。
@@ -2624,7 +2624,7 @@ fn build_cloud_vm(
                         player_class: r.player_class,
                         games: r.games as i64,
                         wins: r.wins as i64,
-                        // WASM 批 1：梯队胜率与细条的色阶随行下发（TS `wrTone(row.wr)`）
+                        // 梯队胜率与细条的色阶随行下发（TS `wrTone(row.wr)`）
                         wr_tone: hm_core::match_stats::wr_tone(r.wr),
                         wr: r.wr,
                     })
@@ -2653,7 +2653,7 @@ fn build_cloud_vm(
     attached.then_some(cloud)
 }
 
-/// `AppState.cloud.constructed`（TS `cloudConstructedView`）。
+/// `AppState.cloud.constructed`。
 fn constructed_view(
     state: &CloudState,
     input: &CloudShardInput,
@@ -2662,7 +2662,7 @@ fn constructed_view(
     let mut out = CloudConstructedVM {
         source: CloudSource::Firestone,
         format: state.constructed_format.clone(),
-        // TS `cloudConstructedView({ rank: settings.constructedRank, time: settings.constructedTime })`（C2-05）
+        // TS `cloudConstructedView({ rank: settings.constructedRank, time: settings.constructedTime })`
         rank: input.constructed_rank.clone(),
         time: input.constructed_time.clone(),
         updated_at: state.stats_updated_at.map(|v| v as i64),
@@ -2695,10 +2695,10 @@ fn constructed_view(
 
 /* ───────────────────────── 取数客户端 ───────────────────────── */
 
-/// 系统代理签名的最短比对间隔（B4-07）。
+/// 系统代理签名的最短比对间隔。
 const PROXY_PROBE_INTERVAL_MS: i64 = 2_000;
 
-/// 取数客户端槽位：客户端 + 建它时的代理设置 + 「跟随系统代理」时的系统代理签名（B4-07）。
+/// 取数客户端槽位：客户端 + 建它时的代理设置 + 「跟随系统代理」时的系统代理签名。
 struct HttpSlot {
     client: Arc<dyn HttpClient>,
     proxy_mode: String,
@@ -2733,9 +2733,9 @@ impl HttpSlot {
     }
 }
 
-/// 系统代理签名（B4-07）：Windows 读 `HKCU\…\Internet Settings` 的
+/// 系统代理签名：Windows 读 `HKCU\…\Internet Settings` 的
 /// `ProxyEnable` / `ProxyServer` / `ProxyOverride` / `AutoConfigURL`，外加经 WinHTTP 读的「自动检测设置」
-/// （IR2-D-02：它不在这几个字符串值里；这几项都进「跟随系统」的解析计划，变了就重建客户端、重读计划）；
+/// （它不在这几个字符串值里；这几项都进「跟随系统」的解析计划，变了就重建客户端、重读计划）；
 /// 其它平台读代理环境变量。
 #[cfg(windows)]
 fn system_proxy_signature() -> String {
@@ -2772,7 +2772,7 @@ fn system_proxy_signature() -> String {
     .join("|")
 }
 
-/// 日志用：签名里带设置脚本（PAC）或「自动检测设置」（WPAD）时点明按 WinHTTP 逐地址解析（IR2-D-02）；
+/// 日志用：签名里带设置脚本（PAC）或「自动检测设置」（WPAD）时点明按 WinHTTP 逐地址解析；
 /// PAC 地址去掉账号口令与查询串（有的带令牌）。
 fn describe_system_proxy(sig: &str) -> String {
     use hm_data::net::system_proxy::redact_pac_url;
@@ -2807,7 +2807,7 @@ fn describe_system_proxy(sig: &str) -> String {
 ///
 /// `proxyMode = manual` 且地址合法 → 走该代理；`direct` → 不走代理；
 /// 其余（含 `manual` 但地址非法）→ 跟随系统：Windows 按 WinHTTP 解析 PAC / WPAD / 固定代理
-/// （[`crate::system_proxy::system_mode_proxy`]，IR2-D-02），其它平台沿用 reqwest 的环境变量口径。
+/// （[`crate::system_proxy::system_mode_proxy`]），其它平台沿用 reqwest 的环境变量口径。
 /// 每次建都改写诊断摘要 [`crate::system_proxy::proxy_route_report`]。
 #[must_use]
 pub fn build_http_client(settings: &SettingsSnapshot) -> Arc<dyn HttpClient> {
@@ -2885,7 +2885,7 @@ fn reqwest_builder_from(
         builder = builder.no_proxy();
         set_report("direct".to_string());
     } else if let Some(rules) = &config.proxy_rules {
-        // CR-37：socks 需要 reqwest 的 `socks` 特性（工作区 Cargo.toml）；绕过串要换成
+        // socks 需要 reqwest 的 `socks` 特性（工作区 Cargo.toml）；绕过串要换成
         // reqwest 的逗号口径，否则分号串整条被当成一个域名、本机地址也走代理。
         match reqwest::Proxy::all(hm_data::net::policy::reqwest_proxy_url(rules)) {
             Ok(proxy) => {
@@ -2903,7 +2903,7 @@ fn reqwest_builder_from(
             }
         }
     } else if let Some(proxy) = crate::system_proxy::system_mode_proxy() {
-        // 跟随系统（IR2-D-02）：Windows 上逐地址解析 PAC / WPAD / 固定代理（自定义代理会关掉 reqwest
+        // 跟随系统：Windows 上逐地址解析 PAC / WPAD / 固定代理（自定义代理会关掉 reqwest
         // 自带的系统代理匹配器，由解析器管全部来源）；`None` = 沿用 reqwest（其它平台 / 环境变量优先）
         builder = builder.proxy(proxy);
     }
@@ -2930,7 +2930,7 @@ use crate::store_tasks::{store_flush_tick, FlushHost};
 
 /* ───────────────────── 竞技场职业分表（按需拉） ───────────────────── */
 
-/// 当前轮次的英雄职业（TS `currentArenaHeroClass`）。
+/// 当前轮次的英雄职业。
 #[must_use]
 pub fn current_arena_hero_class(stores: &Stores) -> Option<String> {
     let hero = stores.arena.current().and_then(|r| r.hero_card_id)?;
@@ -2986,7 +2986,7 @@ impl hm_data::arena::store::PackageMembers for ChoicePackageMembers {
     }
 }
 
-/// 当拍的 `arenaChoices` / `arenaPackages` → 礼包映射（CR-25）。
+/// 当拍的 `arenaChoices` / `arenaPackages` → 礼包映射。
 ///
 /// 与 TS 同一门槛：**两者都恰好 3 项**才给映射，否则清空（`None`）——
 /// 陈旧或残缺的候选不能把别的礼包子卡塞进 picks。
@@ -3027,7 +3027,7 @@ pub fn test_load_cards(stores: &Stores, wire: &Value) {
     stores.refresh_cards_snapshot();
 }
 
-/// 锁序回归（A2-04 = C1-02）：死锁判定一律限时，修复回退时超时变红而不是把 CI 挂死。
+/// 锁序回归：死锁判定一律限时，修复回退时超时变红而不是把 CI 挂死。
 #[cfg(test)]
 #[path = "stores_lock_tests.rs"]
 mod lock_tests;
@@ -3112,7 +3112,7 @@ mod tests {
             .expect("设 mtime");
     }
 
-    /// CR-57：衍生关系在全部合法候选里按 mtime 择优（TS `loadRelated`）。旧实现「用户目录优先」：
+    /// 衍生关系在全部合法候选里按 mtime 择优。旧实现「用户目录优先」：
     /// 老用户缓存会永久遮蔽新版安装包里更新的内置快照。userData 根下的同名文件不是候选，再新也不读。
     #[test]
     fn related_picks_newest_candidate_over_stale_user_cache() {
@@ -3185,7 +3185,7 @@ mod tests {
             db.latest_build = Some(1);
         });
         s.cards.with_db_for_test(Some((1024, Some(4096))), |_| ());
-        // 游戏 build 高于卡库 build（B2-09）：gameBuild 也要在；试过一次追版本后给下次重试时刻（IR-E-13）
+        // 游戏 build 高于卡库 build：gameBuild 也要在；试过一次追版本后给下次重试时刻
         s.note_game_build(Some(2));
         assert!(s.claim_cards_catchup(1_800_000_000_000));
         let vm = serde_json::to_value(s.cards_db_vm()).expect("序列化");
@@ -3200,10 +3200,10 @@ mod tests {
         assert_eq!(vm["totalBytes"], json!(4096));
     }
 
-    /// C2-06：首启下载 20 MB 卡库时状态页要看得到字节进度——下载在途时 `cardsDb` 带
+    /// 首启下载 20 MB 卡库时状态页要看得到字节进度——下载在途时 `cardsDb` 带
     /// `downloadedBytes`（有总长再带 `totalBytes`），下载结束即撤掉；旧实现传空进度闭包，
     /// `cards.downloadingBytes` / `cards.downloadingProgress` 两个文案永远不可达。
-    /// 强制刷新时闸门先拦下的是下载前补探 build 的那次请求（IR-C-09-r1），
+    /// 强制刷新时闸门先拦下的是下载前补探 build 的那次请求，
     /// 这时也必须已进入下载（int-r6）。
     #[test]
     fn card_download_progress_reaches_the_frame() {
@@ -3234,9 +3234,9 @@ mod tests {
     /// 闸门放行前被锁挡住的线程永远拿不到结果，所以门限只需吸收多路构建同跑时的调度延迟。
     const UNBLOCKED_WITHIN: std::time::Duration = std::time::Duration::from_secs(5);
 
-    /// AR-02：卡库下载期间（HTTP 桩卡在闸门上）另一线程不等闸门放行就读得到卡库状态，
+    /// 卡库下载期间（HTTP 桩卡在闸门上）另一线程不等闸门放行就读得到卡库状态，
     /// 且看到的是 `downloading`。以前整段 `load` 在 `RwLock` 写锁里，读者要等满 8 s + 3×15 s。
-    /// 闸门先拦下的是下载前补探 build 的请求（IR-C-09-r1），这段出网同样算下载中（int-r6）。
+    /// 闸门先拦下的是下载前补探 build 的请求，这段出网同样算下载中（int-r6）。
     #[test]
     fn card_download_does_not_block_readers() {
         use crate::test_support::{within, GatedHttp};
@@ -3270,7 +3270,7 @@ mod tests {
         );
     }
 
-    /// AR-01 / FN-D-02：云刷新一轮在出网（HTTP 桩卡在闸门上）时，改云设置不等这一轮就返回；
+    /// 云刷新一轮在出网（HTTP 桩卡在闸门上）时，改云设置不等这一轮就返回；
     /// 那一轮随后因代际变化整体作废，不把旧设置下的结果（这里是退避计数）写进新状态。
     /// 以前 `sync_cloud_stats` 要在调用线程上 `with_cloud`，等满整轮（单端点 15 s × 8）。
     #[test]
@@ -3555,7 +3555,7 @@ mod tests {
         );
     }
 
-    /// CR-56：云刷新拿到的竞技场发现池要挂进对局引擎（TS `tracker.setArenaDiscoverIds`），
+    /// 云刷新拿到的竞技场发现池要挂进对局引擎，
     /// 否则发现池过滤恒关。离线时走陈旧缓存回落，同样生效；新装配的引擎也补挂。
     #[test]
     fn arena_discover_pool_reaches_engine_tracker() {
@@ -3602,7 +3602,7 @@ mod tests {
         );
     }
 
-    /// CR-37：手动填 socks5 代理时，出网真的走 SOCKS5 握手（而不是把它当 HTTP 代理）。
+    /// 手动填 socks5 代理时，出网真的走 SOCKS5 握手（而不是把它当 HTTP 代理）。
     #[test]
     fn manual_socks5_proxy_speaks_socks() {
         use std::io::Read as _;
@@ -3794,7 +3794,7 @@ exports.RELATED_CARDS_DATA = {
         assert!(matches!(second, FirestoneRefreshOutcome::Skipped(_)));
     }
 
-    /// B4-13：用户覆盖文件（原型库 / 本地 meta / 云端点）被记事本另存成 ANSI 时照样读——
+    /// 用户覆盖文件（原型库 / 本地 meta / 云端点）被记事本另存成 ANSI 时照样读——
     /// 旧实现 `read_to_string` 整份失败，覆盖静默失效、回落内置。
     #[test]
     fn user_override_json_with_non_utf8_bytes_is_read_lossily() {
@@ -3818,7 +3818,7 @@ exports.RELATED_CARDS_DATA = {
         assert!(got.user_lossy, "用户文件有损读要报出来（IR-C-06）");
     }
 
-    /// IR-C-06：用户可编辑的配置文件（这里是 GBK 另存的 `archetypes.json`）有损读入后进存档问题，
+    /// 用户可编辑的配置文件（这里是 GBK 另存的 `archetypes.json`）有损读入后进存档问题，
     /// 标明文件；旧实现只写一行 warn，状态页的存档问题一栏空白。改回 UTF-8 后重开即消失。
     #[test]
     fn lossy_user_config_file_is_reported_as_a_store_issue() {
@@ -3932,7 +3932,7 @@ exports.RELATED_CARDS_DATA = {
         );
     }
 
-    /// B2-09 / F2-15：游戏 build 高于卡库 build 时要自动刷新卡库并在 `cardsDb` 上带落后标记；
+    /// 游戏 build 高于卡库 build 时要自动刷新卡库并在 `cardsDb` 上带落后标记；
     /// 同一个游戏 build 30 min 内只试一次。旧实现卡库只在启动时探 build，状态页一直是绿的。
     #[test]
     fn game_build_ahead_of_cards_claims_a_catchup_and_flags_the_vm() {
@@ -3954,7 +3954,7 @@ exports.RELATED_CARDS_DATA = {
         assert!(s.claim_cards_catchup(t0 + super::CARDS_CATCHUP_INTERVAL_MS + 2));
     }
 
-    /// IR-C-09-r1：为同一个游戏 build 等数据源超过 12 h 后改成每 3 h 探一次（前 12 h 仍是 30 min），
+    /// 为同一个游戏 build 等数据源超过 12 h 后改成每 3 h 探一次（前 12 h 仍是 30 min），
     /// 下次自动检查时刻随之进帧；游戏换了 build 立即重试、重新计时。旧实现无限期每 30 min 一次——
     /// 数据源不单独发布的客户端 build 要一直探到下一个补丁（平均约 12 天）。
     #[test]
@@ -3992,7 +3992,7 @@ exports.RELATED_CARDS_DATA = {
         assert_eq!(s.cards_db_vm().catchup_next_at, Some(t1 + FAST));
     }
 
-    /// IR-C-09 ①：追版本刷新先探 build——线上仍是当前 build 时不重读缓存、不重建索引、不换只读快照
+    /// 追版本刷新先探 build——线上仍是当前 build 时不重读缓存、不重建索引、不换只读快照
     /// （旧实现每 30 min 整份重读约 10 MB、重建索引、换快照，引擎池缓存全作废）。
     #[test]
     fn catchup_reload_skips_rebuild_when_latest_build_is_unchanged() {
@@ -4024,7 +4024,7 @@ exports.RELATED_CARDS_DATA = {
         assert_eq!(s.with_cards_mut(|db| db.latest_build), Some(build));
     }
 
-    /// IR-C-09 ②③：追版本时线上暂时连不上 / 新卡表被 B4-19 拒收——卡表原样（不重读约 10 MB 缓存、
+    /// 追版本时线上暂时连不上 / 新卡表被 B4-19 拒收——卡表原样（不重读约 10 MB 缓存、
     /// 不重建索引），`load_cards` 报「没换」，追版本任务据此不换只读快照、不重推引擎；拒收原因留在
     /// `cardsDb.error`，线上 build 与下次自动重试时刻进帧（状态页区分「等待数据源」与「更新失败」）。
     /// 旧实现两种情况都整份重读缓存、重建索引、换快照（引擎池缓存全作废），每 30 min 一次。
@@ -4102,7 +4102,7 @@ exports.RELATED_CARDS_DATA = {
         assert_eq!(vm.latest_build, Some(build), "等待数据源：线上不比卡库新");
     }
 
-    /// B4-14：只读快照从工作库派生、共享卡表——下载成功但缓存落盘失败时，快照照样是新库
+    /// 只读快照从工作库派生、共享卡表——下载成功但缓存落盘失败时，快照照样是新库
     /// （旧口径从磁盘缓存重建：缓存写不进去就回到随包 / 旧缓存，Tracker 看不到新卡）。
     #[test]
     fn snapshot_follows_working_db_even_when_cache_persist_fails() {
@@ -4141,9 +4141,9 @@ exports.RELATED_CARDS_DATA = {
         );
     }
 
-    /// A2-14：快照发布与加载者串行、恒等于工作库当下的语言——旧口径按调用方给的语言读盘，
+    /// 快照发布与加载者串行、恒等于工作库当下的语言——旧口径按调用方给的语言读盘，
     /// 快速连切语言（或刷新与切语言重叠）时先开始的可能最后发布，引擎卡名停在另一种语言。
-    /// IR-C-08：加载者取得闸门之后按**当时的设置语言**加载——设置已是英文，排队前定死中文的旧请求
+    /// 加载者取得闸门之后按**当时的设置语言**加载——设置已是英文，排队前定死中文的旧请求
     /// （补丁日追版本刷新）后到，也不能把工作库与只读快照拉回中文。
     #[test]
     fn stale_queued_card_load_follows_the_current_language_setting() {
@@ -4188,7 +4188,7 @@ exports.RELATED_CARDS_DATA = {
         assert!(s.claim_cards_load().is_some(), "正常放掉也复位");
     }
 
-    /// B4-07：「跟随系统代理」时出网前比对系统代理签名，变了就重建客户端——旧实现只在建客户端
+    /// 「跟随系统代理」时出网前比对系统代理签名，变了就重建客户端——旧实现只在建客户端
     /// 那一刻读一次注册表，先于 Clash / v2rayN 起来就整个会话直连，直到改一次代理设置或重启。
     #[test]
     fn system_proxy_change_rebuilds_the_http_client() {
@@ -4224,7 +4224,7 @@ exports.RELATED_CARDS_DATA = {
         assert!(Arc::ptr_eq(&manual, &s.http()));
     }
 
-    /// WP-4F / F1-08：`cloud-endpoints.json` 里的卡库 / 卡图镜像启动即生效——卡库下载走镜像、
+    /// `cloud-endpoints.json` 里的卡库 / 卡图镜像启动即生效——卡库下载走镜像、
     /// 卡图缓存拿同一份基址，非法项回落缺省；老文件没有这些键时一切照旧（R2）。
     #[test]
     fn data_source_mirrors_come_from_the_endpoint_override_file() {
@@ -4279,7 +4279,7 @@ exports.RELATED_CARDS_DATA = {
         );
     }
 
-    /// WP-4F / F1-08：离线快照模式进帧、翻转要广播；换代理（`apply_proxy`）重新判定；
+    /// 离线快照模式进帧、翻转要广播；换代理（`apply_proxy`）重新判定；
     /// 国服兜底只有开着且失败过才进帧。
     #[test]
     fn net_health_vm_reports_offline_snapshot_mode_and_resets_on_proxy_change() {
@@ -4314,7 +4314,7 @@ exports.RELATED_CARDS_DATA = {
         assert!(!s.cn_fallback_enabled());
     }
 
-    /// IR2-D-02：签名里带 PAC / 自动检测时，日志点明按 WinHTTP 逐地址解析（不再说「不解析 PAC」），
+    /// 签名里带 PAC / 自动检测时，日志点明按 WinHTTP 逐地址解析（不再说「不解析 PAC」），
     /// PAC 地址去掉查询串；两样都没有时原样。
     #[test]
     fn describe_system_proxy_names_pac() {
@@ -4341,7 +4341,7 @@ exports.RELATED_CARDS_DATA = {
         );
     }
 
-    /// B4-05：职业分表 404 / 网络失败要冷却——旧实现失败即清在途键，进行中的竞技场轮次存在时
+    /// 职业分表 404 / 网络失败要冷却——旧实现失败即清在途键，进行中的竞技场轮次存在时
     /// 每个广播帧都重打 CDN（审阅复现：5 次调用出网 10 次）。普通 / 地下各冷各的。
     #[test]
     fn arena_class_table_failures_cool_down_per_mode() {
@@ -4405,7 +4405,7 @@ exports.RELATED_CARDS_DATA = {
         assert_eq!(older.requested(), (true, true));
     }
 
-    /// A3-03：清空中断后的还原没做完时落的局进重试队列而不是写进待还原的 WAL
+    /// 清空中断后的还原没做完时落的局进重试队列而不是写进待还原的 WAL
     /// （旧实现照常写 WAL，下次启动重试还原把它整份覆盖、这一局消失）；故障一消失，
     /// 重投即落库，重开后仍在。
     #[cfg(unix)]
@@ -4613,7 +4613,7 @@ exports.RELATED_CARDS_DATA = {
         }
     }
 
-    /// IR-C-01（并 IR-G-09）：可重试故障（磁盘满 / 杀软独占 WAL）累计 40 次后，旧实现把这一局转进
+    /// 可重试故障（磁盘满 / 杀软独占 WAL）累计 40 次后，旧实现把这一局转进
     /// `failed`（exhausted）就再也不投——下次启动 `replay_pending_matches` 只重投 `pending`，
     /// 腾出空间、重启之后这一局仍不在战绩里。现在：启动时把 exhausted 的条目重新入队、重投即落库。
     #[test]
@@ -4646,7 +4646,7 @@ exports.RELATED_CARDS_DATA = {
         );
     }
 
-    /// IR-C-01：写路径恢复（本会话任一次落库成功）后自动重投 exhausted 的条目，不必等重启。
+    /// 写路径恢复（本会话任一次落库成功）后自动重投 exhausted 的条目，不必等重启。
     #[test]
     fn exhausted_match_writes_are_redelivered_once_a_write_succeeds() {
         let dir = tempfile::tempdir().expect("临时目录");
@@ -4667,7 +4667,7 @@ exports.RELATED_CARDS_DATA = {
         );
     }
 
-    /// IR-G-09：清空中断后的还原未完成（`RecoveryPending` 拒写）不计入重试次数——旧实现每次拒写 +1，
+    /// 清空中断后的还原未完成（`RecoveryPending` 拒写）不计入重试次数——旧实现每次拒写 +1，
     /// 还原在会话内持续失败约 20 min 后这一局就转成永久失败，还原成功了也不再落库。
     #[cfg(unix)]
     #[test]
@@ -4723,7 +4723,7 @@ exports.RELATED_CARDS_DATA = {
         assert_eq!(keys, vec!["test:1", "test:2", "test:3"]);
     }
 
-    /// B4-08：换入没成功要常驻一条存档问题，并经 `hs.restoreNotice` 首帧提示（成功也提示一次）。
+    /// 换入没成功要常驻一条存档问题，并经 `hs.restoreNotice` 首帧提示（成功也提示一次）。
     #[test]
     fn restore_notice_surfaces_as_store_issue_and_vm() {
         use super::{RestoreNotice, RestoreNoticeKind};
@@ -4771,7 +4771,7 @@ exports.RELATED_CARDS_DATA = {
         assert_eq!(s.restore_notice_vm().expect("vm").files, 3);
     }
 
-    /// IR-C-17：一次清除只留一份整库归档副本（标准 pre-clear 包里那份，不再另存
+    /// 一次清除只留一份整库归档副本（标准 pre-clear 包里那份，不再另存
     /// `matches.archive.pre-clear-*`），回滚用的 `.clear-restore-*` 清掉；pre-clear 包只留最近 3 份。
     /// 旧实现每次清除永久多出两份归档（1 万条约 120 MB），从不修剪。
     #[test]
@@ -4826,7 +4826,7 @@ exports.RELATED_CARDS_DATA = {
         );
     }
 
-    /// IR-C-03：品质档案是未来版本（回退到旧构建）时拒写是保护——变脏后「备份」照常成功，
+    /// 品质档案是未来版本（回退到旧构建）时拒写是保护——变脏后「备份」照常成功，
     /// 盘上原文件原样进包、也不被覆盖；旧实现把拒写当写失败，恒回 `{ok:false,error:"write"}`。
     #[test]
     fn backup_succeeds_while_quality_store_refuses_writes() {
@@ -4852,7 +4852,7 @@ exports.RELATED_CARDS_DATA = {
         );
     }
 
-    /// IR-C-03：`arena.json` 启动时读失败（杀软独占）后打过一局竞技场——拒写态不算写失败；
+    /// `arena.json` 启动时读失败（杀软独占）后打过一局竞技场——拒写态不算写失败；
     /// 对照：真实写失败（品质档案位置被目录占住）仍中止备份。
     #[test]
     fn backup_flush_skips_refusing_arena_but_fails_on_real_write_errors() {
@@ -4877,7 +4877,7 @@ exports.RELATED_CARDS_DATA = {
         );
     }
 
-    /// B4-11：品质写盘失败后不再每拍（250 ms）重试——旧实现磁盘满 / 只读时每秒 4 次
+    /// 品质写盘失败后不再每拍（250 ms）重试——旧实现磁盘满 / 只读时每秒 4 次
     /// 「建临时文件 + fsync + rename 失败」直到退出。现在 250 ms × 2ⁿ 退避、连败 3 次后停到下一次学习。
     #[test]
     fn quality_flush_failures_back_off_and_give_up_until_next_set() {
@@ -4915,7 +4915,7 @@ exports.RELATED_CARDS_DATA = {
     /// 原子写自带 10 / 40 / 160 ms 重试），紧接着的下一拍不得再试。按写前时刻起算时这里会立刻第 2 次写，
     /// 上面那条用例在 Windows runner 上就是这样红的（10 拍里试了 2 次）。
     ///
-    /// N4（NEW-r15b1-c13-ci-01）：旧写法第二拍走墙钟 `flush_dirty()`，赌「写完到下一拍不到 250 ms」，
+    /// N4：旧写法第二拍走墙钟 `flush_dirty()`，赌「写完到下一拍不到 250 ms」，
     /// 慢机调度停顿即假红。250 ms 是生产常量（[`super::FLUSH_RETRY_BASE_MS`]），`HM_TEST_TIME_SCALE`
     /// 放大测试侧等待撑不宽它，于是改走注入时刻：读回退避点，墙钟只用来夹「写前 / 写后」，
     /// `sleep` 只保证「至少睡够」——机器越慢夹得越松，不会假红。
@@ -4965,7 +4965,7 @@ exports.RELATED_CARDS_DATA = {
         std::fs::remove_dir(dir.path().join("quality.json")).expect("移除占位");
     }
 
-    /// C1-06：品质档案写盘（durable，含 fsync）在 `quality` 锁外——Tracker 在 `Ctx` 锁内经桥学品质
+    /// 品质档案写盘（durable，含 fsync）在 `quality` 锁外——Tracker 在 `Ctx` 锁内经桥学品质
     /// 不必等一把正在 fsync 的锁。三条落盘路径（防抖写盘 / 备份前冲刷 / 退出检查点）走同一条三段式。
     #[test]
     fn quality_flush_writes_outside_the_quality_lock() {
@@ -4995,7 +4995,7 @@ exports.RELATED_CARDS_DATA = {
         assert!(!s.with_quality(|q| q.is_dirty()));
     }
 
-    /// IR2-H-03：选秀期（`SetDraftMode` DRAFTING）`arena.json` 合并写——30 抓、每抓之后一拍（250 ms），
+    /// 选秀期（`SetDraftMode` DRAFTING）`arena.json` 合并写——30 抓、每抓之后一拍（250 ms），
     /// 写盘 ≤ 3 次（旧实现每拍整档 durable 重写一次 = 30 次）；离开选秀态的下一拍立即落盘；
     /// 写盘那一刻不持 `arena` 锁（锁内只取快照）。
     #[test]
@@ -5057,7 +5057,7 @@ exports.RELATED_CARDS_DATA = {
         );
     }
 
-    /// 落库抬战绩版本号；只有竞技场局才抬 `arenaRevision`（IR2-H-01：旧实现任何模式都抬，
+    /// 落库抬战绩版本号；只有竞技场局才抬 `arenaRevision`（旧实现任何模式都抬，
     /// 竞技场轮次视图因此每局都整份重建、竞技场页每局都白重拉）。
     #[test]
     fn on_match_appends_and_bumps_revisions() {
@@ -5099,7 +5099,7 @@ exports.RELATED_CARDS_DATA = {
         assert_eq!(s.matches_revision(), 0, "非法记录不抬版本号");
     }
 
-    /// C2-04：竞技场对局里 `metaStats` 叠上当前模式 + 职业的竞技场卡牌胜率（TS `buildMetaStats`）；
+    /// 竞技场对局里 `metaStats` 叠上当前模式 + 职业的竞技场卡牌胜率；
     /// 旧实现只以 meta 版本号为键、从不合并——卡组行 tooltip 显示的是构筑 meta 或空白。
     #[test]
     fn arena_game_meta_merges_arena_card_winrates() {
@@ -5167,7 +5167,7 @@ exports.RELATED_CARDS_DATA = {
         );
     }
 
-    /// IR-C-14（= IR-G-08，用户拍板）：竞技场对局里 `wr` 一列只留竞技场口径——竞技场表外 / 样本不足
+    /// IR-C-14（用户拍板）：竞技场对局里 `wr` 一列只留竞技场口径——竞技场表外 / 样本不足
     /// （< `ARENA_MIN_WR_SAMPLE`）的牌不再给构筑 `wr`（`wrReliable = false`，界面「—」+「竞技场样本不足」），
     /// 也不再挂 Firestone 构筑注记（来源撤掉）。旧实现保留构筑值与 `cloud` 来源。
     #[test]
@@ -5345,7 +5345,7 @@ exports.RELATED_CARDS_DATA = {
         assert_eq!(v["constructed"]["coinPlay"], json!("coin"));
         assert_eq!(v["constructed"]["source"], json!("Firestone"));
         assert_eq!(v["archetypes"]["pure-paladin"]["n"], json!(1200));
-        // WASM 批 1：梯队行的色阶随行下发（55 → 中档），渲染层不再 wrTone(row.wr)
+        // 梯队行的色阶随行下发（55 → 中档），渲染层不再 wrTone(row.wr)
         assert_eq!(v["arenaClasses"]["normal"][0]["wrTone"], json!("wr-mid"));
         // 反序列化回契约类型也要成立（形状由类型决定，不靠手拼对齐）
         let typed: hm_core::types::CloudVM =
@@ -5386,7 +5386,7 @@ exports.RELATED_CARDS_DATA = {
     fn meta_and_cloud_shards_are_stable_across_frames() {
         let dir = tempfile::tempdir().expect("临时目录");
         let s = open(dir.path());
-        // 键没变 → 同一个 revision、同一个 Arc（不深拷贝，AR-06）
+        // 键没变 → 同一个 revision、同一个 Arc（不深拷贝）
         let (a, b) = (s.meta_shard(None), s.meta_shard(None));
         assert_eq!(a.rev, b.rev);
         assert!(std::sync::Arc::ptr_eq(&a.value, &b.value));
@@ -5569,7 +5569,7 @@ exports.RELATED_CARDS_DATA = {
         assert!(s.constructed_refresh_due(5_500), "旧轮结束后补刷最新请求");
     }
 
-    /// WP-4B（F1-02）：落库前按此刻的 meta 给起手逐张写调度建议（悬浮层留牌徽章同口径）。
+    /// 落库前按此刻的 meta 给起手逐张写调度建议（悬浮层留牌徽章同口径）。
     /// 云端构筑没匹配到原型（跨原型聚合）时，云端来源的留牌率不当建议；匹配到原型后 ≥55 留、
     /// ≤45 换；没数据的牌不给；换入的牌不写。
     #[test]
@@ -5709,7 +5709,7 @@ exports.RELATED_CARDS_DATA = {
         assert!(plain.mulligan.is_none());
     }
 
-    /// CR-34：刷新卡库（同路径重载本地 meta）保留已合并的云 meta；换牌表作废时才退回纯本地。
+    /// 刷新卡库（同路径重载本地 meta）保留已合并的云 meta；换牌表作废时才退回纯本地。
     #[test]
     fn reload_local_meta_keeps_cloud_until_deck_invalidates() {
         let dir = tempfile::tempdir().expect("临时目录");
@@ -5758,7 +5758,7 @@ exports.RELATED_CARDS_DATA = {
         assert!(s.build_arena_offer(&only_scene, true).is_none());
     }
 
-    /// B3-13：新一轮选秀模式未知（没有对局、没有重抽）时三选一用**普通**表打分——普通是默认
+    /// 新一轮选秀模式未知（没有对局、没有重抽）时三选一用**普通**表打分——普通是默认
     /// 入口；旧实现先取地下表。
     #[test]
     fn unknown_mode_offer_scores_with_the_normal_table() {
@@ -5865,7 +5865,7 @@ exports.RELATED_CARDS_DATA = {
         assert_eq!(best, vec![false, true, false]);
     }
 
-    /// WP-4D（F1-06 a）：传说组三选一（带礼包子卡）接上整组分——父卡挂整组均分 / 最低分，
+    /// 传说组三选一（带礼包子卡）接上整组分——父卡挂整组均分 / 最低分，
     /// 推荐按整组分走（父卡 A 逐张最强、配套弱，推荐落在整组更好的 B）。
     #[test]
     fn legendary_group_offer_carries_group_scores() {
@@ -5933,7 +5933,7 @@ exports.RELATED_CARDS_DATA = {
         assert!(card("A_1").package_avg.is_none(), "子卡不挂整组分");
     }
 
-    /// WP-4D（F1-06 b）：地下竞技场重抽中，`hs.arenaRedraft` 给当前牌组按云端分从低到高的整副排序，
+    /// 地下竞技场重抽中，`hs.arenaRedraft` 给当前牌组按云端分从低到高的整副排序，
     /// 最低的 5 张标「可考虑替换」；不在重抽中时缺省。
     #[test]
     fn redraft_ranks_the_current_deck_while_redrafting() {
@@ -5996,7 +5996,7 @@ exports.RELATED_CARDS_DATA = {
         assert!(s.arena_redraft(false).is_none(), "云统计关着没有分可排");
     }
 
-    /// C2-03：Decks.log 排队开局码「解码 → 权威牌集整表替换」（规格 D3 / N03 优先级 2）。
+    /// Decks.log 排队开局码「解码 → 权威牌集整表替换」（规格 D3 / N03 优先级 2）。
     /// 卡库未就绪时只记码、挂起；卡库就绪（`retry_pending_arena_decks`）后重投，轮次牌组换成
     /// 开局码的牌表——内存侧车关着时，这是漏抓 / 礼包子卡 / 重抽后牌组得到纠正的唯一来源。
     /// 旧实现只把码记到轮次上，`apply_queued_arena_deck` 生产不可达。
@@ -6045,7 +6045,7 @@ exports.RELATED_CARDS_DATA = {
         assert_eq!(run.deck.map(|d| d.len()), Some(1));
     }
 
-    /// IR2-I-08：竞技场开局码的备牌区（E.T.C. 的乐队、贝阿特丽克丝的并入随从）落到轮次上，
+    /// 竞技场开局码的备牌区（E.T.C. 的乐队、贝阿特丽克丝的并入随从）落到轮次上，
     /// 按随包 deckModel.json 标出并入份数；`ArenaRun.deck` 存并入前的主牌区。用户裁决：并入类按份数并进
     /// 轮次行的牌表（逐抓评分 / 套分同口径），不进牌库的乐队单列；轮次行给竞技场页补好卡名 / 主人名。
     /// 旧实现只解主牌区，备牌区整段丢弃；r7-data 只单列、没并进牌表。
@@ -6150,7 +6150,7 @@ exports.RELATED_CARDS_DATA = {
             Some(3),
             "行上的 deck 仍是并入前的主牌区"
         );
-        // WASM 批 1 + NEW-core-data-03：标题张数 = 牌表行数（含并入的 10 张），不是 deck 合计 4；
+        // 标题张数 = 牌表行数（含并入的 10 张），不是 deck 合计 4；
         // 曲线按同一份牌表分桶（乐队经理 3、贝阿特丽克丝 5、火球 4 ×2、小随从 2 ×10）；进行中 0 胜不上色
         assert_eq!(rows[0].display_count, 14, "{:?}", rows[0]);
         assert_eq!(rows[0].curve, [0, 0, 10, 1, 2, 1, 0, 0]);
@@ -6167,7 +6167,7 @@ exports.RELATED_CARDS_DATA = {
         assert_eq!(mini.cost, 2);
     }
 
-    /// IR-B-05：冷启动追赶（`catchup = true`）赶在卡库就绪之前时，读不到稀有度的传说团队预览
+    /// 冷启动追赶（`catchup = true`）赶在卡库就绪之前时，读不到稀有度的传说团队预览
     /// 先照记、登记该轮，卡库就绪后补折叠成最后确认的那一张。
     #[test]
     fn cards_ready_renormalizes_rarity_blind_catchup_runs() {
@@ -6236,7 +6236,7 @@ exports.RELATED_CARDS_DATA = {
         base64::engine::general_purpose::STANDARD.encode(bytes)
     }
 
-    /// CR-24：同一牌表的两串不同卡组码，卡组战绩要并成一桶（生产注入真实牌表指纹）。
+    /// 同一牌表的两串不同卡组码，卡组战绩要并成一桶（生产注入真实牌表指纹）。
     #[test]
     fn deck_stats_merge_different_codes_of_the_same_list() {
         let dir = tempfile::tempdir().expect("临时目录");
@@ -6253,7 +6253,7 @@ exports.RELATED_CARDS_DATA = {
         assert_eq!(stats.total, 2, "同牌表两串码应并成一桶：{stats:?}");
     }
 
-    /// CR-23：竞技场 W/L 归轮按开局码指纹优先（D3），时间窗只兜底。
+    /// 竞技场 W/L 归轮按开局码指纹优先（D3），时间窗只兜底。
     #[test]
     fn arena_match_groups_by_opening_code_fingerprint_first() {
         let dir = tempfile::tempdir().expect("临时目录");
@@ -6357,7 +6357,7 @@ exports.RELATED_CARDS_DATA = {
         assert_eq!(mode(), Some(hm_core::types::ArenaMode::Normal));
     }
 
-    /// IR2-I-05：竞技场轮次胜负在落库时固化进轮次；活动集滚动归档（2000 局上限）之后，
+    /// 竞技场轮次胜负在落库时固化进轮次；活动集滚动归档（2000 局上限）之后，
     /// 较早轮次仍是原战绩、赛制不变（修前现算只读活动集：0-0，模式未知时被重判为普通竞技场）。
     #[test]
     fn arena_run_record_survives_rolling_archive() {
@@ -6451,7 +6451,7 @@ exports.RELATED_CARDS_DATA = {
         );
     }
 
-    /// IR2-E-19：轮次行的逐抓评分带卡库稀有度（`arena_lookup_card` → `ArenaOfferCard.rarity`），竞技场页
+    /// 轮次行的逐抓评分带卡库稀有度（`arena_lookup_card` → `ArenaOfferCard.rarity`），竞技场页
     /// 选牌行宝石据此着色；卡库里没有的牌不带这个键。修前轮次行 `picks` 无稀有度，26 张宝石全是普通灰底。
     /// （传说走「传说 → 组卡」浏览缓冲、不直接落选牌流水，这里用史诗 / 基本卡。）
     #[test]
@@ -6526,7 +6526,7 @@ exports.RELATED_CARDS_DATA = {
         );
     }
 
-    /// NEW-core-data-01：「清除全部战绩」落在竞技场落库固化步骤的中间——`settle_arena_run_tallies` 已取到
+    /// 「清除全部战绩」落在竞技场落库固化步骤的中间——`settle_arena_run_tallies` 已取到
     /// 清除前的活动集投影（4 局 → 3-1）、还没回 `arena` 锁写入——之后，清除前的分账不得被写回轮次。
     /// 修前三段取锁之间无串行：清除把快照清成 `None`，settle 随即按「只增不减」写入 3-1，战绩已空、
     /// 竞技场页该轮仍是 3-1（裁决 I-05 的「清零」被悄悄抵消）。交错用探针在同一线程里确定地构造。
@@ -6617,7 +6617,7 @@ exports.RELATED_CARDS_DATA = {
         );
     }
 
-    /// NEW-r8-data-integ-05：「清除全部战绩」夹在重投批次中间时，批次里余下的清除前战绩不得在清除之后落库。
+    /// 「清除全部战绩」夹在重投批次中间时，批次里余下的清除前战绩不得在清除之后落库。
     /// 修前 `retry_pending_matches` 先把队列整批取走再逐条投递，`clear_matches` 只清得到队列，清除之后批次照样
     /// 落库（「复活」）。交错用探针在同一线程里确定地构造。
     #[test]
@@ -6694,7 +6694,7 @@ exports.RELATED_CARDS_DATA = {
         (s, base)
     }
 
-    /// IR2-H-01 ①：选秀每抓一张只重算当前那一轮（旧实现每次整份重建：≤500 轮 × 30 抓逐抓重评分，
+    /// 选秀每抓一张只重算当前那一轮（旧实现每次整份重建：≤500 轮 × 30 抓逐抓重评分，
     /// C1-04 自测 108–303 ms）。计数断言：30 次选牌后重算的轮数 = 30，「整份重建」= 0。
     #[test]
     fn arena_picks_rescore_only_the_current_run() {
@@ -6723,7 +6723,7 @@ exports.RELATED_CARDS_DATA = {
         assert_eq!(view.rows[19].picks.len(), 60, "当前轮带上了新抓的牌");
     }
 
-    /// IR2-H-01 ②：非竞技场对局落库不作废竞技场轮次视图（键里的 `matchesRevision` 换成竞技场局版本号），
+    /// 非竞技场对局落库不作废竞技场轮次视图（键里的 `matchesRevision` 换成竞技场局版本号），
     /// 也不抬 `arenaRevision`（竞技场页不白重拉）；竞技场局落库照常重建、只重算归属到的那一轮。
     #[test]
     fn non_arena_match_does_not_rebuild_the_arena_view() {
@@ -6761,7 +6761,7 @@ exports.RELATED_CARDS_DATA = {
         );
     }
 
-    /// IR2-H-04：三选一评分按（候选、礼包、弹层、当前轮、卡库 / 云表指纹）记忆化——侧车 200 ms 一采、
+    /// 三选一评分按（候选、礼包、弹层、当前轮、卡库 / 云表指纹）记忆化——侧车 200 ms 一采、
     /// 同一组候选连续多帧不重算；候选或当前轮一变才重算。
     #[test]
     fn arena_offer_is_memoized_for_identical_inputs() {
@@ -6823,7 +6823,7 @@ exports.RELATED_CARDS_DATA = {
         );
     }
 
-    /// IR2-H-06：追加一局后查表面只补算新行的牌表指纹（沿用上一份里同码的那个）；
+    /// 追加一局后查表面只补算新行的牌表指纹（沿用上一份里同码的那个）；
     /// 旧实现每次战绩版本号变化把活动集全部卡组码重解一遍（2000 条 = 2000 次 base64 解码 + 排序 + 序列化）。
     #[test]
     fn lookups_reuse_deck_fingerprints_after_one_more_match() {

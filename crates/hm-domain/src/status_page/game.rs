@@ -4,7 +4,7 @@ use super::*;
 
 /* ───────────────────────────── 游戏组 ───────────────────────────── */
 
-/// `#st-hspath`（`app.ts`）：`hs.hsPath ?? hsPathMissingText()`，有值 ok、否则 err + `hsPathAct()`。
+/// `#st-hspath`：`hs.hsPath ?? hsPathMissingText()`，有值 ok、否则 err + `hsPathAct()`。
 ///
 /// IR-D-07（真机验收 H-1）：手填目录被拒、自动探测另找到了炉石时，行上照写回落到的目录，但改 warn 并说明
 /// 手填值没生效（被拒原因复述手填路径 +「已改用自动探测到的目录」），给「重新选择」——此前照常绿勾，
@@ -38,7 +38,7 @@ pub(super) fn hs_path_line(hs: &HsVM, s: &StatusPageSettings) -> Line {
     line
 }
 
-/// `hsPathRejectedCode`（`app.ts`）：只在确实没找到炉石时算数。
+/// `hsPathRejectedCode`：只在确实没找到炉石时算数。
 pub(super) fn hs_path_rejected_code(hs: &HsVM) -> Option<&str> {
     if text_on(hs.hs_path.as_deref()) {
         return None;
@@ -46,7 +46,7 @@ pub(super) fn hs_path_rejected_code(hs: &HsVM) -> Option<&str> {
     hs.hs_path_rejected.as_deref().filter(|c| !c.is_empty())
 }
 
-/// `hsPathMissingText` + `hsPathRejectedText`（`app.ts`）：被拒说原因并复述设置里那条路径，否则「未找到」。
+/// `hsPathMissingText` + `hsPathRejectedText`：被拒说原因并复述设置里那条路径，否则「未找到」。
 pub(crate) fn hs_path_missing_text(hs: &HsVM, s: &StatusPageSettings) -> UiText {
     match hs_path_rejected_code(hs) {
         None => k("status.notFound"),
@@ -64,7 +64,7 @@ pub(super) fn hs_path_reject_text(code: &str, s: &StatusPageSettings) -> UiText 
     UiText::with_vars(key, [("path", UiText::raw(s.hs_path.as_str()))])
 }
 
-/// `#st-logsdir`（`app.ts`）。
+/// `#st-logsdir`。
 pub(super) fn logs_dir_line(hs: &HsVM) -> Line {
     match hs.logs_dir.as_deref() {
         Some(dir) => Line::new(
@@ -79,7 +79,7 @@ pub(super) fn logs_dir_line(hs: &HsVM) -> Line {
     }
 }
 
-/// `#st-process`（`app.ts` + `shared/overlay/panel.ts` 的 `statusProcessKind`）。
+/// `#st-process`。
 pub(super) fn process_line(hs: &HsVM) -> Line {
     if flag_on(hs.process_detection_error) && !hs.process_running {
         Line::new(StatusTone::Err, k("status.processError"))
@@ -90,7 +90,7 @@ pub(super) fn process_line(hs: &HsVM) -> Line {
     }
 }
 
-/// `sceneLabel`（`app.ts` + `panel.ts` 的 `sceneI18nKey`）：字典里没有 `scene.<raw>` 时回退
+/// `sceneLabel`：字典里没有 `scene.<raw>` 时回退
 /// 「场景 {raw}」（`scene.unknown`）。
 pub(super) fn scene_label(raw: &str) -> UiText {
     k(&format!("scene.{raw}")).or_missing(UiText::with_vars(
@@ -99,7 +99,7 @@ pub(super) fn scene_label(raw: &str) -> UiText {
     ))
 }
 
-/// 日志配置行（`app.ts` 的 `renderLogConfigRow`，F2-01）。
+/// 日志配置行。
 pub(super) fn log_config_line(hs: &HsVM, s: &StatusPageSettings) -> Line {
     if let Some(err) = &hs.log_config_error {
         return Line::new(
@@ -112,7 +112,7 @@ pub(super) fn log_config_line(hs: &HsVM, s: &StatusPageSettings) -> Line {
     }
     if flag_on(hs.log_config_changed) {
         let line = Line::new(StatusTone::Warn, k("logConfig.changed"));
-        // 引导卡展开期间第 2 步已经给了「我已重启」，这里不挂第二枚（IR2-G-11，`onboardCardOpen`）
+        // 引导卡展开期间第 2 步已经给了「我已重启」，这里不挂第二枚（`onboardCardOpen`）
         return if s.onboarding_done {
             line.act(act(StatusActionKind::Recheck, "act.restarted"))
         } else {
@@ -137,7 +137,7 @@ pub(super) fn client_config_line(input: &StatusInput<'_>) -> Option<Line> {
     Some(Line::new(StatusTone::Warn, k("clientConfig.writeFailed")).tip(Some(tip)))
 }
 
-/// 悬浮层开关 / 锁定行（`app.ts` 的 `renderOverlaySwitchRow`，F2-02）。
+/// 悬浮层开关 / 锁定行。
 pub(super) fn overlay_switch_line(f: StatusFlags) -> Option<Line> {
     if f.overlay_enabled && !f.click_through_locked {
         return None;

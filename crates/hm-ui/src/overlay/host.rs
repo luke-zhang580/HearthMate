@@ -1,4 +1,4 @@
-//! 悬浮层命令与事件薄壳（WASM-BRIEF-w4 §4.6）：TS `tauri/api.ts` 的 `createTauriOverlayApi`（悬浮层 / 独立面板窗的
+//! 悬浮层命令与事件薄壳：TS `tauri/api.ts` 的 `createTauriOverlayApi`（悬浮层 / 独立面板窗的
 //! 最小暴露面）。命令名用通道名（`bridge::command_name` 转 snake），具名参数与 TS `IPC_ARG_NAMES` 一致：
 //!
 //! | 函数 | 通道 | 具名参数 |
@@ -31,7 +31,7 @@ use serde_json::{json, Map, Value};
 
 use crate::bridge::{self, BridgeError};
 
-/// 补丁按白名单过滤（TS `setSetting` 的 `filtered`）：全部被滤掉时 `None`（不发命令）。
+/// 补丁按白名单过滤：全部被滤掉时 `None`（不发命令）。
 pub(crate) fn filter_overlay_patch(mut patch: Map<String, Value>) -> Option<Map<String, Value>> {
     patch.retain(|k, _| overlay_setting_allowed(k));
     (!patch.is_empty()).then_some(patch)
@@ -40,9 +40,9 @@ pub(crate) fn filter_overlay_patch(mut patch: Map<String, Value>) -> Option<Map<
 /// 悬浮层设置写入：只透传白名单键，全部被滤掉时不发命令、回 `None`（TS 回 `undefined`）。
 ///
 /// 本文件三个「数据或失败信封」回包（`set-setting` / `deck-lib-list` / `bg-pin`）一律经 [`bridge::decode_ipc_reply`] /
-/// [`bridge::cmd_reply`] 解（r15 s3-size）：不经 `IpcReply` 手写的 `Deserialize`——那一路先把回包树拷成一份新
+/// [`bridge::cmd_reply`] 解：不经 `IpcReply` 手写的 `Deserialize`——那一路先把回包树拷成一份新
 /// `Value`，再按 `serde_json` 的 `&Value` 后端逐变体试，悬浮层包因此给 `IpcResult` / `UiText` / 皮肤问题 / 卡面详情等
-/// 回包类型整套多编一份 `&Value` 解码（W-9）。两路成败、变体、报错文本逐例相同（`bridge` 单测
+/// 回包类型整套多编一份 `&Value` 解码。两路成败、变体、报错文本逐例相同（`bridge` 单测
 /// `ipc_reply_from_tree_matches_the_contract_impl`）。
 pub(crate) async fn set_setting(
     patch: Map<String, Value>,
@@ -81,7 +81,7 @@ pub(crate) async fn set_setting_accepted(patch: Map<String, Value>) -> bool {
     }
 }
 
-/// 卡组库全部卡组（TS `deckLibList`）：失败信封（越权等）按 `Rejected` 交回。
+/// 卡组库全部卡组：失败信封（越权等）按 `Rejected` 交回。
 pub(crate) async fn deck_lib_list() -> Result<Vec<SavedDeck>, BridgeError> {
     match bridge::cmd_reply_with("deck-lib-list", &(), crate::tree_de::saved_decks).await? {
         IpcReply::Data(decks) => Ok(decks),
@@ -89,17 +89,17 @@ pub(crate) async fn deck_lib_list() -> Result<Vec<SavedDeck>, BridgeError> {
     }
 }
 
-/// 换上一套卡组（TS `importDeck`）。
+/// 换上一套卡组。
 pub(crate) async fn import_deck(text: String) -> Result<IpcResult, BridgeError> {
     bridge::cmd("import-deck", &json!({ "text": text })).await
 }
 
-/// 卡组库的下一套（TS `deckLibNext`，宿主定位与导入，IR2-C-06）：`ok: false` 时 `error` 是 `empty` / `noOther` 等。
+/// 卡组库的下一套（TS `deckLibNext`，宿主定位与导入）：`ok: false` 时 `error` 是 `empty` / `noOther` 等。
 pub(crate) async fn deck_lib_next() -> Result<IpcResult, BridgeError> {
     bridge::cmd("deck-lib-next", &()).await
 }
 
-/// 奥秘候选手动排除 / 恢复（TS `toggleSecret`）：结果随下一帧回推，不等回包。
+/// 奥秘候选手动排除 / 恢复：结果随下一帧回推，不等回包。
 pub(crate) fn toggle_secret(card_id: &str) {
     let args = json!({ "cardId": card_id });
     leptos::task::spawn_local(async move {
@@ -150,7 +150,7 @@ pub(crate) fn notify_main(kind: &str, key: &str) {
     });
 }
 
-/// 战棋置顶（`bg-pin`，WP-4C）：回包带提交后的置顶快照。
+/// 战棋置顶（`bg-pin`）：回包带提交后的置顶快照。
 pub(crate) async fn bg_pin(req: BgPinRequest) -> Result<IpcReply<BgPinReply>, BridgeError> {
     bridge::cmd_reply("bg-pin", &json!({ "payload": req })).await
 }
@@ -165,7 +165,7 @@ pub(crate) async fn bg_pin(req: BgPinRequest) -> Result<IpcReply<BgPinReply>, Br
 /// 第一次（`NO_HOST_LOGGED` 是独立的一格，与去重记录无关）。
 ///
 /// 已 panic（[`crate::fatal::panicked`]）就什么都不做：trap 之后观察器 / rAF 仍会重入 wasm，报出的非空矩形会盖掉 panic
-/// hook 发的空矩形、悬浮层重新挡住游戏点击（NEW-r14-ovl-shell-01）。`bridge::call` 在异步段首次轮询时才真发，panic 之前
+/// hook 发的空矩形、悬浮层重新挡住游戏点击。`bridge::call` 在异步段首次轮询时才真发，panic 之前
 /// 排下、还没发出的那次在发之前再看一眼（那时也不回调 `settled`）。
 pub(crate) fn report_ignore(req: &OverlayIgnoreRequest, settled: impl FnOnce(bool) + 'static) {
     if crate::fatal::panicked() {
@@ -271,7 +271,7 @@ mod tests {
         assert_eq!(filter_overlay_patch(Map::new()), None);
     }
 
-    /// w4-d2 §10.1：无宿主时 `overlay-set-ignore` 失败只报第一次；宿主拒绝等其余失败每次照报（有宿主时行为不变）。
+    /// 无宿主时 `overlay-set-ignore` 失败只报第一次；宿主拒绝等其余失败每次照报（有宿主时行为不变）。
     #[test]
     fn set_ignore_no_host_is_logged_once() {
         thread_local! {
@@ -320,7 +320,7 @@ mod tests {
         assert_eq!(ignore_reply(json!([1, 2])), Ok(()), "认不出：当已收下");
     }
 
-    /// NEW-r14-ovl-shell-01：已 panic 时上报什么都不做——同步段第一句就早退（不排发送、不回调）；panic 之前排下、还没
+    /// 已 panic 时上报什么都不做——同步段第一句就早退（不排发送、不回调）；panic 之前排下、还没
     /// 发出的那次在真发之前再看一眼，不发、不回调。没 panic 时真发一次，落定结局在真发之后交回调用方。
     /// W4「上报函数不另记去重」：去重只有 hit.rs 一份，由 `rejected_report_is_resent_on_next_sample` 锁。
     #[test]

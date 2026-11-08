@@ -1,4 +1,4 @@
-//! Firestone 云统计的**纯**解析、切片选择与展示辅助（`archive/electron-ts:src/main/cloudParse.ts`）。不含网络 / 磁盘。
+//! Firestone 云统计的**纯**解析、切片选择与展示辅助。不含网络 / 磁盘。
 //!
 //! 金标：`fixtures/golden/cloud/<endpoint>/{input.json,parsed.json}` 七组由
 //! `crates/hm-golden/tests/cloud_parse.rs` 逐条对拍。
@@ -110,7 +110,7 @@ pub struct CacheEnvelope<T> {
     pub data: T,
 }
 
-/// 包裹磁盘缓存（TS 的 `wrapCache`）。
+/// 包裹磁盘缓存。
 #[must_use]
 pub fn wrap_cache<T>(data: T, fetched_at: f64) -> CacheEnvelope<T> {
     CacheEnvelope { fetched_at, data }
@@ -180,7 +180,7 @@ pub fn parse_bg_hero_stats(json: &Value) -> IndexMap<String, BgHeroCloudStat> {
         if id.is_empty() {
             continue;
         }
-        // dataPoints 放行 NaN 会把「样本未知」渲染成 NaN 场（D-14）
+        // dataPoints 放行 NaN 会把「样本未知」渲染成 NaN 场
         let n = finite_non_negative(h.get("dataPoints")).unwrap_or(0.0);
         let Some(avg_place) = h.get("averagePosition").and_then(Value::as_f64) else {
             continue;
@@ -230,7 +230,7 @@ pub fn parse_bg_hero_stats(json: &Value) -> IndexMap<String, BgHeroCloudStat> {
     out
 }
 
-/// 端点校验器（D-15）：浅层结构 + 「至少一条可用行」短路扫描。
+/// 端点校验器：浅层结构 + 「至少一条可用行」短路扫描。
 #[must_use]
 pub fn is_valid_bg_hero_payload(json: &Value) -> bool {
     let Some(heroes) = json.get("heroStats").and_then(Value::as_array) else {
@@ -291,7 +291,7 @@ struct DraftSample {
     pick_rate_high_wins: Option<f64>,
 }
 
-/// draft 表两端（建键 / 取键）同用 `shared/cardId` 的多键（D-17）。
+/// draft 表两端（建键 / 取键）同用 `shared/cardId` 的多键。
 fn lookup_draft_sample<'a>(
     samples: &'a IndexMap<String, DraftSample>,
     card_id: &str,
@@ -435,7 +435,7 @@ pub fn is_valid_arena_match_payload(json: &Value) -> bool {
 
 /// 竞技场 draft 端点校验器。
 ///
-/// 与 [`parse_arena_card_stats`] 同口径（IR-G3-03）：解析器只从 `statsByWins["0"]` 取
+/// 与 [`parse_arena_card_stats`] 同口径：解析器只从 `statsByWins["0"]` 取
 /// `offered / picked`，所以至少一行要在 `"0"` 档上 `offered > 0`。旧校验任一档有 `offered` 就放行——
 /// bucket 键一漂移（改名 / 改数组），校验照过、好缓存被覆盖、端点记健康，解析出来的牌却全无
 /// 选取率，参考榜整块消失。
@@ -619,7 +619,7 @@ pub fn wilson_lower_bound(wr: f64, n: f64, z: f64) -> f64 {
 pub const WILSON_Z95: f64 = 1.96;
 
 /// 竞技场选牌参考条目（`wr` 已是 0–100）：`get-arena-runs` 轮次行的 `refCards` 元素，IPC 契约，
-/// 定义在 `hm_contract::ipc`（IR2-C-05），这里保留旧路径。
+/// 定义在 `hm_contract::ipc`，这里保留旧路径。
 pub use hm_contract::ipc::ArenaRefCard;
 
 /// [`top_arena_cards_for_class`] 的卡面查询结果。
@@ -715,7 +715,7 @@ where
             cost,
             klass: klass_out,
             wr,
-            // WASM 批 1：参考榜胜率胶囊的色阶随行下发（TS 按 `wrTone(p.wr)` 现算）
+            // 参考榜胜率胶囊的色阶随行下发（TS 按 `wrTone(p.wr)` 现算）
             wr_tone: hm_core::match_stats::wr_tone(wr),
             pick_rate: st.pick_rate.filter(|p| p.is_finite()),
             wr_kind: wr_kind.to_string(),
@@ -749,7 +749,7 @@ pub struct ConstructedArchetypeCloudStat {
     pub n: f64,
 }
 
-/// 上游胜率单位按**整份 payload** 判定（D-14）。
+/// 上游胜率单位按**整份 payload** 判定。
 ///
 /// 全部有限值 ≤ 1 视为 0–1 比例（换算时四舍五入到两位避免浮点毛刺），否则视为已是百分比。
 /// 此前逐行 `wrRaw <= 1` 启发式：上游改成百分比后 ≤1% 的原型会被乘 100 变成 100%。
@@ -840,7 +840,7 @@ pub fn parse_constructed_archetypes(
 
 /// 构筑概览端点校验器。
 ///
-/// 与两个消费方同口径（IR-G3-03）：原型胜率表（[`parse_constructed_archetypes`]）要 `name` /
+/// 与两个消费方同口径：原型胜率表（[`parse_constructed_archetypes`]）要 `name` /
 /// `winrate` / `totalGames`，挑明细（[`select_constructed_archetypes_to_load`]）还要有限的 `id`。
 /// 旧校验不查 `id`——`id` 一漂移，概览照常写盘、端点记健康，单卡明细却永远选不出原型。
 #[must_use]
@@ -973,7 +973,7 @@ impl Default for ConstructedAcc {
 /// 将多份 `cardsData`（可来自多个原型明细）加权合并为 metaStats 形状。
 ///
 /// `wr` = 抽到胜率、`mullKeep` = 留牌率、`mullWr` = 留牌后胜率；均为 0–100。
-/// 跨原型聚合按剥 `CORE_`/`VAN_` 后的 id 累加（D-05）。
+/// 跨原型聚合按剥 `CORE_`/`VAN_` 后的 id 累加。
 #[must_use]
 pub fn parse_constructed_card_stats(
     cards_data_lists: &[Vec<ConstructedCardDataRow>],
@@ -1078,7 +1078,7 @@ pub fn is_valid_constructed_detail_payload(json: &Value) -> bool {
     })
 }
 
-/// 聚合缓存正文校验（TS 的 `isValidConstructedCardMap`）。
+/// 聚合缓存正文校验。
 #[must_use]
 pub fn is_valid_constructed_card_map(value: &Value) -> bool {
     let Some(entries) = value.as_object().filter(|o| !o.is_empty()) else {
@@ -1294,7 +1294,7 @@ pub fn parse_overview_archetypes(json: &Value) -> Vec<CloudArchetypeRow> {
             .filter(|n| n.is_finite());
         rows.push((id, name, total_games, wr_raw));
     }
-    // 单位按整份 payload 判定（D-14），不再逐行 `<= 1` 启发式
+    // 单位按整份 payload 判定，不再逐行 `<= 1` 启发式
     let scale = winrate_scale_of(&rows.iter().map(|r| r.3).collect::<Vec<_>>());
     let mut out: Vec<CloudArchetypeRow> = rows
         .into_iter()
@@ -1606,7 +1606,7 @@ pub fn payload_source_updated_at(json: &Value) -> Option<f64> {
                 }
             }
             // TS 回落 `Date.parse(raw)`；Rust 侧只认 RFC3339（上游实测就是 ISO-8601）。
-            // 解析器与竞技场补丁日共用 crate 内唯一一份（IR-G3-10）
+            // 解析器与竞技场补丁日共用 crate 内唯一一份
             _ => crate::clock::parse_iso8601_ms(s)? as f64,
         }
     };
@@ -2214,7 +2214,7 @@ mod tests {
         ));
     }
 
-    /// IR-G3-03：校验器与解析器同口径——draft 只有非 "0" 档、概览行缺 `id` 时校验拒收。
+    /// 校验器与解析器同口径——draft 只有非 "0" 档、概览行缺 `id` 时校验拒收。
     /// 旧校验放行这两种载荷，而解析出来的东西不可用（牌无 `offeredN` / 选不出原型）。
     #[test]
     fn validators_reject_payloads_the_parsers_cannot_use() {

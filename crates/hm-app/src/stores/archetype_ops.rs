@@ -1,4 +1,4 @@
-//! WP-4A（F1-03 / F1-09，PR-01 / 02 / 05）：原型库装配、旧战绩重判、本机历史索引、
+//! WP-4A（PR-01 / 02 / 05）：原型库装配、旧战绩重判、本机历史索引、
 //! 对阵矩阵与应用内刷新。
 //!
 //! 是 `stores` 的子模块（直接用 [`Stores`] 的私有字段与锁）。锁序照 `stores.rs` 模块头，
@@ -206,7 +206,7 @@ impl Stores {
 
     /// `get-archetype-matrix` 的业务体：范围与筛选同战绩摘要，行名按当前原型库与界面语言解析。
     ///
-    /// 记忆化（IR2-H-05 ④）：键 = 战绩存储修订号 + 原型库代际（换库会抬云数据代际）+ 筛选 + 范围 + 语言。
+    /// 记忆化：键 = 战绩存储修订号 + 原型库代际（换库会抬云数据代际）+ 筛选 + 范围 + 语言。
     /// 每局结束主窗都会重拉一次矩阵，旧实现每次全范围重算（勾「含归档」时扫 1 万条），且在 matches 锁内。
     pub fn archetype_matrix(
         &self,
@@ -340,7 +340,7 @@ pub(super) fn match_with_guess(
     })
 }
 
-/* ───────────────────────── 应用内刷新（PR-01） ───────────────────────── */
+/* ───────────────────────── 应用内刷新 ───────────────────────── */
 
 fn fail(code: IpcErrorCode) -> ArchetypeRefreshReply {
     ArchetypeRefreshReply::failed(code)
@@ -348,7 +348,7 @@ fn fail(code: IpcErrorCode) -> ArchetypeRefreshReply {
 
 /// 草稿 → 回给界面的报告（去掉整份候选库与 `_draft` / `_comment` 文件内标记，只留要看的）。
 ///
-/// IR2-C-05：形状由契约类型 [`ArchetypeRefreshReport`] 定义（此前序列化整份草稿再删键，渲染层手写
+/// 形状由契约类型 [`ArchetypeRefreshReport`] 定义（此前序列化整份草稿再删键，渲染层手写
 /// `ArchetypeRefreshReportVM`）；逐字段构造，草稿加字段而报告没跟时这里不会悄悄多带。
 fn draft_view(draft: &ArchetypeRefreshDraft) -> ArchetypeRefreshReply {
     ArchetypeRefreshReply::Report(ArchetypeRefreshReport {
@@ -370,7 +370,7 @@ fn draft_view(draft: &ArchetypeRefreshDraft) -> ArchetypeRefreshReply {
 
 /// `refresh-archetypes { action: "draft" }`：拉云端 → 生成草稿与差异报告 → 写 `archetypes.draft.json`。
 ///
-/// **不改原型库**；云统计关着时直接返回 `cloudDisabled`、不发请求（D-11）。
+/// **不改原型库**；云统计关着时直接返回 `cloudDisabled`、不发请求。
 pub fn refresh_archetypes_draft(stores: &Stores, now_ms: i64) -> ArchetypeRefreshReply {
     if !stores.cloud_snapshot().enabled {
         return fail(IpcErrorCode::CloudDisabled);
@@ -830,7 +830,7 @@ mod tests {
         assert_eq!(en.rows[0].name, "N'Zoth Deathrattle Druid");
     }
 
-    /// IR2-H-05 ④：对阵矩阵按（战绩修订号、原型库代际、筛选、范围、语言）记忆化——连续两次同参不重算；
+    /// 对阵矩阵按（战绩修订号、原型库代际、筛选、范围、语言）记忆化——连续两次同参不重算；
     /// 落一局、换语言、换范围各重算一次。旧实现每次全范围重算。
     #[test]
     fn matrix_is_memoized_until_matches_or_params_change() {
@@ -893,7 +893,7 @@ mod tests {
         path
     }
 
-    /// TD-E-06：用户原型库读不出来（手改写坏了）时同样先留底；留底失败就放弃写入，原文件原样留着。
+    /// 用户原型库读不出来（手改写坏了）时同样先留底；留底失败就放弃写入，原文件原样留着。
     #[test]
     fn apply_keeps_an_unreadable_user_library_when_its_backup_fails() {
         let dir = tempfile::tempdir().expect("临时目录");
@@ -925,7 +925,7 @@ mod tests {
         );
     }
 
-    /// TD-E-06：原本没有用户库时要清掉陈旧的 `.bak`（否则撤销会还原它）；清不掉就放弃写入。
+    /// 原本没有用户库时要清掉陈旧的 `.bak`（否则撤销会还原它）；清不掉就放弃写入。
     #[test]
     fn apply_gives_up_when_a_stale_backup_cannot_be_removed() {
         let dir = tempfile::tempdir().expect("临时目录");
@@ -1021,7 +1021,7 @@ mod tests {
         assert!(!dir.path().join(DRAFT_FILE).exists(), "关着就不产草稿");
     }
 
-    /// IR2-C-05：草稿报告按契约类型逐字段构造——键集与「序列化整份草稿、删 library / _draft /
+    /// 草稿报告按契约类型逐字段构造——键集与「序列化整份草稿、删 library / _draft /
     /// _comment、补 ok」的旧口径相同（线上字节不变），且不含候选库本体。
     #[test]
     fn draft_view_matches_the_old_hand_built_shape() {

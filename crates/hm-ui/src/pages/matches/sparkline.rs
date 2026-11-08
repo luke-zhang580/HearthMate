@@ -16,7 +16,7 @@ use crate::pages::{js_num, to_fixed};
 const W: f64 = 320.0;
 /// viewBox 高。
 const H: f64 = 48.0;
-/// 顶部留给末点标注的带（viewBox 单位）：数据画在带下方，标注总放得进这条带（IR2-E-13）。
+/// 顶部留给末点标注的带（viewBox 单位）：数据画在带下方，标注总放得进这条带。
 const LABEL_BAND: f64 = 14.0;
 /// 标注横向可能盖住的末段宽度（viewBox 宽 320 的 30%）。
 const LABEL_SPAN: f64 = 96.0;
@@ -146,7 +146,7 @@ mod tests {
 
     #[test]
     fn label_sits_above_the_highest_point_of_the_tail() {
-        // 末点是低点、末段里有更高的点：标注按末段最高点（y 最小）定位，不压在折线上（IR2-E-13）
+        // 末点是低点、末段里有更高的点：标注按末段最高点（y 最小）定位，不压在折线上
         let values: Vec<f64> = (0..10).map(|i| if i == 8 { 100.0 } else { 0.0 }).collect();
         let g = spark_geom(&values).expect("十个点");
         // 第 8 点 x = 8/9·316 + 2 ≈ 282.9 ≥ 318 − 96，y = 14 → 标注 top = 12/48

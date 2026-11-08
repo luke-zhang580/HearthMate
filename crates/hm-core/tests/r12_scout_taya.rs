@@ -390,7 +390,7 @@ fn talya_extra_companion_tag_drives_the_animal_companion_count() {
     );
     assert!(badge_text(&badges, CounterSide::Opp).is_none());
 
-    // 只有 POWER 块、没有标签：不计次（块数不是依据，复审 G2-L5c-2）
+    // 只有 POWER 块、没有标签：不计次（块数不是依据）
     log(&mut t, &mut p, &play_with_battlecry(60));
     assert_eq!(
         t.counters_vm().expect("对局中").my_animal_companion,
@@ -472,7 +472,7 @@ fn animal_companion_counter_stays_hidden_without_related_cards() {
 }
 
 /// 断线回主界面再重连：升级记录进重连快照、随快照回来；塔雅的计数是玩家标签，重连后等全量快照重发再有值，
-/// 之前不猜；重连之后历史有缺口，断线期间的升级看不到，升级池整块不出（复审 G2-L5c-1 / G2-L5c-2）。重连的
+/// 之前不猜；重连之后历史有缺口，断线期间的升级看不到，升级池整块不出。重连的
 /// `GameStart { reconnect }` / `LocalPlayer` / 快照区移动都由新解析器从场景行产生（`reconnect_after_leave`）。
 #[test]
 fn upgrades_survive_a_reconnect_while_the_tag_waits_for_the_snapshot() {
@@ -612,7 +612,7 @@ fn tame_pet_pools_follow_the_companion_cost_of_that_side() {
         want(&["BEAST4A", "BEAST4B"]),
         "对手的自由漫步同样只看当前 4 费"
     );
-    // 对手手里身份已知、还没打出的驯服宠物（72）：它打出后会按当前 + 1 换伙伴，按实体查加偏移（复审 H-164 ①）
+    // 对手手里身份已知、还没打出的驯服宠物（72）：它打出后会按当前 + 1 换伙伴，按实体查加偏移
     log(&mut t, &mut p, "~72 MEND_300\n:t=S");
     assert_eq!(
         ids(&t, "MEND_300", MatchSide::Opp, Some(72)),
@@ -664,7 +664,7 @@ fn tame_pet_pools_follow_the_companion_cost_of_that_side() {
         want(&["BEAST6"]),
         "我方自由漫步 4 + 2"
     );
-    // 雷象上场（战吼生效）：账再 +1；它自己离手后战吼已结算，按实体不再展开（H-118），卡组行按「若现在打出」
+    // 雷象上场（战吼生效）：账再 +1；它自己离手后战吼已结算，按实体不再展开，卡组行按「若现在打出」
     log(
         &mut t,
         &mut p,

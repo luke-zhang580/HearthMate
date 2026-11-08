@@ -3,13 +3,13 @@
 //! `clearMatchFilterControls`）。
 //!
 //! - 五个 facet 下拉（模式 / 我方职业 / 对手职业 / 赛制 / 月份）的选项读宿主 `summary.filterOptions`
-//!   （「全集 ∪ 选中值」，宿主算好）；筛选刚变、新摘要未到时沿用上一份，当前值不在里面就补进去（R-05）；
+//!   （「全集 ∪ 选中值」，宿主算好）；筛选刚变、新摘要未到时沿用上一份，当前值不在里面就补进去；
 //! - 结果 / 先后手 / 时长 / 段位是固定选项；
-//! - 对手名 / 笔记两个文本框去抖 280 ms、Enter 立即生效（R-21）；
+//! - 对手名 / 笔记两个文本框去抖 280 ms、Enter 立即生效；
 //! - 「含归档」是统计范围：不进 `query`、「清除筛选」不动它（D4）。
 //!
 //! 任何一项变化都走 [`bump_filters`] → [`fetch::bump`]（清缓存、骨架、分页与摘要并行重拉）：同 TS `bumpMatchFilters`
-//! 读 DOM 当前值，没提交的文本筛选随这一次一起生效（NEW-hmui-b2-05）。
+//! 读 DOM 当前值，没提交的文本筛选随这一次一起生效。
 
 use std::cell::RefCell;
 use std::thread::LocalKey;
@@ -24,7 +24,7 @@ use crate::app::AppCtx;
 use crate::i18n::Tr;
 use crate::pages::{icon, t_enum};
 
-/// 文本筛选去抖（R-21）。
+/// 文本筛选去抖。
 const TEXT_DEBOUNCE_MS: u64 = 280;
 
 thread_local! {
@@ -406,7 +406,7 @@ mod tests {
         tr_with(&[("matches.filter.all", "全部"), ("gt.GT_RANKED", "天梯")])
     }
 
-    /// NEW-hmui-b2-05：没提交的文本筛选随下拉变更一起并进 `query`（去首尾空白），其余字段不动；再并一次没变化。
+    /// 没提交的文本筛选随下拉变更一起并进 `query`（去首尾空白），其余字段不动；再并一次没变化。
     #[test]
     fn pending_text_is_merged_into_the_query() {
         sto(|s| {

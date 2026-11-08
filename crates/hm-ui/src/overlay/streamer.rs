@@ -8,9 +8,9 @@
 //! 窗口内挂**一只**到点计时器，到点重算一次显隐（TS `streamerMaskTimerDelay` 口径：剩余 + 250 ms，至少 250 ms），
 //! 不再像 TS `noteStreamerGameFlow` 那样自己记起点。
 //!
-//! 位置是 0–1 屏幕比例（`overlayPosStreamerMask*`，O-12）：非法值（像素误入 > 1）整体回退默认并只告警一次，
+//! 位置是 0–1 屏幕比例（`overlayPosStreamerMask*`）：非法值（像素误入 > 1）整体回退默认并只告警一次，
 //! `{-1,-1}` 是「用默认」；按客户区换算成像素、夹进视口（几何单源 `geometry::mask_tile_ratio` / `mask_tile_pixel`）。
-//! 拖动中不回写、松手后到回显之前用已提交的比例（UI-04，w4-frame 的 `pointer_held` / `resolve_pending_ratio`）。
+//! 拖动中不回写、松手后到回显之前用已提交的比例（w4-frame 的 `pointer_held` / `resolve_pending_ratio`）。
 //! TS 每帧都重写一次位置；这里每帧也算，但与行内样式相同就不写（DOM 变更数 ≤ TS）。
 //!
 //! 文字与说明（`setTip`：`data-tip` + `title`）在第一次显示时才写上（TS 在可见分支里按语言指纹写），
@@ -35,7 +35,7 @@ const STREAMER_MASK_BG_DEF: Xy = Xy { x: 0.035, y: 0.12 };
 /// 夹进视口时右 / 下留的边（TS `maskTilePixel(…, 48)` / `(…, 24)`）。
 const MARGIN_X: f64 = 48.0;
 const MARGIN_Y: f64 = 24.0;
-/// 到点计时的余量（TS `streamerMaskTimerDelay` 的 `pad`）。
+/// 到点计时的余量。
 const TIMER_PAD_MS: f64 = 250.0;
 
 /// 显隐的全部输入（本帧事实；`now` 另给）。
@@ -59,12 +59,12 @@ fn within_window(until: Option<i64>, now_ms: f64) -> bool {
     until.is_some_and(|u| now_ms < u as f64)
 }
 
-/// 主贴片显隐（TS `streamerMaskMainVisible`）。
+/// 主贴片显隐。
 fn main_visible(i: &MaskInputs, now_ms: f64) -> bool {
     i.enabled && (i.preview || (i.in_game && (i.always || within_window(i.until, now_ms))))
 }
 
-/// 战棋贴片显隐（TS `streamerMaskBgVisible`）。
+/// 战棋贴片显隐。
 fn bg_visible(i: &MaskInputs) -> bool {
     i.enabled && (i.preview || (i.in_game && i.has_bg))
 }
@@ -95,7 +95,7 @@ fn clear_mask_timer() {
     }
 }
 
-/// 到点计时器的代际键：(局内, 收起时刻)。离局（TS `clear`）或宿主换了收起时刻（对局中途关开主播模式、20 s 内连开
+/// 到点计时器的代际键：(局内, 收起时刻)。离局或宿主换了收起时刻（对局中途关开主播模式、20 s 内连开
 /// 两局）时，旧计时器作废（审计 a #113）。
 type TimerKey = (bool, Option<i64>);
 
@@ -121,7 +121,7 @@ fn timer_plan(prev: Option<TimerKey>, key: TimerKey, wanted: bool, armed: bool) 
     (clear, wanted && (clear || !armed))
 }
 
-/// 把一片遮罩落到位（TS `positionMaskTile`）：拖动中整片不碰；松手后到回显之前用已提交的比例；
+/// 把一片遮罩落到位：拖动中整片不碰；松手后到回显之前用已提交的比例；
 /// 非法比例只告警一次；与行内样式相同就不写。
 fn position_tile(
     node: NodeRef<Div>,
@@ -138,7 +138,7 @@ fn position_tile(
     }
     let pos = resolve_pending_ratio(&el, saved);
     if ratio_pos_state(Some(&pos)) == RatioPosState::Invalid && !warned.replace(true) {
-        // 坐标经 serde_json 转串（不用 `{:?}`：那会链接 Rust 浮点格式化，W-7）
+        // 坐标经 serde_json 转串（不用 `{:?}`：那会链接 Rust 浮点格式化）
         leptos::logging::warn!(
             "[overlay] ratio position out of range (pixel value stored?): {} {}",
             el.id(),
@@ -154,7 +154,7 @@ fn position_tile(
     }
 }
 
-/// 遮罩落位 Effect 的早退键（ovl-early）：（显隐, 客户区与缩放, 两片位置, 拖拽纪元）。
+/// 遮罩落位 Effect 的早退键：（显隐, 客户区与缩放, 两片位置, 拖拽纪元）。
 type TileKey = (
     (bool, bool),
     Viewport,
@@ -278,7 +278,7 @@ pub(crate) fn StreamerMasks() -> impl IntoView {
     // 落位：只给显示着的那片写。TS 每帧 render 都算；这里按下面的键早退，待回显超时经拖拽纪元收敛
     let warned_main = Cell::new(false);
     let warned_bg = Cell::new(false);
-    // ovl-early：显隐 / 客户区与缩放 / 两片位置 / 拖拽纪元（松手提交、待回显超时）都没变的帧不碰 DOM
+    // 显隐 / 客户区与缩放 / 两片位置 / 拖拽纪元（松手提交、待回显超时）都没变的帧不碰 DOM
     Effect::new(move |prev| {
         tile_step(
             prev,
@@ -490,7 +490,7 @@ mod tests {
         assert_eq!(timer_plan(None, key, false, false), (true, false));
     }
 
-    /// TS ratioPosState（O-12）：负值用默认、0–1 合法、> 1 非法。
+    /// TS ratioPosState：负值用默认、0–1 合法、> 1 非法。
     #[test]
     fn ratio_state_three_ways() {
         let p = |x, y| OverlayRatioPos { x, y };
@@ -516,7 +516,7 @@ mod tests {
         );
     }
 
-    /// ovl-early：遮罩落位只换 seq 的同内容帧不碰 DOM；位置 / 显隐 / 客户区变了才落位。
+    /// 遮罩落位只换 seq 的同内容帧不碰 DOM；位置 / 显隐 / 客户区变了才落位。
     #[test]
     fn mask_tiles_skip_frames_with_unchanged_inputs() {
         use std::sync::atomic::{AtomicU32, Ordering};

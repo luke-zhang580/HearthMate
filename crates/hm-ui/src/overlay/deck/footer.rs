@@ -16,7 +16,7 @@ use crate::overlay::frame::OvlDeck as DeckVM;
 use crate::pages::tip_kv_attrs;
 use crate::ui_text;
 
-/// 「今日」胶囊（TS `sessionFootPill`）：面文案 + 悬停键值表（标题即面文案；空表不挂）。
+/// 「今日」胶囊：面文案 + 悬停键值表（标题即面文案；空表不挂）。
 #[derive(Clone, Debug, PartialEq, Default)]
 pub(super) struct TodayPill {
     pub face: String,
@@ -84,7 +84,7 @@ pub(super) fn DeckFooter(env: DeckEnv) -> impl IntoView {
     });
 
     // 胶囊出没（「今日」首次出现、局中切换 showTimer、有无主列表）改变底栏高度、即正文可用高度：排一次正文 zoom
-    // 适配（w4-parity-audit-b #58；不改 `DeckShape`，面板的结构 Effect 管不到）
+    // 适配（#58；不改 `DeckShape`，面板的结构 Effect 管不到）
     let pills = Memo::new(move |_| {
         (
             deck.with(Option::is_some),

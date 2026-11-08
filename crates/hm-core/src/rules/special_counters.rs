@@ -1,4 +1,4 @@
-//! 声明式专用计数器的表与纯函数（TS: `archive/electron-ts:src/main/hs/specialCounters.ts`）。
+//! 声明式专用计数器的表与纯函数。
 //!
 //! Auto：职业 / 已观测数值，外加已核实协同卡白名单（卡组或已打出）。
 //! 玩家标签名来自 HearthSim GameTag（`CORPSES` / `JADE_GOLEM` / `INVOKE_COUNTER` /
@@ -7,12 +7,6 @@
 //!
 //! 协同卡白名单全部外置到 `data/rules/specialCounters.json`（每个新系列都要加卡）。
 //! 读不到时**逐表降级为空集**——计数器不显示好过按半份表显示错数。
-//!
-//! | TS | Rust |
-//! | --- | --- |
-//! | `counterTable('X')` / 各 `X_COUNTER_CARDS` 常量 | [`SpecialCounterTables`] 的同名 snake_case 方法 |
-//! | `PLAYER_COUNTER_TAGS` | [`SpecialCounterTables::player_counter_tags`] |
-//! | `defaultCounterModes` / `sanitizeCounterModes` | [`crate::counters`] |
 //!
 //! 计数逻辑由 `tracker::counters` / `tracker::rules_api` 提供；本模块只保留规则表和常量。
 
@@ -48,9 +42,9 @@ pub enum PlayerCounterTagKind {
     CthunHeart,
     Imbue,
     Starship,
-    /// 兆示层数（`HERALD_COLOSSAL_AMOUNT`，B2-21）。
+    /// 兆示层数（`HERALD_COLOSSAL_AMOUNT`）。
     Herald,
-    /// 克苏恩技能已触发种类（`CTHUN_ABILITY1..4_USED` 四个标签共用，F1-01）。
+    /// 克苏恩技能已触发种类（`CTHUN_ABILITY1..4_USED` 四个标签共用）。
     CthunAbilities,
     /// 本局恢复的生命值（`AMOUNT_HEALED_THIS_GAME`，`card-support-questions.md` Q17）。
     Healed,
@@ -160,11 +154,11 @@ impl SpecialCounterTables {
         let file = loader.load_rule_file(FILE, SCHEMA);
         let raw = file.as_ref();
         let mut tables: IndexMap<String, IndexSet<String>> = IndexMap::new();
-        // 段形态不对（整段不是对象）同样留痕（IR2-I2-07）
+        // 段形态不对（整段不是对象）同样留痕
         if let Some(map) = loader.object_section(FILE, "tables", raw.and_then(|v| v.get("tables")))
         {
             for (name, value) in map {
-                // 表名拼错：代码按名取表永远取不到，对应计数器静默变空（IR-A-07）
+                // 表名拼错：代码按名取表永远取不到，对应计数器静默变空
                 if !COUNTER_TABLE_NAMES.contains(&name.as_str()) {
                     loader.note(
                         FILE,
@@ -172,7 +166,7 @@ impl SpecialCounterTables {
                     );
                     continue;
                 }
-                // 不是 id 数组、数组里的非字符串项都留痕后按空表 / 丢该项降级（IR2-I2-07）
+                // 不是 id 数组、数组里的非字符串项都留痕后按空表 / 丢该项降级
                 let ids = loader.string_set_noted(FILE, &format!("tables.{name}"), Some(value));
                 tables.insert(name.clone(), ids);
             }
@@ -184,7 +178,7 @@ impl SpecialCounterTables {
                 }
             }
         }
-        // 未知计数器种类丢弃并留痕（IR-A-07）
+        // 未知计数器种类丢弃并留痕
         let mut player_counter_tags: IndexMap<String, PlayerCounterTagKind> = IndexMap::new();
         if let Some(map) = loader.object_section(
             FILE,
@@ -233,7 +227,7 @@ impl SpecialCounterTables {
         &self.player_counter_tags
     }
 
-    /// 规则表登记（C-12）。`src` 以 Firestone `counters/impl` 为准的表也写 HSJSON——
+    /// 规则表登记。`src` 以 Firestone `counters/impl` 为准的表也写 HSJSON——
     /// id 与卡文都以 HSJSON 为核对源。
     #[cfg(any(test, feature = "test-support"))]
     pub(super) fn rule_tables(&self) -> Vec<Result<RuleTable, RuleMetaError>> {
@@ -497,7 +491,7 @@ impl SpecialCounterTables {
                 HDT_HSJSON,
                 RuleExpect::text("(?i)secret.*trigger"),
             );
-            // F1-01：克苏恩，帝国之眼 + 6 张「选择触发一项克苏恩技能」（hsdata `OLD_GOD_CTHUN_TOOLTIP`）
+            // 克苏恩，帝国之眼 + 6 张「选择触发一项克苏恩技能」（hsdata `OLD_GOD_CTHUN_TOOLTIP`）
             push(
                 "CTHUN_ABILITY_COUNTER_CARDS",
                 HSJSON,
@@ -691,7 +685,7 @@ impl SpecialCounterTables {
                 FS_19,
                 RuleExpect::text("(?i)each time the enemy hero took damage this turn"),
             );
-            // TD-E-109：此前写死在 `tracker/counters.rs` / `tracker/views.rs` 的三组古神 id
+            // 此前写死在 `tracker/counters.rs` / `tracker/views.rs` 的三组古神 id
             push(
                 "DEATHRATTLE_SUMMONS_COUNTER_CARDS",
                 HSJSON,
@@ -893,21 +887,21 @@ counter_tables! {
     spell_mana_counter_cards => "SPELL_MANA_COUNTER_CARDS",
     /// 圣契减费 Auto：圣契本体 + 减费源。
     libram_reduction_counter_cards => "LIBRAM_REDUCTION_COUNTER_CARDS",
-    /// 灌注协同（B2-14）：HSJSON 里 IMBUE 只在 `referencedTags`，`mechanics` 从来没有——
+    /// 灌注协同：HSJSON 里 IMBUE 只在 `referencedTags`，`mechanics` 从来没有——
     /// 按可收藏卡的 `referencedTags ∪ mechanics` 生成。
     imbue_counter_cards => "IMBUE_COUNTER_CARDS",
-    /// 星舰协同（B2-14）：`STARSHIP` 只挂在 8 个已发射星舰衍生物上，零件挂 `STARSHIP_PIECE`——
+    /// 星舰协同：`STARSHIP` 只挂在 8 个已发射星舰衍生物上，零件挂 `STARSHIP_PIECE`——
     /// 按可收藏卡的 `STARSHIP_PIECE` 机制或 `referencedTags` 含 STARSHIP / STARSHIP_PIECE 生成。
     starship_counter_cards => "STARSHIP_COUNTER_CARDS",
-    /// 兆示协同（B2-21）：卡文带 Herald 的 15 张 + 六职业巨型士兵传说（HDT `HeraldCounter` 同集）。
+    /// 兆示协同：卡文带 Herald 的 15 张 + 六职业巨型士兵传说（HDT `HeraldCounter` 同集）。
     herald_counter_cards => "HERALD_COUNTER_CARDS",
-    /// Kindred 协同（B2-21）：卡文带 Kindred 的可收藏卡。
+    /// Kindred 协同：卡文带 Kindred 的可收藏卡。
     kindred_counter_cards => "KINDRED_COUNTER_CARDS",
-    /// 时空大盗拉法姆的 9 个拉法姆（打出不同的几张，B2-21；HDT `TimethiefRafaamCounter` 同集）。
+    /// 时空大盗拉法姆的 9 个拉法姆（打出不同的几张，HDT `TimethiefRafaamCounter` 同集）。
     rafaam_token_ids => "RAFAAM_TOKEN_IDS",
     /// 拉法姆协同：时空大盗拉法姆本体。
     rafaam_counter_cards => "RAFAAM_COUNTER_CARDS",
-    /// 克苏恩技能计数的激活牌（F1-01）：`BE_013` 克苏恩，帝国之眼 + 6 张「选择触发一项克苏恩技能」。
+    /// 克苏恩技能计数的激活牌：`BE_013` 克苏恩，帝国之眼 + 6 张「选择触发一项克苏恩技能」。
     cthun_ability_counter_cards => "CTHUN_ABILITY_COUNTER_CARDS",
     /// 全场随从阵亡计数的激活牌（`card-support-questions.md` Q17）：愤怒残魂、火山邪木、矿坑老板雷斯卡。
     died_all_counter_cards => "DIED_ALL_COUNTER_CARDS",
@@ -981,11 +975,11 @@ counter_tables! {
     combo_this_turn_counter_cards => "COMBO_THIS_TURN_COUNTER_CARDS",
     /// 敌方英雄本回合受击计数的激活牌：狡诈的郊狼 `TIME_047`（Firestone `heroDamageInstancesThisTurn`，R12）。
     enemy_hero_hits_counter_cards => "ENEMY_HERO_HITS_COUNTER_CARDS",
-    /// 亡语随从召唤计数的激活牌：恩佐斯，梦境之末 `BE_017`（F1-01；TD-E-109 从 `tracker/counters.rs` 迁出）。
+    /// 亡语随从召唤计数的激活牌：恩佐斯，梦境之末 `BE_017`（TD-E-109 从 `tracker/counters.rs` 迁出）。
     deathrattle_summons_counter_cards => "DEATHRATTLE_SUMMONS_COUNTER_CARDS",
-    /// 随从花费法力计数的激活牌：亚煞极，泰坦杀神 `BE_784`（F1-01；TD-E-109 从 `tracker/counters.rs` 迁出）。
+    /// 随从花费法力计数的激活牌：亚煞极，泰坦杀神 `BE_784`（TD-E-109 从 `tracker/counters.rs` 迁出）。
     minion_mana_counter_cards => "MINION_MANA_COUNTER_CARDS",
-    /// 四古神（黑暗帝国的统治）：各 4 项技能，场面 VM 的 `titanMax` 取 4（F1-01；TD-E-109 从 `tracker/views.rs` 迁出）。
+    /// 四古神（黑暗帝国的统治）：各 4 项技能，场面 VM 的 `titanMax` 取 4（TD-E-109 从 `tracker/views.rs` 迁出）。
     old_god_ids => "OLD_GOD_IDS",
     /// 弃牌数计数的激活牌：地狱公爵、鲜血女王兰娜瑟尔（Firestone `cardsDiscarded`；核心系列重印靠剥前缀命中）。（第十二轮 L2b）
     discarded_counter_cards => "DISCARDED_COUNTER_CARDS",

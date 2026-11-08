@@ -39,7 +39,7 @@ pub(super) fn play_order_row(tr: Tr, m: &BoardMinionVM) -> HudRowData {
         .titan_used
         .map(|n| {
             let n = n.to_string();
-            // 古神 4 项、泰坦 3 项（F1-01）
+            // 古神 4 项、泰坦 3 项
             let max = m.titan_max.unwrap_or(3).to_string();
             tr.fmt(
                 "overlay.titanAbilities",
@@ -182,7 +182,7 @@ mod tests {
         );
     }
 
-    /// H-96：重连后宿主只知道一部分关键词时不给 `keywords`，入场序就不出关键词（不拿别的来源补，U-7）。
+    /// 重连后宿主只知道一部分关键词时不给 `keywords`，入场序就不出关键词（不拿别的来源补）。
     #[test]
     fn partial_keywords_after_reconnect_show_none() {
         let tr = zh();
@@ -196,7 +196,7 @@ mod tests {
         assert_eq!(row.tip, None);
     }
 
-    /// F1-01：古神写 `titanMax = 4`，分母跟着变；缺省按泰坦 3。
+    /// 古神写 `titanMax = 4`，分母跟着变；缺省按泰坦 3。
     #[test]
     fn old_god_titan_max_shows_four() {
         let tr = zh();

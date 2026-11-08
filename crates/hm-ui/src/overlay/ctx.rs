@@ -1,11 +1,11 @@
-//! 悬浮层窗口上下文（WASM-BRIEF-w4 §4.2）：壳在根上 `provide_context` 一份 [`OverlayCtx`]，面板包用
+//! 悬浮层窗口上下文：壳在根上 `provide_context` 一份 [`OverlayCtx`]，面板包用
 //! [`use_overlay`] 取。**壳 → 面板只有这一个通道**：宿主数据（[`OverlayFrame`] 的子树记忆）+ 渲染层自己的状态
 //! （[`OverlayUi`]：折叠表、热键收起、Alt 窥视、工具弹层、指针操作态、淡入）。
 //!
 //! - [`OverlayFrame`]：整帧信号按子树拆成 `Memo`——本帧子树与上一份相等就原样留下（不克隆、不通知，
 //!   [`Memo::new_owning`]），只有真变了的子树才通知它的读者。面板一律读这里，不直接 `ctx.state.with(..)`
 //!   （例外：`meta_stats` 整表不进 Memo，w4-zoom 用 `ctx.state.with_untracked` 现查）。
-//!   段记忆不订阅整帧信号（r15-s4-fanout）：[`FrameSplit`] 是整帧信号的立即订阅者，换帧时在帧应用路径上把每段
+//!   段记忆不订阅整帧信号：[`FrameSplit`] 是整帧信号的立即订阅者，换帧时在帧应用路径上把每段
 //!   「上一帧 / 本帧」比一次，变了才涨该段的版本；段记忆只订阅自己的段版本，没变的段连同它下游的 Memo / Effect 都不被唤醒。
 //! - [`OverlayUi`]：TS 里散在 `overlay.ts` 模块级变量的渲染层状态（`overlayFold` / `hotkeyHiddenPanels` / 窥视 /
 //!   `toolsPop` …）。新一局复位的记账在 `phase.rs`（折叠）/ `hotkey.rs`（热键收起），面板不自己复位这几样。卡组库缓存与
@@ -65,7 +65,7 @@ impl PanelName {
         }
     }
 
-    /// 白名单反查（TS `isSoloPanelName`）：大小写敏感，其余一律 `None`。
+    /// 白名单反查：大小写敏感，其余一律 `None`。
     pub(crate) fn parse(raw: &str) -> Option<Self> {
         Self::ALL.into_iter().find(|p| p.as_str() == raw)
     }
@@ -137,7 +137,7 @@ pub(crate) fn memo_step<T: Clone + PartialEq>(
 
 /// 单独一段的子树记忆：自带一个只管这一段的分段器（[`FrameSplit`]），给壳在根上另派生的子树用（`mod.rs` 的皮肤分片）。
 /// 改前它直接订阅整帧信号，每帧都重算、深比较、把下游（皮肤注入 / 阶段记账）全部唤醒；现在每帧只在分段器里比一次，
-/// 段没变不标脏、下游不唤醒（r15-s4-fanout）。`pick` 用函数指针——每种子树类型只单态化一份（体积规约 W-11）。
+/// 段没变不标脏、下游不唤醒。`pick` 用函数指针——每种子树类型只单态化一份（体积规约 W-11）。
 pub(crate) fn subtree<T>(
     state: FrameSignal<OverlayState>,
     pick: fn(&OverlayState) -> Option<&T>,
@@ -151,13 +151,13 @@ where
     memo
 }
 
-/* ───────────────────────── 分段器（r15-s4-fanout） ───────────────────────── */
+/* ───────────────────────── 分段器 ───────────────────────── */
 
 /// 段记忆从未求值（没人读）：分段器不替它比。
 const UNSEEN: u32 = u32::MAX;
 
 thread_local! {
-    /// 帧内容纪元（ovl-early）：任一分段器比出某段「上一帧 ≠ 本帧」、或有无帧翻转时 +1；只换 `seq` 的同内容帧不涨。
+    /// 帧内容纪元：任一分段器比出某段「上一帧 ≠ 本帧」、或有无帧翻转时 +1；只换 `seq` 的同内容帧不涨。
     static CONTENT_EPOCH: std::cell::Cell<u32> = const { std::cell::Cell::new(0) };
 }
 
@@ -219,7 +219,7 @@ pub(crate) fn split_step<T: Clone + PartialEq>(
     }
 }
 
-/// 分段器（r15-s4-fanout）：整帧信号的**立即**订阅者（[`ImmediateEffect`]，在写信号的那一次 `set` 里同步跑，即帧应用
+/// 分段器：整帧信号的**立即**订阅者（[`ImmediateEffect`]，在写信号的那一次 `set` 里同步跑，即帧应用
 /// 路径上，不挪进解码 / `prepare`）。换帧时把每个有人读过的段「上一帧 / 本帧」比一次，不等才涨该段版本。
 ///
 /// 改前每帧整帧信号把 20 多个段记忆全部标脏，它们下游的 Memo / Effect 全部被唤醒、各自回头重算段记忆再深比较；现在整帧
@@ -310,7 +310,7 @@ fn badges_of(s: Option<&OverlayState>) -> &[CounterBadgeVM] {
 
 impl OverlayFrame {
     /// 从整帧信号派生全部 Memo（壳在根上调用一次）。Memo 惰性：没人读的子树不计算。除每帧都变的 `seq` 外，段记忆只订阅
-    /// [`FrameSplit`] 的段版本、整帧一律 `with_untracked` 读（r15-s4-fanout）。
+    /// [`FrameSplit`] 的段版本、整帧一律 `with_untracked` 读。
     pub(crate) fn new(state: FrameSignal<OverlayState>) -> Self {
         let mut split = FrameSplit::default();
         let settings = split.subtree(state, |s| Some(&s.settings));
@@ -378,7 +378,7 @@ impl OverlayFrame {
 /// 渲染层自己的状态（不进宿主 VM）。
 #[derive(Clone, Copy)]
 pub(crate) struct OverlayUi {
-    /// 折叠表：键 = `OverlayFoldKey::as_str()` 或 `spare_fold_key(id)`，值 = 已收起（TS `overlayFold`）。读写用下面的方法
+    /// 折叠表：键 = `OverlayFoldKey::as_str()` 或 `spare_fold_key(id)`，值 = 已收起。读写用下面的方法
     pub folds: RwSignal<HashMap<String, bool>>,
     /// 热键收起（本局有效；新一局复位在 `hotkey.rs`），下标 = [`PanelName::index`]
     pub hotkey_hidden: RwSignal<[bool; 4]>,
@@ -442,7 +442,7 @@ impl OverlayUi {
         self.set_collapsed(key, next);
     }
 
-    /// 这块面板是否被热键收起（**订阅**）。卡组面板被收起时整局告警改走对手面板（IR-F-07-r1，w4-opp-a 读）；
+    /// 这块面板是否被热键收起（**订阅**）。卡组面板被收起时整局告警改走对手面板（w4-opp-a 读）；
     /// 全屏竞技场舞台也看 `PanelName::Arena` 这一格（TS `applyHotkeyPanelHides`，w5-arena 读）。
     pub(crate) fn panel_hidden_by_hotkey(self, p: PanelName) -> bool {
         self.hotkey_hidden.with(|h| h[p.index()])
@@ -652,7 +652,7 @@ pub(crate) fn overlay_card_row_at(
     view! { <OverlayCardRow data=data style={style} pct_ref={pct_ref} {..attrs} /> }
 }
 
-/// 折叠区块头（TS `chevronize` + `bindOverlayFold` + `makeKeyboardClickable`）：单一根元素 `<div class=… role="button"
+/// 折叠区块头：单一根元素 `<div class=… role="button"
 /// tabindex="0" aria-expanded data-focus-key="fold:<key>" style="cursor: pointer">`，**最前面是自己画的箭头**（TS `chevronize`
 /// 的 `<svg class="ic chev" aria-hidden="true">`：收起 `#i-chevron-right`、展开 `#i-chevron-down`，与 TS 同位置同 class），其后是
 /// `children`——调用方不要再放 `.chev`（编排者 10-08 裁定）。点击 / Enter / Space 翻转 `key`（点击不冒泡，同 TS
@@ -728,7 +728,7 @@ mod tests {
         panel_visible_by(solo, p, PanelFlags::of(vm))
     }
 
-    /// r15-s4-fanout：面板显隐的窄记忆只随五个开关变——`overlay` 其余字段变了开关相等（读者不重跑）；任一开关变了就不等
+    /// 面板显隐的窄记忆只随五个开关变——`overlay` 其余字段变了开关相等（读者不重跑）；任一开关变了就不等
     /// （读者照旧收到通知）。`panel_shown` 读窄记忆、不再读整份 `overlay`。
     #[test]
     fn panel_flags_change_only_with_the_five_switches() {
@@ -921,7 +921,7 @@ mod tests {
         assert!(changed, "首次求值总算一次变化（Memo 的初值）");
     }
 
-    /// r15-s4-fanout：版本只涨一次时直接克隆、不再比（分段器已比出不等）；涨了不止一次或首次求值照 `memo_step` 比。
+    /// 版本只涨一次时直接克隆、不再比（分段器已比出不等）；涨了不止一次或首次求值照 `memo_step` 比。
     #[test]
     fn split_step_clones_once_without_comparing() {
         CLONES.set(0);
@@ -966,7 +966,7 @@ mod tests {
         }))
     }
 
-    /// r15-s4-fanout：段记忆只跟自己的段版本——段没变不重算、不通知下游；变一次只取一次、克隆、通知；中间没人读、变了又
+    /// 段记忆只跟自己的段版本——段没变不重算、不通知下游；变一次只取一次、克隆、通知；中间没人读、变了又
     /// 变回去照 `memo_step` 比、不通知；没人读过的段分段器不比；同一个 `Arc` 重写不比。
     #[test]
     fn split_memo_follows_only_its_own_segment() {
@@ -1071,7 +1071,7 @@ mod tests {
         });
     }
 
-    /// r15-s4-fanout：`OverlayFrame` 的段记忆不订阅整帧信号——只换 `seq`、其余段内容不变时，读 `counters` / `lang` /
+    /// `OverlayFrame` 的段记忆不订阅整帧信号——只换 `seq`、其余段内容不变时，读 `counters` / `lang` /
     /// `badges` 的下游不重算（`seq` 自己照常跟帧）；哪一段变了，下游跟着更新一次。分段器在段全部登记完之后才装上，由
     /// `FrameSplit::install(self)` 消费 `self` 保证（之后再登记编不过）；段记忆的取 / 比 / 通知口径由
     /// `split_memo_follows_only_its_own_segment` 锁。

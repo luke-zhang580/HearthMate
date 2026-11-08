@@ -33,7 +33,7 @@ pub(super) fn effect_row(tr: Tr, lang: &str, e: &EffectVM) -> HudRowData {
             e.stacks.map_or(label.clone(), |n| format!("{label} ×{n}"))
         }
         EffectKind::Objective => tr.get("overlay.ongoingSpell"),
-        // 目标（缺或为 0）与进度都读到才写；缺标签当 0 只由宿主判定（U-7）
+        // 目标（缺或为 0）与进度都读到才写；缺标签当 0 只由宿主判定
         EffectKind::Quest => match (e.progress, e.total.filter(|n| *n > 0)) {
             (Some(progress), Some(total)) => {
                 let x = progress.to_string();

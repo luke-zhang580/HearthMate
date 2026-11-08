@@ -1,4 +1,4 @@
-//! `UiText` 渲染器（WASM 批 2，w2-ui-status；宿主契约 `impl/r9/reports/w2-host-status.md` §1.2）。
+//! `UiText` 渲染器。
 //!
 //! 宿主把状态页 / 首启引导的每段文案定稿成「键 + 变量」（[`hm_contract::types::UiText`]），渲染层只取词插值、
 //! 不拼句。规则与 TS `shared/i18n.ts` 的 `t` / `fmt` / `fmtPlural` 同口径，按字段先到先得：
@@ -7,7 +7,7 @@
 //!    `vars` → `fmt(key, vars)`、都没有 → `t(key)`（缺键显示键名）；每个变量值先按本规则递归渲染成串；
 //! 3. `raw` 有值 → 原样；
 //! 4. `format` + `num` → `localTime`（`Date#toLocaleString(lang)`）/ `clock`（`toLocaleTimeString(lang, 时:分)`）/
-//!    `bytes`（`shared/format.ts` 的 `formatByteCount`）；
+//!    `bytes`；
 //! 5. 全缺省 → 空串。
 //!
 //! 取词经 [`Tr`]（在响应式闭包里调用即订阅字典）；「字典缺键」按键在不在判定（[`Tr::has`]，同 `pages::t_or`）。
@@ -50,7 +50,7 @@ pub(crate) fn render(tr: Tr, t: &UiText, lang: &str) -> String {
         return out;
     }
     if let Some(key) = &t.key {
-        // 字典缺这个键才走 fallback：按键在不在判（首帧前的启动字典缺键写空串、不等于键名，NEW-r11-hmui-03）
+        // 字典缺这个键才走 fallback：按键在不在判（首帧前的启动字典缺键写空串、不等于键名）
         if let Some(fallback) = &t.fallback {
             if !tr.has(key) {
                 return render(tr, fallback, lang);
@@ -81,8 +81,8 @@ pub(crate) fn render(tr: Tr, t: &UiText, lang: &str) -> String {
     }
 }
 
-/// 本地化数值（规则 4）。时间两档走 `js_sys::Date`（只在 wasm 里调用），结果按键缓存（[`cached_local`]）；字节数是纯函数（一位小数在 wasm 里交给 JS `toFixed`，W-7）。
-/// 失败句拼宿主短因（`IpcResult.reason` / `IpcApplied.reason`；r13 b2-09、外审 U5）：有短因写 `why_key{err}`——通用短因
+/// 本地化数值（规则 4）。时间两档走 `js_sys::Date`（只在 wasm 里调用），结果按键缓存（[`cached_local`]）；字节数是纯函数（一位小数在 wasm 里交给 JS `toFixed`）。
+/// 失败句拼宿主短因（`IpcResult.reason` / `IpcApplied.reason`；外审 U5）：有短因写 `why_key{err}`——通用短因
 /// `err.kind.other` 的「（悬停查看详情）」是给状态行写的，toast 没法悬停，换 toast 专用的 `err.kind.otherToast`（详情在宿主
 /// 日志）；其余交 `render`（`render(tr, reason, "")`：短因只有「键 / 原文」两种形状）。没有短因回 `plain()`（笼统那一句）。
 pub(crate) fn failed_why_text(
@@ -137,7 +137,7 @@ struct LocalKey {
 }
 
 thread_local! {
-    /// 本地化时间缓存（r15-ovl-perf-s2）：`toLocaleString` / `toLocaleTimeString` 每次都经 JS 走 ICU 格式化，悬浮层
+    /// 本地化时间缓存：`toLocaleString` / `toLocaleTimeString` 每次都经 JS 走 ICU 格式化，悬浮层
     /// 每帧重渲染时同一批时间戳反复格式化。线性表，至多 [`LOCAL_CACHE_MAX`] 条。
     static LOCAL_CACHE: RefCell<Vec<(LocalKey, String, String)>> = const { RefCell::new(Vec::new()) };
 }
@@ -160,7 +160,7 @@ fn cached_local(key: LocalKey, lang: &str, make: impl FnOnce() -> String) -> Str
 /// 字节单位阶梯（1024 进位，同 TS `BYTE_UNITS`）。
 const BYTE_UNITS: [&str; 4] = ["KB", "MB", "GB", "TB"];
 
-/// `formatByteCount(bytes, locale)`（`src/shared/format.ts`）：不足 1 KB 写「512 B」，其余按 KB / MB / GB
+/// `formatByteCount(bytes, locale)`：不足 1 KB 写「512 B」，其余按 KB / MB / GB
 /// 自动换单位、保留 1 位小数；按「保留 1 位之后」判进位（1023.96 KB 写 1.0 MB）。
 ///
 /// 数字格式照 `Intl.NumberFormat(locale)`：界面只有 zh-CN / en-US 两种语言，两者都是 `,` 千分位、`.` 小数点；
@@ -183,7 +183,7 @@ pub(crate) fn format_byte_count(bytes: f64) -> String {
     format!("{} {}", group_thousands(&to_fixed1(n)), BYTE_UNITS[unit])
 }
 
-/// `n.toFixed(1)`（wasm）：交给 JS `Number#toFixed`。W-7：`hm_contract::jsfmt::js_to_fixed` 走 Rust 的 `{:.*}`，会把
+/// `n.toFixed(1)`（wasm）：交给 JS `Number#toFixed`。`hm_contract::jsfmt::js_to_fixed` 走 Rust 的 `{:.*}`，会把
 /// flt2dec 链进悬浮层包（宿主文案经 [`render`] 进悬浮层）；位数 1 合法，JS 不会抛。
 #[cfg(target_arch = "wasm32")]
 fn to_fixed1(n: f64) -> String {
@@ -342,7 +342,7 @@ mod tests {
         assert_eq!(render(tr, &scene("FOO"), "zh-CN"), "场景 FOO");
     }
 
-    /// NEW-r11-hmui-03：首帧前的启动字典缺键写空串（不是键名），`fallback` 照样生效；没给 `fallback` 时仍是空串。
+    /// 首帧前的启动字典缺键写空串（不是键名），`fallback` 照样生效；没给 `fallback` 时仍是空串。
     #[test]
     fn fallback_applies_under_the_boot_dict() {
         let tr = Tr::default();
@@ -417,7 +417,7 @@ mod tests {
         assert_eq!(render(tr, &progress, "zh-CN"), "11.8 MB / 40.0 MB（29%）");
     }
 
-    /// 平移 TS `formatByteCount` 的口径（IR-H2-11）
+    /// 平移 TS `formatByteCount` 的口径
     #[test]
     fn byte_count_matches_format_byte_count() {
         assert_eq!(format_byte_count(512.0), "512 B");
@@ -435,7 +435,7 @@ mod tests {
         assert_eq!(format_byte_count(1_073_741_824.0), "1.0 GB");
     }
 
-    /// r15-ovl-perf-s2：本地化时间按（格式, 数值, 时区偏移, 语言）缓存——同键只格式化一次，任一项不同都重算；满 128 条整表清空。
+    /// 本地化时间按（格式, 数值, 时区偏移, 语言）缓存——同键只格式化一次，任一项不同都重算；满 128 条整表清空。
     #[test]
     fn local_time_cache_formats_each_key_once() {
         LOCAL_CACHE.with_borrow_mut(Vec::clear);

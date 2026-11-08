@@ -1,4 +1,4 @@
-//! 「跟随系统」代理的**纯逻辑**（IR2-D-02）：Windows 上按 WinHTTP 解析 PAC / WPAD、按请求地址取代理，
+//! 「跟随系统」代理的**纯逻辑**：Windows 上按 WinHTTP 解析 PAC / WPAD、按请求地址取代理，
 //! 仍保留注册表固定代理（`ProxyServer` + `ProxyOverride`）这条路径。
 //!
 //! 这里一行 IO / FFI 都没有（本 crate `deny(unsafe_code)`），全部可在 Linux 上单测：

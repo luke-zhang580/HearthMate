@@ -260,7 +260,7 @@ fn archetypes_row_only_when_stale_with_or_without_patch() {
     }
 }
 
-/// rendererStatusRows「追踪线程（AR-05）：重启过才露出『已重启 N 次』」；动作是导出诊断包（IR2-G-14）。
+/// rendererStatusRows「追踪线程（AR-05）：重启过才露出『已重启 N 次』」；动作是导出诊断包。
 #[test]
 fn loop_restarts_row() {
     let mut fx = Fx::healthy();
@@ -319,7 +319,7 @@ fn net_row_slow_only_goes_to_proxy_settings() {
 }
 
 /// rendererStatusRows「国服官网卡库不可用如实露出原因、按 warn 计；与离线快照模式同时成立时两句都写」；
-/// 只有国服兜底不可用时去兜底开关（`app.ts`）。
+/// 只有国服兜底不可用时去兜底开关。
 #[test]
 fn net_row_cn_fallback_and_slow() {
     let mut fx = Fx::healthy();
@@ -585,7 +585,7 @@ fn cards_ready_with_failure_reason() {
     assert_eq!((tone, refresh), (StatusTone::Ok, false));
 }
 
-/// 状态行上的卡库：就绪时「立即刷新」只在要刷新时给；失败给「重试」，原文进悬停（IR2-E-35）；下载中给字节进度。
+/// 状态行上的卡库：就绪时「立即刷新」只在要刷新时给；失败给「重试」，原文进悬停；下载中给字节进度。
 #[test]
 fn cards_row_actions_tip_and_download_progress() {
     let mut fx = Fx::healthy();
@@ -650,7 +650,7 @@ fn hero_reuses_row_fixes_and_adds_go_settings_only_when_registered() {
             (StatusActionKind::CopyLogConfig, "act.copyConfig", None),
         ]
     );
-    // 安装目录未找到：「手动指定」就是去设置页安装目录行——按目标去重，不再并排一颗同去处的「去设置」（IR2-E-16）
+    // 安装目录未找到：「手动指定」就是去设置页安装目录行——按目标去重，不再并排一颗同去处的「去设置」
     let mut fx = Fx::healthy();
     fx.hs.hs_path = None;
     let page = fx.page();
@@ -816,7 +816,7 @@ fn tip_of_row(row: &StatusPageRowVM) -> String {
     tip(row)
 }
 
-/// 侧车行的段位按 locale 拼（D2-10，`ui/rankText.ts`）：标准 / 狂野两档，传说写名次；读不出的不写。
+/// 侧车行的段位按 locale 拼：标准 / 狂野两档，传说写名次；读不出的不写。
 #[test]
 fn memory_reader_rank_detail_is_localized() {
     let mut fx = Fx::healthy();
@@ -880,7 +880,7 @@ fn rejected_hs_path_says_reason_and_offers_repick() {
     );
 }
 
-/// 真机验收 H-1（IR-D-07）：手填目录被拒、自动探测另找到了炉石——行上照写回落目录，但改 warn、说出被拒原因与
+/// 真机验收 H-1：手填目录被拒、自动探测另找到了炉石——行上照写回落目录，但改 warn、说出被拒原因与
 /// 「已改用自动探测」，给「重新选择」；结论条按待处理复述这一行（不是 err，不挂修复按钮）。改回自动探测后恢复绿勾。
 #[test]
 fn rejected_hs_path_with_auto_detect_fallback_warns() {
@@ -916,7 +916,7 @@ fn rejected_hs_path_with_auto_detect_fallback_warns() {
     assert!(row.actions.is_empty());
 }
 
-/// 首启旅程卡展开时（IR2-E-16），安装目录 / 日志配置 / 卡牌数据的错误不在结论条复述，只说「就绪 n / 5」。
+/// 首启旅程卡展开时，安装目录 / 日志配置 / 卡牌数据的错误不在结论条复述，只说「就绪 n / 5」。
 #[test]
 fn hero_defers_journey_rows_to_the_onboarding_card() {
     let mut fx = Fx::healthy();
@@ -950,7 +950,7 @@ fn hero_defers_journey_rows_to_the_onboarding_card() {
             Some("set-autolaunch")
         )]
     );
-    // 日志配置「需重启」：引导卡展开期间状态行不挂第二枚「我已重启」（IR2-G-11）
+    // 日志配置「需重启」：引导卡展开期间状态行不挂第二枚「我已重启」
     fx.hs.log_config_changed = Some(true);
     assert!(fx.row("st-logconfig").expect("恒在").actions.is_empty());
     fx.settings.onboarding_done = true;
@@ -961,7 +961,7 @@ fn hero_defers_journey_rows_to_the_onboarding_card() {
     );
 }
 
-/// 没有 err 时复述首条 warn（IR2-E-18），多条时带总数；组标题错误与待处理分开说。
+/// 没有 err 时复述首条 warn，多条时带总数；组标题错误与待处理分开说。
 #[test]
 fn pending_hero_and_group_texts() {
     let mut fx = Fx::healthy();
@@ -1257,7 +1257,7 @@ fn session_strip_wl_sub_and_bg_metrics() {
 }
 
 /// rendererSessionStrip「IR-H2-04：当天只打了战棋——首格 W-L 走空态，副行写『今日战棋 n 局』，三格照常」；
-/// 只打 Duo 时看 Duo 桶（IR-B-06）；一局没打仍是 0-0。
+/// 只打 Duo 时看 Duo 桶；一局没打仍是 0-0。
 #[test]
 fn session_strip_bg_only_and_duo_bucket() {
     let s = SessionRecapVM {
@@ -1303,7 +1303,7 @@ fn session_strip_bg_only_and_duo_bucket() {
     assert_eq!(render(&vm.sub), "session.gamesToday|n=0");
 }
 
-/// NEW-r10-panels-02（r13）：会话条三格的 `labelKey` 是不带占位的完整标签——「键 + 值」行统一形状里 `labelTemplate`
+/// 会话条三格的 `labelKey` 是不带占位的完整标签——「键 + 值」行统一形状里 `labelTemplate`
 /// 缺省（= 直接 `t(labelKey)`）的那一类（悬浮层两处短句行给 `true`，见 hm-core `deck_panel` / `bg::panel` 的同名守卫）；
 /// 两种语言、两个桶都锁住，免得哪天换成 `session.bgAvg` 一类短句而 hm-ui 照旧直接取词。
 #[test]
@@ -1447,7 +1447,7 @@ fn user_err_short_reasons() {
     assert_eq!(r("ENOENT"), "ENOENT");
 }
 
-/// 宿主错误原文去首尾空白按 JS `trim`（TS `raw.trim()`）：U+FEFF 照剥；U+0085 不是 JS 空白，留在短因与悬停原文里，
+/// 宿主错误原文去首尾空白按 JS `trim`：U+FEFF 照剥；U+0085 不是 JS 空白，留在短因与悬停原文里，
 /// 只有它的串也算有值。
 #[test]
 fn raw_error_text_trims_like_js() {
@@ -1508,7 +1508,7 @@ fn cn_fallback_err_variants() {
     assert_eq!(r("国服接口说了中文"), "国服接口说了中文");
 }
 
-/// `storeIssueText`（`app.ts`）的分支：损坏无备份 / 元素级损坏 / 归档读失败 / 非 UTF-8 / 不是合法 JSON / 配置文件读不了 /
+/// `storeIssueText` 的分支：损坏无备份 / 元素级损坏 / 归档读失败 / 非 UTF-8 / 不是合法 JSON / 配置文件读不了 /
 /// 恢复失败；存档行 err，数据类问题挂「打开备份目录」、配置文件类挂「打开数据目录」，两类都有时两个都挂，原文进悬停。
 #[test]
 fn store_issue_texts() {
@@ -1619,7 +1619,7 @@ fn store_issue_texts() {
     );
 }
 
-/// 战绩落库队列（T-02）：重试中 warn；永久失败 / spill 异常 err，spill 原因换短因、原文进悬停；动作打开数据目录。
+/// 战绩落库队列：重试中 warn；永久失败 / spill 异常 err，spill 原因换短因、原文进悬停；动作打开数据目录。
 #[test]
 fn pending_matches_row() {
     let mut fx = Fx::healthy();
@@ -1896,7 +1896,7 @@ fn http_overlay_row_starting_failed_running() {
     assert!(row.actions.is_empty());
 }
 
-/// 悬浮层开关 / 锁定行（F2-02）与预览按钮（IR2-G-12）。
+/// 悬浮层开关 / 锁定行与预览按钮。
 #[test]
 fn overlay_switch_row_and_preview_button() {
     let mut fx = Fx::healthy();
@@ -1928,7 +1928,7 @@ fn overlay_switch_row_and_preview_button() {
     assert_eq!(row.actions[0].kind, StatusActionKind::UnlockOverlay);
 }
 
-/// 「从备份恢复」toast（B4-08 / IR2-E-09）：成功 ok、延期常驻 warn（原因换短因）、失败 err。
+/// 「从备份恢复」toast：成功 ok、延期常驻 warn（原因换短因）、失败 err。
 #[test]
 fn restore_toast_variants() {
     let mut fx = Fx::healthy();
@@ -1966,7 +1966,7 @@ fn restore_toast_variants() {
     assert!(fx.page().restore_toast.is_none());
 }
 
-/// 侧车牌集帧计数（IR2-G-21）：只在专家模式露出，帧数降序（稳定），info。
+/// 侧车牌集帧计数：只在专家模式露出，帧数降序（稳定），info。
 #[test]
 fn memory_arena_frames_only_in_expert_mode() {
     let mut fx = Fx::healthy();
@@ -1997,7 +1997,7 @@ fn memory_arena_frames_only_in_expert_mode() {
     assert_eq!(row.tone, StatusTone::Info);
 }
 
-/// 页脚提示（IR2-G-21）：确认是独占全屏才露出；有边框 / 无边框窗口、模式不知道、没有窗口时都收起。
+/// 页脚提示：确认是独占全屏才露出；有边框 / 无边框窗口、模式不知道、没有窗口时都收起。
 #[test]
 fn footer_tip_follows_window_mode() {
     let mut fx = Fx::healthy();

@@ -1,4 +1,4 @@
-//! 卡图地址与磁盘缓存键的**唯一纯函数实现**（`src/shared/cardArt.ts`）。
+//! 卡图地址与磁盘缓存键的**唯一纯函数实现**。
 //!
 //! 主进程协议处理与渲染层共用：渲染层拿 `card-art://<key>.png`，主进程按键落盘到
 //! `<userData>/cards/art`，未命中时按 [`card_art_upstream_urls_with`] 依次回源。
@@ -160,7 +160,7 @@ pub fn card_art_file_name(key: &str) -> String {
 #[must_use]
 pub fn parse_card_art_key(pathname: &str) -> Option<NormalizedCardArt> {
     let trimmed = pathname.trim_start_matches('/');
-    // IR-G3-06：按字符边界取后缀——`get` 在下标不落在字符边界上时给 `None`（旧实现直接切片，
+    // 按字符边界取后缀——`get` 在下标不落在字符边界上时给 `None`（旧实现直接切片，
     // 非 ASCII 结尾的路径 panic）；拿到了说明 `cut` 就是边界，前半段同样安全
     let trimmed = match trimmed
         .len()
@@ -359,7 +359,7 @@ mod tests {
         assert!(parse_card_art_key("").is_none());
     }
 
-    /// IR-G3-06：`.png` 后缀按字节切片，末 4 字节不在字符边界上时 panic（`tile/中文` 共 11 字节，
+    /// `.png` 后缀按字节切片，末 4 字节不在字符边界上时 panic（`tile/中文` 共 11 字节，
     /// 下标 7 落在「中」内部）。协议处理器把百分号解码后的 UTF-8 原样交进来，webview 里任何代码
     /// 请求一个非 ASCII 的卡图地址都能触发。修后按非法路径返回 `None`（协议层回 400），不 panic。
     #[test]

@@ -1,4 +1,4 @@
-//! 独立面板窗路由（O-08）：`overlay.html?panel=deck|opp|bg|arena` → 本窗口是哪一块面板的独立窗。
+//! 独立面板窗路由：`overlay.html?panel=deck|opp|bg|arena` → 本窗口是哪一块面板的独立窗。
 //!
 //! `?panel=` 不进 `boot::Params`（boot.rs 归 A 组）；这里自己读 `location.search`。口径同 TS
 //! `new URLSearchParams(location.search).get('panel')` + `isSoloPanelName`：取第一个 `panel` 参数，只认白名单

@@ -1,22 +1,10 @@
-//! 受限 fetch 的注入接口（`archive/electron-ts:src/main/fetchSafe.ts` 的 Rust 侧收口）。
+//! 受限 fetch 的注入接口。
 //!
 //! > **分工（集成时定案）**：策略判据全在 [`crate::net::policy`]（纯函数），
 //! > 本文件只管注入面与传输。`reqwest-client` 特性提供的 `ReqwestHttpClient` 每次请求先把 [`HttpRequest`]
 //! > 投影成 [`FetchPolicy`]（[`HttpRequest::fetch_policy`]），头部合并、重定向判定与
 //! > 目标校验、重试判据、退避时长、尝试次数上限逐项调 `policy` 的函数，
 //! > 传输层不保留第二份同名逻辑。
-//!
-//! # TS → Rust 对应
-//!
-//! | TS（`archive/electron-ts:src/main/fetchSafe.ts`） | Rust |
-//! | --- | --- |
-//! | `fetchBytesLimited(url, { maxBytes, timeoutMs, userAgent, maxAttempts, retryBaseDelayMs, headers, redirectHosts })` | [`HttpClient::fetch_bytes_limited`] + [`HttpRequest`] |
-//! | `FetchPolicy.fetchFn`（测试注入） | 实现 [`HttpClient`] 的任意类型（`StubHttpClient` 即测试桩，`test-support` 打开） |
-//! | `HttpStatusError`（`HTTP <status>`） | [`HttpError::Status`]，`Display` 逐字保持 `HTTP <status>` |
-//! | `HEARTHMATE_USER_AGENT` | [`HEARTHMATE_USER_AGENT`] |
-//! | `readResponseBytesLimited` 的流式上限 | 实现方在读体阶段执行 [`HttpRequest::max_bytes`] |
-//! | `redirect: 'manual'` + 同主机白名单 + 5 跳 | [`RedirectPolicy`] |
-//! | `parseMaybeGzJson(buf, maxOutputLength)` | [`parse_maybe_gz_json`] |
 //!
 //! # 为什么是**阻塞**接口
 //!
@@ -42,7 +30,7 @@ pub use crate::net::policy::HttpError;
 /// 转自 [`crate::net::policy`]：常量只有一份。
 pub use crate::net::policy::HEARTHMATE_USER_AGENT;
 
-/// 最大重定向跳数（`fetchSafe.ts` 的 `MAX_REDIRECTS`）。转自 [`crate::net::policy`]。
+/// 最大重定向跳数。转自 [`crate::net::policy`]。
 pub use crate::net::policy::MAX_REDIRECTS;
 
 /// 重定向策略（`fetchSafe.ts`：`redirect: 'manual'` + 同主机 https 白名单 + 5 跳）。
@@ -68,7 +56,7 @@ impl RedirectPolicy {
     }
 }
 
-/// 请求方法。绝大多数数据源是 GET；国服官网卡牌浏览器的检索接口只收 POST JSON（F1-08 / WP-4F）。
+/// 请求方法。绝大多数数据源是 GET；国服官网卡牌浏览器的检索接口只收 POST JSON。
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
 pub enum HttpMethod {
     #[default]
@@ -139,7 +127,7 @@ impl HttpRequest {
         req
     }
 
-    /// 设置总尝试次数（TS 的 `maxAttempts`）。
+    /// 设置总尝试次数。
     #[must_use]
     pub fn with_attempts(mut self, attempts: u32, base_delay: Duration) -> Self {
         self.max_attempts = attempts;
@@ -147,7 +135,7 @@ impl HttpRequest {
         self
     }
 
-    /// 追加一个请求头（TS 的 `headers`）。
+    /// 追加一个请求头。
     #[must_use]
     pub fn with_header(mut self, name: impl Into<String>, value: impl Into<String>) -> Self {
         self.headers.push((name.into(), value.into()));
@@ -202,7 +190,7 @@ pub trait HttpClient: Send + Sync + std::fmt::Debug {
             .and_then(HttpResponse::into_bytes)
     }
 
-    /// 取原始字节（TS 的 `fetchBytesLimited`）。
+    /// 取原始字节。
     ///
     /// # Errors
     /// 同 [`HttpClient::fetch_bytes_limited_with_progress`]。
@@ -210,7 +198,7 @@ pub trait HttpClient: Send + Sync + std::fmt::Debug {
         self.fetch_bytes_limited_with_progress(req, &mut |_, _| {})
     }
 
-    /// 取 JSON（TS 的 `fetchJsonLimited`）。默认实现 = 取字节 + `serde_json` 解析。
+    /// 取 JSON。默认实现 = 取字节 + `serde_json` 解析。
     ///
     /// # Errors
     /// 传输失败同 [`HttpClient::fetch_bytes_limited`]；解析失败归到
@@ -268,7 +256,7 @@ pub enum GzJsonError {
     Json(#[from] serde_json::Error),
 }
 
-/// `.gz.json` 端点正文解码（`fetchSafe.ts` 的 `parseMaybeGzJson`，D-35）。
+/// `.gz.json` 端点正文解码。
 ///
 /// 先按明文解析（部分 CDN 已在传输层解压），失败再 gunzip。`max_output` 对应
 /// TS 的 `maxOutputLength`：解压产物超限即失败，不把 64 MB 的炸弹读进内存。
@@ -308,7 +296,7 @@ pub struct StubHttpClient {
     routes: std::sync::Mutex<indexmap::IndexMap<String, Result<HttpResponse, u16>>>,
     /// 逐 URL 的调用次数，供「单飞 / 不重复打网」类断言。
     calls: std::sync::Mutex<indexmap::IndexMap<String, usize>>,
-    /// 逐 URL 的最近一次请求（看方法、请求体、被改写后的超时，F1-08 / WP-4F）。
+    /// 逐 URL 的最近一次请求（看方法、请求体、被改写后的超时）。
     last: std::sync::Mutex<indexmap::IndexMap<String, HttpRequest>>,
 }
 
@@ -428,7 +416,7 @@ mod reqwest_client {
     //! 代理：[`ReqwestHttpClient::new`] 用 reqwest 默认（环境变量 `HTTP_PROXY` / `HTTPS_PROXY` / `NO_PROXY`，
     //! Windows 另读注册表固定代理）。生产客户端由 hm-app 按 [`policy::resolve_proxy_config`] 的结果构造后经
     //! [`ReqwestHttpClient::with_client`] 注入：手动代理 / 直连，以及 Windows「跟随系统」时按 WinHTTP 解析
-    //! PAC / WPAD 的逐地址代理回调（IR2-D-02，纯逻辑见 [`crate::net::system_proxy`]）。
+    //! PAC / WPAD 的逐地址代理回调（纯逻辑见 [`crate::net::system_proxy`]）。
 
     use super::{HttpClient, HttpError, HttpMethod, HttpRequest, HttpResponse, MAX_REDIRECTS};
     use crate::net::policy::{self, FetchPolicy};
@@ -897,7 +885,7 @@ mod reqwest_client {
 mod tests {
     use super::*;
 
-    /// IR2-B-02（C2-12 ⑥）：原先测的是只在测试里用的 `RedirectPolicy::allows_host` 副本；生产跟随
+    /// 原先测的是只在测试里用的 `RedirectPolicy::allows_host` 副本；生产跟随
     /// 重定向走 `HttpRequest::fetch_policy()` → [`crate::net::policy::redirect_target`]，这里直接打生产入口。
     #[test]
     fn redirect_policy_allows_same_host_case_insensitively() {
@@ -1079,7 +1067,7 @@ mod tests {
         assert_eq!(gunzip_limited(&gz, 8192).expect("ok").len(), 4096);
     }
 
-    /// F1-08 / WP-4F：POST JSON 的请求形态——方法、请求体、`Content-Type`、单次尝试；
+    /// POST JSON 的请求形态——方法、请求体、`Content-Type`、单次尝试；
     /// 测试桩记下最近一次请求，供「请求体里只有公开检索条件」类断言。
     #[test]
     fn post_json_request_carries_method_body_and_content_type() {

@@ -1,24 +1,9 @@
-//! 悬浮层阶段机（WASM 批 4 O-00，台账 `ir2/raw/C.md` §1.1）：本帧场景、卡组面板阶段标记、面板 / 贴屏部件
+//! 悬浮层阶段机：本帧场景、卡组面板阶段标记、面板 / 贴屏部件
 //! 显隐、场景默认展开集 → [`hm_contract::overlay::OverlayVM`]（`AppState.overlay`）。
 //!
 //! 契约形状在 `hm_contract::overlay`，这里全量重导出并给出唯一的判定入口 [`crate::overlay_vm::overlay_vm`]；宿主帧装配
 //! （`hm-app` 的 `compose_frame`）每帧调一次。TS 渲染层本波照旧自己判定（发布仍是 TS 悬浮层），WASM
-//! 悬浮层（批 4）读这里的结论。
-//!
-//! # TS → Rust 逐分支对照
-//!
-//! | TS | Rust |
-//! | --- | --- |
-//! | `overlay.ts` `applyDefaultBlockSets` 的场景三元式 | `overlay_scene` |
-//! | `overlay.ts` `applyDefaultBlockSets` 的 `matchKey` | `overlay_match_key` |
-//! | `panel.ts` `overlaySettling` | `overlay_settling` |
-//! | `panel.ts` `overlayPhase`（`overlay.ts` `applyPhase` 的入参拼法） | `overlay_phase`（全屏层 / 独立卡组窗两份入参） |
-//! | `panel.ts` `autoExpandKeys` | `auto_expand_keys`（含按族豁免；`prevPhase` 恒按 `''` 算，见「无帧间状态」） |
-//! | `panel.ts` `mulliganOfferCards(..).length` | `mulligan_offer_len` |
-//! | `panel.ts` `mulliganSectionVisible` | `mulligan_section_visible`（另加客户端牌桌门 [`crate::overlay_vm::ClientTable`]，UI-MULL-1） |
-//! | `panel.ts` `oppHandMarkersShouldShow`（全屏层，`soloPanel` 恒空） | `opp_hand_markers_should_show` |
-//! | `oppHandMarkers.ts` `buildMarkerChip`（门开着时的胶囊内容，O-07d） | [`hm_contract::overlay::OverlayVM::hand_markers`]（`crate::overlay_stage`） |
-//! | `overlay.ts` `panelsDetached`、`arena.ts` `renderArenaDraftPanel` 的 `drafting` 早退、`bg.ts` `deckPanelHiddenForBg` / `oppPanelHiddenForBg` / `bgPanelShouldShow`、`panel.ts` `secretsFallbackToDeck`、`overlay.ts` `boardBase` | [`crate::overlay_vm::overlay_vm`] 的 `panels` / `solo` 段 |
+//! 悬浮层读这里的结论。
 //!
 //! # 无帧间状态
 //!
@@ -43,7 +28,7 @@ use crate::types::{CardLiteVM, DeckVM, GameVM, HsVM, OppVM};
 pub struct OverlayFlags {
     pub overlay_enabled: bool,
     pub overlay_preview: bool,
-    /// 独立面板窗开着：全屏层不再画四块列表面板（TS `panelsDetached`）
+    /// 独立面板窗开着：全屏层不再画四块列表面板
     pub extra_windows: bool,
     /// `uiMode === 'expert'`
     pub expert: bool,
@@ -59,7 +44,7 @@ pub struct OverlayFlags {
     pub streamer_mode: bool,
 }
 
-/// 客户端牌桌是否已经出现（UI-MULL-1），由 LoadingScreen.log 推进：进入 GAMEPLAY 场景（`OnSceneLoaded() …
+/// 客户端牌桌是否已经出现，由 LoadingScreen.log 推进：进入 GAMEPLAY 场景（`OnSceneLoaded() …
 /// currMode=GAMEPLAY`）时还在加载画面，之后的 `LoadingScreen.OnFadeInComplete()` 才是牌桌淡入完成。BEGIN_MULLIGAN
 /// 在开局后约 0.15 秒就写入 Power.log，比淡入早数秒（真机 10-14 那局早约 8 秒），留牌舞台要等牌桌出现再贴。
 /// 写不出淡入行的客户端由宿主按超时把 [`ClientTable::Loading`] 当作淡入完成推进，本类型不读时钟。
@@ -191,7 +176,7 @@ pub fn overlay_vm(i: &OverlayInput<'_>) -> OverlayVM {
     .into_iter()
     .filter_map(OverlayFoldKey::from_key)
     .collect();
-    // 对手手牌标记层的胶囊内容（O-07d，`crate::overlay_stage`）：门开着才给；留牌舞台的评分要读 meta，
+    // 对手手牌标记层的胶囊内容（`crate::overlay_stage`）：门开着才给；留牌舞台的评分要读 meta，
     // 不在本帧对局态里，由宿主帧装配另叠（`mulligan` 这里恒空）
     let hand_markers = panels
         .opp_hand_markers
@@ -255,7 +240,7 @@ struct PhaseInput {
 }
 
 /// 卡组面板阶段标记（`panel.ts` `overlayPhase`，§6.13）：只在预览或独立卡组窗里设；竞技场选秀、结算画面
-/// （IR-F-04-r1）都不设（只承载 opp / bg / arena 的独立窗在契约里没有阶段字段）；局外 = waiting，局内无卡组 =
+/// 都不设（只承载 opp / bg / arena 的独立窗在契约里没有阶段字段）；局外 = waiting，局内无卡组 =
 /// nodeck（战棋局不进：卡组面板整块隐藏，「未检测到卡组」不是战棋的事）。
 fn overlay_phase(o: &PhaseInput) -> Option<OverlayPhase> {
     if !o.previewable || o.drafting || o.settling {
@@ -337,7 +322,7 @@ fn mulligan_offer_len(hand: &[CardLiteVM]) -> usize {
     }
 }
 
-/// 留牌贴牌舞台（`panel.ts` `mulliganSectionVisible`）：BEGIN_MULLIGAN 之后贴、已离开换牌（含重连的
+/// 留牌贴牌舞台：BEGIN_MULLIGAN 之后贴、已离开换牌（含重连的
 /// `Some(false)`）必收；尚未收到 STEP 事件时仍按 `turn ≤ 1` 的调度手牌窗口贴，避免画面上有牌、层上空白。
 /// 牌桌还没出现（[`ClientTable::Loading`] / [`ClientTable::Elsewhere`]）时一律不贴；没有场景信息
 /// （[`ClientTable::Unknown`]）时不拦。
@@ -364,7 +349,7 @@ struct HandMarkersInput {
     hand_len: usize,
 }
 
-/// 对手手牌标记层（`panel.ts` `oppHandMarkersShouldShow`）：五个条件缺一不可；独立面板窗永远不出
+/// 对手手牌标记层：五个条件缺一不可；独立面板窗永远不出
 /// （本函数只给全屏层用）。普通 / 专家两档都出（ROADMAP U2「对手手牌是对局事实类」）。
 fn opp_hand_markers_should_show(o: &HandMarkersInput) -> bool {
     o.overlay_enabled && o.show_opp_hand_markers && o.in_game && !o.battlegrounds && o.hand_len > 0
@@ -375,7 +360,7 @@ mod tests {
     use super::*;
     use crate::types::{ArenaOfferVM, CardVM, OppHandCardVM};
 
-    /* ───────── 平移 TS `overlayCounters.test.ts`：autoExpandKeys（WP-4b #10 / #11） ───────── */
+    /* ───────── 平移 TS `overlayCounters.test.ts`：autoExpandKeys ───────── */
 
     const FOLD_KEYS: [&str; 6] = ["secrets", "fxMine", "fxOpp", "poMine", "poOpp", "spare"];
     /// 跨局重置后调用方预先登记的族（备牌只由用户说了算）
@@ -527,7 +512,7 @@ mod tests {
         }
     }
 
-    /// UI-MULL-1：LoadingScreen.log 的场景切换与淡入推进牌桌状态（顺序取自真机日志
+    /// LoadingScreen.log 的场景切换与淡入推进牌桌状态（顺序取自真机日志
     /// `docs/acceptance/wave-b-2026-10-14/hs/LoadingScreen.log.redacted.log` 49–211 行）。
     #[test]
     fn client_table_follows_loading_screen() {
@@ -556,7 +541,7 @@ mod tests {
         assert_eq!(ClientTable::from_scene("GAMEPLAY"), ClientTable::Loading);
     }
 
-    /// UI-MULL-1：BEGIN_MULLIGAN 已到但牌桌未淡入不贴、淡入后贴、离开调度收起；重连（`Some(false)`）在牌桌就绪后
+    /// BEGIN_MULLIGAN 已到但牌桌未淡入不贴、淡入后贴、离开调度收起；重连（`Some(false)`）在牌桌就绪后
     /// 也不贴。
     #[test]
     fn mulligan_stage_waits_for_the_table_fade_in() {
@@ -678,7 +663,7 @@ mod tests {
         assert_eq!(overlay_match_key(&GameVM::default()), "0|0");
     }
 
-    /// IR-F-04-r1：结算画面 = 局外 + 胜负已出 + 炉石仍在 GAMEPLAY；回到主界面 / 对局中 / 无结果都不是。
+    /// 结算画面 = 局外 + 胜负已出 + 炉石仍在 GAMEPLAY；回到主界面 / 对局中 / 无结果都不是。
     #[test]
     fn settling_needs_result_and_gameplay_scene() {
         assert!(overlay_settling(false, Some("WON"), Some("GAMEPLAY")));
@@ -841,7 +826,7 @@ mod tests {
         assert_eq!(vm.phase, None);
     }
 
-    /// `overlaySoloSettleDom`（IR-F-04-r1）：独立卡组窗对局中不挂标记；结算画面（局外、胜负已出、仍在 GAMEPLAY）
+    /// `overlaySoloSettleDom`：独立卡组窗对局中不挂标记；结算画面（局外、胜负已出、仍在 GAMEPLAY）
     /// 不挂、`settling` 为真；回到主界面才进 waiting。
     #[test]
     fn solo_deck_window_keeps_result_while_settling() {
@@ -1001,7 +986,7 @@ mod tests {
         assert_eq!(f.vm().scene, OverlayScene::Mine);
     }
 
-    /// O-07d：标记层的胶囊内容跟着 `panels.oppHandMarkers` 的门走（门关着不给），逐张与 `opp.hand` 同下标；
+    /// 标记层的胶囊内容跟着 `panels.oppHandMarkers` 的门走（门关着不给），逐张与 `opp.hand` 同下标；
     /// 留牌舞台的评分要读 meta，VM 里恒空（宿主帧装配另叠）。
     #[test]
     fn hand_markers_follow_the_layer_gate() {

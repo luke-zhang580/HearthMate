@@ -96,7 +96,7 @@ pub(super) struct ListModel {
     pub body: ListBody,
 }
 
-/// 稀有度白名单（TS `cardRow.ts` 的 `RARITY_CLASS`）：未知值不拼 class。
+/// 稀有度白名单：未知值不拼 class。
 const RARITIES: [&str; 5] = ["FREE", "COMMON", "RARE", "EPIC", "LEGENDARY"];
 
 /// `.gem` 的 class（TS `'gem' + rarityClass(rarity)`；这里的行不传品质与费用变化）。
@@ -224,7 +224,7 @@ fn redraft_section(
     }
 }
 
-/// 本帧 `hs` 里三选一候选卡表的投影（R-6：列表只订阅它，`hs` 其余字段变化不重算整张 [`ListModel`]）。
+/// 本帧 `hs` 里三选一候选卡表的投影（列表只订阅它，`hs` 其余字段变化不重算整张 [`ListModel`]）。
 fn offer_cards_of(hs: Option<&HsVM>) -> Vec<ArenaOfferCard> {
     hs.and_then(|h| h.arena_offer.as_ref())
         .map(|o| o.cards.clone())
@@ -337,7 +337,7 @@ fn row_view(r: ListRow) -> impl IntoView {
     )
 }
 
-/// 重抽参考分节（TS `appendArenaRedraftSection`）。
+/// 重抽参考分节。
 fn section_view(s: RedraftSection) -> impl IntoView {
     let RedraftSection {
         title,
@@ -400,7 +400,7 @@ pub(super) fn list_root() -> impl IntoView {
     let panel_ref = NodeRef::<leptos::html::Div>::new();
     bind_panel(PanelName::Arena, panel_ref, false);
 
-    // 只投影两张卡表（R-6）：`hs` 其余字段（内存读卡心跳等）变化时投影等值不通知，不重算整张 ListModel。
+    // 只投影两张卡表：`hs` 其余字段（内存读卡心跳等）变化时投影等值不通知，不重算整张 ListModel。
     // 只在 `model` 读到时才算（全屏层与别的独立窗里 `model` 不读它们）
     let offer_cards = Memo::new(move |_| frame.hs.with(|hs| offer_cards_of(hs.as_ref())));
     let redraft_cards = Memo::new(move |_| frame.hs.with(|hs| redraft_cards_of(hs.as_ref())));
@@ -765,7 +765,7 @@ mod tests {
         );
     }
 
-    /// R-6：列表只订阅 `hs` 里两张卡表的投影——`hs` 其余字段（这里拿 `scene` 代表心跳类字段；`appVersion` 不在悬浮层投影里）变了投影等值，
+    /// 列表只订阅 `hs` 里两张卡表的投影——`hs` 其余字段（这里拿 `scene` 代表心跳类字段；`appVersion` 不在悬浮层投影里）变了投影等值，
     /// Memo 不通知、不重算整张 ListModel；卡表本身变了投影跟着变。缺 `hs` / 缺卡表时为空表。
     #[test]
     fn hs_projections_only_follow_the_two_card_lists() {

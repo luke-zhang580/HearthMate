@@ -1,4 +1,4 @@
-//! 主窗壳视图（M-00）：`#app`（侧栏 + 内容区：横幅栈 + 当前页）+ `#app` 之后的全局宿主节点
+//! 主窗壳视图：`#app`（侧栏 + 内容区：横幅栈 + 当前页）+ `#app` 之后的全局宿主节点
 //! （卡牌大图 / toast / tooltip / 说明框 / 确认框）。页面组件按当前路由挂载，页内状态在各模块保留。
 //!
 //! 行为对照 `app.ts`：
@@ -12,7 +12,7 @@
 //!   `main-hidden-to-tray` → 一次性常驻提示；
 //! - `<html lang>` 与 `document.title` 随语言。
 //!
-//! 侧栏健康胶囊 / 就绪进度、「关于」对话框、恢复通知 toast 随状态页（批 2，w2-ui-status）接上：胶囊与就绪进度由
+//! 侧栏健康胶囊 / 就绪进度、「关于」对话框、恢复通知 toast 随状态页接上：胶囊与就绪进度由
 //! `pages::status_page::sidebar_status` 渲染（读 `StatusVM.health` / `.onboarding`），版本号与更新横幅「查看」打开
 //! `pages::status_page::open_about`。
 //!
@@ -47,7 +47,7 @@ use crate::state::{self, StateSignal};
 use crate::value_de::Fields;
 
 /// 导航显隐的输入：模式（整帧里只取这一位，Memo 挡住每帧的无关变化；首帧前为 `None`）+ 会话内只升不降的
-/// 两面旗（TS `arenaTabSeen` / `decklibNamed`）。
+/// 两面旗。
 #[derive(Clone, Copy)]
 struct NavFlags {
     expert: Memo<Option<bool>>,
@@ -72,7 +72,7 @@ impl NavFlags {
     }
 
     /// 某页现在该不该出现在侧栏（订阅模式与两面旗）。首帧前六项全露（TS `syncNavVisibility` 在 `!state` 时不动
-    /// DOM，index.html 静态六项全显；NEW-hmui-b1-06）。
+    /// DOM，index.html 静态六项全显）。
     fn visible(self, tab: Tab) -> bool {
         nav_tab_shown(
             tab,
@@ -86,7 +86,7 @@ impl NavFlags {
 thread_local! {
     /// 页面组件卸载后仍保留各页滚动位置；深链在恢复位置后另行定位。
     static SCROLL_POSITIONS: RefCell<HashMap<Tab, i32>> = RefCell::new(HashMap::new());
-    /// 下一次页签同步后把焦点落到新页 h1（只有导航点击要，UI-10）
+    /// 下一次页签同步后把焦点落到新页 h1（只有导航点击要）
     static FOCUS_ON_SYNC: Cell<bool> = const { Cell::new(false) };
     /// 下一次页签同步后要高亮的深链锚点
     static PENDING_ANCHOR: RefCell<Option<String>> = const { RefCell::new(None) };
@@ -115,7 +115,7 @@ pub(crate) fn activate(ctx: AppCtx, tab: Tab) {
 /// 深链（TS `ui/deepLink.ts` 的 `deepLink(tab, anchor)`）：切页（收起悬停大图），页签上屏后滚到锚点并高亮
 /// 1.2 s（`sync_active_section` → `highlight_anchor`）。`anchor` 缺省时用该页的默认锚点（组卡器区块）。
 ///
-/// 经 `crate::app::deep_link` 对页面开放（r10-gaps-b）：`pages::go_settings`（设置行深链）、「关于」的「反馈」
+/// 经 `crate::app::deep_link` 对页面开放：`pages::go_settings`（设置行深链）、「关于」的「反馈」
 /// 都走这一个入口；同页再点也会重新高亮（页签信号每次 `set` 都通知）。
 pub(crate) fn deep_link(ctx: AppCtx, tab: Tab, anchor: Option<String>) {
     let anchor = anchor.or_else(|| tab.anchor().map(str::to_owned));
@@ -144,7 +144,7 @@ fn scroll_into_view(el: &web_sys::Element, block: &str, smooth: bool) {
     let _scrolled = bridge::call_js_method(el.as_ref(), "scrollIntoView", &args);
 }
 
-/// 滚到锚点并高亮（TS `highlightAnchor`）：命中宿主取最近的 `.setting-row / .kv / .fold / .card`。
+/// 滚到锚点并高亮：命中宿主取最近的 `.setting-row / .kv / .fold / .card`。
 fn highlight_anchor(anchor: &str) {
     let Some(el) = document().and_then(|d| d.get_element_by_id(anchor)) else {
         return;
@@ -207,7 +207,7 @@ fn save_failed(dict: &I18n) -> String {
     dict.text_or("settings.saveFailed", "Failed to save setting")
 }
 
-/// 写一个设置键（TS `writeSetting`）：失败给 err toast（日志由 [`crate::pages::send_settings`] 落）。
+/// 写一个设置键：失败给 err toast（日志由 [`crate::pages::send_settings`] 落）。
 fn write_setting(tr: Tr, key: &str, value: serde_json::Value) {
     let mut patch = serde_json::Map::new();
     patch.insert(key.to_owned(), value);
@@ -233,7 +233,7 @@ fn toast_kind(kind: &str) -> ToastKind {
     }
 }
 
-/// 关窗被拦成「藏进托盘」（IR2-G-13）：第一次给一条常驻提示（TS `maybeShowTrayHint`）。
+/// 关窗被拦成「藏进托盘」：第一次给一条常驻提示。
 fn maybe_show_tray_hint(ctx: AppCtx) {
     if TRAY_HINT_SHOWN.replace(true) {
         return;
@@ -316,7 +316,7 @@ fn bind_host_events(ctx: AppCtx, clip: RwSignal<Option<ClipBanner>>) {
             deep_link(ctx, tab, p.anchor);
         }),
         // 悬浮层的次要提示统一落到主窗 toast（§6.1 工具 3）；锁定后工具条整体隐藏，锁定 toast 必须自带
-        // 「解锁」（F2-02）
+        // 「解锁」
         bridge::listen_event_with(events::OVERLAY_NOTIFY, overlay_notify_payload, move |n| {
             let dict = ctx.tr.now();
             let kind = toast_kind(&n.kind);
@@ -408,7 +408,7 @@ fn sidebar(
             let banner = document().and_then(|d| d.get_element_by_id("update-banner"));
             if let Some(banner) = banner {
                 // TS `banner.focus({ preventScroll: true })`：聚焦不跳滚，滚动只交给下面那次平滑的 nearest
-                // （LOG-r13 §6.3 P3；此前裸 `focus()` 先瞬跳一次再平滑滚）
+                // （此前裸 `focus()` 先瞬跳一次再平滑滚）
                 let _focused = feedback::focus_quietly(&banner);
                 scroll_into_view(&banner, "nearest", true);
             }
@@ -440,7 +440,7 @@ fn sidebar(
             {crate::pages::status_page::sidebar_status(ctx)}
             <div id="sidebar-footer">
                 <span class="version-wrap">
-                    // 点版本号打开「关于」（F2-14）
+                    // 点版本号打开「关于」
                     <button
                         type="button"
                         id="version"
@@ -482,7 +482,7 @@ fn sidebar(
 
 /* ───────────────────────── 横幅栈 ───────────────────────── */
 
-/// 致命错误横幅（R-02）：静态节点，同 `index.html`。显隐、文案与「关闭」都由 [`crate::fatal`] 直接写 DOM
+/// 致命错误横幅：静态节点，同 `index.html`。显隐、文案与「关闭」都由 [`crate::fatal`] 直接写 DOM
 /// （同 TS `shared/fatal.ts` 管 `index.html` 的静态横幅）——panic 之后响应式系统已停，横幅不能靠信号驱动。
 fn fatal_banner(tr: Tr) -> impl IntoView {
     view! {
@@ -522,7 +522,6 @@ fn clipboard_banner(
         busy.set(true);
         leptos::task::spawn_local(async move {
             // 与卡组页导入框同一套反馈（toast + 卡组页行内提示 `#import-msg`）；成功收横幅，失败横幅就地改成原因
-            // （TS `#clipboard-import`）
             let res = crate::pages::deck::import_as_current(tr, code).await;
             busy.set(false);
             match res {
@@ -604,7 +603,7 @@ fn update_banner(
                 <use href="#i-info-f"></use>
             </svg>
             <span class="txt" id="update-banner-text">{text}</span>
-            // 打开的是应用内「关于」（IR-E-19）
+            // 打开的是应用内「关于」
             <button
                 type="button"
                 id="btn-update-view"
@@ -640,7 +639,7 @@ fn update_banner(
 /// `sample_lang` = 无宿主时读哪份字典。
 #[component]
 pub fn MainApp(has_host: bool, sample_lang: String) -> impl IntoView {
-    // 首帧前用启动字典：壳上常驻几处使用当前英文页面名称，其余空着，不闪原始键名（NEW-hmui-b1-06）
+    // 首帧前用启动字典：壳上常驻几处使用当前英文页面名称，其余空着，不闪原始键名
     let tr = Tr::boot();
     let state: StateSignal = RwSignal::new(None);
     let tab = RwSignal::new(Tab::Status);
@@ -714,7 +713,7 @@ pub fn MainApp(has_host: bool, sample_lang: String) -> impl IntoView {
         request_animation_frame(move || sync_active_section(current));
     });
 
-    // `<html lang>` 与窗口标题随语言（TS applyI18n）
+    // `<html lang>` 与窗口标题随语言
     let lang = Memo::new(move |_| state.with(|s| s.as_ref().map(|s| s.lang.clone())));
     Effect::new(move |_| {
         let Some(lang) = lang.get() else {

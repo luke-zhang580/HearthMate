@@ -1,9 +1,8 @@
-//! 战绩摘要的展示投影（WASM 重写批 1，台账 `ir2/raw/C.md` §4.3「前端不重算宿主口径」）。
+//! 战绩摘要的展示投影。
 //!
 //! 摘要（[`super::MatchStore::summary`] / [`super::MatchStore::deck_stats`]）只给原始的胜负桶；
-//! 这些桶怎么排、胜率怎么取整、条是什么色阶、分享图画哪几行，此前都在渲染层现算
-//! （`appMatches/charts.ts` 的 `renderBarSummary`、`appMatches/share.ts`、`shared/matchInsights.ts` 的
-//! `bgPlaceHeadline`）。WASM 渲染层只绑定 VM，于是按同一口径在这里算好：
+//! 这些桶怎么排、胜率怎么取整、条是什么色阶、分享图画哪几行，此前都在渲染层现算。
+//! WASM 渲染层只绑定 VM，于是按同一口径在这里算好：
 //!
 //! | TS | Rust |
 //! | --- | --- |
@@ -11,7 +10,7 @@
 //! | `bgPlaceHeadline` | [`bg_place_headline`] |
 //! | `buildShareImageDataUrl` / `drawBgLowerHalf` 画的数字 | [`match_share_card`] |
 //!
-//! WASM 批 2（M-06：摘要为唯一口径）再把战绩页里仍在前端现算的数值挪过来，同样只附在回包上：
+//! WASM 批 2（摘要为唯一口径）再把战绩页里仍在前端现算的数值挪过来，同样只附在回包上：
 //!
 //! | TS | Rust |
 //! | --- | --- |
@@ -138,7 +137,7 @@ fn percent_of(part: i64, whole: i64) -> i64 {
     ((part as f64 / whole as f64) * 100.0).round() as i64
 }
 
-/// 战棋名次指标（TS `bgPlaceHeadline`）：单人桶有名次时取单人（前四率），否则 Duo 桶（前二率）；
+/// 战棋名次指标：单人桶有名次时取单人（前四率），否则 Duo 桶（前二率）；
 /// 两桶都没有名次时 `None`。
 #[must_use]
 pub fn bg_place_headline(
@@ -169,8 +168,8 @@ pub fn bg_place_headline(
 
 /// 分享图要画的数字（TS `appMatches/share.ts`：`buildShareImageDataUrl` + `drawBgLowerHalf`）。
 ///
-/// - 胜率、分职业、月度趋势只算非战棋局（摘要同口径，IR-H2-04）；
-/// - 只有战棋局（非战棋 0 局、战棋有局，IR2-E-22）时下半幅换成战棋：英雄栏取 `bgHead.duo` 对应的桶
+/// - 胜率、分职业、月度趋势只算非战棋局（摘要同口径）；
+/// - 只有战棋局（非战棋 0 局、战棋有局）时下半幅换成战棋：英雄栏取 `bgHead.duo` 对应的桶
 ///   （没有名次指标时取单人桶），按局数取前 5、只算有名次的英雄；名次墙单人 8 档 / Duo 4 档；
 /// - 月份按键升序取最近 8 个（键是 `YYYY-MM`，字典序即时间序）。
 #[must_use]
@@ -243,13 +242,13 @@ pub fn match_share_card(summary: &MatchSummary) -> MatchShareCardVM {
     }
 }
 
-/* ─────────────── WASM 批 2：逐局序列与图表数值（`get-match-summary` 回包附上） ─────────────── */
+/* ─────────────── 逐局序列与图表数值（`get-match-summary` 回包附上） ─────────────── */
 
 /// 逐局折线（段位 / MMR）一条最多下发多少个点：与活动集上限同值——TS 版只画渲染层已加载的记录，
 /// 缓存上限同为 2000；「含归档」范围可以远超它，更早的点只报数（`omitted`）不下发。
 pub const SERIES_MAX_POINTS: usize = MATCH_ACTIVE_RECORDS_MAX;
 
-/// 这条记录的段位能不能进段位折线（TS `appMatches/charts.ts` 的 `rankPointEligible`，IR2-I-02）：
+/// 这条记录的段位能不能进段位折线：
 /// 只认天梯（`GT_RANKED`）的标准 / 狂野局；缺赛制的旧记录判不出档，照旧保留。
 fn rank_point_eligible(record: &MatchRecord) -> bool {
     record.rank.is_some()
@@ -367,8 +366,8 @@ fn rating_curve(mut all: Vec<MatchRatingPointVM>) -> MatchRatingCurveVM {
     }
 }
 
-/// 战棋 MMR 曲线（TS `src/shared/matchInsights.ts` 的 `bgRatingSeries`）：战棋局按 Duo / 单人分两条
-/// （B3-11，两套分不画在一条线上）；没读到分（缺省 / ≤ 0）的局跳过。
+/// 战棋 MMR 曲线：战棋局按 Duo / 单人分两条
+/// （两套分不画在一条线上）；没读到分（缺省 / ≤ 0）的局跳过。
 fn match_bg_rating_series(records: &[&MatchRecord]) -> MatchBgRatingSeriesVM {
     let mut solo: Vec<MatchRatingPointVM> = Vec::new();
     let mut duo: Vec<MatchRatingPointVM> = Vec::new();
@@ -396,7 +395,7 @@ fn match_bg_rating_series(records: &[&MatchRecord]) -> MatchBgRatingSeriesVM {
     }
 }
 
-/// 趋势图纵轴刻度（TS `trendTicks`，UI-12）：纵轴是场次，中间刻度写 `round(max / 2)` 并按真实比例定位；
+/// 趋势图纵轴刻度：纵轴是场次，中间刻度写 `round(max / 2)` 并按真实比例定位；
 /// 中值与两端重合（max 太小）时省掉。
 fn trend_ticks(max_n: i64) -> Vec<TrendTickVM> {
     let max = max_n.max(1);
@@ -418,7 +417,7 @@ fn trend_ticks(max_n: i64) -> Vec<TrendTickVM> {
     ticks
 }
 
-/// 月度趋势图（TS `renderMatchTrend`）：月份升序；纵轴上限 = 最多那个月的场次（至少 1）；柱高
+/// 月度趋势图：月份升序；纵轴上限 = 最多那个月的场次（至少 1）；柱高
 /// `max(6, round(total / max × 100))`%；与上一根柱不同年时标签补「'YY」。
 fn match_month_trend(months: &IndexMap<String, MatchSummaryBucket>) -> MatchMonthTrendVM {
     let mut keys: Vec<&String> = months.keys().collect();
@@ -454,7 +453,7 @@ fn match_month_trend(months: &IndexMap<String, MatchSummaryBucket>) -> MatchMont
     }
 }
 
-/// 一组筛选选项并上当前选中值（TS `src/shared/matches.ts` 的 `facetOptions`，R-05）：选中值不在全集里时
+/// 一组筛选选项并上当前选中值：选中值不在全集里时
 /// 补进去再排序，否则原样（全集已排好序）。
 fn with_selected(base: &[String], keep: Option<&str>) -> Vec<String> {
     let mut out = base.to_vec();
@@ -493,7 +492,7 @@ fn match_filter_options(
     }
 }
 
-/// 一个战棋桶的最佳名次（TS `matchInsights.ts` 的 `bgBestPlace`，IR2-E-23）：名次墙（索引 0 = 第 1 名）
+/// 一个战棋桶的最佳名次：名次墙（索引 0 = 第 1 名）
 /// 里第一个非零档；没有名次墙时有第一名记 1，否则判不出。
 fn bg_best_place(bucket: &MatchSummaryBg) -> Option<i64> {
     if bucket.places.is_empty() {
@@ -506,7 +505,7 @@ fn bg_best_place(bucket: &MatchSummaryBg) -> Option<i64> {
         .map(|at| at as i64 + 1)
 }
 
-/// 只有战棋局时顶部的战棋四格（TS `renderBgOnlyMetrics`，IR2-E-23）：单人桶有局看单人，否则看 Duo 桶；
+/// 只有战棋局时顶部的战棋四格：单人桶有局看单人，否则看 Duo 桶；
 /// 所选桶没有局时 `None`（整行收起）。调用方负责「非战棋 0 局」的前提。
 fn bg_only_metrics(
     solo: &MatchSummaryBg,
@@ -653,7 +652,7 @@ mod tests {
         assert_eq!((h.avg, h.rate, h.n, h.duo), (2.25, 75, 4, true));
         assert_eq!(h.avg_tone, PlaceTone::Good);
         assert!(bg_place_headline(Some(&none), None).is_none());
-        // r10：指标卡④ 的形状通道随名次指标下发（TS `placeShape`：4.2 中、5.25 差）
+        // 指标卡④ 的形状通道随名次指标下发（TS `placeShape`：4.2 中、5.25 差）
         let mid = bg(5, 5, 21, 2, None);
         assert_eq!(
             bg_place_headline(Some(&mid), None).map(|h| h.avg_tone),
@@ -760,7 +759,7 @@ mod tests {
         );
     }
 
-    /// 只有战棋局（IR2-E-22）：下半幅换成英雄栏与名次墙；Duo 桶的名次指标 → 前二率、4 档、胜线 2。
+    /// 只有战棋局：下半幅换成英雄栏与名次墙；Duo 桶的名次指标 → 前二率、4 档、胜线 2。
     #[test]
     fn share_card_bg_only_lower_half() {
         let hero =
@@ -843,7 +842,7 @@ mod tests {
         assert_eq!(card.bg_games, 6);
     }
 
-    /* ───────────── WASM 批 2：段位折线 / MMR 曲线 / 月度趋势 / 筛选选项 / 战棋四格 ───────────── */
+    /* ───────────── 段位折线 / MMR 曲线 / 月度趋势 / 筛选选项 / 战棋四格 ───────────── */
 
     const T0: i64 = 1_750_000_000_000;
 
@@ -1392,7 +1391,7 @@ pub struct MatchLite {
     pub deck_fingerprint: Option<String>,
     pub opp_name: Option<String>,
     pub result: String,
-    /// 对局类型（IR2-I-01）：战棋 / 佣兵的旧记录可能带着上一局构筑的卡组码，
+    /// 对局类型：战棋 / 佣兵的旧记录可能带着上一局构筑的卡组码，
     /// 卡组战绩读时按它排除；战棋「前四记 WON」也不进重逢战绩。
     pub game_type: Option<String>,
     /// 这局计入战绩页留牌统计（`insights::counts_for_mulligan_stats`，第十四轮 D26）

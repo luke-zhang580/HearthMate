@@ -1,4 +1,4 @@
-//! 「从备份恢复」的两段式换入（CR-44）。
+//! 「从备份恢复」的两段式换入。
 //!
 //! # 为什么不能直接覆盖
 //!
@@ -17,19 +17,19 @@
 //!
 //! - 换入中途任何一步失败（改名已带 10 / 40 / 160 ms 退避重试）：按逆序撤销（暂存文件挪回
 //!   暂存目录、原文件挪回原位），userData 回到恢复前的样子；**暂存与标记保留**、记下次数与原因，
-//!   下次启动再试，连续 [`RESTORE_MAX_ATTEMPTS`] 次失败才丢弃（B4-08：杀软占用一次就撤单，
+//!   下次启动再试，连续 [`RESTORE_MAX_ATTEMPTS`] 次失败才丢弃（杀软占用一次就撤单，
 //!   用户看到「即将重启以完成恢复」却还是旧数据）；
 //! - 换入中途进程被杀：标记停在 `swapping` 阶段，下次启动先按同一套撤销规则回到换入前，
 //!   再重新换入。撤销只依赖「文件在哪个目录」这一事实，不依赖内存状态：
 //!   暂存目录里缺了某个文件 ⇔ 它已经被改名进 userData。
 //! - 成功后被替换 / 挪走的原文件发布成标准备份包 `backups/hearthmate-backup-<stamp>-pre-restore/`
-//!   （IR-C-02：「从备份恢复」列得出、不会被下一次恢复删掉）。换入延期（B4-08）的那次会话照常在
+//!   （「从备份恢复」列得出、不会被下一次恢复删掉）。换入延期（B4-08）的那次会话照常在
 //!   旧数据上读写，这些改动下次换入时就进这个包，而不是只留在 `.restore-previous/`（只留一代，下一次
 //!   恢复先删）。发布失败才退回旧口径 `.restore-previous/`；旧口径目录被替换前同样先尝试落包。
-//! - 安置原文件绝不靠删除了事（NET-02 / NET-08）：上一次没安置完的 `.restore-rollback/` 落包失败时改名成
+//! - 安置原文件绝不靠删除了事：上一次没安置完的 `.restore-rollback/` 落包失败时改名成
 //!   `.restore-rollback-<ms>` 留在 userData，连改名也失败就延期换入；已落包、只是删不掉的目录在同级留
-//!   `<目录>.published` 标记，每次启动先重试删除，不会再发布成一份重复的包。落包时链接一律跳过（NET-04）。
-//! - 目录一律经 `backup::remove_dir_via_tomb` 删除（NET-10）。每次启动先补删两处（userData 与 `backups/`）的
+//!   `<目录>.published` 标记，每次启动先重试删除，不会再发布成一份重复的包。落包时链接一律跳过。
+//! - 目录一律经 `backup::remove_dir_via_tomb` 删除。每次启动先补删两处（userData 与 `backups/`）的
 //!   删除残留与超龄的备份暂存目录；没有待换入标记时，超龄的暂存槽与预览目录也都是残留，一并补删。
 //!
 //! # 伴生文件
@@ -39,7 +39,7 @@
 //! 刚恢复的快照——所以一并挪进回滚目录（`displaced`）。
 //!
 //! 整树资源（[`BACKUP_USER_DATA_TREES`]：`skins` 皮肤底图与命名预设、`replays` 逐回合回放片段）
-//! 同样暂存、整树换入、失败按同一套规则撤销（IR-C-11）：以前只换白名单文件，`settings.json` 回来了、
+//! 同样暂存、整树换入、失败按同一套规则撤销：以前只换白名单文件，`settings.json` 回来了、
 //! 它指向的 `skins/<槽>/` 底图却没回来；回放片段不进包时战绩回来了、回放全是 `notFound`（审阅 A03）。
 //! 备份里有这棵树就整树换入，**空目录也算**（备份那一刻确实没有回放：换入空目录，现存的进恢复前备份包）；
 //! 备份里根本没有这个目录时现存的原样保留（不带回放的备份没有 `replays/`：现存片段按 `sourceKey` 索引、
@@ -48,7 +48,7 @@
 //! 战绩的待重投队列 `pending-matches.json` 同理（审阅 A02）：它是恢复前那一代战绩的待写记录，
 //! 启动重投会把它们写进刚恢复的另一代战绩；备份里有快照却没有它时一并挪走（随恢复前备份包留底）。
 //!
-//! 战绩归档同理（B4-04）：备份里有 `matches.json` 却没有 `matches.archive.jsonl`（备份时还没滚动过）
+//! 战绩归档同理：备份里有 `matches.json` 却没有 `matches.archive.jsonl`（备份时还没滚动过）
 //! 时，现存归档里的记录在备份快照里多半仍在活动集——留着就是同一局两份，
 //! 之后每次滚动还会再归档一遍。归档索引 `matches.archive.index.json` 不进备份白名单，
 //! 快照或归档被恢复时一律挪走（指纹是字节数，恢复后的归档碰巧同样大小就会命中旧索引）。
@@ -86,13 +86,13 @@ pub const RESTORE_PREVIOUS_DIR: &str = ".restore-previous";
 pub const RESTORE_MARKER_FILE: &str = ".restore-pending.json";
 /// 标记格式版本。
 pub const RESTORE_MARKER_VERSION: u32 = 2;
-/// 同一份暂存最多换入几次（失败即撤销、下次启动再试，到上限才丢弃，B4-08）。
+/// 同一份暂存最多换入几次（失败即撤销、下次启动再试，到上限才丢弃）。
 pub const RESTORE_MAX_ATTEMPTS: u32 = 3;
-/// 换入前的原文件发布成的备份包目录名后缀（IR-C-02）：`hearthmate-backup-<stamp>-pre-restore`。
+/// 换入前的原文件发布成的备份包目录名后缀：`hearthmate-backup-<stamp>-pre-restore`。
 pub const PRE_RESTORE_BACKUP_SUFFIX: &str = "-pre-restore";
-/// 旧口径 `.restore-previous/` 被替换前落成的备份包后缀（IR-C-02）。
+/// 旧口径 `.restore-previous/` 被替换前落成的备份包后缀。
 pub(crate) const RESTORE_PREVIOUS_BACKUP_SUFFIX: &str = "-restore-previous";
-/// 启动时发现的换入残留 `.restore-rollback/` 被清掉前落成的备份包后缀（IR-C-02）。
+/// 启动时发现的换入残留 `.restore-rollback/` 被清掉前落成的备份包后缀。
 pub(crate) const RESTORE_ROLLBACK_BACKUP_SUFFIX: &str = "-restore-rollback";
 /// 旧战绩对手原型重判的完成记录（相对 userData，不进备份）：有它就不再重判。
 /// 换入了战绩文件就删掉它，换回来的记录下次启动按现行口径重判。
@@ -114,14 +114,14 @@ const WAL_COMPANIONS: [(&str, &str); 4] = [
 /// 归档索引（派生文件，不在备份白名单里）：快照或归档被恢复时一律挪走。
 const ARCHIVE_INDEX_FILE: &str = "matches.archive.index.json";
 
-/// 战绩「清空」的事务日志（`matches::store`，不在备份白名单里）：战绩快照被恢复时一律挪走（IR-G-10）。
+/// 战绩「清空」的事务日志（`matches::store`，不在备份白名单里）：战绩快照被恢复时一律挪走。
 ///
 /// 清空中断、还原又没做完时它停在 `mutating`，开档（[`crate::matches::MatchStore::open`]）按它回滚——
 /// 留着它，刚换入的备份会被清空前的副本整份覆盖（用户选的备份白恢复了）。
 const MATCH_CLEAR_JOURNAL_FILE: &str = "matches.clear-journal.json";
 
-/// 清空事务自建的恢复副本名里的标记（`matches.json.clear-restore-<ts>` 等，IR-G-03）。
-/// journal 挪走后它们就没人清理了，换入时一并挪进回滚目录（随 pre-restore 包留底，IR-G-10）。
+/// 清空事务自建的恢复副本名里的标记（`matches.json.clear-restore-<ts>` 等）。
+/// journal 挪走后它们就没人清理了，换入时一并挪进回滚目录（随 pre-restore 包留底）。
 const CLEAR_RESTORE_TAG: &str = ".clear-restore-";
 
 /// 这次恢复要挪走哪些现存文件（标记里记「可能存在」的全部，换入时按现状挪）。
@@ -135,7 +135,7 @@ fn displaced_for(files: &[String]) -> Vec<String> {
     if has("matches.json") || has("matches.archive.jsonl") {
         out.push(ARCHIVE_INDEX_FILE.to_string());
     }
-    // IR-G-10：换入的是另一代战绩，上一代没做完的清空事务不能再拿来回滚
+    // 换入的是另一代战绩，上一代没做完的清空事务不能再拿来回滚
     if has("matches.json") {
         out.push(MATCH_CLEAR_JOURNAL_FILE.to_string());
     }
@@ -167,18 +167,18 @@ pub struct RestoreMarker {
     pub files: Vec<String>,
     /// 只挪走不换入的现存文件（快照恢复了、备份里却没有的 WAL / 归档 / 待重投队列等）。
     pub displaced: Vec<String>,
-    /// 已失败的换入次数（B4-08；省略即 0）。
+    /// 已失败的换入次数（省略即 0）。
     #[serde(default, skip_serializing_if = "is_zero")]
     pub attempts: u32,
     /// 上一次换入失败的原因。
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub last_error: Option<String>,
-    /// 整树换入的目录（`skins` / `replays`，IR-C-11、审阅 A03；省略即不换目录）。
+    /// 整树换入的目录（`skins` / `replays`，审阅 A03；省略即不换目录）。
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub trees: Vec<String>,
 }
 
-// IR-G2-04：`trivially_copy_pass_by_ref` 属 `clippy::pedantic` 组，工作区从未开启该组
+// `trivially_copy_pass_by_ref` 属 `clippy::pedantic` 组，工作区从未开启该组
 // （`Cargo.toml` 只开默认组，rust.yml 的 `cargo clippy` 也没加 `-W clippy::pedantic`），
 // 这条 lint 从不会触发——之前这里的 `#[allow]` 是个死注解，删掉不影响任何构建。
 // 签名保持 `&u32` 是 serde 的 `skip_serializing_if` 硬约束（必须接引用）。
@@ -201,20 +201,20 @@ pub enum RestoreOutcome {
         files: Vec<String>,
         /// 实际挪走的旧 WAL。
         displaced: Vec<String>,
-        /// 换入前的原文件放在哪：通常是 `backups/hearthmate-backup-<stamp>-pre-restore/`
-        /// （IR-C-02），发布失败时退回 `.restore-previous/`。
+        /// 换入前的原文件放在哪：通常是 `backups/hearthmate-backup-<stamp>-pre-restore/`，
+        /// 发布失败时退回 `.restore-previous/`。
         previous_dir: PathBuf,
     },
     /// 标记读不懂（版本不认识 / 损坏）：已丢弃标记与暂存，userData 未动。
     Discarded(String),
-    /// 换入失败、已撤销到恢复前；暂存与标记保留，下次启动再试（B4-08）。
+    /// 换入失败、已撤销到恢复前；暂存与标记保留，下次启动再试。
     Deferred {
         /// 连同这一次已失败几次。
         attempts: u32,
         /// 这一次失败的原因（类别在这里判，原文进日志与标记）。
         error: HostErrorVM,
     },
-    /// 连续失败到 [`RESTORE_MAX_ATTEMPTS`]：已撤销并丢弃标记与暂存（B4-08）。
+    /// 连续失败到 [`RESTORE_MAX_ATTEMPTS`]：已撤销并丢弃标记与暂存。
     GaveUp {
         /// 最后一次失败的原因。
         error: HostErrorVM,
@@ -260,7 +260,7 @@ fn remove_file_if_present(file: &Path) -> Result<(), FsError> {
     }
 }
 
-/// 带退避重试的改名（B4-08：杀软 / 索引器瞬时占用不该一次就撤单）。
+/// 带退避重试的改名（杀软 / 索引器瞬时占用不该一次就撤单）。
 fn rename(from: &Path, to: &Path) -> Result<(), FsError> {
     if let Some(parent) = to.parent() {
         fs::create_dir_all(parent).map_err(|e| FsError::io("mkdir", parent, e))?;
@@ -268,7 +268,7 @@ fn rename(from: &Path, to: &Path) -> Result<(), FsError> {
     super::atomic::rename_with_retry(from, to).map_err(|e| FsError::io("rename", from, e))
 }
 
-/// 换入后清掉只读属性（B4-12）：从只读介质拷来的备份经 `fs::copy`（Windows 上是
+/// 换入后清掉只读属性：从只读介质拷来的备份经 `fs::copy`（Windows 上是
 /// `CopyFileExW`）带着只读属性，而 `fs::rename` 不带 `IGNORE_READONLY`——换入后这个存储
 /// 就永久写不进。Unix 上只补属主写位（不放开组 / 其他人）。
 fn clear_readonly(file: &Path) {
@@ -286,7 +286,7 @@ fn clear_readonly(file: &Path) {
     }
     #[cfg(not(unix))]
     {
-        // IR-G2-04：C3-10 之后 `#[allow]` 回流，改回 `#[expect]`——这条在
+        // C3-10 之后 `#[allow]` 回流，改回 `#[expect]`——这条在
         // windows-clippy 交叉编译作业里确实会触发（suspicious 组默认开），
         // 属有效豁免，不是像上面 `is_zero` 那样的死注解。
         #[expect(
@@ -533,7 +533,7 @@ fn undo_swap(user_data: &Path, marker: &RestoreMarker) -> Result<(), FsError> {
             keep(rename(&saved, &live));
         }
     }
-    // 整树（IR-C-11）与文件同一套规则：暂存里缺这棵树 ⇔ 它已被改名进 userData
+    // 整树与文件同一套规则：暂存里缺这棵树 ⇔ 它已被改名进 userData
     for name in marker.trees.iter().rev() {
         let (Ok(staged), Ok(saved), Ok(live)) = (
             backup_join(&staging, name),
@@ -568,7 +568,7 @@ fn undo_swap(user_data: &Path, marker: &RestoreMarker) -> Result<(), FsError> {
     first_err.map_or(Ok(()), Err)
 }
 
-/// userData 根下清空事务自建的恢复副本（战绩快照 / WAL / 归档 / 待重投队列各一份，IR-G-03）。
+/// userData 根下清空事务自建的恢复副本（战绩快照 / WAL / 归档 / 待重投队列各一份）。
 /// 读不了目录当没有。
 fn clear_restore_copies(user_data: &Path) -> Vec<String> {
     let Ok(entries) = fs::read_dir(user_data) else {
@@ -587,7 +587,7 @@ fn clear_restore_copies(user_data: &Path) -> Vec<String> {
     names
 }
 
-/// 这一次换入实际要挪走的现存文件：标记里的 `displaced`，外加清空事务的残留（IR-G-10）。
+/// 这一次换入实际要挪走的现存文件：标记里的 `displaced`，外加清空事务的残留。
 ///
 /// 战绩快照在换入之列时（journal 已由 [`displaced_for`] 列进标记），它指向的 `.clear-restore-*` 副本按换入
 /// 这一刻的现状补进来——暂存之后、重启之前运行中的还原可能已经把它们删了。
@@ -619,7 +619,7 @@ fn swap_in(user_data: &Path, marker: &RestoreMarker) -> Result<Vec<String>, FsEr
         rename(&staged, &live)?;
         clear_readonly(&live);
     }
-    // 整树换入（IR-C-11）：现存的整棵挪进回滚目录，暂存的整棵改名进来
+    // 整树换入：现存的整棵挪进回滚目录，暂存的整棵改名进来
     for name in &marker.trees {
         let staged = backup_join(&staging, name)?;
         let saved = backup_join(&rollback, name)?;
@@ -641,7 +641,7 @@ fn swap_in(user_data: &Path, marker: &RestoreMarker) -> Result<Vec<String>, FsEr
     Ok(moved)
 }
 
-/// 目录里的文件名（单层；备份白名单顺序在前，其余按名字）。读不了目录当空；链接跳过并记日志（NET-04）。
+/// 目录里的文件名（单层；备份白名单顺序在前，其余按名字）。读不了目录当空；链接跳过并记日志。
 fn files_in(dir: &Path) -> Vec<String> {
     let Ok(entries) = fs::read_dir(dir) else {
         return Vec::new();
@@ -668,7 +668,7 @@ fn files_in(dir: &Path) -> Vec<String> {
     names
 }
 
-/// 把 `dir` 里的文件（换入前的原文件）发布成 `userData/backups/` 下的标准备份包（IR-C-02）。
+/// 把 `dir` 里的文件（换入前的原文件）发布成 `userData/backups/` 下的标准备份包。
 ///
 /// 目录不存在或为空返回 `Ok(None)`。只复制不挪动：发布失败时原目录原样还在。
 fn publish_dir_as_backup(
@@ -678,7 +678,7 @@ fn publish_dir_as_backup(
     now_ms: i64,
 ) -> Result<Option<PathBuf>, FsError> {
     let names = files_in(dir);
-    // 整树（换入前的旧 `skins` / `replays`，IR-C-11、审阅 A03）一并进包
+    // 整树（换入前的旧 `skins` / `replays`，审阅 A03）一并进包
     let has_trees = BACKUP_USER_DATA_TREES
         .iter()
         .any(|tree| dir.join(tree).is_dir());
@@ -699,14 +699,14 @@ fn publish_dir_as_backup(
     Ok(Some(pkg))
 }
 
-/// 目录内容已另存为备份包、只差删除的标记：与目录同级的 `<目录名>.published`（NET-08）。
+/// 目录内容已另存为备份包、只差删除的标记：与目录同级的 `<目录名>.published`。
 fn published_tag(dir: &Path) -> PathBuf {
     let mut name = dir.as_os_str().to_os_string();
     name.push(".published");
     PathBuf::from(name)
 }
 
-/// 删除内容已落包的目录。删不掉时留下 [`published_tag`] 并记日志（NET-08）：下次启动只删、不再落包——
+/// 删除内容已落包的目录。删不掉时留下 [`published_tag`] 并记日志：下次启动只删、不再落包——
 /// 以前删除失败被吞，下次恢复会把同一批文件再发布成一份重复的包。
 fn remove_published(dir: &Path) -> Result<(), FsError> {
     let tag = published_tag(dir);
@@ -723,7 +723,7 @@ fn remove_published(dir: &Path) -> Result<(), FsError> {
     remove_file_if_present(&tag)
 }
 
-/// 每次启动先重试删除上次已落包、只差删除的目录（NET-08）。
+/// 每次启动先重试删除上次已落包、只差删除的目录。
 fn retry_published_cleanup(user_data: &Path) {
     for dir in [
         rollback_dir(user_data),
@@ -737,13 +737,13 @@ fn retry_published_cleanup(user_data: &Path) {
 
 /// [`salvage_then_remove`] 没能腾掉目录。
 enum SalvageError {
-    /// 落包失败（已记日志）：目录里的文件没有别的副本，必须原样保留（NET-02）。
+    /// 落包失败（已记日志）：目录里的文件没有别的副本，必须原样保留。
     Unpublished,
     /// 已落包、只是删不掉（或清不掉旧标记）：已留下 [`published_tag`]。
     Undeleted(FsError),
 }
 
-/// 目录先落成备份包再删（IR-C-02）；已有 [`published_tag`] 时只删、不再落包（NET-08）。
+/// 目录先落成备份包再删；已有 [`published_tag`] 时只删、不再落包。
 fn salvage_then_remove(
     user_data: &Path,
     dir: &Path,
@@ -771,7 +771,7 @@ fn salvage_then_remove(
     remove_published(dir).map_err(SalvageError::Undeleted)
 }
 
-/// 落包失败的原文件目录改名留在 userData（NET-02）：`<目录名>-<ms>`，重名时再加序号。返回新位置。
+/// 落包失败的原文件目录改名留在 userData：`<目录名>-<ms>`，重名时再加序号。返回新位置。
 fn set_aside(dir: &Path, now_ms: i64) -> Result<PathBuf, FsError> {
     let name = dir
         .file_name()
@@ -795,7 +795,7 @@ fn set_aside(dir: &Path, now_ms: i64) -> Result<PathBuf, FsError> {
     ))
 }
 
-/// 换入前腾空 `.restore-rollback/`（NET-02）。里面若有上一次没安置完的原文件：先落包再删；落包失败绝不删除，
+/// 换入前腾空 `.restore-rollback/`。里面若有上一次没安置完的原文件：先落包再删；落包失败绝不删除，
 /// 改名留底。返回错误（连改名也失败，或已落包的目录删不掉）时调用方延期换入。
 fn settle_rollback(user_data: &Path, now_ms: i64) -> Result<(), FsError> {
     let rollback = rollback_dir(user_data);
@@ -810,7 +810,7 @@ fn settle_rollback(user_data: &Path, now_ms: i64) -> Result<(), FsError> {
     }
 }
 
-/// 换入成功后安置原文件（IR-C-02）：优先发布成 `-pre-restore` 备份包（「从备份恢复」列得出、
+/// 换入成功后安置原文件：优先发布成 `-pre-restore` 备份包（「从备份恢复」列得出、
 /// 下一次恢复不会删）；发布失败才退回旧口径 `.restore-previous/`。返回原文件现在在哪。
 fn keep_pre_restore_files(user_data: &Path, rollback: &Path, now_ms: i64) -> PathBuf {
     let previous = user_data.join(RESTORE_PREVIOUS_DIR);
@@ -840,7 +840,7 @@ fn keep_pre_restore_files(user_data: &Path, rollback: &Path, now_ms: i64) -> Pat
     }
 }
 
-/// 这一次换入没做成、userData 仍是换入前的样子：记下次数与原因，下次启动再试；到上限才放弃（B4-08）。
+/// 这一次换入没做成、userData 仍是换入前的样子：记下次数与原因，下次启动再试；到上限才放弃。
 fn defer(user_data: &Path, marker: RestoreMarker, error: HostErrorVM) -> RestoreOutcome {
     let attempts = marker.attempts + 1;
     if attempts >= RESTORE_MAX_ATTEMPTS {
@@ -894,10 +894,10 @@ fn sweep_stale_restore_dirs(user_data: &Path, now_ms: i64) {
 ///
 /// 没有标记 → [`RestoreOutcome::Nothing`]；标记读不懂 → 丢弃并 [`RestoreOutcome::Discarded`]。
 ///
-/// 换入失败但撤销成功，或腾不出回滚目录（NET-02）：[`RestoreOutcome::Deferred`]（标记与暂存保留，
+/// 换入失败但撤销成功，或腾不出回滚目录：[`RestoreOutcome::Deferred`]（标记与暂存保留，
 /// 下次启动再试），到 [`RESTORE_MAX_ATTEMPTS`] 次时 [`RestoreOutcome::GaveUp`]（丢弃）。
 ///
-/// 每次启动都先重试删除上次已落包、只差删除的目录（NET-08），再做启动清扫（NET-10，见模块头），
+/// 每次启动都先重试删除上次已落包、只差删除的目录，再做启动清扫（见模块头），
 /// 与有没有待换入的恢复无关。
 ///
 /// 换入了战绩文件时删掉 [`ARCHETYPE_REJUDGE_MARKER_FILE`]；删不掉只记日志，不影响换入结果。
@@ -1095,7 +1095,7 @@ mod tests {
         );
     }
 
-    /// 暂存阶段一个字节都不动 userData（CR-44：运行中的 store 回写不会盖掉恢复结果）。
+    /// 暂存阶段一个字节都不动 userData（运行中的 store 回写不会盖掉恢复结果）。
     #[test]
     fn staging_leaves_user_data_untouched() {
         let (_root, ud, bk) = fixture();
@@ -1223,7 +1223,7 @@ mod tests {
         assert!(!ud.join(RESTORE_STAGING_DIR).exists());
     }
 
-    /// 下次启动换入：新文件就位、旧 WAL 挪走、原文件发布成 `-pre-restore` 备份包（IR-C-02），
+    /// 下次启动换入：新文件就位、旧 WAL 挪走、原文件发布成 `-pre-restore` 备份包，
     /// 标记与暂存清掉。
     #[test]
     fn apply_swaps_in_and_keeps_previous() {
@@ -1278,7 +1278,7 @@ mod tests {
         );
     }
 
-    /// 换入中途失败：撤销到恢复前；标记保留到下次启动再试（B4-08），回滚目录清掉。
+    /// 换入中途失败：撤销到恢复前；标记保留到下次启动再试，回滚目录清掉。
     #[test]
     fn failed_swap_rolls_back_to_the_original() {
         let (_root, ud, bk) = fixture();
@@ -1341,7 +1341,7 @@ mod tests {
         assert_eq!(read(&prev, "matches.json").as_deref(), Some("old-matches"));
     }
 
-    /// B4-08（= A2-07）：换入时某个文件被瞬时占用（杀软扫描 / 索引器）——旧实现撤销后连标记带暂存
+    /// 换入时某个文件被瞬时占用（杀软扫描 / 索引器）——旧实现撤销后连标记带暂存
     /// 一起丢掉，用户看到「即将重启以完成恢复」却还是旧数据。现在撤销后**保留**暂存与标记（记下次数与
     /// 原因），下次启动再试；故障消失即换入成功。
     #[cfg(unix)]
@@ -1389,7 +1389,7 @@ mod tests {
         assert_eq!(read(&ud, "decks.json").as_deref(), Some(r#"["new-decks"]"#));
     }
 
-    /// IR-C-02：换入延期那次会话照常在旧数据上读写；下次换入成功时，被替换 / 挪走的现存文件
+    /// 换入延期那次会话照常在旧数据上读写；下次换入成功时，被替换 / 挪走的现存文件
     /// （含延期会话新写的战绩）发布成标准备份包，「从备份恢复」列得出，下一次恢复也不会删掉。
     /// 旧实现只挪进 `.restore-previous`（只留一代，下次恢复先删），也不写标准备份包。
     #[test]
@@ -1438,7 +1438,7 @@ mod tests {
         );
     }
 
-    /// IR-C-02：上次落包失败留下的 `.restore-previous`（只留一代）在被下一次恢复替换前先落成备份包。
+    /// 上次落包失败留下的 `.restore-previous`（只留一代）在被下一次恢复替换前先落成备份包。
     #[test]
     fn stale_restore_previous_is_published_before_it_is_replaced() {
         let (_root, ud, bk) = fixture();
@@ -1489,7 +1489,7 @@ mod tests {
             .collect()
     }
 
-    /// NET-02：上一次没安置完的 `.restore-rollback`（原 `matches.json` + 指向外部的链接）与含链接的
+    /// 上一次没安置完的 `.restore-rollback`（原 `matches.json` + 指向外部的链接）与含链接的
     /// `.restore-previous`，换入后原文件都还能在备份包里找到。以前链接让落包失败，回滚目录随后被无条件删除。
     #[cfg(any(windows, unix))]
     #[test]
@@ -1522,7 +1522,7 @@ mod tests {
         assert_eq!(read(&outside, "private.png").as_deref(), Some("elsewhere"));
     }
 
-    /// NET-02：上一次的回滚目录落不成包时不删，改名成 `.restore-rollback-<ms>` 留底，换入照常进行；
+    /// 上一次的回滚目录落不成包时不删，改名成 `.restore-rollback-<ms>` 留底，换入照常进行；
     /// 这次替换下来的原文件落包也失败，退回 `.restore-previous`。
     #[test]
     fn stale_rollback_is_set_aside_when_it_cannot_be_published() {
@@ -1566,7 +1566,7 @@ mod tests {
         );
     }
 
-    /// NET-08：已落包的回滚目录删不掉时留下待删标记、换入延期；下次启动只删不再落包，
+    /// 已落包的回滚目录删不掉时留下待删标记、换入延期；下次启动只删不再落包，
     /// 同一批原文件只有一份备份包（以前删除失败被吞，下次恢复再发布一份重复的包）。
     #[cfg(windows)]
     #[test]
@@ -1612,7 +1612,7 @@ mod tests {
         assert!(!ud.join(RESTORE_ROLLBACK_DIR).exists());
     }
 
-    /// NET-08：只差删除的目录在没有待换入恢复的启动里也会被清掉。
+    /// 只差删除的目录在没有待换入恢复的启动里也会被清掉。
     #[test]
     fn published_tag_is_cleaned_up_on_a_plain_start() {
         let (_root, ud, _bk) = fixture();
@@ -1631,7 +1631,7 @@ mod tests {
         );
     }
 
-    /// IR-C-11：备份包整树带着 `skins`（皮肤底图 / 命名预设），恢复以前只换入白名单文件——
+    /// 备份包整树带着 `skins`（皮肤底图 / 命名预设），恢复以前只换入白名单文件——
     /// 设置回来了、它指向的底图没回来。现在 `skins` 整树同样暂存、换入，旧树进 pre-restore 包。
     #[test]
     fn skins_tree_is_staged_and_swapped_in() {
@@ -1673,7 +1673,7 @@ mod tests {
         assert!(!ud.join(RESTORE_ROLLBACK_DIR).exists());
     }
 
-    /// IR-C-11：整树换入失败与文件同样撤销到恢复前。
+    /// 整树换入失败与文件同样撤销到恢复前。
     #[test]
     fn failed_tree_swap_rolls_back() {
         let (_root, ud, bk) = fixture();
@@ -1724,7 +1724,7 @@ mod tests {
         }
     }
 
-    /// B4-08：同一份暂存连续失败到上限才放弃（丢弃标记与暂存，userData 保持原样）。
+    /// 同一份暂存连续失败到上限才放弃（丢弃标记与暂存，userData 保持原样）。
     #[test]
     fn swap_gives_up_after_max_attempts() {
         let (_root, ud, bk) = fixture();
@@ -1754,7 +1754,7 @@ mod tests {
         );
     }
 
-    /// B4-12：从只读介质拷来的备份带着只读属性，换入后这个存储就永久写不进。
+    /// 从只读介质拷来的备份带着只读属性，换入后这个存储就永久写不进。
     /// 换入后清掉只读（Unix 上补回属主写位）。
     #[cfg(unix)]
     #[test]
@@ -1772,7 +1772,7 @@ mod tests {
         assert_ne!(mode & 0o200, 0, "换入后属主可写（mode {mode:o}）");
     }
 
-    /// IR-G-10：清空中断、还原没做完（journal 停在 mutating）时「从备份恢复」——换入战绩快照要把
+    /// 清空中断、还原没做完（journal 停在 mutating）时「从备份恢复」——换入战绩快照要把
     /// journal 与它的 `.clear-restore-*` 副本一并挪走。旧实现两者都不在换入清单里，开档时按 journal
     /// 回滚，用清空前的副本（m-1）覆盖刚换入的备份（m-9）。
     #[test]
@@ -2751,7 +2751,7 @@ mod tests {
         }
     }
 
-    /// 清单里的 `skippedLinks`（发布时跳过的链接，NET-04）是当前格式的可选键：照常通过、照常换入。
+    /// 清单里的 `skippedLinks`（发布时跳过的链接）是当前格式的可选键：照常通过、照常换入。
     #[test]
     fn a01_manifest_with_skipped_links_is_accepted() {
         let (root, ud, src) = a01_fixture();
@@ -2852,7 +2852,7 @@ mod tests {
         );
     }
 
-    /// 启动时补扫（NET-10）：备份目录下不属于本进程、已超龄的暂存目录 `.hearthmate-backup-<pid>-<ms>.tmp`，
+    /// 启动时补扫：备份目录下不属于本进程、已超龄的暂存目录 `.hearthmate-backup-<pid>-<ms>.tmp`，
     /// 以及两处的删除残留 `.hm-deleting-*`；本进程的与未超龄的暂存目录不动。
     #[test]
     fn startup_sweeps_stale_backup_staging_and_tombs() {
@@ -2880,7 +2880,7 @@ mod tests {
         assert!(own.exists() && fresh.exists());
     }
 
-    /// NET-10：没有待换入标记时（启动只在这种情况下扫），超龄的暂存槽与预览目录是残留，补删且不留
+    /// 没有待换入标记时（启动只在这种情况下扫），超龄的暂存槽与预览目录是残留，补删且不留
     /// `.hm-deleting-*`；未超龄的不动。
     #[test]
     fn stale_staging_slots_and_preview_are_swept() {

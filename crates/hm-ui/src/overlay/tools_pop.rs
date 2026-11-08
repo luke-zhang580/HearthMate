@@ -25,7 +25,7 @@ use super::tools::{
 };
 use crate::i18n::I18n;
 
-/// 不透明度档位：落在设置页滑杆的栅格上（0.4–1、step 0.02，IR-G1c-07；.56 在浅色皮肤下限 .55 之上，
+/// 不透明度档位：落在设置页滑杆的栅格上（0.4–1、step 0.02.56 在浅色皮肤下限 .55 之上，
 /// .86 与 `--panel-alpha` 的 CSS 缺省同值）。
 const OPACITY_STEPS: [f64; 5] = [0.4, 0.56, 0.7, 0.86, 1.0];
 const FONT_STEPS: [f64; 3] = [0.9, 1.0, 1.15];
@@ -59,7 +59,7 @@ const fn size_key(panel: PanelName) -> Option<&'static str> {
     }
 }
 
-/// 本面板的位置键（TS `TOOL_POS_KEY`）。
+/// 本面板的位置键。
 const fn pos_key(panel: PanelName) -> &'static str {
     match panel {
         PanelName::Deck => "overlayPosDeck",
@@ -88,8 +88,8 @@ fn pin_height_value(cur_h: f64, panel_offset_h: f64) -> i64 {
     }
 }
 
-/// 当前生效卡组在库里的下标（TS `deckIndexOf`）：认哪一套是宿主的结论 `DeckVM.libDeckId`（库里那套的
-/// `SavedDeck.id`；宿主先比卡组码文本、认不出再比牌表指纹，r14-host-gaps），这里只按 id 找行。
+/// 当前生效卡组在库里的下标：认哪一套是宿主的结论 `DeckVM.libDeckId`（库里那套的
+/// `SavedDeck.id`；宿主先比卡组码文本、认不出再比牌表指纹），这里只按 id 找行。
 /// 没有卡组码、或库里没有同牌表的一套时宿主缺省，没有一行标 `.on`。
 fn deck_index_of(decks: &[SavedDeck], lib_deck_id: Option<&str>) -> Option<usize> {
     let id = lib_deck_id.filter(|id| !id.is_empty())?;
@@ -188,7 +188,7 @@ fn redraw(panel: PanelName) {
     pop_state(panel).update(|s| s.rev = s.rev.wrapping_add(1));
 }
 
-/// 打开前重画（TS `renderAdjustPop` / `renderBlocksPop` / `renderDeckPickPop`）：切换卡组弹层先画「载入中」，
+/// 打开前重画：切换卡组弹层先画「载入中」，
 /// 拉回卡组库后若弹层没被改画成别的（同一次 `rev`）再换成列表（TS 认 `loading.isConnected`）。
 pub(super) fn render_pop(ctx: OverlayCtx, panel: PanelName, kind: ToolKind) {
     let state = pop_state(panel);
@@ -224,7 +224,7 @@ pub(super) fn render_pop(ctx: OverlayCtx, panel: PanelName, kind: ToolKind) {
 
 /* ───────────────────────── 视图 ───────────────────────── */
 
-/// 可点行的键盘激活（TS `makeKeyboardClickable`）：Enter / Space 阻止默认后转成一次点击。
+/// 可点行的键盘激活：Enter / Space 阻止默认后转成一次点击。
 fn kbd_click(ev: web_sys::KeyboardEvent) {
     let key = ev.key();
     if key != "Enter" && key != " " {
@@ -310,7 +310,7 @@ fn steps_row(
     .into_any()
 }
 
-/// 「调整」弹层（TS `renderAdjustPop`）：不透明度、字号、钉高（卡组 / 对手）、复位位置、更多设置。
+/// 「调整」弹层：不透明度、字号、钉高（卡组 / 对手）、复位位置、更多设置。
 fn adjust_view(ctx: OverlayCtx, panel: PanelName, tr: &I18n) -> AnyView {
     // (不透明度, 字号, 本面板尺寸 (w, h))；首帧前没有设置：什么都不画（TS `if (!s) return`）
     let snapshot = ctx.frame.settings.with_untracked(|s| {
@@ -396,7 +396,7 @@ fn adjust_view(ctx: OverlayCtx, panel: PanelName, tr: &I18n) -> AnyView {
     .into_any()
 }
 
-/// 「切换卡组」弹层（TS `renderDeckPickPop`）：首行「下一套」（宿主 `deck-lib-next`），其后卡组库逐套
+/// 「切换卡组」弹层：首行「下一套」（宿主 `deck-lib-next`），其后卡组库逐套
 /// （当前那套 `.on`，点了换上那一套），末行回主窗卡组库；库为空时只有一句说明 + 回主窗。
 fn deck_view(
     ctx: OverlayCtx,
@@ -469,7 +469,7 @@ fn block_collapsed(ctx: OverlayCtx, toggle: BlockToggle) -> bool {
     }
 }
 
-/// 翻一格（TS `blockToggles` 的 `toggle`）；面板随折叠表 / 墓地信号自己重画（TS 再调一次 `render()`）。
+/// 翻一格；面板随折叠表 / 墓地信号自己重画（TS 再调一次 `render()`）。
 fn flip_block(ctx: OverlayCtx, toggle: BlockToggle) {
     match toggle {
         BlockToggle::Fold(key) => ctx.ui.toggle(key),
@@ -493,14 +493,14 @@ fn flip_block(ctx: OverlayCtx, toggle: BlockToggle) {
     }
 }
 
-/// 「区块」弹层（TS `renderBlocksPop`）：本面板的折叠开关逐格（折起 `i-chevron-right`，展开 `i-chevron-down`），
+/// 「区块」弹层：本面板的折叠开关逐格（折起 `i-chevron-right`，展开 `i-chevron-down`），
 /// 末行回主窗设置的「显示哪些区块」。战棋面板只有末行。
 fn blocks_view(ctx: OverlayCtx, panel: PanelName, tr: &I18n) -> AnyView {
     let rows = block_toggles(panel)
         .iter()
         .map(|&(key, toggle)| {
             let label = match toggle {
-                // 与墓地区头同一个文案：合计缺省（本局历史有缺口，宿主说不知道，H-162）只写「墓地」，不写 ×0
+                // 与墓地区头同一个文案：合计缺省（本局历史有缺口，宿主说不知道）只写「墓地」，不写 ×0
                 BlockToggle::Grave(side) => {
                     let total = ctx.frame.grave.with_untracked(|g| {
                         g.as_ref().and_then(|g| match side {

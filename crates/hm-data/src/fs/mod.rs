@@ -1,4 +1,4 @@
-//! 原子写 + 安全读 + `.corrupt-<ts>` 备份口径 + 备份/恢复白名单（TS `archive/electron-ts:src/main/fsSafe.ts`）。
+//! 原子写 + 安全读 + `.corrupt-<ts>` 备份口径 + 备份/恢复白名单。
 //!
 //! 六个子模块各管一段：
 //!
@@ -37,7 +37,7 @@ pub use safe_json::{
     CORRUPT_BACKUP_KEEP,
 };
 
-/// 有损读（非法 UTF-8）记 issue 时的 `detail`（CR-31）；状态页据此提示「文件编码不是 UTF-8」。
+/// 有损读（非法 UTF-8）记 issue 时的 `detail`；状态页据此提示「文件编码不是 UTF-8」。
 pub const INVALID_UTF8_DETAIL: &str = "invalid-utf8";
 
 /// 文件层错误。运行期路径一律返回它，不 `unwrap`。

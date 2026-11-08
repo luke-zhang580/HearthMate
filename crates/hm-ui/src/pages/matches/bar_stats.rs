@@ -1,9 +1,9 @@
-//! `.stats-grid` 四张分桶卡（M-06；对照 `src/renderer/src/appMatches/charts.ts` 的 `renderMatchCharts`
+//! `.stats-grid` 四张分桶卡（对照 `src/renderer/src/appMatches/charts.ts` 的 `renderMatchCharts`
 //! 四宫格段、`renderBarSummary` / `appendBarRow` / `durationOrdered` / `fillStatsPending`）。
 //!
 //! 数据只读 `MatchesCtx.summary.barRows`（r10 补缺：宿主从 `byClass` / `vsClass` / `byCoin` / `byDuration` 派生的
 //! `WlBarRowVM`，行序、胜率、色阶、低样本都已算好；IR-H2-04：只算非战棋局）。摘要缺席时四卡给骨架（失败退避中
-//! 写「统计暂不可用」，IR2-A-01）；摘要 `total = 0`（只有战棋局 / 筛到战棋）时整块 `display:none`，与趋势卡一致；
+//! 写「统计暂不可用」）；摘要 `total = 0`（只有战棋局 / 筛到战棋）时整块 `display:none`，与趋势卡一致；
 //! 摘要缺席且已加载记录里没有非战棋局时也收起（[`super::trend::charts_collapsed`]，w-d2b D-2）。
 //! 前端只剩取词（职业 / 先后手 / 时长标签）与「色阶类名 → 形状类名」的映射。
 
@@ -141,8 +141,7 @@ fn duration_label(tr: Tr, key: &str) -> String {
     }
 }
 
-/// 一张卡的全部行（`renderBarSummary` 的四处调用点）：行序照宿主（职业 / 先后手按局数降序，时长固定短 / 中 / 长，
-/// IR2-E-25）。
+/// 一张卡的全部行（`renderBarSummary` 的四处调用点）：行序照宿主（职业 / 先后手按局数降序，时长固定短 / 中 / 长）。
 fn card_rows(tr: Tr, s: &MatchSummary, card: BarCard) -> Vec<BarRow> {
     let Some(rows) = s.bar_rows.as_ref() else {
         return Vec::new();
@@ -209,7 +208,7 @@ fn pending_view(tr: Tr, failed: bool) -> AnyView {
 }
 
 fn stats_card(tr: Tr, mc: MatchesCtx, card: BarCard) -> impl IntoView {
-    // 加载中（摘要未到且未失败）容器挂 aria-busy；摘要到了 / 失败时撤掉（IR2-A-01）
+    // 加载中（摘要未到且未失败）容器挂 aria-busy；摘要到了 / 失败时撤掉
     let busy =
         move || (mc.summary.with(Option::is_none) && !mc.summary_failed.get()).then_some("true");
     let body = move || {
@@ -234,7 +233,7 @@ fn stats_card(tr: Tr, mc: MatchesCtx, card: BarCard) -> impl IntoView {
 pub(crate) fn MatchesStatsGrid() -> impl IntoView {
     let tr = use_app().tr;
     let mc = expect_context::<MatchesCtx>();
-    // IR-H2-04：只有战棋局（摘要 total = 0）时整块收起；摘要缺席时已加载记录里有非战棋局才留位置给骨架，
+    // 只有战棋局（摘要 total = 0）时整块收起；摘要缺席时已加载记录里有非战棋局才留位置给骨架，
     // 否则（含首页拉取失败且无记录）同样收起（与趋势卡同一判定，见模块头）
     let display = move || {
         let total = mc.summary.with(|s| s.as_ref().map(|s| s.total));

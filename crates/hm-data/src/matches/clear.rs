@@ -1,4 +1,4 @@
-//! 「手动清除战绩」的纯逻辑（TS：`archive/electron-ts:src/main/matchesClear.ts`）。
+//! 「手动清除战绩」的纯逻辑。
 //!
 //! 破坏性动作原则（规格 §3.1）：**备份先于清空；备份失败即放弃，不碰 store**；
 //! 结果里带上备份路径。清除前由 [`super::service::MatchService::clear`] 先写一份标准备份包
@@ -8,14 +8,6 @@
 //! 与 [`super::store::MatchStore::clear_all_with`] 的分工：这里管「UI 层的顺序与结果形态」，
 //! 那里管「磁盘上的事务」。两层都各自先备份——外层备份给用户看（`pre-clear` 包），
 //! 内层备份给回滚用（`clear-restore`，成功后删掉）。
-//!
-//! # TS → Rust 对应表
-//!
-//! | TS | Rust |
-//! | --- | --- |
-//! | `runClearMatches` | [`run_clear_matches`] |
-//! | `attachClearDiagnostics` | [`ClearMatchesResult::with_diagnostics`] |
-//! | `ClearMatchesResult` | [`ClearMatchesResult`] |
 
 use std::path::{Path, PathBuf};
 
@@ -34,7 +26,7 @@ pub enum ClearMatchesError {
     Flush,
 }
 
-/// 清除结果（TS `ClearMatchesResult`）。
+/// 清除结果。
 #[derive(Debug, Clone, PartialEq, serde::Serialize, serde::Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct ClearMatchesResult {
@@ -57,7 +49,7 @@ pub struct ClearMatchesResult {
     /// 失败细节。
     #[serde(skip_serializing_if = "Option::is_none")]
     pub detail: Option<String>,
-    /// 清除前自动写的标准备份包（`backups/hearthmate-backup-<stamp>-pre-clear`，F2-13）：
+    /// 清除前自动写的标准备份包（`backups/hearthmate-backup-<stamp>-pre-clear`）：
     /// 「从备份恢复」认得出，toast 的「撤销」就恢复它。
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub undo_backup: Option<PathBuf>,
@@ -93,9 +85,9 @@ impl ClearMatchesResult {
     }
 }
 
-/// 先备份、后清空的固定顺序（TS `runClearMatches`）。
+/// 先备份、后清空的固定顺序。
 ///
-/// `package`：调用方已经写好的标准备份包（F2-13，`backups/*-pre-clear`，含快照 / WAL / 归档 / 待重投，
+/// `package`：调用方已经写好的标准备份包（`backups/*-pre-clear`，含快照 / WAL / 归档 / 待重投，
 /// 按 keep=3 修剪）；结果的 `backup_path` / `backups` 就是它，`clear_all` 出错时备份同样已在。
 /// `clear_all` 的错误由调用方记日志、填 `detail`，这里只看成败。
 pub fn run_clear_matches<C, E>(package: &Path, clear_all: C) -> ClearMatchesResult
@@ -126,7 +118,7 @@ mod tests {
         dir.join("backups").join("hearthmate-backup-x-pre-clear")
     }
 
-    /// TD-E-121：清除不在 userData 根目录另写 `matches.pre-clear-*`——唯一的用户可见备份是调用方先写的
+    /// 清除不在 userData 根目录另写 `matches.pre-clear-*`——唯一的用户可见备份是调用方先写的
     /// 标准包，结果里的备份路径就是它（界面「备份：{path}」与「撤销」同一份）。
     #[test]
     fn clear_never_writes_legacy_root_copies() {

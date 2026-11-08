@@ -6,7 +6,7 @@
 //! 清完仍超限由界面弹窗请用户选（[`QuotaReport::over_cap`] + [`delete_backup_packages`]）。
 //!
 //! 清点范围同 [`discover_backup_dirs`]：`userData/backups/` 下 `hearthmate-backup-` 前缀的目录。
-//! 种类按目录名后缀判定（[`BackupKind::from_dir_name`]）。删除一律经 [`remove_dir_via_tomb`]（NET-10）。
+//! 种类按目录名后缀判定（[`BackupKind::from_dir_name`]）。删除一律经 [`remove_dir_via_tomb`]。
 //! 本模块只依赖 `fs` 内部、`clock` 与 std（mod-cycles 棘轮：不引 `matches` / `decklib` 等）。
 //!
 //! 既有的「清除前备份只留 3 份」（[`super::backup::prune_pre_clear_backups`]）照旧，与这里的上限各管各的。

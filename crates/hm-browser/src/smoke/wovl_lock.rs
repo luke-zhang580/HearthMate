@@ -1,10 +1,10 @@
 //! A10-W-21 ~ 24（hb-lock-l5）：TS 悬浮层删除前补的真 DOM 覆盖，都在 hm-ui 悬浮层页（`overlay.html`）上跑，起页、推帧
 //! 与稳定助手沿用 [`super::wovl`]。
 //!
-//! - W-21：锁定角标的真实 DOM 状态，包括角标可见性、提示文案与工具条显示状态。
-//! - W-22：L5 对手面板切语言重渲染（A10 L5 删了 `lists_are_keyed_and_track_the_dictionary`，没有替代）。
-//! - W-23：区块折叠 / 展开的 DOM 状态、尺寸与焦点（Windows 真机清单 O21）。
-//! - W-24：工具条弹层的开 / 关（O12、PD · IR-F-06）。
+//! - 锁定角标的真实 DOM 状态，包括角标可见性、提示文案与工具条显示状态。
+//! - L5 对手面板切语言重渲染（A10 L5 删了 `lists_are_keyed_and_track_the_dictionary`，没有替代）。
+//! - 区块折叠 / 展开的 DOM 状态、尺寸与焦点（Windows 真机清单 O21）。
+//! - 工具条弹层的开 / 关（O12、PD）。
 //!
 //! 夹具帧都用满足双墓地与手牌/已使用数量前提的整帧（构筑对局中、卡组 / 对手面板都开、两侧墓地有牌、对手手牌 8 张 + 已使用 4 张）。
 //! 两份词典由 [`dict_init`] 进页，`__hmLang(lang)` 推帧切语言（`lang` / `settings.lang` / `i18n` 一起换，同宿主切语言后的整帧）。
@@ -256,7 +256,7 @@ fn is_only_write(writes: &[J], key: &str, value: bool) -> bool {
 }
 
 impl Smoke {
-    /// A10-W-21（G26 DOM 半边；UX-3 / IR2-G-04；台账 G26 原「新增」源码锁 `lock_badges_and_data_locked_follow_ux3` 已删）：
+    /// A10-W-21（G26 DOM 半边；台账 G26 原「新增」源码锁 `lock_badges_and_data_locked_follow_ux3` 已删）：
     /// 第 27 帧（未锁）→ 推帧锁定 → 卡组 / 对手 / 战棋三块面板各恰好一枚 `button.lock-badge`，露出的个数 = 显示中的面板数（2），
     /// 每枚 `data-tip` / `aria-label` 是中文词典的 `overlay.lockBadge.{tip,aria}`，`html[data-locked]="true"`，工具条隐藏，
     /// 开锁角标收起 → 推帧切英文，角标说明换英文 → 点卡组角标（Alt 窥视下的点击）只写一次 `clickThroughLocked: false`

@@ -1,4 +1,4 @@
-//! 品质档案（TS：`archive/electron-ts:src/main/quality.ts` 的 `QualityStore`）。
+//! 品质档案。
 //!
 //! 记住「某张卡（dbfId）见过的最高品质」：1 金色 / 2 钻石 / 3 异画。
 //! 对局中从 `Power.log` 的 `PREMIUM` 标签学习，跨对局持久化——
@@ -49,16 +49,16 @@ use crate::fs::{
     AtomicWriteOptions, FsError,
 };
 
-/// 磁盘格式版本（TS `QUALITY_FILE_VERSION`）。
+/// 磁盘格式版本。
 pub const QUALITY_FILE_VERSION: i64 = 2;
-/// 全局 dbfId 条目上限；超出按插入序滚动淘汰最旧（TS `MAX_QUALITY_ENTRIES`）。
+/// 全局 dbfId 条目上限；超出按插入序滚动淘汰最旧。
 ///
 /// 正常收藏（数千张）远达不到。
 pub const MAX_QUALITY_ENTRIES: usize = 20_000;
-/// 写盘失败后的最大重试次数（含首次）（TS `QUALITY_PERSIST_MAX_RETRIES`）。
+/// 写盘失败后的最大重试次数（含首次）。
 pub const QUALITY_PERSIST_MAX_RETRIES: u32 = 3;
 
-/// 条目是否合法（TS `validQualityEntry`）：键是 1–10 位十进制，值是整数 1–3。
+/// 条目是否合法：键是 1–10 位十进制，值是整数 1–3。
 #[must_use]
 pub fn valid_quality_entry(dbf_id: &str, premium: &Value) -> bool {
     let key_ok = (1..=10).contains(&dbf_id.len()) && dbf_id.bytes().all(|b| b.is_ascii_digit());
@@ -115,7 +115,7 @@ fn sanitize_global_cards(raw: Option<&Value>) -> SanitizedGlobal {
     }
 }
 
-/// [`QualityStore::begin_flush`] 的结论（C1-06：锁内序列化、锁外写）。
+/// [`QualityStore::begin_flush`] 的结论（锁内序列化、锁外写）。
 #[derive(Debug)]
 pub enum QualityFlushStep {
     /// 没有未落盘的改动
@@ -136,7 +136,7 @@ pub struct QualityFlushJob {
 
 impl QualityFlushJob {
     /// 原子写（durable：品质档案不可再生）。**在品质锁外调**：fsync 期间 Tracker 在 `Ctx` 锁内
-    /// 经桥学品质、读品质都不必等它（C1-06）。
+    /// 经桥学品质、读品质都不必等它。
     ///
     /// # Errors
     ///
@@ -158,7 +158,7 @@ pub struct QualityStore {
     file: Option<PathBuf>,
     global: IndexMap<String, i64>,
     dirty: bool,
-    /// 内容修订号：每次标脏递增。落盘作业写的是哪一版由它认（C1-06：写盘在锁外，
+    /// 内容修订号：每次标脏递增。落盘作业写的是哪一版由它认（写盘在锁外，
     /// 期间又学到的新品质不能被「写成功」一并清掉脏标记）
     rev: u64,
     /// 读失败后内存可能是空档案；品质可再学习，但绝不能用空档案覆盖用户积累。
@@ -203,7 +203,7 @@ impl QualityStore {
             },
         );
         // 根不是对象（null / 数组 / 半截 JSON）时回退空对象并备份坏文件；
-        // 备份失败则本生命周期禁写（D-09）
+        // 备份失败则本生命周期禁写
         let read = read_json_object_safe(file, &clock);
         if let Some(error) = read.read_error {
             store.load_failed = true;
@@ -247,7 +247,7 @@ impl QualityStore {
 
     /// v2 的真实数据全在 `global` 里（TS `loadGlobal`，规格 P2-17）。
     ///
-    /// 与根形状损坏同一套三态：**先备份**（保护先于破坏，M-01 口径），
+    /// 与根形状损坏同一套三态：**先备份**（保护先于破坏），
     /// 备份成功才允许后续覆盖；备份失败即本生命周期拒写，两种情况都进 `issues()`。
     fn load_global(&mut self, raw_global: Option<&Value>) {
         let parsed = sanitize_global_cards(raw_global);
@@ -276,7 +276,7 @@ impl QualityStore {
 
     /// 复制备份原档（原文件原位保留，直到后续原子写覆盖它）；成功返回备份路径。
     ///
-    /// IR-C-05：走共用的 [`crate::fs::copy_corrupt`]（同内容复用最新一份备份，A3-05）；
+    /// 走共用的 [`crate::fs::copy_corrupt`]（同内容复用最新一份备份）；
     /// 旧的私有实现每次启动新复制一份、只留 5 份，更早那份内容不同的备份会被挤掉。
     fn copy_corrupt(&self) -> Option<PathBuf> {
         crate::fs::copy_corrupt(self.file.as_ref()?, &self.clock)
@@ -304,13 +304,13 @@ impl QualityStore {
         });
     }
 
-    /// 本次启动以来的档案问题（TS `issues()`）。
+    /// 本次启动以来的档案问题。
     #[must_use]
     pub fn issues(&self) -> Vec<StoreIssue> {
         self.issue_list.clone()
     }
 
-    /// 全局档案的快照（TS `get`）；空档案返回 `None`。
+    /// 全局档案的快照；空档案返回 `None`。
     #[must_use]
     pub fn get(&self) -> Option<IndexMap<String, i64>> {
         if self.global.is_empty() {
@@ -319,7 +319,7 @@ impl QualityStore {
         Some(self.global.clone())
     }
 
-    /// 记录品质（全局**只升不降**），返回是否有变化（TS `set`）。
+    /// 记录品质（全局**只升不降**），返回是否有变化。
     ///
     /// **调用方需自行择机 [`QualityStore::flush`]。**
     pub fn set(&mut self, dbf_id: i64, premium: i64) -> bool {
@@ -356,7 +356,7 @@ impl QualityStore {
         self.persist_retries
     }
 
-    /// 是否已放弃重试（TS `persistWarned`）。
+    /// 是否已放弃重试。
     #[must_use]
     pub fn persist_gave_up(&self) -> bool {
         self.persist_warned
@@ -372,11 +372,11 @@ impl QualityStore {
         self.persist_blocked()
     }
 
-    /// 落盘（TS `flush`）。成功或无需写盘返回 `true`；
+    /// 落盘。成功或无需写盘返回 `true`；
     /// **有脏数据却写不出返回 `false`（备份流程须据此中止）**。
     ///
     /// 就地写（析构 / 测试 / 不持别的锁的调用方）。宿主里持着品质锁的路径改走
-    /// [`QualityStore::begin_flush`] → 锁外 [`QualityFlushJob::write`] → [`QualityStore::finish_flush`]（C1-06）。
+    /// [`QualityStore::begin_flush`] → 锁外 [`QualityFlushJob::write`] → [`QualityStore::finish_flush`]。
     pub fn flush(&mut self) -> bool {
         match self.begin_flush() {
             QualityFlushStep::Clean => true,
@@ -388,7 +388,7 @@ impl QualityStore {
         }
     }
 
-    /// 锁内那一半（C1-06）：有脏数据就把当前档案序列化成一份落盘作业。
+    /// 锁内那一半：有脏数据就把当前档案序列化成一份落盘作业。
     pub fn begin_flush(&mut self) -> QualityFlushStep {
         if !self.dirty {
             return QualityFlushStep::Clean;
@@ -418,7 +418,7 @@ impl QualityStore {
         }
     }
 
-    /// 锁内记账（C1-06）：`rev` 是作业写的那一版。成功时只有「写的就是当前这一版」才清脏标记
+    /// 锁内记账：`rev` 是作业写的那一版。成功时只有「写的就是当前这一版」才清脏标记
     /// （锁外写盘期间又学到的新品质留给下一次）；失败按重试预算记账（连败放弃并记 issue）。
     /// 返回这次写成了没有。
     pub fn finish_flush(&mut self, rev: u64, result: Result<(), FsError>) -> bool {
@@ -471,7 +471,7 @@ mod tests {
         Clock::Fixed(1_768_478_400_000)
     }
 
-    /// IR-C-05：`global` 元素级损坏且之后没学到新品质（不重写）时，连开多次只留一份同内容备份，
+    /// `global` 元素级损坏且之后没学到新品质（不重写）时，连开多次只留一份同内容备份，
     /// 更早那份内容不同的备份不被挤掉——旧的私有 `copy_corrupt` 每次新复制一份、只留 5 份。
     #[test]
     fn repeated_element_corruption_reuses_identical_backup() {
@@ -496,7 +496,7 @@ mod tests {
         assert_eq!(copies.len(), 2, "同内容只留一份 + 旧的那份：{copies:?}");
     }
 
-    /// C1-06：锁内序列化、锁外写。写盘期间又学到的新品质不会被「写成功」一并清掉脏标记。
+    /// 锁内序列化、锁外写。写盘期间又学到的新品质不会被「写成功」一并清掉脏标记。
     #[test]
     fn flush_job_keeps_newer_learning_dirty() {
         let dir = tempfile::tempdir().expect("临时目录");

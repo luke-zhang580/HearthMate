@@ -1,25 +1,10 @@
-//! 奥秘助手的触发规则表与条件 DSL（TS: `archive/electron-ts:src/main/hs/secrets.ts`）。
+//! 奥秘助手的触发规则表与条件 DSL。
 //!
 //! 记录「我做了某动作而奥秘没有触发」时可以排除的奥秘。key 为基础 cardId
 //!（`CORE_` / `VAN_` 前缀在匹配时会被归一化）。不在表里的奥秘不会被自动排除
 //!（仍会显示在候选列表中，可手动排除），因此新卡 / 条件复杂的奥秘缺失时不会产生误判。
 //!
-//! | TS | Rust |
-//! | --- | --- |
-//! | `SecretTrigger` | [`SecretTrigger`] |
-//! | `SecretTriggerCtx` | [`SecretTriggerCtx`] |
-//! | `SecretConditionClause` / `SecretConditionRule` | [`SecretConditionClause`] / [`SecretConditionRule`] |
-//! | `SECRET_TRIGGERS` | [`SecretTables::triggers`] |
-//! | `SECRET_MANUAL_ONLY_IDS` | `SecretTables::manual_only_ids`（测试访问器） |
-//! | `compileSecretCondition` | [`SecretTables::compile_secret_condition`] |
-//! | `normalizeSecretId` | [`SecretTables::normalize_secret_id`] |
-//! | `secretTriggerInfo` | [`SecretTables::secret_trigger_info`] |
-//! | `secretsEliminatedBy` | [`SecretTables::secrets_eliminated_by`] |
-//! | `secretIdsFromRelatedCards` | [`SecretTables::secret_ids_from_related_cards`] |
-//! | `secretSourceEliminations` | [`SecretTables::secret_source_eliminations`] |
-//! | （无，Rust 新增，TD-E-109） | [`SecretTables::is_faceless_enigma`]（`facelessEnigma` 段）/ [`SecretTables::past_secret_source`]（`pastSecretEnchantments` 段） |
-//!
-//! # 奥秘助手点名的卡（TD-E-109：此前写死在 `tracker/secrets.rs`）
+//! # 奥秘助手点名的卡（此前写死在 `tracker/secrets.rs`）
 //!
 //! * `facelessEnigma`：「看 2 个随机奥秘，选一个为自己施放，另一个为对手施放」的牌（无面谜团
 //!   `TIME_860`），值是 dbfId——日志只给 `CREATOR_DBID` 时按数值命中（与 `deckModel.json` 的
@@ -255,7 +240,7 @@ pub enum SecretSide {
 /// 条件子句。`side` 缺省为奥秘方；仍存成 `Option`：写明的 `"owner"` 与缺省要各自原样写回
 ///（金标逐条对拍规则本身）。
 ///
-/// 拒未知键（IR-A-07）：`"vaule": 3` 这类拼错会让算子缺值而永远判否，装表时就要留痕。
+/// 拒未知键：`"vaule": 3` 这类拼错会让算子缺值而永远判否，装表时就要留痕。
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
 pub struct SecretConditionClause {
@@ -322,7 +307,7 @@ impl SecretTables {
         let file = loader.load_rule_file(FILE, SCHEMA);
         let raw = file.as_ref();
 
-        // 未知触发名一律丢弃并留痕（IR-A-07：拼错的名字此前静默消失，奥秘少排除也没人知道）；
+        // 未知触发名一律丢弃并留痕（拼错的名字此前静默消失，奥秘少排除也没人知道）；
         // 丢空的条目整条不登记（TS 的 `.filter(list.length > 0)`）。
         let mut triggers: IndexMap<String, Vec<SecretTrigger>> = IndexMap::new();
         let trigger_section = raw.and_then(|v| v.get("triggers"));
@@ -345,7 +330,7 @@ impl SecretTables {
         let manual_only = loader.string_set_noted(FILE, "manualOnly", manual_section);
         let aliases =
             loader.string_record_noted(FILE, "aliases", raw.and_then(|v| v.get("aliases")));
-        // dbfId 须为正整数（与 oracles 的 `heldCap` 同口径）；非法条目丢弃并留痕（IR-A-07）
+        // dbfId 须为正整数（与 oracles 的 `heldCap` 同口径）；非法条目丢弃并留痕
         let mut faceless_enigma: IndexMap<String, i64> = IndexMap::new();
         if let Some(map) = loader.object_section(
             FILE,
@@ -379,7 +364,7 @@ impl SecretTables {
             })
             .collect();
 
-        // 条件 / 仅手动两段是挡住自动排除的闸（IR2-I2-07）：段形态写错（`conditions` 不是对象、
+        // 条件 / 仅手动两段是挡住自动排除的闸：段形态写错（`conditions` 不是对象、
         // `manualOnly` 不是字符串数组或混进了非字符串项）时读出来的只是半份闸——45 + 5 张奥秘会
         // 变成「无条件可排除」（fail-open）。整份触发表按空表降级（一律不自动排除）并留痕。
         if !gate_sections_well_formed(conditions_section, manual_section) {
@@ -390,7 +375,7 @@ impl SecretTables {
             triggers.clear();
         }
 
-        // 触发 → 候选奥秘 id 的倒排索引（装表时建一次，不再每次触发重建 70 项表；C-15）。
+        // 触发 → 候选奥秘 id 的倒排索引（装表时建一次，不再每次触发重建 70 项表）。
         let mut by_trigger: IndexMap<SecretTrigger, Vec<String>> = IndexMap::new();
         for (id, list) in &triggers {
             for t in list {
@@ -461,7 +446,7 @@ impl SecretTables {
 
     /// 永不自动排除的奥秘（条件在日志里不可知或口径未实证）。
     ///
-    /// 这是唯一一份「仅手动」表达：条件表里的常量 false 条件由此派生（C-07），
+    /// 这是唯一一份「仅手动」表达：条件表里的常量 false 条件由此派生，
     /// 只加集合不会漏条件，只加条件不会漏 UI 标记。生产路径经 [`SecretTables::secret_trigger_info`] /
     /// [`SecretTables::eval_secret_trigger_condition`] 查它，整表只给金标对拍与规则表校验读。
     #[cfg(any(test, feature = "test-support"))]
@@ -629,7 +614,7 @@ impl SecretTables {
         out
     }
 
-    /// 规则表登记（C-12）：触发表内全是奥秘法术。
+    /// 规则表登记：触发表内全是奥秘法术。
     #[cfg(any(test, feature = "test-support"))]
     pub(super) fn rule_tables(&self) -> Vec<Result<RuleTable, super::meta::RuleMetaError>> {
         let Some(source) = &self.source else {
@@ -648,7 +633,7 @@ impl SecretTables {
                 }),
                 &source.game_build,
             ),
-            // TD-E-109：无面谜团一类——卡文「选一个为自己施放，另一个为对手施放」
+            // 无面谜团一类——卡文「选一个为自己施放，另一个为对手施放」
             rule_table(
                 "FACELESS_ENIGMA_IDS",
                 &source.src,
@@ -657,7 +642,7 @@ impl SecretTables {
                 Some(RuleExpect::text("(?i)pick one to cast for yourself")),
                 &source.game_build,
             ),
-            // TD-E-109：过去来源奥秘的附魔（键）与它们的来源卡（值，卡文「from the past」）
+            // 过去来源奥秘的附魔（键）与它们的来源卡（值，卡文「from the past」）
             rule_table(
                 "PAST_SECRET_ENCHANTMENTS",
                 &source.src,
@@ -681,7 +666,7 @@ impl SecretTables {
     }
 }
 
-/// 装 `conditions` 段（IR-A-07）。
+/// 装 `conditions` 段。
 ///
 /// 条目结构非法（值不是对象、字段类型错、键名拼错、算子或 `side` 不认识）时**不能丢条目**——
 /// 丢了等于「无条件」，该奥秘会被每一次触发动作排除（fail-open）。改登记一条空规则
@@ -710,7 +695,7 @@ fn load_conditions(
     out
 }
 
-/// `conditions` / `manualOnly` 两段的形态是否合法（IR2-I2-07）：缺席算合法（空表），存在则
+/// `conditions` / `manualOnly` 两段的形态是否合法：缺席算合法（空表），存在则
 /// `conditions` 必须是对象、`manualOnly` 必须是全由字符串组成的数组。
 fn gate_sections_well_formed(conditions: Option<&Value>, manual_only: Option<&Value>) -> bool {
     let conditions_ok = conditions.is_none_or(Value::is_object);
@@ -951,7 +936,7 @@ mod tests {
         assert_eq!(serde_json::to_value(&rule).ok(), Some(doc));
     }
 
-    /// TD-E-109：无面谜团按卡牌 id（去系列前缀）或 dbfId 命中；过去来源奥秘的附魔映射到来源卡。
+    /// 无面谜团按卡牌 id（去系列前缀）或 dbfId 命中；过去来源奥秘的附魔映射到来源卡。
     /// 非法条目（dbfId 非正 / 非数值、来源卡不是字符串）丢弃并留痕。
     #[test]
     fn faceless_enigma_and_past_secret_enchantments_load_from_their_sections() {

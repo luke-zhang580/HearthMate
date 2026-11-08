@@ -1,4 +1,4 @@
-//! Power.log 解析器的本地玩家解析（CR-09）。
+//! Power.log 解析器的本地玩家解析。
 //!
 //! 好友局双方都有真名、本地是 2 号位时，真实日志的行序是「调度期揭示先于 DebugPrintGame 的名字」：
 //! 揭示先把本地锁成 2（弱启发），第一个名字是 1 号位的（与本地不符，什么也不做），第二个名字
@@ -104,7 +104,7 @@ fn local_player(events: &[PowerEvent]) -> i64 {
         .expect("有 LocalPlayer")
 }
 
-/// CR-09：真实行序（CREATE_GAME 内揭示 → BEGIN_MULLIGAN → 名字；见真实夹具
+/// 真实行序（CREATE_GAME 内揭示 → BEGIN_MULLIGAN → 名字；见真实夹具
 /// `real-arena-underground-2026-09-10` 第 362 / 495 / 501 行），本地 2 号位的好友局必须能记战绩。
 #[test]
 fn friendly_game_as_player_two_with_reveal_before_names_is_recorded() {
@@ -142,7 +142,7 @@ fn names_first_then_conflicting_reveal_still_blocks_recording() {
     assert!(!local_resolved);
 }
 
-/// CR-46：我方打出的 ZONE=PLAY 延迟到 BLOCK_END 才发；块内嵌套了对手奥秘的 TRIGGER 时，
+/// 我方打出的 ZONE=PLAY 延迟到 BLOCK_END 才发；块内嵌套了对手奥秘的 TRIGGER 时，
 /// 这条区移动带 `secret_triggered_in_play`。
 #[test]
 fn nested_secret_trigger_marks_the_pending_play() {
@@ -276,7 +276,7 @@ fn named_and_numeric_tags_reach_hero_and_quest_views() {
     }
 }
 
-/// wp17 I-1：天梯局 DebugPrintGame 只打印本地一人的 BattleTag（对手 `UNKNOWN HUMAN PLAYER`），
+/// 天梯局 DebugPrintGame 只打印本地一人的 BattleTag（对手 `UNKNOWN HUMAN PLAYER`），
 /// 对手名字是调度期 `TAG_CHANGE` 引用时认领的。认领之后调度期再揭示一张对手牌库牌（开局效果等）
 /// 不是「双名局」的反证：旧口径把认领也数成双名，判冲突、整局不记且结果按对手给。
 #[test]

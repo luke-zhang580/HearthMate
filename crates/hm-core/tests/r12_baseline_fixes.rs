@@ -1,8 +1,8 @@
 //! 第十二轮基线审阅（`baseline-7b8156dc` 的 B1 / B2 报告）修正的场景用例：
 //!
-//! * **H-118（B1-2）**：战吼专属的状态费用 / 相对费用池（`battlecryOnly: true`）只认还在手里的来源实体；
+//! * **H-118**：战吼专属的状态费用 / 相对费用池（`battlecryOnly: true`）只认还在手里的来源实体；
 //!   来源在场 / 阵亡后战吼已结算，不再按当前状态重算。亡语 / 持续效果会再读状态的牌不受影响。
-//! * **H-115（B2-7）**：过去来源奥秘的「创建者附魔 → 源卡」表从 `tracker/secrets.rs` 进 `secrets.json`
+//! * **H-115**：过去来源奥秘的「创建者附魔 → 源卡」表从 `tracker/secrets.rs` 进 `secrets.json`
 //!   的 `creatorEnchantments`，经规则表登记与夹具校验；这里核对解析器产生的 CREATOR 仍走到过去来源的池。
 //!
 //! H-121（对手侧过滤器转换穷尽解构）的映射锁在 `tracker/related.rs` 的单测里；H-119 的实现与用例在
@@ -148,7 +148,7 @@ fn sources_that_reread_state_in_play_keep_their_pools() {
 /// `creatorEnchantments`：附魔 id → 源卡；先精确再剥前缀；不在表里的原样返回。
 #[test]
 fn creator_enchantment_table_maps_to_the_past_pool_sources() {
-    // H-115 / TD-E-109：表在 `secrets.json` 的 `pastSecretEnchantments`，查询剥系列前缀；表外 id 查不到（调用方原样用创建者）
+    // 表在 `secrets.json` 的 `pastSecretEnchantments`，查询剥系列前缀；表外 id 查不到（调用方原样用创建者）
     let rules = repo_rules();
     let s = rules.secrets();
     for (enchantment, source) in [

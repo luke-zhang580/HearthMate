@@ -3,7 +3,7 @@
 //!
 //! 回合行只看 `game.{result, myTurn}`、宿主 `DeckPanelVM.turnNo`（「回合 N」，半回合已折算）与秒表开关，不连累主列表
 //! （TS docs/12 §4.4 单列指纹，这里本来就是独立 Memo）。秒表读墙钟，宿主口径里没有（VM 是本帧事实的纯函数），只能前端走：定时器对齐回合 / 对局起点的整秒
-//! 边界逐跳（TS `turnTickDelayMs`），局外 / 关计时 / 面板不跟帧时停；每跳只改文本节点与几个属性（R7-X2：不重建子节点，
+//! 边界逐跳，局外 / 关计时 / 面板不跟帧时停；每跳只改文本节点与几个属性（不重建子节点，
 //! 矩形上报的 MutationObserver 不因秒表整表重采），进度条只写 `--p`（CSSOM `setProperty`，同 TS）。
 
 use std::time::Duration;
@@ -21,9 +21,9 @@ use crate::overlay::frame::OvlGame as GameVM;
 use crate::pages::tip_kv_attrs;
 use crate::ui_text;
 
-/// 回合预算（TS `TURN_BUDGET_SEC`）。
+/// 回合预算。
 const TURN_BUDGET_SEC: f64 = 75.0;
-/// 预警档：最后 20 秒（TS `TURN_ROPE_WARN_SEC`）。
+/// 预警档：最后 20 秒。
 const TURN_ROPE_WARN_SEC: f64 = 20.0;
 /// 读数上限：一个回合到不了 15 分钟、一局到不了 3 小时；超过说明起点来自旧帧（回放）或墙钟跳变，读数不可信，
 /// 不显示（两个都不可信时整个秒表不挂）。
@@ -48,13 +48,13 @@ struct TurnModel {
     head: TurnHead,
     /// `#turn-line.mine`：我方回合，或结算为胜
     mine: bool,
-    /// 有秒表（TS `turnElapsedShouldShow`）
+    /// 有秒表
     clock: bool,
 }
 
 impl TurnModel {
     /// 回合行的「形」：有没有字、有没有秒表。它变了正文可用高度就变，[`TurnLine`] 排一次卡组正文 zoom 适配
-    /// （w4-parity-audit-b #58）；回合号 / 我方对方 / 结果文案变了不算（只改字，不改行高）。
+    /// （#58）；回合号 / 我方对方 / 结果文案变了不算（只改字，不改行高）。
     fn shape(&self) -> (bool, bool) {
         (self.head != TurnHead::Idle, self.clock)
     }
@@ -122,7 +122,7 @@ fn turn_model(
     }
 }
 
-/// 秒表色档（TS `turnTimerTone`）：≥ 75 s 超时、最后 20 s 预警。
+/// 秒表色档：≥ 75 s 超时、最后 20 s 预警。
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Default)]
 enum TimerTone {
     #[default]
@@ -151,7 +151,7 @@ fn turn_progress_pct(elapsed_sec: f64) -> f64 {
         .clamp(0.0, 100.0)
 }
 
-/// 下一跳的延时（TS `turnTickDelayMs`）：对齐起点的整秒边界，异常值回落 1000 ms。
+/// 下一跳的延时：对齐起点的整秒边界，异常值回落 1000 ms。
 fn turn_tick_delay_ms(now: f64, started_at: Option<i64>) -> f64 {
     let base = started_at.filter(|t| *t > 0).map_or(0.0, |t| t as f64);
     let d = now - base;
@@ -247,7 +247,7 @@ pub(super) fn TurnLine(env: DeckEnv) -> impl IntoView {
         })
     });
     let clock_on = Memo::new(move |_| model.with(|m| m.clock));
-    // 回合行出没 / 秒表出没改变正文可用高度：排一次正文 zoom 适配（w4-parity-audit-b #58；TS 每次整建都
+    // 回合行出没 / 秒表出没改变正文可用高度：排一次正文 zoom 适配（#58；TS 每次整建都
     // `enqueueZoom`，固定高度的面板不重算会裁掉末行或留空）
     let line_shape = Memo::new(move |_| model.with(TurnModel::shape));
     Effect::new(move |_| {
@@ -300,7 +300,7 @@ fn TurnClock(env: DeckEnv) -> impl IntoView {
         clock_model(now.get(), turn_at, match_at)
     });
 
-    // 逐跳定时器：起点变了（新回合）立刻刷一次并重新对齐；面板不跟帧时停（TS 局外 / 关计时自停，O-16）
+    // 逐跳定时器：起点变了（新回合）立刻刷一次并重新对齐；面板不跟帧时停（TS 局外 / 关计时自停）
     let handle = StoredValue::new(None::<crate::timers::Timer>);
     let anchor = Memo::new(move |_| stamps.with(|(t, m)| t.or(*m)));
     Effect::new(move |_| {
@@ -394,7 +394,7 @@ fn TurnClock(env: DeckEnv) -> impl IntoView {
     }
 }
 
-/// 进度条值的 `toFixed(4)`（W-7：走 JS `Number#toFixed`，不链 Rust 浮点格式化）。
+/// 进度条值的 `toFixed(4)`（走 JS `Number#toFixed`，不链 Rust 浮点格式化）。
 fn to_fixed4(x: f64) -> String {
     js_sys::Number::from(x)
         .to_fixed(4)

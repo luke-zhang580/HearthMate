@@ -1,10 +1,10 @@
-//! 卡库相关命令（TS `mainIpcHandlers.registerCardIpc`）。
+//! 卡库相关命令。
 //!
 //! 卡库本体是 [`crate::stores::Stores::cards`]（`hm_data::cards::CardsDb`）。
 //! `refresh-cards` 的下载在 `spawn_blocking` 里跑——`HttpClient` 是阻塞接口，占着 tokio 工作线程会把 IPC 卡住；
 //! `get-card-details` 只读本地卡库与引擎，卡图（含品质图）由 `card-art:` 协议另行回源。
 //!
-//! 回包全部是契约类型（WASM 批 0 ①，IR2-A-04）：`refresh-cards` / `toggle-secret` 是 `IpcReply<()>`（`null`），
+//! 回包全部是契约类型：`refresh-cards` / `toggle-secret` 是 `IpcReply<()>`（`null`），
 //! `get-card-details` 是 `IpcReply<Option<CardDetailVM>>`（空卡 id 为 `null`），`search-cards` 是
 //! `IpcReply<SearchCardsReply>`，`hero-dbf-for-class` 是 `HeroDbfReply`，`get-deck-stats` 是 `IpcReply<DeckStatsReply>`。
 
@@ -39,7 +39,7 @@ use crate::context::AppContext;
 /// 3. 待绑定的竞技场开局码再试一轮（dbfId → cardId 现在查得到了）；
 /// 4. 重载本地 meta 并抬 `metaStatsRevision`（让 `buildState` 的记忆化失效）。
 ///
-/// r13（b2-09）：本次强制下载失败（卡库留着 `error`）时，副作用照跑完，回失败信封
+/// 本次强制下载失败（卡库留着 `error`）时，副作用照跑完，回失败信封
 /// `{ ok: false, error: "download", reason }`——`reason` 是宿主按原文判定的短因（[`refresh_failed_reply`]，与状态行
 /// `cards.error{err}` 同一个 `status_page::user_err`）。出货 TS 渲染层不读这个回包（`runRefreshCards` 只在 reject 时
 /// 提示），可见行为不变；WASM 状态页按它写「卡牌数据加载失败：短因」。
@@ -48,7 +48,7 @@ pub async fn refresh_cards(app: AppHandle, window: Window) -> Result<IpcReply<()
     if let Some(denied) = crate::ipc::deny_reply(window.label(), "refresh-cards") {
         return Ok(IpcReply::Failed(denied));
     }
-    // AR-01：整段（读设置 / 下载 / 重建快照 / 重载 meta）都在阻塞线程池里
+    // 整段（读设置 / 下载 / 重建快照 / 重载 meta）都在阻塞线程池里
     crate::ipc::blocking(app, refresh_cards_blocking).await
 }
 
@@ -58,7 +58,7 @@ fn refresh_cards_blocking(app: AppHandle) -> IpcReply<()> {
     let lang = ctx.read_settings(|c| c.settings.text("lang").to_string());
     let locale = hm_data::cards::CardsDb::locale_of(&lang).to_string();
 
-    // 1. 强制重拉卡库（分段加载：下载期间读者不被挡，AR-02）
+    // 1. 强制重拉卡库（分段加载：下载期间读者不被挡）
     let http = stores.http();
     let cards_changed = stores.load_cards(http.as_ref(), &locale, true);
     // 卡库整份换新 → 只读快照换新 → 推给 Tracker
@@ -82,7 +82,7 @@ fn refresh_cards_blocking(app: AppHandle) -> IpcReply<()> {
         .await;
     });
 
-    // 3. 竞技场：挂起的开局码重投 + 稀有度折叠补做（C2-03 / C2-10）
+    // 3. 竞技场：挂起的开局码重投 + 稀有度折叠补做
     stores.retry_pending_arena_decks();
 
     // 4. 本地 meta 重载 + 版本号
@@ -93,7 +93,7 @@ fn refresh_cards_blocking(app: AppHandle) -> IpcReply<()> {
     refresh_failed_reply(failed.as_ref())
 }
 
-/// `refresh-cards` 的回包（r13，b2-09）：本次强制下载没留下错误 → 成功（线上 `null`）；否则失败信封
+/// `refresh-cards` 的回包：本次强制下载没留下错误 → 成功（线上 `null`）；否则失败信封
 /// `{ ok: false, error: "download", reason: <短因> }`，短因与状态行同一个 `status_page::err_text`。
 fn refresh_failed_reply(error: Option<&hm_core::types::HostErrorVM>) -> IpcReply<()> {
     match error {
@@ -174,7 +174,7 @@ fn card_detail(
     detail
 }
 
-/// 静态母卡 / 衍生物（APP-3）。母卡恒按所查的卡 `id` 取；衍生物也按 `id`，例外两种：引擎确认的效果来源
+/// 静态母卡 / 衍生物。母卡恒按所查的卡 `id` 取；衍生物也按 `id`，例外两种：引擎确认的效果来源
 /// `effect_id` 是另一张卡（拼装牌的静态半段）时换成那张卡的；拼装牌的静态半段未确认（`effect_id` 为 `None`
 /// 且带分半结果）时留空，印刷卡的衍生物说明不了它的效果。其余 `effect_id` 为 `None` 的情形（引擎不可用、
 /// 上下文被拒）只是没有对局信息，照印刷卡给。
@@ -425,7 +425,7 @@ pub async fn get_deck_stats(
     .await
 }
 
-/// IR2-A-04 / IR2-C-05：回包是契约类型 `IpcReply<DeckStatsReply>`（成功 `{ ok: true, error: null, stats }`，
+/// 回包是契约类型 `IpcReply<DeckStatsReply>`（成功 `{ ok: true, error: null, stats }`，
 /// 失败 `badData` / `forbidden` 信封），此前手拼 `json!`、渲染层手写 `DeckStatsVM`。
 fn get_deck_stats_blocking(
     window: Window,
@@ -474,7 +474,7 @@ pub async fn get_deck_stats_batch(
     .await
 }
 
-/// `card-art:` 协议处理器（**异步**版，AR-03）：读盘放进 `spawn_blocking`，webview / UI 线程只负责转交。
+/// `card-art:` 协议处理器（**异步**版）：读盘放进 `spawn_blocking`，webview / UI 线程只负责转交。
 ///
 /// 从 card_art.rs 挪来（WP-2C W1 / P1-4，切法 B5）：取 `AppContext` 的这一步留在宿主侧，card_art 只剩协议
 /// 业务体 [`crate::card_art::respond`]（经 [`crate::card_art::ArtSink`] 拿存储），不再引用 context / stores。
@@ -648,7 +648,7 @@ mod tests {
         assert_eq!(by_name["cards"][0]["cardId"], json!("ICC_833"));
     }
 
-    /// NEW-w2-deck-matches-01：双职业牌按卡库 `classes` 搜得到，回包也带上全部职业；组卡器规则
+    /// 双职业牌按卡库 `classes` 搜得到，回包也带上全部职业；组卡器规则
     /// （`deck_rules::draft_problems`）据此不报职业冲突。单职业牌不带 `classes`，线上字节不变
     /// （见 `hero_dbf_and_search_replies_keep_the_wire_bytes`）。
     #[test]
@@ -847,7 +847,7 @@ mod tests {
         assert!(q.deck_code.is_empty(), "空码 → 命令回 badData");
     }
 
-    /// r13 b2-09：`refresh-cards` 本次强制下载失败 → 失败信封带宿主短因（与状态行 `cards.error{err}` 同一个
+    /// `refresh-cards` 本次强制下载失败 → 失败信封带宿主短因（与状态行 `cards.error{err}` 同一个
     /// `err_text`）；没有错误 → 成功 `null`，线上字节与旧版相同。
     #[test]
     fn refresh_reply_carries_the_short_reason_of_a_failed_download() {
@@ -918,7 +918,7 @@ mod tests {
         cards.iter().map(|c| c.card_id.as_str()).collect()
     }
 
-    /// APP-3：静态母卡 / 衍生物恒按所查的卡取，引擎的解析结果只能换掉衍生物（换进来的不与本卡的母卡重复）。
+    /// 静态母卡 / 衍生物恒按所查的卡取，引擎的解析结果只能换掉衍生物（换进来的不与本卡的母卡重复）。
     /// `effect_id` 为 `None` 而没有分半结果（引擎不可用、上下文被拒）照印刷卡给，不再拿空串去查而把两组都清空；
     /// 拼装牌静态半段未确认时衍生物留空（未知），母卡照给。
     #[test]
@@ -1065,7 +1065,7 @@ mod tests {
         assert_eq!(ids(&normal.related), ["TST_700t"]);
     }
 
-    /// UI-1：`querySide` 只看 tracker 的接受标记，不按有没有对局结果推断——被拒不回显；接受了，有没有对局结果都回显。
+    /// `querySide` 只看 tracker 的接受标记，不按有没有对局结果推断——被拒不回显；接受了，有没有对局结果都回显。
     #[test]
     fn query_side_follows_the_tracker_acceptance() {
         let dir = tempfile::tempdir().expect("临时目录");
@@ -1100,7 +1100,7 @@ mod tests {
 
     /// APP-3 / APP-4 宿主端到端：原样的 IPC 上下文经解析交给真引擎宿主，再投影成回包。引擎没装配、装配了但不在
     /// 对局中、对局中但上下文过期（`matchStartedAt` 不符）或实体对不上，动态部分都为空，静态母卡 / 衍生物照给，
-    /// 也不回显阵营（UI-1）；格式不对的上下文不进引擎，也不回显阵营；对得上的上下文即使这张牌没有对局结果也回显阵营。
+    /// 也不回显阵营；格式不对的上下文不进引擎，也不回显阵营；对得上的上下文即使这张牌没有对局结果也回显阵营。
     #[test]
     fn card_details_survive_missing_engine_and_stale_context() {
         use crate::engine_host::EngineHost;
@@ -1175,7 +1175,7 @@ mod tests {
         assert_eq!(accepted.query_side, Some(MatchSide::Opp));
     }
 
-    /// APP-9：`card-art:` 回包在阻塞池里算；算的时候 panic 也要回 500，不能把响应器丢下；正常算完原样转交。
+    /// `card-art:` 回包在阻塞池里算；算的时候 panic 也要回 500，不能把响应器丢下；正常算完原样转交。
     #[test]
     fn card_art_responder_is_answered_even_if_compute_panics() {
         use tauri::http::{Response, StatusCode};

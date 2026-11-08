@@ -13,7 +13,7 @@
 //! hm-ui 依赖链里没有 hm-domain（`hm_ui_never_depends_on_hm_domain`）、hm-domain 的 clippy.toml 带齐根目录配置
 //! （`hm_domain_clippy_toml_carries_the_root_config`）。只读 Cargo.toml / clippy.toml，不读 `.rs`。
 //!
-//! 最后是 `test_support_feature_stays_in_dev_dependencies`（BLD-9）：`test-support` 特性只在 dev-dependencies
+//! 最后是 `test_support_feature_stays_in_dev_dependencies`：`test-support` 特性只在 dev-dependencies
 //! 里打开（dead-pub-fns / mod-cycles 把它门控的条目当测试代码的前提）。同样只读 Cargo.toml。
 //!
 //! 放在 `xtask/src/` 下而不是 `xtask/tests/`：锁只读仓库文本，不需要集成测试的形态。
@@ -82,8 +82,7 @@ fn ipc_commands_declared_length_matches_entries() {
     assert!(declared >= 60, "只数到 {declared} 条命令，解析口径可能坏了");
 }
 
-/// 计数器模式清洗只有 hm-core 一份（金标对拍的就是生产那份），不许再出「生产走 A、单测护副本 B」的副本
-/// （IR2-B-02）。
+/// 计数器模式清洗只有 hm-core 一份（金标对拍的就是生产那份），不许再出「生产走 A、单测护副本 B」的副本。
 #[test]
 fn counter_mode_sanitizer_has_a_single_definition() {
     let mut sources = Vec::new();
@@ -127,7 +126,7 @@ const TYPED_COMMANDS: [&str; 75] = [
     "get_deck_stats",
     "get_deck_stats_batch",
     "refresh_archetypes",
-    // 新命令直接回契约类型 IpcResult（IR2-C-06）
+    // 新命令直接回契约类型 IpcResult
     "deck_lib_next",
     // ipc/{data,deck,cards,replay}.rs 其余命令
     "analyze_deck",
@@ -209,7 +208,7 @@ const TYPED_COMMANDS: [&str; 75] = [
 ];
 
 /// hm-ui 源码里 `cmd("…")` / `call("…")` / `cmd_reply("…")` 的字面量通道名（kebab 转 snake 后）都必须在
-/// `IPC_COMMANDS` 里，拼错的通道名在编译期查不出，只会在运行时回 unknown command（AC-S12，A7 缓解）。
+/// `IPC_COMMANDS` 里，拼错的通道名在编译期查不出，只会在运行时回 unknown command（A7 缓解）。
 #[test]
 fn hm_ui_command_literals_are_registered_ipc_commands() {
     let commands = read("crates/hm-app/src/ipc/commands.rs");
@@ -247,7 +246,7 @@ fn hm_ui_command_literals_are_registered_ipc_commands() {
     );
 }
 
-/// 命令回包类型化棘轮——`Result<Value, ()>` 只减不增，已类型化的命令不回退（IR2-A-04）。
+/// 命令回包类型化棘轮——`Result<Value, ()>` 只减不增，已类型化的命令不回退。
 #[test]
 fn ipc_commands_stay_typed() {
     let declared = declared_ipc_commands();
@@ -326,7 +325,7 @@ fn inherits_workspace_lints(crate_toml: &str) -> bool {
 }
 
 /// 工作区开着 allow_attributes / allow_attributes_without_reason，成员 crate 全部继承；hm-ui（独立工作区）的
-/// `[workspace.lints.clippy]` 与根逐条相同（它的头注释写着「两边改动要同步」；IR-G2-04-r1）。
+/// `[workspace.lints.clippy]` 与根逐条相同（它的头注释写着「两边改动要同步」）。
 #[test]
 fn workspace_allow_lints_are_on_and_inherited() {
     let lints = workspace_clippy_lints(&read("Cargo.toml"));
@@ -381,7 +380,7 @@ fn workspace_allow_lints_are_on_and_inherited() {
     ));
 }
 
-/// 代理「跟随系统」时宿主真的接了 WinHTTP——取数客户端挂逐地址代理回调，签名含「自动检测设置」（IR2-D-02）。
+/// 代理「跟随系统」时宿主真的接了 WinHTTP——取数客户端挂逐地址代理回调，签名含「自动检测设置」。
 #[test]
 fn system_proxy_uses_winhttp() {
     let winhttp = read("crates/hm-app/src/system_proxy/winhttp.rs");
@@ -412,7 +411,7 @@ fn system_proxy_uses_winhttp() {
     );
 }
 
-/// build-ui 的路径前缀映射经环境变量传，cargo 配置文件里不能有 rustflags（否则会被静默盖掉；R12-X1）。
+/// build-ui 的路径前缀映射经环境变量传，cargo 配置文件里不能有 rustflags（否则会被静默盖掉）。
 #[test]
 fn cargo_config_has_no_rustflags() {
     let uncommented: String = read(".cargo/config.toml")
@@ -427,8 +426,8 @@ fn cargo_config_has_no_rustflags() {
     assert!(!root().join("crates/hm-ui/.cargo").exists());
 }
 
-/// 出包与开发启动前先出 hm-ui 产物、再装配 dist/tauri（hm-app 不会内嵌过期前端）；装配过期时 build.rs 告警
-/// （C3-21）。只认 `cargo xtask` 写法。
+/// 出包与开发启动前先出 hm-ui 产物、再装配 dist/tauri（hm-app 不会内嵌过期前端）；装配过期时 build.rs 告警。
+/// 只认 `cargo xtask` 写法。
 #[test]
 fn bundling_stages_the_frontend() {
     let conf: serde_json::Value =
@@ -458,7 +457,7 @@ fn bundling_stages_the_frontend() {
     assert!(build_rs.contains("fn warn_if_stage_is_stale"));
 }
 
-/// 交叉编译不替开发者接受微软 SDK 许可（只读 `XWIN_ACCEPT_LICENSE`，从不替设），并给出许可链接（E1-16）。
+/// 交叉编译不替开发者接受微软 SDK 许可（只读 `XWIN_ACCEPT_LICENSE`，从不替设），并给出许可链接。
 #[test]
 fn cross_build_never_accepts_the_sdk_license() {
     const LICENSE_URL: &str = "https://go.microsoft.com/fwlink/?LinkId=2086102";
@@ -492,7 +491,7 @@ fn toml_string_array(toml: &str, name: &str) -> Vec<String> {
 /// （advisories / licenses / bans / sources，后两项只认 crates.io、通配版本红；外审 R10），
 /// CI 的 deps-audit 作业对根工作区、hm-ui、hm-browser 三份 lock 各跑一遍，push / PR 到 feat/rust-rewrite 也跑；
 /// hm-browser 跑在 linux runner 与本机 Windows 上，用自己的 `crates/hm-browser/deny.toml`：平台范围换成这两个，
-/// 其余逐行同根配置；CI 钉死的 cargo-deny 版本与 deny.toml 头注释里的本地安装命令一致（BLD-11）。
+/// 其余逐行同根配置；CI 钉死的 cargo-deny 版本与 deny.toml 头注释里的本地安装命令一致。
 #[test]
 fn deny_toml_follows_the_license_policy() {
     let deny = read("deny.toml");
@@ -559,7 +558,7 @@ fn deny_toml_follows_the_license_policy() {
         policy(&deny),
         "crates/hm-browser/deny.toml 除 targets 外要与根 deny.toml 逐行相同（注释不计）"
     );
-    // CI 装钉死版本的 cargo-deny；deny.toml 头注释里的本地安装命令与它同一版本（BLD-11）
+    // CI 装钉死版本的 cargo-deny；deny.toml 头注释里的本地安装命令与它同一版本
     let pinned = re(r"tool: cargo-deny@(\d+\.\d+\.\d+)\b")
         .captures(&workflow)
         .expect("deps-audit 要用 tool: cargo-deny@<x.y.z> 钉死版本")[1]
@@ -2570,7 +2569,7 @@ fn hm_domain_clippy_toml_carries_the_root_config() {
     }
 }
 
-// ── `test-support` 特性只在测试构建里打开（BLD-9；只读 Cargo.toml，不读 `.rs`，不算源码锁）──────────────
+// ── `test-support` 特性只在测试构建里打开（只读 Cargo.toml，不读 `.rs`，不算源码锁）──────────────
 //
 // dead-pub-fns 与 mod-cycles 的 `cfg_test_line_mask` 把 `#[cfg(feature = "test-support")]` 门控的条目当测试代码。
 // 这个口径成立的前提：该特性只在 dev-dependencies 里打开，不进 default、不被别的特性转开；根工作区 resolver ≥ 2
@@ -2623,7 +2622,7 @@ fn test_support_violation(table: &str, key: &str) -> Option<&'static str> {
 }
 
 /// `test-support` 只在 dev-dependencies（含 target 限定表）里打开、只在本包 `[features]` 里定义，根工作区
-/// resolver ≥ 2（BLD-9）。扫根目录、xtask 与 `crates/*` 的全部 Cargo.toml（含独立工作区 hm-ui / hm-browser）。
+/// resolver ≥ 2。扫根目录、xtask 与 `crates/*` 的全部 Cargo.toml（含独立工作区 hm-ui / hm-browser）。
 #[test]
 fn test_support_feature_stays_in_dev_dependencies() {
     let resolver: u32 = re(r#"(?m)^resolver\s*=\s*"(\d+)""#)

@@ -1,4 +1,4 @@
-//! 悬浮层 HUD 区块（WASM 批 4 O-02，包 w4-opp-b）：卡组 / 对手两面板共用的奥秘助手、墓地与池徽章、场上持续物、
+//! 悬浮层 HUD 区块：卡组 / 对手两面板共用的奥秘助手、墓地与池徽章、场上持续物、
 //! 入场序、发现、英雄胶囊（血量 / 法力 / 关键词等），外加贴屏奥秘候选浮窗 `#secret-cands`。TS 来源：`overlayHud.ts` 166–635、
 //! `overlayConstructed/secretRows.ts`（147）、`overlayBoard.ts`（146）。
 //!
@@ -87,7 +87,7 @@ impl Side {
 /* ───────────────────────── 墓地折叠态（对外：w4-tools 的「区块」弹层读写） ───────────────────────── */
 
 thread_local! {
-    /// 两侧墓地的折叠态（TS `overlayHud.ts` 的 `graveMineCollapsed` / `graveOppCollapsed`）：不在 `OverlayUi.folds`
+    /// 两侧墓地的折叠态：不在 `OverlayUi.folds`
     /// 里——壳的「新一局全折 / 专家档全展开」不管墓地，墓地只在新一局时回到展开（[`GraveSection`] 按 `matchKey`
     /// 复位）。用 `ArcRwSignal` 放模块级：不挂任何 Owner，墓地区块与工具条弹层谁先建、谁先卸都拿得到同一份。
     static GRAVE_FOLDS: [ArcRwSignal<bool>; 2] = [ArcRwSignal::new(false), ArcRwSignal::new(false)];
@@ -126,7 +126,7 @@ pub(super) enum RowMarks {
     Added(&'static str),
 }
 
-/// 奥秘候选行的触发 chip（TS `secretTrigChips`）。
+/// 奥秘候选行的触发 chip。
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub(super) enum TrigChip {
     /// 仅手动：`.secret-trig.manual` + `i-undo`
@@ -191,7 +191,7 @@ pub(super) fn rows_shape<'a>(collapsed: bool, ids: impl Iterator<Item = &'a str>
     key
 }
 
-/// `marks` 槽视图（TS `buildMarks` / `addMarks`）。
+/// `marks` 槽视图。
 fn marks_slot(marks: RowMarks) -> Option<AnyView> {
     match marks {
         RowMarks::None => None,
@@ -294,7 +294,7 @@ fn gem_parts(name: &str, card_id: &str, cost: i64) -> (&'static str, Option<Stri
     }
 }
 
-/// 折叠标题前的 `<svg class="ic chev">`（TS `chevronize`）。只给墓地区头用：墓地折叠态不在 `OverlayUi` 折叠表里，
+/// 折叠标题前的 `<svg class="ic chev">`。只给墓地区头用：墓地折叠态不在 `OverlayUi` 折叠表里，
 /// 区头是本包自己画的；走 `FoldHead` 的三个区块（奥秘 / 持续物 / 入场序）箭头由 `FoldHead` 画。
 pub(super) fn chev(collapsed: bool) -> impl IntoView {
     let href = if collapsed {
@@ -335,11 +335,11 @@ pub(super) fn fold_block(
 
 /// 区块的两级重建（见模块头「更新粒度」）：`shape` 是结构键，没变原位重建、变了换支整块换新。
 ///
-/// 换支前焦点若在旧块里（键盘操作的折叠头），下一帧按 `data-focus-key` 找回新节点（TS `rerenderKeepingFocus` /
-/// `refocusKey`）；结构变了（含区块出现 / 消失）给 `refit` 里的面板排一次正文 zoom 适配（`request_refit`，排队、不在这里量）。
+/// 换支前焦点若在旧块里（键盘操作的折叠头），下一帧按 `data-focus-key` 找回新节点；
+/// 结构变了（含区块出现 / 消失）给 `refit` 里的面板排一次正文 zoom 适配（`request_refit`，排队、不在这里量）。
 ///
-/// 外层泛型只装一步「取模型 → 比结构键 → 画」（装箱成 [`SwapStep`]），交给非泛型的 [`swap_view`] 包成视图闭包（r15
-/// s3-size）：六个调用点（奥秘 / 候选浮窗 / 墓地 / 持续物 / 入场序 / 发现）从此共用同一个视图闭包类型，tachys 的
+/// 外层泛型只装一步「取模型 → 比结构键 → 画」（装箱成 [`SwapStep`]），交给非泛型的 [`swap_view`] 包成视图闭包：
+/// 六个调用点（奥秘 / 候选浮窗 / 墓地 / 持续物 / 入场序 / 发现）从此共用同一个视图闭包类型，tachys 的
 /// 建 / 改 / 挂属性 / `into_any` 只单态化一份（改前每个 `<M, S, R>` 各一份，twiggy @30915638 约 10 K raw）。逻辑、
 /// 订阅（`model.get()` 仍在视图 Effect 的追踪域里调）与求值次序不变：先更新结构键与左右支，再画。
 pub(super) fn swap_block<M, S, R>(

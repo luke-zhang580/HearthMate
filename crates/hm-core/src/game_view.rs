@@ -14,7 +14,7 @@ use crate::types::{
 
 /* ─────────────────────────── 对手手牌（OppHandCardVM） ─────────────────────────── */
 
-/// 久持角标的门槛（TS `OPP_HAND_AGED_TURNS`）：单位是游戏回合（`turnsInHand` 在宿主就是游戏回合，与「回合 N」同一把尺子）。
+/// 久持角标的门槛：单位是游戏回合（`turnsInHand` 在宿主就是游戏回合，与「回合 N」同一把尺子）。
 /// 多半是打不出的高费牌、或在等某个条件；2 会把正常留牌全标上，6 基本等不到。
 const OPP_HAND_AGED_TURNS: i64 = 4;
 
@@ -85,7 +85,7 @@ pub fn secret_possible_count(candidates: &[SecretCardVM]) -> i64 {
 
 /* ─────────────────────────── 墓地（GraveVM） ─────────────────────────── */
 
-/// 机制池的固定顺序（TS `GRAVE_POOL_KEYS`）：区头徽章按它排。
+/// 机制池的固定顺序：区头徽章按它排。
 const GRAVE_POOL_KEYS: [GravePoolKey; 3] = [
     GravePoolKey::Resurrect,
     GravePoolKey::Deathrattle,
@@ -142,7 +142,7 @@ fn mark_died_rows(cards: &mut [GraveCardVM], pools: Option<&GravePoolsVM>) {
 
 /// 墓地两侧补上宿主口径：张数合计、区头徽章（按池序、只出数量 > 0 的）、阵亡行池标记（我方读 `pools`，对手读
 /// `oppPools`——对手墓地的可复活 / 亡语 / 鱼人与我方一样是要当场算的牌）。tracker 组装 `GraveVM` 时调一次；
-/// 历史有缺口时合计不是确定值，由调用方（`tracker::views::grave_vm_from`）在装饰之后抹成 `None`（H-162）。
+/// 历史有缺口时合计不是确定值，由调用方（`tracker::views::grave_vm_from`）在装饰之后抹成 `None`。
 pub fn decorate_grave(vm: &mut GraveVM) {
     vm.mine_total = Some(grave_total_count(&vm.mine));
     vm.opp_total = Some(grave_total_count(&vm.opp));
@@ -559,7 +559,7 @@ mod tests {
         decorate_effect(&mut weapon);
         assert_eq!(weapon.atk_durability, Some(UiText::raw("3/1")));
         assert_eq!(weapon.done, None);
-        // NEW-r10-panels-01：只有耐久（无攻击）时 TS 写带单位的「耐久 {n}」，不是裸数字
+        // 只有耐久（无攻击）时 TS 写带单位的「耐久 {n}」，不是裸数字
         let mut dur_only = EffectVM {
             kind: EffectKind::Weapon,
             durability: Some(2),

@@ -83,7 +83,7 @@ pub(super) static ERR_PHRASES: LazyLock<[(Regex, ErrKind); 6]> = LazyLock::new(|
 pub(super) static SYSTEM_ERROR_SHAPE: LazyLock<Regex> =
     LazyLock::new(|| compile(r"\(os error [0-9]+\)|(?-u:\b)[A-Za-z]:\\|\\\\"));
 
-/// `CN_FALLBACK_KINDS`（`errText.ts`）。
+/// `CN_FALLBACK_KINDS`。
 pub(super) static CN_FALLBACK_KINDS: LazyLock<[(Regex, &'static str); 3]> = LazyLock::new(|| {
     [
         (
@@ -148,7 +148,7 @@ pub(super) fn guess_kind(text: &str) -> Option<ErrKind> {
         })
 }
 
-/// `cnFallbackErrText`（`errText.ts`）：源头判不出类别（`other`）时，国服兜底失败的宿主英文 Display → 短因。
+/// `cnFallbackErrText`：源头判不出类别（`other`）时，国服兜底失败的宿主英文 Display → 短因。
 pub(crate) fn cn_fallback_err(raw: &str) -> UiText {
     let text = js_trim(raw);
     if text.is_empty() {

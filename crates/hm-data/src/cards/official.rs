@@ -1,15 +1,7 @@
-//! 官网卡牌库 API 的单卡卡图查询（`archive/electron-ts:src/main/officialCards.ts`）。
+//! 官网卡牌库 API 的单卡卡图查询。
 //!
 //! 没有公开的按 id 单查端点，用「按名称检索 + dbfId 精确匹配」实现，带内存 LRU 缓存、
 //! 负缓存 TTL、指数退避重试与熔断。
-//!
-//! # TS → Rust
-//!
-//! | TS | Rust |
-//! | --- | --- |
-//! | 模块级 `cache` / `inflight` / `breaker` 三个单例 | [`OfficialImagesCache`] 的实例字段（可注入时钟，测试不再互相污染） |
-//! | `officialImages(dbfId, name, lang)` | [`OfficialImagesCache::lookup`] → 锁外 [`OfficialFetch::run`] → [`OfficialImagesCache::commit`] |
-//! | `resolveOfficialPremiumImage` | [`resolve_official_premium_image`] |
 //!
 //! 出网在缓存锁外（外审 A15）：调用方持锁 [`OfficialImagesCache::lookup`]（命中 / 熔断直接给结果，
 //! 未命中交回一份 [`OfficialFetch`]），**放锁**后 [`OfficialFetch::run`] 出网，再取锁

@@ -1,4 +1,4 @@
-//! 悬浮层阶段机的渲染契约（WASM 批 4 O-00，台账 `ir2/raw/C.md` §1.1）：`AppState.overlay`。
+//! 悬浮层阶段机的渲染契约：`AppState.overlay`。
 //!
 //! 此前「本帧在哪个场景、卡组面板挂不挂等待 / 无卡组标记、哪几块面板与贴屏部件该出、场景切换时自动展开
 //! 哪些折叠区块」全在渲染层：`src/shared/overlay/panel.ts` 的 `overlayPhase` / `overlaySettling` /
@@ -85,7 +85,7 @@ pub enum OverlayPhase {
     NoDeck,
 }
 
-/// 悬浮层折叠区块的固定键（`overlay.ts` 的 `overlayFold`）。
+/// 悬浮层折叠区块的固定键。
 ///
 /// 备牌区另有按组的动态键 `spare:<ownerCardId>`（[`spare_fold_key`]），归 [`OverlayFoldKey::Spare`] 族
 /// （[`overlay_fold_family`]）；动态键在 [`OVERLAY_FOLD_AUTO_EXEMPT`] 里，永不自动展开，所以不进本枚举。
@@ -149,14 +149,14 @@ impl OverlayFoldKey {
 /// 备牌区折叠键族的前缀：每组一把钥匙 `spare:<ownerCardId>`。
 const SPARE_FOLD_PREFIX: &str = "spare:";
 
-/// 某一组备牌的折叠键（TS `spareFoldKey`）。乐队经理 / 千变机甲可以同时存在多组，共用一把钥匙时
+/// 某一组备牌的折叠键。乐队经理 / 千变机甲可以同时存在多组，共用一把钥匙时
 /// 折起其中一组，另外几组跟着一起没了。
 #[must_use]
 pub fn spare_fold_key(owner_card_id: &str) -> String {
     format!("{SPARE_FOLD_PREFIX}{owner_card_id}")
 }
 
-/// 折叠键所属的族（TS `overlayFoldFamily`）：带后缀的动态键（`spare:<ownerCardId>`）归到基键 `spare` 下，
+/// 折叠键所属的族：带后缀的动态键（`spare:<ownerCardId>`）归到基键 `spare` 下，
 /// 其余键自成一族；前缀必须带冒号（一个恰好以 `spare` 开头的键不归 `spare` 族）。
 #[must_use]
 pub fn overlay_fold_family(key: &str) -> &str {
@@ -204,7 +204,7 @@ overlay_contract! {
 }
 
 overlay_contract! {
-    /// 悬浮层阶段机（`AppState.overlay`，WASM 批 4 O-00）：宿主每帧按本帧对局态、`hs` 与设置算好下发。
+    /// 悬浮层阶段机（`AppState.overlay`）：宿主每帧按本帧对局态、`hs` 与设置算好下发。
     ///
     /// 全部字段都是本帧事实的纯函数（不读时钟、不带帧间状态）：内容不变时热帧去重照常生效。
     /// 「每个折叠键本局只自动展开一次」的帧间记账留在渲染层（见 [`OverlayVM::auto_expand`]）。
@@ -224,16 +224,16 @@ overlay_contract! {
         pub solo: OverlaySoloVM,
         /// 本帧场景与设置要自动展开的折叠键（未扣本局已展开的）：渲染层只对本局尚未自动展开过的键置展开并登记
         pub auto_expand: Vec<OverlayFoldKey>,
-        /// 留牌贴牌舞台的逐格评分（O-04）：panels.mulliganStage 为真时给；要读 meta，由宿主帧装配叠上
+        /// 留牌贴牌舞台的逐格评分：panels.mulliganStage 为真时给；要读 meta，由宿主帧装配叠上
         #[serde(skip_serializing_if = "Option::is_none")]
         pub mulligan: Option<crate::overlay_stage::MulliganStageVM>,
-        /// 对手手牌标记层的逐张胶囊（O-07d）：panels.oppHandMarkers 为真时给
+        /// 对手手牌标记层的逐张胶囊：panels.oppHandMarkers 为真时给
         #[serde(skip_serializing_if = "Option::is_none")]
         pub hand_markers: Option<crate::overlay_stage::OppHandMarkersVM>,
     }
 }
 
-/* ───────────── 悬浮层 ↔ 宿主的命令入参与事件载荷（WASM 批 4，w4-shell 追加） ─────────────
+/* ───────────── 悬浮层 ↔ 宿主的命令入参与事件载荷（w4-shell 追加） ─────────────
  *
  * WASM 悬浮层（`hm-ui`）与宿主共用这一份：宿主按 `OverlayHotkeyPayload` 序列化 `overlay-hotkey` 事件；`overlay-set-ignore`
  * 的入参宿主不按 `OverlayIgnoreRequest` 反序列化，由校验器（`hm_domain::ipc_validate`）逐字段取值后落成 `OverlayRectVM`，
@@ -274,7 +274,7 @@ pub enum OverlayHotkeyAction {
     NextDeck,
 }
 
-/// `overlay-hotkey` 事件载荷（TS `OverlayHotkeyPayload`）：`panel` 只在 `toggle-panel` 时有意义，取值 `deck` / `opp` /
+/// `overlay-hotkey` 事件载荷：`panel` 只在 `toggle-panel` 时有意义，取值 `deck` / `opp` /
 /// `bg` / `arena`（宿主 `policy::ExtraPanel::name`）。这里收成字符串：别的动作带了认不出的 `panel` 时照收
 /// （TS `parseOverlayHotkey` 只在 `toggle-panel` 时校验 `panel`），白名单校验在渲染层。
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
@@ -346,7 +346,7 @@ mod tests {
         );
     }
 
-    /// w4-shell：`overlay-hotkey` 载荷与 `overlay-set-ignore` 入参的线上形状（与 TS `OverlayHotkeyPayload` /
+    /// `overlay-hotkey` 载荷与 `overlay-set-ignore` 入参的线上形状（与 TS `OverlayHotkeyPayload` /
     /// `OverlayIgnorePayload` 同字面量）。
     #[test]
     fn overlay_ipc_payload_wire_shapes() {

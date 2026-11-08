@@ -684,7 +684,7 @@ pub struct ConstructedSession {
     pub two_mana_payment_order: IndexMap<i64, u64>,
     /// 玩家标签 OVERLOAD_THIS_GAME。
     pub overload_this_game: IndexMap<i64, i64>,
-    /// 进过我方牌库的实体的创建者卡牌 id（IR-A2-06-r1，Rust 新增）：`created` 只按 cardId
+    /// 进过我方牌库的实体的创建者卡牌 id（Rust 新增）：`created` 只按 cardId
     /// 记张数、没有逐张来源，「从对手复制」的证据（CREATOR 是复制对手牌的卡）按实体记在这里。
     /// 首次写入为准、离库不删（实体级属性；还在不在牌库看 `my_deck_debited`）。
     pub my_deck_creator: IndexMap<i64, String>,
@@ -838,9 +838,9 @@ pub struct ConstructedSession {
     /// 带 `SECRET_LOCKED` 的奥秘实体（Tight-Lipped Witness 在场时奥秘不会揭示）：
     /// 这期间「没触发」不说明任何事，排除一律不落。
     pub secret_locked: IndexSet<i64>,
-    /// 被反制的实体（`COUNTER` = 1，B2-15）：这次打出不计法术类计数。
+    /// 被反制的实体（`COUNTER` = 1）：这次打出不计法术类计数。
     pub countered: IndexSet<i64>,
-    /// 兆示层数（`HERALD_COLOSSAL_AMOUNT`，按玩家；0 值不覆盖，同 HDT，B2-21）。
+    /// 兆示层数（`HERALD_COLOSSAL_AMOUNT`，按玩家；0 值不覆盖，同 HDT）。
     pub herald: IndexMap<i64, i64>,
     /// 本局恢复的生命值（`AMOUNT_HEALED_THIS_GAME`，按玩家，`card-support-questions.md` Q17）。
     pub amount_healed: IndexMap<i64, i64>,

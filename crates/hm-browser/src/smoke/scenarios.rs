@@ -517,7 +517,7 @@ fn build_deck_lib(now: i64) -> J {
 
 /* ───────────── 悬浮层场景（IR2 r7-overlay：贴屏部件与面板的几何互避） ───────────── */
 //
-// 底稿（r15c hb-irf）：hm-ui 回放夹具 `crates/hm-ui/fixtures/overlay-replay.ndjson` 按顶层键累积到某一帧的整帧
+// 底稿：hm-ui 回放夹具 `crates/hm-ui/fixtures/overlay-replay.ndjson` 按顶层键累积到某一帧的整帧
 //（[`super::wovl::replay_frame`]）——宿主导出、契约完整，`overlay` / `deckPanel` / `oppPanel` / `counterBadges` / `skin`
 // 这些宿主 VM 都是宿主按同一帧算好的。场景只覆上自己特有的内容，被覆盖的原始字段连同由它们派生的宿主 VM 一起照宿主口径改
 //（对手手牌 → `overlay.handMarkers`、奥秘 → `oppPanel.secrets`、炉石回主界面 → `overlay.settling` / `solo.deckPhase`、
@@ -696,7 +696,7 @@ fn overlay_secrets() -> J {
 
 /// 宿主 `hm_core::opp_panel::secrets_section`（非演示）：标题「奥秘 ×n」（竞技场局加口径注）、「可能 x/y」、贴屏浮窗门
 ///（场上仍有未破的奥秘且有已确认或候选的牌）。
-/// 「可能 x」读宿主给的 `possibleCount`（H-110：任一格子未解析时宿主不给，这里也不出药丸），不按候选表重算。
+/// 「可能 x」读宿主给的 `possibleCount`（任一格子未解析时宿主不给，这里也不出药丸），不按候选表重算。
 fn opp_secrets_vm(secrets: &J, game_type: &J) -> J {
     let count = int_or(secrets.get("count"), 0);
     let cands = secrets.get("candidates").items();
@@ -925,7 +925,7 @@ pub fn scenario(name: &str, repo: &Path, lang: &str, settings: &J) -> R<J> {
             "main",
             wasm_status(healthy_state(&base, &state, lang, now), "ok", &[]),
         ),
-        // 同 status-ok，但替身不给 core.Channel：hm-ui 回落 state / state-shard / i18n 三个事件（H-95）
+        // 同 status-ok，但替身不给 core.Channel：hm-ui 回落 state / state-shard / i18n 三个事件
         "status-ok-events" => {
             let mut sc = wrap(
                 "main",
@@ -1150,10 +1150,10 @@ pub fn scenario(name: &str, repo: &Path, lang: &str, settings: &J) -> R<J> {
             );
             sc
         }
-        // r15d d-twitch（A10-W-31）：专家模式（主播组的 Twitch 行只在专家模式铺）；替身的 `twitch_auth` 按
+        // 专家模式（主播组的 Twitch 行只在专家模式铺）；替身的 `twitch_auth` 按
         // `SC.twitchClientId` 回 `clientIdConfigured`，缺省同出货包（没配应用 ID）
         "twitch-unconfigured" => wrap("main", expert(&state)),
-        // wp17 W-U3：专家模式设置页外观组「另存为预设」（取名框键盘还焦点 + 超长名截断）；`skin_preset_save` /
+        // 专家模式设置页外观组「另存为预设」（取名框键盘还焦点 + 超长名截断）；`skin_preset_save` /
         // `skin_preset_select` 走替身的用户槽（存成后重拉列表并选中，不落错误 toast）
         "skin-save-preset" => wrap("main", expert(&state)),
         "twitch-configured" => {
@@ -1395,7 +1395,7 @@ mod tests {
         assert!(chips[0].get("badge").is_undef() && chips[0].get("cost").is_undef());
     }
 
-    /// H-95：回落事件的场景与 status-ok 是同一份帧，只多替身开关 `noChannel: true`。
+    /// 回落事件的场景与 status-ok 是同一份帧，只多替身开关 `noChannel: true`。
     #[test]
     fn events_scenario_is_status_ok_without_channel() {
         let ok = scenario("status-ok", &repo(), "zh-CN", &J::obj()).unwrap();
@@ -1492,7 +1492,7 @@ mod tests {
         assert_eq!(win.at(&["client", "height"]).num(), 768.0);
     }
 
-    /// r15d d-twitch（A10-W-31）：两个 Twitch 场景都是专家模式；只有「已配置」场景告诉替身按配了应用 ID 回。
+    /// 两个 Twitch 场景都是专家模式；只有「已配置」场景告诉替身按配了应用 ID 回。
     #[test]
     fn twitch_scenarios_differ_only_in_the_client_id_flag() {
         for (name, configured) in [("twitch-unconfigured", false), ("twitch-configured", true)] {
@@ -1512,7 +1512,7 @@ mod tests {
         );
     }
 
-    /// wp17 W-U3：「另存为预设」场景是专家模式、不预置失败；替身对存 / 选用户预设有成功回包（否则存成后落错误 toast）。
+    /// 「另存为预设」场景是专家模式、不预置失败；替身对存 / 选用户预设有成功回包（否则存成后落错误 toast）。
     #[test]
     fn skin_save_preset_scenario_is_expert_and_mock_saves() {
         let sc = scenario("skin-save-preset", &repo(), "zh-CN", &J::obj())

@@ -1,5 +1,4 @@
-//! 规则表与 DSL（TS: `archive/electron-ts:src/main/hs/{ruleData,secrets,poolRules,specialCounters,outFinder,
-//! handPools,oracles,deckAffect,ruleMeta,ruleTables}.ts` + `data/rules/*.json`）。
+//! 规则表与 DSL。
 //!
 //! 奥秘触发 / 复活与抽牌池 / 计数器 / 生成池 / oracle / 手牌联动这些表每个新系列都要改，
 //! 因此住在 `data/rules/*.json`，每份自带 `schema` / `gameBuild` / `generatedAt`，
@@ -8,24 +7,6 @@
 //! **失败策略**：读不到 / 解析失败 / schema 不符一律降级为空表并留痕
 //!（[`crate::rules::RuleSet::rule_data_issues`]），绝不用半份表继续跑——奥秘助手宁可什么都不排除，
 //! 也不能按残表误排除。
-//!
-//! # 模块与 TS 的对应
-//!
-//! | Rust | TS |
-//! | --- | --- |
-//! | [`crate::rules::data`] | `hs/ruleData.ts` |
-//! | [`crate::rules::secrets`] | `hs/secrets.ts` |
-//! | [`crate::rules::pools`] | `hs/poolRules.ts` |
-//! | [`crate::rules::gen_pool`] | `hs/outFinder.ts` |
-//! | [`crate::rules::special_counters`] | `hs/specialCounters.ts` |
-//! | [`crate::rules::hand_pools`] | `hs/handPools.ts` |
-//! | [`crate::rules::oracles`] | `hs/oracles.ts` |
-//! | [`crate::rules::deck_affect`] | `hs/deckAffect.ts` |
-//! | [`crate::rules::deck_model`] | （Rust 新增，WP-1B）备牌区类型 / 牌库整体变形 / 开局拆分 |
-//! | [`crate::rules::once_per_game`] | （Rust 新增，U-8）每局一次 |
-//! | [`crate::rules::start_deck`] | （Rust 新增，Q24）起始牌库同组 |
-//! | [`crate::rules::highlights`] | 协同高亮：Firestone 19.3.2 `card-highlight/card-id-selectors.ts` 的选择器数据化 |
-//! | `meta`（规则表登记，只在测试 / `test-support` 下编译） | `hs/ruleMeta.ts` + `hs/ruleTables.ts` |
 //!
 //! # 查询函数的落点
 //!
@@ -172,7 +153,7 @@ impl RuleSet {
             game_build: loader.rule_game_build().to_owned(),
             issues: loader.issues().to_vec(),
         };
-        // 拼装半段引用的生成池分支要真的存在（复审 H-135：`DINO_434` 的过滤器只在 genPool.json 写一份）
+        // 拼装半段引用的生成池分支要真的存在（`DINO_434` 的过滤器只在 genPool.json 写一份）
         let dangling = set.assemble.unresolved_gen_pool_branches(&set.gen_pool);
         if !dangling.is_empty() {
             set.issues.push(RuleDataIssue {
@@ -236,7 +217,7 @@ impl RuleSet {
         &self.oracles
     }
 
-    /// 每局一次表（U-8）。
+    /// 每局一次表。
     #[must_use]
     pub fn once_per_game(&self) -> &OncePerGameTables {
         &self.once_per_game
@@ -371,7 +352,7 @@ impl RuleSet {
         self.oracles.held_oracle_cap(card_id)
     }
 
-    /// 查询卡 → 每局一次规则（U-8；id 归一化）。
+    /// 查询卡 → 每局一次规则（id 归一化）。
     #[must_use]
     pub fn once_per_game_of(&self, card_id: &str) -> Option<OncePerGameRule> {
         self.once_per_game.once_per_game_of(card_id)
@@ -505,14 +486,14 @@ mod tests {
             "仓库内规则表不应有任何载入问题：{:?}",
             rules.rule_data_issues()
         );
-        // 全局值 = 第一份（secrets.json）文件头；逐表登记不用它（IR-A2-08）
+        // 全局值 = 第一份（secrets.json）文件头；逐表登记不用它
         // 2026-11-04：8 表按 build 256589 差分复核，记录见补丁 SOP。
         assert_eq!(rules.rule_game_build(), "256589");
         // R21c / R21d：毒镖陷阱、非公平游戏、扰咒术 + Tavish 的 9 张强化奥秘（70 → 82）；条件 +2、强化版 +6（45 → 53）
         assert_eq!(rules.secrets().triggers().len(), 82);
         assert_eq!(rules.secrets().conditions().len(), 53);
         assert_eq!(rules.secrets().manual_only_ids().len(), 5);
-        // IR-A2-01：generated 删自相矛盾的 TLC_479（452 → 451）；EDR_001 改精确 key
+        // generated 删自相矛盾的 TLC_479（452 → 451）；EDR_001 改精确 key
         // CORE_EDR_001（条数不变）；manual 补 EDR_001（梦境牌）与 TLC_479（邪能野兽）两条（121 → 123）
         // 37.0：`cargo xtask build-genpool --cards`（HSJSON 255026）生成段 +8（BE_055 / 220 / 256 / 264 / 749 / 780 / 854、
         // EDR_271），JAIL_200 改（451 → 459）；
@@ -532,15 +513,15 @@ mod tests {
         // 第十二轮 L1（Firestone 19.3.2 真缺口的规则数据组）25 条：戈隆巨人 / 符文剑 / 埃博克的打出记录池、米米尔隆观测名单、
         // 腐臭吞噬者 19 张变形、商品卖家 / 卡洛夫 / 具象炉石、福尔摩斯与秘会硬币的固定身份、11 张衍生卡复用父卡过滤器、
         // 造假者与月神祝福的「可用的」费用上限（→ 519）。
-        // H-118：泥沼巨钳龙虾人 BT_106 的相邻随从池在手里算不出、在场时战吼已结算，永远展不开，删（→ 518）。
+        // 泥沼巨钳龙虾人 BT_106 的相邻随从池在手里算不出、在场时战吼已结算，永远展不开，删（→ 518）。
         // `card-support-questions.md` Q17 第 5b 批动物伙伴升级 `MEND_300` / `MEND_303` / `MEND_307`（→ 521，L5c；复审 G2-L5c-1
         // 改成「当前伙伴费用 + 偏移」的野兽池，条数不变）。
-        // 复审 H-134：狂野版猛禽先驱 `CORE_EDR_004` 剥前缀后的键 `EDR_004`（→ 522，L12）；秘制配料 `JAIL_201` 从生成段挪到手写段
+        // 狂野版猛禽先驱 `CORE_EDR_004` 剥前缀后的键 `EDR_004`（→ 522，L12）；秘制配料 `JAIL_201` 从生成段挪到手写段
         // （卡文「随机德鲁伊牌」不限类型，生成器按类型写法与之不同；→ 523）。
         // Reviewed fixed identities preserve exact target versions, including Classic variants.
         assert_eq!(rules.gen_pool().manual().len(), 626);
         assert_eq!(rules.oracles().rules().len(), 10);
-        // U-8：HSJSON 256589 卡文带“每局一次”的 7 张
+        // HSJSON 256589 卡文带“每局一次”的 7 张
         assert_eq!(rules.once_per_game().rules().len(), 7);
         // `card-support-questions.md` Q24：CardDefs 256589 七组的可收藏成员，与 Firestone 19.3.2 逐张相同
         let groups: Vec<(&str, usize)> = rules
@@ -586,7 +567,7 @@ mod tests {
         // MEND_041 / MEND_043 / JAIL_311 / JAIL_456，54 → 61）
         assert_eq!(table_len("DECK_LIST_RULES"), Some(2));
         assert_eq!(table_len("DECK_CONDITION_RULES"), Some(61));
-        // H-119：给手牌赋予亡语的附魔——骑士塔瑞萨 `DRG_235e`、装备瓦兰奈尔 `LOOT_500e`（卡文核过：
+        // 给手牌赋予亡语的附魔——骑士塔瑞萨 `DRG_235e`、装备瓦兰奈尔 `LOOT_500e`（卡文核过：
         // 附魔自带 Deathrattle，来源卡写「in your hand」；给场上随从的不收）
         assert_eq!(table_len("DEATHRATTLE_GRANTING_ENCHANTMENTS"), Some(2));
         // `card-support-questions.md` Q17：第 1 批全场阵亡、鲜血符文两张激活牌表（52 → 54），第 2 批 7 张（54 → 61），
@@ -596,7 +577,7 @@ mod tests {
         // 第十二轮 L2b 弃牌数 / 邪能法术数 / 雷弗拉尔 3 张（90 → 93）；第 5b 批动物伙伴 / 塔雅 3 张（93 → 96，L5c）；
         // 复审 G2-L5c-4：锐目侦察兵 `LOOKOUT_IDS` 从 `tracker/pools.rs` 迁出（96 → 97，L17）
         assert_eq!(rules.special_counters().tables().len(), 98);
-        // TD-E-109：此前写死在 tracker 里的卡号迁进各表的新段
+        // 此前写死在 tracker 里的卡号迁进各表的新段
         assert_eq!(rules.secrets().faceless_enigma().len(), 1);
         assert_eq!(rules.secrets().past_secret_enchantments().len(), 3);
         assert_eq!(rules.oracles().fizzle_sources().len(), 1);
@@ -606,7 +587,7 @@ mod tests {
         assert_eq!(rules.deck_model().unreliable_creators().len(), 50);
         assert_eq!(rules.deck_model().creator_display_parents().len(), 30);
         // `card-support-questions.md` Q17 第 4 批：治疗量 `AMOUNT_HEALED_THIS_GAME`（23 → 24）；
-        // 第 5a 批：魔网额外触发、小行星额外伤害（24 → 26）；第 5b 批：塔雅的 `EXTRA_ANIMAL_COMPANION`（26 → 27，复审 G2-L5c-2）
+        // 第 5a 批：魔网额外触发、小行星额外伤害（24 → 26）；第 5b 批：塔雅的 `EXTRA_ANIMAL_COMPANION`（26 → 27）
         assert_eq!(rules.special_counters().player_counter_tags().len(), 27);
         assert_eq!(rules.deck_model().sideboards().len(), 4);
         assert_eq!(rules.deck_model().taint_on_play().len(), 6);
@@ -625,7 +606,7 @@ mod tests {
 
         let (tables, bad) = rules.rule_tables_checked();
         assert!(bad.is_empty(), "登记失败：{bad:?}");
-        // IR-A2-08：每张表的 gameBuild 取自己文件头，不被第一份文件的值统一覆盖——
+        // 每张表的 gameBuild 取自己文件头，不被第一份文件的值统一覆盖——
         // deckModel.json 按 build 256589 核过，登记出来须保留这一版本。
         for t in tables.iter().filter(|t| t.name.starts_with("DECK_MODEL_")) {
             assert_eq!(t.game_build.as_deref(), Some("256589"), "{}", t.name);
@@ -652,7 +633,7 @@ mod tests {
         }
     }
 
-    /* ─────── IR-A-07：装表前的非法项一律留痕（`repo_rules_load_clean` 才能红） ─────── */
+    /* ─────── 装表前的非法项一律留痕（`repo_rules_load_clean` 才能红） ─────── */
 
     /// 只给一份规则文件装表，返回该文件名下的留痕（其余文件按读不到降级，不看）。
     fn load_one(file: &str, doc: &serde_json::Value) -> (RuleSet, Vec<String>) {
@@ -739,7 +720,7 @@ mod tests {
         assert!(has(&issues, "enemy"), "{issues:?}");
     }
 
-    /// U-5 D5-10：`{ "impl": "code" }` 没有任何实现，与其他写错的条件一样走结构非法路径。
+    /// `{ "impl": "code" }` 没有任何实现，与其他写错的条件一样走结构非法路径。
     #[test]
     fn impl_condition_is_rejected_at_load() {
         use super::secrets::{SecretTrigger, SecretTriggerCtx};
@@ -921,7 +902,7 @@ mod tests {
         assert!(rules.gen_pool_of("OK").is_some());
     }
 
-    /// 复审 H-135：生成段与手写段同 id 的那份生成条目是死数据，装表要留痕（覆盖照旧生效）。
+    /// 生成段与手写段同 id 的那份生成条目是死数据，装表要留痕（覆盖照旧生效）。
     #[test]
     fn h135_gen_pool_sections_must_not_overlap() {
         let (rules, issues) = load_one(
@@ -996,7 +977,7 @@ mod tests {
         );
     }
 
-    /* ─────── IR2-I2-07：段级形态错与非对象 / 非字符串条目同样留痕 ─────── */
+    /* ─────── 段级形态错与非对象 / 非字符串条目同样留痕 ─────── */
 
     /// 仓库里的 `secrets.json` 只把 `conditions` 改成数组：旧实现不留痕，45 张条件奥秘变成
     /// 「无条件可排除」（fail-open）。修后留痕并整份触发表按空表降级（一律不自动排除）。

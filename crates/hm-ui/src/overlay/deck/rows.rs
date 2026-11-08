@@ -27,7 +27,7 @@ use crate::ui_text;
 
 /* ───────────────────────── 纯函数（与 TS 同口径） ───────────────────────── */
 
-/// 主列表张数（TS `deckMainCountLabel`）：卡组模型已污染（B2-16）时剩余只是上界，不是确定数，不写。
+/// 主列表张数：卡组模型已污染时剩余只是上界，不是确定数，不写。
 pub(super) fn count_label(remaining: i64, tainted: bool) -> String {
     if tainted {
         String::new()
@@ -59,7 +59,7 @@ fn meta_line(tr: Tr, lang: &str, notes: Option<&MetaNotesVM>, meta: &CardMetaVM)
     line
 }
 
-/// `.pct` 格（TS `deckRowPct`）：`(文本, 悬停)`。文本是下一抽概率（抽光 / 牌库空的行给空串、不写 0.0%）；悬停是下一抽、
+/// `.pct` 格：`(文本, 悬停)`。文本是下一抽概率（抽光 / 牌库空的行给空串、不写 0.0%）；悬停是下一抽、
 /// 2 / 3 抽内累计各一行，胜率行（`meta`，[`main_row`] 已算好）接在最后，全空时空串（不挂，同 `CardRow` 的 `non_empty`）。
 ///
 /// TS 每次整建 / 原位 patch 都当场算 `pctTitle` 写进 DOM（不是悬停时才算），这里同样随本行的概率 Memo 算好；抽一张牌整列
@@ -130,7 +130,7 @@ fn body_step(prev: Option<Option<CardVM>>, c: Option<&CardVM>) -> (Option<CardVM
 /// 行 Memo 只在它或本行的 `CardVM` 变了时重算（r15-ovl-perf-rows：改前每行订阅整份 `deck`）。
 #[derive(Clone, Debug, PartialEq, Default)]
 pub(super) struct RowFlags {
-    /// `DeckVM.modelTainted`（B2-16）：剩余只是上界，张数格不写
+    /// `DeckVM.modelTainted`：剩余只是上界，张数格不写
     pub tainted: bool,
     /// `DeckVM.oddsColumn`：造不造 `.pct` 列
     pub odds: bool,
@@ -323,7 +323,7 @@ fn paint_pct(el: &web_sys::Element, last: &(String, String), now: &(String, Stri
 }
 
 /// 主列表（DECK_ORDER.main = 0）：结构 Memo 是可见行在 `deck.cards` 里的下标，以它为键的 `<For>`——隐藏档里一张牌抽光
-/// 只卸那一行、回来只插那一行（w4-parity-audit-b §8 R1），其余行节点不动。
+/// 只卸那一行、回来只插那一行，其余行节点不动。
 #[component]
 pub(super) fn MainRows(env: DeckEnv, keys: Memo<Vec<usize>>) -> impl IntoView {
     let DeckEnv { ctx, live, .. } = env;
@@ -756,7 +756,7 @@ mod tests {
         assert_eq!(cell(tr, &RowFlags::of(&off), &a), None);
     }
 
-    /// overlayDeckDom ⑧（B2-16）：污染后剩余只是上界，张数格不写、不压暗（宿主不标 depleted）、无概率列。
+    /// overlayDeckDom ⑧：污染后剩余只是上界，张数格不写、不压暗（宿主不标 depleted）、无概率列。
     #[test]
     fn tainted_deck_hides_upper_bound_counts() {
         assert_eq!(count_label(2, true), "");

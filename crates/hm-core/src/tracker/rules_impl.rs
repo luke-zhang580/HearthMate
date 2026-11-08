@@ -354,7 +354,7 @@ mod tests {
             .is_empty());
     }
 
-    /// TD-E-109：此前写死在 tracker 里的卡号现在都从仓库规则表读出来（接线 + 条目各一条）。
+    /// 此前写死在 tracker 里的卡号现在都从仓库规则表读出来（接线 + 条目各一条）。
     #[test]
     fn provider_reads_the_formerly_hardcoded_ids_from_the_tables() {
         let rules = RuleSet::load(&repo_rules_dir());

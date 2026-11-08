@@ -204,7 +204,7 @@ pub(super) struct ModuleCatalog {
 pub(super) struct BuilderMemory {
     /// 草稿（行序：加牌追加到末尾，载入卡组码时按「费用 → 卡名」排）
     pub(super) draft: Vec<DraftCard>,
-    /// 草稿版本（TS `builderDraftRev`）：草稿 / 职业 / 格式一变就加一
+    /// 草稿版本：草稿 / 职业 / 格式一变就加一
     pub(super) draft_rev: u64,
     op_seq: u64,
     pub(super) heroes: Vec<i64>,
@@ -225,15 +225,15 @@ pub(super) struct BuilderMemory {
     pub(super) code: String,
     /// `#builder-msg`
     pub(super) msg: Msg,
-    /// 当前提示是不是搜索自己写的（TS `builderMsgFromSearch`，UI-11）：只有这类会被下一次搜索清掉
+    /// 当前提示是不是搜索自己写的：只有这类会被下一次搜索清掉
     pub(super) msg_from_search: bool,
     /// `#builder-results`
     pub(super) results: Results,
-    /// 当前结果是按哪个「界面语言 | 卡库语言」画的（TS `builderResultsLangKey`，IR-E-11）
+    /// 当前结果是按哪个「界面语言 | 卡库语言」画的
     pub(super) results_lang_key: String,
-    /// 搜索序号（TS `builderSearchSeq`）：乱序旧回包作废
+    /// 搜索序号：乱序旧回包作废
     pub(super) search_seq: u64,
-    /// 卡池首查已经跑过（TS `results.dataset.primed`，D2-21）
+    /// 卡池首查已经跑过
     pub(super) primed: bool,
     /// `#builder-hero`（首次挂载前为空串）
     pub(super) hero: String,
@@ -439,7 +439,7 @@ impl BuilderMemory {
         self.set_msg(String::new(), Tone::Neutral, false);
     }
 
-    /// TS `clearSearchMsg`：只清搜索自己写的提示（UI-11：草稿类提示不归搜索管）。
+    /// TS `clearSearchMsg`：只清搜索自己写的提示（草稿类提示不归搜索管）。
     pub(super) fn clear_search_msg(&mut self) {
         if self.msg_from_search {
             self.clear_msg();
@@ -791,7 +791,7 @@ impl BuilderMemory {
         self.set_msg(i18n.text("builder.cleared"), Tone::Ok, false);
     }
 
-    /* ── 搜索（TS `runBuilderSearch`） ── */
+    /* ── 搜索 ── */
 
     /// 搜索开跑：序号先加一（不满足门槛时也加，在途的旧回包随之作废）。不满足起查门槛时清空结果区、
     /// 撤掉搜索提示并返回 `None`；否则铺骨架、撤掉上一轮的搜索提示、记下语言键，返回序号与查询。
@@ -864,7 +864,7 @@ impl BuilderMemory {
         self.results.has_children() && self.results_lang_key != lang_key
     }
 
-    /* ── 载入卡组码（TS `loadBuilderCode`） ── */
+    /* ── 载入卡组码 ── */
 
     /// 载入前：取 trim 后的输入；空输入写 err 提示并返回 `None`（不发 IPC）。
     pub(super) fn begin_load(&mut self, i18n: &I18n) -> Option<String> {
@@ -1029,7 +1029,7 @@ impl BuilderMemory {
         }
     }
 
-    /// 编码失败（IPC 拒绝与宿主编码失败同一提示，R-07）。
+    /// 编码失败（IPC 拒绝与宿主编码失败同一提示）。
     pub(super) fn encode_failed(&mut self, i18n: &I18n) {
         self.set_msg(i18n.text("builder.encodeFail"), Tone::Err, false);
     }
@@ -1132,7 +1132,7 @@ pub(super) fn parse_format(value: &str) -> i64 {
         .unwrap_or(BUILDER_FORMAT_STANDARD)
 }
 
-/// 草稿栏 32px 环（r = 14，周长 2πr ≈ 88）的 `stroke-dasharray`（TS `syncBuilderRing`）。
+/// 草稿栏 32px 环（r = 14，周长 2πr ≈ 88）的 `stroke-dasharray`。
 pub(super) fn ring_dasharray(n: i64, cap: i64) -> String {
     let circ = 2.0 * std::f64::consts::PI * 14.0;
     let pct = if cap > 0 {
@@ -1143,7 +1143,7 @@ pub(super) fn ring_dasharray(n: i64, cap: i64) -> String {
     format!("{} {}", to_fixed(circ * pct, 1), to_fixed(circ, 1))
 }
 
-/// 草稿齐了（`.builder-draft.is-full`，D1-15）。
+/// 草稿齐了（`.builder-draft.is-full`）。
 pub(super) fn ring_full(n: i64, cap: i64) -> bool {
     cap > 0 && n >= cap
 }
@@ -1151,7 +1151,7 @@ pub(super) fn ring_full(n: i64, cap: i64) -> bool {
 /// 稀有度白名单（TS `cardRow.ts` 的 `RARITY_CLASS`，大小写敏感）。
 const RARITIES: [&str; 5] = ["FREE", "COMMON", "RARE", "EPIC", "LEGENDARY"];
 
-/// `.gem` 的 class（TS `gem${rarityClass(rarity)}`，IR2-E-19）：白名单内加 ` r-<小写>`。
+/// `.gem` 的 class（TS `gem${rarityClass(rarity)}`）：白名单内加 ` r-<小写>`。
 pub(super) fn gem_class(rarity: Option<&str>) -> String {
     match rarity.filter(|r| RARITIES.contains(r)) {
         Some(r) => format!("gem r-{}", r.to_ascii_lowercase()),
@@ -1274,7 +1274,7 @@ mod tests {
         }
     }
 
-    /// rendererBuilder.test.ts:113「载入卡组码：草稿按费用排序，职业与格式跟着卡组码走」
+    /// rendererBuilder.test.ts「载入卡组码：草稿按费用排序，职业与格式跟着卡组码走」
     #[test]
     fn load_sorts_by_cost_and_follows_hero_and_format() {
         let tr = i18n(&[]);
@@ -1312,7 +1312,7 @@ mod tests {
         assert_eq!(mem.msg.tone, Tone::Ok);
     }
 
-    /// rendererBuilder.test.ts:142 的结构部分：同费卡按注入的卡名比较器排（ICU 期望顺序在 hm-core / 真机）
+    /// rendererBuilder.test.ts 的结构部分：同费卡按注入的卡名比较器排（ICU 期望顺序在 hm-core / 真机）
     #[test]
     fn load_uses_the_injected_name_order_for_equal_cost() {
         let tr = i18n(&[]);
@@ -1326,7 +1326,7 @@ mod tests {
         assert_eq!(names(&mem), ["c ×1", "b ×1", "a ×1"], "反序比较器 → 反序");
     }
 
-    /// rendererBuilder.test.ts:169「载入卡组码：卡库没明细时按 dbfId 降级建行，而不是整个拒绝」
+    /// rendererBuilder.test.ts「载入卡组码：卡库没明细时按 dbfId 降级建行，而不是整个拒绝」
     #[test]
     fn load_falls_back_to_dbf_rows() {
         let tr = i18n(&[]);
@@ -1439,7 +1439,7 @@ mod tests {
         }
     }
 
-    /// rendererBuilder.test.ts:209「载入卡组码：空输入与解码失败都给错误提示，且不动既有草稿」
+    /// rendererBuilder.test.ts「载入卡组码：空输入与解码失败都给错误提示，且不动既有草稿」
     #[test]
     fn load_empty_input_and_decode_failure_keep_the_draft() {
         let tr = i18n(&[]);
@@ -1502,7 +1502,7 @@ mod tests {
         assert!(mem.read_only);
     }
 
-    /// rendererBuilder.test.ts:248「组卡器搜索：在途出骨架 + aria-busy；新回包先清掉上一次的「无结果 / 已截断」；
+    /// rendererBuilder.test.ts「组卡器搜索：在途出骨架 + aria-busy；新回包先清掉上一次的「无结果 / 已截断」；
     /// 乱序旧回包作废」的状态部分
     #[test]
     fn search_lifecycle_messages_and_stale_replies() {
@@ -1574,7 +1574,7 @@ mod tests {
         assert!(mem.msg_from_search);
     }
 
-    /// rendererBuilder.test.ts:391「组卡器搜索：草稿类提示（如载入结果）不归搜索管，有结果的搜索回包不清它」
+    /// rendererBuilder.test.ts「组卡器搜索：草稿类提示（如载入结果）不归搜索管，有结果的搜索回包不清它」
     #[test]
     fn draft_messages_survive_searches() {
         let tr = i18n(&[]);
@@ -1663,7 +1663,7 @@ mod tests {
         assert!(mem.refresh_needed("zh-CN|enUS"), "卡库语言变了");
     }
 
-    /// 结果行点击：份数上限 / 40 张硬上限给 err 提示、草稿不动；职业冲突 warn（rendererShared.test.ts:149 的流程版）
+    /// 结果行点击：份数上限 / 40 张硬上限给 err 提示、草稿不动；职业冲突 warn（rendererShared.test.ts 的流程版）
     #[test]
     fn add_card_messages_and_class_conflict() {
         let tr = i18n(&[("builder.full", "卡组已满（{cap} 张）")]);
@@ -1702,7 +1702,7 @@ mod tests {
         assert_eq!(draft_curve(&full.draft)[1], 40, "曲线按份数计");
     }
 
-    /// rendererBuilder.test.ts:427「D1-07」的数据部分：减一张、减到 0 删行；清空草稿
+    /// rendererBuilder.test.ts「D1-07」的数据部分：减一张、减到 0 删行；清空草稿
     #[test]
     fn remove_and_clear_follow_the_builder_flow() {
         let tr = i18n(&[]);
@@ -1790,7 +1790,7 @@ mod tests {
         assert_eq!(mem.msg, Msg::default(), "最后一张冲突卡移除后撤销警告");
     }
 
-    /// 编码拦截提示（`deck_rules::encode_gate`；TS `appBuilder.ts:559-573`）
+    /// 编码拦截提示（`deck_rules::encode_gate`）
     #[test]
     fn encode_gate_messages() {
         let tr = i18n(&[("builder.tooMany", "卡牌过多：最多 {cap} 张")]);
@@ -1822,7 +1822,7 @@ mod tests {
         assert!(mem.total() < DECK_STANDARD_SIZE);
     }
 
-    /// 编码成功 / 失败、英雄缺失提示、现成码复用（TS `encode()` / `copyBuilderCode`）
+    /// 编码成功 / 失败、英雄缺失提示、现成码复用
     #[test]
     fn encode_results_and_code_reuse() {
         let tr = i18n(&[]);

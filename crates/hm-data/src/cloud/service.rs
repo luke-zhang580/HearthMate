@@ -1,4 +1,4 @@
-//! Firestone 公开静态统计服务（`archive/electron-ts:src/main/cloudStats.ts` 的 `CloudStatsService`）。
+//! Firestone 公开静态统计服务。
 //!
 //! S3 gzip JSON，无需鉴权。磁盘缓存 `<cacheDir>/<key>.json`，TTL 12 h；
 //! 网络失败回落缓存或 `None`，并记该端点降级。数据来源致谢：Firestone / Zero-to-Heroes。
@@ -7,7 +7,7 @@
 //!
 //! `<cacheDir>/<name>.json` = `{"fetchedAt":<number>,"data":<原始端点载荷>}`。
 //! `fetchedAt` 固定写在最前，[`CloudStatsService::oldest_cache_age_ms`] 只读文件头 64 字节
-//! 就能拿到时间戳（D-16），不必整份 parse 多 MB 的缓存。缓存键：
+//! 就能拿到时间戳，不必整份 parse 多 MB 的缓存。缓存键：
 //!
 //! | 键 | 端点 |
 //! | --- | --- |
@@ -57,16 +57,16 @@ const RESPONSE_MAX_BYTES: u64 = 16 * 1024 * 1024;
 /// 构筑概览包含全部原型：2026-10-15 狂野正文 21,851,729 B、gzip 1,942,185 B。
 /// reqwest 会先解 Content-Encoding，再交给受限读取；概览按解压预算收，其他端点仍为 16 MiB。
 const GUNZIP_MAX_BYTES: u64 = 64 * 1024 * 1024;
-/// `cloud-cache/` 清理阈值（D-07）：mtime 超过 14×TTL（7 天）视为废弃。
+/// `cloud-cache/` 清理阈值：mtime 超过 14×TTL（7 天）视为废弃。
 pub const CLOUD_CACHE_PRUNE_AGE_MS: f64 = 14.0 * CLOUD_CACHE_TTL_MS as f64;
 /// 只读信封头部即可拿到 `fetchedAt`（`wrapCache` 固定把它写在最前）。
 const ENVELOPE_HEAD_BYTES: usize = 64;
 
-/// 端点类别（P2-20c）。
+/// 端点类别。
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum CloudEndpointKind {
     BgHero,
-    /// 战棋饰品统计（WP-4C）
+    /// 战棋饰品统计
     BgTrinket,
     ArenaCards,
     ArenaDraft,
@@ -128,7 +128,7 @@ pub struct ConstructedStatsOutcome {
 /// 云统计服务。
 ///
 /// `Clone`：hm-app 按「持锁取一份工作副本 → 锁外出网 → 持锁 [`Self::absorb_round`] 提交」
-/// 编排一轮刷新（AR-01 / FN-D-02），出网期间不占服务锁。
+/// 编排一轮刷新，出网期间不占服务锁。
 #[derive(Debug, Clone)]
 pub struct CloudStatsService {
     cache_dir: PathBuf,
@@ -140,7 +140,7 @@ pub struct CloudStatsService {
     slice: CloudSlice,
     /// 设置开关；`false` 时公开方法一律返回 `None`。
     pub enabled: bool,
-    /// 最近一次「新鲜」数据的时间戳，只累进（D-04）。
+    /// 最近一次「新鲜」数据的时间戳，只累进。
     pub updated_at: Option<f64>,
     /// 最近一次 stale 回落所用缓存的落盘时间；与 [`Self::updated_at`] 严格分离。
     pub stale_updated_at: Option<f64>,
@@ -213,13 +213,13 @@ impl CloudStatsService {
         self.slice.clone()
     }
 
-    /// 把锁外跑完的工作副本记回来（AR-01 / FN-D-02）。
+    /// 把锁外跑完的工作副本记回来。
     ///
     /// - `full_round = true`（整轮刷新）：端点状态整份换成副本的——与以前「每轮先
     ///   `configure_slice` 清空再逐个记」同口径；
     /// - `false`（按需补拉，如竞技场职业分表）：只按键覆盖副本碰过的端点。
     ///
-    /// 两个时间戳只累进（D-04），告警去重集合取并集；只有整轮刷新更新切片与开关。
+    /// 两个时间戳只累进，告警去重集合取并集；只有整轮刷新更新切片与开关。
     pub fn absorb_round(&mut self, round: Self, full_round: bool) {
         if full_round {
             self.endpoint_status_by_name = round.endpoint_status_by_name;
@@ -368,7 +368,7 @@ impl CloudStatsService {
             "arena-discover-latest".to_string(),
             format!("constructed-archetypes-{constructed_slice}"),
             format!("constructed-cards-agg-{constructed_slice}"),
-            // WP-4C：追加在末尾（调用方按下标取前几项）
+            // 追加在末尾（调用方按下标取前几项）
             format!("bg-trinket-stats-{}", self.slice.bg_time_slice),
             // Q3：再追加，不改 [0..11]
             "assemble-card-pools-constructed".into(),
@@ -380,7 +380,7 @@ impl CloudStatsService {
 
     /// 当前切片磁盘缓存里最老的 `fetchedAt` 距今多久。
     ///
-    /// 启动调度用最老年龄：任一端点快到期就该刷。只读文件头（D-16）。
+    /// 启动调度用最老年龄：任一端点快到期就该刷。只读文件头。
     #[must_use]
     pub fn oldest_cache_age_ms(&self) -> Option<f64> {
         let mut oldest: Option<f64> = None;
@@ -397,7 +397,7 @@ impl CloudStatsService {
 
     /// 时钟回拨容忍：未来 ≤7 天**保留原值**（新鲜度判定会把它判过期 → 重拉），更远视为损坏。
     ///
-    /// CR-33：以前把未来值夹成 now，时钟回拨后云缓存最长约 7.5 天不刷新且显示「刚更新」。
+    /// 以前把未来值夹成 now，时钟回拨后云缓存最长约 7.5 天不刷新且显示「刚更新」。
     /// 现在 [`is_cache_fresh`] 对 `fetched_at > now` 恒判不新鲜，网络失败时仍可作陈旧数据回落；
     /// 启动调度拿到负年龄时按「立即刷新」处理（`cloud_startup_delay_ms`）。
     fn clamp_fetched_at(&self, fetched_at: f64) -> Option<f64> {
@@ -499,7 +499,7 @@ impl CloudStatsService {
             .map_err(|e| (CloudEndpointFailReason::InvalidPayload, Some(e.to_string())))
     }
 
-    /// 新鲜数据时间只累进（D-04）。
+    /// 新鲜数据时间只累进。
     fn note_fresh(&mut self, fetched_at: f64) {
         self.updated_at = Some(self.updated_at.map_or(fetched_at, |u| u.max(fetched_at)));
     }
@@ -590,7 +590,7 @@ impl CloudStatsService {
                 self.note_fresh(stale.fetched_at);
                 self.note_endpoint_healthy(name);
             } else {
-                // stale 回落：不倒退 updatedAt（D-04）
+                // stale 回落：不倒退 updatedAt
                 self.note_stale(stale.fetched_at);
                 self.note_endpoint_degraded(name, failure.0, failure.1, true);
             }
@@ -682,7 +682,7 @@ impl CloudStatsService {
         (!map.is_empty()).then_some(map)
     }
 
-    /// 战棋饰品：选取后平均名次 / 选取率（WP-4C，F1-07；云统计开关关闭时不出网）。
+    /// 战棋饰品：选取后平均名次 / 选取率（云统计开关关闭时不出网）。
     ///
     /// 端点只带时间窗；MMR 分层在载荷里，按当前 `bgMmrSlice` 取（缺省全体 100）。
     pub fn bg_trinket_stats(
@@ -859,10 +859,10 @@ impl CloudStatsService {
         (!map.is_empty()).then_some(map)
     }
 
-    /// 原型库刷新（WP-4A / PR-01）的输入：当前切片的原型概览 + 场次最多的 `top_n` 个原型明细。
+    /// 原型库刷新（PR-01）的输入：当前切片的原型概览 + 场次最多的 `top_n` 个原型明细。
     ///
     /// 与云统计同一套端点、缓存与校验。**`enabled = false` 时直接返回 `None`、不发任何请求**
-    /// （D-11：挂在云统计开关下，关掉即不出网）。概览拿不到或为空也是 `None`；个别明细失败
+    /// （挂在云统计开关下，关掉即不出网）。概览拿不到或为空也是 `None`；个别明细失败
     /// 记进 [`ArchetypeRefreshInputs::failed`]，不拖垮整份。
     pub fn archetype_refresh_inputs(
         &mut self,
@@ -1022,7 +1022,7 @@ impl CloudStatsService {
         let hot_details: Vec<&ConstructedArchetypeDetail> =
             details.iter().filter(|d| hot_ids.contains(&d.id)).collect();
         let coverage = hot_details.len() as f64 / top.len() as f64;
-        // 早退判断先做：覆盖率不足时下面两个时间戳的归并是白算的（D-34）
+        // 早退判断先做：覆盖率不足时下面两个时间戳的归并是白算的
         if coverage < CONSTRUCTED_MIN_DETAIL_COVERAGE {
             return fallback(self);
         }
@@ -1171,7 +1171,7 @@ impl CloudStatsService {
             let Some(cards_data) = loaded.data.get("cardsData").and_then(Value::as_array) else {
                 continue;
             };
-            // 逐行过滤成 object 再解析（D-34）
+            // 逐行过滤成 object 再解析
             let rows: Vec<ConstructedCardDataRow> = cards_data
                 .iter()
                 .filter(|row| row.is_object())
@@ -1191,7 +1191,7 @@ impl CloudStatsService {
     }
 }
 
-/// [`CloudStatsService::archetype_refresh_inputs`] 的产出（WP-4A / PR-01）。
+/// [`CloudStatsService::archetype_refresh_inputs`] 的产出。
 #[derive(Debug, Clone, PartialEq)]
 pub struct ArchetypeRefreshInputs {
     /// 云端 top（按场次降序，已截到 `top_n`）。
@@ -1298,7 +1298,7 @@ fn pick_preferred_constructed_archetype<'a>(
     (selected.1 >= min_match && selected.1 >= runner_up + 2).then_some(*selected)
 }
 
-/// 只读信封头部取 `fetchedAt`（TS 的 `ENVELOPE_HEAD_RE`）。
+/// 只读信封头部取 `fetchedAt`。
 fn parse_envelope_head(text: &str) -> Option<f64> {
     let rest = text.trim_start().strip_prefix('{')?.trim_start();
     let rest = rest.strip_prefix("\"fetchedAt\"")?.trim_start();
@@ -1661,7 +1661,7 @@ mod tests {
         let _ = std::fs::remove_dir_all(&dir);
     }
 
-    /// IR-G3-03：draft 的 `statsByWins` 漂移（没有解析器读的 "0" 档）时——旧校验放行：好缓存被覆盖、
+    /// draft 的 `statsByWins` 漂移（没有解析器读的 "0" 档）时——旧校验放行：好缓存被覆盖、
     /// 端点记健康、选取率整列消失。现在拒收：旧缓存原样保留并回落、端点记降级（状态页报数据源异常）。
     #[test]
     fn drifted_arena_draft_payload_keeps_the_good_cache() {
@@ -1737,7 +1737,7 @@ mod tests {
 
     #[test]
     fn future_fetched_at_within_week_counts_as_expired() {
-        // CR-33：时钟回拨后未来 ≤7 天的 fetchedAt 不能被夹成 now 当新鲜数据
+        // 时钟回拨后未来 ≤7 天的 fetchedAt 不能被夹成 now 当新鲜数据
         let dir = tmp_dir("skew-near");
         let mut svc = service(&dir, fixed(NOW));
         let future = NOW + 3.0 * 24.0 * 60.0 * 60.0 * 1000.0;
@@ -1777,7 +1777,7 @@ mod tests {
             svc.arena_discover_pool(&stub).is_none(),
             "远未来时间戳视为损坏"
         );
-        // 未来但 ≤7 天：保留原值、判过期（CR-33）；离线时仍作陈旧数据回落
+        // 未来但 ≤7 天：保留原值、判过期；离线时仍作陈旧数据回落
         std::fs::write(
             dir.join("arena-discover-latest.json"),
             json!({ "fetchedAt": NOW + 1000.0, "data": { "cards": [{ "cardId": "A" }] } })
@@ -1841,7 +1841,7 @@ mod tests {
         ] })
     }
 
-    /// WP-4C：饰品统计走时间窗 URL + 12 h 缓存；关掉云统计不出网（D-11）。
+    /// 饰品统计走时间窗 URL + 12 h 缓存；关掉云统计不出网。
     #[test]
     fn trinket_stats_fetch_cache_and_disable() {
         let dir = tmp_dir("trinket");
@@ -2002,7 +2002,7 @@ mod tests {
         let _ = std::fs::remove_dir_all(&dir);
     }
 
-    /// TD-E-125：patches.json 与其他端点同口径记健康 / 降级——拉不到时降级提示要亮，恢复后转健康，
+    /// patches.json 与其他端点同口径记健康 / 降级——拉不到时降级提示要亮，恢复后转健康，
     /// 过期缓存回落时照样记失败原因。
     #[test]
     fn meta_patch_failures_mark_the_endpoint_degraded() {
@@ -2217,7 +2217,7 @@ mod tests {
         let _ = std::fs::remove_dir_all(&dir);
     }
 
-    /// WP-4A（PR-01 / D-11）：云统计关着，原型库刷新一个请求都不发。
+    /// 云统计关着，原型库刷新一个请求都不发。
     #[test]
     fn archetype_refresh_inputs_respect_the_cloud_switch() {
         let dir = tmp_dir("refresh-off");
@@ -2230,7 +2230,7 @@ mod tests {
         let _ = std::fs::remove_dir_all(&dir);
     }
 
-    /// WP-4A（PR-01）：概览取前 N、逐个拉明细；个别明细失败记进 failed，不拖垮整份。
+    /// 概览取前 N、逐个拉明细；个别明细失败记进 failed，不拖垮整份。
     #[test]
     fn archetype_refresh_inputs_collect_top_and_details() {
         let dir = tmp_dir("refresh-on");

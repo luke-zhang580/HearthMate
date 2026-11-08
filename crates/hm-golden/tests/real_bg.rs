@@ -1,4 +1,4 @@
-//! 真实战棋日志的语义断言（B3-18）。
+//! 真实战棋日志的语义断言。
 //!
 //! `fixtures/golden/power/real-bg-*` 的 `vm.json` / `records.json` 只是 Rust 产出的回归快照；
 //! 快照「对不对」要靠这里——每条断言的期望值都来自日志本身（行号见注释），与
@@ -96,7 +96,7 @@ impl Replay {
     }
 
     /// 按冷启动追赶的口径喂完整份：每批逐行 `handle_line_into`、`feed_power_events(.., true, false)`，
-    /// 最后 `finish_power_catchup`（与宿主 `Engine::feed_power(chunk, true)` 同序，wp17 I-2）。
+    /// 最后 `finish_power_catchup`（与宿主 `Engine::feed_power(chunk, true)` 同序）。
     fn catchup_all(&mut self, batch: usize) -> &mut Self {
         let lines = std::mem::take(&mut self.lines);
         for chunk in lines.chunks(batch) {
@@ -181,7 +181,7 @@ fn finished(case: &str) -> Arc<Finished> {
     }))
 }
 
-/// R25-07：期望来自只读 GameState 行的独立标签统计，未从 VM 金标取值。
+/// 期望来自只读 GameState 行的独立标签统计，未从 VM 金标取值。
 /// RESOURCES / RESOURCES_USED 末值依次为 10/10、4/4、7/7、10/9、10/9。
 /// 旧卡死亡按显式 MINION 的 PLAY→GRAVEYARD 统计，并跟随 CHANGE_ENTITY 身份；
 /// 例如 139963 第 149326 行将实体 12498 从 BGS_047 变为 TB_BaconUps_134，不能算回旧卡。
@@ -273,7 +273,7 @@ fn real_logs_preserve_resource_type_and_all_tribe_facts() {
 /// 三份整局日志都只投出一条战绩，模式、本地玩家名与日志一致。
 #[test]
 fn real_logs_record_exactly_one_match() {
-    // 缺金标目录一律失败，不当作通过（C3-01）
+    // 缺金标目录一律失败，不当作通过
     let _ = hm_golden::require_golden();
     for (case, game_type, my_name) in [
         ("real-bg-139963", "GT_BATTLEGROUNDS", "MuNGGG#2882"),
@@ -285,7 +285,7 @@ fn real_logs_record_exactly_one_match() {
         assert_eq!(recs.len(), 1, "{case}: 整局只该投出一条战绩");
         assert_eq!(recs[0].game_type.as_deref(), Some(game_type), "{case}");
         assert_eq!(recs[0].my_name.as_deref(), Some(my_name), "{case}");
-        // 大厅 8 人 / Duo 4 队都没有「对手」这个概念（L-21）
+        // 大厅 8 人 / Duo 4 队都没有「对手」这个概念
         assert_eq!(recs[0].opp_name, None, "{case}");
     }
 }
@@ -307,7 +307,7 @@ fn catchup_split(text: &str) -> (Vec<String>, u64) {
 /// ① 锁住这条切行口径；② 补上 CRLF 后按追赶口径喂，照常落一条（第 1 名、所选英雄、带来源键）。
 #[test]
 fn catchup_holds_unterminated_last_line_until_crlf_arrives() {
-    // 缺金标目录一律失败，不当作通过（C3-01）
+    // 缺金标目录一律失败，不当作通过
     let _ = hm_golden::require_golden();
     let text = hm_golden::read_case_text(&power_case_dir("real-bg-139963"), "input.log")
         .unwrap_or_else(|e| panic!("real-bg-139963: {e}"));
@@ -350,7 +350,7 @@ fn catchup_holds_unterminated_last_line_until_crlf_arrives() {
 /// 回合号就是 GameEntity 的 TURN：139963 第 12983 行才进入 TURN 10。
 #[test]
 fn game_turn_follows_game_entity_turn() {
-    // 缺金标目录一律失败，不当作通过（C3-01）
+    // 缺金标目录一律失败，不当作通过
     let _ = hm_golden::require_golden();
     let r = finished("real-bg-139963-shop");
     assert_eq!(r.game().turn, 9);
@@ -372,11 +372,11 @@ fn my_hero_ids(bg: &BgVM) -> Vec<String> {
         .collect()
 }
 
-/// B3-02：本地玩家开局拿到的 `TB_BaconShop_HERO_PH` 是占位，不是 Bob 也不是「我的英雄」。
+/// 本地玩家开局拿到的 `TB_BaconShop_HERO_PH` 是占位，不是 Bob 也不是「我的英雄」。
 /// 139963 第 159–202 行 4 名候选进我方手牌（273–278 行的三选一 Choices 同样列出这 4 名）。
 #[test]
 fn hero_picks_are_offered_while_placeholder_is_in_play() {
-    // 缺金标目录一律失败，不当作通过（C3-01）
+    // 缺金标目录一律失败，不当作通过
     let _ = hm_golden::require_golden();
     let r = finished("real-bg-139963-pick");
     let picks: Vec<String> = r
@@ -405,10 +405,10 @@ fn hero_picks_are_offered_while_placeholder_is_in_play() {
     );
 }
 
-/// B3-02：选定的英雄（139963 第 445 行 93 号进 PLAY）才是我方英雄，战绩也记它。
+/// 选定的英雄（139963 第 445 行 93 号进 PLAY）才是我方英雄，战绩也记它。
 #[test]
 fn chosen_hero_replaces_placeholder_everywhere() {
-    // 缺金标目录一律失败，不当作通过（C3-01）
+    // 缺金标目录一律失败，不当作通过
     let _ = hm_golden::require_golden();
     for (case, hero) in [
         ("real-bg-139963", "TB_BaconShop_HERO_49_SKIN_A"),
@@ -430,11 +430,11 @@ fn chosen_hero_replaces_placeholder_everywhere() {
     }
 }
 
-/// B3-02：真英雄被当重复拒收时生命不跟踪——36393 的本地英雄 78 号 DAMAGE 一路涨到 52
+/// 真英雄被当重复拒收时生命不跟踪——36393 的本地英雄 78 号 DAMAGE 一路涨到 52
 /// （40 血，第 4 名出局）。以前血线恒为占位的 40。
 #[test]
 fn chosen_hero_health_is_tracked_to_elimination() {
-    // 缺金标目录一律失败，不当作通过（C3-01）
+    // 缺金标目录一律失败，不当作通过
     let _ = hm_golden::require_golden();
     let r = finished("real-bg-36393");
     let bg = r.bg();
@@ -451,11 +451,11 @@ fn chosen_hero_health_is_tracked_to_elimination() {
     );
 }
 
-/// B3-02：随从池占用只记我方 PLAY + HAND 的随从。139963 第 12982 行（第 9 回合商店末尾）
+/// 随从池占用只记我方 PLAY + HAND 的随从。139963 第 12982 行（第 9 回合商店末尾）
 /// 我方场上 BGS_055×2、BG21_029、BGS_001、BG_TID_713×2、BGS_127，手牌空（gt.py 核对）。
 #[test]
 fn pool_holding_matches_board_in_shop_phase() {
-    // 缺金标目录一律失败，不当作通过（C3-01）
+    // 缺金标目录一律失败，不当作通过
     let _ = hm_golden::require_golden();
     let r = finished("real-bg-139963-shop");
     // 2022 年的随从多数已不在随包卡库（2026）的池里，直接核对占用记账本身
@@ -553,14 +553,14 @@ fn owned(list: &[(&str, i64)]) -> Vec<(String, i64)> {
     v
 }
 
-/// B3-01：英雄按大厅 `PLAYER_ID` 建档——整局只有 8 行，一人一行、英雄与日志一致
+/// 英雄按大厅 `PLAYER_ID` 建档——整局只有 8 行，一人一行、英雄与日志一致
 /// （139963 的排行榜实体：1→BG20_HERO_301、2→BG22_HERO_305、3→TB_BaconShop_HERO_02、
 /// 4→BG22_HERO_201、5→我、6→TB_BaconShop_HERO_75、7→TB_BaconShop_HERO_16、8→TB_BaconShop_HERO_76），
 /// 名次取排行榜实体的最终 `PLAYER_LEADERBOARD_PLACE`。以前每场战斗的英雄副本各占一行、混进 Bob 皮肤
 /// 与克尔苏加德，共 17 行。
 #[test]
 fn lobby_heroes_one_row_per_player_id() {
-    // 缺金标目录一律失败，不当作通过（C3-01）
+    // 缺金标目录一律失败，不当作通过
     let _ = hm_golden::require_golden();
     let r = finished("real-bg-139963");
     let mut rows: Vec<(String, Option<i64>)> = r
@@ -587,12 +587,12 @@ fn lobby_heroes_one_row_per_player_id() {
     assert_eq!(rows, want);
 }
 
-/// B3-01：酒馆座位每场战斗被改名成交手对手的 BattleTag。139963 第一场打 4 号
+/// 酒馆座位每场战斗被改名成交手对手的 BattleTag。139963 第一场打 4 号
 /// （BG22_HERO_201），座位在第 2079 行起叫「LadyGagaFTW」；第二场打 8 号（TB_BaconShop_HERO_76），
 /// 第 4595 行叫「Gvr」。以前所有行的名字都是「The Innkeeper」，对手 MMR 永远查不到。
 #[test]
 fn opponent_names_come_from_seat_renames() {
-    // 缺金标目录一律失败，不当作通过（C3-01）
+    // 缺金标目录一律失败，不当作通过
     let _ = hm_golden::require_golden();
     let r = finished("real-bg-139963-shop");
     let bg = r.bg();
@@ -616,11 +616,11 @@ fn opponent_names_come_from_seat_renames() {
     );
 }
 
-/// B3-01：`NEXT_OPPONENT_PLAYER_ID` 是大厅 id。139963 第 11083 行起下个对手是 6 号
+/// `NEXT_OPPONENT_PLAYER_ID` 是大厅 id。139963 第 11083 行起下个对手是 6 号
 /// （TB_BaconShop_HERO_75），以前它永远对不上 controller，下个对手从不高亮。
 #[test]
 fn next_opponent_is_highlighted_by_lobby_id() {
-    // 缺金标目录一律失败，不当作通过（C3-01）
+    // 缺金标目录一律失败，不当作通过
     let _ = hm_golden::require_golden();
     let r = finished("real-bg-139963-shop");
     let flagged: Vec<String> = r
@@ -633,13 +633,13 @@ fn next_opponent_is_highlighted_by_lobby_id() {
     assert_eq!(flagged, vec!["TB_BaconShop_HERO_75".to_string()]);
 }
 
-/// B3-03：阶段按 GameEntity TURN 奇偶判。139963 第 4100 行在 TURN 4（战斗）里、首攻（3973 行）之后：
+/// 阶段按 GameEntity TURN 奇偶判。139963 第 4100 行在 TURN 4（战斗）里、首攻（3973 行）之后：
 /// - 酒馆座位的 `CURRENT_PLAYER=1`（3623 行，座位此时叫「Ragnaros, Tikilord」）要能解析，`myTurn` 为假；
 /// - 我方开战阵容是开战时场上的 BG21_029、BG_TID_713×2（gt.py：第 3624 行）；
 /// - 交手对手 8 号的阵容是座位上开战时新建的 BG23_000（3751 行），首攻即冻结。
 #[test]
 fn combat_phase_follows_game_entity_turn_parity() {
-    // 缺金标目录一律失败，不当作通过（C3-01）
+    // 缺金标目录一律失败，不当作通过
     let _ = hm_golden::require_golden();
     let r = finished("real-bg-139963-combat");
     assert_eq!(r.game().turn, 4);
@@ -670,12 +670,12 @@ fn combat_phase_follows_game_entity_turn_parity() {
     assert_eq!(board, vec!["BG23_000"]);
 }
 
-/// B3-03：商店阶段 `myTurn` 为真（第 11200 行，TURN 9 商店中途）；商店是酒馆座位上商店阶段新进
+/// 商店阶段 `myTurn` 为真（第 11200 行，TURN 9 商店中途）；商店是酒馆座位上商店阶段新进
 /// PLAY 的随从，第 12982 行座位上是 BG_TID_713、BGS_106、BG23_009（gt.py）。12981–12982 行
 /// 双方 `CURRENT_PLAYER` 已交接（座位此时叫「LadyGagaFTW」之后的新名字），`myTurn` 转为假。
 #[test]
 fn shop_phase_tracks_seat_minions() {
-    // 缺金标目录一律失败，不当作通过（C3-01）
+    // 缺金标目录一律失败，不当作通过
     let _ = hm_golden::require_golden();
     let mut r = Replay::open("real-bg-139963-shop");
     r.feed_through(11200);
@@ -699,14 +699,14 @@ fn shop_phase_tracks_seat_minions() {
     );
 }
 
-/// B3-04：每场战斗我方随从都被复制，原实体战后移出对局、副本进 PLAY 成为真身（139963 小鬼
+/// 每场战斗我方随从都被复制，原实体战后移出对局、副本进 PLAY 成为真身（139963 小鬼
 /// 268 → 455 → 705，2042 / 2203 / 2435 / 3853 / 4685 行）。修好阶段识别之后，占用仍要与场上 +
 /// 手牌一致：第 32172 行（TURN 13 商店末尾）场上 BG21_010×2、BGS_059、BG22_401、金色 BG_TID_713、
 /// LOE_077、BGS_020，手牌 BGS_049、EX1_093 与两枚铸币（gt.py）。2019 的 36393 没有
 /// `COPIED_FROM_ENTITY_ID`，第 11467 行（TURN 7 商店末尾）场上 GVG_085、ICC_038、BGS_025、CFM_315、CFM_315t。
 #[test]
 fn pool_holding_survives_combat_copies() {
-    // 缺金标目录一律失败，不当作通过（C3-01）
+    // 缺金标目录一律失败，不当作通过
     let _ = hm_golden::require_golden();
     let mut r = Replay::open("real-bg-139963");
     r.feed_through(32172);
@@ -737,11 +737,11 @@ fn pool_holding_survives_combat_copies() {
     );
 }
 
-/// B3-05：真实 Duo 只有两个 Player 实体；队友来自本地 Player 的 `BACON_DUO_TEAMMATE_PLAYER_ID`（3 号），
+/// 真实 Duo 只有两个 Player 实体；队友来自本地 Player 的 `BACON_DUO_TEAMMATE_PLAYER_ID`（3 号），
 /// 四支队伍来自英雄实体的 `BACON_DUO_TEAM_ID`。整局 8 行，一人一行。
 #[test]
 fn duo_teams_come_from_bacon_duo_tags() {
-    // 缺金标目录一律失败，不当作通过（C3-01）
+    // 缺金标目录一律失败，不当作通过
     let _ = hm_golden::require_golden();
     let r = finished("real-bg-duo-206605");
     let bg = &r.session;
@@ -772,13 +772,13 @@ fn duo_teams_come_from_bacon_duo_tags() {
     );
 }
 
-/// B3-08：「我的饰品」只认 PLAY 区的真饰品。真实 Duo 回放里两个槽位 `BG30_Trinket_1st/2nd` 开局就在
+/// 「我的饰品」只认 PLAY 区的真饰品。真实 Duo 回放里两个槽位 `BG30_Trinket_1st/2nd` 开局就在
 /// PLAY，候选以 SETASIDE 出现后移出对局，选定后槽位经 CHANGE_ENTITY 变成选中的那件（244 →
 /// BG30_MagicItem_426、245 → BG30_MagicItem_422t）；我方座位 SETASIDE 里还有别人饰品的预建副本。
 /// 以前槽位、候选、副本全算作已拥有（本局累计出几十条）。
 #[test]
 fn my_trinkets_are_the_chosen_ones_in_play() {
-    // 缺金标目录一律失败，不当作通过（C3-01）
+    // 缺金标目录一律失败，不当作通过
     let _ = hm_golden::require_golden();
     let r = finished("real-bg-duo-206605");
     let mine: Vec<String> = r
@@ -797,10 +797,10 @@ fn my_trinkets_are_the_chosen_ones_in_play() {
     );
 }
 
-/// B3-06：单人局的随从池不列 Duo 专属随从（随包快照 build 251952 里 28 张 `BGDUO*`）；Duo 局照列。
+/// 单人局的随从池不列 Duo 专属随从（随包快照 build 251952 里 28 张 `BGDUO*`）；Duo 局照列。
 #[test]
 fn solo_pool_has_no_duo_exclusive_minions() {
-    // 缺金标目录一律失败，不当作通过（C3-01）
+    // 缺金标目录一律失败，不当作通过
     let _ = hm_golden::require_golden();
     let duo_ids = |case: &str| -> usize {
         finished(case)
@@ -815,11 +815,11 @@ fn solo_pool_has_no_duo_exclusive_minions() {
     assert!(duo_ids("real-bg-duo-206605") > 0);
 }
 
-/// B3-11：真实 Duo 回放里名次只有 1–4，我们这队第 4 名（最后）；Duo 以前二为胜，以前 `place <= 4`
+/// 真实 Duo 回放里名次只有 1–4，我们这队第 4 名（最后）；Duo 以前二为胜，以前 `place <= 4`
 /// 恒记 WON。单人第 4 名（36393）仍是前四算胜。
 #[test]
 fn duo_result_uses_top_two_cutoff() {
-    // 缺金标目录一律失败，不当作通过（C3-01）
+    // 缺金标目录一律失败，不当作通过
     let _ = hm_golden::require_golden();
     let duo = &finished("real-bg-duo-206605").records()[0];
     assert_eq!(duo.bg_place, Some(4));
@@ -829,14 +829,14 @@ fn duo_result_uses_top_two_cutoff() {
     assert_eq!(solo.result, "WON");
 }
 
-/// WP-4C（F1-07）：饰品四选一的选择窗口与结算（真实 Duo 回放）。
+/// 饰品四选一的选择窗口与结算（真实 Duo 回放）。
 ///
 /// 第 24391–24396 行 `EntityChoices id=2`：Source 是小型饰品槽位 244，四件候选（按 Entities 序）；
 /// 第 24460 行 `EntitiesChosen` 关窗（日志不带选中项）；第 24539 行槽位 244 经 CHANGE_ENTITY 变成
 /// `BG30_MagicItem_426`——这才认出选中项。第二次（大型，第 56277 行起）同理，选中 `…422t`（第 56459 行）。
 #[test]
 fn duo_trinket_offer_window_then_pick() {
-    // 缺金标目录一律失败，不当作通过（C3-01）
+    // 缺金标目录一律失败，不当作通过
     let _ = hm_golden::require_golden();
     let mut r = Replay::open("real-bg-duo-206605");
     r.feed_through(24396);
@@ -905,10 +905,10 @@ fn duo_trinket_offer_window_then_pick() {
     );
 }
 
-/// WP-4C：普通发现（随从三选一）不是选择统计的对象；没有饰品的老日志战绩里不出现这个键。
+/// 普通发现（随从三选一）不是选择统计的对象；没有饰品的老日志战绩里不出现这个键。
 #[test]
 fn plain_discovers_leave_no_offer_records() {
-    // 缺金标目录一律失败，不当作通过（C3-01）
+    // 缺金标目录一律失败，不当作通过
     let _ = hm_golden::require_golden();
     // 第 46107 行 `EntityChoices id=3`：来源未知实体、三张随从
     let mut r = Replay::open("real-bg-duo-206605");
@@ -922,13 +922,13 @@ fn plain_discovers_leave_no_offer_records() {
     }
 }
 
-/// IR-B-01：Duo 我方升本不随每场战斗重复。真实 Duo 日志每场战斗都有本地 Player 实体
+/// Duo 我方升本不随每场战斗重复。真实 Duo 日志每场战斗都有本地 Player 实体
 /// `PLAYER_TECH_LEVEL` 先清 0 再恢复（TagTransferPlayerEnchant 换座位，如第 3257 / 3341 行），
 /// Duo 预建副本移出对局时也清 0（第 70189 行起）。只看 GameState 行、本地 Player 的非 0 升高，
 /// 真值是 2 本@3、3 本@9、4 本@13；修前固化了 12 条，局末等级还被副本的 0 盖成 0。
 #[test]
 fn duo_my_tier_ups_ignore_tag_transfer_resets() {
-    // 缺金标目录一律失败，不当作通过（C3-01）
+    // 缺金标目录一律失败，不当作通过
     let _ = hm_golden::require_golden();
     let bg = finished("real-bg-duo-206605").bg();
     let me = bg
@@ -960,11 +960,11 @@ fn duo_my_tier_ups_ignore_tag_transfer_resets() {
     assert_eq!(solo_ups, vec![(2, 5), (3, 9), (4, 11), (5, 15), (6, 17)]);
 }
 
-/// IR-B-07：Duo 的队伍口径进实时 VM——队友那一行带 `isTeammate`，整块带 `isDuo`（渲染层据此
+/// Duo 的队伍口径进实时 VM——队友那一行带 `isTeammate`，整块带 `isDuo`（渲染层据此
 /// 标出队友、按前二着色）；单人局两者都缺省。
 #[test]
 fn duo_vm_marks_the_teammate_row() {
-    // 缺金标目录一律失败，不当作通过（C3-01）
+    // 缺金标目录一律失败，不当作通过
     let _ = hm_golden::require_golden();
     let r = finished("real-bg-duo-206605");
     let mate_hero = r
@@ -993,12 +993,12 @@ fn duo_vm_marks_the_teammate_row() {
     assert!(solo.heroes.iter().all(|h| h.is_teammate.is_none()));
 }
 
-/// IR-B-09：血线曲线每轮一点（同一轮的商店 / 战斗两次采样合并），整局都在曲线上。
+/// 血线曲线每轮一点（同一轮的商店 / 战斗两次采样合并），整局都在曲线上。
 /// 修前上限 16 点、每个 `TURN` 都采样，139963 只剩 TURN 22–32、36393 只剩 TURN 14–24，
 /// 前中期掉血完全看不到，同一轮还重复两三根柱。
 #[test]
 fn hp_curve_covers_the_whole_game_one_point_per_round() {
-    // 缺金标目录一律失败，不当作通过（C3-01）
+    // 缺金标目录一律失败，不当作通过
     let _ = hm_golden::require_golden();
     for case in ["real-bg-139963", "real-bg-36393"] {
         let bg = finished(case).bg();
@@ -1016,12 +1016,12 @@ fn hp_curve_covers_the_whole_game_one_point_per_round() {
     }
 }
 
-/// IR2-I2-05：血线只在 `TURN` 采样，最后一场战斗之后没有下一个 `TURN`——结算时补采一点。出局的两局
+/// 血线只在 `TURN` 采样，最后一场战斗之后没有下一个 `TURN`——结算时补采一点。出局的两局
 /// （36393 第 4 名、Duo 206605 第 4 名）曲线末点与英雄表一致是 0 血，不再停在上一轮开战前的血量；
 /// 吃鸡的 139963 末点仍是我方 40 血。
 #[test]
 fn hp_curve_ends_with_the_final_combat() {
-    // 缺金标目录一律失败，不当作通过（C3-01）
+    // 缺金标目录一律失败，不当作通过
     let _ = hm_golden::require_golden();
     for (case, want) in [
         ("real-bg-36393", 0),
@@ -1044,13 +1044,13 @@ fn hp_curve_ends_with_the_final_combat() {
     }
 }
 
-/// NEW-core-data-02：战棋局的构筑 `opp.*` 一律为空（战棋没有构筑意义上的「对手」，L-21）。Duo 日志只有本地 2
+/// 战棋局的构筑 `opp.*` 一律为空（战棋没有构筑意义上的「对手」）。Duo 日志只有本地 2
 /// 与酒馆座位 10 两个 Player 实体，修前 `on_counts` 的 `resolve_opp_pid` 在候选只剩座位 10 时取它：
 /// `opp.handSize = 9`、`opp.hand` 是座位 10 HAND 区里「战棋商店8玩家强化」生成的 9 张 0 费酒馆牌。
 /// 单人两份一并锁住（修前恰好为空，改法不得让它们多出东西）。
 #[test]
 fn battlegrounds_opp_vm_is_empty_not_the_tavern_seat() {
-    // 缺金标目录一律失败，不当作通过（C3-01）
+    // 缺金标目录一律失败，不当作通过
     let _ = hm_golden::require_golden();
     for case in ["real-bg-duo-206605", "real-bg-139963", "real-bg-36393"] {
         let opp = &finished(case).opp;

@@ -105,7 +105,7 @@ fn player_spell_power_follows_the_minion_on_and_off_the_board() {
     }
 }
 
-/// 复审 H-38：客户端内重连后快照不补 0，翻倍层数不知道，法伤整格不出（免得照不翻倍去算）。
+/// 客户端内重连后快照不补 0，翻倍层数不知道，法伤整格不出（免得照不翻倍去算）。
 #[test]
 fn spell_power_hides_after_a_reconnect_until_the_doubling_is_known_again() {
     let lines: Vec<&str> = MINION.lines().collect();
@@ -124,7 +124,7 @@ fn spell_power_hides_after_a_reconnect_until_the_doubling_is_known_again() {
     assert_eq!(shown_with(&lines, &[on], 1, reconnect), vec![(NONE, NONE)]);
 }
 
-/// 复审 H-38：翻倍乘的是整次法术伤害，“+N”仍是合计，倍数 2^k 另给；合计为 0 时只有倍数。
+/// 翻倍乘的是整次法术伤害，“+N”仍是合计，倍数 2^k 另给；合计为 0 时只有倍数。
 #[test]
 fn doubled_spell_power_shows_the_multiplier_next_to_the_total() {
     let lines: Vec<&str> = DOUBLE.lines().collect();

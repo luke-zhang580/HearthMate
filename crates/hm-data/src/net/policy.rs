@@ -1,4 +1,4 @@
-//! 受限 fetch 的**策略纯函数**（TS：`archive/electron-ts:src/main/fetchSafe.ts`）。
+//! 受限 fetch 的**策略纯函数**。
 //!
 //! 这里一行网络 IO 都没有：重定向白名单、重试判据、退避时长、代理规则
 //! 全是可单测的纯函数。真正发请求的那一层在 [`super::http_client`]。
@@ -22,27 +22,27 @@ use std::time::Duration;
 use hm_core::types::ProxyMode;
 use url::Url;
 
-/// 出站请求统一 UA（TS `HEARTHMATE_USER_AGENT`）。
+/// 出站请求统一 UA。
 ///
 /// 公开数据源使用礼仪：可被上游识别与联系。
 pub const HEARTHMATE_USER_AGENT: &str = "Mozilla/5.0 HearthMate";
 
-/// 重试退避基数（TS `DEFAULT_RETRY_BASE_DELAY_MS`）。
+/// 重试退避基数。
 pub const DEFAULT_RETRY_BASE_DELAY_MS: u64 = 500;
 /// 数据源请求单次尝试的缺省超时。
 pub const DEFAULT_FETCH_TIMEOUT_MS: u64 = 15_000;
-/// 退避上限（TS `MAX_RETRY_DELAY_MS`）。
+/// 退避上限。
 pub const MAX_RETRY_DELAY_MS: u64 = 30_000;
-/// 总尝试次数上限（TS `MAX_ATTEMPTS_CAP`）。
+/// 总尝试次数上限。
 pub const MAX_ATTEMPTS_CAP: u32 = 10;
-/// 重定向最大跳数（TS `MAX_REDIRECTS`）。
+/// 重定向最大跳数。
 pub const MAX_REDIRECTS: u32 = 5;
-/// 视为重定向的状态码（TS `REDIRECT_STATUSES`）。
+/// 视为重定向的状态码。
 pub const REDIRECT_STATUSES: [u16; 5] = [301, 302, 303, 307, 308];
-/// 4xx 里仍值得重试的状态：408 超时、429 限流（TS `RETRYABLE_CLIENT_STATUSES`）。
+/// 4xx 里仍值得重试的状态：408 超时、429 限流。
 pub const RETRYABLE_CLIENT_STATUSES: [u16; 2] = [408, 429];
 
-/// 受限 fetch 的策略（TS `FetchPolicy`）。
+/// 受限 fetch 的策略。
 ///
 /// 单次尝试的超时与响应体积上限不在这里：传输层直接按
 /// [`HttpRequest`](super::http_client::HttpRequest) 的字段执行。
@@ -92,7 +92,7 @@ impl FetchPolicy {
         out
     }
 
-    /// 夹紧后的尝试次数（TS `sanitizeAttempts`）：非法 / < 1 → 1；上限 10。
+    /// 夹紧后的尝试次数：非法 / < 1 → 1；上限 10。
     #[must_use]
     pub fn attempts(&self) -> u32 {
         if self.max_attempts < 1 {
@@ -101,7 +101,7 @@ impl FetchPolicy {
         self.max_attempts.min(MAX_ATTEMPTS_CAP)
     }
 
-    /// 夹紧后的退避基数（TS `sanitizeRetryDelay`）：上限 30s。
+    /// 夹紧后的退避基数：上限 30s。
     #[must_use]
     pub fn retry_base_delay(&self) -> u64 {
         self.retry_base_delay_ms.min(MAX_RETRY_DELAY_MS)
@@ -154,11 +154,11 @@ impl HttpError {
     }
 }
 
-/// 确定性失败不重试（TS `retryable`）：4xx（除 408 / 429）、重定向目标被拒、体积超限。
+/// 确定性失败不重试：4xx（除 408 / 429）、重定向目标被拒、体积超限。
 #[must_use]
 pub fn retryable(error: &HttpError) -> bool {
     match error {
-        // 重定向被拒 / 体积超限是配置或数据问题（NET-09）：重试只会得到同样的结果，
+        // 重定向被拒 / 体积超限是配置或数据问题：重试只会得到同样的结果，
         // 流式读体超限时还会把最多 `max_bytes` 的正文再下载一遍
         HttpError::RedirectRejected(_) | HttpError::TooLarge { .. } => false,
         HttpError::Status(status) => {
@@ -168,13 +168,13 @@ pub fn retryable(error: &HttpError) -> bool {
     }
 }
 
-/// 该状态码是不是重定向（TS `REDIRECT_STATUSES.has`）。
+/// 该状态码是不是重定向。
 #[must_use]
 pub fn is_redirect_status(status: u16) -> bool {
     REDIRECT_STATUSES.contains(&status)
 }
 
-/// 重定向目标校验（TS `redirectTarget`）：https、`from` 的主机或白名单主机、不带 userinfo。
+/// 重定向目标校验：https、`from` 的主机或白名单主机、不带 userinfo。
 ///
 /// `location` 可以是相对路径，按 `from` 解析。多跳跟随走 `redirect_target_from_origin`，主机基准固定为初始 URL。
 ///
@@ -219,13 +219,13 @@ pub(super) fn redirect_target_from_origin(
 
 /* ───────────────────────── 代理设置（M4） ───────────────────────── */
 
-/// 代理模式（TS `PROXY_MODES`）。
+/// 代理模式。
 pub const PROXY_MODES: [&str; 3] = ["system", "direct", "manual"];
 
-/// 本机地址永远绕过代理（OBS / 自建 http overlay）（TS `PROXY_BYPASS_RULES`）。
+/// 本机地址永远绕过代理（OBS / 自建 http overlay）。
 pub const PROXY_BYPASS_RULES: &str = "<local>;127.0.0.1;localhost;[::1]";
 
-/// 手动代理地址清洗（TS `sanitizeProxyUrl`）。
+/// 手动代理地址清洗。
 ///
 /// 先过设置页即时校验的同一份判定 [`ProxyMode::manual_url_valid`]，不过的是空串（界面同时提示地址无效）；
 /// 过了再按 `Url::parse` 规范化：scheme 小写，只留主机与非默认端口。
@@ -276,7 +276,7 @@ pub struct ProxyConfig {
     pub proxy_bypass_rules: Option<String>,
 }
 
-/// 设置项 → 代理配置（TS `resolveProxyConfig`）。
+/// 设置项 → 代理配置。
 ///
 /// **manual 但地址非法时退回 system**：宁可走系统代理，也不要把出网整条掐断。
 #[must_use]
@@ -304,7 +304,7 @@ pub fn resolve_proxy_config(mode: Option<&str>, url: Option<&str>) -> ProxyConfi
 }
 
 /// Chromium 口径的绕过串（[`PROXY_BYPASS_RULES`]，`;` 分隔）→ reqwest `NoProxy::from_string`
-/// 口径（CR-37）。
+/// 口径。
 ///
 /// reqwest 按 `,` 切；原样传分号串会被当成**一个**域名，本机地址（OBS / 自建覆盖页）
 /// 也走代理。逐条换算：
@@ -325,7 +325,7 @@ pub fn reqwest_no_proxy_list(chromium_rules: &str) -> String {
         .join(",")
 }
 
-/// 手动代理地址（[`sanitize_proxy_url`] 的产物）→ 交给 reqwest 的代理 URL（CR-37）。
+/// 手动代理地址（[`sanitize_proxy_url`] 的产物）→ 交给 reqwest 的代理 URL。
 ///
 /// Chromium 的 `socks5://` 由代理端解析域名；reqwest 的 `socks5://` 是本地解析，
 /// 要写成 `socks5h://` 才同口径（内网 DNS 解析不了外网域名的环境里，本地解析直接失败）。
@@ -338,7 +338,7 @@ pub fn reqwest_proxy_url(rules: &str) -> String {
     }
 }
 
-/// 设置页展示用：当前生效的代理口径一句话（TS `proxyConfigSummary`）。
+/// 设置页展示用：当前生效的代理口径一句话。
 #[must_use]
 pub fn proxy_config_summary(config: &ProxyConfig) -> String {
     if let Some(rules) = &config.proxy_rules {
@@ -426,7 +426,7 @@ mod tests {
         assert!(retryable(&HttpError::Status(302)));
         assert!(retryable(&HttpError::Timeout));
         assert!(retryable(&HttpError::Network("boom".into())));
-        // NET-09：配置 / 数据问题，重试结果不变
+        // 配置 / 数据问题，重试结果不变
         assert!(!retryable(&HttpError::RedirectRejected(
             "evil.example".into()
         )));
@@ -838,7 +838,7 @@ mod tests {
 
     #[test]
     fn bypass_rules_are_translated_for_reqwest() {
-        // CR-37：reqwest 按逗号切，Chromium 口径的分号串整条当成一个「域名」→ 本机不绕过
+        // reqwest 按逗号切，Chromium 口径的分号串整条当成一个「域名」→ 本机不绕过
         let list = reqwest_no_proxy_list(PROXY_BYPASS_RULES);
         let parts: Vec<&str> = list.split(',').map(str::trim).collect();
         assert!(parts.contains(&"127.0.0.1"), "{list}");

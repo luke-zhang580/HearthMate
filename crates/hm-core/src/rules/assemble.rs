@@ -30,7 +30,7 @@ pub enum AssembleRelation {
         affect: Option<AffectKind>,
     },
     /// 半段池就是该组件自己在 `genPool.json` 里的一支分支（按 `label`）：过滤器只在生成池表写一份
-    /// （复审 H-135，`DINO_434` 的 1 费随从 / 法术两支）。装表时核对分支存在，找不到则留痕、该半段不出。
+    /// （`DINO_434` 的 1 费随从 / 法术两支）。装表时核对分支存在，找不到则留痕、该半段不出。
     GenPoolBranch {
         branch: String,
         presentation: DynamicRelatedKind,
@@ -225,7 +225,7 @@ mod tests {
             .collect()
     }
 
-    /// ASM-1: a refreshed component source without a re-review switches the
+    /// a refreshed component source without a re-review switches the
     /// per-half relations off and says so, instead of silently dropping pools.
     #[test]
     fn stale_review_stamps_are_noted() {
@@ -239,7 +239,7 @@ mod tests {
         assert!(noted[0].contains("审阅戳"), "{noted:?}");
     }
 
-    /// 复审 H-135：`kind: genPoolBranch` 的半段要能在生成池表里找到该组件的那支分支；
+    /// `kind: genPoolBranch` 的半段要能在生成池表里找到该组件的那支分支；
     /// 找不到的留痕（该半段不出），找得到的不留痕。
     #[test]
     fn gen_pool_branch_references_are_checked_against_the_gen_pool_table() {

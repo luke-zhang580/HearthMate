@@ -7,7 +7,7 @@
 //! | `sideboards` | 备牌区主人 → 备牌区类型 | 见 [`SideboardKind`] |
 //! | `taintOnPlay` | 我方打出后牌库整体变形 / 送进虚空 | 我方卡组模型打「已污染」标记，界面降级（不给错数） |
 //!
-//! `taintOnPlay` 的收录口径（IR-A2-10）：卡文「Transform … in your deck」把牌库整体变形的牌
+//! `taintOnPlay` 的收录口径：卡文「Transform … in your deck」把牌库整体变形的牌
 //! （标准 `EDR_873`；狂野 `DRG_062` / `GIL_694` / `SW_078` / `DMF_108`），以及把牌库送进虚空的
 //! `JAIL_719`。只变形自身的（`DAL_052` / `AV_267`）不收。
 //! | `consumedAtStart` | 开局效果把自己拆掉 | 过了调度即视为不在牌库（剩余归零） |
@@ -163,7 +163,7 @@ impl DeckModelTables {
                 .map(|(k, v)| (strip_set_prefix(&k).to_owned(), v))
                 .collect()
         };
-        // 非字符串值不再静默丢弃（IR2-I2-07）
+        // 非字符串值不再静默丢弃
         let taint_on_play = normalize(loader.string_record_noted(
             FILE,
             "taintOnPlay",
@@ -368,7 +368,7 @@ impl DeckModelTables {
                 ])),
                 &source.game_build,
             ),
-            // TD-E-109：卡文说牌库里有复制自对手的牌
+            // 卡文说牌库里有复制自对手的牌
             rule_table(
                 "DECK_MODEL_SETUP_DECK_COPY_CREATORS",
                 &source.src,
@@ -380,7 +380,7 @@ impl DeckModelTables {
                 }),
                 &source.game_build,
             ),
-            // TD-E-109：视界术（法术）、威兹班本体 / 英雄、规划狂人、进化融合怪——没有共同卡文，只锁类型
+            // 视界术（法术）、威兹班本体 / 英雄、规划狂人、进化融合怪——没有共同卡文，只锁类型
             // 找牌类另有武器（巨熊之槌）与附魔（灭世 / 异教地图玩家附加效果）
             rule_table(
                 "DECK_MODEL_UNRELIABLE_CREATORS",
@@ -429,7 +429,7 @@ impl DeckModelTables {
     }
 }
 
-/// 「模块是主人一部分」类（[`SideboardKind::Attached`]，Zilliax Deluxe 3000，B2-18）主人的真实费用：
+/// 「模块是主人一部分」类（[`SideboardKind::Attached`]，Zilliax Deluxe 3000）主人的真实费用：
 /// 备牌区各卡费用之和（外观款 0 费不影响）。`parts` 是该主人名下的 `(dbfId, 张数)`，`cost_of` 按 dbfId
 /// 查卡库费用、查不到按 0；和为 0（没有模块 / 模块都查不到）返回 `None`，调用方回落卡库里本体的费用。
 ///
@@ -460,7 +460,7 @@ pub fn from_value(value: &Value) -> DeckModelTables {
 #[cfg(test)]
 mod tests {
 
-    /// 复审 H-166：`deckModel.json` 没装上（缺失 / 损坏）时例外名单不知道，所有创建者都按不可信；装上后只有表内的不可信。
+    /// `deckModel.json` 没装上（缺失 / 损坏）时例外名单不知道，所有创建者都按不可信；装上后只有表内的不可信。
     #[test]
     fn unreliable_creator_defaults_to_true_when_the_table_is_missing() {
         let mut missing_loader = RuleLoader::from_texts(indexmap::IndexMap::new());
@@ -530,7 +530,7 @@ mod tests {
         assert!(t.is_consumed_at_start("CATA_EVENT_110"));
     }
 
-    /// NEW-core-data-04：Attached 主人的费用 = 模块费用 × 张数之和（外观 0 费、查不到的按 0、负费用按 0）；
+    /// Attached 主人的费用 = 模块费用 × 张数之和（外观 0 费、查不到的按 0、负费用按 0）；
     /// 和为 0 时回落（`None`）。卡组 VM 与组卡器共用这一份。
     #[test]
     fn attached_owner_cost_sums_module_costs() {
@@ -558,7 +558,7 @@ mod tests {
         );
     }
 
-    /// TD-E-109：开局复制对手牌库的卡与不可信的创建者各自一段，按去系列前缀的基础 id 命中；
+    /// 开局复制对手牌库的卡与不可信的创建者各自一段，按去系列前缀的基础 id 命中；
     /// 非字符串说明的条目丢弃并留痕；两段各登记一张表。
     #[test]
     fn setup_copy_and_unreliable_creators_load_from_their_sections() {

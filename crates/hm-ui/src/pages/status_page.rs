@@ -1,11 +1,11 @@
 //! M-01 状态页（`#tab-status`，对照 `src/renderer/index.html` 2253–2569 与 `app.ts` 的 `renderStatus` /
 //! `renderStatusHero` / `layoutHeroActions` / `renderSessionMetrics` / `bindStatusEvents`）。
 //!
-//! 数据全读宿主 `StatusVM.page`（`StatusPageVM`，宿主契约 `impl/r9/reports/w2-host-status.md` §1.3）：每行说哪句、
+//! 数据全读宿主 `StatusVM.page`（`StatusPageVM`）：每行说哪句、
 //! 什么色档、显不显、给什么动作、结论条复述哪行、会话条三格看哪个桶，宿主都判定好了——这里**只排版**，不重判。
 //! 渲染层自己做的只有宿主报告 §7 列明的几件：
 //! - `st-http-overlay` 就绪时宿主给 info + 空文案（地址带 token、不进广播帧）：这里拉 `get-http-overlay-url`，拉到前
-//!   这一行收起，拿到后改写成 ok + 脱敏地址（TS `maybeRefetchHttpOverlayUrl` + `maskedHttpOverlayUrl`）；
+//!   这一行收起，拿到后改写成 ok + 脱敏地址；
 //! - 结论条「≤3 颗平铺、溢出不止一颗才进『更多』」与常驻四颗（预览 / 刷新 / 日志 / 诊断）的排版；
 //! - 首启卡的会话记忆（`pages::onboarding`）、恢复通知 toast 的去重（`sidebar`）。
 //!
@@ -285,7 +285,7 @@ fn skel() -> impl IntoView {
 }
 
 /// OBS 浏览器源地址（拉取式，TS `maybeRefetchHttpOverlayUrl`）：开关 / 就绪 / 端口变了才重拉，序号丢弃乱序旧回包。
-/// 设置页主播组的浏览器源地址同用这一份（批 3，w3-ui-settings-core）。
+/// 设置页主播组的浏览器源地址同用这一份。
 pub(crate) fn http_overlay_url(ctx: AppCtx) -> RwSignal<Option<String>> {
     let url = RwSignal::new(None::<String>);
     let seq = RwSignal::new(0_u64);
@@ -319,7 +319,7 @@ pub(crate) fn http_overlay_url(ctx: AppCtx) -> RwSignal<Option<String>> {
             }
             url.set(match res {
                 Ok(IpcReply::Data(found)) => found,
-                // 失败信封照旧当「无地址」，但落日志（NEW-hmui-b2-01）
+                // 失败信封照旧当「无地址」，但落日志
                 Ok(IpcReply::Failed(refused)) => {
                     report_refused("get-http-overlay-url", refused.error.as_deref());
                     None
@@ -336,7 +336,7 @@ pub(crate) fn http_overlay_url(ctx: AppCtx) -> RwSignal<Option<String>> {
 
 /* ───────────────────────── 状态行 ───────────────────────── */
 
-/// 一行 `.kv`（TS `setV`）：值文案 + `.v` 上色（只 warn / err / unknown）+ 行类 + 行首图标 + `.kv-act` 修复动作；
+/// 一行 `.kv`：值文案 + `.v` 上色（只 warn / err / unknown）+ 行类 + 行首图标 + `.kv-act` 修复动作；
 /// 悬停看全文（`data-tip` + `title`）。
 fn row_view(
     env: Env,
@@ -586,7 +586,7 @@ fn close_details(ev: &web_sys::MouseEvent) {
 fn hero(env: Env, page: PageMemo, lang: Memo<String>) -> impl IntoView {
     let tr = env.ctx.tr;
     let tone = Memo::new(move |_| page.with(|p| p.as_ref().map(|p| p.hero.tone)));
-    // 「就绪 n / 5」与侧栏进度条同一口径（含本会话「开过又关掉预览」那一步，NEW-w2-status-03）
+    // 「就绪 n / 5」与侧栏进度条同一口径（含本会话「开过又关掉预览」那一步）
     let ready = Memo::new(move |_| {
         env.ctx.state.with(|s| {
             let s = s.as_deref()?;
@@ -649,7 +649,7 @@ fn hero(env: Env, page: PageMemo, lang: Memo<String>) -> impl IntoView {
             </span>
             <div class="btn-row">
                 {move || fixes.with(|f| hero_buttons(env, logs_busy, f, true))}
-                // 主动作最多 3 个，其余挪进这里（D2-30 #7）
+                // 主动作最多 3 个，其余挪进这里
                 <details class="hero-more" class:hidden=more_hidden id="status-hero-more">
                     <summary class="btn ghost" aria-haspopup="menu">
                         {icon("i-more", "ic")}
@@ -747,7 +747,7 @@ fn session_strip(tr: Tr, page: PageMemo, ready: Memo<bool>, lang: Memo<String>) 
     }
 }
 
-/// 页脚「独占全屏下悬浮层无法显示」只在宿主确认独占全屏时露出（IR2-G-21）；首帧前收起
+/// 页脚「独占全屏下悬浮层无法显示」只在宿主确认独占全屏时露出；首帧前收起
 fn footer_tip_hidden(page: Option<&StatusPageVM>) -> bool {
     !page.is_some_and(|p| p.footer_tip)
 }

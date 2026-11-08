@@ -1,4 +1,4 @@
-//! 战绩落库失败的受控重试（TS：`archive/electron-ts:src/main/pendingMatches.ts`，规格 T-02 / T-04）+
+//! 战绩落库失败的受控重试（规格 T-02 / T-04）+
 //! 启动 catchup 的侧车补录队列（TS `stats.ts` 里的 `*SidecarEnrichment*`，规格 P2-20）。
 //!
 //! # `pending-matches.json` 的字节格式
@@ -20,7 +20,7 @@
 //! `legacyThrough` 不是 `null`——按损坏处理：整份复制留底为 `.corrupt-*`（队列条目只留在留底里），按空队列、
 //! 无清除边界重建，留底失败才拒写。身份集合非法、或时间边界不是旧构建会写的非负整数时拒写，保留原件。
 //!
-//! # 只有 `invalid` 是真的永久失败（IR-C-01）
+//! # 只有 `invalid` 是真的永久失败
 //!
 //! `exhausted` / `overflow` 的记录本身是好的，只是写盘故障（磁盘满 / 杀软独占 WAL）持续太久或
 //! 积压太多。它们停在 `failed` 里「暂停重试」，但保留再投通道（[`revive_parked_matches`]）：
@@ -52,26 +52,26 @@ use super::CatchupClearBoundary;
 use crate::clock::Clock;
 use crate::fs::{copy_corrupt, read_json_object_safe, write_json_atomic, AtomicWriteOptions};
 
-/// spill 文件名（TS `PENDING_MATCHES_FILE`）。
+/// spill 文件名。
 pub const PENDING_MATCHES_FILE: &str = "pending-matches.json";
-/// 重试队列上限；超出时最旧的一条转入 `failed`（TS `MAX_PENDING_MATCH_WRITES`）。
+/// 重试队列上限；超出时最旧的一条转入 `failed`。
 pub const MAX_PENDING_MATCH_WRITES: usize = 200;
-/// 单条记录跨启动累计重试上限（TS `MAX_MATCH_WRITE_ATTEMPTS`）。
+/// 单条记录跨启动累计重试上限。
 pub const MAX_MATCH_WRITE_ATTEMPTS: u32 = 40;
-/// `failed` 里 `invalid` 只保留最近 N 条（TS `MAX_FAILED_MATCH_WRITES`；可重投的两类不裁，IR-C-01）。
+/// `failed` 里 `invalid` 只保留最近 N 条（TS `MAX_FAILED_MATCH_WRITES`；可重投的两类不裁）。
 const MAX_FAILED_MATCH_WRITES: usize = 50;
-/// 读盘未确认后 `write()` 拒写的可判别错误串（TS `PENDING_SPILL_LOAD_FAILED`）。
+/// 读盘未确认后 `write()` 拒写的可判别错误串。
 pub const PENDING_SPILL_LOAD_FAILED: &str =
     "pending-spill-load-failed; refusing to overwrite pending-matches.json";
 
-/// 落库上下文（TS `PendingMatchWrite.context`）。
+/// 落库上下文。
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Default, Serialize, Deserialize)]
 pub struct PendingContext {
     /// 是否来自冷启动 catchup。
     pub catchup: bool,
 }
 
-/// 一条待重投的战绩（TS `PendingMatchWrite`）。
+/// 一条待重投的战绩。
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 pub struct PendingMatchWrite {
     /// 原始记录。
@@ -82,7 +82,7 @@ pub struct PendingMatchWrite {
     pub attempts: u32,
 }
 
-/// 永久失败的原因（TS `FailedMatchReason`）。
+/// 永久失败的原因。
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "lowercase")]
 pub enum FailedMatchReason {
@@ -95,14 +95,14 @@ pub enum FailedMatchReason {
 }
 
 impl FailedMatchReason {
-    /// 记录本身是好的、只是写盘故障挤出来的（`exhausted` / `overflow`）：保留再投通道，截断不裁（IR-C-01）。
+    /// 记录本身是好的、只是写盘故障挤出来的（`exhausted` / `overflow`）：保留再投通道，截断不裁。
     #[must_use]
     pub fn is_retryable(self) -> bool {
         matches!(self, Self::Exhausted | Self::Overflow)
     }
 }
 
-/// 一条永久失败的战绩（TS `FailedMatchWrite`）。
+/// 一条永久失败的战绩。
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 pub struct FailedMatchWrite {
     /// 原始记录。
@@ -113,7 +113,7 @@ pub struct FailedMatchWrite {
     pub at: i64,
 }
 
-/// 落库结果分类（TS `MatchDeliverOutcome`）。
+/// 落库结果分类。
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum MatchDeliverOutcome {
     /// 成功。
@@ -124,7 +124,7 @@ pub enum MatchDeliverOutcome {
     Permanent,
 }
 
-/// 是否永久失败（TS `isPermanentMatchWriteError`）。
+/// 是否永久失败。
 ///
 /// [`MatchStoreError::InvalidRecord`] 对应 TS 的 `Error('invalid match record')`：重试无意义。
 /// 其它异常（ENOSPC / EPERM / WAL 写失败）视为可重试。
@@ -133,7 +133,7 @@ pub fn is_permanent_match_write_error(err: &MatchStoreError) -> bool {
     matches!(err, MatchStoreError::InvalidRecord)
 }
 
-/// 这次失败算不算一次尝试（IR-G-09）。
+/// 这次失败算不算一次尝试。
 ///
 /// [`MatchStoreError::RecoveryPending`] 是「清空中断后的还原还没做完」的拒写：等的是外部条件
 /// （杀软放手 / 权限恢复），根本没去写。旧实现每次拒写 +1，还原持续失败约 20 min 后这一局就
@@ -146,7 +146,7 @@ pub fn counts_toward_attempts(err: &MatchStoreError) -> bool {
     )
 }
 
-/// 失败分类（TS `classifyMatchWriteFailure`）。
+/// 失败分类。
 ///
 /// 不计次的失败（[`counts_toward_attempts`]）永远只是 `Retry`。
 #[must_use]
@@ -173,7 +173,7 @@ pub fn classify_match_write_failure(
     (MatchDeliverOutcome::Retry, None)
 }
 
-/// 把 `failed` 里可重投的条目（[`FailedMatchReason::is_retryable`]）按原顺序取回重试队列（IR-C-01）。
+/// 把 `failed` 里可重投的条目（[`FailedMatchReason::is_retryable`]）按原顺序取回重试队列。
 ///
 /// 最多取 `room` 条（重试队列的剩余容量，免得一次挤爆队列、把更多条目推成 `overflow`）；
 /// 取回的条目尝试次数从 0 数，`invalid` 与超出容量的原样留在 `failed`。
@@ -202,7 +202,7 @@ pub fn revive_parked_matches(
     revived
 }
 
-/// `failed` 落盘前的截断：`invalid` 只留最近 [`MAX_FAILED_MATCH_WRITES`] 条，可重投的一条不裁（IR-C-01）。
+/// `failed` 落盘前的截断：`invalid` 只留最近 [`MAX_FAILED_MATCH_WRITES`] 条，可重投的一条不裁。
 fn cap_failed(failed: &[FailedMatchWrite]) -> Vec<&FailedMatchWrite> {
     let invalid = failed.iter().filter(|f| !f.reason.is_retryable()).count();
     let mut excess = invalid.saturating_sub(MAX_FAILED_MATCH_WRITES);
@@ -218,7 +218,7 @@ fn cap_failed(failed: &[FailedMatchWrite]) -> Vec<&FailedMatchWrite> {
         .collect()
 }
 
-/// 去重键（TS `pendingMatchKey`）：`sourceKey` 优先，不再全量 `JSON.stringify`。
+/// 去重键：`sourceKey` 优先，不再全量 `JSON.stringify`。
 #[must_use]
 pub fn pending_match_key(record: &MatchRecord) -> String {
     match_record_key(record)
@@ -243,7 +243,7 @@ pub(crate) fn spill_note(detail: impl Into<String>) -> HostErrorVM {
     }
 }
 
-/// `pending-matches.json` 的读写（TS `PendingMatchSpill`）。
+/// `pending-matches.json` 的读写。
 #[derive(Debug)]
 pub struct PendingMatchSpill {
     file: PathBuf,
@@ -389,7 +389,7 @@ impl PendingMatchSpill {
         &self.file
     }
 
-    /// 本实例是否已进入拒写模式（TS `writeBlocked`）。
+    /// 本实例是否已进入拒写模式。
     #[must_use]
     pub fn write_blocked(&self) -> bool {
         self.load_failed
@@ -416,7 +416,7 @@ impl PendingMatchSpill {
             .is_some_and(|boundary| boundary.contains(record))
     }
 
-    /// 读队列（TS `read`）。任何「没能确认磁盘内容已被安全保留」的情形都置位拒写。
+    /// 读队列。任何「没能确认磁盘内容已被安全保留」的情形都置位拒写。
     pub fn read(&mut self) -> PendingSpillRead {
         let existed = self.file.exists();
         let mut error: Option<HostErrorVM> = None;
@@ -487,7 +487,7 @@ impl PendingMatchSpill {
         format!("corrupt spill file (backed up as {name})")
     }
 
-    /// 写队列（TS `write`）；返回错误（成功 `None`）。
+    /// 写队列；返回错误（成功 `None`）。
     ///
     /// 空队列写成空的 v1 文件，不再隐式删档。
     pub fn write(
@@ -514,26 +514,26 @@ impl PendingMatchSpill {
     }
 }
 
-/* ────────────────── 启动 catchup 的侧车补录队列（stats.ts，P2-20） ────────────────── */
+/* ────────────────── 启动 catchup 的侧车补录队列 ────────────────── */
 
-/// 启动 catchup 时侧车尚未就绪；只补最近结束、且缺分数的对局（TS `SIDECAR_ENRICH_MAX_AGE_MS`）。
+/// 启动 catchup 时侧车尚未就绪；只补最近结束、且缺分数的对局。
 pub const SIDECAR_ENRICH_MAX_AGE_MS: i64 = 10 * 60 * 1000;
-/// 补录队列上限（TS `SIDECAR_ENRICH_PENDING_CAP`）。
+/// 补录队列上限。
 pub const SIDECAR_ENRICH_PENDING_CAP: usize = 20;
 
-/// 补录种类（TS `SidecarEnrichKind`）。
+/// 补录种类。
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "lowercase")]
 pub enum SidecarEnrichKind {
     /// 战棋 MMR。
     Bg,
-    /// 战棋 Duo 分（B3-11：内存里与单人分是两个字段；旧数据没有这个值，读旧队列不受影响）。
+    /// 战棋 Duo 分（内存里与单人分是两个字段；旧数据没有这个值，读旧队列不受影响）。
     Bgduo,
     /// 构筑段位。
     Ladder,
 }
 
-/// 一条待补录（TS `PendingSidecarEnrichment`）。
+/// 一条待补录。
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct PendingSidecarEnrichment {
@@ -549,7 +549,7 @@ pub struct PendingSidecarEnrichment {
     pub enqueued_at: Option<i64>,
 }
 
-/// 入队打时间戳（TS `stampSidecarEnrichment`）：已带 `enqueuedAt` 的原样保留。
+/// 入队打时间戳：已带 `enqueuedAt` 的原样保留。
 #[must_use]
 pub fn stamp_sidecar_enrichment(
     mut item: PendingSidecarEnrichment,
@@ -587,7 +587,7 @@ pub fn partition_sidecar_enrichment(
     (live, expired)
 }
 
-/// 结束不足 10 分钟且对应分数缺失才登记（TS `shouldEnqueueSidecarEnrichment`）。
+/// 结束不足 10 分钟且对应分数缺失才登记。
 #[must_use]
 pub fn should_enqueue_sidecar_enrichment(
     ended_at: i64,
@@ -606,7 +606,7 @@ pub fn should_enqueue_sidecar_enrichment(
     }
 }
 
-/// 同 key 不重复；超出上限丢最旧（TS `enqueuePendingSidecarEnrichment`）。
+/// 同 key 不重复；超出上限丢最旧。
 #[must_use]
 pub fn enqueue_pending_sidecar_enrichment(
     list: &[PendingSidecarEnrichment],
@@ -637,7 +637,7 @@ pub fn sidecar_enrich_kind(game_type: Option<&str>) -> SidecarEnrichKind {
     }
 }
 
-/// 这一局该不该带天梯段位（IR2-I-02）：只有天梯（`GT_RANKED`）的标准 / 狂野局。
+/// 这一局该不该带天梯段位：只有天梯（`GT_RANKED`）的标准 / 狂野局。
 ///
 /// 内存里的段位只有标准 / 狂野两档天梯徽章（[`hm_core::types::RankDetail`]）。竞技场 / 休闲 /
 /// 乱斗 / 好友 / 练习局没有段位可言，写进去就是「此刻的天梯徽章」冒充这局的段位——段位折线
@@ -653,7 +653,7 @@ pub fn ladder_rank_applies(game_type: Option<&str>, format_type: Option<&str>) -
         )
 }
 
-/// 这一局落库时要补哪一种侧车分数（IR2-I-02）：战棋按单人 / Duo 补 MMR，天梯标准 / 狂野局补段位，
+/// 这一局落库时要补哪一种侧车分数：战棋按单人 / Duo 补 MMR，天梯标准 / 狂野局补段位，
 /// 其余模式（竞技场 / 休闲 / 乱斗 / 好友 / 幻变 / 经典…）什么都不补——既不叠当前帧，也不进补录队列。
 #[must_use]
 pub fn sidecar_enrich_kind_for(
@@ -668,9 +668,9 @@ pub fn sidecar_enrich_kind_for(
     }
 }
 
-/// 按赛制取段位（TS `rankForFormat`）：狂野局取 `wild`、标准局取 `standard`。
+/// 按赛制取段位：狂野局取 `wild`、标准局取 `standard`。
 ///
-/// IR2-I-02：不再「缺哪个退另一个」——狂野局没读到狂野徽章时退标准徽章，落库后标签写「狂野」、
+/// 不再「缺哪个退另一个」——狂野局没读到狂野徽章时退标准徽章，落库后标签写「狂野」、
 /// 数值却是标准天梯；宁可这一局缺段位（补录窗口内还会再试），也不写别的天梯的徽章。
 /// 标准 / 狂野以外的赛制一律不取。
 #[must_use]
@@ -698,7 +698,7 @@ pub fn sidecar_enrich_allowed(ended_at: i64, now_ms: i64, catchup: bool) -> bool
     !catchup || (0..SIDECAR_ENRICH_MAX_AGE_MS).contains(&now_ms.saturating_sub(ended_at))
 }
 
-/// 按对局模式取内存帧里的战棋分（B3-11，HDT 口径 `IsBattlegroundsDuosMatch ? DuosRating : Rating`）。
+/// 按对局模式取内存帧里的战棋分（HDT 口径 `IsBattlegroundsDuosMatch ? DuosRating : Rating`）。
 #[must_use]
 pub fn bg_rating_for(
     kind: SidecarEnrichKind,
@@ -715,7 +715,7 @@ pub fn bg_rating_for(
 ///
 /// - 战棋：`bg_rating > 0` 才写，夹到 `0..=30000`；Duo 局由调用方传 Duo 分（见 [`bg_rating_for`]）；
 /// - 天梯标准 / 狂野局：按赛制取段位徽章；
-/// - 其余模式（竞技场 / 休闲 / 乱斗 / 好友 / 幻变…）不写（IR2-I-02：TS 的 `else` 分支不分模式，
+/// - 其余模式（竞技场 / 休闲 / 乱斗 / 好友 / 幻变…）不写（TS 的 `else` 分支不分模式，
 ///   把此刻的天梯徽章写进了这些局）。
 pub fn enrich_match_from_sidecar(
     record: &mut MatchRecord,
@@ -762,7 +762,7 @@ mod tests {
         }
     }
 
-    /// B3-11：Duo 局取 Duo 分，单人局取单人分；旧队列里的 "bg" 照常解析。
+    /// Duo 局取 Duo 分，单人局取单人分；旧队列里的 "bg" 照常解析。
     #[test]
     fn duo_matches_take_duos_rating() {
         let kind = sidecar_enrich_kind(Some("GT_BATTLEGROUNDS_DUO"));
@@ -940,7 +940,7 @@ mod tests {
         assert_eq!(read.failed[0].record.ts, 10, "invalid 保留最近 50 条");
     }
 
-    /// IR-C-01：`failed` 截断只裁 `invalid`。exhausted / overflow 是写盘故障挤出来的合法战绩、
+    /// `failed` 截断只裁 `invalid`。exhausted / overflow 是写盘故障挤出来的合法战绩、
     /// 下次启动还要重投，旧实现一律只留最近 50 条，第 51 条起最旧的永久丢失。
     #[test]
     fn failed_cap_never_drops_retryable_entries() {
@@ -983,7 +983,7 @@ mod tests {
         assert!(ts.windows(2).all(|w| w[0] < w[1]), "保持原顺序：{ts:?}");
     }
 
-    /// IR-C-01：取回可重投的条目按原顺序、不超过剩余容量，尝试次数从 0 数；`invalid` 留在原处。
+    /// 取回可重投的条目按原顺序、不超过剩余容量，尝试次数从 0 数；`invalid` 留在原处。
     #[test]
     fn revive_parked_takes_retryable_entries_up_to_room() {
         let failed_row = |ts: i64, reason: FailedMatchReason| FailedMatchWrite {
@@ -1011,7 +1011,7 @@ mod tests {
         assert_eq!(failed[0].reason, FailedMatchReason::Invalid);
     }
 
-    /// IR-G-09：清空中断后的还原未完成（`RecoveryPending`）是等外部条件的拒写，不是一次失败的写入，
+    /// 清空中断后的还原未完成（`RecoveryPending`）是等外部条件的拒写，不是一次失败的写入，
     /// 不得把这一局推向 exhausted。
     #[test]
     fn recovery_pending_never_exhausts() {
@@ -1100,7 +1100,7 @@ mod tests {
         assert_eq!(same.len(), SIDECAR_ENRICH_PENDING_CAP, "同 key 不重复入队");
     }
 
-    /// CR-22：落库前叠内存帧——战棋写 MMR（夹上限），其余按赛制取段位。
+    /// 落库前叠内存帧——战棋写 MMR（夹上限），其余按赛制取段位。
     #[test]
     fn enrich_writes_bg_rating_or_rank_by_kind() {
         use hm_core::types::{RankDetail, RankMedal};
@@ -1145,7 +1145,7 @@ mod tests {
             standard: Some(medal(5)),
             wild: None,
         };
-        // IR2-I-02：狂野局缺狂野徽章时不再退标准徽章（落库后标签「狂野」、数值却是标准天梯）
+        // 狂野局缺狂野徽章时不再退标准徽章（落库后标签「狂野」、数值却是标准天梯）
         assert_eq!(
             rank_for_format(Some(&only_std), Some("FT_WILD")),
             None,
@@ -1158,7 +1158,7 @@ mod tests {
         assert_eq!(rank_for_format(None, Some("FT_STANDARD")), None);
     }
 
-    /// IR2-I-02：只有天梯标准 / 狂野局写段位；竞技场 / 休闲 / 乱斗 / 好友 / 练习与幻变 / 经典天梯
+    /// 只有天梯标准 / 狂野局写段位；竞技场 / 休闲 / 乱斗 / 好友 / 练习与幻变 / 经典天梯
     /// 既不叠当前帧的天梯徽章，也不进补录队列（旧实现一律按 `Ladder` 写「此刻的标准 / 狂野徽章」）。
     #[test]
     fn only_ranked_standard_or_wild_takes_a_rank() {
@@ -1232,7 +1232,7 @@ mod tests {
         );
     }
 
-    /// TD-E-139：补录窗口的时刻差不溢出（宿主传进来的是 tracker 的原始时刻，没经过落库清洗）。
+    /// 补录窗口的时刻差不溢出（宿主传进来的是 tracker 的原始时刻，没经过落库清洗）。
     #[test]
     fn enrich_windows_never_overflow_on_extreme_timestamps() {
         let now = 1_700_000_000_000_i64;

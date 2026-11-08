@@ -334,7 +334,7 @@ fn opponent_frostmourne_lists_my_dead_minions() {
     );
 }
 
-/// 卡库里查不到的卡号同样算反查失败（D-57 预审 L4c-2）：被吃的那张揭示成替身卡库没有的 `MINION_X`，
+/// 卡库里查不到的卡号同样算反查失败：被吃的那张揭示成替身卡库没有的 `MINION_X`，
 /// 整块不出、不把另一张当完整列表；那件附魔进墓地后其余几张恢复。
 #[test]
 fn hungering_ancient_hides_when_a_linked_card_is_not_in_the_card_db() {

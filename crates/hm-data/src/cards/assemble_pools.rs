@@ -103,7 +103,7 @@ impl AssemblePools {
         }
     }
 
-    /// 云端那份的 `countedThrough` 比手头新才换这一模式；拿不到或更旧就沿用随包（U-7）。
+    /// 云端那份的 `countedThrough` 比手头新才换这一模式；拿不到或更旧就沿用随包。
     ///
     /// 两边都先核是定宽的 `YYYY-MM-DD HH:MM:SS`（Firestone 写的 UTC 文本，见 [`is_counted_through`]），
     /// 合格式时字典序即时间序；来的那份不合格式（服务端换了写法）就不换，不会换上形状未知的数据。

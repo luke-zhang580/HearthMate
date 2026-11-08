@@ -20,7 +20,7 @@ pub use hm_contract::settings_guard::SECRET_PLACEHOLDER;
 /// settings.json 里的密钥占位：真值在系统凭据管理器里。盘上的密钥值只有空串与这种占位两种形态。
 pub const KEYRING_SECRET_PREFIX: &str = "keyring:v1:";
 
-/// 两个密钥键（TS `SECRET_KEYS`）。
+/// 两个密钥键。
 pub const SECRET_KEYS: [&str; 2] = ["obsPassword", "twitchOauth"];
 
 /// 当前写入磁盘的版本，也是读盘唯一认的版本（[`stored_settings_version_is_current`]）。
@@ -35,12 +35,12 @@ pub const SETTINGS_LOAD_FAILED: &str = "settings load failed; refusing to overwr
 pub const MAX_SETTING_STR_LEN: usize = 4096;
 pub const MAX_SETTING_NUM: f64 = 1e9;
 
-/// 支持的语言白名单（TS `i18n.SUPPORTED_LANGS`）。lang 参与文件名拼接，必须严格枚举。
+/// 支持的语言白名单。lang 参与文件名拼接，必须严格枚举。
 pub const SUPPORTED_LANGS: [&str; 2] = ["zh-CN", "en-US"];
 /// TS `i18n.DEFAULT_LANG`。
 pub const DEFAULT_LANG: &str = "zh-CN";
 
-/// 归一化语言值（TS `normalizeLang`）：白名单内原样返回，其余（含穿越串）回退默认语言。
+/// 归一化语言值：白名单内原样返回，其余（含穿越串）回退默认语言。
 #[must_use]
 pub fn normalize_lang(raw: Option<&Value>) -> &'static str {
     let Some(s) = raw.and_then(Value::as_str) else {
@@ -54,7 +54,7 @@ pub fn normalize_lang(raw: Option<&Value>) -> &'static str {
 
 /* ─────────────────────────────── schema ─────────────────────────────── */
 
-/// 设置键的校验类别（TS `SettingKind`）。
+/// 设置键的校验类别。
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum SettingKind {
     Lang,
@@ -180,12 +180,12 @@ pub const SETTING_SCHEMA: &[(&str, SettingKind)] = &[
     ("prevSettingsSnapshot", SettingKind::Json),
     ("overlayHintsSeen", SettingKind::Num),
     ("lastSeenVersion", SettingKind::Str),
-    // WP-4C（F1-05）：战棋随从 / 种族置顶
+    // 战棋随从 / 种族置顶
     ("bgPinnedMinions", SettingKind::IdList),
     ("bgPinnedRaces", SettingKind::IdList),
     ("bgPinsRemember", SettingKind::Bool),
     ("settingsVersion", SettingKind::Version),
-    // WP-4F / F1-08：国服官网卡库兜底（缺省关）
+    // 国服官网卡库兜底（缺省关）
     ("cnCardsFallback", SettingKind::Bool),
     // r15 外审 UI2：主窗几何（隐藏键；宿主在关窗 / 退出时记、启动时按工作区夹取复位，`windows::place_main_window`）
     ("mainWinBounds", SettingKind::Bounds),
@@ -202,7 +202,7 @@ pub fn setting_kind(key: &str) -> Option<SettingKind> {
         .map(|(_, v)| *v)
 }
 
-/// 数值设置的语义范围（TS `SETTING_NUM_RANGES`）：`(min, max, integer)`。
+/// 数值设置的语义范围：`(min, max, integer)`。
 ///
 /// 越界的**有限数** clamp 进范围而非拒绝：拒绝会静默回退默认值、丢掉用户 / 磁盘意图；
 /// NaN / Infinity / 非数值仍整体丢弃（类型错误没有可挽救的意图）。
@@ -227,7 +227,7 @@ pub const SETTING_NUM_RANGES: &[(&str, f64, f64, bool)] = &[
     ("backupQuotaGb", 0.0, 200.0, false),
 ];
 
-/// enum 键的合法值表（TS `SETTING_ENUM_VALUES`）。
+/// enum 键的合法值表。
 #[must_use]
 pub fn setting_enum_values(key: &str) -> Option<&'static [&'static str]> {
     Some(match key {
@@ -264,7 +264,7 @@ pub fn str_whitelist(key: &str) -> Option<&'static [&'static str]> {
     })
 }
 
-/// JSON 文本键的体积上限（TS `SETTING_JSON_MAX_BYTES`）。
+/// JSON 文本键的体积上限。
 pub fn setting_json_max_bytes(key: &str) -> usize {
     match key {
         "skinAdvancedJson" => hm_contract::skin::MAX_SKIN_JSON_BYTES,
@@ -279,7 +279,7 @@ fn finite_num(v: Option<&Value>) -> Option<f64> {
     (n.is_finite() && n.abs() <= MAX_SETTING_NUM).then_some(n)
 }
 
-/// 像素位置（`OverlayPixelPos`）的净化：`x` / `y` 须是有限数，且带合法的 `anchor`（WP-3A · D-7，锚边 + 比例），
+/// 像素位置（`OverlayPixelPos`）的净化：`x` / `y` 须是有限数，且带合法的 `anchor`（锚边 + 比例），
 /// 或两轴都是 −1 的哨兵（用缺省落位）；不满足的整项非法。
 fn sanitize_pixel_pos(value: &Value) -> Option<Value> {
     let x = finite_num(value.get("x"))?;
@@ -314,7 +314,7 @@ pub fn sanitize_overlay_anchor(value: &Value) -> Option<Value> {
     }))
 }
 
-/// 数值设置净化（TS `clampSettingNum`）。
+/// 数值设置净化。
 #[must_use]
 pub fn clamp_setting_num(key: &str, value: &Value) -> Option<f64> {
     let n = value.as_f64()?;
@@ -339,7 +339,7 @@ fn setting_num_value(n: f64) -> Value {
     Value::from(n)
 }
 
-/// 比例位置（TS `sanitizeRatioPos`）：0≤x,y≤1，或整体哨兵 (-1,-1)；其余拒收。
+/// 比例位置：0≤x,y≤1，或整体哨兵 (-1,-1)；其余拒收。
 #[must_use]
 pub fn sanitize_ratio_pos(value: &Value) -> Option<Value> {
     let x = finite_num(value.get("x"))?;
@@ -364,7 +364,7 @@ pub fn sanitize_ratio_pos(value: &Value) -> Option<Value> {
 /// [`hm_contract::settings_guard`]，设置页即时校验调同一份。
 pub use hm_contract::settings_guard::hs_path_shape_valid;
 
-/// 安装目录净化（TS `sanitizeHsPath`）：形状校验 + `path.win32.normalize`。
+/// 安装目录净化：形状校验 + `path.win32.normalize`。
 ///
 /// `normalize` 自己实现（Rust 的 `Path` 在 Linux 上不认 `\`）：折叠重复分隔符、
 /// 解析 `.` 与 `..`、统一成 `\`，与 node 的 win32 语义一致。
@@ -428,7 +428,7 @@ fn sanitize_setting_enum(key: &str, value: &Value) -> Option<Value> {
         .map(|v| Value::from(*v))
 }
 
-/// 随包只读图片：`asset:<file>`（TS `SETTING_ASSET_RE`）。
+/// 随包只读图片：`asset:<file>`。
 fn is_skin_asset(s: &str) -> bool {
     let Some(name) = s.strip_prefix("asset:") else {
         return false;
@@ -455,7 +455,7 @@ fn is_skin_asset(s: &str) -> bool {
     )
 }
 
-/// 图片路径（TS `sanitizeSkinImagePath`）：`asset:` / userData 下 `skins` 的 `file://` / 空串。
+/// 图片路径：`asset:` / userData 下 `skins` 的 `file://` / 空串。
 fn sanitize_skin_image_path(value: &Value) -> Option<Value> {
     let s = value.as_str()?;
     if s.len() > MAX_SETTING_STR_LEN || s.contains('\0') {
@@ -475,9 +475,9 @@ fn sanitize_skin_image_path(value: &Value) -> Option<Value> {
         .then(|| Value::from(trimmed))
 }
 
-/// JSON 文本键（TS `sanitizeSettingJson`）：必须可解析且顶层是对象，受体积上限约束。
+/// JSON 文本键：必须可解析且顶层是对象，受体积上限约束。
 ///
-/// 上限按 **UTF-8 字节**计（IR-G1c-09；渲染层 `shared/settingsMeta.ts:snapshotFitsLimit` 同口径）。
+/// 上限按 **UTF-8 字节**计（渲染层 `shared/settingsMeta.ts:snapshotFitsLimit` 同口径）。
 /// 超限只丢这一个键、补丁其余照写；不静默丢弃——本 crate 不依赖 `tracing`，超限键由
 /// [`oversized_json_settings`] 列出，hm-app 的净化外壳据此记一条 `warn!`。
 fn sanitize_setting_json(key: &str, value: &Value) -> Option<Value> {
@@ -492,7 +492,7 @@ fn sanitize_setting_json(key: &str, value: &Value) -> Option<Value> {
 }
 
 /// 净化时会因超过体积上限（[`setting_json_max_bytes`]，按 UTF-8 字节）被丢弃的 JSON 文本键：
-/// `(键, 上限, 实际字节数)`（IR-G1c-09）。本 crate 不依赖 `tracing`，由 hm-app 的
+/// `(键, 上限, 实际字节数)`。本 crate 不依赖 `tracing`，由 hm-app 的
 /// `sanitize_settings_patch` / `sanitize_stored_settings` 外壳据此记 `warn!`。
 #[must_use]
 pub fn oversized_json_settings(raw: &Value) -> Vec<(&str, usize, usize)> {
@@ -540,7 +540,7 @@ pub fn sanitize_setting_id_list(value: &Value) -> Option<Value> {
 
 /// 计数器模式设置值的净化：缺省全 `auto`，逐 id 逐侧覆盖，未登记 id / 非法值忽略。
 ///
-/// IR2-B-02：规则只在 [`hm_core::counters::sanitize_counter_modes`] 一份（`counters` 金标对拍的就是它），
+/// 规则只在 [`hm_core::counters::sanitize_counter_modes`] 一份（`counters` 金标对拍的就是它），
 /// 这里只把它的结果序列化成设置值。原先本 crate 另抄了一份遍历 `default_counter_modes()` 序列化键的
 /// 实现，生产走这份、金标护那份，改哪一份另一份都照样绿。
 #[must_use]
@@ -549,7 +549,7 @@ pub fn counter_modes_setting_value(value: &Value) -> Option<Value> {
     Some(serde_json::to_value(modes).expect("计数器模式表的键是字符串、值是枚举"))
 }
 
-/// 设置补丁净化的核心（TS `sanitizeSettings`）。
+/// 设置补丁净化的核心。
 ///
 /// `drop_secret_placeholders = true` 即 IPC 路径：额外丢弃等于 [`SECRET_PLACEHOLDER`] 的密钥值
 /// （设置页回显值防覆盖），并拒绝渲染进程改写 `settingsVersion`。
@@ -573,7 +573,7 @@ fn sanitize_settings(raw: &Value, drop_secret_placeholders: bool) -> Map<String,
                 if key == "hsPath" {
                     sanitize_hs_path(value)
                 } else if key == "proxyUrl" {
-                    // E1-09：代理规则不带凭据（hm-data 丢掉 userinfo，认证代理回 407），
+                    // 代理规则不带凭据（hm-data 丢掉 userinfo，认证代理回 407），
                     // 写进来的账号密码既不生效又明文落盘——写入 / 读盘时一律剥掉
                     value
                         .as_str()
@@ -630,7 +630,7 @@ fn sanitize_settings(raw: &Value, drop_secret_placeholders: bool) -> Map<String,
                         "w": setting_num_value(w),
                         "h": setting_num_value(h),
                     });
-                    // 独立面板的物理左上角（IR2-J-05，混合 DPI 下重启复位到原屏）：两项都合法才留，
+                    // 独立面板的物理左上角（混合 DPI 下重启复位到原屏）：两项都合法才留，
                     // 按整像素存；缺了就是旧形状，读的一方按逻辑 x / y 走旧路径（R2 兼容）
                     if let (Some(px), Some(py)) =
                         (finite_num(value.get("px")), finite_num(value.get("py")))
@@ -671,19 +671,19 @@ fn sanitize_settings(raw: &Value, drop_secret_placeholders: bool) -> Map<String,
     out
 }
 
-/// IPC 层设置补丁净化（TS `sanitizeSettingsPatch`）。
+/// IPC 层设置补丁净化。
 #[must_use]
 pub fn sanitize_settings_patch(raw: &Value) -> Map<String, Value> {
     sanitize_settings(raw, true)
 }
 
-/// 磁盘设置加载的净化（TS `sanitizeStoredSettings`）。
+/// 磁盘设置加载的净化。
 #[must_use]
 pub fn sanitize_stored_settings(raw: &Value) -> Map<String, Value> {
     sanitize_settings(raw, false)
 }
 
-/// 广播给渲染进程的设置：密钥换成占位符，空密钥保持空串（TS `redactSettings`）。
+/// 广播给渲染进程的设置：密钥换成占位符，空密钥保持空串。
 #[must_use]
 pub fn redact_settings(mut s: Value) -> Value {
     for key in SECRET_KEYS {
@@ -701,7 +701,7 @@ pub fn redact_settings(mut s: Value) -> Value {
 /// URL 里 userinfo 的字节范围（`user:pass@` 含 `@`）；没有则 `None`。
 /// 没写 scheme 时整串开头就是 authority（用户常直接填 `user:pass@host:port`）。
 ///
-/// 边界口径与日志脱敏共用 [`crate::text::url_userinfo_at`]（IR-D-18 / IR-D-18-r1）：记号到第一个
+/// 边界口径与日志脱敏共用 [`crate::text::url_userinfo_at`]：记号到第一个
 /// 空白为止，密码里含 `/`、`?`、`#`、`@` 时按它的三级判据延伸到真正的 userinfo 结尾——旧实现在第一个
 /// `/?#` 处截 authority，`http://bob:p#ss@proxy:8080` 的密码明文写进 settings.json、下发渲染层、带进诊断包。
 fn url_userinfo_span(url: &str) -> Option<(usize, usize)> {
@@ -712,7 +712,7 @@ fn url_userinfo_span(url: &str) -> Option<(usize, usize)> {
     crate::text::url_userinfo_at(url, start, limit).map(|at| (start, at + 1))
 }
 
-/// 剥掉 URL 里的账号密码（E1-09）：`http://user:pass@proxy:8080` → `http://proxy:8080`。
+/// 剥掉 URL 里的账号密码：`http://user:pass@proxy:8080` → `http://proxy:8080`。
 #[must_use]
 pub fn strip_url_userinfo(url: &str) -> String {
     match url_userinfo_span(url) {
@@ -721,7 +721,7 @@ pub fn strip_url_userinfo(url: &str) -> String {
     }
 }
 
-/// 账号密码打码（E1-09）：`ws://bob:pw@host` → `ws://***@host`；没有 userinfo 原样返回。
+/// 账号密码打码：`ws://bob:pw@host` → `ws://***@host`；没有 userinfo 原样返回。
 #[must_use]
 pub fn mask_url_userinfo(url: &str) -> String {
     match url_userinfo_span(url) {
@@ -730,7 +730,7 @@ pub fn mask_url_userinfo(url: &str) -> String {
     }
 }
 
-/// 诊断包里的设置（E1-09）：在 [`redact_settings`] 之上，对 `proxyUrl` / `obsUrl` 的 userinfo 打码。
+/// 诊断包里的设置：在 [`redact_settings`] 之上，对 `proxyUrl` / `obsUrl` 的 userinfo 打码。
 ///
 /// 广播给渲染层的那份**不能**打码：设置页会把收到的值原样写回，打了码就把真实地址写坏了。
 #[must_use]
@@ -839,7 +839,7 @@ pub const SETTINGS_HOTKEY_KEYS: [&str; 7] = [
     "hotkeyPanelArena",
     "hotkeyNextDeck",
 ];
-/// 网络组：代理两项 + 国服官网卡库兜底（WP-4F；同走 `ApplyProxy`，`Stores::apply_proxy` 一并同步开关）。
+/// 网络组：代理两项 + 国服官网卡库兜底（同走 `ApplyProxy`，`Stores::apply_proxy` 一并同步开关）。
 pub const SETTINGS_PROXY_SYNC_KEYS: [&str; 3] = ["proxyMode", "proxyUrl", "cnCardsFallback"];
 pub const SETTINGS_CLOUD_SYNC_KEYS: [&str; 6] = [
     "cloudStatsEnabled",
@@ -852,7 +852,7 @@ pub const SETTINGS_CLOUD_SYNC_KEYS: [&str; 6] = [
 
 /* ─────────────────────────────── 自启 ─────────────────────────────── */
 
-/// 登录项目标值（TS `autoLaunchLoginSettings`）。
+/// 登录项目标值。
 #[derive(Debug, Clone, PartialEq, Eq, Default)]
 pub struct LoginItemSettings {
     pub open_at_login: bool,
@@ -932,7 +932,7 @@ mod tests {
         assert!(setting_num_value(0.94).is_f64());
     }
 
-    /// IR2-J-05：独立面板几何的物理左上角（`px` / `py`）随逻辑四项一起留下（整像素）；只给一半、
+    /// 独立面板几何的物理左上角（`px` / `py`）随逻辑四项一起留下（整像素）；只给一半、
     /// 非数值时丢掉这两项、逻辑四项照留（旧形状 = 旧路径）；逻辑四项不全时整项作废（与旧口径同）。
     #[test]
     fn panel_bounds_keep_the_physical_anchor() {
@@ -996,7 +996,7 @@ mod tests {
         assert_eq!(edge["y"], serde_json::json!(1));
     }
 
-    /// WP-3A（D-7）：带合法 `anchor`（锚边 + 比例）的像素位置原样留下；两轴 −1 的哨兵照收。
+    /// 带合法 `anchor`（锚边 + 比例）的像素位置原样留下；两轴 −1 的哨兵照收。
     #[test]
     fn pixel_pos_keeps_a_valid_anchor_or_the_sentinel() {
         let clean = super::sanitize_settings_patch(&serde_json::json!({
@@ -1027,7 +1027,7 @@ mod tests {
         }
     }
 
-    /// E-Q6：没有合法锚点的像素位置（D-7 之前只存像素、锚点越界 / 未知锚边 / 形状不对、单轴哨兵）整项非法——
+    /// 没有合法锚点的像素位置（D-7 之前只存像素、锚点越界 / 未知锚边 / 形状不对、单轴哨兵）整项非法——
     /// 读盘时丢掉该键、回落出厂哨兵（落位用缺省），IPC 写入时不落。
     #[test]
     fn pixel_pos_without_a_valid_anchor_falls_back_to_the_sentinel() {
@@ -1546,7 +1546,7 @@ mod tests {
         assert!(patch(json!({ "settingsVersion": CURRENT_SETTINGS_VERSION })).is_empty());
     }
 
-    /// E1-09：代理地址里的账号密码不生效（hm-data 的代理规则会丢掉 userinfo，认证代理回 407），
+    /// 代理地址里的账号密码不生效（hm-data 的代理规则会丢掉 userinfo，认证代理回 407），
     /// 却明文落盘。写入与读盘都剥掉 userinfo；设置页提示「不支持带账号的代理」。
     #[test]
     fn proxy_url_userinfo_is_stripped_on_write_and_load() {
@@ -1566,7 +1566,7 @@ mod tests {
         assert_eq!(stored["proxyUrl"], json!("https://p.lan:3128"));
     }
 
-    /// IR-D-18：明文密码里含 `#`、`?`、`/` 时，写入剥离与诊断包打码同样生效。旧实现按第一个
+    /// 明文密码里含 `#`、`?`、`/` 时，写入剥离与诊断包打码同样生效。旧实现按第一个
     /// `/?#` 截 authority、找不到 `@`，三种输入都原样通过（密码明文落盘、下发、带进诊断包）。
     #[test]
     fn url_userinfo_with_delimiters_in_password_is_stripped_and_masked() {
@@ -1591,7 +1591,7 @@ mod tests {
         }
     }
 
-    /// IR-D-18-r1：r5 两级判据漏掉的三种形态（纯数字密码、`@` 在 `/?#` 之前、只有 / 空用户名），
+    /// r5 两级判据漏掉的三种形态（纯数字密码、`@` 在 `/?#` 之前、只有 / 空用户名），
     /// 写入剥离、`patch()` 落盘值与诊断包打码同样生效；E1-09 的保留用例不变。
     #[test]
     fn url_userinfo_forms_missed_by_the_two_level_rule_are_stripped_and_masked() {
@@ -1635,7 +1635,7 @@ mod tests {
         }
     }
 
-    /// IR-G1c-09：JSON 文本键的上限按 UTF-8 字节计（渲染层 `snapshotFitsLimit` 同口径）。
+    /// JSON 文本键的上限按 UTF-8 字节计（渲染层 `snapshotFitsLimit` 同口径）。
     /// `'中'.repeat(6000)` 的快照 UTF-16 只有 6008 个码元、UTF-8 却有 18008 字节：超限，丢这一个键。
     #[test]
     fn json_setting_limit_counts_utf8_bytes() {
@@ -1676,7 +1676,7 @@ mod tests {
         assert_eq!(out["showGrave"], json!(false));
     }
 
-    /// E1-09：诊断包里的设置对 `proxyUrl` / `obsUrl` 的 userinfo 打码。
+    /// 诊断包里的设置对 `proxyUrl` / `obsUrl` 的 userinfo 打码。
     /// 广播给渲染层的那份（[`redact_settings`]）不动：设置页会把收到的值原样写回。
     #[test]
     fn diagnostic_settings_mask_url_userinfo() {
@@ -1711,7 +1711,7 @@ mod tests {
         assert_eq!(restricted.as_object().expect("对象").len(), 1);
     }
 
-    /// WP-4C（F1-05）：置顶三键悬浮层可写（在随从池里点），其它集成键照旧挡住。
+    /// 置顶三键悬浮层可写（在随从池里点），其它集成键照旧挡住。
     #[test]
     fn overlay_role_can_write_bg_pin_keys() {
         let restricted = restrict_settings_patch_to_overlay_keys(&json!({
@@ -1720,7 +1720,7 @@ mod tests {
         assert_eq!(restricted.as_object().expect("对象").len(), 2);
     }
 
-    /// WP-4C（F1-05）：置顶列表只收 id 形状的字符串，去重保序，封顶 64；不是数组整键丢弃。
+    /// 置顶列表只收 id 形状的字符串，去重保序，封顶 64；不是数组整键丢弃。
     #[test]
     fn bg_pin_lists_are_sanitized() {
         let long = "x".repeat(65);
@@ -1795,7 +1795,7 @@ mod tests {
         assert_eq!(portable.path.as_deref(), Some("C:\\HM\\hearthmate.exe"));
     }
 
-    /// IR-G1c-09：超限只丢这一个键，清单交 hm-app 记 warn!；非 JSON 类键再长也不进清单。
+    /// 超限只丢这一个键，清单交 hm-app 记 warn!；非 JSON 类键再长也不进清单。
     #[test]
     fn oversized_json_settings_lists_only_dropped_json_keys() {
         let big = "x".repeat(16 * 1024 + 1);

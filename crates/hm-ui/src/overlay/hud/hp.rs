@@ -62,7 +62,7 @@ fn mana_line(current: Option<i64>, max: Option<i64>) -> Option<String> {
     }
 }
 
-/// 胶囊组（TS `fillHud` 的 pills 段）。DOM 次序即让位次序：牌库排在手牌前面（NEW-overlay-02）。
+/// 胶囊组（TS `fillHud` 的 pills 段）。DOM 次序即让位次序：牌库排在手牌前面。
 fn build_pills(tr: Tr, i: &HpInput) -> Vec<Pill> {
     let mut out = Vec::new();
     if let Some(hp) = i.hp {
@@ -230,7 +230,7 @@ fn pill_view(p: Pill) -> impl IntoView {
 pub(crate) fn HeroHpPills(side: Side) -> impl IntoView {
     let ctx = use_overlay();
     let tr = ctx.tr;
-    // r15-ovl-perf-s4：胶囊的输入是生命、资源与关键词（`HpInput`），先按值记忆——`game` / `counters` / `opp` / `secrets`
+    // 胶囊的输入是生命、资源与关键词（`HpInput`），先按值记忆——`game` / `counters` / `opp` / `secrets`
     // 回放里几乎每帧都在变，但这些数没变时不重拼胶囊（改前每次都 `build_pills` 拼文案 / 键值表再整份比较）
     let input = Memo::new(move |_| -> Option<HpInput> {
         let input: Option<HpInput> = ctx.frame.game.with(|g| {

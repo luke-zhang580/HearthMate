@@ -1,17 +1,17 @@
-//! 组卡器规则（M-05，WASM 重写批 2；台账 `ir2/raw/C.md` §1.1 M-05 行）：**纯规则、无 IO**。
+//! 组卡器规则：**纯规则、无 IO**。
 //!
 //! 原在渲染层三处：`src/shared/deckBuilder.ts`（合法性七问题、份数上限、40 张硬上限、标准过期提示判定）、
 //! `src/shared/curve.ts`（法力曲线分桶）、`src/renderer/src/appBuilder.ts`（职业表 `BUILDER_CLASSES`、
 //! 加一张 / 减一张 / 载入卡组码的草稿变换、编码前拦截的提示选择）。
 //!
 //! 放在 `hm-contract` 而不是 `hm-core`：`hm-ui`（Leptos → wasm32）只依赖本 crate，`hm-core` 带 ICU /
-//! regex 进不了 wasm（C.md §4.3）。宿主侧直接调同一份：`hm-app` 的
+//! regex 进不了 wasm。宿主侧直接调同一份：`hm-app` 的
 //! `encode-deck` / `search-cards` / `hero-dbf-for-class` 入参校验，`hm-data` 卡组分析的曲线分桶。
 //!
 //! 约束与本 crate 其余模块相同：不做 IO、不读时钟、不查卡库，本模块连 serde 都不用。卡的稀有度 / 费用 /
 //! 职业 / dbfId 由调用方从契约回包（[`SearchCardRow`](crate::ipc::SearchCardRow) / [`DecodedDeckCard`](crate::ipc::DecodedDeckCard)）或 VM 里取来传入。
 //!
-//! # 卡名排序不在这里定口径（IR2-A-12 / IR2-C-04）
+//! # 卡名排序不在这里定口径
 //!
 //! 草稿行序是「费用 → 卡名」，卡名口径是 ICU `zh-Hans-CN` 默认整理（汉字按拼音、汉字先于拉丁字母），
 //! 与宿主 `hm_core::collate::compare_card_name` 相同。ICU 数据不进 wasm，所以 [`sort_draft`](crate::deck_rules::sort_draft) /
@@ -22,32 +22,6 @@
 //!
 //! 后者与 TS `compareBuilderDraftCards` 同一口径。`collate.rs` 头注释写明 ICU4X 与 JS ICU 在 24796 个
 //! 快照卡名上逐字一致。
-//!
-//! # TS → Rust
-//!
-//! | TS | Rust |
-//! | --- | --- |
-//! | `DECK_STANDARD_SIZE` / `DECK_MAX_SIZE` | [`DECK_STANDARD_SIZE`](crate::deck_rules::DECK_STANDARD_SIZE) / [`DECK_MAX_SIZE`](crate::deck_rules::DECK_MAX_SIZE) |
-//! | 私有 `ENCODE_MAX_KINDS` / `ENCODE_MAX_COPIES`（= `parseEncodeDeck` 的 120 / 40） | [`ENCODE_MAX_KINDS`](crate::deck_rules::ENCODE_MAX_KINDS) / [`ENCODE_MAX_COPIES`](crate::deck_rules::ENCODE_MAX_COPIES) |
-//! | `BuilderDraftProblem` | [`DraftProblem`](crate::deck_rules::DraftProblem) |
-//! | `builderDraftProblems` | [`draft_problems`](crate::deck_rules::draft_problems) |
-//! | `builderCanEncode` / `builderIsLegalDeck` | [`can_encode`](crate::deck_rules::can_encode) / [`is_legal_deck`](crate::deck_rules::is_legal_deck) |
-//! | `builderTotal` | [`draft_total`](crate::deck_rules::draft_total) |
-//! | `builderMaxCopies` | [`max_copies`](crate::deck_rules::max_copies) |
-//! | `builderCapFor` | [`cap_for`](crate::deck_rules::cap_for) |
-//! | `builderCanAdd` | [`can_add`](crate::deck_rules::can_add)，结论 [`AddVerdict`](crate::deck_rules::AddVerdict) |
-//! | `builderEncodeProblem` | [`encode_problem`](crate::deck_rules::encode_problem)，结论 [`EncodeProblem`](crate::deck_rules::EncodeProblem) |
-//! | `compareBuilderDraftCards` | [`compare_draft_cards`](crate::deck_rules::compare_draft_cards) / [`sort_draft`](crate::deck_rules::sort_draft)（卡名比较器注入） |
-//! | `BUILDER_FORMAT_WILD` / `BUILDER_FORMAT_STANDARD` | [`BUILDER_FORMAT_WILD`](crate::deck_rules::BUILDER_FORMAT_WILD) / [`BUILDER_FORMAT_STANDARD`](crate::deck_rules::BUILDER_FORMAT_STANDARD) |
-//! | `builderStandardSetsStaleVisible` | [`standard_sets_stale_visible`](crate::deck_rules::standard_sets_stale_visible) |
-//! | `appBuilder` 的 `BUILDER_CLASSES` 与 `.includes` | [`BUILDER_CLASSES`](crate::deck_rules::BUILDER_CLASSES) / [`is_builder_class`](crate::deck_rules::is_builder_class) |
-//! | `curve.ts` 的 `manaCurveBucket` / `picksToCurve` | [`mana_curve_bucket`](crate::deck_rules::mana_curve_bucket) / [`draft_curve`](crate::deck_rules::draft_curve) |
-//! | `appBuilder` 的 `BuilderCard` | [`DraftCard`](crate::deck_rules::DraftCard) |
-//! | 搜索结果行点击 | [`DraftCard::from_search_row`](crate::deck_rules::DraftCard::from_search_row) + [`add_one`](crate::deck_rules::add_one) |
-//! | 草稿行「−」 | [`remove_one`](crate::deck_rules::remove_one) |
-//! | `loadBuilderCode` 的建行与排序 | [`DraftCard::from_decoded`](crate::deck_rules::DraftCard::from_decoded) / [`draft_from_decoded`](crate::deck_rules::draft_from_decoded) |
-//! | `runBuilderSearch` 的起查门槛 | [`search_query_ready`](crate::deck_rules::search_query_ready) |
-//! | `encode()` 的拦截提示 | [`encode_gate`](crate::deck_rules::encode_gate)，结论 [`EncodeGate`](crate::deck_rules::EncodeGate) |
 
 use core::cmp::Ordering;
 
@@ -60,7 +34,7 @@ pub use sideboards::*;
 /// 标准卡组 30 张：`n / cap` 文案在总量 ≤30 时的分母，也是「未完成」判定的门槛。
 pub const DECK_STANDARD_SIZE: i64 = 30;
 
-/// 雷纳索尔 40 张卡组：组卡器总量硬上限（R-11）。
+/// 雷纳索尔 40 张卡组：组卡器总量硬上限。
 pub const DECK_MAX_SIZE: i64 = 40;
 
 /// 卡组码卡种上限：`encode-deck` 入参校验与组卡器编码前预检同口径（TS `parseEncodeDeck` 的 120）。
@@ -105,7 +79,7 @@ pub fn is_builder_class(klass: &str) -> bool {
     BUILDER_CLASSES.contains(&klass)
 }
 
-/// 草稿里的一种牌（TS `appBuilder` 的 `BuilderCard`）。
+/// 草稿里的一种牌。
 ///
 /// 规则函数只读 `dbf_id` / `count` / `card_class` / `classes`（份数上限另按调用方给的稀有度），其余字段供渲染与排序。
 #[derive(Debug, Clone, PartialEq, Eq, Default)]
@@ -117,7 +91,7 @@ pub struct DraftCard {
     pub deck_eligible: Option<bool>,
     /// cardId；卡库缺这张时是 dbfId 的十进制串
     pub card_id: String,
-    /// 卡名；卡库缺这张时是 `#dbfId`（与 Rust 卡组 VM 同口径，NEW-core-data-04）
+    /// 卡名；卡库缺这张时是 `#dbfId`（与 Rust 卡组 VM 同口径）
     pub name: String,
     /// 费用（Zilliax 一类由宿主按模块费用之和给出）
     pub cost: i64,
@@ -129,7 +103,7 @@ pub struct DraftCard {
     pub card_class: Option<String>,
     /// 稀有度（卡库原值 `LEGENDARY` / `EPIC` / …）；卡库查不到时缺省
     pub rarity: Option<String>,
-    /// 多职业牌的全部职业（卡库 `classes`，NEW-w2-deck-matches-01）：非空时职业冲突按它判（任一职业命中即
+    /// 多职业牌的全部职业（卡库 `classes`）：非空时职业冲突按它判（任一职业命中即
     /// 不冲突，与搜卡按 `classes` 命中同口径），缺省或空时按 `card_class`
     pub classes: Option<Vec<String>>,
     /// 依据宿主现有标准卡池判断；卡池过期或卡牌信息不足时缺省。
@@ -279,7 +253,7 @@ impl From<EncodeProblem> for DraftProblem {
     }
 }
 
-/// 再加一张的结论（TS `BuilderAddVerdict`）。
+/// 再加一张的结论。
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
 pub enum AddVerdict {
     /// 可以加
@@ -375,7 +349,7 @@ pub fn draft_runes(cards: &[DraftCard]) -> DeckRunes {
     runes
 }
 
-/// 再加一张 `dbf_id` 能否放进草稿（TS `builderCanAdd`）。
+/// 再加一张 `dbf_id` 能否放进草稿。
 ///
 /// 总量满 → `Full`；草稿里全部同 dbfId 行的合计已达 `max_copies(rarity)` → `Copies`。
 /// `rarity` 取候选牌（搜索结果行）的稀有度。
@@ -396,7 +370,7 @@ pub fn can_add(cards: &[DraftCard], dbf_id: i64, rarity: Option<&str>) -> AddVer
     }
 }
 
-/// 编码前本地预检（TS `builderEncodeProblem`）：与 `encode-deck` 入参校验的拒绝条件一致，另加总量上限，
+/// 编码前本地预检：与 `encode-deck` 入参校验的拒绝条件一致，另加总量上限，
 /// 避免生成非法卡组码。检查顺序：空 → 卡种 → 逐张份数 / dbfId → 总量。
 #[must_use]
 pub fn encode_problem(cards: &[DraftCard]) -> Option<EncodeProblem> {
@@ -418,9 +392,9 @@ pub fn encode_problem(cards: &[DraftCard]) -> Option<EncodeProblem> {
     None
 }
 
-/// 有没有非中立牌不属于所选职业（TS 私有 `builderCardClassConflict`）。没选职业时不算冲突。
+/// 有没有非中立牌不属于所选职业。没选职业时不算冲突。
 ///
-/// NEW-w2-deck-matches-01：牌的职业集合 = 非空的 `classes`（多职业牌），否则 `card_class`（与宿主搜卡
+/// 牌的职业集合 = 非空的 `classes`（多职业牌），否则 `card_class`（与宿主搜卡
 /// `search_collectible` 的职业命中同口径——双职业牌按 `classes` 搜得到，此前却按单值 `cardClass` 判冲突，
 /// 卡库快照里 116 张可收藏双职业牌受影响）。集合里任一职业等于所选职业或中立即不冲突；集合为空（卡库查不到 /
 /// 职业为空串）也不冲突。比较不分大小写。
@@ -457,7 +431,7 @@ fn card_class_conflicts(card: &DraftCard, want: &str) -> bool {
         })
 }
 
-/// 草稿的全部问题（TS `builderDraftProblems`）：编码成功 ≠ 合法卡组，两者分开判。
+/// 草稿的全部问题：编码成功 ≠ 合法卡组，两者分开判。
 ///
 /// 顺序固定：`NoClass`（职业去空白后为空）→ 编码预检的那一条（[`encode_problem`]）→ `ClassConflict` →
 /// `Incomplete`（不满足当前 30/40 张要求）→ 副本问题 → 符文/可收藏限制 → 尚未检查的规则。
@@ -525,7 +499,7 @@ pub fn draft_problems_for_format(
     problems
 }
 
-/// 能不能编码（TS `builderCanEncode`）：没有任何挡编码的问题。
+/// 能不能编码：没有任何挡编码的问题。
 #[must_use]
 pub fn can_encode(problems: &[DraftProblem]) -> bool {
     !problems.iter().any(|p| p.blocks_encoding())
@@ -647,14 +621,14 @@ pub fn draft_from_decoded(
     draft
 }
 
-/// 搜索起查门槛（TS `runBuilderSearch`）：去空白后的关键词至少 2 个 UTF-16 码元，或已选职业。
+/// 搜索起查门槛：去空白后的关键词至少 2 个 UTF-16 码元，或已选职业。
 /// 不满足时清空结果区、不发 `search-cards`。
 #[must_use]
 pub fn search_query_ready(query: &str, card_class: &str) -> bool {
     query.trim().encode_utf16().count() >= 2 || !card_class.is_empty()
 }
 
-/// 「标准过滤表可能过期」提示是否显示（X-07，TS `builderStandardSetsStaleVisible`）。
+/// 「标准过滤表可能过期」提示是否显示。
 ///
 /// 只在格式为标准且卡牌库赛季哨兵降级（`AppState.hs.cardSetsDegraded` 为 `true`）时显示；狂野下全部可见，
 /// 无需提示。
@@ -663,7 +637,7 @@ pub fn standard_sets_stale_visible(format: i64, card_sets_degraded: Option<bool>
     format == BUILDER_FORMAT_STANDARD && card_sets_degraded == Some(true)
 }
 
-/// 法力曲线分桶（TS `curve.ts` 的 `manaCurveBucket`）：0–6 各一桶，7+ 进索引 7；非法或负费按 0。
+/// 法力曲线分桶：0–6 各一桶，7+ 进索引 7；非法或负费按 0。
 ///
 /// 宿主卡组分析与竞技场已选牌曲线（`hm_data::cards::analysis`）用的也是这一份。
 #[must_use]
@@ -855,7 +829,7 @@ mod tests {
         );
     }
 
-    /// NEW-w2-deck-matches-01：双职业牌（卡库 `classes`）任一职业命中即不冲突——此前只看单值 `cardClass`，
+    /// 双职业牌（卡库 `classes`）任一职业命中即不冲突——此前只看单值 `cardClass`，
     /// 选死亡骑士搜到的 Mismatched Fossils（HUNTER / [DEATHKNIGHT, HUNTER]）一加进草稿就报职业冲突，编码后给
     /// `builder.encodedDraft` 而不是 `builder.encoded`。多职业列表为空时按单值职业；比较不分大小写。
     #[test]
@@ -1150,7 +1124,7 @@ mod tests {
         assert_eq!(missing.card_class, None);
     }
 
-    /// 搜索结果行 → 草稿：没有 dbfId 的行跳过；加牌合并同 dbfId、追加不重排、带上稀有度（IR2-E-19）。
+    /// 搜索结果行 → 草稿：没有 dbfId 的行跳过；加牌合并同 dbfId、追加不重排、带上稀有度。
     #[test]
     fn add_and_remove_follow_the_builder_flow() {
         let row = |dbf: Option<i64>, rarity: Option<&str>| SearchCardRow {

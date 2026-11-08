@@ -16,7 +16,7 @@ use hm_core::tracker::{hand_age_rounds, Tracker};
 
 /* ───────────────────────────── 夹具 ───────────────────────────── */
 
-/// 最小卡库（共用替身，C3-14）：按 id 建表，别名只做 `CORE_`/`VAN_` 回退，职业按别名取。
+/// 最小卡库（共用替身）：按 id 建表，别名只做 `CORE_`/`VAN_` 回退，职业按别名取。
 fn tiny_db(cards: Vec<CardData>) -> MapCardsDb {
     MapCardsDb {
         alias_lookup: true,

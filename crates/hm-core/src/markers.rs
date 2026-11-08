@@ -1,20 +1,9 @@
-//! 卡牌机制标记与「可能牌池」整理
-//!（TS: `src/shared/cardMarkers.ts` + `archive/electron-ts:src/main/cardMarkers.ts`）。
-//!
-//! | TS | Rust |
-//! | --- | --- |
-//! | `TRACKED_MECHANICS` / `TrackedMechanic` | [`crate::types::TRACKED_MECHANICS`] / [`crate::types::TrackedMechanic`]（`as_str` 随类型在 `hm-contract`） |
-//! | `MARKER_I18N` / `isTrackedMechanic` / `showPossibleCount` | 只在渲染层（`shared/cardMarkers.ts`），不在 Rust 侧重复 |
-//! | `mechanicMarkers` | [`crate::markers::mechanic_markers`] |
-//! | `mechanicMarkersFromPool` | [`crate::markers::mechanic_markers_from_pool`] |
-//! | `clipPossibleCards` | [`crate::markers::dedup_possible_cards`]（不截断：候选全部列出，MARK-1） |
-//! | `possiblePoolWorthShowing` | [`crate::markers::possible_pool_worth_showing`] |
-//! | `handBuffVMs`（`hs/handPools.ts:124`） | [`crate::markers::hand_buff_vms`] |
+//! 卡牌机制标记与「可能牌池」整理。
 //!
 //! `clipPossibleCards` / `handBuffVMs` 在 TS 里用 `compareCardName`（ICU `zh-Hans-CN`
 //! 拼音定序）排序。本模块一律**由调用方传入卡名比较器**（`name_cmp`），
 //! 卡名序在 hm-core 内部由 [`crate::collate::compare_card_name`] 提供，hm-app 侧同。
-//! cardId 的次级定序一律码点序（TS `compareKey`），直接写在函数里。
+//! cardId 的次级定序一律码点序，直接写在函数里。
 
 use std::cmp::Ordering;
 
@@ -108,7 +97,7 @@ pub fn mechanic_markers_from_pool<S: AsRef<str>>(
         .collect()
 }
 
-/// [`dedup_possible_cards`] 的输出行（TS `PossibleCardLite`）。
+/// [`dedup_possible_cards`] 的输出行。
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct PossibleCardLite {
     pub card_id: String,
@@ -143,7 +132,7 @@ fn card_id_rank(id: &str) -> u8 {
 /// 按卡名去重、按「费用 → 卡名 → cardId」排序；不截断，界面拿到的就是全部候选。
 ///
 /// `name_cmp` 是卡名定序器（TS 的 `compareCardName`，ICU `zh-Hans-CN`）；
-/// cardId 一律按码点序（TS 的 `compareKey`）。
+/// cardId 一律按码点序。
 pub fn dedup_possible_cards(
     cards: &[PossibleCardInput],
     name_cmp: impl Fn(&str, &str) -> Ordering,
@@ -200,7 +189,7 @@ pub fn possible_pool_worth_showing(pool: &[PossibleCardLite], known_card_id: Opt
 /// 一张牌上最多展示的增益来源数（TS `handBuffVMs` 的 `slice(0, 8)`）。
 pub const HAND_BUFF_MAX: usize = 8;
 
-/// 手牌增益来源行（TS `hs/handPools.ts:124 handBuffVMs`）。
+/// 手牌增益来源行。
 ///
 /// 入参是「附魔实体 id → 来源 cardId」的保序表（`cs.oppHandBuffs` 的一项）；
 /// 空表 / 全空 id 时返回空表。排序口径：卡名（`name_cmp`）→ cardId（码点序），截 8 条。
@@ -296,7 +285,7 @@ mod tests {
         );
     }
 
-    /// MARK-1：超过旧上限 16 种的候选全部下发（去重、排序照旧），不再只留最便宜的 16 张。
+    /// 超过旧上限 16 种的候选全部下发（去重、排序照旧），不再只留最便宜的 16 张。
     #[test]
     fn dedup_keeps_every_candidate_past_sixteen() {
         let cards: Vec<PossibleCardInput> = (0..40_i64)

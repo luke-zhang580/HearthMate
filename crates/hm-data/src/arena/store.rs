@@ -1,4 +1,4 @@
-//! 竞技场轮次存储（TS：`archive/electron-ts:src/main/arenaStore.ts` 的 `ArenaStore`）。
+//! 竞技场轮次存储。
 //!
 //! # 文件格式（`arena.json`）
 //!
@@ -12,7 +12,7 @@
 //! 写出用 `JSON.stringify({runs}, null, 1)`。读只认带 `runs` 数组的对象根，别的根形状
 //! 一律按根级损坏处理（改名 `.corrupt-<ts>` 让位并记 issue，留底失败拒写）。
 //!
-//! 同目录另有本机「传说 → 组卡」表 `arena-packages.json`（WP-4D，[`super::packages`]）：
+//! 同目录另有本机「传说 → 组卡」表 `arena-packages.json`（[`super::packages`]）：
 //! 由本存储持有、共用这把锁与写盘防抖，但**单独成文件**，`arena.json` 的格式不动。
 //!
 //! # 轮次状态机
@@ -47,21 +47,6 @@
 //! [`ArenaStoreOptions::persist_debounce_ms`] 为 0 时与 TS 一样**立即写**；
 //! 非 0 时只置脏标志，由 hm-app 在 Tauri 的事件循环里择机调用 [`ArenaStore::flush`]。
 //! 语义（写什么、什么时候拒写）完全一致，只是「谁来掐表」换了人。
-//!
-//! # TS → Rust 对应表
-//!
-//! | TS | Rust |
-//! | --- | --- |
-//! | `new ArenaStore(file, opts)` | [`ArenaStore::open`] |
-//! | `list` / `current` / `issues` | [`ArenaStore::list`] / [`ArenaStore::current`] / [`ArenaStore::issues`] |
-//! | `beginRun` / `beginRedraft` / `markDone` | 同名 snake_case |
-//! | `setHero` / `addPick` | [`ArenaStore::set_hero`] / [`ArenaStore::add_pick`] |
-//! | `beginContains` / `addContains` / `finishContains` | 同名 snake_case |
-//! | `applyAuthoritativeCardIds` / `applyAuthoritativeSlots` | 同名 snake_case |
-//! | `noteQueuedArenaDeckCode` / `applyQueuedArenaDeck` / `flushPendingQueuedDecks` | 同名 snake_case |
-//! | `setRunMode` / `setCurrentMode` / `runForMatchTs` | 同名 snake_case |
-//! | `flush` / `dispose` | 同名 snake_case |
-//! | `setRarityOf` / `setPackageMembersOf` / `clampAllPicks` | 同名 snake_case |
 
 use std::path::{Path, PathBuf};
 use std::sync::Arc;
@@ -83,32 +68,32 @@ use crate::clock::Clock;
 use crate::fs::atomic::{parent_dir, read_text_file_with_retry, StaleTempOptions};
 use crate::fs::{cleanup_stale_temp_files, write_json_atomic, AtomicWriteOptions};
 
-/// 挂起中的开局码上限：轮次还没建起来时先攒着，超出丢最旧（TS `MAX_PENDING_QUEUED_CODES`）。
+/// 挂起中的开局码上限：轮次还没建起来时先攒着，超出丢最旧。
 const MAX_PENDING_QUEUED_CODES: usize = 16;
-/// 写盘防抖缺省（TS `DEFAULT_PERSIST_DEBOUNCE_MS`）。
+/// 写盘防抖缺省。
 pub const DEFAULT_PERSIST_DEBOUNCE_MS: u64 = 250;
 /// 单轮选牌上限（TS 里硬编码的 `run.picks.length >= 100`）。
 const MAX_PICKS_PER_RUN: usize = 100;
 
-/// 稀有度查询（TS `opts.rarityOf`）：卡库未就绪时可缺省。
+/// 稀有度查询：卡库未就绪时可缺省。
 ///
-/// 只影响「传说团队预览折叠」，与磁盘格式无关（竞技场不限张数，B3-15）。
+/// 只影响「传说团队预览折叠」，与磁盘格式无关（竞技场不限张数）。
 pub trait RarityLookup: std::fmt::Debug + Send + Sync {
     /// 卡的稀有度（`LEGENDARY` / `EPIC` / …）；查不到返回 `None`。
     fn rarity_of(&self, card_id: &str) -> Option<String>;
 }
 
-/// 面卡 → 礼包子卡（TS `setPackageMembersOf`）。
+/// 面卡 → 礼包子卡。
 pub trait PackageMembers: std::fmt::Debug + Send + Sync {
     /// 该面卡带的子卡 id 列表。
     fn members_of(&self, face_card_id: &str) -> Option<Vec<String>>;
 }
 
 /// [`ArenaStore::apply_authoritative_card_ids`] / [`ArenaStore::apply_authoritative_slots`]
-/// 的具名参数（TS 的 `opts` 对象，CR-26）。
+/// 的具名参数（TS 的 `opts` 对象）。
 ///
 /// **刻意不实现 `Default`**：TS 里 `clearRedrafting` / `replace` 缺省为真、`createRun` 缺省为假，
-/// 位置参数版本正是把「侧车写入不许结束重抽」这一项传反了（CR-26）。每个调用点都必须
+/// 位置参数版本正是把「侧车写入不许结束重抽」这一项传反了。每个调用点都必须
 /// 把四个开关逐一写明。
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub struct AuthoritativeDeckOpts<'a> {
@@ -119,7 +104,7 @@ pub struct AuthoritativeDeckOpts<'a> {
     /// 写入后结束重抽（清 `redrafting`）。**只有 Arena.log 的 `finish_contains` 可以传真**：
     /// 侧车 / 开局码是权威牌集来源，但不是「重抽结束」的信号。
     pub clear_redrafting: bool,
-    /// 没有进行中轮次时兜底新建。侧车每帧调用，必须传假（建幽灵轮会截胡后续 `add_pick`，A-01）。
+    /// 没有进行中轮次时兜底新建。侧车每帧调用，必须传假（建幽灵轮会截胡后续 `add_pick`）。
     pub create_run: bool,
     /// 整表替换（真）或按 [`merge_arena_snapshot_counts`] 合并（假，只给非重抽 contains 快照）。
     pub replace: bool,
@@ -155,12 +140,12 @@ struct ArenaFile<'a> {
     runs: &'a [ArenaRun],
 }
 
-/// 锁外落盘的一步（IR2-H-03，形状同 `QualityFlushStep`）：[`ArenaStore::begin_flush`] 的结论。
+/// 锁外落盘的一步（形状同 `QualityFlushStep`）：[`ArenaStore::begin_flush`] 的结论。
 #[derive(Debug)]
 pub enum ArenaFlushStep {
     /// 轮次没有未落盘的改动
     Clean,
-    /// 有脏数据却处于拒写模式（读失败 / 损坏档案没能留底，P2-15）
+    /// 有脏数据却处于拒写模式（读失败 / 损坏档案没能留底）
     Blocked,
     /// 待写：锁外 [`ArenaFlushJob::write`]，结论交回 [`ArenaStore::finish_flush`]
     Write(ArenaFlushJob),
@@ -211,10 +196,10 @@ fn clip(text: &str, max: usize) -> String {
     crate::matches::record::clip_utf16(text, max)
 }
 
-/// 固化胜负快照里单项计数的上限（IR2-I-05）：一轮竞技场最多十几局，远超它的只能是坏数据。
+/// 固化胜负快照里单项计数的上限：一轮竞技场最多十几局，远超它的只能是坏数据。
 const ARENA_TALLY_COUNT_MAX: i64 = 1000;
 
-/// `tally` 字段的清洗（IR2-I-05）：四项都是有限非负数才收（向下取整、夹到上限），否则整项丢弃
+/// `tally` 字段的清洗：四项都是有限非负数才收（向下取整、夹到上限），否则整项丢弃
 /// （退回现算）。有才写，缺省即 `None`。
 fn sanitize_arena_run_tally(raw: Option<&Value>) -> Option<ArenaRunTally> {
     let obj = raw?.as_object()?;
@@ -236,10 +221,10 @@ fn sanitize_arena_run_tally(raw: Option<&Value>) -> Option<ArenaRunTally> {
     (games > 0).then_some(tally)
 }
 
-/// 单轮备牌区条目上限（IR2-I-08）：四类主人各带 1–3 张，远超它的只能是坏数据。
+/// 单轮备牌区条目上限：四类主人各带 1–3 张，远超它的只能是坏数据。
 const ARENA_SIDEBOARD_ENTRIES_MAX: usize = 30;
 
-/// `sideboards` 字段的清洗（IR2-I-08）：`ownerCardId` / `cardId` 非空、`count` 为有限正数（夹到 1–30）
+/// `sideboards` 字段的清洗：`ownerCardId` / `cardId` 非空、`count` 为有限正数（夹到 1–30）
 /// 的条目才收，`mergeCopies` 只认 1–40；清完为空即 `None`。有才写，缺省即 `None`。
 fn sanitize_arena_sideboards(raw: Option<&Value>) -> Option<Vec<ArenaSideboardEntry>> {
     let rows = raw?.as_array()?;
@@ -270,7 +255,7 @@ fn sanitize_arena_sideboards(raw: Option<&Value>) -> Option<Vec<ArenaSideboardEn
     (!out.is_empty()).then_some(out)
 }
 
-/// 一条轮次记录的清洗（TS `sanitizeArenaRun`）。`None` = 整条丢弃。
+/// 一条轮次记录的清洗。`None` = 整条丢弃。
 ///
 /// `startTs` 恒写：缺失、`null` 或不是有限数都整条丢弃（走元素级损坏）。
 fn sanitize_arena_run(raw: &Value) -> Option<ArenaRun> {
@@ -408,19 +393,19 @@ pub struct ArenaStore {
     staging_ts: Option<i64>,
     /// Decks.log 开局码已解出、但对应 `draft:id` 轮次尚未出现。
     pending_queued_slots: IndexMap<String, Vec<ArenaDeckEntry>>,
-    /// 与 `pending_queued_slots` 同一条开局码解出的备牌区（IR2-I-08），随主牌区一起落到轮次上。
+    /// 与 `pending_queued_slots` 同一条开局码解出的备牌区，随主牌区一起落到轮次上。
     pending_queued_sideboards: IndexMap<String, Vec<ArenaSideboardEntry>>,
     /// 轮次尚未出现时挂起的开局码（规格 D3）：deckId → 卡组码。
     pending_queued_codes: IndexMap<String, String>,
-    /// 解码不完整（卡库未就绪 / 缺 dbf）而挂起的开局码：deckId → 卡组码（TS
-    /// `ctx.arenaQueueDeckCodes`，C2-03）；卡库就绪 / 刷新 / 切语言时重投。
+    /// 解码不完整（卡库未就绪 / 缺 dbf）而挂起的开局码：deckId → 卡组码；
+    /// 卡库就绪 / 刷新 / 切语言时重投。
     undecoded_queued_codes: IndexMap<String, String>,
     /// 已提交快照等待 mode 按日志顺序消费的 run；同一 run 的重复快照只排一次。
     mode_run_ids: Vec<String>,
     /// 相邻 `IN_REWARDS → NO_ACTIVE_DRAFT` 属于同一结束边沿，不能消费两个 run。
     last_mode_signal: Option<String>,
     dirty: bool,
-    /// 轮次内容修订号：每次标脏递增。锁外落盘写的是哪一版由它认（IR2-H-03：写盘期间又来的改动
+    /// 轮次内容修订号：每次标脏递增。锁外落盘写的是哪一版由它认（写盘期间又来的改动
     /// 不能被「写成功」一并清掉脏标记）
     rev: u64,
     load_failed: bool,
@@ -439,7 +424,7 @@ pub struct ArenaStore {
     legendary_browse: Vec<ArenaPick>,
     /// 冷启动追赶期（`catchup = true` 的事件）：登记读不到稀有度的轮次，卡库就绪后补折叠。
     catching_up: bool,
-    /// 已记过的选牌事件：run id → {(cardId, 日志时刻)}（B3-15，仅进程内）。
+    /// 已记过的选牌事件：run id → {(cardId, 日志时刻)}（仅进程内）。
     ///
     /// 同一条 `Client chooses` 在本进程里再读到一遍（会话日志里没有 `OnBegin` 可清空）只记一次；
     /// 张数上限删掉之后，防重复靠它而不是靠「最多 2 张」。
@@ -449,7 +434,7 @@ pub struct ArenaStore {
     draft_mode: Option<String>,
     /// 本进程最近一次内存读到的三选一评分；选秀中途短暂读空时回放，不落盘。
     live_offer: Option<ArenaOfferVM>,
-    /// 本机「传说 → 组卡」表（WP-4D，F1-06 c）：`arena-packages.json`，与 `arena.json` 分开落盘。
+    /// 本机「传说 → 组卡」表：`arena-packages.json`，与 `arena.json` 分开落盘。
     packages: ArenaPackageBook,
     id_seq: u64,
 }
@@ -547,7 +532,7 @@ impl ArenaStore {
         };
         let backed_up = self.adopt_sanitized_runs(candidates);
         if read.lossy && !backed_up {
-            // CR-31：含非法 UTF-8 → 有损读，原始字节复制留底；留底失败则本次拒写
+            // 含非法 UTF-8 → 有损读，原始字节复制留底；留底失败则本次拒写
             let backup = self.copy_corrupt();
             if backup.is_none() {
                 self.snapshot_unprotected = true;
@@ -564,7 +549,7 @@ impl ArenaStore {
         }
     }
 
-    /// 清洗后采纳（TS `adoptSanitizedRuns`）。
+    /// 清洗后采纳。
     ///
     /// **备份先行**：复制成功才允许用净化结果重写原文件；复制失败时磁盘上没有第二份副本，
     /// 本次启动一律拒写（规格 P2-15）——否则构造函数末尾的 `normalize_all_picks`
@@ -588,7 +573,7 @@ impl ArenaStore {
         match &backup {
             Some(_) => {
                 // 原文件仍在（原子写失败不破坏目标）；内存继续使用通过校验的项目，
-                // 下次启动会再做一遍同样的修复（C3-12：失败要留痕）
+                // 下次启动会再做一遍同样的修复（失败要留痕）
                 if let Err(error) = write_json_atomic(
                     &self.file,
                     &ArenaFile { runs: &self.runs },
@@ -626,8 +611,8 @@ impl ArenaStore {
 
     /// 部分记录损坏 / 有损读时先复制备份；原文件保留到净化后的原子写成功。
     ///
-    /// IR-C-05：走共用的 [`crate::fs::copy_corrupt`]——最新一份 `.corrupt-*` 与当前文件字节相同
-    /// 就复用（A3-05）。旧的私有实现每次启动都新复制一份、只留 5 份：`arena.json` 被 ANSI 编辑器
+    /// 走共用的 [`crate::fs::copy_corrupt`]——最新一份 `.corrupt-*` 与当前文件字节相同
+    /// 就复用。旧的私有实现每次启动都新复制一份、只留 5 份：`arena.json` 被 ANSI 编辑器
     /// 存过、之后不再打竞技场（文件不重写）时，连开 6 次就把更早那份内容不同的坏档备份修剪掉。
     fn copy_corrupt(&self) -> Option<PathBuf> {
         crate::fs::copy_corrupt(&self.file, &self.clock)
@@ -659,7 +644,7 @@ impl ArenaStore {
         self.issue_list.retain(|item| item.kind != kind);
     }
 
-    /// 本次启动以来的存档问题（TS `issues()`，规格 P2-16）；含「传说 → 组卡」表的（WP-4D）。
+    /// 本次启动以来的存档问题（TS `issues()`，规格 P2-16）；含「传说 → 组卡」表的。
     #[must_use]
     pub fn issues(&self) -> Vec<StoreIssue> {
         let mut out = self.issue_list.clone();
@@ -691,8 +676,8 @@ impl ArenaStore {
         self.draft_mode.as_deref()
     }
 
-    /// 写入 `SetDraftMode`（TS `setDraftMode`）：离开选秀态（DRAFTING / REDRAFTING 之外）时
-    /// 清掉直播三选一（B3-12：地下竞技场重抽期不清）。
+    /// 写入 `SetDraftMode`：离开选秀态（DRAFTING / REDRAFTING 之外）时
+    /// 清掉直播三选一（地下竞技场重抽期不清）。
     pub fn set_draft_mode(&mut self, mode: Option<&str>) {
         self.draft_mode = mode.filter(|m| !m.is_empty()).map(str::to_string);
         if !super::events::arena_offer_ui_drafting(mode) {
@@ -700,18 +685,18 @@ impl ArenaStore {
         }
     }
 
-    /// 本进程最近一次内存读到的三选一评分（TS `liveOffer`）。
+    /// 本进程最近一次内存读到的三选一评分。
     #[must_use]
     pub fn live_offer(&self) -> Option<&ArenaOfferVM> {
         self.live_offer.as_ref()
     }
 
-    /// 写入直播三选一（TS `setLiveOffer`）；不落盘。
+    /// 写入直播三选一；不落盘。
     pub fn set_live_offer(&mut self, offer: Option<ArenaOfferVM>) {
         self.live_offer = offer;
     }
 
-    /// 把一帧内存三选一 + 礼包子卡记进本机「传说 → 组卡」表（WP-4D，F1-06 c）。
+    /// 把一帧内存三选一 + 礼包子卡记进本机「传说 → 组卡」表。
     ///
     /// 返回表是否有变化；落盘跟随本存储的防抖（防抖 0 即写，否则等 [`ArenaStore::flush`]）。
     pub fn learn_packages(
@@ -729,7 +714,7 @@ impl ArenaStore {
         self.packages.index()
     }
 
-    /// 时间窗包含 `match_ts` 的轮次；早于首轮返回 `None`（TS `runForMatchTs`）。
+    /// 时间窗包含 `match_ts` 的轮次；早于首轮返回 `None`。
     #[must_use]
     pub fn run_for_match_ts(&self, match_ts: i64) -> Option<&ArenaRun> {
         let ordered = super::runs::sort_arena_runs_chronologically(&self.runs);
@@ -759,7 +744,7 @@ impl ArenaStore {
         format!("{:x}{:04x}", self.clock.now_ms(), self.id_seq)
     }
 
-    /// 新建 run 的内部原语；调用方负责处理旧 run 和持久化（TS `appendRun`）。
+    /// 新建 run 的内部原语；调用方负责处理旧 run 和持久化。
     fn append_run(&mut self, run_key: Option<&str>, start_ts: Option<i64>) -> String {
         let key = run_key.map(str::trim).filter(|k| !k.is_empty());
         let run = ArenaRun {
@@ -789,7 +774,7 @@ impl ArenaStore {
         self.runs.iter().rposition(|r| Self::has_run_key(r, key))
     }
 
-    /// 开始新一轮（TS `beginRun`）。
+    /// 开始新一轮。
     ///
     /// 传了稳定 `run_key` 则对已有轮次 upsert；不传保持旧 API 语义：
     /// 总是开始新轮并结束此前未完成轮次。
@@ -822,7 +807,7 @@ impl ArenaStore {
                     changed = true;
                 }
                 if reset_picks {
-                    // 整文件从 OnBegin 重放：本轮的选牌事件从头记（B3-15）
+                    // 整文件从 OnBegin 重放：本轮的选牌事件从头记
                     let run_id = self.runs[found].id.clone();
                     self.pick_events.shift_remove(&run_id);
                     let run = &mut self.runs[found];
@@ -895,7 +880,7 @@ impl ArenaStore {
         self.persist();
     }
 
-    /// 写英雄（TS `setHero`）。`within_contains` = 来自快照头行。
+    /// 写英雄。`within_contains` = 来自快照头行。
     pub fn set_hero(&mut self, hero_card_id: &str, within_contains: bool, ts: Option<i64>) {
         self.note_run_activity();
         if !within_contains {
@@ -933,9 +918,9 @@ impl ArenaStore {
             .is_some_and(|r| r.to_uppercase() == "LEGENDARY")
     }
 
-    /// 记一次选牌（TS `addPick`）。
+    /// 记一次选牌。
     ///
-    /// 同一选牌事件（同卡 + 同日志时刻）重放只记一次（B3-15）；没有时刻的不去重。
+    /// 同一选牌事件（同卡 + 同日志时刻）重放只记一次；没有时刻的不去重。
     pub fn add_pick(&mut self, card_id: &str, name: &str, ts: Option<i64>) {
         self.note_run_activity();
         self.finish_contains();
@@ -985,7 +970,7 @@ impl ArenaStore {
         self.push_pick_raw(&safe_card_id, name, None);
     }
 
-    /// 直接写入当前 run（已过团队预览判断；TS `pushPickRaw`）。不按稀有度卡张数（B3-15）。
+    /// 直接写入当前 run（已过团队预览判断；TS `pushPickRaw`）。不按稀有度卡张数。
     fn push_pick_raw(&mut self, card_id: &str, name: &str, ts: Option<i64>) {
         // 不用 begin_run：避免再次 commit_legendary_browse 打断正在结算的缓冲
         let index = match self.current_index() {
@@ -1020,7 +1005,7 @@ impl ArenaStore {
         self.persist();
     }
 
-    /// 把缓冲中的传说团队预览结算为「最后确认的那一队」（TS `commitLegendaryBrowse`）。
+    /// 把缓冲中的传说团队预览结算为「最后确认的那一队」。
     ///
     /// 「最后确认」= 缓冲里最后一次 `Client chooses`：点开查看也会打这一行，确认按钮选的就是正在查看的那一组
     /// （真机 `BE_227 → TIME_435 → BE_227` 只记 `BE_227`）。
@@ -1073,7 +1058,7 @@ impl ArenaStore {
         }
     }
 
-    /// 重抽开始（TS `beginRedraft`）：当前 run 置位 `redrafting`（快照替换牌集时自动清除），
+    /// 重抽开始：当前 run 置位 `redrafting`（快照替换牌集时自动清除），
     /// 并永久标记 `redrafted`（供开局码重抽守卫使用，只在 `reset_picks` 重放时删掉）。
     pub fn begin_redraft(&mut self, ts: Option<i64>) {
         self.note_run_activity();
@@ -1099,7 +1084,7 @@ impl ArenaStore {
         self.persist();
     }
 
-    /// 对局 `gameType` 回写轮次模式（TS `setCurrentMode`）。
+    /// 对局 `gameType` 回写轮次模式。
     ///
     /// 给了 `match_ts` 时按时间窗定位轮次（与 W/L 归档同口径），
     /// 冷启动 catchup 重放历史对局也能回写；早于首轮的对局不落任何轮。
@@ -1120,7 +1105,7 @@ impl ArenaStore {
         true
     }
 
-    /// UI 显式选择轮次模式；以 run id 定位，避免异步点击误改后来新建的轮次（TS `setRunMode`）。
+    /// UI 显式选择轮次模式；以 run id 定位，避免异步点击误改后来新建的轮次。
     pub fn set_run_mode(&mut self, run_id: &str, mode: ArenaMode) -> SetRunModeResult {
         let Some(index) = self.runs.iter().position(|item| item.id == run_id) else {
             return SetRunModeResult::NotFound;
@@ -1133,7 +1118,7 @@ impl ArenaStore {
         SetRunModeResult::Ok
     }
 
-    /// 写入一轮的胜负固化快照（IR2-I-05；由 hm-app 在竞技场对局落库后按活动集现算的结果调用，
+    /// 写入一轮的胜负固化快照（由 hm-app 在竞技场对局落库后按活动集现算的结果调用，
     /// 「只增不减」的判定在 [`crate::arena::runs::arena_run_tally_update`]）。
     ///
     /// 以 run id 定位；找不到或没变化返回 `false`（不置脏）。
@@ -1149,7 +1134,7 @@ impl ArenaStore {
         true
     }
 
-    /// 清掉全部轮次的胜负固化快照（IR2-I-05，「清除全部战绩」成功之后调）；返回清掉的轮数。
+    /// 清掉全部轮次的胜负固化快照（「清除全部战绩」成功之后调）；返回清掉的轮数。
     ///
     /// 用户裁决：清除全部战绩时竞技场轮次的胜负一并清零——活动集已空，取数回到现算即 0-0。
     /// 撤销清除时一并恢复：清除前的标准备份包带着 `arena.json`（`hm_data::fs::backup::PRE_CLEAR_BACKUP_FILES`），
@@ -1169,7 +1154,7 @@ impl ArenaStore {
 
     /* ─────────────────────── 牌集快照（contains） ─────────────────────── */
 
-    /// 开始一批牌集快照（TS `beginContains`）。
+    /// 开始一批牌集快照。
     ///
     /// 新批次会显式提交上一批；`run_key` 供调用方把仅有快照的恢复日志绑定到稳定轮次。
     pub fn begin_contains(
@@ -1244,7 +1229,7 @@ impl ArenaStore {
         self.flush_pending_queued_decks();
     }
 
-    /// 追加快照中的一张牌（TS `addContains`）。
+    /// 追加快照中的一张牌。
     pub fn add_contains(&mut self, card_id: &str) {
         let staging = self.staging.get_or_insert_with(Vec::new);
         let safe = clip(card_id, 128);
@@ -1253,7 +1238,7 @@ impl ArenaStore {
         }
     }
 
-    /// 显式结束当前 contains 批次并写入权威牌集（TS `finishContains`）。
+    /// 显式结束当前 contains 批次并写入权威牌集。
     ///
     /// 重抽：整表替换（空批次会清空旧 deck/picks），并结束 `redrafting`。
     /// 非重抽：按 [`merge_arena_snapshot_counts`] 合并——空快照保留旧牌组；
@@ -1274,7 +1259,7 @@ impl ArenaStore {
             }
         }
         self.staging_run_id = None;
-        // 日志快照是权威来源：没有可绑定的轮次时兜底新建（内存侧车路径不建轮，见 A-01）。
+        // 日志快照是权威来源：没有可绑定的轮次时兜底新建（内存侧车路径不建轮）。
         // 空快照没有牌可写，不建：建了只是一个没落盘的空轮次，列表里多一轮、重启后又没了。
         let target = run_index.or_else(|| self.current_index());
         let replace = target.is_some_and(|i| self.runs[i].redrafting == Some(true));
@@ -1292,8 +1277,8 @@ impl ArenaStore {
         self.flush_pending_queued_decks();
     }
 
-    /// 用权威 cardId 列表写入 run 的 `deck`，并按数量对齐 `picks`
-    /// （TS `applyAuthoritativeCardIds`）。返回是否写入。
+    /// 用权威 cardId 列表写入 run 的 `deck`，并按数量对齐 `picks`。
+    /// 返回是否写入。
     ///
     /// 开关见 [`AuthoritativeDeckOpts`]：`replace` 整表替换，错一帧下一帧即纠正（规格 X-01），
     /// 只有 `finish_contains` 的非重抽快照走合并；`create_run = false` 时不新建轮次——
@@ -1336,7 +1321,7 @@ impl ArenaStore {
         {
             *incoming.entry(id).or_insert(0) += 1;
         }
-        // IR2-I-08：轮次存并入前的主牌区。侧车 / 重抽快照的牌表带不带贝阿特丽克丝组卡并入的复制
+        // 轮次存并入前的主牌区。侧车 / 重抽快照的牌表带不带贝阿特丽克丝组卡并入的复制
         // 还待真机确认——带着的先剥掉，两种口径的同一副牌写进来是同一份，不来回翻
         if let Some(sideboards) = self.runs[index]
             .sideboards
@@ -1411,7 +1396,7 @@ impl ArenaStore {
         true
     }
 
-    /// 按 Firestone slots（cardId × count）写入权威牌集（TS `applyAuthoritativeSlots`）。
+    /// 按 Firestone slots（cardId × count）写入权威牌集。
     ///
     /// 与 TS 同：这条路径从不兜底建轮（`opts.create_run` 被忽略，按假处理）。
     pub fn apply_authoritative_slots(
@@ -1495,7 +1480,7 @@ impl ArenaStore {
         any
     }
 
-    /// 竞技场开局码 → 轮次（TS `bindArenaQueueDeck`，C2-03）：先记码（不依赖卡库），
+    /// 竞技场开局码 → 轮次：先记码（不依赖卡库），
     /// 解码完整就整表替换（[`Self::apply_queued_arena_deck`]），不完整挂起等重投。
     ///
     /// 解码在调用方做（[`super::deck_sync::decode_arena_deckstring`]，要读卡库）：
@@ -1523,7 +1508,7 @@ impl ArenaStore {
             return noted;
         }
         self.undecoded_queued_codes.shift_remove(id);
-        // IR2-I-08：备牌区随同一条开局码挂起，主牌区落到轮次上时一起写
+        // 备牌区随同一条开局码挂起，主牌区落到轮次上时一起写
         if decoded.slots.is_empty() {
             self.pending_queued_sideboards.shift_remove(id);
         } else {
@@ -1533,7 +1518,7 @@ impl ArenaStore {
         self.apply_queued_arena_deck(id, &decoded.slots) || noted
     }
 
-    /// 还没解全的开局码（重投用；TS `flushPendingArenaQueueCodes` 的遍历对象，C2-03）。
+    /// 还没解全的开局码（重投用；TS `flushPendingArenaQueueCodes` 的遍历对象）。
     #[must_use]
     pub fn undecoded_queued_codes(&self) -> Vec<(String, String)> {
         self.undecoded_queued_codes
@@ -1542,7 +1527,7 @@ impl ArenaStore {
             .collect()
     }
 
-    /// 已解出的开局码牌集（TS `applyQueuedArenaDeck`）。
+    /// 已解出的开局码牌集。
     pub fn apply_queued_arena_deck(&mut self, deck_id: &str, slots: &[ArenaDeckEntry]) -> bool {
         let id = deck_id.trim();
         if id.is_empty() || slots.is_empty() {
@@ -1553,7 +1538,7 @@ impl ArenaStore {
         self.flush_pending_queued_decks()
     }
 
-    /// 把已解出的开局码牌集整表落到 `draft:<Deck ID>` 轮次（TS `flushPendingQueuedDecks`）。
+    /// 把已解出的开局码牌集整表落到 `draft:<Deck ID>` 轮次。
     ///
     /// - `redrafting` 期间保持挂起，等重抽快照落地后再冲刷；
     /// - **重抽守卫**（规格 X-01）：轮次重抽过且已有牌组时，开局码必须按张数覆盖当前牌组
@@ -1582,7 +1567,7 @@ impl ArenaStore {
             self.pending_queued_slots.shift_remove(&deck_id);
             let sideboards = self.pending_queued_sideboards.shift_remove(&deck_id);
             let run = &self.runs[index];
-            // IR2-I-08：守卫按并入前的主牌区比对——开局码的 `slots` 只有主牌区，轮次牌集若带着
+            // 守卫按并入前的主牌区比对——开局码的 `slots` 只有主牌区，轮次牌集若带着
             // 贝阿特丽克丝组卡并入的复制（侧车 / 重抽快照口径待真机，或备牌区尚未知时写进来的）
             // 先剥掉，否则重抽后的新码会因「少 10 张并入牌」被误判成陈旧码丢掉
             let merge_ctx: &[ArenaSideboardEntry] = run
@@ -1599,7 +1584,7 @@ impl ArenaStore {
             if stale {
                 continue;
             }
-            // IR2-I-08：只有带着解码结果来的（bind_decoded_arena_deck）才改备牌区；
+            // 只有带着解码结果来的（bind_decoded_arena_deck）才改备牌区；
             // 直接投主牌区的旧入口（apply_queued_arena_deck）不碰它
             if let Some(sideboards) = sideboards {
                 let next = (!sideboards.is_empty()).then_some(sideboards);
@@ -1627,7 +1612,7 @@ impl ArenaStore {
 
     /* ─────────────────────── 稀有度 / 追赶 ─────────────────────── */
 
-    /// 卡库就绪后注入 / 更新稀有度查询，并裁剪已有选牌（TS `setRarityOf`）。
+    /// 卡库就绪后注入 / 更新稀有度查询，并裁剪已有选牌。
     pub fn set_rarity_of(&mut self, rarity_of: Option<Arc<dyn RarityLookup>>) -> bool {
         self.rarity_of = rarity_of;
         if self.rarity_of.is_none() {
@@ -1638,7 +1623,7 @@ impl ArenaStore {
         self.normalize_all_picks() || renormalized
     }
 
-    /// 内存侧车礼包表：面卡 id → 子卡 id 列表（TS `setPackageMembersOf`）。
+    /// 内存侧车礼包表：面卡 id → 子卡 id 列表。
     pub fn set_package_members_of(&mut self, lookup: Option<Arc<dyn PackageMembers>>) {
         self.package_members_of = lookup;
     }
@@ -1683,7 +1668,7 @@ impl ArenaStore {
             .filter(|m| !m.is_empty())
     }
 
-    /// 冷启动追赶期读不到稀有度的轮次：卡库就绪后按同口径补折叠（TS `renormalizeRarityBlindRuns`）。
+    /// 冷启动追赶期读不到稀有度的轮次：卡库就绪后按同口径补折叠。
     fn renormalize_rarity_blind_runs(&mut self) -> bool {
         let Some(rarity) = self.rarity_of.clone() else {
             return false;
@@ -1714,7 +1699,7 @@ impl ArenaStore {
         changed
     }
 
-    /// 对全部 run：折叠传说团队预览（TS `clampAllPicks`；张数上限已删，B3-15）；
+    /// 对全部 run：折叠传说团队预览（TS `clampAllPicks`；张数上限已删）；
     /// 有改动则落盘并返回 true。
     pub fn normalize_all_picks(&mut self) -> bool {
         let Some(rarity) = self.rarity_of.clone() else {
@@ -1740,7 +1725,7 @@ impl ArenaStore {
         changed
     }
 
-    /// 标记接下来的事件是否来自冷启动追赶（`catchup = true`，IR-B-05）。
+    /// 标记接下来的事件是否来自冷启动追赶（`catchup = true`）。
     ///
     /// 追赶期可能赶在卡库就绪之前：读不到稀有度的选牌要登记，卡库就绪后
     /// [`ArenaStore::set_rarity_of`] 按同口径补做传说团队预览折叠。调用方处理完这批事件要置回 `false`。
@@ -1750,7 +1735,7 @@ impl ArenaStore {
 
     /* ─────────────────────── 清理 / 落盘 ─────────────────────── */
 
-    /// 立即同步写盘并结算所有缓冲（TS `flush`）；「传说 → 组卡」表一并落盘（WP-4D）。
+    /// 立即同步写盘并结算所有缓冲；「传说 → 组卡」表一并落盘。
     pub fn flush(&mut self) -> bool {
         self.commit_legendary_browse();
         self.finish_contains();
@@ -1772,14 +1757,14 @@ impl ArenaStore {
         self.packages.finish_flush(revision, result)
     }
 
-    /// 是否有未落盘的改动（含「传说 → 组卡」表，WP-4D）。
+    /// 是否有未落盘的改动（含「传说 → 组卡」表）。
     #[must_use]
     pub fn is_dirty(&self) -> bool {
         self.dirty || self.packages.is_dirty()
     }
 
-    /// 是否处于拒写模式（读盘失败 / 损坏档案没能留底，P2-15）：此时 [`ArenaStore::flush`] 返回
-    /// `false` 是在保护盘上原文件，不是写失败（IR-C-03：备份前冲刷据此区分）。
+    /// 是否处于拒写模式（读盘失败 / 损坏档案没能留底）：此时 [`ArenaStore::flush`] 返回
+    /// `false` 是在保护盘上原文件，不是写失败（备份前冲刷据此区分）。
     #[must_use]
     pub fn write_blocked(&self) -> bool {
         self.load_failed || self.snapshot_unprotected
@@ -1795,7 +1780,7 @@ impl ArenaStore {
     }
 
     fn write_now(&mut self) -> bool {
-        // 未成功加载原存档、或损坏档案没能留下备份时，禁止以空 / 部分内存覆盖它（P2-15）；
+        // 未成功加载原存档、或损坏档案没能留下备份时，禁止以空 / 部分内存覆盖它；
         // 留待下次启动恢复，用户也还能从原文件 / .corrupt-<ts> 里捞回历史轮次。
         if self.load_failed || self.snapshot_unprotected {
             return false;
@@ -1810,7 +1795,7 @@ impl ArenaStore {
         self.finish_flush(rev, result)
     }
 
-    /// 锁内那一半（IR2-H-03）：结算缓冲（传说团队预览、牌集快照），轮次有脏数据就取一份快照作
+    /// 锁内那一半：结算缓冲（传说团队预览、牌集快照），轮次有脏数据就取一份快照作
     /// 落盘作业。写盘本身在调用方的 `arena` 锁外（[`ArenaFlushJob::write`]），结论交回
     /// [`ArenaStore::finish_flush`]。「传说 → 组卡」表另走 [`ArenaStore::begin_flush_packages`]。
     ///
@@ -1834,7 +1819,7 @@ impl ArenaStore {
         ArenaFlushBegin { step, settled }
     }
 
-    /// 锁内记账（IR2-H-03）：`rev` 是作业写的那一版。成功时只有「写的就是当前这一版」才清脏标记
+    /// 锁内记账：`rev` 是作业写的那一版。成功时只有「写的就是当前这一版」才清脏标记
     /// （锁外写盘期间又来的改动留给下一次）；失败记 issue（首次 warn）。返回这次写成了没有。
     pub fn finish_flush(&mut self, rev: u64, result: Result<(), crate::fs::FsError>) -> bool {
         match result {
@@ -1893,7 +1878,7 @@ mod tests {
         }
     }
 
-    /// B3-12：`SetDraftMode - REDRAFTING` 不清直播三选一（重抽的 5 抓照样评分），
+    /// `SetDraftMode - REDRAFTING` 不清直播三选一（重抽的 5 抓照样评分），
     /// 其它非选秀 mode（做好准备 / 奖励 / 无选秀）照旧清掉。
     #[test]
     fn redrafting_mode_keeps_the_live_offer() {
@@ -1906,7 +1891,7 @@ mod tests {
         assert!(store.live_offer().is_none());
     }
 
-    /// B3-12：`SetDraftMode - REDRAFTING` 同时是重抽开始的冗余信号——客户端不打
+    /// `SetDraftMode - REDRAFTING` 同时是重抽开始的冗余信号——客户端不打
     /// `OnRedraftBegin` 时，重抽快照仍要整表替换（`redrafting` 置位）。
     #[test]
     fn redrafting_mode_begins_a_redraft() {
@@ -1945,7 +1930,7 @@ mod tests {
         }
     }
 
-    /// B3-15：现行竞技场**不限张数**（真实夹具牌组里有 CAP_105×3）。旧实现按构筑规则
+    /// 现行竞技场**不限张数**（真实夹具牌组里有 CAP_105×3）。旧实现按构筑规则
     /// 卡「传说 1、其余 2」：权威牌组到达之前第三张被吞，`clamp_all_picks` 还把历史裁回 2 张。
     #[test]
     fn arena_picks_are_not_capped_by_rarity() {
@@ -2042,7 +2027,7 @@ mod tests {
         );
     }
 
-    /// B3-15：防重放重复改按事件去重——同一条 `Client chooses`（同卡、同日志时刻）重放两次只记一次，
+    /// 防重放重复改按事件去重——同一条 `Client chooses`（同卡、同日志时刻）重放两次只记一次，
     /// 不再靠张数上限兜底。
     #[test]
     fn replayed_pick_events_are_deduplicated_by_event() {
@@ -2149,7 +2134,7 @@ mod tests {
         assert!(!store.write_blocked());
     }
 
-    /// IR2-I-05：轮次胜负固化快照是可选字段——没有它照读（`None`，取数走现算）；
+    /// 轮次胜负固化快照是可选字段——没有它照读（`None`，取数走现算）；
     /// 写入后落盘读回一致；坏形状（负数 / 非数 / 缺项 / 全 0）整项丢弃，轮次本身保留。
     #[test]
     fn run_tally_is_optional_and_round_trips() {
@@ -2271,7 +2256,7 @@ mod tests {
 
     #[test]
     fn invalid_utf8_is_read_lossily_and_backed_up() {
-        // CR-31：共用读函数改有损解码后，竞技场存档同样不因非法 UTF-8 整会话拒写
+        // 共用读函数改有损解码后，竞技场存档同样不因非法 UTF-8 整会话拒写
         let dir = tempfile::tempdir().expect("临时目录");
         let file = dir.path().join("arena.json");
         let mut body = br#"{"runs":[{"id":"a","startTs":1,"picks":[],"note":""#.to_vec();
@@ -2293,7 +2278,7 @@ mod tests {
         );
     }
 
-    /// IR-C-05（= IR-G-07）：有损读的 `arena.json` 之后不再重写（不打竞技场）时，连开多次只留一份
+    /// 有损读的 `arena.json` 之后不再重写（不打竞技场）时，连开多次只留一份
     /// 同内容备份，更早那份内容不同的备份不被挤掉——旧的私有 `copy_corrupt` 每次新复制一份、只留 5 份。
     #[test]
     fn repeated_lossy_opens_reuse_identical_backup() {
@@ -2640,7 +2625,7 @@ mod tests {
         );
     }
 
-    /// IR2-I-08：完整开局码的备牌区随主牌区一起落到 `draft:<id>` 轮次上（轮次后出现也一样），
+    /// 完整开局码的备牌区随主牌区一起落到 `draft:<id>` 轮次上（轮次后出现也一样），
     /// 落盘读回一致；备牌区不进主牌区 `deck`。
     #[test]
     fn decoded_sideboards_land_on_the_run_and_round_trip() {
@@ -2741,7 +2726,7 @@ mod tests {
         );
     }
 
-    /// WP-4D（F1-06 c）：「传说 → 组卡」表单独成文件，学到之后 `arena.json` 字节不动；
+    /// 「传说 → 组卡」表单独成文件，学到之后 `arena.json` 字节不动；
     /// 防抖非 0 时表的改动计入 `is_dirty`、随 `flush` 落盘；重开读得回来。
     #[test]
     fn package_book_lives_next_to_arena_json_without_touching_it() {
@@ -2789,7 +2774,7 @@ mod tests {
         assert_eq!(reopened.list().len(), 1);
     }
 
-    /// WP-4D：表文件坏了只影响表本身——`arena.json` 照常读写，问题并进 `issues()`。
+    /// 表文件坏了只影响表本身——`arena.json` 照常读写，问题并进 `issues()`。
     #[test]
     fn corrupt_package_book_is_reported_through_arena_issues() {
         let dir = tempfile::tempdir().expect("临时目录");
@@ -2804,7 +2789,7 @@ mod tests {
         assert!(file.exists(), "arena.json 照常落盘");
     }
 
-    /// IR2-H-03：锁外落盘（`begin_flush` → 锁外 `write` → `finish_flush`）：写盘期间又来的改动
+    /// 锁外落盘（`begin_flush` → 锁外 `write` → `finish_flush`）：写盘期间又来的改动
     /// 不会被「写成功」一并清掉脏标记，下一次再写。
     #[test]
     fn out_of_lock_flush_keeps_changes_made_while_writing() {

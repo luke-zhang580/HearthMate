@@ -1,4 +1,4 @@
-//! 定序器（`archive/electron-ts:src/main/collate.ts`）。
+//! 定序器。
 //!
 //! 仓库只有两种定序口径（TS 侧注释 M-29）：
 //!
@@ -130,7 +130,7 @@ mod tests {
         assert_eq!(compare_key("x", "x"), Ordering::Equal);
     }
 
-    /// IR2-A-12 / M-05：组卡器草稿排序（`deck_rules::sort_draft`，费用 → 卡名）注入本模块的卡名比较器后，
+    /// 组卡器草稿排序（`deck_rules::sort_draft`，费用 → 卡名）注入本模块的卡名比较器后，
     /// 同费段与卡组页 / 悬浮层的 Rust VM 行同序。期望顺序与 TS `rendererShared` 的 IR2-A-12 用例逐字相同；
     /// hm-ui 注入 `Intl.Collator(['zh-Hans-CN','zh'])` 应得同一结果。
     #[test]

@@ -50,7 +50,7 @@ mod tests {
         serde_json::to_string(x).expect("序列化")
     }
 
-    /// r6-archive（IR2-D-05）：归档概览由索引两项派生——月份升序、非战棋局数 = 各月之和、
+    /// 归档概览由索引两项派生——月份升序、非战棋局数 = 各月之和、
     /// 战棋局数 = 差值（不自洽时记 0）、月份范围只看 `months`；原有两个键在前、字段只增不减。
     #[test]
     fn archive_summary_derives_from_index() {

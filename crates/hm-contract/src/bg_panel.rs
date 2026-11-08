@@ -1,9 +1,9 @@
-//! 悬浮层战棋面板的渲染契约（WASM 批 5 O-05；台账 `ir2/raw/C.md` §1.1 O-05 行）：`AppState.bgPanel` 与置顶命令
+//! 悬浮层战棋面板的渲染契约：`AppState.bgPanel` 与置顶命令
 //! `bg-pin` 的入参 / 回包。
 //!
 //! 此前战棋面板「环境行出不出、商店哪几张补三连 / 命中置顶、英雄血量与云端场均怎么写、对手那一列取谁的盘面、随从池
 //! 种族 chips 怎么排、今日战棋看哪个桶、名次分布怎么摘要、饰品 / 黑暗赠礼候选的云端与本机两栏怎么写」
-//! 全在渲染层（`src/renderer/src/overlayBg.ts` + `overlayBg/*.ts`、`src/shared/overlay/bg.ts`、`src/shared/bgTribes.ts`），
+//! 全在渲染层，
 //! 本局置顶还存在渲染层的模块内存里（全屏层与独立战棋窗各一份）。批 5 起由宿主（`hm_core::bg::panel`）按同一口径判定、
 //! 随帧下发 [`BgPanelVM`](crate::bg_panel::BgPanelVM)（只发悬浮层类窗口）；本局置顶挪进宿主（战棋会话），读写经类型化命令 `bg-pin`
 //! （[`BgPinRequest`](crate::bg_panel::BgPinRequest) / [`BgPinReply`](crate::bg_panel::BgPinReply)）。
@@ -124,7 +124,7 @@ bg_panel_contract! {
 }
 
 bg_panel_contract! {
-    /// 生效的置顶（TS `currentBgPins()` + `bgPinsRemembered()`）。
+    /// 生效的置顶。
     pub struct BgPinsVM {
         /// 置顶随从（根 id：剥 CORE_ / VAN_ 与金色 _G），按置顶顺序
         pub minions: Vec<String>,
@@ -150,7 +150,7 @@ bg_panel_contract! {
 /* ───────────────────────────── 头部 / 环境区 ───────────────────────────── */
 
 bg_panel_contract! {
-    /// 头部「回合 · 酒馆 · 金币」的一枚胶囊（TS `renderBgSub`，D2-30 #4）：缺哪项就不出哪一枚。
+    /// 头部「回合 · 酒馆 · 金币」的一枚胶囊：缺哪项就不出哪一枚。
     pub struct BgSubChipVM {
         pub kind: BgSubChipKind,
         pub text: UiText,
@@ -160,7 +160,7 @@ bg_panel_contract! {
 }
 
 bg_panel_contract! {
-    /// 部落条（TS `tribesForDisplay`）：权威的本局可用部落优先，否则按已见随从推导。
+    /// 部落条：权威的本局可用部落优先，否则按已见随从推导。
     pub struct BgTribesVM {
         /// 标签：权威 `bg.tribes`，推导 `bg.races`
         pub label: UiText,
@@ -191,7 +191,7 @@ bg_panel_contract! {
 }
 
 bg_panel_contract! {
-    /// 环境区（TS `renderBgEnvRow`）。异常 / 我方饰品 / 差一张三连三行的数据就是 `bg.anomaly` / `bg.myTrinkets` /
+    /// 环境区。异常 / 我方饰品 / 差一张三连三行的数据就是 `bg.anomaly` / `bg.myTrinkets` /
     /// `bg.triplesNear`（有就出、原样画），这里只放要判定 / 拼接的几项。
     pub struct BgEnvVM {
         /// 部落条；没有可显示的部落时缺省
@@ -206,7 +206,7 @@ bg_panel_contract! {
 }
 
 bg_panel_contract! {
-    /// 生命曲线行（TS `fillBgHpCurve`，D2-30 #4）：画布 100×28（preserveAspectRatio=none），点串按画布算好。
+    /// 生命曲线行：画布 100×28（preserveAspectRatio=none），点串按画布算好。
     pub struct BgHpCurveVM {
         /// 我方折线的 points
         pub mine_points: String,
@@ -249,7 +249,7 @@ bg_panel_contract! {
 }
 
 bg_panel_contract! {
-    /// 饰品 / 黑暗赠礼选择时刻的候选块（TS `renderBgOffer`）：选择窗口关着（没有候选）时缺省。
+    /// 饰品 / 黑暗赠礼选择时刻的候选块：选择窗口关着（没有候选）时缺省。
     pub struct BgOfferPanelVM {
         pub kind: BgOfferKind,
         /// 标题：`bg.offer.trinket` / `bg.offer.darkGift`
@@ -354,7 +354,7 @@ bg_panel_contract! {
 }
 
 bg_panel_contract! {
-    /// 「上次战斗」区块（TS `renderBgLastCombatSection`）：我方与对手都没有盘面时整块缺省。
+    /// 「上次战斗」区块：我方与对手都没有盘面时整块缺省。
     pub struct BgLastCombatVM {
         /// 对手那一列的盘面（最近交手 → 下个对手 → 任一有盘英雄 → lastBoard）；都没有时缺省（列照出、写「—」）
         #[serde(skip_serializing_if = "Option::is_none")]
@@ -378,7 +378,7 @@ bg_panel_contract! {
 }
 
 bg_panel_contract! {
-    /// 战棋面板顶部「今日战棋」一行（TS `renderBgSessionRecap`）：今日会话关着 / 今天没打战棋 / 该桶四项全缺时缺省（收起）。
+    /// 战棋面板顶部「今日战棋」一行：今日会话关着 / 今天没打战棋 / 该桶四项全缺时缺省（收起）。
     pub struct BgSessionLineVM {
         pub bucket: SessionBgBucket,
         /// 行内文案（有值的几项以 ` · ` 连接）
@@ -404,7 +404,7 @@ bg_panel_contract! {
 }
 
 bg_panel_contract! {
-    /// 随从池的置顶 / 种族派生（TS `renderBgPoolSection`）；池本体（等级档 / 随从 / 余 n）仍是低频分片 `bgPool`。
+    /// 随从池的置顶 / 种族派生；池本体（等级档 / 随从 / 余 n）仍是低频分片 `bgPool`。
     pub struct BgPoolPanelVM {
         /// 种族筛选 chips（池里出现过的种族原名，按名字排序；「全部」按钮不在内），`pinned` = 该种族被置顶
         pub races: Vec<BgRaceChipVM>,
@@ -420,7 +420,7 @@ bg_panel_contract! {
 /* ───────────────────────────── 整块 ───────────────────────────── */
 
 bg_panel_contract! {
-    /// 战棋面板（`AppState.bgPanel`，WASM 批 5 O-05）：本帧有战棋 VM 时宿主按 `bg` / `bgPool` / `session` / `game` /
+    /// 战棋面板（`AppState.bgPanel`）：本帧有战棋 VM 时宿主按 `bg` / `bgPool` / `session` / `game` /
     /// 设置 / 本局置顶算好下发，只发悬浮层类窗口。面板显不显示归 `AppState.overlay.panels.bg`。
     pub struct BgPanelVM {
         /// 头部胶囊（页面顺序：回合、酒馆、金币）
@@ -453,9 +453,9 @@ bg_panel_contract! {
         /// 随从池的置顶 / 种族派生；本帧没有随从池时缺省
         #[serde(skip_serializing_if = "Option::is_none")]
         pub pool: Option<BgPoolPanelVM>,
-        /// 告警行（IR-F-07，TS `overlayBg.ts` `renderBgAlert`，`#bg-alert`）：「整局视图可能不可信」三条——本地玩家未解析（err）/
+        /// 告警行：「整局视图可能不可信」三条——本地玩家未解析（err）/
         /// 追赶丢事件（warn）/ 日志摄入异常（err），口径与卡组面板告警行的同名三条单源（`ingestAlertKeys`），已按紧要程度排好
-        ///（渲染层同卡组面板：上行第一条、其余计入「+n」）；一条都没有时缺省 = 收起告警行（r13 追加，NEW-r10-panels-06）
+        ///（渲染层同卡组面板：上行第一条、其余计入「+n」）；一条都没有时缺省 = 收起告警行（r13 追加）
         #[serde(default, skip_serializing_if = "Option::is_none")]
         pub alerts: Option<Vec<PanelAlertVM>>,
     }
@@ -484,7 +484,7 @@ bg_panel_contract! {
     pub struct BgPinReply {
         pub ok: bool,
         /// 这次之后生效的置顶：宿主写完后在设置串行闸内重读的「提交时快照」，与随后那一帧的 `bgPanel.pins` 同口径（同键被更晚
-        /// 到达的写覆盖时即那次写的值，r13）
+        /// 到达的写覆盖时即那次写的值）
         pub pins: BgPinsVM,
         /// 设置已落盘、但没生效的副作用名（同 `IpcApplied.applyErrors`）
         #[serde(skip_serializing_if = "Option::is_none")]
@@ -508,7 +508,7 @@ pub fn bg_pool_effective_race<'a>(
         .then_some(race)
 }
 
-/// 一只随从是否留在当前筛选里（TS `bgPoolFilterMinions`）：`None`（全部）恒留；否则按种族原名精确比对（不归一，同 TS）。
+/// 一只随从是否留在当前筛选里：`None`（全部）恒留；否则按种族原名精确比对（不归一，同 TS）。
 #[must_use]
 pub fn bg_pool_race_matches(minion: &BgPoolMinionVM, race: Option<&str>) -> bool {
     race.is_none_or(|r| minion.races.iter().any(|x| x.as_str() == r))

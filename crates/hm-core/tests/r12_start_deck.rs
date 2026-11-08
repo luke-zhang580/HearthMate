@@ -5,11 +5,11 @@
 //! （"If your deck started with no spells"）走 `poolRules.json` `deckCondition` 段的 `startDeck: true`：
 //! 候选取导入卡组的起始张数（`DeckEntry::initial`），不随抽牌、洗入变化；标题用 `pop.conditionStartDupes` /
 //! `pop.conditionStartSpells`，条件已满足仍是 `pop.conditionMet`。只看我方，卡组没导入 / 模型不可靠 / 带 Beatrix 的
-//! merge 备牌区时不出（U-7）。对照组是看当前牌库的雷诺·杰克逊 `LOE_011`（`duplicates: true`，zhCN「牌库」）。
+//! merge 备牌区时不出。对照组是看当前牌库的雷诺·杰克逊 `LOE_011`（`duplicates: true`，zhCN「牌库」）。
 //!
 //! 区移动经 [`PowerLogParser`] 的场景行产生；规则表用仓库真表（`data/rules`）。洗入走真实的 `CREATED → DECK`
 //! 记账（场上随从的 POWER 块里建一张已知牌进我方牌库 → `record_deck_entry` 记进 `created`），「模型不可靠」由打出
-//! `deckModel.json` `taintOnPlay` 名单里的普瑞斯托女士 `SW_078` 触发（`note_my_play`），不直接写会话状态（复审 G3-A2）。
+//! `deckModel.json` `taintOnPlay` 名单里的普瑞斯托女士 `SW_078` 触发（`note_my_play`），不直接写会话状态。
 
 use hm_core::cards_db::CardData;
 use hm_core::deckstring::{encode_deckstring, DeckDefinition, SideboardCard};
@@ -266,7 +266,7 @@ fn hexmarshal_lists_spells_in_the_starting_deck() {
     );
 }
 
-/// U-7：卡组没导入、起始卡组里有卡库查不到的牌、或模型不可靠（导入的可能不是这副）时整块不出。「模型不可靠」由
+/// 卡组没导入、起始卡组里有卡库查不到的牌、或模型不可靠（导入的可能不是这副）时整块不出。「模型不可靠」由
 /// 真实路径触发——打出手里的普瑞斯托女士 `SW_078`（`taintOnPlay`，整副牌库的随从变形）→ `note_my_play` 置
 /// `my_deck_model_tainted`；它本局内不会再恢复（重新导入也不清），所以放在最后一步。
 #[test]
@@ -304,7 +304,7 @@ fn start_deck_conditions_hide_without_a_reliable_imported_deck() {
 
 /// Commander Beatrix 组卡时并进牌库的 10 张复制算不算起始卡组还没有真机证据（`deckModel.json` 按 wiki 记「不算
 /// 初始卡组」，zhCN 卡文却是「十张复制会加入你的套牌」，而条件卡文用「套牌」指起始卡组）：带 merge 备牌区的卡组，
-/// 起始卡组条件整块不出（U-7，R12 预审 G3-B1）；看当前牌库的雷诺·杰克逊照常把它们算作重复。主卡组里只是带这张牌、
+/// 起始卡组条件整块不出（R12 预审 G3-B1）；看当前牌库的雷诺·杰克逊照常把它们算作重复。主卡组里只是带这张牌、
 /// 备牌区没选牌时照常判。
 #[test]
 fn beatrix_merged_copies_hide_the_starting_deck_conditions() {

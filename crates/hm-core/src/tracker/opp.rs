@@ -1,4 +1,4 @@
-//! `archive/electron-ts:src/main/trackerOpp.ts` 的机械翻译：对手卡组导入 / `oppVM`。
+//! 对手卡组导入 / `oppVM`。
 //!
 //! 对手手牌与牌库的事件维护在 [`super::constructed`]；这里只读会话状态组装视图。
 
@@ -18,7 +18,7 @@ use crate::types::{
 use super::model::{deck_known_vms, replay_deck_history, DeckIndex};
 use super::{hand_age_rounds, Tracker};
 impl Tracker {
-    /// 导入对手卡组码（TS `importOpponentDeck`）；失败返回 `Err("invalid")`。
+    /// 导入对手卡组码；失败返回 `Err("invalid")`。
     pub fn import_opponent_deck(&mut self, text: &str) -> Result<(), &'static str> {
         let Some(code) = extract_deckstring(text) else {
             return Err("invalid");
@@ -30,7 +30,7 @@ impl Tracker {
         for (dbf, count) in &def.cards {
             self.cs.history.opp_deck.add(*dbf, *count);
         }
-        // 备牌区并入牌库（Commander Beatrix 的 10 张复制，B2-02）：与我方同口径按主牌条目记账
+        // 备牌区并入牌库（Commander Beatrix 的 10 张复制）：与我方同口径按主牌条目记账
         for sb in &def.sideboards {
             let owner_id = self.cards.get_by_dbf(sb.owner).map(|c| c.id.clone());
             let Some(crate::rules::deck_model::SideboardKind::Merge { copies }) =
@@ -72,7 +72,7 @@ impl Tracker {
         }
     }
 
-    /// 对局中导入：把本局已观测的对手牌库消耗立即结算进 remaining（T-05）。
+    /// 对局中导入：把本局已观测的对手牌库消耗立即结算进 remaining。
     fn debit_opp_deck_history(&mut self) {
         let hand_from_deck: Vec<String> = self
             .cs
@@ -100,7 +100,7 @@ impl Tracker {
 
     /// TS `oppVM`。
     ///
-    /// 战棋局一律给空的 `OppVM`（NEW-core-data-02）：战棋没有构筑意义上的「对手」（L-21），日志里通常只有
+    /// 战棋局一律给空的 `OppVM`：战棋没有构筑意义上的「对手」，日志里通常只有
     /// 本地与酒馆座位两个 Player 实体。旧实现照构筑口径算：`on_counts` 的 `resolve_opp_pid` 在候选只剩
     /// 酒馆座位时取它，Duo 真实日志的 `opp.handSize = 9` / `opp.hand` 是座位 10 HAND 区里酒馆强化生成的
     /// 0 费牌；合成 case 里对手英雄选择卡、大厅玩家的起手占位也会进 `opp.hand`。这些都不是任何人的手牌，
@@ -285,7 +285,7 @@ impl Tracker {
                     opening_coin: rec.opening_coin.then_some(true),
                     pos: self.cs.entity_pos.get(&rec.entity_id).copied(),
                     card_id: rec.card_id.clone(),
-                    // 拼装随从组出「基础名 · 拼入名」（F1-01）
+                    // 拼装随从组出「基础名 · 拼入名」
                     name: known_card.map(|c| {
                         rec.card_id
                             .as_deref()
@@ -346,7 +346,7 @@ impl Tracker {
                 .cmp(&b.pos.unwrap_or(99))
                 .then(a.turn.cmp(&b.turn))
         });
-        // WASM 批 4 O-02：来源 / 已知 / 久持 / 入手回合的宿主口径
+        // 来源 / 已知 / 久持 / 入手回合的宿主口径
         crate::game_view::decorate_opp_hand(&mut hand);
 
         let mut deck: Vec<CardVM> = Vec::new();
@@ -367,7 +367,7 @@ impl Tracker {
                         initial: e.initial,
                         remaining: e.remaining,
                         premium: None,
-                        // 抽牌概率 / 灰显由帧装配叠（`crate::deck_panel`，WASM 批 4 O-01）
+                        // 抽牌概率 / 灰显由帧装配叠（`crate::deck_panel`）
                         ..CardVM::default()
                     }
                 })
@@ -400,7 +400,7 @@ impl Tracker {
             cloud_wr: None,
         });
         let mut guess = match (&arch_hit, self.cs.history.opp_deck_imported) {
-            // WP-4A / F1-09：宿主给了逐张推测就用它（带概率，界面标「推测」）
+            // 宿主给了逐张推测就用它（带概率，界面标「推测」）
             (Some(h), false) if !h.guess.is_empty() => Some(self.opp_guess_cards(&h.guess)),
             (Some(h), false) if !h.core.is_empty() => Some(
                 h.core
@@ -454,9 +454,9 @@ impl Tracker {
             archetype,
             guess: guess.filter(|g| !g.is_empty()),
             history: None,
-            // 本机「传说 → 组卡」表在 hm-app（WP-4D），由 `attach_arena_package_hints` 叠加
+            // 本机「传说 → 组卡」表在 hm-app，由 `attach_arena_package_hints` 叠加
             arena_package_hints: None,
-            // 导入卡组行的概率列开关要读设置，由帧装配叠（`crate::deck_panel`，r14）
+            // 导入卡组行的概率列开关要读设置，由帧装配叠（`crate::deck_panel`）
             odds_column: None,
         }
     }
@@ -535,7 +535,7 @@ impl Tracker {
             .collect()
     }
 
-    /// 逐张推测 → 视图（WP-4A / F1-09）。卡库查不到的非核心牌丢掉（多半是生成 / 衍生牌的 id）；
+    /// 逐张推测 → 视图。卡库查不到的非核心牌丢掉（多半是生成 / 衍生牌的 id）；
     /// 未见的牌带概率。
     fn opp_guess_cards(&self, guess: &[super::ArchetypeGuessCard]) -> Vec<OppGuessCardVM> {
         guess
@@ -559,7 +559,7 @@ impl Tracker {
     }
 
     /// 未来的时光流汇（`TIME_436t2`）复制进手的牌：身份 = 入手当时同一地标实体最近召唤到场的随从，候选只有那一张
-    ///（`SessionHistory::conflux_hand_guess`，第十二轮 L4b）。卡库查不到那张时不出（U-7）。
+    ///（`SessionHistory::conflux_hand_guess`，第十二轮 L4b）。卡库查不到那张时不出。
     fn conflux_future_candidate(&self, entity_id: i64) -> Option<Vec<PossibleCardVM>> {
         let card = self
             .cards
@@ -692,7 +692,7 @@ impl Tracker {
     }
 }
 
-/// WP-4A / F1-09：`oppVM.guess` 的逐张推测。
+/// `oppVM.guess` 的逐张推测。
 #[cfg(test)]
 mod guess_tests {
     use crate::cards_db::CardData;
@@ -815,7 +815,7 @@ mod guess_tests {
         }
     }
 
-    /// IR-G3-01：`OppVM.archetype` 透传宿主给的云端胜率表键，显示名本地化不影响它。
+    /// `OppVM.archetype` 透传宿主给的云端胜率表键，显示名本地化不影响它。
     #[test]
     fn archetype_vm_carries_cloud_key() {
         let hit = ArchetypeHit {
@@ -871,7 +871,7 @@ mod guess_tests {
     }
 }
 
-/// MARK-1：对手未知生成牌的候选池全部下发，不再截到 16 张。
+/// 对手未知生成牌的候选池全部下发，不再截到 16 张。
 #[cfg(test)]
 mod possible_pool_tests {
     use crate::cards_db::{BgMinionPool, CardData, CardPoolFormat, CardsDb, RelatedGroups};
@@ -994,7 +994,7 @@ mod possible_pool_tests {
     }
 }
 
-/// TRK-03：客户端内重连的快照只列出部分关键词时，对手手牌标记与依赖关键词的候选池都拿不准、不出。
+/// 客户端内重连的快照只列出部分关键词时，对手手牌标记与依赖关键词的候选池都拿不准、不出。
 #[cfg(test)]
 mod snapshot_keyword_tests {
     use crate::cards_db::CardData;

@@ -13,8 +13,8 @@ use hm_core::test_support::{MapCardsDb, SecretPoolRule};
 use hm_core::tracker::Tracker;
 use indexmap::IndexMap;
 
-/// IR-G2-05：手抄的 `TinyDb`（13 个 `impl CardsDb` 方法）改用共用替身
-/// `hm_core::test_support::MapCardsDb`（C3-14）——`secrets_by_mechanic` / `class_lookup`
+/// 手抄的 `TinyDb`（13 个 `impl CardsDb` 方法）改用共用替身
+/// `hm_core::test_support::MapCardsDb`——`secrets_by_mechanic` / `class_lookup`
 /// 两个开关拼出与原 `TinyDb` 逐方法等价的行为（精确 id 查找、职业按 id 直查、奥秘池 =
 /// 卡库里全部带 SECRET 机制的牌），其余方法用 `MapCardsDb` 的缺省值（均与原 `TinyDb` 一致：
 /// `collectible_pool` / `is_dark_gift` / `special_pool_key` 空，`is_standard_set` 恒真，
@@ -347,9 +347,9 @@ fn parse(parser: &mut PowerLogParser, lines: &[String]) -> Vec<PowerEvent> {
     out
 }
 
-/* ─────────────── B1-09：i64 极值下的算术溢出 ─────────────── */
+/* ─────────────── i64 极值下的算术溢出 ─────────────── */
 
-/// B1-09：`DAMAGE` 从 i64::MAX 跳到 −i64::MAX 不 panic；没有 `Meta=DAMAGE` 也不算受伤。
+/// `DAMAGE` 从 i64::MAX 跳到 −i64::MAX 不 panic；没有 `Meta=DAMAGE` 也不算受伤。
 #[test]
 fn b1_09_extreme_damage_delta_does_not_overflow() {
     let mut parser = PowerLogParser::new();
@@ -374,7 +374,7 @@ fn b1_09_extreme_damage_delta_does_not_overflow() {
     );
 }
 
-/// B1-09：场上两个随从攻击力 1 与 i64::MAX，`counters_vm` 场攻求和溢出。
+/// 场上两个随从攻击力 1 与 i64::MAX，`counters_vm` 场攻求和溢出。
 #[test]
 fn b1_09_board_attack_sum_saturates() {
     let (mut t, _) = begun(
@@ -392,7 +392,7 @@ fn b1_09_board_attack_sum_saturates() {
     assert_eq!(vm.my_board_atk, i64::MAX);
 }
 
-/// B1-09：本回合英雄受伤累计 `+= amount` 裸加。
+/// 本回合英雄受伤累计 `+= amount` 裸加。
 #[test]
 fn b1_09_damage_on_turn_saturates() {
     let mut t = started(vec![]);
@@ -411,7 +411,7 @@ fn b1_09_damage_on_turn_saturates() {
     assert_eq!(t.cs.history.damage_on_turn.mine, i64::MAX);
 }
 
-/* ─────────────── IR-A-08：B1-09 漏掉的两处「日志数值直接累加」 ─────────────── */
+/* ─────────────── B1-09 漏掉的两处「日志数值直接累加」 ─────────────── */
 
 /// 手牌 / 场上实体的一条标签（`zone` 由调用方给，法术在手里是 `HAND`）。
 fn tag_in(
@@ -435,7 +435,7 @@ fn tag_in(
     }
 }
 
-/// IR-A-08：法术法力 `my_spell_mana += spent` / `opp_spell_mana += spent` 裸加，`spent` 取自日志
+/// 法术法力 `my_spell_mana += spent` / `opp_spell_mana += spent` 裸加，`spent` 取自日志
 /// `COST` 标签；畸形日志两张 `COST=i64::MAX` 的法术打出后 debug 档 panic、release 档回绕成负数。
 #[test]
 fn ir_a_08_spell_mana_saturates() {
@@ -518,9 +518,9 @@ fn q20_abyssal_curse_keeps_the_latest_value_given_to_the_other_side() {
     assert_eq!(vm.my_abyssal_curse, Some(4), "诅咒离手后值仍保留");
 }
 
-/* ─────────────── B1-03（= CR-08）：断线后先离开对局场景再重连 ─────────────── */
+/* ─────────────── 断线后先离开对局场景再重连 ─────────────── */
 
-/// B1-03：GameEntity 头部没结束就不定夺（解析器没有批尾钩子，读取批次切在哪里都一样）；
+/// GameEntity 头部没结束就不定夺（解析器没有批尾钩子，读取批次切在哪里都一样）；
 /// 普通新局在首个 Player 行立即启动。
 #[test]
 fn b1_03_trailing_create_game_waits_for_header_end() {
@@ -604,7 +604,7 @@ fn leave_gameplay(t: &mut Tracker, parser: &mut PowerLogParser) {
     parser.reset();
 }
 
-/// B1-03：构筑局中断线 → 客户端退回主界面 → 自动重连。重连快照的 `CREATE_GAME` 此前在
+/// 构筑局中断线 → 客户端退回主界面 → 自动重连。重连快照的 `CREATE_GAME` 此前在
 /// `running=false` 下被当成新局，快照白存：出牌历史丢失、抽牌数归零。
 #[test]
 fn b1_03_reconnect_after_leaving_gameplay_restores_snapshot() {
@@ -664,7 +664,7 @@ fn b1_03_reconnect_after_leaving_gameplay_restores_snapshot() {
     }
 }
 
-/// IR-A-03：离场后重连走「清场 + 快照白名单恢复」，白名单漏了我方手牌入手回合与被反制账——
+/// 离场后重连走「清场 + 快照白名单恢复」，白名单漏了我方手牌入手回合与被反制账——
 /// 整手牌入手回合被改写成重连回合（`turnsInHand` 归零），被反制的法术重新计入「本局法术」。
 #[test]
 fn ir_a_03_reconnect_after_leave_keeps_hand_enter_turn_and_countered_plays() {
@@ -774,7 +774,7 @@ fn b1_03_new_game_after_leaving_discards_snapshot() {
     assert_eq!(t.cs.history.cards_drawn.mine, 0);
 }
 
-/* ─────────────── B2-07 / CR-50：洗入按「块 × 牌库主人」计次、洗进对手牌库的来源 ─────────────── */
+/* ─────────────── 洗入按「块 × 牌库主人」计次、洗进对手牌库的来源 ─────────────── */
 
 /// 对局已开打（第 3 回合、我方回合）的日志头，后面直接接块。
 fn midgame_head() -> Vec<String> {
@@ -838,7 +838,7 @@ fn replay_lines(t: &mut Tracker, lines: &[String]) {
     feed(t, &evs);
 }
 
-/// B2-07：「洗入 3 张 X」一次效果 = 游戏里的 1 次洗入（Knockback / Underbrush Tracker 按「次」），
+/// 「洗入 3 张 X」一次效果 = 游戏里的 1 次洗入（Knockback / Underbrush Tracker 按「次」），
 /// 旧实现按张记 3。
 #[test]
 fn b2_07_shuffle_counter_counts_times_not_cards() {
@@ -854,7 +854,7 @@ fn b2_07_shuffle_counter_counts_times_not_cards() {
     assert_eq!(t.cs.created.get("X"), Some(&3), "牌库模型照样按张记");
 }
 
-/// B2-07：两次独立的洗入效果算 2 次。
+/// 两次独立的洗入效果算 2 次。
 #[test]
 fn b2_07_separate_blocks_count_separately() {
     let mut t = tracker(vec![card("SRC", 31, "SPELL"), card("X", 32, "SPELL")]);
@@ -865,7 +865,7 @@ fn b2_07_separate_blocks_count_separately() {
     assert_eq!(t.cs.history.shuffled.mine, 2);
 }
 
-/// B2-07：我方效果洗进**对手**牌库的牌不算对手的「洗入」；CR-50：它们在对手牌库已知牌里的来源是
+/// 我方效果洗进**对手**牌库的牌不算对手的「洗入」；CR-50：它们在对手牌库已知牌里的来源是
 /// 「我洗进去的」，不是「揭示」（生成牌没有 from_controller，旧实现按目标牌库控制者判成 reveal）。
 #[test]
 fn b2_07_cr50_my_shuffle_into_opp_deck() {
@@ -893,7 +893,7 @@ fn b2_07_cr50_my_shuffle_into_opp_deck() {
     );
 }
 
-/* ─────────────── B2-01：伪装随从（Can be played on either side） ─────────────── */
+/* ─────────────── 伪装随从（Can be played on either side） ─────────────── */
 
 fn repo_rules() -> hm_core::rules::RuleSet {
     let dir = std::path::PathBuf::from(env!("CARGO_MANIFEST_DIR"))
@@ -1002,7 +1002,7 @@ fn b2_01_disguised_zone_first_is_my_play() {
     assert_my_disguised_play(&t, "JAIL_461");
 }
 
-/// B2-01：对手在自己回合把伪装随从打到我方一侧。旧实现记成我方打出，并在对手回合按「我方打出随从」
+/// 对手在自己回合把伪装随从打到我方一侧。旧实现记成我方打出，并在对手回合按「我方打出随从」
 /// 排除对手的奥秘（爆炸符文 / 狙击……）。
 #[test]
 fn b2_01_opp_disguised_onto_my_side_keeps_opp_secrets() {
@@ -1042,7 +1042,7 @@ fn b2_01_opp_disguised_onto_my_side_keeps_opp_secrets() {
     }
 }
 
-/// IR-A-04：对手打出的牌是隐藏的，PLAY 块里通常先有一条 `SHOW_ENTITY` 揭示身份；换控若写在
+/// 对手打出的牌是隐藏的，PLAY 块里通常先有一条 `SHOW_ENTITY` 揭示身份；换控若写在
 /// 这个定义块里（`tag=CONTROLLER value=<我>`），旧实现把它当成「对手手牌被偷到我手」发成 HAND 区
 /// `ControlChange`，随后的 ZONE=PLAY 照常记成对手打出，我方手牌里却留下一条幽灵条目。
 /// ⏳ 真实伪装随从日志的行序待真机核实（raw A.md IR-A-04），这里按防御口径锁住。
@@ -1094,7 +1094,7 @@ fn ir_a_04_opp_disguised_ctrl_in_show_entity_block_leaves_no_ghost() {
     );
 }
 
-/* ─────────────── B2-02 / B2-18 / B2-16：备牌区类型与牌库整体变形（deckModel.json） ─────────────── */
+/* ─────────────── 备牌区类型与牌库整体变形（deckModel.json） ─────────────── */
 
 use hm_core::tracker::deck::{DecodedDeck, SideboardCard};
 
@@ -1143,7 +1143,7 @@ fn bound(cards: Vec<CardData>, deck: DecodedDeck, deal: &str) -> (Tracker, Power
     begun(t, deal)
 }
 
-/// B2-02：Commander Beatrix 的 10 张复制组卡时就进牌库（共 40 张）。旧实现卡组列表没有这一行，
+/// Commander Beatrix 的 10 张复制组卡时就进牌库（共 40 张）。旧实现卡组列表没有这一行，
 /// 10 张只落进「未知」；打出一张后备牌区那行显示「已用完」，牌库里其实还剩 9 张。
 #[test]
 fn b2_02_beatrix_copies_join_the_deck_model() {
@@ -1195,7 +1195,7 @@ fn b2_02_beatrix_copies_join_the_deck_model() {
     );
 }
 
-/// B2-02：导入对手卡组码时同口径并入。
+/// 导入对手卡组码时同口径并入。
 #[test]
 fn b2_02_beatrix_copies_join_imported_opp_deck() {
     // 我方不绑卡组（空的 `DecodedDeck` 编不成码，也与对手导入无关），只要规则表在
@@ -1242,7 +1242,7 @@ fn b2_02_separate_sideboards_stay_out_of_the_deck() {
     assert_eq!(vm.sideboards[0].cards[0].remaining, 1);
 }
 
-/// B2-18：Zilliax Deluxe 3000 的模块不会单独「打出」，旧实现永远显示剩余 1；本体卡库费用 0，
+/// Zilliax Deluxe 3000 的模块不会单独「打出」，旧实现永远显示剩余 1；本体卡库费用 0，
 /// 按费用排序落在 0 费。改为模块剩余跟随本体、本体费用取模块之和。
 #[test]
 fn b2_18_zilliax_modules_follow_owner_and_cost_is_sum() {
@@ -1314,11 +1314,11 @@ fn b2_18_zilliax_modules_follow_owner_and_cost_is_sum() {
     assert_eq!(left, vec![0, 0, 0], "模块跟着本体离开牌库");
 }
 
-/// B2-16：Envoy of the Glade / Irida Sinseeker 让牌库整体变形 / 送进虚空，逐张剩余不再可信：
+/// Envoy of the Glade / Irida Sinseeker 让牌库整体变形 / 送进虚空，逐张剩余不再可信：
 /// 打「模型已污染」标记，界面降级而不是给错数。
 #[test]
 fn b2_16_deck_transform_cards_taint_my_deck_model() {
-    // IR-A2-10：B2-16 只收了计划点名的两张标准卡；卡文「Transform … in your deck」的狂野同效卡
+    // B2-16 只收了计划点名的两张标准卡；卡文「Transform … in your deck」的狂野同效卡
     // （龙眠净化者 / 利亚姆王子 / 普瑞斯托女士 / 愚人套牌）同样让逐张剩余不可信
     for taint in [
         "EDR_873", "JAIL_719", "DRG_062", "GIL_694", "SW_078", "DMF_108",
@@ -1343,7 +1343,7 @@ fn b2_16_deck_transform_cards_taint_my_deck_model() {
     }
 }
 
-/// B2-16：我方牌库里的牌被变形（CHANGE_ENTITY 与离库同块）同样打标记。
+/// 我方牌库里的牌被变形（CHANGE_ENTITY 与离库同块）同样打标记。
 #[test]
 fn b2_16_identity_change_in_my_deck_taints_model() {
     let (mut t, mut p) = bound(
@@ -1369,7 +1369,7 @@ fn b2_16_identity_change_in_my_deck_taints_model() {
     assert_eq!(t.deck_vm().and_then(|v| v.model_tainted), Some(true));
 }
 
-/// B2-16：Dragon Soul, Shattered 开局拆成 6 张精华，旧实现本体那行永远 1/1。过了调度即归零。
+/// Dragon Soul, Shattered 开局拆成 6 张精华，旧实现本体那行永远 1/1。过了调度即归零。
 #[test]
 fn b2_16_dragon_soul_is_consumed_after_mulligan() {
     let (mut t, _) = bound(
@@ -1400,7 +1400,7 @@ fn b2_16_dragon_soul_is_consumed_after_mulligan() {
     );
 }
 
-/* ─────────────── B2-08 / B2-19：牌库里的生成牌（created / 「?」桶） ─────────────── */
+/* ─────────────── 牌库里的生成牌（created / 「?」桶） ─────────────── */
 
 /// 场上的 39=SRC 在一个 POWER 块里把 `eids`（`eid:card`，card 可空）洗进我方牌库。
 fn shuffled_in(eids: &str) -> String {
@@ -1427,7 +1427,7 @@ fn deck_reveal(entity_id: i64, card_id: &str) -> PowerEvent {
     }
 }
 
-/// B2-08：已知身份的生成牌在牌库里被再次揭示（Xavius / 拼点 / 疏浚），created 被重复计数；
+/// 已知身份的生成牌在牌库里被再次揭示（Xavius / 拼点 / 疏浚），created 被重复计数；
 /// 两张都抽走后牌库面板还剩 1 张幽灵 X。
 #[test]
 fn b2_08_revealed_known_created_card_is_not_double_counted() {
@@ -1448,7 +1448,7 @@ fn b2_08_revealed_known_created_card_is_not_double_counted() {
     );
 }
 
-/// B2-08：隐藏的 CREATED→DECK 记进「?」桶；牌库内揭示时「转正」成具体卡，离库时按卡扣。
+/// 隐藏的 CREATED→DECK 记进「?」桶；牌库内揭示时「转正」成具体卡，离库时按卡扣。
 #[test]
 fn b2_08_hidden_created_card_goes_to_unknown_bucket_then_converts() {
     let (mut t, mut p) = begun(
@@ -1471,7 +1471,7 @@ fn b2_08_hidden_created_card_goes_to_unknown_bucket_then_converts() {
     assert_eq!(t.cs.created.get("?"), Some(&0));
 }
 
-/// B2-19：「从牌库发现」的生成池（Xavius EDR_856，source=deck）不含已知身份的洗入牌。
+/// 「从牌库发现」的生成池（Xavius EDR_856，source=deck）不含已知身份的洗入牌。
 #[test]
 fn b2_19_deck_gen_pool_includes_known_shuffled_cards() {
     let (mut t, mut p) = begun(
@@ -1491,9 +1491,9 @@ fn b2_19_deck_gen_pool_includes_known_shuffled_cards() {
     assert!(ids.contains(&"X"), "已知身份的洗入牌也在牌库里：{ids:?}");
 }
 
-/* ─────────────── B2-13：洗入的复制 / 偷来的牌从牌库抽到后打出 ─────────────── */
+/* ─────────────── 洗入的复制 / 偷来的牌从牌库抽到后打出 ─────────────── */
 
-/// B2-13：本局洗入一张卡组内同名牌的复制，抽到后打出——游戏口径（Techysaurus）算「不在初始卡组」，
+/// 本局洗入一张卡组内同名牌的复制，抽到后打出——游戏口径（Techysaurus）算「不在初始卡组」，
 /// 旧实现只看卡组码里有没有这张，记 0。
 #[test]
 fn b2_13_generated_copy_drawn_from_deck_counts_as_not_in_deck() {
@@ -1556,7 +1556,7 @@ fn b2_13_original_deck_card_is_not_counted() {
 
 /* ─────────────── B2-09（tracker 部分）：卡库没收录的新卡 ─────────────── */
 
-/// B2-09：补丁日卡库落后，卡组里的新卡解析不出（`#dbf` 那行）。抽到这张时旧实现标「获得·异职业」、
+/// 补丁日卡库落后，卡组里的新卡解析不出（`#dbf` 那行）。抽到这张时旧实现标「获得·异职业」、
 /// 永不扣卡组；改为记「未知」（不标获得），卡库更新（`refresh_names`）后重算扣掉那一行。
 #[test]
 fn b2_09_unknown_card_draw_is_unresolved_then_reconciled_after_cards_refresh() {
@@ -1588,7 +1588,7 @@ fn b2_09_unknown_card_draw_is_unresolved_then_reconciled_after_cards_refresh() {
     assert!(!t.cs.my_hand_gained.contains_key(&10));
 }
 
-/// B2-09：卡库更新后仍对不上卡组（确实是卡组外的牌）→ 补记「获得·异职业」。
+/// 卡库更新后仍对不上卡组（确实是卡组外的牌）→ 补记「获得·异职业」。
 #[test]
 fn b2_09_reconciled_card_outside_the_deck_is_marked_foreign() {
     let (mut t, mut p) = begun(tracker(vec![card("A", 11, "MINION")]), "10:NEW_Y:1:DECK");
@@ -1605,7 +1605,7 @@ fn b2_09_reconciled_card_outside_the_deck_is_marked_foreign() {
     assert!(t.cs.my_hand_gained.get(&10).is_some_and(|g| g.foreign));
 }
 
-/// B2-09：卡组全部解析得出时，查不到的抽牌仍按旧口径标「获得·异职业」。
+/// 卡组全部解析得出时，查不到的抽牌仍按旧口径标「获得·异职业」。
 #[test]
 fn b2_09_unknown_draw_with_fully_resolved_deck_stays_foreign() {
     let (mut t, mut p) = begun(tracker(vec![card("A", 11, "MINION")]), "10:NEW_X:1:DECK");
@@ -1614,9 +1614,9 @@ fn b2_09_unknown_draw_with_fully_resolved_deck_stays_foreign() {
     assert!(t.cs.my_hand_gained.get(&10).is_some_and(|g| g.foreign));
 }
 
-/* ─────────────── B2-06：回溯（Rewind）派生状态恢复 ─────────────── */
+/* ─────────────── 回溯（Rewind）派生状态恢复 ─────────────── */
 
-/// B2-06：真实日志以 GAME_RESET 恢复出牌前快照，然后在块外重新结算。
+/// 真实日志以 GAME_RESET 恢复出牌前快照，然后在块外重新结算。
 /// 原用例假定孤立 USED_REWIND 开启整回合重放，已被 2026-11 的真实输入证伪；
 /// 保留各项独立预期，改为使用解析器确认的动作检查点 / 撤销协议。
 #[test]
@@ -1681,7 +1681,7 @@ fn b2_06_rewind_does_not_double_count_plays_draws_or_deaths() {
     );
 }
 
-/// B2-06：重复记账只靠 `ActionRollback` 恢复动作检查点的快照来撤销，追踪器不按「同一实体再次打出」猜测回溯；
+/// 重复记账只靠 `ActionRollback` 恢复动作检查点的快照来撤销，追踪器不按「同一实体再次打出」猜测回溯；
 /// 没有撤销时，「弹回手再打出」照常计两次。
 #[test]
 fn b2_06_bounce_replay_without_rewind_still_counts_twice() {
@@ -1694,7 +1694,7 @@ fn b2_06_bounce_replay_without_rewind_still_counts_twice() {
     assert_eq!(t.cs.played.mine.get("A"), Some(&2));
 }
 
-/// B2-06：单独的回溯标记（USED_REWIND 也出现在重新结算后的定义里）不撤销任何记账，再次打出照常计数。
+/// 单独的回溯标记（USED_REWIND 也出现在重新结算后的定义里）不撤销任何记账，再次打出照常计数。
 #[test]
 fn b2_06_lone_rewind_marker_does_not_dedupe_replays() {
     let (mut t, mut p) = begun(tracker(vec![card("A", 11, "MINION")]), "20:A:1:DECK");
@@ -1713,7 +1713,7 @@ fn b2_06_lone_rewind_marker_does_not_dedupe_replays() {
     assert_eq!(t.cs.played.mine.get("A"), Some(&2));
 }
 
-/// B2-06：解析器识别三种回溯标记（GAME_RESET 块 / RESET_GAME 行 / USED_REWIND 标签），
+/// 解析器识别三种回溯标记（GAME_RESET 块 / RESET_GAME 行 / USED_REWIND 标签），
 /// GAME_RESET 块内的区移动带 `in_game_reset`。
 #[test]
 fn b2_06_parser_emits_rewind_boundaries() {
@@ -1754,7 +1754,7 @@ fn b2_06_parser_emits_rewind_boundaries() {
     assert!(back.in_game_reset);
 }
 
-/// B2-20：真实 POWER 块→未知手牌来源→重连→奥秘池；重新洗入后普通抽牌不能沿用旧限制。
+/// 真实 POWER 块→未知手牌来源→重连→奥秘池；重新洗入后普通抽牌不能沿用旧限制。
 #[test]
 fn b2_20_drawer_survives_reconnect_and_constrains_secret() {
     let mut parser = PowerLogParser::new();
@@ -1824,7 +1824,7 @@ fn b2_20_drawer_survives_reconnect_and_constrains_secret() {
         .all(|c| c.possible));
     // 生成器没有 RELATED tokens 时，用现有生成池识别火焰。
     feed(&mut t, &scenario::lines(&mut parser, "@50 z=GRAVEYARD"));
-    // 45 = Pyrotechnician。它的池是任意职业的火焰法术，生成的奥秘实体照真机带 CLASS（H-109：任意职业来源
+    // 45 = Pyrotechnician。它的池是任意职业的火焰法术，生成的奥秘实体照真机带 CLASS（任意职业来源
     // 而实体没带 CLASS 时该格按未解析处理，不退回英雄职业猜）
     let generated = scenario::lines(
         &mut parser,
@@ -1853,7 +1853,7 @@ fn b2_20_drawer_survives_reconnect_and_constrains_secret() {
     );
 }
 
-/// F1-01：随从实际付款与亡语召唤走不同证据；法术付款、重复/重连进场不冒充进度。
+/// 随从实际付款与亡语召唤走不同证据；法术付款、重复/重连进场不冒充进度。
 #[test]
 fn f1_01_old_god_progress_uses_payment_and_summon_events() {
     let mut parser = PowerLogParser::new();
@@ -1912,7 +1912,7 @@ fn f1_01_old_god_progress_uses_payment_and_summon_events() {
         deity,
         [("BACON_OLD_GOD_ATTACK", 31), ("BACON_OLD_GOD_HEALTH", 42)]
     );
-    // 两位古神的协同位从 `specialCounters.json` 的协同表读（TD-E-109），要带仓库规则表
+    // 两位古神的协同位从 `specialCounters.json` 的协同表读，要带仓库规则表
     let mut t = tracker(vec![
         card("DR", 40, "MINION"),
         card("SPELL", 41, "SPELL"),

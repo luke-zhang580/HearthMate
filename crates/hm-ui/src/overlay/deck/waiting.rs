@@ -65,7 +65,7 @@ struct WaitingInputs<'a> {
     lib_has: bool,
 }
 
-/// 场景名回显（IR-H-05：`hs.scene` 是内部枚举，走 `scene.*` 字典）；字典里没有的场景不写（原值仍在悬停里）。
+/// 场景名回显（`hs.scene` 是内部枚举，走 `scene.*` 字典）；字典里没有的场景不写（原值仍在悬停里）。
 fn scene_text(tr: Tr, scene: &str) -> String {
     if scene.is_empty() {
         return String::new();
@@ -135,7 +135,7 @@ fn waiting_model(tr: Tr, phase: OverlayPhase, i: &WaitingInputs<'_>) -> WaitingM
             },
         ]
     } else if i.lib_has {
-        // 卡组库有存货：工具条第一枚「卡组」就能直接换上（IR2-G-26）
+        // 卡组库有存货：工具条第一枚「卡组」就能直接换上
         vec![tr.get("waiting.noDeckCoachLib")]
     } else {
         vec![tr.get("waiting.noDeckCoach")]
