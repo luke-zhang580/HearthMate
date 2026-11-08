@@ -7,7 +7,7 @@
 
 use std::sync::Arc;
 
-use hm_contract::ipc::IpcReply;
+use hm_contract::ipc::{IpcErrorCode, IpcReply};
 use hm_contract::types::{
     MatchReplayVM, MatchSide, ReplayBgVM, ReplayCardVM, ReplaySideVM, ReplayTurnVM,
 };
@@ -75,10 +75,13 @@ fn card_text(card: &ReplayCardVM) -> String {
 }
 
 fn error_text(tr: Tr, error: &str) -> String {
+    const NOT_FOUND: &str = IpcErrorCode::NotFound.as_str();
+    const CORRUPT: &str = IpcErrorCode::Corrupt.as_str();
+    const BUSY: &str = IpcErrorCode::Busy.as_str();
     tr.get(match error {
-        "notfound" => "matches.boardReplay.notFound",
-        "corrupt" => "matches.boardReplay.corrupt",
-        "busy" => "matches.boardReplay.busy",
+        NOT_FOUND => "matches.boardReplay.notFound",
+        CORRUPT => "matches.boardReplay.corrupt",
+        BUSY => "matches.boardReplay.busy",
         _ => "matches.boardReplay.failed",
     })
 }
@@ -585,9 +588,9 @@ mod tests {
         assert!(!board.land("k", r1, ready(5)));
         assert_eq!(board.get("k"), Some(&Board::Loading { gen: r2 }));
         // R2 失败落值；R1 的成功再晚到也不盖
-        assert!(board.land("k", r2, Board::Error("notfound".to_owned())));
+        assert!(board.land("k", r2, Board::Error("notFound".to_owned())));
         assert!(!board.land("k", r1, ready(5)));
-        assert_eq!(board.get("k"), Some(&Board::Error("notfound".to_owned())));
+        assert_eq!(board.get("k"), Some(&Board::Error("notFound".to_owned())));
         // 收起重开 R3 成功、用户选到第 2 回合后，R1 / R2 的旧回包都不重置回第 0 个
         toggle_slot(&mut board, "k", &BoardGuard::default());
         let r3 = toggle_slot(&mut board, "k", &BoardGuard::default()).expect("R3 重开");

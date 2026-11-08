@@ -13,8 +13,8 @@ use std::collections::{HashMap, HashSet};
 use std::time::Duration;
 
 use hm_contract::ipc::{
-    BackupDataReply, ClearMatchesReply, IpcApplied, IpcReply, IpcResult, RestoreDataReply,
-    UiModeSource,
+    BackupDataReply, ClearMatchesReply, IpcApplied, IpcErrorCode, IpcReply, IpcResult,
+    RestoreDataReply, UiModeSource,
 };
 use hm_contract::prev_settings::{
     has_snapshot, restore_patch, RestorePrevSettingsReply, SettingsSnapshotKind,
@@ -1308,6 +1308,7 @@ async fn restore_flow(tr: Tr, mut res: Result<RestoreDataReply, bridge::BridgeEr
                 });
         }
     }
+    const NOT_PREPARED: &str = IpcErrorCode::NotPrepared.as_str();
     let dict = tr.now();
     match res {
         Ok(reply) if reply.ok && reply.restarting == Some(true) => {
@@ -1322,7 +1323,7 @@ async fn restore_flow(tr: Tr, mut res: Result<RestoreDataReply, bridge::BridgeEr
             Some("cancel") => {}
             Some("empty") => feedback::toast(ToastKind::Err, dict.text("status.restoreEmpty")),
             Some("busy") => feedback::toast(ToastKind::Info, dict.text("restore.preview.busy")),
-            Some("notprepared") => {
+            Some(NOT_PREPARED) => {
                 feedback::toast(ToastKind::Err, dict.text("restore.preview.notPrepared"))
             }
             // 审阅 A01：备份损坏 / 不完整 / 不配套 / 来自更新版本——宿主已把细节记进日志，这里说清「没改任何数据」+ 哪类问题
@@ -1913,17 +1914,26 @@ mod tests {
             ..ok
         };
         assert_eq!(clear_matches_text(&d, &no_backup), "Cleared 30 matches");
-        let failed = |error: &str| ClearMatchesReply {
-            error: Some(error.to_owned()),
+        let failed = |error: IpcErrorCode| ClearMatchesReply {
+            error: Some(error.into()),
             ..ClearMatchesReply::default()
         };
-        assert_eq!(clear_matches_text(&d, &failed("backup")), "Backup failed");
-        assert_eq!(clear_matches_text(&d, &failed("flush")), "Flush failed");
-        assert_eq!(clear_matches_text(&d, &failed("write")), "Clear failed");
+        assert_eq!(
+            clear_matches_text(&d, &failed(IpcErrorCode::Backup)),
+            "Backup failed"
+        );
+        assert_eq!(
+            clear_matches_text(&d, &failed(IpcErrorCode::Flush)),
+            "Flush failed"
+        );
+        assert_eq!(
+            clear_matches_text(&d, &failed(IpcErrorCode::Write)),
+            "Clear failed"
+        );
         let detailed = ClearMatchesReply {
             backup_path: Some("/b/a".to_owned()),
             steps: Some(vec!["backup".to_owned(), "truncate".to_owned()]),
-            ..failed("write")
+            ..failed(IpcErrorCode::Write)
         };
         assert_eq!(
             clear_matches_text(&d, &detailed),

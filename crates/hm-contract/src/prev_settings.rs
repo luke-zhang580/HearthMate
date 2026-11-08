@@ -208,7 +208,7 @@ pub struct RestorePrevSettingsReply {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::ipc::IpcReply;
+    use crate::ipc::{IpcErrorCode, IpcReply};
     use serde_json::json;
 
     fn obj(v: Value) -> Map<String, Value> {
@@ -493,7 +493,7 @@ mod tests {
         );
         let failed: IpcReply<RestorePrevSettingsReply> =
             serde_json::from_value(json!({ "ok": false, "error": "write" })).expect("读回");
-        assert_eq!(failed, IpcReply::failed("write"));
+        assert_eq!(failed, IpcReply::failed(IpcErrorCode::Write));
         let default = RestorePrevSettingsReply::default();
         assert_eq!(
             serde_json::from_value::<RestorePrevSettingsReply>(

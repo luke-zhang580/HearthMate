@@ -613,7 +613,9 @@ pub fn deny_reply(label: &str, channel: &str) -> Option<hm_contract::ipc::IpcRes
         return None;
     }
     tracing::warn!("[ipc] 窗口 {label} 无权调用 {channel}");
-    Some(hm_contract::ipc::IpcResult::failure("forbidden"))
+    Some(hm_contract::ipc::IpcResult::failure(
+        hm_contract::ipc::IpcErrorCode::Forbidden,
+    ))
 }
 
 /// 把 75 条命令交给 `tauri::Builder::invoke_handler`。

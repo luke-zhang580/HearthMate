@@ -74,7 +74,7 @@ pub fn deck_library_wal_path(file: &Path) -> PathBuf {
 #[derive(Debug, thiserror::Error)]
 pub enum DeckLibraryError {
     /// 读盘未确认磁盘内容安全，禁止再用内存覆盖 `decks.json`
-    /// （TS `DECK_LIBRARY_LOAD_FAILED`，IPC 原样回传该前缀）。
+    /// （TS `DECK_LIBRARY_LOAD_FAILED`；IPC 回错误码 `deckLibraryLoadFailed`）。
     #[error("deck-library-load-failed")]
     LoadFailed,
     /// 已达 [`MAX_SAVED_DECKS`]。

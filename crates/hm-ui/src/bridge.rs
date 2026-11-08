@@ -1192,6 +1192,7 @@ pub async fn write_clipboard(text: &str) -> bool {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use hm_contract::ipc::IpcErrorCode;
 
     #[test]
     fn command_name_is_kebab_to_snake_and_idempotent() {
@@ -1322,7 +1323,10 @@ mod tests {
             accepted(&serde_json::json!({ "ok": false, "error": "forbidden" })),
             None
         );
-        assert_eq!(channel_accepted(&IpcReply::failed("forbidden")), None);
+        assert_eq!(
+            channel_accepted(&IpcReply::failed(IpcErrorCode::Forbidden)),
+            None
+        );
     }
 
     #[test]
@@ -1507,7 +1511,7 @@ mod tests {
             serde_json::from_str(r#"{"ok":false,"error":"forbidden"}"#).expect("JSON");
         assert_eq!(
             ipc_reply_from_tree::<StateStreamSubscribed>(&tree),
-            Ok(IpcReply::failed("forbidden")),
+            Ok(IpcReply::failed(IpcErrorCode::Forbidden)),
             "失败信封落 Failed"
         );
     }

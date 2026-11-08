@@ -2000,7 +2000,7 @@ pub fn build_hs_vm_with(
         // F2-01：炉石在跑却没有输出对局日志
         logs_silent: c.onboard.hs_logs_silent.then_some(true),
         // F2-05：设置里的自定义安装目录没被采用的原因码
-        hs_path_rejected: c.onboard.hs_path_reject.map(|r| r.code().to_string()),
+        hs_path_rejected: c.onboard.hs_path_reject.map(|r| r.code().into()),
         // B4-08：本次启动「从备份恢复」的换入结论（渲染层首帧 toast 一次）
         restore_notice: data.restore_notice.clone(),
         // WP-4D（F1-06 b）：地下竞技场输后重抽的整副排序

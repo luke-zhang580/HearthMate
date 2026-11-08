@@ -29,7 +29,7 @@ use hm_contract::deck_rules::{
     DraftCard, BUILDER_CLASSES,
 };
 use hm_contract::ipc::{
-    DecodeDeckReply, EncodeDeckReply, HeroDbfReply, IpcResult, SearchCardsReply,
+    DecodeDeckReply, EncodeDeckReply, HeroDbfReply, IpcErrorCode, IpcResult, SearchCardsReply,
 };
 use js_sys::{Array, Function, Object, Reflect};
 use leptos::prelude::*;
@@ -381,11 +381,11 @@ async fn load_code() {
 
 /* ───────────────────────── 编码 / 保存 / 复制 ───────────────────────── */
 
-/// `hero-dbf-for-class`（TS `heroDbfForBuilder`）：拿到英雄 dbfId 就返回；拿不到时按错误码（`no-class` /
-/// `cards-unavailable` / 其余一律 `hero-missing`）写 err 提示并返回 `None`。
+/// `hero-dbf-for-class`（TS `heroDbfForBuilder`）：拿到英雄 dbfId 就返回；拿不到时按错误码（`noClass` /
+/// `cardsUnavailable` / 其余一律 `heroMissing`）写 err 提示并返回 `None`。
 async fn hero_dbf(klass: String) -> Result<i64, String> {
     let error = if klass.is_empty() {
-        "no-class".to_owned()
+        IpcErrorCode::NoClass.into()
     } else {
         let res: Result<HeroDbfReply, _> = bridge::call(
             "hero-dbf-for-class",
@@ -398,11 +398,13 @@ async fn hero_dbf(klass: String) -> Result<i64, String> {
         match res {
             Ok(reply) => match reply.dbf_id {
                 Some(dbf) if reply.ok && dbf != 0 => return Ok(dbf),
-                _ => reply.error.unwrap_or_else(|| "hero-missing".to_owned()),
+                _ => reply
+                    .error
+                    .unwrap_or_else(|| IpcErrorCode::HeroMissing.into()),
             },
             Err(err) => {
                 bridge::report_error("hero-dbf-for-class", &err);
-                "hero-missing".to_owned()
+                IpcErrorCode::HeroMissing.into()
             }
         }
     };

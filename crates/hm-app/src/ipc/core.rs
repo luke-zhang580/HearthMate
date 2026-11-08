@@ -10,7 +10,7 @@
     reason = "IPC 约定：命令体失败已在函数内记日志并回错误帧，Result<_, ()> 只作短路信号"
 )]
 use hm_contract::ipc::{
-    commands, AppStateSnapshot, IpcApplied, IpcReply, IpcResult, SetUiModeReply,
+    commands, AppStateSnapshot, IpcApplied, IpcErrorCode, IpcReply, IpcResult, SetUiModeReply,
 };
 use hm_contract::prev_settings::{
     restore_patch, RestorePrevSettingsReply, RestorePrevSettingsRequest, SettingsSnapshotKind,
@@ -153,7 +153,7 @@ fn set_lang_blocking(
         Err(e) => {
             // settings 读失败会话 / 密钥后端不可用时 set 会失败：不能让渲染层拿到未处理拒绝（M-07）
             tracing::warn!("[settings] set-lang 失败：{e}");
-            return applied_failure("write");
+            return applied_failure(IpcErrorCode::Write);
         }
     }
     reply::ok_applied(&run_side_effects(
@@ -208,7 +208,7 @@ fn set_setting_blocking(
     // P3-2：摘掉的原因随回包 `skinIssues` 回给渲染层（此前多键补丁照回 ok、只留 warn 日志，用户数据被静默丢弃）
     let skin_issues = crate::skin_vm::screen_skin_patch(&mut clean);
     if clean.is_empty() {
-        return with_skin_issues(applied_failure("invalid"), skin_issues);
+        return with_skin_issues(applied_failure(IpcErrorCode::Invalid), skin_issues);
     }
 
     // AR-01：取串行闸 → 读旧热键 → 写，守卫持到副作用跑完（见 `write_setting_patch`）
@@ -224,7 +224,7 @@ fn set_setting_blocking(
         Ok(false) => return with_skin_issues(reply::ok_applied(&[]), skin_issues),
         Err(e) => {
             tracing::warn!("[settings] 保存失败：{e}");
-            let mut failed = applied_failure("write");
+            let mut failed = applied_failure(IpcErrorCode::Write);
             // 外审 U5：toast 不再只说「设置保存失败」，带上短因（权限 / 占用 / 磁盘满 / 本次会话拒写）
             failed.reason = Some(Box::new(write_failure_reason(&e)));
             return with_skin_issues(failed, skin_issues);
@@ -278,7 +278,7 @@ fn set_ui_mode_blocking(
         return IpcReply::Failed(denied);
     }
     let Some(req) = parse_set_ui_mode(payload.as_ref()) else {
-        return IpcReply::failed("invalid");
+        return IpcReply::failed(IpcErrorCode::Invalid);
     };
     // AR-01：取串行闸 → 读当前值拼补丁 → 按到达序写，守卫持到副作用跑完（见 `write_ui_mode`）
     let UiModeWrite {
@@ -300,7 +300,7 @@ fn set_ui_mode_blocking(
         }
         Err(e) => {
             tracing::warn!("[settings] set-ui-mode 保存失败：{e}");
-            return IpcReply::failed("write");
+            return IpcReply::failed(IpcErrorCode::Write);
         }
     }
     let errors = run_side_effects(&app, &ctx, &side_effects_for(&patch, &prev_hotkey));
@@ -400,7 +400,7 @@ fn restore_prev_settings_blocking(
         return IpcReply::Failed(denied);
     }
     let Some(req) = parse_restore_prev_settings(payload.as_ref()) else {
-        return IpcReply::failed("invalid");
+        return IpcReply::failed(IpcErrorCode::Invalid);
     };
     // AR-01：取串行闸 → 读落盘槽位拼补丁 → 按到达序写，守卫持到副作用跑完（见 `write_restore_prev`）
     let RestorePrevWrite {
@@ -422,7 +422,7 @@ fn restore_prev_settings_blocking(
         None | Some(Ok(false)) => return not_restored,
         Some(Err(e)) => {
             tracing::warn!("[settings] restore-prev-settings 保存失败：{e}");
-            return IpcReply::failed("write");
+            return IpcReply::failed(IpcErrorCode::Write);
         }
     }
     let errors = run_side_effects(&app, &ctx, &side_effects_for(&patch, &prev_hotkey));
@@ -536,7 +536,7 @@ fn bg_pin_blocking(
         return IpcReply::Failed(denied);
     }
     let Some(req) = parse_bg_pin(payload.as_ref()) else {
-        return IpcReply::failed("invalid");
+        return IpcReply::failed(IpcErrorCode::Invalid);
     };
     // AR-01：取串行闸 → 读当前设置与本局置顶决策 → 换本局置顶 / 按到达序写，守卫持到副作用跑完（见 `write_bg_pin`）
     let Some(BgPinWrite {
@@ -547,14 +547,14 @@ fn bg_pin_blocking(
         saved,
     }) = write_bg_pin(&ctx, &req, seq)
     else {
-        return IpcReply::failed("invalid");
+        return IpcReply::failed(IpcErrorCode::Invalid);
     };
     let errors = match saved {
         // 写了设置：副作用里带推帧（本局置顶若也换了，此刻已在引擎里）
         Some(Ok(true)) => run_side_effects(&app, &ctx, &side_effects_for(&patch, &prev_hotkey)),
         Some(Err(e)) => {
             tracing::warn!("[settings] bg-pin 保存失败：{e}");
-            return IpcReply::failed("write");
+            return IpcReply::failed(IpcErrorCode::Write);
         }
         // 只换了本局置顶 / 什么都没变 / 整份补丁已被更晚到达的写覆盖：推一帧
         None | Some(Ok(false)) => {
@@ -646,7 +646,7 @@ fn session_bg_pins(ctx: &AppContext) -> BgPins {
 }
 
 /// 设置写入失败（入参非法 `invalid` / 没写成 `write`）：与 `{ ok: false, error }` 同形（`applyErrors` 缺省）。
-fn applied_failure(code: &str) -> IpcApplied {
+fn applied_failure(code: IpcErrorCode) -> IpcApplied {
     applied_from(IpcResult::failure(code))
 }
 
@@ -1412,12 +1412,12 @@ mod tests {
     fn core_replies_match_the_hand_built_json() {
         use super::{applied_failure, applied_from};
         use crate::ipc::reply;
-        use hm_contract::ipc::{IpcApplied, IpcReply, IpcResult};
+        use hm_contract::ipc::{IpcApplied, IpcErrorCode, IpcReply, IpcResult};
 
         // renderer-ready：成功 null；越权 forbidden 信封
         let ready: IpcReply<()> = IpcReply::Data(());
         assert_eq!(wire(&ready), "null");
-        let denied: IpcReply<()> = IpcReply::Failed(IpcResult::failure("forbidden"));
+        let denied: IpcReply<()> = IpcReply::Failed(IpcResult::failure(IpcErrorCode::Forbidden));
         assert_eq!(wire(&denied), r#"{"ok":false,"error":"forbidden"}"#);
         assert_eq!(
             serde_json::from_str::<IpcReply<()>>(&wire(&ready)).expect("读回"),
@@ -1436,15 +1436,15 @@ mod tests {
                 json!({"ok": true, "error": null, "applyErrors": ["syncTray", "syncObsClient"]}),
             ),
             (
-                applied_failure("invalid"),
+                applied_failure(IpcErrorCode::Invalid),
                 json!({"ok": false, "error": "invalid"}),
             ),
             (
-                applied_failure("write"),
+                applied_failure(IpcErrorCode::Write),
                 json!({"ok": false, "error": "write"}),
             ),
             (
-                applied_from(IpcResult::failure("forbidden")),
+                applied_from(IpcResult::failure(IpcErrorCode::Forbidden)),
                 json!({"ok": false, "error": "forbidden"}),
             ),
         ];
@@ -1461,7 +1461,7 @@ mod tests {
     fn set_setting_reply_reports_screened_skin_json() {
         use super::{applied_failure, with_skin_issues};
         use crate::ipc::reply;
-        use hm_contract::ipc::IpcApplied;
+        use hm_contract::ipc::{IpcApplied, IpcErrorCode};
 
         let mut patch = serde_json::Map::new();
         patch.insert("skinAccent".into(), json!("#e0a13a"));
@@ -1480,7 +1480,7 @@ mod tests {
             wire(&multi),
             wire(&json!({ "ok": true, "error": null, "skinIssues": want_issues }))
         );
-        let only = with_skin_issues(applied_failure("invalid"), issues);
+        let only = with_skin_issues(applied_failure(IpcErrorCode::Invalid), issues);
         assert_eq!(
             wire(&only),
             wire(&json!({ "ok": false, "error": "invalid", "skinIssues": want_issues }))
@@ -2326,6 +2326,7 @@ mod bg_pin_tests {
 mod write_reason_tests {
     use super::{applied_failure, write_failure_reason};
     use crate::settings::SettingsError;
+    use hm_contract::ipc::IpcErrorCode;
 
     /// 外审 U5：设置没写成时回包带短因——本次会话拒写与落盘 IO 错误各有一句（渲染层拼进「设置保存失败：…」），
     /// 错误码仍是 `write`；没有短因的失败（越权 / 入参不对）与改前同字节。
@@ -2356,14 +2357,14 @@ mod write_reason_tests {
             None,
             "判不出类别的按原文兜底（不像系统错误串就照写）"
         );
-        let mut failed = applied_failure("write");
+        let mut failed = applied_failure(IpcErrorCode::Write);
         failed.reason = Some(Box::new(write_failure_reason(&SettingsError::LoadFailed)));
         assert_eq!(
             serde_json::to_string(&failed).expect("编码"),
             r#"{"ok":false,"error":"write","reason":{"key":"err.kind.readOnly"}}"#
         );
         assert_eq!(
-            serde_json::to_string(&applied_failure("invalid")).expect("编码"),
+            serde_json::to_string(&applied_failure(IpcErrorCode::Invalid)).expect("编码"),
             r#"{"ok":false,"error":"invalid"}"#
         );
     }

@@ -11,8 +11,8 @@
 //! 2. **`set-setting` 写入闸**（[`screen_skin_patch`]）：补丁里的 `skinAdvancedJson` 过一遍
 //!    `advanced_json_issues`，不过就从补丁里摘掉（TS 设置页本就「只在 validateSkin.ok 时落盘」，
 //!    宿主此前只验「是 JSON 对象」）；P3-2 起摘掉的原因随回包 `IpcApplied.skinIssues` 回给渲染层。
-//! 3. **`skin-import` 读入闸**（[`skin_import_issues`]）：同一份校验。R10-X1：不收**不再**回 `baddata`——原文照回、
-//!    原因随 `SkinImportReply.issues`（渲染层照修前填进编辑框、逐条列原因、不落盘）；`baddata` 只留给形状不对。
+//! 3. **`skin-import` 读入闸**（[`skin_import_issues`]）：同一份校验。R10-X1：不收**不再**回 `badData`——原文照回、
+//!    原因随 `SkinImportReply.issues`（渲染层照修前填进编辑框、逐条列原因、不落盘）；`badData` 只留给形状不对。
 //!
 //! # 帧载荷
 //!

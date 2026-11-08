@@ -1106,7 +1106,7 @@ mod tests {
     #[test]
     fn skin_ipc_refusals_reach_the_host_log() {
         assert!(is_refusal(Some("write")));
-        assert!(is_refusal(Some("baddata")));
+        assert!(is_refusal(Some("badData")));
         assert!(is_refusal(None));
         assert!(!is_refusal(Some("cancel")), "用户取消不落日志");
     }

@@ -183,7 +183,7 @@ mod tests {
         assert_eq!(decoded.sideboards.as_ref().map(|s| s[0].owner), Some(90749));
         check_tree_with(ok, decode_deck);
         for failed in [
-            json!({"ok":false,"error":"baddata"}),
+            json!({"ok":false,"error":"badData"}),
             json!({"ok":false,"error":"forbidden"}),
         ] {
             check_tree_with(failed, decode_deck);
@@ -193,11 +193,11 @@ mod tests {
     #[test]
     fn hero_and_encode_readers_keep_codes_and_error_codes() {
         check_tree_with(json!({"ok":true,"error":null,"dbfId":274}), hero_dbf);
-        check_tree_with(json!({"ok":false,"error":"hero-missing"}), hero_dbf);
+        check_tree_with(json!({"ok":false,"error":"heroMissing"}), hero_dbf);
         check_tree_with(
             json!({"ok":true,"error":null,"code":"AAECAf0E"}),
             encode_deck,
         );
-        check_tree_with(json!({"ok":false,"error":"baddata"}), encode_deck);
+        check_tree_with(json!({"ok":false,"error":"badData"}), encode_deck);
     }
 }

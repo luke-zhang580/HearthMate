@@ -4,9 +4,9 @@
 //! # 应用 ID
 //!
 //! 仓库里不放 client id：构建时读环境变量 `HM_TWITCH_CLIENT_ID`（[`TWITCH_CLIENT_ID`]）。为空时 `twitch-auth start`
-//! 直接回 `{ ok: false, phase: "error", error: "no-client-id" }`、**不发任何请求**，续期线程也不起。每个动作的回包都带
+//! 直接回 `{ ok: false, phase: "error", error: "noClientId" }`、**不发任何请求**，续期线程也不起。每个动作的回包都带
 //! `clientIdConfigured`（[`client_id_configured`]）：没配时设置页干脆不渲染「连接 Twitch」块，只留手工粘贴令牌
-//!（r15d d-twitch，用户 10-11 裁定；构建时配上应用 ID，入口自动回来）；`start` 的 `no-client-id` 留作兜底。
+//!（r15d d-twitch，用户 10-11 裁定；构建时配上应用 ID，入口自动回来）；`start` 的 `noClientId` 留作兜底。
 //! 应用须在 Twitch 控制台注册为 **Public** client：Device Code 流程不需要、也不带 client secret；public client 的
 //! refresh token **只能用一次**，每次续期都要把新的存回去。
 //!
@@ -42,7 +42,7 @@
 use std::sync::{Arc, Mutex, MutexGuard};
 use std::time::Duration;
 
-use hm_contract::ipc::{TwitchAuthPhase, TwitchAuthReply};
+use hm_contract::ipc::{IpcErrorCode, TwitchAuthPhase, TwitchAuthReply};
 use serde::{Deserialize, Serialize};
 use serde_json::{Map, Value};
 use tauri::{AppHandle, Manager as _};
@@ -92,26 +92,26 @@ const REFRESH_PERIOD: Duration = Duration::from_secs(5 * 60);
 const TRUSTED_HOSTS: [&str; 3] = ["www.twitch.tv", "twitch.tv", "id.twitch.tv"];
 
 /// 原因码（契约 `TwitchAuthReply.error`）：本构建没配 Twitch 应用 ID
-pub const ERR_NO_CLIENT_ID: &str = "no-client-id";
+pub const ERR_NO_CLIENT_ID: IpcErrorCode = IpcErrorCode::NoClientId;
 /// 原因码：连不上 / 超时 / 客户端建不起来
-pub const ERR_NETWORK: &str = "network";
+pub const ERR_NETWORK: IpcErrorCode = IpcErrorCode::Network;
 /// 原因码：Twitch 回了认不出的错误状态
-pub const ERR_HTTP: &str = "http";
+pub const ERR_HTTP: IpcErrorCode = IpcErrorCode::Http;
 /// 原因码：回包形状不对（缺字段、授权页不在白名单、令牌字符不合法、体过大）
-pub const ERR_BAD_REPLY: &str = "bad-reply";
+pub const ERR_BAD_REPLY: IpcErrorCode = IpcErrorCode::BadReply;
 /// 原因码：当前没有等待中的流程（`open`）或流程已被新的 `start` / `cancel` / `disconnect` 取代（被顶掉的那次 `start`
 /// 一律回它，设置页显示「已被取消，或被新的连接请求取代」，外部审阅 R12）
-pub const ERR_NOT_WAITING: &str = "not-waiting";
+pub const ERR_NOT_WAITING: IpcErrorCode = IpcErrorCode::NotWaiting;
 /// 原因码：系统浏览器打不开
-pub const ERR_OPEN: &str = "open";
+pub const ERR_OPEN: IpcErrorCode = IpcErrorCode::Open;
 /// 原因码：令牌写不进设置
-pub const ERR_WRITE: &str = "write";
+pub const ERR_WRITE: IpcErrorCode = IpcErrorCode::Write;
 /// 原因码：凭据管理器里的续期记录读写失败
-pub const ERR_SECRET: &str = "secret";
+pub const ERR_SECRET: IpcErrorCode = IpcErrorCode::Secret;
 /// 原因码（续期线程记在流程槽，`phase = error`）：refresh token 被撤销，令牌已清——要重新连接
-pub const ERR_REVOKED: &str = "revoked";
+pub const ERR_REVOKED: IpcErrorCode = IpcErrorCode::Revoked;
 /// 原因码（同上）：续期换上了新令牌，但新的续期记录没存下——令牌照用，到期后掉线，要重新连接
-pub const ERR_REFRESH_LOST: &str = "refresh-lost";
+pub const ERR_REFRESH_LOST: IpcErrorCode = IpcErrorCode::RefreshLost;
 
 /// 构建时注入的应用 ID（去空白后为空 = 没配）。
 #[must_use]
@@ -201,12 +201,12 @@ pub struct DeviceStart {
     pub interval_s: u64,
 }
 
-/// 读 `POST /oauth2/device` 的回包：非 2xx → `http`；缺字段 / 授权页不在白名单 → `bad-reply`。
+/// 读 `POST /oauth2/device` 的回包：非 2xx → `http`；缺字段 / 授权页不在白名单 → `badReply`。
 ///
 /// # Errors
 ///
 /// 原因码（[`ERR_HTTP`] / [`ERR_BAD_REPLY`]）。
-pub fn parse_device_start(status: u16, body: &str) -> Result<DeviceStart, &'static str> {
+pub fn parse_device_start(status: u16, body: &str) -> Result<DeviceStart, IpcErrorCode> {
     if !is_success(status) {
         return Err(ERR_HTTP);
     }
@@ -298,11 +298,11 @@ pub enum PollOutcome {
     /// 用户拒绝
     Denied,
     /// 认不出的错误（原因码）
-    Failed(&'static str),
+    Failed(IpcErrorCode),
 }
 
 /// 轮询回包分类：说明按子串、不区分大小写判——`pending` → 等，`slow_down` → 加间隔，`expired` / `invalid device code` →
-/// 过期，`denied` / `declin` → 拒绝，其余 4xx → `http`；2xx 但令牌读不出 → `bad-reply`。
+/// 过期，`denied` / `declin` → 拒绝，其余 4xx → `http`；2xx 但令牌读不出 → `badReply`。
 #[must_use]
 pub fn classify_token_reply(status: u16, body: &str) -> PollOutcome {
     if is_success(status) {
@@ -534,7 +534,7 @@ struct FlowSlot {
     user_code: Option<String>,
     verification_uri: Option<String>,
     deadline_ms: i64,
-    error: Option<&'static str>,
+    error: Option<IpcErrorCode>,
 }
 
 impl FlowSlot {
@@ -560,7 +560,7 @@ pub struct FlowView {
     /// 等待中：剩余秒数
     pub expires_in_s: Option<i64>,
     /// 结束于错误时的原因码
-    pub error: Option<&'static str>,
+    pub error: Option<IpcErrorCode>,
 }
 
 /// 进程内唯一的授权流程槽（代号 + 进度）。
@@ -623,7 +623,7 @@ impl AuthFlow {
         &self,
         generation: u64,
         phase: TwitchAuthPhase,
-        error: Option<&'static str>,
+        error: Option<IpcErrorCode>,
     ) -> TwitchAuthPhase {
         let mut slot = self.lock();
         if slot.generation != generation {
@@ -641,7 +641,7 @@ impl AuthFlow {
     /// 续期线程报的授权故障（[`ERR_REVOKED`] / [`ERR_REFRESH_LOST`]）：不在等待中时把槽记成 `error` + 原因码，代号不变；
     /// 等待中不动（用户正在重新连接，新授权落盘后故障自然消失）。下一次 `start` / `cancel` / `disconnect` 复位时清掉。
     /// 返回是否记下。
-    pub fn flag(&self, code: &'static str) -> bool {
+    pub fn flag(&self, code: IpcErrorCode) -> bool {
         let mut slot = self.lock();
         if slot.phase == TwitchAuthPhase::Waiting {
             return false;
@@ -688,7 +688,7 @@ impl AuthFlow {
 pub fn reply_of(
     view: &FlowView,
     ok: bool,
-    error: Option<&'static str>,
+    error: Option<IpcErrorCode>,
     auto_refresh: bool,
     client_id_configured: bool,
 ) -> TwitchAuthReply {
@@ -699,7 +699,7 @@ pub fn reply_of(
         user_code: view.user_code.clone().filter(|_| waiting),
         verification_uri: view.verification_uri.clone().filter(|_| waiting),
         expires_in: view.expires_in_s.filter(|_| waiting),
-        error: error.or(view.error).map(str::to_owned),
+        error: error.or(view.error).map(String::from),
         auto_refresh,
         client_id_configured,
     }
@@ -708,7 +708,7 @@ pub fn reply_of(
 /// 动作在发请求之前就办不成（没配应用 ID / 客户端建不起来）：`{ ok: false, phase: "error", error }`，流程槽不动。
 #[must_use]
 pub fn refusal_reply(
-    code: &'static str,
+    code: IpcErrorCode,
     auto_refresh: bool,
     client_id_configured: bool,
 ) -> TwitchAuthReply {
@@ -726,21 +726,21 @@ pub fn refusal_reply(
 
 /* ───────────────────────────── 传输与宿主（可注入） ───────────────────────────── */
 
-/// Twitch 的 HTTP 传输：回 `(状态码, 响应体)`，**非 2xx 也回体**；连不上 / 超时回 `network`，体超过 64 KB 回 `bad-reply`。
+/// Twitch 的 HTTP 传输：回 `(状态码, 响应体)`，**非 2xx 也回体**；连不上 / 超时回 `network`，体超过 64 KB 回 `badReply`。
 pub trait TokenHttp: std::fmt::Debug + Send + Sync {
     /// `POST`，表单体（`application/x-www-form-urlencoded`，[`form_urlencode`]）。
     ///
     /// # Errors
     ///
     /// 原因码（[`ERR_NETWORK`] / [`ERR_BAD_REPLY`]）。
-    fn post_form(&self, url: &str, form: &[(&str, &str)]) -> Result<(u16, String), &'static str>;
+    fn post_form(&self, url: &str, form: &[(&str, &str)]) -> Result<(u16, String), IpcErrorCode>;
 
     /// `GET`，带 `Authorization: OAuth <access_token>`（`/oauth2/validate`）。
     ///
     /// # Errors
     ///
     /// 同 [`TokenHttp::post_form`]。
-    fn get_oauth(&self, url: &str, access_token: &str) -> Result<(u16, String), &'static str>;
+    fn get_oauth(&self, url: &str, access_token: &str) -> Result<(u16, String), IpcErrorCode>;
 }
 
 /// 当前的 Twitch 身份（三个设置键的值；`Debug` 不带令牌）。
@@ -777,25 +777,25 @@ pub trait AuthStore: std::fmt::Debug + Send + Sync {
     /// # Errors
     ///
     /// [`ERR_WRITE`]。
-    fn write_settings(&self, patch: &Map<String, Value>) -> Result<(), &'static str>;
+    fn write_settings(&self, patch: &Map<String, Value>) -> Result<(), IpcErrorCode>;
     /// 读续期记录。
     ///
     /// # Errors
     ///
     /// [`ERR_SECRET`]。
-    fn read_record(&self) -> Result<Option<String>, &'static str>;
+    fn read_record(&self) -> Result<Option<String>, IpcErrorCode>;
     /// 写续期记录。
     ///
     /// # Errors
     ///
     /// [`ERR_SECRET`]。
-    fn write_record(&self, raw: &str) -> Result<(), &'static str>;
+    fn write_record(&self, raw: &str) -> Result<(), IpcErrorCode>;
     /// 删续期记录（不存在算成功）。
     ///
     /// # Errors
     ///
     /// [`ERR_SECRET`]。
-    fn delete_record(&self) -> Result<(), &'static str>;
+    fn delete_record(&self) -> Result<(), IpcErrorCode>;
 }
 
 /// 令牌落盘闸（见模块头「并发」）。
@@ -836,7 +836,7 @@ pub fn begin(
     client_id: &str,
     http: &dyn TokenHttp,
     store: &dyn AuthStore,
-) -> Result<PollJob, &'static str> {
+) -> Result<PollJob, IpcErrorCode> {
     let generation = flow.reset();
     let started = http
         .post_form(DEVICE_URL, &[("client_id", client_id), ("scopes", SCOPES)])
@@ -976,7 +976,7 @@ pub fn store_grant(
     grant: &TokenGrant,
     http: &dyn TokenHttp,
     store: &dyn AuthStore,
-) -> Result<GrantStep, &'static str> {
+) -> Result<GrantStep, IpcErrorCode> {
     let login = fetch_login(http, &grant.access_token);
     let _gate = store_gate();
     if !flow.is_current(generation) {
@@ -1019,7 +1019,7 @@ pub enum RefreshStep {
 impl RefreshStep {
     /// 要报给用户的授权故障（记进流程槽的原因码）；其余结论不打扰用户。
     #[must_use]
-    pub const fn fault(self) -> Option<&'static str> {
+    pub const fn fault(self) -> Option<IpcErrorCode> {
         match self {
             Self::Revoked => Some(ERR_REVOKED),
             Self::RecordLost => Some(ERR_REFRESH_LOST),
@@ -1145,7 +1145,7 @@ fn persist_refreshed(grant: &TokenGrant, old_oauth: &str, store: &dyn AuthStore)
 /// # Errors
 ///
 /// [`ERR_WRITE`]（令牌没清掉）/ [`ERR_SECRET`]（令牌已清、记录没删掉）。
-pub fn disconnect_with(store: &dyn AuthStore) -> Result<(), &'static str> {
+pub fn disconnect_with(store: &dyn AuthStore) -> Result<(), IpcErrorCode> {
     let _gate = store_gate();
     let record = store.delete_record();
     let mut patch = Map::new();
@@ -1176,7 +1176,7 @@ impl AppAuthStore {
     fn with_secrets<R>(
         &self,
         op: impl FnOnce(&dyn crate::secrets::SecretStore) -> Result<R, super::IntegrationError>,
-    ) -> Result<R, &'static str> {
+    ) -> Result<R, IpcErrorCode> {
         let state = self
             .app
             .try_state::<super::host::IntegrationsState>()
@@ -1210,7 +1210,7 @@ impl AuthStore for AppAuthStore {
             .unwrap_or_default()
     }
 
-    fn write_settings(&self, patch: &Map<String, Value>) -> Result<(), &'static str> {
+    fn write_settings(&self, patch: &Map<String, Value>) -> Result<(), IpcErrorCode> {
         match crate::context::write_host_settings(&self.app, patch) {
             Ok(failed) => {
                 if !failed.is_empty() {
@@ -1225,15 +1225,15 @@ impl AuthStore for AppAuthStore {
         }
     }
 
-    fn read_record(&self) -> Result<Option<String>, &'static str> {
+    fn read_record(&self) -> Result<Option<String>, IpcErrorCode> {
         self.with_secrets(|s| s.get(crate::secrets::KEY_TWITCH_REFRESH))
     }
 
-    fn write_record(&self, raw: &str) -> Result<(), &'static str> {
+    fn write_record(&self, raw: &str) -> Result<(), IpcErrorCode> {
         self.with_secrets(|s| s.set(crate::secrets::KEY_TWITCH_REFRESH, raw))
     }
 
-    fn delete_record(&self) -> Result<(), &'static str> {
+    fn delete_record(&self) -> Result<(), IpcErrorCode> {
         self.with_secrets(|s| s.delete(crate::secrets::KEY_TWITCH_REFRESH))
     }
 }
@@ -1245,7 +1245,7 @@ pub struct ReqwestTokenHttp {
 }
 
 impl TokenHttp for ReqwestTokenHttp {
-    fn post_form(&self, url: &str, form: &[(&str, &str)]) -> Result<(u16, String), &'static str> {
+    fn post_form(&self, url: &str, form: &[(&str, &str)]) -> Result<(u16, String), IpcErrorCode> {
         let sent = self
             .client
             .post(url)
@@ -1260,7 +1260,7 @@ impl TokenHttp for ReqwestTokenHttp {
         read_capped(sent)
     }
 
-    fn get_oauth(&self, url: &str, access_token: &str) -> Result<(u16, String), &'static str> {
+    fn get_oauth(&self, url: &str, access_token: &str) -> Result<(u16, String), IpcErrorCode> {
         let sent = self
             .client
             .get(url)
@@ -1278,7 +1278,7 @@ impl TokenHttp for ReqwestTokenHttp {
 /// 读状态码与至多 64 KB 的体（**不论状态码**）。
 fn read_capped(
     sent: reqwest::Result<reqwest::blocking::Response>,
-) -> Result<(u16, String), &'static str> {
+) -> Result<(u16, String), IpcErrorCode> {
     use std::io::Read as _;
     let response = sent.map_err(|e| {
         tracing::warn!("[twitch-auth] 请求失败：{e}");
@@ -1355,7 +1355,7 @@ fn spawn_poller(
     }
 }
 
-fn status_reply(store: &dyn AuthStore, ok: bool, error: Option<&'static str>) -> TwitchAuthReply {
+fn status_reply(store: &dyn AuthStore, ok: bool, error: Option<IpcErrorCode>) -> TwitchAuthReply {
     flow_reply(&FLOW, store, ok, error, client_id_configured())
 }
 
@@ -1365,7 +1365,7 @@ fn flow_reply(
     flow: &AuthFlow,
     store: &dyn AuthStore,
     ok: bool,
-    error: Option<&'static str>,
+    error: Option<IpcErrorCode>,
     client_id_configured: bool,
 ) -> TwitchAuthReply {
     reply_of(
@@ -1480,7 +1480,7 @@ mod tests {
         m.lock().expect("测试锁")
     }
 
-    fn reply(status: u16, body: Value) -> Result<(u16, String), &'static str> {
+    fn reply(status: u16, body: Value) -> Result<(u16, String), IpcErrorCode> {
         Ok((status, body.to_string()))
     }
 
@@ -1508,7 +1508,7 @@ mod tests {
     /// （模拟「`fetch_login` 那至多 15 s 里用户取消 / 重新开始」，NEW-twitch-02）。
     #[derive(Debug, Default)]
     struct ScriptHttp {
-        posts: Mutex<VecDeque<Result<(u16, String), &'static str>>>,
+        posts: Mutex<VecDeque<Result<(u16, String), IpcErrorCode>>>,
         validate: Mutex<Option<(u16, String)>>,
         sent: Mutex<Vec<String>>,
         cancel_at: Option<(usize, Arc<AuthFlow>)>,
@@ -1516,7 +1516,7 @@ mod tests {
     }
 
     impl ScriptHttp {
-        fn new(replies: Vec<Result<(u16, String), &'static str>>) -> Self {
+        fn new(replies: Vec<Result<(u16, String), IpcErrorCode>>) -> Self {
             Self {
                 posts: Mutex::new(replies.into()),
                 ..Self::default()
@@ -1533,7 +1533,7 @@ mod tests {
             &self,
             url: &str,
             form: &[(&str, &str)],
-        ) -> Result<(u16, String), &'static str> {
+        ) -> Result<(u16, String), IpcErrorCode> {
             let n = {
                 let mut sent = lock(&self.sent);
                 sent.push(format!("{url} {}", form_urlencode(form)));
@@ -1547,7 +1547,7 @@ mod tests {
             lock(&self.posts).pop_front().unwrap_or(Err(ERR_NETWORK))
         }
 
-        fn get_oauth(&self, url: &str, _access_token: &str) -> Result<(u16, String), &'static str> {
+        fn get_oauth(&self, url: &str, _access_token: &str) -> Result<(u16, String), IpcErrorCode> {
             assert_eq!(url, VALIDATE_URL);
             if let Some(flow) = &self.reset_on_validate {
                 flow.reset();
@@ -1561,7 +1561,7 @@ mod tests {
     struct DuringHttp<'a> {
         store: &'a MemStore,
         during: fn(&MemStore),
-        reply: Mutex<Option<Result<(u16, String), &'static str>>>,
+        reply: Mutex<Option<Result<(u16, String), IpcErrorCode>>>,
     }
 
     impl std::fmt::Debug for DuringHttp<'_> {
@@ -1574,7 +1574,7 @@ mod tests {
         fn new(
             store: &'a MemStore,
             during: fn(&MemStore),
-            reply: Result<(u16, String), &'static str>,
+            reply: Result<(u16, String), IpcErrorCode>,
         ) -> Self {
             Self {
                 store,
@@ -1589,7 +1589,7 @@ mod tests {
             &self,
             url: &str,
             _form: &[(&str, &str)],
-        ) -> Result<(u16, String), &'static str> {
+        ) -> Result<(u16, String), IpcErrorCode> {
             assert_eq!(url, TOKEN_URL);
             (self.during)(self.store);
             lock(&self.reply).take().unwrap_or(Err(ERR_NETWORK))
@@ -1599,7 +1599,7 @@ mod tests {
             &self,
             _url: &str,
             _access_token: &str,
-        ) -> Result<(u16, String), &'static str> {
+        ) -> Result<(u16, String), IpcErrorCode> {
             Err(ERR_NETWORK)
         }
     }
@@ -1646,7 +1646,7 @@ mod tests {
             lock(&self.identity).clone()
         }
 
-        fn write_settings(&self, patch: &Map<String, Value>) -> Result<(), &'static str> {
+        fn write_settings(&self, patch: &Map<String, Value>) -> Result<(), IpcErrorCode> {
             if *lock(&self.fail_settings) {
                 return Err(ERR_WRITE);
             }
@@ -1664,11 +1664,11 @@ mod tests {
             Ok(())
         }
 
-        fn read_record(&self) -> Result<Option<String>, &'static str> {
+        fn read_record(&self) -> Result<Option<String>, IpcErrorCode> {
             Ok(lock(&self.record).clone())
         }
 
-        fn write_record(&self, raw: &str) -> Result<(), &'static str> {
+        fn write_record(&self, raw: &str) -> Result<(), IpcErrorCode> {
             if *lock(&self.fail_record_writes) {
                 return Err(ERR_SECRET);
             }
@@ -1676,7 +1676,7 @@ mod tests {
             Ok(())
         }
 
-        fn delete_record(&self) -> Result<(), &'static str> {
+        fn delete_record(&self) -> Result<(), IpcErrorCode> {
             *lock(&self.record) = None;
             Ok(())
         }
@@ -2011,19 +2011,19 @@ mod tests {
         };
         assert_eq!(
             reply_of(&failed, true, None, false, true).error.as_deref(),
-            Some(ERR_NETWORK)
+            Some(ERR_NETWORK.as_str())
         );
         assert_eq!(
             reply_of(&failed, false, Some(ERR_OPEN), false, true)
                 .error
                 .as_deref(),
-            Some(ERR_OPEN),
+            Some(ERR_OPEN.as_str()),
             "本次动作的原因码优先"
         );
         assert_eq!(
             serde_json::to_value(refusal_reply(ERR_NO_CLIENT_ID, false, false)).expect("序列化"),
             json!({
-                "ok": false, "phase": "error", "error": "no-client-id", "autoRefresh": false,
+                "ok": false, "phase": "error", "error": "noClientId", "autoRefresh": false,
                 "clientIdConfigured": false
             })
         );
@@ -2046,7 +2046,7 @@ mod tests {
         let r = flow_reply(&flow, &store, true, None, false);
         assert_eq!(
             (r.phase, r.error.as_deref(), r.client_id_configured),
-            (TwitchAuthPhase::Error, Some(ERR_REVOKED), false)
+            (TwitchAuthPhase::Error, Some(ERR_REVOKED.as_str()), false)
         );
         // 生产接线：status 回包的这一位 = 本构建有没有应用 ID（未设 HM_TWITCH_CLIENT_ID 的构建为 false）
         assert_eq!(
@@ -2233,7 +2233,7 @@ mod tests {
         assert!(store.record().is_some());
     }
 
-    /// R12：申请设备码期间被新的 `start`（或取消 / 断开）顶掉——被顶掉的一轮回 `not-waiting`（申请本身失败了也一样，
+    /// R12：申请设备码期间被新的 `start`（或取消 / 断开）顶掉——被顶掉的一轮回 `notWaiting`（申请本身失败了也一样，
     /// 不再报网络 / HTTP 之类的不相干原因），不动新一轮的槽；回包带这个码，设置页据此显示「已被取消，或被新的连接请求取代」。
     #[test]
     fn superseded_begin_reports_not_waiting() {
@@ -2256,7 +2256,10 @@ mod tests {
             "新一轮的槽不被旧一轮的失败盖掉"
         );
         let r = reply_of(&view, false, Some(ERR_NOT_WAITING), false, true);
-        assert_eq!((r.ok, r.error.as_deref()), (false, Some(ERR_NOT_WAITING)));
+        assert_eq!(
+            (r.ok, r.error.as_deref()),
+            (false, Some(ERR_NOT_WAITING.as_str()))
+        );
     }
 
     #[test]
@@ -2457,7 +2460,7 @@ mod tests {
         assert_eq!((step, step.fault()), (RefreshStep::Superseded, None));
     }
 
-    /// R5：续期换上新令牌后记录没存下——结论带 `refresh-lost` 故障（不再只记日志）；下一拍记录按对不上令牌作废。
+    /// R5：续期换上新令牌后记录没存下——结论带 `refreshLost` 故障（不再只记日志）；下一拍记录按对不上令牌作废。
     #[test]
     fn lost_record_after_refresh_is_reported() {
         let now = 5_000_000;
@@ -2490,7 +2493,11 @@ mod tests {
         let r = reply_of(&flow.view(0), true, None, false, true);
         assert_eq!(
             (r.ok, r.phase, r.error.as_deref()),
-            (true, TwitchAuthPhase::Error, Some(ERR_REFRESH_LOST))
+            (
+                true,
+                TwitchAuthPhase::Error,
+                Some(ERR_REFRESH_LOST.as_str())
+            )
         );
         assert_eq!(flow.view(0).phase, TwitchAuthPhase::Error);
 

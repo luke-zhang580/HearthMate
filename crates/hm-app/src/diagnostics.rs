@@ -308,7 +308,9 @@ fn collect_state(
 /// 失败 `{ ok:false, error:'write' }`（宿主状态没装配好时 `unavailable`）。
 pub fn export(app: &AppHandle, dest: &std::path::Path) -> hm_contract::ipc::DiagnosticsExportReply {
     let Some(ctx) = app.try_state::<AppContext>() else {
-        return hm_contract::ipc::DiagnosticsExportReply::failed("unavailable");
+        return hm_contract::ipc::DiagnosticsExportReply::failed(
+            hm_contract::ipc::IpcErrorCode::Unavailable,
+        );
     };
     let iso = crate::logging::iso_ms(crate::logging::now_ms());
     let final_name = diagnostics_dir_name(&iso);
@@ -344,7 +346,7 @@ pub fn export(app: &AppHandle, dest: &std::path::Path) -> hm_contract::ipc::Diag
         ),
         Err(e) => {
             tracing::warn!("[diag] 导出失败：{e}");
-            hm_contract::ipc::DiagnosticsExportReply::failed("write")
+            hm_contract::ipc::DiagnosticsExportReply::failed(hm_contract::ipc::IpcErrorCode::Write)
         }
     }
 }
@@ -853,7 +855,7 @@ mod tests {
                         entered.send(()).expect("开工报到");
                         wait.recv_timeout(std::time::Duration::from_secs(5))
                             .expect("释放回放任务");
-                        hm_contract::ipc::IpcReply::failed("notfound")
+                        hm_contract::ipc::IpcReply::failed(hm_contract::ipc::IpcErrorCode::NotFound)
                     },
                 )
                 .await

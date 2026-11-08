@@ -4,11 +4,11 @@
 //! - 编辑框**失焦校验，通过才落盘**（§7.2 / §7.8「应用失败不落盘」）；「校验」只校验；「格式化」走 JS 的
 //!   `JSON.parse` / `JSON.stringify(…, null, 2)`（报错原文进 `skin.issue.jsonParse`，与 TS 同字）；「生成」= 简单层派生的
 //!   完整皮肤；「清空」= `{}`。校验与 JSON 求值通过只读草稿 IPC，使用宿主写入闸的同一份引擎。
-//! - 导入（`skin-import`）回包的读法照 r10-accept-fix4 §1 末尾：形状不对 `baddata` 弹笼统提示；宿主闸不收（`issues`）时原文
+//! - 导入（`skin-import`）回包的读法照 r10-accept-fix4 §1 末尾：形状不对 `badData` 弹笼统提示；宿主闸不收（`issues`）时原文
 //!   照填、本地校验列原因、不落盘；本地放行而宿主不收（引擎漂移）以宿主原因为准。
 //! - 九个按钮由 [`button`] 一个函数出（W-1），点击挂在两个 `.btn-row` 上按 id 分派（W-2）。
 
-use hm_contract::ipc::IpcReply;
+use hm_contract::ipc::{IpcErrorCode, IpcReply};
 use hm_contract::prev_settings::PREV_SETTINGS_SNAPSHOT_KEY;
 use hm_contract::skin::{SkinIssue, SkinIssueCode, SkinIssueParam, SkinSettings};
 use leptos::prelude::*;
@@ -319,10 +319,11 @@ async fn import(env: SettingsCtx) {
         Ok(IpcReply::Data(reply)) => reply,
         Ok(IpcReply::Failed(failed)) => {
             report_skin_refusal(IMPORT, failed.error.as_deref());
-            // `baddata` 是文件形状不对（扩展名 / 超长 / 不是 JSON / 顶层不是对象），`cancel` 静默，其余是读文件失败
+            // `badData` 是文件形状不对（扩展名 / 超长 / 不是 JSON / 顶层不是对象），`cancel` 静默，其余是读文件失败
+            const BAD_DATA: &str = IpcErrorCode::BadData.as_str();
             match failed.error.as_deref() {
                 Some("cancel") => {}
-                Some("baddata") => toast(ToastKind::Err, d.text("skin.err.importBadData")),
+                Some(BAD_DATA) => toast(ToastKind::Err, d.text("skin.err.importBadData")),
                 _ => toast(ToastKind::Err, d.text("skin.err.import")),
             }
             return;

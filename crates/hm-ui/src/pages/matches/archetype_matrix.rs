@@ -985,6 +985,7 @@ pub(crate) fn ArchetypeMatrixCard() -> AnyView {
 mod tests {
     use super::*;
     use crate::test_support::{i18n_with, tr_with};
+    use hm_contract::ipc::IpcErrorCode;
 
     /// 文案取键名本身（同 TS 用例的 Proxy 写法）：断言只认「用的是哪个键」。
     fn tr_keys() -> Tr {
@@ -1233,7 +1234,7 @@ mod tests {
         );
         assert_eq!(refresh_error_text(&d, "stale"), "草稿已经变了");
         assert_eq!(refresh_error_text(&d, "forbidden"), "操作失败：forbidden");
-        let failed = ArchetypeRefreshReply::failed("noDraft");
+        let failed = ArchetypeRefreshReply::failed(IpcErrorCode::NoDraft);
         assert_eq!(reply_error(&failed), Some("noDraft"));
         let report: ArchetypeRefreshReport = serde_json::from_value(serde_json::json!({
             "ok": true, "draftId": "0123abcd", "generatedAt": 1, "source": "Firestone",

@@ -31,10 +31,10 @@
     reason = "IPC 约定：命令体失败已在函数内记日志并回错误帧，Result<_, ()> 只作短路信号"
 )]
 use hm_contract::ipc::{
-    AboutInfo, IpcOpenResult, IpcReply, IpcResult, IpcSavedPath, PickHsInstallDirReply,
-    RecheckLogConfigReply, RotateHttpOverlayTokenReply, SkinDraftInput, SkinDraftReply,
-    SkinImportReply, SkinPickImageReply, SkinPresetListReply, SkinPresetRenameReply,
-    SkinPresetSelectionReply,
+    AboutInfo, IpcErrorCode, IpcOpenResult, IpcReply, IpcResult, IpcSavedPath,
+    PickHsInstallDirReply, RecheckLogConfigReply, RotateHttpOverlayTokenReply, SkinDraftInput,
+    SkinDraftReply, SkinImportReply, SkinPickImageReply, SkinPresetListReply,
+    SkinPresetRenameReply, SkinPresetSelectionReply,
 };
 use hm_contract::skin::MAX_SKIN_JSON_BYTES;
 use hm_domain::ipc_validate;
@@ -144,7 +144,7 @@ fn open_logs_dir_blocking(app: AppHandle) -> IpcOpenResult {
         Ok(()) => reply::open_dir_result(true, None),
         Err(e) => {
             tracing::warn!("[shell] 打开日志目录失败：{e}");
-            reply::open_dir_result(false, Some("unavailable"))
+            reply::open_dir_result(false, Some(IpcErrorCode::Unavailable))
         }
     }
 }
@@ -161,7 +161,7 @@ pub async fn open_backups_dir(app: AppHandle, window: Window) -> Result<IpcOpenR
         let dir = hm_data::fs::backup::backups_dir(&app.state::<AppContext>().paths().user_data);
         if let Err(e) = std::fs::create_dir_all(&dir) {
             tracing::warn!("[shell] 创建备份目录失败：{e}");
-            return reply::open_dir_result(false, Some("unavailable"));
+            return reply::open_dir_result(false, Some(IpcErrorCode::Unavailable));
         }
         match app
             .opener()
@@ -170,7 +170,7 @@ pub async fn open_backups_dir(app: AppHandle, window: Window) -> Result<IpcOpenR
             Ok(()) => reply::open_dir_result(true, None),
             Err(e) => {
                 tracing::warn!("[shell] 打开备份目录失败：{e}");
-                reply::open_dir_result(false, Some("unavailable"))
+                reply::open_dir_result(false, Some(IpcErrorCode::Unavailable))
             }
         }
     })
@@ -272,7 +272,7 @@ pub async fn pick_hs_install_dir(
     };
     let picked = crate::ipc::dialog::pick_folder_from(&app, start.as_deref()).await;
     let Some(picked) = picked else {
-        return Ok(PickHsInstallDirReply::failed("cancel", None));
+        return Ok(PickHsInstallDirReply::failed(IpcErrorCode::Cancel, None));
     };
     let raw = picked.to_string_lossy().into_owned();
     crate::ipc::blocking(app, move |app| apply_picked_hs_dir(&app, &raw)).await
@@ -283,7 +283,7 @@ fn apply_picked_hs_dir(app: &AppHandle, raw: &str) -> PickHsInstallDirReply {
     let exists = |p: &str| std::path::Path::new(p).exists();
     let dir = match crate::hs_path::resolve_custom_hs_path(raw, &exists) {
         Ok(Some(dir)) => dir,
-        Ok(None) => return PickHsInstallDirReply::failed("cancel", None),
+        Ok(None) => return PickHsInstallDirReply::failed(IpcErrorCode::Cancel, None),
         Err(reject) => return PickHsInstallDirReply::failed(reject.code(), Some(raw.to_string())),
     };
     let ctx = app.state::<AppContext>();
@@ -294,11 +294,11 @@ fn apply_picked_hs_dir(app: &AppHandle, raw: &str) -> PickHsInstallDirReply {
         patch.insert("hsPath".to_string(), Value::from(dir.clone()));
         let clean = crate::settings::sanitize_settings_patch(&Value::Object(patch));
         if clean.is_empty() {
-            return PickHsInstallDirReply::failed("shape", Some(raw.to_string()));
+            return PickHsInstallDirReply::failed(IpcErrorCode::Shape, Some(raw.to_string()));
         }
         if let Err(e) = ctx.write_settings(&clean) {
             tracing::warn!("[settings] 写入安装目录失败：{e}");
-            return PickHsInstallDirReply::failed("write", None);
+            return PickHsInstallDirReply::failed(IpcErrorCode::Write, None);
         }
     }
     crate::app::refresh_hs_install_dir(app);
@@ -379,11 +379,11 @@ pub async fn open_app_dir(
     }
     crate::ipc::blocking(app, move |app| {
         let Some(dir) = app_dir_of(app.state::<AppContext>().paths(), kind.as_ref()) else {
-            return open_failed(IpcResult::failure("invalid"));
+            return open_failed(IpcResult::failure(IpcErrorCode::Invalid));
         };
         if let Err(e) = std::fs::create_dir_all(&dir) {
             tracing::warn!("[shell] 创建目录失败：{e}");
-            return reply::open_dir_result(false, Some("unavailable"));
+            return reply::open_dir_result(false, Some(IpcErrorCode::Unavailable));
         }
         match app
             .opener()
@@ -392,7 +392,7 @@ pub async fn open_app_dir(
             Ok(()) => reply::open_dir_result(true, None),
             Err(e) => {
                 tracing::warn!("[shell] 打开目录失败：{e}");
-                reply::open_dir_result(false, Some("unavailable"))
+                reply::open_dir_result(false, Some(IpcErrorCode::Unavailable))
             }
         }
     })
@@ -450,7 +450,9 @@ fn rotate_http_overlay_token_blocking(
 
 /// 换 token 的结论 → 回包：成功 `{ ok: true, url, error: null }`（`url` 可为 `null`，恒写出）；失败是
 /// `{ ok: false, error: <code> }` 信封（不带 `url`）。
-fn rotate_reply(rotated: Result<Option<String>, &str>) -> IpcReply<RotateHttpOverlayTokenReply> {
+fn rotate_reply(
+    rotated: Result<Option<String>, IpcErrorCode>,
+) -> IpcReply<RotateHttpOverlayTokenReply> {
     match rotated {
         Ok(url) => IpcReply::Data(RotateHttpOverlayTokenReply::rotated(url)),
         Err(code) => IpcReply::failed(code),
@@ -477,7 +479,7 @@ pub async fn skin_pick_image(
     let Some(picked) =
         crate::ipc::dialog::pick_open_file(&app, image_filter, &SKIN_IMAGE_EXTS).await
     else {
-        return Ok(IpcReply::failed("cancel"));
+        return Ok(IpcReply::failed(IpcErrorCode::Cancel));
     };
     // AR-01：复制底图（≤8 MB）+ 写设置 + 回收旧图都在阻塞线程池里，且与其它设置命令串行
     crate::ipc::blocking(app, move |app| skin_install_image(&app, &picked)).await
@@ -488,7 +490,7 @@ fn skin_install_image(app: &AppHandle, picked: &std::path::Path) -> IpcReply<Ski
     let ctx = app.state::<AppContext>();
     let _serial = ctx.settings_serial();
     let Some(ext) = skin_image_ext(picked) else {
-        return IpcReply::failed("badExt");
+        return IpcReply::failed(IpcErrorCode::BadExt);
     };
     // 读不到大小（无权限 / 文件刚被删）也回 `empty`：界面按这个码出提示，原因只进日志
     let size = std::fs::metadata(picked).map_or_else(
@@ -499,15 +501,15 @@ fn skin_install_image(app: &AppHandle, picked: &std::path::Path) -> IpcReply<Ski
         |m| m.len(),
     );
     if size == 0 {
-        return IpcReply::failed("empty");
+        return IpcReply::failed(IpcErrorCode::Empty);
     }
     if size > SKIN_IMAGE_MAX_BYTES {
-        return IpcReply::failed("tooBig");
+        return IpcReply::failed(IpcErrorCode::TooBig);
     }
     let current_dir = crate::paths::skins_dir(&ctx.paths().user_data).join("current");
     if let Err(e) = std::fs::create_dir_all(&current_dir) {
         tracing::warn!("[skin] 创建底图目录失败：{e}");
-        return IpcReply::failed("write");
+        return IpcReply::failed(IpcErrorCode::Write);
     }
     // 底图**一律复制**进 userData：设置里永远不存用户原路径
     let dest = current_dir.join(format!("bg-{:x}.{ext}", crate::logging::now_ms()));
@@ -515,14 +517,14 @@ fn skin_install_image(app: &AppHandle, picked: &std::path::Path) -> IpcReply<Ski
         Ok(bytes) => bytes,
         Err(e) => {
             tracing::warn!("[skin] 读取底图失败：{e}");
-            return IpcReply::failed("write");
+            return IpcReply::failed(IpcErrorCode::Write);
         }
     };
     if let Err(e) =
         hm_data::fs::write_file_atomic(&dest, &bytes, hm_data::fs::AtomicWriteOptions::fast())
     {
         tracing::warn!("[skin] 复制底图失败：{e}");
-        return IpcReply::failed("write");
+        return IpcReply::failed(IpcErrorCode::Write);
     }
     // C3-15：唯一的 file_url 实现（Windows 盘符带第三个斜杠：file:///C:/…）
     let url = crate::skin_presets::file_url(&dest);
@@ -533,7 +535,7 @@ fn skin_install_image(app: &AppHandle, picked: &std::path::Path) -> IpcReply<Ski
         tracing::warn!("[skin] 底图设置写入失败：{e}");
         // 设置没写成就把新文件收回去，免得目录里留一张没人引用的图
         hm_data::fs::remove_file_logged(&dest, "[skin] 收回没写进设置的底图");
-        return IpcReply::failed("write");
+        return IpcReply::failed(IpcErrorCode::Write);
     }
     cleanup_skins_except(&current_dir, Some(&dest));
     crate::bus::broadcast(app);
@@ -595,7 +597,7 @@ fn skin_remove_image_blocking(
     patch.insert("skinBgMode".to_string(), Value::from("color"));
     if let Err(e) = ctx.write_settings_ordered(&mut patch, seq, false) {
         tracing::warn!("[skin] 移除底图的设置写入失败：{e}");
-        return IpcResult::failure("write");
+        return IpcResult::failure(IpcErrorCode::Write);
     }
     // 底图键已被更晚到达的写覆盖（例如随后又选了一张图）：那张图的文件归那次写，不能回收
     if patch.contains_key("skinBgImage") {
@@ -619,7 +621,7 @@ pub async fn skin_export(
         return Ok(saved_path_failed(denied));
     }
     let Some(parsed) = ipc_validate::parse_skin_export_payload(payload.as_ref()) else {
-        return Ok(saved_path_failed(IpcResult::failure("invalid")));
+        return Ok(saved_path_failed(IpcResult::failure(IpcErrorCode::Invalid)));
     };
     let default_name = if parsed.name.is_empty() {
         "hearthmate-skin.json".to_string()
@@ -629,7 +631,7 @@ pub async fn skin_export(
     let Some(path) =
         crate::ipc::dialog::pick_save_file(&app, &default_name, "JSON", &["json"]).await
     else {
-        return Ok(saved_path_failed(IpcResult::failure("cancel")));
+        return Ok(saved_path_failed(IpcResult::failure(IpcErrorCode::Cancel)));
     };
     let body = parsed.json;
     crate::ipc::blocking(app, move |_app| {
@@ -656,7 +658,10 @@ fn skin_export_reply(path: &std::path::Path, written: std::io::Result<()>) -> Ip
             path: Some(path.to_string_lossy().into_owned()),
             error: None,
         },
-        Err(e) => saved_path_failed(IpcResult::failure(&reply::caught_error(&e, "write"))),
+        Err(e) => saved_path_failed(IpcResult::failure(reply::caught_error(
+            &e,
+            IpcErrorCode::Write,
+        ))),
     }
 }
 
@@ -683,7 +688,7 @@ pub async fn skin_import(app: AppHandle, window: Window) -> Result<IpcReply<Skin
         return Ok(IpcReply::Failed(denied));
     }
     let Some(path) = crate::ipc::dialog::pick_open_file(&app, "JSON", &["json"]).await else {
-        return Ok(IpcReply::failed("cancel"));
+        return Ok(IpcReply::failed(IpcErrorCode::Cancel));
     };
     crate::ipc::blocking(app, move |_app| skin_read_import(&path)).await
 }
@@ -692,29 +697,29 @@ pub async fn skin_import(app: AppHandle, window: Window) -> Result<IpcReply<Skin
 fn skin_read_import(path: &std::path::Path) -> IpcReply<SkinImportReply> {
     // 扩展名闸（TS `isSkinImportName`）：对话框的 filter 只是默认项，用户照样能手打文件名
     if !is_skin_import_name(path) {
-        return IpcReply::failed("baddata");
+        return IpcReply::failed(IpcErrorCode::BadData);
     }
     // 体积闸在**读之前**：用户在对话框里挑一个几百 MB 的 .json，先整读进内存再拒绝属于自伤
     if std::fs::metadata(path).is_ok_and(|m| m.len() > MAX_SKIN_JSON_BYTES as u64) {
-        return IpcReply::failed("baddata");
+        return IpcReply::failed(IpcErrorCode::BadData);
     }
     let text = match std::fs::read_to_string(path) {
         Ok(t) => t,
-        Err(e) => return IpcReply::failed(&reply::caught_error(&e, "error")),
+        Err(e) => return IpcReply::failed(reply::caught_error(&e, IpcErrorCode::Error)),
     };
     // 形状仍要验：metadata 读不到时不拦，这里兜住（UTF-8 字节数与 len 同口径）
     if text.len() > MAX_SKIN_JSON_BYTES {
-        return IpcReply::failed("baddata");
+        return IpcReply::failed(IpcErrorCode::BadData);
     }
     let Ok(parsed) = serde_json::from_str::<Value>(&text) else {
-        return IpcReply::failed("baddata");
+        return IpcReply::failed(IpcErrorCode::BadData);
     };
     if !parsed.is_object() {
-        return IpcReply::failed("baddata");
+        return IpcReply::failed(IpcErrorCode::BadData);
     }
     // 语义校验（schemaVersion / 颜色白名单 / 图片来源 / 主播遮罩不透明）：WASM 批 3（M-08）起宿主与渲染层
     // 用同一份皮肤引擎（`hm_contract::skin`，[`crate::skin_vm::skin_import_issues`]）。R10-X1：语义不合格**不是**
-    // `baddata`——原文照回、原因随 `issues`，渲染层照修前（6fd4357b）把原文填进编辑框、逐条列 `skin.issue.*`、
+    // `badData`——原文照回、原因随 `issues`，渲染层照修前（6fd4357b）把原文填进编辑框、逐条列 `skin.issue.*`、
     // 不落盘（它本来就只在本地 `validateSkin.ok` 时落盘，这道闸在 TS 出货期没有防御收益，只用来给出原因）
     let issues = crate::skin_vm::skin_import_issues(&text);
     if issues.is_empty() {
@@ -748,7 +753,7 @@ pub async fn skin_evaluate_draft(
     let Some(input) =
         validate::parse_payload::<SkinDraftInput>("skin-evaluate-draft", payload.as_ref())
     else {
-        return IpcReply::failed("invalid");
+        return IpcReply::failed(IpcErrorCode::Invalid);
     };
     IpcReply::Data(crate::skin_vm::evaluate_draft(input))
 }
@@ -766,7 +771,7 @@ fn preset_selection_reply(
 }
 
 /// 选中预设的设置写入：按 `skin-preset-select` 认领到的 invoke 到达序（IR-D-17）。失败回要下发的信封
-/// （`baddata` 见 [`preset_select_patch`]；写盘失败 `write`）。
+/// （`badData` 见 [`preset_select_patch`]；写盘失败 `write`）。
 fn select_preset_settings(
     ctx: &State<'_, AppContext>,
     id: &str,
@@ -779,14 +784,14 @@ fn select_preset_settings(
         .map(|_| ())
         .map_err(|e| {
             tracing::warn!("[skin] 选择预设的设置写入失败：{e}");
-            IpcResult::failure("write")
+            IpcResult::failure(IpcErrorCode::Write)
         })
 }
 
 /// 选中预设要写的四个设置键（`skinPreset = custom:<id>` / `skinAdvancedJson` / `skinBgImage` / `skinBgMode`）。
 ///
 /// P3-1：预设里的高级层皮肤 JSON 过与 `set-setting` 同一道宿主皮肤闸（[`crate::skin_vm::screen_skin_patch`]）。
-/// 过不了就**整次不写**、回 `baddata`——与 `set-setting`「摘掉坏键、其余照写」不同：选预设是一个整体，只写
+/// 过不了就**整次不写**、回 `badData`——与 `set-setting`「摘掉坏键、其余照写」不同：选预设是一个整体，只写
 /// `skinPreset = custom:<id>` 而高级层留着上一份，界面会显示一套不是这个预设的皮肤。正常路径不会触发（设置页
 /// 另存预设前本地校验过），只有预设文件被手改、或旧版本留下的才会；TS 设置页对任何失败码都提示「选择预设失败」。
 fn preset_select_patch(
@@ -815,7 +820,7 @@ fn preset_select_patch(
         }),
     );
     if crate::skin_vm::screen_skin_patch(&mut patch).is_some() {
-        return Err(IpcResult::failure("baddata"));
+        return Err(IpcResult::failure(IpcErrorCode::BadData));
     }
     Ok(patch)
 }
@@ -850,7 +855,7 @@ fn skin_preset_list_blocking(
 /// 都回错误码 `write`（前端依赖），原因只进日志。
 fn skin_error_reply(action: &str, e: &crate::skin_presets::SkinPresetError) -> IpcResult {
     tracing::warn!("[skin] {action}失败：{e}");
-    IpcResult::failure("write")
+    IpcResult::failure(IpcErrorCode::Write)
 }
 
 #[tauri::command]
@@ -876,7 +881,7 @@ fn skin_preset_save_blocking(
     // AR-01：依赖串行（见 `AppContext::settings_serial`）
     let _serial = ctx.settings_serial();
     let Some(parsed) = ipc_validate::parse_user_skin_save_payload(payload.as_ref()) else {
-        return IpcReply::failed("invalid");
+        return IpcReply::failed(IpcErrorCode::Invalid);
     };
     match crate::skin_presets::save(
         &ctx.paths().user_data,
@@ -914,7 +919,7 @@ fn skin_preset_rename_blocking(
     // AR-01：依赖串行（见 `AppContext::settings_serial`）
     let _serial = ctx.settings_serial();
     let Some(parsed) = ipc_validate::parse_user_skin_rename_payload(payload.as_ref()) else {
-        return IpcReply::failed("invalid");
+        return IpcReply::failed(IpcErrorCode::Invalid);
     };
     match crate::skin_presets::rename(
         &ctx.paths().user_data,
@@ -957,7 +962,7 @@ fn skin_preset_select_blocking(
     // AR-01：依赖串行（见 `AppContext::settings_serial`）
     let _serial = ctx.settings_serial();
     let Some(id) = ipc_validate::parse_user_skin_id(id.as_ref()) else {
-        return IpcReply::failed("invalid");
+        return IpcReply::failed(IpcErrorCode::Invalid);
     };
     match crate::skin_presets::read(&ctx.paths().user_data, &id) {
         Ok(selection) => {
@@ -1001,7 +1006,7 @@ fn skin_preset_delete_blocking(
     // AR-01：依赖串行（见 `AppContext::settings_serial`）
     let _serial = ctx.settings_serial();
     let Some(id) = ipc_validate::parse_user_skin_id(id.as_ref()) else {
-        return IpcResult::failure("invalid");
+        return IpcResult::failure(IpcErrorCode::Invalid);
     };
     let selected = ctx.read_settings(|c| c.settings.text("skinPreset") == format!("custom:{id}"));
     let previous = selected.then(|| {
@@ -1026,7 +1031,7 @@ fn skin_preset_delete_blocking(
         ]);
         if let Err(e) = ctx.write_settings_ordered(&mut patch, seq, false) {
             tracing::warn!("[skin] 删除预设前复位皮肤设置失败：{e}");
-            return IpcResult::failure("write");
+            return IpcResult::failure(IpcErrorCode::Write);
         }
     }
     if let Err(e) =
@@ -1148,7 +1153,7 @@ mod tests {
 
     use crate::ipc::reply;
     use hm_contract::ipc::{
-        IpcOpenResult, IpcReply, IpcResult, IpcSavedPath, PickHsInstallDirReply,
+        IpcErrorCode, IpcOpenResult, IpcReply, IpcResult, IpcSavedPath, PickHsInstallDirReply,
         RotateHttpOverlayTokenReply, SkinPickImageReply, SkinPresetRenameReply,
     };
     use serde_json::{json, Value};
@@ -1170,21 +1175,24 @@ mod tests {
     }
 
     /// 失败信封 `{ ok: false, error: <code> }`。
-    fn failure(code: &str) -> Value {
-        json!({ "ok": false, "error": code })
+    fn failure(code: IpcErrorCode) -> Value {
+        json!({ "ok": false, "error": code.as_str() })
     }
 
     /// `overlay-set-ignore`（成功 `null`）与 `get-http-overlay-url`（裸 `string | null`）。
     #[test]
     fn bare_replies_match_the_hand_built_json() {
         same_wire(&IpcReply::<()>::Data(()), &Value::Null);
-        same_wire(&IpcReply::<()>::failed("forbidden"), &failure("forbidden"));
+        same_wire(
+            &IpcReply::<()>::failed(IpcErrorCode::Forbidden),
+            &failure(IpcErrorCode::Forbidden),
+        );
         let url = "http://127.0.0.1:9700/?token=0123456789abcdef";
         same_wire(&IpcReply::Data(Some(url.to_string())), &Value::from(url));
         same_wire(&IpcReply::<Option<String>>::Data(None), &Value::Null);
         same_wire(
-            &IpcReply::<Option<String>>::failed("forbidden"),
-            &failure("forbidden"),
+            &IpcReply::<Option<String>>::failed(IpcErrorCode::Forbidden),
+            &failure(IpcErrorCode::Forbidden),
         );
     }
 
@@ -1197,16 +1205,16 @@ mod tests {
             &json!({ "ok": false }),
         );
         same_wire(
-            &reply::open_dir_result(false, Some("unavailable")),
+            &reply::open_dir_result(false, Some(IpcErrorCode::Unavailable)),
             &json!({ "ok": false, "error": "unavailable" }),
         );
         same_wire::<IpcOpenResult>(
-            &super::open_failed(IpcResult::failure("invalid")),
-            &failure("invalid"),
+            &super::open_failed(IpcResult::failure(IpcErrorCode::Invalid)),
+            &failure(IpcErrorCode::Invalid),
         );
         same_wire::<IpcOpenResult>(
-            &super::open_failed(IpcResult::failure("forbidden")),
-            &failure("forbidden"),
+            &super::open_failed(IpcResult::failure(IpcErrorCode::Forbidden)),
+            &failure(IpcErrorCode::Forbidden),
         );
     }
 
@@ -1237,8 +1245,8 @@ mod tests {
             );
         }
         same_wire(
-            &IpcReply::<hm_contract::ipc::RecheckLogConfigReply>::failed("forbidden"),
-            &failure("forbidden"),
+            &IpcReply::<hm_contract::ipc::RecheckLogConfigReply>::failed(IpcErrorCode::Forbidden),
+            &failure(IpcErrorCode::Forbidden),
         );
     }
 
@@ -1248,7 +1256,7 @@ mod tests {
         let raw = "D:\\Games\\Hearthstone\\Hearthstone.exe";
         let dir = "D:\\Games\\Hearthstone";
         same_wire(
-            &PickHsInstallDirReply::failed("cancel", None),
+            &PickHsInstallDirReply::failed(IpcErrorCode::Cancel, None),
             &json!({ "ok": false, "error": "cancel" }),
         );
         for reject in [
@@ -1258,20 +1266,20 @@ mod tests {
         ] {
             same_wire(
                 &PickHsInstallDirReply::failed(reject.code(), Some(raw.to_string())),
-                &json!({ "ok": false, "error": reject.code(), "path": raw }),
+                &json!({ "ok": false, "error": reject.code().as_str(), "path": raw }),
             );
         }
         same_wire(
-            &PickHsInstallDirReply::failed("shape", Some(raw.to_string())),
+            &PickHsInstallDirReply::failed(IpcErrorCode::Shape, Some(raw.to_string())),
             &json!({ "ok": false, "error": "shape", "path": raw }),
         );
         same_wire(
-            &PickHsInstallDirReply::failed("write", None),
-            &failure("write"),
+            &PickHsInstallDirReply::failed(IpcErrorCode::Write, None),
+            &failure(IpcErrorCode::Write),
         );
         same_wire(
-            &PickHsInstallDirReply::from(IpcResult::failure("forbidden")),
-            &failure("forbidden"),
+            &PickHsInstallDirReply::from(IpcResult::failure(IpcErrorCode::Forbidden)),
+            &failure(IpcErrorCode::Forbidden),
         );
         same_wire(
             &PickHsInstallDirReply::picked(dir.to_string()),
@@ -1305,8 +1313,8 @@ mod tests {
             );
         }
         same_wire(
-            &IpcReply::<hm_contract::ipc::AboutInfo>::failed("forbidden"),
-            &failure("forbidden"),
+            &IpcReply::<hm_contract::ipc::AboutInfo>::failed(IpcErrorCode::Forbidden),
+            &failure(IpcErrorCode::Forbidden),
         );
     }
 
@@ -1324,14 +1332,14 @@ mod tests {
             &json!({ "ok": true, "url": none, "error": null }),
         );
         // 失败信封只核写出：`RotateHttpOverlayTokenReply` 除 `ok` 外全是 Option，读回会先落到 Data（见契约文档）
-        for code in ["unavailable", "write"] {
+        for code in [IpcErrorCode::Unavailable, IpcErrorCode::Write] {
             assert_eq!(wire(&super::rotate_reply(Err(code))), wire(&failure(code)));
         }
         assert_eq!(
             wire(&IpcReply::<RotateHttpOverlayTokenReply>::failed(
-                "forbidden"
+                IpcErrorCode::Forbidden
             )),
-            wire(&failure("forbidden"))
+            wire(&failure(IpcErrorCode::Forbidden))
         );
     }
 
@@ -1347,47 +1355,61 @@ mod tests {
             &json!({ "ok": true, "url": url }),
         );
         same_wire(
-            &IpcReply::<SkinPickImageReply>::failed("cancel"),
+            &IpcReply::<SkinPickImageReply>::failed(IpcErrorCode::Cancel),
             &json!({ "ok": false, "error": "cancel" }),
         );
-        for code in ["badExt", "empty", "tooBig"] {
+        for code in [
+            IpcErrorCode::BadExt,
+            IpcErrorCode::Empty,
+            IpcErrorCode::TooBig,
+        ] {
             same_wire(
                 &IpcReply::<SkinPickImageReply>::failed(code),
                 &failure(code),
             );
         }
         same_wire(
-            &IpcReply::<SkinPickImageReply>::failed("write"),
-            &failure("write"),
+            &IpcReply::<SkinPickImageReply>::failed(IpcErrorCode::Write),
+            &failure(IpcErrorCode::Write),
         );
         // skin-remove-image / skin-preset-delete：成功 `{ ok: true, error: null }`，失败 write / invalid
         same_wire(
             &IpcResult::flag(true),
             &json!({ "ok": true, "error": null }),
         );
-        same_wire(&IpcResult::failure("write"), &failure("write"));
-        same_wire(&IpcResult::failure("invalid"), &failure("invalid"));
+        same_wire(
+            &IpcResult::failure(IpcErrorCode::Write),
+            &failure(IpcErrorCode::Write),
+        );
+        same_wire(
+            &IpcResult::failure(IpcErrorCode::Invalid),
+            &failure(IpcErrorCode::Invalid),
+        );
         // skin-export：成功带 path；取消 / 入参非法 / 越权 / 写盘失败（错误码经 caught_error）
         let path = std::path::Path::new("/tmp/hm-skin.json");
         same_wire(
             &super::skin_export_reply(path, Ok(())),
             &json!({ "ok": true, "path": path.to_string_lossy() }),
         );
-        for code in ["cancel", "invalid", "forbidden"] {
+        for code in [
+            IpcErrorCode::Cancel,
+            IpcErrorCode::Invalid,
+            IpcErrorCode::Forbidden,
+        ] {
             same_wire::<IpcSavedPath>(
                 &super::saved_path_failed(IpcResult::failure(code)),
                 &failure(code),
             );
         }
         let denied = std::io::Error::from(std::io::ErrorKind::PermissionDenied);
-        let old = failure(&reply::caught_error(&denied, "write"));
+        let old = failure(reply::caught_error(&denied, IpcErrorCode::Write));
         same_wire(&super::skin_export_reply(path, Err(denied)), &old);
         let leaky = std::io::Error::other("failed to write /home/u/secret/path.json");
-        let old = failure(&reply::caught_error(&leaky, "write"));
+        let old = failure(reply::caught_error(&leaky, IpcErrorCode::Write));
         same_wire(&super::skin_export_reply(path, Err(leaky)), &old);
     }
 
-    /// `skin-import` 走真实读盘段：成功带原文；扩展名 / 体积 / 非对象都是 `baddata`；读不到回 errno 码。
+    /// `skin-import` 走真实读盘段：成功带原文；扩展名 / 体积 / 非对象都是 `badData`；读不到回 errno 码。
     #[test]
     fn skin_import_replies_match_the_hand_built_json() {
         let dir = tempfile::tempdir().expect("临时目录");
@@ -1402,26 +1424,26 @@ mod tests {
         std::fs::write(&array, "[1, 2]").expect("写样本");
         same_wire(
             &super::skin_read_import(&array),
-            &json!({ "ok": false, "error": "baddata" }),
+            &json!({ "ok": false, "error": "badData" }),
         );
         let broken = dir.path().join("broken.json");
         std::fs::write(&broken, "{ not json").expect("写样本");
         same_wire(
             &super::skin_read_import(&broken),
-            &json!({ "ok": false, "error": "baddata" }),
+            &json!({ "ok": false, "error": "badData" }),
         );
         let txt = dir.path().join("skin.txt");
         std::fs::write(&txt, "{}").expect("写样本");
         same_wire(
             &super::skin_read_import(&txt),
-            &json!({ "ok": false, "error": "baddata" }),
+            &json!({ "ok": false, "error": "badData" }),
         );
         let big = dir.path().join("big.json");
         let huge = format!("{{\"pad\": \"{}\"}}", "x".repeat(70 * 1024));
         std::fs::write(&big, huge).expect("写样本");
         same_wire(
             &super::skin_read_import(&big),
-            &json!({ "ok": false, "error": "baddata" }),
+            &json!({ "ok": false, "error": "badData" }),
         );
         // 体积闸按字节、上限本身仍收
         let max = hm_contract::skin::MAX_SKIN_JSON_BYTES;
@@ -1436,9 +1458,9 @@ mod tests {
         std::fs::write(&over_cap, sized(max + 1)).expect("写样本");
         same_wire(
             &super::skin_read_import(&over_cap),
-            &json!({ "ok": false, "error": "baddata" }),
+            &json!({ "ok": false, "error": "badData" }),
         );
-        // R10-X1：形状对、语义不对（颜色白名单 / schemaVersion）**不是** `baddata`——原文照回（渲染层照修前填进编辑框），
+        // R10-X1：形状对、语义不对（颜色白名单 / schemaVersion）**不是** `badData`——原文照回（渲染层照修前填进编辑框），
         // 宿主皮肤闸的原因随 `issues`（码 + 变量，与 TS validateSkin 的 errors 同口径）
         let evil = dir.path().join("evil.hmskin.json");
         let evil_text = r#"{"surface":{"baseColor":"url(http://evil/x.png)"}}"#;
@@ -1473,11 +1495,14 @@ mod tests {
             &json!({ "ok": true, "error": null, "json": one_side_text }),
         );
         let missing = dir.path().join("missing.json");
-        same_wire(&super::skin_read_import(&missing), &failure("notfound"));
+        same_wire(
+            &super::skin_read_import(&missing),
+            &failure(IpcErrorCode::NotFound),
+        );
     }
 
     /// P3-1：`skin-preset-select` 的补丁过与 `set-setting` 同一道宿主皮肤闸——预设里的高级层过不了就整次不写、回
-    /// `baddata`（不只摘那一键：选预设是一个整体）；过得了（含 `{}` / 成对颜色一侧合法）照常四键齐写。
+    /// `badData`（不只摘那一键：选预设是一个整体）；过得了（含 `{}` / 成对颜色一侧合法）照常四键齐写。
     #[test]
     fn preset_select_patch_goes_through_the_skin_gate() {
         let preset = crate::skin_presets::UserSkinPreset {
@@ -1514,7 +1539,7 @@ mod tests {
         ] {
             assert_eq!(
                 super::preset_select_patch("a1b2c3", &selection(bad, "")),
-                Err(IpcResult::failure("baddata")),
+                Err(IpcResult::failure(IpcErrorCode::BadData)),
                 "{bad}"
             );
         }
@@ -1566,11 +1591,11 @@ mod tests {
                 "重命名预设",
                 &crate::skin_presets::SkinPresetError::NotFound,
             )),
-            &failure("write"),
+            &failure(IpcErrorCode::Write),
         );
         same_wire(
-            &IpcReply::<SkinPresetRenameReply>::failed("invalid"),
-            &failure("invalid"),
+            &IpcReply::<SkinPresetRenameReply>::failed(IpcErrorCode::Invalid),
+            &failure(IpcErrorCode::Invalid),
         );
     }
 }

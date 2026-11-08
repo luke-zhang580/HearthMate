@@ -657,7 +657,7 @@ async fn delete_picked() {
 
 #[cfg(test)]
 mod tests {
-    use hm_contract::ipc::IpcResult;
+    use hm_contract::ipc::{IpcErrorCode, IpcResult};
     use serde_json::json;
 
     use super::*;
@@ -781,16 +781,19 @@ mod tests {
             ipc_reply_from_tree_with(&wire, usage_reply),
             Ok(IpcReply::Data(BackupUsageReply::ok(usage.clone())))
         );
-        let forbidden = serde_json::to_value(IpcResult::failure("forbidden")).expect("序列化");
+        let forbidden =
+            serde_json::to_value(IpcResult::failure(IpcErrorCode::Forbidden)).expect("序列化");
         assert_eq!(
             ipc_reply_from_tree_with(&forbidden, usage_reply),
-            Ok(IpcReply::Failed(IpcResult::failure("forbidden")))
+            Ok(IpcReply::Failed(IpcResult::failure(
+                IpcErrorCode::Forbidden
+            )))
         );
         let reason = UiText::key("err.kind.busy");
         for reply in [
             DeleteBackupsReply::deleted(vec!["b2".to_owned()], usage),
-            DeleteBackupsReply::failed("write").with_reason(reason),
-            DeleteBackupsReply::failed("invalid"),
+            DeleteBackupsReply::failed(IpcErrorCode::Write).with_reason(reason),
+            DeleteBackupsReply::failed(IpcErrorCode::Invalid),
         ] {
             assert_eq!(delete_wire(&reply), IpcReply::Data(reply.clone()));
         }
@@ -805,7 +808,7 @@ mod tests {
         let busy = UiText::key("err.kind.busy");
         for reply in [
             DeleteBackupsReply::deleted(vec!["a".to_owned()], usage),
-            DeleteBackupsReply::failed("write").with_reason(busy),
+            DeleteBackupsReply::failed(IpcErrorCode::Write).with_reason(busy),
         ] {
             check_tree_with(serde_json::to_value(reply).expect("序列化"), delete_reply);
         }
@@ -822,12 +825,12 @@ mod tests {
         let partial = DeleteBackupsReply::deleted(vec!["a".to_owned()], left.clone());
         assert_eq!(delete_outcome(&names, delete_wire(&partial)), Ok((left, 1)));
         // 没给短因：写错误码原文
-        let bare = DeleteBackupsReply::failed("write");
+        let bare = DeleteBackupsReply::failed(IpcErrorCode::Write);
         assert_eq!(
             delete_outcome(&names, delete_wire(&bare)),
             Err(Box::new(UiText::raw("write")))
         );
-        let forbidden = IpcResult::failure("forbidden");
+        let forbidden = IpcResult::failure(IpcErrorCode::Forbidden);
         assert_eq!(
             delete_outcome(&names, delete_wire(&forbidden)),
             Err(Box::new(UiText::raw("forbidden")))
@@ -838,7 +841,8 @@ mod tests {
     #[test]
     fn delete_failure_shows_the_rendered_reason() {
         let names = ["a".to_owned()];
-        let failed = DeleteBackupsReply::failed("write").with_reason(UiText::raw("disk full"));
+        let failed =
+            DeleteBackupsReply::failed(IpcErrorCode::Write).with_reason(UiText::raw("disk full"));
         let shown = delete_outcome(&names, delete_wire(&failed))
             .map_err(|reason| ui_text::render(Tr::default(), &reason, "en-US"));
         assert_eq!(shown, Err("disk full".to_owned()));

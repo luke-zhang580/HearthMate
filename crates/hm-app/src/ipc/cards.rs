@@ -18,7 +18,8 @@
 )]
 
 use hm_contract::ipc::{
-    DeckStatsBatchReply, DeckStatsReply, HeroDbfReply, IpcReply, SearchCardRow, SearchCardsReply,
+    DeckStatsBatchReply, DeckStatsReply, HeroDbfReply, IpcErrorCode, IpcReply, SearchCardRow,
+    SearchCardsReply,
 };
 use hm_core::tracker::card_details::CardRelatedContext;
 use hm_core::types::{CardDetailVM, CardLiteVM, DynamicRelatedVM};
@@ -98,7 +99,7 @@ fn refresh_failed_reply(error: Option<&hm_core::types::HostErrorVM>) -> IpcReply
     match error {
         None => IpcReply::Data(()),
         Some(err) => IpcReply::Failed(
-            hm_contract::ipc::IpcResult::failure("download")
+            hm_contract::ipc::IpcResult::failure(IpcErrorCode::Download)
                 .with_reason(hm_domain::status_page::err_text(err)),
         ),
     }
@@ -337,7 +338,7 @@ pub(crate) fn search_payload(
 
 /// 通道 `hero-dbf-for-class`：职业 → 默认英雄 dbfId。
 ///
-/// 三个错误码是自定义的（不走 errno 映射）：`no-class` / `cards-unavailable` / `hero-missing`。
+/// 三个错误码是自定义的（不走 errno 映射）：`noClass` / `cardsUnavailable` / `heroMissing`。
 #[tauri::command]
 pub async fn hero_dbf_for_class(
     app: AppHandle,
@@ -365,19 +366,19 @@ fn hero_dbf_for_class_blocking(
 }
 
 /// `{ ok: false, error: <码> }`（`HeroDbfReply` 的失败形状，与 `IpcResult::failure` 同字节）。
-fn hero_dbf_failed(code: &str) -> HeroDbfReply {
+fn hero_dbf_failed(code: IpcErrorCode) -> HeroDbfReply {
     hm_contract::ipc::IpcResult::failure(code).into()
 }
 
 /// `hero-dbf-for-class` 的业务体。
 pub(crate) fn hero_dbf_payload(stores: &crate::stores::Stores, klass: &str) -> HeroDbfReply {
     if klass.is_empty() {
-        return hero_dbf_failed("no-class");
+        return hero_dbf_failed(IpcErrorCode::NoClass);
     }
     let cards = stores.cards_db_vm();
     let unavailable = cards.status != hm_core::types::CardsDbStatus::Ready && cards.count == 0;
     if unavailable {
-        return hero_dbf_failed("cards-unavailable");
+        return hero_dbf_failed(IpcErrorCode::CardsUnavailable);
     }
     let dbf = stores.with_cards(|db| {
         hm_core::deckstring::hero_dbf_for_class(Some(klass), |id| db.get(id).map(|c| c.dbf_id))
@@ -388,7 +389,7 @@ pub(crate) fn hero_dbf_payload(stores: &crate::stores::Stores, klass: &str) -> H
             error: None,
             dbf_id: Some(dbf_id),
         },
-        None => hero_dbf_failed("hero-missing"),
+        None => hero_dbf_failed(IpcErrorCode::HeroMissing),
     }
 }
 
@@ -406,7 +407,7 @@ pub async fn get_deck_stats(
 }
 
 /// IR2-A-04 / IR2-C-05：回包是契约类型 `IpcReply<DeckStatsReply>`（成功 `{ ok: true, error: null, stats }`，
-/// 失败 `baddata` / `forbidden` 信封），此前手拼 `json!`、渲染层手写 `DeckStatsVM`。
+/// 失败 `badData` / `forbidden` 信封），此前手拼 `json!`、渲染层手写 `DeckStatsVM`。
 fn get_deck_stats_blocking(
     window: Window,
     ctx: State<'_, AppContext>,
@@ -417,7 +418,7 @@ fn get_deck_stats_blocking(
     }
     let q = validate::parse_deck_stats_query(payload.as_ref());
     if q.deck_code.is_empty() {
-        return IpcReply::failed("baddata");
+        return IpcReply::failed(IpcErrorCode::BadData);
     }
     let stats = ctx
         .stores()
@@ -437,7 +438,7 @@ pub async fn get_deck_stats_batch(
         return Ok(IpcReply::Failed(denied));
     }
     let Some(queries) = validate::parse_deck_stats_batch_query(payload.as_ref()) else {
-        return Ok(IpcReply::failed("baddata"));
+        return Ok(IpcReply::failed(IpcErrorCode::BadData));
     };
     crate::ipc::blocking(app, move |app| {
         let pairs: Vec<_> = queries
@@ -493,7 +494,7 @@ async fn respond_after_blocking(
 mod tests {
     use super::{details_payload, hero_dbf_payload};
     use crate::stores::{test_load_cards, test_stores, Stores};
-    use hm_contract::ipc::{IpcReply, SearchCardsReply};
+    use hm_contract::ipc::{IpcErrorCode, IpcReply, SearchCardsReply};
     use hm_core::tracker::card_details::CardRelatedContext;
     use hm_core::types::{
         CardDetailVM, CardLiteVM, DynamicRelatedKind, DynamicRelatedVM, MatchSide,
@@ -686,12 +687,12 @@ mod tests {
         // 空职业
         assert_eq!(
             wire(&hero_dbf_payload(&s, "")),
-            json!({"ok": false, "error": "no-class"})
+            json!({"ok": false, "error": "noClass"})
         );
         // 卡库未就绪
         assert_eq!(
             wire(&hero_dbf_payload(&s, "MAGE")),
-            json!({"ok": false, "error": "cards-unavailable"})
+            json!({"ok": false, "error": "cardsUnavailable"})
         );
         test_load_cards(&s, &fixture());
         let ok = wire(&hero_dbf_payload(&s, "MAGE"));
@@ -701,7 +702,7 @@ mod tests {
         // 有卡库但没有这个职业的基础英雄
         assert_eq!(
             wire(&hero_dbf_payload(&s, "PRIEST")),
-            json!({"ok": false, "error": "hero-missing"})
+            json!({"ok": false, "error": "heroMissing"})
         );
     }
 
@@ -717,7 +718,7 @@ mod tests {
         let back: hm_contract::ipc::HeroDbfReply = serde_json::from_str(&text).expect("读回");
         assert_eq!(back, ok);
         let denied: hm_contract::ipc::HeroDbfReply =
-            hm_contract::ipc::IpcResult::failure("forbidden").into();
+            hm_contract::ipc::IpcResult::failure(IpcErrorCode::Forbidden).into();
         assert_eq!(
             serde_json::to_string(&denied).expect("序列化"),
             r#"{"ok":false,"error":"forbidden"}"#
@@ -785,7 +786,7 @@ mod tests {
         assert_eq!(back, reply);
     }
 
-    /// 卡组战绩只按活动集；没有卡组码时回 `baddata`。
+    /// 卡组战绩只按活动集；没有卡组码时回 `badData`。
     #[test]
     fn deck_stats_scope_is_active_only() {
         let dir = tempfile::tempdir().expect("临时目录");
@@ -794,7 +795,7 @@ mod tests {
         assert_eq!(stats.scope, "active");
         assert_eq!(stats.total, 0);
         let q = validate::parse_deck_stats_query(Some(&json!("")));
-        assert!(q.deck_code.is_empty(), "空码 → 命令回 baddata");
+        assert!(q.deck_code.is_empty(), "空码 → 命令回 badData");
     }
 
     /// r13 b2-09：`refresh-cards` 本次强制下载失败 → 失败信封带宿主短因（与状态行 `cards.error{err}` 同一个

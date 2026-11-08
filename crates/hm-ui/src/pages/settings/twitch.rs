@@ -6,22 +6,22 @@
 //!   +「取消」；之后每 2 s 查一次 `status`。回包不再是等待、状态槽 `#twitch-connect-status` 不在页面上（离开设置页）、有更新的一轮
 //!   （重新连接 / 取消 / 断开 / 重进设置页）或本地倒计时过了宽限，都停。
 //! - 「已连接」只认设置里有令牌（宿主成功后写 `twitchOauth`，频道名为空时填登录名）：手工清空令牌后不会还显示已连接。
-//! - 宿主续期线程报的授权故障记在 `status` 回包（`phase = error` + 原因码）：`refresh-lost`（续期后记录没存下，令牌到期会掉线）
+//! - 宿主续期线程报的授权故障记在 `status` 回包（`phase = error` + 原因码）：`refreshLost`（续期后记录没存下，令牌到期会掉线）
 //!   显示「已连接，但到期后会掉线，请重新连接」（外部审阅 R5）；`revoked`（refresh token 被撤销，宿主已清令牌、机器人已下线）
 //!   显示「授权已失效，请重新连接」（外部审阅 R6：此前只删续期记录、令牌留着，这里仍显示已连接）。
 //! - **只在宿主配了 Twitch 应用 ID 时渲染**（r15d d-twitch，用户 10-11 裁定：出货包暂无应用 ID）：每份回包带
 //!   `clientIdConfigured`，块按最近一份回包的这一位决定露不露（[`connect_shown`]）。`status` 还没回、查询失败、静态预览
 //!   没有宿主，一律不露——宁可不露入口，也不让用户点进必失败的流程。构建时配上 `HM_TWITCH_CLIENT_ID`，
-//!   入口自动回来；宿主 `start` 没应用 ID 时仍回 `no-client-id`（[`Show::NoClientId`]）兜底。隐藏期间本块的文案键照留。
+//!   入口自动回来；宿主 `start` 没应用 ID 时仍回 `noClientId`（[`Show::NoClientId`]）兜底。隐藏期间本块的文案键照留。
 //! - 手工粘贴令牌行照旧留在下面，作为高级回退（本构建没配应用 ID、或想用别的账号的令牌）。
-//! - 原因码（`network` / `http` / `bad-reply` …）不直接给用户看，经 [`reason_key`] 换成一句短因（外部审阅 R12）。
+//! - 原因码（`network` / `http` / `badReply` …）不直接给用户看，经 [`reason_key`] 换成一句短因（外部审阅 R12）。
 //! - 纯逻辑（回包 → 快照、快照 → 显示态 / 按钮、倒计时、续轮询、动作失败提示、原因码 → 短因）在本文件单测里。
 
 use std::cell::Cell;
 use std::time::Duration;
 
 use hm_contract::ipc::{
-    IpcReply, TwitchAuthAction, TwitchAuthPhase, TwitchAuthReply, TwitchAuthRequest,
+    IpcErrorCode, IpcReply, TwitchAuthAction, TwitchAuthPhase, TwitchAuthReply, TwitchAuthRequest,
 };
 use leptos::prelude::*;
 use leptos::task::spawn_local;
@@ -46,10 +46,17 @@ const GRACE_MS: f64 = 30_000.0;
 const DEFAULT_URI: &str = "https://www.twitch.tv/activate";
 const CONNECT_KEY: &str = "settings.streamer.twitchConnect";
 const NOT_WAITING_KEY: &str = "settings.streamer.twitchConnectNotWaiting";
-/// 宿主原因码：续期换上了新令牌、但续期记录没存下（令牌照用，到期后掉线）
-const REFRESH_LOST: &str = "refresh-lost";
+/// 宿主原因码（契约 `IpcErrorCode`）：续期换上了新令牌、但续期记录没存下（令牌照用，到期后掉线）
+const REFRESH_LOST: &str = IpcErrorCode::RefreshLost.as_str();
 /// 宿主原因码：refresh token 被撤销，令牌已清（授权失效）
-const REVOKED: &str = "revoked";
+const REVOKED: &str = IpcErrorCode::Revoked.as_str();
+const NO_CLIENT_ID: &str = IpcErrorCode::NoClientId.as_str();
+const NOT_WAITING: &str = IpcErrorCode::NotWaiting.as_str();
+const NETWORK: &str = IpcErrorCode::Network.as_str();
+const HTTP: &str = IpcErrorCode::Http.as_str();
+const BAD_REPLY: &str = IpcErrorCode::BadReply.as_str();
+const WRITE: &str = IpcErrorCode::Write.as_str();
+const SECRET: &str = IpcErrorCode::Secret.as_str();
 
 thread_local! {
     /// 轮询代号：开始 / 重进设置页续上 / 取消 / 断开都加一，旧的一轮看到代号变了就停
@@ -86,13 +93,13 @@ pub(super) enum Show {
     Waiting,
     /// 设置里有令牌（本流程或手工粘贴）
     Connected,
-    /// 有令牌，但宿主报续期记录没存下（`refresh-lost`）：到期后会掉线，要重新连接
+    /// 有令牌，但宿主报续期记录没存下（`refreshLost`）：到期后会掉线，要重新连接
     RefreshLost,
     /// 宿主报授权已被撤销（`revoked`，令牌已清）：要重新连接
     Revoked,
     Expired,
     Denied,
-    /// 本构建没配 Twitch 应用 ID（`no-client-id`）
+    /// 本构建没配 Twitch 应用 ID（`noClientId`）
     NoClientId,
     /// 其它失败（原因码随文案显示）
     Failed,
@@ -170,7 +177,7 @@ pub(super) fn show_of(flow: &Flow, has_token: bool, now_ms: f64) -> Show {
         TwitchAuthPhase::Waiting => Show::Waiting,
         TwitchAuthPhase::Expired => Show::Expired,
         TwitchAuthPhase::Denied => Show::Denied,
-        TwitchAuthPhase::Error if flow.error.as_deref() == Some("no-client-id") => Show::NoClientId,
+        TwitchAuthPhase::Error if flow.error.as_deref() == Some(NO_CLIENT_ID) => Show::NoClientId,
         TwitchAuthPhase::Error if flow.error.as_deref() == Some(REVOKED) => Show::Revoked,
         // 令牌已被手工清掉时这条故障不再相干
         TwitchAuthPhase::Error if flow.error.as_deref() == Some(REFRESH_LOST) => {
@@ -227,8 +234,8 @@ pub(super) fn display_uri(uri: &str) -> &str {
 pub(super) fn refusal_key(action: TwitchAuthAction, error: Option<&str>) -> Option<&'static str> {
     match (action, error) {
         (TwitchAuthAction::Start | TwitchAuthAction::Status, _)
-        | (TwitchAuthAction::Cancel, Some("not-waiting")) => None,
-        (TwitchAuthAction::Open, Some("not-waiting")) => Some(NOT_WAITING_KEY),
+        | (TwitchAuthAction::Cancel, Some(NOT_WAITING)) => None,
+        (TwitchAuthAction::Open, Some(NOT_WAITING)) => Some(NOT_WAITING_KEY),
         (TwitchAuthAction::Open, _) => Some("settings.streamer.twitchConnectOpenFailed"),
         (TwitchAuthAction::Cancel | TwitchAuthAction::Disconnect, _) => {
             Some("settings.streamer.twitchConnectActionFailed")
@@ -237,16 +244,16 @@ pub(super) fn refusal_key(action: TwitchAuthAction, error: Option<&str>) -> Opti
 }
 
 /// 原因码 → 一句短因的文案键（外部审阅 R12：原始码不直接给用户看）。宿主的原因码见契约 `TwitchAuthReply.error`；`ipc` 是本页
-/// 桥失败时自记的；`not-waiting` 落到状态槽只会是被顶掉的那次 `start`（`open` / `cancel` 的这个码另走 [`refusal_key`]），
+/// 桥失败时自记的；`notWaiting` 落到状态槽只会是被顶掉的那次 `start`（`open` / `cancel` 的这个码另走 [`refusal_key`]），
 /// 给「已被取消，或被新的连接请求取代」；认不出的（含空码、失败信封的 `forbidden` / `invalid`）给通用句。
 pub(super) fn reason_key(code: Option<&str>) -> &'static str {
     match code {
-        Some("not-waiting") => "settings.streamer.twitchReasonSuperseded",
-        Some("network") => "settings.streamer.twitchReasonNetwork",
-        Some("http") => "settings.streamer.twitchReasonHttp",
-        Some("bad-reply") => "settings.streamer.twitchReasonBadReply",
-        Some("write") => "settings.streamer.twitchReasonWrite",
-        Some("secret") => "settings.streamer.twitchReasonSecret",
+        Some(NOT_WAITING) => "settings.streamer.twitchReasonSuperseded",
+        Some(NETWORK) => "settings.streamer.twitchReasonNetwork",
+        Some(HTTP) => "settings.streamer.twitchReasonHttp",
+        Some(BAD_REPLY) => "settings.streamer.twitchReasonBadReply",
+        Some(WRITE) => "settings.streamer.twitchReasonWrite",
+        Some(SECRET) => "settings.streamer.twitchReasonSecret",
         Some("ipc") => "settings.streamer.twitchReasonIpc",
         _ => "settings.streamer.twitchReasonUnknown",
     }
@@ -714,19 +721,19 @@ mod tests {
     #[test]
     fn absorb_treats_failed_start_as_error() {
         let r = TwitchAuthReply {
-            error: Some("no-client-id".to_owned()),
+            error: Some("noClientId".to_owned()),
             ..reply(false, P::Idle)
         };
         let f = absorb(&Flow::default(), A::Start, &r, 0.0);
         assert_eq!(
             (f.phase, f.error.as_deref()),
-            (P::Error, Some("no-client-id"))
+            (P::Error, Some("noClientId"))
         );
         assert_eq!(show_of(&f, false, 0.0), Show::NoClientId);
-        // R12：被顶掉的那次 start（宿主回 not-waiting，阶段 / 代码是新一轮的）按失败显示，短因是「被取代」而非「原因不明」
+        // R12：被顶掉的那次 start（宿主回 notWaiting，阶段 / 代码是新一轮的）按失败显示，短因是「被取代」而非「原因不明」
         let superseded = TwitchAuthReply {
             ok: false,
-            error: Some("not-waiting".to_owned()),
+            error: Some("notWaiting".to_owned()),
             ..waiting(Some("NEW-CODE"), Some(1800))
         };
         let s = absorb(&Flow::default(), A::Start, &superseded, 0.0);
@@ -754,7 +761,7 @@ mod tests {
         assert_eq!(failed(&g, "ipc").error.as_deref(), Some("ipc"));
     }
 
-    /// 阶段 → 显示态：已连接只认设置里有令牌；本地倒计时到点先显示过期；`no-client-id` 单列。
+    /// 阶段 → 显示态：已连接只认设置里有令牌；本地倒计时到点先显示过期；`noClientId` 单列。
     #[test]
     fn phase_maps_to_show() {
         let at = |phase, error: Option<&str>| Flow {
@@ -786,16 +793,16 @@ mod tests {
             Show::Failed
         );
         assert_eq!(
-            show_of(&at(P::Error, Some("no-client-id")), true, 0.0),
+            show_of(&at(P::Error, Some("noClientId")), true, 0.0),
             Show::NoClientId
         );
         assert_eq!(
-            show_of(&at(P::Error, Some("refresh-lost")), true, 0.0),
+            show_of(&at(P::Error, Some("refreshLost")), true, 0.0),
             Show::RefreshLost,
             "续期记录没存下：仍连着，但要提示到期会掉线"
         );
         assert_eq!(
-            show_of(&at(P::Error, Some("refresh-lost")), false, 0.0),
+            show_of(&at(P::Error, Some("refreshLost")), false, 0.0),
             Show::Hint,
             "令牌已被手工清掉：这条故障不再相干"
         );
@@ -917,9 +924,9 @@ mod tests {
         assert_eq!(account_of(&Map::new()), "—");
         assert!(has_token(&map(json!({ "twitchOauth": "••••••" }))));
         assert_eq!(refusal_key(A::Start, Some("network")), None);
-        assert_eq!(refusal_key(A::Cancel, Some("not-waiting")), None);
+        assert_eq!(refusal_key(A::Cancel, Some("notWaiting")), None);
         assert_eq!(
-            refusal_key(A::Open, Some("not-waiting")),
+            refusal_key(A::Open, Some("notWaiting")),
             Some(NOT_WAITING_KEY)
         );
         assert_eq!(
@@ -939,11 +946,11 @@ mod tests {
         let known = [
             ("network", "settings.streamer.twitchReasonNetwork"),
             ("http", "settings.streamer.twitchReasonHttp"),
-            ("bad-reply", "settings.streamer.twitchReasonBadReply"),
+            ("badReply", "settings.streamer.twitchReasonBadReply"),
             ("write", "settings.streamer.twitchReasonWrite"),
             ("secret", "settings.streamer.twitchReasonSecret"),
             ("ipc", "settings.streamer.twitchReasonIpc"),
-            ("not-waiting", "settings.streamer.twitchReasonSuperseded"),
+            ("notWaiting", "settings.streamer.twitchReasonSuperseded"),
         ];
         for (code, key) in known {
             assert_eq!(reason_key(Some(code)), key, "{code}");
@@ -965,9 +972,9 @@ mod tests {
             let dict = crate::test_support::i18n_locale(lang);
             for code in [
                 Some("network"),
-                Some("bad-reply"),
+                Some("badReply"),
                 Some("ipc"),
-                Some("not-waiting"),
+                Some("notWaiting"),
                 None,
             ] {
                 let key = reason_key(code);

@@ -19,7 +19,7 @@ use hm_contract::deck_rules::{
     BUILDER_FORMAT_STANDARD, BUILDER_FORMAT_WILD, DECK_MAX_SIZE, ETC_DBF, KING_DBF, ZILLIAX_DBF,
     ZILLIAX_MODULES,
 };
-use hm_contract::ipc::{DeckSideboardCard, DecodeDeckReply, SearchCardsReply};
+use hm_contract::ipc::{DeckSideboardCard, DecodeDeckReply, IpcErrorCode, SearchCardsReply};
 use hm_contract::types::{CardDetailVM, CardLiteVM};
 
 use crate::app::MainState;
@@ -999,9 +999,11 @@ impl BuilderMemory {
 
     /// `hero-dbf-for-class` 拿不到英雄时的提示（TS `heroDbfForBuilder` 的错误码）。
     pub(super) fn hero_failed(&mut self, error: &str, i18n: &I18n) {
+        const NO_CLASS: &str = IpcErrorCode::NoClass.as_str();
+        const CARDS_UNAVAILABLE: &str = IpcErrorCode::CardsUnavailable.as_str();
         let key = match error {
-            "no-class" => "builder.needClass",
-            "cards-unavailable" => "builder.cardsUnavailable",
+            NO_CLASS => "builder.needClass",
+            CARDS_UNAVAILABLE => "builder.cardsUnavailable",
             _ => "builder.heroMissing",
         };
         self.set_msg(i18n.text(key), Tone::Err, false);
@@ -1846,9 +1848,9 @@ mod tests {
         assert_eq!(mem.code, "");
 
         for (error, key) in [
-            ("no-class", "builder.needClass"),
-            ("cards-unavailable", "builder.cardsUnavailable"),
-            ("hero-missing", "builder.heroMissing"),
+            ("noClass", "builder.needClass"),
+            ("cardsUnavailable", "builder.cardsUnavailable"),
+            ("heroMissing", "builder.heroMissing"),
             ("forbidden", "builder.heroMissing"),
         ] {
             mem.hero_failed(error, &tr);

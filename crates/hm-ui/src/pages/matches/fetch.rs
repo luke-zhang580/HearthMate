@@ -634,6 +634,7 @@ fn refresh_archive(_ctx: AppCtx) {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use hm_contract::ipc::IpcErrorCode;
 
     fn frame(streamer: bool, revision: i64) -> FetchFrame {
         FetchFrame {
@@ -762,7 +763,7 @@ mod tests {
     #[test]
     fn failed_envelope_becomes_rejected() {
         let res: Result<IpcReply<bool>, BridgeError> = Ok(IpcReply::Failed(
-            hm_contract::ipc::IpcResult::failure("forbidden"),
+            hm_contract::ipc::IpcResult::failure(IpcErrorCode::Forbidden),
         ));
         assert_eq!(
             reply(res),

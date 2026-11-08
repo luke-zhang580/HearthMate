@@ -41,7 +41,8 @@
 use std::sync::Arc;
 
 use hm_contract::ipc::{
-    DeckSideboardCard, DecodeDeckReply, DecodedDeckCard, EncodeDeckReply, IpcReply, IpcResult,
+    DeckSideboardCard, DecodeDeckReply, DecodedDeckCard, EncodeDeckReply, IpcErrorCode, IpcReply,
+    IpcResult,
 };
 use hm_core::types::{DeckAnalysis, SavedDeck};
 use hm_domain::ipc_validate as validate;
@@ -73,10 +74,10 @@ pub fn deck_default_name(now_ms: i64, tz: hm_data::clock::LocalTz) -> String {
 }
 
 /// 导入类命令的回包（原 `reply::import_result`，TS `ipcImportResult`）：引擎没回错误码即
-/// `{ ok: true, error: null }`，否则 `{ ok: false, error: <码> }`（码原样回传）。
+/// `{ ok: true, error: null }`，否则 `{ ok: false, error: <码> }`。
 /// `import-deck` / `import-opp-deck` / `import-opp-from-match` 共用。
 #[must_use]
-pub(crate) fn import_reply(err: Option<&str>) -> IpcResult {
+pub(crate) fn import_reply(err: Option<IpcErrorCode>) -> IpcResult {
     match err {
         Some(code) => IpcResult::failure(code),
         None => IpcResult::success(),
@@ -99,7 +100,7 @@ pub async fn import_deck(
     if err.is_none() {
         crate::bus::broadcast(&app);
     }
-    Ok(import_reply(err.as_deref()))
+    Ok(import_reply(err))
 }
 
 /// 通道 `clear-deck`：清掉手动卡组，回到自动识别。
@@ -130,7 +131,7 @@ pub async fn import_opp_deck(
     if err.is_none() {
         crate::bus::broadcast(&app);
     }
-    Ok(import_reply(err.as_deref()))
+    Ok(import_reply(err))
 }
 
 /// 通道 `clear-opp-deck`。
@@ -180,9 +181,9 @@ fn deck_lib_next_blocking(app: &AppHandle, window: &Window) -> IpcResult {
     let ctx = app.state::<AppContext>();
     match switch_to_next_deck(app, &ctx) {
         NextDeckOutcome::Switched => IpcResult::success(),
-        NextDeckOutcome::Empty => IpcResult::failure("empty"),
-        NextDeckOutcome::NoOther => IpcResult::failure("noOther"),
-        NextDeckOutcome::Failed(code) => IpcResult::failure(&code),
+        NextDeckOutcome::Empty => IpcResult::failure(IpcErrorCode::Empty),
+        NextDeckOutcome::NoOther => IpcResult::failure(IpcErrorCode::NoOther),
+        NextDeckOutcome::Failed(code) => IpcResult::failure(code),
     }
 }
 
@@ -263,12 +264,12 @@ fn deck_lib_save_blocking(
     if let Some(denied) = crate::ipc::deny_reply(window.label(), "deck-lib-save") {
         return denied;
     }
-    // 载荷不合法与「抽不出卡组码」同归 badcode（卡组码不容半份）
+    // 载荷不合法与「抽不出卡组码」同归 badCode（卡组码不容半份）
     let Some(parsed) = validate::parse_deck_lib_save(payload.as_ref()) else {
-        return IpcResult::failure("badcode");
+        return IpcResult::failure(IpcErrorCode::BadCode);
     };
     let Some(code) = hm_core::deckstring::extract_deckstring(&parsed.code) else {
-        return IpcResult::failure("badcode");
+        return IpcResult::failure(IpcErrorCode::BadCode);
     };
     let stores = ctx.stores();
     // 职业由卡组码里的英雄反查；解不出就留空（卡组照存）
@@ -296,7 +297,7 @@ fn deck_lib_save_blocking(
 
 /// 卡组库写失败的信封：`{ ok: false, error: <decklib_error_code> }`。
 fn decklib_failure(err: &hm_data::decklib::DeckLibraryError) -> IpcResult {
-    let reply = IpcResult::failure(&decklib_error_code(err));
+    let reply = IpcResult::failure(decklib_error_code(err));
     // 外审 U5：写盘失败 / 启动读失败拒写带短因（[`IpcResult::reason`]），删除失败的 toast 拼进句子；错误码不变
     match err {
         hm_data::decklib::DeckLibraryError::LoadFailed => {
@@ -311,14 +312,14 @@ fn decklib_failure(err: &hm_data::decklib::DeckLibraryError) -> IpcResult {
 
 /// `DeckLibraryError` → 面向渲染层的稳定错误码。
 ///
-/// `deck-library-load-failed`（读失败拒写）必须原样回传，不能吞成泛化 `write`——
+/// `deckLibraryLoadFailed`（读失败拒写）必须原样回传，不能吞成泛化 `write`——
 /// 它是唯一能让用户知道「本次会话不会写盘」的信号。
-fn decklib_error_code(err: &hm_data::decklib::DeckLibraryError) -> String {
+fn decklib_error_code(err: &hm_data::decklib::DeckLibraryError) -> IpcErrorCode {
     match err {
-        hm_data::decklib::DeckLibraryError::LoadFailed => "deck-library-load-failed".to_string(),
-        hm_data::decklib::DeckLibraryError::LimitReached => "limit".to_string(),
-        hm_data::decklib::DeckLibraryError::InvalidDeck => "invalid".to_string(),
-        hm_data::decklib::DeckLibraryError::Fs(_) => "write".to_string(),
+        hm_data::decklib::DeckLibraryError::LoadFailed => IpcErrorCode::DeckLibraryLoadFailed,
+        hm_data::decklib::DeckLibraryError::LimitReached => IpcErrorCode::Limit,
+        hm_data::decklib::DeckLibraryError::InvalidDeck => IpcErrorCode::Invalid,
+        hm_data::decklib::DeckLibraryError::Fs(_) => IpcErrorCode::Write,
     }
 }
 
@@ -346,7 +347,7 @@ fn deck_lib_update_blocking(
         return denied;
     }
     let Some(parsed) = validate::parse_deck_lib_update(payload.as_ref()) else {
-        return IpcResult::failure("notfound");
+        return IpcResult::failure(IpcErrorCode::NotFound);
     };
     let patch = hm_data::decklib::DeckPatch {
         name: parsed.name,
@@ -360,7 +361,7 @@ fn deck_lib_update_blocking(
         .with_deck_lib_mut(|lib| lib.update(&parsed.id, &patch))
     {
         Ok(Some(_)) => IpcResult::success(),
-        Ok(None) => IpcResult::failure("notfound"),
+        Ok(None) => IpcResult::failure(IpcErrorCode::NotFound),
         Err(e) => decklib_failure(&e),
     }
 }
@@ -426,7 +427,7 @@ fn deck_lib_save_current_blocking(window: Window, ctx: State<'_, AppContext>) ->
         .map(|deck| deck.name.clone());
     let my_class = snapshot.snapshot.game.my_class.clone();
     let Some(raw_code) = raw_code.filter(|c| !c.is_empty()) else {
-        return IpcResult::failure("nodeck");
+        return IpcResult::failure(IpcErrorCode::NoDeck);
     };
     // 与 deck-lib-save 不同：这里抽不出卡组码时**不拒**，回退整段 trim（TS preferredDeckstring）
     let code = hm_core::deckstring::extract_deckstring(&raw_code)
@@ -477,18 +478,18 @@ fn encode_deck_blocking(window: &Window, payload: Option<&Value>) -> EncodeDeckR
 }
 
 /// `encode-deck` 的业务体（入参校验 + 编码；与命令分开，便于测线上形状）：成功 `{ ok: true, error: null, code }`，
-/// 载荷不合法 `baddata`，编码失败 `error`。
+/// 载荷不合法 `badData`，编码失败 `error`。
 #[must_use]
 pub(crate) fn encode_reply(payload: Option<&Value>) -> EncodeDeckReply {
     let Some(def) = validate::parse_encode_deck(payload) else {
-        return EncodeDeckReply::failed("baddata");
+        return EncodeDeckReply::failed(IpcErrorCode::BadData);
     };
     match hm_core::deckstring::encode_deckstring(&def) {
         // 编码失败绝不回传原始 message（M10）：deckstring 的错误文本不是 kebab 码，
         // TS `ipcCaughtError` 同样落到 fallback
         Err(e) => {
             tracing::warn!("[ipc] encode-deck 失败：{e}");
-            EncodeDeckReply::failed("error")
+            EncodeDeckReply::failed(IpcErrorCode::Error)
         }
         Ok(code) => EncodeDeckReply::encoded(code),
     }
@@ -526,7 +527,7 @@ fn decode_deck_blocking(
 /// `decode-deck` 的业务体（与命令分开，便于用真卡库测线上形状）。
 ///
 /// 成功 `{ ok: true, error: null, format, heroes, cards, sideboards, heroClass? }`（键序同原 `{ ...ipcOk(), … }`
-/// 手拼）；抠不出卡组码 `baddata`，解码失败 `error`（不回传原始 message，M10）。
+/// 手拼）；抠不出卡组码 `badData`，解码失败 `error`（不回传原始 message，M10）。
 #[must_use]
 pub(crate) fn decode_reply(
     text: &str,
@@ -535,13 +536,13 @@ pub(crate) fn decode_reply(
 ) -> DecodeDeckReply {
     // 允许粘贴整段分享文本：extract_deckstring 先把卡组码抠出来，再解码
     let Some(extracted) = hm_core::deckstring::extract_deckstring(text) else {
-        return DecodeDeckReply::failed("baddata");
+        return DecodeDeckReply::failed(IpcErrorCode::BadData);
     };
     let def = match hm_core::deckstring::decode_deckstring(&extracted) {
         Ok(d) => d,
         Err(e) => {
             tracing::warn!("[ipc] decode-deck 失败：{e}");
-            return DecodeDeckReply::failed("error");
+            return DecodeDeckReply::failed(IpcErrorCode::Error);
         }
     };
     let attached = attached_owner_costs(&def, model, db);
@@ -654,7 +655,7 @@ fn attached_owner_costs(
 mod tests {
     use super::decklib_error_code;
     use crate::stores::{test_load_cards, test_stores};
-    use hm_contract::ipc::IpcReply;
+    use hm_contract::ipc::{IpcErrorCode, IpcReply};
     use hm_core::types::{DeckAnalysis, SavedDeck};
     use hm_data::decklib::{DeckLibraryError, DeckPatch};
     use serde_json::{json, Value};
@@ -702,13 +703,13 @@ mod tests {
             r#"{"ok":true,"error":null}"#
         );
         assert_eq!(
-            wire(&super::import_reply(Some("badcode"))),
-            r#"{"ok":false,"error":"badcode"}"#
+            wire(&super::import_reply(Some(IpcErrorCode::Invalid))),
+            r#"{"ok":false,"error":"invalid"}"#
         );
         // 外审 U5：错误码不变，末尾追加短因（读失败拒写 → `err.kind.readOnly`）
         assert_eq!(
             wire(&super::decklib_failure(&DeckLibraryError::LoadFailed)),
-            r#"{"ok":false,"error":"deck-library-load-failed","reason":{"key":"err.kind.readOnly"}}"#
+            r#"{"ok":false,"error":"deckLibraryLoadFailed","reason":{"key":"err.kind.readOnly"}}"#
         );
         // 限额 / 坏卡组是业务码，渲染层各有专句，不带短因
         assert_eq!(
@@ -766,7 +767,7 @@ mod tests {
         assert_eq!(back, reply);
     }
 
-    /// `encode-deck`：成功 `{ ok: true, error: null, code }`（原 `{ ...ipcOk(), code }` 的键序），载荷不合法 `baddata`。
+    /// `encode-deck`：成功 `{ ok: true, error: null, code }`（原 `{ ...ipcOk(), code }` 的键序），载荷不合法 `badData`。
     #[test]
     fn encode_deck_reply_matches_the_hand_built_shape() {
         let ok = super::encode_reply(Some(&json!({
@@ -786,7 +787,7 @@ mod tests {
         for bad in [json!(null), json!("x"), json!({ "format": 2 })] {
             assert_eq!(
                 wire(&super::encode_reply(Some(&bad))),
-                r#"{"ok":false,"error":"baddata"}"#,
+                r#"{"ok":false,"error":"badData"}"#,
                 "{bad}"
             );
         }
@@ -794,7 +795,7 @@ mod tests {
 
     /// `encode-deck` 按入参逐条锁住线上字节：`format` 只认正有限数、截断取整（`2.7` 编成 2；`0.5` 截成 0
     /// 后编码器拒、回 `error`）；英雄 / 牌 / 备牌的数值只认正整数（`637.0` 这类整值浮点照收），牌行多出的元素
-    /// 不看；任一条不合法（含 `sideboards: null`）整条回 `baddata`。
+    /// 不看；任一条不合法（含 `sideboards: null`）整条回 `badData`。
     #[test]
     fn encode_deck_reply_bytes_follow_the_payload_rules() {
         use hm_core::deckstring::{encode_deckstring, DeckDefinition, SideboardCard};
@@ -838,7 +839,7 @@ mod tests {
         ] {
             assert_eq!(
                 reply(bad.clone()),
-                r#"{"ok":false,"error":"baddata"}"#,
+                r#"{"ok":false,"error":"badData"}"#,
                 "{bad}"
             );
         }
@@ -959,7 +960,7 @@ mod tests {
                 &db,
                 s.arena_deck_model()
             )),
-            r#"{"ok":false,"error":"baddata"}"#
+            r#"{"ok":false,"error":"badData"}"#
         );
     }
 
@@ -1067,7 +1068,7 @@ mod tests {
         assert_eq!(updated.notes, "备注");
         assert_eq!(updated.created_at, saved.created_at, "createdAt 不可改");
 
-        // id 不存在 → Ok(None) → 命令回 notfound
+        // id 不存在 → Ok(None) → 命令回 notFound
         assert!(s
             .with_deck_lib_mut(|lib| lib.update("no-such-id", &DeckPatch::default()))
             .expect("更新")
@@ -1109,12 +1110,15 @@ mod tests {
     #[test]
     fn load_failed_code_is_passed_through() {
         assert_eq!(
-            decklib_error_code(&DeckLibraryError::LoadFailed),
-            "deck-library-load-failed"
+            decklib_error_code(&DeckLibraryError::LoadFailed).as_str(),
+            "deckLibraryLoadFailed"
         );
-        assert_eq!(decklib_error_code(&DeckLibraryError::LimitReached), "limit");
         assert_eq!(
-            decklib_error_code(&DeckLibraryError::InvalidDeck),
+            decklib_error_code(&DeckLibraryError::LimitReached).as_str(),
+            "limit"
+        );
+        assert_eq!(
+            decklib_error_code(&DeckLibraryError::InvalidDeck).as_str(),
             "invalid"
         );
     }

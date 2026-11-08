@@ -11,7 +11,7 @@
     clippy::result_unit_err,
     reason = "IPC 约定：命令体失败已在函数内记日志并回错误帧，Result<_, ()> 只作短路信号"
 )]
-use hm_contract::ipc::{events, IpcResult};
+use hm_contract::ipc::{events, IpcErrorCode, IpcResult};
 use hm_domain::ipc_validate as validate;
 use serde_json::Value;
 use tauri::{AppHandle, Manager as _, State, Window};
@@ -36,15 +36,15 @@ fn focus_main_blocking(app: AppHandle, window: Window, target: Option<Value>) ->
         return denied;
     }
     let Some(parsed) = validate::parse_focus_main_target(target.as_ref()) else {
-        return IpcResult::failure("invalid");
+        return IpcResult::failure(IpcErrorCode::Invalid);
     };
     crate::windows::show_main_window(&app);
     let Some(main) = super::core::main_window(&app) else {
-        return IpcResult::failure("unavailable");
+        return IpcResult::failure(IpcErrorCode::Unavailable);
     };
     if let Err(e) = crate::bus::emit_to_window(&app, main.label(), events::FOCUS_MAIN, &parsed) {
         tracing::warn!("[bridge] focus-main 推送失败：{e}");
-        return IpcResult::failure("unavailable");
+        return IpcResult::failure(IpcErrorCode::Unavailable);
     }
     IpcResult::success()
 }
@@ -98,7 +98,7 @@ pub(crate) fn record_overlay_hint_shown(ctx: &AppContext) -> (IpcResult, bool) {
     );
     if let Err(e) = ctx.write_settings(&patch) {
         tracing::warn!("[overlay] 提示计数落盘失败：{e}");
-        return (IpcResult::failure("write"), false);
+        return (IpcResult::failure(IpcErrorCode::Write), false);
     }
     (IpcResult::success(), true)
 }
@@ -118,15 +118,15 @@ fn overlay_notify_blocking(app: AppHandle, window: Window, notice: Option<Value>
         return denied;
     }
     let Some(parsed) = validate::parse_overlay_notice(notice.as_ref()) else {
-        return IpcResult::failure("invalid");
+        return IpcResult::failure(IpcErrorCode::Invalid);
     };
     let Some(main) = super::core::main_window(&app) else {
-        return IpcResult::failure("unavailable");
+        return IpcResult::failure(IpcErrorCode::Unavailable);
     };
     if let Err(e) = crate::bus::emit_to_window(&app, main.label(), events::OVERLAY_NOTIFY, &parsed)
     {
         tracing::warn!("[bridge] overlay-notify 推送失败：{e}");
-        return IpcResult::failure("unavailable");
+        return IpcResult::failure(IpcErrorCode::Unavailable);
     }
     IpcResult::success()
 }
@@ -190,7 +190,7 @@ mod tests {
     /// `overlay-hint-shown` 走真实业务体：计到上限前 `{ ok: true, error: null }` 且落盘，到上限后同形不再改。
     #[test]
     fn bridge_replies_match_the_hand_built_json() {
-        use hm_contract::ipc::IpcResult;
+        use hm_contract::ipc::{IpcErrorCode, IpcResult};
         const OK: &str = r#"{"ok":true,"error":null}"#;
 
         let dir = tempfile::tempdir().expect("临时目录");
@@ -208,19 +208,19 @@ mod tests {
         for (typed, bytes) in [
             (IpcResult::success(), OK),
             (
-                IpcResult::failure("invalid"),
+                IpcResult::failure(IpcErrorCode::Invalid),
                 r#"{"ok":false,"error":"invalid"}"#,
             ),
             (
-                IpcResult::failure("unavailable"),
+                IpcResult::failure(IpcErrorCode::Unavailable),
                 r#"{"ok":false,"error":"unavailable"}"#,
             ),
             (
-                IpcResult::failure("write"),
+                IpcResult::failure(IpcErrorCode::Write),
                 r#"{"ok":false,"error":"write"}"#,
             ),
             (
-                IpcResult::failure("forbidden"),
+                IpcResult::failure(IpcErrorCode::Forbidden),
                 r#"{"ok":false,"error":"forbidden"}"#,
             ),
         ] {

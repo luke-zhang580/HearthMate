@@ -17,7 +17,9 @@
     clippy::result_unit_err,
     reason = "IPC 约定：命令体失败已在函数内记日志并回错误帧，Result<_, ()> 只作短路信号"
 )]
-use hm_contract::ipc::{commands, IpcReply, IpcResult, StateStreamSubscribed, STATE_STREAM_FORMAT};
+use hm_contract::ipc::{
+    commands, IpcErrorCode, IpcReply, IpcResult, StateStreamSubscribed, STATE_STREAM_FORMAT,
+};
 use serde_json::Value;
 use tauri::ipc::{Channel, InvokeResponseBody};
 use tauri::{AppHandle, Manager, Window};
@@ -75,7 +77,7 @@ fn subscribe_state_stream_blocking(
 /// 可选 `resync`（审阅 A08 复核）：缺省 / `null` 即 `false`，`true` 表示渲染层丢弃过字典 / 分片帧、请求整份重发
 /// （宿主先按常规处理 `received`，再对这条订阅置 `need_resync`；同一订阅每 2 s 至多受理一次，降级的窗口不受理，
 /// 多余的只记 debug），不是布尔即 `invalid`。身份取调用窗口的 label，不看载荷。回包 `IpcResult`：接受 `{ ok: true }`；
-/// 形状不对 `invalid`；旧代 `stale-sub`；越界 `out-of-range`；这扇窗没有订阅 `not-subscribed`（都不是故障，只记
+/// 形状不对 `invalid`；旧代 `staleSub`；越界 `outOfRange`；这扇窗没有订阅 `notSubscribed`（都不是故障，只记
 /// debug）。需要整份重发时（停写恢复 / resync / 上一份确认完后的合并待发），在订阅表锁外定向整份重发
 /// （`app::push_renderer_ready`：字典 → 全部分片 → 热帧）；每条订阅至多一份未确认完的整份重发。
 #[tauri::command]
@@ -122,7 +124,7 @@ fn state_stream_ack_blocking(
         resync_flag(resync),
     ) else {
         tracing::debug!("[broadcast] 窗口 {label} 的状态流确认形状不对，忽略");
-        return IpcResult::failure("invalid");
+        return IpcResult::failure(IpcErrorCode::Invalid);
     };
     if resync {
         tracing::debug!(
@@ -147,9 +149,9 @@ fn state_stream_ack_blocking(
                 "[broadcast] 窗口 {label} 的状态流确认被拒（{rejected:?}，sub={sub} received={received}）"
             );
             IpcResult::failure(match rejected {
-                StreamAck::StaleSub => "stale-sub",
-                StreamAck::OutOfRange => "out-of-range",
-                _ => "not-subscribed",
+                StreamAck::StaleSub => IpcErrorCode::StaleSub,
+                StreamAck::OutOfRange => IpcErrorCode::OutOfRange,
+                _ => IpcErrorCode::NotSubscribed,
             })
         }
     }

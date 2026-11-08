@@ -115,7 +115,7 @@ mod tests {
                 "vars":{"file":{"raw":"pending-matches.json"}},
                 "fallback":{"parts":[{"raw":"无法恢复"},{"format":"bytes","num":1024.5}],"sep":" / "}}}),
             json!({"ok":false,"error":"cancel"}),
-            json!({"ok":false,"error":"notprepared"}),
+            json!({"ok":false,"error":"notPrepared"}),
             json!({"ok":false,"error":"busy"}),
         ] {
             check_tree_with(wire, restore_data);

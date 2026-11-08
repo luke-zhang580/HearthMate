@@ -4,6 +4,7 @@
 
 use crate::engine::{CheckpointGame, Engine, EngineDrain, SessionRow, TruncationResets};
 use crate::lock_order::{LockRank, OrderedRwLock};
+use hm_contract::ipc::IpcErrorCode;
 use hm_core::types::{AppSettings, ArenaMode, CatchupVM, DeckVM, IngestIssue, MemReaderVM};
 use std::sync::{Arc, Mutex};
 use std::time::Duration;
@@ -239,8 +240,8 @@ enum Reply {
     Unit,
     Logged(Ingested),
     Changed(bool),
-    Error(Option<String>),
-    NextDeck(Result<bool, String>),
+    Error(Option<IpcErrorCode>),
+    NextDeck(Result<bool, IpcErrorCode>),
     Offset(hm_core::log::time::LocalOffset),
     Poison(Option<crate::line_guard::LineSource>),
     CardRelated(Box<hm_core::tracker::card_details::CardRelatedContext>),
@@ -446,10 +447,10 @@ impl EngineHost {
             self.wake();
         }
     }
-    pub fn next_deck(&self, codes: Vec<String>) -> Result<bool, String> {
+    pub fn next_deck(&self, codes: Vec<String>) -> Result<bool, IpcErrorCode> {
         match self.call(Command::NextDeck(codes)) {
             Some(Reply::NextDeck(result)) => result,
-            _ => Err("unavailable".into()),
+            _ => Err(IpcErrorCode::Unavailable),
         }
     }
     pub fn set_session_pins(&self, pins: hm_core::bg::panel::BgPins) {
@@ -470,10 +471,10 @@ impl EngineHost {
             _ => fallback,
         }
     }
-    pub async fn import_deck_async(&self, text: String, opponent: bool) -> Option<String> {
+    pub async fn import_deck_async(&self, text: String, opponent: bool) -> Option<IpcErrorCode> {
         match self.request(Command::Import(text, opponent)).await {
             Some(Reply::Error(error)) => error,
-            _ => Some("unavailable".into()),
+            _ => Some(IpcErrorCode::Unavailable),
         }
     }
     pub async fn clear_deck_async(&self, opponent: bool) {
@@ -483,10 +484,10 @@ impl EngineHost {
         let _ = self.request(Command::Secret(id)).await;
     }
     /// 阻塞池里的同步入口（按战绩导入对手卡组）；异步任务用 [`EngineHost::import_deck_async`]。
-    pub fn import_opponent_deck(&self, text: &str) -> Option<String> {
+    pub fn import_opponent_deck(&self, text: &str) -> Option<IpcErrorCode> {
         match self.call(Command::Import(text.to_string(), true)) {
             Some(Reply::Error(error)) => error,
-            _ => Some("unavailable".into()),
+            _ => Some(IpcErrorCode::Unavailable),
         }
     }
     /// 从外部驱动一拍定时器；生产的节拍在引擎线程内直接执行同一条命令（`start_runtime`）。
@@ -887,7 +888,7 @@ impl Actor {
             _ => {}
         }
         let Some(engine) = &mut self.engine else {
-            return Reply::Error(Some("unavailable".into()));
+            return Reply::Error(Some(IpcErrorCode::Unavailable));
         };
         let mut force = false;
         let mut unchanged = false;
@@ -1072,6 +1073,7 @@ fn apply_log(engine: &mut Engine, input: LogInput) -> Reply {
 #[cfg(test)]
 mod tests {
     use super::EngineHost;
+    use hm_contract::ipc::IpcErrorCode;
     use std::sync::mpsc;
     use std::sync::Arc;
     use std::time::Duration;
@@ -1409,7 +1411,7 @@ mod tests {
             .any(|drain| drain.mem.as_ref().is_some_and(|mem| mem.attached)));
         assert_eq!(
             tauri::async_runtime::block_on(host.import_deck_async("AAEC".into(), false)),
-            Some("unavailable".into()),
+            Some(IpcErrorCode::Unavailable),
             "关闭后拒绝新命令"
         );
     }

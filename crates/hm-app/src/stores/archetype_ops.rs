@@ -19,7 +19,7 @@ use std::sync::Arc;
 
 use hm_contract::ipc::{
     ArchetypeRefreshApplied, ArchetypeRefreshReply, ArchetypeRefreshReport,
-    ArchetypeRefreshReverted,
+    ArchetypeRefreshReverted, IpcErrorCode,
 };
 use indexmap::IndexMap;
 use serde_json::Value;
@@ -352,7 +352,7 @@ pub(super) fn match_with_guess(
 
 /* ───────────────────────── 应用内刷新（PR-01） ───────────────────────── */
 
-fn fail(code: &str) -> ArchetypeRefreshReply {
+fn fail(code: IpcErrorCode) -> ArchetypeRefreshReply {
     ArchetypeRefreshReply::failed(code)
 }
 
@@ -383,19 +383,19 @@ fn draft_view(draft: &ArchetypeRefreshDraft) -> ArchetypeRefreshReply {
 /// **不改原型库**；云统计关着时直接返回 `cloudDisabled`、不发请求（D-11）。
 pub fn refresh_archetypes_draft(stores: &Stores, now_ms: i64) -> ArchetypeRefreshReply {
     if !stores.cloud_snapshot().enabled {
-        return fail("cloudDisabled");
+        return fail(IpcErrorCode::CloudDisabled);
     }
     let cards = stores.cards_snapshot();
     if cards.count() == 0 {
-        return fail("cardsNotReady");
+        return fail(IpcErrorCode::CardsNotReady);
     }
     let http = stores.http();
     let query = match stores
         .cloud()
         .query_archetype_inputs(REFRESH_TOP_N, http.as_ref(), now_ms)
     {
-        Err(_) => return fail("cloudDisabled"),
-        Ok(None) => return fail("fetchFailed"),
+        Err(_) => return fail(IpcErrorCode::CloudDisabled),
+        Ok(None) => return fail(IpcErrorCode::FetchFailed),
         Ok(Some(query)) => query,
     };
     let inputs = query.inputs;
@@ -453,7 +453,7 @@ pub fn refresh_archetypes_draft(stores: &Stores, now_ms: i64) -> ArchetypeRefres
     let path = stores.paths.user_data.join(DRAFT_FILE);
     if let Err(e) = write_json_atomic(&path, &draft, Some(2), AtomicWriteOptions::durable()) {
         tracing::warn!("[archetypes] 刷新草稿写入失败：{e}");
-        return fail("writeFailed");
+        return fail(IpcErrorCode::WriteFailed);
     }
     draft_view(&draft)
 }
@@ -478,13 +478,13 @@ pub fn apply_archetypes_draft(stores: &Stores, draft_id: &str) -> ArchetypeRefre
     let Some(draft) =
         draft_text.and_then(|t| serde_json::from_str::<ArchetypeRefreshDraft>(&t).ok())
     else {
-        return fail("noDraft");
+        return fail(IpcErrorCode::NoDraft);
     };
     if draft_id.is_empty()
         || draft.draft_id != draft_id
         || library_digest(&draft.library) != draft_id
     {
-        return fail("stale");
+        return fail(IpcErrorCode::Stale);
     }
     let mut probe = ArchetypeDb::new();
     if !is_refresh_generated(&draft.library)
@@ -492,13 +492,13 @@ pub fn apply_archetypes_draft(stores: &Stores, draft_id: &str) -> ArchetypeRefre
             .load_from_values_indexed(std::slice::from_ref(&draft.library))
             .is_none()
     {
-        return fail("invalid");
+        return fail(IpcErrorCode::Invalid);
     }
     let lib_path = dir.join(LIBRARY_FILE);
     let bak_path = dir.join(LIBRARY_BACKUP_FILE);
     if let Err(e) = back_up_user_library(&lib_path, &bak_path) {
         tracing::warn!("[archetypes] 旧用户原型库留底失败，放弃写入：{e}");
-        return fail("writeFailed");
+        return fail(IpcErrorCode::WriteFailed);
     }
     if let Err(e) = write_json_atomic(
         &lib_path,
@@ -507,7 +507,7 @@ pub fn apply_archetypes_draft(stores: &Stores, draft_id: &str) -> ArchetypeRefre
         AtomicWriteOptions::durable(),
     ) {
         tracing::warn!("[archetypes] 写入原型库失败：{e}");
-        return fail("writeFailed");
+        return fail(IpcErrorCode::WriteFailed);
     }
     hm_data::fs::remove_file_logged(&draft_path, "[archetypes] 删除已应用的原型草稿");
     stores.reload_archetypes();
@@ -545,7 +545,7 @@ pub fn revert_archetypes(stores: &Stores) -> ArchetypeRefreshReply {
     let lib_path = dir.join(LIBRARY_FILE);
     let bak_path = dir.join(LIBRARY_BACKUP_FILE);
     if !read_json(&lib_path).is_some_and(|v| is_refresh_generated(&v)) {
-        return fail("notRefreshed");
+        return fail(IpcErrorCode::NotRefreshed);
     }
     let result = if bak_path.exists() {
         hm_data::fs::rename_with_retry(&bak_path, &lib_path)
@@ -554,7 +554,7 @@ pub fn revert_archetypes(stores: &Stores) -> ArchetypeRefreshReply {
     };
     if let Err(e) = result {
         tracing::warn!("[archetypes] 撤销刷新失败：{e}");
-        return fail("writeFailed");
+        return fail(IpcErrorCode::WriteFailed);
     }
     stores.reload_archetypes();
     let origin = stores.archetypes.read().origin();

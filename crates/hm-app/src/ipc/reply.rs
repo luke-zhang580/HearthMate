@@ -13,7 +13,7 @@
 //! | `ipcOpenDirResult(found, err)` | [`open_dir_result`] |
 //! | `ipcErrorCode(err)` / `ipcCaughtError(err)` | [`caught_error`] |
 
-use hm_contract::ipc::{IpcApplied, IpcOpenResult};
+use hm_contract::ipc::{IpcApplied, IpcErrorCode, IpcOpenResult};
 
 /// 设置已落盘，但部分副作用未生效（A05）。空列表与 `IpcResult::success()` 同形，避免调用方误判失败。
 ///
@@ -34,69 +34,44 @@ pub fn ok_applied(failed: &[String]) -> IpcApplied {
 ///
 /// WASM 批 0 ①（w0-typed-b）起直接回契约类型：三条打开目录命令的回包是 `IpcOpenResult` 本身。
 #[must_use]
-pub fn open_dir_result(found: bool, error: Option<&str>) -> IpcOpenResult {
+pub fn open_dir_result(found: bool, error: Option<IpcErrorCode>) -> IpcOpenResult {
     IpcOpenResult {
         ok: found,
-        error: if found {
-            None
-        } else {
-            error.map(str::to_owned)
-        },
+        error: if found { None } else { error.map(String::from) },
     }
 }
 
-/// errno → 面向渲染层的稳定错误码（TS `IPC_ERRNO_CODES`）。
-fn errno_code(kind: std::io::ErrorKind) -> Option<&'static str> {
-    use std::io::ErrorKind as K;
-    Some(match kind {
-        K::NotFound => "notfound",
-        K::PermissionDenied | K::ReadOnlyFilesystem => "denied",
-        K::StorageFull | K::QuotaExceeded => "nospace",
-        K::ResourceBusy => "busy",
-        K::IsADirectory | K::NotADirectory | K::AlreadyExists => "write",
-        _ => return None,
-    })
-}
-
-/// 主进程自定义的语义标识（如 `deck-library-load-failed`）本身就是码，原样回传。
-///
-/// 判据是「kebab-case 单词」——真实的 I/O message 带空格 / 冒号 / 路径分隔符，一律不匹配。
-fn looks_like_error_code(message: &str) -> bool {
-    if message.is_empty() || message.len() > 64 {
-        return false;
-    }
-    let mut prev_dash = true; // 首字符不能是 '-'
-    for (i, b) in message.bytes().enumerate() {
-        match b {
-            b'a'..=b'z' => prev_dash = false,
-            b'0'..=b'9' if i > 0 => prev_dash = false,
-            b'-' if !prev_dash => prev_dash = true,
-            _ => return false,
-        }
-    }
-    !prev_dash
-}
-
-/// 捕获到的异常 → 回渲染层的错误码（TS `ipcCaughtError`）。
+/// 捕获到的 I/O 错误 → 回渲染层的错误码（TS `ipcCaughtError`）：按错误类别（[`hm_core::err_kind::of_io`]，与状态页
+/// 短因同一份判定）给 `notFound` / `denied` / `noSpace` / `busy`，目标是目录 / 已存在这类写不成的给 `write`，其余回
+/// `fallback`。
 ///
 /// **绝不回传原始 message**（M10）：里面常含 userData 绝对路径、临时文件名，
 /// 主播模式下这些会直接出现在直播画面的 toast 里。取证靠日志文件。
 #[must_use]
-pub fn caught_error(e: &std::io::Error, fallback: &str) -> String {
-    if let Some(code) = errno_code(e.kind()) {
-        return code.to_string();
+pub fn caught_error(e: &std::io::Error, fallback: IpcErrorCode) -> IpcErrorCode {
+    use hm_core::err_kind::ErrKind;
+    use std::io::ErrorKind as K;
+    match hm_core::err_kind::of_io(e) {
+        ErrKind::Missing => IpcErrorCode::NotFound,
+        ErrKind::Perm => IpcErrorCode::Denied,
+        ErrKind::Disk => IpcErrorCode::NoSpace,
+        ErrKind::Busy => IpcErrorCode::Busy,
+        _ if matches!(
+            e.kind(),
+            K::IsADirectory | K::NotADirectory | K::AlreadyExists
+        ) =>
+        {
+            IpcErrorCode::Write
+        }
+        _ => fallback,
     }
-    let message = e.to_string();
-    let message = message.trim();
-    if looks_like_error_code(message) {
-        return message.to_string();
-    }
-    fallback.to_string()
 }
 
 #[cfg(test)]
 mod tests {
-    use super::{caught_error, looks_like_error_code, ok_applied, open_dir_result};
+    use hm_contract::ipc::IpcErrorCode;
+
+    use super::{caught_error, ok_applied, open_dir_result};
 
     #[test]
     fn ok_applied_is_ok_shaped_when_nothing_failed() {
@@ -114,47 +89,40 @@ mod tests {
         assert_eq!(wire(&open_dir_result(true, None)), r#"{"ok":true}"#);
         assert_eq!(wire(&open_dir_result(false, None)), r#"{"ok":false}"#);
         assert_eq!(
-            wire(&open_dir_result(false, Some("denied"))),
+            wire(&open_dir_result(false, Some(IpcErrorCode::Denied))),
             r#"{"ok":false,"error":"denied"}"#
         );
-        // 找到时即使给了错误串也不带（与 TS `ipcOpenDirResult` 同）
+        // 找到时即使给了错误码也不带（与 TS `ipcOpenDirResult` 同）
         assert_eq!(
-            wire(&open_dir_result(true, Some("denied"))),
+            wire(&open_dir_result(true, Some(IpcErrorCode::Denied))),
             r#"{"ok":true}"#
         );
     }
 
     #[test]
-    fn caught_error_maps_errno_and_never_leaks_paths() {
+    fn caught_error_maps_the_error_kind_and_never_leaks_paths() {
         use std::io::{Error, ErrorKind};
-        assert_eq!(
-            caught_error(&Error::from(ErrorKind::NotFound), "error"),
-            "notfound"
-        );
-        assert_eq!(
-            caught_error(&Error::from(ErrorKind::PermissionDenied), "error"),
-            "denied"
-        );
-        // 带路径的真实 message 一律回落 fallback
+        let code = |e: Error| caught_error(&e, IpcErrorCode::Error).as_str();
+        assert_eq!(code(Error::from(ErrorKind::NotFound)), "notFound");
+        assert_eq!(code(Error::from(ErrorKind::PermissionDenied)), "denied");
+        assert_eq!(code(Error::from(ErrorKind::StorageFull)), "noSpace");
+        assert_eq!(code(Error::from(ErrorKind::IsADirectory)), "write");
+        // 带路径的真实 message、像错误码的 message 一律回落 fallback
         let leaky = Error::other("failed to open C:\\Users\\me\\AppData\\Roaming\\HearthMate\\x");
-        assert_eq!(caught_error(&leaky, "write"), "write");
-        // 我们自己的语义码原样回传
-        let semantic = Error::other("deck-library-load-failed");
-        assert_eq!(caught_error(&semantic, "error"), "deck-library-load-failed");
+        assert_eq!(
+            caught_error(&leaky, IpcErrorCode::Write),
+            IpcErrorCode::Write
+        );
+        assert_eq!(code(Error::other("deck-library-load-failed")), "error");
     }
 
+    /// Windows 把共享冲突归 `Uncategorized`：靠错误码认出「占用」（与状态页同一份判定）。
+    #[cfg(windows)]
     #[test]
-    fn error_code_shape_rejects_messages() {
-        assert!(looks_like_error_code("notfound"));
-        assert!(looks_like_error_code("deck-library-load-failed"));
-        assert!(looks_like_error_code("a1-b2"));
-        assert!(!looks_like_error_code(""));
-        assert!(!looks_like_error_code("-lead"));
-        assert!(!looks_like_error_code("trail-"));
-        assert!(!looks_like_error_code("1start"));
-        assert!(!looks_like_error_code("has space"));
-        assert!(!looks_like_error_code("C:\\path"));
-        assert!(!looks_like_error_code("UPPER"));
-        assert!(!looks_like_error_code(&"a".repeat(65)));
+    fn caught_error_reads_the_windows_sharing_violation() {
+        assert_eq!(
+            caught_error(&std::io::Error::from_raw_os_error(32), IpcErrorCode::Write),
+            IpcErrorCode::Busy
+        );
     }
 }

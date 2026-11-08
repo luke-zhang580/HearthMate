@@ -89,6 +89,7 @@ use std::path::Path;
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, Mutex, MutexGuard};
 
+use hm_contract::ipc::IpcErrorCode;
 use hm_core::bg::BgOps;
 use hm_core::log::arena::{ArenaEvent, ArenaLogParser, SessionAnchor};
 use hm_core::log::decks::{DeckBlock, DecksLogParser};
@@ -1585,17 +1586,20 @@ impl Engine {
         self.tracker.active_code.clone()
     }
 
-    /// TS `importDeck`：返回错误串，`None` = 成功（`ipcOk` / `ipcInvalid` 由 `reply` 拼）。
-    pub fn import_deck(&mut self, text: &str) -> Option<String> {
-        self.tracker.set_active_deck(text).err().map(str::to_string)
+    /// TS `importDeck`：返回错误码，`None` = 成功。tracker 只有「卡组码抠不出 / 解不开」这一种失败（`invalid`）。
+    pub fn import_deck(&mut self, text: &str) -> Option<IpcErrorCode> {
+        self.tracker
+            .set_active_deck(text)
+            .err()
+            .map(|_| IpcErrorCode::Invalid)
     }
 
     /// 手动导入对手卡组（同上）。
-    pub fn import_opponent_deck(&mut self, text: &str) -> Option<String> {
+    pub fn import_opponent_deck(&mut self, text: &str) -> Option<IpcErrorCode> {
         self.tracker
             .import_opponent_deck(text)
             .err()
-            .map(str::to_string)
+            .map(|_| IpcErrorCode::Invalid)
     }
 
     /// 清掉手动卡组，回到自动识别。

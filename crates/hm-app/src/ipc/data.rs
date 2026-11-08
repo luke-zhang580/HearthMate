@@ -16,7 +16,7 @@
 //! | `get-archive-summary` | `ArchiveSummaryReply`（`{ total, months, nonBgTotal, bgTotal, firstMonth?, lastMonth? }`） |
 //! | `get-arena-runs` | 轮次数组（倒序，元素 `ArenaRunRow`） |
 //! | `set-match-note` | 裸 `bool` |
-//! | `set-arena-mode` | 裸三态串 `"ok" \| "unchanged" \| "notfound"`（`ArenaModeSetResult`） |
+//! | `set-arena-mode` | 裸三态串 `"ok" \| "unchanged" \| "notFound"`（`ArenaModeSetResult`） |
 //!
 //! 其余：`import-opp-from-match` 回 `IpcResult`；三条存盘（CSV / 回放 / 分享图）回 `IpcSavedPath`；
 //! `backup-data` / `clear-matches` 回 `IpcReply<BackupDataReply>` / `IpcReply<ClearMatchesReply>`；
@@ -36,8 +36,8 @@
 use hm_contract::ipc::{
     ArchiveSummaryReply, ArenaModeSetResult, ArenaRunRow, BackupDataReply, BackupPackageInfo,
     BackupUsage, BackupUsageReply, ClearMatchesReply, DeleteBackupsReply, DiagnosticsExportReply,
-    IpcReply, IpcResult, IpcSavedPath, MatchDetailReply, MatchPageReply, RestoreDataAction,
-    RestoreDataReply,
+    IpcErrorCode, IpcReply, IpcResult, IpcSavedPath, MatchDetailReply, MatchPageReply,
+    RestoreDataAction, RestoreDataReply,
 };
 use hm_core::types::MatchSummary;
 use hm_domain::ipc_validate as validate;
@@ -162,7 +162,7 @@ pub(crate) fn match_page_payload(
     page
 }
 
-/// 展开一局时才读取明细；稳定键可定位活动集或归档，失败明确回 notfound。
+/// 展开一局时才读取明细；稳定键可定位活动集或归档，失败明确回 notFound。
 #[tauri::command]
 pub async fn get_match_detail(
     app: AppHandle,
@@ -176,7 +176,7 @@ pub async fn get_match_detail(
         let key = validate::parse_match_key(key.as_ref());
         let ctx = app.state::<AppContext>();
         match_detail_payload(&ctx.stores(), &key).map_or_else(
-            || IpcReply::Failed(IpcResult::failure("notfound")),
+            || IpcReply::Failed(IpcResult::failure(IpcErrorCode::NotFound)),
             IpcReply::Data,
         )
     })
@@ -297,7 +297,7 @@ fn set_match_note_blocking(
 /// 按战绩键取一条整记录：活动集优先，查不到再查归档（IR-E-09）。
 ///
 /// 「含归档」范围里展开的归档行也有「导入对手卡组」「导出回放」——两者只读这一条；旧实现只在
-/// 活动集（`m.list()`）里找，归档行必然回 notfound。
+/// 活动集（`m.list()`）里找，归档行必然回 notFound。
 pub(crate) fn find_match_record(
     stores: &crate::stores::Stores,
     key: &str,
@@ -336,25 +336,25 @@ fn import_opp_from_match_blocking(
     if err.is_none() {
         crate::bus::broadcast(&app);
     }
-    crate::ipc::deck::import_reply(err.as_deref())
+    crate::ipc::deck::import_reply(err)
 }
 
 /// `import-opp-from-match` 的前半（无引擎，便于用真存储测）：按战绩键取记录、由对手职业与打出过的牌拼一份
-/// 对应对局格式的卡组码。失败时是回给渲染层的信封：键为空 / 记录不在 / 没有打出记录 `notfound`，职业反查不到英雄或
-/// 编码失败 `badcode`，打出的牌一张都查不到 `nodeck`。
+/// 对应对局格式的卡组码。失败时是回给渲染层的信封：键为空 / 记录不在 / 没有打出记录 `notFound`，职业反查不到英雄或
+/// 编码失败 `badCode`，打出的牌一张都查不到 `noDeck`。
 pub(crate) fn opp_deck_code_from_match(
     stores: &crate::stores::Stores,
     key: &str,
 ) -> Result<String, IpcResult> {
     if key.is_empty() {
-        return Err(IpcResult::failure("notfound"));
+        return Err(IpcResult::failure(IpcErrorCode::NotFound));
     }
     let Some(record) = find_match_record(stores, key) else {
-        return Err(IpcResult::failure("notfound"));
+        return Err(IpcResult::failure(IpcErrorCode::NotFound));
     };
     let played = record.opp_played.clone().unwrap_or_default();
     if played.is_empty() {
-        return Err(IpcResult::failure("notfound"));
+        return Err(IpcResult::failure(IpcErrorCode::NotFound));
     }
     let hero = stores.with_cards(|db| {
         hm_core::deckstring::hero_dbf_for_class(record.opp_class.as_deref(), |id| {
@@ -362,7 +362,7 @@ pub(crate) fn opp_deck_code_from_match(
         })
     });
     let Some(hero) = hero else {
-        return Err(IpcResult::failure("badcode"));
+        return Err(IpcResult::failure(IpcErrorCode::BadCode));
     };
     let cards = stores.with_cards(|db| {
         hm_core::deckstring::played_to_deck_cards(
@@ -371,7 +371,7 @@ pub(crate) fn opp_deck_code_from_match(
         )
     });
     if cards.is_empty() {
-        return Err(IpcResult::failure("nodeck"));
+        return Err(IpcResult::failure(IpcErrorCode::NoDeck));
     }
     let deck = hm_core::deckstring::DeckDefinition {
         format: match record.format_type.as_deref() {
@@ -384,7 +384,8 @@ pub(crate) fn opp_deck_code_from_match(
         cards,
         sideboards: Vec::new(),
     };
-    hm_core::deckstring::encode_deckstring(&deck).map_err(|_| IpcResult::failure("badcode"))
+    hm_core::deckstring::encode_deckstring(&deck)
+        .map_err(|_| IpcResult::failure(IpcErrorCode::BadCode))
 }
 
 /* ───────────────────────────── 竞技场 ───────────────────────────── */
@@ -475,7 +476,7 @@ fn set_arena_mode_blocking(
     IpcReply::Data(arena_mode_reply(result))
 }
 
-/// 存储层的改模式结论 → 线上三态串（`ok` / `unchanged` / `notfound`）。
+/// 存储层的改模式结论 → 线上三态串（`ok` / `unchanged` / `notFound`）。
 fn arena_mode_reply(result: hm_data::arena::store::SetRunModeResult) -> ArenaModeSetResult {
     match result {
         hm_data::arena::store::SetRunModeResult::Ok => ArenaModeSetResult::Ok,
@@ -502,7 +503,7 @@ pub async fn export_matches_csv(
     let Some(path) =
         pick_save_file(&app, validate::MATCHES_CSV_DEFAULT_NAME, "CSV", &["csv"]).await
     else {
-        return Ok(IpcSavedPath::failure("cancel"));
+        return Ok(IpcSavedPath::failure(IpcErrorCode::Cancel));
     };
     // AR-01：读战绩 + 生成 CSV + 写盘在阻塞线程池里
     crate::ipc::blocking(app, move |app| {
@@ -564,7 +565,7 @@ fn write_matches_csv(
         Ok(()) => IpcSavedPath::saved(&path.to_string_lossy()),
         Err(e) => {
             tracing::warn!("[export] csv 写盘失败：{e}");
-            IpcSavedPath::failure("write")
+            IpcSavedPath::failure(IpcErrorCode::Write)
         }
     }
 }
@@ -583,7 +584,7 @@ pub async fn export_match_replay(
     let key = parsed.key;
     let preserve_real_names = parsed.preserve_real_names;
     if key.is_empty() {
-        return Ok(IpcSavedPath::failure("notfound"));
+        return Ok(IpcSavedPath::failure(IpcErrorCode::NotFound));
     }
     // AR-01：查战绩在阻塞线程池里（`Ctx` 锁 + matches 锁）
     let lookup_key = key.clone();
@@ -599,7 +600,7 @@ pub async fn export_match_replay(
     .await
     .flatten();
     let Some((mut record, export_mask)) = found else {
-        return Ok(IpcSavedPath::failure("notfound"));
+        return Ok(IpcSavedPath::failure(IpcErrorCode::NotFound));
     };
     if let Some(label) = export_mask.as_deref() {
         hm_domain::streamer::mask_match_opponent_names(std::slice::from_mut(&mut record), label);
@@ -614,7 +615,7 @@ pub async fn export_match_replay(
         if safe.is_empty() { "match" } else { &safe }
     );
     let Some(path) = pick_save_file(&app, &name, "JSON", &["json"]).await else {
-        return Ok(IpcSavedPath::failure("cancel"));
+        return Ok(IpcSavedPath::failure(IpcErrorCode::Cancel));
     };
     let body = json!({
         "version": 1,
@@ -631,7 +632,7 @@ pub async fn export_match_replay(
             Ok(()) => IpcSavedPath::saved(&path.to_string_lossy()),
             Err(e) => {
                 tracing::warn!("[export] replay 写盘失败：{e}");
-                IpcSavedPath::failure("write")
+                IpcSavedPath::failure(IpcErrorCode::Write)
             }
         }
     })
@@ -667,14 +668,14 @@ pub async fn save_share_image(
         return Ok(denied.into());
     }
     let Some(data_url) = validate::parse_share_image_data_url(data_url.as_ref()) else {
-        return Ok(IpcSavedPath::failure("baddata"));
+        return Ok(IpcSavedPath::failure(IpcErrorCode::BadData));
     };
     let Some(png) = decode_share_png(&data_url) else {
-        return Ok(IpcSavedPath::failure("baddata"));
+        return Ok(IpcSavedPath::failure(IpcErrorCode::BadData));
     };
     let name = validate::share_png_default_name(&crate::logging::iso_ms(crate::logging::now_ms()));
     let Some(path) = pick_save_file(&app, &name, "PNG", &["png"]).await else {
-        return Ok(IpcSavedPath::failure("cancel"));
+        return Ok(IpcSavedPath::failure(IpcErrorCode::Cancel));
     };
     crate::ipc::blocking(app, move |app| {
         match hm_data::fs::write_file_atomic(&path, &png, hm_data::fs::AtomicWriteOptions::fast()) {
@@ -683,7 +684,7 @@ pub async fn save_share_image(
             Err(e) => {
                 tracing::warn!("[share] 保存失败：{e}");
                 // TS 这一条的兜底码是 'error' 而不是 'write'
-                IpcSavedPath::failure("error")
+                IpcSavedPath::failure(IpcErrorCode::Error)
             }
         }
     })
@@ -800,7 +801,7 @@ pub async fn backup_data(
         backup_context_reply(&ctx, include_replays)
     })
     .await
-    .unwrap_or_else(|()| BackupDataReply::failed("write"));
+    .unwrap_or_else(|()| BackupDataReply::failed(IpcErrorCode::Write));
     Ok(IpcReply::Data(out))
 }
 
@@ -808,7 +809,7 @@ fn backup_context_reply(ctx: &AppContext, include_replays: bool) -> BackupDataRe
     let stores = ctx.stores();
     if let Err(error) = ctx.flush_settings() {
         tracing::warn!("[backup] 设置冲刷失败，放弃备份：{error}");
-        return BackupDataReply::failed("write");
+        return BackupDataReply::failed(IpcErrorCode::Write);
     }
     stores.cancel_arena_contains();
     let user_data = ctx.paths().user_data.clone();
@@ -830,11 +831,11 @@ pub(crate) fn backup_stores_reply(
 ) -> BackupDataReply {
     if let Err(e) = stores.flush_for_backup() {
         tracing::warn!("[backup] 冲刷失败，放弃备份：{e}");
-        return BackupDataReply::failed("write");
+        return BackupDataReply::failed(IpcErrorCode::Write);
     }
     if let Err(e) = std::fs::create_dir_all(parent) {
         tracing::warn!("[backup] 创建备份目录失败，放弃备份：{e}");
-        return BackupDataReply::failed("write");
+        return BackupDataReply::failed(IpcErrorCode::Write);
     }
     let user_data = stores.paths().user_data.clone();
     run_backup_with(parent, &user_data, version, include_replays, |staging| {
@@ -895,7 +896,7 @@ fn run_backup_with(
         .with_skipped_links(published.skipped_links),
         Err(e) => {
             tracing::warn!("[backup] 失败：{e}");
-            BackupDataReply::failed("write")
+            BackupDataReply::failed(IpcErrorCode::Write)
         }
     }
 }
@@ -998,7 +999,9 @@ pub async fn delete_backups(
         return Ok(IpcReply::Failed(denied));
     }
     let Some(names) = parse_backup_names(names.as_ref()) else {
-        return Ok(IpcReply::Data(DeleteBackupsReply::failed("invalid")));
+        return Ok(IpcReply::Data(DeleteBackupsReply::failed(
+            IpcErrorCode::Invalid,
+        )));
     };
     let out = crate::ipc::blocking(app, move |app| {
         let ctx = app.state::<AppContext>();
@@ -1006,7 +1009,7 @@ pub async fn delete_backups(
         delete_backups_blocking(&user_data, &names, backup_quota_cap(&ctx))
     })
     .await
-    .unwrap_or_else(|()| DeleteBackupsReply::failed("write"));
+    .unwrap_or_else(|()| DeleteBackupsReply::failed(IpcErrorCode::Write));
     Ok(IpcReply::Data(out))
 }
 
@@ -1025,9 +1028,9 @@ pub(crate) fn delete_backups_blocking(
         Err(e) => {
             tracing::warn!("[backup-quota] 删除备份包失败：{e}");
             let code = if matches!(e, hm_data::fs::FsError::BackupNameRejected { .. }) {
-                "invalid"
+                IpcErrorCode::Invalid
             } else {
-                "write"
+                IpcErrorCode::Write
             };
             DeleteBackupsReply::failed(code)
                 .with_reason(hm_domain::status_page::err_text(&e.host_error()))
@@ -1048,7 +1051,7 @@ pub async fn restore_data(
         return Ok(denied.into());
     }
     let Some(opts) = validate::parse_restore_opts(opts.as_ref()) else {
-        return Ok(RestoreDataReply::failed("invalid"));
+        return Ok(RestoreDataReply::failed(IpcErrorCode::Invalid));
     };
     let pending = ctx.with_restore(|state| begin_restore(state, opts.action));
     let pending = match pending {
@@ -1073,16 +1076,16 @@ pub async fn restore_data(
             let Some(dir) = dir else {
                 ctx.with_restore(|state| *state = RestoreState::Idle);
                 return Ok(RestoreDataReply::failed(if opts.pre_clear {
-                    "empty"
+                    IpcErrorCode::Empty
                 } else {
-                    "cancel"
+                    IpcErrorCode::Cancel
                 }));
             };
             let prepared = crate::supervise::blocking_logged("[restore] 准备预览", move || {
                 prepare_restore_blocking(&dir, &user_data)
             })
             .await
-            .unwrap_or_else(|| Err(Box::new(RestoreDataReply::failed("write"))));
+            .unwrap_or_else(|| Err(Box::new(RestoreDataReply::failed(IpcErrorCode::Write))));
             match prepared {
                 Ok(prepared) => {
                     let reply = RestoreDataReply::prepared(prepared.preview().clone());
@@ -1097,13 +1100,13 @@ pub async fn restore_data(
         }
         RestoreDataAction::Confirm => {
             let Some(prepared) = pending else {
-                return Ok(RestoreDataReply::failed("notprepared"));
+                return Ok(RestoreDataReply::failed(IpcErrorCode::NotPrepared));
             };
             let reply = crate::supervise::blocking_logged("[restore] 暂存备份", move || {
                 confirm_restore_blocking(*prepared)
             })
             .await
-            .unwrap_or_else(|| RestoreDataReply::failed("write"));
+            .unwrap_or_else(|| RestoreDataReply::failed(IpcErrorCode::Write));
             if !reply.ok {
                 ctx.with_restore(|state| *state = RestoreState::Idle);
             }
@@ -1118,7 +1121,7 @@ pub async fn restore_data(
             match result {
                 Some(Ok(())) => RestoreDataReply::cancelled(),
                 Some(Err(error)) => restore_write_failed(&error),
-                None => RestoreDataReply::failed("write"),
+                None => RestoreDataReply::failed(IpcErrorCode::Write),
             }
         }
     };
@@ -1160,7 +1163,7 @@ fn schedule_restore_restart(
 fn begin_restore(
     state: &mut RestoreState,
     action: RestoreDataAction,
-) -> Result<Option<Box<hm_data::fs::restore::PreparedRestore>>, &'static str> {
+) -> Result<Option<Box<hm_data::fs::restore::PreparedRestore>>, IpcErrorCode> {
     match (action, &*state) {
         (RestoreDataAction::Preview, RestoreState::Idle) => {
             *state = RestoreState::Preparing;
@@ -1177,8 +1180,8 @@ fn begin_restore(
             *state = RestoreState::Committing;
             Ok(None)
         }
-        (RestoreDataAction::Confirm, RestoreState::Idle) => Err("notprepared"),
-        _ => Err("busy"),
+        (RestoreDataAction::Confirm, RestoreState::Idle) => Err(IpcErrorCode::NotPrepared),
+        _ => Err(IpcErrorCode::Busy),
     }
 }
 
@@ -1196,7 +1199,7 @@ fn prepare_restore_blocking(
         user_data,
         &hm_data::restore_checks::body_checkers(),
     ) {
-        Ok(None) => Err(Box::new(RestoreDataReply::failed("empty"))),
+        Ok(None) => Err(Box::new(RestoreDataReply::failed(IpcErrorCode::Empty))),
         Ok(Some(prepared)) => Ok(prepared),
         Err(hm_data::fs::FsError::BackupInvalid(defect)) => {
             tracing::warn!("[restore] 备份校验未通过，未做任何更改：{defect}");
@@ -1232,13 +1235,14 @@ fn restore_invalid(defect: &hm_data::fs::backup_verify::BackupDefect) -> Restore
         BackupDefect::Mismatch { file, .. } => with_file("restore.defect.mismatch", file),
         BackupDefect::Body { file, .. } => with_file("restore.defect.body", file),
     };
-    RestoreDataReply::failed("invalid").with_reason(reason)
+    RestoreDataReply::failed(IpcErrorCode::Invalid).with_reason(reason)
 }
 
 /// 暂存失败的回包：`{ ok: false, error: "write", reason }`——`reason` 是按 IO 错误类别写的短因
 /// （`status_page::err_text`：权限 / 占用 / 磁盘 / 文件缺失…，判不出的按原文兜底）。r13，b2-09。
 fn restore_write_failed(e: &hm_data::fs::FsError) -> RestoreDataReply {
-    RestoreDataReply::failed("write").with_reason(hm_domain::status_page::err_text(&e.host_error()))
+    RestoreDataReply::failed(IpcErrorCode::Write)
+        .with_reason(hm_domain::status_page::err_text(&e.host_error()))
 }
 
 /// 通道 `clear-matches`：清除全部战绩（先备份后清空，M-01 / Q1a）。
@@ -1271,16 +1275,23 @@ pub async fn clear_matches(
 }
 
 /// hm-data 的清除结果 → 契约回包 [`ClearMatchesReply`]：字段逐个搬、键序同原 `serde_json::to_value(out)`。
-/// 失败原因取 `ClearMatchesError` 自己的 serde 名（`backup` / `write` / `flush`，与原序列化同串；存储层以后加
-/// 原因也不用改这里）；路径转成字符串（原先经 serde 的 `Path` 序列化，合法 UTF-8 时同字节）。
+/// 失败原因换成错误码（`backup` / `write` / `flush`）；路径转成字符串（原先经 serde 的 `Path` 序列化，合法 UTF-8
+/// 时同字节）。
 pub(crate) fn clear_matches_reply(
     out: hm_data::matches::clear::ClearMatchesResult,
 ) -> ClearMatchesReply {
+    use hm_data::matches::clear::ClearMatchesError;
     let path_text = |p: std::path::PathBuf| p.to_string_lossy().into_owned();
     ClearMatchesReply {
         ok: out.ok,
         cleared: out.cleared,
-        error: out.error.map(serde_name),
+        error: out.error.map(|e| {
+            String::from(match e {
+                ClearMatchesError::Backup => IpcErrorCode::Backup,
+                ClearMatchesError::Write => IpcErrorCode::Write,
+                ClearMatchesError::Flush => IpcErrorCode::Flush,
+            })
+        }),
         backup_path: out.backup_path.map(path_text),
         backups: out
             .backups
@@ -1301,7 +1312,7 @@ pub async fn export_diagnostics(
         return Ok(denied.into());
     }
     let Some(dir) = pick_folder(&app).await else {
-        return Ok(DiagnosticsExportReply::failed("cancel"));
+        return Ok(DiagnosticsExportReply::failed(IpcErrorCode::Cancel));
     };
     // AR-01：打包日志 / 快照要读写不少文件，放阻塞线程池
     crate::ipc::blocking(app, move |app| crate::diagnostics::export(&app, &dir)).await
@@ -1315,8 +1326,8 @@ mod tests {
     };
     use crate::stores::{test_stores, Stores};
     use hm_contract::ipc::{
-        ArchiveSummaryReply, ArenaModeSetResult, BackupDataReply, ClearMatchesReply, IpcReply,
-        IpcSavedPath, MatchPageReply, RestoreDataReply,
+        ArchiveSummaryReply, ArenaModeSetResult, BackupDataReply, ClearMatchesReply, IpcErrorCode,
+        IpcReply, IpcSavedPath, MatchPageReply, RestoreDataReply,
     };
     use hm_domain::ipc_validate as validate;
     use serde_json::json;
@@ -1474,7 +1485,7 @@ mod tests {
     }
 
     /// IR-E-09：「含归档」时归档行带 `archived: true`（活动集的行、不含归档的分页都不带）；
-    /// 导入对手卡组 / 导出回放共用的按键查找能取到归档行（旧实现只查活动集，必回 notfound）。
+    /// 导入对手卡组 / 导出回放共用的按键查找能取到归档行（旧实现只查活动集，必回 notFound）。
     #[test]
     fn archived_rows_are_flagged_and_still_resolvable() {
         let dir = tempfile::tempdir().expect("临时目录");
@@ -2450,14 +2461,14 @@ mod tests {
         let mut state = RestoreState::Idle;
         assert_eq!(
             begin_restore(&mut state, RestoreDataAction::Confirm).expect_err("尚未选择"),
-            "notprepared"
+            IpcErrorCode::NotPrepared
         );
         assert!(begin_restore(&mut state, opts.action)
             .expect("开始预览")
             .is_none());
         assert_eq!(
             begin_restore(&mut state, opts.action).expect_err("预览单飞"),
-            "busy"
+            IpcErrorCode::Busy
         );
         let root = tempfile::tempdir().expect("目录");
         let ud = root.path();
@@ -2508,7 +2519,7 @@ mod tests {
             .expect("有副本");
         assert_eq!(
             begin_restore(&mut state, RestoreDataAction::Confirm).expect_err("不能重复排期"),
-            "busy"
+            IpcErrorCode::Busy
         );
         assert!(super::confirm_restore_blocking(*prepared).ok);
         hm_data::fs::restore::apply_pending_restore(ud).expect("重启换入");
@@ -2563,7 +2574,7 @@ mod tests {
             serde_json::from_str(r#"{"ok":false,"error":"forbidden"}"#).expect("读回");
         assert_eq!(
             failed,
-            IpcReply::failed("forbidden"),
+            IpcReply::failed(IpcErrorCode::Forbidden),
             "越权信封不会被读成数据"
         );
     }
@@ -2712,7 +2723,7 @@ mod tests {
             .all(|r| wire(r).get("bgHeroBaseId").is_none()));
     }
 
-    /// `set-match-note` 的裸 `bool`、`set-arena-mode` 的裸三态串（`ok` / `unchanged` / `notfound`）。
+    /// `set-match-note` 的裸 `bool`、`set-arena-mode` 的裸三态串（`ok` / `unchanged` / `notFound`）。
     #[test]
     fn bare_value_replies_keep_their_wire_form() {
         use hm_data::arena::store::SetRunModeResult as R;
@@ -2721,7 +2732,7 @@ mod tests {
         for (result, text) in [
             (R::Ok, r#""ok""#),
             (R::Unchanged, r#""unchanged""#),
-            (R::NotFound, r#""notfound""#),
+            (R::NotFound, r#""notFound""#),
         ] {
             let reply = IpcReply::Data(super::arena_mode_reply(result));
             assert_eq!(wire_text(&reply), text);
@@ -2730,9 +2741,9 @@ mod tests {
         }
     }
 
-    /// `import-opp-from-match` 的前半：失败信封是 `{"ok":false,"error":"notfound"}`。
+    /// `import-opp-from-match` 的前半：失败信封是 `{"ok":false,"error":"notFound"}`。
     #[test]
-    fn opp_deck_from_match_failures_are_notfound_envelopes() {
+    fn opp_deck_from_match_failures_are_not_found_envelopes() {
         let dir = tempfile::tempdir().expect("临时目录");
         let s = seeded(dir.path());
         let key = s.with_matches(|m| hm_data::matches::record::match_record_key(&m.list()[0]));
@@ -2740,8 +2751,8 @@ mod tests {
             let err = super::opp_deck_code_from_match(&s, k).expect_err("拼不出卡组码");
             assert_eq!(
                 wire_text(&err),
-                r#"{"ok":false,"error":"notfound"}"#,
-                "{k:?}：没有对手打出记录也是 notfound"
+                r#"{"ok":false,"error":"notFound"}"#,
+                "{k:?}：没有对手打出记录也是 notFound"
             );
         }
     }
@@ -2790,27 +2801,29 @@ mod tests {
                 r#"{"ok":true,"path":"/tmp/a.csv"}"#,
             ),
             (
-                IpcSavedPath::failure("cancel"),
+                IpcSavedPath::failure(IpcErrorCode::Cancel),
                 r#"{"ok":false,"error":"cancel"}"#,
             ),
             (
-                IpcSavedPath::failure("write"),
+                IpcSavedPath::failure(IpcErrorCode::Write),
                 r#"{"ok":false,"error":"write"}"#,
             ),
             (
-                IpcSavedPath::failure("baddata"),
-                r#"{"ok":false,"error":"baddata"}"#,
+                IpcSavedPath::failure(IpcErrorCode::BadData),
+                r#"{"ok":false,"error":"badData"}"#,
             ),
             (
-                IpcSavedPath::failure("notfound"),
-                r#"{"ok":false,"error":"notfound"}"#,
+                IpcSavedPath::failure(IpcErrorCode::NotFound),
+                r#"{"ok":false,"error":"notFound"}"#,
             ),
             (
-                IpcSavedPath::failure("error"),
+                IpcSavedPath::failure(IpcErrorCode::Error),
                 r#"{"ok":false,"error":"error"}"#,
             ),
             (
-                IpcSavedPath::from(hm_contract::ipc::IpcResult::failure("forbidden")),
+                IpcSavedPath::from(hm_contract::ipc::IpcResult::failure(
+                    IpcErrorCode::Forbidden,
+                )),
                 r#"{"ok":false,"error":"forbidden"}"#,
             ),
         ];
@@ -2825,7 +2838,7 @@ mod tests {
     #[test]
     fn backup_reply_matches_the_hand_built_json() {
         assert_eq!(
-            wire_text(&BackupDataReply::failed("write")),
+            wire_text(&BackupDataReply::failed(IpcErrorCode::Write)),
             wire_text(&json!({ "ok": false, "copied": [], "error": "write" }))
         );
         let dir = tempfile::tempdir().expect("临时目录");
@@ -2881,7 +2894,7 @@ mod tests {
         // 取消 / 越权：`{ ok: false, error: "cancel" | "forbidden" }` 的字节
         assert_eq!(
             wire_text(&RestoreDataReply::from(
-                hm_contract::ipc::IpcResult::failure("cancel")
+                hm_contract::ipc::IpcResult::failure(IpcErrorCode::Cancel)
             )),
             r#"{"ok":false,"error":"cancel"}"#
         );
@@ -3136,7 +3149,7 @@ mod tests {
 #[cfg(test)]
 mod quota_tests {
     use super::{apply_backup_quota, delete_backups_blocking, parse_backup_names};
-    use hm_contract::ipc::BackupDataReply;
+    use hm_contract::ipc::{BackupDataReply, IpcErrorCode};
     use serde_json::json;
 
     #[test]
@@ -3188,7 +3201,8 @@ mod quota_tests {
     fn backup_reply_carries_over_cap_and_pruned() {
         let dir = tempfile::tempdir().expect("临时目录");
         // 失败的回包原样返回，不清理；默认值（overCap false / pruned 0）不写出，线上字节与加字段前相同
-        let failed = apply_backup_quota(BackupDataReply::failed("write"), dir.path(), 1);
+        let failed =
+            apply_backup_quota(BackupDataReply::failed(IpcErrorCode::Write), dir.path(), 1);
         let v = serde_json::to_value(&failed).expect("序列化");
         assert_eq!(v, json!({ "ok": false, "copied": [], "error": "write" }));
         // 成功：空目录下不限额 = 不超限、没清理，同样不写这两个键

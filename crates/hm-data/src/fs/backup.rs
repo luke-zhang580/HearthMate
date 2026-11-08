@@ -239,7 +239,7 @@ pub const MATCH_STORE_ARCHIVE: &str = file_names::<1>(Pick::MatchStoreArchive)[0
 ///
 /// - `skins`：皮肤底图与命名预设（IR-C-11）；
 /// - `replays`：逐回合回放片段（`matches::snippet::SNIPPET_DIR`，审阅 A03）——战绩按 `sourceKey`
-///   索引它们，不进包则换机 / 重装恢复后战绩回来、回放全是 `notfound`。目录受保留上限约束
+///   索引它们，不进包则换机 / 重装恢复后战绩回来、回放全是 `notFound`。目录受保留上限约束
 ///   （`SNIPPET_KEEP_MAX` 个 / `SNIPPET_TOTAL_MAX_BYTES`），单包最多多出这么大。
 ///
 /// [`publish_backup`] 的 `trees` 参数决定带哪几棵：「备份」按钮缺省 [`backup_trees`]`(true)`（全部），

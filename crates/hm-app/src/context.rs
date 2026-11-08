@@ -1165,7 +1165,7 @@ mod tests {
         let c = ctx(dir.path());
         assert_eq!(
             tauri::async_runtime::block_on(c.engine().import_deck_async("AAEC".into(), false)),
-            Some("unavailable".to_string()),
+            Some(hm_contract::ipc::IpcErrorCode::Unavailable),
             "装配前一律 unavailable"
         );
         assert!(!c.engine().facts().in_game);

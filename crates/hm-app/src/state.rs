@@ -3032,7 +3032,7 @@ mod stream_ack_tests {
         assert_eq!(d["stalled"], json!(false));
     }
 
-    /// 被拒的确认（`state-stream-ack` 回包：`stale-sub` / `out-of-range` / `not-subscribed`）：上一条订阅或 0 代的
+    /// 被拒的确认（`state-stream-ack` 回包：`staleSub` / `outOfRange` / `notSubscribed`）：上一条订阅或 0 代的
     /// 迟到确认、超过已写出条数的、没订阅的窗口；被拒的不算心跳。
     #[test]
     fn acks_from_another_subscription_beyond_sent_or_unsubscribed_are_rejected_a08() {

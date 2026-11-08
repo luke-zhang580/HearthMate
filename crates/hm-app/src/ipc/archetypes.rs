@@ -15,7 +15,7 @@
     clippy::result_unit_err,
     reason = "IPC 约定：命令体失败已在函数内记日志并回错误帧，Result<_, ()> 只作短路信号"
 )]
-use hm_contract::ipc::{ArchetypeMatrix, ArchetypeRefreshReply, IpcReply};
+use hm_contract::ipc::{ArchetypeMatrix, ArchetypeRefreshReply, IpcErrorCode, IpcReply};
 use hm_domain::ipc_validate as validate;
 use serde_json::Value;
 use tauri::{AppHandle, Manager as _, Window};
@@ -89,7 +89,7 @@ pub async fn refresh_archetypes(
             return ArchetypeRefreshReply::Failed(denied);
         }
         let Some(action) = parse_refresh_archetypes_payload(payload.as_ref()) else {
-            return ArchetypeRefreshReply::failed("invalid");
+            return ArchetypeRefreshReply::failed(IpcErrorCode::Invalid);
         };
         let ctx = app.state::<AppContext>();
         let stores = ctx.stores();

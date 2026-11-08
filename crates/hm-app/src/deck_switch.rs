@@ -4,6 +4,7 @@
 //! 原在 `src/ipc/deck.rs`：热键（L3 服务）为此向上引用命令面（L5），hotkeys → ipc 成了模块环的一条边。
 //! 抽到这里后两头都向下调本模块；本模块只依赖 `context`（L2）、`bus`（L2.5）与 `policy`（hm-domain 垫片）。
 
+use hm_contract::ipc::IpcErrorCode;
 use tauri::AppHandle;
 
 use crate::context::AppContext;
@@ -18,7 +19,7 @@ pub(crate) enum NextDeckOutcome {
     /// 库里每一套都与当前卡组同牌表（只存了这一套，或它的几份）：没有可换的。
     NoOther,
     /// 引擎拒绝导入（导入错误码；引擎未装配为 `unavailable`）。
-    Failed(String),
+    Failed(IpcErrorCode),
 }
 
 /// 切到卡组库里的下一套——「下一套卡组」的**唯一**实现（IR2-C-06）：全局热键
@@ -84,7 +85,7 @@ mod tests {
             .expect("保存");
         assert_eq!(
             switch_to_next_deck(app.handle(), &ctx),
-            NextDeckOutcome::Failed("unavailable".to_string())
+            NextDeckOutcome::Failed(hm_contract::ipc::IpcErrorCode::Unavailable)
         );
     }
 }

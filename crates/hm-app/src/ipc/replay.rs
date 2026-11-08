@@ -2,7 +2,7 @@
 //!
 //! | 通道 | 入参 | 返回 |
 //! | --- | --- | --- |
-//! | `get-match-replay` | `key`：战绩键（`source:<sourceKey>`） | `{ ok: true, error: null, replay: MatchReplayVM }`（`IpcReply<MatchReplayReply>`）；没有片段 `notfound`、片段损坏 `corrupt`、读盘失败 `io` |
+//! | `get-match-replay` | `key`：战绩键（`source:<sourceKey>`） | `{ ok: true, error: null, replay: MatchReplayVM }`（`IpcReply<MatchReplayReply>`）；没有片段 `notFound`、片段损坏 `corrupt`、读盘失败 `io` |
 //! | `get-meta-decks` | `query`：`{ format: 'standard' \| 'wild' }` | `{ ok: true, error: null, data: MetaDecksVM }`（`IpcReply<MetaDecksReply>`）；云统计关闭 `disabled`（**不出网**，D-11）、取不到 `unavailable` |
 //!
 //! 两条都只读：片段由对局结束时的落库链写（`crate::drain::deliver_drain`），这里只读回
@@ -22,7 +22,7 @@
 )]
 use std::sync::Arc;
 
-use hm_contract::ipc::{IpcReply, MatchReplayReply, MetaDecksReply};
+use hm_contract::ipc::{IpcErrorCode, IpcReply, MatchReplayReply, MetaDecksReply};
 use serde_json::Value;
 use tauri::{AppHandle, Manager as _, Window};
 
@@ -62,7 +62,7 @@ pub async fn get_match_replay(
     {
         Ok(reply) => Ok(SharedReply(reply)),
         Err(crate::replay_gate::ReplayGateError::Busy) => {
-            Ok(SharedReply(Arc::new(IpcReply::failed("busy"))))
+            Ok(SharedReply(Arc::new(IpcReply::failed(IpcErrorCode::Busy))))
         }
         Err(crate::replay_gate::ReplayGateError::Failed) => Err(()),
     }
@@ -79,19 +79,19 @@ pub(crate) fn match_replay_payload(
 ) -> IpcReply<MatchReplayReply> {
     // 只有带来源键的战绩才可能有片段（旧记录的 `legacy:` / `ts:` 键没有）
     let Some(source_key) = record_key.strip_prefix("source:").filter(|k| !k.is_empty()) else {
-        return IpcReply::failed("notfound");
+        return IpcReply::failed(IpcErrorCode::NotFound);
     };
     let dir = snippet_dir(&stores.paths().user_data);
     let snippet = match read_snippet(&dir, source_key) {
         Ok(s) => s,
-        Err(SnippetError::NotFound) => return IpcReply::failed("notfound"),
+        Err(SnippetError::NotFound) => return IpcReply::failed(IpcErrorCode::NotFound),
         Err(SnippetError::Corrupt(detail)) => {
             tracing::warn!("[replay] 片段损坏（{source_key}）：{detail}");
-            return IpcReply::failed("corrupt");
+            return IpcReply::failed(IpcErrorCode::Corrupt);
         }
         Err(SnippetError::Io(detail)) => {
             tracing::warn!("[replay] 读片段失败（{source_key}）：{detail}");
-            return IpcReply::failed("io");
+            return IpcReply::failed(IpcErrorCode::Io);
         }
     };
     let mut vm = hm_core::replay::replay_power_lines(snippet.lines(), Box::new(cards));
@@ -139,8 +139,8 @@ pub(crate) fn meta_decks_payload(stores: &Stores, format: &str) -> IpcReply<Meta
         stores.http().as_ref(),
         hm_data::clock::Clock::System.now_ms(),
     ) {
-        Err(_) => return IpcReply::failed("disabled"),
-        Ok(None) => return IpcReply::failed("unavailable"),
+        Err(_) => return IpcReply::failed(IpcErrorCode::Disabled),
+        Ok(None) => return IpcReply::failed(IpcErrorCode::Unavailable),
         Ok(Some(load)) => load,
     };
     let data = hm_core::types::MetaDecksVM {
@@ -287,18 +287,18 @@ mod tests {
         let dir = tempfile::tempdir().expect("临时目录");
         let stores = test_stores(dir.path());
         let dict = zh_dict();
-        // 旧记录（没有来源键）与没有片段的局：notfound，目录也不会被建出来（R2）
+        // 旧记录（没有来源键）与没有片段的局：notFound，目录也不会被建出来（R2）
         for key in ["legacy:abc", "ts:123", "source:", ""] {
             assert_eq!(
                 match_replay_payload(&stores, &dict, key)["error"],
-                "notfound",
+                "notFound",
                 "{key}"
             );
         }
         let missing = hm_core::util::sha256_hex(b"x");
         assert_eq!(
             match_replay_payload(&stores, &dict, &format!("source:{missing}"))["error"],
-            "notfound"
+            "notFound"
         );
         assert!(!snippet_dir(&stores.paths().user_data).exists());
         // 损坏的片段：corrupt，不 panic
@@ -318,7 +318,7 @@ mod tests {
                 "legacy:abc"
             ))
             .expect("序列化"),
-            r#"{"ok":false,"error":"notfound"}"#
+            r#"{"ok":false,"error":"notFound"}"#
         );
     }
 

@@ -18,7 +18,7 @@
     clippy::result_unit_err,
     reason = "IPC 约定：命令体失败已在函数内记日志并回错误帧，Result<_, ()> 只作短路信号"
 )]
-use hm_contract::ipc::IpcResult;
+use hm_contract::ipc::{IpcErrorCode, IpcResult};
 use serde_json::Value;
 use tauri::{AppHandle, Manager as _, Window};
 
@@ -93,7 +93,7 @@ fn renderer_log_blocking(app: &AppHandle, window: Window, payload: Option<Value>
         return denied;
     }
     let Some(entry) = parse_renderer_log(payload.as_ref()) else {
-        return IpcResult::failure("invalid");
+        return IpcResult::failure(IpcErrorCode::Invalid);
     };
     let now = crate::logging::now_ms();
     // 上下文还没装配（极早期）时不限流：此刻不可能有渲染层在刷日志
@@ -101,7 +101,7 @@ fn renderer_log_blocking(app: &AppHandle, window: Window, payload: Option<Value>
         .try_state::<AppContext>()
         .map_or(Some(0), |ctx| ctx.renderer_log_gate(|g| g.admit(now)));
     let Some(skipped) = admitted else {
-        return IpcResult::failure("rate");
+        return IpcResult::failure(IpcErrorCode::Rate);
     };
     let label = window.label();
     let suffix = if skipped > 0 {
@@ -193,16 +193,19 @@ mod tests {
     /// 并能读回。
     #[test]
     fn renderer_log_replies_match_the_hand_built_json() {
-        use hm_contract::ipc::IpcResult;
+        use hm_contract::ipc::{IpcErrorCode, IpcResult};
         for (typed, bytes) in [
             (IpcResult::success(), r#"{"ok":true,"error":null}"#),
-            (IpcResult::failure("rate"), r#"{"ok":false,"error":"rate"}"#),
             (
-                IpcResult::failure("invalid"),
+                IpcResult::failure(IpcErrorCode::Rate),
+                r#"{"ok":false,"error":"rate"}"#,
+            ),
+            (
+                IpcResult::failure(IpcErrorCode::Invalid),
                 r#"{"ok":false,"error":"invalid"}"#,
             ),
             (
-                IpcResult::failure("forbidden"),
+                IpcResult::failure(IpcErrorCode::Forbidden),
                 r#"{"ok":false,"error":"forbidden"}"#,
             ),
         ] {

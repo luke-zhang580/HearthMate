@@ -209,13 +209,13 @@ impl Smoke {
             })
         };
         let pass = has(&refused, "skin-preset-list", "mock-list-refused")
-            && has(&refused, "skin-pick-image", "baddata")
+            && has(&refused, "skin-pick-image", "badData")
             && cancelled.get("picks").num() >= 1.0
             && !has(&cancelled, "skin-pick-image", "");
         Ok(outcome(
             pass,
             jobj! { "refused" => refused, "cancelled" => cancelled },
-            "宿主拒列预设 / 取图回 baddata：两条都落宿主日志（命令名 + 拒绝码）；用户取消（cancel）调了取图但不落日志",
+            "宿主拒列预设 / 取图回 badData：两条都落宿主日志（命令名 + 拒绝码）；用户取消（cancel）调了取图但不落日志",
         ))
     }
 }

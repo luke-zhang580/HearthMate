@@ -391,7 +391,7 @@ mod tests {
                     .engine()
                     .import_deck_async("AAEC".into(), false)
             ),
-            Some("unavailable".into())
+            Some(hm_contract::ipc::IpcErrorCode::Unavailable)
         );
     }
 

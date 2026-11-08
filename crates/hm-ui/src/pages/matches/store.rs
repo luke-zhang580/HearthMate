@@ -67,7 +67,7 @@ pub(super) enum Board {
         vm: Arc<MatchReplayVM>,
         index: usize,
     },
-    /// 错误码（`notfound` / `corrupt` / `busy` / 其余一律「读取失败」）
+    /// 错误码（`notFound` / `corrupt` / `busy` / 其余一律「读取失败」）
     Error(String),
 }
 

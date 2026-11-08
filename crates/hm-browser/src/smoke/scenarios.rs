@@ -983,7 +983,7 @@ pub fn scenario(name: &str, repo: &Path, lang: &str, settings: &J) -> R<J> {
             let fail = if name == "skin-refusals" {
                 jobj! {
                     "skin_preset_list" => jobj! { "ok" => false, "error" => "mock-list-refused" },
-                    "skin_pick_image" => jobj! { "ok" => false, "error" => "baddata" },
+                    "skin_pick_image" => jobj! { "ok" => false, "error" => "badData" },
                 }
             } else {
                 jobj! { "skin_pick_image" => jobj! { "ok" => false, "error" => "cancel" } }

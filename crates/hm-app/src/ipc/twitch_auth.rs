@@ -14,7 +14,9 @@
     clippy::result_unit_err,
     reason = "IPC 约定：命令体失败已在函数内记日志并回错误帧，Result<_, ()> 只作短路信号"
 )]
-use hm_contract::ipc::{IpcReply, IpcResult, TwitchAuthAction, TwitchAuthReply, TwitchAuthRequest};
+use hm_contract::ipc::{
+    IpcErrorCode, IpcReply, IpcResult, TwitchAuthAction, TwitchAuthReply, TwitchAuthRequest,
+};
 use serde_json::Value;
 use tauri::{AppHandle, Window};
 
@@ -43,7 +45,7 @@ fn admit(label: &str, payload: Option<&Value>) -> Result<TwitchAuthAction, IpcRe
     }
     parse_twitch_auth(payload)
         .map(|req| req.action)
-        .ok_or_else(|| IpcResult::failure("invalid"))
+        .ok_or_else(|| IpcResult::failure(IpcErrorCode::Invalid))
 }
 
 /// `twitch-auth` 的入参（通道入参 `payload`）；形状不对回 `None`（命令体回 `invalid`）。
@@ -65,7 +67,7 @@ fn dispatch(app: &AppHandle, action: TwitchAuthAction) -> TwitchAuthReply {
 #[cfg(test)]
 mod tests {
     use super::{admit, parse_twitch_auth};
-    use hm_contract::ipc::{IpcResult, TwitchAuthAction};
+    use hm_contract::ipc::{IpcErrorCode, IpcResult, TwitchAuthAction};
     use serde_json::json;
 
     /// 五个动作都按 kebab / camel 小写解析；缺 `action`、未知动作、非对象、缺 `payload` 一律 `None`。
@@ -99,19 +101,22 @@ mod tests {
         for label in ["overlay", "panel-deck", "devtools"] {
             assert_eq!(
                 admit(label, Some(&json!({ "action": "start" }))),
-                Err(IpcResult::failure("forbidden")),
+                Err(IpcResult::failure(IpcErrorCode::Forbidden)),
                 "{label}"
             );
             assert_eq!(
                 admit(label, None),
-                Err(IpcResult::failure("forbidden")),
+                Err(IpcResult::failure(IpcErrorCode::Forbidden)),
                 "{label}：越权先于入参校验"
             );
         }
-        assert_eq!(admit("main", None), Err(IpcResult::failure("invalid")));
+        assert_eq!(
+            admit("main", None),
+            Err(IpcResult::failure(IpcErrorCode::Invalid))
+        );
         assert_eq!(
             admit("main", Some(&json!({ "action": "bogus" }))),
-            Err(IpcResult::failure("invalid"))
+            Err(IpcResult::failure(IpcErrorCode::Invalid))
         );
     }
 }

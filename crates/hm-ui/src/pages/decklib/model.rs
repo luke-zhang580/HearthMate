@@ -11,6 +11,7 @@
 use std::collections::HashSet;
 use std::sync::Arc;
 
+use hm_contract::ipc::IpcErrorCode;
 use hm_contract::types::{
     DeckAnalysisRarity, DeckAnalysisTypes, DeckRunes, MetaDeckVM, MetaDecksVM, SavedDeck,
 };
@@ -345,18 +346,18 @@ pub(super) fn parse_tags(raw: &str) -> Vec<String> {
 
 /* ───────────────────────── 反馈文案键 ───────────────────────── */
 
-/// 「保存」卡组码失败（`#btn-decklib-add`）：抽不出卡组码 `badcode` 单独说。
+/// 「保存」卡组码失败（`#btn-decklib-add`）：抽不出卡组码 `badCode` 单独说。
 pub(super) fn add_err_key(error: Option<&str>) -> &'static str {
-    if error == Some("badcode") {
+    if error == Some(IpcErrorCode::BadCode.as_str()) {
         "decklib.err.badcode"
     } else {
         "decklib.err"
     }
 }
 
-/// 「保存当前卡组」失败：当前没有卡组 `nodeck` 单独说。
+/// 「保存当前卡组」失败：当前没有卡组 `noDeck` 单独说。
 pub(super) fn save_current_err_key(error: Option<&str>) -> &'static str {
-    if error == Some("nodeck") {
+    if error == Some(IpcErrorCode::NoDeck.as_str()) {
         "decklib.err.nodeck"
     } else {
         "decklib.err"
@@ -962,9 +963,9 @@ mod tests {
 
     #[test]
     fn error_keys_follow_host_codes() {
-        assert_eq!(add_err_key(Some("badcode")), "decklib.err.badcode");
+        assert_eq!(add_err_key(Some("badCode")), "decklib.err.badcode");
         assert_eq!(add_err_key(Some("limit")), "decklib.err");
-        assert_eq!(save_current_err_key(Some("nodeck")), "decklib.err.nodeck");
+        assert_eq!(save_current_err_key(Some("noDeck")), "decklib.err.nodeck");
         assert_eq!(save_current_err_key(None), "decklib.err");
     }
 

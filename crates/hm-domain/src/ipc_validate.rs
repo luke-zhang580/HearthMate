@@ -277,7 +277,7 @@ pub fn parse_match_key(raw: Option<&Value>) -> String {
 /// [`parse_replay_export_opts`] 的产物。
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct ReplayExportOpts {
-    /// 规整后的对局键；空串时命令体回 `notfound`。
+    /// 规整后的对局键；空串时命令体回 `notFound`。
     pub key: String,
     pub preserve_real_names: bool,
 }
@@ -415,7 +415,7 @@ pub fn parse_hero_class(raw: Option<&Value>) -> String {
 /// [`parse_deck_stats_query`] 的产物。
 #[derive(Debug, Clone, Default, PartialEq, Eq)]
 pub struct DeckStatsQuery {
-    /// 空串时命令体回 `baddata`。
+    /// 空串时命令体回 `badData`。
     pub deck_code: String,
     /// `None` = 不按名称回退。
     pub deck_name: Option<String>,
@@ -577,7 +577,7 @@ pub fn parse_encode_deck(raw: Option<&Value>) -> Option<DeckDefinition> {
         }
     }
     Some(DeckDefinition {
-        // 只判正有限数、截断取整：(0, 1) 截成 0，由编码器拒（回 `error` 而非 `baddata`）
+        // 只判正有限数、截断取整：(0, 1) 截成 0，由编码器拒（回 `error` 而非 `badData`）
         format: format as i64,
         heroes,
         cards,

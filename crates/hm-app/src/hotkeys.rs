@@ -171,8 +171,8 @@ pub enum HotkeyError {
     #[error(transparent)]
     Plugin(#[from] tauri_plugin_global_shortcut::Error),
     /// 换下一套卡组时引擎拒绝导入（导入错误码）
-    #[error("换卡组失败：{0}")]
-    NextDeck(String),
+    #[error("换卡组失败：{}", .0.as_str())]
+    NextDeck(hm_contract::ipc::IpcErrorCode),
 }
 
 /// 热键注册的执行面（IR2-J-01）。生产 = 插件 + 事件循环主线程（`PluginBackend`）；

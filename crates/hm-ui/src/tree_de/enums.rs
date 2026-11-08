@@ -74,7 +74,7 @@ unit_enums! {
     }
     arena_mode: ArenaMode { "normal" => Normal, "underground" => Underground }
     arena_mode_set_result: ArenaModeSetResult {
-        "ok" => Ok, "unchanged" => Unchanged, "notfound" => NotFound,
+        "ok" => Ok, "unchanged" => Unchanged, "notFound" => NotFound,
     }
     arena_offer_source: ArenaOfferSource { "memory" => Memory }
     arena_record_tone: ArenaRecordTone { "ok" => Good, "err" => Bad }

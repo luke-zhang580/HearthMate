@@ -42,6 +42,193 @@ macro_rules! ipc_contract {
     };
 }
 
+/// IPC 失败回包的错误码（`{ ok: false, error }` 的 `error`）：宿主只按枚举出码，渲染层按 [`IpcErrorCode::as_str`] 比对。
+/// 线上名一律 camelCase，只由 `as_str` 给出。
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum IpcErrorCode {
+    /// 入参不对
+    Invalid,
+    /// 越权：这扇窗不许调这条命令
+    Forbidden,
+    /// 写盘失败
+    Write,
+    /// 用户在对话框里取消了
+    Cancel,
+    /// 宿主这一侧还没就绪（引擎 / 窗口 / 侧车 / 系统外壳不可用）
+    Unavailable,
+    /// 其余失败
+    Error,
+    /// 没有可用的内容（卡组库为空、备份包为空、文件为空）
+    Empty,
+    /// 同类操作在途
+    Busy,
+    /// 调用太频繁
+    Rate,
+    /// 要的东西不存在
+    NotFound,
+    /// 拒绝访问
+    Denied,
+    /// 磁盘空间不足
+    NoSpace,
+    /// 读写出错
+    Io,
+    /// 文件损坏
+    Corrupt,
+    /// 功能已关闭
+    Disabled,
+    /// 载荷形状不对
+    BadData,
+    /// 卡组码抠不出 / 解不开
+    BadCode,
+    /// 文件扩展名不对
+    BadExt,
+    /// 文件太大
+    TooBig,
+    /// 当前没有卡组
+    NoDeck,
+    /// 卡组库里没有与当前不同的牌表
+    NoOther,
+    /// 卡组库已满
+    Limit,
+    /// 卡组库启动时读失败，本次会话拒写
+    DeckLibraryLoadFailed,
+    /// 卡牌数据下载失败
+    Download,
+    /// 没选职业
+    NoClass,
+    /// 卡库不可用
+    CardsUnavailable,
+    /// 这个职业找不到英雄
+    HeroMissing,
+    /// 安装目录：路径形状不对
+    Shape,
+    /// 安装目录：目录不存在
+    Missing,
+    /// 安装目录：不是炉石目录
+    NotHs,
+    /// 恢复备份：还没选好要恢复的备份
+    NotPrepared,
+    /// 清除战绩：清除前备份失败
+    Backup,
+    /// 清除战绩：清除前冲刷失败
+    Flush,
+    /// 已存盘，但写剪贴板失败
+    Clipboard,
+    /// 状态流确认：确认的是上一条订阅
+    StaleSub,
+    /// 状态流确认：确认的字节数越界
+    OutOfRange,
+    /// 状态流确认：这扇窗没有订阅
+    NotSubscribed,
+    /// 原型库：云统计已关闭
+    CloudDisabled,
+    /// 原型库：卡库还没就绪
+    CardsNotReady,
+    /// 原型库：拉取失败
+    FetchFailed,
+    /// 原型库：写盘失败
+    WriteFailed,
+    /// 原型库：没有待应用的草稿
+    NoDraft,
+    /// 原型库：草稿已过期
+    Stale,
+    /// 原型库：还没刷新过
+    NotRefreshed,
+    /// Twitch：本构建没配应用 ID
+    NoClientId,
+    /// Twitch：连不上 / 超时 / 客户端建不起来
+    Network,
+    /// Twitch：回了认不出的错误状态
+    Http,
+    /// Twitch：回包形状不对
+    BadReply,
+    /// Twitch：没有等待中的流程，或已被新的流程取代
+    NotWaiting,
+    /// Twitch：系统浏览器打不开
+    Open,
+    /// Twitch：凭据管理器里的续期记录读写失败
+    Secret,
+    /// Twitch：refresh token 被撤销，令牌已清
+    Revoked,
+    /// Twitch：续期换上了新令牌，但新的续期记录没存下
+    RefreshLost,
+}
+
+impl IpcErrorCode {
+    /// 线上名（camelCase）。
+    #[must_use]
+    pub const fn as_str(self) -> &'static str {
+        use IpcErrorCode as C;
+        match self {
+            C::Invalid => "invalid",
+            C::Forbidden => "forbidden",
+            C::Write => "write",
+            C::Cancel => "cancel",
+            C::Unavailable => "unavailable",
+            C::Error => "error",
+            C::Empty => "empty",
+            C::Busy => "busy",
+            C::Rate => "rate",
+            C::NotFound => "notFound",
+            C::Denied => "denied",
+            C::NoSpace => "noSpace",
+            C::Io => "io",
+            C::Corrupt => "corrupt",
+            C::Disabled => "disabled",
+            C::BadData => "badData",
+            C::BadCode => "badCode",
+            C::BadExt => "badExt",
+            C::TooBig => "tooBig",
+            C::NoDeck => "noDeck",
+            C::NoOther => "noOther",
+            C::Limit => "limit",
+            C::DeckLibraryLoadFailed => "deckLibraryLoadFailed",
+            C::Download => "download",
+            C::NoClass => "noClass",
+            C::CardsUnavailable => "cardsUnavailable",
+            C::HeroMissing => "heroMissing",
+            C::Shape => "shape",
+            C::Missing => "missing",
+            C::NotHs => "notHs",
+            C::NotPrepared => "notPrepared",
+            C::Backup => "backup",
+            C::Flush => "flush",
+            C::Clipboard => "clipboard",
+            C::StaleSub => "staleSub",
+            C::OutOfRange => "outOfRange",
+            C::NotSubscribed => "notSubscribed",
+            C::CloudDisabled => "cloudDisabled",
+            C::CardsNotReady => "cardsNotReady",
+            C::FetchFailed => "fetchFailed",
+            C::WriteFailed => "writeFailed",
+            C::NoDraft => "noDraft",
+            C::Stale => "stale",
+            C::NotRefreshed => "notRefreshed",
+            C::NoClientId => "noClientId",
+            C::Network => "network",
+            C::Http => "http",
+            C::BadReply => "badReply",
+            C::NotWaiting => "notWaiting",
+            C::Open => "open",
+            C::Secret => "secret",
+            C::Revoked => "revoked",
+            C::RefreshLost => "refreshLost",
+        }
+    }
+}
+
+impl From<IpcErrorCode> for String {
+    fn from(code: IpcErrorCode) -> Self {
+        code.as_str().to_owned()
+    }
+}
+
+impl std::fmt::Display for IpcErrorCode {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.write_str(self.as_str())
+    }
+}
+
 ipc_contract! {
     /// `{ ok, error }`：成功 `error: null`、失败 `error: <错误码>`（TS `ipcOk` / `ipcErr` 一族）。
     ///
@@ -71,10 +258,10 @@ impl IpcResult {
 
     /// `{ ok: false, error: <code> }`
     #[must_use]
-    pub fn failure(code: &str) -> Self {
+    pub fn failure(code: IpcErrorCode) -> Self {
         Self {
             ok: false,
-            error: Some(code.to_string()),
+            error: Some(code.into()),
             reason: None,
         }
     }
@@ -287,7 +474,7 @@ ipc_contract! {
 
 ipc_contract! {
     /// `hero-dbf-for-class` 的返回：成功 `{ ok: true, error: null, dbfId }`；失败 `{ ok: false, error }`
-    /// （`no-class` / `cards-unavailable` / `hero-missing`）。
+    /// （`noClass` / `cardsUnavailable` / `heroMissing`）。
     pub struct HeroDbfReply {
         pub ok: bool,
         pub error: Option<String>,
@@ -343,7 +530,10 @@ mod tests {
     #[test]
     fn envelopes_serialize_like_the_hand_built_json() {
         assert_eq!(s(&IpcResult::success()), r#"{"ok":true,"error":null}"#);
-        assert_eq!(s(&IpcResult::failure("x")), r#"{"ok":false,"error":"x"}"#);
+        assert_eq!(
+            s(&IpcResult::failure(IpcErrorCode::Invalid)),
+            r#"{"ok":false,"error":"invalid"}"#
+        );
         assert_eq!(s(&IpcResult::flag(false)), r#"{"ok":false,"error":null}"#);
         assert_eq!(
             s(&IpcApplied {
@@ -479,7 +669,7 @@ pub enum IpcReply<T> {
 impl<T> IpcReply<T> {
     /// `{ ok: false, error: <code> }`
     #[must_use]
-    pub fn failed(code: &str) -> Self {
+    pub fn failed(code: IpcErrorCode) -> Self {
         Self::Failed(IpcResult::failure(code))
     }
 }
@@ -766,7 +956,7 @@ pub enum ArchetypeRefreshReply {
 impl ArchetypeRefreshReply {
     /// `{ ok: false, error: <code> }`
     #[must_use]
-    pub fn failed(code: &str) -> Self {
+    pub fn failed(code: IpcErrorCode) -> Self {
         Self::Failed(IpcResult::failure(code))
     }
 
@@ -812,7 +1002,7 @@ pub struct DeckStats {
     pub rate_tone: Option<crate::types::WrTone>,
 }
 
-/// `get-deck-stats` 成功：`{ ok: true, error: null, stats }`（失败走 [`IpcReply::Failed`]：`baddata` / `forbidden`）。
+/// `get-deck-stats` 成功：`{ ok: true, error: null, stats }`（失败走 [`IpcReply::Failed`]：`badData` / `forbidden`）。
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct DeckStatsReply {
@@ -1009,7 +1199,7 @@ mod r7_infra_tests {
     /// 失败信封与数据形状各自原样写出（untagged）；读回时数据形状不被误读成信封，反之亦然。
     #[test]
     fn ipc_reply_is_wire_transparent() {
-        let failed: IpcReply<DeckStatsReply> = IpcReply::failed("forbidden");
+        let failed: IpcReply<DeckStatsReply> = IpcReply::failed(IpcErrorCode::Forbidden);
         assert_eq!(
             serde_json::to_value(&failed).expect("序列化"),
             json!({ "ok": false, "error": "forbidden" })
@@ -1036,8 +1226,8 @@ mod r7_infra_tests {
         let back: IpcReply<DeckStatsReply> = serde_json::from_value(v).expect("读回");
         assert_eq!(back, ok);
         let back_failed: IpcReply<DeckStatsReply> =
-            serde_json::from_value(json!({ "ok": false, "error": "baddata" })).expect("读回");
-        assert_eq!(back_failed, IpcReply::failed("baddata"));
+            serde_json::from_value(json!({ "ok": false, "error": "badData" })).expect("读回");
+        assert_eq!(back_failed, IpcReply::failed(IpcErrorCode::BadData));
     }
 
     /// 改造前的 derive 版（`#[serde(untagged)]`），作手写 `impl Deserialize` 的对照；同名，错误文案才可逐字比。
@@ -1153,7 +1343,7 @@ mod r7_infra_tests {
             .expect("序列化"),
             json!({ "ok": true, "origin": "bundled" })
         );
-        let failed = ArchetypeRefreshReply::failed("cloudDisabled");
+        let failed = ArchetypeRefreshReply::failed(IpcErrorCode::CloudDisabled);
         assert!(!failed.is_ok());
         assert_eq!(
             serde_json::to_value(&failed).expect("序列化"),
@@ -1208,13 +1398,13 @@ impl IpcSavedPath {
         }
     }
 
-    /// 失败：`{ ok: false, error: <code> }`（与 [`IpcResult::failure`] 同字节：`cancel` / `write` / `baddata` …）。
+    /// 失败：`{ ok: false, error: <code> }`（与 [`IpcResult::failure`] 同字节：`cancel` / `write` / `badData` …）。
     #[must_use]
-    pub fn failure(code: &str) -> Self {
+    pub fn failure(code: IpcErrorCode) -> Self {
         Self {
             ok: false,
             path: None,
-            error: Some(code.to_string()),
+            error: Some(code.into()),
         }
     }
 }
@@ -1232,7 +1422,7 @@ impl From<IpcResult> for IpcSavedPath {
 }
 
 impl From<IpcResult> for HeroDbfReply {
-    /// 失败信封（越权 / `no-class` / `cards-unavailable` / `hero-missing`）→ 本类型，线上同字节（两边 `error`
+    /// 失败信封（越权 / `noClass` / `cardsUnavailable` / `heroMissing`）→ 本类型，线上同字节（两边 `error`
     /// 都恒写出）。
     fn from(r: IpcResult) -> Self {
         Self {
@@ -1244,7 +1434,7 @@ impl From<IpcResult> for HeroDbfReply {
 }
 
 ipc_contract! {
-    /// `encode-deck` 的回包：成功 `{ ok: true, error: null, code }`；失败 `{ ok: false, error }`（`baddata` / `error` /
+    /// `encode-deck` 的回包：成功 `{ ok: true, error: null, code }`；失败 `{ ok: false, error }`（`badData` / `error` /
     /// `forbidden`）。原为 `{ ...ipcOk(), code }` 的手拼：`error` 在 `code` 之前、恒写出。
     pub struct EncodeDeckReply {
         pub ok: bool,
@@ -1268,10 +1458,10 @@ impl EncodeDeckReply {
 
     /// `{ ok: false, error: <error_code> }`
     #[must_use]
-    pub fn failed(error_code: &str) -> Self {
+    pub fn failed(error_code: IpcErrorCode) -> Self {
         Self {
             ok: false,
-            error: Some(error_code.to_string()),
+            error: Some(error_code.into()),
             code: None,
         }
     }
@@ -1330,7 +1520,7 @@ ipc_contract! {
 
 ipc_contract! {
     /// `decode-deck` 的回包：成功 `{ ok: true, error: null, format, heroes, cards, sideboards, heroClass? }`；失败
-    /// `{ ok: false, error }`（`baddata` / `error` / `forbidden`）。字段顺序照抄原 `{ ...ipcOk(), … }` 手拼；成功时
+    /// `{ ok: false, error }`（`badData` / `error` / `forbidden`）。字段顺序照抄原 `{ ...ipcOk(), … }` 手拼；成功时
     /// 四个数组 / 数字字段恒写出（备牌区没有时是空数组），`heroClass` 只在卡库查得到首个英雄的职业时出现。
     pub struct DecodeDeckReply {
         pub ok: bool,
@@ -1355,10 +1545,10 @@ ipc_contract! {
 impl DecodeDeckReply {
     /// `{ ok: false, error: <error_code> }`
     #[must_use]
-    pub fn failed(error_code: &str) -> Self {
+    pub fn failed(error_code: IpcErrorCode) -> Self {
         Self {
             ok: false,
-            error: Some(error_code.to_string()),
+            error: Some(error_code.into()),
             ..Self::default()
         }
     }
@@ -1375,7 +1565,7 @@ impl From<IpcResult> for DecodeDeckReply {
     }
 }
 
-/// `set-arena-mode` 的回包（**裸字符串**三态，R-21）：`ok` 已写入 / `unchanged` 轮次在但值没变 / `notfound`
+/// `set-arena-mode` 的回包（**裸字符串**三态，R-21）：`ok` 已写入 / `unchanged` 轮次在但值没变 / `notFound`
 /// 轮次不存在（渲染层据此回滚下拉）。越权是 `{ ok: false, error: "forbidden" }` 信封，走 [`IpcReply::Failed`]。
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
 pub enum ArenaModeSetResult {
@@ -1386,7 +1576,7 @@ pub enum ArenaModeSetResult {
     #[serde(rename = "unchanged")]
     Unchanged,
     /// 没有这一轮（或入参非法）。
-    #[serde(rename = "notfound")]
+    #[serde(rename = "notFound")]
     NotFound,
 }
 
@@ -1459,12 +1649,12 @@ impl BackupDataReply {
 
     /// `{ ok: false, copied: [], error: <error_code> }`
     #[must_use]
-    pub fn failed(error_code: &str) -> Self {
+    pub fn failed(error_code: IpcErrorCode) -> Self {
         Self {
             ok: false,
             copied: Vec::new(),
             path: None,
-            error: Some(error_code.to_string()),
+            error: Some(error_code.into()),
             over_cap: false,
             pruned: 0,
             skipped_links: Vec::new(),
@@ -1557,10 +1747,10 @@ impl DeleteBackupsReply {
 
     /// `{ ok: false, error: <error_code> }`
     #[must_use]
-    pub fn failed(error_code: &str) -> Self {
+    pub fn failed(error_code: IpcErrorCode) -> Self {
         Self {
             ok: false,
-            error: Some(error_code.to_string()),
+            error: Some(error_code.into()),
             ..Self::default()
         }
     }
@@ -1703,10 +1893,10 @@ impl RestoreDataReply {
 
     /// `{ ok: false, error: <error_code> }`
     #[must_use]
-    pub fn failed(error_code: &str) -> Self {
+    pub fn failed(error_code: IpcErrorCode) -> Self {
         Self {
             ok: false,
-            error: Some(error_code.to_string()),
+            error: Some(error_code.into()),
             ..Self::default()
         }
     }
@@ -1783,10 +1973,10 @@ impl DiagnosticsExportReply {
 
     /// `{ ok: false, error: <error_code> }`
     #[must_use]
-    pub fn failed(error_code: &str) -> Self {
+    pub fn failed(error_code: IpcErrorCode) -> Self {
         Self {
             ok: false,
-            error: Some(error_code.to_string()),
+            error: Some(error_code.into()),
             ..Self::default()
         }
     }
@@ -1804,7 +1994,7 @@ impl From<IpcResult> for DiagnosticsExportReply {
 }
 
 /// `get-match-replay` 成功：`{ ok: true, error: null, replay }`（WP-4E / F1-10）。失败走 [`IpcReply::Failed`]：
-/// `notfound`（旧记录 / 没存下 / 已淘汰）、`corrupt`（片段损坏）、`io`、`forbidden`。
+/// `notFound`（旧记录 / 没存下 / 已淘汰）、`corrupt`（片段损坏）、`io`、`forbidden`。
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct MatchReplayReply {
@@ -1870,11 +2060,94 @@ mod w0_typed_a_tests {
         assert_eq!(s(&back), text, "再写出不同字节");
     }
 
+    /// 错误码线上名只有一种写法：camelCase 纯字母、互不重复；`String` / `Display` 都给同一个名字。
+    #[test]
+    fn ipc_error_codes_are_unique_camel_case() {
+        use IpcErrorCode as C;
+        let all = [
+            C::Invalid,
+            C::Forbidden,
+            C::Write,
+            C::Cancel,
+            C::Unavailable,
+            C::Error,
+            C::Empty,
+            C::Busy,
+            C::Rate,
+            C::NotFound,
+            C::Denied,
+            C::NoSpace,
+            C::Io,
+            C::Corrupt,
+            C::Disabled,
+            C::BadData,
+            C::BadCode,
+            C::BadExt,
+            C::TooBig,
+            C::NoDeck,
+            C::NoOther,
+            C::Limit,
+            C::DeckLibraryLoadFailed,
+            C::Download,
+            C::NoClass,
+            C::CardsUnavailable,
+            C::HeroMissing,
+            C::Shape,
+            C::Missing,
+            C::NotHs,
+            C::NotPrepared,
+            C::Backup,
+            C::Flush,
+            C::Clipboard,
+            C::StaleSub,
+            C::OutOfRange,
+            C::NotSubscribed,
+            C::CloudDisabled,
+            C::CardsNotReady,
+            C::FetchFailed,
+            C::WriteFailed,
+            C::NoDraft,
+            C::Stale,
+            C::NotRefreshed,
+            C::NoClientId,
+            C::Network,
+            C::Http,
+            C::BadReply,
+            C::NotWaiting,
+            C::Open,
+            C::Secret,
+            C::Revoked,
+            C::RefreshLost,
+        ];
+        let mut seen = std::collections::HashSet::new();
+        for code in all {
+            let name = code.as_str();
+            let camel = name.starts_with(|c: char| c.is_ascii_lowercase())
+                && name.chars().all(|c| c.is_ascii_alphabetic());
+            assert!(camel, "{code:?} 的线上名不是 camelCase：{name}");
+            assert!(seen.insert(name), "{name} 重复");
+            assert_eq!(String::from(code), name);
+            assert_eq!(code.to_string(), name);
+        }
+        // 全小写连写（`notfound`）也满足上面的字符判据，这几个逐个点名
+        let names = [
+            "notFound",
+            "noSpace",
+            "badData",
+            "badCode",
+            "noDeck",
+            "notPrepared",
+        ];
+        for name in names {
+            assert!(seen.contains(name), "缺 {name}");
+        }
+    }
+
     /// 失败信封可以是本类型一个值的几种回包：成功形状与原手拼逐字节相同，越权信封经 `From<IpcResult>` 转过来
     /// 与 `IpcResult::failure` 同字节。
     #[test]
     fn flat_replies_serialize_like_the_hand_built_json() {
-        let forbidden = || IpcResult::failure("forbidden");
+        let forbidden = || IpcResult::failure(IpcErrorCode::Forbidden);
         let envelope = s(&forbidden());
         assert_eq!(envelope, r#"{"ok":false,"error":"forbidden"}"#);
 
@@ -1884,7 +2157,7 @@ mod w0_typed_a_tests {
             r#"{"ok":true,"path":"/a.csv"}"#
         );
         assert_eq!(
-            s(&IpcSavedPath::failure("cancel")),
+            s(&IpcSavedPath::failure(IpcErrorCode::Cancel)),
             r#"{"ok":false,"error":"cancel"}"#
         );
         assert_eq!(s(&IpcSavedPath::from(forbidden())), envelope);
@@ -1893,8 +2166,8 @@ mod w0_typed_a_tests {
         let encoded = EncodeDeckReply::encoded("AAEC".into());
         assert_eq!(s(&encoded), r#"{"ok":true,"error":null,"code":"AAEC"}"#);
         assert_eq!(
-            s(&EncodeDeckReply::failed("baddata")),
-            r#"{"ok":false,"error":"baddata"}"#
+            s(&EncodeDeckReply::failed(IpcErrorCode::BadData)),
+            r#"{"ok":false,"error":"badData"}"#
         );
         assert_eq!(s(&EncodeDeckReply::from(forbidden())), envelope);
         round_trip(&encoded);
@@ -1946,7 +2219,7 @@ mod w0_typed_a_tests {
             )
         );
         assert_eq!(
-            s(&DecodeDeckReply::failed("error")),
+            s(&DecodeDeckReply::failed(IpcErrorCode::Error)),
             r#"{"ok":false,"error":"error"}"#
         );
         assert_eq!(s(&DecodeDeckReply::from(forbidden())), envelope);
@@ -1959,11 +2232,13 @@ mod w0_typed_a_tests {
             r#"{"ok":true,"restored":["arena.json"],"restarting":true}"#
         );
         assert_eq!(
-            s(&RestoreDataReply::failed("empty")),
+            s(&RestoreDataReply::failed(IpcErrorCode::Empty)),
             r#"{"ok":false,"error":"empty"}"#
         );
         assert_eq!(
-            s(&RestoreDataReply::from(IpcResult::failure("cancel"))),
+            s(&RestoreDataReply::from(IpcResult::failure(
+                IpcErrorCode::Cancel
+            ))),
             r#"{"ok":false,"error":"cancel"}"#
         );
         round_trip(&staged);
@@ -1975,7 +2250,7 @@ mod w0_typed_a_tests {
             r#"{"ok":true,"path":"/d","files":["main.log"]}"#
         );
         assert_eq!(
-            s(&DiagnosticsExportReply::failed("write")),
+            s(&DiagnosticsExportReply::failed(IpcErrorCode::Write)),
             r#"{"ok":false,"error":"write"}"#
         );
         assert_eq!(s(&DiagnosticsExportReply::from(forbidden())), envelope);
@@ -1994,13 +2269,13 @@ mod w0_typed_a_tests {
             r#"{"ok":true,"copied":["matches.json"],"path":"/b"}"#
         );
         assert_eq!(
-            s(&BackupDataReply::failed("write")),
+            s(&BackupDataReply::failed(IpcErrorCode::Write)),
             r#"{"ok":false,"copied":[],"error":"write"}"#
         );
         let back: IpcReply<BackupDataReply> = serde_json::from_str(envelope).expect("读回");
         assert_eq!(
             back,
-            IpcReply::failed("forbidden"),
+            IpcReply::failed(IpcErrorCode::Forbidden),
             "越权信封没有 copied，不能读成数据"
         );
         round_trip(&IpcReply::Data(published));
@@ -2028,7 +2303,7 @@ mod w0_typed_a_tests {
             r#"{"ok":true,"cleared":2,"backupPath":"/p","backups":["/p"],"undoBackup":"/p"}"#
         );
         let back: IpcReply<ClearMatchesReply> = serde_json::from_str(envelope).expect("读回");
-        assert_eq!(back, IpcReply::failed("forbidden"));
+        assert_eq!(back, IpcReply::failed(IpcErrorCode::Forbidden));
         round_trip(&IpcReply::Data(cleared));
 
         // get-match-replay / get-meta-decks：`{ ok: true, error: null, <数据> }`
@@ -2045,7 +2320,7 @@ mod w0_typed_a_tests {
         round_trip(&replay);
         let back: IpcReply<MatchReplayReply> =
             serde_json::from_str(r#"{"ok":false,"error":"corrupt"}"#).expect("读回");
-        assert_eq!(back, IpcReply::failed("corrupt"));
+        assert_eq!(back, IpcReply::failed(IpcErrorCode::Corrupt));
         let meta = IpcReply::Data(MetaDecksReply::of(crate::types::MetaDecksVM::default()));
         let v = serde_json::to_value(&meta).expect("序列化");
         let keys: Vec<&str> = v
@@ -2058,19 +2333,19 @@ mod w0_typed_a_tests {
         round_trip(&meta);
         let back: IpcReply<MetaDecksReply> =
             serde_json::from_str(r#"{"ok":false,"error":"disabled"}"#).expect("读回");
-        assert_eq!(back, IpcReply::failed("disabled"));
+        assert_eq!(back, IpcReply::failed(IpcErrorCode::Disabled));
 
         // set-arena-mode：裸字符串三态
         for (mode, text) in [
             (ArenaModeSetResult::Ok, r#""ok""#),
             (ArenaModeSetResult::Unchanged, r#""unchanged""#),
-            (ArenaModeSetResult::NotFound, r#""notfound""#),
+            (ArenaModeSetResult::NotFound, r#""notFound""#),
         ] {
             assert_eq!(s(&IpcReply::Data(mode)), text);
             round_trip(&IpcReply::Data(mode));
         }
         let back: IpcReply<ArenaModeSetResult> = serde_json::from_str(envelope).expect("读回");
-        assert_eq!(back, IpcReply::failed("forbidden"));
+        assert_eq!(back, IpcReply::failed(IpcErrorCode::Forbidden));
     }
 
     /// 裸值回包（`clear-deck` 等的 `null`、`set-match-note` 的 `bool`、`analyze-deck` / `get-card-details` 的
@@ -2086,7 +2361,7 @@ mod w0_typed_a_tests {
         round_trip(&unit);
         let back: IpcReply<()> =
             serde_json::from_value(json!({ "ok": false, "error": "forbidden" })).expect("读回");
-        assert_eq!(back, IpcReply::failed("forbidden"));
+        assert_eq!(back, IpcReply::failed(IpcErrorCode::Forbidden));
 
         for flag in [true, false] {
             assert_eq!(s(&IpcReply::Data(flag)), flag.to_string());
@@ -2094,7 +2369,7 @@ mod w0_typed_a_tests {
         }
         let back: IpcReply<bool> =
             serde_json::from_value(json!({ "ok": false, "error": "forbidden" })).expect("读回");
-        assert_eq!(back, IpcReply::failed("forbidden"));
+        assert_eq!(back, IpcReply::failed(IpcErrorCode::Forbidden));
 
         let none: IpcReply<Option<crate::types::DeckAnalysis>> = IpcReply::Data(None);
         assert_eq!(s(&none), "null");
@@ -2105,7 +2380,7 @@ mod w0_typed_a_tests {
             serde_json::from_value(json!({ "ok": false, "error": "forbidden" })).expect("读回");
         assert_eq!(
             back,
-            IpcReply::failed("forbidden"),
+            IpcReply::failed(IpcErrorCode::Forbidden),
             "失败信封不能读成一份空的卡组分析"
         );
 
@@ -2118,7 +2393,7 @@ mod w0_typed_a_tests {
         round_trip(&IpcReply::Data(Some(detail)));
         let back: IpcReply<Option<crate::types::CardDetailVM>> =
             serde_json::from_value(json!({ "ok": false, "error": "forbidden" })).expect("读回");
-        assert_eq!(back, IpcReply::failed("forbidden"));
+        assert_eq!(back, IpcReply::failed(IpcErrorCode::Forbidden));
     }
 }
 
@@ -2214,10 +2489,10 @@ impl PickHsInstallDirReply {
 
     /// `{ ok: false, error: <code> }`，不合格时再带 `path`
     #[must_use]
-    pub fn failed(code: &str, path: Option<String>) -> Self {
+    pub fn failed(code: IpcErrorCode, path: Option<String>) -> Self {
         Self {
             ok: false,
-            error: Some(code.to_string()),
+            error: Some(code.into()),
             path,
         }
     }
@@ -2275,7 +2550,7 @@ ipc_contract! {
 
 ipc_contract! {
     /// `skin-import` 成功：`{ ok: true, error: null, json: <文件原文>, issues? }`。形状不对（扩展名、> 64 KB、不是
-    /// JSON、顶层不是对象）走 [`IpcReply::Failed`] `baddata`；其余失败（`cancel` / 读文件的错误码 / `forbidden`）同样走
+    /// JSON、顶层不是对象）走 [`IpcReply::Failed`] `badData`；其余失败（`cancel` / 读文件的错误码 / `forbidden`）同样走
     /// [`IpcReply::Failed`]。
     ///
     /// 形状对、但宿主皮肤闸（`hm_contract::skin::advanced_json_issues`，WASM 批 3 起与渲染层同一份校验）不收的文件
@@ -2343,7 +2618,7 @@ ipc_contract! {
 
 ipc_contract! {
     /// `skin-preset-save` / `skin-preset-select` 成功：选中槽位的内容加 `ok: true`（同上，先序列化再追加：
-    /// `preset`、`json`、`image`、`ok`）。失败（`invalid` / `write` / `forbidden`；`skin-preset-select` 另有 `baddata`：
+    /// `preset`、`json`、`image`、`ok`）。失败（`invalid` / `write` / `forbidden`；`skin-preset-select` 另有 `badData`：
     /// 预设里的高级层没过宿主皮肤闸，整次不写——r10-accept-fix4 P3-1）走 [`IpcReply::Failed`]。
     pub struct SkinPresetSelectionReply {
         pub preset: UserSkinPreset,
@@ -2399,7 +2674,7 @@ mod w0_typed_b_tests {
     fn unit_and_bare_string_replies_are_wire_transparent() {
         round_trip(&IpcReply::<()>::Data(()), "null");
         round_trip(
-            &IpcReply::<()>::failed("forbidden"),
+            &IpcReply::<()>::failed(IpcErrorCode::Forbidden),
             r#"{"ok":false,"error":"forbidden"}"#,
         );
         round_trip(
@@ -2408,7 +2683,7 @@ mod w0_typed_b_tests {
         );
         round_trip(&IpcReply::<Option<String>>::Data(None), "null");
         round_trip(
-            &IpcReply::<Option<String>>::failed("forbidden"),
+            &IpcReply::<Option<String>>::failed(IpcErrorCode::Forbidden),
             r#"{"ok":false,"error":"forbidden"}"#,
         );
     }
@@ -2429,7 +2704,9 @@ mod w0_typed_b_tests {
         );
         round_trip(&IpcReply::Data(snapshot), &wire);
         assert_eq!(
-            s(&IpcReply::<AppStateSnapshot>::failed("forbidden")),
+            s(&IpcReply::<AppStateSnapshot>::failed(
+                IpcErrorCode::Forbidden
+            )),
             r#"{"ok":false,"error":"forbidden"}"#
         );
     }
@@ -2449,7 +2726,7 @@ mod w0_typed_b_tests {
             r#"{"version":"0.9.0","commit":"abc1234","buildDate":"2026-09-28","dataDir":"C:\\Users\\u\\AppData\\Roaming\\HearthMate","logsDir":"C:\\Users\\u\\AppData\\Roaming\\HearthMate\\logs","licensesDir":"","updateRepo":"owner/repo"}"#,
         );
         round_trip(
-            &IpcReply::<AboutInfo>::failed("forbidden"),
+            &IpcReply::<AboutInfo>::failed(IpcErrorCode::Forbidden),
             r#"{"ok":false,"error":"forbidden"}"#,
         );
     }
@@ -2477,7 +2754,7 @@ mod w0_typed_b_tests {
             r#"{"ok":true,"error":"denied","changed":true,"path":"C:\\L\\log.config","config":""}"#,
         );
         round_trip(
-            &IpcReply::<RecheckLogConfigReply>::failed("forbidden"),
+            &IpcReply::<RecheckLogConfigReply>::failed(IpcErrorCode::Forbidden),
             r#"{"ok":false,"error":"forbidden"}"#,
         );
     }
@@ -2489,15 +2766,15 @@ mod w0_typed_b_tests {
             r#"{"ok":true,"error":null,"path":"D:\\Hearthstone"}"#,
         );
         round_trip(
-            &PickHsInstallDirReply::failed("cancel", None),
+            &PickHsInstallDirReply::failed(IpcErrorCode::Cancel, None),
             r#"{"ok":false,"error":"cancel"}"#,
         );
         round_trip(
-            &PickHsInstallDirReply::failed("notHs", Some("D:\\x".into())),
+            &PickHsInstallDirReply::failed(IpcErrorCode::NotHs, Some("D:\\x".into())),
             r#"{"ok":false,"error":"notHs","path":"D:\\x"}"#,
         );
         round_trip(
-            &PickHsInstallDirReply::from(IpcResult::failure("forbidden")),
+            &PickHsInstallDirReply::from(IpcResult::failure(IpcErrorCode::Forbidden)),
             r#"{"ok":false,"error":"forbidden"}"#,
         );
     }
@@ -2518,7 +2795,7 @@ mod w0_typed_b_tests {
         // 所以不做「读回成 Failed」的断言——按 `ok` 判定即可（见类型文档）
         assert_eq!(
             s(&IpcReply::<RotateHttpOverlayTokenReply>::failed(
-                "unavailable"
+                IpcErrorCode::Unavailable
             )),
             r#"{"ok":false,"error":"unavailable"}"#
         );
@@ -2534,7 +2811,7 @@ mod w0_typed_b_tests {
             r#"{"ok":true,"url":"file:///C:/u/skins/current/bg-1.png"}"#,
         );
         round_trip(
-            &IpcReply::<SkinPickImageReply>::failed("tooBig"),
+            &IpcReply::<SkinPickImageReply>::failed(IpcErrorCode::TooBig),
             r#"{"ok":false,"error":"tooBig"}"#,
         );
         round_trip(
@@ -2565,8 +2842,8 @@ mod w0_typed_b_tests {
             r##"{"ok":true,"error":null,"json":"{\"surface\":{\"line\":\"url(x)\"},\"overlay\":{\"maskBg\":\"#0008\"}}","issues":[{"code":"badColor","params":{"path":"surface.line"}},{"code":"maskOpaque"}]}"##,
         );
         round_trip(
-            &IpcReply::<SkinImportReply>::failed("baddata"),
-            r#"{"ok":false,"error":"baddata"}"#,
+            &IpcReply::<SkinImportReply>::failed(IpcErrorCode::BadData),
+            r#"{"ok":false,"error":"badData"}"#,
         );
         let preset = UserSkinPreset {
             id: "p1".into(),
@@ -2598,7 +2875,7 @@ mod w0_typed_b_tests {
             r#"{"ok":true,"preset":{"id":"p1","name":"夜","createdAt":1,"updatedAt":2}}"#,
         );
         round_trip(
-            &IpcReply::<SkinPresetRenameReply>::failed("write"),
+            &IpcReply::<SkinPresetRenameReply>::failed(IpcErrorCode::Write),
             r#"{"ok":false,"error":"write"}"#,
         );
     }
@@ -2871,7 +3148,7 @@ mod w0_channel_tests {
         ));
         let failed: IpcReply<StateStreamSubscribed> =
             serde_json::from_value(json!({ "ok": false, "error": "forbidden" })).expect("读回");
-        assert_eq!(failed, IpcReply::failed("forbidden"));
+        assert_eq!(failed, IpcReply::failed(IpcErrorCode::Forbidden));
     }
 }
 
@@ -2979,7 +3256,8 @@ ipc_contract! {
 #[cfg(test)]
 mod w2_host_status_tests {
     use super::{
-        CounterModeOverride, CounterSide, IpcReply, SetUiModeReply, SetUiModeRequest, UiModeSource,
+        CounterModeOverride, CounterSide, IpcErrorCode, IpcReply, SetUiModeReply, SetUiModeRequest,
+        UiModeSource,
     };
     use crate::types::{CounterVis, SpecialCounterId, UiMode};
     use serde_json::json;
@@ -3033,7 +3311,7 @@ mod w2_host_status_tests {
         );
         let failed: IpcReply<SetUiModeReply> =
             serde_json::from_value(json!({ "ok": false, "error": "write" })).expect("读回");
-        assert_eq!(failed, IpcReply::failed("write"));
+        assert_eq!(failed, IpcReply::failed(IpcErrorCode::Write));
     }
 }
 
@@ -3102,16 +3380,16 @@ ipc_contract! {
         /// 等待中：设备码剩余有效秒数
         #[serde(default, skip_serializing_if = "Option::is_none")]
         pub expires_in: Option<i64>,
-        /// 原因码：`no-client-id`（本构建没配 Twitch 应用 ID）/ `network` / `http` / `bad-reply` / `not-waiting` /
+        /// 原因码：`noClientId`（本构建没配 Twitch 应用 ID）/ `network` / `http` / `badReply` / `notWaiting` /
         /// `open` / `write` / `secret`；`phase = error` 时也带
         /// 续期线程记在流程槽的授权故障（`phase = error`）：`revoked`（refresh token 被撤销，令牌已清）/
-        /// `refresh-lost`（续期后记录没存下，令牌到期后要重新连接）
+        /// `refreshLost`（续期后记录没存下，令牌到期后要重新连接）
         #[serde(default, skip_serializing_if = "Option::is_none")]
         pub error: Option<String>,
         /// 凭据管理器里有可续期的 Twitch 令牌（经本流程取得，过期前宿主自动续）
         pub auto_refresh: bool,
         /// 本构建配了 Twitch 应用 ID（构建期 `HM_TWITCH_CLIENT_ID`）。每个动作的回包都带；`false` 时 Device Code 授权走不通
-        ///（`start` 回 `no-client-id`），设置页不渲染「连接 Twitch」块，只留手工粘贴令牌（r15d d-twitch，用户 10-11 裁定）
+        ///（`start` 回 `noClientId`），设置页不渲染「连接 Twitch」块，只留手工粘贴令牌（r15d d-twitch，用户 10-11 裁定）
         pub client_id_configured: bool,
     }
 }
@@ -3120,7 +3398,10 @@ ipc_contract! {
 mod twitch_auth_tests {
     use serde_json::json;
 
-    use super::{IpcReply, TwitchAuthAction, TwitchAuthPhase, TwitchAuthReply, TwitchAuthRequest};
+    use super::{
+        IpcErrorCode, IpcReply, TwitchAuthAction, TwitchAuthPhase, TwitchAuthReply,
+        TwitchAuthRequest,
+    };
 
     #[test]
     fn twitch_auth_request_reads_lowercase_actions_only() {
@@ -3173,6 +3454,6 @@ mod twitch_auth_tests {
         ));
         let failed: IpcReply<TwitchAuthReply> =
             serde_json::from_value(json!({ "ok": false, "error": "forbidden" })).expect("读回");
-        assert_eq!(failed, IpcReply::failed("forbidden"));
+        assert_eq!(failed, IpcReply::failed(IpcErrorCode::Forbidden));
     }
 }

@@ -2258,6 +2258,7 @@ pub fn ArenaPage() -> impl IntoView {
 
 #[cfg(test)]
 mod tests {
+    use hm_contract::ipc::IpcErrorCode;
     use hm_contract::types::ArenaStatContext;
     use serde_json::json;
 
@@ -2645,7 +2646,7 @@ mod tests {
         let forbidden = json!({ "ok": false, "error": "forbidden" });
         assert_eq!(
             mode_reply(&forbidden),
-            Err(Some(IpcResult::failure("forbidden")))
+            Err(Some(IpcResult::failure(IpcErrorCode::Forbidden)))
         );
         assert_eq!(mode_reply(&json!("ok")), Ok(ArenaModeSetResult::Ok));
         assert_eq!(
@@ -2653,7 +2654,7 @@ mod tests {
             Ok(ArenaModeSetResult::Unchanged)
         );
         assert_eq!(
-            mode_reply(&json!("notfound")),
+            mode_reply(&json!("notFound")),
             Ok(ArenaModeSetResult::NotFound)
         );
     }

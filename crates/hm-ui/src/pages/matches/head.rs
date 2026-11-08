@@ -6,7 +6,7 @@
 //! 摘要就绪前禁用。分享图本体是 M-10 的 [`build_share_image`]（批 1 交付，这里接上按钮）。
 
 use crate::app::MainMatchSummary as MatchSummary;
-use hm_contract::ipc::IpcSavedPath;
+use hm_contract::ipc::{IpcErrorCode, IpcSavedPath};
 use leptos::prelude::*;
 use leptos::task::spawn_local;
 use serde::Serialize;
@@ -143,7 +143,7 @@ async fn share_image(env: Env, summary: &MatchSummary, lang: &str) {
         let args = ShareArgs { data_url };
         bridge::cmd_with("save-share-image", &args, crate::tree_de::saved_path).await
     } else {
-        Ok(IpcSavedPath::failure("baddata"))
+        Ok(IpcSavedPath::failure(IpcErrorCode::BadData))
     };
     // 宿主落盘后再写剪贴板；只有写剪贴板失败时回包才带 `error: "clipboard"`（落盘仍算成功）
     let ok = if matches!(&res, Ok(r) if r.ok && r.error.as_deref() != Some("clipboard")) {

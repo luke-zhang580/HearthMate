@@ -225,11 +225,12 @@ pub enum HsPathReject {
 impl HsPathReject {
     /// 下发给渲染层的原因码（i18n: `settings.hsPath.reject.<code>`）。
     #[must_use]
-    pub fn code(self) -> &'static str {
+    pub fn code(self) -> hm_contract::ipc::IpcErrorCode {
+        use hm_contract::ipc::IpcErrorCode;
         match self {
-            HsPathReject::Shape => "shape",
-            HsPathReject::Missing => "missing",
-            HsPathReject::NotHearthstone => "notHs",
+            HsPathReject::Shape => IpcErrorCode::Shape,
+            HsPathReject::Missing => IpcErrorCode::Missing,
+            HsPathReject::NotHearthstone => IpcErrorCode::NotHs,
         }
     }
 }
@@ -928,7 +929,7 @@ G:/HearthstoneBeta\x00" as &[u8];
                 "{bad}"
             );
         }
-        assert_eq!(HsPathReject::NotHearthstone.code(), "notHs");
+        assert_eq!(HsPathReject::NotHearthstone.code().as_str(), "notHs");
     }
 
     #[test]

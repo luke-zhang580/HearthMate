@@ -23,6 +23,7 @@
 
 use std::sync::{Arc, Mutex};
 
+use hm_contract::ipc::IpcErrorCode;
 use hm_core::types::DeckVM;
 use tauri::{AppHandle, Manager as _};
 
@@ -343,13 +344,15 @@ pub fn overlay_url(app: &AppHandle) -> Option<String> {
 /// `rotate-http-overlay-token` 的存储侧：换 token → 落密钥库 → 回新地址。
 ///
 /// 写盘失败要把内存里的 token 换回去，否则 OBS 浏览器源会指向一个下次启动就消失的地址。
-pub fn rotate_overlay_token(app: &AppHandle) -> Result<Option<String>, &'static str> {
-    let state = app.try_state::<IntegrationsState>().ok_or("unavailable")?;
+pub fn rotate_overlay_token(app: &AppHandle) -> Result<Option<String>, IpcErrorCode> {
+    let state = app
+        .try_state::<IntegrationsState>()
+        .ok_or(IpcErrorCode::Unavailable)?;
     let previous = state.with(|i| i.http_overlay.status().url.clone());
     let token = crate::secrets::new_token();
     let rotated = state.with(|i| i.http_overlay.rotate_token(Some(&token)));
     if rotated.is_err() {
-        return Err("unavailable");
+        return Err(IpcErrorCode::Unavailable);
     }
     if let Err(e) = state
         .secrets
@@ -363,7 +366,7 @@ pub fn rotate_overlay_token(app: &AppHandle) -> Result<Option<String>, &'static 
                     .and_then(|u| u.rsplit_once("token=").map(|(_, t)| t)),
             );
         });
-        return Err("write");
+        return Err(IpcErrorCode::Write);
     }
     // 用户主动轮换后旧地址失效是预期行为，清掉「恢复后被重生成」的提示（M-28）；
     // 粘性提示位只在这里清（IR-D-11）

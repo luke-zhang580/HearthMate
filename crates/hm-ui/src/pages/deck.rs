@@ -1207,6 +1207,7 @@ pub fn DeckPage() -> impl IntoView {
 #[cfg(test)]
 mod tests {
     use crate::app::MainSideboard as SideboardGroupVM;
+    use hm_contract::ipc::IpcErrorCode;
     use hm_contract::types::DeckRecord;
 
     use super::*;
@@ -1569,7 +1570,7 @@ mod tests {
             import_err_text(tr, Some("unavailable")),
             "deck.import.unavailable"
         );
-        assert_eq!(import_err_text(tr, Some("badcode")), "deck.import.err");
+        assert_eq!(import_err_text(tr, Some("badCode")), "deck.import.err");
         assert_eq!(import_err_text(tr, None), "deck.import.err");
     }
 
@@ -1579,7 +1580,7 @@ mod tests {
         let forbidden = serde_json::json!({ "ok": false, "error": "forbidden" });
         assert_eq!(
             clear_reply("clear-deck", &forbidden),
-            Err(Some(IpcResult::failure("forbidden")))
+            Err(Some(IpcResult::failure(IpcErrorCode::Forbidden)))
         );
         assert_eq!(clear_reply("clear-deck", &serde_json::Value::Null), Ok(()));
     }
