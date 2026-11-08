@@ -73,7 +73,7 @@ TSPORT-B-01～03（`smoke/tsport_b.rs`）直接跑产物里的 `boot.js` 逐条�
 
 - 页面用 `crate::app::use_app()` 取 `AppCtx { state, tr, tab }`：`state` 是合帧后的整帧
   `Option<Arc<crate::app::MainState>>`——`AppState` 的主窗投影（r12：只含主窗读的 14 个顶层字段，字段名与 `AppState`
-  相同；r14 起 `hs` / `opp` / `game` / `cards_db` 四个子树是二级投影精简结构 `MainHs` / `MainOpp` / `MainGame` / `MainCardsDb`，类型不再与 `AppState` 相同，其余字段类型相同；清单与读点见 `src/app/frame.rs` 与 `src/app/frame/slim.rs`；页面要读投影里没有的字段时先在那里加），不含 `i18n`——取词一律走
+  相同；r14 起 `hs` / `opp` / `game` / `cards_db` 四个子树是二级投影精简结构 `MainHs` / `MainOpp` / `MainGame` / `MainCardsDb`，之后 `settings` / `deck` / `cloud` 也换成 `MainSettings` / `MainDeck` / `MainCloud`（`937c62ff`），`status` 换成 `MainStatus`（其中 `health` 是 `MainHealth`，`0d595cdf`）；这 8 个字段的类型不再与 `AppState` 相同，其余 6 个字段类型相同；清单与读点见 `src/app/frame.rs` 与 `src/app/frame/slim.rs`；页面要读投影里没有的字段时先在那里加），不含 `i18n`——取词一律走
   `tr`；`crate::app::activate(ctx, tab)` 切页并保留滚动位置，切到当前模式下不可见的竞技场 / 卡组库等于「点名」，壳会就地露出（同 TS `activateTab`）。
 - 页面组件的根节点是 `<section id="tab-<key>" class="tab">`（与原 TS 主窗 `src/renderer/index.html` 相同，该文件已在 r15 删除）；壳只挂当前页，并在它
   上屏后按 id 给 `.tab` 补 `.active`，页面自己写 `class:active` 也不冲突。
@@ -99,7 +99,7 @@ TSPORT-B-01～03（`smoke/tsport_b.rs`）直接跑产物里的 `boot.js` 逐条�
   - `HotkeyRow`（`hotkey.rs`）：`capture_keydown` / `hotkey_clash` / 注册失败提示；
   - `SkinEditor(children)`（`skin.rs` / `skin/`）：画廊 / 简单层即时预览 / 高级层校验导入导出 / 用户预设（命名走页内取名框 `feedback::prompt`，r13 w3-feedback-prompt；`window.prompt` 只在缺 `#hm-modal` 宿主节点时作退路）。
 - **主窗投影 `MainState`**（`src/app/frame.rs`）：主窗整帧解码只保留 14 个顶层字段——`seq` / `arena_revision` / `matches_revision` / `lang` / `settings` / `hs` / `cards_db` / `deck` / `opp` / `game` / `session` / `cloud` / `status` / `skin`；悬浮层 / 对局态的 18 个子树不解码（主窗包 gz 1 013 628 → 919 230 B）。页面要读投影外的字段时先在 `frame.rs` 加。
-- **两包体积门禁口径**（R12-X1 起进仓库）：上限、量法、步长 / 余量 / 预警比例、上次实测与每次改上限的理由都在 [`size-budget.json`](size-budget.json)（唯一来源，当前值以文件为准），校验 `cargo xtask ui-size`（JS 版 `check-ui-size.mjs` 已随 r15 去 npm 删除；CI 在 rust.yml 的 `package` 作业（tauri build + installer smoke (windows)）、release 档构建之后跑）：量法 GNU `gzip -9 -n` 的输出字节数；断言主窗 wasm 恰好一个、`overlay.html` 与悬浮层 JS / wasm 在位；超上限红、余量（上限 − 实测）不足 warnRatio × 该包 margin 时预警（当前 0.5：主窗 < 5 000 B、悬浮层 < 2 500 B）、比登记的上次实测涨超步长预警；实测比上限低超过步长时 `--update` 自动下调，上调只能手改预算文件并在 `history` 追加 reason + approvedBy（`--base <提交>` 核 history 只许追加）。产物须经 `cargo xtask build-ui` 构建（release 档带 `--remap-path-prefix`，消掉随 worktree / 机器浮动的构建路径）；直调 trunk 的产物会被判「路径未映射、不作数」。
+- **两包体积门禁口径**（R12-X1 起进仓库）：上限、量法、步长 / 余量 / 预警比例、上次实测与每次改上限的理由都在 [`size-budget.json`](size-budget.json)（唯一来源，当前值以文件为准），校验 `cargo xtask ui-size`（JS 版 `check-ui-size.mjs` 已随 r15 去 npm 删除；CI 在 rust.yml 的 `package` 作业（tauri build + installer smoke (windows)）、release 档构建之后跑）：量法 GNU `gzip -9 -n` 的输出字节数；断言各包的 wasm 与伴随文件（主窗胶水 JS、`overlay.html`、悬浮层胶水 JS）各恰好一个；超上限红、余量（上限 − 实测）不足 warnRatio × 该包 margin 时预警（当前 0.5：主窗 < 5 000 B、悬浮层 < 2 500 B）、比登记的上次实测涨超步长预警；实测比上限低超过步长时 `--update` 自动下调，上调只能手改预算文件并在 `history` 追加 reason + approvedBy（`--base <提交>` 核 history 只许追加）。产物须经 `cargo xtask build-ui` 构建（release 档带 `--remap-path-prefix`，消掉随 worktree / 机器浮动的构建路径）；直调 trunk 的产物里留有构建机绝对路径，会被判「体积含路径噪声，不作数」。
 - **`--base` 守卫（R13-X7）**：`--base <上一放行头>` 比较时除各包 `last`、`history` 追加与随 history 改动的 `max` 外**一字不许改**（`step` / `margin` / `roundTo` / `warnRatio` / 正则 / `companions` / `method` / 说明文字 / 新增包都算），逐处报改动路径；确需改规则在顶层 `ruleChanges` 追加 `{ date, path, reason, approvedBy }`（只许追加；path 写改动处或其上级）。基线提交里没有预算文件时明说「跳过 --base 比较」并记一条预警。静态校验 `max − last.gz > step` 记预警「应 --update 下调」。CI（rust.yml 的 `package` 作业，r15b 起从 windows 测试作业拆出）的上一放行头：推 `feat/rust-rewrite` 取推送前的分支头，其余取与 `origin/feat/rust-rewrite` 的 merge-base。**噪声**：同源、同映射的 release 构建主窗包 gz 仍浮动约 ±0.7 KB（r13 验收三份 1 114 846 / 1 115 444 / 1 114 771 B），远小于 margin / step；几百字节的涨落不能当作代码变化的证据。
 
 ## 批 4 / 5 悬浮层（r14，WASM-BRIEF-w4）
@@ -138,7 +138,7 @@ r14 不切发布（出货 TS 悬浮层，hm-ui 悬浮层页由隐藏设置键 `o
 
 ### 体积预算
 
-两个包的上限以 `crates/hm-ui/size-budget.json` 为准（GNU `gzip -9 -n` 的字节数；现为主窗 1 023 000 B、悬浮层 709 000 B），`cargo xtask ui-size` 与 CI 共读这一份。上限只许经该文件的 `history` 改动：实测比上限低出一档时棘轮下调；上调须写理由与批准人，主窗 2026-10-11 经用户一次性上调到 1 023 000 B、下不为例，此后超限须先削减（[ROADMAP](../../docs/ROADMAP.md) §4 D9）。超限时先看 twiggy top，不得靠砍功能。悬浮层从 r11 拆包时的 150 000 B、r14 按实测上调到 760 000 B，再棘轮降到现值的经过，逐条见 `history`；实测以最近一次 `cargo xtask ui-size` 为准。安装包体积另见 `scripts/installer-size-baseline.json`（`cargo xtask installer-size`）。
+两个包的上限以 `crates/hm-ui/size-budget.json` 为准（GNU `gzip -9 -n` 的字节数；现为主窗 1 023 000 B、悬浮层 709 000 B），`cargo xtask ui-size` 与 CI 共读这一份。上限只许经该文件的 `history` 改动：实测比上限低出一档时棘轮下调；上调须写理由与批准人，主窗 2026-10-11 经用户一次性上调到 1 023 000 B、下不为例，此后超限须先削减（[ROADMAP](../../docs/ROADMAP.md) §4 D9、D11 第 ③ 项）。超限时先看 twiggy top，不得靠砍功能。悬浮层从 r11 拆包时的 150 000 B、r14 按实测上调到 760 000 B，再棘轮降到现值的经过，逐条见 `history`；实测以最近一次 `cargo xtask ui-size` 为准。安装包体积另见 `scripts/installer-size-baseline.json`（`cargo xtask installer-size`）。
 
 ## PoC 覆盖范围（批 0，保留作打点页）
 
@@ -204,13 +204,13 @@ wasm-bindgen（`--target=web`）→ wasm-opt（参数相同）。两次 cargo �
 链接先后进行，峰值内存不叠加），各自做一次 fat LTO 链接（悬浮层包只链入它用到的代码，比主窗包快得多）。
 产物（`dist/`）：
 
-| 文件                                                                   | 包                         | 文件名                                                    |
-| ---------------------------------------------------------------------- | -------------------------- | --------------------------------------------------------- |
-| `index.html`                                                           | 主窗页（trunk 改写、压缩） | 固定                                                      |
-| `hm-ui-<hash>_bg.wasm` / `hm-ui-<hash>.js`                             | 主窗包                     | `<hash>` 为 16 位十六进制；glob `hm-ui-[0-9a-f]*_bg.wasm` |
-| `overlay.html`                                                         | 悬浮层页（原样拷贝）       | 固定                                                      |
-| `hm-ui-overlay_bg.wasm` / `hm-ui-overlay.js`                           | 悬浮层包                   | 固定（trunk 对 `data-type="worker"` 的链接不加 hash）     |
-| `boot.js`、`styles/`、`icons.svg`、`locales/`、`fixtures/`、`samples/` | 两页共用                   | 固定                                                      |
+| 文件                                                                              | 包                         | 文件名                                                      |
+| --------------------------------------------------------------------------------- | -------------------------- | ----------------------------------------------------------- |
+| `index.html`                                                                      | 主窗页（trunk 改写、压缩） | 固定                                                        |
+| `hm-ui-<hash>_bg.wasm` / `hm-ui-<hash>.js`                                        | 主窗包                     | `<hash>` 至多 16 位十六进制；glob `hm-ui-[0-9a-f]*_bg.wasm` |
+| `overlay.html`                                                                    | 悬浮层页（原样拷贝）       | 固定                                                        |
+| `hm-ui-overlay_bg.wasm` / `hm-ui-overlay.js`                                      | 悬浮层包                   | 固定（trunk 对 `data-type="worker"` 的链接不加 hash）       |
+| `boot.js`、`styles/`、`assets/`、`icons.svg`、`locales/`、`fixtures/`、`samples/` | 两页共用                   | 固定                                                        |
 
 注意 `dist/hm-ui-*_bg.wasm` 会同时匹配两个包；量主窗包用 `hm-ui-[0-9a-f]*_bg.wasm`。
 
@@ -231,8 +231,8 @@ HM_UI_TARGET_DIR=<大盘>/hm-ui-target $HM_HEAVY cargo xtask build-ui --measure
 `cargo xtask ui-size` 与 `stage-tauri` 都不识别测量包（没有机器判定），门禁过与不过取决于当时的上限，都不说明出货包大小；
 量体积、`stage-tauri` 出货前不带 `--measure` 重建一次。
 
-- `crates/hm-ui/Cargo.lock` 已提交（批 0 首次实测生成）。批 1 加了 `hm-contract` path 依赖，首次构建时 cargo 会重写
-  这份锁文件（新增 `hm-contract` 一项；它的 serde / serde_json / indexmap 版本都已在锁里），**构建后请提交**。
+- `crates/hm-ui/Cargo.lock` 已提交（批 0 首次实测生成；批 1 加 `hm-contract` path 依赖后 cargo 重写出的
+  `hm-contract` 一项已在 `6750c126` 提交）。CI 里 `build-ui` 自动带 `--locked`，改依赖后要连锁文件一起提交。
   `hm-contract` 用 `*.workspace = true` 继承写法，cargo 按它所在的根工作区解析继承，hm-ui 仍是独立工作区。
 - 估计：依赖约 150 个 crate；`view!` 宏展开的 hm-ui 本体 + `lto = true`、`codegen-units = 1` 的最终链接是峰值，
   预计单 rustc 2–3 GB（远低于 9.5 GB 上限）、首次 5–12 分钟；之后改 hm-ui 源码约 1–3 分钟（release 有 LTO）。
@@ -260,7 +260,7 @@ gzip -9 -n -c dist/hm-ui-overlay_bg.wasm | wc -c     # 悬浮层包
 分包后两个包各量各的（测量工具（原 `measure.mjs`，现 `hm-browser measure`）的「wasm gzip 合计」把两个包加在一起，只作参考）；阈值由 ui-gate 按包设
 （w-size 报告 §10.8 与 w-size-apply 报告的实测修订），下面 600 KB 的合包预算已不适用。
 
-预算参考台账 §4.3：**wasm gz ≤ 600 KB ⚑**（估计 Leptos 基线 150–400 KB gz；serde_json 与 Leptos 自带的 server_fn
+预算参考（第二轮独立审阅 IR2 的台账 `ir2/raw/C.md` §4.3，该文件不入库）：**wasm gz ≤ 600 KB ⚑**（估计 Leptos 基线 150–400 KB gz；serde_json 与 Leptos 自带的 server_fn
 是主要变量）。
 
 ### 4. 帧耗时
@@ -280,21 +280,21 @@ $HM_HEAVY crates/hm-browser/target/debug/hm-browser measure --dist crates/hm-ui/
 
 - 每个场景（page × mode）开一个新上下文（1280×800、dpr 1、深色），等 `#hm-perf[data-state="done"]`（缺省 600 帧 +
   30 帧预热，约 10 秒 / 场景），读 apply / layout 统计、`window.__HM_MUT__`（running 期间的 DOM 变更记录数，
-  不含打点节点）与 `window.__HM_BOOT__.initMs`（取胶水 JS + wasm + 编译实例化 + `main()` 同步部分）。
-- 对照指标（台账 §5.1 批 4 ⚑）：**帧应用耗时 p95 ≤ 2 ms**；每帧 DOM 变更数 ≤ TS 版（TS 版当时需用同一 MutationObserver
+  不含打点节点）与 `window.__HM_BOOT__.initMs`（取胶水 JS + wasm + 编译实例化 + `main()` 同步部分；r13 起还含等图标 sprite 并注入）。
+- 对照指标（IR2 台账 `ir2/raw/C.md` §5.1 批 4 ⚑，不入库）：**帧应用耗时 p95 ≤ 2 ms**；每帧 DOM 变更数 ≤ TS 版（TS 版当时需用同一 MutationObserver
   在 D2 的悬浮层场景上另量；TS 悬浮层已在 r15 删除）。`rebuild` 模式是「整表重建」对照组，预期明显慢于 `fine`。
 - 手动读法：打开 `http://<服务>/overlay.html?mode=fine&frames=300`（悬浮层回放 `fixtures/overlay-replay.ndjson`），CDP / devtools 里
   `document.getElementById('hm-perf').dataset`。
 
 ### 5. 截图对拍（可选）
 
-`?frames=0` 是静态页（不开帧驱动）。仓库里唯一的宿主替身是 hm-browser 冒烟用的 `crates/hm-browser/assets/tauri-mock.js`：同真宿主走 `get_state` 与 `core.Channel`（场景设 `noChannel: true` 时不给 Channel，hm-ui 回落三个事件），场景清单在 `crates/hm-browser/src/smoke/checks.rs`。整页截图或量取用 `hm-browser cascade-smoke probe <场景> <语言> <宽> <高> <主题> '<JS 表达式>' [动作]`（动作用 `;;` 分隔，`click::<选择器>` / `eval::<JS>`），单个场景注入页面的数据用 `hm-browser cascade-smoke dump-scenario <场景> [语言]` 导出；Chrome 同上由 `HM_CHROMIUM` 指定，页面要先按根 README「冒烟测试」一节装配好（`cargo xtask build-ui && cargo xtask stage-tauri`）。
+`?frames=0` 是静态页（不开帧驱动）。仓库里唯一的宿主替身是 hm-browser 冒烟用的 `crates/hm-browser/assets/tauri-mock.js`：同真宿主走 `get_state` 与 `core.Channel`（场景设 `noChannel: true` 时不给 Channel，hm-ui 回落三个事件），场景数据在 `crates/hm-browser/src/smoke/scenarios.rs`（`probe` / `dump-scenario` 的场景名也在这里解析），断言在 `checks.rs`。单场景量取用 `hm-browser cascade-smoke probe <场景> <语言> <宽> <高> <主题> '<JS 表达式>' [动作]`（动作用 `;;` 分隔，`click::<选择器>` / `eval::<JS>`；只对表达式求值并打印 JSON 结果，不截图），单个场景注入页面的数据用 `hm-browser cascade-smoke dump-scenario <场景> [语言]` 导出；Chrome 同上由 `HM_CHROMIUM` 指定，页面要先按根 README「冒烟测试」一节装配好（`cargo xtask build-ui && cargo xtask stage-tauri`）。
 
 早先批 1 / 批 4 验收用的「D2 截图台」（`mock/tauri-mock.js` 与 `main-{deck,arena}-*` 场景）是 2026-09 审阅期间仓库外的一次性工具，从未入库，上面的替身就是从它移植来的。当时要先跑 TS 构建、读 TS 写进 localStorage 的皮肤 token 缓存，TS 渲染层随 r15 删除后都不再需要，hm-ui 自己注入皮肤。
 
 ## 已知风险
 
-- **`view!` 宏编译成本**：宏展开大时 rustc 慢、内存高（台账 §4.2 ⚑）。PoC 的宏量很小；正式实现要按页 / 面板拆模块，
+- **`view!` 宏编译成本**：宏展开大时 rustc 慢、内存高（IR2 台账 `ir2/raw/C.md` §4.2 ⚑，不入库）。PoC 的宏量很小；正式实现要按页 / 面板拆模块，
   必要时拆 crate，控制单个 rustc 的峰值。
 - **体积**：Leptos 0.8 CSR 仍链接 `server_fn`（browser 特性），靠 LTO + wasm-opt 剥；`serde_json` 约占几十 KB gz。
   超预算时先看 `twiggy top dist/*.wasm`。

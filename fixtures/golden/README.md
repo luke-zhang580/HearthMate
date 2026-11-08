@@ -42,12 +42,14 @@ cargo test -p hm-golden --test tracker_vm                     # 3. 不带开关�
   - 实现只剩 `cargo xtask golden-diff`（JS 版 `scripts/golden-diff-check.mjs` 已随 r15 去 npm 删除，删前两版同口径对拍）；
 - bless 不是门禁的一部分：它跳过比对直接写工作区，由人看 `git diff` 与核对结论决定收不收，
   提交信息里写明允许清单与理由；
-- 其它 kind（deckstring / rules / matches / arena / cloud / time / counters）目前没有 bless 开关，
+- deckstring 也有同一个开关（`HM_GOLDEN_BLESS=1 cargo test -p hm-golden --test deckstring`），只重写编码产物（`vectors.json` 的
+  `reencoded` 与 `random-valid.json` 的 `code`），解码、指纹与错误消息照常比对；
+- 其它 kind（rules / matches / arena / cloud / time / counters）目前没有 bless 开关，
   改动需手工编辑并在提交信息里逐条说明。
 
 ### CI 审计：`BLESS.allow`（EN-13c；A3-01 起逐提交）
 
-`.github/workflows/rust.yml` 的 `golden-audit` 作业在每次 push / PR 上跑
+`.github/workflows/rust.yml` 的 `golden-audit` 作业在每次 push / PR 上跑（只改文档的推送与 PR 按 `paths-ignore` 不触发这份工作流）
 
 ```text
 cargo xtask golden-diff --audit --pr-base <PR base> --push-before <push before> --branch <分支>
@@ -58,7 +60,7 @@ cargo xtask golden-diff --audit --pr-base <PR base> --push-before <push before> 
 
 - **范围**：PR 是 base 之后的提交（快速反馈）；push（含首推）是**全部历史**——不看 `before`、
   不排除任何分支。清单引入之前的提交按历史 bless 跳过，合并提交只审自己产生的改动，所以整段
-  重构历史不会被当成越界（本仓库实测 91 个改金标的提交约 4 秒）。
+  重构历史不会被当成越界（2026-09-24 引入时实测：91 个改金标的提交约 4 秒）。
   - IR-G2-02：此前普通推送按 `before` 取范围，不粘滞——`before` 那次推送若因 `cancel-in-progress`
     被取消、或还没跑完就有了下一次推送，中间引入的越界提交此后任何一次推送都排除它，永远审不到。
   - IR2-B-01：IR-G2-02 之后 push 改成排除「远端其它分支已有的提交」，只堵了一半——越界提交先推到
