@@ -166,7 +166,7 @@
 
 ### 3.5 对手扇形手牌弧线标记层 `#opp-hand-markers` (`overlay/stage/hand_markers.rs`)
 
-- **几何与防重叠错排**：采用 Firestone 扇形弧线表（`hand_arc_offset_vh`）贴合屏幕顶部对手手牌下沿；当相邻 `.ohm-chip` 实测宽高发生碰撞时，从左向右自动计算 `margin-top` 下移一排并挂 `.lower` 标记；对手手牌 `≥7` 张或开着主播模式时进入紧凑态（`OppHandMarkersVM.compact`；主播模式这条见 ROADMAP §4 D26），次要角标移入悬停提示。
+- **几何与防重叠错排**：采用 Firestone 扇形弧线表（`hand_arc_offset_vh`）贴合屏幕顶部对手手牌下沿；当相邻 `.ohm-chip` 实测宽高发生碰撞时，从左向右自动计算 `margin-top` 错排（最多下移四排），并挂 `.lower` 标记；对手手牌 `≥7` 张或开着主播模式时进入紧凑态（`OppHandMarkersVM.compact`；主播模式这条见 ROADMAP §4 D26），次要角标移入悬停提示。
 - **胶囊内容**：入手回合（`起手` / `回合 n`，英文 Opening / Turn {n}，久持挂 `.aged`）+ 来源图标（`#i-sparkle / #i-steal / #i-forge / #i-gift`）+ 已预备减费 `#i-bolt` + 已知牌 `.ohm-gem` 费用与缩略卡名 + `.ohm-buff` 增益计数。
 
 ### 3.6 起手留牌舞台 `#mulligan-stage` (`overlay/stage/mulligan.rs`)
@@ -177,12 +177,12 @@
      - `.mull-adv-keep`：`建议留 ▲`（`--hm-ok-soft` 底 + `--hm-ok` 字）
      - `.mull-adv-swap`：`建议换 ▼`（`--hm-err-soft` 底 + `--hm-err` 字）
      - `.mull-adv-mid`：`均可 ●`（中性圆点 `.shape.neutral`）
-     - `.mull-adv-none`：这张牌没有统计（宿主没给色阶）时徽章留空占位、虚线框，不写“样本不足”“无统计”；整组都没有统计时舞台只出一枚「暂无留牌统计 · 原因」胶囊，战绩页有同牌表的本机留牌统计时末尾再接「战绩页有本机留牌统计」（ROADMAP §4 D26）
+     - `.mull-adv-none`：宿主没有建议色阶时使用；有统计但没有建议文案时，徽章保留同高空白占位。某张牌的留牌率与留牌胜率都未知时，只留空的 `aria-hidden` 格位；整组都没有统计时舞台只出一枚「暂无留牌统计 · 原因」胶囊，战绩页有同牌表的本机留牌统计时末尾再接「战绩页有本机留牌统计」（ROADMAP §4 D26）
   2. **数据盒 `.mulligan-card-stats`**：
      - 可选头部 `.mulligan-card-head`：`样本 5.2k`（任一槽位有头部时全列对齐渲染）。
-     - 固定两行 `.mulligan-stat`：
+     - 至多两行 `.mulligan-stat`，只显示有对应数值的项：
        1. `留牌率`（`overlay.mullKeepLabel`）→ `.value.impact-pos` / `.impact-neg`
-       2. `留牌胜率`（`overlay.mullWrLabel`）→ `.value.impact-pos` / `.impact-neg`
+       2. `留牌胜率`（`overlay.mullWrLabel`）→ 普通 `.value`
 - **降级提示**：无候选或未开云统计时渲染居中单行胶囊 `.arena-draft-miss`。
 
 ### 3.7 竞技场三选一贴牌舞台 `#arena-draft-stage` 与独立选秀面板 `#arena-draft-panel` (`overlay/arena/stage.rs`, `arena/list.rs`)
