@@ -12,6 +12,9 @@
 //! （`catchupClearedMatches`），因此 [`match_identity_payload`] 的字节一处都不能改（字段顺序、
 //! `undefined → null`、整数不带小数点），否则这些行对不上原记录。
 //!
+//! 连胜统计由调用方先筛选适用记录；会话统计在 hm-core 的 tracker 层排除战棋局后计算。
+//! 本模块的 [`streak_of_newest_first`] 只接收由新到旧的结果序列，平局或未知结果打断连胜。
+//!
 //! # 字符串截断口径
 //!
 //! 各字段的长度上限按 **UTF-16 码元数**计（与旧版记录的截断单位一致）。[`clip_utf16`] 按码元计数但只在
@@ -49,12 +52,12 @@ pub fn clip_utf16(text: &str, max_units: usize) -> String {
     text[..end].to_string()
 }
 
-/// `cleanString(value, max)`：非字符串 → `None`；字符串按 UTF-16 截断。
+/// 非字符串返回 `None`；字符串按 UTF-16 码元数截断。
 fn clean_string(value: Option<&Value>, max: usize) -> Option<String> {
     Some(clip_utf16(value?.as_str()?, max))
 }
 
-/// `finite(value, fallback)`：非有限数 → fallback。
+/// 缺值、非数值或非有限数返回 `fallback`。
 fn finite(value: Option<&Value>, fallback: f64) -> f64 {
     value
         .and_then(Value::as_f64)
@@ -67,7 +70,7 @@ fn finite_opt(value: Option<&Value>) -> Option<f64> {
     value.and_then(Value::as_f64).filter(|n| n.is_finite())
 }
 
-/// `Math.max(0, Math.floor(n))` → i64。
+/// 向下取整后将下界限制为零，再转换为 i64。
 fn floor_at_least_zero(n: f64) -> i64 {
     let v = n.floor();
     if v <= 0.0 {
@@ -77,7 +80,7 @@ fn floor_at_least_zero(n: f64) -> i64 {
     }
 }
 
-/// `Math.min(max, Math.max(min, Math.floor(n)))`。
+/// 向下取整后夹在 `min` 与 `max` 之间。
 fn clamp_floor(n: f64, min: i64, max: i64) -> i64 {
     let v = n.floor();
     // f64 → i64 前先夹到范围内，避免 NaN/超界转换（NaN 已被 finite 过滤）
@@ -376,7 +379,7 @@ const MAX_BG_OFFER_CANDIDATES: usize = 8;
 /// 战棋饰品 / 黑暗赠礼选择记录的清洗。
 ///
 /// `kind` 必须认识、`chosen` 非空，否则这一条丢弃；整段没有可用条目 → 缺省。
-/// 旧记录本来就没有这个键（R2），读进来就是 `None`。
+/// 旧记录本来就没有这个键，读进来就是 `None`。
 fn sanitize_bg_offer_picks(raw: Option<&Value>) -> Option<Vec<MatchBgOfferPick>> {
     let rows = raw?.as_array()?;
     let out: Vec<MatchBgOfferPick> = rows
@@ -803,7 +806,7 @@ impl TodayBgRecord {
         })
     }
 
-    /// 前四率（单人）/ 前二率（Duo），百分比整数、四舍五入（渲染层 `Math.round(top / games * 100)`）；
+    /// 前四率（单人）/ 前二率（Duo），百分比整数，按四舍五入取整；
     /// 没有局数时 `None`。
     #[must_use]
     pub fn top_rate(&self) -> Option<i64> {

@@ -244,7 +244,7 @@ pub fn archetype_patch_number(patch: Option<&str>) -> Option<i64> {
     Some(major * 100 + minor)
 }
 
-/// 原型库是否已过期（D12）：上游当前构筑补丁的**主版本号**大于原型库标注的主版本号。
+/// 原型库是否已过期：上游当前构筑补丁的**主版本号**大于原型库标注的主版本号。
 ///
 /// 两侧都是 `36.6` 这种版本串——**不是**客户端构建号（251952）。
 /// 缺任一侧信息或解析不出时不下结论（返回 `false`）。
@@ -259,7 +259,7 @@ pub fn archetypes_stale(library_patch: Option<&str>, upstream_patch: Option<&str
     up / 100 > lib / 100
 }
 
-/// 非空且长度 ≤ `max`；长度按 **UTF-16 码元**计（按字符数而不是字节数限长——
+/// 非空且长度 ≤ `max`；长度按 **UTF-16 码元**计（按码元数而不是字节数限长——
 /// 以前按 UTF-8 字节计，67 个汉字 = 201 字节就超了 200 的上限，整条原型被丢）。
 fn str_len_in(s: &str, max: usize) -> bool {
     !s.is_empty() && s.encode_utf16().count() <= max
@@ -477,7 +477,7 @@ fn name_at<'c>(
 pub struct ArchetypeDb {
     list: Vec<Archetype>,
     compiled: Vec<CompiledArchetype>,
-    /// 当前生效文件标注的补丁号（D12）。
+    /// 当前生效文件标注的补丁号。
     patch: Option<String>,
     /// 当前生效文件的来源。
     origin: ArchetypeOrigin,
@@ -505,7 +505,7 @@ impl ArchetypeDb {
         self.patch.as_deref()
     }
 
-    /// 相对上游当前构筑补丁版本（如 `36.6`）是否已过期（D12）。
+    /// 相对上游当前构筑补丁版本（如 `36.6`）是否已过期。
     #[must_use]
     pub fn is_stale(&self, upstream_patch: Option<&str>) -> bool {
         archetypes_stale(self.patch.as_deref(), upstream_patch)

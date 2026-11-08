@@ -14,7 +14,7 @@
 //! 计时段名沿用旧版基准的 `page(...)`，现在测的是列表 IPC 的 `MatchStore::page_view`（只投影列表行）；
 //! 下方历史结果是当时的 `MatchStore::page`（还原整条记录）测的，两者不能直接对比。
 //!
-//! # 正式基准（`--release`，c87c334d，aarch64 Linux，3 项全过，总耗时 22.57 s）
+//! # 正式基准（`--release`，提交 c87c334d，aarch64 Linux，3 项全过，总耗时 22.57 s）
 //!
 //! 2000 活动 + 1 万归档（`bench_matches_volume`）：
 //!
@@ -43,7 +43,7 @@
 //! 14.8 µs，带筛选首次 24.6 ms，落库后整份现算 29.9 ms——均低于百毫秒判据；open 521.7 ms、page(含归档) 首次 3.42 s 不在
 //! 本次修复范围内。
 //!
-//! 原始日志：`impl/test-runs/r13/bench-m09-release.log`。
+//! 上述数字是所列提交与环境下的历史测量；当前性能需用下列命令重新测量。
 
 use std::path::{Path, PathBuf};
 use std::time::{Duration, Instant};
@@ -333,7 +333,7 @@ fn bench_matches_volume() {
 }
 
 /// `summary_reply` 的计时——本体已缓存时的首次派生、回包命中、带筛选首次，以及**每局落库后的首次**
-/// （本体与回包一起作废、整份现算：生产里每局一次的真实代价）。判据（验收 §5-1）：命中远低于
+/// （本体与回包一起作废、整份现算：生产里每局一次的真实代价）。性能判据：命中远低于
 /// `page(含归档)` 单次；落库后首次若接近百毫秒级即视为退化。
 fn summary_reply_timings(store: &mut MatchStore, filter: &hm_data::matches::filter::MatchFilter) {
     let (r, _) = time(

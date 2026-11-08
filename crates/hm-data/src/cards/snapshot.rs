@@ -350,7 +350,7 @@ pub fn map_hsjson_cards(json: &Value) -> Result<Vec<CardDataWire>, CardsPayloadE
 pub struct CardsSnapshot {
     pub v: i64,
     pub locale: String,
-    /// 生成该快照时 HearthstoneJSON 的 build 号；D2 过期判定的初始基线。
+    /// 生成该快照时 HearthstoneJSON 的 build 号；快照过期判定的初始基线。
     pub build: i64,
     /// 生成日期（`YYYY-MM-DD`），只用于人工排查。
     #[serde(rename = "generatedAt")]

@@ -449,7 +449,7 @@ pub fn special_pool_key_of(ids: &[&str], groups: &IndexMap<String, Vec<String>>)
     None
 }
 
-/* ───────── chunk 文本解析（平台无关部分） ───────── */
+/* ───────── chunk 文本解析（安装目录定位之外，与平台无关） ───────── */
 
 /// `CardIds["名字"] = "卡 id"` 表（解包 JS chunk 用）。
 #[must_use]

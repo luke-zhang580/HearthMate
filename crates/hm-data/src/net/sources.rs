@@ -12,14 +12,14 @@
 //! | `cnCardsApiBase` | `https://webapi.blizzard.cn/hs-cards-api-server/api` | `{base}/web/cards/constructed`（国服官网卡库兜底） |
 //! | `officialCardsApiBase` | `https://hearthstone.blizzard.com/en-us/api/cards` | 标准系列、关联卡与品质图检索（查询参数保持上游结构） |
 //!
-//! # 磁盘格式与兼容（R2）
+//! # 磁盘格式与兼容
 //!
 //! 覆盖文件仍是 `cloud-endpoints.json`，无版本、逐字段校验：
 //!
 //! - 文件缺失 / 不是 JSON 对象 → 五项全用缺省；
 //! - 某项不是合法基址（非 https、带账号口令 / 查询串 / 片段、含空白或 `..`、超长）→ 只这一项回落缺省，
 //!   键名记进 [`DataSourcesLoadResult::rejected`]；
-//! - 云统计的加载器（新旧两版都）只认自己的键，文件里多出这五个键对它们没有影响，
+//! - 云统计的加载器只认自己的键，文件里多出这五个键对它们没有影响，
 //!   老文件（只有云统计键）读进来五项全是缺省。
 //!
 //! 镜像须保持与上游**相同的路径结构**：只换根地址，文件名与目录层级照旧。重定向仍只跟同主机
@@ -163,7 +163,7 @@ impl DataSourceBases {
         )
     }
 
-    /// HearthstoneJSON 战棋整卡图（`bgs` 渲染路径，真机缺陷 #15）：战棋英雄技能 / 衍生随从在 `render`
+    /// HearthstoneJSON 战棋整卡图（`bgs` 渲染路径）：战棋英雄技能 / 衍生随从在 `render`
     /// 路径下常常没有图。只给战棋卡号用（[`crate::art::url::is_battlegrounds_art_id`]）。
     #[must_use]
     pub fn art_bgs_render_url(&self, locale: &str, size: i64, card_id: &str) -> String {
@@ -174,7 +174,7 @@ impl DataSourceBases {
     }
 
     /// HearthstoneJSON 原画（512 方图 JPEG，不是整卡图）：新战棋英雄本体 `render` / `bgs` 两档都没有整卡图时
-    /// 的最后一档（真机缺陷 #15），只给 [`crate::art::url::card_art_original_fallback_url`] 用。
+    /// 的最后一档，只给 [`crate::art::url::card_art_original_fallback_url`] 用。
     #[must_use]
     pub fn art_original_url(&self, card_id: &str) -> String {
         format!("{}/512x/{card_id}.jpg", self.card_art)
@@ -270,7 +270,7 @@ mod tests {
     };
     use serde_json::json;
 
-    /// 缺省基址派生出的地址必须与改造前写死的地址完全相同（HSJSON 地址对照 `cards::snapshot` 的常量，卡图地址对照本用例里保留的字面量）——镜像覆盖是纯增量。
+    /// 缺省基址派生出的地址必须与改造前写死的地址完全相同（HSJSON 地址对照 `cards::snapshot` 的常量与函数，其余地址对照本用例里保留的字面量）——镜像覆盖是纯增量。
     #[test]
     fn defaults_reproduce_the_hardcoded_urls() {
         let b = DataSourceBases::default();
@@ -342,7 +342,7 @@ mod tests {
         assert!(sanitize_source_base(&format!("https://m.cn/{}", "a".repeat(2100))).is_none());
     }
 
-    /// R2：文件缺失 / 损坏（不是对象）一律全缺省。
+    /// 文件缺失 / 损坏（不是对象）一律全缺省。
     #[test]
     fn missing_or_broken_override_falls_back_to_defaults() {
         for raw in [None, Some(json!([])), Some(json!("x")), Some(json!(null))] {
@@ -352,7 +352,7 @@ mod tests {
         }
     }
 
-    /// R2：老文件只有云统计键 → 五项全缺省，且不算拒收。
+    /// 老文件只有云统计键 → 五项全缺省，且不算拒收。
     #[test]
     fn legacy_cloud_only_file_leaves_sources_untouched() {
         let raw = json!({

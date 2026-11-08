@@ -30,7 +30,7 @@ use super::refresh::{
 
 /// 应用内刷新生成的原型库带的 `_source` 值。
 pub const REFRESH_SOURCE_MARK: &str = "in-app-refresh";
-/// 用户目录里的原型库文件名（与随包同名，R2）。
+/// 用户目录里的原型库文件名（与随包同名）。
 pub const LIBRARY_FILE: &str = "archetypes.json";
 /// 确认写入前对旧用户库的备份。
 pub const LIBRARY_BACKUP_FILE: &str = "archetypes.json.bak";

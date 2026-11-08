@@ -42,7 +42,7 @@ pub struct CloudState {
     pub constructed_selection: Option<ConstructedSelection>,
     /// 构筑云统计的刷新键：牌表 + 切片 + 环境 + 职业的合成键。
     pub constructed_deck_key: String,
-    /// 真机缺陷 #9 诊断：已记过「构筑云统计本轮无数据」的刷新键（同一键只记一次）。
+    /// 构筑云统计诊断：已记过「构筑云统计本轮无数据」的刷新键（同一键只记一次）。
     pub constructed_miss_logged: String,
     /// 下一轮构筑刷新要用的入参（由引擎侧的当前卡组 / 对局推出来）。
     pub constructed_input: ConstructedInput,
@@ -116,7 +116,8 @@ fn same_arena_inputs(a: &CloudState, b: &CloudState) -> bool {
 }
 
 impl CloudState {
-    /// 应用云统计设置（`configure`）时清空内存态：各表、时间戳与退避归零；榜单、发现池 id、装配文件与职业分表请求编号保留。
+    /// 每次应用云统计设置（`configure`）时重置内存态：保留榜单及其取数状态、发现池 id 与装配文件，
+    /// 职业分表请求编号递增以作废旧请求；其余表、时间戳与退避恢复缺省。
     fn reset(&mut self) {
         let leaderboard = std::mem::take(&mut self.leaderboard_rows);
         let fetched = self.leaderboard_fetched_at;
@@ -642,7 +643,7 @@ impl CloudService {
             state.constructed_format.clone_from(&input.format);
             state.constructed_deck_key = input_key;
         }
-        // 真机缺陷 #9 诊断：本轮没拿到构筑明细（留牌舞台会出「未取得云端构筑数据」）——每个刷新键只记一次
+        // 构筑云统计诊断：本轮没拿到构筑明细（留牌舞台会出「未取得云端构筑数据」）——每个刷新键只记一次
         if current_input
             && !has_constructed
             && state.constructed_miss_logged != state.constructed_deck_key

@@ -520,7 +520,7 @@ fn utc8_catchup_mid_file_window_uses_tail_anchor() {
     assert_eq!(stale[1].ts - ts[1], -DAY);
 }
 
-/// 同 sourceKey 兜底（真机缺陷 #3）：`sourceKey` 完全相同（含会话键与 100 ns 精度的行时刻）时，
+/// 同 sourceKey 兜底：`sourceKey` 完全相同（含会话键与 100 ns 精度的行时刻）时，
 /// `append_unique` 不再看时刻——追赶游标错日（整日偏差）、被 Power.log 修改时间钳住、截断后写回按当天折日
 /// （非整日偏差）都还是同一局，不复制战绩；时刻以原记录为准。
 #[test]

@@ -1,7 +1,7 @@
 //! 每局 Power.log 片段：对局结束时截下本局日志、gzip 压缩存进
 //! `<userData>/replays/`，战绩页凭记录的 `sourceKey` 找回，用 `hm_core::replay` 重放出逐回合快照。
 //!
-//! **全新文件，不碰任何旧格式**（R2）：目录或文件不存在一律当「这局没有片段」，战绩照常。
+//! **全新文件，不碰任何旧格式**：目录或文件不存在一律当「这局没有片段」，战绩照常。
 //!
 //! # 截取（[`SnippetCapture`]，纯内存，无 IO）
 //!
@@ -576,7 +576,7 @@ pub fn prune_snippets(dir: &Path, max_files: usize, max_bytes: u64) -> Vec<Strin
 
 /// 解码片段文件字节（校验魔数、版本、行数）。
 ///
-/// 内存（审阅 A07）：解压结果按块直接宽松解码进**一份** `String`（不留整段原始字节），头部行在原地剪掉、
+/// 内存：解压结果按块直接宽松解码进**一份** `String`（不留整段原始字节），头部行在原地剪掉、
 /// 余下即正文（不再 `body.to_string()` 另拷一份）。全程只有压缩字节 + 一份正文；按值传入压缩字节时
 /// （[`read_snippet`]），解压完即放，校验头部 / 数行时不再与正文同在。
 ///
@@ -702,7 +702,7 @@ pub fn read_snippet(dir: &Path, source_key: &str) -> Result<SnippetText, Snippet
             Err(e) if crate::fs::is_not_found_error(&e) => return Err(SnippetError::NotFound),
             Err(e) => return Err(SnippetError::Io(e.to_string())),
         };
-    // 压缩字节按值交给解码：解压完即放（审阅 A07），校验头部 / 数行时不再与正文同在
+    // 压缩字节按值交给解码：解压完即放，校验头部 / 数行时不再与正文同在
     let text = decode_snippet(bytes)?;
     if text.meta.source_key != source_key {
         return Err(SnippetError::Corrupt(
@@ -1135,7 +1135,7 @@ mod tests {
         );
     }
 
-    /// R2：目录 / 文件不存在一律 NotFound，空键同样；不建目录、不报错。
+    /// 目录 / 文件不存在一律 NotFound，空键同样；不建目录、不报错。
     #[test]
     fn missing_dir_or_file_is_not_found() {
         let tmp = tempfile::tempdir().expect("临时目录");

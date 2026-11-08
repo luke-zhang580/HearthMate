@@ -85,7 +85,7 @@ pub fn parse_arena_meta_patch(json: &serde_json::Value) -> Option<MetaPatchInfo>
 
 /// 构筑当前统计补丁。
 ///
-/// 原型库过期判定（D12）比的是它的 **`version`**（`36.6`），而不是 `number`
+/// 原型库过期判定比的是它的 **`version`**（`36.6`），而不是 `number`
 /// ——那是客户端构建号（如 251952），与 `archetypes.json` 的 `36.2` 不在一个数轴上。
 #[must_use]
 pub fn parse_constructed_meta_patch(json: &serde_json::Value) -> Option<MetaPatchInfo> {
@@ -134,7 +134,7 @@ pub fn parse_constructed_time(value: Option<&str>) -> Option<String> {
 
 /// 构筑时间窗 → 构筑统计端点里的拼写（计划外修复，2026-09-23 实测）。
 ///
-/// 设置与缓存键沿用 `past-seven` / `past-three`（R2：不动存档里的值），但构筑的原型概览 / 原型明细 /
+/// 设置与缓存键沿用 `past-seven` / `past-three`（不动存档里的值），但构筑的原型概览 / 原型明细 /
 /// 卡组榜三个端点只认 `past-7` / `past-3`，旧拼写一律 403——用户选「近 7 天 / 近 3 天」时构筑云统计
 /// 整块拿不到数据。`last-patch` 与其它值原样返回。战棋英雄端点认旧拼写，不走这里。
 #[must_use]

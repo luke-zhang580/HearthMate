@@ -131,7 +131,7 @@ pub const ARENA_DECK_FRAME_LOG_MS: i64 = 60_000;
 pub struct ArenaMemoryDeckApply {
     last_run_id: String,
     last_fp: String,
-    /// 帧计数（Q6 的裁决依据）：进程内累计。
+    /// 帧计数：进程内累计，用于核对各门禁分支的命中情况。
     stats: ArenaDeckFrameStats,
     /// 上次打汇总日志 / 发布快照的时刻与当时的键数。
     log_at: i64,

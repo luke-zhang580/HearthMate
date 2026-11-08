@@ -7,7 +7,7 @@
 //! `playerClass`、`totalGames` / `winrate`）。数据归 Firestone / Zero-to-Heroes，**未获授权、仅供个人
 //! 使用**：只在云统计开关打开时请求（[`CloudStatsService::enabled`] 为假时不出网），界面如实标注来源。
 //! `base` 走用户的 `cloud-endpoints.json` 覆盖（数据源镜像同样生效）；路径不进覆盖表——
-//! 那张表的字段集是存档格式（R2），不为一个按需端点扩字段。
+//! 那张表的字段集是存档格式，不为一个按需端点扩字段。
 //!
 //! # 时间窗拼写
 //!

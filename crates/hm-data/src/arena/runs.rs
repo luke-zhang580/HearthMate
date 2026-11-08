@@ -22,7 +22,7 @@
 //!
 //! # 不在本模块的部分
 //!
-//! 轮次行的构建要 `cardsDb` / 云统计 / 每抓评分，
+//! 轮次行的构建需要卡库、云统计与每抓评分，
 //! 由 [`super::view::ArenaViewBuilder`] 构造类型化行；宿主只装配输入与缓存。
 
 use hm_core::types::{ArenaMode, ArenaPick, ArenaRun, ArenaRunTally};

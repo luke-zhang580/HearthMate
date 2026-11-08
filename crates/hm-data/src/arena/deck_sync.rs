@@ -100,7 +100,7 @@ pub struct ArenaDeckDecode {
     pub mapped_cards: i64,
     /// 查不到的 dbfId（卡库未就绪 / 新卡）。
     pub missing_dbfs: Vec<i64>,
-    /// 有牌且全部映射上：只有这时才能当权威牌集整表替换（规格 N03 优先级 2）。
+    /// 有牌且全部映射上：只有这时才能当权威牌集整表替换。
     pub complete: bool,
     /// 备牌区：主人与牌都查得到 cardId 的条目；查不到的跳过、不影响 `complete`
     /// （主牌区照常整表替换，备牌区是附带信息，卡库追上后随下一次解码补齐）。
@@ -127,7 +127,7 @@ pub fn decode_arena_deckstring(
 
 /// [`decode_arena_deckstring`] + 备牌区类型。
 ///
-/// 36.0 起竞技场可以选到带备牌区的卡（改进计划 §3.5：E.T.C. 的乐队、奇利亚斯豪华版 3000 的模块、
+/// 36.0 起竞技场可以选到带备牌区的卡（例如：E.T.C. 的乐队、奇利亚斯豪华版 3000 的模块、
 /// 指挥官贝阿特丽克丝的并入随从、下水道之王的违禁野兽），此前开局码的备牌区段整段丢弃，竞技场页
 /// 牌表与悬浮层记牌（tracker 按 `deckModel.json` 处理备牌区）口径不一。解码层把备牌区放在
 /// [`ArenaDeckDecode::sideboards`]、`slots` 只含主牌区（存进 `ArenaRun.deck` 的就是这份并入前的
