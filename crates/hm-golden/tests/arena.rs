@@ -1,16 +1,16 @@
 //! `fixtures/golden/arena/<case>/` 的逐字段对拍。
 //!
-//! 每个 case 初版由归档前的 TS 导出器产出：
+//! 每个 case 的文件：
 //!
 //! ```text
 //! Arena.log   CRLF 连接的行序列（喂进 ArenaLogParser + ArenaStore）
-//! Decks.log?  只随 case 一并落盘，**不参与**本 case 的重放（TS 侧同样没喂）
+//! Decks.log?  只随 case 一并落盘，**不参与**本 case 的重放（录金标时同样没喂）
 //! runs.json   { runs, current, draftMode, issues, nowMs }，轮次 id 已归一为 run-N
 //! ```
 //!
-//! 三处必须与导出器对齐的口径：
+//! 三处必须与录金标时对齐的口径：
 //!
-//! - **不传会话目录**：TS 侧 `feedArenaLog` 刻意 `parser.reset()` 不带目录——
+//! - **不传会话目录**：录金标时刻意 `reset()` 不带目录——
 //!   带了就会去 `stat(Arena.log).mtimeMs` 当锚点，而 mtime 随每次 clone / checkout 变，
 //!   金标会跟着变。这里同样 `reset()` 不带锚点、逐行 `catchup = false`，只走实时锚。
 //! - **墙钟钉死**：`GOLDEN_NOW_MS = Date.UTC(2026, 8, 19, 12)`，且 `TZ=UTC`。
@@ -101,8 +101,8 @@ fn replay_events(events: &[ArenaEvent], now_ms: i64) -> Value {
             rarity_of: None,
         },
     );
-    // TS 的 feedArenaLog 是实时口径（begin 不 resetPicks），末尾补一次 finishContains：
-    // flush 结算传说团队预览缓冲与未提交的牌集快照
+    // 实时口径（begin 不清已选牌），末尾补一次 flush：
+    // 结算传说团队预览缓冲与未提交的牌集快照
     for event in events {
         apply_arena_event(&mut store, event, false);
     }
@@ -180,7 +180,7 @@ fn arena_cases_have_required_files() {
 /// 冷启动追赶每次启动都把本会话日志从头按 `catchup = true`（`reset_picks`）重放一遍：
 /// 重启两次不得多出轮次，也不得把同一次选择叠成两份。
 ///
-/// 这条不在 TS 金标里（导出器只喂一遍），用真实 case 验一次比造合成数据可信。
+/// 这条不在金标里（录金标时只喂一遍），用真实 case 验一次比造合成数据可信。
 #[test]
 fn repeated_catchup_replay_is_idempotent() {
     let case = cases_dir().join("real-fixture-arena-log");
@@ -287,7 +287,7 @@ fn shift_epoch_fields(value: &Value, delta: i64) -> Value {
 /// 1. 逐事件：除 `ts` 外逐字相等，`ts` 恰好早 8 h（有 ts 的事件一条不漏）；
 /// 2. store：轮次表（去重、合并、重抽、牌集）逐字相等，`startTs` 恰好早 8 h。
 ///
-/// 偏移在任何一处被漏乘、按 UTC 折日（CR-01 那一族）都会让差值不再恰好 8 h。
+/// 偏移在任何一处被漏乘、按 UTC 折日，都会让差值不再恰好 8 h。
 #[test]
 fn arena_tz_variant_shifts_ts_by_offset() {
     let mut entries: Vec<std::path::PathBuf> = std::fs::read_dir(cases_dir())

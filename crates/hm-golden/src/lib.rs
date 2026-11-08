@@ -1,7 +1,7 @@
 //! # hm-golden
 //!
 //! 金标对拍（**dev-only**，`publish = false`）：读 `fixtures/golden/**`，跑 hm-core / hm-data，
-//! 与快照逐字段比对。初版快照由已归档的 TS 导出器产出；TS 主进程归档后它们是 **Rust 自己的
+//! 与快照逐字段比对。快照是 **Rust 自己的
 //! 回归快照**，重写走 `HM_GOLDEN_BLESS=1` + `cargo xtask golden-diff`（ROADMAP R7，
 //! 见 `fixtures/golden/README.md`）。
 //!
@@ -200,26 +200,24 @@ pub fn case_meta(dir: &Path) -> serde_json::Value {
 
 /// case 是否带逐事件金标（`events.jsonl[.gz]`）。
 ///
-/// 真实战棋整局日志（B3-18）的事件流有数十万条，逐事件快照每次 bless 都要整份改写，
+/// 真实战棋整局日志的事件流有数十万条，逐事件快照每次 bless 都要整份改写，
 /// 这类 case 在 `meta.hasEvents = false` 里声明只对拍 VM / 战绩。
 #[must_use]
 pub fn case_has_events(dir: &Path) -> bool {
     case_meta(dir)["hasEvents"].as_bool().unwrap_or(true)
 }
 
-/// case 的 Power 事件流：按 `meta.chunks` 把 `input.log[.gz]` 切回当初 `Tracker.feedPower` 的批次，
+/// case 的 Power 事件流：按 `meta.chunks` 把 `input.log[.gz]` 切回录金标时 tracker 的喂入批次，
 /// 逐行喂生产 `PowerLogParser`（解析器没有批尾钩子，未完的 CREATE_GAME 头部自然跨批保留）。
 ///
 /// `events.jsonl` 是这条重放的逐事件快照（`tests/power_events.rs` 对拍）。区移动的块上下文只在进程内
 /// 流转、不进快照，所以喂 tracker 的对拍都从这里取事件，不读 `events.jsonl`。
 ///
-/// 重放口径与导出器（`archive/electron-ts:src/main/tools/goldenPower.ts` 的 `replayPower`）一致：
-/// `catchup` / `catchupFinal` 两个标志 TS 侧并不传给解析器（`tracker.ts` 的 `feedPower` 只用它们控制
-/// tracker 自己的广播节流）；唯一回流到解析器的是批末的 `finishPowerCatchup()`——它在「已离开对局场景
-/// **或**重放出的对局已结束」时调用 `clearAfterGame('gameEnded')` → `power.reset()`。金标重放只喂 Power 行，
-/// `tracker.scene` 恒为 undefined，判据退化成「本批结束时对局已结束」，这里用解析器自己的事件流
+/// 重放口径与录金标时一致：`catchup` / `catchupFinal` 两个标志不传给解析器（只控制 tracker 自己的
+/// 广播节流）；唯一回流到解析器的是批末收尾——「已离开对局场景**或**重放出的对局已结束」时复位解析器。
+/// 金标重放只喂 Power 行、没有场景信息，判据退化成「本批结束时对局已结束」，这里用解析器自己的事件流
 /// （gameStart / gameOver）复现。当前没有一例在 catchup 批末已结算完毕，这条分支不会触发；保留它是为了
-/// 导出器换了批次切分也照样对得上（判据同 `tracker.ts`）。
+/// 批次切分换了也照样对得上。
 ///
 /// # Errors
 /// `meta.chunks` 缺失或与 `input.log` 行数不符、文件缺失、解压失败时返回错误描述。
@@ -390,9 +388,9 @@ pub fn normalize_issues<T: serde::Serialize>(issues: &[T]) -> serde_json::Value 
     )
 }
 
-/// canonical JSON 文本，与 `archive/electron-ts:src/main/tools/canonicalJson.ts` **逐字节**同口径。
+/// canonical JSON 文本：金标文件的序列化口径。
 ///
-/// 金标文件当初由 TS 导出器写出，重写（bless）时必须还原同一份序列化规则，
+/// 重写（bless）时必须逐字节还原金标文件的这一份序列化规则，
 /// 否则整棵树都会因为排版差异而"变动"，diff 核对也就失去意义：
 ///
 /// 1. 对象键按 **UTF-16 码元序**升序（JS `Array.prototype.sort` 的默认序），

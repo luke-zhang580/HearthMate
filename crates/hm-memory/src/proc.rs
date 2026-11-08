@@ -467,7 +467,7 @@ mod imp {
     }
 
     /// 进程创建时刻（epoch ms）。只要 `PROCESS_QUERY_LIMITED_INFORMATION`：炉石 / 战网以管理员
-    /// 运行时 VM_READ 会被拒，这一档普通权限仍打得开（F2-01 判「需要重启炉石」用）。
+    /// 运行时 VM_READ 会被拒，这一档普通权限仍打得开（判「需要重启炉石」用）。
     pub fn process_created_ms(pid: u32) -> Option<i64> {
         // SAFETY: OpenProcess 只接收按值传入的访问掩码 / 继承标志 / pid，不涉及调用方内存；失败返回空句柄，下面判空。
         let handle = unsafe { OpenProcess(PROCESS_QUERY_LIMITED_INFORMATION, 0, pid) };
@@ -580,8 +580,8 @@ mod tests {
         assert!(ProcMem::open(1).is_none());
     }
 
-    /// A10 白名单：关掉内存读取时不打开游戏进程（D-19 合规承诺）；Windows 专属实现，宿主上驱动不了。
-    /// D-19 源码守卫：跟窗 / 进程探测用的 pid 查找只走进程快照与窗口枚举，
+    /// 源码锁白名单：关掉内存读取时不打开游戏进程（跟窗与内存读取解耦的合规承诺）；
+    /// Windows 专属实现，宿主上驱动不了。跟窗 / 进程探测用的 pid 查找只走进程快照与窗口枚举，
     /// **不打开进程、不枚举模块、不读内存**（关掉内存读取时跟窗仍在，且不触碰游戏进程）。
     #[test]
     fn pid_lookup_never_opens_the_process() {

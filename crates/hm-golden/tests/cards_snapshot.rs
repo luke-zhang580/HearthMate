@@ -1,6 +1,6 @@
 //! 卡库快照对拍（自建夹具）。
 //!
-//! 归档前的 TS 导出器没有导出卡库域（它只在 `MANIFEST.json` 里记了快照的 build
+//! 金标里没有卡库域（`MANIFEST.json` 只记了快照的 build
 //! 与卡数），所以这一组夹具由本包现场产生：
 //!
 //! ```text
@@ -16,7 +16,7 @@
 //! 1. 固定历史快照：`decodeCardsSnapshot` 的外层字段（`v` / `locale` / `build` / `generatedAt` /
 //!    卡数），以及 `MANIFEST.cardsSnapshot` 钉的 build / 卡数 / locale / SHA-256；
 //! 2. 固定历史快照里抽样 50 张卡的**裁剪口径**——Rust 的 `CardDataWire`（磁盘形态）序列化产物
-//!    必须与 TS 写进快照的那条记录逐字段相等（含「缺省即不写」）；
+//!    必须与快照里的那条记录逐字段相等（含「缺省即不写」）；
 //! 3. 用固定历史快照建 `CardsDb`，验证双索引、别名查找与 `hm_core::CardsDb` 实现可用；
 //! 4. 随包快照：全量深校验、encode / decode 往返与战棋金卡归一。新随包 build 与补丁事实
 //!    在 `tests/card_support.rs` 核对，补丁日两者都要跑。

@@ -1,12 +1,12 @@
 //! `fixtures/golden/matches/<case>/` 的逐字段对拍。
 //!
-//! 每个 case 初版由归档前的 TS 导出器产出：
+//! 每个 case 的文件：
 //!
 //! ```text
 //! snapshot.json    原样写进临时目录的 matches.json（可能是半截 JSON / 元素级损坏）
 //! wal.jsonl        原样写进 matches.json.wal（每帧前置换行；含坏尾用例）
 //! archive.jsonl?   原样写进 matches.archive.jsonl（等价于 appendMatchArchive 首批的产物）
-//! expected.json    TS 版 MatchStore 重放后的 list / page / summary / issues
+//! expected.json    MatchStore 重放后的 list / page / summary / issues
 //! ```
 //!
 //! 对拍口径与 `docs/rust/00-架构与阶段.md` §2.3 一致：canonical JSON 相等
@@ -36,7 +36,7 @@ fn to_value<T: serde::Serialize>(value: &T) -> Value {
     serde_json::to_value(value).expect("序列化金标产物失败")
 }
 
-/// 列表 IPC（`page_view`）的一页，按行键回查整条，还原 TS `page()` 的 `{records, total, archived?}`。
+/// 列表 IPC（`page_view`）的一页，按行键回查整条，还原成 `{records, total, archived?}`。
 fn page(store: &mut MatchStore, offset: i64, limit: i64, include_archived: bool) -> Value {
     let reply = store.page_view(MatchListQuery {
         offset,
@@ -61,7 +61,7 @@ fn page(store: &mut MatchStore, offset: i64, limit: i64, include_archived: bool)
     out
 }
 
-/// 按 TS `dumpMatches` 的查询清单重放一个 case。
+/// 按录金标时的查询清单重放一个 case。
 fn replay_case(case: &Path) -> Value {
     let work = tempfile::tempdir().expect("建临时工作目录");
     let file = work.path().join("matches.json");

@@ -4,7 +4,7 @@
 //! 两边逐位可比。
 //!
 //! **本文件不覆盖本地时区**：这里只锁 UTC 口径的纯函数，回退任何一处墙钟换帧
-//! 都照样全绿。时区族（CR-01～03、A1-01）的守护在 `hm-data/tests/tz_catchup.rs`、
+//! 都照样全绿。本地时区换算的守护在 `hm-data/tests/tz_catchup.rs`、
 //! `tracker_vm.rs` 的 UTC+8 变体与 `hm-app/tests/replay_e2e.rs` 的 `Fixed(480)` 用例。
 
 use hm_core::log::time::{

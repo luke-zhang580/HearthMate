@@ -6,7 +6,7 @@
 //!
 //! - `real-arena-underground-2026-09-10`：真实日志（开局发牌在 BEGIN_MULLIGAN 之前，调度期先换入
 //!   后洗回）；真值对照 `input.log` 第 500–1250 行的 SHOW_ENTITY / ZONE 变化逐张核对；
-//! - `mulligan-*`：初版 TS 导出的合成 case（起手在调度期发）。
+//! - `mulligan-*`：合成 case（起手在调度期发）。
 
 use hm_core::events::PowerEvent;
 use hm_core::tracker::mulligan::{MulliganCapture, MulliganHands};

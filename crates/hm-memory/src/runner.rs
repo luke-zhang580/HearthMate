@@ -4,7 +4,7 @@
 //! stdout / stderr 输出在 [`sidecar`]。宿主不写 stdout / stderr，附着与扫表的诊断经
 //! [`App::diagnostics`] 交给调用方。
 //!
-//! v1 字段的输出与迁入前逐字节一致。之后的增量：对局中的拼装界面（帧的 `assemble` /
+//! v1 字段照 v1 协议原样输出（见 `protocol` 模块头）。之后的增量：对局中的拼装界面（帧的 `assemble` /
 //! `assembleMiss`，界面开着时同样进 200 ms 热态），以及对局中缺 `AssembleUIManager` 时按 30 s
 //! 退避重扫类表。
 
@@ -124,7 +124,7 @@ impl Session {
         };
         let in_draft = frame.scene == Some(hs::SCENE_DRAFT);
 
-        // 选秀中读空时重扫类表（补上晚加载的 DraftDisplay）——A-03：独立退避 ≥5 s、每次附着 ≤12 次
+        // 选秀中读空时重扫类表（补上晚加载的 DraftDisplay）——独立退避 ≥5 s、每次附着 ≤12 次
         self.last_scene = frame.scene;
         if choices.is_hit() || decks.is_hit() {
             self.draft_rescan.clear_count();
@@ -389,7 +389,7 @@ impl App {
     }
 
     /// 偏移失配的**锁存**判定（`DiagState::suspect`）：连续空读到阈值起为真，直到任一关键读取恢复
-    /// 或脱离进程才清。帧上的 `diag = offsets-suspect` 只是一次性诊断（协议 §3），进程内宿主按它
+    /// 或脱离进程才清。帧上的 `diag = offsets-suspect` 只是一次性诊断（侧车协议 §3），进程内宿主按它
     /// 推导会只亮一帧；侧车自己的排程用的也是这一值。
     pub fn offsets_suspect(&self) -> bool {
         self.diag.suspect()

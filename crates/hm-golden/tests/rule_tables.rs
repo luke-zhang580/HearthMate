@@ -1,13 +1,11 @@
-//! 规则表逐表校验（C-12 在 Rust 侧重建）。
+//! 规则表逐表校验。
 //!
-//! TS 侧原有一套 `ruleTables.test.ts` + `fixtures/ruleCards.json` + `scripts/build-rule-fixture.mjs`
-//! 的一致性校验，随 TS 主进程归档（eb010a7）整套删除；此后 `data/rules/*.json` 改卡、改 id、
-//! 拼错 id、写错卡文语义都不会有任何测试红（`tests/rules.rs` 只拿规则表跟它自己的旧快照比）。
-//! 本文件按 Rust 口径恢复：
+//! 没有这一组校验时，`data/rules/*.json` 改卡、改 id、拼错 id、写错卡文语义都不会有任何测试红
+//! （`tests/rules.rs` 只拿规则表跟它自己的旧快照比）。本文件：
 //!
 //! * 夹具 `fixtures/rules/rule-cards.json`：HearthstoneJSON enUS `cards.json` 的子集，只收
 //!   [`RuleSet::rule_tables`] 引用到的 id（外加全部可收藏奥秘），带 `text` / `mechanics` /
-//!   `referencedTags` / `set`，由 `node scripts/build-rule-fixture.mjs` 生成；
+//!   `referencedTags` / `set`，由 `cargo xtask build-rule-fixture` 生成；
 //! * 逐表对 [`RuleExpect`] 求值（类型 / 机制 / 系列 / 名称 / 卡文）；
 //! * 覆盖检查：标准与竞技场卡池里每张可收藏奥秘都必须在触发表（⊇ 仅手动表）里——
 //!   卡池取**生产卡库**（hm-data 读随包 enUS 快照）的 `secrets_of_class_with`，与奥秘助手
@@ -86,7 +84,7 @@ fn re(pattern: &str) -> Regex {
 
 /// 夹具生成脚本用：设置了 `HM_RULE_IDS_OUT` 时把表内 id 写成 JSON 数组，否则什么都不做。
 ///
-/// `node scripts/build-rule-fixture.mjs` 先跑这一条拿到 id 列表，再按 HSJSON 抽夹具——
+/// `cargo xtask build-rule-fixture` 先跑这一条拿到 id 列表，再按 HSJSON 抽夹具——
 /// 「哪些 id 属于规则表」只在 Rust 这一处定义，脚本不再手抄一遍各表的 JSON 结构。
 #[test]
 fn dump_rule_card_ids_for_fixture_script() {
@@ -687,12 +685,12 @@ fn wild_secret_gaps_are_the_registered_ones() {
     assert_eq!(ids, want, "狂野池未登记奥秘与已登记清单不符：{missing:?}");
 }
 
-/// IR-A2-01 护栏：`race` 只对随从有意义、`spellSchool` 只对法术有意义——
+/// 生成池护栏：`race` 只对随从有意义、`spellSchool` 只对法术有意义——
 /// 写反会让过滤器自相矛盾、快照上恒空（如 `TLC_479` 曾写成
 /// `type:SPELL + race:BEAST + spellSchool:FEL`，递归下钻 `branches` / `any` 子池）。
 /// `playerClassOrNeutral` 只对精确 id 集（`ids`）有意义（没有 `ids` 时本就是「本方职业 + 中立」的缺省口径），
 /// 且与 `anyClass` / `classOnly` / `excludePlayerClass` / `poolClasses` 互斥——那几种在运行期会压过它，
-/// 写在一起等于一条约束静默失效（G1-L1b-2 / H 01:21 (b)）。
+/// 写在一起等于一条约束静默失效。
 fn push_gen_pool_contradictions(
     table: &str,
     id: &str,
@@ -1333,7 +1331,7 @@ fn colossal_coverage(filter: &GenPoolFilter) -> (usize, usize) {
 /// Azerite Ox「could summon Colossal minions directly into play」也是 bug；27.0.2 / 28.2 又给
 /// `TTN_429t3`、`AT_018` / `WON_063` 补同样的修正。项目口径（`card-support-questions.md` Q8）据此定为：
 /// 直接上场的随机生成不取巨型，进手 / 进牌库的不限。新卡命中卡文而缺禁配时这里红：补禁配，或写明理由
-/// 登进 [`COLOSSAL_GUARD_EXCEPTIONS`]（拿不准按 U-7 补禁配，不显示比猜显示稳）。
+/// 登进 [`COLOSSAL_GUARD_EXCEPTIONS`]（拿不准就补禁配：界面只显示确定的候选，不显示比猜着显示稳）。
 #[test]
 fn summon_into_play_pools_exclude_colossal() {
     let set = rules();

@@ -1,10 +1,9 @@
 //! 内置原型库对拍。
 //!
-//! 重放 `archive/electron-ts:src/main/test/archetypes.test.ts` 里「内置数据」那一组断言的**语义**，
-//! 数据源是仓库里的 `data/archetypes.json` 本体（不另造夹具——人工策展的那份文件
-//! 就是金标，复制一份只会漂移）。覆盖：
+//! 「内置数据」一组断言的数据源是仓库里的 `data/archetypes.json` 本体（不另造夹具——
+//! 人工策展的那份文件就是金标，复制一份只会漂移）。覆盖：
 //!
-//! | TS 测试 | 本文件 |
+//! | 断言 | 用例 |
 //! | --- | --- |
 //! | 「结构合法、id 唯一、字段完整（v3 格式）」 | [`builtin_file_is_structurally_valid`] |
 //! | 「已是 2026 环境数据，不再包含经典系列卡」 | [`builtin_has_no_classic_cards`] |
@@ -182,7 +181,7 @@ fn builtin_file_is_structurally_valid() {
 #[test]
 fn builtin_has_no_classic_cards() {
     let (list, _) = builtin_archetypes();
-    // TS：/^(?:CORE_)?(?:EX1|CS1|CS2|NEW1)_/
+    // 经典系列：（可带 `CORE_` 前缀）EX1_ / CS1_ / CS2_ / NEW1_ 开头
     let classic = |c: &str| {
         let base = c.strip_prefix("CORE_").unwrap_or(c);
         ["EX1_", "CS1_", "CS2_", "NEW1_"]
@@ -263,7 +262,7 @@ fn single_card_only_concludes_for_quest_archetypes() {
                 .unwrap_or_else(|| panic!("{}: 任务卡单卡应立即判定", a.id));
             assert_eq!(hit.name, a.name.zh);
         } else {
-            // P1-10 的核心诉求回归锁：常规原型打出 1 张核心卡不得出结论
+            // 回归锁：常规原型打出 1 张核心卡不得出结论
             assert!(
                 db.match_archetype(Some(&a.klass), &[first], "zh", Some(&patch))
                     .is_none(),
@@ -377,7 +376,7 @@ fn builtin_patch_tag_matches_comment() {
 }
 
 /// Firestone 构筑原型概览快照里的 `archetypeStats[].id → name`（standard / legend-diamond /
-/// last-patch，2026-09-19 `npm run refresh-archetypes` 草稿，本地原型库 36.6 据此整理）。
+/// last-patch，2026-09-19 的刷新草稿，本地原型库 36.6 据此整理）。
 ///
 /// 云端胜率表（`cloud.archetypes`）以这个 `name`（Firestone slug）为键；本地原型的显示名是
 /// 中文 / 英文俗名，按显示名查只有英文 21/28 对得上、中文 0/28。

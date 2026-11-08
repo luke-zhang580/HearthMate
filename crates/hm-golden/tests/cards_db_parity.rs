@@ -8,7 +8,7 @@
 //! | `hm_data::cards::CardsDb` | hm-data | 生产卡库，hm-app 真正用的那个；`"snapshot"` 的金标 case 也喂它 |
 //!
 //! 种子类 case 跑的是夹具库，于是「夹具库过了金标」并不等于「生产库过了金标」——
-//! 夹具是照着 `archive/electron-ts:src/main/cards.ts` 手抄的子集，抄漏一条没人会发现。本文件逐项比：
+//! 夹具是手抄的子集，抄漏一条没人会发现。本文件逐项比：
 //!
 //! 1. **战棋随从池**：两库都读随包 `data/cards-snapshot-zhCN.json.gz`，`bg_minions_by_tier()`
 //!    全量逐桶逐卡相等（这是 `bgPool` VM 的全部输入）；

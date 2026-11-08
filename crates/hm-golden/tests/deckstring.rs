@@ -16,7 +16,7 @@
 //! cargo test -p hm-golden --test deckstring -j2                          # 重写后必须全绿
 //! ```
 //!
-//! CR-36（2026-09-22）：编码器无备牌区时补写尾部 `varint(0)`，与游戏官方码逐字一致，
+//! 2026-09-22 起编码器无备牌区时补写尾部 `varint(0)`，与游戏官方码逐字一致，
 //! 两个编码字段因此 bless 过一次。
 
 use hm_core::deckstring::{
@@ -35,7 +35,7 @@ fn write_golden(rel: &str, value: &Value) {
     println!("── HM_GOLDEN_BLESS=1：{rel} 已被重写，不是一次对拍 ──");
 }
 
-/// 金标里超过 200 字符的非法码只存 `<N chars>` 与 sha256，这里按 TS 侧同样的构造法重建。
+/// 金标里超过 200 字符的非法码只存 `<N chars>` 与 sha256，这里按录金标时同样的构造法重建。
 fn rebuild_long_invalid(label: &str) -> Option<String> {
     match label {
         "too-long-base64" => Some("A".repeat(20_000)),
@@ -72,7 +72,7 @@ fn varint(mut v: u64) -> Vec<u8> {
     }
 }
 
-/// 只在测试里用的标准 base64（带补位），与 Node `buf.toString('base64')` 同。
+/// 只在测试里用的标准 base64（带补位）。
 fn b64(bytes: &[u8]) -> String {
     const A: &[u8; 64] = b"ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789+/";
     let mut out = String::new();
@@ -158,7 +158,7 @@ fn format_characters_in_shared_codes_are_ignored() {
 #[test]
 fn share_text_extraction_matches() {
     let doc = read_golden("deckstring/vectors.json");
-    // `oversize-prefix` 的原文有 30 万字符，金标只存结果；按 TS 侧同样的构造法重建入参。
+    // `oversize-prefix` 的原文有 30 万字符，金标只存结果；按录金标时同样的构造法重建入参。
     let sample = doc["vectors"][0]["code"]
         .as_str()
         .expect("首条向量应有 code")

@@ -9,7 +9,7 @@
 //! 本 crate 同时是：
 //!
 //! - **lib**：给 hm-app 的进程内读取线程用。对外主要是 [`Reader`]（炉石语义层）、
-//!   [`WindowTracker`]（协议 §3 的窗口跟踪 + 变化检测）与 [`protocol`] 里的协议结构；
+//!   [`WindowTracker`]（侧车协议 §3 的窗口跟踪 + 变化检测）与 [`protocol`] 里的协议结构；
 //! - **bin `HmReader`**：独立进程侧车，stdout 逐行 JSON，协议对 v1 完全向后兼容。
 //!   入口在 `src/bin/HmReader.rs`，主循环在 [`runner::sidecar`]。
 //!

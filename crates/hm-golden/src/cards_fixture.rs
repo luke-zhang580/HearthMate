@@ -1,7 +1,7 @@
 //! 金标对拍用的卡库（**仅测试**）：种子类 case 的内存卡库 [`FixtureCardsDb`]，以及把快照直接注入
 //! **生产卡库**（`hm_data::cards::CardsDb`）的入口。
 //!
-//! [`FixtureCardsDb`] 只把 `archive/electron-ts:src/main/cards.ts` 里被 tracker / 战棋用到的那一面照搬；
+//! [`FixtureCardsDb`] 只实现卡库里被 tracker / 战棋用到的那一面；
 //! 它存在的理由是 `"fake"` case 的卡表是导出器录下的**种子操作序列**，生产库没有对应的注入点。
 //! 原战棋包的 `cards.rs`（`GoldenCardsDb`，只实现战棋三项、构筑面留空）与本文件功能重叠，已删除。
 //!
@@ -29,8 +29,7 @@ use hm_core::cards_db::{
 use hm_core::collate::compare_card_name;
 use hm_core::rules::gen_pool::{card_matches_gen_pool, gen_pool_card_of, GenPoolFilter};
 use hm_core::rules::RuleSet;
-// 标准 / 竞技场白名单、不可生成系列与普通生成限制都直接引用 `hm_data` 的常量（原先手抄一份
-// `STANDARD_SETS`，两份之间没有同步测试，SOP §3 第 2 行缺口；2026-10 起只维护 `hm_data` 一处）。
+// 标准 / 竞技场白名单、不可生成系列与普通生成限制都直接引用 `hm_data` 的常量，不另抄一份。
 use hm_data::cards::db::{
     generation_restriction_waived, ARENA_GENERATION_RESTRICTED_IDS, ARENA_SETS_37_0,
     GENERATION_RESTRICTED_IDS, GENERATION_RESTRICTED_MECHANICS, PAST_SETS_256589, PAST_SETS_BUILD,
@@ -71,12 +70,12 @@ pub struct FixtureCardsDb {
     firestone_parents: HashMap<String, Vec<String>>,
     firestone_groups: HashMap<String, Vec<String>>,
     dark_gifts: std::collections::HashSet<String>,
-    /// `bg_minions_by_tier` 的缓存：TS 同名方法带缓存，`BgOps::bg_pool_vm` 按
-    /// `Map` 身份判缓存命中，Rust 侧对应 `Arc::ptr_eq`，因此必须每次返回同一个 `Arc`。
+    /// `bg_minions_by_tier` 的缓存：`BgOps::bg_pool_vm` 按 `Arc::ptr_eq` 判缓存命中，
+    /// 因此必须每次返回同一个 `Arc`。
     bg_pool: OnceLock<BgMinionPool>,
     /// 规则表（可选）。只有一个用处：`secrets_of_class` 同名多版本时，
-    /// 优先保留**触发表覆盖到**的那一版（TS `SECRET_TRIGGERS[normalizeSecretId(id)]`，
-    /// 正式实现是 `hm_data::cards::db::CardsDb::secrets_of_class_ruled`）。
+    /// 优先保留**触发表覆盖到**的那一版（正式实现是
+    /// `hm_data::cards::db::CardsDb::secrets_of_class_ruled`）。
     /// 不设时退化成「保留先到的一张」，等同于空规则表。
     rules: Option<Arc<RuleSet>>,
 }
@@ -90,7 +89,7 @@ impl FixtureCardsDb {
         self
     }
 
-    /// TS `SECRET_TRIGGERS[normalizeSecretId(id)] !== undefined`。
+    /// 规则表的奥秘触发表里有这张卡（按归一后的奥秘 id 查）；没注入规则表时一律 false。
     fn known_secret(&self, card_id: &str) -> bool {
         self.rules.as_ref().is_some_and(|r| {
             let secrets = r.secrets();
@@ -161,7 +160,7 @@ impl FixtureCardsDb {
         Ok(db)
     }
 
-    /// TS `CardsDb.loadFromArray` + `index()`（整表替换）。
+    /// 整表替换：重建 id / dbfId 索引与衍生物索引。
     fn load_from_array(&mut self, cards: &[CardData]) {
         self.by_id.clear();
         self.by_dbf.clear();
@@ -174,7 +173,8 @@ impl FixtureCardsDb {
         self.build_token_index();
     }
 
-    /// TS `buildTokenIndex`（`TOKEN_SUFFIX_RE = /^[0-9a-z]{0,4}$/`）。
+    /// 衍生物索引：非附魔卡 id 里某个小写 `t` 之后是 0–4 位小写字母 / 数字时，按 `t` 之前的前缀
+    /// （以及去掉系列前缀后的形式）登记。
     fn build_token_index(&mut self) {
         self.token_by_base.clear();
         let entries: Vec<(String, Option<String>)> = self
@@ -215,14 +215,14 @@ impl FixtureCardsDb {
         }
     }
 
-    /// TS `loadFirestonePack`。
+    /// 读入 Firestone 关联数据包（整包替换）。
     fn load_firestone_pack(&mut self, pack: &serde_json::Value) {
         self.firestone_related.clear();
         self.firestone_parents.clear();
         self.dark_gifts.clear();
         self.firestone_groups.clear();
         let related = pack.get("related").and_then(|v| v.as_object());
-        // `pack.related` 为空时 TS 整体回落空包
+        // `pack.related` 为空时整体回落空包
         let Some(related) = related.filter(|r| !r.is_empty()) else {
             return;
         };
@@ -262,7 +262,7 @@ impl FixtureCardsDb {
         }
     }
 
-    /// TS `firestoneRelatedIds`。
+    /// Firestone 关联数据里这张卡的衍生 id：按查找键依次试，取第一组非空的。
     fn firestone_related_ids(&self, card_id: &str) -> Vec<String> {
         if card_id.is_empty() {
             return Vec::new();
@@ -277,7 +277,7 @@ impl FixtureCardsDb {
         Vec::new()
     }
 
-    /// TS `poolMatchesGroup`。
+    /// 池里每个 id（任一查找键，或去掉系列前缀后）都在分组里；池或分组为空时不算。
     fn pool_matches_group(ids: &[&str], group: &std::collections::HashSet<String>) -> bool {
         if ids.is_empty() || group.is_empty() {
             return false;
@@ -417,7 +417,7 @@ pub fn read_snapshot(
 }
 
 /// Prepare ordinary disk cache files; loading and assertions remain with the test.
-/// The meta records the body's SHA-256: only then is `build` the facts version .
+/// The meta records the body's SHA-256: only then is `build` the facts version.
 pub fn prepare_cards_cache(
     dir: &Path,
     locale: &str,
@@ -454,7 +454,7 @@ fn i64_field(v: &serde_json::Value, key: &str) -> Option<i64> {
     v.get(key).and_then(serde_json::Value::as_i64)
 }
 
-/// HSJSON 卡面 JSON → [`CardData`]（字段名与 `archive/electron-ts:src/main/cards.ts` 的 `CardData` 一致）。
+/// HSJSON 卡面 JSON → [`CardData`]。
 fn card_from_json(v: &serde_json::Value) -> CardData {
     CardData {
         id: str_field(v, "id").unwrap_or_default(),
@@ -694,8 +694,8 @@ impl CardsDb for FixtureCardsDb {
             if !fixture_format_allows(format, c.set.as_deref(), |s| self.is_standard_set(s)) {
                 continue;
             }
-            // 同名多版本：TS 用 SECRET_TRIGGERS 决定保留哪版（`curKnown && !prevKnown`
-            // 才换）。未注入规则表时两边都 false，退化成「保留先到的一张」。
+            // 同名多版本：按奥秘触发表决定保留哪版（新的一张在表里、已留的不在表里才换）。
+            // 未注入规则表时两边都 false，退化成「保留先到的一张」。
             match by_name.get(&c.name) {
                 None => {
                     by_name.insert(c.name.clone(), c.clone());
@@ -716,8 +716,6 @@ impl CardsDb for FixtureCardsDb {
         out
     }
 
-    /// TS `collectiblePool(filter, format, klass?)`。
-    ///
     /// 口径与 `hm_data::cards::db::CardsDb::collectible_pool_filtered` 同：
     /// 可收藏、系列可生成且格式合法（[`fixture_format_allows`]）、`card_matches_gen_pool` 命中；
     /// 普通生成（没有 `ids`）再排除 [`GENERATION_RESTRICTED_MECHANICS`]（泰坦 / 古神 / 奇闻
@@ -758,7 +756,7 @@ impl CardsDb for FixtureCardsDb {
         if self.dark_gifts.is_empty() || ids.is_empty() {
             return false;
         }
-        // TS `darkGiftPoolHit`：命中数 ≥ min(3, ids.length)
+        // 命中数 ≥ min(3, ids.len())
         let hits = ids.iter().filter(|id| self.is_dark_gift(id)).count();
         hits >= 3.min(ids.len())
     }
@@ -785,9 +783,8 @@ impl CardsDb for FixtureCardsDb {
         !set.is_empty() && STANDARD_SETS.contains(&set)
     }
 
-    /// TS `bgMinionsByTier`：只取 `bgPool` 为真且 `techLevel` 有值的随从，按等级分组，
-    /// 组内 `cost → 卡名`。卡名序走 [`compare_card_name`]（ICU4X zh 拼音），
-    /// 与 TS 的 `Intl.Collator(['zh-Hans-CN','zh'])` 逐条一致。
+    /// 只取 `bgPool` 为真且 `techLevel` 有值的随从，按等级分组，
+    /// 组内 `cost → 卡名`。卡名序走 [`compare_card_name`]（ICU4X zh 拼音），与金标里的顺序逐条一致。
     fn bg_minions_by_tier(&self) -> BgMinionPool {
         if let Some(cached) = self.bg_pool.get() {
             return Arc::clone(cached);

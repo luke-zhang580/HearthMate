@@ -95,7 +95,7 @@ pub fn main() -> i32 {
         }
     };
 
-    // 协议 §3：所有矩形必须是物理像素
+    // 侧车协议 §3：所有矩形必须是物理像素
     window::init_dpi_awareness();
 
     let table = match args.offsets_path.as_deref() {

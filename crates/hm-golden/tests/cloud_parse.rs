@@ -1,7 +1,7 @@
 //! 云统计解析金标对拍。
 //!
-//! 读 `fixtures/golden/cloud/<endpoint>/{input.json,parsed.json}`——初版由归档前的 TS 导出器产出，
-//! 输入是写死的确定性载荷，期望是 `archive/electron-ts:src/main/cloudParse.ts` 的**真实产物**。
+//! 读 `fixtures/golden/cloud/<endpoint>/{input.json,parsed.json}`：
+//! 输入是写死的确定性载荷，期望是录金标时解析器的**真实产物**。
 //!
 //! 对拍口径（规格 §2.3）：canonical JSON 逐字段相等，`1` 与 `1.0` 视为相等，
 //! 浮点允许 `abs < 1e-9` 的末位差（由 [`hm_golden::json_eq_canonical`] 实现）。
@@ -68,7 +68,7 @@ fn is_empty_json(v: &Value) -> bool {
     }
 }
 
-/// `Map<String, T>` → JSON 对象（TS 侧 `mapToObject` 的等价物）。
+/// `Map<String, T>` → JSON 对象。
 fn map_to_value<T: serde::Serialize>(map: &indexmap::IndexMap<String, T>) -> Value {
     serde_json::to_value(map).expect("序列化 Map 失败")
 }

@@ -1,7 +1,5 @@
-//! 计数器纯函数金标对拍（`fixtures/golden/counters/vectors.json`）。
-//!
-//! 覆盖 `hs/specialCounters.ts` 的默认模式表与设置清洗，以及与对局状态无关的算术
-//! （克苏恩件数 / 泰坦技能 / 战棋池份数）。
+//! 计数器纯函数的金标（`fixtures/golden/counters/vectors.json`）：默认模式表与设置清洗，以及与对局状态
+//! 无关的算术（克苏恩件数 / 泰坦技能 / 战棋池份数）。
 //!
 //! 计数器 **id 表**不比冻结向量：`hm_core::counters` 的用例锁 Rust 侧三处登记互相一致；
 //! 三态可见性只在渲染层，不对拍。
@@ -27,7 +25,7 @@ fn default_counter_modes_match() {
 fn sanitize_counter_modes_matches() {
     let doc = read_golden("counters/vectors.json");
     // 导出器的入参：undefined / null / {} / 合法覆盖 / 非法值 / 非对象。
-    // TS 的 undefined 与 null 在 canonical JSON 里都写成 null，两行入参相同、结果也相同。
+    // undefined 与 null 在 canonical JSON 里都写成 null，两行入参相同、结果也相同。
     let inputs = [
         Value::Null,
         Value::Null,

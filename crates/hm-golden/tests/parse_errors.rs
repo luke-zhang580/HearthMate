@@ -7,7 +7,7 @@
 
 use hm_core::log::power::PowerLogParser;
 
-/// 故意写坏的夹具（TS 时代「坏行不抛异常、不打断后续行」用例）：不参与「计数为 0」，
+/// 故意写坏的夹具（「坏行不抛异常、不打断后续行」用例）：不参与「计数为 0」，
 /// 改为断言计数恰好等于其中的结构前缀坏行数，同时充当计数器的正向对照。
 /// 7 行：无 value 的 TAG_CHANGE / tag=，坏 SHOW_ENTITY / FULL_ENTITY / TRANSFORMING_ENTITY /
 /// HIDE_ENTITY，缺字段的 BLOCK_START（「not a log line at all」没有已知前缀，不计）。
@@ -57,7 +57,7 @@ fn golden_power_inputs_have_no_malformed_lines() {
         .filter(|p| hm_golden::case_file_exists(p, "input.log"))
         .collect();
     dirs.sort();
-    // B3-18 退役 91 个合成战棋 case 后 336 个；扫描面塌了要红
+    // 退役 91 个合成战棋 case 后是 336 个；扫描面塌了要红
     assert!(dirs.len() > 300, "金标 case 数不对：{}", dirs.len());
     // 总数下限挡不住单份缺席——真实日志（`meta.source` 以 real 开头，含压缩存放的
     // real-bg-139963 整局）一份都不许漏扫

@@ -1,4 +1,4 @@
-//! 炉石窗口跟踪（协议 §3 的 `hsWindow`）。
+//! 炉石窗口跟踪（侧车协议 §3 的 `hsWindow`）。
 //!
 //! 判定与取值全部走下面这几个纯函数，Win32 部分只负责把 `GetWindowRect` / `GetClientRect` /
 //! `GetMonitorInfoW` / `DwmGetWindowAttribute` 的原始结果喂进来——这样 mode 判定、矩形换算与
@@ -6,7 +6,7 @@
 
 use crate::protocol::{HsWindow, MonitorRect, Rect, WindowMode};
 
-/// 外部消费方对 `hsWindow` 的范围校验口径（协议 §4）；侧车先自查一遍，不把垃圾矩形发出去。
+/// 外部消费方对 `hsWindow` 的范围校验口径（侧车协议 §4）；侧车先自查一遍，不把垃圾矩形发出去。
 pub const COORD_LIMIT: i32 = 32768;
 pub const SIZE_LIMIT: i32 = 16384;
 pub const DPI_MIN: u32 = 48;
@@ -31,7 +31,7 @@ pub struct WindowFacts {
     pub monitor: Rect,
 }
 
-/// 协议 §3 的 mode 判定：
+/// 侧车协议 §3 的 mode 判定：
 /// - 有标题栏 → windowed；
 /// - 无标题栏且客户区铺满显示器：Shell 报告 D3D 独占全屏（且炉石在前台）→ fullscreen，否则 borderless；
 /// - 被 DWM 遮蔽（另一个虚拟桌面 / 挂起 / Shell 隐藏）→ unknown：此刻看不见，判不出；
@@ -144,10 +144,10 @@ pub fn build_window(
     }
 }
 
-/// hsWindow 采样间隔（协议 §3）。
+/// hsWindow 采样间隔（侧车协议 §3）。
 pub const SAMPLE_INTERVAL_MS: u64 = 150;
 
-/// 窗口跟踪器：按协议 §3 的节奏采样并做变化检测。
+/// 窗口跟踪器：按侧车协议 §3 的节奏采样并做变化检测。
 ///
 /// 侧车进程走 [`crate::sched::Scheduler`]（它还要和完整帧的节奏合并）；
 /// **hm-app 的进程内跟窗线程**用这个更小的面：`poll` 只在
@@ -164,7 +164,7 @@ impl WindowTracker {
         Self::default()
     }
 
-    /// 采一次；有变化返回新快照，无变化返回 `None`。`ts` 是 Unix 毫秒（协议 §3）。
+    /// 采一次；有变化返回新快照，无变化返回 `None`。`ts` 是 Unix 毫秒（侧车协议 §3）。
     pub fn poll(&mut self, pid: u32, ts: u64) -> Option<HsWindow> {
         self.accept(sample(pid, ts))
     }
@@ -211,7 +211,7 @@ mod imp {
         WS_EX_TOOLWINDOW,
     };
 
-    /// 侧车进程一启动就声明 per-monitor v2，之后所有矩形都是物理像素（协议 §3）。
+    /// 侧车进程一启动就声明 per-monitor v2，之后所有矩形都是物理像素（侧车协议 §3）。
     pub fn init_dpi_awareness() {
         // SAFETY: 参数是系统定义的伪句柄常量，无指针入参；失败（已设过 / 清单里已声明）
         // 只返回 FALSE，不影响进程状态，这里不关心结果。

@@ -1,7 +1,7 @@
 //! stdout 协议（v2）。
 //!
-//! 硬约束：v1 字段的**名称、类型、语义、出现条件**与 `sidecar/HmReader.cs` 逐字一致，按 v1 写的
-//! 外部消费方（如旧版宿主 `archive/electron-ts:src/main/memoryReader.ts`）不改一行也必须能解析。
+//! 硬约束：v1 字段（C# 版侧车 0.5.4 的输出）的**名称、类型、语义、出现条件**一律不变，按 v1 写的
+//! 外部消费方不改一行也必须能解析。
 //! 新增的只有握手行的 `impl` / `offsetsSource`，与帧里可选的 `bgDuosRating`、`netMiss`、`hoverMiss`、
 //! `assemble` / `assembleMiss`、`hsWindow`，老解析器会直接忽略。
 //! 序列化用 serde 的结构体字段序 = v1 的拼接顺序，因此输出与 v1 在字节层面同形。
@@ -10,7 +10,7 @@ use serde::Serialize;
 
 /// 侧车实现版本。v1（C#）停在 0.5.4；Rust 版重开 1.0.0，协议本身仍向后兼容。
 pub const SIDECAR_VERSION: &str = "1.0.0";
-/// 实现标识（协议 §2 新增字段）。
+/// 实现标识（侧车协议 §2 新增字段）。
 pub const IMPL: &str = "rust";
 /// mono 模块名，同时是 v1 `module` 字段的取值来源。
 pub const MONO_DLL: &str = "mono-2.0-bdwgc.dll";
@@ -160,7 +160,7 @@ pub struct AssembleHover {
     pub half: u8,
 }
 
-/// 物理像素、屏幕坐标的矩形（协议 §3）。
+/// 物理像素、屏幕坐标的矩形（侧车协议 §3）。
 #[derive(Serialize, Clone, Copy, PartialEq, Eq, Debug, Default)]
 pub struct Rect {
     pub x: i32,
@@ -206,7 +206,7 @@ pub enum WindowMode {
     Unknown,
 }
 
-/// 炉石窗口快照（协议 §3）。`present=false` 时其余字段全省。
+/// 炉石窗口快照（侧车协议 §3）。`present=false` 时其余字段全省。
 #[derive(Serialize, Clone, PartialEq, Eq, Debug, Default)]
 pub struct HsWindow {
     pub present: bool,
@@ -248,7 +248,7 @@ impl HsWindow {
         }
     }
 
-    /// 变化检测（协议 §3）：只看 present/frame/client/foreground/minimized/mode，
+    /// 变化检测（侧车协议 §3）：只看 present/frame/client/foreground/minimized/mode，
     /// `ts` 每次都变、`hwnd`/`dpi` 只随上述几项一起变，都不参与比较。
     pub fn changed_from(&self, prev: Option<&HsWindow>) -> bool {
         let Some(p) = prev else { return true };
@@ -393,7 +393,7 @@ mod tests {
             .has_critical
     }
 
-    /// 协议向量全部抄自 archive/electron-ts:src/main/test/memoryReader.test.ts，确保输出能被按 v1 写的外部解析器吃下。
+    /// 协议向量照 v1 解析器认的形状写死，确保输出能被按 v1 写的外部解析器吃下。
     #[test]
     fn hello_line_matches_v1_shape() {
         let line = hello_line("unity2019-22/v2", "embedded".to_string());

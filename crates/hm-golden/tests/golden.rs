@@ -1,6 +1,6 @@
 //! 金标对拍测试：目录布局与每个 case 的文件齐全。
 //!
-//! `fixtures/golden/` 初版由已归档的 TS 导出器产出，现为 Rust 回归快照（ROADMAP R7）。
+//! `fixtures/golden/` 是 Rust 回归快照（ROADMAP R7）。
 //! 目录缺失一律**失败**（见 [`hm_golden::require_golden`]），不再 `return` 成通过。
 
 use std::path::Path;
