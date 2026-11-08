@@ -525,7 +525,6 @@ roundtrip_default!(
     OverlayPixelPos,
     OverlayRatioPos,
     OverlaySize,
-    OwnHandCardVM,
     PendingMatchWritesVM,
     PossibleCardVM,
     RankDetail,
@@ -985,11 +984,9 @@ fn literal_enums_roundtrip_every_value() {
         ],
         &["impact-pos", "impact-neg", "impact-mid"],
     );
-    // WASM 批 4（w4-host-opppanel，O-02）：对手手牌来源 / 入手回合、墓地机制池、场面关键词、副标题 chip
+    // 对手手牌来源 / 入手回合、墓地机制池、副标题 chip
     {
-        use hm_core::opp_panel::{
-            BoardKeywordMark, GravePoolKey, OppHandSource, OppHandTurnKind, OppSubChipKind,
-        };
+        use hm_core::opp_panel::{GravePoolKey, OppHandSource, OppHandTurnKind, OppSubChipKind};
         check(
             &[
                 OppHandSource::Start,
@@ -1013,36 +1010,6 @@ fn literal_enums_roundtrip_every_value() {
         );
         check(
             &[
-                BoardKeywordMark::Taunt,
-                BoardKeywordMark::Shield,
-                BoardKeywordMark::Poison,
-                BoardKeywordMark::Reborn,
-                BoardKeywordMark::Windfury,
-                BoardKeywordMark::Stealth,
-                BoardKeywordMark::Frozen,
-                BoardKeywordMark::Dormant,
-                BoardKeywordMark::Lifesteal,
-                BoardKeywordMark::Silence,
-                BoardKeywordMark::Immune,
-                BoardKeywordMark::CantAttack,
-            ],
-            &[
-                "taunt",
-                "shield",
-                "poison",
-                "reborn",
-                "windfury",
-                "stealth",
-                "frozen",
-                "dormant",
-                "lifesteal",
-                "silence",
-                "immune",
-                "cantAttack",
-            ],
-        );
-        check(
-            &[
                 OppSubChipKind::Klass,
                 OppSubChipKind::Name,
                 OppSubChipKind::Archetype,
@@ -1051,9 +1018,9 @@ fn literal_enums_roundtrip_every_value() {
             &["klass", "name", "archetype", "history"],
         );
     }
-    // WASM 批 4（w4-host-deckpanel，O-01）：胜率来源注记 / 我方手牌来源档 / 费用变化档
+    // 胜率来源注记
     {
-        use hm_core::deck_panel::{HandCostDelta, MetaNoteKind, OwnHandSourceKind};
+        use hm_core::deck_panel::MetaNoteKind;
         check(
             &[
                 MetaNoteKind::Sample,
@@ -1062,16 +1029,6 @@ fn literal_enums_roundtrip_every_value() {
             ],
             &["sample", "cloud", "cloudUnsliced"],
         );
-        check(
-            &[
-                OwnHandSourceKind::Drawn,
-                OwnHandSourceKind::Gained,
-                OwnHandSourceKind::Created,
-                OwnHandSourceKind::Stolen,
-            ],
-            &["drawn", "gained", "created", "stolen"],
-        );
-        check(&[HandCostDelta::Down, HandCostDelta::Up], &["down", "up"]);
     }
     // WASM 批 5（w5-host-bg，O-05）：战棋面板的置顶类 / 命令动作 / 头部胶囊 / 名次色档 / 上次战斗的列
     {

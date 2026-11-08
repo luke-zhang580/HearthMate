@@ -1,21 +1,16 @@
 //! 构筑对局：我方卡组、对手、对局态、奥秘 / 墓地 / 场面 / 持续效果与发现。
 
-use hm_contract::deck_panel::{
-    CardMetaVM, DrawOddsVM, DrawWithinVM, HandCostDelta, MetaNoteKind, MetaNotesVM,
-    OwnHandSourceKind,
-};
+use hm_contract::deck_panel::{CardMetaVM, DrawOddsVM, DrawWithinVM, MetaNoteKind, MetaNotesVM};
 use hm_contract::match_views::WrTone;
-use hm_contract::opp_panel::{
-    BoardKeywordMark, GravePoolKey, OppHandSource, OppHandTurnKind, OppHandTurnLabelVM,
-};
+use hm_contract::opp_panel::{GravePoolKey, OppHandSource, OppHandTurnKind, OppHandTurnLabelVM};
 use hm_contract::types::{
     ArenaPackageHintVM, AssembleComponentVM, BoardMinionVM, BoardVM, CardBuffVM, CardLiteVM,
     CardVM, CloudArchetypeStat, CoinPlay, CreatedCardVM, DeckKnownCardVM, DeckKnownSource,
     DeckPosition, DeckPositionNamed, DeckRecord, DeckRunes, DeckSource, DeckVM, DiscoverCardVM,
     DiscoverVM, EffectKind, EffectVM, EffectsVM, GameVM, GraveCardVM, GraveKind, GravePoolBadgeVM,
     GravePoolCardVM, GravePoolsVM, GraveVM, OppArchetypeVM, OppCardVM, OppGuessCardVM,
-    OppHandCardVM, OppHandOrigin, OppHistoryVM, OppSummonedVM, OppVM, OwnHandCardVM,
-    PossibleCardVM, SecretCardVM, SecretVM, SideboardGroupVM, TrackedMechanic, UnsupportedMode,
+    OppHandCardVM, OppHandOrigin, OppHistoryVM, OppSummonedVM, OppVM, PossibleCardVM, SecretCardVM,
+    SecretVM, SideboardGroupVM, TrackedMechanic, UnsupportedMode,
 };
 
 use super::ui_text;
@@ -80,26 +75,6 @@ pub(super) fn deck() -> DeckVM {
             }],
         }],
         mulligan_hand: Some(vec![card_lite()]),
-        hand: Some(vec![OwnHandCardVM {
-            entity_id: Some(90),
-            assemble: Some(assemble()),
-            card_id: "CS2_029".into(),
-            name: "火球术".into(),
-            cost: 2,
-            pos: Some(3),
-            turn: Some(2),
-            base_cost: Some(4),
-            gained: Some(true),
-            creator_card_id: Some("EX1_050".into()),
-            creator_name: Some("兽群呼唤".into()),
-            turns_in_hand: Some(1),
-            forged: Some(true),
-            stolen: Some(true),
-            source_kind: OwnHandSourceKind::Stolen,
-            cost_delta: Some(HandCostDelta::Down),
-            turn_label: Some(ui_text("status.health.errors")),
-            keywords: Some(vec![ui_text("overlay.oppHandAged")]),
-        }]),
         runes: Some(DeckRunes {
             blood: 1,
             frost: 2,
@@ -499,14 +474,6 @@ pub(super) fn board() -> BoardVM {
             cant_attack: Some(false),
             titan_used: Some(2),
             titan_max: Some(4),
-            marks: Some(vec![
-                BoardKeywordMark::Taunt,
-                BoardKeywordMark::Poison,
-                BoardKeywordMark::Windfury,
-                BoardKeywordMark::Frozen,
-                BoardKeywordMark::Lifesteal,
-                BoardKeywordMark::Immune,
-            ]),
             atk_hp: Some("3/4".into()),
             keywords: Some(vec![ui_text("overlay.oppHandAged")]),
         }],
@@ -534,7 +501,6 @@ pub(super) fn board() -> BoardVM {
                 cant_attack: None,
                 titan_used: None,
                 titan_max: None,
-                marks: None,
                 atk_hp: None,
                 keywords: None,
             },
@@ -561,14 +527,6 @@ pub(super) fn board() -> BoardVM {
                 cant_attack: Some(true),
                 titan_used: Some(0),
                 titan_max: Some(3),
-                marks: Some(vec![
-                    BoardKeywordMark::Shield,
-                    BoardKeywordMark::Reborn,
-                    BoardKeywordMark::Stealth,
-                    BoardKeywordMark::Dormant,
-                    BoardKeywordMark::Silence,
-                    BoardKeywordMark::CantAttack,
-                ]),
                 atk_hp: Some("1/1".into()),
                 keywords: Some(vec![ui_text("overlay.oppHandAged")]),
             },

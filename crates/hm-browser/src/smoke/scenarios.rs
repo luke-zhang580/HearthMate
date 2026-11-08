@@ -532,8 +532,8 @@ fn build_deck_lib(now: i64) -> J {
 // `inGame`、第 11 回合）、第 52 帧刚结束（`result = WON`）。
 //
 // 语言混搭（有意保留，不是漏改）：冒烟用例按 en-US 起页（[`super::checks`] 的 `OvlCase` 恒为 `en-US`），
-// [`overlay_scenario`] 只改 `lang` / `settings.lang` 与词典；夹具是中文客户端录的，卡名（`deck.cards[].name`、
-// `deck.hand[].name` 及宿主据此算好的 `deckPanel` 等 VM）仍是中文，`cardsDb.locale` 仍为 `zhCN`。这只影响卡名的渲染宽度（CJK 字形比英文宽、
+// [`overlay_scenario`] 只改 `lang` / `settings.lang` 与词典；夹具是中文客户端录的，卡名（`deck.cards[].name`
+// 及宿主据此算好的 `deckPanel` 等 VM）仍是中文，`cardsDb.locale` 仍为 `zhCN`。这只影响卡名的渲染宽度（CJK 字形比英文宽、
 // 长名更容易被省略号截断），界面文案、布局口径都是英文的；几何互避判据按实测矩形，不依赖卡名语言。对手手牌是
 // 未知牌（只有回合 / 来源，没有卡名），不受影响。
 

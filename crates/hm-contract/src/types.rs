@@ -123,61 +123,6 @@ contract! {
     }
 }
 
-contract! {
-    /// 我方当前手牌一张（`DeckVM.hand` 的元素）。
-    ///
-    /// 悬浮层「手牌」区与手牌 → 记牌器高亮的行都用它；对局中且手牌非空时逐帧产出。
-    pub struct OwnHandCardVM {
-        /// Exact live entity; absent for aggregate rows.
-        #[serde(default, skip_serializing_if = "Option::is_none")]
-        pub entity_id: Option<i64>,
-        /// Actual assembled text, or the offered half only; never a predicted combination.
-        #[serde(default, skip_serializing_if = "Option::is_none")]
-        pub assemble: Option<AssembleComponentVM>,
-        pub card_id: String,
-        pub name: String,
-        /// 当前费用（手牌 COST 标签优先）
-        pub cost: i64,
-        #[serde(skip_serializing_if = "Option::is_none")]
-        pub pos: Option<i64>,
-        /// 入手回合（TURN 标签；调度期入手为 0）
-        #[serde(skip_serializing_if = "Option::is_none")]
-        pub turn: Option<i64>,
-        /// 卡库基础费用；仅在与当前费用不同时给出（减费/加费提示）
-        #[serde(skip_serializing_if = "Option::is_none")]
-        pub base_cost: Option<i64>,
-        /// 非本人牌库正常抽到：发现 / 偷取 / 复制 / 生成 / 卡组码外
-        #[serde(skip_serializing_if = "Option::is_none")]
-        pub gained: Option<bool>,
-        /// 生成该牌的创建者（CREATOR / CREATOR_DBID）
-        #[serde(skip_serializing_if = "Option::is_none")]
-        pub creator_card_id: Option<String>,
-        #[serde(skip_serializing_if = "Option::is_none")]
-        pub creator_name: Option<String>,
-        /// 已在手中的**游戏回合**数（双方各走一次 = 1 回合；不是 TURN 半回合）
-        #[serde(skip_serializing_if = "Option::is_none")]
-        pub turns_in_hand: Option<i64>,
-        /// 锻造完成
-        #[serde(skip_serializing_if = "Option::is_none")]
-        pub forged: Option<bool>,
-        /// 从对手手上偷来
-        #[serde(skip_serializing_if = "Option::is_none")]
-        pub stolen: Option<bool>,
-        /// 来源档（WASM 批 4 O-01）：标记位图标与键值表「来源」行。宿主在帧装配时（`attach_deck_panel`）写入；
-        /// tracker 原始 `deck_vm()` 里的值不对外。
-        pub source_kind: crate::deck_panel::OwnHandSourceKind,
-        /// 费用变化档（WASM 批 4 O-01）：有变化时右端写「现费←原费」；无变化时缺省
-        #[serde(skip_serializing_if = "Option::is_none")]
-        pub cost_delta: Option<crate::deck_panel::HandCostDelta>,
-        /// 入手回合文案（WASM 批 4 O-01）：调度期入手为 `overlay.oppHandStart`，否则 `overlay.turn`（游戏回合）；无 `turn` 时缺省
-        #[serde(skip_serializing_if = "Option::is_none")]
-        pub turn_label: Option<UiText>,
-        /// Current keyword/state labels, after explicit entity overrides.
-        #[serde(default, skip_serializing_if = "Option::is_none")]
-        pub keywords: Option<Vec<UiText>>,
-    }
-}
-
 /// `DeckVM.source`：卡组从哪来。
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Default, Serialize, Deserialize)]
 pub enum DeckSource {
@@ -234,10 +179,6 @@ contract! {
         /// 调度期我方当前手牌（inGame 且 turn≤1），换牌后实时更新
         #[serde(skip_serializing_if = "Option::is_none")]
         pub mulligan_hand: Option<Vec<CardLiteVM>>,
-        /// 我方当前手牌（inGame 且手牌非空时给出；按 pos → cost → 卡名排序）。
-        /// 悬浮层「手牌」区与高亮目标用它
-        #[serde(skip_serializing_if = "Option::is_none")]
-        pub hand: Option<Vec<OwnHandCardVM>>,
         /// 死亡骑士符文槽：卡组内各卡 runeCost 的分量最大值（备牌区一并计入；
         /// 合法卡组三系总和 ≤3）。非 DK / 无符文卡时缺省。
         #[serde(skip_serializing_if = "Option::is_none")]
@@ -812,13 +753,10 @@ contract! {
         /// 技能总数：只有古神写 4，缺省按泰坦的 3 显示（F1-01）
         #[serde(default, skip_serializing_if = "Option::is_none")]
         pub titan_max: Option<i64>,
-        /// 行右侧的关键词短标（嘲讽 / 圣盾 / 剧毒 … 固定顺序）；有才写（WASM 批 4 O-02）
-        #[serde(default, skip_serializing_if = "Option::is_none")]
-        pub marks: Option<Vec<crate::opp_panel::BoardKeywordMark>>,
         /// 身材「攻/血」，缺的一项留空（`/4`、`5/`）；两项都没有时缺省
         #[serde(default, skip_serializing_if = "Option::is_none")]
         pub atk_hp: Option<String>,
-        /// Complete current keyword/state labels; supersedes the compact `marks` when present.
+        /// 当前关键词 / 状态标签（实体标签覆盖之后的完整列表）
         #[serde(default, skip_serializing_if = "Option::is_none")]
         pub keywords: Option<Vec<UiText>>,
     }

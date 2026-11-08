@@ -1,8 +1,8 @@
-//! `DeckVM.hand`（我方手牌逐张）的单点断言。
+//! 手牌状态账本的单点断言：入手回合 / 创建者 / 「获得」/ 减费（COST 标签）/ 滞留回合（游戏回合口径）/
+//! 双向偷牌，以及对手手牌行上的同一口径。
 //!
-//! 金标 `vm.json` 是终局快照，绝大多数 case 的 `inGame` 已经是 `false`，手牌形状
-//! 在那里只有零星覆盖；这里把语义逐条钉死：抽牌 / 生成（CREATOR）/ 减费（COST 标签）/
-//! 滞留回合（游戏回合口径，两侧同单位）/ 双向偷牌 / 离手后移除 / 终局为空。
+//! 金标 `vm.json` 是终局快照，绝大多数 case 的 `inGame` 已经是 `false`，这些账在那里只有零星覆盖；
+//! 这里逐事件喂，直接读 `Tracker::cs` 与 `opp_vm()`。
 //!
 //! 夹具风格同 `tests/dynamic_related.rs`：最小卡库 + 真卡组码导入 + 逐事件喂。
 
@@ -12,8 +12,7 @@ use hm_core::events::PowerEvent;
 use hm_core::log::power::PowerLogParser;
 use hm_core::test_support::scenario::{dealt, header, lines};
 use hm_core::test_support::MapCardsDb;
-use hm_core::tracker::Tracker;
-use hm_core::types::OwnHandCardVM;
+use hm_core::tracker::{hand_age_rounds, Tracker};
 
 /* ───────────────────────────── 夹具 ───────────────────────────── */
 
@@ -128,16 +127,18 @@ fn tag(entity_id: i64, card_id: &str, tag: &str, value: i64) -> PowerEvent {
     }
 }
 
-fn hand(t: &Tracker) -> Vec<OwnHandCardVM> {
-    t.deck_vm()
-        .expect("对局中应当有 deckVM")
-        .hand
-        .unwrap_or_default()
+/// 我方手牌实体 `id` 的滞留时长（游戏回合），与宿主投影同一个换算。
+fn age(t: &Tracker, id: i64) -> i64 {
+    hand_age_rounds(
+        t.cs.game.turn,
+        t.cs.my_hand_enter_turn.get(&id).map(|e| e.turn),
+        t.cs.turns_in_hand.get(&id).copied(),
+    )
 }
 
 /* ───────────────────────────── 断言 ───────────────────────────── */
 
-/// 从自己牌库抽到的牌：不打「获得」标，`turn` 记入手回合。
+/// 从自己牌库抽到的牌：不记「获得」、没有创建者，入手回合照记。
 #[test]
 fn drawn_card_is_not_marked_gained() {
     let mut t = tracker();
@@ -145,18 +146,21 @@ fn drawn_card_is_not_marked_gained() {
     let mut p = start(&mut t, 2, "11:A1:1:DECK");
     log(&mut p, &mut t, "@11 z=HAND");
 
-    let list = hand(&t);
-    assert_eq!(list.len(), 1);
-    assert_eq!(list[0].card_id, "A1");
-    assert_eq!(list[0].name, "卡组甲");
-    assert_eq!(list[0].cost, 3, "没有 COST 标签时用卡库费用");
-    assert_eq!(list[0].base_cost, None, "费用没变就不给 baseCost");
-    assert_eq!(list[0].gained, None, "自己牌库抽到的不是「获得」");
-    assert_eq!(list[0].turn, Some(2), "入手回合");
-    assert_eq!(list[0].turns_in_hand, None, "当回合入手，在手 0 回合");
+    assert_eq!(t.cs.my_hand.get(&11).map(String::as_str), Some("A1"));
+    assert!(
+        !t.cs.my_hand_gained.contains_key(&11),
+        "自己牌库抽到的不是「获得」"
+    );
+    assert!(!t.cs.my_hand_creator.contains_key(&11));
+    assert_eq!(
+        t.cs.my_hand_enter_turn.get(&11).map(|e| e.turn),
+        Some(2),
+        "入手回合"
+    );
+    assert_eq!(age(&t, 11), 0, "当回合入手，在手 0 回合");
 }
 
-/// 生成 / 发现进手：`gained` + 创建者（id 与卡名都要落地）。
+/// 生成 / 发现进手：记「获得」与创建者。
 #[test]
 fn generated_card_records_creator_and_gained() {
     let mut t = tracker();
@@ -164,15 +168,15 @@ fn generated_card_records_creator_and_gained() {
     let mut p = start(&mut t, 3, "20:MAKER:1:PLAY");
     create_with_maker(&mut p, &mut t, 21, "GEN");
 
-    let list = hand(&t);
-    assert_eq!(list.len(), 1);
-    assert_eq!(list[0].card_id, "GEN");
-    assert_eq!(list[0].gained, Some(true), "非牌库起始牌");
-    assert_eq!(list[0].creator_card_id.as_deref(), Some("MAKER"));
-    assert_eq!(list[0].creator_name.as_deref(), Some("创造者"));
+    assert_eq!(t.cs.my_hand.get(&21).map(String::as_str), Some("GEN"));
+    assert!(t.cs.my_hand_gained.contains_key(&21), "非牌库起始牌");
+    assert_eq!(
+        t.cs.my_hand_creator.get(&21).map(String::as_str),
+        Some("MAKER")
+    );
 }
 
-/// 减费：手牌 COST 标签优先，`baseCost` 给出卡库原价供渲染层显示 `cost←baseCost`。
+/// 减费：手牌 COST 标签记成实体的现价；标签被撤销（value < 0）后这一条跟着清掉，回到卡库费用。
 #[test]
 fn cost_tag_wins_and_exposes_base_cost() {
     let mut t = tracker();
@@ -180,20 +184,13 @@ fn cost_tag_wins_and_exposes_base_cost() {
     let mut p = start(&mut t, 4, "31:A2:1:DECK");
     log(&mut p, &mut t, "@31 z=HAND");
     t.feed_power_events(&[tag(31, "A2", "COST", 2)], false, true);
+    assert_eq!(t.cs.entity_cost.get(&31), Some(&2), "COST 标签覆盖卡库费用");
 
-    let list = hand(&t);
-    assert_eq!(list.len(), 1);
-    assert_eq!(list[0].cost, 2, "COST 标签覆盖卡库费用");
-    assert_eq!(list[0].base_cost, Some(5), "原价 5 → 现价 2");
-
-    // 标签被撤销（value < 0）后回到卡库费用，baseCost 随即消失
     t.feed_power_events(&[tag(31, "A2", "COST", -1)], false, true);
-    let list = hand(&t);
-    assert_eq!(list[0].cost, 5);
-    assert_eq!(list[0].base_cost, None);
+    assert_eq!(t.cs.entity_cost.get(&31), None);
 }
 
-/// `turnsInHand` 的单位是**游戏回合**（双方各走一次 = 1 回合），不是 TURN 半回合。
+/// 滞留时长的单位是**游戏回合**（双方各走一次 = 1 回合），不是 TURN 半回合。
 ///
 /// 口径与真实夹具 `real-arena-underground-2026-09-10` 对齐：TURN 1 入手、终局 TURN 12
 /// → 5 个游戏回合（`ceil(12/2) − ceil(1/2)`），不是 11。
@@ -206,26 +203,21 @@ fn turns_in_hand_counts_game_rounds_not_half_turns() {
 
     // 同一个游戏回合内的后半（对手那半回合）不算一回合
     turn_to(&mut t, 2);
-    assert_eq!(
-        hand(&t)[0].turns_in_hand,
-        None,
-        "TURN 2 仍是第 1 个游戏回合"
-    );
+    assert_eq!(age(&t, 11), 0, "TURN 2 仍是第 1 个游戏回合");
 
     turn_to(&mut t, 3);
-    assert_eq!(hand(&t)[0].turns_in_hand, Some(1));
+    assert_eq!(age(&t, 11), 1);
     turn_to(&mut t, 4);
-    assert_eq!(hand(&t)[0].turns_in_hand, Some(1));
+    assert_eq!(age(&t, 11), 1);
     turn_to(&mut t, 12);
-    assert_eq!(hand(&t)[0].turns_in_hand, Some(5), "不是 11");
+    assert_eq!(age(&t, 11), 5, "不是 11");
 }
 
-/// F6（REVIEW §2.1）：调度期入手的牌同样按入手 TURN 算滞留。
+/// 调度期入手的牌同样按入手 TURN 算滞留。
 ///
 /// 真实日志（`real-arena-underground-2026-09-10/input.log:359` 的 `TURN=1` 早于 `:367` 起的起手发牌）
-/// 里调度期入手 TURN 恒为 1；旧实现对 `from_mulligan` 的牌丢弃入手 TURN、退到
-/// `NUM_TURNS_IN_HAND`（零点在 2，进手当回合即记 2），终局 TURN 12 时高报成 7 而不是 5。
-/// 调度期入手的 `turn` 仍记 0（Firestone 的「M」标），只有滞留时长改走精确口径。
+/// 里调度期入手 TURN 恒为 1；入手 TURN 不能因为是调度期就丢掉、退到 `NUM_TURNS_IN_HAND`
+/// （零点在 2，进手当回合即记 2），否则终局 TURN 12 时高报成 7 而不是 5。
 #[test]
 fn mulligan_cards_count_turns_in_hand_from_the_enter_turn() {
     let mut t = tracker();
@@ -239,17 +231,17 @@ fn mulligan_cards_count_turns_in_hand_from_the_enter_turn() {
     // 标签按真实日志的零点：(12 − 1) + 2 = 13
     t.feed_power_events(&[tag(11, "A1", "NUM_TURNS_IN_HAND", 13)], false, true);
 
-    let list = hand(&t);
-    assert_eq!(list.len(), 1);
-    assert_eq!(list[0].turn, Some(0), "调度期入手仍标 0（M）");
+    let entered = t.cs.my_hand_enter_turn.get(&11).copied();
+    assert_eq!(entered.map(|e| e.from_mulligan), Some(true), "调度期入手");
+    assert_eq!(entered.map(|e| e.turn), Some(1), "入手 TURN 照记");
     assert_eq!(
-        list[0].turns_in_hand,
-        Some(5),
+        age(&t, 11),
+        5,
         "ceil(12/2) − ceil(1/2) = 5，不是按标签折算的 7"
     );
 }
 
-/// 对手手牌走同一条口径（`OppHandCardVM.turnsInHand`），与我方手牌一个单位。
+/// 对手手牌行（`OppHandCardVM.turnsInHand`）同样按游戏回合计。
 #[test]
 fn opp_hand_turns_in_hand_uses_the_same_unit() {
     let mut t = tracker();
@@ -264,7 +256,7 @@ fn opp_hand_turns_in_hand_uses_the_same_unit() {
     assert_eq!(opp_hand[0].turns_in_hand, Some(5), "滞留时长按游戏回合");
 }
 
-/// 我从对手手里偷来一张：`deck.hand[i].stolen` 为真，打出后随该行一起消失。
+/// 我从对手手里偷来一张：对手那一行消失，记进「我偷来的」账，打出后销账。
 #[test]
 fn cards_stolen_from_the_opponent_are_flagged_until_played() {
     let mut t = tracker();
@@ -275,18 +267,12 @@ fn cards_stolen_from_the_opponent_are_flagged_until_played() {
     assert_eq!(t.opp_vm().hand.len(), 1, "换控前它在对手手里");
 
     log(&mut p, &mut t, "@41 CONTROLLER=1");
-    let list = hand(&t);
-    assert_eq!(list.len(), 1);
-    assert_eq!(list[0].card_id, "OPPX");
-    assert_eq!(list[0].stolen, Some(true), "从对手手里偷来的");
+    assert_eq!(t.cs.my_hand.get(&41).map(String::as_str), Some("OPPX"));
+    assert!(t.cs.my_stolen_hand.contains(&41), "从对手手里偷来的");
     assert!(t.opp_vm().hand.is_empty(), "对手手里那张已经走了");
 
-    // 打出后连行带账一起清掉
     log(&mut p, &mut t, "@41 z=PLAY");
-    assert!(
-        t.deck_vm().expect("仍有卡组").hand.is_none(),
-        "手牌空了就不给 hand 键"
-    );
+    assert!(!t.cs.my_hand.contains_key(&41));
     assert!(!t.cs.my_stolen_hand.contains(&41), "离手即销账");
 }
 
@@ -303,121 +289,7 @@ fn cards_stolen_by_the_opponent_only_mark_the_opponent_row() {
     assert_eq!(opp_hand.len(), 1);
     assert_eq!(opp_hand[0].stolen, Some(true), "对手手里那张标「偷走」");
 
-    let list = hand(&t);
-    assert_eq!(list.len(), 1, "被偷走的那张已不在我手里");
-    assert_eq!(list[0].card_id, "A2");
-    assert_eq!(list[0].stolen, None, "我方剩下的牌不该被污染");
+    assert!(!t.cs.my_hand.contains_key(&51), "被偷走的那张已不在我手里");
+    assert!(t.cs.my_hand.contains_key(&52));
     assert!(t.cs.my_stolen_hand.is_empty(), "两本账互不串味");
-}
-
-/// 离手（打出）后立刻从 VM 里消失；手牌清空时整个 `hand` 缺省。
-#[test]
-fn played_card_leaves_the_hand_vm() {
-    let mut t = tracker();
-    import_deck(&mut t, &[(101, 2), (102, 1)]);
-    let mut p = start(&mut t, 6, "51:A1:1:DECK 52:A2:1:DECK");
-    log(&mut p, &mut t, "@51 z=HAND\n@52 z=HAND");
-    assert_eq!(hand(&t).len(), 2);
-
-    log(&mut p, &mut t, "@51 z=PLAY");
-    let list = hand(&t);
-    assert_eq!(list.len(), 1);
-    assert_eq!(list[0].card_id, "A2");
-
-    log(&mut p, &mut t, "@52 z=PLAY");
-    assert!(
-        t.deck_vm().expect("仍有卡组").hand.is_none(),
-        "手牌空了就不给 hand 键（缺省 = 不存在）"
-    );
-}
-
-/// 终局：`inGame` 落下后不再产出手牌（金标终局快照因此绝大多数不含该键）。
-#[test]
-fn hand_is_absent_after_the_game_ends() {
-    let mut t = tracker();
-    import_deck(&mut t, &[(101, 2)]);
-    let mut p = start(&mut t, 7, "61:A1:1:DECK");
-    log(&mut p, &mut t, "@61 z=HAND");
-    assert_eq!(hand(&t).len(), 1);
-
-    t.feed_power_events(
-        &[PowerEvent::GameOver {
-            result: "WON".into(),
-            turns: 7,
-            my_name: None,
-            opp_name: None,
-            local_resolved: true,
-            log_time: None,
-            spectated: None,
-        }],
-        false,
-        true,
-    );
-    assert!(!t.cs.game.in_game, "终局后不再 inGame");
-    assert!(
-        t.deck_vm().and_then(|d| d.hand).is_none(),
-        "终局快照不含手牌"
-    );
-}
-
-/// 排序：pos 升序优先，缺 pos 的排最后；同位再按费用与卡名。
-#[test]
-fn hand_sorts_by_pos_then_cost_then_name() {
-    let mut t = tracker();
-    import_deck(&mut t, &[(101, 2), (102, 2), (203, 1)]);
-    let mut p = start(&mut t, 8, "71:A2:1:DECK 72:A1:1:DECK 73:OPPX:1:DECK");
-    log(&mut p, &mut t, "@71 z=HAND\n@72 z=HAND\n@73 z=HAND");
-    // 只给两张牌 ZONE_POSITION，第三张无 pos
-    t.feed_power_events(
-        &[
-            tag(72, "A1", "ZONE_POSITION", 1),
-            tag(71, "A2", "ZONE_POSITION", 2),
-        ],
-        false,
-        true,
-    );
-
-    let list = hand(&t);
-    let ids: Vec<&str> = list.iter().map(|c| c.card_id.as_str()).collect();
-    assert_eq!(ids, vec!["A1", "A2", "OPPX"]);
-    assert_eq!(list[2].pos, None, "没有 ZONE_POSITION 的牌排在最后");
-}
-
-/// F1-01 拼装：手牌里拼装过的随从组出「基础名 · 拼入名」（与自身卡号相同的那一半不重复列），来源照旧。
-#[test]
-fn assembled_minion_name_joins_donor_name() {
-    let mut t = tracker();
-    import_deck(&mut t, &[(101, 2)]);
-    let mut p = start(&mut t, 3, "20:MAKER:1:PLAY");
-    create_with_maker(&mut p, &mut t, 21, "GEN");
-    t.feed_power_events(
-        &[
-            tag(21, "GEN", "CRAFTABLE_FIRST_HALF_DBID", 201),
-            tag(21, "GEN", "CRAFTABLE_SECOND_HALF_DBID", 203),
-        ],
-        false,
-        true,
-    );
-    let list = hand(&t);
-    assert_eq!(list.len(), 1);
-    assert_eq!(list[0].card_id, "GEN");
-    assert_eq!(list[0].name, "生成物 · 对手的牌");
-    assert_eq!(list[0].creator_name.as_deref(), Some("创造者"));
-}
-
-/// 拼装随从任一半的来源卡在卡库里查不到：整个后缀都不加，只显示基础名。
-#[test]
-fn assembled_minion_with_an_unknown_half_keeps_the_base_name() {
-    let mut t = tracker();
-    import_deck(&mut t, &[(101, 2)]);
-    let mut p = start(&mut t, 3, "20:MAKER:1:PLAY");
-    create_with_maker(&mut p, &mut t, 21, "GEN");
-    log(
-        &mut p,
-        &mut t,
-        "@21 CRAFTABLE_FIRST_HALF_DBID=203\n@21 CRAFTABLE_SECOND_HALF_DBID=999999",
-    );
-    let list = hand(&t);
-    assert_eq!(list.len(), 1);
-    assert_eq!(list[0].name, "生成物");
 }

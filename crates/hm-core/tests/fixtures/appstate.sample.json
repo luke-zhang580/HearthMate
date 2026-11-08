@@ -1057,81 +1057,6 @@
         "pos": 2
       }
     ],
-    "hand": [
-      {
-        "entityId": 90,
-        "cardId": "CS2_029",
-        "name": "火球术",
-        "cost": 2,
-        "pos": 3,
-        "turn": 2,
-        "baseCost": 4,
-        "gained": true,
-        "creatorCardId": "EX1_050",
-        "creatorName": "兽群呼唤",
-        "turnsInHand": 1,
-        "forged": true,
-        "stolen": true,
-        "sourceKind": "stolen",
-        "costDelta": "down",
-        "turnLabel": {
-          "key": "status.health.errors",
-          "vars": {
-            "n": {
-              "num": 2.5
-            }
-          },
-          "plural": 3,
-          "fallback": {
-            "raw": "fallback"
-          },
-          "raw": "raw",
-          "parts": [
-            {
-              "key": "misc.other"
-            }
-          ],
-          "sepKey": "list.sep",
-          "sep": " · ",
-          "format": "clock",
-          "num": 1.5
-        },
-        "assemble": {
-          "en": [
-            "Combo:",
-            "Draw a card."
-          ],
-          "zh": [
-            "连击：",
-            "抽一张牌。"
-          ]
-        },
-        "keywords": [
-          {
-            "key": "overlay.oppHandAged",
-            "vars": {
-              "n": {
-                "num": 2.5
-              }
-            },
-            "plural": 3,
-            "fallback": {
-              "raw": "fallback"
-            },
-            "raw": "raw",
-            "parts": [
-              {
-                "key": "misc.other"
-              }
-            ],
-            "sepKey": "list.sep",
-            "sep": " · ",
-            "format": "clock",
-            "num": 1.5
-          }
-        ]
-      }
-    ],
     "runes": {
       "blood": 1,
       "frost": 2,
@@ -1931,14 +1856,6 @@
         "cantAttack": false,
         "titanUsed": 2,
         "titanMax": 4,
-        "marks": [
-          "taunt",
-          "poison",
-          "windfury",
-          "frozen",
-          "lifesteal",
-          "immune"
-        ],
         "atkHp": "3/4",
         "assemble": {
           "en": [
@@ -2005,14 +1922,6 @@
         "cantAttack": true,
         "titanUsed": 0,
         "titanMax": 3,
-        "marks": [
-          "shield",
-          "reborn",
-          "stealth",
-          "dormant",
-          "silence",
-          "cantAttack"
-        ],
         "atkHp": "1/1",
         "assemble": {
           "en": [

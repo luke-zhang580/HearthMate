@@ -1,11 +1,8 @@
-# 本轮：第十二轮预审余项（D-58：H-162 / H-165 / H-167 / H-169 ⑤ 口径统一 + Q27 落地提交回填）。
-# power 下 vm.json：
-# - H-162：本局历史有缺口（客户端内重连 / 离场后重连 / 中途接入）之后墓地集合不全，区头「墓地 ×N」的合计不再当确定值——
-#   `grave_vm_from` 缺口后把 mineTotal / oppTotal 抹成缺省（渲染层只写「墓地」、逐行不写 ×N；行照列，身份是看到的）。
-#   受影响的只有末帧带缺口的 reconnectSnapshot-6fa2cbf50ea9（mineTotal 1 → 缺省、oppTotal 0 → 缺省）；
-#   oppDeck-cb8b48d70db7 的 grave 本就为 null，其余 335 个 case 一字不变。
-# - H-165（ReconnectHistory 去 opp_hand_cost_delta）/ H-167（secrets.json dbfId 守卫）/ H-169（圣母变身清账、实体关联、
-#   merged_for_any_branch、用例经解析器）：金标零变化。
-# counters/vectors.json、rules/*.json、events.jsonl / input.log 零变化。
-removed:grave.mineTotal
-removed:grave.oppTotal
+# 本轮：删除界面不再读取的我方手牌 VM 与我方场面旧关键词短标。
+# 逐份独立复核：336 份 VM 中精确改变 123 份，删除 125 个键：
+# deck.hand 出现在 122 份，board.mine[*].marks 出现在 3 份，其中 2 份重叠。
+# 删除指定键后逐值、键序与实际重放输出相同；opp（含 opp.hand）完全不变。
+# 全部 1664 个金标文件集合不变，其他 VM / events / inputs / records 逐字节不变。
+# 本轮仅允许下列两种删除，不继承前一轮墓地合计规则。
+removed:deck.hand
+removed:board.mine[*].marks

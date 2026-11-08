@@ -6,8 +6,7 @@
 //! `overlayHud.ts` 的底栏段）。批 4 起由宿主（`hm_core::deck_panel`）按同一套口径算好随帧下发：
 //!
 //! - 对局态的逐行事实挂在既有结构体末尾（`CardVM.drawOdds` / `.meta` / `.linked` / `.hidden` / `.depleted`、
-//!   `DeckVM.linkKeys` / `.oddsColumn` / `.metaNotes`、`DeckKnownCardVM.sourceText` / `.positionText`、
-//!   `OwnHandCardVM.sourceKind` / `.costDelta` / `.turnLabel`），进 `tracker_vm` 金标；
+//!   `DeckVM.linkKeys` / `.oddsColumn` / `.metaNotes`、`DeckKnownCardVM.sourceText` / `.positionText`），进 `tracker_vm` 金标；
 //! - 面板级、只画在悬浮层类窗口的几样（告警行、底栏「今日」与思考胶囊）放 [`DeckPanelVM`]，挂 `AppState.deckPanel`
 //!   （帧按窗口裁剪：主窗整键不带）。
 //!
@@ -102,35 +101,6 @@ deck_panel_contract! {
     }
 }
 
-/// 我方手牌的来源（`OwnHandCardVM.sourceKind`，TS `ownHandSource`）：偷来的 > 有创建者的 > 非本人牌库起始牌 > 正常抽到。
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Default, Serialize, Deserialize)]
-pub enum OwnHandSourceKind {
-    /// 正常抽到（不占标记位）
-    #[default]
-    #[serde(rename = "drawn")]
-    Drawn,
-    /// 非本人牌库起始牌（发现、卡组码外洗入等）
-    #[serde(rename = "gained")]
-    Gained,
-    /// 有创建者（生成）
-    #[serde(rename = "created")]
-    Created,
-    /// 从对手手上偷来
-    #[serde(rename = "stolen")]
-    Stolen,
-}
-
-/// 我方手牌的费用变化档（`OwnHandCardVM.costDelta`，TS `ownHandCostDelta`）。
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
-pub enum HandCostDelta {
-    /// 当前费用低于卡库费用（`.cost-down`）
-    #[serde(rename = "down")]
-    Down,
-    /// 当前费用高于卡库费用（`.cost-up`）
-    #[serde(rename = "up")]
-    Up,
-}
-
 deck_panel_contract! {
     /// 卡组面板告警行的一条（`DeckPanelVM.alerts` 的元素，TS `deck.ts` 的 `buildDeckAlerts`）。
     pub struct PanelAlertVM {
@@ -206,14 +176,6 @@ mod tests {
         assert_eq!(
             serde_json::to_value(MetaNoteKind::CloudUnsliced).expect("序列化"),
             "cloudUnsliced"
-        );
-        assert_eq!(
-            serde_json::to_value(OwnHandSourceKind::default()).expect("序列化"),
-            "drawn"
-        );
-        assert_eq!(
-            serde_json::to_value(HandCostDelta::Down).expect("序列化"),
-            "down"
         );
         let panel = DeckPanelVM::default();
         assert_eq!(

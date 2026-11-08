@@ -2,7 +2,7 @@
 //! 与对手面板的两向联动键、meta 胜率的多键回查与来源注记、牌库顶 / 底已知牌与手牌的标签、告警行、底栏「今日」
 //! 与思考胶囊。
 //!
-//! 契约形状在 `hm_contract::deck_panel`（另有几处挂在 `CardVM` / `DeckVM` / `DeckKnownCardVM` / `OwnHandCardVM` 末尾），
+//! 契约形状在 `hm_contract::deck_panel`（另有几处挂在 `CardVM` / `DeckVM` / `DeckKnownCardVM` 末尾），
 //! 这里全量重导出并给出唯一入口 [`attach_deck_panel`]：宿主帧装配（`hm-app` 的 `compose_frame`）每帧调一次，金标
 //! `tracker_vm` 以出厂设置、无 meta 调一次。TS 渲染层本波照旧自己算（发布仍是 TS 悬浮层），WASM 悬浮层读这里的结论。
 //!
@@ -20,7 +20,6 @@
 //! | `overlayMath.ts` `metaOf` / `metaSourceOf`（`cardIdLookupKeys` 多键回查）、`overlayMetaNum` | `lookup_entry` / `card_meta` / `meta_num` |
 //! | `overlayMath.ts` `metaSampleSuffix` / `constructedSliceSuffix` / `cloudSliceLabel` / `cloudFormatLabel` | `note_kind` / `cloud_source_text` / `constructed_slice_suffix` / `cloud_slice_label` / `cloud_format_label` |
 //! | `shared/overlay/panel.ts` `DECK_KNOWN_SOURCE_I18N` / `deckKnownPositionLabel`、`deckKnown.ts` 的两个文案函数 | `decorate_known` |
-//! | `shared/overlay/panel.ts` `ownHandSource` / `ownHandCostDelta` / `ownHandTurnLabel` / `gameRound` | `decorate_hand` |
 //! | `overlayConstructed/deck.ts` `buildDeckAlerts` + `panel.ts` `ingestAlertKeys` / `pendingOverflowShouldShow` + `ui.ts` `ALERT_RANK` | `deck_alerts` |
 //! | `shared/overlay/bg.ts` `bgSessionBucket` / `sessionPillFace`、`overlayHud.ts` `sessionPillText` / `sessionFootPill` | [`session_bg_bucket`] / `session_pill` |
 //! | `overlayHud.ts` `thinkLineText` / `panel.ts` `thinkLineShouldShow` / `shared/format.ts` `formatMmSs` | `think_text` / `format_mm_ss` |
@@ -34,12 +33,10 @@
 //! - 折叠态（`overlayFold` / 备牌每组的 `spare:<id>`）、区块顺序（`DECK_ORDER`）、副标题 chip 的宽度截断、整建 / 原位
 //!   补丁的指纹——窗口里的会话记忆与 DOM 细节；
 //! - 行内固定格式：`×n` / 污染时的 `≤n`（读 `DeckVM.modelTainted`）、概率悬停里 `overlay.drawNext` / `overlay.drawWithin`
-//!   两个固定标签、胜率行的拼接次序（见 `CardMetaVM` 文档）、`.linked` 行的「卡组联动」前缀；
-//! - 手牌行右端「现费←原费」（`costDelta` 有值时，数字取行上的 `cost` / `baseCost`）与键值表的版式。
+//!   两个固定标签、胜率行的拼接次序（见 `CardMetaVM` 文档）、`.linked` 行的「卡组联动」前缀。
 
 pub use hm_contract::deck_panel::*;
 
-use std::cmp::Ordering;
 use std::collections::HashSet;
 
 use serde_json::Value;
@@ -50,8 +47,8 @@ use crate::game_type::is_battlegrounds_duo;
 use crate::types::{
     AppState, CardVM, CloudConstructedVM, CloudSource, CoinPlay, DeckKnownCardVM, DeckKnownSource,
     DeckPosition, DeckPositionNamed, DeckVM, GameVM, HsVM, MetaStatEntry, MetaStatSource,
-    MetaStatSourceEntry, OppHandOrigin, OppVM, OwnHandCardVM, SessionBgBucket, SessionRecapVM,
-    StatusTone, UiText, UiTextFormat, UnsupportedMode,
+    MetaStatSourceEntry, OppHandOrigin, OppVM, SessionBgBucket, SessionRecapVM, StatusTone, UiText,
+    UiTextFormat, UnsupportedMode,
 };
 use hm_contract::jsfmt::{format_mm_ss, js_number_to_string, js_round, js_to_fixed};
 
@@ -194,9 +191,6 @@ fn decorate_deck(
         .chain(deck.bottom_known.iter_mut())
     {
         decorate_known(known);
-    }
-    for card in deck.hand.iter_mut().flatten() {
-        decorate_hand(card);
     }
 }
 
@@ -601,42 +595,6 @@ fn decorate_known(card: &mut DeckKnownCardVM) {
         DeckPosition::Named(DeckPositionNamed::Bottom) => UiText::key("overlay.deckPosBottom"),
         DeckPosition::Index(n) => UiText::with_vars("overlay.deckPosNth", [("n", num(n))]),
     });
-}
-
-/// 我方手牌一张的来源档 / 费用档 / 入手回合文案（TS `ownHandSource` / `ownHandCostDelta` / `ownHandTurnLabel`）。
-fn decorate_hand(card: &mut OwnHandCardVM) {
-    card.source_kind = own_hand_source(card);
-    card.cost_delta = cost_delta(card.cost, card.base_cost);
-    card.turn_label = card.turn.map(|turn| {
-        if turn <= 0 {
-            UiText::key("overlay.oppHandStart")
-        } else {
-            UiText::with_vars("overlay.turn", [("n", num(game_round(turn)))])
-        }
-    });
-}
-
-/// 「从对手那儿偷来的」比「是谁生成的」更强；`gained` 是两者都不成立时的兜底档。
-fn own_hand_source(card: &OwnHandCardVM) -> OwnHandSourceKind {
-    let filled = |s: Option<&str>| s.is_some_and(|v| !v.is_empty());
-    if card.stolen == Some(true) {
-        OwnHandSourceKind::Stolen
-    } else if filled(card.creator_card_id.as_deref()) || filled(card.creator_name.as_deref()) {
-        OwnHandSourceKind::Created
-    } else if card.gained == Some(true) {
-        OwnHandSourceKind::Gained
-    } else {
-        OwnHandSourceKind::Drawn
-    }
-}
-
-/// 没给卡库费用或与当前费用相同 → 无档。
-fn cost_delta(cost: i64, base_cost: Option<i64>) -> Option<HandCostDelta> {
-    match cost.cmp(&base_cost?) {
-        Ordering::Less => Some(HandCostDelta::Down),
-        Ordering::Greater => Some(HandCostDelta::Up),
-        Ordering::Equal => None,
-    }
 }
 
 /* ───────────────────────── 告警行 / 底栏 ───────────────────────── */
@@ -1528,69 +1486,6 @@ mod tests {
             render(&cloud_source_text(&bare, true)),
             "Firestone · brawl ·  · past-1"
         );
-    }
-
-    /// overlayHandHighlightDom「我方手牌的三个纯函数：来源优先级、费用变化档、入手回合单位」，经帧上的 `deck.hand` 验。
-    #[test]
-    fn own_hand_rows_carry_source_cost_and_turn() {
-        let hand_card = |f: fn(&mut OwnHandCardVM)| {
-            let mut c = OwnHandCardVM {
-                card_id: "X".to_string(),
-                cost: 3,
-                ..OwnHandCardVM::default()
-            };
-            f(&mut c);
-            c
-        };
-        let mut d = deck_of(vec![card("A", 1)]);
-        d.hand = Some(vec![
-            hand_card(|_| {}),
-            hand_card(|c| c.gained = Some(true)),
-            hand_card(|c| {
-                c.gained = Some(true);
-                c.creator_name = Some("神秘访客".to_string());
-            }),
-            hand_card(|c| {
-                c.gained = Some(true);
-                c.creator_name = Some("神秘访客".to_string());
-                c.stolen = Some(true);
-            }),
-        ]);
-        let s = attached(state_with(d), odds_on());
-        let kinds: Vec<OwnHandSourceKind> = deck(&s)
-            .hand
-            .iter()
-            .flatten()
-            .map(|c| c.source_kind)
-            .collect();
-        assert_eq!(
-            kinds,
-            vec![
-                OwnHandSourceKind::Drawn,
-                OwnHandSourceKind::Gained,
-                OwnHandSourceKind::Created,
-                OwnHandSourceKind::Stolen,
-            ]
-        );
-        // 费用变化：没给 baseCost 或与当前费用相同都不算
-        assert_eq!(cost_delta(3, None), None);
-        assert_eq!(cost_delta(3, Some(3)), None);
-        assert_eq!(cost_delta(3, Some(5)), Some(HandCostDelta::Down));
-        assert_eq!(cost_delta(5, Some(3)), Some(HandCostDelta::Up));
-        // TURN tag 是半回合：调度期入手（0）写「起手」，其余过 gameRound
-        let label = |turn: Option<i64>| {
-            let mut c = OwnHandCardVM {
-                turn,
-                ..OwnHandCardVM::default()
-            };
-            decorate_hand(&mut c);
-            c.turn_label.as_ref().map(render)
-        };
-        assert_eq!(label(None), None);
-        assert_eq!(label(Some(0)).as_deref(), Some("起手"));
-        assert_eq!(label(Some(1)).as_deref(), Some("回合 1"));
-        assert_eq!(label(Some(4)).as_deref(), Some("回合 2"));
-        assert_eq!(label(Some(9)).as_deref(), Some("回合 5"));
     }
 
     fn bg_only() -> SessionRecapVM {

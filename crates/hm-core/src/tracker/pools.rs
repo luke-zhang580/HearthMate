@@ -1915,8 +1915,7 @@ impl Tracker {
     /// 那张卡的印刷机制判；后半来源卡自己是亡语随从不算（实体只拿了它的效果）。
     ///
     /// 两个半段任一判不出（捐献半段的 dbf 在卡库里查不到，或半段值不是 0 / dbf）→ `Unknown`：
-    /// 不把这张实体按印刷机制混进池里，调用方让整块不出。`deck.rs` 的 `own_hand_keywords`
-    /// 对同一实体按实体标签覆盖显示，这里不读标签：没有样本证明拼装随从在手时会同步关键词标签。
+    /// 不把这张实体按印刷机制混进池里，调用方让整块不出。这里不读实体标签：没有样本证明拼装随从在手时会同步关键词标签。
     fn assembled_hand_mechanics(&self, entity_id: i64, card: &CardData) -> HandMechanics {
         let Some(halves) = self.assembled_halves(entity_id) else {
             return HandMechanics::Printed;

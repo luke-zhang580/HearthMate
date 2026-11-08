@@ -8,8 +8,7 @@
 //!
 //! 1. **对局态 VM 上的语义字段**：宿主 tracker 组装时就填、进 `tracker_vm` 金标。本模块只定义它们引用的枚举 / 小结构——
 //!    [`OppHandSource`] / [`OppHandTurnLabelVM`]（`OppHandCardVM.sourceKind` / `.turnLabel`）、[`GravePoolKey`]
-//!    （`GravePoolsVM.badges` / `GraveCardVM.poolMarks`）、[`BoardKeywordMark`]（`BoardMinionVM.marks`）；字段本身追加在
-//!    `types.rs` 各结构体末尾。
+//!    （`GravePoolsVM.badges` / `GraveCardVM.poolMarks`）；字段本身追加在 `types.rs` 各结构体末尾。
 //! 2. **对手面板 VM**（[`OppPanelVM`]，`AppState.oppPanel`，只发悬浮层类窗口）：要读设置、云统计、预览开关或主播脱敏
 //!    之后的名字才定得下来的那部分——头部副标题 chip 与完整提示（含云端环境胜率）、对手手牌分区的计数与调度标签、
 //!    面板里各区块显隐、奥秘助手的标题 / 「可能 x/y」/ 演示数据 / 贴屏浮窗门。
@@ -87,40 +86,6 @@ pub enum GravePoolKey {
     /// 鱼人
     #[serde(rename = "murloc")]
     Murloc,
-}
-
-/// 入场序行的关键词短标（TS `BoardKeywordMark`；文案键 `overlay.board<Mark>` 见 TS `BOARD_MARK_I18N`）。
-/// 列表里的先后即 TS `boardKeywordMarks` 的输出顺序。
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Default, Serialize, Deserialize)]
-pub enum BoardKeywordMark {
-    #[default]
-    #[serde(rename = "taunt")]
-    Taunt,
-    /// 圣盾
-    #[serde(rename = "shield")]
-    Shield,
-    /// 剧毒
-    #[serde(rename = "poison")]
-    Poison,
-    #[serde(rename = "reborn")]
-    Reborn,
-    #[serde(rename = "windfury")]
-    Windfury,
-    #[serde(rename = "stealth")]
-    Stealth,
-    #[serde(rename = "frozen")]
-    Frozen,
-    #[serde(rename = "dormant")]
-    Dormant,
-    #[serde(rename = "lifesteal")]
-    Lifesteal,
-    /// 沉默
-    #[serde(rename = "silence")]
-    Silence,
-    #[serde(rename = "immune")]
-    Immune,
-    #[serde(rename = "cantAttack")]
-    CantAttack,
 }
 
 /// [`OppSubChipVM::kind`]：决定样式——疑似套路是推断（`.sub-chip.sample` 形状通道），历史交手带 `i-sword` 图标。
@@ -274,27 +239,10 @@ pub const DEMO_SECRET_COUNT: i64 = 1;
 mod tests {
     use super::*;
 
-    /// 线上字面量：与 TS 渲染层读的字符串一致（`BOARD_MARK_I18N` 的键、`GRAVE_POOL_KEYS`、`OppHandSource`）。
+    /// 线上字面量：渲染层按这些字符串读（墓地机制池键、`OppHandSource`）。
     #[test]
     fn wire_literals() {
         let lit = |v: serde_json::Value| v.as_str().map(str::to_owned).unwrap_or_default();
-        let marks = [
-            (BoardKeywordMark::Taunt, "taunt"),
-            (BoardKeywordMark::Shield, "shield"),
-            (BoardKeywordMark::Poison, "poison"),
-            (BoardKeywordMark::Reborn, "reborn"),
-            (BoardKeywordMark::Windfury, "windfury"),
-            (BoardKeywordMark::Stealth, "stealth"),
-            (BoardKeywordMark::Frozen, "frozen"),
-            (BoardKeywordMark::Dormant, "dormant"),
-            (BoardKeywordMark::Lifesteal, "lifesteal"),
-            (BoardKeywordMark::Silence, "silence"),
-            (BoardKeywordMark::Immune, "immune"),
-            (BoardKeywordMark::CantAttack, "cantAttack"),
-        ];
-        for (mark, want) in marks {
-            assert_eq!(lit(serde_json::to_value(mark).expect("序列化")), want);
-        }
         for (key, want) in [
             (GravePoolKey::Resurrect, "resurrect"),
             (GravePoolKey::Deathrattle, "deathrattle"),

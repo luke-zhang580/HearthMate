@@ -5,11 +5,11 @@ use crate::deckstring::{decode_deckstring, extract_deckstring};
 use crate::rules::deck_model::SideboardKind;
 use crate::types::{
     CardLiteVM, CardVM, CreatedCardVM, DeckPositionNamed, DeckRunes, DeckSource, DeckVM,
-    OwnHandCardVM, SideboardGroupVM,
+    SideboardGroupVM,
 };
 
 use super::model::{deck_known_vms, known_at_deck_edge, replay_deck_history, sideboard_remaining};
-use super::{hand_age_rounds, DeckCandidate, Tracker};
+use super::{DeckCandidate, Tracker};
 
 /// 卡组码解码结果（TS `deckstring.decodeDeckstring` 的返回）与其中的备牌区条目，
 /// 直接用编解码层的类型，tracker 侧不另抄一份。
@@ -407,8 +407,6 @@ impl Tracker {
                 None
             };
 
-        let hand = self.own_hand_vms();
-
         let deck_known =
             deck_known_vms(&self.cs.my_deck_known, &*self.cards, self.cs.counts.my_deck);
 
@@ -431,7 +429,6 @@ impl Tracker {
             top_known: known_at_deck_edge(&deck_known, DeckPositionNamed::Top),
             bottom_known: known_at_deck_edge(&deck_known, DeckPositionNamed::Bottom),
             mulligan_hand,
-            hand,
             runes,
             record: None,
             // 匿名离库或新卡尚未完成扣账时，remaining 只是上界，不能显示精确抽牌概率。
@@ -441,112 +438,6 @@ impl Tracker {
             // 联动键 / 概率列 / 来源注记由帧装配叠（`crate::deck_panel`，WASM 批 4 O-01）
             ..DeckVM::default()
         })
-    }
-
-    /// 手牌的牌面关键词经实体标签覆盖后的列表。只知道一部分时不给：只列已知的会被读成全部。
-    fn own_hand_keywords(
-        &self,
-        entity_id: i64,
-        card: Option<&crate::cards_db::CardData>,
-    ) -> Option<Vec<crate::types::UiText>> {
-        if self.cs.keywords_unlisted(entity_id) {
-            return None;
-        }
-        let values = self.cs.entity_keywords.get(&entity_id);
-        let mut marks = crate::markers::mechanic_markers(
-            card.and_then(|c| c.mechanics.as_deref())
-                .unwrap_or_default(),
-        );
-        if self.assembled_halves(entity_id).is_some() {
-            marks.clear();
-        }
-        crate::markers::apply_keyword_overrides(&mut marks, values);
-        let labels = crate::markers::keyword_labels(&marks, values);
-        (!labels.is_empty()).then_some(labels)
-    }
-
-    /// `DeckVM.hand`：我方当前手牌逐张（TS 939437e 之前的 `currentHand` 块）。
-    ///
-    /// 条件是「对局中且手牌非空」——不再要求 `turn > 1`：调度舞台也要能按手牌高亮
-    /// （`mulligan_hand` 是同一批牌的轻量形状，两者并存，各自的消费方不同）。
-    fn own_hand_vms(&self) -> Option<Vec<OwnHandCardVM>> {
-        if !self.cs.game.in_game || self.cs.my_hand.is_empty() {
-            return None;
-        }
-        let mut list: Vec<OwnHandCardVM> = Vec::new();
-        for (eid, card_id) in &self.cs.my_hand {
-            if card_id.is_empty() {
-                continue;
-            }
-            let card = self.cards.get_by_alias(card_id);
-            let base_cost = card.map(|c| c.cost);
-            // 手牌 COST 标签优先；没有标签就用卡库费用（都没有按 0）
-            let cost = self
-                .cs
-                .entity_cost
-                .get(eid)
-                .copied()
-                .or(base_cost)
-                .unwrap_or(0);
-            let mut item = OwnHandCardVM {
-                entity_id: Some(*eid),
-                card_id: card_id.clone(),
-                name: card.map_or_else(
-                    || card_id.clone(),
-                    |c| {
-                        self.assembled_name(*eid, card_id, &c.name)
-                            .unwrap_or_else(|| c.name.clone())
-                    },
-                ),
-                cost,
-                pos: self.cs.entity_pos.get(eid).copied(),
-                assemble: self.assembled_text(*eid, card_id),
-                ..OwnHandCardVM::default()
-            };
-            item.keywords = self.own_hand_keywords(*eid, card);
-            // 来源提示：获得（发现/偷取/复制/生成/卡组码外）、创建者、减费、入手回合、锻造、偷取
-            if base_cost.is_some_and(|b| b != cost) {
-                item.base_cost = base_cost;
-            }
-            if self.cs.my_hand_gained.contains_key(eid) {
-                item.gained = Some(true);
-            }
-            if let Some(creator) = self.cs.my_hand_creator.get(eid) {
-                item.creator_card_id = Some(creator.clone());
-                if let Some(c) = self.cards.get_by_alias(creator) {
-                    item.creator_name = Some(c.name.clone());
-                }
-            }
-            let enter = self.cs.my_hand_enter_turn.get(eid).copied();
-            // 调度期入手记 0（Firestone 的「M」标），其余按记录到的回合
-            item.turn = enter.map(|e| if e.from_mulligan { 0 } else { e.turn });
-            // 单位是游戏回合，不是 TURN 半回合（见 `super::hand_age_rounds`）。
-            // 调度期入手也按入手 TURN 算（F6）：真实日志里 `TURN=1` 早于起手发牌，调度期
-            // 入手 TURN 恒为 1；入手时 TURN 还是 0 的（合成日志）由 `hand_age_rounds` 退到标签
-            let turns = hand_age_rounds(
-                self.cs.game.turn,
-                enter.map(|e| e.turn),
-                self.cs.turns_in_hand.get(eid).copied(),
-            );
-            if turns > 0 {
-                item.turns_in_hand = Some(turns);
-            }
-            if self.cs.forged_entities.contains(eid) {
-                item.forged = Some(true);
-            }
-            if self.cs.my_stolen_hand.contains(eid) {
-                item.stolen = Some(true);
-            }
-            list.push(item);
-        }
-        list.sort_by(|a, b| {
-            a.pos
-                .unwrap_or(99)
-                .cmp(&b.pos.unwrap_or(99))
-                .then_with(|| a.cost.cmp(&b.cost))
-                .then_with(|| compare_card_name(&a.name, &b.name))
-        });
-        (!list.is_empty()).then_some(list)
     }
 
     /// 从这一备牌区实际取出的张数，与主卡组出牌历史无关。

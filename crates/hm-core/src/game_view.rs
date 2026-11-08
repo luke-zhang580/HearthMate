@@ -4,9 +4,7 @@
 //! Tracker 在组装快照时调用；宿主面板也可复用统计口径。面板区块、标题与显隐留在
 //! [`crate::opp_panel`]，这里仅依赖契约类型和回合换算。
 
-use hm_contract::opp_panel::{
-    BoardKeywordMark, GravePoolKey, OppHandSource, OppHandTurnKind, OppHandTurnLabelVM,
-};
+use hm_contract::opp_panel::{GravePoolKey, OppHandSource, OppHandTurnKind, OppHandTurnLabelVM};
 
 use crate::game_turn::game_round;
 use crate::types::{
@@ -160,27 +158,6 @@ pub fn decorate_grave(vm: &mut GraveVM) {
 
 /* ─────────────────────────── 场面（BoardMinionVM） ─────────────────────────── */
 
-/// TS `boardKeywordMarks`：行右侧可见的关键词短标，顺序固定（完整列表仍可放提示里）。
-fn board_keyword_marks(m: &BoardMinionVM) -> Vec<BoardKeywordMark> {
-    [
-        (m.taunt, BoardKeywordMark::Taunt),
-        (m.divine_shield, BoardKeywordMark::Shield),
-        (m.poisonous, BoardKeywordMark::Poison),
-        (m.reborn, BoardKeywordMark::Reborn),
-        (m.windfury, BoardKeywordMark::Windfury),
-        (m.stealth, BoardKeywordMark::Stealth),
-        (m.frozen, BoardKeywordMark::Frozen),
-        (m.dormant, BoardKeywordMark::Dormant),
-        (m.lifesteal, BoardKeywordMark::Lifesteal),
-        (m.silenced, BoardKeywordMark::Silence),
-        (m.immune, BoardKeywordMark::Immune),
-        (m.cant_attack, BoardKeywordMark::CantAttack),
-    ]
-    .into_iter()
-    .filter_map(|(flag, mark)| (flag == Some(true)).then_some(mark))
-    .collect()
-}
-
 /// TS `boardAtkHp`：「攻/血」；缺一项只写知道的那项、留在它自己那一侧（`5/`、`/2`），不写 `?`（U-7 R5）；
 /// 两项都没有时不写。
 fn board_atk_hp(atk: Option<i64>, health: Option<i64>) -> Option<String> {
@@ -192,10 +169,8 @@ fn board_atk_hp(atk: Option<i64>, health: Option<i64>) -> Option<String> {
     }
 }
 
-/// 场上随从补上宿主口径的关键词短标与身材文字。tracker 组装 `BoardVM` 时逐只调一次。
+/// 场上随从补上宿主口径的身材文字。tracker 组装 `BoardVM` 时逐只调一次。
 pub fn decorate_board_minion(minion: &mut BoardMinionVM) {
-    let marks = board_keyword_marks(minion);
-    minion.marks = (!marks.is_empty()).then_some(marks);
     minion.atk_hp = board_atk_hp(minion.atk, minion.health);
 }
 
@@ -523,68 +498,25 @@ mod tests {
         assert!(vm.opp.iter().all(|c| c.pool_marks.is_none()));
     }
 
-    /* ── 场面：overlayCounters.test.ts「boardKeywordMarks / boardAtkHp」 ── */
+    /* ── 场面：随从身材「攻/血」 ── */
 
     #[test]
-    fn board_keyword_marks_and_atk_hp() {
+    fn board_atk_hp_text() {
         let mut m = BoardMinionVM {
-            taunt: Some(true),
-            silenced: Some(true),
-            divine_shield: Some(false),
             atk: Some(2),
             health: Some(3),
             ..BoardMinionVM::default()
         };
         decorate_board_minion(&mut m);
-        assert_eq!(
-            m.marks,
-            Some(vec![BoardKeywordMark::Taunt, BoardKeywordMark::Silence])
-        );
         assert_eq!(m.atk_hp.as_deref(), Some("2/3"));
         // 缺一项：只写知道的那项、留在它那一侧，不写 `?`
         assert_eq!(board_atk_hp(None, Some(4)).as_deref(), Some("/4"));
         assert_eq!(board_atk_hp(Some(5), None).as_deref(), Some("5/"));
         assert_eq!(board_atk_hp(Some(0), Some(2)).as_deref(), Some("0/2"));
         assert_eq!(board_atk_hp(None, None), None);
-        // 十二种全开：顺序即 TS 的 push 顺序
-        let mut all = BoardMinionVM {
-            taunt: Some(true),
-            divine_shield: Some(true),
-            poisonous: Some(true),
-            reborn: Some(true),
-            windfury: Some(true),
-            stealth: Some(true),
-            frozen: Some(true),
-            dormant: Some(true),
-            lifesteal: Some(true),
-            silenced: Some(true),
-            immune: Some(true),
-            cant_attack: Some(true),
-            ..BoardMinionVM::default()
-        };
-        decorate_board_minion(&mut all);
-        let wire = serde_json::to_value(&all.marks).expect("序列化");
-        assert_eq!(
-            wire,
-            json!([
-                "taunt",
-                "shield",
-                "poison",
-                "reborn",
-                "windfury",
-                "stealth",
-                "frozen",
-                "dormant",
-                "lifesteal",
-                "silence",
-                "immune",
-                "cantAttack"
-            ])
-        );
-        assert_eq!(all.atk_hp, None);
         let mut bare = BoardMinionVM::default();
         decorate_board_minion(&mut bare);
-        assert_eq!(bare.marks, None, "没有关键词不写空表");
+        assert_eq!(bare.atk_hp, None);
     }
 
     /* ── 持续物：overlayCounters.test.ts「weaponAtkDurability」+ effectsSection 的任务达成 ── */

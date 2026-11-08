@@ -250,9 +250,7 @@ mod tests {
     fn board_tree_keeps_play_order_keywords_and_titan_uses() {
         let minion = json!({"entityId":12, "assemble":{"en":["Top","Bottom"],"zh":["上半","下半"]},
             "cardId":"A", "name":"随从", "cost":4, "playIndex":i64::MAX,
-            "titanUsed":2, "titanMax":4, "atkHp":"4/5", "keywords":[{"key":"marker.ELUSIVE"}],
-            "marks":["taunt","shield","poison","reborn","windfury","stealth",
-                "frozen","dormant","lifesteal","silence","immune","cantAttack"]});
+            "titanUsed":2, "titanMax":4, "atkHp":"4/5", "keywords":[{"key":"marker.ELUSIVE"}]});
         check(json!({"mine":[minion],"opp":[minion]}), board);
     }
 

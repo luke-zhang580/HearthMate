@@ -9,8 +9,8 @@
 //! 口径细节（strict 分界、合并提交、豁免清单）见 JS 版注释，这里逐项照抄。
 //!
 //! 用法：
-//!   cargo xtask golden-diff                          # 默认只允许 deck.hand 新增
-//!   cargo xtask golden-diff deck.hand opp.x          # 自定义允许路径（可多个）
+//!   cargo xtask golden-diff                          # 不带路径：任何变动都不放行
+//!   cargo xtask golden-diff opp.hand deck.cards      # 自定义允许路径（可多个）
 //!   cargo xtask golden-diff --base <ref>             # 与别的基线比（默认 HEAD）
 //!   cargo xtask golden-diff 'reordered:secrets.candidates'   # 奥秘候选只换序（元素集合不变）
 //!   cargo xtask golden-diff --dir fixtures/golden/deckstring 'changed:vectors[*].reencoded'
@@ -725,14 +725,9 @@ fn summary_lines(label: &str, rules: &[Rule], per_path: &PerPath) -> Vec<String>
     lines
 }
 
-/// 手工模式（bless 之后本地核对）：只看一个目录、规则来自命令行。
+/// 手工模式（bless 之后本地核对）：只看一个目录、规则来自命令行；不给规则时任何变动都算越界。
 fn run_manual(base: &str, golden_dir: &str, allowed: Vec<String>) -> crate::Result<ExitCode> {
     let root = util::repo_root()?;
-    let allowed = if allowed.is_empty() {
-        vec!["deck.hand".to_string()]
-    } else {
-        allowed
-    };
     // power 目录只比 vm.json（events / meta 不是 bless 产物）；其它目录比全部 .json
     let suffix = if golden_dir == POWER_DIR {
         "/vm.json"

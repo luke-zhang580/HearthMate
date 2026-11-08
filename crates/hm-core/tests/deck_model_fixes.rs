@@ -679,10 +679,9 @@ fn ir_a_03_reconnect_after_leave_keeps_hand_enter_turn_and_countered_plays() {
     assert_eq!(t.cs.my_played.get("S"), Some(&1), "前置：打出照记");
     let before = t.counters_vm().expect("对局中");
     assert_eq!(before.my_spells_played, 0, "前置：被反制的法术不计");
-    let hand_before = t.deck_vm().and_then(|vm| vm.hand).unwrap_or_default();
     assert_eq!(
-        hand_before.iter().map(|h| h.turn).collect::<Vec<_>>(),
-        vec![Some(1)],
+        t.cs.my_hand_enter_turn.get(&20).map(|e| e.turn),
+        Some(1),
         "前置：A 第 1 回合入手"
     );
 
@@ -723,13 +722,21 @@ fn ir_a_03_reconnect_after_leave_keeps_hand_enter_turn_and_countered_plays() {
         Some(&1),
         "前置：出牌历史从快照恢复"
     );
-    let hand = t.deck_vm().and_then(|vm| vm.hand).unwrap_or_default();
+    let entered = t.cs.my_hand_enter_turn.get(&20).copied();
     assert_eq!(
-        hand.iter().map(|h| h.turn).collect::<Vec<_>>(),
-        vec![Some(1)],
+        entered.map(|e| e.turn),
+        Some(1),
         "入手回合保留断线前的第 1 回合，不改写成重连回合"
     );
-    assert_eq!(hand[0].turns_in_hand, Some(1), "在手 1 个游戏回合，不归零");
+    assert_eq!(
+        hm_core::tracker::hand_age_rounds(
+            t.cs.game.turn,
+            entered.map(|e| e.turn),
+            t.cs.turns_in_hand.get(&20).copied()
+        ),
+        1,
+        "在手 1 个游戏回合，不归零"
+    );
     let after = t.counters_vm().expect("对局中");
     assert_eq!(
         after.my_spells_played, before.my_spells_played,
@@ -1566,8 +1573,6 @@ fn b2_09_unknown_card_draw_is_unresolved_then_reconciled_after_cards_refresh() {
         "卡库更新后补扣"
     );
     assert!(!t.cs.my_hand_gained.contains_key(&10));
-    let hand = t.deck_vm().and_then(|v| v.hand).expect("手牌");
-    assert_eq!(hand[0].gained, None);
 }
 
 /// B2-09：卡库更新后仍对不上卡组（确实是卡组外的牌）→ 补记「获得·异职业」。

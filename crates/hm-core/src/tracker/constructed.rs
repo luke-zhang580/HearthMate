@@ -6010,11 +6010,7 @@ BLOCK_END",
 @1 STEP=MAIN_ACTION"
         );
         let read = |t: &Tracker| {
-            let hand = t
-                .deck_vm()
-                .and_then(|d| d.hand)
-                .and_then(|h| h.into_iter().find(|c| c.entity_id == Some(80)))
-                .map(|c| c.keywords);
+            let hand = t.cs.keywords_unlisted(80);
             let board = t
                 .board_vm()
                 .and_then(|b| b.mine.into_iter().find(|m| m.entity_id == Some(60)))
@@ -6059,7 +6055,7 @@ BLOCK_END",
             live,
             (
                 false,
-                Some(Some(both.clone())),
+                false,
                 Some((Some(both), Some(true), Some(true))),
                 Some(1),
                 None
@@ -6068,8 +6064,8 @@ BLOCK_END",
         );
         let (unlisted, hand, board, actor, hidden) = redefined;
         assert!(unlisted);
-        assert_eq!(hand, Some(None), "快照重新定义的公开手牌关键词未知");
-        assert_eq!(retagged, Some(None), "补发的 TAUNT 只是其中一部分");
+        assert!(hand, "快照重新定义的公开手牌关键词未知");
+        assert!(retagged, "补发的 TAUNT 只是其中一部分");
         assert_eq!(
             board,
             Some((None, None, Some(true))),

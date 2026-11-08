@@ -1214,7 +1214,6 @@ fn assembled_matrix() {
 @1 TURN=3");
         }
         for (eid, side, text) in rows![
-            ( 90, Me, t.deck_vm().unwrap().hand.unwrap()[0].assemble.clone());
             (91, Opp, t.opp_vm().hand[0].assemble.clone());
             (92, Me, t.board_vm().unwrap().mine[0].assemble.clone());
         ] {
@@ -1609,8 +1608,6 @@ fn keys(t: &Tracker, view: &str, want: &str) -> String {
         }
         "board" => t.board_vm().expect(view).opp[0].keywords.clone(),
         "effect" => t.effects_vm().expect(view).mine[0].keywords.clone(),
-        "mine" => t.deck_vm().expect(view).hand.expect(view).into_iter()
-            .find(|c| c.card_id == "A").expect(view).keywords,
         "hero" => t.game_vm().my_hero_keywords,
         "cleared" => { assert!(!t.cs.entity_keywords.contains_key(&90)); None }
         _ => unreachable!(),
@@ -1703,7 +1700,7 @@ FULL_ENTITY - Updating Entity=90 CardID=B
 :p=1
 :IMMUNE=1
 @1 TURN=5
-?mine=marker.CHARGE marker.BATTLECRY;hero=marker.DIVINE_SHIELD marker.ELUSIVE
+?hero=marker.DIVINE_SHIELD marker.ELUSIVE
 
 @10 z=GRAVEYARD
 @2 HERO_ENTITY=11

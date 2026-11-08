@@ -16,7 +16,7 @@ pub const fn game_round(turn: i64) -> i64 {
     }
 }
 
-/// 一张手牌的滞留时长，单位**游戏回合**（`OppHandCardVM` / `OwnHandCardVM` 的 `turnsInHand`）。
+/// 一张手牌的滞留时长，单位**游戏回合**（`OppHandCardVM.turnsInHand`）。
 ///
 /// 同一张牌只能有一个数，所以两条来源路径在这里收口，不再各说各话：
 /// - **入手 TURN 已知**（常态）：`game_round(当前 TURN) − game_round(入手 TURN)`，精确；
