@@ -2123,9 +2123,9 @@ pub enum StoreKind {
     #[serde(rename = "restore")]
     Restore,
     /// 用户可编辑的配置文件（`archetypes.json` / `meta-stats.json` / `cloud-endpoints.json`），一个文件只挂一条：
-    /// 不是 UTF-8 时有损读入，`detail` = `invalid-utf8: <文件名>`；`meta-stats.json` / `cloud-endpoints.json`
-    /// 读不了（`ReadError`，`detail` = `<文件名>: <错误原文>`）或不是合法 JSON（`detail` =
-    /// `invalid-json: <文件名>: <解析错误原文>`）时改用随包数据。
+    /// 不是 UTF-8 时有损读入，`detail` = `invalid-utf8: <文件名>`；读不了（`ReadError`，`detail` = `<文件名>`、
+    /// `error` = 系统错误）或不是合法 JSON（`detail` = `invalid-json: <文件名>: <解析错误原文>`）时改用随包数据
+    /// 或缺省值。
     #[serde(rename = "config")]
     Config,
 }
