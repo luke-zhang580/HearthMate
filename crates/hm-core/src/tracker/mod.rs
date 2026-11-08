@@ -49,7 +49,8 @@
 //!
 //! 判定用的纯函数（`cardMatchesDrawPool` / `cardMatchesGenPool(Shape)` /
 //! `genPoolNeedsKlass` / `cardMatchesDeckAffect`）不查表，因此**不进 trait**：
-//! [`crate::tracker::related`] 与 [`crate::tracker::pools`] 直接调 `crate::rules::{pools, gen_pool, deck_affect}`
+//! [`crate::tracker::related`] 与 [`crate::tracker::pools`] 直接调
+//! `crate::rules::{pools, gen_pool, deck_affect}`
 //! 的同名自由函数。
 //!
 //! ## [`crate::tracker::bg_api::BgOps`] 方法表（逐 TS 调用点见该模块文档）
@@ -64,11 +65,14 @@
 //! | 视图 | `bg_vm` / `bg_pool_vm` / `bg_pool_identity` |
 //! | 生命周期 | `reset`（TS 靠 `cache.session === this.bg` 的对象同一性作废缓存，Rust 改显式通知） |
 //!
-//! 战棋会话 [`crate::tracker::session::BgSession`] **留在 [`crate::tracker::Tracker`] 上**：`trackerCs.ts` 自己也直接写
+//! 战棋会话 [`crate::tracker::session::BgSession`]
+//! **留在 [`crate::tracker::Tracker`] 上**：`trackerCs.ts` 自己也直接写
 //! `bg.bgBoardBuf` / `bg.bgMyPlayMinions` / `bg.bgBoardFrozen`，与 `bgOps.*` 调用交织，
-//! 实现方不能独占它。每次调用经 [`crate::tracker::bg_api::BgCtx`]（可写）/ [`crate::tracker::bg_api::BgReadCtx`]（只读）借出。
+//! 实现方不能独占它。每次调用经 [`crate::tracker::bg_api::BgCtx`]（可写）/
+//! [`crate::tracker::bg_api::BgReadCtx`]（只读）借出。
 //! 战棋会话与它的值类型只在 [`crate::bg::session`] 定义一份（此前两包各翻译了一遍、类型互不兼容）：
-//! [`crate::tracker::session`] 再导出 `BgSession` 及其内联值类型，`trackerModel.ts` 的战棋结构不经本包再导出。
+//! [`crate::tracker::session`] 再导出
+//! `BgSession` 及其内联值类型，`trackerModel.ts` 的战棋结构不经本包再导出。
 //! 实现方经 `BgOps::with_session` 借入，自己不再持有会话。
 //!
 //! ## 已知语义差异（本波）
@@ -76,24 +80,30 @@
 //! 1. **定时器不在 hm-core**。TS 的 `postGameTimer`（结算后 10 s 清场）、`detachTimer`
 //!    （解绑宽限）、`matchRetryTimer`（战绩重试退避）、`bgSimDebounce` 都是 `setTimeout`。
 //!    hm-core 无运行时：状态与口径照搬，但「到点触发」改为 hm-app 调
-//!    [`crate::tracker::Tracker::fire_post_game_clear`] / [`crate::tracker::Tracker::detach_session`]。金标是同步重放，
+//!    [`crate::tracker::Tracker::fire_post_game_clear`] /
+//!    [`crate::tracker::Tracker::detach_session`]。金标是同步重放，
 //!    这些定时器在录制期本就没触发过，VM 不受影响。
 //! 2. **战绩重试队列与 spill 不在 hm-core**（`pendingMatches.ts` 是 IO 层）。
-//!    [`crate::tracker::Tracker`] 只负责组装 `MatchRecord` 并投给 `on_match`；限次 / 限长 / 落盘归 hm-app。
-//! 3. **`refreshLogAnchor` 的 `fs.statSync` 改为注入**（[`crate::tracker::Tracker::with_log_anchor`]），
+//!    [`crate::tracker::Tracker`] 只负责组装 `MatchRecord` 并投给
+//!    `on_match`；限次 / 限长 / 落盘归 hm-app。
+//! 3. **`refreshLogAnchor` 的 `fs.statSync`
+//!    改为注入**（[`crate::tracker::Tracker::with_log_anchor`]），
 //!    默认返回 0（= TS 里 stat 失败的分支）。
-//! 4. **`dayStartMs` 的本地时区改为注入**（[`crate::tracker::Tracker::with_local_offset`]），默认 UTC。
+//! 4. **`dayStartMs`
+//!    的本地时区改为注入**（[`crate::tracker::Tracker::with_local_offset`]），默认 UTC。
 //!    金标导出钉了 `TZ=UTC`，与默认一致；hm-app 须注入真实本地时区。
 //! 5. **`console.warn` → 无**：hm-core 不依赖 `tracing`；告警点用 `debug_*` 访问器暴露状态
 //!    （`local_heuristic_conflict` / `pending_overflowed` 本就进 VM）。
 //! 6. **`clearAfterGame` 的 `this.power.reset()` 走回调**：解析器的实体表
 //!    归宿主（hm-app 的 watcher 线程）所有，[`crate::tracker::Tracker`] 只在一局收尾时通知它清空。
-//!    用 [`crate::tracker::Tracker::with_power_reset`] 注入，默认空操作。**宿主必须接**：不接的话跨局的
+//!    用 [`crate::tracker::Tracker::with_power_reset`]
+//!    注入，默认空操作。**宿主必须接**：不接的话跨局的
 //!    实体 id 复用会把上一局的卡面带进新局。顺序与 TS 一致：`resetAfterGame()` →
 //!    `power.reset()` → 按 reason 丢重连快照。
 //! 7. **`session_vm` 的输入由调用方给**：TS 的 `sessionRecapFrom(matches.list(), now)`
 //!    读的是战绩存档（`hm-data::matches`），不是对局状态；Rust 侧
-//!    [`crate::tracker::Tracker::session_vm`] 收一组 [`crate::tracker::match_::SessionRow`]，时钟与时区仍走注入点。
+//!    [`crate::tracker::Tracker::session_vm`] 收一组
+//!    [`crate::tracker::match_::SessionRow`]，时钟与时区仍走注入点。
 //! 8. **战绩重试队列 / spill 不在这里**（见上 2）：`Tracker::on_match` 投出去即结束。
 //!
 //! ## 金标：全集严格比对（无掩码）
@@ -126,10 +136,13 @@
 //! | [`crate::tracker::Tracker::with_on_change`] / [`crate::tracker::Tracker::with_on_match`] | 宿主的变更信号 / 待落库战绩队列 | 前端不刷新 / 战绩丢失 |
 //! | [`crate::tracker::Tracker::with_archetypes`]（或 [`crate::tracker::Tracker::set_archetypes`]）/ [`crate::tracker::Tracker::set_quality`] | hm-data 的原型库 / 品质档案 | 原型名与金卡标记缺失 |
 //!
-//! 构造之后会变的依赖走 `set_*`：[`crate::tracker::Tracker::set_cards`]（换卡库）、[`crate::tracker::Tracker::set_settings`]（设置下发）、
-//! [`crate::tracker::Tracker::set_quality`] / [`crate::tracker::Tracker::set_archetypes`]（宿主存储就绪后再接）。
+//! 构造之后会变的依赖走 `set_*`：[`crate::tracker::Tracker::set_cards`]（换卡库）、
+//! [`crate::tracker::Tracker::set_settings`]（设置下发）、
+//! [`crate::tracker::Tracker::set_quality`] /
+//! [`crate::tracker::Tracker::set_archetypes`]（宿主存储就绪后再接）。
 //!
-//! 另有两处不经 [`crate::tracker::Tracker`]：卡库要用 `hm_data` 的 `secrets_of_class_ruled` 预热奥秘池
+//! 另有两处不经 [`crate::tracker::Tracker`]：卡库要用
+//! `hm_data` 的 `secrets_of_class_ruled` 预热奥秘池
 //! （trait 上的 `secrets_of_class` 拿不到规则表，同名多版本会挑错版本；两条路共用同一份
 //! 缓存，先调哪条哪条的结果就被缓存），以及定时器（见上「已知语义差异」第 1 条）。
 
