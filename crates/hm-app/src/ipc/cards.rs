@@ -152,8 +152,14 @@ async fn resolve_card_context(
 fn card_detail(
     db: &hm_data::cards::CardsDb,
     id: &str,
-    resolved: CardRelatedContext,
+    mut resolved: CardRelatedContext,
 ) -> CardDetailVM {
+    if resolved.suppress_creator_relations {
+        resolved.assemble = None;
+        resolved.dynamic = None;
+        resolved.dynamic_parts = None;
+        resolved.condition = None;
+    }
     let (parents, related) = static_relations(db, id, &resolved);
     let card = db.get(id).map(|c| c.to_lite());
     let mut detail = details_payload(card, parents, related, None, None, resolved.dynamic);
@@ -173,6 +179,9 @@ fn static_relations(
     id: &str,
     resolved: &CardRelatedContext,
 ) -> (Vec<CardLiteVM>, Vec<CardLiteVM>) {
+    if resolved.suppress_creator_relations {
+        return (Vec::new(), Vec::new());
+    }
     let groups = db.related_groups(id);
     let tokens = match resolved.effect_id.as_deref() {
         Some(effect) if effect != id => db
@@ -983,6 +992,38 @@ mod tests {
             .map(String::as_str)
             .collect();
         assert_eq!(keys, ["card", "parents", "related", "dynamic"], "{body}");
+    }
+
+    #[test]
+    fn exact_hidden_creator_policy_clears_pools_but_keeps_the_card_face() {
+        use hm_core::types::{AssembleComponentVM, CardDynamicPartVM};
+        let dir = tempfile::tempdir().expect("temporary directory");
+        let s = related_stores(dir.path());
+        let resolved = CardRelatedContext {
+            suppress_creator_relations: true,
+            effect_id: Some("TST_700".to_owned()),
+            query_side: Some(MatchSide::Opp),
+            assemble: Some(AssembleComponentVM::default()),
+            dynamic: Some(DynamicRelatedVM::default()),
+            dynamic_parts: Some(vec![CardDynamicPartVM::default()]),
+            condition: Some(DynamicRelatedVM::default()),
+        };
+        let detail = s.with_cards(|db| super::card_detail(db, "TST_700", resolved));
+        assert_eq!(
+            detail.card.as_ref().map(|c| c.card_id.as_str()),
+            Some("TST_700")
+        );
+        assert!(detail.parents.is_empty() && detail.related.is_empty());
+        assert!(detail.assemble.is_none() && detail.dynamic.is_none());
+        assert!(detail.dynamic_parts.is_none() && detail.condition.is_none());
+        assert_eq!(detail.query_side, Some(MatchSide::Opp));
+        let body = wire(&IpcReply::Data(Some(detail)));
+        assert!(body.get("suppressCreatorRelations").is_none());
+        assert!(body.get("suppress_creator_relations").is_none());
+        let normal =
+            s.with_cards(|db| super::card_detail(db, "TST_700", CardRelatedContext::default()));
+        assert_eq!(ids(&normal.parents), ["TST_710"]);
+        assert_eq!(ids(&normal.related), ["TST_700t"]);
     }
 
     /// UI-1：`querySide` 只看 tracker 的接受标记，不按有没有对局结果推断——被拒不回显；接受了，有没有对局结果都回显。

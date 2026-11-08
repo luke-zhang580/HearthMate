@@ -9,6 +9,8 @@ use super::Tracker;
 
 #[derive(Debug, Default)]
 pub struct CardRelatedContext {
+    /// Internal host instruction for an exact hidden-card creator context; never serialized.
+    pub suppress_creator_relations: bool,
     /// None means that even static relations would describe an unconfirmed effect.
     pub effect_id: Option<String>,
     /// Side of the query the tracker accepted (current game, matching entity);
@@ -43,6 +45,11 @@ impl Tracker {
             || query.match_started_at <= 0
             || self.match_started_at() != Some(query.match_started_at)
         {
+            return result;
+        }
+        if self.hidden_creator_pool_context(card_id, query) {
+            result.query_side = Some(query.side);
+            result.suppress_creator_relations = true;
             return result;
         }
         if query
@@ -97,6 +104,27 @@ impl Tracker {
             .as_deref()
             .and_then(|id| self.deck_condition_for(id, query.side));
         result
+    }
+
+    /// Only the current hidden hand record can bind a displayed creator to this request.
+    fn hidden_creator_pool_context(&self, id: &str, query: &CardQueryContext) -> bool {
+        if query.side != MatchSide::Opp || self.cs.my_player_id <= 0 {
+            return false;
+        }
+        let Some(entity) = query.entity_id.filter(|entity| *entity > 0) else {
+            return false;
+        };
+        let Some(card) = self.cs.opp_hand.get(&entity) else {
+            return false;
+        };
+        if card.card_id.as_deref().is_some_and(|id| !id.is_empty()) {
+            return false;
+        }
+        let Some(creator) = card.creator_card_id.as_deref().filter(|id| !id.is_empty()) else {
+            return false;
+        };
+        self.display_creator(Some(creator)).as_deref() == Some(id)
+            && self.creator_pool_suppressed(creator)
     }
 
     fn detail_entity_matches(&self, entity: i64, id: &str, side: MatchSide) -> bool {

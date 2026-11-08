@@ -13,11 +13,20 @@
 //! | `consumedAtStart` | 开局效果把自己拆掉 | 过了调度即视为不在牌库（剩余归零） |
 //! | `setupDeckCopyCreators` | 开局把对手牌库的复制洗进自己牌库的卡（裂魂者阿扎莉娜） | 发牌期 CREATOR / CREATOR_DBID 指向它的 `CREATED → DECK` 算进牌库（TD-E-109，原 `tracker` 写死 `JAIL_430`） |
 //! | `unreliableCreators` | CREATOR 指向它不能证明「这张牌是本局生成的」的卡 | 来源账本不把它当可信创建者（TD-E-109，原 `tracker/origin.rs` 写死六张；HDT CreatorChanged / Firestone 原卡回插例外） |
+//! | `creatorDisplayParents` | 日志里当 CREATOR 出现的附魔 / 衍生 → 界面上显示的父卡 | 胶囊卡名、卡图按父卡取（只跳一层，不递归）；确定候选优先原始创建者；来源账本仍按原始 CREATOR 判，不走这张表 |
+//!
+//! `unreliableCreators` 里的找牌类（莫卓克的附魔、魔网枢纽、翡翠厚赠、巨熊之槌、异教地图的附魔、栉龙、后备预案、
+//! 拉法姆人梯、快进）按 Firestone 19.3.2 `libs/game-state/src/lib/services/cards/card-tutors.ts` 的找牌表登记：
+//! 它们抽到的牌带着自己的 CREATOR，但那张牌来自牌库，不是本局生成。
+//!
+//! `creatorDisplayParents` 的收录口径：卡号链（`Xe` / `Xt…` → `X`）+ 卡面能确认「进手牌的东西是父卡效果的一部分」
+//! 才登记（Firestone 19.3.2 `services/cards/gift-creators.ts` / `card-tutors.ts` 列为创建者的附魔与衍生）；
+//! 前缀巧合（黑暗之赐 `EDR_102t` 与狡诈拷问者 `EDR_102`）不收。条目指向自己的丢弃并留痕。
 //!
 //! 失败策略同其它规则表：文件缺失 / schema 不符 → 空表并留痕；条目结构非法（未知 `kind`、
 //! `merge` 缺 `copies` 或份数越界、`dbfId` 非正）→ 丢弃该条并留痕，绝不按半条规则记账。
 
-use indexmap::IndexMap;
+use indexmap::{IndexMap, IndexSet};
 use serde::{Deserialize, Serialize};
 use serde_json::Value;
 
@@ -111,6 +120,10 @@ pub struct DeckModelTables {
     setup_deck_copy_creators: IndexMap<String, String>,
     /// CREATOR 指向它不能证明「本局生成」的卡（基础 id → 说明）。
     unreliable_creators: IndexMap<String, String>,
+    /// 当 CREATOR 出现的附魔 / 衍生（基础 id）→ 界面上显示的父卡 id。
+    creator_display_parents: IndexMap<String, String>,
+    /// Display exclusions are independent of whether the creator proves live generation.
+    creator_pool_exclusions: IndexMap<String, String>,
     src: String,
     /// 文件没装上时为 `None`：表不登记。
     verified: Option<String>,
@@ -164,6 +177,27 @@ impl DeckModelTables {
             "unreliableCreators",
             raw.and_then(|v| v.get("unreliableCreators")),
         ));
+        // 值就是父卡 id：指向自己的条目没有意义（显示不会变），按坏数据丢弃并留痕
+        let mut creator_display_parents = IndexMap::new();
+        for (child, parent) in loader.string_record_noted(
+            FILE,
+            "creatorDisplayParents",
+            raw.and_then(|v| v.get("creatorDisplayParents")),
+        ) {
+            let child_base = strip_set_prefix(&child).to_owned();
+            if strip_set_prefix(&parent) == child_base {
+                loader.note(
+                    FILE,
+                    format!("段 creatorDisplayParents 的条目 {child} 指向自己，已丢弃"),
+                );
+                continue;
+            }
+            creator_display_parents.insert(child_base, parent);
+        }
+        let creator_pool_exclusions = raw
+            .and_then(|v| v.get("creatorPoolExclusions"))
+            .map(|v| normalize(loader.string_record_noted(FILE, "creatorPoolExclusions", Some(v))))
+            .unwrap_or_default();
         let (src, verified) = super::data::src_and_verified(raw);
         Self {
             sideboards,
@@ -172,6 +206,8 @@ impl DeckModelTables {
             consumed_at_start,
             setup_deck_copy_creators,
             unreliable_creators,
+            creator_display_parents,
+            creator_pool_exclusions,
             src: src.unwrap_or_default(),
             verified: raw.map(|_| verified.unwrap_or_default()),
         }
@@ -262,7 +298,32 @@ impl DeckModelTables {
                 .contains_key(strip_set_prefix(card_id))
     }
 
-    /// 规则表登记（C-12）：五段各一张表，卡牌 id 的存在性与类型由规则表校验逐表核对。
+    /// This creator has no reliable hover pool; it may still prove live generation.
+    #[must_use]
+    pub fn creator_pool_excluded(&self, card_id: &str) -> bool {
+        self.verified.is_none()
+            || self
+                .creator_pool_exclusions
+                .contains_key(strip_set_prefix(card_id))
+    }
+
+    /// 附魔 / 衍生 → 显示父卡表（基础 id → 父卡 id）。
+    #[cfg(any(test, feature = "test-support"))]
+    #[must_use]
+    pub fn creator_display_parents(&self) -> &IndexMap<String, String> {
+        &self.creator_display_parents
+    }
+
+    /// 日志里当 CREATOR 出现的这张附魔 / 衍生在界面上该显示成哪张父卡；没登记返回 `None`（照原 id 显示）。
+    /// 只查一层：父卡自己若也登记了父卡，不再往上跳。
+    #[must_use]
+    pub fn creator_display_parent(&self, card_id: &str) -> Option<&str> {
+        self.creator_display_parents
+            .get(strip_set_prefix(card_id))
+            .map(String::as_str)
+    }
+
+    /// 规则表登记：各段各一张表，卡牌 id 的存在性与类型由规则表校验逐表核对。
     pub(super) fn rule_tables(&self, game_build: &str) -> Vec<Result<RuleTable, RuleMetaError>> {
         let Some(verified) = self.verified.as_deref() else {
             return Vec::new();
@@ -313,12 +374,50 @@ impl DeckModelTables {
                 game_build,
             ),
             // TD-E-109：视界术（法术）、威兹班本体 / 英雄、规划狂人、进化融合怪——没有共同卡文，只锁类型
+            // 找牌类另有武器（巨熊之槌）与附魔（灭世 / 异教地图玩家附加效果）
             rule_table(
                 "DECK_MODEL_UNRELIABLE_CREATORS",
                 &self.src,
                 verified,
                 self.unreliable_creators.keys().cloned(),
-                Some(RuleExpect::types(&["MINION", "SPELL", "HERO"])),
+                Some(RuleExpect::types(&[
+                    "MINION",
+                    "SPELL",
+                    "WEAPON",
+                    "HERO",
+                    "ENCHANTMENT",
+                    "HERO_POWER",
+                    "LOCATION",
+                ])),
+                None,
+                game_build,
+            ),
+            rule_table(
+                "DECK_MODEL_CREATOR_POOL_EXCLUSIONS",
+                &self.src,
+                verified,
+                self.creator_pool_exclusions.keys().cloned(),
+                Some(RuleExpect::types(&["MINION", "SPELL", "ENCHANTMENT"])),
+                None,
+                game_build,
+            ),
+            // 附魔 / 衍生与它们的显示父卡都登记：拼错任一边都会静默失效（父卡查不到就只剩原 id）
+            rule_table(
+                "DECK_MODEL_CREATOR_DISPLAY_PARENTS",
+                &self.src,
+                verified,
+                self.creator_display_parents
+                    .iter()
+                    .flat_map(|(child, parent)| [child.clone(), parent.clone()])
+                    .collect::<IndexSet<String>>(),
+                Some(RuleExpect::types(&[
+                    "MINION",
+                    "SPELL",
+                    "WEAPON",
+                    "LOCATION",
+                    "ENCHANTMENT",
+                    "HERO_POWER",
+                ])),
                 None,
                 game_build,
             ),
@@ -484,6 +583,120 @@ mod tests {
             .collect();
         assert!(names.contains(&"DECK_MODEL_SETUP_DECK_COPY_CREATORS".to_owned()));
         assert!(names.contains(&"DECK_MODEL_UNRELIABLE_CREATORS".to_owned()));
+    }
+
+    /// 附魔 / 衍生 → 显示父卡：缺段按空表（不留痕，由计数锁兜）；非字符串值与指向自己的条目丢弃并留痕；
+    /// 链只跳一层；键按剥前缀命中；键与父卡一起登记成一张表。
+    #[test]
+    fn creator_display_parents_load_one_hop_only() {
+        let (missing, issues) = load_with_issues(&json!({
+            "schema": super::SCHEMA,
+            "src": "t",
+            "verified": "2026-11-08",
+            "unreliableCreators": { "CS2_053": "x" }
+        }));
+        assert!(missing.creator_display_parents().is_empty(), "缺段按空表");
+        assert_eq!(missing.creator_display_parent("FIR_919e"), None);
+        assert!(issues.is_empty(), "{issues:?}");
+
+        let (t, issues) = load_with_issues(&json!({
+            "schema": super::SCHEMA,
+            "src": "t",
+            "verified": "2026-11-08",
+            "creatorDisplayParents": {
+                "FIR_919e": "FIR_919",
+                "CORE_END_025e": "END_025",
+                "BAD_NUM": 7,
+                "BAD_EMPTY": "",
+                "SELF_e": "CORE_SELF_e",
+                "A": "B",
+                "B": "C"
+            }
+        }));
+        assert_eq!(
+            t.creator_display_parents().len(),
+            4,
+            "{:?}",
+            t.creator_display_parents()
+        );
+        assert_eq!(t.creator_display_parent("FIR_919e"), Some("FIR_919"));
+        assert_eq!(
+            t.creator_display_parent("CORE_FIR_919e"),
+            Some("FIR_919"),
+            "查询按剥前缀命中"
+        );
+        assert_eq!(
+            t.creator_display_parent("END_025e"),
+            Some("END_025"),
+            "键按剥前缀登记"
+        );
+        assert_eq!(
+            t.creator_display_parent("BAD_NUM"),
+            None,
+            "非字符串值不进表"
+        );
+        assert_eq!(t.creator_display_parent("BAD_EMPTY"), None, "空串不是卡号");
+        assert_eq!(t.creator_display_parent("SELF_e"), None, "指向自己的丢弃");
+        assert_eq!(
+            t.creator_display_parent("A"),
+            Some("B"),
+            "链只跳一层：A → B，不到 C"
+        );
+        assert_eq!(t.creator_display_parent("B"), Some("C"));
+        assert_eq!(t.creator_display_parent("C"), None);
+        assert_eq!(t.creator_display_parent("FIR_919"), None, "父卡自己不是键");
+        assert_eq!(issues.len(), 3, "{issues:?}");
+        assert!(
+            issues
+                .iter()
+                .any(|i| i.contains("SELF_e") && i.contains("指向自己")),
+            "{issues:?}"
+        );
+        let table = t
+            .rule_tables("256589")
+            .into_iter()
+            .map(|r| r.expect("登记合法"))
+            .find(|r| r.name == "DECK_MODEL_CREATOR_DISPLAY_PARENTS")
+            .expect("登记一张表");
+        assert_eq!(
+            table.ids,
+            ["FIR_919e", "FIR_919", "END_025e", "END_025", "A", "B", "C"],
+            "键与父卡都登记、去重保序"
+        );
+    }
+
+    #[test]
+    fn creator_pool_exclusions_are_independent_and_reject_bad_entries() {
+        let (loaded, issues) = load_with_issues(&json!({
+            "schema": super::SCHEMA,
+            "src": "reviewed creator display policy",
+            "verified": "2026-11-08",
+            "unreliableCreators": {"CS2_053": "draw source"},
+            "creatorPoolExclusions": {"CORE_OG_073": "hidden own deck copy", "TLC_247": "unobserved kill attribution", "BAD_NUMBER": 5, "BAD_NULL": null, "BAD_EMPTY": ""}
+        }));
+        assert!(loaded.creator_pool_excluded("OG_073"));
+        assert!(loaded.creator_pool_excluded("CORE_OG_073"));
+        assert!(loaded.creator_pool_excluded("TLC_247"));
+        assert!(!loaded.is_unreliable_creator("OG_073"));
+        assert!(loaded.is_unreliable_creator("CS2_053"));
+        assert!(!loaded.creator_pool_excluded("CS2_053"));
+        assert!(!loaded.creator_pool_excluded("BAD_NUMBER"));
+        assert!(!loaded.creator_pool_excluded("BAD_NULL"));
+        assert!(!loaded.creator_pool_excluded("BAD_EMPTY"));
+        assert_eq!(issues.len(), 3, "{issues:?}");
+        let (missing_section, _) = load_with_issues(
+            &json!({"schema": super::SCHEMA, "src": "t", "verified": "2026-11-08"}),
+        );
+        assert!(
+            !missing_section.creator_pool_excluded("OG_073"),
+            "Optional absent display section is empty"
+        );
+        let missing_file =
+            super::DeckModelTables::load(&mut RuleLoader::from_texts(indexmap::IndexMap::new()));
+        assert!(
+            missing_file.creator_pool_excluded("OG_073"),
+            "Unverified rules do not produce creator pools"
+        );
     }
 
     #[test]

@@ -9,6 +9,7 @@ use crate::markers::{
     dedup_possible_cards, hand_buff_vms, mechanic_markers, mechanic_markers_from_pool,
     possible_pool_worth_showing, PossibleCardInput,
 };
+use crate::rules::gen_pool::GenPoolFilter;
 use crate::types::{
     CardVM, OppArchetypeVM, OppCardVM, OppGuessCardVM, OppHandCardVM, OppSummonedVM, OppVM,
     PossibleCardVM,
@@ -135,8 +136,9 @@ impl Tracker {
             .iter()
             .map(|(card_id, s)| {
                 let card = self.cards.get_by_alias(card_id);
-                let creator = s
-                    .creator_card_id
+                // 日志里的创建者是附魔 / 衍生时按显示父卡取名、取图（`display_creator`）；候选按原始创建者查
+                let creator_id = self.display_creator(s.creator_card_id.as_deref());
+                let creator = creator_id
                     .as_deref()
                     .and_then(|id| self.cards.get_by_alias(id));
                 let pool = self.possible_from_creator(s.creator_card_id.as_deref(), Some(card_id));
@@ -169,7 +171,7 @@ impl Tracker {
                     cost: card.map_or(0, |c| c.cost),
                     count: s.count,
                     creator_name: creator.map(|c| c.name.clone()),
-                    creator_card_id: s.creator_card_id.clone(),
+                    creator_card_id: creator_id,
                     possible_cards: pool,
                     gift: gift.then_some(true),
                     markers: (!marks.is_empty()).then_some(marks),
@@ -191,6 +193,9 @@ impl Tracker {
                     .card_id
                     .as_deref()
                     .and_then(|id| self.cards.get_by_alias(id));
+                // 界面看到的创建者：附魔 / 衍生换成显示父卡（卡名、卡图锚点按它取）；
+                // 候选与时间之沙的门槛仍按日志里的原始创建者查
+                let creator_id = self.display_creator(rec.creator_card_id.as_deref());
                 // 身份已确定的手牌没有其它候选；关联卡的其它衍生物不是这张牌的可能身份。
                 // 时间之沙创建的牌没带 `SHATTERED` 也不给（第十二轮第 6 项，`created_candidates_allowed`）。
                 let pool = if rec.opening_coin
@@ -290,12 +295,11 @@ impl Tracker {
                         .get(&rec.entity_id)
                         .copied()
                         .or_else(|| known_card.map(|c| c.cost)),
-                    creator_card_id: rec.creator_card_id.clone(),
-                    creator_name: rec
-                        .creator_card_id
+                    creator_name: creator_id
                         .as_deref()
                         .and_then(|id| self.cards.get_by_alias(id))
                         .map(|c| c.name.clone()),
+                    creator_card_id: creator_id,
                     drawer_card_id: self.cs.entity_drawers.get(&rec.entity_id).cloned(),
                     drawer_name: self
                         .cs
@@ -539,15 +543,85 @@ impl Tracker {
         }])
     }
 
-    /// TS `possibleFromCreator`。
+    /// 界面上显示的创建者：日志里的 CREATOR 是附魔 / 衍生（`deckModel.json` 的 `creatorDisplayParents`，
+    /// 如永燃火凤的附魔「永燃」、布洛克斯加的奔逃的恐惧卫士）时换成父卡，其余照原 id；只跳一层，不递归。
+    /// 对手手牌 / 召唤物的卡名、卡图锚点按它取（候选见 [`Self::creator_candidates`]）；
+    /// 来源账本（`origin.rs`）按原始 CREATOR 判可信与否，不走这里。
+    pub(super) fn display_creator(&self, creator: Option<&str>) -> Option<String> {
+        creator.map(|id| {
+            self.rules
+                .creator_display_parent(id)
+                .unwrap_or(id)
+                .to_owned()
+        })
+    }
+
+    /// 创建者在 `genPool.json` 里登记的是「卡面点名的确定牌」（只有 `ids`，不看职业、不看对局状态；时空艇长 →
+    /// 幸运币、满月辉光 → 新月辉光、永燃火凤 → 另一张永燃火凤……）时，这几张就是它造出来的牌的全部候选。
+    /// 其它规则形态（收藏池、牌库 / 手牌来源、分支、按状态定费）在这里展不开，仍由卡图弹层按创建者查。
+    fn fixed_identity_pool(&self, creator_card_id: &str) -> Vec<CardData> {
+        let Some(filter) = self.rules.gen_pool_of(creator_card_id) else {
+            return Vec::new();
+        };
+        let Some(ids) = filter.ids.as_deref().filter(|ids| !ids.is_empty()) else {
+            return Vec::new();
+        };
+        let mut rest = filter.clone();
+        rest.ids = None;
+        rest.any_class = None;
+        rest.exclude_self = None;
+        if rest != GenPoolFilter::default() {
+            return Vec::new();
+        }
+        ids.iter()
+            .filter_map(|id| self.cards.get_by_alias(id))
+            .cloned()
+            .collect()
+    }
+
+    /// Display-only suppression checks the raw creator and its one-hop display parent.
+    pub(super) fn creator_pool_suppressed(&self, creator: &str) -> bool {
+        let denied =
+            |id: &str| self.rules.unreliable_creator(id) || self.rules.creator_pool_excluded(id);
+        denied(creator)
+            || self
+                .rules
+                .creator_display_parent(creator)
+                .is_some_and(denied)
+    }
+
+    /// 创建者造出来的牌的候选：卡面点名的确定牌最准，先看日志里原始创建者（附魔 / 衍生自己）登记的 `ids` 池，
+    /// 再看显示父卡的；都没有才退到卡库给显示父卡的衍生物关系（布洛克斯加的关联衍生物是五道传送门，
+    /// 而奔逃的恐惧卫士还回来的只会是布洛克斯加本人）。
+    fn creator_candidates(&self, creator_card_id: &str) -> Vec<CardData> {
+        let mut out = self.fixed_identity_pool(creator_card_id);
+        let shown = self.rules.creator_display_parent(creator_card_id);
+        if out.is_empty() {
+            out = shown
+                .map(|parent| self.fixed_identity_pool(parent))
+                .unwrap_or_default();
+        }
+        if out.is_empty() {
+            out = self
+                .cards
+                .related_groups_of(shown.unwrap_or(creator_card_id))
+                .tokens;
+        }
+        out
+    }
+
+    /// TS `possibleFromCreator`，`creator_card_id` 是日志里的原始创建者（见 [`Self::creator_candidates`]）。
     fn possible_from_creator(
         &self,
         creator_card_id: Option<&str>,
         known_card_id: Option<&str>,
     ) -> Option<Vec<PossibleCardVM>> {
+        if creator_card_id.is_some_and(|id| self.creator_pool_suppressed(id)) {
+            return None;
+        }
         let mut tokens: Vec<CardData> = Vec::new();
         if let Some(creator) = creator_card_id {
-            tokens.extend(self.cards.related_groups_of(creator).tokens);
+            tokens.extend(self.creator_candidates(creator));
         }
         if tokens.is_empty() {
             if let Some(known) = known_card_id {
@@ -868,6 +942,15 @@ mod possible_pool_tests {
                 ..crate::tracker::session::OppHandRec::default()
             },
         );
+        assert!(
+            t.opp_vm().hand[0].possible_cards.is_none(),
+            "缺规则时不猜池"
+        );
+        let rules = crate::rules::RuleSet::load(
+            &std::path::PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("../../data/rules"),
+        );
+        assert!(rules.rule_data_issues().is_empty());
+        let t = t.with_rules(Box::new(rules));
         let vm = t.opp_vm();
         let pool = vm.hand[0].possible_cards.as_deref().expect("候选池");
         assert_eq!(pool.len(), 30, "超过 16 种也全部列出");

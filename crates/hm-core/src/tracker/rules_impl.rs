@@ -33,6 +33,7 @@
 //! | `enchantment_grants_mechanic` | `deck_affect().grants_mechanic`（`grantedMechanics`，H-119） |
 //! | `sideboard_kind` / `deck_taint_on_play` / `deck_consumed_at_start` | [`RuleSet::sideboard_kind`] / `deck_model()` 的同名查询 |
 //! | `copies_deck_at_setup` / `unreliable_creator` | `deck_model()` 的 `copies_deck_at_setup` / `is_unreliable_creator`（TD-E-109） |
+//! | `creator_display_parent` | `deck_model()` 的同名查询（`creatorDisplayParents`） |
 //! | `passive_hero_power` | `deck_affect()` 的 `is_passive_hero_power`（TD-E-109） |
 //! | `fizzle_source` | `oracles()` 的 `is_fizzle_source`（TD-E-109） |
 //! | `is_faceless_enigma` / `past_secret_source` | `secrets()` 的同名查询（TD-E-109） |
@@ -328,6 +329,14 @@ impl RulesProvider for RuleSet {
         self.deck_model().is_unreliable_creator(card_id)
     }
 
+    fn creator_pool_excluded(&self, card_id: &str) -> bool {
+        self.deck_model().creator_pool_excluded(card_id)
+    }
+
+    fn creator_display_parent(&self, card_id: &str) -> Option<&str> {
+        self.deck_model().creator_display_parent(card_id)
+    }
+
     fn passive_hero_power(&self, card_id: &str) -> bool {
         self.deck_affect().is_passive_hero_power(card_id)
     }
@@ -525,6 +534,43 @@ mod tests {
             assert!(p.unreliable_creator(id), "{id}");
         }
         assert!(!p.unreliable_creator("EX1_339"));
+        // 找牌类（Firestone 19.3.2 `services/cards/card-tutors.ts`）：抽到的牌带它们的 CREATOR，但来自牌库
+        for id in [
+            "CATA_570e",
+            "MEND_504",
+            "EDR_234",
+            "TLC_515e",
+            "TLC_603",
+            "TIME_023",
+            "TIME_031",
+            "TIME_770",
+        ] {
+            assert!(p.unreliable_creator(id), "{id}");
+        }
+        assert!(
+            !p.unreliable_creator("EDR_253"),
+            "已撤回的新增项不进入来源排除表"
+        );
+        // 附魔 / 衍生 → 显示父卡（`deckModel.json` `creatorDisplayParents`）：只跳一层，父卡与未登记的回 `None`
+        for (child, parent) in [
+            ("CATA_570e", "CATA_570"),
+            ("CATA_591e", "CATA_591"),
+            ("TLC_515e", "TLC_515"),
+            ("FIR_919e", "FIR_919"),
+            ("END_025e", "END_025"),
+            ("TIME_861e1", "TIME_861"),
+            ("TIME_020t5t", "TIME_020"),
+            ("TLC_817t3", "TLC_817"),
+            ("TLC_817t4", "TLC_817"),
+        ] {
+            assert_eq!(p.creator_display_parent(child), Some(parent), "{child}");
+            assert_eq!(p.creator_display_parent(parent), None, "{parent}");
+        }
+        assert_eq!(
+            p.creator_display_parent("EDR_102t"),
+            None,
+            "黑暗之赐与狡诈拷问者只是前缀巧合，不是父卡"
+        );
         // 拉吉的被动英雄技能（`deckAffect.json` `passiveHeroPowers`）
         assert!(p.passive_hero_power("BE_004p"));
         assert!(!p.passive_hero_power("BE_004"));

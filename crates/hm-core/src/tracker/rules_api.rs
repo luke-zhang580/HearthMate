@@ -20,6 +20,7 @@
 //! | [`RulesProvider::libram_reduction_on_play`] / [`RulesProvider::libram_reduction_on_death`] | `hs/specialCounters.ts` 的 `LIBRAM_REDUCTION_ON_PLAY/_ON_DEATH` | 经默认方法 [`RulesProvider::libram_reduction_total`]（`hs/specialCounters.ts:589`）→ `trackerCounters.ts:417,418` |
 //! | [`RulesProvider::pool_kind_of`] | `hs/poolRules.ts:58 poolKindOf` | `trackerPools.ts:205` |
 //! | [`RulesProvider::copies_deck_at_setup`] / [`RulesProvider::unreliable_creator`] / [`RulesProvider::passive_hero_power`] / [`RulesProvider::fizzle_source`] / [`RulesProvider::is_faceless_enigma`] / [`RulesProvider::past_secret_source`] | （TS 侧是 tracker 里写死的卡号；TD-E-109 迁进 `deckModel` / `deckAffect` / `oracles` / `secrets` 四份表） | `constructed.rs` 的 `is_azalina_copy` / `play_effect_kind` / `note_oracle_play`、`origin.rs` 的 `reliable_creator`、`pools.rs` 的 fizzle 预览、`secrets.rs` 的无面谜团与过去来源 |
+//! | [`RulesProvider::creator_display_parent`] | （Rust 新增，TS 无对应；`deckModel` 的 `creatorDisplayParents`） | `opp.rs` 的 `display_creator`（对手手牌 / 召唤物与我方手牌的创建者显示） |
 //!
 //! ## 声明式过滤器三件
 //!
@@ -770,6 +771,20 @@ pub trait RulesProvider: Send + Sync {
     fn unreliable_creator(&self, card_id: &str) -> bool {
         let _ = card_id;
         true
+    }
+
+    /// A separate display policy; does not change the creator origin ledger.
+    fn creator_pool_excluded(&self, card_id: &str) -> bool {
+        let _ = card_id;
+        true
+    }
+
+    /// 日志里当 CREATOR 出现的附魔 / 衍生在界面上显示成哪张父卡（`deckModel.json` 的 `creatorDisplayParents`：
+    /// 永燃火凤的附魔「永燃」显示成永燃火凤……）。只查一层；没登记返回 `None`，调用方照原 id 显示。
+    /// 来源账本（`origin.rs`）不走这一项，按原始 CREATOR 判可信与否。
+    fn creator_display_parent(&self, card_id: &str) -> Option<&str> {
+        let _ = card_id;
+        None
     }
 
     /// 这个英雄技能进 PLAY 就是永久效果（`deckAffect.json` 的 `passiveHeroPowers`：拉吉的阳炎耀光）。

@@ -543,7 +543,8 @@ mod tests {
         // 改成「当前伙伴费用 + 偏移」的野兽池，条数不变）。
         // 复审 H-134：狂野版猛禽先驱 `CORE_EDR_004` 剥前缀后的键 `EDR_004`（→ 522，L12）；秘制配料 `JAIL_201` 从生成段挪到手写段
         // （卡文「随机德鲁伊牌」不限类型，生成器按类型写法与之不同；→ 523）。
-        assert_eq!(rules.gen_pool().manual().len(), 523);
+        // Reviewed fixed identities preserve exact target versions, including Classic variants.
+        assert_eq!(rules.gen_pool().manual().len(), 626);
         assert_eq!(rules.oracles().rules().len(), 10);
         // U-8：HSJSON 256589 卡文带“每局一次”的 7 张
         assert_eq!(rules.once_per_game().rules().len(), 7);
@@ -607,7 +608,9 @@ mod tests {
         assert_eq!(rules.oracles().fizzle_sources().len(), 1);
         assert_eq!(rules.deck_affect().passive_hero_powers().len(), 1);
         assert_eq!(rules.deck_model().setup_deck_copy_creators().len(), 1);
-        assert_eq!(rules.deck_model().unreliable_creators().len(), 6);
+        // Standard 16 and wild 37 rows normalize to 50 distinct creator keys.
+        assert_eq!(rules.deck_model().unreliable_creators().len(), 50);
+        assert_eq!(rules.deck_model().creator_display_parents().len(), 30);
         // `card-support-questions.md` Q17 第 4 批：治疗量 `AMOUNT_HEALED_THIS_GAME`（23 → 24）；
         // 第 5a 批：魔网额外触发、小行星额外伤害（24 → 26）；第 5b 批：塔雅的 `EXTRA_ANIMAL_COMPANION`（26 → 27，复审 G2-L5c-2）
         assert_eq!(rules.special_counters().player_counter_tags().len(), 27);
