@@ -1,4 +1,5 @@
-//! 竞技场三选一舞台：双击拖柄单独复位这一块的位置（hm-ui `overlay/drag.rs` `on_arena_dblclick`）。
+//! 竞技场三选一舞台：双击拖柄只复位 `overlayPosArena` 这一个键（hm-ui `overlay/drag.rs`
+//! `on_arena_dblclick`）；独立选秀面板共用这个键，会一起回默认位置。
 //!
 //! 起页同 [`super::wovl`]（[`Smoke::with_wasm_overlay_opts`]：回放夹具第 0 帧 + 中文词典），推帧关留牌舞台（与三选一
 //! 舞台同居中）、开三选一舞台（没有 `arenaDraft` 时舞台内容为空，拖柄照挂）；替身 `set_setting` 把补丁合进状态并推帧

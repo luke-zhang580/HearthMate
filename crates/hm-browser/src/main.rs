@@ -2,7 +2,9 @@
 //!
 //! ```text
 //! hm-browser cascade-smoke [--repo <仓库根>] [--dist <frontendDist>] [--out <输出目录>]
-//!     WASM 主窗 / 悬浮层真层叠冒烟，20 项断言 + `A10-W-*` 接线场景与补锁场景（smoke/tsport_b.rs）；<out>/summary.json
+//!     WASM 主窗 / 悬浮层真层叠冒烟，逐条跑 `smoke::checks::CHECKS`（其中 `A10-W-*` 接线场景在
+//!     smoke/wmain.rs 与 smoke/wovl*.rs，`TSPORT-B-*` 补锁场景在 smoke/tsport_b.rs）；
+//!     <out>/summary.json
 //! hm-browser cascade-smoke summarize [--out <输出目录>]
 //!     summary.json → 作业摘要（$GITHUB_STEP_SUMMARY）+ ::error / ::warning 注解
 //! hm-browser cascade-smoke probe <scenario> <lang> <w> <h> <theme> '<js 表达式>' [actions]

@@ -213,7 +213,7 @@ impl Smoke {
         ))
     }
 
-    /// `A10-W-18`：下发第 50 帧（对手手牌标记 9 枚胶囊）、对手副标题凑满 chip。
+    /// `A10-W-18`：下发 [`OHM_FRAME`] 场景帧（对手手牌标记 9 枚胶囊）、对手副标题凑满 chip。
     /// 构成：直接挂大字号样式表（不经任何换代触发）→ 胶囊压盖 >10%、两处副标题溢出（stale）；摘掉。
     /// 强制配色：大字号规则挂在 `@media (forced-colors: active)` 下，CDP 开强制配色 → 两帧内胶囊重排到压盖 ≤10%（或小于 stale）、
     /// 副标题重删不溢出；关掉 → 回到起始的压盖与 chip 数。换语言：规则挂在 `html[lang='en-US']` 下，推只改 `lang` 的帧（词典不动）
@@ -276,7 +276,7 @@ impl Smoke {
         ))
     }
 
-    /// `A10-W-19`：扣住 `document.fonts.ready`，下发第 53 帧（战棋），推三枚头部
+    /// `A10-W-19`：扣住 `document.fonts.ready`，下发 [`POOL_FRAME`]（战棋），推三枚头部
     /// 胶囊（full）。样式表落定一路：挂大字号、改金币文案让它按大字号摘（big）→ 摘掉大字号（stale：仍是旧摘除数）→ 放行
     /// `fonts.ready`（settle_once → restyle）→ chip 数回到同状态当场重画的数，且多于 stale。强制配色一路：大字号挂在
     /// `@media (forced-colors: none)` 下、改金币文案按大字号摘（fcBig）→ CDP 开强制配色（大字号失效 + restyle）→ chip 数

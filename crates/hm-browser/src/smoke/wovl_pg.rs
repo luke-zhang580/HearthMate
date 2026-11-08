@@ -1,9 +1,10 @@
 //! 冒烟 `A10-W-29` 与 `A10-W-30` 的真 DOM 场景。
 //! 是 [`super`]（wovl）的子模块，直接复用其私有的起页 / 推帧 / 稳定助手与真鼠标（CDP `Input.dispatchMouseEvent`）。
 //!
-//! - `A10-W-29`（hm-ui `overlay/tip.rs` 的 `hidden_unless_truncated` / `stash_native_title` / `hide_tip`）：卡名
-//!   `data-tip-overflow` 只在被省略号截断时出 tip；悬停期间摘掉原生 `title`，移开装回；普通 `data-tip` 照常出；
-//!   双方底部计数徽章只出一份 `#hm-tip`，不再叠加 `#card-pop` 文字浮窗；
+//! - `A10-W-29`（hm-ui `tip.rs` 的 `hidden_unless_truncated` / `stash_native_title` /
+//!   `hide_tip`）：卡名 `data-tip-overflow` 只在被省略号截断时出 tip；悬停期间摘掉原生 `title`，
+//!   移开装回；普通 `data-tip` 照常出；双方底部计数徽章只出一份 `#hm-tip`，不再叠加 `#card-pop`
+//!   文字浮窗；
 //! - `A10-W-30`（hm-ui `overlay/phase.rs` 的 `locked_just_now` → `tools::collapse_floating_pops`、`overlay/hotkey.rs`
 //!   的 toggle-lock → `CollapsePops`）：锁上那一帧收起图例 / 工具弹层 / 钉住的大图 / 自绘 tip `#hm-tip`；锁定热键当场
 //!   收起钉住的大图与自绘 tip；未翻转的帧不收（大图、tip 各一条反例）。
@@ -199,7 +200,7 @@ enum Open {
 }
 
 impl Smoke {
-    /// `A10-W-29`（hm-ui `overlay/tip.rs`）：推帧把主牌库两行改成短名「火球术」与
+    /// `A10-W-29`（hm-ui `tip.rs`）：推帧把主牌库两行改成短名「火球术」与
     /// 长名 → 真鼠标悬停短名 600 ms：`#hm-tip` 不出、该 `.name` 的 `title` 被摘掉，移开后 `title` 装回原名；长名（先断言
     /// `scrollWidth > clientWidth`，否则判场景不成立）悬停出 tip、文本含完整卡名，移开 tip 收起、`title` 装回；对照：
     /// 没挂 `data-tip-overflow` 的工具条按钮 `#deck-tool-adjust` 照常出 tip、文本即其 `data-tip`；双方底部疲劳徽章
@@ -285,7 +286,8 @@ impl Smoke {
     }
 
     /// `A10-W-30`（hm-ui `overlay/phase.rs` 锁定翻转 + `overlay/hotkey.rs`）：
-    /// 推第 27 帧（构筑对局、未锁）→ 三轮，每轮先推解锁帧、指针移开，再分别真点 `#deck-tool-legend` 开图例 /
+    /// 推 [`GAME_FRAME`]（对局中、卡组 / 对手面板都开）→ 三轮，每轮先推解锁帧、指针移开，
+    /// 再分别真点 `#deck-tool-legend` 开图例 /
     /// `#deck-tool-adjust` 开 `#deck-tools-pop` / 真点卡组一行钉住大图（`#card-pop.is-pinned`），推 `clickThroughLocked: true`
     /// 帧、等两帧：对应浮层收起；锁定热键：解锁、钉住大图后替身发 `overlay-hotkey {action:"toggle-lock"}`、不推帧：大图
     /// 当场收起（`html[data-locked]` 仍 false）；反例：再钉住、推一帧仍 `clickThroughLocked: false`：大图仍钉住显示；

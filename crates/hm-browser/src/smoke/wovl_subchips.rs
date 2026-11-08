@@ -89,7 +89,8 @@ impl Smoke {
         ))
     }
 
-    /// 战棋一路：回放第 53 帧（战棋局）、给三枚胶囊，逐档改字号倍率与客户区，每档量一次再当场重画一次。
+    /// 战棋一路：回放到 [`POOL_FRAME`]（战棋局）、给三枚胶囊，逐档改字号倍率与客户区，
+    /// 每档量一次再当场重画一次。
     async fn subchips_bg(&self) -> R<J> {
         let init = vec![
             OVLPRE1_JS.to_owned(),
