@@ -1,7 +1,7 @@
 //! 悬浮层阶段机（WASM 批 4 O-00，台账 `ir2/raw/C.md` §1.1）：本帧场景、卡组面板阶段标记、面板 / 贴屏部件
-//! 显隐、场景默认展开集 → [`OverlayVM`]（`AppState.overlay`）。
+//! 显隐、场景默认展开集 → [`hm_contract::overlay::OverlayVM`]（`AppState.overlay`）。
 //!
-//! 契约形状在 `hm_contract::overlay`，这里全量重导出并给出唯一的判定入口 [`overlay_vm`]；宿主帧装配
+//! 契约形状在 `hm_contract::overlay`，这里全量重导出并给出唯一的判定入口 [`crate::overlay_vm::overlay_vm`]；宿主帧装配
 //! （`hm-app` 的 `compose_frame`）每帧调一次。TS 渲染层本波照旧自己判定（发布仍是 TS 悬浮层），WASM
 //! 悬浮层（批 4）读这里的结论。
 //!
@@ -15,10 +15,10 @@
 //! | `panel.ts` `overlayPhase`（`overlay.ts` `applyPhase` 的入参拼法） | `overlay_phase`（全屏层 / 独立卡组窗两份入参） |
 //! | `panel.ts` `autoExpandKeys` | `auto_expand_keys`（含按族豁免；`prevPhase` 恒按 `''` 算，见「无帧间状态」） |
 //! | `panel.ts` `mulliganOfferCards(..).length` | `mulligan_offer_len` |
-//! | `panel.ts` `mulliganSectionVisible` | `mulligan_section_visible`（另加客户端牌桌门 [`ClientTable`]，UI-MULL-1） |
+//! | `panel.ts` `mulliganSectionVisible` | `mulligan_section_visible`（另加客户端牌桌门 [`crate::overlay_vm::ClientTable`]，UI-MULL-1） |
 //! | `panel.ts` `oppHandMarkersShouldShow`（全屏层，`soloPanel` 恒空） | `opp_hand_markers_should_show` |
-//! | `oppHandMarkers.ts` `buildMarkerChip`（门开着时的胶囊内容，O-07d） | [`OverlayVM::hand_markers`]（`crate::overlay_stage`） |
-//! | `overlay.ts` `panelsDetached`、`arena.ts` `renderArenaDraftPanel` 的 `drafting` 早退、`bg.ts` `deckPanelHiddenForBg` / `oppPanelHiddenForBg` / `bgPanelShouldShow`、`panel.ts` `secretsFallbackToDeck`、`overlay.ts` `boardBase` | [`overlay_vm`] 的 `panels` / `solo` 段 |
+//! | `oppHandMarkers.ts` `buildMarkerChip`（门开着时的胶囊内容，O-07d） | [`hm_contract::overlay::OverlayVM::hand_markers`]（`crate::overlay_stage`） |
+//! | `overlay.ts` `panelsDetached`、`arena.ts` `renderArenaDraftPanel` 的 `drafting` 早退、`bg.ts` `deckPanelHiddenForBg` / `oppPanelHiddenForBg` / `bgPanelShouldShow`、`panel.ts` `secretsFallbackToDeck`、`overlay.ts` `boardBase` | [`crate::overlay_vm::overlay_vm`] 的 `panels` / `solo` 段 |
 //!
 //! # 无帧间状态
 //!
@@ -28,7 +28,7 @@
 //!
 //! - 「第一次离开等待场景时展开持续物 / 入场序」改按「本帧不在等待场景」给出（等价于 TS 的
 //!   `prevPhase === ''`——渲染层每局的第一帧正是这一支）；
-//! - 「已自动展开过的不再给」由渲染层按 [`OverlayVM::match_key`] 分局记账、按族比对
+//! - 「已自动展开过的不再给」由渲染层按 [`hm_contract::overlay::OverlayVM::match_key`] 分局记账、按族比对
 //!   （`hm_contract::overlay::overlay_fold_family`），VM 每帧给的是**本帧想要展开**的全集。
 //!
 //! 由此只有一处口径差（报告登记）：局中把「持续物 / 入场序」开关从关拨到开，TS 不展开（错过了离开等待

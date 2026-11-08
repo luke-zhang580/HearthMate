@@ -5,21 +5,21 @@
 //!
 //! | TS | Rust |
 //! | --- | --- |
-//! | `DeckDefinition` / `SideboardCard` | [`DeckDefinition`] / [`SideboardCard`] |
-//! | `decodeDeckstring` | [`decode_deckstring`] |
-//! | `encodeDeckstring` | [`encode_deckstring`] |
-//! | `deckListFingerprint` | [`deck_list_fingerprint`] |
-//! | `matchesShareDeckList` | [`matches_share_deck_list`] |
-//! | `extractDeckstring` | [`extract_deckstring`] |
-//! | `preferredDeckstring` | [`preferred_deckstring`] |
-//! | `clipboardDeckIfChanged` | [`clipboard_deck_if_changed`] |
+//! | `DeckDefinition` / `SideboardCard` | [`crate::deckstring::DeckDefinition`] / [`crate::deckstring::SideboardCard`] |
+//! | `decodeDeckstring` | [`crate::deckstring::decode_deckstring`] |
+//! | `encodeDeckstring` | [`crate::deckstring::encode_deckstring`] |
+//! | `deckListFingerprint` | [`crate::deckstring::deck_list_fingerprint`] |
+//! | `matchesShareDeckList` | [`crate::deckstring::matches_share_deck_list`] |
+//! | `extractDeckstring` | [`crate::deckstring::extract_deckstring`] |
+//! | `preferredDeckstring` | [`crate::deckstring::preferred_deckstring`] |
+//! | `clipboardDeckIfChanged` | [`crate::deckstring::clipboard_deck_if_changed`] |
 //! | `clipboardDeckShouldNotify` | 不移植：Rust 侧就是 `Option::is_some` |
-//! | `BASIC_HERO_CARD_ID` | [`BASIC_HERO_CARD_ID`] / [`basic_hero_card_id`] |
-//! | `heroDbfForClass` | [`hero_dbf_for_class`] |
-//! | `playedToDeckCards` | [`played_to_deck_cards`] |
+//! | `BASIC_HERO_CARD_ID` | [`crate::deckstring::BASIC_HERO_CARD_ID`] / [`crate::deckstring::basic_hero_card_id`] |
+//! | `heroDbfForClass` | [`crate::deckstring::hero_dbf_for_class`] |
+//! | `playedToDeckCards` | [`crate::deckstring::played_to_deck_cards`] |
 //!
 //! **错误消息是契约**：ipc 层按消息文本分流，金标 `fixtures/golden/deckstring/invalid.json`
-//! 逐条锁住。[`DeckstringError`] 的 `Display` 与 TS `throw new Error(...)` 的文本逐字相同。
+//! 逐条锁住。[`crate::deckstring::DeckstringError`] 的 `Display` 与 TS `throw new Error(...)` 的文本逐字相同。
 //!
 //! TS 的 `VarintWriter` 早期用 `n >>> 0` 截断（D-11 已修）；Rust 侧一律走 `u64`，
 //! 天然没有 32 位截断问题，范围检查仍按 TS 的 `MAX_VARINT` 口径显式做。
@@ -51,7 +51,7 @@ const MAX_VARINT: u64 = 0xffff_ffff;
 
 /// 备牌区条目（「音乐会主唱」ETC、「千变机甲」Zilliax）。
 ///
-/// 字段顺序即 [`deck_list_fingerprint`] 里 `JSON.stringify` 的键序，勿调整。
+/// 字段顺序即 [`crate::deckstring::deck_list_fingerprint`] 里 `JSON.stringify` 的键序，勿调整。
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
 pub struct SideboardCard {
     pub card: i64,

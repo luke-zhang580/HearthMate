@@ -1,5 +1,5 @@
 //! 悬浮层计数徽章（WASM 批 4，O-03；台账 `ir2/raw/C.md` §1.1）：两侧徽章「显不显、写什么字、属于哪一节、
-//! 默认收起态露不露、要不要上危险色」的宿主口径，产出 [`CounterBadgeVM`] 列表挂到 `AppState.counterBadges`
+//! 默认收起态露不露、要不要上危险色」的宿主口径，产出 [`hm_contract::badges::CounterBadgeVM`] 列表挂到 `AppState.counterBadges`
 //! （`hm-app` 的 `compose_frame`）。
 //!
 //! # TS 出处（行号以 6fd4357b 为准）
@@ -9,14 +9,14 @@
 //! | `overlayHud.ts:861-1328` `COUNTER_SPECS`（57 条：数值文案 + Auto 口径） | `counter_spec` 逐条（每臂注 TS 行号） |
 //! | `overlayHud.ts:815-859` `num` / `flag` / `cardCounter` / `synergyCounter` | `Pick` / `card_counter` / `synergy_counter` |
 //! | `overlayHud.ts:1408-1433` `visibleCounters`（侧可得 → 有值 → 三态，id 序即 DOM 序） | `side_badges` |
-//! | `overlayHud.ts:1436` / `1450-1455` `COUNTER_MAX_SHOWN` / `counterShownCount`（默认 6 枚，锁定全显） | `COUNTER_MAX_SHOWN` → [`CounterBadgeVM::visible`] |
-//! | `overlayHud.ts:1343-1354` `counterSemantics`（疲劳将致命 → `.bad` ▼） | [`CounterBadgeVM::danger`] |
-//! | `overlayHud.ts:1373-1381` `applyCounterTone`（值为 `'0'` → `.zero`） | [`CounterBadgeVM::zero`] |
-//! | `overlayHud.ts:1356-1358` + `overlay/counters.ts:165-168` `counterTipText` / `counterBadgeTitle` | [`CounterBadgeVM::tip`] |
-//! | `overlayHud.ts:1383-1401` `counterBadge`（标签 `counter.<id>`、`tone-*` 类） | [`CounterBadgeVM::label`] / [`CounterBadgeVM::tone`] |
+//! | `overlayHud.ts:1436` / `1450-1455` `COUNTER_MAX_SHOWN` / `counterShownCount`（默认 6 枚，锁定全显） | `COUNTER_MAX_SHOWN` → [`hm_contract::badges::CounterBadgeVM::visible`] |
+//! | `overlayHud.ts:1343-1354` `counterSemantics`（疲劳将致命 → `.bad` ▼） | [`hm_contract::badges::CounterBadgeVM::danger`] |
+//! | `overlayHud.ts:1373-1381` `applyCounterTone`（值为 `'0'` → `.zero`） | [`hm_contract::badges::CounterBadgeVM::zero`] |
+//! | `overlayHud.ts:1356-1358` + `overlay/counters.ts:165-168` `counterTipText` / `counterBadgeTitle` | [`hm_contract::badges::CounterBadgeVM::tip`] |
+//! | `overlayHud.ts:1383-1401` `counterBadge`（标签 `counter.<id>`、`tone-*` 类） | [`hm_contract::badges::CounterBadgeVM::label`] / [`hm_contract::badges::CounterBadgeVM::tone`] |
 //! | `overlay/counters.ts` 的 Auto / 文案纯函数（`fatigueAutoVisible` …… `overloadLabel`） | 本模块同名私有函数 |
 //! | `overlay/panel.ts:10-12` `playedThisTurnVisible`、`:98-107` `i18nEnumValue`（悬浮层 `tEnum`） | `played_this_turn_visible` / `enum_text` |
-//! | `counters.ts` `shouldShowCounter` / `counterSideAvailable` / `SPECIAL_COUNTER_TONE` | [`super::should_show_counter`] / [`super::counter_side_available`] / [`super::counter_tone`] |
+//! | `counters.ts` `shouldShowCounter` / `counterSideAvailable` / `SPECIAL_COUNTER_TONE` | [`crate::counters::should_show_counter`] / [`crate::counters::counter_side_available`] / [`crate::counters::counter_tone`] |
 //!
 //! # 仍留在渲染层的
 //!
@@ -113,7 +113,7 @@ pub struct BadgeSettings {
 
 impl BadgeSettings {
     /// 从设置的 JSON 形态取（宿主传下发给渲染层的那份脱敏设置分片——三项都不是密钥，与渲染层读到的是同一份）。
-    /// 缺键 / 类型不符按 `false`；`counterModes` 不是对象时按全 `auto`，未知值不覆盖（[`sanitize_counter_modes`]）。
+    /// 缺键 / 类型不符按 `false`；`counterModes` 不是对象时按全 `auto`，未知值不覆盖（[`crate::counters::sanitize_counter_modes`]）。
     #[must_use]
     pub fn from_settings_json(settings: &serde_json::Value) -> Self {
         let flag = |key: &str| {
@@ -233,10 +233,10 @@ impl<'a> BadgeInput<'a> {
     }
 }
 
-/// 本帧两侧要画的徽章：我方在前、对手在后，各侧按 [`SPECIAL_COUNTER_IDS`] 的顺序（= TS `COUNTER_SPECS`）。
+/// 本帧两侧要画的徽章：我方在前、对手在后，各侧按 [`crate::types::SPECIAL_COUNTER_IDS`] 的顺序（= TS `COUNTER_SPECS`）。
 ///
 /// 每侧逐个计数器（TS `visibleCounters`）：该侧不可得（单例 / 对手日志不可得）跳过 → 该侧施放结果丢失（H-40）
-/// 或本局历史有缺口（H-152，[`hidden_by_history_gap`]）而这项按事件累计的跳过、连 Always 也不显示 → tracker 说
+/// 或本局历史有缺口（H-152，`hidden_by_history_gap`）而这项按事件累计的跳过、连 Always 也不显示 → tracker 说
 /// 这项「不知道」（H-151，[`BadgeInput::unknown`]）跳过、连 Always 也不显示 → 该侧无数据（深渊诅咒缺标签）跳过、
 /// 连 Always 也不显示 → 三态判定（never 压过一切、always 连 0 也显示、auto 交给本条口径——但 tracker 说这项
 /// 「相关卡在本局模式用不了、该侧也没出现过」（[`BadgeInput::unreachable`]）时 auto 不出）。

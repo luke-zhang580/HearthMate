@@ -1,6 +1,6 @@
 //! Fabled 卡组组合：这些成员共同加入起始牌库，不包括效果产生的后续衍生物。
 //! 主源 HDT `CardIds.FabledGroups`（34.0，后续补丁保持同组）：
-//! https://github.com/HearthSim/Hearthstone-Deck-Tracker/commit/aac637aee04285c9deaa6dcf4f677050c032534e
+//! <https://github.com/HearthSim/Hearthstone-Deck-Tracker/commit/aac637aee04285c9deaa6dcf4f677050c032534e>
 //! ID 对照随包 HSJSON 卡库；Broxigar 只带 First Portal，不能推测后续 Portal。
 
 pub const FABLED_GROUPS: &[&[&str]] = &[

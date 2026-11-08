@@ -4,8 +4,8 @@
 //!
 //! | TS | Rust | 口径 |
 //! | --- | --- | --- |
-//! | `compareCardName` | [`compare_card_name`] | 卡名：`Intl.Collator(['zh-Hans-CN','zh'])`（汉字按拼音） |
-//! | `compareKey` | [`compare_key`] | 键（cardId / race / school）：码点序，不随 locale 漂移 |
+//! | `compareCardName` | [`crate::collate::compare_card_name`] | 卡名：`Intl.Collator(['zh-Hans-CN','zh'])`（汉字按拼音） |
+//! | `compareKey` | [`crate::collate::compare_key`] | 键（cardId / race / school）：码点序，不随 locale 漂移 |
 //!
 //! 卡名序**进 VM**（战棋随从池、英雄行、商店、三连提示、墓地、场上持续物…），
 //! 因此它是契约的一部分而不是展示层的自由发挥：用码点序会与金标逐条对不上。

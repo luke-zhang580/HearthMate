@@ -2,28 +2,28 @@
 //!
 //! | TS | Rust |
 //! | --- | --- |
-//! | `CounterVis` / `CounterSideModes` / `CounterModes` | [`CounterVis`] / [`CounterSideModes`] / [`CounterModes`]（均在 [`crate::types`]） |
-//! | `SPECIAL_COUNTER_IDS` / `SpecialCounterId` | [`SPECIAL_COUNTER_IDS`] / [`SpecialCounterId`] |
+//! | `CounterVis` / `CounterSideModes` / `CounterModes` | [`crate::types::CounterVis`] / [`crate::types::CounterSideModes`] / [`crate::types::CounterModes`] |
+//! | `SPECIAL_COUNTER_IDS` / `SpecialCounterId` | [`crate::types::SPECIAL_COUNTER_IDS`] / [`crate::types::SpecialCounterId`] |
 //! | `defaultCounterModes`（`hs/specialCounters`） | [`crate::types::default_counter_modes`] |
-//! | `sanitizeCounterModes`（`hs/specialCounters`） | [`sanitize_counter_modes`] |
+//! | `sanitizeCounterModes`（`hs/specialCounters`） | [`crate::counters::sanitize_counter_modes`] |
 //!
 //! TS 侧 `SPECIAL_COUNTER_IDS` 是 `SpecialCounterId` 的唯一定义源；Rust 侧两者都在
 //! [`crate::types`]（P0-A 契约），本模块只补设置清洗。id 的字符串往返（`as_str` / `from_key`）
 //! 随类型迁到 `hm-contract`（2026-09-24，孤儿规则要求 inherent impl 与类型同 crate），调用写法不变。
 //!
-//! WASM 批 4（O-03）起悬浮层计数徽章由宿主判定（[`badges`]），渲染层原先独享的几条口径随之移到这里。「侧可显」与
+//! WASM 批 4（O-03）起悬浮层计数徽章由宿主判定（[`crate::counters::badges`]），渲染层原先独享的几条口径随之移到这里。「侧可显」与
 //! 「小节分组」两张表的**唯一定义**在 `hm_contract::counters_ui`（设置页 `hm-ui` 与宿主 `set-ui-mode` 都直接调）：
-//! 本模块重导出 [`counter_side_available`]，[`counter_tone`] 由
+//! 本模块重导出 [`crate::counters::counter_side_available`]，[`crate::counters::counter_tone`] 由
 //! `counters_ui::counter_section` 一一映射（r13，NEW-r10-frames-02 / B-09：此前两边各抄一份、互不对拍）：
 //!
 //! | TS（`src/shared/counters.ts`） | Rust |
 //! | --- | --- |
-//! | `shouldShowCounter`（三态：never 压过一切、always 显示 0、auto 交给协同判定） | [`should_show_counter`] |
-//! | `SINGLETON_COUNTER_IDS` / `OPP_UNAVAILABLE_COUNTER_IDS` / `counterSideAvailable` | [`counter_side_available`]（= `counters_ui` 那一份） |
-//! | `CounterTone` / `SPECIAL_COUNTER_TONE`（设置页五小节 = 悬浮层徽章分组） | [`CounterBadgeTone`] / [`counter_tone`]（映射 `counters_ui::counter_section`） |
+//! | `shouldShowCounter`（三态：never 压过一切、always 显示 0、auto 交给协同判定） | [`crate::counters::should_show_counter`] |
+//! | `SINGLETON_COUNTER_IDS` / `OPP_UNAVAILABLE_COUNTER_IDS` / `counterSideAvailable` | [`crate::counters::counter_side_available`]（= `counters_ui` 那一份） |
+//! | `CounterTone` / `SPECIAL_COUNTER_TONE`（设置页五小节 = 悬浮层徽章分组） | [`hm_contract::badges::CounterBadgeTone`] / [`crate::counters::counter_tone`]（映射 `counters_ui::counter_section`） |
 //!
 //! `counterVisSelectValue`（设置页下拉把未知值当 auto）仍只在渲染层；宿主读设置走更严的
-//! [`sanitize_counter_modes`]（未知值不覆盖）。
+//! [`crate::counters::sanitize_counter_modes`]（未知值不覆盖）。
 
 pub use crate::types::{
     default_counter_modes, CounterModes, CounterSideModes, CounterVis, SpecialCounterId,
@@ -31,7 +31,7 @@ pub use crate::types::{
 };
 pub use hm_contract::badges::CounterBadgeTone;
 /// 计数器在该侧是否可设置 / 可渲染（TS `counterSideAvailable`）：唯一定义在 `hm_contract::counters_ui`（设置页的专家补丁
-/// `hm-app::onboarding` 与悬浮层徽章 [`badges`] 读同一份）。
+/// `hm-app::onboarding` 与悬浮层徽章 [`crate::counters::badges`] 读同一份）。
 pub use hm_contract::counters_ui::counter_side_available;
 
 use hm_contract::counters_ui::{counter_section, CounterSection};

@@ -460,7 +460,7 @@ struct PickedSlots<'a> {
 }
 
 /// 牌库清单能判定的过滤器：要按来源、打出记录或按不同卡判定的键（`notInInitialDeck`、`playedThisGame`、
-/// `highestCost`、`lowestCost`）不支持，「看起始卡组」（`startDeck`）只有条件卡认（见 [`deck_condition_supports`]），
+/// `highestCost`、`lowestCost`）不支持，「看起始卡组」（`startDeck`）只有条件卡认（见 `deck_condition_supports`），
 /// `any` 的子过滤器里不能有集合键，按张数取最高与取最低不能同时写。
 #[must_use]
 pub fn deck_list_supports(filter: &DrawPoolFilter) -> bool {

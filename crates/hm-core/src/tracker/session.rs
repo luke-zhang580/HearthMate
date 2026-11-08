@@ -597,7 +597,7 @@ pub struct ConstructedSession {
     /// Explicit HAND/PLAY keyword values, including removals; cleared when the entity leaves
     /// HAND/PLAY or changes identity. A reconnect snapshot that redefines a known entity
     /// replaces them with its tags and enters [`Self::partial_keywords`]. Only remove entries
-    /// through [`Self::forget_keywords`].
+    /// through `forget_keywords`.
     pub entity_keywords: IndexMap<i64, IndexMap<String, bool>>,
     /// 由重连快照重新定义的公开实体。快照不打印值为 0 的标签：`entity_keywords` 里预置的 `false`
     /// 只挡住牌面回落，不代表“没有”；能确定的只有之后补发的 `true` 和沉默。与 `entity_keywords`

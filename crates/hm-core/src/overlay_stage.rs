@@ -6,9 +6,9 @@
 //!
 //! | 入口 | 谁调 | 产出 |
 //! | --- | --- | --- |
-//! | [`mulligan_stage_vm`] | hm-app 帧装配（`panels.mulliganStage` 为真时；要读 `metaStats` 分片） | `OverlayVM.mulligan` |
+//! | [`crate::overlay_stage::mulligan_stage_vm`] | hm-app 帧装配（`panels.mulliganStage` 为真时；要读 `metaStats` 分片） | `OverlayVM.mulligan` |
 //! | `opp_hand_markers_vm` | [`crate::overlay_vm::overlay_vm`]（`panels.oppHandMarkers` 为真时） | `OverlayVM.handMarkers` |
-//! | [`StreamerMaskClock`] | hm-app 引擎（设置下发时记沿、出快照时算窗口） | `GameVM.streamerMaskUntil` |
+//! | [`crate::overlay_stage::StreamerMaskClock`] | hm-app 引擎（设置下发时记沿、出快照时算窗口） | `GameVM.streamerMaskUntil` |
 //!
 //! 显隐门（留牌舞台 / 标记层出不出）是 w4-host-overlay 的 `OverlayPanelsVM`，这里不重判；几何（舞台矩形、扇形
 //! 偏移、拥挤错排、胶囊字号）留给 `hm-ui::geometry`。
@@ -22,19 +22,19 @@
 //! | `panel.ts` `mullKeepTone` | 复用 [`crate::tracker::mulligan::mulligan_advice_of_keep`]（战绩调度建议同一份） |
 //! | `mulligan.ts` `mulliganAdvice`（徽章文案 / 数值 / 样本量；舞台格不区分样本可不可靠） | `stage_card` |
 //! | `mulligan.ts` 182 的格提示 + `mulliganAdvice` 的 `keepTitle`（r14；`overlayMath.ts` `metaSourceOf` / `metaSampleSuffix`） | `cell_tip` / `keep_source_of` / `keep_title`（来源注记复用 `crate::deck_panel`） |
-//! | `mulligan.ts` `renderMulliganOnCards` 的 `withHead` | [`mulligan_stage_vm`] 的 `with_head` |
+//! | `mulligan.ts` `renderMulliganOnCards` 的 `withHead` | [`crate::overlay_stage::mulligan_stage_vm`] 的 `with_head` |
 //! | `panel.ts` `overlayMetaNum`、`format.ts` `compactCount` | `meta_num` / [`hm_contract::jsfmt::compact_count`] |
 //! | `oppHandMarkers.ts` `sourceIcon` / `buildMarkerChip` 的各格显隐 | `marker_badge` / `marker_chip` |
 //! | `panel.ts` `oppHandMarkerTurn` / `oppHandMarkerName` / `oppHandKnown` / `oppHandAged` | `marker_turn` / `marker_round`（r14） / `marker_name` / `marker_chip` |
 //! | `geometry.ts` `oppHandMarkerCompact` | `opp_hand_markers_vm` 的 `compact` |
-//! | `streamer.ts` `streamerMaskGameStartAction` + `overlayHud.ts` `noteStreamerGameFlow` | [`StreamerMaskClock`] |
+//! | `streamer.ts` `streamerMaskGameStartAction` + `overlayHud.ts` `noteStreamerGameFlow` | [`crate::overlay_stage::StreamerMaskClock`] |
 //!
 //! # 主播遮罩：组帧不读时钟
 //!
 //! TS 在渲染层按 `inGame` / `streamerMode` 的沿记 `Date.now()`，再挂定时器到点重绘。宿主侧把两个起点都改成
 //! **事件发生时**记下的墙钟：本局开始取引擎在 `CREATE_GAME` 那一刻记的 `Tracker::game_start_wall`，「对局中途打开
-//! 主播模式」取引擎收到设置下发那一刻（[`StreamerMaskClock::observe`]）。出快照时只做比较与加法
-//! （[`StreamerMaskClock::mask_until`]），同内容的两帧仍然相等、热帧去重照常；到点收起由渲染层按本机时钟比较
+//! 主播模式」取引擎收到设置下发那一刻（[`crate::overlay_stage::StreamerMaskClock::observe`]）。出快照时只做比较与加法
+//! （[`crate::overlay_stage::StreamerMaskClock::mask_until`]），同内容的两帧仍然相等、热帧去重照常；到点收起由渲染层按本机时钟比较
 //! `streamerMaskUntil` 并自己挂定时器（TS `streamerMaskTimerDelay` 的口径）。
 
 pub use hm_contract::overlay_stage::*;

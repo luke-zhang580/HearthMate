@@ -1,7 +1,7 @@
 //! 本机 Power.log 片段 → 逐回合快照 + 文字战报（WP-4E / F1-10 的 M 档）。
 //!
 //! 片段由 hm-data 在对局结束时截取并压缩保存（`hm_data::matches::snippet`）；这里只做纯计算：
-//! 用**生产**解析器 [`PowerLogParser`] 与 [`Tracker`]（与实时追踪同一条路）把整局重放一遍，
+//! 用**生产**解析器 [`crate::log::power::PowerLogParser`] 与 [`crate::tracker::Tracker`]（与实时追踪同一条路）把整局重放一遍，
 //! 在每个回合交接的那一刻取一次快照。
 //!
 //! # 快照时刻
@@ -15,7 +15,7 @@
 //!
 //! # 文字战报
 //!
-//! [`replay_report`] 是纯函数：输入快照与一个「按键取模板」的闭包（hm-app 传当前界面语言的
+//! [`crate::replay::replay_report`] 是纯函数：输入快照与一个「按键取模板」的闭包（hm-app 传当前界面语言的
 //! `locales` 字典），输出逐行文本。模板缺失时回落到内置中文模板（与 `locales/zh-CN.json`
 //! 同文，单测锁定两者一致）。只叙述日志里可见的事实，不做任何打法评价（D-22）。
 
@@ -34,7 +34,7 @@ use crate::types::{
 /// 快照条数上限：构筑一局很少超过 60 个半回合，战棋很少超过 25 轮；损坏日志也不许无限增长。
 pub const REPLAY_MAX_TURNS: usize = 240;
 
-/// 重放一段 Power.log 行（片段解压后的原文，一局）。`report` 留空，由 [`replay_report`] 生成。
+/// 重放一段 Power.log 行（片段解压后的原文，一局）。`report` 留空，由 [`crate::replay::replay_report`] 生成。
 ///
 /// 空输入 / 没有开局的输入得到 `turns` 为空的结果，不 panic。
 #[must_use]

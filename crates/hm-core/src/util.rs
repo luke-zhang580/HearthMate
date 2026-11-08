@@ -2,8 +2,8 @@
 //!
 //! | 函数 | 原先的副本 |
 //! | --- | --- |
-//! | [`sha256_hex`] | `hm-core/tracker/match_.rs`（手写 FIPS 180-4）、`hm-data/matches/record.rs`、`hm-app/ipc/data.rs` |
-//! | [`days_from_civil`] / [`civil_from_days`] | `hm-core/log/time.rs`、`hm-data/clock.rs`（两个方向）、`hm-data/cloud/parse.rs`、`hm-app/logging.rs` |
+//! | [`crate::util::sha256_hex`] | `hm-core/tracker/match_.rs`（手写 FIPS 180-4）、`hm-data/matches/record.rs`、`hm-app/ipc/data.rs` |
+//! | [`crate::util::days_from_civil`] / [`crate::util::civil_from_days`] | `hm-core/log/time.rs`、`hm-data/clock.rs`（两个方向）、`hm-data/cloud/parse.rs`、`hm-app/logging.rs` |
 //!
 //! cardId 多键集合在 [`crate::card_id::group_id_set`]。
 

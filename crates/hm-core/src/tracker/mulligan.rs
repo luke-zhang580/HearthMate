@@ -16,7 +16,7 @@
 //! - 只收 `from = DECK` 的入手：重连的全量快照是 `CREATED→HAND`，不会被当成起手；
 //! - `synthesizedSnapshot`（崩溃重连合成局的初始快照）整条忽略；
 //! - 调度结束后的第一次我方区移动（回合抽牌 / 打出，既非开局发牌期也非调度期）即**冻结**：
-//!   此后一概不收，客户端内重连重打的快照也写不进来（[`MulliganCapture::freeze`] 另由重连入口显式调）；
+//!   此后一概不收，客户端内重连重打的快照也写不进来（[`crate::tracker::mulligan::MulliganCapture::freeze`] 另由重连入口显式调）；
 //! - 身份后补（`Reveal`）即使冻结后也只填空的 cardId，不改结构。
 //!
 //! 标志位都挂在事件上（解析器发事件那一刻的阶段），所以 localPlayer 晚到、事件先进缓冲再按原序
@@ -25,7 +25,7 @@
 //! # 调度建议
 //!
 //! [`crate::tracker::mulligan::mulligan_advice_for`] / [`crate::tracker::mulligan::mull_keep_advice_trusted`] 与悬浮层留牌徽章同口径；
-//! 落库时由 hm-app 按当时的 meta 逐张写进 `initial[*].advice`（[`attach_mulligan_advice`]）。
+//! 落库时由 hm-app 按当时的 meta 逐张写进 `initial[*].advice`（[`crate::tracker::mulligan::attach_mulligan_advice`]）。
 
 use indexmap::{IndexMap, IndexSet};
 
@@ -35,7 +35,7 @@ use crate::types::{CoinPlay, MatchMulligan, MatchMulliganCard, MulliganAdvice};
 
 use super::Tracker;
 
-/// [`MulliganCapture::hands`] 的结果：三张列表只含 cardId（不含幸运币）。
+/// [`crate::tracker::mulligan::MulliganCapture::hands`] 的结果：三张列表只含 cardId（不含幸运币）。
 #[derive(Debug, Clone, PartialEq, Eq, Default)]
 pub struct MulliganHands {
     /// 调度前的起手，按发牌顺序

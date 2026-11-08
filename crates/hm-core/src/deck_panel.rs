@@ -3,7 +3,7 @@
 //! 与思考胶囊。
 //!
 //! 契约形状在 `hm_contract::deck_panel`（另有几处挂在 `CardVM` / `DeckVM` / `DeckKnownCardVM` 末尾），
-//! 这里全量重导出并给出唯一入口 [`attach_deck_panel`]：宿主帧装配（`hm-app` 的 `compose_frame`）每帧调一次，金标
+//! 这里全量重导出并给出唯一入口 [`crate::deck_panel::attach_deck_panel`]：宿主帧装配（`hm-app` 的 `compose_frame`）每帧调一次，金标
 //! `tracker_vm` 以出厂设置、无 meta 调一次。TS 渲染层本波照旧自己算（发布仍是 TS 悬浮层），WASM 悬浮层读这里的结论。
 //!
 //! # TS → Rust 对照
@@ -21,7 +21,7 @@
 //! | `overlayMath.ts` `metaSampleSuffix` / `constructedSliceSuffix` / `cloudSliceLabel` / `cloudFormatLabel` | `note_kind` / `cloud_source_text` / `constructed_slice_suffix` / `cloud_slice_label` / `cloud_format_label` |
 //! | `shared/overlay/panel.ts` `DECK_KNOWN_SOURCE_I18N` / `deckKnownPositionLabel`、`deckKnown.ts` 的两个文案函数 | `decorate_known` |
 //! | `overlayConstructed/deck.ts` `buildDeckAlerts` + `panel.ts` `ingestAlertKeys` / `pendingOverflowShouldShow` + `ui.ts` `ALERT_RANK` | `deck_alerts` |
-//! | `shared/overlay/bg.ts` `bgSessionBucket` / `sessionPillFace`、`overlayHud.ts` `sessionPillText` / `sessionFootPill` | [`session_bg_bucket`] / `session_pill` |
+//! | `shared/overlay/bg.ts` `bgSessionBucket` / `sessionPillFace`、`overlayHud.ts` `sessionPillText` / `sessionFootPill` | [`crate::deck_panel::session_bg_bucket`] / `session_pill` |
 //! | `overlayHud.ts` `thinkLineText` / `panel.ts` `thinkLineShouldShow` / `shared/format.ts` `formatMmSs` | `think_text` / `format_mm_ss` |
 //! | `overlayConstructed/deck.ts` `renderTurnLine` 的回合档 + `panel.ts` `turnLineMode`（r14） | `turn_no`（`DeckPanelVM.turnNo`） |
 //! | `overlayConstructed/opp.ts` 导入卡组行的 `oddsOn`（r14） | `decorate_opp`（`OppVM.oddsColumn`） |
@@ -626,7 +626,7 @@ fn deck_alerts(game: &GameVM, hs: &HsVM, deck: Option<&DeckVM>) -> Vec<PanelAler
 }
 
 /// 「整局视图可能不可信」三条告警的判定输入（TS `shared/overlay/panel.ts` `ingestAlertKeys` 的入参）：卡组面板告警行
-/// （[`deck_alerts`]）与战棋面板告警行（IR-F-07，`crate::bg::panel` 的 `BgPanelVM.alerts`）同一份口径（r13 抽出）。
+/// （`deck_alerts`）与战棋面板告警行（IR-F-07，`crate::bg::panel` 的 `BgPanelVM.alerts`）同一份口径（r13 抽出）。
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
 pub struct IngestAlertFlags {
     /// 本地玩家未解析（`game.localUnresolved`）

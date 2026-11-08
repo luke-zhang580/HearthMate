@@ -29,7 +29,7 @@
 //! `bgTrinketSeasonActive`、`bgTrinketsForPid`、`bgCombatPids`、`cardToSim`、
 //! `bgDamageCapContext`、`bgTechLevelForPlayer`、`bgEffectiveHealthForPlayer`、
 //! `bgDuoTeams`、`bgDuoBoardForPlayer`、`ensureBgProWarm`、`failCloseBgDarkGift`
-//! （`bgDarkGiftSeen` 本身保留，见 [`ops::BgOps::note_bg_dark_gift`]）。
+//! （`bgDarkGiftSeen` 本身保留，见 [`crate::bg::ops::BgOps::note_bg_dark_gift`]）。
 //!
 //! 其它模块：`bgSim`、`bgSimPro`、`bgSimSanitize`、`bgEngineCards`、
 //! `bgBestPos`、`bgManualSim` 整份不移植。

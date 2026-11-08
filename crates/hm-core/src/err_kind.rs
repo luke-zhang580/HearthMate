@@ -1,4 +1,4 @@
-//! 宿主错误的类别（[`ErrKind`]，契约在 `hm_contract::types`）：在错误源头判定，界面只按类别取短因
+//! 宿主错误的类别（[`hm_contract::types::ErrKind`]，契约在 `hm_contract::types`）：在错误源头判定，界面只按类别取短因
 //! （`err.kind.<kind>`），系统给的原文只进悬停提示。
 //!
 //! io 错误先看 `io::ErrorKind`，判不出的再看 Windows 系统错误码：同一个失败在不同语言的 Windows 上原文各不相同，

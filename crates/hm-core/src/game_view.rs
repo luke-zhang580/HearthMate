@@ -202,7 +202,7 @@ fn weapon_text(atk: Option<i64>, durability: Option<i64>, damage: Option<i64>) -
     })
 }
 
-/// 持续物补上宿主口径：武器行右端的文案（[`weapon_text`]）、任务是否已达成（进度数字本身读不出「已经成了」，渲染层
+/// 持续物补上宿主口径：武器行右端的文案（`weapon_text`）、任务是否已达成（进度数字本身读不出「已经成了」，渲染层
 /// 据此上 ok 色与 `i-ok-f` 形状）。tracker 组装 `EffectsVM` 时逐条调一次。
 pub fn decorate_effect(effect: &mut EffectVM) {
     effect.atk_durability = if effect.kind == EffectKind::Weapon {

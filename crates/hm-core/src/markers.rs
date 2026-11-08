@@ -3,13 +3,13 @@
 //!
 //! | TS | Rust |
 //! | --- | --- |
-//! | `TRACKED_MECHANICS` / `TrackedMechanic` | [`TRACKED_MECHANICS`] / [`TrackedMechanic`]（在 [`crate::types`]；`as_str` 随类型在 `hm-contract`） |
+//! | `TRACKED_MECHANICS` / `TrackedMechanic` | [`crate::types::TRACKED_MECHANICS`] / [`crate::types::TrackedMechanic`]（`as_str` 随类型在 `hm-contract`） |
 //! | `MARKER_I18N` / `isTrackedMechanic` / `showPossibleCount` | 只在渲染层（`shared/cardMarkers.ts`），不在 Rust 侧重复 |
-//! | `mechanicMarkers` | [`mechanic_markers`] |
-//! | `mechanicMarkersFromPool` | [`mechanic_markers_from_pool`] |
-//! | `clipPossibleCards` | [`dedup_possible_cards`]（不截断：候选全部列出，MARK-1） |
-//! | `possiblePoolWorthShowing` | [`possible_pool_worth_showing`] |
-//! | `handBuffVMs`（`hs/handPools.ts:124`） | [`hand_buff_vms`] |
+//! | `mechanicMarkers` | [`crate::markers::mechanic_markers`] |
+//! | `mechanicMarkersFromPool` | [`crate::markers::mechanic_markers_from_pool`] |
+//! | `clipPossibleCards` | [`crate::markers::dedup_possible_cards`]（不截断：候选全部列出，MARK-1） |
+//! | `possiblePoolWorthShowing` | [`crate::markers::possible_pool_worth_showing`] |
+//! | `handBuffVMs`（`hs/handPools.ts:124`） | [`crate::markers::hand_buff_vms`] |
 //!
 //! `clipPossibleCards` / `handBuffVMs` 在 TS 里用 `compareCardName`（ICU `zh-Hans-CN`
 //! 拼音定序）排序。本模块一律**由调用方传入卡名比较器**（`name_cmp`），
@@ -68,7 +68,7 @@ pub fn keyword_labels(
     labels
 }
 
-/// 一张牌的机制标记，按 [`TRACKED_MECHANICS`] 的顺序全部列出；紧凑布局由渲染层处理。
+/// 一张牌的机制标记，按 [`crate::types::TRACKED_MECHANICS`] 的顺序全部列出；紧凑布局由渲染层处理。
 ///
 /// 入参大小写不敏感（TS 先 `toUpperCase()`）。
 pub fn mechanic_markers<S: AsRef<str>>(mechanics: &[S]) -> Vec<TrackedMechanic> {

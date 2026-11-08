@@ -1,7 +1,7 @@
 //! 构筑对手面板的宿主投影：标题、原型云胜率、区块显隐、预览与告警。
 //!
-//! [`opp_panel_vm`] 接收 Tracker 的完整快照，以及设置、云统计、预览开关和脱敏后的身份。
-//! 宿主帧装配在锁外调用，将投影写入 `AppState.oppPanel`；原型云胜率由 [`cloud_wr_of`] 给出。
+//! [`crate::opp_panel::opp_panel_vm`] 接收 Tracker 的完整快照，以及设置、云统计、预览开关和脱敏后的身份。
+//! 宿主帧装配在锁外调用，将投影写入 `AppState.oppPanel`；原型云胜率由 [`crate::opp_panel::cloud_wr_of`] 给出。
 //! 只依赖对局快照的字段计算定义在 [`crate::game_view`]；Tracker 直接依赖该纯计算模块，不经过宿主面板。
 //!
 //! 契约类型定义在 `hm_contract::opp_panel`。本模块对应历史 TS 的

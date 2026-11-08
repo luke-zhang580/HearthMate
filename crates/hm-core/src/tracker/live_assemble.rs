@@ -2,7 +2,7 @@
 //! or match history; every lookup rechecks the current match and controller.
 //!
 //! A capture (`set_live_assembly(Some)`) drives the views for at most
-//! [`LIVE_ASSEMBLY_TTL_MS`]. A successful read that found the UI closed or
+//! `LIVE_ASSEMBLY_TTL_MS`. A successful read that found the UI closed or
 //! concealed (`set_live_assembly(None)`), like a capture the log anchor
 //! rejects, also hides the log-side choice the previous capture belonged to.
 //! A reader that can no longer vouch for the UI calls

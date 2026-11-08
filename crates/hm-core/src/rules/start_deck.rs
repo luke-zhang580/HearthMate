@@ -58,7 +58,7 @@ pub struct StartDeck {
     pub unlisted: bool,
 }
 
-/// 一次判定里各组放不放行，与 [`StartDeckTables::groups`] 同序。
+/// 一次判定里各组放不放行，与 `StartDeckTables::groups` 同序。
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct StartDeckOpen(Vec<bool>);
 

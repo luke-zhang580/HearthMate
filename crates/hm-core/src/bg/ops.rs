@@ -1892,7 +1892,7 @@ impl BgOps {
     /// 交手对手阵容收束：把缓冲提交到交手英雄 / 全局槽。
     ///
     /// 首攻时提交一次（此后冻结），回到商店时若还没提交过再提交。Duo 的出战者分桶另由
-    /// [`Self::commit_bg_duo_boards`] 在战斗结束时提交。
+    /// `commit_bg_duo_boards` 在战斗结束时提交。
     pub fn commit_bg_board_snap(&mut self, ctx: &BgContext<'_>) {
         if !self.session.bg_board_collecting && self.session.bg_board_buf.is_empty() {
             return;
