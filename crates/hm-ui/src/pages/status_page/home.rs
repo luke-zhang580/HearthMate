@@ -7,7 +7,7 @@
 use std::time::Duration;
 
 use hm_contract::ipc::MatchPageRow;
-use hm_contract::types::{DeckSource, StatusHealthKind, WrTone};
+use hm_contract::types::{DeckSource, StatusHealthKind};
 use leptos::prelude::*;
 use leptos::task::spawn_local;
 use serde_json::{json, Value};
@@ -95,7 +95,7 @@ fn deck_slice(tr: Tr, s: &MainState) -> Option<DeckSlice> {
         (
             tr.fmt("arena.record", &[("w", w.as_str()), ("l", l.as_str())]),
             tr.fmt("cloud.wr", &[("n", rate.as_str())]),
-            r.rate_tone.map_or("neutral", WrTone::shape_class),
+            r.rate_tone.shape_class(),
         )
     });
     Some(DeckSlice {

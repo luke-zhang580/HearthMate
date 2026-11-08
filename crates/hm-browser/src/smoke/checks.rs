@@ -1401,7 +1401,7 @@ impl Smoke {
                       const history = card(original.id);
                       const toggle = history.querySelector('.arena-picks-toggle');
                       toggle.focus();
-                      const live = {...original, id: 'run-smoke-live', done: false, picks: [], heroName: 'Current run'};
+                      const live = {...original, id: 'run-smoke-live', done: false, picks: [], curve: [0, 0, 0, 0, 0, 0, 0, 0], displayCount: 0, heroName: 'Current run'};
                       const second = {...original, id: 'run-smoke-history-2', heroName: 'Second history'};
                       sc.arenaRuns = [live, original, second];
                       refresh();

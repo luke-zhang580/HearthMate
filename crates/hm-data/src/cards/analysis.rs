@@ -147,8 +147,7 @@ where
         rarity,
         dust,
         runes,
-        // TS：`unknownCards` 恒写出（不是可选展开），这里同样恒给值
-        unknown_cards: Some(unknown_cards),
+        unknown_cards,
         sideboard: (sideboard_cards != 0).then_some(DeckAnalysisSideboard {
             cards: sideboard_cards,
             curve: sideboard_curve,
@@ -198,7 +197,7 @@ mod tests {
         assert_eq!(sb.cards, 3);
         assert_eq!(sb.dust, 0);
         assert_eq!(sb.curve, vec![0, 3, 0, 0, 0, 0, 0, 0]);
-        assert_eq!(out.unknown_cards, Some(0));
+        assert_eq!(out.unknown_cards, 0);
     }
 
     #[test]
@@ -208,7 +207,7 @@ mod tests {
             sideboards: vec![],
         };
         let out = analyze_deck(&def, |_| None);
-        assert_eq!(out.unknown_cards, Some(2));
+        assert_eq!(out.unknown_cards, 2);
         assert_eq!(out.curve, vec![0; 8], "未知卡不得按 0 费入桶");
         assert_eq!(out.dust, 0);
         assert!(out.sideboard.is_none());

@@ -168,7 +168,7 @@ pub(super) struct RecordModel {
 /// 胜率文字的形状 + 色阶类（`shape good wr-high`）：读宿主 `DeckStats.rateTone`（r10 补缺；TS `fillDeckRecord`
 /// 的 `wrShapeClass` / `wrTone`）。前端只做「色阶 → 类名」的映射（`WrTone::shape_class` / `as_str`），不比阈值。
 pub(super) fn record_rate_class(stats: &DeckStats) -> String {
-    let tone = stats.rate_tone.unwrap_or_default();
+    let tone = stats.rate_tone;
     format!("shape {} {}", tone.shape_class(), tone.as_str())
 }
 
@@ -221,7 +221,7 @@ pub(super) fn record_model(tr: Tr, view: StatsView<'_>) -> RecordModel {
             rate_class: record_rate_class(stats),
             rate_text: tr.fmt("cloud.wr", &[("n", rate.as_str())]),
             rate: stats.rate.clamp(0, 100),
-            tone: stats.rate_tone.unwrap_or_default().as_str(),
+            tone: stats.rate_tone.as_str(),
         },
     }
 }
@@ -671,14 +671,14 @@ mod tests {
             rate,
             by_name_count: 0,
             by_opp_rows: None,
-            rate_tone: None,
+            rate_tone: WrTone::default(),
         }
     }
 
     /// 宿主口径的战绩（色阶由宿主 `DeckStats.rateTone` 给，这里按宿主会给的值写死）。
     fn host_stats(w: i64, l: i64, rate: i64, tone: WrTone) -> DeckStats {
         DeckStats {
-            rate_tone: Some(tone),
+            rate_tone: tone,
             ..stats(w, l, rate)
         }
     }

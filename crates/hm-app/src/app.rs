@@ -3442,7 +3442,7 @@ mod tests {
         engine.set_watcher_issues(vec![hm_core::types::IngestIssue {
             kind: hm_core::types::IngestIssueKind::ReadFailing,
             n: 3,
-            file: Some("Power.log".to_string()),
+            file: "Power.log".to_string(),
             detail: Some("tail failed".to_string()),
         }]);
         engine.set_catchup(Some(hm_core::types::CatchupVM {
@@ -4031,7 +4031,7 @@ mod tests {
             "胜率是 0–100 的整数百分比"
         );
         // WASM 批 1：战绩胶囊的形状通道随行下发（67 ≥ 56 → 高），渲染层不再 wrShapeClass
-        assert_eq!(record.rate_tone, Some(hm_core::types::WrTone::High));
+        assert_eq!(record.rate_tone, hm_core::types::WrTone::High);
     }
 
     #[test]

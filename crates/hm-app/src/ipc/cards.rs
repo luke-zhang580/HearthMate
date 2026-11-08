@@ -306,15 +306,15 @@ pub(crate) fn search_payload(
             .into_iter()
             .map(|c| SearchCardRow {
                 construction: db.construction_of(c.dbf_id),
-                rune_cost: Some({
+                rune_cost: {
                     let r = c.rune_cost.unwrap_or_default();
                     hm_core::types::DeckRunes {
                         blood: r.blood,
                         frost: r.frost,
                         unholy: r.unholy,
                     }
-                }),
-                deck_eligible: Some(c.is_constructed_card()),
+                },
+                deck_eligible: c.is_constructed_card(),
                 standard_legal: db.standard_legality(c.set.as_deref()),
                 card_id: c.id.clone(),
                 name: c.name.clone(),
@@ -658,8 +658,8 @@ mod tests {
             dual.classes,
             Some(vec!["DEATHKNIGHT".to_string(), "HUNTER".to_string()])
         );
-        assert_eq!(dual.deck_eligible, Some(true));
-        assert_eq!(dual.rune_cost.as_ref().map(|r| r.blood), Some(2));
+        assert!(dual.deck_eligible);
+        assert_eq!(dual.rune_cost.blood, 2);
         assert!(
             reply.cards.iter().all(|r| r.card_id != "CS2_029"),
             "法师牌不进死亡骑士的结果"

@@ -716,7 +716,7 @@ where
             klass: klass_out,
             wr,
             // WASM 批 1：参考榜胜率胶囊的色阶随行下发（TS 按 `wrTone(p.wr)` 现算）
-            wr_tone: Some(hm_core::match_stats::wr_tone(wr)),
+            wr_tone: hm_core::match_stats::wr_tone(wr),
             pick_rate: st.pick_rate.filter(|p| p.is_finite()),
             wr_kind: wr_kind.to_string(),
             n,

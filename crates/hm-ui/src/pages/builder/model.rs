@@ -1236,6 +1236,7 @@ mod tests {
     fn hit(dbf_id: i64, card_id: &str, name: &str, cost: i64) -> SearchCardRow {
         SearchCardRow {
             standard_legal: None,
+            deck_eligible: true,
             card_id: card_id.to_owned(),
             name: name.to_owned(),
             cost,
@@ -2113,7 +2114,7 @@ mod tests {
         let facts = [&owner, &minion].map(|c| SearchCardRow {
             construction: c.construction.clone(),
             card_type: c.card_type.clone(),
-            deck_eligible: c.deck_eligible,
+            deck_eligible: c.deck_eligible.unwrap_or(true),
             standard_legal: c.standard_legal,
             card_class: c.card_class.clone(),
             rarity: c.rarity.clone(),

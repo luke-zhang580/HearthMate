@@ -294,7 +294,7 @@ fn deck_meta_items(
         items.push(MetaItem::Record {
             wl: tr.fmt("arena.record", &[("w", w.as_str()), ("l", l.as_str())]),
             // 形状通道读宿主色阶 `DeckRecord.rateTone`（w1-host @ `3d880077`），不在前端比阈值
-            shape: r.rate_tone.map_or("neutral", WrTone::shape_class),
+            shape: r.rate_tone.shape_class(),
             rate: tr.fmt("cloud.wr", &[("n", rate.as_str())]),
             tip: tr.fmt(
                 "decklib.record",
@@ -1479,7 +1479,7 @@ mod tests {
         let mut s: DeckStats = serde_json::from_value(serde_json::json!({
             "scope": "active", "activeLimit": 2000, "listKey": "k", "w": 1, "l": 0, "tied": 0,
             "total": 1, "rate": 100, "byOpp": { "MAGE": { "w": 1, "l": 0, "tied": 0, "total": 1 } },
-            "byNameCount": 0,
+            "byNameCount": 0, "rateTone": "wr-high",
             "byOppRows": [{ "key": "MAGE", "w": 1, "l": 0, "tied": 0, "total": 1, "rate": 100,
                 "rateTone": "wr-high" }]
         }))

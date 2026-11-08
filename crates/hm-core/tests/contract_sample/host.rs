@@ -295,7 +295,7 @@ pub(super) fn hs() -> HsVM {
             IngestIssue {
                 kind: IngestIssueKind::ReadFailing,
                 n: 3,
-                file: Some("Power.log".into()),
+                file: "Power.log".into(),
                 detail: Some("os error 32".into()),
             },
         ]),
@@ -426,14 +426,14 @@ pub(super) fn cloud() -> CloudVM {
                 games: 120,
                 wins: 480,
                 wr: 55.5,
-                wr_tone: Some(WrTone::Mid),
+                wr_tone: WrTone::Mid,
             }]),
             normal: Some(vec![CloudArenaClassRow {
                 player_class: "rogue".into(),
                 games: 90,
                 wins: 300,
                 wr: 51.25,
-                wr_tone: Some(WrTone::Mid),
+                wr_tone: WrTone::Mid,
             }]),
         }),
     }

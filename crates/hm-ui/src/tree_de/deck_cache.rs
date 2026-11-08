@@ -25,7 +25,7 @@ fn deck_stats(v: &Value) -> Result<MainDeckStats, Error> {
         rate: f.req("rate")?,
         by_name_count: f.req("byNameCount")?,
         by_opp_rows: f.opt_with("byOppRows", super::match_summary::wl_rows)?,
-        rate_tone: f.opt_with("rateTone", enums::wr_tone)?,
+        rate_tone: f.req_with("rateTone", enums::wr_tone)?,
     })
 }
 
@@ -40,7 +40,7 @@ pub(crate) fn deck_analysis(v: &Value) -> Result<Option<MainDeckAnalysis>, Error
         rarity: f.req_with("rarity", analysis_rarity)?,
         dust: f.req("dust")?,
         runes: f.req_with("runes", deck_runes)?,
-        unknown_cards: f.opt("unknownCards")?,
+        unknown_cards: f.req("unknownCards")?,
     }))
 }
 

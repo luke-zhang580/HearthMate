@@ -486,7 +486,7 @@ mod tests {
 
     fn summary(patch: serde_json::Value) -> MatchSummary {
         let mut base = serde_json::json!({
-            "w": 0, "l": 0, "tied": 0, "total": 0,
+            "scope": "active", "w": 0, "l": 0, "tied": 0, "total": 0,
             "byClass": {}, "vsClass": {}, "months": {}, "byCoin": {}, "byDuration": {},
             "facets": { "gameTypes": [], "myClasses": [], "formatTypes": [], "months": [], "oppClasses": [] },
             "bg": { "games": 0, "placeN": 0, "placeSum": 0, "top4": 0, "top1": 0, "heroes": {} }

@@ -553,12 +553,12 @@ pub(crate) async fn fetch_analysis(key: String, code: String, remember_rejection
 mod tests {
     use super::*;
 
-    /// 按线上 JSON 造一份统计（契约加可选字段时不必跟着改）。
+    /// 按线上 JSON 造一份统计：必有键都要写上，可选键用不到就不写。
     fn stats(w: i64, l: i64, rate: i64) -> DeckStats {
         serde_json::from_value(serde_json::json!({
             "scope": "active", "activeLimit": 2000, "listKey": "k",
             "w": w, "l": l, "tied": 0, "total": w + l, "rate": rate,
-            "byOpp": {}, "byNameCount": 0
+            "rateTone": "wr-mid", "byOpp": {}, "byNameCount": 0
         }))
         .expect("统计样例")
     }

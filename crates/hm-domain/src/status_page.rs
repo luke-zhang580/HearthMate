@@ -1109,7 +1109,7 @@ fn catchup_line(hs: &HsVM) -> Option<Line> {
 /// 每个分支都以字面键调 `UiText::plural`：i18n 审计按调用点认 `<键>.one` 等复数变体（r15b NEW-ci-03）。
 fn ingest_issue_text(issue: &IngestIssue) -> UiText {
     let n = issue.n;
-    let file = [("file", UiText::raw(issue.file.as_deref().unwrap_or("")))];
+    let file = [("file", UiText::raw(issue.file.as_str()))];
     match issue.kind {
         IngestIssueKind::CatchupSkipped => UiText::plural("status.ingest.catchupSkipped", n, file),
         IngestIssueKind::ReadFailing => UiText::plural("status.ingest.readFailing", n, file),
@@ -3149,13 +3149,13 @@ mod tests {
             IngestIssue {
                 kind: IngestIssueKind::ReadFailing,
                 n: 3,
-                file: Some("Power.log".into()),
+                file: "Power.log".into(),
                 detail: Some("os error 32".into()),
             },
             IngestIssue {
                 kind: IngestIssueKind::ArenaDropped,
                 n: 7,
-                file: Some("Arena.log".into()),
+                file: "Arena.log".into(),
                 detail: None,
             },
         ]);
@@ -3187,7 +3187,7 @@ mod tests {
         let issue = |n| IngestIssue {
             kind: IngestIssueKind::TruncatedMidGame,
             n,
-            file: Some("Power.log".into()),
+            file: "Power.log".into(),
             detail: None,
         };
         fx.hs.log_ingest_issues = Some(vec![issue(1)]);

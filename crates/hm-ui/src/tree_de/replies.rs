@@ -49,8 +49,8 @@ pub(crate) fn arena_run(v: &Value) -> Result<MainArenaRun, Error> {
         sideboards: f.opt_with("sideboards", |v| seq_with(v, arena_sideboard))?,
         offer: f.opt_with("offer", super::cards::arena_offer)?,
         tone: f.opt_with("tone", enums::arena_record_tone)?,
-        curve: f.opt("curve")?,
-        display_count: f.opt("displayCount")?,
+        curve: f.req("curve")?,
+        display_count: f.req("displayCount")?,
         ref_klass: f.opt("refKlass")?,
         high_win_rank: f.opt("highWinRank")?,
     };
@@ -65,7 +65,7 @@ fn arena_ref_card(v: &Value) -> Result<ArenaRefCard, Error> {
         cost: f.req("cost")?,
         klass: f.req("klass")?,
         wr: f.req("wr")?,
-        wr_tone: f.opt_with("wrTone", enums::wr_tone)?,
+        wr_tone: f.req_with("wrTone", enums::wr_tone)?,
         pick_rate: f.opt("pickRate")?,
         wr_kind: f.req("wrKind")?,
         n: f.req("n")?,
@@ -104,7 +104,8 @@ mod tests {
         let sideboard = json!({"ownerCardId":"OWNER","ownerName":"Owner","cardId":"B",
             "name":"备牌","cost":3,"count":2,"mergeCopies":3});
         let wire = json!({"id":"run","startTs":42,"picks":[],"wins":3,"losses":1,
-            "refCards":[reference],"sideboards":[sideboard]});
+            "refCards":[reference],"sideboards":[sideboard],
+            "curve":[0,0,0,0,0,0,0,0],"displayCount":0});
         let decoded = arena_run(&wire).expect("参考榜与备牌");
         assert_eq!(decoded.ref_cards.as_ref().unwrap()[0].n, 1234.5);
         assert_eq!(

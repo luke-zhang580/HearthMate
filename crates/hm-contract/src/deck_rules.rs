@@ -145,8 +145,8 @@ impl DraftCard {
         Some(Self {
             construction: row.construction.clone(),
             card_type: row.card_type.clone(),
-            rune_cost: row.rune_cost.clone(),
-            deck_eligible: row.deck_eligible,
+            rune_cost: Some(row.rune_cost.clone()),
+            deck_eligible: Some(row.deck_eligible),
             card_id: row.card_id.clone(),
             name: row.name.clone(),
             cost: row.cost,
@@ -922,6 +922,7 @@ mod tests {
         // 搜索行 / 卡组码解码行 → 草稿行：多职业原样带上（解码行的空列表视同缺省）
         let row = SearchCardRow {
             standard_legal: None,
+            deck_eligible: true,
             card_id: "TST_DUAL".to_string(),
             name: "错配化石".to_string(),
             cost: 2,
@@ -1154,8 +1155,8 @@ mod tests {
     fn add_and_remove_follow_the_builder_flow() {
         let row = |dbf: Option<i64>, rarity: Option<&str>| SearchCardRow {
             construction: None,
-            rune_cost: None,
-            deck_eligible: None,
+            rune_cost: DeckRunes::default(),
+            deck_eligible: true,
             standard_legal: None,
             card_id: "EX1_021".to_string(),
             name: "传说甲".to_string(),

@@ -717,7 +717,7 @@ impl LogWatcher {
                 out.push(IngestIssue {
                     kind: IngestIssueKind::CatchupSkipped,
                     n: i64::from(s.failures),
-                    file: Some((*name).to_string()),
+                    file: (*name).to_string(),
                     detail: s.last_error.clone(),
                 });
             }
@@ -727,7 +727,7 @@ impl LogWatcher {
                 out.push(IngestIssue {
                     kind: IngestIssueKind::ReadFailing,
                     n: i64::from(t.failures),
-                    file: Some((*name).to_string()),
+                    file: (*name).to_string(),
                     detail: t.last_error.clone(),
                 });
             }
@@ -736,7 +736,7 @@ impl LogWatcher {
             out.push(IngestIssue {
                 kind: IngestIssueKind::TruncatedMidGame,
                 n: i64::from(self.truncated_games),
-                file: Some(WATCHED_FILES[POWER].to_string()),
+                file: WATCHED_FILES[POWER].to_string(),
                 detail: None,
             });
         }
@@ -2647,7 +2647,7 @@ mod tests {
         assert_eq!(issues.len(), 2);
         assert_eq!(issues[0].kind, IngestIssueKind::CatchupSkipped);
         assert_eq!(issues[0].n, 5);
-        assert_eq!(issues[0].file.as_deref(), Some("Power.log"));
+        assert_eq!(issues[0].file, "Power.log");
         assert_eq!(issues[0].detail.as_deref(), Some("os error 13"));
         assert_eq!(issues[1].kind, IngestIssueKind::ReadFailing);
         assert_eq!(issues[1].n, 3);

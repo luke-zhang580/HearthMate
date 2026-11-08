@@ -1290,7 +1290,7 @@ mod tests {
         let issues = truncated_mid_game(&watcher);
         assert_eq!(issues.len(), 1, "对局中截断要报");
         assert_eq!(issues[0].n, 1);
-        assert_eq!(issues[0].file.as_deref(), Some("Power.log"));
+        assert_eq!(issues[0].file, "Power.log");
         assert!(watcher
             .ingest_error()
             .is_some_and(|e| e.contains("truncated mid-game")));

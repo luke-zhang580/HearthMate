@@ -22,8 +22,8 @@ fn search_row(v: &Value) -> Result<SearchCardRow, Error> {
     let f = Fields::of(v, "SearchCardRow")?;
     Ok(SearchCardRow {
         construction: f.opt_with("construction", construction)?,
-        rune_cost: f.opt_with("runeCost", deck_runes)?,
-        deck_eligible: f.opt("deckEligible")?,
+        rune_cost: f.req_with("runeCost", deck_runes)?,
+        deck_eligible: f.req("deckEligible")?,
         standard_legal: f.opt("standardLegal")?,
         card_id: f.req("cardId")?,
         name: f.req("name")?,
@@ -138,8 +138,10 @@ mod tests {
             "runeCost":{"blood":2,"frost":0,"unholy":1},"deckEligible":true,"standardLegal":false,
             "cardId":"ETC_080","name":"组卡","cost":5,"dbfId":i64::MAX,"rarity":"LEGENDARY",
             "cardClass":"NEUTRAL","type":"MINION","classes":["MAGE","PRIEST"]});
-        let bare = json!({"cardId":"CS2_029","name":"火球术","cost":4});
-        let verified_plain = json!({"cardId":"A","name":"无限制","cost":0,"construction":{}});
+        let bare = json!({"runeCost":{"blood":0,"frost":0,"unholy":0},"deckEligible":true,
+            "cardId":"CS2_029","name":"火球术","cost":4});
+        let verified_plain = json!({"runeCost":{"blood":0,"frost":0,"unholy":0},
+            "deckEligible":true,"cardId":"A","name":"无限制","cost":0,"construction":{}});
         for truncated in [false, true] {
             let wire = json!({"cards":[full, bare, verified_plain],"truncated":truncated});
             let decoded = search_cards(&wire).expect("搜卡");
@@ -157,7 +159,7 @@ mod tests {
                     .map(|c| c.copy_of_card_ids.len()),
                 Some(3)
             );
-            assert_eq!(first.rune_cost.as_ref().map(|r| r.blood), Some(2));
+            assert_eq!(first.rune_cost.blood, 2);
             assert_eq!(first.card_type.as_deref(), Some("MINION"));
             assert!(decoded.cards[1].construction.is_none());
             assert_eq!(

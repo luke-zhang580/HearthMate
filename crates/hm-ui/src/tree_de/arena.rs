@@ -87,7 +87,7 @@ fn class_row(v: &Value) -> Result<CloudArenaClassRow, Error> {
         games: f.req("games")?,
         wins: f.req("wins")?,
         wr: f.req("wr")?,
-        wr_tone: f.opt_with("wrTone", enums::wr_tone)?,
+        wr_tone: f.req_with("wrTone", enums::wr_tone)?,
     })
 }
 

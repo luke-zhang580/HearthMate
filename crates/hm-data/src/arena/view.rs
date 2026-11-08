@@ -171,10 +171,8 @@ impl ArenaViewBuilder<'_> {
             sideboards: (!sideboards.is_empty()).then_some(sideboards),
             offer: None,
             tone: season::arena_record_tone(format, record.wins, run.done.unwrap_or(false)),
-            curve: Some(crate::cards::analysis::mana_curve(
-                picks.iter().map(|p| p.cost as f64),
-            )),
-            display_count: Some(picks.len() as i64),
+            curve: crate::cards::analysis::mana_curve(picks.iter().map(|p| p.cost as f64)),
+            display_count: picks.len() as i64,
             ref_klass,
             high_win_rank: None,
             picks,

@@ -52,11 +52,6 @@ const REF_LIST_LIMIT: usize = 30;
 /// 职业梯队每档最多 12 行。
 const LADDER_LIMIT: usize = 12;
 
-/// 旧记录没有展示张数时，沿用宿主相同的牌表行数口径。
-fn display_count(run: &ArenaRunVM) -> i64 {
-    run.display_count.unwrap_or(run.picks.len() as i64)
-}
-
 /* ───────────────────────── 帧切片与页内状态 ───────────────────────── */
 
 /// 竞技场页从整帧里读的字段（按值比较，热帧里别的字段变了不重建本页）。
@@ -741,7 +736,7 @@ fn ref_row(tr: Tr, p: &ArenaRefCard) -> TwoLineRow {
         cost: js_num(p.cost),
         name: display_name(&p.name, &p.card_id),
         right: String::new(),
-        pct: Some((wr_text, pct_tone_class(p.wr_tone))),
+        pct: Some((wr_text, pct_tone_class(Some(p.wr_tone)))),
         card_id: p.card_id.clone(),
         rarity: None,
         classes: Vec::new(),
@@ -1161,8 +1156,8 @@ struct LadderRow {
     wr_text: String,
     /// 细条长度（0–100 夹紧）
     wr: f64,
-    /// 宿主色阶（没给时不上色、形状按中档）
-    tone: Option<WrTone>,
+    /// 宿主色阶
+    tone: WrTone,
     kv: Vec<(String, String)>,
 }
 
@@ -1497,7 +1492,7 @@ fn mode_select(env: Env, run: &ArenaRunVM) -> impl IntoView {
 /// 进行中轮次：已选张数 + 模式下拉 + 法力曲线（IR2-G-24：已选只写张数，不复述下拉里的统计口径）。
 fn draft_meta(env: Env, run: &ArenaRunVM) -> impl IntoView {
     let tr = env.tr;
-    let n = display_count(run).to_string();
+    let n = run.display_count.to_string();
     let picked = tr.fmt("arena.picked", &[("n", n.as_str())]);
     view! {
         <div class="arena-draft-meta">
@@ -1506,7 +1501,7 @@ fn draft_meta(env: Env, run: &ArenaRunVM) -> impl IntoView {
                 <span class="arena-mode-label">{tr.t("arena.mode.label")()}</span>
                 {mode_select(env, run)}
             </label>
-            {curve_chart(tr.t("arena.curveTitle")(), run.curve.as_deref().unwrap_or_default(), "arena-curve")}
+            {curve_chart(tr.t("arena.curveTitle")(), &run.curve, "arena-curve")}
         </div>
     }
 }
@@ -1749,7 +1744,7 @@ fn ref_panel(env: Env, frame: &ArenaFrame, run: &ArenaRunVM, collapsed: bool) ->
 /// 「选牌 N 张」：进行中是普通小标题；已结束是展开 / 收起开关（IR2-E-40，带 `data-focus-key`）。
 fn picks_title(env: Env, run: &ArenaRunVM, collapsible: bool, expanded: bool) -> AnyView {
     let tr = env.tr;
-    let n = display_count(run).to_string();
+    let n = run.display_count.to_string();
     let text = tr.fmt("arena.picks", &[("n", n.as_str())]);
     if !collapsible {
         return view! { <div class="arena-picks-title">{text}</div> }.into_any();
@@ -1945,9 +1940,7 @@ fn season_view(tr: Tr, season: &ArenaSeasonVM) -> Option<AnyView> {
 fn ladder_row_view(row: LadderRow) -> impl IntoView {
     let (kv_json, kv_title) = tip_kv_attrs(&row.kv).unzip();
     let tip_title = row.name.clone();
-    let (shape, tone) = row
-        .tone
-        .map_or(("neutral", ""), |t| (t.shape_class(), t.as_str()));
+    let (shape, tone) = (row.tone.shape_class(), row.tone.as_str());
     let wr_class = format!("shape {shape} {tone} arena-ladder-wr");
     let fill_class = format!("bar-fill {tone} arena-ladder-fill");
     let width = format!("{}%", js_num(row.wr.clamp(0.0, 100.0)));
@@ -2947,7 +2940,7 @@ mod tests {
         assert_eq!(out[0].klass, "MAGE");
         assert_eq!(out[0].name, "法师");
         assert_eq!(out[0].wr_text, "55.3%", "toFixed 的恰好一半取大");
-        assert_eq!(out[0].tone, Some(WrTone::Mid), "色阶读宿主 wrTone");
+        assert_eq!(out[0].tone, WrTone::Mid, "色阶读宿主 wrTone");
         assert_eq!(out[0].kv.len(), 3);
     }
 

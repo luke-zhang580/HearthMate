@@ -2626,7 +2626,7 @@ fn build_cloud_vm(
                         games: r.games as i64,
                         wins: r.wins as i64,
                         // WASM 批 1：梯队胜率与细条的色阶随行下发（TS `wrTone(row.wr)`）
-                        wr_tone: Some(hm_core::match_stats::wr_tone(r.wr)),
+                        wr_tone: hm_core::match_stats::wr_tone(r.wr),
                         wr: r.wr,
                     })
                     .collect()
@@ -6153,11 +6153,8 @@ exports.RELATED_CARDS_DATA = {
         );
         // WASM 批 1 + NEW-core-data-03：标题张数 = 牌表行数（含并入的 10 张），不是 deck 合计 4；
         // 曲线按同一份牌表分桶（乐队经理 3、贝阿特丽克丝 5、火球 4 ×2、小随从 2 ×10）；进行中 0 胜不上色
-        assert_eq!(rows[0].display_count, Some(14), "{:?}", rows[0]);
-        assert_eq!(
-            rows[0].curve.as_deref(),
-            Some([0, 0, 10, 1, 2, 1, 0, 0].as_slice())
-        );
+        assert_eq!(rows[0].display_count, 14, "{:?}", rows[0]);
+        assert_eq!(rows[0].curve, [0, 0, 10, 1, 2, 1, 0, 0]);
         assert!(rows[0].tone.is_none());
         let row_sideboards = rows[0].sideboards.as_ref().expect("行上带备牌区");
         assert_eq!(row_sideboards.len(), 3);

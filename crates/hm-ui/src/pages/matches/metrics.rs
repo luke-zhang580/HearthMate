@@ -114,7 +114,7 @@ fn headline(s: &MatchSummary) -> Option<Head> {
         rate: h.rate,
         n: h.n,
         duo: h.duo,
-        shape: place_class(h.avg_tone),
+        shape: h.avg_tone.as_str(),
     })
 }
 
@@ -166,7 +166,7 @@ fn metrics_model(tr: Tr, input: &Input) -> Metrics {
     // 胜率 / 色阶读宿主 `shareCard`
     let card = s.share_card.as_ref();
     let rate = card.map_or(0, |c| c.rate);
-    let tone = card.and_then(|c| c.rate_tone).unwrap_or_default();
+    let tone = card.map(|c| c.rate_tone).unwrap_or_default();
     let bg = bg_games(s);
     let only_bg = total == 0 && bg > 0;
     let (rate_s, w_s, l_s, tied_s, decided_s, total_s) = (
@@ -606,7 +606,7 @@ mod tests {
             // 宿主口径：9 / 16 → 56 高；样本少也照常显示，不叠标记
             share_card: Some(MatchShareCardVM {
                 rate: 56,
-                rate_tone: Some(WrTone::High),
+                rate_tone: WrTone::High,
                 ..MatchShareCardVM::default()
             }),
             ..MatchSummary::default()
@@ -635,7 +635,7 @@ mod tests {
                     rate: 67,
                     n: 3,
                     duo: false,
-                    avg_tone: Some(PlaceTone::Good),
+                    avg_tone: PlaceTone::Good,
                 }),
                 ..MatchShareCardVM::default()
             }),
@@ -676,7 +676,7 @@ mod tests {
             total: 10,
             share_card: Some(MatchShareCardVM {
                 rate: 30,
-                rate_tone: Some(WrTone::Low),
+                rate_tone: WrTone::Low,
                 ..MatchShareCardVM::default()
             }),
             ..MatchSummary::default()

@@ -599,6 +599,7 @@ pub fn build_share_image(summary: &MatchSummary, tr: Tr, lang: &str) -> Option<S
 
 #[cfg(test)]
 mod tests {
+    use hm_contract::match_views::PlaceTone;
     use hm_contract::types::MatchShareBgHeroVM;
 
     use super::*;
@@ -832,7 +833,7 @@ mod tests {
                 rate: 67,
                 n: 3,
                 duo: false,
-                avg_tone: None,
+                avg_tone: PlaceTone::Good,
             }),
             bg_heroes: vec![MatchShareBgHeroVM {
                 name: "巫妖王阿尔萨斯很长的名字".to_owned(),
@@ -890,7 +891,7 @@ mod tests {
                 rate: 75,
                 n: 4,
                 duo: true,
-                avg_tone: None,
+                avg_tone: PlaceTone::Good,
             }),
             bg_places: vec![1, 2, 1, 0],
             bg_win_cut: 2,

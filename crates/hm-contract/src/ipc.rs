@@ -437,11 +437,9 @@ ipc_contract! {
     pub struct SearchCardRow {
         #[serde(skip_serializing_if = "Option::is_none")]
         pub construction: Option<DeckConstructionCard>,
-        /// 构筑符文需求；已知卡无符文时给零值，卡库信息缺失时缺省。
-        #[serde(skip_serializing_if = "Option::is_none")]
-        pub rune_cost: Option<crate::types::DeckRunes>,
-        #[serde(skip_serializing_if = "Option::is_none")]
-        pub deck_eligible: Option<bool>,
+        /// 构筑符文需求；无符文的牌给零值。
+        pub rune_cost: crate::types::DeckRunes,
+        pub deck_eligible: bool,
         /// 标准卡池事实；卡池过期或信息缺失时不作确定判断。
         #[serde(skip_serializing_if = "Option::is_none")]
         pub standard_legal: Option<bool>,
@@ -579,6 +577,7 @@ mod tests {
         assert_eq!(
             s(&SearchCardRow {
                 standard_legal: None,
+                deck_eligible: true,
                 card_id: "CS2_029".into(),
                 name: "火球术".into(),
                 cost: 4,
@@ -586,11 +585,17 @@ mod tests {
                 card_type: Some("SPELL".into()),
                 ..SearchCardRow::default()
             }),
-            r#"{"cardId":"CS2_029","name":"火球术","cost":4,"dbfId":315,"type":"SPELL"}"#
+            r#"{"runeCost":{"blood":0,"frost":0,"unholy":0},"deckEligible":true,"cardId":"CS2_029","name":"火球术","cost":4,"dbfId":315,"type":"SPELL"}"#
         );
-        // NEW-w2-deck-matches-01：多职业追加在末尾；缺省时不占位（上一条与旧字节相同）
+        // 多职业追加在末尾；单职业缺省时不占位（上一条没有这个键）
         let dual = SearchCardRow {
             standard_legal: None,
+            rune_cost: crate::types::DeckRunes {
+                blood: 2,
+                frost: 0,
+                unholy: 0,
+            },
+            deck_eligible: true,
             card_id: "TST_DUAL".into(),
             name: "错配化石".into(),
             cost: 2,
@@ -600,7 +605,7 @@ mod tests {
         };
         assert_eq!(
             s(&dual),
-            r#"{"cardId":"TST_DUAL","name":"错配化石","cost":2,"cardClass":"HUNTER","classes":["DEATHKNIGHT","HUNTER"]}"#
+            r#"{"runeCost":{"blood":2,"frost":0,"unholy":0},"deckEligible":true,"cardId":"TST_DUAL","name":"错配化石","cost":2,"cardClass":"HUNTER","classes":["DEATHKNIGHT","HUNTER"]}"#
         );
         assert_eq!(
             serde_json::from_str::<SearchCardRow>(&s(&dual)).expect("读回"),
@@ -996,10 +1001,8 @@ pub struct DeckStats {
     /// `byOpp` 的展示行（卡组页「本套对阵」分桶条）：按局数降序，胜率 / 色阶已算好。
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub by_opp_rows: Option<Vec<crate::types::WlBarRowVM>>,
-    /// `rate` 的色阶（r10 补缺：卡组库行战绩胶囊的形状 / 颜色通道，TS `fillDeckRecord` 的
-    /// `wrShapeClass` / `wrTone`）；宿主恒给
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub rate_tone: Option<crate::types::WrTone>,
+    /// `rate` 的色阶（卡组库行战绩胶囊的形状 / 颜色通道）
+    pub rate_tone: crate::types::WrTone,
 }
 
 /// `get-deck-stats` 成功：`{ ok: true, error: null, stats }`（失败走 [`IpcReply::Failed`]：`badData` / `forbidden`）。
@@ -1060,9 +1063,8 @@ pub struct ArenaRefCard {
     pub cost: f64,
     pub klass: String,
     pub wr: f64,
-    /// `wr` 的色阶（WASM 批 1，参考榜的胜率胶囊）；宿主恒给
-    #[serde(skip_serializing_if = "Option::is_none")]
-    pub wr_tone: Option<crate::types::WrTone>,
+    /// `wr` 的色阶（参考榜的胜率胶囊）
+    pub wr_tone: crate::types::WrTone,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub pick_rate: Option<f64>,
     /// `wr` 来自 `deckWr` 还是 `drawnWr`（deck 优先）：`deck` / `drawn`。
@@ -1163,13 +1165,10 @@ pub struct ArenaRunRow {
     /// 其余不上色（缺省）
     #[serde(skip_serializing_if = "Option::is_none")]
     pub tone: Option<ArenaRecordTone>,
-    /// 已选牌法力曲线：8 档（0–6 各一档、7+ 一档），按本行 `picks` 的费用分桶；宿主恒给
-    #[serde(skip_serializing_if = "Option::is_none")]
-    pub curve: Option<Vec<i64>>,
-    /// 标题「选牌 N 张」/「已选 N 张」的张数 = 牌表行数 = `picks` 张数（有权威牌集时含按份数并入的备牌区复制，
-    /// NEW-core-data-03）；宿主恒给
-    #[serde(skip_serializing_if = "Option::is_none")]
-    pub display_count: Option<i64>,
+    /// 已选牌法力曲线：8 档（0–6 各一档、7+ 一档），按本行 `picks` 的费用分桶
+    pub curve: Vec<i64>,
+    /// 标题「选牌 N 张」/「已选 N 张」的张数 = 牌表行数 = `picks` 张数（有权威牌集时含按份数并入的备牌区复制）
+    pub display_count: i64,
     /// 参考副标题的职业：`refCards` 里第一张非中立牌的职业；全中立或没有参考榜时缺省
     #[serde(skip_serializing_if = "Option::is_none")]
     pub ref_klass: Option<String>,
@@ -1216,7 +1215,7 @@ mod r7_infra_tests {
             by_opp: IndexMap::new(),
             by_name_count: 0,
             by_opp_rows: None,
-            rate_tone: None,
+            rate_tone: crate::types::WrTone::High,
         };
         let ok: IpcReply<DeckStatsReply> = IpcReply::Data(DeckStatsReply::of(stats));
         let v = serde_json::to_value(&ok).expect("序列化");
@@ -1287,7 +1286,7 @@ mod r7_infra_tests {
             by_opp: IndexMap::new(),
             by_name_count: 0,
             by_opp_rows: None,
-            rate_tone: Some(crate::types::WrTone::Mid),
+            rate_tone: crate::types::WrTone::Mid,
         };
         let data =
             serde_json::to_string(&IpcReply::Data(DeckStatsReply::of(stats))).expect("序列化");

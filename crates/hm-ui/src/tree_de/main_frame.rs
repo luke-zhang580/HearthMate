@@ -65,7 +65,7 @@ fn deck_record(v: &Value) -> Result<DeckRecord, Error> {
         w: f.req("w")?,
         l: f.req("l")?,
         rate: f.req("rate")?,
-        rate_tone: f.opt_with("rateTone", enums::wr_tone)?,
+        rate_tone: f.req_with("rateTone", enums::wr_tone)?,
     })
 }
 

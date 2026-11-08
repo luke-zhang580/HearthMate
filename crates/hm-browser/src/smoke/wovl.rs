@@ -293,7 +293,7 @@ const PROBES_JS: &str = r"(() => {
     oppPanel: { ...s.oppPanel, chips: CHIPS },
     settings: { ...s.settings, overlaySizeOpp: { ...(s.settings.overlaySizeOpp || {}), w, h: -1 } } }));
   window.__hmDeckChips = (w) => window.__hmPush((s) => ({ ...s,
-    deck: { ...s.deck, record: { w: 12, l: 9, rate: 57 } },
+    deck: { ...s.deck, record: { w: 12, l: 9, rate: 57, rateTone: 'wr-high' } },
     settings: { ...s.settings, overlaySizeDeck: { ...(s.settings.overlaySizeDeck || {}), w, h: -1 } } }));
   window.__hmPanels = (on) => window.__hmPush((s) => ({ ...s,
     overlay: { ...s.overlay, panels: { ...s.overlay.panels, deck: on, opp: on } } }));

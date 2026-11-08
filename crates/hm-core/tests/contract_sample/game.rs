@@ -109,7 +109,7 @@ pub(super) fn deck() -> DeckVM {
             w: 7,
             l: 3,
             rate: 70.0,
-            rate_tone: Some(WrTone::High),
+            rate_tone: WrTone::High,
         }),
         top_known: vec![DeckKnownCardVM {
             card_id: "CS2_032".into(),

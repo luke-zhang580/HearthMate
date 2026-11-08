@@ -176,7 +176,18 @@ fn healthy_hs(base: &J, now: i64, overrides: J) -> J {
     .spread(overrides)
 }
 
-/// 竞技场职业梯队：11 个职业（playerClass 小写、wr 为百分数），按胜率降序（稳定排序）。
+/// 宿主 `hm_core::match_stats::wr_tone`：胜率色阶 ≥56 高 / ≥45 中 / 其余低（线上字面量就是渲染层的类名）。
+fn wr_tone(wr: f64) -> &'static str {
+    if wr >= 56.0 {
+        "wr-high"
+    } else if wr >= 45.0 {
+        "wr-mid"
+    } else {
+        "wr-low"
+    }
+}
+
+/// 竞技场职业梯队：11 个职业（playerClass 小写、wr 为百分数、wrTone 照宿主口径），按胜率降序（稳定排序）。
 fn arena_ladder(seed: i64) -> J {
     let mut rows: Vec<(f64, J)> = CLASSES
         .iter()
@@ -188,7 +199,13 @@ fn arena_ladder(seed: i64) -> J {
             let wins = js_round((games as f64 * wr) / 100.0);
             (
                 wr,
-                jobj! { "playerClass" => klass.to_lowercase(), "games" => games, "wins" => wins, "wr" => wr },
+                jobj! {
+                    "playerClass" => klass.to_lowercase(),
+                    "games" => games,
+                    "wins" => wins,
+                    "wr" => wr,
+                    "wrTone" => wr_tone(wr),
+                },
             )
         })
         .collect();
@@ -402,12 +419,20 @@ fn build_arena_runs(now: i64) -> J {
             }
         })
         .collect();
+    // 宿主 `hm_data::arena::view`：法力曲线按牌表逐张分 0–7+ 八档，展示张数就是牌表行数
+    let mut curve = [0_i64; 8];
+    for p in &picks {
+        curve[hm_contract::deck_rules::mana_curve_bucket(p.get("cost").num())] += 1;
+    }
+    let display_count = picks.len();
     J::Arr(vec![jobj! {
         "id" => "run-smoke-1",
         "startTs" => now - 1000 * 60 * 60 * 26,
         "heroCardId" => "HERO_08",
         "heroName" => "Jaina Proudmoore",
         "picks" => J::Arr(picks),
+        "curve" => J::Arr(curve.into_iter().map(J::from).collect()),
+        "displayCount" => display_count,
         "done" => true,
         "mode" => "normal",
         "format" => "normal",
@@ -450,6 +475,7 @@ fn deck_stats_reply(list_key: &str, w: i64, l: i64, rate: i64) -> J {
             "tied" => 0,
             "total" => w + l,
             "rate" => rate,
+            "rateTone" => wr_tone(rate as f64),
             "byOpp" => J::obj(),
             "byNameCount" => 0,
     };

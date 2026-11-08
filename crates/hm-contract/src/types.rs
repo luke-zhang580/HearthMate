@@ -208,9 +208,8 @@ contract! {
         pub l: i64,
         /// 胜率百分数 0–100（TS `matchRateFromWl` 就是 `round(w / decided * 100)`）
         pub rate: f64,
-        /// `rate` 的色阶（WASM 批 1，卡组页战绩胶囊的形状通道）；宿主恒给
-        #[serde(skip_serializing_if = "Option::is_none")]
-        pub rate_tone: Option<WrTone>,
+        /// `rate` 的色阶（卡组页战绩胶囊的形状通道）
+        pub rate_tone: WrTone,
     }
 }
 
@@ -313,8 +312,7 @@ contract! {
         pub dust: i64,
         pub runes: DeckRunes,
         /// 卡牌库查不到的张数（不进曲线 / 类型 / 尘）
-        #[serde(skip_serializing_if = "Option::is_none")]
-        pub unknown_cards: Option<i64>,
+        pub unknown_cards: i64,
         /// 备牌区单列（UI 可区分显示）；无备牌区时缺省
         #[serde(skip_serializing_if = "Option::is_none")]
         pub sideboard: Option<DeckAnalysisSideboard>,
@@ -2677,9 +2675,8 @@ contract! {
         pub kind: IngestIssueKind,
         /// 次数 / 条数 / 行数：读失败次数、解析异常条数、无事件的行数、丢弃的事件数
         pub n: i64,
-        /// 涉及的日志文件（`Power.log` / `LoadingScreen.log` / …）；与具体文件无关时缺省
-        #[serde(skip_serializing_if = "Option::is_none")]
-        pub file: Option<String>,
+        /// 涉及的日志文件（`Power.log` / `LoadingScreen.log` / …）
+        pub file: String,
         /// 原始诊断（`os error 32`、解析异常的原行片段），只进悬停提示
         #[serde(skip_serializing_if = "Option::is_none")]
         pub detail: Option<String>,
@@ -3595,8 +3592,7 @@ contract! {
         pub top4: i64,
         pub top1: i64,
         /// 名次墙（索引 0..7 = 第 1..8 名的场次；Duo 桶 4 档），服务端全量口径（R-18）
-        #[serde(skip_serializing_if = "Option::is_none")]
-        pub places: Option<Vec<i64>>,
+        pub places: Vec<i64>,
         pub heroes: IndexMap<String, MatchSummaryBgHero>,
         /// 前二的场次（B3-11：只在 Duo 桶里填，Duo 以前二为胜）
         #[serde(skip_serializing_if = "Option::is_none")]
@@ -3605,9 +3601,10 @@ contract! {
 }
 
 /// `MatchSummary.scope`（D4）：统计范围。
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default, Serialize, Deserialize)]
 pub enum MatchSummaryScope {
     /// 仅活动集
+    #[default]
     #[serde(rename = "active")]
     Active,
     /// 含已归档历史
@@ -3628,9 +3625,8 @@ contract! {
         /// 有名次的局数
         pub n: i64,
         pub duo: bool,
-        /// `avg` 的色档（r10 补缺：指标卡④ 的形状通道，TS `placeShape`）；宿主恒给
-        #[serde(default, skip_serializing_if = "Option::is_none")]
-        pub avg_tone: Option<PlaceTone>,
+        /// `avg` 的色档（指标卡④ 的形状通道）
+        pub avg_tone: PlaceTone,
     }
 }
 
@@ -3671,10 +3667,8 @@ contract! {
         pub bg_places: Vec<i64>,
         /// 名次墙的胜线（单人前四 = 4 / Duo 前二 = 2）：名次大于它的柱子画红
         pub bg_win_cut: i64,
-        /// `rate` 的色阶（r10 补缺：战绩页指标卡① 胜率大数的形状 / 颜色通道，TS `renderMatchMetrics` 的
-        /// `wrShape` / `wrTone`）；宿主恒给
-        #[serde(default, skip_serializing_if = "Option::is_none")]
-        pub rate_tone: Option<WrTone>,
+        /// `rate` 的色阶（战绩页指标卡① 胜率大数的形状 / 颜色通道）
+        pub rate_tone: WrTone,
     }
 }
 
@@ -3859,9 +3853,8 @@ contract! {
         /// 胜场看 `top2`。没有 Duo 局时缺省
         #[serde(skip_serializing_if = "Option::is_none")]
         pub bg_duo: Option<MatchSummaryBg>,
-        /// 统计范围（D4）；缺省按 `active` 解读
-        #[serde(skip_serializing_if = "Option::is_none")]
-        pub scope: Option<MatchSummaryScope>,
+        /// 统计范围
+        pub scope: MatchSummaryScope,
         /// WP-4B（F1-02）：留牌统计（卡组 × 对阵职业）；筛选范围内没有带调度记录的对局时缺省
         #[serde(default, skip_serializing_if = "Option::is_none")]
         pub mulligan: Option<MulliganSummary>,
@@ -4531,9 +4524,8 @@ contract! {
         pub wins: i64,
         /// 胜率 0–100
         pub wr: f64,
-        /// `wr` 的色阶（WASM 批 1，职业梯队的胜率与细条）；宿主恒给
-        #[serde(skip_serializing_if = "Option::is_none")]
-        pub wr_tone: Option<WrTone>,
+        /// `wr` 的色阶（职业梯队的胜率与细条）
+        pub wr_tone: WrTone,
     }
 }
 

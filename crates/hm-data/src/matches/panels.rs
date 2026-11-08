@@ -75,11 +75,12 @@ fn pct_of(part: Option<i64>, whole: i64) -> Option<i64> {
 
 /// 名次墙（TS `renderBgStats` / `renderBgDuoOverview`）：档数须是 `slots`（单人 8 / Duo 4），负数记 0；档数不对或
 /// 全为 0 时为空（不画）。Duo 墙 TS 不夹负数，界面柱高本就按 `max(0, n)` 画，结果相同。
-fn place_wall(places: Option<&[i64]>, slots: usize) -> Vec<i64> {
-    let wall: Vec<i64> = places
-        .filter(|p| p.len() == slots)
-        .map(|p| p.iter().map(|n| (*n).max(0)).collect())
-        .unwrap_or_default();
+fn place_wall(places: &[i64], slots: usize) -> Vec<i64> {
+    let wall: Vec<i64> = if places.len() == slots {
+        places.iter().map(|n| (*n).max(0)).collect()
+    } else {
+        Vec::new()
+    };
     if wall.iter().any(|n| *n > 0) {
         wall
     } else {
@@ -113,7 +114,7 @@ fn bg_bucket_stats(bucket: &MatchSummaryBg, duo: bool) -> MatchBgBucketStatsVM {
         avg: avg_place(bucket.place_sum, n),
         top_rate: pct_of(top, n),
         top1_rate: pct_of(Some(bucket.top1), n),
-        wall: place_wall(bucket.places.as_deref(), if duo { 4 } else { 8 }),
+        wall: place_wall(&bucket.places, if duo { 4 } else { 8 }),
         heroes: heroes
             .into_iter()
             .map(|(card_id, hero)| {
@@ -324,7 +325,7 @@ mod tests {
                 place_sum: 10,
                 top4: 2,
                 top1: 1,
-                places: Some(vec![1, 0, 1, 0, 1, 0, 0, 0]),
+                places: vec![1, 0, 1, 0, 1, 0, 0, 0],
                 heroes: IndexMap::from([
                     ("A".to_string(), hero("甲", 1, 1, 1, 1, 1)),
                     ("B".to_string(), hero("乙", 2, 0, 0, 0, 0)),
@@ -353,10 +354,10 @@ mod tests {
         assert_eq!(solo.heroes[0].avg, None);
 
         // 名次墙：档数不对 / 全 0 不画；负数记 0
-        assert!(place_wall(Some([1, 2, 3].as_slice()), 8).is_empty());
-        assert!(place_wall(Some([0; 8].as_slice()), 8).is_empty());
-        assert_eq!(place_wall(Some([-1, 2, 0, 0].as_slice()), 4), [0, 2, 0, 0]);
-        assert!(place_wall(None, 4).is_empty());
+        assert!(place_wall(&[1, 2, 3], 8).is_empty());
+        assert!(place_wall(&[0; 8], 8).is_empty());
+        assert_eq!(place_wall(&[-1, 2, 0, 0], 4), [0, 2, 0, 0]);
+        assert!(place_wall(&[], 4).is_empty());
     }
 
     /// `rendererDuoBuckets.test.ts`「IR-B-06：只打 Duo」/「IR-B-06-r1」：单人 0 局时单人桶缺省（总览与英雄表收起），
@@ -373,7 +374,7 @@ mod tests {
                 top4: 4,
                 top1: 1,
                 top2: Some(3),
-                places: Some(vec![1, 2, 1, 0]),
+                places: vec![1, 2, 1, 0],
                 heroes: IndexMap::from([
                     ("D".to_string(), duo_hero),
                     ("E".to_string(), hero("戊", 1, 1, 2, 1, 0)),

@@ -441,9 +441,9 @@ fn arena_rows_project_pick_count_and_curve_consistently() {
     let rows = stores.arena_runs_payload(true);
     let first = rows.first().expect("夹具里应有一轮");
     assert_eq!(first.picks.len(), 2);
-    let curve = first.curve.as_ref().expect("曲线");
+    let curve = &first.curve;
     assert_eq!((curve.len(), curve.iter().sum::<i64>()), (8, 2));
-    assert_eq!(first.display_count, Some(2));
+    assert_eq!(first.display_count, 2);
     assert!(first.tone.is_none());
     assert!(first.high_win_rank.is_none());
 }

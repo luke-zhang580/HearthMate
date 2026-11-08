@@ -701,7 +701,7 @@ impl DeckStatsAgg {
             by_opp,
             by_name_count,
             by_opp_rows,
-            rate_tone: Some(super::record::wr_tone(rate as f64)),
+            rate_tone: super::record::wr_tone(rate as f64),
         }
     }
 }
@@ -2069,16 +2069,16 @@ impl MatchStore {
                 top4: 0,
                 top1: 0,
                 // R-18：名次墙（索引 0..7 = 第 1..8 名）与其余 bg 字段同口径
-                places: Some(vec![0; 8]),
+                places: vec![0; 8],
                 heroes: IndexMap::new(),
                 top2: None,
             },
             bg_duo: None,
-            scope: Some(if include_archived {
+            scope: if include_archived {
                 MatchSummaryScope::All
             } else {
                 MatchSummaryScope::Active
-            }),
+            },
             mulligan: None,
             // 分享图数字与 WASM 批 2 的逐局序列 / 图表数值由 `summary_reply`（`get-match-summary` 命令）
             // 从本摘要派生后附上（`super::view::attach_summary_views`），摘要本体不带（金标同口径）
@@ -2187,7 +2187,7 @@ impl MatchStore {
                     place_sum: 0,
                     top4: 0,
                     top1: 0,
-                    places: Some(vec![0; 4]),
+                    places: vec![0; 4],
                     heroes: IndexMap::new(),
                     top2: Some(0),
                 })
@@ -2211,9 +2211,7 @@ impl MatchStore {
                 }
                 // 越界名次（脏数据）只进 placeN/placeSum，不污染名次墙
                 if (1..=slots).contains(&place) {
-                    if let Some(places) = bucket.places.as_mut() {
-                        places[(place - 1) as usize] += 1;
-                    }
+                    bucket.places[(place - 1) as usize] += 1;
                 }
             }
             if let Some(hero_id) = record.bg_hero_card_id.as_deref().filter(|s| !s.is_empty()) {
@@ -4159,7 +4157,7 @@ mod tests {
         // 总胜率的色阶随战绩下发（TS `fillDeckRecord`：60 → 高档）
         assert_eq!(
             (all[0].rate, all[0].rate_tone),
-            (60, Some(hm_core::types::WrTone::High))
+            (60, hm_core::types::WrTone::High)
         );
         // 同名换了牌表：按名字并进来，计入 by_name_count
         let mut renamed = rec_json(10_000);
@@ -4365,7 +4363,7 @@ mod tests {
         let duo = summary.bg_duo.expect("Duo 桶");
         assert_eq!(duo.games, 2);
         assert_eq!(duo.top2, Some(1), "Duo 以前二为胜");
-        assert_eq!(duo.places, Some(vec![0, 1, 0, 1]));
+        assert_eq!(duo.places, vec![0, 1, 0, 1]);
         assert_eq!(duo.heroes["TB_BaconShop_HERO_15"].games, 2);
         // IR-B-06：Duo 英雄表的前二场次（单人英雄不填）
         assert_eq!(duo.heroes["TB_BaconShop_HERO_15"].top2, Some(1));

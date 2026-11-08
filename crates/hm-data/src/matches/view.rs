@@ -152,7 +152,7 @@ pub fn bg_place_headline(
             rate: percent_of(solo.top4, solo.place_n),
             n: solo.place_n,
             duo: false,
-            avg_tone: Some(place_tone(avg)),
+            avg_tone: place_tone(avg),
         });
     }
     duo.filter(|b| b.place_n > 0).map(|duo| {
@@ -162,7 +162,7 @@ pub fn bg_place_headline(
             rate: percent_of(duo.top2.unwrap_or(0), duo.place_n),
             n: duo.place_n,
             duo: true,
-            avg_tone: Some(place_tone(avg)),
+            avg_tone: place_tone(avg),
         }
     })
 }
@@ -218,7 +218,7 @@ pub fn match_share_card(summary: &MatchSummary) -> MatchShareCardVM {
             })
             .collect();
         let slots = if head_duo { 4 } else { 8 };
-        let places = bucket.places.as_deref().unwrap_or_default();
+        let places = &bucket.places;
         let wall: Vec<i64> = (0..slots)
             .map(|i| places.get(i).copied().unwrap_or(0).max(0))
             .collect();
@@ -239,7 +239,7 @@ pub fn match_share_card(summary: &MatchSummary) -> MatchShareCardVM {
         bg_places,
         bg_win_cut: if head_duo { 2 } else { 4 },
         // 战绩页指标卡① 的色阶（TS `renderMatchMetrics`：`wrShape(rate)` / `wrTone(rate)`）
-        rate_tone: Some(wr_tone(rate as f64)),
+        rate_tone: wr_tone(rate as f64),
     }
 }
 
@@ -496,12 +496,14 @@ fn match_filter_options(
 /// 一个战棋桶的最佳名次（TS `matchInsights.ts` 的 `bgBestPlace`，IR2-E-23）：名次墙（索引 0 = 第 1 名）
 /// 里第一个非零档；没有名次墙时有第一名记 1，否则判不出。
 fn bg_best_place(bucket: &MatchSummaryBg) -> Option<i64> {
-    match bucket.places.as_deref() {
-        Some(places) if !places.is_empty() => {
-            places.iter().position(|n| *n > 0).map(|at| at as i64 + 1)
-        }
-        _ => (bucket.top1 > 0).then_some(1),
+    if bucket.places.is_empty() {
+        return (bucket.top1 > 0).then_some(1);
     }
+    bucket
+        .places
+        .iter()
+        .position(|n| *n > 0)
+        .map(|at| at as i64 + 1)
 }
 
 /// 只有战棋局时顶部的战棋四格（TS `renderBgOnlyMetrics`，IR2-E-23）：单人桶有局看单人，否则看 Duo 桶；
@@ -645,21 +647,21 @@ mod tests {
         let duo = bg(4, 4, 9, 4, Some(3));
         let h = bg_place_headline(Some(&solo), Some(&duo)).expect("单人");
         assert_eq!((h.avg, h.rate, h.n, h.duo), (3.5, 63, 8, false));
-        assert_eq!(h.avg_tone, Some(PlaceTone::Good), "r10：3.5 含边界记好");
+        assert_eq!(h.avg_tone, PlaceTone::Good, "3.5 含边界记好");
         let none = bg(3, 0, 0, 0, None);
         let h = bg_place_headline(Some(&none), Some(&duo)).expect("Duo");
         assert_eq!((h.avg, h.rate, h.n, h.duo), (2.25, 75, 4, true));
-        assert_eq!(h.avg_tone, Some(PlaceTone::Good));
+        assert_eq!(h.avg_tone, PlaceTone::Good);
         assert!(bg_place_headline(Some(&none), None).is_none());
         // r10：指标卡④ 的形状通道随名次指标下发（TS `placeShape`：4.2 中、5.25 差）
         let mid = bg(5, 5, 21, 2, None);
         assert_eq!(
-            bg_place_headline(Some(&mid), None).and_then(|h| h.avg_tone),
+            bg_place_headline(Some(&mid), None).map(|h| h.avg_tone),
             Some(PlaceTone::Neutral)
         );
         let bad = bg(4, 4, 21, 1, None);
         assert_eq!(
-            bg_place_headline(Some(&bad), None).and_then(|h| h.avg_tone),
+            bg_place_headline(Some(&bad), None).map(|h| h.avg_tone),
             Some(PlaceTone::Bad)
         );
     }
@@ -674,7 +676,7 @@ mod tests {
             total: 17,
             ..MatchSummary::default()
         });
-        assert_eq!((card.rate, card.rate_tone), (56, Some(WrTone::High)));
+        assert_eq!((card.rate, card.rate_tone), (56, WrTone::High));
         let large = match_share_card(&MatchSummary {
             w: 110,
             l: 90,
@@ -682,11 +684,7 @@ mod tests {
             total: 203,
             ..MatchSummary::default()
         });
-        assert_eq!(
-            (large.rate, large.rate_tone),
-            (55, Some(WrTone::Mid)),
-            "55 中档"
-        );
+        assert_eq!((large.rate, large.rate_tone), (55, WrTone::Mid), "55 中档");
         let bg_only = match_share_card(&MatchSummary {
             bg: bg(3, 3, 10, 2, None),
             ..MatchSummary::default()
@@ -694,7 +692,7 @@ mod tests {
         assert!(bg_only.bg_only);
         assert_eq!(
             bg_only.rate_tone,
-            Some(WrTone::Low),
+            WrTone::Low,
             "没有非战棋局：胜率格写「—」"
         );
     }
@@ -711,7 +709,7 @@ mod tests {
             by_class: IndexMap::from([("MAGE".to_string(), b.clone())]),
             months: IndexMap::from([("2026-08".to_string(), b)]),
             bg: MatchSummaryBg {
-                places: Some(vec![0; 8]),
+                places: vec![0; 8],
                 ..MatchSummaryBg::default()
             },
             ..MatchSummary::default()
@@ -778,7 +776,7 @@ mod tests {
                 }
             };
         let mut solo = bg(6, 6, 24, 3, None);
-        solo.places = Some(vec![1, 1, 0, 1, 1, 1, 1]);
+        solo.places = vec![1, 1, 0, 1, 1, 1, 1];
         solo.heroes = IndexMap::from([
             ("H1".to_string(), hero("甲", 2, 2, 5, 2, None)),
             ("H2".to_string(), hero("乙", 4, 4, 19, 1, None)),
@@ -809,7 +807,7 @@ mod tests {
 
         // 只打 Duo：名次指标来自 Duo 桶，英雄栏读 Duo 桶的前二率
         let mut duo = bg(3, 3, 6, 3, Some(2));
-        duo.places = Some(vec![1, 1, 1, 0]);
+        duo.places = vec![1, 1, 1, 0];
         duo.heroes = IndexMap::from([("D1".to_string(), hero("丁", 3, 3, 6, 3, Some(2)))]);
         let summary = MatchSummary {
             bg: MatchSummaryBg::default(),
@@ -1263,7 +1261,7 @@ mod tests {
         top4: i64,
         top1: i64,
         top2: Option<i64>,
-        places: Option<Vec<i64>>,
+        places: Vec<i64>,
     ) -> MatchSummaryBg {
         MatchSummaryBg {
             games,
@@ -1281,15 +1279,15 @@ mod tests {
     /// 单人桶有局看单人（前四率）、否则看 Duo（前二率）；最佳名次 = 名次墙第一个非零档。
     #[test]
     fn bg_only_metrics_match_ts() {
-        let empty_solo = bg_bucket(0, 0, 0, 0, 0, None, Some(vec![0; 8]));
-        let duo = bg_bucket(3, 3, 8, 3, 1, Some(1), Some(vec![1, 0, 1, 1]));
+        let empty_solo = bg_bucket(0, 0, 0, 0, 0, None, vec![0; 8]);
+        let duo = bg_bucket(3, 3, 8, 3, 1, Some(1), vec![1, 0, 1, 1]);
         let m = bg_only_metrics(&empty_solo, Some(&duo)).expect("Duo 四格");
         assert_eq!((m.duo, m.games, m.duo_extra, m.place_n), (true, 3, 0, 3));
         assert_eq!(m.avg, Some(8.0 / 3.0), "界面写 2.7");
         assert_eq!((m.rate, m.best), (Some(33), Some(1)));
         assert_eq!(m.avg_tone, Some(PlaceTone::Good), "r10：2.7 ≤ 3.5");
 
-        let solo = bg_bucket(2, 2, 9, 1, 0, None, Some(vec![0, 0, 1, 0, 0, 1, 0, 0]));
+        let solo = bg_bucket(2, 2, 9, 1, 0, None, vec![0, 0, 1, 0, 0, 1, 0, 0]);
         let m = bg_only_metrics(&solo, Some(&duo)).expect("单人四格");
         assert_eq!(
             (m.duo, m.games, m.duo_extra),
@@ -1300,7 +1298,7 @@ mod tests {
         assert_eq!(m.avg_tone, Some(PlaceTone::Neutral));
 
         // rendererBgSplit 的 BG_BUCKET：(6+3+1)/3 = 3.3、前四 2/3 = 67%、最佳第 1 名
-        let bg = bg_bucket(3, 3, 10, 2, 1, None, Some(vec![1, 0, 1, 0, 0, 1, 0, 0]));
+        let bg = bg_bucket(3, 3, 10, 2, 1, None, vec![1, 0, 1, 0, 0, 1, 0, 0]);
         let m = bg_only_metrics(&bg, None).expect("单人四格");
         assert_eq!((m.games, m.rate, m.best), (3, Some(67), Some(1)));
         assert_eq!(m.avg, Some(10.0 / 3.0));
@@ -1310,12 +1308,12 @@ mod tests {
             "两桶都没有局：整行收起"
         );
         // 有局无名次：场均 / 前四率写「—」；没有名次墙时有第一名记 1
-        let no_place = bg_bucket(2, 0, 0, 0, 0, None, None);
+        let no_place = bg_bucket(2, 0, 0, 0, 0, None, Vec::new());
         let m = bg_only_metrics(&no_place, None).expect("有局");
         assert_eq!((m.avg, m.rate, m.best), (None, None, None));
         assert_eq!(m.avg_tone, None, "没有场均就没有色档");
         assert_eq!(
-            bg_best_place(&bg_bucket(1, 1, 1, 1, 1, None, None)),
+            bg_best_place(&bg_bucket(1, 1, 1, 1, 1, None, Vec::new())),
             Some(1)
         );
     }
@@ -1331,7 +1329,7 @@ mod tests {
             w: 2,
             total: 2,
             months: months_of(&[("2025-06", bucket(2, 0, 0))]),
-            bg: bg_bucket(1, 1, 3, 1, 0, None, Some(vec![0, 0, 1, 0, 0, 0, 0, 0])),
+            bg: bg_bucket(1, 1, 3, 1, 0, None, vec![0, 0, 1, 0, 0, 0, 0, 0]),
             facets: facets(),
             ..MatchSummary::default()
         };
@@ -1360,7 +1358,7 @@ mod tests {
         );
 
         let mut bg_only = MatchSummary {
-            bg: bg_bucket(1, 1, 3, 1, 0, None, Some(vec![0, 0, 1, 0, 0, 0, 0, 0])),
+            bg: bg_bucket(1, 1, 3, 1, 0, None, vec![0, 0, 1, 0, 0, 0, 0, 0]),
             ..MatchSummary::default()
         };
         attach_summary_views(&mut bg_only, &[], None);

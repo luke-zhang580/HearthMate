@@ -34,7 +34,7 @@ pub struct MainDeckStats {
     pub rate: i64,
     pub by_name_count: i64,
     pub by_opp_rows: Option<Vec<hm_contract::types::WlBarRowVM>>,
-    pub rate_tone: Option<hm_contract::types::WrTone>,
+    pub rate_tone: hm_contract::types::WrTone,
 }
 
 #[derive(Debug, PartialEq, Default, Deserialize)]
@@ -55,7 +55,7 @@ pub struct MainDeckAnalysis {
     pub rarity: hm_contract::types::DeckAnalysisRarity,
     pub dust: i64,
     pub runes: hm_contract::types::DeckRunes,
-    pub unknown_cards: Option<i64>,
+    pub unknown_cards: i64,
 }
 
 #[cfg(test)]
@@ -109,8 +109,8 @@ pub struct MainArenaRun {
     pub sideboards: Option<Vec<hm_contract::ipc::ArenaRunSideboardRow>>,
     pub offer: Option<hm_contract::types::ArenaOfferVM>,
     pub tone: Option<hm_contract::ipc::ArenaRecordTone>,
-    pub curve: Option<Vec<i64>>,
-    pub display_count: Option<i64>,
+    pub curve: Vec<i64>,
+    pub display_count: i64,
     pub ref_klass: Option<String>,
     pub high_win_rank: Option<i64>,
 }
@@ -176,7 +176,7 @@ pub struct MainMatchSummary {
     pub first_ts: Option<i64>,
     pub last_ts: Option<i64>,
     pub streak: Option<hm_contract::types::StreakVM>,
-    pub scope: Option<hm_contract::types::MatchSummaryScope>,
+    pub scope: hm_contract::types::MatchSummaryScope,
     pub mulligan: Option<hm_contract::types::MulliganSummary>,
     pub share_card: Option<hm_contract::types::MatchShareCardVM>,
     pub rank_series: Option<hm_contract::types::MatchRankSeriesVM>,

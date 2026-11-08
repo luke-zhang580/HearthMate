@@ -30,7 +30,7 @@ pub(crate) fn match_summary(v: &Value) -> Result<MainMatchSummary, Error> {
         first_ts: f.opt("firstTs")?,
         last_ts: f.opt("lastTs")?,
         streak: f.opt_with("streak", streak)?,
-        scope: f.opt_with("scope", enums::match_summary_scope)?,
+        scope: f.req_with("scope", enums::match_summary_scope)?,
         mulligan: f.opt_with("mulligan", mulligan)?,
         share_card: f.opt_with("shareCard", share_card)?,
         rank_series: f.opt_with("rankSeries", rank_series)?,
@@ -110,7 +110,7 @@ fn bg_head(v: &Value) -> Result<BgPlaceHeadlineVM, Error> {
         rate: f.req("rate")?,
         n: f.req("n")?,
         duo: f.req("duo")?,
-        avg_tone: f.opt_with("avgTone", enums::place_tone)?,
+        avg_tone: f.req_with("avgTone", enums::place_tone)?,
     })
 }
 
@@ -137,7 +137,7 @@ fn share_card(v: &Value) -> Result<MatchShareCardVM, Error> {
         bg_heroes: f.req_with("bgHeroes", |v| seq_with(v, share_bg_hero))?,
         bg_places: f.req("bgPlaces")?,
         bg_win_cut: f.req("bgWinCut")?,
-        rate_tone: f.opt_with("rateTone", enums::wr_tone)?,
+        rate_tone: f.req_with("rateTone", enums::wr_tone)?,
     })
 }
 
@@ -463,9 +463,9 @@ mod tests {
     #[test]
     fn summary_nested_readers_preserve_all_panels_and_missing_field_rules() {
         check_tree_with(summary(), match_summary);
-        // 旧宿主没有展示子树时，页面既有的回退仍拿到相同的 None。
+        // 可选的展示子树全都缺省时，读出来也全是 None。
         check_tree_with(
-            json!({"w":0,"l":0,"tied":0,"total":0,
+            json!({"w":0,"l":0,"tied":0,"total":0,"scope":"active",
                 "facets":{"gameTypes":[],"myClasses":[],"formatTypes":[],
                     "months":[],"oppClasses":[]}}),
             match_summary,

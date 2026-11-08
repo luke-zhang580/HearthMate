@@ -447,10 +447,8 @@ fn analysis_panel(tr: Tr, a: &DeckAnalysis) -> impl IntoView {
     let runes = runes_metric(tr, &a.runes);
     let curve = curve_chart(tr.get("analysis.curve"), &a.curve, "");
     // 卡库查不到的牌不进曲线 / 类型 / 尘：数字偏少要说清楚
-    let unknown = a
-        .unknown_cards
-        .filter(|n| *n != 0)
-        .map(|n| warn_note(tr.fmt_plural("analysis.unknownCards", n, &[])));
+    let unknown = (a.unknown_cards != 0)
+        .then(|| warn_note(tr.fmt_plural("analysis.unknownCards", a.unknown_cards, &[])));
     view! {
         <div class="deck-analysis">
             <div class="metric-row">{dust} {types} {rarity} {runes}</div>

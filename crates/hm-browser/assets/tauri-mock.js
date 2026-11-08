@@ -784,6 +784,7 @@
         tied: 0,
         total: 0,
         rate: 0,
+        rateTone: wrTone(0),
         byOpp: {},
         byNameCount: 0,
       },

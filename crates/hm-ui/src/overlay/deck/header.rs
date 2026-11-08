@@ -223,6 +223,7 @@ pub(super) fn DeckSubRow(env: DeckEnv, header: Memo<Option<HeaderModel>>) -> imp
 
 #[cfg(test)]
 mod tests {
+    use hm_contract::match_views::WrTone;
     use hm_contract::types::DeckRecord;
 
     use super::*;
@@ -249,7 +250,7 @@ mod tests {
                 w: 5,
                 l: 3,
                 rate: 63.0,
-                rate_tone: None,
+                rate_tone: WrTone::High,
             }),
             ..DeckVM::default()
         };

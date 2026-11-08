@@ -1313,7 +1313,7 @@ impl Engine {
             out.push(IngestIssue {
                 kind: IngestIssueKind::ParseErrors,
                 n: i64::from(report.count),
-                file: Some("Power.log".to_string()),
+                file: "Power.log".to_string(),
                 detail: Some(report.last.chars().take(120).collect()),
             });
         }
@@ -1321,7 +1321,7 @@ impl Engine {
             out.push(IngestIssue {
                 kind: IngestIssueKind::PowerSilent,
                 n: i64::try_from(lines).unwrap_or(i64::MAX),
-                file: Some("Power.log".to_string()),
+                file: "Power.log".to_string(),
                 detail: None,
             });
         }
@@ -1329,7 +1329,7 @@ impl Engine {
             out.push(IngestIssue {
                 kind: IngestIssueKind::ArenaDropped,
                 n: i64::try_from(self.arena_dropped).unwrap_or(i64::MAX),
-                file: Some("Arena.log".to_string()),
+                file: "Arena.log".to_string(),
                 detail: None,
             });
         }
@@ -1337,7 +1337,7 @@ impl Engine {
             out.push(IngestIssue {
                 kind: IngestIssueKind::LinesSkipped,
                 n: i64::from(n),
-                file: Some(src.file().to_string()),
+                file: src.file().to_string(),
                 detail: None,
             });
         }
@@ -2082,7 +2082,7 @@ mod tests {
             .collect();
         assert_eq!(skipped.len(), 1, "状态页要有「已跳过」提示");
         assert_eq!(skipped[0].n, 1);
-        assert_eq!(skipped[0].file.as_deref(), Some("Power.log"));
+        assert_eq!(skipped[0].file, "Power.log");
         assert!(e
             .log_ingest_error_at(0)
             .is_some_and(|t| t.contains("Power.log: skipped 1 corrupt")));
@@ -2751,7 +2751,7 @@ mod tests {
         e.set_watcher_issues(vec![IngestIssue {
             kind: IngestIssueKind::CatchupSkipped,
             n: 5,
-            file: Some("Power.log".to_string()),
+            file: "Power.log".to_string(),
             detail: Some("os error 32".to_string()),
         }]);
         e.arena_dropped = 7;
@@ -2777,7 +2777,7 @@ mod tests {
             ]
         );
         assert!(issues[1].n > 0);
-        assert_eq!(issues[1].file.as_deref(), Some("Power.log"));
+        assert_eq!(issues[1].file, "Power.log");
         assert!(issues[1].detail.is_some(), "解析异常的原行片段进悬停");
         assert_eq!(issues[2].n, 7);
         let text = e.log_ingest_error_at(now).expect("诊断串");
