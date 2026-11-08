@@ -323,7 +323,7 @@
 
 **2026-11-08 按 Firestone 19.3.2 定口径（G 解包，公开仓 `0a30f066` 过时不用）**：记 **PLAY 块首次 Target（原目标）**，不跟随后续 `CARD_TARGET` 改写或清零。解析器 `card-played-from-hand-parser.ts` 只在手牌进 PLAY 时读 `parentAction.Target`；`DeckState.updateSpellsPlayedThisMatch` 用该 ID 相对本侧英雄 + 场面分成友方 / 敌方列表；莉亚德琳吃友方列表全部，话痨鹦鹉吃敌方列表最后一张；被反制的不进列表。束里没有按 `CARD_TARGET` 回写这两份列表的解析器。HEAD 仍是冲突即未知，实现步骤见 [bug.md B001](../bug.md#b001-法术重定向后的历史目标归属)。须在最终 G1 前按此改完（ROADMAP §4 D30）。
 
-**2026-11-09**：B002 收口与开工步骤已写进 [bug.md 开工单](../bug.md)，暂不单独入库。B001 等用户交扰咒术原始日志（本机 Logs 最新 11-05，无 `tt_010`）。
+**2026-11-09**：B002 收口与开工步骤已写进 [bug.md 开工单](../bug.md)，暂不单独入库。扰咒术原始日志已到：本机 `Hearthstone_2026_11_09_00_30_57/Power.log`（不入库）第三局，本机法师打出 `tt_010`，对手 `BRM_007` 夜幕奇袭 PLAY `Target=青玉之灵 id=11`，奥秘 TRIGGER 后 `TAG_CHANGE` 该法术 `CARD_TARGET=194`（扰咒师 `tt_010a`），POWER / `HISTORY_TARGET` 用 194。B001 选定改全局 `note_play_target`（方案甲）；代码未改。
 
 ### Q12.2 暗脉女勋爵影子保存的法术如何从日志核实？
 

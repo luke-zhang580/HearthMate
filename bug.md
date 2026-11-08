@@ -24,7 +24,7 @@
 
 ### 本仓库要实现的改动
 
-未裁定「改全局还是只给这两张卡」之前，不要把改 `note_play_target` 当已定。两套写法见文末开工单。已定：冻结已出现的正目标、`Target=0` 仍允许 CARD_TARGET 补全、对手莉亚德琳不做手牌贴身份、VAC_407 非角色不在本条扩大。
+**2026-11-09 扰咒术日志后选定方案甲**：改全局 `note_play_target`（keep_fill）。已定：冻结已出现的正目标、`Target=0` 仍允许 CARD_TARGET 补全、对手莉亚德琳不做手牌贴身份、VAC_407 非角色不在本条扩大。代码未改。
 
 ## B002 暗脉女勋爵影子的法术绑定
 
@@ -60,7 +60,7 @@
 - 消费：`data/rules/genPool.json` — `BT_334` `castTarget: friendly`（`CORE_BT_334` 剥前缀命中）；`VAC_407` `castTarget: enemy` + `lastPlayed`；`REV_373` lastShadow（`CORE_REV_373` 同样剥前缀）。**没有** `REV_373t` / `REV_373e` 行；`gen_pool.rs`：无规则则调用方隐藏。
 - 金标：`crates/hm-golden/tests/card_support.rs` `cast_history` 表（约 488–503 行）和 `S1|REV_373 …`（约 300–302 行）。合成夹具 `stage_cast` 展开为 `BLOCK_START … Target={initial}`，额外标签写在 Zone 之后、`BLOCK_END` 之前。
 - Firestone `CardTargetParser`（`pretty/main.js` ~37676）只给**回放动作条**合并 POWER/TRIGGER 的 target，**不**回写 `spellsPlayedOnFriendlyEntities` / `spellsPlayedOnEnemyEntities`。莉亚德琳 / 鹦鹉走的是 `CARD_PLAYED` 那一次的 `parentAction.Target`。
-- 仓库内 **没有** 扰咒术 `tt_010` / `CORE_tt_010` 改写 `CARD_TARGET` 的原始 Power.log。
+- 扰咒术改写样本：本机 `Hearthstone_2026_11_09_00_30_57/Power.log`（不入库），见下文「扰咒术真实样本」。`CARD_TARGET` 打在法术实体上，value 从原随从改成扰咒师。
 
 ### B001：HEAD 金标对照（改代码时必须一起改期望）
 
@@ -85,7 +85,7 @@
 - 恶念变异体 `CATA_697` 的 `play_target_entity`（正 id 才写入 Zone 块上下文）
 - 一切 `castTarget` 生成池，不只有莉亚德琳 / 鹦鹉
 
-Firestone 把「套牌施法历史」和「回放动作条上的 CARD_TARGET」分成两路。本仓库只有这一路。**改全局还是只给这两张卡仍等扰咒术日志**（见开工单）。`castTarget` 规则表里目前只有 `BT_334` 与 `VAC_407`。
+Firestone 把「套牌施法历史」和「回放动作条上的 CARD_TARGET」分成两路。本仓库只有这一路。2026-11-09 日志证明改写走 `note_play_target`，已选方案甲。`castTarget` 规则表里目前只有 `BT_334` 与 `VAC_407`。
 
 ### B002：HEAD 已与 Firestone 对齐的部分
 
@@ -97,8 +97,8 @@ Firestone 把「套牌施法历史」和「回放动作条上的 CARD_TARGET」�
 
 ### 缺的数据（补不了的）
 
-1. 扰咒术（或其它重定向）打出后，`CARD_TARGET` 是打在**法术实体**上，还是打在别的实体上。HEAD 的 `note_play_target` 只在 `CARD_TARGET` 的实体 id 等于该 PLAY 块发起者时才会改写。没有原始日志就不能声称「扰咒术一定走这条路径」。
-2. PLAY 块 `Target=0`、之后才出现正 `CARD_TARGET` 的真实对局日志：已裁定维持补全，**不挡开工**。
+1. ~~扰咒术 `CARD_TARGET` 打在哪个实体上~~：2026-11-09 样本已回答，打在 PLAY 发起者（法术）上，并改写 value。
+2. PLAY 块 `Target=0`、之后才出现正 `CARD_TARGET` 的真实对局日志：已裁定维持补全，**不挡开工**。本把扰咒术 PLAY 本身是 `Target=0`（奥秘），与施法目标补全不是同一条。
 3. 暗脉女勋爵生成影子后再施放暗影法术的原始日志：B002 已裁定不靠它关单。
 
 ### 已裁定（2026-11-09）
@@ -108,16 +108,27 @@ Firestone 把「套牌施法历史」和「回放动作条上的 CARD_TARGET」�
 - **B002 暂不单独入库**：与 B001 一起再动。
 - **`Target=0` 后补 `CARD_TARGET`**：维持 HEAD。B001 只冻结**已经出现过的正目标**；块头 `Target=0` 仍允许用后来的正 `CARD_TARGET` 补全。现有金标 `M|2|0|@100 CARD_TARGET=90` 的鹦鹉期望不动。
 - **对手莉亚德琳手牌贴身份**：B001 不做。悬停对手莉亚德琳仍只给完整池；不把对手手里的生成物标成某一张法术。
+- **解析器改哪一层（2026-11-09 日志后）**：**方案甲**，改全局 `note_play_target`。依据见下节扰咒术样本：改写打在 PLAY 发起者上，走的就是这条函数；与 Firestone「只记 PLAY 首次 Target」对齐后，其它读者（`character_casts`、扰咒术排除）也应看到原目标，不必另开一份只给两张卡。
 
-### 仍等日志才裁定
+### 扰咒术真实样本（2026-11-09，不入库）
 
-- **改全局 `note_play_target`，还是另开一份「首次目标」只给莉亚德琳 / 鹦鹉**：等扰咒术那把里 `CARD_TARGET` 打在哪个实体上、是否改写 PLAY 块目标，再选。未选之前不改 B001 代码。
+会话 `C:\Program Files (x86)\Hearthstone\Logs\Hearthstone_2026_11_09_00_30_57\Power.log`。只计 `GameState.DebugPrintPower()`。本文件第三局 `CREATE_GAME` 第 14729 行：本机 player 2 法师 `HERO_08a`，对手 player 1 潜行者 `HERO_03bg`（对决潜伏者）。本机打出扰咒术；对手法术被重定向。
 
-本机 `C:\Program Files (x86)\Hearthstone\Logs` 最新会话是 `Hearthstone_2026_11_05_21_43_50`（11-05 23:54）。对全部会话的 `Power.log` 搜 `tt_010` / `CORE_tt_010`：**无命中**。11-09 尚未出现新会话。
+时间线（行号为该 `Power.log`）：
+
+1. 第 27512 行：本机 PLAY 扰咒术 `tt_010` id=186，`Target=0`（奥秘无目标），进 SECRET。
+2. 第 28732 行：对手 PLAY `BRM_007` 夜幕奇袭 id=27，**块头已经带正目标**：`Target=[青玉之灵 id=11 … player=1]`（对手场上友方随从）。
+3. 第 28745–28756 行：同块 `SHOW_ENTITY` 揭示 `CardID=BRM_007`，标签 `CARD_TARGET=11`（与块头 Target **同值**，不是改写）。HEAD 此处 `note_play_target(27, "11")` 会因同值直接 return。
+4. 第 28772–28796 行：嵌套 `TRIGGER` 扰咒术 `TriggerKeyword=SECRET`。生成 `tt_010a` 扰咒师 id=194（1 攻 3 血，`CONTROLLER=2`，本机场面）。紧接着 **`TAG_CHANGE Entity=27 tag=CARD_TARGET value=194`**：改写打在**法术实体（PLAY 发起者）**上，原 11 → 扰咒师 194。
+5. 第 28861–28865 行：法术 `POWER` 块 `Target=194`；`META_DATA OVERRIDE_HISTORY` + `HISTORY_TARGET Info=194`。结算与历史条用**实际**目标；三张洗入牌库的复制 `DISPLAYED_CREATOR=27`。
+
+HEAD：`note_play_target(27, "194")` 见已有正目标 11，会把本次 PLAY 标成 Unknown。Firestone 只读第 2 步的 `parentAction.Target=11`，不读第 4 步。B001 要的就是冻结 11。
+
+本会话另有两局（法师 vs 法师、法师 vs 死亡骑士）未触发扰咒术；第一局留牌里出现过 `tt_010` id=30，未打出。
 
 ## 开工单（2026-11-09）
 
-按「现在就要改代码」把步骤、文件、期望、命令写齐。B002 材料已齐，可单独入库。B001 差扰咒术日志，两套补丁都写在下面，裁定前不合。
+按「现在就要改代码」把步骤、文件、期望、命令写齐。B002 材料已齐。B001 扰咒术日志已到，**选定方案甲**；与 B002 一起再动（11-09 早先裁定仍有效）。方案乙段落仅留作对照，不要按乙改。
 
 ### B002（材料齐，可先做）
 
@@ -151,13 +162,13 @@ HEAD 现在是「已有正目标再变 → Unknown」。注释在 `power.rs` 约
 
 `constructed.rs` 的 `spellbender_needs_a_spell_on_a_minion` 用的是「PLAY Target 与 CARD_TARGET 同值」，不是改写，期望不变。
 
-### B001 方案甲：改全局 `note_play_target`（等日志后若选这项）
+### B001 方案甲：改全局 `note_play_target`（2026-11-09 已选）
 
 文件：`crates/hm-core/src/log/power.rs` `note_play_target`。`play_target_conflicted` 不再置 true；可留字段以免大范围改结构，也可删——以能否过 `cargo test -p hm-core` 为准，不另开需求。
 
 后果（不另改消费侧）：莉亚德琳 / 鹦鹉、海洋号子 `character_casts`（`VAC_332`）、扰咒术奥秘排除，封口后都看到原目标。`play_target_entity` 在冲突时 HEAD 本来就不改写，恶念变异体 `CATA_697` 这条不受影响。
 
-### B001 方案乙：只给莉亚德琳 / 鹦鹉（等日志后若选这项）
+### B001 方案乙：只给莉亚德琳 / 鹦鹉（对照，不要按此改）
 
 `note_play_target` 冲突仍标 Unknown。另存一份冻结的首次正目标：
 
@@ -165,16 +176,13 @@ HEAD 现在是「已有正目标再变 → Unknown」。注释在 `power.rs` 约
 2. 经 `ZoneBlockCtx` 进 `PlayTimeline` 的 `RecordedCast`（现结构只有共享的 `PlayTargetObservation`）。
 3. `pools.rs` `timeline_cards` 在 `filter.cast_target` 有值时读这份冻结目标，不读封口后的 Unknown。`records()` / `character_casts` / `require_minion_target` 仍读原来的 observation。
 
-这比方案甲多改 `events.rs`、`model.rs`、`constructed.rs` 记账。没有日志前不写这些字段。
+这比方案甲多改 `events.rs`、`model.rs`、`constructed.rs` 记账。日志已证明改写走全局函数，乙没有新的独立理由。
 
-### B001 仍缺、本机补不了的数据
+### B001 日志已齐
 
-1. 扰咒术原始 Power.log：`CARD_TARGET` 的 Entity 是不是该 PLAY 的法术实体、value 是否从原随从改成新随从。没有就不能选甲或乙。
-2. 日志里请同时保留该 PLAY 的 `BLOCK_START … Target=` 行。
+扰咒术样本见上文「扰咒术真实样本」。不再缺「CARD_TARGET 打在哪个实体」。
 
-交日志时给会话目录即可，例如 `C:\Program Files (x86)\Hearthstone\Logs\Hearthstone_<日期>\Power.log`。
-
-### 开工命令（选定方案后）
+### 开工命令（方案甲）
 
 ```
 cargo test -p hm-golden --test card_support cast_history
