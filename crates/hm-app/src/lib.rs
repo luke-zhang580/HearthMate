@@ -6,31 +6,6 @@
 //! 本 crate 承担原 `archive/electron-ts:src/main/**` 里与 Electron 绑定的那一半（规格 §3 末四行），
 //! 并且是唯一允许出现 Win32 `unsafe` 调用的地方（另一处是 hm-memory 的 FFI）。
 //!
-//! # 模块地图（TS → Rust）
-//!
-//! | TS | Rust | 说明 |
-//! | --- | --- | --- |
-//! | `main.ts` | [`app`] | 启动顺序 / 状态装配 / 广播 / 退出清理 |
-//! | `mainContext.ts` | [`context`] | `AppContext`、`Ctx`（设置 / 字典 / 壳层字段）、i18n |
-//! | `mainWindows.ts` + `windowBounds.ts` | [`windows`] | 主窗 / 悬浮层 / 四个独立面板 |
-//! | `overlayPolicy.ts` | [`hm_domain::policy`] + [`policy`] + [`overlay`] | 纯判定 / 原始跟窗快照换算 / 作用到窗口 |
-//! | `mainShell.ts` | [`tray`] + [`hotkeys`] + [`clipboard`] + [`update`] | 托盘 / 热键 / 剪贴板 / 更新检查 |
-//! | `mainIpc.ts` + `mainIpcHandlers.ts` + `ipcSchema.ts` | [`ipc`] | 全部命令（清单单源 `ipc/commands.rs`）、ACL、校验、返回形状 |
-//! | `stateShards.ts` | [`state`] | 分片与广播 |
-//! | `settings*.ts` + `shared/settingsMeta.ts` | [`settings`] | schema / 迁移 / 密钥 / 合并写 |
-//! | `logFile.ts` | [`logging`] + [`diagnostics`] | 滚动日志 + 诊断包 |
-//! | `hsPath.ts` | [`hs_path`] | 安装目录探测与进程判定 |
-//! | `hs/logConfig.ts` | [`log_config`] | `log.config` 自检 |
-//! | `hs/logWatcher.ts`（IO 部分） | [`watcher`] | 目录轮询与四文件 tail |
-//! | `memoryReader.ts` | [`memory`] | 侧车进程 → 进程内跟窗线程 + 内存读取线程 |
-//! | `mainBoot/bootTracker.ts` + `tracker.ts` 的宿主侧 | [`engine`] | `hm_core::tracker::Tracker` + 四个解析器的装配 |
-//! | （新增，S5 / D-3） | [`engine_host`] | 引擎宿主：单写者的引擎槽 + 发布快照（FrameHub），引擎不在 `Ctx` 锁里 |
-//! | `trayIcon.ts` | [`tray`] | 自绘图标（RGBA，不必编码 PNG） |
-//! | `smokeArgs.ts` | [`smoke`] | `--smoke` 自检 |
-//! | `cardArtCache.ts`（协议侧） | [`card_art`] | `card-art:` 自定义协议接线 |
-//! | `mainBoot/{bootStores,bootStats,bootArena}.ts` + `mainCloud.ts` | [`stores`] | 数据层装配与编排 |
-//! | `obs.ts` / `twitchBot.ts` / `httpOverlay.ts` | [`integrations`] | 三个集成 |
-//!
 //! # 注入件与占位点
 //!
 //! 数据层、引擎与规则 / 战棋接缝都已接上：数据层住在 [`stores::Stores`]（挂在
@@ -61,7 +36,7 @@
 //! | 引擎 → 存储的落库链 | [`drain::drain_engine`]：战绩 / 竞技场事件 / 开局码 / 内存牌集 / 今日战绩切片 |
 //! | `Tracker::rules` / `bg_ops` / `decks` / `deckstring` / `on_power_reset` / `archetypes` | 真实现，逐项见 [`engine`] 模块头「注入件装配」 |
 //!
-//! ## 原占位的去向（2026-09-22 核对，TD-14）
+//! ## 原占位的去向（2026-09-22 核对）
 //!
 //! 早先列在这里的四项占位均已落地，本节不再有未接的占位：
 //!
@@ -96,7 +71,7 @@
 //!    在凭据管理器里查不到、或读凭据管理器失败时，状态页分别给 `status.*SecretIssue.missing` / `.backendError`
 //!    两种提示，要在真机上确认文案与重填流程。
 //! 8. **自启**：Windows 上安装版与便携版都经 winreg 写当前用户 Run 项（带引号的 exe，
-//!    便携版取 `PORTABLE_EXECUTABLE_FILE`，E1-07），并处理任务管理器的 StartupApproved；
+//!    便携版取 `PORTABLE_EXECUTABLE_FILE`），并处理任务管理器的 StartupApproved；
 //!    `tauri-plugin-autostart` 只剩非 Windows 开发宿主在用。真实注册表行为待核。
 //! 9. **安装目录探测**：`product.db` 扫描与 125 条候选在真机上的命中与耗时。
 //! 10. **`log.config`**：`%LOCALAPPDATA%` 下的读改写与炉石退出时回写的竞争。
@@ -105,7 +80,7 @@
 
 pub mod app;
 pub mod arena_mem_deck;
-/// 阻塞池凭证（IR2-J-08 / IR2-J-11）：托盘开关、热键动作、进程探测的文件 IO 只在 `spawn_blocking` 里调得到。
+/// 阻塞池凭证：托盘开关、热键动作、进程探测的文件 IO 只在 `spawn_blocking` 里调得到。
 pub mod blocking;
 pub mod bus;
 pub mod card_art;
@@ -126,7 +101,7 @@ pub mod integration_error;
 pub mod ipc;
 /// 毒行跳过（外审 C5）：同一行让解析器连续 panic 3 次即跳过，不再无限次整段重放。
 pub mod line_guard;
-/// 存储层锁序的调试期断言（A2-04 = C1-02）：`Stores` 的锁与 `AppContext` / 引擎宿主上的设置闸、广播锁、订阅表、`Ctx`、FrameHub（IR2-A-08）各有一个秩（逐一见 [`lock_order::LockRank`]），反序取锁在 debug 构建里直接 panic。
+/// 存储层锁序的调试期断言：`Stores` 的锁与 `AppContext` / 引擎宿主上的设置闸、广播锁、订阅表、`Ctx`、FrameHub 各有一个秩（逐一见 [`lock_order::LockRank`]），反序取锁在 debug 构建里直接 panic。
 pub mod lock_order;
 pub mod log_config;
 pub mod logging;
@@ -141,14 +116,14 @@ pub mod policy;
 pub mod renderer_log_gate;
 /// `get-match-replay` 的请求闸（审阅 A07）：同键合并、全局限并发、无人等待不开工；挂在 `AppContext` 上的叶子模块。
 pub mod replay_gate;
-/// 整应用重启的兜底（wp18 S-1）：退出清理逐步记账、发起重启后的看门狗、看门狗拉起的新进程先等旧进程退出。
+/// 整应用重启的兜底：退出清理逐步记账、发起重启后的看门狗、看门狗拉起的新进程先等旧进程退出。
 pub mod restart_guard;
 pub mod secrets;
 pub mod settings;
 pub mod settings_state;
 pub mod shutdown_stage;
 pub mod skin_presets;
-/// 宿主皮肤 VM（`AppState.skin` 低频分片，WASM 批 3，M-08）与 `set-setting` / `skin-import` 的皮肤校验闸；
+/// 宿主皮肤 VM（`AppState.skin` 低频分片）与 `set-setting` / `skin-import` 的皮肤校验闸；
 /// 引擎本体在 `hm_contract::skin`。
 pub mod skin_vm;
 pub mod smoke;
@@ -160,11 +135,11 @@ pub mod store_tasks;
 /// 数据层装配与编排：卡库 / 战绩 / 竞技场 / 卡组库 / 品质 / 云统计 / 卡图缓存，
 /// 以及给引擎的落库链与竞技场事件入口。本体在 `src/stores.rs`。
 pub mod stores;
-/// 常驻循环的 panic 隔离与退避重启（AR-05）。
+/// 常驻循环的 panic 隔离与退避重启。
 pub mod supervise;
-/// 代理「跟随系统」（IR2-D-02）：Windows 上按 WinHTTP 解析 PAC / WPAD、逐地址取代理；诊断摘要 `proxyRoute`。
+/// 代理「跟随系统」：Windows 上按 WinHTTP 解析 PAC / WPAD、逐地址取代理；诊断摘要 `proxyRoute`。
 pub mod system_proxy;
-/// 进程级 rustls 加密实现（IR2-J-07）：`run()` 在一切出网之前统一安装。
+/// 进程级 rustls 加密实现：`run()` 在一切出网之前统一安装。
 pub mod tls;
 pub mod tray;
 pub mod update;
@@ -177,7 +152,7 @@ pub mod windows;
 #[cfg(test)]
 pub(crate) mod test_support;
 
-/// 编排层接线测试（C1-09 / A2-17）：MockRuntime + 真上下文 / 真引擎 / 真存储驱动生产的编排函数。
+/// 编排层接线测试：MockRuntime + 真上下文 / 真引擎 / 真存储驱动生产的编排函数。
 #[cfg(test)]
 mod wiring_tests;
 
@@ -189,13 +164,13 @@ pub mod integrations;
 
 /// 组装并运行 Tauri 应用。
 ///
-/// 日志与 panic hook 在最前面装（EN-07，不依赖 `AppHandle`）：release 包没有 stderr，
+/// 日志与 panic hook 在最前面装（不依赖 `AppHandle`）：release 包没有 stderr，
 /// 插件初始化 panic 与 `Builder::build` 失败（WebView2 缺失、窗口创建失败）此前都不落盘。
 /// `build` 失败时写日志、在 Windows 上弹原生错误框，然后以退出码 1 结束。
 pub fn run() {
-    // 最先：关掉「驱动器中没有磁盘」之类的系统模态框（IR2-J-08），之后的任何文件探测都不会弹框
+    // 最先：关掉「驱动器中没有磁盘」之类的系统模态框，之后的任何文件探测都不会弹框
     suppress_critical_error_dialogs();
-    // 重启看门狗拉起的新进程（wp18 S-1）：先等旧进程退出（单实例互斥量随之释放），再碰日志与 userData
+    // 重启看门狗拉起的新进程：先等旧进程退出（单实例互斥量随之释放），再碰日志与 userData
     let restart_wait = restart_guard::wait_for_previous_instance();
     let argv: Vec<String> = std::env::args().collect();
     let smoke = smoke::is_smoke(&argv);
@@ -208,7 +183,7 @@ pub fn run() {
             std::process::exit(smoke::finish(smoke_result.as_deref(), false, Some(&detail)));
         }
     };
-    // 冒烟隔离 userData（CR-55，TS main.ts 的 smoke 段）：必须在日志初始化与任何读 userData 之前
+    // 冒烟隔离 userData（TS main.ts 的 smoke 段）：必须在日志初始化与任何读 userData 之前
     let smoke_user_data = if smoke {
         match isolate_smoke_user_data() {
             Ok(data) => Some(data),
@@ -228,13 +203,13 @@ pub fn run() {
     if let Some(note) = restart_wait {
         tracing::warn!("[boot] {note}");
     }
-    // IR2-J-07：进程级 rustls 加密实现在任何出网 / wss 之前统一装好（旧实现首连 wss 才懒装 ring，
+    // 进程级 rustls 加密实现在任何出网 / wss 之前统一装好（旧实现首连 wss 才懒装 ring，
     // 此后重建的 reqwest 客户端随之换栈）。日志之后装，好把结果记下来
     tracing::info!(
         "[boot] TLS 加密实现：{}",
         tls::install_process_crypto_provider()
     );
-    // EN-07 / E1-11：WebView2 运行时预检（真机：`WEBVIEW2_BROWSER_EXECUTABLE_FOLDER` 指到不存在的目录）。
+    // WebView2 运行时预检（真机：`WEBVIEW2_BROWSER_EXECUTABLE_FOLDER` 指到不存在的目录）。
     // tauri-runtime-wry 建窗时用同一个 `GetAvailableCoreWebView2BrowserVersionString`（同样认该环境变量 / 注册表覆盖）
     // 查，查不到就弹它自带的英文框「Could not find the WebView2 Runtime.」，关框后在事件循环 Ready 里 panic——
     // 日志没有原因，进程也不一定退出。这里在建应用之前先查：查不到就写日志、弹本应用的双语原生框、以退出码 1 退出
@@ -252,7 +227,7 @@ pub fn run() {
     // 宿主自发设置写（Twitch 落令牌，`context::write_host_settings`）的副作用执行器在命令面：根在任何写设置之前
     // 挂上（WP-2C W4 / P4-3：integrations 不再向上引用 ipc；进程级，重复注册是空操作）
     context::register_host_settings_effects(ipc::core::host_settings_effects);
-    // EN-06：冒烟判定要知道哪些窗口的页面真的跑到了 `renderer-ready`
+    // 冒烟判定要知道哪些窗口的页面真的跑到了 `renderer-ready`
     let smoke_probe = smoke::SmokeProbe::default();
 
     let mut builder = tauri::Builder::default();
@@ -262,7 +237,7 @@ pub fn run() {
     {
         builder = builder.plugin(tauri_plugin_single_instance::init(|app, _argv, _cwd| {
             // 第二个实例：把主窗拉到前台（Electron 版 second-instance 同语义）；本进程正在退出时
-            // 改为收尾完重启一次（IR2-J-13，见 app::on_second_instance）
+            // 改为收尾完重启一次（见 app::on_second_instance）
             supervise::guard_main("单实例回调", || app::on_second_instance(app));
         }));
     }
@@ -289,14 +264,14 @@ pub fn run() {
                         invoke.message.webview_ref().label(),
                     );
                 }
-                // A2-09：这里在主线程上按 invoke 到达顺序执行——设置类命令在此领到达序，
+                // 这里在主线程上按 invoke 到达顺序执行——设置类命令在此领到达序，
                 // 命令体（阻塞线程池里、起跑顺序不定）凭指纹认领，同键的旧值不会后落盘
                 ipc::core::note_settings_invoke(&invoke.message);
                 dispatch(invoke)
             }
         })
         // 页面开始（重新）加载（F5 / 渲染进程崩溃后的 reload；WebView2 的 ContentLoading 先于新页面任何
-        // 脚本）：摘掉这扇窗旧页面的状态流 Channel，新页面自己重新订阅（w0-channel）
+        // 脚本）：摘掉这扇窗旧页面的状态流 Channel，新页面自己重新订阅
         .on_page_load({
             let probe = smoke_probe.clone();
             move |webview, payload| {
@@ -313,7 +288,7 @@ pub fn run() {
                 }
             }
         })
-        // 事件循环主线程上的入口一律经 guard_main 兜住 panic（IR2-J-10：tao 会把回调 panic 攒到
+        // 事件循环主线程上的入口一律经 guard_main 兜住 panic（tao 会把回调 panic 攒到
         // 事件循环退出时 resume_unwind，整个进程随之退出）
         .on_menu_event(|app, event| {
             supervise::guard_main("托盘菜单", || {
@@ -365,7 +340,7 @@ pub fn run() {
                     eprintln!("[smoke] 临时 userData 未删净：{}", dir.display());
                 }
             }
-            // 退出途中又被双击启动（IR2-J-13）：第二实例已转交参数并退出，这里收尾完重启一次。
+            // 退出途中又被双击启动：第二实例已转交参数并退出，这里收尾完重启一次。
             // 单实例插件的 Exit 处理先于本回调执行（互斥量已释放），重启出来的进程是新的第一实例
             if app::restart_after_exit_requested(app) {
                 tauri::process::restart(&tauri::Manager::env(app));
@@ -375,7 +350,7 @@ pub fn run() {
     });
 }
 
-/// 进程错误模式（IR2-J-08）：`SEM_FAILCRITICALERRORS | SEM_NOOPENFILEERRORBOX`。
+/// 进程错误模式：`SEM_FAILCRITICALERRORS | SEM_NOOPENFILEERRORBOX`。
 ///
 /// 安装目录探测、日志目录轮询会对不存在 / 无介质的盘符调 `exists`；未设这两位时空读卡器、无盘光驱
 /// 会弹系统模态框「驱动器中没有磁盘」（Node 主进程里 libuv 初始化时替 Electron 版设过，Rust 版要自己设）。
@@ -438,7 +413,7 @@ pub fn webview2_missing_detail(error: &str, override_folder: Option<&str>) -> St
     )
 }
 
-/// `Builder::build` 失败（EN-07）：写日志；Windows 上再弹原生错误框——此时没有窗口也没有
+/// `Builder::build` 失败：写日志；Windows 上再弹原生错误框——此时没有窗口也没有
 /// webview，用户否则只会看到「双击没反应」。Linux 只有日志（与 stderr）。
 fn report_startup_failure(detail: &str) {
     tracing::error!("[boot] Tauri 应用启动失败：{detail}");
@@ -456,7 +431,7 @@ pub(crate) fn show_native_error(title: &str, text: &str) {
 }
 
 /// 原生「是 / 否」错误框（无父窗口、阻塞到用户选择），选「是」返回 `true`。渲染进程反复崩溃的告警用
-/// （IR2-D-01 / S-5，另起线程调，不占主线程）；按钮文字由系统按系统语言显示。
+/// （另起线程调，不占主线程）；按钮文字由系统按系统语言显示。
 #[cfg(windows)]
 pub(crate) fn ask_native_yes_no(title: &str, text: &str) -> bool {
     use windows_sys::Win32::UI::WindowsAndMessaging::{IDYES, MB_ICONERROR, MB_YESNO};
@@ -585,10 +560,10 @@ mod tests {
 
     /// A10 白名单：`unsafe` 安全不变量（禁未注明前置条件的 `unsafe`），Windows 专属分支 Linux 上的 clippy 看不到。
     ///
-    /// IR-G3-08：hm-app 的每个 `unsafe` 块都要紧挨一条 clippy 认得的 `// SAFETY:` 注释（半角冒号；
+    /// hm-app 的每个 `unsafe` 块都要紧挨一条 clippy 认得的 `// SAFETY:` 注释（半角冒号；
     /// 全角「SAFETY：」或「SAFETY 前置条件：」`undocumented_unsafe_blocks` 认不出），工作区 lint 表
     /// 开着这条。Win32 分支只在 Windows 目标上编译，Linux 上的 clippy 看不到，这里在源码上补一道。
-    /// 扫整个 `src/`（WP-2C P0-2）：旧版写死 6 个文件名，新增 / 搬走的含 `unsafe` 文件会静默漏扫。
+    /// 扫整个 `src/`：旧版写死 6 个文件名，新增 / 搬走的含 `unsafe` 文件会静默漏扫。
     #[test]
     fn every_unsafe_block_has_a_safety_comment() {
         let manifest = include_str!("../../../Cargo.toml");
@@ -653,7 +628,7 @@ mod tests {
 
     /// A10 白名单：Windows 专属——`run()` 首行必须先关系统错误弹窗，Win32 错误模式位只在 Windows 目标上存在，无替身可测（编排者 10-09 裁 K）。
     ///
-    /// IR2-J-08：进程最早处就设好错误模式（此后任何文件探测都不弹「驱动器中没有磁盘」），
+    /// 进程最早处就设好错误模式（此后任何文件探测都不弹「驱动器中没有磁盘」），
     /// Windows 实现确实设了 `SEM_FAILCRITICALERRORS | SEM_NOOPENFILEERRORBOX`。
     #[test]
     fn critical_error_dialogs_are_suppressed_first_thing() {
@@ -685,7 +660,7 @@ mod tests {
     /// IR2-J-10 接线守卫：`run()` 里 `RunEvent` 各分支与单实例 / 托盘菜单 / 页面加载回调一律经 `supervise::guard_main`
     /// 进入。MockRuntime 不派发这些事件，只能在源码上钉住；`guard_main` 本身的行为见 `supervise::tests`。窗口事件、
     /// 托盘图标、全局热键三处回调由 xtask 的 crate 级 lint `hm_app_main_thread_callbacks_enter_through_guard_main`
-    /// 扫全 crate 守住，这里不再重复读 windows.rs / tray.rs / hotkeys.rs（NEW-GW-03）；那条 lint 不看 `.run(` 的
+    /// 扫全 crate 守住，这里不再重复读 windows.rs / tray.rs / hotkeys.rs；那条 lint 不看 `.run(` 的
     /// `RunEvent` 分支与 Exit 分支「先清理后重启」的顺序，故本用例只留 lib.rs 这一段。
     #[test]
     fn main_thread_entry_points_are_guarded() {
@@ -716,7 +691,7 @@ mod tests {
         assert!(exit.contains("app::restart_after_exit_requested(app)"));
     }
 
-    /// EN-07：启动失败框写明原因、WebView2 提示与日志位置（双语，此时 i18n 未加载）。
+    /// 启动失败框写明原因、WebView2 提示与日志位置（双语，此时 i18n 未加载）。
     #[test]
     fn startup_failure_text_names_cause_webview2_and_logs() {
         let text = startup_failure_text(
@@ -730,7 +705,7 @@ mod tests {
         assert!(text.ends_with("日志 / Logs: /tmp/HearthMate/logs"));
     }
 
-    /// E1-11：WebView2 预检失败的原因双语、带加载器原文；设了固定版运行时目录的环境变量时点名它，空值不点名。
+    /// WebView2 预检失败的原因双语、带加载器原文；设了固定版运行时目录的环境变量时点名它，空值不点名。
     #[test]
     fn webview2_missing_detail_names_runtime_and_override_folder() {
         let plain = webview2_missing_detail("HRESULT 0x80070002", None);

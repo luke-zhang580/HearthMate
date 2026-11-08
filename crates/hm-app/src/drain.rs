@@ -25,7 +25,7 @@ use tauri::Manager as _;
 /// 1. **战绩落库**先于一切（`Stores::on_match` 内部还有一层 T-25 的顺序约束）；
 ///    好友局按「记录好友对战」过滤（不落库、不进重试队列，但照常广播）；
 ///    落库前叠内存帧的 `bgRating` / `rank`，缺分的近期对局挂侧车补录队列、后续帧补写；
-/// 2. 竞技场事件（含 contains 静默窗）；追赶期积压的按块续投（CR-29），每块同样「锁内取走 + 入队」；
+/// 2. 竞技场事件（含 contains 静默窗）；追赶期积压的按块续投，每块同样「锁内取走 + 入队」；
 /// 3. Decks.log 的竞技场开局码绑定（卡库就绪后 dbfId → cardId 才查得到，故还要 flush 一轮）；
 /// 4. 内存侧的权威牌集；
 /// 5. 今日战绩切片回喂引擎（`session` VM 的输入）。
@@ -33,12 +33,12 @@ use tauri::Manager as _;
 /// 返回「调用方是否该立刻广播」：交给持久化线程后恒为 `false`（它投完自己广播）；
 /// 持久化线程不在（单测 / 启动失败）时退回同步投递，返回是否有数据变化。
 ///
-/// C1-09：对 `R: Runtime` 泛型，MockRuntime 下可以直接驱动（`wiring_tests` 的并发取走用例）。
+/// 对 `R: Runtime` 泛型，MockRuntime 下可以直接驱动（`wiring_tests` 的并发取走用例）。
 pub fn drain_engine<R: tauri::Runtime>(app: &tauri::AppHandle<R>) -> bool {
     let Some(ctx) = app.try_state::<AppContext>() else {
         return false;
     };
-    // 每一份都在同一个 actor 命令内取走并入队（AR-08）；持久化线程不在（测试 / 启动失败）时
+    // 每一份都在同一个 actor 命令内取走并入队；持久化线程不在（测试 / 启动失败）时
     // 取走与同步投递同样在这一个命令内完成
     let persister = app.try_state::<DrainPersister>().map(|p| p.inner().clone());
     let _serial = ctx.persist_fallback();
@@ -145,7 +145,7 @@ pub fn deliver_drain(stores: &crate::stores::Stores, drain: &crate::engine::Engi
 
     // 1. 战绩落库
     for (rec, catchup) in &drain.matches {
-        // 好友挑战按设置过滤（TS `shouldPersistMatch`，CR-21）：不落库、不进重试队列，
+        // 好友挑战按设置过滤：不落库、不进重试队列，
         // 但仍要广播——对局内记牌与结果展示不受影响
         if !hm_core::tracker::model::should_persist_match(
             rec.game_type.as_deref(),
@@ -154,11 +154,11 @@ pub fn deliver_drain(stores: &crate::stores::Stores, drain: &crate::engine::Engi
             changed = true;
             continue;
         }
-        // 落库前叠内存帧的 MMR / 段位（TS `bootTracker.onMatch`，CR-22）；
+        // 落库前叠内存帧的 MMR / 段位；
         // 追赶重放的旧对局不叠「此刻」的分数（见 `sidecar_enrich_allowed`）
         let mut rec = rec.clone();
         if let Some(m) = mem.filter(|_| sidecar_enrich_allowed(rec.ts, now, *catchup)) {
-            // B3-11：Duo 局取 Duo 分（内存里是两个字段）
+            // Duo 局取 Duo 分（内存里是两个字段）
             let rating = hm_data::matches::pending::bg_rating_for(
                 hm_data::matches::pending::sidecar_enrich_kind(rec.game_type.as_deref()),
                 m.bg_rating,
@@ -166,7 +166,7 @@ pub fn deliver_drain(stores: &crate::stores::Stores, drain: &crate::engine::Engi
             );
             enrich_match_from_sidecar(&mut rec, rating, m.rank_detail.as_ref());
         }
-        // WP-4B（F1-02）：调度建议快照（起手逐张的「建议留 / 换」）；追赶重放的旧对局
+        // 调度建议快照（起手逐张的「建议留 / 换」）；追赶重放的旧对局
         // 不叠「此刻」的 meta（此刻的卡组 / 切片不是那一局的，同上面的侧车口径）
         if !*catchup {
             stores.attach_mulligan_advice(&mut rec);
@@ -181,7 +181,7 @@ pub fn deliver_drain(stores: &crate::stores::Stores, drain: &crate::engine::Engi
         }
     }
 
-    // 1.5 侧车补录队列：本帧读到了 MMR / 段位就补写先前缺分的近期对局（TS `applyPendingSidecarEnrichment`）
+    // 1.5 侧车补录队列：本帧读到了 MMR / 段位就补写先前缺分的近期对局
     // 时刻现取：上面刚登记的条目带的是登记那一刻，早于它的 `now` 会被补录窗口当成「未来」丢掉
     if let Some(m) = mem {
         changed |= stores.apply_pending_sidecar_enrichment(
@@ -193,7 +193,7 @@ pub fn deliver_drain(stores: &crate::stores::Stores, drain: &crate::engine::Engi
         );
     }
 
-    // 2. 竞技场事件。Pick 前按当拍内存帧设礼包面卡映射（TS `bootArena` 的 pick 分支，CR-25）：
+    // 2. 竞技场事件。Pick 前按当拍内存帧设礼包面卡映射（TS `bootArena` 的 pick 分支）：
     //    提交传说团队面卡时带上子卡；候选不是整三张就清空，免得陈旧映射串到别的轮次。
     //    传说组那一步要等下一张普通选牌才结算，那时当拍映射已是普通候选：由存储侧退回本轮最近一次见到的
     //    传说组候选 / 本机「传说 → 组卡」表（真机缺陷 #13，`ArenaStore::commit_legendary_browse`）
@@ -207,7 +207,7 @@ pub fn deliver_drain(stores: &crate::stores::Stores, drain: &crate::engine::Engi
         changed |= stores.on_arena_event(ev, *catchup);
     }
 
-    // 2.5 本机「传说 → 组卡」表（WP-4D，F1-06 c）：本拍内存候选里的传说组都记下来。
+    // 2.5 本机「传说 → 组卡」表：本拍内存候选里的传说组都记下来。
     //     只学不广播：表只在对局里给对手提示用，选秀期间不改任何可见内容
     if let Some(m) = mem {
         stores.learn_arena_packages(m);
@@ -230,8 +230,8 @@ pub fn deliver_drain(stores: &crate::stores::Stores, drain: &crate::engine::Engi
         );
     }
 
-    // 5. 本局 Power.log 片段（WP-4E / F1-10）：新文件 `<userData>/replays/`，同键已存在（追赶重放）
-    //    不重写；写盘失败不影响战绩与广播，记进失败计数，日志断点据此停在原地，重启后重放补写（STO-5）
+    // 5. 本局 Power.log 片段：新文件 `<userData>/replays/`，同键已存在（追赶重放）
+    //    不重写；写盘失败不影响战绩与广播，记进失败计数，日志断点据此停在原地，重启后重放补写
     if !drain.snippets.is_empty() {
         let user_data = &stores.paths().user_data;
         let dir = hm_data::matches::snippet::snippet_dir(user_data);
@@ -260,7 +260,7 @@ fn note_snippet_write_failure(user_data: &std::path::Path) {
     *failures.entry(user_data.to_path_buf()).or_default() += 1;
 }
 
-/// 本进程往 `user_data` 写片段失败的累计次数。只增不减；日志断点只看上次成功保存之后的增量（STO-5）。
+/// 本进程往 `user_data` 写片段失败的累计次数。只增不减；日志断点只看上次成功保存之后的增量。
 pub(crate) fn snippet_write_failures(user_data: &std::path::Path) -> u64 {
     SNIPPET_WRITE_FAILURES
         .lock()
@@ -276,7 +276,7 @@ pub(crate) fn snippet_write_failures(user_data: &std::path::Path) -> u64 {
 pub(crate) fn sync_session_rows(ctx: &AppContext, stores: &crate::stores::Stores) -> bool {
     let snapshot = stores.match_snapshot();
     let revision = snapshot.revision as i64;
-    // 版本号水位住在上下文里（AR-15，原进程级 static；初值 -1 = 启动后第一拍必喂）
+    // 版本号水位住在上下文里（原进程级 static；初值 -1 = 启动后第一拍必喂）
     if ctx
         .runtime()
         .session_rows_revision
@@ -288,7 +288,7 @@ pub(crate) fn sync_session_rows(ctx: &AppContext, stores: &crate::stores::Stores
     let rows = std::sync::Arc::clone(&snapshot.session);
     // 合并到最新派生输入槽；持久化线程不等待引擎，也不进 `Ctx`
     ctx.engine().set_session_rows(revision, rows);
-    // WP-4A（F1-09）：逐张推测用的本机原型历史跟着战绩版本号重建（锁外；版本号没动时立刻返回）
+    // 逐张推测用的本机原型历史跟着战绩版本号重建（锁外；版本号没动时立刻返回）
     stores.refresh_archetype_history();
     true
 }
@@ -314,7 +314,7 @@ mod tests {
         }
     }
 
-    /// IR2-H-09：杂务与投递同一条 FIFO（先入队先执行），返回的「有变化」汇进这一批的 `after`；
+    /// 杂务与投递同一条 FIFO（先入队先执行），返回的「有变化」汇进这一批的 `after`；
     /// 杂务 panic 只丢这一件、计一次健康事件，线程接着处理后面的消息。
     #[test]
     fn jobs_share_the_fifo_with_drains_and_feed_after() {
@@ -376,7 +376,7 @@ mod tests {
         );
     }
 
-    /// AR-08：两个调用方并发 drain，落库顺序 == 取走顺序。
+    /// 两个调用方并发 drain，落库顺序 == 取走顺序。
     ///
     /// 场景是旧实现下必然乱序的那种：第 1 批的投递要等「第 2 批已投」（最多 500 ms）。
     /// 旧实现（出锁后各自投递）里 B 线程先投第 2 批，顺序成了 [2, 1]；单一持久化线程里
@@ -439,7 +439,7 @@ mod tests {
         assert_eq!(*delivered.lock().expect("锁"), vec![1, 2]);
     }
 
-    /// A2-05：某一份投递 panic（hm-data 竞技场 / 战绩逻辑的下标越界之类）只丢那一份，
+    /// 某一份投递 panic（hm-data 竞技场 / 战绩逻辑的下标越界之类）只丢那一份，
     /// 已入队的后续 drain 照常落库，`flush` 照常等到排空；旧实现线程直接退出、rx 随之析构，
     /// 已入队的 2、3 既不落库也不退回，`flush` 立刻返回 false。
     #[test]

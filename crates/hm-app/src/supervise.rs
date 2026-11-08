@@ -2,8 +2,8 @@
 //!
 //! 日志轮询 / 穿透 60 fps / 内存读取线程 / 引擎定时器 / 跟窗采样 / 进程探测这几条常驻循环，
 //! 此前任何一拍 panic 都会让整条循环永久停摆且没有任何提示——穿透循环恰好死在「不穿透」态时，
-//! 悬浮层整屏吃鼠标，游戏点不动。存储 flush 循环（A2-08）同样按拍隔离；落库链的持久化线程
-//! （A2-05）按消息隔离：一份投递 panic 只丢那一份、不退避，同样计进这里（[`Supervisor::note_skipped`]）。
+//! 悬浮层整屏吃鼠标，游戏点不动。存储 flush 循环同样按拍隔离；落库链的持久化线程
+//! 按消息隔离：一份投递 panic 只丢那一份、不退避，同样计进这里（[`Supervisor::note_skipped`]）。
 //!
 //! 口径：
 //!
@@ -17,11 +17,11 @@
 //! `AppContext`（`Ctx` 锁毒化时 [`crate::context::AppContext::with`] 已按「继续使用既有状态」处理）、
 //! 存储层（各自的锁同样按毒化恢复）与引擎宿主（S5 起不在 `Ctx` 里；引擎槽毒化同样按「继续使用」
 //! 处理）——引擎内部的解析器锁不随循环重建，
-//! 中毒时先重置解析器、清中毒标记再继续（`engine::lock_or_recover`，C3-04）。
+//! 中毒时先重置解析器、清中毒标记再继续（`engine::lock_or_recover`）。
 //! `AppContext::runtime()` 下的安装目录缓存 / 显示器基线与滚动日志的锁同样按毒化恢复
 //! （[`lock_recover`]，IR2-J-09：此前三处 `lock()` 失败即放弃，一次 panic 之后整会话失效）。
 //!
-//! # 主线程回调（IR2-J-10）
+//! # 主线程回调
 //!
 //! 上面的续命只覆盖命令线程与这几条循环。事件循环主线程上的回调（托盘菜单、全局热键、窗口事件、
 //! `RunEvent` 各分支）panic 时，tao 先暂存 payload、事件循环退出时再 `resume_unwind`，整个进程
@@ -34,7 +34,7 @@ use std::sync::atomic::{AtomicI64, AtomicU32, Ordering};
 use std::sync::{Mutex, MutexGuard};
 use std::task::{Context, Poll};
 
-/// 事件循环主线程上的回调入口（IR2-J-10）：托盘菜单、全局热键、窗口事件、`RunEvent` 分支。
+/// 事件循环主线程上的回调入口：托盘菜单、全局热键、窗口事件、`RunEvent` 分支。
 ///
 /// tao 0.35 在回调 panic 时把 payload 暂存，事件循环退出时 `panic::resume_unwind`
 /// （`event_loop/runner.rs` → `event_loop.rs`）：主线程上任何一处 panic 都让整个应用消失，
@@ -55,7 +55,7 @@ pub fn guard_main<R>(what: &str, f: impl FnOnce() -> R) -> Option<R> {
     }
 }
 
-/// 在阻塞池跑 `f` 并等它返回（TD-E-01）。闭包 panic 时在调用方续抛（`resume_unwind` 不再走 panic hook，hook
+/// 在阻塞池跑 `f` 并等它返回。闭包 panic 时在调用方续抛（`resume_unwind` 不再走 panic hook，hook
 /// 已在阻塞线程上落过盘），由外层的 [`Supervisor::tick_async`] 记重启、退避；任务被取消（运行时关停）时记 warn、
 /// 返回 `None`。`what` 是日志里的任务名（带模块前缀）。
 ///
@@ -99,7 +99,7 @@ async fn join_blocking<R: Send + 'static>(
     }
 }
 
-/// 取一把跨拍共享的 `std::sync::Mutex`，毒化时恢复（IR2-J-09）：取回内部数据并**清掉毒化标记**，
+/// 取一把跨拍共享的 `std::sync::Mutex`，毒化时恢复：取回内部数据并**清掉毒化标记**，
 /// 第二个返回值表示这一次是不是从毒化里恢复的（调用方据此重置可能停在半途的状态）。
 ///
 /// 只清标记不清数据：数据是否可信由调用方判断（安装目录缓存整份重置，显示器基线照用）。
@@ -124,10 +124,10 @@ pub enum LoopId {
     EngineTimers,
     WindowTracker,
     ProcessCheck,
-    /// 落库链的单一持久化线程（[`crate::drain::DrainPersister`]，A2-05）：一份投递 panic
+    /// 落库链的单一持久化线程（[`crate::drain::DrainPersister`]）：一份投递 panic
     /// 只丢那一份、线程继续，不退避（[`Supervisor::note_skipped`]）
     DrainPersister,
-    /// 存储 flush 循环（写盘防抖 / 竞技场静默窗 / 重试队列，[`crate::store_tasks::spawn_flush_loop`]，A2-08）
+    /// 存储 flush 循环（写盘防抖 / 竞技场静默窗 / 重试队列，[`crate::store_tasks::spawn_flush_loop`]）
     StoreFlush,
 }
 
@@ -348,7 +348,7 @@ impl<R> Future for CatchUnwind<'_, R> {
 mod tests {
     use super::{restart_backoff_ms, LoopId, Supervisor, Tick, RESTART_BACKOFF_MAX_MS};
 
-    /// IR2-J-10：主线程入口里的 panic 被就地接住（返回 `None`），之后的调用照常执行。
+    /// 主线程入口里的 panic 被就地接住（返回 `None`），之后的调用照常执行。
     #[test]
     fn guard_main_swallows_a_panic_and_keeps_going() {
         let mut ran = Vec::new();
@@ -362,7 +362,7 @@ mod tests {
         assert_eq!(ran, vec![Some(0), None, Some(20)]);
     }
 
-    /// IR2-J-09：毒化的锁经 `lock_recover` 取回数据、报告「恢复过」，并清掉标记——之后再取就是
+    /// 毒化的锁经 `lock_recover` 取回数据、报告「恢复过」，并清掉标记——之后再取就是
     /// 正常的锁（旧实现 `lock() else return` / `.map(..).unwrap_or(false)`：一次 panic 之后整会话失效）。
     #[test]
     fn lock_recover_clears_the_poison_flag() {
@@ -387,7 +387,7 @@ mod tests {
         assert_eq!(*g, 8);
     }
 
-    /// A10 白名单：K2 crate 级 lint：扫整个 hm-app `src/` 生产代码，锁毒化不许「放弃」（IR2-J-09）。
+    /// A10 白名单：K2 crate 级 lint：扫整个 hm-app `src/` 生产代码，锁毒化不许「放弃」。
     ///
     /// IR2-J-09 源码守卫：hm-app 生产代码里不再有「锁毒化即放弃」的写法——`lock() else`、
     /// `if let Ok(..) = x.lock()`、`lock().map(..)` / `.ok()` / `.is_ok()`（`smoke.rs` 探针与测试文件除外）。
@@ -540,7 +540,7 @@ mod tests {
         assert_eq!(sup.last_tick_at(LoopId::LogWatcher), 10);
     }
 
-    /// TD-E-01：拍体里阻塞闭包 panic，这一拍按 panic 记账、退避，`loopHealth.storeFlush` 不记成功。
+    /// 拍体里阻塞闭包 panic，这一拍按 panic 记账、退避，`loopHealth.storeFlush` 不记成功。
     /// 旧写法 `let _ = spawn_blocking(..).await` 丢掉 JoinError，外层 future 正常结束，`note_ok` 照记。
     #[test]
     fn a_panicking_blocking_closure_is_not_recorded_as_a_healthy_tick() {
@@ -584,7 +584,7 @@ mod tests {
         assert_eq!(out, Some(3));
     }
 
-    /// A2-05：持久化线程「丢一份、接着跑」同样计进重启数（状态页据此露出「追踪线程已重启」），
+    /// 持久化线程「丢一份、接着跑」同样计进重启数（状态页据此露出「追踪线程已重启」），
     /// 且在 `hs.loopHealth.loops` 里有自己的一行。
     #[test]
     fn skipped_panics_count_as_restarts_of_their_loop() {

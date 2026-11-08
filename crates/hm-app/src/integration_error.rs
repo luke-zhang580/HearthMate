@@ -14,10 +14,10 @@
 #[derive(Debug, thiserror::Error)]
 #[non_exhaustive]
 pub enum IntegrationError {
-    /// OBS 地址不是本机且未 opt-in `obsAllowRemote`（A-18）。
+    /// OBS 地址不是本机且未 opt-in `obsAllowRemote`。
     #[error("OBS 地址非本机且未开启 obsAllowRemote：{0}")]
     ObsRemoteBlocked(String),
-    /// OBS 地址不是合法的 `ws://host:port` / `wss://host:port`（`wss` 走 TLS，IR-D-14）。
+    /// OBS 地址不是合法的 `ws://host:port` / `wss://host:port`（`wss` 走 TLS）。
     #[error("OBS 地址无法解析为 ws/wss 端点：{0}")]
     ObsBadUrl(String),
     /// Twitch 频道 / 昵称 / 令牌没通过白名单。
@@ -51,7 +51,7 @@ pub enum IntegrationError {
 }
 
 impl IntegrationError {
-    /// 「预期态」（IR-D-12）：已经经 `AppState.hs` 的字段呈现给用户，不算设置副作用失败。
+    /// 「预期态」：已经经 `AppState.hs` 的字段呈现给用户，不算设置副作用失败。
     ///
     /// | 变体 | 呈现在 |
     /// | --- | --- |

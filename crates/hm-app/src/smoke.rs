@@ -1,4 +1,4 @@
-//! `--smoke` 冒烟模式（`archive/electron-ts:src/main/smokeArgs.ts` + `main.ts` 的 smoke 段）。
+//! `--smoke` 冒烟模式。
 //!
 //! 打包件的自检：起主窗与悬浮层、等两者的渲染层都发出 `renderer-ready`（上限
 //! [`SMOKE_RENDERER_TIMEOUT_MS`]），写一行结果文件、退出。
@@ -6,7 +6,7 @@
 //! 停留期间每秒向 stdout 写 `SMOKE_STATE_STREAM <JSON>`，只含订阅、在途和遗留计数，便于核对真实流量边界。
 //! 不进常驻服务（托盘 / 热键 / 剪贴板 / 更新检查一律不起，也不碰用户的 `log.config`）。
 //!
-//! # 判定（EN-06）
+//! # 判定
 //!
 //! 通过 = [`SMOKE_REQUIRED_WINDOWS`] 里的每个窗口**对象仍在**且其页面**调过 `renderer-ready`**
 //! （[`smoke_verdict`]）。`renderer-ready` 是入口脚本初始化跑完才发的（`app.ts` / `overlay.ts`
@@ -19,17 +19,6 @@
 //! CI（`rust.yml` 的 `package` 作业「tauri build + installer smoke (windows)」，r15 从 windows 测试作业拆出）在
 //! `tauri build` 之后静默装 NSIS 包、跑 `hearthmate.exe --smoke --smoke-result=<file>`、再带 `--replay`
 //! 跑一份金标断言 `REPLAY_STATE`、最后静默卸载并检查安装目录删净。
-//!
-//! | TS | Rust |
-//! | --- | --- |
-//! | `parseSmokeResultFile` | [`parse_smoke_result_file`] |
-//! | `smokeUserDataParent` | [`smoke_user_data_parent`] |
-//! | `mkdtempSync(parent/hearthmate-smoke-)` + `app.setPath('userData')` | [`create_smoke_user_data_dir`] + [`crate::paths::set_user_data_override`]（CR-55） |
-//! | `smokeResultFileBody` / `smokeExitLogLine` | [`smoke_result_body`] / [`smoke_exit_log_line`] |
-//! | `smokeCoverageLine` | [`smoke_coverage_line`] |
-//! | `SMOKE_RENDERER_TIMEOUT_MS` | [`SMOKE_RENDERER_TIMEOUT_MS`] |
-//! | `smokeProcessExitCode` | [`process_exit_code`]（第二实例由 `tauri-plugin-single-instance` 转交后退出） |
-//! | `smokeCleanupScript`（独立 node 子进程删临时目录） | [`remove_smoke_user_data_dir`]：Rust 版在 `RunEvent::Exit` 收尾后直接删，没有「父进程还活着」的竞争 |
 
 use std::collections::BTreeSet;
 use std::path::{Path, PathBuf};
@@ -39,7 +28,7 @@ use std::sync::{Arc, Mutex};
 const PREFIX: &str = "--smoke-result=";
 const MAX_ARG: usize = 2048;
 
-/// 渲染层就绪的等待上限（EN-06：到齐即判，不再固定睡满）。
+/// 渲染层就绪的等待上限（到齐即判，不再固定睡满）。
 ///
 /// CI 的 windows-latest 首次起 WebView2 要冷启动运行时，悬浮层又排在事件循环 Ready 之后建，
 /// 留足 30 s；真机通常 1–3 s 内到齐。
@@ -172,7 +161,7 @@ pub(crate) fn parse_smoke_hold(argv: &[String]) -> Result<std::time::Duration, S
     Ok(std::time::Duration::from_millis(millis))
 }
 
-/// 仅 `--smoke` 且**绝对路径**才接受结果文件；相对路径一律拒绝（TS `parseSmokeResultFile`）。
+/// 仅 `--smoke` 且**绝对路径**才接受结果文件；相对路径一律拒绝。
 #[must_use]
 pub fn parse_smoke_result_file(argv: &[String]) -> Option<PathBuf> {
     if !is_smoke(argv) {
@@ -235,7 +224,7 @@ pub fn smoke_user_data_parent(env_dir: Option<&str>, tmpdir: &Path) -> PathBuf {
 /// 冒烟临时 userData 目录名前缀（TS `mkdtempSync(path.join(parent, 'hearthmate-smoke-'))`）。
 pub const SMOKE_USER_DATA_PREFIX: &str = "hearthmate-smoke-";
 
-/// 在 `parent` 下新建一个本次冒烟独占的 userData 目录（TS `mkdtempSync`，CR-55）。
+/// 在 `parent` 下新建一个本次冒烟独占的 userData 目录。
 ///
 /// 目录名 `hearthmate-smoke-<pid>-<序号><纳秒>`，用 `create_dir`（不是 `create_dir_all`）独占创建：
 /// 撞名就换一个，绝不复用已存在的目录。
@@ -273,7 +262,7 @@ pub fn remove_smoke_user_data_dir(dir: &Path, parent: &Path) -> bool {
     owned && std::fs::remove_dir_all(dir).is_ok()
 }
 
-/// 结果文件正文（TS `smokeResultFileBody`）。
+/// 结果文件正文。
 #[must_use]
 pub fn smoke_result_body(ok: bool, detail: Option<&str>) -> String {
     if ok {
@@ -283,7 +272,7 @@ pub fn smoke_result_body(ok: bool, detail: Option<&str>) -> String {
     }
 }
 
-/// 退出时打的那一行（TS `smokeExitLogLine`）。
+/// 退出时打的那一行。
 #[must_use]
 pub fn smoke_exit_log_line(final_ok: bool, ok: bool, detail: Option<&str>) -> String {
     if final_ok {
@@ -293,7 +282,7 @@ pub fn smoke_exit_log_line(final_ok: bool, ok: bool, detail: Option<&str>) -> St
     }
 }
 
-/// 覆盖面一行（M-13）：`SMOKE_COVERAGE watcher=ok tray=ok …`，键按插入序。
+/// 覆盖面一行：`SMOKE_COVERAGE watcher=ok tray=ok …`，键按插入序。
 #[must_use]
 pub fn smoke_coverage_line(coverage: &[(&str, &str)]) -> String {
     let parts: Vec<String> = coverage.iter().map(|(k, v)| format!("{k}={v}")).collect();
@@ -305,7 +294,7 @@ pub fn process_exit_code(ok: bool) -> i32 {
     i32::from(!ok)
 }
 
-/// 冒烟模式下**不**起常驻服务（TS `appRuntimeShouldStart`）。
+/// 冒烟模式下**不**起常驻服务。
 #[must_use]
 pub fn runtime_should_start(smoke: bool) -> bool {
     !smoke
@@ -473,7 +462,7 @@ mod tests {
         );
     }
 
-    /// CR-55：`HEARTHMATE_SMOKE_USER_DATA` 只作父目录，冒烟在其下独占新建一个临时 userData，
+    /// `HEARTHMATE_SMOKE_USER_DATA` 只作父目录，冒烟在其下独占新建一个临时 userData，
     /// 收尾只删自己建的那个（父目录与别的目录一概不碰）。
     #[test]
     fn smoke_user_data_dir_is_fresh_and_cleanup_only_touches_own_dir() {

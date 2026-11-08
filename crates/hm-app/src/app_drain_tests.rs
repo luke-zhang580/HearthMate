@@ -27,7 +27,7 @@ fn record(ts: i64, game_type: &str) -> MatchRecord {
     }
 }
 
-/// CR-21：「记录好友对战」关掉时好友局不落库、不进重试队列，但仍要广播（对局内结果展示照常）。
+/// 「记录好友对战」关掉时好友局不落库、不进重试队列，但仍要广播（对局内结果展示照常）。
 #[test]
 fn friendly_match_is_skipped_but_still_broadcasts_when_setting_off() {
     let dir = tempfile::tempdir().expect("临时目录");
@@ -61,7 +61,7 @@ fn friendly_match_is_skipped_but_still_broadcasts_when_setting_off() {
     assert_eq!(rows[0].game_type.as_deref(), Some("GT_RANKED"));
 }
 
-/// CR-21：开关打开（缺省）时好友局照常落库。
+/// 开关打开（缺省）时好友局照常落库。
 #[test]
 fn friendly_match_lands_when_setting_on() {
     let dir = tempfile::tempdir().expect("临时目录");
@@ -74,7 +74,7 @@ fn friendly_match_lands_when_setting_on() {
     assert_eq!(stores.with_matches(|m| m.len()), 1);
 }
 
-/// 侧车读到的段位（`stars` 是 StarLevel 1–50，宿主带量程标记，IR2-C-01）。
+/// 侧车读到的段位（`stars` 是 StarLevel 1–50，宿主带量程标记）。
 fn medal(league: i64, stars: i64) -> hm_core::types::RankMedal {
     hm_core::types::RankMedal {
         league: Some(league),
@@ -96,7 +96,7 @@ fn mem(bg_rating: Option<i64>, standard: Option<hm_core::types::RankMedal>) -> M
     }
 }
 
-/// CR-22：落库前叠内存帧——战棋局写 `bgRating`，构筑局写按赛制取的段位徽章。
+/// 落库前叠内存帧——战棋局写 `bgRating`，构筑局写按赛制取的段位徽章。
 #[test]
 fn match_lands_with_sidecar_bg_rating_and_rank() {
     let dir = tempfile::tempdir().expect("临时目录");
@@ -106,7 +106,7 @@ fn match_lands_with_sidecar_bg_rating_and_rank() {
     bg.bg_place = Some(2);
     let drain = EngineDrain {
         matches: vec![(bg, false), (record(now + 1, "GT_RANKED"), false)],
-        // StarLevel 25 = 黄金 6（IR2-C-01：旧实现落库夹成 10，读回是「青铜 1」）
+        // StarLevel 25 = 黄金 6（旧实现落库夹成 10，读回是「青铜 1」）
         mem: Some(mem(Some(6543), Some(medal(5, 25)))),
         ..EngineDrain::default()
     };
@@ -130,7 +130,7 @@ fn match_lands_with_sidecar_bg_rating_and_rank() {
     assert!(ranked.bg_rating.is_none());
 }
 
-/// CR-22：落库时侧车还没读到分数 → 挂补录队列；之后的内存帧读到了再补写（只补一次、已有不覆盖）。
+/// 落库时侧车还没读到分数 → 挂补录队列；之后的内存帧读到了再补写（只补一次、已有不覆盖）。
 #[test]
 fn missing_sidecar_score_is_patched_when_a_later_frame_arrives() {
     let dir = tempfile::tempdir().expect("临时目录");
@@ -153,7 +153,7 @@ fn missing_sidecar_score_is_patched_when_a_later_frame_arrives() {
 
     let revision = stores.matches_revision();
     let later = EngineDrain {
-        // StarLevel 45 = 钻石 6（IR2-C-01：补录路径同样不得夹到 10）
+        // StarLevel 45 = 钻石 6（补录路径同样不得夹到 10）
         mem: Some(mem(Some(7000), Some(medal(5, 45)))),
         ..EngineDrain::default()
     };
@@ -185,7 +185,7 @@ fn missing_sidecar_score_is_patched_when_a_later_frame_arrives() {
     assert_eq!(bg.bg_rating, Some(7000), "已补过的不再覆盖");
 }
 
-/// IR2-I-02：竞技场 / 休闲 / 乱斗 / 好友局与幻变天梯落库时不叠此刻的天梯徽章，
+/// 竞技场 / 休闲 / 乱斗 / 好友局与幻变天梯落库时不叠此刻的天梯徽章，
 /// 也不进补录队列（旧实现一律按段位写：打完一局竞技场，段位折线就换成竞技场局组成的「狂野」线）。
 #[test]
 fn non_ladder_matches_never_take_the_ladder_rank() {
@@ -284,7 +284,7 @@ fn stale_catchup_match_never_takes_the_current_frame() {
     assert_eq!(rows[0].bg_rating, None);
 }
 
-/// CR-25：三选一礼包（传说团队）提交时，面卡带的子卡要按内存侧车的 `arenaChoices` /
+/// 三选一礼包（传说团队）提交时，面卡带的子卡要按内存侧车的 `arenaChoices` /
 /// `arenaPackages` 映射进 picks（TS `bootArena` 在每个 Pick 前 `setPackageMembersOf`）。
 #[test]
 fn arena_package_members_follow_the_memory_choices() {
@@ -458,7 +458,7 @@ fn legendary_step_members_survive_the_next_offer_frame() {
     );
 }
 
-/// WP-4D（F1-06 c）：每拍的内存三选一 + 礼包子卡进本机「传说 → 组卡」表——不依赖 Pick 事件、
+/// 每拍的内存三选一 + 礼包子卡进本机「传说 → 组卡」表——不依赖 Pick 事件、
 /// 不广播；偏移失准的帧不学；表落在 `userData/arena-packages.json`（随写盘循环冲刷）。
 #[test]
 fn memory_package_offers_feed_the_local_package_book() {
@@ -517,7 +517,7 @@ fn arena_package_members_need_three_choices_and_packages() {
     assert!(arena_package_members(Some(&choices), None).is_none());
 }
 
-/// CR-28：帧计数快照随 `hs.memReader.arenaDeckFrameStats` 下发（渲染层状态页在读）；无数据不挂字段。
+/// 帧计数快照随 `hs.memReader.arenaDeckFrameStats` 下发（渲染层状态页在读）；无数据不挂字段。
 #[test]
 fn frame_stats_ride_on_the_mem_reader_vm() {
     let vm = MemReaderVM {
@@ -543,7 +543,7 @@ fn frame_stats_ride_on_the_mem_reader_vm() {
     );
 }
 
-/// C1-10：侧车牌集帧计数经数据面（`Ctx` 锁外）进帧，来源是**这份**存储发布的快照——
+/// 侧车牌集帧计数经数据面（`Ctx` 锁外）进帧，来源是**这份**存储发布的快照——
 /// 原先 `build_hs_vm` 在 `Ctx` 锁内去读进程级 static，同进程别的存储发布的计数也会串进来。
 #[test]
 fn deliver_drain_publishes_frame_stats_into_this_stores_data_plane() {
@@ -587,7 +587,7 @@ fn deliver_drain_publishes_frame_stats_into_this_stores_data_plane() {
     );
 }
 
-/// WP-4E / F1-10：drain 带的本局 Power.log 片段写进 `<userData>/replays/`（新文件，不碰战绩格式）；
+/// drain 带的本局 Power.log 片段写进 `<userData>/replays/`（新文件，不碰战绩格式）；
 /// 同键再投一次（追赶重放）不重写；战绩照常落库。`deliver_drain` 漏接片段这一步时这里红。
 #[test]
 fn snippets_land_in_the_replays_dir() {

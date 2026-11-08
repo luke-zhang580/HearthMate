@@ -9,7 +9,7 @@ use std::path::{Path, PathBuf};
 
 const INDEX_VERSION: i64 = 1;
 
-/// 皮肤预设读写的失败原因（TD-12）。
+/// 皮肤预设读写的失败原因。
 ///
 /// IPC 边界（`ipc::shell` 的 `skin-preset-*`）一律回 `{ ok: false, error: "write" }`（前端依赖这个码），
 /// 这里的 `Display` 只进日志，文本与改造前的错误串逐字相同。
@@ -40,7 +40,7 @@ pub enum SkinPresetError {
 }
 
 type SkinResult<T> = Result<T, SkinPresetError>;
-/// 底图体积上限（TS `SKIN_IMAGE_MAX_BYTES`）：「选底图」与「存预设」同一口径（E1-08）。
+/// 底图体积上限：「选底图」与「存预设」同一口径。
 pub const SKIN_IMAGE_MAX_BYTES: u64 = 8 * 1024 * 1024;
 
 /// 预设索引条目：定义在契约里（`hm_contract::ipc::UserSkinPreset`，`skin-preset-*` 回包直接带它；
@@ -165,7 +165,7 @@ fn lexically_under(path: &Path, root: &Path) -> bool {
     rest.next().is_some()
 }
 
-/// 渲染层给的底图 URL → 可以复制进预设槽的来源（E1-08）。
+/// 渲染层给的底图 URL → 可以复制进预设槽的来源。
 ///
 /// 旧实现把**任意** `file://` 路径复制进 asset 协议的放行根（`<userData>/skins`），绕过 EN-02 的
 /// scope 收口，也不查体积。现在只收 `skins/current/`（「选底图」复制进来的）或某个预设槽目录里的
@@ -246,7 +246,7 @@ fn rewrite_image(text: &str, image: &str) -> SkinResult<String> {
     serde_json::to_string_pretty(&value).map_err(SkinPresetError::from)
 }
 
-/// 槽里 `skin.json` 记录的那张底图（CR-42）：优先 `surface.image.src`，再 `overlay.image.src`。
+/// 槽里 `skin.json` 记录的那张底图：优先 `surface.image.src`，再 `overlay.image.src`。
 ///
 /// 只认槽目录**内**、按文件名找得到的图片——`src` 指到槽外（手改过的 skin.json）一律不用。
 /// 找不到（没记录 / 记录的图已被删）时回落目录里的任意一张，保持旧行为。
@@ -323,7 +323,7 @@ pub fn read(user_data: &Path, id: &str) -> SkinResult<UserSkinSelection> {
         .find(|p| p.id == id)
         .ok_or(SkinPresetError::NotFound)?;
     let dir = slot(user_data, id)?;
-    // B4-13：GBK 编辑器改过的皮肤 json 照样读（有损解码），不再整份读不出
+    // GBK 编辑器改过的皮肤 json 照样读（有损解码），不再整份读不出
     let json = hm_data::fs::read_text_file_with_retry(&dir.join("skin.json"))?.text;
     clean_json(&json)?;
     let image = slot_image(&dir, Some(&json)).map_or_else(String::new, |p| file_url(&p));
@@ -365,7 +365,7 @@ pub fn save(
             .as_deref()
             .and_then(|b| std::str::from_utf8(b).ok()),
     );
-    // E1-08：来源只收 skins/current 或预设槽里的图，形状 / 前缀 / 体积不对直接拒（此时还没建槽）
+    // 来源只收 skins/current 或预设槽里的图，形状 / 前缀 / 体积不对直接拒（此时还没建槽）
     let source = preset_image_source(user_data, image)?;
     let old_canonical = old_image.as_ref().and_then(|p| p.canonicalize().ok());
     let mut copied: Option<PathBuf> = None;
@@ -433,7 +433,7 @@ pub fn save(
             );
         } else {
             if let Some(bytes) = old_json {
-                // C3-12：回滚写失败要留痕（否则槽里是半新半旧的皮肤，诊断包里查不到）
+                // 回滚写失败要留痕（否则槽里是半新半旧的皮肤，诊断包里查不到）
                 if let Err(e) = hm_data::fs::write_file_atomic(
                     &json_path,
                     &bytes,
@@ -574,7 +574,7 @@ fn restore_uncommitted_delete(user_data: &Path, id: &str, tomb: &Path) {
 mod tests {
     use super::{delete, ensure_index, file_url, load_index, read, rename, save, sweep_deleted};
 
-    /// TD-E-09：启动清扫只删 `.delete-*` 目录，预设槽与同名前缀的普通文件不动；没有 skins 目录时什么也不做。
+    /// 启动清扫只删 `.delete-*` 目录，预设槽与同名前缀的普通文件不动；没有 skins 目录时什么也不做。
     #[test]
     fn sweep_removes_only_leftover_delete_dirs() {
         let user = tempfile::tempdir().expect("临时目录");
@@ -672,10 +672,10 @@ mod tests {
 
     #[test]
     fn read_returns_the_image_recorded_in_skin_json() {
-        // CR-42：槽里残留多张图（上次保存中途崩溃）时，取 skin.json 记录的那张，而不是目录里第一张
+        // 槽里残留多张图（上次保存中途崩溃）时，取 skin.json 记录的那张，而不是目录里第一张
         let user = temp("read-recorded");
         ensure_index(&user).expect("index");
-        // 来源须在 skins/current 或预设槽里（E1-08）：与「选底图」先复制进 current 的真实流程一致
+        // 来源须在 skins/current 或预设槽里：与「选底图」先复制进 current 的真实流程一致
         std::fs::create_dir_all(user.join("skins/current")).expect("current");
         let src = user.join("skins/current/pick.png");
         std::fs::write(&src, b"png").expect("源图");
@@ -706,7 +706,7 @@ mod tests {
         let _ = std::fs::remove_dir_all(user);
     }
 
-    /// B4-13：GBK 编辑器改过的皮肤 json（含非 UTF-8 字节）照样读得出——旧实现
+    /// GBK 编辑器改过的皮肤 json（含非 UTF-8 字节）照样读得出——旧实现
     /// `read_to_string` 整份失败，这个预设就再也选不上。
     #[test]
     fn read_tolerates_non_utf8_skin_json() {
@@ -727,7 +727,7 @@ mod tests {
         file_url(path)
     }
 
-    /// E1-08：来源不在 skins/current 或预设槽里的图一律拒绝（旧实现把任意位置的图复制进
+    /// 来源不在 skins/current 或预设槽里的图一律拒绝（旧实现把任意位置的图复制进
     /// asset 协议放行根，绕过 EN-02 的 scope 收口），且不留下半成品槽。
     #[test]
     fn save_rejects_images_outside_the_skins_tree() {
@@ -747,7 +747,7 @@ mod tests {
         let _ = std::fs::remove_dir_all(user);
     }
 
-    /// E1-08：UNC / 设备路径 / 相对路径 / `..` 在碰文件系统之前就拒（`exists()` 会对 UNC 发起 SMB，
+    /// UNC / 设备路径 / 相对路径 / `..` 在碰文件系统之前就拒（`exists()` 会对 UNC 发起 SMB，
     /// 外泄 NTLM 哈希）。
     #[test]
     fn save_rejects_unc_relative_and_traversal_forms() {
@@ -768,7 +768,7 @@ mod tests {
         let _ = std::fs::remove_dir_all(user);
     }
 
-    /// E1-08：复制前按 8 MB 上限校验（与 skin-pick-image 同口径），几 GB 的图不再能写满磁盘。
+    /// 复制前按 8 MB 上限校验（与 skin-pick-image 同口径），几 GB 的图不再能写满磁盘。
     #[test]
     fn save_rejects_oversized_images() {
         let user = temp("big");
@@ -785,7 +785,7 @@ mod tests {
         let _ = std::fs::remove_dir_all(user);
     }
 
-    /// E1-08：兼容面——内置 `asset:` 底图、已不存在的文件都按旧行为处理（保留槽里原图，不报错）；
+    /// 兼容面——内置 `asset:` 底图、已不存在的文件都按旧行为处理（保留槽里原图，不报错）；
     /// 另一个预设槽里的图可以拿来存（切预设后再另存）。
     #[test]
     fn save_keeps_legacy_behavior_for_assets_missing_files_and_slot_images() {
@@ -825,7 +825,7 @@ mod tests {
         let _ = std::fs::remove_dir_all(user);
     }
 
-    /// TD-12：枚举化后的 `Display` 与原错误串逐字相同（日志口径不变）。
+    /// 枚举化后的 `Display` 与原错误串逐字相同（日志口径不变）。
     #[test]
     fn error_display_matches_legacy_strings() {
         use super::SkinPresetError as E;

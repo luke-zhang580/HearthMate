@@ -10,10 +10,10 @@
 //! - 150 ms 采样（[`hm_domain::policy::HS_WINDOW_POLL_MS`]），[`hm_memory::WindowTracker`] 只在
 //!   `present/frame/client/foreground/minimized/mode` 任一变化时返回 `Some`；
 //! - 变化时换算成 DIP 存进 [`crate::context::ShellState::hs_window_vm`]，并按内容指纹缓存
-//!   （M2：几何只在内容真变时重算）；指纹变了就 `broadcast()`（C1-12：状态页「请改无边框窗口」
+//!   （M2：几何只在内容真变时重算）；指纹变了就 `broadcast()`（状态页「请改无边框窗口」
 //!   与对手手牌标记层「未跟窗」不能停在旧值等下一次无关广播）；
 //! - 没变的那些拍只刷新新鲜度，`updatedAt` 按 [`HS_WINDOW_STAMP_BUCKET_MS`] 取整
-//!   （C1-12：原样刷新的话热帧指纹每 150 ms 一变，广播去重整个失效）；
+//!   （原样刷新的话热帧指纹每 150 ms 一变，广播去重整个失效）；
 //! - 随后刷新悬浮层几何与显隐。
 //!
 //! 内存读取那一半（场景 / 段位 / 战棋分 / 竞技场候选 / 悬停卡 / 商店 / 部落）由
@@ -37,7 +37,7 @@
 //!
 //! - 采样需要炉石进程 pid：`hm_memory::proc` 的进程枚举只在 Windows 上有实现；
 //! - DPI 换算：`hs.hsWindow` 按炉石窗口自己的 DPI 换成 DIP（状态页 / 渲染层用）；悬浮层跟窗
-//!   直接下发炉石客户区的物理像素（IR-D-23，见 [`crate::policy::overlay_placement`]），
+//!   直接下发炉石客户区的物理像素（见 [`crate::policy::overlay_placement`]），
 //!   混合 DPI 多显示器下要在真机核对；
 //! - 附着失败（权限 / 杀软）时按「读不到窗口」处理，悬浮层回落显示器工作区。
 
@@ -46,7 +46,7 @@ use tauri::{AppHandle, Manager as _};
 use crate::context::AppContext;
 use hm_domain::policy;
 
-/// `hs.hsWindow.updatedAt` 的取整粒度（C1-12，同 `loopHealth.lastTickAt` 的做法）。
+/// `hs.hsWindow.updatedAt` 的取整粒度（同 `loopHealth.lastTickAt` 的做法）。
 ///
 /// 新鲜度判定是 15 s（[`policy::HS_WINDOW_STALE_MS`]），取整后实际容忍 10–15 s，够用；
 /// 而热帧指纹最多每 5 s 因它变一次。
@@ -58,12 +58,12 @@ fn hs_window_stamp(now: i64) -> i64 {
 
 /// 起跟窗采样线程。
 ///
-/// **不受 `memoryReaderEnabled` 门控**（D-19）：跟窗只用 Win32 窗口 API（`EnumWindows` /
+/// **不受 `memoryReaderEnabled` 门控**：跟窗只用 Win32 窗口 API（`EnumWindows` /
 /// `GetClientRect` / `GetForegroundWindow` / `IsIconic` …，见 [`hm_memory::window`]），pid 来自
 /// 进程探测循环（[`hearthstone_pid`]：进程快照 + 窗口枚举），全程不打开炉石进程、不读内存。
-/// 旧实现关掉内存读取就连跟窗 / 失焦隐藏一起停掉：Alt-Tab 到浏览器时悬浮层仍盖在上面（F2-07）。
+/// 旧实现关掉内存读取就连跟窗 / 失焦隐藏一起停掉：Alt-Tab 到浏览器时悬浮层仍盖在上面。
 ///
-/// 每拍经 [`crate::supervise::Supervisor::tick`] 隔离 panic（AR-05），panic 后退避并换一个
+/// 每拍经 [`crate::supervise::Supervisor::tick`] 隔离 panic，panic 后退避并换一个
 /// 全新的 [`hm_memory::WindowTracker`]。
 pub fn spawn_window_tracker(app: &AppHandle) {
     use crate::supervise::{LoopId, Tick};
@@ -99,7 +99,7 @@ fn window_tracker_tick(handle: &AppHandle, tracker: &mut hm_memory::WindowTracke
     let Some(ctx) = handle.try_state::<AppContext>() else {
         return;
     };
-    // D-19：跟窗与 `memoryReaderEnabled` 解耦——关掉内存读取只停内存读取线程，这里照常采样
+    // 跟窗与 `memoryReaderEnabled` 解耦——关掉内存读取只停内存读取线程，这里照常采样
     // UI-01：前台是自家悬浮层 / 面板时按「炉石在前台」算。先于跟窗帧更新——
     // 炉石失焦（被用户点中的独立面板抢走）的那一帧和这个结论要在同一次显隐刷新里生效
     let own_fg = policy::foreground_is_own_overlay(
@@ -112,7 +112,7 @@ fn window_tracker_tick(handle: &AppHandle, tracker: &mut hm_memory::WindowTracke
         changed
     });
     // pid 解析比跟窗贵得多（进程快照 + 模块扫描）：复用进程探测循环 2 s 一次的结果
-    // （AR-07：探测独立于本开关；此前这里自己每 13 拍解析一次）
+    // （探测独立于本开关；此前这里自己每 13 拍解析一次）
     let pid = match ctx.with(window_tracker_step) {
         TrackerStep::Poll(pid) => pid,
         // 炉石没在跑：与上面同理，清掉上一帧
@@ -143,13 +143,13 @@ fn window_tracker_tick(handle: &AppHandle, tracker: &mut hm_memory::WindowTracke
     let changed = ctx.with(|c| apply_window_frame(c, frame, scale, now));
     crate::overlay::update_overlay_visibility(handle);
     if changed {
-        // 窗口真变了（移动 / 缩放 / 前后台 / 全屏切换）：推一帧（C1-12）
+        // 窗口真变了（移动 / 缩放 / 前后台 / 全屏切换）：推一帧
         crate::bus::broadcast(handle);
     }
 }
 
-/// 跟窗一拍的门控（D-19）：只看进程探测循环给的 `hs_pid`，**不看 `memoryReaderEnabled`**——
-/// 关掉内存读取只停内存读取线程，跟窗 / 失焦隐藏照常（F2-07）。跟窗要加任何门控都加在这里或
+/// 跟窗一拍的门控：只看进程探测循环给的 `hs_pid`，**不看 `memoryReaderEnabled`**——
+/// 关掉内存读取只停内存读取线程，跟窗 / 失焦隐藏照常。跟窗要加任何门控都加在这里或
 /// [`window_tracker_step`]，由 `window_tracking_is_decoupled_from_the_memory_reader_switch` 钉住。
 pub(crate) fn window_tracking_pid(c: &crate::context::ShellState) -> Option<u32> {
     c.hs_pid
@@ -165,7 +165,7 @@ pub(crate) enum TrackerStep {
 }
 
 /// 跟窗一拍的判定与清帧（从 [`window_tracker_tick`] 抽出，不碰 `AppHandle`，可直接测）。
-/// D-19 / F2-07：与 `memoryReaderEnabled` 无关——关掉内存读取仍采样、不清帧（R15b1-X1：
+/// 与 `memoryReaderEnabled` 无关——关掉内存读取仍采样、不清帧（R15b1-X1：
 /// 行为由 `window_tracking_is_decoupled_from_the_memory_reader_switch` 驱动本函数钉住）。
 pub(crate) fn window_tracker_step(c: &mut crate::context::ShellState) -> TrackerStep {
     match window_tracking_pid(c) {
@@ -176,7 +176,7 @@ pub(crate) fn window_tracker_step(c: &mut crate::context::ShellState) -> Tracker
     }
 }
 
-/// 一帧跟窗结果写进 `Ctx`；返回 `hs.hsWindow` 的内容是否变了（变了调用方 `broadcast()`，C1-12）。
+/// 一帧跟窗结果写进 `Ctx`；返回 `hs.hsWindow` 的内容是否变了（变了调用方 `broadcast()`）。
 ///
 /// 几何按内容指纹缓存（M2），`updatedAt` 按 [`HS_WINDOW_STAMP_BUCKET_MS`] 取整。
 pub(crate) fn apply_window_frame(
@@ -207,7 +207,7 @@ pub(crate) fn apply_window_frame(
 /// 进程探测给不出 pid（炉石退出 / 快照单拍失败）：清掉上一帧；返回此前是否有帧（有则调用方
 /// 重置跟踪器、刷显隐并广播）。
 ///
-/// 指纹一并复位成「从没采过」的哨兵（IR-D-25，同 `Ctx` 的初值）：只清 VM 不清指纹的话，
+/// 指纹一并复位成「从没采过」的哨兵（同 `Ctx` 的初值）：只清 VM 不清指纹的话，
 /// pid 恢复后同一几何的帧被 [`apply_window_frame`] 判成「没变」，VM 一直是 None。
 pub(crate) fn clear_window_frame(c: &mut crate::context::ShellState) -> bool {
     let had = c.hs_window.is_some();
@@ -243,7 +243,7 @@ fn refresh_hs_window_timestamp(vm: &mut Option<hm_core::types::HsWindowVM>, now:
 
 /// 炉石进程 pid（进程探测循环与跟窗共用）。
 ///
-/// 走 [`hm_memory::proc::find_hearthstone_pid`]（D-19）：只做进程快照（按进程名）与顶层窗口枚举，
+/// 走 [`hm_memory::proc::find_hearthstone_pid`]：只做进程快照（按进程名）与顶层窗口枚举，
 /// **不打开进程、不枚举模块、不读内存**，所以关掉内存读取后进程探测与跟窗仍在，也不再每 2 s
 /// 以 `PROCESS_VM_READ` 打开一次游戏进程。旧实现走 `find_hearthstone`（附着判定：OpenProcess +
 /// 模块枚举），只是为了拿 pid。闪屏期（mono 还没加载）同样给出 pid。
@@ -261,8 +261,8 @@ const DISABLED_IDLE_MS: u64 = 500;
 ///
 /// 线程内先 `App::new(embedded_table())`，之后按 [`ReaderCadence`] 到期 `capture()` 一帧。
 /// 节奏按 v1：疑点 5 s / 热态 200 ms / 有关键数据 1 s / 否则 2 s 心跳
-/// （[`hm_memory::sched::full_interval_ms`]，排程事实取侧车同一份 [`hm_memory::runner::SampleFacts`]，
-/// IR-D-03 / MEM-7）；两次采样之间按 ≤500 ms 的切片睡眠，只为及时响应退出与开关。
+/// （[`hm_memory::sched::full_interval_ms`]，排程事实取侧车同一份 [`hm_memory::runner::SampleFacts`]）；
+/// 两次采样之间按 ≤500 ms 的切片睡眠，只为及时响应退出与开关。
 ///
 /// **Linux**：`hm_memory::proc::find_hearthstone()` 恒 `NotRunning`，`capture()` 每帧
 /// 返回 `{ok:true, attached:false}`，本线程因此只会往 `hs.memReader` 写一次
@@ -294,7 +294,7 @@ fn memory_reader_loop(app: &AppHandle) {
         if ctx.with(|c| c.is_quitting) {
             return;
         }
-        // 每拍隔离 panic（AR-05）：panic 后退避，并换一个全新的 reader（附着 / 类表缓存从头来）
+        // 每拍隔离 panic：panic 后退避，并换一个全新的 reader（附着 / 类表缓存从头来）
         let tick = ctx
             .supervisor()
             .tick(LoopId::MemoryReader, crate::logging::now_ms(), || {
@@ -319,7 +319,7 @@ fn memory_reader_loop(app: &AppHandle) {
 
 /// 一帧 → `hs.memReader`（进程内读取线程用；换算见 [`crate::engine::frame_to_mem_reader`]）。
 ///
-/// `offsetsSuspect` 取 reader 的锁存值（`hm_memory::runner::App::offsets_suspect`，IR-D-02）：
+/// `offsetsSuspect` 取 reader 的锁存值（`hm_memory::runner::App::offsets_suspect`）：
 /// 帧上的 `diag = offsets-suspect` 是一次性诊断，只挂在起疑的那一帧上——TS 宿主锁存到关键字段恢复
 /// 为止，进程内按当帧推导的话下一帧就把提示清掉，状态页 / 竞技场舞台只闪一下。未附着的帧不谈偏移失配。
 pub(crate) fn mem_reader_vm(
@@ -329,7 +329,7 @@ pub(crate) fn mem_reader_vm(
     let mut vm = crate::engine::frame_to_mem_reader(frame);
     if frame.attached && suspect_latched {
         vm.offsets_suspect = Some(true);
-        // 疑点锁存期间读出的卡 id 同样不采信（IR-B-10）
+        // 疑点锁存期间读出的卡 id 同样不采信
         crate::engine::drop_untrusted_reads(&mut vm);
     }
     vm
@@ -338,8 +338,8 @@ pub(crate) fn mem_reader_vm(
 /// 一帧 → 交给引擎的两份输入：`hs.memReader` 与投给 `ArenaStore` 的侧车牌集
 /// （[`crate::engine::Engine::set_mem_reader`] 的两个参数）。
 ///
-/// 偏移疑点期间（当帧 `diag` 或锁存，即 `vm.offsets_suspect == Some(true)`）牌集**不交**
-/// （IR-B-10-r1）：[`mem_reader_vm`] 只清了 VM 里的候选 / 商店 / 悬停卡，而 `arena_draft.decks`
+/// 偏移疑点期间（当帧 `diag` 或锁存，即 `vm.offsets_suspect == Some(true)`）牌集**不交**：
+/// [`mem_reader_vm`] 只清了 VM 里的候选 / 商店 / 悬停卡，而 `arena_draft.decks`
 /// 会经 [`hm_data::arena::memory_deck::ArenaMemoryDeckApply::apply`] 整表替换进行中轮次的牌组并落盘、`underground_active`
 /// 会回写轮次模式——偏移失准时读到的「像 id」的垃圾串写进 `ArenaStore` 比显示错候选更重。
 /// 引擎那边 `set_mem_reader(.., None)` 不覆盖上一份尚未取走的可信牌集。
@@ -362,7 +362,7 @@ pub(crate) fn mem_reader_inputs(
 /// 睡眠切片的下限（同侧车 `Scheduler::sleep_ms` 的 10 ms）：不空转。
 const MIN_SLEEP_SLICE_MS: u64 = 10;
 
-/// 内存读取线程的采样节拍（IR-D-03）。
+/// 内存读取线程的采样节拍。
 ///
 /// 复用侧车 [`hm_memory::sched::Scheduler`] 的到期语义：采样周期与
 /// [`hm_memory::sched::full_interval_ms`] 逐值一致（疑点 5 s / 热态 200 ms / 关键数据 1 s /
@@ -415,7 +415,7 @@ struct TickState {
 /// 悬停卡有无翻转每次附着最多记几行（对局里悬停翻转很频繁，只留开头几次够判断「读没读到」）。
 const HOVER_FLIP_LOG_MAX: u32 = 12;
 /// `netMiss` / `hoverMiss` 诊断串变化每次附着最多记几行（读错步长时串可能抖动）；`assembleMiss`
-/// 另有一份同样大小的额度——拼装界面一动就可能读中变化，不能挤掉段位 / 悬停的诊断（APP-5）。
+/// 另有一份同样大小的额度——拼装界面一动就可能读中变化，不能挤掉段位 / 悬停的诊断。
 const MISS_LOG_MAX: u32 = 8;
 
 /// 诊断日志比对的帧字段：（场景, 段位串, 战棋分, Duo 分）。
@@ -567,7 +567,7 @@ fn memory_reader_tick(
         if st.was_enabled {
             st.was_enabled = false;
             st.log = MemLog::default();
-            // D-19：同时放掉附着（关闭对炉石进程的 VM_READ 句柄）——关掉就是真的不碰游戏进程了；
+            // 同时放掉附着（关闭对炉石进程的 VM_READ 句柄）——关掉就是真的不碰游戏进程了；
             // 重新打开时从头附着，并立刻采样
             *reader = hm_memory::runner::App::new(hm_memory::offsets::embedded_table());
             *cadence = ReaderCadence::new();
@@ -594,9 +594,9 @@ fn memory_reader_tick(
             tracing::warn!("[memory] {d}");
         }
     }
-    // IR-D-02：疑点取锁存值——提示与 5 s 退避都要撑到关键数据恢复或脱离进程（侧车同口径）
+    // 疑点取锁存值——提示与 5 s 退避都要撑到关键数据恢复或脱离进程（侧车同口径）
     let suspect = reader.offsets_suspect();
-    // IR-B-10-r1：疑点期的侧车牌集不交给引擎（不写 ArenaStore）
+    // 疑点期的侧车牌集不交给引擎（不写 ArenaStore）
     let (vm, arena_deck) = mem_reader_inputs(&frame, suspect);
     let facts = reader.sample_facts(&frame);
     for line in st.log.note(&frame, &vm, reader.attach_info(), suspect) {
@@ -624,7 +624,7 @@ fn memory_reader_tick(
     cadence.sleep_ms(now)
 }
 
-/// 一帧对拼装界面说了什么（APP-2）。
+/// 一帧对拼装界面说了什么。
 #[derive(Debug, PartialEq, Eq)]
 pub(crate) enum AssemblyUpdate {
     /// 读到可见、未遮蔽的我方拼装界面
@@ -687,18 +687,18 @@ fn live_assembly_input(
 // 侧车牌集的挑选、帧计数与套用已搬到 [`crate::arena_mem_deck`]（WP-2C W1 / P1-4，切法 B5；W3 调用点改直引后
 // 旧路径垫片已删）。
 
-/// `memoryReaderEnabled` 改动时的钩子（TS `syncMemoryReader`）。
+/// `memoryReaderEnabled` 改动时的钩子。
 ///
 /// 内存读取线程自己每拍读设置，所以这里只需要立刻刷新一次悬浮层，不必等下一拍。
-/// 跟窗 / 失焦隐藏不随这个开关变（D-19，见 [`spawn_window_tracker`]）。
+/// 跟窗 / 失焦隐藏不随这个开关变（见 [`spawn_window_tracker`]）。
 pub fn sync_memory_reader(app: &AppHandle) {
     crate::overlay::update_overlay_visibility(app);
 }
 
 #[cfg(test)]
 mod tests {
-    /// D-19：跟窗一拍的门控只看进程探测给的 pid，与 `memoryReaderEnabled` 解耦——关掉内存读取
-    /// 仍能跟窗 / 失焦隐藏（F2-07）；pid 来源 `hearthstone_pid` 就是 hm-memory 不打开进程的
+    /// 跟窗一拍的门控只看进程探测给的 pid，与 `memoryReaderEnabled` 解耦——关掉内存读取
+    /// 仍能跟窗 / 失焦隐藏；pid 来源 `hearthstone_pid` 就是 hm-memory 不打开进程的
     /// `find_hearthstone_pid` 的别名（`pub use`，没有函数体可漂移；该函数体由 hm-memory
     /// `pid_lookup_never_opens_the_process` 守着）。R15b1-X1：驱动 `window_tracker_tick` 的前半段
     /// [`super::window_tracker_step`]（tick 本体要 `AppHandle`），断言关掉内存读取时仍采样、上一帧不被清。
@@ -748,7 +748,7 @@ mod tests {
         );
     }
 
-    /// IR-D-03：进程内采样周期与侧车逐值一致（`sched::full_interval_ms`：疑点 5 s / 热态 200 ms /
+    /// 进程内采样周期与侧车逐值一致（`sched::full_interval_ms`：疑点 5 s / 热态 200 ms /
     /// 关键数据 1 s / 心跳 2 s），线程睡眠只是 ≤500 ms 的切片（及时响应退出与开关）。旧实现把周期
     /// 截到 ≤500 ms：未附着时每 500 ms 做一次进程快照并尝试附着，补丁日偏移失配时每 500 ms 整表扫类
     /// （侧车 5 s 一次）。REVIEW §4.1 第 9 条从「待真机」改成代码门禁。
@@ -797,7 +797,7 @@ mod tests {
         }
     }
 
-    /// MEM-7 / APP-2：排程事实取侧车同一份判定。对局中只有 `assembleMiss` 的帧（界面开着、这一帧
+    /// 排程事实取侧车同一份判定。对局中只有 `assembleMiss` 的帧（界面开着、这一帧
     /// 没读成）仍按 200 ms 采下一帧，1.5 s 的拼装快照不会在两次采样之间过期；悬停卡算关键数据。
     #[test]
     fn an_assembly_miss_keeps_the_hot_cadence() {
@@ -857,7 +857,7 @@ mod tests {
         }
     }
 
-    /// APP-2：读成功且界面不可见才是「隐藏」；读失败、没读、帧不可信或绑不上当前局都是「不知道」，
+    /// 读成功且界面不可见才是「隐藏」；读失败、没读、帧不可信或绑不上当前局都是「不知道」，
     /// 不碰引擎里的拼装状态。
     #[test]
     fn assembly_update_separates_hidden_from_unknown() {
@@ -916,7 +916,7 @@ mod tests {
         );
     }
 
-    /// APP-2：「读到 → 读失败 → 读到」三帧经引擎，日志侧发现面板一直在、一直是拼装视图；读成功且
+    /// 「读到 → 读失败 → 读到」三帧经引擎，日志侧发现面板一直在、一直是拼装视图；读成功且
     /// 界面不可见才把这次选择藏起来。
     #[test]
     fn a_failed_read_between_two_reads_keeps_the_assembly_panel() {
@@ -943,7 +943,7 @@ mod tests {
         );
     }
 
-    /// APP-2：读取被禁用 / 断开 / 偏移存疑时撤掉内存拼装快照，但不把这次选择藏起来——发现面板
+    /// 读取被禁用 / 断开 / 偏移存疑时撤掉内存拼装快照，但不把这次选择藏起来——发现面板
     /// 退回日志侧视图；之前因界面关闭藏起来的选择同样恢复成日志侧视图。
     #[test]
     fn losing_the_reader_falls_back_to_the_log_side_discover_view() {
@@ -1032,7 +1032,7 @@ mod tests {
         engine
     }
 
-    /// APP-5：拼装未命中单独限量，读中变化类归并成一种——界面动画期间交替出现的
+    /// 拼装未命中单独限量，读中变化类归并成一种——界面动画期间交替出现的
     /// `assemble:changed` / `assemble:choicesChanged` 只记一行，也挤不掉段位 / 悬停的诊断。
     #[test]
     fn assembly_misses_have_their_own_log_budget() {
@@ -1081,7 +1081,7 @@ mod tests {
         );
     }
 
-    /// IR-D-02（F2-10）：偏移失配提示从首次成立起保持（侧车 `DiagState` 的锁存值），直到读到关键数据
+    /// 偏移失配提示从首次成立起保持（侧车 `DiagState` 的锁存值），直到读到关键数据
     /// 或脱离进程才清。旧实现按当帧 `diag` 推导：一次性诊断只挂在第 10 次空读那一帧上，下一帧
     /// 就把提示清掉——状态页 / 竞技场舞台只闪 ≤500 ms，又回到「什么都没有」。
     #[test]
@@ -1142,7 +1142,7 @@ mod tests {
         }
     }
 
-    /// IR-B-10：偏移失配提示锁存期间（后续帧不再带 `diag`）读出的候选 / 商店 / 悬停卡同样不采信。
+    /// 偏移失配提示锁存期间（后续帧不再带 `diag`）读出的候选 / 商店 / 悬停卡同样不采信。
     #[test]
     fn latched_offsets_suspect_drops_untrusted_reads() {
         let s = |v: &[&str]| v.iter().map(|x| (*x).to_string()).collect::<Vec<_>>();
@@ -1166,7 +1166,7 @@ mod tests {
         assert_eq!(vm.bg_shop.map(|v| v.len()), Some(2));
     }
 
-    /// IR-B-10-r1：偏移疑点期间（当帧 `diag` 或锁存）侧车牌集不交给引擎——进行中轮次的牌组与模式
+    /// 偏移疑点期间（当帧 `diag` 或锁存）侧车牌集不交给引擎——进行中轮次的牌组与模式
     /// 都不被改写（`decks` 会整表替换牌组并落盘，`underground_active` 会回写模式）；疑点放掉后
     /// 可信读取照常写入。走生产那一串：`mem_reader_inputs` → `Engine::set_mem_reader` →
     /// `Engine::drain` → `drain::deliver_drain` → `ArenaStore`。
@@ -1243,7 +1243,7 @@ mod tests {
         assert_eq!(hs_window_scale_factor(&frame, 0.0), 1.0);
     }
 
-    /// C1-12：窗口没变时每拍刷新 `updatedAt`（150 ms）会让热帧指纹每拍都变，广播去重在生产里
+    /// 窗口没变时每拍刷新 `updatedAt`（150 ms）会让热帧指纹每拍都变，广播去重在生产里
     /// 整个失效；按 5 s 取整后同一窗口内的连续采样指纹不变，而 15 s 的新鲜度判定仍然成立。
     #[test]
     fn unchanged_window_poll_stamp_is_bucketed() {
@@ -1267,7 +1267,7 @@ mod tests {
         ));
     }
 
-    /// C1-12：跟窗一拍里窗口指纹变了要让调用方广播（状态页「请改无边框窗口」、对手手牌
+    /// 跟窗一拍里窗口指纹变了要让调用方广播（状态页「请改无边框窗口」、对手手牌
     /// 标记层「未跟窗」不再停在旧值）；指纹没变不广播。
     #[test]
     fn window_fingerprint_change_asks_for_a_broadcast() {
@@ -1309,7 +1309,7 @@ mod tests {
         assert!((vm.client.width - 1920.0).abs() < f64::EPSILON);
     }
 
-    /// IR-D-25：pid 被置 None 的那一拍（跟窗尚未采到 absent 的竞态，或进程快照单拍失败）清掉了
+    /// pid 被置 None 的那一拍（跟窗尚未采到 absent 的竞态，或进程快照单拍失败）清掉了
     /// VM，却留着旧指纹；下一拍 pid 恢复、同一几何的帧再到时 `apply_window_frame` 判「没变」，
     /// `hs_window_vm` 一直是 None——悬浮层回落显示器工作区、状态页「未跟随」，直到窗口任一字段变化。
     #[test]

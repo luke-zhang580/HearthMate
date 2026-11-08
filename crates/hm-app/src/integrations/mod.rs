@@ -44,7 +44,7 @@
 //! 2. **终局停录**（`inGame` 下沿 → `StopRecord`；有结果时延后 [`obs::OBS_STOP_DELAY_MS`]）；
 //! 3. **我们开的才停**（`owned` 为真才发 `StopRecord`；他人录像只置提示位不打断）。
 //!
-//! 逐条砍掉的 TS 字段 / 机制（`archive/electron-ts:src/main/obs.ts` 行号为 d4448bb 时的位置）：
+//! 逐条砍掉的 TS 字段 / 机制：
 //!
 //! | TS 字段 / 机制 | 行 | 砍掉的理由 |
 //! | --- | --- | --- |
@@ -199,7 +199,7 @@ pub trait IntegrationHost: std::fmt::Debug + Send + Sync + 'static {
     /// i18n 取串；缺 key 时回退 `fallback`（TS `ctx.i18n.t(key, fallback)`）。
     fn text(&self, key: &str, fallback: &str) -> String;
 
-    /// 某个集成的状态变了（连上 / 断开 / 认证熔断 / 他人录像…，C1-01）。
+    /// 某个集成的状态变了（连上 / 断开 / 认证熔断 / 他人录像…）。
     ///
     /// 由集成任务旁挂的转发任务（[`forward_status_changes`]）在状态 `watch` 每次变化时调用，
     /// **不在** [`host::IntegrationsState`] 锁内——真实现据此把新状态发布进帧并广播。
@@ -207,7 +207,7 @@ pub trait IntegrationHost: std::fmt::Debug + Send + Sync + 'static {
     fn status_changed(&self) {}
 }
 
-/// 旁挂在集成任务上的状态转发（C1-01）：状态 `watch` 每变一次就通知宿主一次。
+/// 旁挂在集成任务上的状态转发：状态 `watch` 每变一次就通知宿主一次。
 ///
 /// 任务结束（发送端随 `Running` 一起 drop）时 `changed()` 返回错误，转发任务随之退出。
 /// 通知在独立任务里发出，从不在调用 `start()` 的线程上同步回调——`start()` 往往正持着
@@ -224,7 +224,7 @@ pub(crate) fn spawn_status_forwarder<T: Send + Sync + 'static>(
     });
 }
 
-/// 集成后台任务落在哪个 Tokio 运行时上（A2-01）。
+/// 集成后台任务落在哪个 Tokio 运行时上。
 ///
 /// `start()` 有两类调用方：
 ///
@@ -251,7 +251,7 @@ pub fn runtime_handle() -> tokio::runtime::Handle {
 // / `super::IntegrationError` 照常解析。
 pub use crate::integration_error::IntegrationError;
 
-/// 三个集成之一（IR-D-12：同步失败按集成归属到设置副作用的步骤名）。
+/// 三个集成之一（同步失败按集成归属到设置副作用的步骤名）。
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum IntegrationKind {
     /// OBS 自动录制（`syncObsClient`）
@@ -271,7 +271,7 @@ impl IntegrationKind {
     ];
 }
 
-/// 一次三集成同步的逐项结果（IR-D-12）。
+/// 一次三集成同步的逐项结果。
 ///
 /// 旧实现把三个集成的错误拍平成一个列表、再整体当作「当前这一步」的失败：Twitch 配置不完整时
 /// 改 OBS 密码，报的却是 `syncObsClient`；一个补丁同时碰到两个集成还会重复记。
@@ -328,7 +328,7 @@ pub struct IntegrationsStatus {
 }
 
 impl IntegrationsStatus {
-    /// 进帧的那一份（C1-01）：去掉带 token 的覆盖页地址（`url` **不进广播**）。
+    /// 进帧的那一份：去掉带 token 的覆盖页地址（`url` **不进广播**）。
     #[must_use]
     pub fn frame(&self) -> IntegrationsFrame {
         IntegrationsFrame {
@@ -374,7 +374,7 @@ pub struct IntegrationsHsFields {
 }
 
 impl IntegrationsFrame {
-    /// TS `main.ts:607-640` 的逐字段口径：开关关着一律缺省；开着时布尔照实下发（`false` 也下发——
+    /// TS `main.ts` 的逐字段口径：开关关着一律缺省；开着时布尔照实下发（`false` 也下发——
     /// 状态页要据此显示「未连接」/「启动失败」），认证错误只在有时下发。
     #[must_use]
     pub fn hs_fields(&self, enabled: IntegrationsEnabled) -> IntegrationsHsFields {
@@ -417,8 +417,8 @@ impl Integrations {
     /// 按当前设置重新拉起三个集成（设置变更时调用；等价 TS 的
     /// `syncObsClient()` + `syncTwitchBot()` + `syncHttpOverlay()`）。
     ///
-    /// 每个集成自己判断「没开就停」；单个集成失败不影响另外两个。结果**逐集成**返回
-    /// （IR-D-12），预期态与真正的失败由 [`IntegrationsSyncReport::failure`] 区分。
+    /// 每个集成自己判断「没开就停」；单个集成失败不影响另外两个。结果**逐集成**返回，
+    /// 预期态与真正的失败由 [`IntegrationsSyncReport::failure`] 区分。
     pub fn sync(
         &mut self,
         settings: &hm_core::types::AppSettings,
@@ -503,7 +503,7 @@ pub(crate) mod test_host {
         }
     }
 
-    /// 与 `httpOverlay.test.ts:118` 的夹具同形：火球术 ×2（4 费）、冰枪术 ×1（1 费），
+    /// 与 `httpOverlay.test.ts` 的夹具同形：火球术 ×2（4 费）、冰枪术 ×1（1 费），
     /// 备牌区一组（乐队经理精英牛头人酋长 → 乐队成员甲 / 乙）。
     #[must_use]
     pub fn fixture_deck() -> DeckVM {
@@ -634,8 +634,8 @@ mod tests {
         }
     }
 
-    /// C1-01：进帧的那一份不带地址（带 token），覆盖页「就绪」= 没失败且有地址（TS
-    /// `httpOverlayListenReady`）；OBS 认证错误折成一位。
+    /// 进帧的那一份不带地址（带 token），覆盖页「就绪」= 没失败且有地址；
+    /// OBS 认证错误折成一位。
     #[test]
     fn status_frame_drops_the_url_and_derives_ready() {
         let mut st = super::IntegrationsStatus::default();
@@ -727,7 +727,7 @@ mod tests {
         }
     }
 
-    /// C1-01：集成状态的变化要通知宿主（宿主据此发布进帧并广播）。旧实现里状态只躺在
+    /// 集成状态的变化要通知宿主（宿主据此发布进帧并广播）。旧实现里状态只躺在
     /// `watch` 里，生产从不读取——OBS 连上 / 断开、token 重生成，界面都看不见。
     #[tokio::test]
     async fn status_changes_are_forwarded_to_the_host() {
@@ -758,7 +758,7 @@ mod tests {
         integrations.stop_all();
     }
 
-    /// A2-01：启动第二阶段（`app::boot_runtime`，跑在 `RunEvent::Ready` 的事件循环主线程上）
+    /// 启动第二阶段（`app::boot_runtime`，跑在 `RunEvent::Ready` 的事件循环主线程上）
     /// **没有** Tokio 上下文。三个集成都开着时，在这样一条线程上 `sync` 不许 panic
     /// （旧实现裸 `tokio::spawn` / `TcpListener::from_std` → `there is no reactor running`，
     /// 开着任一集成的用户每次启动即崩），而且起来的服务要真的在运行时上跑：
@@ -827,7 +827,7 @@ mod tests {
         );
     }
 
-    /// IR-D-12：三个集成的同步结果逐项归属。Twitch 开着但频道还没填、OBS 地址非本机未 opt-in、
+    /// 三个集成的同步结果逐项归属。Twitch 开着但频道还没填、OBS 地址非本机未 opt-in、
     /// 端口被占——这些「预期态」经 `hs` 字段呈现，不算副作用失败；真正的失败（地址解析不出）
     /// 只记在自己那一项上，不串到别的集成。
     #[tokio::test]
@@ -871,7 +871,7 @@ mod tests {
         assert!(report.failure(IntegrationKind::Obs).is_none());
         assert!(report.failures().is_empty(), "{report:?}");
 
-        // 真正的失败（地址解析不出 ws/wss 端点 → ObsBadUrl）只归 OBS。`wss://` 已支持（IR-D-14），
+        // 真正的失败（地址解析不出 ws/wss 端点 → ObsBadUrl）只归 OBS。`wss://` 已支持，
         // 解析失败只剩非 ws/wss 的 scheme：要先 opt-in 远程，才越得过本机判定走到解析这一步
         let bad = hm_core::types::AppSettings {
             obs_url: "http://127.0.0.1:4455".to_owned(),
@@ -914,7 +914,7 @@ mod tests {
         integrations.stop_all();
     }
 
-    /// A10 白名单：K2 crate 级 lint：扫整个 hm-app `src/`，要求 Tokio 上下文的调用只许落在异步上下文 / 白名单函数里（同步路径上即 panic，A2-01）。
+    /// A10 白名单：K2 crate 级 lint：扫整个 hm-app `src/`，要求 Tokio 上下文的调用只许落在异步上下文 / 白名单函数里（同步路径上即 panic）。
     ///
     /// A2-01 源码守卫（IR-D-16 补齐）：要求调用线程自带 Tokio 上下文的写法分两类。
     ///
@@ -945,7 +945,7 @@ mod tests {
             "Handle::current()",
             "TcpListener::from_std(",
         ];
-        /// 只要求异步上下文、不要求白名单的写法（IR-D-16）。按 `time::` / `task::` 匹配，
+        /// 只要求异步上下文、不要求白名单的写法。按 `time::` / `task::` 匹配，
         /// `use tokio::time;` 之后的 `time::sleep(` 也照得出。
         const ASYNC_ONLY_NEEDLES: &[&str] = &[
             "time::sleep(",

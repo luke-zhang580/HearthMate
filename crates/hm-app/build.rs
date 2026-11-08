@@ -13,7 +13,7 @@
 //! `include!`）；它与 `IPC_CHANNEL_POLICY` / capabilities 的对齐由
 //! `ipc::tests::command_list_matches_policy` 与 `ipc::tests::capabilities_match_policy` 锁死。
 
-// `IPC_COMMANDS`：与 `hm_app::ipc` 同源（`src/ipc/commands.rs`，AR-13）。
+// `IPC_COMMANDS`：与 `hm_app::ipc` 同源（`src/ipc/commands.rs`）。
 include!("src/ipc/commands.rs");
 
 /// 主窗入口（相对 frontendDist）：WASM 主窗 `index.html`（hm-ui 主窗包，装配在 `dist/tauri` 根）。
@@ -23,7 +23,7 @@ include!("src/ipc/commands.rs");
 /// `windows.rs` 的 `tauri_conf_main_window_is_the_wasm_page` 拦下。回退需 revert 删除提交（docs/rust/02-装配现状与出包.md §7.3）。
 const MAIN_ENTRY: &str = "index.html";
 
-/// 前端产物缺失时给出可读报错（EN-16）。
+/// 前端产物缺失时给出可读报错。
 ///
 /// 否则 `tauri::generate_context!` 会在编译 lib 时报一句「proc macro panicked」，
 /// 看不出要先装配前端。判据选主窗入口（[`MAIN_ENTRY`]）。
@@ -91,7 +91,7 @@ fn emit_rerun_for_tree(dir: &std::path::Path) {
     }
 }
 
-/// 前端改过却没重新装配时告警（C3-21）。
+/// 前端改过却没重新装配时告警。
 ///
 /// `cargo xtask build-ui` 只刷新 `crates/hm-ui/dist`，而 hm-app 内嵌的是 `dist/tauri`：只跑了 build-ui
 /// 没跑 stage-tauri 就直接 `cargo build/test -p hm-app`，内嵌的是上一次装配的旧前端，界面对不上源码且没有
@@ -161,7 +161,7 @@ fn emit_build_info() {
 /// → `cargo:rustc-env=HM_UPDATE_REPO`（`update::BUNDLED_UPDATE_REPO`）。
 ///
 /// 此前是 `update.rs` 编译期 `include_str!` 仓库根 package.json 的 `hearthmate.updateRepo`；WASM 重写要删掉
-/// npm 物件，Rust 不再读 package.json（r7-wasm0a）。cargo 不把 `package.metadata` 暴露成环境变量，这里按行读；
+/// npm 物件，Rust 不再读 package.json。cargo 不把 `package.metadata` 暴露成环境变量，这里按行读；
 /// 读不到 / 形状不对一律空串（= 不检查更新，运行期 `update_source_configured` 还会再校验一次形状）。
 fn emit_update_repo() {
     println!("cargo:rerun-if-changed=Cargo.toml");
@@ -225,7 +225,7 @@ fn main() {
     // 会把上一次的资产原样内嵌进去，而且没有任何提示。路径由前端装配（`cargo xtask stage-tauri`）定
     // （`../../dist/tauri`，相对本 crate），改这一行要跟着改。
     println!("cargo:rerun-if-changed=../../dist/tauri");
-    // hm-ui 产物变了也要重跑本脚本，才能发现「build-ui 了没装配」（C3-21）。不再登记 dist/{renderer,shared}：
+    // hm-ui 产物变了也要重跑本脚本，才能发现「build-ui 了没装配」。不再登记 dist/{renderer,shared}：
     // 不存在的路径会让 cargo 每次都重跑本脚本
     println!("cargo:rerun-if-changed=../hm-ui/dist");
     // tauri-build 读 tauri.conf.json（窗口、CSP、frontendDist）

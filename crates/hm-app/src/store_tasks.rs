@@ -46,7 +46,7 @@ pub fn sync_engine_cards(app: &AppHandle) {
 }
 
 /// 把最近一轮云刷新拿到的竞技场发现池挂进对局引擎（TS `refreshCloudStats` 里的
-/// `tracker.setArenaDiscoverIds(arenaDiscover)`，CR-56）。还没拿到过就不动（与 TS 同：只在非空时设）。
+/// `tracker.setArenaDiscoverIds(arenaDiscover)`）。还没拿到过就不动（与 TS 同：只在非空时设）。
 pub fn sync_engine_arena_discover(stores: &Stores, engine: &mut crate::engine::Engine) {
     apply_arena_discover(engine, stores.arena_discover_ids().as_deref());
 }
@@ -75,7 +75,7 @@ pub fn push_cards_snapshot(app: &AppHandle) {
 
 /// 起全部常驻后台任务（`app::boot_runtime` 调用）。
 pub fn spawn_store_tasks(app: &AppHandle) {
-    // B4-16：卡图缓存启动整理（按上限淘汰 + 清崩溃残留的临时图），阻塞线程里做
+    // 卡图缓存启动整理（按上限淘汰 + 清崩溃残留的临时图），阻塞线程里做
     if let Some(stores) = stores_of(app) {
         tauri::async_runtime::spawn_blocking(move || {
             let (evicted, temps) = stores.with_art(|art| art.startup_sweep());
@@ -89,7 +89,7 @@ pub fn spawn_store_tasks(app: &AppHandle) {
     run_deferred_store_boot(app);
     sync_cloud_stats(app);
     spawn_leaderboard_loop(app);
-    // WP-4A（F1-03）：历史战绩离线回填对手原型（只补缺，后台一次）
+    // 历史战绩离线回填对手原型（只补缺，后台一次）
     if let Some(stores) = stores_of(app) {
         spawn_archetype_backfill(stores);
     }
@@ -97,7 +97,7 @@ pub fn spawn_store_tasks(app: &AppHandle) {
 
 /// 写盘防抖 + 竞技场静默窗 + 重试队列的统一节拍。
 ///
-/// 每拍经 supervisor 隔离 panic（A2-08，`LoopId::StoreFlush`）：旧实现里 `finish_contains`
+/// 每拍经 supervisor 隔离 panic（`LoopId::StoreFlush`）：旧实现里 `finish_contains`
 /// 之类一旦 panic，循环永久退出，此后竞技场 / 品质的脏数据只剩退出时的 shutdown 落盘。
 pub fn spawn_flush_loop(app: &AppHandle) {
     use crate::supervise::{LoopId, Tick};
@@ -139,13 +139,13 @@ pub fn spawn_flush_loop(app: &AppHandle) {
     });
 }
 
-/// flush 一拍对宿主的依赖（A2-08）。构筑云刷新只能经同步的
+/// flush 一拍对宿主的依赖。构筑云刷新只能经同步的
 /// [`FlushHost::spawn_constructed_cloud_refresh`]「另起」：一拍里没有可 await 的云刷新 future，
 /// 也拿不到 `AppHandle` 去直接跑 [`refresh_cloud_stats`]。生产实现是 [`LiveFlushHost`]，单测用记录桩。
 pub(crate) trait FlushHost {
     /// 设置里开着云统计吗（`cloudStatsEnabled`）。
     fn cloud_stats_enabled(&self) -> bool;
-    /// 另起任务跑一轮构筑云刷新，**同步返回**、不等它（A2-08）。
+    /// 另起任务跑一轮构筑云刷新，**同步返回**、不等它。
     fn spawn_constructed_cloud_refresh(&self);
     /// 推一帧。
     fn broadcast(&self);
@@ -178,14 +178,14 @@ pub(crate) async fn store_flush_tick(
     stores: &Arc<Stores>,
     since_retry: &mut u32,
 ) {
-    // 构筑卡组刷新的 500 ms 合并窗：到期另起任务跑，不在本循环里 await（A2-08）
+    // 构筑卡组刷新的 500 ms 合并窗：到期另起任务跑，不在本循环里 await
     if stores.constructed_refresh_due(Clock::System.now_ms()) && host.cloud_stats_enabled() {
         host.spawn_constructed_cloud_refresh();
     }
     let flushed = stores.flush_arena_contains();
-    // 卡库下载进度变了：推一帧（C2-06；本循环 250 ms 一拍，下载期间最多 4 帧/s）
+    // 卡库下载进度变了：推一帧（本循环 250 ms 一拍，下载期间最多 4 帧/s）
     let cards_progress = stores.take_cards_progress_dirty();
-    // 离线快照模式 / 国服兜底可用性翻转：推一帧，状态页「网络」行跟上（WP-4F）
+    // 离线快照模式 / 国服兜底可用性翻转：推一帧，状态页「网络」行跟上
     let net_changed = stores.take_net_health_dirty();
     let stores_bg = Arc::clone(stores);
     crate::supervise::blocking("[stores] 脏数据落盘", move || stores_bg.flush_dirty()).await;
@@ -204,7 +204,7 @@ pub(crate) async fn store_flush_tick(
     }
 }
 
-/// 构筑卡组刷新到期：另起任务跑一轮云统计（A2-08）。
+/// 构筑卡组刷新到期：另起任务跑一轮云统计。
 ///
 /// 一轮是 7 个以上端点顺序出网（单端点超时 15 s）；旧实现在 flush 循环里 await 它，这期间
 /// 竞技场 contains 静默窗不提交、竞技场 / 品质脏数据不落盘、重试队列不重投。并发的另一轮
@@ -216,7 +216,7 @@ fn spawn_constructed_cloud_refresh(handle: &AppHandle) {
     });
 }
 
-/// 启动后异步加载卡库（TS `loadCardsOnReady`）。
+/// 启动后异步加载卡库。
 pub fn load_cards_on_ready(app: &AppHandle) {
     let Some(stores) = stores_of(app) else { return };
     let smoke = app.try_state::<AppContext>().is_some_and(|c| c.smoke());
@@ -231,7 +231,7 @@ pub fn load_cards_on_ready(app: &AppHandle) {
         tauri::async_runtime::spawn_blocking(move || {
             stores_bg.load_cards_cache_only(&loc);
             // 冷启动那一份快照已经由 `app::install_engine` 装上，这里不必再推；
-            // 竞技场挂起的开局码 / 稀有度折叠照样要补一轮（C2-03 / C2-10）
+            // 竞技场挂起的开局码 / 稀有度折叠照样要补一轮
             if stores_bg.retry_pending_arena_decks() {
                 crate::bus::broadcast(&handle);
             }
@@ -258,18 +258,18 @@ pub fn load_cards_on_ready(app: &AppHandle) {
         if replaced {
             push_cards_snapshot(&handle);
         }
-        // 竞技场：挂起的开局码重投 + 稀有度折叠补做（C2-03 / C2-10）
+        // 竞技场：挂起的开局码重投 + 稀有度折叠补做
         stores.retry_pending_arena_decks();
         crate::bus::broadcast(&handle);
     });
 }
 
-/// 补丁日自检（B2-09 / F2-15）：游戏客户端 build 高于卡库 build 时后台刷新卡库。
+/// 补丁日自检：游戏客户端 build 高于卡库 build 时后台刷新卡库。
 ///
 /// 旧实现卡库只在启动与手动「刷新卡库」时探 build：常驻托盘 / 开机自启时整天不会再探，
 /// 新卡以 `#dbf`、0 费出现，状态页仍是绿的。这里每帧（[`crate::bus::flush_now`]）问一次，
 /// 真正出网由 [`Stores::claim_cards_catchup`] 节流；HearthstoneJSON 还没跟上时这一轮只探 build、
-/// 不下载，30 min 后再探（为同一个游戏 build 等过 12 h 后改 3 h，IR-C-09-r1）。数据源一有更新的
+/// 不下载，30 min 后再探（为同一个游戏 build 等过 12 h 后改 3 h）。数据源一有更新的
 /// build 就按它的 build 目录下载（[`hm_data::cards::db::load_cards_phased`]）。界面经
 /// `cardsDb.gameBuild` 提示「卡库落后」。
 pub fn ensure_cards_current(app: &AppHandle) {
@@ -306,18 +306,18 @@ pub fn ensure_cards_current(app: &AppHandle) {
             // 任务 panic / 被取消：按「换过」处理（照旧换快照），不因为少推一次而让引擎停在旧库
             .unwrap_or(true);
         drop(claim);
-        // IR-C-09：线上 build 没变 / 暂时连不上 / 新卡表被拒收时卡表原样——不换只读快照、不重推引擎
+        // 线上 build 没变 / 暂时连不上 / 新卡表被拒收时卡表原样——不换只读快照、不重推引擎
         // （旧实现每 30 min 换一次快照，引擎池缓存全作废）；状态帧照常广播（latestBuild / 下次重试时刻）
         if replaced {
             push_cards_snapshot(&handle);
-            // 竞技场：挂起的开局码重投 + 稀有度折叠补做（C2-03 / C2-10，卡库刷新入口之一）
+            // 竞技场：挂起的开局码重投 + 稀有度折叠补做（卡库刷新入口之一）
             stores.retry_pending_arena_decks();
         }
         crate::bus::broadcast(&handle);
     });
 }
 
-/// 切语言后按新语言重载卡库（TS `applyLanguageToCards`）：出网的那一半放后台，拉完推一份新快照给引擎
+/// 切语言后按新语言重载卡库：出网的那一半放后台，拉完推一份新快照给引擎
 /// （卡名随语言变），再试一轮待绑定的竞技场开局码。
 ///
 /// 加载闸里按 [`Stores::set_cards_locale`] 记下的语言加载，已在排队的旧请求轮到时同样按新语言加载。
@@ -343,7 +343,7 @@ pub fn reload_cards_for_language(app: &AppHandle, lang: &str) {
     });
 }
 
-/// 开窗后的一次性后台任务：从炉石安装目录刷新 Firestone 参考包（TS `runDeferredStoreBoot`）。
+/// 开窗后的一次性后台任务：从炉石安装目录刷新 Firestone 参考包。
 pub fn run_deferred_store_boot(app: &AppHandle) {
     let Some(stores) = stores_of(app) else { return };
     let handle = app.clone();
@@ -419,12 +419,12 @@ pub fn sync_cloud_stats(app: &AppHandle) {
 
 /* ───────────────────── 竞技场职业分表（按需拉） ───────────────────── */
 
-/// 按当前英雄职业补拉竞技场职业分表（TS `ensureArenaClassStats`）。
+/// 按当前英雄职业补拉竞技场职业分表。
 ///
 /// TS 在 `flushState` 里 fire-and-forget 地调它；这里同样不阻塞广播——
 /// 缺表判定在锁内做完（廉价），真正要出网才起 `spawn_blocking`。
 ///
-/// P2-9：普通 / 地下**各判各的**。上游常见「一个 200 一个 404」，用「有一份就不再拉」
+/// 普通 / 地下**各判各的**。上游常见「一个 200 一个 404」，用「有一份就不再拉」
 /// 会让另一份在整个 TTL 周期里永远补不上。
 pub fn ensure_arena_class_stats(app: &AppHandle) {
     let Some(stores) = stores_of(app) else { return };
@@ -459,7 +459,7 @@ pub fn ensure_arena_class_stats(app: &AppHandle) {
     });
 }
 
-/// 拉一轮云统计（TS `refreshCloudStats`）。
+/// 拉一轮云统计。
 pub async fn refresh_cloud_stats(app: &AppHandle) {
     let Some(stores) = stores_of(app) else { return };
     let stores_bg = Arc::clone(&stores);
@@ -503,7 +503,7 @@ pub fn spawn_leaderboard_loop(app: &AppHandle) {
             }
             let stores = ctx.stores();
             let now = Clock::System.now_ms();
-            // B3-11：Duo 局查 Duo 榜；手上的榜模式不符时不等退避，立即重拉
+            // Duo 局查 Duo 榜；手上的榜模式不符时不等退避，立即重拉
             let duo = hm_core::game_type::is_battlegrounds_duo(game_type.as_deref());
             if !stores.cloud().leaderboard_due(now, duo) {
                 continue;

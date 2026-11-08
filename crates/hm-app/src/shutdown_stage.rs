@@ -1,4 +1,4 @@
-//! 退出清理的步骤号（wp18 S-1）：`app::shutdown_steps` 每步开始前记在 `context::RuntimeFlags` 上，
+//! 退出清理的步骤号：`app::shutdown_steps` 每步开始前记在 `context::RuntimeFlags` 上，
 //! 重启看门狗（`restart_guard`）读它判断清理停在哪一步。单独成叶子模块，免得 `context` 为了一个枚举
 //! 依赖 `restart_guard`（后者要读 `context`、被 `windows` 调用，会把 hm-app 的模块环拉大）。
 

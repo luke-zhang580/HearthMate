@@ -1,4 +1,4 @@
-//! OBS 浏览器源 HTTP 覆盖页（`archive/electron-ts:src/main/httpOverlay.ts` → `axum` + `hyper`）。
+//! OBS 浏览器源 HTTP 覆盖页。
 //!
 //! 只绑 `127.0.0.1`，两条路由：
 //!
@@ -57,10 +57,10 @@ use crate::secrets::normalize_or_new_token;
 
 /* ═══════════════════════════════════ 常量 ═══════════════════════════════════ */
 
-/// 监听端口默认值（`httpOverlay.ts:66 DEFAULT_HTTP_OVERLAY_PORT`）。
+/// 监听端口默认值。
 pub const DEFAULT_HTTP_OVERLAY_PORT: u16 = 9666;
-/// `listen` 是异步的：短暂轮询后再把失败 / URL 刷到状态页
-/// （`httpOverlay.ts:68 HTTP_OVERLAY_READY_POLL_MS`）。
+/// 口径常量，只在用例里断言取值；监听是同步完成的（见 [`HttpOverlayIntegration::start`]），
+/// 不需要就绪轮询。
 pub const HTTP_OVERLAY_READY_POLL_MS: u64 = 150;
 /// 请求头读取超时（Node 的 `server.headersTimeout`）。
 pub const HEADER_READ_TIMEOUT: Duration = Duration::from_secs(10);
@@ -76,7 +76,7 @@ const ACCEPT_ERROR_LOG_WINDOW: Duration = Duration::from_secs(60);
 
 /* ═════════════════════════════════ 下发 JSON ═════════════════════════════════ */
 
-/// 覆盖页里的一张牌（`httpOverlay.ts:5 OverlayDeckCardJson`）。
+/// 覆盖页里的一张牌。
 #[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct OverlayDeckCardJson {
@@ -89,7 +89,7 @@ pub struct OverlayDeckCardJson {
     pub cost: Option<i64>,
 }
 
-/// 备牌区分组（乐队经理 ETC / 千变机甲）（`httpOverlay.ts:13 OverlaySideboardJson`）。
+/// 备牌区分组（乐队经理 ETC / 千变机甲）。
 #[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct OverlaySideboardJson {
@@ -109,7 +109,7 @@ pub struct OverlaySideboardCardJson {
     pub count: i64,
 }
 
-/// 覆盖页的卡组载荷（`httpOverlay.ts:18 OverlayDeckJson`）。
+/// 覆盖页的卡组载荷。
 #[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct OverlayDeckJson {
@@ -125,8 +125,6 @@ pub struct OverlayDeckJson {
 }
 
 impl OverlayDeckJson {
-    /// `httpOverlay.ts:31 deckToOverlayJson`。
-    ///
     /// 备牌区张数取 `remaining`（TS 是 `c.remaining ?? c.initial ?? 0`，
     /// `CardVM` 在 Rust 侧两者都是非可选 `i64`，`remaining` 恒有值）。
     #[must_use]
@@ -165,8 +163,7 @@ impl OverlayDeckJson {
 
 /* ═══════════════════════════════════ 纯函数 ═══════════════════════════════════ */
 
-/// Host 头校验：仅接受 `127.0.0.1` / `localhost` / `[::1]`（可带端口）
-/// （`httpOverlay.ts:59 isAllowedHostHeader`）。
+/// Host 头校验：仅接受 `127.0.0.1` / `localhost` / `[::1]`（可带端口）。
 #[must_use]
 pub fn is_allowed_host_header(host: Option<&str>) -> bool {
     let Some(h) = host else {
@@ -195,8 +192,7 @@ pub fn is_allowed_host_header(host: Option<&str>) -> bool {
     name == "127.0.0.1" || name == "localhost" || name == "[::1]"
 }
 
-/// 监听端口：非法 / 0 / 越界回退 [`DEFAULT_HTTP_OVERLAY_PORT`]
-/// （`httpOverlay.ts:71 httpOverlayListenPort`）。
+/// 监听端口：非法 / 0 / 越界回退 [`DEFAULT_HTTP_OVERLAY_PORT`]。
 #[must_use]
 pub fn http_overlay_listen_port(raw: i64) -> u16 {
     u16::try_from(raw)
@@ -205,8 +201,7 @@ pub fn http_overlay_listen_port(raw: i64) -> u16 {
         .unwrap_or(DEFAULT_HTTP_OVERLAY_PORT)
 }
 
-/// 未启用 / 启动失败 / 尚未监听时不下发 URL（token 不进广播）
-/// （`httpOverlay.ts:87 httpOverlayUrlIfReady`）。
+/// 未启用 / 启动失败 / 尚未监听时不下发 URL（token 不进广播）。
 #[must_use]
 pub fn http_overlay_url_if_ready(enabled: bool, failed: bool, url: Option<&str>) -> Option<String> {
     if !enabled || failed {
@@ -215,8 +210,7 @@ pub fn http_overlay_url_if_ready(enabled: bool, failed: bool, url: Option<&str>)
     url.filter(|u| !u.is_empty()).map(str::to_owned)
 }
 
-/// 常量时间比较 token：先各自 SHA-256 对齐长度，长度差异不泄露时序
-/// （`httpOverlay.ts:180 safeTokenEqual`）。
+/// 常量时间比较 token：先各自 SHA-256 对齐长度，长度差异不泄露时序。
 #[must_use]
 pub fn token_matches(provided: &str, expected: &str) -> bool {
     if expected.is_empty() || provided.is_empty() {
@@ -227,8 +221,7 @@ pub fn token_matches(provided: &str, expected: &str) -> bool {
     a.as_slice().ct_eq(b.as_slice()).into()
 }
 
-/// 元素文本与属性值通用转义：含单引号（A-27），供单引号属性插入点也安全
-/// （`httpOverlay.ts:381 escapeHtml`）。
+/// 元素文本与属性值通用转义：含单引号，供单引号属性插入点也安全。
 #[must_use]
 pub fn escape_html(s: &str) -> String {
     let mut out = String::with_capacity(s.len());
@@ -247,7 +240,7 @@ pub fn escape_html(s: &str) -> String {
 
 /* ═══════════════════════════════ HTML 模板 ═══════════════════════════════ */
 
-/// `<head>` 的静态部分：CSP、viewport、标题与整段样式（`httpOverlay.ts:225-311` 逐字搬）。
+/// `<head>` 的静态部分：CSP、viewport、标题与整段样式（`httpOverlay.ts` 逐字搬）。
 const HTML_HEAD: &str = r#"<head>
 <meta charset="utf-8" />
 <!-- CSP 纵深（内容均已转义，此处兜底）：default-src 'none' 基线；页面自身为内联样式/脚本
@@ -408,7 +401,7 @@ const SCRIPT_TAIL: &str = r#" + (d.totalRemaining || 0);
   setInterval(refresh, 2000);
 })();"#;
 
-/// 语言相关的三条文案（`httpOverlay.ts:194-197`）。
+/// 语言相关的三条文案。
 struct DeckHtmlText {
     no_deck: &'static str,
     remaining: &'static str,
@@ -438,7 +431,7 @@ fn js_string(s: &str) -> String {
     serde_json::to_string(s).expect("字符串序列化不会失败")
 }
 
-/// 生成 OBS 浏览器源用的自包含 HTML（`httpOverlay.ts:187 buildDeckHtml`）。
+/// 生成 OBS 浏览器源用的自包含 HTML。
 ///
 /// `token` 内嵌供页面每 2 s 轮询 `/deck.json`。无卡组时渲染空壳。
 #[must_use]
@@ -573,7 +566,7 @@ pub struct HttpOverlayStatus {
     /// 带 token 的完整地址；未就绪时 `None`。**不进广播**，只给
     /// `get-http-overlay-url` 命令与设置页（后者由渲染层 `shared/settingsMeta.ts:maskedHttpOverlayUrl` 掩码）
     pub url: Option<String>,
-    /// `hs.httpOverlayTokenReset`：曾持久化但本机解不开而被重新生成（M-28）
+    /// `hs.httpOverlayTokenReset`：曾持久化但本机解不开而被重新生成
     pub token_reset: bool,
     /// 实际绑定到的端口。配置里写 0 时由内核选一个，这里给出真实值。
     pub bound_port: Option<u16>,
@@ -583,7 +576,7 @@ pub struct HttpOverlayStatus {
 #[derive(Debug, Clone)]
 struct OverlayState {
     token: Arc<std::sync::RwLock<String>>,
-    /// 页面语言（IR-D-09）：`Arc<RwLock>` 热更新，同 `token`——切语言不该重启监听，
+    /// 页面语言：`Arc<RwLock>` 热更新，同 `token`——切语言不该重启监听，
     /// 见 [`HttpOverlayIntegration::start`] 的「只有 lang 变了」分支。
     lang: Arc<std::sync::RwLock<Lang>>,
     host: Arc<dyn IntegrationHost>,
@@ -632,8 +625,7 @@ async fn host_guard(req: Request<Body>, next: Next) -> Response<Body> {
     }
 }
 
-/// query `?token=` 或请求头 `x-overlay-token` 与持久化 token 匹配才放行
-/// （`httpOverlay.ts:521 isAuthorized`）。
+/// query `?token=` 或请求头 `x-overlay-token` 与持久化 token 匹配才放行。
 fn authorized(state: &OverlayState, query: Option<&str>, headers: &HeaderMap) -> bool {
     let expected = state.token();
     let from_query = query.and_then(|q| {
@@ -716,7 +708,7 @@ struct Running {
     /// 实际绑定到的端口
     bound_port: u16,
     token: Arc<std::sync::RwLock<String>>,
-    /// 与 [`OverlayState::lang`] 共享，切语言时原地热更新（IR-D-09）
+    /// 与 [`OverlayState::lang`] 共享，切语言时原地热更新
     lang: Arc<std::sync::RwLock<Lang>>,
     shutdown: watch::Sender<bool>,
     status: watch::Sender<HttpOverlayStatus>,
@@ -742,7 +734,7 @@ impl HttpOverlayIntegration {
     ///
     /// 端口被占用等监听失败返回 [`IntegrationError::HttpOverlayListen`]，同时把错误原文记进 `error`。
     ///
-    /// 任意线程都可调用（A2-01）：监听套接字在 [`super::runtime_handle`] 的上下文里注册进
+    /// 任意线程都可调用：监听套接字在 [`super::runtime_handle`] 的上下文里注册进
     /// reactor，服务任务投递到同一个运行时——启动第二阶段在事件循环主线程（无 Tokio 上下文）
     /// 上调用也不 panic，且「返回时 `ready` 已是终值」的口径不变。
     pub fn start(
@@ -759,7 +751,7 @@ impl HttpOverlayIntegration {
                 if &r.cfg == cfg {
                     return Ok(());
                 }
-                // IR-D-09：只有 lang 变了——原地热更新共享状态，不重启监听。旧实现拿整个
+                // 只有 lang 变了——原地热更新共享状态，不重启监听。旧实现拿整个
                 // cfg 比较，切语言也走「stop() 再在同一端口上重新 bind()」，而 stop() 只发
                 // 关闭信号、不等旧的 serve 任务真正退出释放端口，紧跟着的 bind() 会跟旧监听
                 // 抢同一个端口（Windows 不设 SO_REUSEADDR，Linux 上旧监听存活时同样 EADDRINUSE）。
@@ -780,7 +772,7 @@ impl HttpOverlayIntegration {
                 }
             }
         }
-        // IR-D-11：提示位取「当前」状态（在跑时在运行实例的 status 里，`idle` 那份已被清成默认）
+        // 提示位取「当前」状态（在跑时在运行实例的 status 里，`idle` 那份已被清成默认）
         let token_reset = self.status().token_reset;
         self.stop();
 
@@ -821,7 +813,7 @@ impl HttpOverlayIntegration {
             token_reset,
             bound_port: Some(bound_port),
         });
-        // token 轮换 / 重生成提示随 `send_modify` 变化，转进帧（C1-01）
+        // token 轮换 / 重生成提示随 `send_modify` 变化，转进帧
         super::spawn_status_forwarder(status_tx.subscribe(), host);
         let task = rt.spawn(serve(listener, build_router(state), shutdown_rx));
         self.idle = HttpOverlayStatus::default();
@@ -856,7 +848,7 @@ impl HttpOverlayIntegration {
         Err(err)
     }
 
-    /// 停机（关监听、停止接受新连接）。「旧地址已失效」提示位跨停机保留（IR-D-11）。
+    /// 停机（关监听、停止接受新连接）。「旧地址已失效」提示位跨停机保留。
     pub fn stop(&mut self) {
         // 在跑时提示位在运行实例的 status 里（`start` 成功后 `idle` 被清成默认）
         let token_reset = self.status().token_reset;
@@ -869,7 +861,7 @@ impl HttpOverlayIntegration {
         };
     }
 
-    /// 轮换 token：旧地址立即失效，新地址可用（`httpOverlay.ts:421 rotateToken`）。
+    /// 轮换 token：旧地址立即失效，新地址可用。
     ///
     /// 返回新 token（调用方负责落盘，见 [`crate::secrets`]）。
     ///
@@ -896,7 +888,7 @@ impl HttpOverlayIntegration {
         Ok(token)
     }
 
-    /// 标记「曾持久化的 token 在本机解不开、已重新生成」（M-28）。
+    /// 标记「曾持久化的 token 在本机解不开、已重新生成」。
     pub fn set_token_reset(&mut self, reset: bool) {
         self.idle.token_reset = reset;
         if let Some(r) = self.running.as_ref() {
@@ -913,7 +905,7 @@ impl HttpOverlayIntegration {
     }
 }
 
-/// `http://127.0.0.1:<port>/deck?token=<token>`（`httpOverlay.ts:477`）。
+/// `http://127.0.0.1:<port>/deck?token=<token>`。
 #[must_use]
 pub fn deck_url(port: u16, token: &str) -> String {
     format!("http://127.0.0.1:{port}/deck?token={token}")
@@ -968,7 +960,7 @@ enum AcceptLog {
     Quiet,
 }
 
-/// accept 连续失败的日志节流（APP-9）：持续出错（句柄耗尽等）时退避循环每秒失败一次，逐条记会刷屏。
+/// accept 连续失败的日志节流：持续出错（句柄耗尽等）时退避循环每秒失败一次，逐条记会刷屏。
 /// 首条照记，之后每 [`ACCEPT_ERROR_LOG_WINDOW`] 最多一条摘要；接成功一次后从头算。
 #[derive(Debug, Default)]
 struct AcceptErrorLog {
@@ -1129,7 +1121,7 @@ mod tests {
         (status, String::from_utf8_lossy(&bytes).into_owned())
     }
 
-    /// `httpOverlay.test.ts:118` —— `/deck.json` 带 token 可读，含费用与备牌区。
+    /// `/deck.json` 带 token 可读，含费用与备牌区。
     #[tokio::test]
     async fn deck_json_route() {
         let (status, body) =
@@ -1154,7 +1146,7 @@ mod tests {
         );
     }
 
-    /// SEC-3：accept 的连接级错误立即重试；其他错误（句柄耗尽等）从 100 ms 翻倍退避到 1 s，接成功一次后从头算。
+    /// accept 的连接级错误立即重试；其他错误（句柄耗尽等）从 100 ms 翻倍退避到 1 s，接成功一次后从头算。
     #[test]
     fn accept_errors_back_off_unless_connection_level() {
         use std::io::ErrorKind;
@@ -1228,7 +1220,7 @@ mod tests {
         }
     }
 
-    /// APP-9：accept 持续失败时首条照记，之后满 60 s 才记一条摘要（带本轮累计与窗口内次数），窗口内不记。
+    /// accept 持续失败时首条照记，之后满 60 s 才记一条摘要（带本轮累计与窗口内次数），窗口内不记。
     #[test]
     fn accept_error_log_is_throttled_per_window() {
         use std::time::{Duration, Instant};
@@ -1257,7 +1249,7 @@ mod tests {
         );
     }
 
-    /// APP-9：接成功一次后节流从头算——下一次失败又是首条；有被压下的失败时返回本轮累计次数供记恢复日志。
+    /// 接成功一次后节流从头算——下一次失败又是首条；有被压下的失败时返回本轮累计次数供记恢复日志。
     #[test]
     fn accept_error_log_resets_after_success() {
         use std::time::{Duration, Instant};
@@ -1286,7 +1278,7 @@ mod tests {
         assert_eq!(status, StatusCode::OK);
     }
 
-    /// `httpOverlay.test.ts:170` —— `/deck` 返回自包含 HTML。
+    /// `/deck` 返回自包含 HTML。
     #[tokio::test]
     async fn deck_html_route() {
         let (status, html) = call(&format!("/deck?token={TOKEN}"), "localhost:9666", None).await;
@@ -1308,7 +1300,7 @@ mod tests {
         assert_eq!(status, StatusCode::OK);
     }
 
-    /// `httpOverlay.test.ts:302` —— 无 token / 错 token → 401；伪造 Host → 403。
+    /// 无 token / 错 token → 401；伪造 Host → 403。
     #[tokio::test]
     async fn auth_and_host_guards() {
         let (status, body) = call("/deck.json", "127.0.0.1:9666", None).await;
@@ -1421,7 +1413,7 @@ mod tests {
         assert_ne!(new_token(), new_token(), "两次随机不应相同");
     }
 
-    /// `httpOverlay.test.ts:329` —— 仅本机 Host。
+    /// 仅本机 Host。
     #[test]
     fn host_header_whitelist() {
         assert!(is_allowed_host_header(Some("127.0.0.1:9666")));
@@ -1438,7 +1430,7 @@ mod tests {
         assert!(!is_allowed_host_header(Some("127.0.0.1.evil.example")));
     }
 
-    /// `httpOverlay.test.ts:340` —— 端口非法与越界回退 9666。
+    /// 端口非法与越界回退 9666。
     #[test]
     fn listen_port_fallback() {
         assert_eq!(http_overlay_listen_port(8080), 8080);
@@ -1450,7 +1442,7 @@ mod tests {
         assert_eq!(http_overlay_listen_port(65_535), 65_535);
     }
 
-    /// `httpOverlay.test.ts:349-384` —— 落盘 / 就绪 / URL 下发口径。
+    /// 落盘 / 就绪 / URL 下发口径。
     #[test]
     fn readiness_predicates() {
         assert!(!http_overlay_token_needs_persist(false, "a", "b"));
@@ -1475,7 +1467,7 @@ mod tests {
         assert_eq!(HTTP_OVERLAY_READY_POLL_MS, 150);
     }
 
-    /// `httpOverlay.test.ts:229` —— 旧形态数据（无 cost / 无 sideboards）兼容渲染。
+    /// 旧形态数据（无 cost / 无 sideboards）兼容渲染。
     #[test]
     fn legacy_shape_renders() {
         let deck = OverlayDeckJson {
@@ -1493,7 +1485,7 @@ mod tests {
         assert!(html.contains(r#"<div id="sb"></div>"#));
     }
 
-    /// `httpOverlay.test.ts:240` —— 卡名 / 备牌名转义。
+    /// 卡名 / 备牌名转义。
     #[test]
     fn html_escaping() {
         assert_eq!(
@@ -1527,7 +1519,7 @@ mod tests {
         assert!(evil.contains("\\u003c"));
     }
 
-    /// `httpOverlay.test.ts:258` —— CSP meta。
+    /// CSP meta。
     #[test]
     fn csp_meta() {
         let html = build_deck_html(None, TOKEN, Lang::ZhCn);
@@ -1606,7 +1598,7 @@ mod tests {
         let forbidden = get(format!("/deck?token={TOKEN}"), "evil.example").await;
         assert!(forbidden.starts_with("HTTP/1.1 403"));
 
-        // 轮换后旧 token 立即失效、新 token 可用（`httpOverlay.test.ts:213`）
+        // 轮换后旧 token 立即失效、新 token 可用
         let next = svc.rotate_token(None).expect("轮换");
         assert_ne!(next, TOKEN);
         let stale = get(format!("/deck.json?token={TOKEN}"), "127.0.0.1").await;
@@ -1733,7 +1725,7 @@ mod tests {
         svc.stop();
     }
 
-    /// IR-D-09：切语言不该重启监听。旧实现里 `start()` 拿新旧 `cfg` 整体比较，`lang` 参与
+    /// 切语言不该重启监听。旧实现里 `start()` 拿新旧 `cfg` 整体比较，`lang` 参与
     /// 比较，改了语言就走「先 `stop()` 再在同一个端口上重新 `bind()`」的分支；`stop()`
     /// 只发关闭信号、不等旧的 `serve` 任务真正退出并释放监听套接字。本测试是单线程
     /// `current_thread` 运行时且循环体里没有任何 `.await`：旧的 `serve` 任务永远得不到
@@ -1766,7 +1758,7 @@ mod tests {
         svc.stop();
     }
 
-    /// IR-D-11：「旧地址已失效」提示位跨停机、跨换端口重启保留。旧实现 `start` 成功后把 `idle`
+    /// 「旧地址已失效」提示位跨停机、跨换端口重启保留。旧实现 `start` 成功后把 `idle`
     /// 清成默认，之后的 `stop` / 换端口 `start` 又从 `idle` 取值——启动前置的提示位一停就丢。
     #[tokio::test]
     async fn token_reset_survives_stop_and_restart() {

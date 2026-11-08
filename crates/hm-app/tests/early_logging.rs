@@ -1,4 +1,4 @@
-//! EN-07：日志与 panic hook 在 `run()` 最前装、不依赖 `AppHandle`。
+//! 日志与 panic hook 在 `run()` 最前装、不依赖 `AppHandle`。
 //!
 //! 单独成一个测试二进制：`init_logging_once` 会设全局 `tracing` subscriber 与 panic hook，
 //! 放进 lib 单测会让其它用例的日志与 panic 也流进来。

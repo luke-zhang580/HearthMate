@@ -1,4 +1,4 @@
-//! 存储层锁序的调试期断言（A2-04 = C1-02）。
+//! 存储层锁序的调试期断言。
 //!
 //! 存储锁与 AppContext 的设置串行闸、广播锁、发布槽统一登记；竞技场、卡库及云服务的锁在数据层内部闭合。
 //! 设置内容与壳层状态是独立叶子，帧装配依次采样。其余小锁（窗口几何缓存、补建闸门、
@@ -23,19 +23,19 @@ use std::sync::{Mutex, MutexGuard, RwLock, RwLockReadGuard, RwLockWriteGuard};
 /// 主要嵌套边见 `stores.rs` 模块头；实际取锁由包装守卫检查。
 #[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Hash)]
 pub enum LockRank {
-    /// 设置类命令的串行闸（`AppContext::settings_serial`，AR-01；IR2-A-08 入秩）：持着它跑设置副作用，
+    /// 设置类命令的串行闸（`AppContext::settings_serial`，IR2-A-08 入秩）：持着它跑设置副作用，
     /// 其中 `StreamerFlush` 同步推帧（→ 广播锁 → 存储 / 引擎 / `Ctx`）
     SettingsSerial,
     /// 设置落盘闸：持它短取设置内容准备作业及记账；文件和凭据 IO 在内容锁外。
     SettingsIo,
-    /// 广播水位 + 串行化锁（`AppContext::broadcast`，AR-14；IR2-A-08 入秩）：帧装配持着它采数据面
+    /// 广播水位 + 串行化锁（`AppContext::broadcast`，IR2-A-08 入秩）：帧装配持着它采数据面
     /// （全部存储锁）、引擎、`Ctx`、FrameHub；**持着任何存储锁 / 引擎 / `Ctx` 都不得取它**
     Broadcaster,
     /// 引擎夹具交换闸（测试借出引擎时串行化）。生产引擎为专用线程单写者，没有这把锁。
     #[cfg(test)]
     Engine,
     DeckLib,
-    /// 品质档案的落盘串行闸（C1-06）：持着它短持 `quality` 取作业、锁外写盘、再短持 `quality` 记账
+    /// 品质档案的落盘串行闸：持着它短持 `quality` 取作业、锁外写盘、再短持 `quality` 记账
     QualityIo,
     Quality,
     Archetypes,
@@ -43,11 +43,11 @@ pub enum LockRank {
     Official,
     /// 取数客户端槽位（只在换 `Arc` 时短持）
     Http,
-    /// 存档问题快照（B4-02）：**叶子**，只存 / 取
+    /// 存档问题快照：**叶子**，只存 / 取
     IssueBoard,
     /// 分片记忆化：**叶子**，持着它不得再取任何锁（构建一律在锁外）
     Memo,
-    /// 状态流的每窗 Channel 订阅表（`AppContext::frame_channels`，w0-channel）：投递时持着广播锁取它
+    /// 状态流的每窗 Channel 订阅表（`AppContext::frame_channels`）：投递时持着广播锁取它
     /// （正序），订阅 / 摘除时不持任何锁；**持着它只做 Channel 投递 / 换表项，不取任何带秩锁**。
     /// 排在 `Ctx` 之前：`Ctx` 锁内碰订阅表在 debug 构建当场报反序
     FrameChannels,
@@ -115,7 +115,7 @@ thread_local! {
     static HELD: std::cell::RefCell<Vec<LockRank>> = const { std::cell::RefCell::new(Vec::new()) };
 }
 
-/// 本线程此刻持着的秩（测试断言「IO 时不持某把锁」用，C1-06）。
+/// 本线程此刻持着的秩（测试断言「IO 时不持某把锁」用）。
 #[cfg(all(test, debug_assertions))]
 pub(crate) fn held_ranks() -> Vec<LockRank> {
     HELD.with(|held| held.borrow().clone())
@@ -342,7 +342,7 @@ mod tests {
         let _gb = b.write();
     }
 
-    /// TD-E-05：毒化之后第一次取锁就清掉标记，数据照用；之后再取是正常的锁，不再每次都记 error。
+    /// 毒化之后第一次取锁就清掉标记，数据照用；之后再取是正常的锁，不再每次都记 error。
     #[test]
     fn poisoned_locks_recover_once_and_clear_the_flag() {
         use std::sync::Arc;
@@ -388,7 +388,7 @@ mod tests {
         let _m = memo.lock();
     }
 
-    /// w0-channel：状态流订阅表排在广播锁与全部存储锁之后、`Ctx` 之前——投递（持广播锁）取它是正序，
+    /// 状态流订阅表排在广播锁与全部存储锁之后、`Ctx` 之前——投递（持广播锁）取它是正序，
     /// `Ctx` 锁内取它是反序。
     #[test]
     fn frame_channels_rank_sits_after_the_stores_and_before_ctx() {

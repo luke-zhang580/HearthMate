@@ -48,7 +48,7 @@ pub fn persistable_matches(drain: &EngineDrain) -> u32 {
     u32::try_from(n).unwrap_or(u32::MAX)
 }
 
-/// 交给持久化线程的一件杂务（IR2-H-09）：返回是否有数据变化（变了由 `after` 广播）。
+/// 交给持久化线程的一件杂务：返回是否有数据变化（变了由 `after` 广播）。
 pub type PersistJob = Box<dyn FnOnce() -> bool + Send>;
 
 /// 已到达的 FIFO 屏障收据；它不证明存储层的普通 IO 错误已恢复。

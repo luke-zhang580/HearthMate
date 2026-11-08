@@ -1,4 +1,4 @@
-//! 进程级 rustls 加密实现（IR2-J-07）。
+//! 进程级 rustls 加密实现。
 //!
 //! 本进程的 rustls 同时开着两套加密实现：`aws-lc-rs`（reqwest 的 `rustls` 特性带进来，也是
 //! reqwest 在「进程没装默认」时自己用的那套）与 `ring`（Twitch 的 tokio-rustls、OBS `wss://` 的
@@ -62,7 +62,7 @@ mod tests {
         install_process_crypto_provider, process_crypto_provider_name, TLS_PROVIDER_AWS_LC_RS,
     };
 
-    /// IR2-J-07：`run()` 的初始化函数执行后进程默认加密实现已就位，且就是 aws-lc-rs（与 reqwest
+    /// `run()` 的初始化函数执行后进程默认加密实现已就位，且就是 aws-lc-rs（与 reqwest
     /// 自带的默认同一套）；重复调用不改变结果。本进程里除本函数外没有任何代码装进程默认
     /// （Twitch 用 `builder_with_provider`，OBS 的懒装已删），所以名字恒为 aws-lc-rs。
     #[test]
@@ -74,7 +74,7 @@ mod tests {
     }
 
     /// A10 白名单：TLS 加密实现单一来源（进程级 aws-lc-rs 在任何 reqwest / wss 客户端建出之前装好、OBS 不再懒装）属安全不变量；`run()` 起真事件循环，单测驱动不了。
-    /// IR2-J-07：`run()` 在建 `tauri::Builder` 之前装进程默认（此后所有 reqwest 客户端与 `wss://`
+    /// `run()` 在建 `tauri::Builder` 之前装进程默认（此后所有 reqwest 客户端与 `wss://`
     /// 都用同一套）；OBS 的 `wss://` 路径不再懒装（生产代码里没有 `install_default`）。
     #[test]
     fn run_installs_provider_before_builder_and_obs_no_longer_installs_lazily() {

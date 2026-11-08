@@ -1,6 +1,6 @@
-//! 批 3 末删 TS 前的单测平移（r13 w3-test-port）：宿主设置 schema 与设置页元数据（`settings::ui_schema`）上，
+//! 批 3 末删 TS 前的单测平移：宿主设置 schema 与设置页元数据（`settings::ui_schema`）上，
 //! `uiMode.test.ts` / `rendererSettingsRows.test.ts` / `settingsR5Dom.test.ts` 里还没被 `settings::ui_schema_tests`、
-//! `onboarding::tests`、`settings::tests` 逐条覆盖的逻辑断言。逐条映射见 `impl/r13/reports/w3-test-port.md`。
+//! `onboarding::tests`、`settings::tests` 逐条覆盖的逻辑断言。
 //!
 //! 表驱动守卫「`SETTING_SCHEMA` 每个键在设置页恰好一行，或登记为隐藏」已在
 //! `settings::ui_schema_tests::every_schema_key_has_exactly_one_row_or_is_registered_hidden`，这里不重复。
@@ -300,7 +300,7 @@ fn settings_rows_keep_their_ts_control_shapes() {
     );
 }
 
-/// rendererSettingsRows「端到端：普通模式把平铺行搬进平铺容器」的后半：内存读取行在普通模式也在（D-19），行上挂的说明键
+/// rendererSettingsRows「端到端：普通模式把平铺行搬进平铺容器」的后半：内存读取行在普通模式也在，行上挂的说明键
 /// 是 `settings.memoryReaderHint`，两份 locale 的正文不再是 C# 侧车时代的「需 .NET 编译 sidecar」，且说清它用于什么。
 #[test]
 fn memory_reader_row_is_in_normal_mode_with_a_current_hint() {
@@ -414,7 +414,7 @@ fn settings_filter_note_keys_exist_and_retired_advanced_key_is_gone() {
 /// 设置页几条冒烟只能记 SKIP。用法：`HM_SMOKE_SCHEMA_OUT=<路径> cargo test -p hm-app --test port_settings_schema
 /// -- --ignored export_settings_ui_schema_for_smoke`。
 ///
-/// 同目录顺带写 [`SMOKE_SKIN_VM_FILE`]（wp17 W-O6）：象牙预设 + 深色基底时宿主下发的 `AppState.skin`（与
+/// 同目录顺带写 [`SMOKE_SKIN_VM_FILE`]：象牙预设 + 深色基底时宿主下发的 `AppState.skin`（与
 /// `skin_vm::SkinShardCache::shard` 同一份引擎）。悬浮层 / 独立面板窗的皮肤只认宿主下发的 VM、不按设置现算，冒烟光改帧里的
 /// `skinPreset` / `skinBase` 量到的仍是夹具那套；hm-browser 按 `HM_SMOKE_SETTINGS_SCHEMA` 同目录找这份。
 #[test]

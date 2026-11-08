@@ -1,4 +1,4 @@
-//! 代理「跟随系统」：Windows 上按 WinHTTP 解析 PAC / WPAD、按请求地址取代理（IR2-D-02）。
+//! 代理「跟随系统」：Windows 上按 WinHTTP 解析 PAC / WPAD、按请求地址取代理。
 //!
 //! 装配点是 [`crate::stores::build_http_client`]：`proxyMode = system` 时经 [`system_mode_proxy`] 取一个
 //! `reqwest::Proxy`，没有就沿用 reqwest 的系统代理匹配器。
@@ -133,7 +133,7 @@ mod tests {
         }
     }
 
-    /// IR2-D-02：逐地址代理回调真的接进 reqwest——PAC 说走哪个代理，https 请求就向它发 CONNECT 隧道。
+    /// 逐地址代理回调真的接进 reqwest——PAC 说走哪个代理，https 请求就向它发 CONNECT 隧道。
     #[test]
     fn pac_choice_reaches_reqwest_as_a_connect_tunnel() {
         use std::io::Read as _;

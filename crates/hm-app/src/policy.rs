@@ -1,7 +1,7 @@
 //! 悬浮层 / 剪贴板 / 窗口恢复的纯策略在 [`hm_domain::policy`]。
 //!
 //! 留在 hm-app 的只有吃 `hm_memory::protocol::HsWindow` 原始快照的几个函数（hm-domain 不依赖 hm-memory）：
-//! [`hs_window_fingerprint`]（TS `hsWindowFingerprint`）、[`hs_window_to_vm`]（TS `hsWindowToVM`）及其两个
+//! [`hs_window_fingerprint`]、[`hs_window_to_vm`] 及其两个
 //! 私有换算，以及 [`overlay_placement`]——它把原始快照的客户区转成 [`PhysicalClient`] 后交给
 //! [`overlay_placement_for_client`]。与 `ipc::validate` 对拍的契约用例也留在这里（要用 hm-app 的校验器）。
 
@@ -11,7 +11,7 @@ use hm_memory::protocol::{HsWindow, WindowMode};
 
 /* ───────────────────────────── 跟窗（原始快照） ───────────────────────────── */
 
-/// 内容指纹（TS `hsWindowFingerprint`）。
+/// 内容指纹。
 ///
 /// 跟窗帧带自增 `ts`，直接比对对象会让 `updatedAt` 每帧变化 → `state` 指纹每帧变 → 广播风暴。
 /// 只把真正影响显隐与几何的字段入纹。
@@ -60,7 +60,7 @@ fn window_mode_vm(m: WindowMode) -> HsWindowMode {
     }
 }
 
-/// 跟窗快照（物理像素）→ `AppState.hs.hsWindow`（DIP）（TS `hsWindowToVM`）。
+/// 跟窗快照（物理像素）→ `AppState.hs.hsWindow`（DIP）。
 ///
 /// `to_dip` 由调用方注入（Windows 上是 `scale_factor` 换算，非 Windows 与测试用恒等），
 /// 本函数因此不依赖窗口系统，可直接单测。
@@ -103,7 +103,7 @@ pub fn hs_window_to_vm(
     Some(vm)
 }
 
-/// 跟窗目标（IR-D-23）：从同一帧的原始快照取炉石客户区（`present=false` 或无客户区为 `None`），
+/// 跟窗目标：从同一帧的原始快照取炉石客户区（`present=false` 或无客户区为 `None`），
 /// 交给 [`overlay_placement_for_client`] 判定——能跟窗时下发客户区的**物理**像素，否则回落工作区（逻辑像素）。
 #[must_use]
 pub fn overlay_placement(
@@ -234,7 +234,7 @@ mod tests {
         assert_eq!(scaled.client.width, 800.0);
     }
 
-    /// IR-D-23：跟窗目标按炉石窗口的 DPI 从物理换成逻辑，tao 却按悬浮层**当前所在屏**的缩放换回
+    /// 跟窗目标按炉石窗口的 DPI 从物理换成逻辑，tao 却按悬浮层**当前所在屏**的缩放换回
     /// 物理。笔记本 150% 屏 + 外接 100% 屏、炉石开在外接屏（客户区物理 (2880,0,1920,1080)、DPI 96）、
     /// 悬浮层此刻还在 150% 屏上：旧口径首次贴窗落到 (4320,0,2880,1620)，之后几何缓存按同一换算判
     /// 「已相等」不再下发。修后直接下发炉石客户区的物理像素，与悬浮层在哪块屏无关。

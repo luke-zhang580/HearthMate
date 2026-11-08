@@ -14,7 +14,7 @@ use std::path::{Path, PathBuf};
 pub const PRODUCT_NAME: &str = "HearthMate";
 
 /// 进程级 userData 覆盖（TS `app.setPath('userData', …)`）：只有 `--smoke` 用，把本次运行
-/// 整个隔离到临时目录（CR-55），免得 CI 装包自检写进真实 userData。
+/// 整个隔离到临时目录，免得 CI 装包自检写进真实 userData。
 static USER_DATA_OVERRIDE: std::sync::OnceLock<PathBuf> = std::sync::OnceLock::new();
 
 /// 设进程级 userData 覆盖。必须在第一次读 [`user_data_dir`] 之前调（日志初始化之前）；
@@ -87,7 +87,7 @@ pub fn logs_dir() -> Option<PathBuf> {
 
 /// 皮肤目录：`<userData>/skins`（当前底图在 `current/`，预设各占一个子目录）。
 ///
-/// 这是渲染层经 `asset:` 协议读自定义底图的**唯一**放行根（EN-02）：`tauri.conf.json` 里不写
+/// 这是渲染层经 `asset:` 协议读自定义底图的**唯一**放行根：`tauri.conf.json` 里不写
 /// 静态 scope——Tauri v2 的 `$APPDATA` 解析成 `%APPDATA%\<identifier>`（`com.hearthmate.app`），
 /// 与 [`user_data_dir`] 的 `%APPDATA%\HearthMate` 不是一处，静态写法会把底图全部拒掉。
 #[must_use]
@@ -95,7 +95,7 @@ pub fn skins_dir(user_data: &Path) -> PathBuf {
     user_data.join("skins")
 }
 
-/// boot 时交给 `asset_protocol_scope().allow_directory(_, true)` 的目录（EN-02）。
+/// boot 时交给 `asset_protocol_scope().allow_directory(_, true)` 的目录。
 ///
 /// Tauri 判定时会先把请求路径 canonicalize 再匹配，而 userData 可能经过符号链接 / 8.3 短名，
 /// 所以原样路径与 canonicalize 后的路径（目录已存在时）都放行；两者相同则只留一条。
@@ -111,7 +111,7 @@ pub fn asset_scope_dirs(user_data: &Path) -> Vec<PathBuf> {
     dirs
 }
 
-/// 启动最早期（还没有 `AppHandle`）用的日志目录（EN-07）。取不到平台基目录时与
+/// 启动最早期（还没有 `AppHandle`）用的日志目录。取不到平台基目录时与
 /// `app::resolve_paths` 同口径退到临时目录，保证 `run()` 与 `boot()` 写的是同一处。
 #[must_use]
 pub fn early_logs_dir() -> PathBuf {
@@ -134,7 +134,7 @@ mod tests {
         }
     }
 
-    /// CR-55：冒烟的临时 userData 覆盖平台基目录；没有覆盖时照旧。
+    /// 冒烟的临时 userData 覆盖平台基目录；没有覆盖时照旧。
     #[test]
     fn override_wins_over_platform_dir() {
         let e = env(r"C:\Users\me\AppData\Roaming", "/home/me/.cfg", "/home/me");
@@ -177,7 +177,7 @@ mod tests {
         assert!(dir.starts_with("/home/me"));
     }
 
-    /// EN-02：asset 协议放行的是 `user_data_dir()/skins`，不是 Tauri 的 `$APPDATA`（= identifier 目录）。
+    /// asset 协议放行的是 `user_data_dir()/skins`，不是 Tauri 的 `$APPDATA`（= identifier 目录）。
     #[test]
     fn asset_scope_covers_user_data_skins() {
         let env = if cfg!(windows) {
@@ -218,7 +218,7 @@ mod tests {
         assert_eq!(asset_scope_dirs(&clean), vec![skins_dir(&clean)]);
     }
 
-    /// EN-02：`tauri.conf.json` 不得再写静态 assetProtocol scope（`$APPDATA` 解析错位）。
+    /// `tauri.conf.json` 不得再写静态 assetProtocol scope（`$APPDATA` 解析错位）。
     #[test]
     fn tauri_conf_has_no_static_asset_scope() {
         let conf: serde_json::Value =

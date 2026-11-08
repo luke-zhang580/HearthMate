@@ -8,7 +8,7 @@
 use hm_domain::labels::{MAIN_LABEL, OVERLAY_LABEL};
 use tauri::{AppHandle, Manager as _, WebviewWindow};
 
-/// 主窗（TS `mainWin`）。
+/// 主窗。
 #[must_use]
 pub fn main_window<R: tauri::Runtime>(app: &AppHandle<R>) -> Option<WebviewWindow<R>> {
     app.get_webview_window(MAIN_LABEL)

@@ -1,4 +1,4 @@
-//! 「跟随系统」代理的逐地址解析器：结果缓存 + 专用解析线程 + 自动来源退避（IR2-D-02）。
+//! 「跟随系统」代理的逐地址解析器：结果缓存 + 专用解析线程 + 自动来源退避。
 //!
 //! 与平台无关（自动来源的解析后端是 trait）：生产后端是 WinHTTP（子模块 `winhttp`，`cfg(windows)`），
 //! 单测用脚本化替身，所以本模块在 Linux 上也编、也测（`cfg(any(windows, test))`）。
@@ -14,7 +14,7 @@
 //! - 未命中时把解析交给专用线程（`hm-proxy-resolve`，串行调后端），回调等它落结果；等不到就这一次
 //!   按回落口径（固定代理 / 直连）走，并记一条立即过期的临时条目——之后的请求直接用它、不再等，
 //!   解析线程完成后覆盖；
-//! - **等待预算是一轮共用的，不按主机各算**（NEW-integ-01）：第一个要等的回调定下截止时刻
+//! - **等待预算是一轮共用的，不按主机各算**：第一个要等的回调定下截止时刻
 //!   （此刻 + [`WAIT_BUDGET`]），之后未命中的新主机都只等到同一时刻为止，过了就一进来直接回落；
 //!   解析线程把队列清空（追上了）才重置。回调串行跑在同一条线程上，所以一轮里 N 个新主机合计最多卡
 //!   一个预算，而不是 N 个——首次 WPAD 探测慢（DHCP / DNS 超时）时，启动期的卡库 / 卡图 / 云统计 / 更新检查
@@ -42,7 +42,7 @@ use hm_data::net::system_proxy::{
 pub(crate) const CACHE_TTL_MS: i64 = 5 * 60_000;
 /// 回落结果（自动来源失败 / 退避中）最多缓存多久；实际取它与最近一次重试时刻的较早者。
 pub(crate) const FALLBACK_TTL_MS: i64 = 60_000;
-/// 一轮未命中（解析线程追上之前）回调合计最多等解析线程多久——一轮共用，不按主机各算（NEW-integ-01）。
+/// 一轮未命中（解析线程追上之前）回调合计最多等解析线程多久——一轮共用，不按主机各算。
 pub(crate) const WAIT_BUDGET: Duration = Duration::from_secs(3);
 /// 缓存条数上限（超出先剔过期的，仍超就清空）。
 const CACHE_MAX: usize = 512;
@@ -85,7 +85,7 @@ struct State {
     pac: AutoProxyBackoff,
     /// 最近一次报告过的（路由, 选择）：变了才写日志与诊断摘要。
     reported: Option<(SystemProxyRoute, ProxyChoice)>,
-    /// 本轮未命中等待的共同截止时刻（NEW-integ-01）：第一个要等的回调定下（此刻 + 预算），之后未命中的
+    /// 本轮未命中等待的共同截止时刻：第一个要等的回调定下（此刻 + 预算），之后未命中的
     /// 新键都只等到这一刻；过了就不再等、直接回落。解析线程把 `pending` 清空时重置为 `None`。
     wait_deadline: Option<Instant>,
 }
@@ -238,7 +238,7 @@ impl SystemProxyResolver {
             return choice;
         }
         if !enqueue(&mut st, jobs, key.clone(), target) {
-            // 解析线程已经不在（发送失败）：没人会落结果，等也白等（NEW-integ-shell-perf-02）
+            // 解析线程已经不在（发送失败）：没人会落结果，等也白等
             let choice = fall_back_for_now(&mut st, &self.plan, key, target, now);
             tracing::warn!(
                 "[net] 跟随系统代理：解析线程已退出，{} 这次按 {} 出网",
@@ -335,7 +335,7 @@ fn fall_back_for_now(
     choice
 }
 
-/// 值不值得让回调等解析线程（NEW-integ-01）：计划里有**还没失败过**的自动来源（首次 WPAD 探测 / PAC 下载，
+/// 值不值得让回调等解析线程：计划里有**还没失败过**的自动来源（首次 WPAD 探测 / PAC 下载，
 /// 或上次成功、已知可用）才等。自动来源都失败过、这次只是退避到期重试时不等——重试多半还是失败（WPAD
 /// 探测不到要等 DHCP / DNS 超时），回落又正是这段时间一直在用的口径。
 fn worth_waiting(plan: &SystemProxyPlan, st: &State) -> bool {
@@ -565,7 +565,7 @@ fn resolve_job<B: AutoProxyBackend>(
     );
     st.pending.remove(&job.key);
     if st.pending.is_empty() {
-        // 追上了：下一轮未命中重新有一个等待预算（NEW-integ-01）
+        // 追上了：下一轮未命中重新有一个等待预算
         st.wait_deadline = None;
     }
     note_decision(&mut st, plan, route, &choice, &job.target, true);
@@ -930,7 +930,7 @@ mod tests {
         ));
     }
 
-    /// NEW-integ-01：首次 WPAD 探测卡住时，一轮里 N 个新主机未命中合计只等一个预算，不按主机各等一次。
+    /// 首次 WPAD 探测卡住时，一轮里 N 个新主机未命中合计只等一个预算，不按主机各等一次。
     ///
     /// 按生产的真实形态串行调用：reqwest 阻塞客户端的代理回调全跑在它唯一的运行时线程上，启动期卡库 / 卡图 /
     /// 云统计 / 官网 / 更新检查这些主机是一个接一个进回调的。改前每个新主机各等满预算，8 个主机叠成 8 个预算。
@@ -1001,7 +1001,7 @@ mod tests {
         );
     }
 
-    /// NEW-integ-01：自动来源都失败过、这次只是退避到期重试时，新主机不等重试结果（重试交后台）。
+    /// 自动来源都失败过、这次只是退避到期重试时，新主机不等重试结果（重试交后台）。
     #[test]
     fn retries_of_failed_sources_do_not_hold_the_request() {
         let (release_tx, release_rx) = mpsc::channel::<()>();
@@ -1052,7 +1052,7 @@ mod tests {
         assert!(wait_until(|| lock(&r.shared).pending.is_empty()));
     }
 
-    /// NEW-integ-shell-perf-02：解析线程已经不在（发送失败）时，新主机不再白等预算。
+    /// 解析线程已经不在（发送失败）时，新主机不再白等预算。
     #[test]
     fn a_gone_worker_is_not_waited_for() {
         let (tx, rx) = mpsc::channel::<Job>();

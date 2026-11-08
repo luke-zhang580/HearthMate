@@ -262,7 +262,7 @@ fn real_arena_game_replays_into_app_state() {
     let last = matches.last().expect("有记录");
     assert_eq!(last.0.result, "WON");
 
-    // ── WP-4B（F1-02）：调度记录。真实日志的形态是开局发牌在 BEGIN_MULLIGAN 之前、调度期
+    // ── 调度记录。真实日志的形态是开局发牌在 BEGIN_MULLIGAN 之前、调度期
     //    先换入后洗回；真值逐张对照 input.log 的 SHOW_ENTITY / ZONE 变化 ──
     let m = last.0.mulligan.as_ref().expect("竞技场局该带调度记录");
     let ids = |list: &[hm_core::types::MatchMulliganCard]| -> Vec<String> {
@@ -337,7 +337,7 @@ fn rules_backed_counters_and_pools_fill_in() {
 /// 合成 Duo 局 `battlegrounds-d309b204a999`），把夹具的 `input.log` 当 `Power.log` 喂。
 /// 期望值取自同目录 `vm.json`。
 ///
-/// IR2-B-05：金标超 1 MiB 的文件改存 `.gz`，这份 10 MB 的日志现在是 `input.log.gz`——先解压到
+/// 金标超 1 MiB 的文件改存 `.gz`，这份 10 MB 的日志现在是 `input.log.gz`——先解压到
 /// 临时会话目录（夹具目录里没有 Decks / Arena 兄弟日志，单独一份 Power.log 与原先等价）。
 #[test]
 fn battlegrounds_fixture_replays_into_bg_vm() {
@@ -465,7 +465,7 @@ fn replayed_game_lands_in_the_stores() {
     );
     let reloaded = again.matches().export_snapshot(false).into_records().0;
     assert_eq!(reloaded.len(), before, "重开后战绩条数不变");
-    // WP-4B（F1-02）：调度记录经 WAL 重放读回（清洗漏掉这个键，重启后起手就没了）
+    // 调度记录经 WAL 重放读回（清洗漏掉这个键，重启后起手就没了）
     let replayed = reloaded
         .last()
         .and_then(|m| m.mulligan.as_ref())
@@ -515,7 +515,7 @@ fn replay_reports_missing_power_log() {
     assert!(err.to_string().contains("Power.log"), "{err}");
 }
 
-/// UI-MULL-1：真机缺陷 #9 那局的 LoadingScreen 时序（`CREATE_GAME` 20:25:01.742 → 进入 GAMEPLAY +2.350 s →
+/// 真机缺陷 #9 那局的 LoadingScreen 时序（`CREATE_GAME` 20:25:01.742 → 进入 GAMEPLAY +2.350 s →
 /// `OnFadeInComplete()` +8.390 s）平移到本夹具的 `CREATE_GAME`（21:37:31.548），BEGIN_MULLIGAN 紧随开局。
 /// 按实时口径逐批喂：淡入之前的每一帧都不贴留牌舞台（哪怕没有门就会贴），淡入之后调度期贴，调度结束收起。
 const DEFECT9_LOADING_SCREEN: &str = "\
@@ -639,7 +639,7 @@ fn shift_log_text(text: &str, delta_s: i64) -> String {
     out
 }
 
-/// A1-06 ③ / B1-14：生产注入点（`Engine::with_local_tz` → Tracker / 竞技场解析器 /
+/// 生产注入点（`Engine::with_local_tz` → Tracker / 竞技场解析器 /
 /// `replay_log_file` 的 tail 归并）在 `LocalTz::Fixed(480)` 下端到端跑一遍。
 ///
 /// 对局平移到本地 19:52 → 19:56，LoadingScreen 19:50 进场、21:00 离场，四个文件的 mtime

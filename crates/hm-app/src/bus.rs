@@ -71,7 +71,7 @@ pub fn register_flush_hooks<R: tauri::Runtime>(app: &AppHandle<R>, hooks: FlushH
 /// 建帧的产物：广播锁仍持着（投递完再放），外加这一帧与字典。
 #[derive(Debug)]
 pub struct SerialFrame<'a> {
-    /// 广播锁（带秩，IR2-A-08）
+    /// 广播锁（带秩）
     pub broadcaster:
         crate::lock_order::Ranked<std::sync::MutexGuard<'a, crate::state::Broadcaster>>,
     pub frame: crate::state::StateFrame,
@@ -86,7 +86,7 @@ pub struct SerialFrame<'a> {
 
 /* ─────────────────────────────── 投递 ─────────────────────────────── */
 
-/// 定向投递（AR-04）：只发给 `label` 这一扇 webview 窗口。
+/// 定向投递：只发给 `label` 这一扇 webview 窗口。
 ///
 /// **不要用 `WebviewWindow::emit`**：Tauri v2 里它是全局广播（tauri 2.11.5
 /// `webview/webview_window.rs` 的 `Emitter` 实现走 `manager.emit`，所有监听器都收），
@@ -116,14 +116,14 @@ pub fn dispatch<R: tauri::Runtime>(app: &AppHandle<R>, emits: &[Emit]) -> usize 
 
 /// 把算好的消息按顺序发出去，返回实际投递的条数（每条消息经任一路投出即算一条）。
 ///
-/// 两路（WASM 批 0 ②，w0-channel；见 [`crate::state`] 模块头「每窗 Channel」）：
+/// 两路（见 [`crate::state`] 模块头「每窗 Channel」）：
 ///
 /// 1. **每窗 Channel**：订阅了的窗口（`ctx` 的 [`crate::state::FrameChannels`]）经自己的 Channel 收原始字节，
 ///    全局消息与发给它的定向补发都走这一路；窗口已不在 / 写失败的订阅就地摘掉，丢弃放在订阅表锁外；
 /// 2. **事件**（回落）：全局消息照旧 `emit_str` 一次——tauri 只在**有该事件 JS 监听**的 webview 里 eval，
 ///    订阅了 Channel 的窗口不挂监听、不再解析；定向补发只对没订阅的窗口走 `emit_str_to`。
 ///
-/// 载荷是 [`crate::state::Broadcaster`] 已经序列化好的 JSON，不再逐窗口 `to_string`（AR-06）。
+/// 载荷是 [`crate::state::Broadcaster`] 已经序列化好的 JSON，不再逐窗口 `to_string`。
 /// 调用方持着广播锁（投递顺序 = seq 顺序）；订阅表锁排在广播锁之后（正序）。
 pub fn dispatch_via<R: tauri::Runtime>(
     app: &AppHandle<R>,
@@ -163,7 +163,7 @@ pub fn dispatch_via<R: tauri::Runtime>(
     sent
 }
 
-/// 摘掉 `label` 这扇窗的状态流 Channel（w0-channel）：窗口销毁、页面开始（重新）加载时调，宿主不再往
+/// 摘掉 `label` 这扇窗的状态流 Channel：窗口销毁、页面开始（重新）加载时调，宿主不再往
 /// 已死 / 已换页的 Channel 写；新页面重新订阅即换上新的。
 ///
 /// 在事件循环主线程上被调（窗口事件 / `on_page_load`）：不持任何带秩锁，只短持订阅表。被摘的 Channel
@@ -192,7 +192,7 @@ pub(crate) fn forget_window_frame_channel<R: tauri::Runtime>(app: &AppHandle<R>,
     }
 }
 
-/// 立刻推一帧（TS `flushState`）。主播模式开关等隐私边界走这条，不排去抖。
+/// 立刻推一帧。主播模式开关等隐私边界走这条，不排去抖。
 ///
 /// 投完之后的主窗标题栏主题、云刷新调度、回合闪烁是 app 注册的 [`FlushHooks::after_flush`]，顺序同搬迁前；
 /// 没注册时只投递。
@@ -208,8 +208,8 @@ pub fn flush_now<R: tauri::Runtime>(app: &AppHandle<R>) {
 
 /// 建一帧并全局投递（[`flush_now`] 的前半段）。
 ///
-/// 序列化在锁外；投递仍在广播锁内，保证与 seq 同序。全局投递，与窗口数无关（D-4）。
-/// C1-09：对 `R: Runtime` 泛型——MockRuntime 下能从「引擎写入」一路测到「窗口收到热帧」。
+/// 序列化在锁外；投递仍在广播锁内，保证与 seq 同序。全局投递，与窗口数无关。
+/// 对 `R: Runtime` 泛型——MockRuntime 下能从「引擎写入」一路测到「窗口收到热帧」。
 ///
 /// 建帧走 app 注册的建帧函数（[`register_serial_frame`]，B1：总线不引用 app）；没注册时记 error、不投递。
 pub fn deliver_frame<R: tauri::Runtime>(app: &AppHandle<R>, ctx: &AppContext) {
@@ -224,7 +224,7 @@ pub fn deliver_frame<R: tauri::Runtime>(app: &AppHandle<R>, ctx: &AppContext) {
 
 /* ─────────────────────────────── 去抖 ─────────────────────────────── */
 
-/// 80 ms 去抖广播（TS `broadcast`）。
+/// 80 ms 去抖广播。
 ///
 /// 时序（`tests::broadcast_burst_coalesces_into_one_flush_after_debounce` 锁住）：占槽失败即合并；到点**先放槽**
 /// 再建帧，flush 期间的新变化能占到下一拍；到点后的同步活依次是 [`flush_now`]（含 `after_flush`）、`after_broadcast`。

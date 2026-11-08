@@ -30,29 +30,29 @@ use super::{IntegrationError, IntegrationHost};
 
 /* ══════════════════════════════ 常量（twitchBot.ts 逐条对应） ══════════════════════════════ */
 
-/// IRC over TLS 的主机（`twitchBot.ts:72 HOST`）。
+/// IRC over TLS 的主机。
 pub const TWITCH_HOST: &str = "irc.chat.twitch.tv";
-/// IRC over TLS 的端口（`twitchBot.ts:73 PORT`）。
+/// IRC over TLS 的端口。
 pub const TWITCH_PORT: u16 = 6697;
-/// 每条命令的冷却（`twitchBot.ts:58 COOLDOWN_MS`）。
+/// 每条命令的冷却。
 pub const TWITCH_COOLDOWN_MS: i64 = 10_000;
-/// 重连退避下限（`twitchBot.ts:60`）。
+/// 重连退避下限。
 pub const TWITCH_RECONNECT_MIN_MS: u64 = 10_000;
-/// 重连退避上限（`twitchBot.ts:61`）。
+/// 重连退避上限。
 pub const TWITCH_RECONNECT_MAX_MS: u64 = 5 * 60_000;
-/// 客户端主动 PING 周期（`twitchBot.ts:63`）：服务端约 5 min 一次，本端 3 min 保活。
+/// 客户端主动 PING 周期：服务端约 5 min 一次，本端 3 min 保活。
 pub const TWITCH_PING_INTERVAL_MS: u64 = 3 * 60_000;
-/// 空闲超时（`twitchBot.ts:65`）：超过此时长没有收到任何字节即视为静默断链。
+/// 空闲超时：超过此时长没有收到任何字节即视为静默断链。
 pub const TWITCH_IDLE_TIMEOUT_MS: u64 = 6 * 60_000;
-/// TLS 建连超时（`twitchBot.ts:67`）。
+/// TLS 建连超时。
 pub const TWITCH_TLS_TIMEOUT_MS: u64 = 10_000;
-/// IRC 登录超时（`twitchBot.ts:69`）：等 001 + 目标频道 JOIN。
+/// IRC 登录超时：等 001 + 目标频道 JOIN。
 pub const TWITCH_LOGIN_TIMEOUT_MS: u64 = 15_000;
-/// 无换行的异常 IRC 流量上限，防止行缓冲无限膨胀（`twitchBot.ts:71 MAX_IRC_BUF`）。
+/// 无换行的异常 IRC 流量上限，防止行缓冲无限膨胀。
 pub const MAX_IRC_BUF: usize = 64 * 1024;
-/// 单条出站 PRIVMSG 上限（`twitchBot.ts:117`）：Twitch 上限 500 字符，预留协议开销余量。
+/// 单条出站 PRIVMSG 上限：Twitch 上限 500 字符，预留协议开销余量。
 pub const MAX_PRIVMSG_LEN: usize = 400;
-/// 登录失败原文截断长度（`twitchBot.ts:488`）。
+/// 登录失败原文截断长度。
 pub const AUTH_FAIL_MESSAGE_MAX: usize = 200;
 
 /* ═══════════════════════════════════ 行解析 ═══════════════════════════════════ */
@@ -66,7 +66,7 @@ pub enum BotCommand {
     Wr,
 }
 
-/// 单行 Twitch IRC 的解析结果（`twitchBot.ts:3 IrcParseResult`）。
+/// 单行 Twitch IRC 的解析结果。
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum IrcLine {
     /// `PING <token>` → 回 `PONG <token>`
@@ -103,7 +103,7 @@ fn strip_prefix_ci<'a>(s: &'a str, prefix: &str) -> Option<&'a str> {
     .then(|| &s[prefix.len()..])
 }
 
-/// `twitchBot.ts:24` 的登录失败判定：服务端 NOTICE 原文里出现这几种措辞之一。
+/// `twitchBot.ts` 的登录失败判定：服务端 NOTICE 原文里出现这几种措辞之一。
 fn notice_is_auth_failure(message: &str) -> bool {
     let m = message.to_ascii_lowercase();
     m.contains("login authentication failed")
@@ -112,7 +112,7 @@ fn notice_is_auth_failure(message: &str) -> bool {
         || m.contains("invalid nick")
 }
 
-/// 解析单行 Twitch IRC（`twitchBot.ts:12 parseIrcLine`）。
+/// 解析单行 Twitch IRC。
 ///
 /// 覆盖 PING / 001 / JOIN / 登录失败 NOTICE / PRIVMSG 命令（`!deck` | `!卡组` | `!wr`）。
 /// TS 用正则，这里手写扫描——分支一一对应，行为由单测对齐。
@@ -210,8 +210,7 @@ pub fn parse_irc_line(line: &str) -> IrcLine {
     }
 }
 
-/// 把 chunk 拼进行缓冲并切出完整行；超长无换行时丢弃残余
-/// （`twitchBot.ts:76 takeIrcLines`）。
+/// 把 chunk 拼进行缓冲并切出完整行；超长无换行时丢弃残余。
 ///
 /// 与 TS 的差异：TS 在 `string` 上按 UTF-16 码元计长，这里按**字节**计长。
 /// 两者只影响 64 KiB 异常流量的门限判定，对正常 IRC 行没有可观察差别；
@@ -259,15 +258,13 @@ fn is_js_control_or_space(c: char) -> bool {
         )
 }
 
-/// 剥离所有 ASCII 控制字符与空白（含 CR/LF，防 IRC 指令注入）
-/// （`twitchBot.ts:92 stripControlAndSpace`）。
+/// 剥离所有 ASCII 控制字符与空白（含 CR/LF，防 IRC 指令注入）。
 #[must_use]
 pub fn strip_control_and_space(s: &str) -> String {
     s.chars().filter(|&c| !is_js_control_or_space(c)).collect()
 }
 
-/// 频道 / 昵称白名单：仅小写字母、数字、下划线，长度 1–25
-/// （`twitchBot.ts:89 IRC_NAME_RE`）。
+/// 频道 / 昵称白名单：仅小写字母、数字、下划线，长度 1–25。
 #[must_use]
 pub fn irc_name_is_valid(s: &str) -> bool {
     let n = s.chars().count();
@@ -277,7 +274,7 @@ pub fn irc_name_is_valid(s: &str) -> bool {
 }
 
 /// 规范化频道 / 昵称：剥控制字符与空白、去前导 `#`、转小写；
-/// 不满足白名单时返回 `None`（**拒绝而非修补**）（`twitchBot.ts:100 normalizeIrcName`）。
+/// 不满足白名单时返回 `None`（**拒绝而非修补**）。
 #[must_use]
 pub fn normalize_irc_name(raw: &str) -> Option<String> {
     let s = strip_control_and_space(raw);
@@ -286,7 +283,7 @@ pub fn normalize_irc_name(raw: &str) -> Option<String> {
 }
 
 /// 规范化 oauth token：剥控制字符与空白，仅接受可选 `oauth:` 前缀 + 字母数字体；
-/// 返回统一的 `oauth:<token>` 形式（`twitchBot.ts:109 normalizeOauthToken`）。
+/// 返回统一的 `oauth:<token>` 形式。
 #[must_use]
 pub fn normalize_oauth_token(raw: &str) -> Option<String> {
     let s = strip_control_and_space(raw);
@@ -298,8 +295,7 @@ pub fn normalize_oauth_token(raw: &str) -> Option<String> {
         .then(|| format!("oauth:{body}"))
 }
 
-/// 出站消息净化：CR/LF 及其他控制字符折叠为空格，并截断到 `max_len`
-/// （`twitchBot.ts:120 sanitizeOutboundMessage`）。
+/// 出站消息净化：CR/LF 及其他控制字符折叠为空格，并截断到 `max_len`。
 ///
 /// 截断按**字符**而非字节（TS 是 UTF-16 码元；BMP 内两者一致，中文卡名不受影响）。
 #[must_use]
@@ -322,7 +318,7 @@ pub fn sanitize_outbound_message(text: &str, max_len: usize) -> String {
     trimmed.chars().take(max_len).collect()
 }
 
-/// 机器人回复文案的占位替换：`{w}` / `{l}` 等（`twitchBot.ts:168 twitchReplyFormat`）。
+/// 机器人回复文案的占位替换：`{w}` / `{l}` 等。
 ///
 /// 只替换 `\w+`（`[A-Za-z0-9_]`）形状的键；`vars` 里没有的键**原样保留**（与 TS 一致）。
 #[must_use]
@@ -363,7 +359,7 @@ pub fn twitch_reply_format(text: &str, vars: &[(&str, String)]) -> String {
     out
 }
 
-/// 重连退避的状态（IR-D-10，`twitchBot.ts:154 twitchNextReconnectDelay`）：从未入房的连续失败从
+/// 重连退避的状态：从未入房的连续失败从
 /// [`TWITCH_RECONNECT_MIN_MS`] 起翻倍、封顶 [`TWITCH_RECONNECT_MAX_MS`]，每次等待另加 ±15% 抖动；
 /// **某次 session 曾入房成功，下一次重连就回到下限**。
 ///
@@ -394,7 +390,7 @@ impl TwitchBackoff {
     }
 }
 
-/// 每命令冷却判定（`twitchBot.ts:502`）：距上次回复 `< COOLDOWN_MS` 就不回。
+/// 每命令冷却判定：距上次回复 `< COOLDOWN_MS` 就不回。
 ///
 /// `elapsed` 是距上次回复的时长；从未回复过为 `None`（放行）。
 #[must_use]
@@ -402,7 +398,7 @@ pub fn cooldown_allows(elapsed: Option<Duration>, cooldown: Duration) -> bool {
     elapsed.is_none_or(|e| e >= cooldown)
 }
 
-/// `!deck` 只分享卡组名和卡组码（`twitchBot.ts:128 twitchDeckShare`）。
+/// `!deck` 只分享卡组名和卡组码。
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct TwitchDeckShare {
     /// 卡组名
@@ -420,7 +416,7 @@ pub fn twitch_deck_share(deck: Option<&DeckVM>) -> Option<TwitchDeckShare> {
     })
 }
 
-/// `!deck` 的回复正文（`twitchBot.ts:507-515`）。
+/// `!deck` 的回复正文。
 #[must_use]
 pub fn deck_reply(deck: Option<&TwitchDeckShare>, no_deck_text: &str) -> String {
     match deck {
@@ -439,7 +435,7 @@ pub fn deck_reply(deck: Option<&TwitchDeckShare>, no_deck_text: &str) -> String 
 /// `!wr` 里「今日胜负」与战棋段之间的分隔：与 `!deck` 的「卡组名 | 卡组码」同一个，不分语言。
 const WR_SEGMENT_SEP: &str = " | ";
 
-/// `!wr` 的回复正文（IR-H2-04，用户拍板 2026-09-24）。
+/// `!wr` 的回复正文（用户拍板 2026-09-24）。
 ///
 /// 胜负只数非战棋（战棋「前四记 WON」不算胜，[`hm_data::matches::record::today_record_from`]）；
 /// 战棋按名次单独说：
@@ -518,7 +514,7 @@ pub fn wr_reply(host: &dyn IntegrationHost) -> String {
 
 /* ═════════════════════════════════ 配置与状态 ═════════════════════════════════ */
 
-/// `twitchBot.ts:135 twitchBotSyncArgs` 的产物。
+/// `twitchBot.ts` `twitchBotSyncArgs` 的产物。
 #[derive(Debug, Clone, Default, PartialEq, Eq)]
 pub struct TwitchConfig {
     /// 机器人开关
@@ -552,7 +548,7 @@ struct NormalizedConfig {
     nick: String,
 }
 
-/// `twitchBot.ts:232 sync` 的校验段：任一项不合法即整体拒绝。
+/// `twitchBot.ts` `sync` 的校验段：任一项不合法即整体拒绝。
 ///
 /// `nick` 显式给了但非法 → 视为配置错误整体停机，而不是悄悄换身份。
 fn normalize_config(cfg: &TwitchConfig) -> Option<NormalizedConfig> {
@@ -610,13 +606,13 @@ pub struct TwitchIntegration {
 }
 
 impl TwitchIntegration {
-    /// 按设置启用 / 停用（TS `sync()`）。
+    /// 按设置启用 / 停用。
     ///
     /// # Errors
     ///
     /// 频道 / 昵称 / 令牌没过白名单时返回 [`IntegrationError::TwitchBadConfig`] 并保持停机。
     ///
-    /// 任意线程都可调用：任务经 [`super::runtime_handle`] 投递（A2-01）。
+    /// 任意线程都可调用：任务经 [`super::runtime_handle`] 投递。
     pub fn start(
         &mut self,
         cfg: &TwitchConfig,
@@ -644,7 +640,7 @@ impl TwitchIntegration {
 
         let (cmd_tx, cmd_rx) = mpsc::unbounded_channel();
         let (status_tx, status_rx) = watch::channel(TwitchStatus::default());
-        // 状态变化转进帧（C1-01）
+        // 状态变化转进帧
         super::spawn_status_forwarder(status_rx.clone(), host);
         let task = super::runtime_handle().spawn(twitch_task(
             norm.clone(),
@@ -702,7 +698,7 @@ struct IrcWriter<W> {
 }
 
 impl<W: tokio::io::AsyncWrite + Unpin> IrcWriter<W> {
-    /// 任何出站行不得携带内嵌 CR/LF（`twitchBot.ts:537`）。
+    /// 任何出站行不得携带内嵌 CR/LF。
     async fn send_raw(&mut self, line: &str) -> std::io::Result<()> {
         let cleaned: String = line.chars().filter(|&c| c != '\r' && c != '\n').collect();
         self.inner
@@ -710,7 +706,7 @@ impl<W: tokio::io::AsyncWrite + Unpin> IrcWriter<W> {
             .await
     }
 
-    /// 出站 PRIVMSG：先净化再发（`twitchBot.ts:527 privmsg`）。
+    /// 出站 PRIVMSG：先净化再发。
     async fn privmsg(&mut self, channel: &str, text: &str) -> std::io::Result<()> {
         let msg = sanitize_outbound_message(text, MAX_PRIVMSG_LEN);
         if msg.is_empty() {
@@ -736,7 +732,7 @@ async fn twitch_task(
     };
     let mut backoff = TwitchBackoff::default();
     loop {
-        // IR-D-10：本次 session 是否曾入房——入过房，下一次重连回到最小退避
+        // 本次 session 是否曾入房——入过房，下一次重连回到最小退避
         let mut joined = false;
         let exit = run_session(&cfg, &host, &status, &mut cmd, &tls, &mut joined).await;
         status.send_modify(|s| s.connected = false);
@@ -760,7 +756,7 @@ async fn twitch_task(
 /// 一次完整的连接 + 登录 + 服务循环。
 ///
 /// `connected` 是出参：001 + 目标频道 JOIN 到齐时置真，session 结束后调用方据此判断
-/// 「这次曾入房」（IR-D-10：入过房的下一次重连回到最小退避）。
+/// 「这次曾入房」（入过房的下一次重连回到最小退避）。
 async fn run_session(
     cfg: &NormalizedConfig,
     host: &Arc<dyn IntegrationHost>,
@@ -850,7 +846,7 @@ async fn run_session(
                         return SessionExit::Disconnected;
                     }
                 };
-                // 每收到一个字节就重置空闲计时（A-16）
+                // 每收到一个字节就重置空闲计时
                 idle_deadline = Instant::now() + Duration::from_millis(TWITCH_IDLE_TIMEOUT_MS);
                 for line in take_irc_lines(&mut buf, &chunk[..n], MAX_IRC_BUF) {
                     match handle_line(
@@ -938,7 +934,7 @@ async fn handle_line<W: tokio::io::AsyncWrite + Unpin>(
                         &host.text("twitch.reply.noDeck", "No deck right now"),
                     )
                 }
-                // IR-H2-04：只打战棋 / 混打时另说战棋名次
+                // 只打战棋 / 混打时另说战棋名次
                 BotCommand::Wr => wr_reply(&**host),
             };
             if writer.privmsg(&cfg.channel, &reply).await.is_err() {
@@ -969,7 +965,7 @@ mod tests {
         TWITCH_TLS_TIMEOUT_MS,
     };
 
-    /// `twitchBot.test.ts:90` —— PING → ping token。
+    /// PING → ping token。
     #[test]
     fn parses_ping() {
         assert_eq!(
@@ -983,7 +979,7 @@ mod tests {
         );
     }
 
-    /// `twitchBot.test.ts:97` —— PRIVMSG `!deck` / `!卡组` / `!wr`。
+    /// PRIVMSG `!deck` / `!卡组` / `!wr`。
     #[test]
     fn parses_commands() {
         let deck = parse_irc_line(":alice!alice@alice.tmi.twitch.tv PRIVMSG #mychan :!deck");
@@ -1068,7 +1064,7 @@ mod tests {
         assert_eq!(parse_irc_line(": 001 x"), IrcLine::Other);
     }
 
-    /// `twitchBot.ts:76` —— 行缓冲切分与 64 KiB 上限。
+    /// 行缓冲切分与 64 KiB 上限。
     #[test]
     fn line_buffering() {
         let mut buf = Vec::new();
@@ -1102,7 +1098,7 @@ mod tests {
         assert_eq!(lines, ["!卡组"]);
     }
 
-    /// `twitchBot.ts:100` —— 入站白名单：拒绝而非修补。
+    /// 入站白名单：拒绝而非修补。
     #[test]
     fn irc_name_whitelist() {
         assert_eq!(
@@ -1150,7 +1146,7 @@ mod tests {
         assert_eq!(normalize_irc_name("chan\u{85}"), None);
     }
 
-    /// `twitchBot.ts:109` —— oauth 归一。
+    /// oauth 归一。
     #[test]
     fn oauth_normalization() {
         assert_eq!(
@@ -1180,7 +1176,7 @@ mod tests {
         );
     }
 
-    /// `twitchBot.ts:120` —— 出站净化：控制字符折叠成一个空格并截断。
+    /// 出站净化：控制字符折叠成一个空格并截断。
     #[test]
     fn outbound_sanitization() {
         assert_eq!(
@@ -1229,7 +1225,7 @@ mod tests {
         );
     }
 
-    /// `twitchBot.test.ts:219` —— 回复文案占位替换。
+    /// 回复文案占位替换。
     #[test]
     fn reply_formatting() {
         assert_eq!(
@@ -1257,7 +1253,7 @@ mod tests {
         assert_eq!(twitch_reply_format("{unclosed", &[]), "{unclosed");
     }
 
-    /// `twitchBot.test.ts:156` —— 重连退避 10 s → 5 min，每次等待另加 ±15% 抖动（封顶之后照加）。
+    /// 重连退避 10 s → 5 min，每次等待另加 ±15% 抖动（封顶之后照加）。
     #[test]
     fn reconnect_backoff() {
         assert_eq!(TWITCH_RECONNECT_MIN_MS, 10_000);
@@ -1275,7 +1271,7 @@ mod tests {
         assert_eq!(backoff.after_session(false, 1.0), 345_000);
     }
 
-    /// IR-D-10：入房成功后的下一次重连回到最小退避（TS `setConnected(true)` 复位）；从未入房的
+    /// 入房成功后的下一次重连回到最小退避（TS `setConnected(true)` 复位）；从未入房的
     /// 连续失败仍然翻倍、封顶 5 min。旧实现入房后从不复位：常驻数日后每次断线都等 4–5 min。
     #[test]
     fn backoff_resets_after_a_joined_session() {
@@ -1305,7 +1301,7 @@ mod tests {
         );
     }
 
-    /// `twitchBot.ts:502` —— 每命令 10 s 冷却。
+    /// 每命令 10 s 冷却。
     #[test]
     fn per_command_cooldown() {
         assert_eq!(TWITCH_COOLDOWN_MS, 10_000);
@@ -1348,7 +1344,7 @@ mod tests {
         assert_eq!(deck_reply(None, "暂无卡组"), "暂无卡组");
     }
 
-    /// `twitchBot.ts:232` —— 配置校验：任一项不合法整体拒绝；nick 空则回退频道名。
+    /// 配置校验：任一项不合法整体拒绝；nick 空则回退频道名。
     #[test]
     fn config_normalization() {
         let base = TwitchConfig {
@@ -1628,7 +1624,7 @@ mod tests {
     /// 直接驱动 [`handle_line`]，不需要真的连 Twitch。
     #[tokio::test]
     async fn command_dispatch_and_cooldown() {
-        /// 带 locales 的宿主：`twitchBot.test.ts:217` 的 `dict` 等价物。
+        /// 带 locales 的宿主：`twitchBot.test.ts` 的 `dict` 等价物。
         #[derive(Debug)]
         struct Localized(StubHost);
         impl IntegrationHost for Localized {

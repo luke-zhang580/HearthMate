@@ -1,4 +1,4 @@
-//! `log.config` 自检与最小行内修正（`archive/electron-ts:src/main/hs/logConfig.ts` 的 Rust 对位）。
+//! `log.config` 自检与最小行内修正。
 //!
 //! 确保 `%LOCALAPPDATA%\Blizzard\Hearthstone\log.config` 打开了我们需要的四个日志开关。
 //! 该文件被修改后需要**重启炉石客户端**才会生效；炉石退出时又会重写它，
@@ -6,14 +6,6 @@
 //!
 //! 日志大小上限不在这里：游戏只从安装目录的 `client.config` 读它（[`ensure_client_config`]）。安装目录还不知道时
 //! 不写，知道了（或换了）再写；写不进去不提权，记日志、状态页报一行。
-//!
-//! | TS | Rust |
-//! | --- | --- |
-//! | `logConfigPath` | [`log_config_path`] |
-//! | `editLogConfigText` | [`edit_log_config_text`] |
-//! | `ensureLogConfig` | [`ensure_log_config`] |
-//! | `clipLogConfigError` | [`hm_domain::log_config_text::clip_log_config_error`] |
-//! | `LOG_CONFIG_NO_LOCALAPPDATA` | [`hm_domain::log_config_text::LOG_CONFIG_NO_LOCALAPPDATA`] |
 //!
 //! 纯逻辑（文本修正、编码、重启判定）在 [`hm_domain::log_config_text`]，调用方直接从那里引；本文件只剩
 //! 读改写文件的 IO 与探测。
@@ -26,17 +18,17 @@ use hm_domain::log_config_text::{
     log_config_path, remove_legacy_log_section, ConfigEncoding, SessionLogs,
 };
 
-/// 读改写一遍（TS `ensureLogConfig`）。
+/// 读改写一遍。
 ///
 /// 读字节（EIO / EACCES / EBUSY 等有限重试，TS `readTextFileWithRetry`）→ 按编码解码
 /// （[`decode_log_config`]）→ 删掉出自本程序的 `[Log]` 节（[`remove_legacy_log_section`]）→ 行内修正 →
-/// 按原编码写回（B1-12）。
+/// 按原编码写回。
 ///
 /// 返回 `(路径, 四个日志开关是否有改动)`。只删 `[Log]` 节也写盘，但不算改动：炉石不读那一节，不必为它重启。
 ///
 /// # Errors
 ///
-/// 读取失败（非「文件不存在」）直接返回 `Err`（L-05）：绝不能把读不到当空文件，
+/// 读取失败（非「文件不存在」）直接返回 `Err`：绝不能把读不到当空文件，
 /// 否则用户原有的 `[Zone]` `[FullScreenFX]` 等 section 会被「补齐」成只剩我们要的四个。
 pub fn ensure_log_config(local_app_data: &str) -> std::io::Result<(String, bool)> {
     let file = log_config_path(local_app_data);
@@ -155,7 +147,7 @@ pub fn run_client_config(smoke: bool, install_dir: &str) -> ClientConfigRun {
     }
 }
 
-/// 一次 `log.config` 自检的 IO 结论（C1-06）：[`run_hs_log_config`] 在 `Ctx` 锁**外**跑出，
+/// 一次 `log.config` 自检的 IO 结论：[`run_hs_log_config`] 在 `Ctx` 锁**外**跑出，
 /// 再由 [`apply_hs_log_config`](crate::context::apply_hs_log_config) 落进 [`Ctx`](crate::context::ShellState)（纯内存）。旧入口在 `Ctx` 锁内读改写炉石的配置文件。
 #[derive(Debug)]
 pub enum HsLogConfigRun {
@@ -167,8 +159,8 @@ pub enum HsLogConfigRun {
     Done(std::io::Result<(String, bool)>),
 }
 
-/// 启动期、`recheck-log-config` 与「炉石刚退出」共用的那条路径的 IO 一半
-/// （TS `bootEnv.ensureHsLogConfig`）。**做文件 IO：在 `Ctx` 锁外调**（C1-06）。
+/// 启动期、`recheck-log-config` 与「炉石刚退出」共用的那条路径的 IO 一半。
+/// **做文件 IO：在 `Ctx` 锁外调**。
 #[must_use]
 pub fn run_hs_log_config(smoke: bool) -> HsLogConfigRun {
     if smoke {
@@ -223,7 +215,7 @@ mod tests {
         (dir, local, file)
     }
 
-    /// B1-12 ②：带 BOM 的文件首个 section 头也要认出来（JS `trim()` 剥 U+FEFF），
+    /// 带 BOM 的文件首个 section 头也要认出来（JS `trim()` 剥 U+FEFF），
     /// 不得在文件尾再追加一份 `[Power]`。
     #[test]
     fn bom_prefixed_section_header_is_recognised() {
@@ -243,7 +235,7 @@ mod tests {
         assert!(text.contains("[Arena]"));
     }
 
-    /// B1-12 ①：记事本 ANSI（GBK）写的中文注释——旧实现 `read_to_string` 直接报错、
+    /// 记事本 ANSI（GBK）写的中文注释——旧实现 `read_to_string` 直接报错、
     /// 永远「日志配置失败」。现在照补四段，注释字节一个不动。
     #[test]
     fn ansi_file_with_gbk_comment_is_fixed_and_preserved() {
@@ -264,7 +256,7 @@ mod tests {
         }
     }
 
-    /// B1-12：记事本「Unicode」（UTF-16LE + BOM）读得懂，并按原编码写回。
+    /// 记事本「Unicode」（UTF-16LE + BOM）读得懂，并按原编码写回。
     #[test]
     fn utf16_file_round_trips_in_its_own_encoding() {
         let src = "[Power]\r\nLogLevel=1\r\n";

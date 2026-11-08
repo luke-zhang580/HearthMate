@@ -7,7 +7,7 @@ pub struct EngineHsInput {
     pub scene: Option<String>,
     /// `hs.logIngestError` 的引擎那一份（watcher 降级 + 本局解析异常 + GAMEPLAY 无事件 + 竞技场积压）
     pub log_ingest_error: Option<String>,
-    /// 同一组问题的结构化形态（`hs.logIngestIssues`，IR-E-05）
+    /// 同一组问题的结构化形态（`hs.logIngestIssues`）
     pub log_ingest_issues: Vec<hm_core::types::IngestIssue>,
     pub mem_reader: Option<hm_core::types::MemReaderVM>,
     pub catchup: Option<hm_core::types::CatchupVM>,
@@ -40,24 +40,24 @@ pub struct EngineFrameInput {
     pub snapshot: hm_core::types::AppState,
     /// 本地玩家 BattleTag（主播模式脱敏时保住「我」自己那一格）
     pub local_player_name: Option<String>,
-    /// `bgPool` 分片（引擎按池身份记忆化，C1-08）；`None` = 按 `snapshot.bg_pool` 的内容取指纹
+    /// `bgPool` 分片（引擎按池身份记忆化）；`None` = 按 `snapshot.bg_pool` 的内容取指纹
     pub bg_pool_shard: Option<crate::state::ShardValue>,
     pub hs: EngineHsInput,
     /// 引擎手上的不可变卡库快照（WP-4D：对手传说组提示在锁外查卡面；未装配时 `None`）
     pub cards: Option<std::sync::Arc<hm_data::cards::CardsDb>>,
     /// 采集这一刻之后的引擎修订号（与 [`crate::engine_host::EngineFacts::revision`] 同一计数）
     pub revision: u64,
-    /// 本帧的随从池（与 `bg_pool_shard` 同一份，`Arc` 共享不复制）：帧装配算战棋面板的随从池派生用（WASM 批 5 O-05）；
+    /// 本帧的随从池（与 `bg_pool_shard` 同一份，`Arc` 共享不复制）：帧装配算战棋面板的随从池派生用；
     /// 非战棋局 / 直接构造的输入为 `None`（后者退回 `snapshot.bg_pool`）
     pub bg_pool: Option<std::sync::Arc<hm_core::types::BgPoolVM>>,
-    /// 宿主内存里的本局置顶（战棋会话 `BgSession.bg_session_pins`；`bg-pin` 写，战棋面板读，WASM 批 5 O-05）
+    /// 宿主内存里的本局置顶（战棋会话 `BgSession.bg_session_pins`；`bg-pin` 写，战棋面板读）
     pub bg_session_pins: hm_core::bg::panel::BgPins,
-    /// （我方, 对手）有法术的施放结果再也观测不到（`Tracker::spell_results_lost`，TRK-02）：
+    /// （我方, 对手）有法术的施放结果再也观测不到（`Tracker::spell_results_lost`）：
     /// 快照里不带，计数徽章据此不出只数成功施放的那几项
     pub spell_results_lost: (bool, bool),
-    /// 本局历史的缺口（`Tracker::history_gap`，复审 H-152）：快照里不带，计数徽章据此不出按事件累计的那些项
+    /// 本局历史的缺口（`Tracker::history_gap`）：快照里不带，计数徽章据此不出按事件累计的那些项
     pub history_gap: Option<hm_core::counters::badges::HistoryGap>,
-    /// 追踪器明确说「不知道」的（计数器，侧）（`Tracker::unknown_counters`，复审 H-151）：快照里不带，
+    /// 追踪器明确说「不知道」的（计数器，侧）（`Tracker::unknown_counters`）：快照里不带，
     /// 计数徽章据此任何模式都不出这些项
     pub unknown_counters: Vec<hm_core::counters::badges::UnknownCounter>,
     /// 自动档按本局模式的可用卡池收起的（计数器，侧）（`Tracker::unreachable_counters`）：快照里不带，

@@ -8,12 +8,6 @@
 //! Windows 通知点击经 WinRT 激活回调调度回主线程，复用托盘的主窗显示与剪贴板补扫入口；
 //! 此回调只在当前进程仍运行时有效。
 //!
-//! | TS | Rust |
-//! | --- | --- |
-//! | `mainShell.pollClipboard` | [`poll_clipboard`] |
-//! | `mainShell.syncClipboardWatch` / `clipboardPollMs` | [`sync_clipboard_watch`] |
-//! | `deckstring.clipboardDeckIfChanged` | [`hm_core::deckstring::clipboard_deck_if_changed`]（直接用 hm-core 那份） |
-//!
 //! # 载荷是**一个字符串**
 //!
 //! TS：`mainWin.webContents.send('clipboard-deck', result.notify)`，`notify` 就是卡组码。
@@ -31,7 +25,7 @@ use crate::context::AppContext;
 // 轮询调度状态 `ClipboardWatch`（纯数据、住在 `Ctx` 里）搬到 `crate::context`（WP-2C B4：context 不向上引用 clipboard）；
 // 旧路径保留。
 
-/// 扫一次剪贴板（TS `pollClipboard`）。读失败静默忽略。
+/// 扫一次剪贴板。读失败静默忽略。
 pub fn poll_clipboard(app: &AppHandle) {
     let Ok(text) = app.clipboard().read_text() else {
         // 别的程序正占着剪贴板 / 内容不是文本：跳过这一拍
@@ -69,7 +63,7 @@ pub fn poll_clipboard(app: &AppHandle) {
 trait DeckFoundEffects {
     /// 定向推 `clipboard-deck` 给主窗的导入横幅。
     fn emit_banner(&self, code: &str);
-    /// 主窗是否可见——调窗口 API，**在 `Ctx` 锁外调用**（A2-02）；取不到按「可见」算。
+    /// 主窗是否可见——调窗口 API，**在 `Ctx` 锁外调用**；取不到按「可见」算。
     fn main_visible(&self) -> bool;
     /// 在 `Ctx` 锁内记下这段卡组码，按去重 / 开关 / 托盘 / 可见性取通知文案（[`deck_notice_once`]）。
     fn notice_in_lock(&self, code: &str, main_visible: bool) -> Option<(String, String)>;
@@ -80,7 +74,7 @@ trait DeckFoundEffects {
 /// 推横幅 → 锁外取主窗可见性 → 锁内取文案 → 有文案才发通知。
 ///
 /// U14：主窗藏在托盘时导入横幅没人看得见，另发一条系统通知把人叫回来（横幅照旧在主窗里等着）。
-/// 可见性在 `Ctx` 锁外取（A2-02：持 `Ctx` 锁调窗口 API 会与主线程互等）。
+/// 可见性在 `Ctx` 锁外取（持 `Ctx` 锁调窗口 API 会与主线程互等）。
 fn announce_deck(fx: &impl DeckFoundEffects, code: &str) {
     fx.emit_banner(code);
     let visible = fx.main_visible();
@@ -97,7 +91,7 @@ struct LiveDeckFound<'a> {
 
 impl DeckFoundEffects for LiveDeckFound<'_> {
     fn emit_banner(&self, code: &str) {
-        // 定向到主窗（AR-04）：`WebviewWindow::emit` 是全局广播
+        // 定向到主窗：`WebviewWindow::emit` 是全局广播
         if let Err(e) = crate::bus::emit_to_window(
             self.app,
             self.main.label(),
@@ -281,7 +275,7 @@ fn ensure_toast_aumid_registered(aumid: &str, display_name: &str) {
     });
 }
 
-/// 主窗渲染层就绪（`renderer-ready`，IR-G-14）：开着监听就忘掉上次记账的剪贴板文本、补扫一次。
+/// 主窗渲染层就绪（`renderer-ready`）：开着监听就忘掉上次记账的剪贴板文本、补扫一次。
 ///
 /// `clipboard-deck` 是**单播**事件，主窗订阅之前发出即丢；而 [`poll_clipboard`] 发出前已把文本记进
 /// `last_clipboard_text`，此后同一段剪贴板不再提示。冷启动时轮询首拍立即触发，常常赶在渲染层订阅之前：
@@ -305,18 +299,18 @@ pub fn on_main_renderer_ready(app: &AppHandle) {
     }
 }
 
-/// 渲染层（重新）就绪：忘掉上次记账的剪贴板文本，下一次扫描按「新内容」判定（IR-G-14）。
+/// 渲染层（重新）就绪：忘掉上次记账的剪贴板文本，下一次扫描按「新内容」判定。
 pub(crate) fn rearm_for_renderer_ready(last_text: &mut String) {
     last_text.clear();
 }
 
-/// 哪个窗口的 `renderer-ready` 要补扫剪贴板（IR-G-14）：只有主窗订阅 `clipboard-deck`，悬浮层 / 独立面板就绪不补扫。
+/// 哪个窗口的 `renderer-ready` 要补扫剪贴板：只有主窗订阅 `clipboard-deck`，悬浮层 / 独立面板就绪不补扫。
 #[must_use]
 pub(crate) fn rescans_on_renderer_ready(label: &str) -> bool {
     label == hm_domain::labels::MAIN_LABEL
 }
 
-/// 主窗显示之后（TS `mainWin.on('show')`，A2-12）：开着监听就立即扫一次，再按新的可见性重算节拍——
+/// 主窗显示之后（TS `mainWin.on('show')`）：开着监听就立即扫一次，再按新的可见性重算节拍——
 /// 隐藏到托盘期间降到 8 s 的节拍，主窗回来后要回到 2 s；显示期间复制的卡组码也不用等下一拍。
 ///
 /// 由 [`crate::windows::show_main_window`] 放进阻塞池调用：读剪贴板在 Windows 上可能要等别的
@@ -331,12 +325,12 @@ pub fn on_main_window_shown(app: &AppHandle) {
     sync_clipboard_watch(app);
 }
 
-/// 按设置启停轮询（TS `syncClipboardWatch`）。
+/// 按设置启停轮询。
 ///
 /// 节拍变了要重建定时器；没变则什么都不做（避免无谓重建）。
 /// 定时器本身是一个 `spawn` 的循环，靠 [`crate::context::ClipboardWatch`] 的代际自行退出。
 ///
-/// **主窗可见性在进 `Ctx` 锁之前取**（A2-02）：非主线程上的 `is_visible()` 要投递到事件循环、
+/// **主窗可见性在进 `Ctx` 锁之前取**：非主线程上的 `is_visible()` 要投递到事件循环、
 /// 阻塞等回包，而主线程处理托盘 / 热键 / 关窗 / 窗口销毁时也要取 `Ctx`——持着锁问主线程
 /// 即互等死锁，整个进程冻住。调用方有进程探测（tokio）、设置副作用（阻塞池）与主线程。
 pub fn sync_clipboard_watch(app: &AppHandle) {
@@ -411,7 +405,7 @@ mod tests {
         );
     }
 
-    /// A2-12：节拍 A → B → A 在旧循环的一个周期内翻转（隐藏到托盘 ↔ 炉石起停）时，
+    /// 节拍 A → B → A 在旧循环的一个周期内翻转（隐藏到托盘 ↔ 炉石起停）时，
     /// 最早那条 A 循环醒来必须退场。旧实现拿节拍值当代际：它看到节拍又等于 A 就接着跑，
     /// 与新起的 A 循环并存，重复轮询（重复 OpenClipboard）逐次累积。
     #[test]
@@ -445,7 +439,7 @@ mod tests {
         assert!(!super::rescans_on_renderer_ready(""));
     }
 
-    /// IR-G-14：首拍扫到卡组码、通知却在主窗订阅前发出而丢失（文本已记账）——之后同一段剪贴板不再
+    /// 首拍扫到卡组码、通知却在主窗订阅前发出而丢失（文本已记账）——之后同一段剪贴板不再
     /// 提示；渲染层就绪时忘掉记账再扫一次，同一个码照常通知。
     #[test]
     fn renderer_ready_rearms_a_code_whose_notice_was_lost() {

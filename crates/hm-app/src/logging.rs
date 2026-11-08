@@ -1,23 +1,10 @@
-//! 滚动文件日志与脱敏（`archive/electron-ts:src/main/logFile.ts` 的 Rust 对位）。
-//!
-//! # TS → Rust 对应
-//!
-//! | TS (`logFile.ts`) | Rust |
-//! | --- | --- |
-//! | `rotatedLogName` | [`rotated_log_name`] |
-//! | `rotationPlan` | [`rotation_plan`] |
-//! | `redactLogText` | [`redact_log_text`] |
-//! | `formatLogLine` | [`format_log_line`] |
-//! | `formatLogArgs` | [`format_log_body`]（Rust 侧没有可变参数，入口是已格式化的一行） |
-//! | `RollingFileLogger` | [`RollingFileLogger`] |
-//! | `installConsoleFileLogger` | [`init_tracing`]（`tracing` 的 `MakeWriter` 而非劫持 console） |
-//! | `LOG_MAX_WRITE_ERRORS` | [`LOG_MAX_WRITE_ERRORS`] |
+//! 滚动文件日志与脱敏。
 //!
 //! 口径与 TS 完全一致：单文件 2 MB × 5 份、写失败连续 5 次即停写、落盘前脱敏。
 //! 与 TS 的差别只有一处并且是刻意的：TS 为了「崩溃时不丢最后几行」做了 300 ms 批量 +
 //! `appendFileSync`；Rust 这里每条直接写进**常驻的追加句柄**（无用户态缓冲，一条一次
 //! write(2)），省掉批量队列也就没有「在途缓冲」可丢。句柄只在首次写、轮转之后、写失败之后
-//! 重开（IR2-H-15：旧实现每条 `create_dir_all` + open + write + close，注释却写「一次 write(2)」；
+//! 重开（旧实现每条 `create_dir_all` + open + write + close，注释却写「一次 write(2)」；
 //! Windows 上杀软对每次 open / close 都要扫一遍）。
 
 use std::fs::{self, OpenOptions};
@@ -29,19 +16,19 @@ use hm_domain::text::url_userinfo_at;
 
 pub use hm_data::clock::{iso_utc as iso_ms, system_now_ms as now_ms};
 
-/// userData 下的日志子目录（TS `LOG_DIR_NAME`）。
+/// userData 下的日志子目录。
 pub const LOG_DIR_NAME: &str = "logs";
-/// 日志文件名（TS `LOG_FILE_NAME`）。
+/// 日志文件名。
 pub const LOG_FILE_NAME: &str = "hearthmate.log";
 /// 单文件上限：2 MB × 5 份 = 10 MB 封顶。
 pub const LOG_MAX_BYTES: u64 = 2 * 1024 * 1024;
 /// 保留份数。
 pub const LOG_KEEP_FILES: usize = 5;
-/// 单条日志上限，超长截断（TS `LOG_MAX_ENTRY`）。
+/// 单条日志上限，超长截断。
 pub const LOG_MAX_ENTRY: usize = 8192;
 /// 连续写失败达到此数即停写（磁盘满 / 无权限）。
 pub const LOG_MAX_WRITE_ERRORS: u32 = 5;
-/// 同消息折叠窗口（EN-15）：窗口内同一条（去掉时间戳后逐字相同）只落首条，
+/// 同消息折叠窗口：窗口内同一条（去掉时间戳后逐字相同）只落首条，
 /// 窗口过后（或被挤出、或关闭时）补一行「重复 N 次」。
 pub const LOG_DEDUP_WINDOW_MS: i64 = 30_000;
 /// 同时跟踪的不同消息数；满了先结算最老的一条。
@@ -72,7 +59,7 @@ impl LogLevel {
     }
 }
 
-/// 轮转后的文件名：`hearthmate.log` → `hearthmate.1.log`（TS `rotatedLogName`）。
+/// 轮转后的文件名：`hearthmate.log` → `hearthmate.1.log`。
 #[must_use]
 pub fn rotated_log_name(file_name: &str, index: usize) -> String {
     match file_name.rfind('.') {
@@ -82,7 +69,7 @@ pub fn rotated_log_name(file_name: &str, index: usize) -> String {
     }
 }
 
-/// 轮转计划（TS `rotationPlan`）：先丢最老的一份，再把 n → n+1 逐个后移，当前文件变 `.1`。
+/// 轮转计划：先丢最老的一份，再把 n → n+1 逐个后移，当前文件变 `.1`。
 #[must_use]
 pub fn rotation_plan(file_name: &str, keep: usize) -> RotationPlan {
     let k = keep.max(1);
@@ -109,8 +96,8 @@ pub struct RotationPlan {
     pub renames: Vec<(String, String)>,
 }
 
-/// 落盘前脱敏（TS `redactLogText`）：http-overlay token、safeStorage 密文、Twitch OAuth、
-/// URL 里的账号密码（E1-09），以及用户主目录前缀（EN-12，见 [`redact_home_paths`]；TS 版没有这一步）。
+/// 落盘前脱敏：http-overlay token、safeStorage 密文、Twitch OAuth、
+/// URL 里的账号密码，以及用户主目录前缀（见 [`redact_home_paths`]；TS 版没有这一步）。
 ///
 /// 诊断包是要发给别人的，这三类必须在写盘那一刻就抹掉。用手写扫描而不是 `regex`：
 /// 这个函数在每一条日志上跑，不该为三条固定模式去过一遍正则引擎。
@@ -133,7 +120,7 @@ pub fn redact_log_text(text: &str) -> String {
                 continue;
             }
         }
-        // E1-09：`scheme://user:pass@host` → `scheme://***@host`（代理 / OBS 地址里的账号密码）；
+        // `scheme://user:pass@host` → `scheme://***@host`（代理 / OBS 地址里的账号密码）；
         // 密码里含 `/`、`?`、`#`、`@` 时 userinfo 的边界按 `url_userinfo_at` 的三级判据定（IR-D-18 / -r1）
         if bytes[i] == b':' && text[i..].starts_with("://") {
             let auth = i + 3;
@@ -158,13 +145,13 @@ pub fn redact_log_text(text: &str) -> String {
         out.push_str(&text[i..(i + step).min(text.len())]);
         i += step;
     }
-    // EN-12：最后把主目录前缀换成占位符（userData / hsPath / logsDir 等启动日志都经过这里）
+    // 最后把主目录前缀换成占位符（userData / hsPath / logsDir 等启动日志都经过这里）
     redact_home_paths(&out, process_homes())
 }
 
 /// 日志里一个 URL 记号可能包含的字节：遇到空白、控制字符、引号、尖括号、反斜杠就截止。
 ///
-/// 不在 `/`、`?`、`#` 处截止（IR-D-18）：密码里可以有这三个字符，authority 的边界由
+/// 不在 `/`、`?`、`#` 处截止：密码里可以有这三个字符，authority 的边界由
 /// [`url_userinfo_at`] 在记号内部判断。
 fn is_url_token_byte(b: u8) -> bool {
     !(b.is_ascii_whitespace()
@@ -172,7 +159,7 @@ fn is_url_token_byte(b: u8) -> bool {
         || matches!(b, b'"' | b'\'' | b'<' | b'>' | b'\\' | b'`'))
 }
 
-/// 用户主目录的占位符（EN-12）：诊断包与日志里不留 Windows 用户名 / Linux 登录名。
+/// 用户主目录的占位符：诊断包与日志里不留 Windows 用户名 / Linux 登录名。
 pub const HOME_PLACEHOLDER: &str = "<HOME>";
 
 /// 一个主目录的几种书写形态：原样、`\`→`/`（file URL / 正斜杠 API）、`\`→`\\`
@@ -224,7 +211,7 @@ fn process_homes() -> &'static [String] {
 /// （`file:///C:/Users/…`）。前一个是字母数字时不算路径开头——`https://x.com/home/page`
 /// 里的 `/home/` 是 URL 路径段，不是主目录。
 ///
-/// 前一个字节 ≥ 0x80（非 ASCII 字符的尾字节）也算（IR-D-19）：本仓日志大量用全角 `：`、`（`
+/// 前一个字节 ≥ 0x80（非 ASCII 字符的尾字节）也算：本仓日志大量用全角 `：`、`（`
 /// 紧贴路径（`切换会话目录：C:\Users\张三\…`），旧口径下这些路径的用户名原样带出。
 fn path_start_ok(bytes: &[u8], at: usize) -> bool {
     at == 0
@@ -307,7 +294,7 @@ fn generic_user_dir_len(text: &str, at: usize) -> Option<usize> {
     (seg > 0).then_some(j + seg - at)
 }
 
-/// Windows 扩展长度路径前缀（IR-D-19）：`\\?\`、`\\?\UNC\` 及其 `{:?}` / JSON 转义形态
+/// Windows 扩展长度路径前缀：`\\?\`、`\\?\UNC\` 及其 `{:?}` / JSON 转义形态
 /// （`paths.rs` 的 canonicalize 产出的就是 `\\?\C:\Users\…`）。返回 `(前缀字节数, 是否 UNC)`；
 /// 不是前缀返回 `(0, false)`。
 fn device_prefix_len(text: &str, at: usize) -> (usize, bool) {
@@ -324,13 +311,13 @@ fn device_prefix_len(text: &str, at: usize) -> (usize, bool) {
     (0, false)
 }
 
-/// 把主目录前缀换成 [`HOME_PLACEHOLDER`]（EN-12）。
+/// 把主目录前缀换成 [`HOME_PLACEHOLDER`]。
 ///
 /// 两种来源：`homes`（本进程的 `%USERPROFILE%` / `$HOME` 及其变体，覆盖改过位置的主目录）
 /// 与通用的 `X:\Users\<名>` / `/home/<名>` / `/Users/<名>`（覆盖别的账户、别的机器的路径）。
 /// 不在主目录下的绝对路径（如 `D:\Games\Hearthstone`）保留——安装目录是排查要看的。
 ///
-/// IR-D-19：全角标点 / 汉字紧贴的路径（[`path_start_ok`]）与 `\\?\`、`\\?\UNC\` 前缀
+/// 全角标点 / 汉字紧贴的路径（[`path_start_ok`]）与 `\\?\`、`\\?\UNC\` 前缀
 /// （[`device_prefix_len`]，前缀原样保留）同样替换。
 #[must_use]
 pub fn redact_home_paths(text: &str, homes: &[String]) -> String {
@@ -421,7 +408,7 @@ pub fn format_log_body(raw: &str, max_entry: usize) -> String {
     format!("{cut}…[truncated]")
 }
 
-/// 一行日志（TS `formatLogLine`）。
+/// 一行日志。
 #[must_use]
 pub fn format_log_line(level: LogLevel, ts_iso: &str, body: &str) -> String {
     format!("{ts_iso} [{}] {body}\n", level.as_upper())
@@ -448,10 +435,10 @@ fn dedup_key(line: &str) -> &str {
     line
 }
 
-/// 按大小轮转的文件 appender（TS `RollingFileLogger`）。
+/// 按大小轮转的文件 appender。
 ///
 /// 任何 I/O 失败只计数，绝不抛回调用方——日志落盘不能反过来打断业务。
-/// 同一条消息在 [`LOG_DEDUP_WINDOW_MS`] 内重复只落首条（EN-15，TS 版没有这一步）。
+/// 同一条消息在 [`LOG_DEDUP_WINDOW_MS`] 内重复只落首条（TS 版没有这一步）。
 #[derive(Debug)]
 pub struct RollingFileLogger {
     dir: PathBuf,
@@ -467,7 +454,7 @@ pub struct RollingFileLogger {
     clock: fn() -> i64,
     /// 折叠中的消息（按首条时刻从旧到新）
     repeats: Vec<RepeatSlot>,
-    /// 常驻的追加句柄（IR2-H-15）：首次写时打开；轮转 / 关闭 / 写失败时放掉，下次写再开。
+    /// 常驻的追加句柄：首次写时打开；轮转 / 关闭 / 写失败时放掉，下次写再开。
     /// 不套 `BufWriter`：每条仍是一次落到内核的 write，崩溃不丢已写的行。
     out: Option<fs::File>,
     /// 打开日志文件的次数（IR2-H-15 回归：连续写不应反复打开）
@@ -648,7 +635,7 @@ impl RollingFileLogger {
         }
     }
 
-    /// 写进常驻句柄；没有句柄（首次 / 轮转后 / 上次失败后）才建目录并打开（IR2-H-15）。
+    /// 写进常驻句柄；没有句柄（首次 / 轮转后 / 上次失败后）才建目录并打开。
     /// 写失败时放掉句柄：文件被外部删掉 / 换盘之后下一条重新打开，而不是一直写进旧句柄。
     fn try_append(&mut self, bytes: &[u8]) -> std::io::Result<()> {
         if self.out.is_none() {
@@ -673,7 +660,7 @@ impl RollingFileLogger {
         result
     }
 
-    /// 打开过几次日志文件（IR2-H-15：常驻句柄只在首次 / 轮转后 / 写失败后重开）。
+    /// 打开过几次日志文件（常驻句柄只在首次 / 轮转后 / 写失败后重开）。
     #[cfg(test)]
     #[must_use]
     pub fn opens(&self) -> u64 {
@@ -725,7 +712,7 @@ impl RollingFileLogger {
         self.out = None;
     }
 
-    /// 当前目录里属于本 appender 的文件（新→旧），诊断包据此收集（TS `files()`）。
+    /// 当前目录里属于本 appender 的文件（新→旧），诊断包据此收集。
     #[must_use]
     pub fn files(&self) -> Vec<String> {
         let mut names = vec![self.file_name.clone()];
@@ -769,7 +756,7 @@ impl Drop for LineWriter {
         if self.buf.is_empty() {
             return;
         }
-        // 毒化的锁不该让一条日志把进程带走，也不该让此后每一行都丢掉（IR2-J-09：旧实现拿不到锁就
+        // 毒化的锁不该让一条日志把进程带走，也不该让此后每一行都丢掉（旧实现拿不到锁就
         // 放弃这一行，logger 锁一旦毒化，之后的 tracing 日志全部静默丢弃）：恢复并清掉毒化标记。
         // 与 `supervise::lock_recover` 同语义，就地内联：logging 是 L0 基础设施，不向上引用 supervise（WP-2C B10）
         let mut guard = self.handle.lock().unwrap_or_else(|poisoned| {
@@ -831,7 +818,7 @@ pub fn init_tracing(dir: Option<PathBuf>) -> Option<LogHandle> {
     Some(handle)
 }
 
-/// 进程级一次性初始化：`tracing` + panic hook（EN-07）。
+/// 进程级一次性初始化：`tracing` + panic hook。
 ///
 /// [`crate::run`] 在建 `tauri::Builder` 之前就调它（不依赖 `AppHandle`），于是插件初始化
 /// panic、`Builder::build` 失败都能落盘；[`crate::app::boot`] 再调一次时直接拿回同一个
@@ -853,7 +840,7 @@ pub fn init_logging_once(dir: Option<PathBuf>) -> Option<LogHandle> {
 ///
 /// hook 本身只负责落盘；「不中止」靠各入口自己接住：命令线程（`ipc::blocking`）与常驻循环
 /// （[`crate::supervise`]）本来隔离，事件循环主线程上的回调经 [`crate::supervise::guard_main`]
-/// （IR2-J-10：此前主线程回调的 panic 会被 tao 攒到事件循环退出时 `resume_unwind`，进程退出）。
+/// （此前主线程回调的 panic 会被 tao 攒到事件循环退出时 `resume_unwind`，进程退出）。
 pub fn install_panic_hook(handle: Option<LogHandle>) {
     let previous = std::panic::take_hook();
     std::panic::set_hook(Box::new(move |info| {
@@ -899,7 +886,7 @@ pub(crate) fn panic_log_body(location: &str, payload: &str, backtrace: &str) -> 
 }
 
 /// panic 时取 logger 的重试次数与间隔：别的线程正在写一行时稍等，同线程持锁（panic 发生在
-/// 写日志途中）时放弃——`lock()` 在那种情况下会自锁，整个进程卡死在 panic hook 里（EN-15）。
+/// 写日志途中）时放弃——`lock()` 在那种情况下会自锁，整个进程卡死在 panic hook 里。
 const PANIC_LOCK_ATTEMPTS: u32 = 20;
 const PANIC_LOCK_BACKOFF: std::time::Duration = std::time::Duration::from_millis(2);
 
@@ -989,7 +976,7 @@ mod tests {
         assert_eq!(one.renames.len(), 1);
     }
 
-    /// E1-09：URL 里的账号密码（`scheme://user:pass@host`）落盘前换成 `scheme://***@`；
+    /// URL 里的账号密码（`scheme://user:pass@host`）落盘前换成 `scheme://***@`；
     /// 不带 userinfo 的 URL、`file:///` 与邮箱样式的文本原样保留。
     #[test]
     fn redaction_masks_url_userinfo() {
@@ -1015,7 +1002,7 @@ mod tests {
         }
     }
 
-    /// IR-D-18：密码里含 `#`、`?`、`/` 时 userinfo 同样打码。旧实现按第一个 `/?#` 截 authority，
+    /// 密码里含 `#`、`?`、`/` 时 userinfo 同样打码。旧实现按第一个 `/?#` 截 authority，
     /// 找不到 `@`，密码原样落进日志与诊断包。
     #[test]
     fn redaction_masks_userinfo_with_delimiters_in_password() {
@@ -1040,7 +1027,7 @@ mod tests {
         }
     }
 
-    /// IR-D-18-r1：r5 的两级判据还漏三种形态——纯数字密码后接 `/?#`、密码里的 `@` 在 `/?#`
+    /// 此前的两级判据还漏三种形态——纯数字密码后接 `/?#`、密码里的 `@` 在 `/?#`
     /// 之前、只有用户名（或用户名为空）。旧判据下第一、三种原样落盘，第二种只打掉一半
     /// （`http://***@ss#x@h:1`，密码尾段 `ss#x` 带出）。
     #[test]
@@ -1088,7 +1075,7 @@ mod tests {
         }
     }
 
-    /// IR-D-19：全角标点 / 汉字紧贴的路径与 `\\?\`、`\\?\UNC\` 前缀同样替换主目录。旧口径要求
+    /// 全角标点 / 汉字紧贴的路径与 `\\?\`、`\\?\UNC\` 前缀同样替换主目录。旧口径要求
     /// 路径前一个字节是 ASCII 空白 / 引号 / 少数标点，这几种形态下 Windows 用户名原样带出。
     #[test]
     fn home_redaction_covers_fullwidth_prefix_and_device_paths() {
@@ -1149,7 +1136,7 @@ mod tests {
         assert_eq!(redact_log_text("oauth: "), "oauth: ");
     }
 
-    /// EN-12：用户主目录前缀换成 `<HOME>`，诊断包与日志里不留 Windows 用户名。
+    /// 用户主目录前缀换成 `<HOME>`，诊断包与日志里不留 Windows 用户名。
     #[test]
     fn redaction_replaces_user_home_with_placeholder() {
         // 通用形态：不依赖本机环境变量
@@ -1270,7 +1257,7 @@ mod tests {
         assert!(!lg.stopped());
     }
 
-    /// TD-E-09：轮转时当前文件改不了名（目标位置被占着），照常写当前文件，并在文件里留一条 warn。
+    /// 轮转时当前文件改不了名（目标位置被占着），照常写当前文件，并在文件里留一条 warn。
     #[test]
     fn failed_rotation_rename_is_logged_into_the_current_file() {
         let dir = tempfile::tempdir().expect("临时目录");
@@ -1290,7 +1277,7 @@ mod tests {
         assert!(lg.last_error().is_none());
     }
 
-    /// EN-15：同一条日志在折叠窗口内重复只落首条（穿透失败每 16 ms 一条 warn 曾在半小时内刷满 10 MB）。
+    /// 同一条日志在折叠窗口内重复只落首条（穿透失败每 16 ms 一条 warn 曾在半小时内刷满 10 MB）。
     #[test]
     fn repeated_line_is_written_once_within_window() {
         let dir = tempfile::tempdir().expect("临时目录");
@@ -1392,7 +1379,7 @@ mod tests {
         assert_eq!(dedup_key("WARN a: b"), "WARN a: b");
     }
 
-    /// EN-15：panic hook 用 try_lock——同线程已持锁（panic 发生在写日志途中）时放弃而不是自锁；
+    /// panic hook 用 try_lock——同线程已持锁（panic 发生在写日志途中）时放弃而不是自锁；
     /// 锁空出来后照常落盘。
     #[test]
     fn panic_line_does_not_deadlock_when_lock_is_held() {
@@ -1474,7 +1461,7 @@ mod tests {
         assert!(!text.contains("…[truncated]"));
     }
 
-    /// IR2-J-09：logger 锁毒化之后，`tracing` 的每一行（经 `LineWriter`）照样落盘，毒化标记随之清掉。
+    /// logger 锁毒化之后，`tracing` 的每一行（经 `LineWriter`）照样落盘，毒化标记随之清掉。
     /// 旧实现 `if let Ok(..) = handle.lock()`：锁一毒化，此后除 panic 那一行外的日志全部静默丢弃。
     #[test]
     fn line_writer_keeps_writing_through_a_poisoned_lock() {
@@ -1507,7 +1494,7 @@ mod tests {
         );
     }
 
-    /// IR2-H-15：连续写 1000 条只打开一次文件（旧实现每条 `create_dir_all` + open + close）；
+    /// 连续写 1000 条只打开一次文件（旧实现每条 `create_dir_all` + open + close）；
     /// 轮转之后重开一次，写进去的内容照常可读（无用户态缓冲）。
     #[test]
     fn consecutive_writes_reuse_one_file_handle() {

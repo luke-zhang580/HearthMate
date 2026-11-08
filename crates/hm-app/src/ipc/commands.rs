@@ -1,4 +1,4 @@
-// 全部应用命令名（snake_case）——**唯一一份清单**（AR-13）。
+// 全部应用命令名（snake_case）——**唯一一份清单**。
 //
 // 这个文件不是模块：`build.rs`（ACL 清单 `AppManifest::commands`）与 `ipc/mod.rs`
 // 各自 `include!` 它，两边因此不可能漂移。加一条命令只改这里 + `IPC_CHANNEL_POLICY`
@@ -72,23 +72,22 @@ pub const IPC_COMMANDS: [&str; 75] = [
     "pick_hs_install_dir",
     "get_about_info",
     "open_app_dir",
-    // WP-4A（PR-02 / PR-01）
     "get_archetype_matrix",
     "refresh_archetypes",
-    // WP-4E / F1-10：战绩回放（本机片段重放）与环境卡组（云统计开关下）
+    // 战绩回放（本机片段重放）与环境卡组（云统计开关下）
     "get_match_replay",
     "get_meta_decks",
-    // IR2-C-06：「下一套卡组」唯一实现（热键与悬浮层工具条共用）
+    // 「下一套卡组」唯一实现（热键与悬浮层工具条共用）
     "deck_lib_next",
-    // WASM 批 0 ②（w0-channel）：状态流改走每窗 Channel 的订阅命令
+    // 状态流改走每窗 Channel 的订阅命令
     "subscribe_state_stream",
-    // WASM 批 2（w2-host-status，M-02）：普通 / 专家模式的宿主原子写
+    // 普通 / 专家模式的宿主原子写
     "set_ui_mode",
-    // WASM 批 3（w3-host-counters，M-08 ③）：「恢复上一个 / 恢复上次设置」的宿主原子写
+    // 「恢复上一个 / 恢复上次设置」的宿主原子写
     "restore_prev_settings",
-    // WASM 批 3（w3-host-schema，M-08）：设置页宿主元数据（行 / 控件 / 依赖规则 / 普通模式排布）
+    // 设置页宿主元数据（行 / 控件 / 依赖规则 / 普通模式排布）
     "get_settings_ui_schema",
-    // WASM 批 5（w5-host-bg，O-05）：战棋随从 / 种族置顶与「记住置顶」的宿主写入（本局置顶在宿主内存）
+    // 战棋随从 / 种族置顶与「记住置顶」的宿主写入（本局置顶在宿主内存）
     "bg_pin",
     // r15 外部审阅 U6：Twitch Device Code 授权（连接 / 查进度 / 打开授权页 / 取消 / 断开），只限主窗
     "twitch_auth",

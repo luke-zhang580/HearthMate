@@ -1,4 +1,4 @@
-//! 设置页宿主元数据（WASM 批 3，M-08）：`get-settings-ui-schema`。
+//! 设置页宿主元数据：`get-settings-ui-schema`。
 //!
 //! 回包是契约类型 `IpcReply<SettingsUiSchema>`（`hm_contract::settings_ui`）：成功即整张设置页的行 / 控件 /
 //! 依赖规则 / 普通模式排布（[`hm_domain::settings_ui_schema::settings_ui_schema`]），未登记窗口 `forbidden`。

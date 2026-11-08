@@ -51,7 +51,7 @@ pub fn count(c: &Counters, label: &str) -> usize {
     c.get(label).map_or(0, |n| n.load(Ordering::SeqCst))
 }
 
-/* ─────────────── 状态流 Channel 抓包（w0-channel） ─────────────── */
+/* ─────────────── 状态流 Channel 抓包 ─────────────── */
 
 /// 一条 Channel 收到的原始字节消息，按到达顺序。
 pub type CapturedFrames = Arc<std::sync::Mutex<Vec<Vec<u8>>>>;
@@ -214,11 +214,11 @@ mod gated {
     }
 }
 
-/* ─────────────── 契约字段表（C1-01 运行期契约测试的 Rust 真源，r15-contract-rs） ─────────────── */
+/* ─────────────── 契约字段表（C1-01 运行期契约测试的 Rust 真源） ─────────────── */
 
 /// 契约类型 `T` 的**顶层**线上字段名（serde 名，即 `rename_all = "camelCase"` 之后的那一份）。
 ///
-/// 运行期契约测试（C1-01）拿它对生产实际发出的 JSON 键集：手拼 / 漏填 / `#[serde(skip)]` 错放这类
+/// 运行期契约测试拿它对生产实际发出的 JSON 键集：手拼 / 漏填 / `#[serde(skip)]` 错放这类
 /// 「类型对、实际发出的键不对」的问题只有对着真实帧才照得出。字段表直接从 Rust 类型反射。
 ///
 /// 取法与 hm-core `tests/contract_roundtrip.rs` 的 `serde_field_names` 同一机关：serde 派生的结构体

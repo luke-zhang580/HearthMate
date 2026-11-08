@@ -56,7 +56,7 @@ pub const ALL_SECRET_KEYS: &[&str] = &[
 
 /// 凭据管理器里的服务名。Windows 凭据的 Target Name 是 **`<键名>.<服务名>`**（keyring 3 windows-native：
 /// `format!("{user}.{service}")`，user = 键名），即 `twitchOauth.HearthMate` 这种**后缀**形态
-/// （IR2-J-17：旧注释写成「前缀」/`HearthMate.<key>`，照它写的清理脚本删不到）。NSIS 卸载钩子与
+/// （旧注释写成「前缀」/`HearthMate.<key>`，照它写的清理脚本删不到）。NSIS 卸载钩子与
 /// `installerHardening.test.ts` 按这个形态核对。
 pub const KEYRING_SERVICE: &str = "HearthMate";
 
@@ -173,7 +173,7 @@ pub struct FileStore {
     path: PathBuf,
 }
 
-/// 文件回落的进程内互斥（E1-10）。叶子锁：持有期间只做本文件的读写。
+/// 文件回落的进程内互斥。叶子锁：持有期间只做本文件的读写。
 static FILE_STORE_LOCK: std::sync::Mutex<()> = std::sync::Mutex::new(());
 
 fn file_store_lock() -> std::sync::MutexGuard<'static, ()> {
@@ -284,7 +284,7 @@ pub struct MemoryStore {
 }
 
 impl SecretStore for MemoryStore {
-    // 毒化照用（IR2-J-09）：这是密钥库整体不可用时的最后回落，旧实现锁一毒化就恒返回错误
+    // 毒化照用：这是密钥库整体不可用时的最后回落，旧实现锁一毒化就恒返回错误
     fn get(&self, key: &str) -> Result<Option<String>, IntegrationError> {
         Ok(crate::supervise::lock_recover(&self.map)
             .0
@@ -340,14 +340,14 @@ pub struct LoadedOverlayToken {
     pub reset: bool,
     /// 本次是否写回了密钥库
     pub persisted: bool,
-    /// 写回失败的原因（CR-40：此时 token 仍可用，调用方沿用内存值）
+    /// 写回失败的原因（此时 token 仍可用，调用方沿用内存值）
     pub persist_error: Option<String>,
-    /// 读密钥库失败的原因（IR-D-15：此时**不写回**，本会话用内存 token）
+    /// 读密钥库失败的原因（此时**不写回**，本会话用内存 token）
     pub read_error: Option<String>,
 }
 
 /// 生成 / 归一覆盖页 token：合法的 32 hex 转小写沿用，否则重新随机
-/// （`httpOverlay.ts:403` 构造函数与 `421 rotateToken` 同一口径）。
+/// （`httpOverlay.ts` 构造函数与 `421 rotateToken` 同一口径）。
 ///
 /// WP-2C W3 / P3-4 自 `integrations/http_overlay.rs` 搬来（那边留 `pub use`）。
 #[must_use]
@@ -369,7 +369,7 @@ pub fn new_token() -> String {
 
 /// 取出（必要时生成并落盘）覆盖页 token。
 ///
-/// 对应 TS `mainIntegrations.ts:212 syncHttpOverlay` 的前半段：
+/// 对应 TS `mainIntegrations.ts` `syncHttpOverlay` 的前半段：
 ///
 /// | TS 分支 | 这里 |
 /// | --- | --- |
@@ -379,11 +379,11 @@ pub fn new_token() -> String {
 ///
 /// 取值优先级：密钥库里的合法 token → `in_memory`（本会话已在用的 token）→ 新生成。
 ///
-/// **写回失败不换 token**（CR-40）：结果里带 `persist_error`，调用方把 token 留在内存，
+/// **写回失败不换 token**：结果里带 `persist_error`，调用方把 token 留在内存，
 /// 下次同步作为 `in_memory` 传回来——否则凭据管理器不可用时每次集成同步都换新 token，
 /// OBS 地址跟着漂移。
 ///
-/// **读失败不写回**（IR-D-15）：读报错时不知道库里有没有 token，按「没有」处理就会生成新 token
+/// **读失败不写回**：读报错时不知道库里有没有 token，按「没有」处理就会生成新 token
 /// 并覆盖掉真实值（启动时凭据管理器临时读不出——服务刚起、被安全软件拦——主播的 OBS 浏览器源
 /// 地址就此失效，还没有任何提示）。此时本会话用内存 token，结果带 `read_error`；只能新生成时置
 /// `reset`，让状态页提示这次的地址对不上。
@@ -404,7 +404,7 @@ pub fn load_overlay_token(store: &dyn SecretStore, in_memory: Option<&str>) -> L
     let in_memory = in_memory.filter(|t| token_is_well_formed(t));
 
     // 内存里已有本会话的 token（上次写回失败）时不算重置：reset 在那一次已经报过。
-    // 读失败（IR-D-15）时库里可能有 token、只是读不出：只要这次只能新生成，地址就对不上
+    // 读失败时库里可能有 token、只是读不出：只要这次只能新生成，地址就对不上
     let fresh = usable.is_none() && in_memory.is_none();
     let reset = fresh && (had_something || read_error.is_some());
     let token = normalize_or_new_token(usable.as_deref().or(in_memory));
@@ -604,7 +604,7 @@ mod tests {
         assert!(!loaded.persisted, "内容没变就不该写盘");
     }
 
-    /// 库里的值形状不合法 → 重新生成、写回并置 reset（M-28：曾有 token 却读不回来，提示地址失效）。
+    /// 库里的值形状不合法 → 重新生成、写回并置 reset（曾有 token 却读不回来，提示地址失效）。
     #[test]
     fn overlay_token_reset_on_malformed() {
         let store = MemoryStore::default();
@@ -678,7 +678,7 @@ mod tests {
         }
     }
 
-    /// IR-D-15：读密钥库报错时不能按「没有」处理去生成新 token 并写回——那会覆盖掉真实 token，
+    /// 读密钥库报错时不能按「没有」处理去生成新 token 并写回——那会覆盖掉真实 token，
     /// 主播的 OBS 浏览器源地址失效且没有任何提示。读失败：不写回、本会话用内存 token、置 reset。
     #[test]
     fn read_failure_never_overwrites_the_stored_token() {
@@ -736,7 +736,7 @@ mod tests {
         assert!(legacy.is_dir(), "删不掉时原样留着");
     }
 
-    /// CR-40：密钥库写失败时沿用内存里那份 token，而不是每次同步都换新（OBS 地址漂移）。
+    /// 密钥库写失败时沿用内存里那份 token，而不是每次同步都换新（OBS 地址漂移）。
     #[test]
     fn persist_failure_keeps_in_memory_token() {
         let store = ReadOnlyStore::default();

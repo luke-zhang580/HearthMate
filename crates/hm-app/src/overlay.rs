@@ -6,7 +6,7 @@
 //! 2. **显隐**：按 [`hm_domain::policy::overlay_should_show`] 决定全屏层与四个面板的显隐；
 //! 3. **穿透**：60 fps 轮询 `GetCursorPos`，对前端上报的可交互矩形做命中测试后
 //!    `set_ignore_cursor_events`。锁定态平时直接忽略、连命中测试都不做；**按住 Alt** 时
-//!    照常命中测试，光标压在面板上即临时取消穿透，松开恢复（D-12，WP-3A，见
+//!    照常命中测试，光标压在面板上即临时取消穿透，松开恢复（见
 //!    [`hm_domain::policy::click_through_should_ignore`]），进出都经 `overlay-peek` 事件告诉前端。
 //!
 //! # 为什么穿透要轮询光标而不是听 hover
@@ -43,15 +43,15 @@ pub fn overlay_bounds_target(app: &AppHandle) -> DipRect {
     ctx.with(|c| policy::overlay_target_bounds(c.hs_window_vm.as_ref(), &fallback, now))
 }
 
-/// 全屏层是否该显示（TS `mainWindows.overlayShouldShow`）。
+/// 全屏层是否该显示。
 ///
-/// 对 `R: Runtime` 泛型（C1-09）：显隐读引擎发布的事实，MockRuntime 下有接线测试。
+/// 对 `R: Runtime` 泛型：显隐读引擎发布的事实，MockRuntime 下有接线测试。
 #[must_use]
 pub fn overlay_should_show<R: tauri::Runtime>(app: &AppHandle<R>) -> bool {
     overlay_show_facts(app).show
 }
 
-/// 显隐判定一次取齐的事实：全屏层显不显示，外加独立面板窗分模式要的两项（IR-F-02）。
+/// 显隐判定一次取齐的事实：全屏层显不显示，外加独立面板窗分模式要的两项。
 #[derive(Debug, Clone, Copy, Default)]
 struct OverlayShowFacts {
     show: bool,
@@ -71,7 +71,7 @@ fn overlay_show_facts<R: tauri::Runtime>(app: &AppHandle<R>) -> OverlayShowFacts
     ctx.with(|c| {
         let (scene_gameplay, arena_drafting) = policy::overlay_scene_flags(
             facts.scene.as_deref(),
-            // 内存侧车读到的三选一候选（TS `arenaHasDraftChoices`）
+            // 内存侧车读到的三选一候选
             facts.arena_has_draft_choices,
             draft_mode.as_deref(),
         );
@@ -101,7 +101,7 @@ fn overlay_show_facts<R: tauri::Runtime>(app: &AppHandle<R>) -> OverlayShowFacts
     })
 }
 
-/// 跟窗目标怎么下发（IR-D-23）：跟窗成功就是炉石客户区的物理像素，否则回落主显示器工作区（逻辑）。
+/// 跟窗目标怎么下发：跟窗成功就是炉石客户区的物理像素，否则回落主显示器工作区（逻辑）。
 fn overlay_placement_target(app: &AppHandle) -> policy::OverlayPlacement {
     let fallback = crate::windows::primary_work_area(app);
     let Some(ctx) = app.try_state::<AppContext>() else {
@@ -118,12 +118,12 @@ fn overlay_placement_target(app: &AppHandle) -> policy::OverlayPlacement {
     })
 }
 
-/// 把全屏透明窗贴到炉石客户区（TS `applyOverlayGeometry`）。
+/// 把全屏透明窗贴到炉石客户区。
 ///
 /// 此前 Electron 版贴的是显示器 workArea：窄边框全屏 + 可见任务栏时窗口比游戏矮约 40 px，
 /// 而留牌 / 竞技场舞台按窗口 `innerHeight` 算，卡位整体偏移。贴客户区之后舞台几何自然对齐。
 ///
-/// 跟窗下发**物理**像素（IR-D-23）：炉石客户区本来就是物理像素；绕一圈逻辑坐标的话 tao 按悬浮层
+/// 跟窗下发**物理**像素：炉石客户区本来就是物理像素；绕一圈逻辑坐标的话 tao 按悬浮层
 /// 当前所在屏的缩放换回物理，混合 DPI 下首次贴窗落错。几何缓存同样按物理外框比对。
 /// 移到另一块缩放不同的屏时 Windows 会发 `WM_DPICHANGED`、tao 按建议矩形再缩放一次：随后的
 /// Resized / ScaleFactorChanged 事件把真实几何写回缓存，下一拍比对不等就再按物理像素贴一次（同屏
@@ -134,7 +134,7 @@ pub fn apply_overlay_geometry(app: &AppHandle) {
     };
     let placement = overlay_placement_target(app);
     let ctx = app.try_state::<AppContext>();
-    // 先读几何缓存（AR-09），缓存缺失才问窗口（跨线程往返主线程）
+    // 先读几何缓存，缓存缺失才问窗口（跨线程往返主线程）
     let cached = ctx.as_ref().and_then(|c| c.overlay_geom());
     let current = cached.or_else(|| current_physical_geom(&win));
     if current.is_some_and(|g| policy::overlay_placement_matches(&g, &placement)) {
@@ -229,14 +229,14 @@ pub(crate) fn current_physical_geom(win: &tauri::WebviewWindow) -> Option<policy
     })
 }
 
-/// 刷新全屏层与四个面板的显隐（TS `updateOverlayVisibility`）。
+/// 刷新全屏层与四个面板的显隐。
 ///
-/// 全屏层该显示却不存在时经补建闸门处理（AR-10，[`request_overlay_rebuild`]）——
+/// 全屏层该显示却不存在时经补建闸门处理（[`request_overlay_rebuild`]）——
 /// 窗口崩过之后不靠用户重启应用，WebView2 反复崩溃时也不会每拍建一次窗。
 pub fn update_overlay_visibility(app: &AppHandle) {
     let facts = overlay_show_facts(app);
     let show = facts.show;
-    // 独立面板窗按对局模式分窗显隐（IR-F-02）：非本模式的那几扇收起，不留空白置顶窗
+    // 独立面板窗按对局模式分窗显隐：非本模式的那几扇收起，不留空白置顶窗
     for (panel, visible) in extra_panel_visibility(facts) {
         if let Some(w) = app.get_webview_window(panel.label()) {
             crate::windows::apply_window_visibility(&w, visible);
@@ -259,7 +259,7 @@ pub fn update_overlay_visibility(app: &AppHandle) {
     }
 }
 
-/// 四扇独立面板窗各自该不该显示（IR-F-02）：各按 [`policy::extra_panel_should_show`] 分模式，
+/// 四扇独立面板窗各自该不该显示：各按 [`policy::extra_panel_should_show`] 分模式，
 /// 不与全屏层共用同一个 `show`。
 fn extra_panel_visibility(facts: OverlayShowFacts) -> [(policy::ExtraPanel, bool); 4] {
     let panels = policy::ExtraPanelShowInput {
@@ -275,7 +275,7 @@ fn is_quitting(app: &AppHandle) -> bool {
         .is_some_and(|ctx| ctx.with(|c| c.is_quitting))
 }
 
-/// 悬浮层「该显示却没有窗口」/ 窗口被销毁：经 [`policy::WindowRecovery`] 决定怎么补建（AR-10）。
+/// 悬浮层「该显示却没有窗口」/ 窗口被销毁：经 [`policy::WindowRecovery`] 决定怎么补建。
 ///
 /// 冷启动第一扇立即建；之后的丢失 400 ms 防抖、60 s 内至多 5 次；超预算只记一条日志。
 pub fn request_overlay_rebuild(app: &AppHandle, should_show: bool) {
@@ -330,7 +330,7 @@ pub fn request_overlay_rebuild(app: &AppHandle, should_show: bool) {
     }
 }
 
-/// 下发穿透状态（TS `applyOverlayIgnore`）。
+/// 下发穿透状态。
 ///
 /// `ignore` 是前端请求的值；锁定态压过它（锁定 + Alt 临时交互期间前端请求不生效，
 /// 见 [`policy::overlay_ignore_from_request`]）。与**窗口上已生效的**值相同时不重复下发。
@@ -366,7 +366,7 @@ fn apply_polled_ignore<R: tauri::Runtime>(app: &AppHandle<R>, ignore: bool) {
 
 /// 把期望的穿透态真正下发到窗口上。窗口不存在 / 还没显示时是空操作。
 ///
-/// 对 `R: Runtime` 泛型（C1-09）：AR-05 的兜底下发要能在 MockRuntime 下接线测试。
+/// 对 `R: Runtime` 泛型：AR-05 的兜底下发要能在 MockRuntime 下接线测试。
 pub fn sync_overlay_ignore_after_show<R: tauri::Runtime>(app: &AppHandle<R>) {
     let Some(win) = crate::window_handles::overlay_window(app) else {
         return;
@@ -374,14 +374,14 @@ pub fn sync_overlay_ignore_after_show<R: tauri::Runtime>(app: &AppHandle<R>) {
     let Some(ctx) = app.try_state::<AppContext>() else {
         return;
     };
-    // 可见性读几何缓存（AR-09：穿透轮询每拍都走到这里，不能每拍问一次主线程）
+    // 可见性读几何缓存（穿透轮询每拍都走到这里，不能每拍问一次主线程）
     let visible = ctx
         .overlay_geom()
         .map_or_else(|| win.is_visible().unwrap_or(false), |g| g.visible);
     if !visible {
         return;
     }
-    // 比对 → 下发 → 记账同一把小锁（A2-11）：命令线程与 60 fps 轮询并发下发时，
+    // 比对 → 下发 → 记账同一把小锁：命令线程与 60 fps 轮询并发下发时，
     // 投递顺序 = 记账顺序，已生效值不会与窗口实际状态错开
     if let Some(Err(e)) = ctx.apply_overlay_ignore_with(|next| win.set_ignore_cursor_events(next)) {
         tracing::warn!("[overlay] 穿透下发失败：{e}");
@@ -417,7 +417,7 @@ fn click_through_poll_ms(hs_running: bool, overlay_visible: bool) -> u64 {
 /// 炉石没在跑且悬浮层不可见时降到 `CLICK_THROUGH_IDLE_POLL_MS` 一拍（C14，见 `click_through_poll_ms`）；
 /// 慢拍里命中测试照跑一拍，只是拉长间隔。
 ///
-/// 每拍经 [`crate::supervise::Supervisor::tick`] 隔离 panic（AR-05）：panic 后**先强制下发一次
+/// 每拍经 [`crate::supervise::Supervisor::tick`] 隔离 panic：panic 后**先强制下发一次
 /// `ignore = true`**（循环恰好死在「不穿透」态时整屏吃鼠标、游戏点不动），再按退避重启。
 pub fn spawn_click_through_loop(app: &AppHandle) {
     let handle = app.clone();
@@ -450,13 +450,13 @@ pub fn spawn_click_through_loop(app: &AppHandle) {
 pub(crate) struct ClickThroughBeat {
     /// 下一拍的间隔：在这一拍**之前**按炉石进程与悬浮层可见性定好（C14）。
     period_ms: u64,
-    /// 这一拍 panic 了：兜底已强制回到穿透，循环先退避这么久（AR-05）。
+    /// 这一拍 panic 了：兜底已强制回到穿透，循环先退避这么久。
     backoff_ms: Option<u64>,
 }
 
 /// 穿透循环的一拍（从 [`spawn_click_through_loop`] 抽出，MockRuntime 下可驱动）：先定下一拍间隔
 /// （C14，[`click_through_poll_ms`]），再经 [`click_through_step`] 跑 `tick`，panic 时兜底
-/// [`force_click_through`]（AR-05）。应用正在退出时返回 `None`（循环结束）；上下文未装配时
+/// [`force_click_through`]。应用正在退出时返回 `None`（循环结束）；上下文未装配时
 /// 这一拍什么都不做（按 60 fps 等下一拍）。
 pub(crate) fn click_through_beat<R: tauri::Runtime>(
     handle: &AppHandle<R>,
@@ -472,7 +472,7 @@ pub(crate) fn click_through_beat<R: tauri::Runtime>(
     if quitting {
         return None;
     }
-    // C14：下一拍间隔在这一拍前定好（几何缓存一把小锁，AR-09）
+    // C14：下一拍间隔在这一拍前定好（几何缓存一把小锁）
     let overlay_visible = ctx.overlay_geom().is_some_and(|g| g.visible);
     let period_ms = click_through_poll_ms(hs_running, overlay_visible);
     let backoff_ms = click_through_step(ctx.supervisor(), ctx.now_ms(), tick, || {
@@ -484,7 +484,7 @@ pub(crate) fn click_through_beat<R: tauri::Runtime>(
     })
 }
 
-/// 穿透轮询的「一拍 + panic 兜底」（AR-05；A2-17 把它从循环里抽出来以便注入 panic）。
+/// 穿透轮询的「一拍 + panic 兜底」（A2-17 把它从循环里抽出来以便注入 panic）。
 ///
 /// `tick` 经监督器隔离 panic；panic 了就**先强制回到穿透**（`fallback`，生产是
 /// [`force_click_through`]：循环恰好死在「不穿透」态时整屏吃鼠标、游戏点不动），再交回退避时长。
@@ -507,7 +507,7 @@ pub(crate) fn click_through_step(
 
 /// 穿透轮询的一拍。
 ///
-/// **只读几何缓存**（AR-09）：旧实现每拍 `is_visible` / `scale_factor` / `outer_position` /
+/// **只读几何缓存**：旧实现每拍 `is_visible` / `scale_factor` / `outer_position` /
 /// `inner_size` 四次跨线程往返主线程，主线程一卡穿透就跟着停。
 fn click_through_tick<R: tauri::Runtime>(handle: &AppHandle<R>) {
     click_through_tick_with(handle, alt_key_down, cursor_position);
@@ -527,7 +527,7 @@ fn click_through_tick_with<R: tauri::Runtime>(
         return;
     }
     let locked = ctx.read_settings(|c| c.settings.click_through_locked());
-    // D-12：锁定态只在按住 Alt 时才需要光标；没按就连 GetCursorPos 都省掉
+    // 锁定态只在按住 Alt 时才需要光标；没按就连 GetCursorPos 都省掉
     let alt = locked && read_alt();
     let cursor = if locked && !alt { None } else { read_cursor() };
     let decision = ctx.with(|c| {
@@ -545,7 +545,7 @@ fn click_through_tick_with<R: tauri::Runtime>(
     apply_polled_ignore(handle, ignore);
 }
 
-/// 告诉悬浮层 Alt 临时交互的进出（D-12）。退出时 webview 已收不到鼠标事件，
+/// 告诉悬浮层 Alt 临时交互的进出。退出时 webview 已收不到鼠标事件，
 /// Alt 唤出的说明 / 卡牌大图只能靠这条事件收起。
 fn notify_overlay_peek<R: tauri::Runtime>(app: &AppHandle<R>, peek: bool) {
     if let Err(e) = crate::bus::emit_to_window(
@@ -560,7 +560,7 @@ fn notify_overlay_peek<R: tauri::Runtime>(app: &AppHandle<R>, peek: bool) {
 
 /// 强制回到「穿透」（AR-05 的兜底）：把期望值与已生效值一起重置后下发，绕过去重。
 ///
-/// 期望值只改这一次：锁定态 / 前端上报在下一拍照常接管。对 `R: Runtime` 泛型（C1-09）。
+/// 期望值只改这一次：锁定态 / 前端上报在下一拍照常接管。对 `R: Runtime` 泛型。
 pub fn force_click_through<R: tauri::Runtime>(app: &AppHandle<R>) {
     let Some(ctx) = app.try_state::<AppContext>() else {
         return;
@@ -604,7 +604,7 @@ pub fn cursor_position() -> Option<(f64, f64)> {
     None
 }
 
-/// Alt（左右任一）此刻是否按着（D-12，WP-3A）。
+/// Alt（左右任一）此刻是否按着。
 ///
 /// 悬浮层窗口不抢焦点，键盘消息到不了它；`GetAsyncKeyState` 读的是全局物理键态，
 /// 与哪个窗口在前台无关。最高位 = 当前按下。
@@ -671,7 +671,7 @@ mod tests {
         ctx.with(|c| (c.overlay_ignoring, c.overlay_ignoring_applied))
     }
 
-    /// A2-11：显示后的下发经 `apply_overlay_ignore_with` 记下已生效值（比对 → 下发 → 记账同锁的原子性见
+    /// 显示后的下发经 `apply_overlay_ignore_with` 记下已生效值（比对 → 下发 → 记账同锁的原子性见
     /// `context::tests::overlay_ignore_compare_send_record_is_atomic`）；窗口未显示时不下发（GTK 上会 abort）。
     #[test]
     fn sync_after_show_records_the_applied_ignore_only_when_visible() {
@@ -692,7 +692,7 @@ mod tests {
         assert_eq!(ignoring(&ctx), (false, Some(false)), "期望值变了才再下发");
     }
 
-    /// A2-17 / AR-05：穿透循环的一拍经监督器跑 `tick`；panic 的兜底是 `force_click_through`（期望值与
+    /// 穿透循环的一拍经监督器跑 `tick`；panic 的兜底是 `force_click_through`（期望值与
     /// 已生效值一起回到「忽略鼠标」）并交回退避；正常一拍照跑、不退避；退出中循环结束、不再跑。
     #[test]
     fn click_through_beat_falls_back_to_force_click_through() {
@@ -778,7 +778,7 @@ mod tests {
         assert!(!super::alt_key_down(), "Linux 占位恒「没按」");
     }
 
-    /// IR-F-02：四扇独立面板窗各按 `extra_panel_should_show` 分模式显隐，不与全屏层共用同一个 `show`。
+    /// 四扇独立面板窗各按 `extra_panel_should_show` 分模式显隐，不与全屏层共用同一个 `show`。
     #[test]
     fn extra_panel_windows_use_per_mode_visibility() {
         use super::{extra_panel_visibility, OverlayShowFacts};
@@ -814,7 +814,7 @@ mod tests {
         }
     }
 
-    /// D-12：轮询结论直接作期望值（锁定 + Alt + 光标压在面板上即临时解除穿透，不被「锁定即穿透」压回），
+    /// 轮询结论直接作期望值（锁定 + Alt + 光标压在面板上即临时解除穿透，不被「锁定即穿透」压回），
     /// 进出临时交互态先于下发切换；锁定没按 Alt 时连光标都不读，未锁定时不读 Alt。前端请求走
     /// `overlay_ignore_from_request`：锁定时压回穿透，Alt 临时交互期间不理会。
     #[test]

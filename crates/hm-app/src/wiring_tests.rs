@@ -1,6 +1,6 @@
 //! 编排层接线测试（C1-09 / A2-17 / S5）：MockRuntime + 真 `AppContext` / 真引擎 / 真存储。
 //!
-//! 上一轮审阅（A2-17）同时回退 6 处接线后，hm-app 的 423 条测试全绿——测试只护组件、不护接线。
+//! 上一轮审阅同时回退 6 处接线后，hm-app 的 423 条测试全绿——测试只护组件、不护接线。
 //! 这里每条都走生产的编排函数（对 `R: Runtime` 泛型化之后 MockRuntime 可以直接驱动），
 //! 回退对应接线就会红：
 //!
@@ -37,7 +37,7 @@ fn patch(v: serde_json::Value) -> serde_json::Map<String, serde_json::Value> {
     v.as_object().expect("对象").clone()
 }
 
-/// AR-08：两条线程（watcher / 定时器）并发 `drain_engine`，持久化线程的投递顺序必须等于取走顺序。
+/// 两条线程（watcher / 定时器）并发 `drain_engine`，持久化线程的投递顺序必须等于取走顺序。
 ///
 /// 每条线程在引擎锁内写一个递增编号的侧车牌集（编号在锁内发放，于是「写」按锁序编号），
 /// 随后取走投递：取走顺序下投出的编号严格递增。取走与入队若不在同一次持锁内（回退 AR-08），
@@ -277,7 +277,7 @@ impl crate::app::ExitEffects for RecordedExit {
     }
 }
 
-/// CR-52 / CR-53：`ExitRequested` 的三种去向都真的接到了执行面——托盘驻留只拦不清理；
+/// `ExitRequested` 的三种去向都真的接到了执行面——托盘驻留只拦不清理；
 /// OBS 在跑时先拦下、置退出中、等 OBS 收尾（第二次退出才清理）；其余直接清理。
 #[test]
 fn exit_request_routes_to_tray_obs_settle_or_shutdown() {
@@ -320,7 +320,7 @@ fn exit_request_routes_to_tray_obs_settle_or_shutdown() {
     assert_eq!(fx.take(), vec!["shutdown"]);
 }
 
-/// CR-53：主窗真的关了（没拦成隐藏）之后，悬浮层与独立面板一并销毁、记为我方销毁（不补建）。
+/// 主窗真的关了（没拦成隐藏）之后，悬浮层与独立面板一并销毁、记为我方销毁（不补建）。
 /// 否则隐藏的悬浮层让 Tauri 永远等不到「最后一扇窗关了」，进程无窗无托盘地活着。
 #[test]
 fn main_window_destroyed_tears_down_overlay_and_panels() {
@@ -431,8 +431,8 @@ fn main_rebuild_never_swallows_explicit_exit_restart_or_shutdown() {
     assert_eq!(fx.take(), vec!["shutdown"]);
 }
 
-/// AR-01：set-setting 的「读旧值 → 写 → 按旧值跑副作用」整段串行——第二条非几何补丁要等第一条的
-/// 副作用跑完才拿到串行闸；纯几何补丁（面板拖动）不排这把锁（A2-09）。
+/// set-setting 的「读旧值 → 写 → 按旧值跑副作用」整段串行——第二条非几何补丁要等第一条的
+/// 副作用跑完才拿到串行闸；纯几何补丁（面板拖动）不排这把锁。
 #[test]
 fn set_setting_read_modify_write_is_serialized_but_geometry_is_not() {
     use crate::ipc::core::write_setting_patch;
@@ -493,7 +493,7 @@ fn set_setting_read_modify_write_is_serialized_but_geometry_is_not() {
     );
 }
 
-/// AR-05：穿透循环一拍 panic（循环恰好死在「不穿透」态时整屏吃鼠标、游戏点不动）→
+/// 穿透循环一拍 panic（循环恰好死在「不穿透」态时整屏吃鼠标、游戏点不动）→
 /// 兜底必须把悬浮层强制回穿透并**真的下发**到窗口；正常一拍不触发兜底。
 #[test]
 fn click_through_panic_falls_back_to_force_click_through() {
@@ -584,8 +584,8 @@ impl crate::app::ProcessIoEffects for ProcessIoRecorder {
     }
 }
 
-/// CR-54：Tauri 没有 screen 事件，显示器增删 / 缩放变化随进程探测那一拍轮询——阻塞池那一半
-/// （[`crate::app::process_io_steps`]）每拍都查显示器；炉石刚退出时先重跑 `log.config` 自检（F2-01）。
+/// Tauri 没有 screen 事件，显示器增删 / 缩放变化随进程探测那一拍轮询——阻塞池那一半
+/// （[`crate::app::process_io_steps`]）每拍都查显示器；炉石刚退出时先重跑 `log.config` 自检。
 /// 安装目录 `client.config` 排在重算安装目录之后（用这一拍刚算出的目录），炉石刚退出时强制重做。
 /// A10：经效果替身断言调用序列，替掉钉 `hs_process_io_tick` 函数体的源码锁。
 #[test]
@@ -621,7 +621,7 @@ fn process_check_tick_broadcasts_client_config_changes() {
     assert_eq!(fx.take(), ["logs", "install_dir", "client_config", "refit"]);
 }
 
-/// IR-D-07：进程探测一拍重算安装目录后，目录或 F2-05 拒绝原因变了就要广播——炉石没开时
+/// 进程探测一拍重算安装目录后，目录或 F2-05 拒绝原因变了就要广播——炉石没开时
 /// 跟窗 / 内存读取 / watcher 都不推帧，旧实现只写进 `Ctx`，设置页的拒绝原因永远到不了渲染层。
 /// 重算本身报不报变化见 `app::tests` 的 `refresh_hs_install_dir_reports_reject_changes`；
 /// A10：经效果替身驱动 [`crate::app::process_io_steps`]，替掉源码锁。
@@ -642,7 +642,7 @@ fn process_check_tick_broadcasts_install_dir_changes() {
     );
 }
 
-/// C1-09：广播接线端到端——引擎写入 → 建帧（引擎锁 → `Ctx` 短持 → 锁外序列化）→ 每扇窗各收到
+/// 广播接线端到端——引擎写入 → 建帧（引擎锁 → `Ctx` 短持 → 锁外序列化）→ 每扇窗各收到
 /// 一份热帧，seq 随之前进。
 #[test]
 fn deliver_frame_carries_engine_writes_to_every_window() {
@@ -693,7 +693,7 @@ fn deliver_frame_carries_engine_writes_to_every_window() {
     assert!(second["seq"].as_i64().expect("seq") > first["seq"].as_i64().expect("seq"));
 }
 
-/// w0-channel（WASM 批 0 ②）：广播接线走每窗 Channel——引擎写入 → `deliver_frame` → 订阅了 Channel 的
+/// 广播接线走每窗 Channel——引擎写入 → `deliver_frame` → 订阅了 Channel 的
 /// 悬浮层从自己的 Channel 收到带着写入的热帧（原始字节，载荷与事件路径同形），没订阅的主窗照旧收事件。
 #[test]
 fn deliver_frame_writes_subscribed_windows_through_their_channel() {
@@ -753,7 +753,7 @@ fn deliver_frame_writes_subscribed_windows_through_their_channel() {
     assert_eq!(crate::test_support::count(&main_states, "main"), 2);
 }
 
-/// r10-gaps-b：按窗口裁剪的两类对称——经 Channel 收流的悬浮层 / 独立面板的热帧不带状态页整页与首启引导
+/// 按窗口裁剪的两类对称——经 Channel 收流的悬浮层 / 独立面板的热帧不带状态页整页与首启引导
 /// （`status.page` / `status.onboarding`，主窗专属，每帧 3–6 KB），健康汇总照带；主窗的热帧不带悬浮层阶段机
 /// （`overlay`，悬浮层类专属）。`get-state` 全量快照两样都带。回退 `compose_frame` 的受众拼装（或投递不按受众挑
 /// 字节）即红。
@@ -810,7 +810,7 @@ fn channel_frames_are_trimmed_per_window_class() {
     assert!(snapshot.get("overlay").is_some());
 }
 
-/// C1-09：引擎定时器按上下文注入的时钟到点（旧实现直接读墙钟，定时器一拍测不了）。
+/// 引擎定时器按上下文注入的时钟到点（旧实现直接读墙钟，定时器一拍测不了）。
 #[test]
 fn engine_timers_step_follows_the_injected_clock() {
     use hm_data::clock::Clock;
@@ -839,7 +839,7 @@ fn engine_timers_step_follows_the_injected_clock() {
     );
 }
 
-/// IR-D-01：「GAMEPLAY 有行无事件」告警（B1-13）到点成立的那一拍，引擎定时器必须广播——
+/// 「GAMEPLAY 有行无事件」告警到点成立的那一拍，引擎定时器必须广播——
 /// 按上下文注入的时钟判到点。旧实现定时器只看 `tick_timers` / `take_changed`，告警翻转不推帧，
 /// 离开 GAMEPLAY 时监视器清零，告警从没上过屏。
 #[test]

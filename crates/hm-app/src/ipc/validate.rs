@@ -1,4 +1,4 @@
-//! 入参校验器（`archive/electron-ts:src/main/ipcSchema.ts` 的 `parse*` 一族）在 [`hm_domain::ipc_validate`]。
+//! 入参校验器在 [`hm_domain::ipc_validate`]。
 //!
 //! 留在 hm-app 的只有碰宿主的部分：
 //! - [`parse_meta_decks_query`]：调 `hm_data::cloud::meta_decks::normalize_meta_format`（hm-domain 不依赖 hm-data）；
@@ -26,7 +26,7 @@ pub(crate) fn parse_payload<T: DeserializeOwned>(
         .ok()
 }
 
-/// `get-meta-decks` 入参（WP-4E）：`{ format }` 只认 `standard` / `wild`，缺省或其它一律 `standard`。
+/// `get-meta-decks` 入参：`{ format }` 只认 `standard` / `wild`，缺省或其它一律 `standard`。
 #[must_use]
 pub fn parse_meta_decks_query(raw: Option<&Value>) -> String {
     let format = raw
