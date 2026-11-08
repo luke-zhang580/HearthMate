@@ -4,7 +4,7 @@
 //! 从 hm-app `src/status.rs` 拆出（WP-2C W3 / P3-1），供 [`crate::status`]、[`crate::status_page`]、
 //! [`crate::onboarding`] 共用——三者都只向下引本模块，断开 status ↔ status_page ↔ onboarding 的环。
 
-use hm_contract::types::{CardsDbVM, GameVM, HsVM};
+use hm_contract::types::{CardsDbVM, GameVM, HostErrorVM, HsVM};
 use serde_json::Value;
 
 /// 状态页 / 首启引导从设置里读值的口（WP-2C W3 / P3-1）：hm-domain 不认识 hm-app 的 `SettingsStore`
@@ -66,8 +66,8 @@ pub struct StatusInput<'a> {
     pub archetypes_patch: Option<&'a str>,
     /// 活动集战绩里有竞技场局（TS 看的是战绩页已加载的那一页缓存，宿主看整个活动集——只会更早亮起）
     pub has_arena_match: bool,
-    /// 安装目录 `client.config` 读改写失败的原文（宿主壳层的结论；只有状态页那一行读，不进 `hs`）
-    pub client_config_error: Option<&'a str>,
+    /// 安装目录 `client.config` 读改写的失败（宿主壳层的结论；只有状态页那一行读，不进 `hs`）
+    pub client_config_error: Option<&'a HostErrorVM>,
 }
 
 /// 字符串字段的 JS 真值：有值且非空。

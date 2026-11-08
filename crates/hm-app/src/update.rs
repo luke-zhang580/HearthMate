@@ -18,6 +18,8 @@
 //! `hs.updateSourceConfigured`）。HTTP 那一段由 [`JsonFetcher`] 注入，生产实现是
 //! [`NetFetcher`]（`hm_data::net` 的受限 fetch：重定向白名单 / 5 跳 / 体积上限 / 超时）。
 
+use hm_core::types::HostErrorVM;
+use hm_data::net::HttpError;
 use serde_json::Value;
 use tauri::{AppHandle, Manager as _};
 
@@ -134,22 +136,22 @@ pub fn update_check_error_message(raw: &str) -> String {
 pub struct UpdateCheckResult {
     /// 检测到的新版本号（如 `v1.2.3`）
     pub available: Option<String>,
-    /// 失败原因；成功 / 无更新时 `None`
-    pub error: Option<String>,
+    /// 失败（类别 + 原文）；成功 / 无更新时 `None`
+    pub error: Option<HostErrorVM>,
 }
 
 /// HTTP 那一段的注入点。
 ///
 /// 生产实现是 [`NetFetcher`]（`hm_data::net` 的受限 fetch：重定向白名单 / 5 跳 /
 /// 体积上限 / 超时）；测试用假实现。
-/// 返回 `Err(status)` 表示 HTTP 状态码错误，`Err(0)` 表示传输层失败。
+/// 失败原样回 [`HttpError`]：状态码看 `Status`，类别看 [`HttpError::err_kind`]。
 pub trait JsonFetcher {
     /// 拉一份 JSON。
     ///
     /// # Errors
     ///
     /// 传输失败或状态码非 2xx。
-    fn fetch_json(&self, url: &str) -> Result<Value, (u16, String)>;
+    fn fetch_json(&self, url: &str) -> Result<Value, HttpError>;
 }
 
 /// 受限 fetch 的注入：走 `hm_data::net` 的 [`hm_data::net::HttpClient`]。
@@ -170,7 +172,7 @@ impl NetFetcher {
 }
 
 impl JsonFetcher for NetFetcher {
-    fn fetch_json(&self, url: &str) -> Result<Value, (u16, String)> {
+    fn fetch_json(&self, url: &str) -> Result<Value, HttpError> {
         let mut req = hm_data::net::HttpRequest::new(
             url,
             UPDATE_CHECK_MAX_BYTES as u64,
@@ -179,10 +181,7 @@ impl JsonFetcher for NetFetcher {
         for (name, value) in GITHUB_HEADERS {
             req = req.with_header(name, value);
         }
-        self.client.fetch_json_limited(&req).map_err(|e| match e {
-            hm_data::net::HttpError::Status(code) => (code, format!("HTTP {code}")),
-            other => (0, other.to_string()),
-        })
+        self.client.fetch_json_limited(&req)
     }
 }
 
@@ -198,10 +197,13 @@ pub fn run_update_check(
             error: None,
         },
         // 404 = 仓库尚无发行版（或仓库私有）：不算失败，不给用户报「更新检查失败」
-        Err((404, _)) => UpdateCheckResult::default(),
-        Err((_, message)) => UpdateCheckResult {
+        Err(HttpError::Status(404)) => UpdateCheckResult::default(),
+        Err(e) => UpdateCheckResult {
             available: None,
-            error: Some(update_check_error_message(&message)),
+            error: Some(HostErrorVM {
+                kind: e.err_kind(),
+                detail: update_check_error_message(&e.to_string()),
+            }),
         },
     }
 }
@@ -241,7 +243,7 @@ pub fn schedule_update_check(app: &AppHandle) {
         .await
         .unwrap_or_else(|| UpdateCheckResult {
             available: None,
-            error: Some(update_check_error_message("join")),
+            error: Some(hm_core::err_kind::other(update_check_error_message("join"))),
         });
         let Some(ctx) = handle.try_state::<AppContext>() else {
             return;
@@ -249,7 +251,7 @@ pub fn schedule_update_check(app: &AppHandle) {
         ctx.with(|c| {
             c.update_check_scheduled = false;
             if let Some(e) = result.error.clone() {
-                tracing::warn!("[update] 检查失败：{e}");
+                tracing::warn!("[update] 检查失败：{}", e.detail);
                 c.update_check_error = Some(e);
                 return;
             }
@@ -270,6 +272,8 @@ mod tests {
         resolve_update_repo, run_update_check, update_check_error_message,
         update_source_configured, JsonFetcher, UpdateCheckResult, BUNDLED_UPDATE_REPO,
     };
+    use hm_core::err_kind::ErrKind;
+    use hm_data::net::HttpError;
     use serde_json::{json, Value};
 
     fn is_newer_version(remote: &str, local: &str) -> bool {
@@ -424,25 +428,33 @@ mod tests {
         assert_eq!(resolve_update_repo(|_| None, "not a repo"), "");
     }
 
-    struct Fake(Result<Value, (u16, String)>);
+    struct Fake(fn() -> Result<Value, HttpError>);
     impl JsonFetcher for Fake {
-        fn fetch_json(&self, _url: &str) -> Result<Value, (u16, String)> {
-            self.0.clone()
+        fn fetch_json(&self, _url: &str) -> Result<Value, HttpError> {
+            (self.0)()
         }
     }
 
     #[test]
     fn check_maps_404_to_no_error() {
-        let r = run_update_check("u", "0.9.0", &Fake(Err((404, "not found".to_string()))));
+        let r = run_update_check("u", "0.9.0", &Fake(|| Err(HttpError::Status(404))));
         assert_eq!(r, UpdateCheckResult::default());
-        let bad = run_update_check("u", "0.9.0", &Fake(Err((500, "  ".to_string()))));
-        assert_eq!(bad.error.as_deref(), Some("update check failed"));
-        let ok = run_update_check("u", "0.9.0", &Fake(Ok(json!({ "tag_name": "v0.9.5" }))));
+        let bad = run_update_check("u", "0.9.0", &Fake(|| Err(HttpError::Status(500))));
+        let bad = bad.error.expect("500 算失败");
+        assert_eq!(
+            (bad.kind, bad.detail.as_str()),
+            (ErrKind::Other, "HTTP 500")
+        );
+        let ok = run_update_check("u", "0.9.0", &Fake(|| Ok(json!({ "tag_name": "v0.9.5" }))));
         assert_eq!(ok.available.as_deref(), Some("v0.9.5"));
         assert!(ok.error.is_none());
-        // 传输层失败（状态码 0）照常回 error，不 panic
-        let down = run_update_check("u", "0.9.0", &Fake(Err((0, "timed out".to_string()))));
-        assert_eq!(down.error.as_deref(), Some("timed out"));
+        // 传输层失败照常回 error（类别在这里判），不 panic
+        let down = run_update_check("u", "0.9.0", &Fake(|| Err(HttpError::Timeout)));
+        let err = down.error.expect("超时算失败");
+        assert_eq!(
+            (err.kind, err.detail.as_str()),
+            (ErrKind::Timeout, "request timed out")
+        );
         assert!(down.available.is_none());
     }
 

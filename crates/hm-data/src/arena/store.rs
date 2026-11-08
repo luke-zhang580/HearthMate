@@ -68,8 +68,8 @@ use std::sync::Arc;
 
 use hm_core::types::{
     ArenaDeckEntry, ArenaMode, ArenaOfferVM, ArenaPick, ArenaRun, ArenaRunTally,
-    ArenaSideboardEntry, StoreIssue, StoreIssueKind, StoreKind, ARENA_RUN_MAX_DECK_CODES,
-    MAX_ARENA_RUNS,
+    ArenaSideboardEntry, HostErrorVM, StoreIssue, StoreIssueKind, StoreKind,
+    ARENA_RUN_MAX_DECK_CODES, MAX_ARENA_RUNS,
 };
 use indexmap::{IndexMap, IndexSet};
 use serde::Serialize;
@@ -530,7 +530,8 @@ impl ArenaStore {
                     None,
                     None,
                     None,
-                    Some(error.to_string()),
+                    None,
+                    Some(hm_core::err_kind::io_error(&error)),
                 );
                 return;
             }
@@ -558,6 +559,7 @@ impl ArenaStore {
                 None,
                 None,
                 Some(crate::fs::INVALID_UTF8_DETAIL.to_string()),
+                None,
             );
         }
     }
@@ -606,6 +608,7 @@ impl ArenaStore {
                 Some(dropped as i64),
                 Some(candidates.len() as i64),
                 None,
+                None,
             );
         }
         true
@@ -618,7 +621,7 @@ impl ArenaStore {
             self.snapshot_unprotected = true;
         }
         let name = backup.as_deref().map(base_name);
-        self.note_issue(StoreIssueKind::Corrupt, name, None, None, None);
+        self.note_issue(StoreIssueKind::Corrupt, name, None, None, None, None);
     }
 
     /// 部分记录损坏 / 有损读时先复制备份；原文件保留到净化后的原子写成功。
@@ -637,6 +640,7 @@ impl ArenaStore {
         dropped: Option<i64>,
         total: Option<i64>,
         detail: Option<String>,
+        error: Option<HostErrorVM>,
     ) {
         self.issue_list.retain(|item| item.kind != kind);
         self.issue_list.push(StoreIssue {
@@ -647,6 +651,7 @@ impl ArenaStore {
             dropped,
             total,
             detail,
+            error,
         });
     }
 
@@ -1849,7 +1854,8 @@ impl ArenaStore {
                     None,
                     None,
                     None,
-                    Some(text.clone()),
+                    None,
+                    Some(error.host_error()),
                 );
                 if !self.persist_warned {
                     self.persist_warned = true;

@@ -353,7 +353,10 @@ const STATE_TEMPLATE: &str = r##"{
       ]
     },
     "updateAvailable": "v1.2.3",
-    "updateCheckError": "timeout",
+    "updateCheckError": {
+      "kind": "timeout",
+      "detail": "request timed out"
+    },
     "updateSourceConfigured": true,
     "hotkeyRegisterFailures": [
       {
@@ -367,7 +370,10 @@ const STATE_TEMPLATE: &str = r##"{
         "conflictsWith": "hotkeyToggleOverlay"
       }
     ],
-    "autoLaunchError": "denied",
+    "autoLaunchError": {
+      "kind": "perm",
+      "detail": "Access is denied. (os error 5)"
+    },
     "pendingMatchWrites": {
       "retrying": 2,
       "failed": 1,
@@ -393,14 +399,22 @@ const STATE_TEMPLATE: &str = r##"{
       {
         "store": "arena",
         "kind": "read-error",
-        "ts": 1758268800124
+        "ts": 1758268800124,
+        "detail": "wal",
+        "error": {
+          "kind": "busy",
+          "detail": "The process cannot access the file because it is being used by another process. (os error 32)"
+        }
       }
     ],
     "restoreNotice": {
       "kind": "deferred",
       "files": 3,
       "attempts": 1,
-      "error": "EBUSY",
+      "error": {
+        "kind": "busy",
+        "detail": "The process cannot access the file because it is being used by another process. (os error 32)"
+      },
       "ts": 1758268800125
     },
     "obsConnected": true,
@@ -584,7 +598,10 @@ const STATE_TEMPLATE: &str = r##"{
     "netHealth": {
       "slow": true,
       "slowSince": 1758268700000,
-      "cnFallbackError": "HTTP 503"
+      "cnFallbackError": {
+        "kind": "other",
+        "detail": "cn cards request failed: HTTP 503"
+      }
     }
   },
   "cardsDb": {

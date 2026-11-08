@@ -554,7 +554,7 @@
   "status.hotkeyRegisterFailed": "热键 {accel} 注册失败，请在设置中更换",
   "status.hotkeyDuplicate": "热键 {accel} 与本应用另一项热键重复，请在设置中更换",
   "status.autoLaunch": "开机自启",
-  "status.autoLaunchFailed": "开机自启设置写入失败（系统拒绝），可重试或改用手动方式",
+  "status.autoLaunchFailed": "开机自启设置写入失败（{err}），可重试或改用手动方式",
   "status.loops": "追踪线程",
   "status.loopRestarts": "追踪线程已重启 {n} 次（已自动恢复；反复出现请导出诊断包反馈）",
   "status.loopRestarts.one": "追踪线程已重启 {n} 次（已自动恢复；反复出现请导出诊断包反馈）",

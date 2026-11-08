@@ -309,7 +309,7 @@ impl IssueBoard {
     }
 }
 
-/// 用户可编辑配置文件在、却读不了（无权限、是目录、I/O 错误）时挂的存档问题：`detail` = `<文件名>: <错误原文>`。
+/// 用户可编辑配置文件在、却读不了（无权限、是目录、I/O 错误）时挂的存档问题：`detail` = 文件名，`error` 是读失败本身。
 ///
 /// 这一次照常改用随包数据或缺省值；不挂的话与「没有这个文件」分不开，用户的覆盖文件静默失效。
 fn unreadable_config_issue(file_name: &str, error: &std::io::Error) -> StoreIssue {
@@ -320,7 +320,8 @@ fn unreadable_config_issue(file_name: &str, error: &std::io::Error) -> StoreIssu
         backup: None,
         dropped: None,
         total: None,
-        detail: Some(format!("{file_name}: {error}")),
+        detail: Some(file_name.to_string()),
+        error: Some(hm_core::err_kind::io_error(error)),
     }
 }
 
@@ -340,6 +341,7 @@ fn invalid_json_config_issue(file_name: &str, parse_error: &str) -> StoreIssue {
             "{}: {file_name}: {parse_error}",
             hm_data::data_files::INVALID_JSON_DETAIL
         )),
+        error: None,
     }
 }
 
@@ -356,6 +358,7 @@ fn lossy_config_issue(file_name: &str) -> StoreIssue {
         dropped: None,
         total: None,
         detail: Some(format!("{}: {file_name}", hm_data::fs::INVALID_UTF8_DETAIL)),
+        error: None,
     }
 }
 
@@ -402,7 +405,7 @@ pub struct RestoreNotice {
     pub files: usize,
     /// 已失败次数（`Deferred` / `Failed`）。
     pub attempts: u32,
-    pub error: Option<String>,
+    pub error: Option<hm_core::types::HostErrorVM>,
     /// 结论产生的时刻（渲染层据此只提示一次）。
     pub ts: i64,
 }
@@ -413,7 +416,7 @@ impl RestoreNotice {
         kind: RestoreNoticeKind,
         files: usize,
         attempts: u32,
-        error: Option<String>,
+        error: Option<hm_core::types::HostErrorVM>,
         ts: i64,
     ) -> Self {
         Self {
@@ -451,14 +454,8 @@ impl RestoreNotice {
             backup: None,
             dropped: None,
             total: None,
-            detail: Some(format!(
-                "{}{}",
-                self.kind.as_str(),
-                self.error
-                    .as_deref()
-                    .map(|e| format!(": {e}"))
-                    .unwrap_or_default()
-            )),
+            detail: Some(self.kind.as_str().to_string()),
+            error: self.error.clone(),
         })
     }
 }
@@ -3873,14 +3870,10 @@ exports.RELATED_CARDS_DATA = {
         for file in files {
             let issue = issues
                 .iter()
-                .find(|i| {
-                    i.store == StoreKind::Config
-                        && i.detail
-                            .as_deref()
-                            .is_some_and(|d| d.starts_with(&format!("{file}: ")))
-                })
+                .find(|i| i.store == StoreKind::Config && i.detail.as_deref() == Some(file))
                 .unwrap_or_else(|| panic!("{file} 读不了要挂一条：{issues:?}"));
             assert_eq!(issue.kind, StoreIssueKind::ReadError, "{file}");
+            assert!(issue.error.is_some(), "读失败本身进 error：{issue:?}");
         }
         drop(s);
         for file in files {
@@ -4742,7 +4735,10 @@ exports.RELATED_CARDS_DATA = {
             RestoreNoticeKind::Deferred,
             0,
             1,
-            Some("rename matches.json: busy".to_string()),
+            Some(hm_core::types::HostErrorVM {
+                kind: hm_core::types::ErrKind::Busy,
+                detail: "rename matches.json: busy".to_string(),
+            }),
             42,
         ));
         let issues = s.store_issues();
@@ -4750,9 +4746,14 @@ exports.RELATED_CARDS_DATA = {
             .iter()
             .find(|i| i.store == hm_core::types::StoreKind::Restore)
             .expect("挂一条恢复问题");
-        assert!(issue.detail.as_deref().is_some_and(|d| d.contains("busy")));
+        assert_eq!(issue.detail.as_deref(), Some("deferred"));
+        assert_eq!(
+            issue.error.as_ref().map(|e| e.kind),
+            Some(hm_core::types::ErrKind::Busy)
+        );
         let vm = serde_json::to_value(s.restore_notice_vm().expect("vm")).expect("序列化");
         assert_eq!(vm["kind"], json!("deferred"));
+        assert_eq!(vm["error"]["kind"], json!("busy"));
         assert_eq!(vm["attempts"], json!(1));
         assert_eq!(vm["ts"], json!(42));
         s.set_restore_notice(RestoreNotice::new(

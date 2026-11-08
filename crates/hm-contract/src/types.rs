@@ -2212,8 +2212,9 @@ contract! {
         pub kind: RestoreNoticeKind,
         pub files: i64,
         pub attempts: i64,
+        /// 没换成的原因（`discarded` 是标记无效的说明，类别为 `other`）
         #[serde(skip_serializing_if = "Option::is_none")]
-        pub error: Option<String>,
+        pub error: Option<HostErrorVM>,
         pub ts: i64,
     }
 }
@@ -2232,8 +2233,13 @@ contract! {
         pub dropped: Option<i64>,
         #[serde(skip_serializing_if = "Option::is_none")]
         pub total: Option<i64>,
+        /// 不是系统错误的那部分说明：出问题的位置或标记（`archive` / `wal` / `compact` / `invalid-utf8: <文件名>` /
+        /// 配置文件名 / 恢复结论 …），界面按它选句式，原文进悬停
         #[serde(skip_serializing_if = "Option::is_none")]
         pub detail: Option<String>,
+        /// 系统给的失败（类别在源头判定，界面按类别取短因，原文进悬停）
+        #[serde(skip_serializing_if = "Option::is_none")]
+        pub error: Option<HostErrorVM>,
     }
 }
 
@@ -2528,14 +2534,14 @@ contract! {
         /// 检测到的新版本号（如 v1.2.3）；无更新时缺省
         #[serde(skip_serializing_if = "Option::is_none")]
         pub update_available: Option<String>,
-        /// 最近一次更新检查失败原因；成功后清掉，不弹窗打扰用户
+        /// 最近一次更新检查失败（类别 + 原文，原文只进悬停）；成功后清掉，不弹窗打扰用户
         #[serde(skip_serializing_if = "Option::is_none")]
-        pub update_check_error: Option<String>,
+        pub update_check_error: Option<HostErrorVM>,
         /// 更新源（UPDATE_REPO）是否已配置；false 时更新检查为禁用态
         pub update_source_configured: bool,
-        /// 开机自启设置写入失败信息。i18n: status.autoLaunchFailed
+        /// 开机自启设置写入失败（类别 + 原文）。i18n: status.autoLaunchFailed
         #[serde(skip_serializing_if = "Option::is_none")]
-        pub auto_launch_error: Option<String>,
+        pub auto_launch_error: Option<HostErrorVM>,
         /// 战绩落库受控重试队列（T-02/T-04）。i18n: status.pendingMatches
         #[serde(skip_serializing_if = "Option::is_none")]
         pub pending_match_writes: Option<PendingMatchWritesVM>,
@@ -2743,10 +2749,10 @@ contract! {
         /// 进入离线快照模式的时刻（epoch ms）；不在该模式时缺省
         #[serde(skip_serializing_if = "Option::is_none")]
         pub slow_since: Option<i64>,
-        /// 国服官网卡库兜底已开启、但最近一次请求失败时的原因；可用 / 未开启时缺省。
+        /// 国服官网卡库兜底已开启、但最近一次请求失败时的原因（类别 + 原文）；可用 / 未开启时缺省。
         /// i18n: status.net.cnFallbackUnavailable
         #[serde(skip_serializing_if = "Option::is_none")]
-        pub cn_fallback_error: Option<String>,
+        pub cn_fallback_error: Option<HostErrorVM>,
     }
 }
 

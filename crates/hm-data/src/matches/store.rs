@@ -68,7 +68,7 @@ use std::sync::Arc;
 use hm_contract::ipc::MATCH_PAGE_MAX_LIMIT;
 use hm_core::match_stats::add_summary_result;
 use hm_core::types::{
-    MatchOppArchetype, MatchRecord, MatchSummary, MatchSummaryBg, MatchSummaryBgHero,
+    HostErrorVM, MatchOppArchetype, MatchRecord, MatchSummary, MatchSummaryBg, MatchSummaryBgHero,
     MatchSummaryBucket, MatchSummaryFacets, MatchSummaryScope, RankMedal, StoreIssue,
     StoreIssueKind, StoreKind,
 };
@@ -161,6 +161,16 @@ pub enum MatchStoreError {
     /// 本次启动没能完整读入活动集：整份改写会用残缺内存覆盖磁盘历史，下次启动读全了再做。
     #[error("snapshot-incomplete: active set was not fully loaded this session")]
     SnapshotIncomplete,
+}
+
+impl MatchStoreError {
+    /// 存档问题那一份：文件操作失败带 io 类别，其余是 `other`。
+    fn host_error(&self) -> HostErrorVM {
+        match self {
+            Self::Fs(e) => e.host_error(),
+            other => hm_core::err_kind::other(other.to_string()),
+        }
+    }
 }
 
 /// 导出用的活动集快照 + 归档读取范围（IR2-H-11，[`MatchStore::export_snapshot`]）。
@@ -1002,8 +1012,13 @@ fn restore_file_from_backup(
 }
 
 /// `detail` 是否是归档读失败（[`MatchStore::note_archive_read_issue`] 写的前缀）。
+/// 归档读失败那条 issue 的 `detail`（状态页据此换「归档读取失败」的句式）。
+const ARCHIVE_READ_DETAIL: &str = "archive";
+/// 写后压缩失败那条 issue 的 `detail`（压缩成功时按它摘掉）。
+const COMPACT_DETAIL: &str = "compact";
+
 fn is_archive_read_detail(detail: Option<&str>) -> bool {
-    detail.is_some_and(|d| d.starts_with("archive:"))
+    detail == Some(ARCHIVE_READ_DETAIL)
 }
 
 fn base_name(path: &Path) -> String {
@@ -1097,7 +1112,8 @@ impl MatchStore {
                 None,
                 None,
                 None,
-                Some(error.to_string()),
+                None,
+                Some(hm_core::err_kind::io_error(&error)),
             );
         }
         if let Some(info) = read.corrupt {
@@ -1132,6 +1148,7 @@ impl MatchStore {
                 info.total.map(|n| n as i64),
                 (info.kind == JsonCorruptKind::Encoding)
                     .then(|| crate::fs::INVALID_UTF8_DETAIL.to_string()),
+                None,
             );
         }
         if let Some(wal) = wal {
@@ -1159,7 +1176,8 @@ impl MatchStore {
                     None,
                     None,
                     None,
-                    Some(error.to_string()),
+                    None,
+                    Some(error.host_error()),
                 );
             }
         }
@@ -1173,6 +1191,7 @@ impl MatchStore {
         dropped: Option<i64>,
         total: Option<i64>,
         detail: Option<String>,
+        error: Option<HostErrorVM>,
     ) {
         self.issue_list.retain(|item| item.kind != kind);
         self.issue_rev += 1;
@@ -1184,6 +1203,7 @@ impl MatchStore {
             dropped,
             total,
             detail,
+            error,
         });
     }
 
@@ -1553,7 +1573,8 @@ impl MatchStore {
                 None,
                 None,
                 None,
-                Some(format!("archive index: {error}")),
+                Some("archive index".to_owned()),
+                Some(error.host_error()),
             );
         }
     }
@@ -1601,7 +1622,7 @@ impl MatchStore {
         }
     }
 
-    /// 归档读失败的 issue（`read-error`，`detail` = `archive: …`）。
+    /// 归档读失败的 issue（`read-error`，`detail` = `archive`，`error` 是读失败本身）。
     ///
     /// 同类 issue 只留一条（`note_issue` 按 kind 去重）：快照 / WAL 的读失败更要紧
     /// （那是拒写闸门的依据），已经挂着时不拿归档的覆盖它。
@@ -1618,7 +1639,8 @@ impl MatchStore {
             None,
             None,
             None,
-            Some(format!("archive: {error}")),
+            Some(ARCHIVE_READ_DETAIL.to_owned()),
+            Some(hm_core::err_kind::io_error(error)),
         );
     }
 
@@ -2481,7 +2503,8 @@ impl MatchStore {
                         None,
                         None,
                         None,
-                        Some(error.to_string()),
+                        None,
+                        Some(error.host_error()),
                     );
                     return false;
                 }
@@ -2752,7 +2775,8 @@ impl MatchStore {
                     None,
                     None,
                     None,
-                    Some(error.to_string()),
+                    None,
+                    Some(error.host_error()),
                 );
             }
         }
@@ -2974,8 +2998,8 @@ impl MatchStore {
     }
 
     /// 写操作之后的压缩（IR-C-16）。本次写入已在 WAL 与内存里：压缩失败（磁盘将满——几 KB 的 WAL 行
-    /// 写得进、十几 MB 的快照写不进）不影响它的成功返回，改记 `PersistFailed`（`detail` 以 `compact:`
-    /// 开头），并退避 [`MAX_WAL_OPS`] 次写操作再试。旧实现整体返回 `Err`：宿主把已落库的局放进重试队列、
+    /// 写得进、十几 MB 的快照写不进）不影响它的成功返回，改记 `PersistFailed`（`detail` 为 `compact`，
+    /// 系统原因进 `error`），并退避 [`MAX_WAL_OPS`] 次写操作再试。旧实现整体返回 `Err`：宿主把已落库的局放进重试队列、
     /// 跳过侧车补录登记，之后每一局都再整份序列化 + 失败写一遍。
     fn compact_after_write(&mut self) {
         match self.compact() {
@@ -2984,9 +3008,7 @@ impl MatchStore {
                 let before = self.issue_list.len();
                 self.issue_list.retain(|i| {
                     !(i.kind == StoreIssueKind::PersistFailed
-                        && i.detail
-                            .as_deref()
-                            .is_some_and(|d| d.starts_with("compact:")))
+                        && i.detail.as_deref() == Some(COMPACT_DETAIL))
                 });
                 if self.issue_list.len() != before {
                     self.issue_rev += 1;
@@ -3000,7 +3022,8 @@ impl MatchStore {
                     None,
                     None,
                     None,
-                    Some(format!("compact: {error}")),
+                    Some(COMPACT_DETAIL.to_owned()),
+                    Some(error.host_error()),
                 );
             }
         }
@@ -3068,7 +3091,8 @@ impl MatchStore {
                         None,
                         None,
                         None,
-                        Some(format!("wal: {error}")),
+                        Some("wal".to_owned()),
+                        Some(hm_core::err_kind::io_error(&error)),
                     );
                 }
                 return None;
@@ -3102,6 +3126,7 @@ impl MatchStore {
                             "wal-recovery: unrecognized checkpoint; writes blocked; restore a verified backup"
                                 .to_owned(),
                         ),
+                        None,
                     );
                     return None;
                 }
@@ -3285,6 +3310,7 @@ impl MatchStore {
                     None,
                     None,
                     Some("clear-journal".into()),
+                    None,
                 );
                 return;
             }
@@ -3446,7 +3472,8 @@ impl MatchStore {
             None,
             None,
             None,
-            Some(format!("clear-recovery: {}", failures.join("; "))),
+            Some("clear-recovery".to_owned()),
+            Some(hm_core::err_kind::other(failures.join("; "))),
         );
     }
 
@@ -7006,12 +7033,10 @@ mod tests {
             .into_iter()
             .find(|i| i.kind == StoreIssueKind::PersistFailed)
             .expect("记 issue");
+        assert_eq!(issue.detail.as_deref(), Some(COMPACT_DETAIL), "{issue:?}");
         assert!(
-            issue
-                .detail
-                .as_deref()
-                .is_some_and(|d| d.starts_with("compact:")),
-            "{issue:?}"
+            issue.error.is_some(),
+            "压缩失败的系统原因随 issue 带上：{issue:?}"
         );
         let checkpoints = |text: &str| {
             text.lines()
@@ -7421,9 +7446,8 @@ mod tests {
                 .issues()
                 .iter()
                 .any(|i| i.kind == StoreIssueKind::ReadError
-                    && i.detail
-                        .as_deref()
-                        .is_some_and(|d| d.starts_with("archive:"))),
+                    && i.detail.as_deref() == Some("archive")
+                    && i.error.is_some()),
             "{:?}",
             store.issues()
         );

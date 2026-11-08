@@ -8,6 +8,25 @@
 use std::io;
 
 pub use hm_contract::types::ErrKind;
+use hm_contract::types::HostErrorVM;
+
+/// io 错误 → 宿主错误：类别按 [`of_io`]，原文是 `Display`。
+#[must_use]
+pub fn io_error(e: &io::Error) -> HostErrorVM {
+    HostErrorVM {
+        kind: of_io(e),
+        detail: e.to_string(),
+    }
+}
+
+/// 源头判不出类别的失败（界面按原文兜底）。
+#[must_use]
+pub fn other(detail: impl Into<String>) -> HostErrorVM {
+    HostErrorVM {
+        kind: ErrKind::Other,
+        detail: detail.into(),
+    }
+}
 
 /// io 错误的类别。
 #[must_use]

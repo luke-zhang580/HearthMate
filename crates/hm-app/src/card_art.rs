@@ -1179,8 +1179,8 @@ mod tests {
         assert!(!vm.slow);
         assert!(
             vm.cn_fallback_error
-                .as_deref()
-                .is_some_and(|e| e.contains("HTTP 503")),
+                .as_ref()
+                .is_some_and(|e| e.detail.contains("HTTP 503")),
             "{vm:?}"
         );
         assert!(stores.take_net_health_dirty(), "可用性翻转要广播");

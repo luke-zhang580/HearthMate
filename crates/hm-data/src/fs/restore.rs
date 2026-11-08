@@ -59,6 +59,7 @@ use std::path::{Path, PathBuf};
 use hm_contract::ipc::{
     RestoreEntryKind, RestorePreview, RestorePreviewEntry, RestoreSkippedLines,
 };
+use hm_core::types::HostErrorVM;
 use serde::{Deserialize, Serialize};
 
 use super::atomic::{removal_logged, write_json_atomic, AtomicWriteOptions, STALE_TEMP_MAX_AGE_MS};
@@ -210,13 +211,13 @@ pub enum RestoreOutcome {
     Deferred {
         /// 连同这一次已失败几次。
         attempts: u32,
-        /// 这一次失败的原因。
-        error: String,
+        /// 这一次失败的原因（类别在这里判，原文进日志与标记）。
+        error: HostErrorVM,
     },
     /// 连续失败到 [`RESTORE_MAX_ATTEMPTS`]：已撤销并丢弃标记与暂存（B4-08）。
     GaveUp {
         /// 最后一次失败的原因。
-        error: String,
+        error: HostErrorVM,
     },
 }
 
@@ -840,7 +841,7 @@ fn keep_pre_restore_files(user_data: &Path, rollback: &Path, now_ms: i64) -> Pat
 }
 
 /// 这一次换入没做成、userData 仍是换入前的样子：记下次数与原因，下次启动再试；到上限才放弃（B4-08）。
-fn defer(user_data: &Path, marker: RestoreMarker, error: String) -> RestoreOutcome {
+fn defer(user_data: &Path, marker: RestoreMarker, error: HostErrorVM) -> RestoreOutcome {
     let attempts = marker.attempts + 1;
     if attempts >= RESTORE_MAX_ATTEMPTS {
         discard(user_data);
@@ -849,7 +850,7 @@ fn defer(user_data: &Path, marker: RestoreMarker, error: String) -> RestoreOutco
     let retry = RestoreMarker {
         phase: RestorePhase::Staged,
         attempts,
-        last_error: Some(error.clone()),
+        last_error: Some(error.detail.clone()),
         ..marker
     };
     if let Err(write_error) = write_marker(user_data, &retry) {
@@ -939,7 +940,7 @@ pub fn apply_pending_restore(user_data: &Path) -> Result<RestoreOutcome, FsError
     }
     // 撤销后回滚目录只剩空壳；否则可能是上一次成功换入后没安置完的原文件（崩溃 / 落包与改名都失败）
     if let Err(e) = settle_rollback(user_data, now_ms) {
-        return Ok(defer(user_data, marker, e.to_string()));
+        return Ok(defer(user_data, marker, e.host_error()));
     }
     // 先落进 swapping 标记再动文件：中断后下次启动按同一份清单撤销（IR-G-10 的动态残留也在内）
     let swapping = RestoreMarker {
@@ -961,7 +962,7 @@ pub fn apply_pending_restore(user_data: &Path) -> Result<RestoreOutcome, FsError
                 "[restore] 撤销换入后删除回滚目录",
                 fs::remove_dir(&rollback),
             );
-            return Ok(defer(user_data, marker, e.to_string()));
+            return Ok(defer(user_data, marker, e.host_error()));
         }
     };
     // 标记先删：此后再中断也只是原文件还在回滚目录里（下次换入前先落包），数据已经是恢复后的样子
@@ -992,6 +993,7 @@ mod tests {
     use super::super::backup::{backup_manifest_json, discover_backup_dirs, BackupManifestEntry};
     use super::super::backup_verify::BACKUP_MANIFEST_FILE;
     use super::*;
+    use hm_core::err_kind::ErrKind;
 
     /// 生产同款的逐行判定器（`restore_checks` 组装，见 [`BodyCheckers`]）。
     fn checkers() -> BodyCheckers {
@@ -1363,7 +1365,7 @@ mod tests {
             panic!("应当延到下次启动再试");
         };
         assert_eq!(attempts, 1);
-        assert!(!error.is_empty());
+        assert!(!error.detail.is_empty());
         assert_eq!(
             read(&ud, "matches.json").as_deref(),
             Some("old-matches"),
@@ -1738,10 +1740,11 @@ mod tests {
                 "第 {n} 次失败应延期"
             );
         }
-        assert!(matches!(
-            apply_pending_restore(&ud).expect("撤销成功"),
-            RestoreOutcome::GaveUp { .. }
-        ));
+        let gave_up = apply_pending_restore(&ud).expect("撤销成功");
+        assert!(
+            matches!(&gave_up, RestoreOutcome::GaveUp { error } if error.kind == ErrKind::Missing),
+            "暂存副本不见了是「文件不存在」：{gave_up:?}"
+        );
         assert_eq!(read(&ud, "matches.json").as_deref(), Some("old-matches"));
         assert!(!ud.join(RESTORE_MARKER_FILE).exists(), "放弃后丢弃标记");
         assert!(!ud.join(RESTORE_STAGING_DIR).exists());

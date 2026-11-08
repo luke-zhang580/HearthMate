@@ -360,7 +360,7 @@ fn kind_key(kind: ErrKind) -> Option<&'static str> {
     })
 }
 
-/// 宿主错误的原文（悬停提示）。
+/// 宿主错误的原文（悬停提示）：原文为空不出悬停，行照样露出（有 `HostErrorVM` 就是失败了）。
 fn err_tip(err: Option<&HostErrorVM>) -> Option<UiText> {
     tip_of(err.map(|e| e.detail.as_str()))
 }
@@ -470,7 +470,7 @@ fn guess_kind(text: &str) -> Option<ErrKind> {
         })
 }
 
-/// `cnFallbackErrText`（`errText.ts`）：国服兜底失败的宿主英文 Display → 短因。
+/// `cnFallbackErrText`（`errText.ts`）：源头判不出类别（`other`）时，国服兜底失败的宿主英文 Display → 短因。
 pub(crate) fn cn_fallback_err(raw: &str) -> UiText {
     let text = js_trim(raw);
     if text.is_empty() {
@@ -627,18 +627,15 @@ fn log_config_line(hs: &HsVM, s: &StatusPageSettings) -> Line {
 }
 
 /// 日志大小上限行：安装目录的 `client.config` 写不进去才露出（warn）。行上只说观测到的事实；手动改法、不改的后果
-/// 与系统给的原文进悬停。
+/// 与系统给的原文进悬停；原文为空时悬停只剩手动改法。
 fn client_config_line(input: &StatusInput<'_>) -> Option<Line> {
-    let err = input
-        .client_config_error
-        .map(js_trim)
-        .filter(|e| !e.is_empty())?;
-    Some(
-        Line::new(StatusTone::Warn, k("clientConfig.writeFailed")).tip(Some(UiText::join(
-            vec![k("clientConfig.manualFix"), UiText::raw(err)],
-            "\n",
-        ))),
-    )
+    let err = input.client_config_error?;
+    let fix = k("clientConfig.manualFix");
+    let tip = match err_tip(Some(err)) {
+        Some(raw) => UiText::join(vec![fix, raw], "\n"),
+        None => fix,
+    };
+    Some(Line::new(StatusTone::Warn, k("clientConfig.writeFailed")).tip(Some(tip)))
 }
 
 /// 悬浮层开关 / 锁定行（`app.ts` 的 `renderOverlaySwitchRow`，F2-02）。
@@ -818,11 +815,7 @@ fn update_line(hs: &HsVM) -> Option<Line> {
 /// `#st-store`（`app.ts`）：各条按 `list.sepClause` 连起来，err +「打开备份目录」；原文进悬停。
 fn store_line(hs: &HsVM) -> Option<Line> {
     let issues = hs.store_issues.as_deref().filter(|v| !v.is_empty())?;
-    let details: Vec<&str> = issues
-        .iter()
-        .filter_map(|issue| issue.detail.as_deref())
-        .filter(|d| !d.is_empty())
-        .collect();
+    let details: Vec<String> = issues.iter().filter_map(store_issue_tip).collect();
     let joined = details.join("\n");
     let mut line = Line::new(
         StatusTone::Err,
@@ -854,9 +847,27 @@ fn store_kind_name(store: StoreKind) -> &'static str {
     }
 }
 
-/// `storeIssueText`（`app.ts`）。
+/// 一条存档问题的悬停原文：「位置 / 标记: 系统原文」，缺哪半写哪半。
+fn store_issue_tip(issue: &StoreIssue) -> Option<String> {
+    let detail = issue.detail.as_deref().filter(|d| !d.is_empty());
+    let error = issue
+        .error
+        .as_ref()
+        .map(|e| e.detail.as_str())
+        .filter(|d| !d.is_empty());
+    match (detail, error) {
+        (Some(detail), Some(error)) => Some(format!("{detail}: {error}")),
+        (one, other) => one.or(other).map(str::to_string),
+    }
+}
+
+/// `storeIssueText`（`app.ts`）：`{detail}` 优先按 `error` 的类别取短因，没有 `error` 时才按 `detail` 原文兜底。
 fn store_issue_text(issue: &StoreIssue) -> UiText {
     let detail = issue.detail.as_deref().unwrap_or("");
+    let reason = issue
+        .error
+        .as_ref()
+        .map_or_else(|| user_err(detail), err_text);
     let mut vars = vec![
         (
             "store",
@@ -865,7 +876,7 @@ fn store_issue_text(issue: &StoreIssue) -> UiText {
         ("backup", UiText::raw(issue.backup.as_deref().unwrap_or(""))),
         ("dropped", num(issue.dropped.unwrap_or(0))),
         ("total", num(issue.total.unwrap_or(0))),
-        ("detail", user_err(detail)),
+        ("detail", reason),
     ];
     // IR-C-06：用户可编辑的配置文件不是 UTF-8——已有损读入，不是拒写
     if let Some(file) = detail.strip_prefix("invalid-utf8:") {
@@ -886,9 +897,7 @@ fn store_issue_text(issue: &StoreIssue) -> UiText {
         StoreIssueKind::Corrupt if issue.dropped.is_some() => "status.storeIssue.corruptElements",
         StoreIssueKind::Corrupt => "status.storeIssue.corrupt",
         // B4-01：归档读失败不拒写，只是「含归档」的视图暂缺归档记录
-        StoreIssueKind::ReadError if detail.starts_with("archive:") => {
-            "status.storeIssue.archiveReadError"
-        }
+        StoreIssueKind::ReadError if detail == "archive" => "status.storeIssue.archiveReadError",
         // 配置文件读不了时已改用随包数据或缺省值，应用本来也不写这些文件，不能说成拒写
         StoreIssueKind::ReadError if issue.store == StoreKind::Config => {
             "status.storeIssue.configReadError"
@@ -1001,9 +1010,7 @@ fn net_line(input: &StatusInput<'_>) -> Option<Line> {
     let hs = input.hs;
     let net = hs.net_health.as_ref();
     let slow = net.is_some_and(|n| n.slow);
-    let cn = net
-        .and_then(|n| n.cn_fallback_error.as_deref())
-        .filter(|e| !e.is_empty());
+    let cn = net.and_then(|n| n.cn_fallback_error.as_ref());
     let related = input
         .cards_db
         .related_error
@@ -1011,7 +1018,7 @@ fn net_line(input: &StatusInput<'_>) -> Option<Line> {
         .filter(|e| !e.message.is_empty() || e.page.is_some());
     // `cloudStatusDegraded(enabled, cloud?.degraded)`（`panel.ts`）
     let cloud = input.flags.cloud_stats_enabled && input.cloud_degraded;
-    let update_err = hs.update_check_error.as_deref().filter(|e| !e.is_empty());
+    let update_err = hs.update_check_error.as_ref();
     let mut items = Vec::new();
     if related.is_some() {
         items.push(k("status.net.item.related"));
@@ -1035,7 +1042,7 @@ fn net_line(input: &StatusInput<'_>) -> Option<Line> {
     if let Some(err) = cn {
         parts.push(UiText::with_vars(
             "status.net.cnFallbackUnavailable",
-            [("err", cn_fallback_err(err))],
+            [("err", kind_text(err, cn_fallback_err))],
         ));
     }
     if !items.is_empty() {
@@ -1059,15 +1066,11 @@ fn net_line(input: &StatusInput<'_>) -> Option<Line> {
         },
     ));
     let mut tips = Vec::new();
-    if let Some(err) = cn {
-        tips.push(UiText::raw(err));
-    }
+    tips.extend(err_tip(cn));
     if let Some(e) = related {
         tips.push(related_error_text(e));
     }
-    if let Some(err) = update_err {
-        tips.push(UiText::raw(err));
-    }
+    tips.extend(err_tip(update_err));
     Some(line.tip((!tips.is_empty()).then(|| UiText::join(tips, "\n"))))
 }
 
@@ -1167,15 +1170,16 @@ fn local_unresolved_line(game: &GameVM) -> Option<Line> {
 }
 
 /// 「从备份恢复」结论行（`ui/statusRows.ts` 的 `renderRestoreRow`，IR2-E-09；动作 `app.ts`）：
-/// 延期 / 丢弃 warn、失败 err；成功只 toast 不占行。行上的 `{error}` 是原文（与 TS 同，toast 才换短因）。
+/// 延期 / 丢弃 warn、失败 err；成功只 toast 不占行。行上的 `{error}` 按类别取短因，原文进悬停。
 fn restore_line(hs: &HsVM) -> Option<Line> {
     let notice = hs
         .restore_notice
         .as_ref()
         .filter(|n| n.kind != RestoreNoticeKind::Applied)?;
+    let error = notice.error.as_ref();
     let vars = [
         ("n", num(notice.attempts)),
-        ("error", UiText::raw(notice.error.as_deref().unwrap_or(""))),
+        ("error", error.map_or_else(|| UiText::raw(""), err_text)),
     ];
     let (key, tone) = match notice.kind {
         RestoreNoticeKind::Failed => ("status.restoreNotice.failed", StatusTone::Err),
@@ -1186,7 +1190,8 @@ fn restore_line(hs: &HsVM) -> Option<Line> {
     };
     Some(
         Line::new(tone, UiText::with_vars(key, vars))
-            .act(act(StatusActionKind::OpenBackups, "act.openBackup")),
+            .act(act(StatusActionKind::OpenBackups, "act.openBackup"))
+            .tip(err_tip(error)),
     )
 }
 
@@ -1642,13 +1647,14 @@ fn hotkey_line(hs: &HsVM) -> Option<Line> {
 
 /// 开机自启行（`app.ts`）。
 fn autolaunch_line(hs: &HsVM) -> Option<Line> {
-    hs.auto_launch_error
-        .as_deref()
-        .filter(|e| !e.is_empty())
-        .map(|_| {
-            Line::new(StatusTone::Err, k("status.autoLaunchFailed"))
-                .act(go("act.goSettings", "set-autolaunch"))
-        })
+    hs.auto_launch_error.as_ref().map(|err| {
+        Line::new(
+            StatusTone::Err,
+            UiText::with_vars("status.autoLaunchFailed", [("err", err_text(err))]),
+        )
+        .act(go("act.goSettings", "set-autolaunch"))
+        .tip(err_tip(Some(err)))
+    })
 }
 
 /* ───────────────────────────── 结论条 / 组标题 / 会话条 ───────────────────────────── */
@@ -1933,7 +1939,10 @@ fn footer_tip(hs: &HsVM) -> bool {
 /// 延期 / 丢弃 warn 常驻、失败 err；按 `ts` 去重由渲染层做。
 fn restore_toast(hs: &HsVM) -> Option<StatusToastVM> {
     let notice = hs.restore_notice.as_ref()?;
-    let error = user_err(notice.error.as_deref().unwrap_or(""));
+    let error = notice
+        .error
+        .as_ref()
+        .map_or_else(|| UiText::raw(""), err_toast_text);
     let vars = |error: UiText| [("n", num(notice.attempts)), ("error", error)];
     let (tone, text, sticky) = match notice.kind {
         RestoreNoticeKind::Applied => (
@@ -2100,7 +2109,7 @@ mod tests {
         cloud_degraded: bool,
         archetypes_stale: bool,
         archetypes_patch: Option<String>,
-        client_config_error: Option<String>,
+        client_config_error: Option<HostErrorVM>,
         settings: StatusPageSettings,
         session: Option<SessionRecapVM>,
     }
@@ -2169,7 +2178,7 @@ mod tests {
                 archetypes_stale: self.archetypes_stale,
                 archetypes_patch: self.archetypes_patch.as_deref(),
                 has_arena_match: false,
-                client_config_error: self.client_config_error.as_deref(),
+                client_config_error: self.client_config_error.as_ref(),
             }
         }
 
@@ -2401,7 +2410,7 @@ mod tests {
     fn net_row_cn_fallback_and_slow() {
         let mut fx = Fx::healthy();
         fx.hs.net_health = Some(NetHealthVM {
-            cn_fallback_error: Some("HTTP 503".into()),
+            cn_fallback_error: Some(host_err(ErrKind::Other, "HTTP 503")),
             ..NetHealthVM::default()
         });
         let row = fx.row("st-net").expect("国服兜底不可用");
@@ -2419,7 +2428,7 @@ mod tests {
         );
         fx.hs.net_health = Some(NetHealthVM {
             slow: true,
-            cn_fallback_error: Some("HTTP 503".into()),
+            cn_fallback_error: Some(host_err(ErrKind::Other, "HTTP 503")),
             ..NetHealthVM::default()
         });
         let row = fx.row("st-net").expect("两句都写");
@@ -2430,13 +2439,14 @@ mod tests {
         assert_eq!(row.actions[0].anchor.as_deref(), Some("set-proxy-mode"));
     }
 
-    /// rendererStatusRows「IR2-E-35 残留（r8）：国服兜底失败的宿主英文原文不进网络行正文（换短因），原文进悬停」。
+    /// rendererStatusRows「IR2-E-35 残留（r8）：国服兜底失败的宿主英文原文不进网络行正文（换短因），原文进悬停」：
+    /// 短因按源头的类别取；判不出（`other`）时才按国服兜底的说法认（熔断暂停）。
     #[test]
     fn net_row_cn_fallback_english_becomes_short_reason() {
         let mut fx = Fx::healthy();
-        let raw = "cn cards request failed: error sending request for url (https://hs.blizzard.cn/action/cards/query)";
+        let raw = "cn cards request failed: network error: error sending request for url (https://hs.blizzard.cn/action/cards/query)";
         fx.hs.net_health = Some(NetHealthVM {
-            cn_fallback_error: Some(raw.into()),
+            cn_fallback_error: Some(host_err(ErrKind::Net, raw)),
             ..NetHealthVM::default()
         });
         let row = fx.row("st-net").expect("露出");
@@ -2444,10 +2454,13 @@ mod tests {
             render(&row.text),
             "status.net.cnFallbackUnavailable|err=err.kind.net"
         );
-        assert!(tip(&row).contains("cn cards request failed: error sending request"));
+        assert!(tip(&row).contains("network error: error sending request"));
         fx.hs.net_health = Some(NetHealthVM {
             slow: true,
-            cn_fallback_error: Some("cn cards fallback paused after repeated failures".into()),
+            cn_fallback_error: Some(host_err(
+                ErrKind::Other,
+                "cn cards fallback paused after repeated failures",
+            )),
             ..NetHealthVM::default()
         });
         assert_eq!(
@@ -2467,7 +2480,7 @@ mod tests {
             ..CardsDbRelatedError::default()
         });
         fx.cloud_degraded = true;
-        fx.hs.update_check_error = Some("network timeout".into());
+        fx.hs.update_check_error = Some(host_err(ErrKind::Timeout, "network timeout"));
         let row = fx.row("st-net").expect("露出");
         assert_eq!(
             render(&row.text),
@@ -2501,35 +2514,42 @@ mod tests {
         );
     }
 
-    /// rendererStatusRows「IR2-E-09：『从备份恢复』延期 / 丢弃按 warn、失败按 err 常驻『数据』组（带打开备份目录），成功不占行」。
+    /// rendererStatusRows「IR2-E-09：『从备份恢复』延期 / 丢弃按 warn、失败按 err 常驻『数据』组（带打开备份目录），成功不占行」；
+    /// 行上的原因按源头的类别取短因，系统原文进悬停；丢弃的说明（`other`）照写。
     #[test]
     fn restore_row_tiers() {
         let mut fx = Fx::healthy();
-        for (kind, text, tone) in [
+        let denied = host_err(ErrKind::Perm, "拒绝访问。 (os error 5)");
+        let bad_marker = host_err(ErrKind::Other, "标记版本 9 不认识");
+        for (kind, error, text, tone) in [
             (
                 RestoreNoticeKind::Deferred,
-                "status.restoreNotice.deferred|n=2,error=拒绝访问。 (os error 5)",
+                &denied,
+                "status.restoreNotice.deferred|n=2,error=err.kind.perm",
                 StatusTone::Warn,
             ),
             (
                 RestoreNoticeKind::Discarded,
-                "status.restoreNotice.discarded|n=2,error=拒绝访问。 (os error 5)",
+                &bad_marker,
+                "status.restoreNotice.discarded|n=2,error=标记版本 9 不认识",
                 StatusTone::Warn,
             ),
             (
                 RestoreNoticeKind::Failed,
-                "status.restoreNotice.failed|n=2,error=拒绝访问。 (os error 5)",
+                &denied,
+                "status.restoreNotice.failed|n=2,error=err.kind.perm",
                 StatusTone::Err,
             ),
         ] {
             fx.hs.restore_notice = Some(RestoreNoticeVM {
                 kind,
                 attempts: 2,
-                error: Some("拒绝访问。 (os error 5)".into()),
+                error: Some(error.clone()),
                 ..RestoreNoticeVM::default()
             });
             let row = fx.row("st-restore").expect("露出");
             assert_eq!(render(&row.text), text, "{kind:?}");
+            assert_eq!(tip(&row), error.detail, "{kind:?}");
             assert_eq!(row.tone, tone, "{kind:?}");
             assert_eq!(row.group, StatusGroup::Data);
             assert_eq!(
@@ -2971,11 +2991,11 @@ mod tests {
         );
         assert!(page.hero.fixes.is_empty());
         // 旅程卡外的错误照常复述
-        fx.hs.auto_launch_error = Some("denied".into());
+        fx.hs.auto_launch_error = Some(host_err(ErrKind::Perm, "拒绝访问。 (os error 5)"));
         let page = fx.page();
         assert_eq!(
             render(&page.hero.lead),
-            "status.hero.errRows|n=2,row=status.autoLaunch,reason=status.autoLaunchFailed"
+            "status.hero.errRows|n=2,row=status.autoLaunch,reason=status.autoLaunchFailed|err=err.kind.perm"
         );
         assert_eq!(
             labels(&page.hero.fixes),
@@ -3016,13 +3036,13 @@ mod tests {
     }
 
     /// 安装目录的 `client.config` 写不进去才露出「日志大小上限」一行（warn，计入汇总、结论条复述）：行上只说写不进去，
-    /// 手动改法与系统原文进悬停；没失败（含原文只剩空白）整行收起。
+    /// 手动改法与系统原文进悬停；没失败整行收起，原文只剩空白照样露出、悬停只有手动改法。
     #[test]
     fn client_config_row_shows_only_when_the_write_failed() {
         let mut fx = Fx::healthy();
         assert!(fx.row("st-clientconfig").is_none(), "没失败：收起");
         let raw = r"rename C:\HS\client.config 失败：拒绝访问。 (os error 5)";
-        fx.client_config_error = Some(format!(" {raw} "));
+        fx.client_config_error = Some(host_err(ErrKind::Perm, &format!(" {raw} ")));
         let row = fx.row("st-clientconfig").expect("写失败：露出");
         assert_eq!((row.group, row.tone), (StatusGroup::Game, StatusTone::Warn));
         assert_eq!(render(&row.text), "clientConfig.writeFailed");
@@ -3034,11 +3054,48 @@ mod tests {
             render(&vm.page.hero.lead),
             "status.hero.errRow|row=status.clientConfig,reason=clientConfig.writeFailed"
         );
-        fx.client_config_error = Some("  ".into());
-        assert!(fx.row("st-clientconfig").is_none(), "原文只剩空白按没失败");
+        fx.client_config_error = Some(host_err(ErrKind::Other, "  "));
+        let row = fx
+            .row("st-clientconfig")
+            .expect("原文只剩空白也是写失败：露出");
+        assert_eq!(render(&row.text), "clientConfig.writeFailed");
+        assert_eq!(
+            tip(&row),
+            "clientConfig.manualFix",
+            "原文为空：悬停只有手动改法"
+        );
         fx.client_config_error = None;
         assert!(fx.row("st-clientconfig").is_none());
         assert!(fx.vm().health.rows.is_empty(), "收起后回到全绿");
+    }
+
+    /// 开机自启行：原因按源头的类别取短因（不再一律说「系统拒绝」），系统原文进悬停；判不出类别的照写原文。
+    #[test]
+    fn autolaunch_row_reason_follows_the_kind() {
+        let mut fx = Fx::healthy();
+        assert!(fx.row("st-autolaunch").is_none());
+        fx.hs.auto_launch_error = Some(host_err(ErrKind::Perm, "拒绝访问。 (os error 5)"));
+        let row = fx.row("st-autolaunch").expect("写失败：露出");
+        assert_eq!(row.tone, StatusTone::Err);
+        assert_eq!(
+            render(&row.text),
+            "status.autoLaunchFailed|err=err.kind.perm"
+        );
+        assert_eq!(tip(&row), "拒绝访问。 (os error 5)");
+        fx.hs.auto_launch_error = Some(host_err(ErrKind::Other, "自启路径缺失"));
+        assert_eq!(
+            fx.text("st-autolaunch"),
+            "status.autoLaunchFailed|err=自启路径缺失"
+        );
+        fx.hs.auto_launch_error = Some(host_err(ErrKind::Perm, " "));
+        let row = fx
+            .row("st-autolaunch")
+            .expect("原文只剩空白也是写失败：露出");
+        assert_eq!(
+            render(&row.text),
+            "status.autoLaunchFailed|err=err.kind.perm"
+        );
+        assert!(row.tip_raw.is_none(), "原文为空不出悬停");
     }
 
     /// statusHostIssuesDom「IR-E-05 + IR2-G-21：侧车行不上屏裸场景号；内存场景与日志场景不一致时按译名进悬停」。
@@ -3525,10 +3582,23 @@ mod tests {
             "status.storeIssue.corruptElements|store=status.store.matches,backup=matches.json.bak,dropped=3,total=10,detail="
         );
         let archive = StoreIssue {
-            detail: Some("archive: 另一个程序正在使用此文件，进程无法访问。 (os error 32)".into()),
+            detail: Some("archive".into()),
+            error: Some(host_err(
+                ErrKind::Busy,
+                "另一个程序正在使用此文件，进程无法访问。 (os error 32)",
+            )),
             ..issue(StoreKind::Matches, StoreIssueKind::ReadError)
         };
         assert!(t(&archive).starts_with("status.storeIssue.archiveReadError|"));
+        assert!(
+            t(&archive).ends_with(",detail=err.kind.busy"),
+            "{}",
+            t(&archive)
+        );
+        assert_eq!(
+            store_issue_tip(&archive).as_deref(),
+            Some("archive: 另一个程序正在使用此文件，进程无法访问。 (os error 32)")
+        );
         let utf8 = StoreIssue {
             detail: Some("invalid-utf8: archetypes.json".into()),
             ..issue(StoreKind::Config, StoreIssueKind::ReadError)
@@ -3545,7 +3615,8 @@ mod tests {
         assert!(t(&json).starts_with("status.storeIssue.invalidJson|store=status.store.config,"));
         assert!(t(&json).ends_with(",file=meta-stats.json"), "{}", t(&json));
         let config = StoreIssue {
-            detail: Some("meta-stats.json: 拒绝访问。 (os error 5)".into()),
+            detail: Some("meta-stats.json".into()),
+            error: Some(host_err(ErrKind::Perm, "拒绝访问。 (os error 5)")),
             ..issue(StoreKind::Config, StoreIssueKind::ReadError)
         };
         assert!(
@@ -3565,7 +3636,7 @@ mod tests {
                          There is not enough space on the disk. (os error 112)";
         fx.hs.store_issues = Some(vec![
             StoreIssue {
-                detail: Some(disk_full.into()),
+                error: Some(host_err(ErrKind::Disk, disk_full)),
                 ..issue(StoreKind::Matches, StoreIssueKind::PersistFailed)
             },
             issue(StoreKind::Arena, StoreIssueKind::ArchiveFailed),
@@ -3883,11 +3954,11 @@ mod tests {
         fx.hs.restore_notice = Some(RestoreNoticeVM {
             kind: RestoreNoticeKind::Deferred,
             attempts: 2,
-            error: Some(
+            error: Some(host_err(
+                ErrKind::Busy,
                 "rename C:\\Users\\x\\AppData\\Roaming\\HearthMate\\matches.json 失败：\
-                 另一个程序正在使用此文件，进程无法访问。 (os error 32)"
-                    .into(),
-            ),
+                 另一个程序正在使用此文件，进程无法访问。 (os error 32)",
+            )),
             ts: 43,
             ..RestoreNoticeVM::default()
         });

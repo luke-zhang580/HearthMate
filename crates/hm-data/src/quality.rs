@@ -37,7 +37,7 @@
 
 use std::path::{Path, PathBuf};
 
-use hm_core::types::{StoreIssue, StoreIssueKind, StoreKind};
+use hm_core::types::{HostErrorVM, StoreIssue, StoreIssueKind, StoreKind};
 use indexmap::IndexMap;
 use serde::Serialize;
 use serde_json::Value;
@@ -212,7 +212,8 @@ impl QualityStore {
                 None,
                 None,
                 None,
-                Some(error.to_string()),
+                None,
+                Some(hm_core::err_kind::io_error(&error)),
             );
         }
         if let Some(info) = read.corrupt {
@@ -222,6 +223,7 @@ impl QualityStore {
             store.note_issue(
                 StoreIssueKind::Corrupt,
                 info.backup.as_deref().map(base_name),
+                None,
                 None,
                 None,
                 None,
@@ -268,6 +270,7 @@ impl QualityStore {
             dropped,
             total,
             None,
+            None,
         );
     }
 
@@ -286,6 +289,7 @@ impl QualityStore {
         dropped: Option<i64>,
         total: Option<i64>,
         detail: Option<String>,
+        error: Option<HostErrorVM>,
     ) {
         self.issue_list.retain(|item| item.kind != kind);
         self.issue_list.push(StoreIssue {
@@ -296,6 +300,7 @@ impl QualityStore {
             dropped,
             total,
             detail,
+            error,
         });
     }
 
@@ -407,7 +412,7 @@ impl QualityStore {
             }),
             Err(error) => {
                 // 序列化失败（理论上不会发生）按一次写盘失败记账
-                self.note_persist_failure(&error.to_string());
+                self.note_persist_failure(hm_core::err_kind::other(error.to_string()));
                 QualityFlushStep::Blocked
             }
         }
@@ -427,23 +432,24 @@ impl QualityStore {
                 true
             }
             Err(error) => {
-                self.note_persist_failure(&error.to_string());
+                self.note_persist_failure(error.host_error());
                 false
             }
         }
     }
 
-    fn note_persist_failure(&mut self, text: &str) {
+    fn note_persist_failure(&mut self, error: HostErrorVM) {
         self.persist_retries += 1;
         if self.persist_retries >= QUALITY_PERSIST_MAX_RETRIES && !self.persist_warned {
             self.persist_warned = true;
-            tracing::warn!("[quality] persist failed after retries: {text}");
+            tracing::warn!("[quality] persist failed after retries: {}", error.detail);
             self.note_issue(
                 StoreIssueKind::PersistFailed,
                 None,
                 None,
                 None,
-                Some(text.to_string()),
+                None,
+                Some(error),
             );
         }
     }

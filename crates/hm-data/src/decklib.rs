@@ -41,7 +41,7 @@ use std::io::Write;
 use std::path::{Path, PathBuf};
 use std::sync::{Arc, Mutex};
 
-use hm_core::types::{SavedDeck, StoreIssue, StoreIssueKind, StoreKind};
+use hm_core::types::{HostErrorVM, SavedDeck, StoreIssue, StoreIssueKind, StoreKind};
 use serde_json::{json, Value};
 
 use crate::clock::Clock;
@@ -268,7 +268,8 @@ impl DeckLibrary {
                 None,
                 None,
                 None,
-                Some(error.to_string()),
+                None,
+                Some(hm_core::err_kind::io_error(&error)),
             );
         }
         if let Some(info) = read.corrupt {
@@ -284,6 +285,7 @@ impl DeckLibrary {
                 info.total.map(|n| n as i64),
                 (info.kind == JsonCorruptKind::Encoding)
                     .then(|| crate::fs::INVALID_UTF8_DETAIL.to_string()),
+                None,
             );
         }
         // 快照之后的增量操作（D-22）；**读失败时也重放**——
@@ -343,6 +345,7 @@ impl DeckLibrary {
         dropped: Option<i64>,
         total: Option<i64>,
         detail: Option<String>,
+        error: Option<HostErrorVM>,
     ) {
         self.issue_list.retain(|item| item.kind != kind);
         self.issue_list.push(StoreIssue {
@@ -353,6 +356,7 @@ impl DeckLibrary {
             dropped,
             total,
             detail,
+            error,
         });
     }
 
@@ -520,7 +524,8 @@ impl DeckLibrary {
                     None,
                     None,
                     None,
-                    Some(format!("wal: {error}")),
+                    Some("wal".to_owned()),
+                    Some(hm_core::err_kind::io_error(&error)),
                 );
                 return;
             }
@@ -594,7 +599,8 @@ impl DeckLibrary {
                 None,
                 None,
                 None,
-                Some(error.to_string()),
+                None,
+                Some(error.host_error()),
             ),
         }
         self.publish();

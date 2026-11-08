@@ -38,6 +38,8 @@ use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::Mutex;
 use std::time::Duration;
 
+use hm_core::err_kind::ErrKind;
+use hm_core::types::HostErrorVM;
 use indexmap::IndexMap;
 use serde_json::{json, Value};
 use url::Url;
@@ -46,6 +48,7 @@ use crate::art::cache::{looks_like_image, CARD_ART_MAX_BYTES};
 use crate::art::url::{CardArtKind, CardArtPremium, NormalizedCardArt};
 use crate::net::breaker::CircuitBreaker;
 use crate::net::http_client::{HttpClient, HttpRequest};
+use crate::net::HttpError;
 use crate::sync::lock;
 
 /// 检索响应体积上限（一页 50 张约 60 KB）。
@@ -160,12 +163,32 @@ pub enum CnCardsError {
     /// 载荷结构不认识（接口改版）。
     #[error("unexpected cn cards payload ({0})")]
     Payload(&'static str),
-    /// 传输失败（连不上 / 超时 / HTTP 错误）。
-    #[error("cn cards request failed: {0}")]
-    Transport(String),
+    /// 传输失败（连不上 / 超时 / HTTP 错误）；`kind` 是 HTTP 失败的类别。
+    #[error("cn cards request failed: {message}")]
+    Transport { kind: ErrKind, message: String },
     /// 熔断冷却中，本次没发请求。
     #[error("cn cards fallback paused after repeated failures")]
     CircuitOpen,
+}
+
+impl CnCardsError {
+    fn transport(e: &HttpError) -> Self {
+        Self::Transport {
+            kind: e.err_kind(),
+            message: e.to_string(),
+        }
+    }
+
+    /// 状态页那一份：传输失败带 HTTP 失败的类别，接口 / 载荷 / 熔断是 `other`（界面按原文认）。
+    fn host_error(&self) -> HostErrorVM {
+        HostErrorVM {
+            kind: match self {
+                Self::Transport { kind, .. } => *kind,
+                _ => ErrKind::Other,
+            },
+            detail: self.to_string(),
+        }
+    }
 }
 
 fn opt_int(v: Option<&Value>) -> Option<i64> {
@@ -288,7 +311,7 @@ struct CnEntry {
 struct CnState {
     cache: IndexMap<i64, CnEntry>,
     breaker: CircuitBreaker,
-    last_error: Option<String>,
+    last_error: Option<HostErrorVM>,
 }
 
 impl Default for CnState {
@@ -322,7 +345,7 @@ impl CnCardsFallback {
 
     /// 最近一次失败的原因；最近一次成功之后为 `None`。
     #[must_use]
-    pub fn last_error(&self) -> Option<String> {
+    pub fn last_error(&self) -> Option<HostErrorVM> {
         self.with(|st| st.last_error.clone())
     }
 
@@ -340,7 +363,7 @@ impl CnCardsFallback {
     fn note_failure(&self, err: &CnCardsError, now_ms: i64) {
         let flipped = self.with(|st| {
             st.breaker.note_failure(now_ms);
-            st.last_error.replace(err.to_string()).is_none()
+            st.last_error.replace(err.host_error()).is_none()
         });
         if flipped {
             self.changed.store(true, Ordering::Release);
@@ -393,7 +416,7 @@ impl CnCardsFallback {
         );
         let page = http
             .fetch_json_limited(&req)
-            .map_err(|e| CnCardsError::Transport(e.to_string()))
+            .map_err(|e| CnCardsError::transport(&e))
             .and_then(|raw| parse_cn_cards_page(&raw));
         let page = match page {
             Ok(page) => page,
@@ -453,7 +476,7 @@ impl CnCardsFallback {
                 return Ok(Some(bytes));
             }
             Ok(_) => CnCardsError::Payload("card image is not a picture"),
-            Err(e) => CnCardsError::Transport(e.to_string()),
+            Err(e) => CnCardsError::transport(&e),
         };
         self.note_failure(&err, now_ms);
         Err(err)
@@ -633,8 +656,10 @@ mod tests {
         let err = fb
             .lookup(&stub, SEARCH, 315, "火球术", 0)
             .expect_err("503 即不可用");
-        assert!(matches!(err, CnCardsError::Transport(_)), "{err:?}");
-        assert!(fb.last_error().is_some_and(|e| e.contains("HTTP 503")));
+        assert!(matches!(err, CnCardsError::Transport { .. }), "{err:?}");
+        let last = fb.last_error().expect("记下失败");
+        assert_eq!(last.kind, ErrKind::Other, "HTTP 状态码不是网络类别");
+        assert!(last.detail.contains("HTTP 503"), "{last:?}");
         assert!(fb.take_changed(), "首次失败要广播");
         for _ in 1..CN_BREAKER_THRESHOLD {
             let _ = fb.lookup(&stub, SEARCH, 315, "火球术", 0);
@@ -654,6 +679,19 @@ mod tests {
             .is_some());
         assert!(fb.last_error().is_none());
         assert!(fb.take_changed());
+    }
+
+    /// 状态页的类别在这里判：传输失败按 HTTP 失败的类别，其余（接口 / 载荷）是 `other`，原文照旧。
+    #[test]
+    fn host_error_carries_the_transport_kind() {
+        let timeout = CnCardsError::transport(&HttpError::Timeout).host_error();
+        assert_eq!(timeout.kind, ErrKind::Timeout);
+        assert_eq!(timeout.detail, "cn cards request failed: request timed out");
+        let offline = CnCardsError::transport(&HttpError::Network("dns".into())).host_error();
+        assert_eq!(offline.kind, ErrKind::Net);
+        let payload = CnCardsError::Payload("missing data").host_error();
+        assert_eq!(payload.kind, ErrKind::Other);
+        assert_eq!(payload.detail, "unexpected cn cards payload (missing data)");
     }
 
     #[test]

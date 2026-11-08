@@ -531,6 +531,7 @@ impl HsSettings {
                     dropped: None,
                     total: None,
                     detail: i.detail,
+                    error: i.error,
                 })
                 .collect(),
             obs_enabled,

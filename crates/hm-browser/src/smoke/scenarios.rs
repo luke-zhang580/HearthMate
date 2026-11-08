@@ -890,8 +890,12 @@ pub fn scenario(name: &str, repo: &Path, lang: &str, settings: &J) -> R<J> {
                         "key" => "hotkeyToggleOverlay",
                         "accel" => "Control+Shift+Alt+F12",
                     }]),
-                    "autoLaunchError" => "registry write denied",
-                    "pendingMatchWrites" => jobj! { "retrying" => 2, "failed" => 1, "spillError" => "EACCES: permission denied" },
+                    "autoLaunchError" => jobj! { "kind" => "perm", "detail" => "registry write denied" },
+                    "pendingMatchWrites" => jobj! {
+                        "retrying" => 2,
+                        "failed" => 1,
+                        "spillError" => jobj! { "kind" => "perm", "detail" => "EACCES: permission denied" },
+                    },
                     "storeIssues" => J::Arr(vec![
                         jobj! {
                             "store" => "matches",
@@ -901,7 +905,12 @@ pub fn scenario(name: &str, repo: &Path, lang: &str, settings: &J) -> R<J> {
                             "dropped" => 3,
                             "total" => 1204,
                         },
-                        jobj! { "store" => "decks", "kind" => "persist-failed", "ts" => now - HOUR, "detail" => "disk full" },
+                        jobj! {
+                            "store" => "decks",
+                            "kind" => "persist-failed",
+                            "ts" => now - HOUR,
+                            "error" => jobj! { "kind" => "disk", "detail" => "disk full" },
+                        },
                     ]),
                     "loopHealth" => jobj! {
                         "restarts" => 3,

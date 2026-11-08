@@ -554,7 +554,7 @@
   "status.hotkeyRegisterFailed": "Hotkey {accel} failed to register; change it in Settings",
   "status.hotkeyDuplicate": "Hotkey {accel} is also used by another HearthMate hotkey; change it in Settings",
   "status.autoLaunch": "Auto-launch",
-  "status.autoLaunchFailed": "Failed to apply the auto-launch setting (rejected by the OS); retry or configure it manually",
+  "status.autoLaunchFailed": "Failed to apply the auto-launch setting ({err}); retry or configure it manually",
   "status.loops": "Tracking threads",
   "status.loopRestarts": "Tracking threads restarted {n} times (recovered automatically; if it keeps happening, export diagnostics and report it)",
   "status.loopRestarts.one": "Tracking threads restarted {n} time (recovered automatically; if it keeps happening, export diagnostics and report it)",

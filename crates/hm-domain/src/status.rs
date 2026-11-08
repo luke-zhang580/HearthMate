@@ -358,7 +358,10 @@ mod tests {
             mode: Some(HsWindowMode::Fullscreen),
             ..HsWindowVM::default()
         });
-        hs.auto_launch_error = Some("denied".into());
+        hs.auto_launch_error = Some(hm_contract::types::HostErrorVM {
+            kind: hm_contract::types::ErrKind::Perm,
+            detail: "denied".into(),
+        });
         hs.store_issues = Some(vec![StoreIssue::default()]);
         let h = status_health(&input(&hs, &db, &game, flags));
         assert_eq!(
@@ -493,7 +496,10 @@ mod tests {
             slow: true,
             ..NetHealthVM::default()
         });
-        hs.update_check_error = Some("dns".into());
+        hs.update_check_error = Some(hm_contract::types::HostErrorVM {
+            kind: hm_contract::types::ErrKind::Net,
+            detail: "dns".into(),
+        });
         let h = status_health(&input(&hs, &db2, &game, flags));
         assert_eq!(h.warn, 1, "合成一行：{:?}", ids(&h));
     }

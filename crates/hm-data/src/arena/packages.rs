@@ -36,7 +36,9 @@ use std::collections::HashMap;
 use std::path::{Path, PathBuf};
 use std::sync::Arc;
 
-use hm_core::types::{ArenaPackageHintVM, CardLiteVM, StoreIssue, StoreIssueKind, StoreKind};
+use hm_core::types::{
+    ArenaPackageHintVM, CardLiteVM, HostErrorVM, StoreIssue, StoreIssueKind, StoreKind,
+};
 use indexmap::IndexMap;
 use serde::Serialize;
 use serde_json::Value;
@@ -428,7 +430,8 @@ impl ArenaPackageBook {
                 None,
                 None,
                 None,
-                Some(error.to_string()),
+                None,
+                Some(hm_core::err_kind::io_error(&error)),
             );
             return;
         }
@@ -439,7 +442,7 @@ impl ArenaPackageBook {
             let detail = (corrupt.kind == JsonCorruptKind::Encoding)
                 .then(|| crate::fs::INVALID_UTF8_DETAIL.to_string());
             let backup = corrupt.backup.as_deref().map(base_name);
-            self.note_issue(StoreIssueKind::Corrupt, backup, None, None, detail);
+            self.note_issue(StoreIssueKind::Corrupt, backup, None, None, detail, None);
         }
         let root = read.value;
         if root
@@ -484,6 +487,7 @@ impl ArenaPackageBook {
             Some(dropped as i64),
             Some(total as i64),
             None,
+            None,
         );
     }
 
@@ -494,6 +498,7 @@ impl ArenaPackageBook {
         dropped: Option<i64>,
         total: Option<i64>,
         detail: Option<String>,
+        error: Option<HostErrorVM>,
     ) {
         self.issue_list.retain(|item| item.kind != kind);
         self.issue_list.push(StoreIssue {
@@ -504,6 +509,7 @@ impl ArenaPackageBook {
             dropped,
             total,
             detail,
+            error,
         });
     }
 
@@ -617,7 +623,8 @@ impl ArenaPackageBook {
                     None,
                     None,
                     None,
-                    Some(text.clone()),
+                    None,
+                    Some(error.host_error()),
                 );
                 if !self.persist_warned {
                     self.persist_warned = true;

@@ -100,11 +100,11 @@ pub struct ShellState {
     pub tray_present: bool,
     pub last_my_turn: bool,
     pub update_available: Option<String>,
-    pub update_check_error: Option<String>,
+    pub update_check_error: Option<hm_core::types::HostErrorVM>,
     pub update_check_scheduled: bool,
     /// 注册失败的全部热键（设置键 + 加速键，IR-E-08）：设置页把错误挂到各自那一行
     pub hotkey_register_failures: Vec<hm_core::types::HotkeyRegisterFailure>,
-    pub auto_launch_error: Option<String>,
+    pub auto_launch_error: Option<hm_core::types::HostErrorVM>,
     pub last_clipboard_text: String,
     /// 最近一次宣告过（推横幅 / 判过要不要发通知）的剪贴板卡组码（r15 R14 / NEW-tray-01）。主窗就绪补扫只清
     /// `last_clipboard_text`、不清这个：补扫重推横幅，但同一卡组码不再发系统通知。
@@ -146,8 +146,8 @@ pub struct OnboardDiag {
     /// 安装目录 `client.config` 最近一次是对哪个安装目录读改写的（空 = 还没做过，或当时不知道安装目录）：
     /// 进程探测一拍发现安装目录与它不同就再做一遍
     pub client_config_dir: String,
-    /// 那一次读改写失败的原文（带动作与路径）；成功或没做过为 `None`。状态页据此露出「日志大小上限」一行
-    pub client_config_error: Option<String>,
+    /// 那一次读改写的失败（类别 + 带动作与路径的原文）；成功或没做过为 `None`。状态页据此露出「日志大小上限」一行
+    pub client_config_error: Option<hm_core::types::HostErrorVM>,
 }
 
 /// 原先散在各模块里的进程级 `static`（AR-15）：收进上下文后每个 [`AppContext`] 各有一份，
@@ -981,9 +981,10 @@ pub fn apply_client_config(ctx: &mut ShellState, run: crate::log_config::ClientC
             result,
         } => (
             install_dir,
-            result
-                .err()
-                .map(|e| clip_log_config_error(&e.to_string(), 300)),
+            result.err().map(|e| hm_core::types::HostErrorVM {
+                kind: hm_core::err_kind::of_io(&e),
+                detail: clip_log_config_error(&e.to_string(), 300),
+            }),
         ),
     };
     let changed = ctx.onboard.client_config_error != error;

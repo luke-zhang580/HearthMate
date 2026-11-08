@@ -751,13 +751,14 @@ fn apply_pending_restore(user_data: &std::path::Path) -> Option<crate::stores::R
                 RestoreNoticeKind::Discarded,
                 0,
                 0,
-                Some(why),
+                Some(hm_core::err_kind::other(why)),
                 now,
             ))
         }
         Ok(RestoreOutcome::Deferred { attempts, error }) => {
             tracing::error!(
-                "[restore] 换入备份失败（第 {attempts} 次），已回退到恢复前的数据，下次启动再试：{error}"
+                "[restore] 换入备份失败（第 {attempts} 次），已回退到恢复前的数据，下次启动再试：{}",
+                error.detail
             );
             Some(RestoreNotice::new(
                 RestoreNoticeKind::Deferred,
@@ -768,7 +769,10 @@ fn apply_pending_restore(user_data: &std::path::Path) -> Option<crate::stores::R
             ))
         }
         Ok(RestoreOutcome::GaveUp { error }) => {
-            tracing::error!("[restore] 换入备份连续失败，已放弃并回退到恢复前的数据：{error}");
+            tracing::error!(
+                "[restore] 换入备份连续失败，已放弃并回退到恢复前的数据：{}",
+                error.detail
+            );
             Some(RestoreNotice::new(
                 RestoreNoticeKind::Failed,
                 0,
@@ -783,7 +787,7 @@ fn apply_pending_restore(user_data: &std::path::Path) -> Option<crate::stores::R
                 RestoreNoticeKind::Failed,
                 0,
                 0,
-                Some(e.to_string()),
+                Some(e.host_error()),
                 now,
             ))
         }
@@ -850,10 +854,10 @@ pub enum AutoLaunchSource {
     UserToggle,
 }
 
-/// 两个自启入口的失败原因（平台不支持 / 写失败的原文；同一句已写进 `autoLaunchError` 供状态页提示）。
+/// 两个自启入口的失败（平台不支持 / 写失败；同一份已写进 `autoLaunchError` 供状态页提示）。`Display` 是原文。
 #[derive(Debug, thiserror::Error)]
-#[error("{0}")]
-pub struct AutoLaunchError(String);
+#[error("{}", .0.detail)]
+pub struct AutoLaunchError(hm_core::types::HostErrorVM);
 
 /// 启动期的自启例行对账（[`AutoLaunchSource::Boot`]，IR2-J-06）：只修 Run 值，不改任务管理器里的「已禁用」。
 ///
@@ -890,10 +894,13 @@ fn auto_launch_user_toggle<T>(apply: impl FnOnce(AutoLaunchSource) -> T) -> T {
 ///
 /// # Errors
 ///
-/// 平台不支持 / 写失败时返回错误串，同时写进 `autoLaunchError` 供状态页提示。
-fn apply_auto_launch(app: &AppHandle, source: AutoLaunchSource) -> Result<(), String> {
+/// 平台不支持 / 写失败时返回失败（类别 + 原文），同时写进 `autoLaunchError` 供状态页提示。
+fn apply_auto_launch(
+    app: &AppHandle,
+    source: AutoLaunchSource,
+) -> Result<(), hm_core::types::HostErrorVM> {
     let Some(ctx) = app.try_state::<AppContext>() else {
-        return Err("上下文未装配".to_string());
+        return Err(hm_core::err_kind::other("上下文未装配"));
     };
     let want = ctx.read_settings(|c| c.settings.flag("autoLaunch"));
     let portable = std::env::var("PORTABLE_EXECUTABLE_FILE").ok();
@@ -914,7 +921,7 @@ fn apply_auto_launch(app: &AppHandle, source: AutoLaunchSource) -> Result<(), St
     let result = {
         // 插件口径没有 StartupApproved：两种来源一样处理
         let _ = (portable, source);
-        apply_plugin_auto_launch(app, want)
+        apply_plugin_auto_launch(app, want).map_err(hm_core::err_kind::other)
     };
     let message = result.as_ref().err().cloned();
     let changed = ctx.with(|c| {
@@ -1041,7 +1048,8 @@ pub fn startup_approved_disabled(bytes: &[u8]) -> bool {
 fn apply_windows_auto_launch(
     desired: &hm_domain::settings_rules::LoginItemSettings,
     source: AutoLaunchSource,
-) -> Result<(), String> {
+) -> Result<(), hm_core::types::HostErrorVM> {
+    use hm_core::err_kind::{io_error, other};
     use winreg::enums::{RegType::REG_BINARY, HKEY_CURRENT_USER, KEY_READ, KEY_SET_VALUE};
     use winreg::{RegKey, RegValue};
 
@@ -1062,9 +1070,11 @@ fn apply_windows_auto_launch(
         .and_then(|key| key.get_raw_value(value_name).ok())
         .is_some_and(|v| startup_approved_disabled(&v.bytes));
     let command = match desired.path.as_deref() {
-        Some(path) if desired.open_at_login => Some(portable_autostart_command(path)?),
+        Some(path) if desired.open_at_login => {
+            Some(portable_autostart_command(path).map_err(other)?)
+        }
         Some(_) => None,
-        None if desired.open_at_login => return Err("自启路径缺失".to_string()),
+        None if desired.open_at_login => return Err(other("自启路径缺失")),
         None => None,
     };
     let plan = windows_autostart_plan(
@@ -1077,10 +1087,10 @@ fn apply_windows_auto_launch(
     match plan {
         WindowsAutostartPlan::Keep => Ok(()),
         WindowsAutostartPlan::Write | WindowsAutostartPlan::RepairRun => {
-            let command = command.ok_or("自启命令缺失")?;
-            let (key, _) = hkcu.create_subkey(RUN_KEY).map_err(|e| e.to_string())?;
+            let command = command.ok_or_else(|| other("自启命令缺失"))?;
+            let (key, _) = hkcu.create_subkey(RUN_KEY).map_err(|e| io_error(&e))?;
             key.set_value(value_name, &command)
-                .map_err(|e| e.to_string())?;
+                .map_err(|e| io_error(&e))?;
             if plan == WindowsAutostartPlan::RepairRun {
                 // 启动期对账：任务管理器里的「已禁用」是用户的选择，不改（IR2-J-06）
                 return Ok(());
@@ -1102,7 +1112,10 @@ fn apply_windows_auto_launch(
                 Ok(()) => {}
                 Err(e) if not_found(&e) => {}
                 Err(e) if task_manager_disabled => {
-                    return Err(format!("任务管理器的启用标记写入失败：{e}"));
+                    return Err(hm_core::types::HostErrorVM {
+                        kind: hm_core::err_kind::of_io(&e),
+                        detail: format!("任务管理器的启用标记写入失败：{e}"),
+                    });
                 }
                 Err(e) => {
                     tracing::warn!("[autostart] 任务管理器的启用标记写入失败（原本未禁用）：{e}")
@@ -1115,10 +1128,10 @@ fn apply_windows_auto_launch(
                 Ok(key) => match key.delete_value(value_name) {
                     Ok(()) => {}
                     Err(e) if not_found(&e) => {}
-                    Err(e) => return Err(e.to_string()),
+                    Err(e) => return Err(io_error(&e)),
                 },
                 Err(e) if not_found(&e) => {}
-                Err(e) => return Err(e.to_string()),
+                Err(e) => return Err(io_error(&e)),
             }
             // StartupApproved 残留删不掉不影响关闭自启（Run 值已删），记 warn
             match hkcu
@@ -1170,7 +1183,7 @@ pub struct ShellFrameInput {
     /// 状态页整页 / 首启引导要读的其余设置（WASM 批 2，`StatusVM.page` / `.onboarding`）
     page_settings: hm_domain::status_page::StatusPageSettings,
     /// 安装目录 `client.config` 读改写失败的原文（状态页「日志大小上限」一行，不进 `hs`）
-    client_config_error: Option<String>,
+    client_config_error: Option<hm_core::types::HostErrorVM>,
     /// 悬浮层阶段机要读的设置开关（WASM 批 4 O-00，`AppState.overlay`）
     overlay_flags: hm_core::overlay_vm::OverlayFlags,
 }
@@ -1271,7 +1284,7 @@ pub fn compose_frame(
         &mut snapshot,
         shell.status_flags,
         &shell.page_settings,
-        shell.client_config_error.as_deref(),
+        shell.client_config_error.as_ref(),
         data,
     );
     // WASM 批 4 O-00：悬浮层阶段机（场景 / 阶段标记 / 面板显隐 / 自动展开），读本帧已叠好的 `hs` / 对局态
@@ -1467,7 +1480,7 @@ fn attach_shell_vm(
     snapshot: &mut hm_core::types::AppState,
     flags: hm_domain::status_input::StatusFlags,
     page_settings: &hm_domain::status_page::StatusPageSettings,
-    client_config_error: Option<&str>,
+    client_config_error: Option<&hm_core::types::HostErrorVM>,
     data: &DataPlane,
 ) {
     let cloud: &Value = &data.cloud.value;
@@ -3400,7 +3413,10 @@ mod tests {
             detail: "denied".to_string(),
         });
         c.update_available = Some("v9.9.9".to_string());
-        c.update_check_error = Some("offline".to_string());
+        c.update_check_error = Some(hm_core::types::HostErrorVM {
+            kind: hm_core::types::ErrKind::Net,
+            detail: "offline".to_string(),
+        });
         c.hotkey_register_failures = vec![hm_core::types::HotkeyRegisterFailure {
             key: "hotkeyToggleOverlay".to_string(),
             accel: "Alt+H".to_string(),
@@ -3408,7 +3424,10 @@ mod tests {
             reason: Some(hm_core::types::HotkeyFailureReason::Duplicate),
             conflicts_with: Some("hotkeyNextDeck".to_string()),
         }];
-        c.auto_launch_error = Some("reg".to_string());
+        c.auto_launch_error = Some(hm_core::types::HostErrorVM {
+            kind: hm_core::types::ErrKind::Perm,
+            detail: "reg".to_string(),
+        });
         c.hs_window_vm = Some(hm_core::types::HsWindowVM::default());
         c.onboard.hs_logs_silent = true;
         c.onboard.hs_path_reject = Some(crate::hs_path::HsPathReject::Missing);
@@ -3464,7 +3483,7 @@ mod tests {
             net_health: Some(hm_core::types::NetHealthVM {
                 slow: true,
                 slow_since: Some(4),
-                cn_fallback_error: Some("HTTP 503".to_string()),
+                cn_fallback_error: Some(hm_core::err_kind::other("HTTP 503")),
             }),
             // 三个集成各自都有状态可报（连上 / 认证失败 / 已监听 / token 重生成）
             shell: crate::context::ShellPlane {
@@ -3691,7 +3710,13 @@ mod tests {
         let flipped = super::refresh_client_config(&ctx, false, true);
         set_readonly(&file, false);
         assert!(flipped, "写失败：那一行露出");
-        assert!(error().is_some_and(|e| e.contains("client.config")));
+        let failed = error().expect("写失败要记下");
+        assert!(failed.detail.contains("client.config"), "{failed:?}");
+        assert_eq!(
+            failed.kind,
+            hm_core::types::ErrKind::Perm,
+            "只读文件是权限不足"
+        );
         assert_eq!(
             std::fs::read(&file).expect("读回"),
             b"[Log]\r\nFileSizeLimit.Int=10240\r\n"
@@ -3725,7 +3750,9 @@ mod tests {
             found
         };
         assert_eq!(row(&mut c), None);
-        c.onboard.client_config_error = Some("rename C:\\HS\\client.config 失败".to_string());
+        c.onboard.client_config_error = Some(hm_core::err_kind::other(
+            "rename C:\\HS\\client.config 失败",
+        ));
         let shown = row(&mut c).expect("写失败：露出");
         assert_eq!(shown["tone"], serde_json::json!("warn"));
         assert_eq!(

@@ -118,6 +118,7 @@ pub struct SettingsIssue {
     pub kind: StoreIssueKind,
     pub ts: i64,
     pub detail: Option<String>,
+    pub error: Option<hm_core::types::HostErrorVM>,
     pub backup: Option<String>,
 }
 
@@ -164,6 +165,14 @@ impl SettingsError {
             kind: hm_core::err_kind::ErrKind::Other,
             detail: detail.into(),
         })
+    }
+
+    /// 存档问题那一份（类别 + 原文）。
+    fn host_error(&self) -> hm_core::types::HostErrorVM {
+        match self {
+            Self::Write(e) => e.clone(),
+            Self::LoadFailed => hm_core::err_kind::other(SETTINGS_LOAD_FAILED),
+        }
     }
 }
 
@@ -391,9 +400,11 @@ pub struct SettingsStore {
     synced_secrets: BTreeMap<String, String>,
     /// 读失败的时刻（文件在但读不动，或坏档没留住副本）；有值即本次会话拒写
     load_failed_at: Option<i64>,
+    /// 读不动时系统给的失败（坏档没留住副本时没有）
+    load_error: Option<hm_core::types::HostErrorVM>,
     corrupt: Option<CorruptNote>,
     /// 最近一次落盘失败：`(时刻, 原因)`，下一次落盘成功即清
-    persist_error: Option<(i64, String)>,
+    persist_error: Option<(i64, hm_core::types::HostErrorVM)>,
     /// 逐键的密钥缺失原因（IR-D-06）：`SECRET_KEYS` 里查得到值但用不了的才登记；
     /// 用户重填成功（[`SettingsStore::commit_written`]）即清掉。
     secret_issues: BTreeMap<String, SecretIssueKind>,
@@ -445,6 +456,7 @@ impl SettingsStore {
             dirty_secrets: BTreeMap::new(),
             synced_secrets: BTreeMap::new(),
             load_failed_at: None,
+            load_error: None,
             corrupt: None,
             persist_error: None,
             secret_issues: BTreeMap::new(),
@@ -513,7 +525,7 @@ impl SettingsStore {
         // best-effort 回写：磁盘写不动时降级运行，而不是让应用起不来（P2-18）
         if fresh {
             if let Err(e) = store.save() {
-                store.persist_error = Some((now_ms, e.to_string()));
+                store.persist_error = Some((now_ms, e.host_error()));
                 tracing::warn!("[settings] 首次回写失败，按内存运行：{e}");
             }
         }
@@ -537,6 +549,7 @@ impl SettingsStore {
         );
         if let Some(e) = read.read_error {
             self.load_failed_at = Some(now_ms);
+            self.load_error = Some(hm_core::err_kind::io_error(&e));
             tracing::warn!("[settings] 读 settings.json 失败：{e}");
         }
         if let Some(info) = read.corrupt {
@@ -679,6 +692,7 @@ impl SettingsStore {
                 kind: StoreIssueKind::Corrupt,
                 ts: corrupt.at,
                 detail: corrupt.detail.map(str::to_string),
+                error: None,
                 backup: corrupt.backup.clone(),
             });
         }
@@ -687,14 +701,16 @@ impl SettingsStore {
                 kind: StoreIssueKind::ReadError,
                 ts: at,
                 detail: Some(SETTINGS_LOAD_FAILED.to_string()),
+                error: self.load_error.clone(),
                 backup: None,
             });
         }
-        if let Some((at, detail)) = &self.persist_error {
+        if let Some((at, error)) = &self.persist_error {
             out.push(SettingsIssue {
                 kind: StoreIssueKind::PersistFailed,
                 ts: *at,
-                detail: Some(detail.clone()),
+                detail: None,
+                error: Some(error.clone()),
                 backup: None,
             });
         }
@@ -874,7 +890,7 @@ impl SettingsStore {
                     }
                     None => {
                         self.deferred_pending = true;
-                        self.persist_error = Some((now_ms, e.to_string()));
+                        self.persist_error = Some((now_ms, e.host_error()));
                         tracing::warn!("[settings] flush 失败：{e}");
                     }
                 }
