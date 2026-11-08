@@ -2,14 +2,14 @@
 //!
 //! **不起 `HmReader.exe` 子进程**：`hm-memory` 同时提供 lib，跟窗与内存读取直接在
 //! 进程内线程里跑，少一次进程间序列化、少一份 exe、少一套重启逻辑。
-//! `HmReader.exe` 仍保留给外部工具（规格 §1）。
+//! `HmReader.exe` 仍保留给外部工具。
 //!
 //! 本模块负责的是**跟窗那一半**（`hsWindow` 帧）：
 //!
 //! - 150 ms 采样（[`hm_domain::policy::HS_WINDOW_POLL_MS`]），[`hm_memory::WindowTracker`] 只在
 //!   `present/frame/client/foreground/minimized/mode` 任一变化时返回 `Some`；
 //! - 变化时换算成 DIP 存进 [`crate::context::ShellState::hs_window_vm`]，并按内容指纹缓存
-//!   （M2：几何只在内容真变时重算）；指纹变了就 `broadcast()`（状态页「请改无边框窗口」
+//!   （几何只在内容真变时重算）；指纹变了就 `broadcast()`（状态页「请改无边框窗口」
 //!   与对手手牌标记层「未跟窗」不能停在旧值等下一次无关广播）；
 //! - 没变的那些拍只刷新新鲜度，`updatedAt` 按 [`HS_WINDOW_STAMP_BUCKET_MS`] 取整
 //!   （原样刷新的话热帧指纹每 150 ms 一变，广播去重整个失效）；
@@ -71,7 +71,7 @@ pub fn spawn_window_tracker(app: &AppHandle) {
         let mut tracker = hm_memory::WindowTracker::new();
         let mut ticker =
             tokio::time::interval(std::time::Duration::from_millis(policy::HS_WINDOW_POLL_MS));
-        // 休眠唤醒 / 退避后不补拍（C6）：默认 Burst 会一口气连采一串过期的窗口帧
+        // 休眠唤醒 / 退避后不补拍：默认 Burst 会一口气连采一串过期的窗口帧
         ticker.set_missed_tick_behavior(tokio::time::MissedTickBehavior::Skip);
         loop {
             ticker.tick().await;
@@ -164,8 +164,8 @@ pub(crate) enum TrackerStep {
 }
 
 /// 跟窗一拍的判定与清帧（从 [`window_tracker_tick`] 抽出，不碰 `AppHandle`，可直接测）。
-/// 与 `memoryReaderEnabled` 无关——关掉内存读取仍采样、不清帧（R15b1-X1：
-/// 行为由 `window_tracking_is_decoupled_from_the_memory_reader_switch` 驱动本函数钉住）。
+/// 与 `memoryReaderEnabled` 无关——关掉内存读取仍采样、不清帧
+/// （由 `window_tracking_is_decoupled_from_the_memory_reader_switch` 驱动本函数钉住）。
 pub(crate) fn window_tracker_step(c: &mut crate::context::ShellState) -> TrackerStep {
     match window_tracking_pid(c) {
         Some(pid) => TrackerStep::Poll(pid),
@@ -177,7 +177,7 @@ pub(crate) fn window_tracker_step(c: &mut crate::context::ShellState) -> Tracker
 
 /// 一帧跟窗结果写进 `Ctx`；返回 `hs.hsWindow` 的内容是否变了（变了调用方 `broadcast()`）。
 ///
-/// 几何按内容指纹缓存（M2），`updatedAt` 按 [`HS_WINDOW_STAMP_BUCKET_MS`] 取整。
+/// 几何按内容指纹缓存，`updatedAt` 按 [`HS_WINDOW_STAMP_BUCKET_MS`] 取整。
 pub(crate) fn apply_window_frame(
     c: &mut crate::context::ShellState,
     frame: hm_memory::protocol::HsWindow,
@@ -247,8 +247,8 @@ fn refresh_hs_window_timestamp(vm: &mut Option<hm_core::types::HsWindowVM>, now:
 /// 以 `PROCESS_VM_READ` 打开一次游戏进程。旧实现走 `find_hearthstone`（附着判定：OpenProcess +
 /// 模块枚举），只是为了拿 pid。闪屏期（mono 还没加载）同样给出 pid。
 ///
-/// 直接是它的别名（A10：不再写一层函数体，拿 pid 就不可能改走附着判定）；非 Windows 上
-/// hm-memory 的占位实现返回「找不到」而非 panic（规格 §2.4）。
+/// 直接是它的别名（不写函数体，拿 pid 就不可能改走附着判定）；非 Windows 上
+/// hm-memory 的占位实现返回「找不到」而非 panic。
 pub use hm_memory::proc::find_hearthstone_pid as hearthstone_pid;
 
 /* ─────────────────────── 内存读取线程 ─────────────────────── */
@@ -698,7 +698,7 @@ mod tests {
     /// 跟窗一拍的门控只看进程探测给的 pid，与 `memoryReaderEnabled` 解耦——关掉内存读取
     /// 仍能跟窗 / 失焦隐藏；pid 来源 `hearthstone_pid` 就是 hm-memory 不打开进程的
     /// `find_hearthstone_pid` 的别名（`pub use`，没有函数体可漂移；该函数体由 hm-memory
-    /// `pid_lookup_never_opens_the_process` 守着）。R15b1-X1：驱动 `window_tracker_tick` 的前半段
+    /// `pid_lookup_never_opens_the_process` 守着）。驱动 `window_tracker_tick` 的前半段
     /// [`super::window_tracker_step`]（tick 本体要 `AppHandle`），断言关掉内存读取时仍采样、上一帧不被清。
     #[test]
     fn window_tracking_is_decoupled_from_the_memory_reader_switch() {

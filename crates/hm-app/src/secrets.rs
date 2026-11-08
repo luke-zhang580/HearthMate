@@ -11,7 +11,7 @@
 //! | 键 | 出处 | 内容 |
 //! | --- | --- | --- |
 //! | [`KEY_TWITCH_OAUTH`] | `settings.json` 的 `twitchOauth`（盘上只留 `keyring:v1:` 占位） | Twitch 聊天令牌 |
-//! | [`KEY_TWITCH_REFRESH`] | —（Rust 版新增，外部审阅 U6） | Device Code 授权拿到的 refresh token 与到期时刻（JSON；读写方 [`crate::integrations::twitch_auth`]，U6） |
+//! | [`KEY_TWITCH_REFRESH`] | —（Rust 版新增） | Device Code 授权拿到的 refresh token 与到期时刻（JSON；读写方 [`crate::integrations::twitch_auth`]） |
 //! | [`KEY_OBS_PASSWORD`] | `settings.json` 的 `obsPassword`（同上） | obs-websocket 密码 |
 //! | [`KEY_HTTP_OVERLAY_TOKEN`] | 独立文件 `http-overlay.token`（明文；不沿用，启动时删掉，见 [`remove_legacy_overlay_token_file`]） | 覆盖页访问 token |
 //!
@@ -22,8 +22,8 @@
 //! | Windows | `keyring` → **凭据管理器**（Credential Manager） | 目标平台，与 DPAPI 同一信任边界 |
 //! | 其它（Linux 开发机） | [`FileStore`]：用户数据目录下 `secrets.json`，`0600` | **明文**，只为让开发机能跑通；见下 |
 //!
-//! Linux 上**刻意不接** `keyring` 的 secret-service：本项目的目标平台只有 Windows
-//! （规格 §0），而 secret-service 需要 DBus + 已解锁的钥匙环，无头开发机上必然失败并
+//! Linux 上**刻意不接** `keyring` 的 secret-service：本项目的目标平台只有 Windows，
+//! 而 secret-service 需要 DBus + 已解锁的钥匙环，无头开发机上必然失败并
 //! 拖进十余个只在 Linux 有意义的依赖（`zbus-secret-service` / `num-bigint` / `aes` …）。
 //! 因此非 Windows 一律走文件回落，并在打开时打一条 `warn!` 明示「明文落盘」。
 //! 需要在 Linux 上真正加密时，打开 `keyring` 的 `sync-secret-service` 特性并把

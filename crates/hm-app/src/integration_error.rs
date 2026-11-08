@@ -10,7 +10,7 @@
 
 /// 三个集成共享的错误类型。
 ///
-/// 运行期一律 `Result`，不 `unwrap`（规格 §2.4）。
+/// 运行期一律 `Result`，不 `unwrap`。
 #[derive(Debug, thiserror::Error)]
 #[non_exhaustive]
 pub enum IntegrationError {

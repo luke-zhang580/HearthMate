@@ -10,7 +10,7 @@
 //!
 //! 数据层、引擎与规则 / 战棋接缝都已接上：数据层住在 [`stores::Stores`]（挂在
 //! `AppContext` 的锁外），对局追踪器是 [`engine::Engine`]（住在 [`engine_host::EngineHost`]，
-//! 同样在 `Ctx` 锁外，S5），两者的接线全在 [`drain::drain_engine`]。原占位的去向见下文「原占位的去向」。
+//! 同样在 `Ctx` 锁外），两者的接线全在 [`drain::drain_engine`]。原占位的去向见下文「原占位的去向」。
 //!
 //! ## 已落地
 //!
@@ -61,7 +61,7 @@
 //! 1. **穿透**：`set_ignore_cursor_events` 对 `WS_EX_LAYERED` 透明窗的实际效果；
 //!    `GetCursorPos` 是物理像素，命中测试按窗口 `scale_factor` 换算，混合 DPI 多显示器待核。
 //! 2. **跟窗**：`hm_memory::WindowTracker` 的采样在真机上的开销与 DPI 换算；
-//!    独占全屏（`HsWindowMode::Fullscreen`）下置顶窗画不上去，状态页要提示改无边框（O4）。
+//!    独占全屏（`HsWindowMode::Fullscreen`）下置顶窗画不上去，状态页要提示改无边框。
 //! 3. **置顶层级**：Tauri 只有布尔量，没有分档
 //!    （[`hm_domain::policy::OVERLAY_ALWAYS_ON_TOP`]）；盖不盖得住炉石待核。
 //! 4. **任务栏闪烁**：[`app::maybe_flash_turn`] 已接 Win32 `FlashWindowEx`，真实任务栏行为待核。
@@ -99,7 +99,7 @@ pub mod hs_path;
 /// 集成共享错误类型（OBS / Twitch / HTTP 覆盖页 / 密钥库；不向上引用的叶子模块）。
 pub mod integration_error;
 pub mod ipc;
-/// 毒行跳过（外审 C5）：同一行让解析器连续 panic 3 次即跳过，不再无限次整段重放。
+/// 毒行跳过：同一行让解析器连续 panic 3 次即跳过，不再无限次整段重放。
 pub mod line_guard;
 /// 存储层锁序的调试期断言：`Stores` 的锁与 `AppContext` / 引擎宿主上的设置闸、广播锁、订阅表、`Ctx`、FrameHub 各有一个秩（逐一见 [`lock_order::LockRank`]），反序取锁在 debug 构建里直接 panic。
 pub mod lock_order;
@@ -114,7 +114,7 @@ pub mod overlay;
 pub mod paths;
 pub mod policy;
 pub mod renderer_log_gate;
-/// `get-match-replay` 的请求闸（审阅 A07）：同键合并、全局限并发、无人等待不开工；挂在 `AppContext` 上的叶子模块。
+/// `get-match-replay` 的请求闸：同键合并、全局限并发、无人等待不开工；挂在 `AppContext` 上的叶子模块。
 pub mod replay_gate;
 /// 整应用重启的兜底：退出清理逐步记账、发起重启后的看门狗、看门狗拉起的新进程先等旧进程退出。
 pub mod restart_guard;
@@ -326,7 +326,7 @@ pub fn run() {
             });
         }
         tauri::RunEvent::Exit => {
-            // Windows 关机 / 注销也走这里（外部审阅 C7）：tao 的线程事件窗收到 `WM_ENDSESSION`（wParam 为真）时
+            // Windows 关机 / 注销也走这里：tao 的线程事件窗收到 `WM_ENDSESSION`（wParam 为真）时
             // 同步派发 LoopDestroyed → `RunEvent::Exit`，返回后系统才结束进程（`ExitRequested` 不经过）。
             // 清理只跑一次（`claim_shutdown` 闸门），托盘退出、等 OBS 收尾途中被关机也不会跑两遍
             supervise::guard_main("RunEvent::Exit", || app::shutdown(app));
@@ -558,7 +558,7 @@ fn spawn_smoke_exit(
 mod tests {
     use super::{startup_failure_text, webview2_missing_detail};
 
-    /// A10 白名单：`unsafe` 安全不变量（禁未注明前置条件的 `unsafe`），Windows 专属分支 Linux 上的 clippy 看不到。
+    /// 源码锁白名单：`unsafe` 安全不变量（禁未注明前置条件的 `unsafe`），Windows 专属分支 Linux 上的 clippy 看不到。
     ///
     /// hm-app 的每个 `unsafe` 块都要紧挨一条 clippy 认得的 `// SAFETY:` 注释（半角冒号；
     /// 全角「SAFETY：」或「SAFETY 前置条件：」`undocumented_unsafe_blocks` 认不出），工作区 lint 表
@@ -626,7 +626,7 @@ mod tests {
         );
     }
 
-    /// A10 白名单：Windows 专属——`run()` 首行必须先关系统错误弹窗，Win32 错误模式位只在 Windows 目标上存在，无替身可测（编排者 10-09 裁 K）。
+    /// 源码锁白名单：Windows 专属——`run()` 首行必须先关系统错误弹窗，Win32 错误模式位只在 Windows 目标上存在，无替身可测。
     ///
     /// 进程最早处就设好错误模式（此后任何文件探测都不弹「驱动器中没有磁盘」），
     /// Windows 实现确实设了 `SEM_FAILCRITICALERRORS | SEM_NOOPENFILEERRORBOX`。
@@ -655,7 +655,7 @@ mod tests {
         assert!(win.contains("SetErrorMode(SEM_FAILCRITICALERRORS | SEM_NOOPENFILEERRORBOX)"));
     }
 
-    /// 保留的源码锁：主线程回调里的 panic 不得越过事件循环（越过即 abort），MockRuntime 不派发这些事件、无行为替身。
+    /// 源码锁白名单：主线程回调里的 panic 不得越过事件循环（越过即 abort），MockRuntime 不派发这些事件、无行为替身。
     ///
     /// 接线守卫：`run()` 里 `RunEvent` 各分支与单实例 / 托盘菜单 / 页面加载回调一律经 `supervise::guard_main`
     /// 进入。MockRuntime 不派发这些事件，只能在源码上钉住；`guard_main` 本身的行为见 `supervise::tests`。窗口事件、

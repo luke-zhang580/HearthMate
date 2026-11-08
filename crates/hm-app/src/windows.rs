@@ -431,7 +431,7 @@ pub fn resolve_extra_panel_placement(
     }
 }
 
-/* ─────────────────────────── 主窗几何（外审 UI2） ─────────────────────────── */
+/* ─────────────────────────── 主窗几何 ─────────────────────────── */
 
 /// 主窗几何的设置键（隐藏键）：逻辑 `x / y / w / h`（`w / h` 是内尺寸）+ 外框左上角物理像素 `px / py`
 /// + 记下时的显示器布局指纹 `sig`（[`display_fingerprint`]）。
@@ -439,26 +439,26 @@ pub const MAIN_BOUNDS_KEY: &str = "mainWinBounds";
 /// 主窗出厂内尺寸（与 `tauri.conf.json` 的 `width / height` 一致）。
 pub const MAIN_WIN_DEFAULT_WIDTH: f64 = 1000.0;
 pub const MAIN_WIN_DEFAULT_HEIGHT: f64 = 700.0;
-/// 主窗最小内尺寸（与 `tauri.conf.json` 的 `minWidth / minHeight` 一致）。minHeight 600 → 520（外审 UI2）：
+/// 主窗最小内尺寸（与 `tauri.conf.json` 的 `minWidth / minHeight` 一致）。minHeight 是 520 而不是 600：
 /// 1366×768@125% 的工作区约 574 逻辑像素高，扣掉标题栏后内高只剩约 535，600 的下限让窗口怎么夹都伸出工作区。
-/// 这是放得下时的值；更小的屏（1366×768@150% / 竖屏副屏等）上运行期按所在屏工作区下调（审阅 A09，
-/// [`main_effective_min_inner`]）。
+/// 这是放得下时的值；更小的屏（1366×768@150% / 竖屏副屏等）上运行期按所在屏工作区下调
+/// （[`main_effective_min_inner`]）。
 pub const MAIN_WIN_MIN_WIDTH: f64 = 820.0;
 pub const MAIN_WIN_MIN_HEIGHT: f64 = 520.0;
 /// 读不到窗口外框时估的非客户区（逻辑像素：左右边框合计、标题栏 + 上下边框合计）。
 pub const MAIN_WIN_FRAME_FALLBACK: (f64, f64) = (16.0, 39.0);
-/// 主窗最小内尺寸的设计下限（审阅 A09）：小屏高 DPI / 竖屏副屏上 820×520 加外框放不进工作区时，最小尺寸按
+/// 主窗最小内尺寸的设计下限：小屏高 DPI / 竖屏副屏上 820×520 加外框放不进工作区时，最小尺寸按
 /// [`main_effective_min_inner`] 往下让，设计上让到 480×280 为止（窄窗布局的目标尺寸）；工作区连这都放不下时
 /// 以实际可用客户区为准——外框永不越出工作区，宁可布局挤，也不让系统把窗顶出屏幕。
 pub const MAIN_WIN_MIN_FLOOR_WIDTH: f64 = 480.0;
 pub const MAIN_WIN_MIN_FLOOR_HEIGHT: f64 = 280.0;
 /// 工作区扣掉外框后不足 1 逻辑像素（读数坏了 / WM 报 0）时给系统的最小内尺寸：小正值，等于不设下限。
 pub const MAIN_WIN_MIN_DEGENERATE: f64 = 1.0;
-/// 主窗 Moved / Resized / ScaleFactorChanged 之后静止满这么久才按所在屏重算最小尺寸（审阅 A09；拖窗时
+/// 主窗 Moved / Resized / ScaleFactorChanged 之后静止满这么久才按所在屏重算最小尺寸（拖窗时
 /// Moved 连发，与面板几何落盘同一个节拍 [`EXTRA_PANEL_BOUNDS_SAVE_MS`]）。
 pub const MAIN_MIN_SIZE_REFIT_MS: u64 = EXTRA_PANEL_BOUNDS_SAVE_MS;
 
-/// 主窗在某块屏上的有效最小内尺寸（审阅 A09，纯函数）：`work` 是该屏工作区（逻辑），`frame` 是非客户区
+/// 主窗在某块屏上的有效最小内尺寸（纯函数）：`work` 是该屏工作区（逻辑），`frame` 是非客户区
 /// （逻辑，主窗外框减内尺寸量出的，量不到用 [`MAIN_WIN_FRAME_FALLBACK`]）。
 ///
 /// 可用客户区 `avail = work − frame`（逐轴向下取整）；最小尺寸取 `clamp(avail, 480×280, 820×520)` 再以 `avail`
@@ -495,7 +495,7 @@ pub fn main_effective_min_inner(work: &DipRect, frame: (f64, f64)) -> (f64, f64)
     )
 }
 
-/// 显示器布局指纹（外审 UI2）：各屏物理位置 / 尺寸 / 缩放按枚举顺序做 FNV-1a 64，16 位十六进制。
+/// 显示器布局指纹：各屏物理位置 / 尺寸 / 缩放按枚举顺序做 FNV-1a 64，16 位十六进制。
 /// 不含工作区：任务栏挪动 / 自动隐藏只影响夹取，不该让主窗回到居中。没有显示器给空串（永不匹配）。
 #[must_use]
 pub fn display_fingerprint(displays: &[DisplaySig]) -> String {
@@ -529,8 +529,8 @@ pub fn main_bounds_value(b: SavedBounds, anchor: PhysAnchor, sig: &str) -> Value
     v
 }
 
-/// 主窗启动时摆在哪（外审 UI2）。`min` 是目标屏上的有效最小内尺寸（逻辑，[`main_effective_min_inner`]，
-/// 审阅 A09），调用方先 `set_min_size(min)` 再设尺寸 / 位置。
+/// 主窗启动时摆在哪。`min` 是目标屏上的有效最小内尺寸（逻辑，[`main_effective_min_inner`]），
+/// 调用方先 `set_min_size(min)` 再设尺寸 / 位置。
 #[derive(Debug, Clone, PartialEq)]
 pub enum MainPlacement {
     /// 在主屏工作区居中；内尺寸已按主屏工作区夹过
@@ -584,7 +584,7 @@ pub fn resolve_main_window_placement(
         MAIN_WIN_DEFAULT_HEIGHT
     };
     let (ow, oh) = (rw + fw, rh + fh);
-    // 审阅 A09：外框下限 = 目标屏上的有效最小内尺寸 + 外框，恒不超过该屏工作区
+    // 外框下限 = 目标屏上的有效最小内尺寸 + 外框，恒不超过该屏工作区
     let outer_min = |min: (f64, f64)| (min.0 + fw, min.1 + fh);
     let same_layout = saved_sig.is_some_and(|s| s == display_fingerprint(displays));
     if let (false, true, Some(a)) = (saved.is_sentinel(), same_layout, anchor) {
@@ -781,7 +781,7 @@ pub fn show_main_window(app: &AppHandle) {
     show_main_window_steps(&TauriMainWindowShow { app });
 }
 
-/// [`show_main_window`] 的执行面（A10：替掉钉函数体的源码锁）。生产接 [`TauriMainWindowShow`]，
+/// [`show_main_window`] 的执行面。生产接 [`TauriMainWindowShow`]，
 /// 测试接记录型替身。
 pub(crate) trait MainWindowShowEffects {
     /// 取消最小化、显示、聚焦；主窗不存在返回 `false`。
@@ -823,7 +823,7 @@ pub const MAIN_HIDDEN_TO_TRAY_EVENT: &str = hm_contract::ipc::events::MAIN_HIDDE
 /// 主窗接线（挂主窗的窗口事件与 WebView2 进程失败监听）。
 ///
 /// 窗口本体由 `tauri.conf.json` 声明（`app.windows[]` 由前端布局决定，`url` 不动），
-/// 这里只补：关窗改隐藏、显隐时同步剪贴板轮询、聚焦时停闪、挪屏 / 改缩放后重算最小尺寸（审阅 A09）。
+/// 这里只补：关窗改隐藏、显隐时同步剪贴板轮询、聚焦时停闪、挪屏 / 改缩放后重算最小尺寸。
 pub fn attach_main_window(app: &AppHandle) {
     let Some(win) = main_window(app) else {
         tracing::error!("[windows] 主窗不存在，tauri.conf.json 的 app.windows 被改坏了？");
@@ -837,7 +837,7 @@ pub fn attach_main_window(app: &AppHandle) {
         crate::supervise::guard_main("主窗窗口事件", || {
             match main_window_event_plan(event) {
                 MainWindowEventPlan::CloseRequested(api) => {
-                    // 外审 UI2：关窗（藏进托盘或真关）前记下主窗几何；真关时随退出清理落盘
+                    // 关窗（藏进托盘或真关）前记下主窗几何；真关时随退出清理落盘
                     if record_main_bounds(&handle) {
                         crate::bus::schedule_settings_flush(&handle);
                     }
@@ -886,7 +886,7 @@ pub fn attach_main_window(app: &AppHandle) {
     });
 }
 
-/// 主窗窗口事件的分流（A10：替掉钉回调体的源码锁）。回调对它做穷尽 match，判定本身直接测。
+/// 主窗窗口事件的分流。回调对它做穷尽 match，判定本身直接测。
 #[derive(Debug)]
 enum MainWindowEventPlan<'a> {
     /// 关窗请求：按「最小化到托盘」拦成隐藏，或放行。
@@ -897,7 +897,7 @@ enum MainWindowEventPlan<'a> {
     /// 主窗得到焦点：停止任务栏闪烁。
     StopFlash,
     /// 主窗挪动 / 改尺寸 / 换缩放（拖到另一块屏、竖屏副屏、改 DPI）：防抖后按所在屏工作区重算最小尺寸
-    /// （审阅 A09，[`schedule_main_min_size_refit`]）。`Resized` 也算：最大化时不重算（会把窗还原），还原那一下
+    /// （[`schedule_main_min_size_refit`]）。`Resized` 也算：最大化时不重算（会把窗还原），还原那一下
     /// 不一定带 `Moved`。
     RefitMinSize,
     /// 其余事件不管。
@@ -975,7 +975,7 @@ pub(crate) mod destroy_probe {
     }
 }
 
-/// 建窗的两个焦点参数（A10：替掉钉两个建窗函数 builder 链的源码锁）。
+/// 建窗的两个焦点参数。
 /// 两个建窗函数只经 [`FocusSpec::apply`] 设焦点：常量的取值由单测断言；谁绕过它在 builder 上直接写，
 /// 常量就成了死代码，`-D warnings` 下的 clippy 拦住。MockRuntime 的 builder 丢掉这两个参数，测不到窗口本身。
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -1872,8 +1872,7 @@ fn schedule_save_bounds(app: &AppHandle, panel: ExtraPanel) {
     on_panel_geometry_event(&BOUNDS_SAVE, panel, &TauriBoundsSave { app });
 }
 
-/// 面板几何落盘的执行面（A10：替掉钉 `schedule_save_bounds` 与面板 `CloseRequested`
-/// 分支的源码锁）。生产接 [`TauriBoundsSave`]，测试接记录型替身。
+/// 面板几何落盘的执行面。生产接 [`TauriBoundsSave`]，测试接记录型替身。
 trait BoundsSaveEffects {
     /// 起该面板的落盘定时器：[`settle_bounds_timer`] 等到静止，随后 `save_now`。
     fn start_timer(&self, panel: ExtraPanel);
@@ -2010,7 +2009,7 @@ fn record_geometry(ctx: &AppContext, key: &str, value: Value) -> bool {
         .unwrap_or(false)
 }
 
-/// 把主窗当前几何合并写进设置（外审 UI2；只改内存，落盘由调用方排队 / 退出清理时一并写）。返回是否写了。
+/// 把主窗当前几何合并写进设置（只改内存，落盘由调用方排队 / 退出清理时一并写）。返回是否写了。
 ///
 /// 最小化 / 最大化 / 全屏时不记：最小化在 Windows 上报 -32000 的位置；最大化记下的是整块工作区，下次启动会恢复成
 /// 一扇铺满却不是最大化的窗。问的是主线程（窗口 getter 与显示器列表）：**不得在 [`AppContext::with`] 闭包里调**。
@@ -2034,7 +2033,7 @@ pub fn record_main_bounds(app: &AppHandle) -> bool {
     record_geometry(&ctx, MAIN_BOUNDS_KEY, main_bounds_value(b, anchor, &sig))
 }
 
-/// 启动时摆主窗（外审 UI2）：主窗由 `tauri.conf.json` 建成 1000×700 居中、尚未显示；这里按上次记下的几何复位，
+/// 启动时摆主窗：主窗由 `tauri.conf.json` 建成 1000×700 居中、尚未显示；这里按上次记下的几何复位，
 /// 或按主屏工作区夹取尺寸后居中——1080p@150%、1366×768@125% 这类工作区比出厂尺寸还小的屏上不再伸出屏幕。
 /// Ready 回调（主线程）里、显示之前调；读不到显示器时不动（保持 tauri.conf 的居中）。
 pub fn place_main_window(app: &AppHandle) {
@@ -2067,7 +2066,7 @@ pub fn place_main_window(app: &AppHandle) {
         &primary_work_area(app),
         frame,
     );
-    // 审阅 A09：先按目标屏放下最小尺寸，再设尺寸 / 位置——顺序反了，系统按 tauri.conf 的 820×520 把窗顶回去、
+    // 先按目标屏放下最小尺寸，再设尺寸 / 位置——顺序反了，系统按 tauri.conf 的 820×520 把窗顶回去、
     // 伸出小屏高 DPI / 竖屏的工作区
     apply_main_min_size(&win, placement.min());
     match placement {
@@ -2100,10 +2099,10 @@ pub fn place_main_window(app: &AppHandle) {
 /// 不碰窗口、不取别的锁。
 static MAIN_MIN_APPLIED: Mutex<Option<(f64, f64)>> = Mutex::new(None);
 
-/// 主窗最小尺寸重算的防抖槽（审阅 A09）：拖窗时 Moved 连发只起一个定时器（同面板落盘的 [`DebounceSlot`]）。
+/// 主窗最小尺寸重算的防抖槽：拖窗时 Moved 连发只起一个定时器（同面板落盘的 [`DebounceSlot`]）。
 static MAIN_MIN_REFIT: DebounceSlot = DebounceSlot::new();
 
-/// 把主窗最小内尺寸设成 `min`（逻辑，审阅 A09）。与上次设的相同就不碰窗口：tao 设最小尺寸会顺手按当前尺寸
+/// 把主窗最小内尺寸设成 `min`（逻辑）。与上次设的相同就不碰窗口：tao 设最小尺寸会顺手按当前尺寸
 /// `set_inner_size` 一次（还会清掉最大化标记），挪窗途中不该反复折腾。设失败不记账，下一拍重试。
 fn apply_main_min_size<R: tauri::Runtime>(win: &WebviewWindow<R>, min: (f64, f64)) {
     {
@@ -2122,7 +2121,7 @@ fn apply_main_min_size<R: tauri::Runtime>(win: &WebviewWindow<R>, min: (f64, f64
     }
 }
 
-/// 主窗最小内尺寸跟着所在屏走（审阅 A09）：按 `current_monitor`（与窗口相交最多的屏）的工作区重算
+/// 主窗最小内尺寸跟着所在屏走：按 `current_monitor`（与窗口相交最多的屏）的工作区重算
 /// [`main_effective_min_inner`]，变了才 `set_min_size`——拖到竖屏副屏 / 小屏高 DPI 屏时往下让，回到大屏恢复
 /// 820×520。窗口大于目标屏工作区时一并缩入可用范围；能放下的窗口允许正常拖动、跨屏摆放。
 /// 最小化（Windows 报 -32000 的位置）/ 最大化 / 全屏时不动：tao 设最小尺寸会清掉最大化标记、把窗
@@ -2348,7 +2347,7 @@ pub fn refit_on_display_change(app: &AppHandle) -> bool {
         tracing::info!("[windows] 显示器布局变化，重贴悬浮层、重排独立面板并重算主窗最小尺寸");
         crate::overlay::apply_overlay_geometry(app);
         refit_extra_windows_to_displays(app);
-        // 审阅 A09：分辨率 / 缩放 / 任务栏变了，主窗最小尺寸按所在屏新工作区重算（窗口没挪也要算）
+        // 分辨率 / 缩放 / 任务栏变了，主窗最小尺寸按所在屏新工作区重算（窗口没挪也要算）
         sync_main_min_size(app);
     }
     changed
@@ -2612,7 +2611,7 @@ mod tests {
         assert!(matches!(plan(&E::ThemeChanged(Theme::Dark)), P::Ignore));
     }
 
-    /// 审阅 A09：主窗挪动 / 改尺寸 / 换缩放都走「防抖后重算最小尺寸」。`ScaleFactorChanged` 是
+    /// 主窗挪动 / 改尺寸 / 换缩放都走「防抖后重算最小尺寸」。`ScaleFactorChanged` 是
     /// `#[non_exhaustive]`，tauri 之外造不出来；它与 `Moved` / `Resized` 在 `main_window_event_plan` 的同一个
     /// 或模式分支里，这里断言的两个事件覆盖该分支。
     #[test]
@@ -2635,7 +2634,7 @@ mod tests {
         );
     }
 
-    /// 审阅 A09：主窗最小尺寸重算与面板落盘共用 `DebounceSlot`——一阵 Moved 只起一个定时器，
+    /// 主窗最小尺寸重算与面板落盘共用 `DebounceSlot`——一阵 Moved 只起一个定时器，
     /// 睡着期间又动过就再睡一轮，静止了才重算；重算完再动又能起新的。
     #[test]
     fn main_min_size_refit_is_debounced_per_burst() {
@@ -2671,8 +2670,8 @@ mod tests {
 
     /// 面板几何「500 ms 防抖」是真防抖——一阵 Moved / Resized 只起一个定时器（旧实现每个事件
     /// 各起一个任务，拖 3 s ≈ 180 个），定时器睡着期间来过事件就再睡一轮、静止了才返回落盘；关面板
-    /// （`CloseRequested` 放行）时记用户关闭、同步落一次几何，在途定时器这一轮作废。A10：经效果替身与
-    /// 注入的睡眠驱动，替掉钉 `schedule_save_bounds` / `CloseRequested` 分支的源码锁；防抖器本身见
+    /// （`CloseRequested` 放行）时记用户关闭、同步落一次几何，在途定时器这一轮作废。经效果替身与
+    /// 注入的睡眠驱动断言 `schedule_save_bounds` / `CloseRequested` 分支；防抖器本身见
     /// `bounds_save_debouncer_lands_once_per_burst`。
     #[tokio::test]
     async fn panel_bounds_save_is_debounced_and_flushed_on_close() {
@@ -2767,8 +2766,8 @@ mod tests {
     /// 全屏悬浮层**点击不激活**（`focusable(false)`，Windows 上即
     /// `WS_EX_NOACTIVATE`：未锁定时点面板会抢走炉石前台，Alt+F4 关掉的是悬浮层）且**显示不激活**
     /// （`focused(false)`）；独立面板显示不激活（否则每次重新显示都走 `SW_SHOW`：抢炉石前台或让任务栏
-    /// 按钮闪烁），但**仍可聚焦**（搜索框、键盘导航只放在面板窗）。A10：两个建窗函数只经
-    /// `FocusSpec::apply` 设焦点（T），这里断言取值，替掉钉 builder 链的源码锁。
+    /// 按钮闪烁），但**仍可聚焦**（搜索框、键盘导航只放在面板窗）。两个建窗函数只经
+    /// `FocusSpec::apply` 设焦点，这里断言取值。
     #[test]
     fn overlay_and_panel_windows_do_not_steal_focus() {
         use super::{FocusSpec, OVERLAY_FOCUS, PANEL_FOCUS};
@@ -2799,7 +2798,7 @@ mod tests {
             assert_eq!(close_request_plan(Some(p)), CloseRequestPlan::UserClose(p));
         }
         // 分流结论即上表；`CloseRequested` 回调按它 `match`（Prevent → prevent_close、UserClose → 记用户关闭），
-        // 回调那一跳 MockRuntime 不派发窗口事件，归 Windows 真机清单（A10：源码锁已删）
+        // 回调那一跳 MockRuntime 不派发窗口事件，归 Windows 真机清单
     }
 
     /// `ProcessFailed` 的路由——Windows 回调（建窗 / 接线时挂上，COM 回调归真机清单）交给
@@ -3662,7 +3661,7 @@ mod tests {
     }
 }
 
-/// 外审 UI2：主窗按工作区夹取 / 复位的纯函数。
+/// 主窗按工作区夹取 / 复位的纯函数。
 #[cfg(test)]
 mod main_geometry_tests {
     use super::{
@@ -3708,7 +3707,7 @@ mod main_geometry_tests {
     /// 大屏上的有效最小内尺寸：仍是 820×520。
     const DESIGN_MIN: (f64, f64) = (MAIN_WIN_MIN_WIDTH, MAIN_WIN_MIN_HEIGHT);
 
-    /// 外审 UI2 的两块屏：1080p@150%（工作区 1280×688 逻辑）与 1366×768@125%（工作区约 1093×574 逻辑）。
+    /// 两块小屏：1080p@150%（工作区 1280×688 逻辑）与 1366×768@125%（工作区约 1093×574 逻辑）。
     /// 出厂 1000×700 加标题栏都伸出工作区；夹取后外框（内尺寸 + 非客户区）落在工作区内、居中。
     /// 1366×768@125% 夹出的内高约 535：旧 minHeight 600 必然伸出屏幕，新下限 520 不挡夹取。
     #[test]
@@ -3919,7 +3918,7 @@ mod main_geometry_tests {
         );
     }
 
-    /// 审阅 A09：小屏高 DPI / 竖屏副屏上 820×520 加外框放不进工作区——有效最小内尺寸按工作区往下让，
+    /// 小屏高 DPI / 竖屏副屏上 820×520 加外框放不进工作区——有效最小内尺寸按工作区往下让，
     /// 「最小内尺寸 + 外框」与夹取后的外框都在工作区内、内尺寸不低于带出的 `min`；放得下的屏上 `min` 仍是
     /// 820×520。任务栏按 48 逻辑像素（物理 48 × 缩放）。
     #[test]
@@ -3963,7 +3962,7 @@ mod main_geometry_tests {
         }
     }
 
-    /// 审阅 A09：复位到竖屏副屏时按**副屏**的工作区算下限（不按主屏），外框夹进副屏工作区。
+    /// 复位到竖屏副屏时按**副屏**的工作区算下限（不按主屏），外框夹进副屏工作区。
     #[test]
     fn restore_onto_a_portrait_secondary_uses_that_screens_min() {
         let displays = [
@@ -3998,7 +3997,7 @@ mod main_geometry_tests {
         assert!(y >= work.y - 1e-6 && y + h + FRAME.1 <= work.y + work.height + 1e-6);
     }
 
-    /// 审阅 A09：工作区连设计下限 480×280 都放不下时以实际可用客户区为准（外框永不越出工作区）；
+    /// 工作区连设计下限 480×280 都放不下时以实际可用客户区为准（外框永不越出工作区）；
     /// 小数工作区向下取整；扣掉外框后不足 1 的退化读数给安全的小正值。
     #[test]
     fn tiny_work_area_caps_min_at_the_available_client_area() {

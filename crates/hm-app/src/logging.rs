@@ -849,7 +849,7 @@ pub fn install_panic_hook(handle: Option<LogHandle>) {
             .map_or_else(|| "<unknown>".to_string(), std::string::ToString::to_string);
         let payload = panic_payload_text(info.payload());
         if let Some(h) = handle.as_ref() {
-            // C13：带上堆栈。只在有文件日志时才抓（stderr 那份由上一个 hook 按 RUST_BACKTRACE 决定）；
+            // 带上堆栈。只在有文件日志时才抓（stderr 那份由上一个 hook 按 RUST_BACKTRACE 决定）；
             // `force_capture` 不看环境变量，`{}` 是短格式、已跳过抓取本身那几帧。
             let backtrace = std::backtrace::Backtrace::force_capture().to_string();
             let body = panic_log_body(&location, &payload, &backtrace);
@@ -859,7 +859,7 @@ pub fn install_panic_hook(handle: Option<LogHandle>) {
     }));
 }
 
-/// panic 日志里堆栈文本的上限（C13）。发布版保留 PDB（10-10 用户裁定）后每帧带函数名与
+/// panic 日志里堆栈文本的上限。发布版保留 PDB 后每帧带函数名与
 /// `at 文件:行`，一帧约 150–250 字节；28 KiB 约够 120 帧，panic 罕见，脱敏扫描多扫几十 KiB 无碍。
 pub const PANIC_BACKTRACE_MAX_BYTES: usize = 28 * 1024;
 
@@ -1399,7 +1399,7 @@ mod tests {
         assert!(!text.contains("held"));
     }
 
-    /// C13：panic 正文首行不变，其后接堆栈；堆栈超上限按字节截在字符边界上并标出。
+    /// panic 正文首行不变，其后接堆栈；堆栈超上限按字节截在字符边界上并标出。
     #[test]
     fn panic_body_appends_backtrace_capped() {
         assert_eq!(
@@ -1441,7 +1441,7 @@ mod tests {
         assert!(log_panic_line(&handle, "[panic] after poison"));
     }
 
-    /// C13：panic 那一条按 [`PANIC_LOG_MAX_ENTRY`] 截，不受普通条目 [`LOG_MAX_ENTRY`] 的限制
+    /// panic 那一条按 [`PANIC_LOG_MAX_ENTRY`] 截，不受普通条目 [`LOG_MAX_ENTRY`] 的限制
     /// （发布版保留 PDB 后，带函数名与行号的堆栈常超过 8 KiB）。
     #[test]
     fn panic_line_is_not_cut_at_the_regular_entry_cap() {

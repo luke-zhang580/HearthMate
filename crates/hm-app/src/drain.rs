@@ -496,7 +496,7 @@ mod tests {
         assert!(events.iter().any(|e| e == "batch"), "之后的批次照常报健在");
     }
 
-    /// C8：投递 panic 时上报这份 drain 里要落库的对局数——带一局战绩报 1；不带对局（只有竞技场分块之类）报 0；
+    /// 投递 panic 时上报这份 drain 里要落库的对局数——带一局战绩报 1；不带对局（只有竞技场分块之类）报 0；
     /// 「记录好友对战」关着时的好友局本来就不落库，也报 0。杂务 panic 不带对局，报 0。
     #[test]
     fn a_panicking_drain_reports_the_matches_it_dropped() {

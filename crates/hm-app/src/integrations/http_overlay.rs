@@ -1731,7 +1731,7 @@ mod tests {
     /// （Windows 不设 `SO_REUSEADDR`，Linux 上旧监听存活时同样 `EADDRINUSE`）。
     ///
     /// 首次按端口 0 启动、再把实际端口填回 `cfg`：「请求 0 → 请求已绑定的那个端口」也是
-    /// 同一个端点，不能当成换端口去重绑（集成门禁 r4 第 0 次循环即撞 `EADDRINUSE`）。
+    /// 同一个端点，不能当成换端口去重绑（当成重绑就会撞 `EADDRINUSE`）。
     #[tokio::test]
     async fn switching_lang_does_not_restart_the_listener() {
         let host: Arc<dyn IntegrationHost> = Arc::new(StubHost::default());

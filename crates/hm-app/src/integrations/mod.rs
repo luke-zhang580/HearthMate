@@ -160,7 +160,7 @@ pub trait IntegrationHost: std::fmt::Debug + Send + Sync + 'static {
 
     /// 本局已有结果（胜 / 负 / 平）。
     ///
-    /// 这条与下面三条**没有默认实现**（A10）：每个宿主都得逐条写——`hs_process_running` 若有
+    /// 这条与下面三条**没有默认实现**：每个宿主都得逐条写——`hs_process_running` 若有
     /// 「恒真」默认，真实现漏写就等于「炉石没开也录像」回归，漏写现在直接编不过。
     fn game_has_result(&self) -> bool;
 
@@ -887,7 +887,7 @@ mod tests {
         integrations.stop_all();
     }
 
-    /// 保留的源码守卫（crate 级 lint）：扫整个 hm-app `src/`，要求 Tokio 上下文的调用只许落在异步上下文 / 白名单函数里（同步路径上即 panic）。
+    /// 源码锁白名单：K2 crate 级 lint：扫整个 hm-app `src/`，要求 Tokio 上下文的调用只许落在异步上下文 / 白名单函数里（同步路径上即 panic）。
     ///
     /// 源码守卫：要求调用线程自带 Tokio 上下文的写法分两类。
     ///

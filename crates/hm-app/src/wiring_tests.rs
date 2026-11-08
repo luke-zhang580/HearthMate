@@ -587,7 +587,7 @@ impl crate::app::ProcessIoEffects for ProcessIoRecorder {
 /// Tauri 没有 screen 事件，显示器增删 / 缩放变化随进程探测那一拍轮询——阻塞池那一半
 /// （[`crate::app::process_io_steps`]）每拍都查显示器；炉石刚退出时先重跑 `log.config` 自检。
 /// 安装目录 `client.config` 排在重算安装目录之后（用这一拍刚算出的目录），炉石刚退出时强制重做。
-/// A10：经效果替身断言调用序列，替掉钉 `hs_process_io_tick` 函数体的源码锁。
+/// 经效果替身断言 `hs_process_io_tick` 的调用序列。
 #[test]
 fn process_check_tick_polls_display_changes() {
     let fx = ProcessIoRecorder::default();
@@ -936,7 +936,7 @@ fn frames_with_larger_seq_never_carry_older_engine_revisions() {
     );
 }
 
-/// S5：快照读者（OBS 调和、HTTP 覆盖页 / Twitch `!deck`、竞技场三选一入参、战棋榜、回合提醒）
+/// 快照读者（OBS 调和、HTTP 覆盖页 / Twitch `!deck`、竞技场三选一入参、战棋榜、回合提醒）
 /// 不取 `Ctx` 锁——`Ctx` 被长时间占着时它们照样立即返回。
 #[test]
 fn snapshot_readers_never_take_the_ctx_lock() {
@@ -980,7 +980,7 @@ fn snapshot_readers_never_take_the_ctx_lock() {
     assert!(!bg_mode, "竞技场对局不是战棋");
 }
 
-/// S5 显隐接线：悬浮层显隐读引擎发布的事实——喂到开局之后「对局中」立刻让悬浮层该显示
+/// 显隐接线：悬浮层显隐读引擎发布的事实——喂到开局之后「对局中」立刻让悬浮层该显示
 /// （旧实现在 `Ctx` 锁内问引擎；读的若是陈旧快照，开局那一拍悬浮层不出来）。
 #[test]
 fn overlay_visibility_follows_published_engine_facts() {

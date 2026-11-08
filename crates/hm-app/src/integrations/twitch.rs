@@ -675,7 +675,7 @@ impl TwitchIntegration {
 /// rustls 客户端配置：webpki 根证书 + ring 提供者。
 ///
 /// 显式指定 provider 而不是走进程默认：进程默认在「一个都没装」或「装了两个」时会
-/// panic，而运行期路径不允许 panic（规格 §2.4）。
+/// panic，而运行期路径不允许 panic。
 fn tls_client_config() -> Result<Arc<tokio_rustls::rustls::ClientConfig>, IntegrationError> {
     use tokio_rustls::rustls::{crypto::ring, ClientConfig, RootCertStore};
 

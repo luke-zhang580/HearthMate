@@ -3,7 +3,7 @@
 //! 轮询剪贴板文本，发现**新的**卡组码就给主窗发 `clipboard-deck` 事件。
 //! 节拍由 [`hm_domain::policy::clipboard_poll_interval_ms`] 决定：托盘隐藏且炉石未运行时降频
 //! （8 s），否则 2 s。窗口重新显示时立即扫一次，避免漏掉卡组码。
-//! 主窗藏在托盘时（U14）另发一条系统通知把人叫回来，通知不点名卡组码（[`hidden_deck_notice`]）。
+//! 主窗藏在托盘时另发一条系统通知把人叫回来，通知不点名卡组码（[`hidden_deck_notice`]）。
 //! 通知有开关（`clipboardNotify`，默认开）；同一卡组码只发一次，主窗就绪补扫不重复发（[`deck_notice_once`]）。
 //! Windows 通知点击经 WinRT 激活回调调度回主线程，复用托盘的主窗显示与剪贴板补扫入口；
 //! 此回调只在当前进程仍运行时有效。
@@ -72,7 +72,7 @@ trait DeckFoundEffects {
 
 /// 推横幅 → 锁外取主窗可见性 → 锁内取文案 → 有文案才发通知。
 ///
-/// U14：主窗藏在托盘时导入横幅没人看得见，另发一条系统通知把人叫回来（横幅照旧在主窗里等着）。
+/// 主窗藏在托盘时导入横幅没人看得见，另发一条系统通知把人叫回来（横幅照旧在主窗里等着）。
 /// 可见性在 `Ctx` 锁外取（持 `Ctx` 锁调窗口 API 会与主线程互等）。
 fn announce_deck(fx: &impl DeckFoundEffects, code: &str) {
     fx.emit_banner(code);
@@ -125,7 +125,7 @@ impl DeckFoundEffects for LiveDeckFound<'_> {
             );
             (notice, repeat, notify_on, c.tray_present)
         });
-        // U14 真机未见通知：判据逐项落日志（不写卡组码），下一轮一眼看出是「没发」还是「发了没出现」
+        // 判据逐项落日志（不写卡组码），一眼看出是「没发」还是「发了没出现」
         tracing::info!(
             "[clipboard] 识别到卡组码：{}（同一码 {repeat}，开关 {notify_on}，托盘 {tray}，主窗可见 {main_visible}）",
             if notice.is_some() {
@@ -165,7 +165,7 @@ pub(crate) fn deck_notice_once(
     hidden_deck_notice(i18n, tray_present, main_visible)
 }
 
-/// U14：主窗藏在托盘时识别到卡组码的系统通知文案（标题、正文）；不该发时 `None`。
+/// 主窗藏在托盘时识别到卡组码的系统通知文案（标题、正文）；不该发时 `None`。
 ///
 /// 判据与降频节拍共用 [`hm_domain::policy::clipboard_hidden_to_tray`]：有托盘图标可回、主窗不可见。
 /// 通知**不点名卡组码**：系统通知会留在通知中心里，卡组码只交给主窗的导入横幅。
@@ -189,11 +189,11 @@ pub(crate) fn hidden_deck_notice(
 
 /// 发一条系统通知（Windows toast，只在 Rust 侧调用）；非 Windows 是空实现。
 ///
-/// C8 的「战绩没能保存」通知也经这里（`app.rs` 的 `notify_lost_matches`）。
+/// 「战绩没能保存」通知也经这里（`app.rs` 的 `notify_lost_matches`）。
 ///
-/// U14 真机（c95f4a75）通知库里没有这条、日志也没有失败行：原先经 `tauri-plugin-notification` 2.4 发，插件在
+/// 不经 `tauri-plugin-notification` 2.4 发（真机上通知库里没有这条、日志也没有失败行）：插件在
 /// 异步任务里 `let _ = notification.show()`，WinRT 的失败（如 AUMID 未登记）被整个吞掉，`show()` 恒回 `Ok`，
-/// 这里的失败分支从来走不到。现直调 `tauri-winrt-notification`（插件底下同一个库，依赖树里本来就有）拿到结果：
+/// 失败分支走不到。这里直调 `tauri-winrt-notification`（插件底下同一个库，依赖树里本来就有）拿到结果：
 /// 成功记 info、失败记 warn（带 HRESULT 原文）；发之前先按 `ensure_toast_aumid_registered` 登记通知来源。
 #[cfg(not(windows))]
 pub(crate) fn show_notice(_app: &AppHandle, _title: &str, _body: &str) {}
@@ -358,7 +358,7 @@ pub fn sync_clipboard_watch(app: &AppHandle) {
     let handle = app.clone();
     tauri::async_runtime::spawn(async move {
         let mut ticker = tokio::time::interval(std::time::Duration::from_millis(want));
-        // 休眠唤醒后不补拍（C6）：连读一串剪贴板只会得到同一份内容
+        // 休眠唤醒后不补拍：连读一串剪贴板只会得到同一份内容
         ticker.set_missed_tick_behavior(tokio::time::MissedTickBehavior::Skip);
         loop {
             ticker.tick().await;
@@ -468,7 +468,7 @@ mod tests {
             .is_none());
     }
 
-    /// U14：只有「有托盘图标可回、主窗不可见」时才发系统通知；文案走字典，缺键回落中文。
+    /// 只有「有托盘图标可回、主窗不可见」时才发系统通知；文案走字典，缺键回落中文。
     #[test]
     fn system_notice_only_when_hidden_to_tray() {
         let mut i18n = crate::context::I18n::default();
@@ -602,7 +602,7 @@ mod tests {
         assert!(clipboard_deck_if_changed(&fake, "", None).notify.is_none());
     }
 
-    /// U14：通知来源按 identifier 登记在 HKCU 的 AppUserModelId 下（`installer-hooks.nsh` 卸载时删同一路径）。
+    /// 通知来源按 identifier 登记在 HKCU 的 AppUserModelId 下（`installer-hooks.nsh` 卸载时删同一路径）。
     #[test]
     fn toast_aumid_is_registered_under_classes_app_user_model_id() {
         assert_eq!(

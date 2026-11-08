@@ -1,4 +1,4 @@
-//! 悬浮层跟窗、显隐与穿透（规格 §2.4）。
+//! 悬浮层跟窗、显隐与穿透。
 //!
 //! 判定全部在 [`hm_domain::policy`]（纯函数，可单测），本模块只做三件事：
 //!
@@ -21,7 +21,7 @@
 //!
 //! - `GetCursorPos` 返回**物理**像素，矩形是逻辑像素：按窗口 `scale_factor` 换算；
 //!   多显示器 + 混合 DPI 下 per-monitor DPI 的换算要在真机上核。
-//! - 独占全屏（`HsWindowMode::Fullscreen`）下置顶窗画不上去，状态页提示改无边框（O4）。
+//! - 独占全屏（`HsWindowMode::Fullscreen`）下置顶窗画不上去，状态页提示改无边框。
 //! - `set_ignore_cursor_events` 在 Windows 上对 `WS_EX_LAYERED` 透明窗的行为需真机确认。
 
 use hm_core::types::DipRect;
@@ -32,7 +32,7 @@ use tauri::{
 use crate::context::AppContext;
 use hm_domain::policy::{self, EXTRA_PANELS};
 
-/// 跟窗目标矩形：跟窗成功就贴炉石客户区，否则回落主显示器工作区（O2 回落）。
+/// 跟窗目标矩形：跟窗成功就贴炉石客户区，否则回落主显示器工作区。
 #[must_use]
 pub fn overlay_bounds_target(app: &AppHandle) -> DipRect {
     let fallback = crate::windows::primary_work_area(app);
@@ -388,13 +388,13 @@ pub fn sync_overlay_ignore_after_show<R: tauri::Runtime>(app: &AppHandle<R>) {
     }
 }
 
-/// 炉石没在跑、悬浮层也不可见时的穿透轮询节拍（C14）。
+/// 炉石没在跑、悬浮层也不可见时的穿透轮询节拍。
 ///
 /// 这时每拍都是空操作（[`click_through_tick`] 见不可见即返回），60 fps 只是白白唤醒；
 /// 降到 4 Hz 后，炉石一起来或悬浮层一显示，最迟一个慢拍（≤ 250 ms）就回到 16 ms。
 const CLICK_THROUGH_IDLE_POLL_MS: u64 = 250;
 
-/// 穿透轮询下一拍的间隔（C14）。
+/// 穿透轮询下一拍的间隔。
 ///
 /// 只要**炉石在跑或悬浮层可见**就保持 60 fps：
 /// - 炉石在跑：悬浮层随时会（重新）显示，显示后不能留一段慢拍吃鼠标的空窗；
@@ -411,10 +411,10 @@ fn click_through_poll_ms(hs_running: bool, overlay_visible: bool) -> u64 {
     }
 }
 
-/// 启动 60 fps 穿透命中测试轮询（规格 §2.4）。
+/// 启动 60 fps 穿透命中测试轮询。
 ///
 /// 锁定态没按 Alt 时直接忽略（连 `GetCursorPos` 都不调）；读不到光标时保持穿透（fail-open 到游戏可操作）。
-/// 炉石没在跑且悬浮层不可见时降到 `CLICK_THROUGH_IDLE_POLL_MS` 一拍（C14，见 `click_through_poll_ms`）；
+/// 炉石没在跑且悬浮层不可见时降到 `CLICK_THROUGH_IDLE_POLL_MS` 一拍（见 `click_through_poll_ms`）；
 /// 慢拍里命中测试照跑一拍，只是拉长间隔。
 ///
 /// 每拍经 [`crate::supervise::Supervisor::tick`] 隔离 panic：panic 后**先强制下发一次
@@ -425,7 +425,7 @@ pub fn spawn_click_through_loop(app: &AppHandle) {
         let mut ticker = tokio::time::interval(std::time::Duration::from_millis(
             policy::CLICK_THROUGH_POLL_MS,
         ));
-        // 退避 / 休眠唤醒后不补拍（C6）：默认 Burst 会以 0 间隔连打一串命中测试
+        // 退避 / 休眠唤醒后不补拍：默认 Burst 会以 0 间隔连打一串命中测试
         ticker.set_missed_tick_behavior(tokio::time::MissedTickBehavior::Skip);
         loop {
             ticker.tick().await;
@@ -448,14 +448,14 @@ pub fn spawn_click_through_loop(app: &AppHandle) {
 /// 穿透循环一拍的结果。
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub(crate) struct ClickThroughBeat {
-    /// 下一拍的间隔：在这一拍**之前**按炉石进程与悬浮层可见性定好（C14）。
+    /// 下一拍的间隔：在这一拍**之前**按炉石进程与悬浮层可见性定好。
     period_ms: u64,
     /// 这一拍 panic 了：兜底已强制回到穿透，循环先退避这么久。
     backoff_ms: Option<u64>,
 }
 
 /// 穿透循环的一拍（从 [`spawn_click_through_loop`] 抽出，MockRuntime 下可驱动）：先定下一拍间隔
-/// （C14，[`click_through_poll_ms`]），再经 [`click_through_step`] 跑 `tick`，panic 时兜底
+/// （[`click_through_poll_ms`]），再经 [`click_through_step`] 跑 `tick`，panic 时兜底
 /// [`force_click_through`]。应用正在退出时返回 `None`（循环结束）；上下文未装配时
 /// 这一拍什么都不做（按 60 fps 等下一拍）。
 pub(crate) fn click_through_beat<R: tauri::Runtime>(
@@ -472,7 +472,7 @@ pub(crate) fn click_through_beat<R: tauri::Runtime>(
     if quitting {
         return None;
     }
-    // C14：下一拍间隔在这一拍前定好（几何缓存一把小锁）
+    // 下一拍间隔在这一拍前定好（几何缓存一把小锁）
     let overlay_visible = ctx.overlay_geom().is_some_and(|g| g.visible);
     let period_ms = click_through_poll_ms(hs_running, overlay_visible);
     let backoff_ms = click_through_step(ctx.supervisor(), ctx.now_ms(), tick, || {
@@ -595,7 +595,7 @@ pub fn cursor_position() -> Option<(f64, f64)> {
     Some((f64::from(pt.x), f64::from(pt.y)))
 }
 
-/// Linux 占位：返回「读不到」而非 panic（规格 §2.4 的平台约定）。
+/// Linux 占位：返回「读不到」而非 panic。
 ///
 /// 后果是 Linux 上悬浮层恒穿透——开发宿主上正是想要的（不挡住别的窗口）。
 #[cfg(not(windows))]
@@ -724,7 +724,7 @@ mod tests {
         );
     }
 
-    /// C14：下一拍间隔按**这一拍之前**的炉石进程与悬浮层可见性定（读 `hs_process_running` 与几何缓存）；
+    /// 下一拍间隔按**这一拍之前**的炉石进程与悬浮层可见性定（读 `hs_process_running` 与几何缓存）；
     /// 只有两者都否才降频。
     #[test]
     fn click_through_beat_picks_the_next_period_before_the_tick() {
@@ -750,7 +750,7 @@ mod tests {
         assert_eq!(beat.period_ms, CLICK_THROUGH_POLL_MS, "炉石在跑照旧 60 fps");
     }
 
-    /// C14：炉石没在跑**且**悬浮层不可见才降频；任一为真都是 16 ms。慢拍不超过 250 ms，
+    /// 炉石没在跑**且**悬浮层不可见才降频；任一为真都是 16 ms。慢拍不超过 250 ms，
     /// 炉石启动后最迟一个慢拍回到 60 fps。
     #[test]
     fn click_through_poll_slows_only_when_hs_down_and_overlay_hidden() {

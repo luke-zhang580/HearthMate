@@ -179,7 +179,7 @@ pub(crate) fn forget_frame_channel<R: tauri::Runtime>(app: &AppHandle<R>, label:
     }
 }
 
-/// 窗口销毁：摘掉 `label` 的状态流 Channel 并清掉这扇窗跨订阅遗留的未确认字节（审阅 A08：tauri 的队列随 webview
+/// 窗口销毁：摘掉 `label` 的状态流 Channel 并清掉这扇窗跨订阅遗留的未确认字节（tauri 的队列随 webview
 /// 一起清，同 label 补建的新窗从零起步）。页面重载走 [`forget_frame_channel`]（遗留照记）。
 pub(crate) fn forget_window_frame_channel<R: tauri::Runtime>(app: &AppHandle<R>, label: &str) {
     let Some(ctx) = app.try_state::<AppContext>() else {
@@ -211,7 +211,7 @@ pub fn flush_now<R: tauri::Runtime>(app: &AppHandle<R>) {
 /// 序列化在锁外；投递仍在广播锁内，保证与 seq 同序。全局投递，与窗口数无关。
 /// 对 `R: Runtime` 泛型——MockRuntime 下能从「引擎写入」一路测到「窗口收到热帧」。
 ///
-/// 建帧走 app 注册的建帧函数（[`register_serial_frame`]，B1：总线不引用 app）；没注册时记 error、不投递。
+/// 建帧走 app 注册的建帧函数（[`register_serial_frame`]；总线不引用 app）；没注册时记 error、不投递。
 pub fn deliver_frame<R: tauri::Runtime>(app: &AppHandle<R>, ctx: &AppContext) {
     let Some(serial_frame) = SERIAL_FRAME.get() else {
         tracing::error!("[broadcast] 建帧函数未注册（app::install_bus_hooks 没跑），这一帧不投递");

@@ -2121,7 +2121,7 @@ mod tests {
     }
 
     /// 对局中改 OBS 设置（这里只改密码）不得停掉本端正在录的这一局，也不得立刻换连接；
-    /// 终局在旧连接上照常停录之后再按新设置重连（口径 ①：本端在录时推迟重建）。旧实现 `start()`
+    /// 终局在旧连接上照常停录之后再按新设置重连（本端在录时推迟重建）。旧实现 `start()`
     /// 发现配置不同就停旧任务（旧任务收尾时 StopRecord）、起新任务：一局被截成两段或后半局没录像。
     #[tokio::test]
     async fn changing_obs_settings_mid_game_defers_until_owned_recording_stops() {

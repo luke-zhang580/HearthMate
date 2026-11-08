@@ -15,7 +15,7 @@
 //!
 //! `AssertUnwindSafe` 的依据：panic 之后本拍的私有状态整体丢弃重建；跨拍共享的只有
 //! `AppContext`（`Ctx` 锁毒化时 [`crate::context::AppContext::with`] 已按「继续使用既有状态」处理）、
-//! 存储层（各自的锁同样按毒化恢复）与引擎宿主（S5 起不在 `Ctx` 里；引擎槽毒化同样按「继续使用」
+//! 存储层（各自的锁同样按毒化恢复）与引擎宿主（不在 `Ctx` 里；引擎槽毒化同样按「继续使用」
 //! 处理）——引擎内部的解析器锁不随循环重建，
 //! 中毒时先重置解析器、清中毒标记再继续（`engine::lock_or_recover`）。
 //! `AppContext::runtime()` 下的安装目录缓存 / 显示器基线与滚动日志的锁同样按毒化恢复
@@ -169,7 +169,7 @@ pub const RESTART_BACKOFF_BASE_MS: u64 = 250;
 pub const RESTART_BACKOFF_MAX_MS: u64 = 30_000;
 /// `lastTickAt` 进状态时的取整粒度。
 ///
-/// 穿透循环每 16 ms 一拍：原样下发的话热帧指纹每拍都变，广播去重整个失效（M2 同一类问题）。
+/// 穿透循环每 16 ms 一拍：原样下发的话热帧指纹每拍都变，广播去重整个失效。
 /// 按 5 s 取整后「循环是否还活着」仍然看得出来，而指纹最多每 5 s 变一次。
 pub const LAST_TICK_BUCKET_MS: i64 = 5_000;
 
@@ -387,7 +387,7 @@ mod tests {
         assert_eq!(*g, 8);
     }
 
-    /// 保留的源码守卫（crate 级 lint）：扫整个 hm-app `src/` 生产代码，锁毒化不许「放弃」。
+    /// 源码锁白名单：K2 crate 级 lint：扫整个 hm-app `src/` 生产代码，锁毒化不许「放弃」。
     ///
     /// 源码守卫：hm-app 生产代码里不再有「锁毒化即放弃」的写法——`lock() else`、
     /// `if let Ok(..) = x.lock()`、`lock().map(..)` / `.ok()` / `.is_ok()`（`smoke.rs` 探针与测试文件除外）。

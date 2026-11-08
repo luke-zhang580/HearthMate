@@ -5,7 +5,7 @@
 //! tokio-websockets）。两套都开时 rustls 无法自动选定，走 `ClientConfig::builder()` 的代码
 //! （tokio-websockets 的 `Connector::new()`）在没人装默认时直接 panic。
 //!
-//! 旧实现（r5-tls）在第一次连 `wss://` 之前才懒装 `ring`：此后新建的 reqwest 客户端（系统代理一变就
+//! 旧实现在第一次连 `wss://` 之前才懒装 `ring`：此后新建的 reqwest 客户端（系统代理一变就
 //! 自动重建，见 `stores::Stores::http`）也改用 `ring`，同一安装、同一会话里卡库 / 云统计 / 卡图的
 //! TLS 握手特征取决于「之前连没连过 wss、之后换没换过网」。
 //!
@@ -73,7 +73,7 @@ mod tests {
         assert_eq!(process_crypto_provider_name(), TLS_PROVIDER_AWS_LC_RS);
     }
 
-    /// A10 白名单：TLS 加密实现单一来源（进程级 aws-lc-rs 在任何 reqwest / wss 客户端建出之前装好、OBS 不再懒装）属安全不变量；`run()` 起真事件循环，单测驱动不了。
+    /// 源码锁白名单：TLS 加密实现单一来源（进程级 aws-lc-rs 在任何 reqwest / wss 客户端建出之前装好、OBS 不再懒装）属安全不变量；`run()` 起真事件循环，单测驱动不了。
     /// `run()` 在建 `tauri::Builder` 之前装进程默认（此后所有 reqwest 客户端与 `wss://`
     /// 都用同一套）；OBS 的 `wss://` 路径不再懒装（生产代码里没有 `install_default`）。
     #[test]
