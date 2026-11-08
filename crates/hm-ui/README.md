@@ -137,7 +137,7 @@ r14 不切发布（出货 TS 悬浮层，hm-ui 悬浮层页由隐藏设置键 `o
 
 ### 体积预算
 
-悬浮层包上限由 150 000 B 放宽到 **760 000 B gz**（r14：初值 580 000 按规约 §7 估算，集成实测 750 518 B 超出，按用户 U2「压完按实测上调」于 `44aca984` 改为 760 000，`size-budget.json` history 已追加；批准人编排者 work-8f，已告用户）。主窗上限只降不升：1 130 000 → **1 050 000**，实测 1 041 706（`22d19c08`）。上限随棘轮下调；r15 计划再压悬浮层包。超限时先看 twiggy top，不得靠砍功能。安装包增量：悬浮层包 gz 750 518 B / raw 1 973 267 B 随包，安装包实测以推送后 Windows CI 产物为准。
+两个包的上限以 `crates/hm-ui/size-budget.json` 为准（GNU `gzip -9 -n` 的字节数；现为主窗 1 023 000 B、悬浮层 709 000 B），`cargo xtask ui-size` 与 CI 共读这一份。上限只许经该文件的 `history` 改动：实测比上限低出一档时棘轮下调；上调须写理由与批准人，主窗 2026-10-11 经用户一次性上调到 1 023 000 B、下不为例，此后超限须先削减（[ROADMAP](../../docs/ROADMAP.md) §4 D9）。超限时先看 twiggy top，不得靠砍功能。悬浮层从 r11 拆包时的 150 000 B、r14 按实测上调到 760 000 B，再棘轮降到现值的经过，逐条见 `history`；实测以最近一次 `cargo xtask ui-size` 为准。安装包体积另见 `scripts/installer-size-baseline.json`（`cargo xtask installer-size`）。
 
 ## PoC 覆盖范围（批 0，保留作打点页）
 
