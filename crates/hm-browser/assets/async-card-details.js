@@ -1,4 +1,4 @@
-// R25-06: execute against the shipped WASM; only host replies are scripted.
+// Execute against the shipped WASM; only host replies are scripted.
 (async () => {
   const frame = () => new Promise(requestAnimationFrame);
   const flush = async () => { await frame(); await frame(); };

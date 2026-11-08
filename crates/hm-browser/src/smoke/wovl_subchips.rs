@@ -1,4 +1,4 @@
-//! OVL-SUBCHIPS：三块面板头部副标题胶囊（hm-ui `overlay/sub_chips.rs`）的两条行为。是 [`super`]（wovl）的子模块，复用
+//! `OVL-SUBCHIPS`：三块面板头部副标题胶囊（hm-ui `overlay/sub_chips.rs`）的两条行为。是 [`super`]（wovl）的子模块，复用
 //! 其起页 / 推帧 / 稳定助手与探针，战棋胶囊的推帧 / 量取复用 [`super::ovlpre1`]。
 //!
 //! - 战棋头部随字号倍率与客户区重删：三枚胶囊在缺省宽下摘掉一枚；推帧把悬浮层字号倍率 1 → 1.3 → 1（胶囊盒宽随之变，
@@ -58,7 +58,7 @@ const SUBCHIPS_JS: &str = r"(() => {
 })();";
 
 impl Smoke {
-    /// OVL-SUBCHIPS：见模块头。
+    /// `OVL-SUBCHIPS`：见模块头。
     pub(in crate::smoke) async fn ovl_subchips(&self) -> R<Outcome> {
         let bg = self.subchips_bg().await?;
         let drag = self.subchips_drag().await?;

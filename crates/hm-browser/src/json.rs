@@ -1,6 +1,6 @@
 //! 保序 JSON 值（与 JS 对象语义同构）。
 //!
-//! 冒烟场景是在 JS 里用对象展开（`{ ...base, k: v }`）拼出来的，`JSON.stringify` 的输出键序就是插入序；
+//! 冒烟场景按对象展开的语义拼（`J::spread`，同 `{ ...base, k: v }`），`JSON.stringify` 的输出键序就是插入序；
 //! 页面量回来的对象、`summary.json` 也都是插入序。serde_json 本 crate 没开 `preserve_order`（锁文件里没有 indexmap），
 //! 它的 `Map` 按键排序，所以这里自带一个保序的值类型：
 //! - [`J::Undef`] 对应 JS 的 `undefined`：对象里的这个键序列化时跳过、数组里写 `null`（同 `JSON.stringify`）；

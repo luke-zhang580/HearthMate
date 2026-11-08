@@ -957,7 +957,7 @@ fn result_row(tr: Tr, card: DraftCard) -> impl IntoView {
     let data_id = card.card_id.clone();
     let data_name = card.name.clone();
     view! {
-        // `card-row` 必须保留（CSS 字面声明被 renderShellFixes.test 锁住）；`.hm-cardrow` 是 34px 规范类
+        // `card-row` 必须保留：层叠冒烟 `LAYOUT-PAGES` 的 `judge_builder_rows` 按 `#builder-results .card-row` / `#builder-list .card-row` 量行皮肤，`main.css` 组卡器行规则也钉这两个选择器；`.hm-cardrow` 是 `components-main.css` 的 34px 规范类
         <button
             type="button"
             class="card-row hm-cardrow"

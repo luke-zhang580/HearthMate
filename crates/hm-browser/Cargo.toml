@@ -1,4 +1,4 @@
-# hm-browser：无头 Chrome 驱动的浏览器工具（r15，用户 10-08 裁定 U3：cascade-smoke / measure 改写成 Rust，驱动选 chromiumoxide）。
+# hm-browser：无头 Chrome 驱动的浏览器工具（cascade-smoke / measure 改写成 Rust，驱动选 chromiumoxide）。
 #
 # 与 hm-ui 同理，**不是**根工作区成员（根 Cargo.toml `exclude`），自带 [workspace] 与 Cargo.lock：
 #   · chromiumoxide 带一整套 CDP 生成代码 + tokio 运行时，进根工作区会拖慢 `cargo test --workspace`

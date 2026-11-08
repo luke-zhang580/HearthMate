@@ -1,10 +1,10 @@
-//! A10-W-29 / 30：台账 §3.3 两条 D2 探针 P-G27、P-G25（NEW-a10L-02，悬浮层切默认 WASM 前必收）的真 DOM 场景。
+//! 冒烟 `A10-W-29` 与 `A10-W-30` 的真 DOM 场景。
 //! 是 [`super`]（wovl）的子模块，直接复用其私有的起页 / 推帧 / 稳定助手与真鼠标（CDP `Input.dispatchMouseEvent`）。
 //!
-//! - W-29（P-G27，hm-ui `overlay/tip.rs` 的 `hidden_unless_truncated` / `stash_native_title` / `hide_tip`）：卡名
+//! - `A10-W-29`（hm-ui `overlay/tip.rs` 的 `hidden_unless_truncated` / `stash_native_title` / `hide_tip`）：卡名
 //!   `data-tip-overflow` 只在被省略号截断时出 tip；悬停期间摘掉原生 `title`，移开装回；普通 `data-tip` 照常出；
 //!   双方底部计数徽章只出一份 `#hm-tip`，不再叠加 `#card-pop` 文字浮窗；
-//! - W-30（P-G25，hm-ui `overlay/phase.rs` 的 `locked_just_now` → `tools::collapse_floating_pops`、`overlay/hotkey.rs`
+//! - `A10-W-30`（hm-ui `overlay/phase.rs` 的 `locked_just_now` → `tools::collapse_floating_pops`、`overlay/hotkey.rs`
 //!   的 toggle-lock → `CollapsePops`）：锁上那一帧收起图例 / 工具弹层 / 钉住的大图 / 自绘 tip `#hm-tip`；锁定热键当场
 //!   收起钉住的大图与自绘 tip；未翻转的帧不收（大图、tip 各一条反例）。
 //!
@@ -17,12 +17,12 @@ use crate::json::J;
 use crate::smoke::checks::Outcome;
 use crate::smoke::Smoke;
 
-/// W-29 短名（台账原例）：出厂面板宽下不截断。
+/// 短名：出厂面板宽下不截断。
 const SHORT: &str = "火球术";
-/// W-29 长名：台账原例「炎术士弗林·烈焰吞噬者」在 280px 出厂面板宽、无头 Linux 的 CJK 回落字体下约 11 字宽，
+/// 长名：「炎术士弗林·烈焰吞噬者」在 280px 出厂面板宽、无头 Linux 的 CJK 回落字体下约 11 字宽，
 /// 与名字栏可用宽相差无几，可能恰好不截断；后面接一段把它拉到约 20 字，确保截断（仍先断言 `scrollWidth > clientWidth`）。
 const LONG: &str = "炎术士弗林·烈焰吞噬者·灰烬之王拉格纳罗斯";
-/// 悬停后等多久再判（> tip.rs `SHOW_DELAY_MS` = 350；台账写 400，多留余量给 CDP 往返）。
+/// 悬停后等多久再判（> tip.rs `SHOW_DELAY_MS` = 350，多留余量给 CDP 往返）。
 const HOVER_MS: u64 = 600;
 /// 等 tip / 钉住出现的上限。
 const WAIT_MS: u64 = 3_000;
@@ -162,7 +162,7 @@ async fn tip_after(tab: &Tab, edit: &str) -> R<J> {
     })
 }
 
-/// W-30 自绘 tip 一步：移开、推解锁帧，再真鼠标悬停被截断的长名 [`LONG`]（`data-tip-overflow`，锁定后仍在、不随
+/// 自绘 tip 一步：移开、推解锁帧，再真鼠标悬停被截断的长名 [`LONG`]（`data-tip-overflow`，锁定后仍在、不随
 /// `.panel-tools` 一起 `display: none`，tip 不会因锚点消失而收）等 `#hm-tip` 出来。返回 `{ unlocked, before, hover }`；
 /// 长名没截断 / 中心被遮时不悬停（`hover` 缺省，判场景不成立）。
 async fn tip_shown(tab: &Tab, blank: &J) -> R<J> {
@@ -191,7 +191,7 @@ async fn pin_row(tab: &Tab) -> R<J> {
     Ok(jobj! { "row" => row, "pinned" => pinned })
 }
 
-/// W-30 一轮怎么打开浮层。
+/// 一轮怎么打开浮层。
 #[derive(Clone, Copy)]
 enum Open {
     Tool(&'static str),
@@ -199,7 +199,7 @@ enum Open {
 }
 
 impl Smoke {
-    /// A10-W-29（台账 §3.3 P-G27，TS cardRowTipDom:23；hm-ui `overlay/tip.rs`）：推帧把主牌库两行改成短名「火球术」与
+    /// `A10-W-29`（hm-ui `overlay/tip.rs`）：推帧把主牌库两行改成短名「火球术」与
     /// 长名 → 真鼠标悬停短名 600 ms：`#hm-tip` 不出、该 `.name` 的 `title` 被摘掉，移开后 `title` 装回原名；长名（先断言
     /// `scrollWidth > clientWidth`，否则判场景不成立）悬停出 tip、文本含完整卡名，移开 tip 收起、`title` 装回；对照：
     /// 没挂 `data-tip-overflow` 的工具条按钮 `#deck-tool-adjust` 照常出 tip、文本即其 `data-tip`；双方底部疲劳徽章
@@ -284,12 +284,12 @@ impl Smoke {
         ))
     }
 
-    /// A10-W-30（台账 §3.3 P-G25，TS overlayPanelsIrDom:235；hm-ui `overlay/phase.rs` 锁定翻转 + `overlay/hotkey.rs`）：
+    /// `A10-W-30`（hm-ui `overlay/phase.rs` 锁定翻转 + `overlay/hotkey.rs`）：
     /// 推第 27 帧（构筑对局、未锁）→ 三轮，每轮先推解锁帧、指针移开，再分别真点 `#deck-tool-legend` 开图例 /
     /// `#deck-tool-adjust` 开 `#deck-tools-pop` / 真点卡组一行钉住大图（`#card-pop.is-pinned`），推 `clickThroughLocked: true`
     /// 帧、等两帧：对应浮层收起；锁定热键：解锁、钉住大图后替身发 `overlay-hotkey {action:"toggle-lock"}`、不推帧：大图
     /// 当场收起（`html[data-locked]` 仍 false）；反例：再钉住、推一帧仍 `clickThroughLocked: false`：大图仍钉住显示；
-    /// 接着派发 Escape keydown：钉住的大图收起（O37，独立面板窗可获焦时的路径）。
+    /// 接着派发 Escape keydown：钉住的大图收起（独立面板窗可获焦时的路径）。
     /// 自绘 tip（`collapse_floating_pops` 的 `tip::hide_tip`）：推帧把主牌库第 1 张改成长名 [`LONG`]，解锁后真鼠标悬停
     /// 它等 `#hm-tip` 出来 → 反例：推一帧仍未锁，tip 仍显示 → 推锁定帧：tip 收起；再解锁、悬停出 tip，替身发锁定热键
     /// （不推帧、`data-locked` 仍 false）：tip 当场收起。指针全程停在卡名上，tip 收起只能来自收起浮层。
@@ -369,7 +369,7 @@ impl Smoke {
                 let mut same = jobj! { "pin" => pin_row(tab).await? };
                 same.set("open", tab.eval("window.__pgPops()").await?);
                 same.set("after", pops_after(tab, "window.__pgLock(false)").await?);
-                // O37：仍钉住着按 Esc（独立面板窗可获焦时的路径）→ 大图收起
+                // 仍钉住着按 Esc（独立面板窗可获焦时的路径）→ 大图收起
                 same.set("esc", pops_after(tab, "window.__pgEsc()").await?);
                 out.set("noFlip", same);
                 out.set("crash", strs(crash_logs(tab)));
@@ -438,7 +438,7 @@ fn judge_w29(res: &J) -> Vec<String> {
     bad
 }
 
-/// W-29 一个卡名（短 / 长）的悬停前、悬停中、移开后。
+/// 一个卡名（短 / 长）的悬停前、悬停中、移开后。
 fn judge_name(bad: &mut Vec<String>, step: &J, key: &str, name: &str) {
     let before = step.get("before");
     if !before.get("hit").truthy() {
@@ -522,7 +522,7 @@ fn judge_name(bad: &mut Vec<String>, step: &J, key: &str, name: &str) {
     );
 }
 
-/// W-29 对照：普通 `data-tip` 节点（工具条按钮）照常出 tip。
+/// 对照：普通 `data-tip` 节点（工具条按钮）照常出 tip。
 fn judge_ctrl(bad: &mut Vec<String>, ctrl: &J) {
     let before = ctrl.get("before");
     if before.get("hit").truthy() {
@@ -671,7 +671,7 @@ fn judge_w30(res: &J) -> Vec<String> {
     bad
 }
 
-/// W-30 自绘 tip 能显示（[`tip_shown`] 的一步）：解锁帧生效、长名截断且可命中、悬停后 `#hm-tip` 出来；否则判场景不成立。
+/// 自绘 tip 能显示（[`tip_shown`] 的一步）：解锁帧生效、长名截断且可命中、悬停后 `#hm-tip` 出来；否则判场景不成立。
 fn tip_step_ok(bad: &mut Vec<String>, key: &str, step: &J) -> bool {
     check(
         bad,
@@ -707,7 +707,7 @@ fn tip_gone(tip: &J) -> bool {
     !tip.get("shown").truthy() && tip.get("hidden").truthy()
 }
 
-/// W-30 自绘 tip：未翻转的帧不收（反例）、锁定翻转那一帧收、锁定热键（不推帧）当场收。
+/// 自绘 tip：未翻转的帧不收（反例）、锁定翻转那一帧收、锁定热键（不推帧）当场收。
 fn judge_w30_tip(bad: &mut Vec<String>, tip: &J, hotkey: &J) {
     if tip_step_ok(bad, "tip", tip) {
         let flat = tip.get("flat");

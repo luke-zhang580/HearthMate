@@ -1,7 +1,7 @@
-//! 无头 Chrome 驱动（chromiumoxide / CDP），行为对齐 JS 版用的 playwright-core 1.61.1：
+//! 无头 Chrome 驱动（chromiumoxide / CDP），行为对齐 playwright-core 1.61.1：
 //!
 //! - 启动参数逐条照抄 Playwright 的 `chromiumSwitches()` + 无头四件套（`--headless --hide-scrollbars --mute-audio
-//!   --blink-settings=…hover/pointer…`）+ `--no-sandbox`，再加两份脚本自带的 `--font-render-hinting=none --disable-gpu`；
+//!   --blink-settings=…hover/pointer…`）+ `--no-sandbox`，再加 hm-browser 自带的 `--font-render-hinting=none --disable-gpu`；
 //!   `--hide-scrollbars` 影响 clientWidth、`--blink-settings` 影响 `(hover)` / `(pointer)` 媒体查询，漏了会改排版；
 //! - 每个场景一个新 browser context（同 `browser.newContext()`），建页后、导航前按 Playwright crPage 的顺序下发：
 //!   焦点模拟、设备尺寸（屏幕 = 视口、dpr 1、横屏）、Accept-Language + locale、时区、无头缺省字体族
@@ -89,7 +89,7 @@ msForceBrowserSignIn,msEdgeUpdateLaunchServicesPreferredVersion",
     "blink-settings=primaryHoverType=2,availableHoverTypes=2,primaryPointerType=4,availablePointerTypes=4",
     // chromiumSandbox 未开
     "no-sandbox",
-    // 两份 JS 脚本 launch() 的 args
+    // hm-browser 自带的两项
     "font-render-hinting=none",
     "disable-gpu",
     // 非持久上下文
@@ -218,7 +218,7 @@ pub struct Tab {
     listeners: Vec<JoinHandle<()>>,
 }
 
-/// 页面里 `JSON.stringify` 时给非有限数打的标记键（NaN / ±Infinity 原样带回，Node 侧判定用得到）。
+/// 页面里 `JSON.stringify` 时给非有限数打的标记键（NaN / ±Infinity 原样带回，驱动端判定用得到）。
 const NONFINITE_KEY: &str = "\u{0}hm-nonfinite";
 
 /// Playwright 的重试间隔（毫秒）：0、20、100、100，之后每次 500。

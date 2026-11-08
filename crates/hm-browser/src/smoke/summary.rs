@@ -1,8 +1,9 @@
-//! 结果 → 作业摘要 Markdown + 工作流注解 + 失败数（逐项平移 `scripts/cascade-smoke/summarize.mjs`，含 r14-ratchet 的 SKIP 口径）。
+//! 结果 → 作业摘要 Markdown + 工作流注解 + 失败数。
 //!
 //! - `$GITHUB_STEP_SUMMARY`：每条断言一行 PASS / **FAIL** / SKIP，失败的附期望与实测；
 //! - 每条 FAIL 发一条 `::error` 注解；`summary.json` 缺失（套件中途崩了 / 浏览器没起来）同样按失败报；
-//! - 每条 SKIP（CI 没有宿主 settings schema 时设置页 10 条）发一条 `::warning` 注解，摘要顶部与「SKIP」一节单列；
+//! - 每条 SKIP（CI 没有宿主 settings schema 时，`needs_settings_schema` 的那几条）发一条 `::warning` 注解，摘要顶部与
+//!   「SKIP」一节单列；
 //! - 条数核对：`summary.json` 的条目要与清单（[`super::checks::CHECKS`]）逐 id 对上、条数相等，少了（场景被静默跳过、
 //!   `HM_SMOKE_ONLY` 只跑了几条）或多了都按一条失败报（`::error` + 摘要顶部一行）；
 //! - 退出码：有失败 → 1；全过 → 0。

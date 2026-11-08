@@ -1,10 +1,10 @@
-//! A10-W-17 ～ 20：ovl-pre-1 四项（r15a A 组，悬浮层切默认 WASM 前必收）的真 DOM 场景——此前只有抽逻辑重放的原生单测
-//!（报告 `impl/r15/reports/ovl-pre-1.md`）。是 [`super`]（wovl）的子模块，直接复用其私有的起页 / 推帧 / 稳定助手与探针。
+//! 冒烟 `A10-W-17` ～ `A10-W-20` 的真 DOM 场景。
+//! 是 [`super`]（wovl）的子模块，直接复用其私有的起页 / 推帧 / 稳定助手与探针。
 //!
-//! - W-17（①，b4866516）：`html[lang]` 跟帧——zh-CN 首帧不重写、en-US 帧到即换 lang / `--hm-font` / 文案、同值与空串不写；
-//! - W-18（②，449789f5）：样式纪元——开 / 关强制配色、换语言后对手手牌标记胶囊重排、卡组 / 对手副标题重删；
-//! - W-19（③，47e70d3f）：战棋副标题——样式表落定 / 强制配色换代后清掉按旧样式记的摘除数，补回 chip；
-//! - W-20（④，3acc8523）：自绘 tip 跟随锚点——带键 `<For>` 挪位就跟、行被摘 / 面板收起就收。
+//! - `A10-W-17`：`html[lang]` 跟帧——zh-CN 首帧不重写、en-US 帧到即换 lang / `--hm-font` / 文案、同值与空串不写；
+//! - `A10-W-18`：样式纪元——开 / 关强制配色、换语言后对手手牌标记胶囊重排、卡组 / 对手副标题重删；
+//! - `A10-W-19`：战棋副标题——样式表落定 / 强制配色换代后清掉按旧样式记的摘除数，补回 chip；
+//! - `A10-W-20`：自绘 tip 跟随锚点——带键 `<For>` 挪位就跟、行被摘 / 面板收起就收。
 //!
 //! 「样式变了」统一用 CSSOM 可构造样式表（`OVLPRE1_JS` 的 `__hmSheet`，同 wovl `LATE_FONT_JS`：页面 CSP 拦 `<style>`），
 //! 把字号改大的规则挂在被测条件下（`@media (forced-colors: …)` / `html[lang='en-US']`），条件一变才生效；无头 Linux 上
@@ -23,17 +23,17 @@ use crate::json::J;
 use crate::smoke::checks::Outcome;
 use crate::smoke::{scenarios, Smoke};
 
-/// 副标题 chip 与对手手牌标记胶囊的大字号（同 wovl `LATE_FONT_JS`：W-10 实测 30px 胶囊构成 >10% 压盖、40px 副标题溢出）。
+/// 副标题 chip 与对手手牌标记胶囊的大字号（同 wovl `LATE_FONT_JS`：`A10-W-10` 实测 30px 胶囊构成 >10% 压盖、40px 副标题溢出）。
 const BIG_CHIPS: &str = "#opp-sub .sub-chip, #deck-sub .sub-chip { font-size: 40px !important; } \
      #opp-hand-markers-chips .ohm-chip { font-size: 30px !important; }";
-/// 同 [`BIG_CHIPS`]，只在 `html[lang='en-US']` 下生效（W-18 换语言一路）。
+/// 同 [`BIG_CHIPS`]，只在 `html[lang='en-US']` 下生效（`A10-W-18` 换语言一路）。
 const BIG_CHIPS_EN: &str =
     "html[lang='en-US'] #opp-sub .sub-chip, html[lang='en-US'] #deck-sub .sub-chip \
      { font-size: 40px !important; } \
      html[lang='en-US'] #opp-hand-markers-chips .ohm-chip { font-size: 30px !important; }";
-/// 战棋副标题 chip 大字号（W-19 样式表落定一路：先挂上量出摘除，再摘掉 = 「成品样式更窄」）。
+/// 战棋副标题 chip 大字号（`A10-W-19` 样式表落定一路：先挂上量出摘除，再摘掉 = 「成品样式更窄」）。
 const BG_BIG: &str = "#bg-sub .sub-chip { font-size: 40px !important; }";
-/// 同 [`BG_BIG`]，只在没开强制配色时生效（W-19 强制配色一路：开强制配色 = 样式变窄）。
+/// 同 [`BG_BIG`]，只在没开强制配色时生效（`A10-W-19` 强制配色一路：开强制配色 = 样式变窄）。
 const BG_BIG_UNFORCED: &str =
     "@media (forced-colors: none) { #bg-sub .sub-chip { font-size: 40px !important; } }";
 
@@ -175,7 +175,7 @@ async fn wait_tip(tab: &Tab, what: &str) -> R<()> {
 }
 
 impl Smoke {
-    /// A10-W-17（ovl-pre-1 ① NEW-r15a-mainui-01，b4866516）：起页（中文首帧）→ `<html lang>` 写入只有 boot.rs 那一次
+    /// `A10-W-17`：起页（中文首帧）→ `<html lang>` 写入只有 boot.rs 那一次
     ///（首帧与现值同为 zh-CN 不重写）；推 en-US 帧（带英文词典）→ lang = en-US、`--hm-font` 换掉中文栈、页脚「牌库」变
     /// 「Deck」，恰多一次写入；同值帧 / 空串帧 → 不写、lang 仍 en-US；推回 zh-CN → lang、字体栈、文案复原，再多一次写入。
     pub(in crate::smoke) async fn w17(&self) -> R<Outcome> {
@@ -213,7 +213,7 @@ impl Smoke {
         ))
     }
 
-    /// A10-W-18（ovl-pre-1 ② NEW-r15a-ovl-perf-1-01，449789f5）：下发第 50 帧（对手手牌标记 9 枚胶囊）、对手副标题凑满 chip。
+    /// `A10-W-18`：下发第 50 帧（对手手牌标记 9 枚胶囊）、对手副标题凑满 chip。
     /// 构成：直接挂大字号样式表（不经任何换代触发）→ 胶囊压盖 >10%、两处副标题溢出（stale）；摘掉。
     /// 强制配色：大字号规则挂在 `@media (forced-colors: active)` 下，CDP 开强制配色 → 两帧内胶囊重排到压盖 ≤10%（或小于 stale）、
     /// 副标题重删不溢出；关掉 → 回到起始的压盖与 chip 数。换语言：规则挂在 `html[lang='en-US']` 下，推只改 `lang` 的帧（词典不动）
@@ -276,7 +276,7 @@ impl Smoke {
         ))
     }
 
-    /// A10-W-19（ovl-pre-1 ③ NEW-r15a-ovl-perf-1-02，47e70d3f）：扣住 `document.fonts.ready`，下发第 53 帧（战棋），推三枚头部
+    /// `A10-W-19`：扣住 `document.fonts.ready`，下发第 53 帧（战棋），推三枚头部
     /// 胶囊（full）。样式表落定一路：挂大字号、改金币文案让它按大字号摘（big）→ 摘掉大字号（stale：仍是旧摘除数）→ 放行
     /// `fonts.ready`（settle_once → restyle）→ chip 数回到同状态当场重画的数，且多于 stale。强制配色一路：大字号挂在
     /// `@media (forced-colors: none)` 下、改金币文案按大字号摘（fcBig）→ CDP 开强制配色（大字号失效 + restyle）→ chip 数
@@ -326,7 +326,7 @@ impl Smoke {
         ))
     }
 
-    /// A10-W-20（ovl-pre-1 ④ NEW-r15a-ovl-perf-2-03，3acc8523）：第 0 帧，对卡组面板主牌库第 3 行的 tip 锚点派发 `mouseover`，
+    /// `A10-W-20`：第 0 帧，对卡组面板主牌库第 3 行的 tip 锚点派发 `mouseover`，
     /// 等 tip 出现（first：落位 = `place_tip` 公式）。推帧隐藏第 1 行 → 行节点留着（带键 `<For>`）、上移 ≥4px，两帧内 tip
     /// 仍显示且按新矩形落位（moved）；再推帧把这张也打掉 → 行脱离文档，tip 收起（gone）；悬停剩下的第 1 行、出 tip 后推帧
     /// 关卡组 / 对手面板 → tip 收起（folded）。
@@ -396,7 +396,7 @@ fn judge_lang(res: &J, zh_deck: &str, en_deck: &str) -> Vec<String> {
     let lang = |step: &str| s_at(res, &[step, "lang"]);
     let font = |step: &str| s_at(res, &[step, "font"]);
     let text = |step: &str| s_at(res, &[step, "text"]);
-    // 起页：静态 zh-CN + boot.rs 写一次；首帧与现值相同不重写（b4866516 前的 root_attr 在首帧再写一次 zh-CN）
+    // 起页：静态 zh-CN + boot.rs 写一次；首帧与现值相同不重写（旧版 root_attr 在首帧再写一次 zh-CN）
     let same_zh = res
         .at(&["load", "log"])
         .items()

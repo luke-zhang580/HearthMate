@@ -1,4 +1,4 @@
-//! R25-06：真实 WASM 的异步结果生命周期；宿主替身只控制回包时序。
+//! 真实 WASM 的异步结果生命周期；宿主替身只控制回包时序。
 
 use super::checks::Outcome;
 use super::{OpenOpts, Smoke};

@@ -1,4 +1,4 @@
-//! 缺陷 #12（第十四轮裁定 D26）：竞技场三选一舞台的拖柄双击复位（hm-ui `overlay/drag.rs` `on_stage_dblclick`）。
+//! 竞技场三选一舞台：双击拖柄单独复位这一块的位置（hm-ui `overlay/drag.rs` `on_arena_dblclick`）。
 //!
 //! 起页同 [`super::wovl`]（[`Smoke::with_wasm_overlay_opts`]：回放夹具第 0 帧 + 中文词典），推帧关留牌舞台（与三选一
 //! 舞台同居中）、开三选一舞台（没有 `arenaDraft` 时舞台内容为空，拖柄照挂）；替身 `set_setting` 把补丁合进状态并推帧
@@ -110,7 +110,7 @@ fn at_handle(probe: &J) -> (f64, f64) {
 }
 
 impl Smoke {
-    /// 缺陷 #12：见模块头。
+    /// 三选一舞台拖柄双击复位：见模块头。
     pub(super) async fn overlay_arena_reset(&self) -> R<Outcome> {
         let res = self
             .with_wasm_overlay_opts(J::obj(), Vec::new(), false, async |tab: &Tab| {

@@ -1,7 +1,7 @@
-//! `hm-browser measure`：hm-ui 实测驱动（替代 `crates/hm-ui/tools/measure.mjs`，参数、输出、退出码相同）。
+//! `hm-browser measure`：hm-ui 实测驱动。
 //!
 //!   1. 量 `dist/` 里 .wasm / .js 的原始、gzip、brotli 体积（只作参考）。gzip 列用 GNU `gzip -9 -n`（与门禁
-//!      `cargo xtask ui-size` 同一量法；JS 版是 Node zlib level 9，两者可能差几十字节）；brotli 列要本机有 `brotli` 命令行
+//!      `cargo xtask ui-size` 同一量法）；brotli 列要本机有 `brotli` 命令行
 //!      （`-q 11`），没有时记 `-`（JSON 里为 null）。体积门禁 = `cargo xtask ui-size`，上限在 `crates/hm-ui/size-budget.json`；
 //!   2. 起本地静态服务（`.wasm` 以 application/wasm 发出，`cache-control: no-store`）+ 无头 Chrome，逐个场景（page × mode）
 //!      打开 `index.html?page=…&mode=…&frames=…&warmup=…&interval=…`，等 `#hm-perf[data-state="done"]`，读帧耗时统计；
@@ -9,7 +9,7 @@
 //!      给出「每帧 DOM 变更数」。
 //!
 //! 前置：**测量包**（`cargo xtask build-ui --measure --force`，trunk
-//! `--features replay`）：回放驱动、状态页 PoC 与 `#hm-perf` 只在 hm-ui 的 feature `replay` 里（W10），出货包量不出帧耗时。
+//! `--features replay`）：回放驱动、状态页 PoC 与 `#hm-perf` 只在 hm-ui 的 feature `replay` 里，出货包量不出帧耗时。
 //!
 //! 用法：hm-browser measure [--dist <dir>] [--pages overlay,status] [--modes fine,json,rebuild] [--frames 600]
 //!         [--warmup 30] [--interval 16] [--runs 1] [--out <结果.json>] [--sizes-only] [--timeout-ms <毫秒>]
@@ -54,7 +54,7 @@ impl Opts {
     }
 }
 
-/// JS `Number(v)`（空串 → 0，非法 → NaN）。
+/// 按 JS `Number(v)` 转数字（空串 → 0，非法 → NaN）。
 fn js_number(v: &str) -> f64 {
     J::from(v).num()
 }
@@ -124,7 +124,7 @@ fn size_report(dist: &Path) -> R<J> {
         .map_err(|e| format!("读 {}: {e}", dist.display()))?
         .filter_map(|e| e.ok().and_then(|e| e.file_name().into_string().ok()))
         .collect();
-    // JS `Array#sort()`：按 UTF-16 码元排序（文件名是 ASCII，与字节序相同）
+    // 按字节序排；文件名是 ASCII，与 JS `Array#sort()` 的 UTF-16 码元序相同（输出次序与旧版一致）
     names.sort();
     let mut rows = Vec::new();
     let mut wasm_gzip = 0u64;
@@ -216,7 +216,7 @@ async fn run_scenario(session: &Session, origin: &str, page: &str, mode: &str, o
     let attempt = async {
         tab.goto(&format!("{origin}/index.html?{query}")).await?;
         // waitForSelector(state: 'attached')：照 Playwright 从驱动端按 0 / 20 / 50 / 100 / 100 / 500… 毫秒退避轮询
-        // （首版每 16 ms 发一次 Runtime.evaluate，与 16 ms 一帧的帧驱动争主线程，见报告 §4.3）
+        // （首版每 16 ms 发一次 Runtime.evaluate，与 16 ms 一帧的帧驱动争主线程）
         let start = Instant::now();
         let mut attempt = 0usize;
         loop {

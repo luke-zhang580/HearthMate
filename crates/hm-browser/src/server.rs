@@ -1,4 +1,4 @@
-//! 本地静态服务（替代 `scripts/cascade-smoke/server.mjs` 与 `crates/hm-ui/tools/measure.mjs` 的 `startServer`）。
+//! 本地静态服务（冒烟与测量共用）。
 //!
 //! 服务已构建的产物目录：URL 路径与目录下的文件路径逐段相同（不做任何改写），`/` 给主窗页 `index.html`；
 //! `.wasm` 按 `application/wasm` 发（否则胶水 JS 的 `instantiateStreaming` 失败、退回整包读入并打一条 console 警告）。
@@ -32,8 +32,7 @@ struct Conf {
     no_store: bool,
 }
 
-/// 两份 JS 服务的 MIME 表的并集（measure 版少 `.mjs` / `.jpg` / `.woff2`，在那里会落到 octet-stream；
-/// 这几类 Chrome 都按内容嗅探，结果相同）。
+/// 冒烟与测量共用的 MIME 表。
 fn mime(path: &Path) -> &'static str {
     match path
         .extension()
@@ -209,7 +208,7 @@ fn request_rel(target: &str) -> Option<String> {
             s => segs.push(s),
         }
     }
-    // 末段是 `.` / `..` 时 URL 规范化后留一个空段（目录），与 Node 一致即可：这里不特别处理
+    // 末段是 `.` / `..` 时 URL 规范化后留一个空段（目录），这里不特别处理
     let joined = segs.join("/");
     let decoded = hm_contract::jsfmt::percent_decode(&joined)?;
     Some(decoded.trim_start_matches('/').to_owned())

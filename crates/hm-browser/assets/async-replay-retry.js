@@ -1,4 +1,4 @@
-// R25-06: the shipped WASM handles busy/retry; only host completion order is scripted.
+// The shipped WASM handles busy/retry; only host completion order is scripted.
 (async () => {
   const frame = () => new Promise(requestAnimationFrame);
   const flush = async () => { await frame(); await frame(); };

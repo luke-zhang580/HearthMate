@@ -1,4 +1,4 @@
-//! R25-09：中英切换与提示属性原位更新，保留两窗的真实 WASM 委托。
+//! 中英切换与提示属性原位更新，保留两窗的真实 WASM 委托。
 
 use super::checks::Outcome;
 use super::{scenarios, OpenOpts, Smoke};

@@ -1,4 +1,4 @@
-// R25-06: revision changes and filter changes during a real WASM pagination request.
+// Revision changes and filter changes during a real WASM pagination request.
 (async () => {
   const frame = () => new Promise(requestAnimationFrame);
   const flush = async () => { await frame(); await frame(); };

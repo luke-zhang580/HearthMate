@@ -1,4 +1,4 @@
-//! R25-09：覆盖窗数量不能被卡图吞掉；保留实际 WASM 行、皮肤契约与 CSS 层叠。
+//! 覆盖窗数量不能被卡图吞掉；保留实际 WASM 行、皮肤契约与 CSS 层叠。
 
 use super::checks::Outcome;
 use super::{OpenOpts, Smoke};
