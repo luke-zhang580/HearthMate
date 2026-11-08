@@ -9,14 +9,14 @@
 //! # 判定
 //!
 //! 通过 = [`SMOKE_REQUIRED_WINDOWS`] 里的每个窗口**对象仍在**且其页面**调过 `renderer-ready`**
-//! （[`smoke_verdict`]）。`renderer-ready` 是入口脚本初始化跑完才发的（`app.ts` / `overlay.ts`
-//! 的末尾），所以白屏 / 入口脚本抛异常 / 资源没打进包都会超时失败，不再只看窗口对象。
+//! （[`smoke_verdict`]）。`renderer-ready` 是前端入口初始化跑完才发的，
+//! 所以白屏 / 入口脚本抛异常 / 资源没打进包都会超时失败，不再只看窗口对象。
 //! 就绪信号由 `lib.rs` 包在 IPC 分发外面的一层记进 [`SmokeProbe`]（不改 `ipc/core.rs`）。
 //!
 //! 结果文件：`SMOKE_OK`，或 `SMOKE_FAIL <原因>`，原因形如
 //! `timeout-15000ms renderer-not-ready=overlay` / `no-window=main`（[`smoke_verdict`]）。
 //!
-//! CI（`rust.yml` 的 `package` 作业「tauri build + installer smoke (windows)」，r15 从 windows 测试作业拆出）在
+//! CI（`rust.yml` 的 `package` 作业「tauri build + installer smoke (windows)」）在
 //! `tauri build` 之后静默装 NSIS 包、跑 `hearthmate.exe --smoke --smoke-result=<file>`、再带 `--replay`
 //! 跑一份金标断言 `REPLAY_STATE`、最后静默卸载并检查安装目录删净。
 
@@ -221,7 +221,7 @@ pub fn smoke_user_data_parent(env_dir: Option<&str>, tmpdir: &Path) -> PathBuf {
     }
 }
 
-/// 冒烟临时 userData 目录名前缀（TS `mkdtempSync(path.join(parent, 'hearthmate-smoke-'))`）。
+/// 冒烟临时 userData 目录名前缀。
 pub const SMOKE_USER_DATA_PREFIX: &str = "hearthmate-smoke-";
 
 /// 在 `parent` 下新建一个本次冒烟独占的 userData 目录。

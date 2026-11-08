@@ -44,8 +44,8 @@
 //! | --- | --- |
 //! | `bg` 的云端英雄场均 / 前四、对手 MMR | `app::attach_store_lookups` 从 [`stores::StoreLookups`] 叠加（`hm_data::cloud` 战棋切片 + 排行榜） |
 //! | `deck.record` / `opp.history` / `discover` 的 meta 胜率 | 同上（战绩库的卡组 W-L、重逢战绩、`discover_wr_of`） |
-//! | [`ipc::shell`] 的 `validateSkin` 语义校验 | WASM 批 3 起宿主同校验：皮肤引擎下沉为 `hm_contract::skin`，`skin-import` / `set-setting` 的 `skinAdvancedJson` 都过 [`skin_vm`] 的写入闸（渲染层导入后仍 `validateAdvanced(true)` 给出具体原因） |
-//! | [`ipc::shell::open_logs_dir`] | 已走 `tauri-plugin-opener`（Rust 侧调用，前端 capability 不下发 opener 权限，EN-08） |
+//! | [`ipc::shell`] 的 `validateSkin` 语义校验 | 宿主同校验：皮肤引擎下沉为 `hm_contract::skin`，`skin-import` / `set-setting` 的 `skinAdvancedJson` 都过 [`skin_vm`] 的写入闸（渲染层导入后仍 `validateAdvanced(true)` 给出具体原因） |
+//! | [`ipc::shell::open_logs_dir`] | 已走 `tauri-plugin-opener`（Rust 侧调用，前端 capability 不下发 opener 权限） |
 //!
 //! `engine.rs` 里的「叠加点」注释标的是**数据面叠加位置**（引擎只出对局态，数据面在
 //! `attach_store_lookups` 里补），不是未接的占位。
@@ -90,13 +90,13 @@ pub mod deck_switch;
 pub mod diagnostics;
 pub mod drain;
 pub mod engine;
-/// 引擎宿主（S5 / D-3）：`Engine` 移出 `Ctx`，单写者 + 发布快照（FrameHub）。
+/// 引擎宿主：`Engine` 不在 `Ctx` 里，单写者 + 发布快照（FrameHub）。
 pub mod engine_host;
 pub mod engine_persist;
 pub mod engine_timers;
 pub mod hotkeys;
 pub mod hs_path;
-/// 集成共享错误类型（OBS / Twitch / HTTP 覆盖页 / 密钥库，WP-2C P3-4 自 `integrations` 拆出的 L0 叶子）。
+/// 集成共享错误类型（OBS / Twitch / HTTP 覆盖页 / 密钥库；不向上引用的叶子模块）。
 pub mod integration_error;
 pub mod ipc;
 /// 毒行跳过（外审 C5）：同一行让解析器连续 panic 3 次即跳过，不再无限次整段重放。
@@ -147,8 +147,8 @@ pub mod watcher;
 pub mod window_handles;
 pub mod windows;
 
-/// 测试夹具：MockRuntime 应用 + 按窗口计数的事件监听（AR-04 定向投递回归）、
-/// 闸门 HTTP 桩（WP-3A 的锁外出网回归）。
+/// 测试夹具：MockRuntime 应用 + 按窗口计数的事件监听（定向投递回归）、
+/// 闸门 HTTP 桩（锁外出网回归）。
 #[cfg(test)]
 pub(crate) mod test_support;
 
@@ -183,7 +183,7 @@ pub fn run() {
             std::process::exit(smoke::finish(smoke_result.as_deref(), false, Some(&detail)));
         }
     };
-    // 冒烟隔离 userData（TS main.ts 的 smoke 段）：必须在日志初始化与任何读 userData 之前
+    // 冒烟隔离 userData：必须在日志初始化与任何读 userData 之前
     let smoke_user_data = if smoke {
         match isolate_smoke_user_data() {
             Ok(data) => Some(data),
@@ -225,7 +225,7 @@ pub fn run() {
         }
     }
     // 宿主自发设置写（Twitch 落令牌，`context::write_host_settings`）的副作用执行器在命令面：根在任何写设置之前
-    // 挂上（WP-2C W4 / P4-3：integrations 不再向上引用 ipc；进程级，重复注册是空操作）
+    // 挂上（integrations 不向上引用 ipc；进程级，重复注册是空操作）
     context::register_host_settings_effects(ipc::core::host_settings_effects);
     // 冒烟判定要知道哪些窗口的页面真的跑到了 `renderer-ready`
     let smoke_probe = smoke::SmokeProbe::default();
@@ -655,9 +655,9 @@ mod tests {
         assert!(win.contains("SetErrorMode(SEM_FAILCRITICALERRORS | SEM_NOOPENFILEERRORBOX)"));
     }
 
-    /// A10 白名单：主线程回调里的 panic 不得越过事件循环（越过即 abort），MockRuntime 不派发这些事件、无行为替身。
+    /// 保留的源码锁：主线程回调里的 panic 不得越过事件循环（越过即 abort），MockRuntime 不派发这些事件、无行为替身。
     ///
-    /// IR2-J-10 接线守卫：`run()` 里 `RunEvent` 各分支与单实例 / 托盘菜单 / 页面加载回调一律经 `supervise::guard_main`
+    /// 接线守卫：`run()` 里 `RunEvent` 各分支与单实例 / 托盘菜单 / 页面加载回调一律经 `supervise::guard_main`
     /// 进入。MockRuntime 不派发这些事件，只能在源码上钉住；`guard_main` 本身的行为见 `supervise::tests`。窗口事件、
     /// 托盘图标、全局热键三处回调由 xtask 的 crate 级 lint `hm_app_main_thread_callbacks_enter_through_guard_main`
     /// 扫全 crate 守住，这里不再重复读 windows.rs / tray.rs / hotkeys.rs；那条 lint 不看 `.run(` 的
@@ -675,8 +675,9 @@ mod tests {
         ] {
             assert!(lib.contains(entry), "lib.rs 缺主线程入口守卫：{entry}");
         }
-        // IR2-J-13（自 `app::tests::second_instance_during_quit_restarts_after_exit` 并入）：单实例回调
-        // 交 `on_second_instance`；Exit 分支先清理、再按标记重启（`restart` 不返回，放前面清理就不跑了）
+        // 单实例回调交 `on_second_instance`（行为见
+        // `app::tests::second_instance_during_quit_restarts_after_exit`）；Exit 分支先清理、再按标记重启
+        // （`restart` 不返回，放前面清理就不跑了）
         assert!(
             lib.contains("supervise::guard_main(\"单实例回调\", || app::on_second_instance(app))")
         );

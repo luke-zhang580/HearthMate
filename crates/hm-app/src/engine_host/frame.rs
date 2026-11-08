@@ -43,7 +43,7 @@ pub struct EngineFrameInput {
     /// `bgPool` 分片（引擎按池身份记忆化）；`None` = 按 `snapshot.bg_pool` 的内容取指纹
     pub bg_pool_shard: Option<crate::state::ShardValue>,
     pub hs: EngineHsInput,
-    /// 引擎手上的不可变卡库快照（WP-4D：对手传说组提示在锁外查卡面；未装配时 `None`）
+    /// 引擎手上的不可变卡库快照（对手传说组提示在锁外查卡面；未装配时 `None`）
     pub cards: Option<std::sync::Arc<hm_data::cards::CardsDb>>,
     /// 采集这一刻之后的引擎修订号（与 [`crate::engine_host::EngineFacts::revision`] 同一计数）
     pub revision: u64,

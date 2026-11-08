@@ -1,9 +1,8 @@
-//! 取窗口句柄的小函数（WP-2C W0 预声明的模块，L0 基础设施）：`main_window()`、`overlay_window()`、
+//! 取窗口句柄的小函数（基础设施层）：`main_window()`、`overlay_window()`、
 //! `foreground_window_handle()`。
 //!
-//! 从 `src/windows.rs` 搬来（W3 / P3-2，切法 B2）：policy / state / smoke / hotkeys / clipboard 只用到标签与这几个
-//! 取窗口函数，标签进 `hm_domain::labels`、取窗口函数进本模块，它们就不必再依赖 windows。调用方已直引本模块
-//!（W3 收尾删了 `windows.rs` 的旧路径 `pub use`）。
+//! policy / state / smoke / hotkeys / clipboard 只用到标签与这几个取窗口函数：标签在 `hm_domain::labels`、
+//! 取窗口函数在本模块，它们就不必依赖 windows。
 
 use hm_domain::labels::{MAIN_LABEL, OVERLAY_LABEL};
 use tauri::{AppHandle, Manager as _, WebviewWindow};

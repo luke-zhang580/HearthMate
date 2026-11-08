@@ -239,7 +239,7 @@ pub fn escape_html(s: &str) -> String {
 
 /* ═══════════════════════════════ HTML 模板 ═══════════════════════════════ */
 
-/// `<head>` 的静态部分：CSP、viewport、标题与整段样式（`httpOverlay.ts` 逐字搬）。
+/// `<head>` 的静态部分：CSP、viewport、标题与整段样式。
 const HTML_HEAD: &str = r#"<head>
 <meta charset="utf-8" />
 <!-- CSP 纵深（内容均已转义，此处兜底）：default-src 'none' 基线；页面自身为内联样式/脚本
@@ -563,7 +563,7 @@ pub struct HttpOverlayStatus {
     /// 上一次启动失败的原因（[`listen_error_vm`]）；启动成功、停机或还没启动过时为 `None`
     pub error: Option<HttpOverlayErrorVM>,
     /// 带 token 的完整地址；未就绪时 `None`。**不进广播**，只给
-    /// `get-http-overlay-url` 命令与设置页（后者由渲染层 `shared/settingsMeta.ts:maskedHttpOverlayUrl` 掩码）
+    /// `get-http-overlay-url` 命令与设置页（后者由 hm-ui 的 `masked_http_overlay_url` 掩码）
     pub url: Option<String>,
     /// `hs.httpOverlayTokenReset`：曾持久化但本机解不开而被重新生成
     pub token_reset: bool,
@@ -714,8 +714,7 @@ struct Running {
     task: JoinHandle<()>,
 }
 
-/// OBS 浏览器源 HTTP 覆盖页集成
-/// （`httpOverlay.ts:HttpOverlayServer` + `mainIntegrations.ts:syncHttpOverlay`）。
+/// OBS 浏览器源 HTTP 覆盖页集成。
 #[derive(Debug, Default)]
 pub struct HttpOverlayIntegration {
     running: Option<Running>,
@@ -725,9 +724,9 @@ pub struct HttpOverlayIntegration {
 impl HttpOverlayIntegration {
     /// 按设置启用 / 停用。
     ///
-    /// 监听是**同步**完成的（`TcpListener::bind` 之后才返回），所以 TS 那套
-    /// 「listen 异步 + 150 ms 轮询兜底」（`HTTP_OVERLAY_READY_POLL_MS`）在 Rust 侧
-    /// 不需要：`start()` 返回时 `status().ready` 已是终值。
+    /// 监听是**同步**完成的（`TcpListener::bind` 之后才返回），用不着
+    /// 「listen 异步 + 150 ms 轮询兜底」（`HTTP_OVERLAY_READY_POLL_MS`）：
+    /// `start()` 返回时 `status().ready` 已是终值。
     ///
     /// # Errors
     ///
@@ -1702,7 +1701,7 @@ mod tests {
         );
     }
 
-    /// 同一份配置重复 `start` 不重启服务（TS `configure` 的 `changed` 判断）。
+    /// 同一份配置重复 `start` 不重启服务。
     #[tokio::test]
     async fn start_is_idempotent() {
         let host: Arc<dyn IntegrationHost> = Arc::new(StubHost::default());
@@ -1785,7 +1784,7 @@ mod tests {
         assert!(svc.status().token_reset, "换端口重启不丢提示位");
         svc.stop();
         assert!(svc.status().token_reset, "停机不丢提示位");
-        // 换一个端口再开：stop() 只发关闭信号、不等旧监听释放端口（见 IR-D-09 的用例说明）
+        // 换一个端口再开：stop() 只发关闭信号、不等旧监听释放端口（见 `switching_lang_does_not_restart_the_listener` 的说明）
         cfg.port = free_port();
         svc.start(&cfg, &host).expect("再启动");
         assert!(svc.status().token_reset, "关了再开也还在");

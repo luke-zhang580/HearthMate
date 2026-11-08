@@ -22,8 +22,7 @@ use tauri_plugin_clipboard_manager::ClipboardExt as _;
 
 use crate::context::AppContext;
 
-// 轮询调度状态 `ClipboardWatch`（纯数据、住在 `Ctx` 里）搬到 `crate::context`（WP-2C B4：context 不向上引用 clipboard）；
-// 旧路径保留。
+// 轮询调度状态 `ClipboardWatch`（纯数据、住在 `Ctx` 里）在 `crate::context`（context 不向上引用 clipboard）。
 
 /// 扫一次剪贴板。读失败静默忽略。
 pub fn poll_clipboard(app: &AppHandle) {
@@ -59,7 +58,7 @@ pub fn poll_clipboard(app: &AppHandle) {
     );
 }
 
-/// 识别到新卡组码之后的副作用（U14 / A2-02）：生产实现绑 `AppHandle` / 主窗 / `Ctx`，单测用记录桩。
+/// 识别到新卡组码之后的副作用：生产实现绑 `AppHandle` / 主窗 / `Ctx`，单测用记录桩。
 trait DeckFoundEffects {
     /// 定向推 `clipboard-deck` 给主窗的导入横幅。
     fn emit_banner(&self, code: &str);
@@ -143,7 +142,7 @@ impl DeckFoundEffects for LiveDeckFound<'_> {
     }
 }
 
-/// r15 R14 / NEW-tray-01：锁内那一步。先记下这段卡组码（不论发不发通知），与上次宣告过的相同就不再发——
+/// 锁内那一步。先记下这段卡组码（不论发不发通知），与上次宣告过的相同就不再发——
 /// 主窗就绪补扫（[`on_main_renderer_ready`]）只清 `last_clipboard_text` 好让横幅重推，同一卡组码不会再弹一次通知；
 /// 冷启动最小化时首拍发过、补扫再来，或主窗可见时已见过横幅、藏起来后页面重载，都只算一次。
 /// 头一回见到、开关 `clipboardNotify` 开着，才按托盘 / 可见性取文案（[`hidden_deck_notice`]）。
@@ -310,7 +309,7 @@ pub(crate) fn rescans_on_renderer_ready(label: &str) -> bool {
     label == hm_domain::labels::MAIN_LABEL
 }
 
-/// 主窗显示之后（TS `mainWin.on('show')`）：开着监听就立即扫一次，再按新的可见性重算节拍——
+/// 主窗显示之后：开着监听就立即扫一次，再按新的可见性重算节拍——
 /// 隐藏到托盘期间降到 8 s 的节拍，主窗回来后要回到 2 s；显示期间复制的卡组码也不用等下一拍。
 ///
 /// 由 [`crate::windows::show_main_window`] 放进阻塞池调用：读剪贴板在 Windows 上可能要等别的
@@ -383,7 +382,7 @@ mod tests {
     /// 金标 `fixtures/golden/deckstring/vectors.json` 里的一条真码（能真正解开）。
     const CODE: &str = "AAEBAd7wBBWe+Qan/Aaq/Abl/galhQe0jwfBjweFlQfSlweLmAf8rwePsQfQsgfTsgftsgeEvQem4Aeo4Aer4Afg9gfm9gcDw/wGp+AH++AHAangBwMA";
 
-    /// 三道闸门与 TS `clipboardDeckIfChanged` 一致；载荷是**码本身**，不是对象。
+    /// 发通知前过三道闸门（`hm_core::deckstring::clipboard_deck_if_changed`）；载荷是**码本身**，不是对象。
     #[test]
     fn three_gates_before_notifying() {
         // 1. 文本没变
@@ -426,7 +425,7 @@ mod tests {
         assert!(w.is_current(a3) && !w.is_current(a2));
     }
 
-    /// IR-G-14（A10：源码锁换成判定）：只有主窗就绪时补扫剪贴板（`renderer-ready` 命令体按这条判定调
+    /// 只有主窗就绪时补扫剪贴板（`renderer-ready` 命令体按这条判定调
     /// `on_main_renderer_ready`）；悬浮层 / 独立面板不收 `clipboard-deck`，就绪时不补扫。补扫本身的效果见下一条。
     #[test]
     fn main_renderer_ready_rescans_the_clipboard() {
@@ -501,7 +500,7 @@ mod tests {
         );
     }
 
-    /// r15 R14 / NEW-tray-01：同一卡组码只发一次系统通知——冷启动最小化时首拍发过，主窗就绪补扫（忘掉文本记账、
+    /// 同一卡组码只发一次系统通知——冷启动最小化时首拍发过，主窗就绪补扫（忘掉文本记账、
     /// 横幅重推）不再发；主窗可见时已见过横幅，藏到托盘后补扫也不发；换了卡组码照常发。开关 `clipboardNotify` 关着
     /// 一律不发，但照样记下，免得打开开关后补扫把旧码再弹一次。
     #[test]
@@ -538,7 +537,7 @@ mod tests {
         assert_eq!(fresh, CODE, "不发也记下");
     }
 
-    /// U14 / A2-02：识别到卡组码后先推 `clipboard-deck` 横幅，再在 `Ctx` 锁外取主窗可见性，
+    /// 识别到卡组码后先推 `clipboard-deck` 横幅，再在 `Ctx` 锁外取主窗可见性，
     /// 然后才进锁取文案（可见性当参数传进去）；有文案才发通知。记录桩记下调用序与「取可见性时是否在锁内」。
     #[test]
     fn poll_emits_banner_then_notices_outside_the_lock() {

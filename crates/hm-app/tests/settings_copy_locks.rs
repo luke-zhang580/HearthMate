@@ -26,7 +26,7 @@ fn chars(s: &str) -> usize {
     s.chars().count()
 }
 
-/// 宿主设置行表（r15 起唯一来源）。
+/// 宿主设置行表（唯一来源）。
 fn rows() -> Vec<SettingRowSchema> {
     settings_ui_schema().rows
 }
@@ -55,7 +55,7 @@ fn ir2_g_20_setting_hints_at_most_60_chars() {
             assert!(!text(&en, tip).is_empty(), "en-US 缺 {tip}");
         }
     }
-    // TS 时代 index.html 手写的两行（专家模式开关、数据与备份）也在宿主行表里
+    // 专家模式开关、数据与备份这两行也在宿主行表里
     assert!(
         keys.contains(&"settings.uiModeHint") && keys.contains(&"settings.dataBackupHint"),
         "宿主行表扫描不全（{keys:?}），扫描不作数"

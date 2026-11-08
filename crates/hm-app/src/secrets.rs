@@ -1,7 +1,7 @@
 //! 密钥存储：设置（`settings.rs`，`twitchOauth` / `obsPassword`）与集成（`integrations/{host,twitch_auth}.rs`）
 //! 共用的后端 [`SecretStore`]，外加覆盖页 token 的装载与轮换。
 //!
-//! 分层归 L1 存储，只向下引用 L0（错误类型 [`IntegrationError`] 所在的 [`crate::integration_error`]、`supervise`）
+//! 分层归存储层，只向下引用基础设施层（错误类型 [`IntegrationError`] 所在的 [`crate::integration_error`]、`supervise`）
 //! 与外部 crate。覆盖页 token 的纯判据（`TOKEN_HEX_LEN`、[`token_is_well_formed`]、
 //! [`http_overlay_token_needs_persist`]）在 [`hm_domain::text`]；要随机数的 [`new_token`] /
 //! [`normalize_or_new_token`] 在本模块。
@@ -57,7 +57,7 @@ pub const ALL_SECRET_KEYS: &[&str] = &[
 /// 凭据管理器里的服务名。Windows 凭据的 Target Name 是 **`<键名>.<服务名>`**（keyring 3 windows-native：
 /// `format!("{user}.{service}")`，user = 键名），即 `twitchOauth.HearthMate` 这种**后缀**形态
 /// （旧注释写成「前缀」/`HearthMate.<key>`，照它写的清理脚本删不到）。NSIS 卸载钩子按这个形态删凭据，
-/// xtask 的源码锁 `ir_d_24_uninstall_deletes_credentials` 核对两边一致。
+/// xtask 的源码锁（`xtask/src/locks/copy.rs`）核对两边一致。
 pub const KEYRING_SERVICE: &str = "HearthMate";
 
 /// 旧版留在 userData 下的明文覆盖页 token 文件；不沿用，启动时删掉（[`remove_legacy_overlay_token_file`]）。
@@ -347,9 +347,7 @@ pub struct LoadedOverlayToken {
 }
 
 /// 生成 / 归一覆盖页 token：合法的 32 hex 转小写沿用，否则重新随机
-/// （`httpOverlay.ts` 构造函数与 `421 rotateToken` 同一口径）。
-///
-/// WP-2C W3 / P3-4 自 `integrations/http_overlay.rs` 搬来（那边留 `pub use`）。
+/// （装载、按配置启动与轮换都走这一口径）。
 #[must_use]
 pub fn normalize_or_new_token(candidate: Option<&str>) -> String {
     match candidate {
@@ -359,8 +357,6 @@ pub fn normalize_or_new_token(candidate: Option<&str>) -> String {
 }
 
 /// 新的随机覆盖页 token（16 字节 → 32 hex）。
-///
-/// WP-2C W3 / P3-4 自 `integrations/http_overlay.rs` 搬来（那边留 `pub use`）。
 #[must_use]
 pub fn new_token() -> String {
     let bytes: [u8; 16] = rand::random();

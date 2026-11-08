@@ -10,8 +10,8 @@
 //! 纯逻辑（文本修正、编码、重启判定）在 [`hm_domain::log_config_text`]，调用方直接从那里引；本文件只剩
 //! 读改写文件的 IO 与探测。
 
-// `apply_hs_log_config` / `apply_log_config_result`（锁内落账，要 `Ctx`）在 `crate::context`（WP-2C B7）；
-// W3 / P3-2b 起旧路径垫片已删，调用方一律直引 context。
+// `apply_hs_log_config` / `apply_log_config_result`（锁内落账，要 `Ctx`）在 `crate::context`，
+// 调用方直接从 context 引。
 
 use hm_domain::log_config_text::{
     decode_log_config, edit_client_config_text, edit_log_config_text, encode_log_config,
@@ -20,7 +20,7 @@ use hm_domain::log_config_text::{
 
 /// 读改写一遍。
 ///
-/// 读字节（EIO / EACCES / EBUSY 等有限重试，TS `readTextFileWithRetry`）→ 按编码解码
+/// 读字节（EIO / EACCES / EBUSY 等有限重试）→ 按编码解码
 /// （[`decode_log_config`]）→ 删掉出自本程序的 `[Log]` 节（[`remove_legacy_log_section`]）→ 行内修正 →
 /// 按原编码写回。
 ///
@@ -215,7 +215,7 @@ mod tests {
         (dir, local, file)
     }
 
-    /// 带 BOM 的文件首个 section 头也要认出来（JS `trim()` 剥 U+FEFF），
+    /// 带 BOM 的文件首个 section 头也要认出来（行首的 U+FEFF 不影响识别），
     /// 不得在文件尾再追加一份 `[Power]`。
     #[test]
     fn bom_prefixed_section_header_is_recognised() {

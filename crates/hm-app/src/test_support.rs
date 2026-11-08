@@ -3,7 +3,7 @@
 //! 用途只有一个——验证事件**投递面**：Rust 侧的 `WebviewWindow::listen` 注册的监听器目标是
 //! `EventTarget::WebviewWindow { label }`，与前端 shim 的 `listen(.., { target })` 同一口径
 //! （tauri 2.11.5 `webview/webview_window.rs` 的 `Listener` 实现），所以「某扇窗收到几份」
-//! 在这里数出来的数与真窗口里 JS 监听器收到的一致。
+//! 在这里数出来的数与真窗口里前端监听器收到的一致。
 
 use std::collections::HashMap;
 use std::sync::atomic::{AtomicUsize, Ordering};
@@ -97,7 +97,7 @@ pub fn decode_frames(
         .collect()
 }
 
-/* ─────────────── 闸门 HTTP 桩（WP-3A：出网期间不持锁的回归） ─────────────── */
+/* ─────────────── 闸门 HTTP 桩（出网期间不持锁的回归） ─────────────── */
 //
 // 用来复现「出网期间持锁」一类的旧行为：请求进来后先报到（`entered` 通道），再等测试
 // 调 [`GatedHttp::open`] 才返回；期间测试线程去读别的状态、计时断言它不被挡住。
@@ -214,7 +214,7 @@ mod gated {
     }
 }
 
-/* ─────────────── 契约字段表（C1-01 运行期契约测试的 Rust 真源） ─────────────── */
+/* ─────────────── 契约字段表（运行期契约测试的 Rust 真源） ─────────────── */
 
 /// 契约类型 `T` 的**顶层**线上字段名（serde 名，即 `rename_all = "camelCase"` 之后的那一份）。
 ///
@@ -271,7 +271,7 @@ impl<'de> serde::Deserializer<'de> for FieldProbe<'_> {
     }
 }
 
-/* ─────────────── 引擎夹具（WP-2B：引擎宿主 / 接线测试） ─────────────── */
+/* ─────────────── 引擎夹具（引擎宿主 / 接线测试） ─────────────── */
 
 /// 一台空卡库的真引擎（规则表取仓库根的 `data/rules`，与 `engine::tests` 同一口径）。
 pub fn test_engine() -> crate::engine::Engine {
@@ -293,7 +293,7 @@ pub fn real_arena_log_head(n: usize) -> Vec<String> {
         .collect()
 }
 
-/// 带一份测试上下文（临时目录里的设置与存储）的 MockRuntime 应用（C1-09 接线测试）。
+/// 带一份测试上下文（临时目录里的设置与存储）的 MockRuntime 应用（接线测试用）。
 ///
 /// 上下文由应用托管（与生产的 `app.manage(AppContext)` 同形），编排函数经 `AppHandle<MockRuntime>`
 /// 取它。返回的临时目录要活到测试结束。
@@ -331,7 +331,7 @@ mod tests {
         names.iter().map(|n| (*n).to_string()).collect()
     }
 
-    /// [`contract_fields`] 的口径自测（不依赖任何 TS）：按 `rename_all` / `rename` 改名、
+    /// [`contract_fields`] 的口径自测：按 `rename_all` / `rename` 改名、
     /// `skip_serializing_if` 的字段在表里、`#[serde(skip)]` 的不在。
     #[test]
     fn contract_fields_reflects_serde_names() {

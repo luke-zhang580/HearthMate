@@ -8,21 +8,20 @@ use tauri::Manager as _;
 
 /* ─────────────────── 引擎 → 存储的落库链 ─────────────────── */
 
-// 落库编排（WP-2C 切法 B1 / P2-2，从 `app.rs` 搬来）：取走 + 入队（[`drain_engine`]）、投递本体（[`deliver_drain`]）、
+// 落库编排：取走 + 入队（[`drain_engine`]）、投递本体（[`deliver_drain`]）、
 // 排空等待（[`flush_drains`]）、今日战绩回喂（[`sync_session_rows`]）。与上面的持久化线程是同一条落库链的两半，
 // 只向下依赖 context / engine / engine_persist / stores / arena_mem_deck / bus / supervise。持久化线程的装配
-// （`spawn_drain_persister`）与 C8 的系统通知要碰窗口与通知（L3 服务），属启动装配，留在 app。
+// （`spawn_drain_persister`）与系统通知要碰窗口与通知（服务层），属启动装配，留在 app。
 
-/// 把引擎攒下的产出投进数据层（TS `bootTracker` 的 `onMatch` 体、`bootArena` 的事件体、
-/// `wireArenaQueuedDeck`、`applyMemoryArenaDeckFromReader` 四条合在一处）。
+/// 把引擎攒下的产出投进数据层（战绩、竞技场事件、竞技场开局码、内存牌集四条合在一处）。
 ///
 /// **必须在 [`AppContext::with`] 的闭包之外调**。actor 在同一个命令内取走产出并
 /// 送进 [`DrainPersister`]，因此 watcher / 定时器 / replay 的落库顺序等于取走顺序。
 /// 真正投递在单一持久化线程上 FIFO 执行；投完仅提交派生快照，不同步等待 actor。
 ///
-/// 顺序是有意的，与 TS 一致（每份 drain 内）：
+/// 顺序是有意的（每份 drain 内）：
 ///
-/// 1. **战绩落库**先于一切（`Stores::on_match` 内部还有一层 T-25 的顺序约束）；
+/// 1. **战绩落库**先于一切（`Stores::on_match` 内部还有一层顺序约束：先提交战绩、再应用竞技场派生）；
 ///    好友局按「记录好友对战」过滤（不落库、不进重试队列，但照常广播）；
 ///    落库前叠内存帧的 `bgRating` / `rank`，缺分的近期对局挂侧车补录队列、后续帧补写；
 /// 2. 竞技场事件（含 contains 静默窗）；追赶期积压的按块续投，每块同样「锁内取走 + 入队」；
@@ -193,7 +192,7 @@ pub fn deliver_drain(stores: &crate::stores::Stores, drain: &crate::engine::Engi
         );
     }
 
-    // 2. 竞技场事件。Pick 前按当拍内存帧设礼包面卡映射（TS `bootArena` 的 pick 分支）：
+    // 2. 竞技场事件。Pick 前按当拍内存帧设礼包面卡映射：
     //    提交传说团队面卡时带上子卡；候选不是整三张就清空，免得陈旧映射串到别的轮次。
     //    传说组那一步要等下一张普通选牌才结算，那时当拍映射已是普通候选：由存储侧退回本轮最近一次见到的
     //    传说组候选 / 本机「传说 → 组卡」表（真机缺陷 #13，`ArenaStore::commit_legendary_browse`）
@@ -270,7 +269,7 @@ pub(crate) fn snippet_write_failures(user_data: &std::path::Path) -> u64 {
         .unwrap_or(0)
 }
 
-/// 今日战绩切片回喂引擎（TS `sessionRecapFrom(appCtx.matches.list(), now)` 的入参那一半）。
+/// 今日战绩切片回喂引擎。
 ///
 /// 战绩版本号未变时直接返回；有变化只转交同一发布快照的 SessionRow Arc，不再复制整份记录。
 pub(crate) fn sync_session_rows(ctx: &AppContext, stores: &crate::stores::Stores) -> bool {

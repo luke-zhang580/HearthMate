@@ -28,7 +28,7 @@ use tokio::{
 
 use super::{IntegrationError, IntegrationHost};
 
-/* ══════════════════════════════ 常量（twitchBot.ts 逐条对应） ══════════════════════════════ */
+/* ═══════════════════════════════════ 常量 ═══════════════════════════════════ */
 
 /// IRC over TLS 的主机。
 pub const TWITCH_HOST: &str = "irc.chat.twitch.tv";
@@ -103,7 +103,7 @@ fn strip_prefix_ci<'a>(s: &'a str, prefix: &str) -> Option<&'a str> {
     .then(|| &s[prefix.len()..])
 }
 
-/// `twitchBot.ts` 的登录失败判定：服务端 NOTICE 原文里出现这几种措辞之一。
+/// 登录失败判定：服务端 NOTICE 原文里出现这几种措辞之一。
 fn notice_is_auth_failure(message: &str) -> bool {
     let m = message.to_ascii_lowercase();
     m.contains("login authentication failed")
@@ -297,13 +297,13 @@ pub fn normalize_oauth_token(raw: &str) -> Option<String> {
 
 /// 出站消息净化：CR/LF 及其他控制字符折叠为空格，并截断到 `max_len`。
 ///
-/// 截断按**字符**而非字节（TS 是 UTF-16 码元；BMP 内两者一致，中文卡名不受影响）。
+/// 截断按**字符**而非字节。
 #[must_use]
 pub fn sanitize_outbound_message(text: &str, max_len: usize) -> String {
     let mut out = String::with_capacity(text.len());
     let mut in_run = false;
     for c in text.chars() {
-        // TS 的 [\r\n\u0000-\u001f\u007f]+ → 单个空格
+        // 连续的控制字符（含 CR/LF，U+0000–U+001F、U+007F）→ 单个空格
         if matches!(c, '\u{0}'..='\u{1f}' | '\u{7f}') {
             if !in_run {
                 out.push(' ');
@@ -320,7 +320,7 @@ pub fn sanitize_outbound_message(text: &str, max_len: usize) -> String {
 
 /// 机器人回复文案的占位替换：`{w}` / `{l}` 等。
 ///
-/// 只替换 `\w+`（`[A-Za-z0-9_]`）形状的键；`vars` 里没有的键**原样保留**（与 TS 一致）。
+/// 只替换 `\w+`（`[A-Za-z0-9_]`）形状的键；`vars` 里没有的键**原样保留**。
 #[must_use]
 pub fn twitch_reply_format(text: &str, vars: &[(&str, String)]) -> String {
     let mut out = String::with_capacity(text.len());
@@ -513,7 +513,7 @@ pub fn wr_reply(host: &dyn IntegrationHost) -> String {
 
 /* ═════════════════════════════════ 配置与状态 ═════════════════════════════════ */
 
-/// `twitchBot.ts` `twitchBotSyncArgs` 的产物。
+/// 从设置取出的机器人配置（[`TwitchConfig::from_settings`]）。
 #[derive(Debug, Clone, Default, PartialEq, Eq)]
 pub struct TwitchConfig {
     /// 机器人开关
@@ -547,7 +547,7 @@ struct NormalizedConfig {
     nick: String,
 }
 
-/// `twitchBot.ts` `sync` 的校验段：任一项不合法即整体拒绝。
+/// 启动前的配置校验：任一项不合法即整体拒绝。
 ///
 /// `nick` 显式给了但非法 → 视为配置错误整体停机，而不是悄悄换身份。
 fn normalize_config(cfg: &TwitchConfig) -> Option<NormalizedConfig> {
@@ -598,7 +598,7 @@ struct Running {
     task: JoinHandle<()>,
 }
 
-/// Twitch 聊天机器人集成（`twitchBot.ts:TwitchBot` + `mainIntegrations.ts:syncTwitchBot`）。
+/// Twitch 聊天机器人集成。
 #[derive(Debug, Default)]
 pub struct TwitchIntegration {
     running: Option<Running>,
@@ -1168,7 +1168,7 @@ mod tests {
         assert_eq!(normalize_oauth_token("oauth:"), None);
         assert_eq!(normalize_oauth_token("abc-123"), None);
         assert_eq!(normalize_oauth_token("oauth:oauth:abc"), None);
-        // 无冒号时整体当令牌体（与 TS 的 `(?:oauth:)?` 可选组一致）
+        // 无冒号时整体当令牌体（`oauth:` 前缀可有可无）
         assert_eq!(
             normalize_oauth_token("oauthabc"),
             Some("oauth:oauthabc".to_owned())
@@ -1270,7 +1270,7 @@ mod tests {
         assert_eq!(backoff.after_session(false, 1.0), 345_000);
     }
 
-    /// 入房成功后的下一次重连回到最小退避（TS `setConnected(true)` 复位）；从未入房的
+    /// 入房成功后的下一次重连回到最小退避；从未入房的
     /// 连续失败仍然翻倍、封顶 5 min。旧实现入房后从不复位：常驻数日后每次断线都等 4–5 min。
     #[test]
     fn backoff_resets_after_a_joined_session() {
@@ -1312,7 +1312,7 @@ mod tests {
         assert!(cooldown_allows(Some(Duration::from_millis(10_001)), cd));
     }
 
-    /// `twitchBot.ts:128 / 507` —— `!deck` 只透出卡组名与卡组码。
+    /// `!deck` 只透出卡组名与卡组码。
     #[test]
     fn deck_share_and_reply() {
         assert_eq!(twitch_deck_share(None), None);
@@ -1374,7 +1374,7 @@ mod tests {
             ..base.clone()
         })
         .is_none());
-        // oauth 里的空白同样是「先剥再校验」：`bad token` → `oauth:badtoken`（与 TS 一致）
+        // oauth 里的空白同样是「先剥再校验」：`bad token` → `oauth:badtoken`
         assert_eq!(
             normalize_config(&TwitchConfig {
                 oauth: "bad token".to_owned(),
@@ -1504,7 +1504,7 @@ mod tests {
         }
     }
 
-    /// IR-H2-04（用户拍板 2026-09-24）：`!wr` 在只打战棋 / 混打时回战棋名次指标，两种语言都走 locales。
+    /// `!wr` 在只打战棋 / 混打时回战棋名次指标（用户 2026-09-24 拍板），两种语言都走 locales。
     /// 只打战棋 →「今日战棋 n 局 · 均名次 x · 前四 y%」（Duo 前二）；混打 → 胜负照旧只算非战棋、
     /// 后面 ` | ` 接战棋段；一局没打 → 保持「0胜 0负」空态。旧实现三种情况都只回胜负
     /// （只打战棋的一天回「0胜 0负」）。
@@ -1760,7 +1760,7 @@ mod tests {
             .expect("冷却");
         assert!(s.drain().is_empty(), "每命令 10 s 冷却");
 
-        // IR-H2-04 接线：只打了战棋的一天，`!wr` 经 `wr_reply` 回战棋名次（不再是「0胜 0负」）
+        // 接线：只打了战棋的一天，`!wr` 经 `wr_reply` 回战棋名次（不再是「0胜 0负」）
         s.host = Arc::new(LocalesHost::new("zh-CN", bg_only_summary()));
         s.last_wr = None;
         s.feed(":v!v@v PRIVMSG #mychannel :!wr").await.expect("wr");

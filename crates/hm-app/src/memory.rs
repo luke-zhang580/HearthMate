@@ -28,7 +28,7 @@
 //! | [`spawn_window_tracker`] | 150 ms（[`hm_domain::policy::HS_WINDOW_POLL_MS`]） | `hs.hsWindow`（DIP）+ 悬浮层几何 |
 //! | [`spawn_memory_reader`] | v1 节奏：疑点 5 s / 热态 200 ms / 有关键数据 1 s / 心跳 2 s | `hs.memReader`（**不含 hsWindow**） |
 //!
-//! TS 侧 `memStateForWire` 也是把 `hsWindow` 从 `memReader` 里删掉再上线的
+//! `hsWindow` 不放进 `memReader` 上线
 //! （免得同一帧窗口出现两份、且一份是物理像素）。跟窗只需要 pid，不需要附着 mono，
 //! 因此保持独立：炉石刚启动、mono 还没加载时悬浮层就已经能贴上去了。
 //!
@@ -99,7 +99,7 @@ fn window_tracker_tick(handle: &AppHandle, tracker: &mut hm_memory::WindowTracke
         return;
     };
     // 跟窗与 `memoryReaderEnabled` 解耦——关掉内存读取只停内存读取线程，这里照常采样
-    // UI-01：前台是自家悬浮层 / 面板时按「炉石在前台」算。先于跟窗帧更新——
+    // 前台是自家悬浮层 / 面板时按「炉石在前台」算。先于跟窗帧更新——
     // 炉石失焦（被用户点中的独立面板抢走）的那一帧和这个结论要在同一次显隐刷新里生效
     let own_fg = policy::foreground_is_own_overlay(
         crate::window_handles::foreground_window_handle(),
@@ -256,7 +256,7 @@ pub use hm_memory::proc::find_hearthstone_pid as hearthstone_pid;
 /// 关掉时的空转节拍：线程常驻，用户在设置页来回扳开关不会反复起线程。
 const DISABLED_IDLE_MS: u64 = 500;
 
-/// 起内存读取线程（TS `MemoryReaderService.start()` 的进程内对位物）。
+/// 起进程内的内存读取线程。
 ///
 /// 线程内先 `App::new(embedded_table())`，之后按 [`ReaderCadence`] 到期 `capture()` 一帧。
 /// 节奏按 v1：疑点 5 s / 热态 200 ms / 有关键数据 1 s / 否则 2 s 心跳
@@ -319,8 +319,8 @@ fn memory_reader_loop(app: &AppHandle) {
 /// 一帧 → `hs.memReader`（进程内读取线程用；换算见 [`crate::engine::frame_to_mem_reader`]）。
 ///
 /// `offsetsSuspect` 取 reader 的锁存值（`hm_memory::runner::App::offsets_suspect`）：
-/// 帧上的 `diag = offsets-suspect` 是一次性诊断，只挂在起疑的那一帧上——TS 宿主锁存到关键字段恢复
-/// 为止，进程内按当帧推导的话下一帧就把提示清掉，状态页 / 竞技场舞台只闪一下。未附着的帧不谈偏移失配。
+/// 帧上的 `diag = offsets-suspect` 是一次性诊断，只挂在起疑的那一帧上——要锁存到关键字段恢复
+/// 为止，按当帧推导的话下一帧就把提示清掉，状态页 / 竞技场舞台只闪一下。未附着的帧不谈偏移失配。
 pub(crate) fn mem_reader_vm(
     frame: &hm_memory::Frame,
     suspect_latched: bool,
@@ -562,7 +562,7 @@ fn memory_reader_tick(
         return DISABLED_IDLE_MS;
     };
     if !ctx.read_settings(|c| c.settings.flag("memoryReaderEnabled")) {
-        // 关掉时把上一帧整体丢弃（TS `setEnabled(false)` 里 `state = {attached:false}`）
+        // 关掉时把上一帧整体丢弃（回到未附着）
         if st.was_enabled {
             st.was_enabled = false;
             st.log = MemLog::default();
@@ -683,8 +683,7 @@ fn live_assembly_input(
 
 /* ─────────────────── 内存侧车的竞技场权威牌集 ─────────────────── */
 
-// 侧车牌集的挑选、帧计数与套用已搬到 [`crate::arena_mem_deck`]（WP-2C W1 / P1-4，切法 B5；W3 调用点改直引后
-// 旧路径垫片已删）。
+// 侧车牌集的挑选、帧计数与套用在 [`crate::arena_mem_deck`]。
 
 /// `memoryReaderEnabled` 改动时的钩子。
 ///

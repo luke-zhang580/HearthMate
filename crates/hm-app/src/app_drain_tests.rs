@@ -1,4 +1,4 @@
-//! [`crate::drain::deliver_drain`] 的接线测试（CR-21 起）。
+//! [`crate::drain::deliver_drain`] 的接线测试。
 //!
 //! 全部走真 `Stores`（临时 userData），不起 Tauri：`deliver_drain` 本来就是
 //! 「无 `Ctx`、无 `AppHandle`」的那一半。
@@ -285,7 +285,7 @@ fn stale_catchup_match_never_takes_the_current_frame() {
 }
 
 /// 三选一礼包（传说团队）提交时，面卡带的子卡要按内存侧车的 `arenaChoices` /
-/// `arenaPackages` 映射进 picks（TS `bootArena` 在每个 Pick 前 `setPackageMembersOf`）。
+/// `arenaPackages` 映射进 picks（每个 Pick 前按当拍内存帧设映射）。
 #[test]
 fn arena_package_members_follow_the_memory_choices() {
     use hm_core::log::arena::ArenaEvent;

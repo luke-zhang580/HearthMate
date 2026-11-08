@@ -1,4 +1,4 @@
-//! 存储层的 `AppHandle` 编排段（WP-2C W2 / P2-4，切法 B5；L3 服务）：常驻后台任务（flush 循环、卡库加载 /
+//! 存储层的 `AppHandle` 编排段（服务层）：常驻后台任务（flush 循环、卡库加载 /
 //! 补丁日追更、开窗后的 Firestone 本地包刷新、云统计循环、竞技场职业分表按需拉、战棋榜循环）与引擎卡库同步。
 //!
 //! 原样搬自 `src/stores.rs`（原「后台任务（Tauri 侧）」一节）。
@@ -45,8 +45,7 @@ pub fn sync_engine_cards(app: &AppHandle) {
     ctx.engine().set_cards(revision, snapshot, locale);
 }
 
-/// 把最近一轮云刷新拿到的竞技场发现池挂进对局引擎（TS `refreshCloudStats` 里的
-/// `tracker.setArenaDiscoverIds(arenaDiscover)`）。还没拿到过就不动（与 TS 同：只在非空时设）。
+/// 把最近一轮云刷新拿到的竞技场发现池挂进对局引擎。还没拿到过就不动（只在非空时设）。
 pub fn sync_engine_arena_discover(stores: &Stores, engine: &mut crate::engine::Engine) {
     apply_arena_discover(engine, stores.arena_discover_ids().as_deref());
 }
@@ -247,7 +246,7 @@ pub fn load_cards_on_ready(app: &AppHandle) {
         let replaced = crate::supervise::blocking_logged("[cards] 启动加载卡库", move || {
             let http = stores_bg.http();
             let cards_changed = stores_bg.load_cards(http.as_ref(), &locale, false);
-            // L5：标准系列从官网卡牌库派生；失败保留内置常量
+            // 标准系列从官网卡牌库派生；失败保留内置常量
             let sets_changed = stores_bg.refresh_standard_sets(http.as_ref(), false);
             cards_changed || sets_changed
         })

@@ -12,7 +12,7 @@ use std::path::{Path, PathBuf};
 /// 产品名。同时是 `%APPDATA%` 下的目录名，改它等于让老用户的数据「消失」。
 pub const PRODUCT_NAME: &str = "HearthMate";
 
-/// 进程级 userData 覆盖（TS `app.setPath('userData', …)`）：只有 `--smoke` 用，把本次运行
+/// 进程级 userData 覆盖：只有 `--smoke` 用，把本次运行
 /// 整个隔离到临时目录，免得 CI 装包自检写进真实 userData。
 static USER_DATA_OVERRIDE: std::sync::OnceLock<PathBuf> = std::sync::OnceLock::new();
 

@@ -39,8 +39,7 @@ pub enum WindowError {
     Tauri(#[from] tauri::Error),
 }
 
-/// 取窗口句柄的小函数已搬到 [`crate::window_handles`]（WP-2C W3 / P3-2a，切法 B2），调用方已直引（W3 收尾）；
-/// 这里只是本模块自用的 `use`。
+/// 取窗口句柄的小函数在 [`crate::window_handles`]，这里只是本模块自用的 `use`。
 use crate::window_handles::{main_window, overlay_window, raise_main_window};
 
 /// 悬浮层 / 独立面板加载的页面，**相对 `build.frontendDist`**。
@@ -48,12 +47,11 @@ use crate::window_handles::{main_window, overlay_window, raise_main_window};
 /// 前端产物布局（`scripts/stage-tauri-frontend.mjs` / `xtask stage-tauri`）：hm-ui（WASM）的主窗页 `index.html` 与
 /// 悬浮层页 `overlay.html` 都装配在 `dist/tauri` 根（悬浮层包 `hm-ui-overlay.js` / `_bg.wasm` 同在根下，悬浮层页过
 /// `stageHtml` / `stage_html`、CSP 与 `tauri.conf.json` 逐字相同）。主窗页由 `tauri.conf.json` 的 `app.windows[0].url`
-/// 决定（只能是 `index.html`；r15 删掉 TS 主窗，回退需 revert 删除提交，见 `docs/rust/02-装配现状与出包.md` §7.3），本模块
+/// 决定（只能是 `index.html`；回退见 `docs/rust/02-装配现状与出包.md` §7.3），本模块
 /// 不写主窗 URL——托盘 / 单实例 / 深链 / WebView2 渲染进程崩溃后的 `reload()` 都按 label [`MAIN_LABEL`] 找窗、不导航。
 /// 悬浮层与独立面板是运行期建的窗口，路径只能写在这里（建窗 URL 由私有函数 `overlay_window_path` 拼）——改前端布局要跟着改这一行。
 ///
-/// r15（U1 一步到位）：悬浮层与 4 扇独立面板恒载 hm-ui 悬浮层页。r14 的悬浮层引擎试用开关（隐藏设置键、
-/// 选页函数与资源表探测）连同 TS 悬浮层 `renderer/overlay.html` 一并删除，运行期没有回退——回退 = 装回删除前的
+/// 悬浮层与 4 扇独立面板恒载 hm-ui 悬浮层页，运行期没有回退——回退 = 装回删除前的
 /// 安装包，或逆序 revert 删除提交（`docs/rust/02-装配现状与出包.md` §7.3）。
 pub const OVERLAY_PAGE: &str = "overlay.html";
 
@@ -253,7 +251,7 @@ pub fn resolve_extra_panel_bounds_on_displays(
 }
 
 /// 面板左上角的**物理**像素，与逻辑 `x / y / w / h` 一起落在 `extraWin*Bounds` 里
-/// （`px` / `py`；TS 版不认识这两项，照旧只读逻辑四项）。
+/// （`px` / `py`）。
 ///
 /// 为什么要存：逻辑坐标 = 物理 / **面板所在屏**的缩放，混合 DPI（低 DPI 主屏 + 高 DPI 副屏）下
 /// 副屏左段的逻辑坐标同时落在主屏的逻辑矩形里，重启时选屏（`display_matching` 与 tao 建窗）都取
@@ -281,7 +279,7 @@ fn px_of(v: f64) -> i32 {
     v.round() as i32
 }
 
-/// 面板几何的落盘形状：逻辑四项（TS `extraPanelBoundsPatch` 同形）+ 物理左上角。
+/// 面板几何的落盘形状：逻辑四项 + 物理左上角。
 #[must_use]
 pub fn panel_bounds_value(b: SavedBounds, anchor: Option<PhysAnchor>) -> Value {
     let mut v = b.to_value();
@@ -560,10 +558,10 @@ impl MainPlacement {
     }
 }
 
-/// 主窗该摆在哪（外审 UI2，纯函数）。上次记过、指纹与当前显示器布局一致时：按外框左上角的物理像素找回所在屏
-/// （混合 DPI 下不按逻辑坐标猜，同面板 IR2-J-05），把「内尺寸 + 非客户区 `frame`」的外框夹进该屏工作区。
+/// 主窗该摆在哪（纯函数）。上次记过、指纹与当前显示器布局一致时：按外框左上角的物理像素找回所在屏
+/// （混合 DPI 下不按逻辑坐标猜，与面板的物理锚点同一做法），把「内尺寸 + 非客户区 `frame`」的外框夹进该屏工作区。
 /// 没记过（哨兵）/ 布局变了 / 读不到显示器：按主屏工作区夹取尺寸后居中。尺寸下限是目标屏上的
-/// [`main_effective_min_inner`]（审阅 A09：大屏 820×520，放不下时按工作区往下让），所以「内尺寸 + 外框」恒在
+/// [`main_effective_min_inner`]（大屏 820×520，放不下时按工作区往下让），所以「内尺寸 + 外框」恒在
 /// 工作区内、内尺寸不低于带出的 `min`；调用方把同一个 `min` 设给系统，系统不会再把窗顶回 820×520 伸出工作区。
 #[must_use]
 pub fn resolve_main_window_placement(
@@ -775,7 +773,7 @@ pub fn sync_main_title_theme(app: &AppHandle, ctx: &AppContext) {
 
 /// 把主窗拉到前台。
 ///
-/// 显示之后补 TS `mainWin.on('show')` 的那两步：开着剪贴板监听就立即扫一次，
+/// 显示之后补两步：开着剪贴板监听就立即扫一次，
 /// 并按新的可见性重算轮询节拍。放进阻塞池——本函数多在主线程上被调（托盘 / 单实例 / 启动），
 /// 读剪贴板可能要等别的进程放手，而 [`crate::clipboard::sync_clipboard_watch`] 问可见性时
 /// 要主线程回包。
@@ -822,7 +820,7 @@ impl MainWindowShowEffects for TauriMainWindowShow<'_> {
 /// 托盘图标在 Windows 默认收进溢出区，新用户以为已经退出，悬浮层与内存读取却仍在运行。
 pub const MAIN_HIDDEN_TO_TRAY_EVENT: &str = hm_contract::ipc::events::MAIN_HIDDEN_TO_TRAY;
 
-/// 主窗接线（TS `createMainWindow` 里挂的那些事件）。
+/// 主窗接线（挂主窗的窗口事件与 WebView2 进程失败监听）。
 ///
 /// 窗口本体由 `tauri.conf.json` 声明（`app.windows[]` 由前端布局决定，`url` 不动），
 /// 这里只补：关窗改隐藏、显隐时同步剪贴板轮询、聚焦时停闪、挪屏 / 改缩放后重算最小尺寸（审阅 A09）。
@@ -858,7 +856,7 @@ pub fn attach_main_window(app: &AppHandle) {
                         api.prevent_close();
                         if let Some(w) = main_window(&handle) {
                             w.hide().warn_err("[windows] 关窗时把主窗藏进托盘");
-                            // IR2-G-13 真机未见提示：推送成败都落日志（WM_CLOSE 与点 × 同走这里），
+                            // 真机上出现过提示没弹的情况：推送成败都落日志（WM_CLOSE 与点 × 同走这里），
                             // 是否弹、只弹一次由渲染层按 localStorage `hm.trayHintShown` 决定
                             match crate::bus::emit_to_window(
                                 &handle,
@@ -893,7 +891,7 @@ pub fn attach_main_window(app: &AppHandle) {
 enum MainWindowEventPlan<'a> {
     /// 关窗请求：按「最小化到托盘」拦成隐藏，或放行。
     CloseRequested(&'a tauri::CloseRequestApi),
-    /// 主窗真的关了（没拦成隐藏）：悬浮层与独立面板一并销毁（TS `mainWin.on('closed')`），
+    /// 主窗真的关了（没拦成隐藏）：悬浮层与独立面板一并销毁，
     /// 窗口全关后由 `ExitRequested` 决定退出还是托盘驻留（[`on_main_window_closed`]）。
     TearDown,
     /// 主窗得到焦点：停止任务栏闪烁。
@@ -919,7 +917,7 @@ fn main_window_event_plan(event: &tauri::WindowEvent) -> MainWindowEventPlan<'_>
     }
 }
 
-/// 主窗销毁后的收尾（TS `mainWin.on('closed')`）：取消待补建、悬浮层记为我方销毁后销毁、
+/// 主窗销毁后的收尾：取消待补建、悬浮层记为我方销毁后销毁、
 /// 独立面板收齐几何后销毁。否则隐藏的悬浮层让 Tauri 永远等不到「最后一扇窗关了」，
 /// 关掉主窗后进程无窗无托盘地活着。
 ///
@@ -934,7 +932,7 @@ pub(crate) fn on_main_window_closed<R: tauri::Runtime>(app: &AppHandle<R>) {
             tracing::info!("[windows] 主窗为恢复而销毁，保留悬浮层、面板与常驻服务");
             return;
         }
-        // r15 U3：主窗真的销毁（关窗没拦成隐藏）就是要退出——主窗建不回来。托盘常驻但关窗不最小化
+        // 主窗真的销毁（关窗没拦成隐藏）就是要退出——主窗建不回来。托盘常驻但关窗不最小化
         // 时托盘还在，不置这一位 `exit_request_plan` 会走 StayAliveForTray，留下只剩托盘的僵尸进程
         ctx.with(|c| c.is_quitting = true);
         // 守卫在销毁之前放掉：destroy 随后派发的 Destroyed 也要拿这把锁
@@ -1020,7 +1018,7 @@ const PANEL_FOCUS: FocusSpec = FocusSpec {
 ///   一点面板前台就换成悬浮层，炉石丢键盘，此时按 Alt+F4 关掉的是悬浮层）。
 ///   tao 每次按自己的标志位重建扩展样式（穿透开关 `set_ignore_cursor_events` 每拍都可能触发）
 ///   都会重新加上它，不会被穿透切换冲掉；鼠标消息照常送达 WebView（悬停 / 点击 / 指针捕获拖拽），
-///   D-12 的 Alt 读的是全局键态（`GetAsyncKeyState`），与焦点无关。
+///   锁定态「按住 Alt 临时交互」读的是全局键态（`GetAsyncKeyState`），与焦点无关。
 ///   代价：全屏层永远收不到键盘，输入框 / 需要键盘的交互只放独立面板窗（hm-ui 生成池浏览器的
 ///   搜索框只在面板窗带，见 `gen_pool_search_enabled`）。
 /// - `focused(false)`：建窗与之后每次 `show()` 都走 `SW_SHOWNOACTIVATE`（显示不抢焦点）。
@@ -1168,7 +1166,7 @@ pub fn create_extra_panel_window(app: &AppHandle, panel: ExtraPanel) -> Result<(
 /// `renderer-ready` 置真、窗口 `Destroyed` 置假；别的窗口不动。返回是否真的变了
 /// （变了要 `broadcast()`：全屏悬浮层据此让出回合提示音，否则每回合响两次）。
 ///
-/// 只改 [`AppContext`] 的壳层状态（WP-2C W4 / P4-3：自 app.rs 搬来，`Destroyed` 回调不再向上引用 app）。
+/// 只改 [`AppContext`] 的壳层状态（`Destroyed` 回调不向上引用 app）。
 pub(crate) fn note_extra_deck_window(ctx: &AppContext, label: &str, ready: bool) -> bool {
     if label != ExtraPanel::Deck.label() {
         return false;
@@ -1214,7 +1212,7 @@ enum CloseRequestPlan {
     /// 它收 Alt+F4），显隐走托盘 / 热键 / 设置；这里是 `focusable(false)` 之外的第二道闸。
     /// 我方收尾（主窗关闭 / 退出）一律 `destroy()`，不经 `CloseRequested`，不受影响。
     Prevent,
-    /// 独立面板：放行（TS 同）。记「用户关闭」让随后的 `Destroyed` 不补建，并同步落一次几何。
+    /// 独立面板：放行。记「用户关闭」让随后的 `Destroyed` 不补建，并同步落一次几何。
     UserClose(ExtraPanel),
 }
 
@@ -1288,7 +1286,7 @@ fn attach_lost_window_watcher(app: &AppHandle, win: &WebviewWindow, panel: Optio
 /// 给一扇 webview 挂 WebView2 的 `ProcessFailed`。
 ///
 /// 渲染进程崩溃 / 被杀 / OOM、或整个 WebView2 浏览器进程退出时，Tauri 窗口本身**不销毁**——
-/// 不会有 `Destroyed`，AR-10 的补建闸门永远不触发，窗口白屏或冻结在最后一帧直到重启，日志里也
+/// 不会有 `Destroyed`，补建闸门永远不触发，窗口白屏或冻结在最后一帧直到重启，日志里也
 /// 没有记录。这里接住事件，交给 [`on_render_process_failed`]。`with_webview` 的闭包在主线程上跑
 /// （COM 调用都要在 UI 线程）；挂不上只记日志（老 WebView2 运行时 / 窗口正在销毁）。
 #[cfg(windows)]
@@ -1428,7 +1426,7 @@ fn read_process_failure(
 }
 
 /// WebView2 渲染进程失败一次：先落取证日志，再按窗口类别恢复
-/// （[`hm_domain::policy::render_failure_plan`]）——主窗防抖后 reload，悬浮层 / 面板销毁后经 AR-10
+/// （[`hm_domain::policy::render_failure_plan`]）——主窗防抖后 reload，悬浮层 / 面板销毁后经
 /// 补建闸门重建，崩溃风暴时停手并告警一次；未响应先停写，原生窗口 Watch 给 30 s 恢复期。
 ///
 /// 在 WebView2 的回调里（主线程）被调：这里只记账、排任务，reload / 销毁都挪到回调之外做。
@@ -1478,7 +1476,7 @@ fn apply_render_failure<R: tauri::Runtime>(
             tracing::warn!("[process] {} 渲染进程失败：销毁后补建", which.label());
             let window = app.get_webview_window(which.label());
             // 不在 WebView2 的回调里销毁它自己：挪到下一拍。不记「我方销毁」，随后的 Destroyed
-            // 走 AR-10 补建闸门（400 ms 防抖、60 s 内至多 5 次）
+            // 走补建闸门（400 ms 防抖、60 s 内至多 5 次）
             tauri::async_runtime::spawn(async move {
                 if let Some(w) = window {
                     w.destroy().warn_err("[process] 销毁渲染进程失败的窗口");
@@ -1642,7 +1640,7 @@ fn announce_main_render_failure<R: tauri::Runtime>(app: &AppHandle<R>) {
     }
 }
 
-/// 窗口的原生句柄（UI-01 前台比对用）：Windows 上是 `HWND` 的整数值，其它平台 `None`。
+/// 窗口的原生句柄（前台比对用）：Windows 上是 `HWND` 的整数值，其它平台 `None`。
 ///
 /// 只在建窗时取一次（`hwnd()` 要跨线程问主线程），之后前台比对只读登记表。
 #[cfg(windows)]
@@ -1924,7 +1922,7 @@ where
 }
 
 /// 用户关面板（[`CloseRequestPlan::UserClose`]）：记下用户关闭（随后的 `Destroyed` 不补建），
-/// 同步落一次几何（TS 同：拖完 500 ms 内就关，最后的位置也不丢），在途的防抖定时器随之
+/// 同步落一次几何（拖完 500 ms 内就关，最后的位置也不丢），在途的防抖定时器随之
 /// 作废这一轮。
 fn on_panel_user_close(
     debouncer: &BoundsSaveDebouncer,
@@ -2087,7 +2085,7 @@ pub fn place_main_window(app: &AppHandle) {
             height,
             ..
         } => {
-            // 先按物理像素摆到原屏，再按逻辑尺寸设（换屏后按新屏缩放，同面板 IR2-J-05）
+            // 先按物理像素摆到原屏，再按逻辑尺寸设（换屏后按新屏缩放，与面板同一做法）
             if let Err(e) = win.set_position(PhysicalPosition::new(anchor.x, anchor.y)) {
                 tracing::warn!("[windows] 主窗复位到上次位置失败：{e}");
             }
@@ -2177,8 +2175,8 @@ pub fn sync_main_min_size(app: &AppHandle) {
     }
 }
 
-/// 主窗 Moved / Resized / ScaleFactorChanged（审阅 A09，[`MainWindowEventPlan::RefitMinSize`]）：真防抖（同面板
-/// 落盘 IR-D-22）——一阵事件只起一个定时器，静止满 [`MAIN_MIN_SIZE_REFIT_MS`] 后排回主线程做
+/// 主窗 Moved / Resized / ScaleFactorChanged（[`MainWindowEventPlan::RefitMinSize`]）：真防抖（与面板
+/// 几何落盘同一种）——一阵事件只起一个定时器，静止满 [`MAIN_MIN_SIZE_REFIT_MS`] 后排回主线程做
 /// [`sync_main_min_size`]。不在事件回调里直接设：`ScaleFactorChanged` 在 `WM_DPICHANGED` 处理途中同步派发，
 /// 这时 `set_min_size`（内含 `SetWindowPos`）会重入；拖动的模态循环里也不该每个 Moved 都碰窗口。
 fn schedule_main_min_size_refit(app: &AppHandle) {
@@ -2419,9 +2417,8 @@ impl<R: tauri::Runtime> VisibilityTarget for WebviewWindow<R> {
 
 /// 按策略显隐一个窗口（避免无变化时反复调用）。
 ///
-/// 可见性先读记账（全屏悬浮层在几何缓存里，独立面板在 `RuntimeFlags`），缺失才问窗口（IR2-H-12：
-/// 旧实现每次都 `is_visible()`，每次广播对悬浮层 + 每扇面板各一次跨线程往返；AR-09 只把穿透轮询
-/// 改成了读缓存）。
+/// 可见性先读记账（全屏悬浮层在几何缓存里，独立面板在 `RuntimeFlags`），缺失才问窗口（每次都
+/// `is_visible()` 的话，每次广播对悬浮层 + 每扇面板各一次跨线程往返）。
 pub fn apply_window_visibility(win: &WebviewWindow, should_show: bool) {
     let ctx = win.try_state::<AppContext>();
     apply_visibility_with(win, ctx.as_deref(), should_show);
@@ -2584,8 +2581,8 @@ mod tests {
         }
     }
 
-    /// 主窗显示之后要补扫剪贴板、重算轮询节拍（TS `mainWin.on('show')`）；主窗不在就不补。
-    /// A10：经效果替身断言调用序列，替掉钉 `show_main_window` 函数体的源码锁。
+    /// 主窗显示之后要补扫剪贴板、重算轮询节拍；主窗不在就不补。
+    /// 经效果替身断言调用序列，不钉 `show_main_window` 函数体的源码。
     #[test]
     fn show_main_window_resyncs_the_clipboard_watch() {
         for (present, want) in [(true, &["raise", "clipboard"][..]), (false, &["raise"][..])] {
@@ -2598,8 +2595,8 @@ mod tests {
         }
     }
 
-    /// A2-17（CR-53 接线）：主窗 `Destroyed` 必须走 `on_main_window_closed`（悬浮层与独立面板一并
-    /// 销毁），得到焦点停闪，其余事件不管。A10：分流抽成 `main_window_event_plan`，回调对它穷尽
+    /// 主窗 `Destroyed` 必须走 `on_main_window_closed`（悬浮层与独立面板一并
+    /// 销毁），得到焦点停闪，其余事件不管。分流抽成 `main_window_event_plan`，回调对它穷尽
     /// match；收尾本身的行为由 `wiring_tests::main_window_destroyed_tears_down_overlay_and_panels`
     /// 在 MockRuntime 下断言。
     #[test]
@@ -2792,7 +2789,7 @@ mod tests {
     }
 
     /// 全屏悬浮层的关闭请求一律拦下（放行 = 销毁后 400 ms 补建，钉住的大图 / 展开的弹层
-    /// 全丢）；独立面板照常放行并记为用户关闭（TS 同，随后的 `Destroyed` 不补建）。
+    /// 全丢）；独立面板照常放行并记为用户关闭（随后的 `Destroyed` 不补建）。
     /// 事件回调绑死 `AppHandle<Wry>`、MockRuntime 也不派发窗口事件：这里断言分流决策本身。
     #[test]
     fn overlay_close_request_is_prevented_panels_close_as_user() {
@@ -3461,7 +3458,7 @@ mod tests {
         assert_eq!((b.x, b.y), (640.0, 220.0));
     }
 
-    /// IR2-J-05 的显示器布局：低 DPI 主屏 1920×1080@100%（物理 0–1920），右侧高 DPI 副屏
+    /// 混合 DPI 的显示器布局：低 DPI 主屏 1920×1080@100%（物理 0–1920），右侧高 DPI 副屏
     /// 3840×2160@150%（物理 1920–5760，逻辑矩形 1280–3840 与主屏逻辑矩形重叠）。
     fn mixed_dpi() -> Vec<hm_domain::policy::DisplaySig> {
         let sig = |x: i32, w: u32, h: u32, work_h: u32, scale: f64| hm_domain::policy::DisplaySig {
@@ -3638,10 +3635,9 @@ mod tests {
         assert_eq!(b.y, 440.0, "500+600 超出 1040，回退到刚好放得下");
     }
 
-    /// r15（U1 一步到位）接线守卫：全屏悬浮层与 4 扇面板恒载 hm-ui 悬浮层页 [`super::OVERLAY_PAGE`]（frontendDist
+    /// 接线守卫：全屏悬浮层与 4 扇面板恒载 hm-ui 悬浮层页 [`super::OVERLAY_PAGE`]（frontendDist
     /// 根的 `overlay.html`，面板再拼 `?panel=`）。两个建窗函数只经 [`super::overlay_window_path`] 取 URL，它不读设置、
-    /// 不探资源表——r14 试用开关的选页路径整段删除，不留半截；建窗函数绑死 `AppHandle<Wry>`，接线那一跳归 Windows 真机
-    /// 清单（A10：不加源码锁）。
+    /// 不探资源表；建窗函数绑死 `AppHandle<Wry>`，接线那一跳归 Windows 真机清单（不加源码锁）。
     #[test]
     fn overlay_and_panel_windows_always_load_the_hm_ui_overlay_page() {
         use super::{overlay_window_path, OVERLAY_PAGE};

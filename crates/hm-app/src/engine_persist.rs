@@ -321,7 +321,7 @@ impl DrainPersister {
         self.tx.send_drain(Box::new(drain))
     }
 
-    /// 把一件杂务排进持久化线程（与投递同一条 FIFO；IR2-H-09：启动时的待写队列重投不在
+    /// 把一件杂务排进持久化线程（与投递同一条 FIFO；启动时的待写队列重投因此不在
     /// 事件循环主线程上逐条 fsync）。线程已退出时把原件退回（`Err`），调用方自己找地方跑。
     pub fn run_job(&self, job: PersistJob) -> Result<(), PersistJob> {
         self.tx.send_job(job)

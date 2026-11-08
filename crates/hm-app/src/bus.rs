@@ -1,4 +1,4 @@
-//! 广播总线（L2.5，WP-2C 切法 B1 / P2-2）：定向投递、消息分发、每窗 Channel 摘除、建帧投递、80 ms 去抖广播、
+//! 广播总线（总线层）：定向投递、消息分发、每窗 Channel 摘除、建帧投递、80 ms 去抖广播、
 //! 400 ms 设置合并写。
 //!
 //! # 为什么单独成模块
@@ -120,7 +120,7 @@ pub fn dispatch<R: tauri::Runtime>(app: &AppHandle<R>, emits: &[Emit]) -> usize 
 ///
 /// 1. **每窗 Channel**：订阅了的窗口（`ctx` 的 [`crate::state::FrameChannels`]）经自己的 Channel 收原始字节，
 ///    全局消息与发给它的定向补发都走这一路；窗口已不在 / 写失败的订阅就地摘掉，丢弃放在订阅表锁外；
-/// 2. **事件**（回落）：全局消息照旧 `emit_str` 一次——tauri 只在**有该事件 JS 监听**的 webview 里 eval，
+/// 2. **事件**（回落）：全局消息照旧 `emit_str` 一次——tauri 只在**挂了该事件监听**的 webview 里 eval，
 ///    订阅了 Channel 的窗口不挂监听、不再解析；定向补发只对没订阅的窗口走 `emit_str_to`。
 ///
 /// 载荷是 [`crate::state::Broadcaster`] 已经序列化好的 JSON，不再逐窗口 `to_string`。
@@ -245,7 +245,7 @@ pub fn broadcast<R: tauri::Runtime>(app: &AppHandle<R>) {
             ctx.runtime().release_broadcast();
         }
         // 建帧 / 投递 / 显隐刷新全是同步活（取锁、序列化、emit、窗口 setter）：放进阻塞池，
-        // 不在 tokio 工作线程上同步等锁（C1-07 / S5 的遗留项）。先后仍由广播锁保证
+        // 不在 tokio 工作线程上同步等锁。先后仍由广播锁保证
         tauri::async_runtime::spawn_blocking(move || {
             flush_now(&handle);
             if let Some(hooks) = handle.try_state::<FlushHooks<R>>() {
@@ -255,7 +255,7 @@ pub fn broadcast<R: tauri::Runtime>(app: &AppHandle<R>) {
     });
 }
 
-/// 发布已合并的几何设置，并排一次 400 ms 落盘（TS `SettingsStore.setDeferred` 里的定时器）。
+/// 发布已合并的几何设置，并排一次 400 ms 落盘。
 /// 状态发布独立于落盘槽：在途写盘合并了后续保存，也不能吞掉窗口需要的最新设置片。
 pub fn schedule_settings_flush<R: tauri::Runtime>(app: &AppHandle<R>) {
     let Some(ctx) = app.try_state::<AppContext>() else {
@@ -349,7 +349,7 @@ mod tests {
         probe_log(app)
     }
 
-    /// P2-2 回归（WP-2C 方案 §5「broadcast 防抖语义」）：flush 改成钩子之后，去抖的合并与时序与搬迁前一致。
+    /// 回归：flush 改成钩子之后，去抖的合并与时序不变。
     ///
     /// - 80 ms 窗内连发 5 次只 flush 一次，窗口只收一份热帧，且不早于去抖窗；
     /// - 到点先放槽再建帧：`after_flush` 那一刻槽是空的（flush 期间的新变化能占到下一拍）；

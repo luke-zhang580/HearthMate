@@ -366,7 +366,7 @@ fn apply_polled_ignore<R: tauri::Runtime>(app: &AppHandle<R>, ignore: bool) {
 
 /// 把期望的穿透态真正下发到窗口上。窗口不存在 / 还没显示时是空操作。
 ///
-/// 对 `R: Runtime` 泛型：AR-05 的兜底下发要能在 MockRuntime 下接线测试。
+/// 对 `R: Runtime` 泛型：穿透兜底（[`force_click_through`]）的下发要能在 MockRuntime 下接线测试。
 pub fn sync_overlay_ignore_after_show<R: tauri::Runtime>(app: &AppHandle<R>) {
     let Some(win) = crate::window_handles::overlay_window(app) else {
         return;
@@ -445,7 +445,7 @@ pub fn spawn_click_through_loop(app: &AppHandle) {
     });
 }
 
-/// 穿透循环一拍的结果（C14 / AR-05）。
+/// 穿透循环一拍的结果。
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub(crate) struct ClickThroughBeat {
     /// 下一拍的间隔：在这一拍**之前**按炉石进程与悬浮层可见性定好（C14）。
@@ -484,7 +484,7 @@ pub(crate) fn click_through_beat<R: tauri::Runtime>(
     })
 }
 
-/// 穿透轮询的「一拍 + panic 兜底」（A2-17 把它从循环里抽出来以便注入 panic）。
+/// 穿透轮询的「一拍 + panic 兜底」（从循环里抽出来，以便测试注入 panic）。
 ///
 /// `tick` 经监督器隔离 panic；panic 了就**先强制回到穿透**（`fallback`，生产是
 /// [`force_click_through`]：循环恰好死在「不穿透」态时整屏吃鼠标、游戏点不动），再交回退避时长。
@@ -558,7 +558,7 @@ fn notify_overlay_peek<R: tauri::Runtime>(app: &AppHandle<R>, peek: bool) {
     }
 }
 
-/// 强制回到「穿透」（AR-05 的兜底）：把期望值与已生效值一起重置后下发，绕过去重。
+/// 强制回到「穿透」（穿透循环 panic 后的兜底）：把期望值与已生效值一起重置后下发，绕过去重。
 ///
 /// 期望值只改这一次：锁定态 / 前端上报在下一拍照常接管。对 `R: Runtime` 泛型。
 pub fn force_click_through<R: tauri::Runtime>(app: &AppHandle<R>) {

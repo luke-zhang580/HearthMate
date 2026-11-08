@@ -56,7 +56,7 @@ mod tests {
             .filter(|a| !ids.contains(a.as_str()))
             .collect();
         assert!(missing.is_empty(), "设置页没有这些行：{missing:?}");
-        // 热键行深链（hm-domain `hotkey_row_id`，W4 / P4-1 起直接查设置页行表、过渡表已删）：七个热键键各落到自己那一行
+        // 热键行深链（hm-domain `hotkey_row_id`，直接查设置页行表）：七个热键键各落到自己那一行
         let hotkey_rows: BTreeSet<&str> = hm_domain::settings_rules::SETTINGS_HOTKEY_KEYS
             .into_iter()
             .map(hotkey_row_id)

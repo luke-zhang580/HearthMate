@@ -1,4 +1,4 @@
-//! 常驻循环的 panic 隔离与退避重启（改进计划 AR-05）。
+//! 常驻循环的 panic 隔离与退避重启。
 //!
 //! 日志轮询 / 穿透 60 fps / 内存读取线程 / 引擎定时器 / 跟窗采样 / 进程探测这几条常驻循环，
 //! 此前任何一拍 panic 都会让整条循环永久停摆且没有任何提示——穿透循环恰好死在「不穿透」态时，
@@ -19,7 +19,7 @@
 //! 处理）——引擎内部的解析器锁不随循环重建，
 //! 中毒时先重置解析器、清中毒标记再继续（`engine::lock_or_recover`）。
 //! `AppContext::runtime()` 下的安装目录缓存 / 显示器基线与滚动日志的锁同样按毒化恢复
-//! （[`lock_recover`]，IR2-J-09：此前三处 `lock()` 失败即放弃，一次 panic 之后整会话失效）。
+//! （[`lock_recover`]；此前三处 `lock()` 失败即放弃，一次 panic 之后整会话失效）。
 //!
 //! # 主线程回调
 //!
@@ -387,9 +387,9 @@ mod tests {
         assert_eq!(*g, 8);
     }
 
-    /// A10 白名单：K2 crate 级 lint：扫整个 hm-app `src/` 生产代码，锁毒化不许「放弃」。
+    /// 保留的源码守卫（crate 级 lint）：扫整个 hm-app `src/` 生产代码，锁毒化不许「放弃」。
     ///
-    /// IR2-J-09 源码守卫：hm-app 生产代码里不再有「锁毒化即放弃」的写法——`lock() else`、
+    /// 源码守卫：hm-app 生产代码里不再有「锁毒化即放弃」的写法——`lock() else`、
     /// `if let Ok(..) = x.lock()`、`lock().map(..)` / `.ok()` / `.is_ok()`（`smoke.rs` 探针与测试文件除外）。
     #[test]
     fn production_locks_never_give_up_on_poison() {

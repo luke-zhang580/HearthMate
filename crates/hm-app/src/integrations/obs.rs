@@ -43,7 +43,7 @@ use tokio::{
 
 use super::{IntegrationError, IntegrationHost};
 
-/* ══════════════════════════════ 常量（obs.ts 逐条对应） ══════════════════════════════ */
+/* ═══════════════════════════════════ 常量 ═══════════════════════════════════ */
 
 /// 重连退避下限。
 pub const OBS_RECONNECT_MIN_MS: u64 = 10_000;
@@ -217,8 +217,7 @@ pub fn obs_should_clear_awaiting_fresh(awaiting: bool, tracker_in_game: bool) ->
     awaiting && !tracker_in_game
 }
 
-/// 进程探测一拍后「等新对局」闩的新值：炉石刚退出（在跑 → 不在跑）置真，其余保持
-/// （`main.ts`：`hsProcessJustExited(wasRunning, running)` → `obsAwaitingFreshGameState = true`）。
+/// 进程探测一拍后「等新对局」闩的新值：炉石刚退出（在跑 → 不在跑）置真，其余保持。
 #[must_use]
 pub fn obs_awaiting_fresh_after_probe(awaiting: bool, was_running: bool, running: bool) -> bool {
     awaiting || (was_running && !running)
@@ -233,7 +232,7 @@ pub fn settle_awaiting_fresh(latch: &mut bool, tracker_in_game: bool) -> bool {
     *latch
 }
 
-/// 闩生效期间的停录一律立刻停（TS 炉石一退出就清掉延迟停录定时器并 `stopRecord()`）：
+/// 闩生效期间的停录一律立刻停：
 /// 延迟停录升级为立即停；已排着的延迟停录（`stop_pending`）也立刻执行。
 #[must_use]
 pub fn obs_escalate_on_latch(
@@ -310,8 +309,6 @@ fn reconcile_after_reconnect(owned_prev: bool, active: bool) -> (bool, bool) {
 /// - 本次连接的第一拍（`first_tick`）另补一条：本端仍拥有录像、此刻却不在对局中、又没有沿 →
 ///   立即停。接住随上一段连接一起丢掉的延迟停录（`stop_at` 只活在一段连接里）与发失败的 `StopRecord`；
 /// - 闩生效时照旧升级为立即停（[`obs_escalate_on_latch`]）。
-///
-/// TS 靠 `desiredRecording` + 重连后 `reconcileRecording()` 收敛到同一结果。
 #[must_use]
 fn obs_tick_action(
     state: &ObsTaskState,
@@ -332,7 +329,7 @@ fn obs_tick_action(
 
 /* ═════════════════════════════════ 配置与状态 ═════════════════════════════════ */
 
-/// `obs.ts` `obsClientConfigFromSettings` 的产物。
+/// 从设置取出的 OBS 连接配置（[`ObsConfig::from_settings`]）。
 #[derive(Debug, Clone, Default, PartialEq, Eq)]
 pub struct ObsConfig {
     /// 对局自动联动 OBS 录制
@@ -346,7 +343,7 @@ pub struct ObsConfig {
 }
 
 impl ObsConfig {
-    /// 从 `AppSettings` 取四个 obs* 键。空 URL 回落到出厂默认（TS `configure` 同语义）。
+    /// 从 `AppSettings` 取四个 obs* 键。空 URL 回落到出厂默认。
     #[must_use]
     pub fn from_settings(s: &hm_core::types::AppSettings) -> Self {
         let url = s.obs_url.trim();
@@ -438,7 +435,7 @@ struct ObsTaskState {
 
 /// 换连接目标。换了端点就是换了一台 OBS：上一台的录像不再认领（所有权绑端点），
 /// 上下沿基准归零（新 OBS 上若正在对局中，下一拍按开局补开）；只换密码时两者都保留。
-/// 旧目标的认证熔断提示随之作废（TS `configure` 先 `clearAuthError`）。
+/// 旧目标的认证熔断提示随之作废。
 fn apply_retarget(
     target: &mut ObsTarget,
     state: &mut ObsTaskState,
@@ -487,7 +484,7 @@ impl ObsIntegration {
     /// 按设置启用 / 停用。
     ///
     /// - `enabled` 为假 → 停机并返回 `Ok(())`；
-    /// - 配置与正在跑的一致 → 原地不动（TS `configure` 的 `changed` 判断）；
+    /// - 配置与正在跑的一致 → 原地不动；
     /// - 非本机地址且未 opt-in → 停机、置 `remote_blocked` 并返回
     ///   [`IntegrationError::ObsRemoteBlocked`]；
     /// - 地址解析不出 `ws://` / `wss://` 的 host/port → 停机并返回 [`IntegrationError::ObsBadUrl`]；
@@ -540,7 +537,7 @@ impl ObsIntegration {
         // 任务还活着就交给它自己切换（在录时推迟到录像停下），不重启任务
         if let Some(r) = self.running.as_mut() {
             // 目标没变、连接也好好的（只改了「允许远程」）：连命令都不发。没连上（退避中 / 认证
-            // 熔断）时照发一次同目标，立即重试并清掉熔断（TS `configure` 在 `!connected` 时同样重连）
+            // 熔断）时照发一次同目标，立即重试并清掉熔断
             let quiet = r.target == target && r.status.borrow().connected;
             if !r.task.is_finished()
                 && (quiet || r.cmd.send(ObsCmd::Retarget(target.clone())).is_ok())
@@ -586,7 +583,7 @@ impl ObsIntegration {
         self.idle = ObsStatus::default();
     }
 
-    /// 停机并等任务收尾，最多等 `timeout`（TS `settleAndDisconnect`，默认
+    /// 停机并等任务收尾，最多等 `timeout`（默认
     /// [`OBS_SETTLE_QUIT_MS`]）。超时就放手，不让退出流程卡死。
     pub async fn stop_and_settle(&mut self, timeout: Duration) {
         use crate::logging::ResultExt as _;
@@ -602,7 +599,7 @@ impl ObsIntegration {
         self.idle = ObsStatus::default();
     }
 
-    /// 任务在跑（TS `ctx.obsClient` 非空）：退出时要不要为它拦一次。
+    /// 任务在跑：退出时要不要为它拦一次。
     #[must_use]
     pub fn is_running(&self) -> bool {
         self.running.is_some()
@@ -619,7 +616,7 @@ impl ObsIntegration {
 
 /// 连接 OBS。
 ///
-/// 显式跳过 `obws` 的两处版本校验：TS 版只要 obs-websocket 是 v5 就工作，
+/// 显式跳过 `obws` 的两处版本校验：本模块只要求 obs-websocket 是 v5，
 /// 而 `obws` 0.15 要求 OBS ≥ 30.2 / 插件 ^5.5，不跳过等于把老用户挡在外面。
 ///
 /// `timeout` 只喂给 `obws` 的 `connect_timeout`（TCP + TLS + WS 升级）；整个握手的超时由
@@ -802,7 +799,7 @@ fn classify_auth_error(err: &obws::error::Error, has_password: bool) -> Option<O
     })
 }
 
-/// `WebSocketCloseCode` 的口径守卫：obws 的枚举值必须与 TS 写死的三个数字一致。
+/// `WebSocketCloseCode` 的口径守卫：obws 的枚举值必须与本模块写死的三个关闭码（`OBS_CLOSE_*`）一致。
 fn obws_close_code_matches_ts() -> bool {
     u16::from(WebSocketCloseCode::NotIdentified) == OBS_CLOSE_NOT_IDENTIFIED
         && u16::from(WebSocketCloseCode::AlreadyIdentified) == OBS_CLOSE_ALREADY_IDENTIFIED
@@ -921,7 +918,7 @@ async fn serve_connection(
     let active = match obs_request(client.recording().status(), timings.request).await {
         Ok(st) => st.active,
         Err(e) => {
-            // 这条请求超时正是 OBS 过载（IR2-J-04 断线的原始场景）的常态。旧实现把失败当成
+            // 这条请求超时正是 OBS 过载时的常态。旧实现把失败当成
             // 「OBS 没在录」：所有权清零、照常进会话，下一次对账看到在录只提示「他人录像」，终局也不再停录。
             // 现在按断线处理，所有权与上下沿基准原样留给下一次连接，重连后按实况再对账。
             tracing::warn!(error = %e, "OBS 连上后查录像状态失败，按断线处理（保留本端录像的所有权）");
@@ -986,7 +983,7 @@ async fn run_session(
                     continue;
                 }
                 if state.owned {
-                    // 退出前 best-effort 停掉本端开的录像（TS settleAndDisconnect 的核心）
+                    // 退出前 best-effort 停掉本端开的录像
                     if let Err(e) = obs_request(client.recording().stop(), timings.request).await {
                         tracing::warn!(error = %e, "退出前停止 OBS 录像失败");
                     }
@@ -1271,7 +1268,7 @@ mod tests {
         assert_eq!(OBS_AUTH_FAILED_I18N, "status.obsAuthFailed");
     }
 
-    /// obws 的关闭码枚举必须与 TS 写死的三个数字一致（口径守卫）。
+    /// obws 的关闭码枚举必须与本模块写死的三个关闭码一致（口径守卫）。
     #[test]
     fn obws_close_codes_match_ts() {
         assert!(obws_close_code_matches_ts());
@@ -1294,11 +1291,10 @@ mod tests {
         assert!(!is_loopback_obs_url("127.0.0.1:4455"));
         assert!(!is_loopback_obs_url(""));
         // WHATWG 的 IPv4 解析会把缺位补齐（`127.0.0` → `127.0.0.0`、`127.1` → `127.0.0.1`），
-        // TS 侧 `new URL(...).hostname` 拿到的就是补齐后的形态，两边同样判为本机。
-        // 已用 node 对拍：`new URL('ws://127.0.0:4455').hostname === '127.0.0.0'`。
+        // 补齐后的形态同样判为本机。
         assert!(is_loopback_obs_url("ws://127.0.0:4455"));
         assert!(is_loopback_obs_url("ws://127.1:4455"));
-        // 段越界时 URL 解析本身就失败（TS 的 `new URL` 抛异常）
+        // 段越界时 URL 解析本身就失败
         assert!(!is_loopback_obs_url("ws://127.0.0.256:4455"));
     }
 
@@ -1333,8 +1329,8 @@ mod tests {
             parse_obs_endpoint("ws://[::1]:4455"),
             Some(ep("[::1]", 4455, false))
         );
-        // wss：scheme 大小写不敏感；显式端口原样；没写端口按 443（TLS 反向代理惯例，
-        // 与 TS `new WebSocket` 一致）。`url` 会把 `:443` 规范化掉，显式写了也必须是 443 而不是 4455
+        // wss：scheme 大小写不敏感；显式端口原样；没写端口按 443（TLS 反向代理惯例）。
+        // `url` 会把 `:443` 规范化掉，显式写了也必须是 443 而不是 4455
         assert_eq!(
             parse_obs_endpoint("wss://obs.example.com:4455"),
             Some(ep("obs.example.com", 4455, true))
@@ -1388,7 +1384,8 @@ mod tests {
 
         let host: Arc<dyn IntegrationHost> = Arc::new(StubHost::default());
         let mut obs = ObsIntegration::default();
-        // 端口 1 上没有服务：任务起得来、连接失败进退避；远程用 TEST-NET-1 的 IP，免得走 DNS
+        // 端口 1 上没有服务：任务起得来、连接失败进退避；远程用文档专用地址段（RFC 5737 的
+        // `TEST-NET-1`）的 IP，免得走 DNS
         for (url, allow_remote) in [("wss://127.0.0.1:1", false), ("wss://192.0.2.1:1", true)] {
             obs.start(
                 &ObsConfig {
@@ -1443,7 +1440,7 @@ mod tests {
         (port, seen_rx, server)
     }
 
-    /// IR-D-14 失败语义：`wss://` 连到只说明文的服务器（obs-websocket 本身就是）时在 TLS 层失败——
+    /// `wss://` 的失败语义：连到只说明文的服务器（obs-websocket 本身就是）时在 TLS 层失败——
     /// 服务器收到的首字节是 TLS 握手记录（0x16）而不是 `GET`，错误链里是 rustls 错误、不算认证熔断；
     /// 任务随后进退避，**不会**马上改用明文 `ws://` 再连一次。对照：`ws://` 直接发明文升级请求，
     /// 不尝试 TLS。（webpki 根证书不信任自签证书，真 TLS 端点连通列为真机复核项。）
@@ -1549,7 +1546,7 @@ mod tests {
         server.abort();
     }
 
-    /// IR-D-13 × IR-D-14：TLS 路径同样被整个握手超时罩住、同样可被停机打断。假服务器收下 TCP
+    /// TLS 路径同样被整个握手超时罩住、同样可被停机打断。假服务器收下 TCP
     /// 后一个字节都不回，TLS 卡在等 ServerHello。
     #[tokio::test]
     async fn tls_handshake_is_bounded_and_interruptible() {
@@ -1674,7 +1671,7 @@ mod tests {
         assert!(matches!(out, ConnectOutcome::Failed("refused")), "{out:?}");
     }
 
-    /// IR-D-13 端到端：假 OBS 收下 TCP 连接后一个字节都不回（握手卡住）。连接期间发停机，
+    /// 端到端：假 OBS 收下 TCP 连接后一个字节都不回（握手卡住）。连接期间发停机，
     /// 任务要立即退出——旧实现 `connect_obs(..).await` 不与命令一起 select，要等满握手超时。
     #[tokio::test]
     async fn obs_task_exits_on_shutdown_while_handshake_is_stuck() {
@@ -2034,7 +2031,7 @@ mod tests {
         obs.server.abort();
     }
 
-    /// 重连后第一条 `GetRecordStatus` 超时（OBS 过载——正是 IR2-J-04 断线的原始场景）要按
+    /// 重连后第一条 `GetRecordStatus` 超时（OBS 过载）要按
     /// 断线处理、保留本端录像的所有权，退避后重连再对账。旧实现把超时当成「OBS 没在录」：所有权清零、
     /// 照常进会话（不再重连），之后的对账只把这段录像当「他人录像」提示，终局也不发 `StopRecord`。
     #[tokio::test]
@@ -2183,7 +2180,8 @@ mod tests {
         obs.server.abort();
     }
 
-    /// IR2-J-14 另一半：本端没在录时改设置（这里只改密码）立即按新设置重连，不发任何录像请求。
+    /// 改设置的另一半（在录时推迟切换见 `changing_obs_settings_mid_game_defers_until_owned_recording_stops`）：
+    /// 本端没在录时改设置（这里只改密码）立即按新设置重连，不发任何录像请求。
     #[tokio::test]
     async fn changing_obs_settings_while_idle_reconnects_immediately() {
         let mut obs = fake_obs(false).await;
@@ -2318,7 +2316,7 @@ mod tests {
         assert!(!obs_should_clear_awaiting_fresh(false, false));
     }
 
-    /// `obs.ts` 的三条语义：开局开录、终局停录（有结果延后）、其余不动。
+    /// 录像的三条语义：开局开录、终局停录（有结果延后）、其余不动。
     #[test]
     fn record_transition_edges() {
         assert_eq!(
@@ -2438,7 +2436,7 @@ mod tests {
         assert_eq!(cfg.url, "ws://127.0.0.1:4466");
         assert!(cfg.enabled && cfg.allow_remote);
         assert_eq!(cfg.password, "pw");
-        // 空 URL 回落出厂默认（TS configure 的 `opts.url || 'ws://127.0.0.1:4455'`）
+        // 空 URL 回落出厂默认 `ws://127.0.0.1:4455`
         s.obs_url = "   ".to_owned();
         assert_eq!(ObsConfig::from_settings(&s).url, "ws://127.0.0.1:4455");
     }
@@ -2526,7 +2524,7 @@ mod tests {
         assert_eq!(obs.status(), ObsStatus::default());
     }
 
-    /// 常量口径守卫（TS 同名常量）。
+    /// 常量口径守卫：退避、握手、停录延迟、退出收尾与事件订阅的取值。
     #[test]
     fn constants_match_ts() {
         assert_eq!(OBS_RECONNECT_MIN_MS, 10_000);
@@ -2535,7 +2533,7 @@ mod tests {
         assert_eq!(OBS_STOP_DELAY_MS, 3_000);
         assert_eq!(OBS_SETTLE_QUIT_MS, 5_500);
         assert_eq!(OBS_EVENT_SUBSCRIPTIONS, 0);
-        // 计划外（请求应答超时）：TS `REQUEST_TIMEOUT_MS`；退出收尾的等待正是它 + 500 ms
+        // 请求应答超时：退出收尾的等待正是它 + 500 ms
         assert_eq!(OBS_REQUEST_TIMEOUT_MS, 5_000);
         assert_eq!(OBS_SETTLE_QUIT_MS, OBS_REQUEST_TIMEOUT_MS + 500);
     }

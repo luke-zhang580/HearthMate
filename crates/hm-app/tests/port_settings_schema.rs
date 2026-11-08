@@ -408,7 +408,7 @@ fn settings_filter_note_keys_exist_and_retired_advanced_key_is_gone() {
 }
 
 /// 冒烟夹具导出（不进常规跑）：把宿主 `settings_ui_schema()` 的回包原样写到 `HM_SMOKE_SCHEMA_OUT`，交给
-/// hm-browser / JS cascade-smoke 的 `HM_SMOKE_SETTINGS_SCHEMA`——WASM 设置页的行由宿主下发，替身没有这份回包时
+/// hm-browser 冒烟的 `HM_SMOKE_SETTINGS_SCHEMA`——WASM 设置页的行由宿主下发，替身没有这份回包时
 /// 设置页几条冒烟只能记 SKIP。用法：`HM_SMOKE_SCHEMA_OUT=<路径> cargo test -p hm-app --test port_settings_schema
 /// -- --ignored export_settings_ui_schema_for_smoke`。
 ///
@@ -426,11 +426,11 @@ fn export_settings_ui_schema_for_smoke() {
     std::fs::write(&skin_out, skin).unwrap_or_else(|e| panic!("写 {skin_out:?} 失败：{e}"));
 }
 
-/// W-O6 皮肤 VM 夹具的文件名（hm-browser `smoke/checks.rs` 的 `SKIN_VM_FILE` 同名）。
+/// hm-browser 冒烟 `W-O6` 的皮肤 VM 夹具文件名（与 `smoke/checks.rs` 的 `SKIN_VM_FILE` 同名）。
 const SMOKE_SKIN_VM_FILE: &str = "skin-vm-ivory-dark.json";
 
 /// 画廊点「象牙」写下的简单层键（hm-ui `gallery.rs` `preset_patch`：基底 / 强调色 / 底色随预设）再把基底改成深色——
-/// 真机记录的那套组合；其余皮肤键取出厂值。hm-browser W-O6 推帧时设置里写同一组键（两边改动要同步）。
+/// 真机记录的那套组合；其余皮肤键取出厂值。hm-browser 冒烟 `W-O6` 推帧时设置里写同一组键（两边改动要同步）。
 fn smoke_skin_vm_ivory_dark() -> hm_contract::skin::SkinFrameVM {
     let settings = json!({
         "skinPreset": "ivory",

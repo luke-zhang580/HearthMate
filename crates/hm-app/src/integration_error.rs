@@ -1,8 +1,8 @@
-//! 集成共享错误类型 [`IntegrationError`]（WP-2C W3 / P3-4：自 `integrations/mod.rs` 整段搬来）。
+//! 集成共享错误类型 [`IntegrationError`]。
 //!
-//! 分层归 L0：只依赖 `std` 与 `thiserror`，不引用 crate 内任何模块。搬出来是为了让 L1 的
-//! [`crate::secrets`]（`SecretStore` 的返回类型）不再经 `crate::integrations` 取错误类型——否则
-//! settings → secrets → integrations → … 照样成环（WP-2C 方案 §7 第一条）。
+//! 分层归基础设施层：只依赖 `std` 与 `thiserror`，不引用 crate 内任何模块。单独成模块是为了让存储层的
+//! [`crate::secrets`]（`SecretStore` 的返回类型）不必经 `crate::integrations` 取错误类型——否则
+//! settings → secrets → integrations → … 照样成环。
 //!
 //! 老路径 `crate::integrations::IntegrationError` 经 `integrations/mod.rs` 的 `pub use` 照常解析，
 //! `integrations/*` 内部调用方不改。变体、`Display` 文案与 [`IntegrationError::is_expected_state`]
@@ -59,7 +59,7 @@ impl IntegrationError {
     /// | `TwitchBadConfig`（频道 / 令牌还没填，或没过白名单） | `hs.twitchConnected = false` |
     /// | `HttpOverlayListen`（端口被占用等） | `hs.httpOverlayReady = false` |
     ///
-    /// TS 的三个 `sync*` 用 try/catch 吞掉这些情形、只打 warn。Rust 旧实现让它们把整次同步标成
+    /// 这些情形不算同步失败。旧实现让它们把整次同步标成
     /// 失败：刚打开 Twitch、还没填频道时，每改一次集成设置都弹「已保存，但部分功能未生效」。
     #[must_use]
     pub fn is_expected_state(&self) -> bool {

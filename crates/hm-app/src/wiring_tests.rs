@@ -1,4 +1,4 @@
-//! 编排层接线测试（C1-09 / A2-17 / S5）：MockRuntime + 真 `AppContext` / 真引擎 / 真存储。
+//! 编排层接线测试：MockRuntime + 真 `AppContext` / 真引擎 / 真存储。
 //!
 //! 上一轮审阅同时回退 6 处接线后，hm-app 的 423 条测试全绿——测试只护组件、不护接线。
 //! 这里每条都走生产的编排函数（对 `R: Runtime` 泛型化之后 MockRuntime 可以直接驱动），
@@ -6,17 +6,17 @@
 //!
 //! | 接线 | 用例 |
 //! | --- | --- |
-//! | AR-08 落库链「取走 + 入队」同一次持锁 | [`concurrent_drains_reach_the_persister_in_take_order`] |
-//! | CR-52 / CR-53 `ExitRequested` 三种去向 | [`exit_request_routes_to_tray_obs_settle_or_shutdown`] |
-//! | CR-53 主窗销毁 → 悬浮层 / 面板一并销毁 | [`main_window_destroyed_tears_down_overlay_and_panels`]（事件那一跳见 `windows::tests` 的源码守卫） |
-//! | AR-01 set-setting 同键读改写串行 | [`set_setting_read_modify_write_is_serialized_but_geometry_is_not`] |
-//! | AR-05 穿透循环 panic 兜底 | [`click_through_panic_falls_back_to_force_click_through`] |
-//! | CR-54 / IR-D-07 进程探测随拍查显示器、安装目录变了要广播 | [`process_check_tick_polls_display_changes`]（[`crate::app::ProcessIoEffects`]；IO 交阻塞池由类型钉住：`hs_process_io_tick` 要 [`crate::blocking::OnBlockingPool`] 作入参） |
+//! | 落库链「取走 + 入队」在引擎线程的同一个命令里 | [`concurrent_drains_reach_the_persister_in_take_order`] |
+//! | `ExitRequested` 三种去向 | [`exit_request_routes_to_tray_obs_settle_or_shutdown`] |
+//! | 主窗销毁 → 悬浮层 / 面板一并销毁 | [`main_window_destroyed_tears_down_overlay_and_panels`]（事件那一跳见 `windows::tests` 的源码守卫） |
+//! | set-setting 同键读改写串行 | [`set_setting_read_modify_write_is_serialized_but_geometry_is_not`] |
+//! | 穿透循环 panic 兜底 | [`click_through_panic_falls_back_to_force_click_through`] |
+//! | 进程探测随拍查显示器、安装目录变了要广播 | [`process_check_tick_polls_display_changes`]（[`crate::app::ProcessIoEffects`]；IO 交阻塞池由类型钉住：`hs_process_io_tick` 要 [`crate::blocking::OnBlockingPool`] 作入参） |
 //! | 广播：引擎写入 → 每扇窗收到热帧 | [`deliver_frame_carries_engine_writes_to_every_window`] |
-//! | 广播走每窗 Channel（w0-channel）：订阅了的窗口经 Channel 收热帧、其余收事件 | [`deliver_frame_writes_subscribed_windows_through_their_channel`] |
-//! | 按窗口裁剪（r10-gaps-b）：悬浮层 / 面板的 Channel 帧无 `status.page` / `.onboarding`，主窗的无 `overlay`，`get-state` 全量 | [`channel_frames_are_trimmed_per_window_class`] |
+//! | 广播走每窗 Channel：订阅了的窗口经 Channel 收热帧、其余收事件 | [`deliver_frame_writes_subscribed_windows_through_their_channel`] |
+//! | 按窗口裁剪：悬浮层 / 面板的 Channel 帧无 `status.page` / `.onboarding`，主窗的无 `overlay`，`get-state` 全量 | [`channel_frames_are_trimmed_per_window_class`] |
 //! | 定时器按注入时钟到点 | [`engine_timers_step_follows_the_injected_clock`] |
-//! | IR-D-01 日志告警到点成立即广播 | [`engine_timers_broadcast_when_the_ingest_alert_flips`] |
+//! | 日志告警到点成立即广播 | [`engine_timers_broadcast_when_the_ingest_alert_flips`] |
 //! | seq 随引擎发布序 | [`frames_with_larger_seq_never_carry_older_engine_revisions`] |
 //! | 快照读者不取 `Ctx` 锁 | [`snapshot_readers_never_take_the_ctx_lock`] |
 //! | 悬浮层显隐读引擎发布的事实 | [`overlay_visibility_follows_published_engine_facts`] |
@@ -351,7 +351,7 @@ fn main_window_destroyed_tears_down_overlay_and_panels() {
             .on_lost(LostWindow::Panel(ExtraPanel::Deck), false, true, now),
         RecoveryPlan::Skip(SKIP_OWNED)
     );
-    // r15 U3：主窗真的没了就是在退出（建不回来）。托盘常驻 + 关窗不最小化时托盘还在，
+    // 主窗真的没了就是在退出（建不回来）。托盘常驻 + 关窗不最小化时托盘还在，
     // 随后窗口全关的 ExitRequested 必须清理退出，不能驻留成只剩托盘的僵尸进程
     assert!(ctx.with(|c| c.is_quitting), "主窗销毁要置退出中");
     ctx.with(|c| c.tray_present = true);
@@ -621,10 +621,10 @@ fn process_check_tick_broadcasts_client_config_changes() {
     assert_eq!(fx.take(), ["logs", "install_dir", "client_config", "refit"]);
 }
 
-/// 进程探测一拍重算安装目录后，目录或 F2-05 拒绝原因变了就要广播——炉石没开时
+/// 进程探测一拍重算安装目录后，目录或它的拒绝原因变了就要广播——炉石没开时
 /// 跟窗 / 内存读取 / watcher 都不推帧，旧实现只写进 `Ctx`，设置页的拒绝原因永远到不了渲染层。
 /// 重算本身报不报变化见 `app::tests` 的 `refresh_hs_install_dir_reports_reject_changes`；
-/// A10：经效果替身驱动 [`crate::app::process_io_steps`]，替掉源码锁。
+/// 经效果替身驱动 [`crate::app::process_io_steps`]，不用源码锁。
 #[test]
 fn process_check_tick_broadcasts_install_dir_changes() {
     let fx = ProcessIoRecorder {
@@ -886,7 +886,7 @@ fn engine_timers_broadcast_when_the_ingest_alert_flips() {
     );
 }
 
-/// S5 / AR-14：并发建帧、引擎同时在被写——seq 更大的帧，引擎修订号不会更小
+/// 并发建帧、引擎同时在被写——seq 更大的帧，引擎修订号不会更小
 /// （引擎在广播锁内采；若挪到取广播锁之前，先采的一帧可能后拿锁、拿到更大的 seq）。
 #[test]
 fn frames_with_larger_seq_never_carry_older_engine_revisions() {

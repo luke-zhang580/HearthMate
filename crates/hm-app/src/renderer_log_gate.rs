@@ -1,9 +1,7 @@
-//! 渲染层日志闸（L0 基础设施）：[`RendererLogGate`] 与它用的滑动窗口限流器 [`RateLimiter`]。
+//! 渲染层日志闸（基础设施层）：[`RendererLogGate`] 与它用的滑动窗口限流器 [`RateLimiter`]。
 //!
-//! 从 `src/ipc/renderer_log.rs`（闸与窗口常量）、`src/ipc/validate.rs`（限流器本体）搬来（WP-2C W1 / P1-2，
-//! 切法 B4）：闸住在 [`crate::context::AppContext`] 上，`context` 与 `diagnostics` 都要碰它，放在 ipc 里就会
-//! 向上引用 ipc。本模块是叶子，不引用 `crate::` 下任何模块；调用方已直引本模块（W3 收尾删了两处旧路径
-//! `pub use`）。卡面外联的缺省窗口由 [`crate::card_art::CardArtLimiter`] 的 `Default` 装配。
+//! 闸住在 [`crate::context::AppContext`] 上，`context` 与 `diagnostics` 都要碰它，放在 ipc 里就会
+//! 向上引用 ipc。本模块是叶子，不引用 `crate::` 下任何模块。卡面外联的缺省窗口由 [`crate::card_art::CardArtLimiter`] 的 `Default` 装配。
 
 use serde_json::{json, Value};
 

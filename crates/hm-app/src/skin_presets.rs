@@ -43,8 +43,8 @@ type SkinResult<T> = Result<T, SkinPresetError>;
 /// 底图体积上限：「选底图」与「存预设」同一口径。
 pub const SKIN_IMAGE_MAX_BYTES: u64 = 8 * 1024 * 1024;
 
-/// 预设索引条目：定义在契约里（`hm_contract::ipc::UserSkinPreset`，`skin-preset-*` 回包直接带它；
-/// WASM 批 0 ① w0-typed-b 移入），这里保留旧路径。serde 口径未变，盘上 `index.json` 照旧读写。
+/// 预设索引条目：定义在契约里（`hm_contract::ipc::UserSkinPreset`，`skin-preset-*` 回包直接带它），
+/// 这里保留旧路径。serde 口径未变，盘上 `index.json` 照旧读写。
 pub use hm_contract::ipc::UserSkinPreset;
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
@@ -167,7 +167,7 @@ fn lexically_under(path: &Path, root: &Path) -> bool {
 
 /// 渲染层给的底图 URL → 可以复制进预设槽的来源。
 ///
-/// 旧实现把**任意** `file://` 路径复制进 asset 协议的放行根（`<userData>/skins`），绕过 EN-02 的
+/// 旧实现把**任意** `file://` 路径复制进 asset 协议的放行根（`<userData>/skins`），绕过了放行根的
 /// scope 收口，也不查体积。现在只收 `skins/current/`（「选底图」复制进来的）或某个预设槽目录里的
 /// 图片：先按形状（[`decode_file_url`]）与字面前缀筛，过关的才 canonicalize 再比一次前缀
 /// （防符号链接跳出去），最后按 [`SKIN_IMAGE_MAX_BYTES`] 查体积。
@@ -728,7 +728,7 @@ mod tests {
     }
 
     /// 来源不在 skins/current 或预设槽里的图一律拒绝（旧实现把任意位置的图复制进
-    /// asset 协议放行根，绕过 EN-02 的 scope 收口），且不留下半成品槽。
+    /// asset 协议放行根，绕过放行根的 scope 收口），且不留下半成品槽。
     #[test]
     fn save_rejects_images_outside_the_skins_tree() {
         let user = temp("outside");

@@ -5,9 +5,10 @@
 //! ## 1. 模块分工
 //!
 //! - [`obs`]：OBS 自动录制（[`obs::ObsIntegration`]；传输、协议与 Identify 鉴权都由 `obws` 做）。认证类关闭码
-//!   4007 / 4008 / 4009 熔断（[`obs::obs_close_is_fatal_auth`]），只连本机地址（[`obs::is_loopback_obs_url`]），
-//!   重连抖动 ±15%（[`hm_data::backoff::jitter_ms`]）；状态位见 §2。
-//! - [`twitch`]：Twitch 聊天机器人（[`twitch::TwitchIntegration`]，手写最小 IRC，理由见 §4）。入站频道 / 昵称走
+//!   4007 / 4008 / 4009 熔断（[`obs::obs_close_is_fatal_auth`]），缺省只连本机地址
+//!   （[`obs::is_loopback_obs_url`]；`obsAllowRemote` 可放行远程），重连抖动 ±15%
+//!   （[`hm_data::backoff::jitter_ms`]）；状态位见下文 §2。
+//! - [`twitch`]：Twitch 聊天机器人（[`twitch::TwitchIntegration`]，手写最小 IRC，理由见下文 §4）。入站频道 / 昵称走
 //!   白名单 `^[a-z0-9_]{1,25}$`，出站剥 CR/LF、截断 400，行缓冲无换行时上限 64 KiB，重连退避 10 s → 5 min +
 //!   抖动（[`twitch::TwitchBackoff`]），`!deck` 只透出卡组名 + 卡组码。
 //! - [`http_overlay`]：OBS 浏览器源覆盖页（[`http_overlay::HttpOverlayIntegration`]，`axum`）。Host 头只认本机
@@ -50,9 +51,9 @@
 //!   （`AppState.hs.twitchAuthError`，i18n `status.twitchAuthFailed`）。继续重连只会再次
 //!   失败并可能触发 Twitch 侧限流。
 //! - **复活路径是设置里的令牌变了**：`start()` 收到与当前不同的 `channel`/`oauth`/`nick`
-//!   即清空 `auth_failed` 与 `auth_error` 并重新连接（TS `sync()` 同语义）。令牌可以是用户手工粘贴的，
+//!   即清空 `auth_failed` 与 `auth_error` 并重新连接。令牌可以是用户手工粘贴的，
 //!   也可以是下面的 Device Code 授权 / 续期写进来的——两者都经设置写入，走同一条路径。
-//! - **令牌获取与续期**（r15 外部审阅 U6，[`twitch_auth`]）：设置页「连接 Twitch」走 OAuth Device Code
+//! - **令牌获取与续期**（[`twitch_auth`]）：设置页「连接 Twitch」走 OAuth Device Code
 //!   授权（公开客户端，只要构建时注入的 `HM_TWITCH_CLIENT_ID`，**不要** client secret），拿到的令牌经
 //!   宿主写设置（`crate::context::write_host_settings`，副作用经 ipc 注册的钩子跑）落 `twitchOauth`，refresh token 与到期时刻进
 //!   集成密钥库（[`crate::secrets::KEY_TWITCH_REFRESH`]）；续期线程到期前 15 分钟用 refresh token 换新令牌。
@@ -67,13 +68,13 @@
 //! `twitch-irc` 6.1.2 的默认传输是 `transport-tcp-native-tls`（openssl），换 rustls 要
 //! 打开 `transport-tcp-rustls-webpki-roots`，此时它额外拉进 `chrono` / `itertools` /
 //! `async-trait` 等一串本包用不到的依赖；更要紧的是它自带的 `TwitchIRCClient` 把
-//! **重连、限流与登录失败处理**都包在内部，而本移植必须复现 TS 的三条语义：
+//! **重连、限流与登录失败处理**都包在内部，而本模块要守三条语义：
 //! 登录失败即停止重连（crate 会一直重连）、入站昵称/频道走白名单而非修补、
 //! 每命令 10 s 冷却。把这些语义套在 crate 的内部循环外面，代码量与直接手写
 //! 一个只做 `PASS/NICK/JOIN/PING/PONG/PRIVMSG` 的行解析器相当，却多一层不可控。
 //!
 //! 因此 [`twitch`] 直接用 `tokio-rustls` + `webpki-roots` 建 TLS，行解析是本模块自己的
-//! [`twitch::parse_irc_line`]（与 TS 逐分支对应，单测覆盖）。
+//! [`twitch::parse_irc_line`]（各分支有单测覆盖）。
 //!
 //! ## 5. 生命周期
 //!
@@ -91,7 +92,7 @@ pub mod obs;
 pub mod twitch;
 pub mod twitch_auth;
 
-// 密钥存储已提到顶层 `crate::secrets`（WP-2C W2 / P2-3，切法 B8；W3 调用点全部直引后旧路径垫片已删）。
+// 密钥存储在顶层 `crate::secrets`。
 
 /// 今日战绩：非战棋的胜负 `{ w, l }`，另带战棋名次。
 ///
@@ -162,13 +163,13 @@ pub trait IntegrationHost: std::fmt::Debug + Send + Sync + 'static {
     /// 「恒真」默认，真实现漏写就等于「炉石没开也录像」回归，漏写现在直接编不过。
     fn game_has_result(&self) -> bool;
 
-    /// 炉石进程在跑（`hsPath.ts:hsProcessAllowsAction` 的输入之一）。
+    /// 炉石进程在跑（录像闸门 [`obs::obs_process_allows_recording`] 的输入之一）。
     fn hs_process_running(&self) -> bool;
 
     /// 正在等一帧全新的对局状态（重连 / 冷启动后的闩）。
     fn awaiting_fresh_game_state(&self) -> bool;
 
-    /// i18n 取串；缺 key 时回退 `fallback`（TS `ctx.i18n.t(key, fallback)`）。
+    /// i18n 取串；缺 key 时回退 `fallback`。
     fn text(&self, key: &str, fallback: &str) -> String;
 
     /// 某个集成的状态变了（连上 / 断开 / 认证熔断 / 他人录像…）。
@@ -218,8 +219,8 @@ pub fn runtime_handle() -> tokio::runtime::Handle {
         .unwrap_or_else(|_| tauri::async_runtime::handle().inner().clone())
 }
 
-// 三个集成共享的错误类型已提到顶层叶子模块 `crate::integration_error`（WP-2C W3 / P3-4），让 L1 的
-// `crate::secrets` 不再经本模块取错误类型。这里留 `pub use`，本目录与外部的 `crate::integrations::IntegrationError`
+// 三个集成共享的错误类型在顶层叶子模块 `crate::integration_error`，让存储层的
+// `crate::secrets` 不必经本模块取错误类型。这里留 `pub use`，本目录与外部的 `crate::integrations::IntegrationError`
 // / `super::IntegrationError` 照常解析。
 pub use crate::integration_error::IntegrationError;
 
@@ -235,7 +236,7 @@ pub enum IntegrationKind {
 }
 
 impl IntegrationKind {
-    /// 三个集成，按 TS 的同步顺序。
+    /// 三个集成，按同步顺序（OBS → Twitch → 覆盖页）。
     pub const ALL: [IntegrationKind; 3] = [
         IntegrationKind::Obs,
         IntegrationKind::Twitch,
@@ -310,7 +311,7 @@ impl IntegrationsStatus {
             obs_remote_blocked: self.obs.remote_blocked,
             twitch_connected: self.twitch.connected,
             twitch_auth_error: self.twitch.auth_error.clone(),
-            // TS `httpOverlayListenReady(failed, url)`：没失败且已有地址
+            // 就绪 = 没失败且已有地址
             http_overlay_ready: self.http_overlay.error.is_none()
                 && self.http_overlay.url.is_some(),
             http_overlay_error: self.http_overlay.error.clone(),
@@ -319,8 +320,8 @@ impl IntegrationsStatus {
     }
 }
 
-// 进帧快照 `IntegrationsFrame` 的定义搬到 `crate::context`（WP-2C B4：`ShellPlane` 持有它，context 不向上引用
-// integrations）；调用方已直引（W3 收尾），这里只是本模块自用的 `use`。按开关套 `whenEnabled` 的 `hs_fields` 仍在下面（同 crate 内给它补的 impl）。
+// 进帧快照 `IntegrationsFrame` 定义在 `crate::context`（`ShellPlane` 持有它，context 不向上引用
+// integrations），这里只是本模块自用的 `use`。按开关取值的 `hs_fields` 仍在下面（同 crate 内给它补的 impl）。
 use crate::context::IntegrationsFrame;
 
 /// 三个集成的开关（`obsEnabled` / `twitchEnabled` / `httpOverlayEnabled`）。
@@ -331,7 +332,7 @@ pub struct IntegrationsEnabled {
     pub http_overlay: bool,
 }
 
-/// `HsVM` 里 8 个集成字段的取值（已按开关套好 TS 的 `whenEnabled`）。
+/// `HsVM` 里 9 个集成字段的取值（已按开关套好：开关关着的一律缺省）。
 #[derive(Debug, Clone, Default, PartialEq, Eq)]
 pub struct IntegrationsHsFields {
     pub obs_connected: Option<bool>,
@@ -346,7 +347,7 @@ pub struct IntegrationsHsFields {
 }
 
 impl IntegrationsFrame {
-    /// TS `main.ts` 的逐字段口径：开关关着一律缺省；开着时布尔照实下发（`false` 也下发——
+    /// 逐字段口径：开关关着一律缺省；开着时布尔照实下发（`false` 也下发——
     /// 状态页要据此显示「未连接」/「启动失败」），认证错误只在有时下发。
     #[must_use]
     pub fn hs_fields(&self, enabled: IntegrationsEnabled) -> IntegrationsHsFields {
@@ -365,7 +366,7 @@ impl IntegrationsFrame {
                 .http_overlay_error
                 .clone()
                 .filter(|_| enabled.http_overlay),
-            // TS `whenEnabled(httpOverlayEnabled && httpOverlayTokenReset, true)`
+            // 开关开着且 token 被重置过才下发 `true`，否则缺省
             http_overlay_token_reset: (enabled.http_overlay && self.http_overlay_token_reset)
                 .then_some(true),
         }
@@ -386,8 +387,7 @@ pub struct Integrations {
 }
 
 impl Integrations {
-    /// 按当前设置重新拉起三个集成（设置变更时调用；等价 TS 的
-    /// `syncObsClient()` + `syncTwitchBot()` + `syncHttpOverlay()`）。
+    /// 按当前设置重新拉起三个集成（设置变更时调用）。
     ///
     /// 每个集成自己判断「没开就停」；单个集成失败不影响另外两个。结果**逐集成**返回，
     /// 预期态与真正的失败由 [`IntegrationsSyncReport::failure`] 区分。
@@ -397,7 +397,7 @@ impl Integrations {
         host: &std::sync::Arc<dyn IntegrationHost>,
         token: &str,
     ) -> IntegrationsSyncReport {
-        // 结构体字面量按书写顺序求值：OBS → Twitch → 覆盖页，与 TS 同序
+        // 结构体字面量按书写顺序求值：OBS → Twitch → 覆盖页（与 `IntegrationKind::ALL` 同序）
         IntegrationsSyncReport {
             obs: self
                 .obs
@@ -886,9 +886,9 @@ mod tests {
         integrations.stop_all();
     }
 
-    /// A10 白名单：K2 crate 级 lint：扫整个 hm-app `src/`，要求 Tokio 上下文的调用只许落在异步上下文 / 白名单函数里（同步路径上即 panic）。
+    /// 保留的源码守卫（crate 级 lint）：扫整个 hm-app `src/`，要求 Tokio 上下文的调用只许落在异步上下文 / 白名单函数里（同步路径上即 panic）。
     ///
-    /// A2-01 源码守卫（IR-D-16 补齐）：要求调用线程自带 Tokio 上下文的写法分两类。
+    /// 源码守卫：要求调用线程自带 Tokio 上下文的写法分两类。
     ///
     /// 1. 裸 `tokio::spawn` / `tokio::task::spawn` / `Handle::current()` / `TcpListener::from_std`：
     ///    只许出现在白名单函数里，且该函数要么是**异步函数**（已经跑在运行时上），要么在调用之前
@@ -898,7 +898,7 @@ mod tests {
     ///    上下文里——`async fn` 的函数体，或同步函数里一个尚未闭合的 `async { … }` /
     ///    `async move { … }` 块（交给 `tauri::async_runtime::spawn` 之类跑在运行时上）；同步路径上
     ///    只有显式 `.enter()` 之后才行。旧守卫只查第 1 类，同步 fn 里写一个 `tokio::time::timeout`
-    ///    门禁照样全绿，开着集成的用户每次启动都崩（A2-01 复发）。
+    ///    门禁照样全绿，开着集成的用户每次启动都崩。
     ///
     /// 其余同步路径（可能在事件循环主线程上被调）一律经 [`super::runtime_handle`] 或
     /// `tauri::async_runtime::{spawn, spawn_blocking}`。只豁免本守卫所在的 `tests` 模块（它自己的
@@ -988,7 +988,7 @@ mod tests {
             out
         }
 
-        // 守卫自检（IR-D-16 的复现）：同步 fn 里的 `tokio::time::sleep` 必须照出来；
+        // 守卫自检：同步 fn 里的 `tokio::time::sleep` 必须照出来；
         // 交给运行时的 async 块里、async fn 里的不算
         assert_eq!(
             offenders_in(

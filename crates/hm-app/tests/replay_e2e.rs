@@ -333,7 +333,7 @@ fn rules_backed_counters_and_pools_fill_in() {
 /// 战棋接线验收：战棋夹具经 `--replay` 跑通，`bg` 面板不再恒空。
 ///
 /// 按 `NoBg` 装配时 `Tracker::bg_vm` 恒 `None`——战棋局整块面板是空的。
-/// 这里挑金标里的真实 Duo 局（`real-bg-duo-206605`，HearthSim CC0；B3-18 起取代退役的
+/// 这里挑金标里的真实 Duo 局（`real-bg-duo-206605`，HearthSim CC0；取代退役的
 /// 合成 Duo 局 `battlegrounds-d309b204a999`），把夹具的 `input.log` 当 `Power.log` 喂。
 /// 期望值取自同目录 `vm.json`。
 ///
@@ -431,7 +431,7 @@ fn replayed_game_lands_in_the_stores() {
     assert_eq!(last.result, "WON");
     assert_eq!(last.game_type.as_deref(), Some("GT_UNDERGROUND_ARENA"));
     // 真的落了盘：`append_unique` 先写 WAL（`matches.json` 的快照按 WAL v2
-    // 的口径在压缩 / 下次开档时才成形，与 TS 同）
+    // 的口径在压缩 / 下次开档时才成形）
     let wal = std::fs::read_to_string(user_data.join("matches.json.wal")).expect("读 WAL");
     assert!(wal.contains("GT_UNDERGROUND_ARENA"), "战绩该进 WAL");
 
@@ -456,7 +456,7 @@ fn replayed_game_lands_in_the_stores() {
         "同一局不得重复落库"
     );
 
-    // ── 重开一次：WAL 重放，一条不丢（快照 `matches.json` 按 TS 的口径
+    // ── 重开一次：WAL 重放，一条不丢（快照 `matches.json`
     //    满 100 条 WAL 才压缩成形，这里只验重放）──
     stores.shutdown();
     let again = hm_app::stores::Stores::open(
@@ -643,7 +643,7 @@ fn shift_log_text(text: &str, delta_s: i64) -> String {
 /// `replay_log_file` 的 tail 归并）在 `LocalTz::Fixed(480)` 下端到端跑一遍。
 ///
 /// 对局平移到本地 19:52 → 19:56，LoadingScreen 19:50 进场、21:00 离场，四个文件的 mtime
-/// 都钉在本地 22:31（= 14:31Z）。归并锚点若不换进墙钟帧（CR-03 回退），21:00 的离场会被
+/// 都钉在本地 22:31（= 14:31Z）。归并锚点若不换进墙钟帧，21:00 的离场会被
 /// 折到前一天、排到对局之前——对局打完后没有离场清场，`game.result` 留在 WON。
 #[test]
 fn utc8_replay_merges_on_wall_clock_and_stamps_local_epoch() {

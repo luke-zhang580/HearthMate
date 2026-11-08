@@ -95,7 +95,7 @@ fn emit_rerun_for_tree(dir: &std::path::Path) {
 /// `cargo xtask build-ui` 只刷新 `crates/hm-ui/dist`，而 hm-app 内嵌的是 `dist/tauri`：只跑了 build-ui
 /// 没跑 stage-tauri 就直接 `cargo build/test -p hm-app`，内嵌的是上一次装配的旧前端，界面对不上源码且没有
 /// 任何提示。装配（`cargo xtask stage-tauri`）按文件复制、不保留时间戳，所以「hm-ui 产物比 `dist/tauri`
-/// 新」即说明装配过期（r15 删 TS 后不再有 `dist/{renderer,shared}`）。
+/// 新」即说明装配过期。
 fn warn_if_stage_is_stale(dist: &std::path::Path) {
     let source = newest_mtime(&dist.join("../crates/hm-ui/dist"), &|_| false);
     let staged = newest_mtime(&dist.join("tauri"), &|_| false);
@@ -109,7 +109,7 @@ fn warn_if_stage_is_stale(dist: &std::path::Path) {
     }
 }
 
-/// 构建信息（F2-14「关于」页）：提交号 `HM_BUILD_COMMIT`、构建日期 `HM_BUILD_DATE`（UTC）。
+/// 构建信息（「关于」页用）：提交号 `HM_BUILD_COMMIT`、构建日期 `HM_BUILD_DATE`（UTC）。
 ///
 /// - 提交号：环境变量 `HM_BUILD_COMMIT` 优先（CI / 打包脚本显式给），否则 `git rev-parse --short HEAD`；
 ///   源码包构建没有 git 时写 `unknown`，不让构建失败。

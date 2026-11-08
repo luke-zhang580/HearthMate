@@ -23,12 +23,12 @@ use std::sync::{Mutex, MutexGuard, RwLock, RwLockReadGuard, RwLockWriteGuard};
 /// 主要嵌套边见 `stores.rs` 模块头；实际取锁由包装守卫检查。
 #[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Hash)]
 pub enum LockRank {
-    /// 设置类命令的串行闸（`AppContext::settings_serial`，IR2-A-08 入秩）：持着它跑设置副作用，
+    /// 设置类命令的串行闸（`AppContext::settings_serial`）：持着它跑设置副作用，
     /// 其中 `StreamerFlush` 同步推帧（→ 广播锁 → 存储 / 引擎 / `Ctx`）
     SettingsSerial,
     /// 设置落盘闸：持它短取设置内容准备作业及记账；文件和凭据 IO 在内容锁外。
     SettingsIo,
-    /// 广播水位 + 串行化锁（`AppContext::broadcast`，IR2-A-08 入秩）：帧装配持着它采数据面
+    /// 广播水位 + 串行化锁（`AppContext::broadcast`）：帧装配持着它采数据面
     /// （全部存储锁）、引擎、`Ctx`、FrameHub；**持着任何存储锁 / 引擎 / `Ctx` 都不得取它**
     Broadcaster,
     /// 引擎夹具交换闸（测试借出引擎时串行化）。生产引擎为专用线程单写者，没有这把锁。
@@ -375,7 +375,7 @@ mod tests {
         let state = OrderedRwLock::new(LockRank::Archetypes, ());
         let r = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
             let _m = memo.lock();
-            let _s = state.read(); // memo 是叶子：持着它读 archetypes = A2-04 的那条反序
+            let _s = state.read(); // memo 是叶子：持着它读 archetypes 就是反序
         }));
         let msg = r
             .expect_err("持 memo 再取 archetypes 必须报反序")

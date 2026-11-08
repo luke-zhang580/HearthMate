@@ -1,9 +1,10 @@
 //! 滚动文件日志与脱敏。
 //!
-//! 口径与 TS 完全一致：单文件 2 MB × 5 份、写失败连续 5 次即停写、落盘前脱敏。
-//! 与 TS 的差别只有一处并且是刻意的：TS 为了「崩溃时不丢最后几行」做了 300 ms 批量 +
-//! `appendFileSync`；Rust 这里每条直接写进**常驻的追加句柄**（无用户态缓冲，一条一次
-//! write(2)），省掉批量队列也就没有「在途缓冲」可丢。句柄只在首次写、轮转之后、写失败之后
+//! 口径：单文件 2 MB × 5 份、写失败连续 5 次即停写、落盘前脱敏。同一条（去掉时间戳后逐字相同）
+//! 在 30 s 内重复只落首条，窗口过后（或被挤出、或关闭时）补一行「上一条重复 N 次」
+//! （[`LOG_DEDUP_WINDOW_MS`]）。
+//! 为了「崩溃时不丢最后几行」，每条直接写进**常驻的追加句柄**（无用户态缓冲，一条一次
+//! write(2)），不设批量队列，也就没有「在途缓冲」可丢。句柄只在首次写、轮转之后、写失败之后
 //! 重开（旧实现每条 `create_dir_all` + open + write + close，注释却写「一次 write(2)」；
 //! Windows 上杀软对每次 open / close 都要扫一遍）。
 
@@ -36,7 +37,7 @@ pub const LOG_DEDUP_SLOTS: usize = 16;
 /// 「重复 N 次」一行里带出的原文预览长度（字符）。
 const LOG_DEDUP_PREVIEW_CHARS: usize = 160;
 
-/// 日志级别，与 TS `LogLevel` 同集合。
+/// 日志级别。
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum LogLevel {
     Log,
@@ -97,7 +98,7 @@ pub struct RotationPlan {
 }
 
 /// 落盘前脱敏：http-overlay token、safeStorage 密文、Twitch OAuth、
-/// URL 里的账号密码，以及用户主目录前缀（见 [`redact_home_paths`]；TS 版没有这一步）。
+/// URL 里的账号密码，以及用户主目录前缀（见 [`redact_home_paths`]）。
 ///
 /// 诊断包是要发给别人的，这三类必须在写盘那一刻就抹掉。用手写扫描而不是 `regex`：
 /// 这个函数在每一条日志上跑，不该为三条固定模式去过一遍正则引擎。
@@ -121,7 +122,7 @@ pub fn redact_log_text(text: &str) -> String {
             }
         }
         // `scheme://user:pass@host` → `scheme://***@host`（代理 / OBS 地址里的账号密码）；
-        // 密码里含 `/`、`?`、`#`、`@` 时 userinfo 的边界按 `url_userinfo_at` 的三级判据定（IR-D-18 / -r1）
+        // 密码里含 `/`、`?`、`#`、`@` 时 userinfo 的边界按 `url_userinfo_at` 的三级判据定
         if bytes[i] == b':' && text[i..].starts_with("://") {
             let auth = i + 3;
             let limit = auth + span(bytes, auth, is_url_token_byte);
@@ -392,12 +393,12 @@ fn is_b64_byte(b: u8) -> bool {
     b.is_ascii_alphanumeric() || b == b'+' || b == b'/' || b == b'='
 }
 
-/// `[?&]token=` 的值：到下一个 `&`、`#`、空白或引号为止（与 TS 的 `[^&\s"']+` 同集合）。
+/// `[?&]token=` 的值：到下一个 `&`、`#`、空白或引号为止。
 fn is_token_value_byte(b: u8) -> bool {
     !matches!(b, b'&' | b'#' | b'"' | b'\'') && !b.is_ascii_whitespace()
 }
 
-/// 单条正文：截断 + 脱敏（TS `formatLogArgs` 的后半段）。
+/// 单条正文：截断 + 脱敏。
 #[must_use]
 pub fn format_log_body(raw: &str, max_entry: usize) -> String {
     let redacted = redact_log_text(raw);
@@ -438,7 +439,7 @@ fn dedup_key(line: &str) -> &str {
 /// 按大小轮转的文件 appender。
 ///
 /// 任何 I/O 失败只计数，绝不抛回调用方——日志落盘不能反过来打断业务。
-/// 同一条消息在 [`LOG_DEDUP_WINDOW_MS`] 内重复只落首条（TS 版没有这一步）。
+/// 同一条消息在 [`LOG_DEDUP_WINDOW_MS`] 内重复只落首条。
 #[derive(Debug)]
 pub struct RollingFileLogger {
     dir: PathBuf,
@@ -457,7 +458,7 @@ pub struct RollingFileLogger {
     /// 常驻的追加句柄：首次写时打开；轮转 / 关闭 / 写失败时放掉，下次写再开。
     /// 不套 `BufWriter`：每条仍是一次落到内核的 write，崩溃不丢已写的行。
     out: Option<fs::File>,
-    /// 打开日志文件的次数（IR2-H-15 回归：连续写不应反复打开）
+    /// 打开日志文件的次数（回归：连续写不应反复打开）
     #[cfg(test)]
     opens: u64,
 }
@@ -758,7 +759,7 @@ impl Drop for LineWriter {
         }
         // 毒化的锁不该让一条日志把进程带走，也不该让此后每一行都丢掉（旧实现拿不到锁就
         // 放弃这一行，logger 锁一旦毒化，之后的 tracing 日志全部静默丢弃）：恢复并清掉毒化标记。
-        // 与 `supervise::lock_recover` 同语义，就地内联：logging 是 L0 基础设施，不向上引用 supervise（WP-2C B10）
+        // 与 `supervise::lock_recover` 同语义，就地内联：logging 是最底层的基础设施，不向上引用 supervise
         let mut guard = self.handle.lock().unwrap_or_else(|poisoned| {
             self.handle.clear_poison();
             poisoned.into_inner()
@@ -1016,7 +1017,7 @@ mod tests {
         ] {
             assert_eq!(redact_log_text(input), want, "{input}");
         }
-        // 端口后面的路径 / 查询里的 `@` 不是 userinfo：原样保留（与 E1-09 的保留用例同口径）
+        // 端口后面的路径 / 查询里的 `@` 不是 userinfo：原样保留
         for keep in [
             "http://proxy.lan:8080/path?a=b@c",
             "https://host/p@th",
@@ -1061,7 +1062,7 @@ mod tests {
             redact_log_text("http://u:pw@host:8080/a@b:1"),
             "http://***@host:8080/a@b:1"
         );
-        // E1-09 / IR-D-18 的保留用例不变。最后一个 `@` 之后不带端口时不延伸：`bob:1234/x@h`
+        // 前面那组保留用例不变。最后一个 `@` 之后不带端口时不延伸：`bob:1234/x@h`
         // 与 `proxy.lan:8080/path?a=b@c` 逐字节同形，判不出（见 `url_userinfo_at` 的注释）
         for keep in [
             "http://proxy.lan:8080/path?a=b@c",
@@ -1131,7 +1132,7 @@ mod tests {
         );
         // 不匹配的文本原样通过，多字节字符不被切碎
         assert_eq!(redact_log_text("没有密钥的中文行"), "没有密钥的中文行");
-        // `oauth:` 后面没有值时不动（TS 的 `[A-Za-z0-9]+` 要求至少一个字符）
+        // `oauth:` 后面没有值时不动（值至少要一个字母或数字）
         assert_eq!(redact_log_text("oauth: "), "oauth: ");
     }
 
