@@ -1,10 +1,8 @@
-//! 入参校验器（`archive/electron-ts:src/main/ipcSchema.ts` 的 `parse*` 一族，逐条移植）。
+//! 入参校验器（`parse*` 一族）。
 //!
-//! **渲染进程不可信**：类型、长度、白名单在这里收口，命令体再碰 store / 文件系统。
-//! 每个函数都保留 TS 侧的「宽松归一化 vs 直接拒收」取舍——两者语义不同，
+//! **渲染层不可信**：类型、长度、白名单在这里收口，命令体再碰 store / 文件系统。
+//! 每个函数各有「宽松归一化 vs 直接拒收」的取舍——两者语义不同，
 //! 归一化的缺字段落成空串或 `None`，拒收的是整条命令回 `invalid`。
-//!
-//! 上限常量名与 TS 同名（`MAX_IPC_*`），值逐字相同。
 //!
 //! 从 hm-app `src/ipc/validate.rs` 整文件搬来，调用方直接从本模块引。留在 hm-app `ipc/validate.rs` 的只有
 //! 碰宿主的部分：调 `hm_data::cloud::meta_decks::normalize_meta_format` 的 `parse_meta_decks_query`
@@ -36,7 +34,7 @@ pub const MAX_IPC_TAG_LEN: usize = 100;
 pub const MAX_SHARE_IMAGE_CHARS: usize = 12 * 1024 * 1024;
 pub const SHARE_PNG_PREFIX: &str = "data:image/png;base64,";
 
-/// `get-card-details` 的外联限流窗口（M10）。
+/// `get-card-details` 的外联限流窗口。
 pub const CARD_DETAILS_FETCH_WINDOW_MS: i64 = 10_000;
 pub const CARD_DETAILS_FETCH_MAX: usize = 20;
 
@@ -44,9 +42,8 @@ pub const CARD_DETAILS_FETCH_MAX: usize = 20;
 const MAX_SHARE_IMAGE_SIDE: f64 = 8192.0;
 const MAX_SHARE_IMAGE_PIXELS: f64 = 32_000_000.0;
 
-/// TS `boundedString`：非字符串 → 空串；超长按**字符**截断（JS 的 `slice` 按 UTF-16
-/// 码元，这里按 Unicode 标量——差别只出现在星际平面字符上，而这些上限都是防滥用的
-/// 粗边界，不参与任何等值比较）。
+/// 有界字符串：非字符串 → 空串；超长按**字符**（Unicode 标量）截断——与按 UTF-16 码元截的差别只出现在
+/// 星际平面字符上，而这些上限都是防滥用的粗边界，不参与任何等值比较。
 #[must_use]
 pub fn bounded_string(raw: Option<&Value>, max: usize) -> String {
     let Some(s) = raw.and_then(Value::as_str) else {
@@ -66,7 +63,7 @@ fn non_empty(s: String) -> Option<String> {
     (!s.is_empty()).then_some(s)
 }
 
-/// 「含归档」开关（D4）：仅严格 `true` 才放开，`Boolean('false')===true` 不能算数。
+/// 「含归档」开关：仅严格 `true` 才放开，`Boolean('false')===true` 不能算数。
 #[must_use]
 pub fn parse_include_archived(raw: Option<&Value>) -> bool {
     obj(raw).and_then(|o| o.get("includeArchived")) == Some(&Value::Bool(true))
@@ -95,14 +92,14 @@ pub fn parse_restore_opts(raw: Option<&Value>) -> Option<hm_contract::ipc::Resto
     })
 }
 
-/// `backup-data` 的 `includeReplays`（审阅 A03 跟进）：备份是否带回放片段整树。缺省带；仅严格 `false` 才不带——
+/// `backup-data` 的 `includeReplays`：备份是否带回放片段整树。缺省带；仅严格 `false` 才不带——
 /// 缺参（旧调用方）/ 非布尔一律照缺省，不让一个形状不对的入参悄悄少备份一棵树。
 #[must_use]
 pub fn parse_backup_include_replays(raw: Option<&Value>) -> bool {
     raw != Some(&Value::Bool(false))
 }
 
-/// 悬浮层忽略鼠标：仅严格 `true` 才开启（TS `parseOverlayIgnore`）。
+/// 悬浮层忽略鼠标：仅严格 `true` 才开启。
 #[must_use]
 pub fn parse_overlay_ignore(raw: Option<&Value>) -> bool {
     raw == Some(&Value::Bool(true))
@@ -199,7 +196,7 @@ pub fn parse_match_filter(raw: Option<&Value>) -> MatchFilterQuery {
     }
 }
 
-/// TS `clampPageInt`：非有限数回落 `fallback`，否则 floor 后夹进范围。
+/// 页码 / 条数：非有限数回落 `fallback`，否则 floor 后夹进范围。
 fn clamp_page_int(raw: Option<&Value>, fallback: i64, min: i64, max: i64) -> i64 {
     let Some(n) = raw.and_then(Value::as_f64).filter(|n| n.is_finite()) else {
         return fallback;
@@ -224,7 +221,7 @@ pub struct MatchPageQuery {
     pub oldest_key: Option<String>,
 }
 
-/// TS `parseMatchPageQuery`：筛选 + 分页游标。
+/// 战绩分页查询：筛选 + 分页游标。
 #[must_use]
 pub fn parse_match_page_query(raw: Option<&Value>) -> MatchPageQuery {
     let get = |k: &str| obj(raw).and_then(|o| o.get(k));
@@ -257,7 +254,7 @@ pub struct CsvExportOpts {
     pub preserve_real_names: bool,
 }
 
-/// CSV 导出入参（TS `parseCsvExportOpts`）：主播模式默认脱敏，只有显式 true 才保留真名。
+/// CSV 导出入参：主播模式默认脱敏，只有显式 true 才保留真名。
 #[must_use]
 pub fn parse_csv_export_opts(raw: Option<&Value>) -> CsvExportOpts {
     let get = |k: &str| obj(raw).and_then(|o| o.get(k));
@@ -268,7 +265,7 @@ pub fn parse_csv_export_opts(raw: Option<&Value>) -> CsvExportOpts {
     }
 }
 
-/// 对局键（TS `parseMatchKey`）：`set-match-note` / `import-opp-from-match` / `export-match-replay` 共用。
+/// 对局键：`set-match-note` / `import-opp-from-match` / `export-match-replay` 共用。
 #[must_use]
 pub fn parse_match_key(raw: Option<&Value>) -> String {
     bounded_string(raw, MAX_IPC_MATCH_KEY).trim().to_string()
@@ -299,7 +296,7 @@ pub struct MatchNotePayload {
     pub note: String,
 }
 
-/// TS `parseMatchNotePayload`：缺 key 直接拒收。
+/// 对局备注：缺 key 直接拒收。
 #[must_use]
 pub fn parse_match_note_payload(raw: Option<&Value>) -> Option<MatchNotePayload> {
     let o = obj(raw)?;
@@ -320,7 +317,7 @@ pub struct ArenaModePayload {
     pub mode: ArenaMode,
 }
 
-/// TS `parseArenaModePayload`：`runId` 与 `mode` 缺一不可。
+/// 竞技场模式入参：`runId` 与 `mode` 缺一不可。
 #[must_use]
 pub fn parse_arena_mode_payload(raw: Option<&Value>) -> Option<ArenaModePayload> {
     let o = obj(raw)?;
@@ -338,8 +335,8 @@ pub fn parse_arena_mode_payload(raw: Option<&Value>) -> Option<ArenaModePayload>
 
 /* ───────────────────────────── 卡牌 / 卡组 ───────────────────────────── */
 
-/// 搜卡职业白名单（TS `CARD_SEARCH_CLASSES`）= 组卡器职业表 + `NEUTRAL`。职业表只有
-/// [`deck_rules::BUILDER_CLASSES`] 一份（M-05，渲染层组卡器与这里共用；此前这里手抄了一份 12 项表）。
+/// 搜卡职业白名单 = 组卡器职业表 + `NEUTRAL`。职业表只有
+/// [`deck_rules::BUILDER_CLASSES`] 一份（渲染层组卡器与这里共用；此前这里手抄了一份 12 项表）。
 fn is_card_search_class(klass: &str) -> bool {
     klass == deck_rules::NEUTRAL_CLASS || deck_rules::is_builder_class(klass)
 }
@@ -347,12 +344,12 @@ fn is_card_search_class(klass: &str) -> bool {
 const CARD_SEARCH_RARITIES: [&str; 4] = ["COMMON", "RARE", "EPIC", "LEGENDARY"];
 const CARD_SEARCH_TYPES: [&str; 4] = ["MINION", "SPELL", "WEAPON", "LOCATION"];
 
-/// TS `CARD_SEARCH_COST`：`0`–`6` 或 `7+`。
+/// 卡牌搜索的费用档：`0`–`6` 或 `7+`。
 fn is_card_cost(s: &str) -> bool {
     matches!(s, "0" | "1" | "2" | "3" | "4" | "5" | "6" | "7+")
 }
 
-/// TS `parseCardId`。
+/// 卡牌 id：按 `MAX_IPC_CARD_ID` 截断后去首尾空白，非字符串回空串。
 #[must_use]
 pub fn parse_card_id(raw: Option<&Value>) -> String {
     bounded_string(raw, MAX_IPC_CARD_ID).trim().to_string()
@@ -385,19 +382,19 @@ pub fn parse_card_query_context(
     })
 }
 
-/// 品质：1 金 / 2 钻 / 3 异画；其余视为普通（TS `parsePremium`）。
+/// 品质：1 金 / 2 钻 / 3 异画；其余视为普通。
 #[must_use]
 pub fn parse_premium(raw: Option<&Value>) -> Option<i64> {
     raw.and_then(Value::as_i64).filter(|n| (1..=3).contains(n))
 }
 
-/// TS `parseDeckText`。
+/// 卡组文本：按 `MAX_IPC_DECK_TEXT` 截断，非字符串回空串。
 #[must_use]
 pub fn parse_deck_text(raw: Option<&Value>) -> String {
     bounded_string(raw, MAX_IPC_DECK_TEXT)
 }
 
-/// TS `parseHeroClass`：接受裸串或 `{cardClass}` / `{klass}`；`NEUTRAL` 与未登记值回空串。
+/// 英雄职业：接受裸串或 `{cardClass}` / `{klass}`；`NEUTRAL` 与未登记值回空串。
 #[must_use]
 pub fn parse_hero_class(raw: Option<&Value>) -> String {
     let src = match raw {
@@ -421,7 +418,7 @@ pub struct DeckStatsQuery {
     pub deck_name: Option<String>,
 }
 
-/// TS `parseDeckStatsQuery`：裸串按 `deckCode`。
+/// 卡组战绩查询：裸串按 `deckCode`。
 #[must_use]
 pub fn parse_deck_stats_query(raw: Option<&Value>) -> DeckStatsQuery {
     let code = |v: Option<&Value>| bounded_string(v, MAX_IPC_DECK_TEXT).trim().to_string();
@@ -480,7 +477,7 @@ pub struct CardSearchQuery {
     pub dbf_ids: Option<Vec<i64>>,
 }
 
-/// TS `parseCardSearch`：裸串按 `query`；六个字段全部归一化，从不拒收。
+/// 卡牌搜索：裸串按 `query`；六个字段全部归一化，从不拒收。
 #[must_use]
 pub fn parse_card_search(raw: Option<&Value>) -> CardSearchQuery {
     if let Some(s) = raw.filter(|v| v.is_string()) {
@@ -531,11 +528,11 @@ fn positive_int(v: Option<&Value>) -> Option<i64> {
     Some(n as i64)
 }
 
-/// TS `parseEncodeDeck`：任何一处不合法就整条拒收（卡组码不容半份），合法时即编码器的入参。
+/// 卡组编码入参：任何一处不合法就整条拒收（卡组码不容半份），合法时即编码器的入参。
 ///
 /// 卡种 / 单种张数上限取 [`deck_rules::ENCODE_MAX_KINDS`] / [`deck_rules::ENCODE_MAX_COPIES`]：组卡器编码前的
-/// 本地预检（`deck_rules::encode_problem`）用的是同一对常量（M-05 单源）。备牌区条目上限与卡种上限同值
-/// （TS 两处都写 120），共用同一常量。
+/// 本地预检（`deck_rules::encode_problem`）用的是同一对常量。备牌区条目上限与卡种上限同值，
+/// 共用同一常量。
 #[must_use]
 pub fn parse_encode_deck(raw: Option<&Value>) -> Option<DeckDefinition> {
     let o = obj(raw)?;
@@ -607,7 +604,7 @@ pub struct DeckLibSavePayload {
     pub notes: String,
 }
 
-/// TS `parseDeckLibSave`：没有 `code` 就拒收。
+/// 卡组库保存：没有 `code` 就拒收。
 #[must_use]
 pub fn parse_deck_lib_save(raw: Option<&Value>) -> Option<DeckLibSavePayload> {
     let o = obj(raw)?;
@@ -636,7 +633,7 @@ pub struct DeckLibUpdatePayload {
     pub notes: Option<String>,
 }
 
-/// TS `parseDeckLibUpdate`：patch 里只认登记过的五个字段，且**只在出现且类型对时**取用
+/// 卡组库更新：patch 里只认登记过的五个字段，且**只在出现且类型对时**取用
 /// （缺省 ≠ 空串：缺省是「不改」，空串是「改成空」）。
 #[must_use]
 pub fn parse_deck_lib_update(raw: Option<&Value>) -> Option<DeckLibUpdatePayload> {
@@ -666,7 +663,7 @@ pub fn parse_deck_lib_update(raw: Option<&Value>) -> Option<DeckLibUpdatePayload
 
 /* ───────────────────────────── 分享图 / 皮肤 ───────────────────────────── */
 
-/// TS `parseShareImageDataUrl`：必须是 PNG dataURL 且不超上限。
+/// 分享图 dataURL：必须是 PNG dataURL 且不超上限。
 #[must_use]
 pub fn parse_share_image_data_url(raw: Option<&Value>) -> Option<String> {
     let s = bounded_string(raw, MAX_SHARE_IMAGE_CHARS + 1);
@@ -676,7 +673,7 @@ pub fn parse_share_image_data_url(raw: Option<&Value>) -> Option<String> {
     Some(s)
 }
 
-/// TS `shareImageSizeOk`。
+/// 分享图尺寸合法：宽高都是正的有限数，单边不超 `MAX_SHARE_IMAGE_SIDE`、总像素不超 `MAX_SHARE_IMAGE_PIXELS`。
 #[must_use]
 pub fn share_image_size_ok(width: f64, height: f64) -> bool {
     if !width.is_finite() || !height.is_finite() || width <= 0.0 || height <= 0.0 {
@@ -687,7 +684,7 @@ pub fn share_image_size_ok(width: f64, height: f64) -> bool {
         && width * height <= MAX_SHARE_IMAGE_PIXELS
 }
 
-/// ISO 日期前 10 位；非法则无日期后缀（TS `sharePngDefaultName`）。
+/// ISO 日期前 10 位；非法则无日期后缀。
 #[must_use]
 pub fn share_png_default_name(iso: &str) -> String {
     let day: String = iso.chars().take(10).collect();
@@ -705,7 +702,7 @@ pub fn share_png_default_name(iso: &str) -> String {
     }
 }
 
-/// TS `MATCHES_CSV_DEFAULT_NAME`。
+/// 战绩 CSV 导出的默认文件名。
 pub const MATCHES_CSV_DEFAULT_NAME: &str = "hearthmate-matches.csv";
 
 /// [`parse_skin_export_payload`] 的产物。
@@ -716,7 +713,7 @@ pub struct SkinExportPayload {
     pub json: String,
 }
 
-/// 皮肤导出（TS `parseSkinExportPayload`）：JSON 必须可解析且顶层是对象，不超过 [`MAX_SKIN_JSON_BYTES`]。
+/// 皮肤导出：JSON 必须可解析且顶层是对象，不超过 [`MAX_SKIN_JSON_BYTES`]。
 #[must_use]
 pub fn parse_skin_export_payload(raw: Option<&Value>) -> Option<SkinExportPayload> {
     let o = obj(raw)?;
@@ -786,7 +783,7 @@ pub fn parse_user_skin_save_payload(raw: Option<&Value>) -> Option<UserSkinSaveP
     })
 }
 
-/// `skin-preset-save` 的 `image`（E1-08）：空串、内置 `asset:` 底图，或本机绝对路径形状的
+/// `skin-preset-save` 的 `image`：空串、内置 `asset:` 底图，或本机绝对路径形状的
 /// `file://`（[`decode_file_url`] 的形状关：拒 UNC / 设备路径 / `..`）。
 /// 其余（别的协议、裸路径）在边界就拒。来源目录与体积的约束在 hm-app 的 `skin_presets::save` 里。
 fn user_skin_image_ok(image: &str) -> bool {
@@ -832,7 +829,7 @@ fn is_anchor_id(s: &str) -> bool {
         .all(|c| c.is_ascii_alphanumeric() || *c == b'_' || *c == b'-')
 }
 
-/// 悬浮层「更多设置…」深链（TS `parseFocusMainTarget`）：只收页签 + id，不收选择器。
+/// 悬浮层「更多设置…」深链：只收页签 + id，不收选择器。
 #[must_use]
 pub fn parse_focus_main_target(raw: Option<&Value>) -> Option<Value> {
     let tab = raw?
@@ -862,7 +859,7 @@ fn is_i18n_key(s: &str) -> bool {
         .all(|c| c.is_ascii_alphanumeric() || *c == b'_' || *c == b'.')
 }
 
-/// 悬浮层给主窗的次要提示（TS `parseOverlayNotice`）：只传状态与 i18n 键，不传自由文本。
+/// 悬浮层给主窗的次要提示：只传状态与 i18n 键，不传自由文本。
 #[must_use]
 pub fn parse_overlay_notice(raw: Option<&Value>) -> Option<Value> {
     let kind = raw?
@@ -888,7 +885,7 @@ mod tests {
     };
     use serde_json::json;
 
-    /// E1-08：`skin-preset-save` 的 `image` 只收空串、内置 `asset:`、本机绝对路径形状的 `file://`；
+    /// `skin-preset-save` 的 `image` 只收空串、内置 `asset:`、本机绝对路径形状的 `file://`；
     /// UNC（`file:////host/…`、`file://host/…`）与别的协议在边界就拒掉（旧实现只要是字符串就收）。
     #[test]
     fn user_skin_save_image_accepts_only_local_file_urls() {
@@ -959,7 +956,7 @@ mod tests {
         assert!(!parse_include_archived(Some(&json!([]))));
     }
 
-    /// 审阅 A03 跟进：`includeReplays` 缺省带回放，只有严格 `false` 不带。
+    /// `includeReplays` 缺省带回放，只有严格 `false` 不带。
     #[test]
     fn backup_include_replays_defaults_to_true() {
         assert!(parse_backup_include_replays(None));
@@ -1230,7 +1227,7 @@ mod tests {
         assert_eq!(parse_deck_text(Some(&json!("AAECAQ=="))), "AAECAQ==");
     }
 
-    /// APP-4：对局查询上下文按契约严格解析。阵营只认 `MatchSide` 序列化出的小写 `me` / `opp`；实体与开局时刻
+    /// 对局查询上下文按契约严格解析。阵营只认 `MatchSide` 序列化出的小写 `me` / `opp`；实体与开局时刻
     /// 只认 1..=2^53−1 的整数。任一字段不合格整条作废——不回落成我方，也不丢掉实体变成更宽的查询。
     #[test]
     fn card_query_context_is_strict() {
@@ -1542,7 +1539,7 @@ mod tests {
         ] {
             assert_eq!(parse_encode_deck(Some(&bad)), None, "{bad}");
         }
-        // sideboards 省略时为空（与 TS 同）
+        // sideboards 省略时为空
         assert_eq!(
             parse_encode_deck(Some(&json!({"format": 1, "heroes": [1], "cards": []})))
                 .expect("合法")
@@ -1551,7 +1548,7 @@ mod tests {
         );
     }
 
-    /// M-05：职业白名单与卡组码上限只有 `deck_rules` 一份——组卡器下拉的 11 个职业在搜卡与英雄查询里都认，
+    /// 职业白名单与卡组码上限只有 `deck_rules` 一份——组卡器下拉的 11 个职业在搜卡与英雄查询里都认，
     /// `NEUTRAL` 只在搜卡里认；卡种 120 / 单种 40 的边界与组卡器编码前的本地预检同值。
     #[test]
     fn class_whitelist_and_encode_limits_follow_deck_rules() {

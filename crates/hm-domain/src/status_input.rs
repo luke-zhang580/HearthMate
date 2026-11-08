@@ -1,13 +1,13 @@
 //! 状态汇总的输入（[`StatusInput`] / [`StatusFlags`]）、设置读取口（[`SettingsView`]）与判定小函数（`text_on`、
 //! `flag_on`、`hs_path_rejected`、`pick_first_err`）。
 //!
-//! 从 hm-app `src/status.rs` 拆出（WP-2C W3 / P3-1），供 [`crate::status`]、[`crate::status_page`]、
+//! 供 [`crate::status`]、[`crate::status_page`]、
 //! [`crate::onboarding`] 共用——三者都只向下引本模块，断开 status ↔ status_page ↔ onboarding 的环。
 
 use hm_contract::types::{CardsDbVM, GameVM, HostErrorVM, HsVM};
 use serde_json::Value;
 
-/// 状态页 / 首启引导从设置里读值的口（WP-2C W3 / P3-1）：hm-domain 不认识 hm-app 的 `SettingsStore`
+/// 状态页 / 首启引导从设置里读值的口：hm-domain 不认识 hm-app 的 `SettingsStore`
 /// （落盘、密钥后端都在那边），[`StatusFlags::from_settings`] 与
 /// [`StatusPageSettings::from_settings`](crate::status_page::StatusPageSettings::from_settings) 只经这几个方法读。
 /// hm-app 为 `SettingsStore` 实现（各方法转调同名固有方法）；测试可用任意内存实现。
@@ -23,7 +23,7 @@ pub trait SettingsView {
     fn click_through_locked(&self) -> bool;
 }
 
-/// 状态页用到的设置开关（`state.settings` 里那几项；TS 读的是脱敏后的设置分片，这几项不受脱敏影响）。
+/// 状态页用到的设置开关（`state.settings` 里那几项，都不受设置分片的脱敏影响）。
 #[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
 pub struct StatusFlags {
     pub overlay_enabled: bool,
@@ -62,34 +62,34 @@ pub struct StatusInput<'a> {
     pub cloud_degraded: bool,
     /// `state.cloud?.archetypesStale`
     pub archetypes_stale: bool,
-    /// `state.cloud?.archetypesPatch`（原型库行复述的标注补丁号，WASM 批 2）
+    /// `state.cloud?.archetypesPatch`（原型库行复述的标注补丁号）
     pub archetypes_patch: Option<&'a str>,
-    /// 活动集战绩里有竞技场局（TS 看的是战绩页已加载的那一页缓存，宿主看整个活动集——只会更早亮起）
+    /// 活动集战绩里有竞技场局（看整个活动集，不只战绩页已加载的那一页）
     pub has_arena_match: bool,
     /// 安装目录 `client.config` 读改写的失败（宿主壳层的结论；只有状态页那一行读，不进 `hs`）
     pub client_config_error: Option<&'a HostErrorVM>,
 }
 
-/// 字符串字段的 JS 真值：有值且非空。
+/// 字符串字段的真值：有值且非空。
 pub(crate) fn text_on(v: Option<&str>) -> bool {
     v.is_some_and(|s| !s.is_empty())
 }
 
-/// 可选布尔的 JS 真值：为 `true`。
+/// 可选布尔的真值：为 `true`。
 pub(crate) fn flag_on(v: Option<bool>) -> bool {
     v == Some(true)
 }
 
-/// 安装目录被拒的原因码是否算数（`app.ts` 的 `hsPathRejectedCode`）：只在确实没找到炉石时。
+/// 安装目录被拒的原因码是否算数：只在确实没找到炉石时。
 pub(crate) fn hs_path_rejected(hs: &HsVM) -> bool {
     !text_on(hs.hs_path.as_deref()) && text_on(hs.hs_path_rejected.as_deref())
 }
 
-/// 结论条 / 侧栏胶囊复述哪条 err（`app.ts` 的 `ERR_PRIORITY`，F2-03）：安装目录 → 跟窗 → 日志配置 →
+/// 结论条 / 侧栏胶囊复述哪条 err：安装目录 → 跟窗 → 日志配置 →
 /// 存档，其余按页面顺序。
 const ERR_PRIORITY: [&str; 4] = ["st-hspath", "st-hswindow", "st-logconfig", "st-store"];
 
-/// `pickFirstErr`（`app.ts`）：`ids` 是页面顺序的 err 行 id。
+/// `pickFirstErr`：`ids` 是页面顺序的 err 行 id。
 pub(crate) fn pick_first_err<'a>(ids: &[&'a str]) -> Option<&'a str> {
     ERR_PRIORITY
         .iter()

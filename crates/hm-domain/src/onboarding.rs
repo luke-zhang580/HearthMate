@@ -1,31 +1,29 @@
-//! 首启引导的宿主 VM 与「普通 / 专家」模式补丁（WASM 重写批 2；台账 `ir2/raw/C.md` §1.1 M-02）。
+//! 首启引导的宿主 VM 与 `set-ui-mode` 的整份补丁（[`ui_mode_plan`]）。
 //!
 //! # 首启五步（`StatusVM.onboarding`）
 //!
-//! [`onboarding_vm`] 逐条对照 `app.ts` 的 `onboardStepModels`（:1035-1124）：每步的完成 / 出错 / 进行中判定、
-//! `.state` 文案与按钮都由宿主给。第 4 步「预览」的完成条件有一半是渲染层的会话记忆（「本会话看见预览开过、
-//! 现在关了」，TS `previewOpenSeen`）——宿主看不见窗口里发生过什么，这一半仍由渲染层判断并写
-//! `{ onboardingStep: previewStepValue }`；落盘的位与「正在对局」由宿主判（[`OnboardingVM::preview_mark_due`]）。
+//! [`onboarding_vm`]：每步的完成 / 出错 / 进行中判定、`.state` 文案与按钮都由宿主给。第 4 步「预览」的完成条件
+//! 有一半是渲染层的会话记忆（「本会话看见预览开过、现在关了」）——宿主看不见窗口里发生过什么，这一半仍由渲染层
+//! 判断并写 `{ onboardingStep: previewStepValue }`；落盘的位与「正在对局」由宿主判（[`OnboardingVM::preview_mark_due`]）。
 //!
 //! # 模式补丁（`set-ui-mode`）
 //!
-//! [`ui_mode_show_patch`] / [`ui_mode_counter_modes`] 是 `src/shared/uiMode.ts` 的 `uiModeShowPatch` /
-//! `uiModeCounterModes` 的平移；[`ui_mode_plan`] 在设置串行闸下（`ipc::core::write_ui_mode`）读当前值拼出整份补丁，
-//! 两个调用处的差别照 TS：
+//! [`ui_mode_plan`] 在设置串行闸下（`ipc::core::write_ui_mode`）读当前值，用 [`ui_mode_show_patch`] /
+//! [`ui_mode_counter_modes`] 拼出整份补丁，两个调用处写的键不同：
 //!
-//! | 调用处 | 写的键 | TS 出处 |
-//! | --- | --- | --- |
-//! | 首启第 5 步（`onboarding`） | `uiMode` + `onboardingStep`（点亮第 5 步那一位）；**引导未完成时**连带模块开关 + 计数器表 + `mode` 快照 | `app.ts:938-972` `applyUiMode` |
-//! | 设置页开关（`settings`） | `uiMode` + 模块开关 + 计数器表 + `mode` 快照（含 `uiMode` 旧值），不碰 `onboardingStep` | `appSettings.ts:2615-2633` `uiModePatch` / `writeUiMode` |
+//! | 调用处 | 写的键 |
+//! | --- | --- |
+//! | 首启第 5 步（`onboarding`） | `uiMode` + `onboardingStep`（点亮第 5 步那一位）；**引导未完成时**连带模块开关 + 计数器表 + `mode` 快照 |
+//! | 设置页开关（`settings`） | `uiMode` + 模块开关 + 计数器表 + `mode` 快照（含 `uiMode` 旧值），不碰 `onboardingStep` |
 //!
-//! IR2-G-03（用户裁决 09-24）：切专家**一键开启**全部模块、计数器 `auto` 抬成 `always`（手调的 `never` 保留）；
-//! 切普通回到 `NORMAL_MODULE_OFF` 四项关、计数器全 `auto`、`showSession` 不动。IR-E-22：计数器以「落盘值 ⊕
-//! 渲染层待确认写入层」为底（请求里的 `pendingCounterModes`）。出厂设置必须等于普通模式补丁（2026-09-15 裁决 U1，
+//! 切专家**一键开启**全部模块（用户 09-24 裁决）、计数器 `auto` 抬成 `always`（手调的 `never` 保留）；
+//! 切普通回到 `NORMAL_MODULE_OFF` 四项关、计数器全 `auto`、`showSession` 不动。计数器以「落盘值 ⊕
+//! 渲染层待确认写入层」为底（请求里的 `pendingCounterModes`）。出厂设置必须等于普通模式补丁（ROADMAP U1，
 //! `tests::defaults_equal_the_normal_ui_mode_patch` 锁住）。
 //!
-//! 从 hm-app 下沉到这里；模式补丁本体（`ui_mode_show_patch` / `UI_MODE_SHOW_KEYS` / `NORMAL_MODULE_OFF`）拆到
-//! [`crate::ui_mode`]，计数器表口径在 `hm_contract::counters_ui`，本模块只引用。走真实 `SettingsStore` 落盘的引导开关
-//! 用例（`toggling_a_privacy_switch_writes_the_setting`）留在 hm-app 的 `onboarding.rs`。
+//! 模式补丁本体（`ui_mode_show_patch` / `UI_MODE_SHOW_KEYS` / `NORMAL_MODULE_OFF`）在 [`crate::ui_mode`]，
+//! 计数器表口径在 `hm_contract::counters_ui`，本模块只引用。走真实 `SettingsStore` 落盘的引导开关
+//! 用例（`toggling_a_privacy_switch_writes_the_setting`）在 hm-app 的 `onboarding.rs`。
 
 use hm_contract::ipc::{CounterSide, SetUiModeRequest, UiModeSource};
 use hm_contract::prev_settings::{
@@ -46,16 +44,16 @@ use crate::status_page::{
 use crate::ui_mode::ui_mode_show_patch;
 use hm_contract::counters_ui::ui_mode_counter_modes;
 
-/* ───────────────────────────── onboardingStep 的位编码（IR-E-06） ───────────────────────────── */
+/* ───────────────────────────── onboardingStep 的位编码 ───────────────────────────── */
 
-/// 只完成预览（旧值原义）。
+/// 只完成预览。
 const STEP_PREVIEW_ONLY: i64 = 4;
 /// 只选了档。
 const STEP_MODE_ONLY: i64 = 3;
-/// 两步都完成（旧数据里的 5 一律按两步都完成读，R2）。
+/// 两步都完成。
 const STEP_BOTH: i64 = 5;
 
-/// `onboardingStep` 里记的两件互相独立的事（`app.ts:917-932` 的 `onboardFlags` / `onboardStepValue`）。
+/// `onboardingStep` 里记的两件互相独立的事。
 #[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
 pub struct OnboardFlags {
     /// 第 4 步「悬浮层预览」已完成
@@ -64,7 +62,7 @@ pub struct OnboardFlags {
     pub mode: bool,
 }
 
-/// `onboardFlags(step)`。
+/// `onboardingStep` 的值拆成两件事；3 / 4 / 5 以外的值两件都算没完成。
 #[must_use]
 pub fn onboard_flags(step: i64) -> OnboardFlags {
     OnboardFlags {
@@ -73,7 +71,7 @@ pub fn onboard_flags(step: i64) -> OnboardFlags {
     }
 }
 
-/// `onboardStepValue(flags)`。
+/// 两件事合回 `onboardingStep` 的值（都没完成是 0）。
 #[must_use]
 pub fn onboard_step_value(flags: OnboardFlags) -> i64 {
     match (flags.preview, flags.mode) {
@@ -84,7 +82,7 @@ pub fn onboard_step_value(flags: OnboardFlags) -> i64 {
     }
 }
 
-/* ───────────────────────────── 首启五步（`onboardStepModels`） ───────────────────────────── */
+/* ───────────────────────────── 首启五步 ───────────────────────────── */
 
 fn step(
     done: bool,
@@ -111,7 +109,7 @@ fn step_action(kind: StatusActionKind, label_key: &str, anchor: Option<&str>) ->
     }
 }
 
-/// 第 1 步：安装目录（`app.ts:1045-1057`，IR-H2-08 / IR2-G-11；U11 起没找到时也给就地选目录）。
+/// 第 1 步：安装目录（U11 起没找到时也给就地选目录）。
 fn hs_path_step(input: &StatusInput<'_>, s: &StatusPageSettings) -> OnboardStepVM {
     let hs = input.hs;
     let ok = text_on(hs.hs_path.as_deref());
@@ -136,7 +134,7 @@ fn hs_path_step(input: &StatusInput<'_>, s: &StatusPageSettings) -> OnboardStepV
     step(ok, !ok, false, text, action)
 }
 
-/// 第 2 步：日志配置（`app.ts:1058-1074`，F2-01）。
+/// 第 2 步：日志配置。
 fn log_config_step(input: &StatusInput<'_>) -> OnboardStepVM {
     let hs = input.hs;
     let err = hs.log_config_error.as_ref();
@@ -148,7 +146,7 @@ fn log_config_step(input: &StatusInput<'_>) -> OnboardStepVM {
         None if silent => UiText::key("logConfig.silent"),
         None => UiText::key("logConfig.ok"),
     };
-    // 先看「需要重启」再看「写失败」（TS 同序：两者同时成立时按钮是「我已重启」）
+    // 先看「需要重启」再看「写失败」（两者同时成立时按钮是「我已重启」）
     let action = if changed {
         Some(step_action(
             StatusActionKind::Recheck,
@@ -169,7 +167,7 @@ fn log_config_step(input: &StatusInput<'_>) -> OnboardStepVM {
     )
 }
 
-/// 第 3 步：卡牌数据（`app.ts:1075-1089`，IR2-G-11）。
+/// 第 3 步：卡牌数据。
 fn cards_step(input: &StatusInput<'_>) -> OnboardStepVM {
     let db = input.cards_db;
     let text = match db.status {
@@ -196,7 +194,7 @@ fn cards_step(input: &StatusInput<'_>) -> OnboardStepVM {
     )
 }
 
-/// 第 4 步：悬浮层预览（`app.ts:1090-1112` + `previewStepDone` :1025-1032，IR-E-06 / IR2-G-01 / IR2-G-12）。
+/// 第 4 步：悬浮层预览。
 /// 宿主侧的完成条件：落盘的预览位，或正在对局（「开过又关掉」的会话记忆在渲染层，见模块头）。
 fn preview_step(
     input: &StatusInput<'_>,
@@ -229,7 +227,7 @@ fn preview_step(
     step(done, false, false, text, action)
 }
 
-/// 第 5 步：选档（`app.ts:1113-1122`，IR2-G-11：没选之前不写出厂的「普通」）。
+/// 第 5 步：选档（没选之前不写出厂的「普通」）。
 fn ui_mode_step(s: &StatusPageSettings, flags: OnboardFlags) -> OnboardStepVM {
     let text = if flags.mode {
         UiText::key(match s.ui_mode {
@@ -242,7 +240,7 @@ fn ui_mode_step(s: &StatusPageSettings, flags: OnboardFlags) -> OnboardStepVM {
     step(flags.mode, false, false, text, None)
 }
 
-/// 卡片底部的就地开关（外审 U4，用户裁定 10-09：首启**在引导中提示**内存读取与云统计）：照实显示设置当前值，
+/// 卡片底部的就地开关（用户裁定 10-09：首启**在引导中提示**内存读取与云统计）：照实显示设置当前值，
 /// 渲染层切换时经 `set-setting` 写 [`OnboardToggleVM::patch`]。**不改默认值**——新装与老用户的出厂值都不动，
 /// 跳过引导也不另弹窗（状态页的相关行照旧）。云统计只从 Firestone 下载公开统计（`hm-data` 的 `cloud/*` 只有
 /// GET 静态文件），文案照此写、不夸大。
@@ -289,7 +287,7 @@ pub fn onboarding_vm(input: &StatusInput<'_>, s: &StatusPageSettings) -> Onboard
         all_done: steps.iter().all(|st| st.done),
         steps,
         ready,
-        // 第 5 步分段：本步没做之前两项都不选中（IR2-G-11，`syncUiModeSeg` :982-987）
+        // 第 5 步分段：本步没做之前两项都不选中（`syncUiModeSeg` :982-987）
         ui_mode_pick: flags.mode.then_some(s.ui_mode),
         preview_mark_due: !s.onboarding_done && !flags.preview && input.game.in_game,
         preview_step_value: onboard_step_value(OnboardFlags {
@@ -300,11 +298,11 @@ pub fn onboarding_vm(input: &StatusInput<'_>, s: &StatusPageSettings) -> Onboard
     }
 }
 
-/* ───────────────────────────── 「恢复上次设置」快照槽位（`appSettings.ts:1224-1290`） ───────────────────────────── */
+/* ───────────────────────────── 「恢复上次设置」快照槽位 ───────────────────────────── */
 
 /// `composeSnapshot(prev, 'mode', body)`：换掉 `mode` 一类、`skin` 原样保留；合起来超限先舍掉另一类，
-/// 这一类自己都放不下回 `None`（不写半截）。上限与宿主净化同一个值（UTF-8 字节，IR-G1c-09）。槽位格式与读写的
-/// 口径单源在 `hm_contract::prev_settings`（M-08 ③：`restore-prev-settings` 与设置页读同一份）。
+/// 这一类自己都放不下回 `None`（不写半截）。上限与宿主净化同一个值（UTF-8 字节）。槽位格式与读写的
+/// 口径单源在 `hm_contract::prev_settings`（`restore-prev-settings` 与设置页读同一份）。
 fn compose_mode_snapshot(prev_raw: &str, body: Map<String, Value>) -> Option<String> {
     compose_snapshot(
         prev_raw,
@@ -337,7 +335,7 @@ pub fn ui_mode_plan(current: &Map<String, Value>, req: &SetUiModeRequest) -> UiM
     let mut patch = Map::new();
     patch.insert("uiMode".to_string(), Value::from(ui_mode_name(req.mode)));
     if req.source == UiModeSource::Onboarding {
-        // 只点亮第 5 步；第 4 步照旧由它自己的条件决定（IR-E-06），渲染层在途的预览写入一并带上
+        // 只点亮第 5 步；第 4 步照旧由它自己的条件决定，渲染层在途的预览写入一并带上
         let step = current
             .get("onboardingStep")
             .and_then(|v| v.as_i64().or_else(|| v.as_f64().map(|f| f as i64)))
@@ -348,7 +346,7 @@ pub fn ui_mode_plan(current: &Map<String, Value>, req: &SetUiModeRequest) -> UiM
         });
         patch.insert("onboardingStep".to_string(), Value::from(value));
     }
-    // 设置页每次都改模块；首启只在引导未完成时改（`app.ts:949`）
+    // 设置页每次都改模块；首启只在引导未完成时改
     let apply_modules = match req.source {
         UiModeSource::Settings => true,
         UiModeSource::Onboarding => !flag("onboardingDone"),
@@ -366,7 +364,7 @@ pub fn ui_mode_plan(current: &Map<String, Value>, req: &SetUiModeRequest) -> UiM
     let base =
         sanitize_counter_modes(current.get("counterModes")).unwrap_or_else(default_counter_modes);
     let read = |id: SpecialCounterId, side: CounterSide| {
-        // 待确认层同一格写过多次时以最后一次为准（TS 是 Map.set）
+        // 待确认层同一格写过多次时以最后一次为准
         req.pending_counter_modes
             .iter()
             .rev()
@@ -384,7 +382,7 @@ pub fn ui_mode_plan(current: &Map<String, Value>, req: &SetUiModeRequest) -> UiM
         "counterModes".to_string(),
         serde_json::to_value(modes).expect("计数器模式表的键是字符串、值是枚举"),
     ));
-    // 被改动键的旧值进 `mode` 快照：首启不含 `uiMode`（`app.ts:954-955`），设置页含（`snapshotOf(s, keys(patch))`）
+    // 被改动键的旧值进 `mode` 快照：首启不含 `uiMode`，设置页含（`snapshotOf(s, keys(patch))`）
     let mut body = Map::new();
     if req.source == UiModeSource::Settings {
         body.insert(
@@ -522,7 +520,7 @@ mod tests {
         );
     }
 
-    /// uiMode.test「uiModeCounterModes：专家把 auto 抬成 always，但保留用户手调的 never」；对手侧不可得的恒 auto（C-22）。
+    /// uiMode.test「uiModeCounterModes：专家把 auto 抬成 always，但保留用户手调的 never」；对手侧不可得的恒 auto。
     #[test]
     fn counter_modes_expert_keeps_never_and_lifts_auto() {
         let id = SPECIAL_COUNTER_IDS[0];
@@ -549,7 +547,8 @@ mod tests {
         );
     }
 
-    /// 2026-09-15 裁决 U1：出厂设置就是普通模式那套模块开关（`defaultSettings` 与 `uiModeShowPatch('normal')` 逐键一致），
+    /// ROADMAP U1（2026-09-15 裁决）：出厂设置就是普通模式那套模块开关（`default_settings_map()` 与
+    /// `ui_mode_show_patch(UiMode::Normal)` 逐键一致），
     /// 且出厂的 `show*` 布尔键恰好是 `UI_MODE_SHOW_KEYS`（同序）——新增模块漏登记就红。
     #[test]
     fn defaults_equal_the_normal_ui_mode_patch() {
@@ -570,7 +569,7 @@ mod tests {
         assert_eq!(show, UI_MODE_SHOW_KEYS.to_vec());
     }
 
-    /// `onboardFlags` / `onboardStepValue` 的位编码（IR-E-06）：4 = 只预览、3 = 只选档、5 = 都完成；旧数据的 5 按都完成读。
+    /// `onboard_flags` / `onboard_step_value` 的位编码：4 = 只预览、3 = 只选档、5 = 都完成，其余值（如 1）两件都算没完成。
     #[test]
     fn onboarding_step_bits() {
         for (step, preview, mode) in [
@@ -591,8 +590,8 @@ mod tests {
         }
     }
 
-    /// statusR5Dom「IR-E-06：第 5 步直接选档不点亮第 4 步『预览』，五步不会因此全绿折叠」：宿主拼的 `onboardingStep`
-    /// 只加选档那一位；回流后第 5 步绿、第 4 步仍待办；旧数据 4 / 5 照常读。
+    /// 第 5 步直接选档不点亮第 4 步「预览」，五步不会因此全绿折叠：宿主拼的 `onboardingStep`
+    /// 只加选档那一位；回流后第 5 步绿、第 4 步仍待办；已落盘的 4 / 5 照常读。
     #[test]
     fn onboarding_step_five_does_not_light_step_four() {
         let mut current = crate::settings_rules::default_settings_map();
@@ -610,7 +609,7 @@ mod tests {
             json!(3),
             "选档写成了「两步都完成」"
         );
-        // 渲染层在途的「预览完成」一并带上（TS `markedPreview`）
+        // 渲染层在途的「预览完成」一并带上
         let with_preview = SetUiModeRequest {
             preview_done: Some(true),
             ..req.clone()
@@ -645,7 +644,7 @@ mod tests {
         assert_eq!(render(&s4[4].text), "onboard.hint.uiModePick");
     }
 
-    /// statusR5Dom「IR2-G-01：第 4 步按钮文案随预览开关切换，与点击动作一致」+ IR2-G-12（总开关关着时「启用并预览」）；
+    /// 第 4 步按钮文案随预览开关切换，与点击动作一致；总开关关着时是「启用并预览」；
     /// 正在对局算完成，并提示渲染层把预览位落盘。
     #[test]
     fn preview_step_labels_follow_the_toggle() {
@@ -692,8 +691,8 @@ mod tests {
         );
     }
 
-    /// statusR5Dom「IR-H2-08：首启第 1 步同口径」：被拒说原因 +「重新选择」；没找到给提示 +「手动指定」
-    /// （U11：两者都是就地选目录的 `RepickHsPath`，不再深链设置页）。
+    /// 首启第 1 步：被拒说原因 +「重新选择」；没找到给提示 +「手动指定」
+    /// （两者都是就地选目录的 `RepickHsPath`，不再深链设置页）。
     #[test]
     fn hs_path_step_states() {
         let (db, game) = (ready_db(), GameVM::default());
@@ -743,8 +742,8 @@ mod tests {
         assert_eq!(render(&ok.text), "C:\\Hearthstone");
     }
 
-    /// 第 2 / 3 步：日志配置的四态与按钮、卡牌数据的四态（`app.ts:1058-1089`）。
-    /// 外审 U4：引导里恒两个就地开关（内存读取、云统计，页面顺序），勾选照实读设置当前值；不计入五步。
+    /// 第 2 / 3 步：日志配置的四态与按钮、卡牌数据的四态。
+    /// 引导里恒两个就地开关（内存读取、云统计，页面顺序），勾选照实读设置当前值；不计入五步。
     #[test]
     fn privacy_toggles_show_the_current_settings() {
         let (hs, db, game) = (healthy_hs(), ready_db(), GameVM::default());
@@ -907,7 +906,7 @@ mod tests {
         assert_eq!(snapshot["mode"]["uiMode"], json!("normal"));
         assert_eq!(snapshot["mode"]["showEffects"], json!(false));
         assert!(snapshot["mode"]["counterModes"].is_object());
-        // 首启、引导已完成：只写档位与第 5 步那一位，不碰模块（`app.ts:949`）
+        // 首启、引导已完成：只写档位与第 5 步那一位，不碰模块
         let mut done = current.clone();
         done.insert("onboardingDone".into(), json!(true));
         let plan = ui_mode_plan(
@@ -920,7 +919,7 @@ mod tests {
         let mut keys: Vec<&str> = plan.patch.keys().map(String::as_str).collect();
         keys.sort_unstable();
         assert_eq!(keys, vec!["onboardingStep", "uiMode"]);
-        // 首启、引导未完成：快照不含 uiMode（`app.ts:954-955`）
+        // 首启、引导未完成：快照不含 uiMode
         let mut fresh = current;
         fresh.insert("onboardingDone".into(), json!(false));
         let plan = ui_mode_plan(
@@ -937,7 +936,7 @@ mod tests {
         assert_eq!(snapshot["mode"]["showCounters"], json!(false));
     }
 
-    /// IR-E-22：计数器以「落盘值 ⊕ 待确认层」为底——落盘是 never 的格子被待确认层改回 auto，专家抬成 always；
+    /// 计数器以「落盘值 ⊕ 待确认层」为底——落盘是 never 的格子被待确认层改回 auto，专家抬成 always；
     /// 待确认层里的 never 保留；同一格写过多次以最后一次为准。
     #[test]
     fn pending_counter_layer_is_the_base() {
@@ -983,7 +982,7 @@ mod tests {
         );
     }
 
-    /// `composeSnapshot`（IR2-G-25）：换 `mode` 一类、`skin` 一类保留；旧格式 `__kind` 槽位当空、整份覆盖；合起来超限先舍掉
+    /// `composeSnapshot`：换 `mode` 一类、`skin` 一类保留；旧格式 `__kind` 槽位当空、整份覆盖；合起来超限先舍掉
     /// `skin`；`mode` 自己都放不下回 None（调用方回 `snapshotSkipped`）。
     #[test]
     fn mode_snapshot_keeps_skin_and_respects_the_byte_limit() {

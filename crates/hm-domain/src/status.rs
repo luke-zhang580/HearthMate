@@ -1,24 +1,19 @@
-//! 主窗壳的宿主 VM（`AppState.status`，WASM 重写批 1 / 批 2；台账 `ir2/raw/C.md` §1.1 M-00 / M-01 / M-02）。
+//! 主窗壳的宿主 VM（`AppState.status`）。
 //!
-//! # 健康汇总不再扫 DOM
+//! # 健康汇总
 //!
-//! TS 主窗的侧栏健康胶囊、结论条与各组标题计数，都出自 `app.ts` 的 `summarizeStatusRows`：
-//! `renderStatus` 先用 44 处 `setV` 把状态页每一行写成六态之一（`.kv` 上的 `ok` / `warn` / `err` /
-//! `info` / `unknown` 类，或 `hidden` 整行收起），再回头扫描 `#tab-status .st-group .kv` 的类名数
-//! err / warn / unknown。WASM 渲染层没有这份 DOM 可扫，于是搬到宿主：`row_states` 取每行的档位，`health_of`
-//! 再按 `summarizeStatusRows` / `pickFirstErr` / `healthKind` / `pillErrText` / `groupAttentionText` 的口径汇总，
+//! 主窗的侧栏健康胶囊、结论条与各组标题计数都在宿主算：`row_states` 取首页「系统状态」每一行的档位（`ok` / `warn` /
+//! `err` / `info` / `unknown`，或整行收起），`health_of` 按 err / warn / unknown 汇总，
 //! 由 [`status_vm`] 每帧装进 `StatusVM.health`。
 //!
-//! # 行级判定只有一份（WASM 批 2）
+//! # 行级判定只有一份
 //!
-//! 批 1 在这里另写了一份「只定档位」的逐行判定；批 2 起整页（文案 / 动作 / 悬停）由
-//! [`crate::status_page`] 逐行对照 `renderStatus` 判定，[`status_vm`] 用**同一份**行位（`row_slots`，真实设置）
-//! 既出整页又算汇总——改一处两边一起变。只有 err / warn / unknown 三档计入汇总，`ok` 与 `info` 的区分不影响结果。
+//! 整页（文案 / 动作 / 悬停）由 [`crate::status_page`] 逐行判定，[`status_vm`] 用**同一份**行位（`row_slots`，
+//! 真实设置）既出整页又算汇总——改一处两边一起变。只有 err / warn / unknown 三档计入汇总，`ok` 与 `info` 的区分不影响结果。
 //! 设置（[`StatusPageSettings`](crate::status_page::StatusPageSettings)）只改文案、动作与 `st-mem-arena`
 //! 一行的显隐（专家模式才露出；该行恒 info、不计入汇总），所以汇总不随设置变。
 //!
-//! JS 的真值判断逐项照搬：字符串「有值且非空」、布尔「为 true」、数字「非 0」（见 `text_on` /
-//! `flag_on`）。行的顺序与分组就是 `src/renderer/index.html` 里 `.st-group` 的 DOM 顺序。
+//! 真值判断：字符串「有值且非空」、布尔「为 true」、数字「非 0」（见 `text_on` / `flag_on`）。
 //!
 //! 从 hm-app 下沉到这里，调用方直接从本模块引；输入结构、设置读取口（`SettingsView`）与判定
 //! 小函数拆在 [`crate::status_input`]，本模块与 [`crate::status_page`] / [`crate::onboarding`] 都只向下引它。
@@ -83,7 +78,7 @@ const GROUP_ORDER: [StatusGroup; 4] = [
     StatusGroup::System,
 ];
 
-/// 健康汇总（`summarizeStatusRows` + `pickFirstErr` + `healthKind` + 侧栏胶囊文案）：`states` 是页面顺序的行档位。
+/// 健康汇总（含侧栏胶囊文案）：`states` 是页面顺序的行档位。
 fn health_of(hs: &HsVM, states: &[(&'static str, StatusGroup, RowState)]) -> StatusHealthVM {
     let rows: Vec<StatusHealthRowVM> = states
         .iter()
@@ -134,7 +129,7 @@ fn health_of(hs: &HsVM, states: &[(&'static str, StatusGroup, RowState)]) -> Sta
         })
         .collect();
     let pill = if err > 0 {
-        // 安装目录报错说「未找到炉石」（它自带去向），手填目录被拒 / 其余只报错误条数（F2-03 / IR-H2-08）
+        // 安装目录报错说「未找到炉石」（它自带去向），手填目录被拒 / 其余只报错误条数
         if first_err.as_deref() == Some("st-hspath") && !hs_path_rejected(hs) {
             pill_text("status.health.err", None, false)
         } else {
@@ -173,7 +168,7 @@ fn pill_text(key: &str, n: Option<i64>, plural: bool) -> StatusPillVM {
     }
 }
 
-/// 竞技场上下文（`app.ts` 的 `hasArenaContext`）：全量轮次数 → 本赛季轮次数 → 三选一评分 /
+/// 竞技场上下文：全量轮次数 → 本赛季轮次数 → 三选一评分 /
 /// SetDraftMode → 侧车候选 → 当前是竞技场局 → 活动集战绩里有竞技场局，任一即真。
 #[must_use]
 pub fn arena_context(input: &StatusInput<'_>) -> bool {
@@ -269,9 +264,8 @@ mod tests {
         }
     }
 
-    /// 全部状态行的档位（页面顺序，28 行），缺省设置——批 1 的逐行用例只看档位；`st-mem-arena` 在缺省（普通模式）下
-    /// 恒收起，它恒 info、不计入汇总，所以汇总与按真实设置算的 [`status_vm`] 一致（NEW-w2-status-02：此前是两个无生产
-    /// 调用方的 `pub fn`）。
+    /// 全部状态行的档位（页面顺序，28 行），缺省设置——逐行用例只看档位；`st-mem-arena` 在缺省（普通模式）下
+    /// 恒收起，它恒 info、不计入汇总，所以汇总与按真实设置算的 [`status_vm`] 一致。
     fn status_rows(input: &StatusInput<'_>) -> Vec<(&'static str, StatusGroup, RowState)> {
         row_states(&crate::status_page::row_slots(
             input,
@@ -306,7 +300,7 @@ mod tests {
     }
 
     /// 缺省帧（什么都没探到）：安装目录 err、日志目录 warn，进程不在跑只是 info；
-    /// 胶囊按「未找到炉石」说（F2-03），复述行是安装目录。
+    /// 胶囊按「未找到炉石」说，复述行是安装目录。
     #[test]
     fn nothing_found_says_hs_not_found() {
         let hs = HsVM::default();
@@ -336,7 +330,7 @@ mod tests {
         );
     }
 
-    /// 手填目录被拒（IR-H2-08）：胶囊不再叫人「去指定安装目录」，改报错误条数（走复数）。
+    /// 手填目录被拒：胶囊不再叫人「去指定安装目录」，改报错误条数（走复数）。
     #[test]
     fn rejected_hs_path_pill_counts_errors() {
         let (mut hs, db, game, flags) = healthy();
@@ -347,7 +341,7 @@ mod tests {
         assert_eq!(h.pill, pill_text("status.health.errors", Some(1), true));
     }
 
-    /// ERR_PRIORITY（F2-03）：独占全屏排在页面更靠前的存档 / 热键之前；不在优先表里的按页面顺序。
+    /// ERR_PRIORITY：独占全屏排在页面更靠前的存档 / 热键之前；不在优先表里的按页面顺序。
     #[test]
     fn first_err_follows_err_priority_then_page_order() {
         let (mut hs, db, game, mut flags) = healthy();
@@ -402,7 +396,7 @@ mod tests {
         assert_eq!(h.first_err.as_deref(), Some("st-hotkey"));
     }
 
-    /// unknown 与 warn 同档（IR-E-12）：只有「本地玩家未识别」时结论条 / 胶囊不能仍全绿；
+    /// unknown 与 warn 同档：只有「本地玩家未识别」时结论条 / 胶囊不能仍全绿；
     /// 胶囊按 `status.health.pending` 报 warn + unknown 的合计（不走复数）。
     #[test]
     fn unknown_counts_as_pending() {
@@ -424,7 +418,7 @@ mod tests {
         assert_eq!((data.err, data.pending), (0, 1));
     }
 
-    /// IR2-E-18 / IR2-G-02：进行中类（卡库首次下载、日志追赶、后台更新 / 等待数据源）记 info 不计入；
+    /// 进行中类（卡库首次下载、日志追赶、后台更新 / 等待数据源）记 info 不计入；
     /// 数据降级（落后且连不上 / 更新失败）至少 warn；联网增强失败合成一行 warn，云统计降级本行只写 info。
     #[test]
     fn progress_rows_are_info_and_degradations_are_warn() {
@@ -632,7 +626,7 @@ mod tests {
         assert_eq!(h.first_err.as_deref(), Some("st-pending-matches"));
     }
 
-    /// 悬浮层开关行（F2-02）与日志配置行（F2-01）：关掉 warn、锁定 info；写失败 err、需重启 warn。
+    /// 悬浮层开关行与日志配置行：关掉 warn、锁定 info；写失败 err、需重启 warn。
     #[test]
     fn overlay_switch_and_log_config_rows() {
         let (mut hs, db, game, mut flags) = healthy();
@@ -667,7 +661,7 @@ mod tests {
         );
     }
 
-    /// NEW-w2-status-02：设置只改 `st-mem-arena` 一行的显隐（专家模式才露出），该行恒 info——[`status_vm`] 按真实设置
+    /// 设置只改 `st-mem-arena` 一行的显隐（专家模式才露出），该行恒 info——[`status_vm`] 按真实设置
     /// 出的整页多了这一行，健康汇总却与缺省设置下的一致。
     #[test]
     fn health_ignores_page_settings_even_when_mem_arena_shows() {
