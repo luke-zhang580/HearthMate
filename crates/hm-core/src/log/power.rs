@@ -3725,7 +3725,7 @@ impl PowerLogParser {
 
     /// 这次区移动所在的块上下文（B2-07 / CR-50 / B2-06 / R20 / 第十二轮）：最内层块的序号与发起方、
     /// CREATOR 的控制者、是否在 GAME_RESET 块内、抽牌来源、最内层 POWER / TRIGGER 块的发起实体；
-    /// 构筑另带本实体 PLAY 的目标观测、目标实体与来源事实。
+    /// 构筑另带本实体 PLAY 的目标观测、目标实体、到此刻为止的实付法力与来源事实。
     fn zone_block_ctx(&self, id: i64) -> ZoneBlockCtx {
         let top = self.play_stack.last();
         let creator_eid = self.tag_int(id, "CREATOR");
@@ -3733,14 +3733,20 @@ impl PowerLogParser {
             .play_stack
             .iter()
             .rfind(|b| b.block_type == "PLAY" && b.entity_id == id);
-        let (play_target, play_target_entity, origin) = if self.is_bg() {
-            (crate::events::PlayTargetObservation::default(), None, None)
+        let (play_target, play_target_entity, play_payment, origin) = if self.is_bg() {
+            (
+                crate::events::PlayTargetObservation::default(),
+                None,
+                None,
+                None,
+            )
         } else {
             (
                 own_play.map(|b| b.play_target.clone()).unwrap_or_default(),
                 own_play
                     .and_then(|b| b.target_entity_id)
                     .filter(|target| *target > 0),
+                own_play.and_then(|b| b.payment).map(|(_, spent)| spent),
                 self.origin_observation(id).map(Box::new),
             )
         };
@@ -3760,6 +3766,7 @@ impl PowerLogParser {
             in_game_reset: self.play_stack.iter().any(|b| b.block_type == "GAME_RESET"),
             play_target,
             play_target_entity,
+            play_payment,
             origin,
             draw_source_card_id: effect_block.filter(|b| b.entity_id != id).and_then(|b| {
                 let card_id = self.card_id_of(b.entity_id);
@@ -6643,6 +6650,207 @@ Info[0] = [entityName=X id=77 zone=HAND zonePos=1 cardId=BG_X player=1]
             Vec::<(i64, i64)>::new(),
             "战棋不发"
         );
+    }
+
+    /// 每条 Zone 事件的（实体、卡号、从、到、块上下文里的打出实付），按发出顺序。
+    fn zone_payments(events: &[PowerEvent]) -> Vec<(i64, &str, &str, &str, Option<i64>)> {
+        events
+            .iter()
+            .filter_map(|e| match e {
+                PowerEvent::Zone {
+                    entity_id,
+                    card_id,
+                    from,
+                    to,
+                    block_ctx,
+                    ..
+                } => Some((
+                    *entity_id,
+                    card_id.as_str(),
+                    from.as_str(),
+                    to.as_str(),
+                    block_ctx.play_payment,
+                )),
+                _ => None,
+            })
+            .collect()
+    }
+
+    /// 实付随打出的牌自己的区移动走：真实夹具里英雄技能（变形）付了费但自己的 PLAY 块里没有它的
+    /// 区移动，块里生成的附魔的移动不带实付；对手随后打出英雄牌 AV_205（5 费）的入场带 `Some(5)`，
+    /// 整局只有这一条带值（夹具从局中截起，这张牌最后已知的区是 DECK，入场记作 DECK→PLAY），
+    /// 同块里被换下的旧英雄技能的移动带 `None`；己方零费打出的致聋术（JAM_022，块里没有资源增量）
+    /// 入场带 `None`。
+    #[test]
+    fn play_payment_rides_only_the_played_cards_own_zone_move_in_a_real_log() {
+        const LOG: &str =
+            include_str!("../../tests/fixtures/power-log/armor-absorb-2026-11-01.log");
+        let lines: Vec<&str> = LOG.lines().collect();
+        for chunk in [1, usize::MAX] {
+            let mut p = PowerLogParser::new();
+            let mut events = Vec::new();
+            for batch in lines.chunks(chunk) {
+                for line in batch {
+                    p.handle_line_into(line, &mut events);
+                }
+            }
+            let zones = zone_payments(&events);
+            let paid: Vec<_> = zones
+                .iter()
+                .filter(|(.., payment)| payment.is_some())
+                .copied()
+                .collect();
+            assert_eq!(
+                paid,
+                [(77, "AV_205", "DECK", "PLAY", Some(5))],
+                "chunk {chunk}"
+            );
+            let hero_power: Vec<_> = zones
+                .iter()
+                .filter(|(id, ..)| *id == 94)
+                .map(|(_, card_id, from, to, payment)| (*card_id, *from, *to, *payment))
+                .collect();
+            assert_eq!(
+                hero_power,
+                [
+                    ("CS2_017_HS2", "CREATED", "PLAY", None),
+                    ("CS2_017_HS2", "PLAY", "SETASIDE", None),
+                ],
+                "英雄技能只有开局快照的入场与被英雄牌换下（发生在 AV_205 的 PLAY 块里）两次移动，\
+                 自己的 PLAY 块里没有区移动 chunk {chunk}"
+            );
+            let hero_power_enchant: Vec<_> = zones
+                .iter()
+                .filter(|(id, ..)| *id == 125)
+                .map(|(_, card_id, from, to, payment)| (*card_id, *from, *to, *payment))
+                .collect();
+            assert_eq!(
+                hero_power_enchant,
+                [
+                    ("", "CREATED", "SETASIDE", None),
+                    ("CS2_017o", "SETASIDE", "PLAY", None),
+                ],
+                "chunk {chunk}"
+            );
+            assert_eq!(
+                zone_ctx(&events, 15, "PLAY").play_payment,
+                None,
+                "chunk {chunk}"
+            );
+        }
+    }
+
+    /// 实付只挂在打出的实体自己的移动上：2 费法术的入场与同块里随后的 PLAY→GRAVEYARD 都带 `Some(2)`
+    /// （入场因再次移区而提前发出，值是观察到入场那一刻的累计）；它 POWER 子块里生成的衍生物带
+    /// `None`；块里没有资源增量的零费打出带 `None`，也不发实付标签。
+    #[test]
+    fn play_payment_follows_only_the_played_entity_inside_its_own_block() {
+        use crate::events::PLAY_MANA_SPENT_TAG;
+        const SCRIPT: &str = "@1 STEP=MAIN_READY
++40 CS2_029
+:t=S
+:p=1
+:z=HAND
++50 CS2_029
+:t=S
+:p=1
+:z=HAND
+@2 NUM_RESOURCES_SPENT_THIS_GAME=3
+>PLAY 40 0
+@2 NUM_RESOURCES_SPENT_THIS_GAME=5
+@40 z=PLAY
+>POWER 40 0
++41 CS2_029t
+:t=M
+:p=1
+:z=PLAY
+.
+@40 z=GRAVEYARD
+.
+>PLAY 50 0
+@50 z=PLAY
+@50 z=GRAVEYARD
+.";
+        for (mode, events) in run_both_ways(SCRIPT).iter().enumerate() {
+            assert_eq!(
+                zone_payments(events),
+                [
+                    (40, "CS2_029", "CREATED", "HAND", None),
+                    (50, "CS2_029", "CREATED", "HAND", None),
+                    (41, "CS2_029t", "CREATED", "PLAY", None),
+                    (40, "CS2_029", "HAND", "PLAY", Some(2)),
+                    (40, "CS2_029", "PLAY", "GRAVEYARD", Some(2)),
+                    (50, "CS2_029", "HAND", "PLAY", None),
+                    (50, "CS2_029", "PLAY", "GRAVEYARD", None),
+                ],
+                "mode {mode}"
+            );
+            assert_eq!(
+                player_tags(events, &[PLAY_MANA_SPENT_TAG]),
+                [(1, PLAY_MANA_SPENT_TAG, 2)],
+                "mode {mode}"
+            );
+        }
+    }
+
+    /// 被奥秘反制的打出照样带实付：法术反制先于推迟发出的入场触发，入场仍带 `Some(4)`，
+    /// 且目标观测已封口为被反制。
+    #[test]
+    fn play_payment_is_kept_for_countered_plays() {
+        use crate::events::{PlayResolution, PlayTarget};
+        const SCRIPT: &str = "@1 STEP=MAIN_READY
++40 CS2_029
+:t=S
+:p=1
+:z=HAND
++66 EX1_287
+:t=S
+:p=2
+:z=SECRET
+@2 NUM_RESOURCES_SPENT_THIS_GAME=3
+>PLAY 40 0
+@2 NUM_RESOURCES_SPENT_THIS_GAME=7
+@40 z=PLAY
+>TRIGGER 66 0
+@40 CANT_PLAY=1
+.
+.";
+        for (mode, events) in run_both_ways(SCRIPT).iter().enumerate() {
+            let ctx = zone_ctx(events, 40, "PLAY");
+            assert_eq!(ctx.play_payment, Some(4), "mode {mode}");
+            assert_eq!(
+                ctx.play_target.resolution(),
+                PlayResolution::Sealed {
+                    target: PlayTarget::NoTarget,
+                    countered: true
+                },
+                "mode {mode}"
+            );
+        }
+    }
+
+    /// 战棋不带实付：同一段脚本在构筑里入场带 `Some(3)`，在战棋里恒 `None`。
+    #[test]
+    fn play_payment_is_not_carried_in_battlegrounds() {
+        const SCRIPT: &str = "@1 STEP=MAIN_READY
++40 BGS_001
+:t=M
+:p=1
+:z=HAND
+@2 NUM_RESOURCES_SPENT_THIS_GAME=3
+>PLAY 40 0
+@2 NUM_RESOURCES_SPENT_THIS_GAME=6
+@40 z=PLAY
+.";
+        for (game_type, expected) in [("GT_RANKED", Some(3)), ("GT_BATTLEGROUNDS", None)] {
+            for (mode, events) in run_both_ways_in(Some(game_type), SCRIPT).iter().enumerate() {
+                assert_eq!(
+                    zone_ctx(events, 40, "PLAY").play_payment,
+                    expected,
+                    "{game_type} mode {mode}"
+                );
+            }
+        }
     }
 
     /// `card-support-questions.md` Q8 五个实体标签的 entityTag 事件，按发出顺序。

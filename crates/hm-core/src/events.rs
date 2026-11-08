@@ -375,7 +375,7 @@ pub enum PowerEvent {
 /// [`PowerEvent::ActionRollback`] 为准（B2-06）。
 ///
 /// 战棋局只填块序号、发起方、CREATOR 控制者、抽牌来源与块发起实体：`play_target` 恒为已封口的
-/// 未知目标，`play_target_entity` 与 `origin` 恒为 `None`（tracker 在战棋里不消费这几项）。
+/// 未知目标，`play_target_entity`、`play_payment` 与 `origin` 恒为 `None`（tracker 在战棋里不消费这几项）。
 ///
 /// 只由解析器构造：没有缺省值，以免「块信息未知」被冒充成「不在任何块里」；`non_exhaustive`
 /// 让别的 crate（含集成测试）造不出块上下文，只能经解析器拿到。
@@ -403,6 +403,17 @@ pub struct ZoneBlockCtx {
     /// `r12-parser-spec.md` 第 3 项）；`Target=0` / 缺省 / 这次移动不是它自己的打出 → `None`。
     /// 战棋恒 `None`。
     pub play_target_entity: Option<i64>,
+    /// 本次移动是该实体自己 PLAY 块里的移动时，该块到此刻为止打出者实际支付的法力
+    /// （`NUM_RESOURCES_SPENT_THIS_GAME` 的累计增量，与 `HM_PLAY_MANA_SPENT` 同一份）；
+    /// 不是自己打出的移动、没付费、或战棋 → `None`。英雄技能的 PLAY 块里没有它自己的区移动，
+    /// 所以天然不带。
+    ///
+    /// 「此刻」是解析器观察到这次移动的那一刻（独立的 `ZONE` 行，或携带它的 `SHOW_ENTITY` /
+    /// `FULL_ENTITY` 定义块收尾）：打出的入场推迟到块尾（同一实体在块内再次移区时提前）才发出，
+    /// 但块上下文随其它字段一起在观察时冻结，块内之后再付的费不回写。真实日志里付费行总在这张牌
+    /// 的区移动之前，所以它就是该块的实付；该实体在同一块内随后的移动（法术 PLAY→GRAVEYARD）
+    /// 也带同一数值。
+    pub play_payment: Option<i64>,
     /// 本次移动时的来源事实；只在原始日志路径流转，不写入事件 JSON。
     /// 装箱：内联会让每个 `PowerEvent` 都按它的尺寸复制（clippy `large_enum_variant`）。
     pub origin: Option<Box<EntityOriginObservation>>,
