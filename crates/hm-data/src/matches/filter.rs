@@ -1,7 +1,6 @@
 //! 战绩筛选。
 //!
-//! 页 / 汇总 / CSV 导出共用这一处口径。**空串等于不筛**——TS 里靠 `if (filter?.x && …)`
-//! 的真值判断表达，渲染层的 `matchPageFilterOf` 正是把缺省项补成空串再传过来的，
+//! 页 / 汇总 / CSV 导出共用这一处口径。**空串等于不筛**——界面的筛选表单把没填的项当空串发过来，
 //! 所以这条不是可有可无的细节。
 
 use hm_core::rank::rank_label;
@@ -37,7 +36,7 @@ pub struct MatchFilter {
     pub rank_tier: Option<String>,
 }
 
-/// JS 真值语义：`None` 与 `Some("")` 都算「没填」。
+/// `None` 与 `Some("")` 都算「没填」。
 fn active(value: &Option<String>) -> Option<&str> {
     match value {
         Some(s) if !s.is_empty() => Some(s.as_str()),
@@ -46,7 +45,7 @@ fn active(value: &Option<String>) -> Option<&str> {
 }
 
 impl MatchFilter {
-    /// 是否一项都没填（等价 TS 的 `filter === undefined` 快路径）。
+    /// 是否一项都没填。
     #[must_use]
     pub fn is_empty(&self) -> bool {
         active(&self.game_type).is_none()
@@ -73,9 +72,9 @@ impl MatchFilter {
         }
     }
 
-    /// 记忆化缓存键（TS 用 `JSON.stringify(filter)`）。
+    /// 记忆化缓存键。
     ///
-    /// 只要求「不同筛选 → 不同键」，不要求与 TS 逐字节相同（缓存不落盘）。
+    /// 只要求「不同筛选 → 不同键」（缓存不落盘，键的形状可以变）。
     #[must_use]
     pub fn cache_key(&self) -> String {
         fn f(v: &Option<String>) -> &str {

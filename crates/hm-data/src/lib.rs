@@ -22,16 +22,16 @@
 //!   pending-matches.json            落库失败的受控重试队列（v1）
 //!   decks.json / decks.json.wal     卡组库快照 + 增量
 //!   arena.json                      竞技场轮次（{ runs: [...] }；别的根形状按损坏改名留底）
-//!   arena-packages.json             本机「传说 → 组卡」表（{ version: 1, groups: {...} }；WP-4D，缺文件即空表）
+//!   arena-packages.json             本机「传说 → 组卡」表（{ version: 1, groups: {...} }；缺文件即空表）
 //!   quality.json                    品质档案 v2（{ version: 2, global: { dbfId: premium } }）
-//!   replays/<sourceKey>.log.gz      每局 Power.log 片段（WP-4E，新文件；缺失即「无回放」，见 matches::snippet）
+//!   replays/<sourceKey>.log.gz      每局 Power.log 片段（缺失即「无回放」，见 matches::snippet）
 //!   <任意上述文件>.corrupt-<ts>     损坏备份（最多保留 5 份）
 //!   .<文件名>.<pid>.<hex8>.tmp      原子写临时文件（启动期清理超龄的）
 //! ```
 //!
 //! 逐项的字节格式见各子模块的模块级文档。
 //!
-//! # 缓存文件名与格式（**必须与 TS 逐字节兼容**）
+//! # 缓存文件名与格式
 //!
 //! 老用户升级后要能**直接读**现有文件，不做任何迁移。卡库 / 云统计涉及的全部文件：
 //!
@@ -42,20 +42,20 @@
 //! | `<cacheDir>/card-sets-v1.json` | `{ v: 1, standardBuild?, arenaBuild?, standard?: string[], arena?: string[] }`（两表写前排序） | `v != 1` 忽略 | [`cards::sets`] |
 //! | `data/cards-snapshot-<locale>.json.gz` | gzip 的 `{ v, locale, build, generatedAt, cards }` | `v != 1` 忽略 | [`cards::snapshot`] |
 //! | `<userData>/cards/related-cards.json`、`data/related-cards.json` | `{ children: {dbfId: number[]}, parents: {dbfId: number} }`（键是字符串化 dbfId） | 无版本；深校验 + 条目数闸门 | [`cards::related`] |
-//! | `<userData>/firestone-pack.json`、`data/firestone-pack.json` | `{ version, extractedAt, related, groups, endpoints? }` | 按 `version` 择优 | [`cards::firestone`] |
+//! | `<userData>/cards/firestone-pack.json`、`data/firestone-pack.json` | `{ version, extractedAt, related, groups, endpoints? }` | 按 `version` 择优 | [`cards::firestone`] |
 //! | `<userData>/meta-stats.json`、`data/meta-stats.json` | `{ version?, _sample?, cards: {id: MetaCardStats} }` | 无版本；逐条 sanitize | [`meta`] |
 //! | `<userData>/archetypes.json`、`data/archetypes.json` | `{ version?, patch?, archetypes: [] }`（`coreCards` 兼容 v2/v3） | 无版本；逐条校验，半合法条目整条丢 | [`archetypes::db`] |
-//! | `<userData>/cloud-endpoints.json` | `CloudEndpointsConfig` 的**部分**字段；另有数据源基址四键 `cardsApiBase` / `cardArtBase` / `premiumArtBase` / `cnCardsApiBase`（WP-4F，两个加载器互不认对方的键） | 无版本；逐字段校验，非法回退内置 | [`cloud::endpoints`]、[`net::sources`] |
+//! | `<userData>/cloud-endpoints.json` | `CloudEndpointsConfig` 的**部分**字段；另有数据源基址四键 `cardsApiBase` / `cardArtBase` / `premiumArtBase` / `cnCardsApiBase`（两个加载器互不认对方的键） | 无版本；逐字段校验，非法回退内置 | [`cloud::endpoints`]、[`net::sources`] |
 //! | `<cacheDir>/cloud-cache/<key>.json` | `{"fetchedAt":<number>,"data":<端点原始载荷>}` | 无版本；`fetchedAt` 固定写在最前 | [`cloud::service`] |
 //! | `<userData>/cards/art/<压平的缓存键>.png` | 裸 PNG/JPEG/WebP 字节 | 无版本；魔数校验 | [`art::cache`] |
 //!
 //! 两个共同口径：
 //!
-//! 1. **整值 `f64` 写成整数**。TS 的 `JSON.stringify(4)` 出 `4`，Rust 的 `f64` 默认出
+//! 1. **整值 `f64` 写成整数**。现有文件与 HSJSON 原文里整值都是 `4` 这样的形态，Rust 的 `f64` 默认出
 //!    `4.0`；`cost` / `attack` / `health` / `techLevel` / `runeCost.*` / `fetchedAt` /
-//!    metaStats 的三个 `*N` 都过 `cards::serialize_f64_compact`，字节形态与 TS 一致。
-//! 2. **缺省即不写**。TS 里 `undefined` 的可选字段在 JSON 里不出现，Rust 侧一律
-//!    `Option<T>` + `skip_serializing_if`（规格 §2.1）。
+//!    metaStats 的三个 `*N` 都过 `cards::serialize_f64_compact`，字节形态不变。
+//! 2. **缺省即不写**。可选字段缺省时在 JSON 里不出现，Rust 侧一律
+//!    `Option<T>` + `skip_serializing_if`。
 
 #![deny(unsafe_code)]
 #![deny(missing_debug_implementations)]

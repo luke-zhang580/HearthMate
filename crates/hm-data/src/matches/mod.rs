@@ -9,15 +9,14 @@
 //! | [`csv`] | 导出 CSV（BOM、本地 ISO 时间、公式注入防护） |
 //! | [`clear`] | 「手动清除战绩」的先备份后清空顺序与结果形态 |
 //! | [`pending`] | 落库失败的受控重试队列与退出前 spill |
-//! | [`insights`] | 战绩的二次统计：留牌统计（WP-4B，F1-02） |
-//! | [`snippet`] | 每局 Power.log 片段的截取、压缩存取与保留上限（WP-4E，新文件 `replays/`） |
-//! | [`view`] | 摘要的展示投影（WASM 批 1）：分桶条行、战棋名次指标、分享图数字 |
-//! | [`panels`] | 战绩页各卡片的展示投影（WASM 批 2 补缺，r10）：四宫格行、战棋统计卡、留牌百分比、归档按月条 |
+//! | [`insights`] | 战绩的二次统计：留牌统计、单局留牌对比 |
+//! | [`snippet`] | 每局 Power.log 片段的截取、压缩存取与保留上限（`replays/` 目录） |
+//! | [`view`] | 摘要的展示投影：分桶条行、战棋名次指标、分享图数字 |
+//! | [`panels`] | 战绩页各卡片的展示投影：四宫格行、战棋统计卡、留牌百分比、归档按月条 |
 //!
 //! # 卡组码 → 牌表指纹
 //!
-//! `deckStats()` 要把「同一副牌的多个卡组码」并到一起（摘要里的 `byDeckList` 随 IR-G1c-11 删除），
-//! 这需要 `deckListFingerprint`。本包声明 [`DeckFingerprint`]
+//! `deckStats()` 要把「同一副牌的多个卡组码」并到一起，这需要牌表指纹。本包声明 [`DeckFingerprint`]
 //! 这个注入点：生产（`hm-app` 的 `Stores::open`）注入 [`CoreDeckFingerprint`]，
 //! 即转调 `hm_core::deckstring::deck_list_fingerprint`；`MatchStoreOptions::fingerprint`
 //! 缺省时仍是 [`NoDeckFingerprint`]（按卡组码原文聚合，只给单测与工具用）。
@@ -62,8 +61,7 @@ pub trait DeckFingerprint: std::fmt::Debug + Send + Sync {
 
 /// 缺省实现：一律解不出（`MatchStoreOptions::fingerprint` 未注入时的回退）。
 ///
-/// 效果等同于 TS 里 `deckListFingerprint` 对非法码返回 `undefined` 的分支：
-/// `deckStats` 退化为按卡组码原文聚合。
+/// 效果：`deckStats` 退化为按卡组码原文聚合。
 #[derive(Debug, Clone, Copy, Default)]
 pub struct NoDeckFingerprint;
 

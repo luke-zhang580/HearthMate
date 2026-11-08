@@ -270,7 +270,7 @@ pub fn mulligan_summary<'a>(
 /// - 与建议一致只看「建议留 / 建议换」的张次（中性不计）。
 ///
 /// 与上面按局归并的 [`mulligan_summary`] 不同：这里逐**张**给结论，界面逐张画留 / 换。
-/// 起手为空（旧记录 / 战棋）时 `None`（TS 的 `renderMatchMulligan` 此时不占行）。
+/// 起手为空（旧记录 / 战棋）时 `None`（界面此时不画这一块）。
 #[must_use]
 pub fn match_mulligan_view(m: &MatchMulligan) -> Option<MatchMulliganViewVM> {
     if m.initial.is_empty() {
@@ -614,8 +614,8 @@ mod tests {
         }
     }
 
-    /// `rendererMulligan.test.ts`「matchInsights：逐张决策与建议一致，同名多张按张次扣换掉的数量」与
-    /// 「展开行『留牌对比』…」：留 / 换、是否与建议一致、换入的牌、一致张次 / 有建议张次。
+    /// 逐张决策与建议一致，同名多张按张次扣换掉的数量：留 / 换、是否与建议一致、换入的牌、
+    /// 一致张次 / 有建议张次。
     #[test]
     fn match_mulligan_view_matches_ts_decisions() {
         use MulliganAdvice::{Keep, Swap};

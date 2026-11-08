@@ -7,7 +7,7 @@
 //! # 磁盘格式
 //!
 //! `<cacheDir>/card-sets-v1.json`：`{ v: 1, standardBuild?: number, arenaBuild?: number,
-//! standard?: string[], arena?: string[] }`，两个列表写盘前都排序（TS `[...set].sort()`）。
+//! standard?: string[], arena?: string[] }`，两个列表写盘前都排序。
 //! 没有 `standardBuild` 的缓存照读系列表，但标准系列按「build 未知」重拉一次。
 
 use serde::{Deserialize, Serialize};
@@ -24,7 +24,7 @@ pub const ARENA_SETS_MIN_MATCHED: usize = 150;
 pub const CARD_SETS_MIN_DISTINCT: usize = 3;
 const CARD_SETS_MAX_DISTINCT: usize = 20;
 
-/// [`derive_sets_from`] 的结果（TS 的 `CardSetsDeriveResult` 判别联合）。
+/// [`derive_sets_from`] 的结果：派生成功给已排序的系列码，否则给拒绝原因。
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum CardSetsDeriveResult {
     Ok {
@@ -81,7 +81,7 @@ const OFFICIAL_STANDARD_MAX_PAGES: i64 = 8;
 /// 单页体积上限。
 pub const OFFICIAL_STANDARD_MAX_BYTES: u64 = 8 * 1024 * 1024;
 
-/// 官网 `?set=standard` 第 `page` 页的 URL（逐字符与 TS 一致）。
+/// 官网 `?set=standard` 第 `page` 页的 URL。
 #[must_use]
 pub fn official_standard_page_url(api_base: &str, page: u32) -> String {
     format!(

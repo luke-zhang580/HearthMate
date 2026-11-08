@@ -83,7 +83,7 @@ fn seed(dir: &Path, active: &[Value], archived: &[Value]) -> PathBuf {
     file
 }
 
-/* ─────────────── 旧算法（r13 及以前：每次为活动集逐条现算键），作对拍基准 ─────────────── */
+/* ─────────────── 旧算法（每次为活动集逐条现算键），作对拍基准 ─────────────── */
 
 fn old_scope(store: &mut MatchStore, include_archived: bool) -> Vec<Slot> {
     let archived = include_archived && store.ensure_archive_cache();
@@ -449,7 +449,7 @@ fn active_key_memo_follows_every_write_site_without_rebuild() {
     assert_eq!(store.active_keys_builds, 1);
     assert_memo_matches_recompute(&store, "第一次含归档");
 
-    // 落库最新一局：插在末尾，随即滚掉最旧一条（旧记录 L0）
+    // 落库最新一局：插在末尾，随即滚掉最旧一条（活动集第一条，是旧记录）
     let newest = T0 + 3000 * MIN;
     store.append_unique(&sourced(newest)).expect("落库");
     assert_eq!(store.len(), MATCH_ACTIVE_RECORDS_MAX);
@@ -731,7 +731,7 @@ fn active_key_memo_invalidation_conditions() {
 
 /* ─────────────────────────── ④ 旧记录路径不再每次重建 ─────────────────────────── */
 
-/// ④：活动集全是旧记录（M-09 的 255–279 ms 路径）。换筛选、分页、对阵矩阵、归档行查找、落库后的摘要、
+/// ④：活动集全是旧记录。换筛选、分页、对阵矩阵、归档行查找、落库后的摘要、
 /// 改笔记、补侧车分数之后都不再整份重建——旧实现每一步都要为活动集逐条算一遍 SHA-256。
 #[test]
 fn legacy_records_keys_are_built_once_across_filters_reads_and_writes() {

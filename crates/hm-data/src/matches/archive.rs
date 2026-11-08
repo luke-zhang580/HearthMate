@@ -11,7 +11,7 @@
 //! ```
 //!
 //! `total` 是全部归档局数（含战棋，界面「已归档 N 局」）；`months` 只算**非战棋**局
-//! （IR-H2-04③，与战绩汇总的 `months` 同口径：战棋「前四记 WON」不算胜），所以
+//! （与战绩汇总的 `months` 同口径：战棋「前四记 WON」不算胜），所以
 //! `months` 各桶 `total` 之和可以小于 `total`。盘上索引缺存储层的口径标记就重建一次
 //! （`store.rs` 的 `ARCHIVE_INDEX_ONLY_FLAG`）。
 //!
@@ -19,7 +19,7 @@
 //! 不必为了一个「共几局」把整份 JSONL 重读一遍。`clearAll` 把归档截成 0 字节，
 //! size 同样变化，不存在「清空后还报旧数字」。
 //!
-//! 路径派生（大小写不敏感地去掉末尾扩展名，与 TS 的正则一致）：
+//! 路径派生（大小写不敏感地去掉末尾扩展名）：
 //!
 //! | 输入 | 输出 |
 //! | --- | --- |
@@ -43,7 +43,7 @@ use crate::fs::FsError;
 /// 归档索引格式版本；口径变化时 +1，旧索引直接重建。
 pub const MATCH_ARCHIVE_INDEX_VERSION: i64 = 1;
 
-/// 去掉末尾扩展名（大小写不敏感），对应 TS 的 `.replace(/\.json$/i, '')`。
+/// 去掉末尾扩展名（大小写不敏感）；没有这个扩展名就原样返回。
 fn strip_ext_ci(path: &str, ext: &str) -> String {
     if path.len() >= ext.len() && path[path.len() - ext.len()..].eq_ignore_ascii_case(ext) {
         path[..path.len() - ext.len()].to_string()
@@ -59,14 +59,14 @@ pub fn match_archive_path(file: &Path) -> PathBuf {
     PathBuf::from(format!("{}.archive.jsonl", strip_ext_ci(&text, ".json")))
 }
 
-/// `matches.archive.jsonl` → `matches.archive.index.json`（TS `matchArchiveIndexPath`，规格 D4）。
+/// `matches.archive.jsonl` → `matches.archive.index.json`。
 #[must_use]
 pub fn match_archive_index_path(archive_file: &Path) -> PathBuf {
     let text = archive_file.to_string_lossy();
     PathBuf::from(format!("{}.index.json", strip_ext_ci(&text, ".jsonl")))
 }
 
-/// 归档按月聚合索引（TS `MatchArchiveIndex`，规格 D4）。
+/// 归档按月聚合索引。
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 pub struct MatchArchiveIndex {
     /// 格式版本。
@@ -75,7 +75,7 @@ pub struct MatchArchiveIndex {
     pub size: u64,
     /// 归档条数（含战棋）。
     pub total: i64,
-    /// 按月胜负（只算非战棋，IR-H2-04③）。
+    /// 按月胜负（只算非战棋）。
     pub months: IndexMap<String, MatchSummaryBucket>,
 }
 
@@ -93,7 +93,7 @@ impl MatchArchiveIndex {
 
     /// 计入一条归档记录（不动 `size`；增量追加时由调用方改指纹）。
     ///
-    /// 战棋局只进 `total`、不进 `months`（IR-H2-04③，用户拍板 2026-09-24）：与战绩汇总同口径，
+    /// 战棋局只进 `total`、不进 `months`（用户拍板 2026-09-24）：与战绩汇总同口径，
     /// 战棋按名次统计、不计胜负。
     pub fn add(&mut self, rec: &MatchRecord, tz: LocalTz) {
         self.total += 1;
@@ -218,7 +218,7 @@ pub struct ArchiveAppend {
     pub lines: Vec<(u64, u32)>,
 }
 
-/// 追加归档（TS `appendMatchArchive`，规格 D-01）：一次 `O_APPEND` 写入 + fsync。
+/// 追加归档：一次 `O_APPEND` 写入 + fsync。
 ///
 /// 批次前置换行隔离上次崩溃可能留下的半行（JSONL 读取方跳过空行即可）。
 /// **返回 `Err` 表示未写入，调用方不得裁剪。**
@@ -273,7 +273,7 @@ pub fn append_match_archive(
     })
 }
 
-/// 归档里的一行：清洗后的记录 + 它在文件里的位置（B4-02 的轻量缓存据此按需回读整条）。
+/// 归档里的一行：清洗后的记录 + 它在文件里的位置（存储层的轻量缓存据此按需回读整条）。
 #[derive(Debug, Clone)]
 pub struct ArchiveLine {
     /// 清洗后的记录。
@@ -305,7 +305,7 @@ fn archive_lines(bytes: &[u8]) -> impl Iterator<Item = ArchiveLine> + '_ {
     })
 }
 
-/// 一行 → 记录：逐行有损解码（CR-31 同口径），空白 / 半行 / 非法 JSON / 清洗不过返回 `None`。
+/// 一行 → 记录：逐行有损解码（`from_utf8_lossy`），空白 / 半行 / 非法 JSON / 清洗不过返回 `None`。
 #[must_use]
 pub fn parse_match_archive_line(raw: &[u8]) -> Option<MatchRecord> {
     if raw.iter().all(u8::is_ascii_whitespace) {
@@ -377,8 +377,8 @@ pub fn read_match_archive(file: &Path) -> Vec<MatchRecord> {
 
 /// 读取归档文件，区分「不存在 = 空」与「读失败 = 错误」。
 ///
-/// 按**字节**切行、逐行有损解码（CR-31 同口径）：截在多字节字符中间的半行只算坏行，
-/// GBK 字节换成 U+FFFD 后该行 JSON 仍合法就保留（TS `readFileSync(file, 'utf8')` 同口径）。
+/// 按**字节**切行、逐行有损解码：截在多字节字符中间的半行只算坏行，
+/// GBK 字节换成 U+FFFD 后该行 JSON 仍合法就保留。
 /// 旧实现 `read_to_string` 遇到一个非法字节就整份失败——全部归档记录从「含归档」里消失。
 ///
 /// # Errors
@@ -470,7 +470,7 @@ mod tests {
     }
 
     /// 半行截在多字节 UTF-8 中间（追加中途被杀 / 掉电）。旧实现 `read_to_string`
-    /// 整份失败 → 一条都读不出；现在只丢那一行（TS `readMatchArchive` 口径）。
+    /// 整份失败 → 一条都读不出；现在只丢那一行。
     #[test]
     fn utf8_torn_half_line_only_drops_that_line() {
         let dir = tempfile::tempdir().expect("临时目录");
@@ -550,7 +550,7 @@ mod tests {
         assert!(decode_archive_index("not json").is_none());
     }
 
-    /// IR-H2-04③（用户拍板 2026-09-24）：归档索引的 `months` 只算非战棋局，与战绩汇总同口径
+    /// 用户拍板 2026-09-24：归档索引的 `months` 只算非战棋局，与战绩汇总同口径
     /// （战棋「前四记 WON」不算胜）；`total` 仍是全部归档局数（「已归档 N 局」不变）。
     /// 旧实现把单人 / Duo 战棋都记进当月胜负。
     #[test]

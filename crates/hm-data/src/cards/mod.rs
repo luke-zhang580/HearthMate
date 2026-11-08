@@ -102,7 +102,7 @@ pub struct CardDataWire {
 }
 
 impl CardDataWire {
-    /// `collectible === true`（TS 侧可选字段，缺省当 false）。
+    /// `collectible` 为 `true`（可选字段，缺省当 false）。
     #[cfg(test)]
     #[must_use]
     pub fn is_collectible(&self) -> bool {
@@ -113,7 +113,7 @@ impl CardDataWire {
     ///
     /// 数值一律取整：HSJSON 的 `cost` / `attack` / `health` / `techLevel` / `runeCost.*`
     /// 恒为整数（[`crate::cards::snapshot::is_valid_card_data`] 只放行有限值），
-    /// 这里做唯一一次 `f64 → i64`；可选布尔按 TS 的「缺省当 false」摊平。
+    /// 这里做唯一一次 `f64 → i64`；可选布尔按「缺省当 false」摊平。
     #[must_use]
     pub fn to_core(&self) -> CardData {
         self.clone().into()
@@ -216,7 +216,7 @@ impl From<&CardData> for CardDataWire {
     }
 }
 
-/// 大写后的类型码；缺省为空串（与 TS 的 `(c.type ?? '').toUpperCase()` 一致）。
+/// 大写后的类型码；缺省为空串。
 ///
 /// [`CardData`] 是 hm-core 的类型，本包加不了固有方法，写成自由函数。
 #[must_use]
@@ -290,7 +290,7 @@ pub(crate) fn write_json_atomic<T: serde::Serialize + ?Sized>(
     crate::fs::write_json_atomic(path, &value, None, crate::fs::AtomicWriteOptions::fast())
 }
 
-/* ───────────────────── src/shared/cardId.ts / archive/electron-ts:src/main/collate.ts ─────────────────────
+/* ───────────────────── 卡 id 工具与卡名整理（转自 hm-core） ─────────────────────
 
    两组函数都已由 hm-core 落地（`hm_core::card_id` / `hm_core::collate`），本包在文件
    顶部 re-export，不再自己实现：
@@ -298,14 +298,13 @@ pub(crate) fn write_json_atomic<T: serde::Serialize + ?Sized>(
    - `strip_set_prefix` / `card_id_lookup_keys` / `is_the_coin`：
      `hm_core::card_id`，与本包原实现逐条同口径（单测在 hm-core 那边）。
    - `compare_card_name` / `compare_key`：`hm_core::collate`，走 ICU4X 的 zh 默认
-     （拼音）整理，与 Node `Intl.Collator(['zh-Hans-CN','zh'])` 逐字一致。
+     （拼音）整理。
      本包原先那版是**无 ICU 的退化实现**（ASCII 大小写不敏感 + 码点序），
      曾以 `knownDivergence: cards/collate` 登记在本文件的文档注释里；
      hm-core 的 ICU4X 版合入后该偏差不复存在，登记随实现一并撤销。
 */
 
-/// 卡池排序键：先费用后卡名（TS 里反复出现的
-/// `(a, b) => a.cost - b.cost || compareCardName(a.name, b.name)`）。
+/// 卡池排序键：先费用后卡名（同费用按 [`compare_card_name`]）。
 #[must_use]
 pub fn compare_by_cost_then_name(a: &CardData, b: &CardData) -> Ordering {
     a.cost
@@ -334,7 +333,7 @@ mod tests {
         assert_eq!(back, orig);
     }
 
-    /// 「另记」：卡库的原子写转发 `crate::fs`——字节与共享实现逐字相同（紧凑 JSON），
+    /// 卡库的原子写转发 `crate::fs`——写出的字节与 `crate::fs::to_json_bytes` 相同（紧凑 JSON），
     /// 覆盖旧文件、不留临时文件；父路径是文件时如实报错。
     #[test]
     fn cards_json_atomic_write_forwards_to_shared_fs() {

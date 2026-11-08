@@ -43,7 +43,7 @@ pub const CSV_HEADERS: [&str; 18] = [
     "note",
 ];
 
-/// 本地时区 ISO 8601（带偏移），与按月分组的本地日历口径一致（TS `formatLocalIso`，规格 D-33）。
+/// 本地时区 ISO 8601（带偏移），与按月分组的本地日历口径一致。
 #[must_use]
 pub fn format_local_iso(ts: i64, tz: LocalTz) -> String {
     let offset = tz.offset_minutes(ts);
@@ -63,7 +63,7 @@ pub fn format_local_iso(ts: i64, tz: LocalTz) -> String {
     )
 }
 
-/// 字段是否会被电子表格当公式（TS `/^[\u0000- ]*[=+\-@]/`）。
+/// 字段是否会被电子表格当公式：跳过开头的控制字符 / 空格后，以 `=` `+` `-` `@` 起头。
 fn looks_like_formula(v: &str) -> bool {
     let rest = v.trim_start_matches(|c: char| (c as u32) <= 0x20);
     matches!(rest.chars().next(), Some('=' | '+' | '-' | '@'))

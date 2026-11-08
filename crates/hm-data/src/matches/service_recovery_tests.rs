@@ -529,7 +529,7 @@ fn clear_identity_covers_archive_pending_parked_and_source_collisions() {
     );
 }
 
-/// CR-08（C-Q6 甲）：清除过的无 `sourceKey` 旧记录按 `legacy:` 键精确比对——同一份旧记录重放仍被挡住；
+/// 清除过的无 `sourceKey` 旧记录按 `legacy:` 键精确比对——同一份旧记录重放仍被挡住；
 /// 带 `sourceKey` 的同一局不再按 ±30 s「同局升级」认作已清除，照常落库。清除身份不留明细原文。
 #[test]
 fn clear_identity_matches_keyless_records_by_exact_key_only() {

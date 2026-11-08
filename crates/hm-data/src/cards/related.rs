@@ -145,7 +145,7 @@ const MAX_CARDS_PER_PAGE: usize = PAGE_SIZE;
 const MAX_TOTAL_CARDS: usize = 40_000;
 const PAGE_MAX_BYTES: u64 = 16 * 1024 * 1024;
 
-/// 单页抓取 URL（逐字符与 TS 一致）。
+/// 单页抓取 URL。
 #[must_use]
 pub fn related_page_url(api_base: &str, page: i64) -> String {
     format!("{api_base}?locale=en_US&collectible=0,1&pageSize={PAGE_SIZE}&page={page}")

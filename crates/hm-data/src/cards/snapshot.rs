@@ -47,7 +47,7 @@ pub fn cards_snapshot_file_name(locale: &str) -> String {
 
 /// 从 `/v1/latest/` 目录索引正文中取 build 号（线上 302 的 Location 是 `/v1/latest/`，不带 build）。
 ///
-/// TS：`/\/v1\/(\d{3,12})(?![\d])/`，取第一处匹配。
+/// 取正文里第一处「`/v1/` + 3–12 位数字（后面不再跟数字）」。
 #[must_use]
 pub fn parse_hsjson_build(input: &str) -> Option<i64> {
     let bytes = input.as_bytes();
@@ -64,7 +64,7 @@ pub fn parse_hsjson_build(input: &str) -> Option<i64> {
             end += 1;
         }
         let len = end - start;
-        // `(?![\d])` 由「贪婪吃完全部数字」天然满足；只需长度落在 3..=12。
+        // 「后面不再跟数字」由「贪婪吃完全部数字」天然满足；只需长度落在 3..=12。
         if (3..=12).contains(&len) {
             if let Ok(build) = input[start..end].parse::<i64>() {
                 if build > 0 {
@@ -83,7 +83,7 @@ pub enum CardsPayloadError {
     /// 整份载荷形态不对。
     #[error("unexpected cards.json payload ({0})")]
     Payload(&'static str),
-    /// 某个字段类型不对；`0` 是 TS 消息里的字段名。
+    /// 某个字段类型不对；`0` 是字段名。
     #[error("unexpected cards.json payload (invalid {0})")]
     InvalidField(String),
 }
@@ -198,7 +198,7 @@ fn require_finite_field(
 /// 单张原始卡的校验 + 裁剪。
 ///
 /// # Errors
-/// 结构异常返回 [`CardsPayloadError`]；TS 侧抛错，口径一致（不重试）。
+/// 结构异常返回 [`CardsPayloadError`]（确定性失败，调用方不重试）。
 pub fn map_hsjson_card(value: &Value) -> Result<CardDataWire, CardsPayloadError> {
     let Some(c) = value.as_object() else {
         return Err(CardsPayloadError::Payload("invalid card"));
@@ -283,7 +283,7 @@ pub fn map_hsjson_card(value: &Value) -> Result<CardDataWire, CardsPayloadError>
             .map(str::to_owned),
         classes: c.get("classes").and_then(as_string_array),
         set: c.get("set").and_then(Value::as_str).map(str::to_owned),
-        // TS：`collectible: Boolean(c.collectible)` —— 恒写出布尔，不是可选
+        // 恒写出布尔（缺省 false），不是可选
         collectible: Some(
             c.get("collectible")
                 .and_then(Value::as_bool)
@@ -297,7 +297,7 @@ pub fn map_hsjson_card(value: &Value) -> Result<CardDataWire, CardsPayloadError>
         ..CardDataWire::default()
     };
     if let Some(rc) = c.get("runeCost").and_then(Value::as_object) {
-        // TS：三个分量一律补 0（`Number(rc.blood ?? 0)`）
+        // 三个分量一律补 0
         mapped.rune_cost = Some(super::RuneCostWire {
             blood: Some(rc.get("blood").and_then(Value::as_f64).unwrap_or(0.0)),
             frost: Some(rc.get("frost").and_then(Value::as_f64).unwrap_or(0.0)),

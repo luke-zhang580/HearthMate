@@ -4,9 +4,8 @@
 //!
 //! # 磁盘格式
 //!
-//! `<userData>/firestone-pack.json` 与随包 `data/firestone-pack.json`：
+//! `<userData>/cards/firestone-pack.json` 与随包 `data/firestone-pack.json`：
 //! `{ version, extractedAt, related: {cardId: cardId[]}, groups: {NAME: cardId[]}, endpoints?: {...} }`。
-//! 与 TS 逐字节兼容。
 //!
 use super::strip_set_prefix;
 use indexmap::{IndexMap, IndexSet};
@@ -427,7 +426,7 @@ where
     false
 }
 
-/* ───────── hs/handPools.ts 的具名池判定（CardsDb::special_pool_key 依赖） ───────── */
+/* ───────── 具名池判定（CardsDb::special_pool_key 依赖） ───────── */
 
 /// 池内每一张都在组里才算（单源在 `hm_core::rules::hand_pools`）。
 pub use hm_core::rules::hand_pools::{pool_matches_group, SPECIAL_HAND_POOLS};
@@ -450,13 +449,12 @@ pub fn special_pool_key_of(ids: &[&str], groups: &IndexMap<String, Vec<String>>)
     None
 }
 
-/* ───────── firestoneExtract.ts 的平台无关部分 ───────── */
+/* ───────── chunk 文本解析（平台无关部分） ───────── */
 
 /// `CardIds["名字"] = "卡 id"` 表（解包 JS chunk 用）。
 #[must_use]
 pub fn parse_card_ids(src: &str) -> IndexMap<String, String> {
     let mut out = IndexMap::new();
-    // TS：/CardIds\["([^"]+)"\]\s*=\s*"([^"]+)"/g
     static RE: LazyLock<Regex> = LazyLock::new(|| {
         Regex::new(r#"CardIds\["([^"]+)"\]\s*=\s*"([^"]+)""#).expect("常量正则必然可编译")
     });
@@ -518,8 +516,6 @@ fn parse_scalar_card_ids(
 }
 
 /// 从 `open_idx` 起找配对的闭括号（跳过字符串字面量）；找不到返回 `None`。
-///
-/// 对应 TS 的 `matchingBracket`（返回 -1 → 这里返回 `None`）。
 #[must_use]
 pub fn matching_bracket(
     src: &str,

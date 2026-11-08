@@ -1,4 +1,4 @@
-//! F1-03，R2：战绩里的对手原型——旧文件兼容、旧战绩按现行口径重判（含归档、可中断重跑）、
+//! 战绩里的对手原型——旧文件兼容、旧战绩按现行口径重判（含归档、可中断重跑）、
 //! 重放合并不冲掉已有原型、对阵矩阵的范围与筛选。
 //!
 //! 挂在 `store` 模块下（`#[path]`），可直接用 `MatchStore` 的私有字段核对磁盘状态。
@@ -51,7 +51,7 @@ fn played(ids: &[&str]) -> Value {
     )
 }
 
-/// 旧版本（WP-4A 之前）写出的一条战绩：没有 `oppArchetype`。
+/// 旧版本写出的一条战绩：没有 `oppArchetype`。
 fn old_rec(ts: i64, game_type: &str, opp_class: &str, opp: &[&str]) -> Value {
     json!({
         "ts": ts,

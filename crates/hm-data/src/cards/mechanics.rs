@@ -67,7 +67,7 @@ fn parse(text: &str) -> Result<BTreeMap<String, BuildFacts>, SupplementError> {
     Ok(table.builds)
 }
 
-/// Whether the bundled table has facts for `build`. The only CDB-5 check: `cargo xtask
+/// Whether the bundled table has facts for `build`. `cargo xtask
 /// build-cards-snapshot` refuses to write a snapshot for a build this returns `false` for.
 #[must_use]
 pub fn covers_build(build: i64) -> bool {
@@ -251,10 +251,10 @@ mod tests {
         )))
     }
 
-    /// the bundled table is readable by this build, every entry is a well-formed exact identity,
-    /// and both bundled snapshots have facts for their build, generated with the current tag list (part of
-    /// the CDB-2 release check). D5-09: the table holds exactly the bundled build (the one uncovered tables
-    /// inherit from) and the golden replay build.
+    /// The bundled table is readable by this build, every entry is a well-formed exact identity, and both
+    /// bundled snapshots have facts for their build, generated with the current tag list (otherwise the build
+    /// was not reviewed for every supplemented tag and its facts must be regenerated). The table holds exactly
+    /// the bundled build (the one uncovered tables inherit from) and the golden replay build.
     #[test]
     fn bundled_table_invariants() {
         let builds = parse(include_str!("../../data/card-mechanics.json")).expect("bundled table");
@@ -360,7 +360,7 @@ mod tests {
         }
     }
 
-    /// layering the facts is idempotent, so a snapshot that already carries some of them (older
+    /// Layering the facts is idempotent, so a snapshot that already carries some of them (older
     /// generators baked facts in) ends up identical to a pure HearthstoneJSON one.
     #[test]
     fn supplement_is_idempotent_over_already_supplemented_cards() {
@@ -392,7 +392,7 @@ mod tests {
         serde_json::from_value(value).unwrap()
     }
 
-    /// a card inherits only when every compared field is the same; null equals absent, and a
+    /// A card inherits only when every compared field is the same; null equals absent, and a
     /// field outside the comparison (name, flavor) does not matter.
     #[test]
     fn only_unchanged_records_inherit() {
@@ -449,7 +449,7 @@ mod tests {
         assert!(card_records(json!({ "id": "x" })).is_none());
     }
 
-    /// exact covered tables are reviewed; an inheriting table takes the source build's facts for
+    /// Exact covered tables are reviewed; an inheriting table takes the source build's facts for
     /// unchanged cards only; an uncovered table without a comparison knows nothing.
     #[test]
     fn facts_sources_mark_each_card() {

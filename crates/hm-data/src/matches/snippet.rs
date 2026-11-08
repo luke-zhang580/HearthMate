@@ -1190,7 +1190,7 @@ mod tests {
         ));
     }
 
-    /// 审阅 A07：逐块宽松解码与「整段读完再 `from_utf8_lossy`」逐字节相同——多字节字符被块边界切开、
+    /// 逐块宽松解码与「整段读完再 `from_utf8_lossy`」逐字节相同——多字节字符被块边界切开、
     /// 无效序列跨块、结尾不完整的字符，各种块大小都一样。
     #[test]
     fn chunked_lossy_decoding_matches_whole_buffer_lossy() {
