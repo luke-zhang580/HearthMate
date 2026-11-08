@@ -1,4 +1,4 @@
-//! 第十二轮消费侧（`r12-parser-spec.md` 第 3 / 4 / 5 项）：块发起实体、PLAY 目标实体与 `SUB_SPELL_END`。
+//! 解析器块上下文的消费侧：块发起实体、PLAY 目标实体与 `SUB_SPELL_END`。
 //!
 //! 解析器在 [`ZoneBlockCtx`](crate::events::ZoneBlockCtx) 上新带了两项——`block_source_entity`
 //! （最内层 POWER / TRIGGER 块的发起实体）与 `play_target_entity`（打出者自己 PLAY 块的 `Target=`）——
@@ -12,12 +12,12 @@
 //! | 恶念变异体 `CATA_697` | 它的块里进对手手牌的复制 + 它自己打出时的 `play_target_entity` | 复制的身份 = 目标手牌的已知身份 |
 //!
 //! 被消灭 / 弃掉的实体本身仍按原路走牌库扣减与墓地收集（[`super::constructed`] 的区移动流水线），这里只
-//! 补「哪个实体干的」这层归属。身份拿不准一律不猜（U-7）：来源实体解析不出的特效不记；目标手牌身份未知的
+//! 补「哪个实体干的」这层归属。身份拿不准一律不猜：来源实体解析不出的特效不记；目标手牌身份未知的
 //! 复制不标；同一个囤积者弃过两张不同的牌时回手的那张不标；几张被消灭的牌稀有度不一致时发现池整块不出。
 //!
 //! 三本账都是按事件累计的历史：重连 / 中途接入的缺口期间打出的那只整条缺失。不带实体的查询按方汇总，
-//! 汇总在 `play_timeline.has_gap()` 时整块不出（与通用弃牌池 / 阵亡池 H-117 同口径）；带实体的查询只看
-//! 那一只，它的战吼在缺口前记下就是完整的，照常给（D-57 预审 L5b-1）。
+//! 汇总在 `play_timeline.has_gap()` 时整块不出（与通用弃牌池 / 阵亡池同口径：有缺口的历史账不当完整的给）；带实体的查询只看
+//! 那一只，它的战吼在缺口前记下就是完整的，照常给。
 
 use indexmap::IndexMap;
 
@@ -41,8 +41,8 @@ const EXCAVATOR: &str = "TLC_109";
 const MUTANT: &str = "CATA_697";
 /// 黑角烧牌的特效（`power.rs` `SUB_SPELL_PREFABS` 里的那一个；驯服宠物的两个归塔雅 / 动物伙伴那一路）。
 const DECK_BURN_PREFAB: &str = "ReuseFX_Generic_DeckAE_DeckBurn_SourceSide_Super";
-/// 黑角烧掉的牌的弹层标题「它从牌库消灭的牌」（字典键见 `lanes/L5b` / `lanes/L18` 的 `locale-edits.json`）：
-/// 列的只是这只（或这一方的）黑角烧掉的，不是本局全部从牌库消灭的牌，标题不能写成全局范围（D-57 预审 L5b-4）。
+/// 黑角烧掉的牌的弹层标题「它从牌库消灭的牌」（字典键在 `locales/*.json`）：
+/// 列的只是这只（或这一方的）黑角烧掉的，不是本局全部从牌库消灭的牌，标题不能写成全局范围。
 const BURNED_TITLE_KEY: &str = "pop.genPoolBurned";
 /// 囤积者弃掉的牌的弹层标题「它弃掉的牌」：不沿用通用弃牌池的 `pop.genPoolDiscarded`「本局弃牌」——
 /// 弃牌套牌本局弃了很多张、悬停囤积者只列它弃的那一张，同一标题两种范围会被读成漏记。
@@ -62,11 +62,11 @@ pub struct SubSpellEndEv<'a> {
 impl Tracker {
     /* ═══════════ 事件侧 ═══════════ */
 
-    /// `SUB_SPELL_END` 按 prefab 分派（第 4 项）：黑角的 DeckBurn 在这里；驯服宠物 / 迁徙的雷象 / 自由漫步的
+    /// `SUB_SPELL_END` 按 prefab 分派：黑角的 DeckBurn 在这里；驯服宠物 / 迁徙的雷象 / 自由漫步的
     /// `CATAFX_TamePet_*`（Q17 5b，`constructed.rs::note_tame_pet_sub_spell`）自己按 prefab 与来源卡过滤。战棋不发，收到也不记。
     ///
     /// DeckBurn 是通用复用特效（prefab 名 `ReuseFX_Generic_*`），只在来源卡就是黑角 `CATA_720` 时记账：别的牌
-    /// 将来若复用同一特效，不能混进黑角的汇总清单（D-57 预审 L5b-2）。
+    /// 将来若复用同一特效，不能混进黑角的汇总清单。
     pub(super) fn on_sub_spell_end(&mut self, ev: SubSpellEndEv<'_>) {
         if self.bg.bg_mode {
             return;
@@ -84,7 +84,7 @@ impl Tracker {
 
     /// DeckBurn 特效结束：`Targets[i]` 就是这次烧掉的牌，身份取它们**烧掉那一刻**的卡号——同一块里先于
     /// `SUB_SPELL_END` 到的 DECK→GRAVEYARD 区移动已把带卡号的那张写进 `grave_entity_cards`。来源实体连所在块
-    /// 都解析不出（0）时不知道是谁烧的，不记；烧掉那一刻没揭示身份的记空串，候选时只计数（U-7）。
+    /// 都解析不出（0）时不知道是谁烧的，不记；烧掉那一刻没揭示身份的记空串，候选时只计数。
     fn note_deck_burn(&mut self, ev: SubSpellEndEv<'_>) {
         if ev.source_entity_id <= 0 || ev.targets.is_empty() {
             return;
@@ -108,7 +108,7 @@ impl Tracker {
 
     /// 被烧实体烧掉那一刻的身份：进墓地的区移动带卡号时 `note_grave_entity_card` 记下的那一个
     /// （`SessionHistory::grave_entity_cards`）。不退回 `*_deck_origin`——那是「离库时」记下的身份，只在
-    /// 带身份回到牌库时才刷新，离库后变形、再隐藏着洗回牌库、再被烧掉的牌会被记成旧卡（D-57 预审 L5b-3）；
+    /// 带身份回到牌库时才刷新，离库后变形、再隐藏着洗回牌库、再被烧掉的牌会被记成旧卡；
     /// 烧掉时没揭示就是不知道，不拿旧身份猜。
     fn deck_exit_identity(&self, entity_id: i64) -> Option<String> {
         self.cs
@@ -118,7 +118,7 @@ impl Tracker {
             .cloned()
     }
 
-    /// 区移动里读块发起实体 / PLAY 目标实体（第 3 / 5 项）。在区移动流水线之后调用：对手手牌登记
+    /// 区移动里读块发起实体 / PLAY 目标实体。在区移动流水线之后调用：对手手牌登记
     /// （`track_opp_hand_enter`）已经写好，这里只给它补身份。回溯的逆向区移动（GAME_RESET 块）不是效果，不读。
     pub(super) fn note_block_source_zone(&mut self, ev: &ZoneEv<'_>) {
         if self.bg.bg_mode || ev.synthesized_snapshot {
@@ -251,7 +251,7 @@ impl Tracker {
 
     /// 某个实体名下的卡号（给了实体就只看它；没给按查询方汇总该方所有同名实体的）。空串 = 身份未揭示。
     /// 汇总在历史有缺口时回 `None`（整块不出）：缺口期间打出的那只整条缺失，汇总清单不能当完整的给
-    /// （H-117 口径）；按实体查的那只记下了就是完整的，照常给。
+    /// （与通用弃牌池 / 阵亡池同口径）；按实体查的那只记下了就是完整的，照常给。
     fn actor_cards_of(
         &self,
         ledger: &IndexMap<i64, ActorCards>,

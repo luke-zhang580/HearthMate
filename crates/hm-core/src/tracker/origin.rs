@@ -49,7 +49,7 @@ struct EntityOriginFact {
 
 impl EntityOriginFact {
     /// `unreliable`: creators whose CREATOR reference cannot prove a live
-    /// creation (`deckModel.json` `unreliableCreators`, TD-E-109).
+    /// creation (`deckModel.json` `unreliableCreators`).
     fn observe(
         &mut self,
         entity_id: i64,
@@ -156,7 +156,7 @@ fn reliable_creator(
 ) -> bool {
     // HDT CreatorChanged and Firestone's original-card reinsertion exceptions.
     // Requiring a live physical birth in addition to this predicate is essential.
-    // The excepted creators live in `deckModel.json` `unreliableCreators` (TD-E-109).
+    // The excepted creators live in `deckModel.json` `unreliableCreators`.
     source.entity_id > 0
         && source.entity_id != entity_id
         && source.controller > 0
@@ -358,7 +358,7 @@ impl Tracker {
 
     /// Entry for the parser's root PLAY checkpoint, after the action snapshot
     /// is taken. A played minion's Zone is deferred to BLOCK_END; until it
-    /// arrives the history lacks this action (design §5-2).
+    /// arrives the history lacks this action.
     pub(super) fn note_origin_play_opened(&mut self, entity_id: i64) {
         if !self.bg.bg_mode {
             self.cs.history.origin_history.open_play(entity_id);
@@ -421,7 +421,7 @@ impl Tracker {
 
     /// Exact historical candidate identities, independent of whether the query
     /// card can trigger again: `dynamic_related_for` already hides the pool once
-    /// `once_per_game_used` confirms that side used it (U-8).
+    /// `once_per_game_used` confirms that side used it.
     pub(super) fn origin_history_cards(
         &self,
         side: MatchSide,
@@ -554,7 +554,7 @@ mod tests {
     }
 
     /// 仓库规则表：不可信创建者的例外（视界术 / 威兹班 / 规划狂人 / 进化融合怪）从
-    /// `deckModel.json` 的 `unreliableCreators` 读（TD-E-109），这里就按真表判。
+    /// `deckModel.json` 的 `unreliableCreators` 读，这里就按真表判。
     fn repo_rules() -> crate::rules::RuleSet {
         let dir = std::path::PathBuf::from(env!("CARGO_MANIFEST_DIR"))
             .join("..")
@@ -637,7 +637,7 @@ mod tests {
             source(30, "C", "MINION", "SETASIDE"),
             source(30, "C", "PLAYER", "PLAY"),
             source(30, "", "MINION", "PLAY"),
-            // `deckModel.json` `unreliableCreators`（TD-E-109）：六张都不能证明本局生成
+            // `deckModel.json` `unreliableCreators`：六张都不能证明本局生成
             source(30, "CORE_CS2_053", "SPELL", "PLAY"),
             source(30, "BOT_914", "MINION", "PLAY"),
             source(30, "BOT_914h", "HERO", "PLAY"),
@@ -852,7 +852,7 @@ mod tests {
     fn game() -> (Tracker, PowerLogParser) {
         let cards = [("M_INIT", 1), ("M_GEN", 2), ("GEN_SRC", 3)]
             .map(|(id, dbf)| scenario::card(id, dbf, "MINION"));
-        // 挂仓库规则表：没有 `deckModel.json` 时所有创建者都按不可信（复审 H-166），这里验的是账本本身
+        // 挂仓库规则表：没有 `deckModel.json` 时所有创建者都按不可信，这里验的是账本本身
         let mut t =
             scenario::ready(scenario::empty(cards.into())).with_rules(Box::new(repo_rules()));
         let mut p = PowerLogParser::new();

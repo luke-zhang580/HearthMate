@@ -1,4 +1,4 @@
-//! 调度记录的取数状态机（WP-4B，F1-02）与调度建议的纯函数。
+//! 调度记录的取数状态机与调度建议的纯函数。
 //!
 //! # 取数口径（输入是 Power.log 事件，只看我方）
 //!
@@ -24,8 +24,7 @@
 //!
 //! # 调度建议
 //!
-//! [`mulligan_advice_for`] / [`mull_keep_advice_trusted`] 是悬浮层留牌徽章
-//! （`src/shared/overlay/panel.ts` 的 `mullKeepTone` / `mullKeepAdviceTrusted`）的同口径翻译；
+//! [`crate::tracker::mulligan::mulligan_advice_for`] / [`crate::tracker::mulligan::mull_keep_advice_trusted`] 与悬浮层留牌徽章同口径；
 //! 落库时由 hm-app 按当时的 meta 逐张写进 `initial[*].advice`（[`attach_mulligan_advice`]）。
 
 use indexmap::{IndexMap, IndexSet};
@@ -253,7 +252,7 @@ impl Tracker {
 
 /* ───────────────────────── 调度建议（悬浮层留牌徽章同口径） ───────────────────────── */
 
-/// 留牌率 → 建议（TS `mullKeepTone`）：≥55 留、≤45 换、其余中性。
+/// 留牌率 → 建议：≥55 留、≤45 换、其余中性。
 #[must_use]
 pub fn mulligan_advice_of_keep(keep: f64) -> MulliganAdvice {
     if keep >= 55.0 {
@@ -265,7 +264,7 @@ pub fn mulligan_advice_of_keep(keep: f64) -> MulliganAdvice {
     }
 }
 
-/// 留牌数据能不能当建议（TS `mullKeepAdviceTrusted`）：演示样本 / 跨原型聚合 / 未标可靠 /
+/// 留牌数据能不能当建议：演示样本 / 跨原型聚合 / 未标可靠 /
 /// 无样本数 / 从非切片顶层补回的，都不当可信建议。
 #[must_use]
 pub fn mull_keep_advice_trusted(
@@ -275,7 +274,7 @@ pub fn mull_keep_advice_trusted(
     n: Option<f64>,
     sliced: Option<bool>,
 ) -> bool {
-    // TS `!!opts.n`：0 与 NaN 都是假
+    // 样本数 0 与 NaN 都算没有
     let has_n = n.is_some_and(|n| n != 0.0 && !n.is_nan());
     !sample && !cloud_aggregate && reliable == Some(true) && has_n && sliced != Some(false)
 }

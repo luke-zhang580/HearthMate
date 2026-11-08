@@ -1,9 +1,9 @@
-//! `archive/electron-ts:src/main/trackerSecrets.ts` 的机械翻译：候选池的手动排除状态与 `SecretVM`。
+//! 奥秘助手：候选池推断、手动排除状态与 `SecretVM`。
 //!
-//! 触发 / 排除的事件处理在 [`super::constructed`]；WP-1C 起本模块另管奥秘助手用到的
+//! 触发 / 排除的事件处理在 [`super::constructed`]；本模块另管奥秘助手用到的
 //! 实体标签（`CLASS` / `SECRET_LOCKED` / `COUNTER` / `PREPARE_REVEALED`）与无面谜团记录。
 //!
-//! # 候选池（B2-03 / B2-05）
+//! # 候选池
 //!
 //! * **按每个奥秘自己的职业取池**：解析器在奥秘入 SECRET 区时转发实体的 `CLASS`
 //!   （HDT `Secret.cs` 同口径）。普通来源拿不到时退回对手英雄职业；固定职业的来源（声明式
@@ -12,9 +12,9 @@
 //!   「可能」= 至少一个池里有它、且那个奥秘没排除它。
 //! * **池算不出来**（卡库给不出过去来源的池；英雄职业与实体 `CLASS` 都未知；固定职业来源的职业集合
 //!   与实体 `CLASS` 不相交）：只有这个奥秘未解析，它只知道排除过什么、可能是任何一张；候选仍由
-//!   已解析的池组成，「可能 x/y」不给（H-110：未解析不能伪装成「已解析、没有候选」的空池）。
+//!   已解析的池组成，「可能 x/y」不给（未解析不能伪装成「已解析、没有候选」的空池）。
 //! * **创建者池只排除能断定的**：按当时状态定费的来源（`MIS_303` / `YOP_029` / `EDR_520` / `RLK_545` …）
-//!   光看卡面判不了，判不了就不排除（H-109，三值形态匹配）。
+//!   光看卡面判不了，判不了就不排除（三值形态匹配）。
 //! * **格式**：竞技场 / 地下竞技场的卡组奥秘用本赛季竞技场池，有来源的生成奥秘放宽到狂野
 //!   （生成池是否也受竞技场池限制未证）；经典只取 `VANILLA`；乱斗与幻变按狂野。
 //! * **无面谜团（TIME_860）**：我方打出时，对手那个奥秘就是我看到的两张里「没选的那张」；
@@ -55,7 +55,7 @@ fn drawn_school_matches(card: &CardData, filter: &DrawPoolFilter) -> bool {
 }
 
 impl Tracker {
-    /// 手动排除/恢复某个奥秘候选（TS `toggleSecret`）。
+    /// 手动排除/恢复某个奥秘候选。
     pub fn toggle_secret(&mut self, card_id: &str) {
         let nid = self.rules.normalize_secret_id(card_id);
         if self.cs.history.secret_manual_excluded.contains(&nid) {
@@ -66,7 +66,7 @@ impl Tracker {
         self.fire_change();
     }
 
-    /// 奥秘候选池的格式档（B2-05）。
+    /// 奥秘候选池的格式档。
     ///
     /// `created`：该奥秘有来源（CREATOR）。竞技场里生成的奥秘不一定出自本赛季竞技场池，放宽到狂野。
     #[must_use]
@@ -74,7 +74,7 @@ impl Tracker {
         self.card_pool_format(created)
     }
 
-    /// 本局的卡池格式档（B2-05；奥秘池与生成 / 发现池共用一张分支表，IR2-I2-03）。
+    /// 本局的卡池格式档（奥秘池与生成 / 发现池共用一张分支表）。
     ///
     /// | 局面 | `generated = false`（卡组里带来的） | `generated = true`（本局生成 / 发现的） |
     /// | --- | --- | --- |
@@ -129,10 +129,10 @@ impl Tracker {
         rec.mine.clone().map(|m| (Vec::new(), vec![m]))
     }
 
-    /// 一个未知奥秘的候选池与排除集（B2-03 / B2-05 / 无面谜团）。
+    /// 一个未知奥秘的候选池与排除集（按职业 / 来源取池、按格式档收窄，再叠无面谜团的约束）。
     ///
     /// 池算不出来时为 `None`（该格未解析）：卡库给不出过去来源的池；英雄职业与实体 `CLASS` 都未知；
-    /// 固定职业来源的职业集合与实体 `CLASS` 不相交（H-110）。空池会被当成「已解析、没有候选」，不能用它顶替。
+    /// 固定职业来源的职业集合与实体 `CLASS` 不相交。空池会被当成「已解析、没有候选」，不能用它顶替。
     fn secret_slot(
         &self,
         entity_id: i64,
@@ -211,7 +211,7 @@ impl Tracker {
             }
             // 没有固定 RELATED tokens 的随机生成器，也可由声明式生成池约束学派/形态。
             // 只排除光看卡面就能断定不在池里的；按当时状态定费 / 相对费用的来源判不了（`None`），
-            // 判不了就不排除（H-109）——否则该职业的奥秘会被整列划掉。
+            // 判不了就不排除——否则该职业的奥秘会被整列划掉。
             if let Some(filter) = creator_pool {
                 for c in &pool_cards {
                     if card_matches_gen_pool_shape_known(&gen_pool_card_of(c), filter)
@@ -249,7 +249,7 @@ impl Tracker {
     ///
     /// 算不出来为 `None`：卡库给不出过去来源的池；创建者列出的确切 id 在卡库里一张都查不到；
     /// 固定职业来源的职业集合与实体 `CLASS` 不相交；任意职业来源（`anyClass`，如镜像实体）而实体没有 `CLASS`
-    /// ——退回英雄职业等于猜；英雄职业与实体 `CLASS` 都未知（H-110：不猜池，也不用空池顶替）。
+    /// ——退回英雄职业等于猜；英雄职业与实体 `CLASS` 都未知（不猜池，也不用空池顶替）。
     fn secret_base_pool(
         &self,
         creator: Option<&str>,
@@ -299,7 +299,7 @@ impl Tracker {
     }
 
     /// 过去来源的生成池：CREATOR 指向来源卡本身，或指向它挂在奥秘上的附魔
-    /// （`secrets.json` 的 `pastSecretEnchantments`，TD-E-109）。
+    /// （`secrets.json` 的 `pastSecretEnchantments`）。
     fn past_secret_filter(
         &self,
         creator: Option<&str>,
@@ -332,14 +332,14 @@ impl Tracker {
         Some(pool)
     }
 
-    /// TS `secretVM`（VM 键名是 `secrets`，故方法名取复数）。
+    /// 奥秘助手的 VM（键名是 `secrets`，故方法名取复数）。
     #[must_use]
     pub fn secrets_vm(&self) -> Option<SecretVM> {
         if self.cs.active_secrets.is_empty() {
             return None;
         }
         let hero_class = self.class_of_player(self.resolve_opp_pid(None));
-        // 身份已知的在场奥秘：同名奥秘不可同时在场，其余未知奥秘都排除它们（CR-48）
+        // 身份已知的在场奥秘：同名奥秘不可同时在场，其余未知奥秘都排除它们
         let known_ids: Vec<String> = self
             .cs
             .opp_known_secrets
@@ -413,7 +413,7 @@ impl Tracker {
                 }
             })
             .collect();
-        // WASM 批 4 O-02：仍可能的在前、已排除沉底（稳定，TS 渲染层再排一遍不换序），并给出「可能 x/y」的 x
+        // 仍可能的在前、已排除沉底（稳定排序，渲染层再排一遍不换序），并给出「可能 x/y」的 x
         crate::game_view::sort_secret_candidates(&mut candidates);
         Some(SecretVM {
             count: self.cs.active_secrets.len() as i64,
@@ -425,7 +425,7 @@ impl Tracker {
         })
     }
 
-    /* ═══════════ WP-1C 转发的实体标签 ═══════════ */
+    /* ═══════════ 解析器转发的实体标签 ═══════════ */
 
     /// `CLASS` / `SECRET_LOCKED` / `COUNTER` / `PREPARE(_REVEALED)`；认领了返回 `true`。
     pub(crate) fn on_secret_entity_tag(&mut self, ev: &TagEv<'_>) -> bool {
@@ -488,13 +488,13 @@ impl Tracker {
         true
     }
 
-    /// 奥秘锁定期间不落排除（B2-04，HDT `Secret.Exclude` 遇 `SECRET_LOCKED` 跳过）。
+    /// 奥秘锁定期间不落排除（HDT `Secret.Exclude` 遇 `SECRET_LOCKED` 跳过）。
     #[must_use]
     pub(crate) fn secret_is_locked(&self, entity_id: i64) -> bool {
         self.cs.secret_locked.contains(&entity_id)
     }
 
-    /// 发现事件：我方无面谜团给出的两张（B2-03）。
+    /// 发现事件：我方无面谜团给出的两张。
     pub(crate) fn note_faceless_offer(
         &mut self,
         player_id: Option<i64>,
@@ -512,7 +512,7 @@ impl Tracker {
         rec.offer = card_ids;
     }
 
-    /// 创建者是无面谜团（`secrets.json` 的 `facelessEnigma`，TD-E-109）：先按 CREATOR 的卡牌 id，
+    /// 创建者是无面谜团（`secrets.json` 的 `facelessEnigma`）：先按 CREATOR 的卡牌 id，
     /// 日志只给 `CREATOR_DBID` 时按 dbfId。
     fn is_faceless_creator(&self, ev: &ZoneEv<'_>) -> bool {
         self.rules

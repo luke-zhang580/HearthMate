@@ -1,15 +1,10 @@
-//! `archive/electron-ts:src/main/trackerRelated.ts` 的机械翻译：`dynamicRelated` 的纯函数。
+//! 动态关联（`DynamicRelatedVM`）的纯函数：生成池 / 抽牌池 / 手牌减费与加成、oracle 候选的
+//! 取卡、过滤与排序。
 //!
-//! 早期只落地了**不依赖规则层入参形状**的那些（费用分桶、生成池排序、
-//! Fizzle 手牌预览、按 id 取卡）；其余的已补齐：`remainingDrawPoolCards` /
-//! `handAffectCards` / `resolveDeckAffectRelated` / `excludeGenPoolSelf` /
-//! `zoneMatchesGenPool` / `refineDiedGenPool` / `diedAfterMyLastTurn` /
-//! `collectGraveGenPoolCards` / `tessOracleCards` / `mixtapeOracleCards`。
-//! 它们的入参形状（[`GenPoolFilter`] / [`DrawPoolFilter`] / [`DeckAffectRule`]）
-//! 现在直接用规则层自己的类型。
+//! 入参形状（[`GenPoolFilter`] / [`DrawPoolFilter`] / [`DeckAffectRule`]）直接用规则层自己的类型；
+//! 对局状态由调用方投影成卡组条目 / 手牌实体 / 墓地记录 / 打出账传进来，这里不持有 `Tracker`。
 //!
-//! 卡库查询一律走 [`CardsDb`] 而不是闭包：TS 里传的 `(id) => this.cardsDb.get(id)`
-//! 只是为了绕开 `this` 绑定，Rust 侧没有这个问题。
+//! 卡库查询一律走 [`CardsDb`] 而不是闭包。
 
 use indexmap::{IndexMap, IndexSet};
 
@@ -103,7 +98,7 @@ impl PoolUnknowns {
         (count > 0).then_some(count)
     }
 
-    /// 隐藏身份的牌是否确定都在池里（U-7）：只有手牌 / 牌库来源、且池子不附加任何卡牌条件时
+    /// 隐藏身份的牌是否确定都在池里：只有手牌 / 牌库来源、且池子不附加任何卡牌条件时
     /// 才确定；卡库查不到的已触发奥秘连身份和去重都不明。
     pub(super) fn certainly_in(&self, filter: &GenPoolFilter) -> bool {
         if self.count().is_none() {
@@ -121,7 +116,7 @@ impl PoolUnknowns {
     }
 }
 
-/// 对手侧手牌联动：把手牌来源规则的抽牌过滤器换成手牌生成池过滤器（B1-5 / H-121）。
+/// 对手侧手牌联动：把手牌来源规则的抽牌过滤器换成手牌生成池过滤器。
 ///
 /// **穷尽解构**，不写 `..`：[`DrawPoolFilter`] 加减字段这里就编不过，逼着决定新字段在对手侧搬不搬。
 /// 13 个单卡形态键原样搬过去（两侧同一判定）；另外 11 个键在对手侧没有等价物，出现即返回 `None`
@@ -135,7 +130,7 @@ impl PoolUnknowns {
 /// | `notInInitialDeck` / `playedThisGame` | 要逐张来源账 / 打出账；对手没有对称的账 |
 /// | `duplicates` / `highestCostCopies` / `lowestCostCopies` | 牌库清单专用的按张数判定 |
 /// | `neutral` / `oddCost` | 只在牌库判定实现的单卡键，生成池过滤器没有对应字段 |
-/// | `startDeck` | 看的是起始卡组而不是当前牌库（R12 L3a 起始牌库条件）；对手的起始卡组无从得知 |
+/// | `startDeck` | 看的是起始卡组而不是当前牌库（起始牌库条件）；对手的起始卡组无从得知 |
 pub(super) fn hand_pool_filter(filter: &DrawPoolFilter) -> Option<GenPoolFilter> {
     let DrawPoolFilter {
         card_type,
@@ -237,10 +232,9 @@ pub(super) fn hand_pool_needs_health(filter: &GenPoolFilter) -> bool {
             .is_some_and(|any| any.iter().any(hand_pool_needs_health))
 }
 
-// TS `genPoolCostBuckets`（费用 → 张数）随 IR-G1c-11 删除：渲染层生成池弹层按 `genPoolCostKey`
-// 就地分桶，宿主算好的 `costBuckets` 从来没有读者。
+// 费用分桶不在这里做：渲染层（`hm-ui` 的卡牌弹层）按费用键就地分桶，这里只给排好序的卡表。
 
-/// TS `sortGenPool`：按费用 → 卡名。
+/// 生成池排序：按费用 → 卡名。
 #[must_use]
 pub fn sort_gen_pool(mut cards: Vec<CardData>) -> Vec<CardData> {
     cards.sort_by(|a, b| {
@@ -251,7 +245,7 @@ pub fn sort_gen_pool(mut cards: Vec<CardData>) -> Vec<CardData> {
     cards
 }
 
-/// TS `lastPlayedTurnOf`：该侧上一完整回合号。
+/// 该侧上一完整回合号。
 ///
 /// TURN 每名玩家各加 1：我方回合看 `turn-2`，对方回合看 `turn-1`。
 #[must_use]
@@ -261,9 +255,9 @@ pub fn last_played_turn_of(side_is_me: bool, game_turn: i64, my_turn: bool) -> O
     (t >= 1).then_some(t)
 }
 
-/// TS `fizzleHandPreview`：打出前快照口径，只去掉一张拍快照的牌（摄影师菲兹尔本体）。
+/// 菲兹尔快照的手牌预览：打出前快照口径，只去掉一张拍快照的牌（摄影师菲兹尔本体）。
 ///
-/// `is_fizzle_source`：这张牌打出会拍快照（`oracles.json` 的 `fizzleSources`，TD-E-109；
+/// `is_fizzle_source`：这张牌打出会拍快照（`oracles.json` 的 `fizzleSources`，
 /// 此前写死 `ETC_113`）。
 #[must_use]
 pub fn fizzle_hand_preview(
@@ -285,9 +279,9 @@ pub fn fizzle_hand_preview(
     out
 }
 
-/// TS `oracleCardsFromIds`：按 id 取卡，空 id 与查不到的只计入 `unknownCount`。
+/// 按 id 取 oracle 的卡表：空 id 与查不到的只计入 `unknownCount`。
 ///
-/// 两处按 oracle 种类分叉（TS 同名函数的 `keepDupes` / `preserveOrder`）：
+/// 两处按 oracle 种类分叉（`keep_dupes` / `preserve_order`）：
 ///
 /// - `held3` / `fizzle` **保留重复**（同名法术施放两次要显示两次 / 手牌里两张同名牌）；
 /// - `fizzle` **保持原序**（它是手牌快照，顺序即手牌序），其余按（费用，卡名）排序。
@@ -335,7 +329,7 @@ pub fn oracle_cards_from_ids(
 
 /* ══════════════ 抽牌池 / 牌库加成 ══════════════ */
 
-/// TS `remainingDrawPoolCards`：已导入卡组中 `remaining > 0` 且符合抽牌过滤的牌。
+/// 抽牌池：已导入卡组中 `remaining > 0` 且符合抽牌过滤的牌。
 ///
 /// 不猜测未知离库：`remaining` 是卡组模型算出来的确定值。
 #[must_use]
@@ -359,7 +353,7 @@ pub fn remaining_draw_pool_cards<'a>(
     sort_gen_pool(out)
 }
 
-/// TS `handAffectCards`：当前手牌中仍受减费 / 加成影响的牌（按 cardId 去重）。
+/// 当前手牌中仍受减费 / 加成影响的牌（按 cardId 去重）。
 ///
 /// 入参是**实体级**上下文而不是一串 cardId：来源谓词（`gained` / `foreign` /
 /// `includeDeck`）问的是「这一张是怎么到我手里的」，只有实体答得上来。
@@ -397,7 +391,7 @@ pub struct DeckAffectRelated {
     pub kind: DynamicRelatedKind,
     pub affect_kind: Option<AffectKind>,
     pub cards: Vec<CardData>,
-    /// 确定在块内、但身份隐藏的张数（界面画背面牌）。成员资格拿不准时整块不出，不在这里计数（U-7）。
+    /// 确定在块内、但身份隐藏的张数（界面画背面牌）。成员资格拿不准时整块不出，不在这里计数。
     pub unknown_count: Option<i64>,
     /// 只有手牌来源的加成类填 `Hand`（界面据此用“会加成的手牌”标题）；减费类不填，保留原措辞。
     pub pool_source: Option<PoolSource>,
@@ -409,19 +403,17 @@ pub fn hand_affect_pool_source(affect: AffectKind) -> Option<PoolSource> {
     (affect == AffectKind::Buff).then_some(PoolSource::Hand)
 }
 
-/// TS `resolveDeckAffectRelated`：手牌减费 / 加成优先于抽牌池。
+/// 减费 / 加成 / 抽牌池关联的解析：手牌减费 / 加成优先于抽牌池。
 ///
-/// **三态返回**，与 TS 的 `undefined | null | object` 一一对应：
+/// **三态返回**：
 ///
-/// | Rust | TS | 含义 |
-/// | --- | --- | --- |
-/// | `None` | `undefined` | 不是减费 / 抽牌查询卡，调用方继续走 genpool / oracle |
-/// | `Some(None)` | `null` | 是这类卡，但当前无从展开（没导入卡组 / 手牌里一张都不受影响）→ 隐藏 |
-/// | `Some(Some(x))` | 对象 | 展示 |
+/// - `None`：不是减费 / 抽牌查询卡，调用方继续走 genpool / oracle；
+/// - `Some(None)`：是这类卡，但当前无从展开（没导入卡组 / 手牌里一张都不受影响）→ 隐藏；
+/// - `Some(Some(x))`：展示。
 ///
 /// `hand_unknown` 只对 `includeDeck` 规则返回 `Some`：那类卡（神秘访客）连牌库里
-/// 身份未知的复制也影响。未知数 > 0 时拿不准它们是否受影响，整块不出（U-7）。
-/// `remaining_draw` 回 `None`：补充事实未知的牌让池的成员拿不准（CDB-2），同样整块不出。
+/// 身份未知的复制也影响。未知数 > 0 时拿不准它们是否受影响，整块不出。
+/// `remaining_draw` 回 `None`：补充事实未知的牌让池的成员拿不准，同样整块不出。
 #[must_use]
 pub fn resolve_deck_affect_related(
     affect: Option<&DeckAffectRule>,
@@ -432,7 +424,7 @@ pub fn resolve_deck_affect_related(
     hand_unknown: &dyn Fn(&DeckAffectRule) -> Option<i64>,
 ) -> Option<Option<DeckAffectRelated>> {
     if let Some(rule) = affect.filter(|a| a.source == DeckAffectSource::Hand) {
-        // 牌库里身份未知的牌拿不准是否受影响，只列已知的会把部分结果当成完整列表（U-7）
+        // 牌库里身份未知的牌拿不准是否受影响，只列已知的会把部分结果当成完整列表
         if hand_unknown(rule).is_some_and(|n| n > 0) {
             return Some(None);
         }
@@ -473,7 +465,7 @@ pub fn resolve_deck_affect_related(
         if !has_imported_deck {
             return Some(None);
         }
-        // 空表也交出去：只剩身份隐藏的洗入牌时，调用方按背面朝上补张数，与抽牌池同口径（复审 H-9）
+        // 空表也交出去：只剩身份隐藏的洗入牌时，调用方按背面朝上补张数，与抽牌池同口径
         let Some(cards) = remaining_draw(&rule.filter) else {
             return Some(None);
         };
@@ -490,7 +482,7 @@ pub fn resolve_deck_affect_related(
 
 /* ══════════════ 生成池纯函数 ══════════════ */
 
-/// TS `excludeGenPoolSelf`：除非 `excludeSelf: false`，否则剔掉查询卡自身。
+/// 除非 `excludeSelf: false`，否则剔掉查询卡自身。
 #[must_use]
 pub fn exclude_gen_pool_self(
     card_id: &str,
@@ -507,7 +499,7 @@ pub fn exclude_gen_pool_self(
         .collect()
 }
 
-/// TS `zoneMatchesGenPool`：对局内集合（牌库 / 手牌 / 墓地 / 时间线）的匹配口径。
+/// 对局内集合（牌库 / 手牌 / 墓地 / 时间线）的生成池匹配口径。
 ///
 /// 无职业限定时只做形态匹配——牌已经在这一区里了，再按「玩家职业 + 中立」裁一遍
 /// 会把偷来 / 发现来的异职业牌误删。`classOnly` / `excludePlayerClass` /
@@ -554,7 +546,7 @@ pub fn refine_died_gen_pool(cards: Vec<CardData>, filter: &GenPoolFilter) -> Vec
     out
 }
 
-/// TS `diedAfterMyLastTurn`：对手回合 + 当前你的回合（「你上一个回合之后」）。
+/// 「你上一个回合之后」阵亡的判定窗口：对手回合 + 当前你的回合。
 #[must_use]
 pub fn died_after_my_last_turn(turns: Option<&[i64]>, game_turn: i64, my_turn: bool) -> bool {
     let Some(turns) = turns.filter(|t| !t.is_empty()) else {
@@ -568,7 +560,7 @@ pub fn died_after_my_last_turn(turns: Option<&[i64]>, game_turn: i64, my_turn: b
     turns.iter().any(|x| *x >= min_turn)
 }
 
-/// TS `collectGraveGenPoolCards`：从某侧墓地按 `kind` 取匹配集合。
+/// 从某侧墓地按 `kind` 取匹配集合。
 #[must_use]
 pub fn collect_grave_gen_pool_cards(
     grave: &IndexMap<String, GraveEntry>,
@@ -628,9 +620,9 @@ pub fn collect_grave_gen_pool_cards(
     ))
 }
 
-/* ══════════════ 两个 oracle 的取卡（对齐 TS） ══════════════ */
+/* ══════════════ 两个 oracle 的取卡 ══════════════ */
 
-/// TS `tessOracleCards`：本局我方打出的**其他职业**牌。
+/// Tess oracle：本局我方打出的**其他职业**牌。
 ///
 /// 三处易错点：`n <= 0` 的条目跳过；卡库没有职业信息时只计
 /// `unknownCount += n`（**按张数，不是按条目**），绝不猜；
@@ -671,7 +663,7 @@ pub fn tess_oracle_cards(
     }
 }
 
-/// 「另一个职业的牌」的唯一判定（tess 与 `deckAffect` 的 `otherClass` 共用，IR-A2-06）。
+/// 「另一个职业的牌」的唯一判定（tess 与 `deckAffect` 的 `otherClass` 共用）。
 ///
 /// 多职业卡看 `classes`（含我方职业即不是他职业；跨越时空的 `END_*` 在快照里 `cardClass`
 /// 为空、只有 `classes`），单职业卡才看 `cardClass`（中立不算他职业）。
@@ -700,9 +692,9 @@ pub fn card_is_other_class(card: &CardData, my_klass: &str) -> Option<bool> {
     Some(!is_mine)
 }
 
-/// TS `mixtapeOracleCards`：本局对手打出过的牌。
+/// Mixtape oracle：本局对手打出过的牌。
 ///
-/// 去重键是**剥前缀后的 id**（C-19：`X` 与 `CORE_X` 是同一张，不再各成一条），
+/// 去重键是**剥前缀后的 id**（`X` 与 `CORE_X` 是同一张，不再各成一条），
 /// 未知身份按张数累加进 `unknownCount`。
 #[must_use]
 pub fn mixtape_oracle_cards(
@@ -747,7 +739,7 @@ mod tests {
     use crate::rules::gen_pool::{GenPoolFilter, GenPoolSource};
     use crate::rules::pools::{DrawPoolFilter, DRAW_POOL_FILTER_KEYS};
 
-    /// 13 个单卡形态键逐一搬到对手侧的手牌生成池过滤器（含 `any` 子池），来源固定为手牌（B1-5 / H-121）。
+    /// 13 个单卡形态键逐一搬到对手侧的手牌生成池过滤器（含 `any` 子池），来源固定为手牌。
     #[test]
     fn hand_pool_filter_carries_every_single_card_key() {
         let draw: DrawPoolFilter = serde_json::from_value(serde_json::json!({
@@ -875,7 +867,7 @@ mod tests {
         );
     }
 
-    /// TD-E-109：拍快照的牌按仓库 `oracles.json` 的 `fizzleSources` 判——快照 `ETC_113t` 虽是
+    /// 拍快照的牌按仓库 `oracles.json` 的 `fizzleSources` 判——快照 `ETC_113t` 虽是
     /// fizzle 查询卡，预览里不去掉它；谓词什么都不认（空表）时一张不去。
     #[test]
     fn fizzle_preview_follows_the_fizzle_sources_table() {

@@ -1,4 +1,4 @@
-//! 越时因果（`TIME_061`，战吼：倒转你的牌库排序）：打出方牌库的位置情报整体反转（R12 L4a）。
+//! 越时因果（`TIME_061`，战吼：倒转你的牌库排序）：打出方牌库的位置情报整体反转。
 //!
 //! Firestone `cards/timeless-causality.ts` 的 `specialCaseParser` 把施放方牌库里所有「距顶第 n」/
 //! 「距底第 m」标记互换。我们的牌库位置情报有三处，一起翻：
@@ -10,9 +10,9 @@
 //! - 已知牌表的条目顺序：同一端的多张牌沿日志顺序展示（`DeckEdge` 把置顶的挪到表头、置底的挪到
 //!   表尾，表序即「牌库顶 → 底」），整表反转后仍是顶 → 底。
 //!
-//! 张数未知、序号超出张数时按 U-7 清掉该位置（身份保留），不乱标。谁打出反转谁的牌库。
+//! 张数未知、序号超出张数时位置拿不准，清掉该位置（身份保留），不乱标。谁打出反转谁的牌库。
 //!
-//! **反转几次（G3-C1）**：牌库顺序反转的是战吼的每一次结算，不是「打出」这个动作；翻两次等于复原。
+//! **反转几次**：牌库顺序反转的是战吼的每一次结算，不是「打出」这个动作；翻两次等于复原。
 //! 解析器只给白名单卡发 POWER 块结束事件（`log/power.rs` 的 `POWER_BLOCK_END_CARD_IDS`，越时因果不在
 //! 内，加白名单属解析器），区移动的块上下文也只带打出那一刻 PLAY 块的信息，倒转牌库本身不产生任何
 //! 区移动——现有事件数不出战吼结算了几次。所以只在「能确定恰好结算一次」时翻：
@@ -62,13 +62,13 @@ impl Tracker {
         if self.rewinding(ev) && self.cs.turn_played.contains(&ev.entity_id) {
             return;
         }
-        // 「你的牌库」= 打出方；伪装随从可落到对面（B2-01），按 PLAY 块发起方取
+        // 「你的牌库」= 打出方；伪装随从可落到对面，按 PLAY 块发起方取
         let caster = ev.from_controller.unwrap_or(ev.controller);
         if caster <= 0 {
             return;
         }
-        // 历史有缺口（重连 / 中途接入，复审 H-163）：缺口期间打出的深岩矿工布莱恩 / 越时因果都不在打出记录里，
-        // 翻几次拿不准——两张牌都作废位置情报（同 H-157 的口径），不按「翻一次」给确定值
+        // 历史有缺口（重连 / 中途接入）：缺口期间打出的深岩矿工布莱恩 / 越时因果都不在打出记录里，
+        // 翻几次拿不准——两张牌都作废位置情报，不按「翻一次」给确定值
         if self.cs.play_timeline.has_gap() {
             self.clear_deck_order(caster);
             return;
@@ -114,7 +114,7 @@ impl Tracker {
         } else {
             (counts.deck.opp, counts.deck_known.opp)
         };
-        // 序号从顶数：镜像到从底数的同一位置；张数不可靠时给 None（U-7）
+        // 序号从顶数：镜像到从底数的同一位置；张数不可靠时给 None
         let mirror = |n: i64| -> Option<i64> {
             (count_known && n >= 1 && n <= deck_count)
                 .then_some(deck_count.saturating_add(1).saturating_sub(n))
