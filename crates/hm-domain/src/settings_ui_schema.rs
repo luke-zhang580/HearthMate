@@ -1,7 +1,7 @@
 //! 设置页宿主元数据：[`settings_ui_schema`] 填 `hm_contract::settings_ui::SettingsUiSchema`，
-//! 经 `get-settings-ui-schema` 下发给 hm-ui 设置页（通用行组件按表渲染，W-1：设置行只写一份 view）。
+//! 经 `get-settings-ui-schema` 下发给 hm-ui 设置页（通用行组件按表渲染，设置行只写一份 view）。
 //!
-//! WP-2C W4 / P4-1：整文件从 hm-app `src/settings/ui_schema.rs` 下沉到这里（测试随 `settings_ui_schema_tests.rs` 搬来），
+//! 整文件从 hm-app `src/settings/ui_schema.rs` 下沉到这里（测试随 `settings_ui_schema_tests.rs` 搬来），
 //! 调用方直接从本模块引。原先的 `super::…`（hm-app `settings`）改指 [`crate::settings_rules`]。
 //!
 //! # 与 `SETTING_SCHEMA` 同源
@@ -9,7 +9,7 @@
 //! 表里**不抄**宿主已有的口径，构建时从源头取：滑杆 / 数字框的 min·max 取 [`crate::settings_rules::SETTING_NUM_RANGES`]，
 //! 下拉 / 分段的选项值与顺序取 [`crate::settings_rules::setting_enum_values`] / `str_whitelist`（表里只写值 → 文案键），
 //! 语言选项取 [`crate::settings_rules::SUPPORTED_LANGS`]，数字框默认值、取色「恢复默认」色、专家设置出厂值取
-//! [`crate::settings_rules::default_settings_map`]。表驱动测试另把 TS 原值逐项写死对拍，任何一边改了都红；
+//! [`crate::settings_rules::default_settings_map`]。表驱动测试另把期望值逐项写死对拍，任何一边改了都红；
 //! `SETTING_SCHEMA` 的每个键在这里**恰好一行**或登记在 [`HIDDEN_SETTING_KEYS`]。
 //!
 //! 设置页里不是「行」的块（外观组的预览 / 预设画廊 / 高级 JSON 折叠 / 「恢复全部」，悬浮层组的「复位布局」，
@@ -65,7 +65,7 @@ enum Ctl {
     Switch,
     Range {
         step: f64,
-        /// 回显单位（缺省 = 百分比；TS `PX_RANGE_KEYS` 的行写 `px`）
+        /// 回显单位（缺省 = 百分比；按像素显示的行写 `px`）
         unit: Option<&'static str>,
     },
     Number {
@@ -108,7 +108,7 @@ struct Btn {
     variant: SettingButtonVariant,
 }
 
-/// 行前后夹带的节点（TS `SettingAside`；目前只用到小标题与说明两种）。
+/// 行前后夹带的节点（目前只用到小标题与说明两种）。
 #[derive(Clone, Copy)]
 enum Aside {
     Title(&'static str),
@@ -174,7 +174,7 @@ const D_PROXY_MANUAL: &str = "dep-proxy-manual";
 const D_SKIN_COLOR: &str = "dep-skin-color";
 const D_SKIN_IMAGE: &str = "dep-skin-image";
 
-/// 依赖规则（TS `appSettings.DEP_RULES`，顺序照抄）：`(id, 键, 等于)`，`等于` 缺省 = 布尔键为真。
+/// 依赖规则：`(id, 键, 等于)`，`等于` 缺省 = 布尔键为真。
 pub const DEP_RULES: [(&str, &str, Option<&str>); 12] = [
     (D_OVERLAY, "overlayEnabled", None),
     (D_OBS, "obsEnabled", None),
@@ -182,7 +182,7 @@ pub const DEP_RULES: [(&str, &str, Option<&str>); 12] = [
     (D_HTTP, "httpOverlayEnabled", None),
     (D_TURN_SOUND, "turnSound", None),
     (D_CLOUD, "cloudStatsEnabled", None),
-    // 「关闭窗口时最小化到托盘」只在托盘常驻时才有意义（r15 U3；宿主 `couple_tray_patch` 兜底纠正）
+    // 「关闭窗口时最小化到托盘」只在托盘常驻时才有意义（宿主 `couple_tray_patch` 兜底纠正）
     (D_TRAY_RESIDENT, "trayResident", None),
     // 「启动时最小化到托盘」只在关窗最小化到托盘时才有意义
     (D_TRAY, "minimizeToTray", None),
@@ -762,7 +762,7 @@ const ROWS: &[RowDef] = &[
     },
     /* ── 系统 ── */
     RowDef {
-        // 语言走专用 set-lang（TS 行不挂 data-setting）；这里登记它对应的键
+        // 语言走专用 set-lang；这里登记它对应的键
         id: "set-lang",
         key: Some("lang"),
         group: SettingGroup::System,
@@ -792,7 +792,7 @@ const ROWS: &[RowDef] = &[
         ..BASE
     },
     RowDef {
-        // r15 U3：托盘常驻与关窗行为拆成两项
+        // 托盘常驻与关窗行为是分开的两项
         id: "set-tray-resident",
         key: Some("trayResident"),
         group: SettingGroup::System,
@@ -836,7 +836,7 @@ const ROWS: &[RowDef] = &[
         ..BASE
     },
     RowDef {
-        // r15 R14：识别到卡组码的系统通知可关（主播频繁复制卡组码）
+        // 识别到卡组码的系统通知可关（主播频繁复制卡组码）
         id: "set-clipboard-notify",
         key: Some("clipboardNotify"),
         group: SettingGroup::System,
@@ -854,7 +854,7 @@ const ROWS: &[RowDef] = &[
         hint_class: Some("hint hidden"),
         mode: SettingRowMode::Both,
         normal_when: Some(SettingNormalWhen::UpdateSourceConfigured),
-        // TS `renderSettings`：没配更新源时禁用开关、说明槽露出并填字（r14 起由表给，前端不再按行 id 特判）
+        // 没配更新源时禁用开关、说明槽露出并填字（由表给，前端不按行 id 特判）
         hint_text: Some((
             "settings.checkUpdates.noSource",
             "Update source not configured; this feature is unavailable",
@@ -1206,7 +1206,7 @@ pub const NORMAL_ORDER: [&str; 19] = [
     "set-ui-mode",
 ];
 
-/// 「显示内容」简洁档打开的键（TS `DETAIL_ON.lite`，IR-E-17：墓地 / 战棋面板 / 对手手牌标记两档都显示）。
+/// 「显示内容」简洁档打开的键（墓地 / 战棋面板 / 对手手牌标记两档都显示）。
 /// 「标准」档与档位键全集不在这里：取 `ui_mode::ui_mode_show_patch(normal)`（专家切普通后必然落在「标准」）。
 const DETAIL_LITE_ON: [&str; 3] = ["showGrave", "showBgPanel", "showOppHandMarkers"];
 
@@ -1276,10 +1276,9 @@ pub const HIDDEN_SETTING_KEYS: [(&str, HiddenReason); 29] = [
     ("settingsVersion", HiddenReason::Internal),
 ];
 
-/// 某个设置键在设置页上那一行的控件 id（TS `SETTING_ROWS.find((row) => row.key === key)?.id`）；没有这一行的键 `None`。
-/// 状态页热键行的深链由它定（NEW-w2-status-04：此前 `status_page::HOTKEY_ROWS` 从 `settingsMeta.ts` 手抄，设置行改
-/// id 时宿主不会红）。唯一调用方是同 crate 的 [`crate::status_page::hotkey_row_id`]（W4 / P4-1 下沉后删掉了 W3 留下的
-/// 过渡表 `HOTKEY_ROW_IDS`，改回直接查行表），故只到 `pub(crate)`。
+/// 某个设置键在设置页上那一行的控件 id（按键找第一行）；没有这一行的键 `None`。
+/// 状态页热键行的深链由它定（不另抄一份行 id 表，设置行改 id 时深链跟着走）。唯一调用方是同 crate 的
+/// [`crate::status_page::hotkey_row_id`]，故只到 `pub(crate)`。
 #[must_use]
 pub(crate) fn row_id_of_key(key: &str) -> Option<&'static str> {
     ROWS.iter()

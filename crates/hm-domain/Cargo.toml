@@ -10,7 +10,7 @@ publish.workspace = true
 [lints]
 workspace = true
 
-# 依赖白名单（WP-2C 方案 §2.3 第 3 条）：只许下面这 6 个。tokio / tauri / reqwest / hm-data / hm-memory
+# 依赖白名单：只许下面这 6 个。tokio / tauri / reqwest / hm-data / hm-memory
 # 一律不许进来——要 IO / 线程 / 窗口的逻辑留在 hm-app。白名单由 xtask 用例
 # `repo_locks::hm_domain_dependencies_stay_on_the_allowlist` 锁住，改这里要同时改那条用例。
 # std::fs / std::net / std::thread 由本目录的 clippy.toml（disallowed-methods / disallowed-types）挡。
@@ -25,5 +25,5 @@ indexmap.workspace = true
 regex.workspace = true
 
 [dev-dependencies]
-# policy 的「下一套卡组」用例按 base64 拼卡组码（W1 P1-1 随 policy.rs 搬来）；只进测试，不在依赖白名单内
+# policy 的「下一套卡组」用例按 base64 拼卡组码；只进测试，不在依赖白名单内
 base64 = "0.22"

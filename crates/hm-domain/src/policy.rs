@@ -35,7 +35,7 @@ pub const OVERLAY_ALWAYS_ON_TOP: bool = true;
 
 /* ───────────────────────────── 显隐 ───────────────────────────── */
 
-/// [`overlay_should_show`] 的入参（TS 同名函数的对象参数）。
+/// [`overlay_should_show`] 的入参。
 #[derive(Debug, Clone, Copy, Default)]
 pub struct OverlayShowInput {
     pub overlay_enabled: bool,
@@ -56,14 +56,14 @@ pub struct OverlayShowInput {
     ///
     /// 独立面板窗可聚焦（搜索框要收键盘），用户点它时前台就变成 HearthMate：
     /// 若仍按「炉石不在前台」处理，150 ms 后失焦隐藏，面板闪没。这种情况下用户仍在「玩炉石」，
-    /// 按炉石在前台算。全屏悬浮层自 IR2-J-02 起 `focusable(false)`，点它不再激活；
+    /// 按炉石在前台算。全屏悬浮层是 `focusable(false)`，点它不会激活；
     /// 仍留在名单里兜底。主窗不在此列（切到主窗就是离开了游戏）。
     pub own_overlay_foreground: bool,
     /// 主播模式：遮罩必须常驻，不随失焦消失
     pub streamer_mode: bool,
 }
 
-/// 全屏悬浮层是否该显示（TS `overlayShouldShow`，判定顺序逐条一致）。
+/// 全屏悬浮层是否该显示。
 #[must_use]
 pub fn overlay_should_show(o: &OverlayShowInput) -> bool {
     if !o.overlay_enabled {
@@ -405,8 +405,8 @@ pub fn alt_peek_active(locked: bool, alt_down: bool, ignore: bool) -> bool {
 
 /// 前端上报（`overlay-set-ignore`）的穿透请求落到期望值上。
 ///
-/// - 未锁定：照前端请求（与 TS `overlayClickThroughIgnore(false, x)` 同）；
-/// - 锁定且不在 Alt 临时交互态：恒穿透（同 TS）；
+/// - 未锁定：照前端请求；
+/// - 锁定且不在 Alt 临时交互态：恒穿透；
 /// - 锁定且正处于 Alt 临时交互态：**不理会**前端请求、保持当前值——锁定时前端按旧语义永远报
 ///   `ignore = true`（`nextIgnoreSend`），照单全收会在轮询解除穿透后的下一条上报里又把它盖回去，
 ///   面板在 Alt 期间一闪一闪。临时交互态由 60 fps 轮询独占。
@@ -574,12 +574,12 @@ pub fn display_matching(rect: &DipRect, monitors: &[MonitorArea]) -> Option<usiz
     nearest.map(|(i, _)| i)
 }
 
-/// `RunEvent::ExitRequested` 怎么处理（TS `before-quit` + `window-all-closed` 两段合一）。
+/// `RunEvent::ExitRequested` 怎么处理（主动退出与最后一扇窗关了都走这里）。
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum ExitRequestPlan {
     /// 我方正在重建主窗，暂时没有窗口：仅拦下隐式窗口全关退出。
     StayAliveForWindowRecovery,
-    /// 窗口全关但托盘还在：拦下退出，进程驻留托盘（TS `window-all-closed` 里 `return`）。
+    /// 窗口全关但托盘还在：拦下退出，进程驻留托盘。
     StayAliveForTray,
     /// 拦下退出，先等 OBS 停掉本端开的录像（≤ `OBS_SETTLE_QUIT_MS`），再清理并退出。
     SettleObsThenExit,
@@ -589,7 +589,7 @@ pub enum ExitRequestPlan {
 
 /// 退出请求的输入。
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
-// 六个独立的是非量，拆枚举反而难对照 TS
+// 六个互相独立的是非量，不拆枚举
 pub struct ExitRequestInput {
     /// 这次请求是「最后一扇窗关了」触发的（Tauri `ExitRequested { code: None }`），
     /// 而不是显式 `app.exit(code)`（托盘「退出」/ 冒烟 / 恢复备份）。
@@ -597,7 +597,7 @@ pub struct ExitRequestInput {
     /// 托盘实例真的在（[`main_window_close_should_hide`] 的同一前提）。
     pub has_tray: bool,
     pub is_quitting: bool,
-    /// OBS 集成在跑（TS `ctx.obsClient` 非空）。
+    /// OBS 集成在跑。
     pub obs_running: bool,
     /// 已经为 OBS 拦过一次。
     pub obs_settled: bool,
@@ -607,7 +607,7 @@ pub struct ExitRequestInput {
 
 /// 退出时先等 OBS 停录；已 settle 过就不再拦。
 ///
-/// 从 hm-app `integrations/obs.rs` 搬来（WP-2C W1 / P1-1），那边留 `pub use`。
+/// 从 hm-app `integrations/obs.rs` 搬来。
 #[must_use]
 pub fn obs_should_hold_quit(already_settled: bool, has_client: bool) -> bool {
     !already_settled && has_client
@@ -657,7 +657,7 @@ pub fn tray_disabled_should_reveal_main(visible: bool, smoke: bool) -> bool {
 /// 「我方回合」提醒闪哪扇窗的任务栏按钮。
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum TurnFlashTarget {
-    /// 主窗在任务栏上（可见，含最小化）：闪主窗（TS `mainWin.flashFrame(true)` 同口径）
+    /// 主窗在任务栏上（可见，含最小化）：闪主窗
     Main,
     /// 主窗收在托盘里（出厂「关窗 = 收进托盘」，没有任务栏按钮，闪了也看不见）：改闪炉石窗口的
     /// 任务栏按钮，玩家切回炉石即停（`FLASHW_TIMERNOFG`）
@@ -692,7 +692,7 @@ pub fn clipboard_poll_interval_ms(hidden_to_tray: bool, hs_running: bool) -> u64
     }
 }
 
-/// TS `clipboardHiddenToTray`：托盘此刻在、主窗藏着才算藏进托盘。
+/// 托盘此刻在、主窗藏着才算藏进托盘。
 #[must_use]
 pub fn clipboard_hidden_to_tray(tray_present: bool, visible: bool) -> bool {
     tray_present && !visible
@@ -763,7 +763,7 @@ pub enum ExtraPanel {
     Arena,
 }
 
-/// 顺序即 TS `EXTRA_PANELS` 的顺序（destroyExtraWindows 的落盘顺序依赖它）。
+/// 四个独立面板的固定顺序（hm-app `windows::destroy_extra_windows` 的落盘顺序依赖它）。
 pub const EXTRA_PANELS: [ExtraPanel; 4] = [
     ExtraPanel::Deck,
     ExtraPanel::Opp,
@@ -772,7 +772,7 @@ pub const EXTRA_PANELS: [ExtraPanel; 4] = [
 ];
 
 impl ExtraPanel {
-    /// 面板名（TS `EXTRA_PANELS` 的取值）：`overlay-hotkey` 载荷里的 `panel`。
+    /// 面板名：`overlay-hotkey` 载荷里的 `panel`。
     #[must_use]
     pub fn name(self) -> &'static str {
         match self {
@@ -794,7 +794,7 @@ impl ExtraPanel {
         }
     }
 
-    /// TS `extraPanelSearch`：URL query，只放行登记过的面板名。
+    /// URL query，只放行登记过的面板名。
     #[must_use]
     pub fn search(self) -> &'static str {
         match self {
@@ -827,7 +827,7 @@ impl ExtraPanel {
         }
     }
 
-    /// TS `extraPanelBoundsSettingKey`（settings.json 里的键名，camelCase）。
+    /// 面板窗位置 / 尺寸在 settings.json 里的键名（camelCase）。
     #[must_use]
     pub fn bounds_setting_key(self) -> &'static str {
         match self {
@@ -838,7 +838,7 @@ impl ExtraPanel {
         }
     }
 
-    /// TS `extraPanelOffsetX`：双屏独立面板相对主屏中心的横向偏移。
+    /// 双屏独立面板相对主屏中心的横向偏移。
     #[must_use]
     pub fn offset_x(self) -> f64 {
         match self {
@@ -884,7 +884,7 @@ pub fn extra_panel_should_show(panel: ExtraPanel, i: &ExtraPanelShowInput) -> bo
 /// 宿主 → 悬浮层的热键事件通道。
 pub const OVERLAY_HOTKEY_CHANNEL: &str = hm_contract::ipc::events::OVERLAY_HOTKEY;
 
-/// 一个悬浮层热键（TS `OverlayHotkeyPayload` 的宿主侧，推送时经 [`OverlayHotkey::payload`] 转成契约载荷）：
+/// 一个悬浮层热键（宿主侧，推送时经 [`OverlayHotkey::payload`] 转成契约载荷）：
 /// `panel` 只在 `toggle-panel` 时给。
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub struct OverlayHotkey {
@@ -954,7 +954,7 @@ pub const OVERLAY_HOTKEY_BINDINGS: [(&str, OverlayHotkey); 6] = [
 
 /// 加速键归一：去首尾空白，空白串 = 未配置。
 ///
-/// 口径单源在 [`hm_contract::hotkey::normalize_accel`]（WASM 批 3 下沉到 `hm-contract`）：设置页捕获器
+/// 口径单源在 [`hm_contract::hotkey::normalize_accel`]：设置页捕获器
 /// （`hm-ui`）、设置净化与注册前（`hotkeys::parse_accelerator`）共用这一份。
 #[must_use]
 pub fn normalize_hotkey_accel(raw: &str) -> String {
@@ -1114,7 +1114,7 @@ pub enum RecoveryPlan {
 
 /// 窗口丢失后的补建编排：[`LostWindowRebuildGate`] 真正接进来的那一层。
 ///
-/// 口径与 TS `mainWindows.ts` 一致：悬浮层一道闸门，四个独立面板**共用**一道闸门
+/// 悬浮层一道闸门，四个独立面板**共用**一道闸门
 /// （400 ms 防抖把同一阵崩溃里丢的几扇合成一次补建，60 s 内至多 5 次）。
 /// 我方主动销毁（设置关掉独立面板 / 退出清理）与用户关窗不补建；退出中不补建；
 /// 此刻本就不该显示的不补建。
@@ -1380,7 +1380,7 @@ impl RenderProcessFailure {
 pub enum RenderFailurePlan {
     /// 主窗：`ms` 后 reload（防抖 + 60 s 内至多 5 次）
     ReloadMain(u64),
-    /// 悬浮层 / 独立面板：销毁这扇窗（不记「我方销毁」），随后的 `Destroyed` 走 AR-10 补建闸门，
+    /// 悬浮层 / 独立面板：销毁这扇窗（不记「我方销毁」），随后的 `Destroyed` 走补建闸门，
     /// 同样防抖、限流
     Rebuild(LostWindow),
     /// 主窗 reload 已经排上了
@@ -1531,8 +1531,8 @@ mod tests {
         }
     }
 
-    /// AR-07 回归：Rust 的 `std::env::consts::OS` 在 Windows 上是 `"windows"` 不是 `"win32"`，
-    /// 旧实现按 `"win32"` 比较 → `hideWhenHsExited` 在 Windows 上是死代码。
+    /// 回归：Rust 的 `std::env::consts::OS` 在 Windows 上是 `"windows"` 不是 `"win32"`，
+    /// 按 `"win32"` 比较会让 `hideWhenHsExited` 在 Windows 上成死代码。
     #[test]
     fn hs_exited_hides_overlay_on_the_real_windows_platform() {
         use super::{hide_overlay_when_hs_exited, Platform};
@@ -1899,7 +1899,7 @@ mod tests {
         ));
     }
 
-    /// IR-G-04（A3-07 的兄弟路径）：「下一套卡组」热键按**牌表指纹**认当前卡组，不按码文本。
+    /// 「下一套卡组」热键按**牌表指纹**认当前卡组，不按码文本。
     ///
     /// 同一副牌的两种写法（组卡器编码 vs 游戏收藏复制的官方码、多 owner 备牌排序、旧码缺尾 0x00）
     /// 文本不同：按文本比较认不出当前是库里第几套，回到第 1 套；渲染层早已按指纹认。
@@ -1930,7 +1930,7 @@ mod tests {
         assert_eq!(next_deck_code(&[], Some(other.as_str())), None);
     }
 
-    /// IR-F-02（P1）：独立面板窗按对局模式分窗显隐——构筑局只出卡组 / 对手两扇，战棋局只出战棋那扇，
+    /// 独立面板窗按对局模式分窗显隐——构筑局只出卡组 / 对手两扇，战棋局只出战棋那扇，
     /// 选秀期只出竞技场那扇；全屏层不该显示时一扇都不出。
     ///
     /// 旧口径四扇窗与全屏层同一个 `show`：构筑局里战棋 / 竞技场两扇只剩实心底色，无边框、无拖动区，
@@ -2054,7 +2054,7 @@ mod tests {
         );
     }
 
-    /// 显示器布局变化探测（TS `screen` 三事件 → 这里轮询比对）。
+    /// 显示器布局变化探测（轮询比对）。
     #[test]
     fn display_watch_detects_add_remove_and_scale() {
         let sig = |x: i32, scale: f64| DisplaySig {
@@ -2244,7 +2244,7 @@ mod tests {
         assert_eq!(ExtraPanel::Arena.offset_x(), 340.0);
     }
 
-    /// 六个热键设置键各自推给悬浮层的 `overlay-hotkey` 载荷，逐字面量与 TS 一致：动作 kebab-case，只有
+    /// 六个热键设置键各自推给悬浮层的 `overlay-hotkey` 载荷，逐字面量断言：动作 kebab-case，只有
     /// `toggle-panel` 带小写面板名，其余省略 `panel`。
     #[test]
     fn hotkey_bindings_cover_six_settings() {

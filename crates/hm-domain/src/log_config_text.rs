@@ -92,7 +92,7 @@ pub enum ConfigEncoding {
     Utf16Le,
     Utf16Be,
     /// 不是合法 UTF-8（记事本 ANSI / GBK 写的中文注释）：逐字节当 latin1 读、原样写回，
-    /// 用户的注释一个字节都不动（TS 是有损解码后写回，注释会变成替换字符）。
+    /// 用户的注释一个字节都不动（有损解码后写回会把注释变成替换字符）。
     Bytes,
 }
 
@@ -606,7 +606,7 @@ mod tests {
         ));
     }
 
-    /// F2-01 反向误报：写入时 / 之后炉石没在跑 → 下次启动自然生效，不挂 warn。
+    /// 写入时 / 之后炉石没在跑 → 下次启动自然生效，不挂 warn（不误报待重启）。
     #[test]
     fn restart_not_pending_when_hearthstone_is_not_running() {
         let w = LogConfigWrite {
@@ -772,7 +772,7 @@ mod tests {
     }
 
     /// 行首尾空白按 JS `trim`：U+FEFF 照剥，BOM 打头的 `[Power]` 仍是 section 头；U+0085 不是 JS
-    /// 空白，`\u{85}[Power]` 不算 section 头，同 TS 在文件尾另补一段 `[Power]`。
+    /// 空白，`\u{85}[Power]` 不算 section 头，于是在文件尾另补一段 `[Power]`。
     #[test]
     fn section_headers_trim_like_js() {
         let power = "LogLevel=1\nFilePrinting=true\nConsolePrinting=false\nScreenPrinting=false\nVerbose=true\n";

@@ -39,15 +39,13 @@ pub fn looks_like_battle_tag(name: &str) -> bool {
         .any(|(i, &b)| b == b'#' && bytes.get(i + 1).is_some_and(u8::is_ascii_digit))
 }
 
-/// i18n 模板 `对手 {n}` → `对手 2`（TS `template.split('{n}').join(String(n))`，替换**全部**占位）。
+/// i18n 模板 `对手 {n}` → `对手 2`（替换**全部**占位）。
 #[must_use]
 pub fn format_mask_opponent_n(template: &str, n: i64) -> String {
     template.replace("{n}", &n.to_string())
 }
 
 /// 脱敏文案。由调用方从 i18n 解析后传入，保持脱敏函数本身纯净。
-///
-/// 对应 TS 的 `MaskLabels`。
 #[derive(Debug, Clone, Default)]
 pub struct MaskLabels {
     /// 构筑对手名替换文案（如「对手」）
@@ -58,7 +56,7 @@ pub struct MaskLabels {
     pub my_name: Option<String>,
 }
 
-/// `streamerMode.ts` 的 `shouldMaskBgName`：BattleTag 形态且不是我自己。
+/// 战棋玩家名要不要脱敏：BattleTag 形态且不是我自己。
 fn should_mask_bg_name(name: &str, my_name: Option<&str>) -> bool {
     if name.is_empty() || !looks_like_battle_tag(name) {
         return false;
@@ -66,7 +64,7 @@ fn should_mask_bg_name(name: &str, my_name: Option<&str>) -> bool {
     my_name.is_none_or(|mine| name != mine)
 }
 
-/// 广播 `state` 出口脱敏（`streamerMode.ts:maskOpponentNames`）。
+/// 广播 `state` 出口脱敏。
 ///
 /// - 构筑对手名 `opp.name`（悬浮层 / 主窗对手面板副标题的来源）→ [`MaskLabels::opponent`]；
 /// - 战棋 `bg.heroes[].name`：保留「我」的名字与英雄卡名，其余 BattleTag 形态的玩家名
@@ -85,7 +83,7 @@ pub fn mask_opponent_names(state: &mut AppState, labels: &MaskLabels) {
     if bg.heroes.is_empty() {
         return;
     }
-    // TS 的进入条件：有 oppMmr，或任一英雄带 playerName / 需要脱敏的 BattleTag 名
+    // 进入条件：有 oppMmr，或任一英雄带 playerName / 需要脱敏的 BattleTag 名
     let needs_mask = bg.opp_mmr.as_ref().is_some_and(|m| !m.is_empty())
         || bg
             .heroes
@@ -112,7 +110,7 @@ pub fn mask_opponent_names(state: &mut AppState, labels: &MaskLabels) {
     bg.opp_mmr = None;
 }
 
-/// 战绩列表出口脱敏（`streamerMode.ts:maskMatchOpponentNames`）。
+/// 战绩列表出口脱敏。
 ///
 /// 每条记录的 `oppName` → `label`；`myName` 与其余字段（含战棋英雄名 `bgHeroName`，
 /// 那是卡名不是玩家名）保持不变。缺 `oppName` 的旧记录不动。
@@ -264,7 +262,7 @@ mod tests {
         assert_eq!(out.bg, before.bg);
     }
 
-    /// 无 `opponentN` 模板时回退到 `opponent`（TS `labels.opponentN ? … : labels.opponent`）。
+    /// 无 `opponentN` 模板时回退到 `opponent`。
     #[test]
     fn falls_back_to_plain_opponent_label() {
         let mut out = AppState {
@@ -320,12 +318,12 @@ mod tests {
         assert!(looks_like_battle_tag("玩家#5678"));
         assert!(!looks_like_battle_tag("拉格纳罗斯"));
         assert!(!looks_like_battle_tag("The Innkeeper"));
-        // `#` 后不是数字不算（与 TS 的 /#\d+/ 一致）
+        // `#` 后不是数字不算
         assert!(!looks_like_battle_tag("tag#"));
         assert!(!looks_like_battle_tag("#abc"));
     }
 
-    /// 占位替换（窗口期 / 显隐 / 定时器归渲染层 `shared/streamer.ts`）。
+    /// 占位替换（窗口期 / 显隐 / 定时器归渲染层）。
     #[test]
     fn mask_opponent_n_template() {
         assert_eq!(format_mask_opponent_n("对手 {n}", 2), "对手 2");

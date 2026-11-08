@@ -58,7 +58,7 @@ const NON_TS_ROWS: [&str; 6] = [
     "set-save-replay-snippets",
 ];
 
-/* ─────────────────────────────── 键覆盖（M-08 表驱动） ─────────────────────────────── */
+/* ─────────────────────────────── 键覆盖（表驱动） ─────────────────────────────── */
 
 /// `SETTING_SCHEMA` 的每个键在设置页恰好一行，或登记在 `HIDDEN_SETTING_KEYS`（二者不兼得）；
 /// 行上的键与登记表里的键都必须是 schema 里的键。新加一个设置键却没给它行、也没写明为什么不给，这里就红。
@@ -122,7 +122,7 @@ fn row_table_ports_all_ts_rows_plus_host_rows() {
     for id in NON_TS_ROWS {
         row(&schema, id);
     }
-    // 普通模式搬行 / 深链靠的就是这些 id，抽查几个跨组的（TS「每个 id 都在文档里」）
+    // 普通模式搬行 / 深链靠的就是这些 id，抽查几个跨组的
     for id in [
         "set-lang",
         "set-overlay",
@@ -224,21 +224,21 @@ fn ids_are_unique_and_groups_are_contiguous_in_nav_order() {
 
 /* ─────────────────────────────── 控件与宿主口径同源 ─────────────────────────────── */
 
-/// 滑杆 / 数字框的 min·max 即 `SETTING_NUM_RANGES`；step 与 TS 原值逐项对拍（IR-G1c-06 的 Rust 侧）。
+/// 滑杆 / 数字框的 min·max 即 `SETTING_NUM_RANGES`；step 与写死的期望值逐项对拍。
 #[test]
 fn numeric_controls_take_ranges_from_setting_num_ranges() {
     let schema = schema();
-    // TS settingsMeta.SETTING_ROWS 的原值：(键, min, max, step)
+    // 期望值：(键, min, max, step)
     let ts: [(&str, f64, f64, f64); 8] = [
         ("skinBgMask", 0.3, 0.9, 0.05),
         ("skinBgBlur", 0.0, 20.0, 1.0),
         ("overlayOpacity", 0.4, 1.0, 0.02),
-        // 用户 2026-11-06 裁定：上限 1.6 → 1.4，不再与 TS 原值一致
+        // 用户 2026-11-06 裁定：上限 1.6 → 1.4
         ("overlayScale", 0.7, 1.4, 0.05),
         ("overlayFontScale", 0.85, 1.3, 0.05),
         ("turnSoundVolume", 0.1, 1.0, 0.05),
         ("httpOverlayPort", 1024.0, 65535.0, 1.0),
-        // 用户 2026-10-11 裁定（备份占用上限）：Rust 新增，无 TS 原值
+        // 用户 2026-10-11 裁定（备份占用上限）
         ("backupQuotaGb", 0.0, 200.0, 0.5),
     ];
     let mut seen = Vec::new();
@@ -266,7 +266,7 @@ fn numeric_controls_take_ranges_from_setting_num_ranges() {
         seen.push(key.to_string());
     }
     assert_eq!(seen.len(), ts.len(), "数值行数与 TS 不一致：{seen:?}");
-    // 数字框默认值即出厂值（TS data-setting-default="9666"），端口是整数键
+    // 数字框默认值即出厂值（9666），端口是整数键
     match &row(&schema, "set-http-overlay-port").control {
         SettingControl::Number { default_value, .. } => assert_eq!(*default_value, 9666.0),
         other => panic!("端口行不是数字框：{other:?}"),
@@ -358,7 +358,7 @@ fn lang_row_lists_supported_langs_with_native_names() {
     }
 }
 
-/// 取色「恢复默认」= 出厂色（TS resetColor 原值）；强调色带 6 个预设点。
+/// 取色「恢复默认」= 出厂色；强调色带 6 个预设点。
 #[test]
 fn color_rows_reset_to_factory_colors() {
     let schema = schema();
@@ -400,7 +400,7 @@ fn hotkey_and_secret_rows_cover_the_host_key_sets() {
         .filter_map(|r| r.key.as_deref())
         .collect();
     assert_eq!(secrets, SECRET_KEYS.to_vec());
-    // 令牌框关自动完成，OBS 密码不关（TS 原值）
+    // 令牌框关自动完成，OBS 密码不关
     match &row(&schema, "set-twitch-oauth").control {
         SettingControl::Secret {
             autocomplete_off, ..
@@ -411,7 +411,7 @@ fn hotkey_and_secret_rows_cover_the_host_key_sets() {
 
 /* ─────────────────────────────── 依赖规则 ─────────────────────────────── */
 
-/// 12 条规则逐条照抄 TS `DEP_RULES`；布尔规则落在布尔键上，等值规则的值在宿主枚举值域里。
+/// 12 条依赖规则逐条写死对拍；布尔规则落在布尔键上，等值规则的值在宿主枚举值域里。
 #[test]
 fn dep_rules_port_the_twelve_ts_rules() {
     let schema = schema();
@@ -479,7 +479,7 @@ fn every_row_dependency_is_a_known_rule_and_every_rule_is_used() {
 }
 
 /// 嵌套依赖闭包：A 依赖键 k，而 k 自己那一行又依赖 D，则 A 的依赖必须写全 D（`deps_on` 不沿祖先链叠加，
-/// 靠这条闭包保证「依赖行套依赖行时内层叠外层结论」——TS `syncDepDisabled` 的祖先链语义）。
+/// 靠这条闭包保证「依赖行套依赖行时内层叠外层结论」）。
 #[test]
 fn nested_dependencies_are_closed_under_and() {
     let schema = schema();
@@ -515,7 +515,7 @@ fn nested_dependencies_are_closed_under_and() {
     );
 }
 
-/// IR-G1c-08（settingsR5Dom）：多依赖行取 AND——悬浮层关着、回合提示音开着时回合音量不可用。
+/// 多依赖行取 AND：悬浮层关着、回合提示音开着时回合音量不可用。
 #[test]
 fn turn_volume_takes_and_of_overlay_and_turn_sound() {
     let schema = schema();
@@ -575,7 +575,7 @@ fn dep_rules_gate_the_rows_they_guard() {
         "set-start-minimized",
         json!({ "minimizeToTray": true })
     ));
-    // r15 U3：关窗最小化依赖托盘常驻
+    // 关窗最小化依赖托盘常驻
     assert!(!enabled("set-tray", json!({ "trayResident": false })));
     assert!(enabled("set-tray", json!({ "trayResident": true })));
     for (id, key) in [
@@ -627,7 +627,7 @@ fn dep_rules_gate_the_rows_they_guard() {
 
 /* ─────────────────────────────── 普通模式 ─────────────────────────────── */
 
-/// 普通模式平铺顺序 = TS `NORMAL_ROWS`；`mode` 与平铺名单互相印证；条件行与换标签行照抄。
+/// 普通模式平铺顺序写死对拍；`mode` 与平铺名单互相印证；条件行与换标签行逐项断言。
 #[test]
 fn normal_mode_layout_ports_normal_rows() {
     let schema = schema();
@@ -710,7 +710,7 @@ fn normal_mode_layout_ports_normal_rows() {
     }
 }
 
-/// 拍板 IR-E-17（settingsR5Dom）：「显示内容」两档——简洁保留墓地 / 战棋面板 / 对手手牌标记，标准 = 普通模式补丁，
+/// 「显示内容」两档：简洁保留墓地 / 战棋面板 / 对手手牌标记，标准 = 普通模式补丁，
 /// 档位不碰 showSession；出厂设置正好落在「标准」。
 #[test]
 fn detail_levels_port_ir_e_17() {
@@ -790,7 +790,7 @@ fn detail_levels_port_ir_e_17() {
     );
 }
 
-/// 「正在生效的专家设置」照抄 TS `EXPERT_ACTIVE`（15 项、表序、出厂值 = AppSettings::default()）；
+/// 「正在生效的专家设置」逐项写死对拍（15 项、表序、出厂值 = AppSettings::default()）；
 /// 锚点就是那一项设置的行；出厂设置下一项都不算在生效。
 #[test]
 fn expert_active_entries_port_the_ts_table() {
@@ -805,7 +805,7 @@ fn expert_active_entries_port_the_ts_table() {
     };
     assert_eq!(summary_key, "settings.expertActive.hint");
     assert_eq!(view.id, "btn-expert-active-view");
-    // TS 原值：(键, 出厂值, 锚点)
+    // 期望值：(键, 出厂值, 锚点)
     let ts: [(&str, bool, &str); 15] = [
         ("extraWindows", false, "set-extra-windows"),
         ("overlayHideWhenUnfocused", true, "set-hide-unfocused"),
@@ -908,7 +908,7 @@ fn asides_and_hints_sit_on_their_rows() {
         row(&schema, "set-ui-mode").before,
         vec![title("settings.group.guide")]
     );
-    // 每个 hint3 / hint4 只出现一次（TS「各出现一次」）
+    // 每个 hint3 / hint4 只出现一次
     let mut all_keys: Vec<&str> = Vec::new();
     for r in &schema.rows {
         all_keys.extend(r.hint_key.as_deref());
@@ -1078,7 +1078,7 @@ fn schema_round_trips_and_keeps_the_wire_shape() {
         wire["groups"][0],
         json!({ "group": "appearance", "labelKey": "settings.group.appearance", "icon": "i-palette" })
     );
-    // 按 id 找（新增依赖规则会挪动下标，r15 U3 加了 dep-tray-resident）
+    // 按 id 找（新增依赖规则会挪动下标）
     assert_eq!(
         wire["depRules"]
             .as_array()
@@ -1086,7 +1086,7 @@ fn schema_round_trips_and_keeps_the_wire_shape() {
             .cloned(),
         Some(json!({ "id": "dep-proxy-manual", "key": "proxyMode", "equals": "manual" }))
     );
-    // 按值找（新增设置行会挪动下标，r15 U3 加了 set-tray-resident）
+    // 按值找（新增设置行会挪动下标）
     assert!(
         wire["normalOrder"]
             .as_array()
@@ -1097,14 +1097,14 @@ fn schema_round_trips_and_keeps_the_wire_shape() {
     assert_eq!(back, schema);
 }
 
-/// 此前 hm-ui 通用行按行 id / 键名写死的四处改由表给，TS 原值写死对拍：
-/// ① 页面现场填字的三个槽（TS `renderSettings` 的 `tOr`：好友对战的标签 / 说明、「没配更新源」说明）；② 「没配更新源」说明
+/// 此前 hm-ui 通用行按行 id / 键名写死的四处改由表给，期望值写死对拍：
+/// ① 页面现场填字的三个槽（好友对战的标签 / 说明、「没配更新源」说明）；② 「没配更新源」说明
 /// 只在没配时露出（`hintHiddenWhen`）；③ 「检查更新」只在配了更新源时可用（`enabledWhen`）；④ 底图模糊的数值标签按 px
-/// （TS `PX_RANGE_KEYS = new Set(['skinBgBlur'])`）。每一项只出现在 TS 那几行上，其余行一律缺省（前端对各行一视同仁）。
+/// （只有 `skinBgBlur`）。每一项只出现在那几行上，其余行一律缺省（前端对各行一视同仁）。
 #[test]
 fn former_frontend_special_cases_live_in_the_table() {
     type Slot = Option<(&'static str, &'static str)>;
-    // (行 id, 标签槽, 说明槽)：(文案键, 缺键回退句)，取 TS appSettings.ts `renderSettings` 的 tOr 原值
+    // (行 id, 标签槽, 说明槽)：(文案键, 缺键回退句)
     let ts_slots: [(&str, Slot, Slot); 2] = [
         (
             "set-updates",
@@ -1175,17 +1175,17 @@ fn former_frontend_special_cases_live_in_the_table() {
         }
     }
     assert_eq!(px_rows, ["skinBgBlur"], "TS PX_RANGE_KEYS");
-    // 说明槽默认藏着（TS hintClass `hint hidden`），露不露由 hintHiddenWhen 接管
+    // 说明槽默认藏着（hintClass `hint hidden`），露不露由 hintHiddenWhen 接管
     assert_eq!(
         row(&schema, "set-updates").hint_class.as_deref(),
         Some("hint hidden")
     );
 }
 
-/// A10 白名单：K2 crate 级 lint（编排者 10-09 裁定）——跨工作区按钮 id 对拍（宿主 schema ↔ hm-ui `click_button` 分派），hm-domain 调不到 hm-ui；只读 hm-ui 设置页 `actions.rs` 与 `mod.rs` 两份；
-/// 建议 B：hm-ui 抽 `fn button_of(id) -> Option<SettingsButton>`，宿主把 schema 按钮 id 导出成 JSON 向量给 hm-ui 用例读。
+/// 源码锁白名单（`xtask/source-locks.d`）登记的 K2 crate 级 lint（编排者 10-09 裁定）——跨工作区按钮 id 对拍（宿主 schema ↔ hm-ui `click_button` 分派），hm-domain 调不到 hm-ui；只读 hm-ui 设置页 `actions.rs` 与 `mod.rs` 两份；
+/// 可替代的做法：hm-ui 抽 `fn button_of(id) -> Option<SettingsButton>`，宿主把 schema 按钮 id 导出成 JSON 向量给 hm-ui 用例读。
 ///
-/// LOG-r12 core §2-1 的风险项：hm-ui 设置页按按钮 id 分派动作（`actions::click_button`），宿主改了表里的按钮 id 时前端不报错、
+/// 风险：hm-ui 设置页按按钮 id 分派动作（`actions::click_button`），宿主改了表里的按钮 id 时前端不报错、
 /// 按钮照样渲染却点了没反应。扫 hm-ui 的分派表：每个 `"btn-…" =>` 分支要么是表里某行的按钮（「浏览…」/ 底图选 · 移 /
 /// 备份三件套 / 「查看」），要么是 hm-ui 照 index.html 手写的按钮（设置页 `mod.rs` 里有同名字面量）；表里的按钮也都接了。
 #[test]

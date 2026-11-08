@@ -1,12 +1,12 @@
-//! 小型纯文本工具函数（WP-2C W2 / P2-1）。
+//! 小型纯文本工具函数。
 //!
 //! - `decode_file_url` 及其私有判据 `has_windows_drive_prefix`：自 hm-app `skin_presets.rs` 下沉（皮肤预设、
 //!   IPC 校验与皮肤底图设置的 `file://` 形状关共用）；
 //! - `url_userinfo_at` 及其两个私有判据：自 hm-app `logging.rs` 下沉（写入剥离、诊断包打码、日志脱敏
 //!   三道共用）；
 //! - HTTP 覆盖页 token 的纯判据 `TOKEN_HEX_LEN`、`token_is_well_formed`、
-//!   `http_overlay_token_needs_persist`：自 hm-app `integrations/http_overlay.rs` 下沉（W3 / P3-4，
-//!   让 L1 的 `secrets` 不再引用 `integrations`）；要随机数的生成 / 归一进 hm-app `secrets.rs`。
+//!   `http_overlay_token_needs_persist`：自 hm-app `integrations/http_overlay.rs` 下沉
+//!   （让 `secrets` 不再引用 `integrations`）；要随机数的生成 / 归一进 hm-app `secrets.rs`。
 //!
 //! 调用方直接从本模块引。`log_config.rs` 剩下的函数都碰环境变量或文件（纯文本部分已进 `log_config_text`），
 //! 这里没有要搬的。
@@ -20,7 +20,7 @@ fn has_windows_drive_prefix(s: &str) -> bool {
     b.len() >= 3 && b[0].is_ascii_alphabetic() && b[1] == b':' && matches!(b[2], b'/' | b'\\')
 }
 
-/// 本机 `file://` URL → 绝对路径（E1-08 的形状关）。**不碰文件系统。**
+/// 本机 `file://` URL → 绝对路径（形状关）。**不碰文件系统。**
 ///
 /// 收：`file:///C:/…`、Unix 的 `file:///abs/…`。拒：主机形式（`file://host/…`，UNC；少一个斜杠的
 /// `file://C:/…` 同样落在这里）、解码后以 `//` / `\\` 开头的
@@ -58,7 +58,7 @@ pub fn decode_file_url(url: &str) -> Option<PathBuf> {
 /// 第一个 `/`、`?`、`#` 之前的部分，「锚点」指记号内最后一个其后紧跟带显式端口的 `host:port`
 /// 的 `@`（`…@h:1`、`…@[::1]:4455/…`）。三级判据（写入剥离、诊断包打码、日志脱敏三道共用）：
 ///
-/// 1. authority 里有 `@` → 取其中最后一个（E1-09 原口径）。例外：authority 里
+/// 1. authority 里有 `@` → 取其中最后一个。例外：authority 里
 ///    `@` 之后不是 `host:port`、而锚点在 authority 之后——密码里的 `@` 出现在 `/?#` 之前
 ///    （`bob:p@ss#x@h:1`），延伸到锚点。authority 里已是完整的 `host:port` 时不延伸
 ///    （`u:pw@host:8080/a@b:1` 的路径里的 `@` 不是 userinfo）。
@@ -72,7 +72,7 @@ pub fn decode_file_url(url: &str) -> Option<PathBuf> {
 /// 旧口径把查询里的 `a` 也算进密码、写入剥离把代理主机改成 `b`。
 ///
 /// 有意放过的残留：第 3 级里没有锚点的形态，如 `http://bob:1234/x@h`（纯数字密码）、
-/// `http://tok/en@h`（只有用户名）。它们与 E1-09 的保留用例 `http://proxy.lan:8080/path?a=b@c`、
+/// `http://tok/en@h`（只有用户名）。它们与必须原样保留的 `http://proxy.lan:8080/path?a=b@c`、
 /// `https://host/p@th` 逐字节同形（`名字:数字/…@名字`、`名字/…@名字`），只看记号本身的判据分不开；
 /// 代理 / OBS 地址几乎都带端口，判据以「`@` 之后有没有显式端口」为界。
 #[must_use]
