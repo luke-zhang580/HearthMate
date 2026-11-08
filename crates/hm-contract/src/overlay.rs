@@ -109,26 +109,21 @@ pub enum OverlayFoldKey {
     /// 备牌区（族基键）
     #[serde(rename = "spare")]
     Spare,
-    /// 我方手牌区
-    #[serde(rename = "myHand")]
-    MyHand,
 }
 
 /// 固定折叠键全集，顺序 = TS `Object.keys(overlayFold)` 的固定段（专家 / 锁定档「全部展开」按这个顺序给）。
-pub const OVERLAY_FOLD_KEYS: [OverlayFoldKey; 7] = [
+pub const OVERLAY_FOLD_KEYS: [OverlayFoldKey; 6] = [
     OverlayFoldKey::Secrets,
     OverlayFoldKey::FxMine,
     OverlayFoldKey::FxOpp,
     OverlayFoldKey::PoMine,
     OverlayFoldKey::PoOpp,
     OverlayFoldKey::Spare,
-    OverlayFoldKey::MyHand,
 ];
 
-/// 跨局重置时预先登记为「本局已自动展开」的两族（TS `applyDefaultBlockSets` 的 `autoExpanded.add`）：
-/// 备牌与我方手牌默认展开、折叠态此后只由用户说了算，场景切换永不替用户重新展开。
-pub const OVERLAY_FOLD_AUTO_EXEMPT: [OverlayFoldKey; 2] =
-    [OverlayFoldKey::Spare, OverlayFoldKey::MyHand];
+/// 跨局重置时预先登记为「本局已自动展开」的族：
+/// 备牌默认展开、折叠态此后只由用户说了算，场景切换永不替用户重新展开。
+pub const OVERLAY_FOLD_AUTO_EXEMPT: [OverlayFoldKey; 1] = [OverlayFoldKey::Spare];
 
 impl OverlayFoldKey {
     /// 序列化名（= 渲染层折叠表的键）。
@@ -141,7 +136,6 @@ impl OverlayFoldKey {
             OverlayFoldKey::PoMine => "poMine",
             OverlayFoldKey::PoOpp => "poOpp",
             OverlayFoldKey::Spare => "spare",
-            OverlayFoldKey::MyHand => "myHand",
         }
     }
 
@@ -312,8 +306,8 @@ mod tests {
         assert_eq!(spare_fold_key("ETC_080"), "spare:ETC_080");
         assert_eq!(overlay_fold_family("spare:ETC_080"), "spare");
         assert_eq!(overlay_fold_family("spare"), "spare");
-        // 其余键就是自己一族（不能把 myHand / secrets 误并进来）
-        assert_eq!(overlay_fold_family("myHand"), "myHand");
+        // 其余键就是自己一族（不能把 poMine / secrets 误并进来）
+        assert_eq!(overlay_fold_family("poMine"), "poMine");
         assert_eq!(overlay_fold_family("secrets"), "secrets");
         // 前缀必须带冒号：一个恰好以 spare 开头的键不归 spare 族
         assert_eq!(

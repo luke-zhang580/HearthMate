@@ -175,7 +175,7 @@ pub fn overlay_vm(i: &OverlayInput<'_>) -> OverlayVM {
         arena: i.arena_draft_ui,
     };
 
-    // 场景默认展开集：已展开集按跨局重置后的初值（两族豁免），键集是固定折叠键全集——
+    // 场景默认展开集：已展开集按跨局重置后的初值（备牌一族豁免），键集是固定折叠键全集——
     // 「每键一次」的帧间记账在渲染层（模块头「无帧间状态」）
     let exempt = OVERLAY_FOLD_AUTO_EXEMPT.map(OverlayFoldKey::as_str);
     let keys = OVERLAY_FOLD_KEYS.map(OverlayFoldKey::as_str);
@@ -275,7 +275,7 @@ struct AutoExpandInput<'a> {
     locked: bool,
     show_effects: bool,
     show_play_order: bool,
-    /// 本局已自动展开过的键（含被豁免的族基键，如 `spare` / `myHand`）
+    /// 本局已自动展开过的键（含被豁免的族基键 `spare`）
     auto_expanded: &'a [&'a str],
     /// 当前存在的全部折叠键（含按组动态追加的 `spare:<ownerCardId>`）
     keys: &'a [&'a str],
@@ -377,11 +377,9 @@ mod tests {
 
     /* ───────── 平移 TS `overlayCounters.test.ts`：autoExpandKeys（WP-4b #10 / #11） ───────── */
 
-    const FOLD_KEYS: [&str; 7] = [
-        "secrets", "fxMine", "fxOpp", "poMine", "poOpp", "spare", "myHand",
-    ];
-    /// 跨局重置后调用方预先登记的两族（备牌 / 我方手牌只由用户说了算）
-    const RESET_EXPANDED: [&str; 2] = ["spare", "myHand"];
+    const FOLD_KEYS: [&str; 6] = ["secrets", "fxMine", "fxOpp", "poMine", "poOpp", "spare"];
+    /// 跨局重置后调用方预先登记的族（备牌只由用户说了算）
+    const RESET_EXPANDED: [&str; 1] = ["spare"];
 
     fn expand_input<'a>(
         scene: OverlayScene,
@@ -403,15 +401,13 @@ mod tests {
     #[test]
     fn auto_expand_expert_and_locked_only_fresh_keys() {
         let base = expand_input(OverlayScene::Mull, &RESET_EXPANDED, &FOLD_KEYS);
-        // 首次：除备牌 / 手牌外全部展开
+        // 首次：除备牌外全部展开
         assert_eq!(
             auto_expand_keys(&base),
             ["secrets", "fxMine", "fxOpp", "poMine", "poOpp"]
         );
         // 调用方登记之后再换场景：一个都不再返回——用户手动折起的区块不会被回合切换重新打开
-        let registered = [
-            "spare", "myHand", "secrets", "fxMine", "fxOpp", "poMine", "poOpp",
-        ];
+        let registered = ["spare", "secrets", "fxMine", "fxOpp", "poMine", "poOpp"];
         let after = AutoExpandInput {
             auto_expanded: &registered,
             ..base
@@ -437,9 +433,9 @@ mod tests {
         );
     }
 
-    /// 「autoExpandKeys：备牌与我方手牌两族永不自动展开（含按组的动态键）」
+    /// 「autoExpandKeys：备牌一族永不自动展开（含按组的动态键）」
     #[test]
-    fn auto_expand_never_reopens_spare_or_hand_families() {
+    fn auto_expand_never_reopens_spare_family() {
         let keys = [
             "secrets",
             "fxMine",
@@ -447,15 +443,13 @@ mod tests {
             "poMine",
             "poOpp",
             "spare",
-            "myHand",
             "spare:ETC_080",
             "spare:MODULE_1",
         ];
         let out = auto_expand_keys(&expand_input(OverlayScene::Mull, &RESET_EXPANDED, &keys));
         assert!(
-            !out.iter()
-                .any(|k| overlay_fold_family(k) == "spare" || *k == "myHand"),
-            "备牌 / 手牌折起后不得被场景切换重新展开：{out:?}"
+            !out.iter().any(|k| overlay_fold_family(k) == "spare"),
+            "备牌折起后不得被场景切换重新展开：{out:?}"
         );
     }
 
@@ -485,7 +479,7 @@ mod tests {
         })
         .is_empty());
         // 渲染层登记过之后，局中回合切换不再重复展开
-        let registered = ["spare", "myHand", "fxMine", "fxOpp", "poMine", "poOpp"];
+        let registered = ["spare", "fxMine", "fxOpp", "poMine", "poOpp"];
         let mid_game = AutoExpandInput {
             auto_expanded: &registered,
             ..common
@@ -504,9 +498,7 @@ mod tests {
             ["secrets"]
         );
         // 已经自动展开过就不再返回（手动折起的奥秘不会被下一个对方回合掰开）
-        let with_secrets = [
-            "spare", "myHand", "fxMine", "fxOpp", "poMine", "poOpp", "secrets",
-        ];
+        let with_secrets = ["spare", "fxMine", "fxOpp", "poMine", "poOpp", "secrets"];
         assert!(auto_expand_keys(&AutoExpandInput {
             scene: OverlayScene::Opp,
             auto_expanded: &with_secrets,
@@ -958,7 +950,7 @@ mod tests {
     }
 
     /// 场景默认展开集（VM 口径）：普通模式等待场景什么都不展开；进局后按开关给持续物 / 入场序，对方回合加奥秘；
-    /// 专家 / 锁定档给五个固定键；备牌 / 手牌两族永不出现。
+    /// 专家 / 锁定档给五个固定键；备牌一族永不出现。
     #[test]
     fn vm_auto_expand_by_scene_and_mode() {
         use OverlayFoldKey as K;

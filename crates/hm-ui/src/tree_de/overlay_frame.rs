@@ -347,7 +347,7 @@ mod tests {
                     "secretCands": true, "mulliganStage": true, "oppHandMarkers": true,
                     "secretsInDeck": false},
                 "solo": {"deckPhase": "waiting", "bg": false, "arena": true},
-                "autoExpand": ["secrets", "myHand"],
+                "autoExpand": ["secrets", "fxMine"],
                 "mulligan": {"cards": [cell, {"cardId": "X", "name": "X",
                     "advice": {"raw": "—"}, "keepText": {"raw": "—"},
                     "wrText": {"raw": "—"}}], "withHead": true, "miss": {"key": "overlay.mullMiss"}},

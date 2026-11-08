@@ -134,7 +134,7 @@ pub(crate) fn just_shown_step(prev_shown: Option<bool>, shown: bool) -> JustShow
 /// 一帧要对折叠表做的事（[`FoldBook::step`] 的产出）。
 #[derive(Clone, Debug, Default, PartialEq, Eq)]
 pub(crate) struct FoldPlan {
-    /// 新一局：折叠表回默认（TS `setAllFolds(true)` + 备牌族 / 手牌展开）
+    /// 新一局：折叠表回默认（全部收起 + 备牌族展开）
     pub reset: bool,
     /// 本帧要自动展开的键（本局第一次出现在宿主 `autoExpand` 里的）
     pub expand: Vec<OverlayFoldKey>,
@@ -156,15 +156,14 @@ impl FoldPlan {
     }
 }
 
-/// 跨局重置（TS `applyDefaultBlockSets` 的 matchKey 分支）：全部收起，备牌一族（含 `spare:<id>` 动态键）与我方手牌展开。
+/// 跨局重置（对局键变了）：全部收起，备牌一族（含 `spare:<id>` 动态键）展开。
 pub(crate) fn reset_folds(folds: &mut HashMap<String, bool>) {
     for key in OVERLAY_FOLD_KEYS {
         folds.entry(key.as_str().to_owned()).or_insert(false);
     }
     let spare = OverlayFoldKey::Spare.as_str();
-    let hand = OverlayFoldKey::MyHand.as_str();
     for (key, collapsed) in folds.iter_mut() {
-        *collapsed = !(overlay_fold_family(key) == spare || key == hand);
+        *collapsed = overlay_fold_family(key) != spare;
     }
 }
 
@@ -178,7 +177,7 @@ pub(crate) struct FoldBook {
 
 impl FoldBook {
     /// 一帧的 `matchKey` + `autoExpand` → 要做的事。`matchKey` 变了：清空已展开集并按 `OVERLAY_FOLD_AUTO_EXEMPT` 预登记
-    /// （备牌 / 手牌从此只由用户说了算）。
+    /// （备牌从此只由用户说了算）。
     pub(crate) fn step(&mut self, match_key: &str, auto_expand: &[OverlayFoldKey]) -> FoldPlan {
         let reset = self.match_key.as_deref() != Some(match_key);
         if reset {
@@ -614,7 +613,7 @@ mod tests {
             .collect()
     }
 
-    /// TS `applyDefaultBlockSets` 跨局重置：全部收起，备牌一族（含动态键）与手牌展开。
+    /// 跨局重置：全部收起，备牌一族（含动态键）展开。
     #[test]
     fn new_match_resets_folds_to_defaults() {
         let mut m = folds();
@@ -625,10 +624,9 @@ mod tests {
         }
         assert_eq!(m.get("spare"), Some(&false));
         assert_eq!(m.get("spare:ETC_080"), Some(&false), "动态键跟着基键");
-        assert_eq!(m.get("myHand"), Some(&false));
     }
 
-    /// 每键本局只自动展开一次：之后手动折叠说了算；两族豁免；新一局重来。
+    /// 每键本局只自动展开一次：之后手动折叠说了算；备牌族豁免；新一局重来。
     #[test]
     fn auto_expand_once_per_match() {
         let mut book = FoldBook::default();
@@ -649,9 +647,9 @@ mod tests {
         assert_eq!(m.get("fxMine"), Some(&false));
         assert!(book.step("1|1", &[OverlayFoldKey::Secrets]).is_noop());
         // 新一局（含局外 → 局内这一翻转：matchKey 带 inGame 位）
-        let plan = book.step("1|0", &[OverlayFoldKey::Secrets, OverlayFoldKey::MyHand]);
+        let plan = book.step("1|0", &[OverlayFoldKey::Secrets, OverlayFoldKey::Spare]);
         assert!(plan.reset);
-        assert_eq!(plan.expand, [OverlayFoldKey::Secrets], "手牌豁免");
+        assert_eq!(plan.expand, [OverlayFoldKey::Secrets], "新一局备牌照样豁免");
     }
 
     /* ── r15-test-ledger：删悬浮层 TS 前补齐（docs/archive/rust-ts-test-ledger.md G11 / G12） ── */

@@ -502,7 +502,6 @@ mod tests {
         let folds: HashMap<String, bool> = [
             ("fxOpp", true),
             ("poOpp", false),
-            ("myHand", true),
             ("spare:ETC_080", false),
             ("secrets", true),
             ("poMine", false),
