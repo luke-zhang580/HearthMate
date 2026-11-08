@@ -1247,7 +1247,7 @@ fn restore_write_failed(e: &hm_data::fs::FsError) -> RestoreDataReply {
 
 /// 通道 `clear-matches`：清除全部战绩（先备份后清空，ROADMAP Q1）。
 ///
-/// 二次确认只在渲染层的 `<dialog class="hm-modal">` 里做（UI 规范 §4.3）；这里再弹一个
+/// 二次确认只在渲染层的 `<dialog class="hm-modal">` 里做；这里再弹一个
 /// 原生框，用户点一次按钮要连着确认两遍，两遍的措辞还几乎一样。恢复同样由应用内预览框确认。
 #[tauri::command]
 pub async fn clear_matches(

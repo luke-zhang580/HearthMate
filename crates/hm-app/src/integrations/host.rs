@@ -57,7 +57,7 @@ pub struct OverlayTokenSession {
 
 impl OverlayTokenSession {
     /// 启动时的会话。顺带删掉旧版本留下的明文覆盖页 token 文件
-    /// （在换入备份恢复之后，恢复带回来的那份同样删掉）；文件里有 token 时一开始就带「旧地址已失效」提示——
+    /// （备份与恢复都不带这个文件）；文件里有 token 时一开始就带「旧地址已失效」提示——
     /// 用户 OBS 浏览器源地址里多半还是那份 token，本版本不沿用它（明文落过盘），密钥库另行生成的新 token 对不上。
     #[must_use]
     pub fn at_startup(user_data: &std::path::Path) -> Self {
@@ -260,7 +260,8 @@ pub fn sync(app: &AppHandle) -> Result<(), String> {
 
 /// 同步三个集成并逐项回报；`Err` 只表示集成 / 上下文没装配。
 ///
-/// 覆盖页 token 从密钥库取；曾持久化但本机解不开时重新生成并置 `httpOverlayTokenReset`，旧版明文
+/// 覆盖页 token 从密钥库的 `httpOverlayToken` 条目取；库里与本会话内存里都没有可用 token、只能新生成，
+/// 而库里原有值或读失败时置 `httpOverlayTokenReset`（`secrets::load_overlay_token`），旧版明文
 /// token 文件里有 token 时启动即置（[`OverlayTokenSession::at_startup`]）；提示位进程内粘性（见
 /// [`OverlayTokenSession::refresh`]）。
 pub fn sync_report(app: &AppHandle) -> Result<IntegrationsSyncReport, String> {
