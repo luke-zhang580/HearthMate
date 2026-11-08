@@ -78,8 +78,8 @@ fn overlay_hint_shown_blocking(
 
 /// `overlay-hint-shown` 的业务体：计数 +1（上限 9）并落盘。返回 `(回复, 是否改了)`。
 ///
-/// 读-改-写两次进出 `Ctx`：必须在 [`AppContext::settings_serial`] 下做，否则两条
-/// 并发的调用读到同一个旧值，丢一次计数。
+/// 通过 `SettingsState` 读取旧值并写入新值；整个读-改-写必须由
+/// [`AppContext::settings_serial`] 串行化，否则并发调用可能读到同一旧值，丢一次计数。
 pub(crate) fn record_overlay_hint_shown(ctx: &AppContext) -> (IpcResult, bool) {
     let _serial = ctx.settings_serial();
     let seen = ctx.read_settings(|c| {

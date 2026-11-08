@@ -7,7 +7,7 @@
 //!
 //! 入参是 tauri 的 `Channel`，不是本模块别处惯用的 `Option<Value>`：缺参 / 形状不对由 tauri 在进命令体
 //! 之前拒掉（渲染层据此退回事件路径，不需要我们的错误码）。回包是契约类型
-//! `IpcReply<StateStreamSubscribed>`：成功 `{ ok: true, format }`，未登记窗口 `forbidden`。
+//! `IpcReply<StateStreamSubscribed>`：成功 `{ ok: true, format, sub }`，未登记窗口 `forbidden`。
 //!
 //! 可选入参 `audience`（照惯例是 `Option<Value>`，形状不对不拒、按没声明处理）：hm-ui 主窗包声明
 //! `hm_contract::ipc::STATE_STREAM_AUDIENCE_MAIN`，这条订阅只收主窗投影的顶层键（[`crate::state::FrameAudience::of_subscription`]）；

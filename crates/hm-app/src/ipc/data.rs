@@ -393,7 +393,7 @@ pub(crate) fn opp_deck_code_from_match(
 /// 通道 `get-arena-runs`（**裸数组**，倒序；元素是契约 [`ArenaRunRow`]）。
 ///
 /// 进行中的那一轮额外挂 `offer`（内存三选一候选 + `arena_pick_score` 评分）——
-/// 它随侧车每帧变，不进记忆化的轮次行，在这里按需附加。
+/// 它随进程内内存观测与引擎发布的快照变化，不进记忆化的轮次行，在这里按需附加。
 #[tauri::command]
 pub async fn get_arena_runs(
     app: AppHandle,
@@ -553,7 +553,7 @@ fn write_matches_csv(
     include_archived: bool,
     preserve_real_names: bool,
 ) -> IpcSavedPath {
-    // 先读 Ctx 再拿 Matches 锁，维持全局锁顺序；反过来会与 build_state 形成 ABBA。
+    // 先取得设置中的脱敏文案，再调用战绩服务导出；设置内容锁不跨存储调用。
     let export_mask = (!preserve_real_names).then(|| mask_label(ctx)).flatten();
     let stores = ctx.stores();
     let csv = matches_csv_text(&stores, filter, include_archived, export_mask.as_deref());
@@ -586,13 +586,13 @@ pub async fn export_match_replay(
     if key.is_empty() {
         return Ok(IpcSavedPath::failure(IpcErrorCode::NotFound));
     }
-    // 查战绩在阻塞线程池里（`Ctx` 锁 + matches 锁）
+    // 在阻塞线程池中读取脱敏文案并通过战绩服务查询记录。
     let lookup_key = key.clone();
     let found = crate::supervise::blocking_logged("[export] 查找待导出的对局", {
         let app = app.clone();
         move || {
             let ctx = app.state::<AppContext>();
-            // 与 CSV 相同，先读 Ctx 再拿 Matches 锁，避免与状态构建路径形成反向锁序。
+            // 与 CSV 相同，先取得设置中的脱敏文案；释放设置内容锁后再查询战绩。
             let export_mask = (!preserve_real_names).then(|| mask_label(&ctx)).flatten();
             find_match_record(&ctx.stores(), &lookup_key).map(|record| (record, export_mask))
         }

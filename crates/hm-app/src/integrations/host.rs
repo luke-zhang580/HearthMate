@@ -14,7 +14,7 @@
 //! | `game_has_result` | 引擎发布的事实 `game_has_result`（不排引擎线程队列；短持 FrameHub 发布槽读锁） |
 //! | `hs_process_running` | `Ctx.hs_process_running` |
 //! | `awaiting_fresh_game_state` | `Ctx.obs_awaiting_fresh_game_state`（读前解闩，[`super::obs::settle_awaiting_fresh`]） |
-//! | `text` | `Ctx.i18n.t` |
+//! | `text` | `AppContext::read_settings` 读取 `SettingsState` 中的 `i18n.t` |
 //! | `status_changed` | [`publish_status`]：发布进 `AppContext::shell_plane`，变了才广播 |
 //!
 //! **八条全部逐条实现**：`game_has_result` / `hs_process_running` / `awaiting_fresh_game_state` /

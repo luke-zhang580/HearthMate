@@ -161,9 +161,10 @@ impl SettingsError {
 /// 一次落盘成功后的密钥记账：`(next_secrets, next_synced)`——密钥的磁盘形态与确定在后端里的明文。
 type WrittenSecrets = (BTreeMap<String, String>, BTreeMap<String, String>);
 
-/// 一次设置落盘作业：`Ctx` 锁内由 [`SettingsStore::stage_set`] /
-/// [`SettingsStore::stage_flush`] 抄出内存形态，锁外 [`SettingsWrite::run`] 做 IO
-/// （凭据管理器 + 原子写），结论交回 [`SettingsStore::finish_write`] 记账或回滚。
+/// 一次设置落盘作业：设置内容锁内由 [`SettingsStore::stage_set`] /
+/// [`SettingsStore::stage_flush`] 准备内存形态，内容锁外由 [`SettingsWrite::run`] 做 IO
+/// （凭据管理器 + 原子写）；`SettingsIo` 串行化写入，再回内容锁内由
+/// [`SettingsStore::finish_write`] 记账或回滚。
 ///
 /// 此前 `set` / `flush` 整段在 `Ctx` 锁内写盘（ext4 上 p50 0.57 ms，Windows + 杀软 + 凭据管理器
 /// 更久；托盘两处还在主线程上），穿透轮询 / 喂行 / 广播都排在它后面。
@@ -939,8 +940,8 @@ impl SettingsStore {
             }
         }
         let mut value = self.redacted();
-        // 分片里给生效值（悬浮层读 `settings.clickThroughLocked`）；条件只随设置写入变，
-        // 每次写入都会递增 revision，记忆化照常成立
+        // 分片里给生效值（悬浮层读 `settings.clickThroughLocked`）。设置写入会更新 revision；
+        // `note_real_game` 引起生效锁定变化时也会更新 revision，因此撤销临时预览会使缓存失效。
         if self.onboarding_preview_unlocked() {
             if let Some(obj) = value.as_object_mut() {
                 obj.insert("clickThroughLocked".to_string(), Value::Bool(false));

@@ -18,7 +18,7 @@ pub use frame::{EngineFrameInput, EngineHsInput};
 ///
 /// 读写锁只护着一个指针：持锁时间是一次 `Arc` 克隆 / 替换。**叶子**，持着它不取任何别的锁；
 /// 带秩（[`LockRank::FrameHub`]，锁序最后）：actor 发布、`Ctx` 锁内读都是正序，
-/// 持着它再取任何锁在 debug 构建里当场报出。
+/// 持着它再取其他已登记秩的锁，会在 debug 构建里当场报出逆序。
 #[derive(Debug)]
 pub struct Published<T> {
     slot: OrderedRwLock<Arc<T>>,

@@ -60,8 +60,9 @@
 //!   用户手工换过令牌（指纹对不上）或授权被撤销时丢弃续期记录，回到上一条的「停重连、等用户改设置」。
 //!   没配应用 ID 的构建不发任何请求，只剩手工粘贴。仍不用 `twitch-irc` 的 `refreshing-token-*` 特性
 //!   （它要 client secret）。
-//! - 令牌只在内存与密钥库（[`crate::secrets`]）里是明文，出站只出现在 `PASS` 行；日志与
-//!   状态广播一律不带令牌（`AppSettings.twitchOauth` 下发前由 `SettingsStore::redacted`
+//! - IRC 连接的 access token 通过 `PASS` 行发送；OAuth 校验通过 HTTPS 授权头发送
+//!   access token，续期通过 HTTPS 表单发送 refresh token。持久化由密钥库（[`crate::secrets`]）处理；
+//!   日志与状态广播一律不带令牌（`AppSettings.twitchOauth` 下发前由 `SettingsStore::redacted`
 //!   （`settings.rs`）经 `hm_domain::settings_rules::redact_settings` 换成占位符）。
 //!
 //! ## 4. 为什么 Twitch 不用 `twitch-irc` crate
