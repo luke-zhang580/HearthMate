@@ -4,7 +4,7 @@
 
 - 口径：可收藏、系列在过去系列（38 个）里、能进普通随机生成（不在 `UNGENERATABLE_SETS`，也不是受限机制、点名单卡或三符文牌），且卡名等于当前标准系列（8 个）某张可收藏牌的卡名（按当前语言卡库比：zhCN 比中文名、enUS 比英文名；build 256589 下两种语言排除的旧版本逐张相同）；与 `crates/hm-data/src/cards/db.rs` 的 `past_pool`（`generation_pool` 的过去分支再加普通生成的准入）一致。两张三符文牌 `RLK_063` 冰霜巨龙之怒、`RLK_706` 亚历山德罗斯·莫格莱尼因此不在表里。
 - 数据：HearthstoneJSON build 256589（enUS / zhCN）。共 264 张、256 个卡名。补丁日或标准轮换后按补丁日 SOP 逐张复核，zhCN / enUS 两种语言各对一遍（译名改动可能让两边的名单不同）。
-- 怎么算出来 / 怎么重算：数据来源是随包卡库快照 `data/cards-snapshot-zhCN.json.gz` 与 `data/cards-snapshot-enUS.json.gz`（都是 build 256589）。逐张按四个条件筛，全部满足才进表：（1）可收藏；（2）系列在 `PAST_SETS_256589` 的 38 个过去系列里；（3）能进普通随机生成——系列不在 `UNGENERATABLE_SETS`，不带 `GENERATION_RESTRICTED_MECHANICS` 里的机制，不是 `GENERATION_RESTRICTED_IDS` 点名的牌，符文总数不到 3；（4）卡名等于当前标准系列某张可收藏牌的卡名（按当前语言比）。“当前标准的同名牌”一栏填同名的那张标准牌的卡号。本文件是人读的名单，不被代码或 xtask 读；代码侧的同一判定在 `crates/hm-data/src/cards/db.rs` 的 `past_pool`，卡库升级后按上述条件重算整表，条数与卡名数一起改。
+- 怎么算出来 / 怎么重算：数据来源是随包卡库快照 `data/cards-snapshot-zhCN.json.gz` 与 `data/cards-snapshot-enUS.json.gz`（都是 build 256589），第（3）条的受限机制还要并上 `crates/hm-data/data/card-mechanics.json` 里同一 build 的补充事实（`FABLED`、`FABLED_PLUS`、`OLD_GOD`、`DONT_PICK_FROM_SUBSETS` 只在那里）。逐张按四个条件筛，全部满足才进表：（1）可收藏；（2）系列在 `PAST_SETS_256589` 的 38 个过去系列里；（3）能进普通随机生成——系列不在 `UNGENERATABLE_SETS`，不带 `GENERATION_RESTRICTED_MECHANICS` 里的机制，不是 `GENERATION_RESTRICTED_IDS` 点名的牌，符文总数不到 3；（4）卡名等于当前标准系列某张可收藏牌的卡名（按当前语言比）。“当前标准的同名牌”一栏填同名的那张标准牌的卡号。本文件是人读的名单，不被代码或 xtask 读；代码侧的同一判定在 `crates/hm-data/src/cards/db.rs` 的 `past_pool`，卡库升级后按上述条件重算整表，条数与卡名数一起改。
 
 | 职业 | 系列 | 卡号 | 英文名 | 中文名 | 当前标准的同名牌 |
 | --- | --- | --- | --- | --- | --- |
