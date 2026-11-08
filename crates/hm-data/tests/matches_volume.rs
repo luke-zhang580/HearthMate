@@ -1,4 +1,4 @@
-//! 战绩存储的体量回归（B4-02 / B4-04）。
+//! 战绩存储的体量回归。
 //!
 //! 基准（`#[ignore]`）按审阅口径：2000 活动 + 1 万归档、每条约 6 KB 紧凑 JSON。
 //!
@@ -37,7 +37,7 @@
 //!
 //! 旧记录（无 `sourceKey`，`bench_summary_reply_legacy_records`）：open 509.6 ms，page(含归档) 首次 3.71 s，
 //! summary(含归档) 首次 263.9 ms，summary_reply(含归档) 首次（本体已缓存）254.7 ms / 命中缓存 19.1 µs，
-//! 落库后整份现算 274.0 ms。这一组是 **r14-m09 修复前**的数值（NEW-r13-host-02，P2）：`scope(true)` 每次为活动集
+//! 落库后整份现算 274.0 ms。这一组是 **r14-m09 修复前**的数值（P2）：`scope(true)` 每次为活动集
 //! 2000 条旧记录重算去重键（≈245 ms）。r14-m09 起活动集键做内存增量记忆，修后实测（2026-10-11 @ 0130d221，
 //! 同机同口径，只跑本项）：summary(含归档) 首次 24.9 ms，summary_reply(含归档) 首次（本体已缓存）13.4 ms / 命中缓存
 //! 14.8 µs，带筛选首次 24.6 ms，落库后整份现算 29.9 ms——均低于百毫秒判据；open 521.7 ms、page(含归档) 首次 3.42 s 不在
@@ -97,7 +97,7 @@ fn rec(i: i64) -> Value {
 
 /// 真实体量的一条战绩：出牌 / 时间轴带中文卡名（约 5–6 KB 紧凑 JSON）。
 ///
-/// M-09：带天梯段位（StarLevel 1–50 轮转、带量程标记），`summary_reply` 的段位折线才有真实的取点量
+/// 带天梯段位（StarLevel 1–50 轮转、带量程标记），`summary_reply` 的段位折线才有真实的取点量
 /// （此前 `rec()` 没有 `rank`，折线取点几乎空跑）。
 fn heavy_rec(i: i64) -> Value {
     let mut v = rec(i);
@@ -115,7 +115,7 @@ fn heavy_rec(i: i64) -> Value {
     v
 }
 
-/// M-09：没有 `sourceKey` 的旧记录（去重键要把双方出牌 JSON 序列化后再 SHA-256，「含归档」的范围每次都为
+/// 没有 `sourceKey` 的旧记录（去重键要把双方出牌 JSON 序列化后再 SHA-256，「含归档」的范围每次都为
 /// 活动集逐条算一遍）。
 fn legacy_heavy_rec(i: i64) -> Value {
     let mut v = heavy_rec(i);
@@ -192,8 +192,8 @@ fn archived_env() -> usize {
         .unwrap_or(10_000)
 }
 
-/// 渲染层单页条数（`src/shared/matches.ts` 的 `MATCH_PAGE_SIZE`）：战绩页按 200 条一页拉，基准按同一
-/// 口径量（IR2-H-08：此前按 50 条量，与生产差 4 倍）。
+/// 渲染层单页条数：战绩页按 200 条一页拉，基准按同一
+/// 口径量（此前按 50 条量，与生产差 4 倍）。
 const PAGE: i64 = 200;
 
 fn time<R>(label: &str, f: impl FnOnce() -> R) -> (R, Duration) {
@@ -285,7 +285,7 @@ fn bench_matches_volume() {
     );
     let (s, _) = time("summary(含归档) 首次", || store.summary(None, true));
     eprintln!("  total={}", s.total);
-    // IR2-H-08：战绩页带筛选的摘要、原型对阵矩阵、卡组库一屏 200 套各算一次战绩
+    // 战绩页带筛选的摘要、原型对阵矩阵、卡组库一屏 200 套各算一次战绩
     let filter = hm_data::matches::filter::MatchFilter {
         result: Some("WON".to_string()),
         my_class: Some("MAGE".to_string()),
@@ -298,7 +298,7 @@ fn bench_matches_volume() {
     time("summary(含归档, 带筛选) 命中缓存", || {
         store.summary(Some(&filter), true)
     });
-    // M-09：`get-match-summary` 的回包 = 摘要本体 + 逐局序列（段位折线 / MMR 曲线 / 月度趋势…），整段持 matches 锁
+    // `get-match-summary` 的回包 = 摘要本体 + 逐局序列（段位折线 / MMR 曲线 / 月度趋势…），整段持 matches 锁
     summary_reply_timings(&mut store, &filter);
     let label_of = |_: &str| -> Option<hm_data::archetypes::db::ArchetypeLabel> { None };
     let (m, _) = time("archetype_matrix(含归档)", || {
@@ -332,7 +332,7 @@ fn bench_matches_volume() {
     }
 }
 
-/// M-09：`summary_reply` 的计时——本体已缓存时的首次派生、回包命中、带筛选首次，以及**每局落库后的首次**
+/// `summary_reply` 的计时——本体已缓存时的首次派生、回包命中、带筛选首次，以及**每局落库后的首次**
 /// （本体与回包一起作废、整份现算：生产里每局一次的真实代价）。判据（验收 §5-1）：命中远低于
 /// `page(含归档)` 单次；落库后首次若接近百毫秒级，NEW-w2-deck-matches-02 升 P2。
 fn summary_reply_timings(store: &mut MatchStore, filter: &hm_data::matches::filter::MatchFilter) {
@@ -368,7 +368,7 @@ fn summary_reply_timings(store: &mut MatchStore, filter: &hm_data::matches::filt
     });
 }
 
-/// M-09 变体（NEW-r13-host-02）：活动集与归档全是没有 `sourceKey` 的旧记录——去重键要把双方出牌 JSON 序列化后再
+/// M-09 变体：活动集与归档全是没有 `sourceKey` 的旧记录——去重键要把双方出牌 JSON 序列化后再
 /// SHA-256（release 约 120 µs / 条）。
 ///
 /// r13 实测（修复前）：`scope(true)` **每次**为活动集 2000 条重算一遍（≈245 ms，持 matches 锁），不只是首次——每次
@@ -416,7 +416,7 @@ fn bench_summary_reply_legacy_records() {
     legacy_scope_timings(&mut store);
 }
 
-/// M-09（r14-m09）：旧记录路径上 `summary_reply` 之外每次都要「含归档」范围或按键找活动集的调用（修复前每次 ≈245 ms
+/// 旧记录路径上 `summary_reply` 之外每次都要「含归档」范围或按键找活动集的调用（修复前每次 ≈245 ms
 /// 或更多，基准此前没测）。期望见 [`bench_summary_reply_legacy_records`] 的表。
 fn legacy_scope_timings(store: &mut MatchStore) {
     time(
@@ -509,7 +509,7 @@ fn bench_page_after_each_new_match() {
     process_memory::report("incremental-store-retained", None);
 }
 
-/// B4-02：满 2000 条后每局一次的滚动归档必须**增量**更新索引——旧实现 size 一变就在下一次
+/// 满 2000 条后每局一次的滚动归档必须**增量**更新索引——旧实现 size 一变就在下一次
 /// `page(不含归档)` 里整份重读归档（1 万条实测 4–5 s，持 matches 锁）。
 ///
 /// 判据不靠计时：滚动之后把归档**正文**里已有的行换成等长的垃圾（size 不变），
@@ -597,7 +597,7 @@ fn records_in_scope_dedupes_active_over_archive() {
     assert_eq!(keys.len(), 6);
     assert_eq!(page_at(&mut s, 0, 50, true).total, 6);
     assert_eq!(s.summary(None, true).total, 6);
-    // IR-C-07：归档索引与范围同口径去重——「已归档 N 局」= 勾上「含归档」后实际多出的局数
+    // 归档索引与范围同口径去重——「已归档 N 局」= 勾上「含归档」后实际多出的局数
     assert_eq!(
         s.archived_count(),
         1,

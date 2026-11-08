@@ -1,4 +1,4 @@
-//! 应用内「刷新原型库」（WP-4A / PR-01）的纯逻辑：云端草稿 → **合并候选库** + 差异报告。
+//! 应用内「刷新原型库」（PR-01）的纯逻辑：云端草稿 → **合并候选库** + 差异报告。
 //!
 //! 原则沿用 [`super::refresh`]：云端数据只产草稿，绝不直接覆盖人工策展的内容。落地方式：
 //!
@@ -15,7 +15,7 @@
 //! 再去掉与同职业已有原型重叠的牌（内置库「同职业核心卡互不相交」的约定），剩不到 2 张就不收；
 //! 职业按核心卡多数票推断，推不出来的也不收——都列在报告的「未收录」里交人工处理。
 //!
-//! 数据来源（D-11）：与云统计同一套 Firestone 公开端点，**未获授权、仅供个人使用**；
+//! 数据来源：与云统计同一套 Firestone 公开端点，**未获授权、仅供个人使用**；
 //! 候选库与草稿里都写明来源，界面同样如实标注。
 
 use indexmap::{IndexMap, IndexSet};
@@ -44,7 +44,7 @@ pub const DRAFT_MIN_CORE_CARDS: usize = 2;
 pub const REFRESH_SOURCE_NAME: &str = "Firestone";
 
 /// 草稿里给界面看的几类条目（切片 / 新增 / 未收录）是 IPC 契约（`refresh-archetypes` 草稿报告），
-/// 定义在 `hm_contract::ipc`（IR2-C-05），这里保留旧路径。
+/// 定义在 `hm_contract::ipc`，这里保留旧路径。
 pub use hm_contract::ipc::{
     DraftAddition, DraftAdditionCard, DraftSkipReason, DraftSkipped, DraftSlice,
 };
@@ -130,7 +130,7 @@ pub fn is_refresh_generated(library: &Value) -> bool {
     library.get("_source").and_then(Value::as_str) == Some(REFRESH_SOURCE_MARK)
 }
 
-/// 装配时的候选顺序（WP-4A）：用户目录优先（R2 原口径），只有一个例外——
+/// 装配时的候选顺序：用户目录优先（R2 原口径），只有一个例外——
 /// 用户目录里是**应用内刷新生成**的文件、而随包那份标注的补丁**更新**（应用升级带来了新的人工策展库）
 /// 时，随包的排前面，免得一次刷新把以后每个版本的内置库都遮住。手工放的用户库一律照旧优先。
 #[must_use]

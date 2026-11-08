@@ -1,4 +1,4 @@
-//! 受限 fetch（TS：`archive/electron-ts:src/main/fetchSafe.ts`）。
+//! 受限 fetch。
 //!
 //! # 本包只提供策略，不发请求
 //!
@@ -37,31 +37,14 @@
 //! 无 `Content-Length` 的 chunked 响应只能边读边数，超了立刻 cancel——
 //! 否则一个恶意 / 故障的源能把内存吃光。
 //!
-//! # TS → Rust 对应表
-//!
-//! | TS | Rust |
-//! | --- | --- |
-//! | `FetchPolicy` | [`FetchPolicy`] |
-//! | `HttpStatusError` | [`HttpError::Status`] |
-//! | `redirectTarget` | [`redirect_target`] |
-//! | `retryable` | [`retryable`] |
-//! | `sanitizeAttempts` / `sanitizeRetryDelay` | [`FetchPolicy::attempts`] / [`FetchPolicy::retry_base_delay`] |
-//! | `withRetry` 的 `baseDelay * 2 ** (attempt - 1)` | [`FetchPolicy::backoff`] |
-//! | `fetchAttempt` 的 headers 构造 | [`FetchPolicy::merged_headers`] |
-//! | `REDIRECT_STATUSES` / `RETRYABLE_CLIENT_STATUSES` / `MAX_REDIRECTS` | 同名大写常量 |
-//! | `HEARTHMATE_USER_AGENT` | [`HEARTHMATE_USER_AGENT`] |
-//! | `sanitizeProxyUrl` / `resolveProxyConfig` / `proxyConfigSummary` | 同名 snake_case |
-//! | `fetchBytesLimited` / `fetchJsonLimited` / `setDefaultFetch` | [`http_client`] |
-//! | `parseMaybeGzJson` | 同上（gzip 解码属云缓存路径） |
-//!
-//! # 慢网与镜像（F1-08 / WP-4F，TS 版没有）
+//! # 慢网与镜像（TS 版没有）
 //!
 //! - [`health`]：所有出站请求的记账与「离线快照模式」判定（接连超时 / 连不上 → 收紧超时、取消重试，
 //!   定时放一个试探）；hm-app 把 [`HealthTrackingHttpClient`] 套在生产客户端外面。
 //! - [`sources`]：卡库 / 卡图 / 国服官网卡库的基址，可在 `cloud-endpoints.json` 里覆盖成镜像。
 //! - [`breaker`]：连续失败熔断（官网卡图检索、国服官网卡库兜底）。
 //!
-//! # 「跟随系统」代理（IR2-D-02，TS 版由 Chromium 网络栈代劳）
+//! # 「跟随系统」代理（TS 版由 Chromium 网络栈代劳）
 //!
 //! [`system_proxy`]：PAC 结果串 / 注册表固定代理 / 绕过列表的解析与匹配、WPAD → PAC → 固定代理 → 直连的
 //! 优先级、自动来源失败退避——全是纯函数。Windows 上的 WinHTTP 调用与按「scheme + host」的缓存在
@@ -81,7 +64,7 @@ pub use http_client::{
     OfflineHttpClient, RedirectPolicy,
 };
 
-// F1-08 / WP-4F：慢网判定（离线快照模式）与数据源基址覆盖
+// 慢网判定（离线快照模式）与数据源基址覆盖
 pub use health::{HealthTrackingHttpClient, NetHealthPolicy, NetHealthStatus, NetHealthTracker};
 pub use sources::{load_data_source_bases, DataSourceBases, DataSourcesLoadResult};
 

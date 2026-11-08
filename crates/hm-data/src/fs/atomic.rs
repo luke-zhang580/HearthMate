@@ -1,5 +1,4 @@
-//! 原子写（TS：`archive/electron-ts:src/main/fsSafe.ts` 的 `writeFileAtomic` / `writeFileAtomicAsync` /
-//! `writeJsonAtomic` / `writeJsonAtomicAsync` / `cleanupStaleTempFiles`）。
+//! 原子写。
 //!
 //! # 磁盘上发生了什么
 //!
@@ -28,19 +27,9 @@
 //!
 //! Windows 边缘：目标被杀毒 / 句柄短暂占用时 rename 会抛
 //! `ERROR_ACCESS_DENIED / ERROR_SHARING_VIOLATION / ERROR_LOCK_VIOLATION / ERROR_ALREADY_EXISTS`，
-//! 最多试 4 次，两次之间退避 10 / 40 / 160 ms（B4-12：TS 同步版「不能阻塞主线程」所以不 sleep，
+//! 最多试 4 次，两次之间退避 10 / 40 / 160 ms（TS 同步版「不能阻塞主线程」所以不 sleep，
 //! 而 Rust 侧写盘全在后台线程、启动读在 boot 里，几十毫秒可接受；杀软占用 10–100 ms
 //! 就足以让不退避的 4 连试全部落空）。读同理：3 次、退避 10 / 40 ms。
-//!
-//! # TS → Rust 对应表
-//!
-//! | TS | Rust |
-//! | --- | --- |
-//! | `writeFileAtomic(file, data, {fsync})` | [`write_file_atomic`] |
-//! | `writeJsonAtomic(file, value, indent, opts)` | [`write_json_atomic`] |
-//! | `writeFileAtomicAsync` / `writeJsonAtomicAsync` | 不移植（TD-04：Rust 侧无调用方；需要时在 `spawn_blocking` 里调同步版） |
-//! | `cleanupStaleTempFiles(dir, {baseName, nowMs, pid})` | [`cleanup_stale_temp_files`] |
-//! | `STALE_TEMP_MAX_AGE_MS` | [`STALE_TEMP_MAX_AGE_MS`] |
 
 use std::fs;
 use std::io::{self, Write};
@@ -52,14 +41,14 @@ use serde::Serialize;
 
 use super::FsError;
 
-/// rename 最多尝试次数（TS `RENAME_MAX_ATTEMPTS`）。
+/// rename 最多尝试次数。
 const RENAME_MAX_ATTEMPTS: u32 = 4;
-/// 读重试次数（TS `READ_MAX_ATTEMPTS`）。
+/// 读重试次数。
 const READ_MAX_ATTEMPTS: u32 = 3;
-/// 第 n 次失败之后、第 n+1 次尝试之前的退避（B4-12）。
+/// 第 n 次失败之后、第 n+1 次尝试之前的退避。
 const RETRY_BACKOFF_MS: [u64; 3] = [10, 40, 160];
 
-/// 有限次重试 + 退避（B4-12）：`retryable` 判定值得再试的错误，两次之间按
+/// 有限次重试 + 退避：`retryable` 判定值得再试的错误，两次之间按
 /// [`RETRY_BACKOFF_MS`] 调 `sleep`（测试注入记录器，生产是 `thread::sleep`）。
 pub(crate) fn retry_with_backoff<T>(
     max_attempts: u32,
@@ -83,7 +72,7 @@ pub(crate) fn retry_with_backoff<T>(
     }
 }
 
-/// 带退避重试的 `rename`（原子写与「从备份恢复」的换入共用，B4-08 / B4-12）。
+/// 带退避重试的 `rename`（原子写与「从备份恢复」的换入共用）。
 ///
 /// # Errors
 /// 重试耗尽或遇到不值得重试的错误。
@@ -96,7 +85,7 @@ pub fn rename_with_retry(from: &Path, to: &Path) -> Result<(), io::Error> {
     )
 }
 
-/// 带退避重试的删除（IR-G-03）：刚写完的文件常被杀软 / 索引器短暂占住（与 rename 同一类错误码）。
+/// 带退避重试的删除：刚写完的文件常被杀软 / 索引器短暂占住（与 rename 同一类错误码）。
 ///
 /// 文件不存在原样返回 `NotFound`（调用方多半当成功）。
 ///
@@ -299,7 +288,7 @@ fn sync_rename(file: &Path) -> io::Result<()> {
     sync(&fs::File::open(parent_dir(file))?)
 }
 
-/// 原子写文件（TS `writeFileAtomic`）。失败时保留旧目标，绝不 copy 覆盖出半文件。
+/// 原子写文件。失败时保留旧目标，绝不 copy 覆盖出半文件。
 ///
 /// # Errors
 /// 建目录 / 写临时文件 / fsync(tmp) / rename 任一失败；临时文件会被尽力清掉。
@@ -363,7 +352,7 @@ pub fn to_json_bytes<T: Serialize>(value: &T, indent: Option<usize>) -> Result<V
     }
 }
 
-/// 原子写 JSON（TS `writeJsonAtomic`）。
+/// 原子写 JSON。
 ///
 /// # Errors
 /// 序列化失败或底层原子写失败。
@@ -377,7 +366,7 @@ pub fn write_json_atomic<T: Serialize>(
     write_file_atomic(file, &bytes, opts)
 }
 
-/// 有损解码后的整文件文本（CR-31）。
+/// 有损解码后的整文件文本。
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct LossyText {
     /// 文本；非法 UTF-8 字节已换成 U+FFFD（TS `readFileSync(file, 'utf8')` 同口径）。
@@ -417,11 +406,11 @@ pub fn read_bytes_limited_with_retry(file: &Path, max: u64) -> Result<Vec<u8>, i
     )
 }
 
-/// 对杀毒扫描 / 网络盘瞬时占用做有限同步重试（TS `readTextFileWithRetry`）。
+/// 对杀毒扫描 / 网络盘瞬时占用做有限同步重试。
 ///
 /// 持续失败由调用方决定降级，**绝不判成 JSON 损坏**。
 ///
-/// CR-31：按字节读、**有损解码**。以前用 `read_to_string`，文件里只要有一个非法 UTF-8
+/// 按字节读、**有损解码**。以前用 `read_to_string`，文件里只要有一个非法 UTF-8
 /// 字节就报 `InvalidData`，被调用方当成读失败 → 该存储整个会话拒写（TS 是有损解码，
 /// 属移植回归）。现在非法字节换成 U+FFFD 并置 [`LossyText::lossy`]。
 ///
@@ -438,7 +427,7 @@ pub fn read_text_file_with_retry(file: &Path) -> Result<LossyText, io::Error> {
     })
 }
 
-/// JSONL（WAL）按**字节**切行（CR-31）：`\n` 分隔、去行尾 `\r`、跳过空白行。
+/// JSONL（WAL）按**字节**切行：`\n` 分隔、去行尾 `\r`、跳过空白行。
 ///
 /// 每行单独 `from_utf8`：失败的行给 `None`（调用方按坏行处理），不影响其它行。
 /// 进程在 append 中途被杀时 WAL 可能截在多字节字符中间，整文件 `read_to_string`
@@ -454,13 +443,13 @@ pub fn split_jsonl_lines(bytes: &[u8]) -> Vec<Option<&str>> {
 }
 
 /// 文件不存在（首次使用）；其它 I/O（EACCES / EIO / EISDIR）必须当读失败，
-/// 不能当成空库（TS `isNotFoundError`）。
+/// 不能当成空库。
 #[must_use]
 pub fn is_not_found_error(error: &io::Error) -> bool {
     error.kind() == io::ErrorKind::NotFound
 }
 
-/// 临时文件名解析：`.<baseName>.<pid>.<8 位十六进制>.tmp`（TS `TEMP_FILE_RE`）。
+/// 临时文件名解析：`.<baseName>.<pid>.<8 位十六进制>.tmp`。
 fn parse_temp_name(name: &str) -> Option<(&str, u32)> {
     let rest = name.strip_prefix('.')?;
     let rest = rest.strip_suffix(".tmp")?;
@@ -491,7 +480,7 @@ pub struct StaleTempOptions<'a> {
     pub pid: Option<u32>,
 }
 
-/// 启动期清理原子写残留的 `.<name>.<pid>.<hex>.tmp`（TS `cleanupStaleTempFiles`）。
+/// 启动期清理原子写残留的 `.<name>.<pid>.<hex>.tmp`。
 ///
 /// 只删「不是本进程写的、且年龄超过 [`STALE_TEMP_MAX_AGE_MS`]」的文件。返回删除的文件名。
 #[must_use]
@@ -564,7 +553,7 @@ mod tests {
         assert!(dir.path().is_dir());
     }
 
-    /// B4-12：重试之间按 10 / 40 / 160 ms 退避（旧实现连续重试不 sleep，杀软占用 10–100 ms
+    /// 重试之间按 10 / 40 / 160 ms 退避（旧实现连续重试不 sleep，杀软占用 10–100 ms
     /// 就足以让 4 连试全部落空）；不值得重试的错误立即返回。
     #[test]
     fn retry_backs_off_between_attempts() {
@@ -631,7 +620,7 @@ mod tests {
         assert!(leftovers.is_empty(), "残留临时文件：{leftovers:?}");
     }
 
-    /// TD-E-130：「不支持刷盘」的错误码按平台各一份；真正的 IO 错误（含拒绝访问）不当成功。
+    /// 「不支持刷盘」的错误码按平台各一份；真正的 IO 错误（含拒绝访问）不当成功。
     #[test]
     fn only_unsupported_fsync_errors_are_tolerated() {
         let code = io::Error::from_raw_os_error;
@@ -651,7 +640,7 @@ mod tests {
         }
     }
 
-    /// TD-E-130：FlushFileBuffers 要写权限——只读句柄必然失败（`ERROR_ACCESS_DENIED`，以前被当成功吞掉，
+    /// FlushFileBuffers 要写权限——只读句柄必然失败（`ERROR_ACCESS_DENIED`，以前被当成功吞掉，
     /// 改名后的刷盘从没生效）；改名后的刷盘用写句柄，确实成功。
     #[cfg(windows)]
     #[test]
@@ -668,7 +657,7 @@ mod tests {
         sync_rename(&file).expect("写句柄刷得了");
     }
 
-    /// TD-E-130：Unix 上改名后刷父目录。
+    /// Unix 上改名后刷父目录。
     #[cfg(unix)]
     #[test]
     fn rename_sync_flushes_the_parent_dir_on_unix() {

@@ -1,4 +1,4 @@
-//! 「对手原型 × 我的卡组」对阵矩阵（WP-4A / PR-02）的纯函数。
+//! 「对手原型 × 我的卡组」对阵矩阵（PR-02）的纯函数。
 //!
 //! 输入是战绩页当前范围里**已命中筛选**的记录（`MatchStore::archetype_matrix` 负责范围、筛选与
 //! 卡组码 → 牌表指纹），这里只做分桶：
@@ -26,7 +26,7 @@ pub const MATRIX_MAX_DECKS: usize = 8;
 pub const OTHER_DECKS_KEY: &str = "*";
 
 /// 对阵矩阵的四个结构体是 IPC 契约（`get-archetype-matrix` 的返回，TS 由它生成）：定义在
-/// `hm_contract::ipc`（IR2-C-05），这里保留旧路径。
+/// `hm_contract::ipc`，这里保留旧路径。
 pub use hm_contract::ipc::{
     ArchetypeLibraryInfo, ArchetypeMatrix, ArchetypeMatrixDeck, ArchetypeMatrixRow,
 };
@@ -132,7 +132,7 @@ fn add_to_row(row: &mut RowAcc, rec: &MatchRecord, col: Option<usize>) {
     }
 }
 
-/// 一格的展示投影（TS `rateOf` / `fillBucketCell`）：胜率只在有分出胜负的局时给（平局不进分母）；
+/// 一格的展示投影：胜率只在有分出胜负的局时给（平局不进分母）；
 /// 空格界面写「—」。
 fn cell_view(bucket: &MatchSummaryBucket) -> ArchetypeCellVM {
     let rate = (bucket.w + bucket.l > 0).then(|| match_rate_from_wl(bucket.w, bucket.l));

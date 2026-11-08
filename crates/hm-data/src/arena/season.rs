@@ -1,4 +1,4 @@
-//! 竞技场赛季窗口与摘要（TS：`archive/electron-ts:src/main/arenaSeason.ts` + `src/shared/arena.ts`）。
+//! 竞技场赛季窗口与摘要。
 //!
 //! # 窗口口径只有一处
 //!
@@ -12,7 +12,7 @@
 //!
 //! 「只汇总本地跑次，不编造社区套」——TS 文件头那句话在这里同样成立。
 //!
-//! # 两种赛制分列（B3-14 / D-15）
+//! # 两种赛制分列
 //!
 //! 普通竞技场 5 胜 2 负止，地下竞技场 12 胜 3 负止：场均胜场与「高胜」口径两者不可混算
 //! （普通最多 5 胜）。摘要顶层保留合计（侧栏入口判断只看有没有），另按赛制分列；
@@ -28,8 +28,8 @@ pub const NORMAL_ARENA_MAX_LOSSES: i64 = 2;
 /// 地下竞技场「高胜」口径：10 胜以上（12 胜 3 负止）。
 pub const UNDERGROUND_HIGH_WINS: i64 = 10;
 
-/// 一轮的赛制（D-15）：模式已知就用模式；未知时按战绩推断——超过 5 胜或 2 负只可能是
-/// 12 胜 3 负的赛制（地下竞技场 / 改版前的旧竞技场），否则按普通（普通是默认入口，B3-13）。
+/// 一轮的赛制：模式已知就用模式；未知时按战绩推断——超过 5 胜或 2 负只可能是
+/// 12 胜 3 负的赛制（地下竞技场 / 改版前的旧竞技场），否则按普通（普通是默认入口）。
 #[must_use]
 pub fn arena_run_format(mode: Option<ArenaMode>, wins: i64, losses: i64) -> ArenaMode {
     mode.unwrap_or(
@@ -55,7 +55,7 @@ const NORMAL_RECORD_TONE: (i64, i64) = (NORMAL_ARENA_MAX_WINS, 1);
 /// 地下 ≥7 胜（回本）ok、结束且 ≤3 胜 err。
 const UNDERGROUND_RECORD_TONE: (i64, i64) = (7, 3);
 
-/// 一轮 W-L 胶囊的判色（TS `src/shared/arena.ts` 的 `arenaRecordTone`，UI 规范 §5.6，D-15；
+/// 一轮 W-L 胶囊的判色（TS `src/shared/arena.ts` 的 `arenaRecordTone`，UI 规范 §5.6，
 /// WASM 批 1 起随 `get-arena-runs` 行下发 `tone`）：达到赛制的「好成绩」线即 `ok`；已结束且不高于
 /// 「差成绩」线即 `err`；进行中的轮次不标红；其余不上色（`None`，即 TS 的空串）。
 #[must_use]
@@ -77,7 +77,7 @@ pub fn arena_record_tone(format: ArenaMode, wins: i64, done: bool) -> Option<Are
 /// `arenaHighWinRuns(visible).sort((a, b) => b.wins - a.wins || (b.score ?? 0) - (a.score ?? 0))`；
 /// WASM 批 1 起随 `get-arena-runs` 行下发 `highWinRank`）。
 ///
-/// 入选门槛与赛季摘要 `highWins` 是同一个 [`arena_high_wins_threshold`]（按赛制，C1-11）；排序胜场降序、
+/// 入选门槛与赛季摘要 `highWins` 是同一个 [`arena_high_wins_threshold`]（按赛制）；排序胜场降序、
 /// 同胜场套分降序（缺套分按 0），再相同保持输入顺序（JS `Array.prototype.sort` 是稳定排序）。
 /// 返回与输入等长，未入选的轮次是 `None`。`runs` 应是竞技场页的列表顺序（赛季内、新的在前）。
 #[must_use]
@@ -116,13 +116,13 @@ pub struct ArenaSeasonModeRecap {
     pub high_wins: i64,
 }
 
-/// 赛季摘要（TS `ArenaSeasonRecap`）。
+/// 赛季摘要。
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct ArenaSeasonRecap {
     /// 本窗口起点（补丁日或回退 30 天）。
     pub start_ts: i64,
-    /// 普通竞技场分列；窗口内没有该赛制的轮次时缺省（D-15）。
+    /// 普通竞技场分列；窗口内没有该赛制的轮次时缺省。
     #[serde(skip_serializing_if = "Option::is_none")]
     pub normal: Option<ArenaSeasonModeRecap>,
     /// 地下竞技场分列。
@@ -143,7 +143,7 @@ pub struct ArenaSeasonRow {
     pub done: bool,
     /// 每抓平均分。
     pub score: Option<f64>,
-    /// 赛制（[`arena_run_format`]，D-15）。
+    /// 赛制（[`arena_run_format`]）。
     pub format: ArenaMode,
 }
 
@@ -152,7 +152,7 @@ fn round1(value: f64) -> f64 {
     (value * 10.0).round() / 10.0
 }
 
-/// 每抓评分的平均（TS `arenaRunScoreAvg`）：`projectedDeckScore` 优先，回退 `rankScore`。
+/// 每抓评分的平均：`projectedDeckScore` 优先，回退 `rankScore`。
 #[must_use]
 pub fn arena_run_score_avg(picks: &[(Option<f64>, Option<f64>)]) -> Option<f64> {
     if picks.is_empty() {
@@ -170,17 +170,17 @@ pub fn arena_run_score_avg(picks: &[(Option<f64>, Option<f64>)]) -> Option<f64> 
     (n > 0).then(|| round1(sum / n as f64))
 }
 
-/// 补丁日文本 → epoch ms（TS `arenaPatchDateMs`）；非法 / 未来一律 `None`。
+/// 补丁日文本 → epoch ms；非法 / 未来一律 `None`。
 ///
 /// 解析走 crate 内唯一的 [`crate::clock::parse_iso8601_ms`]（与云统计载荷时间戳同一口径，
-/// 带 `±HH:MM` 偏移时按偏移换算，IR-G3-10）；云端补丁日字段实测是 `YYYY-MM-DD` 或
+/// 带 `±HH:MM` 偏移时按偏移换算）；云端补丁日字段实测是 `YYYY-MM-DD` 或
 /// `YYYY-MM-DDTHH:MM:SS(.mmm)?Z`。
 #[must_use]
 pub fn arena_patch_date_ms(date: Option<&str>, now: i64) -> Option<i64> {
     crate::clock::parse_past_iso8601_ms(date, now)
 }
 
-/// 赛季起点（TS `arenaSeasonStartTs`）：补丁日可用且不在未来就用它，否则回退 30 天。
+/// 赛季起点：补丁日可用且不在未来就用它，否则回退 30 天。
 #[must_use]
 pub fn arena_season_start_ts(now: i64, patch_date_ms: Option<i64>) -> i64 {
     if let Some(patch) = patch_date_ms.filter(|p| *p > 0 && *p <= now) {
@@ -189,13 +189,13 @@ pub fn arena_season_start_ts(now: i64, patch_date_ms: Option<i64>) -> i64 {
     now - 30 * 24 * 60 * 60 * 1000
 }
 
-/// 30 天回退窗口按小时对齐（TS `arenaSeasonClock`）。
+/// 30 天回退窗口按小时对齐。
 #[must_use]
 pub fn arena_season_clock(now: i64) -> i64 {
     (now / 3_600_000) * 3_600_000
 }
 
-/// 赛季摘要（TS `arenaSeasonRecap`）：单次遍历，按赛制分列累计已结束轮数与胜场和。
+/// 赛季摘要：单次遍历，按赛制分列累计已结束轮数与胜场和。
 #[must_use]
 pub fn arena_season_recap(runs: &[ArenaSeasonRow], season_start: i64) -> ArenaSeasonRecap {
     // 每种赛制：(分列, 已结束轮数, 已结束胜场和)
@@ -227,7 +227,7 @@ pub fn arena_season_recap(runs: &[ArenaSeasonRow], season_start: i64) -> ArenaSe
     }
 }
 
-/// 竞技场页主列表口径（TS `arenaRunsInSeason`）：只取赛季起点之后的跑次。
+/// 竞技场页主列表口径：只取赛季起点之后的跑次。
 ///
 /// `season_start <= 0`（无赛季信息）时退化为全部。
 #[must_use]
@@ -266,7 +266,7 @@ mod tests {
         }
     }
 
-    /// B3-14 / D-15：普通（5 胜 2 负）与地下（12 胜 3 负）分列。旧口径把两者的场均胜场混在一起，
+    /// 普通（5 胜 2 负）与地下（12 胜 3 负）分列。旧口径把两者的场均胜场混在一起，
     /// 「10+ 胜」对普通竞技场永远是 0；普通的高胜口径是满 5 胜。
     #[test]
     fn recap_splits_normal_and_underground() {
@@ -295,7 +295,7 @@ mod tests {
         assert!(only_normal.normal.is_some() && only_normal.underground.is_none());
     }
 
-    /// WASM 批 1：W-L 胶囊判色与 TS `arenaRecordTone` 同一组输入逐条对拍——`src/test/rendererArena.test.ts`
+    /// W-L 胶囊判色与 TS `arenaRecordTone` 同一组输入逐条对拍——`src/test/rendererArena.test.ts`
     /// 「轮次 W-L 胶囊按赛制判色」的六轮（全部已结束），外加进行中不标红、TS 空串 = `None`。
     #[test]
     fn record_tone_matches_ts_arena_record_tone() {
@@ -329,7 +329,7 @@ mod tests {
         );
     }
 
-    /// WASM 批 1：「高胜场次」入选与 TS `arenaHighWinRuns` 同一组输入（`src/test/rendererShared.test.ts`
+    /// 「高胜场次」入选与 TS `arenaHighWinRuns` 同一组输入（`src/test/rendererShared.test.ts`
     /// 「arenaHighWinRuns：按赛制门槛筛」），名次按 `appArena.ts` 的排序（胜场降序、同胜场套分降序、
     /// 缺套分按 0、再同保持原序）。
     #[test]
@@ -399,7 +399,7 @@ mod tests {
         assert_eq!(arena_patch_date_ms(None, now), None);
     }
 
-    /// IR-G3-10：补丁日带非 Z 偏移时，赛季起点与云统计时间戳（`payload_source_updated_at`）
+    /// 补丁日带非 Z 偏移时，赛季起点与云统计时间戳（`payload_source_updated_at`）
     /// 必须按同一口径解析——此前赛季这份解析器忽略偏移，`+08:00` 的补丁日晚算 8 小时，
     /// 补丁日当天窗口边界附近的轮次归属与云统计对不上。
     #[test]

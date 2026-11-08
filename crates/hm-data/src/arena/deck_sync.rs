@@ -1,5 +1,4 @@
-//! 开局码 / 侧车牌集 → 权威牌集，以及选牌的张数与传说团队预览规范化
-//! （TS：`archive/electron-ts:src/main/arenaDeckSync.ts` + `arenaStore.ts` 里的 `*ArenaPicks*` 一组）。
+//! 开局码 / 侧车牌集 → 权威牌集，以及选牌的张数与传说团队预览规范化。
 //!
 //! # 提交优先级（规格 N03 / X-01）
 //!
@@ -18,9 +17,9 @@
 //! 「记开局码」与「解牌集」拆开（TS D3）：开局码先记到轮次上（不依赖卡库），
 //! 解码在 [`decode_arena_deckstring`]（dbfId → cardId 查表由调用方注入，卡库读锁在它外面取），
 //! 完整才整表替换（[`super::store::ArenaStore::bind_decoded_arena_deck`]），不完整挂起、
-//! 卡库就绪 / 刷新 / 切语言时重投（C2-03；TS `arenaDeckSync.ts:bindArenaQueueDeck`）。
+//! 卡库就绪 / 刷新 / 切语言时重投。
 //!
-//! # 备牌区（IR2-I-08）
+//! # 备牌区
 //!
 //! 开局码的备牌区随主牌区一起解出、存在 `ArenaRun.sideboards`。**「组卡时并入牌库」类**
 //! （`deckModel.json` 的 `merge`，指挥官贝阿特丽克丝：每张 ×10）按份数并入轮次的牌表——竞技场页
@@ -38,10 +37,10 @@ use indexmap::IndexMap;
 
 use super::store::RarityLookup;
 
-/// 面卡礼包归属查询（TS `packageOwnerOf`）：子卡 id → 它所属面卡 id。
+/// 面卡礼包归属查询：子卡 id → 它所属面卡 id。
 pub type PackageOwnerFn<'a> = &'a dyn Fn(&str) -> Option<String>;
 
-/// 一条牌集来源的提交规则（TS `ARENA_DECK_SOURCE_RULES`）。
+/// 一条牌集来源的提交规则。
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub struct ArenaDeckSourceRule {
     /// 来源名。
@@ -54,7 +53,7 @@ pub struct ArenaDeckSourceRule {
     pub redraft_guard: bool,
 }
 
-/// 五条规则，顺序即优先级（TS `ARENA_DECK_SOURCE_RULES`）。
+/// 五条规则，顺序即优先级。
 pub const ARENA_DECK_SOURCE_RULES: [ArenaDeckSourceRule; 5] = [
     ArenaDeckSourceRule {
         source: "redraft-snapshot",
@@ -90,7 +89,7 @@ pub const ARENA_DECK_SOURCE_RULES: [ArenaDeckSourceRule; 5] = [
 
 /* ───────────────────────── 开局码解码 ───────────────────────── */
 
-/// [`decode_arena_deckstring`] 的结果（TS `ArenaDeckDecode`，C2-03）。
+/// [`decode_arena_deckstring`] 的结果。
 #[derive(Debug, Clone, PartialEq, Default)]
 pub struct ArenaDeckDecode {
     /// 已映射到 cardId 的槽（张数 clamp 到 1–30）。
@@ -103,7 +102,7 @@ pub struct ArenaDeckDecode {
     pub missing_dbfs: Vec<i64>,
     /// 有牌且全部映射上：只有这时才能当权威牌集整表替换（规格 N03 优先级 2）。
     pub complete: bool,
-    /// 备牌区（IR2-I-08）：主人与牌都查得到 cardId 的条目；查不到的跳过、不影响 `complete`
+    /// 备牌区：主人与牌都查得到 cardId 的条目；查不到的跳过、不影响 `complete`
     /// （主牌区照常整表替换，备牌区是附带信息，卡库追上后随下一次解码补齐）。
     pub sideboards: Vec<ArenaSideboardEntry>,
 }
@@ -114,9 +113,9 @@ pub struct ArenaDeckDecode {
 /// （指挥官贝阿特丽克丝）返回 `Some(份数)`，其余类型与未登记的主人返回 `None`。
 pub type SideboardMergeCopiesFn<'a> = &'a dyn Fn(Option<&str>, i64) -> Option<i64>;
 
-/// 竞技场开局码 → cardId × 张数（TS `decodeArenaDeckstring`，C2-03）。
+/// 竞技场开局码 → cardId × 张数。
 ///
-/// 解不开的码与空码都给「不完整」（不抛错）。备牌区照样解出（IR2-I-08），但不知道哪些是
+/// 解不开的码与空码都给「不完整」（不抛错）。备牌区照样解出，但不知道哪些是
 /// 「组卡时并入牌库」类——要这一项用 [`decode_arena_deckstring_full`]。
 #[must_use]
 pub fn decode_arena_deckstring(
@@ -126,7 +125,7 @@ pub fn decode_arena_deckstring(
     decode_arena_deckstring_full(code, card_id_of, &|_, _| None)
 }
 
-/// [`decode_arena_deckstring`] + 备牌区类型（IR2-I-08）。
+/// [`decode_arena_deckstring`] + 备牌区类型。
 ///
 /// 36.0 起竞技场可以选到带备牌区的卡（改进计划 §3.5：E.T.C. 的乐队、奇利亚斯豪华版 3000 的模块、
 /// 指挥官贝阿特丽克丝的并入随从、下水道之王的违禁野兽），此前开局码的备牌区段整段丢弃，竞技场页
@@ -200,7 +199,7 @@ fn merged_copies_of(entry: &ArenaSideboardEntry) -> Option<i64> {
     (n > 0).then_some(n)
 }
 
-/// 并入前的主牌区 + 「组卡时并入牌库」类备牌区按份数并入（IR2-I-08）：竞技场页牌表、逐抓评分 / 套分、
+/// 并入前的主牌区 + 「组卡时并入牌库」类备牌区按份数并入：竞技场页牌表、逐抓评分 / 套分、
 /// 三选一卡组修正用的牌表。
 ///
 /// 只并主人还在主牌区里的条目（重抽把主人换掉后，旧开局码留下的备牌区不再算数）；同一张牌已在主牌区
@@ -232,7 +231,7 @@ pub fn arena_deck_with_sideboards(
     out
 }
 
-/// 把牌表归一到**并入前的主牌区**（IR2-I-08；[`arena_deck_with_sideboards`] 的逆）。
+/// 把牌表归一到**并入前的主牌区**（[`arena_deck_with_sideboards`] 的逆）。
 ///
 /// 侧车 `m_draftDeck` / 重抽快照的牌表带不带贝阿特丽克丝组卡并入的复制还待真机确认（⏳），两种口径都要
 /// 读成同一副：某条并入类条目的主人在牌表里、且那张牌的张数 ≥ 并入张数时，认为并入的复制在表里、减掉；
@@ -280,7 +279,7 @@ fn is_legendary(rarity: Option<&str>) -> bool {
     rarity.unwrap_or("").to_uppercase() == "LEGENDARY"
 }
 
-/// 开局「传说随从团队」三选一的预览折叠（TS `collapseArenaLegendaryBrowsePrefix`）。
+/// 开局「传说随从团队」三选一的预览折叠。
 ///
 /// 预览未选中的两队也会打出 `Client chooses`。折叠开头连续多张**不同**传说，
 /// 只保留最终确认的那张面卡；其后的非传说 / 普通选牌不动。
@@ -348,7 +347,7 @@ pub fn collapse_arena_legendary_browse_prefix(
 
 /// 选牌历史规范化：折叠传说团队预览（TS `normalizeArenaPicks` 的前一半）。
 ///
-/// **不按稀有度裁张数**（B3-15）：现行竞技场不限张数（传说团队、礼包都能带来第三张同名牌，
+/// **不按稀有度裁张数**：现行竞技场不限张数（传说团队、礼包都能带来第三张同名牌，
 /// 真实夹具里有 CAP_105×3）。TS 沿用的「传说 1、其余 2」上限已删；它顺带挡住的重放重复
 /// 改由 [`super::store::ArenaStore`] 按事件（同卡 + 同日志时刻）去重。
 #[must_use]
@@ -424,7 +423,7 @@ mod tests {
         .expect("编码")
     }
 
-    /// C2-03：开局码解码——全部映射上才算完整；缺 dbf（卡库未就绪 / 新卡）只给部分槽、不完整。
+    /// 开局码解码——全部映射上才算完整；缺 dbf（卡库未就绪 / 新卡）只给部分槽、不完整。
     #[test]
     fn deckstring_decode_is_complete_only_when_every_dbf_maps() {
         let code = code_of(vec![(1, 2), (2, 3), (3, 1)]);
@@ -445,7 +444,7 @@ mod tests {
         assert!(!decode_arena_deckstring("", &full).complete);
     }
 
-    /// IR2-I-08：开局码的备牌区不再整段丢弃——E.T.C. 的三张乐队成员、贝阿特丽克丝的并入随从都解出来，
+    /// 开局码的备牌区不再整段丢弃——E.T.C. 的三张乐队成员、贝阿特丽克丝的并入随从都解出来，
     /// 放在 `sideboards`（解码层 `slots` 只含主牌区、存进 `ArenaRun.deck` 的是并入前的口径，完整性照旧只看
     /// 主牌区；并入牌表在取数时做，见 `merged_sideboard_copies_join_the_deck_and_strip_back_both_ways`）；并入类带份数。
     #[test]
@@ -598,7 +597,7 @@ mod tests {
         }
     }
 
-    /// B3-15：竞技场不限张数——规范化只折叠传说团队预览，不按稀有度裁张数。
+    /// 竞技场不限张数——规范化只折叠传说团队预览，不按稀有度裁张数。
     #[test]
     fn normalize_keeps_every_copy() {
         let picks = vec![

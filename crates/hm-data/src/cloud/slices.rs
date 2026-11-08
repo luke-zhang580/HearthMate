@@ -1,4 +1,4 @@
-//! Firestone 公开统计切片白名单（`archive/electron-ts:src/main/cloudSlices.ts`）。
+//! Firestone 公开统计切片白名单。
 //!
 //! 时间窗来自 Firestone 开发者文档：`last-patch` / `past-seven` / `past-three`（设置与缓存键沿用）。
 //! **端点拼写不统一**（2026-09-23 实测）：战棋英雄端点认 `past-seven` / `past-three`；构筑的原型概览 /
@@ -161,7 +161,7 @@ pub fn parse_arena_time_slice(value: Option<&str>) -> Option<String> {
     pick(&ARENA_TIME_SLICES, value)
 }
 
-/// 全部云统计切片（TS 的 `CloudSlice`）。
+/// 全部云统计切片。
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct CloudSlice {
@@ -183,7 +183,7 @@ impl Default for CloudSlice {
     }
 }
 
-/// 出厂切片（TS 的 `defaultCloudSlice`）。
+/// 出厂切片。
 #[must_use]
 pub fn default_cloud_slice() -> CloudSlice {
     CloudSlice {

@@ -1,20 +1,8 @@
-//! 云统计编排的**纯策略层**（`archive/electron-ts:src/main/mainCloud.ts`）。
+//! 云统计编排的**纯策略层**。
 //!
 //! TS 的 `mainCloud.ts` 一半是 Electron 定时器与 `AppContext` 读写（那部分归 hm-app），
 //! 一半是「此刻该不该刷 / 刷完怎么记时间戳 / 退避多久」的判定。本模块只移植后者，
 //! hm-app 的 `Stores` 直接拿这些判定函数接定时器，不再抄一遍策略。
-//!
-//! # TS → Rust
-//!
-//! | TS（`mainCloud.ts`） | Rust |
-//! | --- | --- |
-//! | `bgLeaderboardWanted` | [`bg_leaderboard_wanted`] |
-//! | `bgLeaderboardRefreshBlocked` | [`bg_leaderboard_refresh_blocked`] |
-//! | `cloudStatsRetryFailCount` 的推进 | [`CloudRetryState`] |
-//! | `refreshCloudStats` 尾部的时间戳赋值 | [`CloudRefreshOutcome::from_round`] |
-//! | `syncCloudStats` 的首刷延迟 | [`startup_delay_ms`] |
-//! | `resolveArenaCloudSlice` | [`resolve_arena_cloud_slice`] |
-//! | `scheduleConstructedDeckRefresh` 的作废判定 | [`deck_refresh_invalidates_cloud`] |
 
 use super::parse::{
     cloud_fetch_has_any, cloud_fetch_incomplete, cloud_retry_backoff_ms,
@@ -67,7 +55,7 @@ impl CloudRetryState {
         self.fail_count
     }
 
-    /// 取本次重试延迟并把计数 +1（TS 的 `scheduleCloudStatsRetry`）。
+    /// 取本次重试延迟并把计数 +1。
     pub fn next_delay_ms(&mut self) -> i64 {
         let delay =
             cloud_retry_backoff_ms(self.fail_count, CLOUD_STATS_RETRY_MS, CLOUD_RETRY_MAX_MS);
@@ -122,7 +110,7 @@ pub struct CloudRefreshOutcome {
 impl CloudRefreshOutcome {
     /// 按 TS `refreshCloudStats` 尾部的口径组装。
     ///
-    /// D-04：`fetchedAt` **只**在新鲜路径取值。TS 曾写 `?? svc.staleUpdatedAt`，
+    /// `fetchedAt` **只**在新鲜路径取值。TS 曾写 `?? svc.staleUpdatedAt`，
     /// 把「过期缓存的落盘时间」当抓取时间填进来，状态页会拿一份几天前的缓存显示
     /// 「更新于 …」；这里严格分离，全部 stale 回落时 `fetched_at` 保持缺省，
     /// 由 `stale_at` 如实交代缓存时间（该路径 `cloudDegraded()` 同时为真）。

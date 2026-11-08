@@ -34,7 +34,7 @@ use indexmap::IndexMap;
 /// 取 `None` 表示「这串码解不出牌表」，归属退回纯时间窗。
 pub type DeckFingerprintFn<'a> = &'a dyn Fn(&str) -> Option<String>;
 
-/// `gameType` → 竞技场模式（TS `arenaModeFromGameType`）。
+/// `gameType` → 竞技场模式。
 #[must_use]
 pub fn arena_mode_from_game_type(game_type: Option<&str>) -> Option<ArenaMode> {
     use hm_core::game_type::GameType;
@@ -45,16 +45,15 @@ pub fn arena_mode_from_game_type(game_type: Option<&str>) -> Option<ArenaMode> {
     }
 }
 
-/// 是否竞技场对局（TS `isArenaMatchGameType`）。
+/// 是否竞技场对局。
 #[must_use]
 pub fn is_arena_match_game_type(game_type: Option<&str>) -> bool {
     arena_mode_from_game_type(game_type).is_some()
 }
 
-/// run 数组可能是「当前项置尾」的操作顺序；统计窗口必须按真实开始时间算
-/// （TS `sortArenaRunsChronologically`）。
+/// run 数组可能是「当前项置尾」的操作顺序；统计窗口必须按真实开始时间算。
 ///
-/// 同 `startTs` 时按 id 码点序稳定定序（TS `compareKey`）。
+/// 同 `startTs` 时按 id 码点序稳定定序。
 #[must_use]
 pub fn sort_arena_runs_chronologically(runs: &[ArenaRun]) -> Vec<ArenaRun> {
     let mut out = runs.to_vec();
@@ -62,13 +61,13 @@ pub fn sort_arena_runs_chronologically(runs: &[ArenaRun]) -> Vec<ArenaRun> {
     out
 }
 
-/// 下一轮的开始时间；没有下一轮则是「正无穷」（TS `arenaRunNextStartTs`）。
+/// 下一轮的开始时间；没有下一轮则是「正无穷」。
 #[must_use]
 pub fn arena_run_next_start_ts(next: Option<&ArenaRun>) -> i64 {
     next.map_or(i64::MAX, |r| r.start_ts)
 }
 
-/// 倒序副本；不改动入参（TS `arenaRunsNewestFirst`）。
+/// 倒序副本；不改动入参。
 #[must_use]
 pub fn arena_runs_newest_first<T: Clone>(rows: &[T]) -> Vec<T> {
     let mut out = rows.to_vec();
@@ -76,7 +75,7 @@ pub fn arena_runs_newest_first<T: Clone>(rows: &[T]) -> Vec<T> {
     out
 }
 
-/// 一轮的 W/L 记账（TS `ArenaRunRecord`）。
+/// 一轮的 W/L 记账。
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
 pub struct ArenaRunRecord {
     /// 计入的胜场（已按 `observed_mode` 取该模式）。
@@ -104,7 +103,7 @@ pub struct ArenaMatchRef<'a> {
     pub deck_code: Option<&'a str>,
 }
 
-/// 把一轮时间窗内的竞技场对局记账（TS `arenaRunRecordFromMatches`）。
+/// 把一轮时间窗内的竞技场对局记账。
 #[must_use]
 pub fn arena_run_record_from_matches(
     stored_mode: Option<ArenaMode>,
@@ -130,7 +129,7 @@ pub fn arena_run_record_from_matches(
 }
 
 /// 由两模式分账推出本轮的 W/L 与判定模式（[`arena_run_record_from_matches`] 的后半段；
-/// 固化快照 [`ArenaRunTally`] 取数时同一口径，IR2-I-05）。
+/// 固化快照 [`ArenaRunTally`] 取数时同一口径）。
 #[must_use]
 pub fn arena_run_record_from_split(
     stored_mode: Option<ArenaMode>,
@@ -182,7 +181,7 @@ fn tally_games(tally: &ArenaRunTally) -> i64 {
     tally.normal_wins + tally.normal_losses + tally.underground_wins + tally.underground_losses
 }
 
-/// 记账 → 固化快照（只存分账，IR2-I-05）。
+/// 记账 → 固化快照（只存分账）。
 #[must_use]
 pub fn arena_run_tally_of(record: &ArenaRunRecord) -> ArenaRunTally {
     ArenaRunTally {
@@ -193,7 +192,7 @@ pub fn arena_run_tally_of(record: &ArenaRunRecord) -> ArenaRunTally {
     }
 }
 
-/// 这一轮的固化快照该不该换成这次现算的记账（IR2-I-05）：返回要写入的新快照，`None` = 不动。
+/// 这一轮的固化快照该不该换成这次现算的记账：返回要写入的新快照，`None` = 不动。
 ///
 /// - 现算 0 局不写（还没打，或早已滚出活动集）；
 /// - **只增不减**：现算局数少于已固化的（活动集滚动归档，局面滚出统计窗口）不覆盖——这正是固化的意义；
@@ -215,7 +214,7 @@ pub fn arena_run_tally_update(
     }
 }
 
-/// 取数口径（IR2-I-05）：活动集现算的记账与固化快照取局数多的一份——竞技场轮次保留 500 轮，
+/// 取数口径：活动集现算的记账与固化快照取局数多的一份——竞技场轮次保留 500 轮，
 /// 活动集只留最近 2000 局（各模式合计），较早轮次的对局滚进归档后现算会变少甚至 0-0；
 /// 固化快照按**当前**轮次模式重算（界面改过模式照样生效）。旧存档没有快照时就是现算。
 #[must_use]
@@ -234,7 +233,7 @@ pub fn arena_run_record_with_tally(
     }
 }
 
-/// 把竞技场战绩按轮次分组（TS `groupArenaMatchesByRun`）。
+/// 把竞技场战绩按轮次分组。
 ///
 /// `runs` 必须已按 `startTs` 升序（[`sort_arena_runs_chronologically`]）。
 /// `fingerprint_of` 缺省时退回纯时间窗。返回与 `runs` 等长的分组，
@@ -330,7 +329,7 @@ fn resolve_arena_run_index(
     best.or_else(|| candidates.first().copied())
 }
 
-/// 展示 / 打分行（TS `arenaRunPickRows`）。
+/// 展示 / 打分行。
 ///
 /// 有权威 `deck` 时以 deck 为准（Firestone DeckList），名称尽量从 picks 回填；
 /// 无 deck 时才退回 `Client chooses` 流水。
@@ -363,7 +362,7 @@ pub fn arena_run_pick_rows(
     picks.to_vec()
 }
 
-/// 展示名优先级：日志名 → 卡库名 → cardId（TS `arenaPickDisplayName`）。
+/// 展示名优先级：日志名 → 卡库名 → cardId。
 #[must_use]
 pub fn arena_pick_display_name(name_hint: &str, card_name: Option<&str>, card_id: &str) -> String {
     if !name_hint.is_empty() {
@@ -537,7 +536,7 @@ mod tests {
         assert_eq!(arena_run_pick_rows(&picks, None).len(), 1);
     }
 
-    /// IR2-I-05：固化快照只增不减；现算少于快照（对局滚进归档）时取快照，并按当前轮次模式重算。
+    /// 固化快照只增不减；现算少于快照（对局滚进归档）时取快照，并按当前轮次模式重算。
     #[test]
     fn tally_keeps_the_record_after_matches_roll_out_of_the_active_set() {
         let full = [

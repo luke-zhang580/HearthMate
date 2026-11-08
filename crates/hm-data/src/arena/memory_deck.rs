@@ -38,8 +38,8 @@ impl ArenaMemoryApplyOutcome {
 
 /// TS `pickArenaMemoryDeck`：按 Firestone `ReadArenaDeck` 规则挑当前权威 slots。
 ///
-/// 模式已知时**禁止跨普通 / 地下回退**（宁可不写，也不能用错模式的牌集覆盖 `ArenaStore`，
-/// A-06）；只有模式未知时才保留启发式回退。`redraft` 只在地下模式有意义。
+/// 模式已知时**禁止跨普通 / 地下回退**（宁可不写，也不能用错模式的牌集覆盖 `ArenaStore`）；
+/// 只有模式未知时才保留启发式回退。`redraft` 只在地下模式有意义。
 #[must_use]
 pub fn pick_arena_memory_deck(
     decks: &ArenaMemoryDecks,
@@ -95,7 +95,7 @@ fn arena_deck_fingerprint(slots: &[ArenaDeckEntry]) -> String {
         .join("|")
 }
 
-/// 侧车牌表归一到**并入前的主牌区**（IR2-I-08）：`m_draftDeck` 带不带贝阿特丽克丝组卡并入的复制还待真机
+/// 侧车牌表归一到**并入前的主牌区**：`m_draftDeck` 带不带贝阿特丽克丝组卡并入的复制还待真机
 /// 确认（⏳），按轮次备牌区里的并入类条目剥掉（[`super::strip_merged_sideboard_copies`]），与
 /// `ArenaRun.deck` 同口径比指纹、写入——两种口径的同一副牌不会被当成「牌集变了」来回改写。
 fn arena_memory_main_slots(
@@ -123,7 +123,7 @@ fn expand_slots(slots: &[ArenaDeckEntry]) -> Vec<String> {
 /// 帧计数表（`HsVM.memoryReader.arenaDeckFrameStats`）：键 → 帧数与首末时刻。
 pub type ArenaDeckFrameStats = IndexMap<String, hm_core::types::ArenaDeckFrameStat>;
 
-/// 汇总日志节流（TS `ARENA_DECK_FRAME_LOG_MS`）：每 60 s 或键集合变化时打一条。
+/// 汇总日志节流：每 60 s 或键集合变化时打一条。
 pub const ARENA_DECK_FRAME_LOG_MS: i64 = 60_000;
 
 /// TS `applyMemoryArenaDeck` 的去重状态与 A-01 影响度量（TS 的 `ctx.arenaMemoryDeckApply`
@@ -132,7 +132,7 @@ pub const ARENA_DECK_FRAME_LOG_MS: i64 = 60_000;
 pub struct ArenaMemoryDeckApply {
     last_run_id: String,
     last_fp: String,
-    /// 帧计数（Q6 的裁决依据，CR-28）：进程内累计。
+    /// 帧计数（Q6 的裁决依据）：进程内累计。
     stats: ArenaDeckFrameStats,
     /// 上次打汇总日志 / 发布快照的时刻与当时的键数。
     log_at: i64,
@@ -144,7 +144,7 @@ pub struct ArenaMemoryDeckApply {
 impl ArenaMemoryDeckApply {
     /// 投一帧，分别报告轮次内容和已发布统计的变化。
     ///
-    /// 门禁与 TS 一致：无进行中轮次 / 空快照**只读不写、绝不建轮**（A-01）；
+    /// 门禁与 TS 一致：无进行中轮次 / 空快照**只读不写、绝不建轮**；
     /// 侧车的 `m_undergroundActive` 只补写模式未知的进行中轮次，不覆盖手选与对局 gameType。
     ///
     /// `scene` 是同一拍 `hs.memReader.scene`（帧计数的第三维），`now` 是 epoch ms。
@@ -224,7 +224,7 @@ impl ArenaMemoryDeckApply {
 }
 
 impl ArenaMemoryDeckApply {
-    /// 记一帧并按节流发布快照、打汇总日志（TS `noteArenaDeckFrame` + `publishArenaDeckFrameStats`）。
+    /// 记一帧并按节流发布快照、打汇总日志。
     /// 返回快照是否刚更新（调用方据此广播，让状态页拿到新数字）。
     fn note_frame(&mut self, key: &str, now: i64) -> bool {
         match self.stats.get_mut(key) {
@@ -257,14 +257,14 @@ impl ArenaMemoryDeckApply {
         true
     }
 
-    /// 最近一次发布的帧计数快照（TS `ctx.arenaDeckFrameStatsPublished`）。
+    /// 最近一次发布的帧计数快照。
     #[must_use]
     pub fn published(&self) -> Option<&ArenaDeckFrameStats> {
         self.published.as_ref()
     }
 }
 
-/// 汇总日志 / 状态页一行（TS `formatArenaDeckFrameStats`）：按帧数降序（同数保持出现顺序），
+/// 汇总日志 / 状态页一行：按帧数降序（同数保持出现顺序），
 /// `键×帧数` 以 ` · ` 相连。
 #[must_use]
 pub fn format_arena_deck_frame_stats(stats: &ArenaDeckFrameStats) -> String {
@@ -277,7 +277,7 @@ pub fn format_arena_deck_frame_stats(stats: &ArenaDeckFrameStats) -> String {
         .join(" · ")
 }
 
-/// 汇总日志节流（TS `arenaDeckFrameStatsShouldLog`）。
+/// 汇总日志节流。
 #[must_use]
 pub fn arena_deck_frame_stats_should_log(
     now: i64,
@@ -288,7 +288,7 @@ pub fn arena_deck_frame_stats_should_log(
     key_count != last_key_count || now - last_log_at >= ARENA_DECK_FRAME_LOG_MS
 }
 
-/// 帧计数的键（TS `arenaDeckFrameStatKey`）：`<run|noRun>/<none|empty|nonEmpty>/scene<n|?>`。
+/// 帧计数的键：`<run|noRun>/<none|empty|nonEmpty>/scene<n|?>`。
 #[must_use]
 fn arena_deck_frame_key(
     has_run: bool,

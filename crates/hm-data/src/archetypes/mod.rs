@@ -1,11 +1,6 @@
 //! 对手原型库与半自动刷新。
 //!
-//! | TS | Rust |
-//! | --- | --- |
-//! | `archive/electron-ts:src/main/archetypes.ts` | [`db`] |
-//! | `archive/electron-ts:src/main/archetypesRefresh.ts` | [`refresh`] |
-//!
-//! WP-4A（F1-03 / F1-09，PR-01 / 02 / 05）新增、TS 版没有的四块：
+//! WP-4A（PR-01 / 02 / 05）新增、TS 版没有的四块：
 //!
 //! | 模块 | 内容 |
 //! | --- | --- |

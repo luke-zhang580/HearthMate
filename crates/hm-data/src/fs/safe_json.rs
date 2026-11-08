@@ -1,5 +1,4 @@
-//! 安全读 JSON（TS：`archive/electron-ts:src/main/fsSafe.ts` 的 `readJsonSafe` / `readJsonArraySafe` /
-//! `readJsonObjectSafe` / `backupCorrupt` / `copyCorrupt` / `pruneCorruptBackups`）。
+//! 安全读 JSON。
 //!
 //! # 三条失败路径，三种处置
 //!
@@ -16,16 +15,6 @@
 //! 此时任何覆盖写都是不可逆的数据丢失。
 //!
 //! 同一目标的 `.corrupt-<ts>` 只保留最新 [`CORRUPT_BACKUP_KEEP`] 份（TS L-27）。
-//!
-//! # TS → Rust 对应表
-//!
-//! | TS | Rust |
-//! | --- | --- |
-//! | `readJsonArraySafe(file, [], onReadError, {element, rewrite, indent, onCorrupt})` | [`read_json_array_safe`] |
-//! | `readJsonObjectSafe(file, {}, onReadError, {onCorrupt})` | [`read_json_object_safe`] |
-//! | `JsonCorruptInfo` | [`JsonCorruptInfo`] |
-//! | `pruneCorruptBackups(file, keep)` | [`prune_corrupt_backups`] |
-//! | `CORRUPT_BACKUP_KEEP` | [`CORRUPT_BACKUP_KEEP`] |
 
 use std::fs;
 use std::io;
@@ -40,10 +29,10 @@ use super::atomic::{
 };
 use crate::clock::Clock;
 
-/// 同一目标最多保留的 `.corrupt-*` 备份数；超出删最旧（TS `CORRUPT_BACKUP_KEEP`）。
+/// 同一目标最多保留的 `.corrupt-*` 备份数；超出删最旧。
 pub const CORRUPT_BACKUP_KEEP: usize = 5;
 
-/// 内容损坏的类别（TS `JsonCorruptInfo.kind`）。
+/// 内容损坏的类别。
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum JsonCorruptKind {
     /// JSON 解析失败——原文件已改名让位。
@@ -52,7 +41,7 @@ pub enum JsonCorruptKind {
     Shape,
     /// 根合法但部分元素通不过清洗——原文件复制备份后原位保留。
     Elements,
-    /// 文件含非法 UTF-8、已有损解码（CR-31）——原文件复制备份后原位保留；
+    /// 文件含非法 UTF-8、已有损解码——原文件复制备份后原位保留；
     /// 有备份即可正常运行（后续落盘写的是替换字符，原始字节在备份里）。
     Encoding,
 }
@@ -95,12 +84,12 @@ pub struct SafeRead<T> {
     pub corrupt: Option<JsonCorruptInfo>,
 }
 
-/// [`read_json_array_safe`] 的元素级清洗选项（TS `ReadJsonArrayOptions`）。
+/// [`read_json_array_safe`] 的元素级清洗选项。
 #[derive(Debug, Clone)]
 pub struct ArrayReadOptions {
     /// 备份成功后是否用清洗结果重写原文件（TS 缺省 false）。
     pub rewrite: bool,
-    /// 重写时的 `JSON.stringify` 缩进（TS `indent`）。
+    /// 重写时的 `JSON.stringify` 缩进。
     pub indent: Option<usize>,
     /// `.corrupt-<ts>` 文件名里的时间戳来源。
     pub clock: Clock,
@@ -119,7 +108,7 @@ impl Default for ArrayReadOptions {
 /// 读根级 JSON 值：不存在 / I/O 失败 / 解析失败 / 形状不符都退回 `None`。
 ///
 /// `is_valid` 判定根形状；不符即按 [`JsonCorruptKind::Shape`] 改名备份。
-/// 返回值的第二项：文件含非法 UTF-8、按有损解码读出（CR-31），调用方据此留底。
+/// 返回值的第二项：文件含非法 UTF-8、按有损解码读出，调用方据此留底。
 fn read_json_root(
     file: &Path,
     is_valid: impl Fn(&Value) -> bool,
@@ -190,9 +179,9 @@ fn encoding_corrupt(file: &Path, clock: &Clock) -> JsonCorruptInfo {
     JsonCorruptInfo::root(JsonCorruptKind::Encoding, copy_corrupt(file, clock))
 }
 
-/// 安全读取 JSON 数组并逐元素清洗（TS `readJsonArraySafe`）。
+/// 安全读取 JSON 数组并逐元素清洗。
 ///
-/// `element` 返回 `None` 的元素视为损坏元素（D-02）。有任何元素被丢弃时：
+/// `element` 返回 `None` 的元素视为损坏元素。有任何元素被丢弃时：
 /// 先把原文件**复制**为 `.corrupt-<ts>`，再按 `opts.rewrite` 决定是否用清洗后的数组
 /// 原子重写原文件。复制失败时不重写（原文件原样保留），`backup` 缺省，
 /// 由调用方进入拒写模式。
@@ -253,7 +242,7 @@ where
     }
 }
 
-/// 安全读取 JSON 对象（TS `readJsonObjectSafe`）：根为 null / 数组 / 非对象视为损坏。
+/// 安全读取 JSON 对象：根为 null / 数组 / 非对象视为损坏。
 pub fn read_json_object_safe(file: &Path, clock: &Clock) -> SafeRead<Map<String, Value>> {
     read_json_object_safe_with(file, clock, |_| true)
 }
@@ -304,7 +293,7 @@ pub fn backup_corrupt(file: &Path, clock: &Clock) -> Option<PathBuf> {
 ///
 /// 与 TS 的 `COPYFILE_EXCL` 同语义：目标已存在即失败，不覆盖既有备份。
 ///
-/// A3-05：最新一份 `.corrupt-*` 与当前文件**字节相同**时直接复用它，不再新复制。
+/// 最新一份 `.corrupt-*` 与当前文件**字节相同**时直接复用它，不再新复制。
 /// 有损读 / 元素级损坏不重写原文件的存储（`decks.json` / `arena.json`，以及还没攒够
 /// WAL 触发压缩的 `matches.json`）每次启动都会走到这里；旧实现每次复制一份、只留 5 份，
 /// 连开 6 次就把更早那份内容不同的坏档备份（往往是唯一的历史）修剪掉。
@@ -356,7 +345,7 @@ pub fn copy_exclusive(src: &Path, dest: &Path) -> Result<(), io::Error> {
     Ok(())
 }
 
-/// 同一目标的 `.corrupt-<ts>` 只保留最新 `keep` 份（TS `pruneCorruptBackups`）。返回删除的文件名。
+/// 同一目标的 `.corrupt-<ts>` 只保留最新 `keep` 份。返回删除的文件名。
 #[must_use]
 pub fn prune_corrupt_backups(file: &Path, keep: usize) -> Vec<String> {
     let mut removed = Vec::new();
@@ -474,7 +463,7 @@ mod tests {
         );
     }
 
-    /// A3-05：同一份坏档连开多次只留一份备份，更早那份内容不同的备份不被挤掉。
+    /// 同一份坏档连开多次只留一份备份，更早那份内容不同的备份不被挤掉。
     /// 旧实现每次启动复制一份、只留 5 份：连开 6 次后唯一的历史坏档被修剪。
     #[test]
     fn repeated_lossy_reads_reuse_identical_backup_and_keep_older_distinct_one() {

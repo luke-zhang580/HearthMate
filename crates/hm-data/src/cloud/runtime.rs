@@ -19,13 +19,13 @@ pub const ARENA_CLASS_FETCH_COOLDOWN_MS: i64 = 30 * 60 * 1000;
 #[derive(Debug, Clone, Default)]
 pub struct CloudState {
     pub bg_heroes: Option<Arc<IndexMap<String, BgHeroCloudStat>>>,
-    /// WP-4C（F1-07）：战棋饰品选取后平均名次 / 选取率（Firestone，云统计开关下）
+    /// 战棋饰品选取后平均名次 / 选取率（Firestone，云统计开关下）
     pub bg_trinkets: Option<Arc<IndexMap<String, super::bg_trinkets::BgTrinketCloudStat>>>,
     pub arena_cards: Option<Arc<ArenaClassTable>>,
     pub arena_ug_cards: Option<Arc<ArenaClassTable>>,
     pub arena_class_normal: Option<Arc<IndexMap<String, ArenaClassCloudStat>>>,
     pub arena_class_ug: Option<Arc<IndexMap<String, ArenaClassCloudStat>>>,
-    /// 职业分表（TS `cloudArenaClassNormal`）：`职业键 → 卡表`，按当前英雄职业按需拉。
+    /// 职业分表：`职业键 → 卡表`，按当前英雄职业按需拉。
     pub arena_by_class_normal: IndexMap<String, Arc<ArenaClassTable>>,
     pub arena_by_class_ug: IndexMap<String, Arc<ArenaClassTable>>,
     /// 在途的职业分表拉取键（`职业@时间切片`）；空 = 没有在跑的。
@@ -33,7 +33,7 @@ pub struct CloudState {
     /// 同键补拉也有独立编号：整轮刷新失效旧请求后，晚到结果不能冒充下一次认领。
     arena_class_request_id: u64,
     pub arena_class_time_slice: String,
-    /// 职业分表拉取失败的时刻（B4-05）：键 `arena|职业@时间切片` / `underground|…`，
+    /// 职业分表拉取失败的时刻：键 `arena|职业@时间切片` / `underground|…`，
     /// [`ARENA_CLASS_FETCH_COOLDOWN_MS`] 内不再出网。
     pub arena_class_failed_at: IndexMap<String, i64>,
     pub archetypes: Option<Arc<IndexMap<String, ConstructedArchetypeCloudStat>>>,
@@ -61,9 +61,9 @@ pub struct CloudState {
     pub leaderboard_rows: Arc<Vec<super::leaderboard::BgLeaderboardRow>>,
     pub leaderboard_fetched_at: i64,
     pub leaderboard_failed_at: i64,
-    /// 手上这份榜是不是 Duo 榜（B3-11：Duo 局查 `battlegroundsduo`，切模式立即重拉）
+    /// 手上这份榜是不是 Duo 榜（Duo 局查 `battlegroundsduo`，切模式立即重拉）
     pub leaderboard_duo: bool,
-    /// 连续全失败次数的退避状态（TS `cloudStatsRetryFailCount`）。
+    /// 连续全失败次数的退避状态。
     pub retry: CloudRetryState,
 }
 
@@ -510,7 +510,7 @@ impl CloudService {
         }
         c.configure_slice(&resolved);
         let bg = c.bg_hero_stats(http);
-        // WP-4C（F1-07）：饰品统计（`enabled` 为假时服务直接返回 None，不出网）
+        // 饰品统计（`enabled` 为假时服务直接返回 None，不出网）
         let bg_trinkets = c.bg_trinket_stats(http);
         let arena = c.arena_card_stats(http, "arena", "global");
         let arena_ug = c.arena_card_stats(http, "underground", "global");
@@ -597,7 +597,7 @@ impl CloudService {
         if outcome.action == CloudRoundAction::RetryAll {
             state.retry.next_delay_ms();
             tracing::warn!("[cloud] 本轮全失败，进入退避重试");
-            // B4-07：可能是系统代理刚变（开机自启早于代理软件）——下一轮出网前立即重新比对
+            // 可能是系统代理刚变（开机自启早于代理软件）——下一轮出网前立即重新比对
             effects.recheck_proxy = true;
             // 退避、降级及补丁事实一起发布；大表仍共享上一份。
             inner.revision += 1;

@@ -1,4 +1,4 @@
-//! 竞技场存储的**输入**事件（TS：`archive/electron-ts:src/main/hs/arenaLog.ts` 的 `ArenaEvent`）。
+//! 竞技场存储的**输入**事件。
 //!
 //! # 为什么在这里而不是在解析器里
 //!
@@ -19,7 +19,7 @@
 //!
 //! 冷启动追赶（从头重放本会话日志）走同一张表，只是 `Begin` 带 `resetPicks: true`。
 
-/// `Arena.log` 事件与三个判定函数单源在解析器侧（TD-02）：本包直接消费
+/// `Arena.log` 事件与三个判定函数单源在解析器侧：本包直接消费
 /// [`hm_core::log::arena::ArenaEvent`]，不再维护一份字段相同的镜像枚举。
 pub use hm_core::log::arena::{
     arena_draft_mode_ends_run, arena_offer_ui_drafting, arena_should_flush_contains_on_event,

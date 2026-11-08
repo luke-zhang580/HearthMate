@@ -1,4 +1,4 @@
-//! Firestone 公开统计端点配置（`archive/electron-ts:src/main/cloudEndpoints.ts`）：内置默认 + 用户覆盖 + 本机解包热修。
+//! Firestone 公开统计端点配置：内置默认 + 用户覆盖 + 本机解包热修。
 //!
 //! # 磁盘格式
 //!
@@ -25,7 +25,7 @@ pub struct CloudEndpointsConfig {
     pub constructed_overview_path: String,
     pub constructed_archetype_path: String,
     pub arena_discover_path: String,
-    /// WP-4C（F1-07）：战棋饰品统计。覆盖文件里没有这个键（老用户）→ 用内置（R2）。
+    /// 战棋饰品统计。覆盖文件里没有这个键（老用户）→ 用内置（R2）。
     pub bg_trinket_stats_path: String,
 }
 
@@ -53,7 +53,7 @@ pub fn default_cloud_endpoints() -> CloudEndpointsConfig {
         constructed_archetype_path:
             "constructed/stats/archetypes/{format}/{rank}/{time}/archetype/{id}.gz.json".into(),
         arena_discover_path: "arena/stats/discover/latest.gz.json".into(),
-        // WP-4C：Firestone 客户端 `BGS_TRINKETS_URL` 同一路径（mmr 分层在载荷里，URL 只带时间窗）
+        // Firestone 客户端 `BGS_TRINKETS_URL` 同一路径（mmr 分层在载荷里，URL 只带时间窗）
         bg_trinket_stats_path: "bgs/trinket-stats/{time}/overview-from-hourly.gz.json".into(),
     }
 }
@@ -69,7 +69,7 @@ pub enum EndpointField {
     ConstructedOverviewPath,
     ConstructedArchetypePath,
     ArenaDiscoverPath,
-    /// WP-4C（F1-07）
+    /// WP-4C
     BgTrinketStatsPath,
 }
 
@@ -191,7 +191,7 @@ pub struct CloudEndpointsLoadResult {
     pub rejected: Vec<&'static str>,
 }
 
-/// 读取用户端点覆盖（TS 的 `loadCloudEndpointsConfig`）。文件缺失 / 损坏 → 全内置。
+/// 读取用户端点覆盖。文件缺失 / 损坏 → 全内置。
 ///
 /// `raw` 是已读出的 JSON（读盘与解析由调用方完成，便于离线测试）。
 #[must_use]
@@ -303,7 +303,7 @@ pub fn firestone_url_to_cloud_path(raw: &str) -> Option<(String, String)> {
     Some(("https://static.zerotoheroes.com/api".to_string(), path))
 }
 
-/// 从解包快照提取可用的端点覆盖（TS 的 `cloudEndpointsFromFirestonePack`）。
+/// 从解包快照提取可用的端点覆盖。
 #[must_use]
 pub fn cloud_endpoints_from_firestone_pack(
     pack: Option<&FirestonePack>,
@@ -430,7 +430,7 @@ mod tests {
         assert_eq!(out.rejected, vec!["bgHeroOverviewPath"]);
     }
 
-    /// WP-4C（R2）：老用户的覆盖文件没有 `bgTrinketStatsPath` → 该字段用内置；
+    /// R2：老用户的覆盖文件没有 `bgTrinketStatsPath` → 该字段用内置；
     /// 新键可覆盖，但必须保留 `{time}` 占位符。
     #[test]
     fn trinket_stats_path_is_optional_in_override_file() {

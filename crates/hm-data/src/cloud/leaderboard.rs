@@ -1,10 +1,10 @@
-//! 战棋官方榜 MMR（`archive/electron-ts:src/main/bgLeaderboard.ts`）：公开 `leaderboardsData`，失败不下伪分。
+//! 战棋官方榜 MMR：公开 `leaderboardsData`，失败不下伪分。
 //!
 //! 【真实响应形状】（2026-09-09 实测 hearthstone.blizzard.com，US / CN 均可）：
 //! `{ seasonId, leaderboard: { rows: [{ rank, accountid, rating }, …] }, regions, region }`。
 //! `accountid` 是 BattleTag 的昵称部分，**不含** `#discriminator`；每页 25 行，无分页元数据。
 //!
-//! Power.log 里的玩家名是完整 BattleTag（`Foo#1234`），因此匹配按 `#` 前昵称归一（B-03）；
+//! Power.log 里的玩家名是完整 BattleTag（`Foo#1234`），因此匹配按 `#` 前昵称归一；
 //! 代价：昵称跨区 / 同区都可能重名，重名时认不出是谁，不给分数（[`lookup_opp_mmr`]）。
 
 use crate::net::http_client::{HttpClient, HttpRequest};
@@ -20,13 +20,13 @@ use std::time::Duration;
 pub const BG_LEADERBOARD_REGIONS: [&str; 4] = hm_core::bg::leaderboard::BG_LEADERBOARD_REGIONS;
 /// 每页固定 25 行（实测）；少于 25 行即视为最后一页。
 pub const BG_LEADERBOARD_PAGE_SIZE: usize = hm_core::bg::leaderboard::BG_LEADERBOARD_PAGE_SIZE;
-/// 每区最多抓取的页数（B-23）：100 行 / 区 × 4 区 = 16 次请求。
+/// 每区最多抓取的页数：100 行 / 区 × 4 区 = 16 次请求。
 pub const BG_LEADERBOARD_MAX_PAGES: u32 = hm_core::bg::leaderboard::BG_LEADERBOARD_MAX_PAGES as u32;
 /// 单页响应上限。
 const PAGE_MAX_BYTES: u64 = 512_000;
 const PAGE_TIMEOUT_MS: u64 = 8_000;
 
-/// 顺序抓取一个区的多页：某页失败或不足一页即停（后续页无意义）；按模式选榜（B3-11：Duo 局查
+/// 顺序抓取一个区的多页：某页失败或不足一页即停（后续页无意义）；按模式选榜（Duo 局查
 /// Duo 榜）。至少一页成功即返回已得行；全部失败返回 `None`。原先另有一个固定查单人榜的
 /// `fetch_bg_leaderboard_region`，只被单测调用，IR2-B-09 删除，单测改打本函数。
 #[must_use]
@@ -87,7 +87,7 @@ mod tests {
         );
     }
 
-    /// B3-11：Duo 局查 Duo 榜（`leaderboardId=battlegroundsduo`），不碰单人榜。
+    /// Duo 局查 Duo 榜（`leaderboardId=battlegroundsduo`），不碰单人榜。
     #[test]
     fn duo_fetch_uses_duo_leaderboard() {
         let stub = StubHttpClient::new();

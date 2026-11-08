@@ -1,4 +1,4 @@
-//! 卡库 / 卡图数据源的**基址**与用户镜像覆盖（F1-08 / D-21，WP-4F）。
+//! 卡库 / 卡图数据源的**基址**与用户镜像覆盖。
 //!
 //! 大陆网络下 HearthstoneJSON 与 Firestone 的 CDN 常常连不上或很慢。云统计的端点早就能在
 //! `<userData>/cloud-endpoints.json` 里覆盖（[`crate::cloud::endpoints`]），卡库与卡图却是写死的。
@@ -134,7 +134,7 @@ impl DataSourceBases {
 
     /// 指定 build 的 HearthstoneJSON 卡表（缺省即 [`crate::cards::snapshot::hsjson_build_cards_url`]）。
     ///
-    /// IR-C-09-r1：卡表按 build 目录取，内容与 build 号由路径绑定；`latest/` 别名在 CDN 上与目录索引
+    /// 卡表按 build 目录取，内容与 build 号由路径绑定；`latest/` 别名在 CDN 上与目录索引
     /// 各自缓存（`stale-while-revalidate=1800`），两者可以不同步。镜像没有逐 build 目录时调用方回落到
     /// [`Self::hsjson_cards_url`]。
     #[must_use]

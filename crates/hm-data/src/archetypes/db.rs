@@ -1,4 +1,4 @@
-//! 对手原型库（`archive/electron-ts:src/main/archetypes.ts`）：从本地 JSON 加载，按已打牌与职业匹配最可能的套路。
+//! 对手原型库：从本地 JSON 加载，按已打牌与职业匹配最可能的套路。
 //!
 //! # 磁盘格式
 //!
@@ -105,7 +105,7 @@ pub struct Archetype {
     /// 负信号（可选）：对手打出其中任意一张，本原型总分即被强降权。
     #[serde(rename = "excludeCards", skip_serializing_if = "Option::is_none")]
     pub exclude_cards: Option<Vec<String>>,
-    /// 云端（Firestone）原型 id（可选，WP-4A）：人工从刷新草稿合并进来，结算时随判定写进战绩。
+    /// 云端（Firestone）原型 id（可选）：人工从刷新草稿合并进来，结算时随判定写进战绩。
     ///
     /// 宽松读：非整数 / 非数字一律当缺省，**不**因为这一项把整条原型丢掉。
     #[serde(
@@ -115,7 +115,7 @@ pub struct Archetype {
         skip_serializing_if = "Option::is_none"
     )]
     pub cloud_id: Option<i64>,
-    /// 云端（Firestone）原型名（可选，IR-G3-01）：slug，如 `attack-druid`，是云端胜率表
+    /// 云端（Firestone）原型名（可选）：slug，如 `attack-druid`，是云端胜率表
     /// （`cloud.archetypes`）的键。空串 = 显式标注「云端没有对应」；缺省时按英文名 slug 化
     /// （见 [`archetype_cloud_key`]）。
     ///
@@ -157,7 +157,7 @@ where
         .map(str::to_owned))
 }
 
-/// 原型在云端胜率表里的键（IR-G3-01）。
+/// 原型在云端胜率表里的键。
 ///
 /// 标了 `cloudName` 就用它（空串 = 云端没有对应 → `None`）；没标（旧版 / 用户手写的库）时按英文名
 /// slug 化——全小写、空白改连字符，与渲染层旧的名字回退同口径。悬浮层按这个键查表，不再拿本地化
@@ -208,7 +208,7 @@ pub struct ArchetypeMatch {
     /// 云端原型 id（条目标了才有）。
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub cloud_id: Option<i64>,
-    /// 云端胜率表的键（IR-G3-01，见 [`archetype_cloud_key`]）；云端没有对应时缺省。
+    /// 云端胜率表的键（见 [`archetype_cloud_key`]）；云端没有对应时缺省。
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub cloud_key: Option<String>,
     pub name: String,
@@ -259,7 +259,7 @@ pub fn archetypes_stale(library_patch: Option<&str>, upstream_patch: Option<&str
     up / 100 > lib / 100
 }
 
-/// 非空且长度 ≤ `max`；长度按 **UTF-16 码元**计（CR-41：与 TS `s.length` 同口径——
+/// 非空且长度 ≤ `max`；长度按 **UTF-16 码元**计（与 TS `s.length` 同口径——
 /// 以前按 UTF-8 字节计，67 个汉字 = 201 字节就超了 200 的上限，整条原型被丢）。
 fn str_len_in(s: &str, max: usize) -> bool {
     !s.is_empty() && s.encode_utf16().count() <= max
@@ -351,7 +351,7 @@ pub fn is_valid_archetype(v: &Value) -> bool {
     exclude_ok && evidence_ok && signature_ok
 }
 
-/// 加载期预归一的原型（D-19）：`match()` 不再对每张核心卡逐次归一。
+/// 加载期预归一的原型：`match()` 不再对每张核心卡逐次归一。
 #[derive(Debug, Clone)]
 struct CompiledArchetype {
     arch: Archetype,
@@ -400,7 +400,7 @@ fn compile_archetype(arch: Archetype) -> CompiledArchetype {
 }
 
 /// 当前生效的原型库文件来自哪里（WP-4A：界面如实写明来源，刷新后可撤销）。IPC 契约
-/// （`get-archetype-matrix` / `refresh-archetypes` 的回包里都有它），定义在 `hm_contract::ipc`（IR2-C-05）。
+/// （`get-archetype-matrix` / `refresh-archetypes` 的回包里都有它），定义在 `hm_contract::ipc`。
 pub use hm_contract::ipc::ArchetypeOrigin;
 
 /// 原型的显示信息（WP-4A：战绩里只存 id，读取时按当前库解析名字）。
@@ -472,16 +472,16 @@ fn name_at<'c>(
 
 /// 对手原型库。
 ///
-/// `Clone`（WP-4A）：离线回填要在 `matches` 锁里逐条判定，取一份副本进去，免得两把存储锁嵌套。
+/// `Clone`：离线回填要在 `matches` 锁里逐条判定，取一份副本进去，免得两把存储锁嵌套。
 #[derive(Debug, Default, Clone)]
 pub struct ArchetypeDb {
     list: Vec<Archetype>,
     compiled: Vec<CompiledArchetype>,
     /// 当前生效文件标注的补丁号（D12）。
     patch: Option<String>,
-    /// 当前生效文件的来源（WP-4A）。
+    /// 当前生效文件的来源。
     origin: ArchetypeOrigin,
-    /// 本机历史：原型 id → 该原型对手出过的牌（WP-4A / F1-09；换库时保留）。
+    /// 本机历史：原型 id → 该原型对手出过的牌（换库时保留）。
     history: std::sync::Arc<IndexMap<String, super::predict::ArchetypeHistory>>,
     /// 历史索引对应的战绩版本号（`None` = 还没建过）。
     history_revision: Option<i64>,
@@ -630,7 +630,7 @@ impl ArchetypeDb {
         })
     }
 
-    /* ─────────────── WP-4A：来源、显示信息、本机历史与逐张推测 ─────────────── */
+    /* ─────────────── 来源、显示信息、本机历史与逐张推测 ─────────────── */
 
     /// 当前生效文件的来源。
     #[must_use]
@@ -686,7 +686,7 @@ impl ArchetypeDb {
         self.history.get(id)
     }
 
-    /// 逐张推测（F1-09）：该原型核心牌 ∪ 本机历史里该原型对手出过的牌，按出现频率给概率。
+    /// 逐张推测：该原型核心牌 ∪ 本机历史里该原型对手出过的牌，按出现频率给概率。
     ///
     /// 口径见 [`super::predict::predict_archetype_cards`]；`id` 不在库里返回 `None`。
     #[must_use]
@@ -760,7 +760,7 @@ mod tests {
             .map(|m| m.id)
     }
 
-    /// IR-G3-01：命中结果带云端胜率表的键，与界面语言无关——标了 `cloudName` 用它、空串 = 云端没有对应、
+    /// 命中结果带云端胜率表的键，与界面语言无关——标了 `cloudName` 用它、空串 = 云端没有对应、
     /// 没标按英文名 slug 化；`cloudName` 不是字符串时宽松当缺省，不丢整条。
     #[test]
     fn match_carries_cloud_key_independent_of_language() {
@@ -895,7 +895,7 @@ mod tests {
 
     #[test]
     fn name_length_counts_utf16_units_like_ts() {
-        // CR-41：TS 按 UTF-16 码元计长；67 个汉字 = 67 码元（UTF-8 却是 201 字节）
+        // TS 按 UTF-16 码元计长；67 个汉字 = 67 码元（UTF-8 却是 201 字节）
         let mut long = arch("zh", "MAGE", json!(["A"]), 1);
         long["name"]["zh"] = json!("术".repeat(67));
         assert!(is_valid_archetype(&long), "67 个汉字没超 200 上限");
@@ -1143,7 +1143,7 @@ mod tests {
         assert_eq!(serde_json::to_string(&a).expect("serialize"), text);
     }
 
-    /// WP-4A：`cloudId` 随条目读进来、原样写回；畸形值只丢这一项，不丢整条原型。
+    /// `cloudId` 随条目读进来、原样写回；畸形值只丢这一项，不丢整条原型。
     #[test]
     fn cloud_id_is_read_leniently() {
         let text = r#"{"id":"a","klass":"MAGE","name":{"zh":"中","en":"en"},"coreCards":["A","B"],"minMatches":2,"cloudId":42204}"#;
@@ -1168,7 +1168,7 @@ mod tests {
         assert_eq!(db.len(), 1, "cloudId 畸形不得丢掉整条原型");
     }
 
-    /// WP-4A：命中结果带条目 id 与 cloudId（战绩按 id 存）。
+    /// 命中结果带条目 id 与 cloudId（战绩按 id 存）。
     #[test]
     fn match_carries_id_and_cloud_id() {
         let mut a = arch("mage-x", "MAGE", json!(["A", "B"]), 2);
@@ -1185,7 +1185,7 @@ mod tests {
         assert!(db.label_of("nope", "zh").is_none());
     }
 
-    /// WP-4A：换库不丢本机历史；返回生效候选的下标。
+    /// 换库不丢本机历史；返回生效候选的下标。
     #[test]
     fn reload_keeps_history_and_reports_index() {
         let mut db = ArchetypeDb::new();

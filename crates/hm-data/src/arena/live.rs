@@ -11,7 +11,7 @@
 //! 2. 评分要用的「已入组牌」序列——有权威牌集就按牌集展开，否则退回选牌流水
 //!    （[`arena_live_deck_card_ids`]）。
 //!
-//! 三选一挂到哪一行（TS `arenaCurrentOffer`）内联在 `hm-app` 的 `get-arena-runs`；
+//! 三选一挂到哪一行内联在 `hm-app` 的 `get-arena-runs`；
 //! 直播优先于快照（`arenaOfferPreferLive`）只在渲染层。
 //!
 //! 直播三选一本身（`ArenaOfferVM`）存在 [`super::store::ArenaStore::live_offer`] 里，
@@ -19,13 +19,13 @@
 
 use hm_core::types::{ArenaDeckEntry, ArenaPick, ArenaRun};
 
-/// 进行中的选秀轮次（TS `arenaActiveDraftRun`）：已结束的一律不算。
+/// 进行中的选秀轮次：已结束的一律不算。
 #[must_use]
 pub fn arena_active_draft_run(run: Option<&ArenaRun>) -> Option<&ArenaRun> {
     run.filter(|r| r.done != Some(true))
 }
 
-/// 已选牌的 cardId 流水（TS `arenaPickedCardIds`）。
+/// 已选牌的 cardId 流水。
 #[must_use]
 pub fn arena_picked_card_ids(picks: &[ArenaPick]) -> Vec<String> {
     picks
@@ -35,7 +35,7 @@ pub fn arena_picked_card_ids(picks: &[ArenaPick]) -> Vec<String> {
         .collect()
 }
 
-/// 评分用的「已入组牌」（TS `arenaLiveDeckCardIds`）。
+/// 评分用的「已入组牌」。
 ///
 /// 有权威牌集就按张数展开（每张牌 clamp 到 0–30）；没有才退回 `Client chooses` 流水。
 #[must_use]

@@ -1,4 +1,4 @@
-//! 时区族回归（CR-01 / CR-02）：固定 UTC+8（+480 分钟）偏移下，
+//! 时区族回归：固定 UTC+8（+480 分钟）偏移下，
 //! 「解析器 / Tracker 产出的时间戳」与「数据层按时间窗归档 / 去重」必须同钟。
 //!
 //! 金标与 CI 钉死 `TZ=UTC`，这两条在 UTC 下天然成立、在 UTC+8 下曾整体偏 8 / 16 h，
@@ -163,7 +163,7 @@ fn match_store(dir: &Path) -> MatchStore {
     )
 }
 
-/// CR-02：UTC+8 下同一局先实时记一次，重启后冷启动追赶再重放一次——
+/// UTC+8 下同一局先实时记一次，重启后冷启动追赶再重放一次——
 /// 追赶出的 `ts` 必须与实时一致（差 ≤30 s），`append_unique` 才能认出是同一局。
 /// 修复前追赶按 UTC 折日（偏 +8 h 后被钳成 mtime），走 collision 键**每次重启复制一条战绩**。
 #[test]
@@ -225,7 +225,7 @@ fn arena_store(dir: &Path, now: i64) -> ArenaStore {
     )
 }
 
-/// CR-01：旧轮 18:00 开轮、20:00 本地打了一局；21:00 本地新开一轮（实时行）。
+/// 旧轮 18:00 开轮、20:00 本地打了一局；21:00 本地新开一轮（实时行）。
 /// 20:00 那局必须归旧轮——修复前实时行按 UTC 折日偏早 16 h，两轮都被挪到当天凌晨，
 /// 20:00 的对局落进「新轮」的时间窗。
 #[test]
@@ -385,7 +385,7 @@ fn utc8_catchup_after_midnight_session_start_keeps_the_day() {
     assert_eq!(n, 1, "不得复制战绩");
 }
 
-/// B1-07：美东用户 2026-03-08 00:30（EST）开炉石、10:00（EDT）打完一局后才启动 HearthMate。
+/// 美东用户 2026-03-08 00:30（EST）开炉石、10:00（EDT）打完一局后才启动 HearthMate。
 /// 追赶游标必须在墙钟帧推进、出口逐条 `from_wall`；按「epoch 午夜 + 本地时刻」推进会晚 1 h。
 #[test]
 fn dst_spring_forward_catchup_matches_live() {
@@ -492,7 +492,7 @@ fn utc8_multiday_session_catchup_uses_tail_anchor() {
     assert_eq!(stale[0].ts - expect_end, -2 * DAY);
 }
 
-/// A1-01 ③：Power.log 超 64 MiB、回放窗口从会话中途（09-09 23:00 那局）起放。
+/// Power.log 超 64 MiB、回放窗口从会话中途（09-09 23:00 那局）起放。
 /// 窗口首行不在会话首日，也不比目录名时刻回退；预扫数到 1 次回退（23:04 → 21:37），
 /// 以 mtime（09-10 23:00）锚死最后一行 → 首行 = 09-09。两局都必须落在正确的日期。
 #[test]
@@ -520,7 +520,7 @@ fn utc8_catchup_mid_file_window_uses_tail_anchor() {
     assert_eq!(stale[1].ts - ts[1], -DAY);
 }
 
-/// A1-01 ③（兜底）/ 真机缺陷 #3（wp17 A-3）：`sourceKey` 完全相同（含会话键与 100 ns 精度的行时刻）时，
+/// A1-01 ③（兜底）/ 真机缺陷 #3：`sourceKey` 完全相同（含会话键与 100 ns 精度的行时刻）时，
 /// `append_unique` 不再看时刻——追赶游标错日（整日偏差）、被 Power.log 修改时间钳住、截断后写回按当天折日
 /// （非整日偏差）都还是同一局，不复制战绩；时刻以原记录为准。
 #[test]
@@ -618,7 +618,7 @@ fn utc8_catchup_retry_restarts_the_day_cursor() {
 /// 早不到 1 h，游标判为「乱序」不进日；旧实现的单调水位跨局共用，把 B 整局钳到 A 的结束时刻
 /// （20:04:07），与实时差 15 min——既不在 ±30 s 内、也不是整日倍数，A1-01 ③ 的 24 h 兜底接不住，
 /// 每次重启复制一条 B。水位只在同一局内生效：B 的追赶 ts 与实时差 0 或整日倍数，落库合并。
-/// 预扫尾锚（B1-08）同样判不出这次跨日，带不带预扫两种口径都要成立。
+/// 预扫尾锚同样判不出这次跨日，带不带预扫两种口径都要成立。
 #[test]
 fn utc8_catchup_next_day_game_is_not_clamped_to_previous_game_end() {
     let real = real_power_lines();
