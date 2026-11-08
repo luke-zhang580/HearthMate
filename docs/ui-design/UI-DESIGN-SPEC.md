@@ -121,7 +121,7 @@
 
 1. **消除卡图左缘“腰斩竖向黑缝”（`.row .shade` 与行底同用 `--hm-row-rgb` 羽化）**：
    - **旧版痛点**：`.row` 底色 `--hm-row-rgb (35,36,43)` 与 `.row .shade` 遮罩终点色 `--hm-shade-rgb (15,16,22)` 存在明显色差，导致每张卡牌行中央（`--art-w: 118px` 处）出现一条生硬的深黑竖向接缝。
-   - **精修方案**：`.row .shade` 直接用行底同一个 `--hm-row-rgb`（风格 E 为 `34, 38, 48`，风格 C 为 `255, 255, 255`）作渐变色。渐变站点以卡图实际宽 `--art-w`（行高 × 256 / 59）为基准，由右向左，透明度在卡图宽的 36% 处为 .14、56% 处为 .68、72% 处起直到行左缘保持 .96，让右侧原画自然融入行底（`tokens.css` 的 `.row .shade`）。
+   - **精修方案**：`.row .shade` 直接用行底同一个 `--hm-row-rgb`（风格 E 为 `34, 38, 48`，风格 C 为 `255, 255, 255`）作渐变色。渐变站点以卡图实际宽 `--art-w`（行高 × 正文缩放 `--body-zoom` × 256 / 59）为基准，由右向左，遮罩的不透明度在卡图宽的 36% 处为 .14、56% 处为 .68、72% 处起直到行左缘保持 .96，让右侧原画自然融入行底（`tokens.css` 的 `.row .shade`）。
 2. **告别全金卡组“满屏黄星 `★` + 2px 粗金框”双重轰炸**：
    - **旧版痛点**：全金卡组在每行 `.marks` 渲染高饱和黄色五角星 `★` (`i-star-f`)，同时 `.gem` 又画 `2px` 粗金内框与传说右上角标星，25 行叠出 50+ 个金色噪点。
    - **精修方案**：移除牌库行右侧冗余的 `★` 品质星标；将 `.gem` 从撑满行高的 `24×27px` 直角块精简为 **`20×20px` 圆角微缩铭牌（`border-radius: 5px`，左留 `3px` 呼吸边距）**，采用低饱和釉彩稀有度底色（普通灰釉 / 稀有青金 / 史诗紫晶 / 传说琥珀金），金卡仅以细腻微光边体现。
@@ -143,12 +143,12 @@
 - **我方面板 `#deck-body`**（按 CSS `order` 排布）：
   - `#deck-alert`（`.alert-line` 22px，合并最紧要一条告警 + `+n`）
   - `order: -1` `DiscoverSection`（`hud/discover.rs`，`.discover-block`：发现期间常显，展示候选卡与 `抽到 X%`）
-  - `order: 0` **主牌库列表**（`deck/rows.rs`：按费用排序 `.row` + 耗尽置底 `.row.depleted`；`.cnt` 写剩余张数 `×n`（卡组整体变形时不写），`.pct` 写下一抽概率、悬停给 2 / 3 抽内累计；宿主判定手牌条件已满足的行在 `.marks` 挂一枚 `i-ok`，悬停写「条件已满足 · 原因」，第十二轮 `96227254`）
+  - `order: 0` **主牌库列表**（`deck/rows.rs`：按费用排序 `.row`，抽光的行原位灰显 `.row.depleted`（设置项 `overlayShowDrawn`「已抽走的牌灰显」关掉时，宿主标 `hidden`，整行不进列表）；`.cnt` 写剩余张数 `×n`（卡组整体变形时不写，抽光的行也不灰显），`.pct` 写下一抽概率、悬停给 2 / 3 抽内累计；宿主判定手牌条件已满足的行在 `.marks` 挂一枚 `i-ok`，悬停写「条件已满足 · 原因」，第十二轮 `96227254`）
   - `order: 1` 牌库已知（`deck/known.rs`：紧跟主列表，分 `牌库顶已知 ×N`、`牌库底已知 ×N` 两段，不可折叠）
   - 备牌（`deck/rows.rs`，牛头人酋长 / 奇利亚斯模块）：主人卡在主列表里时，悬停或点击主人行，在它正下方展开 `.sideboard-host > .sideboard-drawer` 抽屉（默认收起，带左缩进引导线）；主人卡不在可见主列表时，才在 `order: 2` 退回折叠块 `.sideboard-block`（钥匙 `spare:<主人卡 id>`）
   - `order: 3` 获得 / 洗入的牌（`deck/rows.rs`：普通档不出分节标题 `获得 / 洗入的牌`、行照留；行带左缩进引导线 `[data-deck-gained='1']`；身份未知的牌合成一行牌背「×N」）
-  - `order: 5` `EffectsSection`（`hud/effects.rs`，区头 `场上`：任务进度 `2/5` / 完成 `✓`、武器攻耐、地标耐久与冷却）
-  - `order: 6` `PlayOrderSection`（`hud/play_order.rs`，区头 `我方入场序` / `对手入场序`：`#1`、`#2` 结算顺位与词条）
+  - `order: 5` `EffectsSection`（`hud/effects.rs`，区头 `场上`：任务写 `进度 2/5`（达成时计数格换成 `.cnt.best`、`.marks` 补 `i-ok-f`、行挂 `data-quest-done="1"`）、武器攻耐、地标 `次数 N` 与冷却中的 `冷却 N`）
+  - `order: 6` `PlayOrderSection`（`hud/play_order.rs`，区头 `我方入场序`（对手面板同一组件写 `对手入场序`）：`#1`、`#2` 结算顺位与词条）
   - `order: 8` `GraveSection`（`hud/grave.rs`，`墓地 ×N`：顶部 `.grave-pool-badges` `可复活随从 M / 亡语 K / 鱼人 J` + 阵亡随从（亡语随从标 `#i-skull`、鱼人标 `#i-tribe`）+ `.sep.grave-sub` `被弃 / 被摧毁`；本局历史有缺口（重连 / 中途接入）时宿主不给合计与机制池，区头只写 `墓地`、逐行不写 `×N`、徽章不出，行照列（H-162 / H-117））
 - **对手面板 `#opp-body`**（按 CSS `order` 排布）：
   - `order: -2` `SecretsSection`（`hud/secrets.rs`，`.secret-block`：`奥秘 ×N` + `剩余 x/y`（`.sep-count.pill`），含明牌 `.secret-known` 与左键点击排除/恢复的 `.secret-row`，右侧展示 `.secret-trigs` 触发条件芯片 `法术 / 随从 / 打脸 / 攻击`）
@@ -204,7 +204,7 @@
    - **拖柄 `.arena-draft-handle`**：拖动写回 `overlayPosArena`；双击拖柄单独复位（只发 `overlayPosArena = {x:-1,y:-1}`，舞台与独立选秀面板共用这个键、一起回缺省；拖动刚松手或第二下有位移的双击不复位；缺陷 #12，ROADMAP §4 D26，`ae1d92f8`）。
 2. **独立选秀面板 `#arena-draft-panel` (`?panel=arena`, `arena/list.rs`)**：
    - **候选列表**：主卡 `.row[.arena-offer-best]` 显示费用宝石、卡名、`.arena-offer-package-score`（`整组 均 58.6 · 低 56.2`）、`.cnt`（`推荐` / `评分 X`）与 `.pct`（胜率）；其下缩进渲染礼包附属子卡 `.row.arena-offer-package`，带 `<span class="arena-offer-package-mark">礼包内</span>` 标识。
-   - **重抽参考区块 (`build_redraft_section`)**：`.sep`（`重抽参考`）+ `.arena-redraft-sub`（`当前牌组按云端入组胜率从低到高排列，分数最低的 5 张标为「可考虑替换」`）+ `.row.arena-redraft-replace`（带 `#i-warn-f` 与 `可考虑替换 N 张`）。
+   - **重抽参考区块 (`redraft_section`)**：`.sep`（`重抽参考`）+ `.arena-redraft-sub`（`当前牌组按云端入组胜率从低到高排列，分数最低的 5 张标为「可考虑替换」`）+ `.row.arena-redraft-replace`（带 `#i-warn-f` 与 `可考虑替换`；同名牌在牌组里有两张及以上时写 `可考虑替换 N 张`，N 是其中被标记的张数）。
 
 ### 3.8 酒馆战棋面板 `#bg-panel` (`overlay/bg/mod.rs`, `env.rs`, `offer.rs`, `heroes.rs`, `combat.rs`, `session.rs`, `pool.rs`, `pins.rs`)
 
