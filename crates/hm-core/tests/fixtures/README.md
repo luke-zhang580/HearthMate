@@ -11,12 +11,18 @@
 | `power-log/armor-absorb-2026-11-01.log`       | 真实 Power.log 片段：英雄护甲全吸收、部分吸收，随从受击；法术指向随从                 | `tests/armor_absorbed.rs`、`src/log/power.rs` 单测              | 见下文「power-log 片段」                                                                         |
 | `power-log/armor-reconnect-2026-11-01.log`    | 真实 Power.log 片段：重连快照里护甲未知的英雄受伤；法术指向英雄                       | `tests/armor_absorbed.rs`、`src/log/power.rs` 单测              | 见下文「power-log 片段」                                                                         |
 
+表里 `appstate.sample.json` 一行只列了 hm-core 与 hm-ui 的单测（hm-ui 的 `src/bridge.rs` 有一处用的是 `include_bytes!`）。
+它另有三处读者：hm-contract 的 `tests/contract_paths.rs` 按路径读它，核对夹具覆盖契约的每一条字段路径；
+hm-browser 的 `src/smoke/scenarios.rs` 拿它当冒烟场景的底稿；hm-ui 测量包（feature `replay`）没有宿主时读
+`samples/appstate.sample.json`，那是 trunk 按 `index.html` 从这里拷过去的副本。
+
 ## reference-data-race.json
 
 **为什么有这份夹具**：战棋部落的 `TAG_RACE` 整型（`src/bg/tribes.rs` 的 `BG_TAG_RACE_INT`）是手写的，
 必须与 Firestone 的 `@firestone-hs/reference-data` 里 `Race` 枚举逐值一致（B-17 / CR-16）。
-这条对拍原先由 TS 用例 `src/test/bgTribes.test.ts` 直接 import npm 包完成；仓库去 npm 之后包就没了，
-于是把枚举原样固化在这里，由 Rust 用例读（r15 台账 G52 / G53）。
+这条对拍原先由 TS 用例 `src/test/bgTribes.test.ts`（`3240f9fa` 删除，
+`git show 3240f9fa~1:src/test/bgTribes.test.ts` 可取）直接 import npm 包完成；仓库去 npm 之后包就没了，
+于是把枚举原样固化在这里，由 Rust 用例读（`9520d4e7`，对应 r15 台账 G52 / G53；台账已移到项目外归档）。
 
 **出处**：
 
@@ -86,7 +92,9 @@ cargo test -p hm-core --test bg_tribes_reference   # 不带变量整跑一遍
 
 **怎么截取**：
 
-1. 只留 `GameState.DebugPrintPower()` 与 `GameState.DebugPrintGame()` 两种行（PowerTaskList 等其他行解析器不读）；
+1. 只留 `GameState.DebugPrintPower()` 与 `GameState.DebugPrintGame()` 两种行。现有几份只测这两路；解析器另外还读
+   `GameState.DebugPrintEntityChoices()` / `GameState.DebugPrintEntitiesChosen()`（发现与选择）和观战标记行，
+   `PowerTaskList` 行只用来给待定的 `CREATE_GAME` 收口，要测这些行为的片段得把对应的行留下；
 2. 开局整段保留：本局 `CREATE_GAME` 到 `PlayerName` 两行为止（现场开局补 0 依赖它）。客户端内重连的快照
    开局（GameEntity 的 `STEP` 已在对局中）不补 0，可以只留 GameEntity、两名玩家与用到的实体定义（整段
    `FULL_ENTITY` 带它的 `tag=` 行），其余实体定义删去，`DebugPrintGame` 行照留；删了哪些写在测试的模块文档里；
@@ -99,4 +107,5 @@ cargo test -p hm-core --test bg_tribes_reference   # 不带变量整跑一遍
 - `GameAccountId=[hi=… lo=…]` 换成 `[hi=1 lo=1001]` / `[hi=1 lo=1002]`；
 - 写完复查：除这两个名字外不得再有 `#数字`，`hi=` / `lo=` 只能是上面的值，不得有盘符路径、`AppData` / `Program Files`、IP、URL、邮箱；原名、原账号号码逐个全文搜索为零。
 
-与 `fixtures/golden/power/real-arena-underground-2026-09-10` 的写法一致。
+脱敏写法与 `fixtures/golden/power/real-arena-underground-2026-09-10` 一致；那份金标保留了 `PowerTaskList` 等其他行，
+不按上面的截取规则。

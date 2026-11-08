@@ -12,10 +12,12 @@ HearthMate 的只读内存读取库 + 侧车二进制。读的是日志拿不到
   逐字节不变）。Electron 版曾以子进程方式消费它，该实现是原 TS
   `src/main/memoryReader.ts`（`git show dab45be:src/main/memoryReader.ts`）；主线上没有 bin 的消费者。
 
-**边界**：只做 `OpenProcess(PROCESS_VM_READ | PROCESS_QUERY_INFORMATION)` + `ReadProcessMemory`，
+**边界**：只做 `OpenProcess(PROCESS_VM_READ | PROCESS_QUERY_INFORMATION)` + `ReadProcessMemory`
+（读进程创建时间时另开一个只带 `PROCESS_QUERY_LIMITED_INFORMATION` 的句柄），
 不注入、不写内存、不创建远程线程、不调用游戏内函数。交叉编译产物的导入表可自证：
 `x86_64-w64-mingw32-objdump -p HmReader.exe` 里只有 kernel32 / psapi / user32 / dwmapi /
-version 的读类符号，没有 `WriteProcessMemory` / `VirtualAllocEx` / `CreateRemoteThread`。
+version / shell32 的读类符号（shell32 只有判独占全屏用的 `SHQueryUserNotificationState`），
+没有 `WriteProcessMemory` / `VirtualAllocEx` / `CreateRemoteThread`。
 
 本目录取代了原 `sidecar/HmReader.cs`（C#，2026-09-19 删除），并于同日由仓库根的
 `sidecar-rs/` 迁入 Cargo 工作区（`crates/hm-memory`，保留 bin 名 `HmReader`）。算法沿用
@@ -34,6 +36,7 @@ version 的读类符号，没有 `WriteProcessMemory` / `VirtualAllocEx` / `Crea
 
 | 模块              | 职责                                                                                                     |
 | ----------------- | -------------------------------------------------------------------------------------------------------- |
+| `lib.rs`          | crate 根：声明各模块，导出 `Reader`、`Mem`、`MonoOffsets` / `OffsetsTable`、协议结构与 `WindowTracker`   |
 | `mem.rs`          | `Mem` trait（读满才算成功）+ 测试用 `FakeMem`；上层全部泛型于它，因此可在 Linux 上跑用例                 |
 | `proc.rs`         | 进程定位（Toolhelp 快照 + 8 s 存活 + 有顶层窗口）、模块枚举、RPM 封装、Unity 版本探测                    |
 | `pe.rs`           | PE32+ 导出表解析，定位 `mono_get_root_domain`（纯读，不调用）                                            |
@@ -81,6 +84,11 @@ HmReader [--offsets <path>] [--once]
   --once     只输出握手与一帧快照后退出（诊断用）
 ```
 
+另有 `--version`（`-V`）打印侧车版本、`--help`（`-h`）打印用法，打印完以 0 退出；未知参数或 `--offsets`
+缺路径时在 stderr 报错、以退出码 2 退出。`--offsets` 指向的表读不了或校验不过（JSON 坏、`schema` / `entries` 不合规、
+缺键、偏移值超出 0–0x10000、`TypeDefinitionFieldSize` 为 0）不算致命：stderr 打一行原因后回落内嵌表，握手行的
+`offsetsSource` 仍是 `embedded`。
+
 stdin 收到 `exit` 或 EOF 即退出——父进程崩溃时不会留下孤儿进程。
 
 ## 二进制的输出协议
@@ -99,16 +107,20 @@ bgRating/arenaMiss/arenaDraft/hoverCard/bgShop/bgRaces/l3note/diag`）名称、�
   悬停链路断了只丢 `hovered`，候选照发，同帧带 `assembleMiss: "assemble:hover:<步骤>"`。
 - 节奏：完整帧按 v1——疑点 5 s＞选秀 / 悬停 / 拼装界面热态 200 ms＞附着且有关键数据 1 s＞默认 2 s
   （默认周期即协议要求的 2 s 心跳）。拼装界面开着，或对局中过了可见性关口却没读成，都算热态；
-  `assemble:class` / `assemble:instanceField` / `assemble:visibility` 这类读取器自身的缺失不算。
-  `hsWindow` 每 150 ms 采样，只在 `present/frame/client/foreground/minimized/mode` 任一变化时发帧。
-- **窗口变化帧会带上最近一次完整帧的 v1 字段**。归档的 Node 端 `lineToMemState` 是「整行替换状态」，
+  `assemble:class` / `assemble:instanceField` / `assemble:instance` / `assemble:visibility` 这四种读取器自身的缺失
+  不算（`hs/assemble.rs` 的 `assemble_miss_while_shown`）。
+  `hsWindow` 附着后每 150 ms 采样，只在 `present/frame/client/foreground/minimized/mode` 任一变化时发帧。
+- **窗口变化帧会带上最近一次完整帧的 v1 字段**（一次性的 `diag` 不重复带）。
+  归档的 Node 端 `lineToMemState` 是「整行替换状态」，
   只发 `hsWindow` 的稀疏帧会把 `scene`/`rank` 抹掉；重复已知值对这类消费方是幂等的。
 - 诊断：连续 10 次「已附着但关键读取全空」时在该帧附 `"diag":"offsets-suspect"`，只发一次，
-  任一关键字段恢复即复位。
+  任一关键字段恢复或脱离进程即复位。炉石进程在、但 `OpenProcess` 被拒或句柄被剥掉读权限时，每个未附着帧都带
+  `"diag":"access-denied"`（v2 新增），直到能重新打开为止；两种取值的处理方式不同，见 `docs/侧车协议v2.md` §3。
 
 ## 偏移表
 
-`offsets/unity-mono-x64.json`，编译期以 `include_str!` 内嵌，`--offsets <path>` 可整表覆盖。
+`offsets/unity-mono-x64.json`，编译期以 `include_str!` 内嵌，`HmReader` 的 `--offsets <path>` 可整表覆盖；
+应用本体（`hm-app::memory`）恒用内嵌表，没有覆盖入口（`docs/侧车协议v2.md` §5）。
 
 ```json
 {
@@ -131,10 +143,12 @@ bgRating/arenaMiss/arenaDraft/hoverCard/bgShop/bgRaces/l3note/diag`）名称、�
   `TypeDefinitionRuntimeInfoDomainVTables`、`VTable`）。
 - 选表：读 `UnityPlayer.dll` 的版本资源得到 `"2022.3.20"` 形式的版本号，取匹配的**最长**
   `unityVersionPrefix`；读不到版本或无匹配时，按表内顺序依次试（等价于 v1 的「先 2021/2022
-  再 2019/2020」），并在 stderr 打一行 `attached pid=… unity=… offsets=…`。
+  再 2019/2020」）。侧车每次附着都在 stderr 打一行 `attached pid=… unity=… offsets=…`：`unity=?` 表示
+  没读到版本，`offsets=` 后面是命中的前缀，按表序试时是 `fallback×<条数>`。
 
-**更新流程**：炉石升级 Unity 后，① 用 `--offsets` 指向改好的表现场验证（不必重新发版）；
-② 验证通过后把条目并回 `offsets/unity-mono-x64.json`；③ 若结构语义变了（不只是数值），
+**更新流程**：炉石升级 Unity 后，① 用 `HmReader --offsets` 指向改好的表现场验证（验证本身不必重新发版；先看握手行的 `offsetsSource`
+是不是 `file:<path>`，是 `embedded` 说明这张表没加载上）；② 验证通过后把条目并回 `offsets/unity-mono-x64.json`，
+应用本体要等带新表的版本发布才用得上；③ 若结构语义变了（不只是数值），
 `schema` 升位（改的是 `offsets/unity-mono-x64.json` 的 `schema` 字段，握手行的 `offsetsSchema` 就取自它；
 `offsets.rs` 的 `EMBEDDED_SCHEMA` 只在测试里编译、给门禁用例作对照，要跟着改成同一个值），并在 `docs/侧车协议v2.md` 登记——外部消费方按
 `offsetsSchema` 前缀判兼容。主线上已无需同步的 TS 常量（原 `SIDECAR_OFFSETS_FAMILY` 随
@@ -146,11 +160,14 @@ bgRating/arenaMiss/arenaDraft/hoverCard/bgShop/bgRaces/l3note/diag`）名称、�
 偏移表加载与选表、PE 导出表（合成 PE 夹具）、rip 相对地址解码、Mono 对象图（合成堆：类表、
 静态区、MonoString、List、NetCache 字典、竞技场三选一与牌集、悬停 / 商店 / 部落、拼装界面的候选、
 按钮映射、读中变化与预算耗尽）、`hsWindow` 的 mode 判定与矩形范围校验、采样节奏（含拼装热态）、
-类表复用判定与变化检测（时间注入）。
+类表复用判定与变化检测（时间注入）、附着失败的分类（`OpenProcess` 被拒与句柄被剥权都报 `access-denied`）、
+pid 查找不打开进程的源码守卫、侧车的命令行解析与窗口变化帧。
 
 ## 待真机复验（Windows + 炉石）
 
-本机无 Windows、无炉石，以下每一项都只做了编译与纯函数验证，需在真机逐项复验：
+开发机没有 Windows 和炉石，以下各项在开发机上只做了编译与纯函数验证，要在真机上逐项复验。真机上的做法与结果记在
+`docs/Windows真机验收计划-2026-10-11.md`：第 1–5 项对应 4.1-1～4.1-5，第 6–9 项依次对应 4.2-3、4.2-6、4.2-4、4.2-7，
+第 10 项对应 4.1-7；第 4 项里 `assemble` 的验收状态见 `docs/ROADMAP.md` §3.14。进展以那两处为准，本节不记结果。
 
 1. **进程附着**：战网启动期（闪屏 8 s 内）不附着；`Hearthstone.exe` 多开时选中正确进程；
    退出游戏后 `attached` 回落且不泄漏句柄。
