@@ -287,7 +287,7 @@ pub fn run(args: &[String]) -> crate::Result<ExitCode> {
         ),
     ]);
     println!("{}", stringify(&summary, "  "));
-    // dry-run 也要看得到（复审 G1-L12-1）：维护者按 SOP 看 diff 时得知道哪些 id 是被手写段挡掉的
+    // dry-run 也要看得到：维护者按 SOP 看 diff 时得知道哪些 id 是被手写段挡掉的
     if !overridden.is_empty() {
         println!(
             "skipped {} generated rules already overridden in manual: {}",
@@ -305,7 +305,7 @@ pub fn run(args: &[String]) -> crate::Result<ExitCode> {
 }
 
 /// 现有规则表：手写段、`gameBuild` 与旧生成段都从这一份读。只有**文件不存在**才按空对象（第一次生成）；
-/// 读不到或不是合法 JSON 一律报错停下（复审 H-159）——以前坏文件也当空表，重跑会把手写段整段写没。
+/// 读不到或不是合法 JSON 一律报错停下——以前坏文件也当空表，重跑会把手写段整段写没。
 fn read_existing(out_path: &Path) -> crate::Result<JsValue> {
     let text = match std::fs::read(out_path) {
         Ok(bytes) => String::from_utf8_lossy(&bytes).into_owned(),
@@ -335,9 +335,9 @@ fn manual_rule_ids(existing: &JsValue) -> HashSet<String> {
 /// 生成段要写的行，以及手写段已有、生成段不写的 id（两组都按 id 的 JS 字符串序排好）。
 type GeneratedRows<'a> = (Vec<(&'a str, &'a MatchedRow)>, Vec<&'a str>);
 
-/// 手写段已有的 id 不进生成段（复审 H-135）：两段同 id 时生成段那份是死条目（装表由手写段覆盖），
+/// 手写段已有的 id 不进生成段：两段同 id 时生成段那份是死条目（装表由手写段覆盖），
 /// 内容还可能是旧口径，重跑生成器不能让它长回来；`rules/gen_pool.rs` 装表遇到重叠会留痕。
-/// 写表（[`write_table`]）与报表 diff（[`diff_rows`]）共用这一份判定（复审 G1-L12-1）：diff 若拿全部扫描结果比，
+/// 写表（[`write_table`]）与报表 diff（[`diff_rows`]）共用这一份判定：diff 若拿全部扫描结果比，
 /// 被挡掉的 id 每次都会记成 `added`，SOP 让维护者看的那份 diff 就不可信。
 fn split_overridden<'a>(
     matched: &'a OrderedMap<MatchedRow>,
@@ -673,7 +673,7 @@ fn norm_name(name: Option<&JsValue>, re: &Re) -> crate::Result<String> {
 
 type IdName = (Option<JsValue>, Option<JsValue>);
 
-/// 剥前缀合表前核对「同 tableId 两边同名」，返回 idCollisions 行与要按精确 id 登记的卡（IR-A2-01-r1）。
+/// 剥前缀合表前核对「同 tableId 两边同名」，返回 idCollisions 行与要按精确 id 登记的卡。
 fn id_collisions(cards: &[JsValue], re: &Re) -> crate::Result<(Vec<JsValue>, HashSet<String>)> {
     let mut by_table: OrderedMap<OrderedMap<IdName>> = OrderedMap::new();
     for card in cards {
@@ -1242,7 +1242,7 @@ fn scan_choose_one(cx: &Cx, card: &JsValue, text: &str, scan: &mut Scan) -> crat
     if branches.len() < 2 {
         return Ok(false);
     }
-    // 两支同名（EDR_872 生命火花：法师法术 / 德鲁伊法术都判成 spell）时按单一职业区分（IR-A2-07）
+    // 两支同名（EDR_872 生命火花：法师法术 / 德鲁伊法术都判成 spell）时按单一职业区分
     let duplicated = {
         let labels: HashSet<&str> = branches.iter().map(|(l, _)| l.as_str()).collect();
         labels.len() != branches.len()
@@ -1279,7 +1279,7 @@ fn scan_choose_one(cx: &Cx, card: &JsValue, text: &str, scan: &mut Scan) -> crat
     Ok(true)
 }
 
-/// 同一张卡（同 tableId、同名）一版解析成功、另一版 skip——规则照写，记 conflict 待人工核对（IR-A2-01-r1）。
+/// 同一张卡（同 tableId、同名）一版解析成功、另一版 skip——规则照写，记 conflict 待人工核对。
 fn add_parsed_vs_skipped(cx: &Cx, scan: &mut Scan) {
     let mut first_skip: OrderedMap<usize> = OrderedMap::new();
     for (i, row) in scan.skipped.iter().enumerate() {
@@ -1473,7 +1473,7 @@ mod tests {
         assert_eq!(scan.skipped.len(), 0, "不该再记 empty-filter");
     }
 
-    /// 生成段的巨型禁配口径（复审 H-132）：`Summon … random` 与「发现后召唤」的收藏源随从池带
+    /// 生成段的巨型禁配口径：`Summon … random` 与「发现后召唤」的收藏源随从池带
     /// `excludeMechanic: COLOSSAL`；进手 / 进牌库的随机生成、牌库来源的召唤不带。
     #[test]
     fn summon_into_play_rules_exclude_colossal() {
@@ -1521,9 +1521,9 @@ mod tests {
         );
     }
 
-    /// 报表 diff 与写表共用「手写段已有的 id 不进生成段」的判定（复审 G1-L12-1）：被手写段覆盖的 id 不记
+    /// 报表 diff 与写表共用「手写段已有的 id 不进生成段」的判定：被手写段覆盖的 id 不记
     /// added / changed、只进 overridden 列表；旧生成段里还留着的那条记 removed（重跑确实会把它删掉）。
-    /// 复审 H-159：现有表读不出就报错停下（以前坏 JSON 也当空表，重跑会把手写段写没）；不存在才按空表。
+    /// 现有表读不出就报错停下（以前坏 JSON 也当空表，重跑会把手写段写没）；不存在才按空表。
     #[test]
     fn read_existing_refuses_a_corrupt_table_but_accepts_a_missing_one() {
         let dir = std::env::temp_dir().join(format!("hm-genpool-h159-{}", std::process::id()));

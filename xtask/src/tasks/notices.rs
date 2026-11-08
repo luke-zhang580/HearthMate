@@ -103,7 +103,7 @@ const ARTIFACTS: [Artifact; 2] = [
 /// scripts/licenses/about.toml 头注释一起改，并重新生成 THIRD-PARTY-NOTICES.txt。
 const CARGO_ABOUT_VERSION: &str = "0.9.3";
 
-/// cargo-about 回退到 SPDX 模板正文时留下的占位（IR-G3-04）。
+/// cargo-about 回退到 SPDX 模板正文时留下的占位。
 const TEMPLATE_PLACEHOLDERS: [&str; 4] = [
     "<year>",
     "<copyright holders>",
@@ -129,8 +129,8 @@ Cargo.toml 只声明 license = \"MIT\"。）\n(No copyright notice is published 
 nor the repository at the published commit contains a license file; Cargo.toml only declares \
 license = \"MIT\".)";
 
-/// 许可证正文里像源码的行（IR2-B-10）。Rust 条目前可带 `const` / `unsafe` / `async` / `extern "ABI"`
-/// 限定词（ring 的 `pub const fn unwrap_const` 曾因此漏过裁剪，BLD-7）。
+/// 许可证正文里像源码的行。Rust 条目前可带 `const` / `unsafe` / `async` / `extern "ABI"`
+/// 限定词（ring 的 `pub const fn unwrap_const` 曾因此漏过裁剪）。
 const SOURCE_CODE_LINE: [&str; 5] = [
     r"^\s*#\s*(include|ifndef|ifdef|define|endif|pragma)\b",
     r"^\s*typedef\s+(struct|enum|union)\b",
@@ -253,7 +253,7 @@ fn trim_start_js(s: &str) -> &str {
     s.trim_start_matches(jsre::is_js_space)
 }
 
-/// 「源文件头式」许可证正文只留许可声明（IR2-B-10）：有像源码的行时只取第一段注释。
+/// 「源文件头式」许可证正文只留许可声明：有像源码的行时只取第一段注释。
 fn trim_source_header_license(text: &str, checks: &Checks) -> String {
     let lines: Vec<&str> = text.split('\n').collect();
     if !lines.iter().any(|l| checks.looks_like_source_code(l)) {
@@ -1475,7 +1475,7 @@ mod tests {
         );
     }
 
-    /// 条目前带 const / unsafe / async / extern 限定词的 Rust 源码行也认得出；许可证散文不误判（BLD-7）。
+    /// 条目前带 const / unsafe / async / extern 限定词的 Rust 源码行也认得出；许可证散文不误判。
     #[test]
     fn source_code_rule_accepts_item_qualifiers() {
         let checks = Checks::new().unwrap();
@@ -1534,7 +1534,7 @@ mod tests {
     }
 
     /// cargo-about 0.9.3 把 ring 的 src/polyfill/unwrap_const.rs 整个当成许可证正文，裁剪后只留文件头的
-    /// 许可声明（旧规则认不出 `pub const fn`，代码原样进了声明文件；BLD-7）。
+    /// 许可声明（旧规则认不出 `pub const fn`，代码原样进了声明文件）。
     #[test]
     fn const_fn_source_is_trimmed_to_the_license_comment() {
         let checks = Checks::new().unwrap();
@@ -1552,7 +1552,7 @@ mod tests {
         );
     }
 
-    /// 生成前核对 cargo-about 版本；没装或版本不同都给出带版本号的安装命令（BLD-7）。
+    /// 生成前核对 cargo-about 版本；没装或版本不同都给出带版本号的安装命令。
     #[test]
     fn cargo_about_version_is_pinned() {
         let current = format!("cargo-about {CARGO_ABOUT_VERSION}");

@@ -222,7 +222,7 @@ fn production_and_fixture_agree_on_tracker_vm() {
 /// 内置 [`hm_data::cards::db::STANDARD_SETS`]；本测试的空缓存下两边恰好相同，不代表产品口径。
 ///
 /// `Past` 来源的过滤器另走 `past_pool` 全量对拍，并要求至少比过一条、两边都是 `Some`——
-/// 随包 build 不再是过去系列表覆盖的那一版时两边都回 `None`，对拍会静默空转（TST-7）。
+/// 随包 build 不再是过去系列表覆盖的那一版时两边都回 `None`，对拍会静默空转。
 #[test]
 fn collectible_pool_agrees_between_the_two_dbs() {
     require_file(&snapshot_file());
@@ -294,8 +294,8 @@ fn collectible_pool_agrees_between_the_two_dbs() {
     );
 }
 
-/// 普通生成限制两库同口径，并核对边界样例：奇闻（POOL-5，`FABLED` / `FABLED_PLUS` 比照
-/// 泰坦，明确的同名机制池与 `ids` 豁免）与不可生成系列（RPL-3：旧核心影子 `CORE_HIDDEN`
+/// 普通生成限制两库同口径，并核对边界样例：奇闻（`FABLED` / `FABLED_PLUS` 比照
+/// 泰坦，明确的同名机制池与 `ids` 豁免）与不可生成系列（旧核心影子 `CORE_HIDDEN`
 /// 的过期费用 / 种族不顶替原卡）。
 #[test]
 fn generation_limits_agree_between_the_two_dbs() {

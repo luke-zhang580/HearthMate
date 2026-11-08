@@ -1,4 +1,4 @@
-//! `build-rule-fixture`：规则表一致性夹具（C-12）。从 HearthstoneJSON 全量 enUS cards.json 抽出
+//! `build-rule-fixture`：规则表一致性夹具。从 HearthstoneJSON 全量 enUS cards.json 抽出
 //! `fixtures/rules/rule-cards.json`（prettier 排版），供 `crates/hm-golden/tests/rule_tables.rs` 逐表核对。
 //! 夹具收两类卡：规则表引用到的 id（由 `RuleSet::rule_tables()` 经 `HM_RULE_IDS_OUT` 写出）与全部可收藏奥秘。
 //!

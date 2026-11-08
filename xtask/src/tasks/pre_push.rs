@@ -368,7 +368,7 @@ mod tests {
             ci.contains("run: cargo xtask de-npm-check\n"),
             "rust.yml 要跑 `cargo xtask de-npm-check`（去 npm 判据）"
         );
-        // dead-pub-fns 棘轮（IR2-B-04 / B-09）只在 rust.yml 这一处跑，同样不许悄悄消失（R15c-X1）
+        // dead-pub-fns 棘轮只在 rust.yml 这一处跑，同样不许悄悄消失
         assert!(
             ci.contains("run: cargo xtask dead-pub-fns\n"),
             "rust.yml 要跑 `cargo xtask dead-pub-fns`（pub fn / String 错误棘轮）"

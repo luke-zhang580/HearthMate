@@ -72,7 +72,7 @@ pub fn replay_snapshot() -> PathBuf {
     golden_root().join("cards/cards-snapshot-255026.json.gz")
 }
 
-/// 取金标根目录；**不存在就直接失败**（C3-01）。
+/// 取金标根目录；**不存在就直接失败**。
 ///
 /// 阶段 0（金标导出与工作区并行落地）时这里是 `golden_available() -> bool`，
 /// 缺目录时各用例 `return` 成「通过」。金标入库之后那条分支只剩一个作用：目录被改名、
@@ -110,7 +110,7 @@ pub fn require_file(path: &Path) {
 
 /// 单个金标文件超过这个字节数就改存 `<name>.gz`（与 `MANIFEST.json` 的 `gzipThresholdBytes` 同值）。
 ///
-/// IR2-B-05：原先 20 MiB，两份真实战棋日志（12 MB / 10 MB）与几份 1–3 MB 的合成大回归一直以明文入库
+/// 原先 20 MiB，两份真实战棋日志（12 MB / 10 MB）与几份 1–3 MB 的合成大回归一直以明文入库
 /// （约 33 MB，gzip 后约 1.5 MB）。改为 1 MiB 并把超阈值的现有文件一次性 `gzip -9n`。唯一例外是
 /// `power/real-arena-underground-2026-09-10/input.log`（1.4 MB）：CI 的 Replay 步骤与 hm-app / hm-data
 /// 的端到端用例按明文路径直接复制 / 读取它，保持明文；`tests/golden.rs` 的
@@ -123,7 +123,7 @@ pub fn case_file_exists(dir: &Path, name: &str) -> bool {
     dir.join(name).is_file() || dir.join(format!("{name}.gz")).is_file()
 }
 
-/// 读 case 目录里的文本文件：明文优先，否则读 `<name>.gz`（B3-18：真实战棋长日志超阈值后压缩存放）。
+/// 读 case 目录里的文本文件：明文优先，否则读 `<name>.gz`（真实战棋长日志超阈值后压缩存放）。
 ///
 /// # Errors
 /// 两种形态都不存在、读失败或解压失败时返回错误描述。
@@ -214,12 +214,12 @@ pub fn case_has_events(dir: &Path) -> bool {
 /// 流转、不进快照，所以喂 tracker 的对拍都从这里取事件，不读 `events.jsonl`。
 ///
 /// 重放口径与导出器（`archive/electron-ts:src/main/tools/goldenPower.ts` 的 `replayPower`）一致：
-/// `catchup` / `catchupFinal` 两个标志 TS 侧并不传给解析器（`tracker.ts:259` 的 `feedPower` 只用它们控制
+/// `catchup` / `catchupFinal` 两个标志 TS 侧并不传给解析器（`tracker.ts` 的 `feedPower` 只用它们控制
 /// tracker 自己的广播节流）；唯一回流到解析器的是批末的 `finishPowerCatchup()`——它在「已离开对局场景
 /// **或**重放出的对局已结束」时调用 `clearAfterGame('gameEnded')` → `power.reset()`。金标重放只喂 Power 行，
 /// `tracker.scene` 恒为 undefined，判据退化成「本批结束时对局已结束」，这里用解析器自己的事件流
 /// （gameStart / gameOver）复现。当前没有一例在 catchup 批末已结算完毕，这条分支不会触发；保留它是为了
-/// 导出器换了批次切分也照样对得上（判据同 `tracker.ts:288`）。
+/// 导出器换了批次切分也照样对得上（判据同 `tracker.ts`）。
 ///
 /// # Errors
 /// `meta.chunks` 缺失或与 `input.log` 行数不符、文件缺失、解压失败时返回错误描述。
@@ -644,7 +644,7 @@ mod tests {
         assert_eq!(super::canonical_json_file(&json!({})), "{}\n");
     }
 
-    /// C3-01：金标目录缺失必须红，不能像阶段 0 那样 `return` 成通过。
+    /// 金标目录缺失必须红，不能像阶段 0 那样 `return` 成通过。
     #[test]
     #[should_panic(expected = "金标目录不存在")]
     fn missing_golden_dir_fails_instead_of_skipping() {

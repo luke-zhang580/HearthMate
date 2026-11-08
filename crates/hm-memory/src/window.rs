@@ -23,7 +23,7 @@ pub struct WindowFacts {
     /// Shell 隐藏），此刻用户看不见它
     pub cloaked: bool,
     /// 炉石在前台，且 `SHQueryUserNotificationState == QUNS_RUNNING_D3D_FULL_SCREEN`
-    /// （Shell 报告有 D3D 独占全屏应用在跑，IR-D-28）
+    /// （Shell 报告有 D3D 独占全屏应用在跑）
     pub d3d_fullscreen: bool,
     /// 客户区（屏幕坐标、物理像素）
     pub client: Rect,
@@ -37,7 +37,7 @@ pub struct WindowFacts {
 /// - 被 DWM 遮蔽（另一个虚拟桌面 / 挂起 / Shell 隐藏）→ unknown：此刻看不见，判不出；
 /// - 其余（含最小化时的无效矩形）判不出 → unknown。
 ///
-/// IR-D-28：旧判据把 `DWMWA_CLOAKED` 当独占全屏特征。按 DWM 文档 cloaked 与独占全屏无关：真正的
+/// 旧判据把 `DWMWA_CLOAKED` 当独占全屏特征。按 DWM 文档 cloaked 与独占全屏无关：真正的
 /// 独占全屏被判成 borderless（「请改无边框」的提示不出现），切到别的虚拟桌面的无边框炉石反被判成
 /// fullscreen（状态页报 err）。
 pub fn decide_mode(f: &WindowFacts) -> WindowMode {
@@ -61,7 +61,7 @@ pub fn decide_mode(f: &WindowFacts) -> WindowMode {
     WindowMode::Unknown
 }
 
-/// 窗口此刻是否「看不见」：最小化，或被 DWM 遮蔽（另一个虚拟桌面 / 挂起 / Shell 隐藏，IR-D-28）。
+/// 窗口此刻是否「看不见」：最小化，或被 DWM 遮蔽（另一个虚拟桌面 / 挂起 / Shell 隐藏）。
 /// 独占全屏以 Shell 的判定为准，不因遮蔽标记算作看不见。
 fn hidden_from_user(f: &WindowFacts, mode: WindowMode) -> bool {
     f.minimized || (f.cloaked && mode != WindowMode::Fullscreen)
@@ -137,7 +137,7 @@ pub fn build_window(
         monitor: monitor.filter(monitor_ok),
         dpi: if dpi_ok(dpi) { Some(dpi) } else { None },
         foreground: Some(foreground),
-        // 被遮蔽按「看不见」上报（IR-D-28）：悬浮层随之收起，状态页不再误报独占全屏
+        // 被遮蔽按「看不见」上报：悬浮层随之收起，状态页不再误报独占全屏
         minimized: Some(hidden_from_user(&facts, mode)),
         mode: Some(mode),
         ts,
@@ -381,7 +381,7 @@ mod imp {
             // SAFETY: fg 非空；`fg_pid` 是栈上 u32，函数只写它。
             unsafe { GetWindowThreadProcessId(fg, &mut fg_pid) };
         }
-        // 独占全屏的可靠特征（IR-D-28）：Shell 报告「D3D 全屏应用在跑」，且前台就是炉石。
+        // 独占全屏的可靠特征：Shell 报告「D3D 全屏应用在跑」，且前台就是炉石。
         // DWMWA_CLOAKED 管的是虚拟桌面 / 挂起 / Shell 隐藏，与独占全屏无关
         let d3d_fullscreen = fg_pid == pid && {
             let mut state: QUERY_USER_NOTIFICATION_STATE = 0;
@@ -428,7 +428,7 @@ mod imp {
 }
 
 // find_main_window 只有 Windows 的 proc.rs 用；`pub use` 经 `pub mod window` 对外导出，
-// host 构建下 rustc 也不报 unused_imports（IR-G2-04-r1）
+// host 构建下 rustc 也不报 unused_imports
 pub use imp::{find_main_window, init_dpi_awareness, sample};
 
 #[cfg(test)]
@@ -467,7 +467,7 @@ mod tests {
             ..Default::default()
         };
         assert_eq!(decide_mode(&borderless), WindowMode::Borderless);
-        // 独占全屏看 Shell 的 D3D 全屏判定（IR-D-28），不看 DWMWA_CLOAKED
+        // 独占全屏看 Shell 的 D3D 全屏判定，不看 DWMWA_CLOAKED
         let exclusive = WindowFacts {
             d3d_fullscreen: true,
             ..borderless
@@ -483,7 +483,7 @@ mod tests {
         assert_eq!(decide_mode(&second), WindowMode::Borderless);
     }
 
-    /// IR-D-28：`DWMWA_CLOAKED` 不是独占全屏的特征（它指虚拟桌面 / UWP 挂起 / Shell 隐藏）。
+    /// `DWMWA_CLOAKED` 不是独占全屏的特征（它指虚拟桌面 / UWP 挂起 / Shell 隐藏）。
     /// 旧判据下真正的独占全屏（不遮蔽）被判成 borderless，「悬浮层画不上去，请改无边框」的提示
     /// 不出现；无边框炉石切到另一个虚拟桌面（被遮蔽）反被判成 fullscreen，状态页报 err。
     /// 修后：Shell 报告 D3D 独占全屏（且炉石在前台）才是 fullscreen；被遮蔽只算「看不见」——

@@ -1,5 +1,5 @@
-//! 「禁止进包」清单——随包资源映射与前端产物里不得混进测试夹具、测试文件、测试目录、sourcemap、对拍向量
-//! （IR2-H-16）。体积闸只看总量，`fixtures/` 误进 resources 时安装包仍在上限以内，所以另按路径形状拦。
+//! 「禁止进包」清单——随包资源映射与前端产物里不得混进测试夹具、测试文件、测试目录、sourcemap、对拍向量。
+//! 体积闸只看总量，`fixtures/` 误进 resources 时安装包仍在上限以内，所以另按路径形状拦。
 //! `stage-tauri` 与 `verify-production-build` 共用。
 
 use regex::Regex;
@@ -53,7 +53,7 @@ pub fn forbidden_bundle_paths<S: AsRef<str>>(paths: &[S]) -> Vec<String> {
 mod tests {
     use super::*;
 
-    /// 禁止进包规则的正反样本（IR2-H-16）。
+    /// 禁止进包规则的正反样本。
     #[test]
     fn forbidden_paths_follow_vectors() {
         let got = forbidden_bundle_paths(&[

@@ -1,4 +1,4 @@
-//! `installer-size`：安装包体积预算（E1-11 / EN-17；IR2-H-16 按实测基线收紧）。
+//! `installer-size`：安装包体积预算（IR2-H-16 按实测基线收紧）。
 //!
 //! 单个安装包上限 40 MiB（总闸）；`scripts/installer-size-baseline.json` 登记了某种类（`msi` / `nsis`）
 //! 的实测时，该种类上限 = 实测 × (1 + headroom)（缺省 20%，向下取整），且不超过总闸。
@@ -217,7 +217,7 @@ mod tests {
 
     const MIB: f64 = 1024.0 * 1024.0;
 
-    /// 按实测基线收紧（IR2-H-16）。
+    /// 按实测基线收紧。
     #[test]
     fn baseline_tightens_limit() {
         let baseline = parse_baseline(&format!(

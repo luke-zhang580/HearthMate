@@ -1,7 +1,7 @@
 //! 金标对拍测试：目录布局与每个 case 的文件齐全。
 //!
 //! `fixtures/golden/` 初版由已归档的 TS 导出器产出，现为 Rust 回归快照（ROADMAP R7）。
-//! 目录缺失一律**失败**（C3-01，见 [`hm_golden::require_golden`]），不再 `return` 成通过。
+//! 目录缺失一律**失败**（见 [`hm_golden::require_golden`]），不再 `return` 成通过。
 
 use std::path::Path;
 
@@ -35,7 +35,7 @@ fn power_cases_have_required_files() {
                 case.display()
             );
         }
-        // 真实整局日志（B3-18）可以声明 hasEvents = false，只对拍 VM / 战绩
+        // 真实整局日志可以声明 hasEvents = false，只对拍 VM / 战绩
         if hm_golden::case_has_events(case) {
             assert!(
                 hm_golden::case_file_exists(case, "events.jsonl"),
@@ -54,7 +54,7 @@ fn power_cases_have_required_files() {
 //   cloud/       → tests/cloud_parse.rs
 //   matches/ + arena/ → tests/matches.rs / tests/arena.rs
 
-/// IR-A-05：口径改了之后把期望 bless 成 0，会让一个计数器在金标层失去全部正向断言——
+/// 口径改了之后把期望 bless 成 0，会让一个计数器在金标层失去全部正向断言——
 /// 以后改坏它，336 份金标照样全绿。这里列出的计数器，至少要有一份 case 的 `vm.json` 里是非零值。
 ///
 /// `counters-890dadc5a7dd`（「场上星舰零件」）的夹具卡已改回 `STARSHIP_PIECE`，`myStarshipPieces = 1`。
@@ -83,11 +83,11 @@ fn watched_counters_keep_a_positive_golden_case() {
     }
 }
 
-/// 明文可以超过 [`hm_golden::GZIP_THRESHOLD_BYTES`] 的例外（IR2-B-05）：CI 的 Replay 步骤
+/// 明文可以超过 [`hm_golden::GZIP_THRESHOLD_BYTES`] 的例外：CI 的 Replay 步骤
 /// （`.github/workflows/rust.yml`）与 hm-app / hm-data 的端到端用例按明文路径直接复制 / 读取它。
 const PLAIN_OVERSIZE_ALLOWED: [&str; 1] = ["power/real-arena-underground-2026-09-10/input.log"];
 
-/// IR2-B-05：金标里超过阈值的文本文件一律以 `.gz` 入库（读取端 `read_case_text` 明文优先、否则
+/// 金标里超过阈值的文本文件一律以 `.gz` 入库（读取端 `read_case_text` 明文优先、否则
 /// 读 `<name>.gz`）。阈值原先 20 MiB，两份真实战棋日志（12 MB / 10 MB）与几份 1–3 MB 的合成大回归
 /// 一直以明文入库，clone / CI 的 `fetch-depth: 0` 每次都要拉这约 33 MB。
 #[test]
@@ -129,7 +129,7 @@ fn oversize_golden_files_are_gzipped() {
     }
 }
 
-/// IR2-B-06：`MANIFEST.json` 的计数与目录树一致。
+/// `MANIFEST.json` 的计数与目录树一致。
 ///
 /// 旧 MANIFEST 停在 2026-09-19（power 421 例 / 真实 1 例，实际 336 / 7），没有任何代码读取或核对，
 /// 改夹具不会让它变红。现在只保留能核对的字段——power 的 case 数与真实日志数、以目录为单位的

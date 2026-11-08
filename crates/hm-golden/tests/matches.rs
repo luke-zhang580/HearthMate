@@ -1,7 +1,6 @@
 //! `fixtures/golden/matches/<case>/` 的逐字段对拍。
 //!
-//! 每个 case 初版由归档前的 TS 导出器（`archive/electron-ts:src/main/tools/goldenDomains.ts` 的
-//! `dumpMatches`）产出：
+//! 每个 case 初版由归档前的 TS 导出器产出：
 //!
 //! ```text
 //! snapshot.json    原样写进临时目录的 matches.json（可能是半截 JSON / 元素级损坏）

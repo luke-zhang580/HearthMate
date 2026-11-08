@@ -1,6 +1,6 @@
 //! `fixtures/golden/arena/<case>/` 的逐字段对拍。
 //!
-//! 每个 case 初版由归档前的 TS 导出器（`archive/electron-ts` 的 `goldenDomains.ts` / `dumpArena`）产出：
+//! 每个 case 初版由归档前的 TS 导出器产出：
 //!
 //! ```text
 //! Arena.log   CRLF 连接的行序列（喂进 ArenaLogParser + ArenaStore）
@@ -18,11 +18,11 @@
 //!   逐字节对拍这个字段毫无意义。按时间序换成 `run-<序号>`，
 //!   并**递归替换整棵 JSON 里出现的同一串**（`current.id` 等交叉引用跟着换）。
 //!
-//! # 走生产链路（EN-13a）
+//! # 走生产链路
 //!
 //! 解析器是生产的 [`hm_core::log::arena::ArenaLogParser`]（曾经是 hm-golden 自带的
 //! `MiniArenaLogParser`，生产解析器因此零金标覆盖）。事件逐条原样交给生产的
-//! [`apply_arena_event`]——hm-data 直接消费解析器的 `ArenaEvent`（TD-02），中间不再折叠。
+//! [`apply_arena_event`]——hm-data 直接消费解析器的 `ArenaEvent`，中间不再折叠。
 
 use std::path::Path;
 
@@ -38,7 +38,7 @@ fn cases_dir() -> std::path::PathBuf {
     hm_golden::golden_root().join("arena")
 }
 
-/// `normalizeArenaRunIds`（TS `goldenPower.ts`）：按时间序把每个 id 换成 `run-<序号>`，
+/// `normalizeArenaRunIds`：按时间序把每个 id 换成 `run-<序号>`，
 /// 递归替换整棵 JSON 里出现的同一串。
 fn normalize_run_ids(value: &Value, ids: &[String]) -> Value {
     let mut map: Map<String, Value> = Map::new();
@@ -226,7 +226,7 @@ fn live_line_after_rollback_window_lands_on_previous_day() {
     }
 }
 
-/* ───────────────────────── EN-13b：时区变体 ───────────────────────── */
+/* ───────────────────────── 时区变体 ───────────────────────── */
 
 /// 注入的本地偏移（UTC+8）。
 const TZ_OFFSET_MIN: i32 = 480;
@@ -279,7 +279,7 @@ fn shift_epoch_fields(value: &Value, delta: i64) -> Value {
     }
 }
 
-/// EN-13b：五个竞技场 case（含真实 `Arena.log`）在 UTC+8 下重放。
+/// 五个竞技场 case（含真实 `Arena.log`）在 UTC+8 下重放。
 ///
 /// 口径是「**同一墙钟时刻**」：UTC+8 这一轮的墙钟取 `GOLDEN_NOW_MS − 8h`，两轮的本地
 /// 墙钟读数相同，跨午夜回卷 / 单调钳制走同一条分支。于是

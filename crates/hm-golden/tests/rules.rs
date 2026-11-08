@@ -270,7 +270,7 @@ fn counter_tables_and_touch_helpers_match() {
     }
 }
 
-/// 每张表的 `gameBuild` 取**它自己文件头**的值（IR-A2-08：此前被第一份文件的值统一覆盖，
+/// 每张表的 `gameBuild` 取**它自己文件头**的值（此前被第一份文件的值统一覆盖，
 /// deckModel.json 按 251952 核过、登记出来却是 244584）。
 #[test]
 fn rule_tables_carry_the_file_game_build() {
@@ -298,7 +298,7 @@ fn rule_tables_carry_the_file_game_build() {
         .any(|(f, t)| *f == "specialCounters.json" && t.game_build.as_deref() == Some("256589")));
 }
 
-/// `deckModel.json`（WP-1B）逐条核对随包卡库快照：每个 id 都存在、类型符合表语义，
+/// `deckModel.json` 逐条核对随包卡库快照：每个 id 都存在、类型符合表语义，
 /// 备牌区主人登记的 `dbfId` 与卡库一致——拼错 id / 抄错 dbf 不会再静默失效。
 #[test]
 fn deck_model_ids_exist_in_card_snapshot() {

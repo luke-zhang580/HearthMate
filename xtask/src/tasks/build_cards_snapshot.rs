@@ -12,12 +12,12 @@
 //! `hm-golden::replay_snapshot` 加载其独立副本；当前 build 由 card_support 矩阵核对。
 //!
 //! 机制补充事实（`crates/hm-data/data/card-mechanics.json`）是唯一事实源：快照只存 HSJSON 原样的
-//! `mechanics`，补充事实由运行期按 build 叠加（CDB-3）。新 build 先用 `--card-defs <CardDefs.xml>
+//! `mechanics`，补充事实由运行期按 build 叠加。新 build 先用 `--card-defs <CardDefs.xml>
 //! --source <pinned URL>` 只生成补充表（`--input` 必须是同一 build 的 HSJSON，逐条核对 (id, dbfId)；
 //! 可选 `--mechanics-out`；该 build 已有不同条目时拒绝覆盖，确认要换加 `--force`）；补充表没有该 build
-//! 时拒绝生成快照（CDB-5）。补充表只留本次写入的 build 与金标回放的 build：写入新 build 即丢掉上一个随包 build
-//! 的条目（D5-09），所以随包快照要紧跟着按新 build 重新生成。运行期不在表里的 build 逐卡比对这一段：卡记录没变的
-//! 沿用，新卡与改过的卡事实未知（CDB-2）。
+//! 时拒绝生成快照。补充表只留本次写入的 build 与金标回放的 build：写入新 build 即丢掉上一个随包 build
+//! 的条目，所以随包快照要紧跟着按新 build 重新生成。运行期不在表里的 build 逐卡比对这一段：卡记录没变的
+//! 沿用，新卡与改过的卡事实未知。
 
 use std::fs;
 use std::io::Write as _;
@@ -107,8 +107,7 @@ pub fn run(args: &[String]) -> crate::Result<ExitCode> {
 
 /// HSJSON `cards.json` 正文 → 裁剪 → 编码 → 回读校验 → gzip 写到 `out`。
 ///
-/// 不叠补充事实（CDB-3，运行期按 build 叠加）；但补充表必须已有这个 build，否则随包快照在运行期没有事实可叠
-/// （CDB-5）。
+/// 不叠补充事实（运行期按 build 叠加）；但补充表必须已有这个 build，否则随包快照在运行期没有事实可叠。
 pub(crate) fn build_snapshot(
     cards_json: &str,
     locale: &str,
@@ -222,7 +221,7 @@ mod tests {
         let _ = fs::remove_dir_all(&dir);
     }
 
-    /// 快照只存 HSJSON 原样的 `mechanics`，补充事实（TIME_211 的 FABLED）不编进快照——单一事实源在补充表（CDB-3）。
+    /// 快照只存 HSJSON 原样的 `mechanics`，补充事实（TIME_211 的 FABLED）不编进快照——单一事实源在补充表。
     #[test]
     fn build_snapshot_keeps_hsjson_mechanics_only() {
         let sample = r#"[
@@ -249,7 +248,7 @@ mod tests {
         let _ = fs::remove_dir_all(&dir);
     }
 
-    /// 补充表没有这个 build 时不生成快照（运行期没有事实可叠；CDB-5）。
+    /// 补充表没有这个 build 时不生成快照（运行期没有事实可叠）。
     #[test]
     fn build_snapshot_rejects_a_build_without_facts() {
         let dir =

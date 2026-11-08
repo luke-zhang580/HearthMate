@@ -22,7 +22,7 @@ pub mod sidecar;
 
 /// 类表全量重扫的最小间隔：每秒扫十万桶会把 Unity 拖死（v1 ClassCacheRescanMinMs）。
 const CLASS_CACHE_RESCAN_MS: u64 = 30_000;
-/// 选秀期补扫类表的退避与次数上限（A-03）。
+/// 选秀期补扫类表的退避与次数上限。
 const DRAFT_RESCAN_MS: u64 = 5_000;
 const DRAFT_RESCAN_MAX: u32 = 12;
 
@@ -31,7 +31,7 @@ pub struct Session {
     rt: Runtime,
     cache: ClassCache,
     draft_rescan: Backoff,
-    /// 上一次采样读到的场景：对局中缺 `AssembleUIManager` 时类表不复用（MEM-1）
+    /// 上一次采样读到的场景：对局中缺 `AssembleUIManager` 时类表不复用
     last_scene: Option<i32>,
 }
 
@@ -268,7 +268,7 @@ impl ClassCache {
     }
 }
 
-/// 类表能否原样复用（MEM-1）。换了 image 或还没有 `SceneMgr` 必须重扫；晚加载的类（竞技场三个类、
+/// 类表能否原样复用。换了 image 或还没有 `SceneMgr` 必须重扫；晚加载的类（竞技场三个类、
 /// 对局中的 `AssembleUIManager`）缺失时才问 `rescan_allowed`（30 s 退避）——旧判定只要有竞技场类
 /// 就永久复用，晚于首次扫表才加载的 `AssembleUIManager` 永远读不到。
 fn class_table_reusable(
@@ -284,7 +284,7 @@ fn class_table_reusable(
 
 /// 一帧完整采样之后排下一帧的四个事实（[`crate::sched::full_interval_ms`] 的参数）。
 ///
-/// 侧车主循环与 hm-app 的进程内读取线程共用这一份判定（MEM-7）：宿主此前另抄了一份，漏算悬停卡。
+/// 侧车主循环与 hm-app 的进程内读取线程共用这一份判定：宿主此前另抄了一份，漏算悬停卡。
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub struct SampleFacts {
     pub attached: bool,
@@ -292,7 +292,7 @@ pub struct SampleFacts {
     pub has_critical: bool,
     /// 选秀、悬停、拼装界面：200 ms 热态
     pub hot: bool,
-    /// 偏移疑点的锁存值（IR-D-02）
+    /// 偏移疑点的锁存值
     pub suspect: bool,
 }
 
@@ -317,7 +317,7 @@ fn frame_has_critical(frame: &Frame) -> bool {
 }
 
 /// 选秀 / 悬停 / 拼装界面需要 200 ms 周期的热态（v1 LastHot）。对局中拼装界面读失败同样算热：
-/// 界面多半还开着，退到 1 s 的话 1.5 s 的拼装快照会在两次采样之间过期（APP-2）。没过可见性关口的
+/// 界面多半还开着，退到 1 s 的话 1.5 s 的拼装快照会在两次采样之间过期。没过可见性关口的
 /// 未命中（类缺失、字段改名）不算，否则整局都是 200 ms。
 fn frame_is_hot(frame: &Frame) -> bool {
     frame.scene == Some(hs::SCENE_DRAFT)
@@ -390,12 +390,12 @@ impl App {
 
     /// 偏移失配的**锁存**判定（`DiagState::suspect`）：连续空读到阈值起为真，直到任一关键读取恢复
     /// 或脱离进程才清。帧上的 `diag = offsets-suspect` 只是一次性诊断（协议 §3），进程内宿主按它
-    /// 推导会只亮一帧（IR-D-02）；侧车自己的排程用的也是这一值。
+    /// 推导会只亮一帧；侧车自己的排程用的也是这一值。
     pub fn offsets_suspect(&self) -> bool {
         self.diag.suspect()
     }
 
-    /// 刚由 [`App::capture`] 采到的 `frame` 之后排下一帧用的事实；疑点取锁存值（IR-D-02）。
+    /// 刚由 [`App::capture`] 采到的 `frame` 之后排下一帧用的事实；疑点取锁存值。
     pub fn sample_facts(&self, frame: &Frame) -> SampleFacts {
         SampleFacts::of(frame, self.diag.suspect())
     }
@@ -426,7 +426,7 @@ impl App {
 
     fn capture_with_finder(&mut self, mono_now: u64, find: impl FnOnce() -> FindOutcome) -> Frame {
         self.diagnostics.clear();
-        // A-08：附着后按 pid 缓存进程句柄与 mono 模块，不再每帧枚举进程 / 枚举全部模块
+        // 附着后按 pid 缓存进程句柄与 mono 模块，不再每帧枚举进程 / 枚举全部模块
         let alive = self
             .session
             .take()
@@ -450,7 +450,7 @@ impl App {
                     return Frame::detached(Some(pid));
                 }
                 FindOutcome::Denied(pid) => {
-                    // 权限被拒：同样是未附着，但要让宿主说出原因（F2-10）
+                    // 权限被拒：同样是未附着，但要让宿主说出原因
                     self.diag.reset();
                     let mut frame = Frame::detached(Some(pid));
                     frame.diag = Some(protocol::DIAG_ACCESS_DENIED);
@@ -488,7 +488,7 @@ impl App {
 const DRAFT_DECK_SIZE: i32 = 30;
 
 /// 当前模式的牌集已选满 30 张（选完了，三选一候选本来就不在）：按 `m_undergroundActive` 看对应
-/// 模式读到的牌集，旗标未知时取读到的最大一副（IR-D-04）。宁可在地下重抽期少报一次，也不在
+/// 模式读到的牌集，旗标未知时取读到的最大一副。宁可在地下重抽期少报一次，也不在
 /// 牌集已满时误报「读不到候选」。
 fn draft_deck_complete(decks: &hs::DraftDecks) -> bool {
     let total = |d: &Option<Vec<protocol::DeckSlot>>| -> Option<i32> {
@@ -513,7 +513,7 @@ fn finish_game_data<M: mem::Mem>(
     decks: &hs::DraftDecks,
     in_draft: bool,
 ) {
-    // IR-D-04：只看候选。选秀一开始 `DraftManager.m_draftDeck` 就在（`m_slots` 为空也算读到），
+    // 只看候选。选秀一开始 `DraftManager.m_draftDeck` 就在（`m_slots` 为空也算读到），
     // 旧条件「候选与牌集都读不到」让这一支基本不可达；牌集选满 30 张时候选本来就没有，不报
     if in_draft && !choices.is_hit() && !draft_deck_complete(decks) {
         // 诊断串：类缺失 / 无单例 / 列表尺寸，真机对照字段用；牌集一侧的缺失只作附加诊断
@@ -614,7 +614,7 @@ mod tests {
         assert!(app.diagnostics().is_empty());
     }
 
-    /// IR-D-04（F2-10）：选秀中读不到三张候选、牌集还没选满 30 张 → 必须产出 `arenaMiss`。
+    /// 选秀中读不到三张候选、牌集还没选满 30 张 → 必须产出 `arenaMiss`。
     /// 选秀一开始 `DraftManager.m_draftDeck` 就在，`m_slots` 为空也按「读到了牌集」算
     /// （`hs::tests::empty_draft_deck_still_counts_as_read`）；旧实现要求牌集也读不到才报，
     /// 「读不到候选」这一支基本不可达，舞台一直显示「等待候选」、状态页是绿色。
@@ -667,7 +667,7 @@ mod tests {
         assert_eq!(frame.arena_miss, None);
     }
 
-    /// IR-D-02：`offsets_suspect()` 是锁存值——一次性诊断发过之后空读仍为真，读到关键数据或
+    /// `offsets_suspect()` 是锁存值——一次性诊断发过之后空读仍为真，读到关键数据或
     /// 脱离进程才清。
     #[test]
     fn offsets_suspect_is_latched_until_critical_data_or_detach() {
@@ -693,7 +693,7 @@ mod tests {
         assert!(!app.offsets_suspect(), "脱离进程即清");
     }
 
-    /// MEM-7 / APP-2：排程事实只有这一份。悬停卡算关键数据；拼装界面开着、或对局中过了可见性关口
+    /// 排程事实只有这一份。悬停卡算关键数据；拼装界面开着、或对局中过了可见性关口
     /// 却没读成，都留在 200 ms 热态（否则 1.5 s 的拼装快照会在两次采样之间过期）。
     #[test]
     fn sample_facts_follow_draft_hover_and_assembly() {
@@ -797,7 +797,7 @@ mod tests {
         assert_eq!(hub.assemble_miss, None);
     }
 
-    /// MEM-1：晚于首次扫表才加载的类缺失时，类表不再被永久复用；缺不缺类由纯函数判定，
+    /// 晚于首次扫表才加载的类缺失时，类表不再被永久复用；缺不缺类由纯函数判定，
     /// 30 s 退避只在缺类时才被问到（不缺类时不消耗它的计时）。
     #[test]
     fn class_table_reuse_waits_for_late_classes() {

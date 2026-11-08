@@ -89,7 +89,7 @@ const PLURAL_EXEMPT: [(&str, &str); 14] = [
     ),
 ];
 
-/// 英文「{计数} 名词s」都有 .one 变体，调用点一律走复数格式化（D1-10）：hm-ui 里有 `.one` 变体的键不得经
+/// 英文「{计数} 名词s」都有 .one 变体，调用点一律走复数格式化：hm-ui 里有 `.one` 变体的键不得经
 /// `.fmt(…)` / `.format(…)` / `.format_or(…)` 直接格式化（应走 `fmt_plural` / `format_plural`）。
 #[test]
 fn d1_10_counted_nouns_have_one_variant() {
@@ -148,7 +148,7 @@ fn d1_10_counted_nouns_have_one_variant() {
 
 /* ───────────────────────── 内部文件名与复盘命名 ───────────────────────── */
 
-/// 确认框 / 状态行 / 设置说明不再列内部文件名（.json / WAL / journal；IR2-G-20）。
+/// 确认框 / 状态行 / 设置说明不再列内部文件名（.json / WAL / journal）。
 #[test]
 fn ir2_g_20_copy_hides_internal_file_names() {
     let (zh, en) = zh_en();
@@ -193,8 +193,7 @@ fn ir2_g_20_copy_hides_internal_file_names() {
     );
 }
 
-/// 「逐条显示出牌」与「场面复盘（日志重放）」命名与图标可区分（IR2-E-34）：这里锁文案一半（图标归 hm-ui 战绩页与台账
-/// D2 类）。
+/// 「逐条显示出牌」与「场面复盘（日志重放）」命名与图标可区分：这里锁文案一半（图标归 hm-ui 战绩页）。
 #[test]
 fn ir2_e_34_replay_entries_are_named_apart() {
     let (zh, en) = zh_en();
@@ -214,7 +213,7 @@ fn ir2_e_34_replay_entries_are_named_apart() {
 
 /* ───────────────────────── 竞技场 / 皮肤计数的 .one ───────────────────────── */
 
-/// arena.highWinList / arena.seasonAvgWins / skin.msg.ok 补 .one、调用点走复数格式化：这里锁文案一半（IR-H2-10）。
+/// arena.highWinList / arena.seasonAvgWins / skin.msg.ok 补 .one、调用点走复数格式化：这里锁文案一半。
 #[test]
 fn ir_h2_10_one_variants_present() {
     let (zh, en) = zh_en();
@@ -245,7 +244,7 @@ fn ir_h2_10_one_variants_present() {
 
 /* ───────────────────────── 代理提示 ───────────────────────── */
 
-/// 代理行内提示 ≤60 字，写明「跟随系统」认 PAC / 自动检测并指向「手动指定」（IR2-D-02 / IR2-G-20）。
+/// 代理行内提示 ≤60 字，写明「跟随系统」认 PAC / 自动检测并指向「手动指定」。
 #[test]
 fn ir2_d_02_proxy_hint_short_and_current() {
     for lang in ["zh-CN", "en-US"] {
@@ -294,7 +293,7 @@ fn fill(tpl: &str, vars: &[(&str, &str)]) -> String {
         .into_owned()
 }
 
-/// 对手面板「重逢战绩」主语是我方，英文不再读作对手对你的战绩（IR2-D-11）。
+/// 对手面板「重逢战绩」主语是我方，英文不再读作对手对你的战绩。
 #[test]
 fn ir2_d_11_rematch_subject_is_me() {
     let (zh, en) = zh_en();
@@ -322,7 +321,7 @@ fn ir2_d_11_rematch_subject_is_me() {
     );
 }
 
-/// 清除确认说明可撤销且撤销会重启（IR2-G-10）。实际恢复预览与确认由宿主及浏览器行为用例覆盖。
+/// 清除确认说明可撤销且撤销会重启。实际恢复预览与确认由宿主及浏览器行为用例覆盖。
 #[test]
 fn ir2_g_10_clear_explains_undo_restart() {
     let (zh, en) = zh_en();
@@ -340,7 +339,7 @@ fn ir2_g_10_clear_explains_undo_restart() {
 
 /* ───────────────────────── 独立面板窗提示 ───────────────────────── */
 
-/// 独立面板窗只在专家模式可开，专家模式不画贴屏奥秘浮窗（IR2-D-09）：设置提示不再说奥秘提示照常显示。
+/// 独立面板窗只在专家模式可开，专家模式不画贴屏奥秘浮窗：设置提示不再说奥秘提示照常显示。
 #[test]
 fn ir2_d_09_extra_windows_hint_drops_secret_hints() {
     for lang in ["zh-CN", "en-US"] {
@@ -384,8 +383,7 @@ fn e1_13_e1_14_notice_states_rights_and_sources() {
 
 /* ───────────────────────── 卸载删凭据 ───────────────────────── */
 
-/// 勾「删除应用程序数据」时一并删凭据管理器里的 HearthMate 凭据（OBS 密码 / Twitch 令牌 / 覆盖页 token；
-/// IR-D-24）。
+/// 勾「删除应用程序数据」时一并删凭据管理器里的 HearthMate 凭据（OBS 密码 / Twitch 令牌 / 覆盖页 token）。
 #[test]
 fn ir_d_24_uninstall_deletes_credentials() {
     let conf: Value =

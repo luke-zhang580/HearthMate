@@ -1,7 +1,6 @@
 //! 云统计解析金标对拍。
 //!
-//! 读 `fixtures/golden/cloud/<endpoint>/{input.json,parsed.json}`——初版由归档前的 TS 导出器
-//! （`archive/electron-ts:src/main/tools/goldenDomains.ts` 的 `dumpCloud`）产出，
+//! 读 `fixtures/golden/cloud/<endpoint>/{input.json,parsed.json}`——初版由归档前的 TS 导出器产出，
 //! 输入是写死的确定性载荷，期望是 `archive/electron-ts:src/main/cloudParse.ts` 的**真实产物**。
 //!
 //! 对拍口径（规格 §2.3）：canonical JSON 逐字段相等，`1` 与 `1.0` 视为相等，
@@ -18,7 +17,7 @@ fn cloud_dir(endpoint: &str) -> PathBuf {
     hm_golden::golden_root().join("cloud").join(endpoint)
 }
 
-/// 读一组 `{input,parsed}`；目录缺失即失败（C3-01：不再 skip 成通过）。
+/// 读一组 `{input,parsed}`；目录缺失即失败（不再 skip 成通过）。
 fn load_case(endpoint: &str) -> (Vec<Value>, Vec<Value>) {
     let dir = hm_golden::require_golden_at(&cloud_dir(endpoint));
     let read = |name: &str| -> Vec<Value> {
@@ -49,7 +48,7 @@ fn assert_cases(
             "cloud/{endpoint} 第 {i} 条不一致\n  got:  {got}\n  want: {want}\n  input: {input}"
         );
     }
-    // IR-G3-07：期望全是空值的一组对拍对正向路径没有任何约束（解析器键名改错照样全绿）——
+    // 期望全是空值的一组对拍对正向路径没有任何约束（解析器键名改错照样全绿）——
     // 每组至少要有一条非空产出
     assert!(
         expected.iter().any(|v| !is_empty_json(v)),
@@ -138,7 +137,7 @@ fn pure_vectors_match_ts() {
         std::fs::read_to_string(dir.join("vectors.json")).expect("读 pure/vectors.json 失败");
     let vectors: Value = serde_json::from_str(&text).expect("解析 pure/vectors.json 失败");
 
-    // winrateScaleOf：整份 payload 判单位（D-14）
+    // winrateScaleOf：整份 payload 判单位
     for case in vectors["winrateScaleOf"]
         .as_array()
         .expect("winrateScaleOf")

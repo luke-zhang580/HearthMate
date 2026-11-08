@@ -189,7 +189,7 @@ fn skin_issue_domain(root: &Path) -> crate::Result<Vec<String>> {
     serde_enum_renames(root, "crates/hm-contract/src/skin.rs", "SkinIssueCode")
 }
 
-/// marker.<mechanic>：hm-contract `TrackedMechanic`（IR-G1c-12；变体、`TRACKED_MECHANICS` 与 `as_str` 出自
+/// marker.<mechanic>：hm-contract `TrackedMechanic`（变体、`TRACKED_MECHANICS` 与 `as_str` 出自
 /// `tracked_mechanics!` 调用处同一张表，这里读那张表的 rename 值）
 fn marker_domain(root: &Path) -> crate::Result<Vec<String>> {
     serde_enum_renames(root, "crates/hm-contract/src/types.rs", "TrackedMechanic")
@@ -320,7 +320,7 @@ fn strip_rust_comments(text: &str) -> String {
     out
 }
 
-/// Rust 源码里只保留生产部分：去掉注释（`strip_rust_comments`），去掉 `#[cfg(test)]` 标注的条目（C2-18）。
+/// Rust 源码里只保留生产部分：去掉注释（`strip_rust_comments`），去掉 `#[cfg(test)]` 标注的条目。
 fn rust_production_text(text: &str) -> String {
     let no_comments = strip_rust_comments(text);
     let src: &str = &no_comments;
@@ -367,7 +367,7 @@ fn placeholder_names(v: &Value) -> String {
     names.join(",")
 }
 
-/// 占位符对拍：同一键两种语言的 `{name}` 集合必须一致（C2-18）。
+/// 占位符对拍：同一键两种语言的 `{name}` 集合必须一致。
 fn placeholder_mismatches(zh: &Map<String, Value>, en: &Map<String, Value>) -> Vec<String> {
     let mut out = Vec::new();
     for key in util::js_object_keys(zh) {
@@ -391,7 +391,7 @@ fn strip_plural(s: &str) -> &str {
     s
 }
 
-/// 值域对拍：domain 里的值都要有键；族里的键（去掉复数后缀）都要在 domain 里（C2-18）。
+/// 值域对拍：domain 里的值都要有键；族里的键（去掉复数后缀）都要在 domain 里。
 fn family_domain_problems(prefix: &str, domain: &[String], keys: &[String]) -> Vec<String> {
     if domain.is_empty() {
         return vec![format!("{prefix}: 值域读不出来（登记的 domain 读法失效）")];
@@ -714,7 +714,7 @@ fn analyze(root: &Path) -> crate::Result<Report> {
     })
 }
 
-/// 门禁问题（`--check` 有任一条即退出码 1）。「生产与测试都不引用的键」也算（IR2-D-15；pre-push 与 CI 都跑
+/// 门禁问题（`--check` 有任一条即退出码 1）。「生产与测试都不引用的键」也算（pre-push 与 CI 都跑
 /// `i18n-audit --check`）。
 fn gate_problems(r: &Report) -> Vec<String> {
     let mut out = Vec::new();
@@ -1101,7 +1101,7 @@ mod tests {
         );
     }
 
-    /// 生产与测试都不引用的键进门禁，排在其余问题之后（IR2-D-15）。
+    /// 生产与测试都不引用的键进门禁，排在其余问题之后。
     #[test]
     fn unused_keys_are_gate_problems() {
         let report = Report {
@@ -1159,7 +1159,7 @@ mod tests {
         );
     }
 
-    /// `_tests.rs`、`tests/` 目录与登记的 test-support 文件算测试文件，生产文件不误伤（只扫 `.rs`；IR-G1c-12）。
+    /// `_tests.rs`、`tests/` 目录与登记的 test-support 文件算测试文件，生产文件不误伤（只扫 `.rs`）。
     #[test]
     fn test_file_rules() {
         for f in [

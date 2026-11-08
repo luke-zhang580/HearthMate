@@ -1,6 +1,6 @@
 //! PE 导出表解析：在 mono-2.0-bdwgc.dll 里定位 `mono_get_root_domain`（纯读，不调用）。
 //!
-//! 与 HmReader.cs `PeExport` 同一套校验口径（A-02 / A-13）：只读 PE 头、导出目录与
+//! 与 HmReader.cs `PeExport` 同一套校验口径：只读 PE 头、导出目录与
 //! 名字 / 序号 / 函数表，所有 RVA 都要落在模块内；越界一律判失败而不是抛异常。
 //! 这里不碰任何 Win32，调用方只要给一个 `Mem`，所以 Linux host 上可以拿合成 PE 夹具跑。
 

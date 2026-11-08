@@ -150,10 +150,10 @@ fn must_include(found: &BTreeSet<String>, want: &[(&str, &[&str])], what: &str) 
 }
 
 /// 跑 cargo 的作业都先显式装 rust-toolchain.toml 钉的工具链（不靠 rustup 自动安装）。作业是「必含」名单：rust.yml 的
-/// package（外审 C1）、cascade-smoke-rs.yml 的 hm-browser（外审 R3）等；windows-verify 的两个作业（侧车产物、
+/// package、cascade-smoke-rs.yml 的 hm-browser 等；windows-verify 的两个作业（侧车产物、
 /// 依赖审计）与 release.yml golden-audit 跑的也是 cargo / xtask，一并点名。
 /// 「读 channel + 按它装」两步收在本地 action [`TOOLCHAIN_ACTION`] 里：作业在第一个跑 cargo 的步骤之前用它；action 先读
-/// channel 再装，目标 / 组件原样转给安装动作，且不碰缓存（release.yml 的 build 作业也用它，E1-01）。
+/// channel 再装，目标 / 组件原样转给安装动作，且不碰缓存（release.yml 的 build 作业也用它）。
 #[test]
 fn cargo_jobs_install_pinned_toolchain_first() {
     let action_file = format!("{TOOLCHAIN_ACTION}/action.yml");
@@ -331,7 +331,7 @@ fn xtask_size_gate(steps: &[String]) -> usize {
     hits[0]
 }
 
-/// rust.yml 的 package 作业在 release 档 build-ui 之后跑 hm-ui 体积门禁（Git Bash 的 GNU gzip；R12-X1，外审 C1）。
+/// rust.yml 的 package 作业在 release 档 build-ui 之后跑 hm-ui 体积门禁（Git Bash 的 GNU gzip）。
 #[test]
 fn package_job_size_gate_runs_after_release_build_ui() {
     let steps = step_blocks(&job(RUST_YML, "package"));
@@ -355,7 +355,7 @@ fn package_job_size_gate_runs_after_release_build_ui() {
     );
 }
 
-/// package 作业的体积门禁带 --base <上一放行头>（推放行分支取 before，其余取与放行分支的 merge-base；R13-X7）。
+/// package 作业的体积门禁带 --base <上一放行头>（推放行分支取 before，其余取与放行分支的 merge-base）。
 #[test]
 fn package_job_size_gate_compares_with_previous_release_head() {
     let steps = step_blocks(&job(RUST_YML, "package"));
@@ -423,7 +423,7 @@ fn package_job_size_gate_compares_with_previous_release_head() {
     assert!(!read_raw("crates/hm-ui/size-budget.json").contains("releasedAt"));
 }
 
-/// 发版先断言 tag 指向的提交上 `CI_GATE_WORKFLOWS` 两份工作流的全部作业已绿，清单与作业名同步（E1-04）：两个冒烟
+/// 发版先断言 tag 指向的提交上 `CI_GATE_WORKFLOWS` 两份工作流的全部作业已绿，清单与作业名同步：两个冒烟
 /// check-run 名写死，必需作业不许 continue-on-error、名字不带 optional。
 #[test]
 fn release_ci_gate_lists_every_gate_workflow_job() {
@@ -636,7 +636,7 @@ fn rust_cascade_smoke_pins_chrome_for_testing() {
 }
 
 /// hm-ui 体积预算按余量预警——余量 < warnRatio × 该包 margin，warnRatio 0.9 → 0.5（棘轮把上限定在实测 + margin，
-/// 按到上限的百分比预警会常驻；R12-X1）。判定本身由 `ui_size.rs` 的 `vectors_evaluate_and_lower` 按向量夹具核对。
+/// 按到上限的百分比预警会常驻）。判定本身由 `ui_size.rs` 的 `vectors_evaluate_and_lower` 按向量夹具核对。
 #[test]
 fn ui_size_budget_warns_below_half_margin() {
     let budget: Value = serde_json::from_str(&read_raw("crates/hm-ui/size-budget.json"))

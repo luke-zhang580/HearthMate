@@ -59,11 +59,11 @@ use hm_core::rules::hand_pools::SPECIAL_HAND_POOLS;
 pub struct FixtureCardsDb {
     /// 快照信封里的 build（`from_snapshot`）；种子文件建的库没有。夹具只有这一条来路，卡表**确定**就是它——
     /// 与生产库读随包快照同口径（`FactsSource::exact(snapshot.build)` → `CardIndex::exact_build`），没有生产库
-    /// 按 `latest/` 别名下载那种“估计 build”，所以 `past_pool` 直接拿它判（H-103）。
+    /// 按 `latest/` 别名下载那种“估计 build”，所以 `past_pool` 直接拿它判。
     build: Option<i64>,
     by_id: IndexMap<String, CardData>,
     by_dbf: HashMap<i64, String>,
-    /// `archive/electron-ts:src/main/cards.ts:841 tokenByBase`：id 里每个小写 `t` 的切分前缀 → 以它开头的非附魔卡。
+    /// id 里每个小写 `t` 的切分前缀 → 以它开头的非附魔卡。
     token_by_base: HashMap<String, Vec<String>>,
     /// Firestone `related`：源卡各别名键 → 衍生 id 列表。
     firestone_related: HashMap<String, Vec<String>>,
@@ -188,7 +188,7 @@ impl FixtureCardsDb {
                 if b != b't' {
                     continue;
                 }
-                // 只有 't' 之后是短小写/数字尾巴才是 token 命名（D-31）
+                // 只有 't' 之后是短小写/数字尾巴才是 token 命名
                 let suffix = &id[i + 1..];
                 if suffix.len() > 4
                     || !suffix
@@ -417,7 +417,7 @@ pub fn read_snapshot(
 }
 
 /// Prepare ordinary disk cache files; loading and assertions remain with the test.
-/// The meta records the body's SHA-256: only then is `build` the facts version (CDB-4).
+/// The meta records the body's SHA-256: only then is `build` the facts version .
 pub fn prepare_cards_cache(
     dir: &Path,
     locale: &str,
@@ -585,7 +585,7 @@ impl CardsDb for FixtureCardsDb {
 
     fn related_groups_of(&self, card_id: &str) -> RelatedGroups {
         let base = self.get_by_alias(card_id);
-        // ── 母卡（TS relatedParentsOf）：官方 related 数据在金标里恒空，
+        // ── 母卡：官方 related 数据在金标里恒空，
         //    剩补充表（与生产库同序，排在 Firestone 前）和 Firestone 反向索引。
         let mut parents_by_name: IndexMap<String, CardData> = IndexMap::new();
         if let Some(base) = base.filter(|b| b.dbf_id != 0) {
@@ -630,7 +630,7 @@ impl CardsDb for FixtureCardsDb {
                 }
             }
         }
-        // ── 衍生物（TS relatedTokensOf）
+        // ── 衍生物
         let mut out: IndexMap<String, CardData> = IndexMap::new();
         let mut add = |c: Option<&CardData>, keep_self: bool, keep_ench: bool| {
             let Some(c) = c else { return };
@@ -721,7 +721,7 @@ impl CardsDb for FixtureCardsDb {
     /// 口径与 `hm_data::cards::db::CardsDb::collectible_pool_filtered` 同：
     /// 可收藏、系列可生成且格式合法（[`fixture_format_allows`]）、`card_matches_gen_pool` 命中；
     /// 普通生成（没有 `ids`）再排除 [`GENERATION_RESTRICTED_MECHANICS`]（泰坦 / 古神 / 奇闻
-    /// `FABLED` 与 `FABLED_PLUS`，POOL-5）与三符文牌，过滤器明确指定的同名机制豁免；按卡名去重，
+    /// `FABLED` 与 `FABLED_PLUS`）与三符文牌，过滤器明确指定的同名机制豁免；按卡名去重，
     /// 同名多版本优先保留 `CORE`；按（费用，卡名）排序。**不带缓存**——
     /// 夹具库每个 case 新建一份，缓存只会让「同一实例先后查不同过滤器」的用例更难读。
     fn collectible_pool(
@@ -733,7 +733,7 @@ impl CardsDb for FixtureCardsDb {
         self.generation_pool(filter, format, klass, false)
     }
 
-    /// 只在卡表**确定**就是 [`PAST_SETS_BUILD`] 时给（生产库看 `CardIndex::exact_build`，H-103）：夹具的
+    /// 只在卡表**确定**就是 [`PAST_SETS_BUILD`] 时给（生产库看 `CardIndex::exact_build`）：夹具的
     /// `build` 只来自快照信封、是精确的（见字段注释），判据不必另加标记。
     fn past_pool(&self, filter: &GenPoolFilter, klass: Option<&str>) -> Option<Vec<CardData>> {
         (self.build == Some(PAST_SETS_BUILD))

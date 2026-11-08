@@ -257,7 +257,7 @@ fn invalid_path_arg(v: Option<&Value>) -> String {
 // ── 1. 清单一致性 ──────────────────────────────────────────────────────────────
 
 fn check_manifest(root: &str) -> crate::Result<()> {
-    // 三处版本号（安装包 / 启动日志 / 更新检查各读一处）必须一致（EN-11）
+    // 三处版本号（安装包 / 启动日志 / 更新检查各读一处）必须一致
     let sources = versions::read_sources_in(Path::new(root))?;
     ensure(
         versions::version_mismatches(&sources, None)?.is_empty(),
@@ -284,7 +284,7 @@ fn check_snapshots(root: &str) -> crate::Result<()> {
     Ok(())
 }
 
-// ── 3. Windows 安装器形状（E1-11 / F2-17） ─────────────────────────────────────
+// ── 3. Windows 安装器形状 ─────────────────────────────────────
 
 fn check_installer(root: &str) -> crate::Result<()> {
     let conf = read_json(root, main_window::TAURI_CONF)?;
@@ -317,7 +317,7 @@ fn check_installer(root: &str) -> crate::Result<()> {
     })
 }
 
-// ── 4. 随包资源（EN-01）与禁止进包（IR2-H-16） ─────────────────────────────────
+// ── 4. 随包资源与禁止进包 ─────────────────────────────────
 
 /// `bundle.resources` 的一条：源（仓库相对、`/` 分隔、已规范化）→ 包内路径（去掉尾部 `/`）。
 struct Resource {
@@ -428,7 +428,7 @@ fn check_runtime_resources(root: &str, resources: &[Resource]) -> crate::Result<
     Ok(())
 }
 
-// ── 5. 许可与声明（E1-12） ─────────────────────────────────────────────────────
+// ── 5. 许可与声明 ─────────────────────────────────────────────────────
 
 fn check_licenses(root: &str, resources: &[Resource]) -> crate::Result<()> {
     for file in LICENSE_FILES {
@@ -806,7 +806,7 @@ mod tests {
         );
     }
 
-    /// 仓库里的 CSP 同源：hm-ui 两页与宿主 CSP（D1-19）。
+    /// 仓库里的 CSP 同源：hm-ui 两页与宿主 CSP。
     #[test]
     fn repo_csps_are_one_source() {
         // 直接核 script-src 已带 'wasm-unsafe-eval'
@@ -826,7 +826,7 @@ mod tests {
         );
     }
 
-    /// 仓库源文件那几节在当前检出上通过（E1-11 / F2-17 / IR2-H-16、E1-12 的仓库断言）。
+    /// 仓库源文件那几节在当前检出上通过（E1-12 的仓库断言）。
     #[test]
     fn repo_sources_pass_the_source_sections() {
         let root = real_root();

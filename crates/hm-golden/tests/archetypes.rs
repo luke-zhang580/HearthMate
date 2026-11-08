@@ -49,7 +49,7 @@ fn data_file() -> PathBuf {
         .join("archetypes.json")
 }
 
-/// 读 `data/archetypes.json` 原文；随仓库入库，缺失即失败（C3-01：不再 skip 成通过）。
+/// 读 `data/archetypes.json` 原文；随仓库入库，缺失即失败（不再 skip 成通过）。
 fn raw_file() -> Value {
     let path = data_file();
     hm_golden::require_file(&path);
@@ -376,7 +376,7 @@ fn builtin_patch_tag_matches_comment() {
     );
 }
 
-/// IR-G3-01：Firestone 构筑原型概览快照里的 `archetypeStats[].id → name`（standard / legend-diamond /
+/// Firestone 构筑原型概览快照里的 `archetypeStats[].id → name`（standard / legend-diamond /
 /// last-patch，2026-09-19 `npm run refresh-archetypes` 草稿，本地原型库 36.6 据此整理）。
 ///
 /// 云端胜率表（`cloud.archetypes`）以这个 `name`（Firestone slug）为键；本地原型的显示名是
@@ -416,7 +416,7 @@ const CLOUD_OVERVIEW_SNAPSHOT: [(i64, &str); 32] = [
     (42095, "companion-hunter"),
 ];
 
-/// IR-G3-01：内置原型每条都带云端键 `cloudName`（Firestone 原型名），与 `cloudId` 在概览快照里对得上；
+/// 内置原型每条都带云端键 `cloudName`（Firestone 原型名），与 `cloudId` 在概览快照里对得上；
 /// 云端没有对应的（没有 `cloudId`）显式写空串。另拿 4E 的真实环境卡组样本
 /// （`fixtures/cloud/constructed-decks-sample.json` 的 `archetypeId → archetypeName`）交叉核对。
 #[test]

@@ -1,9 +1,9 @@
-//! `versions`：版本号一致（EN-11）。
+//! `versions`：版本号一致。
 //!
 //! - **真源只有 Cargo 工作区**（根 `Cargo.toml` 的 `[workspace.package] version`）；
 //! - `crates/hm-app/tauri.conf.json` 的 `version`（安装包文件名 / 安装器显示的版本）必须与真源相等；
 //! - Cargo.lock 里工作区成员（`hm-*`、无 `source`）的版本必须与真源相等（lock 没重算时提前给出可读原因）；
-//! - 真源本身要是 MSI（WiX）收的形状（x.y.z 或 x.y.z-N，E1-03）；
+//! - 真源本身要是 MSI（WiX）收的形状（x.y.z 或 x.y.z-N）；
 //! - 发版时 tag（去掉 `refs/tags/`、`v` 前缀）也必须等于真源。
 //!
 //! 版本源只有 Cargo.toml / Cargo.lock / tauri.conf.json 三处，成功行为
@@ -91,7 +91,7 @@ fn cargo_lock_member_versions(cargo_lock: &str) -> Vec<(String, String)> {
     out
 }
 
-/// MSI（WiX）收不收这个版本号（E1-03）：None = 可用；否则返回原因（含「MSI」字样）。
+/// MSI（WiX）收不收这个版本号：None = 可用；否则返回原因（含「MSI」字样）。
 fn msi_version_problem(version: &str) -> Option<String> {
     let Some(c) = MSI_RE.captures(version) else {
         return Some(MSI_SHAPE.to_string());

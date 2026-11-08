@@ -167,7 +167,7 @@ pub fn main() -> i32 {
     0
 }
 
-/// stdin 收到 `exit` 或 EOF（父进程崩溃 / 管道关闭）即退出，杜绝孤儿进程（A-21）。
+/// stdin 收到 `exit` 或 EOF（父进程崩溃 / 管道关闭）即退出，杜绝孤儿进程。
 fn spawn_stdin_watch(exit: Arc<AtomicBool>) {
     std::thread::spawn(move || {
         let stdin = std::io::stdin();

@@ -6,7 +6,7 @@
 //!    `overlay.html` 与两个包），两页各追加 Tauri 专属 CSP 来源并整体自检（两页的 CSP 都必须与 tauri.conf.json 的
 //!    `app.security.csp` 逐字相同）；hm-ui 源比产物新时只告警。旁路目录归本进程所有：中途失败也删掉（[`NextDir`]），
 //!    别的进程的旁路目录不碰（可能正在装配）；
-//! 2. 「禁止进包」检查（IR2-H-16）后发布到 `dist/tauri`：不先删 live 目录，运行时文件先覆盖、入口 HTML 最后覆盖，
+//! 2. 「禁止进包」检查后发布到 `dist/tauri`：不先删 live 目录，运行时文件先覆盖、入口 HTML 最后覆盖，
 //!    再清掉新树里没有的旧文件。
 //!
 //! 用法：`cargo xtask stage-tauri`（参数忽略）。失败时打印 `[xtask stage-tauri] <原因>`，退出码 1；源树里的符号链接
@@ -500,7 +500,7 @@ fn stage(root: &Path) -> crate::Result<String> {
     // hm-ui 产物（主窗页 + 悬浮层页 + 两个包）装配到根；装配后两页的 CSP 必须与宿主 CSP 逐字相同
     let (staged, skipped) = stage_hm_ui_from_repo(root, &conf, next_root)?;
 
-    // 禁止进包（IR2-H-16）：frontendDist 整棵进安装包，测试夹具 / 测试文件 / sourcemap 混进来要在构建期红
+    // 禁止进包：frontendDist 整棵进安装包，测试夹具 / 测试文件 / sourcemap 混进来要在构建期红
     let all: Vec<String> = walk(next_root)?
         .iter()
         .map(|f| rel_native(next_root, f).replace('\\', "/"))

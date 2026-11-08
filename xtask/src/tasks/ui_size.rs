@@ -1,4 +1,4 @@
-//! `ui-size`：hm-ui 两个 wasm 包的体积门禁（R12-X1）。
+//! `ui-size`：hm-ui 两个 wasm 包的体积门禁。
 //!
 //! 读预算 `crates/hm-ui/size-budget.json` 与产物目录 `crates/hm-ui/dist`：产物断言（各包 wasm 与伴随文件恰好一个）、
 //! 量法 GNU `gzip -9 -n -c` 的输出字节数、
@@ -8,17 +8,17 @@
 //! 提示下调（`--update` 自动下调并改写 last）、max 只能经 history 追加条目改动（上调须 reason + approvedBy）、
 //! `--base <提交>` 核 history 只许追加。主窗只能是 WASM，恒量；`--force` 照收、不再有作用。
 //!
-//! `--base` 守卫（R13-X7）：`--base` 比较时除各包 `last`、`history` / `ruleChanges` 追加与随 history
+//! `--base` 守卫：`--base` 比较时除各包 `last`、`history` / `ruleChanges` 追加与随 history
 //! 改动的 `max` 外一字不许改（改动逐处报路径，确需改规则须在 `ruleChanges` 追加登记），上限变了的包必须有追加的
 //! history 条目；基线无预算文件时明说跳过并记一条预警；静态校验 `max − last.gz > step` 记预警「应 --update 下调」。
 //! 同源映射构建的主窗包 gz 仍有约 ±0.7 KB 噪声（验收时三份构建 1 114 846 / 1 115 444 / 1 114 771 B），远小于
 //! margin / step，判据不会被它来回翻。
 //!
-//! W-7：两个包（[`FLOAT_FREE_PACKAGES`]）都不许链入 Rust 浮点格式化
+//! `W-7`：两个包（[`FLOAT_FREE_PACKAGES`]）都不许链入 Rust 浮点格式化
 //! （core flt2dec）与浮点解析（core dec2flt），按字节认两张常量表（grisu `CACHED_POW10` 前两项尾数相隔 16 B、dec2flt
 //! `POWER_OF_FIVE_128[0].hi`，见 [`float_code_problems`]），命中即判红。正对照是 xtask 自己的可执行文件：与 hm-ui 同一份
 //! `rust-toolchain.toml` 钉的工具链、同一份 core 表，两种特征都必须命中，0 命中即判红「特征字节失效」
-//! （[`exe_float_control_problems`]；主窗设置页的浮点格式化 / 解析走 JS，主窗包同样不得命中，TD-E-55a）。不认符号名：
+//! （[`exe_float_control_problems`]；主窗设置页的浮点格式化 / 解析走 JS，主窗包同样不得命中）。不认符号名：
 //! wasm-bindgen 处理后没有 name 段，`strings | grep grisu` 必然 0 命中。与路径残留同处检查、同样计入不通过项；测量包
 //! （`build-ui --measure`，体积本就不作数）不另开口径。
 //!
@@ -326,7 +326,7 @@ fn validate_budget(raw: &Value) -> Vec<String> {
     out
 }
 
-/// `ruleChanges`（可选）的自检（R13-X7）——除 `last` / `max` / `history` 外的字段改动的
+/// `ruleChanges`（可选）的自检——除 `last` / `max` / `history` 外的字段改动的
 /// 登记簿，每条 `{ date, path, reason, approvedBy }`（`path` 是字符串：写回格式与 prettier 一致），
 /// `--base` 比较时只认相对基线追加的条目。
 fn rule_changes_problems(list: Option<&Value>) -> Vec<String> {
@@ -551,9 +551,9 @@ fn leak_problems(
     out
 }
 
-// ── W-7：两个包都不许链入 Rust 浮点格式化 / 解析 ─────────────────────────────────
+// ── 两个包都不许链入 Rust 浮点格式化 / 解析 ─────────────────────────────────
 
-/// 受 W-7 约束的包（预算 `packages` 的键）：主窗包与悬浮层包都不得命中（主窗设置页的浮点格式化 / 解析走 JS，TD-E-55a）。
+/// 受 W-7 约束的包（预算 `packages` 的键）：主窗包与悬浮层包都不得命中（主窗设置页的浮点格式化 / 解析走 JS）。
 const FLOAT_FREE_PACKAGES: [&str; 2] = ["main", "overlay"];
 /// core `flt2dec::strategy::grisu::CACHED_POW10[0]` 的尾数 `0xe61acf033d1a45df`（小端 `df 45 1a 3d 03 cf 1a e6`），
 /// 按位取反存放（[`signature`]）。
@@ -586,7 +586,7 @@ fn float_signature_counts(bytes: &[u8]) -> (usize, usize) {
     (grisu, count_occurrences(bytes, &signature(DEC2FLT_POW5_0)))
 }
 
-/// W-7：wasm 里 Rust 浮点格式化（core flt2dec，认 grisu 的 `CACHED_POW10` 表）与浮点解析（core
+/// wasm 里 Rust 浮点格式化（core flt2dec，认 grisu 的 `CACHED_POW10` 表）与浮点解析（core
 /// dec2flt，认 `POWER_OF_FIVE_128` 表）的按字节特征，命中即报。只认常量表的字节、不认符号名：wasm-bindgen 处理后没有
 /// name 段，`strings | grep grisu` 必然 0 命中。只对 [`FLOAT_FREE_PACKAGES`] 调用。
 fn float_code_problems(label: &str, file: &str, bytes: &[u8]) -> Vec<String> {
@@ -719,7 +719,7 @@ fn propose(budget: &Value, measured: &HashMap<String, Measure>) -> Vec<Proposal>
     out
 }
 
-/// 静态校验（只看预算文件；R13-X7）：`max − last.gz > step` 的包——上限比登记的上次实测高出
+/// 静态校验（只看预算文件）：`max − last.gz > step` 的包——上限比登记的上次实测高出
 /// 一个步长以上（上调后还没实测，或实测后忘了 `--update`）。返回预警行（不带 `[ui-size]` 前缀），不判红。
 fn stale_max_warnings(budget: &Value) -> Vec<String> {
     let round_to = num(budget, "roundTo");
@@ -907,7 +907,7 @@ fn json_equal(a: &Value, b: &Value) -> bool {
     }
 }
 
-/// `--base` 比较的字段差异（R13-X7）：`a` 是基线、`b` 是当前，跳过 `skip` 里的路径；对象按 `a` 的
+/// `--base` 比较的字段差异：`a` 是基线、`b` 是当前，跳过 `skip` 里的路径；对象按 `a` 的
 /// 键序逐键比、再补 `b` 新增的键，数组等长时逐项比、不等长整体算一处。每处记（路径, 说明后缀）：新增 / 删除，两边都是
 /// 数时写出新旧值。
 fn changed_paths(
@@ -1002,7 +1002,7 @@ fn appended_entries<'a>(
 
 /// 新旧比较：`base` 是 `--base` 提交里的预算（可能形状不对），`cur` 是已校验的当前预算 → （errors, infos）。
 /// 除各包 `last`、`history` / `ruleChanges` 追加与随 history 改动的 `max` 外一字不许改；其余改动须由相对基线
-/// 追加的 `ruleChanges` 条目覆盖（覆盖的列为信息行；R13-X7）。
+/// 追加的 `ruleChanges` 条目覆盖（覆盖的列为信息行）。
 fn compare_with_base(base: &Value, cur: &Value, rev: &str) -> (Vec<String>, Vec<String>) {
     let mut errors = Vec::new();
     let mut infos = Vec::new();
@@ -1412,7 +1412,7 @@ fn check(root: &Path, opts: &Opts) -> crate::Result<ExitCode> {
                 return Ok(ExitCode::from(2));
             }
             BaseRead::Missing => {
-                // 不静默跳过——明说跳过并记一条预警（退出码不受影响；R13-X7）
+                // 不静默跳过——明说跳过并记一条预警（退出码不受影响）
                 for (level, text) in base_missing_lines(rev) {
                     println!("{TAG} {text}");
                     if level == Level::Warn {
@@ -1432,7 +1432,7 @@ fn check(root: &Path, opts: &Opts) -> crate::Result<ExitCode> {
             }
         }
     }
-    // 静态校验：上限比登记的上次实测高出一个步长以上 → 预警「应 --update 下调」（不判红；R13-X7）
+    // 静态校验：上限比登记的上次实测高出一个步长以上 → 预警「应 --update 下调」（不判红）
     for text in stale_max_warnings(&budget) {
         println!("{TAG} {text}");
         warnings += 1;
@@ -1627,7 +1627,7 @@ mod tests {
         assert_eq!(hex(DEC2FLT_POW5_0), "5a d6 3b 92 d6 53 f4 ee");
     }
 
-    /// W-7：内存里拼的字节驱动——grisu 两段都对上才命中、dec2flt 一段即命中、干净无问题。
+    /// 内存里拼的字节驱动——grisu 两段都对上才命中、dec2flt 一段即命中、干净无问题。
     #[test]
     fn w7_float_code_problems() {
         let check = |bytes: &[u8]| float_code_problems("悬浮层包", "hm-ui-overlay_bg.wasm", bytes);
@@ -1689,7 +1689,7 @@ mod tests {
             "{dec2flt:?}"
         );
 
-        // 主窗包同一口径（同样受 W-7 约束，TD-E-55a）
+        // 主窗包同一口径（同样受 W-7 约束）
         let both = float_code_problems(
             "主窗包",
             "hm-ui-0123456789abcdef_bg.wasm",
@@ -1961,8 +1961,7 @@ mod tests {
         assert!(!json_equal(&c, &d));
     }
 
-    /// 静态校验 `max − last.gz > step` 记预警；基线无预算文件时明说跳过并记一条预警；`ruleChanges` 路径覆盖口径
-    /// （R13-X7）。
+    /// 静态校验 `max − last.gz > step` 记预警；基线无预算文件时明说跳过并记一条预警；`ruleChanges` 路径覆盖口径。
     #[test]
     fn vectors_stale_and_base_missing() {
         let v = vectors();

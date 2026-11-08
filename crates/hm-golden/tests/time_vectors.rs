@@ -3,7 +3,7 @@
 //! 金标导出进程钉死 `TZ=UTC`（`fixtures/golden/README.md`），Rust 侧按 UTC 折日，
 //! 两边逐位可比。
 //!
-//! **本文件不覆盖本地时区**（A1-09）：这里只锁 UTC 口径的纯函数，回退任何一处墙钟换帧
+//! **本文件不覆盖本地时区**：这里只锁 UTC 口径的纯函数，回退任何一处墙钟换帧
 //! 都照样全绿。时区族（CR-01～03、A1-01）的守护在 `hm-data/tests/tz_catchup.rs`、
 //! `tracker_vm.rs` 的 UTC+8 变体与 `hm-app/tests/replay_e2e.rs` 的 `Fixed(480)` 用例。
 
@@ -13,7 +13,7 @@ use hm_core::log::time::{
 };
 use serde_json::Value;
 
-/// 时间向量金标；随仓库入库，缺失即失败（C3-01）。
+/// 时间向量金标；随仓库入库，缺失即失败。
 fn vectors() -> Value {
     let file = hm_golden::require_golden()
         .join("time")

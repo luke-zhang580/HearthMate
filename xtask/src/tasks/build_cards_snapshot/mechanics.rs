@@ -1,11 +1,11 @@
 //! Extract missing keywords from exact CardDefs tags and narrowly scoped English ability text.
 //! This is an offline data build step, not runtime text inference or a union of referencedTags.
 //!
-//! Consistency gates (CDB-5): every fact's (id, dbfId) must exist in the same build's HearthstoneJSON
+//! Consistency gates : every fact's (id, dbfId) must exist in the same build's HearthstoneJSON
 //! `cards.json`, and an existing build entry is only replaced with identical content unless `force`.
 //!
 //! The table keeps the build being written (the next bundled snapshot's) and [`GOLDEN_FACTS_BUILD`]
-//! (D5-09). Writing the golden build keeps the newest other build instead. Each entry records the tag
+//! . Writing the golden build keeps the newest other build instead. Each entry records the tag
 //! list it was generated with; adding a tag to `SUPPLEMENT_TAGS` / `SUPPLEMENT_ACTIONS` requires
 //! regenerating the bundled build's entry.
 
@@ -244,7 +244,7 @@ mod tests {
             .clone()
     }
 
-    /// 事实的 (id, dbfId) 必须出现在同一 build 的 HSJSON 里，对不上整份拒绝、不写盘（CDB-5）。
+    /// 事实的 (id, dbfId) 必须出现在同一 build 的 HSJSON 里，对不上整份拒绝、不写盘。
     #[test]
     fn facts_must_match_the_same_build_hsjson() {
         let path = temp("identity");
@@ -263,7 +263,7 @@ mod tests {
         let _ = fs::remove_file(&path);
     }
 
-    /// 已有 build 条目只允许同内容重写；内容不同要 `--force`（CDB-5）。
+    /// 已有 build 条目只允许同内容重写；内容不同要 `--force`。
     #[test]
     fn existing_build_entry_is_not_silently_replaced() {
         let path = temp("overwrite");
@@ -288,7 +288,7 @@ mod tests {
             .collect()
     }
 
-    /// D5-09：写入新 build 后只留它与金标 build，旧的随包 build 不再累积；写金标 build 时留最新的那个。
+    /// 写入新 build 后只留它与金标 build，旧的随包 build 不再累积；写金标 build 时留最新的那个。
     #[test]
     fn only_the_written_and_golden_builds_are_kept() {
         let path = temp("retain");

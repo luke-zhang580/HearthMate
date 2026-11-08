@@ -61,7 +61,7 @@ impl ClassInfo {
     }
 }
 
-/// 类表 + 按 MonoClass 地址缓存的「按需构建」结果（v1 `HsData._builtClasses`，A-11）。
+/// 类表 + 按 MonoClass 地址缓存的「按需构建」结果（v1 `HsData._builtClasses`）。
 pub struct Classes {
     pub by_name: HashMap<String, Rc<ClassInfo>>,
     built: RefCell<HashMap<u64, Rc<ClassInfo>>>,
@@ -147,7 +147,7 @@ pub struct AssemblyScan {
 }
 
 /// 遍历 domain->domain_assemblies 链找指定程序集的 image。
-/// 独立跳数上限 + visited（A-10）：全空节点成环也不会死循环。
+/// 独立跳数上限 + visited：全空节点成环也不会死循环。
 pub fn find_assembly_image<M: Mem>(
     mem: &M,
     domain: u64,
@@ -1142,7 +1142,7 @@ mod tests {
         assert_eq!(root_domain(&FakeMem::new(), fn_addr), None);
     }
 
-    /// IR-D-26：目标进程里读出的指针值做地址运算必须回绕（`wrapping_add`）。字段值为 -1
+    /// 目标进程里读出的指针值做地址运算必须回绕（`wrapping_add`）。字段值为 -1
     /// （`u64::MAX`，或两个相邻 i32 的 -1）时，裸 `+` 在 dev / test 档溢出 panic，监督器随即
     /// 重建 reader、重新附着扫类表，反复发生；修后读失败即返回 `None`。
     #[test]
@@ -1243,7 +1243,7 @@ mod tests {
     }
 
     /// 静态指针槽位：空指针、读失败、类未初始化、非静态字段四种结果分开报；`read_static_ptr`
-    /// 仍把非零以外的一律折成 `None`（B3-3：拼装读取不能把读失败当成界面已关）。
+    /// 仍把非零以外的一律折成 `None`（拼装读取不能把读失败当成界面已关）。
     #[test]
     fn static_slot_tells_a_null_pointer_from_a_failed_read() {
         let mut h = Heap::new();

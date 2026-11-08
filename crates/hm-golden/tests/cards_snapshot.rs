@@ -25,7 +25,7 @@ use hm_data::cards::db::{CardsDb, CardsDbOptions};
 use hm_data::cards::{snapshot, CardDataWire};
 use serde_json::Value;
 
-/// 金标里的快照样本；随仓库入库，缺失即失败（C3-01）。
+/// 金标里的快照样本；随仓库入库，缺失即失败。
 fn sample_fixture() -> Value {
     let path = hm_golden::require_golden()
         .join("cards")
@@ -35,7 +35,7 @@ fn sample_fixture() -> Value {
     serde_json::from_str(&text).expect("解析 snapshot-zhCN-sample.json 失败")
 }
 
-/// 解压并解码随包快照（`data/cards-snapshot-zhCN.json.gz`）；文件缺失即失败（C3-01）。
+/// 解压并解码随包快照（`data/cards-snapshot-zhCN.json.gz`）；文件缺失即失败。
 fn bundled_snapshot() -> snapshot::CardsSnapshot {
     let path = hm_contract::repo_root!()
         .join("data")
@@ -44,7 +44,7 @@ fn bundled_snapshot() -> snapshot::CardsSnapshot {
     hm_golden::cards_fixture::read_snapshot(&path).unwrap_or_else(|e| panic!("读随包快照失败：{e}"))
 }
 
-/// 解压并解码固定历史快照（[`hm_golden::replay_snapshot`]）；文件缺失即失败（C3-01）。
+/// 解压并解码固定历史快照（[`hm_golden::replay_snapshot`]）；文件缺失即失败。
 fn historical_snapshot() -> snapshot::CardsSnapshot {
     let path = hm_golden::replay_snapshot();
     hm_golden::require_file(&path);
@@ -71,7 +71,7 @@ fn replay_snapshot_header_matches_fixture() {
 }
 
 /// 历史输入保持 MANIFEST 记录的版本，不随产品补丁覆盖：build / 卡数 / locale 之外再钉文件的
-/// SHA-256（TST-3）——`.gz` 在 `BLESS.allow` 里只能整份 `raw` 放行，字段级审计管不到它，
+/// SHA-256——`.gz` 在 `BLESS.allow` 里只能整份 `raw` 放行，字段级审计管不到它，
 /// 改动任一字节都要在这里红。
 #[test]
 fn replay_snapshot_build_matches_manifest() {
@@ -194,7 +194,7 @@ fn snapshot_round_trips_through_rust() {
     assert_eq!(back.cards, snap.cards);
 }
 
-/// CR-15：随包快照（当时 build 251952）的裁剪不保留 `battlegroundsNormalDbfId`，池内随从的金卡
+/// 随包快照（当时 build 251952）的裁剪不保留 `battlegroundsNormalDbfId`，池内随从的金卡
 /// `TB_BaconUps_*` 靠「同名 + 同 techLevel 的池卡」归一；实查 15 只全部命中、且只有这 15 只。
 #[test]
 fn bacon_ups_goldens_normalize_to_pool_cards_in_snapshot() {

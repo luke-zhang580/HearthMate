@@ -1,9 +1,9 @@
 //! `cargo xtask golden-diff`（JS 版 `golden-diff-check` 已随 de-npm 删除）：金标 bless 之后的逐路径 diff 核对
-//! （WP-3a）与逐提交审计（EN-13c / A3-01 / IR2-B-01）。
+//! 与逐提交审计。
 //!
 //! 每份变动文件的「之前」与「之后」都解析成 JSON 逐路径求差，再拿允许清单卡一遍。规则写成
 //! `[kinds:]path`：`kinds` 是 `added` / `removed` / `changed` / `reordered` 的 `+` 分隔子集（缺省
-//! `added`），`path` 里 `[*]` 匹配任意数组下标，命中该路径本身及其整棵子树；`reordered`（r13-xtask ⑤）
+//! `added`），`path` 里 `[*]` 匹配任意数组下标，命中该路径本身及其整棵子树；`reordered`
 //! 只放行「`path` 精确指向的数组只换了顺序、元素多重集合不变」（见 [`reordered_paths`]）。审计模式下每个改了
 //! `fixtures/golden/**` 的提交用**该提交自己的** `BLESS.allow` 核对**该提交自己的**改动。
 //! 口径细节（strict 分界、合并提交、豁免清单）见 JS 版注释，这里逐项照抄。
@@ -40,15 +40,15 @@ const GOLDEN_ROOT: &str = "fixtures/golden";
 const POWER_DIR: &str = "fixtures/golden/power";
 /// 审计模式读的允许清单（相对仓库根）。
 const BLESS_ALLOW_FILE: &str = "fixtures/golden/BLESS.allow";
-/// 越界提交的豁免清单（IR2-B-01）：一行 `<完整提交号> <理由>`，读被审 head 那一侧的版本。
+/// 越界提交的豁免清单：一行 `<完整提交号> <理由>`，读被审 head 那一侧的版本。
 const AUDIT_WAIVE_FILE: &str = "fixtures/golden/AUDIT.waive";
 const README_FILE: &str = "fixtures/golden/README.md";
 /// 新口径分界标记所在的源码（`git log -S <标记> -- <它>`）。JS 版已随 de-npm 删除，按历史照查：删除提交也会命中
 /// `-S`，但取的是最早一条（引入标记的提交），不受影响。
 const MARKER_SCRIPT: &str = "scripts/golden-diff-check.mjs";
-/// IR-G-01：raw 不再放行「修改」过的可比对 JSON，只对引入它之后的提交生效。
+/// raw 不再放行「修改」过的可比对 JSON，只对引入它之后的提交生效。
 const RAW_STRICT_MARKER: &str = "IR-G-01:raw-strict-since";
-/// IR2-B-08：数组长度变化逐下标求差 + 空路径规则判语法错误，只对引入它之后的提交生效。
+/// 数组长度变化逐下标求差 + 空路径规则判语法错误，只对引入它之后的提交生效。
 const DIFF_STRICT_MARKER: &str = "IR2-B-08:diff-strict-since";
 
 /// git 调钩子时导出的仓库位置变量：带着它们跑 git，cwd 就不起作用了，一律去掉。
@@ -135,7 +135,7 @@ fn primitive_eq(a: &Value, b: &Value) -> bool {
 
 /// 逐路径求差，kind ∈ added / removed / changed。
 ///
-/// 数组长度变了（IR2-B-08，`elementwise`）：公共前缀逐下标照常比，多出来的下标记 added、少掉的记
+/// 数组长度变了（`elementwise`）：公共前缀逐下标照常比，多出来的下标记 added、少掉的记
 /// removed。`elementwise: false` 是旧口径（只给该口径生效之前的历史提交用）：长度一变就在数组自身
 /// 路径上记一条 changed、长度写进 detail。对象键序同 `Object.keys`（数组下标形式的键在前）。
 fn diff_paths(a: &Value, b: &Value, prefix: &str, out: &mut Vec<Entry>, elementwise: bool) {
@@ -198,7 +198,7 @@ fn diff_objects(
     }
 }
 
-/// 规则里认的变动种类（与 JS 版 `KINDS` 同值）。`reordered`（r13-xtask ⑤）不是 diff 产出的 kind，
+/// 规则里认的变动种类（与 JS 版 `KINDS` 同值）。`reordered` 不是 diff 产出的 kind，
 /// 而是「整个数组只换了顺序」的放行开关，见 [`reordered_paths`]。
 const KINDS: [&str; 4] = ["added", "removed", "changed", "reordered"];
 
@@ -274,7 +274,7 @@ fn same_json(a: &Value, b: &Value) -> bool {
 }
 
 /// `b` 是 `a` 的一个**非恒等**重排：长度相同、元素的多重集合相同（逐元素按 [`same_json`] 判等，
-/// 贪心配对——判等是等价关系，贪心即正确），且至少一个下标上的元素不同（JS 版 `isReordering`）。
+/// 贪心配对——判等是等价关系，贪心即正确），且至少一个下标上的元素不同。
 fn is_reordering(a: &[Value], b: &[Value]) -> bool {
     if a.len() != b.len() || a.iter().zip(b).all(|(x, y)| same_json(x, y)) {
         return false;
@@ -289,7 +289,7 @@ fn is_reordering(a: &[Value], b: &[Value]) -> bool {
     true
 }
 
-/// `reordered:` 规则（r13-xtask ⑤）命中的数组路径，口径同 JS 版 `reorderedPaths`：同时遍历改前 /
+/// `reordered:` 规则命中的数组路径，口径同 JS 版 `reorderedPaths`：同时遍历改前 /
 /// 改后（对象只走两边都有的键、按改前一侧的 `Object.keys` 序；数组只走公共下标），两边都是数组、
 /// 路径精确命中某条 `reordered` 规则且 [`is_reordering`] 成立的记下、不再往下走。元素内容有任何变化
 /// 都不算重排，那些变动照常交给别的规则判。
@@ -411,9 +411,9 @@ fn is_valid_dir(dir: &str) -> bool {
             .all(|b| b.is_ascii_alphanumeric() || b == b'_' || b == b'-')
 }
 
-/// 解析 `BLESS.allow`（EN-13c）：空行与 `#` 注释忽略；`<规则>` 作用于 `power/<case>/vm.json`；
+/// 解析 `BLESS.allow`：空行与 `#` 注释忽略；`<规则>` 作用于 `power/<case>/vm.json`；
 /// `<子目录> <规则>` 作用于 `fixtures/golden/<子目录>/**` 下的 `.json`；`raw <glob>` 放行 JSON 比对
-/// 管不到的文件。`strict`（IR2-B-08）：路径为空的规则判语法错误。
+/// 管不到的文件。`strict`：路径为空的规则判语法错误。
 fn parse_bless_allow(text: &str, strict: bool) -> crate::Result<Allow> {
     let mut allow = Allow::default();
     for (i, line) in util::split_crlf_lines(text).into_iter().enumerate() {
@@ -460,7 +460,7 @@ fn parse_bless_allow(text: &str, strict: bool) -> crate::Result<Allow> {
     Ok(allow)
 }
 
-/// 解析 `AUDIT.waive`（IR2-B-01）：每行 `<完整提交号> <理由>`（40 / 64 位小写十六进制，理由非空）。
+/// 解析 `AUDIT.waive`：每行 `<完整提交号> <理由>`（40 / 64 位小写十六进制，理由非空）。
 fn parse_audit_waive(text: &str) -> (HashMap<String, String>, Vec<String>) {
     let mut waived = HashMap::new();
     let mut errors = Vec::new();
@@ -548,7 +548,7 @@ fn classify_change(c: &Change, allow: &Allow, strict: bool, plan: &mut Plan) {
 }
 
 /// 无金标变动 → skip；清单没随本次提交 → 越界；可比对文件所在子目录没有规则 → 越界。
-/// `strict`（IR-G-01）：raw 不放行状态为 `M` 的可比对 JSON，`records.json` 也算可比对。
+/// `strict`：raw 不放行状态为 `M` 的可比对 JSON，`records.json` 也算可比对。
 fn plan_audit(changes: &[Change], allow: &Allow, strict: bool) -> Plan {
     let golden: Vec<&Change> = changes.iter().filter(|c| !is_exempt(&c.path)).collect();
     let mut plan = Plan {
@@ -767,7 +767,7 @@ fn run_manual(base: &str, golden_dir: &str, allowed: Vec<String>) -> crate::Resu
     Ok(ExitCode::SUCCESS)
 }
 
-// ── 审计模式（EN-13c；A3-01 改为逐提交） ──────────────────────────────────────────
+// ── 审计模式（A3-01 改为逐提交） ──────────────────────────────────────────
 
 /// `git diff --name-status --no-renames -z`（路径原样不转义）；to 为 None 时比工作区。
 fn name_status(cwd: &Path, from: &str, to: Option<&str>) -> crate::Result<Vec<Change>> {
@@ -878,7 +878,7 @@ fn since_with_time(cwd: &Path, head: &str, marker: &str) -> crate::Result<Option
     }
 }
 
-/// 已提交的 sha 是否按分界提交之后的新口径判：分界提交的后代，或提交时间晚于它（IR2-B-01）。
+/// 已提交的 sha 是否按分界提交之后的新口径判：分界提交的后代，或提交时间晚于它。
 fn is_strict_commit(cwd: &Path, since: Option<&(String, f64)>, sha: &str) -> crate::Result<bool> {
     let Some((since, since_time)) = since else {
         return Ok(false);
@@ -1253,7 +1253,7 @@ fn audit_history(cwd: &Path, excludes: &[String]) -> crate::Result<AuditResult> 
     })
 }
 
-/// CI 的审计范围：PR 排除 base 分支的提交；push（含首推）审全部历史（IR2-B-01），
+/// CI 的审计范围：PR 排除 base 分支的提交；push（含首推）审全部历史，
 /// `push_before` / `branch` 只进日志文本。
 fn resolve_audit_excludes(pr_base: &str, push_before: &str, branch: &str) -> (Vec<String>, String) {
     if !pr_base.is_empty() {
@@ -1531,7 +1531,7 @@ mod tests {
         assert!(plan.offenders.iter().any(|o| o.contains("case-b")));
     }
 
-    /// IR-G-01：raw 不放行「修改」过的 vm.json / records.json；strict:false 复原旧口径。
+    /// raw 不放行「修改」过的 vm.json / records.json；strict:false 复原旧口径。
     #[test]
     fn raw_does_not_cover_modified_comparable_json() {
         let vm1 = "fixtures/golden/power/real-bg-1/vm.json";
@@ -1600,7 +1600,7 @@ mod tests {
         assert_eq!(format_entry(bad[0]), "changed [1].id");
     }
 
-    /// r13-xtask ⑤：`reordered:` 只放行精确路径上数组的纯重排（元素多重集合不变），与 JS 版
+    /// `reordered:` 只放行精确路径上数组的纯重排（元素多重集合不变），与 JS 版
     /// `src/test/goldenDiffCheck.test.ts`「r13-xtask ⑤」同组样本、同口径。
     #[test]
     fn reordered_rule_allows_pure_permutation_only() {

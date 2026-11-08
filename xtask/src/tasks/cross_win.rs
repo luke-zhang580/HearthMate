@@ -1,5 +1,5 @@
 //! `cross-win`：在 Linux / macOS 上把 hm-app 交叉编译成 Windows exe（只出 exe，不出安装包）。先试
-//! `x86_64-pc-windows-msvc` + cargo-xwin（须开发者自己设 `XWIN_ACCEPT_LICENSE=1` 接受微软 SDK 许可，E1-16），
+//! `x86_64-pc-windows-msvc` + cargo-xwin（须开发者自己设 `XWIN_ACCEPT_LICENSE=1` 接受微软 SDK 许可），
 //! 失败回落 `x86_64-pc-windows-gnu`（只作烟测，不得分发）。
 //!
 //! 参数：`--target <triple>`、`--debug`。环境变量：`CARGO_TARGET_DIR`、`HEARTHMATE_CARGO_JOBS`、`XWIN_ACCEPT_LICENSE`。
@@ -22,7 +22,7 @@ fn fail(message: &str) -> ExitCode {
     ExitCode::from(1)
 }
 
-/// 开发者是否自己显式接受了微软许可（不代为设置；E1-16）。
+/// 开发者是否自己显式接受了微软许可（不代为设置）。
 fn xwin_license_accepted() -> bool {
     matches!(
         std::env::var("XWIN_ACCEPT_LICENSE").as_deref(),
@@ -114,7 +114,7 @@ fn build_failure(root: &Path, target: &str, debug: bool) -> Option<String> {
             args.push(jobs);
         }
     }
-    // 原样透传环境，不替开发者接受微软许可（XWIN_ACCEPT_LICENSE 只能由开发者自己设；E1-16）
+    // 原样透传环境，不替开发者接受微软许可（XWIN_ACCEPT_LICENSE 只能由开发者自己设）
     println!("[cross-build] cargo {}", args.join(" "));
     match Command::new("cargo")
         .args(args)
@@ -144,7 +144,7 @@ pub fn run(argv: &[String]) -> crate::Result<ExitCode> {
         Err(code) => return Ok(code),
     };
 
-    // tauri.conf.json 的 frontendDist 指向 dist/tauri；generate_context! 在编译期就要求它存在（IR-G2-07）。
+    // tauri.conf.json 的 frontendDist 指向 dist/tauri；generate_context! 在编译期就要求它存在。
     // 判据与 hm-app build.rs 同口径：主窗入口 dist/tauri/index.html（WASM 主窗页）
     let index = root.join("dist").join("tauri").join("index.html");
     if !index.exists() {

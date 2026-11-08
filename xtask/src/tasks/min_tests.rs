@@ -1,4 +1,4 @@
-//! `cargo xtask min-tests`：cargo 测试的用例数下限守卫（E-13 / IR2-B-11）。
+//! `cargo xtask min-tests`：cargo 测试的用例数下限守卫。
 //!
 //! 为什么要它：`cargo test` 过滤串打错、集成测试文件改名后没编进来、`#[cfg]` 把整个模块关掉——这些都会让
 //! 跑到的用例静默变少而退出码照样是 0；整条门禁链（CI、pre-push）只看退出码，回归保护就悄悄归零了。
@@ -595,7 +595,7 @@ mod tests {
         }
     }
 
-    /// 汇总解析：只认行首的汇总行，缩进的同名行不算；颜色转义去掉（E-13）。
+    /// 汇总解析：只认行首的汇总行，缩进的同名行不算；颜色转义去掉。
     #[test]
     fn tally_reads_top_level_libtest_summaries() {
         let out = "\
@@ -621,7 +621,7 @@ test result: ok. 0 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; fini
         assert_eq!(tally("running 0 tests\n"), Tally::default());
     }
 
-    /// 零匹配、零用例、失败、过滤都红，达标放行（E-13）。
+    /// 零匹配、零用例、失败、过滤都红，达标放行。
     #[test]
     fn zero_match_and_shortfalls_fail() {
         let s = suite(1000, 50);
@@ -648,7 +648,7 @@ test result: ok. 0 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; fini
     }
 
     /// 少于实测 × 0.95 即红；涨过 1/0.9 倍而下限没跟，只预警（外审 R4）并报出该调到多少；小套（两三个二进制）
-    /// 多 1 个不算过时（IR2-B-11）。
+    /// 多 1 个不算过时。
     #[test]
     fn floors_follow_measurements() {
         let measured = 2686;

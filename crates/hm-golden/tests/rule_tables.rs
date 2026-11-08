@@ -1,4 +1,4 @@
-//! 规则表逐表校验（C-12 在 Rust 侧重建，B2-10）。
+//! 规则表逐表校验（C-12 在 Rust 侧重建）。
 //!
 //! TS 侧原有一套 `ruleTables.test.ts` + `fixtures/ruleCards.json` + `scripts/build-rule-fixture.mjs`
 //! 的一致性校验，随 TS 主进程归档（eb010a7）整套删除；此后 `data/rules/*.json` 改卡、改 id、
@@ -279,7 +279,7 @@ fn expect_checker_rejects_wrong_semantics() {
     assert!(check_expect("T", &mech, &card).is_some());
 }
 
-/// B2-14：灌注 / 星舰协同表按 HSJSON 的标签生成（IMBUE 只在 `referencedTags`，零件挂
+/// 灌注 / 星舰协同表按 HSJSON 的标签生成（IMBUE 只在 `referencedTags`，零件挂
 /// `STARSHIP_PIECE`），每个 id 都得真带这些标签——卡文正则之外再核一层结构化字段。
 #[test]
 fn imbue_and_starship_tables_follow_hsjson_tags() {
@@ -335,7 +335,7 @@ fn secret_tables_are_consistent_and_all_secrets() {
             "别名 {alias} → {base} 指向表外"
         );
     }
-    // H-115 / TD-E-109：过去来源附魔表（原写死在 `tracker/secrets.rs`）——键是夹具里的附魔（类型由表的 expect 核），
+    // 过去来源附魔表（原写死在 `tracker/secrets.rs`）——键是夹具里的附魔（类型由表的 expect 核），
     // 值必须是登记了**过去来源**生成池的源卡：`past_secret_filter` 是唯一读者，指向别的规则这条映射就形同虚设。
     assert!(
         !s.past_secret_enchantments().is_empty(),
@@ -370,7 +370,7 @@ fn secret_tables_are_consistent_and_all_secrets() {
     );
 }
 
-/// H-118：带状态费用 / 相对费用的规则，其来源若是战吼牌（HSJSON `mechanics` 含 BATTLECRY）就必须写明
+/// 带状态费用 / 相对费用的规则，其来源若是战吼牌（HSJSON `mechanics` 含 BATTLECRY）就必须写明
 /// `battlecryOnly`——`true` 表示只有战吼读状态（来源离手后不出），`false` 表示亡语 / 持续效果会再读
 ///（`WW_814` / `JAIL_122`）；非战吼牌不得写 `true`；没有状态费用的过滤器写它没有意义。递归下钻
 /// `branches` / `any`（`LOOT_539` 的费用只在 `summonMinion` 一支里）。
@@ -446,7 +446,7 @@ fn generated_genpool_semantics_hold() {
     for (id, f) in g.manual() {
         assert_eq!(g.rules().get(id), Some(f), "{id} 手写规则应压过生成表");
     }
-    // Discover 缺省排除自身；随机生成（非 Discover）一律 excludeSelf: false（C-06）
+    // Discover 缺省排除自身；随机生成（非 Discover）一律 excludeSelf: false
     let discover = re(r"(?i)\bDiscover\b");
     let random = re(r"(?i)\brandom\b");
     let mut random_without_flag = Vec::new();
@@ -584,7 +584,7 @@ fn related_supplement_matches_the_bundled_snapshot() {
     assert!(problems.is_empty(), "{problems:#?}");
 }
 
-/// TD-E-109 / H-167：`secrets.json` 里手写的 dbfId 对着随包 enUS 快照核。表里带 dbfId 的只有 `facelessEnigma`
+/// `secrets.json` 里手写的 dbfId 对着随包 enUS 快照核。表里带 dbfId 的只有 `facelessEnigma`
 /// 段（无面谜团 `TIME_860` → 119740，HSJSON 256589；日志只给 `CREATOR_DBID` 时按它命中，`rules/secrets.rs`
 /// `is_faceless_enigma`）：每条的卡号都得在快照里，且快照的 `dbfId` 与表里写的一致——改错数字、卡号拼错、
 /// 换了卡都在这里红。以后再给 `secrets.json` 加带 dbfId 的段落，照这里一并核。
@@ -847,7 +847,7 @@ fn gen_pool_filters_are_not_self_contradictory() {
     assert!(bad.is_empty(), "生成池过滤器自相矛盾（IR-A2-01）：{bad:?}");
 }
 
-/// IR-A2-07：生成池分支页签按 `pop.pool_<label>` 取文案——同一张卡的两支同名（`EDR_872`
+/// 生成池分支页签按 `pop.pool_<label>` 取文案——同一张卡的两支同名（`EDR_872`
 /// 生命火花曾两支都叫 `spell`，页签显示两个「法术」）或 label 没有文案（退回原串）都算错。
 #[test]
 fn gen_pool_branch_labels_are_distinct_and_translated() {
@@ -889,7 +889,7 @@ fn gen_pool_branch_labels_are_distinct_and_translated() {
     );
 }
 
-/// IR-A2-08：`specialCounters.json` 的每张白名单都得登记进 `rule_tables()`——漏登记的表
+/// `specialCounters.json` 的每张白名单都得登记进 `rule_tables()`——漏登记的表
 /// （曾是 `LIBRAM_REDUCTION_COUNTER_CARDS`）逐表的 id 存在性 / 语义校验全都绕过。
 #[test]
 fn every_counter_table_is_registered() {
@@ -902,7 +902,7 @@ fn every_counter_table_is_registered() {
     assert!(missing.is_empty(), "未登记的计数器白名单：{missing:?}");
 }
 
-/// 还没按随包快照 build 逐条复核过的规则文件（IR-A2-08）。补丁日按
+/// 还没按随包快照 build 逐条复核过的规则文件。补丁日按
 /// `docs/rust/03-补丁日与规则维护.md` §3 第 7 行核对完，改文件头的 `gameBuild` / `verified`，
 /// 并从这里删掉——清单过期（文件已跟上）同样会红。
 const GAME_BUILD_EXEMPT: [(&str, &str); 0] = [];
@@ -919,7 +919,7 @@ fn card_snapshot_build() -> u64 {
     doc["build"].as_u64().expect("快照头带 build")
 }
 
-/// IR-A2-08：规则表登记的 `gameBuild` 不得落后于随包卡库快照，落后的文件必须显式豁免。
+/// 规则表登记的 `gameBuild` 不得落后于随包卡库快照，落后的文件必须显式豁免。
 #[test]
 fn rule_table_builds_are_not_behind_the_card_snapshot() {
     let snapshot = card_snapshot_build();
@@ -957,7 +957,7 @@ fn rule_table_builds_are_not_behind_the_card_snapshot() {
     }
 }
 
-/* ───────────── IR-A2-01-r1：生成池两条语义护栏（剥前缀同一性 / 收藏源实算非空） ───────────── */
+/* ───────────── 生成池两条语义护栏（剥前缀同一性 / 收藏源实算非空） ───────────── */
 
 /// 随包 enUS 快照的「id → 英文名」（精确 id，不做别名回退）。
 fn snapshot_en_names() -> std::collections::HashMap<String, String> {
@@ -986,7 +986,7 @@ fn norm_card_name(name: &str) -> String {
     t.to_lowercase()
 }
 
-/// 一张规则表的键集合与查表口径：`exact_first` = 先精确 id 再剥前缀（生成池，IR-A2-01），
+/// 一张规则表的键集合与查表口径：`exact_first` = 先精确 id 再剥前缀（生成池），
 /// 否则只按剥前缀后的 id 查（其余各表）。
 struct KeyedTable {
     name: String,
@@ -1327,7 +1327,7 @@ fn colossal_coverage(filter: &GenPoolFilter) -> (usize, usize) {
     (1, usize::from(!covered))
 }
 
-/// 复审 H-132 / B6-4：直接上场的随机 / 发现随从池必须排除巨型（`excludeMechanic: COLOSSAL`）。
+/// 直接上场的随机 / 发现随从池必须排除巨型（`excludeMechanic: COLOSSAL`）。
 ///
 /// 依据：官方 28.0.2 补丁同一批修了两条——许愿井（进手）「couldn't be created」是 bug，Glaciate /
 /// Azerite Ox「could summon Colossal minions directly into play」也是 bug；27.0.2 / 28.2 又给
@@ -1482,7 +1482,7 @@ fn explicit_ids_of<'a>(key: &str, filter: &'a GenPoolFilter, out: &mut Vec<(Stri
     }
 }
 
-/// D-57 预审 G1-L1b-2：点名 id 的生成池（`ids`）走白名单、不经普通池的不可生成系列过滤
+/// 点名 id 的生成池（`ids`）走白名单、不经普通池的不可生成系列过滤
 /// （`cards_db.rs` `UNGENERATABLE_SETS`），所以表里不许出现英雄皮肤（`set: HERO_SKINS`）——它们只能选作
 /// 英雄，任何效果都生成不出来。米米尔隆 `BE_588` 的 Firestone 观测名单里曾混进 4 张（`HERO_05` /
 /// `HERO_05ax` / `HERO_05bm` / `HERO_05ce`，各观测 1 次，HSJSON 标 `collectible: true` 才没被当噪声剔掉），

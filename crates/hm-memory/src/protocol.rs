@@ -30,7 +30,7 @@ pub const CAPABILITIES: [&str; 9] = [
 
 /// 一次性诊断值（与 v1 同值）；宿主与外部消费方按它识别偏移疑似失配。
 pub const DIAG_OFFSETS_SUSPECT: &str = "offsets-suspect";
-/// 炉石进程在，但打不开（权限被拒）：随每个未附着帧下发（F2-10）。
+/// 炉石进程在，但打不开（权限被拒）：随每个未附着帧下发。
 pub const DIAG_ACCESS_DENIED: &str = "access-denied";
 
 #[derive(Serialize)]
@@ -282,7 +282,7 @@ pub struct Frame {
     pub rank: Option<Rank>,
     #[serde(rename = "bgRating", skip_serializing_if = "Option::is_none")]
     pub bg_rating: Option<i32>,
-    /// 战棋 Duo 分（B3-11：与单人分是两个字段）
+    /// 战棋 Duo 分（与单人分是两个字段）
     #[serde(rename = "bgDuosRating", skip_serializing_if = "Option::is_none")]
     pub bg_duos_rating: Option<i32>,
     /// 段位 / 战棋分没读全时 NetCache 停在哪一步（诊断串，真机缺陷 #14；读全了不出现）
@@ -401,7 +401,7 @@ mod tests {
             line,
             "{\"ok\":true,\"hello\":true,\"sidecarVersion\":\"1.0.0\",\"offsetsSchema\":\"unity2019-22/v2\",\"capabilities\":[\"scene\",\"rank\",\"bgRating\",\"arenaDraft\",\"hoverCard\",\"bgShop\",\"bgRaces\",\"hsWindow\",\"assemble\"],\"impl\":\"rust\",\"offsetsSource\":\"embedded\"}"
         );
-        // 旧版宿主 parseSidecarHandshake 的限制（archive/electron-ts:src/main/memoryReader.ts）：
+        // 旧版宿主 parseSidecarHandshake 的限制：
         // 每个 capability ≤32 字符、最多 16 项；独立侧车 exe 的握手行仍按此口径
         assert!(CAPABILITIES.len() <= 16);
         assert!(CAPABILITIES.iter().all(|c| !c.is_empty() && c.len() <= 32));

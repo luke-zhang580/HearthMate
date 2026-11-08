@@ -1,4 +1,4 @@
-//! WP-4E / F1-10：本机 Power.log 片段重放（`hm_core::replay`）在真实日志上的逐回合快照与文字战报。
+//! 本机 Power.log 片段重放（`hm_core::replay`）在真实日志上的逐回合快照与文字战报。
 //!
 //! 重放走的是与实时追踪同一套生产解析器 + Tracker，所以这里的对照面是**同一份日志实时喂完后**
 //! 的产出：`vm.json`（终局 VM）与 `matches.json` / `records.json`（战绩，含逐次打出的 timeline）。

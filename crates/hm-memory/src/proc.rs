@@ -16,7 +16,7 @@ pub const UNITY_DLL: &str = "UnityPlayer.dll";
 pub const MIN_PROCESS_AGE_SEC: u64 = 8;
 
 /// 模块基址 / 大小 / 路径。非 Windows 只保留形状（占位实现永不构造）；`pub` 项经 `pub mod proc`
-/// 对外可达，`dead_code` 本就不报，不需要按平台放行（IR-G2-04-r1）。
+/// 对外可达，`dead_code` 本就不报，不需要按平台放行。
 #[derive(Debug, Clone, Default)]
 pub struct ModuleInfo {
     pub base: u64,
@@ -38,8 +38,8 @@ pub enum FindOutcome {
     /// 进程在但 mono 尚未加载（v1：pid 有值、attached=false）
     ProcessOnly(u32),
     /// 进程在，但每个候选都读不了：`OpenProcess` 被拒（ERROR_ACCESS_DENIED，炉石 / 战网以管理员运行、
-    /// 或安全软件拦了 `PROCESS_VM_READ`），或打开成功却被剥掉了 `VM_READ`、模块枚举被拒（IR-D-27）
-    /// （F2-10：此前与「未加载 mono」混成一种）
+    /// 或安全软件拦了 `PROCESS_VM_READ`），或打开成功却被剥掉了 `VM_READ`、模块枚举被拒
+    /// （此前与「未加载 mono」混成一种）
     Denied(u32),
     NotRunning,
 }
@@ -49,7 +49,7 @@ pub enum FindOutcome {
 pub enum CandidateProbe {
     /// `OpenProcess` 被拒（ERROR_ACCESS_DENIED）：炉石 / 战网以管理员运行，或安全软件拦了打开
     OpenDenied,
-    /// 打开成功，但模块枚举被拒：句柄被安全软件（ObRegisterCallbacks 一类）剥掉了 `VM_READ`（IR-D-27）
+    /// 打开成功，但模块枚举被拒：句柄被安全软件（ObRegisterCallbacks 一类）剥掉了 `VM_READ`
     RightsStripped,
     /// 打开了但还没就绪（闪屏期 / 没有主窗口 / mono 还没加载 / 其它枚举失败）
     NotReady,
@@ -60,7 +60,7 @@ pub enum CandidateProbe {
 /// 候选进程都没附着上时该报哪一种（跨平台纯函数，便于在非 Windows 上测）：
 /// 没有一个「打开了、只是还没就绪」、且至少一个被拒 → [`FindOutcome::Denied`]；否则仍是「进程在、未就绪」。
 ///
-/// 句柄被剥权（[`CandidateProbe::RightsStripped`]）与 `OpenProcess` 被拒同样算「被拒」（IR-D-27）：
+/// 句柄被剥权（[`CandidateProbe::RightsStripped`]）与 `OpenProcess` 被拒同样算「被拒」：
 /// 打开是成功了，可拿到的句柄读不了内存，对用户来说是同一件事、同一句提示。
 #[must_use]
 pub fn unattached_outcome(first_pid: u32, probes: &[(u32, CandidateProbe)]) -> FindOutcome {
@@ -80,7 +80,7 @@ pub fn unattached_outcome(first_pid: u32, probes: &[(u32, CandidateProbe)]) -> F
     }
 }
 
-/// 模块枚举（`EnumProcessModulesEx`）失败的分类（IR-D-27）。
+/// 模块枚举（`EnumProcessModulesEx`）失败的分类。
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum ModuleEnumError {
     /// ERROR_ACCESS_DENIED：句柄没有 `VM_READ`（安全软件剥权）
@@ -105,7 +105,7 @@ pub fn classify_module_enum_error(last_error: u32) -> ModuleEnumError {
 /// 进程已经活了多少秒：`created_ms` / `now_ms` 都是 epoch 毫秒；时钟倒拨时按 0。
 ///
 /// 附着前的「活满 8 s」判定在带 `QUERY_INFORMATION` 的句柄上读不到进程时间时（剥权），
-/// 退回用只要 `QUERY_LIMITED_INFORMATION` 的 [`process_created_ms`] 算（IR-D-27）。
+/// 退回用只要 `QUERY_LIMITED_INFORMATION` 的 [`process_created_ms`] 算。
 #[must_use]
 pub fn age_sec_since(created_ms: i64, now_ms: i64) -> u64 {
     u64::try_from(now_ms.saturating_sub(created_ms)).unwrap_or(0) / 1000
@@ -167,7 +167,7 @@ mod imp {
             self.find_module_checked(want).ok().flatten()
         }
 
-        /// 同 [`ProcMem::find_module`]，但把枚举失败按原因分开（IR-D-27）：剥权类安全软件让
+        /// 同 [`ProcMem::find_module`]，但把枚举失败按原因分开：剥权类安全软件让
         /// `OpenProcess` 成功、句柄却没有 `VM_READ`，`EnumProcessModulesEx` 以 ERROR_ACCESS_DENIED 失败。
         pub fn find_module_checked(
             &self,
@@ -308,7 +308,7 @@ mod imp {
         Some(now.saturating_sub(created) / 10_000_000)
     }
 
-    /// 快照句柄的失败判定（C3-11）：`CreateToolhelp32Snapshot` 失败返回
+    /// 快照句柄的失败判定：`CreateToolhelp32Snapshot` 失败返回
     /// `INVALID_HANDLE_VALUE`（-1），不是空指针；旧实现用 `is_null()` 判，失败时会对伪句柄 -1
     /// 调 `CloseHandle` 并继续枚举。空句柄也一并当失败。
     pub(super) fn snapshot_failed(snap: HANDLE) -> bool {
@@ -374,7 +374,7 @@ mod imp {
         }
         // SAFETY: ptr 非空、指向 `buf` 内部至少 size_of::<VS_FIXEDFILEINFO>() 字节（上面已核）；
         // `buf` 仍存活。`Vec<u8>` 不保证 VS_FIXEDFILEINFO 的 4 字节对齐，所以按 read_unaligned
-        // 整体拷出，而不是对它取引用（C3-11）。VS_FIXEDFILEINFO 全是 u32，任意位型都合法。
+        // 整体拷出，而不是对它取引用。VS_FIXEDFILEINFO 全是 u32，任意位型都合法。
         let info = unsafe { std::ptr::read_unaligned(ptr as *const VS_FIXEDFILEINFO) };
         let major = info.dwFileVersionMS >> 16;
         let minor = info.dwFileVersionMS & 0xffff;
@@ -382,7 +382,7 @@ mod imp {
         Some(format!("{major}.{minor}.{build}"))
     }
 
-    /// 炉石 pid（D-19：跟窗 / 进程探测用）：只走进程快照（进程名）与顶层窗口枚举
+    /// 炉石 pid（跟窗 / 进程探测用）：只走进程快照（进程名）与顶层窗口枚举
     /// （`EnumWindows` + `GetWindowThreadProcessId`），**不打开进程、不读内存**。
     ///
     /// 多个同名进程时优先有主窗口的那个（与 [`find_hearthstone`] 的附着条件同向），否则取第一个。
@@ -402,7 +402,7 @@ mod imp {
         let mut probes: Vec<(u32, CandidateProbe)> = Vec::with_capacity(pids.len());
         for pid in pids {
             let Some(mem) = ProcMem::open(pid) else {
-                // 区分「权限被拒」与别的失败（进程刚退出等）：前者要给用户一句能照做的话（F2-10）
+                // 区分「权限被拒」与别的失败（进程刚退出等）：前者要给用户一句能照做的话
                 // SAFETY: GetLastError 无参数、只读本线程的错误码；紧跟在失败的 OpenProcess 之后调用。
                 let denied = unsafe { GetLastError() } == ERROR_ACCESS_DENIED;
                 probes.push((
@@ -416,7 +416,7 @@ mod imp {
                 continue;
             };
             // 进程活满 8s 且有顶层窗口再附着（闪屏期 Unity 还没加载 mono）。
-            // 剥权句柄读不到进程时间时退回只要 QUERY_LIMITED 的创建时间（IR-D-27），
+            // 剥权句柄读不到进程时间时退回只要 QUERY_LIMITED 的创建时间，
             // 否则永远卡在「还年轻」、走不到下面的模块枚举，也就判不出被剥权
             let age = process_age_sec(&mem).or_else(|| {
                 let created = process_created_ms(pid)?;
@@ -438,7 +438,7 @@ mod imp {
             }
             let mono = match mem.find_module_checked(MONO_DLL) {
                 Ok(Some(m)) => m,
-                // 句柄被剥掉 VM_READ：与 OpenProcess 被拒同一句提示（IR-D-27）
+                // 句柄被剥掉 VM_READ：与 OpenProcess 被拒同一句提示
                 Err(ModuleEnumError::AccessDenied) => {
                     probes.push((pid, CandidateProbe::RightsStripped));
                     continue;
@@ -497,7 +497,7 @@ mod imp {
     mod tests {
         use windows_sys::Win32::Foundation::INVALID_HANDLE_VALUE;
 
-        /// C3-11：快照失败返回的是 INVALID_HANDLE_VALUE（-1），不是空指针。
+        /// 快照失败返回的是 INVALID_HANDLE_VALUE（-1），不是空指针。
         #[test]
         fn snapshot_failure_is_invalid_handle_value() {
             assert!(super::snapshot_failed(INVALID_HANDLE_VALUE));
@@ -510,7 +510,7 @@ mod imp {
 /// FILETIME（1601-01-01 起的 100 ns 计数）→ UNIX epoch 毫秒；早于 1970 视为无效。
 ///
 /// 只有 Windows 实现与测试用它：按 `cfg(any(windows, test))` 只在这两处编译，不靠
-/// `#[allow(dead_code)]` 压非 Windows 构建的告警（IR-G2-04-r1）。
+/// `#[allow(dead_code)]` 压非 Windows 构建的告警。
 #[cfg(any(windows, test))]
 fn filetime_to_epoch_ms(ft: u64) -> Option<i64> {
     const EPOCH_DIFF_100NS: u64 = 11_644_473_600 * 10_000_000;
@@ -598,7 +598,7 @@ mod tests {
         assert!(body.contains("find_main_window("));
     }
 
-    /// F2-10：全部被拒才报 Denied；打开过任何一个（只是还没加载 mono）仍是 ProcessOnly。
+    /// 全部被拒才报 Denied；打开过任何一个（只是还没加载 mono）仍是 ProcessOnly。
     #[test]
     fn unattached_outcome_separates_access_denied() {
         use super::CandidateProbe::{Gone, NotReady, OpenDenied};
@@ -620,7 +620,7 @@ mod tests {
         ));
     }
 
-    /// IR-D-27：剥权类安全软件让 `OpenProcess` 成功、句柄却没有 `VM_READ`，模块枚举因
+    /// 剥权类安全软件让 `OpenProcess` 成功、句柄却没有 `VM_READ`，模块枚举因
     /// ERROR_ACCESS_DENIED 失败。旧实现把它算作「打开过」，落到 ProcessOnly：状态页永久「未附着」，
     /// 不给「权限被拒」的可操作提示。修后与 `OpenProcess` 被拒同样报 Denied。
     #[test]
@@ -641,7 +641,7 @@ mod tests {
         ));
     }
 
-    /// IR-D-27：模块枚举失败按 `GetLastError()` 分类——只有 ERROR_ACCESS_DENIED 算剥权；
+    /// 模块枚举失败按 `GetLastError()` 分类——只有 ERROR_ACCESS_DENIED 算剥权；
     /// 进程刚起时的 ERROR_PARTIAL_COPY（299）等仍按「还没就绪」。
     #[test]
     fn module_enum_errors_are_classified_by_last_error() {

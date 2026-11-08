@@ -1,5 +1,5 @@
-//! B1-13：Power.log「无法识别行」计数的反向护栏——全部金标输入（含真实日志与
-//! 真实格式夹具，明文 `input.log` 与压缩存放的 `input.log.gz` 都扫，IR-A-06）上计数必须为 0。
+//! Power.log「无法识别行」计数的反向护栏——全部金标输入（含真实日志与
+//! 真实格式夹具，明文 `input.log` 与压缩存放的 `input.log.gz` 都扫）上计数必须为 0。
 //!
 //! 计数口径是「已知结构前缀命中、正则失配」（`PowerLogParser::note_malformed`）：
 //! 客户端改版微调行格式时它才该涨；正常日志里一旦误报，状态页与悬浮层就会长期挂着
@@ -47,19 +47,19 @@ fn real_cases_not_scanned(root: &std::path::Path, scanned: &[std::path::PathBuf]
 
 #[test]
 fn golden_power_inputs_have_no_malformed_lines() {
-    // 缺金标目录一律失败，不当作通过（C3-01）
+    // 缺金标目录一律失败，不当作通过
     let root = hm_golden::require_golden().join("power");
     let mut dirs: Vec<_> = std::fs::read_dir(&root)
         .expect("读 fixtures/golden/power")
         .filter_map(Result::ok)
         .map(|e| e.path())
-        // 明文或 `.gz` 都算（IR-A-06：唯一的真实整局 real-bg-139963 只有 input.log.gz）
+        // 明文或 `.gz` 都算（唯一的真实整局 real-bg-139963 只有 input.log.gz）
         .filter(|p| hm_golden::case_file_exists(p, "input.log"))
         .collect();
     dirs.sort();
     // B3-18 退役 91 个合成战棋 case 后 336 个；扫描面塌了要红
     assert!(dirs.len() > 300, "金标 case 数不对：{}", dirs.len());
-    // IR-A-06：总数下限挡不住单份缺席——真实日志（`meta.source` 以 real 开头，含压缩存放的
+    // 总数下限挡不住单份缺席——真实日志（`meta.source` 以 real 开头，含压缩存放的
     // real-bg-139963 整局）一份都不许漏扫
     let missing_real = real_cases_not_scanned(&root, &dirs);
     assert!(

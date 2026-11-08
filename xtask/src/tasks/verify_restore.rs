@@ -2,7 +2,7 @@
 //!
 //! 校验战绩备份是否包含恢复所需的全套文件（N10）：活动快照、WAL、归档、pending 与清除日志；
 //! 只报告，不改文件。参数与 JS 版相同：第一个参数是目录（缺省 `%APPDATA%\hearthmate`，没有 APPDATA
-//! 时为仓库根）。口径与应用一致（IR-C-10）：快照与 WAL 至少其一即可；归档 JSONL 的坏行（崩溃留下的
+//! 时为仓库根）。口径与应用一致：快照与 WAL 至少其一即可；归档 JSONL 的坏行（崩溃留下的
 //! 半行）计为 skipped 并报数、不算失败；目录里有 manifest.json（备份包）时逐文件核对 bytes / sha256。
 //! 与 JS 版的差别只在报错括号里的原因文字（JSON 解析 / 读文件失败时 V8 与 Rust 的措辞不同）。
 
@@ -22,7 +22,7 @@ enum Kind {
     Journal,
 }
 
-/// 名字、类型、是否必需（JS 版 `EXPECTED`）。真源是 hm-data 的用户目录文件名（`USER_DATA_FILES` 的 `matches.json` + `.wal`、
+/// 名字、类型、是否必需。真源是 hm-data 的用户目录文件名（`USER_DATA_FILES` 的 `matches.json` + `.wal`、
 /// `match_archive_path`、`PENDING_MATCHES_FILE`、`match_clear_journal_path`；全景见 `crates/hm-data/src/lib.rs` 头注释），
 /// 前四个也在备份白名单 `BACKUP_USER_DATA_FILES` 里；单测 `expected_matches_hm_data_sources` 逐项对源码锁住。
 const EXPECTED: [(&str, Kind, bool); 5] = [

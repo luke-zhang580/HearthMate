@@ -94,7 +94,7 @@ impl Scheduler {
 
     /// 距下一次完整帧到期还有多久（ms；已到期为 0）。
     ///
-    /// hm-app 的进程内读取线程不采窗口（跟窗是独立线程），按它切自己的睡眠片（IR-D-03）。
+    /// hm-app 的进程内读取线程不采窗口（跟窗是独立线程），按它切自己的睡眠片。
     pub fn full_wait_ms(&self, now: u64) -> u64 {
         self.full_due_at.saturating_sub(now)
     }
@@ -323,7 +323,7 @@ mod tests {
         assert_eq!(s.sleep_ms(99999, true), 10);
     }
 
-    /// IR-D-03：进程内读取线程按「距完整帧到期」切睡眠片，周期与 `full_interval_ms` 一致。
+    /// 进程内读取线程按「距完整帧到期」切睡眠片，周期与 `full_interval_ms` 一致。
     #[test]
     fn full_wait_counts_down_to_the_full_frame_due_time() {
         let mut s = Scheduler::new(0);
