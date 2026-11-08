@@ -1,4 +1,4 @@
-//! 应用内「刷新原型库」（PR-01）的纯逻辑：云端草稿 → **合并候选库** + 差异报告。
+//! 应用内「刷新原型库」的纯逻辑：云端草稿 → **合并候选库** + 差异报告。
 //!
 //! 原则沿用 [`super::refresh`]：云端数据只产草稿，绝不直接覆盖人工策展的内容。落地方式：
 //!
@@ -36,7 +36,7 @@ pub const LIBRARY_FILE: &str = "archetypes.json";
 pub const LIBRARY_BACKUP_FILE: &str = "archetypes.json.bak";
 /// 草稿文件（人可读；应用只在「确认写入」时读它）。
 pub const DRAFT_FILE: &str = "archetypes.draft.json";
-/// 一次刷新看云端 top 多少个原型（与旧 `npm run refresh-archetypes` 缺省相同）。
+/// 一次刷新看云端 top 多少个原型（沿用旧版刷新脚本的缺省值）。
 pub const REFRESH_TOP_N: usize = 24;
 /// 新增条目至少保留几张核心卡（= `minMatches`）。
 pub const DRAFT_MIN_CORE_CARDS: usize = 2;
@@ -130,7 +130,7 @@ pub fn is_refresh_generated(library: &Value) -> bool {
     library.get("_source").and_then(Value::as_str) == Some(REFRESH_SOURCE_MARK)
 }
 
-/// 装配时的候选顺序：用户目录优先（R2 原口径），只有一个例外——
+/// 装配时的候选顺序：用户目录优先，只有一个例外——
 /// 用户目录里是**应用内刷新生成**的文件、而随包那份标注的补丁**更新**（应用升级带来了新的人工策展库）
 /// 时，随包的排前面，免得一次刷新把以后每个版本的内置库都遮住。手工放的用户库一律照旧优先。
 #[must_use]

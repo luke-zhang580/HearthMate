@@ -27,9 +27,9 @@
 //!
 //! Windows 边缘：目标被杀毒 / 句柄短暂占用时 rename 会抛
 //! `ERROR_ACCESS_DENIED / ERROR_SHARING_VIOLATION / ERROR_LOCK_VIOLATION / ERROR_ALREADY_EXISTS`，
-//! 最多试 4 次，两次之间退避 10 / 40 / 160 ms（TS 同步版「不能阻塞主线程」所以不 sleep，
-//! 而 Rust 侧写盘全在后台线程、启动读在 boot 里，几十毫秒可接受；杀软占用 10–100 ms
-//! 就足以让不退避的 4 连试全部落空）。读同理：3 次、退避 10 / 40 ms。
+//! 最多试 4 次，两次之间退避 10 / 40 / 160 ms（写盘全在后台线程、启动读在 boot 里，
+//! 几十毫秒的 sleep 可接受；杀软占用 10–100 ms 就足以让不退避的 4 连试全部落空）。
+//! 读同理：3 次、退避 10 / 40 ms。
 
 use std::fs;
 use std::io::{self, Write};
@@ -128,10 +128,10 @@ pub fn remove_file_logged(path: &Path, what: &str) -> bool {
 }
 
 /// 启动期清理：不属于本进程、且超过此年龄的 `.tmp` 残留才删
-/// （避免误删并行进程正在写的文件）。TS `STALE_TEMP_MAX_AGE_MS`。
+/// （避免误删并行进程正在写的文件）。
 pub const STALE_TEMP_MAX_AGE_MS: i64 = 60 * 60 * 1000;
 
-/// 原子写的耐久性档位（TS `AtomicWriteOptions`，规格 M6）。
+/// 原子写的耐久性档位。
 ///
 /// `fsync: false` 只省掉改名前后的刷盘（见模块头「耐久性」），**rename 仍然是原子的**——
 /// 崩溃时最坏是回到上一份完整内容。设置这类「丢最后一次改动无所谓、但每次拖动面板
@@ -164,9 +164,8 @@ impl AtomicWriteOptions {
 
 /// 临时文件名里的 8 位十六进制后缀。
 ///
-/// TS 用 `randomBytes(4)`；这里用「进程内单调计数 + 纳秒时钟」混合，
-/// 同进程同毫秒并发写同一文件不会互相覆盖（这正是 TS 注释里那条不变量），
-/// 不为此引入 rand 依赖。
+/// 用「进程内单调计数 + 纳秒时钟」混合而不是随机数：同进程同毫秒并发写同一文件
+/// 不会互相覆盖，也不为此引入 rand 依赖。
 fn temp_suffix() -> String {
     static COUNTER: AtomicU64 = AtomicU64::new(0);
     let seq = COUNTER.fetch_add(1, Ordering::Relaxed);
@@ -192,7 +191,7 @@ fn temp_path(file: &Path) -> Result<PathBuf, FsError> {
     )))
 }
 
-/// `path` 的父目录；没有父目录（纯文件名）时用 `.`，与 Node `path.dirname` 一致。
+/// `path` 的父目录；没有父目录（纯文件名）时用 `.`。
 pub(crate) fn parent_dir(path: &Path) -> PathBuf {
     match path.parent() {
         Some(p) if !p.as_os_str().is_empty() => p.to_path_buf(),
@@ -200,7 +199,7 @@ pub(crate) fn parent_dir(path: &Path) -> PathBuf {
     }
 }
 
-/// rename 是否值得重试（TS `RETRYABLE_RENAME_CODES` = EPERM / EACCES / EEXIST / EBUSY）。
+/// rename 是否值得重试（EPERM / EACCES / EEXIST / EBUSY 及 Windows 的同类错误码）。
 fn retryable_rename_error(error: &io::Error) -> bool {
     #[cfg(unix)]
     const CODES: &[i32] = &[
@@ -225,7 +224,7 @@ fn retryable_rename_error(error: &io::Error) -> bool {
         || error.kind() == io::ErrorKind::PermissionDenied
 }
 
-/// 读是否值得重试（TS `RETRYABLE_READ_CODES` = EIO / EPERM / EACCES / EBUSY）。
+/// 读是否值得重试（EIO / EPERM / EACCES / EBUSY 及 Windows 的同类错误码）。
 fn retryable_read_error(error: &io::Error) -> bool {
     #[cfg(unix)]
     const CODES: &[i32] = &[
@@ -331,9 +330,9 @@ fn write_file_atomic_inner(
     Ok(())
 }
 
-/// JSON.stringify 的 `indent` 第三参（TS `writeJsonAtomic(file, value, indent)`）。
+/// 写 JSON 时的缩进。
 ///
-/// `None` = 紧凑；`Some(n)` = n 个空格缩进，与 `JSON.stringify(v, null, n)` 逐字节一致
+/// `None` = 紧凑；`Some(n)` = n 个空格缩进，与旧版落盘格式逐字节一致
 /// （键后 `": "`、元素间 `,\n`、空数组 `[]`、空对象 `{}`）。
 ///
 /// # Errors
@@ -369,7 +368,7 @@ pub fn write_json_atomic<T: Serialize>(
 /// 有损解码后的整文件文本。
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct LossyText {
-    /// 文本；非法 UTF-8 字节已换成 U+FFFD（TS `readFileSync(file, 'utf8')` 同口径）。
+    /// 文本；非法 UTF-8 字节已换成 U+FFFD。
     pub text: String,
     /// 原文件含非法 UTF-8（GBK 记事本保存 / 半截写入）。调用方须**留底**原始字节并记 issue，
     /// 否则下一次落盘就会把替换字符写回去、原始字节再也找不回来。
@@ -411,8 +410,8 @@ pub fn read_bytes_limited_with_retry(file: &Path, max: u64) -> Result<Vec<u8>, i
 /// 持续失败由调用方决定降级，**绝不判成 JSON 损坏**。
 ///
 /// 按字节读、**有损解码**。以前用 `read_to_string`，文件里只要有一个非法 UTF-8
-/// 字节就报 `InvalidData`，被调用方当成读失败 → 该存储整个会话拒写（TS 是有损解码，
-/// 属移植回归）。现在非法字节换成 U+FFFD 并置 [`LossyText::lossy`]。
+/// 字节就报 `InvalidData`，被调用方当成读失败 → 该存储整个会话拒写（旧版是有损解码，
+/// 这是移植回归）。现在非法字节换成 U+FFFD 并置 [`LossyText::lossy`]。
 ///
 /// # Errors
 /// 重试耗尽后返回最后一次 I/O 错误。
@@ -469,7 +468,7 @@ fn parse_temp_name(name: &str) -> Option<(&str, u32)> {
     Some((base, pid.parse().ok()?))
 }
 
-/// [`cleanup_stale_temp_files`] 的筛选口径（TS 的同名 opts）。
+/// [`cleanup_stale_temp_files`] 的筛选口径。
 #[derive(Debug, Clone, Default)]
 pub struct StaleTempOptions<'a> {
     /// 只清同名目标的残留（各存储各扫自己的文件）；`None` = 该目录下全部。

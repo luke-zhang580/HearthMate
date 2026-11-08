@@ -1,4 +1,4 @@
-//! 「对手原型 × 我的卡组」对阵矩阵（PR-02）的纯函数。
+//! 「对手原型 × 我的卡组」对阵矩阵的纯函数。
 //!
 //! 输入是战绩页当前范围里**已命中筛选**的记录（`MatchStore::archetype_matrix` 负责范围、筛选与
 //! 卡组码 → 牌表指纹），这里只做分桶：
@@ -7,7 +7,7 @@
 //! - 行 = 记录里的 `oppArchetype.id`，没有的记作「未识别」行（`id` 为空串，总在最后）；
 //! - 列 = 我的卡组（同牌表合并），按场次取前 [`MATRIX_MAX_DECKS`] 套，其余并成一列「其他」；
 //! - 每格是胜 / 负 / 平桶；另外数出每行里有几局是离线回填；
-//! - 每格另附展示投影（胜率 / 色阶，r10 补缺：TS `archetypeMatrix.ts` 的 `rateOf` / `fillBucketCell`），
+//! - 每格另附展示投影（胜率 / 色阶），
 //!   渲染层不再自己算 `round(w / (w + l) × 100)` 与比 56 / 45。
 //!
 //! 行名在这里按当前原型库解析（战绩里只存 id）；库里已经没有的 id 原样显示。
@@ -25,7 +25,7 @@ pub const MATRIX_MAX_DECKS: usize = 8;
 /// 「其他卡组」列的键。
 pub const OTHER_DECKS_KEY: &str = "*";
 
-/// 对阵矩阵的四个结构体是 IPC 契约（`get-archetype-matrix` 的返回，TS 由它生成）：定义在
+/// 对阵矩阵的四个结构体是 IPC 契约（`get-archetype-matrix` 的返回）：定义在
 /// `hm_contract::ipc`，这里保留旧路径。
 pub use hm_contract::ipc::{
     ArchetypeLibraryInfo, ArchetypeMatrix, ArchetypeMatrixDeck, ArchetypeMatrixRow,
@@ -313,7 +313,7 @@ mod tests {
         assert_eq!(gone.total.tied, 1);
         assert_eq!(m.rows[2].name, "");
         assert_eq!(m.rows[2].total.total, 1);
-        // r10 补缺：每格的展示投影与 cells 逐格对齐（胜率 / 色阶），合计列另给
+        // 每格的展示投影与 cells 逐格对齐（胜率 / 色阶），合计列另给
         let views = face.cell_views.as_deref().unwrap_or_default();
         assert_eq!(views.len(), face.cells.len());
         assert_eq!(
@@ -332,7 +332,7 @@ mod tests {
         );
     }
 
-    /// `rendererArchetypeMatrix.test.ts` 的攻击德一行：5-2（7 局）与 0-1（1 局）都给胜率与色阶；
+    /// 攻击德一行：5-2（7 局）与 0-1（1 局）都给胜率与色阶；
     /// 空格不写胜率（界面写「—」挂 `.matrix-empty-cell`）。
     #[test]
     fn cell_views_match_ts_fill_bucket_cell() {

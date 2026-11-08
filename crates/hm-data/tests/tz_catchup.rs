@@ -209,7 +209,7 @@ fn utc8_live_then_catchup_dedupes_to_one_record() {
     assert_eq!(store.len(), 1, "不得复制战绩");
 }
 
-/// 把 hm-core 的竞技场事件接到 store：直接走生产接线（TD-02 后两边同一个类型）。
+/// 把 hm-core 的竞技场事件接到 store：直接走生产接线（两边是同一个事件类型）。
 fn apply(store: &mut ArenaStore, ev: &ArenaEvent) {
     hm_data::arena::apply_arena_event(store, ev, false);
 }
@@ -274,7 +274,7 @@ fn utc8_live_arena_runs_keep_match_in_old_run() {
     );
 }
 
-/// CR-01（追赶）：冷启动整读 Arena.log，目录名 / mtime / now 必须在同一墙钟帧里换算。
+/// 竞技场追赶：冷启动整读 Arena.log，目录名 / mtime / now 必须在同一墙钟帧里换算。
 /// 修复前追赶偏晚 8 h 并被钳到 now，所有事件挤到同一时刻。
 #[test]
 fn utc8_catchup_arena_events_land_on_local_epoch() {
@@ -328,7 +328,7 @@ fn rec(ts: i64, duration: Option<i64>, deck_name: Option<&str>) -> serde_json::V
     v
 }
 
-/// CR-02b（兜底）：追赶重放命中同 sourceKey 的已有记录时，`ts` / `durationSec`
+/// 追赶重放的兜底：命中同 sourceKey 的已有记录时，`ts` / `durationSec`
 /// 以原记录为准，追赶只补缺失字段——否则错时区的追赶 ts 会改写正确的实时 ts。
 #[test]
 fn replay_merge_keeps_original_ts_and_duration() {
@@ -362,7 +362,7 @@ fn replay_merge_keeps_original_ts_and_duration() {
     assert_eq!(list[0].duration_sec, 230, "缺失（0）由追赶补齐");
 }
 
-/// A1-01 ①（跨午夜）：炉石 09-09 23:00 启动（目录名日期 09-09），00:37 开打、00:41 结束。
+/// 跨午夜：炉石 09-09 23:00 启动（目录名日期 09-09），00:37 开打、00:41 结束。
 /// 01:30 重启追赶：游标首行必须参照目录名的**完整时刻**（23:00 → 00:37 是回退 → 进一天），
 /// 否则整局落到 09-09 00:41（比会话启动还早 22 h）→ 与实时差 24 h → 每次重启复制一条。
 #[test]
@@ -415,7 +415,7 @@ fn dst_spring_forward_catchup_matches_live() {
     assert_eq!(n, 1);
 }
 
-/// A1-06 ①（Tracker 追赶，目录名无日期）：回落「mtime 所在的**本地**日」。
+/// Tracker 追赶、目录名无日期：回落「mtime 所在的**本地**日」。
 /// mtime 落在本地 00:00–08:00（UTC 还是前一天），两个时间帧才分得开。
 #[test]
 fn utc8_catchup_without_dir_date_folds_on_local_mtime_day() {
@@ -475,7 +475,7 @@ fn catchup_with_hint(
     out
 }
 
-/// A1-01 ② / B1-08（跨多日）：炉石 09-08 09:00 启动一直开着，09-10 21:37 打了这局。
+/// 跨多日：炉石 09-08 09:00 启动一直开着，09-10 21:37 打了这局。
 /// 目录名日期 + 首行参照都推不出「已过两天」（中间没有回退）；watcher 预扫回放区间、
 /// 以 mtime 锚死最后一行，Tracker 首行才落在 09-10。
 #[test]
@@ -520,7 +520,7 @@ fn utc8_catchup_mid_file_window_uses_tail_anchor() {
     assert_eq!(stale[1].ts - ts[1], -DAY);
 }
 
-/// A1-01 ③（兜底）/ 真机缺陷 #3：`sourceKey` 完全相同（含会话键与 100 ns 精度的行时刻）时，
+/// 同 sourceKey 兜底（真机缺陷 #3）：`sourceKey` 完全相同（含会话键与 100 ns 精度的行时刻）时，
 /// `append_unique` 不再看时刻——追赶游标错日（整日偏差）、被 Power.log 修改时间钳住、截断后写回按当天折日
 /// （非整日偏差）都还是同一局，不复制战绩；时刻以原记录为准。
 #[test]
@@ -574,7 +574,7 @@ fn second_game_lines() -> Vec<String> {
     .collect()
 }
 
-/// A1-02（CR-07 残留）：回放读失败后从 `line_start` 整段重放。重放前必须
+/// 回放读失败后从 `line_start` 整段重放。重放前必须
 /// `restart_power_catchup()`——日期游标（单调水位停在失败点 22:40）与在途对局一起作废，
 /// 否则同一局第二次投出的 ts 被钳到 22:40（与首轮差 ~58 分钟）→ `append_unique` 走碰撞键复制战绩。
 #[test]
@@ -613,10 +613,10 @@ fn utc8_catchup_retry_restarts_the_day_cursor() {
     assert_eq!(store.len(), 1, "同一局只落一条");
 }
 
-/// IR-A-01（A1-01 / B1-08 残留）：炉石常开不关，会话目录 09-09 19:00；09-09 20:00 打 A、
+/// 炉石常开不关，会话目录 09-09 19:00；09-09 20:00 打 A、
 /// 次日 09-10 19:45 打 B，两局都被实时记过。09-10 20:20 重启追赶：B 的开局时刻比 A 的结束时刻
 /// 早不到 1 h，游标判为「乱序」不进日；旧实现的单调水位跨局共用，把 B 整局钳到 A 的结束时刻
-/// （20:04:07），与实时差 15 min——既不在 ±30 s 内、也不是整日倍数，A1-01 ③ 的 24 h 兜底接不住，
+/// （20:04:07），与实时差 15 min——既不在 ±30 s 内、也不是整日倍数，整日偏差的 24 h 兜底接不住，
 /// 每次重启复制一条 B。水位只在同一局内生效：B 的追赶 ts 与实时差 0 或整日倍数，落库合并。
 /// 预扫尾锚同样判不出这次跨日，带不带预扫两种口径都要成立。
 #[test]
@@ -698,7 +698,7 @@ fn arena_catchup_ts(session: &str, text: &str, mtime: i64, now: i64) -> Vec<Opti
         .collect()
 }
 
-/// A1-06 ①（竞技场追赶 + 多日回退 + mtime 落在本地 00:00–08:00）：P2-13 的文件尾对齐必须
+/// 竞技场追赶 + 多日回退 + mtime 落在本地 00:00–08:00：文件尾对齐必须
 /// 在墙钟帧里折 mtime（arena.rs `prepare_catchup_alignment`）。本地 09-10 06:40 = 09-09 22:40Z：
 /// 按 UTC 折日锚点就早一天，对齐不生效，首轮落到目录名那天（09-08）。
 #[test]
@@ -719,7 +719,7 @@ fn utc8_arena_catchup_aligns_on_local_mtime_day() {
     );
 }
 
-/// A1-06 ①（竞技场追赶，目录名无日期）：回落 mtime 单次回卷，锚点必须先换进墙钟帧
+/// 竞技场追赶、目录名无日期：回落 mtime 单次回卷，锚点必须先换进墙钟帧
 /// （arena.rs `resolve_line_wall` 的 `anchor_to_wall(session_anchor_ms)`）。
 #[test]
 fn utc8_arena_catchup_without_dir_date_folds_on_local_mtime() {

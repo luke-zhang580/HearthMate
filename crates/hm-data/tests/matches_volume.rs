@@ -11,10 +11,10 @@
 //! Linux 保留 `/proc/self/status` VmRSS / VmHWM；失败输出 memoryError，不填 0。峰值包含造夹具，
 //! 阶段快照不是该阶段瞬时峰值。`BENCH_INPUT` 保存数量、字节数和摘要；输入刚写完、文件缓存已热，
 //! 首次索引指索引尚不存在，不是磁盘冷启动。新实测统一记录在 ROADMAP，不覆盖下方历史机器结果。
-//! 计时段名沿用 TS 的 `page(...)`，现在测的是列表 IPC 的 `MatchStore::page_view`（只投影列表行）；
+//! 计时段名沿用旧版基准的 `page(...)`，现在测的是列表 IPC 的 `MatchStore::page_view`（只投影列表行）；
 //! 下方历史结果是当时的 `MatchStore::page`（还原整条记录）测的，两者不能直接对比。
 //!
-//! # M-09 正式基准（`--release`，r13 int13g @ c87c334d，aarch64 Linux，3 项全过，总耗时 22.57 s）
+//! # 正式基准（`--release`，c87c334d，aarch64 Linux，3 项全过，总耗时 22.57 s）
 //!
 //! 2000 活动 + 1 万归档（`bench_matches_volume`）：
 //!
@@ -37,8 +37,8 @@
 //!
 //! 旧记录（无 `sourceKey`，`bench_summary_reply_legacy_records`）：open 509.6 ms，page(含归档) 首次 3.71 s，
 //! summary(含归档) 首次 263.9 ms，summary_reply(含归档) 首次（本体已缓存）254.7 ms / 命中缓存 19.1 µs，
-//! 落库后整份现算 274.0 ms。这一组是 **r14-m09 修复前**的数值（P2）：`scope(true)` 每次为活动集
-//! 2000 条旧记录重算去重键（≈245 ms）。r14-m09 起活动集键做内存增量记忆，修后实测（2026-10-11 @ 0130d221，
+//! 落库后整份现算 274.0 ms。这一组是**活动集键增量记忆修复前**的数值：`scope(true)` 每次为活动集
+//! 2000 条旧记录重算去重键（≈245 ms）。修后活动集键做内存增量记忆，实测（2026-10-11 @ 0130d221，
 //! 同机同口径，只跑本项）：summary(含归档) 首次 24.9 ms，summary_reply(含归档) 首次（本体已缓存）13.4 ms / 命中缓存
 //! 14.8 µs，带筛选首次 24.6 ms，落库后整份现算 29.9 ms——均低于百毫秒判据；open 521.7 ms、page(含归档) 首次 3.42 s 不在
 //! 本次修复范围内。
@@ -174,7 +174,7 @@ fn current_process_reports_nonzero_resident_memory() {
     #[cfg(target_os = "linux")]
     assert!(sample.peak_resident_bytes >= sample.resident_bytes);
     // Windows 的 `PeakWorkingSetSize` 由内存管理器惰性更新：同一二进制里并行用例猛分配、全机内存
-    // 吃紧时，它会短暂落后于同一次读数里的 `WorkingSetSize`（H-154 在 V47 全工作区跑里实测过一次），
+    // 吃紧时，它会短暂落后于同一次读数里的 `WorkingSetSize`（全工作区并行跑时实测过一次），
     // 所以这里只钉「峰值可读且非零」，不比两者大小。
     #[cfg(windows)]
     assert!(
@@ -334,7 +334,7 @@ fn bench_matches_volume() {
 
 /// `summary_reply` 的计时——本体已缓存时的首次派生、回包命中、带筛选首次，以及**每局落库后的首次**
 /// （本体与回包一起作废、整份现算：生产里每局一次的真实代价）。判据（验收 §5-1）：命中远低于
-/// `page(含归档)` 单次；落库后首次若接近百毫秒级，NEW-w2-deck-matches-02 升 P2。
+/// `page(含归档)` 单次；落库后首次若接近百毫秒级即视为退化。
 fn summary_reply_timings(store: &mut MatchStore, filter: &hm_data::matches::filter::MatchFilter) {
     let (r, _) = time(
         "summary_reply(含归档) 首次（本体已缓存）",
@@ -368,18 +368,18 @@ fn summary_reply_timings(store: &mut MatchStore, filter: &hm_data::matches::filt
     });
 }
 
-/// M-09 变体：活动集与归档全是没有 `sourceKey` 的旧记录——去重键要把双方出牌 JSON 序列化后再
+/// 基准的旧记录变体：活动集与归档全是没有 `sourceKey` 的旧记录——去重键要把双方出牌 JSON 序列化后再
 /// SHA-256（release 约 120 µs / 条）。
 ///
-/// r13 实测（修复前）：`scope(true)` **每次**为活动集 2000 条重算一遍（≈245 ms，持 matches 锁），不只是首次——每次
+/// 修复前实测：`scope(true)` **每次**为活动集 2000 条重算一遍（≈245 ms，持 matches 锁），不只是首次——每次
 /// 落库后、每个新筛选、每次 `page(含归档)` / `archetype_matrix(含归档)` / 归档行 `find_record` 都再付；`set_note` /
 /// `patch_missing_sidecar` 按键找活动集那一条也逐条现算。
 ///
-/// r14-m09 起活动集键做内存增量记忆（不改写 `sourceKey`、不改落盘格式）：第一次含归档的取数现建一次（并进
+/// 修后活动集键做内存增量记忆（不改写 `sourceKey`、不改落盘格式）：第一次含归档的取数现建一次（并进
 /// 「page(含归档) 首次」，那一行仍以加载归档缓存的 1 万条 legacy 键为主，≈3.7 s 一次性），之后由写入点增量维护。
 /// 期望（`--release`，编排者实跑后把实测回填到这里与文件头）：
 ///
-/// | 项 | r13（修复前） | 期望（r14-m09 后） | 实测 |
+/// | 项 | 修复前 | 期望（修后） | 实测 |
 /// | --- | --- | --- | --- |
 /// | page(含归档) 首次 | 3.71 s | ≈3.7 s（一次性：归档缓存 + 记忆现建） | 待回填 |
 /// | summary(含归档) 首次 | 263.9 ms | 首次后 < 30 ms（≈ 主路径 25 ms） | 待回填 |
@@ -568,7 +568,7 @@ fn trim_updates_archive_index_incrementally() {
     );
 }
 
-/// B4-04②：同一局同时出现在活动集与归档（恢复旧备份 / 「归档已写、Trim WAL 未写」的崩溃窗口）
+/// 同一局同时出现在活动集与归档（恢复旧备份 / 「归档已写、Trim WAL 未写」的崩溃窗口）
 /// 时，含归档的列表与汇总按 `match_record_key` 去重、活动集优先。
 #[test]
 fn records_in_scope_dedupes_active_over_archive() {
@@ -612,7 +612,7 @@ fn records_in_scope_dedupes_active_over_archive() {
     assert_eq!(months_total, 1, "按月胜负也不重复计");
 }
 
-/// B4-04①：恢复一份不含归档的备份（备份时还没滚动过）——现存归档（其中的记录在备份快照里仍在活动集）要一并挪进
+/// 恢复一份不含归档的备份（备份时还没滚动过）——现存归档（其中的记录在备份快照里仍在活动集）要一并挪进
 /// 回滚目录，否则同一局同时在活动集与归档里，且之后每次滚动还会把它们再归档一遍。
 #[test]
 fn restoring_a_backup_without_archive_does_not_duplicate_records() {

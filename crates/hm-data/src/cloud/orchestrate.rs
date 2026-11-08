@@ -1,7 +1,7 @@
 //! 云统计编排的**纯策略层**。
 //!
-//! TS 的 `mainCloud.ts` 一半是 Electron 定时器与 `AppContext` 读写（那部分归 hm-app），
-//! 一半是「此刻该不该刷 / 刷完怎么记时间戳 / 退避多久」的判定。本模块只移植后者，
+//! 云统计编排一半是宿主定时器与 `AppContext` 读写（那部分归 hm-app），
+//! 一半是「此刻该不该刷 / 刷完怎么记时间戳 / 退避多久」的判定。本模块只放后者，
 //! hm-app 的 `Stores` 直接拿这些判定函数接定时器，不再抄一遍策略。
 
 use super::parse::{
@@ -34,7 +34,7 @@ pub fn bg_leaderboard_refresh_blocked(now: i64, success_at: i64, failed_at: i64)
     failed_at > 0 && now - failed_at < BG_LEADERBOARD_RETRY_MS
 }
 
-/// 连续全失败次数与退避（TS 的模块级 `cloudStatsRetryFailCount`）。
+/// 连续全失败次数与退避。
 ///
 /// **成功刷新后必须归零**；`stopCloudStats` 也要清掉，以免禁用后再开沿用旧退避。
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
@@ -108,12 +108,11 @@ pub struct CloudRefreshOutcome {
 }
 
 impl CloudRefreshOutcome {
-    /// 按 TS `refreshCloudStats` 尾部的口径组装。
+    /// 一轮刷新收尾时组装三个时间戳与下一步动作。
     ///
-    /// `fetchedAt` **只**在新鲜路径取值。TS 曾写 `?? svc.staleUpdatedAt`，
-    /// 把「过期缓存的落盘时间」当抓取时间填进来，状态页会拿一份几天前的缓存显示
-    /// 「更新于 …」；这里严格分离，全部 stale 回落时 `fetched_at` 保持缺省，
-    /// 由 `stale_at` 如实交代缓存时间（该路径 `cloudDegraded()` 同时为真）。
+    /// `fetchedAt` **只**在新鲜路径取值。旧版曾把「过期缓存的落盘时间」当抓取时间填进来，
+    /// 状态页会拿一份几天前的缓存显示「更新于 …」；这里严格分离，全部 stale 回落时
+    /// `fetched_at` 保持缺省，由 `stale_at` 如实交代缓存时间（该路径 `cloudDegraded()` 同时为真）。
     #[must_use]
     pub fn from_round(
         sizes: CloudFetchSizes,
@@ -138,7 +137,7 @@ impl CloudRefreshOutcome {
     }
 }
 
-/// 启动首刷延迟（TS `syncCloudStats` 里的 `cloudStartupDelayMs(age)`）。
+/// 启动首刷延迟（按最旧缓存的年龄定）。
 #[must_use]
 pub fn startup_delay_ms(oldest_cache_age_ms: Option<f64>) -> i64 {
     super::parse::cloud_startup_delay_ms(
@@ -163,7 +162,7 @@ pub fn resolve_arena_cloud_slice(
     CloudSlice {
         constructed_rank: settings.constructed_rank.clone(),
         constructed_time: settings.constructed_time.clone(),
-        // TS 的 `cloudSliceFromSettings` 不带 format：由对局注入，这里保持缺省
+        // format 不从设置来：由对局注入，这里保持缺省
         constructed_format: None,
         bg_mmr_slice: settings.bg_mmr_slice.clone(),
         bg_time_slice: settings.bg_time_slice.clone(),

@@ -3,7 +3,7 @@
 //! # 磁盘格式
 //!
 //! `<userData>/cloud-endpoints.json`：`CloudEndpointsConfig` 的**部分**字段（逐字段校验，
-//! 非法字段回退内置）。与 TS 逐字节兼容：老用户已有的覆盖文件继续生效。
+//! 非法字段回退内置）。与旧版数据兼容：老用户已有的覆盖文件继续生效。
 
 use crate::cards::firestone::FirestonePack;
 use regex::Regex;
@@ -25,7 +25,7 @@ pub struct CloudEndpointsConfig {
     pub constructed_overview_path: String,
     pub constructed_archetype_path: String,
     pub arena_discover_path: String,
-    /// 战棋饰品统计。覆盖文件里没有这个键（老用户）→ 用内置（R2）。
+    /// 战棋饰品统计。覆盖文件里没有这个键（老用户）→ 用内置。
     pub bg_trinket_stats_path: String,
 }
 
@@ -38,7 +38,7 @@ impl Default for CloudEndpointsConfig {
     }
 }
 
-/// 内置默认端点（TS 的 `DEFAULT_CLOUD_ENDPOINTS`，逐字符一致）。
+/// 内置默认端点。
 #[must_use]
 pub fn default_cloud_endpoints() -> CloudEndpointsConfig {
     CloudEndpointsConfig {
@@ -58,7 +58,7 @@ pub fn default_cloud_endpoints() -> CloudEndpointsConfig {
     }
 }
 
-/// 端点配置的字段名（`base` 以外的路径字段），与 JSON 键逐字一致。
+/// 端点配置的字段名（`base` 以外的路径字段）；`key()` 给出覆盖文件里的 JSON 键。
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
 pub enum EndpointField {
     Base,
@@ -69,7 +69,7 @@ pub enum EndpointField {
     ConstructedOverviewPath,
     ConstructedArchetypePath,
     ArenaDiscoverPath,
-    /// WP-4C
+    /// 战棋饰品统计（后加的键，老覆盖文件里可以没有）。
     BgTrinketStatsPath,
 }
 
@@ -106,7 +106,7 @@ impl EndpointField {
     }
 }
 
-/// 路径字段（不含 `base`），顺序与 TS 的 `ENDPOINT_PATH_PLACEHOLDERS` 一致（WP-4C 的饰品统计追加在末尾）。
+/// 路径字段（不含 `base`）；后加的饰品统计排在末尾。
 pub const ENDPOINT_PATH_FIELDS: [EndpointField; 8] = [
     EndpointField::BgHeroOverviewPath,
     EndpointField::ArenaCardsPath,
@@ -430,7 +430,7 @@ mod tests {
         assert_eq!(out.rejected, vec!["bgHeroOverviewPath"]);
     }
 
-    /// R2：老用户的覆盖文件没有 `bgTrinketStatsPath` → 该字段用内置；
+    /// 老用户的覆盖文件没有 `bgTrinketStatsPath` → 该字段用内置；
     /// 新键可覆盖，但必须保留 `{time}` 占位符。
     #[test]
     fn trinket_stats_path_is_optional_in_override_file() {

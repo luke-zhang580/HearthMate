@@ -1,7 +1,6 @@
-//! 轮次排序、对局归属与 W/L 记账（TS：`archive/electron-ts:src/main/arenaStore.ts` 里的纯函数
-//! + `archive/electron-ts:src/main/arenaRuns.ts` 中与云统计无关的那部分）。
+//! 轮次排序、对局归属与 W/L 记账。
 //!
-//! # 对局怎么钉到轮次上（规格 D3）
+//! # 对局怎么钉到轮次上
 //!
 //! 先按时间窗双指针分组（每轮窗口 `[startTs, 下一轮 startTs)`，早于首轮的不归任何轮），
 //! 再让**开局码牌表指纹**覆盖时间窗的结论：
@@ -23,13 +22,13 @@
 //!
 //! # 不在本模块的部分
 //!
-//! `arenaRuns.ts` 的行构建（`buildArenaRunRows`）要 `cardsDb` / 云统计 / 每抓评分，
+//! 轮次行的构建要 `cardsDb` / 云统计 / 每抓评分，
 //! 由 [`super::view::ArenaViewBuilder`] 构造类型化行；宿主只装配输入与缓存。
 
 use hm_core::types::{ArenaMode, ArenaPick, ArenaRun, ArenaRunTally};
 use indexmap::IndexMap;
 
-/// 卡组码 → 牌表指纹（TS `deckListFingerprint`，实现在 `hm_core::deckstring`）。
+/// 卡组码 → 牌表指纹（实现在 `hm_core::deckstring`）。
 ///
 /// 取 `None` 表示「这串码解不出牌表」，归属退回纯时间窗。
 pub type DeckFingerprintFn<'a> = &'a dyn Fn(&str) -> Option<String>;
@@ -196,7 +195,7 @@ pub fn arena_run_tally_of(record: &ArenaRunRecord) -> ArenaRunTally {
 ///
 /// - 现算 0 局不写（还没打，或早已滚出活动集）；
 /// - **只增不减**：现算局数少于已固化的（活动集滚动归档，局面滚出统计窗口）不覆盖——这正是固化的意义；
-///   清除战绩改走 `clear_run_tallies` 显式清零（IR2-I-05 裁决：清零随撤销一并恢复），不属于这里的「不覆盖」分支；
+///   清除战绩改走 `clear_run_tallies` 显式清零（用户 2026-09-24 裁决：清零随撤销一并恢复），不属于这里的「不覆盖」分支；
 /// - 局数不少、分账不同（新打了一局 / 同局数的结果更正）才写。
 #[must_use]
 pub fn arena_run_tally_update(
@@ -270,7 +269,7 @@ pub fn group_arena_matches_by_run<'a>(
     out
 }
 
-/// 牌表指纹 → 用过该牌表的轮次下标（TS `arenaRunDeckFingerprints`，规格 D3）。
+/// 牌表指纹 → 用过该牌表的轮次下标。
 fn arena_run_deck_fingerprints(
     runs: &[ArenaRun],
     fingerprint_of: Option<DeckFingerprintFn<'_>>,
@@ -293,7 +292,7 @@ fn arena_run_deck_fingerprints(
     by_fp
 }
 
-/// 单局归属：开局码指纹优先，时间窗兜底（TS `resolveArenaRunIndex`，规格 D3）。
+/// 单局归属：开局码指纹优先，时间窗兜底。
 fn resolve_arena_run_index(
     m: &ArenaMatchRef<'_>,
     window_index: Option<usize>,

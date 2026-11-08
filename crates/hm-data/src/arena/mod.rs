@@ -1,5 +1,4 @@
-//! 竞技场轮次存储与相关纯逻辑（TS：`archive/electron-ts:src/main/arena{Store,Runs,Repair,Season,Live,DeckSync}.ts`
-//! + `src/shared/arena.ts`）。
+//! 竞技场轮次存储与相关纯逻辑。
 //!
 //! | 子模块 | 管什么 |
 //! | --- | --- |
@@ -13,12 +12,12 @@
 //! | [`memory_deck`] | 侧车牌表选择与去重，主牌规范化、低频帧统计 |
 //! | [`live`] | 直播选秀态（进行中轮次、已入组牌、三选一取用优先级） |
 //! | [`wiring`] | 日志事件 → 存储的接线（[`apply_arena_event`]，实时与冷启动追赶共用） |
-//! | [`packages`] | 本机「传说 → 组卡」表（`arena-packages.json`）与对手传说组提示判定（WP-4D，F1-06 c） |
-//! | [`draft_view`] | 竞技场选秀悬浮层的展示投影 `AppState.arenaDraft`（WASM 批 5 O-06：舞台评分格 / 原因胶囊 / 列表行文案） |
+//! | [`packages`] | 本机「传说 → 组卡」表（`arena-packages.json`）与对手传说组提示判定 |
+//! | [`draft_view`] | 竞技场选秀悬浮层的展示投影 `AppState.arenaDraft`（舞台评分格 / 原因胶囊 / 列表行文案） |
 //!
 //! # 一条贯穿全模块的口径：时间用日志钟，不用墙钟
 //!
-//! 轮次的 `startTs` 优先取日志事件时间（规格 P1-5）。W/L 窗口按对局的日志时间过滤，
+//! 轮次的 `startTs` 优先取日志事件时间。W/L 窗口按对局的日志时间过滤，
 //! 两者必须同钟——否则冷启动 catchup 快放历史日志时，轮次窗口会整体错位、
 //! W/L 绑到错的轮次上。只有拿不到可靠日志时间时才回退墙钟。
 

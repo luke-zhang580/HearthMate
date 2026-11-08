@@ -5,12 +5,12 @@
 //! 赛季起点 = 补丁日（若可用且不在未来），否则**回退 30 天**。
 //! 摘要（`arenaSeasonRecap`）、竞技场页主列表（`arenaRunsInSeason`）、
 //! 「高胜场次」列表（`arenaSeasonHighWinRuns`）必须共用同一个 `seasonStart`——
-//! 此前摘要按本补丁算、列表却铺全量，上个补丁的轮次会一直挂着（规格 R-27）。
+//! 此前摘要按本补丁算、列表却铺全量，上个补丁的轮次会一直挂着。
 //!
 //! 无补丁日时的 30 天回退窗口按小时对齐（[`arena_season_clock`]），
 //! 否则 `startTs` 每帧都变，整份 state 会被当成有变更重发。
 //!
-//! 「只汇总本地跑次，不编造社区套」——TS 文件头那句话在这里同样成立。
+//! 本模块只汇总本地跑次，不编造社区套。
 //!
 //! # 两种赛制分列
 //!
@@ -55,9 +55,8 @@ const NORMAL_RECORD_TONE: (i64, i64) = (NORMAL_ARENA_MAX_WINS, 1);
 /// 地下 ≥7 胜（回本）ok、结束且 ≤3 胜 err。
 const UNDERGROUND_RECORD_TONE: (i64, i64) = (7, 3);
 
-/// 一轮 W-L 胶囊的判色（TS `src/shared/arena.ts` 的 `arenaRecordTone`，UI 规范 §5.6，
-/// WASM 批 1 起随 `get-arena-runs` 行下发 `tone`）：达到赛制的「好成绩」线即 `ok`；已结束且不高于
-/// 「差成绩」线即 `err`；进行中的轮次不标红；其余不上色（`None`，即 TS 的空串）。
+/// 一轮 W-L 胶囊的判色（随 `get-arena-runs` 行下发 `tone`）：达到赛制的「好成绩」线即 `ok`；已结束且不高于
+/// 「差成绩」线即 `err`；进行中的轮次不标红；其余不上色（`None`）。
 #[must_use]
 pub fn arena_record_tone(format: ArenaMode, wins: i64, done: bool) -> Option<ArenaRecordTone> {
     let (ok, err) = match format {
@@ -73,12 +72,10 @@ pub fn arena_record_tone(format: ArenaMode, wins: i64, done: bool) -> Option<Are
     }
 }
 
-/// 「高胜场次」列表里每一轮的名次（TS `appArena.ts` 的
-/// `arenaHighWinRuns(visible).sort((a, b) => b.wins - a.wins || (b.score ?? 0) - (a.score ?? 0))`；
-/// WASM 批 1 起随 `get-arena-runs` 行下发 `highWinRank`）。
+/// 「高胜场次」列表里每一轮的名次（随 `get-arena-runs` 行下发 `highWinRank`）。
 ///
 /// 入选门槛与赛季摘要 `highWins` 是同一个 [`arena_high_wins_threshold`]（按赛制）；排序胜场降序、
-/// 同胜场套分降序（缺套分按 0），再相同保持输入顺序（JS `Array.prototype.sort` 是稳定排序）。
+/// 同胜场套分降序（缺套分按 0），再相同保持输入顺序（稳定排序）。
 /// 返回与输入等长，未入选的轮次是 `None`。`runs` 应是竞技场页的列表顺序（赛季内、新的在前）。
 #[must_use]
 pub fn arena_high_win_ranks(runs: &[ArenaSeasonRow]) -> Vec<Option<i64>> {
@@ -147,7 +144,7 @@ pub struct ArenaSeasonRow {
     pub format: ArenaMode,
 }
 
-/// 一位小数四舍五入（TS `Math.round(x * 10) / 10`）。
+/// 一位小数四舍五入。
 fn round1(value: f64) -> f64 {
     (value * 10.0).round() / 10.0
 }
@@ -295,8 +292,8 @@ mod tests {
         assert!(only_normal.normal.is_some() && only_normal.underground.is_none());
     }
 
-    /// W-L 胶囊判色与 TS `arenaRecordTone` 同一组输入逐条对拍——`src/test/rendererArena.test.ts`
-    /// 「轮次 W-L 胶囊按赛制判色」的六轮（全部已结束），外加进行中不标红、TS 空串 = `None`。
+    /// W-L 胶囊判色：六轮已结束的样例逐条对拍（普通 5-0 / 3-2 / 1-2，地下 7-3 / 3-3，
+    /// 旧宿主没给 format 的 9-3），外加进行中不标红、不上色 = `None`。
     #[test]
     fn record_tone_matches_ts_arena_record_tone() {
         use hm_contract::ipc::ArenaRecordTone::{Bad, Good};
@@ -310,7 +307,7 @@ mod tests {
             (ug, 3, true, Some(Bad)),      // u-3-3
             // legacy-9-3：旧宿主没给 format，按战绩推断为 12 胜赛制
             (arena_run_format(None, 9, 3), 9, true, Some(Good)),
-            // 进行中的轮次不标红（TS `done && wins <= err`）
+            // 进行中的轮次不标红（`err` 线只对已结束的轮次判）
             (normal, 0, false, None),
             (ug, 3, false, None),
             (ug, 4, true, None),
@@ -329,9 +326,7 @@ mod tests {
         );
     }
 
-    /// 「高胜场次」入选与 TS `arenaHighWinRuns` 同一组输入（`src/test/rendererShared.test.ts`
-    /// 「arenaHighWinRuns：按赛制门槛筛」），名次按 `appArena.ts` 的排序（胜场降序、同胜场套分降序、
-    /// 缺套分按 0、再同保持原序）。
+    /// 「高胜场次」按赛制门槛入选，名次按胜场降序、同胜场套分降序、缺套分按 0、再同保持原序。
     #[test]
     fn high_win_ranks_match_ts_filter_and_sort() {
         let mk =
@@ -340,7 +335,7 @@ mod tests {
                 score,
                 ..row(0, wins, losses, true, None)
             };
-        // TS 用例的五轮：normal-5 / normal-4 / ug-10 / ug-9 / legacy-11 → 入选 normal-5、ug-10、legacy-11
+        // 五轮：normal-5 / normal-4 / ug-10 / ug-9 / legacy-11 → 入选 normal-5、ug-10、legacy-11
         let runs = [
             mk(5, 1, Some(ArenaMode::Normal), None),
             mk(4, 2, Some(ArenaMode::Normal), None),

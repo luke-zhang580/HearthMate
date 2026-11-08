@@ -203,7 +203,7 @@ pub fn cloud_id_of(v: &Value) -> Option<i64> {
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct ArchetypeMatch {
-    /// 原型库条目 id（WP-4A：战绩与逐张推测按它索引）。
+    /// 原型库条目 id（战绩与逐张推测按它索引）。
     pub id: String,
     /// 云端原型 id（条目标了才有）。
     #[serde(default, skip_serializing_if = "Option::is_none")]
@@ -259,7 +259,7 @@ pub fn archetypes_stale(library_patch: Option<&str>, upstream_patch: Option<&str
     up / 100 > lib / 100
 }
 
-/// 非空且长度 ≤ `max`；长度按 **UTF-16 码元**计（与 TS `s.length` 同口径——
+/// 非空且长度 ≤ `max`；长度按 **UTF-16 码元**计（按字符数而不是字节数限长——
 /// 以前按 UTF-8 字节计，67 个汉字 = 201 字节就超了 200 的上限，整条原型被丢）。
 fn str_len_in(s: &str, max: usize) -> bool {
     !s.is_empty() && s.encode_utf16().count() <= max
@@ -399,11 +399,11 @@ fn compile_archetype(arch: Archetype) -> CompiledArchetype {
     }
 }
 
-/// 当前生效的原型库文件来自哪里（WP-4A：界面如实写明来源，刷新后可撤销）。IPC 契约
+/// 当前生效的原型库文件来自哪里（界面如实写明来源，刷新后可撤销）。IPC 契约
 /// （`get-archetype-matrix` / `refresh-archetypes` 的回包里都有它），定义在 `hm_contract::ipc`。
 pub use hm_contract::ipc::ArchetypeOrigin;
 
-/// 原型的显示信息（WP-4A：战绩里只存 id，读取时按当前库解析名字）。
+/// 原型的显示信息（战绩里只存 id，读取时按当前库解析名字）。
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct ArchetypeLabel {
     pub name: String,
@@ -536,7 +536,7 @@ impl ArchetypeDb {
     }
 
     /// 按优先级加载：先用户目录后内置；空文件或只有半合法条目的高优先级文件不得遮蔽后续内置数据。
-    /// 返回生效的是第几个候选（WP-4A：装配方据此标注来源）。
+    /// 返回生效的是第几个候选（装配方据此标注来源）。
     ///
     /// `candidates` 是已读出的 JSON（读盘与大小闸门由调用方完成，便于离线测试）。
     /// 换库**不动**本机历史索引（id 不变的原型历史照用）。
@@ -895,7 +895,7 @@ mod tests {
 
     #[test]
     fn name_length_counts_utf16_units_like_ts() {
-        // TS 按 UTF-16 码元计长；67 个汉字 = 67 码元（UTF-8 却是 201 字节）
+        // 按 UTF-16 码元计长；67 个汉字 = 67 码元（UTF-8 却是 201 字节）
         let mut long = arch("zh", "MAGE", json!(["A"]), 1);
         long["name"]["zh"] = json!("术".repeat(67));
         assert!(is_valid_archetype(&long), "67 个汉字没超 200 上限");
