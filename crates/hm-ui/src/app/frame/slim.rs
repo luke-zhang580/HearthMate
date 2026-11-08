@@ -351,7 +351,7 @@ pub struct MainCloud {
     pub arena_classes: Option<CloudArenaClassesVM>,
 }
 
-/// `hs` 的主窗精简结构（契约 `HsVM` 47 个字段里的 12 个）。状态页的运行状态行已改读宿主 `status.page`，
+/// `hs` 的主窗精简结构（契约 `HsVM` 里主窗读的字段）。状态页的运行状态行已改读宿主 `status.page`，
 /// 不再读 `hs` 的子 VM。
 #[derive(Debug, Clone, PartialEq, Default, Deserialize)]
 #[cfg_attr(test, derive(serde::Serialize))]
@@ -384,7 +384,7 @@ pub struct MainHs {
     pub lost_matches: Option<LostMatchesVM>,
 }
 
-/// `opp` 的主窗精简结构（契约 `OppVM` 16 个字段里的 2 个）。
+/// `opp` 的主窗精简结构（契约 `OppVM` 里主窗读的字段）。
 #[derive(Debug, Clone, PartialEq, Default, Deserialize)]
 #[cfg_attr(test, derive(serde::Serialize))]
 #[serde(rename_all = "camelCase")]
@@ -396,7 +396,7 @@ pub struct MainOpp {
     pub deck_imported: bool,
 }
 
-/// `game` 的主窗精简结构（契约 `GameVM` 31 个字段里的 6 个）。
+/// `game` 的主窗精简结构（契约 `GameVM` 里主窗读的字段）。
 #[derive(Debug, Clone, PartialEq, Default, Deserialize)]
 #[cfg_attr(test, derive(serde::Serialize))]
 #[serde(rename_all = "camelCase")]

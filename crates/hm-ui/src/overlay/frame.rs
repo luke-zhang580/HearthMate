@@ -4,7 +4,7 @@
 //! `OverlayState` 只声明这 25 个：字段名、serde 口径与 `AppState` 同名字段相同（`camelCase`；`Option` 缺键即
 //! `None`，非 `Option` 缺键即整帧解不出、退回合帧闸门），类型除两处瘦身结构外照抄 `AppState`：
 //!
-//! - `counters`：[`CountersLite`]，只取血量胶囊法力回退用的两项（`CountersVM` 其余 210 个字段不解码，w4-opp-b 读）；
+//! - `counters`：[`CountersLite`]，只取血量胶囊法力回退用的两项（`CountersVM` 里悬浮层不读的字段不解码，w4-opp-b 读）；
 //! - `meta_stats`：按卡 id 的 [`MetaLite`] 表，只取卡牌大图 meta 行要的两项（w4-zoom 读；整表不进 Memo，现查）。
 //! - `cards_db`：只取修订号，让已打开的卡牌详情在卡库更新后重新取数。
 //!
