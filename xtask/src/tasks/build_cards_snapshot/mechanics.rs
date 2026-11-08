@@ -1,11 +1,11 @@
 //! Extract missing keywords from exact CardDefs tags and narrowly scoped English ability text.
 //! This is an offline data build step, not runtime text inference or a union of referencedTags.
 //!
-//! Consistency gates : every fact's (id, dbfId) must exist in the same build's HearthstoneJSON
+//! Consistency gates: every fact's (id, dbfId) must exist in the same build's HearthstoneJSON
 //! `cards.json`, and an existing build entry is only replaced with identical content unless `force`.
 //!
-//! The table keeps the build being written (the next bundled snapshot's) and [`GOLDEN_FACTS_BUILD`]
-//! . Writing the golden build keeps the newest other build instead. Each entry records the tag
+//! The table keeps the build being written (the next bundled snapshot's) and [`GOLDEN_FACTS_BUILD`].
+//! Writing the golden build keeps the newest other build instead. Each entry records the tag
 //! list it was generated with; adding a tag to `SUPPLEMENT_TAGS` / `SUPPLEMENT_ACTIONS` requires
 //! regenerating the bundled build's entry.
 

@@ -1,10 +1,9 @@
-//! `verify-restore` 的 Rust 移植（批 0 ④，x0-xtask-b；JS 版已随 de-npm 删除）。
+//! `verify-restore`：战绩备份的恢复前自检。
 //!
 //! 校验战绩备份是否包含恢复所需的全套文件（N10）：活动快照、WAL、归档、pending 与清除日志；
-//! 只报告，不改文件。参数与 JS 版相同：第一个参数是目录（缺省 `%APPDATA%\hearthmate`，没有 APPDATA
+//! 只报告，不改文件。参数：第一个参数是目录（缺省 `%APPDATA%\hearthmate`，没有 APPDATA
 //! 时为仓库根）。口径与应用一致：快照与 WAL 至少其一即可；归档 JSONL 的坏行（崩溃留下的
 //! 半行）计为 skipped 并报数、不算失败；目录里有 manifest.json（备份包）时逐文件核对 bytes / sha256。
-//! 与 JS 版的差别只在报错括号里的原因文字（JSON 解析 / 读文件失败时 V8 与 Rust 的措辞不同）。
 
 use std::path::{Path, PathBuf, MAIN_SEPARATOR_STR};
 use std::process::ExitCode;
@@ -119,7 +118,7 @@ fn or_empty_object(text: &str) -> &str {
     }
 }
 
-/// 逐项核对（JS 版 try 块）：打印 OK / INVALID，返回失败条数。
+/// 逐项核对：打印 OK / INVALID，返回失败条数。
 fn check_item(file: &Path, name: &str, kind: Kind) -> u64 {
     let text = match node::read_text(file) {
         Ok(text) => text,
@@ -235,7 +234,7 @@ fn check_manifest(root: &Path) -> crate::Result<u64> {
             bad += 1;
             continue;
         }
-        // 目标是目录时 JS 版 readFileSync 抛错退出，这里同样以错误返回
+        // 目标是目录时读文件报错，以错误返回
         let bytes = std::fs::read(target)?;
         let sha = node::sha256_hex(&bytes);
         let size_ok =
@@ -261,7 +260,7 @@ mod tests {
     use super::{check_jsonl, join_like_node, Kind, EXPECTED};
     use crate::util;
 
-    /// 删 TS 后 EXPECTED 的用例锁（原 `src/test/verifyRestore.test.ts` 随 69dee951 删除）：清单内容逐项锁死。
+    /// EXPECTED 的用例锁：清单内容逐项锁死。
     #[test]
     fn expected_list_is_locked() {
         assert_eq!(

@@ -826,7 +826,7 @@ mod tests {
         );
     }
 
-    /// 仓库源文件那几节在当前检出上通过（E1-12 的仓库断言）。
+    /// 仓库源文件那几节（安装器形状、禁止进包、许可与声明的仓库断言）在当前检出上通过。
     #[test]
     fn repo_sources_pass_the_source_sections() {
         let root = real_root();

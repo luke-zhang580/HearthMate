@@ -3,7 +3,7 @@
 //! 读预算 `crates/hm-ui/size-budget.json` 与产物目录 `crates/hm-ui/dist`：产物断言（各包 wasm 与伴随文件恰好一个）、
 //! 量法 GNU `gzip -9 -n -c` 的输出字节数、
 //! wasm 里残留构建机绝对路径即不作数（本机三前缀，外加通用特征 `/home/` `/Users/` `/data/` `/root/` `/tmp/` 与盘符
-//! `X:\` / `X:/`，只认「路径起点」、特征后至少一段目录名再接分隔符，见 [`generic_leaks`]；R13-X7 余项）、
+//! `X:\` / `X:/`，只认「路径起点」、特征后至少一段目录名再接分隔符，见 [`generic_leaks`]）、
 //! 超上限红 / 余量 < warnRatio × margin 预警 / 较 last 涨超步长预警、低于上限超过步长时
 //! 提示下调（`--update` 自动下调并改写 last）、max 只能经 history 追加条目改动（上调须 reason + approvedBy）、
 //! `--base <提交>` 核 history 只许追加。主窗只能是 WASM，恒量；`--force` 照收、不再有作用。
@@ -477,7 +477,7 @@ fn generic_root_end(bytes: &[u8], at: usize) -> Option<usize> {
     (i > start && i < bytes.len() && seps.contains(&bytes[i])).then_some(i + 1)
 }
 
-/// wasm 里**通用的**构建机绝对路径特征（R13-X7 余项）：本机映射表只认本机
+/// wasm 里**通用的**构建机绝对路径特征：本机映射表只认本机
 /// 三个前缀，别的机器的家目录、没映射的 CARGO_TARGET_DIR / OUT_DIR 之类会漏过去。返回（聚合键, 次数），按首次出现排列。
 ///
 /// - 特征：[`POSIX_BUILD_ROOTS`]，或盘符 `X:\` / `X:/`（X 为 ASCII 字母）；

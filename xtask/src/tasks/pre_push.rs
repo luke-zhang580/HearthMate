@@ -13,7 +13,7 @@
 //! | lint-attrs | `cargo xtask lint-attrs` | rust.yml linux |
 //! | de-npm-check | `cargo xtask de-npm-check`（去 npm 判据：仓库里不许再有 JS 工具链的入口） | rust.yml linux |
 //! | mod-cycles | `cargo xtask mod-cycles --check`（模块环棘轮，`xtask/mod-cycles.json`） | rust.yml linux |
-//! | dead-pub-fns | `cargo xtask dead-pub-fns`（生产不可达 pub fn / `Result<_, String>` 棘轮；R15c-X1） | rust.yml linux |
+//! | dead-pub-fns | `cargo xtask dead-pub-fns`（生产不可达 pub fn / `Result<_, String>` 棘轮） | rust.yml linux |
 //! | i18n-audit | `cargo xtask i18n-audit --check` | rust.yml golden-audit |
 //! | golden-diff | `cargo xtask golden-diff --audit --full`（push 审全部历史，同 CI push 口径） | rust.yml golden-audit |
 //! | notices | `cargo xtask notices --check`（cargo metadata，不编译） | rust.yml linux |

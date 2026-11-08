@@ -22,7 +22,7 @@ use crate::util;
 const PLURAL_CATEGORIES: [&str; 5] = ["zero", "one", "two", "few", "many"];
 
 /// 整份文件都是测试代码、但靠 lib.rs 上的 `#[cfg(any(test, feature = "test-support"))]` 挡住生产
-/// 构建的模块，只能显式登记（IR-G1c-12②）。
+/// 构建的模块，只能显式登记。
 const TEST_SUPPORT_GATED_FILES: [&str; 1] = ["crates/hm-core/src/test_support.rs"];
 
 type DomainFn = fn(&Path) -> crate::Result<Vec<String>>;

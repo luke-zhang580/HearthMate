@@ -1,4 +1,4 @@
-//! `cargo xtask golden-diff`（JS 版 `golden-diff-check` 已随 de-npm 删除）：金标 bless 之后的逐路径 diff 核对
+//! `cargo xtask golden-diff`：金标 bless 之后的逐路径 diff 核对
 //! 与逐提交审计。
 //!
 //! 每份变动文件的「之前」与「之后」都解析成 JSON 逐路径求差，再拿允许清单卡一遍。规则写成
@@ -6,7 +6,6 @@
 //! `added`），`path` 里 `[*]` 匹配任意数组下标，命中该路径本身及其整棵子树；`reordered`
 //! 只放行「`path` 精确指向的数组只换了顺序、元素多重集合不变」（见 [`reordered_paths`]）。审计模式下每个改了
 //! `fixtures/golden/**` 的提交用**该提交自己的** `BLESS.allow` 核对**该提交自己的**改动。
-//! 口径细节（strict 分界、合并提交、豁免清单）见 JS 版注释，这里逐项照抄。
 //!
 //! 用法：
 //!   cargo xtask golden-diff                          # 不带路径：任何变动都不放行
@@ -20,8 +19,8 @@
 //!
 //! 退出码：0 = 全部变动都在允许范围内（审计模式下「无变动」也是 0）；1 = 有越界变动（逐条打印路径）。
 //!
-//! 「新口径分界」仍按 JS 版的做法取 `scripts/golden-diff-check.mjs` 自己源码里最早引入标记串的
-//! 提交（`git log -S`）：分界是历史事实，与执行审计的是哪一版实现无关；JS 版已随 de-npm 删除，按 git 历史照查
+//! 「新口径分界」取 `scripts/golden-diff-check.mjs` 源码里最早引入标记串的
+//! 提交（`git log -S`）：分界是历史事实，与执行审计的是哪一版实现无关；该脚本已删除，按 git 历史照查
 //! （见 `MARKER_SCRIPT`）。
 
 use std::cmp::Ordering;
@@ -43,7 +42,7 @@ const BLESS_ALLOW_FILE: &str = "fixtures/golden/BLESS.allow";
 /// 越界提交的豁免清单：一行 `<完整提交号> <理由>`，读被审 head 那一侧的版本。
 const AUDIT_WAIVE_FILE: &str = "fixtures/golden/AUDIT.waive";
 const README_FILE: &str = "fixtures/golden/README.md";
-/// 新口径分界标记所在的源码（`git log -S <标记> -- <它>`）。JS 版已随 de-npm 删除，按历史照查：删除提交也会命中
+/// 新口径分界标记所在的源码（`git log -S <标记> -- <它>`）。该脚本已删除，按历史照查：删除提交也会命中
 /// `-S`，但取的是最早一条（引入标记的提交），不受影响。
 const MARKER_SCRIPT: &str = "scripts/golden-diff-check.mjs";
 /// raw 不再放行「修改」过的可比对 JSON，只对引入它之后的提交生效。
@@ -198,7 +197,7 @@ fn diff_objects(
     }
 }
 
-/// 规则里认的变动种类（与 JS 版 `KINDS` 同值）。`reordered` 不是 diff 产出的 kind，
+/// 规则里认的变动种类。`reordered` 不是 diff 产出的 kind，
 /// 而是「整个数组只换了顺序」的放行开关，见 [`reordered_paths`]。
 const KINDS: [&str; 4] = ["added", "removed", "changed", "reordered"];
 
@@ -258,7 +257,7 @@ fn is_allowed(rules: &[Rule], entry: &Entry) -> bool {
         .any(|r| r.kinds.iter().any(|k| k.as_str() == entry.kind) && r.re.is_match(&entry.path))
 }
 
-/// 变动落在 [`reordered_paths`] 认定只换了序的某个数组的下标子树里（JS 版 `isAllowed` 的第三个参数）。
+/// 变动落在 [`reordered_paths`] 认定只换了序的某个数组的下标子树里。
 fn in_reordered(reordered: &[String], path: &str) -> bool {
     reordered.iter().any(|p| {
         path.strip_prefix(p.as_str())
@@ -289,7 +288,7 @@ fn is_reordering(a: &[Value], b: &[Value]) -> bool {
     true
 }
 
-/// `reordered:` 规则命中的数组路径，口径同 JS 版 `reorderedPaths`：同时遍历改前 /
+/// `reordered:` 规则命中的数组路径：同时遍历改前 /
 /// 改后（对象只走两边都有的键、按改前一侧的 `Object.keys` 序；数组只走公共下标），两边都是数组、
 /// 路径精确命中某条 `reordered` 规则且 [`is_reordering`] 成立的记下、不再往下走。元素内容有任何变化
 /// 都不算重排，那些变动照常交给别的规则判。
@@ -691,7 +690,7 @@ fn check_files(
         for e in &entries {
             per_path.bump(per_path_key(e));
         }
-        // `reordered` 规则命中的数组另记一条，排在本文件逐路径变动之后（同 JS 版）
+        // `reordered` 规则命中的数组另记一条，排在本文件逐路径变动之后
         for p in &reordered {
             per_path.bump(per_path_key(&Entry::new("reordered", p.clone())));
         }
@@ -767,7 +766,7 @@ fn run_manual(base: &str, golden_dir: &str, allowed: Vec<String>) -> crate::Resu
     Ok(ExitCode::SUCCESS)
 }
 
-// ── 审计模式（A3-01 改为逐提交） ──────────────────────────────────────────
+// ── 审计模式（逐提交） ──────────────────────────────────────────
 
 /// `git diff --name-status --no-renames -z`（路径原样不转义）；to 为 None 时比工作区。
 fn name_status(cwd: &Path, from: &str, to: Option<&str>) -> crate::Result<Vec<Change>> {
@@ -1280,7 +1279,7 @@ fn resolve_audit_excludes(pr_base: &str, push_before: &str, branch: &str) -> (Ve
     )
 }
 
-/// JS 版 `(err.stderr || err.message).toString().trim()`。
+/// 审计报错文本：命令失败取它的 stderr（没有就取消息），其余错误取消息；两者都去首尾空白（JS 空白集合）。
 fn audit_error_text(err: &(dyn std::error::Error + 'static)) -> String {
     match err.downcast_ref::<CmdError>() {
         Some(cmd) => cmd.stderr_or_message().to_string(),
@@ -1473,7 +1472,7 @@ mod tests {
         Ok(())
     }
 
-    /// 平移 `src/test/goldenDiffCheck.test.ts`「BLESS.allow 语法」。
+    /// BLESS.allow 语法。
     #[test]
     fn bless_allow_syntax() {
         let allow = parse_bless_allow(
@@ -1600,8 +1599,7 @@ mod tests {
         assert_eq!(format_entry(bad[0]), "changed [1].id");
     }
 
-    /// `reordered:` 只放行精确路径上数组的纯重排（元素多重集合不变），与 JS 版
-    /// `src/test/goldenDiffCheck.test.ts`「r13-xtask ⑤」同组样本、同口径。
+    /// `reordered:` 只放行精确路径上数组的纯重排（元素多重集合不变）。
     #[test]
     fn reordered_rule_allows_pure_permutation_only() {
         let rules = [compile_rule("reordered:secrets.candidates").unwrap()];
@@ -1721,10 +1719,8 @@ mod tests {
         );
     }
 
-    /// xtask-parity 的两个「信息」用例 golden-base-missing / golden-dir-missing（r15 删 parity 前 JS 与 xtask 唯一
-    /// 有差异的两条）转成断言：`--base` / `--dir` 缺值时在解析阶段就报「缺参数」（main 打成
-    /// `[xtask golden-diff] --base 缺参数`、退出码 1），不碰 git、不读金标目录。JS 版当时抛异常栈
-    /// （`git diff undefined` / 读 `undefined.replace`），退出码同为 1；报错文本的差异以 xtask 为准。
+    /// `--base` / `--dir` 缺值时在解析阶段就报「缺参数」（main 打成
+    /// `[xtask golden-diff] --base 缺参数`、退出码 1），不碰 git、不读金标目录。
     #[test]
     fn missing_flag_values_fail_at_parse_time() {
         let args = |v: &[&str]| v.iter().map(|s| (*s).to_string()).collect::<Vec<_>>();

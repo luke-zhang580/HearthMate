@@ -24,7 +24,8 @@ fn chars(s: &str) -> usize {
 /* ───────────────────────── 字符图标与 .one 变体 ───────────────────────── */
 
 /// 副标题 chip：图标走 <svg><use>，不再拿 ⚔ 之类字符当图标；locale 里也不留字符图标。这里锁文案一半
-/// （chip 的 `<svg><use>` 结构由 hm-ui `deck/header.rs` 的 `sub_chips_follow_deck_ts_order` 承接）。
+/// （chip 的 `<svg><use>` 结构由 hm-ui `deck/header.rs` 的
+/// `sub_chips_follow_v2_order_and_keep_retention_priorities` 承接）。
 #[test]
 fn locales_carry_no_glyph_icons() {
     let (zh, en) = zh_en();
