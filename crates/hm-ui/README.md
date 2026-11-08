@@ -45,7 +45,7 @@ HearthMate 渲染层 Rust→WASM 重写（用户已拍板档 3）：Leptos CSR +
 | `src/skin.rs`                              | w1-shell     | 皮肤注入：宿主 `SkinFrameVM` 挑一套写 token / 宿主属性 / 缓存（主窗 `install`，悬浮层 `install_with` + `overlay_vm`）                |
 | `src/feedback/`                            | w1-shell     | M-09：`toast` / `toast_with_action` / `confirm(ConfirmSpec)` 与 `#toast-host` / `#hm-modal` / `#hm-info` 宿主                        |
 | `src/components/`                          | w1-cards     | 主窗卡牌行 `CardRow`、悬浮层 `OverlayCardRow` + O-07b 卡牌大图 `CardZoomHost` / `show_card_zoom` / `hide_card_zoom`                  |
-| `src/pages/`                               | w1-pages     | M-01 状态页、M-02 首启、M-03 卡组页、M-04 卡组库、M-05 组卡器、M-06 战绩页、M-07 竞技场页、M-08 设置页、M-10 分享图                  |
+| `src/pages/`                               | w1-pages     | M-01 首页、M-02 首启、M-03 卡组页、M-04 卡组库、M-05 组卡器、M-06 战绩页、M-07 竞技场页、M-08 设置页、M-10 分享图                    |
 | `src/overlay/`                             | w4-shell 等  | 悬浮层（批 4 / 5）：壳 `mod` / `frame` / `ctx` / `phase` / `route` / `host` / `hotkey` / `chime` / `replay`，面板分包                |
 | `src/status.rs`                            | PoC          | 悬浮层包：状态页结论条（`?page=status`，帧耗时打点页）                                                                               |
 | `src/perf.rs`                              | PoC          | 帧驱动与打点，结果写 `#hm-perf` 隐藏节点（状态页 PoC 与悬浮层回放 `overlay/replay.rs` 共用）                                         |
@@ -143,7 +143,7 @@ r14 不切发布（出货 TS 悬浮层，hm-ui 悬浮层页由隐藏设置键 `o
 ## PoC 覆盖范围（批 0，保留作打点页）
 
 - **主窗状态页结论条**（`?page=status`）：侧栏 / 内容区外壳、页头、`.status-hero` 的档位类 / 图标 / 文案
-  （口径同 `app.ts` `renderStatusHero`）、常驻三颗按钮 + 「更多」菜单三项。
+  （口径同原 TS 主窗 `src/renderer/src/app.ts` 的 `renderStatusHero`，该文件已在 r15 删除）、常驻三颗按钮 + 「更多」菜单三项。
 - 悬浮层卡组面板 PoC 已由批 4 正式实现取代（见上节）。
 
 ## URL 参数
@@ -151,7 +151,7 @@ r14 不切发布（出货 TS 悬浮层，hm-ui 悬浮层页由隐藏设置键 `o
 | 参数       | 取值                          | 缺省                      | 说明                                                                                                                                                                    |
 | ---------- | ----------------------------- | ------------------------- | ----------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
 | `page`     | `main` / `overlay` / `status` | 按窗口 label，无则 `main` | 根页面（Tauri 窗口 `main` → 主窗，其余窗口 → 悬浮层）；`index.html` 上选 `overlay` / `status` 时 `boot.js` 改载悬浮层包，`overlay.html` 只认 `status`（其余都是悬浮层） |
-| `mode`     | `fine` / `json` / `rebuild`   | `fine`                    | 帧更新方式：细粒度信号 / 每帧先 `serde_json::from_str` 整帧 / 每帧整表重建（对照 TS 现状）                                                                              |
+| `mode`     | `fine` / `json` / `rebuild`   | `fine`                    | 帧更新方式：细粒度信号 / 每帧先 `serde_json::from_str` 整帧 / 每帧整表重建（对照原 TS 渲染层的做法）                                                                    |
 | `frames`   | 整数                          | 无宿主 600，有宿主 0      | 计入统计的帧数；`0` = 不开帧驱动（静态页，截图对拍用）                                                                                                                  |
 | `panel`    | `deck`/`opp`/`bg`/`arena`     | 全屏悬浮层                | 悬浮层包：独立面板窗（宿主开窗时带上，白名单外按全屏层）；`frames` > 0 时悬浮层的帧驱动是回放（`src/overlay/replay.rs`）                                                |
 | `warmup`   | 整数                          | 30                        | 预热帧（不计入）                                                                                                                                                        |
@@ -281,8 +281,8 @@ $HM_HEAVY crates/hm-browser/target/debug/hm-browser measure --dist crates/hm-ui/
 - 每个场景（page × mode）开一个新上下文（1280×800、dpr 1、深色），等 `#hm-perf[data-state="done"]`（缺省 600 帧 +
   30 帧预热，约 10 秒 / 场景），读 apply / layout 统计、`window.__HM_MUT__`（running 期间的 DOM 变更记录数，
   不含打点节点）与 `window.__HM_BOOT__.initMs`（取胶水 JS + wasm + 编译实例化 + `main()` 同步部分）。
-- 对照指标（台账 §5.1 批 4 ⚑）：**帧应用耗时 p95 ≤ 2 ms**；每帧 DOM 变更数 ≤ TS 版（TS 版需用同一 MutationObserver
-  在 D2 的悬浮层场景上另量）。`rebuild` 模式是「整表重建」对照组，预期明显慢于 `fine`。
+- 对照指标（台账 §5.1 批 4 ⚑）：**帧应用耗时 p95 ≤ 2 ms**；每帧 DOM 变更数 ≤ TS 版（TS 版当时需用同一 MutationObserver
+  在 D2 的悬浮层场景上另量；TS 悬浮层已在 r15 删除）。`rebuild` 模式是「整表重建」对照组，预期明显慢于 `fine`。
 - 手动读法：打开 `http://<服务>/overlay.html?mode=fine&frames=300`（悬浮层回放 `fixtures/overlay-replay.ndjson`），CDP / devtools 里
   `document.getElementById('hm-perf').dataset`。
 

@@ -135,7 +135,8 @@ bgRating/arenaMiss/arenaDraft/hoverCard/bgShop/bgRaces/l3note/diag`）名称、�
 
 **更新流程**：炉石升级 Unity 后，① 用 `--offsets` 指向改好的表现场验证（不必重新发版）；
 ② 验证通过后把条目并回 `offsets/unity-mono-x64.json`；③ 若结构语义变了（不只是数值），
-`schema` 升位（`offsets.rs` 的 `EMBEDDED_SCHEMA`），并在 `docs/侧车协议v2.md` 登记——外部消费方按
+`schema` 升位（改的是 `offsets/unity-mono-x64.json` 的 `schema` 字段，握手行的 `offsetsSchema` 就取自它；
+`offsets.rs` 的 `EMBEDDED_SCHEMA` 只在测试里编译、给门禁用例作对照，要跟着改成同一个值），并在 `docs/侧车协议v2.md` 登记——外部消费方按
 `offsetsSchema` 前缀判兼容。主线上已无需同步的 TS 常量（原 `SIDECAR_OFFSETS_FAMILY` 随
 `archive/electron-ts:src/main/memoryReader.ts` 归档）。
 
