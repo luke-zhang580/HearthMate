@@ -260,7 +260,7 @@ gzip -9 -n -c dist/hm-ui-overlay_bg.wasm | wc -c     # 悬浮层包
 分包后两个包各量各的（测量工具（原 `measure.mjs`，现 `hm-browser measure`）的「wasm gzip 合计」把两个包加在一起，只作参考）；阈值由 ui-gate 按包设
 （w-size 报告 §10.8 与 w-size-apply 报告的实测修订），下面 600 KB 的合包预算已不适用。
 
-预算参考（第二轮独立审阅 IR2 的台账 `ir2/raw/C.md` §4.3，该文件不入库）：**wasm gz ≤ 600 KB ⚑**（估计 Leptos 基线 150–400 KB gz；serde_json 与 Leptos 自带的 server_fn
+预算参考（第二轮独立审阅时定的参考值）：**wasm gz ≤ 600 KB ⚑**（估计 Leptos 基线 150–400 KB gz；serde_json 与 Leptos 自带的 server_fn
 是主要变量）。
 
 ### 4. 帧耗时
@@ -281,7 +281,7 @@ $HM_HEAVY crates/hm-browser/target/debug/hm-browser measure --dist crates/hm-ui/
 - 每个场景（page × mode）开一个新上下文（1280×800、dpr 1、深色），等 `#hm-perf[data-state="done"]`（缺省 600 帧 +
   30 帧预热，约 10 秒 / 场景），读 apply / layout 统计、`window.__HM_MUT__`（running 期间的 DOM 变更记录数，
   不含打点节点）与 `window.__HM_BOOT__.initMs`（取胶水 JS + wasm + 编译实例化 + `main()` 同步部分；r13 起还含等图标 sprite 并注入）。
-- 对照指标（IR2 台账 `ir2/raw/C.md` §5.1 批 4 ⚑，不入库）：**帧应用耗时 p95 ≤ 2 ms**；每帧 DOM 变更数 ≤ TS 版（TS 版当时需用同一 MutationObserver
+- 对照指标（批 4，第二轮独立审阅时定的参考值）：**帧应用耗时 p95 ≤ 2 ms**；每帧 DOM 变更数 ≤ TS 版（TS 版当时需用同一 MutationObserver
   在 D2 的悬浮层场景上另量；TS 悬浮层已在 r15 删除）。`rebuild` 模式是「整表重建」对照组，预期明显慢于 `fine`。
 - 手动读法：打开 `http://<服务>/overlay.html?mode=fine&frames=300`（悬浮层回放 `fixtures/overlay-replay.ndjson`），CDP / devtools 里
   `document.getElementById('hm-perf').dataset`。
@@ -294,7 +294,7 @@ $HM_HEAVY crates/hm-browser/target/debug/hm-browser measure --dist crates/hm-ui/
 
 ## 已知风险
 
-- **`view!` 宏编译成本**：宏展开大时 rustc 慢、内存高（IR2 台账 `ir2/raw/C.md` §4.2 ⚑，不入库）。PoC 的宏量很小；正式实现要按页 / 面板拆模块，
+- **`view!` 宏编译成本**：宏展开大时 rustc 慢、内存高。PoC 的宏量很小；正式实现要按页 / 面板拆模块，
   必要时拆 crate，控制单个 rustc 的峰值。
 - **体积**：Leptos 0.8 CSR 仍链接 `server_fn`（browser 特性），靠 LTO + wasm-opt 剥；`serde_json` 约占几十 KB gz。
   超预算时先看 `twiggy top dist/*.wasm`。
