@@ -45,7 +45,7 @@ pub struct IntegrationsState {
     pub overlay_token: Mutex<OverlayTokenSession>,
 }
 
-/// 覆盖页 token 的会话态（CR-40 / IR-D-11 / IR-D-15）。
+/// 覆盖页 token 的会话态。
 #[derive(Debug, Default)]
 pub struct OverlayTokenSession {
     /// 本会话在用的 token
@@ -76,13 +76,13 @@ impl OverlayTokenSession {
 
     /// 取本次同步要用的 token（必要时生成并落密钥库），并把这次装载的 `reset` 并进粘性提示位。
     ///
-    /// IR-D-11：提示位只置不清。token 重生成之后的第二次同步 `reset` 恒为 false（库里已是新 token），
+    /// 提示位只置不清。token 重生成之后的第二次同步 `reset` 恒为 false（库里已是新 token），
     /// 旧实现每次同步都把它原样写回——用户还没去复制新地址，改一下 OBS 密码提示就没了；
     /// 启动时覆盖页关着、之后再打开的用户则根本看不到这条提示。TS 只在创建实例时算一次。
     pub fn refresh(&mut self, store: &dyn crate::secrets::SecretStore) -> String {
         let loaded = crate::secrets::load_overlay_token(store, self.token.as_deref());
         if let Some(e) = &loaded.persist_error {
-            // CR-40：写不进密钥库也沿用这一份（下次同步作为 in_memory 传回），不换新
+            // 写不进密钥库也沿用这一份（下次同步作为 in_memory 传回），不换新
             tracing::warn!("[integrations] 覆盖页 token 落盘失败，本会话沿用内存值：{e}");
         }
         self.token = Some(loaded.token.clone());
@@ -96,7 +96,7 @@ impl OverlayTokenSession {
         self.reset
     }
 
-    /// 用户主动轮换成功：换上新 token、清提示位（旧地址失效是预期行为，M-28）。
+    /// 用户主动轮换成功：换上新 token、清提示位（旧地址失效是预期行为）。
     pub fn rotated(&mut self, token: String) {
         self.token = Some(token);
         self.reset = false;
@@ -172,7 +172,7 @@ impl IntegrationHost for AppHost {
         let Some(ctx) = self.ctx() else {
             return WinrateSummary::default();
         };
-        // IR-H2-04：胜负只数非战棋，战棋按名次另计（`!wr` 只打战棋 / 混打时说名次）
+        // 胜负只数非战棋，战棋按名次另计（`!wr` 只打战棋 / 混打时说名次）
         ctx.stores()
             .matches()
             .today(crate::logging::now_ms(), hm_data::clock::LocalTz::System)
@@ -194,7 +194,7 @@ impl IntegrationHost for AppHost {
     }
 
     fn awaiting_fresh_game_state(&self) -> bool {
-        // 读之前先按「tracker 不在对局中就解闩」收一次（TS `maybeObsRecord` 开头，CR-51）；
+        // 读之前先按「tracker 不在对局中就解闩」收一次（TS `maybeObsRecord` 开头）；
         // `in_game` 读引擎发布的事实，`Ctx` 只短持改闩（S5）
         self.ctx().is_some_and(|ctx| {
             let in_game = host_in_game(&ctx);
@@ -217,7 +217,7 @@ impl IntegrationHost for AppHost {
     }
 }
 
-/// 把三个集成的当前状态发布进帧（C1-01）；真的变了就 `broadcast()`。
+/// 把三个集成的当前状态发布进帧；真的变了就 `broadcast()`。
 ///
 /// 调用点：集成状态 `watch` 的转发任务（[`IntegrationHost::status_changed`]）、
 /// [`sync`] 之后（启停 / 拒连 / 监听失败是 `start()` 里同步定下的，不经 `watch`）、
@@ -239,9 +239,9 @@ pub fn publish_status(app: &AppHandle) -> bool {
 
 /* ───────────────────────────── 装配与同步 ───────────────────────────── */
 
-/// 按当前设置重新拉起三个集成（TS 的 `syncObsClient` + `syncTwitchBot` + `syncHttpOverlay`）。
+/// 按当前设置重新拉起三个集成。
 ///
-/// 只有**真正的**失败才回 `Err`（IR-D-12）：远程被拒、Twitch 配置不完整、端口被占这些预期态
+/// 只有**真正的**失败才回 `Err`：远程被拒、Twitch 配置不完整、端口被占这些预期态
 /// 经 `hs` 字段呈现，不算失败。设置副作用按集成归属失败，走 [`sync_report`]。
 pub fn sync(app: &AppHandle) -> Result<(), String> {
     let report = sync_report(app)?;
@@ -258,10 +258,10 @@ pub fn sync(app: &AppHandle) -> Result<(), String> {
     Err(detail)
 }
 
-/// 同步三个集成并逐项回报（IR-D-12）；`Err` 只表示集成 / 上下文没装配。
+/// 同步三个集成并逐项回报；`Err` 只表示集成 / 上下文没装配。
 ///
-/// 覆盖页 token 从密钥库取；曾持久化但本机解不开时重新生成并置 `httpOverlayTokenReset`（M-28），旧版明文
-/// token 文件里有 token 时启动即置（[`OverlayTokenSession::at_startup`]）；提示位进程内粘性（IR-D-11，见
+/// 覆盖页 token 从密钥库取；曾持久化但本机解不开时重新生成并置 `httpOverlayTokenReset`，旧版明文
+/// token 文件里有 token 时启动即置（[`OverlayTokenSession::at_startup`]）；提示位进程内粘性（见
 /// [`OverlayTokenSession::refresh`]）。
 pub fn sync_report(app: &AppHandle) -> Result<IntegrationsSyncReport, String> {
     let Some(state) = app.try_state::<IntegrationsState>() else {
@@ -282,12 +282,12 @@ pub fn sync_report(app: &AppHandle) -> Result<IntegrationsSyncReport, String> {
     let host = Arc::clone(&state.host);
     let report =
         state.with(|integrations| sync_integrations(integrations, &settings, &host, &token, reset));
-    // 启停 / 拒连 / 监听失败在 `start()` 里同步定下，不经状态 `watch`：锁外补发布一次（C1-01）
+    // 启停 / 拒连 / 监听失败在 `start()` 里同步定下，不经状态 `watch`：锁外补发布一次
     publish_status(app);
     Ok(report)
 }
 
-/// 三集成同步 + 粘性提示位下发（IR-D-11）。在 [`IntegrationsState::with`] 里调。
+/// 三集成同步 + 粘性提示位下发。在 [`IntegrationsState::with`] 里调。
 ///
 /// 提示位在启停**之后**再下发一次：`start` / `stop` 换掉覆盖页实例时它不会丢。
 pub(crate) fn sync_integrations(
@@ -317,7 +317,7 @@ pub fn obs_running(app: &AppHandle) -> bool {
         .is_some_and(|state| state.with(|i| i.obs.is_running()))
 }
 
-/// 退出前等 OBS 收尾（TS `obs.settleAndDisconnect(OBS_SETTLE_QUIT_MS)`，CR-52）：
+/// 退出前等 OBS 收尾（TS `obs.settleAndDisconnect(OBS_SETTLE_QUIT_MS)`）：
 /// 把 OBS 实例从锁里**换出来**再等，不持 `IntegrationsState` 锁跨 await。
 pub async fn settle_obs(app: &AppHandle, timeout: std::time::Duration) {
     let Some(state) = app.try_state::<IntegrationsState>() else {
@@ -368,8 +368,8 @@ pub fn rotate_overlay_token(app: &AppHandle) -> Result<Option<String>, IpcErrorC
         });
         return Err(IpcErrorCode::Write);
     }
-    // 用户主动轮换后旧地址失效是预期行为，清掉「恢复后被重生成」的提示（M-28）；
-    // 粘性提示位只在这里清（IR-D-11）
+    // 用户主动轮换后旧地址失效是预期行为，清掉「恢复后被重生成」的提示；
+    // 粘性提示位只在这里清
     state
         .overlay_token
         .lock()
@@ -409,7 +409,7 @@ mod tests {
             .http_overlay_token_reset
     }
 
-    /// IR-D-11：「旧的 OBS 浏览器源地址已失效」提示位进程内粘性——token 重生成后的第二次同步
+    /// 「旧的 OBS 浏览器源地址已失效」提示位进程内粘性——token 重生成后的第二次同步
     /// 不清它（旧实现每次同步都按这次装载的 `reset` 覆盖，第二次恒为 false）；启动时覆盖页关着、
     /// 之后再打开也还在；开→关→开不丢；只有轮换成功才清。走的是 `sync_report` 的同一段代码
     /// （`OverlayTokenSession::refresh` + `sync_integrations`）。

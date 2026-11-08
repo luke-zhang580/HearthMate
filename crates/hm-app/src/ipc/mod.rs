@@ -110,7 +110,7 @@ pub fn role_of(label: &str) -> Option<IpcRole> {
     }
 }
 
-/// `archive/electron-ts:src/main/ipcSchema.ts` 的 `ipcSenderAllowed`：未登记角色一律 false。
+/// 未登记角色一律 false。
 #[must_use]
 pub fn role_allowed(role: Option<IpcRole>, allowed: &[IpcRole]) -> bool {
     role.is_some_and(|r| allowed.contains(&r))
@@ -121,7 +121,7 @@ pub const ALL_WINDOWS: &[IpcRole] = &[IpcRole::Main, IpcRole::Overlay, IpcRole::
 pub const MAIN_ONLY: &[IpcRole] = &[IpcRole::Main];
 /// 悬浮层与独立面板共用同一最小暴露面。
 pub const OVERLAY_WINDOWS: &[IpcRole] = &[IpcRole::Overlay, IpcRole::Extra];
-/// 只有全屏悬浮层（IR-G-15）：穿透上报作用在悬浮层窗口上，主窗 / 独立面板持有它只是多给的权限面。
+/// 只有全屏悬浮层：穿透上报作用在悬浮层窗口上，主窗 / 独立面板持有它只是多给的权限面。
 pub const OVERLAY_ONLY: &[IpcRole] = &[IpcRole::Overlay];
 
 /// 一条通道的登记项（TS `IpcChannelPolicy` + 通道名）。
@@ -266,7 +266,7 @@ pub const IPC_CHANNEL_POLICY: &[ChannelPolicy] = &[
         args: &[],
     },
     // 入参形状已变（见模块头注释）：一个对象 { ignore, rects? }，按登记面叫 payload。
-    // 只放行全屏悬浮层（IR-G-15）：命令体覆写全局可交互矩形并作用到悬浮层，主窗从不调用，
+    // 只放行全屏悬浮层：命令体覆写全局可交互矩形并作用到悬浮层，主窗从不调用，
     // 独立面板在渲染层就被挡掉（overlayFrame）——两者持有它只会让被注入的页面把悬浮层整层设成不穿透
     ChannelPolicy {
         channel: "overlay-set-ignore",
@@ -445,7 +445,7 @@ pub const IPC_CHANNEL_POLICY: &[ChannelPolicy] = &[
         roles: OVERLAY_WINDOWS,
         args: &["notice"],
     },
-    // EN-07：渲染层异常落主进程日志。所有窗口可用，进程内按条数 / 秒限流（见 renderer_log 模块）
+    // 渲染层异常落主进程日志。所有窗口可用，进程内按条数 / 秒限流（见 renderer_log 模块）
     ChannelPolicy {
         channel: "renderer-log",
         roles: ALL_WINDOWS,
@@ -466,38 +466,38 @@ pub const IPC_CHANNEL_POLICY: &[ChannelPolicy] = &[
         roles: MAIN_ONLY,
         args: &["kind"],
     },
-    // WP-4A（PR-02）：「对手原型 × 我的卡组」对阵矩阵；入参同 get-match-summary
+    // 「对手原型 × 我的卡组」对阵矩阵；入参同 get-match-summary
     ChannelPolicy {
         channel: "get-archetype-matrix",
         roles: MAIN_ONLY,
         args: &["query"],
     },
-    // WP-4A（PR-01）：应用内刷新原型库——草稿 + 差异报告 → 用户确认才写入 → 可撤销
+    // 应用内刷新原型库——草稿 + 差异报告 → 用户确认才写入 → 可撤销
     ChannelPolicy {
         channel: "refresh-archetypes",
         roles: MAIN_ONLY,
         args: &["payload"],
     },
-    // WP-4E / F1-10：战绩页逐回合回放（读 `<userData>/replays/` 的本机片段，只读）
+    // 战绩页逐回合回放（读 `<userData>/replays/` 的本机片段，只读）
     ChannelPolicy {
         channel: "get-match-replay",
         roles: MAIN_ONLY,
         args: &["key"],
     },
-    // WP-4E / PR-09：环境卡组榜（Firestone 公开统计；云统计关闭即回 disabled、不出网，D-11）
+    // 环境卡组榜（Firestone 公开统计；云统计关闭即回 disabled、不出网）
     ChannelPolicy {
         channel: "get-meta-decks",
         roles: MAIN_ONLY,
         args: &["query"],
     },
-    // IR2-C-06：悬浮层 / 独立面板工具条的「下一套卡组」——与热键同走 `deck_switch::switch_to_next_deck`，
+    // 悬浮层 / 独立面板工具条的「下一套卡组」——与热键同走 `deck_switch::switch_to_next_deck`，
     // 渲染层不再自己在卡组库里定位。主窗没有这个入口
     ChannelPolicy {
         channel: "deck-lib-next",
         roles: OVERLAY_WINDOWS,
         args: &[],
     },
-    // WASM 批 0 ②（w0-channel）：三条状态流改走每窗 `tauri::ipc::Channel`。每扇窗都要收状态流，
+    // 三条状态流改走每窗 `tauri::ipc::Channel`。每扇窗都要收状态流，
     // 所以三档角色都放行；入参是 tauri 的 Channel（不经本模块的校验器）。r14-frame-keys 追加可选的 `audience`
     // （订阅方声明的受众，`state::FrameAudience::of_subscription` 就地归一：不认识的值按没声明处理，不拒）
     ChannelPolicy {
@@ -505,27 +505,27 @@ pub const IPC_CHANNEL_POLICY: &[ChannelPolicy] = &[
         roles: ALL_WINDOWS,
         args: &["onFrame", "audience"],
     },
-    // WASM 批 2（w2-host-status，M-02）：普通 / 专家模式的宿主原子写（首启第 5 步与设置页模式开关）。
+    // 普通 / 专家模式的宿主原子写（首启第 5 步与设置页模式开关）。
     // 只有主窗有这两处入口；入参按契约 `SetUiModeRequest` 严格反序列化，形状不对回 invalid
     ChannelPolicy {
         channel: "set-ui-mode",
         roles: MAIN_ONLY,
         args: &["payload"],
     },
-    // WASM 批 3（w3-host-counters，M-08 ③）：皮肤画廊「恢复上一个」/ 系统组「恢复上次设置」的宿主原子写。
+    // 皮肤画廊「恢复上一个」/ 系统组「恢复上次设置」的宿主原子写。
     // 两个入口都在主窗设置页；入参按契约 `RestorePrevSettingsRequest` 严格反序列化，形状不对回 invalid
     ChannelPolicy {
         channel: "restore-prev-settings",
         roles: MAIN_ONLY,
         args: &["payload"],
     },
-    // WASM 批 3（w3-host-schema，M-08）：设置页宿主元数据（静态，打开设置页时取一次）。只有主窗有设置页；无入参
+    // 设置页宿主元数据（静态，打开设置页时取一次）。只有主窗有设置页；无入参
     ChannelPolicy {
         channel: "get-settings-ui-schema",
         roles: MAIN_ONLY,
         args: &[],
     },
-    // WASM 批 5（w5-host-bg，O-05）：战棋随从 / 种族置顶与「记住置顶」的宿主写入（本局置顶在宿主内存）。置顶入口只在
+    // 战棋随从 / 种族置顶与「记住置顶」的宿主写入（本局置顶在宿主内存）。置顶入口只在
     // 悬浮层与独立战棋窗的随从池里；入参按契约 `BgPinRequest` 严格反序列化，形状不对回 invalid
     ChannelPolicy {
         channel: "bg-pin",
@@ -561,7 +561,7 @@ pub const IPC_CHANNEL_POLICY: &[ChannelPolicy] = &[
     },
 ];
 
-// `IPC_COMMANDS`：与 `build.rs` 共用同一份清单文件（AR-13）。
+// `IPC_COMMANDS`：与 `build.rs` 共用同一份清单文件。
 include!("commands.rs");
 
 /// 通道 → 登记项。
@@ -576,7 +576,7 @@ pub fn channel_allows(channel: &str, role: Option<IpcRole>) -> bool {
     policy_of(channel).is_some_and(|p| role_allowed(role, p.roles))
 }
 
-/// AR-01：把同步命令体搬出 UI 主线程，放进 tokio 的阻塞线程池跑。
+/// 把同步命令体搬出 UI 主线程，放进 tokio 的阻塞线程池跑。
 ///
 /// Tauri v2 的非 async 命令在主线程内联执行；命令体要抢 `Ctx` 锁（被追赶解析长期占用）、
 /// 写设置 / 凭据、读写存储——主线程一卡，窗口消息与 `card-art:` 协议全停。
@@ -903,9 +903,9 @@ mod tests {
         }
     }
 
-    /// A10 白名单：K2 crate 级 lint：扫整个 `src/ipc/`，`#[tauri::command]` 一律 async（同步命令在主线程内联、抢 Ctx 锁卡界面，AR-01）。
+    /// A10 白名单：K2 crate 级 lint：扫整个 `src/ipc/`，`#[tauri::command]` 一律 async（同步命令在主线程内联、抢 Ctx 锁卡界面）。
     ///
-    /// AR-01：**没有一条**命令跑在 UI 主线程上。
+    /// **没有一条**命令跑在 UI 主线程上。
     ///
     /// Tauri v2 的非 async `#[tauri::command]` 在主线程内联执行；而命令体要抢被追赶解析、
     /// 设置写盘、凭据写入长期占用的 `Ctx` 锁——界面随之卡住。这里读命令源文件，
@@ -1059,9 +1059,9 @@ mod tests {
         out
     }
 
-    /// A10 白名单：K2 crate 级 lint：扫整个 `src/ipc/`，命令真实形参名与 `IPC_CHANNEL_POLICY.args` 一致（形参改名后命令静默缺参，IR-G-02）。
+    /// A10 白名单：K2 crate 级 lint：扫整个 `src/ipc/`，命令真实形参名与 `IPC_CHANNEL_POLICY.args` 一致（形参改名后命令静默缺参）。
     ///
-    /// IR-G-02：扫描 `#[tauri::command]` 函数的真实形参名，剔除框架注入的 `AppHandle` /
+    /// 扫描 `#[tauri::command]` 函数的真实形参名，剔除框架注入的 `AppHandle` /
     /// `Window` / `State<..>`，按 snake_case→camelCase 换算后与 `IPC_CHANNEL_POLICY.args`
     /// 逐条比对。TS 期的入参名对拍（对拍向量 `ipcArgNames`，已随 r15 删 TS 删除）只比两份手抄的
     /// 登记面（`ChannelPolicy::args` 与 api.ts 的 `IPC_ARG_NAMES`），两边都不读真实签名——形参改名（如 8397fb5 那类
@@ -1129,7 +1129,7 @@ mod tests {
                 .map(|p| format!("allow-{}", p.channel))
                 .collect();
             assert_eq!(perms, want, "{file} 的命令权限与登记面不一致");
-            // EN-08：非命令权限只准出现白名单里的几项（前端 `tauri/api.ts` 只用 core.invoke /
+            // 非命令权限只准出现白名单里的几项（前端 `tauri/api.ts` 只用 core.invoke /
             // convertFileSrc / event.listen；前两者不经 ACL），`core:default` 与任何插件权限都算越权。
             let extra: BTreeSet<String> = json["permissions"]
                 .as_array()
@@ -1151,7 +1151,7 @@ mod tests {
         }
     }
 
-    /// 三个窗口共用的非命令权限白名单（EN-08）。加一项之前先确认前端真的调用了对应 JS API。
+    /// 三个窗口共用的非命令权限白名单。加一项之前先确认前端真的调用了对应 JS API。
     const NON_COMMAND_PERMISSIONS: &[&str] =
         &["core:event:allow-listen", "core:event:allow-unlisten"];
 

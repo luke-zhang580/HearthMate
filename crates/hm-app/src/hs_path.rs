@@ -1,17 +1,4 @@
-//! 炉石安装目录探测与进程存活判定（`archive/electron-ts:src/main/hsPath.ts` 的 Rust 对位）。
-//!
-//! | TS | Rust |
-//! | --- | --- |
-//! | `HS_INSTALL_CANDIDATES` | [`hs_install_candidates_static`] |
-//! | `hsInstallDirsFromProductDb` | [`hs_install_dirs_from_product_db`] |
-//! | `productDbPath` | [`product_db_path`] |
-//! | `isHsInstallDir` | [`is_hs_install_dir`] |
-//! | `hsInstallCandidates` | [`hs_install_candidates`] |
-//! | `detectHsInstallDirs(Async)` | [`detect_hs_install_dirs`] |
-//! | `hsDirCacheTtlMs` / `hsDirCacheFresh` / `HsDirCacheEntry` | [`hs_dir_cache_ttl_ms`] / [`HsDirCache`] |
-//! | `pickHsInstallDir` | [`pick_hs_install_dir`] |
-//! | `resolveHsLogsDir` | [`resolve_hs_logs_dir`] |
-//! | `hsProcessListedInTasklist` / `tasklistExePath` | 不移植：进程探测走 `memory::hearthstone_pid`（Toolhelp 快照），不再 fork `tasklist` |
+//! 炉石安装目录探测与进程存活判定。
 //!
 //! 本模块拼的全是 Windows 盘符 / System32 路径，固定用 `\` 语义，
 //! 避免在非 Windows 机器上（离线回放、跑测试）产出混合分隔符。
@@ -71,7 +58,7 @@ pub fn product_db_path(program_data: Option<&str>) -> String {
 /// `Hearthstone_Data`、`HearthstoneXxx`。返回去重后的 Windows 路径。
 ///
 /// 扫描按**字节**进行（任意二进制字节都不会让整段读不出来），切出的路径段再按 UTF-8 解码
-/// （B1-04：protobuf 字符串是 UTF-8；TS 的 `db.toString('latin1')` 把 `D:\游戏\Hearthstone`
+/// （protobuf 字符串是 UTF-8；TS 的 `db.toString('latin1')` 把 `D:\游戏\Hearthstone`
 /// 还原成 `D:\æ¸¸æ…`，`exists` 必然失败）。不是合法 UTF-8 时才回落 latin1（旧口径）。
 #[must_use]
 pub fn hs_install_dirs_from_product_db(db: &[u8]) -> Vec<String> {
@@ -199,10 +186,10 @@ fn ends_with_hearthstone(db: &[u8], start: usize, end: usize) -> bool {
         .is_some_and(|c| c.is_ascii_alphabetic() || *c == b'_' || *c == b'.')
 }
 
-/// 安装目录判定（TS `isHsInstallDir`）。
+/// 安装目录判定。
 ///
 /// `Hearthstone.exe` 或 Unity 数据目录 `Hearthstone_Data` 任一存在即可；
-/// 只有 `Logs` 时还要伴随 `Data` 目录——孤立的 `Logs` 子目录不足以证明是炉石（L-15）。
+/// 只有 `Logs` 时还要伴随 `Data` 目录——孤立的 `Logs` 子目录不足以证明是炉石。
 pub fn is_hs_install_dir(dir: &str, exists: &impl Fn(&str) -> bool) -> bool {
     let join = |name: &str| format!("{}\\{name}", dir.trim_end_matches('\\'));
     if exists(&join("Hearthstone.exe")) || exists(&join("Hearthstone_Data")) {
@@ -211,7 +198,7 @@ pub fn is_hs_install_dir(dir: &str, exists: &impl Fn(&str) -> bool) -> bool {
     exists(&join("Logs")) && exists(&join("Data"))
 }
 
-/// 用户指定的安装目录为什么不被接受（F2-05：此前自定义路径不合格时静默跳过，状态只说「未找到」）。
+/// 用户指定的安装目录为什么不被接受（此前自定义路径不合格时静默跳过，状态只说「未找到」）。
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum HsPathReject {
     /// 不是本地盘符绝对路径（UNC、相对路径、含 NUL…）
@@ -235,7 +222,7 @@ impl HsPathReject {
     }
 }
 
-/// 解析用户指定的安装目录（F2-05）：设置页文本框与「浏览…」目录选择共用。
+/// 解析用户指定的安装目录：设置页文本框与「浏览…」目录选择共用。
 ///
 /// - 空串 → `Ok(None)`（自动探测）；
 /// - 形状与设置页 `hsPathShapeValid` 同口径：只收本地盘符绝对路径；
@@ -285,7 +272,7 @@ pub fn resolve_custom_hs_path(
     Err(HsPathReject::NotHearthstone)
 }
 
-/// 自定义路径优先，再跟默认盘符候选（TS `hsInstallCandidates`）。
+/// 自定义路径优先，再跟默认盘符候选。
 #[must_use]
 pub fn hs_install_candidates(custom: Option<&str>) -> Vec<String> {
     let mut out = Vec::new();
@@ -306,7 +293,7 @@ pub fn hs_install_candidates(custom: Option<&str>) -> Vec<String> {
     out
 }
 
-/// 本机可以放心探测的盘符（位 `i` = 盘符 `'A' + i`，IR2-J-08）。
+/// 本机可以放心探测的盘符（位 `i` = 盘符 `'A' + i`）。
 ///
 /// 安装目录候选要对 C–Z 每个盘各试 5 个布局：空读卡器 / 无盘光驱上 `exists` 可能弹系统模态框
 /// 「驱动器中没有磁盘」（进程另设了 `SEM_FAILCRITICALERRORS`，见 `lib.rs`），断开的映射网络盘上
@@ -361,7 +348,7 @@ fn candidate_drive(dir: &str) -> Option<char> {
     }
 }
 
-/// 可以放心探测的盘符（IR2-J-08）：`GetLogicalDrives` 里存在、且 `GetDriveTypeW` 为本地固定盘
+/// 可以放心探测的盘符：`GetLogicalDrives` 里存在、且 `GetDriveTypeW` 为本地固定盘
 /// 或 RAM 盘的；可移动（读卡器 / U 盘）、光驱、网络盘、未知类型一律不探。
 #[cfg(windows)]
 #[must_use]
@@ -397,7 +384,7 @@ pub fn probe_safe_drives() -> DriveMask {
     DriveMask::all()
 }
 
-/// [`hs_install_candidates`] 按盘符过滤（IR2-J-08）：静态候选只留 `drives` 放行的盘；用户手填的
+/// [`hs_install_candidates`] 按盘符过滤：静态候选只留 `drives` 放行的盘；用户手填的
 /// 自定义路径（排第一）原样保留——那是用户明确指定的位置，哪怕在可移动盘上。
 #[must_use]
 pub fn hs_install_candidates_on_drives(custom: Option<&str>, drives: DriveMask) -> Vec<String> {
@@ -412,7 +399,7 @@ pub fn hs_install_candidates_on_drives(custom: Option<&str>, drives: DriveMask) 
         .collect()
 }
 
-/// 读 `product.db` 兜底探测（L-15）。
+/// 读 `product.db` 兜底探测。
 ///
 /// 只在静态候选全落空时调用：Agent 数据库可达数 MB，不能每次解析安装目录都整读。
 /// 任何 I/O / 解析失败都退化成「探测不到」，不得抛到调用方。
@@ -434,7 +421,7 @@ pub const HS_DIR_MISS_BASE_TTL_MS: i64 = 5_000;
 /// 未命中的退避上限：没装炉石的机器不该被每 5 s 扫一次盘。
 pub const HS_DIR_MISS_MAX_TTL_MS: i64 = 300_000;
 
-/// 下次允许重新解析安装目录的间隔（TS `hsDirCacheTtlMs`）：
+/// 下次允许重新解析安装目录的间隔：
 /// 命中给长缓存，未命中按 2 的幂退避并封顶。
 #[must_use]
 pub fn hs_dir_cache_ttl_ms(hit: bool, miss_streak: u32) -> i64 {
@@ -449,7 +436,7 @@ pub fn hs_dir_cache_ttl_ms(hit: bool, miss_streak: u32) -> i64 {
     i64::try_from(ttl).unwrap_or(HS_DIR_MISS_MAX_TTL_MS)
 }
 
-/// 安装目录解析缓存（TS `HsDirCacheEntry` + `hsDirCacheFresh`）。
+/// 安装目录解析缓存。
 #[derive(Debug, Clone, Default)]
 pub struct HsDirCache {
     /// 解析时所用的设置值（`settings.hsPath`）；它一变缓存立即作废
@@ -457,7 +444,7 @@ pub struct HsDirCache {
     pub dir: String,
     pub at: i64,
     pub miss_streak: u32,
-    /// 上次解析时的炉石 pid（B1-04）：未命中缓存期间炉石启动了，就不必等退避到期。
+    /// 上次解析时的炉石 pid：未命中缓存期间炉石启动了，就不必等退避到期。
     pub probed_pid: Option<u32>,
 }
 
@@ -472,7 +459,7 @@ impl HsDirCache {
     }
 
     /// 同 [`HsDirCache::fresh`]，另外：未命中期间出现了新的炉石进程（`pid` 与上次解析时不同）
-    /// 视为过期——进程映像路径是新的一条来源（B1-04），不必等最长 5 分钟的退避。
+    /// 视为过期——进程映像路径是新的一条来源，不必等最长 5 分钟的退避。
     #[must_use]
     pub fn fresh_for_pid(&self, settings_path: &str, now: i64, pid: Option<u32>) -> bool {
         if self.dir.is_empty() && pid.is_some() && pid != self.probed_pid {
@@ -494,8 +481,8 @@ impl HsDirCache {
     }
 }
 
-/// 自定义路径优先；都不中则读 `product.db` 兜底（TS `pickHsInstallDir`），再不中用运行中
-/// 炉石进程的映像路径（B1-04；`running_exe` 只在前两者都落空时才调）。
+/// 自定义路径优先；都不中则读 `product.db` 兜底，再不中用运行中
+/// 炉石进程的映像路径（`running_exe` 只在前两者都落空时才调）。
 pub fn pick_hs_install_dir(
     candidates: &[String],
     exists: &impl Fn(&str) -> bool,
@@ -525,7 +512,7 @@ pub fn pick_hs_install_dir(
     String::new()
 }
 
-/// watcher 已定位优先；否则安装目录下必须存在的 `Logs`（TS `resolveHsLogsDir`）。
+/// watcher 已定位优先；否则安装目录下必须存在的 `Logs`。
 pub fn resolve_hs_logs_dir(
     watcher_logs_dir: Option<&str>,
     hs_install_dir: &str,
@@ -552,7 +539,7 @@ pub fn resolve_hs_logs_dir(
 
 /* ---- 进程探测 ---- */
 
-/// 进程探测节拍（AR-07：独立循环，不受 `memoryReaderEnabled` 门控；旧值 8 s 且依赖跟窗）。
+/// 进程探测节拍（独立循环，不受 `memoryReaderEnabled` 门控；旧值 8 s 且依赖跟窗）。
 pub const HS_PROCESS_CHECK_MS: u64 = 2000;
 /// Windows 上炉石必须在跑才跟进程走；其它平台不拦（日志 / OBS / overlay 共用）。
 #[must_use]
@@ -563,7 +550,7 @@ pub fn hs_process_allows_action(
     !platform.is_windows() || hs_process_running
 }
 
-/// 进程探测一拍的结论（AR-07）：Windows 上看 pid 找没找到；其它平台不跟进程走，恒「在跑」
+/// 进程探测一拍的结论：Windows 上看 pid 找没找到；其它平台不跟进程走，恒「在跑」
 /// （免得 Linux 开发宿主上悬浮层被 `hideWhenHsExited` 吞掉）。
 ///
 /// 与跟窗 / `memoryReaderEnabled` 无关——旧实现取 `hs_window.present`，关掉内存读取后
@@ -576,7 +563,7 @@ pub fn hs_process_running_from_probe(
     !platform.is_windows() || pid.is_some()
 }
 
-/// 进程状态变化或曾探测失败时才广播（TS `hsProcessStateShouldBroadcast`）。
+/// 进程状态变化或曾探测失败时才广播。
 #[must_use]
 pub fn hs_process_state_should_broadcast(
     running: bool,
@@ -598,7 +585,7 @@ pub struct SessionDirEntry {
     pub created_ms: Option<i64>,
 }
 
-/// 是不是炉石的会话目录：完整时间戳 `Hearthstone_YYYY_MM_DD_HH_MM_SS`（B1-10）。
+/// 是不是炉石的会话目录：完整时间戳 `Hearthstone_YYYY_MM_DD_HH_MM_SS`。
 ///
 /// 只看前缀时，残留的 `Hearthstone_backup` 之类按字典序恒胜，实时追踪整场失效。
 #[must_use]
@@ -620,7 +607,7 @@ pub fn is_session_dir_name(name: &str) -> bool {
 
 /// 从 `Logs` 目录里挑最新的会话目录（纯函数，便于单测）。
 ///
-/// 只收完整时间戳命名的目录（B1-10）；候选都有创建时间时按**创建时间**取最新、名字只作平局
+/// 只收完整时间戳命名的目录；候选都有创建时间时按**创建时间**取最新、名字只作平局
 /// 裁决（HDT 用 CreationTime）：目录名是本地墙钟，秋季夏令时回拨 / 向西改时区后新会话的名字
 /// 反而更小，按字典序会整场盯着旧目录。拿不到创建时间时退回字典序。不看 mtime：
 /// 杀毒 / 备份软件会改它。
@@ -775,7 +762,7 @@ mod tests {
         );
     }
 
-    /// IR2-J-08：静态候选只探放行的盘（本地固定盘），自定义路径哪怕在可移动盘上也保留在第一位。
+    /// 静态候选只探放行的盘（本地固定盘），自定义路径哪怕在可移动盘上也保留在第一位。
     #[test]
     fn candidates_skip_unsafe_drives_but_keep_the_custom_path() {
         use super::{hs_install_candidates_on_drives, DriveMask};
@@ -823,7 +810,7 @@ G:/HearthstoneBeta\x00" as &[u8];
         assert!(hs_install_dirs_from_product_db(b"Hearthstone").is_empty());
     }
 
-    /// B1-04：protobuf 字符串是 UTF-8。中文父目录按 latin1 逐字节转会变成 `D:\æ¸¸æ…`。
+    /// protobuf 字符串是 UTF-8。中文父目录按 latin1 逐字节转会变成 `D:\æ¸¸æ…`。
     #[test]
     fn product_db_scan_decodes_utf8_paths() {
         let mut db = b"\x0a\x20".to_vec();
@@ -844,7 +831,7 @@ G:/HearthstoneBeta\x00" as &[u8];
         assert_eq!(latin, vec!["F:\\Sp\u{e9}l\\Hearthstone".to_string()]);
     }
 
-    /// B1-04：候选与 product.db 都落空时，用运行中炉石进程的映像路径反查安装目录。
+    /// 候选与 product.db 都落空时，用运行中炉石进程的映像路径反查安装目录。
     #[test]
     fn running_process_path_is_the_last_resort() {
         assert_eq!(
@@ -888,7 +875,7 @@ G:/HearthstoneBeta\x00" as &[u8];
         assert!(detect_hs_install_dirs(Some(r"Z:\definitely\missing")).is_empty());
     }
 
-    /// F2-05：填错的三种典型（上一级目录、选中 exe、根本不存在）给出原因或自动纠正。
+    /// 填错的三种典型（上一级目录、选中 exe、根本不存在）给出原因或自动纠正。
     #[test]
     fn custom_path_is_resolved_or_rejected_with_a_reason() {
         use super::{resolve_custom_hs_path, HsPathReject};
@@ -938,7 +925,7 @@ G:/HearthstoneBeta\x00" as &[u8];
         assert!(is_hs_install_dir(r"C:\HS", &exe));
         let unity = |p: &str| p.ends_with("Hearthstone_Data");
         assert!(is_hs_install_dir(r"C:\HS", &unity));
-        // 只有 Logs 不算（L-15）
+        // 只有 Logs 不算
         let only_logs = |p: &str| p.ends_with("Logs");
         assert!(!is_hs_install_dir(r"C:\HS", &only_logs));
         let logs_and_data = |p: &str| p.ends_with("Logs") || p.ends_with("Data");
@@ -1008,7 +995,7 @@ G:/HearthstoneBeta\x00" as &[u8];
             !cache.fresh(r"D:\Other", 1001),
             "设置里的 hsPath 变了立即作废"
         );
-        // 未命中缓存期间炉石启动：新 pid 让缓存立即过期（B1-04），同一个 pid 不反复重扫
+        // 未命中缓存期间炉石启动：新 pid 让缓存立即过期，同一个 pid 不反复重扫
         let mut probe = HsDirCache::default();
         probe.record("", String::new(), 1000);
         assert!(probe.fresh_for_pid("", 1001, None));

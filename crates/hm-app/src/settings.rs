@@ -1,23 +1,5 @@
 //! 设置读写、净化与密钥封装。
 //!
-//! # TS → Rust 对应
-//!
-//! 除 `SettingsStore` 与两个净化入口外，右栏都在 [`hm_domain::settings_rules`]（下称 `rules`）。
-//!
-//! | TS | Rust |
-//! | --- | --- |
-//! | `settingsSchema.SETTING_SCHEMA`（89 键 kind） | [`rules::SETTING_SCHEMA`](hm_domain::settings_rules::SETTING_SCHEMA) |
-//! | `settingsSchema.SETTING_NUM_RANGES` | [`rules::SETTING_NUM_RANGES`](hm_domain::settings_rules::SETTING_NUM_RANGES) |
-//! | `settingsSchema.SETTING_ENUM_VALUES` | [`rules::setting_enum_values`](hm_domain::settings_rules::setting_enum_values) |
-//! | `settingsSchema.sanitizeSettingsPatch` / `sanitizeStoredSettings` | [`sanitize_settings_patch`] / [`sanitize_stored_settings`] |
-//! | `settingsSchema.sanitizeHsPath` / `shared/settingsMeta.hsPathShapeValid` | [`rules::sanitize_hs_path`](hm_domain::settings_rules::sanitize_hs_path) / [`rules::hs_path_shape_valid`](hm_domain::settings_rules::hs_path_shape_valid) |
-//! | `settingsSchema.redactSettings` / `SECRET_PLACEHOLDER` | [`rules::redact_settings`](hm_domain::settings_rules::redact_settings) / [`rules::SECRET_PLACEHOLDER`](hm_domain::settings_rules::SECRET_PLACEHOLDER) |
-//! | `settingsSchema.restrictSettingsPatchToOverlayKeys` | [`rules::restrict_settings_patch_to_overlay_keys`](hm_domain::settings_rules::restrict_settings_patch_to_overlay_keys) |
-//! | `settingsSchema.settingsPatchIsGeometryOnly` 与各 `SETTINGS_*_KEYS` | [`rules::settings_patch_is_geometry_only`](hm_domain::settings_rules::settings_patch_is_geometry_only) / `rules` 里的同名常量 |
-//! | `settingsSchema.autoLaunchLoginSettings` | [`rules::auto_launch_login_settings`](hm_domain::settings_rules::auto_launch_login_settings) |
-//! | `settings.SettingsStore` | [`SettingsStore`] |
-//! | `i18n.normalizeLang` | [`rules::normalize_lang`](hm_domain::settings_rules::normalize_lang) |
-//!
 //! # 落盘与读盘
 //!
 //! 落盘体由 `AppSettings` 序列化而来（camelCase、字段顺序 = `hm_core::types::AppSettings` 的声明顺序），
@@ -52,7 +34,7 @@ use crate::secrets::SecretStore;
 
 /* ─────────────────────── 纯规则（hm_domain::settings_rules） ─────────────────────── */
 
-/// IPC 层设置补丁净化（TS `sanitizeSettingsPatch`）：[`hm_domain::settings_rules::sanitize_settings_patch`]
+/// IPC 层设置补丁净化：[`hm_domain::settings_rules::sanitize_settings_patch`]
 /// 外加超限 JSON 键记 `warn!`。
 #[must_use]
 pub fn sanitize_settings_patch(raw: &Value) -> Map<String, Value> {
@@ -60,7 +42,7 @@ pub fn sanitize_settings_patch(raw: &Value) -> Map<String, Value> {
     hm_domain::settings_rules::sanitize_settings_patch(raw)
 }
 
-/// 磁盘设置加载的净化（TS `sanitizeStoredSettings`）：[`hm_domain::settings_rules::sanitize_stored_settings`]
+/// 磁盘设置加载的净化：[`hm_domain::settings_rules::sanitize_stored_settings`]
 /// 外加超限 JSON 键记 `warn!`。
 #[must_use]
 pub fn sanitize_stored_settings(raw: &Value) -> Map<String, Value> {
@@ -68,7 +50,7 @@ pub fn sanitize_stored_settings(raw: &Value) -> Map<String, Value> {
     hm_domain::settings_rules::sanitize_stored_settings(raw)
 }
 
-/// JSON 文本键超过体积上限时只丢这一个键、补丁其余照写——记一条 `warn!`，不静默丢弃（IR-G1c-09）。
+/// JSON 文本键超过体积上限时只丢这一个键、补丁其余照写——记一条 `warn!`，不静默丢弃。
 /// hm-domain 不依赖 tracing，判据在 [`hm_domain::settings_rules::oversized_json_settings`]。
 fn warn_oversized_json_settings(raw: &Value) {
     for (key, max, len) in hm_domain::settings_rules::oversized_json_settings(raw) {
@@ -99,7 +81,7 @@ fn secret_error_detail(e: IntegrationError) -> String {
 
 /* ─────────────────────────────── 原子写 ─────────────────────────────── */
 
-/// 设置落盘（TS `fsSafe.writeJsonAtomic`）：走 `hm_data::fs::atomic` 的共享实现（CR-39）——
+/// 设置落盘：走 `hm_data::fs::atomic` 的共享实现——
 /// 临时文件名 `.<base>.<pid>.<hex>.tmp`、Windows 杀软 / 句柄占用时 rename 有限重试、
 /// 失败清掉残留；启动时由 [`SettingsStore::load`] 清理别的进程留下的过期临时文件。
 ///
@@ -179,7 +161,7 @@ impl SettingsError {
 /// 一次落盘成功后的密钥记账：`(next_secrets, next_synced)`——密钥的磁盘形态与确定在后端里的明文。
 type WrittenSecrets = (BTreeMap<String, String>, BTreeMap<String, String>);
 
-/// 一次设置落盘作业（C1-06）：`Ctx` 锁内由 [`SettingsStore::stage_set`] /
+/// 一次设置落盘作业：`Ctx` 锁内由 [`SettingsStore::stage_set`] /
 /// [`SettingsStore::stage_flush`] 抄出内存形态，锁外 [`SettingsWrite::run`] 做 IO
 /// （凭据管理器 + 原子写），结论交回 [`SettingsStore::finish_write`] 记账或回滚。
 ///
@@ -215,7 +197,7 @@ pub struct SettingsWriteDone {
     rollback: Option<SetRollback>,
     /// 这次落盘时的脏密钥（成功后只清这些）
     written_dirty: BTreeMap<String, ()>,
-    /// 失败时：凭据后端已被本次改写、又没能补偿回去的密钥（IR-D-20）——记账时从同步缓存里
+    /// 失败时：凭据后端已被本次改写、又没能补偿回去的密钥——记账时从同步缓存里
     /// 移除，下一次保存按内存值重写
     unsynced: Vec<String>,
 }
@@ -231,7 +213,7 @@ impl SettingsWriteDone {
 impl SettingsWrite {
     /// 做 IO（**在 `Ctx` 锁外调**）：密钥进凭据管理器、`settings.json` 原子写。
     ///
-    /// IR-D-20：密钥先进凭据后端、`settings.json` 后写。文件没写成（或第二个密钥写失败）时，
+    /// 密钥先进凭据后端、`settings.json` 后写。文件没写成（或第二个密钥写失败）时，
     /// 已经改写的后端条目按写入前确定存着的值补回去；补偿不了的交给记账从同步缓存里移除——
     /// 否则内存回滚到旧值、同步缓存也还是旧值，之后任何一次成功保存都判「后端里已是这个值」
     /// 而跳过重写，重启读到的是那个「没保存上」的新值。
@@ -265,7 +247,7 @@ impl SettingsWrite {
         Ok((next_secrets, next_synced))
     }
 
-    /// 落盘失败后把本次改写过的凭据后端条目补回写入前的值（IR-D-20）。返回补偿不了的键。
+    /// 落盘失败后把本次改写过的凭据后端条目补回写入前的值。返回补偿不了的键。
     ///
     /// 写入前的值：同步缓存里有 → 那就是后端里确定存着的明文；缓存里没有、盘上是空的
     /// → 写入前后端里没有这一项，删掉；盘上是占位却不知道原值（加载时后端读失败）→ 补偿不了。
@@ -300,8 +282,8 @@ impl SettingsWrite {
 
     /// 组装落盘内容：密钥搬进凭据管理器，文件里只留 `keyring:v1:<id>` 占位。
     ///
-    /// AR-11：只有**值确实变了**（或盘上还不是本键的 `keyring:v1:` 占位）的密钥才进后端；
-    /// 已空又被清空一次的也不再删第二遍。`touched` 记下本次真的改写了后端的键（IR-D-20）。
+    /// 只有**值确实变了**（或盘上还不是本键的 `keyring:v1:` 占位）的密钥才进后端；
+    /// 已空又被清空一次的也不再删第二遍。`touched` 记下本次真的改写了后端的键。
     fn persist_payload(&self, touched: &mut Vec<String>) -> Result<PersistPayload, SettingsError> {
         let mut persisted = self.data.clone();
         let mut next_secrets = BTreeMap::new();
@@ -356,7 +338,7 @@ impl SettingsWrite {
     }
 }
 
-/// 测试探针（C1-06）：落盘作业真正做 IO 的那一刻回调，测试据此断言「此刻不在 `Ctx` 锁内」。
+/// 测试探针：落盘作业真正做 IO 的那一刻回调，测试据此断言「此刻不在 `Ctx` 锁内」。
 #[cfg(test)]
 pub(crate) mod io_probe {
     use std::cell::RefCell;
@@ -379,7 +361,7 @@ pub(crate) mod io_probe {
     }
 }
 
-/// 设置存储（TS `SettingsStore`）。
+/// 设置存储。
 ///
 /// 内部状态是 `serde_json::Map`（保序，来自 workspace 的 `serde_json/preserve_order`），
 /// 对外用 [`SettingsStore::typed`] 转成 [`AppSettings`]。这样「磁盘形状」与「业务类型」
@@ -388,14 +370,14 @@ pub(crate) mod io_probe {
 pub struct SettingsStore {
     file: PathBuf,
     data: Map<String, Value>,
-    /// 凭据后端（`Arc`：落盘作业要在 `Ctx` 锁外用它，C1-06）
+    /// 凭据后端（`Arc`：落盘作业要在 `Ctx` 锁外用它）
     secrets: Arc<dyn SecretStore>,
     /// 最近一次成功 / 原始磁盘形态；后端暂不可用时必须原样保留
     persisted_secrets: BTreeMap<String, String>,
     dirty_secrets: BTreeMap<String, ()>,
     /// 凭据后端里**确定**存着的明文（加载时读回的 / 本进程写成功的）。
     ///
-    /// AR-11：保存时明文与这里一致、且磁盘占位已是 `keyring:v1:` 的密钥不再重写——
+    /// 保存时明文与这里一致、且磁盘占位已是 `keyring:v1:` 的密钥不再重写——
     /// 以前每次 `set`（含几何合并写的 flush）都把全部密钥重写一遍凭据管理器。
     synced_secrets: BTreeMap<String, String>,
     /// 读失败的时刻（文件在但读不动，或坏档没留住副本）；有值即本次会话拒写
@@ -405,12 +387,12 @@ pub struct SettingsStore {
     corrupt: Option<CorruptNote>,
     /// 最近一次落盘失败：`(时刻, 原因)`，下一次落盘成功即清
     persist_error: Option<(i64, hm_core::types::HostErrorVM)>,
-    /// 逐键的密钥缺失原因（IR-D-06）：`SECRET_KEYS` 里查得到值但用不了的才登记；
+    /// 逐键的密钥缺失原因：`SECRET_KEYS` 里查得到值但用不了的才登记；
     /// 用户重填成功（[`SettingsStore::commit_written`]）即清掉。
     secret_issues: BTreeMap<String, SecretIssueKind>,
     /// 待写的合并结果（M6）
     deferred_pending: bool,
-    /// 内存设置的修订号：内容每变一次（含回滚）递增（C1-08：`settings` 分片的版本号）
+    /// 内存设置的修订号：内容每变一次（含回滚）递增（`settings` 分片的版本号）
     revision: u64,
     /// 脱敏副本的记忆化：`(revision, 副本)`，见 [`SettingsStore::redacted_shard`]
     redacted_memo: Option<(u64, std::sync::Arc<Value>)>,
@@ -425,7 +407,7 @@ pub struct SettingsStore {
     in_real_game: bool,
     /// 加载时 `settings.json` 是否不存在（全新安装 / 被清空重建）。
     ///
-    /// IR-D-05：`data` 在 `load()` 里先铺 `default_settings_map()`（`lang` 非空）再叠盘上的值，
+    /// `data` 在 `load()` 里先铺 `default_settings_map()`（`lang` 非空）再叠盘上的值，
     /// 所以 `text("lang").is_empty()` 恒为假，靠它判断「要不要按系统 locale 落一次语言」
     /// 是死代码。改用这个在构造时就定死的标志。
     is_fresh: bool,
@@ -437,7 +419,7 @@ impl SettingsStore {
     /// 坏档备份（含版本不是当前版本）→ 净化 → 按占位读凭据 → `{...defaults, ...clean}` → 全新安装时回写一次。
     #[must_use]
     pub fn load(file: PathBuf, secrets: Box<dyn SecretStore>, now_ms: i64) -> Self {
-        // CR-39：上次崩溃在「写临时文件 → rename」之间留下的残留（别的进程、超过 1 h 的才删）
+        // 上次崩溃在「写临时文件 → rename」之间留下的残留（别的进程、超过 1 h 的才删）
         if let Some(base) = file.file_name().and_then(|n| n.to_str()) {
             let _ = hm_data::fs::cleanup_stale_temp_files(
                 file.parent().unwrap_or_else(|| Path::new(".")),
@@ -522,7 +504,7 @@ impl SettingsStore {
         couple_tray_patch(&Map::new(), &mut data);
         store.data = data;
 
-        // best-effort 回写：磁盘写不动时降级运行，而不是让应用起不来（P2-18）
+        // best-effort 回写：磁盘写不动时降级运行，而不是让应用起不来
         if fresh {
             if let Err(e) = store.save() {
                 store.persist_error = Some((now_ms, e.host_error()));
@@ -604,7 +586,7 @@ impl SettingsStore {
     }
 
     /// U2（外审 review-41c644fd，用户裁定 §10）：首启引导第 4 步预览悬浮层期间**临时解锁**穿透，好让新用户
-    /// 拖动 / 调整面板（新装出厂锁定，D-6）。
+    /// 拖动 / 调整面板（新装出厂锁定）。
     ///
     /// 条件：落盘值是锁定、引导未完成（`onboardingDone` 假）、总开关与预览都开着、本会话没有显式写过锁定键。
     /// r15 R13 再加两条：预览是**本次运行里**打开的（盘上遗留的 `overlayPreview: true` 不算，重启即收回），且此后
@@ -664,14 +646,14 @@ impl SettingsStore {
         self.load_failed_at.is_some()
     }
 
-    /// `key`（`SECRET_KEYS` 之一）当前的缺失原因（IR-D-06）；密钥本来就没填过（或已可用）
+    /// `key`（`SECRET_KEYS` 之一）当前的缺失原因；密钥本来就没填过（或已可用）
     /// 时缺省。用户经 [`SettingsStore::set`] 成功重填后清除。
     #[must_use]
     pub fn secret_issue(&self, key: &str) -> Option<SecretIssueKind> {
         self.secret_issues.get(key).copied()
     }
 
-    /// 加载时 `settings.json` 是否不存在（全新安装）；已有文件时恒为 false（IR-D-05）。
+    /// 加载时 `settings.json` 是否不存在（全新安装）；已有文件时恒为 false。
     #[must_use]
     pub fn fresh(&self) -> bool {
         self.is_fresh
@@ -683,7 +665,7 @@ impl SettingsStore {
         self.secrets.backend()
     }
 
-    /// 存档问题（TS `issues()`）。
+    /// 存档问题。
     #[must_use]
     pub fn issues(&self) -> Vec<SettingsIssue> {
         let mut out = Vec::new();
@@ -717,10 +699,10 @@ impl SettingsStore {
         out
     }
 
-    /// 同步写（TS `set`）：先把待写的几何补丁合并进去，失败回滚内存并返回 `Err`。
+    /// 同步写：先把待写的几何补丁合并进去，失败回滚内存并返回 `Err`。
     ///
     /// 就地做 IO（启动期 / 测试用）。`Ctx` 里的设置一律走 [`crate::context::AppContext::write_settings`]：
-    /// 锁内 [`SettingsStore::stage_set`]、锁外 [`SettingsWrite::run`]、回锁 [`SettingsStore::finish_write`]（C1-06）。
+    /// 锁内 [`SettingsStore::stage_set`]、锁外 [`SettingsWrite::run`]、回锁 [`SettingsStore::finish_write`]。
     ///
     /// # Errors
     ///
@@ -730,7 +712,7 @@ impl SettingsStore {
         self.finish_write(done, crate::logging::now_ms())
     }
 
-    /// 锁内的那一半（C1-06）：补丁合进内存（含待写的几何合并结果），备好落盘作业。
+    /// 锁内的那一半：补丁合进内存（含待写的几何合并结果），备好落盘作业。
     ///
     /// 不做 IO；作业交给 [`SettingsWrite::run`] 在 `Ctx` 锁外跑，结论再交回
     /// [`SettingsStore::finish_write`]（失败时按作业里记下的回滚点逐键回滚）。
@@ -796,10 +778,10 @@ impl SettingsStore {
 
     /// 退出 / 备份前把待写结果落盘；无待写时是空操作。失败记账并保留待写状态，供后续冲刷重试。
     ///
-    /// B4-17：失败记下时刻（状态页不再显示 ts=0）、成功清掉错误（TS 异步合并写同口径）——
+    /// 失败记下时刻（状态页不再显示 ts=0）、成功清掉错误（TS 异步合并写同口径）——
     /// 旧实现一次瞬时失败后「设置落盘失败」一直挂到下一次显式 `set`。
     ///
-    /// 就地做 IO；`Ctx` 里的设置走 [`crate::context::AppContext::flush_settings`]（C1-06）。
+    /// 就地做 IO；`Ctx` 里的设置走 [`crate::context::AppContext::flush_settings`]。
     pub fn flush(&mut self) {
         self.flush_at(crate::logging::now_ms());
     }
@@ -808,12 +790,12 @@ impl SettingsStore {
     pub fn flush_at(&mut self, now_ms: i64) {
         if let Some(job) = self.stage_flush() {
             let done = job.run();
-            // 失败已在 finish_write 里记账（B4-17），这里没有别的可做
+            // 失败已在 finish_write 里记账，这里没有别的可做
             let _ = self.finish_write(done, now_ms);
         }
     }
 
-    /// 锁内的那一半（C1-06）：有待写的几何合并结果就备成落盘作业，没有返回 `None`。
+    /// 锁内的那一半：有待写的几何合并结果就备成落盘作业，没有返回 `None`。
     pub fn stage_flush(&mut self) -> Option<SettingsWrite> {
         if !self.deferred_pending {
             return None;
@@ -836,7 +818,7 @@ impl SettingsStore {
         }
     }
 
-    /// 回锁记账（C1-06）：成功时记下密钥的磁盘形态、清掉这次写进去的脏标记与落盘错误；
+    /// 回锁记账：成功时记下密钥的磁盘形态、清掉这次写进去的脏标记与落盘错误；
     /// 失败时 `set` 作业逐键回滚内存（只回滚仍是本次写入值的键，作业在锁外期间别处改过的不动），
     /// `flush` 作业保留待写状态并记账，供下一次冲刷重试。返回这次写的结论。
     ///
@@ -854,7 +836,7 @@ impl SettingsStore {
             written_dirty,
             unsynced,
         } = done;
-        // IR-D-20：后端被改写又没能补偿的密钥，下一次保存必须按内存值重写
+        // 后端被改写又没能补偿的密钥，下一次保存必须按内存值重写
         for key in &unsynced {
             self.synced_secrets.remove(key);
         }
@@ -909,7 +891,7 @@ impl SettingsStore {
             self.persisted_secrets.insert(k, v);
         }
         self.synced_secrets = next_synced;
-        // IR-D-06：用户在这次落盘里主动改过这个密钥（哪怕改成空串主动清空）就清掉缺失提示——
+        // 用户在这次落盘里主动改过这个密钥（哪怕改成空串主动清空）就清掉缺失提示——
         // 旧的「缺失」是相对旧值说的，用户已经给出新答案，不该继续挂着过时的告警。
         for k in written_dirty.keys() {
             self.secret_issues.remove(k);
@@ -921,7 +903,7 @@ impl SettingsStore {
     /// 就地落盘（启动期的机会主义回写用）：失败不回滚、不记账，由调用方处理。
     fn save(&mut self) -> Result<(), SettingsError> {
         let done = self.write_job(None).run();
-        // IR-D-20：后端被改写又没能补偿的密钥，下一次保存按内存值重写
+        // 后端被改写又没能补偿的密钥，下一次保存按内存值重写
         for key in &done.unsynced {
             self.synced_secrets.remove(key);
         }
@@ -946,7 +928,7 @@ impl SettingsStore {
         self.revision = self.revision.wrapping_add(1);
     }
 
-    /// `settings` 分片：`(revision, 脱敏副本)`，按 revision 记忆化（C1-08）。
+    /// `settings` 分片：`(revision, 脱敏副本)`，按 revision 记忆化。
     ///
     /// 旧实现每帧 [`SettingsStore::redacted`]（整份克隆 + 脱敏）再序列化取指纹，都在 `Ctx` 锁内；
     /// 现在设置没变时直接复用同一个 `Arc`，revision 就是分片版本号，JSON 由广播器按版本懒序列化。
@@ -1051,7 +1033,7 @@ mod tests {
         );
     }
 
-    /// WP-3A（D-7）：带锚点的位置经 IPC 写入 → 落盘 → 重启读回，`typed()` 拿得到同一个锚点；
+    /// 带锚点的位置经 IPC 写入 → 落盘 → 重启读回，`typed()` 拿得到同一个锚点；
     /// E-Q6：只有像素、没有锚点的位置读盘时整项非法，回落出厂哨兵，下次落盘写的也是哨兵。
     #[test]
     fn anchored_pos_survives_restart_and_pixel_only_pos_falls_back_to_sentinel() {
@@ -1133,7 +1115,7 @@ mod tests {
         assert!(text.contains("\"onboardingStep\": 4"), "{text}");
     }
 
-    /// WP-4C（F1-05）：settings.json 没有置顶三键 → 补默认（空表 / 不记住）；写进去再重开原样读回。
+    /// settings.json 没有置顶三键 → 补默认（空表 / 不记住）；写进去再重开原样读回。
     #[test]
     fn bg_pins_persist_and_missing_keys_default() {
         let dir = tempfile::tempdir().expect("临时目录");
@@ -1514,7 +1496,7 @@ mod tests {
         assert_eq!(store_in(missing.path()).text("hotkeyToggleOverlay"), "");
     }
 
-    /// IR-D-05：`fresh()` 必须按「加载时文件是否存在」定死，不能用 `text("lang").is_empty()`
+    /// `fresh()` 必须按「加载时文件是否存在」定死，不能用 `text("lang").is_empty()`
     /// 代替——`data` 在 `load()` 里先铺 `default_settings_map()`（lang 非空），叠盘上的值后
     /// 那个判断恒为假，用它来判断「是不是全新安装」是死代码（app.rs 的 IR-D-05 修复正是踩了
     /// 这个坑）。
@@ -1660,7 +1642,7 @@ mod tests {
 
     #[test]
     fn invalid_utf8_file_is_read_lossily_backed_up_and_writable() {
-        // CR-31：GBK 记事本存过的 settings.json 不能让整个会话拒写设置
+        // GBK 记事本存过的 settings.json 不能让整个会话拒写设置
         let dir = tempfile::tempdir().expect("临时目录");
         let file = dir.path().join("settings.json");
         let mut body = br#"{"settingsVersion":3,"lang":"en-US","hsLogDir":"D:\\"#.to_vec();
@@ -1848,7 +1830,7 @@ mod tests {
 
     #[test]
     fn corrupt_backup_uses_ts_naming_and_is_pruned() {
-        // CR-39：坏档备份名与 TS 一致（`settings.json.corrupt-<ts>`），且只留最新 5 份
+        // 坏档备份名与 TS 一致（`settings.json.corrupt-<ts>`），且只留最新 5 份
         let dir = tempfile::tempdir().expect("临时目录");
         for ts in 1..=6 {
             std::fs::write(dir.path().join(format!("settings.json.corrupt-{ts}")), "{")
@@ -1876,7 +1858,7 @@ mod tests {
 
     #[test]
     fn stale_temp_files_from_crashed_writes_are_cleaned() {
-        // CR-39：共享原子写的临时文件残留（别的进程、超过 1 h）启动时清掉
+        // 共享原子写的临时文件残留（别的进程、超过 1 h）启动时清掉
         let dir = tempfile::tempdir().expect("临时目录");
         let stale = dir.path().join(".settings.json.99999999.deadbeef.tmp");
         std::fs::write(&stale, "{").expect("残留");
@@ -2046,7 +2028,7 @@ mod tests {
         }
     }
 
-    /// SEC-1：`obsPassword` 的占位被改成 `keyring:v1:twitchOauth`（恢复了一份被改过的备份）。只认 id 等于本键名的
+    /// `obsPassword` 的占位被改成 `keyring:v1:twitchOauth`（恢复了一份被改过的备份）。只认 id 等于本键名的
     /// 占位：交叉占位登记缺失、不去读那条凭据，保存后两条凭据都不变。旧实现读到 Twitch 令牌，保存时写进
     /// `obsPassword`，真实的 OBS 密码被永久覆盖。
     #[test]
@@ -2167,7 +2149,7 @@ mod tests {
         assert_eq!(v["overlayPosOpp"], anchored_pos(1, 1));
     }
 
-    /// B4-17：几何合并写失败要记时刻（状态页不再显示 ts=0），下一次成功要清掉错误——
+    /// 几何合并写失败要记时刻（状态页不再显示 ts=0），下一次成功要清掉错误——
     /// 旧实现一次瞬时失败后「设置落盘失败」一直挂到下一次显式 `set`。
     #[test]
     fn deferred_flush_failure_is_timestamped_and_cleared_on_success() {
@@ -2308,7 +2290,7 @@ mod tests {
         (store, writes)
     }
 
-    /// AR-11：保存设置只写 dirty 且值确实变了的密钥。以前每次 `set`（含几何合并写的 flush）
+    /// 保存设置只写 dirty 且值确实变了的密钥。以前每次 `set`（含几何合并写的 flush）
     /// 都把两个密钥整份重写进凭据管理器——Windows 上每次都是一次 `CredWriteW`，还在 `Ctx` 锁内。
     #[test]
     fn saving_settings_only_rewrites_changed_secrets() {
@@ -2362,7 +2344,7 @@ mod tests {
         assert_eq!(again.text("obsPassword"), "");
     }
 
-    /// IR-D-20：密钥先进凭据后端、`settings.json` 后写。文件写失败时后端要补回写入前的值——
+    /// 密钥先进凭据后端、`settings.json` 后写。文件写失败时后端要补回写入前的值——
     /// 旧实现不补偿：内存回滚到旧值、同步缓存也还是旧值，之后任何一次成功保存都判「后端里已是
     /// 这个值」而跳过重写，重启读到的是那条「保存失败」的新令牌。清空密钥同理。
     #[test]

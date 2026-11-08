@@ -1,12 +1,5 @@
 //! 托盘与托盘图标（`mainShell.ts` 的托盘段 + `trayIcon.ts`）。
 //!
-//! | TS | Rust |
-//! | --- | --- |
-//! | `mainShell.createTray` / `destroyTray` / `syncTray` | [`create_tray`] / [`destroy_tray`] / [`sync_tray`] |
-//! | `mainShell.syncTrayMenu`（四项菜单） | [`sync_tray_menu`] |
-//! | `trayIcon.drawTrayIconBitmap` | [`draw_tray_icon_bitmap`] |
-//! | `trayIcon.encodePng` / `trayIconDataUrl` | **不需要**：Tauri 的 [`tauri::image::Image`] 直接吃 RGBA，省掉 PNG 编码 |
-//!
 //! 图形与 `src/renderer/icons.svg` 的 `i-deck` 同一语义：一张带顶部色带的卡牌轮廓，
 //! 4× 超采样后降采样，按主屏缩放出 16–48 px 各档（UI11），边缘干净，且随包零资源文件。
 
@@ -231,7 +224,7 @@ pub enum TrayError {
     Tauri(#[from] tauri::Error),
 }
 
-/// 建托盘（TS `createTray`）。已存在时是空操作。
+/// 建托盘。已存在时是空操作。
 ///
 /// # Errors
 ///
@@ -264,7 +257,7 @@ pub fn create_tray(app: &AppHandle) -> tauri::Result<()> {
     Ok(())
 }
 
-/// 拆托盘（TS `destroyTray`）。
+/// 拆托盘。
 pub fn destroy_tray(app: &AppHandle) {
     if app.remove_tray_by_id(TRAY_ID).is_some() {
         TRAY_ICON_SIDE.store(0, Ordering::Relaxed);
@@ -274,7 +267,7 @@ pub fn destroy_tray(app: &AppHandle) {
     }
 }
 
-/// 托盘菜单：显示主窗口 / 悬浮层开关 / 锁定穿透 / 退出（TS `syncTrayMenu`）。
+/// 托盘菜单：显示主窗口 / 悬浮层开关 / 锁定穿透 / 退出。
 ///
 /// 两个勾选项要跟设置走，所以每次相关设置变化都要**整表重建**（菜单是不可变模板）。
 pub fn sync_tray_menu(app: &AppHandle) {
@@ -326,7 +319,7 @@ pub fn sync_tray_menu(app: &AppHandle) {
 
 /// 托盘菜单点击分发（在 `app::run` 里挂到 `on_menu_event`，外层经 `guard_main` 兜 panic）。
 ///
-/// 这里在事件循环主线程上（IR2-J-11）：两个开关要写 settings.json（有待同步密钥时还写凭据管理器）、
+/// 这里在事件循环主线程上：两个开关要写 settings.json（有待同步密钥时还写凭据管理器）、
 /// 取 `settings_io` 落盘闸，只投递到阻塞池（[`off_main`]）；主线程上等锁 / 等盘期间所有窗口都停摆。
 pub fn on_menu_event(app: &AppHandle, id: &str) {
     match id {
@@ -337,14 +330,14 @@ pub fn on_menu_event(app: &AppHandle, id: &str) {
             if let Some(ctx) = app.try_state::<AppContext>() {
                 ctx.with(|c| c.is_quitting = true);
             }
-            // 清理交给 ExitRequested（app::on_exit_requested）：OBS 在录时先等它收尾（CR-52）
+            // 清理交给 ExitRequested（app::on_exit_requested）：OBS 在录时先等它收尾
             app.exit(0);
         }
         _ => {}
     }
 }
 
-/// 把托盘动作挪出事件循环主线程（IR2-J-11）：读改写与落盘在阻塞池里，panic 只废掉这一次动作。
+/// 把托盘动作挪出事件循环主线程：读改写与落盘在阻塞池里，panic 只废掉这一次动作。
 /// 两个开关要 [`OnBlockingPool`] 作入参，主线程上直接调编译不过。
 fn off_main(app: &AppHandle, action: fn(&AppHandle, OnBlockingPool)) {
     let handle = app.clone();
@@ -379,7 +372,7 @@ impl TrayToggle {
 /// 托盘开关一次翻转的执行面（A10：替掉钉两个开关 `Err` 分支的源码锁）。生产接 [`TauriTrayToggle`]，
 /// 测试接记录型替身（可注入写设置失败）。
 pub(crate) trait TrayToggleEffects {
-    /// 读、取反、改内存一次持锁（A2-10，[`AppContext::toggle_setting_flag`]）。`Ok(None)` = 此刻已有
+    /// 读、取反、改内存一次持锁（[`AppContext::toggle_setting_flag`]）。`Ok(None)` = 此刻已有
     /// 更晚到达的写生效，不切换；`Err` = 设置落盘失败（内存已回滚）。
     fn toggle_flag(&self, key: &str) -> Result<Option<bool>, crate::settings::SettingsError>;
     /// 锁定开关翻转后立即把穿透态下发到悬浮层。
@@ -437,9 +430,9 @@ impl TrayToggleEffects for TauriTrayToggle<'_> {
     }
 }
 
-/// 悬浮层总开关（托盘项与热键 `hotkeyToggleOverlay` 共用；两处都在阻塞池里调，IR2-J-11）。
+/// 悬浮层总开关（托盘项与热键 `hotkeyToggleOverlay` 共用；两处都在阻塞池里调）。
 ///
-/// 读、取反、改内存是一次持锁（A2-10，[`AppContext::toggle_setting_flag`]；写盘在 `Ctx` 锁外，C1-06）：旧实现读与写分两次进 `Ctx`，
+/// 读、取反、改内存是一次持锁（[`AppContext::toggle_setting_flag`]；写盘在 `Ctx` 锁外）：旧实现读与写分两次进 `Ctx`，
 /// 中间插进一条同键的 `set-setting` 就会被这里的旧值取反覆盖。主线程上**不取** `settings_serial`。
 pub fn toggle_overlay_enabled(app: &AppHandle, _pool: OnBlockingPool) {
     let Some(ctx) = app.try_state::<AppContext>() else {
@@ -456,7 +449,7 @@ pub fn toggle_overlay_enabled(app: &AppHandle, _pool: OnBlockingPool) {
 
 /// 锁定 / 解锁鼠标穿透（O5）：**权威动作在主进程**，改设置后立即应用到悬浮层。
 ///
-/// 读改写同 [`toggle_overlay_enabled`]（A2-10）。
+/// 读改写同 [`toggle_overlay_enabled`]。
 pub fn toggle_click_through_lock(app: &AppHandle, _pool: OnBlockingPool) {
     let Some(ctx) = app.try_state::<AppContext>() else {
         return;
@@ -483,7 +476,7 @@ pub fn sync_tray(app: &AppHandle) -> Result<(), TrayError> {
     if ctx.read_settings(|c| c.settings.flag("trayResident")) {
         let r = create_tray(app);
         if r.is_err() {
-            // 没有托盘宿主：关窗照常退出，不做成「窗口没了、托盘也没有」的僵尸进程（M-02）
+            // 没有托盘宿主：关窗照常退出，不做成「窗口没了、托盘也没有」的僵尸进程
             ctx.with(|c| c.tray_present = false);
         } else {
             sync_tray_menu(app);

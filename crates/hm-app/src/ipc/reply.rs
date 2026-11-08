@@ -5,19 +5,12 @@
 //!
 //! 渲染层按 `{ ok, error }` 判定，形状**逐字段**对齐 TS——多一个字段、少一个字段
 //! 都会让既有 UI 分支走错，所以每个构造器都有用例锁死序列化结果。
-//!
-//! | TS | Rust |
-//! | --- | --- |
-//! | `ipcOk()` / `ipcErr(code)` 一族（`ipcInvalid()`、`ipcForbidden()`、`ipcSavedPath(p)` 等） | 命令直接回契约类型：`IpcResult::success()` / `IpcResult::failure(code)`、各回包类型的 `failed(code)`；序列化结果由 `hm_contract::ipc` 的用例锁死 |
-//! | `ipcOkApplied(failed)` | [`ok_applied`] |
-//! | `ipcOpenDirResult(found, err)` | [`open_dir_result`] |
-//! | `ipcErrorCode(err)` / `ipcCaughtError(err)` | [`caught_error`] |
 
 use hm_contract::ipc::{IpcApplied, IpcErrorCode, IpcOpenResult};
 
 /// 设置已落盘，但部分副作用未生效（A05）。空列表与 `IpcResult::success()` 同形，避免调用方误判失败。
 ///
-/// WASM 批 0 ①（w0-typed-b）起直接回契约类型：`set-lang` / `set-setting` 的回包是 `IpcApplied` 本身。
+/// WASM 批 0 ①起直接回契约类型：`set-lang` / `set-setting` 的回包是 `IpcApplied` 本身。
 #[must_use]
 pub fn ok_applied(failed: &[String]) -> IpcApplied {
     IpcApplied {
@@ -29,10 +22,10 @@ pub fn ok_applied(failed: &[String]) -> IpcApplied {
     }
 }
 
-/// `open-logs-dir` 的三态（TS `ipcOpenDirResult`）：找到即 `{ok:true}`，
+/// `open-logs-dir` 的三态：找到即 `{ok:true}`，
 /// 找不到时**不带** `error` 字段，只有真的打开失败才带。
 ///
-/// WASM 批 0 ①（w0-typed-b）起直接回契约类型：三条打开目录命令的回包是 `IpcOpenResult` 本身。
+/// WASM 批 0 ①起直接回契约类型：三条打开目录命令的回包是 `IpcOpenResult` 本身。
 #[must_use]
 pub fn open_dir_result(found: bool, error: Option<IpcErrorCode>) -> IpcOpenResult {
     IpcOpenResult {
@@ -41,7 +34,7 @@ pub fn open_dir_result(found: bool, error: Option<IpcErrorCode>) -> IpcOpenResul
     }
 }
 
-/// 捕获到的 I/O 错误 → 回渲染层的错误码（TS `ipcCaughtError`）：按错误类别（[`hm_core::err_kind::of_io`]，与状态页
+/// 捕获到的 I/O 错误 → 回渲染层的错误码：按错误类别（[`hm_core::err_kind::of_io`]，与状态页
 /// 短因同一份判定）给 `notFound` / `denied` / `noSpace` / `busy`，目标是目录 / 已存在这类写不成的给 `write`，其余回
 /// `fallback`。
 ///

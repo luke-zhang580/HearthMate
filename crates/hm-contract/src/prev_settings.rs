@@ -1,4 +1,4 @@
-//! 「恢复上一个 / 恢复上次设置」快照槽位（M-08 ③，WASM 重写批 3；IR-E-02 → IR2-G-25）：`prevSettingsSnapshot` 的
+//! 「恢复上一个 / 恢复上次设置」快照槽位（IR-E-02 → IR2-G-25）：`prevSettingsSnapshot` 的
 //! 两类快照的读、写、恢复，以及 `restore-prev-settings` 命令的契约。
 //!
 //! 原在渲染层 `src/renderer/src/appSettings.ts` 的快照段（`parseSnapshotSlot` / `serializeSnapshotSlot` /
@@ -9,13 +9,13 @@
 //!
 //! 同一个设置键 `prevSettingsSnapshot`（≤ 16 KiB 的 JSON 对象文本，宿主净化只看体积不解释内容）里按类分键：
 //! `{"__v":2,"mode":{…},"skin":{…}}`。外观预设 / 「全部重置外观」写 `skin`，引导选档 / 专家开关写 `mode`；皮肤画廊的
-//! 「恢复上一个」与系统组的「恢复上次设置」各读各的、恢复时只清自己那一类（IR2-G-25：此前单槽，选一次皮肤预设就把
+//! 「恢复上一个」与系统组的「恢复上次设置」各读各的、恢复时只清自己那一类（此前单槽，选一次皮肤预设就把
 //! 模式快照冲掉）。不是 `__v: 2` 的槽位一律当空（两个恢复入口都不可用，下次写快照时整份覆盖）。两类都空写 `{}`。
 //!
 //! # 谁调
 //!
 //! - 宿主 `restore-prev-settings`（`hm-app::ipc::core`）：在设置串行闸下读落盘槽位、按 [`restore_patch`](crate::prev_settings::restore_patch) 拼补丁、
-//!   净化、按到达序写、跑副作用——替代渲染层自己拼 `set-setting` 补丁（TS `restorePrev`）；
+//!   净化、按到达序写、跑副作用——替代渲染层自己拼 `set-setting` 补丁；
 //! - 宿主 `set-ui-mode`（`hm-app::onboarding::ui_mode_plan`）：`mode` 快照经 [`compose_snapshot`](crate::prev_settings::compose_snapshot)；
 //! - `hm-ui` 设置页：两个恢复按钮的可用态（[`has_snapshot`](crate::prev_settings::has_snapshot)）、恢复时按帧里的槽位预拼同一份补丁（[`restore_patch`](crate::prev_settings::restore_patch)，逐键
 //!   记账、画廊换肤预览），外观预设 / 重置外观写 `skin` 快照（[`compose_snapshot`](crate::prev_settings::compose_snapshot)，上限 [`PREV_SETTINGS_SNAPSHOT_MAX_BYTES`](crate::prev_settings::PREV_SETTINGS_SNAPSHOT_MAX_BYTES)）。
@@ -28,11 +28,11 @@ use serde_json::{Map, Value};
 /// 快照所在的设置键。
 pub const PREV_SETTINGS_SNAPSHOT_KEY: &str = "prevSettingsSnapshot";
 
-/// 快照体积上限：16 KiB，按 **UTF-8 字节**计（IR-G1c-09）。与宿主净化 `settings::setting_json_max_bytes("prevSettingsSnapshot")`
+/// 快照体积上限：16 KiB，按 **UTF-8 字节**计。与宿主净化 `settings::setting_json_max_bytes("prevSettingsSnapshot")`
 /// 同值（`hm-app` 用例锁住）；TS `settingsMeta.PREV_SETTINGS_SNAPSHOT_MAX_BYTES` 同值。
 pub const PREV_SETTINGS_SNAPSHOT_MAX_BYTES: usize = 16 * 1024;
 
-/// 快照的两类（TS `SnapshotKind`）。顺序即序列化顺序（`mode` 在前）。
+/// 快照的两类。顺序即序列化顺序（`mode` 在前）。
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Default, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub enum SettingsSnapshotKind {
@@ -100,7 +100,7 @@ fn serialize_slot(slot: &Slot) -> String {
     }
 }
 
-/// 按类取快照（TS `readSnapshot`）：槽位里没有这一类一律当空，不越界读。
+/// 按类取快照：槽位里没有这一类一律当空，不越界读。
 #[must_use]
 pub fn read_snapshot(raw: &str, kind: SettingsSnapshotKind) -> Map<String, Value> {
     match parse_slot(raw).remove(kind.as_str()) {
@@ -109,7 +109,7 @@ pub fn read_snapshot(raw: &str, kind: SettingsSnapshotKind) -> Map<String, Value
     }
 }
 
-/// 恢复按钮可用（TS `hasSnapshot`）：这一类快照里至少有一个键是现行设置键。`is_key` = 「`key in settings`」
+/// 恢复按钮可用：这一类快照里至少有一个键是现行设置键。`is_key` = 「`key in settings`」
 /// （宿主传设置 schema 的登记判定；`hm-ui` 可传序列化后的 `AppSettings` 对象的 `contains_key`）。
 #[must_use]
 pub fn has_snapshot(raw: &str, kind: SettingsSnapshotKind, is_key: impl Fn(&str) -> bool) -> bool {
@@ -131,8 +131,8 @@ pub fn snapshot_body<'a>(
         .collect()
 }
 
-/// 把 `kind` 这一类换成 `body`、另一类原样保留，返回新槽位 JSON（TS `composeSnapshot`，IR2-G-25）。上限按 UTF-8
-/// 字节计（IR-G1c-09，`limit` 传 [`PREV_SETTINGS_SNAPSHOT_MAX_BYTES`] 或宿主净化的同值）：两类合起来超限先舍掉另一类；
+/// 把 `kind` 这一类换成 `body`、另一类原样保留，返回新槽位 JSON。上限按 UTF-8
+/// 字节计（`limit` 传 [`PREV_SETTINGS_SNAPSHOT_MAX_BYTES`](crate::prev_settings::PREV_SETTINGS_SNAPSHOT_MAX_BYTES) 或宿主净化的同值）：两类合起来超限先舍掉另一类；
 /// 这一类自己都放不下回 `None`——调用方提示 `toast.snapshotTooLarge`，槽位保持原样（不写半截，也不拿 `{}` 把另一类冲掉）。
 #[must_use]
 pub fn compose_snapshot(
@@ -154,7 +154,7 @@ pub fn compose_snapshot(
 }
 
 /// 「恢复上一个 / 恢复上次设置」的补丁（TS `restorePrev` 的拼补丁段）：这一类快照里、`is_key` 认的、不是
-/// `prevSettingsSnapshot` 本身的键原样写回，并把槽位里**只有这一类**清掉（另一类留着，IR2-G-25）。没有可恢复的键回
+/// `prevSettingsSnapshot` 本身的键原样写回，并把槽位里**只有这一类**清掉（另一类留着）。没有可恢复的键回
 /// `None`（不发补丁、不提示）。补丁未净化：调用方照常过设置净化（快照里已不合法的旧值由净化丢掉）。
 #[must_use]
 pub fn restore_patch(
@@ -379,7 +379,7 @@ mod tests {
         assert!(has_snapshot(float_v, SettingsSnapshotKind::Skin, is_key));
     }
 
-    /// settingsSnapshotLimit「按 UTF-8 字节判上限」+ composeSnapshot（IR2-G-25）：两类合起来超限先舍另一类；这一类自己都
+    /// settingsSnapshotLimit「按 UTF-8 字节判上限」+ composeSnapshot：两类合起来超限先舍另一类；这一类自己都
     /// 放不下回 None；恰好 16384 字节可写、多一个字节不行。
     #[test]
     fn compose_respects_the_utf8_byte_limit() {
@@ -471,7 +471,7 @@ mod tests {
             serde_json::from_value::<IpcReply<RestorePrevSettingsReply>>(v).expect("读回"),
             ok
         );
-        // P3-1：快照里的高级层被宿主皮肤闸摘掉时原因随回包（追加在末尾）
+        // 快照里的高级层被宿主皮肤闸摘掉时原因随回包（追加在末尾）
         let screened: IpcReply<RestorePrevSettingsReply> =
             IpcReply::Data(RestorePrevSettingsReply {
                 ok: true,

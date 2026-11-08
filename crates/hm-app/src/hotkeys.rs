@@ -3,17 +3,17 @@
 //! 七个键：整层开关 `hotkeyToggleOverlay` + [`hm_domain::policy::OVERLAY_HOTKEY_BINDINGS`] 的六个。
 //! 任一热键改动都要**整组重注册**（逐个注销上一轮注册成功的键，再逐个注册这一轮的）。
 //!
-//! 失败（被别的程序占用）逐个记下给状态页 / 设置页（IR-E-08），其余照常注册——
+//! 失败（被别的程序占用）逐个记下给状态页 / 设置页，其余照常注册——
 //! 一个键被占用不该把整组热键都废掉。
 //!
-//! # 本应用内的重复组合（IR2-J-12）
+//! # 本应用内的重复组合
 //!
 //! 注册前按**解析后的组合**去重（[`hotkey_plan`]：修饰键顺序 / 大小写不同也算同一组合）：先出现的
 //! 那一项（顺序 = 整层开关在前，其余按 [`OVERLAY_HOTKEY_BINDINGS`]）照常注册，后出现的不再去注册，
 //! 记 `reason: duplicate` + `conflictsWith: <先占用的设置键>`。此前后一项照样去注册、撞上自家的注册，
 //! 状态页说「可能被其它程序占用」，用户去找别的程序。出厂不设任何全局热键（七个键的出厂值都是空串）。
 //!
-//! # 线程（IR2-J-01 / IR2-J-11）
+//! # 线程
 //!
 //! 插件（tauri-plugin-global-shortcut 2.3.2）有一把 `shortcuts` 锁：`unregister_all` 与多键注册在
 //! **持这把锁**的同时把 Win32 调用投到事件循环主线程并阻塞等回包（`lib.rs:194-226`）；而 `WM_HOTKEY`
@@ -26,9 +26,8 @@
 //! 就地执行，没有跨线程等待，`WM_HOTKEY` 只能排在整段之前或之后。命令线程只算「要注册的清单」
 //! （[`hotkey_plan`]）；注销也不再调插件的全量注销，逐个注销上一轮登记过的键（[`HotkeyRegistry`]）。
 //!
-//! 热键回调本身在主线程上：回调体只做投递（`spawn_blocking`，IR2-J-11），写设置 / 读卡组库 /
-//! 取引擎锁都在阻塞池里，事件循环不跟着停；回调入口经 [`crate::supervise::guard_main`] 兜住 panic
-//! （IR2-J-10）。
+//! 热键回调本身在主线程上：回调体只做投递（`spawn_blocking`），写设置 / 读卡组库 /
+//! 取引擎锁都在阻塞池里，事件循环不跟着停；回调入口经 [`crate::supervise::guard_main`] 兜住 panic。
 //!
 //! # 加速键语法
 //!
@@ -37,8 +36,8 @@
 //! [`hm_domain::policy::normalize_hotkey_accel`]（去首尾空白）。解析不了的串（[`parse_accelerator`] 回 `None`）不去
 //! 注册、记成这一行的注册失败（[`hotkey_plan`]），不让一个手改坏的设置值把整组热键带崩。
 //!
-//! 归一与「是不是同一个组合」的口径单源在 `hm_contract::hotkey`（M-08 ②，WASM 批 3）：设置页
-//! 捕获器（`hm-ui`）产出的加速键、本应用内重复的就地提示（IR2-G-22）与这里注册前的去重（[`hotkey_plan`]，IR2-J-12）
+//! 归一与「是不是同一个组合」的口径单源在 `hm_contract::hotkey`：设置页
+//! 捕获器（`hm-ui`）产出的加速键、本应用内重复的就地提示与这里注册前的去重（[`hotkey_plan`]）
 //! 是同一套规则——`tests::contract_parser_agrees_with_global_hotkey` 逐项对拍 `hm_contract::hotkey::parse_accel` 与
 //! global-hotkey 的解析结论，`tests::capture_table_matches_capture_main_keys` 锁住捕获器主键表与下面的
 //! `CAPTURE_MAIN_KEYS` 双向一致。
@@ -68,7 +67,7 @@ pub fn parse_accelerator(raw: &str) -> Option<Shortcut> {
     accel.parse::<Shortcut>().ok()
 }
 
-/// 一轮注册里的一项（命令线程上算好，IR2-J-01）。
+/// 一轮注册里的一项（命令线程上算好）。
 #[derive(Debug, Clone, PartialEq)]
 pub(crate) enum PlannedHotkey {
     /// 解析成功，待在主线程上注册
@@ -81,7 +80,7 @@ pub(crate) enum PlannedHotkey {
     },
     /// 解析不了：直接记失败，不进主线程
     Unparsable(HotkeyRegisterFailure),
-    /// 与前面某一项同一组合（IR2-J-12）：不去注册，直接记 `duplicate`，不进主线程
+    /// 与前面某一项同一组合：不去注册，直接记 `duplicate`，不进主线程
     Duplicate(HotkeyRegisterFailure),
 }
 
@@ -90,7 +89,7 @@ type WantedHotkey = (&'static str, String, Option<OverlayHotkey>);
 
 /// 设置 → 注册清单（纯函数，顺序即设置顺序；空白串 = 未配置，跳过）。
 ///
-/// 同一组合只注册先出现的那一项（IR2-J-12）：按解析后的键（`Shortcut::id`，修饰键顺序 / 大小写
+/// 同一组合只注册先出现的那一项：按解析后的键（`Shortcut::id`，修饰键顺序 / 大小写
 /// 无关）比较，后出现的记 [`PlannedHotkey::Duplicate`]，点名先占用的设置键。
 pub(crate) fn hotkey_plan(wanted: Vec<WantedHotkey>) -> Vec<PlannedHotkey> {
     // 已排进注册清单的（设置键, 组合）
@@ -134,7 +133,7 @@ pub(crate) fn hotkey_plan(wanted: Vec<WantedHotkey>) -> Vec<PlannedHotkey> {
         .collect()
 }
 
-/// 上一轮真正注册成功的键（IR2-J-01：逐个注销用，不再调插件的全量注销）。
+/// 上一轮真正注册成功的键（逐个注销用，不再调插件的全量注销）。
 ///
 /// 只在主线程任务里读写；锁只为满足 `Sync`，不会有争用。叶子锁：持锁期间不调插件。
 #[derive(Debug, Default)]
@@ -175,7 +174,7 @@ pub enum HotkeyError {
     NextDeck(hm_contract::ipc::IpcErrorCode),
 }
 
-/// 热键注册的执行面（IR2-J-01）。生产 = 插件 + 事件循环主线程（`PluginBackend`）；
+/// 热键注册的执行面。生产 = 插件 + 事件循环主线程（`PluginBackend`）；
 /// 测试 = 复刻插件锁语义的替身。
 ///
 /// `unregister` / `register` **只许在 [`HotkeyBackend::run_on_main`] 投递的任务里调**
@@ -197,7 +196,7 @@ pub(crate) trait HotkeyBackend: Clone + Send + 'static {
     fn report(&self, failed: Vec<HotkeyRegisterFailure>);
 }
 
-/// 把一轮注册整段投到主线程（IR2-J-01）：逐个注销上一轮 → 逐个注册这一轮 → 回报失败清单。
+/// 把一轮注册整段投到主线程：逐个注销上一轮 → 逐个注册这一轮 → 回报失败清单。
 pub(crate) fn schedule_apply<B: HotkeyBackend>(
     backend: &B,
     plan: Vec<PlannedHotkey>,
@@ -209,7 +208,7 @@ pub(crate) fn schedule_apply<B: HotkeyBackend>(
     }))
 }
 
-/// 注销全部（退出清理），同样投到主线程（IR2-J-01）；不回报。
+/// 注销全部（退出清理），同样投到主线程；不回报。
 pub(crate) fn schedule_clear<B: HotkeyBackend>(backend: &B) -> Result<(), HotkeyError> {
     let b = backend.clone();
     backend.run_on_main(Box::new(move || {
@@ -227,7 +226,7 @@ fn apply_on_main<B: HotkeyBackend>(
             tracing::warn!("[hotkey] 反注册失败：{e}");
         }
     }
-    // 失败的每一个都记下（设置键 + 加速键，IR-E-08）：错误挂到对应那一行
+    // 失败的每一个都记下（设置键 + 加速键）：错误挂到对应那一行
     let mut failed = Vec::new();
     for item in plan {
         match item {
@@ -304,9 +303,9 @@ impl HotkeyBackend for PluginBackend {
     }
 }
 
-/// 注册全部全局热键（TS `registerOverlayHotkey`）。
+/// 注册全部全局热键。
 ///
-/// 命令线程上只读设置、算清单；注册整段投到事件循环主线程（IR2-J-01），本函数不等它跑完。
+/// 命令线程上只读设置、算清单；注册整段投到事件循环主线程，本函数不等它跑完。
 /// 单个键注册失败不算错误，只写进 `hotkeyRegisterFailures` 供状态页与设置页提示
 /// （主线程跑完后在阻塞池里写、变了才广播）。
 ///
@@ -321,7 +320,7 @@ pub fn register_overlay_hotkeys(app: &AppHandle) -> Result<(), HotkeyError> {
     schedule_apply(&PluginBackend::new(app), hotkey_plan(wanted))
 }
 
-/// 退出清理：注销全部热键（IR2-J-01：投到主线程，不在收尾线程上持插件锁等主线程）。
+/// 退出清理：注销全部热键（投到主线程，不在收尾线程上持插件锁等主线程）。
 pub fn unregister_overlay_hotkeys(app: &AppHandle) {
     if app.try_state::<HotkeyRegistry>().is_none() {
         // 从没注册过（smoke / 启动失败）：没有可注销的
@@ -346,7 +345,7 @@ fn wanted_hotkeys(settings: &crate::settings::SettingsStore) -> Vec<WantedHotkey
     wanted
 }
 
-/// 热键回调（事件循环主线程上，IR2-J-11）：只认按下、只做投递。
+/// 热键回调（事件循环主线程上）：只认按下、只做投递。
 ///
 /// 写设置（含凭据管理器）、读卡组库（会碰磁盘缓存）、取引擎锁都在阻塞池里做：旧实现在主线程上
 /// 同步做，日志追赶的大批次持引擎锁期间按「下一套卡组」，所有窗口一起停摆。
@@ -388,7 +387,7 @@ fn run_hotkey(
 }
 
 /// 切换到卡组库里的下一套（O5）：与悬浮层工具条的 `deck-lib-next` 同走
-/// [`crate::deck_switch::switch_to_next_deck`]（IR2-C-06，「下一套卡组」只剩宿主这一份实现；WP-2C P4-2
+/// [`crate::deck_switch::switch_to_next_deck`]（「下一套卡组」只剩宿主这一份实现；WP-2C P4-2
 /// 从命令面 `ipc::deck` 抽到同层服务，热键不再向上引用 ipc）；库为空 / 库里没有别的牌表时什么也不做。
 fn switch_to_next_deck(app: &AppHandle) -> Result<(), HotkeyError> {
     let Some(ctx) = app.try_state::<AppContext>() else {
@@ -400,10 +399,10 @@ fn switch_to_next_deck(app: &AppHandle) -> Result<(), HotkeyError> {
     Ok(())
 }
 
-/// 把热键事件推给悬浮层与独立面板（TS `sendOverlayHotkey`）。
+/// 把热键事件推给悬浮层与独立面板。
 ///
 /// 主窗不在收件人里：它自己有完整界面，用不着热键事件。
-/// 每扇窗**定向**发一份（[`crate::bus::emit_to_window`]，AR-04）：旧实现逐窗 `win.emit`
+/// 每扇窗**定向**发一份（[`crate::bus::emit_to_window`]）：旧实现逐窗 `win.emit`
 /// 实为全局广播，「悬浮层 + k 个面板」时悬浮层收 k+1 份，偶数次 toggle-panel 等于没翻。
 pub fn send_overlay_hotkey<R: tauri::Runtime>(app: &AppHandle<R>, hotkey: OverlayHotkey) {
     let payload = hotkey.payload();
@@ -457,7 +456,7 @@ mod tests {
         assert!(parse_accelerator("   ").is_none());
     }
 
-    /// IR2-C-02：设置页热键捕获（`appSettings.ts` 的 `mainKeyOf`）能产出的全部主键名。
+    /// 设置页热键捕获能产出的全部主键名。
     /// `src/test/hotkeyCapture.test.ts` 读这张表，断言捕获器的每个产出都在表里；
     /// 这里断言表里每一项配上修饰键都能被 global-hotkey 解析。
     const CAPTURE_MAIN_KEYS: &[&str] = &[
@@ -510,7 +509,7 @@ mod tests {
         assert!(parse_accelerator("💥").is_none());
     }
 
-    /// M-08 ②：设置页捕获器的主键表（`hm_contract::hotkey::CAPTURE_KEYS`，`hm-ui` 调的那一份）与上面
+    /// 设置页捕获器的主键表（`hm_contract::hotkey::CAPTURE_KEYS`，`hm-ui` 调的那一份）与上面
     /// `CAPTURE_MAIN_KEYS`（TS `hotkeyCapture.test.ts` 读的那一份）双向一致，捕获器产出的整串也都能注册。
     #[test]
     fn capture_table_matches_capture_main_keys() {
@@ -531,7 +530,7 @@ mod tests {
         }
     }
 
-    /// M-08 ② / IR2-J-12：`hm_contract::hotkey::parse_accel`（设置页判本应用内重复用的那一份）与注册前的
+    /// `hm_contract::hotkey::parse_accel`（设置页判本应用内重复用的那一份）与注册前的
     /// 「归一 + global-hotkey 解析」逐项同结论——能不能解析、修饰键集合、键码名都一样（键码名 = `Code` 的 Display）。
     /// 于是设置页的「已被『X』使用」与宿主的 `duplicate` 是同一条规则。macOS 上 `CommandOrControl` 是 Super，
     /// 与 Windows 口径不同，不在那里对拍。
@@ -755,7 +754,7 @@ mod tests {
     }
 }
 
-/// IR2-J-01：复刻插件锁语义的替身 + 模拟的事件循环主线程，复现「命令线程持插件锁等主线程 ×
+/// 复刻插件锁语义的替身 + 模拟的事件循环主线程，复现「命令线程持插件锁等主线程 ×
 /// 主线程的 `WM_HOTKEY` 回调等同一把锁」的锁顺序。
 #[cfg(test)]
 mod lock_order_tests {
@@ -998,7 +997,7 @@ mod lock_order_tests {
         );
     }
 
-    /// IR2-J-01：改热键与按热键同时发生——注册 / 注销整段在主线程上执行，没有任何插件调用
+    /// 改热键与按热键同时发生——注册 / 注销整段在主线程上执行，没有任何插件调用
     /// 离开主线程，也就没有「持锁等主线程」；挂起的 `WM_HOTKEY` 排在整段之前或之后照常派发。
     #[test]
     fn hotkey_changes_run_on_the_main_thread_and_survive_a_concurrent_press() {
@@ -1040,7 +1039,7 @@ mod lock_order_tests {
         );
     }
 
-    /// IR2-J-01：退出清理的注销同样在主线程上执行，注销的是上一轮登记过的全部键。
+    /// 退出清理的注销同样在主线程上执行，注销的是上一轮登记过的全部键。
     #[test]
     fn shutdown_unregisters_every_hotkey_on_the_main_thread() {
         let fake = FakePlugin::spawn(Duration::from_secs(2));
@@ -1101,7 +1100,7 @@ mod lock_order_tests {
         assert_eq!(fake.0.registry.snapshot(), vec![sc("Alt+H")]);
     }
 
-    /// IR2-J-12：本应用两项设置填了同一组合——注册前去重，后出现的那一项不去注册，记 `duplicate`
+    /// 本应用两项设置填了同一组合——注册前去重，后出现的那一项不去注册，记 `duplicate`
     /// 并点名先占用的设置键；组合按解析后的键比较（大小写 / 修饰键顺序不同也算同一组合）。
     /// 修前第二项照样去注册、撞上自家的注册，报的是不带原因的失败（界面说「可能被其它程序占用」）。
     #[test]
@@ -1141,7 +1140,7 @@ mod lock_order_tests {
         assert_eq!(fake.0.registry.snapshot().len(), 2, "登记表里没有重复项");
     }
 
-    /// IR2-J-12：去重发生在命令线程算清单时（不进主线程）；被系统拒绝的那一项（先占用者）照旧不带原因。
+    /// 去重发生在命令线程算清单时（不进主线程）；被系统拒绝的那一项（先占用者）照旧不带原因。
     #[test]
     fn duplicate_is_planned_before_registration_and_rejected_first_keeps_no_reason() {
         let planned = plan(&[

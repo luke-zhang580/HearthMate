@@ -1,4 +1,4 @@
-//! 战绩 / 竞技场 / 备份导出（TS `registerMatchIpc` + `registerArenaIpc` + `registerExportIpc`）。
+//! 战绩 / 竞技场 / 备份导出。
 //!
 //! 存储层是 [`crate::stores::Stores`]。命令体一律在 `Ctx` 锁**之外**
 //! 调存储（`Ctx` 锁内禁止 IO，见 [`crate::context`] 的锁约定）。
@@ -21,7 +21,7 @@
 //! 其余：`import-opp-from-match` 回 `IpcResult`；三条存盘（CSV / 回放 / 分享图）回 `IpcSavedPath`；
 //! `backup-data` / `clear-matches` 回 `IpcReply<BackupDataReply>` / `IpcReply<ClearMatchesReply>`；
 //! `restore-data` / `export-diagnostics` 回 `RestoreDataReply` / `DiagnosticsExportReply`。全部是契约类型
-//! （`hm_contract::ipc`，WASM 批 0 ①，IR2-A-04），线上字节与原手拼相同（本模块用例对拍）。
+//! （`hm_contract::ipc`），线上字节与原手拼相同（本模块用例对拍）。
 //!
 //! 带文件对话框的几条统一走 [`crate::ipc::dialog`]，取消一律 `{ ok: false, error: "cancel" }`。
 
@@ -97,7 +97,7 @@ fn mask_label(ctx: &AppContext) -> Option<String> {
 
 /* ───────────────────────────── 战绩 ───────────────────────────── */
 
-/// 通道 `get-match-page`：分页 + 游标（R-28）。
+/// 通道 `get-match-page`：分页 + 游标。
 ///
 /// `recordKey` 取自**未脱敏**的原始记录（下标对齐）——主播模式只改 `oppName`，
 /// 键必须还是能定位到那条记录的那个，否则「写备注」会落空。
@@ -228,7 +228,7 @@ pub(crate) fn match_summary_payload(
 }
 
 /// 通道 `get-archive-summary`（**裸 [`hm_contract::ipc::ArchiveSummaryReply`]**，无信封）：战绩页「归档概览」
-/// 的数据源（r6-archive，IR2-D-05 / C2-11）。
+/// 的数据源。
 #[tauri::command]
 pub async fn get_archive_summary(
     app: AppHandle,
@@ -253,7 +253,7 @@ fn get_archive_summary_blocking(
 /// `get-archive-summary` 的业务体。
 ///
 /// 只读归档按月聚合索引（一次 `archive_index()`，命中内存 / 盘上索引就不重读归档）：`total` 含战棋、
-/// `months` 只算非战棋（IR-H2-04③），其余字段由这两项派生，形状由契约类型定义（IR2-C-05 一类收口）。
+/// `months` 只算非战棋，其余字段由这两项派生，形状由契约类型定义（IR2-C-05 一类收口）。
 /// 不接筛选、不看「含归档」开关：概览描述的是归档本身。
 pub(crate) fn archive_summary_payload(stores: &crate::stores::Stores) -> ArchiveSummaryReply {
     stores.matches().archive_summary()
@@ -294,7 +294,7 @@ fn set_match_note_blocking(
     IpcReply::Data(ok)
 }
 
-/// 按战绩键取一条整记录：活动集优先，查不到再查归档（IR-E-09）。
+/// 按战绩键取一条整记录：活动集优先，查不到再查归档。
 ///
 /// 「含归档」范围里展开的归档行也有「导入对手卡组」「导出回放」——两者只读这一条；旧实现只在
 /// 活动集（`m.list()`）里找，归档行必然回 notFound。
@@ -393,7 +393,7 @@ pub(crate) fn opp_deck_code_from_match(
 /// 通道 `get-arena-runs`（**裸数组**，倒序；元素是契约 [`ArenaRunRow`]）。
 ///
 /// 进行中的那一轮额外挂 `offer`（内存三选一候选 + `arena_pick_score` 评分）——
-/// 它随侧车每帧变，不进记忆化的轮次行，在这里按需附加（TS `arenaCurrentOffer`，M-08）。
+/// 它随侧车每帧变，不进记忆化的轮次行，在这里按需附加。
 #[tauri::command]
 pub async fn get_arena_runs(
     app: AppHandle,
@@ -505,7 +505,7 @@ pub async fn export_matches_csv(
     else {
         return Ok(IpcSavedPath::failure(IpcErrorCode::Cancel));
     };
-    // AR-01：读战绩 + 生成 CSV + 写盘在阻塞线程池里
+    // 读战绩 + 生成 CSV + 写盘在阻塞线程池里
     crate::ipc::blocking(app, move |app| {
         let ctx = app.state::<AppContext>();
         write_matches_csv(
@@ -519,7 +519,7 @@ pub async fn export_matches_csv(
     .await
 }
 
-/// 导出 CSV 的正文（IR2-H-11）：matches 锁内只取活动集快照与归档字节范围，归档读取（1 万条约
+/// 导出 CSV 的正文：matches 锁内只取活动集快照与归档字节范围，归档读取（1 万条约
 /// 60 MB）/ 反序列化 / 去重 / 筛选 / 脱敏 / 生成 CSV 全在锁外——旧实现整段持锁，勾「含归档」导出时
 /// 正好一局结束，落库、局末查表、分页 / 汇总都要等它做完。读归档的结果再短暂回到锁内记 / 清 issue。
 pub(crate) fn matches_csv_text(
@@ -586,7 +586,7 @@ pub async fn export_match_replay(
     if key.is_empty() {
         return Ok(IpcSavedPath::failure(IpcErrorCode::NotFound));
     }
-    // AR-01：查战绩在阻塞线程池里（`Ctx` 锁 + matches 锁）
+    // 查战绩在阻塞线程池里（`Ctx` 锁 + matches 锁）
     let lookup_key = key.clone();
     let found = crate::supervise::blocking_logged("[export] 查找待导出的对局", {
         let app = app.clone();
@@ -706,7 +706,7 @@ fn share_saved_reply(path: &std::path::Path, copied: bool) -> IpcSavedPath {
     reply
 }
 
-/// 把分享图写进系统剪贴板（TS `clipboard.writeImage`）：写成回 `true`；解码或写入失败只记 warn。
+/// 把分享图写进系统剪贴板：写成回 `true`；解码或写入失败只记 warn。
 fn copy_share_image(app: &AppHandle, png: &[u8]) -> bool {
     let copied = tauri::image::Image::from_bytes(png)
         .map_err(|e| e.to_string())
@@ -795,7 +795,7 @@ pub async fn backup_data(
         return Ok(IpcReply::Failed(denied));
     }
     let include_replays = validate::parse_backup_include_replays(include_replays.as_ref());
-    // AR-01：冲刷（设置 / 存储写盘）与复制都在阻塞线程池里
+    // 冲刷（设置 / 存储写盘）与复制都在阻塞线程池里
     let out = crate::ipc::blocking(app, move |app| {
         let ctx = app.state::<AppContext>();
         backup_context_reply(&ctx, include_replays)
@@ -819,8 +819,8 @@ fn backup_context_reply(ctx: &AppContext, include_replays: bool) -> BackupDataRe
     apply_backup_quota(reply, &user_data, backup_quota_cap(ctx))
 }
 
-/// `backup-data` 设置冲刷之后的业务体（便于用真存储测）：先冲刷存储（失败即 `write`，B4-10），
-/// 再在各自的锁内复制（B4-03）。成功 `{ ok: true, copied, path }`（整树里有没跟随的链接时追加 `skippedLinks`），
+/// `backup-data` 设置冲刷之后的业务体（便于用真存储测）：先冲刷存储（失败即 `write`），
+/// 再在各自的锁内复制。成功 `{ ok: true, copied, path }`（整树里有没跟随的链接时追加 `skippedLinks`），
 /// 失败 `{ ok: false, copied: [], error: "write" }`。
 /// `include_replays = false` 不带回放片段整树（审阅 A03 跟进）。
 pub(crate) fn backup_stores_reply(
@@ -1130,7 +1130,7 @@ pub async fn restore_data(
         schedule_restore_restart(
             std::time::Duration::from_millis(RESTORE_RESTART_DELAY_MS),
             // 用户裁定 2026-11-07（round-14 §14.3 第 7 条）：恢复备份后的重启也接重启看门狗——必须走
-            // `restart_guard::request_restart`（先起看门狗再 `request_restart`，wp18 S-1），不得改回裸
+            // `restart_guard::request_restart`（先起看门狗再 `request_restart`），不得改回裸
             // `handle.request_restart()`：事件循环没收到退出请求 / 清理卡住时就没有新进程，用户看到
             // 「即将重启」却一直停在旧数据上。看门狗限时落盘写的仍是旧目录（暂存槽与 `.restore-pending.json`
             // 只由 `stage_restore` 写、`apply_pending_restore` 消费），自行拉起的新进程先等本进程退出，再在
@@ -1314,7 +1314,7 @@ pub async fn export_diagnostics(
     let Some(dir) = pick_folder(&app).await else {
         return Ok(DiagnosticsExportReply::failed(IpcErrorCode::Cancel));
     };
-    // AR-01：打包日志 / 快照要读写不少文件，放阻塞线程池
+    // 打包日志 / 快照要读写不少文件，放阻塞线程池
     crate::ipc::blocking(app, move |app| crate::diagnostics::export(&app, &dir)).await
 }
 
@@ -1484,7 +1484,7 @@ mod tests {
         assert!(all.get("archived").is_none(), "含归档时不下发 archived");
     }
 
-    /// IR-E-09：「含归档」时归档行带 `archived: true`（活动集的行、不含归档的分页都不带）；
+    /// 「含归档」时归档行带 `archived: true`（活动集的行、不含归档的分页都不带）；
     /// 导入对手卡组 / 导出回放共用的按键查找能取到归档行（旧实现只查活动集，必回 notFound）。
     #[test]
     fn archived_rows_are_flagged_and_still_resolvable() {
@@ -1531,7 +1531,7 @@ mod tests {
             .all(|r| r.get("archived").is_none()));
     }
 
-    /// IR-G1c-11：`myName` / `scenarioId` / `bgLastCombat` 照常落盘（R2），但渲染层零读者，不随分页下发。
+    /// `myName` / `scenarioId` / `bgLastCombat` 照常落盘（R2），但渲染层零读者，不随分页下发。
     #[test]
     fn match_page_rows_drop_unread_persisted_fields() {
         let dir = tempfile::tempdir().expect("临时目录");
@@ -1682,7 +1682,7 @@ mod tests {
         assert_eq!(out["total"], json!(0));
         assert!(out["months"].is_object());
         assert!(out.get("ok").is_none(), "这一条没有 ok 信封");
-        // r6-archive：没有归档时派生字段照给 0、月份范围缺省
+        // 没有归档时派生字段照给 0、月份范围缺省
         assert_eq!(out["nonBgTotal"], json!(0));
         assert_eq!(out["bgTotal"], json!(0));
         assert!(
@@ -1716,7 +1716,7 @@ mod tests {
         })
     }
 
-    /// r6-archive（IR2-D-05 / C2-11，回包契约化 IR2-C-05 一类）：`get-archive-summary` 回
+    /// r6-archive（回包契约化 IR2-C-05 一类）：`get-archive-summary` 回
     /// `ArchiveSummaryReply`——原有 `total`（含战棋）/ `months`（只算非战棋，升序）不变，另给非战棋 /
     /// 战棋局数与非战棋的月份范围；只有战棋归档时 `months` 为空、范围缺省。月中 12:00 UTC 的时间戳在
     /// 任何时区都落在同一个自然月。
@@ -1844,7 +1844,7 @@ mod tests {
         assert_eq!(csv.lines().count(), 3, "表头 + 两条");
     }
 
-    /// IR2-H-11：导出正文锁外拼装——含归档时归档行在前（去重）、筛选与脱敏照旧；
+    /// 导出正文锁外拼装——含归档时归档行在前（去重）、筛选与脱敏照旧；
     /// 与旧的「锁内 all_records」口径逐字节一致。
     #[test]
     fn csv_text_with_archive_matches_the_locked_path() {
@@ -1966,7 +1966,7 @@ mod tests {
         );
     }
 
-    /// IR2-I-06：每次清除只留一份用户可见备份（标准包，按 keep=3 修剪）——不再在 userData 根目录
+    /// 每次清除只留一份用户可见备份（标准包，按 keep=3 修剪）——不再在 userData 根目录
     /// 另写 `matches.pre-clear-<ts>.json(.wal)`（旧实现每次都写、永不修剪）；结果里的「备份」路径
     /// 就是「撤销」要恢复的那个包。
     #[test]
@@ -2004,7 +2004,7 @@ mod tests {
         assert_eq!(packages, hm_data::fs::backup::PRE_CLEAR_BACKUP_KEEP);
     }
 
-    /// F2-13：清除前另写一份标准备份包，「从备份恢复」认得出、能一键撤销——
+    /// 清除前另写一份标准备份包，「从备份恢复」认得出、能一键撤销——
     /// 旧实现只写 userData 根下的改名文件，恢复入口认不出，撤销只能手工改名。
     #[test]
     fn clear_matches_writes_a_restorable_pre_clear_backup_and_undo_restores_it() {
@@ -2241,7 +2241,7 @@ mod tests {
         assert_eq!(s.with_matches(|m| m.len()), 200, "备份之后那 50 局照常落库");
     }
 
-    /// B4-10：备份前冲刷口径——重试队列 spill 写不出时必须回 `write`（TS 同），
+    /// 备份前冲刷口径——重试队列 spill 写不出时必须回 `write`（TS 同），
     /// 否则正在重试的战绩不进备份包，界面却显示成功。
     #[test]
     fn backup_fails_when_pending_spill_cannot_be_written() {
@@ -2260,7 +2260,7 @@ mod tests {
         assert!(published.is_empty(), "失败不得留下备份包 / 暂存目录");
     }
 
-    /// B4-03：新复制路径与旧的整表复制产物一致（白名单顺序、目录树、manifest）。
+    /// 新复制路径与旧的整表复制产物一致（白名单顺序、目录树、manifest）。
     #[test]
     fn backup_stores_into_publishes_whitelisted_files_in_order() {
         let dir = tempfile::tempdir().expect("临时目录");
@@ -2291,7 +2291,7 @@ mod tests {
         assert!(copied.contains(&"settings.json") && copied.contains(&"decks.json"));
     }
 
-    /// 恢复：只搬白名单；没有清单的目录是 `invalid`，空 userData 的备份回 `empty`。IR2-B-02（C2-12 ③）：原先打的是只在测试里用的
+    /// 恢复：只搬白名单；没有清单的目录是 `invalid`，空 userData 的备份回 `empty`。原先打的是只在测试里用的
     /// `backup::restore_user_data_files` 副本（拿掉生产 `stage_restore` 的白名单它照样绿）；
     /// 改打生产入口 `restore_backup_blocking`（→ `stage_restore`）→ `apply_pending_restore`。
     #[test]
@@ -2341,7 +2341,7 @@ mod tests {
         );
     }
 
-    /// IR2-D-04：战棋记录的 `bgLastCombat`（最后一战双方阵容）不随分页下发（IR-G1c-11），它唯一的出口是
+    /// 战棋记录的 `bgLastCombat`（最后一战双方阵容）不随分页下发，它唯一的出口是
     /// 单局「导出回放」——按键取整条记录（`find_match_record`，活动集 / 归档都取完整行），导出件的
     /// `record.bgLastCombat` 就是外部模拟器要粘的盘面。锁住「分页不带、整条记录带」：谁把整条记录也
     /// 轻量化，这个每局都写的字段就彻底无人可读了。
@@ -2371,7 +2371,7 @@ mod tests {
         assert_eq!(board.my_hero.as_deref(), Some("TB_BaconShop_HERO_01"));
     }
 
-    /// CR-44：恢复只暂存 + 写标记，**不动** userData——内存里的旧 store 在重启前的任何回写
+    /// 恢复只暂存 + 写标记，**不动** userData——内存里的旧 store 在重启前的任何回写
     /// （退出 flush / 设置变更 / 下一局落库）都写不到恢复结果上；下次启动 store 打开前才换入。
     #[test]
     fn restore_stages_and_swaps_in_before_stores_open() {
@@ -2446,7 +2446,7 @@ mod tests {
         );
     }
 
-    /// IR2-G-10：旧调用也只进入预览，确认消费已选中的 pre-clear 副本，不重新取最新包。
+    /// 旧调用也只进入预览，确认消费已选中的 pre-clear 副本，不重新取最新包。
     #[test]
     fn undo_clear_restore_waits_for_confirmation_of_the_selected_package() {
         use super::{begin_restore, RestoreDataAction, RestoreState};
@@ -2529,7 +2529,7 @@ mod tests {
         );
     }
 
-    /* ─────────── WASM 批 0 ①（w0-typed-a）：回包类型化后的线上形状对拍 ─────────── */
+    /* ─────────── 回包类型化后的线上形状对拍 ─────────── */
 
     /// `get-match-page` / `get-match-summary` / `get-archive-summary`：回包 `IpcReply<契约类型>` 的 `Data` 与契约类型
     /// 本体同字节（原命令就是 `to_value(契约类型)`），读回再写出不变。
@@ -2651,7 +2651,7 @@ mod tests {
             "留牌统计：那一局输了、建议留且留下"
         );
 
-        // 选中一个全集里没有的职业：筛选选项照样留着它（R-05），筛完没有天梯局
+        // 选中一个全集里没有的职业：筛选选项照样留着它，筛完没有天梯局
         let picked = super::match_summary_payload(&s, Some(&json!({ "myClass": "PRIEST" })));
         assert_eq!(
             picked.filter_options.as_ref().map(|f| f.my_classes.clone()),
@@ -2900,7 +2900,7 @@ mod tests {
         );
     }
 
-    /// r13 b2-09：暂存失败（`write`）带上按 IO 错误类别写的短因（`status_page::err_text`），
+    /// 暂存失败（`write`）带上按 IO 错误类别写的短因（`status_page::err_text`），
     /// 其余失败（`empty` / `cancel` / `forbidden`）照旧不带——线上字节不变。
     #[test]
     fn restore_write_failure_carries_the_short_reason() {

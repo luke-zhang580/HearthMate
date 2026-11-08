@@ -1,4 +1,4 @@
-//! 整应用重启的兜底（真机缺陷 #1 复测，wp18 S-1）。
+//! 整应用重启的兜底（真机缺陷 #1 复测）。
 //!
 //! 重启走 Tauri 的 `request_restart`：事件循环收到退出请求 → `ExitRequested`（拦不住）→ [`crate::app::shutdown`]
 //! → `RunEvent::Exit` → Tauri 拉起新进程。真机上浏览器进程第二次被杀、用户在崩溃框里点「是」之后，5 s 内没有新的
@@ -258,7 +258,7 @@ pub fn wait_for_previous_instance() -> Option<String> {
 
 /// 检查点里与窗口无关的一半：置退出中、设置补丁落盘、取消补建、排空落库链、存储检查点。
 ///
-/// 重启看门狗在事件循环卡住时也走这一段（wp18 S-1）：不问窗口——窗口 getter 跨线程要等主线程。
+/// 重启看门狗在事件循环卡住时也走这一段：不问窗口——窗口 getter 跨线程要等主线程。
 pub(crate) fn checkpoint_data<R: tauri::Runtime>(
     app: &tauri::AppHandle<R>,
     drain_timeout: std::time::Duration,
@@ -268,7 +268,7 @@ pub(crate) fn checkpoint_data<R: tauri::Runtime>(
         return;
     };
     ctx.with(|c| c.is_quitting = true);
-    // 退出中不补建任何窗口（AR-10）
+    // 退出中不补建任何窗口
     ctx.recovery().cancel_all();
     // 背压期间另一条生产线程可能正持 persist_fallback 等队列空位。
     // 将整个检查点（包括这把串行闸和慢盘）纳入等待预算；超时后工作线程仍按原序
@@ -320,7 +320,7 @@ pub(crate) fn close_logger<R: tauri::Runtime>(app: &tauri::AppHandle<R>) {
         return;
     };
     if let Some(h) = ctx.logger() {
-        // 毒化也要关（IR2-J-09）：否则折叠计数不结算、最后几行不落盘
+        // 毒化也要关：否则折叠计数不结算、最后几行不落盘
         crate::supervise::lock_recover(h).0.close();
     }
 }
@@ -395,7 +395,7 @@ mod tests {
         );
     }
 
-    /// wp18 S-1：事件循环没进清理 → 看门狗自己落盘再重启；检查点进行中 → 宽限内复查、超宽限照样重启；
+    /// 事件循环没进清理 → 看门狗自己落盘再重启；检查点进行中 → 宽限内复查、超宽限照样重启；
     /// 检查点之后的任何一步卡住（数据已落盘）或清理完了进程还在 → 直接重启。
     #[test]
     fn watchdog_plan_follows_shutdown_progress() {

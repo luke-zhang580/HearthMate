@@ -3,7 +3,7 @@
 //! 全部是**无自由文本**的窄接口：深链只收页签 + id，提示只收状态 + i18n 键。
 //! 这三条是完整实现，没有占位。
 //!
-//! WASM 批 0 ①（w0-typed-b）：三条的回包都是 `{ ok, error }` 信封，类型化为契约 `IpcResult`
+//! 三条的回包都是 `{ ok, error }` 信封，类型化为契约 `IpcResult`
 //! （`hm_contract::ipc`，线上字节不变）。
 
 // 命令返回 `Result<_, ()>`：失败一律走回包里的 `{ ok: false, error }`，`Err` 只在阻塞体 panic 时出现。
@@ -78,7 +78,7 @@ fn overlay_hint_shown_blocking(
 
 /// `overlay-hint-shown` 的业务体：计数 +1（上限 9）并落盘。返回 `(回复, 是否改了)`。
 ///
-/// 读-改-写两次进出 `Ctx`：必须在 [`AppContext::settings_serial`] 下做（AR-01），否则两条
+/// 读-改-写两次进出 `Ctx`：必须在 [`AppContext::settings_serial`] 下做，否则两条
 /// 并发的调用读到同一个旧值，丢一次计数。
 pub(crate) fn record_overlay_hint_shown(ctx: &AppContext) -> (IpcResult, bool) {
     let _serial = ctx.settings_serial();
@@ -156,7 +156,7 @@ mod tests {
         )
     }
 
-    /// AR-01：命令异步化后，两条并发的 `overlay-hint-shown` 不再被主线程隐式串行；
+    /// 命令异步化后，两条并发的 `overlay-hint-shown` 不再被主线程隐式串行；
     /// 计数的读-改-写要靠命令级互斥，否则丢计数。8 条并发 × 10 轮，每轮都必须恰好 +8。
     #[test]
     fn concurrent_hint_bumps_do_not_lose_counts() {

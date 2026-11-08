@@ -68,7 +68,7 @@ pub struct EngineFacts {
     pub in_game: bool,
     /// 对局中且轮到我方（任务栏闪烁）
     pub my_turn: bool,
-    /// 本局已有结果（OBS 停录，C1-05）
+    /// 本局已有结果（OBS 停录）
     pub game_has_result: bool,
     /// Capture identity for read-only assembly input; rewind changes generation.
     pub assembly_match_started_at: Option<i64>,
@@ -81,13 +81,13 @@ pub struct EngineFacts {
     pub game_type: Option<String>,
     /// 当前卡组码（热键「下一套」、剪贴板监听）
     pub deck_code: Option<String>,
-    /// 竞技场对局的（模式, 我方职业）：`metaStats` 叠竞技场胜率的键（C2-04）
+    /// 竞技场对局的（模式, 我方职业）：`metaStats` 叠竞技场胜率的键
     pub arena_meta_keys: Option<(ArenaMode, Option<String>)>,
     /// 内存侧车那一帧的三选一候选 / 礼包子卡 / 礼包弹层（`hs.arenaOffer` 的入参）
     pub arena_choices: Option<Vec<String>>,
     pub arena_packages: Option<Vec<Vec<String>>>,
     pub arena_package_popup: Option<Vec<String>>,
-    /// 最近一局的游戏客户端 build（补丁日自检，B2-09）
+    /// 最近一局的游戏客户端 build（补丁日自检）
     pub build_number: Option<i64>,
 }
 
@@ -168,7 +168,7 @@ pub enum LogInput {
     },
     DayHint(Option<hm_core::log::time::CatchupDayHint>),
     SnippetSkips(std::collections::HashSet<String>),
-    /// 日志断点的恢复起点之前交回断线前的本局身份（WCH-01）。
+    /// 日志断点的恢复起点之前交回断线前的本局身份。
     ResumeGame(hm_core::tracker::reconnect::GameIdentity),
     RestartCatchup,
     FinishCatchup {
@@ -179,7 +179,7 @@ pub enum LogInput {
     },
 }
 
-/// 一次日志动作的投递结果（WCH-04）。
+/// 一次日志动作的投递结果。
 #[derive(Debug, Clone, Default, PartialEq, Eq)]
 pub struct Ingested {
     /// 引擎执行了这次输入。未装配、已停止时为 `false`：这批行没有进解析器，日志断点不能越过它们。
@@ -461,7 +461,7 @@ impl EngineHost {
         id: String,
         query: Option<hm_core::types::CardQueryContext>,
     ) -> hm_core::tracker::card_details::CardRelatedContext {
-        // 引擎不可用时没有对局上下文可用，但本卡的静态母卡 / 衍生物照样成立（APP-3）
+        // 引擎不可用时没有对局上下文可用，但本卡的静态母卡 / 衍生物照样成立
         let fallback = hm_core::tracker::card_details::CardRelatedContext {
             effect_id: Some(id.clone()),
             ..Default::default()
@@ -642,7 +642,7 @@ impl Actor {
             let mut facts = EngineFacts::of(engine, self.revision);
             if engine.catchup().is_some() {
                 // 历史回放只推进解析器；窗口显隐、热键等不能把旧局当成当前局。卡组码与卡组面板
-                // 同口径照常发布：追赶期间导入 / 清除卡组要立即可见（WCH-07）。
+                // 同口径照常发布：追赶期间导入 / 清除卡组要立即可见。
                 let mut stable = (*self.hub.facts.load()).clone();
                 stable.installed = facts.installed;
                 stable.revision = self.revision;
@@ -664,7 +664,7 @@ impl Actor {
         let now = self.now();
         if let Some(engine) = &mut self.engine {
             let frame = if engine.catchup().is_some() {
-                // 只冻结对局字段（WCH-07）：卡组面板、今日战绩与卡库状态不属于旧局，用户导入卡组、
+                // 只冻结对局字段：卡组面板、今日战绩与卡库状态不属于旧局，用户导入卡组、
                 // 存储回喂的当日战绩照常发布；追赶进度与实时内存诊断同样持续更新。
                 let mut stable = (*self.hub.snapshot.load()).clone();
                 stable.hs = EngineHsInput::of(engine, now);
@@ -1267,7 +1267,7 @@ mod tests {
         );
     }
 
-    /// WCH-07：追赶期间只冻结对局字段。导入卡组照常进卡组面板与卡组码事实，存储回喂的今日战绩照常
+    /// 追赶期间只冻结对局字段。导入卡组照常进卡组面板与卡组码事实，存储回喂的今日战绩照常
     /// 发布；回放中的旧局仍不进对局字段。
     #[test]
     fn catchup_freezes_only_game_fields_and_deck_imports_stay_visible() {
@@ -1328,7 +1328,7 @@ mod tests {
         assert!(!host.facts().in_game);
     }
 
-    /// APP-3：引擎不可用时没有对局上下文，但本卡的静态母卡 / 衍生物照样按本卡取。
+    /// 引擎不可用时没有对局上下文，但本卡的静态母卡 / 衍生物照样按本卡取。
     #[test]
     fn card_related_falls_back_to_the_card_itself_without_an_engine() {
         let host = EngineHost::new();

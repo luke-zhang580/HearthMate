@@ -1,17 +1,4 @@
-//! 状态装配、分片与广播（`archive/electron-ts:src/main/stateShards.ts` + `main.ts` 的 flushState / broadcast）。
-//!
-//! # TS → Rust 对应
-//!
-//! | TS | Rust |
-//! | --- | --- |
-//! | `stateShards.STATE_SHARD_KEYS` | [`STATE_SHARD_KEYS`]（直接引 `hm_core::types` 的那份，单源） |
-//! | `stateShards.splitStateShards` | 生产不再拆：[`crate::app::compose_frame`] 分开写热帧与分片；`split_state_shards` 只留给测试 |
-//! | `stateShards.stateShardDelta` | [`Broadcaster::flush`] 里按 revision 求增量（见下「AR-06」） |
-//! | `stateShards.mergeStateShards` | 不移植：只在渲染层（前端 shim）合并 |
-//! | `overlayPolicy.stateContentKey` | [`StateFrame::hot_key`] |
-//! | `main.ts:flushState / broadcast` | [`Broadcaster`] |
-//! | `main.ts:ensureI18nPushed` | [`Broadcaster::flush`] 的「语言变了才发字典」 |
-//! | `main.ts:pushStateToWindow`（did-finish-load 补发） | [`Broadcaster::on_renderer_ready`] |
+//! 状态装配、分片与广播。
 //!
 //! 广播的三条硬约束，与 TS 完全一致：
 //!
@@ -21,7 +8,7 @@
 //!    没变就不发。
 //! 3. **补发**：每个窗口 `renderer-ready` 之后必须拿到一份完整快照，不依赖后续 broadcast。
 //!
-//! # 投递模型（D-4，C1-03）
+//! # 投递模型
 //!
 //! tauri 2.11 的事件投递是「对每个有该事件 JS 监听的 webview 各 `eval` 一次」
 //! （`event/listener.rs::emit_js_filter`），**定向** `emit_to(label)` 也不例外：不匹配的窗口
@@ -43,10 +30,10 @@
 //! `match_any_or_filter` 在无过滤时全放行），而别的定向事件（热键 / 剪贴板 / 聚焦）
 //! 不会被它误吃。隐藏窗口照收全局帧——与 AR-04 之前、之后都一样（节流在渲染层的 rAF）。
 //!
-//! # 每窗 Channel（WASM 批 0 ②，w0-channel）
+//! # 每窗 Channel
 //!
 //! 全局 emit 一次仍是「K 扇窗各 eval 一次整份载荷」：载荷被当 JS 字面量解析，进 wasm 还要再过一次
-//! 边界（台账 `ir2/raw/C.md` §4.3「热帧反序列化成本」）。现在渲染层先经 `subscribe-state-stream`
+//! 边界。现在渲染层先经 `subscribe-state-stream`
 //! 交上一条 `tauri::ipc::Channel`（[`FrameChannels`]，按窗口 label 一条），三条流改为往各窗自己的
 //! Channel 写**原始字节**（`hm_contract::ipc::encode_stream_message`：1 字节流标签 + 与事件载荷逐字节
 //! 相同的 JSON），渲染层自己解析；`renderer-ready` 的定向补发同样走那扇窗的 Channel。
@@ -61,7 +48,7 @@
 //!   排在全部存储锁之后、`Ctx` 之前）：投递时持着广播锁取它（正序），`Ctx` 锁内不得碰它（debug 断言）；
 //!   持着它只做 Channel 投递 / 换表项，不取任何带秩锁。
 //!
-//! # 按窗口裁剪（r10-gaps-b）
+//! # 按窗口裁剪
 //!
 //! 每窗 Channel 之后，同一条热帧可以按窗口给不同的字节：帧装配（[`crate::app::compose_frame`]）把「只给部分窗口」
 //! 的顶层字段（[`ScopedField`]）先从 `AppState` 上摘下、单独序列化，其余字段照旧只序列化一次，再由
@@ -81,7 +68,7 @@
 //! - **悬浮层类专属**（[`ScopedField::overlay_only`]）：`overlay`（批 4 `OverlayVM`）——主窗的帧整键不带；批 4 的
 //!   `counterBadges`、批 5 的 `bgPanel`（战棋面板，只在有战棋 VM 的帧里有）照此一行挂上。
 //!
-//! # 订阅时声明受众（r14-frame-keys）
+//! # 订阅时声明受众
 //!
 //! 受众缺省按窗口 label 定（[`FrameAudience::of_label`]）。`subscribe-state-stream` 可以带 `audience`
 //! （[`FrameAudience::of_subscription`]）：hm-ui 主窗包声明 `hm_contract::ipc::STATE_STREAM_AUDIENCE_MAIN`，这条订阅的受众
@@ -96,18 +83,18 @@
 //! 仍是全量（全局 emit 只有一份载荷；hm-ui 主窗在真宿主上走 Channel，只在替身宿主没有 `core.Channel`、或订阅失败时回落，
 //! 由 hm-ui 合帧器的键集兜住）。
 //!
-//! `get-state` 也可带同一声明（r14-getstate-audience，`ipc::core::get_state`）：归一同订阅
+//! `get-state` 也可带同一声明（`ipc::core::get_state`）：归一同订阅
 //! （[`FrameAudience::of_subscription`]），回包由 [`StateFrame::to_state_map_for`] 按受众合回——主窗投影只带
 //! `MAIN_PROJECTION_KEYS` 与字典；没声明 / 不适用时就是 [`StateFrame::to_state_map`]，与改造前逐字节相同。
 //!
-//! # 成本口径（AR-06）
+//! # 成本口径
 //!
 //! - 热帧**只序列化一次**（不含 `seq`）：由类型化 `AppState` 经 [`hot_frame_body`] 直接写成
-//!   JSON 串（C1-08，不再经 `Value` 树），这串字节的 hash 就是去重指纹；下发载荷在它前面
+//!   JSON 串（不再经 `Value` 树），这串字节的 hash 就是去重指纹；下发载荷在它前面
 //!   拼上 `"seq":N`，Tauri 侧走 `emit_str` 不再二次序列化；
 //! - 分片带 revision（[`ShardValue::rev`]）：metaStats / cloud 用存储层记忆化的版本号，
 //!   settings 用 `SettingsStore` 的修订号、bgPool 用引擎的池身份、metaStatsSample 用布尔值本身
-//!   （C1-08：不再每帧克隆 + 序列化取指纹）；判变是整数比较；分片 JSON 按 revision 缓存，
+//!   （不再每帧克隆 + 序列化取指纹）；判变是整数比较；分片 JSON 按 revision 缓存，
 //!   同一版本只序列化一次；
 //! - i18n 字典的 JSON 在 [`crate::context::I18n`] 载入时就序列化好。
 //!
@@ -124,11 +111,11 @@ use tauri::ipc::{Channel, InvokeResponseBody};
 
 pub use hm_core::types::STATE_SHARD_KEYS;
 
-/// 主进程 → 渲染层的分片推送通道（TS `STATE_SHARD_CHANNEL`）。
+/// 主进程 → 渲染层的分片推送通道。
 pub const STATE_SHARD_CHANNEL: &str = events::STATE_SHARD;
 /// 热帧通道。
 pub const STATE_CHANNEL: &str = events::STATE;
-/// i18n 字典通道（M-04：字典不随每帧广播）。
+/// i18n 字典通道（字典不随每帧广播）。
 pub const I18N_CHANNEL: &str = events::I18N;
 
 /// 一份分片集合：键取自 [`STATE_SHARD_KEYS`]。
@@ -241,7 +228,7 @@ pub struct ConstructedCloudKeys {
 }
 
 impl ConstructedCloudKeys {
-    /// 从本帧快照取（C1-05），复用已经算好的 `game` / `deck` / `opp`。
+    /// 从本帧快照取，复用已经算好的 `game` / `deck` / `opp`。
     #[must_use]
     pub fn from_snapshot(snapshot: &hm_core::types::AppState) -> Self {
         Self::from_parts(
@@ -279,7 +266,7 @@ impl ConstructedCloudKeys {
 
 /// 一帧待广播的状态：热帧（不含 `seq`、不含分片）+ 分片。
 ///
-/// 热帧只以 JSON 串的形态存在（C1-08）：生产由 [`hot_frame_body`] 从类型化 `AppState` 一次写成、
+/// 热帧只以 JSON 串的形态存在：生产由 [`hot_frame_body`] 从类型化 `AppState` 一次写成、
 /// [`assemble_scoped`] 按受众拼好后交给 [`StateFrame::new`]，指纹随即算好；广播器只拼 `seq`，不再二次序列化。
 /// 热帧与裁剪版只在构造时写入、不对外开放写：换了热帧却没重算 `hot_key`，去重就失效了。
 #[derive(Debug, Clone)]
@@ -389,7 +376,7 @@ impl StateFrame {
         out
     }
 
-    /// 按受众合回的完整 `AppState`（`get-state` 带了受众声明时用，r14-getstate-audience）。
+    /// 按受众合回的完整 `AppState`（`get-state` 带了受众声明时用）。
     ///
     /// - 不按键裁的受众（[`FrameAudience::keeps`] 为 `None`：没声明的主窗、悬浮层类）就是 [`Self::to_state_map`]：热帧取
     ///   **全量**，与改造前逐字节相同。`get-state` 从来不按 label 裁 `status.page` 和悬浮层类字段，这里也不裁。
@@ -435,7 +422,7 @@ impl StateFrame {
     }
 }
 
-/* ─────────────────────── 按窗口裁剪（r10-gaps-b） ─────────────────────── */
+/* ─────────────────────── 按窗口裁剪 ─────────────────────── */
 
 /// 热帧的受众（见模块头「按窗口裁剪」「订阅时声明受众」）。
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -665,7 +652,7 @@ pub fn assemble_scoped(
     (full, views)
 }
 
-/* ─────────────────────── 热帧直出（C1-08） ─────────────────────── */
+/* ─────────────────────── 热帧直出 ─────────────────────── */
 
 /// 热帧里不出现的顶层键：`seq`（每帧必变，下发时再拼）、`i18n`（字典另走事件）与全部分片键。
 #[must_use]
@@ -685,8 +672,8 @@ pub fn hot_frame_json<T: serde::Serialize + ?Sized>(
     hot_frame_body(state).map(|body| body.json)
 }
 
-/// 把类型化的整帧 `AppState` **直接**写成热帧 JSON（C1-08），外加每个顶层字段的字节区间
-/// （[`HotBody`]；r14-frame-keys）：只收部分顶层键的受众按区间挑字段，热帧仍只序列化一次。
+/// 把类型化的整帧 `AppState` **直接**写成热帧 JSON，外加每个顶层字段的字节区间
+/// （[`HotBody`]）：只收部分顶层键的受众按区间挑字段，热帧仍只序列化一次。
 ///
 /// 顶层结构体的字段逐个写，[`is_hot_skipped`] 的键整键跳过；字段序 = 结构体声明序，与旧路径（`to_value` →
 /// 保序 `Map` 摘键 → `to_string`）逐字节相同（`hot_frame_json_matches_the_value_tree_path` 对拍）。旧路径每帧
@@ -899,7 +886,7 @@ impl<'a> serde::Serializer for HotFilter<'a> {
     }
 }
 
-/// 一条消息投到哪里（D-4）。
+/// 一条消息投到哪里。
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum EmitTarget {
     /// 所有有该事件监听的窗口，一次投递（`emit_str`：每个 webview 恰好 eval 一次）。
@@ -918,8 +905,8 @@ pub struct Emit {
     pub channel: &'static str,
     /// 已序列化的 JSON 载荷（热帧是全量：事件回落与没列出的受众都收它）
     pub payload: Arc<str>,
-    /// 按受众裁剪过的载荷：经每窗 Channel 投给列出的受众时代替 `payload`。热帧有（r10-gaps-b）；分片只对
-    /// 只收部分顶层键的受众有（r14-frame-keys，[`FrameAudience::keeps`]）；字典没有
+    /// 按受众裁剪过的载荷：经每窗 Channel 投给列出的受众时代替 `payload`。热帧有；分片只对
+    /// 只收部分顶层键的受众有（[`FrameAudience::keeps`]）；字典没有
     pub views: Vec<(FrameAudience, Arc<str>)>,
 }
 
@@ -944,7 +931,7 @@ impl Emit {
 /// 广播器：把「这一帧该发什么」算清楚，真正的 `emit` 留给调用方。
 ///
 /// 抽成纯状态机是为了能对拍 TS 的三条硬约束（顺序 / 去重 / 补发）而不必起窗口。
-/// 水位是**全局一份**（D-4）：常规广播全局投递，所有窗口收到的是同一串增量。
+/// 水位是**全局一份**：常规广播全局投递，所有窗口收到的是同一串增量。
 #[derive(Debug, Default)]
 pub struct Broadcaster {
     seq: i64,
@@ -996,7 +983,7 @@ impl Broadcaster {
         Arc::from(body)
     }
 
-    /// 分片载荷的受众裁剪版（r14-frame-keys）：只收部分顶层键的受众（[`FrameAudience::keeps`]）在这一批里有它不收的
+    /// 分片载荷的受众裁剪版：只收部分顶层键的受众（[`FrameAudience::keeps`]）在这一批里有它不收的
     /// 分片时列出，只拼它收的那几片（全不收时是 `{}`：渲染层照收、什么也不合）；全收的受众不列（投递时用全量）。
     fn shard_views(
         &mut self,
@@ -1019,7 +1006,7 @@ impl Broadcaster {
         out
     }
 
-    /// 一次广播：算出这一帧要**全局**发出的消息（顺序已排好，D-4）。
+    /// 一次广播：算出这一帧要**全局**发出的消息（顺序已排好）。
     ///
     /// `i18n` 只在语言与已发的不一致时补发；分片只发 revision 变了的；热帧内容、分片、
     /// 语言都没变时整帧跳过（TS `flushState` 的 `unchanged && !shardsPending`）。
@@ -1105,7 +1092,7 @@ impl Broadcaster {
     }
 }
 
-/* ─────────────────────── 每窗 Channel（w0-channel） ─────────────────────── */
+/* ─────────────────────── 每窗 Channel ─────────────────────── */
 
 /// 状态流 Channel（`tauri::ipc::Channel` 的缺省载荷：原始字节 / JSON 串）。
 pub type FrameChannel = Channel<InvokeResponseBody>;
@@ -1504,7 +1491,7 @@ impl FrameChannels {
         self.subscribe_as(label, FrameAudience::of_label(label), channel)
     }
 
-    /// 同 [`Self::subscribe`]，受众由订阅方声明（[`FrameAudience::of_subscription`]，r14-frame-keys）。
+    /// 同 [`Self::subscribe`]，受众由订阅方声明（[`FrameAudience::of_subscription`]）。
     pub fn subscribe_as(
         &mut self,
         label: &str,
@@ -1704,7 +1691,7 @@ impl FrameChannels {
     ///   `renderer-ready` / 确认触发的整份重发，作为一个整体只在本批第一条前判定一次
     ///   （[`FrameSub::may_start_replay`]），判定发就整份写完（不看预算）并恢复投递；判定不发也算已接手（不回落事件）。
     ///   每条订阅至多一份未确认完的整份重发：上一份没确认完时判定不发、合并成一份待发（审阅 A08 复核）；
-    /// - 每个订阅按自己的受众挑字节：[`Emit::views`] 里有它的受众就写裁剪版，否则写全量（r10-gaps-b）；
+    /// - 每个订阅按自己的受众挑字节：[`Emit::views`] 里有它的受众就写裁剪版，否则写全量；
     /// - 不属于状态流的消息（[`StreamKind::from_event`] 认不出）不经 Channel；
     /// - `alive(label)` 为假（窗口已不在）的订阅先整条摘掉；写失败的本批不再写、批末摘掉。
     pub fn deliver(&mut self, emits: &[Emit], alive: &dyn Fn(&str) -> bool) -> ChannelDelivery {
@@ -1908,7 +1895,7 @@ mod tests {
         assert_eq!(splice_seq(5, "{}"), r#"{"seq":5}"#);
     }
 
-    /// C1-08：热帧由类型化 `AppState` 一次直出，与旧路径（`to_value` → 摘键 → `to_string`）
+    /// 热帧由类型化 `AppState` 一次直出，与旧路径（`to_value` → 摘键 → `to_string`）
     /// 逐字节相同——字段序、`null` 的写法、浮点与整数的形态都不变。
     #[test]
     fn hot_frame_json_matches_the_value_tree_path() {
@@ -1959,7 +1946,7 @@ mod tests {
         assert!(hot_frame_json(&3_i64).is_err());
     }
 
-    /// r10-gaps-b：受众字段按 `scoped` 的顺序追加在热帧末尾；全量是各受众的并集，与全量相同的受众不列出，
+    /// 受众字段按 `scoped` 的顺序追加在热帧末尾；全量是各受众的并集，与全量相同的受众不列出，
     /// 列出的受众按自己的版本拼（`None` = 整键不带）。
     /// 测试用热帧主体：只有 `lang`（主窗投影收）。
     #[derive(serde::Serialize)]
@@ -2048,7 +2035,7 @@ mod tests {
         );
     }
 
-    /// r10-gaps-b：裁剪版挂在热帧上（拼好 seq），字典不裁剪，分片只给只收部分键的受众（主窗投影，r14-frame-keys）裁；
+    /// 裁剪版挂在热帧上（拼好 seq），字典不裁剪，分片只给只收部分键的受众（主窗投影）裁；
     /// `renderer-ready` 的补发同样带上。
     #[test]
     fn hot_frame_carries_audience_views_with_seq() {
@@ -2112,7 +2099,7 @@ mod tests {
         assert!(hot.get("settings").is_none());
     }
 
-    /// D-4（C1-03）：常规广播每条消息只投递一次、目标是全局——与窗口数无关。
+    /// 常规广播每条消息只投递一次、目标是全局——与窗口数无关。
     /// 旧实现按窗口逐条定向（K 扇窗 K 条），在 tauri 里即 K² 次 eval。
     #[test]
     fn broadcast_is_one_global_emit_per_message() {
@@ -2234,7 +2221,7 @@ mod tests {
         assert!(next.iter().all(|e| e.target == EmitTarget::All));
     }
 
-    /* ─────────── r14-frame-keys：订阅时声明受众（主窗投影） ─────────── */
+    /* ─────────── 订阅时声明受众（主窗投影） ─────────── */
 
     /// 对局态 7 键都有值的一帧（`seq` / 字典 / 分片照旧不进热帧主体；`status` 由受众字段另挂，同生产装配先摘下）。
     fn in_game_state() -> hm_core::types::AppState {
@@ -2428,7 +2415,7 @@ mod tests {
         assert!(out[0].views.is_empty(), "主窗投影全收：不列");
     }
 
-    /* ─────────── r14-getstate-audience：`get-state` 按受众出快照 ─────────── */
+    /* ─────────── `get-state` 按受众出快照 ─────────── */
 
     /// 不按键裁的受众（没声明的主窗、悬浮层类）的快照就是 `to_state_map`：全量热帧，与改造前逐字节相同。
     ///
@@ -2521,7 +2508,7 @@ mod tests {
     }
 }
 
-/// 每窗 Channel 订阅表（w0-channel）：不起窗口，`Channel::new` 的回调直接抓包（`test_support`）。
+/// 每窗 Channel 订阅表：不起窗口，`Channel::new` 的回调直接抓包（`test_support`）。
 #[cfg(test)]
 mod channel_tests {
     use super::{Broadcaster, Emit, EmitTarget, FrameAudience, FrameChannels, StateFrame};
@@ -2678,7 +2665,7 @@ mod channel_tests {
         assert_eq!(decoded(&got_overlay).len(), 4, "热帧变了：overlay 再收一条");
     }
 
-    /// r10-gaps-b：按受众挑热帧字节——主窗收全量，悬浮层 / 面板收裁剪版；字典 / 分片人人相同；`renderer-ready`
+    /// 按受众挑热帧字节——主窗收全量，悬浮层 / 面板收裁剪版；字典 / 分片人人相同；`renderer-ready`
     /// 的定向补发按那扇窗的受众收。
     #[test]
     fn each_window_gets_the_hot_frame_for_its_audience() {
@@ -2727,7 +2714,7 @@ mod channel_tests {
         );
     }
 
-    /// r14-frame-keys：声明了主窗投影的主窗订阅只收投影的键（热帧少对局态 7 键、分片少 metaStats / bgPool），整份补发
+    /// 声明了主窗投影的主窗订阅只收投影的键（热帧少对局态 7 键、分片少 metaStats / bgPool），整份补发
     /// 同样；没声明受众的主窗与悬浮层收到的字节与事件载荷逐字节相同。
     #[test]
     fn declared_main_projection_gets_trimmed_bytes_and_undeclared_windows_do_not() {

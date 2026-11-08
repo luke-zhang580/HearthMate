@@ -1,16 +1,4 @@
-//! GitHub Releases 更新检查（`archive/electron-ts:src/main/version.ts` 的 Rust 对位）。
-//!
-//! | TS | Rust |
-//! | --- | --- |
-//! | `isNewerVersion` / `newerReleaseTag` | [`newer_release_tag`] |
-//! | `githubReleasesLatestUrl` | [`github_releases_latest_url`] |
-//! | `githubReleaseTagName` | [`github_release_tag_name`] |
-//! | `updateCheckAllowed` / `githubReleaseShouldNotify` | 内联在 [`schedule_update_check`] / [`run_update_check`] |
-//! | `githubReleasesFetchHeaders` | [`GITHUB_HEADERS`] |
-//! | `readPackageUpdateRepo` / `resolveUpdateRepo` / `UPDATE_REPO_ENV` | [`BUNDLED_UPDATE_REPO`]（Cargo 元数据，不再读 package.json）/ [`resolve_update_repo`] / [`UPDATE_REPO_ENV`] |
-//! | `updateCheckErrorMessage` | [`update_check_error_message`] |
-//! | `runGithubUpdateCheck` | [`run_update_check`] |
-//! | `UPDATE_CHECK_DELAY_MS` / `UPDATE_CHECK_TIMEOUT_MS` | 同名常量 |
+//! GitHub Releases 更新检查。
 //!
 //! **默认关**：`checkUpdates` 出厂 false，且内嵌更新源（hm-app `Cargo.toml` 的
 //! `[package.metadata.hearthmate] update-repo`，见 [`BUNDLED_UPDATE_REPO`]）为空时整条路径禁用
@@ -37,12 +25,12 @@ pub const UPDATE_REPO_ENV: &str = "HEARTHMATE_UPDATE_REPO";
 ///
 /// 来源是本 crate `Cargo.toml` 的 `[package.metadata.hearthmate] update-repo`，由 `build.rs` 经
 /// `HM_UPDATE_REPO` 编进二进制，改它即触发重编。沿革：boot 曾在**运行期**按 `CARGO_MANIFEST_DIR` 读编译机上的
-/// package.json（发布件恒读不到，EN-04），后改为 `include_str!` 仓库根 package.json 的 `hearthmate.updateRepo`；
-/// r7-wasm0a（WASM 重写批 0）起 Rust 不再读 npm 物件，这一项搬进 Cargo 元数据。
+/// package.json（发布件恒读不到），后改为 `include_str!` 仓库根 package.json 的 `hearthmate.updateRepo`；
+/// r7-wasm0a 起 Rust 不再读 npm 物件，这一项搬进 Cargo 元数据。
 /// 优先级仍是 `HEARTHMATE_UPDATE_REPO` > 本常量 > 空（[`resolve_update_repo`]）。
 pub const BUNDLED_UPDATE_REPO: &str = env!("HM_UPDATE_REPO");
 
-/// 请求头（TS `githubReleasesFetchHeaders`）。
+/// 请求头。
 pub const GITHUB_HEADERS: [(&str, &str); 2] = [
     ("Accept", "application/vnd.github+json"),
     ("User-Agent", "HearthMate"),
@@ -53,7 +41,7 @@ fn parse_version(v: &str) -> Option<semver::Version> {
     semver::Version::parse(s.strip_prefix(['v', 'V']).unwrap_or(s)).ok()
 }
 
-/// GitHub latest tag：比本地新则返回规范化 `vX.Y.Z`；否则 `None`（TS `newerReleaseTag`）。
+/// GitHub latest tag：比本地新则返回规范化 `vX.Y.Z`；否则 `None`。
 ///
 /// 按 SemVer 比较（预发布数字按数值排序、构建元数据不影响优先级），任一侧解析失败视为**不更新**
 /// ——拿不准的时候不该骚扰用户。
@@ -86,7 +74,7 @@ pub fn github_releases_latest_url(owner_repo: &str) -> Option<String> {
     ))
 }
 
-/// 响应体里的 `tag_name`（TS `githubReleaseTagName`）。
+/// 响应体里的 `tag_name`。
 #[must_use]
 pub fn github_release_tag_name(data: &Value) -> Option<&Value> {
     data.as_object()?.get("tag_name")
@@ -120,7 +108,7 @@ pub fn resolve_update_repo(env: impl Fn(&str) -> Option<String>, bundled: &str) 
     }
 }
 
-/// 失败文案（TS `updateCheckErrorMessage`）。
+/// 失败文案。
 #[must_use]
 pub fn update_check_error_message(raw: &str) -> String {
     let t = raw.trim();
@@ -185,7 +173,7 @@ impl JsonFetcher for NetFetcher {
     }
 }
 
-/// 拉取 GitHub latest 并比较本地版本（TS `runGithubUpdateCheck`）。失败只回 `error`，不 panic。
+/// 拉取 GitHub latest 并比较本地版本。失败只回 `error`，不 panic。
 pub fn run_update_check(
     url: &str,
     local_version: &str,
@@ -208,7 +196,7 @@ pub fn run_update_check(
     }
 }
 
-/// 排一次启动后检查（TS `scheduleUpdateCheck`）。
+/// 排一次启动后检查。
 ///
 /// 未配置更新源 / 用户没开 `checkUpdates` 时是空操作。
 pub fn schedule_update_check(app: &AppHandle) {
@@ -342,7 +330,7 @@ mod tests {
         assert!(newer_release_tag(None, "0.9.0").is_none());
     }
 
-    /// APP-6：前缀只剥一次，标签按解析出的版本重新拼。
+    /// 前缀只剥一次，标签按解析出的版本重新拼。
     #[test]
     fn release_tag_prefix_is_stripped_once() {
         let tag = |remote: &str, local: &str| newer_release_tag(Some(&json!(remote)), local);
@@ -374,7 +362,7 @@ mod tests {
         assert!(update_source_configured(" me/repo "));
     }
 
-    /// EN-04 / r7-wasm0a：内嵌的更新源来自 hm-app `Cargo.toml` 的 `[package.metadata.hearthmate]`
+    /// 内嵌的更新源来自 hm-app `Cargo.toml` 的 `[package.metadata.hearthmate]`
     /// （`build.rs` → `HM_UPDATE_REPO`），不再 `include_str!` 仓库根 package.json；解析口径与环境变量同。
     #[test]
     fn bundled_update_repo_comes_from_cargo_metadata() {

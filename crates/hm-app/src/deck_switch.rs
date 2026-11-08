@@ -9,7 +9,7 @@ use tauri::AppHandle;
 
 use crate::context::AppContext;
 
-/// 「下一套卡组」的结果（IR2-C-06：热键与 `deck-lib-next` 共用 [`switch_to_next_deck`]）。
+/// 「下一套卡组」的结果（热键与 `deck-lib-next` 共用 [`switch_to_next_deck`]）。
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub(crate) enum NextDeckOutcome {
     /// 已换上卡组库里的下一套（并已广播）。
@@ -22,7 +22,7 @@ pub(crate) enum NextDeckOutcome {
     Failed(IpcErrorCode),
 }
 
-/// 切到卡组库里的下一套——「下一套卡组」的**唯一**实现（IR2-C-06）：全局热键
+/// 切到卡组库里的下一套——「下一套卡组」的**唯一**实现：全局热键
 ///（`hotkeys::switch_to_next_deck`）与悬浮层工具条（`deck-lib-next`）都走这里，定位规则只在
 /// [`hm_domain::policy::next_deck_code`] 一处（同牌表多份跳过、不原地打转）。
 ///

@@ -1,12 +1,12 @@
 //! 诊断包导出（`logFile.ts` 的第二半 + `mainIpcHandlers` 的 `export-diagnostics`，M1）。
 //!
 //! 产物是一个文件夹：滚动日志若干份 + 脱敏设置 + 环境说明 + 状态快照
-//! （`state.redacted.json`：HsVM 与 memReader，EN-05；验收计划 §2.2 E 看 `hoverCardId`、
+//! （`state.redacted.json`：HsVM 与 memReader，验收计划 §2.2 E 看 `hoverCardId`、
 //! §5 Q6 看 `hs.memReader.arenaDeckFrameStats`）。整包先写同目录临时文件夹，
 //! 完成后用 rename 原子发布，调用方不会看到半包。
 //! **脱敏是硬要求**：日志即使落盘时已经脱敏，导出仍再过一次
 //! [`crate::logging::redact_log_text`]；设置先走 [`hm_domain::settings_rules::redact_settings`]，
-//! 序列化后再过同一道文本兜底；环境说明同样过一次（EN-12：主目录前缀换成 `<HOME>`）。
+//! 序列化后再过同一道文本兜底；环境说明同样过一次（主目录前缀换成 `<HOME>`）。
 
 use serde_json::Value;
 use std::path::{Path, PathBuf};
@@ -14,7 +14,7 @@ use tauri::{AppHandle, Manager as _};
 
 use crate::context::AppContext;
 
-/// 诊断目录名（TS `diagnosticsDirName`）：`hearthmate-diagnostics-<ISO 里的冒号点换成短横>`。
+/// 诊断目录名：`hearthmate-diagnostics-<ISO 里的冒号点换成短横>`。
 #[must_use]
 pub fn diagnostics_dir_name(iso: &str) -> String {
     let safe: String = iso
@@ -24,7 +24,7 @@ pub fn diagnostics_dir_name(iso: &str) -> String {
     format!("hearthmate-diagnostics-{safe}")
 }
 
-/// 环境说明里的一行行（TS `DiagnosticsEnvironment`）。
+/// 环境说明里的一行行。
 #[derive(Debug, Clone, Default)]
 pub struct DiagnosticsEnvironment {
     pub created_at: String,
@@ -44,7 +44,7 @@ pub struct DiagnosticsEnvironment {
     pub versions: Vec<(String, String)>,
 }
 
-/// 纯文本环境说明；用户能自己先看一眼再决定发不发（TS `diagnosticsEnvironmentText`）。
+/// 纯文本环境说明；用户能自己先看一眼再决定发不发。
 #[must_use]
 pub fn diagnostics_environment_text(env: &DiagnosticsEnvironment) -> String {
     let dash = || "-".to_string();
@@ -85,7 +85,7 @@ pub fn diagnostics_environment_text(env: &DiagnosticsEnvironment) -> String {
     lines.join("\n")
 }
 
-/* ─────────────────────── state.redacted.json（EN-05） ─────────────────────── */
+/* ─────────────────────── state.redacted.json ─────────────────────── */
 
 /// 诊断快照的文件名。
 pub const STATE_SNAPSHOT_FILE: &str = "state.redacted.json";
@@ -169,7 +169,7 @@ fn redact_state_string(s: &str, known_names: &[String]) -> String {
     out
 }
 
-/// 诊断快照整棵树脱敏（EN-05）：键名命中玩家名 / 密钥的整值替换，其余字符串逐个过
+/// 诊断快照整棵树脱敏：键名命中玩家名 / 密钥的整值替换，其余字符串逐个过
 /// [`redact_state_string`]。在 `Value` 层做而不是序列化后做，Windows 路径的反斜杠
 /// 不会先被 JSON 转义成 `\\` 再去匹配。
 #[must_use]
@@ -210,7 +210,7 @@ pub struct DiagnosticsState {
     pub streamer_mode: bool,
     /// `HsVM` 全量（含 `memReader`：`arenaDeckFrameStats`、`hoverCardId` 等）
     pub hs: Value,
-    /// `renderer-log` 通道计数（EN-07）
+    /// `renderer-log` 通道计数
     pub renderer_log: Value,
     /// 最近一次发布的 `arenaDeckFrameStats`（不随 `memReader` 断开而消失；Q6 取证用）
     pub arena_deck_frame_stats: Value,
@@ -251,7 +251,7 @@ fn collect_state(
 ) -> Value {
     let engine = ctx.engine().snapshot();
     let data = crate::app::DataPlane::collect(ctx, &engine);
-    // 限流闸与帧计数都住在上下文 / 存储里（C1-10），锁外先取好
+    // 限流闸与帧计数都住在上下文 / 存储里，锁外先取好
     // 直接借上下文里的闸取快照，diagnostics 不向上引用 ipc（WP-2C B4）
     let renderer_log = ctx.renderer_log_gate(|g| g.stats());
     // 下面几处序列化的都是只含字符串键与数值字段的计数结构，失败不了；`null` 只表示「没有这一项」
@@ -304,7 +304,7 @@ fn collect_state(
 
 /// 导出到 `dest/<诊断目录名>/`（TS `export-diagnostics` 的主体）。
 ///
-/// 返回 IPC 回包（契约 `hm_contract::ipc::DiagnosticsExportReply`，WASM 批 0 ①）：成功 `{ ok:true, path, files }`，
+/// 返回 IPC 回包（契约 `hm_contract::ipc::DiagnosticsExportReply`）：成功 `{ ok:true, path, files }`，
 /// 失败 `{ ok:false, error:'write' }`（宿主状态没装配好时 `unavailable`）。
 pub fn export(app: &AppHandle, dest: &std::path::Path) -> hm_contract::ipc::DiagnosticsExportReply {
     let Some(ctx) = app.try_state::<AppContext>() else {
@@ -329,7 +329,7 @@ pub fn export(app: &AppHandle, dest: &std::path::Path) -> hm_contract::ipc::Diag
     } else {
         Vec::new()
     };
-    // E1-09：诊断包那份另对 proxyUrl / obsUrl 的账号密码打码（广播给渲染层的那份不动）
+    // 诊断包那份另对 proxyUrl / obsUrl 的账号密码打码（广播给渲染层的那份不动）
     let redacted = hm_domain::settings_rules::redact_settings_for_diagnostics(
         ctx.read_settings(|c| c.settings.redacted()),
     );
@@ -395,7 +395,7 @@ fn write_diagnostics_payload(
     // 收不进来的日志列在 environment.txt 末尾：拿到诊断包的人知道缺了哪份、为什么缺
     let mut missing = Vec::new();
     for (source, name) in logs {
-        // B4-13：按字节读、有损解码——日志尾行被截在多字节字符中间（进程被杀 / 正在写）时，
+        // 按字节读、有损解码——日志尾行被截在多字节字符中间（进程被杀 / 正在写）时，
         // 旧实现 `read_to_string` 整份跳过，诊断包里偏偏缺了出事那份日志（TS 是二进制复制）
         let bytes = match std::fs::read(source) {
             Ok(bytes) => bytes,
@@ -429,14 +429,14 @@ fn write_diagnostics_payload(
     for item in &missing {
         environment.push_str(&format!("{:<14} {item}\n", "missingFile"));
     }
-    // EN-12：userData / logsDir 等路径里的主目录前缀换成 `<HOME>`
+    // userData / logsDir 等路径里的主目录前缀换成 `<HOME>`
     std::fs::write(
         out_dir.join("environment.txt"),
         crate::logging::redact_log_text(&environment),
     )?;
     files.push("environment.txt".to_string());
 
-    // EN-05：HsVM + memReader 快照。`state` 已在 Value 层脱敏（diagnostics_state_json），
+    // HsVM + memReader 快照。`state` 已在 Value 层脱敏（diagnostics_state_json），
     // 这里只是序列化；可选文件，失败不阻断整包
     if !state.is_null() {
         if let Ok(text) = serde_json::to_string_pretty(state) {
@@ -481,7 +481,7 @@ pub fn collect_environment(app: &AppHandle, iso: &str) -> DiagnosticsEnvironment
     })
 }
 
-/// 环境说明末尾的版本 / 实现行：tauri 版本、更新仓库、进程级 TLS 加密实现（IR2-J-07：出网与
+/// 环境说明末尾的版本 / 实现行：tauri 版本、更新仓库、进程级 TLS 加密实现（出网与
 /// OBS `wss://` 用的是哪套 rustls 加密实现，排查中间盒握手问题时要看）、出网代理口径（IR2-D-02：
 /// 「跟随系统」这次走的是 WPAD、PAC、固定代理还是直连，见 [`crate::system_proxy::proxy_route_report`]）。
 #[must_use]
@@ -516,7 +516,7 @@ mod tests {
         BATTLE_TAG_PLACEHOLDER, NAME_PLACEHOLDER, STATE_SNAPSHOT_FILE,
     };
 
-    /// IR2-J-07：环境说明记进程级 TLS 加密实现（启动时装的 aws-lc-rs；没走 `run()` 时如实写 none /
+    /// 环境说明记进程级 TLS 加密实现（启动时装的 aws-lc-rs；没走 `run()` 时如实写 none /
     /// preinstalled）。先装一次，免得与并行的用例抢着装而读到中间态。
     #[test]
     fn environment_versions_record_tls_provider() {
@@ -538,7 +538,7 @@ mod tests {
         assert!(text.contains("tlsProvider"), "{text}");
     }
 
-    /// IR2-D-02：环境说明带出网代理口径（真机排查「跟随系统」走了 PAC / WPAD / 固定代理 / 直连）。
+    /// 环境说明带出网代理口径（真机排查「跟随系统」走了 PAC / WPAD / 固定代理 / 直连）。
     #[test]
     fn environment_versions_record_proxy_route() {
         let versions = environment_versions("");
@@ -632,7 +632,7 @@ mod tests {
         assert!(settings.contains("token=***"));
     }
 
-    /// B4-13：尾行被截在多字节字符中间的日志照样进诊断包（有损解码）——旧实现
+    /// 尾行被截在多字节字符中间的日志照样进诊断包（有损解码）——旧实现
     /// `read_to_string` 整份跳过，偏偏缺了出事那份日志。
     #[test]
     fn payload_keeps_logs_with_a_torn_utf8_tail() {
@@ -656,7 +656,7 @@ mod tests {
         assert!(log.contains("第二行"));
     }
 
-    /// TD-E-09：读不出的日志不阻断整包，但要在 environment.txt 末尾写明缺了哪一份。
+    /// 读不出的日志不阻断整包，但要在 environment.txt 末尾写明缺了哪一份。
     #[test]
     fn payload_lists_logs_it_could_not_copy() {
         let dir = tempfile::tempdir().expect("临时目录");
@@ -687,7 +687,7 @@ mod tests {
         );
     }
 
-    /// EN-12：environment.txt 与设置里的主目录前缀换成 `<HOME>`（REVIEW §4.5 #7「脱敏后无绝对路径」）。
+    /// environment.txt 与设置里的主目录前缀换成 `<HOME>`（REVIEW §4.5 #7「脱敏后无绝对路径」）。
     #[test]
     fn payload_replaces_home_prefix_in_environment_and_settings() {
         let dir = tempfile::tempdir().expect("临时目录");
@@ -719,7 +719,7 @@ mod tests {
         assert!(settings.contains("<HOME>"));
     }
 
-    /// EN-05：诊断包带 state.redacted.json——HsVM 与 memReader（含 `arenaDeckFrameStats`、
+    /// 诊断包带 state.redacted.json——HsVM 与 memReader（含 `arenaDeckFrameStats`、
     /// `hoverCardId`）原样在，BattleTag / 玩家名 / 密钥 / 主目录路径都不在。
     #[test]
     fn payload_writes_redacted_state_snapshot() {

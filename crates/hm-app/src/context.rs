@@ -1,4 +1,4 @@
-//! 主进程运行时状态（`archive/electron-ts:src/main/mainContext.ts` 的 `AppContext`）。
+//! 主进程运行时状态。
 //!
 //! [`AppContext`] 组合引擎、设置、数据服务与窗口壳层，各自拥有状态与写入边界。
 //!
@@ -77,9 +77,9 @@ pub struct ShellState {
     pub log_config_changed: bool,
     /// `log.config` 写不进去的类别与原文
     pub log_config_error: Option<hm_core::types::HostErrorVM>,
-    /// 日志摄入故障（TS `hs.logIngestError`）
+    /// 日志摄入故障
     pub log_ingest_error: Option<String>,
-    /// OBS：炉石刚退出后等一帧全新的对局状态，避免残留状态误开录（TS `obsAwaitingFreshGameState`）
+    /// OBS：炉石刚退出后等一帧全新的对局状态，避免残留状态误开录
     pub obs_awaiting_fresh_game_state: bool,
     /// watcher 已定位的日志目录
     pub watcher_logs_dir: Option<String>,
@@ -102,7 +102,7 @@ pub struct ShellState {
     pub update_available: Option<String>,
     pub update_check_error: Option<hm_core::types::HostErrorVM>,
     pub update_check_scheduled: bool,
-    /// 注册失败的全部热键（设置键 + 加速键，IR-E-08）：设置页把错误挂到各自那一行
+    /// 注册失败的全部热键（设置键 + 加速键）：设置页把错误挂到各自那一行
     pub hotkey_register_failures: Vec<hm_core::types::HotkeyRegisterFailure>,
     pub auto_launch_error: Option<hm_core::types::HostErrorVM>,
     pub last_clipboard_text: String,
@@ -125,14 +125,14 @@ pub struct ShellState {
     pub overlay_ignoring_applied: Option<bool>,
     /// 前端上报的可交互矩形（`overlay-set-ignore`）
     pub overlay_rects: Vec<hm_core::overlay_vm::OverlayRectVM>,
-    /// 前台窗口是本进程的悬浮层 / 独立面板（UI-01；写：跟窗采样，Windows 上每拍比对前台句柄）
+    /// 前台窗口是本进程的悬浮层 / 独立面板（写：跟窗采样，Windows 上每拍比对前台句柄）
     pub own_overlay_foreground: bool,
 
     // --- 首启诊断（写：log_config.rs / app::hs_process_check_tick / hs_path） ---
     pub onboard: OnboardDiag,
 }
 
-/// 首启诊断状态（F2-01 / F2-05）。收成一个带 `Default` 的子结构：各处 `Ctx` 字面量只多一行。
+/// 首启诊断状态。收成一个带 `Default` 的子结构：各处 `Ctx` 字面量只多一行。
 #[derive(Debug, Clone, Default)]
 pub struct OnboardDiag {
     /// 本会话最近一次**真正改写** `log.config` 的记录；「需要重启」据它与进程创建时间判定
@@ -141,7 +141,7 @@ pub struct OnboardDiag {
     pub hs_launch: hm_domain::log_config_text::HsLaunch,
     /// 炉石在跑过了宽限期、最新会话目录里却没有 Power.log / LoadingScreen.log
     pub hs_logs_silent: bool,
-    /// 设置里的自定义安装目录为什么没被采用（F2-05）；未设置或合格时为 `None`
+    /// 设置里的自定义安装目录为什么没被采用；未设置或合格时为 `None`
     pub hs_path_reject: Option<crate::hs_path::HsPathReject>,
     /// 安装目录 `client.config` 最近一次是对哪个安装目录读改写的（空 = 还没做过，或当时不知道安装目录）：
     /// 进程探测一拍发现安装目录与它不同就再做一遍
@@ -150,7 +150,7 @@ pub struct OnboardDiag {
     pub client_config_error: Option<hm_core::types::HostErrorVM>,
 }
 
-/// 原先散在各模块里的进程级 `static`（AR-15）：收进上下文后每个 [`AppContext`] 各有一份，
+/// 原先散在各模块里的进程级 `static`：收进上下文后每个 [`AppContext`] 各有一份，
 /// 测试之间不再串味，也能直接单测。
 #[derive(Debug)]
 pub struct RuntimeFlags {
@@ -165,17 +165,17 @@ pub struct RuntimeFlags {
     pub hs_dir_cache: Mutex<crate::hs_path::HsDirCache>,
     /// 退出清理只跑一次（原 `app::shutdown` 里的 `static DONE`）
     shutdown_done: AtomicBool,
-    /// 退出清理走到哪一步（[`crate::shutdown_stage::ShutdownStage`] 的原始值；重启看门狗读，wp18 S-1）
+    /// 退出清理走到哪一步（[`crate::shutdown_stage::ShutdownStage`] 的原始值；重启看门狗读）
     shutdown_stage: AtomicU8,
-    /// 退出时已拦过一次、在等 OBS 收尾（TS `ctx.obsQuitSettled`，CR-52）
+    /// 退出时已拦过一次、在等 OBS 收尾
     obs_quit_settled: AtomicBool,
-    /// 显示器布局基线（CR-54：变了就重贴悬浮层、重排独立面板）
+    /// 显示器布局基线（变了就重贴悬浮层、重排独立面板）
     pub display_watch: Mutex<hm_domain::policy::DisplayWatch>,
-    /// 退出途中又被双击启动（IR2-J-13）：第二实例已把参数转交给本进程并退出，本进程收尾完要重启一次
+    /// 退出途中又被双击启动：第二实例已把参数转交给本进程并退出，本进程收尾完要重启一次
     restart_after_exit: AtomicBool,
     /// 主窗恢复：0 空闲，1 等待恢复，2 我方正在销毁 / 补建；只有 2 可拦窗口全关退出。
     main_rebuild: AtomicU8,
-    /// 四个独立面板窗的可见性记账（IR2-H-12；0 未知 / 1 隐藏 / 2 显示）：广播后的显隐刷新先读它，
+    /// 四个独立面板窗的可见性记账（0 未知 / 1 隐藏 / 2 显示）：广播后的显隐刷新先读它，
     /// 缺失才问窗口（`is_visible` 是跨线程往返主线程的 getter）。全屏悬浮层的在几何缓存里
     panel_visible: [AtomicU8; 4],
 }
@@ -239,7 +239,7 @@ impl RuntimeFlags {
         self.settings_flush_pending.store(false, Ordering::Release);
     }
 
-    /// 退出时的 OBS 收尾只拦一次（TS `obsQuitSettled`）：第一次调用返回 `true`。
+    /// 退出时的 OBS 收尾只拦一次：第一次调用返回 `true`。
     pub fn claim_obs_quit_settle(&self) -> bool {
         !self.obs_quit_settled.swap(true, Ordering::AcqRel)
     }
@@ -255,7 +255,7 @@ impl RuntimeFlags {
         !self.shutdown_done.swap(true, Ordering::AcqRel)
     }
 
-    /// 记下退出清理走到的步骤（wp18 S-1）。
+    /// 记下退出清理走到的步骤。
     pub fn note_shutdown_stage(&self, stage: crate::shutdown_stage::ShutdownStage) {
         self.shutdown_stage.store(stage as u8, Ordering::Release);
     }
@@ -266,18 +266,18 @@ impl RuntimeFlags {
         crate::shutdown_stage::ShutdownStage::from_u8(self.shutdown_stage.load(Ordering::Acquire))
     }
 
-    /// 记下「收尾完重启一次」（IR2-J-13）。
+    /// 记下「收尾完重启一次」。
     pub fn note_restart_after_exit(&self) {
         self.restart_after_exit.store(true, Ordering::Release);
     }
 
-    /// 收尾完是否要重启（IR2-J-13）。
+    /// 收尾完是否要重启。
     #[must_use]
     pub fn restart_after_exit(&self) -> bool {
         self.restart_after_exit.load(Ordering::Acquire)
     }
 
-    /// 独立面板窗的可见性记账（IR2-H-12）；`None` = 不知道（还没建 / 已销毁）。
+    /// 独立面板窗的可见性记账；`None` = 不知道（还没建 / 已销毁）。
     #[must_use]
     pub fn panel_visibility(&self, panel: hm_domain::policy::ExtraPanel) -> Option<bool> {
         match self.panel_visible[panel_slot(panel)].load(Ordering::Acquire) {
@@ -313,7 +313,7 @@ fn panel_slot(panel: hm_domain::policy::ExtraPanel) -> usize {
     }
 }
 
-/// 壳层状态（C1-01 / C2-02）：三个集成的状态与独立卡组面板是否已就绪。
+/// 壳层状态：三个集成的状态与独立卡组面板是否已就绪。
 ///
 /// **不在 `Ctx` 里**：写入方（集成的状态转发任务、窗口事件、`renderer-ready`）各自发布到
 /// [`AppContext::update_shell_plane`]，帧装配经 [`crate::app::DataPlane::collect`] 在 `Ctx` 锁外取。
@@ -322,13 +322,13 @@ fn panel_slot(panel: hm_domain::policy::ExtraPanel) -> usize {
 pub struct ShellPlane {
     /// OBS / Twitch / HTTP 覆盖页的进帧状态（不含带 token 的地址）
     pub integrations: IntegrationsFrame,
-    /// `panel-deck` 窗口存在且渲染层已 `renderer-ready`（TS `extraDeckWindowReady()`）
+    /// `panel-deck` 窗口存在且渲染层已 `renderer-ready`
     pub extra_deck_window_ready: bool,
 }
 
 /* ─────────── 住在上下文里的纯数据状态（从 integrations / clipboard 搬来，WP-2C B4：context 不向上引用它们） ─────────── */
 
-/// 三个集成进帧的状态快照（`AppState.hs` 的 8 个字段的原料，C1-01）。
+/// 三个集成进帧的状态快照（`AppState.hs` 的 8 个字段的原料）。
 ///
 /// 发布在 [`AppContext::shell_plane`] 上，帧装配在 `Ctx` 锁外取；
 /// 「开关没开就不下发」的 `whenEnabled` 口径在 [`IntegrationsFrame::hs_fields`] 里套。
@@ -350,7 +350,7 @@ pub struct IntegrationsFrame {
 
 /// 剪贴板轮询循环的调度状态（住在 `Ctx` 里）。
 ///
-/// 代际是**单调递增的计数**，不是节拍值（A2-12）：旧实现拿节拍当代际，节拍 A → B → A
+/// 代际是**单调递增的计数**，不是节拍值：旧实现拿节拍当代际，节拍 A → B → A
 /// 在旧循环的一个周期内翻转（隐藏到托盘 ↔ 炉石起停）时，旧 A 循环醒来看到节拍又等于 A
 /// 便接着跑，与新起的 A 循环并存，重复轮询逐次累积。
 #[derive(Debug, Clone, Default, PartialEq, Eq)]
@@ -386,7 +386,7 @@ impl ClipboardWatch {
 
 /* ───────────────────────────── 设置到达序 ───────────────────────────── */
 
-/// 测试钉住的墙钟（C1-09）：`AppContext::set_clock` 写入，[`AppContext::now_ms`] 钉住时读它。
+/// 测试钉住的墙钟：`AppContext::set_clock` 写入，[`AppContext::now_ms`] 钉住时读它。
 ///
 /// 全原子、锁外：编排层每拍都要问一次「现在」，不值得为它加锁。
 #[cfg(test)]
@@ -432,32 +432,32 @@ pub struct AppContext {
     inner: crate::lock_order::OrderedMutex<ShellState>,
     /// 对局引擎的有界命令入口与发布快照。生产调用不借出引擎，不等待窗口或设置锁。
     engine: Arc<crate::engine_host::EngineHost>,
-    /// 测试钉住的墙钟（C1-09）。
+    /// 测试钉住的墙钟。
     #[cfg(test)]
     clock: ClockCell,
-    /// 广播水位 + **串行化锁**（AR-14）。
+    /// 广播水位 + **串行化锁**。
     ///
     /// 凡是要取 `seq` 的路径（广播 / `get-state` / `renderer-ready` / `--replay`）都排在这把锁上：
     /// 持锁 → 采数据面、引擎发布快照、设置与壳层 → 生成 `seq` → 序列化 → 投递 → 放锁。
     /// 于是「seq 顺序 = 构建顺序 = 投递顺序」，不会再出现
-    /// 「新 seq 带旧对局态 / 旧数据面」（C1-13：数据面原先在取本锁之前采）或旧帧的分片晚于新帧到达。
+    /// 「新 seq 带旧对局态 / 旧数据面」（数据面原先在取本锁之前采）或旧帧的分片晚于新帧到达。
     /// 锁序：本锁 → `Ctx` / `Stores` 各锁；**`Ctx` 锁内、任何存储锁内都不得取本锁**
     /// （IR2-A-08 入秩：[`crate::lock_order::LockRank::Broadcaster`]，debug 构建断言）。
     /// 主线程不取本锁（窗口销毁时的按窗口清账已随 D-4 删除）。
     broadcast: crate::lock_order::OrderedMutex<Broadcaster>,
-    /// 状态流的每窗 Channel 订阅表（WASM 批 0 ②，w0-channel），见 [`crate::state::FrameChannels`]。
+    /// 状态流的每窗 Channel 订阅表，见 [`crate::state::FrameChannels`]。
     /// 带秩（[`crate::lock_order::LockRank::FrameChannels`]：存储锁之后、`Ctx` 之前）：投递时持着广播锁取，
     /// 订阅命令 / 关窗 / 页面重载摘除时不持任何锁；**`Ctx` 锁内不得取本锁**。持着它只做 Channel 投递。
     frame_channels: crate::lock_order::OrderedMutex<crate::state::FrameChannels>,
-    /// 原进程级 static（AR-15）
+    /// 原进程级 static
     runtime: RuntimeFlags,
-    /// 常驻循环的健康记账（AR-05，全原子、锁外）
+    /// 常驻循环的健康记账（全原子、锁外）
     supervisor: crate::supervise::Supervisor,
-    /// 悬浮层几何缓存（AR-09）。独立的小锁：60 fps 的穿透轮询只读它，不碰窗口 API。
+    /// 悬浮层几何缓存。独立的小锁：60 fps 的穿透轮询只读它，不碰窗口 API。
     overlay_geom: Mutex<Option<hm_domain::policy::OverlayGeom>>,
-    /// 窗口丢失后的补建闸门（AR-10）。纯状态机；**持锁期间不得调窗口 API**。
+    /// 窗口丢失后的补建闸门。纯状态机；**持锁期间不得调窗口 API**。
     recovery: Mutex<hm_domain::policy::WindowRecovery>,
-    /// 本进程悬浮层 / 独立面板的原生窗口句柄（UI-01：label → HWND 整数值；只有 Windows 会登记）
+    /// 本进程悬浮层 / 独立面板的原生窗口句柄（label → HWND 整数值；只有 Windows 会登记）
     own_overlay_hwnds: Mutex<Vec<(String, isize)>>,
     paths: AppPaths,
     /// `--smoke`：只验证能起起来，不进常驻服务
@@ -471,19 +471,19 @@ pub struct AppContext {
     /// 数据层存储（**锁外**：每个存储调用都可能读写磁盘，见 [`crate::stores`] 的锁模型）
     stores: std::sync::Arc<crate::stores::Stores>,
     settings: crate::settings_state::SettingsState,
-    /// 悬浮层穿透上报的命令级互斥（AR-01）：见 [`AppContext::overlay_serial`]。
+    /// 悬浮层穿透上报的命令级互斥：见 [`AppContext::overlay_serial`]。
     overlay_serial: Mutex<()>,
-    /// 壳层状态（C1-01）。**叶子锁**：只做读 / 换，持锁期间不取任何别的锁、不做 IO。
+    /// 壳层状态。**叶子锁**：只做读 / 换，持锁期间不取任何别的锁、不做 IO。
     shell: Mutex<ShellPlane>,
-    /// 穿透「比对 → 下发 → 记账」的小锁（A2-11），见 [`AppContext::apply_overlay_ignore_with`]。
+    /// 穿透「比对 → 下发 → 记账」的小锁，见 [`AppContext::apply_overlay_ignore_with`]。
     /// 锁序：本锁 → `Ctx`；**`Ctx` 锁内不得取本锁**。
     overlay_ignore_apply: Mutex<()>,
-    /// 渲染层日志限流闸（C1-10，原 `ipc::renderer_log` 的进程级 `static GATE`）。**叶子锁**。
+    /// 渲染层日志限流闸（原 `ipc::renderer_log` 的进程级 `static GATE`）。**叶子锁**。
     renderer_log_gate: Mutex<crate::renderer_log_gate::RendererLogGate>,
     /// 皮肤分片的记忆化（原 `skin_vm` 的进程级 static）：帧装配经 [`crate::app::DataPlane`] 带同一份进
     /// [`crate::app::compose_frame`]，主窗标题栏（[`crate::windows::sync_main_title_theme`]）直接取。
     skin: Arc<crate::skin_vm::SkinShardCache>,
-    /// WP-3A（D-12）：锁定态「按住 Alt 临时交互」是否生效中。原子量、锁外：
+    /// 锁定态「按住 Alt 临时交互」是否生效中。原子量、锁外：
     /// 60 fps 穿透轮询写，`overlay-set-ignore` 命令线程读（见 [`AppContext::overlay_peek`]）。
     overlay_peek: AtomicBool,
     /// `get-match-replay` 的请求闸（审阅 A07）：同键合并、全局限并发、无人等待不开工，见
@@ -590,7 +590,7 @@ impl AppContext {
         lock_recover(&self.persist_fallback).0
     }
 
-    /// 锁定态 Alt 临时交互是否生效中（D-12，WP-3A）。
+    /// 锁定态 Alt 临时交互是否生效中。
     #[must_use]
     pub fn overlay_peek(&self) -> bool {
         self.overlay_peek.load(Ordering::Relaxed)
@@ -610,7 +610,7 @@ impl AppContext {
         f(&mut guard)
     }
 
-    /// 带秩取锁（IR2-A-08）；毒化时继续用既有状态（[`crate::lock_order::OrderedMutex::lock`] 记一条 error）。
+    /// 带秩取锁；毒化时继续用既有状态（[`crate::lock_order::OrderedMutex::lock`] 记一条 error）。
     fn lock(&self) -> crate::lock_order::Ranked<MutexGuard<'_, ShellState>> {
         self.inner.lock()
     }
@@ -651,7 +651,7 @@ impl AppContext {
         self.broadcast.lock()
     }
 
-    /// 状态流的每窗 Channel 订阅表（w0-channel，见字段文档）。**不要在 [`AppContext::with`] 的闭包里调**
+    /// 状态流的每窗 Channel 订阅表（见字段文档）。**不要在 [`AppContext::with`] 的闭包里调**
     /// （debug 构建报反序）；从表里换下 / 摘掉的 Channel 在守卫放掉之后再丢弃。
     pub fn frame_channels(
         &self,
@@ -659,30 +659,30 @@ impl AppContext {
         self.frame_channels.lock()
     }
 
-    /// 原进程级 static 的去处（AR-15）。
+    /// 原进程级 static 的去处。
     #[must_use]
     pub fn runtime(&self) -> &RuntimeFlags {
         &self.runtime
     }
 
-    /// 常驻循环的 panic 隔离与健康记账（AR-05）。
+    /// 常驻循环的 panic 隔离与健康记账。
     #[must_use]
     pub fn supervisor(&self) -> &crate::supervise::Supervisor {
         &self.supervisor
     }
 
-    /// 悬浮层几何缓存（AR-09）；没有悬浮层时 `None`。
+    /// 悬浮层几何缓存；没有悬浮层时 `None`。
     #[must_use]
     pub fn overlay_geom(&self) -> Option<hm_domain::policy::OverlayGeom> {
         *lock_recover(&self.overlay_geom).0
     }
 
-    /// 补建闸门（AR-10）。只在算结论时短暂持锁，建窗在锁外。
+    /// 补建闸门。只在算结论时短暂持锁，建窗在锁外。
     pub fn recovery(&self) -> MutexGuard<'_, hm_domain::policy::WindowRecovery> {
         lock_recover(&self.recovery).0
     }
 
-    /// 登记 / 注销一扇悬浮层或面板的原生句柄（UI-01）。`hwnd = None` 即注销。
+    /// 登记 / 注销一扇悬浮层或面板的原生句柄。`hwnd = None` 即注销。
     pub fn set_own_overlay_hwnd(&self, label: &str, hwnd: Option<isize>) {
         let mut v = lock_recover(&self.own_overlay_hwnds).0;
         v.retain(|(l, _)| l != label);
@@ -731,14 +731,14 @@ impl AppContext {
         &self.app_version
     }
 
-    /// 设置类命令的串行闸（AR-01）。
+    /// 设置类命令的串行闸。
     ///
     /// 命令异步化之前，所有同步命令在 UI 主线程上隐式串行；现在它们跑在阻塞线程池里、可以并行。
     /// 下面这些命令的正确性依赖串行，命令体开头取这把锁、**持到副作用跑完**：
     ///
     /// - `set-setting` / `set-lang`：`prev_hotkey` 读 → 写盘 → 副作用（`ApplyLanguage(lang)` 用的是
     ///   补丁里的值，两次交错会让字典与设置不一致；云统计 / 托盘 / 热键同理按先后生效）。
-    ///   纯几何补丁（面板拖动）不取这把锁（A2-09）；同键写入的先后由 [`SettingsSequencer`]
+    ///   纯几何补丁（面板拖动）不取这把锁；同键写入的先后由 [`SettingsSequencer`]
     ///   按 invoke 到达序裁决，不依赖这把锁的放行顺序（std Mutex 不保证 FIFO）；
     /// - `overlay-hint-shown`：计数读-改-写；
     /// - `skin-*`（选图 / 移除 / 预设存取选删）：设置与 `userData/skins` 文件的组合读-改-写；
@@ -751,13 +751,13 @@ impl AppContext {
         self.settings.serial()
     }
 
-    /// 悬浮层穿透上报（`overlay-set-ignore`）的串行闸（AR-01）：矩形与穿透请求要按上报顺序生效，
+    /// 悬浮层穿透上报（`overlay-set-ignore`）的串行闸：矩形与穿透请求要按上报顺序生效，
     /// 不能与设置命令共用一把（后者可能跑几秒的副作用，悬浮层 hover 不该排在它后面）。
     pub fn overlay_serial(&self) -> MutexGuard<'_, ()> {
         lock_recover(&self.overlay_serial).0
     }
 
-    /// 壳层状态的当前快照（C1-01；帧装配在 `Ctx` 锁外取）。
+    /// 壳层状态的当前快照（帧装配在 `Ctx` 锁外取）。
     #[must_use]
     pub fn shell_plane(&self) -> ShellPlane {
         lock_recover(&self.shell).0.clone()
@@ -771,7 +771,7 @@ impl AppContext {
         *guard != before
     }
 
-    /// 设置写入的到达序（A2-09）。
+    /// 设置写入的到达序。
     #[must_use]
     pub fn settings_order(&self) -> &SettingsSequencer {
         self.settings.order()
@@ -817,7 +817,7 @@ impl AppContext {
 
     /// 宿主自发的设置写段（U6，[`write_host_settings`]；WP-2C W4 / P4-3 自 `ipc::core` 搬来）：取
     /// [`Self::settings_serial`] → 读旧热键 → 按「此刻到达」领号写（[`Self::write_settings`]）→ 以旧热键调
-    /// `effects` 跑副作用，串行闸**持到副作用跑完**。与 `set-setting` 同一把闸、同一顺序（AR-01）。
+    /// `effects` 跑副作用，串行闸**持到副作用跑完**。与 `set-setting` 同一把闸、同一顺序。
     ///
     /// # Errors
     ///
@@ -852,7 +852,7 @@ impl AppContext {
         self.settings.toggle_setting_flag(key)
     }
 
-    /// 穿透下发（A2-11）：「比对期望值与已生效值 → 下发 → 记账」整段持一把小锁。
+    /// 穿透下发：「比对期望值与已生效值 → 下发 → 记账」整段持一把小锁。
     ///
     /// 旧实现三段各自持锁：命令线程（`overlay-set-ignore`）与 60 fps 轮询同时下发不同值时，
     /// 两次 setter 以一种顺序到达主线程、记账以另一种顺序写回，已生效值与窗口实际状态不一致，
@@ -888,7 +888,7 @@ impl AppContext {
         std::sync::Arc::clone(&self.stores)
     }
 
-    /// 借出渲染层日志限流闸（C1-10）。叶子锁：闭包里只做计数，不取别的锁。
+    /// 借出渲染层日志限流闸。叶子锁：闭包里只做计数，不取别的锁。
     pub fn renderer_log_gate<T>(
         &self,
         f: impl FnOnce(&mut crate::renderer_log_gate::RendererLogGate) -> T,
@@ -927,7 +927,7 @@ pub fn apply_hs_log_config(
     }
 }
 
-/// 把一次 [`ensure_log_config`](crate::log_config::ensure_log_config) 的结果落进 [`ShellState`]（F2-01）。
+/// 把一次 [`ensure_log_config`](crate::log_config::ensure_log_config) 的结果落进 [`ShellState`]。
 ///
 /// 四个日志开关真有改动才记一笔 [`LogConfigWrite`](hm_domain::log_config_text::LogConfigWrite)；文件本来就合规（含「我已重启」重跑时发现已合规）
 /// **不清**那一笔——此前 `changed=false` 直接把「需要重启」清掉，玩家没重启、点一下就绿，
@@ -1071,7 +1071,7 @@ mod tests {
         value.as_object().expect("设置补丁对象").clone()
     }
 
-    /// AR-15：去抖槽 / 合并写槽 / 退出闸门都是**每个上下文各一份**（原先是进程级 static，
+    /// 去抖槽 / 合并写槽 / 退出闸门都是**每个上下文各一份**（原先是进程级 static，
     /// 一条测试占了槽另一条就永远排不上）。
     #[test]
     fn runtime_flags_are_per_context() {
@@ -1101,7 +1101,7 @@ mod tests {
         );
     }
 
-    /// C1-10：渲染层日志限流闸每个上下文各一份（原进程级 `static GATE`：一条测试把闸打满，
+    /// 渲染层日志限流闸每个上下文各一份（原进程级 `static GATE`：一条测试把闸打满，
     /// 同进程别的上下文也跟着被限流、计数也串在一起）。
     #[test]
     fn renderer_log_gate_is_per_context() {
@@ -1211,7 +1211,7 @@ mod tests {
         assert!(in_game);
     }
 
-    /// C1-09：编排层的「现在」可以钉住（定时器 / 退避 / 新鲜度判定据此可测），复原后回到系统时钟。
+    /// 编排层的「现在」可以钉住（定时器 / 退避 / 新鲜度判定据此可测），复原后回到系统时钟。
     #[test]
     fn clock_can_be_pinned_and_restored() {
         let dir = tempfile::tempdir().expect("临时目录");
@@ -1222,7 +1222,7 @@ mod tests {
         assert!(c.now_ms() > 1_700_000_000_000);
     }
 
-    /// A10 白名单：K2 crate 级 lint：扫整个 hm-app `src/`，持锁闭包里不许调窗口 getter（持锁等主线程回包即死锁，A2-02）。
+    /// A10 白名单：K2 crate 级 lint：扫整个 hm-app `src/`，持锁闭包里不许调窗口 getter（持锁等主线程回包即死锁）。
     ///
     /// A2-02 源码守卫：持锁闭包（`ctx.with(|c| ..)`、`IntegrationsState::with`、`Stores::with_*`、
     /// `update_overlay_geom`）里不许调窗口 getter。
@@ -1378,7 +1378,7 @@ mod tests {
         assert!(fresh > a2, "没领过号：按此刻到达");
     }
 
-    /// A2-09：命令体的执行顺序 ≠ invoke 到达顺序时，同一个键上先到的旧值不得后落盘。
+    /// 命令体的执行顺序 ≠ invoke 到达顺序时，同一个键上先到的旧值不得后落盘。
     /// 旧实现按命令体抢到 `settings_serial` 的顺序写，第二次写（后到的 v2）可能被先到的 v1 覆盖。
     #[test]
     fn stale_setting_write_is_dropped_when_bodies_run_out_of_order() {
@@ -1418,7 +1418,7 @@ mod tests {
         });
     }
 
-    /// A2-10：托盘 / 热键的开关切换是一次读改写；它也是一次「此刻到达」的写，
+    /// 托盘 / 热键的开关切换是一次读改写；它也是一次「此刻到达」的写，
     /// 之前到达、命令体还没跑的同键 set-setting 不能再把它覆盖回去。
     #[test]
     fn toggle_setting_flag_flips_once_and_outranks_earlier_arrivals() {
@@ -1443,7 +1443,7 @@ mod tests {
         );
     }
 
-    /// IR-D-17：不在 invoke 包装层领号的设置写入（skin-* 的对话框命令、提示计数、面板几何……
+    /// 不在 invoke 包装层领号的设置写入（skin-* 的对话框命令、提示计数、面板几何……
     /// 都走 `write_settings`）也要按「此刻到达」记账。复现：先到达的 `set-setting`（号 1）命令体
     /// 排在后面，期间这类写先改了同一个键——旧实现不记账，`set-setting` 照写不误，最终留下的
     /// 是更早那次点击的值。
@@ -1486,7 +1486,7 @@ mod tests {
         });
     }
 
-    /// C1-06：设置写盘（凭据管理器 + 原子写）不持壳层或设置内容锁。
+    /// 设置写盘（凭据管理器 + 原子写）不持壳层或设置内容锁。
     /// 四条写盘路径（普通补丁 / 按到达序 / 托盘切换 / 几何合并写冲刷）走同一条三段式。
     #[test]
     fn settings_io_runs_outside_the_ctx_lock() {
@@ -1530,7 +1530,7 @@ mod tests {
         assert!(app.read_settings(|c| !c.settings.deferred_pending()));
     }
 
-    /// C1-06：写盘挪到锁外之后，失败仍是「内存逐键回滚 + 撤销到达序记账」：之后才跑的、
+    /// 写盘挪到锁外之后，失败仍是「内存逐键回滚 + 撤销到达序记账」：之后才跑的、
     /// 序号更早的同键写不会被这次失败的写挡掉。
     #[test]
     fn failed_out_of_lock_write_rolls_back_memory_and_arrival_order() {
@@ -1622,7 +1622,7 @@ mod tests {
         c.with(|_| drop(c.settings_io()));
     }
 
-    /// A2-11：「比对 → 下发 → 记账」在同一把小锁里：两条线程并发下发不同值时，不会有两次下发
+    /// 「比对 → 下发 → 记账」在同一把小锁里：两条线程并发下发不同值时，不会有两次下发
     /// 同时在途（下发顺序 = 记账顺序），结束时已生效值恒等于最后一次真正下发的值。
     #[test]
     fn overlay_ignore_compare_send_record_is_atomic() {
@@ -1671,7 +1671,7 @@ mod tests {
     }
 
     /// WP-2C W4 / P4-3（审阅 W4 的 P3 建议）：宿主自发写设置的副作用在串行闸**内**跑——副作用执行时
-    /// `settings_serial` 仍被这次写持着（与 `set-setting` 同一把闸、同一顺序，AR-01），副作用恰跑一次、拿到写前的
+    /// `settings_serial` 仍被这次写持着（与 `set-setting` 同一把闸、同一顺序），副作用恰跑一次、拿到写前的
     /// 旧热键、此刻补丁已落进内存；副作用跑完闸就放。落盘失败时不跑副作用，闸照样放。
     ///
     /// 生产里副作用是 `lib::run` 经 [`super::register_host_settings_effects`] 挂进来的进程级钩子，由

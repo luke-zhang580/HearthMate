@@ -1,4 +1,4 @@
-//! IR-G-11：往返夹具 `appstate.sample.json` 覆盖契约的每一条字段路径。
+//! 往返夹具 `appstate.sample.json` 覆盖契约的每一条字段路径。
 //!
 //! 期望路径由追踪型反序列化器 [`Probe`] 从 `<AppState as Deserialize>::deserialize` 里问出来：派生代码交给
 //! `deserialize_struct` 的 `fields` 就是序列化名，逐个当键交回去、在「父路径.字段」下接着问；`Option` 照常下钻；

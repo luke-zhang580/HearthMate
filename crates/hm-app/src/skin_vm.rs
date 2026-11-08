@@ -1,17 +1,17 @@
-//! 宿主皮肤 VM 与皮肤写入闸（WASM 重写批 3，M-08：皮肤引擎下沉；台账 `ir2/raw/C.md` §5.1 批 3 行）。
+//! 宿主皮肤 VM 与皮肤写入闸（皮肤引擎下沉）。
 //!
 //! 皮肤引擎本体在 `hm_contract::skin`（编辑器通过只读草稿 IPC 使用）。这里只做宿主侧的
 //! 三件事：
 //!
 //! 1. **`AppState.skin` 分片**（[`SkinShardCache::shard`]）：从设置分片（脱敏副本，皮肤键不受脱敏影响）抄出 12 个
 //!    `skin*` 键 + `overlayOpacity`，算一份 `SkinFrameVM`（主窗 / 悬浮层各一套令牌表与宿主属性；基底
-//!    「跟随系统」时另带系统浅色那两套）。两级记忆化（P3-4）：设置分片没换（同修订号、同一个 `Arc`）
+//!    「跟随系统」时另带系统浅色那两套）。两级记忆化：设置分片没换（同修订号、同一个 `Arc`）
 //!    直接复用，连指纹都不算；设置改过才算**皮肤输入指纹**——改的不是皮肤键就复用、不重发。指纹即分片
 //!    版本号（同指纹 ⇒ 同内容，纯函数）。
 //! 2. **`set-setting` 写入闸**（[`screen_skin_patch`]）：补丁里的 `skinAdvancedJson` 过一遍
 //!    `advanced_json_issues`，不过就从补丁里摘掉（TS 设置页本就「只在 validateSkin.ok 时落盘」，
 //!    宿主此前只验「是 JSON 对象」）；P3-2 起摘掉的原因随回包 `IpcApplied.skinIssues` 回给渲染层。
-//! 3. **`skin-import` 读入闸**（[`skin_import_issues`]）：同一份校验。R10-X1：不收**不再**回 `badData`——原文照回、
+//! 3. **`skin-import` 读入闸**（[`skin_import_issues`]）：同一份校验。不收**不再**回 `badData`——原文照回、
 //!    原因随 `SkinImportReply.issues`（渲染层照修前填进编辑框、逐条列原因、不落盘）；`badData` 只留给形状不对。
 //!
 //! # 帧载荷
@@ -196,7 +196,7 @@ impl SkinShardCache {
 
     /// `AppState.skin` 分片（帧装配在两把锁外调，[`crate::app::compose_frame`]；入参就是同一帧的 `settings` 分片）。
     ///
-    /// 版本号 = 皮肤输入指纹：皮肤键没变就是同一个 `Arc`、同一个版本，广播器不重发。P3-4：设置分片没换（同修订号、
+    /// 版本号 = 皮肤输入指纹：皮肤键没变就是同一个 `Arc`、同一个版本，广播器不重发。设置分片没换（同修订号、
     /// 同一个 `Arc`）时连指纹都不算——此前每帧对 13 个键（含最长 64 KB 的高级层文本）算一次哈希。
     #[must_use]
     pub fn shard(&self, settings_rev: u64, settings: &Arc<Value>) -> ShardValue {
@@ -237,7 +237,7 @@ impl SkinShardCache {
 /// - 基底「跟随系统」（分片带 `autoLight`）→ `None`，标题栏跟系统走。不能按其中一套的明暗钉死：Windows 上
 ///   `set_theme` 会连 WebView2 的 `prefers-color-scheme` 一起改，钉死后渲染层按系统偏好挑 `main` / `autoLight`
 ///   就永远挑同一套；
-/// - 其余按主窗**真实底色**的明暗（`main.base`，IR-E2-06，不是名义基底——深色基底配浅色自定义底色时是浅）；
+/// - 其余按主窗**真实底色**的明暗（`main.base`，不是名义基底——深色基底配浅色自定义底色时是浅）；
 /// - 形状不对（序列化失败兜底的 `null` 等）→ `None`，退回跟系统，不乱钉。
 #[must_use]
 pub fn title_bar_theme(skin: &Value) -> Option<tauri::Theme> {
@@ -254,7 +254,7 @@ pub fn title_bar_theme(skin: &Value) -> Option<tauri::Theme> {
 /// `set-setting` 写入闸：补丁里的 `skinAdvancedJson` 没过皮肤校验就摘掉（其余键照写），回摘掉的原因。
 ///
 /// `None` = 没摘（补丁里没有这个键，或它过了闸）；`Some(原因)`（非空）= 摘掉了，调用方把原因随回包回给渲染层
-/// （P3-2：此前只回布尔、记一条 `warn!`，多键补丁照回 `ok`，用户数据被静默丢弃）。渲染层设置页只在本地
+/// （此前只回布尔、记一条 `warn!`，多键补丁照回 `ok`，用户数据被静默丢弃）。渲染层设置页只在本地
 /// `validateSkin.ok` 时才写这个键，正常路径不会被摘；被摘说明写入方绕过了渲染层（或两侧口径漂移）。
 pub fn screen_skin_patch(patch: &mut Map<String, Value>) -> Option<Vec<SkinIssueVM>> {
     let issues = advanced_json_issues(patch.get(ADVANCED_JSON_KEY)?.as_str()?);
@@ -344,7 +344,7 @@ mod tests {
             theme(json!({ "skinBase": "light" })),
             Some(tauri::Theme::Light)
         );
-        // 用户自挑的浅底色压过深色基底（D2-01）：真实底色浅，标题栏也浅
+        // 用户自挑的浅底色压过深色基底：真实底色浅，标题栏也浅
         assert_eq!(
             theme(json!({ "skinBase": "dark", "skinBgMode": "color", "skinBgColor": "#fafaf0" })),
             Some(tauri::Theme::Light)
@@ -411,7 +411,7 @@ mod tests {
         assert!(v["autoLight"]["overlay"]["panelAlpha"].is_number());
     }
 
-    /// P3-4：快路径只认「同修订号 + 同一个 `Arc`」——修订号相同但不是同一份设置（另一份设置存储各自计数）不命中；
+    /// 快路径只认「同修订号 + 同一个 `Arc`」——修订号相同但不是同一份设置（另一份设置存储各自计数）不命中；
     /// 设置换了、皮肤输入没变走慢路径命中，换上新设置、下一帧回到快路径；皮肤输入变了两路都不命中（调用方重算）。
     #[test]
     fn memo_fast_path_needs_the_same_settings_shard() {
@@ -452,7 +452,7 @@ mod tests {
         assert!(memo.same_settings(8, &other).is_some(), "没命中不换设置");
     }
 
-    /// P3-4：同一帧序列里设置分片没换（同修订号、同一个 `Arc`）——拿到的就是同一个皮肤分片（快路径），
+    /// 同一帧序列里设置分片没换（同修订号、同一个 `Arc`）——拿到的就是同一个皮肤分片（快路径），
     /// 与算出来的那份同版本、同内容。
     #[test]
     fn skin_shard_reuses_the_shard_while_settings_are_unchanged() {
@@ -476,7 +476,7 @@ mod tests {
         );
     }
 
-    /// 写入闸：坏的高级层 JSON 从补丁里摘掉，其余键照写；好的（含空串 = `{}`）放行。P3-2：摘掉时回原因
+    /// 写入闸：坏的高级层 JSON 从补丁里摘掉，其余键照写；好的（含空串 = `{}`）放行。摘掉时回原因
     /// （线上形状 = TS `SkinIssue`），没摘回 `None`。
     #[test]
     fn set_setting_screen_drops_invalid_advanced_json_only() {
@@ -525,7 +525,7 @@ mod tests {
         assert_eq!(other.len(), 1);
     }
 
-    /// 读入闸与写入闸同口径（R10-X1：回原因而不是布尔）：收下回空表；不收回码 + 变量，线上形状 = TS `SkinIssue`。
+    /// 读入闸与写入闸同口径（回原因而不是布尔）：收下回空表；不收回码 + 变量，线上形状 = TS `SkinIssue`。
     #[test]
     fn import_gate_uses_the_same_validation() {
         assert!(skin_import_issues(r#"{"schemaVersion":1,"name":"夜"}"#).is_empty());

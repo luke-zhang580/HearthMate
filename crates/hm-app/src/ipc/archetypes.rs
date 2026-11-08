@@ -10,7 +10,7 @@
 //! 出网与读写文件都在阻塞线程池里跑（[`crate::ipc::blocking`]）。
 
 // 同 data.rs：Tauri 异步命令的 `Result<_, ()>` 只是类型学噪声，失败一律走 `{ok:false,error}`。
-// IR2-A-04：这两条命令的回包已类型化（`IpcReply<ArchetypeMatrix>` / `ArchetypeRefreshReply`）。
+// 这两条命令的回包已类型化（`IpcReply<ArchetypeMatrix>` / `ArchetypeRefreshReply`）。
 #![expect(
     clippy::result_unit_err,
     reason = "IPC 约定：命令体失败已在函数内记日志并回错误帧，Result<_, ()> 只作短路信号"

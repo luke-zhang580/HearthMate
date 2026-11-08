@@ -1,4 +1,4 @@
-//! 状态流的每窗 Channel 订阅（WASM 批 0 ②，w0-channel）：`subscribe-state-stream`。
+//! 状态流的每窗 Channel 订阅：`subscribe-state-stream`。
 //!
 //! 渲染层（hm-ui 的 `bridge`）建一条 `window.__TAURI__.core.Channel`，经本命令交给宿主；
 //! 之后 `i18n` / `state-shard` / `state` 三条流与 `renderer-ready` 的整份补发都写进这条 Channel

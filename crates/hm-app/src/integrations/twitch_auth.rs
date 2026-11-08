@@ -6,7 +6,7 @@
 //! 仓库里不放 client id：构建时读环境变量 `HM_TWITCH_CLIENT_ID`（[`TWITCH_CLIENT_ID`]）。为空时 `twitch-auth start`
 //! 直接回 `{ ok: false, phase: "error", error: "noClientId" }`、**不发任何请求**，续期线程也不起。每个动作的回包都带
 //! `clientIdConfigured`（[`client_id_configured`]）：没配时设置页干脆不渲染「连接 Twitch」块，只留手工粘贴令牌
-//!（r15d d-twitch，用户 10-11 裁定；构建时配上应用 ID，入口自动回来）；`start` 的 `noClientId` 留作兜底。
+//!（用户 10-11 裁定；构建时配上应用 ID，入口自动回来）；`start` 的 `noClientId` 留作兜底。
 //! 应用须在 Twitch 控制台注册为 **Public** client：Device Code 流程不需要、也不带 client secret；public client 的
 //! refresh token **只能用一次**，每次续期都要把新的存回去。
 //!
@@ -34,7 +34,7 @@
 //! （[`crate::lock_order`] 模块头：只读 / 只换的叶子锁与「只在本模块最外层取」的闸不入秩）。
 //!
 //! 持着 `STORE_GATE` 不发网络请求（外部审阅 R5）：授权落盘先取登录名（至多 15 s）再取闸，取闸后核一次代号（持闸只短取流程槽
-//! 这把叶子锁），这期间已被取消 / 重新开始 / 断开就什么也不写（NEW-twitch-02）；续期先持闸读记录与令牌、放闸发请求（至多 15 s，
+//! 这把叶子锁），这期间已被取消 / 重新开始 / 断开就什么也不写；续期先持闸读记录与令牌、放闸发请求（至多 15 s，
 //! 期间「断开」/ 授权落盘不被卡住），回来再取闸核对令牌与记录都没变才落盘，变了（断开 / 重新授权 / 手工换令牌）就丢掉这次结果。
 //! 续期线程发现的授权故障（[`ERR_REVOKED`] / [`ERR_REFRESH_LOST`]）记进流程槽（[`AuthFlow::flag`]），`status` 回包带出来，
 //! 设置页据此提示重新连接。
@@ -957,7 +957,7 @@ fn fetch_login(http: &dyn TokenHttp, access_token: &str) -> Option<String> {
 pub enum GrantStep {
     /// 令牌已写进设置（续期记录没存下只记日志）
     Stored,
-    /// 取登录名期间（不持闸，至多 15 s）这一轮已被取消 / 新的 `start` / 断开取代：什么也不写（NEW-twitch-02）
+    /// 取登录名期间（不持闸，至多 15 s）这一轮已被取消 / 新的 `start` / 断开取代：什么也不写
     Superseded,
 }
 
@@ -1505,7 +1505,7 @@ mod tests {
 
     /// 脚本桩：按顺序吐预设回包（吐完回 `network`），记下每次发出的请求；`cancel_at = (n, flow)` 时在第 n 次
     /// POST 返回之前取消流程（模拟「令牌已到手、用户先点了取消」）；`reset_on_validate` 时在取登录名返回之前取消流程
-    /// （模拟「`fetch_login` 那至多 15 s 里用户取消 / 重新开始」，NEW-twitch-02）。
+    /// （模拟「`fetch_login` 那至多 15 s 里用户取消 / 重新开始」）。
     #[derive(Debug, Default)]
     struct ScriptHttp {
         posts: Mutex<VecDeque<Result<(u16, String), IpcErrorCode>>>,
@@ -2029,7 +2029,7 @@ mod tests {
         );
     }
 
-    /// r15d d-twitch：没配应用 ID 时 `status` 回包标明未配置（`clientIdConfigured: false`），设置页据此不露「连接 Twitch」；
+    /// 没配应用 ID 时 `status` 回包标明未配置（`clientIdConfigured: false`），设置页据此不露「连接 Twitch」；
     /// 配了标 `true`。生产的 `status` 取本构建的 [`client_id_configured`]。
     #[test]
     fn status_reply_flags_whether_the_client_id_is_configured() {
@@ -2182,7 +2182,7 @@ mod tests {
         assert_eq!(http.sent().len(), 1);
     }
 
-    /// NEW-twitch-02：令牌到手后取登录名（不持闸、至多 15 s）期间用户取消 / 重新开始——取闸后核代号已过期，旧一轮的令牌与
+    /// 令牌到手后取登录名（不持闸、至多 15 s）期间用户取消 / 重新开始——取闸后核代号已过期，旧一轮的令牌与
     /// 续期记录都不落盘、结论为被取代，槽留给新的一轮；代号仍是当前的才照写。
     #[test]
     fn grant_superseded_while_fetching_login_writes_nothing() {

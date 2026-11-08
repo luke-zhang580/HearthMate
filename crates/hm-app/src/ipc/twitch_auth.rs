@@ -3,7 +3,7 @@
 //! 入参 `{ payload: { action: "start" | "status" | "open" | "cancel" | "disconnect" } }`（契约
 //! `TwitchAuthRequest`，严格反序列化），回包 `IpcReply<TwitchAuthReply>`：成功是数据形状
 //! `{ ok, phase, userCode?, verificationUri?, expiresIn?, error?, autoRefresh, clientIdConfigured }`（最后一位：本构建配没配
-//! Twitch 应用 ID，设置页据此决定露不露「连接 Twitch」，r15d d-twitch）；越权回 `forbidden` 信封，
+//! Twitch 应用 ID，设置页据此决定露不露「连接 Twitch」）；越权回 `forbidden` 信封，
 //! 入参不对回 `invalid` 信封。动作没办成（没配应用 ID、网络失败、不在等待中……）**不走信封**，回数据形状
 //! `{ ok: false, phase, error }`，原因码见 [`crate::integrations::twitch_auth`]。
 //!

@@ -1,4 +1,4 @@
-//! 我方 / 对手卡组导入与卡组库 CRUD（TS `mainIpcHandlers.registerDeckIpc`）。
+//! 我方 / 对手卡组导入与卡组库 CRUD。
 //!
 //! 卡组码编解码走 `hm_core::deckstring`，卡组分析走 `hm_data::cards::analysis`；
 //! 卡组库 CRUD 走 [`crate::stores::Stores::with_deck_lib`]（`hm_data::decklib::DeckLibrary`）；存 / 改 / 删走
@@ -14,7 +14,7 @@
 //! | `deck-lib-*` 五条 | `hm_data::decklib::DeckLibrary`（经 `Stores`） |
 //! | `deck-lib-next` | [`crate::deck_switch::switch_to_next_deck`]（L3 服务，与热键共用，定位规则 `policy::next_deck_code`） |
 //!
-//! # 回包（WASM 批 0 ①，IR2-A-04）
+//! # 回包
 //!
 //! 全部命令回契约类型（`hm_contract::ipc`），不再手拼 `Value`；线上字节与原手拼相同（本模块用例对拍）：
 //!
@@ -60,7 +60,7 @@ fn cards_db(ctx: &State<'_, AppContext>) -> Arc<hm_data::cards::CardsDb> {
     ctx.stores().cards_snapshot()
 }
 
-/// 卡组库导入时无名卡组的缺省名：**本地**时间 `YYYY-MM-DD HH:MM:SS`（A1-08）。
+/// 卡组库导入时无名卡组的缺省名：**本地**时间 `YYYY-MM-DD HH:MM:SS`。
 ///
 /// TS 用 `new Date().toLocaleString()`（本地时间）；移植时换成了 UTC ISO 串，UTC+8 用户看到的
 /// 名字比本地时间少 8 h、格式也是机器口径。
@@ -162,7 +162,7 @@ fn deck_lib_list_blocking(window: Window, ctx: State<'_, AppContext>) -> IpcRepl
     IpcReply::Data(ctx.stores().with_deck_lib(|lib| lib.list()))
 }
 
-/// 通道 `deck-lib-next`：悬浮层 / 独立面板工具条的「下一套卡组」（IR2-C-06）。
+/// 通道 `deck-lib-next`：悬浮层 / 独立面板工具条的「下一套卡组」。
 ///
 /// 与热键同走 [`crate::deck_switch::switch_to_next_deck`]（WP-2C P4-2 从本模块抽到 L3 服务）；此前
 /// 工具条在渲染层自己定位（TS `nextDeckIndex`，先全表找文本相同、再找指纹相同），热键走 Rust（单遍取
@@ -248,7 +248,7 @@ pub async fn deck_lib_save(
     .await
 }
 
-/// 卡组库改动成功后推一帧（r14）：`DeckVM.libDeckId`（悬浮层切换卡组弹层的「当前那套」）随库变，局外没有别的
+/// 卡组库改动成功后推一帧：`DeckVM.libDeckId`（悬浮层切换卡组弹层的「当前那套」）随库变，局外没有别的
 /// 帧时也要及时到达。存 / 改 / 删 / 存当前四条通道共用；失败（含越权、删不到）不推。
 fn broadcast_on_lib_change(app: &AppHandle, reply: &IpcResult) {
     if reply.ok {
@@ -390,7 +390,7 @@ fn deck_lib_delete_blocking(
         return denied;
     }
     let id = validate::parse_card_id(id.as_ref());
-    // 删不到也是 `{ ok:false, error:null }`（TS `ipcOkFlag`），与其它错误码不同构
+    // 删不到也是 `{ ok:false, error:null }`，与其它错误码不同构
     match ctx.stores().with_deck_lib_mut(|lib| lib.remove(&id)) {
         Ok(removed) => IpcResult::flag(removed),
         Err(e) => decklib_failure(&e),
@@ -429,7 +429,7 @@ fn deck_lib_save_current_blocking(window: Window, ctx: State<'_, AppContext>) ->
     let Some(raw_code) = raw_code.filter(|c| !c.is_empty()) else {
         return IpcResult::failure(IpcErrorCode::NoDeck);
     };
-    // 与 deck-lib-save 不同：这里抽不出卡组码时**不拒**，回退整段 trim（TS preferredDeckstring）
+    // 与 deck-lib-save 不同：这里抽不出卡组码时**不拒**，回退整段 trim
     let code = hm_core::deckstring::extract_deckstring(&raw_code)
         .unwrap_or_else(|| raw_code.trim().to_string());
     let stores = ctx.stores();
@@ -566,7 +566,7 @@ pub(crate) fn decode_reply(
             count,
             card_id: card.map_or_else(String::new, |c| c.id.clone()),
             name: card.map_or_else(String::new, |c| c.name.clone()),
-            // NEW-core-data-04：Zilliax 一类取模块费用之和（与卡组页 / 悬浮层的卡组 VM 同口径）
+            // Zilliax 一类取模块费用之和（与卡组页 / 悬浮层的卡组 VM 同口径）
             cost: attached
                 .get(&dbf_id)
                 .copied()
@@ -577,7 +577,7 @@ pub(crate) fn decode_reply(
             card_class: card
                 .and_then(|c| c.card_class.clone())
                 .filter(|k| !k.is_empty()),
-            // NEW-w2-deck-matches-01：多职业牌的全部职业（组卡器判职业冲突用），空列表视同缺省
+            // 多职业牌的全部职业（组卡器判职业冲突用），空列表视同缺省
             classes: card
                 .and_then(|c| c.classes.clone())
                 .filter(|v| !v.is_empty()),
@@ -619,7 +619,7 @@ pub(crate) fn decode_reply(
 }
 
 /// 卡组码里「模块是主人一部分」类主人（Zilliax 一类，[`hm_core::rules::deck_model::SideboardKind::Attached`]）
-/// 的真实费用：主人 dbfId → 模块费用之和（NEW-core-data-04）。
+/// 的真实费用：主人 dbfId → 模块费用之和。
 ///
 /// 卡组页 / 悬浮层的卡组 VM 一直按模块之和给费用、按它排序；组卡器载入卡组码取卡库原费用（本体 0 费），
 /// 同一套牌 Zilliax 在组卡器排第一格、在卡组页排在模块和的位置。求和口径与卡组 VM 共用
@@ -716,7 +716,7 @@ mod tests {
             wire(&super::decklib_failure(&DeckLibraryError::LimitReached)),
             r#"{"ok":false,"error":"limit"}"#
         );
-        // 删不到：`{ ok: false, error: null }`（TS `ipcOkFlag`）
+        // 删不到：`{ ok: false, error: null }`
         assert_eq!(
             wire(&hm_contract::ipc::IpcResult::flag(false)),
             r#"{"ok":false,"error":null}"#
@@ -961,7 +961,7 @@ mod tests {
         );
     }
 
-    /// NEW-w2-deck-matches-01：解码行带上多职业牌的全部职业（`classes` 追加在牌行末尾，单职业牌缺省、线上字节
+    /// 解码行带上多职业牌的全部职业（`classes` 追加在牌行末尾，单职业牌缺省、线上字节
     /// 不变）；载入卡组码后组卡器规则按它判职业冲突。
     #[test]
     fn decode_deck_rows_carry_multi_class_for_the_builder_rules() {
@@ -1013,7 +1013,7 @@ mod tests {
         assert!(draft_problems(&draft, "MAGE").contains(&DraftProblem::ClassConflict));
     }
 
-    /// A1-08：无名卡组的缺省名是本地时间（UTC+8 下 2026-09-23 01:23:45Z = 本地 09:23:45）。
+    /// 无名卡组的缺省名是本地时间（UTC+8 下 2026-09-23 01:23:45Z = 本地 09:23:45）。
     #[test]
     fn deck_default_name_uses_local_time() {
         // 2026-09-23T01:23:45.678Z
@@ -1120,7 +1120,7 @@ mod tests {
         );
     }
 
-    /// NEW-core-data-04：组卡器载入卡组码时，Zilliax 一类（备牌区是主人的组成部分，随包 deckModel.json
+    /// 组卡器载入卡组码时，Zilliax 一类（备牌区是主人的组成部分，随包 deckModel.json
     /// 里 `TOY_330` = attached）的费用取模块之和，与卡组页 / 悬浮层的卡组 VM 同口径；普通卡、没带模块的
     /// Zilliax 不进表（回落卡库费用）。修前 decode-deck 一律回卡库原费用（本体 0 费），同一套牌 Zilliax
     /// 在组卡器排第一格、在卡组页排在模块和的位置。

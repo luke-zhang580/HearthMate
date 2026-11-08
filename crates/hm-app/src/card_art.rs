@@ -1,4 +1,4 @@
-//! `card-art:` 自定义协议（`archive/electron-ts:src/main/cardArtCache.ts` 的协议侧）。
+//! `card-art:` 自定义协议。
 //!
 //! 渲染层把卡图当普通图片用：`<img src="card-art://localhost/tile/EX1_001.png">`。
 //! 磁盘缓存本体在 hm-data（`hm_data::art`）；这里只做**协议接线**：
@@ -70,17 +70,17 @@ pub fn content_type_of(bytes: &[u8], key: &str) -> &'static str {
     }
 }
 
-/// 回源工作线程数（AR-03：有界，2–4）。
+/// 回源工作线程数（有界，2–4）。
 pub const ART_FETCH_WORKERS: usize = 3;
-/// 协议请求未命中时最多等回源多久（B4-06；IR-C-13 起与单次回源超时同为 5 s：上游不可达时
+/// 协议请求未命中时最多等回源多久（IR-C-13 起与单次回源超时同为 5 s：上游不可达时
 /// 首屏 tile 在 5 s 内给出确定结果，旧值 10 s 期间 tile 一直空白）。
 pub const ART_WAIT_TIMEOUT: std::time::Duration = std::time::Duration::from_secs(5);
 /// 品质预加载的完成预算：CDN 两档（各 5 s）+ 官网检索（2 × 15 s）+ 品质图（5 s），
 /// 余量留给重试退避和排队。普通图已并行显示；到期仍未完成则保留普通图，阻塞等待不会无限延长。
 pub const ART_PREMIUM_WAIT_TIMEOUT: std::time::Duration = std::time::Duration::from_secs(60);
-/// 回源全失败（上游 404 / 不可达）后的负缓存（B4-06）：期间同一张图直接 404，不再排回源。
+/// 回源全失败（上游 404 / 不可达）后的负缓存：期间同一张图直接 404，不再排回源。
 pub const ART_NEGATIVE_TTL: std::time::Duration = std::time::Duration::from_secs(5 * 60);
-/// 等回源**超时**后的短负缓存（IR-C-13）：上游「超时型」不可达（丢包而非拒连）时，回源在后台
+/// 等回源**超时**后的短负缓存：上游「超时型」不可达（丢包而非拒连）时，回源在后台
 /// 还没跑完，协议请求已经等满——旧实现不记，容器每重建一次就再等满一轮、再占一条阻塞线程。
 /// 期间同一张图直接 404；后台回源成功即撤销（下次重建当场命中），失败改记 [`ART_NEGATIVE_TTL`]。
 pub const ART_TIMEOUT_NEGATIVE_TTL: std::time::Duration = std::time::Duration::from_secs(30);
@@ -127,16 +127,16 @@ impl ArtWaiter {
     }
 }
 
-/// 卡图回源池（AR-03）：**单飞集合**（同一缓存键在途只回源一次）+ **有界工作线程**。
+/// 卡图回源池：**单飞集合**（同一缓存键在途只回源一次）+ **有界工作线程**。
 ///
 /// 以前每次未命中新起一条 OS 线程、无去重，且回源全程持着 `Stores.art` 锁——
 /// 同步协议处理器在 UI 线程上算路径也要拿这把锁，于是悬浮层一屏卡图未命中就能把界面卡住。
 /// 现在：下载在锁外（[`hm_data::art::cache::fetch_card_art_upstream_from`]），只有落盘 / 淘汰
 /// （[`hm_data::art::cache::CardArtCache::store_fetched`]）取锁。
 ///
-/// B4-06：在途键带结果槽（[`ArtWaiter`]），协议请求可以等这一次回源的结果再回 200 / 404
+/// 在途键带结果槽（[`ArtWaiter`]），协议请求可以等这一次回源的结果再回 200 / 404
 /// （TS `cardArtCache` 的口径是 await 回源、当次回图）；回源全失败记负缓存 [`ART_NEGATIVE_TTL`]，
-/// 等回源超时记短负缓存 [`ART_TIMEOUT_NEGATIVE_TTL`]（IR-C-13）。
+/// 等回源超时记短负缓存 [`ART_TIMEOUT_NEGATIVE_TTL`]。
 ///
 /// 工作线程懒启动；任务自带 `Arc<dyn ArtSink>`（生产是 `Stores`），池本身不持有它（sink 析构即关通道、
 /// 线程退出）。
@@ -165,7 +165,7 @@ pub trait ArtSink: Send + Sync {
     fn card_art_root(&self) -> &std::path::Path;
     /// 当前取数客户端。
     fn http(&self) -> std::sync::Arc<dyn hm_data::net::HttpClient>;
-    /// 单次回源超时与数据源基址（WP-4F / F1-08：卡图镜像），一次取 `art` 锁读出。
+    /// 单次回源超时与数据源基址（卡图镜像），一次取 `art` 锁读出。
     fn art_fetch_config(&self) -> (std::time::Duration, hm_data::net::DataSourceBases);
     /// 锁外回源拿到的字节落盘（[`hm_data::art::cache::CardArtCache::store_fetched`]，写失败由它记日志），
     /// 返回是否写成。
@@ -177,7 +177,7 @@ pub trait ArtSink: Send + Sync {
         art: &hm_data::art::url::NormalizedCardArt,
         timeout: std::time::Duration,
     ) -> Option<Vec<u8>>;
-    /// 国服官网卡库兜底（WP-4F / F1-08）：设置开启、中文整卡图、卡库里查得到时才试；不适用或没拿到图返回
+    /// 国服官网卡库兜底：设置开启、中文整卡图、卡库里查得到时才试；不适用或没拿到图返回
     /// `None`，失败由实现方如实记账（状态页「网络」行）。
     fn cn_fallback_art(
         &self,
@@ -209,7 +209,7 @@ impl ArtFetchPool {
         limiter.allow(now_ms)
     }
 
-    /// 排（或并入）一次回源并等结果，最多 `timeout`（B4-06）。返回回源是否成功；
+    /// 排（或并入）一次回源并等结果，最多 `timeout`。返回回源是否成功；
     /// 负缓存期内 / 原画代图未到期 / 超时 / 池不可用返回 `false`。
     pub fn request_and_wait<S: ArtSink + 'static>(
         &self,
@@ -224,7 +224,7 @@ impl ArtFetchPool {
         match waiter.wait(timeout) {
             Some(ok) => ok,
             None => {
-                // IR-C-13：等满仍没结果（上游超时型不可达）——记短负缓存，重建时不再等满一轮
+                // 等满仍没结果（上游超时型不可达）——记短负缓存，重建时不再等满一轮
                 self.note_wait_timeout(&key);
                 false
             }
@@ -386,7 +386,7 @@ impl ArtFetchPool {
                         std::time::Instant::now() + ART_NEGATIVE_TTL,
                     );
                 }
-                // 成功：撤掉负缓存（含等超时记下的短负缓存，IR-C-13）
+                // 成功：撤掉负缓存（含等超时记下的短负缓存）
                 Some(true) => {
                     failed.remove(key);
                 }
@@ -455,7 +455,7 @@ fn run_art_job(job: &ArtJob) -> bool {
         return true;
     }
     let http = sink.http();
-    // 基址取自覆盖文件（WP-4F / F1-08：卡图镜像）
+    // 基址取自覆盖文件（卡图镜像）
     let (timeout, bases) = sink.art_fetch_config();
     match hm_data::art::cache::fetch_card_art_upstream_from(
         http.as_ref(),
@@ -472,7 +472,7 @@ fn run_art_job(job: &ArtJob) -> bool {
                 persist_or_hold(job, &file, bytes);
                 return true;
             }
-            // WP-4F / F1-08：国服官网卡库兜底（设置开启、中文整卡图）
+            // 国服官网卡库兜底（设置开启、中文整卡图）
             if let Some(bytes) = sink.cn_fallback_art(http.as_ref(), &job.art) {
                 persist_or_hold(job, &file, bytes);
                 return true;
@@ -533,10 +533,10 @@ fn persist_or_hold(job: &ArtJob, file: &std::path::Path, bytes: Vec<u8>) {
 ///
 /// 磁盘命中即返回字节；普通图未命中最多等 [`ART_WAIT_TIMEOUT`]，品质预加载等 [`ART_PREMIUM_WAIT_TIMEOUT`]。
 /// UI 并行展示普通图，品质请求晚到时由 `onload` 升级；不因 5 秒预算提前丢掉升级机会。
-/// 回源拿到了就当次回图（写盘失败时回内存里那份），否则 404（B4-06，TS `cardArtCache` 同口径——旧实现
+/// 回源拿到了就当次回图（写盘失败时回内存里那份），否则 404（TS `cardArtCache` 同口径——旧实现
 /// 当次回 404、只在后台排回源，而列表行 tile 是 CSS 背景图，没有 error 事件也没有回退链，要等容器重建才补上）。
-/// 回源全失败记负缓存 [`ART_NEGATIVE_TTL`]，等满超时记短负缓存 [`ART_TIMEOUT_NEGATIVE_TTL`]
-/// （IR-C-13），期间同一张图直接 404。
+/// 回源全失败记负缓存 [`ART_NEGATIVE_TTL`]，等满超时记短负缓存 [`ART_TIMEOUT_NEGATIVE_TTL`]，
+/// 期间同一张图直接 404。
 /// 本函数跑在阻塞线程池里（协议处理器 `ipc::cards::card_art_protocol`），等待不占 webview / tokio 工作线程。
 /// `stores` 是 [`ArtSink`]（生产是 `Stores`；`None` = 宿主还没装好存储，回 404）。
 #[must_use]
@@ -544,7 +544,7 @@ pub fn respond<S: ArtSink + 'static>(
     stores: Option<&std::sync::Arc<S>>,
     path: &str,
 ) -> Response<Vec<u8>> {
-    // WP-4F / F1-08：离线快照模式下只等快超时（后台回源照旧跑完，落盘后下次命中）
+    // 离线快照模式下只等快超时（后台回源照旧跑完，落盘后下次命中）
     let wait = stores.map_or(ART_WAIT_TIMEOUT, |s| s.art_wait_budget(ART_WAIT_TIMEOUT));
     respond_with_wait(stores, path, wait)
 }
@@ -567,7 +567,7 @@ fn respond_with_wait<S: ArtSink + 'static>(
     let file = hm_data::art::cache::card_art_file_path(stores.card_art_root(), &art);
     let pool = stores.art_fetch();
     let held_key = hm_data::art::url::card_art_cache_key(&art);
-    // 命中刷新访问时刻：缓存淘汰按最近访问而不是写入时刻（IR-C-12）。
+    // 命中刷新访问时刻：缓存淘汰按最近访问而不是写入时刻。
     // 卡图按内容寻址（文件名带版本），可以长缓存
     let disk = || {
         file.as_ref()
@@ -802,7 +802,7 @@ mod tests {
         assert_eq!(sink.pool.inflight(), 0);
     }
 
-    /// AR-03：同一张图并发未命中只回源一次（单飞）；不同的图同时在途不超过工作线程数（有界）。
+    /// 同一张图并发未命中只回源一次（单飞）；不同的图同时在途不超过工作线程数（有界）。
     /// 以前每次未命中新起一条线程、无去重：5 次同键 = 5 次回源，9 张图 = 9 条线程同时在途。
     #[test]
     fn art_fetch_is_single_flight_and_bounded() {
@@ -843,7 +843,7 @@ mod tests {
         assert_eq!(std::fs::read(file).expect("已落盘"), PNG.to_vec());
     }
 
-    /// AR-03：回源在途（HTTP 桩卡在闸门上）时，已缓存卡图的协议请求在 [`UNBLOCKED_WITHIN`] 内返回。
+    /// 回源在途（HTTP 桩卡在闸门上）时，已缓存卡图的协议请求在 [`UNBLOCKED_WITHIN`] 内返回。
     /// 以前回源全程持 `art` 锁，而协议处理器算路径也要这把锁。
     #[test]
     fn cached_art_is_served_while_another_fetch_is_in_flight() {
@@ -858,7 +858,7 @@ mod tests {
         std::fs::write(&cached, PNG).expect("写缓存");
         let (http, entered) = GatedHttp::new(|_| Ok(PNG.to_vec()));
         stores.set_http_for_test(http.clone());
-        // 未命中的那一次要等回源（B4-06），放到别的线程里等
+        // 未命中的那一次要等回源，放到别的线程里等
         let miss = {
             let stores = std::sync::Arc::clone(&stores);
             std::thread::spawn(move || super::respond(Some(&stores), "/tile/MISS_1.png").status())
@@ -881,7 +881,7 @@ mod tests {
         wait_until("回源收尾", || stores.art_fetch().inflight() == 0);
     }
 
-    /// B4-06：未命中时等这一次回源的结果、当次回 200（TS 口径）。旧实现当次回 404，
+    /// 未命中时等这一次回源的结果、当次回 200（TS 口径）。旧实现当次回 404，
     /// 列表行 tile 是 CSS 背景图、没有回退链，要等容器重建才补上。
     #[test]
     fn miss_waits_for_the_fetch_and_serves_the_image() {
@@ -904,7 +904,7 @@ mod tests {
         assert_eq!(res.body(), &PNG.to_vec());
     }
 
-    /// IR-G3-06：百分号解码后是非 ASCII 的路径（`/tile/中文`）必须回 400，不得在阻塞池里 panic
+    /// 百分号解码后是非 ASCII 的路径（`/tile/中文`）必须回 400，不得在阻塞池里 panic
     /// （旧实现按字节切 `.png` 后缀，下标落在「中」内部；responder 没回包就被 drop）。
     #[test]
     fn non_ascii_art_path_is_a_bad_request() {
@@ -922,7 +922,7 @@ mod tests {
         }
     }
 
-    /// B4-06：上游全失败要记负缓存——旧实现每次重建都再排一次回源。
+    /// 上游全失败要记负缓存——旧实现每次重建都再排一次回源。
     #[test]
     fn upstream_failure_is_negatively_cached() {
         use hm_data::net::http_client::StubHttpClient;
@@ -1051,7 +1051,7 @@ mod tests {
         assert_eq!(pool.held_fallback("new"), Some(vec![1; 16]));
     }
 
-    /// IR-C-13：上游「超时型」不可达（回源卡住）时，等满超时的协议请求记短负缓存——同一张图再请求
+    /// 上游「超时型」不可达（回源卡住）时，等满超时的协议请求记短负缓存——同一张图再请求
     /// 立刻 404、不再等满一轮；后台回源稍后成功即撤销，下次请求当场回图。旧实现不记：容器每重建一次
     /// 就再等满（旧值 10 s）并多占一条阻塞线程。
     #[test]
@@ -1109,7 +1109,7 @@ mod tests {
         assert_eq!(res.body(), &PNG.to_vec());
     }
 
-    /// WP-4F / F1-08：HearthstoneJSON 卡图全失败时，开了国服兜底就从国服官网卡库取中文整卡图、
+    /// HearthstoneJSON 卡图全失败时，开了国服兜底就从国服官网卡库取中文整卡图、
     /// 当次回图；关着时国服端点一次都不碰（不开就不联系新的第三方端点）。
     #[test]
     fn cn_fallback_serves_chinese_render_only_when_enabled() {
@@ -1155,7 +1155,7 @@ mod tests {
         assert!(stores.net_health_vm().is_none(), "兜底可用：状态页不报");
     }
 
-    /// WP-4F / F1-08：国服官网卡库不可用时如实进帧（状态页「网络」行），不能静默失败。
+    /// 国服官网卡库不可用时如实进帧（状态页「网络」行），不能静默失败。
     #[test]
     fn cn_fallback_outage_is_reported_in_net_health() {
         use hm_data::net::http_client::StubHttpClient;
@@ -1189,7 +1189,7 @@ mod tests {
         assert!(stores.net_health_vm().is_none());
     }
 
-    /// IR2-A-15：品质键只收品质图。CDN 与官网均无品质图时回 404、HearthstoneJSON 普图一次都不碰
+    /// 品质键只收品质图。CDN 与官网均无品质图时回 404、HearthstoneJSON 普图一次都不碰
     /// （旧实现把普图落进品质键：渲染层分不清、Firestone 补图后也一直是普图）；普通键照常回普图；
     /// CDN 与官网品质图均通过注入 HTTP 下载并缓存，详情到达顺序不再影响图片。
     #[test]
@@ -1473,7 +1473,7 @@ mod tests {
         assert_eq!(cache_key_from_path("/tile\\evil.png"), "");
     }
 
-    /// SEC-4：穿越检查按解码后的键做。编码过的 `..`、`\`、`/` 都不能绕过；空段同样拒绝。
+    /// 穿越检查按解码后的键做。编码过的 `..`、`\`、`/` 都不能绕过；空段同样拒绝。
     #[test]
     fn traversal_is_checked_after_percent_decoding() {
         for path in [

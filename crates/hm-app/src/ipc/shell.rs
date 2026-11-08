@@ -2,7 +2,7 @@
 //!
 //! 对应 TS 的 `registerShellIpc` + `registerBgIpc` + `registerSkinIpc`。
 //!
-//! WASM 批 0 ①（w0-typed-b）：18 条命令的回包全部类型化（契约 `hm_contract::ipc`，线上字节不变，
+//! 18 条命令的回包全部类型化（契约 `hm_contract::ipc`，线上字节不变，
 //! 本模块 `tests` 里的 `*_replies_match_the_hand_built_json` 逐条对拍改造前的 `json!` / `reply::*`）：
 //!
 //! | 通道 | 回包 |
@@ -57,7 +57,7 @@ use crate::ipc::{reply, validate};
 /// ——那份表是唯一登记面，名字对不上 Tauri 就静默喂 `None`）。
 ///
 /// `rects` 存进上下文，由 `overlay.rs` 的 60 fps 轮询做命中测试；`ignore` 仍是
-/// 「前端请求的穿透状态」，与锁定态、Alt 临时交互态（D-12）一起过
+/// 「前端请求的穿透状态」，与锁定态、Alt 临时交互态一起过
 /// [`hm_domain::policy::overlay_ignore_from_request`]。
 #[tauri::command]
 pub async fn overlay_set_ignore(
@@ -80,7 +80,7 @@ fn overlay_set_ignore_blocking(
     if let Some(denied) = crate::ipc::deny_reply(window.label(), "overlay-set-ignore") {
         return IpcReply::Failed(denied);
     }
-    // AR-01：矩形与穿透请求按上报顺序生效（见 `AppContext::overlay_serial`）
+    // 矩形与穿透请求按上报顺序生效（见 `AppContext::overlay_serial`）
     let _serial = ctx.overlay_serial();
     let ignore = payload.as_ref().and_then(|p| p.get("ignore"));
     let rects = payload.as_ref().and_then(|p| p.get("rects"));
@@ -105,7 +105,7 @@ pub async fn open_logs_dir(app: AppHandle, window: Window) -> Result<IpcOpenResu
     if let Some(denied) = crate::ipc::deny_reply(window.label(), "open-logs-dir") {
         return Ok(open_failed(denied));
     }
-    // AR-01：读 Ctx + 逐个探测候选目录（磁盘）放阻塞线程池；锁内只取路径，探测在锁外
+    // 读 Ctx + 逐个探测候选目录（磁盘）放阻塞线程池；锁内只取路径，探测在锁外
     crate::ipc::blocking(app, open_logs_dir_blocking).await
 }
 
@@ -210,7 +210,7 @@ fn recheck_log_config_blocking(
     ctx.with(|c| {
         crate::app::note_hs_launch(c, pid, created_ms);
     });
-    // log.config 读改写在 `Ctx` 锁外，结论回锁落账（C1-06）
+    // log.config 读改写在 `Ctx` 锁外，结论回锁落账
     let log_config = crate::log_config::run_hs_log_config(smoke);
     let now = crate::logging::now_ms();
     let (changed, error) = ctx.with(|c| {
@@ -244,7 +244,7 @@ fn recheck_reply(
     }
 }
 
-/// 通道 `pick-hs-install-dir`：设置页安装目录行的「浏览…」（F2-05）。
+/// 通道 `pick-hs-install-dir`：设置页安装目录行的「浏览…」。
 ///
 /// 弹目录选择（起点 = 当前自定义路径或已解析的安装目录），按
 /// [`crate::hs_path::resolve_custom_hs_path`] 校验：选中 `Hearthstone.exe` 或上一级目录会自动纠正；
@@ -288,7 +288,7 @@ fn apply_picked_hs_dir(app: &AppHandle, raw: &str) -> PickHsInstallDirReply {
     };
     let ctx = app.state::<AppContext>();
     {
-        // AR-01：设置写入依赖串行（与 set-setting 同一把闸）
+        // 设置写入依赖串行（与 set-setting 同一把闸）
         let _serial = ctx.settings_serial();
         let mut patch = serde_json::Map::new();
         patch.insert("hsPath".to_string(), Value::from(dir.clone()));
@@ -311,9 +311,9 @@ pub const BUILD_COMMIT: &str = env!("HM_BUILD_COMMIT");
 /// 构建期注入的构建日期（UTC，YYYY-MM-DD）。
 pub const BUILD_DATE: &str = env!("HM_BUILD_DATE");
 
-/// 「关于」页要的一包信息（F2-14）：版本 / 构建 / 两个目录 / 发布源。纯函数，便于单测。
+/// 「关于」页要的一包信息：版本 / 构建 / 两个目录 / 发布源。纯函数，便于单测。
 ///
-/// WASM 批 0 ①（w0-typed-b）起回契约类型 `AboutInfo`（字段序与原 `json!` 相同，线上字节不变）。
+/// WASM 批 0 ①起回契约类型 `AboutInfo`（字段序与原 `json!` 相同，线上字节不变）。
 #[must_use]
 pub fn about_info(paths: &crate::context::AppPaths, update_repo: &str) -> AboutInfo {
     AboutInfo {
@@ -322,7 +322,7 @@ pub fn about_info(paths: &crate::context::AppPaths, update_repo: &str) -> AboutI
         build_date: BUILD_DATE.to_string(),
         data_dir: paths.user_data.to_string_lossy().into_owned(),
         logs_dir: paths.logs.to_string_lossy().into_owned(),
-        // IR-G3-04：LICENSE / NOTICE / THIRD-PARTY-NOTICES.txt 所在目录（见 app_dir_of 的
+        // LICENSE / NOTICE / THIRD-PARTY-NOTICES.txt 所在目录（见 app_dir_of 的
         // `licenses` 分支同一注释），关于页据此给出「许可证与第三方声明」的打开入口
         licenses_dir: paths
             .locales
@@ -337,7 +337,7 @@ pub fn about_info(paths: &crate::context::AppPaths, update_repo: &str) -> AboutI
     }
 }
 
-/// 通道 `get-about-info`：侧栏版本号 →「关于」（F2-14）。只读，不发网。
+/// 通道 `get-about-info`：侧栏版本号 →「关于」。只读，不发网。
 #[tauri::command]
 pub async fn get_about_info(app: AppHandle, window: Window) -> Result<IpcReply<AboutInfo>, ()> {
     if let Some(denied) = crate::ipc::deny_reply(window.label(), "get-about-info") {
@@ -347,9 +347,9 @@ pub async fn get_about_info(app: AppHandle, window: Window) -> Result<IpcReply<A
     Ok(IpcReply::Data(about_info(ctx.paths(), ctx.update_repo())))
 }
 
-/// `open-app-dir` 的目录种类（白名单：不接受任意路径，F2-14）。
+/// `open-app-dir` 的目录种类（白名单：不接受任意路径）。
 ///
-/// IR-G3-04：新增 `licenses`——LICENSE / NOTICE / THIRD-PARTY-NOTICES.txt 随
+/// 新增 `licenses`——LICENSE / NOTICE / THIRD-PARTY-NOTICES.txt 随
 /// `tauri.conf.json` 的 `bundle.resources` 与 `locales/` 装进同一个资源根目录
 /// （`"../../LICENSE": "LICENSE"` 与 `"../../locales": "locales"` 都是资源根的直接子项，
 /// 见该文件），所以 `paths.locales` 的父目录就是这三个文件所在的目录，不用新开一条路径解析。
@@ -438,7 +438,7 @@ fn rotate_http_overlay_token_blocking(
     if let Some(denied) = crate::ipc::deny_reply(window.label(), "rotate-http-overlay-token") {
         return IpcReply::Failed(denied);
     }
-    // AR-01：依赖串行（见 `AppContext::settings_serial`）
+    // 依赖串行（见 `AppContext::settings_serial`）
     let ctx = app.state::<AppContext>();
     let _serial = ctx.settings_serial();
     let rotated = crate::integrations::host::rotate_overlay_token(&app);
@@ -481,7 +481,7 @@ pub async fn skin_pick_image(
     else {
         return Ok(IpcReply::failed(IpcErrorCode::Cancel));
     };
-    // AR-01：复制底图（≤8 MB）+ 写设置 + 回收旧图都在阻塞线程池里，且与其它设置命令串行
+    // 复制底图（≤8 MB）+ 写设置 + 回收旧图都在阻塞线程池里，且与其它设置命令串行
     crate::ipc::blocking(app, move |app| skin_install_image(&app, &picked)).await
 }
 
@@ -526,7 +526,7 @@ fn skin_install_image(app: &AppHandle, picked: &std::path::Path) -> IpcReply<Ski
         tracing::warn!("[skin] 复制底图失败：{e}");
         return IpcReply::failed(IpcErrorCode::Write);
     }
-    // C3-15：唯一的 file_url 实现（Windows 盘符带第三个斜杠：file:///C:/…）
+    // 唯一的 file_url 实现（Windows 盘符带第三个斜杠：file:///C:/…）
     let url = crate::skin_presets::file_url(&dest);
     let mut patch = serde_json::Map::new();
     patch.insert("skinBgImage".to_string(), Value::from(url.clone()));
@@ -543,9 +543,9 @@ fn skin_install_image(app: &AppHandle, picked: &std::path::Path) -> IpcReply<Ski
     IpcReply::Data(SkinPickImageReply { ok: true, url })
 }
 
-/// 允许的底图扩展名（TS `SKIN_IMAGE_EXTS`）。
+/// 允许的底图扩展名。
 const SKIN_IMAGE_EXTS: [&str; 4] = ["png", "jpg", "jpeg", "webp"];
-/// 底图体积上限（TS `SKIN_IMAGE_MAX_BYTES`）：与存预设同一个常量（E1-08）。
+/// 底图体积上限：与存预设同一个常量。
 use crate::skin_presets::SKIN_IMAGE_MAX_BYTES;
 
 fn skin_image_ext(path: &std::path::Path) -> Option<String> {
@@ -581,7 +581,7 @@ fn skin_remove_image_blocking(
     window: Window,
     ctx: State<'_, AppContext>,
 ) -> IpcResult {
-    // IR-D-17：先认领 invoke 到达序（被 ACL 拒掉的也认领，免得号一直挂在待认领表里）
+    // 先认领 invoke 到达序（被 ACL 拒掉的也认领，免得号一直挂在待认领表里）
     let seq = ctx.settings_order().claim(&settings_invoke_fingerprint(
         SKIN_REMOVE_IMAGE_COMMAND,
         window.label(),
@@ -590,7 +590,7 @@ fn skin_remove_image_blocking(
     if let Some(denied) = crate::ipc::deny_reply(window.label(), "skin-remove-image") {
         return denied;
     }
-    // AR-01：依赖串行（见 `AppContext::settings_serial`）
+    // 依赖串行（见 `AppContext::settings_serial`）
     let _serial = ctx.settings_serial();
     let mut patch = serde_json::Map::new();
     patch.insert("skinBgImage".to_string(), Value::from(""));
@@ -695,7 +695,7 @@ pub async fn skin_import(app: AppHandle, window: Window) -> Result<IpcReply<Skin
 
 /// `skin-import` 选完文件之后的读盘段。
 fn skin_read_import(path: &std::path::Path) -> IpcReply<SkinImportReply> {
-    // 扩展名闸（TS `isSkinImportName`）：对话框的 filter 只是默认项，用户照样能手打文件名
+    // 扩展名闸：对话框的 filter 只是默认项，用户照样能手打文件名
     if !is_skin_import_name(path) {
         return IpcReply::failed(IpcErrorCode::BadData);
     }
@@ -717,8 +717,8 @@ fn skin_read_import(path: &std::path::Path) -> IpcReply<SkinImportReply> {
     if !parsed.is_object() {
         return IpcReply::failed(IpcErrorCode::BadData);
     }
-    // 语义校验（schemaVersion / 颜色白名单 / 图片来源 / 主播遮罩不透明）：WASM 批 3（M-08）起宿主与渲染层
-    // 用同一份皮肤引擎（`hm_contract::skin`，[`crate::skin_vm::skin_import_issues`]）。R10-X1：语义不合格**不是**
+    // 语义校验（schemaVersion / 颜色白名单 / 图片来源 / 主播遮罩不透明）：WASM 批 3 起宿主与渲染层
+    // 用同一份皮肤引擎（`hm_contract::skin`，[`crate::skin_vm::skin_import_issues`]）。语义不合格**不是**
     // `badData`——原文照回、原因随 `issues`，渲染层照修前（6fd4357b）把原文填进编辑框、逐条列 `skin.issue.*`、
     // 不落盘（它本来就只在本地 `validateSkin.ok` 时落盘，这道闸在 TS 出货期没有防御收益，只用来给出原因）
     let issues = crate::skin_vm::skin_import_issues(&text);
@@ -770,7 +770,7 @@ fn preset_selection_reply(
     }
 }
 
-/// 选中预设的设置写入：按 `skin-preset-select` 认领到的 invoke 到达序（IR-D-17）。失败回要下发的信封
+/// 选中预设的设置写入：按 `skin-preset-select` 认领到的 invoke 到达序。失败回要下发的信封
 /// （`badData` 见 [`preset_select_patch`]；写盘失败 `write`）。
 fn select_preset_settings(
     ctx: &State<'_, AppContext>,
@@ -790,7 +790,7 @@ fn select_preset_settings(
 
 /// 选中预设要写的四个设置键（`skinPreset = custom:<id>` / `skinAdvancedJson` / `skinBgImage` / `skinBgMode`）。
 ///
-/// P3-1：预设里的高级层皮肤 JSON 过与 `set-setting` 同一道宿主皮肤闸（[`crate::skin_vm::screen_skin_patch`]）。
+/// 预设里的高级层皮肤 JSON 过与 `set-setting` 同一道宿主皮肤闸（[`crate::skin_vm::screen_skin_patch`]）。
 /// 过不了就**整次不写**、回 `badData`——与 `set-setting`「摘掉坏键、其余照写」不同：选预设是一个整体，只写
 /// `skinPreset = custom:<id>` 而高级层留着上一份，界面会显示一套不是这个预设的皮肤。正常路径不会触发（设置页
 /// 另存预设前本地校验过），只有预设文件被手改、或旧版本留下的才会；TS 设置页对任何失败码都提示「选择预设失败」。
@@ -843,7 +843,7 @@ fn skin_preset_list_blocking(
     if let Some(denied) = crate::ipc::deny_reply(window.label(), "skin-preset-list") {
         return IpcReply::Failed(denied);
     }
-    // AR-01：依赖串行（见 `AppContext::settings_serial`）
+    // 依赖串行（见 `AppContext::settings_serial`）
     let _serial = ctx.settings_serial();
     match crate::skin_presets::ensure_index(&ctx.paths().user_data) {
         Ok(index) => IpcReply::Data(preset_list_reply(index)),
@@ -851,7 +851,7 @@ fn skin_preset_list_blocking(
     }
 }
 
-/// `skin-preset-*` 的统一出口（TD-12）：任何 [`crate::skin_presets::SkinPresetError`]
+/// `skin-preset-*` 的统一出口：任何 [`crate::skin_presets::SkinPresetError`]
 /// 都回错误码 `write`（前端依赖），原因只进日志。
 fn skin_error_reply(action: &str, e: &crate::skin_presets::SkinPresetError) -> IpcResult {
     tracing::warn!("[skin] {action}失败：{e}");
@@ -878,7 +878,7 @@ fn skin_preset_save_blocking(
     if let Some(denied) = crate::ipc::deny_reply(window.label(), "skin-preset-save") {
         return IpcReply::Failed(denied);
     }
-    // AR-01：依赖串行（见 `AppContext::settings_serial`）
+    // 依赖串行（见 `AppContext::settings_serial`）
     let _serial = ctx.settings_serial();
     let Some(parsed) = ipc_validate::parse_user_skin_save_payload(payload.as_ref()) else {
         return IpcReply::failed(IpcErrorCode::Invalid);
@@ -916,7 +916,7 @@ fn skin_preset_rename_blocking(
     if let Some(denied) = crate::ipc::deny_reply(window.label(), "skin-preset-rename") {
         return IpcReply::Failed(denied);
     }
-    // AR-01：依赖串行（见 `AppContext::settings_serial`）
+    // 依赖串行（见 `AppContext::settings_serial`）
     let _serial = ctx.settings_serial();
     let Some(parsed) = ipc_validate::parse_user_skin_rename_payload(payload.as_ref()) else {
         return IpcReply::failed(IpcErrorCode::Invalid);
@@ -950,7 +950,7 @@ fn skin_preset_select_blocking(
     ctx: State<'_, AppContext>,
     id: Option<Value>,
 ) -> IpcReply<SkinPresetSelectionReply> {
-    // IR-D-17：先认领 invoke 到达序（被 ACL 拒掉的也认领）
+    // 先认领 invoke 到达序（被 ACL 拒掉的也认领）
     let seq = ctx.settings_order().claim(&settings_invoke_fingerprint(
         SKIN_PRESET_SELECT_COMMAND,
         window.label(),
@@ -959,7 +959,7 @@ fn skin_preset_select_blocking(
     if let Some(denied) = crate::ipc::deny_reply(window.label(), "skin-preset-select") {
         return IpcReply::Failed(denied);
     }
-    // AR-01：依赖串行（见 `AppContext::settings_serial`）
+    // 依赖串行（见 `AppContext::settings_serial`）
     let _serial = ctx.settings_serial();
     let Some(id) = ipc_validate::parse_user_skin_id(id.as_ref()) else {
         return IpcReply::failed(IpcErrorCode::Invalid);
@@ -994,7 +994,7 @@ fn skin_preset_delete_blocking(
     ctx: State<'_, AppContext>,
     id: Option<Value>,
 ) -> IpcResult {
-    // IR-D-17：先认领 invoke 到达序（被 ACL 拒掉的也认领）；复位与回滚两次写都用这个号
+    // 先认领 invoke 到达序（被 ACL 拒掉的也认领）；复位与回滚两次写都用这个号
     let seq = ctx.settings_order().claim(&settings_invoke_fingerprint(
         SKIN_PRESET_DELETE_COMMAND,
         window.label(),
@@ -1003,7 +1003,7 @@ fn skin_preset_delete_blocking(
     if let Some(denied) = crate::ipc::deny_reply(window.label(), "skin-preset-delete") {
         return denied;
     }
-    // AR-01：依赖串行（见 `AppContext::settings_serial`）
+    // 依赖串行（见 `AppContext::settings_serial`）
     let _serial = ctx.settings_serial();
     let Some(id) = ipc_validate::parse_user_skin_id(id.as_ref()) else {
         return IpcResult::failure(IpcErrorCode::Invalid);
@@ -1080,8 +1080,8 @@ mod tests {
     }
     use std::path::Path;
 
-    /// TD-12：皮肤预设的任何失败在 IPC 边界都回错误码 `write`（前端依赖）。
-    /// F2-14：关于页信息包——版本 / 构建 / 目录齐全；未配置发布源时 updateRepo 为空串（D3）。
+    /// 皮肤预设的任何失败在 IPC 边界都回错误码 `write`（前端依赖）。
+    /// 关于页信息包——版本 / 构建 / 目录齐全；未配置发布源时 updateRepo 为空串（D3）。
     #[test]
     fn about_info_has_build_dirs_and_hides_unconfigured_repo() {
         let paths = crate::context::AppPaths::from_user_data(
@@ -1460,7 +1460,7 @@ mod tests {
             &super::skin_read_import(&over_cap),
             &json!({ "ok": false, "error": "badData" }),
         );
-        // R10-X1：形状对、语义不对（颜色白名单 / schemaVersion）**不是** `badData`——原文照回（渲染层照修前填进编辑框），
+        // 形状对、语义不对（颜色白名单 / schemaVersion）**不是** `badData`——原文照回（渲染层照修前填进编辑框），
         // 宿主皮肤闸的原因随 `issues`（码 + 变量，与 TS validateSkin 的 errors 同口径）
         let evil = dir.path().join("evil.hmskin.json");
         let evil_text = r#"{"surface":{"baseColor":"url(http://evil/x.png)"}}"#;
@@ -1501,7 +1501,7 @@ mod tests {
         );
     }
 
-    /// P3-1：`skin-preset-select` 的补丁过与 `set-setting` 同一道宿主皮肤闸——预设里的高级层过不了就整次不写、回
+    /// `skin-preset-select` 的补丁过与 `set-setting` 同一道宿主皮肤闸——预设里的高级层过不了就整次不写、回
     /// `badData`（不只摘那一键：选预设是一个整体）；过得了（含 `{}` / 成对颜色一侧合法）照常四键齐写。
     #[test]
     fn preset_select_patch_goes_through_the_skin_gate() {

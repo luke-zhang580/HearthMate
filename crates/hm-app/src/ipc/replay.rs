@@ -1,4 +1,4 @@
-//! WP-4E / F1-10：战绩回放与环境卡组两条通道。
+//! 战绩回放与环境卡组两条通道。
 //!
 //! | 通道 | 入参 | 返回 |
 //! | --- | --- | --- |
@@ -112,7 +112,7 @@ impl<T: serde::Serialize> serde::Serialize for SharedReply<T> {
     }
 }
 
-/// 通道 `get-meta-decks`：环境卡组榜（Firestone 公开统计；云统计开关下，D-11）。
+/// 通道 `get-meta-decks`：环境卡组榜（Firestone 公开统计；云统计开关下）。
 #[tauri::command]
 pub async fn get_meta_decks(
     app: AppHandle,
@@ -338,7 +338,7 @@ mod tests {
         assert_eq!(parse_meta_decks_query(None), "standard");
     }
 
-    /// D-11：云统计关着回 `disabled` 且一个请求都不发；打开后按当前切片拉取并回 MetaDecksVM。
+    /// 云统计关着回 `disabled` 且一个请求都不发；打开后按当前切片拉取并回 MetaDecksVM。
     #[test]
     fn meta_decks_payload_respects_cloud_switch() {
         let dir = tempfile::tempdir().expect("临时目录");

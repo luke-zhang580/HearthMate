@@ -1,4 +1,4 @@
-//! 渲染层日志通道 `renderer-log`（EN-07）。
+//! 渲染层日志通道 `renderer-log`。
 //!
 //! release 包没有 stderr、悬浮层没有 devtools：渲染层的 `error` / `unhandledrejection`
 //! 此前只画横幅，不落盘，诊断包里看不到。这条通道把它们写进主进程的滚动日志
@@ -7,11 +7,11 @@
 //! 所有窗口角色可用，因此必须限流：一个死循环里抛错的面板每帧都会来一条。
 //! 每个上下文一只滑动窗口（[`RENDERER_LOG_MAX_PER_WINDOW`](crate::renderer_log_gate::RENDERER_LOG_MAX_PER_WINDOW) 条 /
 //! [`RENDERER_LOG_WINDOW_MS`](crate::renderer_log_gate::RENDERER_LOG_WINDOW_MS)，
-//! 闸住在 [`crate::context::AppContext::renderer_log_gate`]，C1-10），
+//! 闸住在 [`crate::context::AppContext::renderer_log_gate`]），
 //! 超额只计数（`dropped`），下一条放行的日志尾部带上「此前丢弃 N 条」，
 //! 累计数进诊断包的 `state.redacted.json`。
 //!
-//! WASM 批 0 ①（w0-typed-b）：回包类型化为契约 `IpcResult`（`hm_contract::ipc`，线上字节不变）。
+//! 回包类型化为契约 `IpcResult`（`hm_contract::ipc`，线上字节不变）。
 
 // 命令返回 `Result<_, ()>`：失败一律走回包里的 `{ ok: false, error }`，`Err` 只在阻塞体 panic 时出现。
 #![expect(
