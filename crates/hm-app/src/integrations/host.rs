@@ -1,15 +1,15 @@
 //! [`IntegrationHost`](crate::integrations::IntegrationHost) 的真实现与三个集成的宿主装配。
 //!
-//! `integrations/mod.rs` 只给出 trait 与桩；这里把七个方法逐条接到真值上，并把
+//! `integrations/mod.rs` 只给出 trait 与桩；这里把八个方法逐条接到真值上，并把
 //! [`Integrations`] 收进一份 Tauri 托管状态，供设置副作用（`SyncObs` / `SyncTwitch` /
 //! `SyncHttpOverlay`）与两条 IPC（`get-http-overlay-url` / `rotate-http-overlay-token`）调用。
 //!
-//! # 七个方法的真值来源
+//! # 八个方法的真值来源
 //!
 //! | 方法 | 真值来源 |
 //! | --- | --- |
 //! | `deck_vm` | 引擎最近发布的快照里的 `deck`（FrameHub，[`crate::engine_host::EngineHost::latest_deck_vm`]：不取锁） |
-//! | `winrate_summary` | `MatchStore::list` + `today_record_from` |
+//! | `winrate_summary` | `MatchStore::today`（系统本地时区的今日会话汇总） |
 //! | `in_game` | 引擎发布的事实 `in_game`（不取锁） |
 //! | `game_has_result` | 引擎发布的事实 `game_has_result`（不取锁） |
 //! | `hs_process_running` | `Ctx.hs_process_running` |
@@ -17,7 +17,7 @@
 //! | `text` | `Ctx.i18n.t` |
 //! | `status_changed` | [`publish_status`]：发布进 `AppContext::shell_plane`，变了才广播 |
 //!
-//! **七条全部逐条实现**：`game_has_result` / `hs_process_running` / `awaiting_fresh_game_state` /
+//! **八条全部逐条实现**：`game_has_result` / `hs_process_running` / `awaiting_fresh_game_state` /
 //! `text` 在 trait 里没有默认体——漏写一条直接编不过；旧版
 //! `hs_process_running` 默认恒真，漏掉就等于「炉石没开也录像」回归。
 
@@ -188,7 +188,7 @@ impl IntegrationHost for AppHost {
     }
 
     fn hs_process_running(&self) -> bool {
-        // 默认实现恒真；漏掉这一条 = 炉石没开也录像
+        // 必须报告真实炉石进程状态；trait 无默认实现，缺少宿主上下文时返回 false
         self.ctx()
             .is_some_and(|ctx| ctx.with(|c| c.hs_process_running))
     }
