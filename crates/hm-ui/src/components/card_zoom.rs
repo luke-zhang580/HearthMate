@@ -32,7 +32,7 @@ use std::time::Duration;
 use hm_contract::ipc::IpcReply;
 use hm_contract::types::{
     AffectKind, CardDetailVM, CardLiteVM, CardQueryContext, DynamicRelatedBranchVM,
-    DynamicRelatedKind, DynamicRelatedVM, MatchSide, OracleKind, PoolSource,
+    DynamicRelatedKind, DynamicRelatedVM, Lang, MatchSide, OracleKind, PoolSource,
 };
 use leptos::either::Either;
 use leptos::prelude::*;
@@ -1799,7 +1799,8 @@ fn dynamic_section(
             let Some(body) = dynamic_pool_section(&data, None, tr, locale, search) else {
                 continue;
             };
-            let label = detail_note(part.label[usize::from(locale.starts_with("zh"))].clone());
+            let label =
+                detail_note(part.label[usize::from(Lang::from_tag(locale) == Lang::ZhCn)].clone());
             let source = part.source.card_id.clone();
             let half = part.half;
             blocks.push(view! { <div data-assemble-half=half data-pool-source-card=source>{label}{body}</div> }.into_any());
@@ -2172,7 +2173,7 @@ fn pool_list(data: &PoolData, ctl: PoolCtl, tr: Tr, locale: &'static str) -> Any
             .into_iter()
             .filter_map(|card| {
                 let text = assemble.components.get(&card.card_id)?;
-                let halves = if locale.starts_with("zh") {
+                let halves = if Lang::from_tag(locale) == Lang::ZhCn {
                     &text.zh
                 } else {
                     &text.en

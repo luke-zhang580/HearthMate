@@ -16,6 +16,7 @@
 use std::cell::{Cell, RefCell};
 use std::rc::Rc;
 
+use hm_contract::types::Lang;
 use wasm_bindgen::prelude::*;
 use wasm_bindgen::JsCast;
 
@@ -191,7 +192,7 @@ impl Params {
                 "warmup" => p.warmup = value.parse().unwrap_or(p.warmup),
                 #[cfg(any(test, feature = "replay"))]
                 "interval" => p.interval_ms = value.parse::<u32>().unwrap_or(p.interval_ms).max(1),
-                "lang" if value == "en-US" => p.lang = "en-US".to_owned(),
+                "lang" => p.lang = Lang::from_tag(value).tag().to_owned(),
                 "base" => p.light = value == "light",
                 "art" => p.art = value == "cdn",
                 _ => {}
@@ -544,6 +545,9 @@ mod tests {
         assert_eq!((p.frames, p.warmup, p.interval_ms), (10, 2, 1));
         assert_eq!(p.lang, "en-US");
         assert!(p.light);
+        assert_eq!(Params::parse("?lang=zh-CN", false, None).lang, "zh-CN");
+        assert_eq!(Params::parse("?lang=", false, None).lang, "zh-CN");
+        assert_eq!(Params::parse("?lang=en", false, None).lang, "en-US");
     }
 
     /// r15 ②：闸门已全开时 `on_all` 立即执行。

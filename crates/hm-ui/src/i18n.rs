@@ -11,6 +11,7 @@
 //! 纯逻辑都在 [`I18n`] 上（原生 `cargo test` 可测），[`Tr`] 只是包一层信号；事件回调 / 异步任务里
 //! 取词用 [`Tr::now`] 拿一份不订阅的快照（`Arc` 克隆）。
 
+use hm_contract::types::Lang;
 use leptos::prelude::*;
 use std::collections::HashMap;
 use std::sync::Arc;
@@ -49,7 +50,7 @@ fn fill(template: String, vars: &[(&str, &str)]) -> String {
 /// 复数档：zh 恒为 other；en 只有 1 → one（台账 §4.2：两档手写，不引 ICU；与
 /// `Intl.PluralRules('en-US')` 对整数的结果一致）。
 pub fn plural_category(lang: &str, n: i64) -> &'static str {
-    if lang.starts_with("en") && n == 1 {
+    if Lang::from_tag(lang) == Lang::EnUs && n == 1 {
         "one"
     } else {
         "other"
@@ -214,7 +215,7 @@ impl Tr {
     #[inline(never)]
     pub fn assemble_text(self, text: &hm_contract::types::AssembleComponentVM) -> String {
         self.0.with(|d| {
-            let (halves, sep) = if d.lang.starts_with("zh") {
+            let (halves, sep) = if Lang::from_tag(&d.lang) == Lang::ZhCn {
                 (&text.zh, "")
             } else {
                 (&text.en, " ")
@@ -356,6 +357,10 @@ mod tests {
         assert_eq!(plural_category("en-US", 1), "one");
         assert_eq!(plural_category("en-US", 0), "other");
         assert_eq!(plural_category("en-US", 2), "other");
+        assert_eq!(plural_category("en-GB", 1), "one");
+        assert_eq!(plural_category("EN-US", 1), "one");
+        assert_eq!(plural_category("fr", 1), "one");
+        assert_eq!(plural_category("", 1), "other");
     }
 
     #[test]
@@ -399,6 +404,10 @@ mod tests {
         assert_eq!(tr.assemble_text(&half), "Draw a card.");
         tr.set(dict("zh-CN", &[]));
         assert_eq!(tr.assemble_text(&half), "造成3点伤害。");
+        tr.set(dict("", &[]));
+        assert_eq!(tr.assemble_text(&both), "造成3点伤害。抽一张牌。");
+        tr.set(dict("ZH-CN", &[]));
+        assert_eq!(tr.assemble_text(&both), "造成3点伤害。抽一张牌。");
     }
 
     #[test]

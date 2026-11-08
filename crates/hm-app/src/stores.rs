@@ -78,8 +78,7 @@ type ArenaClassTable = IndexMap<String, ArenaCardCloudStat>;
 /// 应用内刷新（`stores/archetype_ops.rs`；不新增锁，也不新增嵌套取锁）。
 mod archetype_ops;
 pub use archetype_ops::{
-    apply_archetypes_draft, archetype_lang, refresh_archetypes_draft, revert_archetypes,
-    spawn_archetype_backfill,
+    apply_archetypes_draft, refresh_archetypes_draft, revert_archetypes, spawn_archetype_backfill,
 };
 
 /// 备份占用上限（用户 2026-10-11 裁定）：GB → 字节换算与自动清理挂点（`stores/backup_quota.rs`；只依赖 hm-data，

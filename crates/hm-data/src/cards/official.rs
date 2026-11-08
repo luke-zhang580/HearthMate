@@ -225,11 +225,7 @@ impl OfficialImagesCache {
     /// 查一张卡的官网卡图（持缓存锁调，**不出网**）：命中缓存直接给结果并刷新 LRU；熔断打开降级给
     /// `None`；否则交回一份待发的检索，调用方放锁后 [`OfficialFetch::run`]、再 [`Self::commit`]。
     pub fn lookup(&mut self, dbf_id: i64, name: &str, lang: &str, now_ms: i64) -> OfficialLookup {
-        let locale = if lang.to_ascii_lowercase().starts_with("zh") {
-            "zh_CN"
-        } else {
-            "en_US"
-        };
+        let locale = hm_contract::types::Lang::from_tag(lang).official_locale();
         let key = format!("{locale}:{dbf_id}");
         if let Some(hit) = self.fresh(&key, now_ms).cloned() {
             let images = hit.images.clone();
@@ -446,6 +442,26 @@ mod tests {
             .is_none());
         assert!(parse_official_images(&json!({ "cards": [{ "id": "x" }] }), 1).is_none());
         assert!(parse_official_images(&json!([]), 1).is_none());
+    }
+
+    /// 官网检索的 locale 跟界面语言：`zh` 开头（不分大小写）走 `zh_CN`，其余 `en_US`。
+    #[test]
+    fn lookup_locale_follows_the_ui_language() {
+        let mut cache = OfficialImagesCache::new();
+        for (lang, want) in [
+            ("zh-CN", "zh_CN"),
+            ("ZH", "zh_CN"),
+            ("en-US", "en_US"),
+            ("fr-FR", "en_US"),
+            ("", "zh_CN"),
+        ] {
+            match cache.lookup(1, "火球术", lang, 0) {
+                OfficialLookup::Fetch(fetch) => {
+                    assert_eq!(fetch.key, format!("{want}:1"), "{lang:?}")
+                }
+                OfficialLookup::Ready(_) => panic!("{lang:?}：空缓存不该命中"),
+            }
+        }
     }
 
     #[test]

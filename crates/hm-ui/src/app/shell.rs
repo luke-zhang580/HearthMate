@@ -24,7 +24,7 @@ use std::rc::Rc;
 use std::time::Duration;
 
 use hm_contract::ipc::events;
-use hm_contract::types::UiMode;
+use hm_contract::types::{Lang, UiMode};
 use leptos::prelude::*;
 use serde_json::json;
 use wasm_bindgen::prelude::*;
@@ -415,14 +415,9 @@ fn sidebar(
         });
     };
     let on_lang = move |_| {
-        let next = if ctx
+        let next = ctx
             .state
-            .with_untracked(|s| s.as_ref().is_some_and(|s| s.lang == "en-US"))
-        {
-            "zh-CN"
-        } else {
-            "en-US"
-        };
+            .with_untracked(|s| toggled_lang(s.as_ref().map(|s| s.lang.as_str())));
         write_setting(tr, "lang", json!(next));
     };
     let nav = Tab::NAV
@@ -767,10 +762,28 @@ pub fn MainApp(has_host: bool, sample_lang: String) -> impl IntoView {
     }
 }
 
+/// 侧栏语言按钮切到的语言（`current` 是帧里的界面语言，首帧前没有）：英文切中文，其余切英文。
+fn toggled_lang(current: Option<&str>) -> &'static str {
+    match current.map_or(Lang::ZhCn, Lang::from_tag) {
+        Lang::EnUs => Lang::ZhCn,
+        Lang::ZhCn => Lang::EnUs,
+    }
+    .tag()
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
     use crate::value_de::parity::check_tree_with;
+
+    #[test]
+    fn lang_button_toggles_between_the_two_languages() {
+        assert_eq!(toggled_lang(Some("en-US")), "zh-CN");
+        assert_eq!(toggled_lang(Some("zh-CN")), "en-US");
+        assert_eq!(toggled_lang(None), "en-US", "首帧前");
+        assert_eq!(toggled_lang(Some("")), "en-US");
+        assert_eq!(toggled_lang(Some("EN-US")), "zh-CN");
+    }
 
     /// 两种主窗推送的载荷：逐键删、换类型、加未知键与 derive（`listen_event` 原来的解码路径）同成败、同值。
     #[test]

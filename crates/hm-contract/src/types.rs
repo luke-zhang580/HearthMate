@@ -2922,6 +2922,58 @@ pub enum Lang {
     EnUs,
 }
 
+impl Lang {
+    /// 语言标签 → 界面语言。`zh` 开头（不分大小写：`zh-CN`、`zh_CN.UTF-8`、`zh-Hant`、卡库语言 `zhCN`）是中文，
+    /// 其余非空标签一律按英文；空串没有信息，取出厂语言（中文）。
+    #[must_use]
+    pub fn from_tag(tag: &str) -> Self {
+        let zh = tag
+            .get(..2)
+            .is_some_and(|head| head.eq_ignore_ascii_case("zh"));
+        if zh || tag.is_empty() {
+            Self::ZhCn
+        } else {
+            Self::EnUs
+        }
+    }
+
+    /// 线上值（`AppSettings.lang` 的取值）：`zh-CN` / `en-US`。
+    #[must_use]
+    pub const fn tag(self) -> &'static str {
+        match self {
+            Self::ZhCn => "zh-CN",
+            Self::EnUs => "en-US",
+        }
+    }
+
+    /// 卡库与卡图的语言段（HearthstoneJSON）：`zhCN` / `enUS`。
+    #[must_use]
+    pub const fn card_locale(self) -> &'static str {
+        match self {
+            Self::ZhCn => "zhCN",
+            Self::EnUs => "enUS",
+        }
+    }
+
+    /// 暴雪官网卡牌检索的 `locale` 参数：`zh_CN` / `en_US`。
+    #[must_use]
+    pub const fn official_locale(self) -> &'static str {
+        match self {
+            Self::ZhCn => "zh_CN",
+            Self::EnUs => "en_US",
+        }
+    }
+
+    /// 两字母语言码（原型库按它取名字）：`zh` / `en`。
+    #[must_use]
+    pub const fn short(self) -> &'static str {
+        match self {
+            Self::ZhCn => "zh",
+            Self::EnUs => "en",
+        }
+    }
+}
+
 /// `AppSettings.proxyMode`（M4）。
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Default, Serialize, Deserialize)]
 pub enum ProxyMode {
@@ -5175,6 +5227,49 @@ impl SkinSettings {
             skin_class_scheme: s.skin_class_scheme,
             skin_semantic_scheme: s.skin_semantic_scheme,
             skin_advanced_json: s.skin_advanced_json.clone(),
+        }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    /// 语言标签：`zh` 开头（不分大小写）是中文，其余非空标签按英文，空串取出厂语言；四种写法逐个对上。
+    #[test]
+    fn lang_from_tag_and_codes() {
+        for (tag, want) in [
+            ("zh-CN", Lang::ZhCn),
+            ("ZH_cn.UTF-8", Lang::ZhCn),
+            ("zh-Hant-TW", Lang::ZhCn),
+            ("zhCN", Lang::ZhCn),
+            ("", Lang::ZhCn),
+            ("en-US", Lang::EnUs),
+            ("en", Lang::EnUs),
+            ("enUS", Lang::EnUs),
+            ("fr-FR", Lang::EnUs),
+            ("z", Lang::EnUs),
+            ("中文", Lang::EnUs),
+        ] {
+            assert_eq!(Lang::from_tag(tag), want, "{tag:?}");
+        }
+        assert_eq!(Lang::default(), Lang::ZhCn);
+        for (lang, codes) in [
+            (Lang::ZhCn, ["zh-CN", "zhCN", "zh_CN", "zh"]),
+            (Lang::EnUs, ["en-US", "enUS", "en_US", "en"]),
+        ] {
+            assert_eq!(
+                [
+                    lang.tag(),
+                    lang.card_locale(),
+                    lang.official_locale(),
+                    lang.short()
+                ],
+                codes
+            );
+            assert_eq!(serde_json::to_value(lang).expect("序列化"), lang.tag());
+            assert_eq!(Lang::from_tag(lang.tag()), lang);
+            assert_eq!(Lang::from_tag(lang.card_locale()), lang);
         }
     }
 }

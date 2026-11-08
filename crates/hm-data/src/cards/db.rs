@@ -688,11 +688,7 @@ impl CardsDb {
     /// 语言码归一（TS 的 `CardsDb.localeOf`）。
     #[must_use]
     pub fn locale_of(lang: &str) -> &'static str {
-        if lang.to_ascii_lowercase().starts_with("zh") {
-            "zhCN"
-        } else {
-            "enUS"
-        }
+        hm_contract::types::Lang::from_tag(lang).card_locale()
     }
 
     /// 读一次「自上次调用以来是否有变化」并清零（替代 TS 的 `onChange` 回调）。
@@ -3518,7 +3514,10 @@ mod tests {
     fn locale_of_maps_zh_to_zhcn() {
         assert_eq!(CardsDb::locale_of("zh-CN"), "zhCN");
         assert_eq!(CardsDb::locale_of("ZH"), "zhCN");
+        assert_eq!(CardsDb::locale_of("zh_TW"), "zhCN");
         assert_eq!(CardsDb::locale_of("en-US"), "enUS");
+        assert_eq!(CardsDb::locale_of("fr-FR"), "enUS");
+        assert_eq!(CardsDb::locale_of(""), "zhCN");
     }
 
     #[test]

@@ -214,7 +214,7 @@ impl Stores {
         include_archived: bool,
         lang: &str,
     ) -> ArchetypeMatrix {
-        let short = archetype_lang(lang);
+        let short = hm_contract::types::Lang::from_tag(lang).short();
         let key = format!(
             "{}|{}|{}|{include_archived}|{short}",
             self.matches_revision(),
@@ -259,16 +259,6 @@ impl Stores {
     #[cfg(test)]
     pub(crate) fn archetype_matrix_builds(&self) -> u64 {
         self.memo.lock().archetype_matrix_builds
-    }
-}
-
-/// 界面语言 → 原型库名字语言（`zh*` 取中文名，其余取英文名）。
-#[must_use]
-pub fn archetype_lang(lang: &str) -> &'static str {
-    if lang.to_ascii_lowercase().starts_with("zh") {
-        "zh"
-    } else {
-        "en"
     }
 }
 

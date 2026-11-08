@@ -18,6 +18,7 @@ pub mod card_zoom;
 
 use std::cell::OnceCell;
 
+use hm_contract::types::Lang;
 use leptos::prelude::{expect_context, use_context};
 use wasm_bindgen::{JsCast, JsValue};
 
@@ -56,13 +57,9 @@ fn premium_tier(premium: i64) -> u8 {
     }
 }
 
-/// `state.lang` → 卡图 CDN 语言段（TS `overlayArtLocale`）：只有 `en-US` 走 enUS，其余 zhCN。
+/// `state.lang` → 卡图 CDN 语言段（[`Lang::card_locale`]）：首帧前的空串按出厂语言落到 zhCN。
 fn art_locale(lang: &str) -> &'static str {
-    if lang == "en-US" {
-        "enUS"
-    } else {
-        "zhCN"
-    }
+    Lang::from_tag(lang).card_locale()
 }
 
 /// cardId 白名单（TS `CARD_ID_RE = /^[A-Za-z0-9_]{1,64}$/`）：先 trim，不过白名单拿不到缓存键。
@@ -205,10 +202,12 @@ mod tests {
     }
 
     #[test]
-    fn art_locale_only_en_us_is_enus() {
+    fn art_locale_follows_the_ui_language() {
         assert_eq!(art_locale("en-US"), "enUS");
         assert_eq!(art_locale("zh-CN"), "zhCN");
         assert_eq!(art_locale(""), "zhCN");
+        assert_eq!(art_locale("EN-US"), "enUS");
+        assert_eq!(art_locale("en-GB"), "enUS");
     }
 
     #[test]

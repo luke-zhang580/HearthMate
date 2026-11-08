@@ -365,11 +365,7 @@ impl Tracker {
         }
 
         let klass = self.class_of_player(self.resolve_opp_pid(None));
-        // TS：`getSettings().lang.toLowerCase().startsWith('zh') ? 'zh' : 'en'`
-        let lang = match self.settings.lang {
-            crate::types::Lang::ZhCn => "zh",
-            crate::types::Lang::EnUs => "en",
-        };
+        let lang = self.settings.lang.short();
         let names_apply = crate::game_type::archetype_names_apply(
             self.cs.meta.game_type.as_deref(),
             self.cs.meta.format_type.as_deref(),

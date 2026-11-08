@@ -898,11 +898,7 @@ pub fn default_settings_map() -> Map<String, Value> {
 /// 系统 locale → 默认语言（TS `defaultSettings(osLocale)` 的第一行）。
 #[must_use]
 pub fn default_lang_for_locale(os_locale: &str) -> &'static str {
-    if os_locale.to_ascii_lowercase().starts_with("zh") {
-        "zh-CN"
-    } else {
-        "en-US"
-    }
+    hm_contract::types::Lang::from_tag(os_locale).tag()
 }
 
 #[cfg(test)]
@@ -910,7 +906,7 @@ mod tests {
     use super::setting_num_value;
     use super::{
         auto_launch_login_settings, clamp_setting_num, counter_modes_setting_value,
-        default_settings_map, normalize_lang, redact_settings,
+        default_lang_for_locale, default_settings_map, normalize_lang, redact_settings,
         restrict_settings_patch_to_overlay_keys, sanitize_hs_path, sanitize_ratio_pos,
         sanitize_settings_patch, sanitize_stored_settings, setting_enum_values,
         settings_patch_is_geometry_only, stored_settings_version_is_current, str_whitelist,
@@ -1767,6 +1763,22 @@ mod tests {
         assert_eq!(normalize_lang(Some(&json!("en-US"))), "en-US");
         assert_eq!(normalize_lang(Some(&json!("../../etc"))), "zh-CN");
         assert_eq!(normalize_lang(None), "zh-CN");
+    }
+
+    /// 首装语言按系统 locale：`zh` 开头（不分大小写）是中文，其余是英文。
+    #[test]
+    fn default_lang_follows_the_os_locale() {
+        for (os, want) in [
+            ("zh-CN", "zh-CN"),
+            ("ZH_cn.UTF-8", "zh-CN"),
+            ("zh-Hant-TW", "zh-CN"),
+            ("en-US", "en-US"),
+            ("en-GB", "en-US"),
+            ("fr-FR", "en-US"),
+            ("", "zh-CN"),
+        ] {
+            assert_eq!(default_lang_for_locale(os), want, "{os:?}");
+        }
     }
 
     /// 登录项目标值：开关照抄，便携版路径去首尾空白；没给路径时不带路径。
