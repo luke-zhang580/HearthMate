@@ -839,9 +839,9 @@ pub fn scenario(name: &str, repo: &Path, lang: &str, settings: &J) -> R<J> {
     let sc = match name {
         "modal" => wrap("main", state),
         "logconfig-error" => {
-            let long_err = "Configuration failed: EPERM: operation not permitted, open 'C:\\Users\\Alice\\AppData\\Local\\Blizzard\\Hearthstone\\log.config' · 2 errors in the last 5 minutes · retrying with backoff";
+            let long_err = "Configuration failed: Access is denied. (os error 5) · C:\\Users\\Alice\\AppData\\Local\\Blizzard\\Hearthstone\\log.config · 2 errors in the last 5 minutes · retrying with backoff";
             let hs = state.get("hs").spread(jobj! {
-                "logConfigError" => long_err,
+                "logConfigError" => jobj! { "kind" => "perm", "detail" => long_err },
                 "logConfigChanged" => false,
                 "processRunning" => false,
             });
@@ -894,7 +894,7 @@ pub fn scenario(name: &str, repo: &Path, lang: &str, settings: &J) -> R<J> {
                     "pendingMatchWrites" => jobj! {
                         "retrying" => 2,
                         "failed" => 1,
-                        "spillError" => jobj! { "kind" => "perm", "detail" => "EACCES: permission denied" },
+                        "spillError" => jobj! { "kind" => "perm", "detail" => "Access is denied. (os error 5)" },
                     },
                     "storeIssues" => J::Arr(vec![
                         jobj! {
@@ -941,7 +941,7 @@ pub fn scenario(name: &str, repo: &Path, lang: &str, settings: &J) -> R<J> {
                         "matches: corrupt, 3 / 1204 dropped (backup matches.json.corrupt-1789819200000) · decks: persist-failed (disk full)",
                     ],
                     ["st-process", "game", "status.process", "process detection failed"],
-                    ["st-pending-matches", "data", "status.pendingMatches", "EACCES: permission denied"],
+                    ["st-pending-matches", "data", "status.pendingMatches", "Access is denied. (os error 5)"],
                     ["st-hotkey", "system", "status.hotkey", "Control+Shift+Alt+F12"],
                     ["st-autolaunch", "system", "status.autoLaunch", "registry write denied"],
                 ],

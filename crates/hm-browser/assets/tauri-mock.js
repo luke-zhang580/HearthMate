@@ -732,7 +732,7 @@
     open_backups_dir: () => ({ ok: true }),
     recheck_log_config: () => ({
       ok: true,
-      error: (state && state.hs && state.hs.logConfigError) || null,
+      error: state?.hs?.logConfigError?.detail ?? null,
       changed: false,
       path: 'C:\\Users\\player\\AppData\\Local\\Blizzard\\Hearthstone\\log.config',
       config: '',
