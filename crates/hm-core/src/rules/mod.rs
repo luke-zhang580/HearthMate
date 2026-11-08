@@ -32,7 +32,7 @@
 //! TS 侧大多是模块级自由函数（表是模块级常量）。Rust 侧表在 [`crate::rules::RuleSet`] 里，因此
 //! **需要查表**的函数是 [`crate::rules::RuleSet`] 的方法，**纯判定**的函数（`cardMatchesDrawPool` /
 //! `cardMatchesGenPool` / `cthunPiecesCount` …）仍是自由函数。函数名一律是 TS 名的
-//! snake_case，`RulesProvider` 由 `provider` 逐条接上。
+//! snake_case，`RulesProvider` 由 `crate::tracker::rules_impl` 逐条接上。
 //!
 //! # IO 例外
 //!
