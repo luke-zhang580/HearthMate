@@ -1,5 +1,5 @@
 //! 布局类源码锁迁来的悬浮层冒烟，第二批（`xtask/src/locks/{overlay_ui,overlay_units,shell_fixes,tokens}.rs` 里要战棋帧、
-//! 改设置或三选一帧的那几条）：起页同 [`super::wovl`]（战棋那组下发回放夹具累积到第 53 帧的整帧），再经 `__hmPush` /
+//! 改设置或三选一帧的那几条）：起页同 [`super::wovl`]（战棋那组按真实池 / 首个交手阵容语义选帧），再经 `__hmPush` /
 //! 替身 `set_setting` 改帧，量层叠之后的计算样式与几何。
 //!
 //! - LAYOUT-OVL-BG：环境区纵向单列；部落条塞 6 个部落时换到第二行、全部落在条内；超长英文 MMR 行折行、不被裁；
@@ -15,7 +15,8 @@
 //!   守下限并随视口放大、内容不被裁；切英文后整页伪元素的 content 里没有中文。
 
 use super::{
-    crash_logs, frames_init, mouse, outcome, push_frame, raf_settle, resize, strs, POOL_FRAME,
+    crash_logs, frames_init, mouse, outcome, push_frame, raf_settle, resize, strs, ReplayFrame,
+    POOL_FRAME,
 };
 use crate::browser::{sleep, Tab, R};
 use crate::jobj;
@@ -23,7 +24,7 @@ use crate::json::J;
 use crate::smoke::checks::Outcome;
 use crate::smoke::{OpenOpts, Smoke};
 
-/// 环境区改帧（第 53 帧的环境区只有商店行）：部落条整份给出 6 个部落（正常口径，不挂 `.approx`）、对手 MMR 一行超长英文、我方饰品一枚较长的英文名。
+/// 环境区改帧（真实池场景的环境区）：部落条整份给出 6 个部落（正常口径，不挂 `.approx`）、对手 MMR 一行超长英文、我方饰品一枚较长的英文名。
 const ENV_PUSH_JS: &str = "window.__hmPush((s) => ({ ...s,
     bgPanel: { ...s.bgPanel, env: { ...s.bgPanel.env,
       tribes: { label: { key: 'bg.races' }, tip: { key: 'bg.racesApprox' }, approx: false,
@@ -55,7 +56,7 @@ const ENV_MEASURE_JS: &str = "(() => {
   })()";
 
 /// 回放夹具里英雄有交手阵容（`bgPanel.heroes[i].board` 在、阵容里有卡）的帧。
-const BOARD_FRAME: usize = 64;
+const BOARD_FRAME: ReplayFrame = ReplayFrame::BgBoard;
 
 /// 第一个带阵容的英雄组：英雄行中心（指针移上去用）。
 const GROUP_AT_JS: &str = "(() => {
@@ -87,7 +88,7 @@ impl Smoke {
                 push_frame(tab, POOL_FRAME).await?;
                 tab.wait_for("!!document.querySelector('#bg-panel .bg-env')", 5_000)
                     .await
-                    .map_err(|e| format!("{e}（第 {POOL_FRAME} 帧没挂出战棋环境区）"))?;
+                    .map_err(|e| format!("{e}（{POOL_FRAME} 场景没挂出战棋环境区）"))?;
                 tab.eval(ENV_PUSH_JS).await?;
                 raf_settle(tab, 300).await?;
                 let mut steps = J::obj();
@@ -101,8 +102,8 @@ impl Smoke {
         Ok(outcome(
             bad.is_empty(),
             jobj! { "steps" => steps, "bad" => strs(bad) },
-            "战棋环境区（回放第 53 帧 + 改帧）：各行纵向单列、左缘对齐、上下不叠；部落条塞 6 个部落（正常口径）时换到第二行、6 枚都落在条内；\
-             回放第 64 帧带阵容的英雄组：默认收起，指针停在英雄行上展开，悬停中推帧改血量（文字变了）仍展开，移开后立刻仍展开且组挂 linger、300 ms 后收起；\
+            "战棋环境区（真实池语义选帧 + 显式环境模型）：各行纵向单列、左缘对齐、上下不叠；部落条塞 6 个部落（正常口径）时换到第二行、6 枚都落在条内；\
+             首个英雄组有真实非空阵容的语义帧：默认收起，指针停在英雄行上展开，悬停中推帧改血量（文字变了）仍展开，移开后立刻仍展开且组挂 linger、300 ms 后收起；\
              对手 MMR 一行超长英文折成多行（高 ≥ 2 行行高）、内容不被裁（scroll ≤ client）；饰品 chip 写较长英文名时按内容放宽、文字不被截（scrollWidth ≤ clientWidth）、不越出所在行；\
              页面无 panic / 未捕获异常",
         ))
@@ -117,7 +118,7 @@ async fn last_board_steps(tab: &Tab) -> R<J> {
         5_000,
     )
     .await
-    .map_err(|e| format!("{e}（第 {BOARD_FRAME} 帧没挂出带阵容的英雄组）"))?;
+    .map_err(|e| format!("{e}（{BOARD_FRAME} 场景没挂出带阵容的英雄组）"))?;
     raf_settle(tab, 200).await?;
     let mut out = J::obj();
     out.set("idle", tab.eval(BOARD_STATE_JS).await?);
@@ -929,7 +930,7 @@ impl Smoke {
         Ok(outcome(
             bad.is_empty(),
             jobj! { "steps" => steps, "bad" => strs(bad) },
-            "回放第 0 帧留牌格有 .mulligan-card-head；推三选一帧（三张父卡、第一张推荐、带注记）后：舞台空白处 elementFromPoint 都穿透、\
+            "明确 synthetic 评分就绪的留牌模型格有 .mulligan-card-head；推三选一帧（三张父卡、第一张推荐、带注记）后：舞台空白处 elementFromPoint 都穿透、\
              pointer-events none、transform / max-width 都是 none；拖柄中心命中拖柄、最后一次 overlay_set_ignore 载荷含拖柄矩形且不含整块舞台；\
              #arena-draft-options align-content start、三格都有 .arena-draft-card-head，低样本格头行显示样本量 120且三格的格 / 统计格 / 数值计算 opacity 都是 1、filter 都是 none；注记在三格之下、中心 = 三格外缘中点（±1.5px）、\
              背景 = --hm-stage-bg、字色 = --hm-text-2（压在游戏画面上）；只有一枚「推荐」胶囊且在推荐格里，绝对定位、top = -0.8vh（±0.5px）；\

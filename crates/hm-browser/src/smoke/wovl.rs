@@ -132,6 +132,7 @@ pub(super) enum ReplayFrame {
     Constructed,
     Waiting,
     Pool,
+    BgBoard,
     Grave,
 }
 
@@ -142,6 +143,7 @@ impl std::fmt::Display for ReplayFrame {
             Self::Constructed => "opponent-turn-eleven-nine-hand",
             Self::Waiting => "arena-win-settling",
             Self::Pool => "battlegrounds-nonempty-pool",
+            Self::BgBoard => "battlegrounds-first-group-nonempty-board",
             Self::Grave => "both-graves-eight-hand-four-played",
         })
     }
@@ -190,6 +192,38 @@ impl ReplayFrame {
                                 && !t.get("minions").items().is_empty()
                         })
                     })
+            }
+            Self::BgBoard => {
+                in_game
+                    && s.at(&["game", "gameType"]).as_str() == Some("GT_BATTLEGROUNDS")
+                    && yes(&["overlay", "panels", "bg"])
+                    && s.at(&["bgPanel", "heroes"])
+                        .items()
+                        .iter()
+                        .enumerate()
+                        .find(|(_, row)| matches!(row.get("board"), J::Obj(_)))
+                        .is_some_and(|(i, row)| {
+                            let Some(hero) = s.at(&["bg", "heroes"]).items().get(i) else {
+                                return false;
+                            };
+                            if hero.get("heroCardId") != row.get("heroCardId") {
+                                return false;
+                            }
+                            let latest = row.at(&["board", "latest"]);
+                            if latest.is_nullish() {
+                                !hero.get("lastBoard").items().is_empty()
+                            } else {
+                                let n = latest.num();
+                                n.is_finite()
+                                    && n >= 0.0
+                                    && n.fract() == 0.0
+                                    && hero
+                                        .get("boards")
+                                        .items()
+                                        .get(n as usize)
+                                        .is_some_and(|snap| !snap.get("cards").items().is_empty())
+                            }
+                        })
             }
             Self::Grave => {
                 arena
@@ -1554,6 +1588,7 @@ mod replay_selection_tests {
             ReplayFrame::Constructed,
             ReplayFrame::Waiting,
             ReplayFrame::Pool,
+            ReplayFrame::BgBoard,
             ReplayFrame::Grave,
         ] {
             let expected =
@@ -1574,6 +1609,17 @@ mod replay_selection_tests {
                 "{selection} must not fall back"
             );
         }
+    }
+
+    #[test]
+    fn bg_board_requires_source_cards_for_the_first_rendered_group() {
+        let repo = Path::new(env!("CARGO_MANIFEST_DIR")).join("../..");
+        let mut state = replay_frame(&repo, ReplayFrame::BgBoard).expect("actual board");
+        state.get_mut("bg").set("heroes", J::Arr(vec![]));
+        assert!(!ReplayFrame::BgBoard.matches(&state));
+        let mut state = replay_frame(&repo, ReplayFrame::BgBoard).unwrap();
+        state.get_mut("bgPanel").set("heroes", J::Arr(vec![]));
+        assert!(!ReplayFrame::BgBoard.matches(&state));
     }
 
     #[test]
