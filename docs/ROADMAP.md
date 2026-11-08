@@ -377,28 +377,29 @@ cargo xtask pre-push
 - 工具链升级单独立项，验证 Rust / Tauri / Leptos / trunk 兼容性与 Windows 行为，不在修业务时顺手升全部依赖。
 - 持久化只读当前格式，不做旧格式兼容或迁移（§4 D14），旧格式文件走「文件损坏」处理；回退方案必须包含数据形态，不能只回退代码。
 - 业务修复先写能复现旧行为的测试，再改代码，确认测试从红变绿；格式与文档改动不需要镜像测试。
-- 动到 `locales/`、`src/renderer/styles` 或 `crates/hm-ui` 的改动，跑 cargo 门禁前**先 `cargo xtask build-ui`、再补一次
+- 动到 `locales/`、`src/renderer/` 或 `crates/hm-ui` 的改动，跑 cargo 门禁前**先 `cargo xtask build-ui`、再补一次
   `cargo xtask stage-tauri`**：
-  `tauri::generate_context!` 在**编译期**校验 `dist/tauri`，没装配就是 `hm-app` 直接编译失败（报错是 proc macro
-  panicked，看不出跟前端产物有关）。
+  `hm-app` 在**编译期**内嵌 `dist/tauri`（`tauri::generate_context!`）。`dist/tauri` 里没有主窗页时，`crates/hm-app/build.rs`
+  直接报「缺少前端产物」并退出（EN-16 `de410bba`）；装配过、改了前端却没重跑时照样编得过，内嵌的是上一次装配的旧前端，
+  只跑了 build-ui 没跑 stage-tauri 时 `build.rs` 发一条 `cargo:warning` 提醒（C3-21 `4f624fb2`）。
 - **共享开发机上的重型测试一律经全机锁脚本**（路径放环境变量 `HM_HEAVY`，脚本不在仓库里；全机 `flock`、`jobs=2`、`nice 10`），外层用 systemd `--user` scope 设
   `MemoryMax=9500M`（禁 swap，cgroup 内 OOM 会以退出码 137 收场，进程归属不变）。
 - **第三方声明（`THIRD-PARTY-NOTICES.txt`）重新生成需要联网**：`cargo about generate`（`cargo xtask notices`）
   的 `clarify.git` 会从 `raw.githubusercontent.com` 取部分 crate 包内没带的 LICENSE 原文；离线时 cargo-about 会静默
   回退到模板占位（`<year> <owner>` 之类），`cargo xtask notices` 写盘前的占位自检会拒绝写盘。**任何合并只要改了
-  `Cargo.lock` 里的外部包（增删或升版）就要重新生成一次**（经 `$HM_HEAVY`，内部会跑 `cargo metadata --filter-platform`），
+  根 `Cargo.lock` 或 `crates/hm-ui/Cargo.lock` 里的外部包（增删或升版）就要重新生成一次**（经 `$HM_HEAVY`，内部会跑 `cargo metadata --filter-platform`），
   否则 `cargo xtask notices --check` 与 `verify-production-build` 的同步断言会红；升级 `webview2-com-sys` 时还要按其 CHANGELOG 的
   WebView2 SDK 版本号替换 `scripts/licenses/Microsoft.Web.WebView2-<版本>-LICENSE.txt` 与 `xtask/src/tasks/notices.rs` 里的版本号 / SHA-256。
-- **rustls 加密实现（crypto provider）现状（2026-09-24 r7-integ 已统一安装，不再是「计划中」）**：此前本进程 rustls
-  同时挂了 `ring`（`tokio-rustls` 的 hm-app 直接依赖）与 `aws-lc-rs`（reqwest 间接依赖），两者都在场时
-  `CryptoProvider::get_default_or_install_from_crate_features()` 拿不到默认值会直接 `expect` panic，只能靠 Twitch /
-  OBS wss 两处各自在首次用到 TLS 前显式装 `ring` 顶住。**r7-integ（`68f0f1df`/`d88e0fa6`，IR2-J-07）已改为 `run()`
-  启动时统一安装一次 `aws-lc-rs`**，删除了两处分散的懒装 `ring`；新增任何走 rustls 默认 provider 的功能不用再照抄
-  显式安装写法，但仍需确认没有第三方依赖在更早的时间点尝试过用 `ring` 初始化默认 provider（会与启动时的
-  `aws-lc-rs` 安装冲突并 panic）。
+- **rustls 加密实现（crypto provider）现状（2026-09-24 r7-integ 已统一安装，不再是「计划中」）**：本进程 rustls
+  同时挂着 `ring`（`tokio-rustls` 的 hm-app 直接依赖）与 `aws-lc-rs`（reqwest 间接依赖），两者都在场时
+  `CryptoProvider::get_default_or_install_from_crate_features()` 拿不到默认值会直接 `expect` panic，当时靠 OBS
+  `wss://` 首连前把 `ring` 懒装成进程默认顶住（Twitch 一直用 `builder_with_provider(ring)` 显式指定，不读进程默认）。**r7-integ（`68f0f1df`/`d88e0fa6`，IR2-J-07）已改为 `run()`
+  启动时统一安装一次 `aws-lc-rs`**，删除了 OBS 那处懒装 `ring`；新增任何走 rustls 默认 provider 的功能不用再照抄
+  显式安装写法。若有第三方依赖抢在 `run()` 之前装了默认 provider，启动时不会 panic：
+  `tls::install_process_crypto_provider` 只记不改，诊断包 `environment.txt` 的 `tlsProvider` 行写 `preinstalled`，进程默认也就不是 `aws-lc-rs`。
 - **悬浮层 `focusable(false)` 的两个已知取舍**（IR2-J-02，FIX-r5d `4d73713c`）：① 全屏悬浮层设了
-  `WS_EX_NOACTIVATE`（tao `focusable(false)`）后**永远收不到键盘消息**，`makeKeyboardClickable`（折叠标题 Enter /
-  空格）与 Tab 导航在全屏层用不了，键盘可达性只能靠独立面板窗（面板仍可聚焦）承担——这是既定取舍
+  `WS_EX_NOACTIVATE`（tao `focusable(false)`）后**永远收不到键盘消息**，折叠标题的 Enter /
+  空格（hm-ui `overlay/ctx.rs` 的 `FoldHead`，沿用 TS 的 `makeKeyboardClickable`）与 Tab 导航在全屏层用不了，键盘可达性只能靠独立面板窗（面板仍可聚焦）承担——这是既定取舍
   （出自已退役的 FINAL-SPEC v1.1 §6.1 / §6.11，现行 UI-DESIGN-SPEC 没有单列），不是缺陷；② 全屏层里滚奥秘候选 / 长列表靠 Windows「悬停时滚动非活动窗口」
   （Win10/11 默认打开），用户若关闭该系统选项，鼠标停在悬浮层上滚轮会失效（与 Electron 版行为一致）。新增任何
   依赖悬浮层键盘或滚轮事件的交互前，先确认这两条边界是否适用。
@@ -410,13 +411,13 @@ cargo xtask pre-push
 - **渲染层已整体迁到 WASM**（D-IR2-1，批 0～5 随 r7～r15c 完成）：渲染层是 `crates/hm-ui`（Leptos CSR + trunk），契约在 `hm-contract`，
   脚本工具在 `xtask`。改渲染层的验收底线沿用：`cargo test --workspace --all-features` 全绿、`cargo clippy -D warnings`（native + wasm32）、
   层叠冒烟（`cascade-smoke-rs` 工作流）与版式 / 对比度锁（xtask 的 `locks::layout_locks`，hm-contract 的 `tests/css_locks.rs` 按皮肤令牌算深浅两套对比度）全过。D2 截图台是仓库外的历史工具，不作验收底线。
-- 样式表加载顺序是 `tokens.css` → `components-*.css` → `main.css`（`crates/hm-ui/src/boot.rs`）；令牌不生效时删重复 / 冲突声明，不要再叠一层。
-- 源码锁 / grep 型断言（xtask source-locks、golden-diff、i18n-audit 等）先断言扫描面非空（文件读到、块找得到、命中数 > 0）再断言内容，零匹配会静默全绿。
+- 样式表加载顺序：主窗与状态窗是 `tokens.css`、`components-main.css`、`main.css`（`crates/hm-ui/src/boot.rs`），悬浮层是 `tokens.css`、`components-overlay.css`、`overlay.css`（`hm-contract` 的 `overlay::OVERLAY_STYLESHEETS`），两组不混载；令牌不生效时删重复 / 冲突声明，不要再叠一层。
+- 源码锁 / grep 型断言（`xtask/source-locks.d/` 登记的源码文本锁、`cargo xtask golden-diff`、`cargo xtask i18n-audit` 等）先断言扫描面非空（文件读到、块找得到、命中数 > 0）再断言内容，零匹配会静默全绿。
 - `crates/hm-app/tests/fixtures/ts-default-settings.json` 是当前出厂设置的快照（文件名沿用）：增删设置键或改出厂值后用
   `HM_SETTINGS_BLESS=1 cargo test -p hm-app --test settings_compat` 重写，不手改；`settings_compat.rs` 逐字节对拍（U-5 CR-36，E-19 `9121d4e9`）。
 - 宿主并发约定：引擎写入经 `EngineHost` 的具体命令与有界队列，`with` / `read` 只供测试夹具；帧先捕获一次 `EngineFrameInput`，再复用同份卡库、云统计和战绩发布面构建各投影。`facts()` 供只需小事实的独立后台循环读取。
   设置内容与壳层已拆开，设置写盘走 `SettingsState` 锁外路径，品质档案走 `Stores::flush_quality`。`LockRank` 全序现为 17 项（含仅测试的 Engine 秩）；竞技场、卡库、云统计与战绩的锁序在各领域内闭合，卡组库热读使用独立发布句柄。
   不得持存储锁等待引擎命令或同步广播；清除先经引擎命令排出既有产出，再进同一持久化 FIFO，回包前回喂会话与原型历史。
 - 战绩记录 `myHero` / `oppHero` 为具名字段（紧跟 `bgOfferPicks`）。`MatchRecord` / `SavedDeck` 的 `extra` 与 `MATCH_RECORD_KEYS` 已删（E-20 `5543f0bd`），本构建不认识的键读入即丢。
-- Leptos `view!` 属性值里含 `>` 必须加花括号，否则会被当成标签结束（r9 曾因此让战绩回放「下一步」按钮失效）。
-- 手牌久持 / `turnsInHand` 一律按「游戏回合」`gameRound(t) = ceil(t/2)`（双方各走一次算一回合）。
+- Leptos `view!` 属性值里含 `>` 必须加花括号，否则会被当成标签结束（r9 曾因此让战绩回放「下一步」按钮失效，`94da61de`）；现由 hm-ui `source_gate_tests.rs` 的 `view_attributes_have_no_bare_gt` 门禁兜底。
+- 手牌久持 / `turnsInHand` 一律按「游戏回合」`game_round(t) = ceil(t/2)`（`hm-core/src/game_turn.rs`；双方各走一次算一回合）。
