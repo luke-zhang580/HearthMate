@@ -8,6 +8,7 @@
 //! `fixtures/golden/**` 的提交用**该提交自己的** `BLESS.allow` 核对**该提交自己的**改动。
 //!
 //! 用法：
+//! ```text
 //!   cargo xtask golden-diff                          # 不带路径：任何变动都不放行
 //!   cargo xtask golden-diff opp.hand deck.cards      # 自定义允许路径（可多个）
 //!   cargo xtask golden-diff --base <ref>             # 与别的基线比（默认 HEAD）
@@ -16,6 +17,7 @@
 //!   cargo xtask golden-diff --audit --base <ref>     # <ref>..HEAD 逐提交审计 + 工作区
 //!   cargo xtask golden-diff --audit --pr-base <sha> --push-before <sha> --branch <name>   # CI
 //!   cargo xtask golden-diff --audit --full           # 全部历史
+//! ```
 //!
 //! 退出码：0 = 全部变动都在允许范围内（审计模式下「无变动」也是 0）；1 = 有越界变动（逐条打印路径）。
 //!
