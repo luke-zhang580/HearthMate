@@ -45,6 +45,7 @@
 
 use std::cell::{Cell, RefCell};
 
+use hm_contract::overlay::OVERLAY_PANIC_RELOAD_KEY as OVERLAY_RELOAD_KEY;
 use js_sys::{Array, Function, Object, Reflect};
 use wasm_bindgen::prelude::*;
 use wasm_bindgen::JsCast;
@@ -95,11 +96,9 @@ const OVERLAY_HIDE_MS: i32 = 8000;
 const OVERLAY_RELOAD_BACKOFF_MS: [u32; 3] = [1_000, 5_000, 30_000];
 /// 自动重载的统计窗（W1）：只数最近 5 分钟内的。账里是整数毫秒（不链 Rust 浮点格式化 / 解析，体积规约 W-7）。
 const OVERLAY_RELOAD_WINDOW_MS: u64 = 300_000;
-/// 自动重载的记账（W1）：sessionStorage 键，值是统计窗内各次重载的时刻（epoch ms 整数，逗号分隔）。sessionStorage
-/// 跟着窗口走：同窗口 `location.reload` 之后还在，重启应用 / 宿主重建窗口后清零。键名不带点（不像文案键）。
-const OVERLAY_RELOAD_KEY: &str = "hmOverlayPanicReloads";
-/// sessionStorage 不可用时的退路（W1）：账改记在 `window.name`（同一窗口重载后也在），前缀是键名加 `=`；不带这个
-/// 前缀的 name 不是我们的，当空账。
+/// sessionStorage 不可用时的退路（W1）：账改记在 `window.name`（同一窗口重载后也在），前缀是记账键
+/// [`OVERLAY_RELOAD_KEY`]（契约常量；sessionStorage 跟着窗口走，同窗口 `location.reload` 之后还在，重启应用 / 宿主
+/// 重建窗口后清零）加 `=`；不带这个前缀的 name 不是我们的，当空账。
 const OVERLAY_RELOAD_NAME_PREFIX: &str = "hmOverlayPanicReloads=";
 /// panic 时要藏的节点（W1）：`<body>` 下除致命行以外的全部子节点（面板、校准区、主播遮罩、大图、tooltip）。
 const OVERLAY_CONCEAL_SELECTOR: &str = "body > :not(#overlay-fatal)";
@@ -932,22 +931,26 @@ mod tests {
         crate::test_support::i18n_with("zh-CN", pairs)
     }
 
-    /// 「编辑中」选择器点名的页面节点与页面渲染用的是同一份 id 常量：页面改名时这里先红，panic 后的编辑宽限不会悄悄失效。
+    /// 「编辑中」选择器点名的页面节点（四个 id 与卡组库行内编辑表单的类名）与页面渲染用的是同一份常量：页面改名时这里先红，
+    /// panic 后的编辑宽限不会悄悄失效。
     #[test]
-    fn editing_selector_names_the_page_ids() {
-        for id in [
+    fn editing_selector_names_the_page_nodes() {
+        let ids = [
             crate::pages::deck::IMPORT_INPUT_ID,
             crate::pages::deck::OPP_IMPORT_INPUT_ID,
             crate::pages::decklib::FORM_ID,
             crate::pages::builder::LIST_ID,
-        ] {
+        ]
+        .map(|id| format!("#{id}"));
+        let classes = [crate::pages::decklib::EDIT_FORM_CLASS].map(|c| format!(".{c}"));
+        for sel in ids.iter().chain(&classes) {
             let named = MAIN_EDITING_SELECTOR
-                .match_indices(&format!("#{id}"))
+                .match_indices(sel.as_str())
                 .any(|(at, hit)| {
                     !MAIN_EDITING_SELECTOR[at + hit.len()..]
                         .starts_with(|c: char| c.is_ascii_alphanumeric() || c == '-' || c == '_')
                 });
-            assert!(named, "{id}");
+            assert!(named, "{sel}");
         }
     }
 
@@ -1284,6 +1287,7 @@ mod tests {
     #[test]
     fn overlay_reload_without_session_storage_starts_at_first_tier() {
         let t0 = 1_700_000_000_000_u64;
+        assert_eq!(OVERLAY_RELOAD_NAME_PREFIX, format!("{OVERLAY_RELOAD_KEY}="));
         // 两边都读不到：空账，按首次
         assert_eq!(pick_ledger(None, None, OVERLAY_RELOAD_NAME_PREFIX), "");
         assert_eq!(

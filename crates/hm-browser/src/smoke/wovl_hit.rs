@@ -5,9 +5,9 @@
 //! 起页同 [`super::wovl`]（[`Smoke::with_wasm_overlay_opts`]：替身 [`super::MOCK_JS`]，`state` = 回放夹具第 0 帧 + 中文
 //! 词典），另挂：
 //! - [`HIT_JS`]：`__hmHitPush(edit)` 以最近一次下发的帧（含替身 `set_setting` 的回显）为底改帧再下发；`__hmHit()` 按
-//!   hm-ui 的选择器（`geometry.rs` 现读，[`rect_selectors`]）量 DOM 矩形（`Math.round`、零尺寸跳过，同 hit.rs
+//!   契约里的命中选择器（hm-ui 用的同一张表，[`hit_init`] 注入）量 DOM 矩形（`Math.round`、零尺寸跳过，同 hit.rs
 //!   `rounded_rect`），与替身记下的最后一次 `overlay_set_ignore` 载荷比（`x,y,w,h` 串排序后比，节点表顺序不计）；
-//!   `__hmReject(on)` 改替身 `overlay_set_ignore` 的回包（失败信封 = 宿主拒绝，hm-ui 按 `RESEND_BACKOFF_MS` 补排）。
+//!   `__hmReject(on)` 改替身 `overlay_set_ignore` 的回包（失败信封 = 宿主拒绝，hm-ui 按契约的补排退避重发）。
 //! - [`PANIC_JS`]（W-27 / 28）：每次起页在 sessionStorage 记起页次数与时刻；`__hmPanicNow()` 注入一次真 Rust panic。
 //!
 //! **panic 注入**：hm-ui 出货包没有测试钩子（feature `replay` 只带回放 / 测量件，也没有），这里不改生产代码，借 hit.rs
@@ -17,30 +17,35 @@
 //! 的差别：事件派发吞掉内层 trap，外层帧在 panic 标记下继续跑到早退（真 panic 整栈 trap）。hit.rs 改了采样写法（不在
 //! 借用里量矩形）这条路就会失效——场景会报「panic 没触发」，届时要一个正式钩子（见 hb-scenarios.md）。
 
-use std::path::Path;
 use std::time::{Duration, Instant};
 
 use chromiumoxide::cdp::browser_protocol::input;
+use hm_contract::overlay::{
+    OVERLAY_DRAG_HANDLE_SELS, OVERLAY_HIT_RESEND_BACKOFF_MS as RESEND_BACKOFF_MS,
+    OVERLAY_IGNORE_CLOSEST_SEL, OVERLAY_PANIC_RELOAD_KEY as RELOAD_KEY, OVERLAY_RECT_SEL_LOCKED,
+};
 use serde_json::json;
 
 use super::checks::Outcome;
 use super::wovl::OVERLAY_PAGE_WASM;
 use super::Smoke;
-use crate::browser::{sleep, Ctx, Tab, R};
+use crate::browser::{sleep, Tab, R};
 use crate::jobj;
 use crate::json::J;
 
-/// hm-ui 命中矩形选择器所在（`OVERLAY_IGNORE_CLOSEST_SEL` / `OVERLAY_RECT_SEL_LOCKED`）。
-const GEOMETRY: &str = "crates/hm-ui/src/overlay/geometry.rs";
-/// hm-ui `hit.rs` `RESEND_BACKOFF_MS`：被拒后第 n 次补排前的等待（毫秒）；项数即补排上限。
-const RESEND_BACKOFF_MS: [f64; 3] = [50.0, 200.0, 800.0];
 /// 补排间隔的容差：下限扣 `performance.now()` 取整，上限留 rAF 对齐与无头调度的余量。
 const GAP_SLACK_LO: f64 = 3.0;
 const GAP_SLACK_HI: f64 = 500.0;
-/// 一轮退避走完（50 + 200 + 800 ms，各加一帧对齐）之后再留余量的等待。
-const LADDER_WAIT_MS: u64 = 2_200;
-/// hm-ui `fatal.rs` `OVERLAY_RELOAD_KEY`（悬浮层 panic 重载的账：统计窗内各次重载的 epoch ms，逗号分隔）。
-const RELOAD_KEY: &str = "hmOverlayPanicReloads";
+/// 一轮退避走完（契约退避各项之和）之后再留余量的等待：余量给每次补排的 rAF 对齐与无头调度。
+const LADDER_WAIT_MS: u64 = {
+    let mut sum = 1_150;
+    let mut i = 0;
+    while i < RESEND_BACKOFF_MS.len() {
+        sum += RESEND_BACKOFF_MS[i];
+        i += 1;
+    }
+    sum
+};
 /// 自动重载的时刻容差上限（新文档起页晚于 `setTimeout` 到点的部分）。
 const RELOAD_SLACK_MS: f64 = 3_000.0;
 /// 悬浮层首帧挂出（同 wovl 起页的等待条件）。
@@ -50,7 +55,8 @@ const MOUNTED: &str = "!!document.querySelector('#mulligan-options .mulligan-car
 const DRAG_DX: f64 = 20.0;
 const DRAG_DY: f64 = 60.0;
 
-/// 推帧 / 量矩形 / 改替身回包的页内助手（见模块头）。`window.__HM_HIT_SEL__ = { full, locked }` 由驱动端先注入。
+/// 推帧 / 量矩形 / 改替身回包的页内助手（见模块头）。`window.__HM_HIT_SEL__ = { full, locked, handles }` 由驱动端先注入
+/// （[`hit_init`]）。
 const HIT_JS: &str = r"(() => {
   let last = null;
   window.__TAURI__.event.listen('state', (e) => { last = e.payload; });
@@ -95,7 +101,7 @@ const HIT_JS: &str = r"(() => {
     const calls = window.__hmIgnoreCalls(0);
     const lastCall = calls.length ? calls[calls.length - 1] : null;
     const sent = lastCall && lastCall.rects ? keyOf(lastCall.rects) : null;
-    const handles = keyOf(rectsOf([...document.querySelectorAll('.mulligan-handle, .ohm-handle, .arena-draft-handle')]));
+    const handles = keyOf(rectsOf([...document.querySelectorAll(SEL.handles)]));
     const deck = document.getElementById('deck-panel');
     let dupes = 0;
     for (let i = 1; i < calls.length; i += 1)
@@ -123,6 +129,7 @@ const HIT_JS: &str = r"(() => {
 })();";
 
 /// panic 注入与重载记账（见模块头）。`__hmFatal()`：致命行、藏没藏、重载账、起页次数、panic 后最后一次穿透上报、宿主日志。
+/// 重载账的键 `window.__HM_RELOAD_KEY__` 由驱动端先注入（[`hit_init`]）。
 const PANIC_JS: &str = r"(() => {
   try {
     const n = Number(sessionStorage.getItem('hmSmokeLoads') || 0) + 1;
@@ -159,7 +166,7 @@ const PANIC_JS: &str = r"(() => {
     const othersShown = others.filter((c) => getComputedStyle(c).display !== 'none')
       .map((c) => c.id || c.tagName.toLowerCase());
     let ledger = null;
-    try { ledger = sessionStorage.getItem('hmOverlayPanicReloads'); } catch (_) {}
+    try { ledger = sessionStorage.getItem(window.__HM_RELOAD_KEY__); } catch (_) {}
     const calls = window.__HM_CALLS__ || [];
     const ign = calls.filter((c) => c.cmd === 'overlay_set_ignore');
     const lastIgnore = ign.length ? ((ign[ign.length - 1].args || {}).payload || null) : null;
@@ -174,25 +181,18 @@ const PANIC_JS: &str = r"(() => {
   };
 })();";
 
-/// hm-ui 命中矩形选择器原文（整张白名单 / 锁定态去拖柄），从 `geometry.rs` 现读，免得与 hm-ui 漂移。
-fn rect_selectors(repo: &Path) -> R<(String, String)> {
-    let path = repo.join(GEOMETRY);
-    let src = std::fs::read_to_string(&path).ctx(&format!("读 {}", path.display()))?;
-    let pick = |name: &str| -> R<String> {
-        let head = format!("const {name}: &str = \"");
-        let start = src
-            .find(&head)
-            .ok_or_else(|| format!("{GEOMETRY} 里找不到 {name}"))?
-            + head.len();
-        let len = src[start..]
-            .find('"')
-            .ok_or_else(|| format!("{GEOMETRY} 的 {name} 没有收尾引号"))?;
-        Ok(src[start..start + len].to_owned())
+/// 页内助手要的契约常量（hm-ui 用的同一份）：命中选择器（整张白名单 / 锁定态去拖柄 / 三枚拖柄）与 panic 重载账的键。
+fn hit_init() -> String {
+    let sel = jobj! {
+        "full" => OVERLAY_IGNORE_CLOSEST_SEL,
+        "locked" => OVERLAY_RECT_SEL_LOCKED,
+        "handles" => OVERLAY_DRAG_HANDLE_SELS.join(", "),
     };
-    Ok((
-        pick("OVERLAY_IGNORE_CLOSEST_SEL")?,
-        pick("OVERLAY_RECT_SEL_LOCKED")?,
-    ))
+    format!(
+        "window.__HM_HIT_SEL__ = {}; window.__HM_RELOAD_KEY__ = {};",
+        sel.to_compact(),
+        J::from(RELOAD_KEY).to_compact()
+    )
 }
 
 /// CDP 鼠标事件（同 wovl：`buttons` = 当前按下的键位掩码）。
@@ -293,14 +293,7 @@ impl Smoke {
         panic_kit: bool,
         f: impl AsyncFnOnce(&Tab) -> R<T>,
     ) -> R<T> {
-        let (full, locked) = rect_selectors(&self.repo)?;
-        let mut init = vec![
-            format!(
-                "window.__HM_HIT_SEL__ = {};",
-                jobj! { "full" => full, "locked" => locked }.to_compact()
-            ),
-            HIT_JS.to_owned(),
-        ];
+        let mut init = vec![hit_init(), HIT_JS.to_owned()];
         if panic_kit {
             init.push(PANIC_JS.to_owned());
         }
@@ -702,6 +695,7 @@ fn judge_ladder(bad: &mut Vec<String>, tag: &str, step: &J) {
     }
     for (i, (pair, ms)) in calls.windows(2).zip(RESEND_BACKOFF_MS).enumerate() {
         let gap = pair[1].get("t").num() - pair[0].get("t").num();
+        let ms = ms as f64;
         let (lo, hi) = (ms - GAP_SLACK_LO, ms + GAP_SLACK_HI);
         if !(lo..=hi).contains(&gap) {
             bad.push(format!(

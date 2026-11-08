@@ -328,17 +328,6 @@ pub fn page(params: Params, ready: Rc<Ready>) -> impl IntoView {
 mod tests {
     use super::*;
 
-    /// 本文件里某个函数的源码（`fn name(` 到下一个顶格 `}`），源码锁用。
-    fn fn_body(name: &str) -> &'static str {
-        const SRC: &str = include_str!("mod.rs");
-        let head = format!("fn {name}(");
-        let Some(start) = SRC.find(&head) else {
-            panic!("找不到 {head}");
-        };
-        let rest = &SRC[start..];
-        &rest[..rest.find("\n}\n").unwrap_or(rest.len())]
-    }
-
     /// 审计 a #136 / c C-75：同一帧的请求合并成一只 rAF；只有本地重建时由这里核对卡牌大图锚点，有宿主帧时交给卡牌大图
     /// 宿主（不重复核对）；每轮执行后复位。
     #[test]
@@ -355,35 +344,17 @@ mod tests {
         assert!(!plan.take(), "只有宿主帧：只重涂");
     }
 
-    /// A10 白名单：W 待 hm-browser 场景替代：本地重建（展开 / 折叠一块面板）→ 下一帧卡牌大图锚点被核对、协同高亮重涂一次，
-    /// 改 `data-*` 属性不触发（不自激）。
-    ///
-    /// 审计 a #136 / c C-75（源码锁）：壳装上本地重建观察；只看子节点增删、不看属性（防自激），卡牌大图 / tip / 回放打点
-    /// 子树排除；rAF 里先核对锚点再重涂（TS 同序）。
+    /// 卡牌大图 / tip 子树的增删不算本地重建（防自激）；回放打点节点只在测量包里有，出货包的选择器不带这个字样。
+    /// 「本地重建 → 下一帧核对锚点并重涂、改属性不触发」的接线由 hm-browser cascade-smoke（`smoke/wovl_rebuild.rs`）在真页面里断言。
     #[test]
-    fn local_rebuilds_trigger_repaint_and_reconcile() {
-        let page = fn_body("page");
-        assert!(page.contains("install_synergy_repaint(ctx.frame.seq)"));
-        assert!(page.contains("observe_local_rebuilds()"));
-        let observe = fn_body("observe_local_rebuilds");
-        assert!(observe.contains("set_subtree(true)") && observe.contains("set_child_list(true)"));
-        assert!(!observe.contains("set_attributes"), "看属性会自激");
+    fn self_managed_subtrees_skip_local_rebuilds() {
         for sel in ["#card-pop", "#hm-tip"] {
             assert!(SELF_MANAGED_SEL.split(", ").any(|s| s == sel), "{sel}");
         }
-        // 回放打点节点只在测量包里有：开 `replay` 时排除它，出货包的选择器不带这个字样
         assert_eq!(
             SELF_MANAGED_SEL.split(", ").any(|s| s == "#hm-perf"),
             cfg!(feature = "replay"),
             "#hm-perf 只随 feature replay 进选择器"
-        );
-        assert!(fn_body("on_local_mutations").contains("request_repaint(true)"));
-        let run = fn_body("run_repaint");
-        let reconcile = run.find("zoom::reconcile_card_pop()");
-        let repaint = run.find("zoom::synergy_repaint()");
-        assert!(
-            matches!((reconcile, repaint), (Some(c), Some(r)) if c < r),
-            "先核对锚点再重涂"
         );
     }
 

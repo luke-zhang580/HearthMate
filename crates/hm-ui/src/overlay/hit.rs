@@ -23,7 +23,9 @@
 use std::cell::RefCell;
 use std::time::Duration;
 
-use hm_contract::overlay::{OverlayIgnoreRequest, OverlayRectVM};
+use hm_contract::overlay::{
+    OverlayIgnoreRequest, OverlayRectVM, OVERLAY_HIT_RESEND_BACKOFF_MS as RESEND_BACKOFF_MS,
+};
 use leptos::prelude::*;
 use wasm_bindgen::closure::Closure;
 use wasm_bindgen::{JsCast, JsValue};
@@ -42,9 +44,6 @@ use crate::bridge::document;
 const RECT_MIN_INTERVAL_MS: f64 = 16.0;
 /// rAF 对齐后的间隔抖动余量（[`gap_ok`]）。
 const FRAME_JITTER_MS: f64 = 4.0;
-/// 上报被宿主拒绝后补排的递增退避（毫秒，第 n 次补排等第 n 项，[`settle_record`]）：宿主短暂繁忙时撑过约 1 s，不在
-/// 约 3 帧内把补排用光（R15）；项数即补排上限，用尽后一直拒绝时不再补排、不刷日志。
-const RESEND_BACKOFF_MS: [u64; 3] = [50, 200, 800];
 /// 面板根（落位引擎的四块面板，`ctx::panel_root_class` 恒带 `panel`）：内部变更交给尺寸观察。
 const PANEL_SEL: &str = ".panel";
 /// 观察的属性（TS `attributeFilter`）：`data-locked` 翻转时拖柄进出上报集合（D-8），必须重采一次。

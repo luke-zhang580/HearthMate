@@ -1,14 +1,11 @@
-//! 悬浮层的 CSS / 文案源码锁：落位与锁定态（G32–G35）、告警行 / 教练行 / 推荐胶囊 / 环境区卡名（G36–G39）、
-//! 解锁态角标的非层叠一半（IR2-F-10 / F-23）与两条文案、压暗行对比度反证的字面锁一半。依赖层叠求值的断言不在
-//! 这里，归台账 D2 类。
-//!
-//! 三枚拖柄表读 hm-ui `crates/hm-ui/src/overlay/geometry.rs` 的 `OVERLAY_DRAG_HANDLE_SELS`（同一张表，命中矩形与
-//! 锁定态隐藏规则两侧共用）；标题行读 hm-ui 三个标题行组件。
+//! 悬浮层的 CSS / 文案源码锁：落位、教练行 / 推荐胶囊 / 环境区卡名、两条文案、压暗行对比度反证的字面锁一半。依赖
+//! 层叠求值的断言不在这里，归台账 D2 类；锁定态拖柄与拉伸把手、独立面板窗拖动区、解锁态角标说明、告警行省略已改成
+//! hm-browser cascade-smoke 的 `LAYOUT-OVL-LOCK` / `LAYOUT-OVL-SOLO` / `LAYOUT-OVL-PANEL` 在真页面里量。
 
 use serde_json::{Map, Value};
 
 use super::{
-    index_of, locale, must, must_not, read, read_raw, rust_str_list, strip_block_comments, text,
+    index_of, locale, must, must_not, read, read_raw, strip_block_comments, text,
     without_at_blocks, COMP_OVERLAY, OVERLAY, TOKENS,
 };
 use crate::util::js_re;
@@ -41,38 +38,6 @@ fn locales() -> (Map<String, Value>, Map<String, Value>) {
 
 /* ───────────────────────── 落位与锁定态 ───────────────────────── */
 
-/// 锁定态三枚拖柄淡出且不接指针、拉伸把手收起；Alt 临时交互给面板描边（D-8，G32）。
-#[test]
-fn d_8_locked_drag_handles_fade_and_grip_hides() {
-    let css = read_raw(OVERLAY);
-    let hidden = rule_at_line(
-        &css,
-        "html[data-locked='true'] .arena-draft-stage .arena-draft-handle,\nhtml[data-locked='true'] .mulligan-stage .mulligan-handle,\nhtml[data-locked='true'] .ohm-stage .ohm-handle",
-    );
-    must(hidden, "opacity: 0;", "锁定态拖柄要淡出");
-    must(hidden, "pointer-events: none;", "锁定态拖柄不接指针");
-    // 每一枚拖柄都要有对应的锁定态隐藏规则（与命中矩形那一侧同一张表：hm-ui geometry.rs）
-    let handles = rust_str_list(
-        &read("crates/hm-ui/src/overlay/geometry.rs"),
-        "OVERLAY_DRAG_HANDLE_SELS:",
-        "三枚拖柄表",
-    );
-    assert_eq!(handles.len(), 3, "拖柄表不再是三枚：{handles:?}");
-    for h in &handles {
-        assert!(hidden.contains(&format!(" {h}")), "缺 {h} 的锁定态隐藏规则");
-    }
-    must(
-        rule_at_line(&css, "html[data-locked='true'] .panel > .resize-grip"),
-        "display: none;",
-        "锁定态拉伸把手要收起",
-    );
-    must(
-        rule_at_line(&css, "html[data-peek='true'] .panel:not(.streamer-mask)"),
-        r"outline: 1px solid var\(--hm-accent-line\);",
-        "Alt 临时交互要给面板描边",
-    );
-}
-
 /// 面板高度按缩放前坐标写；奥秘候选独立按视口、字号与用户倍率缩放一次（UI-06）。
 #[test]
 fn ui_06_panel_max_height_and_secret_font_scale() {
@@ -100,27 +65,6 @@ fn ui_06_panel_max_height_and_secret_font_scale() {
     );
 }
 
-/// 独立面板窗整窗兜底可拖——面板被藏（非本模式 / 数据未到）时也不是拖不动的空白窗（IR-F-02，G34）。
-#[test]
-fn ir_f_02_solo_window_drag_region_fallback() {
-    let css = read_raw(OVERLAY);
-    // 窗口无边框：页面里没有拖动区就拖不走、关不掉。整窗打底 drag，面板本体挖回 no-drag，
-    // 标题栏再设 drag——面板在时只有标题栏能拖（行为不变），面板被藏时整窗可拖
-    for (sel, value) in [
-        ("body.solo-panel", "drag"),
-        ("body.solo-panel .panel", "no-drag"),
-        ("body.solo-panel .panel-header", "drag"),
-        // 面板外的可交互层（卡牌大图里的生成池搜索框）也要挖回 no-drag，不然点进去就成了拖窗口
-        ("body.solo-panel #card-pop", "no-drag"),
-    ] {
-        must(
-            rule_at_line(&css, sel),
-            &format!("-webkit-app-region: {value};"),
-            sel,
-        );
-    }
-}
-
 /// 独立面板窗的设置提示与实际行为一致（按模式分窗、全屏层保留贴屏部件；IR-F-03，G35）。
 #[test]
 fn ir_f_03_extra_windows_hint_matches_behavior() {
@@ -139,25 +83,6 @@ fn ir_f_03_extra_windows_hint_matches_behavior() {
 }
 
 /* ───────────────────────── 告警行、教练行与推荐胶囊 ───────────────────────── */
-
-/// 告警行正文不再按 12 个 UTF-16 单元硬截，截断交给 CSS 按宽度省略：这里锁样式一半（IR-F-12，G36）。
-/// 渲染层不截字的那一半不在这里。
-#[test]
-fn ir_f_12_alert_line_ellipsis_by_css() {
-    // 宽度截断的前提：行 nowrap + overflow:hidden，正文可收缩（min-width:0）且带省略号
-    let css = read_raw(COMP_OVERLAY);
-    let line = rule_body_nc(&css, ".alert-line {");
-    must(&line, "white-space: nowrap;", ".alert-line 要 nowrap");
-    must(&line, "overflow: hidden;", ".alert-line 要裁切");
-    let txt = rule_body_nc(&css, ".alert-line .txt {");
-    must(&txt, "text-overflow: ellipsis;", ".txt 要省略号");
-    must(&txt, "overflow: hidden;", ".txt 要裁切");
-    must(
-        &txt,
-        "min-width: 0;",
-        ".txt 缺 min-width:0：flex 子项不收缩，省略号出不来",
-    );
-}
 
 /// 教练行 / 设置提示按实际把手写「右下角」，锁定提示写全三条解锁路径（含锁定热键；IR-F-19，G37）。
 #[test]
@@ -259,36 +184,6 @@ fn ir_f_10_trinket_chip_max_width_full_row() {
 }
 
 /* ───────────────────────── 解锁态角标与文案 ───────────────────────── */
-
-/// 解锁态工具条 / 拉伸把手常显、回合计时图标用正文色；解锁态有开锁角标、锁定态有锁标（IR2-F-10 / F-23）。这里锁
-/// 非层叠的一半：三块面板标题行都有带说明文案键的开锁角标，说明文案两种语言都在。常显 / 色值 / 两态 display
-/// 的层叠求值归台账 D2 类。
-#[test]
-fn ir2_f_10_f_23_title_rows_have_unlock_badge_with_tip() {
-    for (file, id) in [
-        ("crates/hm-ui/src/overlay/deck/header.rs", "deck-title"),
-        ("crates/hm-ui/src/overlay/opp/header.rs", "opp-title"),
-        ("crates/hm-ui/src/overlay/bg/mod.rs", "bg-title"),
-    ] {
-        let src = read(file);
-        let at = src
-            .find(&format!("id=\"{id}\""))
-            .unwrap_or_else(|| panic!("{file} 找不到 #{id}"));
-        let unlock = index_of(&src, "class=\"unlock-badge\"", at)
-            .unwrap_or_else(|| panic!("{id}：标题行没有 .unlock-badge"));
-        let tag_end = index_of(&src, ">", unlock).unwrap_or(src.len());
-        assert!(
-            src[unlock..tag_end].contains("data-i18n-tip=\"overlay.unlockedTip\""),
-            "{id}：开锁角标没挂 overlay.unlockedTip 说明"
-        );
-    }
-    let (zh, en) = locales();
-    assert!(
-        !text(&zh, "overlay.unlockedTip").is_empty()
-            && !text(&en, "overlay.unlockedTip").is_empty(),
-        "overlay.unlockedTip 缺语言"
-    );
-}
 
 /// 战棋今日一行英文数量不再贴在「Top 4」后（「Top 4 2」读成「前 42」；IR2-F-21）。
 #[test]

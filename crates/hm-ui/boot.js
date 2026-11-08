@@ -8,10 +8,9 @@
 // src/boot.rs 的 Params::parse / Page::for_window 相同：URL 里有 `page` 参数（取最后一个）时只看它，
 // overlay / status → 悬浮层包；没有时看 Tauri 窗口 label，存在且不是 main → 悬浮层包；其余主窗包。
 // 悬浮层包的文件名固定（trunk 第二条 rel="rust" 链接的产物不加 hash），与主窗胶水 JS 同目录。
-// 两侧规则的对拍：共享向量 boot-vectors.json 由 Rust 原生单测 boot::tests::page_rules_match_the_shared_boot_vectors 读；
-// JS 侧原有的向量用例（截取下面两行标记之间的三个函数放进沙箱跑）随 r15 删 TS 删除（docs/archive/rust-ts-test-ledger.md
-// hmUiBootRules 行），现在本文件只由 hm-browser 冒烟在 Chromium 里实际执行（TSPORT-B-01～03 与全部开 hm-ui 页的场景）。
-// 段内仍只放只读 location / window 的纯函数、别引用段外的名字，便于以后恢复向量对拍。
+// 两侧规则的对拍：共享向量 boot-vectors.json 的 page 段由 Rust 原生单测 boot::tests::page_rules_match_the_shared_boot_vectors
+// 读，JS 一侧由 hm-browser 冒烟（smoke/tsport_b.rs）截取下面两行标记之间的三个函数放进沙箱逐条跑（同一份产物 boot.js）。段内只放
+// 只读 location / window 的纯函数、别引用段外的名字，沙箱才跑得起来。
 const el = document.querySelector('script[data-hm-boot]');
 
 // <boot-rules>
@@ -52,7 +51,8 @@ function wantsOverlay() {
 // 首屏预写皮肤（R13-X2；同 TS `skin.ts` primeSkinFromCache 与 src/skin.rs prime_from_cache 的口径）：主窗包在 import
 // 胶水 JS 之前就把上次生效的 token 铺到 <html> 上。此前只有挂载时的 prime_from_cache，要等 wasm 下载、编译、挂载之后才跑，
 // 浅色 / 自定义皮肤每次冷启动先看一段 tokens 默认深色。规则逐项同 TS：`hm.skin.enabled` 为 "false" 不写；`hm.skin.vars`
-// 只收键名合 `^--hm-[a-z0-9-]+$`、值是字符串且不超过 200 字的项（防被篡改的 localStorage 注入任意 CSS 属性）；
+// 只收键名合 `^--hm-[a-z0-9-]+$`、值是字符串且不超过 200 个 UTF-16 码元的项（防被篡改的 localStorage 注入任意 CSS 属性；
+// 与 src/skin.rs 读同一份向量 boot-vectors.json 的 skinVars 段，hm-browser 冒烟在 Chromium 里对拍）；
 // `hm.skin.meta` 的 base=light 挂 data-base 与 color-scheme，classScheme=frame 挂 data-class-scheme。localStorage 读不到、
 // 缓存损坏都静默跳过。悬浮层 / 状态页包不预写（TS 悬浮层本来就不调：缓存各宿主共用，面板面明暗按宿主而异）。
 // 挂载后 prime_from_cache 再按同一份缓存写一遍（幂等），并接手「上一批键」的记账。CSSOM 写法在 CSP style-src 'self' 下合法。

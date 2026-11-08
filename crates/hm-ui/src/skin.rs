@@ -28,6 +28,7 @@
 
 use std::cell::{Cell, RefCell};
 
+use hm_contract::jsfmt::utf16_len;
 use hm_contract::skin::{SkinFrameVM, SkinTone, SkinVM};
 use hm_contract::types::{SkinClassScheme, SkinSemanticScheme};
 use js_sys::Array;
@@ -43,7 +44,8 @@ use crate::state::StateSignal;
 const CACHE_KEY: &str = "hm.skin.vars";
 const CACHE_META_KEY: &str = "hm.skin.meta";
 const ENABLED_KEY: &str = "hm.skin.enabled";
-/// 缓存值长度上限（同 TS：防被篡改的 localStorage 注入超长 CSS）
+/// 缓存值长度上限（同 TS：防被篡改的 localStorage 注入超长 CSS）。按 UTF-16 码元计，同宿主口径与 `boot.js` 的
+/// `value.length`：满是 emoji 的值两侧判定一致。
 const MAX_VAR_VALUE_LEN: usize = 200;
 /// 底图令牌（宿主产出 `none` 或 `url("<src>")`）
 const PANEL_IMAGE: &str = "--hm-panel-image";
@@ -69,7 +71,7 @@ pub fn sanitize_cached_vars(raw: &str) -> Vec<(String, String)> {
     map.into_iter()
         .filter_map(|(k, v)| match v {
             serde_json::Value::String(s)
-                if is_skin_var_name(&k) && s.chars().count() <= MAX_VAR_VALUE_LEN =>
+                if is_skin_var_name(&k) && utf16_len(&s) <= MAX_VAR_VALUE_LEN =>
             {
                 Some((k, s))
             }
@@ -655,6 +657,38 @@ mod tests {
         assert!(!is_skin_var_name("--panel-alpha"));
         assert!(!is_skin_var_name("color"));
         assert!(!is_skin_var_name("--hm-x;background:url(x)"));
+    }
+
+    /// 首屏预写的 token 白名单与值长上限与 `boot.js` 读同一份向量（`boot-vectors.json` 的 `skinVars` 段；JS 一侧由
+    /// hm-browser cascade-smoke（`smoke/tsport_b.rs`）在 Chromium 里跑产物 boot.js）。值长按 UTF-16 码元计，同宿主口径。
+    #[test]
+    fn cached_vars_follow_the_shared_boot_vectors() {
+        let all: serde_json::Value =
+            serde_json::from_str(include_str!("../boot-vectors.json")).expect("向量是 JSON");
+        let vectors = all["skinVars"].as_array().expect("skinVars 段是数组");
+        let mut cache = serde_json::Map::new();
+        for v in vectors {
+            let key = v["key"].as_str().expect("key 是字符串");
+            let value = match (v["repeat"].as_str(), v["times"].as_u64()) {
+                (Some(unit), Some(n)) => {
+                    serde_json::Value::String(unit.repeat(usize::try_from(n).expect("times")))
+                }
+                _ => v["value"].clone(),
+            };
+            assert!(
+                cache.insert(key.to_owned(), value).is_none(),
+                "键重复：{key}"
+            );
+        }
+        let kept: Vec<String> = sanitize_cached_vars(&serde_json::Value::Object(cache).to_string())
+            .into_iter()
+            .map(|(k, _)| k)
+            .collect();
+        for v in vectors {
+            let key = v["key"].as_str().unwrap_or_default();
+            let want = v["primed"].as_bool().expect("primed 是布尔");
+            assert_eq!(kept.iter().any(|k| k == key), want, "{v}");
+        }
     }
 
     #[test]

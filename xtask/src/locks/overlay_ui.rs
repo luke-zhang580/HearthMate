@@ -3,13 +3,15 @@
 //! 读 hm-ui 源码的前提：
 //! - 样式表加载顺序：hm-ui `boot.rs` 的 `Page::stylesheets`；
 //! - 渲染层确实有产出点：`crates/hm-ui/src/overlay/bg/`、`crates/hm-ui/src/overlay/arena/stage.rs`、
-//!   `crates/hm-ui/src/overlay/stage/mulligan.rs`；
-//! - 三块面板标题行的锁定角标：hm-ui 三个标题行组件（`deck/header.rs`、`opp/header.rs`、`bg/mod.rs`；从
-//!   `id="<标题>"` 起到该行开锁角标为止）。
+//!   `crates/hm-ui/src/overlay/stage/mulligan.rs`。
+//!
+//! HUD 胶囊组的收缩折行、锁定角标（带锁图标、不挂 aria-hidden 的按钮，Alt 窥视时换强调色并接指针）已改成
+//! hm-browser cascade-smoke 的 `LAYOUT-OVL-PANEL` /
+//! `LAYOUT-OVL-LOCK` 在真页面里量。
 
 use super::{
-    flat_rules, forced_colors_block, index_of, must, must_not, overlay_sheet_names, read,
-    rule_body, rust_sources, strip_block_comments, COMP_OVERLAY, MAIN, OVERLAY, TOKENS,
+    flat_rules, forced_colors_block, must, must_not, overlay_sheet_names, read, rule_body,
+    rust_sources, strip_block_comments, COMP_OVERLAY, MAIN, OVERLAY, TOKENS,
 };
 use crate::util::js_re;
 
@@ -31,40 +33,6 @@ fn light_backing_list_excludes_bg_hero_row() {
         rule_body(&css, ".bg-hero-row.next-opp .name {"),
         "font-weight: 600",
         ".bg-hero-row.next-opp .name 只留字重",
-    );
-}
-
-/// HUD 胶囊组可收缩、单行高度内折行整枚隐藏；标题有下限 / 整词不缩（D2-04）。
-#[test]
-fn d2_04_hud_pills_shrink_and_wrap_within_one_row() {
-    let css = read(COMP_OVERLAY);
-    let hud = rule_body(&css, ".hud-pills,\n#deck-hp,\n#opp-hp {");
-    must(hud, "flex: 0 1 auto;", "胶囊组不收缩：标题会被挤到宽 0");
-    must(hud, "min-width: 0;", "胶囊组缺 min-width: 0");
-    must(
-        hud,
-        "flex-wrap: wrap;",
-        "放不下的胶囊要整枚折走，而不是越出面板",
-    );
-    must(hud, "height: 18px;", "胶囊组单行高");
-    must(hud, "overflow: hidden;", "胶囊组裁掉折走的那行");
-    must_not(hud, "flex: none", "胶囊组不得 flex: none");
-    must(
-        rule_body(&css, "#deck-title {"),
-        "min-width: 4em;",
-        "#deck-title 缺下限",
-    );
-    // `#opp-title {` 也是通用标题规则选择器列表的结尾：取单独那条（以右括号开头的下一条规则）
-    must(
-        rule_body(&css, "}\n#opp-title {"),
-        "flex: none;",
-        "#opp-title 整词不缩",
-    );
-    // overlay.css 的 .panel-hp 同口径（此前被 id 选择器的 flex: none 压住）
-    must(
-        rule_body(&read(OVERLAY), ".panel-hp {"),
-        "flex: 0 1 auto;",
-        ".panel-hp 应可收缩",
     );
 }
 
@@ -167,70 +135,6 @@ fn ui_07_no_backdrop_filter_and_text_halo_tokens() {
         ),
         r"text-shadow: var\(--hm-text-halo\);",
         "data-halo=on 的面板文字没吃光晕",
-    );
-}
-
-/// hm-ui 某块面板的标题行：从 `id="<id>"` 起到该行开锁角标的开标签结束（含）。标题行的锁定角标在它之前；
-/// 战棋面板的两枚角标由同文件的 `lock_badges` 生成，切片同样覆盖到那段 `view!`。
-fn title_row(file: &str, id: &str) -> String {
-    let src = read(file);
-    let at = src
-        .find(&format!("id=\"{id}\""))
-        .unwrap_or_else(|| panic!("{file} 找不到 #{id}"));
-    let unlock = index_of(&src, "class=\"unlock-badge\"", at)
-        .unwrap_or_else(|| panic!("{file} 的 #{id} 之后没有开锁角标"));
-    let end = index_of(&src, ">", unlock).map_or(src.len(), |e| e + 1);
-    src[at..end].to_string()
-}
-
-/// 卡组 / 对手 / 战棋三块面板标题行（hm-ui 组件文件, 标题 id）。
-const TITLE_ROWS: [(&str, &str); 3] = [
-    ("crates/hm-ui/src/overlay/deck/header.rs", "deck-title"),
-    ("crates/hm-ui/src/overlay/opp/header.rs", "opp-title"),
-    ("crates/hm-ui/src/overlay/bg/mod.rs", "bg-title"),
-];
-
-/// 卡组 / 对手 / 战棋面板标题行都有锁定角标（i-lock + 说明 tip），只在锁定态显示，且是可点的解锁键
-/// （UX-3 + IR2-G-04）。
-#[test]
-fn ux_3_ir2_g_04_title_rows_carry_clickable_lock_badge() {
-    for (file, id) in TITLE_ROWS {
-        let row = title_row(file, id);
-        assert!(
-            row.contains("class=\"lock-badge\""),
-            "#{id} 所在标题行没有锁定角标"
-        );
-        // 角标是 <button>（此前 aria-hidden 的 span，锁定后悬浮层里没有任何解锁点；IR2-G-04）
-        must(
-            &row,
-            r#"<button\s+type="button"\s+class="lock-badge""#,
-            &format!("#{id} 的锁定角标不是按钮"),
-        );
-        must_not(
-            &row,
-            r#"class="lock-badge"[^>]*aria-hidden"#,
-            "解锁键不能对读屏隐藏",
-        );
-        must(&row, r#"data-i18n-tip="overlay\.lockBadge\.tip""#, id);
-        must(&row, r#"data-i18n-aria="overlay\.lockBadge\.aria""#, id);
-        must(&row, r##"href="#i-lock""##, id);
-    }
-    let css = read(OVERLAY);
-    must(
-        rule_body(&css, "\n.lock-badge {"),
-        "display: none;",
-        "解锁态不该常挂锁标",
-    );
-    must(
-        rule_body(&css, "html[data-locked='true'] .lock-badge {"),
-        "display: inline-flex;",
-        "锁定态要露出锁标",
-    );
-    // 按住 Alt（data-peek）时接指针并亮起
-    must(
-        rule_body(&css, "html[data-peek='true'] .lock-badge {"),
-        "pointer-events: auto;",
-        "窥视态锁标要接指针",
     );
 }
 

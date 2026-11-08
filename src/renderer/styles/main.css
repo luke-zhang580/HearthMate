@@ -15,7 +15,7 @@
   padding: 0;
 }
 
-/* [LOCK] renderShellFixes P2-25：`html,\nbody { … color-scheme: dark; }` 字面锁定。
+/* [LOCK] 冒烟 LAYOUT-PAGES 量主窗根元素的计算 color-scheme 为 dark。
    原生控件（search 清除按钮/放大镜、下拉、滚动条…）走深色，与 overlay.css 同口径。 */
 html,
 body {
@@ -598,7 +598,7 @@ html[data-base='light'] .hm-cardrow.depleted .name > span {
 }
 
 /* ---------- 表单（外观全在 tokens.css） ---------- */
-/* [LOCK] renderShellFixes P2-25：选择器组与换行逐字锁定（组卡器搜索框吃到深色输入样式）。
+/* 组卡器搜索框与其余文本框同组，吃同一套深色输入样式。
    尺寸 / 底色 / 边框 / 圆角 / 聚焦环都在 tokens.css，这里只留主窗表单的竖向节奏。 */
 textarea,
 input[type='text'],
@@ -608,7 +608,7 @@ input[type='search'] {
   margin-bottom: 10px;
 }
 
-/* [LOCK] `input[type='search']:focus,\nselect:focus` 选择器组（含换行与随后的左花括号）字面保留；
+/* [LOCK] 冒烟 LAYOUT-PAGES 量组卡器搜索框聚焦后的样式与普通文本框聚焦时一致；
    聚焦描边由 tokens.css 统一给出，这里只关掉浏览器默认 outline。 */
 input[type='search']:focus,
 select:focus {
@@ -668,8 +668,8 @@ select:focus {
   width: 100%;
 }
 
-/* [LOCK] renderShellFixes P2-25：`.matches-filters input[type='search']` 规则体内
-   必须含 width/height/margin-bottom 三条字面（显式还原筛选区的行内尺寸）。 */
+/* [LOCK] 冒烟 LAYOUT-PAGES 量战绩两枚文字筛选框：宽在 140–220px、高随内容、下外边距 0
+   （显式还原筛选区的行内尺寸）。 */
 .matches-filters input[type='search'] {
   width: auto;
   height: auto;

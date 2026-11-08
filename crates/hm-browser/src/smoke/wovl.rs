@@ -13,6 +13,7 @@
 use std::path::Path;
 
 use chromiumoxide::cdp::browser_protocol::{emulation, input};
+use hm_contract::overlay::OVERLAY_PENDING_ECHO_TIMEOUT_MS;
 use serde_json::json;
 
 use super::checks::Outcome;
@@ -34,12 +35,20 @@ mod pg;
 #[path = "wovl_mulligan.rs"]
 mod mulligan;
 
+/// 悬浮层本地重建接线：子模块，复用本模块私有的起页 / 推帧 / 稳定助手。
+#[path = "wovl_rebuild.rs"]
+mod rebuild;
+
+/// 布局类源码锁迁来的悬浮层场景（LAYOUT-OVL-*）：子模块，同样复用本模块私有助手。
+#[path = "wovl_layout.rs"]
+mod ovl_layout;
+
 /// WASM 悬浮层页（相对 frontendDist）。r15 删 TS 悬浮层后它就是唯一的悬浮层页 [`super::OVERLAY_PAGE`]，这里留同名别名，
 /// A10 W-ovl 各场景的写法不变。
 pub const OVERLAY_PAGE_WASM: &str = super::OVERLAY_PAGE;
 const REPLAY: &str = "crates/hm-ui/fixtures/overlay-replay.ndjson";
-/// 待回显超时（hm-ui `overlay::drag::PENDING_ECHO_TIMEOUT_MS` = 1500）之后再留的余量。
-const ECHO_TIMEOUT_MS: u64 = 1500;
+/// 待回显超时（契约常量，hm-ui 拖拽松手后按它等宿主回显）。
+const ECHO_TIMEOUT_MS: u64 = OVERLAY_PENDING_ECHO_TIMEOUT_MS as u64;
 
 /// 页面里改帧再下发：`__hmPush(s => ({ ...s, settings: { ...s.settings, x: 1 } }))`，返回新 seq。改过的帧留在页面里，
 /// 下一次在它上面接着改（替身自己的 `getState()` 不随 `emit` 变）。

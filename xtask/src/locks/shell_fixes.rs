@@ -1,7 +1,9 @@
-//! 渲染层 / 悬浮层样式 / 窗口壳修复的回归锁（CSS / 文案那一半），外加「战场部件不吃鼠标」。
+//! 渲染层 / 悬浮层样式 / 窗口壳修复的回归锁（CSS / 文案那一半）。
 //!
 //! 读 `src/renderer/styles/*.css` / `locales/*.json`；渲染层前提读 hm-ui，契约前提读 Rust 契约真源。纯函数一半
-//! （几何、柱高、协同键）有 hm-ui / 宿主原生用例，不在这里。
+//! （几何、柱高、协同键）有 hm-ui / 宿主原生用例，不在这里。独立面板窗去框与拖动区、搜索框皮肤、面板标题收缩、手牌标记
+//! 胶囊与舞台、留牌舞台、奥秘浮窗穿透已改成 hm-browser cascade-smoke 的 `LAYOUT-OVL-SOLO` / `LAYOUT-PAGES` /
+//! `LAYOUT-OVL-PANEL` / `LAYOUT-OVL-STAGE` 在真页面里量。
 
 use super::{locale, must, must_not, read, read_raw, slice_to, text, MAIN, OVERLAY};
 use crate::util::js_re;
@@ -10,28 +12,6 @@ use crate::util::js_re;
 fn rule_from(css: &str, sel: &str) -> String {
     css.find(sel)
         .map_or(String::new(), |at| slice_to(css, at, "}", at).to_string())
-}
-
-/// body.solo-panel 同时给出可拖标题栏与无边框窗内的圆角/边框/投影清零（P1-2）。
-#[test]
-fn p1_2_solo_panel_frame_reset_and_drag_header() {
-    let css = read_raw(OVERLAY);
-    let panel = match (
-        css.find("body.solo-panel .panel {"),
-        css.find("body.solo-panel .panel-header {"),
-    ) {
-        (Some(a), Some(b)) if b > a => &css[a..b],
-        _ => "",
-    };
-    assert!(!panel.is_empty(), "缺少 body.solo-panel .panel 规则");
-    for decl in ["border-radius: 0;", "border: none;", "box-shadow: none;"] {
-        assert!(panel.contains(decl), "body.solo-panel .panel 缺 {decl}");
-    }
-    must(
-        &css,
-        r"body\.solo-panel \.panel-header \{[^}]*-webkit-app-region: drag;",
-        "独立窗标题栏要可拖",
-    );
 }
 
 /// 交手阵容显隐交给 CSS :hover，重建 #bg-main 不再把展开态弄丢（P2-21）。渲染层一半读 hm-ui
@@ -71,39 +51,6 @@ fn p2_21_last_board_shown_by_css_hover() {
         r"\.bg-last-board\.hidden \{",
         ".bg-last-board.hidden 规则又回来了",
     );
-}
-
-/// 组卡器搜索框吃到深色输入框样式，且不改动战绩筛选区的行内尺寸（P2-25）。
-#[test]
-fn p2_25_search_input_dark_and_filters_unchanged() {
-    let css = read_raw(MAIN);
-    must(
-        &css,
-        r"textarea,\s*\ninput\[type='text'\],\s*\ninput\[type='password'\],\s*\ninput\[type='number'\],\s*\ninput\[type='search'\] \{",
-        "基础输入框组没纳入 search",
-    );
-    must(
-        &css,
-        r"input\[type='search'\]:focus,\s*\nselect:focus \{",
-        "search 的焦点样式不见了",
-    );
-    // 原生控件整体走深色（与 overlay.css 的 html,body{color-scheme:dark} 同口径）
-    must(
-        &css,
-        r"html,\s*\nbody \{[^}]*color-scheme: dark;",
-        "main.css 缺 color-scheme: dark",
-    );
-    // 战绩筛选区显式还原 width/height/margin，避免被新纳入的基础组改样
-    let filters = css
-        .find(".matches-filters input[type='search'] {")
-        .map_or("", |at| &css[at..]);
-    let rule = &filters[..filters.find('}').unwrap_or(filters.len())];
-    for decl in ["width: auto;", "height: auto;", "margin-bottom: 0;"] {
-        assert!(
-            rule.contains(decl),
-            ".matches-filters input[type='search'] 缺 {decl}"
-        );
-    }
 }
 
 /// 组卡器标准过滤过期提示的文案（X-07）。
@@ -203,84 +150,13 @@ fn p2_27_place_wall_fits_full_bar() {
     );
 }
 
-/// .panel-title 补 min-width:0，ellipsis 真正生效（P2-28）。
-#[test]
-fn p2_28_panel_title_can_shrink() {
-    let css = read_raw(OVERLAY);
-    let title = rule_from(&css, ".panel-title {");
-    assert!(
-        title.contains("min-width: 0;"),
-        ".panel-title 缺 min-width:0"
-    );
-    assert!(title.contains("text-overflow: ellipsis;"));
-    // 与 .panel-sub 同口径
-    assert!(rule_from(&css, ".panel-sub {").contains("min-width: 0;"));
-}
-
-/// 面板行走 .row 五通道，屏上标记层走 .ohm-chip 胶囊（两套各司其职；P2-29 的后继）。
-#[test]
-fn p2_29_rows_and_hand_marker_chips_stay_separate() {
-    let css = read_raw(OVERLAY);
-    assert!(css.len() > 1000, "扫描面为空，断言不作数");
-    // 通道 ①：身份已知 / 卡组联动都走行的左缘 2px accent
-    must(
-        &css,
-        r"\.row\.linked::before,\s*\n\.row\.known::before \{",
-        "行左缘通道",
-    );
-    must(&css, r"\.row\.gift \{", "礼物行");
-    must(&css, r"\.row\.age-old \.cnt \{", "久持只压右端胶囊");
-    // 标记层：胶囊不是圆球——同一枚里同时容得下回合、来源、费用宝石与卡名
-    let chip_at = css
-        .find(".ohm-chips .ohm-chip {")
-        .filter(|&at| at > 0)
-        .expect("overlay.css 缺 .ohm-chip 规则");
-    let chip = slice_to(&css, chip_at, "}", chip_at);
-    assert!(
-        chip.contains("display: flex;"),
-        "胶囊要能横排多格，不是单字符圆球"
-    );
-    assert!(chip.contains("border-radius: 999px;"), "胶囊是全圆角");
-    must_not(chip, r"border-radius:\s*50%", "50% 圆角等于退回 30px 圆球");
-    // 缩放只作用到胶囊自身，舞台恒 1:1（P2-23）
-    assert!(chip.contains("transform: translateX(-50%) scale(var(--ohm-scale, 1));"));
-    assert!(chip.contains("transform-origin: center center;"));
-    for sel in [
-        ".ohm-chip .ohm-gem",
-        ".ohm-chip .ohm-name",
-        ".ohm-chip .ohm-turn",
-    ] {
-        assert!(css.contains(sel), "缺 {sel}（胶囊四格里少一格）");
-    }
-    // 舞台自身不得被整体缩放 / 夹宽：几何全由渲染层按像素写
-    let stage_at = css
-        .find(".ohm-stage {")
-        .filter(|&at| at > 0)
-        .expect("overlay.css 缺 .ohm-stage 规则");
-    let stage = slice_to(&css, stage_at, "}", stage_at);
-    assert!(
-        stage.contains("pointer-events: none;"),
-        "舞台整块吃鼠标会吞掉游戏点击"
-    );
-    must_not(
-        stage,
-        "max-width:",
-        "舞台不得被 max-width 夹宽（P2-30 的教训）",
-    );
-    must_not(
-        stage,
-        r"(?:^|[;{])\s*transform\s*:",
-        "舞台不得整体 transform（P2-23）",
-    );
-}
-
-/// hm-ui 穿透白名单（`overlay/geometry.rs` 的 `OVERLAY_IGNORE_CLOSEST_SEL` 字面）。
+/// 悬浮层穿透白名单（契约 `hm-contract/src/overlay.rs` 的 `OVERLAY_IGNORE_CLOSEST_SEL` 字面，hm-ui 直接用它）。
 fn ignore_closest_sel() -> String {
-    let geometry = read("crates/hm-ui/src/overlay/geometry.rs");
-    js_re(r#"const OVERLAY_IGNORE_CLOSEST_SEL: &str = "([^"]*)";"#)
-        .captures(&geometry)
+    let contract = read("crates/hm-contract/src/overlay.rs");
+    js_re(r#"pub const OVERLAY_IGNORE_CLOSEST_SEL: &str = "([^"]*)";"#)
+        .captures(&contract)
         .map(|c| c[1].to_string())
-        .expect("geometry.rs 缺 OVERLAY_IGNORE_CLOSEST_SEL")
+        .expect("hm-contract overlay.rs 缺 OVERLAY_IGNORE_CLOSEST_SEL")
 }
 
 /// 舞台规则（`<stage> {` 到其后第一个 `}`）：不夹宽、不靠 transform 居中、整块穿透。
@@ -299,7 +175,7 @@ fn assert_stage_rule(css: &str, stage: &str) {
 }
 
 /// 舞台有拖动手柄、被穿透白名单放行，CSS 不再写 max-width:100vw（P2-30）。渲染层前提读 hm-ui（拖柄节点
-/// `overlay/arena/stage.rs`、拖拽落盘键 `overlay/drag.rs`、穿透白名单 `overlay/geometry.rs`）。
+/// `overlay/arena/stage.rs`、拖拽落盘键 `overlay/drag.rs`）与契约的穿透白名单（`hm-contract/src/overlay.rs`）。
 #[test]
 fn p2_30_arena_stage_handle_and_whitelist() {
     let css = read_raw(OVERLAY);
@@ -323,42 +199,6 @@ fn p2_30_arena_stage_handle_and_whitelist() {
     let white = ignore_closest_sel();
     assert!(white.contains(".arena-draft-handle"));
     assert!(white.contains(".panel"));
-}
-
-/// 留牌舞台：叠在展示牌上方、可拖、进入回合后由 duringMulligan 收起。这里锁 CSS 一半与宿主节点 / 拖拽 / 白名单
-/// 前提（读 hm-ui `overlay/stage/mulligan.rs`、`overlay/drag.rs`、`overlay/geometry.rs`）。收起时机在宿主
-/// `hm-core overlay_stage`，不在这里。
-#[test]
-fn mulligan_stage_above_cards_and_draggable() {
-    let css = read_raw(OVERLAY);
-    assert_stage_rule(&css, ".mulligan-stage");
-    must(
-        &css,
-        r"\.mulligan-stage \.mulligan-handle \{[^}]*pointer-events: auto;",
-        "留牌拖柄要接指针",
-    );
-    must(
-        &css,
-        r"\.mulligan-options \{[^}]*top: 16vh;",
-        "留牌评分格落位",
-    );
-    let mulligan = read("crates/hm-ui/src/overlay/stage/mulligan.rs");
-    must(
-        &mulligan,
-        r#"id="mulligan-handle""#,
-        "hm-ui 留牌舞台没有拖柄节点",
-    );
-    must(
-        &mulligan,
-        r#"id="mulligan-options""#,
-        "hm-ui 留牌舞台没有评分格容器",
-    );
-    must(
-        &read("crates/hm-ui/src/overlay/drag.rs"),
-        r#"Self::Stage\(StageKey::Mulligan\) => "overlayPosMulligan""#,
-        "留牌舞台拖拽不再落 overlayPosMulligan",
-    );
-    assert!(ignore_closest_sel().contains(".mulligan-handle"));
 }
 
 /// deck.source==='none' 不再显示成「自动检测」（P3）。契约一半读真源 `crates/hm-contract/src/types.rs` 的
@@ -391,60 +231,4 @@ fn p3_deck_source_none_is_not_auto() {
         r"pub source: DeckSource",
         "DeckVM.source 不再是 DeckSource",
     );
-}
-
-/// `s.slice(at, at + n)`，`n` 按 UTF-16 码元计（同 JS 字符串下标）；落在代理对中间时整字保留。
-fn utf16_window(s: &str, at: usize, n: usize) -> &str {
-    let mut units = 0;
-    let mut end = s.len();
-    for (i, c) in s[at..].char_indices() {
-        if units >= n {
-            end = at + i;
-            break;
-        }
-        units += c.len_utf16();
-    }
-    &s[at..end]
-}
-
-/// 战场部件不吃鼠标 —— 否则会吞掉屏幕中央的游戏点击。
-#[test]
-fn board_widgets_ignore_pointer() {
-    let css = super::read_min(OVERLAY, 200);
-    let at = css
-        .find(".secret-cands {")
-        .filter(|&at| at > 0)
-        .expect("overlay.css 缺 .secret-cands");
-    let block = utf16_window(&css, at, 2800);
-    must(
-        block,
-        r"pointer-events:\s*none",
-        ".secret-cands 必须 pointer-events: none",
-    );
-    // 奥秘浮窗在对手英雄簇右侧、对手手牌下方，底边停在对手随从行之上（UI-03 / D2-29）
-    must(
-        block,
-        r"left:\s*calc\(50% \+ 24vh\)",
-        "奥秘浮窗须在对手英雄簇右侧",
-    );
-    must(block, r"top:\s*11vh", "奥秘浮窗须在对手手牌扇形下方");
-    must(
-        block,
-        r"max-height:\s*20vh",
-        "奥秘浮窗底边须停在对手随从行之上",
-    );
-    must_not(
-        block,
-        r"--board-inset|top:\s*36vh",
-        "旧落位（压随从行）不许回来",
-    );
-}
-
-#[test]
-fn utf16_window_counts_code_units() {
-    assert_eq!(utf16_window("a中b𝄞c", 0, 3), "a中b");
-    assert_eq!(utf16_window("a中b𝄞c", 1, 2), "中b");
-    // 跨边界的代理对整字保留（JS 会切出半个代理项，Rust 字符串表示不了）
-    assert_eq!(utf16_window("a中b𝄞c", 1, 3), "中b𝄞");
-    assert_eq!(utf16_window("ab", 0, 10), "ab");
 }

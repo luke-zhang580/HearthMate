@@ -1538,7 +1538,7 @@ html[data-tile-tone='light'] .hm-cardrow.unknown .gem {
 .row.gift,
 .row.stolen {
   border: 0;
-} /* [LOCK] .row.gift 选择器存在；内容改为 marks 规则，无边框 */
+} /* 内容改为 marks 规则，无边框 */
 /* 留 / 换 / 中（§3.5）：胶囊占 pct 槽 */
 /* 调度行右端有「留牌率 + 留/换胶囊」约 90px 的字，正压在贴右的全亮卡图上。
    本行不靠原画认牌（卡名就在左边、又只有起手 3–4 张），所以整条 art 压到 .28 的可见度：

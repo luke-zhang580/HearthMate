@@ -462,14 +462,15 @@ mod tests {
     }
 
     /// NEW-r11-size-split-04：`boot.js` 的选包规则（`pageParam` / `windowLabel` / `wantsOverlay`）与本文件的
-    /// [`Params::parse`] 对拍——共享向量 `crates/hm-ui/boot-vectors.json`，JS 一侧 `src/test/hmUiBootRules.test.ts`
-    /// 读同一份（boot.js 选悬浮层包 ⇔ 这里解析出的页不是主窗）。
+    /// [`Params::parse`] 对拍——共享向量 `crates/hm-ui/boot-vectors.json` 的 `page` 段，JS 一侧由 hm-browser
+    /// cascade-smoke（`smoke/tsport_b.rs`）在 Chromium 里跑产物 boot.js 的同一段规则（boot.js 选悬浮层包 ⇔ 这里解析出的页不是主窗）。
     #[test]
     fn page_rules_match_the_shared_boot_vectors() {
-        let vectors: Vec<serde_json::Value> =
-            serde_json::from_str(include_str!("../boot-vectors.json")).expect("向量是 JSON 数组");
+        let all: serde_json::Value =
+            serde_json::from_str(include_str!("../boot-vectors.json")).expect("向量是 JSON");
+        let vectors = all["page"].as_array().expect("page 段是数组");
         assert!(vectors.len() >= 20, "向量太少：{}", vectors.len());
-        for v in &vectors {
+        for v in vectors {
             let search = v["search"].as_str().expect("search 是字符串");
             let page = Params::parse(search, true, v["label"].as_str()).page;
             assert_eq!(

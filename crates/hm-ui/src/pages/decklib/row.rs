@@ -21,7 +21,7 @@ use super::model::{
 };
 use super::{
     bump, fail, reload, retry_stats, set_msg, with_lib, with_lib_mut, Env, IdArgs, Tick,
-    UpdateArgs, UpdatePatch, UpdatePayload,
+    UpdateArgs, UpdatePatch, UpdatePayload, EDIT_FORM_CLASS,
 };
 use crate::app::MainDeckAnalysis as DeckAnalysis;
 use crate::bridge;
@@ -512,7 +512,7 @@ fn edit_form(env: Env, row: DeckRow) -> impl IntoView {
     };
     let save_return = focus_return.clone();
     view! {
-        <div class="decklib-edit-form">
+        <div class=EDIT_FORM_CLASS>
             <label>{tr.t("decklib.editName")}</label>
             <input type="text" data-focus-key=format!("decklib:edit-name:{}", init.id) prop:value=init.name on:input=on_name />
             <label>{tr.t("decklib.tags")}</label>

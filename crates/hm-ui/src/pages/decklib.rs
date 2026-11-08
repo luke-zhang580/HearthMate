@@ -392,6 +392,9 @@ fn focus_code_input() {
 /// 新增卡组表单卡片的 id：致命兜底的「编辑中」判定（`fatal::MAIN_EDITING_SELECTOR`）按它找没提交的输入。
 pub(crate) const FORM_ID: &str = "decklib-form";
 
+/// 行内编辑表单的类名：展开着就算「编辑中」（`fatal::MAIN_EDITING_SELECTOR`），panic 后的自动重载至少等宽限。
+pub(crate) const EDIT_FORM_CLASS: &str = "decklib-edit-form";
+
 /// 页内三个分页签：同一时刻只显示一个，切走的照常挂着（组卡器的草稿、环境卡组的筛选都不丢）。
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 enum LibView {

@@ -1952,7 +1952,7 @@ html[data-locked='true']:not([data-peek='true']) .panel-counters {
 }
 
 /* 留牌助手：与竞技场同舞台几何，评分叠在换牌展示牌上方（选项区 top:16vh）。
-   [LOCK] 本规则体不得含 max-width / transform:，且必须含 pointer-events: none。 */
+   [LOCK] 冒烟 LAYOUT-OVL-STAGE 量舞台不夹宽、不整体 transform、空白处点击穿透。 */
 .mulligan-stage {
   --hm-type-scale: var(--mulligan-font-scale, 1);
   --hm-type-transform: 1;
@@ -2092,7 +2092,7 @@ html[data-locked='true']:not([data-peek='true']) .panel-counters {
 /* 评分格是调度舞台上唯一可命中的一小块（D1-02）：舞台与选项区整块 pointer-events: none
    穿透游戏，只有这里放开，悬停出卡牌大图 + 记牌器协同高亮、看留牌率样本说明。
    配套白名单在 shared/overlay/geometry.OVERLAY_IGNORE_CLOSEST_SEL（Rust 按它上报的矩形做命中测试）。
-   [LOCK] 本规则体必须含 pointer-events: auto。 */
+   [LOCK] 冒烟 LAYOUT-OVL-STAGE 量评分格计算 pointer-events 为 auto、中心点命中它。 */
 .mulligan-card-stats {
   display: grid;
   grid-template-columns: minmax(0, 1fr);
@@ -2448,7 +2448,7 @@ html[data-locked='true']:not([data-peek='true']) .panel-counters {
    max-height 时后面几张此前被直接裁掉，连滚动条都没有。滚动与命中都落在这一层：
    配套白名单在 shared/overlay/geometry.OVERLAY_IGNORE_CLOSEST_SEL —— 少了那一项，
    指针压在列表上时穿透不会解除，事件根本到不了这里。
-   [LOCK] 本规则体必须含 pointer-events: auto 与 overflow-y: auto。 */
+   这一层要接指针（pointer-events: auto）且可滚动（overflow-y: auto）。 */
 .secret-cands-list {
   flex: 1 1 auto;
   min-height: 0;
@@ -2485,7 +2485,7 @@ html[data-locked='true']:not([data-peek='true']) .panel-counters {
    不吃玻璃底与职业色带，直接贴在游戏画面上。宿主刻意不挂 .panel ——
    Tauri 侧按矩形做命中测试，.panel 会把整条横跨客户区的透明带报成点击黑洞。
 
-   [LOCK] .ohm-stage 规则体不得含 max-width / transform:，且必须含 pointer-events: none。
+   [LOCK] 冒烟 LAYOUT-OVL-STAGE 量标记层舞台不夹宽、不整体 transform、空白处点击穿透。
    舞台的宽高与落位由 JS 按像素写（shared/overlay.handMarkersStageRect），标记按 vh
    落在这个坐标系里；整条 transform 会把弧心从 defaultX+w/2 推到 defaultX+scale·w/2，
    与游戏手牌扇形脱开（P2-23）。 */
@@ -2516,7 +2516,7 @@ html[data-locked='true']:not([data-peek='true']) .panel-counters {
 
 /* §6.9 拖柄：22×22 圆底，与竞技场 / 留牌舞台同款。本机无真机，缺省几何只能取中性值，
    这枚拖柄是校准的唯一手段，因此常驻半透明可见而不是 hover 才浮现。
-   [LOCK] pointer-events: auto 必须保留，否则鼠标压根点不到它。 */
+   [LOCK] 冒烟 LAYOUT-OVL-STAGE 按住它拖动后量落盘；pointer-events: auto 丢了就点不到它。 */
 .ohm-stage .ohm-handle {
   position: absolute;
   left: 4px;

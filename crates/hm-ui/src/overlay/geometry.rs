@@ -795,13 +795,9 @@ pub(crate) fn body_zoom_needs_fix(now: f64, avail: f64, slop: f64) -> bool {
 
 /* ───────────────────────── 穿透白名单与命中矩形选择器 ───────────────────────── */
 
-/// 可交互命中：面板内，或池浏览器挂在 `#card-pop` 上的控件；固定态提示条可点击关闭（O-10）。
-/// `.secret-cands-list` 是贴屏奥秘浮窗里那层可滚动的候选列表；`.ohm-chips .ohm-chip` / `.ohm-handle` 同理——
-/// 对手手牌标记层的舞台是横跨客户区上缘的透明带，只有胶囊本身与拖柄要能被点到，舞台宿主刻意**不挂 `.panel`**。
-pub(crate) const OVERLAY_IGNORE_CLOSEST_SEL: &str = ".panel, .arena-draft-handle, .mulligan-handle, .ohm-handle, .secret-cands-list, .ohm-chips .ohm-chip, .mulligan-card-stats, .pop-gen-search, .pop-cost-chips, .pop-gen-pager, .pop-cost-chip, .pop-pin-hint, .pop-rel-card";
-
-/// [`OVERLAY_IGNORE_CLOSEST_SEL`] 去掉三枚拖柄（锁定态的命中矩形选择器；由用例锁与上表同源）。
-const OVERLAY_RECT_SEL_LOCKED: &str = ".panel, .secret-cands-list, .ohm-chips .ohm-chip, .mulligan-card-stats, .pop-gen-search, .pop-cost-chips, .pop-gen-pager, .pop-cost-chip, .pop-pin-hint, .pop-rel-card";
+/// 可交互命中白名单与锁定态的命中矩形选择器（去掉三枚拖柄）：表在契约里，冒烟按同一张表量 DOM 矩形。
+pub(crate) use hm_contract::overlay::OVERLAY_IGNORE_CLOSEST_SEL;
+use hm_contract::overlay::OVERLAY_RECT_SEL_LOCKED;
 
 /// 悬浮层的悬停容器与它们的可命中块 `(container, hit)`（WP-3A · D1-02）。`hit` 必须在
 /// [`OVERLAY_IGNORE_CLOSEST_SEL`] 里。TS 表里的 `reach` 全是 `'pointer'`（`'memory'` 预留未用），这里不带。
@@ -814,11 +810,10 @@ pub(crate) const OVERLAY_HOVER_CONTAINERS: &[(&str, &str)] = &[
     ("#opp-hand-markers", ".ohm-chips .ohm-chip"),
 ];
 
-/// 三枚舞台拖柄（WP-3A · D-8）：只服务「校准落位」，锁定态淡出且**不上报命中矩形**。运行期用的是由它派生的
-/// [`OVERLAY_RECT_SEL_LOCKED`]，这张表只给用例核对派生关系。
+/// 三枚舞台拖柄：只服务「校准落位」，锁定态淡出且**不上报命中矩形**。运行期用的是由它派生的
+/// [`OVERLAY_RECT_SEL_LOCKED`]，这张表只给用例核对。
 #[cfg(test)]
-pub(crate) const OVERLAY_DRAG_HANDLE_SELS: &[&str] =
-    &[".arena-draft-handle", ".mulligan-handle", ".ohm-handle"];
+pub(crate) use hm_contract::overlay::OVERLAY_DRAG_HANDLE_SELS;
 
 /// 命中矩形上报用的选择器（WP-3A · D-8）：未锁定 = 整张白名单；锁定 = 去掉拖柄。
 pub(crate) fn overlay_rect_selector(locked: bool) -> &'static str {
@@ -935,24 +930,14 @@ mod tests {
     #[test]
     fn d8_locked_rect_selector_drops_the_three_drag_handles() {
         assert_eq!(overlay_rect_selector(false), OVERLAY_IGNORE_CLOSEST_SEL);
-        let all = selectors(OVERLAY_IGNORE_CLOSEST_SEL);
         let locked = selectors(overlay_rect_selector(true));
         assert_eq!(OVERLAY_DRAG_HANDLE_SELS.len(), 3);
         for h in OVERLAY_DRAG_HANDLE_SELS {
-            assert!(all.contains(h), "{h} 必须在白名单里（否则解锁态拖不动）");
             assert!(!locked.contains(h), "锁定态仍上报 {h}");
         }
         for keep in [".panel", ".secret-cands-list", ".ohm-chips .ohm-chip"] {
             assert!(locked.contains(&keep), "锁定态不该剔掉 {keep}");
         }
-        assert_eq!(locked.len(), all.len() - OVERLAY_DRAG_HANDLE_SELS.len());
-        // 常量 OVERLAY_RECT_SEL_LOCKED 与 TS 拼串（split / trim / filter / join(', ')）同源
-        let derived: Vec<&str> = all
-            .iter()
-            .copied()
-            .filter(|s| !s.is_empty() && !OVERLAY_DRAG_HANDLE_SELS.contains(s))
-            .collect();
-        assert_eq!(overlay_rect_selector(true), derived.join(", "));
     }
 
     // D1-02（选择器侧断言；overlay.html 含 id、overlay.css 放开 pointer-events 的两条归 w4-d2 探针）

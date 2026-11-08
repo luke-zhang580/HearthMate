@@ -3,8 +3,6 @@
 //! 全是源码锁，带零匹配守卫（扫描面先断言非空）。对比度用例自带一份 WCAG 算术（不复用被测模块）。
 //!
 //! 读 hm-ui / 宿主源码的前提：
-//! - 「两个宿主页的加载顺序」悬浮层一侧：hm-ui `boot.rs` 的 `Page::stylesheets`；`prepare_document` 给悬浮层页写
-//!   `data-host="overlay"`；
 //! - 「每个类选择器都有 DOM 来源」（D1-15）的来源：hm-ui（字符串字面量、`format!` 占位符前后缀、`class:` 开关、
 //!   两份 trunk 页、`boot.js`）与 hm-app 的 `class="…"`；另加宿主设置行表 `hm-domain/src/settings_ui_schema.rs`
 //!   的字符串（依赖规则 id 即行类名 `dep-*`，由 hm-ui `row_class` 原样拼进 class）。还没有产出点的类登记进交接表。
@@ -14,8 +12,8 @@ use std::collections::{BTreeMap, HashMap, HashSet};
 use regex::Captures;
 
 use super::{
-    files_with_ext, overlay_sheet_names, read, read_raw, rule_body, rust_lex, strip_block_comments,
-    COMP_MAIN, COMP_OVERLAY, MAIN, OVERLAY, TOKENS,
+    files_with_ext, read, read_raw, rule_body, rust_lex, strip_block_comments, COMP_MAIN,
+    COMP_OVERLAY, MAIN, OVERLAY, TOKENS,
 };
 use crate::util::{js_re, read_text};
 
@@ -94,55 +92,6 @@ fn overlay_css_uses_language_font_floor_formula() {
             .count();
     // 零匹配守卫：规范 §2.2 列了 13 个类要用这条公式，少于 8 处说明根本没落实
     assert!(hits >= 8, "兜底公式只出现 {hits} 处，§2.2 要求覆盖 13 个类");
-}
-
-/* ───────────────────────── 两个宿主都挂上了 tokens.css ───────────────────────── */
-
-/// 两个宿主页各自按 tokens → 组件层 → 自有样式的顺序加载，且不串宿主。
-#[test]
-fn hosts_load_tokens_then_components_then_own() {
-    // 主窗：出货的 WASM 主窗页 crates/hm-ui/index.html（首帧骨架静态挂三张表）
-    let rel = "crates/hm-ui/index.html";
-    let html = read(rel);
-    let pos = |needle: &str| html.find(needle).filter(|&at| at > 0);
-    let tokens_at = pos("styles/tokens.css").expect("index.html 没引入 tokens.css");
-    let comp_at = pos("styles/components-main.css").expect("index.html 没引入 components-main.css");
-    let own_at = pos("styles/main.css").expect("index.html 没引入 main.css");
-    // 覆盖链：令牌在最前，组件层居中，宿主自有样式最后（它要能盖住前两者）
-    assert!(
-        tokens_at < comp_at,
-        "{rel} 必须先引 tokens.css 再引 components-main.css"
-    );
-    assert!(
-        comp_at < own_at,
-        "{rel} 必须先引 components-main.css 再引 main.css"
-    );
-    // 拆分的全部收益在这一条：别的宿主那份组件层不该被加载
-    assert!(
-        !html.contains("components-overlay"),
-        "{rel} 不该加载 components-overlay"
-    );
-    // 悬浮层：hm-ui 悬浮层页由 boot.rs 按页插三张
-    let sheets = overlay_sheet_names();
-    assert_eq!(
-        sheets,
-        ["tokens.css", "components-overlay.css", "overlay.css"],
-        "悬浮层必须按 tokens → components-overlay → overlay 加载"
-    );
-    assert!(
-        !sheets.iter().any(|s| s.contains("components-main")),
-        "悬浮层不该加载 components-main"
-    );
-    // A' 段的 --hm-surface-rgb: 15 16 22 挂在 html[data-host="overlay"] 上：悬浮层页由 boot.rs 写这条属性
-    assert!(
-        js_re(r#"Page::Overlay \{\s*set_root_attr\("data-host", "overlay"\)"#)
-            .is_match(&read("crates/hm-ui/src/boot.rs")),
-        "悬浮层页不再写 <html data-host=\"overlay\">"
-    );
-    assert!(
-        !js_re("<html[^>]*data-host=").is_match(&html),
-        "主窗页不该静态挂 data-host"
-    );
 }
 
 /* ───────────────────────── 窗口底色 ───────────────────────── */
@@ -1096,30 +1045,6 @@ fn d1_15_no_selector_property_split_between_layers() {
     assert!(
         resolved.is_empty(),
         "交接表里这些冲突已消除，请从 PENDING_DUP_OVERLAY 移除：{resolved:?}"
-    );
-}
-
-/// 战绩行的键盘焦点环画在格子里（inset），不再落到会被横向滚动容器裁掉的 outline（D1-21）。
-#[test]
-fn d1_21_match_row_focus_ring_inset() {
-    let css = strip_block_comments(&read(COMP_MAIN), " ");
-    // tr 已不带 role=button（UI-17），专给它的焦点规则不命中任何行
-    assert!(
-        !css.contains("tr[role='button']"),
-        "死选择器 tr[role=button] 还在"
-    );
-    let ring = body(&css, "tr.match-row:focus-visible > td {");
-    assert!(js_re(r"box-shadow:[^;]*inset 0 2px 0 var\(--hm-accent\)").is_match(ring));
-    assert!(js_re(r"inset 0 -2px 0 var\(--hm-accent\)").is_match(ring));
-    for edge in ["first-child", "last-child"] {
-        assert!(
-            css.contains(&format!("tr.match-row:focus-visible > td:{edge} {{")),
-            "首尾格要补左右边（{edge}）"
-        );
-    }
-    assert!(
-        js_re(r"outline:\s*none").is_match(body(&css, "tr.match-row:focus-visible {")),
-        "行本身的 outline 要关掉，否则两层框"
     );
 }
 

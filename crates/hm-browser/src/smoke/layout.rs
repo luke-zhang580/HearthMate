@@ -1,0 +1,1052 @@
+//! 布局类源码锁迁来的主窗冒烟（`xtask/src/locks/{layout_locks,tokens,shell_fixes}.rs` 里锁 CSS 写法、间接守布局的
+//! 那几条）：在真 Chromium 里量层叠之后的几何与计算样式，断言用户看得见的结果，不再锁样式表原文。
+//!
+//! - LAYOUT-STYLESHEETS：两个宿主页的样式表加载顺序（令牌 → 组件层 → 宿主自有）、不串宿主，`data-host` 只在悬浮层页；
+//! - LAYOUT-SETTINGS：设置页两列断点、普通模式不留空列、导航粘顶只在两列时、窄宽下行说明另起一行、行高随内容、
+//!   输入框与同行按钮按中线对齐、「清除全部战绩」行内结果长串折行；
+//! - LAYOUT-PAGES：卡组 / 竞技场两列断点与粘顶、卡组库展开行随内容长高、卡组元信息 chip 间距、
+//!   主窗卡组行插图铺满、战绩筛选条下拉宽度与搜索框尺寸、战绩行焦点环、条形统计列线对齐。
+//!
+//! 主窗容器查询的阈值按 `#content` 的宽：出厂 1000×700 时约 800（≥780 两列、≤1099 窄宽档），最小 820×600 时约 620
+//! （≤779 单列）。各条在 detail 里记下实测容器宽，阈值漂了一眼看得出。
+
+use super::checks::Outcome;
+use super::{OpenOpts, Smoke};
+use crate::browser::{Tab, R};
+use crate::jobj;
+use crate::json::J;
+
+/// 切页签（侧栏导航按钮）后稳定。
+async fn goto(tab: &Tab, name: &str) -> R<()> {
+    tab.click(&format!(".nav-btn[data-tab=\"{name}\"]"), true)
+        .await?;
+    tab.eval(&format!("(() => {{ {BOX_JS} return true; }})()"))
+        .await?;
+    tab.settle(400).await
+}
+
+/// 设置页：展开全部折叠组（量行要它们在屏上），回到顶部。
+const SETTINGS_OPEN_JS: &str = "(() => { document.querySelectorAll('#tab-settings details').forEach((d) => { d.open = true; }); \
+     document.getElementById('content').scrollTop = 0; return true; })()";
+
+/// 设置页的栅格：容器宽、导航与设置卡的矩形、导航的计算 position、页签内容盒左右缘、前三枚可见导航按钮、`#content` 横向溢出。
+const SETTINGS_GRID_JS: &str = "(() => {
+    const box = window.__lyBox, shown = window.__lyShown;
+    const content = document.getElementById('content');
+    const tab = document.getElementById('tab-settings');
+    const nav = tab && tab.querySelector('.settings-nav');
+    const card = tab && tab.querySelector('.settings');
+    if (!content || !tab || !card) return { missing: { tab: !!tab, card: !!card } };
+    const cs = getComputedStyle(tab);
+    const tb = tab.getBoundingClientRect();
+    return {
+      container: content.clientWidth,
+      navShown: shown(nav), nav: box(nav), card: box(card),
+      navPos: nav ? getComputedStyle(nav).position : null, navTop: nav ? window.__lyStickTop(nav) : null,
+      tabInner: { l: tb.left + (parseFloat(cs.paddingLeft) || 0), r: tb.right - (parseFloat(cs.paddingRight) || 0) },
+      btns: nav ? [...nav.querySelectorAll('.nav-btn')].filter(shown).slice(0, 3).map(box) : [],
+      overflow: content.scrollWidth - content.clientWidth,
+    };
+  })()";
+
+/// 导航随页滚动的实测：`#content` 滚 600 前后导航顶边（粘顶时几乎不动，不粘时跟着上移整段）。
+const SETTINGS_STICK_JS: &str = "(async () => {
+    const raf = () => new Promise((r) => requestAnimationFrame(() => requestAnimationFrame(r)));
+    const content = document.getElementById('content');
+    const nav = document.querySelector('#tab-settings .settings-nav');
+    if (!nav) return { missing: true };
+    content.scrollTop = 0; await raf();
+    const before = nav.getBoundingClientRect().top;
+    content.scrollTop = 600; await raf();
+    const after = nav.getBoundingClientRect().top;
+    const scrolled = content.scrollTop;
+    content.scrollTop = 0; await raf();
+    return { before, after, scrolled };
+  })()";
+
+/// 设置行：窄宽下说明是否另起一行占满整行、每行高是否随内容（不被裁）、带按钮的输入行两者的竖直中线差（控件区按中线
+/// 对齐，输入框多带一截下外边距时两者就错开）。
+const SETTINGS_ROWS_JS: &str = "(() => {
+    const rows = [...document.querySelectorAll('#tab-settings .setting-row')].filter((r) => r.getClientRects().length > 0);
+    const wrap = rows.filter((r) => !r.classList.contains('col')).map((r) => {
+      const lbl = r.querySelector(':scope > .lbl'), hnt = r.querySelector(':scope > .hnt');
+      if (!lbl || !hnt || !(hnt.textContent || '').trim() || !hnt.getClientRects().length) return null;
+      const L = lbl.getBoundingClientRect(), H = hnt.getBoundingClientRect(), R = r.getBoundingClientRect();
+      return { row: r.id || r.getAttribute('for') || '', ownLine: H.top >= L.bottom - 1, wide: H.width >= R.width * 0.9 };
+    }).filter(Boolean);
+    const heights = rows.map((r) => ({ row: r.id || r.getAttribute('for') || '',
+      h: Math.round(r.getBoundingClientRect().height * 10) / 10, clip: r.scrollHeight - r.clientHeight }));
+    const floor = rows.length ? parseFloat(getComputedStyle(rows[0]).getPropertyValue('--setting-row-h')) : NaN;
+    const pairs = rows.map((r) => {
+      const ctl = r.querySelector(':scope > .ctl');
+      const input = ctl && [...ctl.querySelectorAll('input')].find((i) => !['checkbox', 'radio', 'range', 'color'].includes(i.type) && i.getClientRects().length);
+      const btn = ctl && [...ctl.querySelectorAll('button')].find((b) => b.getClientRects().length);
+      if (!input || !btn) return null;
+      const mid = (el) => { const q = el.getBoundingClientRect(); return q.top + q.height / 2; };
+      return { row: r.id || r.getAttribute('for') || '', dy: Math.round((mid(input) - mid(btn)) * 10) / 10 };
+    }).filter(Boolean);
+    return { rows: rows.length, wrap, heights, pairs, floor: Number.isFinite(floor) ? floor : null };
+  })()";
+
+/// 「清除全部战绩」行内结果写一条无空格长路径后量：右缘不越出设置卡、折成多行（量完写回原文）。
+const CLEAR_MSG_JS: &str = "(() => {
+    const msg = document.getElementById('clear-matches-msg');
+    const card = msg && msg.closest('.card');
+    if (!msg || !card) return { missing: true };
+    const keep = msg.textContent;
+    msg.textContent = 'C:\\\\Users\\\\Alice\\\\AppData\\\\Roaming\\\\HearthMate\\\\backups\\\\matches.json.before-clear-all-2026-09-24T12-00-00-000Z.corrupt-1789819200000.bak';
+    msg.scrollIntoView({ block: 'center' });
+    const r = msg.getBoundingClientRect(), c = card.getBoundingClientRect();
+    const out = { right: r.right, cardRight: c.right, h: r.height, lh: parseFloat(getComputedStyle(msg).lineHeight) || 16 };
+    msg.textContent = keep;
+    return out;
+  })()";
+
+fn outcome(bad: Vec<String>, detail: J, expect: &str) -> Outcome {
+    let mut detail = detail;
+    detail.set("bad", J::Arr(bad.iter().cloned().map(J::from).collect()));
+    Outcome {
+        pass: bad.is_empty(),
+        detail,
+        expect: J::from(expect),
+    }
+}
+
+/// 页内几何助手：`__lyBox(el)` 取矩形（四边 + 宽高，保留一位小数），`__lyShown(el)` 有盒且不带 `hidden`，
+/// `__lyStickTop(el)` 取粘顶偏移（计算后的 `top`）与它应有的值（同一元素上 `--hm-page-head-h` + `--hm-tab-gap` 的计算值）。
+const BOX_JS: &str = "
+  window.__lyBox = (el) => { if (!el) return null; const r = el.getBoundingClientRect();
+    const f = (v) => Math.round(v * 10) / 10; return { l: f(r.left), t: f(r.top), r: f(r.right), b: f(r.bottom), w: f(r.width), h: f(r.height) }; };
+  window.__lyShown = (el) => !!el && !el.classList.contains('hidden') && el.getClientRects().length > 0;
+  window.__lyStickTop = (el) => { const c = getComputedStyle(el);
+    const want = parseFloat(c.getPropertyValue('--hm-page-head-h')) + parseFloat(c.getPropertyValue('--hm-tab-gap'));
+    return { top: c.top, got: parseFloat(c.top), want: Number.isFinite(want) ? want : null }; };
+";
+
+/// 主窗页（或悬浮层页）当前挂着的样式表文件名（按文档序）与 `html[data-host]`。
+const SHEETS_PROBE: &str = "(() => ({
+    sheets: [...document.styleSheets].map((s) => (s.href || '').split('?')[0].split('/').pop()).filter(Boolean),
+    host: document.documentElement.getAttribute('data-host'),
+  }))()";
+
+impl Smoke {
+    /// 两个宿主页的样式表加载顺序与不串宿主（见模块头）。
+    pub(super) async fn layout_stylesheets(&self) -> R<Outcome> {
+        let main = self
+            .with_page(
+                "modal",
+                OpenOpts::main(1280, 800, "zh-CN"),
+                async |tab: &Tab| tab.eval(SHEETS_PROBE).await,
+            )
+            .await?;
+        let overlay_opts = OpenOpts {
+            page_overlay: true,
+            ..OpenOpts::main(1280, 800, "zh-CN")
+        };
+        let overlay = self
+            .with_page("ovl-constructed", overlay_opts, async |tab: &Tab| {
+                tab.wait_for(
+                    "document.documentElement.hasAttribute('data-calib') && document.styleSheets.length >= 3",
+                    10_000,
+                )
+                .await?;
+                tab.eval(SHEETS_PROBE).await
+            })
+            .await?;
+        let mut bad = Vec::new();
+        let names =
+            |r: &J| -> Vec<String> { r.get("sheets").items().iter().map(J::js_string).collect() };
+        let main_sheets = names(&main);
+        if main_sheets != ["tokens.css", "components-main.css", "main.css"] {
+            bad.push(format!(
+                "主窗样式表应依次为 tokens / components-main / main，实为 {main_sheets:?}"
+            ));
+        }
+        if !main.get("host").is_null() {
+            bad.push(format!(
+                "主窗页不该有 html[data-host]（实为 {}）",
+                main.get("host").to_compact()
+            ));
+        }
+        let overlay_sheets = names(&overlay);
+        if overlay_sheets != ["tokens.css", "components-overlay.css", "overlay.css"] {
+            bad.push(format!(
+                "悬浮层样式表应依次为 tokens / components-overlay / overlay，实为 {overlay_sheets:?}"
+            ));
+        }
+        if overlay_sheets.iter().any(|s| s == "components-main.css")
+            || main_sheets.iter().any(|s| s == "components-overlay.css")
+        {
+            bad.push(format!(
+                "组件层样式串了宿主：主窗 {main_sheets:?} / 悬浮层 {overlay_sheets:?}"
+            ));
+        }
+        if overlay.get("host").as_str() != Some("overlay") {
+            bad.push(format!(
+                "悬浮层页 html[data-host] 应为 overlay（实为 {}）",
+                overlay.get("host").to_compact()
+            ));
+        }
+        Ok(outcome(
+            bad,
+            jobj! { "main" => main, "overlay" => overlay },
+            "主窗 document.styleSheets 恰为 tokens / components-main / main；悬浮层恰为 tokens / components-overlay / overlay（与字面表比，不读 hm-ui 插表用的那张）；\
+             两边都不挂对方的组件层；html[data-host]=overlay 只在悬浮层页",
+        ))
+    }
+
+    /// 设置页两列断点、导航粘顶、行高与窄宽下的行说明（见模块头）。
+    pub(super) async fn layout_settings(&self) -> R<Outcome> {
+        let mut bad = Vec::new();
+        let wide = self
+            .with_page(
+                "settings-expert",
+                OpenOpts::main(1000, 700, "zh-CN"),
+                async |tab: &Tab| {
+                    goto(tab, "settings").await?;
+                    tab.eval(SETTINGS_OPEN_JS).await?;
+                    tab.settle(300).await?;
+                    Ok(jobj! {
+                        "grid" => tab.eval(SETTINGS_GRID_JS).await?,
+                        "stick" => tab.eval(SETTINGS_STICK_JS).await?,
+                        "rows" => tab.eval(SETTINGS_ROWS_JS).await?,
+                        "clearMsg" => tab.eval(CLEAR_MSG_JS).await?,
+                    })
+                },
+            )
+            .await?;
+        judge_settings_wide(&mut bad, &wide);
+        let narrow = self
+            .with_page(
+                "settings-expert",
+                OpenOpts::main(820, 600, "zh-CN"),
+                async |tab: &Tab| {
+                    goto(tab, "settings").await?;
+                    tab.eval(SETTINGS_OPEN_JS).await?;
+                    tab.settle(300).await?;
+                    Ok(jobj! {
+                        "grid" => tab.eval(SETTINGS_GRID_JS).await?,
+                        "stick" => tab.eval(SETTINGS_STICK_JS).await?,
+                    })
+                },
+            )
+            .await?;
+        judge_settings_narrow(&mut bad, &narrow);
+        let normal = self
+            .with_page(
+                "settings-normal",
+                OpenOpts::main(1000, 700, "zh-CN"),
+                async |tab: &Tab| {
+                    goto(tab, "settings").await?;
+                    tab.eval(SETTINGS_GRID_JS).await
+                },
+            )
+            .await?;
+        judge_settings_normal(&mut bad, &normal);
+        Ok(outcome(
+            bad,
+            jobj! { "expert1000" => wide, "expert820" => narrow, "normal1000" => normal },
+            "专家 1000×700（容器 ≥780）：导航宽 160–176px 与设置卡并排、导航粘顶（计算 top = 页头高 + 页签间距；页面滚动 ≥300px 后导航顶边的移动比滚动量少 100px 以上）、无横向溢出；\
+             窄宽档设置行说明另起一行占满整行；每行高 ≥ --setting-row-h（44px）且不裁内容、至少一行由内容撑高；带按钮的输入行两者竖直中线差 ≤1px；\
+             行内结果写长路径折行且不越出卡片。\
+             专家 820×600（容器 ≤779）：单列（卡片在导航之下）、导航横排且按钮不撑满、不粘顶、无横向溢出。普通 1000×700：导航隐藏、设置卡占满整行",
+        ))
+    }
+}
+
+/// 两列页（卡组 `.col-7` / `.col-5`、竞技场 `#arena-main` / `#arena-side`）主栏与粘顶侧栏的几何与侧栏的计算 position。
+fn columns_js(tab_id: &str, main_sel: &str, side_sel: &str) -> String {
+    format!(
+        "(() => {{
+    const box = window.__lyBox;
+    const tab = document.getElementById('{tab_id}');
+    const main = tab && tab.querySelector('{main_sel}');
+    const side = tab && tab.querySelector('{side_sel}');
+    return {{ container: document.getElementById('content').clientWidth, main: box(main), side: box(side),
+      sidePos: side ? getComputedStyle(side).position : null, sideTop: side ? window.__lyStickTop(side) : null }};
+  }})()"
+    )
+}
+
+/// 卡组页：元信息区 chip 的间距与垂直居中、主窗卡组行插图的 background-size 与淡出宽（`.shade` 里挂一个
+/// `width: var(--art-w)` 的探针量出来）。
+const DECK_ROWS_JS: &str = "(() => {
+    const box = window.__lyBox;
+    const tab = document.getElementById('tab-deck');
+    const rest = tab && tab.querySelector('.deck-meta-rest');
+    const chips = rest ? [...rest.children].filter((c) => c.getClientRects().length > 0).map(box) : [];
+    const row = tab && [...tab.querySelectorAll('.deck-row')].find((r) => r.getClientRects().length > 0);
+    const shade = row && row.querySelector(':scope > .shade');
+    let artW = null;
+    if (shade) {
+      const p = document.createElement('i');
+      p.style.position = 'absolute';
+      p.style.width = 'var(--art-w)';
+      shade.appendChild(p);
+      artW = Math.round(p.getBoundingClientRect().width * 10) / 10;
+      p.remove();
+    }
+    return { chips, row: row ? { size: getComputedStyle(row).backgroundSize, w: box(row).w, artW } : null };
+  })()";
+
+/// 卡组库：首行「⋯」菜单里点「编辑」，等行内编辑表单挂出后量行盒、正文、职业方块。
+const DECKLIB_EXPAND_JS: &str = "(async () => {
+    const box = window.__lyBox;
+    const item = document.querySelector('#tab-decklib .decklib-item');
+    if (!item) return { missing: true };
+    const before = box(item);
+    const minH = getComputedStyle(item).minHeight;
+    const more = item.querySelector('details.decklib-more');
+    if (more) more.open = true;
+    const edit = item.querySelectorAll('.decklib-more .menu .item')[2];
+    if (!edit) return { missing: true, before };
+    edit.click();
+    for (let i = 0; i < 80 && !item.querySelector('.decklib-edit-form'); i += 1) await new Promise((r) => setTimeout(r, 25));
+    await new Promise((r) => requestAnimationFrame(() => requestAnimationFrame(r)));
+    const form = item.querySelector('.decklib-edit-form');
+    return { before, minH, form: box(form), item: box(item), clip: item.scrollHeight - item.clientHeight,
+      expanded: item.classList.contains('is-expanded'),
+      body: box(item.querySelector('.decklib-body')), bar: box(item.querySelector('.decklib-klass-bar')) };
+  })()";
+
+/// 卡组库：首行「⋯」菜单里点「复制卡组码」弹出一条 toast，把正文换成一条无空格长路径后量：正文折行、不越出 toast、
+/// toast 本身无横向溢出（量完写回原文）。
+const TOAST_JS: &str = "(async () => {
+    const item = document.querySelector('#tab-decklib .decklib-item');
+    const copy = item && item.querySelectorAll('.decklib-more .menu .item')[0];
+    if (!copy) return { missing: 'copy' };
+    copy.click();
+    let toast = null;
+    for (let i = 0; i < 80 && !toast; i += 1) {
+      toast = document.querySelector('#toast-host .toast');
+      if (!toast) await new Promise((r) => setTimeout(r, 25));
+    }
+    const txt = toast && toast.querySelector('.txt');
+    if (!txt) return { missing: 'toast' };
+    const keep = txt.textContent;
+    txt.textContent = 'D:\\\\HearthMate\\\\backups\\\\matches.json.before-restore-2026-09-24T12-00-00-000Z.corrupt-1789819200000.bak';
+    const t = toast.getBoundingClientRect(), x = txt.getBoundingClientRect();
+    const out = { kind: toast.className, toastR: t.right, txtR: x.right, txtH: x.height,
+      lh: parseFloat(getComputedStyle(txt).lineHeight) || 18, overflow: toast.scrollWidth - toast.clientWidth };
+    txt.textContent = keep;
+    return out;
+  })()";
+
+/// 卡组库切到「组卡器」：搜索框与同一视图里的普通文本框（导入卡组码 `#builder-load-code`）同一套皮肤底色，聚焦时换上
+/// 同一套焦点样式；每次 `focus()` 后核 `document.activeElement`，没聚焦上就记下来（不能拿未聚焦样式当对照）；根元素原生控件走深色。
+const BUILDER_SEARCH_JS: &str = "(async () => {
+    const nav = document.querySelector('#decklib-nav [data-view=\"builder\"]');
+    if (!nav) return { missing: 'nav' };
+    nav.click();
+    await new Promise((r) => requestAnimationFrame(() => requestAnimationFrame(r)));
+    const s = document.getElementById('builder-search');
+    const text = document.getElementById('builder-load-code');
+    if (!s || !text) return { missing: s ? 'builder-load-code' : 'builder-search' };
+    const look = (el) => { const c = getComputedStyle(el);
+      return { bg: c.backgroundColor, border: c.borderTopColor, shadow: c.boxShadow, outline: `${c.outlineStyle} ${c.outlineColor}` }; };
+    const before = look(s), plain = look(text);
+    s.focus();
+    const searchActive = document.activeElement === s;
+    const focused = look(s);
+    s.blur();
+    text.focus();
+    const textActive = document.activeElement === text;
+    const plainFocused = look(text);
+    text.blur();
+    return { before, plain, focused, plainFocused, searchActive, textActive,
+      textType: text.type, scheme: getComputedStyle(document.documentElement).colorScheme };
+  })()";
+
+/// 战绩页筛选条：先点「更多筛选」展开第二排（两枚文字筛选框都在那里，默认收起），再量下拉的屏上宽、一枚下拉换上超长选项后
+/// 的宽，以及每枚文字筛选框（`.fb-field > input[type=search]`）的宽、高、下外边距与宽度上下限——高同时量一枚行内
+/// `height: auto` 的克隆，两者相等才说明筛选区把基础输入框组的定高还原成了内容高。
+const FILTERS_JS: &str = "(async () => {
+    const raf = () => new Promise((r) => requestAnimationFrame(() => requestAnimationFrame(r)));
+    const vis = (el) => el.getClientRects().length > 0;
+    const more = document.getElementById('btn-filter-more');
+    const panel = document.querySelector('#tab-matches .filter-bar-more');
+    if (!more || !panel) return { missing: { more: !!more, panel: !!panel } };
+    if (!vis(panel)) { more.click(); await raf(); }
+    const r1 = (v) => Math.round(v * 10) / 10;
+    const selects = [...document.querySelectorAll('#tab-matches .fb-field > select')].filter(vis)
+      .map((s) => r1(s.getBoundingClientRect().width));
+    const search = [...document.querySelectorAll('#tab-matches .fb-field > input[type=search]')].filter(vis).map((i) => {
+      const c = getComputedStyle(i);
+      const probe = i.cloneNode(false);
+      probe.removeAttribute('id');
+      probe.style.height = 'auto';
+      i.after(probe);
+      const autoH = probe.getBoundingClientRect().height;
+      probe.remove();
+      return { id: i.id, w: r1(i.getBoundingClientRect().width), h: r1(i.getBoundingClientRect().height), autoH: r1(autoH),
+        mb: c.marginBottom, minW: c.minWidth, maxW: c.maxWidth };
+    });
+    const sel = document.getElementById('match-filter-mode');
+    let longW = null;
+    if (sel) {
+      const keep = sel.value;
+      const opt = document.createElement('option');
+      opt.value = '__ly_long';
+      opt.textContent = 'Underground Arena · Twist · Wild Heroic Brawl (all seasons)';
+      sel.appendChild(opt);
+      sel.value = opt.value;
+      longW = r1(sel.getBoundingClientRect().width);
+      opt.remove();
+      sel.value = keep;
+    }
+    return { opened: vis(panel), selects, search, longW };
+  })()";
+
+/// 战绩行键盘焦点：首行拿到可见焦点后，各格的 inset 描边与行自身的 outline；另取 `--hm-accent` 的计算色（挂一个
+/// `color: var(--hm-accent)` 的探针），描边要用它。
+const FOCUS_RING_JS: &str = "(() => {
+    const row = document.querySelector('#matches-body tr.match-row');
+    if (!row) return { missing: true };
+    row.focus({ focusVisible: true });
+    const tds = [...row.querySelectorAll(':scope > td')];
+    const shadow = (td) => getComputedStyle(td).boxShadow;
+    const p = document.createElement('i');
+    p.style.color = 'var(--hm-accent)';
+    tds[0].appendChild(p);
+    const accent = getComputedStyle(p).color;
+    p.remove();
+    return { focusVisible: row.matches(':focus-visible'), outline: getComputedStyle(row).outlineStyle, accent,
+      first: shadow(tds[0]), mid: shadow(tds[Math.floor(tds.length / 2)]), last: shadow(tds[tds.length - 1]), tds: tds.length };
+  })()";
+
+/// 条形统计（「按职业」）：在最前面插一枚非条形子项（`p.hint`），第一行写上四位数战绩，先按页面实际宽量一次，再把
+/// 栅格容器的宽压到 211px 再量一次——211px 是统计视图四列刚成立时（窗口约 1296 宽）单卡内容区的实测宽，是条形容器
+/// 真实会遇到的最窄值。两档都量各行三列的列线、轨道宽、数值文字与轨道的间距、横向溢出，以及那枚非条形子项是否独占
+/// 一整行（宽 = 容器内宽、在第一行条形之上）。量完都还原。
+const BAR_GRID_JS: &str = "(() => {
+    const host = document.getElementById('stats-by-class');
+    const rows = host ? [...host.querySelectorAll('.bar-row')] : [];
+    if (rows.length < 3) return { missing: true, rows: rows.length };
+    const text = rows[0].querySelector('.bar-text');
+    const keep = text.firstChild ? text.firstChild.textContent : '';
+    const put = (s) => { if (text.firstChild) text.firstChild.textContent = s; else text.textContent = s; };
+    put('9999-9999 (100%)');
+    const note = document.createElement('p');
+    note.className = 'hint';
+    note.textContent = '—';
+    host.insertBefore(note, host.firstChild);
+    const card = host.closest('.card') || host;
+    const r1 = (v) => Math.round(v * 10) / 10;
+    const measure = () => ({
+      rows: rows.map((r) => {
+        const t = r.querySelector('.bar-track').getBoundingClientRect();
+        const v = r.querySelector('.bar-text');
+        const range = document.createRange(); range.selectNodeContents(v);
+        const tr = range.getBoundingClientRect();
+        return { trackL: r1(t.left), trackW: r1(t.width), gap: r1(tr.left - t.right), valueR: r1(v.getBoundingClientRect().right) };
+      }),
+      overflow: card.scrollWidth - card.clientWidth, hostOverflow: host.scrollWidth - host.clientWidth,
+      hostW: host.clientWidth, noteW: r1(note.getBoundingClientRect().width),
+      noteAbove: note.getBoundingClientRect().bottom <= rows[0].getBoundingClientRect().top + 0.5,
+    });
+    const natural = measure();
+    const keepW = host.style.width;
+    host.style.width = '211px';
+    const narrow = measure();
+    host.style.width = keepW;
+    note.remove();
+    put(keep);
+    return { natural, narrow };
+  })()";
+
+impl Smoke {
+    /// 卡组 / 竞技场两列断点与粘顶、卡组库展开行、战绩筛选框与下拉、条形统计、焦点环、组卡器搜索框等（见模块头）。
+    /// 不认 subgrid 时的条形退路列宽在 Chromium 里量不到，那一半仍按样式表原文留在 `layout_locks.rs`。
+    pub(super) async fn layout_pages(&self) -> R<Outcome> {
+        let mut bad = Vec::new();
+        let mut detail = J::obj();
+        for (w, h) in [(1000_i64, 700_i64), (820, 600)] {
+            let deck = self
+                .with_page("modal", OpenOpts::main(w, h, "zh-CN"), async |tab: &Tab| {
+                    goto(tab, "deck").await?;
+                    let cols = tab
+                        .eval(&columns_js(
+                            "tab-deck",
+                            ":scope > .col-7",
+                            ":scope > .col-5",
+                        ))
+                        .await?;
+                    Ok(cols.spread(tab.eval(DECK_ROWS_JS).await?))
+                })
+                .await?;
+            let arena = self
+                .with_page(
+                    "arena-runs",
+                    OpenOpts::main(w, h, "zh-CN"),
+                    async |tab: &Tab| {
+                        goto(tab, "arena").await?;
+                        tab.eval(&columns_js("tab-arena", "#arena-main", "#arena-side"))
+                            .await
+                    },
+                )
+                .await?;
+            judge_columns(&mut bad, &format!("卡组 {w}"), &deck, w >= 1000);
+            judge_columns(&mut bad, &format!("竞技场 {w}"), &arena, w >= 1000);
+            if w >= 1000 {
+                judge_deck_rows(&mut bad, &deck);
+            }
+            detail.set(&format!("deck{w}"), deck);
+            detail.set(&format!("arena{w}"), arena);
+        }
+        let decklib = self
+            .with_page(
+                "decklib-long",
+                OpenOpts::main(1000, 700, "zh-CN"),
+                async |tab: &Tab| {
+                    goto(tab, "decklib").await?;
+                    tab.wait_for(
+                        "document.querySelectorAll('.decklib-item').length >= 1",
+                        10_000,
+                    )
+                    .await?;
+                    let toast = tab.eval(TOAST_JS).await?;
+                    let expand = tab.eval(DECKLIB_EXPAND_JS).await?;
+                    let search = tab.eval(BUILDER_SEARCH_JS).await?;
+                    Ok(jobj! { "toast" => toast, "expand" => expand, "builderSearch" => search })
+                },
+            )
+            .await?;
+        judge_decklib(&mut bad, &decklib);
+        judge_toast(&mut bad, decklib.get("toast"));
+        judge_builder_search(&mut bad, decklib.get("builderSearch"));
+        detail.set("decklib1000", decklib);
+        let matches = self
+            .with_page(
+                "matches-table",
+                OpenOpts::main(1000, 700, "en-US"),
+                async |tab: &Tab| {
+                    goto(tab, "matches").await?;
+                    tab.wait_for(
+                        "!!document.querySelector('#matches-body tr.match-row')",
+                        10_000,
+                    )
+                    .await?;
+                    let filters = tab.eval(FILTERS_JS).await?;
+                    let ring = tab.eval(FOCUS_RING_JS).await?;
+                    Ok(jobj! { "filters" => filters, "ring" => ring })
+                },
+            )
+            .await?;
+        judge_matches(&mut bad, &matches);
+        detail.set("matches1000", matches);
+        let bars = self
+            .with_page(
+                "matches-table",
+                OpenOpts::main(1280, 900, "zh-CN"),
+                async |tab: &Tab| {
+                    goto(tab, "matches").await?;
+                    tab.click("#matches-views [data-view=\"stats\"]", true)
+                        .await?;
+                    tab.settle(300).await?;
+                    tab.eval(BAR_GRID_JS).await
+                },
+            )
+            .await?;
+        judge_bars(&mut bad, &bars);
+        detail.set("bars1280", bars);
+        Ok(outcome(
+            bad,
+            detail,
+            "卡组 / 竞技场：1000×700（容器 ≥780）主栏与侧栏并排、侧栏粘顶（top = 页头高 + 页签间距），820×600（≤779）侧栏落到主栏下方、不粘顶；\
+             「复制卡组码」弹出的 toast 正文写无空格长路径后折行、不越出 toast；卡组库行高下限 56px，点「编辑」后行挂 is-expanded、随表单长高不裁内容、职业方块顶对齐；\
+             组卡器搜索框与同视图的导入卡组码框同底色，两框 focus() 后都确为 activeElement，搜索框聚焦样式与之不同于未聚焦、与导入框聚焦时相同，根元素 color-scheme 深色；卡组元信息 chip 相邻有间距、垂直居中；主窗卡组行插图 cover、淡出宽 = 行宽；\
+             战绩筛选（英文，展开「更多筛选」）：下拉宽在 120–200 且至少一枚按内容放宽、换上超长选项停在 200；两枚文字筛选框下外边距 0、高随内容、宽夹在 140–220；\
+             战绩首行键盘焦点：各格强调色 inset 上下描边、首尾格补左右边、行不画 outline；\
+             「按职业」写四位数战绩后，页面实际宽与 211px（四列刚成立时单卡内容区的最窄宽）两档：各行轨道列线与宽一致且 ≥32px、数值不压轨道、无横向溢出，非条形子项独占一整行",
+        ))
+    }
+}
+
+/// 两列页：宽档并排 + 侧栏粘顶；窄档侧栏在主栏下方 + 不粘顶。
+fn judge_columns(bad: &mut Vec<String>, tag: &str, r: &J, wide: bool) {
+    let (main, side) = (r.get("main"), r.get("side"));
+    if main.is_nullish() || side.is_nullish() {
+        bad.push(format!("{tag}：主栏 / 侧栏没挂出：{}", r.to_compact()));
+        return;
+    }
+    let container = r.get("container").num();
+    if wide != (container >= 780.0) {
+        bad.push(format!("{tag}：#content 宽 {container} 不在预期断点档"));
+    }
+    let beside = side.get("l").num() >= main.get("r").num() - 1.0
+        && (side.get("t").num() - main.get("t").num()).abs() <= 2.0;
+    let below = side.get("t").num() >= main.get("b").num() - 1.0;
+    let pos = r.get("sidePos").as_str().unwrap_or_default();
+    if wide && (!beside || pos != "sticky" || !stick_top_ok(r.get("sideTop"))) {
+        bad.push(format!(
+            "{tag}：应两列并排且侧栏粘顶（top = 页头高 + 页签间距）：main={} side={} position={pos} top={}",
+            main.to_compact(),
+            side.to_compact(),
+            r.get("sideTop").to_compact()
+        ));
+    }
+    if !wide && (!below || pos != "static") {
+        bad.push(format!(
+            "{tag}：应单列（侧栏在主栏下方）且不粘顶：main={} side={} position={pos}",
+            main.to_compact(),
+            side.to_compact()
+        ));
+    }
+}
+
+/// 卡组页：元信息 chip 间距 / 居中，卡组行插图铺满与淡出宽。
+fn judge_deck_rows(bad: &mut Vec<String>, r: &J) {
+    let chips = r.get("chips").items();
+    if chips.len() < 2 {
+        bad.push(format!(
+            "卡组元信息区只有 {} 枚 chip（场景不成立）",
+            chips.len()
+        ));
+    }
+    for pair in chips.windows(2) {
+        let gap = pair[1].get("l").num() - pair[0].get("r").num();
+        let mid = |c: &J| c.get("t").num() + c.get("h").num() / 2.0;
+        if gap < 2.0 || (mid(&pair[0]) - mid(&pair[1])).abs() > 1.5 {
+            bad.push(format!(
+                "卡组元信息相邻 chip 间距 {gap} / 不垂直居中：{} {}",
+                pair[0].to_compact(),
+                pair[1].to_compact()
+            ));
+        }
+    }
+    let row = r.get("row");
+    if row.is_nullish() {
+        bad.push("卡组页没有卡组行（场景不成立）".to_owned());
+    } else if row.get("size").as_str() != Some("cover")
+        || !near(row.get("artW"), row.get("w").num(), 1.0)
+    {
+        bad.push(format!(
+            "主窗卡组行插图应 cover 铺满、淡出宽 = 行宽：{}",
+            row.to_compact()
+        ));
+    }
+}
+
+/// 卡组库：展开行随内容长高、职业方块顶对齐；缺节点 / 缺数值一律判红。
+fn judge_decklib(bad: &mut Vec<String>, r: &J) {
+    let e = r.get("expand");
+    if e.get("missing").truthy() || e.get("form").is_nullish() {
+        bad.push(format!("卡组库：没能展开编辑表单：{}", e.to_compact()));
+        return;
+    }
+    let (item, body, bar) = (e.get("item"), e.get("body"), e.get("bar"));
+    let measured = [
+        item.get("h"),
+        body.get("h"),
+        body.get("t"),
+        bar.get("t"),
+        e.at(&["before", "h"]),
+        e.get("clip"),
+    ];
+    if measured
+        .iter()
+        .any(|v| !matches!(v, J::Num(n) if n.is_finite()))
+    {
+        bad.push(format!(
+            "卡组库：展开行 / 正文 / 职业方块没量全：{}",
+            e.to_compact()
+        ));
+        return;
+    }
+    if !e.get("expanded").truthy()
+        || e.get("clip").num() > 1.0
+        || item.get("h").num() < body.get("h").num() - 0.5
+        || item.get("h").num() <= e.at(&["before", "h"]).num() + 20.0
+    {
+        bad.push(format!(
+            "卡组库展开行没随内容长高 / 被裁 / 没挂 is-expanded：{}",
+            e.to_compact()
+        ));
+    }
+    if e.get("minH").as_str() != Some("56px") || e.at(&["before", "h"]).num() < 55.5 {
+        bad.push(format!(
+            "卡组库行高下限应为 56px：min-height={} 收起时高 {}",
+            e.get("minH").to_compact(),
+            e.at(&["before", "h"]).to_compact()
+        ));
+    }
+    if (bar.get("t").num() - body.get("t").num()).abs() > 2.0 {
+        bad.push(format!(
+            "卡组库展开行的职业方块没顶对齐：bar={} body={}",
+            bar.to_compact(),
+            body.to_compact()
+        ));
+    }
+}
+
+/// toast 正文写长路径：折行、不越出 toast、toast 无横向溢出。
+fn judge_toast(bad: &mut Vec<String>, t: &J) {
+    if !t.get("missing").is_nullish() {
+        bad.push(format!("没弹出 toast（场景不成立）：{}", t.to_compact()));
+        return;
+    }
+    if t.get("txtR").num() > t.get("toastR").num() + 0.5
+        || t.get("txtH").num() < t.get("lh").num() * 1.5
+        || t.get("overflow").num() > 1.0
+    {
+        bad.push(format!(
+            "toast 正文写无空格长路径后没折行 / 越出 toast：{}",
+            t.to_compact()
+        ));
+    }
+}
+
+/// 组卡器搜索框：两框都真聚焦上，底色同导入卡组码框、聚焦换上与它相同的焦点样式；根元素 color-scheme 深色。
+fn judge_builder_search(bad: &mut Vec<String>, s: &J) {
+    if !s.get("missing").is_nullish() {
+        bad.push(format!(
+            "组卡器搜索框没挂出（场景不成立）：{}",
+            s.to_compact()
+        ));
+        return;
+    }
+    if !s.get("searchActive").truthy() || !s.get("textActive").truthy() {
+        bad.push(format!(
+            "组卡器搜索框 / 导入卡组码框 focus() 后没成为 activeElement（不能拿未聚焦样式作对照）：search={} text={}",
+            s.get("searchActive").to_compact(),
+            s.get("textActive").to_compact()
+        ));
+        return;
+    }
+    let (before, plain, focused) = (s.get("before"), s.get("plain"), s.get("focused"));
+    if before.get("bg") != plain.get("bg") {
+        bad.push(format!(
+            "组卡器搜索框没吃到皮肤输入框底色：search={} text={}",
+            before.get("bg").to_compact(),
+            plain.get("bg").to_compact()
+        ));
+    }
+    let plain_focused = s.get("plainFocused");
+    if before.to_compact() == focused.to_compact()
+        || focused.get("border") != plain_focused.get("border")
+        || focused.get("shadow") != plain_focused.get("shadow")
+        || focused.get("outline") != plain_focused.get("outline")
+    {
+        bad.push(format!(
+            "组卡器搜索框聚焦应换上与普通文本框聚焦相同的焦点样式：search={} text={}",
+            focused.to_compact(),
+            plain_focused.to_compact()
+        ));
+    }
+    if !s.get("scheme").as_str().is_some_and(|v| v.contains("dark")) {
+        bad.push(format!(
+            "主窗根元素 color-scheme 不是 dark：{}",
+            s.get("scheme").to_compact()
+        ));
+    }
+}
+
+/// 战绩筛选条与行焦点环。
+fn judge_matches(bad: &mut Vec<String>, r: &J) {
+    let f = r.get("filters");
+    if !f.get("missing").is_nullish() || !f.get("opened").truthy() {
+        bad.push(format!(
+            "战绩筛选条没能展开「更多筛选」（场景不成立）：{}",
+            f.to_compact()
+        ));
+        return;
+    }
+    let selects: Vec<f64> = f.get("selects").items().iter().map(J::num).collect();
+    if selects.is_empty() {
+        bad.push("战绩筛选条没有下拉（场景不成立）".to_owned());
+    }
+    if selects.iter().any(|w| !(119.5..=200.5).contains(w)) || !selects.iter().any(|w| *w > 120.5) {
+        bad.push(format!(
+            "战绩筛选下拉宽应在 120–200 且按内容放宽：{selects:?}"
+        ));
+    }
+    if !near(f.get("longW"), 200.0, 0.5) {
+        bad.push(format!(
+            "战绩筛选下拉换上超长选项后应停在上限 200：{}",
+            f.get("longW").to_compact()
+        ));
+    }
+    let search = f.get("search").items();
+    if search.len() < 2 {
+        bad.push(format!(
+            "展开后只量到 {} 枚文字筛选框（对手名 / 备注两枚，场景不成立）",
+            search.len()
+        ));
+    }
+    for s in search {
+        let w = s.get("w").num();
+        if s.get("mb").as_str() != Some("0px")
+            || !near(s.get("h"), s.get("autoH").num(), 0.5)
+            || s.get("minW").as_str() != Some("140px")
+            || s.get("maxW").as_str() != Some("220px")
+            || !(139.5..=220.5).contains(&w)
+        {
+            bad.push(format!(
+                "战绩文字筛选框应还原基础输入框组的尺寸（下外边距 0、高随内容、宽 auto 夹在 140–220）：{}",
+                s.to_compact()
+            ));
+        }
+    }
+    let ring = r.get("ring");
+    let inset = |s: &J, part: &str| s.as_str().is_some_and(|v| v.contains(part));
+    let tb = |s: &J| inset(s, "0px 2px 0px 0px inset") && inset(s, "0px -2px 0px 0px inset");
+    let accent = ring.get("accent").js_string();
+    if ring.get("missing").truthy()
+        || !ring.get("focusVisible").truthy()
+        || ring.get("outline").as_str() != Some("none")
+        || !tb(ring.get("mid"))
+        || !tb(ring.get("first"))
+        || !inset(ring.get("first"), " 2px 0px 0px 0px inset")
+        || !inset(ring.get("last"), "-2px 0px 0px 0px inset")
+        || accent.is_empty()
+        || ["first", "mid", "last"]
+            .iter()
+            .any(|k| !inset(ring.get(k), &accent))
+    {
+        bad.push(format!(
+            "战绩行焦点环应画在格内（强调色 inset 上下边、首尾格补左右边）、行不画 outline：{}",
+            ring.to_compact()
+        ));
+    }
+}
+
+/// 条形统计：页面实际宽与 211px 两档都要轨道列线一致、宽 ≥32、数值不压轨道、无横向溢出，非条形子项独占一整行。
+fn judge_bars(bad: &mut Vec<String>, r: &J) {
+    if r.get("missing").truthy() {
+        bad.push(format!("「按职业」条形统计不足 3 行：{}", r.to_compact()));
+        return;
+    }
+    for (tag, m) in [("实际宽", r.get("natural")), ("211px", r.get("narrow"))] {
+        let rows = m.get("rows").items();
+        let Some(first) = rows.first() else {
+            bad.push(format!("条形统计（{tag}）没量到行：{}", m.to_compact()));
+            continue;
+        };
+        for row in rows {
+            if !near(row.get("trackL"), first.get("trackL").num(), 0.5)
+                || !near(row.get("trackW"), first.get("trackW").num(), 0.5)
+                || !near(row.get("valueR"), first.get("valueR").num(), 0.5)
+            {
+                bad.push(format!(
+                    "条形统计（{tag}）各行列线不齐：{} vs {}",
+                    row.to_compact(),
+                    first.to_compact()
+                ));
+                break;
+            }
+        }
+        if !matches!(first.get("trackW"), J::Num(w) if *w >= 31.5)
+            || rows
+                .iter()
+                .any(|row| !matches!(row.get("gap"), J::Num(g) if *g >= 0.0))
+        {
+            bad.push(format!(
+                "条形统计（{tag}）写四位数战绩后轨道被压到 32px 以下 / 数值压进轨道：{}",
+                m.get("rows").to_compact()
+            ));
+        }
+        if !matches!(m.get("overflow"), J::Num(v) if *v <= 1.0)
+            || !matches!(m.get("hostOverflow"), J::Num(v) if *v <= 1.0)
+        {
+            bad.push(format!(
+                "条形统计（{tag}）写四位数战绩后横向溢出：{} / {}",
+                m.get("overflow").to_compact(),
+                m.get("hostOverflow").to_compact()
+            ));
+        }
+        if !near(m.get("noteW"), m.get("hostW").num(), 1.0) || !m.get("noteAbove").truthy() {
+            bad.push(format!(
+                "条形统计（{tag}）的非条形子项没独占一整行：宽 {} / 容器内宽 {}",
+                m.get("noteW").to_compact(),
+                m.get("hostW").to_compact()
+            ));
+        }
+    }
+}
+
+fn near(a: &J, b: f64, eps: f64) -> bool {
+    matches!(a, J::Num(n) if (*n - b).abs() <= eps)
+}
+
+/// `__lyStickTop` 的结果：两个数都量到、相差不过半像素。
+fn stick_top_ok(t: &J) -> bool {
+    matches!(t.get("want"), J::Num(want) if near(t.get("got"), *want, 0.5))
+}
+
+/// 专家模式 1000×700：两列、粘顶、窄宽档的行、行高、输入框对齐、行内结果折行。
+fn judge_settings_wide(bad: &mut Vec<String>, r: &J) {
+    let grid = r.get("grid");
+    if grid.get("missing").truthy() {
+        bad.push(format!("1000：设置页没挂出：{}", grid.to_compact()));
+        return;
+    }
+    let (nav, card) = (grid.get("nav"), grid.get("card"));
+    if grid.get("container").num() < 780.0 {
+        bad.push(format!(
+            "1000：#content 宽 {} < 780，场景不在两列档",
+            grid.get("container").to_compact()
+        ));
+    }
+    if !grid.get("navShown").truthy()
+        || nav.get("r").num() > card.get("l").num() + 1.0
+        || (nav.get("t").num() - card.get("t").num()).abs() > 2.0
+        || !(160.0..=176.0).contains(&nav.get("w").num())
+    {
+        bad.push(format!(
+            "1000：导航与设置卡不是「约 168px + 正文」两列并排：nav={} card={}",
+            nav.to_compact(),
+            card.to_compact()
+        ));
+    }
+    let stick = r.get("stick");
+    let moved = stick.get("before").num() - stick.get("after").num();
+    if grid.get("navPos").as_str() != Some("sticky")
+        || !stick_top_ok(grid.get("navTop"))
+        || !matches!(stick.get("scrolled"), J::Num(s) if *s >= 300.0)
+        || !matches!(stick.get("after"), J::Num(_))
+        || moved > stick.get("scrolled").num() - 100.0
+    {
+        bad.push(format!(
+            "1000：导航没有粘顶（position={}，top={}，滚动 {} 顶边移动 {moved}）",
+            grid.get("navPos").to_compact(),
+            grid.get("navTop").to_compact(),
+            stick.get("scrolled").to_compact()
+        ));
+    }
+    if !matches!(grid.get("overflow"), J::Num(v) if *v <= 1.0) {
+        bad.push(format!(
+            "1000：#content 横向溢出 {}px",
+            grid.get("overflow").to_compact()
+        ));
+    }
+    let rows = r.get("rows");
+    let wrap = rows.get("wrap").items();
+    if wrap.len() < 3 {
+        bad.push(format!("1000：带说明的设置行只量到 {} 行", wrap.len()));
+    }
+    for w in wrap {
+        if !w.get("ownLine").truthy() || !w.get("wide").truthy() {
+            bad.push(format!(
+                "1000（窄宽档）：行说明没另起一行占满整行：{}",
+                w.to_compact()
+            ));
+        }
+    }
+    let heights = rows.get("heights").items();
+    let floor = match rows.get("floor") {
+        J::Num(f) if (40.0..=60.0).contains(f) => *f,
+        other => {
+            bad.push(format!(
+                "设置行上读不到行高下限 --setting-row-h（或不在 40–60px）：{}",
+                other.to_compact()
+            ));
+            44.0
+        }
+    };
+    for h in heights {
+        if !matches!(h.get("clip"), J::Num(c) if *c <= 1.0)
+            || !matches!(h.get("h"), J::Num(v) if *v >= floor - 0.5)
+        {
+            bad.push(format!(
+                "设置行高被钉住 / 低于下限 {floor}px / 内容被裁：{}",
+                h.to_compact()
+            ));
+        }
+    }
+    if !heights.iter().any(|h| h.get("h").num() > floor + 1.0) {
+        bad.push("没有一行由内容撑高（行高像是定值）".to_owned());
+    }
+    let pairs = rows.get("pairs").items();
+    if pairs.is_empty() {
+        bad.push("没找到带按钮的输入行（场景不成立）".to_owned());
+    }
+    for p in pairs {
+        if !near(p.get("dy"), 0.0, 1.0) {
+            bad.push(format!(
+                "输入框与同行按钮没对齐（中线差）：{}",
+                p.to_compact()
+            ));
+        }
+    }
+    let msg = r.get("clearMsg");
+    if msg.get("missing").truthy() {
+        bad.push("没有 #clear-matches-msg".to_owned());
+    } else if msg.get("right").num() > msg.get("cardRight").num() + 0.5
+        || msg.get("h").num() < msg.get("lh").num() * 1.5
+    {
+        bad.push(format!(
+            "「清除全部战绩」行内结果写长路径后没折行 / 越出卡片：{}",
+            msg.to_compact()
+        ));
+    }
+}
+
+/// 专家模式 820×600：单列、导航横排、不粘顶、无横向溢出。
+fn judge_settings_narrow(bad: &mut Vec<String>, r: &J) {
+    let grid = r.get("grid");
+    if grid.get("missing").truthy() {
+        bad.push(format!("820：设置页没挂出：{}", grid.to_compact()));
+        return;
+    }
+    if grid.get("container").num() > 779.0 {
+        bad.push(format!(
+            "820：#content 宽 {} > 779，场景不在单列档",
+            grid.get("container").to_compact()
+        ));
+    }
+    let (nav, card) = (grid.get("nav"), grid.get("card"));
+    if card.get("t").num() < nav.get("b").num() - 1.0 {
+        bad.push(format!(
+            "820：设置卡没落到导航下方（单列）：nav={} card={}",
+            nav.to_compact(),
+            card.to_compact()
+        ));
+    }
+    let btns = grid.get("btns").items();
+    let row = btns.len() >= 2 && (btns[0].get("t").num() - btns[1].get("t").num()).abs() <= 1.0;
+    let narrow_btns = btns
+        .iter()
+        .all(|b| b.get("w").num() < nav.get("w").num() * 0.6);
+    if !row || !narrow_btns {
+        bad.push(format!(
+            "820：导航按钮没有横排或仍撑满整行：{}",
+            grid.get("btns").to_compact()
+        ));
+    }
+    let stick = r.get("stick");
+    let moved = stick.get("before").num() - stick.get("after").num();
+    if grid.get("navPos").as_str() != Some("static")
+        || (moved - stick.get("scrolled").num()).abs() > 2.0
+    {
+        bad.push(format!(
+            "820：导航仍粘顶（position={}，滚动 {} 顶边移动 {moved}）",
+            grid.get("navPos").to_compact(),
+            stick.get("scrolled").to_compact()
+        ));
+    }
+    if grid.get("overflow").num() > 1.0 {
+        bad.push(format!(
+            "820：#content 横向溢出 {}px",
+            grid.get("overflow").to_compact()
+        ));
+    }
+}
+
+/// 普通模式 1000×700：导航隐藏，设置卡占满页签内容盒（不留空列）。
+fn judge_settings_normal(bad: &mut Vec<String>, r: &J) {
+    if r.get("missing").truthy() {
+        bad.push(format!("普通模式：设置页没挂出：{}", r.to_compact()));
+        return;
+    }
+    let (card, inner) = (r.get("card"), r.get("tabInner"));
+    if r.get("navShown").truthy()
+        || (card.get("l").num() - inner.get("l").num()).abs() > 1.0
+        || (card.get("r").num() - inner.get("r").num()).abs() > 1.0
+    {
+        bad.push(format!(
+            "普通模式：设置卡没占满整行（导航隐藏时留了空列）：card={} 页签内容盒={}",
+            card.to_compact(),
+            inner.to_compact()
+        ));
+    }
+}

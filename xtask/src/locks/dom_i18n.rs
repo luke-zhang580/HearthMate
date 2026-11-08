@@ -1,8 +1,10 @@
 //! 宿主页面的结构契约与文案键集合：文案（`locales/*.json`）与 `icons.svg` 的断言，以及读 hm-ui 源码的几条前提：
 //! - 图标：hm-ui 源码（`view!` 与字符串字面量）与两份 trunk 页引用的 `#i-*` 都能解析；hm-ui 页面不内联 sprite，
 //!   `boot.rs` 运行期读 `icons.svg` 注入，锁这一点；
-//! - 第 2 档悬浮层宿主节点读 hm-ui 悬浮层组件源码；CSP（EN-17）读 hm-ui 两份 trunk 页的 CSP meta；
+//! - CSP 读 hm-ui 两份 trunk 页的 CSP meta；
 //! - 战棋种族白名单读宿主真源 `crates/hm-core/src/bg/tribes.rs` 的 `BG_TRIBE_RACES`。
+//!
+//! 第 2 档悬浮层宿主节点在不在已改成 hm-browser cascade-smoke 的 `LAYOUT-OVL-PANEL` 在真页面里量。
 //!
 //! 没有落地的两条见 `docs/archive/rust-ts-test-ledger.md`：`[data-i18n]` 节点无子元素（hm-ui 不按 `data-i18n` 回写
 //! textContent）、`data-i18n*` 引用的键存在（hm-ui 已有 `source_gate_tests.rs` 的同口径门禁）。
@@ -265,27 +267,6 @@ fn renderer_icon_literals_exist() {
         "渲染层引用了不存在的图标：\n{}",
         missing.join("\n")
     );
-}
-
-/* ───────────────────────── 第 2 档新节点存在 ───────────────────────── */
-
-/// 第 2 档新增的悬浮层宿主节点都在：读 hm-ui 悬浮层组件源码。
-#[test]
-fn tier_2_overlay_host_nodes_present() {
-    let overlay = rust_sources("crates/hm-ui/src/overlay");
-    for cls in [
-        "panel-title-row",
-        "panel-sub-row",
-        "panel-tools",
-        "tools-pop",
-        "alert-line",
-        "waiting-card",
-        "counter-more",
-        "resize-grip",
-        "klass-dot",
-    ] {
-        assert!(overlay.contains(cls), "hm-ui 悬浮层缺 .{cls}");
-    }
 }
 
 /// 页面 CSP 不再放行 file:（Tauri 下皮肤底图经 convertFileSrc 走 asset 协议；EN-17）：读 hm-ui 两份 trunk 页

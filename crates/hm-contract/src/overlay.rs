@@ -24,6 +24,30 @@ use serde::{Deserialize, Serialize};
 /// 读 `hm-ui/src/boot.rs` 的源码取表）。不含业务计算，同本模块的折叠键命名规则。
 pub const OVERLAY_STYLESHEETS: [&str; 3] = ["tokens.css", "components-overlay.css", "overlay.css"];
 
+/// 悬浮层的可交互命中白名单（`hm-ui` 的 `overlay/hit.rs`：webview 判穿透与命中矩形上报是同一张表）：面板内，或池浏览器
+/// 挂在 `#card-pop` 上的控件；固定态提示条可点击关闭。`.secret-cands-list` 是贴屏奥秘浮窗里那层可滚动的候选列表；
+/// `.ohm-chips .ohm-chip` / `.ohm-handle` 同理——对手手牌标记层的舞台是横跨客户区上缘的透明带，只有胶囊本身与拖柄要能
+/// 被点到，舞台宿主刻意不挂 `.panel`。冒烟按同一张表量 DOM 矩形、对拍宿主收到的矩形，放在契约里两边共用一份。
+pub const OVERLAY_IGNORE_CLOSEST_SEL: &str = ".panel, .arena-draft-handle, .mulligan-handle, .ohm-handle, .secret-cands-list, .ohm-chips .ohm-chip, .mulligan-card-stats, .pop-gen-search, .pop-cost-chips, .pop-gen-pager, .pop-cost-chip, .pop-pin-hint, .pop-rel-card";
+
+/// 锁定态的命中矩形选择器：[`OVERLAY_IGNORE_CLOSEST_SEL`] 去掉 [`OVERLAY_DRAG_HANDLE_SELS`]（用例锁住派生关系）。
+pub const OVERLAY_RECT_SEL_LOCKED: &str = ".panel, .secret-cands-list, .ohm-chips .ohm-chip, .mulligan-card-stats, .pop-gen-search, .pop-cost-chips, .pop-gen-pager, .pop-cost-chip, .pop-pin-hint, .pop-rel-card";
+
+/// 三枚舞台拖柄：只服务「校准落位」，锁定态淡出且不上报命中矩形。
+pub const OVERLAY_DRAG_HANDLE_SELS: &[&str] =
+    &[".arena-draft-handle", ".mulligan-handle", ".ohm-handle"];
+
+/// 命中矩形上报被宿主拒绝后，同一份内容的补排等待（毫秒，第 n 次补排前等第 n 项）：宿主短暂繁忙时撑过约 1 s；
+/// 项数即补排上限，用尽后一直拒绝时不再补排。
+pub const OVERLAY_HIT_RESEND_BACKOFF_MS: [u64; 3] = [50, 200, 800];
+
+/// 拖拽 / 拉伸松手、写入回包之后等宿主回显新落位的上限（毫秒）：超过即认为宿主没照写（拒写 / 夹取），回到设置值。
+pub const OVERLAY_PENDING_ECHO_TIMEOUT_MS: u32 = 1_500;
+
+/// 悬浮层 panic 自动重载的记账键（sessionStorage；值是统计窗内各次重载的 epoch ms 整数，逗号分隔）。键名不带点
+/// （不像文案键）。
+pub const OVERLAY_PANIC_RELOAD_KEY: &str = "hmOverlayPanicReloads";
+
 /// 本模块结构体共用的 derive 组合（同 `types.rs` 的 `contract!`）。
 macro_rules! overlay_contract {
     ($(#[$meta:meta])* pub struct $name:ident { $($body:tt)* }) => {
@@ -366,6 +390,22 @@ mod tests {
             serde_json::to_value(&req).expect("序列化"),
             serde_json::json!({ "ignore": false, "rects": [{ "x": 1.0, "y": 2.0, "w": 3.0, "h": 4.0 }] })
         );
+    }
+
+    /// 锁定态命中矩形选择器 = 白名单按 `, ` 拆开后去掉三枚拖柄（同 TS 拼串）；三枚拖柄都在白名单里（否则解锁态拖不动）。
+    #[test]
+    fn locked_rect_selector_is_the_whitelist_minus_drag_handles() {
+        let all: Vec<&str> = OVERLAY_IGNORE_CLOSEST_SEL.split(", ").collect();
+        assert_eq!(OVERLAY_DRAG_HANDLE_SELS.len(), 3);
+        for h in OVERLAY_DRAG_HANDLE_SELS {
+            assert!(all.contains(h), "{h} 不在白名单里");
+        }
+        let derived: Vec<&str> = all
+            .iter()
+            .copied()
+            .filter(|s| !OVERLAY_DRAG_HANDLE_SELS.contains(s))
+            .collect();
+        assert_eq!(OVERLAY_RECT_SEL_LOCKED, derived.join(", "));
     }
 
     /// 矩形点命中左闭右开：左 / 上边算在内，右 / 下边不算。

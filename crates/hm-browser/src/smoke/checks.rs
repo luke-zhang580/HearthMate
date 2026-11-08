@@ -108,6 +108,15 @@ pub enum CheckFn {
     StreamTransport,
     OverlayArenaReset,
     OvlSubChips,
+    W32,
+    TspB05,
+    LayoutStylesheets,
+    LayoutSettings,
+    LayoutPages,
+    LayoutOvlLock,
+    LayoutOvlPanel,
+    LayoutOvlStage,
+    LayoutOvlSolo,
 }
 
 pub const CHECKS: &[Check] = &[
@@ -133,7 +142,7 @@ pub const CHECKS: &[Check] = &[
     },
     Check {
         id: "IR2-E-02",
-        title: "竞技场职业梯队职业名不截断（出厂 1000×700 / 最小 820×600 × 中英，普通 + 地下各 11 行）",
+        title: "竞技场职业梯队职业名不截断（出厂 1000×700 / 两列窄档 986×700 / 最小 820×600 × 中英，普通 + 地下各 11 行）",
         needs_settings_schema: false,
         run: CheckFn::E02,
     },
@@ -525,6 +534,64 @@ pub const CHECKS: &[Check] = &[
         needs_settings_schema: false,
         run: CheckFn::OvlSubChips,
     },
+    // 源码文本锁换成真页面场景（hm-ui 悬浮层壳的本地重建观察，见 [`super::wovl`] 的子模块 rebuild）
+    Check {
+        id: "A10-W-32",
+        title: "WASM 悬浮层本地重建：钉住大图后不推宿主帧，只改 class / data-* 属性、在大图 / tip 里增删节点都不重涂，面板里增删节点下一帧重涂，折起墓地后钉住的大图收起",
+        needs_settings_schema: false,
+        run: CheckFn::W32,
+    },
+    // boot.js 与 Rust 两侧的共享向量在 Chromium 里对拍（见 [`super::tsport_b`]）
+    Check {
+        id: "TSPORT-B-05",
+        title: "hm-ui boot.js 跑共享向量 boot-vectors.json：选包规则逐条同 Rust，首屏预写的 token 白名单与 200 个 UTF-16 码元上限同 Rust（含满 emoji 的边界）",
+        needs_settings_schema: false,
+        run: CheckFn::TspB05,
+    },
+    // 布局类源码锁迁来的主窗场景：量层叠之后的几何与计算样式（见 [`super::layout`]）
+    Check {
+        id: "LAYOUT-STYLESHEETS",
+        title: "主窗 / 悬浮层样式表按令牌 → 组件层 → 宿主自有加载、不串宿主，data-host 只在悬浮层页",
+        needs_settings_schema: false,
+        run: CheckFn::LayoutStylesheets,
+    },
+    Check {
+        id: "LAYOUT-SETTINGS",
+        title: "设置页两列断点 / 普通模式不留空列 / 导航只在两列时粘顶；窄宽档行说明另起一行、行高随内容、输入框与按钮中线齐、行内结果长串折行",
+        needs_settings_schema: true,
+        run: CheckFn::LayoutSettings,
+    },
+    Check {
+        id: "LAYOUT-PAGES",
+        title: "卡组 / 竞技场两列断点与粘顶；卡组库展开行长高、toast 长串折行、组卡器搜索框皮肤；卡组元信息间距、卡组行插图；战绩筛选宽度、行焦点环、条形统计列线",
+        needs_settings_schema: false,
+        run: CheckFn::LayoutPages,
+    },
+    // 布局类源码锁迁来的悬浮层场景（见 [`super::wovl`] 的子模块 ovl_layout）
+    Check {
+        id: "LAYOUT-OVL-LOCK",
+        title: "WASM 悬浮层锁定态三类拖柄都在且淡出不接指针、拉伸把手收起、锁标是带锁图标的按钮；Alt 窥视时锁标换强调色接指针、面板描强调线、主播遮罩不描；解锁态开锁角标说明随语言",
+        needs_settings_schema: false,
+        run: CheckFn::LayoutOvlLock,
+    },
+    Check {
+        id: "LAYOUT-OVL-PANEL",
+        title: "WASM 悬浮层第 2 档节点都在；窄面板配超长卡组名 / 告警单行省略不撑宽；HUD 胶囊塞满时挤窄且单行折走；卡牌行插图贴右、淡出跟 --art-w；无 backdrop-filter",
+        needs_settings_schema: false,
+        run: CheckFn::LayoutOvlPanel,
+    },
+    Check {
+        id: "LAYOUT-OVL-STAGE",
+        title: "WASM 悬浮层留牌舞台 / 手牌标记层空白处穿透、拖柄松手落盘、评分行在 16vh、胶囊横排全圆角且缩放绕中心、胶囊各格与面板行通道样式；奥秘浮窗穿透、11vh 起最高 20vh",
+        needs_settings_schema: false,
+        run: CheckFn::LayoutOvlStage,
+    },
+    Check {
+        id: "LAYOUT-OVL-SOLO",
+        title: "WASM 独立卡组窗：面板去掉圆角 / 边框 / 投影；整窗打底可拖、面板挖回不可拖、标题栏可拖、大图不可拖",
+        needs_settings_schema: false,
+        run: CheckFn::LayoutOvlSolo,
+    },
 ];
 
 impl Smoke {
@@ -598,6 +665,15 @@ impl Smoke {
             | CheckFn::ExportFocus
             | CheckFn::WU3
             | CheckFn::WO6
+            | CheckFn::W32
+            | CheckFn::TspB05
+            | CheckFn::LayoutStylesheets
+            | CheckFn::LayoutSettings
+            | CheckFn::LayoutPages
+            | CheckFn::LayoutOvlLock
+            | CheckFn::LayoutOvlPanel
+            | CheckFn::LayoutOvlStage
+            | CheckFn::LayoutOvlSolo
             | CheckFn::SkinPreviewContrast
             | CheckFn::OverlayCountContrast
             | CheckFn::OverlayNameContrast
@@ -607,19 +683,6 @@ impl Smoke {
             CheckFn::StreamTransport | CheckFn::OverlayArenaReset | CheckFn::OvlSubChips => {
                 self.run_tail_check(which).await
             }
-        }
-    }
-
-    /// 清单末尾追加的场景：[`Self::run_check`] 与 [`Self::run_late_check`] 都已到 clippy cognitive_complexity 上限 40，
-    /// 新场景接在这里。
-    async fn run_tail_check(&self, which: CheckFn) -> R<Outcome> {
-        match which {
-            CheckFn::StreamTransport => self.stream_transport().await,
-            CheckFn::OverlayArenaReset => self.overlay_arena_reset().await,
-            CheckFn::OvlSubChips => self.ovl_subchips().await,
-            other => Err(format!(
-                "run_tail_check 收到 {other:?}（应由 run_check / run_late_check 派发）"
-            )),
         }
     }
 
@@ -649,6 +712,41 @@ impl Smoke {
             CheckFn::AuditA04 => self.audit_a04().await,
             CheckFn::AuditA05 => self.audit_a05().await,
             CheckFn::AuditA06 => self.audit_a06().await,
+            CheckFn::RrBuilder
+            | CheckFn::RrSkin
+            | CheckFn::RrRestore
+            | CheckFn::AsyncCardDetails
+            | CheckFn::AsyncMatchPages
+            | CheckFn::AsyncReplayRetry
+            | CheckFn::TooltipUpdates
+            | CheckFn::ExportFocus
+            | CheckFn::SkinPreviewContrast
+            | CheckFn::OverlayCountContrast
+            | CheckFn::OverlayNameContrast
+            | CheckFn::OverlayStateContrast
+            | CheckFn::OverlayPanelDrag
+            | CheckFn::OverlayMaxHealth
+            | CheckFn::WU3
+            | CheckFn::WO6
+            | CheckFn::W32
+            | CheckFn::TspB05
+            | CheckFn::LayoutStylesheets
+            | CheckFn::LayoutSettings
+            | CheckFn::LayoutPages
+            | CheckFn::LayoutOvlLock
+            | CheckFn::LayoutOvlPanel
+            | CheckFn::LayoutOvlStage
+            | CheckFn::LayoutOvlSolo => self.run_tail_check(which).await,
+            other => Err(format!(
+                "run_late_check 收到前段场景 {other:?}（应由 run_check 派发）"
+            )),
+        }
+    }
+
+    /// 后补场景的分派：[`Self::run_check`] 与 [`Self::run_late_check`] 都已到 clippy cognitive_complexity 上限 40，
+    /// 后补的场景由两边转派到这里。
+    async fn run_tail_check(&self, which: CheckFn) -> R<Outcome> {
+        match which {
             CheckFn::RrBuilder => self.rr_builder().await,
             CheckFn::RrSkin => self.rr_skin().await,
             CheckFn::RrRestore => self.rr_restore().await,
@@ -665,8 +763,20 @@ impl Smoke {
             CheckFn::OverlayMaxHealth => self.overlay_max_health().await,
             CheckFn::WU3 => self.w_u3().await,
             CheckFn::WO6 => self.w_o6().await,
+            CheckFn::W32 => self.w32().await,
+            CheckFn::TspB05 => self.tsp_b05().await,
+            CheckFn::LayoutStylesheets => self.layout_stylesheets().await,
+            CheckFn::LayoutSettings => self.layout_settings().await,
+            CheckFn::LayoutPages => self.layout_pages().await,
+            CheckFn::LayoutOvlLock => self.layout_ovl_lock().await,
+            CheckFn::LayoutOvlPanel => self.layout_ovl_panel().await,
+            CheckFn::LayoutOvlStage => self.layout_ovl_stage().await,
+            CheckFn::LayoutOvlSolo => self.layout_ovl_solo().await,
+            CheckFn::StreamTransport => self.stream_transport().await,
+            CheckFn::OverlayArenaReset => self.overlay_arena_reset().await,
+            CheckFn::OvlSubChips => self.ovl_subchips().await,
             other => Err(format!(
-                "run_late_check 收到前段场景 {other:?}（应由 run_check 派发）"
+                "run_tail_check 收到 {other:?}（应由 run_check / run_late_check 派发）"
             )),
         }
     }
@@ -727,6 +837,7 @@ impl Smoke {
     }
 
     /* ───────── IR-H-01 ───────── */
+    /// 对话框真的居中（量对话框在视口里的几何位置，不看样式表怎么写）。
     async fn h01(&self) -> R<Outcome> {
         self.with_page("modal", OpenOpts::main(1280, 800, "zh-CN"), async |tab: &Tab| {
             tab.click("#version", true).await?;
@@ -745,6 +856,9 @@ impl Smoke {
     }
 
     /* ───────── IR-H-02 ───────── */
+    /// 结论条的换行与截断，与 [`Self::e01`] 分工：
+    /// 这里量文案不越出卡片、图标与文案同一行；[`Self::e01`] 量文案两行截断（-webkit-box + line-clamp 2 + overflow hidden）、
+    /// overflow-wrap:anywhere 的计算值、按钮行先折到文案下方且贴右，并另加一例无断点超长原因。
     async fn h02(&self) -> R<Outcome> {
         self.with_page("logconfig-error", OpenOpts::main(1000, 700, "zh-CN"), async |tab: &Tab| {
             let r = tab
@@ -792,21 +906,42 @@ impl Smoke {
             .spread(m);
             detail.push(row);
         }
-        let pass = detail.len() == cases.len() && detail.iter().all(|d| d.get("pass").truthy());
+        let long = self
+            .with_page(
+                "status-err-many",
+                OpenOpts::main(1000, 700, "zh-CN"),
+                async |tab: &Tab| tab.eval(HERO_OVERLONG_JS).await,
+            )
+            .await?;
+        let long_reasons = judge_hero_overlong(&long);
+        detail.push(
+            jobj! {
+                "scenario" => "status-err-many（超长原因）",
+                "lang" => "zh-CN",
+                "viewport" => "1000x700",
+                "pass" => long_reasons.is_empty(),
+                "reasons" => J::Arr(long_reasons.into_iter().map(J::from).collect()),
+            }
+            .spread(long),
+        );
+        let pass = detail.len() == cases.len() + 1 && detail.iter().all(|d| d.get("pass").truthy());
         Ok(outcome(
             pass,
             J::Arr(detail),
             "所有用例：预览入口在页头、不在结论条；健康态：结论条隐藏；\
              多错误态：结论条显示，文案完整，或可见字符 >=60% 且复述的错误原因（前 16 字）与「n 项错误」计数都在可见区域；\
-             所有用例：可见行数 <=2、文案不越出卡片、图标与文案同一行（|icTop-leadTop|<=4）",
+             文案计算样式为 -webkit-box（新版 Chromium 报 flow-root）+ line-clamp 2 + overflow-y hidden + overflow-wrap:anywhere；按钮行折到文案下方、右缘贴卡片内容区右缘（±1.5px）；\
+             所有用例：可见行数 <=2、文案不越出卡片、图标与文案同一行（|icTop-leadTop|<=4）；\
+             另加一例超长原因（无断点长标识 + 长句，zh-CN 1000×700）：恰两行、overflow-y hidden 且有被截掉的行（scrollHeight > clientHeight + 10）、scrollWidth<=clientWidth、不越出卡片、按钮行仍在下方贴右",
         ))
     }
 
     /* ───────── IR2-E-02 ───────── */
+    /// 竞技场职业梯队窄列：量职业名不截断、细条宽在 32–100px、行内容不溢出行盒（细条可收缩、有下限，职业名不收缩）。
     async fn e02(&self) -> R<Outcome> {
         let mut detail = Vec::new();
         for lang in ["zh-CN", "en-US"] {
-            for (w, h) in [(1000, 700), (820, 600)] {
+            for (w, h) in [(1000, 700), (986, 700), (820, 600)] {
                 let r = self
                     .with_page("arena-ladder", OpenOpts::main(w, h, lang), async |tab: &Tab| {
                         Self::goto_tab(tab, "arena").await?;
@@ -823,7 +958,8 @@ impl Smoke {
                                const name = row.querySelector('.arena-ladder-name'); \
                                const track = row.querySelector('.arena-ladder-track'); \
                                return { text: name.textContent, clientWidth: name.clientWidth, scrollWidth: name.scrollWidth, \
-                                 track: track ? Math.round(track.getBoundingClientRect().width) : null }; }); \
+                                 track: track ? Math.round(track.getBoundingClientRect().width) : null, \
+                                 overflow: row.scrollWidth - row.clientWidth }; }); \
                              return { rows, sideRight: side ? side.getBoundingClientRect().right : null, \
                                hostRight: host.getBoundingClientRect().right }; })()",
                         )
@@ -833,7 +969,12 @@ impl Smoke {
                 let rows = r.get("rows").items();
                 let truncated: Vec<J> = rows
                     .iter()
-                    .filter(|x| x.get("scrollWidth").num() > x.get("clientWidth").num())
+                    .filter(|x| {
+                        !matches!(
+                            (x.get("scrollWidth"), x.get("clientWidth")),
+                            (J::Num(sw), J::Num(cw)) if sw <= cw
+                        )
+                    })
                     .cloned()
                     .collect();
                 let tracks: Vec<f64> = rows
@@ -844,10 +985,17 @@ impl Smoke {
                     .collect();
                 let min = tracks.iter().copied().fold(f64::INFINITY, f64::min);
                 let max = tracks.iter().copied().fold(f64::NEG_INFINITY, f64::max);
+                let overflowing: Vec<J> = rows
+                    .iter()
+                    .filter(|x| !matches!(x.get("overflow"), J::Num(v) if *v <= 1.0))
+                    .cloned()
+                    .collect();
+                let tracks_ok = tracks.len() == rows.len() && min >= 31.5 && max <= 100.5;
                 detail.push(jobj! {
                     "lang" => lang,
                     "viewport" => format!("{w}x{h}"),
-                    "pass" => rows.len() >= 11 && truncated.is_empty(),
+                    "pass" => rows.len() >= 11 && truncated.is_empty() && tracks_ok && overflowing.is_empty(),
+                    "overflowing" => J::Arr(overflowing),
                     "rows" => rows.len(),
                     "truncated" => J::Arr(truncated),
                     "trackMin" => if tracks.is_empty() { J::Null } else { J::Num(min) },
@@ -857,11 +1005,12 @@ impl Smoke {
                 });
             }
         }
-        let pass = detail.len() == 4 && detail.iter().all(|d| d.get("pass").truthy());
+        let pass = detail.len() == 6 && detail.iter().all(|d| d.get("pass").truthy());
         Ok(outcome(
             pass,
             J::Arr(detail),
             "每个 .arena-ladder-name scrollWidth<=clientWidth（职业名不出省略号；挤不下时由细条让宽到下限），\
+             每行都有细条且宽在 32–100px（trackMin>=32、trackMax<=100），每行内容不溢出行盒（.arena-ladder-row scrollWidth - clientWidth <= 1），\
              且每个用例至少量到 11 行",
         ))
     }
@@ -934,6 +1083,7 @@ impl Smoke {
     }
 
     /* ───────── IR-E2-02 ───────── */
+    /// 数值真的贴列右缘（量数值文字与列的几何，不看样式表怎么写）。
     async fn e202(&self) -> R<Outcome> {
         self.with_page("matches-table", OpenOpts::main(1280, 900, "zh-CN"), async |tab: &Tab| {
             Self::goto_tab(tab, "matches").await?;
@@ -1320,10 +1470,21 @@ impl Smoke {
                         .await
                         .is_ok();
                     tab.settle(500).await?;
-                    let measured = tab
+                    let prepared = match c.prepare {
+                        Some(js) => {
+                            let got = tab.eval(js).await?;
+                            tab.settle(300).await?;
+                            Some(got)
+                        }
+                        None => None,
+                    };
+                    let mut measured = tab
                         .eval(measure)
                         .await
                         .unwrap_or_else(|e| jobj! { "measureError" => e });
+                    if let Some(got) = prepared {
+                        measured.set("prepared", got);
+                    }
                     let frame = jobj! { "mounted" => mounted, "bad" => frame_bad_logs(tab) };
                     Ok(measured.spread(jobj! { "frame" => frame }))
                 })
@@ -1412,8 +1573,8 @@ impl Smoke {
             let mut b = OvlCase::new("ovl-constructed", w, h);
             b.label = Some(format!("s{} 面板在屏顶", js_num(s)));
             b.pinned = true;
-            b.settings =
-                jobj! { "overlayScale" => s, "overlayPosDeck" => pinned_deck_pos(w, h, s) };
+            b.settings = jobj! { "overlayScale" => s };
+            b.prepare = Some(PIN_DECK_TOP_RIGHT);
             cases.push(b);
         }
         let measure = format!(
@@ -1735,6 +1896,8 @@ pub struct OvlCase {
     pinned: bool,
     settings: J,
     query: Option<&'static str>,
+    /// 首帧稳定后、量取之前在页内执行（推帧改落位等），返回值记进 detail 的 `prepared`
+    prepare: Option<&'static str>,
 }
 
 impl OvlCase {
@@ -1748,28 +1911,24 @@ impl OvlCase {
             pinned: false,
             settings: J::obj(),
             query: None,
+            prepare: None,
         }
     }
 }
 
-/// 面板实际缩放：与 shared/overlay/geometry.overlayEffectiveScale 同口径
-fn effective_scale(user: f64, inner_h: i64) -> f64 {
-    js_round((inner_h as f64 / 1080.0).clamp(0.8, 2.0) * user * 1000.0) / 1000.0
-}
-
-/// 我方面板停在屏顶右侧的像素落位（F-03 用它让面板与奥秘浮窗同处一排）
-/// 连同贴右锚点一起给，同拖动提交写的形状（悬浮层按锚点落位）；比例取五位小数
-fn pinned_deck_pos(w: i64, h: i64, user: f64) -> J {
-    let (wf, hf) = (w as f64, h as f64);
-    let gap = 4f64.max(js_round(hf * 0.006));
-    let y = js_round(hf * 0.1);
-    let ratio = |v: f64| js_round(v * 1e5) / 1e5;
-    jobj! {
-        "x" => js_round(wf - gap - 280.0 * effective_scale(user, h)),
-        "y" => y,
-        "anchor" => jobj! { "h" => "right", "x" => ratio(gap / wf), "y" => ratio(y / hf) },
-    }
-}
+/// 我方面板挪到屏顶右侧（`f03` 用它让面板与奥秘浮窗同处一排）：落位全按 DOM 量——缺省落位下面板的屏上宽与右侧留白
+/// 原样保留，只把顶边推到视口高的 10%，推帧写带贴右锚点的 `overlayPosDeck`（宿主只放行带合法锚点的位置；不在驱动端抄
+/// hm-ui 的缩放 / 留白公式）。
+const PIN_DECK_TOP_RIGHT: &str = "(async () => {
+    const deck = document.getElementById('deck-panel').getBoundingClientRect();
+    const ratio = (v) => Math.round(v * 1e5) / 1e5;
+    const pos = { x: Math.round(deck.left), y: Math.round(innerHeight * 0.1) };
+    pos.anchor = { h: 'right', x: ratio((innerWidth - deck.right) / innerWidth), y: ratio(pos.y / innerHeight) };
+    const s = window.__HM_MOCK__.getState();
+    window.__HM_MOCK__.emit('state', { ...s, seq: (s.seq || 0) + 1, settings: { ...s.settings, overlayPosDeck: pos } });
+    await new Promise((r) => requestAnimationFrame(() => requestAnimationFrame(r)));
+    return { pos, defaultRight: Math.round(innerWidth - deck.right), width: Math.round(deck.width) };
+  })()";
 
 /// 页面里执行：两块矩形的交叠（像素面积）与比例（÷ 较小者面积）
 const RECT_HELPERS: &str = "
@@ -1872,8 +2031,15 @@ const READ_HERO_LEAD: &str = r"(() => {
     const countPhrase = errKvs.length > 1 && pill ? (pill.textContent || '').trim() : '';
     const lineHeight = parseFloat(cs.lineHeight) || 20;
     const padTop = parseFloat(cs.paddingTop) || 0;
+    const hcs = getComputedStyle(hero);
     return {
       kind: ['ok', 'warn', 'err'].find((k) => hero.classList.contains(k)) || '',
+      clamp: cs.getPropertyValue('-webkit-line-clamp'),
+      display: cs.display,
+      overflowWrap: cs.overflowWrap,
+      overflowY: cs.overflowY,
+      rowRight: rr.right,
+      heroInnerRight: hr.right - parseFloat(hcs.borderRightWidth) - parseFloat(hcs.paddingRight),
       text,
       clientWidth: lead.clientWidth,
       scrollWidth: lead.scrollWidth,
@@ -1901,6 +2067,82 @@ const READ_HERO_LEAD: &str = r"(() => {
     };
   })()";
 
+/// 结论条超长原因（`e01` 另加的一例）：结论条文案换成一串无断点的长标识 + 长句，量两行截断、不横向撑开、按钮行仍折到下方贴右，量完还原。
+const HERO_OVERLONG_JS: &str = r"(async () => {
+    const hero = document.querySelector('.status-hero');
+    const lead = document.getElementById('status-hero-lead');
+    const row = hero && hero.querySelector(':scope > .btn-row');
+    if (!hero || !lead || !row || hero.classList.contains('hidden')) return { missing: true };
+    const keep = lead.textContent;
+    lead.textContent = 'C:/HearthMate/Logs/' + 'corrupt1789819200000backup'.repeat(16) + ' — ' +
+      '日志目录不可写，炉石日志无法读取，请检查权限后重试。'.repeat(8);
+    await new Promise((r) => requestAnimationFrame(() => requestAnimationFrame(r)));
+    const cs = getComputedStyle(lead);
+    const hcs = getComputedStyle(hero);
+    const hr = hero.getBoundingClientRect();
+    const lr = lead.getBoundingClientRect();
+    const rr = row.getBoundingClientRect();
+    const out = {
+      lines: Math.round((lead.clientHeight - (parseFloat(cs.paddingTop) || 0)) / (parseFloat(cs.lineHeight) || 20)),
+      overflowY: cs.overflowY,
+      clientHeight: lead.clientHeight,
+      scrollHeight: lead.scrollHeight,
+      clientWidth: lead.clientWidth,
+      scrollWidth: lead.scrollWidth,
+      leadRight: lr.right,
+      heroInnerRight: hr.right - parseFloat(hcs.borderRightWidth) - parseFloat(hcs.paddingRight),
+      buttonsWrapped: rr.top >= lr.bottom - 1,
+      rowRight: rr.right,
+    };
+    lead.textContent = keep;
+    return out;
+  })()";
+
+/// 超长原因用例的判定：恰两行且确有被截掉的行、宽度不被长标识撑开、按钮行在文案下方贴右。
+fn judge_hero_overlong(m: &J) -> Vec<String> {
+    if m.get("missing").truthy() {
+        return vec!["结论条节点缺失或未显示".to_owned()];
+    }
+    let num = |k: &str| match m.get(k) {
+        J::Num(n) => Some(*n),
+        _ => None,
+    };
+    let mut out = Vec::new();
+    match (num("lines"), num("clientHeight"), num("scrollHeight")) {
+        (Some(l), Some(ch), Some(sh))
+            if (l - 2.0).abs() < 0.5
+                && sh > ch + 10.0
+                && m.get("overflowY").as_str() == Some("hidden") => {}
+        _ => out.push(format!(
+            "超长原因应截成两行并裁掉其余行（实为 {} 行，overflow-y {}，scrollHeight {} / clientHeight {}）",
+            m.get("lines").to_compact(),
+            m.get("overflowY").to_compact(),
+            m.get("scrollHeight").to_compact(),
+            m.get("clientHeight").to_compact()
+        )),
+    }
+    match (num("scrollWidth"), num("clientWidth"), num("leadRight"), num("heroInnerRight")) {
+        (Some(sw), Some(cw), Some(lr), Some(ir)) if sw <= cw + 1.0 && lr <= ir + 1.0 => {}
+        _ => out.push(format!(
+            "无断点长标识把文案横向撑开：scrollWidth {} / clientWidth {}，右缘 {} / 卡片内容区右缘 {}",
+            m.get("scrollWidth").to_compact(),
+            m.get("clientWidth").to_compact(),
+            m.get("leadRight").to_compact(),
+            m.get("heroInnerRight").to_compact()
+        )),
+    }
+    match (num("rowRight"), num("heroInnerRight")) {
+        (Some(a), Some(b)) if m.get("buttonsWrapped").truthy() && (a - b).abs() <= 1.5 => {}
+        _ => out.push(format!(
+            "超长原因下按钮行应折到文案下方并贴右：wrapped={} 右缘 {} / {}",
+            m.get("buttonsWrapped").to_compact(),
+            m.get("rowRight").to_compact(),
+            m.get("heroInnerRight").to_compact()
+        )),
+    }
+    out
+}
+
 /// 一个结论条用例的判定（run.mjs `judgeHero`）
 fn judge_hero(scenario: &str, m: &J) -> (bool, J) {
     if m.get("missing").truthy() {
@@ -1927,10 +2169,37 @@ fn judge_hero(scenario: &str, m: &J) -> (bool, J) {
         if kind != "err" {
             reasons.push(format!("多错误场景的结论条不是 err（{kind}）"));
         }
-        if m.get("errRows").num() < 2.0 {
+        if !matches!(m.get("errRows"), J::Num(n) if *n >= 2.0) {
             reasons.push(format!(
                 "多错误场景只有 {} 条 err 行——替身数据漂移",
                 m.get("errRows").js_string()
+            ));
+        }
+        if m.get("clamp").as_str().map(str::trim) != Some("2")
+            // 新版 Chromium 把 -webkit-box + 纵向 + line-clamp 的计算 display 报成 flow-root
+            || !matches!(m.get("display").as_str(), Some("-webkit-box" | "flow-root"))
+            || m.get("overflowWrap").as_str() != Some("anywhere")
+            || m.get("overflowY").as_str() != Some("hidden")
+        {
+            reasons.push(format!(
+                "文案应两行截断（-webkit-box + line-clamp 2 + overflow hidden）且任意处可断：display={} clamp={} overflow-y={} overflow-wrap={}",
+                m.get("display").to_compact(),
+                m.get("clamp").to_compact(),
+                m.get("overflowY").to_compact(),
+                m.get("overflowWrap").to_compact()
+            ));
+        }
+        if !m.get("buttonsWrapped").truthy() {
+            reasons.push("按钮行没有先折到文案下方".to_owned());
+        }
+        if !matches!(
+            (m.get("rowRight"), m.get("heroInnerRight")),
+            (J::Num(a), J::Num(b)) if (a - b).abs() <= 1.5
+        ) {
+            reasons.push(format!(
+                "按钮行没贴卡片内容区右缘：{} vs {}",
+                m.get("rowRight").to_compact(),
+                m.get("heroInnerRight").to_compact()
             ));
         }
         if !full {
@@ -2120,21 +2389,8 @@ mod tests {
     use super::*;
 
     #[test]
-    fn pinned_deck_pos_matches_js() {
-        // node -e 'const s=(u,h)=>Math.round(Math.max(0.8,Math.min(2,h/1080))*u*1000)/1000; …'
-        assert_eq!(
-            pinned_deck_pos(1920, 1080, 1.6).to_compact(),
-            r#"{"x":1466,"y":108,"anchor":{"h":"right","x":0.00313,"y":0.1}}"#
-        );
-        assert_eq!(
-            pinned_deck_pos(1024, 768, 1.0).to_compact(),
-            r#"{"x":795,"y":77,"anchor":{"h":"right","x":0.00488,"y":0.10026}}"#
-        );
-    }
-
-    #[test]
     fn js_checks_keep_their_order_then_a10_scenarios() {
-        assert_eq!(CHECKS.len(), 77);
+        assert_eq!(CHECKS.len(), 86);
         assert_eq!(CHECKS[0].id, "OVERLAY-MAX-HEALTH");
         assert_eq!(CHECKS[1].id, "OVERLAY-PANEL-DRAG");
         let checks = &CHECKS[2..];
@@ -2144,11 +2400,13 @@ mod tests {
         // （hb-lock-l5：A10-W-21 ~ 24）、命中矩形 / panic 恢复 4 条（hb-hit-panic：A10-W-25 ~ 28）、台账 D2 探针
         // P-G27 / P-G25 2 条（hb-pg：A10-W-29 / 30）、「连接 Twitch」按应用 ID 显隐 1 条（r15d d-twitch：A10-W-31）；
         // 审阅 2026-10-11 A04 ~ A06 竞态回归 3 条（AUDIT-A04 ~ 06）；wp17 真机疑点实测 2 条（W-U3 / W-O6，都要设置页
-        // 元数据：W-O6 的皮肤 VM 夹具由同一步导出）；RR-02～05 异步与无损回归 3 条；R25 异步详情 / 分页 / 回放重试及提示更新 4 条，导出焦点与皮肤预览对比度各 1 条；末尾三选一舞台复位、副标题胶囊重删各 1 条。
-        assert_eq!(checks.len(), 75);
+        // 元数据：W-O6 的皮肤 VM 夹具由同一步导出）；RR-02～05 异步与无损回归 3 条；R25 异步详情 / 分页 / 回放重试及提示更新 4 条，导出焦点与皮肤预览对比度各 1 条。
+        // 其后是状态流两条路、竞技场舞台双击复位与副标题胶囊重删各 1 条；再后是悬浮层本地重建观察（`wovl_rebuild.rs`）与 boot.js
+        // 共享向量对拍（`tsport_b.rs` 的 `tsp_b05`），最后是布局类源码锁迁来的场景（LAYOUT-*，设置页那条要设置页元数据）。
+        assert_eq!(checks.len(), 84);
         assert_eq!(
             checks.iter().filter(|c| c.needs_settings_schema).count(),
-            16
+            17
         );
         assert_eq!(checks[14].id, "IR2-E-12/32");
         assert!(checks[20..36].iter().all(|c| c.id.starts_with("A10-W-")));
@@ -2175,5 +2433,20 @@ mod tests {
         assert_eq!(checks[72].id, "H-95-STREAM-TRANSPORT");
         assert_eq!(checks[73].id, "OVERLAY-ARENA-STAGE-RESET");
         assert_eq!(checks[74].id, "OVL-SUBCHIPS");
+        assert_eq!(checks[75].id, "A10-W-32");
+        assert_eq!(checks[76].id, "TSPORT-B-05");
+        let layout: Vec<&str> = checks[77..84].iter().map(|c| c.id).collect();
+        assert_eq!(
+            layout,
+            [
+                "LAYOUT-STYLESHEETS",
+                "LAYOUT-SETTINGS",
+                "LAYOUT-PAGES",
+                "LAYOUT-OVL-LOCK",
+                "LAYOUT-OVL-PANEL",
+                "LAYOUT-OVL-STAGE",
+                "LAYOUT-OVL-SOLO"
+            ]
+        );
     }
 }

@@ -1,134 +1,167 @@
-[
-  {
-    "search": "",
-    "label": null,
-    "page": "main",
-    "overlay": false,
-    "note": "普通浏览器 / 审阅替身：主窗"
-  },
-  { "search": "", "label": "main", "page": "main", "overlay": false, "note": "Tauri 主窗" },
-  { "search": "", "label": "overlay", "page": "overlay", "overlay": true, "note": "悬浮层窗" },
-  { "search": "", "label": "panel-deck", "page": "overlay", "overlay": true, "note": "独立面板窗" },
-  { "search": "", "label": "", "page": "main", "overlay": false, "note": "label 空串视为没有" },
-  { "search": "", "label": "Main", "page": "overlay", "overlay": true, "note": "label 区分大小写" },
-  {
-    "search": "?page=overlay",
-    "label": null,
-    "page": "overlay",
-    "overlay": true,
-    "note": "index.html 转载悬浮层包"
-  },
-  {
-    "search": "?page=status",
-    "label": null,
-    "page": "status",
-    "overlay": true,
-    "note": "状态页 PoC 在悬浮层包"
-  },
-  {
-    "search": "?page=main",
-    "label": "overlay",
-    "page": "main",
-    "overlay": false,
-    "note": "有 page 参数只看它"
-  },
-  {
-    "search": "?page=overlay",
-    "label": "main",
-    "page": "overlay",
-    "overlay": true,
-    "note": "主窗里也可用 page 参数指定"
-  },
-  {
-    "search": "?page",
-    "label": "overlay",
-    "page": "main",
-    "overlay": false,
-    "note": "无「=」= 空值：有参数、不是悬浮层"
-  },
-  { "search": "?page=", "label": "panel-x", "page": "main", "overlay": false, "note": "空值同上" },
-  {
-    "search": "?page=Overlay",
-    "label": null,
-    "page": "main",
-    "overlay": false,
-    "note": "值区分大小写"
-  },
-  {
-    "search": "?page=status=1",
-    "label": null,
-    "page": "main",
-    "overlay": false,
-    "note": "按第一个「=」切"
-  },
-  {
-    "search": "?page=overlay&page=main",
-    "label": null,
-    "page": "main",
-    "overlay": false,
-    "note": "重复时取最后一个"
-  },
-  {
-    "search": "?page=main&page=status",
-    "label": null,
-    "page": "status",
-    "overlay": true,
-    "note": "同上，反向"
-  },
-  {
-    "search": "??page=overlay",
-    "label": null,
-    "page": "overlay",
-    "overlay": true,
-    "note": "去掉全部前导「?」"
-  },
-  {
-    "search": "?&&page=status&",
-    "label": null,
-    "page": "status",
-    "overlay": true,
-    "note": "空段跳过"
-  },
-  {
-    "search": "?mode=json&frames=0&page=overlay",
-    "label": null,
-    "page": "overlay",
-    "overlay": true,
-    "note": "与其它参数混排"
-  },
-  {
-    "search": "?mode=json&frames=0",
-    "label": "overlay",
-    "page": "overlay",
-    "overlay": true,
-    "note": "别的参数不影响按 label 选"
-  },
-  {
-    "search": "?=overlay",
-    "label": null,
-    "page": "main",
-    "overlay": false,
-    "note": "空键不是 page"
-  },
-  {
-    "search": "?pages=overlay",
-    "label": null,
-    "page": "main",
-    "overlay": false,
-    "note": "键要整段相等"
-  },
-  {
-    "search": "?page%3Doverlay",
-    "label": null,
-    "page": "main",
-    "overlay": false,
-    "note": "不做百分号解码"
-  },
-  {
-    "search": "?x=page=overlay",
-    "label": "",
-    "page": "main",
-    "overlay": false,
-    "note": "值里的 page= 不算"
-  }
-]
+{
+  "page": [
+    {
+      "search": "",
+      "label": null,
+      "page": "main",
+      "overlay": false,
+      "note": "普通浏览器 / 审阅替身：主窗"
+    },
+    { "search": "", "label": "main", "page": "main", "overlay": false, "note": "Tauri 主窗" },
+    { "search": "", "label": "overlay", "page": "overlay", "overlay": true, "note": "悬浮层窗" },
+    { "search": "", "label": "panel-deck", "page": "overlay", "overlay": true, "note": "独立面板窗" },
+    { "search": "", "label": "", "page": "main", "overlay": false, "note": "label 空串视为没有" },
+    { "search": "", "label": "Main", "page": "overlay", "overlay": true, "note": "label 区分大小写" },
+    {
+      "search": "?page=overlay",
+      "label": null,
+      "page": "overlay",
+      "overlay": true,
+      "note": "index.html 转载悬浮层包"
+    },
+    {
+      "search": "?page=status",
+      "label": null,
+      "page": "status",
+      "overlay": true,
+      "note": "状态页 PoC 在悬浮层包"
+    },
+    {
+      "search": "?page=main",
+      "label": "overlay",
+      "page": "main",
+      "overlay": false,
+      "note": "有 page 参数只看它"
+    },
+    {
+      "search": "?page=overlay",
+      "label": "main",
+      "page": "overlay",
+      "overlay": true,
+      "note": "主窗里也可用 page 参数指定"
+    },
+    {
+      "search": "?page",
+      "label": "overlay",
+      "page": "main",
+      "overlay": false,
+      "note": "无「=」= 空值：有参数、不是悬浮层"
+    },
+    { "search": "?page=", "label": "panel-x", "page": "main", "overlay": false, "note": "空值同上" },
+    {
+      "search": "?page=Overlay",
+      "label": null,
+      "page": "main",
+      "overlay": false,
+      "note": "值区分大小写"
+    },
+    {
+      "search": "?page=status=1",
+      "label": null,
+      "page": "main",
+      "overlay": false,
+      "note": "按第一个「=」切"
+    },
+    {
+      "search": "?page=overlay&page=main",
+      "label": null,
+      "page": "main",
+      "overlay": false,
+      "note": "重复时取最后一个"
+    },
+    {
+      "search": "?page=main&page=status",
+      "label": null,
+      "page": "status",
+      "overlay": true,
+      "note": "同上，反向"
+    },
+    {
+      "search": "??page=overlay",
+      "label": null,
+      "page": "overlay",
+      "overlay": true,
+      "note": "去掉全部前导「?」"
+    },
+    {
+      "search": "?&&page=status&",
+      "label": null,
+      "page": "status",
+      "overlay": true,
+      "note": "空段跳过"
+    },
+    {
+      "search": "?mode=json&frames=0&page=overlay",
+      "label": null,
+      "page": "overlay",
+      "overlay": true,
+      "note": "与其它参数混排"
+    },
+    {
+      "search": "?mode=json&frames=0",
+      "label": "overlay",
+      "page": "overlay",
+      "overlay": true,
+      "note": "别的参数不影响按 label 选"
+    },
+    {
+      "search": "?=overlay",
+      "label": null,
+      "page": "main",
+      "overlay": false,
+      "note": "空键不是 page"
+    },
+    {
+      "search": "?pages=overlay",
+      "label": null,
+      "page": "main",
+      "overlay": false,
+      "note": "键要整段相等"
+    },
+    {
+      "search": "?page%3Doverlay",
+      "label": null,
+      "page": "main",
+      "overlay": false,
+      "note": "不做百分号解码"
+    },
+    {
+      "search": "?x=page=overlay",
+      "label": "",
+      "page": "main",
+      "overlay": false,
+      "note": "值里的 page= 不算"
+    }
+  ],
+  "skinVars": [
+    { "key": "--hm-accent", "value": "#3366ff", "primed": true, "note": "合规 token" },
+    { "key": "color", "value": "red", "primed": false, "note": "不是 --hm- 前缀" },
+    { "key": "--HM-UPPER", "value": "x", "primed": false, "note": "名字区分大小写" },
+    { "key": "--hm-", "value": "x", "primed": false, "note": "前缀之后不能为空" },
+    { "key": "--hm-a_b", "value": "x", "primed": false, "note": "只认小写字母、数字与 -" },
+    { "key": "--hm-num", "value": 5, "primed": false, "note": "值不是字符串" },
+    { "key": "--hm-ascii-200", "repeat": "x", "times": 200, "primed": true, "note": "恰到 200" },
+    { "key": "--hm-ascii-201", "repeat": "x", "times": 201, "primed": false, "note": "超 200" },
+    {
+      "key": "--hm-cjk-200",
+      "repeat": "中",
+      "times": 200,
+      "primed": true,
+      "note": "BMP 内的字一个算一个码元"
+    },
+    {
+      "key": "--hm-emoji-100",
+      "repeat": "😀",
+      "times": 100,
+      "primed": true,
+      "note": "100 个 emoji = 200 个 UTF-16 码元：恰到上限"
+    },
+    {
+      "key": "--hm-emoji-101",
+      "repeat": "😀",
+      "times": 101,
+      "primed": false,
+      "note": "101 个 emoji = 202 个码元：超限（按字符数只有 101，宿主口径按码元）"
+    }
+  ]
+}

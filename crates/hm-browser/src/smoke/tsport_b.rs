@@ -4,6 +4,8 @@
 //!   wasm 起来之前唯一在跑的代码）。接替 `src/test/hmUiBootJs.test.ts` 的 4 条 happy-dom 用例（a559ba34 之后新建）。
 //! - TSPORT-B-04：主窗样式（产物 `styles/{tokens,components-main,main}.css`，WASM 主窗照样加载）的 UI10 中文最小字号兜底。
 //!   接替 `src/test/r8UiCascade.test.ts`「NEW-ui-css-03」里 UI10（f32afc7c）新增的断言。
+//! - 共享向量对拍（`tsp_b05`）：boot.js 与 Rust 两侧读同一份向量 `crates/hm-ui/boot-vectors.json`（选包规则、首屏预写的 token 白名单与
+//!   值长上限），JS 一侧在这里跑产物 boot.js，Rust 一侧是 hm-ui 的原生单测。
 //!
 //! 都不走 [`Smoke::with_page`]（不开主窗、不注入宿主替身）：新上下文里先开一页同源的纯文本（产物里的 `boot.js` 本身——静态
 //! 服务按 text/javascript 发、不带 CSP，`data:` 胶水模块与 CSSOM 写样式都不受拦），再照 Playwright `setContent` 的做法
@@ -444,6 +446,78 @@ impl Smoke {
              lang=zh-CN 时参考榜兜底到 12px，收窄档（794）的选牌胜率数字仍是 0（只留形状）；lang=en-US 不兜底（11px）",
         ))
     }
+
+    /* ───────── boot.js 与 Rust 读同一份向量（crates/hm-ui/boot-vectors.json） ───────── */
+    /// 选包规则：截取产物 boot.js `<boot-rules>` 段的三个函数放进沙箱，逐条喂 `page` 段的 `search` / `label`（label 分别经
+    /// webviewWindow API 与 `__TAURI_INTERNALS__` 两条路给），`wantsOverlay()` 要等于向量的 `overlay`（Rust 一侧读同一段的是
+    /// hm-ui `boot::tests::page_rules_match_the_shared_boot_vectors`）。首屏预写：把 `skinVars` 段整份种进 `hm.skin.vars`、
+    /// 起一遍主窗包，写上 `<html>` 的恰是 `primed` 为真的那几项（Rust 一侧是 hm-ui `skin::tests` 的同名向量用例）。
+    pub(super) async fn tsp_b05(&self) -> R<Outcome> {
+        let vectors = super::scenarios::load_json(&self.repo, BOOT_VECTORS)?;
+        let page = vectors.get("page").clone();
+        let (cache, keys) = skin_cache(vectors.get("skinVars"))?;
+        let rules = self
+            .with_blank(async |tab: &Tab| {
+                tab.eval(&format!("({PAGE_RULES_JS})({})", page.to_compact()))
+                    .await
+            })
+            .await?;
+        let doc = write_boot_doc("", PROBE_GLUE, false);
+        let written = self
+            .with_blank(async |tab: &Tab| {
+                tab.eval(&format!(
+                    "(() => {{ localStorage.setItem('hm.skin.vars', JSON.stringify({})); return true; }})()",
+                    cache.to_compact()
+                ))
+                .await?;
+                tab.eval(&doc).await?;
+                tab.wait_for("!!window.__HM_BOOT__", BOOT_TIMEOUT_MS)
+                    .await?;
+                tab.eval(&format!(
+                    "({}).filter((k) => document.documentElement.style.getPropertyValue(k) !== '')",
+                    keys.to_compact()
+                ))
+                .await
+            })
+            .await?;
+        let mut bad: Vec<String> = Vec::new();
+        if let Some(err) = rules.get("error").as_str() {
+            bad.push(err.to_owned());
+        }
+        let rows = rules.get("rows").items();
+        if rows.len() < page.len() {
+            bad.push(format!(
+                "选包规则只跑了 {} 条（向量 {} 条）",
+                rows.len(),
+                page.len()
+            ));
+        }
+        for row in rows.iter().filter(|r| !r.get("ok").truthy()) {
+            bad.push(format!("选包规则与向量不符：{}", row.to_compact()));
+        }
+        let on: Vec<&str> = written.items().iter().filter_map(J::as_str).collect();
+        for v in vectors.get("skinVars").items() {
+            let key = v.get("key").js_string();
+            let want = v.get("primed").truthy();
+            if on.contains(&key.as_str()) != want {
+                bad.push(format!(
+                    "首屏预写 {key}：{}（向量 primed={want}，{}）",
+                    if want {
+                        "没写上"
+                    } else {
+                        "不该写却写了"
+                    },
+                    v.get("note").js_string()
+                ));
+            }
+        }
+        Ok(outcome(
+            bad.is_empty(),
+            jobj! { "bad" => J::Arr(bad.into_iter().map(J::from).collect()), "rules" => rules, "written" => written },
+            "boot.js <boot-rules> 段逐条跑 boot-vectors.json 的 page 向量（label 经两条取法各跑一遍）：wantsOverlay() 都等于向量的 overlay；\
+             skinVars 向量整份种进 hm.skin.vars 起主窗包：写上 <html> 的恰是 primed 为真的项（白名单、200 个 UTF-16 码元上限，含满 emoji 的边界）",
+        ))
+    }
 }
 
 /// U7 的点击序列（同原 TS 用例的顺序与回包）。
@@ -518,3 +592,51 @@ const UI10_PROBE: &str = r#"(() => {
     en: { ref1500: fs('ref', 1500, 'en-US') },
   };
 })()"#;
+
+/// 产物与 Rust 两侧共用的向量（相对仓库根）。
+const BOOT_VECTORS: &str = "crates/hm-ui/boot-vectors.json";
+
+/// 选包规则的沙箱：取产物 boot.js（同源静态服务）`// <boot-rules>` 与 `// </boot-rules>` 之间的三个函数，以
+/// `location` / `window` 为形参包成函数（段内只读这两个名字），每条向量按 label 的两条取法各跑一遍。
+const PAGE_RULES_JS: &str = r"(async (vectors) => {
+  const src = await (await fetch('/boot.js')).text();
+  const a = src.indexOf('// <boot-rules>');
+  const b = src.indexOf('// </boot-rules>');
+  if (a < 0 || b < a) return { error: 'boot.js 里找不到 <boot-rules> 段', rows: [] };
+  const run = new Function('location', 'window',
+    `${src.slice(a, b)}\nreturn { page: pageParam(), label: windowLabel(), overlay: wantsOverlay() };`);
+  const rows = [];
+  for (const v of vectors) {
+    const ways = v.label === null ? [['none', {}]] : [
+      ['webviewWindow', { __TAURI__: { webviewWindow: { getCurrentWebviewWindow: () => ({ label: v.label }) } } }],
+      ['internals', { __TAURI_INTERNALS__: { metadata: { currentWebview: { label: v.label } } } }],
+    ];
+    for (const [way, win] of ways) {
+      const got = run({ search: v.search }, win);
+      rows.push({ search: v.search, label: v.label, way, got, want: v.overlay, ok: got.overlay === v.overlay });
+    }
+  }
+  return { rows };
+})";
+
+/// `skinVars` 段 → 种进 `hm.skin.vars` 的对象（`repeat` × `times` 展开成字符串，否则用 `value` 原样）与键表。
+fn skin_cache(vectors: &J) -> R<(J, J)> {
+    let mut cache = J::obj();
+    let mut keys = Vec::new();
+    for v in vectors.items() {
+        let key = v.get("key").js_string();
+        let value = match (v.get("repeat").as_str(), v.get("times")) {
+            (Some(unit), J::Num(n)) if *n >= 0.0 => J::from(unit.repeat(*n as usize)),
+            _ => v.get("value").clone(),
+        };
+        if !cache.get(&key).is_undef() {
+            return Err(format!("{BOOT_VECTORS} 的 skinVars 键重复：{key}"));
+        }
+        cache.set(&key, value);
+        keys.push(J::from(key));
+    }
+    if keys.is_empty() {
+        return Err(format!("{BOOT_VECTORS} 缺 skinVars 段"));
+    }
+    Ok((cache, J::Arr(keys)))
+}

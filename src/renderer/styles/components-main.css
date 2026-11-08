@@ -378,7 +378,7 @@ textarea:hover,
 select:hover {
   border-color: var(--hm-line-strong);
 }
-/* [LOCK] 选择器组 `input[type='search']:focus,\nselect:focus {` 字面保留 */
+/* [LOCK] 冒烟 LAYOUT-PAGES 量组卡器搜索框聚焦后的边框与光环 */
 input[type='search']:focus,
 select:focus {
   border-color: var(--hm-accent);
@@ -1472,8 +1472,8 @@ tr.match-row:focus-visible > td:last-child {
 #set-data-backup-row .fb-check-row > input[type='checkbox'] {
   margin: 0;
 }
-/* IR-H2-13：全局 input[type=text/search/…] 有 10px margin-bottom（main.css，[LOCK] P2-25，
-   别去改那条），`.ctl` 按 align-items:center 对齐时，这份下外边距会把输入框的视觉中心
+/* 全局 input[type=text/search/…] 有 10px margin-bottom（main.css 表单那条，
+   别去改它），`.ctl` 按 align-items:center 对齐时，这份下外边距会把输入框的视觉中心
    往上顶，「清除」「浏览…」这些同行按钮就比输入框低了 5px（44px 行高的一半差不多正好是
    这个量级）。清掉这个作用域里的下外边距即可，不影响别处的输入框竖向节奏。 */
 .setting-row .ctl input {

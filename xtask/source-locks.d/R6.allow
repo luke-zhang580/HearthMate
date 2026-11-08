@@ -1,1 +1,0 @@
-crates/hm-ui/src/overlay/mod.rs::local_rebuilds_trigger_repaint_and_reconcile  1  # W 待 hm-browser 场景替代：展开 / 折叠一块面板（本地重建）→ 下一帧卡牌大图锚点核对 + 协同高亮重涂各一次，改 data-* 属性不触发

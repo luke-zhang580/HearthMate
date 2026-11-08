@@ -38,8 +38,9 @@ use super::layout::{self, Prop, VIEW_MARGIN};
 
 /// 拖拽门槛（IR2-F-14）：按下后任一轴位移 ≥3px 才算拖；不到门槛松手 = 单击，不挪面板、不提交。
 pub(crate) const DRAG_THRESHOLD_PX: f64 = 3.0;
-/// 回显等待上限：超过即认为主进程没照写（拒写 / 夹取），回到设置值。
-pub(crate) const PENDING_ECHO_TIMEOUT_MS: f64 = 1500.0;
+/// 回显等待上限：超过即认为主进程没照写（拒写 / 夹取），回到设置值（值在契约里，冒烟按它等弹回）。
+pub(crate) const PENDING_ECHO_TIMEOUT_MS: f64 =
+    hm_contract::overlay::OVERLAY_PENDING_ECHO_TIMEOUT_MS as f64;
 /// 拉伸后的宽度区间（TS `overlayResizeWidth` 缺省 `minW` / `maxW`）。
 const RESIZE_MIN_W: f64 = 220.0;
 const RESIZE_MAX_W: f64 = 420.0;
