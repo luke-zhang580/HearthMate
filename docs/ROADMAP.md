@@ -382,7 +382,7 @@ cargo xtask pre-push
   `hm-app` 在**编译期**内嵌 `dist/tauri`（`tauri::generate_context!`）。`dist/tauri` 里没有主窗页时，`crates/hm-app/build.rs`
   直接报「缺少前端产物」并退出（EN-16 `de410bba`）；装配过、改了前端却没重跑时照样编得过，内嵌的是上一次装配的旧前端，
   只跑了 build-ui 没跑 stage-tauri 时 `build.rs` 发一条 `cargo:warning` 提醒（C3-21 `4f624fb2`）。
-- **共享开发机上的重型测试一律经全机锁脚本**（路径放环境变量 `HM_HEAVY`，脚本不在仓库里；全机 `flock`、`jobs=2`、`nice 10`），外层用 systemd `--user` scope 设
+- **共享开发机上的重型测试一律经全机锁脚本**（路径放环境变量 `HM_HEAVY`；全机 `flock`、`nice 10`，并发由仓库外的 `HM_HEAVY` 脚本设定），外层用 systemd `--user` scope 设
   `MemoryMax=9500M`（禁 swap，cgroup 内 OOM 会以退出码 137 收场，进程归属不变）。
 - **第三方声明（`THIRD-PARTY-NOTICES.txt`）重新生成需要联网**：`cargo about generate`（`cargo xtask notices`）
   的 `clarify.git` 会从 `raw.githubusercontent.com` 取部分 crate 包内没带的 LICENSE 原文；离线时 cargo-about 会静默
@@ -409,7 +409,7 @@ cargo xtask pre-push
   该文件头注释）。场景条数以 `crates/hm-browser/src/smoke/checks.rs` 的 `CHECKS` 为准；本机复现步骤见根 README「冒烟测试」
   （共享开发机上经 `$HM_HEAVY`），子命令与缺省值见 `crates/hm-browser/src/main.rs` 头注释。
 - **渲染层已整体迁到 WASM**（D-IR2-1，批 0～5 随 r7～r15c 完成）：渲染层是 `crates/hm-ui`（Leptos CSR + trunk），契约在 `hm-contract`，
-  脚本工具在 `xtask`。改渲染层的验收底线沿用：`cargo test --workspace --all-features` 全绿、`cargo clippy -D warnings`（native + wasm32）、
+  脚本工具在 `xtask`。改渲染层的验收底线沿用：`cargo test --workspace --all-features` 全绿、另跑 hm-ui 单测（`cargo test --manifest-path crates/hm-ui/Cargo.toml`，独立工作区）、`cargo clippy -D warnings`（native + wasm32）、
   层叠冒烟（`cascade-smoke-rs` 工作流）与版式 / 对比度锁（xtask 的 `locks::layout_locks`，hm-contract 的 `tests/css_locks.rs` 按皮肤令牌算深浅两套对比度）全过。D2 截图台是仓库外的历史工具，不作验收底线。
 - 样式表加载顺序：主窗与状态窗是 `tokens.css`、`components-main.css`、`main.css`（`crates/hm-ui/src/boot.rs`），悬浮层是 `tokens.css`、`components-overlay.css`、`overlay.css`（`hm-contract` 的 `overlay::OVERLAY_STYLESHEETS`），两组不混载；令牌不生效时删重复 / 冲突声明，不要再叠一层。
 - 源码锁 / grep 型断言（`xtask/source-locks.d/` 登记的源码文本锁、`cargo xtask golden-diff`、`cargo xtask i18n-audit` 等）先断言扫描面非空（文件读到、块找得到、命中数 > 0）再断言内容，零匹配会静默全绿。
