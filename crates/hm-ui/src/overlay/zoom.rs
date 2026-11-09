@@ -92,14 +92,17 @@ fn synergy_keys(card_id: &str, det: &CardDetailVM, pool: &[PossibleCardVM]) -> S
     }
 }
 
-/// 仅已知拥有者的行标记提供区域事实；牌组面板还含墓地与备牌，不能整块当牌库。
+/// 匹配仍在牌库的原始牌、洗入牌和已知顶底牌。已抽空的原始牌行只供回看。
 fn deck_target_zone(
     main: Option<&str>,
     gained: Option<&str>,
     known: Option<&str>,
+    depleted: bool,
 ) -> Option<HighlightTargetZone> {
-    (main == Some("1") || gained == Some("1") || matches!(known, Some("top" | "bottom")))
-        .then_some(HighlightTargetZone::Deck)
+    ((main == Some("1") && !depleted)
+        || gained == Some("1")
+        || matches!(known, Some("top" | "bottom")))
+    .then_some(HighlightTargetZone::Deck)
 }
 
 fn highlight_linked(
@@ -202,6 +205,7 @@ fn apply_synergy_keys(hover_card_id: &str, keys: &SynergyKeys, include_self: boo
                 el.get_attribute("data-deck-main").as_deref(),
                 el.get_attribute("data-deck-gained").as_deref(),
                 el.get_attribute("data-deck-known").as_deref(),
+                el.class_list().contains("depleted"),
             )
         };
         let linked = dynamic_linked
@@ -850,12 +854,16 @@ mod tests {
             (None, None, Some("bottom")),
         ] {
             assert_eq!(
-                deck_target_zone(main, gained, known),
+                deck_target_zone(main, gained, known, false),
                 Some(HighlightTargetZone::Deck)
             );
         }
-        assert_eq!(deck_target_zone(None, None, None), None);
-        assert_eq!(deck_target_zone(Some("0"), None, Some("other")), None);
+        assert_eq!(deck_target_zone(Some("1"), None, None, true), None);
+        assert_eq!(deck_target_zone(None, None, None, false), None);
+        assert_eq!(
+            deck_target_zone(Some("0"), None, Some("other"), false),
+            None
+        );
     }
 
     #[test]

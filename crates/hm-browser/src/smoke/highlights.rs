@@ -166,7 +166,7 @@ impl Smoke {
             return Err(format!("unknown highlight group {group}"));
         }
         let pass = results.iter().all(|r| r["pass"] == true);
-        Ok(Outcome { pass, detail: json!({"group":group,"cases":results,"source":CAPTURE,"models":["window geometry","mulligan scores only; identities preserved","current locale dictionary"],"cardArt":"local image service not covered"}), expect: json!("Real host replies retain local side, actual branch zone and exact card identity; dynamic blocks and scoped lifecycle remain independent") })
+        Ok(Outcome { pass, detail: json!({"group":group,"cases":results,"source":CAPTURE,"models":["window geometry","mulligan scores only; identities preserved","current locale dictionary","lifecycle: exhausted original and shuffled copy"],"cardArt":"local image service not covered"}), expect: json!("Real host replies retain local side, actual branch zone and exact card identity; dynamic blocks and scoped lifecycle remain independent") })
     }
 
     async fn highlight_case(&self, capture: &Value, case: &Case) -> R<Value> {
@@ -243,7 +243,7 @@ impl Smoke {
             calibration = json!({"target":spec,"pass":caught,"observedFailures":failed,"scope":"deliberate single DOM class mutation calibrates this explicit negative assertion only; no production-source mutation"});
         }
         if case.lifecycle {
-            checks.extend(highlight_lifecycle(tab, x, y).await?);
+            checks.extend(highlight_lifecycle(tab, x, y, query).await?);
         }
         if case.anchor.starts_with("opp.board:") {
             click_point(tab, x, y).await?;
@@ -276,7 +276,7 @@ async fn click_point(tab: &Tab, x: f64, y: f64) -> R<()> {
     wovl::mouse(tab, "mouseReleased", x, y, 0).await
 }
 
-async fn highlight_lifecycle(tab: &Tab, x: f64, y: f64) -> R<Vec<Value>> {
+async fn highlight_lifecycle(tab: &Tab, x: f64, y: f64, query: &Value) -> R<Vec<Value>> {
     let mut checks = Vec::new();
     click_point(tab, x, y).await?;
     wovl::mouse(tab, "mouseMoved", 5.0, 5.0, 0).await?;
@@ -306,6 +306,7 @@ async fn highlight_lifecycle(tab: &Tab, x: f64, y: f64) -> R<Vec<Value>> {
         .iter()
         .all(|n| n["synergy"] != true || (n["side"] == "me" && n["zone"] == "deck"));
     checks.push(assertion("repaint", "state stream", pass, repaint));
+    checks.extend(highlight_depleted_duplicate(tab, query).await?);
     for ty in ["keyDown", "keyUp"] {
         tab.send::<input::DispatchKeyEventParams>(
             json!({"type":ty,"key":"Escape","code":"Escape","windowsVirtualKeyCode":27}),
@@ -319,6 +320,80 @@ async fn highlight_lifecycle(tab: &Tab, x: f64, y: f64) -> R<Vec<Value>> {
             .all(|n| n["synergy"] == false && n["src"] == false && n["locked"] == false)
     });
     checks.push(assertion("clear", "Escape", pass, cleared));
+    Ok(checks)
+}
+
+async fn highlight_depleted_duplicate(tab: &Tab, query: &Value) -> R<Vec<Value>> {
+    const MAIN: &str = "me.deck.main:EX1_572";
+    const GAINED: &str = "me.deck.gained:EX1_572";
+    let count = tab
+        .eval("window.__hmD63.detailsCalls().length")
+        .await?
+        .as_f64()
+        .ok_or("missing details request count")? as usize;
+    // Keep the captured host Deck target valid by modeling one shuffled copy in the deck.
+    let reply = &query["reply"];
+    tab.eval(&format!(
+        r#"(() => {{
+            const deck = structuredClone(window.__HM_MOCK__.getState().deck);
+            const card = deck.cards.find(c => c.cardId === 'EX1_572');
+            deck.totalRemaining = deck.totalRemaining - card.remaining + 1;
+            card.remaining = 0;
+            card.depleted = true;
+            delete card.drawOdds;
+            deck.createdCards.push({{cardId: card.cardId, name: card.name, cost: card.cost, count: 1}});
+            window.__HM_SCRIPT__.get_card_details = Array.from({{length: {count} + 8}}, () => ({{reply: {reply}}}));
+            window.__HM_MOCK__.patchState({{deck}});
+            return true;
+        }})()"#
+    ))
+    .await?;
+    tab.wait_for(
+        &format!(
+            r#"window.__hmD63.detailsCalls().length > {count}
+                && document.querySelector(window.__hmD63.locate('{MAIN}'))?.classList.contains('depleted')
+                && document.querySelector(window.__hmD63.locate('{GAINED}'))?.classList.contains('synergy-locked')"#
+        ),
+        2500,
+    )
+    .await?;
+    let mut checks = Vec::new();
+    for kind in [
+        "depleted-duplicate-fresh-reply",
+        "depleted-duplicate-repaint",
+    ] {
+        let state = tab.eval("window.__hmD63.state()").await?;
+        let raw = &state["calls"][count]["args"];
+        let args = raw.get("payload").unwrap_or(raw);
+        let nodes = state["nodes"]
+            .as_array()
+            .map(Vec::as_slice)
+            .unwrap_or_default();
+        let main = nodes.iter().find(|n| matches(n, MAIN));
+        let gained = nodes.iter().find(|n| matches(n, GAINED));
+        let pass = state["pop"]["pinned"] == true
+            && args["cardId"] == query["request"]["cardId"]
+            && args["context"] == query["request"]["context"]
+            && main.is_some_and(|n| {
+                n["classes"].as_str().is_some_and(|classes| {
+                    classes.split_whitespace().any(|class| class == "depleted")
+                }) && n["synergy"] == false
+                    && n["locked"] == false
+            })
+            && gained.is_some_and(|n| n["synergy"] == true && n["locked"] == true);
+        checks.push(assertion(
+            kind,
+            GAINED,
+            pass,
+            json!({
+                "main": main, "gained": gained, "request": args, "pop": state["pop"]
+            }),
+        ));
+        if kind == "depleted-duplicate-fresh-reply" {
+            tab.eval("(window.__HM_MOCK__.pushState(),true)").await?;
+            tab.settle(350).await?;
+        }
+    }
     Ok(checks)
 }
 
@@ -561,7 +636,7 @@ mod tests {
             ("ZONES", 30),
             ("EXACT-ID", 7),
             ("COEXIST", 8),
-            ("LIFECYCLE", 12),
+            ("LIFECYCLE", 14),
         ];
         assert_eq!(CASES.len(), 15);
         for (group, count) in expected {
@@ -573,7 +648,7 @@ mod tests {
                         + c.unlit.len()
                         + usize::from(c.coexist)
                         + usize::from(c.parts)
-                        + 3 * usize::from(c.lifecycle)
+                        + 5 * usize::from(c.lifecycle)
                         + usize::from(c.anchor.starts_with("opp.board:"))
                 })
                 .sum();
