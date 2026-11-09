@@ -1,6 +1,6 @@
 //! 托盘与托盘图标。
 //!
-//! 图形与 `src/renderer/icons.svg` 的 `i-deck` 同一语义：一张带顶部色带的卡牌轮廓，
+//! 图形与 `crates/hm-ui/static/icons.svg` 的 `i-deck` 同一语义：一张带顶部色带的卡牌轮廓，
 //! 4× 超采样后降采样，按主屏缩放出 16–48 px 各档（UI11），边缘干净，且随包零资源文件。
 
 use std::sync::atomic::{AtomicU32, Ordering};

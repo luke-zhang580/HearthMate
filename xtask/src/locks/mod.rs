@@ -4,7 +4,7 @@
 //!   先行 / 后行断言（`(?![\w-])`、`(?<!-)`）regex crate 不支持，改写成消耗一个字符的等价式，逐处注明。
 //! - 文件按运行期仓库根（[`crate::util::repo_root`]）定位，不写死路径。
 //! - 零匹配守卫：扫描面先断言非空。「产出点 / 宿主结构」一类前提读 hm-ui 的对应源码，逐处在用例里写明；其余读
-//!   CSS（`src/renderer/styles/*.css`）、`locales/*.json` 与 `icons.svg`。
+//!   CSS（`crates/hm-ui/static/styles/*.css`）、`locales/*.json` 与 `icons.svg`。
 //! - 要用皮肤令牌派生（`hm_contract::skin`）算对比度的几条不在这里：它们在 `crates/hm-contract/tests/css_locks.rs`
 //!   （xtask 不为它们新增依赖）。依赖浏览器层叠求值的断言也不在这里，归台账的 D2 类（只能在浏览器里验证）。
 //! - 各子模块的用例记录当前检查对象与断言；真实页面状态由 hm-browser 场景验证。
@@ -27,15 +27,15 @@ mod ts_port_wf;
 mod view_markup;
 
 /// 两窗共用的令牌 + 卡牌行基组。
-const TOKENS: &str = "src/renderer/styles/tokens.css";
+const TOKENS: &str = "crates/hm-ui/static/styles/tokens.css";
 /// 悬浮层组件层（原 tokens.css G 段）。
-const COMP_OVERLAY: &str = "src/renderer/styles/components-overlay.css";
+const COMP_OVERLAY: &str = "crates/hm-ui/static/styles/components-overlay.css";
 /// 悬浮层自有样式。
-const OVERLAY: &str = "src/renderer/styles/overlay.css";
+const OVERLAY: &str = "crates/hm-ui/static/styles/overlay.css";
 /// 主窗组件层（原 tokens.css F 段）。
-const COMP_MAIN: &str = "src/renderer/styles/components-main.css";
+const COMP_MAIN: &str = "crates/hm-ui/static/styles/components-main.css";
 /// 主窗自有样式。
-const MAIN: &str = "src/renderer/styles/main.css";
+const MAIN: &str = "crates/hm-ui/static/styles/main.css";
 
 /// 仓库根（运行期定位）。
 fn root() -> PathBuf {

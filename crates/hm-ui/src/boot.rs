@@ -11,7 +11,7 @@
 //! 主窗与悬浮层的样式表互斥（overlay.css 与 main.css 都给 body 定样式）。`index.html` 为首帧骨架静态挂着主窗三张
 //! （wasm 下载 / 编译期间页面已有 tokens 底色、无样式闪烁），本页要的不是这三张时（转载悬浮层包
 //! 的入口）由 [`prepare_document`] 摘掉换挂；`overlay.html` 没有静态样式表，照旧全部由这里插。文件本身由 trunk 从
-//! `src/renderer/styles/` 原样拷到 `dist/styles/`（构建仅复制，不转换 CSS）。
+//! `static/styles/` 原样拷到 `dist/styles/`（构建仅复制，不转换 CSS）。
 
 use std::cell::{Cell, RefCell};
 use std::rc::Rc;

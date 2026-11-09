@@ -19,8 +19,8 @@ use hm_contract::skin::{
 };
 use hm_contract::types::SkinBase;
 
-const TOKENS: &str = "src/renderer/styles/tokens.css";
-const OVERLAY: &str = "src/renderer/styles/overlay.css";
+const TOKENS: &str = "crates/hm-ui/static/styles/tokens.css";
+const OVERLAY: &str = "crates/hm-ui/static/styles/overlay.css";
 
 /* ───────────────────────── 公共工具 ───────────────────────── */
 
@@ -534,7 +534,7 @@ fn matches(selector: &str, el: &El<'_>) -> bool {
 fn overlay_sheets() -> Vec<String> {
     hm_contract::overlay::OVERLAY_STYLESHEETS
         .iter()
-        .map(|n| format!("src/renderer/styles/{n}"))
+        .map(|n| format!("crates/hm-ui/static/styles/{n}"))
         .collect()
 }
 
@@ -922,7 +922,7 @@ fn index_sheets() -> Vec<String> {
             let rest = &html[i + head.len()..];
             let n = ident_len(rest);
             (n > 0 && rest[n..].starts_with(".css\""))
-                .then(|| format!("src/renderer/styles/{}.css", &rest[..n]))
+                .then(|| format!("crates/hm-ui/static/styles/{}.css", &rest[..n]))
         })
         .collect();
     assert!(
@@ -1362,7 +1362,7 @@ fn warn_text_reaches_4_5_for_every_accent_point() {
 
 /* ───────────────────────── 全屏层工具条静止态 ───────────────────────── */
 
-const COMPONENTS_OVERLAY: &str = "src/renderer/styles/components-overlay.css";
+const COMPONENTS_OVERLAY: &str = "crates/hm-ui/static/styles/components-overlay.css";
 
 /// 面板头的底：设计皮肤注入 `--hm-panel-head`；其余落到 `--hm-chip-bg`，`tokens.css` 的 `.panel` 段与注入表各写一份，
 /// 按较小（更透 = 更差）的 α 算。

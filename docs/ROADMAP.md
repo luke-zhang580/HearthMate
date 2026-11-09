@@ -101,7 +101,7 @@ REVIEW §4.1～§4.6 的正文（计划 §4）与本次整并发现的计划未�
 | 编号 | 要定什么 |
 | --- | --- |
 | Q6 | 侧车在非选秀场景读 `m_draftDeck` 的影响：真机跑 2–3 小时后看诊断包 `hs.memReader.arenaDeckFrameStats`，裁决是否去掉非选秀读取（§4 Q6） |
-| U8 | 留牌舞台选项区的落位魔数（`src/renderer/styles/overlay.css` 的 `.mulligan-options`：top 16vh、left 20vh、宽 100vh、高 16vh；四张牌时 left 6vh、宽 128vh）没有出处：真机调度期截图标出评分块与游戏换牌展示牌的相对位置后定值，不要凭感觉改 |
+| U8 | 留牌舞台选项区的落位魔数（`crates/hm-ui/static/styles/overlay.css` 的 `.mulligan-options`：top 16vh、left 20vh、宽 100vh、高 16vh；四张牌时 left 6vh、宽 128vh）没有出处：真机调度期截图标出评分块与游戏换牌展示牌的相对位置后定值，不要凭感觉改 |
 | R6 | 折日按系统本地时区（`hm-data::clock::LocalTz::System`，IR-E-21）：真机改系统时区后跑一局，看「今日会话」「月度趋势」的分界与缓存是否随之正确失效，再定口径 |
 | U10、IR2-F-03～05、D2-29、UI-02、UI-03、UX-1 | 悬浮层缺省几何都是 1080p 估值：对手手牌标记层原点（中线 vs Firestone 0.53W，1080p 差约 58 px，只改 `crates/hm-ui/src/overlay/geometry.rs` 里 `hand_markers_stage_rect` 的 `default_x`）、默认落位的避让系数、奥秘候选浮窗位置。在 1080p / 1440p / 1280×800 / 21:9 / 150% DPI、对手满场时校准，浮窗不压对手随从、不挡点击 |
 | D2-07、UI-07 | 对手手牌拥挤阈值（≥7 张时揭示牌只剩回合与宝石，`hm-core/src/overlay_stage.rs` 的 `MARKER_COMPACT_AT`；互相压盖的胶囊按碰撞自动下移，不按固定张数，`hm-ui/src/overlay/geometry.rs` 的 `opp_hand_marker_drops`）与去毛玻璃后的文字光晕阈值（实际不透明度 <.7 加光晕），真机在 7–10 张手牌、亮色背景 / 象牙预设下定值 |
@@ -154,8 +154,8 @@ REVIEW §4.1～§4.6 的正文（计划 §4）与本次整并发现的计划未�
 | C3-13、TD-12、IR2-B-04 | P3 | 错误类型继续按模块收口：`Result<_, String>` 的棘轮上限以 `xtask/src/tasks/dead_pub_fns.rs` 的 `STRING_ERROR_RESULT_MAX` 为准（2026-11-08 随 E-38L 从 41 降至 17，再随 `102bd682` 降至 14，实测 14；统计 hm-core / hm-data / hm-app / hm-domain）。E-38L 已在源头分类宿主错误，以 `HostErrorVM { kind, detail }` 传递，首页「系统状态」的自启等短因按类别取、原文进入提示或日志；IPC 线上错误码已统一 camelCase。剩余字符串结果集中在宿主接缝、集成、IPC、smoke 与规则/关联卡接口，继续逐处收口并保持只减不增的棘轮 | 部分 |
 | C3-20 | P3 | `sha2` / `url` / `flate2` / `tempfile` 的重复版本声明已全部改为工作区继承。剩依赖版本升级与去重按 §6「工具链升级单独立项」处理：需先核上游版本、破坏性改动和实际依赖树，再做 Windows 编译复核，不把历史候选版本号当成已验证可升级结论 | 部分 |
 | TD-13 | P3 | 超大文件 / 超长函数：云与战绩服务迁出并补齐回归后 `hm-app/src/stores.rs` 仍超过 6 000 行（含测试；行数以当前文件为准，不在此写死）；`hm-contract/src/types.rs`、`hm-core/src/tracker/constructed.rs` 及 `apply_tag` / `handle_power` 等仍需按职责拆分。领域归属已收口，继续按职责核查核心解析与状态更新，避免仅把长文件切片而保留原有耦合。 | 部分 |
-| IR-E2-07 | P3 | 卡牌行同时挂两套类：hm-ui `components/card_row.rs` 输出 `class="deck-row hm-cardrow"`，`src/renderer/styles/main.css` 的 `.deck-row*` 与 `tokens.css` 的 `.hm-cardrow*` 对同一批元素叠写约 70 个属性，8 处冲突靠加载顺序决定；死类门禁放过了 `.input`、`.bar-stats .text/.track`。并成一套类族或把冲突写成显式覆盖，用 hm-browser 截图矩阵前后对比 | 部分 |
-| IR-E2-12 | P3 | `src/renderer/styles/main.css` 里约 48 处「在 tokens.css」之类的位置断言注释，只改过 4 处明显反事实的，其余 20 多处没核；另有注释仍引用已删的 TS 文件（如 `cardRow.ts`）。逐条核对后改写或删除 | 部分 |
+| IR-E2-07 | P3 | 卡牌行同时挂两套类：hm-ui `components/card_row.rs` 输出 `class="deck-row hm-cardrow"`，`crates/hm-ui/static/styles/main.css` 的 `.deck-row*` 与 `tokens.css` 的 `.hm-cardrow*` 对同一批元素叠写约 70 个属性，8 处冲突靠加载顺序决定；死类门禁放过了 `.input`、`.bar-stats .text/.track`。并成一套类族或把冲突写成显式覆盖，用 hm-browser 截图矩阵前后对比 | 部分 |
+| IR-E2-12 | P3 | `crates/hm-ui/static/styles/main.css` 里约 48 处「在 tokens.css」之类的位置断言注释，只改过 4 处明显反事实的，其余 20 多处没核；另有注释仍引用已删的 TS 文件（如 `cardRow.ts`）。逐条核对后改写或删除 | 部分 |
 | 维护 CLI 缺口 | P3 | 归档前的几件维护工具还没有 Rust 版：官网衍生关系的在线抓取（离线的 `cargo xtask-gen build-related-snapshot` 已有）；原型库刷新与 Firestone 本地安装包提取的独立 CLI（应用内刷新原型库已有，运行期加载与提取在 `crates/hm-data`）；战绩存储的性能基线（原 `npm run perf-baseline`）。2026-11-06 随根 README 的旧对照表删除移到这里 | 未做 |
 | golden-diff 端到端 | P2 | golden-diff 是发版门禁（CI 的 `golden-diff --audit`、`release.yml` 的金标全历史审计），但 `judge_merge` / `audit_history` 只有纯函数单测和一条临时仓用例，没有端到端；出错时要么放过未审的金标改动，要么挡住发版。分界标记字面量 `IR-G-01:raw-strict-since` / `IR2-B-08:diff-strict-since` 要与历史提交里的标记逐字相同，现在没有锁。做法：新建 `xtask/tests/golden_diff_audit.rs`，临时目录 `git init` 造提交，平移原台账 goldenDiffCheck 表的端到端用例，并锁住两个标记字面量（`xtask/src/tasks/golden_diff.rs`）（原 TS 台账“登记 r16”） | 未做 |
 | IR2-D-14 契约字段读取扫描 | P3（可选） | 发现界面从不读取的契约字段（白占载荷、容易漂移），不影响行为。起步只需登记 `AppSettings.mainWinBounds`（宿主自用的窗口位置）与 `LostMatchesVM.lastAt` 两项零读取（`crates/hm-contract/src/types.rs`）。做法：xtask 扫描 `crates/hm-ui/src` 的字段读取，与契约字段表比对（原 TS 台账“登记 r16”） | 未做 |
@@ -319,7 +319,7 @@ cargo xtask pre-push
 | D3 | 更新检查源 | 「收费即弃用」；`UPDATE_REPO` 可配置（`HEARTHMATE_UPDATE_REPO` > `crates/hm-app/Cargo.toml` 的 `[package.metadata.hearthmate] update-repo`（build.rs 读取），缺省空 = 不检查） |
 | Q1 | 升级即清空战绩 | 删除；改设置页「清除战绩」按钮：**渲染层 modal 二次确认**（唯一一道）→ 先备份 → 失败即放弃 → 清空 |
 | Q2 | 战绩上限语义 | 2000 条滚动；最旧记录先追加到 `matches.archive.jsonl` 再移出活动集，归档失败不裁剪；归档可查（摘要 / 分页 / CSV 均有「含归档」档） |
-| Q5 | `src/shared/overlay` | **r15 删除 TS 渲染层后不再适用**（`src/` 下只剩 `renderer/{assets,styles,icons.svg}`；悬浮层几何 / 计数器 / 战棋 / 弹层现在在 `crates/hm-ui/src/overlay/*`）。原文：逐步 import；已拆为 `shared/overlay/{geometry,counters,bg,pop,fp}`，`src/shared/overlay.ts` 保留为再导出桶 |
+| Q5 | `src/shared/overlay` | **r15 删除 TS 渲染层后不再适用**（`src/` 已整体移除，样式表、图标与皮肤图在 `crates/hm-ui/static/`；悬浮层几何 / 计数器 / 战棋 / 弹层现在在 `crates/hm-ui/src/overlay/*`）。原文：逐步 import；已拆为 `shared/overlay/{geometry,counters,bg,pop,fp}`，`src/shared/overlay.ts` 保留为再导出桶 |
 | Q6 | 侧车 `m_draftDeck` | 保留非选秀读取，不建幽灵轮次，用 `arenaDeckFrameStats` 记录影响；**真机跑一段时间后再裁决是否去掉** |
 | Q8 | 战棋随从池份数 | T1–T7 = 15/15/13/11/9/7/5（Wiki 单一来源）；**2026-09-23 结案**：与 wiki.gg 现行表一致，Duo 同表（B3）；面板份数格显示「共 k · 我方 m」（D18 第 7 项，取代 D-16 放开的「余 n」） |
 | Q9 | TypeScript | **r15 去 npm 后不再适用**：`typescript` 依赖、`package.json` 与直接调用编译器 API 的两个门禁脚本都已删除，原先的版本上限（单包 `typescript@6.0.3`）与升级阻断点（IR-G2-07 / C3-19）随之失效，来龙去脉见 [`rust/02-装配现状与出包.md`](rust/02-装配现状与出包.md) §5.1 |
@@ -394,7 +394,7 @@ cargo xtask pre-push
 - 工具链升级单独立项，验证 Rust / Tauri / Leptos / trunk 兼容性与 Windows 行为，不在修业务时顺手升全部依赖。
 - 持久化只读当前格式，不做旧格式兼容或迁移（§4 D14），旧格式文件走「文件损坏」处理；回退方案必须包含数据形态，不能只回退代码。
 - 业务修复先写能复现旧行为的测试，再改代码，确认测试从红变绿；格式与文档改动不需要镜像测试。
-- 动到 `locales/`、`src/renderer/` 或 `crates/hm-ui` 的改动，跑 cargo 门禁前**先 `cargo xtask build-ui`、再补一次
+- 动到 `locales/` 或 `crates/hm-ui`（含 `static/styles`）的改动，跑 cargo 门禁前**先 `cargo xtask build-ui`、再补一次
   `cargo xtask stage-tauri`**：
   `hm-app` 在**编译期**内嵌 `dist/tauri`（`tauri::generate_context!`）。`dist/tauri` 里没有主窗页时，`crates/hm-app/build.rs`
   直接报「缺少前端产物」并退出（EN-16 `de410bba`）；装配过、改了前端却没重跑时照样编得过，内嵌的是上一次装配的旧前端，

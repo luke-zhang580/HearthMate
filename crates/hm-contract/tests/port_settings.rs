@@ -118,7 +118,7 @@ fn retired_features_stay_retired() {
         files.len()
     );
     let sources = files.len();
-    collect_files(&root.join("src/renderer/styles"), "css", &mut files);
+    collect_files(&root.join("crates/hm-ui/static/styles"), "css", &mut files);
     assert!(files.len() >= sources + 5, "样式表没扫到，扫描不作数");
     for rel in [
         "crates/hm-ui/index.html",
@@ -161,7 +161,7 @@ fn retired_features_stay_retired() {
     );
     // 三枚只为五分类加的图标随关键牌退场（hm-ui 启动时注入同一份 sprite）
     let sprite =
-        std::fs::read_to_string(root.join("src/renderer/icons.svg")).expect("读 icons.svg");
+        std::fs::read_to_string(root.join("crates/hm-ui/static/icons.svg")).expect("读 icons.svg");
     assert!(sprite.len() > 200, "icons.svg 内容异常，扫描不作数");
     for icon in ["i-quest", "i-titan", "i-target"] {
         assert!(

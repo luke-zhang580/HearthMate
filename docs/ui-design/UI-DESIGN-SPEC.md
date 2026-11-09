@@ -5,7 +5,7 @@
 >    - 局内悬浮层与舞台：[`crates/hm-ui/src/overlay/`](../../crates/hm-ui/src/overlay/mod.rs)（含 `deck/`、`opp/`、`hud/`、`stage/`、`arena/`、`bg/`、`badges.rs`、`tools.rs`、`tools_pop.rs`、`legend.rs`、`zoom.rs`）
 >    - 桌面主窗口：[`crates/hm-ui/src/pages/`](../../crates/hm-ui/src/pages/mod.rs)
 >    - 皮肤契约与注入引擎：[`crates/hm-contract/src/skin.rs`](../../crates/hm-contract/src/skin.rs)、[`crates/hm-ui/src/skin.rs`](../../crates/hm-ui/src/skin.rs)
->    - 样式与令牌体系：[`src/renderer/styles/tokens.css`](../../src/renderer/styles/tokens.css)、[`main.css`](../../src/renderer/styles/main.css)、[`overlay.css`](../../src/renderer/styles/overlay.css)、[`components-overlay.css`](../../src/renderer/styles/components-overlay.css)
+>    - 样式与令牌体系：[`crates/hm-ui/static/styles/tokens.css`](../../crates/hm-ui/static/styles/tokens.css)、[`main.css`](../../crates/hm-ui/static/styles/main.css)、[`overlay.css`](../../crates/hm-ui/static/styles/overlay.css)、[`components-overlay.css`](../../crates/hm-ui/static/styles/components-overlay.css)
 > 2. **定稿视觉体系（双核素雅主题）**：
 >    - **风格 C（主推浅色 · 素雅宣纸 `Serene Alabaster`）**：温润宣纸米白 `#F4F3EF` + 纯白卡片 `#FFFFFF` + 普鲁士蓝印泥主调 `#3568D4` + 浓墨文字 `#1A1917`。清爽通透、久看不累，适合日间桌面与副屏独立面板。
 >    - **风格 E（主推深色 · 暮云水墨 `Dusk Ink Wash`）**：徽墨淡染暖炭 `#181A20` + 松烟墨卡片 `#20242C` + 暮云青蓝强调色 `#73A2CC` + 亚麻宣纸白字 `#ECEAE4`。专为暗光/夜间对局打造，拒绝刺眼纯黑电竞风，与炉石棋盘浑然一体。
@@ -34,7 +34,7 @@
 
 ### 2.1 风格 C（素雅宣纸）与 风格 E（暮云水墨）Token 映射表
 
-所有令牌统一定义于 `src/renderer/styles/tokens.css`，并由 [`crates/hm-contract/src/skin.rs`](../../crates/hm-contract/src/skin.rs) 与 [`crates/hm-ui/src/skin.rs`](../../crates/hm-ui/src/skin.rs) 注入。下表数值以 [`skin/presets.rs`](../../crates/hm-contract/src/skin/presets.rs) 的 `design_skin`（dusk / alabaster / linked 预设）与 [`skin/vars.rs`](../../crates/hm-contract/src/skin/vars.rs) 的 `design_surfaces` 为准（与 v3 原型一致）；用户自定义皮肤的取值由 `vars.rs` 按同一套规则派生：
+所有令牌统一定义于 `crates/hm-ui/static/styles/tokens.css`，并由 [`crates/hm-contract/src/skin.rs`](../../crates/hm-contract/src/skin.rs) 与 [`crates/hm-ui/src/skin.rs`](../../crates/hm-ui/src/skin.rs) 注入。下表数值以 [`skin/presets.rs`](../../crates/hm-contract/src/skin/presets.rs) 的 `design_skin`（dusk / alabaster / linked 预设）与 [`skin/vars.rs`](../../crates/hm-contract/src/skin/vars.rs) 的 `design_surfaces` 为准（与 v3 原型一致）；用户自定义皮肤的取值由 `vars.rs` 按同一套规则派生：
 
 | Token 名称 | 风格 C · 素雅宣纸 (`light` 默认) | 风格 E · 暮云水墨 (`dark` 默认) | 用途与派生说明 |
 | :--- | :--- | :--- | :--- |

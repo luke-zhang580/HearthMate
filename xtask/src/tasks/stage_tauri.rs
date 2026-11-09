@@ -93,9 +93,9 @@ const HM_UI_SOURCES: [&str; 10] = [
     "crates/hm-ui/Trunk.toml",
     "crates/hm-ui/Cargo.toml",
     "crates/hm-contract/src",
-    "src/renderer/styles",
-    "src/renderer/assets",
-    "src/renderer/icons.svg",
+    "crates/hm-ui/static/styles",
+    "crates/hm-ui/static/assets",
+    "crates/hm-ui/static/icons.svg",
 ];
 
 /// 装配文件数锁：hm-ui 产物按排除表装配进 `dist/tauri` 后应恰好是这些文件（`/` 分隔、相对装配根，已排序），

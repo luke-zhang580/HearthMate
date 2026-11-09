@@ -1,6 +1,6 @@
 //! 渲染层 / 悬浮层样式 / 窗口壳修复的回归锁（CSS / 文案那一半）。
 //!
-//! 读 `src/renderer/styles/*.css` / `locales/*.json`；渲染层前提读 hm-ui，契约前提读 Rust 契约真源。纯函数一半
+//! 读 `crates/hm-ui/static/styles/*.css` / `locales/*.json`；渲染层前提读 hm-ui，契约前提读 Rust 契约真源。纯函数一半
 //! （几何、柱高、协同键）有 hm-ui / 宿主原生用例，不在这里。独立面板窗去框与拖动区、搜索框皮肤、面板标题收缩、手牌标记
 //! 胶囊与舞台、留牌舞台、奥秘浮窗穿透已改成 hm-browser cascade-smoke 的 `LAYOUT-OVL-SOLO` / `LAYOUT-PAGES` /
 //! `LAYOUT-OVL-PANEL` / `LAYOUT-OVL-STAGE` 在真页面里量。

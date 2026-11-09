@@ -1,6 +1,6 @@
 # HearthMate 前端 UI · 设计规范与参考资料（v2.1，2026-11-07）
 
-现行规范是 [`UI-DESIGN-SPEC.md`](./UI-DESIGN-SPEC.md)（FINAL-SPEC v2.1，按 `crates/hm-ui` 现行源码整理），[`SCREENS.md`](./SCREENS.md) 是各场景的组件清单与验收点。产品运行态的样式与图标以 `src/renderer/styles/`（`tokens.css` 等）和 `src/renderer/icons.svg` 为准，皮肤预设在 `crates/hm-contract/src/skin/`。2026-11-06 批准的 v3 改版已于 2026-11-07 实施完成，长期有效的规范已合入 `UI-DESIGN-SPEC.md` 和 `SCREENS.md`（v2.1），设计说明与 v3 交互原型都已移到项目外归档。
+现行规范是 [`UI-DESIGN-SPEC.md`](./UI-DESIGN-SPEC.md)（FINAL-SPEC v2.1，按 `crates/hm-ui` 现行源码整理），[`SCREENS.md`](./SCREENS.md) 是各场景的组件清单与验收点。产品运行态的样式与图标以 `crates/hm-ui/static/styles/`（`tokens.css` 等）和 `crates/hm-ui/static/icons.svg` 为准，皮肤预设在 `crates/hm-contract/src/skin/`。2026-11-06 批准的 v3 改版已于 2026-11-07 实施完成，长期有效的规范已合入 `UI-DESIGN-SPEC.md` 和 `SCREENS.md`（v2.1），设计说明与 v3 交互原型都已移到项目外归档。
 
 - **定稿双核素雅主题**（已作为皮肤预设实现）：
   - **风格 C（主推浅色 · 素雅宣纸 `Serene Alabaster`）**：宣纸米白 `#F4F3EF` + 纯白卡片 `#FFFFFF` + 普鲁士蓝 `#3568D4` + 浓墨字 `#1A1917`

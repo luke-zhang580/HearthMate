@@ -917,8 +917,8 @@ fn panel_alpha_clamp_and_literal_css_floor() {
 
     // CSS 侧自证：tokens.css 与 overlay.css 的 --hm-glass 必须留字面 .4
     for rel in [
-        "src/renderer/styles/tokens.css",
-        "src/renderer/styles/overlay.css",
+        "crates/hm-ui/static/styles/tokens.css",
+        "crates/hm-ui/static/styles/overlay.css",
     ] {
         let css = read_repo(rel);
         let line = css
@@ -1294,9 +1294,9 @@ fn flat(layers: &[String]) -> String {
 /// （运行期令牌，卡片层算全）
 #[test]
 fn non_text_contrast_of_controls_under_every_skin() {
-    let comp = css("src/renderer/styles/components-main.css");
-    let main = css("src/renderer/styles/main.css");
-    let tokens = css("src/renderer/styles/tokens.css");
+    let comp = css("crates/hm-ui/static/styles/components-main.css");
+    let main = css("crates/hm-ui/static/styles/main.css");
+    let tokens = css("crates/hm-ui/static/styles/tokens.css");
     let blocks = TokenBlocks {
         dark: block(&tokens, ":root {", "tokens.css A 段").to_string(),
         light: block(&tokens, "html[data-base='light'] {", "tokens.css B 段").to_string(),
@@ -1714,7 +1714,7 @@ fn accent_as_icon_meets_non_text_contrast_on_main_faces() {
 /// 段位 / MMR 折线的末点标注是 11px 文字，走 --hm-accent-text 而不是继承 --hm-accent
 #[test]
 fn rank_spark_label_uses_accent_text_token() {
-    let css = read_repo("src/renderer/styles/main.css");
+    let css = read_repo("crates/hm-ui/static/styles/main.css");
     let at = css
         .find(".rank-spark-label {")
         .expect("main.css 缺 .rank-spark-label");

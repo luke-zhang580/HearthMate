@@ -40,7 +40,7 @@
 # 前端产物先经「Build xtask」（cargo build --locked -p xtask），再跑与
 # tauri.conf.json 的 beforeBuildCommand 相同的
 # `cargo xtask build-ui && cargo xtask stage-tauri && cargo xtask verify-bundle`（release 档，与出货同口径）。
-# 触发路径覆盖 xtask/** 与 crates/**；src/renderer 的样式 / 图标 / 资源也是 hm-ui 构建输入。
+# 触发路径覆盖 xtask/** 与 crates/**；hm-ui 的样式、图标和皮肤图由 crates/hm-ui/** 覆盖。
 #
 # uses: 一律钉 40 位 commit SHA，行尾注释写版本号（全部沿用仓库里已钉的版本，不新增 action）。
 name: Cascade smoke (Rust)
@@ -57,7 +57,6 @@ on:
     # 标签 push 不受 paths 限制；candidate/<SHA> 只验证候选，不触发 v* 发布。
     tags: ['candidate/**']
     paths:
-      - 'src/renderer/**'
       - 'locales/**'
       - 'crates/hm-ui/**'
       - 'crates/hm-contract/**'
@@ -83,7 +82,6 @@ on:
       - '.github/workflows/cascade-smoke-rs.yml'
   pull_request:
     paths:
-      - 'src/renderer/**'
       - 'locales/**'
       - 'crates/hm-ui/**'
       - 'crates/hm-contract/**'

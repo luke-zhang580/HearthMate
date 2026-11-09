@@ -180,7 +180,7 @@ fn page_titles_match_nav_labels() {
 
 /* ───────────────────────── 图标 sprite ───────────────────────── */
 
-const ICONS: &str = "src/renderer/icons.svg";
+const ICONS: &str = "crates/hm-ui/static/icons.svg";
 
 /// sprite 里全部 `<symbol id="i-*">`（按出现顺序，含重复）。
 fn symbol_ids(svg: &str) -> Vec<String> {

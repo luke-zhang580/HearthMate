@@ -347,7 +347,6 @@ CI 的 `package` 作业在出包后静默安装 NSIS 包、跑 `--smoke`、再�
 ### 目录结构
 
 ```
-src/renderer/        只剩 hm-ui 的 trunk 原样拷用的样式表（styles/）、icons.svg 与皮肤图（assets/）；TS 渲染层 r15 已删
 crates/              Rust 工作区（见 docs/rust/00-架构与阶段.md）
   hm-core/           日志解析状态机、追踪器、视图模型、规则表
   hm-data/           卡牌库、战绩存储、云统计、竞技场与卡组库
@@ -356,6 +355,7 @@ crates/              Rust 工作区（见 docs/rust/00-架构与阶段.md）
   hm-domain/         宿主侧业务逻辑（WP-2C 从 hm-app 下沉）
   hm-contract/       宿主与 hm-ui 共用的 IPC 契约类型
   hm-ui/             WASM 渲染层（Leptos CSR；主窗 r13、悬浮层 / 独立面板 r15 起出货；独立 cargo 工作区，trunk 构建）
+    static/          trunk 原样拷进产物的样式表（styles/）、icons.svg 与皮肤图（assets/）
   hm-browser/        无头 Chrome 驱动的真层叠冒烟与测量（独立工作区；cascade-smoke-rs.yml）
   hm-golden/         金标回归（fixtures/golden 的整局回放对拍）
 data/rules/          外置规则表（奥秘条件 DSL、生成池等）
