@@ -181,17 +181,17 @@ fn serde_enum_renames(root: &Path, file: &str, name: &str) -> crate::Result<Vec<
         .collect())
 }
 
-/// rank.<tier>：hm-contract `RankTier`（线上字面量与 locales 的 `rank.<tier>` 同名）
+/// `rank.<tier>`：hm-contract `RankTier`（线上字面量与 locales 的 `rank.<tier>` 同名）
 fn rank_tier_domain(root: &Path) -> crate::Result<Vec<String>> {
     serde_enum_renames(root, "crates/hm-contract/src/types/host.rs", "RankTier")
 }
 
-/// skin.issue.<code>：hm-contract `SkinIssueCode`（`SKIN_ISSUE_CODES` 是全集）
+/// `skin.issue.<code>`：hm-contract `SkinIssueCode`（`SKIN_ISSUE_CODES` 是全集）
 fn skin_issue_domain(root: &Path) -> crate::Result<Vec<String>> {
     serde_enum_renames(root, "crates/hm-contract/src/skin.rs", "SkinIssueCode")
 }
 
-/// marker.<mechanic>：hm-contract `TrackedMechanic`（变体、`TRACKED_MECHANICS` 与 `as_str` 出自
+/// `marker.<mechanic>`：hm-contract `TrackedMechanic`（变体、`TRACKED_MECHANICS` 与 `as_str` 出自
 /// `tracked_mechanics!` 调用处同一张表，这里读那张表的 rename 值）
 fn marker_domain(root: &Path) -> crate::Result<Vec<String>> {
     serde_enum_renames(
