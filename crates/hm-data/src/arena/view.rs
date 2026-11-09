@@ -476,7 +476,7 @@ impl ArenaViewBuilder<'_> {
                             })
                     },
                 );
-                // 弹层里多出来的子卡补在末尾（TS 的 popup 补齐段）
+                // 弹层里多出来的子卡补在末尾。
                 if let Some(popup) = input.package_popup.as_ref() {
                     let mut seen: indexmap::IndexSet<String> =
                         list.iter().map(|c| c.card_id.clone()).collect();

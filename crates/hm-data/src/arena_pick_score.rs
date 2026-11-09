@@ -162,7 +162,7 @@ pub fn arena_class_context(card_class: Option<&str>) -> Option<String> {
         .then_some(lower)
 }
 
-/// 云表查表键（D9）：多键走 `shared/cardId` 的唯一实现，再补一个竞技场上游混写的
+/// 云表查表键：多键共用 `card_id_lookup_keys`，再补一个竞技场上游混写的
 /// `Core_` 变体——它不属于通用口径，不该反向污染其它调用方。
 #[must_use]
 pub fn arena_stat_id_keys(card_id: &str) -> Vec<String> {
@@ -258,7 +258,7 @@ pub fn arena_wr_covered(
     wr_row(hit, ARENA_MIN_WR_SAMPLE).is_some()
 }
 
-/// 竞技场对局的 meta 合并（IR-C-14 用户拍板口径）：`wr` 一列**只留竞技场口径**。
+/// 竞技场对局的 meta 合并：`wr` 一列**只留竞技场口径**。
 ///
 /// - 竞技场表里样本够的牌：`wr / wrN / wrReliable` 换成竞技场入组（或每抓）胜率；
 /// - 其余牌（表里没有，或样本 < [`ARENA_MIN_WR_SAMPLE`]）：**不再保留构筑 `wr`**——清空 `wr`、标
@@ -517,7 +517,7 @@ pub fn score_arena_offer(input: &ScoreArenaOfferInput<'_>) -> Vec<ArenaOfferCard
         if let Some((wr, wr_kind, n)) = wr_row(st, OVERLAY_WR_MIN_N) {
             row.wr = Some(wr);
             // 色阶随行下发（选牌格 / 候选行的 pct 类名与形状），渲染层不再比阈值；
-            // `wr_row` 只放行有限值，与 TS `p.wr != null && Number.isFinite(p.wr)` 同一道门
+            // `wr_row` 只放行有限值。
             row.wr_tone = Some(hm_core::match_stats::wr_tone(wr));
             row.wr_kind = Some(wr_kind);
             row.n = Some(n as i64);
@@ -699,7 +699,7 @@ pub fn score_arena_picks_sequential(
     out
 }
 
-/* ─────────────────── 地下竞技场辅助（F1-06 a / b） ─────────────────── */
+/* ─────────────────── 地下竞技场辅助 ─────────────────── */
 
 /// 一张已打分候选的「评分」：`rankScore`（有职业均值时即选后卡组投影）优先，缺则退到主胜率。
 fn offer_card_score(card: &ArenaOfferCard) -> Option<f64> {
@@ -1037,7 +1037,7 @@ pub fn resolve_arena_live_offer<T: Clone>(
     None
 }
 
-/// 选秀中判定（TS `renderArenaDraftPanel` 的 `drafting`；与 `hm-app` `policy::overlay_scene_flags` 第二项同义）。
+/// 选秀中判定，与 `hm-app` `policy::overlay_scene_flags` 第二项同义。
 ///
 /// 生产读点：`hm-app` 帧装配的悬浮层阶段机（`AppState.overlay`），入参取本帧 `hs`。
 #[must_use]
@@ -1583,7 +1583,7 @@ mod tests {
         );
     }
 
-    /// IR-C-14（用户拍板）：竞技场对局里表外 / 样本不足的牌不再给构筑 `wr`——清空并标
+    /// 竞技场对局里表外 / 样本不足的牌不再给构筑 `wr`——清空并标
     /// `wrReliable = false`（界面「—」+「竞技场样本不足」），有样本时 `wrN` 记竞技场样本数；
     /// 竞技场表缺席时同样清掉构筑 `wr`，但不标样本不足。旧口径保留构筑值（同一列混两种胜率）。
     #[test]
