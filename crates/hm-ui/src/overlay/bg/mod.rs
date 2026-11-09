@@ -1,9 +1,9 @@
-//! O-05 战棋面板：`#bg-panel` 整块，全屏悬浮层与独立战棋窗（`?panel=bg`）共用一份 DOM。
+//! 战棋面板 `#bg-panel`：全屏悬浮层与独立战棋窗（`?panel=bg`）共用一份 DOM。
 //!
-//! 平移 TS `overlayBg.ts` + `overlayBg/{main,pool,combat,session,pins,state}.ts`（约 1 450 行）。判定与拼句全在宿主：
+//! 展示判定与文案由宿主给出：
 //! `AppState.bgPanel`（[`BgPanelVM`]，`hm_core::bg::panel` 产出），本模块只读它与原样数据（`bg` 英雄 / 阵容 / 异常 / 饰品、
 //! `bgPool` 随从池档位与「余 n」）画 DOM，按下标或 cardId 对齐，不在前端重算宿主口径。渲染层自己的只有：
-//! - 视图状态（[`BgView`]：随从池折叠 / 等级手风琴 / 种族筛选 / 「上次战斗」折叠，同 TS 的模块级变量，面板生命期内保留、跨局不复位）；
+//! - 视图状态（[`BgView`]）：随从池折叠、等级手风琴、种族筛选与上次战斗折叠，面板生命期内保留、跨局不复位；
 //! - 悬停延时（英雄行交手阵容 150 ms 的 `.linger`）；
 //! - 头部胶囊放不下时按保留优先级摘除（[`super::sub_chips`]，只能前端量宽）；
 //! - 今日战棋键值表「键」的模板裁剪（契约注明留在渲染层）。
@@ -14,7 +14,7 @@
 //!
 //! 更新粒度：每块内容各有自己的 `Memo`（内容不变不通知），结构（行集合）与行内数值分开——
 //! 血线只改两条 `points` 与图例文本、英雄血量只改各行 `.hp`（头部胶囊以整枚为键，金币变了换掉那一枚），
-//! 不再像 TS 那样按指纹整建 `#bg-main`（因此也不再需要 TS 的 `restoreScrollTop`：节点不整块换新，滚动位置不被钳回 0）。
+//! 这些数值更新无需替换整个 `#bg-main`，也不因整体节点替换而丢失滚动位置。
 //! 面板根节点的 `style` 归落位引擎（`bind_panel`），本模块不写。
 
 mod combat;
@@ -42,25 +42,25 @@ use crate::components::card_row::CardRowData;
 use crate::i18n::Tr;
 use crate::overlay::frame::{OvlBg as BgVM, OvlBgHero as BgHeroVM};
 
-/// 英雄行移出后交手阵容的宽限（TS `overlayBg/main.ts` 的 150 ms `.linger`）。
+/// 指针移出英雄行后，交手阵容保留 150 ms 的 `.linger` 宽限。
 const LINGER: Duration = Duration::from_millis(150);
 
-/// 渲染层自己的视图状态（TS 各模块的模块级变量）：建在面板组件体里，面板显隐 / 换局都不复位（同 TS）。
+/// 渲染层视图状态建在面板组件体里，面板显隐与换局都不复位。
 #[derive(Clone, Copy)]
 struct BgView {
-    /// 随从池区块收起（TS `bgPoolCollapsed`，缺省收起）
+    /// 随从池区块折叠态，缺省收起。
     pool_collapsed: RwSignal<bool>,
-    /// 随从池已展开的酒馆等级（TS `bgPoolOpenTiers`，缺省全收起）
+    /// 随从池已展开的酒馆等级，缺省全收起。
     open_tiers: RwSignal<Vec<i64>>,
-    /// 随从池种族筛选的原始选择（TS `bgPoolRaceFilter`：`None` / `ALL` = 全部；生效值经 `bg_pool_effective_race`）
+    /// 种族筛选的原始选择：`None` / `ALL` 表示全部，生效值经 `bg_pool_effective_race` 判断。
     race: RwSignal<Option<String>>,
-    /// 「上次战斗」收起（TS `bgCombatCollapsed`，缺省收起）
+    /// 上次战斗区块的折叠态，缺省收起。
     combat_collapsed: RwSignal<bool>,
 }
 
-/// 战棋面板：整块 `#bg-panel`，静态骨架同 `overlay.html` 2407–2492 行。
+/// 战棋面板根节点 `#bg-panel`。
 ///
-/// 内容只在面板该出时渲染（TS 不在显示时根本不调 `renderBgPanel`）：全屏层看 `overlay.panels.bg`、独立战棋窗看
+/// 仅在面板启用时渲染内容：全屏层看 `overlay.panels.bg`，独立战棋窗看
 /// `overlay.solo.bg`、别的独立面板窗里恒不出（`OverlayCtx::panel_live`）；根节点 class（含显隐与热键收起）一律交给
 /// [`panel_root_class`]。
 #[component]
@@ -80,7 +80,7 @@ pub(crate) fn BgPanel() -> AnyView {
         combat_collapsed: RwSignal::new(true),
     };
     // 告警行：三条已由宿主排好，形状同卡组面板告警行。用 Memo：
-    // 每帧金币 / 血量变了告警没变时等值不通知，`AlertLine` 不再每帧克隆一份再比
+    // 重新求值会克隆宿主告警列表；Memo 比较结果，相等时不通知下游告警行。
     let alerts = Memo::new(move |_| {
         if !show.get() {
             return Vec::new();
@@ -124,7 +124,7 @@ pub(crate) fn BgPanel() -> AnyView {
     .into_any()
 }
 
-/// `#bg-main` 的各块，顺序同 TS `renderBgMain`：环境区 → 生命曲线 → 选人候选 → 饰品 / 黑暗赠礼 → 等待卡 / 英雄列表 → 上次战斗。
+/// 主区顺序：环境区 → 生命曲线 → 选人候选 → 饰品 / 黑暗赠礼 → 等待卡 / 英雄列表 → 上次战斗。
 fn main_view(st: BgView) -> impl IntoView {
     view! {
         <env::EnvRow/>
@@ -136,7 +136,7 @@ fn main_view(st: BgView) -> impl IntoView {
     }
 }
 
-/// 标题行的两枚锁角标（`overlay.html` 静态节点；点击由工具条的全局委托接管）。`data-i18n-*` 照写，最终属性值随字典更新。
+/// 标题行的锁定与解锁角标；点击由工具条全局委托处理，提示属性随字典更新。
 fn lock_badges(tr: Tr) -> impl IntoView {
     view! {
         <button
@@ -167,7 +167,7 @@ fn lock_badges(tr: Tr) -> impl IntoView {
 
 /* ───────────────────────── 头部胶囊 ───────────────────────── */
 
-/// 胶囊的 class（TS `sub-chip ${cls}`）。
+/// 胶囊 class：`sub-chip` 加种类类名。
 const fn sub_chip_class(kind: BgSubChipKind) -> &'static str {
     match kind {
         BgSubChipKind::Turn => "sub-chip bg-sub-turn",
@@ -220,12 +220,12 @@ fn ui(ctx: OverlayCtx, text: &UiText) -> String {
         .with_untracked(|lang| crate::ui_text::render(ctx.tr, text, lang))
 }
 
-/// 非空串（TS `setTip(el, '')` 等于摘掉属性）。
+/// 将空串转为 None，供调用方省略提示属性。
 fn opt(text: String) -> Option<String> {
     (!text.is_empty()).then_some(text)
 }
 
-/// 一个节点上的 tooltip 属性（TS `ui/tip.ts` 的 `setTip` / `setTipKv` 写的四个属性）。
+/// 一个节点上的 tooltip 属性集合，供普通提示或键值提示使用。
 #[derive(Clone, Debug, Default, PartialEq, Eq)]
 struct Tip {
     /// `data-tip`
@@ -239,7 +239,7 @@ struct Tip {
 }
 
 impl Tip {
-    /// `setTip(el, text)`：`data-tip` + `title`；空串不写。
+    /// 普通提示同时提供 data-tip 与 title，空串时不提供属性。
     fn text(text: String) -> Self {
         match opt(text) {
             Some(t) => Self {
@@ -251,7 +251,7 @@ impl Tip {
         }
     }
 
-    /// `setTipKv(el, rows, title)`：`data-tip-kv` JSON + `data-tip-title`（标题非空时）+ 降级 `title`（逐行「键 值」）；空表不写。
+    /// 键值提示提供 data-tip-kv JSON、非空标题 data-tip-title 与逐行「键 值」的原生 title；空表不提供属性。
     fn kv(rows: &[(String, String)], title: &str) -> Self {
         match crate::pages::tip_kv_attrs(rows) {
             Some((json, native)) => Self {
@@ -264,7 +264,7 @@ impl Tip {
         }
     }
 
-    /// 同一节点先 `setTip` 再 `setTipKv`：后者写了的属性覆盖前者。
+    /// 合并两份提示：后者为 Some 的属性覆盖前者，后者缺省的属性保留前值。
     fn then(self, later: Self) -> Self {
         Self {
             tip: later.tip.or(self.tip),
@@ -275,7 +275,7 @@ impl Tip {
     }
 }
 
-/// 宿主键值提示 [`BgKvTipVM`]：有行 = `setTipKv(el, rows, title)`，没行 = `setTip(el, title)`。
+/// 宿主键值提示 [`BgKvTipVM`] 有行时生成键值表；无行时用标题作为普通提示。
 fn kv_tip(ctx: OverlayCtx, vm: &BgKvTipVM) -> Tip {
     let title = ui(ctx, &vm.title);
     if vm.rows.is_empty() {
@@ -307,7 +307,7 @@ const fn pressed(on: bool) -> &'static str {
     }
 }
 
-/// TS `makeKeyboardClickable` 的键盘半边：Enter / Space 等于点击（`el.click()`，走同一个点击处理）。
+/// 键盘 Enter / Space 触发 `el.click()`，复用同一个点击处理。
 fn key_activate(ev: web_sys::KeyboardEvent) {
     let key = ev.key();
     if key != "Enter" && key != " " {
@@ -322,8 +322,8 @@ fn key_activate(ev: web_sys::KeyboardEvent) {
     }
 }
 
-/// 可点的折叠头（随从池头 / 等级头 / 「上次战斗」头，W-1 一份实现）：`.sep …` + 折叠箭头 + 标签；内联 `cursor:pointer`、
-/// `tabindex=0`、`role=button` 同 TS（`head.style.cursor` + `makeKeyboardClickable`）。点击翻转本地视图状态并止住冒泡（同 TS）。
+/// 可点的折叠头（随从池头 / 等级头 / 「上次战斗」头共用）：`.sep …` + 折叠箭头 + 标签；内联 `cursor:pointer`、
+/// `tabindex=0` 与 `role=button`。点击翻转本地视图状态并停止冒泡。
 fn toggle_head(
     class: &'static str,
     collapsed: Signal<bool>,
@@ -360,7 +360,7 @@ struct BoardCard {
 }
 
 impl BoardCard {
-    /// 交手阵容行（TS `mkRow({cost, name, right: '', cardId})`）。
+    /// 交手阵容行：显示费用、卡名与卡图，右端为空。
     fn plain(c: &BgBoardCardVM) -> Self {
         Self {
             cost: c.cost,
@@ -427,8 +427,8 @@ where
 /// 一行英雄的宿主数据：原样行 `bg.heroes[ix]` + 派生行 `bgPanel.heroes[ix]`（逐下标对齐）。
 type HeroSrc = (BgHeroVM, BgHeroRowVM);
 
-/// 英雄行与交手阵容各读本行的哪一半：[`hero_src`] 只比较、只克隆这一半，另一半留缺省。改前两块都
-/// 每帧整份比较两份行（含阵容快照里的全部卡牌），不带阵容的行也照比。两半合起来正好是两份行的全部字段（用例锁）。
+/// 英雄行与交手阵容分别消费本行的一部分：[`hero_src`] 只比较并克隆选中的部分，另一部分留缺省。
+/// 两部分共同覆盖原始行与派生行的全部字段。
 #[derive(Clone, Copy, Debug, PartialEq)]
 enum HeroPart {
     /// 英雄行（身份 / 名次 / 等级 / 血量 / 场均 / 饰品）：不含阵容
@@ -558,8 +558,7 @@ fn hero_step(
 }
 
 /// 本帧下标 `at`（行键找到的位置，见 `heroes::row_at`）处的英雄的两份行的一半（[`HeroSrc`] / [`HeroPart`]）；行已移出
-/// 或越界时 `None`。一个块组件建一份，各块 [`hero_memo`] 都读它：改前每块各自订阅整份 `bg` + `bgPanel`、每帧各克隆一次
-/// 自己那块再比较（一行六块），改后每帧只在借用上比较一次本行的这一半，没变各块都不重算（r15-ovl-perf-rows / s2）。
+/// 或越界时返回 None。块组件共享这一份来源记忆，各字段再由 [`hero_memo`] 读取；选中部分未变时复用原值。
 fn hero_src(ctx: OverlayCtx, at: Memo<Option<usize>>, part: HeroPart) -> Memo<Option<HeroSrc>> {
     Memo::new_owning(move |prev| {
         let ix = at.get();
@@ -589,7 +588,7 @@ where
 mod tests {
     use super::*;
 
-    /// `ui/tip.ts`：setTip 空串不写；setTipKv 空表不写、有标题才写 data-tip-title；先 setTip 再 setTipKv 时 title 被改写。
+    /// 普通提示空串时省略，键值提示空表时省略，有标题才写 data-tip-title；键值提示可覆盖普通提示的 title。
     #[test]
     fn tip_attrs_follow_set_tip_and_set_tip_kv() {
         assert_eq!(Tip::text(String::new()), Tip::default());
@@ -625,7 +624,7 @@ mod tests {
         assert_eq!(chev_href(false), "#i-chevron-down");
         assert_eq!(pressed(true), "true");
         assert_eq!(pressed(false), "false");
-        // TS bgCombatAtkHp：两项都有才写
+        // 攻击和生命两项都已知时才显示身材。
         assert_eq!(atk_hp(Some(3), Some(4)), "3/4");
         assert_eq!(atk_hp(Some(3), None), "");
         assert_eq!(atk_hp(None, Some(4)), "");

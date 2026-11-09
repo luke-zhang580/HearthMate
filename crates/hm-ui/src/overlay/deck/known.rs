@@ -1,8 +1,8 @@
-//! 牌库顶 / 底已知牌两段（TS `deckKnown.ts` 的 `buildDeckKnownSection`，卡组面板以 `preferSource: true` 调用：右端写
-//! 已知来源，位置已由分节标题说明）。已知牌一行（[`known_row`]）也给对手面板的牌库已知段用（`preferSource: false`）。
+//! 牌库顶与牌库底的已知牌分节。卡组侧调用 `known_row` 时令 `prefer_source=true`，右端显示
+//! 来源，位置由分节标题说明；对手侧复用同一行模型，但令 `prefer_source=false`，优先显示已知位置。
 //!
-//! 文案读宿主 `DeckKnownCardVM.sourceText` / `.positionText`。刻意**不可折叠**（同 TS：通常只有一到
-//! 三行、是本局确定性最高的信息，给它折叠钥匙就要进「跨局重置 + 场景默认展开集」）。空数组整段不出。
+//! 来源和位置文案读取宿主 `DeckKnownCardVM.sourceText` / `.positionText`。分节不可折叠，
+//! 空数组时整段不出。
 
 use hm_contract::types::DeckKnownCardVM;
 use leptos::prelude::*;
@@ -13,7 +13,7 @@ use crate::components::card_row::{card_id_opt, CardRowData};
 use crate::i18n::Tr;
 use crate::ui_text;
 
-/// 已知牌一行（TS `deckKnownRight(c, preferSource)` + `deckKnownTipRows`）：键值表来源必给、位置可知时补一行。右端：
+/// 已知牌行的键值提示总有来源，位置已知时再补位置；右端内容按 `prefer_source` 决定：
 /// `prefer_source`（卡组面板，位置已由分节标题说明）恒写来源；否则（对手面板）位置可知时写位置（这一行最硬的信息），
 /// 没有位置才写来源。
 pub(in crate::overlay) fn known_row(
@@ -124,7 +124,7 @@ mod tests {
     use super::*;
     use crate::test_support::tr_with;
 
-    /// overlayDeckDom (2)：牌库顶两行右端写已知来源；键值表来源 + 位置。
+    /// 牌库顶已知牌的右端显示来源，键值提示包含来源与已知位置。
     #[test]
     fn known_rows_show_source_and_kv_position() {
         let tr = tr_with(&[

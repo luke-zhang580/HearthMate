@@ -9,7 +9,7 @@ use leptos::prelude::*;
 use super::{opt, panel_memo, ui};
 use crate::overlay::ctx::use_overlay;
 
-/// 候选块的 `data-kind`（TS `block.dataset.kind = offer.kind`）。
+/// 候选块的 `data-kind`：饰品为 `trinket`，黑暗赠礼为 `darkGift`。
 const fn offer_kind(kind: BgOfferKind) -> &'static str {
     match kind {
         BgOfferKind::Trinket => "trinket",
@@ -99,7 +99,7 @@ pub(super) fn OfferBlock() -> impl IntoView {
 mod tests {
     use super::*;
 
-    /// bgOfferDom：块挂 `data-kind`（trinket / darkGift）。
+    /// 候选类型映射到 `data-kind`：trinket / darkGift。
     #[test]
     fn offer_kind_names() {
         assert_eq!(offer_kind(BgOfferKind::Trinket), "trinket");

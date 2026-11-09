@@ -1,7 +1,7 @@
 //! 三块面板（卡组 / 对手 / 战棋）头部副标题行的胶囊：放不下时按保留优先级从低到高摘掉，
 //! 同档按页面顺序。
 //!
-//! 这是只能前端做的排版：TS 逐个 `remove()` 再量 `scrollWidth`；这里先把全部胶囊画上，下一帧量一次各枚的布局盒、
+//! 排版先画出全部胶囊，下一帧测量各枚布局盒、
 //! flex 间距与整行内容宽（[`RowMetrics`]），按同一顺序推算要摘哪几枚（[`chips_to_drop`]），再按结果重画——不在 DOM
 //! 上试删，矩形上报的 MutationObserver 不会多看到一轮增删。量宽一律用布局像素（`offsetLeft` / `offsetWidth`，与
 //! `scrollWidth` / `clientWidth` 同一单位）：全屏层面板根有 `transform: scale(..)`，`getBoundingClientRect` 是缩放后的
@@ -91,10 +91,10 @@ fn shown_chips(all: Vec<SubChip>, cut: &ChipCut) -> Vec<SubChip> {
         .collect()
 }
 
-/// TS `renderSubChips` 的溢出删减，按实测盒宽推算：`prios` / `widths` 按 DOM 顺序，`gap` 为 flex 间距，
+/// 按实测盒宽计算溢出删减：`prios` / `widths` 按 DOM 顺序，`gap` 为 flex 间距，
 /// `scroll_w` / `client_w` 是全画时宿主的 `scrollWidth` / `clientWidth`。按保留优先级从低到高（同档按 DOM 序）逐枚摘，
 /// 每摘一枚内容宽少「盒宽 + 一个间距」（摘到只剩最后一枚时没有间距可少），直到放得下。`client_w` 为 0（面板隐藏、
-/// 量不到宽度）时全留，交给 CSS 裁切（同 TS `if (!host.clientWidth) return`）。
+/// 量不到宽度）时全部保留，由 CSS 裁切。
 fn chips_to_drop(
     prios: &[i64],
     widths: &[f64],
@@ -135,7 +135,7 @@ fn chip_metrics(boxes: &[(i32, i32)]) -> (Vec<f64>, f64) {
     (boxes.iter().map(|&(_, w)| f64::from(w)).collect(), gap)
 }
 
-/// 量宿主里全画的胶囊：逐枚盒宽、flex 间距、整行滚动宽与宿主可视宽（强制一次布局，与 TS 同步测量同价）。节点数与
+/// 测量完整胶囊行的盒宽、flex 间距、滚动宽和可视宽，会触发一次布局。节点数与
 /// 胶囊数对不上（还没画完）或量不到宽度时为空。
 fn measure_row(host: &web_sys::Element, chips: &[SubChip]) -> Option<(Vec<f64>, f64, f64, i32)> {
     let client_w = host.client_width();
@@ -395,7 +395,7 @@ mod tests {
         assert!(chips_to_drop(&[], &[], 4.0, 0.0, 100.0).is_empty());
     }
 
-    /// 面板根 `transform: scale(s)` 下，量布局像素（offsetLeft / offsetWidth）后与 TS 逐枚 `remove()` 比
+    /// 面板根使用 `transform: scale(s)` 时，布局像素（offsetLeft / offsetWidth）仍用于删减计算；与逐枚移除的模拟比较，
     /// `scrollWidth ≤ clientWidth`（同一单位）摘同样几枚；换成屏上像素（已乘 s）与布局像素混算，s = 1.33 少摘、s = 0.75 多摘。
     #[test]
     fn chip_cut_uses_layout_pixels_under_panel_scale() {

@@ -1,9 +1,9 @@
-//! 等待卡 / 无卡组卡 `#deck-waiting`（§6.13；TS `overlay.ts` `applyPhase` 的内容段 838–1011）。
+//! 等待卡与无卡组卡 `#deck-waiting`。
 //!
 //! 阶段读宿主：全屏层 `OverlayVM.phase`，独立卡组窗 `OverlayVM.solo.deckPhase`，别的独立面板窗没有阶段；
-//! `body[data-phase]` 与「藏卡组面板自己的内容」是壳与 CSS 的事。卡片节点常驻 `#deck-body` 首位（`overlay.html` 里就有），
-//! 无阶段时挂 `.hidden`、内容停在上一次（同 TS：签名作废、内容不清）。内容按 TS 签名
-//! `[phase, lang, running, scene, coach, hotkey, libHas]` 去重（签名也写在 `data-sig` 上，同 TS DOM）。
+//! `body[data-phase]` 与卡组内容显隐由壳和 CSS 处理；卡片节点常驻 `#deck-body` 首位，
+//! 无阶段时挂 `.hidden`，签名作废但内容保留。内容签名按
+//! `[phase, lang, running, scene, coach, hotkey, libHas]` 去重，并写入 `data-sig`。
 //!
 //! 教练行可见性与「卡组库有没有存货」用 `tools` 导出的 `coach_visible` / `deck_lib_has_decks`（同一份会话内退化计数与
 //! 卡组库缓存）；「教练提示真被看见才上报」也在 `tools::report_coach_hint_if_shown`（读本卡 DOM 判定）。
@@ -25,7 +25,7 @@ enum StateTip {
     Plain(String),
 }
 
-/// 状态行（TS：`.state` 清空后放图标 + 一段文案，炉石没开时挂 `.warn`）。
+/// 状态行由图标与文案组成；炉石未运行时使用 `.warn`。
 #[derive(Clone, Debug, PartialEq)]
 struct StateLine {
     icon: &'static str,
@@ -42,7 +42,7 @@ struct WaitButton {
     tab: &'static str,
 }
 
-/// 等待卡的一次渲染结果。缺省 = `overlay.html` 的空壳（沙漏图标、无标题、三格空）。
+/// 等待卡的渲染模型；缺省模型的标题与各内容格为空，视图使用沙漏图标。
 #[derive(Clone, Debug, PartialEq, Default)]
 struct WaitingModel {
     /// `data-sig`；无阶段时摘掉（卡片随之 `.hidden`）
@@ -79,7 +79,7 @@ fn scene_text(tr: Tr, scene: &str) -> String {
     }
 }
 
-/// TS `applyPhase` 的内容段（阶段已定）。
+/// 按已确定的阶段和输入生成等待卡内容。
 fn waiting_model(tr: Tr, phase: OverlayPhase, i: &WaitingInputs<'_>) -> WaitingModel {
     let waiting = phase == OverlayPhase::Waiting;
     let phase_name = if waiting { "waiting" } else { "nodeck" };
@@ -357,7 +357,7 @@ mod tests {
         }
     }
 
-    /// overlayWaitingDom：等待态标题、三行教练、状态行本地化场景（不把内部枚举原样上屏）。
+    /// 等待态标题、三行教练提示与本地化场景名，不把内部场景枚举直接展示。
     #[test]
     fn waiting_card_content_and_signature() {
         let m = waiting_model(
@@ -387,7 +387,7 @@ mod tests {
         assert_eq!(m.button.map(|b| b.tab), Some("settings"));
     }
 
-    /// overlaySoloWaitingDom：炉石没开时状态行走 warn 档与警示图标；未设热键时第三行换文案。
+    /// 炉石未运行时状态行使用警示色档与图标，未设热键时第三行采用对应文案。
     #[test]
     fn not_running_is_warn_and_no_hotkey_line() {
         let i = WaitingInputs {

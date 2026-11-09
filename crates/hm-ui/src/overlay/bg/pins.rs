@@ -1,8 +1,8 @@
-//! 战棋随从 / 种族置顶（TS `overlayBg/pins.ts` + `pool.ts` 的 `renderBgPinBar` / 行尾图钉）。
+//! 战棋随从与种族的置顶命令、置顶操作条及行尾图钉。
 //!
-//! 本局置顶已挪进宿主（战棋会话），「记住置顶」的设置读写也在宿主：渲染层只经类型化命令 `bg-pin` 说「翻转哪一项 /
-//! 开还是关」，宿主写完推一帧，按下态与描边读随后那一帧的 `bgPanel.pins` / `bgPanel.pool`。TS 的 `syncBgPinsSession`
-//! （离开战棋 / 换局清空本局置顶）与 `bgPinsToggle` / `bgPinsEffective` 一并由宿主承担，这里不再有任何置顶状态。
+//! 本局置顶与「记住置顶」设置由宿主管理；渲染层通过类型化命令 `bg-pin` 指定「翻转哪一项 /
+//! 开还是关」；按下态与描边读取宿主后续推帧的 `bgPanel.pins` / `bgPanel.pool`。
+//! 本局置顶生命周期与有效置顶集合都由宿主维护，前端不另存置顶状态。
 
 use hm_contract::bg_panel::{BgPinKind, BgPinOp, BgPinRequest, BgRaceChipVM};
 use hm_contract::ipc::IpcReply;
@@ -46,8 +46,8 @@ fn send(req: BgPinRequest) {
 }
 
 /// 随从池行尾图钉的点击委托（挂在 `.bg-pool-block` 上一个 `on:click`）：点中 `.bg-pin` 时按所在行的
-/// `data-card-id`（池里的原 cardId，宿主按根 id 归一）翻转随从置顶，并止住冒泡（同 TS 按钮上的 `stopPropagation`，
-/// 免得同一下点击被卡牌大图的委托当成「点击行即钉住」）。其余点击放行。
+/// `data-card-id`（池里的原 cardId，宿主按根 id 归一）翻转置顶，并停止冒泡，
+/// 避免同一次点击又触发卡牌大图的钉住操作；其余点击放行。
 pub(super) fn row_pin_click(ev: web_sys::MouseEvent) {
     let Some(target) = ev
         .target()
@@ -171,7 +171,7 @@ mod tests {
         }
     }
 
-    /// bgPinsDom「选中种族才出『置顶该种族』」：没选 / 选中的不在池里时不出；按下态取宿主 chip 的 pinned。
+    /// 仅当前有效的选中种族显示「置顶该种族」；没选或已轮空时不出，按下态读取宿主 chip 的 pinned。
     #[test]
     fn race_button_only_for_selected_race() {
         let races = [chip("MURLOC", true), chip("BEAST", false)];

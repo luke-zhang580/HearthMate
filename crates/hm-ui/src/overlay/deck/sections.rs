@@ -1,19 +1,19 @@
-//! 卡组面板正文里的 HUD 区块挂点（TS `deck.ts` 的 `buildDeckStageSections` 与 `sections.ts` 的常驻宿主）。
+//! 卡组面板正文内的 HUD 区块挂点与常驻宿主。
 //!
 //! 区块内容来自 `overlay::hud`（`DiscoverSection` / `SecretsSection` / `EffectsSection` / `PlayOrderSection` /
-//! `GraveSection`）；本文件只管 TS 由卡组面板决定的三件事：插入位置（append 顺序）、内联 `order`（`DECK_ORDER`，经属性
-//! 展开写到区块根上，同 TS `setOrder(sec, …)`）、「该不该在卡组面板出」的门（奥秘助手退到卡组面板读宿主
+//! `GraveSection`）；本文件负责插入顺序、内联 `order`（经组件属性
+//! 写到区块根上），以及是否在卡组面板显示的门（奥秘助手退到卡组面板读取宿主
 //! `overlay.panels.secretsInDeck`——区块组件不知道自己在哪块面板里）。区块自己的门（`showDiscover` /
 //! `OppPanelVM.sections.*`）与无数据判断在区块组件里，门关时不留节点。
 //!
-//! 外壳边界：`.sec-host` 外壳由面板包画、HUD 组件只画外壳里面的内容。TS 里只有墓地与持续物有这层
-//! 宿主容器；发现 / 奥秘 / 入场序在 TS 是区块根直接进 `#deck-body`（无外壳），这里照 DOM 不另加外壳。
+//! 外壳边界：`.sec-host` 由面板绘制，HUD 组件只绘制内部内容。墓地与持续物有此
+//! 宿主容器；发现、奥秘、入场序直接进入 `#deck-body`，不额外包壳。
 //!
-//! 墓地与持续物是**常驻宿主**（`.empty-slot.sec-host[data-sec-host="grave:mine"]`，空的时候 CSS 折 0 高）：TS 为了让
-//! 「墓地多一张牌」不连累整面板重建而单独做的指纹宿主；这里区块本来就是独立组件，宿主节点照 DOM 留着。
+//! 墓地与持续物使用常驻宿主（如 `.empty-slot.sec-host[data-sec-host="grave:mine"]`，空时由 CSS 折为 0 高），
+//! 内容由独立组件更新，宿主节点保留。
 //! [`SectionHost`] 也给对手面板用（`grave:opp` / `effects:opp`，order 由调用方给）。
 //!
-//! 面板不跟帧时区块卸下（TS 这时根本不调区块构建器），宿主节点留着。
+//! 面板不跟帧时卸下区块内容，保留宿主节点。
 
 use leptos::prelude::*;
 
@@ -29,7 +29,7 @@ pub(crate) enum SecKind {
     Effects,
 }
 
-/// `data-sec-host` 的值（TS `${kind}:${side}`）。
+/// `data-sec-host` 按种类与侧别组成 `kind:side`。
 const fn host_key(kind: SecKind, side: Side) -> &'static str {
     match (kind, side) {
         (SecKind::Grave, Side::Mine) => "grave:mine",
@@ -66,7 +66,7 @@ pub(crate) fn SectionHost(
     }
 }
 
-/// 主列表之前的阶段区块（TS `buildDeckStageSections`，DOM 序：发现 → 奥秘助手退路 → 持续物宿主 → 入场序）。
+/// 阶段区块的 DOM 顺序：发现 → 奥秘助手退路 → 持续物宿主 → 入场序。
 #[component]
 pub(super) fn StageSections(env: DeckEnv) -> impl IntoView {
     let DeckEnv { ctx, live } = env;
@@ -103,7 +103,7 @@ pub(super) fn StageSections(env: DeckEnv) -> impl IntoView {
 mod tests {
     use super::*;
 
-    /// overlayDeckDom ⑦：墓地常驻宿主按 `data-sec-host="grave:mine"` 找得到。
+    /// 墓地与持续物宿主使用准确的种类、侧别标识。
     #[test]
     fn host_keys_follow_sections_ts() {
         assert_eq!(host_key(SecKind::Grave, Side::Mine), "grave:mine");

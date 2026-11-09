@@ -1,11 +1,10 @@
-//! 全屏三选一舞台 `#arena-draft-stage`（TS `arena.ts` 的 `renderArenaDraftUnderCards` / `renderArenaRedraftStage` /
-//! `renderArenaDraftMiss` / `layoutArenaDraftStage` / `hideArenaDraftUi`；骨架同 `overlay.html` 2373 行起）。
+//! 全屏三选一舞台 `#arena-draft-stage`：候选评分、重抽建议与原因提示。
 //!
 //! 内容只读 `ArenaDraftVM.stage`；显隐读 `OverlayVM.panels.arenaStage`（选秀进行中且不在对局）再叠热键收起
-//! （TS `applyHotkeyPanelHides` 里「全屏层的『显隐：竞技场面板』收的是舞台」）。几何与格内字号是前端排版：
+//! （全屏层的竞技场热键控制舞台显隐）。几何与格内字号由前端计算：
 //! 舞台宽高 = 1.4H × H、落位按 `overlayPosArena`（`arena_draft_stage_rect` / `arena_draft_stage_pos`），字号倍率 =
 //! 字号 × 悬浮层大小（`overlay_stage_scale`），全部经 CSSOM 写在舞台根节点上（CSP 不许 `style="…"`）。
-//! 拖柄的拖动 / 写回设置归 `drag::bind_stage_drag`；落位时照 TS `layoutArenaDraftStage` 先问 `pointer_held`
+//! 拖柄的拖动与设置写回归 `drag::bind_stage_drag`；落位先检查 `pointer_held`
 //! （拖动中整帧不碰）、再过待回显（松手到回显之间用提交值；宿主拒写 / 夹取时 1.5 s 后回到设置值），写之前与行内样式
 //! 当前值比（拖动直接改过 left / top，不能按「上次写入值」去重）。
 
@@ -25,7 +24,7 @@ use crate::overlay::geometry::{
 use crate::overlay::layout::{px, use_viewport};
 use crate::pages::js_num;
 
-/// 拖过的舞台夹进视口时至少留这么多像素可抓（TS `arenaDraftStagePos` 的缺省 `margin = 60`）。
+/// 拖过的舞台夹进视口时至少保留 60 像素可抓取区域。
 const STAGE_GRAB_MARGIN: f64 = 60.0;
 
 /* ───────────────────────── 模型（纯函数，原生单测） ───────────────────────── */
@@ -39,7 +38,7 @@ pub(super) struct StatCell {
     pub value: String,
     /// `.value` 的 class：`value` + 宿主色阶类
     pub class: String,
-    /// 形状通道（§3.8）：正 ▲ `shape good`、负 ▼ `shape bad`，其余不补
+    /// 形状通道：正 ▲ `shape good`、负 ▼ `shape bad`，其余不补。
     pub shape: Option<&'static str>,
 }
 
@@ -95,7 +94,7 @@ pub(super) const fn stat_tone_class(tone: ArenaStatTone) -> &'static str {
     }
 }
 
-/// 形状通道（TS `appendArenaStat`：`impact-pos` 补 `shape('good')`、`impact-neg` 补 `shape('bad')`）。
+/// 按宿主色档补形状：`impact-pos` 用 `good`，`impact-neg` 用 `bad`，其余不补。
 const fn stat_tone_shape(tone: Option<ArenaStatTone>) -> Option<&'static str> {
     match tone {
         Some(ArenaStatTone::ImpactPos) => Some("shape good"),
@@ -141,7 +140,7 @@ fn widget(tr: Tr, lang: &str, w: &ArenaDraftWidgetVM, with_head: bool) -> Widget
     }
 }
 
-/// `ArenaDraftStageVM` → 舞台内容（TS 全屏分支三选一）。宿主保证 redraft 支必有建议行、miss 支必有原因；
+/// `ArenaDraftStageVM` 转换为舞台内容。分支由宿主指定，Redraft 消费建议、Miss 消费原因；
 /// 真缺了 redraft 行就留空（不在前端改判成原因胶囊——那是宿主口径）。
 pub(super) fn stage_body(tr: Tr, lang: &str, vm: &ArenaDraftStageVM) -> StageBody {
     match vm.kind {
@@ -166,7 +165,7 @@ pub(super) fn stage_body(tr: Tr, lang: &str, vm: &ArenaDraftStageVM) -> StageBod
     }
 }
 
-/// 写进舞台根节点的几何（TS `layoutArenaDraftStage` 的几何键 `${w}x${h}@${x},${y}`）。
+/// 舞台根节点的几何：宽、高与左上角坐标。
 #[derive(Clone, Copy, Debug, PartialEq)]
 struct StageGeom {
     w: f64,
@@ -187,8 +186,8 @@ fn stage_geom(vw: f64, vh: f64, pos: Option<&OverlayPixelPos>) -> StageGeom {
     }
 }
 
-/// 要改写的行内样式（属性, 值）：与节点上**当前**值相同的不写（C-57 / WASM-BRIEF-w4 §10「舞台包 left / top 不得做
-/// 本地去重」——拖动直接改过 left / top，宿主拒写时设置值没变，按「上次写入值」去重就弹不回去）。
+/// 要改写的行内样式（属性、值）：与节点当前值相同则不写；拖拽可能已直接改过 left / top，
+/// 若宿主拒写而设置值未变，只比较上次计算值会漏掉应有的写回。
 fn style_writes(g: StageGeom, current: impl Fn(&str) -> String) -> Vec<(&'static str, String)> {
     [("width", g.w), ("height", g.h), ("left", g.x), ("top", g.y)]
         .into_iter()
@@ -231,7 +230,7 @@ fn stat_view(c: StatCell) -> impl IntoView {
     }
 }
 
-/// `span.sample` 的子节点：没有样本量时不写文本节点（TS 无子节点；模型里仍是空串，三格行高一致）。
+/// `span.sample` 的子节点：无样本量时不写文本节点；模型仍用空串表示，头行节点保留。
 fn sample_text(sample: String) -> Option<String> {
     (!sample.is_empty()).then_some(sample)
 }
@@ -250,7 +249,7 @@ fn widget_view(w: Widget) -> impl IntoView {
     let head = head.map(|h| {
         view! {
             <div class="arena-draft-card-head">
-                // 没有样本量时不留空文本节点（TS `span.sample` 无子节点）
+                // 没有样本量时不创建空文本节点。
                 <span class="sample">{sample_text(h.sample)}</span>
             </div>
         }
@@ -275,7 +274,7 @@ fn widget_view(w: Widget) -> impl IntoView {
     }
 }
 
-/// 重抽建议行（`.arena-draft-redraft`，TS `arenaRedraftLine`）。
+/// 重抽建议行 `.arena-draft-redraft`。
 fn redraft_line(text: String) -> impl IntoView {
     view! { <div class="arena-draft-redraft" role="status">{text}</div> }
 }
@@ -309,7 +308,7 @@ pub(super) fn stage_root() -> impl IntoView {
     let ui = ctx.ui;
     let solo = ctx.solo;
 
-    // 本窗口该画舞台：全屏层（独立窗一律不画）+ 宿主判定选秀进行中且不在对局。热键收起不算——TS 被热键藏着时
+    // 全屏层且宿主允许选秀舞台时保持内容更新；独立窗不启用舞台，热键隐藏不改变 active。
     // 内容仍按 active 跟帧；热键再次显示时无需等下一帧才更新。
     let active = Memo::new(move |_| {
         solo.is_none()
@@ -319,7 +318,7 @@ pub(super) fn stage_root() -> impl IntoView {
     });
     let shown = Memo::new(move |_| active.get() && !ui.panel_hidden_by_hotkey(PanelName::Arena));
 
-    // 内容：只在舞台该画时跟宿主 VM 走；不该画时保留上一次（TS 隐藏舞台不清内容）
+    // 舞台启用时跟宿主 VM 更新；停用时保留上一份内容。
     let body = Memo::new(move |prev: Option<&StageBody>| {
         if active.get() {
             let fresh = frame.arena_draft.with(|d| {
@@ -333,7 +332,7 @@ pub(super) fn stage_root() -> impl IntoView {
         prev.cloned().unwrap_or_default()
     });
 
-    // 落位输入：视口 / overlayPosArena 变了才重排（TS 每帧算、几何键相同则早退）
+    // 落位输入跟踪启用状态、视口与 `overlayPosArena`，未变的输入不通知下游。
     let viewport = use_viewport();
     let input = Memo::new(move |_| {
         if !active.get() {
@@ -360,9 +359,9 @@ pub(super) fn stage_root() -> impl IntoView {
     let handle_ref = NodeRef::<leptos::html::Div>::new();
     bind_stage_drag(StageKey::Arena, stage_ref, handle_ref);
 
-    // 落位：舞台不在屏上时不碰 style（TS 只在渲染舞台时落位）。拖动中的舞台归指针管
+    // 停用时不改舞台 style；拖动期间位置由指针操作处理。
     // （`pointer_held` 早退，同时订阅拖拽纪元：松手提交、待回显超时都会再排一次）；松手到回显之间用提交值，宿主拒写 /
-    // 夹取时超时后回到设置值（TS `resolvePendingPos`，1.5 s）；与行内样式当前值比，相同不写
+    // 夹取时超时后回到设置值（1.5 s）；写入前比较节点当前样式，相同则不写。
     Effect::new(move |_| {
         let Some(input) = input.get() else {
             return;
@@ -503,7 +502,7 @@ mod tests {
         }
     }
 
-    /// TS `appendArenaStat`：value 类 = `value` + 色阶；正 ▲ 负 ▼，零不补形状；没有色阶只有 `value`。
+    /// 数值类由 `value` 与色档组成；正 ▲ 负 ▼，零不补形状，缺色档时只留 `value`。
     #[test]
     fn stat_cells_carry_tone_class_and_shape() {
         let tr = tr_with(ZH);
@@ -539,7 +538,7 @@ mod tests {
         assert_eq!((plain.class.as_str(), plain.shape), ("value", None));
     }
 
-    /// overlayArenaAssistDom ① ②：三张父卡各一格整组分（标签取词、数值照宿主原样，含「· 2/3」），推荐卡挂类与胶囊；
+    /// 三张父卡各有一格整组分（标签取词、数值保留宿主文本，含「· 2/3」），推荐卡挂类与胶囊；
     /// 重抽中三选一下面再接一行建议。
     #[test]
     fn offer_stage_package_cells_and_redraft_line() {
@@ -725,8 +724,8 @@ mod tests {
         }
     }
 
-    /// 与节点上当前值比——拖动把 left / top 改到别处、宿主拒写（设置值没变）时照样写回设置值（TS 1.5 s 后弹回）；
-    /// 当前值相同的属性不写。几何同 TS：1.4H × H，没拖过（{-1,-1}）水平居中。
+    /// 拖动已改 left / top 而设置仍旧时，按当前节点值计算需要写回的属性；
+    /// 当前值相同则不写。舞台尺寸为 1.4H × H，未拖过（{-1,-1}）时水平居中。
     #[test]
     fn stage_style_writes_compare_with_current_dom() {
         let never = OverlayPixelPos {
@@ -827,14 +826,14 @@ mod tests {
         );
     }
 
-    /// C-49（P4，A10 由源码锁改行为）：本张没有样本量时 `span.sample` 不写文本节点（TS 无子节点）。
+    /// 无样本量时 `span.sample` 不生成文本节点。
     #[test]
     fn empty_sample_writes_no_text_node() {
         assert_eq!(sample_text(String::new()), None);
         assert_eq!(sample_text("12 局".to_owned()), Some("12 局".to_owned()));
     }
 
-    /// 几何写法同 TS 模板串 `${n}px`：整数不带小数点、负数照写（舞台默认居中可为负）。
+    /// CSS 像素值沿用 JavaScript 数字文本格式：整数无小数点，负值保留（默认居中位置可为负）。
     #[test]
     fn px_follows_js_number_text() {
         assert_eq!(px(1512.0), "1512px");

@@ -1,4 +1,4 @@
-//! 对手面板头部（TS `opp.ts` `renderOppPanel` 的头部段 + `ui.ts` `renderSubChips`；骨架 `overlay.html` 2275–2340）。
+//! 对手面板头部：标题、职业与血量胶囊、副标题胶囊和工具条。
 //!
 //! - 标题行：职业点（`data-klass` + 职业名提示）、标题「对手」、锁 / 解锁角标（点击由 `tools` 的全局委托处理）、
 //!   血量胶囊宿主 `#opp-hp`（内容是 `hud::HeroHpPills`）；
@@ -31,7 +31,7 @@ pub(super) fn OppHeader(live: Memo<bool>, klass: Memo<Option<String>>) -> impl I
             String::new()
         }
     };
-    // 职业点的提示：职业名（与职业 chip 同一份宿主文案，TS `setTip(dot, tEnum('class', klass))`）；没有职业时摘掉
+    // 职业点提示复用宿主职业 chip 的文案；没有对应职业提示时摘除属性。
     let dot_tip = Memo::new(move |_| {
         if !live.get() {
             return None;
@@ -119,7 +119,7 @@ pub(super) fn OppHeader(live: Memo<bool>, klass: Memo<Option<String>>) -> impl I
     }
 }
 
-/// 宿主 chip → 胶囊：种类定图标（历史交手前置 `i-sword`），文字取词插值；空文字的不出（TS `if (!c.text) continue`）。
+/// 宿主 chip 转为胶囊：种类决定图标，文本取词插值，空文本不生成胶囊。
 pub(super) fn chip_models(tr: Tr, chips: &[OppSubChipVM]) -> Vec<SubChip> {
     chips
         .iter()
@@ -145,7 +145,7 @@ mod tests {
         OppSubChipVM { kind, text, prio }
     }
 
-    /// TS `renderSubChips`：历史交手带 `i-sword`，职业 / 昵称 / 原型是素 chip（原型只给确定结论）；空文字的不出。
+    /// 历史交手胶囊带 `i-sword`，职业、昵称、原型为素胶囊；空文本不生成节点。
     #[test]
     fn chip_models_follow_kind() {
         let tr = crate::test_support::tr_locale("zh-CN");

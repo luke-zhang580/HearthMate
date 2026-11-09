@@ -2,7 +2,7 @@
 //! 与逐张行（来源 / 锻造 / 预备 / 礼物 / 增益 / 久持标记、入手回合、具名生成池、候选池）。
 //!
 //! 来源四分类、身份已知、久持、入手回合都是宿主 tracker 填在 `OppHandCardVM` 上的（`sourceKind` / `known` / `aged` /
-//! `turnLabel`），分区计数与调度标签在 `OppPanelVM.handCount` / `.mulligan`；这里只照 TS 把它们写成行。
+//! `turnLabel`）；分节计数与调度标签读取 `OppPanelVM.handCount` / `.mulligan`，这里只负责展示。
 //!
 //! 行不走 `CardRow` 组件：隐藏身份的牌按牌背画（`.gem.r-unknown.back`）、宝石后的费用修正角标、具名池的 `.pool-tag`
 //! 要插在 `.cnt` 之前，`CardRow` 的数据面都没有通道。行骨架与 marks 槽和它共用（`card_row::row_shell` / `marks_slot`），
@@ -21,7 +21,7 @@ use crate::components::card_row::{self, row_shell, RowAttrs, RowMark, RowRef, Ro
 use crate::i18n::Tr;
 use crate::pages::tip_kv_attrs;
 
-/// 「已预备」标记的图标（TS `OPP_HAND_PREPARED_ICON`：面板行、手牌标记层、图例三处同源）。
+/// 已预备标记使用 `i-bolt`；面板行、手牌标记层和图例保持同一图标约定。
 const PREPARED_ICON: &str = "i-bolt";
 
 /// 对手手牌分区：空手牌整段不出（不留空标题）。两档（普通 / 专家）都出。
@@ -205,7 +205,7 @@ fn hand_chip_view(tr: Tr, c: &OppHandCardVM) -> AnyView {
     .into_any()
 }
 
-/// 一张对手手牌行的渲染数据（TS `buildOppHandSection` 循环体）。
+/// 一张对手手牌行的渲染模型。
 #[derive(Clone, Debug, Default, PartialEq)]
 pub(super) struct HandRow {
     /// 行根 class：`row` + `known`（身份已知：左缘 accent）/ `unknown` + `age-old`（久持）
@@ -219,7 +219,7 @@ pub(super) struct HandRow {
     /// 宝石后的费用修正角标（`−n` / `+n`，class `cost-delta down|up`）；未知牌也写
     pub cost_delta: Option<(String, &'static str)>,
     pub name: String,
-    /// marks 槽：`(图标 id, 说明)`，按 TS 的先后
+    /// marks 槽保存按展示顺序排列的 `(图标 id, 说明)`。
     pub marks: Vec<(&'static str, String)>,
     /// 具名生成池的池名（`.pool-tag`）
     pub pool: Option<String>,
@@ -239,7 +239,7 @@ fn source_key(source: OppHandSource) -> &'static str {
     }
 }
 
-/// 具名生成池 → 池名（TS `poolKeyLabel`：`pool.<KEY>`，表里没有时退回原始键名）。
+/// 具名生成池用 `pool.<KEY>` 查字典；缺少该词条时回退原始键名。
 fn pool_label(tr: Tr, pool_key: &str) -> String {
     let key = format!("pool.{pool_key}");
     let text = tr.get(&key);
@@ -323,7 +323,7 @@ fn aged_text(tr: Tr, c: &OppHandCardVM) -> Option<String> {
 }
 
 /// marks 槽：来源只给「非常规」两种上图标（起手 / 抽到是默认路径，右端胶囊已经说清楚了），其后锻造 / 预备 / 礼物 /
-/// 增益 / 久持，先后同 TS。
+/// 增益与久持标记按此顺序追加。
 fn hand_marks(tr: Tr, c: &OppHandCardVM) -> Vec<(&'static str, String)> {
     let on = |v: Option<bool>| v == Some(true);
     let buffs = c.buffs.as_deref().unwrap_or_default().len();
@@ -357,7 +357,7 @@ fn hand_marks(tr: Tr, c: &OppHandCardVM) -> Vec<(&'static str, String)> {
     marks
 }
 
-/// 行级键值提示（TS `setTipKv(row, rows)`）：来源必给，其后入手回合 / 久持 / 具名池 / 预备 / 创建者 / 附魔名 / 机制标记，
+/// 行级键值提示先放来源，再依次追加入手回合、久持、具名池、预备、创建者、附魔名与机制标记，
 /// 有才给。久持写成「在手 · 已在手 N 回合」：键值表的值才是会被读出来的那一格。
 fn hand_tip_rows(
     tr: Tr,
@@ -589,7 +589,7 @@ mod tests {
         row.marks.iter().map(|(id, _)| *id).collect()
     }
 
-    /// overlayOppDom ①：起手写「起手」，抽到 / 生成写游戏回合（宿主已把 TURN 半回合折成游戏回合）。
+    /// 起手牌显示起手标签，抽到或生成的牌使用宿主已换算好的游戏回合。
     #[test]
     fn right_label_is_start_or_game_round() {
         let tr = zh();
@@ -634,7 +634,7 @@ mod tests {
         }
     }
 
-    /// overlayOppDom ②：身份已知 = `.row.known` + data-card-id；隐藏身份 = `.row.unknown` 牌背 + 生成标记。
+    /// 已知身份行使用 `.row.known` 与 data-card-id；未知身份行显示牌背与适用的生成标记。
     #[test]
     fn known_and_unknown_rows() {
         let tr = zh();
@@ -672,7 +672,7 @@ mod tests {
         );
     }
 
-    /// overlayOppDom ③：久持（宿主 `aged`）只加 `.age-old` + 沙漏，不整行压暗；键值表「在手 · 已在手 5 回合」。
+    /// 久持牌按宿主 `aged` 添加 `.age-old` 和沙漏，不整体压暗；键值提示保留已在手回合数。
     #[test]
     fn aged_row_has_hourglass_and_held_line() {
         let tr = zh();
@@ -710,7 +710,7 @@ mod tests {
         assert!(!row.kv.iter().any(|(k, _)| k == "在手"));
     }
 
-    /// overlayOppDom ⑧：生成 / 锻造 / 礼物 / 增益 / 久持五枚——只画第一枚 + 「+4」，说明里一枚不丢；附魔名进键值表。
+    /// 五枚标记只显示首枚与「+4」，溢出提示保留全部说明，附魔名进入键值表。
     #[test]
     fn many_marks_overflow_into_more() {
         let tr = zh();
@@ -776,7 +776,7 @@ mod tests {
             .contains(&("已预备".to_owned(), "下回合减费".to_owned())));
     }
 
-    /// overlayOppDom (3)：未知生成牌有具名池时显示池名；表里没有的池退回原始键名；键值表补「候选」一行。
+    /// 未知生成牌有具名池时显示池名；词条缺失时回退原始键名，键值提示追加候选信息。
     #[test]
     fn pool_tag_label_and_fallback() {
         let tr = zh();

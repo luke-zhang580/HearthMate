@@ -1,4 +1,4 @@
-//! 牌库推测段（TS `opp.ts` `buildOppBody` 的 `oppDeckGuessVisible` 分支）：分节标题（「推测」标签 + 依据提示）、
+//! 牌库推测分节：标题中的「推测」标签与依据提示，
 //! 原型推测行（未导入对手卡组时）与导入卡组行（还有剩余的在前、抽光的沉底）。
 //!
 //! 宿主口径都在 VM 上：段的显隐 `OppPanelVM.sections.guess`、是否推测 `OppPanelVM.guessInferred`、分节标题的键值提示
@@ -90,7 +90,7 @@ pub(super) fn GuessSection() -> impl IntoView {
             })
         })
     });
-    // 概率列：宿主 `OppVM.oddsColumn`（TS `oddsOn = overlayDrawOdds && deckModelReliable`，宿主 `decorate_opp` 同式）
+    // 概率列是否显示以宿主 `OppVM.oddsColumn` 为准。
     let pick_deck = move |i: usize| {
         let j = deck_idx.with(|idx| idx.get(i).copied())?;
         ctx.frame.opp.with(|o| {
@@ -113,7 +113,7 @@ pub(super) fn GuessSection() -> impl IntoView {
     }
 }
 
-/// 分节标题的键值提示（宿主 `OppPanelVM.guessTip`：原型置信度、「推测」的依据，行序同 TS `sepTip`）：键与值各自取词，
+/// 分节标题的键值提示读取宿主 `OppPanelVM.guessTip`，保持给定行序；键和值各自取词，
 /// 交给 `tip_kv_attrs`（空表不挂）。
 pub(super) fn guess_tip_rows(tr: Tr, rows: &[OppKvRowVM]) -> Vec<(String, String)> {
     rows.iter()
@@ -121,7 +121,7 @@ pub(super) fn guess_tip_rows(tr: Tr, rows: &[OppKvRowVM]) -> Vec<(String, String
         .collect()
 }
 
-/// 导入卡组行的显示次序：还有剩余的在前、抽光的沉底，各段内保持宿主顺序（TS `[...alive, ...gone]`）。
+/// 导入卡组行将仍有剩余的置前、抽光的置后，两段内部均保持宿主顺序。
 pub(super) fn deck_order(deck: &[CardVM]) -> Vec<usize> {
     let alive = deck
         .iter()
@@ -136,15 +136,15 @@ pub(super) fn deck_order(deck: &[CardVM]) -> Vec<usize> {
     alive.chain(gone).collect()
 }
 
-/// 推测行一行的渲染数据（`CardRow` 的数据 + TS 事后补的类与行级单句提示）。
+/// 推测行的渲染模型：`CardRow` 数据、附加类与行级单句提示。
 #[derive(Clone, Debug, Default, PartialEq)]
 pub(super) struct GuessRow {
     pub data: CardRowData,
-    /// 行级提示（`setTip(row, …)`）：非核心牌注明来自本机历史
+    /// 行级提示：非核心牌注明来自本机历史。
     pub tip: Option<String>,
 }
 
-/// 推测行（TS `opp.guess` 循环）：有概率时右端让给概率列；只有核心牌（没有逐张推测）时写已见 / 未见。
+/// 推测行有概率时在右端显示概率；只有核心牌、无逐张概率时显示已见或未见。
 pub(super) fn guess_row(tr: Tr, g: &OppGuessCardVM, inferred: bool) -> GuessRow {
     let fabled = g.fabled == Some(true);
     let pct = g.prob_pct.clone().unwrap_or_default();
@@ -178,7 +178,7 @@ pub(super) fn guess_row(tr: Tr, g: &OppGuessCardVM, inferred: bool) -> GuessRow 
     }
     let tip = (!lines.is_empty()).then(|| lines.join("\n"));
     GuessRow {
-        // 行级单句提示的原生 `title` 半边（#30；`data-tip` 半边经 RowExtra 透传）
+        // 原生 `title` 使用行级单句提示；`data-tip` 经 RowExtra 透传。
         data: CardRowData {
             tip: tip.clone(),
             ..data
@@ -220,7 +220,7 @@ pub(super) fn odds_tip(tr: Tr, odds: &DrawOddsVM) -> String {
     lines.join("\n")
 }
 
-/// 导入卡组行（TS `opp.deck` 循环）：模型可信写 `×n`；不可信时张数格留空（卡组整体变形时逐张剩余不是确定的数）。
+/// 导入卡组行在模型可信时显示 `×n`，不可信时张数格留空，避免将不确定的逐卡剩余显示为事实。
 /// 概率列只在模型可信时有（不可信时分母本身是估的，标百分比等于拿不确定性冒充精度）。
 pub(super) fn deck_row(tr: Tr, input: &DeckRowIn) -> CardRowData {
     let c = &input.card;
@@ -307,7 +307,7 @@ mod tests {
         }
     }
 
-    /// overlayOppGuessDom ①：宿主给了逐张推测——未见的写百分比与「推测」提示，非核心牌注明来源，
+    /// 有逐张推测时，未见牌显示百分比与推测提示，非核心牌注明来源，
     /// 已见的压暗、不给概率。
     #[test]
     fn inferred_guess_rows() {
@@ -366,7 +366,7 @@ mod tests {
         }
     }
 
-    /// overlayOppGuessDom ②：只有核心牌、没有概率（原型没有逐张推测）——不出概率列，写已见 / 未见，不挂行提示。
+    /// 只有核心牌而无概率时，不显示概率列与行提示，改为已见或未见。
     #[test]
     fn core_only_guess_rows() {
         let tr = zh();
@@ -379,8 +379,8 @@ mod tests {
         assert!(seen.data.depleted);
     }
 
-    /// overlayOppGuessDom ①：分节提示读宿主 `OppPanelVM.guessTip`（推测依据，宿主 `guess_tip_rows_follow_basis`
-    /// 锁行序），这里只取词；没有时不挂键值表。
+    /// 分节提示读取宿主 `OppPanelVM.guessTip`，验证给定行的键和值翻译及顺序，
+    /// 缺少提示行时不挂键值表。
     #[test]
     fn sep_tip_rows() {
         use hm_contract::types::UiText;
@@ -406,7 +406,7 @@ mod tests {
         assert!(tip_kv_attrs(&guess_tip_rows(tr, &[])).is_none());
     }
 
-    /// 导入卡组：还有剩余的在前、抽光的沉底，段内保持宿主顺序；负数剩余不出（TS 只收 > 0 与 === 0）。
+    /// 导入卡组按剩余大于 0 与等于 0 分成两段，段内保序；负数剩余不进入任一段。
     #[test]
     fn imported_deck_order() {
         let deck = [

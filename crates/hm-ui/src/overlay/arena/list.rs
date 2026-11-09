@@ -1,13 +1,12 @@
-//! 独立竞技场窗的列表面板 `#arena-draft-panel`（TS `arena.ts` 的 `renderArenaDraftListPanel` /
-//! `appendArenaRedraftSection`；骨架同 `overlay.html` 2358 行起）。
+//! 独立竞技场窗的列表面板 `#arena-draft-panel`：候选列表与重抽参考分节。
 //!
 //! 只读 `ArenaDraftVM.list`（三支：等待卡 / 候选行 / 只有重抽参考）；候选行与 `hs.arenaOffer.cards`、重抽行与
 //! `hs.arenaRedraft.cards` 同序一一对应（契约约定），名字 / 费用 / 稀有度 / `wrTone` / 推荐 / 样本少 / 礼包子卡 /
 //! 替换张数读那张卡，其余（右侧、胜率格、提示、整组分、副标题）读 VM。
 //!
-//! 行 DOM 照 TS `buildCardRow(OVERLAY_ROW_STYLE, …)` + 事后补的类 / 标记 / 节点，没有用
-//! `components::card_row::CardRow` 组件：TS 这里的标记槽是 `addMarks` 事后补的 `<span class="marks">`（不是
-//! `buildMarks` 的 `<div>`）、推荐是只加行类不加 `.cnt.best`、行尾还要接两枚 span。行骨架与 `CardRow` 共用
+//! 行复用 `card_row::row_shell` 骨架，另填这里专用的类、标记与尾部节点，不直接使用
+//! `components::card_row::CardRow` 组件：标记槽使用 `<span class="marks">`，推荐只加行类、不加 `.cnt.best`，
+//! 行尾另接两枚 span。行骨架与 `CardRow` 共用
 //! （`card_row::row_shell` / `single_mark`），[`row_view`] 只填这几项（主窗竞技场页的两行行另写，`pages/arena.rs`
 //! `two_line_row_view`）。
 //! 面板根节点的 style（独立窗铺满、字号）归 `layout::bind_panel`，这里不写。
@@ -41,9 +40,9 @@ pub(super) struct ListRow {
     pub tip: Option<String>,
     /// `.gem` 的 class（稀有度白名单）
     pub gem: String,
-    /// 宝石里的费用（TS `String(cost)`）
+    /// 宝石里的费用，按整数十进制输出。
     pub cost: String,
-    /// 卡名（TS `name || cardId`）
+    /// 卡名；空名回退卡牌 id。
     pub name: String,
     /// 事后补的标记（`addMarks`）：`#i-ok-f` 推荐 / `#i-warn-f` 可考虑替换
     pub mark: Option<&'static str>,
@@ -99,7 +98,7 @@ pub(super) struct ListModel {
 /// 稀有度白名单：未知值不拼 class。
 const RARITIES: [&str; 5] = ["FREE", "COMMON", "RARE", "EPIC", "LEGENDARY"];
 
-/// `.gem` 的 class（TS `'gem' + rarityClass(rarity)`；这里的行不传品质与费用变化）。
+/// `.gem` 的 class 由稀有度白名单决定；这里不传品质与费用变化。
 fn gem_class(rarity: Option<&str>) -> String {
     match rarity.filter(|r| RARITIES.contains(r)) {
         Some(r) => format!("gem r-{}", r.to_ascii_lowercase()),
@@ -107,7 +106,7 @@ fn gem_class(rarity: Option<&str>) -> String {
     }
 }
 
-/// TS `name || cardId`。
+/// 卡名非空时用名字，否则用卡牌 id。
 fn display_name(name: &str, card_id: &str) -> String {
     if name.is_empty() {
         card_id.to_owned()
@@ -132,7 +131,7 @@ fn redraft_card_id(c: &ArenaRedraftCardVM) -> &str {
     &c.card_id
 }
 
-/// 候选行（TS `renderArenaDraftListPanel` 的循环体）。
+/// 候选卡牌转换为列表行。
 fn offer_row(tr: Tr, lang: &str, row: &ArenaDraftRowVM, card: Option<&ArenaOfferCard>) -> ListRow {
     let recommended = card.and_then(|c| c.recommended) == Some(true);
     let package_card = card.and_then(|c| c.is_package_card) == Some(true);
@@ -143,7 +142,7 @@ fn offer_row(tr: Tr, lang: &str, row: &ArenaDraftRowVM, card: Option<&ArenaOffer
     if package_card {
         class.push_str(" arena-offer-package");
     }
-    // TS 只在有胜率时给 .pct 加色阶类；宿主的 wrTone 与 wr 同缺同在
+    // 有胜率时才给 `.pct` 挂色阶类；缺胜率时保留空槽。
     let mut pct_class = String::from("pct");
     if let Some(tone) = card.and_then(|c| c.wr.and(c.wr_tone)) {
         pct_class.push(' ');
@@ -171,7 +170,7 @@ fn offer_row(tr: Tr, lang: &str, row: &ArenaDraftRowVM, card: Option<&ArenaOffer
     }
 }
 
-/// 重抽参考行（TS `appendArenaRedraftSection` 的循环体）。
+/// 重抽参考卡牌转换为列表行。
 fn redraft_row(
     tr: Tr,
     lang: &str,
@@ -238,7 +237,7 @@ fn redraft_cards_of(hs: Option<&HsVM>) -> Vec<ArenaRedraftCardVM> {
         .unwrap_or_default()
 }
 
-/// `ArenaDraftListVM` + 本帧 `hs` 的两份卡表 → 面板内容（TS `renderArenaDraftListPanel` 的三支）。
+/// `ArenaDraftListVM` 与本帧 `hs` 的候选、重抽卡表共同决定面板内容。
 pub(super) fn list_model(
     tr: Tr,
     lang: &str,
@@ -276,7 +275,7 @@ pub(super) fn list_model(
 
 /* ───────────────────────── 视图 ───────────────────────── */
 
-/// 一行卡牌（TS `buildCardRow` 的槽位 `[.shade][.gem][.name > span][.marks][.cnt][.pct]` + 行尾两枚 span）。
+/// 卡牌行的槽位顺序为 `[.shade][.gem][.name > span][.marks][.cnt][.pct]`，随后接两枚尾部 span。
 fn row_view(r: ListRow) -> impl IntoView {
     let ListRow {
         class: row_class,
@@ -404,8 +403,8 @@ pub(super) fn list_root() -> impl IntoView {
     // 只在 `model` 读到时才算（全屏层与别的独立窗里 `model` 不读它们）
     let offer_cards = Memo::new(move |_| frame.hs.with(|hs| offer_cards_of(hs.as_ref())));
     let redraft_cards = Memo::new(move |_| frame.hs.with(|hs| redraft_cards_of(hs.as_ref())));
-    // 内容：只在独立竞技场窗、宿主判定选秀进行中时跟 VM 走；其余时候保留上一次（TS 隐藏面板不清内容，
-    // 全屏层与别的独立窗从不画它——标题 / 正文一直是空的，同 TS）
+    // 内容只在独立竞技场窗且宿主判定选秀进行中时跟 VM 更新；其余时候保留上一份。
+    // 全屏层与其他独立窗不启用这份列表模型，标题和正文保持初始空值。
     let model = Memo::new(move |prev: Option<&Option<ListModel>>| {
         if ctx.panel_live(PanelName::Arena) {
             let fresh = frame.arena_draft.with(|d| {
@@ -564,8 +563,8 @@ mod tests {
         assert_eq!(gem_class(Some("epic")), "gem");
     }
 
-    /// TS `renderArenaDraftListPanel` 候选支：行类按推荐 / 样本少 / 礼包子卡的先后补；推荐补 `i-ok-f` 标记（不加 `.cnt.best`）；
-    /// `.pct` 恒有、有胜率才挂色阶类与提示；样本少在胜率后补 ○；礼包子卡行尾「礼包」、父卡行尾整组分；宝石类按稀有度白名单取。
+    /// 候选行按推荐与礼包子卡补类；推荐补 `i-ok-f`，不加 `.cnt.best`。
+    /// `.pct` 槽常驻，文字和提示读取宿主；有胜率与色档时才加色阶类。礼包子卡与父卡分别显示礼包标记、整组分。
     #[test]
     fn offer_rows_follow_ts_slots() {
         let tr = tr_with(ZH);

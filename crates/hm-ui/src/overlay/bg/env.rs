@@ -2,8 +2,8 @@
 //!
 //! 环境区出不出、部落条用哪个口径、商店哪几张补三连 / 命中置顶、对手 MMR 一行都是宿主结论（`BgPanelVM.env`）；
 //! 异常 / 我方饰品 / 差一张三连三行原样画 `bg.anomaly` / `bg.myTrinkets` / `bg.triplesNear`。每一行各自一个 `Memo`：
-//! 商店刷新只重建商店那一行。生命曲线行的节点常驻，数据变了只改两条折线的 `points`、图例文本与键值提示
-//! （TS 的 `patchBgMainValues` 原位 patch），对手线出现 / 消失才重建这一行。
+//! 商店刷新只重建商店那一行。生命曲线的数据变化只改折线 `points`、图例文本与键值提示；
+//! 对手线出现或消失时才重建生命曲线行。
 
 use hm_contract::bg_panel::{BgEnvVM, BgHpCurveVM, BgShopChipVM, BgTribesVM};
 use hm_contract::types::BgCardRefVM;
@@ -14,7 +14,7 @@ use crate::overlay::ctx::{memo_step, use_overlay, OverlayCtx};
 use crate::overlay::frame::OvlBg;
 
 /// 原样战棋数据 `bg` 的一个字段：借用上比较（[`memo_step`]），没变不克隆、不通知；没有 `bg` 或该字段
-/// 缺省时 `None`。改前 `bg_memo` 在 `bg` 每次变（回放里几乎每帧）时都把异常 / 我方饰品 / 差一张三连整份克隆一次再比较。
+/// 缺省时返回 None，只在对应字段变化时克隆新值。
 fn bg_field<T>(ctx: OverlayCtx, pick: fn(&OvlBg) -> Option<&T>) -> Memo<Option<T>>
 where
     T: Clone + PartialEq + Send + Sync + 'static,
@@ -26,7 +26,7 @@ where
     })
 }
 
-/// 环境区（`BgPanelVM.env`）的一个字段，同 [`bg_field`]：改前 `env_memo` 每次 `bgPanel` 变都克隆部落 / 商店 / MMR 再比较。
+/// 环境区字段的独立记忆，同 [`bg_field`] 先借用比较，再决定是否克隆并通知。
 fn env_field<T>(ctx: OverlayCtx, pick: fn(&BgEnvVM) -> Option<&T>) -> Memo<Option<T>>
 where
     T: Clone + PartialEq + Send + Sync + 'static,
@@ -47,7 +47,7 @@ pub(super) fn EnvRow() -> impl IntoView {
     move || present.get().then(|| env_block(ctx))
 }
 
-/// 环境区各行，顺序同 TS：异常 → 我方饰品 → 部落 → 差一张三连 → 商店 → 对手 MMR。
+/// 环境区按异常 → 我方饰品 → 部落 → 差一张三连 → 商店 → 对手 MMR 的顺序排列。
 fn env_block(ctx: OverlayCtx) -> impl IntoView {
     let tr = ctx.tr;
     // 各行字段借用上比较；饰品 / 三连两行的外壳（标签、说明）只随「有没有」翻转重建，名单变了只重建 chip
@@ -120,7 +120,7 @@ fn env_block(ctx: OverlayCtx) -> impl IntoView {
     }
 }
 
-/// 饰品 / 三连一类的名字 chip（悬停出大图：`data-card-id`；`setTip(chip, 名字)`）。
+/// 饰品、三连等名字 chip：`data-card-id` 支持卡牌大图，非空名字同时写入提示属性。
 fn ref_chips(list: Vec<BgCardRefVM>) -> impl IntoView {
     list.into_iter()
         .map(|c| {
@@ -158,7 +158,7 @@ fn tribes_row(ctx: OverlayCtx, t: &BgTribesVM) -> impl IntoView {
     }
 }
 
-/// 商店 chip 的 class（TS：`bg-env-trinket` + 补三连 `want` + 命中置顶 `pinned`）。
+/// 商店 chip 以 `bg-env-trinket` 为基础类，补三连时加 `want`，命中置顶时加 `pinned`。
 const fn shop_chip_class(want: bool, pinned: bool) -> &'static str {
     match (want, pinned) {
         (false, false) => "bg-env-trinket",
@@ -200,7 +200,7 @@ fn shop_row(ctx: OverlayCtx, list: Vec<BgShopChipVM>) -> impl IntoView {
 /// 生命曲线行 `.bg-hp-curve`（我方 / 对手两条折线 + 两色图例 + 最近 8 回合键值表）。紧跟在 `.bg-env` 之后。
 ///
 /// 行的结构只看「有没有曲线、有没有对手线」：数值变化原位改 `points` / 图例文本 / 提示属性，不重建行
-/// （bgOverlayDom「血线只变数字时原位 patch，不重建英雄行」在这里更进一步：血线这一行本身也不换节点）。
+/// 或英雄列表。
 #[component]
 pub(super) fn HpCurveRow() -> impl IntoView {
     let ctx = use_overlay();
@@ -251,7 +251,7 @@ fn hp_curve_row(
                 .unwrap_or_default()
         })
     };
-    // 对手线先画、我方线后画：交叉处我方在上（同 TS）
+    // 先画对手线、后画我方线，交叉处我方线位于上层。
     let opp_line = has_opp.then(|| view! { <polyline class="opp" points=opp_points></polyline> });
     let opp_key = has_opp.then(|| {
         view! {

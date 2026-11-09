@@ -4,10 +4,10 @@
 //! 池本体（等级档 / 随从 / 「余 n」的份数）原样读低频分片 `bgPool`；种族 chips（含置顶标记）、「已置顶」分组、哪些行挂
 //! `.pinned`、图钉按下态读宿主派生 `bgPanel.pool`。种族筛选的生效值与「这只随从留不留」直接调契约里的两条纯规则
 //! （`hm_contract::bg_panel::bg_pool_effective_race` / `bg_pool_race_matches`），不重写。折叠 / 手风琴 / 选中种族是渲染层的
-//! [`BgView`]（跨局保留，同 TS）。
+//! [`BgView`]，面板生命期内跨局保留。
 //!
-//! 与 TS 的差异：TS 任何变化都整建整个区块（`innerHTML = ''`）；这里结构（档位 / 行集合）与行内数值（「余 n」、置顶标记）
-//! 分开更新。行卡图照 TS 经 IntersectionObserver 懒加载（[`super::tiles`]）：视口外的行先挂 `data-tile-src`、
+//! 区块结构（档位与行集合）和行内数值（「余 n」、置顶标记）
+//! 分开更新。卡图经 IntersectionObserver 懒加载（[`super::tiles`]）：视口外的行先挂 `data-tile-src`，
 //! 背景留空，本窗口回填过的同一张直接写。
 
 use hm_contract::bg_panel::{
@@ -20,7 +20,7 @@ use super::{opt, pins, pressed, tiles, toggle_head, ui, BgView};
 use crate::i18n::Tr;
 use crate::overlay::ctx::{use_overlay, OverlayCtx};
 
-/// 随从池区块：本帧有随从池（`bgPool` 分片 + 宿主派生）时才建；离开战棋即整块拆掉（TS 清空 `#bg-pool-host`）。
+/// 本帧同时有 `bgPool` 与宿主池派生数据时才建随从池区块，否则卸下。
 #[component]
 pub(super) fn PoolHost(st: BgView) -> impl IntoView {
     let ctx = use_overlay();
@@ -49,13 +49,13 @@ where
     })
 }
 
-/// 筛选跨局保留，但选中的种族在本局池里轮空时回落「全部」（TS 把 `bgPoolRaceFilter` 置空，之后这局再出现也不自动选回）。
+/// 筛选跨局保留，但已选种族在当前池列表中失效时清空选择，随后再出现也不自动选回。
 fn race_is_stale(selected: Option<&str>, races: &[BgRaceChipVM]) -> bool {
     selected.is_some_and(|r| !r.is_empty() && r != "ALL")
         && bg_pool_effective_race(selected, races).is_none()
 }
 
-/// 筛选后还有随从的等级档：[池里的下标, 等级, 留下的只数]（TS 跳过筛完为空的档）。
+/// 筛选后仍有随从的等级档，返回池下标、等级与留下的只数；空档省略。
 fn visible_tiers(pool: &BgPoolVM, race: Option<&str>) -> Vec<(usize, i64, usize)> {
     pool.tiers
         .iter()
@@ -84,7 +84,7 @@ fn tier_card_ids(pool: Option<&BgPoolVM>, index: usize, race: Option<&str>) -> V
         .unwrap_or_default()
 }
 
-/// 种族 chip 的 class（TS：`bg-pool-chip` + 选中 `active` + 置顶 `pinned`）。
+/// 种族 chip 的 class：`bg-pool-chip`，按选择与置顶状态追加 `active` / `pinned`。
 const fn chip_class(active: bool, pinned: bool) -> &'static str {
     match (active, pinned) {
         (false, false) => "bg-pool-chip",
@@ -104,7 +104,7 @@ fn pool_block(ctx: OverlayCtx, st: BgView) -> impl IntoView {
         }
     });
     let collapsed = st.pool_collapsed;
-    // B1：「余 n」是我方占用口径的上界，标签上说清楚
+    // 「余 n」是我方占用口径的上界，标签上说清楚
     let basis = move || opt(tr.get("overlay.bgPoolBasis"));
     let label = view! {
         <span class="sep-label" data-tip=basis title=basis>
@@ -201,7 +201,7 @@ fn race_chip(
     .into_any()
 }
 
-/// 「已置顶」分组（WP-4C：置顶的随从单列在最前，不受种族筛选与等级折叠影响；按置顶顺序，本局池里没有的宿主已跳过）。
+/// 「已置顶」分组单列在等级列表之前，不受种族筛选与等级折叠影响；按宿主给定的置顶顺序显示。
 fn pinned_group(tr: Tr, list: Vec<BgPoolPinnedVM>) -> impl IntoView {
     let label = format!("{} ×{}", tr.get("bg.pin.pinned"), list.len());
     let rows = list
@@ -346,7 +346,7 @@ const fn pin_class(on: bool) -> &'static str {
 /// 随从池一行：悬浮层卡牌行（宝石写酒馆等级——战棋随从 cost 多为 0，卡图背景懒加载）+ 行尾图钉按钮。
 ///
 /// DOM 与 `OverlayCardRow`（`overlay_row_style()`，`.row`）这一档完全相同——`[.shade][.gem][.name > span][.cnt]`，没有品质 /
-/// 稀有度 / 标记 / pct——外加 TS 事后 `row.append(btn)` 的 `button.bg-pin`。行类、卡名、「余 n」、图钉文案都随信号原位更新，
+/// 稀有度 / 标记 / pct 槽，末尾另加 `button.bg-pin`；行类、卡名、「余 n」和图钉文案随信号原位更新，
 /// 共用骨架 `card_row::row_shell` 是按值建的，所以这一种行照它的 DOM 另写一份。
 #[component]
 fn PoolRow(tier: i64, card_id: String) -> impl IntoView {
@@ -376,7 +376,7 @@ fn PoolRow(tier: i64, card_id: String) -> impl IntoView {
     };
     let row_ref = NodeRef::<leptos::html::Div>::new();
     if !card_id.is_empty() {
-        // 卡图背景：挂上后交懒加载器，卸下时停止观察（TS 整建前 `reset()`）
+        // 挂载后交给卡图懒加载器，卸载时停止观察。
         let tile_id = card_id.clone();
         Effect::new(move |_| {
             if let Some(row) = row_ref.get() {
@@ -483,7 +483,7 @@ mod tests {
         assert!(tier_card_ids(None, 0, None).is_empty());
     }
 
-    /// bgPinsDom：置顶的行挂 `.pinned`、图钉按下态只看随从本身；「余 n」只在份数已知时写。
+    /// 置顶行挂 `.pinned`，图钉按下态只看随从本身；余量已知时才显示「余 n」。
     #[test]
     fn row_flags_and_left_text() {
         let vm = BgPoolPanelVM {

@@ -6,10 +6,10 @@
 //! 不比阈值、不拼句。前端只剩两件事：舞台几何（1.4H × H、默认居中、`overlayPosArena` 落位，`overlay::geometry`）
 //! 与格内字号变量 `--arena-draft-font-scale`（`overlay_stage_scale`）。
 //!
-//! # 与 TS 的已知差异
+//! # 内容保留与落位
 //!
-//! - 舞台不在屏上时（选秀结束 / 进对局）TS 留着上一次的 DOM 不清；这里的两个内容 `Memo` 同样保留上一次的结论
-//!   （宿主此时不发 `arenaDraft`），隐藏中的节点不多做一次整块清空。
+//! - 舞台停用时（选秀结束 / 进入对局），两个内容 `Memo` 保留上一份结论，
+//!   隐藏中的节点不额外整块清空。
 //! - 几何输入由视口、`overlayPosArena` 与舞台启用状态驱动；落位时仍先检查指针占用，并读取待回显位置。
 //!   拖拽纪元变化会重新安排落位，松手后的提交值在回显或超时前保留。
 
@@ -40,7 +40,7 @@ fn text(tr: Tr, lang: &str, t: &UiText) -> String {
     crate::ui_text::render(tr, t, lang)
 }
 
-/// 可选宿主文案：缺省、或渲染出空串，都按「没有」处理（TS `setTip(el, '')` 摘属性、`filter(Boolean)` 丢空段）。
+/// 可选宿主文案：缺省或渲染为空串时按没有内容处理，调用方不挂对应提示属性或节点。
 fn text_opt(tr: Tr, lang: &str, t: Option<&UiText>) -> Option<String> {
     t.map(|t| text(tr, lang, t)).filter(|s| !s.is_empty())
 }

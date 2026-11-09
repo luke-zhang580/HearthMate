@@ -7,12 +7,12 @@
 //!   （例外：`meta_stats` 整表不进 Memo，`zoom::meta_line_for` 经 `ctx.state.try_with_untracked` 现查）。
 //!   段记忆不订阅整帧信号：[`FrameSplit`] 是整帧信号的立即订阅者，换帧时在帧应用路径上把每段
 //!   「上一帧 / 本帧」比一次，变了才涨该段的版本；段记忆只订阅自己的段版本，没变的段连同它下游的 Memo / Effect 都不被唤醒。
-//! - [`OverlayUi`]：TS 里散在 `overlay.ts` 模块级变量的渲染层状态（`overlayFold` / `hotkeyHiddenPanels` / 窥视 /
-//!   `toolsPop` …）。新一局复位的记账在 `phase.rs`（折叠）/ `hotkey.rs`（热键收起），面板不自己复位这几样。卡组库缓存与
+//! - [`OverlayUi`] 保存渲染层自己的折叠表、热键收起、窥视与工具弹层状态。
+//!   新一局复位由 `phase.rs`（折叠）与 `hotkey.rs`（热键收起）处理，面板不自行复位。卡组库缓存与
 //!   教练提示计数归 `tools`（`tools::deck_lib_has_decks` / `tools::coach_visible`），不在这里。
 //! - 面板根节点的 class 只经 [`panel_root_class`] 算（显隐 = 宿主 `OverlayVM` 的结论 + 热键收起 + 淡入），面板包
 //!   不自己判显隐、不在根节点写 `class:` / `style`（`style` 归 `layout::bind_panel`）。
-//! - 折叠区块头一律用 [`FoldHead`]（TS `chevronize` + `bindOverlayFold` + `makeKeyboardClickable`，一份实现，箭头也由它画）。
+//! - 折叠区块头统一使用 [`FoldHead`]，由它处理点击、键盘操作与箭头。
 
 use std::borrow::Cow;
 use std::collections::HashMap;
@@ -37,7 +37,7 @@ use crate::state::FrameSignal;
 
 /* ───────────────────────── 面板名 ───────────────────────── */
 
-/// 四块面板（= 独立窗 `?panel=` 的白名单 `route::SOLO_PANEL_NAMES`，TS `SOLO_PANEL_NAMES` 同序）。
+/// 四块面板，与独立窗 `?panel=` 白名单 `route::SOLO_PANEL_NAMES` 同序。
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
 pub(crate) enum PanelName {
     Deck,
@@ -47,7 +47,7 @@ pub(crate) enum PanelName {
 }
 
 impl PanelName {
-    /// TS `SOLO_PANEL_NAMES` 的顺序（`hotkey_hidden` / `just_shown` 的下标即 `self as usize`）。
+    /// `hotkey_hidden` / `just_shown` 数组按此顺序索引，下标为 `self as usize`。
     pub(crate) const ALL: [PanelName; 4] = [
         PanelName::Deck,
         PanelName::Opp,
@@ -124,7 +124,7 @@ pub(crate) struct OverlayFrame {
 }
 
 /// 子树记忆的一步（`Memo::new_owning` 的函数体）：上一份与本帧子树相等就原样留下（不克隆、不通知读者），不等才克隆一份
-/// 并通知。这是 TS 五个内容指纹模块（`overlayFp`）在细粒度信号下的全部替身：同内容的帧不让任何面板重算、不写 DOM。
+/// 并通知下游；相同子树复用上一份值，避免因该子树重复而唤醒读者。
 pub(crate) fn memo_step<T: Clone + PartialEq>(
     prev: Option<Option<T>>,
     next: Option<&T>,
@@ -136,8 +136,8 @@ pub(crate) fn memo_step<T: Clone + PartialEq>(
 }
 
 /// 单独一段的子树记忆：自带一个只管这一段的分段器（[`FrameSplit`]），给壳在根上另派生的子树用（`mod.rs` 的皮肤分片）。
-/// 改前它直接订阅整帧信号，每帧都重算、深比较、把下游（皮肤注入 / 阶段记账）全部唤醒；现在每帧只在分段器里比一次，
-/// 段没变不标脏、下游不唤醒。`pick` 用函数指针——每种子树类型只单态化一份（体积规约 W-11）。
+/// 每帧在分段器中比较该子树，
+/// 段没变不标脏、下游不唤醒。`pick` 用函数指针——每种子树类型只单态化一份。
 pub(crate) fn subtree<T>(
     state: FrameSignal<OverlayState>,
     pick: fn(&OverlayState) -> Option<&T>,
@@ -222,9 +222,9 @@ pub(crate) fn split_step<T: Clone + PartialEq>(
 /// 分段器：整帧信号的**立即**订阅者（[`ImmediateEffect`]，在写信号的那一次 `set` 里同步跑，即帧应用
 /// 路径上，不挪进解码 / `prepare`）。换帧时把每个有人读过的段「上一帧 / 本帧」比一次，不等才涨该段版本。
 ///
-/// 改前每帧整帧信号把 20 多个段记忆全部标脏，它们下游的 Memo / Effect 全部被唤醒、各自回头重算段记忆再深比较；现在整帧
-/// 信号只剩 `seq` 与两个分段器（这里 + 皮肤分片的 [`subtree`]）三个订阅者，没变的段不标脏、下游不唤醒。比较总数不增（每段每帧仍至多一次深比较），
-/// 变了的段在段记忆里不再比第二遍（[`split_step`]）。
+/// 各段版本只在对应内容变化时递增；未变的段不标脏，下游不因这一帧而重算。
+/// 已确认只变过一次的段，
+/// 在段记忆中直接采用最新值，不做第二次比较（[`split_step`]）。
 ///
 /// 不少更新：段内任一字段变了，`same` 就不等（它就是段记忆原来用的同一个 `PartialEq`），版本必涨，段记忆必被标脏并在下次
 /// 读时按最新整帧重算——原来的读者照旧收到通知。段记忆求值时读到的段内容恒等于「对齐版本」那一刻的内容：分段器在 `set`
@@ -249,7 +249,7 @@ impl FrameSplit {
         SegKey { ver, seen }
     }
 
-    /// 段记忆（[`split_step`]）。`pick` 用函数指针——每种子树类型只单态化一份（体积规约 W-11）。
+    /// 段记忆（[`split_step`]）。`pick` 用函数指针——每种子树类型只单态化一份。
     fn subtree<T>(
         &mut self,
         state: FrameSignal<OverlayState>,
@@ -388,12 +388,12 @@ pub(crate) struct OverlayUi {
     pub tool_pop: RwSignal<Option<(PanelName, ToolKind)>>,
     /// 拖拽 / 拉伸进行中（`drag` 经 `layout::set_pointer_op` 写；面板与命中上报读）
     pub pointer_op: RwSignal<Option<PanelName>>,
-    /// 由隐到显的淡入（TS `markJustShown` 的 `.just-shown`，400 ms；壳在 `phase.rs` 记账），下标 = [`PanelName::index`]
+    /// 由隐到显时的 `.just-shown` 淡入状态，400 ms，由 `phase.rs` 记账，下标为 [`PanelName::index`]。
     pub just_shown: RwSignal<[bool; 4]>,
 }
 
-/// 折叠表里某键是否收起（TS `overlayFold[key] ?? overlayFold[基键]`）：键没登记过时落回所属族的基键
-/// （`spare:<id>` → `spare`，TS `buildDeckSideboards` 的 `spareDefault`），其余缺省展开。
+/// 查询折叠态：优先使用本键，未登记时回退所属族的基键
+/// （`spare:<id>` 回退 `spare`），无对应记录则展开。
 pub(crate) fn fold_collapsed(folds: &HashMap<String, bool>, key: &str) -> bool {
     if let Some(v) = folds.get(key) {
         return *v;
@@ -403,7 +403,7 @@ pub(crate) fn fold_collapsed(folds: &HashMap<String, bool>, key: &str) -> bool {
 }
 
 impl OverlayUi {
-    /// 初值：固定折叠键全部展开（TS `overlayFold` 字面量），其余全空。须在响应式 Owner 下调用。
+    /// 初值：固定折叠键均展开，其余状态为空。须在响应式 Owner 下调用。
     pub(crate) fn new() -> Self {
         let folds = OVERLAY_FOLD_KEYS
             .iter()
@@ -476,8 +476,8 @@ impl OverlayCtx {
         self.frame.panel_flags.with(|f| panel_live_by(solo, p, *f))
     }
 
-    /// 这块面板此刻该不该显示（**订阅**）：[`OverlayCtx::panel_live`] 再叠热键收起。首帧前恒隐藏（TS 的 HTML 初始
-    /// `.hidden`）。
+    /// 这块面板当前的显示状态（**订阅**）：[`OverlayCtx::panel_live`] 再叠热键收起；首帧前隐藏。
+    /// 热键只在宿主允许面板显示时进一步将其隐藏。
     pub(crate) fn panel_shown(self, p: PanelName) -> bool {
         self.panel_live(p) && !self.ui.panel_hidden_by_hotkey(p)
     }
@@ -518,8 +518,8 @@ impl PanelFlags {
 
 /// 宿主结论 → 某块面板显不显示（不含热键收起）：
 /// - 全屏层：卡组 / 对手 / 战棋看 `panels.<p>`；竞技场列表面板只在独立竞技场窗出现（全屏层选秀走卡下舞台
-///   `#arena-draft-stage`，TS `renderArenaDraftPanel` 的 `underCards`），恒隐藏；
-/// - 独立面板窗：只有本窗口那一块可能显示——卡组 / 对手两扇窗本面板恒显（TS `layoutPanels` 的 solo 分支），
+///   `#arena-draft-stage`），列表面板恒隐藏；
+/// - 独立窗只可能显示所属面板；卡组、对手独立窗的本面板恒显，
 ///   战棋 / 竞技场窗看 `solo.bg` / `solo.arena`；其余面板留在 DOM 里带 `hidden`。
 fn panel_visible_by(solo: Option<PanelName>, p: PanelName, f: PanelFlags) -> bool {
     match solo {
@@ -556,7 +556,7 @@ pub(crate) fn root_class(extra: &str, shown: bool, just_shown: bool) -> String {
 /// 面板根节点 class（面板包在根上写 `class=panel_root_class(PanelName::Deck, "")`）：`panel` + 显隐（`hidden`）+
 /// 淡入（`just-shown`）+ `extra`（面板自己的固定类，可空）。显隐见 [`OverlayCtx::panel_shown`]。面板包只调它，不自己判
 /// 显隐，也不在同一节点上再写 `class:x`（字符串 class 变化时整串覆写，会抹掉 `class:x` 加上的类）。须在组件体里调用。
-/// 返回类型比 §4.2 多 `Send + Sync`：tachys 的响应式属性要求闭包 `Send`（`ReactiveFunction: Send`），不写出来调用方用不了。
+/// 返回闭包需 `Send + Sync`，以满足 tachys 响应式属性的 `ReactiveFunction: Send` 要求。
 pub(crate) fn panel_root_class(
     p: PanelName,
     extra: &'static str,
@@ -569,8 +569,8 @@ pub(crate) fn panel_root_class(
     }
 }
 
-/// 悬浮层卡牌行样式（TS `OVERLAY_ROW_STYLE`：`rowClass: 'row'`，品质卡名 `overlay.premiumName` 的 `{name}` /
-/// `{quality}`；不加主窗的 `hm-cardrow` 规范类）。
+/// 悬浮层卡牌行样式：`row` 基础类，品质卡名使用 `overlay.premiumName` 的 `{name}` /
+/// `{quality}`；不加主窗的 `hm-cardrow` 规范类。
 pub(crate) fn overlay_row_style() -> CardRowStyle {
     CardRowStyle {
         row_class: Cow::Borrowed("row"),
@@ -590,7 +590,7 @@ pub(crate) fn row_style(extra: &'static str) -> CardRowStyle {
     }
 }
 
-/// TS `timesCountLabel`：`×n`。
+/// 张数标签：`×n`。
 pub(crate) fn times(n: i64) -> String {
     format!("×{n}")
 }
@@ -600,7 +600,7 @@ pub(crate) fn premium_u8(premium: Option<i64>) -> u8 {
     premium.and_then(|p| u8::try_from(p).ok()).unwrap_or(0)
 }
 
-/// 悬浮层卡牌行（`OverlayCardRow`）行根上 TS 事后补的属性：实体 id `data-entity-id`（有才写；卡牌大图按它向宿主查这张实体的详情、
+/// 悬浮层 `OverlayCardRow` 的附加属性：实体编号 `data-entity-id`（存在时写入，卡牌大图据此向宿主查询实体详情、
 /// 并核对锚点仍是同一张牌）、定位标记 `(属性名, 值)`（`data-deck-main` / `data-deck-known` / `data-deck-gained` /
 /// `data-opp-played` / `data-opp-deck` / `data-opp-package`；没有时值 `None` 即不出属性）、flex `order`（空串 = 不写）、
 /// 行级单句提示 `data-tip`、生成牌的候选池锚点 `data-possible-pool`（只有对手面板给；候选本身不进 DOM，卡牌大图按行
@@ -653,10 +653,10 @@ pub(crate) fn overlay_card_row_at(
 }
 
 /// 折叠区块头：单一根元素 `<div class=… role="button"
-/// tabindex="0" aria-expanded data-focus-key="fold:<key>" style="cursor: pointer">`，**最前面是自己画的箭头**（TS `chevronize`
-/// 的 `<svg class="ic chev" aria-hidden="true">`：收起 `#i-chevron-right`、展开 `#i-chevron-down`，与 TS 同位置同 class），其后是
-/// `children`——调用方不要再放 `.chev`（编排者 10-08 裁定）。点击 / Enter / Space 翻转 `key`（点击不冒泡，同 TS
-/// `stopPropagation`）。节点不随折叠重建，焦点自然留在原处（TS `rerenderKeepingFocus` 不再需要）。根元素接 `attr:` 透传（组件根是单一元素，不是 Fragment）：备牌组的
+/// tabindex="0" aria-expanded data-focus-key="fold:<key>" style="cursor: pointer">`，首个子节点是箭头
+/// `<svg class="ic chev" aria-hidden="true">`：收起用 `#i-chevron-right`，展开用 `#i-chevron-down`，之后插入
+/// `children`，调用方不要重复添加 `.chev`。点击、Enter、Space 翻转 `key`，点击停止冒泡。
+/// 节点不随折叠重建，可保留焦点。单根元素接受 `attr:` 透传：备牌组的
 /// `data-spare-key`、奥秘区头的 `data-tip` 都这样挂——`<FoldHead key=k class="sep sideboard-head" attr:data-spare-key=k2>`。
 #[component]
 pub(crate) fn FoldHead(key: String, class: &'static str, children: Children) -> impl IntoView {
@@ -871,7 +871,7 @@ mod tests {
         assert_eq!(root_class("x y", true, false), "panel x y");
     }
 
-    /// TS `overlayFold[key] ?? 基键`：动态备牌键没登记时跟着 `spare`；固定键缺省展开；登记过的以自己为准。
+    /// 动态备牌键未登记时回退 `spare`；固定键缺省展开，已登记的键使用自身值。
     #[test]
     fn fold_lookup_falls_back_to_family_base() {
         let mut m: HashMap<String, bool> = HashMap::new();
@@ -899,7 +899,7 @@ mod tests {
         }
     }
 
-    /// TS `overlayFp` 里「同内容帧不触发重建」类断言的落点：子树相等时留下上一份、不克隆、不通知；变了 / 出现 / 消失才通知。
+    /// 相等子树复用上一份值且不通知；变化、出现或消失时才通知。
     #[test]
     fn subtree_memo_skips_equal_frames_without_cloning() {
         CLONES.set(0);
@@ -1033,7 +1033,7 @@ mod tests {
         });
     }
 
-    /// hm-ui `.track()` 审计：`frame.seq` 在产品代码里只被订阅、从不读值（落位轮次 / 协同重涂 / 主播遮罩 / 工具栏 /
+    /// 验证 `.track()` 订阅：生产侧只订阅 `frame.seq`，不读取其值（落位轮次 / 协同重涂 / 主播遮罩 / 工具栏 /
     /// 卡牌大图宿主的 `frame_tick`）。经 `track_value` 订阅的 Effect 每来一帧都重跑；只 `track()` 的一帧也跟不上。
     #[test]
     fn frame_seq_subscribers_follow_every_frame() {
@@ -1043,7 +1043,7 @@ mod tests {
         owner.with(|| {
             let state: FrameSignal<OverlayState> = RwSignal::new(None);
             let frame = OverlayFrame::new(state);
-            // 探针 Memo 拉取计次（`ImmediateEffect` 体内首次读 Memo 会同步重入卡死，见 state.rs 同名审计用例）
+            // 用 Memo 拉取计次；在 ImmediateEffect 中首次读 Memo 会同步重入，因此不用该方式驱动此探针。
             let follow = Memo::new(move |_| {
                 crate::state::track_value(&frame.seq);
                 FOLLOW.fetch_add(1, Ordering::Relaxed);

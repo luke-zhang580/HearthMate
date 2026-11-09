@@ -1,5 +1,4 @@
-//! 对手面板的四段列表：牌库已知（TS `deckKnown.ts` 的 `buildDeckKnownSection`，对手侧）、传说组提示
-//! （`buildArenaPackageSection`）、已使用（`opp.played`）、衍生 / 召唤（`opp.summoned`）。
+//! 对手面板的四类列表：牌库已知、传说组提示、已使用与衍生 / 召唤。
 //!
 //! 已知牌的来源 / 位置文案是宿主给的（`DeckKnownCardVM.sourceText` / `.positionText`），对手侧右端「位置可知时写位置、
 //! 否则写来源」。传说组只在竞技场局由宿主给（`OppVM.arenaPackageHints`）。
@@ -22,7 +21,7 @@ use crate::pages::tip_kv_attrs;
 /* ───────────────────────── 牌库已知 ───────────────────────── */
 
 /// 对手牌库里身份已知的牌（揭示 / 斗蛐蛐 / 复制 / 我方洗入 / 挖掘）：是事实不是推测，两档都出；空表整段不出。
-/// 刻意不可折叠（TS `deckKnown.ts`：通常一到三行，且是本局确定性最高的信息）。
+/// 已知牌分节不提供折叠操作，空表时整段省略。
 #[component]
 pub(super) fn KnownSection() -> impl IntoView {
     let ctx = use_overlay();
@@ -107,7 +106,7 @@ fn package_tip(tr: Tr) -> Option<(String, String)> {
     )])
 }
 
-/// 触发提示的那张牌的名字：对手打出的第一张同组牌 → 组面卡名 → 组面卡 id（TS `played[0]?.name || face.name || face.cardId`）。
+/// 提示卡名依次取第一张已打同组牌的非空名字、组面非空名字、组面卡 id。
 pub(super) fn package_trigger(h: &ArenaPackageHintVM) -> &str {
     h.played
         .first()
@@ -293,7 +292,7 @@ pub(super) fn summoned_row(tr: Tr, c: &OppSummonedVM) -> SummonedRow {
             } else {
                 Vec::new()
             },
-            // 行级单句提示的原生 `title` 半边（#30；`data-tip` 半边经 RowExtra 透传）
+            // 原生 `title` 使用行级单句提示；`data-tip` 经 RowExtra 透传。
             tip: tip.clone(),
             ..CardRowData::default()
         },
@@ -356,7 +355,7 @@ mod tests {
         }
     }
 
-    /// overlayOppDom (1)：位置可知时右端写位置，否则写来源；键值提示来源必给、位置可知时补一行。
+    /// 右端优先显示已知位置，否则显示来源；键值提示总含来源，位置已知时再追加。
     #[test]
     fn known_rows_prefer_position() {
         let tr = zh();
@@ -428,7 +427,7 @@ mod tests {
         assert_eq!(package_row(tr, &h.rest[1]).name, "其余");
     }
 
-    /// overlayOppDom ⑦：已使用写 `×n`，带品质。
+    /// 已使用行显示 `×n` 与品质。
     #[test]
     fn played_row_counts_and_premium() {
         let row = played_row(&OppCardVM {
@@ -443,7 +442,7 @@ mod tests {
         assert_eq!(row.card_id.as_deref(), Some("P"));
     }
 
-    /// overlayOppDom (4)：衍生行的机制标记以空格分隔、接在计数前；礼物加类与图标；提示是「创建者 · 标记」。
+    /// 衍生行的机制标记用空格连接并放在计数前，礼物补类与图标，提示由创建者和标记组成。
     #[test]
     fn summoned_rows() {
         let tr = zh();

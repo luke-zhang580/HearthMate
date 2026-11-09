@@ -15,19 +15,19 @@
 //! HUD 区块（奥秘 / 持续物 / 入场序 / 墓地 / 血量胶囊）由 `hud` 提供，计数徽章由 `badges` 提供，工具条与弹层由
 //! `tools` 提供，告警行复用 `deck::AlertLine`；本面板负责这些组件的插入顺序。
 //!
-//! # 更新粒度（§5.5）
+//! # 更新粒度
 //!
-//! TS 靠「结构指纹 + 数值指纹 + `patchOppPanelValues`」三件套避免整面板重建。这里每个列表都是「带键 `<For>`（行键
-//! 序列）+ 行级 Memo（按行键取本行 VM）」（[`keyed_rows`]）：对手抽一张牌只在手牌分区末尾加一行、打出一张牌只卸那一行
-//! （或只改那一行的 `×n`），其余行节点不换；行内容变了由 tachys 按值比对原位改写。面板不在屏上（全屏层 `overlay.panels.opp` 关、或本窗口是
-//! 别的面板的独立窗）时正文整块不挂，宿主帧不会在隐藏面板里空转（TS 同样在这些分支早退）。
+//! 每个列表使用带键 `<For>`（行键
+//! 序列）与行级 Memo（按行键取本行 VM），见 [`keyed_rows`]；行键保留时复用节点，行键增删时只处理对应行
+//! 的挂载或卸载。行内容变化由 tachys 按值更新。面板不启用（全屏层 `overlay.panels.opp` 关闭，或本窗口属于
+//! 其他面板的独立窗）时正文不挂载，不持续构建隐藏面板的行。
 //!
-//! # 与 TS 的差异
+//! # 展示与属性职责
 //!
 //! - 副标题 chip 的溢出删减挪到 `requestAnimationFrame` 里量（面板落位 / 宽度由 `layout` 写好之后）；
-//! - 卡图背景同步写入（TS 列表构建期挂 IntersectionObserver 懒加载；与 `CardRow` 同一处差异）；
-//! - 推测行 / 衍生行的行级单句提示（TS `setTip(row, …)`）拆两半：`data-tip` 经行根透传，原生 `title` 走
-//!   `CardRowData.tip`（`CardRow` 的行根 `title` 归组件管，透传的会被抹掉；#30）。
+//! - 卡图背景同步写入，与 `CardRow` 共用卡图逻辑；
+//! - 推测行与衍生行的单句提示分别写入两条通道：`data-tip` 经行根透传，原生 `title` 走
+//!   `CardRowData.tip`，因为行根的 `title` 由 `CardRow` 自己设置。
 
 mod guess;
 mod hand;
@@ -67,7 +67,7 @@ pub(super) fn hand_drawer(card: &OppHandCardVM) -> Option<&str> {
 }
 
 /// 对手面板各区块的 flex `order`：与 `overlay.css` 的类级 order 同一坐标系，同档内按
-/// DOM 先后。TS 用 `el.style.order = String(n)` 写在节点上，这里同样写内联 `order`（§5.4：与 TS 相同的内联 style）。
+/// DOM 先后；各节点使用内联 `order` 指定档位。
 mod order {
     /// 奥秘助手（专家模式）
     pub(super) const SECRETS: &str = "-2";
@@ -100,12 +100,12 @@ pub(crate) fn OppPanel() -> AnyView {
     let root = NodeRef::<leptos::html::Div>::new();
     bind_panel(PanelName::Opp, root, true);
 
-    // 面板在屏上且有数据才渲染内容（TS `renderOppPanel`：无状态早退；独立对手窗恒显；别的面板的独立窗早退；
-    // 全屏层看宿主显隐——战棋局 / 选秀期 / showOpponentPanel 关 / 面板在独立窗都不出）
+    // 仅在所属面板启用且有对手数据时构建内容；
+    // 全屏层显隐取宿主 panels.opp；独立窗由 panel_live 判断所属面板。
     let live =
         Memo::new(move |_| ctx.panel_live(PanelName::Opp) && ctx.frame.opp.with(Option::is_some));
-    // 根与职业点的 `data-klass`（TS `oppPanel.dataset.klass = opp.klass ?? ''`）。面板不跟帧（隐藏）时留着上次的值：
-    // TS 早退不碰它（审计 b #61）；从未跟过帧时不写
+    // 根与职业点的 `data-klass` 来自对手职业，缺省用空串；面板不跟帧时保留上一值，
+    // 从未跟帧时不写该属性。
     let klass = Memo::new(move |prev: Option<&Option<String>>| {
         klass_step(live.get(), prev, || {
             ctx.frame
@@ -125,7 +125,7 @@ pub(crate) fn OppPanel() -> AnyView {
                 .unwrap_or_default()
         })
     });
-    // 内容高度变了（区块增删 / 行数变 / 告警行出没）：排一次正文 zoom 适配（TS 整建后 `fitBodyZoom`）
+    // 内容高度可能因区块、行数或告警变化而改变，需请求正文缩放适配。
     let shape = Memo::new(move |_| {
         if !live.get() {
             return BodyShape::default();
@@ -177,9 +177,9 @@ pub(crate) fn OppPanel() -> AnyView {
     .into_any()
 }
 
-/// 正文（TS `buildOppBody` 的 append 顺序）：奥秘 → 手牌 → 持续物宿主 → 入场序 → 牌库已知 → 牌库推测 → 传说组 →
-/// 已使用 → 衍生 / 召唤 → 墓地宿主。视觉顺序由各节点的 `order` 决定（§6.4：告警 → 奥秘 → 手牌 → 已使用 → 牌库 →
-/// 衍生 → 持续物 → 入场序 → 墓地）。
+/// 正文插入顺序：奥秘 → 手牌 → 持续物宿主 → 入场序 → 牌库已知 → 牌库推测 → 传说组 →
+/// 已使用 → 衍生 / 召唤 → 墓地宿主。视觉顺序由节点 `order` 决定：告警 → 奥秘 → 手牌 → 已使用 → 牌库 →
+/// 衍生 → 持续物 → 入场序 → 墓地。
 #[component]
 fn OppBody() -> impl IntoView {
     let ctx = use_overlay();
@@ -190,7 +190,7 @@ fn OppBody() -> impl IntoView {
     let guess_on = on(|s| s.guess);
     let grave_on = on(|s| s.grave);
 
-    // 奥秘 / 入场序：TS 对 `ui.secretSection()` / `ui.playOrderSection('opp')` 的根节点 `setOrder`，这里经组件属性
+    // 奥秘与入场序的内联 order 经组件属性
     // 透传到 HUD 区块根，保持与正文其余区块相同的排序坐标系。
     let secrets = move || {
         secrets_on.get().then(|| {
@@ -226,7 +226,7 @@ fn section_on(ctx: OverlayCtx, pick: impl FnOnce(&OppPanelSectionsVM) -> bool) -
         .with(|p| p.as_ref().is_some_and(|p| pick(&p.sections)))
 }
 
-/// 对手面板告警行（TS `buildOppBody` 末尾的 `alerts`，交给 `renderAlertLine`）：宿主给好的两段直接拼，不再排序。
+/// 对手面板告警将宿主给出的两段按顺序拼接，不重新排序。
 ///
 /// - `ingest`：卡组面板此刻看不见（独立对手窗 / 全屏层卡组面板被热键收起）时先接宿主 `OppPanelVM.ingestAlerts`
 ///   （「整局视图可能不可信」三条，只有 err / warn，已按紧要程度排好）；「接不接」是窗口里的会话状态，归渲染层；
@@ -340,7 +340,7 @@ fn ui(tr: Tr, text: &UiText) -> String {
     crate::ui_text::render(tr, text, "")
 }
 
-/// 生成牌的候选池锚点（TS `row.dataset.possiblePool`，交给 `#card-pop` 展开）：池为空时不写。候选本身不进 DOM，
+/// 生成牌候选池通过 `data-possible-pool` 标识交给卡牌详情展开；空池不写锚点，候选本身不进入 DOM，
 /// 卡牌大图与协同高亮按行身份回查当前帧（[`anchor_pool`]）。
 fn pool_flag(cards: Option<&Vec<PossibleCardVM>>) -> Option<&'static str> {
     cards.is_some_and(|c| !c.is_empty()).then_some("1")
@@ -374,7 +374,7 @@ pub(super) fn anchor_pool<'a>(
     pool.map(Vec::as_slice)
 }
 
-/// `data-klass` 的记忆步（审计 b #61）：面板不跟帧时留上次的值（TS 早退不碰），不摘、不读本帧；跟帧时取 `read`。
+/// `data-klass` 记忆步：不跟帧时保留旧值且不读本帧；跟帧时调用 `read`。
 fn klass_step(
     live: bool,
     prev: Option<&Option<String>>,
@@ -446,7 +446,7 @@ mod tests {
         assert!(opp_alerts(&OppPanelVM::default(), true).is_empty());
     }
 
-    /// TS `buildOppBody`：「推算不可靠」（宿主 `OppPanelVM.alerts`）接在整局告警之后（`ALERT_RANK` 最低）；不接整局
+    /// 宿主 `OppPanelVM.alerts` 接在整局告警之后；不接手整局
     /// 告警时只剩它。
     #[test]
     fn unreliable_guess_alert_goes_last() {
@@ -465,7 +465,7 @@ mod tests {
         assert_eq!(keys(&only), ["overlay.oppDeckGuessUnreliable"]);
     }
 
-    /// 审计 b #61（A10 由源码锁改行为）：面板不跟帧时 `data-klass` 留上次的值（TS 早退不碰）、不读本帧，不摘。
+    /// 面板不跟帧时，`data-klass` 保留旧值，不调用本帧读取函数。
     #[test]
     fn klass_is_kept_while_not_live() {
         let mage = Some("mage".to_owned());
@@ -521,7 +521,7 @@ mod tests {
             .collect()
     }
 
-    /// 候选池锚点只在池非空时写（TS `if (possibleCards.length)`）。
+    /// 候选池非空时才写锚点。
     #[test]
     fn pool_flag_only_for_non_empty_pools() {
         assert_eq!(pool_flag(Some(&possible(&["A", "B"]))), Some("1"));

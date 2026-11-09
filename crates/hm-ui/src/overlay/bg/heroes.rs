@@ -1,4 +1,4 @@
-//! 英雄列表（TS `overlayBg/main.ts` `renderBgMain` 的空态与英雄行段）：等待卡、`.bg-hero-row`（名次 tile / 头像 / 名字 /
+//! 英雄列表包含等待卡与 `.bg-hero-row`（名次 tile / 头像 / 名字 /
 //! 我方或队友圆点 / 下个对手箭头 / 血量 · 酒馆等级 · 云端场均），带交手阵容时整行与 `.bg-last-board` 包进 `.bg-hero-group`。
 //!
 //! 原样数据（身份 / 名字 / 名次数字 / 等级数字 / 阵容卡牌）读 `bg.heroes[i]`，派生（名次色档、血量文案、升本回合、云端胶囊、
@@ -18,13 +18,13 @@ use crate::i18n::Tr;
 use crate::overlay::ctx::{memo_step, overlay_row_style, use_overlay, OverlayCtx};
 use crate::overlay::frame::OvlBgHero as BgHeroVM;
 
-/// `#bg-main` 的英雄段：英雄列表还没解析出来时是等待卡（§6.13 `.waiting-card`），否则逐个英雄一行 / 一组。
-/// 行集合是以 [`RowKey`] 为键的 `<For>`：名次变了只挪节点；`grouped` 翻转 = 键变 = 整行换新（同改前）。
+/// `#bg-main` 的英雄段：英雄列表为空时显示等待卡，否则逐英雄渲染一行或一组。
+/// 行集合以 [`RowKey`] 为键：键保留时复用节点，`grouped` 翻转则换键并重建该行。
 #[component]
 pub(super) fn HeroList() -> impl IntoView {
     let ctx = use_overlay();
     // 结构：每个英雄一个行键（cardId + 同 cardId 第几个 + 带不带悬停阵容——决定外面包不包 `.bg-hero-group`）
-    // 在借用上比较：英雄序列没变不分配、不通知（改前每次 `bgPanel` 变都整份重建行键再比较）
+    // 借用比较行键序列；未变时复用原向量，不分配也不通知。
     let keys = Memo::new_owning(move |prev: Option<Vec<RowKey>>| {
         ctx.frame.bg_panel.with(|p| {
             let heroes = p.as_ref().map(|p| p.heroes.as_slice()).unwrap_or_default();
@@ -94,7 +94,7 @@ fn key_index(keys: &[RowKey], card_id: &str, nth: usize) -> Option<usize> {
 }
 
 /// 一行的本帧下标（`hero_src` 的输入）：重排后跟着走。读的是列表层的行键表——只在英雄序列 / 带不带
-/// 阵容变了时重找；改前每行（带阵容的行两份）每帧订阅整份 `bgPanel`、按 cardId 扫一遍 heroes。
+/// 阵容状态使行键表变化时重新查找，不订阅其余英雄字段。
 fn row_at(keys: Memo<Vec<RowKey>>, row: &RowKey) -> Memo<Option<usize>> {
     let (card_id, nth) = (row.card_id.clone(), row.nth);
     Memo::new(move |_| keys.with(|ks| key_index(ks, &card_id, nth)))
@@ -115,7 +115,7 @@ fn waiting_card(tr: Tr) -> impl IntoView {
     }
 }
 
-/// 英雄行与阵容浮层的 hover 容器：展开由 CSS `.bg-hero-group:hover` 驱动，JS 只留 150 ms 的 `.linger` 宽限
+/// 英雄行与阵容浮层共用 hover 容器：CSS `.bg-hero-group:hover` 控制展开，事件处理补 150 ms 的 `.linger` 宽限
 /// （斜向滑出 / 短暂越界不闪没）。同一时刻至多一个计时器，组件卸载时清掉。
 #[component]
 fn HeroGroup(at: Memo<Option<usize>>) -> impl IntoView {
@@ -204,7 +204,7 @@ fn ident_step(prev: Option<Option<HeroIdent>>, s: Option<&HeroSrc>) -> (Option<H
     }
 }
 
-/// 行 class（TS：`bg-hero-row` + ` next-opp` + ` me` + ` teammate`，按此顺序）。
+/// 行 class 按 `bg-hero-row`、`next-opp`、`me`、`teammate` 的顺序组合。
 fn hero_row_class(i: &HeroIdent) -> String {
     let mut cls = String::from("bg-hero-row");
     for (on, name) in [
@@ -219,7 +219,7 @@ fn hero_row_class(i: &HeroIdent) -> String {
     cls
 }
 
-/// 名次 tile 的 class（§6.11 ②：第 1 名 ok 底、前四（Duo 前二）top4、其余 err-soft；色档是宿主结论）。
+/// 名次 tile 的类名直接映射宿主色档，不在这里重新计算名次阈值。
 const fn place_class(tone: BgPlaceTone) -> &'static str {
     match tone {
         BgPlaceTone::Top1 => "bg-place top1",
@@ -237,8 +237,7 @@ const fn hp_class(low: bool) -> &'static str {
 }
 
 /// 本行英雄（[`hero_src`]）一个字段的记忆：借用上比较（[`memo_step`]），没变不克隆、不通知；行已
-/// 移出或该字段缺省时 `None`。改前各块用 `hero_memo` 在本行任一字段变了（战斗阶段多是血量）时把自己那块整份克隆一次
-/// 再比较（饰品 / 名次提示 / 等级键值表 / 场均四块都在克隆）。`pick` 用函数指针：每种字段类型只单态化一份。
+/// 移出或该字段缺省时返回 None。`pick` 使用函数指针，每种字段类型仅单态化一份。
 fn row_field<T>(src: Memo<Option<HeroSrc>>, pick: fn(&HeroSrc) -> Option<&T>) -> Memo<Option<T>>
 where
     T: Clone + PartialEq + Send + Sync + 'static,
@@ -282,7 +281,7 @@ fn HeroRow(at: Memo<Option<usize>>) -> impl IntoView {
             })
             .unwrap_or_default()
     });
-    // 名字：先 setTip(name, 英雄名)，有饰品再 setTipKv（title 被改写成键值表的降级文案）
+    // 名字先用普通提示，有饰品时再合并键值提示，原生 title 随后者采用键值表的降级文案。
     let name_tip = Memo::new(move |_| Tip::text(name()).then(kv.get()));
     view! {
         <div
@@ -331,7 +330,7 @@ fn HeroRow(at: Memo<Option<usize>>) -> impl IntoView {
 }
 
 /// 名次 tile 20×20：第 1 名画星，其余画名次数字；名次未解析时不建（宿主 `place` 缺省）。结构只随 `star`（是不是第 1 名）
-/// 重建，数字 / 色档 class / 提示各自原位改（改前名次任一项变都重建整块、重渲染提示）。
+/// 重建，数字、色档 class 与提示各自原位更新。
 fn place_tile(
     star: bool,
     tone: Memo<Option<Option<BgPlaceTone>>>,
@@ -384,7 +383,7 @@ fn next_icon(tr: Tr) -> impl IntoView {
     }
 }
 
-/// 酒馆等级胶囊（§6.11 ②：`i-tier-up` 图标 + 等级；升过本时右侧小字是最近一次升本回合、全部历史进键值提示）。
+/// 酒馆等级胶囊：`i-tier-up` 图标与等级；右侧小字显示最近升本回合，完整历史进入键值提示。
 fn tier_capsule(ctx: OverlayCtx, level: i64, t: &BgHeroTierVM) -> impl IntoView {
     let Tip {
         tip,
@@ -436,7 +435,7 @@ struct BoardView {
     encounters: UiText,
 }
 
-/// 历史一段的随从名（TS `snap.cards.map(c => c.name).join(' · ')`；空盘为空串）。
+/// 一段历史阵容的随从名按顺序用「 · 」连接；空盘得到空串。
 fn names_line(cards: &[BgBoardCardVM]) -> String {
     cards
         .iter()
@@ -519,8 +518,7 @@ impl BoardView {
 }
 
 /// [`HeroBoard`] 的一步：本行阵容那一半（`hero_src` Board 半）变了时，先在借用上与上一份要画的阵容
-/// 比较，相等就原样留下（不分配、不通知、不重建卡牌行）；不等才重新解析。改前每次都整份 `board_view`（逐张克隆卡名 /
-/// cardId、拼历史名单）再比较。
+/// 比较，相等时复用原模型，不分配、不通知；不等才重新构建卡牌与历史名单。
 fn board_step(
     prev: Option<Option<BoardView>>,
     next: Option<(&BgHeroVM, &BgHeroBoardVM)>,
@@ -600,7 +598,7 @@ mod tests {
         }
     }
 
-    /// overlayBgDuoTeamDom：队友行带 `.teammate`、自己不标队友；名次色档类名照宿主色档。
+    /// 队友行带 `.teammate`，自己不标队友；名次类名按宿主色档映射。
     #[test]
     fn row_and_place_classes() {
         let me = HeroIdent {
@@ -620,7 +618,7 @@ mod tests {
         assert_eq!(place_class(BgPlaceTone::Bottom), "bg-place bottom");
         assert_eq!(hp_class(true), "hp low");
         assert_eq!(group_class(true), "bg-hero-group linger");
-        // TS 的 truthy：缺省 = false
+        // 队友标志缺省时视为 false。
         let h = BgHeroVM {
             hero_card_id: "H".to_owned(),
             name: "英雄".to_owned(),
@@ -707,7 +705,7 @@ mod tests {
         key_index(&row_keys(heroes), card_id, nth)
     }
 
-    /// 在行键表里找下标与改前「在派生行里数第 nth 个同 cardId」同判。
+    /// 行键查询与逐行寻找第 nth 个同 cardId 的参考算法返回同一下标。
     #[test]
     fn key_index_matches_scanning_the_rows() {
         let scan = |heroes: &[BgHeroRowVM], card_id: &str, nth: usize| {
@@ -833,7 +831,7 @@ mod tests {
         assert_eq!(index_in(&dup, "P", 1), Some(2));
     }
 
-    /// 带不带交手阵容翻转 = 键变（整行换新、外面包 / 不包 `.bg-hero-group`，同改前）；`key_index` 不看 grouped。
+    /// 交手阵容有无改变行键与 `.bg-hero-group` 外壳；`key_index` 的身份查找不比较 grouped。
     #[test]
     fn hero_row_key_changes_when_grouped_flips() {
         let plain = row_keys(&[hero_row("A", false), hero_row("B", false)]);

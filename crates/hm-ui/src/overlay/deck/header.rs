@@ -1,5 +1,4 @@
-//! 卡组面板头部两行（`overlay.html` 的 `.panel-title-row` / `.panel-sub-row`；TS `deck.ts` `renderDeckPanel` 头部段与
-//! `renderDeckRunes`、`ui.ts` `renderSubChips`）。
+//! 卡组面板头部的 `.panel-title-row` 与 `.panel-sub-row` 两行。
 //!
 //! 标题 / 职业点 / 职业色带 / DK 符文 / 副标题胶囊只在面板跟帧时更新（[`super::follow`]）；胶囊放不下时按保留优先级
 //! 从低到高摘掉（「先后手 > W-L > 格式 > 职业」），量宽与删减在 [`super::super::sub_chips`]。
@@ -22,7 +21,7 @@ use crate::pages::{display_deck_name, t_or};
 pub(super) struct HeaderModel {
     /// `#deck-title`
     pub title: String,
-    /// 面板根与职业点的 `data-klass`（无职业写空串，同 TS `game.myClass ?? ''`）
+    /// 面板根与职业点的 `data-klass`；没有职业时写空串。
     pub klass: String,
     /// 职业点的 `data-tip` + `title`（无职业时摘掉）
     pub klass_tip: Option<String>,
@@ -38,13 +37,13 @@ pub(super) struct RunesModel {
     pub chips: Vec<(&'static str, String)>,
 }
 
-/// JS `String(n)`（不链 Rust 浮点格式化）：整数直接按整数写；非整数交给 JS `Number#toString`（全 crate 同一份
-/// [`crate::pages::js_num`]）。`DeckRecord.rate` 是宿主 `round(w / decided * 100)`，恒为整数。
+/// 数字文本统一经 [`crate::pages::js_num`]：小整数走整数格式，非整数与超大数在 WASM 上使用 JavaScript Number 文本。
+/// 原生测试使用对应实现；这里不另设浮点格式。
 fn js_number(n: f64) -> String {
     crate::pages::js_num(n)
 }
 
-/// 头部两行的内容（TS `renderDeckPanel` 整建分支的头部段 + `renderDeckRunes`）。
+/// 头部两行的渲染模型，包括职业、标题、副标题胶囊与符文。
 fn header_model(tr: Tr, deck: Option<&DeckVM>, game: Option<&GameVM>) -> HeaderModel {
     let my_class = game.and_then(|g| non_empty(g.my_class.as_deref()));
     let title = display_deck_name(
@@ -63,7 +62,7 @@ fn header_model(tr: Tr, deck: Option<&DeckVM>, game: Option<&GameVM>) -> HeaderM
     }
 }
 
-/// `renderDeckRunes`：三系色块（血 / 霜 / 邪，各带数量）；全为 0 时不画（宿主本就不给）。
+/// 符文分成血、霜、邪三系色块，各带数量；只保留数量大于 0 的项。
 fn runes_model(tr: Tr, runes: &DeckRunes) -> Option<RunesModel> {
     let items = [
         ("rune-blood", runes.blood),
@@ -81,7 +80,7 @@ fn runes_model(tr: Tr, runes: &DeckRunes) -> Option<RunesModel> {
     })
 }
 
-/// v2.2 副标题顺序：职业（标题没有时）、格式、先后手、本机战绩；保留优先级不变。
+/// 副标题顺序为职业（标题未包含时）、格式、先后手、本机战绩，各项按自身优先级参与溢出删减。
 fn sub_chips(tr: Tr, deck: Option<&DeckVM>, game: Option<&GameVM>) -> Vec<SubChip> {
     let chip = |prio: i64, text: String| SubChip {
         class: "sub-chip",
@@ -121,7 +120,7 @@ fn sub_chips(tr: Tr, deck: Option<&DeckVM>, game: Option<&GameVM>) -> Vec<SubChi
     chips
 }
 
-/// 头部 Memo（面板跟帧时更新；从未跟帧时 `None` = 节点保持 `overlay.html` 的空壳，不写 `data-klass`）。
+/// 头部 Memo 随启用的面板更新；从未跟帧时为 None，节点保持空内容且不写 data-klass。
 pub(super) fn header_memo(env: DeckEnv) -> Memo<Option<HeaderModel>> {
     let DeckEnv { ctx, live, .. } = env;
     let tr = ctx.tr;
@@ -229,7 +228,7 @@ mod tests {
     use super::*;
     use crate::test_support::tr_with;
 
-    /// deck.ts 的 subChips：职业 / 格式走枚举翻译，战绩走 `decklib.record`，先后手两档；空文案不出。
+    /// 副标题胶囊：职业和格式使用枚举翻译，战绩使用 `decklib.record`，区分先后手，空文案不出。
     #[test]
     fn sub_chips_follow_v2_order_and_keep_retention_priorities() {
         let tr = tr_with(&[

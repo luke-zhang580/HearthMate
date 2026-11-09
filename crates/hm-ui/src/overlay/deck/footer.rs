@@ -1,8 +1,7 @@
-//! 卡组面板底栏 `#deck-footer`（§6.1 槽⑦；TS `deck.ts` 的 `renderDeckFooter` / 无卡组分支、`overlayHud.ts` 1539–1650 的
-//! `fillFooterThink` / `patchFooterThink` / `sessionFootPill`）。
+//! 卡组面板底栏 `#deck-footer`：牌库与手牌汇总、今日战绩、思考时间。
 //!
 //! 三枚胶囊各自一个 Memo，谁变了只原位改谁：牌库（`overlay.deck` + 剩余张数，有主列表才有）、今日（宿主
-//! `DeckPanelVM.session`：面文案 + 键值表）、思考时间（宿主 `DeckPanelVM.think`，每帧可能变）。v2.2 将手牌汇总并入牌库底栏。
+//! `DeckPanelVM.session`：面文案与键值表）、思考时间（宿主 `DeckPanelVM.think`，每帧可能变化）；牌库胶囊同时显示手牌汇总。
 
 use hm_contract::deck_panel::SessionPillVM;
 use leptos::prelude::*;
@@ -84,7 +83,7 @@ pub(super) fn DeckFooter(env: DeckEnv) -> impl IntoView {
     });
 
     // 胶囊出没（「今日」首次出现、局中切换 showTimer、有无主列表）改变底栏高度、即正文可用高度：排一次正文 zoom
-    // 适配（#58；不改 `DeckShape`，面板的结构 Effect 管不到）
+    // 适配；底栏形状不属于 `DeckShape`，需要单独触发。
     let pills = Memo::new(move |_| {
         (
             deck.with(Option::is_some),
@@ -153,8 +152,8 @@ mod tests {
     use super::*;
     use crate::test_support::tr_with;
 
-    /// #58 的输入半边：牌库胶囊只在主列表有牌时出（底栏「形」= 三枚胶囊各有没有，形变了 `DeckFooter` 排一次正文 zoom
-    /// 适配）；剩余张数变了只改字、胶囊照在（形不变，不多排适配）。
+    /// 牌库胶囊仅在主列表有牌时出现；底栏形状由三枚胶囊各自有无决定，变化时 `DeckFooter` 请求一次正文缩放
+    /// 适配；仅剩余张数变化时胶囊仍在，不额外触发形状变化。
     #[test]
     fn deck_pill_shows_only_with_main_list_cards() {
         let tr = crate::test_support::tr_locale("zh-CN");
@@ -185,7 +184,7 @@ mod tests {
         );
     }
 
-    /// overlayTodayBgSplitDom / overlaySessionRecapDom 的渲染半边：面文案、键值表的键去占位与句尾 ×。
+    /// 今日胶囊的面文案与键值表：标签去除模板占位，计数保留句尾乘号格式。
     #[test]
     fn today_pill_renders_face_and_template_labels() {
         let tr = tr_with(&[
