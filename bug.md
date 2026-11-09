@@ -1,15 +1,15 @@
 # 待修复问题
 
-用户 2026-11-05 曾将下列两项记为择期。**2026-11-08 改口：纳入本轮，须在最终 G1 之前修完**（ROADMAP §4 D30）。口径按本机 Firestone **19.3.2**（线程 G 解包，`target/firestone-g`）。两项已修（`b097d5f0`，方案甲 keep_fill / 影子锁测），待最终 G1 统一回归。
+用户 2026-11-05 曾将下列两项记为择期。**2026-11-08 改口：纳入本轮，须在最终 G1 之前修完**（ROADMAP §4 D30）。口径按本机 Firestone **19.3.2**（线程 G 解包，`target/firestone-g`）。两项已修（`b097d5f0`，方案甲 keep_fill / 影子锁测；B001 畸形值跟进 `66a2310e`），待最终 G1 统一回归。
 
 取证说明：线程 G 的对话本身没有单独写 B001 / B002 结论。下面是用 G 留下的解包脚本 `target/firestone-g/tools/dump_modules.py` 从已美化的 `pretty/main.js` 抽出的卡模块与解析器（安装包 19.3.2，公开 GitHub `0a30f066` 早于这些卡的现行实现，不以公开仓为准）。
 
 ## B001 法术重定向后的历史目标归属
 
-- 状态：**已修（`b097d5f0`），待最终 G1 统一回归**（方案甲 keep_fill）。
+- 状态：**已修（`b097d5f0`；畸形值跟进 `66a2310e`），待最终 G1 统一回归**（方案甲 keep_fill）。
 - 影响：女伯爵莉亚德琳 `BT_334` / `CORE_BT_334`、话痨鹦鹉 `VAC_407`。
 - 场景：法术 PLAY 块先带一个 Target，随后被扰咒术等改写 `CARD_TARGET`，或同一 PLAY 内目标被清零。
-- 当前处理：`power.rs` 的 `note_play_target` 按 PLAY 首次正目标 keep_fill（已有正目标则忽略之后的 `CARD_TARGET` 改写 / 清零）。尚无正目标时遇到畸形 `CARD_TARGET`（非数字或负数），本次目标保持未知（U-7）；已有正目标时畸形值与改写一样忽略。
+- 当前处理：`power.rs` 的 `note_play_target` 按 PLAY 首次正目标 keep_fill（已有正目标则忽略之后的 `CARD_TARGET` 改写 / 清零）。块头 `Target=0` 且尚未补到正目标时，畸形 `CARD_TARGET`（非数字或负数）使本次目标保持未知且不再补全；块头缺省时，畸形值与已有 `None` 同值早退，后续正目标仍可补全。已有正目标时畸形值与改写一样忽略。
 - 依据：[Q12.1](docs/card-support-questions.md#q121-被重定向的法术按原目标还是实际目标计入)。
 
 ### Firestone 19.3.2 怎么做

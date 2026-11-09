@@ -3969,7 +3969,8 @@ impl PowerLogParser {
         // B001 keep_fill：只认 PLAY 首次正目标，之后的 CARD_TARGET 改写与清零一律忽略，
         // 这一点与 Firestone 19.3.2 一致。块头 `Target=0` 或缺省时允许第一次正 CARD_TARGET
         // 补全，是本仓库保留的口径（Firestone 只读 `parentAction.Target`）。
-        // 尚无正目标时遇到畸形值（`target` 为 `None`），本次目标按未知处理。
+        // 块头 `Target=0` 且尚未补到正目标时，畸形值会把本次目标定为未知并停止补全。
+        // 块头缺省时，畸形值与已有 `None` 同值早退，之后的正目标仍可补全。
         if frame.play_target_conflicted || frame.target_entity_id == target {
             return;
         }
@@ -6273,7 +6274,7 @@ mod tests {
         );
     }
 
-    /// B001：尚无正目标时，畸形 CARD_TARGET（非数字、负数）把本次目标定为未知，之后的正目标也
+    /// B001：块头 Target=0 且尚未补到正目标时，畸形 CARD_TARGET 把本次目标定为未知，之后的正目标也
     /// 不再补全；已有正目标时畸形值与改写一样忽略。
     #[test]
     fn play_target_malformed_card_target_is_unknown_without_a_positive_target() {

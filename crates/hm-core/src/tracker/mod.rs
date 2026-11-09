@@ -7,7 +7,7 @@
 //! 因此消失，调用点一律 `self.cs` / `self.cards`。
 //!
 //! 这套边界就是 `tracker*.ts` 的文件划分：`constructed`、`deck`、`opp`、`match_`、`reconnect`、
-//! `views`、`counters`、`secrets`、`pools`、`related` 各接一个文件（`match_` 带尾下划线是因为
+//! `views`、`counters`、`secrets`、`pools`、`related`、`model` 各接一个文件（`match_` 带尾下划线是因为
 //! `match` 是关键字）；`condition_hints` 是原实现没有的一块，管手牌条件提示里本局 / 本回合 /
 //! 上回合 / 牌库张数 / 起始随从总消耗的条件区块与 `condition_met_reason`。外部依赖走 trait
 //! 接缝：`rules_api` 的实现在 `rules_impl`，`bg_api` 的在 `bg_impl`，`decks_impl` 是

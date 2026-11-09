@@ -1,10 +1,12 @@
 # HearthMate 路线图（滚动维护，只记最新状态）
 
-> 更新于 **2026-11-08**。本文是 docs 下唯一的滚动台账：现在在哪（§1）、下一步做什么（§2）、还有哪些没做完（§3）、已经定过什么（§4）、明确不做什么（§5）、维护时注意什么（§6）。各文档的分工见 [docs/README.md](README.md)。
+> 更新于 **2026-11-09**。本文是 docs 下唯一的滚动台账：现在在哪（§1）、下一步做什么（§2）、还有哪些没做完（§3）、已经定过什么（§4）、明确不做什么（§5）、维护时注意什么（§6）。各文档的分工见 [docs/README.md](README.md)。
 > 一条做完就从 §3 删掉，细节写进提交说明；逐批执行流水不写进本文。已有的历史流水已移出仓库，存于项目外归档 `HearthMate-archive/`（与仓库同级、本机不入库，§4 D26，说明见 [docs/README.md](README.md) 的「归档」）：2026-10 整体审阅执行记录（R25 批次，至 10-29）与 2026-11 全卡支持执行记录（至 CS-R19）。下文写“（项目外归档）”的都指那里。
 > 真机执行清单在 [Windows真机验收计划-2026-10-11.md](Windows真机验收计划-2026-10-11.md)。原 `REVIEW.md`、`改进计划-2026-09-22.md`、`改进计划-2026-09-23.md`、`独立审阅-2026-09-23.md`、`独立审阅IR2-2026-09-24.md` 已于 2026-10-11 整并后删除，原文见 git 历史（删除前最后一版 `0130d221`）。
 
 ## 1. 当前状态
+
+**本轮接续（2026-11-09）。** B001/B002、D63 协同高亮代码和 B-S6 已入库；`f7b8d221` 的严格 core rustdoc 已有四种组合零诊断记录。D63 宿主真实投影到 DOM 的验证、注释余项与 W4 拆分仍未完成，`40ce37fa` 两份逐事件夹具缺当次放行登记，历史金标审计仍红。最终 G1 尚未开始；分批结果不代表统一验收通过。交接依据见 [11-09 会话交接](2026-11-09-会话交接.md)，技术债执行范围仍由现行计划管理。
 
 **主线与版本。** Rust / Tauri 是唯一主线：主窗、悬浮层和 4 扇独立面板都由 hm-ui（WASM）出货，Electron / TypeScript 运行代码与 npm 构建链已删除，历史在各自删除前的提交里（TS 主进程取 `dab45be`，`git show <提交>:<路径>` 可取）。Rust 重写已于 2026-10-31 合入 `master`（`31739c0d`）并推送，版本 0.10.0；`origin/master` 在 `6273a796`（2026-11-03）；本地 `master` 在其上先提交了 WIP 基线 `7b8156dc`（2026-11-06，434 个文件），之后各工作线的整改也都提交在本地 `master` 上，均未推送。合入后远端 CI 的运行结果本文未核实（§3.2 A3-02）。
 
@@ -41,6 +43,7 @@
 
 - 完整 `cargo xtask pre-push`（步骤以 `cargo xtask pre-push --list` 为准）：三个工作区的格式检查与 Clippy（`-D warnings`，hm-ui 按 `wasm32-unknown-unknown`）；xtask 静态门禁 `lint-attrs`、`de-npm-check`、`mod-cycles --check`、`dead-pub-fns`、`i18n-audit --check`、`golden-diff --audit --full`、`notices --check`；根工作区与 hm-ui 原生测试（`cargo xtask min-tests --run`，用例数下限见 `xtask/min-tests.json`）；hm-browser 测试。
 - 不带测试特性的 `cargo check --workspace --locked`。
+- hm-core 严格文档：`cargo doc --locked -p hm-core --no-deps`，分别在 default 与 `--features test-support` 下运行；两种 feature 配置均核 `RUSTDOCFLAGS=-D rustdoc::broken_intra_doc_links` 和 `RUSTDOCFLAGS=-D warnings`（四条命令，11-09 纳入冻结条件）。
 - 出货前端的构建链 `cargo xtask build-ui`、`stage-tauri`、`verify-bundle`（即 `verify-production-build`），以及 `ui-size`（不超过 §4 D9 的预算）。
 - 浏览器层叠冒烟（hm-browser 的 `cascade-smoke`，见 §6），零失败、零跳过；本机用 Chrome 稳定版，与 CI 钉的 Chrome for Testing 版本不同。
 - `cargo tauri build` 出包与安装包体积预算（`installer-size`），以及原生冒烟 / 回放（未安装的 release 构建，跑法见 §3.14「统一回归」）。

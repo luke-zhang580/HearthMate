@@ -417,7 +417,8 @@ pub struct ZoneBlockCtx {
     /// 此实体的 PLAY 目标，在观察时冻结（B001）。只认 PLAY 首次正目标，之后的 `CARD_TARGET`
     /// 改写 / 清零不覆盖，这一点与 Firestone 19.3.2 一致。块头 `Target=0` 或缺省时允许第一次
     /// 正 `CARD_TARGET` 补全，是本仓库保留的口径（Firestone 只读 `parentAction.Target`）。
-    /// 尚无正目标时遇到畸形 `CARD_TARGET`，目标保持未知。
+    /// 块头 `Target=0` 且尚未补到正目标时，畸形 `CARD_TARGET` 使目标保持未知并停止补全；
+    /// 块头缺省时，畸形值不阻止后续正目标补全。
     pub play_target: PlayTargetObservation,
     /// 此实体 PLAY 块 `BLOCK_START` 的 `Target=` 实体 id（块内 `CARD_TARGET` 补上的也算）；
     /// `Target=0` / 缺省 / 这次移动不是它自己的打出 → `None`。
