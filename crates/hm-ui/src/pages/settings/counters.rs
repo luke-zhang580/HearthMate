@@ -1,9 +1,8 @@
-//! 设置页「计数器」组（对照 `src/renderer/src/settingsCounters.ts` 与 `index.html`
-//! `#tab-settings` 里 `details.settings-fold[data-group="counters"]` 的内容）。
+//! 设置页「计数器」组：`#tab-settings` 里 `details.settings-fold[data-group="counters"]` 的内容。
 //!
 //! [`CountersSection`] 渲染计数器组 `<summary>` **之后**的三块（组的折叠外壳 / 组标题 / 导航锚点归设置页骨架）：
 //! `p.hnt.hint` 说明、`label.counter-modes-search` 搜索框、`fieldset.counter-modes-wrap`（`#counter-modes-changed`
-//! 总述、`#counter-modes` 表头、五个 `details.fold[data-tone]` 小节，58 行 × 我方 / 对手两个三态下拉）。
+//! 总述、`#counter-modes` 表头、五个 `details.fold[data-tone]` 小节，每个计数器一行 × 我方 / 对手两个三态下拉）。
 //!
 //! 规则一律调 `hm_contract::counters_ui`，前端不复刻：
 //! - 每格显示值 / 「已改动」/ 小节标题 / 总述 / 首帧展开态 = [`counter_table`]（落盘 ⊕ 待确认层）；
@@ -12,11 +11,11 @@
 //!   `settings.saveFailed` + 那一格留 tip；新帧到达先 `reconcile` 撤掉已追平的格；
 //! - 搜索逐行命中 = [`counter_row_matches`]；有命中的小节展开、无命中的整节收起。
 //!
-//! TS 这一组没有「批量改 / 复位」按钮：成批改写只有两条路，都不在本组的 DOM 里——单格改动按整表提交（上面的
+//! 这一组没有「批量改 / 复位」按钮：成批改写只有两条路，都不在本组的 DOM 里——单格改动按整表提交（上面的
 //! `merged`），界面模式切换由模式开关行经 `counter_pending::ui_mode_request` 让宿主整表改写；回退靠 `clear`（提交
-//! 失败）与 `reconcile`（宿主回流）。控件由设置 schema 定义。
+//! 失败）与 `reconcile`（宿主回流）。本组在设置 schema 里没有通用行，控件都由本文件渲染。
 //!
-//! 体积（写法规约 W-0 / W-1 / W-2）：114 个下拉只有一个格函数 [`cell_view`]，change 委托在 `fieldset` 上按
+//! 为省主窗包体积：所有下拉共用一个格函数 [`cell_view`]，change 委托在 `fieldset` 上按
 //! `data-counter-id` / `data-counter-side` 分派；行 / 小节各一个函数，列表行先 `.into_any()`。表头之外的结构按
 //! 契约常量静态生成一次，帧只驱动细粒度闭包（格值 / 标题 / 总述 / 显隐）。待确认层本身不带响应式，写入后递增页内
 //! 修订号 `rev` 让表重算（`counter_pending` 模块头的约定）。
@@ -47,7 +46,7 @@ use super::SettingsMap;
 
 thread_local! {
     /// 五个小节的展开位（bit i = `COUNTER_SECTIONS[i]`）；`None` = 还没按首帧设置定过。
-    /// 窗口级：TS 的折叠是常驻 DOM，切页再回来保持用户手动开合；这里页面卸掉后照样记得。
+    /// 窗口级：切页卸掉设置页后照样记得，切回来保持用户手动开合。
     static FOLDS: Cell<Option<u64>> = const { Cell::new(None) };
 }
 
@@ -61,7 +60,7 @@ fn side_str(side: CounterSide) -> &'static str {
     }
 }
 
-/// 回读 `data-counter-side`（TS `sel.dataset.counterSide === 'opp' ? 'opp' : 'mine'`）。
+/// 回读 `data-counter-side`：只认 `opp`，其余一律按我方。
 fn side_from_attr(raw: &str) -> CounterSide {
     if raw == "opp" {
         CounterSide::Opp
@@ -89,7 +88,7 @@ fn section_bits(section: CounterSection) -> u64 {
         .fold(0, |m, (j, _)| m | (1 << j))
 }
 
-/// 搜索要藏起的行，按节给（TS `applyCounterSearch`：`!!q && !name.includes(q) && !id.includes(q)`）。`name_of` 给按
+/// 搜索要藏起的行，按节给：名字与 id 都不含查询的行（[`counter_row_matches`] 判）。`name_of` 给按
 /// 界面语言取好的计数器名；空查询（去首尾空白后）一行都不藏。
 fn search_masks(query: &str, name_of: impl Fn(SpecialCounterId) -> String) -> SearchMasks {
     let mut masks = [0; COUNTER_SECTIONS.len()];
@@ -105,12 +104,12 @@ fn search_masks(query: &str, name_of: impl Fn(SpecialCounterId) -> String) -> Se
     masks
 }
 
-/// 小节整节收起：本节的行全被搜索藏掉（TS `fold.classList.toggle('hidden', !!q && !any)`；空查询掩码为 0）。
+/// 小节整节收起：本节的行全被搜索藏掉（空查询掩码为 0）。
 fn fold_hidden(mask: u64, bits: u64) -> bool {
     bits != 0 && (mask & bits) == bits
 }
 
-/// 搜索期间还有命中行的小节（TS `if (q && any) fold.open = true`）。
+/// 搜索期间还有命中行的小节（查询非空时把这些节展开）。
 fn folds_with_hits(masks: &SearchMasks) -> u64 {
     COUNTER_SECTIONS
         .iter()
@@ -120,7 +119,7 @@ fn folds_with_hits(masks: &SearchMasks) -> u64 {
         .fold(0, |m, (i, _)| m | (1u64 << i))
 }
 
-/// 首帧展开位：只展开含「已改动」项的小节（规范 §5.7，`CounterSectionVM.default_open`）。
+/// 首帧展开位：只展开含「已改动」项的小节（`CounterSectionVM.default_open`）。
 fn default_open_bits(t: &CounterTableVM) -> u64 {
     t.sections
         .iter()
@@ -239,7 +238,7 @@ fn row_view(
     }
 }
 
-/// 一个小节 `details.fold[data-tone]`：`<summary>` 是标题（「回合（3）· 已改动 1 项」），
+/// 一个小节 `details.fold[data-tone]`：`<summary>` 是标题（「回合（5）· 已改动 1 项」），
 /// `data-changed` 是本节已改动行数；展开态读窗口级记录（首帧按「有改动才展开」定），用户开合经 `toggle` 记回去。
 fn fold_view(
     tr: Tr,
@@ -327,11 +326,11 @@ pub(crate) fn CountersSection() -> impl IntoView {
     let env = super::use_settings();
     // 待确认层写入后的页内修订号（层本身不带响应式）
     let rev = RwSignal::new(0u64);
-    // 每节搜索藏起的行（[`SearchMasks`]）；只在搜索框输入时改写（TS 换语言不重放搜索）
+    // 每节搜索藏起的行（[`SearchMasks`]）；只在搜索框输入时改写，换语言不重放搜索
     let masked = COUNTER_SECTIONS.map(|_| RwSignal::new(0u64));
 
-    // 整张表：先按帧里的落盘值撤掉已追平的格，再派生（TS 同一轮 `syncCounterModesUi` 里先撤层再 `syncToneFolds`）。
-    // 只随落盘设置（`env.frame` 按值去重）与待确认层修订号重算——LOG-r12 §6.2 P4：此前订阅整帧，每个热帧都重建 57 行
+    // 整张表：先按帧里的落盘值撤掉已追平的格，再派生。
+    // 只随落盘设置（`env.frame` 按值去重）与待确认层修订号重算
     let table = settled_memo(
         env.frame,
         ctx.state,
@@ -357,10 +356,10 @@ pub(crate) fn CountersSection() -> impl IntoView {
     );
 
     let note = move || table.with(|t| ui_text::render(tr, &t.note, ""));
-    // `#counter-modes-changed` 在 `.counter-modes-wrap` 单元里，是 TS `highlightUnit` 会画的 `.hnt` 槽（LOG-r12 §6.2 ④）
+    // `#counter-modes-changed` 在 `.counter-modes-wrap` 单元里，是设置页搜索要标亮的 `.hnt` 槽（`dom::hl_slot`）
     let query = env.query;
 
-    // 一个 change 委托管 114 个下拉（TS `visSelect` 的 change）
+    // 一个 change 委托管全部下拉
     let on_change = move |ev: web_sys::Event| {
         let Some(sel) = ev
             .target()
@@ -391,13 +390,13 @@ pub(crate) fn CountersSection() -> impl IntoView {
         // 小节标题里的「已改动 n 项」跟着待确认层先变，不等 IPC 往返
         rev.update(|r| *r += 1);
         spawn_local(async move {
-            // 失败已由 write_setting 落日志并 toast `settings.saveFailed`（TS `counterModeSaveFailed` 的 toast）
+            // 失败已由 write_setting 落日志并 toast `settings.saveFailed`
             if write_setting(tr, json!({ "counterModes": merged })).await {
                 return;
             }
             with_pending(|p| p.clear(id, side));
             rev.update(|r| *r += 1);
-            // 就地留一条 tip（TS `setTip(sel, msg)`）
+            // 就地留一条 tip
             let msg = tr
                 .now()
                 .text_or("settings.saveFailed", "Failed to save setting");
@@ -515,7 +514,7 @@ mod tests {
         })
     }
 
-    /// TS `applyCounterSearch`：名字或 id 命中即露；空白查询全露；命中的小节展开、整节无命中的收起。
+    /// 名字或 id 命中即露；空白查询全露；命中的小节展开、整节无命中的收起。
     #[test]
     fn search_hides_rows_and_folds_like_ts() {
         let zh = |id: SpecialCounterId| match id {
@@ -603,7 +602,7 @@ mod tests {
         assert!(cell_of(&table, (0, 99), CounterSide::Mine).is_none());
     }
 
-    /// `data-counter-side` 往返；认不出的一律按我方（TS 口径）。
+    /// `data-counter-side` 往返；认不出的一律按我方。
     #[test]
     fn side_attribute_round_trips() {
         for side in [CounterSide::Mine, CounterSide::Opp] {
@@ -613,7 +612,7 @@ mod tests {
         assert_eq!(side_from_attr("OPP"), CounterSide::Mine);
     }
 
-    /// LOG-r12 §6.2 P4（A10 计数器表部分由源码锁改行为）：[`settled_memo`] 热帧（整帧换了、设置没变）不重算；落盘设置
+    /// [`settled_memo`] 热帧（整帧换了、设置没变）不重算；落盘设置
     /// 变了、待确认层修订号变了才重算，且读到的是最新一帧。
     #[test]
     fn hot_frames_do_not_rerun_settings_memos() {
