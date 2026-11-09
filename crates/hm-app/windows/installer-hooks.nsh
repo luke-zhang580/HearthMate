@@ -48,7 +48,7 @@
 ;
 ; 已知限制（README「卸载与数据清理」同步写明）：按机器安装时卸载程序提权运行，标准用户以管理员凭据
 ; 「过肩提权」（OTS）卸载时，SetShellVarContext current 与凭据管理器都是**管理员账户**的——真正用过
-; 应用的标准用户的 %APPDATA%\HearthMate 与三条凭据不会被删，需在该用户下手动清理。
+; 应用的标准用户的 %APPDATA%\HearthMate 与四条 HearthMate 凭据不会被删，需在该用户下手动清理。
 !macro NSIS_HOOK_PREUNINSTALL
   Push $R0
   ClearErrors
