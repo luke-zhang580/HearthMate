@@ -16,8 +16,7 @@ test-support = []
 # 生产网络实现（`hm_data::net::http_client::reqwest_client`）。
 #
 # 默认**关闭**：日常 `cargo test -p hm-data` 只跑纯逻辑与文件缓存，不必把 reqwest +
-# rustls + hyper 这一整棵依赖树编进共享 target（九个 worktree 共用 CARGO_TARGET_DIR）。
-# hm-app 在波次 2 装配时打开它。
+# rustls + hyper 这一整棵网络依赖树编进来。hm-app 的依赖声明显式打开此特性。
 reqwest-client = ["dep:reqwest"]
 
 [dependencies]
@@ -33,7 +32,7 @@ tracing.workspace = true
 flate2.workspace = true
 reqwest = { workspace = true, optional = true }
 # 本地时区偏移（matchMonthKey / CSV formatLocalIso / 今日战绩都按本地日历算）。
-# std 没有时区；chrono 只用来查「某时刻的本地 UTC 偏移」，日历换算走本包自己的
+# std 没有时区；chrono 只用来查「某时刻的本地 UTC 偏移」，日历换算调用
 # civil-from-days（`hm_core::util`），避免把格式化口径也交给第三方。
 chrono = { version = "0.4", default-features = false, features = ["clock", "std"] }
 # 重定向白名单与代理地址清洗要正经的 URL 解析（同主机判定不能靠字符串前缀）
@@ -45,7 +44,7 @@ windows-sys = { workspace = true, features = ["Win32_Foundation", "Win32_System_
 
 [dev-dependencies]
 tempfile.workspace = true
-# 测试替身 `hm_core::test_support`（C3-14）
+# 测试替身 `hm_core::test_support`
 hm-core = { path = "../hm-core", features = ["test-support"] }
 # 自依赖只为给本 crate 的集成测试（tests/*.rs）打开 test-support（只给测试用的战绩全量等入口）
 hm-data = { path = ".", features = ["test-support"] }

@@ -2,16 +2,16 @@
 #
 # 成员：
 #   hm-contract 渲染契约（VM / 设置 / 记录 / IPC 回包的纯类型；serde + indexmap，可编到 wasm32）
-#   hm-core   纯逻辑，无 IO（日志解析 / 对局状态机 / 规则 / VM 组装）
+#   hm-core   日志解析 / 对局状态机 / 规则 / VM 组装（含规则文件加载）
 #   hm-data   数据层（卡库 / 云统计 / 存储 / 原子写 / 受限 fetch）
-#   hm-memory 只读内存侧车（由 sidecar-rs 迁入；lib + bin HmReader）
+#   hm-memory 只读内存侧车（lib + bin HmReader）
 #   hm-domain 宿主业务规则（从 hm-app 下沉的纯逻辑，无 IO；依赖白名单见其 Cargo.toml，不得被 hm-ui 依赖）
 #   hm-app    Tauri v2 壳
 #   hm-golden 金标对拍（dev-only，不发布）
 # 非成员：crates/hm-ui（出货的 WASM 渲染层，主窗与悬浮层 / 独立面板两窗；独立工作区，见下方 exclude）
 #
 # 依赖方向：hm-app → hm-data → hm-core → hm-contract；hm-app → hm-memory；hm-app → hm-domain → hm-core；
-# hm-core 不依赖任何 IO crate，hm-contract 只依赖 serde / serde_json / indexmap。
+# hm-core 的文件读取使用标准库；hm-contract 只依赖 serde / serde_json / indexmap。
 [workspace]
 resolver = "2"
 # 通配已涵盖 crates/hm-contract；新成员 manifest 须写 `[lints] workspace = true`
@@ -32,7 +32,7 @@ publish = false
 # 版本在这里统一；成员 crate 一律写 `dep.workspace = true`，
 # 避免同一依赖在工作区内出现两个语义版本（编译两遍、类型不互通）。
 [workspace.dependencies]
-# 工作区内的纯类型 crate（渲染契约）：hm-core 经它重导出；以后 hm-app / hm-ui 直接依赖
+# 工作区内的纯类型 crate（渲染契约）：hm-core 保留兼容重导出；hm-app / hm-ui 直接依赖
 hm-contract = { path = "crates/hm-contract" }
 serde = { version = "1", features = ["derive"] }
 serde_json = { version = "1", features = ["preserve_order"] }
@@ -108,8 +108,8 @@ opt-level = 2
 # 发布档：面向 Windows 分发，体积优先。
 #
 # 注意：工作区成员 manifest 里的 [profile.*] 会被 cargo 忽略，只有本表生效。
-# 原 sidecar-rs 的 `panic = "abort"` **刻意没有搬过来**：Tauri 命令里的 panic 若直接 abort
-# 会整个应用崩掉，而 Electron 版是抓住异常继续跑的；侧车 exe 因此略大几十 KB，可接受。
+# 使用 `panic = "unwind"`：Tauri 命令里的 panic 若直接 abort 会终止整个进程，
+# 无法由线程隔离或回调保护接住。
 # 「续命」的范围：命令线程与常驻循环本来就隔离；事件循环主线程上的回调（托盘 / 热键 / 窗口事件 /
 # RunEvent）由 `hm_app::supervise::guard_main` 接住——tao 会把主线程回调的 panic
 # 攒到事件循环退出时 resume_unwind，不接住就是整个进程退出。

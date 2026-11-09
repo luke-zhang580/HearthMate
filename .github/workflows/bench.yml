@@ -41,6 +41,6 @@ jobs:
       # 真实 11.5k 行日志只过解析器（release 门槛 200 ms）
       - name: Power.log parse
         run: cargo test --locked --release -p hm-golden --test power_events -- --ignored real_log_parse_benchmark --nocapture
-      # 同一份日志从解析、Tracker 结算到 11 个 VM 组装（release 门槛 2 s，跑出实测后收紧）
+      # 同一份日志从解析、Tracker 结算到 VM 组装（release 门槛 2 s，跑出实测后收紧）
       - name: Tracker end-to-end
         run: cargo test --locked --release -p hm-golden --test tracker_vm -- --ignored tracker_end_to_end_benchmark --nocapture

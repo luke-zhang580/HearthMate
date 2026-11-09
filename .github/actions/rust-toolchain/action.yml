@@ -1,7 +1,7 @@
-# 按 rust-toolchain.toml 钉的版本显式装 Rust 工具链（EN-10：版本只在 rust-toolchain.toml 写一处）。不靠 rustup 对
+# 按 rust-toolchain.toml 钉的版本显式装 Rust 工具链（版本只在 rust-toolchain.toml 写一处）。不靠 rustup 对
 # toolchain 文件的自动安装：那随 runner 镜像的 rustup 版本而定（1.28.0 关掉过自动安装）。
-# 只装工具链，不读写缓存：release.yml 的 build 作业不许碰缓存（E1-01），也用这一份。
-# 第三方 action 钉 40 位 commit SHA、行尾注释写版本（E1-02），升级走 .github/dependabot.yml。
+# 只装工具链，不读写缓存：release.yml 的 build 作业不许碰缓存，也用这一份。
+# 第三方 action 钉 40 位 commit SHA、行尾注释写版本，升级走 .github/dependabot.yml。
 name: Pinned Rust toolchain
 description: 读 rust-toolchain.toml 的 channel，装上该版本与所需的目标、组件
 inputs:

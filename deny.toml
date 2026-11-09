@@ -1,8 +1,8 @@
-# cargo-deny 配置（r15 用户裁定 U6：CI 用 cargo deny 替代 `npm audit`）。
+# cargo-deny 依赖审计配置。
 #
-# 四项检查全开：`cargo deny check advisories licenses bans sources`（外部审阅 R10 补上 bans / sources）。跑在
+# 四项检查全开：`cargo deny check advisories licenses bans sources`。跑在
 # .github/workflows/windows-verify.yml 的 deps-audit 作业：每周 / 发版 tag / 手动之外，push 与 PR 到 feat/rust-rewrite、
-# master，以及 candidate/<SHA> tag 也跑（R10、R25-02）。根工作区、crates/hm-ui、crates/hm-browser 三份 Cargo.lock 各跑一遍：hm-ui
+# master，以及 candidate/<SHA> tag 也跑。根工作区、crates/hm-ui、crates/hm-browser 三份 Cargo.lock 各跑一遍：hm-ui
 # 用 `--config deny.toml` 指回本文件；hm-browser 用 crates/hm-browser/deny.toml，除 targets 外与本文件逐行相同。本地：
 # `cargo install cargo-deny --version 0.20.2 --locked` 后同样三条命令（版本与 CI 的 `tool: cargo-deny@…` 一致，两份配置的
 # 同步与版本都由 xtask 用例 repo_locks::deny_toml_follows_the_license_policy 锁住）。
@@ -26,7 +26,7 @@ ignore = []
 
 [licenses]
 version = 2
-# 与 scripts/licenses/about.toml 的 accepted 逐条相同（E1-12：运行期没有 GPL / LGPL）。新增依赖带来清单外的
+# 与 scripts/licenses/about.toml 的 accepted 逐条相同（当前允许列表不含 GPL / LGPL）。新增依赖带来清单外的
 # 许可证时这里先红，人工确认其二进制分发条件后两处一起加。
 allow = [
     "0BSD",
@@ -55,7 +55,7 @@ unused-allowed-license = "allow"
 ignore = true
 
 [bans]
-# 外部审阅 R10。同一 crate 多个版本只告警不红：tauri / windows-sys / gtk-rs 一族的重复版本是上游决定的，本仓库换不掉；
+# 同一 crate 多个版本只告警不红：tauri / windows-sys / gtk-rs 一族的重复版本是上游决定的，本仓库换不掉；
 # 告警清单留给升级依赖时看要不要统一。
 multiple-versions = "warn"
 # 版本要求写成 `*` 的依赖一律红（锁不住来源版本）。cargo-deny 把不带 version 的 path 依赖也算通配：本仓库各 crate 之间
@@ -65,9 +65,8 @@ wildcards = "deny"
 allow-wildcard-paths = true
 
 [sources]
-# 外部审阅 R10：依赖只许来自 crates.io。未知 registry、任何 git 依赖一律红。r15 时三份 Cargo.lock（根、hm-ui、
-# hm-browser）的 source 全是 registry+https://github.com/rust-lang/crates.io-index，没有 git 依赖，allow-git 为空；
-# 真要引 git 依赖时逐条登记进 allow-git 并在旁边写理由。
+# 依赖来源限定 crates.io；未知 registry 与未允许的 git 来源均报错。allow-git 当前为空。
+# 若要引入 git 依赖，须逐条登记进 allow-git 并在旁边写理由。
 unknown-registry = "deny"
 unknown-git = "deny"
 allow-registry = ["https://github.com/rust-lang/crates.io-index"]

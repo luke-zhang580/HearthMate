@@ -2,13 +2,12 @@
 # 改这里要同步改那边（xtask 用例 `repo_locks::hm_domain_clippy_toml_carries_the_root_config` 逐项对拍）。
 #
 # `clippy::cognitive_complexity` 的阈值。该 lint 默认不开，由 Cargo.toml 的
-# `[workspace.lints.clippy]` 显式开成 warn（C3-10；CI 以 -D warnings 跑）。契约类型里有大量
-# 「一屏平铺的字段拷贝」，25 的默认阈值会把机械翻译代码全判红，放宽到 40。
-# `too_many_lines` 未开：开启时超 100 行的函数有 35 个（含测试），留给结构性下沉（WP-2C）后再定基线。
+# `[workspace.lints.clippy]` 显式开成 warn（CI 以 -D warnings 跑），本仓库阈值为 40。
+# `too_many_lines` 未在工作区 lint 表启用；不能把复杂度阈值当作函数行数门槛。
 cognitive-complexity-threshold = 40
-# 与 Cargo.toml 的 workspace.package.rust-version 保持一致（C3-09）：锁定依赖里最高要求是
+# 与 Cargo.toml 的 workspace.package.rust-version 保持一致：锁定依赖里最高要求是
 # obws 0.15 的 1.89（hm-core 的 icu_collator 2.3 要 1.88），低于它的 MSRV 声明不成立。
 # 开发与 CI 用 rust-toolchain.toml 钉的版本编译；这里只决定 clippy 能建议哪些新 API。
 msrv = "1.89"
-# EN-19：workspace 级 `unwrap_used = "deny"` 只管生产代码；#[test] / #[cfg(test)] 内照常可用
+# workspace 级 `unwrap_used = "deny"` 只管生产代码；#[test] / #[cfg(test)] 内照常可用
 allow-unwrap-in-tests = true

@@ -12,7 +12,7 @@ workspace = true
 
 [features]
 default = []
-# 测试替身 `hm_core::test_support`（`MapCardsDb` / `NullCardsDb`，C3-14）：只给测试用，
+# 测试替身 `hm_core::test_support`（`MapCardsDb` / `NullCardsDb`）：只给测试用，
 # 其它 crate 在 [dev-dependencies] 里打开；生产构建不带。
 test-support = []
 

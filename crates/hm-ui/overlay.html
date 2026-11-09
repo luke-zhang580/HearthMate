@@ -2,10 +2,10 @@
 <html lang="zh-CN">
   <head>
     <meta charset="utf-8" />
-    <!-- hm-ui 悬浮层页（悬浮层 / 独立面板窗；r14 起是正式实现，r15 起两类窗恒载本页、TS 悬浮层已删）：由 index.html 的 copy-file 原样拷进 dist，
+    <!-- hm-ui 悬浮层页（悬浮层 / 独立面板窗）：由 index.html 的 copy-file 原样拷进 dist，
          不经 trunk 改写。只载悬浮层包（src/bin/hm-ui-overlay.rs，trunk 第二条 rel="rust" 链接产出，文件名固定、
-         不带 hash），不链入主窗页面代码。`?page=status` 时挂状态页结论条（帧耗时打点页，批 0 PoC 遗留；只在测量包里，即 cargo feature
-         `replay`，出货包按悬浮层挂，W10），其余参数同
+         不带 hash），不链入主窗页面代码。`?page=status` 时挂状态页结论条（帧耗时打点页；只在测量包里，即 cargo feature
+         `replay`，出货包按悬浮层挂），其余参数同
          index.html（README「URL 参数」）。CSP 与 index.html 相同（script-src 加 'wasm-unsafe-eval'）。
          public_url 是 "/"（Trunk.toml），资源一律从站点根取。 -->
     <meta

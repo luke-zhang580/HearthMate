@@ -1,23 +1,21 @@
-# 真层叠冒烟的 Rust 版（**必过**：r15 用户裁定 U3 = B 改写成 Rust——crates/hm-browser，无头 Chrome 经 CDP 驱动，
-# chromiumoxide =0.9.1；2026-10-10 用户裁定转必过）。`hm-browser cascade-smoke` 跑整份场景清单（主窗、悬浮层几何、
+# 真层叠冒烟门禁：crates/hm-browser 通过 chromiumoxide =0.9.1 经 CDP 驱动无头 Chrome。
+# `hm-browser cascade-smoke` 跑整份场景清单（主窗、悬浮层几何、
 # 设置页与各批接线场景；清单与条数见 crates/hm-browser/src/smoke/checks.rs 的 CHECKS，注释里不写死），产物
 # summary.json（每条 `{id, title, pass, skip?, detail, expect?}`，人工比对口径见下面「红了先看什么」第 3 条）；
 # Summarize 核对条目与清单逐 id 对上，少一条即红。CI 下不许设 HM_SMOKE_ONLY（hm-browser 遇到即报错退出，工作流里
-# 写它由 xtask 锁拦）。JS 版 cascade-smoke.yml（playwright-core）已于 3c6b28a8
-# 整份删除，本文件是唯一的层叠冒烟；文件名暂不改回 cascade-smoke.yml（改名时同步 xtask/src/locks/ts_port_ci.rs 的
-# SMOKE_RS_YML 与 release.yml ci-gate 的注释；作业 name: 不动则 check-run 名不变）。
+# 写它由 xtask 锁拦）。本文件的路径由 xtask/src/locks/ts_port_ci.rs 的 SMOKE_RS_YML 引用；
+# 作业名称同时是 release.yml ci-gate 核验的 check-run 身份，改名时须同步。
 #
-# 两个作业（r15 外部审阅 R3 / M8，k2-ci-b 拆分）**都是门禁**，都在 release.yml ci-gate 的必需清单里：
+# 两个作业都是门禁，都在 release.yml ci-gate 的必需清单里：
 #   · hm-browser —— hm-browser 的 `cargo fmt --check` / `cargo clippy -D warnings` / `cargo test`（用例数
 #     不写死；不起浏览器）。它是自带 [workspace] 的独立工作区（根 Cargo.toml 的 exclude），rust.yml 根上的 fmt / clippy /
 #     test 都管不到它（同 hm-ui）；
 #   · cascade-smoke-rs —— 下面说的真 Chrome 冒烟。冒烟前用 hm-app 的 ignored 导出用例现生成设置页 schema
-#     （HM_SMOKE_SETTINGS_SCHEMA），要设置页 schema 的各条不因缺夹具记 SKIP（M8）。
+#     （HM_SMOKE_SETTINGS_SCHEMA），要设置页 schema 的各条不因缺夹具记 SKIP。
 # 本工作流按路径触发：发版提交改 crates/hm-app/tauri.conf.json 的版本号，落在触发路径里，tag 指向的提交自然跑过；
 # 不改这些路径的提交可推 candidate/<完整 SHA> 标签补验同一提交，或通过手动入口指定候选 SHA。
 #
-# 转必过（2026-10-10 用户裁定，不等原定的「CI 上连续 3 次与 JS 版逐条对拍」；审阅登记 NEW-GW-01：删锁后的替代覆盖
-# 原先只在编排者本地门禁硬性，CI 上冒烟红了不拦）：作业与步骤都不设 continue-on-error，任何一步红作业就红，
+# 作业与步骤都不设 continue-on-error，任何一步红作业就红，
 # ci-gate 与分支保护据此拦。红了照样看得见：Summarize 与上传 summary.json 用 always()；schema 导出红了冒烟照跑
 # （其余各条结果照出），但作业仍红（要设置页 schema 的各条 SKIP 不算过）。
 # 红了先看什么（按顺序）：
@@ -37,16 +35,14 @@
 # 浏览器）；编排者本机冒烟（aarch64，Playwright chromium-1228 自编版，报 149.0.7827.0）同一主版本。运行库按
 # playwright-core 1.61.1 nativeDeps 的 ubuntu24.04-x64 chromium 段装（t64 包名）；字体补齐同一表的 tools 段（JS 版
 # 的文字度量来自它们，CJK 是 fonts-wqy-zenhei），两边排版条件一致。Chrome 版本写进作业摘要。
-# 升版本：步骤里 CFT_VERSION / CFT_URL / CFT_SHA256 三处一起改（sha256 自己下包算）；JS 版已删，不再有对拍约束。
+# 升版本：步骤里 CFT_VERSION / CFT_URL / CFT_SHA256 三处一起改，sha256 须从实际下载包计算。
 #
-# 2026-10-10（r15，用户裁定删 TS、去 JS 工具链）：JS 工具链安装与两个 JS 构建步骤删除，前端产物改为「Build xtask」
-# （cargo build --locked -p xtask）后跑与 tauri.conf.json 的 beforeBuildCommand 逐字相同的
+# 前端产物先经「Build xtask」（cargo build --locked -p xtask），再跑与
+# tauri.conf.json 的 beforeBuildCommand 相同的
 # `cargo xtask build-ui && cargo xtask stage-tauri && cargo xtask verify-bundle`（release 档，与出货同口径）。
-# 触发路径去掉已删的 src/shared 与三个 scripts/*.mjs、scripts/cascade-smoke（tauri-mock.js 已挪进
-# crates/hm-browser/assets），加 xtask/**；src/renderer 仍有样式 / 图标 / 资源进 hm-ui，保留。
-# 并存期原文见 `git show d207e510:.github/workflows/cascade-smoke-rs.yml`。
+# 触发路径覆盖 xtask/** 与 crates/**；src/renderer 的样式 / 图标 / 资源也是 hm-ui 构建输入。
 #
-# E1-02：uses: 一律钉 40 位 commit SHA，行尾注释写版本号（全部沿用仓库里已钉的版本，不新增 action）。
+# uses: 一律钉 40 位 commit SHA，行尾注释写版本号（全部沿用仓库里已钉的版本，不新增 action）。
 name: Cascade smoke (Rust)
 
 on:
@@ -153,12 +149,10 @@ jobs:
   cascade-smoke-rs:
     name: cascade smoke (hm-browser)
     runs-on: ubuntu-24.04
-    # JS 版的 45 分钟（hm-ui release 构建 + 源码装 trunk）之上，再加 hm-browser 冷编（chromiumoxide 的 CDP 生成代码，
-    # 2 核估 5–10 分钟，rust-cache 命中后约 1 分钟）与装字体——45 → 60，超时只是止损上限。
-    # M8 再加 hm-app 冷编（导设置页 schema：Tauri + reqwest 一整棵依赖树的 dev 档，2 核估 15–25 分钟，缓存命中后
-    # 只编 hm-app 自身约 2–3 分钟）——60 → 90
+    # 包含 hm-browser、hm-ui release 和用于导出设置 schema 的 hm-app 构建，以及浏览器/字体安装；
+    # 90 分钟是整作业的止损上限，不是各步骤的耗时承诺。
     timeout-minutes: 90
-    # 必过（2026-10-10 用户裁定，见头注释）：作业与步骤都不设 continue-on-error
+    # 必过：作业与步骤都不设 continue-on-error
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
       - name: Verify candidate identity
@@ -170,20 +164,20 @@ jobs:
       - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2.9.3
         with:
           # hm-ui 与 hm-browser 都是自带 [workspace] 的独立工作区（根 Cargo.toml 的 exclude），target 各在 crate 目录下；
-          # 根工作区一行是 M8 导 schema 编的 hm-app（dev 档，只为它的一个 ignored 用例）
+          # 根工作区一行是导 schema 编的 hm-app（dev 档，只为它的一个 ignored 用例）
           workspaces: |
             crates/hm-ui -> target
             crates/hm-browser -> target
             . -> target
           # trunk 首次构建时从 GitHub Releases 下载的 wasm-bindgen-cli / binaryen
           cache-directories: ~/.cache/trunk
-          # r14-infra 同口径：release 档 hm-ui 带 --remap-path-prefix（RUSTFLAGS 进 cargo 指纹），映射口径变了就改这个
+          # release 档 hm-ui 带 --remap-path-prefix（RUSTFLAGS 进 cargo 指纹），映射口径变了就改这个
           # 后缀换键（与 rust.yml package 作业两处一起改），映射定义见 xtask/src/tasks/build_ui.rs 的 REMAP_*。
           # hm-browser 不另加后缀：它的依赖与 profile 都写在 crates/hm-browser/Cargo.{toml,lock}，rust-cache 的自动键
           # 本就按仓库里全部 Cargo.toml / Cargo.lock 的哈希换；只有改了构建口径而这两个文件没变时才需要动这里
           key: hm-ui-remap-v1
           cache-on-failure: true
-      # hm-browser 先编：编不过（含 r15-smoke-rs 还没合入、crate 不在的时候）就不花时间构建前端。
+      # hm-browser 先编：编译失败时不再构建前端。
       # dev 档：冒烟只是驱动浏览器，不比快慢；依赖不带调试信息由 crate 自己的 [profile.dev] 管
       - name: Build hm-browser
         id: build
@@ -277,7 +271,7 @@ jobs:
         id: smoke
         if: ${{ success() || (!cancelled() && steps.schema.outcome == 'failure') }}
         run: crates/hm-browser/target/debug/hm-browser cascade-smoke --out target/cascade-smoke
-      # 失败可见（同 JS 版）：作业摘要逐条 PASS / FAIL / SKIP + 每条 FAIL 一条 ::error 注解；有失败时本步标红（作业已因
+      # 失败可见：作业摘要逐条 PASS / FAIL / SKIP + 每条 FAIL 一条 ::error 注解；有失败时本步标红（作业已因
       # Run 红而红，这里只是把结论写清楚）。summary.json 缺失（套件中途崩了 / 浏览器没起来 / 超时被取消）也按失败报；
       # Run 根本没跑（hm-browser 没编出来、装浏览器或前端构建红了）时没有可汇总的，跳过
       - name: Summarize cascade smoke (job summary + annotations)

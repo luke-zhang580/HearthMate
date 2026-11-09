@@ -4,7 +4,7 @@
 linker = "x86_64-w64-mingw32-gcc"
 ar = "x86_64-w64-mingw32-ar"
 
-# cargo xtask <任务>：仓库脚本的 Rust 实现（xtask/，IR2 C.md §5.1 批 0 ④）
+# cargo xtask <任务>：仓库脚本的 Rust 实现（xtask/）
 [alias]
 xtask = "run --package xtask --"
 # 离线生成器（build-cards-snapshot / build-related-snapshot / build-assemble-snapshot）只在 xtask 的 gen 特性下编

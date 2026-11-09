@@ -1,4 +1,4 @@
-# hm-domain 专用 clippy 配置（WP-2C P0-2）。
+# hm-domain 专用 clippy 配置。
 #
 # clippy 只认离 crate 最近的那一份 clippy.toml、不与上层合并，所以根目录 clippy.toml 的三项必须原样带上
 # （xtask 用例 `repo_locks::hm_domain_clippy_toml_carries_the_root_config` 逐项对拍，根目录改了这里跟着改）。

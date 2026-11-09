@@ -60,7 +60,7 @@ jobs:
       # 先按 --locked 编 xtask（cargo xtask 别名不带 --locked）。
       - name: Build xtask
         run: cargo build --locked -p xtask
-      # crates/hm-memory：应用本体按 lib 进程内调用（REVIEW §3.1），这里按 msvc 目标出外部工具用的 HmReader.exe。
+      # crates/hm-memory：应用本体通过 hm-app 的 hm-memory lib 依赖在进程内调用，这里按 msvc 目标出外部工具用的 HmReader.exe。
       # 产物名按二进制哈希取，旧件被本步清掉，只上传本次的产物与 current.json。
       - name: Build sidecar
         run: cargo xtask build-sidecar --out-dir build/sidecar-dist

@@ -11,15 +11,12 @@
 # （CI 下 build-ui 自动加 `--locked`，锁文件没跟上即红）；它的 fmt / wasm32 clippy / 原生单测在 CI（rust.yml）与本地
 # pre-push 里按 `--manifest-path crates/hm-ui/Cargo.toml` 单独跑。
 #
-# 版本钉死（leptos 写成 "=0.x.y"）：本机 cargo 缓存里没有任何 leptos 版本，按 crates.io
-# 索引选 0.8 系最新稳定版 0.8.20（2026-06-25 发布；0.9 仍是 beta）。首次构建需联网拉取 Leptos 一系
-# （leptos_macro / tachys / reactive_graph / server_fn …）。wasm-bindgen / js-sys / web-sys 钉在本机
-# 缓存里已有、根工作区 Cargo.lock 同款的 0.2.128 / 0.3.105：trunk 按 Cargo.lock 里的 wasm-bindgen
-# 版本取同版 wasm-bindgen-cli，两边必须逐版一致。
+# 版本显式钉死：leptos =0.8.20，wasm-bindgen =0.2.128，js-sys / web-sys =0.3.105。
+# 独立 Cargo.lock 固定依赖解析结果；构建环境缺少依赖缓存时须先取得锁定版本。
+# trunk 按 Cargo.lock 里的 wasm-bindgen 版本取同版 wasm-bindgen-cli，两边必须一致。
 #
 # 依赖 `hm-contract = { path = "../hm-contract" }`（只依赖 serde / serde_json /
-# indexmap，wasm32 可编），PoC 的 src/contract.rs 镜像类型已删。加这条 path 依赖会让 cargo 重写
-# 本 crate 的 Cargo.lock（新增 hm-contract 一项），由编排者首次构建时生成并提交，实现代理不手改。
+# indexmap，wasm32 可编），与宿主共用渲染契约。该 path 依赖也登记在本 crate 的独立 Cargo.lock 中。
 [package]
 name = "hm-ui"
 description = "HearthMate 渲染层 WASM 重写（Leptos CSR）：主窗包（壳 + 反馈 + 各页）与悬浮层包（悬浮层 / 状态页 PoC 与帧耗时打点）"
