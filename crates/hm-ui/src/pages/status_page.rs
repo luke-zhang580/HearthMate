@@ -1,9 +1,8 @@
-//! M-01 状态页（`#tab-status`，对照 `src/renderer/index.html` 2253–2569 与 `app.ts` 的 `renderStatus` /
-//! `renderStatusHero` / `layoutHeroActions` / `renderSessionMetrics` / `bindStatusEvents`）。
+//! 状态页（`#tab-status`）。
 //!
 //! 数据全读宿主 `StatusVM.page`（`StatusPageVM`）：每行说哪句、
 //! 什么色档、显不显、给什么动作、结论条复述哪行、会话条三格看哪个桶，宿主都判定好了——这里**只排版**，不重判。
-//! 渲染层自己做的只有宿主报告 §7 列明的几件：
+//! 渲染层自己做的只有下面几件：
 //! - `st-http-overlay` 就绪时宿主给 info + 空文案（地址带 token、不进广播帧）：这里拉 `get-http-overlay-url`，拉到前
 //!   这一行收起，拿到后改写成 ok + 脱敏地址；
 //! - 结论条「≤3 颗平铺、溢出不止一颗才进『更多』」与常驻四颗（预览 / 刷新 / 日志 / 诊断）的排版；
@@ -12,7 +11,7 @@
 //! 页面是首页：页头（标题旁写今天的日期 + 预览）→ `#onboard-card` → `.status-hero`（只在警告 / 出错时出现）→ 当前卡组 +
 //! 今日会话（`#status-session-strip`）→ 上一局 + 快捷操作 → 今日会话回顾 → 「系统状态」抬头 → 四个
 //! `.st-group`（28 行 `.kv`，DOM 顺序固定，不在 VM 里的行加 `.hidden`；正常时随抬头收起）→ `#status-tip`。
-//! 28 行走同一个行组件（[`row_view`]），卡片在 [`home`]。首帧前保持 index.html 的初值（骨架 `.skel`、初始显隐）。
+//! 28 行走同一个行组件（[`row_view`]），卡片在 [`home`]。首帧前值位放骨架 `.skel`，显隐按行表的 `shown`。
 //!
 //! 对外接口：[`StatusPage`]（壳的 `Tab::Status` 路由）、[`sidebar_status`]（侧栏健康胶囊 / 就绪进度 + 状态页全局钩子）、
 //! [`open_about`]（「关于」对话框：侧栏版本号 / 更新横幅也用）；给 `pages::onboarding` 用的 [`Env`] /
@@ -36,7 +35,7 @@ use wasm_bindgen::JsCast;
 
 pub(crate) use self::about::open_about;
 pub(crate) use self::actions::{action_button, report_refused, set_ui_mode, write_setting, Env};
-// 「打开日志目录」不带按钮 loading 态（壳的「战绩没能保存」toast 动作，C8）
+// 「打开日志目录」不带按钮 loading 态（壳的「战绩没能保存」toast 动作，见 `app::lost_matches`）
 pub(crate) use self::actions::open_logs_dir;
 // 浏览器源地址脱敏（设置页主播组同用）
 pub(crate) use self::model::masked_http_overlay_url;
@@ -51,7 +50,7 @@ use crate::bridge;
 use crate::i18n::Tr;
 use crate::ui_text;
 
-/* ───────────────────────── 行表（index.html 的 DOM 顺序） ───────────────────────── */
+/* ───────────────────────── 行表（与宿主 row_slots 同序） ───────────────────────── */
 
 /// 一行 `.kv`：外层 id（只有部分行有）、`.v` 的 id（= 宿主 `StatusPageRowVM.id`）、`.k` 的文案键、首帧前是否露出。
 struct RowSpec {
@@ -218,7 +217,7 @@ static GROUPS: [GroupSpec; 4] = [
 /// 浏览器源一行的 `.v` id（就绪时由渲染层改写成脱敏地址）。
 const HTTP_OVERLAY_ROW: &str = "st-http-overlay";
 
-/// 会话条右侧三格：`data-metric`、单人桶标签键（没有桶时的标签，TS `setMetricLabels(false)`）、值的 id。
+/// 会话条右侧三格：`data-metric`、单人桶标签键（没有桶时的标签）、值的 id。
 const SESSION_METRICS: [(&str, &str, &str); 3] = [
     ("bgAvg", "session.metric.bgAvg", "st-session-bgavg"),
     ("bgTop4", "session.metric.bgTop4", "st-session-bgtop4"),
@@ -240,7 +239,7 @@ struct RowModel {
     actions: Vec<StatusActionVM>,
 }
 
-/// 一行的三态：首帧前（index.html 初值）/ 收起 / 露出。
+/// 一行的三态：首帧前（显隐按行表的 `shown`）/ 收起 / 露出。
 #[derive(Clone, Debug, PartialEq)]
 enum RowState {
     Pending,
@@ -284,7 +283,7 @@ fn skel() -> impl IntoView {
     view! { <span class="skel"></span> }
 }
 
-/// OBS 浏览器源地址（拉取式，TS `maybeRefetchHttpOverlayUrl`）：开关 / 就绪 / 端口变了才重拉，序号丢弃乱序旧回包。
+/// OBS 浏览器源地址（拉取式）：开关 / 就绪 / 端口变了才重拉，序号丢弃乱序旧回包。
 /// 设置页主播组的浏览器源地址同用这一份。
 pub(crate) fn http_overlay_url(ctx: AppCtx) -> RwSignal<Option<String>> {
     let url = RwSignal::new(None::<String>);
@@ -570,7 +569,7 @@ fn hero_buttons(
         .collect_view()
 }
 
-/// 「更多」菜单：点完一项即收起（TS `heroMenu` 的 click → `heroMore.open = false`）。
+/// 「更多」菜单：点完一项即收起。
 fn close_details(ev: &web_sys::MouseEvent) {
     let details = ev
         .current_target()
@@ -628,7 +627,7 @@ fn hero(env: Env, page: PageMemo, lang: Memo<String>) -> impl IntoView {
     let logs_busy = RwSignal::new(false);
     let lead_tip = move || lead.with(|t| (!t.is_empty()).then(|| t.clone()));
     let more_hidden = move || fixes.with(Vec::is_empty);
-    // 菜单不再用时顺手收起（TS `if (!menuUsed) more.open = false`）
+    // 菜单不再用时顺手收起
     Effect::new(move |_| {
         if more_hidden() {
             if let Some(more) = web_sys::window()
@@ -666,7 +665,7 @@ fn hero(env: Env, page: PageMemo, lang: Memo<String>) -> impl IntoView {
 
 /* ───────────────────────── 今日会话指标条 ───────────────────────── */
 
-/// `#status-session-strip`（首页的「今日会话」卡，TS `renderSessionStrip`）：首格 W-L 大数 + 副行；其后三格战棋指标
+/// `#status-session-strip`（首页的「今日会话」卡）：首格 W-L 大数 + 副行；其后三格战棋指标
 /// （今天没打战棋时整组收起，Duo 桶换标签）。
 fn session_strip(tr: Tr, page: PageMemo, ready: Memo<bool>, lang: Memo<String>) -> impl IntoView {
     let session = Memo::new(move |_| page.with(|p| p.as_ref().map(|p| p.session.clone())));
@@ -849,7 +848,7 @@ mod tests {
     use super::*;
     use crate::test_support::tr_with;
 
-    /// 行表与宿主 `hm_domain::status_page::row_slots`（WP-2C 下沉）同序同组（28 个 `.v` id，index.html 的 DOM 顺序）
+    /// 行表与宿主 `hm_domain::status_page::row_slots` 同序同组（28 个 `.v` id）
     #[test]
     fn row_table_matches_host_slots() {
         let ids: Vec<(&str, StatusGroup)> = GROUPS
@@ -887,7 +886,7 @@ mod tests {
             ("st-autolaunch", StatusGroup::System),
         ];
         assert_eq!(ids, expect);
-        // 外层 id 一律是 `<.v id>-row`；首帧前露出的只有 index.html 里不带 hidden 的七行
+        // 外层 id 一律是 `<.v id>-row`；首帧前露出（`shown`）的只有下面这七行
         for g in &GROUPS {
             for r in g.rows {
                 if let Some(row_id) = r.row_id {
@@ -980,7 +979,7 @@ mod tests {
         assert_eq!(m.actions.len(), 1);
     }
 
-    /// TS `tipRaw`：原文进悬停（可见文案已含时不补）
+    /// 原文进悬停（可见文案已含时不补）
     #[test]
     fn row_tip_appends_raw_diagnostics() {
         let tr = tr_with(&[

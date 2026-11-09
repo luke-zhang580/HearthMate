@@ -1,10 +1,9 @@
-//! 战绩明细行（对照 `appMatches/detail.ts`；单局「留牌对比」对照 `appMatches/mulligan.ts` 的
-//! `renderMatchMulligan`）：卡组名 / 赛制 / 先后手、留牌对比、时间轴 + 逐步回放、操作（导入对手卡组 /
-//! 导出回放 / 逐回合复盘）、复盘区、双方出牌与笔记。
+//! 战绩明细行：卡组名 / 赛制 / 先后手、单局留牌对比、时间轴 + 逐步回放、操作（导入对手卡组 / 导出回放 /
+//! 逐回合复盘）、复盘区、双方出牌与笔记。
 //!
 //! 单局留牌对比只读宿主行上的 `mulliganView`（起手逐张留 / 换、调度时建议、是否一致、换入、一致张次都由宿主
-//! 派生），前端不再现算 `mulliganDecisions`。笔记失焦保存（乐观更新 + 失败回滚 + 三态提示，
-//! §5.5 / §4.1；按键代次 + 同键串行，旧回包不撤销新结果，审阅 A04）；归档行只读并说明原因。
+//! 派生），前端不现算。笔记失焦保存（乐观更新 + 失败回滚 + 三态提示；
+//! 按键代次 + 同键串行，旧回包不撤销新结果）；归档行只读并说明原因。
 
 use std::collections::HashSet;
 use std::sync::Arc;
@@ -61,7 +60,7 @@ fn deck_label(tr: Tr, m: &MatchDetailReply, gt: Option<&str>) -> Option<String> 
     deck_name_or_mode(tr, name, gt, is_arena_type(gt))
 }
 
-/// 「标签：值」一行（`matches.detailField`，UI-16：英文半角冒号 + 空格）。
+/// 「标签：值」一行（`matches.detailField`：英文半角冒号 + 空格）。
 fn detail_field(tr: Tr, label: &str, value: &str) -> String {
     tr.fmt("matches.detailField", &[("label", label), ("value", value)])
 }
@@ -86,7 +85,7 @@ fn meta_lines(tr: Tr, m: &MatchDetailReply) -> (Option<String>, Option<String>) 
     (format, coin)
 }
 
-/// 本局留牌对比（`renderMatchMulligan`）：起手逐张「留 / 换」+ 调度时建议 + 换入；没有调度记录不占行。
+/// 本局留牌对比：起手逐张「留 / 换」+ 调度时建议 + 换入；没有调度记录不占行。
 fn mulligan_view(tr: Tr, vm: &MatchMulliganViewVM) -> Option<AnyView> {
     if vm.decisions.is_empty() {
         return None;
@@ -228,7 +227,7 @@ fn import_button(tr: Tr, key: String) -> impl IntoView {
     }
 }
 
-/// 「导出回放」：成功 / 取消 / 失败都给反馈，按钮只进 loading 态（§4.3）。
+/// 「导出回放」：成功 / 取消 / 失败都给反馈，按钮只进 loading 态。
 fn export_button(tr: Tr, key: String) -> impl IntoView {
     let busy = RwSignal::new(false);
     let on_click = move |ev: web_sys::MouseEvent| {
@@ -279,7 +278,7 @@ fn export_button(tr: Tr, key: String) -> impl IntoView {
     }
 }
 
-/// 笔记保存提示（`setNoteHint`）。
+/// 笔记保存提示。
 fn hint_view(tr: Tr, hint: NoteHint) -> AnyView {
     match hint {
         NoteHint::None => {
@@ -300,7 +299,7 @@ fn hint_view(tr: Tr, hint: NoteHint) -> AnyView {
             </span>
         }
         .into_any(),
-        // 失败必须打断读屏（§4.1「成功与失败永远不能长得一样」）
+        // 失败必须打断读屏：成功与失败永远不能长得一样
         NoteHint::Failed => view! {
             <span class="match-note-hint err" role="alert" aria-live="assertive">
                 {icon("i-err-f", "ic sm f")}
@@ -751,7 +750,7 @@ mod tests {
 
     #[test]
     fn note_newer_success_survives_older_failure() {
-        // 审阅 A04 复现：空 → A 失焦 → B 失焦（A 在途，B 待发）→ A 失败 → B 成功：始终显示 B，不回落到记录值
+        // 空 → A 失焦 → B 失焦（A 在途，B 待发）→ A 失败 → B 成功：始终显示 B，不回落到记录值
         let mut slot = store::NoteSlot::default();
         let a = sent(&mut slot, "A");
         assert_eq!(store::begin_note(&mut slot, "B".into()), None);

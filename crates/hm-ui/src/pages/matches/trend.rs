@@ -1,17 +1,15 @@
-//! 趋势卡（`.matches-trend`，对照 `src/renderer/src/appMatches/charts.ts` 的 `renderMatchTrend` /
-//! `renderTrendGrid` / `trendTicks` / `renderRankSparkline` / `rankEndLabel` 与 `ui/rankText.ts` 的 `rankText`）。
+//! 趋势卡（`.matches-trend`）。
 //!
 //! - 月度柱读 `summary.monthTrend`（宿主已算好柱高、胜率、跨年标记与纵轴刻度）：这里只拼 `MM` / `MM 'YY`
 //!   标签、`toFixed` 与百分比定位；
 //! - 段位折线 `#matches-rank-chart` 读 `summary.rankSeries`（宿主按摘要的整个筛选范围选赛制、打分、取末点
-//!   段位，≤ 2000 点），`omitted > 0` 时标题补「显示最近 n 场（共 m 场）」（R-18 改按宿主口径）；
+//!   段位，≤ 2000 点），`omitted > 0` 时标题补「显示最近 n 场（共 m 场）」；
 //! - 摘要缺席时柱图写一行「统计加载中…」/「统计暂不可用」（横排列容器放不进骨架行）；摘要 `total = 0`
 //!   时整卡 `display:none`；摘要缺席且已加载记录里没有非战棋局（含还没有记录——首页拉取失败
-//!   且无缓存）时同样收起（[`charts_collapsed`]，`renderChartsPending` 的 `hasConstructed`，w-d2b D-2）。
+//!   且无缓存）时同样收起（[`charts_collapsed`]）。
 //!
-//! DOM：有柱时刻度容器 `#matches-trend-ticks` 挂进柱图容器里（与网格线同一坐标系，TS 把 index.html 里那个
-//! 兄弟节点搬进去），柱图容器补 `position:relative` / `role=img` / `aria-label`；没有柱时刻度容器留在
-//! `.axis` 之后（空，同 TS 首屏）。
+//! DOM：有柱时刻度容器 `#matches-trend-ticks` 挂进柱图容器里（与网格线同一坐标系），柱图容器补
+//! `position:relative` / `role=img` / `aria-label`；没有柱时刻度容器留在 `.axis` 之后（空）。
 
 use crate::app::MainMatchSummary as MatchSummary;
 use hm_contract::types::{MatchMonthTrendVM, MatchRankSeriesVM, RankLabelVM, RankTier};
@@ -67,7 +65,7 @@ enum TrendBody {
     Bars(TrendBars),
 }
 
-/// 柱下标签：`ym.slice(5)`；与上一根不同年时补 `'YY`（§5.5）。
+/// 柱下标签：`ym.slice(5)`；与上一根不同年时补 `'YY`。
 fn trend_label(ym: &str, year_mark: bool) -> String {
     let month = ym.get(5..).unwrap_or_default();
     if year_mark {
@@ -118,9 +116,9 @@ fn trend_bars(tr: Tr, trend: &MatchMonthTrendVM) -> Option<TrendBars> {
     Some(TrendBars { cols, ticks, aria })
 }
 
-/// 趋势卡 / 四宫格整块收起（TS `renderMatchCharts` 两处 `style.display = 'none'`）：摘要在手时看
+/// 趋势卡 / 四宫格整块收起：摘要在手时看
 /// `!summary.total`（非战棋 0 局）；摘要缺席（在途 / 失败退避中）时看已加载记录里有没有非战棋局
-///（`renderChartsPending` 的 `hasConstructed`：有就留位置给骨架，摘要一到不整页跳动；没有——只有战棋局或
+///（有就留位置给骨架，摘要一到不整页跳动；没有——只有战棋局或
 /// 还没有记录——就与「摘要 total = 0」一样收起）。四宫格（[`super::bar_stats`]）共用这一条。
 pub(super) fn charts_collapsed(summary_total: Option<i64>, has_constructed: bool) -> bool {
     match summary_total {
@@ -151,7 +149,8 @@ fn tier_key(tier: RankTier) -> &'static str {
     }
 }
 
-/// `rankText`：`传说 #1234` / `钻石 5`；读不出段位为空串。
+/// 段位文字（与宿主 `hm_domain::status_page` 的 `rank_text` 同口径）：`传说 #1234` / `钻石 5`；
+/// 读不出段位为空串。
 pub(crate) fn rank_label_text(tr: Tr, label: Option<&RankLabelVM>) -> String {
     let Some(label) = label else {
         return String::new();
@@ -214,7 +213,7 @@ pub(crate) fn showing_latest(tr: Tr, shown: usize, omitted: i64) -> String {
     )
 }
 
-/// 段位折线（`renderRankSparkline`）：少于 2 个点不画（整块收起）。
+/// 段位折线：少于 2 个点不画（整块收起）。
 fn rank_chart(tr: Tr, s: &MatchRankSeriesVM) -> Option<RankChart> {
     let n = s.points.len();
     if n < 2 {
@@ -400,7 +399,7 @@ fn trend_tables(tr: Tr, lang: &str, summary: &MatchSummary) -> AnyView {
     view! { {months} {ranks} }.into_any()
 }
 
-/// 趋势卡（index.html `.card.stats-card.matches-trend.chart` 1:1，含 `#matches-rank-chart`）。
+/// 趋势卡（`.card.stats-card.matches-trend.chart`，含 `#matches-rank-chart`）。
 #[component]
 pub(crate) fn MatchesTrendCard() -> AnyView {
     let ctx = use_app();
@@ -528,7 +527,7 @@ mod tests {
 
     #[test]
     fn trend_bars_follow_the_host_projection() {
-        // rendererCharts.test.ts「趋势图纵轴…（UI-12）」：max 7 → 刻度 7 / 4 / 0，4 按 4/7 定位
+        // 趋势图纵轴：max 7 → 刻度 7 / 4 / 0，4 按 4/7 定位
         let tr = crate::test_support::tr_locale("zh-CN");
         let trend = MatchMonthTrendVM {
             max: 7,
@@ -564,7 +563,7 @@ mod tests {
             ("1", "1", "2"),
             "负 / 平 / 胜三段"
         );
-        // 同 TS 用例的写法：`${(1 - 4 / 7) * 100}%`
+        // 期望值：`js_num((1 - 4/7) * 100)` 再接 `%`
         let mid = format!("{}%", js_num((1.0 - 4.0 / 7.0) * 100.0));
         assert_eq!(
             m.ticks.iter().map(|t| t.top.as_str()).collect::<Vec<_>>(),
@@ -601,7 +600,7 @@ mod tests {
         );
     }
 
-    /// TS `renderMatchCharts` / `renderChartsPending` 的显隐两分支（w-d2b D-2）。
+    /// 趋势卡 / 四宫格的显隐两分支：摘要在手只看非战棋局数，摘要缺席看已加载记录。
     #[test]
     fn charts_collapse_follows_summary_then_loaded_rows() {
         // 摘要在手：只看非战棋局数，已加载记录不参与

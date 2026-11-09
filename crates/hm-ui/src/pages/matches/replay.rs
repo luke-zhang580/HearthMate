@@ -1,8 +1,7 @@
-//! 明细行的时间轴与逐步回放（对照 `appMatches/replay.ts`；游标 / 方向键目标口径照 `src/shared/matches.ts`
-//! 的 `playsThroughStep` / `countPlaysByCard` / `replayArrowTarget` / `dropReplayCursor`）。
+//! 明细行的时间轴与逐步回放。
 //!
 //! 游标按战绩键存在页内状态（`steps`，保插入序）：进入逐步回放时整条时间轴换结构（多出步进条与「至此打出」），
-//! 单步只改高亮 / 控件 / 累计出牌（细粒度信号，TS 的 `applyMatchReplayDom`）。自动播放 900 ms 一步，走到
+//! 单步只改高亮 / 控件 / 累计出牌（细粒度信号）。自动播放 900 ms 一步，走到
 //! 最后一步、行被折叠或离开本页即停。方向键只驱动仍展开的步进行，焦点在输入控件里不接管。
 
 use std::cell::RefCell;
@@ -36,22 +35,22 @@ fn clamp_step(step: i64, len: usize) -> i64 {
     step.clamp(0, (len as i64 - 1).max(0))
 }
 
-/// 单步写游标的目标（`setMatchReplayStep`）：空时间轴不写（`None`），否则夹进 `0..len`。
+/// 单步写游标的目标：空时间轴不写（`None`），否则夹进 `0..len`。
 fn step_target(raw: i64, len: usize) -> Option<i64> {
     (len > 0).then(|| clamp_step(raw, len))
 }
 
-/// 「上一步」不可用：已在第一步（TS `prev.disabled = step <= 0`）。
+/// 「上一步」不可用：已在第一步。
 fn prev_disabled(cur: i64) -> bool {
     cur <= 0
 }
 
-/// 「下一步」不可用：已在最后一步（TS `next.disabled = step >= events.length - 1`；空时间轴同样不可用）。
+/// 「下一步」不可用：已在最后一步（空时间轴同样不可用）。
 fn next_disabled(cur: i64, len: usize) -> bool {
     cur >= len as i64 - 1
 }
 
-/// 自动播放的下一拍（`tickMatchReplayPlay`）：行已折叠、时间轴为空或已到最后一步 → `None`（停）；否则走一步。
+/// 自动播放的下一拍：行已折叠、时间轴为空或已到最后一步 → `None`（停）；否则走一步。
 fn tick_step(open: bool, len: usize, cur: i64) -> Option<i64> {
     (open && len > 0 && !next_disabled(cur, len)).then_some(cur + 1)
 }
@@ -64,12 +63,12 @@ fn put_step(steps: &mut Vec<(String, i64)>, key: &str, step: i64) {
     }
 }
 
-/// 折叠一行时删掉它的游标（`dropReplayCursor`）。
+/// 折叠一行时删掉它的游标。
 pub(super) fn drop_step(steps: &mut Vec<(String, i64)>, key: &str) {
     steps.retain(|(k, _)| k != key);
 }
 
-/// 方向键的目标行（`replayArrowTarget`）：优先当前焦点；否则最近一个仍展开且在步进态的行。
+/// 方向键的目标行：优先当前焦点；否则最近一个仍展开且在步进态的行。
 fn arrow_target(
     focus: &str,
     steps: &[(String, i64)],
@@ -122,7 +121,7 @@ fn events_len(key: &str) -> Option<usize> {
     })
 }
 
-/// `setMatchReplayStep`：夹住后写游标并把方向键焦点给这一行。
+/// 单步：夹住后写游标并把方向键焦点给这一行。
 fn set_step(key: &str, raw: i64, len: usize) {
     let Some(step) = step_target(raw, len) else {
         return;
@@ -131,7 +130,7 @@ fn set_step(key: &str, raw: i64, len: usize) {
     book(|b| b.replay_focus = key.to_owned());
 }
 
-/// 进入 / 退出逐步回放（`toggleMatchReplay`）。
+/// 进入 / 退出逐步回放。
 fn toggle_replay(key: &str) {
     let stepping = sto(|s| s.steps.with_untracked(|v| step_in(v, key).is_some()));
     if stepping {
@@ -148,7 +147,7 @@ fn toggle_replay(key: &str) {
     }
 }
 
-/// 停掉自动播放（`stopMatchReplayPlay`）。
+/// 停掉自动播放。
 pub(super) fn stop_play() {
     PLAY_TIMER.with_borrow_mut(|slot| {
         if let Some(handle) = slot.take() {
@@ -171,7 +170,7 @@ fn tick(key: &str, len: usize) {
     }
 }
 
-/// `startMatchReplayPlay`：先停掉别的行，再每 900 ms 走一步。
+/// 开始自动播放：先停掉别的行，再每 900 ms 走一步。
 fn start_play(key: String, len: usize) {
     stop_play();
     sto(|s| s.playing.set(Some(key.clone())));
@@ -215,7 +214,7 @@ fn on_arrow_key(ev: web_sys::KeyboardEvent) {
     ev.prevent_default();
 }
 
-/// 页面挂载时装上方向键监听；离开本页时摘掉监听并停掉自动播放（TS 切页签即停）。
+/// 页面挂载时装上方向键监听；离开本页时摘掉监听并停掉自动播放。
 pub(super) fn install() {
     let keys = window_event_listener(leptos::ev::keydown, on_arrow_key);
     on_cleanup(move || {
@@ -224,7 +223,7 @@ pub(super) fn install() {
     });
 }
 
-/// 只滚时间轴列表、不带动 `#content`（`scrollReplayCurrentIntoView`）。
+/// 只滚时间轴列表、不带动 `#content`。
 fn scroll_current_into_view(key: &str) {
     let Some(doc) = web_sys::window().and_then(|w| w.document()) else {
         return;
@@ -260,7 +259,7 @@ fn scroll_current_into_view(key: &str) {
 
 /* ───────────────────────── 视图 ───────────────────────── */
 
-/// 出牌列表（`renderPlayedList`）；旧记录无数据时占位。
+/// 出牌列表；旧记录无数据时占位。
 pub(super) fn played_list(tr: Tr, cards: &[MatchPlayedCard]) -> AnyView {
     if cards.is_empty() {
         return view! { <p class="hint">{tr.get("matches.noDetail")}</p> }.into_any();
@@ -277,7 +276,7 @@ pub(super) fn played_list(tr: Tr, cards: &[MatchPlayedCard]) -> AnyView {
     view! { <ul class="match-played-list">{items}</ul> }.into_any()
 }
 
-/// 「至此打出」（`fillReplayThrough`）。
+/// 「至此打出」。
 fn through_view(tr: Tr, events: &[MatchTimelinePlay], step: i64) -> impl IntoView {
     let blocks = [
         (MatchSide::Me, "matches.replayMine"),
@@ -303,7 +302,7 @@ fn through_view(tr: Tr, events: &[MatchTimelinePlay], step: i64) -> impl IntoVie
     }
 }
 
-/// 步进态的控件：上一步 / 下一步 / 位置 / 跳到回合 / 播放（`renderMatchTimeline` 的 stepping 分支）。
+/// 步进态的控件：上一步 / 下一步 / 位置 / 跳到回合 / 播放。
 fn step_controls(tr: Tr, row: &DetailRow, key: &str, step: Memo<Option<i64>>) -> impl IntoView {
     let events = events_of(row);
     let len = events.len();
@@ -491,7 +490,7 @@ fn timeline_list(tr: Tr, row: &DetailRow, key: &str, step: Memo<Option<i64>>) ->
     view! { <div class="match-timeline-list">{items}</div> }
 }
 
-/// 明细行的时间轴（`renderMatchTimeline`）：旧记录没有采集时不占行；采集了但无打出写一行说明。
+/// 明细行的时间轴：旧记录没有采集时不占行；采集了但无打出写一行说明。
 pub(super) fn timeline(tr: Tr, row: &DetailRow, key: &str) -> Option<AnyView> {
     let len = row.timeline.as_ref()?.len();
     let title = tr.get("matches.timeline");
@@ -633,7 +632,7 @@ mod tests {
         assert_eq!(plays_through(&events, 99, MatchSide::Opp).len(), 1);
     }
 
-    /// 上一步 / 下一步的可用边界（TS `replay.ts` 的 `prev.disabled = step <= 0` / `next.disabled = step >= len - 1`）：
+    /// 上一步 / 下一步的可用边界：
     /// 94da61de 修过「下一步」恒可用（`view!` 属性里的 `>` 被当成标签结束），这里锁住边界本身。
     #[test]
     fn step_buttons_disable_at_both_ends() {
@@ -646,7 +645,7 @@ mod tests {
         assert!(prev_disabled(0) && next_disabled(0, 0), "空时间轴");
     }
 
-    /// `setMatchReplayStep`：越界夹回两端（方向键 / 跳回合 / 上一步下一步都经这里），空时间轴不写游标。
+    /// 单步写游标：越界夹回两端（方向键 / 跳回合 / 上一步下一步都经这里），空时间轴不写游标。
     #[test]
     fn step_target_clamps_and_skips_empty_timelines() {
         assert_eq!(step_target(-1, 3), Some(0));
@@ -656,7 +655,7 @@ mod tests {
         assert_eq!(step_target(5, 0), None);
     }
 
-    /// `tickMatchReplayPlay`：900 ms 一步走到最后一步即停；行被折叠或时间轴为空立刻停。
+    /// 自动播放：900 ms 一步走到最后一步即停；行被折叠或时间轴为空立刻停。
     #[test]
     fn auto_play_walks_to_the_last_step_then_stops() {
         let mut cur = 0;

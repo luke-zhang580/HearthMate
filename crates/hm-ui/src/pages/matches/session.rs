@@ -1,9 +1,8 @@
-//! 今日会话回顾卡 `#matches-session`（对照 `src/renderer/src/appMatches/bgInsights.ts` 的
-//! `renderSessionReview` / `sessionBucket` / `sessionRecordText`）。
+//! 今日会话回顾卡 `#matches-session`。
 //!
 //! 数据只读整帧的 `state.session`（宿主 `SessionRecapVM`，「今日会话」开关 `settings.showSession` 打开时才看），
 //! 不依赖战绩页的筛选与摘要。胜负 / 连胜只算非战棋局（宿主同口径）；当天只打了战棋时卡片照样出现，
-//! 头部写「今日战棋 n 局，不计胜负」，下面只有战棋两组（单人 / Duo）。TS 的内容指纹由 `Memo` 按值比较代替。
+//! 头部写「今日战棋 n 局，不计胜负」，下面只有战棋两组（单人 / Duo）。内容没变不重画（`Memo` 按值比较）。
 
 use hm_contract::types::{SessionRecapVM, StreakResult};
 use leptos::prelude::*;
@@ -31,7 +30,7 @@ struct SessionModel {
     buckets: Vec<SessionBucket>,
 }
 
-/// 帧里要看的会话：开关关着时当没有（同 TS `state.settings.showSession ? state.session : null`）。
+/// 帧里要看的会话：开关关着时当没有。
 fn session_of(state: Option<&MainState>) -> Option<SessionRecapVM> {
     let s = state?;
     if s.settings.show_session {
@@ -139,7 +138,7 @@ fn bucket_view(tr: Tr, b: SessionBucket) -> impl IntoView {
     }
 }
 
-/// 今日会话回顾卡（index.html `#matches-session` 1:1）。
+/// 今日会话回顾卡（`#matches-session`）。
 #[component]
 pub(crate) fn MatchesSessionCard() -> AnyView {
     let ctx = use_app();

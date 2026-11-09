@@ -1,12 +1,10 @@
-//! 战绩页的折线小图（段位曲线 UI-13 / 战棋 MMR 曲线 F1-04 共用一份；对照
-//! `src/renderer/src/appMatches/sparkline.ts`）。
+//! 战绩页的折线小图（段位曲线 / 战棋 MMR 曲线共用一份）。
 //!
 //! svg 按 `preserveAspectRatio="none"` 铺满卡宽，线宽 `non-scaling-stroke`；末点圆与末点标注会被非等比缩放
 //! 拉成椭圆 / 扁字，所以是 HTML 按百分比定位的兄弟节点（样式见 main.css `.rank-spark*`）。文字替代写在外层
 //! `.rank-spark-wrap`（`role=img`），svg 与点 / 标注对读屏隐藏。
 //!
-//! 几何是纯排版（宿主只给点序列），算法与 TS 逐步同序（同一组 IEEE 运算，`toFixed` 走
-//! [`crate::pages::to_fixed`]），D2 截图逐像素可比。
+//! 几何是纯排版（宿主只给点序列），`toFixed` 走 [`crate::pages::to_fixed`]。
 
 use leptos::prelude::*;
 
@@ -21,7 +19,7 @@ const LABEL_BAND: f64 = 14.0;
 /// 标注横向可能盖住的末段宽度（viewBox 宽 320 的 30%）。
 const LABEL_SPAN: f64 = 96.0;
 
-/// 一条折线的全部几何（属性值已按 TS 拼好）。
+/// 一条折线的全部几何（属性值已拼好）。
 #[derive(Clone, Debug, PartialEq)]
 pub(crate) struct SparkGeom {
     /// `polygon.area` 的 `points`（首尾垂到底边闭合）
@@ -46,7 +44,7 @@ fn point(x: f64, y: f64) -> String {
     format!("{},{}", to_fixed(x, 1), to_fixed(y, 1))
 }
 
-/// 折线几何（`buildSparkline` 的数值部分）；空序列返回 `None`（TS 调用方恒给 ≥ 2 个值）。
+/// 折线几何；空序列返回 `None`。
 pub(crate) fn spark_geom(values: &[f64]) -> Option<SparkGeom> {
     if values.is_empty() {
         return None;
@@ -90,7 +88,7 @@ pub(crate) fn spark_geom(values: &[f64]) -> Option<SparkGeom> {
     })
 }
 
-/// `buildSparkline(values, ariaLabel, endLabel)`：`endLabel` 空串不画标注；空序列不出节点。
+/// 折线小图：`end_label` 空串不画标注；空序列不出节点。
 pub(crate) fn sparkline(values: &[f64], aria: String, end_label: String) -> Option<impl IntoView> {
     let SparkGeom {
         area,

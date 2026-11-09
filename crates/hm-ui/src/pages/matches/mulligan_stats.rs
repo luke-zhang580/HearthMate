@@ -1,13 +1,12 @@
-//! 留牌统计卡 `#matches-mulligan`（对照 `src/renderer/src/appMatches/mulligan.ts` 的**摘要级**部分：
-//! `renderMulliganStats` / `renderSelected` / `renderGroupLine` / `renderGroupTable`）。
+//! 留牌统计卡 `#matches-mulligan`：只做**摘要级**的留牌统计。
 //!
 //! 读 `MatchesCtx.summary.mulligan`（宿主全量口径，与其余汇总同一遍筛选）：按「卡组 × 对阵职业」选一组，逐张列
 //! 起手次数、留牌率、留下 / 换掉时胜率、与云端建议一致（没有数值的格子留空，样本少照常显示）。摘要没有
 //! `mulligan`（范围里没有带调度记录的对局）或摘要缺席时整卡隐藏。百分比读宿主的 `winRate` / `adviceRate` /
-//! `keepRate` / `keptWr` / `replacedWr`（r10 补缺，TS `pctOrNull`），前端只拼 `n%` 与 `a/b` 比值说明。
+//! `keepRate` / `keptWr` / `replacedWr`，前端只拼 `n%` 与 `a/b` 比值说明。
 //!
-//! 组的选择是本页的临时状态（不进筛选键、不重新拉取），与 TS 的模块级变量同寿命（`thread_local`）；组不在新数据里
-//! 时回到第一组。单局「留牌对比」（展开行，读 `MatchPageRow.mulliganView`）归 a 包的明细行。
+//! 组的选择是本页的临时状态（不进筛选键、不重新拉取），放在 `thread_local` 里；组不在新数据里
+//! 时回到第一组。单局「留牌对比」（展开行，读 `MatchPageRow.mulliganView`）归明细行（`matches::detail`）。
 
 use std::cell::RefCell;
 
@@ -55,7 +54,7 @@ fn pct_cell(rate: Option<i64>) -> String {
     rate.map(|rate| format!("{rate}%")).unwrap_or_default()
 }
 
-/// 选中的组：选中键不在数据里时取第一组（同 TS `find(...) ?? groups[0]`）。
+/// 选中的组：选中键不在数据里时取第一组。
 fn pick_group<'a>(m: &'a MulliganSummary, selected: &str) -> Option<&'a MulliganGroupStat> {
     m.groups
         .iter()
@@ -90,7 +89,7 @@ fn group_options(tr: Tr, m: &MulliganSummary) -> Vec<GroupOption> {
         .collect()
 }
 
-/// 组摘要行（`renderGroupLine`）：「n 局 · 胜率 x% · 与云端建议一致 y%（a/b 次决策）」；没有分出胜负（宿主不给胜率）时
+/// 组摘要行：「n 局 · 胜率 x% · 与云端建议一致 y%（a/b 次决策）」；没有分出胜负（宿主不给胜率）时
 /// 只写「n 局」。
 fn group_line(tr: Tr, g: &MulliganGroupStat) -> String {
     let games = g.games.to_string();
@@ -124,7 +123,7 @@ fn group_line(tr: Tr, g: &MulliganGroupStat) -> String {
     format!("{first} · {advice}")
 }
 
-/// 表格一行的数据（`renderGroupTable`）。
+/// 表格一行的数据。
 #[derive(Clone, Debug, PartialEq)]
 struct CardRowModel {
     card_id: String,
@@ -202,7 +201,7 @@ fn row_view(row: CardRowModel) -> impl IntoView {
     }
 }
 
-/// 留牌统计卡（index.html `#matches-mulligan` 1:1）。
+/// 留牌统计卡（`#matches-mulligan`）。
 #[component]
 pub(crate) fn MulliganStatsCard() -> AnyView {
     let tr = use_app().tr;
@@ -216,7 +215,7 @@ pub(crate) fn MulliganStatsCard() -> AnyView {
                 .and_then(|m| mulligan_model(tr, m, &sel))
         })
     });
-    // 组不在新数据里时回到第一组：选中键随之改写（同 TS 改写 selectedGroup），并记进底账
+    // 组不在新数据里时回到第一组：选中键随之改写，并记进底账
     Effect::new(move |_| {
         let shown = model.with(|m| m.as_ref().map(|m| m.selected.clone()));
         if let Some(key) = shown {

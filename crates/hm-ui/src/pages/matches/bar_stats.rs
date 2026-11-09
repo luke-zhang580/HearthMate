@@ -1,10 +1,9 @@
-//! `.stats-grid` 四张分桶卡（对照 `src/renderer/src/appMatches/charts.ts` 的 `renderMatchCharts`
-//! 四宫格段、`renderBarSummary` / `appendBarRow` / `durationOrdered` / `fillStatsPending`）。
+//! `.stats-grid` 四张分桶卡。
 //!
-//! 数据只读 `MatchesCtx.summary.barRows`（r10 补缺：宿主从 `byClass` / `vsClass` / `byCoin` / `byDuration` 派生的
-//! `WlBarRowVM`，行序、胜率、色阶、低样本都已算好；IR-H2-04：只算非战棋局）。摘要缺席时四卡给骨架（失败退避中
+//! 数据只读 `MatchesCtx.summary.barRows`（宿主从 `byClass` / `vsClass` / `byCoin` / `byDuration` 派生的
+//! `WlBarRowVM`，行序、胜率、色阶都已算好，只算非战棋局）。摘要缺席时四卡给骨架（失败退避中
 //! 写「统计暂不可用」）；摘要 `total = 0`（只有战棋局 / 筛到战棋）时整块 `display:none`，与趋势卡一致；
-//! 摘要缺席且已加载记录里没有非战棋局时也收起（[`super::trend::charts_collapsed`]，w-d2b D-2）。
+//! 摘要缺席且已加载记录里没有非战棋局时也收起（[`super::trend::charts_collapsed`]）。
 //! 前端只剩取词（职业 / 先后手 / 时长标签）与「色阶类名 → 形状类名」的映射。
 
 use crate::app::MainMatchSummary as MatchSummary;
@@ -18,7 +17,7 @@ use crate::app::use_app;
 use crate::i18n::Tr;
 use crate::pages::{t_enum, tip_kv_attrs};
 
-/// 四张卡（index.html 同序）。
+/// 四张卡（页面顺序见 `BarCard::ALL`）。
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 enum BarCard {
     ByClass,
@@ -63,7 +62,7 @@ impl BarCard {
         }
     }
 
-    /// 桶键 → 行标签（`renderMatchCharts` 的 `labelClass` / `labelCoin` / `labelDuration`）。
+    /// 桶键 → 行标签。
     fn label(self, tr: Tr, key: &str) -> String {
         match self {
             Self::ByClass | Self::VsClass => class_label(tr, key),
@@ -73,7 +72,7 @@ impl BarCard {
     }
 }
 
-/// 单行条形统计的数据（`appendBarRow` 的入参 + 已拼好的文案）。
+/// 单行条形统计的数据（含已拼好的文案）。
 #[derive(Clone, Debug, PartialEq)]
 pub(crate) struct BarRow {
     /// 大写职业键（挂 `.klass-tile.sm`）；未知职业 / 非职业桶为 `None`
@@ -89,8 +88,8 @@ pub(crate) struct BarRow {
     kv: Vec<(String, String)>,
 }
 
-/// 一行（`appendBarRow`）：读宿主算好的 `WlBarRowVM`（胜率 / 色阶；样本少照常显示）；`klass` 传原始
-/// 桶键（`_` / 空串不挂 tile，同 TS `klass && klass !== '_'`）。
+/// 一行：读宿主算好的 `WlBarRowVM`（胜率 / 色阶；样本少照常显示）；`klass` 传原始
+/// 桶键（`_` / 空串不挂 tile）。
 pub(crate) fn bar_row(tr: Tr, label: String, klass: Option<&str>, b: &WlBarRowVM) -> BarRow {
     let rate = b.rate;
     let (w, l, r) = (b.w.to_string(), b.l.to_string(), rate.to_string());
@@ -141,7 +140,7 @@ fn duration_label(tr: Tr, key: &str) -> String {
     }
 }
 
-/// 一张卡的全部行（`renderBarSummary` 的四处调用点）：行序照宿主（职业 / 先后手按局数降序，时长固定短 / 中 / 长）。
+/// 一张卡的全部行：行序照宿主（职业 / 先后手按局数降序，时长固定短 / 中 / 长）。
 fn card_rows(tr: Tr, s: &MatchSummary, card: BarCard) -> Vec<BarRow> {
     let Some(rows) = s.bar_rows.as_ref() else {
         return Vec::new();
@@ -156,7 +155,7 @@ fn card_rows(tr: Tr, s: &MatchSummary, card: BarCard) -> Vec<BarRow> {
         .collect()
 }
 
-/// 一行条形统计（label + track + 数值；形状是主通道、颜色是副通道 §3.8）。
+/// 一行条形统计（label + track + 数值；形状是主通道、颜色是副通道）。
 fn bar_row_view(row: BarRow) -> impl IntoView {
     let (kv_json, kv_title) = tip_kv_attrs(&row.kv).unzip();
     let tone = row.tone.as_str();
@@ -181,7 +180,7 @@ fn bar_row_view(row: BarRow) -> impl IntoView {
     }
 }
 
-/// 一组行；空组写「暂无统计数据」（`appendNoStats`）。卡组库 / 归档概览的同款横条榜也可复用。
+/// 一组行；空组写「暂无统计数据」。卡组库 / 归档概览的同款横条榜也可复用。
 pub(crate) fn bar_rows_view(tr: Tr, rows: Vec<BarRow>) -> AnyView {
     if rows.is_empty() {
         return view! { <p class="hint">{tr.t("matches.noStats")}</p> }.into_any();
@@ -228,7 +227,7 @@ fn stats_card(tr: Tr, mc: MatchesCtx, card: BarCard) -> impl IntoView {
     }
 }
 
-/// `.stats-grid` 四宫格（index.html `#tab-matches` 里 `.stats-grid` 1:1）。
+/// `.stats-grid` 四宫格（`#tab-matches` 里的 `.stats-grid`）。
 #[component]
 pub(crate) fn MatchesStatsGrid() -> impl IntoView {
     let tr = use_app().tr;

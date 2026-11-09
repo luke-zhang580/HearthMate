@@ -16,7 +16,7 @@ use super::store::sto;
 use super::Env;
 use crate::i18n::Tr;
 
-/// 概览一格（`appendMiniMetric`：悬停说明挂在值上）。
+/// 概览一格（悬停说明挂在值上）。
 #[derive(Clone, Debug, PartialEq)]
 struct Mini {
     label: String,
@@ -222,7 +222,7 @@ mod tests {
 
     #[test]
     fn archive_model_reads_host_rate_and_month_rows() {
-        // matchesArchiveOverviewDom.test.ts「有归档」：7 局 / 2 局战棋 / 75% / 2025-12 – 2026-01，按月新 → 旧
+        // 有归档：7 局 / 2 局战棋 / 75% / 2025-12 – 2026-01，按月新 → 旧
         let tr = tr();
         let (dec, jan) = (bucket(1, 1, 1), bucket(2, 0, 0));
         let mut data = ArchiveSummaryReply {

@@ -1,12 +1,9 @@
-//! 明细表卡 `#matches-table-card`（对照 `appMatches.ts` 的 `renderMatchesChrome` 表格段 / `buildMatchRow` /
-//! `toggleMatchExpand` / `renderMatchesEmpty`、`appMatches/paging.ts`、`ui.ts` 的骨架行）。
+//! 明细表卡 `#matches-table-card`。
 //!
-//! 表体按「记录键 + 行指针」做键控 diff（`For`）：展开 / 折叠只插拔那一行的明细行、「加载更早」只追加
-//! （U5）、内容没变的行不重建——TS 为此写的整表指纹与「笔记编辑中跳过重建」在这里由
-//! 细粒度信号直接承担。切语言时每行的文字整体重画（同 TS 指纹含 lang）。
+//! 表体按「记录键 + 行指针」做键控 diff（`For`）：展开 / 折叠只插拔那一行的明细行、「加载更早」只追加、
+//! 内容没变的行不重建，「笔记编辑中跳过重建」也由细粒度信号直接承担。切语言时每行的文字整体重画。
 //!
-//! 宿主已按筛选过滤分页（`get-match-page` 带十键筛选），前端不再二次筛（TS `filteredMatches` 的本地复筛随之
-//! 去掉；口径源本来就是宿主 `MatchFilter`）。
+//! 宿主已按筛选过滤分页（`get-match-page` 带十键筛选，口径在宿主 `MatchFilter`），前端不再二次筛。
 
 use std::sync::Arc;
 
@@ -21,7 +18,7 @@ use super::{board_replay, detail, fetch, filters, metrics, replay, Env, MatchQue
 use crate::i18n::Tr;
 use crate::pages::{fmt_time, icon, t_enum};
 
-/// 加载骨架的行数（`fillSkeletonRows` 缺省 5 行 × 表头七列）。
+/// 加载骨架的行数（5 行 × 表头七列）。
 const SKELETON_ROWS: usize = 5;
 const SKELETON_COLS: usize = 7;
 
@@ -82,7 +79,7 @@ fn table_controls(env: Env) -> AnyView {
 
 /* ───────────────────────── 纯函数：单元格文案 ───────────────────────── */
 
-/// 时长：mm:ss，满小时 hh:mm:ss，分钟也补零（`formatPaddedMmSs`）。
+/// 时长：mm:ss，满小时 hh:mm:ss，分钟也补零。
 fn fmt_duration(sec: i64) -> String {
     let n = sec.max(0);
     let (h, m, s) = (n / 3600, (n % 3600) / 60, n % 60);
@@ -105,7 +102,7 @@ fn opp_text(tr: Tr, m: &MatchPageRow, is_bg: bool) -> String {
     }
 }
 
-/// 结果列（§3.6 永远带字）：（类, 第 1 名加星, 文案）。战棋写名次，Duo 以前二为胜。
+/// 结果列（永远带字）：（类, 第 1 名加星, 文案）。战棋写名次，Duo 以前二为胜。
 fn result_cell(tr: Tr, m: &MatchPageRow, is_bg: bool) -> (&'static str, bool, String) {
     if let Some(place) = m.bg_place.filter(|_| is_bg) {
         let win_cut = if is_battlegrounds_duo(m.game_type.as_deref()) {
@@ -203,8 +200,8 @@ fn cap_text(
 
 /* ───────────────────────── 行 ───────────────────────── */
 
-/// 展开 / 折叠一行（`toggleMatchExpand`）：折叠即停它的播放、删游标；逐回合复盘的 VM 不随折叠删
-/// （重开仍停在原回合），交给复盘缓存按上限回收（审阅 A07）。
+/// 展开 / 折叠一行：折叠即停它的播放、删游标；逐回合复盘的 VM 不随折叠删
+/// （重开仍停在原回合），交给复盘缓存按上限回收。
 fn toggle_expand(key: &str) {
     let open = sto(|s| s.expanded.with_untracked(|e| e.contains(key)));
     if !open {
@@ -237,7 +234,7 @@ fn toggle_expand(key: &str) {
     board_replay::trim_cache();
 }
 
-/// 一行的七格（`buildMatchRow`）。在依赖语言的闭包里调用：切语言整行重画。
+/// 一行的七格。在依赖语言的闭包里调用：切语言整行重画。
 fn row_cells(tr: Tr, lang: &str, row: &Row, has_note: Memo<bool>) -> impl IntoView {
     let m = row.as_ref();
     let is_bg = is_battlegrounds_type(m.game_type.as_deref());
@@ -249,7 +246,7 @@ fn row_cells(tr: Tr, lang: &str, row: &Row, has_note: Memo<bool>) -> impl IntoVi
         None => t_enum(tr, "class", m.my_class.as_deref()),
     };
     let opp = opp_text(tr, m, is_bg);
-    // 战棋英雄大图键：宿主 `bgHeroBaseId`（r10 补缺，已去 `_SKIN_*`；非战棋 / 没有英雄时缺省）
+    // 战棋英雄大图键：宿主 `bgHeroBaseId`（已去 `_SKIN_*`；非战棋 / 没有英雄时缺省）
     let hero = if is_bg {
         row.bg_hero_base_id.clone().unwrap_or_default()
     } else {
@@ -348,7 +345,7 @@ fn row_view(env: Env, row: Row) -> impl IntoView {
         if !open.get() {
             return None;
         }
-        // 切语言时明细行整块重画（同 TS 整表指纹含 lang）
+        // 切语言时明细行整块重画
         env.lang.track();
         let _dict = env.tr.get("matches.note");
         let (row, key) = (r_detail.clone(), k_detail.clone());
@@ -392,7 +389,7 @@ fn skeleton_rows() -> impl IntoView {
         .collect_view()
 }
 
-/// 空态：三份 `data-variant` 按「拉取失败 / 有没有筛选」切换（§5.5）。
+/// 空态：三份 `data-variant` 按「拉取失败 / 有没有筛选」切换。
 fn empty_state(env: Env, has_rows: impl Fn() -> bool + Copy + Send + 'static) -> impl IntoView {
     let tr = env.tr;
     let ctx = env.ctx;
@@ -462,7 +459,7 @@ fn empty_state(env: Env, has_rows: impl Fn() -> bool + Copy + Send + 'static) ->
     }
 }
 
-/// 七个表头（index.html `#matches-table thead`）。
+/// 七个表头（`#matches-table thead`）。
 fn table_head(tr: Tr) -> impl IntoView {
     COLUMN_KEYS
     .into_iter()
@@ -478,7 +475,7 @@ pub(super) fn table_card(env: Env) -> impl IntoView {
     let ctx = env.ctx;
     let has_rows = move || sto(|s| s.rows.with(|r| !r.is_empty()));
     let loading = move || sto(|s| s.loading.get());
-    // 筛选变更在途：先出骨架，不闪空态（§5.5 加载态）
+    // 筛选变更在途：先出骨架，不闪空态
     let skeleton_on = move || loading() && !has_rows();
     let cap = Memo::new(move |_| {
         if skeleton_on() {

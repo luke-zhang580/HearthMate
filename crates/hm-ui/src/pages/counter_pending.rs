@@ -1,16 +1,15 @@
 //! 计数器表「待确认写入层」的窗口级存储。
 //!
-//! TS 是 `settingsCounters.ts` 的模块级 `pendingCounterModes`（整窗口一份）：设置页计数器下拉 change 先记进这一层再
-//! `set-setting { counterModes }`，表上的当前值与小节「已改动 n 项」= 落盘 ⊕ 这一层；界面模式切换（设置页开关、首启
-//! 第 5 步，`appSettings.uiModePatch` → `counterModeValue`）的计数器补丁也以「落盘 ⊕ 这一层」为底。WASM 起这份补丁
+//! 待确认层整窗口一份：设置页计数器下拉 change 先记进这一层再 `set-setting { counterModes }`，表上的当前值与小节
+//! 「已改动 n 项」= 落盘 ⊕ 这一层；界面模式切换（设置页开关、首启第 5 步）的计数器补丁也以「落盘 ⊕ 这一层」为底，
 //! 由宿主 `set-ui-mode` 在设置串行闸下拼，这一层随请求的 `pendingCounterModes` 带过去——否则「改一格计数器、紧接着切
-//! 模式」而两条命令体执行顺序颠倒时，切模式读到旧表、按更晚的到达序整表写下，刚改的那一格被冲回旧值（验收 R7-2）。
+//! 模式」而两条命令体执行顺序颠倒时，切模式读到旧表、按更晚的到达序整表写下，刚改的那一格被冲回旧值。
 //!
 //! 规则（哪一格算待确认、何时撤层、整表怎么拼）全在 `hm_contract::counters_ui::PendingCounterModes`，这里不再包一层：
-//! 只放整窗口一份的存储（`thread_local` 的 `RefCell`，不挂页面 Owner，切页不丢，与 TS 模块级变量同寿命）与
+//! 只放整窗口一份的存储（`thread_local` 的 `RefCell`，不挂页面 Owner，切页不丢）与
 //! `set-ui-mode` 入参的拼法。存储本身不带响应式（不为它新增一份泛型信号的单态化，主窗包体积余量紧）。
 //!
-//! 对外接口（批 3 设置页读写同一份，不另建）：
+//! 对外接口（设置页与首启引导共用这一份，不另建）：
 //! - [`with_pending`]：读写这一层。下拉 change → `with_pending(|p| p.set(id, side, vis))`，提交的整表
 //!   `with_pending(|p| p.merged(&saved))`；提交失败 → `with_pending(|p| p.clear(id, side))`；计数器表
 //!   `with_pending(|p| counter_table(&saved, mode, p))`。表要随改动立刻重算时，设置页在写入后自己递增一个页内
@@ -34,7 +33,7 @@ pub(crate) fn with_pending<R>(f: impl FnOnce(&mut PendingCounterModes) -> R) -> 
 }
 
 /// `set-ui-mode` 的入参（纯函数）：待确认层按插入序原样带上，宿主以「落盘 ⊕ 这一层」为底拼计数器补丁（同一格以
-/// 最后一次为准，TS `Map.set`）。
+/// 最后一次为准）。
 fn request_of(
     mode: UiMode,
     source: UiModeSource,
@@ -50,7 +49,7 @@ fn request_of(
 }
 
 /// 本窗口此刻的 `set-ui-mode` 入参：先按 `saved`（帧里的落盘计数器表）撤掉已追平的格，再带上剩下的。
-/// `preview_done` 只有首启第 5 步带（本会话已发出、未回流的第 4 步落盘，TS `markedPreview`），设置页传 `None`。
+/// `preview_done` 只有首启第 5 步带（本会话已发出、未回流的第 4 步落盘），设置页传 `None`。
 pub(crate) fn ui_mode_request(
     mode: UiMode,
     source: UiModeSource,
@@ -71,8 +70,8 @@ mod tests {
 
     use super::*;
 
-    /// 首启第 5 步（statusR5Dom「IR-E-06」）：没开过预览时 `previewDone: false`、待确认层为空——宿主据此只点亮第 5 步；
-    /// 本会话已发出第 4 步落盘（IR2-G-01 之后）时 `previewDone: true`。线上形状与宿主 `parse_set_ui_mode` 同口径。
+    /// 首启第 5 步：没开过预览时 `previewDone: false`、待确认层为空——宿主据此只点亮第 5 步；
+    /// 本会话已发出第 4 步落盘时 `previewDone: true`。线上形状与宿主 `parse_set_ui_mode` 同口径。
     #[test]
     fn onboarding_request_carries_the_preview_mark() {
         let empty = PendingCounterModes::default();
@@ -95,7 +94,7 @@ mod tests {
         assert_eq!(req.preview_done, Some(true));
     }
 
-    /// IR-E-22（settingsR5Dom「连续改两格不互相冲掉」的模式切换版）：设置页改了两格、`set-setting` 还没回流时切模式，
+    /// 模式切换时连续改的两格不互相冲掉：设置页改了两格、`set-setting` 还没回流时切模式，
     /// 请求带上这两格（插入序，同一格再改原位覆盖）；落盘追平的格撤掉后不再带；设置页不带 `previewDone`。
     #[test]
     fn settings_request_carries_unconfirmed_counter_cells() {

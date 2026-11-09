@@ -1,7 +1,6 @@
-//! 卡组库「环境卡组」区（对照 `src/renderer/src/appMetaDecks.ts`）：Firestone 公开统计里的
-//! 构筑卡组榜，一键导入卡组库。
+//! 卡组库「环境卡组」区：Firestone 公开统计里的构筑卡组榜，一键导入卡组库。
 //!
-//! D-11 自用口径照旧：
+//! 自用口径：
 //! - 只在「云统计」开关打开时向宿主要数据；关着只显示说明，**不发 IPC**（宿主那边同样不出网）；
 //! - 区块说明与导入后的卡组备注都写明来源（合规说明只在首启引导、设置信息按钮与「关于」里）；
 //! - 不自动加载：打开页面不出网，点「加载」才请求（段位 / 时间窗沿用云统计设置）。
@@ -34,7 +33,7 @@ use crate::i18n::Tr;
 use crate::pages::{fmt_time, icon, lang_or_default, t_enum};
 
 /// 加载环境卡组：开关关着连 IPC 都不发（双保险，宿主那边也会回 `disabled`）。请求带序号，
-/// 换格式重拉时旧格式的回包晚到直接丢弃（TS 同病，非回归）。
+/// 换格式重拉时旧格式的回包晚到直接丢弃。
 async fn load_meta(ctx: AppCtx) {
     let enabled = ctx
         .state
@@ -53,7 +52,7 @@ async fn load_meta(ctx: AppCtx) {
     if let Err(err) = &res {
         bridge::report_error("get-meta-decks", err);
     }
-    // 失败原因码（disabled / unavailable / forbidden）TS 也不显示，一律「取不到」
+    // 失败原因码（disabled / unavailable / forbidden）不显示，一律「取不到」
     let phase = match res {
         Ok(IpcReply::Data(reply)) if reply.ok => MetaPhase::Ready(Arc::new(reply.data)),
         _ => MetaPhase::Failed,
@@ -236,7 +235,7 @@ fn ready_view(tr: Tr, data: &Arc<MetaDecksVM>, klass: &str, lang: &str) -> AnyVi
 }
 
 /// `#meta-decks-body` 的内容：语言 / 开关 / 阶段 / 格式 / 职业任一变了整块重建
-/// （同 TS 指纹；matchesRevision 等无关帧字段不触发）。
+/// （matchesRevision 等无关帧字段不触发）。
 fn meta_body(env: Env, enabled: bool, lang: &str) -> AnyView {
     let tr = env.tr;
     if !enabled {

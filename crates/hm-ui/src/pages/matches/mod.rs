@@ -1,12 +1,12 @@
-//! M-06 战绩页：筛选、分页明细、统计与回放。
+//! 战绩页：筛选、分页明细、统计与回放。
 //!
-//! 两个包分工：
+//! 模块分工：
 //!
-//! - w2-ui-matches-a（本文件与下列子模块）：页框与列表——页头 IO（[`head`]）、范围说明 / 加载失败横幅、
+//! - 页框与列表（本文件与下列子模块）：页头 IO（[`head`]）、范围说明 / 加载失败横幅、
 //!   筛选卡（[`filters`]）、指标行与只有战棋时的战棋四格（[`metrics`]）、归档概览（[`archive`]）、明细表 +
 //!   分页 + 展开详情 + 逐步回放 + 逐回合复盘 + 空态（[`table`] / [`detail`] / [`replay`] / [`board_replay`]），
 //!   以及数据拉取（[`fetch`]：分页 / 摘要的序号丢弃旧响应、失败退避）与页内状态（[`store`]）；
-//! - w2-ui-matches-b：统计卡片（趋势、四张分桶卡、原型对阵矩阵、留牌统计、战棋统计卡）；会话复盘卡
+//! - 统计卡片（趋势、四张分桶卡、原型对阵矩阵、留牌统计、战棋统计卡）；会话复盘卡
 //!   [`MatchesSessionCard`] 也在这里实现，但只在首页画。
 //!   各卡渲染**自己的根元素**；数据经 [`MatchesCtx`] 共享。
 //!
@@ -15,11 +15,11 @@
 //! `display:none`（外层 `display:contents`，卡片仍是页面网格的直接格子）：比按视图重建省主窗体积，切回也不重拉。
 //!
 //! 数据只读宿主：分页行（`get-match-page`，宿主已按筛选过滤，前端不再二次筛）、摘要（`get-match-summary`，
-//! 含 w2-host-matches 追加的 `filterOptions` / `bgOnlyMetrics` 等投影）、单局留牌对比（行上的
+//! 含 `filterOptions` / `bgOnlyMetrics` 等投影）、单局留牌对比（行上的
 //! `mulliganView`）、归档概览（`get-archive-summary`）、逐回合复盘（`get-match-replay`）。拉取失败一律
 //! 经 `bridge::report_error` 落日志。
 //!
-//! 页内状态放 `thread_local`（[`store`]），与 TS 的模块级 `st` 同寿命：壳切走本页会销毁组件，切回时照旧
+//! 页内状态放 `thread_local`（[`store`]）：壳切走本页会销毁组件，切回时照旧
 //! （筛选、已加载的页、展开行、回放游标都在）。
 
 mod archive;
@@ -34,7 +34,7 @@ mod replay;
 mod store;
 mod table;
 
-// w2-ui-matches-b 的统计卡片（文件由 b 包提供，编排者合并后接上）
+// 统计卡片
 mod archetype_matrix;
 mod bar_stats;
 mod bg_stats;
@@ -113,10 +113,10 @@ pub(crate) struct MatchesCtx {
     pub(crate) query: RwSignal<MatchQuery>,
     /// 「含归档」勾选
     pub(crate) include_archived: RwSignal<bool>,
-    /// 战绩数据版本（帧里战绩变化时递增；b 的自拉取数据——原型矩阵——据此失效重拉）
+    /// 战绩数据版本（帧里战绩变化时递增；原型矩阵自己拉的数据据此失效重拉）
     pub(crate) rev: RwSignal<u64>,
     /// 已加载记录（`get-match-page` 各页）里有没有非战棋局：
-    /// 摘要缺席时趋势卡 / 四宫格据此决定留骨架还是收起（w-d2b D-2，见 [`trend::charts_collapsed`]）
+    /// 摘要缺席时趋势卡 / 四宫格据此决定留骨架还是收起（见 [`trend::charts_collapsed`]）
     pub(crate) has_constructed: Memo<bool>,
 }
 
@@ -149,7 +149,7 @@ pub(super) struct Env {
     pub(super) ctx: AppCtx,
     pub(super) tr: Tr,
     pub(super) m: MatchesCtx,
-    /// 界面语言（无帧时 `zh-CN`）：时间格式化用；切语言时依赖它的块整块重建（同 TS 指纹含 lang）
+    /// 界面语言（无帧时 `zh-CN`）：时间格式化用；切语言时依赖它的块整块重建
     pub(super) lang: Memo<String>,
 }
 

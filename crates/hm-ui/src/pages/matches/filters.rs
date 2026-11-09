@@ -1,15 +1,13 @@
-//! 筛选卡（index.html 的 `.card > .filter-bar.matches-filters`；对照 `appMatches/filters.ts` 的
-//! `refreshMatchFilters`、`appMatches.ts` 的 `bindMatchesEvents` / `syncFilterMoreLabel`、`ui.ts` 的
-//! `clearMatchFilterControls`）。
+//! 筛选卡（`.card > .filter-bar.matches-filters`）。
 //!
 //! - 五个 facet 下拉（模式 / 我方职业 / 对手职业 / 赛制 / 月份）的选项读宿主 `summary.filterOptions`
 //!   （「全集 ∪ 选中值」，宿主算好）；筛选刚变、新摘要未到时沿用上一份，当前值不在里面就补进去；
 //! - 结果 / 先后手 / 时长 / 段位是固定选项；
 //! - 对手名 / 笔记两个文本框去抖 280 ms、Enter 立即生效；
-//! - 「含归档」是统计范围：不进 `query`、「清除筛选」不动它（D4）。
+//! - 「含归档」是统计范围：不进 `query`、「清除筛选」不动它。
 //!
-//! 任何一项变化都走 [`bump_filters`] → [`fetch::bump`]（清缓存、骨架、分页与摘要并行重拉）：同 TS `bumpMatchFilters`
-//! 读 DOM 当前值，没提交的文本筛选随这一次一起生效。
+//! 任何一项变化都走 [`bump_filters`] → [`fetch::bump`]（清缓存、骨架、分页与摘要并行重拉）：
+//! 读两个文本框的当前文字（页内状态 `opp_text` / `note_text`），没提交的文本筛选随这一次一起生效。
 
 use std::cell::RefCell;
 use std::thread::LocalKey;
@@ -168,7 +166,7 @@ fn clear_text_timer(field: QField) {
     });
 }
 
-/// 两个文本框的当前文字（去首尾空白，同 TS `value.trim()`）并进 `query`；没变就不通知。返回是否改了。
+/// 两个文本框的当前文字（去首尾空白）并进 `query`；没变就不通知。返回是否改了。
 fn sync_text_query() -> bool {
     let (opp, note, mut next) = sto(|s| {
         (
@@ -188,10 +186,9 @@ fn sync_text_query() -> bool {
     })
 }
 
-/// 筛选变更的统一入口（TS `bumpMatchFilters` 每次读 DOM 当前值）：撤掉两个文本框的去抖计时，把它们的当前文字
-/// 一并并进 `query`，再 [`fetch::bump`]——文本没提交时改下拉 / 勾「含归档」只拉一轮（NEW-hmui-b2-05：此前先按旧
-/// 文字 bump，280 ms 后文字再 bump 一轮，分页 / 摘要 / 矩阵各多一次请求；TS 也会在去抖到点时多发一轮同键请求，
-/// 这里撤掉计时一并省了）。
+/// 筛选变更的统一入口：撤掉两个文本框的去抖计时，把它们的当前文字一并并进 `query`，再 [`fetch::bump`]——文本没提交时
+/// 改下拉 / 勾「含归档」只拉一轮（不撤计时的话先按旧文字 bump、280 ms 去抖到点后再 bump 一轮，分页 / 摘要 / 矩阵各多
+/// 一次请求）。
 fn bump_filters(ctx: AppCtx) {
     clear_text_timer(QField::OppName);
     clear_text_timer(QField::Note);
@@ -278,7 +275,7 @@ pub(super) fn clear_filters(ctx: AppCtx) {
     bump_filters(ctx);
 }
 
-/// 「含归档」勾选 + 归档局数（D4；勾上后宿主不再回报，沿用上一次的数）。
+/// 「含归档」勾选 + 归档局数（勾上后宿主不再回报，沿用上一次的数）。
 fn archived_toggle(env: Env) -> impl IntoView {
     let tr = env.tr;
     let count = move || {

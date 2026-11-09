@@ -1,21 +1,19 @@
-//! 卡组页（M-03 `pages::deck`）与卡组库页（M-04 `pages::decklib`）共用的分析 / 战绩统计缓存（TS `appDeckLib.ts`
-//! 的模块级 `deckAnalysisCache` / `deckStatsByCode` / `deckStatsRevOf` / `deckStatsFailed` / `deckStatsInflight` /
-//! `deckStatsStoreRev`：两页读写同一份，卡组页经 `hasDeckAnalysis` / `ensureDeckStats` 取用）。
+//! 卡组页（`pages::deck`）与卡组库页（`pages::decklib`）共用的分析 / 战绩统计缓存：两页读写同一份。
 //!
-//! 此前两页各有一份 `thread_local`（r9 w2-ui-decklib 报告登记的缺口）：两页之间切换各多发一次 `get-deck-stats` /
+//! 此前两页各有一份 `thread_local`：两页之间切换各多发一次 `get-deck-stats` /
 //! `analyze-deck`，分析键的卡库代次口径也不一样（卡组页按 `Debug` 写状态）。收成这一份：
 //!
 //! - **账本**：[`StatsBook`] / [`AnalysisBook`] 是纯结构（不碰 DOM、不建信号，原生单测），放进本模块的
-//!   `thread_local`（[`DeckCache`]）——与 TS 模块级变量同寿命，壳切页卸掉页面组件后照样在；
+//!   `thread_local`（[`DeckCache`]）——壳切页卸掉页面组件后照样在；
 //! - **变更通知**：两本账各一个修订号（`ArcRwSignal<u64>`：不挂任何页面 Owner，切页后的异步回包照样能写；同
 //!   `pages::matches::store` 的写法）。视图读账前 [`track`] 即订阅，写账后 [`touch`]——哪一页挂着就刷新哪一页，
 //!   一页发出的请求在另一页回来也照样补渲染；
 //! - **取数**：[`ensure_stats`]（一批卡组按需补取）与 [`fetch_analysis`]（一次 `analyze-deck`）两页共用：
 //!   同一套在途去重、失败记忆与 `bridge::report_error`。统计在途时修订前进，旧回包落账后就地按当前修订再取
-//!   （A05，在途按代次认领，见 [`StatsBook`]）；两页挂载时各调一次 [`hold_stats`]，没有页挂着就不追平。
+//!   （在途按代次认领，见 [`StatsBook`]）；两页挂载时各调一次 [`hold_stats`]，没有页挂着就不追平。
 //!
-//! 键：统计 `卡组码\0卡组名`（U8）；分析 `卡库代次|卡组码`（代次 = 状态线上字面量:语言:张数:build，同 TS
-//! `analysisKey`）。借用账本（[`with_cache`] / [`with_cache_mut`]）期间不要 `await`、不要 [`touch`]。
+//! 键：统计 `卡组码\0卡组名`；分析 `卡库代次|卡组码`（代次 = 状态线上字面量:语言:张数:build）。
+//! 借用账本（[`with_cache`] / [`with_cache_mut`]）期间不要 `await`、不要 [`touch`]。
 
 use std::cell::RefCell;
 use std::collections::{HashMap, HashSet};
@@ -28,22 +26,22 @@ use serde::Serialize;
 use crate::app::{MainDeckAnalysis as DeckAnalysis, MainDeckStats as DeckStats};
 use crate::bridge;
 
-/// 分析缓存上限（TS `DECK_ANALYSIS_CACHE_MAX`，R-10 有界、按插入序淘汰）。
+/// 分析缓存上限（有界，按插入序淘汰）。
 pub(crate) const ANALYSIS_CACHE_MAX: usize = 128;
 
 /// 离页统计（含失败记忆）最多保留 128 个键；当前点名及在途键另行保留，不受此上限裁剪。
 const STATS_IDLE_MAX: usize = 128;
 
-/* ───────────────────────── 战绩统计（IR2-H-02 / U8） ───────────────────────── */
+/* ───────────────────────── 战绩统计 ───────────────────────── */
 
-/// 统计缓存的键：`卡组码\0卡组名`（统计口径是「同名 ∪ 同牌表」，名字不同即另一套统计，U8）。
+/// 统计缓存的键：`卡组码\0卡组名`（统计口径是「同名 ∪ 同牌表」，名字不同即另一套统计）。
 pub(crate) fn stats_key(code: &str, name: &str) -> String {
     format!("{code}\u{0}{name}")
 }
 
 /// 每套卡组的战绩统计。
 ///
-/// 在途按键记 [`Flight`]（审阅 A05）：统计在途时 matchesRevision 前进，补取的 `claim` 照旧被在途拒绝（每键至多一条
+/// 在途按键记 [`Flight`]：统计在途时 matchesRevision 前进，补取的 `claim` 照旧被在途拒绝（每键至多一条
 /// 在途），旧修订的回包落账后由 [`fetch_stats_batch`] 就地按当前修订再取一次——不靠页面 effect 重跑（卡组库的补取只订阅
 /// 列表与修订号、卡组页只订阅帧，统计回包本身不会让它们再调 [`ensure_stats`]）。
 #[derive(Debug)]
@@ -60,7 +58,7 @@ pub(crate) struct StatsBook {
     last_gen: u64,
     /// 上次核对时的 matchesRevision（`-1` = 还没核对过）
     store_rev: i64,
-    /// 当前挂着的页最近一次补取点名的键：追平只追这些（卡组删了 / 页卸了就不追，A05）
+    /// 当前挂着的页最近一次补取点名的键：追平只追这些（卡组删了 / 页卸了就不追）
     wanted: HashSet<String>,
     /// 当前点名的页的挂载代次（`0` = 没有页挂着，[`StatsBook::hold`] / [`StatsBook::release`]）
     holder: u64,
@@ -83,7 +81,7 @@ impl Default for StatsBook {
     }
 }
 
-/// 一条在途的 `get-deck-stats`（A05）：回包凭 `gen` 认领（对不上的重复 / 迟到回包整包丢弃），`rev` 是发请求时的
+/// 一条在途的 `get-deck-stats`：回包凭 `gen` 认领（对不上的重复 / 迟到回包整包丢弃），`rev` 是发请求时的
 /// matchesRevision。
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub(crate) struct Flight {
@@ -96,11 +94,11 @@ pub(crate) struct Flight {
 pub(crate) struct Settled {
     /// 账面变了：调用方 [`touch`]（数字没变不触发重建）
     pub(crate) changed: bool,
-    /// 就地追平（A05）：回包属于旧修订、当前挂着的页仍点名这一键时，已按当前修订登记好的下一条在途
+    /// 就地追平：回包属于旧修订、当前挂着的页仍点名这一键时，已按当前修订登记好的下一条在途
     pub(crate) next: Option<Flight>,
 }
 
-/// 一套卡组统计的当前形态（卡组库 `fillDeckRecord` 的三态输入；卡组页只认 `Ready`）。
+/// 一套卡组统计的当前形态（卡组库战绩格 `decklib::model::record_model` 的三态输入；卡组页只认 `Ready`）。
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub(crate) enum StatsView<'a> {
     Failed,
@@ -164,8 +162,7 @@ impl StatsBook {
         }
     }
 
-    /// 该键要不要发请求（缺失或过期、没失败过、不在途）；要发就登记在途并交出这条在途（TS `ensureDeckStats` 的
-    /// 取数半边）。
+    /// 该键要不要发请求（缺失或过期、没失败过、不在途）；要发就登记在途并交出这条在途。
     pub(crate) fn claim(&mut self, key: &str, rev: i64) -> Option<Flight> {
         let fresh = self.entries.get(key).is_some_and(|(_, r)| *r == rev);
         if fresh || self.failed.contains(key) || self.inflight.contains_key(key) {
@@ -190,7 +187,7 @@ impl StatsBook {
         }
     }
 
-    /// 回包所属修订已不是当前修订、当前挂着的页仍点名这一键：按当前修订再登记一条在途（A05）。修订号只比相等
+    /// 回包所属修订已不是当前修订、当前挂着的页仍点名这一键：按当前修订再登记一条在途。修订号只比相等
     /// （同 [`StatsBook::sync_rev`]：宿主重建库后可能变小）。每个修订至多追一次：追平请求的修订就是当时的当前
     /// 修订，它回来时修订没再变就到此为止，失败则按当前修订记失败、不再自动重发。
     fn chase(&mut self, key: &str, flight: Flight) -> Option<Flight> {
@@ -236,7 +233,7 @@ impl StatsBook {
         }
     }
 
-    /// 「重试」：清掉该键的失败记忆（下一次补取重新发 IPC，TS `retryDeckStats`）。
+    /// 「重试」：清掉该键的失败记忆（下一次补取重新发 IPC）。
     pub(crate) fn retry(&mut self, key: &str) -> bool {
         if !self.entries.contains_key(key) {
             self.idle.retain(|k| k != key);
@@ -244,7 +241,7 @@ impl StatsBook {
         self.failed.remove(key)
     }
 
-    /// 清空全部失败记忆（卡组库重载开始时，TS `onStart`）；返回是否清掉了东西。
+    /// 清空全部失败记忆（卡组库重载开始时）；返回是否清掉了东西。
     pub(crate) fn clear_failures(&mut self) -> bool {
         let had = !self.failed.is_empty();
         self.failed.clear();
@@ -252,8 +249,7 @@ impl StatsBook {
         had
     }
 
-    /// 当前形态：失败优先（同 TS `deckRecordText` / `fillDeckRecord` 的判定顺序；卡组页
-    /// `if (!stats || deckStatsFailed.has(key)) return` 同口径）。
+    /// 当前形态：失败优先。
     pub(crate) fn view(&self, key: &str) -> StatsView<'_> {
         if self.failed.contains(key) {
             return StatsView::Failed;
@@ -296,7 +292,7 @@ pub(crate) struct AnalysisBook {
 /// 某个键的分析该怎么画。
 #[derive(Clone, Debug, PartialEq)]
 pub(crate) enum PanelState {
-    /// 分析在途：先不画（TS 等 `analyzeDeck` 回来才重绘）
+    /// 分析在途：先不画（等 `analyze-deck` 回来才重绘）
     Pending,
     /// 没有可用分析（宿主回 `null` / IPC 拒绝 / 卡库换代后未重取）：卡组库 `.note.err`「分析失败」
     Missing,
@@ -313,7 +309,7 @@ impl AnalysisBook {
         true
     }
 
-    /// 记下分析（`null` 也记，TS `rememberDeckAnalysis(code, null)`）：重写已有键先删后插，超上限丢最旧（`setBounded`）。
+    /// 记下分析（`null` 也记）：重写已有键先删后插，超上限丢最旧。
     pub(crate) fn remember(&mut self, key: String, value: Option<DeckAnalysis>) {
         self.inflight.remove(&key);
         self.order.retain(|k| k != &key);
@@ -417,10 +413,9 @@ struct StatsJob {
     flight: Flight,
 }
 
-/// 一批卡组的统计按需补取（TS `ensureDeckStats` 的取数半边；卡组库 `refreshDeckLibStats` 传整张列表，卡组页传当前
-/// 卡组）：matchesRevision 变了只作废失败记忆、旧值照显；缺失或过期、没失败过、不在途的合为一次
-/// `get-deck-stats-batch`（带卡组名，U8 / UI-21）。卡组码为空的跳过。本次点名的键记作追平对象（A05）：在途被拒的那几套，
-/// 旧回包回来后由 [`fetch_stats_batch`] 按当前修订批量补取。
+/// 一批卡组的统计按需补取（卡组库传整张列表，卡组页传当前卡组）：matchesRevision 变了只作废失败记忆、旧值照显；
+/// 缺失或过期、没失败过、不在途的合为一次 `get-deck-stats-batch`（带卡组名）。卡组码为空的跳过。本次点名的键记作
+/// 追平对象：在途被拒的那几套，旧回包回来后由 [`fetch_stats_batch`] 按当前修订批量补取。
 pub(crate) fn ensure_stats<'a>(rev: i64, decks: impl IntoIterator<Item = (&'a str, &'a str)>) {
     let (cleared, jobs) = with_cache_mut(|c| {
         let cleared = c.stats.sync_rev(rev);
@@ -455,7 +450,7 @@ pub(crate) fn ensure_stats<'a>(rev: i64, decks: impl IntoIterator<Item = (&'a st
 }
 
 /// 统计页挂载时调一次（组件体内）：登记「有页在看统计」，卸载时自动撤销本页这一代。没有页挂着时旧回包不追平，
-/// 只留旧值当「脏」值，下次挂载的补取按过期重取（A05，见 [`StatsBook::release`]）。
+/// 只留旧值当「脏」值，下次挂载的补取按过期重取（见 [`StatsBook::release`]）。
 pub(crate) fn hold_stats() {
     let holder = with_cache_mut(|c| c.stats.hold());
     on_cleanup(move || with_cache_mut(|c| c.stats.release(holder)));
@@ -518,8 +513,8 @@ async fn fetch_stats_batch(mut jobs: Vec<StatsJob>) {
 }
 
 /// 发一次 `analyze-deck`（调用方已对这个键 [`AnalysisBook::claim`] 过）：回包（含 `null`）记进分析账并 [`touch`]。
-/// 被拒（桥失败 / 失败信封）时 `remember_rejection` 定口径——卡组页记成 `null`（TS `renderDeckContentInner` 的
-/// `rememberDeckAnalysis(code, null)`），卡组库只撤在途位、下次可重试。返回是否被拒（调用方据此给反馈）。
+/// 被拒（桥失败 / 失败信封）时 `remember_rejection` 定口径——卡组页记成 `null`，卡组库只撤在途位、下次可重试。
+/// 返回是否被拒（调用方据此给反馈）。
 pub(crate) async fn fetch_analysis(key: String, code: String, remember_rejection: bool) -> bool {
     let res = bridge::cmd_reply_with(
         "analyze_deck",
@@ -877,7 +872,7 @@ mod tests {
         assert!(!book.clear_failures(), "没东西可清");
     }
 
-    /* ── A05：统计在途时修订前进，旧回包落账后就地追平 ── */
+    /* ── 统计在途时修订前进，旧回包落账后就地追平 ── */
 
     /// 照 [`ensure_stats`] 的账面半边走一次补取：核对修订、点名、逐键 claim；发出的请求记进 `sent`。
     fn ensure(book: &mut StatsBook, rev: i64, keys: &[&String], sent: &mut Vec<Flight>) {
@@ -1106,7 +1101,7 @@ mod tests {
         assert!(matches!(book.panel("k0"), PanelState::Ready(_)));
     }
 
-    /// 两页共用一份：一页登记的在途 / 记下的结果，另一页按同一个键读到（TS 两页读同一个模块级 Map）。
+    /// 两页共用一份：一页登记的在途 / 记下的结果，另一页按同一个键读到。
     #[test]
     fn one_ledger_serves_both_pages() {
         let key = analysis_key(&db_gen("ready", "zhCN", 1, Some(7), 1), "AAE");
