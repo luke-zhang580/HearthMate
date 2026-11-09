@@ -157,8 +157,8 @@ Player EntityID=3 PlayerID=2 GameAccountId=[hi=1 lo=3]
     assert_eq!(t.game_vm().local_unresolved, None);
 }
 
-/// localPlayer 未解析时的事件缓冲（TS `pending` 环形缓冲）：满 `MAX_PENDING` 再进一条就丢最旧的
-/// 一条、保序；丢过就置 `GameVM.pendingOverflow`，本局内不再清；localPlayer 到达后剩下的按原序重放。
+/// 本地玩家未解析时暂存事件；满 MAX_PENDING 后再进入一条就丢最旧项，
+/// 保持余项顺序；丢过就置 `GameVM.pendingOverflow`，本局内不再清；localPlayer 到达后剩下的按原序重放。
 #[test]
 fn pending_buffer_drops_the_oldest_past_max_pending_and_replays_the_rest_in_order() {
     use hm_core::tracker::model::MAX_PENDING;
@@ -605,7 +605,7 @@ fn match_record_class_falls_back_to_the_hero_class_tag() {
     );
 }
 
-/// IR2-I-04 的口径：卡库查得到时仍以卡库为准（日志标签只是兜底）。
+/// 卡库查得到时仍以卡库为准（日志标签只是兜底）。
 #[test]
 fn hero_class_prefers_the_card_database() {
     let hero = CardData {

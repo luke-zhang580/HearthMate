@@ -1,18 +1,9 @@
-//! `Tracker::dynamic_related` 五支分派的单点断言（补齐 drawpool / genpool /
-//! affected 三支之后）。
+//! 对局动态关联的分派、候选与来源谓词回归。
 //!
-//! 金标 `vm.json` 只比 11 个 VM 键，**不含** `dynamicRelated`（它是卡图弹层的按需查询，
-//! 不进热帧），所以这条路径没有对拍兜底，只能逐分支写断言。
-//!
-//! 规则表用**仓库里的真表**（`data/rules`）而不是合成表：分派顺序的对错只有在真表的
-//! 「同一张卡同时登记了两类规则」上才看得出来，合成表容易把 bug 一起合成没了。
-//! 用到的五张卡（`EX1_145` / `DAL_752` / `LOOT_211` / `DAL_173` / `AV_207`）的规则在
-//! 文件头逐条注明，赛季改表时这些断言会红——那正是要人看一眼的时候。
-//!
-//! 文件后半段是**来源谓词**（`gained` / `copiedFromOpponent` / `otherClass` / `includeDeck`）的六张卡，
-//! 它们取代了 `tracker/pools.rs` 里的 `REV_246` 硬编码分支。每条断言的文档注释
-//! 里抄了随包快照（`data/cards-snapshot-zhCN.json.gz`，build 251952）里的卡名与
-//! 卡文，说明这条规则凭什么这么写。
+//! 动态关联是详情按需查询，不在热帧中；测试逐分支断言，不能由热帧金标替代。
+//! 规则使用仓库 data/rules 真表，以覆盖同一卡登记多种规则时的优先级。
+//! 来源谓词涵盖 gained、copiedFromOpponent、otherClass 与 includeDeck，
+//! 卡文和具体身份依据保留在各用例旁。
 //!
 //! 区移动经 [`PowerLogParser`] 产生后喂 [`Tracker`]；英雄、牌库张数等其它事件仍直接构造。
 
@@ -157,7 +148,7 @@ fn with_classes(mut c: CardData, card_class: Option<&str>, classes: &[&str]) -> 
     c
 }
 
-/// 把若干 dbfId 组成卡组码并手动导入（= TS 的 `importDeck`）。
+/// 将 dbfId 组装为卡组码并手动导入。
 fn import_deck(t: &mut Tracker, cards: &[(i64, i64)]) {
     let def = DeckDefinition {
         format: 2,
@@ -771,7 +762,7 @@ fn draw_pool_needs_an_imported_deck() {
 
 /// `DAL_752`：同时有 `drawPool { type: MINION }` 与
 /// `deckAffect { source: deck, costReduce, type: MINION }`。
-/// TS 的顺序是「抽牌池优先，顺带挂上 affectKind」——不是两块各出一份。
+/// 抽牌池优先并附带 affectKind，不分别生成两个重复区块。
 #[test]
 fn deck_affect_rides_on_the_draw_pool_block() {
     let mut t = tracker();
@@ -1165,7 +1156,7 @@ fn assemble_follows_observed_stats_when_present() {
     );
 }
 
-/// IR-A2-09（⏳ 真机核实）：「亡者归来」（`LOE_026`）卡文「召唤 7 个在本局死亡的鱼人」不带
+/// 待真机核实：「亡者归来」（`LOE_026`）卡文「召唤 7 个在本局死亡的鱼人」不带
 /// 「友方」，双方阵亡的鱼人都会被召唤；同表其余条目都写「友方」。旧实现只取我方墓地。
 #[test]
 fn anyfin_pool_reads_both_graveyards() {
@@ -1281,10 +1272,8 @@ fn gdb_728_libram_pool_ignores_localized_names() {
     );
 }
 
-/// B2-19 只把「已知身份的洗入牌」并进了生成池 `Deck` 源；同语义的抽牌池
-/// （「抽一张 X / 从牌库召唤 X」）与 `deckAffect source:deck` 仍只看卡组条目。
-/// `DAL_173` / `TIME_870` 等 5 张同时登记了抽牌池与生成池 `Deck` 源，抽牌池先命中，
-/// B2-19 的修复对它们整段不可达。
+/// 抽牌池、生成池 Deck 来源和 deckAffect 的 deck 来源都应包含已知洗入牌。
+/// 同一卡同时登记多个池时，前序命中的抽牌池也必须包含这部分，不能仅修后序分支。
 #[test]
 fn draw_pool_and_deck_affect_include_known_shuffled_cards() {
     let mut t = tracker();
@@ -1755,8 +1744,7 @@ fn vanilla_tracker(game_type: &str, format_type: &str) -> Tracker {
     t
 }
 
-/// 经典模式（`FT_CLASSIC`）的生成 / 发现池按经典池取——B2-05 只改了奥秘池，这里曾
-/// 把经典当狂野，而狂野池恰好排除 `VANILLA`：候选一张经典卡都没有。
+/// 经典生成池选择 VANILLA，而不是会排除 VANILLA 的狂野池。
 #[test]
 fn ir2_i2_03_classic_game_generates_from_the_vanilla_pool() {
     let t = vanilla_tracker("GT_RANKED", "FT_CLASSIC");
@@ -1769,7 +1757,7 @@ fn ir2_i2_03_classic_game_generates_from_the_vanilla_pool() {
     assert_eq!(names(&vm), vec!["VAN_CS2_059"], "经典局只出经典卡");
 }
 
-/// IR2-I2-03 的对照：狂野局照旧排除 `VANILLA`；竞技场的生成池按狂野（与有来源奥秘同口径，
+/// 狂野局照旧排除 `VANILLA`；竞技场的生成池按狂野（与有来源奥秘同口径，
 /// 竞技场生成 / 发现是否受当季竞技场池限制未证）。
 #[test]
 fn ir2_i2_03_wild_and_arena_generate_from_the_wild_pool() {

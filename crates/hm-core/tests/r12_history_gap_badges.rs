@@ -1,7 +1,7 @@
-//! 第十二轮 L14：本局历史有缺口之后，按事件累计的计数徽章不出。
+//! 本局历史有缺口后，累计计数徽章的隐藏与回合窗口恢复。
 //!
 //! 三条缺口路径都走解析器的真实产出（场景行 → [`PowerLogParser`] → [`Tracker`]，写法同 `reconnect_replay.rs` /
-//! D-57 的 `l10_history_gap.rs`）：客户端内重连（同一局重打 CREATE_GAME + 全量快照）、离场后重连（`on_scene` 存
+//! l10_history_gap.rs）：客户端内重连（同局重打 CREATE_GAME 与全量快照）、离场后重连（on_scene 存
 //! 快照并清场，重连时经 `reconnect.rs` 的快照恢复路径还原历史）、中途接入（没有快照，CREATE_GAME 头已是
 //! MAIN_ACTION）。门在 `counters/badges.rs` 的 `hidden_by_history_gap`（`BadgeInput::history_gap`，由
 //! `Tracker::history_gap` 给），分类表在 `counters.rs` 的 `reads_history`：

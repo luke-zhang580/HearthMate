@@ -1,5 +1,4 @@
-//! R12 L3a：「如果你的套牌里没有相同的牌 / 套牌中没有法术牌」（enUS "If your deck started with no duplicates / spells"）
-//! 的条件区块看**起始卡组**。
+//! “套牌中没有重复牌或法术牌”的条件区块，按英文 started with 的含义检查起始卡组。
 //!
 //! 孤胆游侠雷诺 `WW_0700` 等 9 张（HSJSON 256589 enUS "If your deck started with no duplicates"）与妖术长官 `JAIL_806`
 //! （"If your deck started with no spells"）走 `poolRules.json` `deckCondition` 段的 `startDeck: true`：
@@ -304,7 +303,7 @@ fn start_deck_conditions_hide_without_a_reliable_imported_deck() {
 
 /// Commander Beatrix 组卡时并进牌库的 10 张复制算不算起始卡组还没有真机证据（`deckModel.json` 按 wiki 记「不算
 /// 初始卡组」，zhCN 卡文却是「十张复制会加入你的套牌」，而条件卡文用「套牌」指起始卡组）：带 merge 备牌区的卡组，
-/// 起始卡组条件整块不出（R12 预审 G3-B1）；看当前牌库的雷诺·杰克逊照常把它们算作重复。主卡组里只是带这张牌、
+/// 起始卡组条件整块隐藏；当前牌库条件的雷诺·杰克逊仍把它们计作重复。主卡组只是带着该牌时，
 /// 备牌区没选牌时照常判。
 #[test]
 fn beatrix_merged_copies_hide_the_starting_deck_conditions() {

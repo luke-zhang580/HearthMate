@@ -1,35 +1,13 @@
-//! `graveVM` 入口 + `dynamicRelated`。
+//! 墓地视图与对局动态关联查询。
 //!
-//! # `dynamicRelated` 的分派顺序
+//! [`Tracker::dynamic_related_for`] 以卡牌控制方和已校验实体为上下文；不按同名卡猜实体。
+//! 分派先检查每局一次、历史池、附魔关联、实体关联与块来源，再查备牌区、拼装关联、墓地机制池。
+//! 显式生成多分支优先于牌库清单和普通单池，随后处理牌库联动、生成池与 Oracle。
+//! 命中某类查询后立即返回，包括“当前无法展示”，避免后续分支替换已经确定的语义。
+//! 条件提示 [`Tracker::deck_condition_for`] 独立于这些关联区块。
 //!
-//! 每局一次→ Q8 历史池（复生 / 黑暗之赐 / 星舰发射）→ 附魔反查（第十二轮第 9 / 13 族，
-//! `Tracker::r12_enchant_link_related`）→ 实体关联标签（第十二轮第 6 项，`Tracker::entity_link_related`）→
-//! 备牌区 → 机制池（`poolKindOf`）→
-//! 显式生成多分支 → 牌库清单（`deck_list_of`）→ 牌库加成 / 抽牌池（`deckAffectOf` + `drawPoolOf`）→
-//! 生成池（`genPoolOf`）→ Oracle（`oracleOf`）。
-//! 显式多分支优先保留完整语义，例如 `LOOT_539` 同时展示揭示法术与召唤随从；
-//! 它原有的静态抽牌池 API 仍保留，普通单池继续遵守原分派顺序。
-//! “如果你的牌库里没有 X”的条件区块（[`Tracker::deck_condition_for`]）不占这个位置，与上面的区块并存。
-//!
-//! 曾经排在第二位的 `REV_246`（神秘访客）硬编码分支已收敛成 `deckAffect.json`
-//! 里的一条普通规则（`{ costReduce, hand, gained, copiedFromOpponent, includeDeck }`），
-//! 于是第三支就能覆盖它——一张卡要不要进「受影响」列表，从此只由规则表说了算。
-//! 分派位置随之从第二位移到第三位：`REV_246` 不在 `poolRules` / `genPool` 里，
-//! 卡名「神秘访客 / Mysterious Visitor」也不命中墓地池的名称兜底正则，
-//! 顺序变化对它不产生影响。
-//!
-//! 早期只落地了第 1、2、3、6 支——第 4、5 支的入参是 `DeckAffectRule` /
-//! `GenPoolFilter`，形状当时还未定。**顺序本身是语义**：命中前面任何一支
-//! 都要就地 `return`（哪怕结果是「隐藏」），继续往后走会让同时登记了生成池与 Oracle
-//! 的卡（Fizzle / Macaw 这类）显示错的池。早期的留空因此不只是「少两支」，
-//! 还顺带把提前 `return` 一起去掉了；本波两处一起修好。
-//!
-//! # 「隐藏」与「不是这类卡」是两回事
-//!
-//! TS 里这两支的返回是三态（`undefined` / `null` / 对象），Rust 对应
-//! `Option<Option<DynamicRelatedVM>>`：`None` = 不是这类查询卡，继续往后派；
-//! `Some(None)` = 是，但当前展不开（没导入卡组 / 对手职业未知 / 子池全无法解析），
-//! 按 C-09 隐藏而不是显示空池。
+//! 中间查询用 `Option<Option<DynamicRelatedVM>>` 区分未命中与隐藏：
+//! `None` 表示不是这类查询，`Some(None)` 表示已命中但事实不足或当前展不开；后者不能显示为空池。
 
 use crate::card_id::strip_set_prefix;
 use indexmap::IndexMap;
@@ -65,7 +43,7 @@ use super::Tracker;
 use crate::rules::pools::PoolKind;
 
 impl Tracker {
-    /// TS `PoolOps.graveVM`。历史有缺口时墓地机制池徽章整块不出（B1-1 → H-117），两侧张数合计给 `None`；
+    /// 墓地视图；历史缺口时机制池徽章整块隐藏，两侧张数合计为 None，
     /// 逐张观测到的墓地行照旧。
     #[must_use]
     pub fn grave_vm(&self) -> Option<GraveVM> {
@@ -77,7 +55,7 @@ impl Tracker {
         )
     }
 
-    /// TS `poolByKind`（穷尽分派）。
+    /// 按墓地机制池种类穷尽分派。
     fn pool_by_kind(&self, kind: PoolKind, side: MatchSide) -> Vec<crate::cards_db::CardData> {
         let cards = &*self.cards;
         let grave = self.related_grave(side);
@@ -107,8 +85,8 @@ impl Tracker {
         }
     }
 
-    /// 对局相关的动态关联（卡图弹层；TS `dynamicRelated`）按我方、不指实体查：生产入口（卡牌详情）都带
-    /// 查询方与实体走 [`Tracker::dynamic_related_for`]，这个简写只给用例用。
+    /// 测试用的我方无实体动态关联查询；生产卡牌详情通过
+    /// [`Tracker::dynamic_related_for`] 提供查询方与经校验的实体。
     #[cfg(any(test, feature = "test-support"))]
     #[must_use]
     pub fn dynamic_related(&self, card_id: &str) -> Option<DynamicRelatedVM> {
@@ -136,7 +114,7 @@ impl Tracker {
         if let Some(vm) = self.entity_link_related(card_id, entity_id) {
             return vm;
         }
-        // 第十二轮：黑角烧掉的牌 / 囤积者弃掉的牌 / 挖掘工的同稀有度发现池（`block_source.rs`）
+        // 黑角烧掉的牌 / 囤积者弃掉的牌 / 挖掘工的同稀有度发现池（`block_source.rs`）
         if let Some(vm) = self.r12_block_source_related(card_id, side, entity_id) {
             return vm;
         }
@@ -198,7 +176,7 @@ impl Tracker {
             return assembled;
         }
         // 墓地机制池。重连 / 中途接入的缺口期间登场又阵亡的随从不在墓地里，集合不完整：命中即整块不出
-        // （复审 B1-1 → H-117，口径同下方 `SecretsTriggered` / `Played` 叶子）
+        // 与 SecretsTriggered、Played 来源一样，集合不完整时不展示残缺候选。
         if let Some(kind) = self.rules.pool_kind_of(strip_set_prefix(card_id)) {
             if self.cs.play_timeline.has_gap() {
                 return None;
@@ -337,7 +315,7 @@ impl Tracker {
         }
     }
 
-    /// TS `applyActiveDeck` 之后的「有没有卡组可谈」判据
+    /// 活动卡组绑定后是否具备可供查询的卡组模型。
     /// （`!(activeSource === 'none' && entries.size === 0)`）。
     fn has_imported_deck(&self) -> bool {
         !(self.active_source == DeckSource::None && self.deck.is_empty())
@@ -550,10 +528,10 @@ impl Tracker {
         }))
     }
 
-    /// TS `remainingDrawPool`：卡组剩余 + 已知身份的洗入牌。
+    /// 剩余抽牌池：卡组剩余牌，加上身份已知的洗入牌。
     ///
     /// 洗入牌（`cs.created`，非「?」桶）同样在牌库里：抽牌池与
-    /// `deckAffect source:deck` 与生成池 `Deck` 源（B2-19）同口径。
+    /// 与 deckAffect 的 deck 来源和生成池 Deck 来源使用同一集合。
     fn remaining_draw_pool(&self, filter: &DrawPoolFilter) -> Vec<crate::cards_db::CardData> {
         let mut cards =
             remaining_draw_pool_cards(self.deck.entries().values(), &*self.cards, filter);
@@ -577,7 +555,7 @@ impl Tracker {
         sort_gen_pool(cards)
     }
 
-    /// TS 里 `dynamicRelated` 内联的 `resolveDeckAffectRelated(...)` 调用。
+    /// 计算手牌或牌库联动规则的关联区块。
     fn deck_affect_related(
         &self,
         card_id: &str,
@@ -743,7 +721,7 @@ impl Tracker {
     /// 卡组没导入、模型不可靠（导入的可能不是这副）或有卡库查不到的牌时，起始卡组拿不准，返回 `None`。
     /// 卡组带组卡时并入牌库的备牌区（Commander Beatrix `JAIL_397` 的 10 张复制，`deckModel.json` 的 merge）时也返回
     /// `None`：`deckModel.json` 按 wiki 记「不算初始卡组」，而 zhCN 卡文写的是「十张复制会加入你的套牌」，
-    /// 条件卡文又恰好用「套牌」指起始卡组，两种读法都成立；真机验收记录里没有带 Beatrix 的对局（R12 预审 G3-B1），
+    /// 条件卡文又用“套牌”指起始卡组，两种读法都成立；尚无带 Beatrix 的真机证据，
     /// 拿到证据前不猜。
     pub(super) fn my_start_deck_copies(&self) -> Option<Vec<(CardData, i64)>> {
         if !self.my_related_deck_reliable() || self.has_merged_sideboard() {
@@ -774,7 +752,7 @@ impl Tracker {
     /// 牌库内容拿不准，或“没有中立牌”遇到卡库没有职业信息的牌时不出；多职业牌按职业牌算（`card-support-questions.md` Q23 甲）。
     ///
     /// 过滤器带 `startDeck` 的（孤胆游侠雷诺 `WW_0700` 等 9 张「如果你的套牌里没有相同的牌」、妖术长官 `JAIL_806`
-    /// 「如果你的套牌中没有法术牌」——enUS "If your deck started with no duplicates / spells"，R12 L3a）看的是
+    /// 「如果你的套牌中没有法术牌」——enUS "If your deck started with no duplicates / spells"）看的是
     /// **起始卡组**（`Self::my_start_deck_copies`，卡组带 Beatrix 的 merge 备牌区时不出）而不是当前牌库，
     /// 列表随之改用“起始卡组里的重复牌 / 法术”标题；条件已满足仍用 `pop.conditionMet`。
     /// 同段登记的手牌条件（本局 / 本回合 / 上回合 / 牌库张数 / 起始随从总消耗）走 `Tracker::condition_hint_for`。
@@ -834,8 +812,8 @@ impl Tracker {
     ///
     /// * `copied_from_opponent`：来源确定的敌方复制（内战同职业也算）——`HandGained.foreign`，
     ///   或手牌实体的 CREATOR 是「复制对手牌」的卡（[`Tracker::creator_copies_from_opponent`]，
-    ///   IR-A2-06-r2：身份窃贼 / 思维窃取这类直接进手的复制）；`created` 里的已知洗入牌按
-    ///   逐张记下的牌库创建者判（[`Tracker::deck_copies_from_opponent`]，IR-A2-06-r1：大主教
+    ///   包含身份窃贼、思维窃取这类直接进手的复制；created 中已知洗入牌按
+    ///   逐张保存的牌库创建者判断（[`Tracker::deck_copies_from_opponent`]，例如大主教
     ///   本尼迪塔斯 / 裂魂者这类洗进牌库的复制），同一张卡里有证据的与没证据的分开各出一条；
     /// * `other_class`：[`card_is_other_class`]（与 tess 同一个判定；我方职业或卡牌职业未知时不算）。
     fn hand_affect_entities(&self) -> Vec<HandAffectEntity> {
@@ -926,7 +904,7 @@ impl Tracker {
         out
     }
 
-    /// 这个创建者是不是「复制对手牌」的卡（IR-A2-06-r1 / r2）：规则表的
+    /// 创建者是否为来源确定的对手复制卡；查询规则表的
     /// `copiedFromOpponentCreators`，外加裂魂者阿扎莉娜（[`Tracker::is_azalina_copy`] 的
     /// 既有口径，空规则表下也认）。
     fn creator_copies_from_opponent(&self, creator: Option<&str>) -> bool {
@@ -936,7 +914,7 @@ impl Tracker {
         })
     }
 
-    /* ═══════════════ 生成 / 发现池（TS `genPoolRelated` 一族） ═══════════════ */
+    /* ═══════════════ 生成与发现池 ═══════════════ */
 
     /// 拼装（`card-support-questions.md` Q3，照 Firestone 19.3.2 `assemble-tooltip.ts`）：可拼装随从来自独立 CardDefs
     /// 事实表，格式合法与同名 Core 去重沿用收藏池。有观测统计时，主体是统计里见过的可拼装随从、组件是见过的组件
@@ -1045,7 +1023,7 @@ impl Tracker {
         }
     }
 
-    /// TS `genPoolRelated`：把过滤器展开成卡表 + 费用分桶（有分支时逐支各一份）。
+    /// 将过滤器展开成卡表与费用分桶；存在分支时逐支生成。
     fn gen_pool_related(
         &self,
         card_id: &str,
@@ -1119,7 +1097,7 @@ impl Tracker {
         })
     }
 
-    /// TS `resolveGenPoolCards`：按 `source` 取材。`None` = 展不开（隐藏）。
+    /// 按 source 取材并应用过滤器；None 表示当前无法展开，应隐藏。
     fn resolve_gen_pool_cards(
         &self,
         card_id: &str,
@@ -1302,7 +1280,7 @@ impl Tracker {
                 }
                 self.cast_gen_pool(card_id, filter, klass, source_side)
             }
-            // 缺口期间的阵亡 / 弃牌同样没有记录（快照只补得出「断线前在场」的随从），墓地集合不完整（B1-1 → H-117）
+            // 缺口期间的阵亡与弃牌没有完整记录；快照仅能补部分在场实体，不能当完整墓地。
             GenPoolSource::Died | GenPoolSource::OppDied => (!self.cs.play_timeline.has_gap())
                 .then(|| {
                     self.grave_gen_pool(
@@ -1727,7 +1705,7 @@ impl Tracker {
             GenPoolCostState::Leyline => {
                 self.cs.leyline_effect_increase.get(&player)?.checked_add(6)
             }
-            // 「可用的」上限（`card-support-questions.md` Q9 / r12；Firestone 19.3.2 frantic-forger.ts）：
+            // 「可用的」上限（`card-support-questions.md` Q9；Firestone 19.3.2 frantic-forger.ts）：
             // 剩余法力 − 造假者自身费用，最低 0（`Math.max(0, manaLeft - forgerCost)`）；剩余法力未知时不猜。
             GenPoolCostState::RemainingManaAfterSource => {
                 let remaining = self.remaining_mana_of(player)?;
@@ -1937,7 +1915,7 @@ impl Tracker {
         Some(sort_gen_pool(seen.into_values().collect()))
     }
 
-    /// 拼装实体在手牌池里的机制（H-119 (a)，Firestone `getProcessedCard` 的拼装分支）。
+    /// 拼装实体在手牌池中的机制，依据 Firestone getProcessedCard 的拼装分支。
     ///
     /// 拼装随从的关键词全在前半（触发半段）：Firestone 参考数据里 314 张拼装组件的 `assembleHalves`
     /// 逐张核过，`DEATHRATTLE` 等关键词机制在且只在 `first.mechanics`，后半只有效果描述标签
@@ -1963,7 +1941,7 @@ impl Tracker {
         }
     }
 
-    /// 这一侧手里挂着「已知会赋予该机制」的附魔的实体（H-119 (b)）：龙骑士塔瑞萨 `DRG_235e`
+    /// 本侧手中挂有已知赋予该机制的附魔实体，如龙骑士塔瑞萨 DRG_235e，
     /// 给手牌里的龙挂上亡语、瓦兰奈尔 `LOOT_500e` 给手牌里的随从挂上亡语——那张牌印刷上没有
     /// 亡语，按印刷筛的手牌池会漏列。HDT / Firestone 都漏，也没有样本证明手牌实体会同步
     /// `DEATHRATTLE` 标签，所以不读标签、不猜：这些实体的机制按读不出处理（[`Self::hand_gen_pool`]）。
@@ -2101,7 +2079,7 @@ impl Tracker {
         sort_gen_pool(refine_died_gen_pool(seen.into_values().collect(), filter))
     }
 
-    /// TS `collectDiedGenPool` / `collectGraveGenPool`。
+    /// 从阵亡或墓地历史集合收集生成池候选。
     fn grave_gen_pool(
         &self,
         grave: &IndexMap<String, super::model::GraveEntry>,
@@ -2147,7 +2125,7 @@ impl Tracker {
         )
     }
 
-    /// TS `timelineCards`：按打出时间线取「最后 / 第一 / 本回合 / 上一回合」的匹配牌。
+    /// 按打出时间线取最后、第一、本回合或上一回合的匹配牌。
     fn timeline_cards(
         &self,
         side: MatchSide,
@@ -2275,8 +2253,8 @@ impl Tracker {
         }
     }
 
-    /// TS `tessOracle`：重放本局查询控制方打出的其他职业牌。职业未知则整块隐藏；重连 / 中途接入的缺口期间
-    /// 打出的牌没有记录，打出集合不完整，同样整块不出（复审 B1-1 → H-117）。
+    /// 重放查询控制方本局打出的异职业牌；职业未知时隐藏，重连或中途接入缺口期间
+    /// 的出牌记录不完整时同样整块隐藏。
     fn tess_oracle(&self, side: MatchSide) -> Option<DynamicRelatedVM> {
         if self.cs.play_timeline.has_gap() {
             return None;
@@ -2287,7 +2265,7 @@ impl Tracker {
         vm.unknown_count.is_none().then_some(vm)
     }
 
-    /// TS `mixtapeOracle`：发现本局对手打出过的牌。缺口期间对手的打出没有记录，整块不出（B1-1 → H-117）。
+    /// 对手本局打出过的牌；历史缺口期间出牌记录不完整时整块隐藏。
     fn mixtape_oracle(&self, side: MatchSide) -> Option<DynamicRelatedVM> {
         (!self.cs.play_timeline.has_gap())
             .then(|| mixtape_oracle_cards(self.related_played(other_side(side)), &*self.cards))
@@ -2352,7 +2330,7 @@ impl Tracker {
             .then_some(record.spells.as_slice())
     }
 
-    /// TS `fizzleOracle`。
+    /// 查询菲兹尔手牌快照。
     fn fizzle_oracle(&self) -> Option<DynamicRelatedVM> {
         let ids = match &self.cs.fizzle_snapshot {
             Some(ids) => ids.clone(),
@@ -2369,8 +2347,8 @@ impl Tracker {
         ))
     }
 
-    /// TS `macawOracle`。「上一个战吼」是「最后一张」语义：重连 / 中途接入的缺口期间可能打出过别的战吼，
-    /// 缺口之后没有再观测到记下的那张打出时拿不准，整块不出（B1-1 块外线索 → H-117；口径同
+    /// 查询上一个战吼；历史缺口期间可能另有战吼打出，
+    /// 缺口后未重新观测到记下的战吼时，无法证明它仍是最后一次，整块隐藏（与
     /// [`Self::timeline_cards`] 的 `lastPlayed`——缺口之后的记录可以重新确定「最后一张」）。
     fn macaw_oracle(&self) -> Option<DynamicRelatedVM> {
         let last = self.cs.last_battlecry_card_id.as_deref();
@@ -2394,7 +2372,7 @@ impl Tracker {
 
     /// `card-support-questions.md` Q8：复生 / 黑暗之赐 / 星舰发射的历史池。
     /// `None` = 不是这几张；`Some(None)` = 是，但缺口或此刻没东西，整块不出。
-    /// 第十二轮第 11 族（锐目侦察兵的牌库顶，表 `LOOKOUT_IDS`）也从这里走。
+    /// （锐目侦察兵的牌库顶，表 `LOOKOUT_IDS`）也从这里走。
     fn q8_history_related(
         &self,
         card_id: &str,
@@ -2508,7 +2486,7 @@ impl Tracker {
         Some(cards)
     }
 
-    /// 第十二轮第 9 / 13 族（`card-support-questions.md` Q27）：悬停场上的饥饿古树 `EDR_494` 列它吃过的
+    /// （`card-support-questions.md` Q27）：悬停场上的饥饿古树 `EDR_494` 列它吃过的
     /// 随从、悬停霜之哀伤 `RLK_086` / `CORE_RLK_086` 列它杀过的随从——都是「宿主实体 → 挂着的附魔 →
     /// `TAG_SCRIPT_DATA_NUM_1` → 被吃 / 被杀实体 → 卡号」。形状同 [`Self::q8_history_related`]：
     /// `None` = 不是这两张；`Some(None)` = 是，但没给宿主实体、某件附魔反查不到或此刻没东西，整块不出。
@@ -2552,7 +2530,7 @@ impl Tracker {
     /// 清零时删（`detach_enchant`），附魔去 `SETASIDE` / `REMOVEDFROMGAME` 不删——所以「留下的就是仍挂在
     /// 宿主上的」只是近似，对 Firestone `ZONE == PLAY` 的判定是近似而非等价；霜之哀伤
     /// 「附魔离场即不算」覆盖的是进墓地这条常见路径。
-    /// 任一附魔缺 `NUM_1` 或反查不到卡号 → 整块 `None`（同 H-88 口径：不把残缺清单当完整）。
+    /// 任一附魔缺 NUM_1 或无法反查卡号时整块返回 None，不把残缺清单当成完整清单。
     fn enchant_linked_cards(&self, host_entity: i64, enchant_card_id: &str) -> Option<Vec<String>> {
         self.cs
             .ench_parent
@@ -2581,7 +2559,7 @@ impl Tracker {
             .collect()
     }
 
-    /// 第十二轮第 6 项（G 衍生 17 族第 11 / 12 / 14 / 16）：实体关联标签指向的那一张牌。
+    /// 实体关联标签指向的那一张牌。
     /// `None` = 不是这几张；`Some(None)` = 是，但没有实体 / 实体没带标签 / 卡库解析不到，整块不出
     /// （Firestone 对缺标签的锤子退回「任意法术」池，这里不按卡文猜）。
     /// 关联随实体走、不看控制方：实体与查询方的归属由详情入口校验（`detail_entity_matches`），这里不按同名卡猜实体。
@@ -2619,7 +2597,7 @@ impl Tracker {
     }
 
     /// 时间之沙 `TIME_EVENT_999t` 创建进对手手里的牌：只有带 `SHATTERED=1`（4240）的才给候选，没带的不给
-    /// （第十二轮第 6 项第 17 族）。门槛照 Firestone 19.3.2
+    /// 门槛照 Firestone 19.3.2
     /// `libs/game-state/src/lib/services/cards/sands-of-time-token.ts`：`publicCreator: true`（创建者公开），
     /// `guessInfo` 先查创建出来的牌带不带 `SHATTERED === 1`（`options.tags` 或 `card.tags`），没带直接回 `null`，
     /// 带了才按「当前职业的法术」给候选。Firestone 源码没有写这道门槛的理由，这里只照搬门槛、不替它补理由。
@@ -2634,7 +2612,7 @@ impl Tracker {
         self.cs.shattered.contains(&entity_id)
     }
 
-    /// 第十二轮第 11 族：锐目侦察兵（表 `LOOKOUT_IDS`，`EDR_950`）「（我知道它的名字！）」——侦察兵在我方手里且
+    /// 锐目侦察兵（表 `LOOKOUT_IDS`，`EDR_950`）「（我知道它的名字！）」——侦察兵在我方手里且
     /// `USE_ALTERNATE_CARD_TEXT = 1` 时，客户端把下一张将抽到的牌的 dbfId 写在它的 `TAG_SCRIPT_DATA_NUM_6`
     /// → 单张候选「牌库顶」。给了实体就只看那一张侦察兵；没给（卡组行）看手里全部侦察兵，它们说法一致才出。
     /// 955 回 0、侦察兵离手（打出后抽牌由正常抽牌消化）就不再知道；对手侧实体隐藏、`NUM_6` 不公开 → 不出。
@@ -2869,7 +2847,7 @@ fn played_ids(played: &IndexMap<String, i64>) -> impl Iterator<Item = &str> {
         .map(|(id, _)| id.as_str())
 }
 
-/// 看起始卡组的条件卡列表非空时的标题（R12 L3a）：“没有重复的牌”列起始卡组里的重复牌，“没有法术牌”列起始卡组里的法术；
+/// 看起始卡组的条件卡列表非空时的标题：“没有重复的牌”列起始卡组里的重复牌，“没有法术牌”列起始卡组里的法术；
 /// 别的条件退回通用的“让条件不成立的牌”。
 fn start_deck_condition_title(filter: &DrawPoolFilter) -> &'static str {
     if filter.duplicates == Some(true) {

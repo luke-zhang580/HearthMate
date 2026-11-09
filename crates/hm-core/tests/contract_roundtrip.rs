@@ -8,8 +8,8 @@
 //!    由 `cargo xtask gen-contract-fixture` 重写、`appstate_sample_is_the_typed_sample` 逐字节核对。
 //!    反序列化成 [`AppState`] 再序列化回来，必须与原 JSON **逐字段相等**——
 //!    字段名拼错会被 serde 当未知字段丢掉，往返比对随即变红。
-//! 2. **逐结构体默认值往返**：每个契约结构体都过一遍 `to_string → from_str`，
-//!    锁住「可选字段缺省时不写出」与「必填字段恒写出」的口径。
+//! 2. **逐结构体默认值往返**：对下面登记的结构体执行 to_string → from_str，
+//!    核对各字段规定的缺省省略、显式 null 与必填输出形态。
 
 use std::path::Path;
 
@@ -23,7 +23,7 @@ mod contract_sample;
 const SAMPLE: &str = include_str!("fixtures/appstate.sample.json");
 const SAMPLE_PATH: &str = "tests/fixtures/appstate.sample.json";
 
-/// TS 侧 `defaultSettings('en-US')` 的冻结产物——与 hm-app `tests/settings_compat.rs` 同一份夹具
+/// 英文默认设置的冻结夹具，与 hm-app tests/settings_compat.rs 共用，
 ///（生成方式与维护口径见那边的模块头）。
 const TS_DEFAULT_SETTINGS: &str =
     include_str!("../../hm-app/tests/fixtures/ts-default-settings.json");
@@ -130,7 +130,7 @@ fn counters_sample_is_saturated() {
     assert_eq!(counters.len(), 344, "CountersVM 字段数变了，重新生成夹具");
 }
 
-/// 可选字段缺省时不得出现在输出里（TS 的 `JSON.stringify` 会省略 undefined）。
+/// CardVM 中标为缺省省略的字段，在此样本无值时不写出。
 #[test]
 fn optional_fields_are_omitted_when_absent() {
     let card = CardVM {
@@ -149,7 +149,7 @@ fn optional_fields_are_omitted_when_absent() {
 }
 
 /// `AppState` 里写成 `X | null` 的字段必须**显式输出 null**：
-/// preload 的分片合并靠 `'settings' in src` 判断键在不在，跳过会让它失效。
+/// 分片消费者区分键缺席与显式 null，不能把这些可空字段省略。
 #[test]
 fn appstate_nullable_fields_serialize_as_null() {
     let s = serde_json::to_value(AppState::default()).expect("序列化");
@@ -278,8 +278,7 @@ fn counter_modes_cover_all_ids_in_order() {
     assert_eq!(keys[0], "fatigue");
     assert_eq!(keys[7], "corpsesSpent");
     assert_eq!(keys[53], "libramReduction");
-    // B2-21 的新机制计数器追加在末尾：老设置文件缺这三键时由净化器按 auto 补齐；
-    // F1-01（37.0）的克苏恩技能计数同样追加在末尾
+    // 追加计数器保持登记顺序；旧设置缺少的键由净化器按 auto 补齐。
     assert_eq!(
         &keys[54..],
         [
@@ -326,17 +325,16 @@ fn counter_modes_cover_all_ids_in_order() {
     );
 }
 
-/// 默认设置必须与 `archive/electron-ts:src/main/settings.ts` 的 `defaultSettings` 逐字段一致
+/// 默认设置与冻结的英文默认夹具逐字段比较，
 ///（`lang` 依系统 locale 变化，单独排除）。
 ///
-/// 对照的是 TS 默认设置的冻结产物，不是饱和样本的 settings 段：样本为覆盖 D-7 的可选 `anchor`
-/// 给像素位置补了值，而出厂值没有 anchor（Rust `anchor: None`、TS `{ x: -1, y: -1 }`，
-/// 首次在可信客户区渲染时才由渲染层迁移回写）。样本与出厂值的关系由下一个用例单独锁。
+/// 对照的是默认设置夹具，不是饱和样本；后者为覆盖可选 anchor 而补充值。
+/// 出厂像素位置没有 anchor；样本与出厂值的关系由另一用例核对。
 #[test]
 fn default_settings_match_ts() {
     let mut ts: Value = serde_json::from_str(TS_DEFAULT_SETTINGS).expect("TS 默认设置夹具");
     let mut rs = serde_json::to_value(AppSettings::default()).expect("序列化");
-    // TS 夹具用 'en-US' 生成（defaultSettings 按 OS locale 选），Rust 的 Default 取 zh-CN
+    // 冻结夹具为 en-US，Rust Default 为 zh-CN，语言单独排除比较。
     ts["lang"] = Value::Null;
     rs["lang"] = Value::Null;
     let mut diffs = Vec::new();
@@ -495,7 +493,7 @@ roundtrip_default!(
     MulliganDecisionVM,
     RankLabelVM,
     TrendTickVM,
-    // r10 补缺（hm_contract::match_views）：四宫格行 / 战棋统计卡 / 原型对阵格
+    // 战绩投影：四宫格行、战棋统计卡与原型对阵格。
     MatchBarRowsVM,
     MatchBgHeroRowVM,
     MatchBgBucketStatsVM,
@@ -1057,7 +1055,7 @@ fn literal_enums_roundtrip_every_value() {
             &["mine", "myTeammate", "opp", "oppTeammate"],
         );
     }
-    // r10 补缺：战棋场均名次色档（字面量即渲染层形状类名）
+    // 战棋场均名次色档，字面量用于渲染层形状类名。
     check(
         &[PlaceTone::Good, PlaceTone::Neutral, PlaceTone::Bad],
         &["good", "neutral", "bad"],

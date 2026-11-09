@@ -1,6 +1,5 @@
-//! 第十二轮 L1（规则数据组）：Firestone 19.3.2 有、我们规则全集没有的查询卡，按 `data/rules/genPool.json`
-//! 手写段新增的 25 条规则逐条断言（`card-support-questions.md` Q8 / r12；规格见
-//! 对照源是 Firestone `libs/game-state/src/lib/services/cards/*.ts`）。
+//! 生成池手写规则的逐条断言，取材依据为 Firestone 19.3.2 的卡牌服务实现。
+//! 涉及规则与卡牌语义见 card-support-questions.md Q8。
 //!
 //! 规则表用仓库里的真表（`data/rules`），卡库用最小替身（只收可收藏牌、按过滤器真算），所以断言的是
 //! 「这条规则在这些形状的牌上选中哪些」，不是生产卡库的实际张数。本地玩家是法师，对手是牧师。

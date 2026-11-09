@@ -1,4 +1,4 @@
-//! 基线 B6 块（`data/rules`）复审 H-133 / H-136 的用例锁（第十二轮 L12）。
+//! 仓库规则数据的逐条语义锁。
 //!
 //! * `deckAffect.json` `playerEffects` 的附魔 → 来源卡映射与 `unique` / `mode` / `target` /
 //!   `progress` 逐条固定。锁表 160 行（取值 2026-11-08）的依据分三份：

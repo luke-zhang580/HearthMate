@@ -1,56 +1,11 @@
-//! Tracker ↔ 规则表（[`crate::rules`]）的唯一接缝。
+//! Tracker 与规则表的接口，具体实现位于 `tracker::rules_impl`。
 //!
-//! # 方法表：每一项都对应 `archive/electron-ts:src/main/hs/*` 的一个导出，逐处列出 TS 调用点
+//! [`RulesProvider`] 查询奥秘、Oracle、声明式池与协同白名单，并提供基于这些查询的计数默认实现。
+//! [`CounterTable`] 对应规则文件的表名；来源卡和附魔条件按各表明确登记的证据判断。
+//! 抽牌池、生成池与联动规则直接使用规则层类型，不另造字段投影。
 //!
-//! | `RulesProvider` 方法 | TS 导出（文件:行） | tracker 侧调用点 |
-//! | --- | --- | --- |
-//! | [`RulesProvider::oracle_base_id`] | `hs/oracles.ts:59 oracleBaseId` | `trackerCs.ts:1997`、`trackerPools.ts:515,519`、`trackerRelated.ts:319` |
-//! | [`RulesProvider::oracle_of`] | `hs/oracles.ts:63 oracleOf` | `trackerCs.ts:1968,2000`、`trackerPools.ts:223` |
-//! | [`RulesProvider::held_oracle_cap`] | `hs/oracles.ts:68 heldOracleCap` | `trackerCs.ts:1992` |
-//! | [`RulesProvider::secrets_eliminated_by`] | `hs/secrets.ts:315 secretsEliminatedBy` | `trackerCs.ts:1584` |
-//! | [`RulesProvider::normalize_secret_id`] | `hs/secrets.ts:293 normalizeSecretId` | `trackerSecrets.ts:47,78` |
-//! | [`RulesProvider::secret_ids_from_related_cards`] | `hs/secrets.ts:329 secretIdsFromRelatedCards` | `trackerSecrets.ts:66` |
-//! | [`RulesProvider::secret_source_eliminations`] | `hs/secrets.ts:352 secretSourceEliminations` | `trackerSecrets.ts:67` |
-//! | [`RulesProvider::secret_trigger_info`] | `hs/secrets.ts:278 secretTriggerInfo` | `trackerSecrets.ts:81` |
-//! | [`RulesProvider::player_counter_tag`] | `hs/specialCounters.ts:328 PLAYER_COUNTER_TAGS` | `trackerCs.ts:578` |
-//! | [`RulesProvider::counter_table_contains`] | 各张 `counterTable(...)` 表 | 见下方 [`CounterTable`]；`trackerCs.ts:1780,1784` 直接 `.has()`，`trackerCounters.ts` 经下面三个默认方法 |
-//! | [`RulesProvider::ids_touch_counter`]（默认实现） | `hs/specialCounters.ts:200 idsTouchCounter` | `trackerCounters.ts:462,533,593` |
-//! | [`RulesProvider::count_played_against`]（默认实现） | `hs/specialCounters.ts:208 countPlayedAgainst` | `trackerCounters.ts:355,356,359–364,409,410` |
-//! | [`RulesProvider::count_died_against`]（默认实现） | `hs/specialCounters.ts:561 countDiedAgainst` | `trackerCounters.ts:401,402,405–408` |
-//! | [`RulesProvider::libram_reduction_on_play`] / [`RulesProvider::libram_reduction_on_death`] | `hs/specialCounters.ts` 的 `LIBRAM_REDUCTION_ON_PLAY/_ON_DEATH` | 经默认方法 [`RulesProvider::libram_reduction_total`]（`hs/specialCounters.ts:589`）→ `trackerCounters.ts:417,418` |
-//! | [`RulesProvider::pool_kind_of`] | `hs/poolRules.ts:58 poolKindOf` | `trackerPools.ts:205` |
-//! | [`RulesProvider::copies_deck_at_setup`] / [`RulesProvider::unreliable_creator`] / [`RulesProvider::passive_hero_power`] / [`RulesProvider::fizzle_source`] / [`RulesProvider::is_faceless_enigma`] / [`RulesProvider::past_secret_source`] | （TS 侧是 tracker 里写死的卡号；TD-E-109 迁进 `deckModel` / `deckAffect` / `oracles` / `secrets` 四份表） | `constructed.rs` 的 `is_azalina_copy` / `play_effect_kind` / `note_oracle_play`、`origin.rs` 的 `reliable_creator`、`pools.rs` 的 fizzle 预览、`secrets.rs` 的无面谜团与过去来源 |
-//! | [`RulesProvider::creator_display_parent`] | （Rust 新增，TS 无对应；`deckModel` 的 `creatorDisplayParents`） | `opp.rs` 的 `display_creator`（对手手牌 / 召唤物与我方手牌的创建者显示） |
-//!
-//! ## 声明式过滤器三件
-//!
-//! `drawPoolOf` / `genPoolOf` / `deckAffectOf` 早期没进 trait，理由是它们的返回值
-//! 形状（`GenPoolFilter` 几十个字段、含递归 `any` / `branches`；`DrawPoolFilter`；
-//! `DeckAffectRule`）属规则层，在这里替规则层定死等于替它做设计。规则层落地后
-//! 形状已定，直接用规则层自己的类型接进来，**不另造一份投影**：
-//! [`RulesProvider::draw_pool_of`] / [`RulesProvider::gen_pool_of`] /
-//! [`RulesProvider::deck_affect_of`]，三者都带「返回 `None`」的默认实现。
-//!
-//! 判定函数（`cardMatchesDrawPool` / `cardMatchesGenPool(Shape)` /
-//! `cardMatchesDeckAffect` / `genPoolNeedsKlass`）是**纯函数**，不查表，
-//! 因此不进 trait：[`super::related`] 与 [`super::pools`] 直接调
-//! `crate::rules::{pools, gen_pool, deck_affect}` 的同名自由函数。
-//!
-//! `CardsDb::collectible_pool` 的签名也随之重整（`&GenPoolFilter` + 格式 + 职业），
-//! 见 [`crate::cards_db::CardsDb::collectible_pool`]。
-//!
-//! ## 不属于 `RulesProvider` 的三类
-//!
-//! - **纯函数，不读规则 JSON**：`cthunPiecesCount` / `titanAbilitiesUsed` /
-//!   `elementalStreakDisplay` / `ceaselessEvents` / `sumCounts` / `cardHasMechanic` /
-//!   `cardIsElemental` —— 直接在 [`super::counters`] 里实现。
-//! - **吃 `CardsDb` 闭包的计数**：`countPlayedWithMechanic` / `countPlayedSpellSchool` /
-//!   `countPlayedWithType` / `countPlayedOtherClass` / `countHandWithRace` /
-//!   `uniqueMinionRaces` —— 逻辑里没有规则表，只有卡库查询，实现在 [`super::counters`]。
-//! - **改调用方状态的手牌附魔四件**：`applyHandAttach` / `adoptHandBuffs` /
-//!   `detachEnchant` / `clearHandBuffs`—— 它们是
-//!   `ConstructedSession` 上的状态迁移，实现在 [`super::constructed`]。
-//!   `handBuffVMs` 同理（只要一个 `nameOf`），实现在 [`super::opp`]。
+//! 卡面纯匹配直接调用 `crate::rules` 的自由函数；卡库计数与会话迁移留在 tracker 各自模块。
+//! [`NoRules`] 为缺少规则的调用方提供空实现，不构造候选或推断额外事实。
 
 use indexmap::IndexMap;
 
@@ -70,7 +25,7 @@ use crate::rules::special_counters::PlayerCounterTagKind;
 
 /// `hs/specialCounters.ts` 里各张 `counterTable(...)` 表与 token 表的名字。
 ///
-/// 变体名即 TS 的常量名（`counterTable('X')` 的 `X`），规则层按同名键查
+/// 变体对应规则 JSON 的表名，规则层按同名键查
 /// `data/rules/specialCounters.json`。
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
 pub enum CounterTable {
@@ -171,15 +126,15 @@ pub enum CounterTable {
     MinionManaCounterCards,
     /// 四古神（各 4 项技能，`titanMax` 取 4）。
     OldGodIds,
-    /// 弃牌数计数的激活牌：地狱公爵 / 鲜血女王（第十二轮 L2b）。
+    /// 弃牌数计数的激活牌：地狱公爵 / 鲜血女王。
     DiscardedCounterCards,
-    /// 邪能法术数计数的激活牌：贪婪的邪能钓鱼者（第十二轮 L2b）。
+    /// 邪能法术数计数的激活牌：贪婪的邪能钓鱼者。
     FelSpellsCounterCards,
-    /// 雷弗拉尔，恶念巨蛛：值表兼协同表（第十二轮 L2b）。
+    /// 雷弗拉尔，恶念巨蛛：值表兼协同表。
     RenferalIds,
-    /// 塔雅·陆行本体：对手打出过她时对手侧动物伙伴计数自动显示（第十二轮第 12 族 / Q17 5b）。
+    /// 塔雅·陆行本体：对手打出过她时对手侧动物伙伴计数自动显示（Q17）。
     TalyaIds,
-    /// 锐目侦察兵：牌库顶单张候选的查询卡（第十二轮第 11 族）。
+    /// 锐目侦察兵：牌库顶单张候选的查询卡。
     LookoutIds,
     /// 「替换此后的动物伙伴」三张（驯服宠物 / 迁徙的雷象 / 自由漫步）：`SUB_SPELL_END` 的 `CATAFX_TamePet_Reveal_*` 来源卡。
     AnimalCompanionUpgradeIds,
@@ -409,49 +364,49 @@ pub const COUNTER_TABLES_ALL: [CounterTable; 98] = {
 pub trait RulesProvider: Send + Sync {
     /* ───────────── hs/oracles ───────────── */
 
-    /// TS `oracleBaseId`：剥集合前缀后的 oracle 基础 id。
+    /// 剥系列前缀后的 Oracle 基础 id。
     fn oracle_base_id(&self, card_id: &str) -> String;
 
-    /// TS `oracleOf`：该卡属于哪种 oracle。
+    /// 查询该卡的 Oracle 类型。
     fn oracle_of(&self, card_id: &str) -> Option<OracleKind>;
 
-    /// TS `heldOracleCap`：持有期法术记录上限。
+    /// 持有期间法术记录上限。
     ///
-    /// TS 返回 `Number.POSITIVE_INFINITY` 表示不封顶 —— Rust 用 `None` 表达，
+    /// `None` 表示不封顶，
     /// 调用点（`trackerCs.ts` 的 `spells.length >= cap`）据此改写成
     /// 「`cap` 存在且已满才跳过」。
     fn held_oracle_cap(&self, card_id: &str) -> Option<usize>;
 
     /* ───────────── hs/secrets ───────────── */
 
-    /// TS `secretsEliminatedBy`：该动作在此上下文下可排除的奥秘 id（已归一）。
+    /// 该动作与上下文下可排除的已归一奥秘 id。
     fn secrets_eliminated_by(&self, trigger: SecretTrigger, ctx: &SecretTriggerCtx) -> Vec<String>;
 
-    /// TS `normalizeSecretId`：剥前缀 + 别名归一。
+    /// 剥系列前缀并归一化奥秘别名。
     fn normalize_secret_id(&self, card_id: &str) -> String;
 
-    /// TS `secretIdsFromRelatedCards`：创建者衍生组能生成的奥秘白名单。
+    /// 创建者衍生组能够生成的奥秘白名单。
     ///
     /// 三态：`None` = 衍生组混杂/为空、不下结论；`Some(vec)` = 明确白名单。
     fn secret_ids_from_related_cards(&self, related: &[CardData]) -> Option<Vec<String>>;
 
-    /// TS `secretSourceEliminations`：白名单之外的候选一律排除（全排除时 fail-close 返回空）。
+    /// 排除白名单外的候选；若会全排除则保守返回空。
     fn secret_source_eliminations(
         &self,
         pool_ids: &[String],
         allowed: Option<&[String]>,
     ) -> Vec<String>;
 
-    /// TS `secretTriggerInfo`。
+    /// 查询奥秘触发信息。
     fn secret_trigger_info(&self, normalized_card_id: &str) -> SecretTriggerInfo;
 
     /* ───────────── hs/specialCounters ───────────── */
 
-    /// TS `PLAYER_COUNTER_TAGS[tag]`。
+    /// 查询玩家标签对应的计数器种类。
     fn player_counter_tag(&self, tag: &str) -> Option<PlayerCounterTagKind>;
 
     /// 某张表是否含该 id。**调用方传的是原始 cardId**，归一（`stripSetPrefix`）
-    /// 由实现方负责 —— TS 的 `table.has(stripSetPrefix(id))` 就在各 helper 里。
+    /// 由实现方负责按规则所需的前缀归一化再查表。
     fn counter_table_contains(&self, table: CounterTable, card_id: &str) -> bool;
 
     /// 某张表登记的全部 id（规则表里的写法：已剥 `CORE_` / `VAN_` 前缀）。计数器自动档按本局模式的卡池门控要
@@ -461,20 +416,20 @@ pub trait RulesProvider: Send + Sync {
         Vec::new()
     }
 
-    /// TS `LIBRAM_REDUCTION_ON_PLAY[stripSetPrefix(id)]`。
+    /// 该牌打出时提供的圣契减费。
     fn libram_reduction_on_play(&self, card_id: &str) -> Option<i64>;
 
-    /// TS `LIBRAM_REDUCTION_ON_DEATH[stripSetPrefix(id)]`。
+    /// 该牌阵亡时提供的圣契减费。
     fn libram_reduction_on_death(&self, card_id: &str) -> Option<i64>;
 
     /* ───────────── hs/poolRules ───────────── */
 
-    /// TS `poolKindOf(cardId)`：只认白名单，不按卡名猜。
+    /// 查询墓地池种类，只认白名单，不按卡名猜。
     fn pool_kind_of(&self, card_id: &str) -> Option<PoolKind>;
 
     /* ─────── 声明式过滤器三件（`dynamicRelated` 的三支用） ─────── */
 
-    /// TS `poolRules.drawPoolOf`。
+    /// 查询抽牌池过滤器。
     ///
     /// 早期没进 trait，理由是 `DrawPoolFilter` 的形状属规则层；接线时
     /// 直接用规则层自己的类型（`hm_core::rules::pools::DrawPoolFilter`），
@@ -496,13 +451,13 @@ pub trait RulesProvider: Send + Sync {
         None
     }
 
-    /// 手牌条件（本局 / 本回合 / 上回合 / 牌库张数 / 起始随从总消耗；第十二轮 L3b）。
+    /// 手牌条件（本局 / 本回合 / 上回合 / 牌库张数 / 起始随从总消耗）。
     fn hand_condition_of(&self, card_id: &str) -> Option<&HandCondition> {
         let _ = card_id;
         None
     }
 
-    /// TS `outFinder.genPoolOf`。
+    /// 查询生成池过滤器。
     fn gen_pool_of(&self, card_id: &str) -> Option<&GenPoolFilter> {
         let _ = card_id;
         None
@@ -526,13 +481,13 @@ pub trait RulesProvider: Send + Sync {
         None
     }
 
-    /// TS `deckAffect.deckAffectOf`。
+    /// 查询手牌或牌库联动规则。
     fn deck_affect_of(&self, card_id: &str) -> Option<&DeckAffectRule> {
         let _ = card_id;
         None
     }
 
-    /// 协同高亮规则（`highlights.json`，`card-support-questions.md` Q28；Rust 新增，TS 无对应）：悬停查询卡时我方手牌 /
+    /// 协同高亮规则（`highlights.json`，`card-support-questions.md` Q28）：悬停查询卡时我方手牌 /
     /// 牌库 / 场上该点亮哪些牌。按 `card_id_lookup_keys` 剥前缀查；默认 `None` = 「没有这张表」，什么都不亮。
     fn highlight_of(&self, card_id: &str) -> Option<&HighlightRule> {
         let _ = card_id;
@@ -548,15 +503,15 @@ pub trait RulesProvider: Send + Sync {
     }
 
     /// CREATOR 是这张卡的实体算不算来源确定的敌方复制（`deckAffect.json` 的
-    /// `copiedFromOpponentCreators`，IR-A2-06-r1 / r2；Rust 新增，TS 无对应）。
+    /// `copiedFromOpponentCreators`）。
     /// 默认 `false` = 不认任何 creator（裂魂者阿扎莉娜另由 tracker 的既有口径认）。
     fn copies_from_opponent(&self, creator_card_id: &str) -> bool {
         let _ = creator_card_id;
         false
     }
 
-    /// 这张附魔是否已知会给宿主**赋予**印刷上没有的机制（`deckAffect.json` 的 `grantedMechanics`，
-    /// Rust 新增，TS 无对应）。手牌池按印刷机制筛手牌，某侧手里有实体挂着这样的附魔时，
+    /// 这张附魔是否已知会赋予印刷上没有的机制（`deckAffect.json` 的 `grantedMechanics`）。
+    /// 手牌池按印刷机制筛选；某侧有实体挂着此类附魔时，
     /// 判该机制的手牌池整块不出。默认 `false` = 不认任何附魔。
     fn enchantment_grants_mechanic(&self, enchantment_id: &str, mechanic: &str) -> bool {
         let _ = (enchantment_id, mechanic);
@@ -642,14 +597,14 @@ pub trait RulesProvider: Send + Sync {
         None
     }
 
-    /* ───────────── 由上面几项推出的默认实现（与 TS 逐行等价） ───────────── */
+    /* ───────────── 基于表查询的默认实现 ───────────── */
 
-    /// TS `idsTouchCounter(ids, table)`。
+    /// 任意一个 id 是否命中指定计数器白名单。
     fn ids_touch_counter(&self, ids: &[&str], table: CounterTable) -> bool {
         ids.iter().any(|id| self.counter_table_contains(table, id))
     }
 
-    /// TS `countPlayedAgainst(playedMap, table)`（调用点一律传 `Map<string, number>`）。
+    /// 累加已打出卡牌中命中指定白名单的次数。
     fn count_played_against(&self, played: &IndexMap<String, i64>, table: CounterTable) -> i64 {
         played
             .iter()
@@ -658,7 +613,7 @@ pub trait RulesProvider: Send + Sync {
             .sum()
     }
 
-    /// TS `countDiedAgainst(grave, table)`。
+    /// 累加墓地中真实阵亡且命中白名单的次数。
     fn count_died_against(&self, grave: &IndexMap<String, GraveEntry>, table: CounterTable) -> i64 {
         grave
             .values()
@@ -668,7 +623,7 @@ pub trait RulesProvider: Send + Sync {
             .sum()
     }
 
-    /// TS `libramReductionTotal(played, grave)`。
+    /// 累加出牌与阵亡记录对应的圣契减费。
     fn libram_reduction_total(
         &self,
         played: &IndexMap<String, i64>,
@@ -694,15 +649,13 @@ pub trait RulesProvider: Send + Sync {
 
 /// 空规则表：一切都「不知道」。
 ///
-/// 语义与 TS 侧「规则 JSON 缺失 → 空表降级」一致（`hs/ruleData.ts`
-/// 的「半张表比没有表更糟」口径）：不排除任何奥秘、不点亮任何协同、不识别任何 oracle。
-/// 金标对拍据此把受影响字段放进掩码，见 `crates/hm-golden/tests/tracker_vm.rs` 文件头。
+/// 不排除奥秘、不点亮规则协同、不识别 Oracle；不改变正式金标的严格比较范围。
 #[derive(Debug, Default, Clone, Copy)]
 pub struct NoRules;
 
 impl RulesProvider for NoRules {
     fn oracle_base_id(&self, card_id: &str) -> String {
-        // TS 的 oracleBaseId 在无规则表时仍会剥集合前缀；保持这一层，held3 的同卡归一在空表下
+        // 即使没有规则表，基础 id 仍剥系列前缀；空表不会因别名写法不同而乱判。
         // 也只是「判不中」而非乱判（拍快照的判定已改走 `fizzle_source`，空表下一律不拍）。
         crate::card_id::strip_set_prefix(card_id).to_string()
     }

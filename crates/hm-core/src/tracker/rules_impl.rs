@@ -2,9 +2,9 @@
 //! [`crate::tracker::rules_api::RulesProvider`] 上。
 //!
 //! tracker 只声明了 trait 形状并给出 `NoRules`
-//! 空实现，规则层只提供表与查询函数。本模块是两边的唯一焊点，**不含任何新逻辑**
-//! —— 每一项都是「trait 方法 → `RuleSet` 同名函数」的直通，外加两类机械转换（奥秘触发 / 条件上下文 /
-//! 触发信息、墓地池种类、玩家计数器标签种类直接引用规则层的同一份类型，不转换）：
+//! 空实现，规则层提供表与查询函数。本模块进行接口转发和类型适配；
+//! 奥秘触发、上下文、墓地池种类和玩家标签直接共用规则层类型。
+//! 主要适配包括下表，持有上限另将 `Option<i64>` 转为 `Option<usize>`：
 //!
 //! | 转换 | 原因 |
 //! | --- | --- |
@@ -30,14 +30,14 @@
 //! | `draw_pool_of` / `gen_pool_of` / `deck_affect_of` | [`RuleSet::draw_pool_of`] / [`RuleSet::gen_pool_of`] / [`RuleSet::deck_affect_of`]（直接借出规则层的过滤器，不复制） |
 //! | `deck_list_of` / `deck_condition_of` / `hand_condition_of` | [`RuleSet::deck_list_of`] / [`RuleSet::deck_condition_of`] / [`RuleSet::hand_condition_of`]（同上） |
 //! | `highlight_of` | [`RuleSet::highlight_of`]（协同高亮，`card-support-questions.md` Q28；同上直接借出） |
-//! | `copies_from_opponent` | `deck_affect()` 的同名查询（`copiedFromOpponentCreators`，IR-A2-06-r1 / r2） |
-//! | `enchantment_grants_mechanic` | `deck_affect().grants_mechanic`（`grantedMechanics`，H-119） |
+//! | `copies_from_opponent` | `deck_affect()` 的同名查询（`copiedFromOpponentCreators`） |
+//! | `enchantment_grants_mechanic` | `deck_affect().grants_mechanic`（`grantedMechanics`） |
 //! | `sideboard_kind` / `deck_taint_on_play` / `deck_consumed_at_start` | [`RuleSet::sideboard_kind`] / `deck_model()` 的同名查询 |
-//! | `copies_deck_at_setup` / `unreliable_creator` | `deck_model()` 的 `copies_deck_at_setup` / `is_unreliable_creator`（TD-E-109） |
+//! | `copies_deck_at_setup` / `unreliable_creator` | `deck_model()` 的 `copies_deck_at_setup` / `is_unreliable_creator` |
 //! | `creator_display_parent` | `deck_model()` 的同名查询（`creatorDisplayParents`） |
-//! | `passive_hero_power` | `deck_affect()` 的 `is_passive_hero_power`（TD-E-109） |
-//! | `fizzle_source` | `oracles()` 的 `is_fizzle_source`（TD-E-109） |
-//! | `is_faceless_enigma` / `past_secret_source` | `secrets()` 的同名查询（TD-E-109） |
+//! | `passive_hero_power` | `deck_affect()` 的 `is_passive_hero_power` |
+//! | `fizzle_source` | `oracles()` 的 `is_fizzle_source` |
+//! | `is_faceless_enigma` / `past_secret_source` | `secrets()` 的同名查询 |
 //!
 //! 计数运算统一由 `RulesProvider` 的默认方法执行，规则层只提供表与每张牌的减费值。
 
@@ -66,7 +66,7 @@ fn related_lite(card: &CardData) -> RelatedCardLite {
     }
 }
 
-/// 常量表查询（TS `LIBRAM_REDUCTION_ON_PLAY[stripSetPrefix(id)]`）。
+/// 先剥系列前缀，再查询圣契减费表中的值。
 fn libram_per(table: &[(&str, i64)], card_id: &str) -> Option<i64> {
     let base = strip_set_prefix(card_id);
     table.iter().find(|(id, _)| *id == base).map(|(_, n)| *n)
@@ -97,7 +97,7 @@ impl RulesProvider for RuleSet {
     }
 
     fn held_oracle_cap(&self, card_id: &str) -> Option<usize> {
-        // TS 的 `Number.POSITIVE_INFINITY`（未登记）已在 RuleSet 侧变成 None；
+        // 未登记上限为 None；
         // 负数 / 溢出同样按「不封顶」处理，绝不把上限截成 0 导致整条记录被跳过。
         RuleSet::held_oracle_cap(self, card_id).and_then(|cap| usize::try_from(cap).ok())
     }

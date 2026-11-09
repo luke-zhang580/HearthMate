@@ -1,4 +1,4 @@
-//! R20「不在起始套牌」来源历史的端到端矩阵（审阅 CST-2 / CST-3）。
+//! R20 非起始套牌来源历史的端到端矩阵。
 //!
 //! 原始 Power.log 行经 [`PowerLogParser`] 进入 [`Tracker`]，同一脚本按「每行一批」与「整段一批」
 //! 各喂一遍，两种分批的结论必须一致。规则取仓库 `data/rules` 的真表：`RLK_803`（成功施放、
@@ -531,7 +531,7 @@ fn a_late_creator_does_not_rewrite_an_unknown_play() {
 
 #[test]
 fn rewind_restores_origin_facts_and_skips_reverse_moves() {
-    // 设计 7-11 / 清单 C-7：被撤销的动作里手牌 90 变形并洗回牌库；回溯后来源事实随动作一起还原，
+    // 被撤销动作内手牌 90 变形并洗回牌库；回溯后来源事实随动作一起还原，
     // GAME_RESET 内的反向区移动不留记录，再打出 90 仍是生成牌。
     let script = opening(1, "")
         + SOURCES
@@ -651,7 +651,7 @@ fn enchantments_do_not_fill_the_entity_ledger() {
 
 #[test]
 fn a_play_missing_its_block_end_stays_unknown() {
-    // 设计 7-8 / 清单 C-6：外层 PLAY 漏了 BLOCK_END，之后的动作都成了它的内层；再叠 64 层不收尾的块，
+    // 外层 PLAY 缺 BLOCK_END，后续动作嵌在其中；再叠 64 层未关闭块，
     // 解析器丢掉最老的帧并放弃它的结论。这次打出始终未知，不会被当成成功或被静默丢掉。
     let open = opening(1, "")
         + SOURCES

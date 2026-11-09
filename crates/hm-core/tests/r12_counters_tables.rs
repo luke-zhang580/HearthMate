@@ -1,4 +1,4 @@
-//! `card-support-20261106` R12（L2a）：英雄技能次数（`heroPower`）与友方随从阵亡（`died`）两枚**现成**计数器
+//! 英雄技能次数与友方随从阵亡计数器的自动显示规则：
 //! 只差自动显示表——本侧卡组（导入的牌表）、手牌或已打出里有明根捕食花 `EDR_477` / 星涌术 `EDR_941` 等激活牌时，
 //! 计数为 0 也自动显示；没有时维持原口径（有值才显）。表在 `data/rules/specialCounters.json` 的
 //! `HERO_POWER_COUNTER_CARDS` / `DIED_COUNTER_CARDS`（Firestone 19.3.2 `hero-power-used.ts` /
@@ -94,7 +94,7 @@ fn log(t: &mut Tracker, p: &mut PowerLogParser, text: &str) {
 /// 交给对手：第 4 回合。
 const OPP_TURN: &str = "@1 TURN=4\n@2 CURRENT_PLAYER=0\n@3 CURRENT_PLAYER=1";
 
-/// 把若干 `(dbfId, 张数)` 组成卡组码手动导入（= TS `importDeck`，同 `dynamic_related.rs`）。
+/// 将 dbfId 与张数组装为卡组码并手动导入。
 fn import_deck(t: &mut Tracker, cards: &[(i64, i64)]) {
     let def = DeckDefinition {
         format: 2,

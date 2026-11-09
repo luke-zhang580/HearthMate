@@ -1,7 +1,6 @@
-//! 奥秘助手与新机制计数器（2026-09-23 改进计划 WP-1C：B2-03 / 04 / 05 / 11 / 12 / 14 / 15 /
-//! 17 / 20 / 21）。
+//! 奥秘助手与计数器回归。
 //!
-//! 每条先按旧行为写成红测再修绿。区移动经 [`PowerLogParser`] 产生后喂 [`Tracker`]；
+//! 区移动经 [`PowerLogParser`] 产生后喂 [`Tracker`]；
 //! 其它事件（回合 / 揭示 / 发现 / 标签 / 元信息）仍可直接构造。牵涉解析器转发的条目
 //! （CLASS / SECRET_LOCKED / COUNTER / PREPARE_REVEALED / 兆示 / 任务 TRIGGER）
 //! 另走「日志行 → 解析器 → tracker」全链路。
@@ -299,7 +298,7 @@ fn entity_tags<'a>(events: &'a [PowerEvent], tag: &str) -> Vec<(&'a i64, &'a i64
         .collect()
 }
 
-/* ─────────────────────── B2-03 跨职业奥秘按实体 CLASS 取池 ─────────────────────── */
+/* ─────────────────────── 跨职业奥秘按实体 CLASS 取池 ─────────────────────── */
 
 fn cross_class_cards() -> Vec<CardData> {
     vec![
@@ -420,7 +419,7 @@ fn b2_03_opp_faceless_enigma_excludes_my_gift() {
     assert_eq!(possible_ids(&t), vec!["EX1_611"]);
 }
 
-/* ─────────────────────── B2-04 SECRET_LOCKED ─────────────────────── */
+/* ─────────────────────── SECRET_LOCKED ─────────────────────── */
 
 /// Tight-Lipped Witness 在场：奥秘不会揭示，我方打出随从也不能按「没触发」排除。
 #[test]
@@ -495,7 +494,7 @@ fn b2_04_parser_forwards_secret_locked() {
     );
 }
 
-/* ─────────────────────── B2-05 格式口径 ─────────────────────── */
+/* ─────────────────────── 赛制口径 ─────────────────────── */
 
 fn format_cards() -> Vec<CardData> {
     vec![
@@ -541,7 +540,7 @@ fn b2_05_classic_uses_vanilla_only() {
     assert_eq!(possible_ids(&t), vec!["VAN_S"]);
 }
 
-/* ─────────────────────── B2-11 Shenanigans 回合门 ─────────────────────── */
+/* ─────────────────────── Shenanigans 回合门 ─────────────────────── */
 
 /// 对手回合里我方抽了两张：奥秘在其控制者回合本就不触发，不得排除 Shenanigans。
 #[test]
@@ -566,7 +565,7 @@ fn b2_11_card_drawn_on_opp_turn_keeps_shenanigans() {
     assert!(t.cs.active_secrets[&50].contains("YOP_017"));
 }
 
-/* ─────────────────────── B2-12 明牌入区的对手奥秘 ─────────────────────── */
+/* ─────────────────────── 明牌入区的对手奥秘 ─────────────────────── */
 
 #[test]
 fn b2_12_opp_secret_with_visible_id_is_tracked_as_known() {
@@ -591,7 +590,7 @@ fn b2_12_opp_secret_with_visible_id_is_tracked_as_known() {
     assert!(t.secrets_vm().is_none());
 }
 
-/* ─────────────────────── B2-14 Imbue / Starship ─────────────────────── */
+/* ─────────────────────── 灌注与星舰 ─────────────────────── */
 
 /// HSJSON 形状：Bitterbloom Knight 的 mechanics 只有 BATTLECRY（IMBUE 在 referencedTags）。
 #[test]
@@ -671,7 +670,7 @@ fn b2_14_parser_maps_numeric_imbue_tag() {
     )));
 }
 
-/* ─────────────────────── B2-15 被反制的法术 ─────────────────────── */
+/* ─────────────────────── 被反制的法术 ─────────────────────── */
 
 /// 全链路：对手法术反制（奥秘 TRIGGER 里 COUNTER=1）我方火球 → 法术类计数都不涨。
 #[test]
@@ -719,7 +718,7 @@ fn b2_15_countered_spell_does_not_count_for_spell_counters() {
     assert_eq!(vm.my_spell_mana, 0, "不计法术法力");
 }
 
-/* ─────────────────────── B2-17 濒死 / 休眠的动作方随从 ─────────────────────── */
+/* ─────────────────────── 濒死或休眠的动作方随从 ─────────────────────── */
 
 /// 我方 AOE 同时打死自己唯一的随从：DEATHS 在 PLAY 块之后结算，打出时它还在场上但已濒死。
 /// Pressure Plate（ULD_152，要我方有随从）不该被这次施法排除。
@@ -770,7 +769,7 @@ fn b2_17_dormant_actor_minion_does_not_count() {
     );
 }
 
-/* ─────────────────────── B2-20 对手手牌「已预备」 ─────────────────────── */
+/* ─────────────────────── 对手手牌已预备标志 ─────────────────────── */
 
 #[test]
 fn b2_20_prepared_marker_on_opp_hand_card() {
@@ -811,7 +810,7 @@ fn b2_20_prepared_marker_on_opp_hand_card() {
     assert!(!t.cs.history.opp_prepared.contains(&80));
 }
 
-/* ─────────────────────── B2-21 新机制计数器 ─────────────────────── */
+/* ─────────────────────── 计数器字段与协同 ─────────────────────── */
 
 #[test]
 fn b2_21_herald_counter_and_synergy() {
@@ -945,7 +944,7 @@ fn b2_21_new_counter_fields_are_omitted_when_empty() {
     }
 }
 
-/* ─────────────────────── A1-05 「奥秘已响应」标记只认对手奥秘 ─────────────────────── */
+/* ─────────────────────── 奥秘响应标志仅认对手奥秘 ─────────────────────── */
 
 fn quest_log(trigger_entity: i64) -> Vec<String> {
     let mut lines = log_head("GT_RANKED");
@@ -1017,7 +1016,7 @@ fn a1_05_opponent_secret_trigger_still_marks_the_play() {
     assert!(play_flag(&events));
 }
 
-/* ─────────────────────── F1-01 黑暗帝国的统治 ─────────────────────── */
+/* ─────────────────────── 黑暗帝国的统治 ─────────────────────── */
 
 /// 喂一段 TAG_CHANGE（每个标签 value=1），取出 `pick` 选中的 `PlayerTag` / `EntityTag`（实体 70 = 场上的 BE_013）。
 fn f1_01_tags(entity: &str, tags: &[&str], pick: fn(&str) -> bool) -> Vec<(i64, String, i64)> {

@@ -1,11 +1,11 @@
-//! 第十二轮 L10：历史缺口之后不再给确定值（复审 B2-3 → H-111、B1-1 → H-117）。
+//! 历史缺口之后的未知值与候选隐藏回归。
 //!
 //! 三条缺口路径都走解析器的真实产出（场景行 → [`PowerLogParser`] → [`Tracker`]）：
 //! 客户端内重连（同一局重打 CREATE_GAME + 全量快照）、离场后重连（`on_scene` 存快照并清场，重连时
 //! 经 `reconnect.rs` 的快照恢复路径还原历史）、中途接入（没有快照，CREATE_GAME 头已是 MAIN_ACTION）。
 //!
 //! - `my/opp_secrets_triggered` 在缺口后为 `None`，奥秘触发徽章整格不出（连 Always 也不出）；
-//!   无缺口时没触发就是 `Some(0)`。口径同 H-39 的对角色施法计数与 `pools.rs` 的 `SecretsTriggered` 池。
+//!   无缺口且没触发时为 Some(0)，与对角色施法计数和 SecretsTriggered 池采用同一完整性边界。
 //! - 墓地机制池（`poolRules` 的 resurrect 一类）、`died` 生成池、苔丝 / 混音带、墓地面板的三个
 //!   机制池徽章在缺口后整块不出；金刚鹦鹉的「上一个战吼」在缺口之后重新观测到打出才恢复。
 
@@ -299,7 +299,7 @@ fn secrets_triggered_badges(t: &Tracker, vis: CounterVis) -> (Option<String>, Op
         opp_deck_left: 20,
         my_spell_results_lost: false,
         opp_spell_results_lost: false,
-        // 不接 H-152 的缺口门：这里只验 H-111 上游（缺口 → `None`）自己就让徽章不出；门另在 r12_history_gap_badges.rs 验
+        // 此处只验证上游 None 自身使徽章隐藏；通用历史缺口门另在 r12_history_gap_badges.rs 验证。
         history_gap: None,
         turn: 3,
         unknown: &[],

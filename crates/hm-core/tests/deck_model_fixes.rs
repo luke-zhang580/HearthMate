@@ -1,6 +1,6 @@
-//! 卡组模型与重连的单点回归（2026-09-23 改进计划 WP-1B）。
+//! 卡组模型与重连的定向回归。
 //!
-//! 每条先按旧行为写成红测，再修到绿。场景两种喂法：
+//! 场景使用两种输入方式，分别覆盖状态转移与解析边界：
 //!
 //! - [`PowerEvent`] 直接喂 [`Tracker`]（断言会话字段或 VM，出问题时能直接指到分支）；
 //! - 原始日志行走「[`PowerLogParser`] → [`Tracker`]」全链路（解析器口径也一起锁住）。
@@ -13,12 +13,8 @@ use hm_core::test_support::{MapCardsDb, SecretPoolRule};
 use hm_core::tracker::Tracker;
 use indexmap::IndexMap;
 
-/// 手抄的 `TinyDb`（13 个 `impl CardsDb` 方法）改用共用替身
-/// `hm_core::test_support::MapCardsDb`——`secrets_by_mechanic` / `class_lookup`
-/// 两个开关拼出与原 `TinyDb` 逐方法等价的行为（精确 id 查找、职业按 id 直查、奥秘池 =
-/// 卡库里全部带 SECRET 机制的牌），其余方法用 `MapCardsDb` 的缺省值（均与原 `TinyDb` 一致：
-/// `collectible_pool` / `is_dark_gift` / `special_pool_key` 空，`is_standard_set` 恒真，
-/// `bg_minions_by_tier` 恒空）。同一模式已在 `constructed_fixes.rs` 用过。
+/// 使用共用 MapCardsDb：按精确 id 查询，启用职业查询与全部 SECRET 机制奥秘池。
+/// 其余行为使用共用替身默认值。
 fn db_of(cards: impl IntoIterator<Item = CardData>) -> MapCardsDb {
     MapCardsDb {
         class_lookup: true,
@@ -411,7 +407,7 @@ fn b1_09_damage_on_turn_saturates() {
     assert_eq!(t.cs.history.damage_on_turn.mine, i64::MAX);
 }
 
-/* ─────────────── B1-09 漏掉的两处「日志数值直接累加」 ─────────────── */
+/* ─────────────── 日志数值的累加边界 ─────────────── */
 
 /// 手牌 / 场上实体的一条标签（`zone` 由调用方给，法术在手里是 `HAND`）。
 fn tag_in(
@@ -477,7 +473,7 @@ fn ir_a_08_spell_mana_saturates() {
 }
 
 /// `card-support-questions.md` Q20（按 HDT `AbyssalCurseCounter`）：我方徽章是我给对手的诅咒、对手徽章是对手给我的，各取最近一次的
-/// 伤害值，不相加（原 IR-A-08 相加溢出的问题随之没有了）；诅咒离手后值仍保留。
+/// 伤害值，不相加；诅咒离手后仍保留该值。
 #[test]
 fn q20_abyssal_curse_keeps_the_latest_value_given_to_the_other_side() {
     let t = tracker(vec![card("TSC_955t", 70, "SPELL")]).with_rules(Box::new(repo_rules()));
@@ -749,7 +745,7 @@ fn ir_a_03_reconnect_after_leave_keeps_hand_enter_turn_and_countered_plays() {
     );
 }
 
-/// B1-03 的反面：离场后开的是**新局**（GameEntity 头部没有 MAIN_* STEP），快照必须作废。
+/// 离场后开始新局时，GameEntity 无 MAIN_* STEP，旧快照必须作废。
 #[test]
 fn b1_03_new_game_after_leaving_discards_snapshot() {
     let mut parser = PowerLogParser::new();
@@ -865,7 +861,7 @@ fn b2_07_separate_blocks_count_separately() {
     assert_eq!(t.cs.history.shuffled.mine, 2);
 }
 
-/// 我方效果洗进**对手**牌库的牌不算对手的「洗入」；CR-50：它们在对手牌库已知牌里的来源是
+/// 我方效果洗入对手牌库的牌不计入对手已知洗入账；它们在对手已知牌库中的来源为
 /// 「我洗进去的」，不是「揭示」（生成牌没有 from_controller，旧实现按目标牌库控制者判成 reveal）。
 #[test]
 fn b2_07_cr50_my_shuffle_into_opp_deck() {
@@ -982,7 +978,7 @@ fn assert_my_disguised_play(t: &Tracker, card_id: &str) {
     );
 }
 
-/// B2-01 顺序 A：CONTROLLER 先于 ZONE。旧实现先按「我的手牌被偷」挪进对手手牌，再记成对手打出。
+/// CONTROLLER 先于 ZONE 时，也应只给实际出牌方记账。
 #[test]
 fn b2_01_disguised_ctrl_first_is_my_play() {
     let mut t = tracker(vec![card("JAIL_461", 21, "MINION")]);
@@ -992,7 +988,7 @@ fn b2_01_disguised_ctrl_first_is_my_play() {
     assert_my_disguised_play(&t, "JAIL_461");
 }
 
-/// B2-01 顺序 B：ZONE 先于 CONTROLLER。旧实现两边都不计，这次打出整条消失。
+/// ZONE 先于 CONTROLLER 时，不得漏记此次出牌。
 #[test]
 fn b2_01_disguised_zone_first_is_my_play() {
     let mut t = tracker(vec![card("JAIL_461", 21, "MINION")]);
@@ -1045,7 +1041,7 @@ fn b2_01_opp_disguised_onto_my_side_keeps_opp_secrets() {
 /// 对手打出的牌是隐藏的，PLAY 块里通常先有一条 `SHOW_ENTITY` 揭示身份；换控若写在
 /// 这个定义块里（`tag=CONTROLLER value=<我>`），旧实现把它当成「对手手牌被偷到我手」发成 HAND 区
 /// `ControlChange`，随后的 ZONE=PLAY 照常记成对手打出，我方手牌里却留下一条幽灵条目。
-/// ⏳ 真实伪装随从日志的行序待真机核实（raw A.md IR-A-04），这里按防御口径锁住。
+/// 真实伪装随从日志行序仍待真机核实，此处只固定防御口径。
 #[test]
 fn ir_a_04_opp_disguised_ctrl_in_show_entity_block_leaves_no_ghost() {
     let mut t = tracker(vec![card("JAIL_455", 22, "MINION")]).with_rules(Box::new(repo_rules()));
@@ -1318,7 +1314,7 @@ fn b2_18_zilliax_modules_follow_owner_and_cost_is_sum() {
 /// 打「模型已污染」标记，界面降级而不是给错数。
 #[test]
 fn b2_16_deck_transform_cards_taint_my_deck_model() {
-    // B2-16 只收了计划点名的两张标准卡；卡文「Transform … in your deck」的狂野同效卡
+    // 卡文“Transform … in your deck”的狂野卡也会整体改变牌库，
     // （龙眠净化者 / 利亚姆王子 / 普瑞斯托女士 / 愚人套牌）同样让逐张剩余不可信
     for taint in [
         "EDR_873", "JAIL_719", "DRG_062", "GIL_694", "SW_078", "DMF_108",
@@ -1519,7 +1515,7 @@ fn b2_13_generated_copy_drawn_from_deck_counts_as_not_in_deck() {
     assert_eq!(t.deck.get(11).map(|e| e.remaining), Some(2), "卡组剩余不动");
 }
 
-/// B2-13 的反面：原卡组里的牌抽到打出仍不计。
+/// 原卡组里的牌正常抽出并打出，不计作非起始卡组牌。
 #[test]
 fn b2_13_original_deck_card_is_not_counted() {
     let (mut t, mut p) = begun(tracker(vec![card("A", 11, "MINION")]), "40:A:1:DECK");
@@ -1554,7 +1550,7 @@ fn b2_13_original_deck_card_is_not_counted() {
     assert_eq!(t.deck.get(11).map(|e| e.remaining), Some(1));
 }
 
-/* ─────────────── B2-09（tracker 部分）：卡库没收录的新卡 ─────────────── */
+/* ─────────────── 卡库尚未收录的新卡 ─────────────── */
 
 /// 补丁日卡库落后，卡组里的新卡解析不出（`#dbf` 那行）。抽到这张时旧实现标「获得·异职业」、
 /// 永不扣卡组；改为记「未知」（不标获得），卡库更新（`refresh_names`）后重算扣掉那一行。

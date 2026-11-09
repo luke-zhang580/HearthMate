@@ -1,4 +1,4 @@
-//! 第十二轮第 11 / 12 族（L5c，复审 G2 后由 L17 改口径）：锐目侦察兵 `EDR_950` 的「牌库顶」单张候选
+//! 锐目侦察兵 `EDR_950` 的「牌库顶」单张候选
 //!（`USE_ALTERNATE_CARD_TEXT` + `TAG_SCRIPT_DATA_NUM_6`，表 `LOOKOUT_IDS`）、塔雅·陆行的玩家标签
 //! `EXTRA_ANIMAL_COMPANION`（4629）→ `animalCompanion` 计数器，以及动物伙伴升级特效（`SUB_SPELL_END` 的
 //! `CATAFX_TamePet_Reveal_*`）抬高该侧伙伴费用后，驯服宠物 / 迁徙的雷象 / 自由漫步「当前伙伴费用 + 1 / + 2」的

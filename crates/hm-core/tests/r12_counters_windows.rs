@@ -1,4 +1,4 @@
-//! R12 L2c：两个按回合清零的窗口量——亚基巨怪 `BE_721`（本回合打出的连击牌数，Firestone `aqirGoliath`）与
+//! 两个按回合清零的窗口量：亚基巨怪 BE_721（本回合连击牌数，Firestone aqirGoliath）与
 //! 狡诈的郊狼 `TIME_047`（本回合敌方英雄受到伤害的次数，Firestone `heroDamageInstancesThisTurn`）。
 //!
 //! 区移动与 `Meta=DAMAGE` 都经解析器产生：同回合累加、回合切换清零；卡组 / 手牌 / 已打出里没有该卡时不出徽章
@@ -221,7 +221,7 @@ fn aqir_goliath_counts_combo_cards_played_this_turn_and_resets_next_turn() {
 }
 
 /// 本回合打出过「是不是连击说不准」的牌（卡库查不到，或补充事实未知且卡面没写连击）：这一侧整格不出，连 Always
-/// 也不出；另一侧不受影响；下一回合从头看全了又出（口径同本局 `combo` 的 CDB-2）。
+/// 也不出；另一侧不受影响；下一回合从头看全了又出（与整局连击计数的未知状态一致）。
 #[test]
 fn combo_window_is_unknown_after_a_card_whose_combo_status_is_uncertain() {
     // 卡库里没有的牌
@@ -276,7 +276,7 @@ fn combo_window_is_unknown_after_a_card_whose_combo_status_is_uncertain() {
 }
 
 /// 重连 / 中途接入所在的回合有一段没看到：两个窗口量两侧都不出，连 Always 也不出；下一个回合边界之后恢复
-///（口径同 H-30 的非公平游戏）。客户端内重连由新解析器重放 `CREATE_GAME`（GameEntity 已在
+/// 与非公平游戏使用相同的完整观测边界。客户端内重连由新解析器重放 CREATE_GAME（GameEntity 已在
 /// `MAIN_ACTION`）+ 全量实体快照产生：解析器标出 `GameStart { reconnect }`，回合号 / 行动方来自快照头里
 /// GameEntity 的 `TURN` 与玩家的 `CURRENT_PLAYER`。
 #[test]

@@ -1,4 +1,4 @@
-//! 第十二轮 L3b：七张手牌条件卡的条件区块与「条件已满足」原因。
+//! 七张手牌条件卡的条件区块与已满足原因。
 //!
 //! 规则用仓库真表（`data/rules/poolRules.json` 的 `deckCondition` 段，`conditionKind`）；开局（`CREATE_GAME` +
 //! 天梯形状的名字行 → `GameStart` / `LocalPlayer`）、区移动与牌库张数（解析器按 HAND / DECK 区里的实体数发的
@@ -6,7 +6,7 @@
 //! 名单里的普瑞斯托女士 `SW_078` 触发，重连缺口由场景行版的快照头（重打 `CREATE_GAME`、GameEntity 已在
 //! `MAIN_ACTION`）经新解析器产生。每族至少一条满足、
 //! 一条不满足、一条拿不准（`None`），以及 `condition_met_reason` 的原因键；打出 / 起始卡组里有卡库查不到的牌
-//! 一律 `None`（R12 预审 G3-B2 / G3-B6），卡组带 Beatrix 的 merge 备牌区时威拉诺兹不出。
+//! 均为 None；带 Beatrix 的 merge 备牌区时，威拉诺兹条件不出。
 //!
 //! 卡文（`cards_zhCN.gz.json`，build 256589）：希尔瓦娜斯的胜利「如果你使用过本牌的其他复制」、怨毒焰魔
 //! 「如果你在本回合中施放过火焰法术」、威拉诺兹「如果你的套牌中随从牌的法力值消耗之和为100」、年迈的荒语者 /
@@ -217,7 +217,7 @@ fn my_deck_of(first: i64, n: i64) -> String {
         .join(" ")
 }
 
-/// 把若干 dbfId 组成卡组码并手动导入（= TS 的 `importDeck`）。
+/// 将 dbfId 组装为卡组码并手动导入。
 fn import_deck(t: &mut Tracker, cards: &[(i64, i64)], sideboards: Vec<SideboardCard>) {
     let def = DeckDefinition {
         format: 2,

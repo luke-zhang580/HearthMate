@@ -1,11 +1,7 @@
-//! 重连快照重放的回归（IR2 第二轮审阅 I2 / I 组）。
+//! 重连快照重放回归。
 //!
-//! 仓库里没有真实的「客户端内重连」Power.log（`fixtures/golden/power/reconnect*` 都是合成的，
-//! 见 `impl/r7/reports/r7-core.md` 的真机项）；这里按解析器的真实产出构造：重连的日志行走
-//! [`PowerLogParser`]，断言它发出的事件形态，再喂 [`Tracker`]。不经解析器、手写事件的旧用例
-//! （`constructed_fixes.rs` 的 CR-45）恰好漏掉了 `Turn{N, 0}` 这一条。
-//!
-//! 每条先按旧行为写成红测，再修到绿。
+//! 这些用例使用合成日志行，经 [`PowerLogParser`] 检查事件形态后送入 [`Tracker`]，
+//! 包括 Turn{N, 0} 等解析产出；不将合成日志覆盖等同真实客户端重连验收。
 
 use hm_core::cards_db::CardData;
 use hm_core::events::PowerEvent;
@@ -1099,7 +1095,7 @@ fn ir2_i_03_battlegrounds_reconnect_after_leave_keeps_the_session() {
     );
 }
 
-/// IR2-I-03 的反面：离场后开的是新局（不是重连），战棋会话不继承。
+/// 离场后开的是新局（不是重连），战棋会话不继承。
 #[test]
 fn ir2_i_03_new_game_after_leave_does_not_inherit_the_session() {
     let mut t = Tracker::new(Box::new(MapCardsDb::default()))
@@ -1201,7 +1197,7 @@ fn deck_with_known_positions(t: &mut Tracker) -> PowerLogParser {
     p
 }
 
-/// 缺口之后两方的位置情报都已作废、身份仍在（H-157 的「作废」：与洗牌同口径）。
+/// 历史缺口之后双方位置信息作废、身份仍保留，位置未知处理与洗牌一致。
 fn assert_deck_order_forgotten(t: &Tracker) {
     assert!(
         t.cs.history.deck_positions.is_empty(),
