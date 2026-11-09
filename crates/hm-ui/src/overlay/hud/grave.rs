@@ -550,7 +550,7 @@ mod tests {
             .all(|l| !matches!(l, GraveLine::Row(r) if r.right.is_empty())));
     }
 
-    /// #103：换局复位只看「上次见到的键」与本帧比——首跑只记键；同一局不复位；换局复位。
+    /// 首次观察只记对局键，同键不复位，键变化时展开墓地。
     #[test]
     fn grave_reset_only_on_a_new_match() {
         assert!(!grave_reset_due(None, "m1"), "首跑只记键");

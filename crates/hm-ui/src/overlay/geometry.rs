@@ -1865,7 +1865,7 @@ mod tests {
         }
     }
 
-    /// 真机缺陷 #12：舞台「拖到 P → 存设置 → 重载」的往返，与本次真机已存 `overlayPosArena` 的落点。
+    /// 舞台位置保存再读取后的往返，覆盖给定 overlayPosArena 落点。
     /// 量纲：`x` / `y` 与锚点都按 WebView 的 CSS 像素（`innerWidth` / `innerHeight`）——drag.rs `commit_drag` 写
     /// `offsetLeft` / `offsetTop` + 舞台自身宽，落位读同一组 `inner_size`；150% DPI 下 2560×1344 物理像素 = 1706.67×896。
     /// 「悬浮层大小」只进格内字号（`--arena-draft-font-scale`），不进舞台几何与锚点，所以缩放 1.0 / 1.1 同一结果。

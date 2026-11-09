@@ -1843,7 +1843,7 @@ mod tests {
         assert_eq!(parse_int_prefix("abc"), None);
     }
 
-    /// 真机验收缺陷 #4：小数步长的数字框不按整数截断（0.5 GB 不能变成 0 = 不限）；整数步长仍照 `parseInt`。
+    /// 小数步长不截为整数，0.5 GB 保持 0.5；整数步长仍按 parseInt 前缀解析。
     #[test]
     fn number_value_keeps_fraction_for_fractional_step() {
         assert_eq!(number_value(0.5, 2.0, "0.5"), Value::from(0.5));

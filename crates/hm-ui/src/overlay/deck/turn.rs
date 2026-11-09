@@ -54,7 +54,7 @@ struct TurnModel {
 
 impl TurnModel {
     /// 回合行的「形」：有没有字、有没有秒表。它变了正文可用高度就变，[`TurnLine`] 排一次卡组正文 zoom 适配
-    /// （#58）；回合号 / 我方对方 / 结果文案变了不算（只改字，不改行高）。
+    /// 回合号、所属方或结果文案变化只改文字，不算行高变化。
     fn shape(&self) -> (bool, bool) {
         (self.head != TurnHead::Idle, self.clock)
     }
@@ -598,7 +598,7 @@ mod tests {
         assert_eq!(t_label("{n}", "n"), "{n}", "去光了用原文");
     }
 
-    /// #58：回合行的「有无字 / 有无秒表」变了（形变，排一次卡组面板正文 zoom 适配）；只换回合号 / 我方对方 / 结果文案、
+    /// 回合行文本或秒表从无到有及从有到无时排 zoom；仅更换回合号、所属方或结果文案，
     /// 我方高亮时形不变（不多排适配）。
     #[test]
     fn turn_line_shape_changes_only_with_text_or_clock_presence() {

@@ -903,7 +903,7 @@ mod tests {
         ses.open_seen.set(false);
     }
 
-    /// #2：「不再显示」先收起，写设置失败回滚露出；写成功保持收起（等宿主回流）。
+    /// 不再显示先收起，失败时回滚，成功则等待宿主帧确认。
     #[test]
     fn dismiss_rolls_back_when_the_write_fails() {
         let ses = Session {

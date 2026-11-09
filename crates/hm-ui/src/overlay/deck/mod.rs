@@ -201,7 +201,7 @@ pub(crate) fn DeckPanel() -> AnyView {
     let tr = ctx.tr;
     let root = NodeRef::<leptos::html::Div>::new();
     bind_panel(PanelName::Deck, root, true);
-    // 新一局两侧墓地回到展开：卡组面板在每个窗口里恰好常驻一份，复位挂这里（墓地区块可能跨局未挂，#103）
+    // 卡组面板在每窗常驻一份，安装两侧墓地跨局复位，不依赖墓地区块是否挂载。
     install_grave_reset();
 
     // 本窗口里卡组面板跟不跟帧：宿主结论（全屏层 `overlay.panels.deck`、独立卡组窗恒显、别的独立窗恒隐），不叠热键收起

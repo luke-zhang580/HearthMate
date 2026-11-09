@@ -49,7 +49,7 @@ const RESIZE_MIN_H: f64 = 160.0;
 const RESIZE_H_TOUCH_PX: f64 = 3.0;
 /// 比例坐标落盘后的浮点抖动容差。
 const SAME_POINT_EPS: f64 = 1e-6;
-/// 越过门槛的拖动松手后这么久之内的双击不复位（缺陷 #12）：两次点击之间有位移时浏览器仍会派发 `dblclick`。
+/// 拖动超过门槛后，在此时间内忽略双击复位，避免两次点击间位移仍派发 dblclick。
 const RESET_AFTER_DRAG_MS: f64 = 500.0;
 
 /* ───────────────────────── 对外接口 ───────────────────────── */
@@ -623,7 +623,7 @@ fn on_stage_pointerdown(key: StageKey, stage: &HtmlElement, handle: &HtmlElement
     start_drag(Target::Stage(key), stage, capture.clone(), pe);
 }
 
-/// 竞技场舞台拖柄双击（缺陷 #12）：舞台回默认位置。双击前的两次单击位移不到门槛、什么都不写，
+/// 竞技场舞台拖柄双击恢复默认位置；未达到拖动门槛的点击不提交位置，
 /// 整个双击只发这一个补丁；拖动刚松手的双击不算（[`reset_due`]）。舞台与独立选秀面板共用 `overlayPosArena`，
 /// 面板也一起回默认位置。写回失败不提示，舞台留在设置值的位置（同拖动拒写）。
 fn on_arena_dblclick(_ev: &Event) {
@@ -974,7 +974,7 @@ mod tests {
         assert!(!past_threshold((0.0, 0.0), (2.9, 2.9)));
     }
 
-    /// 缺陷 #12：双击复位只写 `overlayPosArena` 一个键，两轴 −1 哨兵、不带锚点（同「复位悬浮层布局」）。
+    /// 双击只复位 overlayPosArena，两轴使用 -1 哨兵且不带锚点。
     #[test]
     fn arena_dblclick_patch_is_the_layout_reset_sentinel() {
         let patch = reset_patch(Target::Stage(StageKey::Arena).setting_key());

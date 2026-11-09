@@ -184,7 +184,7 @@ pub(super) fn main_row(tr: Tr, lang: &str, flags: &RowFlags, c: &CardVM) -> Main
             depleted: c.depleted == Some(true),
             premium: premium_u8(c.premium),
             marks: condition_mark(tr, lang, c).into_iter().collect(),
-            // 行级提示的原生 `title` 半边（#30；`data-tip` 半边经 RowExtra 透传）：联动 + 条件已满足，各一行
+            // 原生 title 提示含联动与条件原因；data-tip 经 RowExtra 透传。
             tip: row_tip(&linked_tip, &condition_tip),
             ..CardRowData::default()
         },
