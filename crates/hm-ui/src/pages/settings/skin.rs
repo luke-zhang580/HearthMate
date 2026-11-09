@@ -1,21 +1,21 @@
 //! 设置页 · 外观组的皮肤编辑器。
 //!
-//! 对照 TS：`src/renderer/src/appSettings.ts` 的「外观组 · 皮肤」段（`SKIN_KEYS` 1376 行起至 `bindColorDots` 2134 行）
-//! 与 `src/renderer/index.html` `#tab-settings` 外观组（3405–3463 行）。DOM / id / 类名逐元素对应（验收靠 D2 截图对拍）。
+//! 外观组组合预设画廊、通用设置行、高级 JSON 编辑与即时预览。
+//!
 //!
 //! # 一个组件，设置行作为 children
 //!
-//! v2 外观组左栏：`div#skin-presets` → 设置行宿主
+//! 外观组左栏：div#skin-presets → 设置行宿主
 //! `div[data-setting-rows="appearance"]`（宿主 `get-settings-ui-schema` 驱动、core 包的通用行组件渲染）→
 //! `details#skin-advanced-fold` → 底部 `.btn-row`。设置行夹在中间，所以 [`SkinEditor`] 收 core 包的行宿主作 `children`
 //! （core `fold_body`：`<skin::SkinEditor>{rows_host(…)}</skin::SkinEditor>`），右栏放实时预览，左栏放预设画廊（[`gallery`]）、
 //! children、高级层 JSON 折叠 +「全部重置外观 / 另存为预设」（[`advanced`]）。另挂简单层控件（core 包渲染的 `range` /
 //! `color` / `select` 皮肤行）拖动 / 取色期间的即时预览（窗口级事件委托，[`install_live_preview`]），以及用户预设的首次加载。
 //!
-//! 与 core 包的接口（`super::SettingsCtx`，IMPL-BRIEF-r12 §3）：写设置一律走 `SettingsCtx::write`（每键序号 / 保存点 /
-//! 待确认层 / 失败 toast / `skinIssues` 记账，TS `writeSettings`）；core 包写回时被宿主皮肤闸摘掉的原因落在
-//! `SettingsCtx::skin_issues`，本组件据此列 `#skin-msg` 与原因行（TS `noteSkinIssues`，[`install_host_issues`]）；编辑框按
-//! `SettingsCtx::settings`（落盘 ⊕ 待确认层）回填。基底分段的 D2-01 连带写底色、背景色「恢复默认」的 `presetBgColor`、底色
+//! SettingsCtx 管理设置写回事务，包括逐键序号、保存点、
+//! 待确认层、失败提示及 skinIssues；宿主皮肤闸摘掉字段的原因进入
+//! SettingsCtx::skin_issues，由 install_host_issues 接入原因行；编辑框按
+//! SettingsCtx::settings 的落盘值与待确认层回填。基底分段连带写底色、背景色恢复默认、
 //! 「跟随基底」回显、底图缩略图与选图 / 移除由通用行请求本模块的宿主草稿结果；这几处不经 input / select
 //! 的控件的即时换肤由 core 调本模块的 [`preview_patch`]。
 //!
@@ -34,7 +34,7 @@
 //!
 //! # 状态
 //!
-//! TS 的模块级变量（用户预设表、表单消息、原因行、按钮 loading、`lastSkinSig`）放 `thread_local` 底账：字段是
+//! 用户预设、表单提示、原因行、按钮状态与求值结果存在 thread_local 底账，字段为
 //! `ArcRwSignal`（不挂页面 Owner，壳切页卸掉组件后照样在、异步回包随时可写；同 `pages::matches::store`）。
 
 mod advanced;
@@ -90,7 +90,7 @@ pub(crate) fn SkinEditor(children: Children) -> impl IntoView {
 
 /* ───────────────────────── 底账 ───────────────────────── */
 
-/// 表单消息 `#skin-msg` 与原因行 `.note` 的色档（类名后缀 + 图标同 TS `showSkinMsg` / `renderSkinNotes`）。
+/// 表单提示与原因行的色档，对应类名后缀和图标。
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 enum Tone {
     Ok,
@@ -125,7 +125,7 @@ enum MsgText {
     OkCount(usize),
     /// 带警告的结论（`skin.msg.warn`，按警告条数取复数）
     WarnCount(usize),
-    /// 校验不过却没有原因（引擎不会这样；TS `tOr('settings.saveFailed', 'Invalid')`）
+    /// 校验失败但无具体原因时使用的通用无效提示。
     Invalid,
 }
 
@@ -142,15 +142,15 @@ struct Note {
     issue: SkinIssueVM,
 }
 
-/// 整窗口一份的编辑器底账（TS 模块级变量）。
+/// 窗口级编辑器底账。
 struct SkinStore {
     /// `#skin-msg`（`None` = 只有 `form-msg` 类、没有内容）
     msg: ArcRwSignal<Option<Msg>>,
     /// `#skin-warn-host` 的原因行：errors 在前、warnings 在后
     notes: ArcRwSignal<Vec<Note>>,
-    /// 用户预设（`skin-preset-list`；TS `userSkinPresets`）
+    /// skin-preset-list 返回的用户预设。
     presets: ArcRwSignal<Arc<Vec<UserSkinPreset>>>,
-    /// loading 中的按钮 id（TS `withButtonLoading`：导入 / 导出）
+    /// 当前加载中的导入、导出按钮 id。
     busy: ArcRwSignal<Option<&'static str>>,
     evaluation: ArcRwSignal<Option<Arc<SkinDraftReply>>>,
     builtins: ArcRwSignal<Arc<Vec<SkinBuiltinPreset>>>,
@@ -173,7 +173,7 @@ impl SkinStore {
 
 thread_local! {
     static STORE: SkinStore = SkinStore::new();
-    /// 用户预设已经要过一次（TS `bindAppearanceEvents` 只绑一次 → `reloadUserSkinPresets` 每窗口只自动拉一次）
+    /// 用户预设是否已自动请求过一次。
     static PRESETS_REQUESTED: Cell<bool> = const { Cell::new(false) };
     /// 简单层控件正在本地预览、还没回到宿主那一套（失焦时据此决定要不要扳回）
     static PREVIEWING: Cell<bool> = const { Cell::new(false) };
@@ -192,7 +192,7 @@ fn set_notes(notes: Vec<Note>) {
     sto(|s| s.notes.set(notes));
 }
 
-/// 本地校验 / 守卫的提示 → 原因行（TS `renderSkinNotes(warnings, errors)`：errors 走 `.note.err` 在前）。
+/// 求值原因转换为显示行，错误在前并使用 err 色档。
 fn notes_of(errors: &[SkinIssueVM], warnings: &[SkinIssueVM]) -> Vec<Note> {
     let err = errors.iter().map(|i| Note {
         tone: Tone::Err,
@@ -205,7 +205,7 @@ fn notes_of(errors: &[SkinIssueVM], warnings: &[SkinIssueVM]) -> Vec<Note> {
     err.chain(warn).collect()
 }
 
-/// 宿主皮肤闸给的原因（TS `noteSkinIssues`：`set-setting` 的 `skinIssues`（经 core 包的 `SettingsCtx::skin_issues`）/
+/// 宿主皮肤闸原因来自 SettingsCtx::skin_issues 或
 /// `restore-prev-settings` 的 `skinIssues` / `skin-import` 的 `issues`）：表单消息显示首条、逐条列 `.note.err`。没有原因返回 `false`。
 fn note_host_issues(issues: &[SkinIssueVM]) -> bool {
     let Some(first) = issues.first() else {
@@ -265,7 +265,7 @@ fn msg_text(d: &I18n, text: &MsgText) -> String {
 
 /* ───────────────────────── 设置切片 ───────────────────────── */
 
-/// 外观组的 12 个 `skin*` 键（TS `SKIN_KEYS`，顺序即快照 / 「全部重置外观」补丁的键序）。
+/// 十二个皮肤设置键，声明顺序也是快照和重置补丁的键序。
 const SKIN_KEYS: [&str; 12] = [
     "skinPreset",
     "skinBase",
@@ -281,7 +281,7 @@ const SKIN_KEYS: [&str; 12] = [
     "skinAdvancedJson",
 ];
 
-/// 读当前帧的设置与语言（不订阅；事件 / 异步里用）。首帧前为 `None`（TS `liveState()?.settings` 缺席即返回）。
+/// 事件和异步路径无订阅读取当前设置及语言；首帧前返回 None。
 fn with_settings<R>(env: SettingsCtx, f: impl FnOnce(&MainSettings, &str) -> R) -> Option<R> {
     env.app
         .state
@@ -324,7 +324,7 @@ fn set_some<T>(slot: &mut T, value: Option<T>) {
     }
 }
 
-/// TS `{ ...s, [key]: raw }` 落到皮肤输入上：只认 12 个 `skin*` 键，值的类型不对就不改。
+/// 在皮肤输入上覆盖一个键，只接受十二键白名单及对应类型。
 fn patch_skin(ss: &mut SkinSettings, key: &str, v: &Value) {
     use crate::tree_de as de;
     let text = || v.as_str().map(str::to_owned);
@@ -348,7 +348,7 @@ fn patch_skin(ss: &mut SkinSettings, key: &str, v: &Value) {
     }
 }
 
-/// 写皮肤快照（TS `snapshotOf(s, SKIN_KEYS, 'skin')`，槽位读写在 `hm_contract::prev_settings`）：另一类快照保留；
+/// 写入皮肤快照，槽位规则由 hm_contract::prev_settings 实现；保留另一类快照，
 /// 这一类自己都放不下时提示 `toast.snapshotTooLarge`、槽位原样。
 fn skin_snapshot(d: &I18n, s: &MainSettings) -> String {
     let body = skin_settings_map(&SkinSettings::from(s));
@@ -376,7 +376,7 @@ fn skin_snapshot(d: &I18n, s: &MainSettings) -> String {
 
 /* ───────────────────────── 即时预览与原因行 ───────────────────────── */
 
-/// 原因行 / 预览的签名（TS `lastSkinSig` = 语言 + 皮肤输入；`skinBase` 在入口按系统偏好落档）。
+/// 原因与预览的输入签名，包含语言和皮肤输入；auto 基底按系统偏好选择。
 #[derive(Clone, Debug, PartialEq)]
 struct LiveSig {
     ss: SkinSettings,
@@ -400,7 +400,7 @@ fn apply_live(sig: LiveSig, inject: bool) {
     evaluation::request(sig, inject);
 }
 
-/// 签名作废（TS「全部重置外观」的 `lastSkinSig = ''`）：下一次 [`apply_live`] 一定重算 / 注入。
+/// 作废求值代次与缓存，使后续同输入也重新求值。
 fn forget_live() {
     evaluation::invalidate();
 }
@@ -539,7 +539,7 @@ pub(super) fn preview_patch(env: SettingsCtx, patch: &Map<String, Value>) {
     });
 }
 
-/// 帧回流时重算原因行（TS `renderSettings` 每轮的 `applyLiveSkin(s)`；签名没变即跳过）。
+/// 帧回流后按输入签名更新原因行；签名未变时跳过重复求值。
 ///
 /// 签名只随它的输入重算：落盘设置（`env.frame` 按值去重，12 个皮肤键与 `overlayOpacity`）、语言（换语言时 `Tr` 先换）、系统
 /// 深浅色。此前订阅整帧，每个热帧都克隆 12 个皮肤键（高级层最大 64 KB）再比一遍。
@@ -578,7 +578,7 @@ fn live_sig_memo(
     )
 }
 
-/// 事件目标若是简单层的皮肤控件，回 (设置键, 原始值)（TS `bindSkinLivePreview` 的筛法：`[data-setting]` 以 `skin` 开头、
+/// 仅匹配简单层皮肤控件，返回设置键与原始值：data-setting 需以 skin 开头，
 /// 不是高级层，且是 `input` / `select`；`range` 按 `parseFloat`，其余原样字符串）。
 fn skin_control(ev: &web_sys::Event) -> Option<(String, Value)> {
     let el = ev.target()?.dyn_into::<web_sys::Element>().ok()?;
@@ -600,7 +600,7 @@ fn skin_control(ev: &web_sys::Event) -> Option<(String, Value)> {
     Some((key, value))
 }
 
-/// 拖动 / 取色期间即时换肤（TS `bindSkinLivePreview` 的 `input` / `change`；落盘仍由 core 包的通用行负责）。
+/// 简单层 input/change 请求即时换肤，落盘由通用设置行负责。
 fn live_input(env: SettingsCtx, ev: &web_sys::Event) {
     let Some((key, value)) = skin_control(ev) else {
         return;
@@ -610,7 +610,7 @@ fn live_input(env: SettingsCtx, ev: &web_sys::Event) {
 }
 
 /// 离开控件：控件值与落盘值相同 = 预览没落盘（取色框按了取消），扳回宿主那一套并按落盘值重算原因行；
-/// 不同 = 写回还在途，等宿主回流（TS「`settingWrites.pending.has(key)` 时不动」）。
+/// 当前控件值与设置值不同表示仍有本地输入，不撤预览。
 fn live_blur(env: SettingsCtx, ev: &web_sys::Event) {
     if !PREVIEWING.get() {
         return;
@@ -638,7 +638,7 @@ fn live_blur(env: SettingsCtx, ev: &web_sys::Event) {
     apply_live(saved, false);
 }
 
-/// 简单层控件的即时预览挂在窗口上（W-2 事件委托：core 包的通用行不必为皮肤行开口子；`focusout` 冒泡，`blur` 不冒泡）。
+/// 窗口级事件委托处理预览；focusout 冒泡，blur 不冒泡。
 /// 组件卸载时摘掉。
 fn install_live_preview(env: SettingsCtx) {
     let input = window_event_listener_untyped("input", move |ev| live_input(env, &ev));
@@ -658,7 +658,7 @@ fn install_live_preview(env: SettingsCtx) {
 const LIST_PRESETS: &str = "skin-preset-list";
 const SELECT_PRESET: &str = "skin-preset-select";
 
-/// `{ payload }`（TS `IPC_ARG_NAMES`：`skin-preset-save` / `-rename` / `skin-export` / `restore-prev-settings`）。
+/// 以 payload 为外层键的皮肤命令入参。
 fn payload_args(payload: Map<String, Value>) -> Value {
     let mut args = Map::new();
     args.insert("payload".to_owned(), Value::Object(payload));
@@ -672,7 +672,7 @@ fn id_args(id: &str) -> Value {
     Value::Object(args)
 }
 
-/// 皮肤 IPC 的回包：失败信封与 IPC 本身失败都按失败（TS `skinCall` 回 `null` / `!res.ok`），两者都落宿主日志。
+/// 皮肤 IPC 的失败信封与桥失败都视为失败并记录日志。
 fn reply_data<T>(name: &str, res: Result<IpcReply<T>, BridgeError>) -> Option<T> {
     match res {
         Ok(IpcReply::Data(data)) => Some(data),
@@ -692,15 +692,15 @@ fn is_refusal(code: Option<&str>) -> bool {
     code != Some("cancel")
 }
 
-/// 皮肤 IPC 的失败信封（`{ ok: false, error }`）落宿主日志（NEW-hmui-b2-01 口径，与热键 / 计数器写入同一条 `renderer_log`；
-/// LOG-r12 §6.2 P4 counters-skin NEW-04：此前只回 `None` / 只弹 toast，诊断包里看不出宿主拒了什么）。用户取消不落。
+/// 失败信封通过 renderer_log 记录宿主拒绝原因；
+/// 用户取消不记录失败。
 pub(super) fn report_skin_refusal(name: &str, code: Option<&str>) {
     if is_refusal(code) {
         report_refused(name, code);
     }
 }
 
-/// 包一段异步动作：期间按钮 `.is-loading` + `disabled`（TS `withButtonLoading`；hm-ui 口径不量宽写 min-width）。
+/// 异步动作期间仅切换按钮 loading 与 disabled，不测宽度。
 async fn with_busy<T>(id: &'static str, run: impl Future<Output = T>) -> T {
     sto(|s| s.busy.set(Some(id)));
     let out = run.await;
@@ -718,7 +718,7 @@ fn install_host_issues(env: SettingsCtx) {
     });
 }
 
-/// 首次挂载时拉一次用户预设（TS `if (!userSkinPresetsLoaded) void reloadUserSkinPresets()`）。
+/// 首次挂载时自动读取一次用户预设。
 fn ensure_presets(tr: Tr) {
     if PRESETS_REQUESTED.replace(true) {
         return;
@@ -728,8 +728,8 @@ fn ensure_presets(tr: Tr) {
     });
 }
 
-/// TS `reloadUserSkinPresets`：失败提示「读取预设失败」（按动作各一句）；没有宿主（D2 静态预览 / 单测）时
-/// 静默保留内置预设（TS「假 api 没有这条通道」）。
+/// 读取用户预设失败时给动作专用提示；没有宿主时
+/// 静默保留内置预设。
 async fn reload_presets(tr: Tr) -> bool {
     let res = bridge::call(LIST_PRESETS, Value::Object(Map::new()))
         .await
@@ -790,8 +790,8 @@ fn closest(el: &web_sys::Element, selector: &str) -> Option<web_sys::Element> {
     el.closest(selector).ok().flatten()
 }
 
-/// 一份皮肤的导出 / 另存 / 「从当前设置生成」文本：经 JS 的 `JSON.stringify(…, null, 2)`，与 TS 同字节（整数不带 `.0`、
-/// 键序同结构体声明序 = TS 对象序）。
+/// 导出、另存与生成文本经 JavaScript JSON.stringify 的两空格缩进格式化，
+/// 保留 JS 数字格式与序列化对象键序。
 fn skin_json_text(compact: &str) -> String {
     js_pretty(compact).unwrap_or_else(|_| compact.to_owned())
 }
@@ -804,10 +804,10 @@ fn js_pretty(text: &str) -> Result<String, String> {
         .map_err(|e| bridge::js_error_text(&e))
 }
 
-/// 预设名的输入上限（TS `maxLength: 64`；宿主 `skin_presets::clean_name` 同样截 64）。
+/// 预设名输入上限为 64，与宿主清理规则对应。
 const PRESET_NAME_MAX: u32 = 64;
 
-/// 预设命名（TS `promptModal({ title, value, maxLength: 64 })`）：走 `feedback::prompt` 的取名框（不再用 `window.prompt`）；
+/// 预设命名通过 feedback::prompt，带初值与 64 字符上限；
 /// 交出的值已截到上限、去掉首尾空白（可能是空串，调用方判空）。取消回 `None`。
 async fn prompt_name(title: &str, value: &str) -> Option<String> {
     crate::feedback::prompt(crate::feedback::PromptSpec {
@@ -870,7 +870,7 @@ mod tests {
         );
     }
 
-    /// TS `skinIssueText`：数参按 `String(n)`（不带 `.0`）、`n` 是数时走复数（英文 1 取 `.one`）。
+    /// 数字参数按 String(n) 格式化；n 为数值时使用复数规则。
     #[test]
     fn issue_text_formats_params_like_js() {
         let en = dict(
@@ -920,7 +920,7 @@ mod tests {
         );
     }
 
-    /// 补丁键序 = TS `SKIN_KEYS`；枚举写 serde 字面量；出厂值与 `SkinSettings::default()` 同。
+    /// 补丁按皮肤键声明顺序，枚举使用线上值，出厂值与 SkinSettings::default 相同。
     #[test]
     fn skin_settings_map_follows_skin_keys() {
         let map = skin_settings_map(&SkinSettings::default());
@@ -932,7 +932,7 @@ mod tests {
         assert_eq!(map["skinAdvancedJson"], json!("{}"));
     }
 
-    /// TS `{ ...s, [key]: raw }`：认得的键按类型落值，类型不对 / 不认识的键不动。
+    /// 只有已知且类型正确的皮肤键可以覆盖输入。
     #[test]
     fn patch_skin_applies_known_keys_only() {
         let mut ss = SkinSettings::default();
@@ -1101,7 +1101,7 @@ mod tests {
         assert!(!queue.accepts(retry), "离开外观页后不注入");
     }
 
-    /// LOG-r12 §6.2 P4（counters-skin NEW-04）：皮肤 IPC 的失败信封落宿主日志，与热键 / 计数器写入同口径（用户取消不算失败）。
+    /// 皮肤失败信封落宿主日志，取消不算失败。
     #[test]
     fn skin_ipc_refusals_reach_the_host_log() {
         assert!(is_refusal(Some("write")));
@@ -1110,7 +1110,7 @@ mod tests {
         assert!(!is_refusal(Some("cancel")), "用户取消不落日志");
     }
 
-    /// LOG-r12 §6.2 P4（A10：源码锁改行为）：原因行签名只随落盘设置与语言重算；热帧（整帧换了、落盘设置没变）不重算，
+    /// 输入签名随设置与语言变化；仅整帧更新而输入未变时不重复求值，
     /// 重算时读最新一帧。
     #[test]
     fn live_notes_follow_only_settled_settings() {

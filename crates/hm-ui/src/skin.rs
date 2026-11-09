@@ -1,30 +1,30 @@
-//! 皮肤 token 注入（主窗注入点，UI-DESIGN-SPEC §2.1；TS `renderer/src/skin.ts`）。
+//! 皮肤令牌注入，服务主窗与悬浮层。
 //!
-//! **批 3 起皮肤单源**：令牌表与宿主属性不再由前端派生，直接应用宿主下发的 `AppState.skin`
+//! 令牌表和宿主属性直接读取 AppState.skin，
 //! （`hm_contract::skin::SkinFrameVM`，宿主按皮肤输入指纹只在变化时随低频分片 `skin` 重发）：
 //!
 //! 1. **挑一套**（[`main_vm`]）：主窗取 `main`；基底「跟随系统」且系统偏好浅色时取 `autoLight.main`（宿主只在
 //!    基底为 auto 时给 `autoLight`）。系统深浅色切换（`matchMedia` change）即重挑，不必等宿主；
-//! 2. **注入**（同 TS `applySkinFromSettings` 的主窗分支）：`html[data-base]` / `[data-tile-tone]`（VM 的 `base` /
+//! 2. 注入 html 的 data-base / data-tile-tone（VM 的 base /
 //!    `tileTone`：真实底色与卡图行面板面的明暗）、`[data-class-scheme]` /
 //!    `[data-semantic-scheme]`；逐键写 `--hm-*` 并清掉上一批里这次没有的键；`--hm-panel-image`
 //!    的 `asset:` / `file://` 经 [`host_bg_image_css`] 换成 webview 取得到的地址；
-//!    `body.has-bg-image`；挂了底图就探测一次（TS `probeBgImage`，失败摘掉底图层、给 warn toast，§7.6）；
+//!    更新 body.has-bg-image；底图探测失败时摘掉图层，主窗可提示警告；
 //! 3. **守卫**：VM 按值比较，与上次应用的那一套相同就不动（热帧每秒数帧，皮肤只在分片换时变）。设置页拖动 /
 //!    取色的本地预览（[`apply_preview`]）因此不会被下一帧盖回去；
-//! 4. **缓存**：每次真正注入后写 `hm.skin.vars` / `hm.skin.meta`（内容没变不写，TS `writeLocal`）——两种构建同源
-//!    共用，[`prime_from_cache`] 首屏前铺上次生效的 token，避免换肤后重启闪一帧默认色；
-//! 5. **回退开关** `hm.skin.enabled = "false"` 时完全不注入（§9.5）。
+//! 4. 缓存：实际注入后写 hm.skin.vars / hm.skin.meta，内容相同不重复写，
+//!    prime_from_cache 在首屏前恢复上次令牌，减少启动闪色；
+//! 5. hm.skin.enabled 为 false 时跳过注入。
 //!
-//! 设置页皮肤编辑器（`pages::settings::skin`）用 `hm_contract::skin` 纯函数（与宿主同一份引擎）现算主窗那一套
-//! `SkinVM`，经 [`apply_preview`] 走同一条注入路径；预览没落盘就离开控件时 [`reapply`] 扳回宿主那一套；
+//! 设置页编辑器通过宿主只读 skin-evaluate-draft 获取预览 SkinVM，
+//! 再经 apply_preview 使用同一条注入路径；未落盘预览结束后可用 reapply 恢复宿主令牌。
 //! 「全部重置外观」先 [`clear`]。系统深浅色的信号由 [`prefers_light`] / [`prefers_light_now`] 读（编辑器派生
 //! `auto` 基底时要用）。帧里没有 `skin` 时不注入，界面停在首屏预写 / tokens.css 静态默认值。
 //!
-//! 两个注入点（WASM 批 4 起）：主窗 [`install`]（取 `main` / `autoLight.main`，底图失败给 warn toast）与悬浮层 /
+//! 主窗 install 选择 main / autoLight.main，底图失败给警告；悬浮层与
 //! 独立面板窗 [`install_with`]`(…, `[`overlay_vm`]`, …)`（取 `overlay` / `autoLight.overlay`；那一套带 `panelAlpha`，注入时另写
-//! `--panel-alpha`，TS `injectSkinVM`；底图失败不提示——TS 悬浮层没注册 `onSkinImageFailed`）。缓存 `hm.skin.vars` /
-//! `hm.skin.meta` 两边共用同一对键（TS 同口径：各宿主写的都是本窗口刚注入的那一套，悬浮层不调首屏预写）。
+//! --panel-alpha；悬浮层不提供底图失败提示。hm.skin.vars /
+//! hm.skin.meta 使用同一对缓存键，各窗口写入自身实际令牌；悬浮层不做首屏预写。
 
 use std::cell::{Cell, RefCell};
 
@@ -44,7 +44,7 @@ use crate::state::StateSignal;
 const CACHE_KEY: &str = "hm.skin.vars";
 const CACHE_META_KEY: &str = "hm.skin.meta";
 const ENABLED_KEY: &str = "hm.skin.enabled";
-/// 缓存值长度上限（同 TS：防被篡改的 localStorage 注入超长 CSS）。按 UTF-16 码元计，同宿主口径与 `boot.js` 的
+/// 缓存值上限按 UTF-16 码元计，与宿主及 boot.js 一致，限制超长 CSS 注入。
 /// `value.length`：满是 emoji 的值两侧判定一致。
 const MAX_VAR_VALUE_LEN: usize = 200;
 /// 底图令牌（宿主产出 `none` 或 `url("<src>")`）
@@ -53,7 +53,7 @@ const PANEL_IMAGE: &str = "--hm-panel-image";
 const VARS_SLOT: usize = 0;
 const META_SLOT: usize = 1;
 
-/// token 名白名单（TS `primeSkinFromCache`：`/^--hm-[a-z0-9-]+$/`）。
+/// 令牌名只接受 --hm- 前缀及小写字母、数字、连字符。
 pub fn is_skin_var_name(name: &str) -> bool {
     name.strip_prefix("--hm-").is_some_and(|rest| {
         !rest.is_empty()
@@ -84,7 +84,7 @@ pub fn sanitize_cached_vars(raw: &str) -> Vec<(String, String)> {
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
 pub struct CachedMeta {
     pub tone: Option<SkinTone>,
-    /// `classScheme: "frame"`（首屏预写挂 `data-class-scheme="frame"`，同 TS `primeSkinFromCache`）
+    /// 首屏预写使用 data-class-scheme=frame。
     pub class_frame: bool,
 }
 
@@ -106,7 +106,7 @@ pub fn parse_cached_meta(raw: &str) -> CachedMeta {
     CachedMeta { tone, class_frame }
 }
 
-/// `hm.skin.meta` 的写法（TS `JSON.stringify({ base, classScheme })`；两个值都是固定标识符，不用转义）。
+/// 缓存 meta 按 base、classScheme 顺序写 JSON，值为无需转义的固定标识符。
 pub fn cached_meta_json(vm: &SkinVM) -> String {
     let base = if vm.base == SkinTone::Light {
         "light"
@@ -119,7 +119,7 @@ pub fn cached_meta_json(vm: &SkinVM) -> String {
     )
 }
 
-/// `url("…")` → 裸地址（TS `unwrapUrl`：`/^url\(["']?(.*?)["']?\)$/`，首尾各去一个可选引号）；不是 `url(…)` 时空串。
+/// 从 url(...) 中解出地址，首尾分别去掉一个可选引号；不匹配时返回空串。
 pub fn unwrap_url(value: &str) -> String {
     let Some(inner) = value
         .trim()
@@ -157,14 +157,14 @@ fn semantic_scheme_attr(v: SkinSemanticScheme) -> &'static str {
     }
 }
 
-/// 换一批 token 时要删掉的键：上一批里这次不再出现的（同 TS `applySkin`）。
+/// 新令牌表中已不存在的旧键，需要从 DOM 移除。
 pub fn stale_keys(last: &[String], next: impl Fn(&str) -> bool) -> Vec<String> {
     last.iter().filter(|k| !next(k.as_str())).cloned().collect()
 }
 
 /* ───────────────────────── 底图地址的宿主改写 ───────────────────────── */
 
-/// `url("…")` 里的地址（TS `hostBgImageCss` 的 `/^url\("(.*)"\)$/`：`.` 不匹配换行类字符）；不是这个形状或地址为空
+/// 只提取双引号 url("...") 的非空单行地址；
 /// 时 `None`。
 pub fn css_url_src(value: &str) -> Option<&str> {
     let src = value.trim().strip_prefix("url(\"")?.strip_suffix("\")")?;
@@ -172,7 +172,7 @@ pub fn css_url_src(value: &str) -> Option<&str> {
     (!src.is_empty() && !line_break).then_some(src)
 }
 
-/// 内置纹理 `asset:<名>`（TS `/^asset:([A-Za-z0-9._-]{1,64})$/`）→ 名字。
+/// 内置 asset: 名称只接受 1–64 个 ASCII 字母、数字、点、下划线或连字符。
 pub fn asset_name(src: &str) -> Option<&str> {
     let name = src.strip_prefix("asset:")?;
     let ok = (1..=64).contains(&name.len())
@@ -263,7 +263,7 @@ thread_local! {
     static PROBED_URL: RefCell<String> = const { RefCell::new(String::new()) };
     /// 最近一次应用的宿主那一套（按值守卫；设置页预览没落盘时据此扳回）
     static HOST_VM: RefCell<Option<SkinVM>> = const { RefCell::new(None) };
-    /// 本窗口最近写进 / 读到的缓存值（TS `localMemo`：localStorage 是同步 IO，内容没变不写）
+    /// 最近读写的缓存值；localStorage 同步 IO，内容相同不重复写。
     static CACHE_MEMO: RefCell<[Option<String>; 2]> = const { RefCell::new([None, None]) };
     /// 系统是否偏好浅色（[`install`] 挂 `matchMedia` 监听；设置页派生 `auto` 基底时也读）
     static SCHEME: ArcRwSignal<bool> = ArcRwSignal::new(false);
@@ -299,7 +299,7 @@ fn set_attr(el: &web_sys::HtmlElement, name: &str, value: Option<&str>) {
     }
 }
 
-/// 底图层的开关类（主窗 `body::before/::after` 由它驱动；TS `toggleBgImage`）。
+/// 切换主窗背景伪元素依赖的 body 类。
 fn toggle_bg_image(on: bool) {
     if let Some(body) = body() {
         let _toggled = body.class_list().toggle_with_force("has-bg-image", on);
@@ -352,8 +352,8 @@ pub(crate) fn write_scoped_vars(
     *last = vars.keys().cloned().collect();
 }
 
-/// 写一套 VM（宿主的或设置页现算的预览）：宿主属性 → 令牌表 → 底图层与探测 → 缓存（TS `applySkinFromSettings`
-/// 主窗分支的顺序）。
+/// 应用一份宿主或草稿 VM：根属性、令牌、底图及探测，
+/// 最后写本地缓存。
 fn apply_vm(vm: &SkinVM) {
     if !skin_enabled() {
         return;
@@ -383,7 +383,7 @@ fn apply_vm(vm: &SkinVM) {
     );
     let vars = with_host_bg_image(&vm.css_vars);
     write_vars(&root, &vars);
-    // 悬浮层 / 独立面板窗那一套才有（§7.7 预设钳制后的面板不透明度）；主窗的 VM 不带
+    // 悬浮层 VM 可带钳制后的 panel_alpha，主窗 VM 不带。
     if let Some(alpha) = vm.panel_alpha {
         if let Err(err) = root
             .style()
@@ -403,7 +403,7 @@ fn apply_vm(vm: &SkinVM) {
     write_local(META_SLOT, CACHE_META_KEY, &cached_meta_json(vm));
 }
 
-/// 设置页的本地预览（拖动 / 取色 / 选预设 / 高级层落盘前后，TS `applyLiveSkin`）：与宿主那一套走同一条注入路径，
+/// 设置页草稿预览使用同一注入路径，
 /// 但不记作宿主那一套——宿主随后回流的 VM 照常按值比较后应用。
 pub(crate) fn apply_preview(vm: &SkinVM) {
     apply_vm(vm);
@@ -419,7 +419,7 @@ pub(crate) fn reapply() {
 /// 「全部重置外观」用：把注入痕迹清干净，回到 tokens.css 静态默认；缓存 `hm.skin.vars` 写空。
 ///
 /// 守卫里记的宿主那一套**不清**：重置写回之前的热帧带的仍是旧 VM，清了会被当成「变了」整套写回、闪一下旧皮肤
-/// （TS 清 `lastLoopFp` 后正是如此）；写回失败由编辑器调 [`reapply`] 扳回。
+/// 因此保留宿主守卫；写入失败时编辑器可调用 reapply 恢复。
 pub(crate) fn clear() {
     let Some(root) = root() else {
         return;
@@ -475,7 +475,7 @@ pub fn prime_from_cache() {
     }
 }
 
-/// 底图加载失败：摘掉底图层、`--hm-panel-image` 写 `none`（§7.6 回退纯色）。
+/// 底图加载失败时移除图层，把 --hm-panel-image 改为 none，回退纯色。
 fn drop_bg_image() {
     toggle_bg_image(false);
     if let Some(root) = root() {
@@ -525,7 +525,7 @@ fn media_query(query: &str) -> Option<JsValue> {
     bridge::call_js_method(&win, "matchMedia", &args).ok()
 }
 
-/// 系统此刻是否偏好浅色（取不到按深色，同 TS `prefersLightScheme`）。
+/// 读取系统浅色偏好，无法获取时按深色。
 fn media_prefers_light() -> bool {
     media_query(LIGHT_QUERY)
         .and_then(|mql| js_sys::Reflect::get(&mql, &JsValue::from_str("matches")).ok())
@@ -534,7 +534,7 @@ fn media_prefers_light() -> bool {
 }
 
 /// 媒体查询结果翻转时回调（`matchMedia(query)` 的 `change`，监听与页面同寿）：系统深浅色（`skinBase = auto` 靠它跟随，
-/// 同 TS `onSystemSchemeChange`）；悬浮层的强制配色开关（量宽换代，`overlay/mod.rs`）。
+/// 系统偏好变化时重新选择令牌；悬浮层强制配色还用于量宽换代。
 pub(crate) fn on_media_change(query: &str, cb: impl Fn() + 'static) {
     let Some(mql) = media_query(query) else {
         return;
@@ -570,7 +570,7 @@ fn toast_image_failed() {
 }
 
 /// 两个注入点共用的接线：系统深浅色监听 + 「挑出的那一套与上次应用的不同才注入」的 Effect。`read` 把本窗口的皮肤分片
-/// （有才调）借给回调——主窗直接从整帧借、不克隆分片（与 r12 起的行为相同）。
+/// 有值时借给回调；主窗直接从帧借用，不克隆分片。
 fn install_core(
     read: impl Fn(&mut dyn FnMut(&SkinFrameVM)) + 'static,
     pick: fn(&SkinFrameVM, bool) -> &SkinVM,
@@ -745,7 +745,7 @@ mod tests {
         assert!(!parse_cached_meta("garbage").class_frame);
     }
 
-    /// 写进缓存的 meta 与 TS `JSON.stringify({ base, classScheme })` 同字节，且首屏预写读得回来。
+    /// 缓存 meta 与 JSON.stringify 的固定两键顺序一致，并可被首屏预写读取。
     #[test]
     fn cached_meta_json_round_trips() {
         let vm = SkinVM {
@@ -764,7 +764,7 @@ mod tests {
         );
     }
 
-    /// TS `unwrapUrl`：首尾各去一个可选引号；不是 `url(…)` 时空串（底图探测据此跳过）。
+    /// url 解包分别剥去首尾可选引号；不匹配时为空，底图探测据此跳过。
     #[test]
     fn unwrap_url_matches_ts_regex() {
         assert_eq!(unwrap_url(r#"url("asset://bg.png")"#), "asset://bg.png");
@@ -850,7 +850,7 @@ mod tests {
         );
     }
 
-    /// TS `hostBgImageCss` 的 `/^url\("(.*)"\)$/`：只认双引号的 `url("…")`，空地址与跨行不算。
+    /// 背景地址只接受双引号 url 形式，空地址与跨行内容拒绝。
     #[test]
     fn css_url_src_matches_ts_regex() {
         assert_eq!(css_url_src(r#"url("asset:a.jpg")"#), Some("asset:a.jpg"));
@@ -865,7 +865,7 @@ mod tests {
         assert_eq!(css_url_src("url(\"a\nb\")"), None);
     }
 
-    /// TS `/^asset:([A-Za-z0-9._-]{1,64})$/`。
+    /// 内置 asset 名称白名单与长度边界。
     #[test]
     fn asset_name_whitelist() {
         assert_eq!(asset_name("asset:paper-01.jpg"), Some("paper-01.jpg"));
@@ -896,7 +896,7 @@ mod tests {
         );
     }
 
-    /// TS `filePathFromFileUrl`：去盘符前的 `/`、百分号解码；非法序列原样。
+    /// 文件 URL 去掉盘符前的斜杠并百分号解码；无效序列保留原文。
     #[test]
     fn file_path_from_file_url_matches_ts() {
         assert_eq!(

@@ -1,11 +1,11 @@
-//! 高级层 JSON 折叠 `details#skin-advanced-fold` 与底部「全部重置外观 / 另存为预设」（TS `validateAdvanced` / `effectiveSkin` /
-//! `saveCurrentAsPreset` / `resetAppearance` 与 `bindAppearanceEvents` 的高级层段；index.html 3416–3462 行）。
+//! 高级 JSON 编辑、全部重置外观与另存为预设。
 //!
-//! - 编辑框**失焦校验，通过才落盘**（§7.2 / §7.8「应用失败不落盘」）；「校验」只校验；「格式化」走 JS 的
-//!   `JSON.parse` / `JSON.stringify(…, null, 2)`（报错原文进 `skin.issue.jsonParse`，与 TS 同字）；「生成」= 简单层派生的
+//!
+//! - 编辑框失焦时经宿主草稿求值，校验通过才发写入；校验按钮不写入。格式化使用
+//!   JavaScript JSON.parse / JSON.stringify 两空格缩进，解析错误进入 skin.issue.jsonParse；生成操作填入
 //!   完整皮肤；「清空」= `{}`。校验与 JSON 求值通过只读草稿 IPC，使用宿主写入闸的同一份引擎。
-//! - 导入（`skin-import`）回包的读法照 r10-accept-fix4 §1 末尾：形状不对 `badData` 弹笼统提示；宿主闸不收（`issues`）时原文
-//!   照填、本地校验列原因、不落盘；本地放行而宿主不收（引擎漂移）以宿主原因为准。
+//! - 导入文件形状错误时给通用提示；宿主返回 issues 时原文仍填入编辑框，
+//!   再以当前输入请求只读求值；无论复核是否通过，该分支都不落盘。
 //! - 九个按钮由 [`button`] 一个函数出，点击挂在两个 `.btn-row` 上按 id 分派。
 
 use hm_contract::ipc::{IpcErrorCode, IpcReply};
@@ -121,7 +121,7 @@ fn button(
     }
 }
 
-/// 一行原因（TS `renderSkinNotes`：`p.note.err|warn` + 实心图标 + 文本）。
+/// 原因行由 note.err 或 note.warn、实心图标及文本组成。
 fn note(tone: Tone, text: String) -> impl IntoView {
     let class = if tone == Tone::Err {
         "note err"
@@ -166,7 +166,7 @@ fn editor() -> Option<web_sys::HtmlTextAreaElement> {
     document()?.get_element_by_id(EDITOR_ID)?.dyn_into().ok()
 }
 
-/// TS `advancedText`：编辑框的当前文本；编辑框不在时取落盘值。
+/// 优先取编辑框当前文本；没有编辑框时取设置值。
 fn advanced_text(env: SettingsCtx) -> String {
     editor()
         .map(|ta| ta.value())
@@ -174,9 +174,9 @@ fn advanced_text(env: SettingsCtx) -> String {
         .unwrap_or_else(|| "{}".to_owned())
 }
 
-/// 编辑框回填（TS `syncAppearanceUi`：编辑框持焦时不动；空串显示 `{}`）。按 core 包的 `SettingsCtx::settings`（落盘 ⊕ 待确认层）
-/// 取值：这一键写回在途时它就是刚提交的文本（TS「`settingWrites.pending.has('skinAdvancedJson')` 时不动」的等价物），写回落定后
-/// 回到落盘值——宿主闸摘掉了这一键时编辑框回到旧值、原因行留着（同 TS 写完后的那轮 render）。
+/// 编辑框持焦时不回填，空串显示 {}；取值来自 SettingsCtx::settings，
+/// 包含落盘值和待确认层，写入在途时继续显示已提交文本；
+/// 待确认值撤销后回到宿主帧，宿主闸拒收的原因仍保留。
 fn install_editor_sync(env: SettingsCtx) {
     let shown = Memo::new(move |_| {
         env.settings.with(|m| {
@@ -201,8 +201,8 @@ fn install_editor_sync(env: SettingsCtx) {
     });
 }
 
-/// 校验高级层文本；`save` 时只有通过才落盘并即时预览（§7.8「应用失败不落盘」）。
-/// fallback 是当前简单层（`auto` 基底按系统偏好落档）。返回是否通过。
+/// 请求宿主校验高级文本；save 为真且结果有效、代次与输入仍匹配时发设置写入。
+/// 返回是否通过本次校验，不代表设置已落盘。
 async fn validate_advanced(env: SettingsCtx, save: bool) -> bool {
     let text = advanced_text(env);
     let source = editor();
@@ -299,7 +299,7 @@ async fn generate(env: SettingsCtx) {
 
 /* ───────────────────────── 导入 / 导出 ───────────────────────── */
 
-/// 「导入文件…」（TS `btn-skin-import` + R10-X1）。
+/// 选择并导入皮肤 JSON 文件，使用动作代次和编辑文本保护回包。
 async fn import(env: SettingsCtx) {
     let source = editor();
     let before = advanced_text(env);
@@ -337,8 +337,8 @@ async fn import(env: SettingsCtx) {
     if let Some(ta) = editor() {
         ta.set_value(&reply.json);
     }
-    // 宿主闸不收（`issues` 非空）：原文照填、不落盘、不弹「已导入」；原因行由本地校验给（按当前简单层的基底），本地放行
-    // 而宿主不收（两侧引擎漂移）时以宿主为准——落盘了也会被宿主闸摘掉
+    // 导入已携带拒收原因时，填入原文但不写盘、不显示导入成功；
+    // 当前输入复核通过则采用导入时宿主原因，否则显示复核原因。
     let host_issues = reply.issues.unwrap_or_default();
     if !host_issues.is_empty() {
         if validate_advanced(env, false).await {
@@ -388,7 +388,7 @@ async fn effective_draft(
         .then_some((action, sig, reply))
 }
 
-/// 「导出 JSON」：导出当前生效的完整皮肤（简单层 + 通过校验的高级层，TS `effectiveSkin`）。
+/// 导出当前编辑文本与简单层经宿主求值后的完整皮肤。
 async fn export(env: SettingsCtx) {
     let Some((_, sig, reply)) = effective_draft(env).await else {
         return;
