@@ -624,7 +624,7 @@ mod tests {
         let dir = std::env::temp_dir().join(format!(
             "hm-skins-{name}-{}-{}",
             std::process::id(),
-            crate::logging::now_ms()
+            hm_data::clock::system_now_ms()
         ));
         std::fs::create_dir_all(&dir).expect("temp");
         dir

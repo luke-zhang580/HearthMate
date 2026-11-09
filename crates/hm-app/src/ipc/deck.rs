@@ -280,7 +280,10 @@ fn deck_lib_save_blocking(
     let patch = hm_data::decklib::DeckPatch {
         name: Some(hm_data::decklib::deck_lib_display_name(
             Some(parsed.name.as_str()),
-            &deck_default_name(crate::logging::now_ms(), hm_data::clock::LocalTz::System),
+            &deck_default_name(
+                hm_data::clock::system_now_ms(),
+                hm_data::clock::LocalTz::System,
+            ),
         )),
         code: Some(code),
         klass,
@@ -442,7 +445,10 @@ fn deck_lib_save_current_blocking(window: Window, ctx: State<'_, AppContext>) ->
     let patch = hm_data::decklib::DeckPatch {
         name: Some(hm_data::decklib::deck_lib_display_name(
             deck_name.as_deref(),
-            &deck_default_name(crate::logging::now_ms(), hm_data::clock::LocalTz::System),
+            &deck_default_name(
+                hm_data::clock::system_now_ms(),
+                hm_data::clock::LocalTz::System,
+            ),
         )),
         code: Some(code),
         klass,

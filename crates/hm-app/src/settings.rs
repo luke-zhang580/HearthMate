@@ -710,7 +710,7 @@ impl SettingsStore {
     /// 读失败会话拒写 / 凭据管理器或原子写失败（内存已回滚）。
     pub fn set(&mut self, patch: &Map<String, Value>) -> Result<(), SettingsError> {
         let done = self.stage_set(patch).run();
-        self.finish_write(done, crate::logging::now_ms())
+        self.finish_write(done, hm_data::clock::system_now_ms())
     }
 
     /// 锁内的那一半：补丁合进内存（含待写的几何合并结果），备好落盘作业。
@@ -784,7 +784,7 @@ impl SettingsStore {
     ///
     /// 就地做 IO；`Ctx` 里的设置走 [`crate::context::AppContext::flush_settings`]。
     pub fn flush(&mut self) {
-        self.flush_at(crate::logging::now_ms());
+        self.flush_at(hm_data::clock::system_now_ms());
     }
 
     /// [`SettingsStore::flush`] 的可注入时刻版。

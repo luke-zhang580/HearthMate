@@ -225,8 +225,10 @@ where
     let mut rewritten = false;
     if backup.is_some() && opts.rewrite {
         // 重写失败：原文件仍在（原子写失败不破坏目标），调用方按未重写处理。
-        rewritten =
-            write_json_atomic(file, &kept, opts.indent, AtomicWriteOptions::durable()).is_ok();
+        match write_json_atomic(file, &kept, opts.indent, AtomicWriteOptions::durable()) {
+            Ok(()) => rewritten = true,
+            Err(error) => tracing::warn!(path = %file.display(), %error, "清洗后重写 JSON 失败"),
+        }
     }
     SafeRead {
         value: kept,

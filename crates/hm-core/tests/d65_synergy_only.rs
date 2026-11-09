@@ -23,6 +23,7 @@ use hm_core::deckstring::DeckDefinition;
 use hm_core::events::PowerEvent;
 use hm_core::log::power::PowerLogParser;
 use hm_core::rules::RuleSet;
+use hm_core::test_support::scenario::named_card;
 use hm_core::test_support::scenario::{self, ranked_header};
 use hm_core::test_support::MapCardsDb;
 use hm_core::tracker::Tracker;
@@ -50,39 +51,31 @@ const FIRE_SPELL: (&str, i64) = ("FIRE_S", 2003);
 const FROST_SPELL: (&str, i64) = ("FROST_S", 2004);
 const PLAIN_MINION: (&str, i64) = ("PLAIN_M", 2005);
 
-fn card(id: &str, dbf_id: i64, card_type: &str) -> CardData {
-    CardData {
-        name: format!("卡{id}"),
-        cost: 3,
-        ..hm_core::test_support::scenario::card(id, dbf_id, card_type)
-    }
-}
-
 fn cards() -> MapCardsDb {
     MapCardsDb::from_cards([
-        card(NZOTH.0, NZOTH.1, "MINION"),
-        card(YSHAARJ.0, YSHAARJ.1, "MINION"),
-        card(GLOWROOT_LURE.0, GLOWROOT_LURE.1, "MINION"),
-        card(KAZAKUSAN.0, KAZAKUSAN.1, "MINION"),
-        card(MAGISTER_DAWNGRASP.0, MAGISTER_DAWNGRASP.1, "MINION"),
-        card(STARSURGE.0, STARSURGE.1, "SPELL"),
+        named_card(3, NZOTH.0, NZOTH.1, "MINION"),
+        named_card(3, YSHAARJ.0, YSHAARJ.1, "MINION"),
+        named_card(3, GLOWROOT_LURE.0, GLOWROOT_LURE.1, "MINION"),
+        named_card(3, KAZAKUSAN.0, KAZAKUSAN.1, "MINION"),
+        named_card(3, MAGISTER_DAWNGRASP.0, MAGISTER_DAWNGRASP.1, "MINION"),
+        named_card(3, STARSURGE.0, STARSURGE.1, "SPELL"),
         CardData {
             mechanics: Some(vec!["DEATHRATTLE".into()]),
-            ..card(DEATHRATTLE_MINION.0, DEATHRATTLE_MINION.1, "MINION")
+            ..named_card(3, DEATHRATTLE_MINION.0, DEATHRATTLE_MINION.1, "MINION")
         },
         CardData {
             races: Some(vec!["DRAGON".into()]),
-            ..card(DRAGON_MINION.0, DRAGON_MINION.1, "MINION")
+            ..named_card(3, DRAGON_MINION.0, DRAGON_MINION.1, "MINION")
         },
         CardData {
             spell_school: Some("FIRE".into()),
-            ..card(FIRE_SPELL.0, FIRE_SPELL.1, "SPELL")
+            ..named_card(3, FIRE_SPELL.0, FIRE_SPELL.1, "SPELL")
         },
         CardData {
             spell_school: Some("FROST".into()),
-            ..card(FROST_SPELL.0, FROST_SPELL.1, "SPELL")
+            ..named_card(3, FROST_SPELL.0, FROST_SPELL.1, "SPELL")
         },
-        card(PLAIN_MINION.0, PLAIN_MINION.1, "MINION"),
+        named_card(3, PLAIN_MINION.0, PLAIN_MINION.1, "MINION"),
     ])
 }
 

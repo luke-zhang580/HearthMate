@@ -1456,7 +1456,7 @@ fn apply_render_failure<R: tauri::Runtime>(
         return P::Skip(hm_domain::policy::SKIP_UNKNOWN_WINDOW);
     };
     let quitting = ctx.with(|c| c.is_quitting);
-    let now = crate::logging::now_ms();
+    let now = hm_data::clock::system_now_ms();
     let plan = {
         let mut recovery = ctx.recovery();
         if failure.kind == hm_domain::policy::process_failed_kind::BROWSER_PROCESS_EXITED {
@@ -1527,7 +1527,7 @@ fn on_main_navigation_completed<R: tauri::Runtime>(
     let quitting = ctx.with(|c| c.is_quitting);
     let plan = ctx
         .recovery()
-        .on_main_render_failed(quitting, crate::logging::now_ms());
+        .on_main_render_failed(quitting, hm_data::clock::system_now_ms());
     match plan {
         P::ReloadMain(ms) => schedule_main_reload(app, ms),
         P::Storm { announce: true } => {
@@ -1661,7 +1661,7 @@ fn request_panel_rebuild(app: &AppHandle, panel: ExtraPanel) {
     };
     let quitting = ctx.with(|c| c.is_quitting);
     let wanted = ctx.read_settings(|c| c.settings.flag("extraWindows"));
-    let now = crate::logging::now_ms();
+    let now = hm_data::clock::system_now_ms();
     let plan = ctx
         .recovery()
         .on_lost(LostWindow::Panel(panel), quitting, wanted, now);

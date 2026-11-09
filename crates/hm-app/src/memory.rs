@@ -81,7 +81,7 @@ pub fn spawn_window_tracker(app: &AppHandle) {
             if ctx.with(|c| c.is_quitting) {
                 return;
             }
-            let now = crate::logging::now_ms();
+            let now = hm_data::clock::system_now_ms();
             let tick = ctx.supervisor().tick(LoopId::WindowTracker, now, || {
                 window_tracker_tick(&handle, &mut tracker, now);
             });
@@ -294,11 +294,11 @@ fn memory_reader_loop(app: &AppHandle) {
             return;
         }
         // 每拍隔离 panic：panic 后退避，并换一个全新的 reader（附着 / 类表缓存从头来）
-        let tick = ctx
-            .supervisor()
-            .tick(LoopId::MemoryReader, crate::logging::now_ms(), || {
-                memory_reader_tick(app, &mut reader, &mut cadence, &mut st, start)
-            });
+        let tick = ctx.supervisor().tick(
+            LoopId::MemoryReader,
+            hm_data::clock::system_now_ms(),
+            || memory_reader_tick(app, &mut reader, &mut cadence, &mut st, start),
+        );
         let wait = match tick {
             Tick::Ok(wait) => wait,
             Tick::Panicked { backoff_ms } => {

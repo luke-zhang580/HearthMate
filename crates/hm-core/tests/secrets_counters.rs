@@ -37,10 +37,8 @@ fn db_of(cards: impl IntoIterator<Item = CardData>) -> MapCardsDb {
 
 fn card(id: &str, dbf_id: i64, card_type: &str) -> CardData {
     CardData {
-        name: format!("卡{id}"),
-        cost: 2,
         set: Some("CORE".into()),
-        ..hm_core::test_support::scenario::card(id, dbf_id, card_type)
+        ..hm_core::test_support::scenario::named_card(2, id, dbf_id, card_type)
     }
 }
 

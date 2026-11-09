@@ -2,22 +2,14 @@
 //! 阿沙隆的完美异变两格进化转成卡名，魔网三段（解封魔网附魔、`LEYLINE_EFFECT_INCREASE`、`LEYLINE_EXTRA_TRIGGER`），
 //! 小行星取玩家的 `ASTEROID_EXTRA_DAMAGE`。
 
-use hm_core::cards_db::CardData;
 use hm_core::events::PowerEvent;
 use hm_core::log::power::PowerLogParser;
 use hm_core::rules::RuleSet;
+use hm_core::test_support::scenario::named_card;
 use hm_core::test_support::scenario::{effect_parser, lines};
 use hm_core::test_support::MapCardsDb;
 use hm_core::tracker::Tracker;
 use std::path::PathBuf;
-
-fn card(id: &str, dbf_id: i64, card_type: &str) -> CardData {
-    CardData {
-        name: format!("卡{id}"),
-        cost: 2,
-        ..hm_core::test_support::scenario::card(id, dbf_id, card_type)
-    }
-}
 
 fn tracker() -> Tracker {
     let rules = RuleSet::load(
@@ -29,13 +21,13 @@ fn tracker() -> Tracker {
     );
     assert!(rules.rule_data_issues().is_empty());
     let db = MapCardsDb::from_cards([
-        card("SC_755e", 10, "ENCHANTMENT"),
-        card("SC_754", 11, "HERO"),
-        card("SC_753", 12, "SPELL"),
-        card("TLC_229t14e", 13, "ENCHANTMENT"),
-        card("MEND_501t2e", 14, "ENCHANTMENT"),
-        card("ADAPT_A", 30, "SPELL"),
-        card("ADAPT_B", 31, "SPELL"),
+        named_card(2, "SC_755e", 10, "ENCHANTMENT"),
+        named_card(2, "SC_754", 11, "HERO"),
+        named_card(2, "SC_753", 12, "SPELL"),
+        named_card(2, "TLC_229t14e", 13, "ENCHANTMENT"),
+        named_card(2, "MEND_501t2e", 14, "ENCHANTMENT"),
+        named_card(2, "ADAPT_A", 30, "SPELL"),
+        named_card(2, "ADAPT_B", 31, "SPELL"),
     ]);
     let mut t = Tracker::new(Box::new(db))
         .with_now(Box::new(|| 1_789_819_200_000))

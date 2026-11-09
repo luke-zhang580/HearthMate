@@ -10,18 +10,11 @@ use hm_core::events::PowerEvent;
 use hm_core::log::power::PowerLogParser;
 use hm_core::rules::gen_pool::GenPoolFilter;
 use hm_core::rules::RuleSet;
+use hm_core::test_support::scenario::named_card;
 use hm_core::test_support::scenario::{lines, ranked_header};
 use hm_core::test_support::MapCardsDb;
 use hm_core::tracker::Tracker;
 use std::path::PathBuf;
-
-fn card(id: &str, dbf_id: i64, card_type: &str) -> CardData {
-    CardData {
-        name: format!("卡{id}"),
-        cost: 3,
-        ..hm_core::test_support::scenario::card(id, dbf_id, card_type)
-    }
-}
 
 /// 卡库替身：时间之沙 `TIME_EVENT_999t` 与另一张生成牌 `OTHER_GEN` 各有两张静态衍生物（对手手牌「候选」的取材），
 /// 其余照 [`MapCardsDb`]。
@@ -97,20 +90,20 @@ fn tracker() -> Tracker {
     );
     assert!(rules.rule_data_issues().is_empty());
     let db = MapCardsDb::from_cards([
-        card("BE_055t", 132_338, "WEAPON"),
-        card("EDR_454t", 114_609, "MINION"),
-        card("TIME_704t", 122_590, "MINION"),
-        card("EDR_259e1", 116_020, "SPELL"),
-        card("TIME_EVENT_999t", 122_549, "SPELL"),
-        card("OTHER_GEN", 700, "SPELL"),
-        card("SPELL_A", 564, "SPELL"),
-        card("DRAGON_A", 122_500, "MINION"),
-        card("SPELL_B", 777, "SPELL"),
-        card("SPELL_C", 888, "SPELL"),
-        card("TOK_A", 901, "SPELL"),
-        card("TOK_B", 902, "SPELL"),
-        card("TOK_C", 903, "SPELL"),
-        card("TOK_D", 904, "SPELL"),
+        named_card(3, "BE_055t", 132_338, "WEAPON"),
+        named_card(3, "EDR_454t", 114_609, "MINION"),
+        named_card(3, "TIME_704t", 122_590, "MINION"),
+        named_card(3, "EDR_259e1", 116_020, "SPELL"),
+        named_card(3, "TIME_EVENT_999t", 122_549, "SPELL"),
+        named_card(3, "OTHER_GEN", 700, "SPELL"),
+        named_card(3, "SPELL_A", 564, "SPELL"),
+        named_card(3, "DRAGON_A", 122_500, "MINION"),
+        named_card(3, "SPELL_B", 777, "SPELL"),
+        named_card(3, "SPELL_C", 888, "SPELL"),
+        named_card(3, "TOK_A", 901, "SPELL"),
+        named_card(3, "TOK_B", 902, "SPELL"),
+        named_card(3, "TOK_C", 903, "SPELL"),
+        named_card(3, "TOK_D", 904, "SPELL"),
     ]);
     Tracker::new(Box::new(LinkDb(db)))
         .with_now(Box::new(|| 1_789_819_200_000))

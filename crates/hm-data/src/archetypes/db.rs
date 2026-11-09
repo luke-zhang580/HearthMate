@@ -315,14 +315,13 @@ pub fn is_valid_archetype(v: &Value) -> bool {
     {
         return false;
     }
-    let Some(min_matches) = a
+    if !a
         .get("minMatches")
         .and_then(Value::as_i64)
-        .filter(|n| *n >= 1 && *n <= core.len() as i64)
-    else {
+        .is_some_and(|n| n >= 1 && n <= core.len() as i64)
+    {
         return false;
-    };
-    let _ = min_matches;
+    }
     let exclude_ok = match a.get("excludeCards") {
         None | Some(Value::Null) => true,
         Some(ex) => ex

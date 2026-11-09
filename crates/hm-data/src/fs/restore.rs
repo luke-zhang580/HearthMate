@@ -98,19 +98,6 @@ pub(crate) const RESTORE_ROLLBACK_BACKUP_SUFFIX: &str = "-restore-rollback";
 /// 换入了战绩文件就删掉它，换回来的记录下次启动按现行口径重判。
 pub const ARCHETYPE_REJUDGE_MARKER_FILE: &str = "archetype-rejudge.json";
 
-/// 快照 → 备份里缺了就要挪走的伴生文件（WAL / 归档 / 待重投队列）。
-///
-/// `pending-matches.json`：启动时 `replay_pending_matches` 把它整份重投进战绩存储。
-/// 备份里有战绩快照却没有它（备份那一刻没有 spill 文件）时，现存的那份是**恢复前**这一代战绩的
-/// 待写记录——留着就会被重投进刚换入的另一代战绩。与 WAL 同一语义：挪进回滚目录，随
-/// `-pre-restore` 备份包留底（原队列可从那里找回）；备份里有它时照常换入。
-const WAL_COMPANIONS: [(&str, &str); 4] = [
-    ("matches.json", "matches.json.wal"),
-    ("matches.json", "matches.archive.jsonl"),
-    ("matches.json", "pending-matches.json"),
-    ("decks.json", "decks.json.wal"),
-];
-
 /// 归档索引（派生文件，不在备份白名单里）：快照或归档被恢复时一律挪走。
 const ARCHIVE_INDEX_FILE: &str = "matches.archive.index.json";
 
@@ -126,12 +113,24 @@ const CLEAR_RESTORE_TAG: &str = ".clear-restore-";
 
 /// 这次恢复要挪走哪些现存文件（标记里记「可能存在」的全部，换入时按现状挪）。
 fn displaced_for(files: &[String]) -> Vec<String> {
+    use super::backup::{DECK_STORE_FILES, DECK_STORE_SNAPSHOT, MATCH_STORE_SNAPSHOT};
+
     let has = |name: &str| files.iter().any(|f| f == name);
-    let mut out: Vec<String> = WAL_COMPANIONS
-        .iter()
-        .filter(|(base, companion)| has(base) && !has(companion))
-        .map(|(_, companion)| (*companion).to_string())
-        .collect();
+    let mut out = Vec::new();
+    // 换入快照时，包里缺省的 WAL、归档和待重投仍属于旧快照，随恢复前备份留底。
+    for (snapshot, group) in [
+        (MATCH_STORE_SNAPSHOT, MATCH_STORE_FILES.as_slice()),
+        (DECK_STORE_SNAPSHOT, DECK_STORE_FILES.as_slice()),
+    ] {
+        if has(snapshot) {
+            out.extend(
+                group
+                    .iter()
+                    .filter(|name| !has(name))
+                    .map(|name| (*name).to_owned()),
+            );
+        }
+    }
     if has("matches.json") || has("matches.archive.jsonl") {
         out.push(ARCHIVE_INDEX_FILE.to_string());
     }

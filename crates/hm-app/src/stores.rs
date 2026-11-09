@@ -958,9 +958,11 @@ impl Stores {
             tracing::warn!("[matches] 清除前竞技场落盘失败，备份保留盘上版本");
         }
         let now = Clock::System.now_ms();
-        let result =
-            self.matches
-                .clear(now, &crate::logging::iso_ms(now), env!("CARGO_PKG_VERSION"));
+        let result = self.matches.clear(
+            now,
+            &hm_data::clock::iso_utc(now),
+            env!("CARGO_PKG_VERSION"),
+        );
         if result.ok {
             self.arena.clear_tallies(self.matches.snapshot().revision);
             // 服务放锁后可能已有新局；清零后用最新发布面重算，不抹掉这些新提交。

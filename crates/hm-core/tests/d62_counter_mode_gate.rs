@@ -32,10 +32,8 @@ const STANDARD: &[&str] = &["CORE", "TIME_TRAVEL", "BE"];
 /// 一张卡面：可收藏、带系列。
 fn card(id: &str, dbf_id: i64, card_type: &str, set: &str) -> CardData {
     CardData {
-        name: format!("卡{id}"),
-        cost: 3,
         set: Some(set.into()),
-        ..hm_core::test_support::scenario::card(id, dbf_id, card_type)
+        ..hm_core::test_support::scenario::named_card(3, id, dbf_id, card_type)
     }
 }
 

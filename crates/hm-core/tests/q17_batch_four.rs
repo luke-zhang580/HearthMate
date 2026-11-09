@@ -1,20 +1,12 @@
 //! `card-support-questions.md` Q17 第 4 批的接线：星界自动机、青玉展品、白银之手新兵增益按附魔进场计（同一附魔实体只算一次），
 //! 治疗量取玩家实体的 `AMOUNT_HEALED_THIS_GAME`。
 
-use hm_core::cards_db::CardData;
 use hm_core::events::PowerEvent;
 use hm_core::rules::RuleSet;
+use hm_core::test_support::scenario::named_card;
 use hm_core::test_support::MapCardsDb;
 use hm_core::tracker::Tracker;
 use std::path::PathBuf;
-
-fn card(id: &str, dbf_id: i64, card_type: &str) -> CardData {
-    CardData {
-        name: format!("卡{id}"),
-        cost: 2,
-        ..hm_core::test_support::scenario::card(id, dbf_id, card_type)
-    }
-}
 
 fn tracker() -> Tracker {
     let rules = RuleSet::load(
@@ -26,11 +18,11 @@ fn tracker() -> Tracker {
     );
     assert!(rules.rule_data_issues().is_empty());
     let db = MapCardsDb::from_cards([
-        card("TTN_401e", 10, "ENCHANTMENT"),
-        card("TOY_803e", 11, "ENCHANTMENT"),
-        card("MEND_803e", 12, "ENCHANTMENT"),
-        card("MEND_800e", 13, "ENCHANTMENT"),
-        card("MEND_801e", 14, "ENCHANTMENT"),
+        named_card(2, "TTN_401e", 10, "ENCHANTMENT"),
+        named_card(2, "TOY_803e", 11, "ENCHANTMENT"),
+        named_card(2, "MEND_803e", 12, "ENCHANTMENT"),
+        named_card(2, "MEND_800e", 13, "ENCHANTMENT"),
+        named_card(2, "MEND_801e", 14, "ENCHANTMENT"),
     ]);
     let mut t = Tracker::new(Box::new(db))
         .with_now(Box::new(|| 1_789_819_200_000))

@@ -23,10 +23,10 @@ mod contract_sample;
 const SAMPLE: &str = include_str!("fixtures/appstate.sample.json");
 const SAMPLE_PATH: &str = "tests/fixtures/appstate.sample.json";
 
-/// 英文默认设置的冻结夹具，与 hm-app tests/settings_compat.rs 共用，
+/// 出厂设置的冻结夹具，与 hm-app tests/settings_compat.rs 共用，
 ///（生成方式与维护口径见那边的模块头）。
-const TS_DEFAULT_SETTINGS: &str =
-    include_str!("../../hm-app/tests/fixtures/ts-default-settings.json");
+const FACTORY_DEFAULT_SETTINGS: &str =
+    include_str!("../../hm-app/tests/fixtures/factory-default-settings.json");
 
 /// canonical 比较：`1` 与 `1.0` 视为相等（规格 §2.3 的浮点口径）。
 fn json_eq(a: &Value, b: &Value, path: &str, diffs: &mut Vec<String>) {
@@ -325,23 +325,23 @@ fn counter_modes_cover_all_ids_in_order() {
     );
 }
 
-/// 默认设置与冻结的英文默认夹具逐字段比较，
+/// 默认设置与冻结的出厂设置夹具逐字段比较，
 ///（`lang` 依系统 locale 变化，单独排除）。
 ///
 /// 对照的是默认设置夹具，不是饱和样本；后者为覆盖可选 anchor 而补充值。
 /// 出厂像素位置没有 anchor；样本与出厂值的关系由另一用例核对。
 #[test]
-fn default_settings_match_ts() {
-    let mut ts: Value = serde_json::from_str(TS_DEFAULT_SETTINGS).expect("TS 默认设置夹具");
+fn default_settings_match_factory_snapshot() {
+    let mut factory: Value = serde_json::from_str(FACTORY_DEFAULT_SETTINGS).expect("出厂设置夹具");
     let mut rs = serde_json::to_value(AppSettings::default()).expect("序列化");
-    // 冻结夹具为 en-US，Rust Default 为 zh-CN，语言单独排除比较。
-    ts["lang"] = Value::Null;
+    // 出厂快照采用 zh-CN，启动语言可以跟随系统，因此语言独立于这里的结构对拍。
+    factory["lang"] = Value::Null;
     rs["lang"] = Value::Null;
     let mut diffs = Vec::new();
-    json_eq(&ts, &rs, "settings", &mut diffs);
+    json_eq(&factory, &rs, "settings", &mut diffs);
     assert!(
         diffs.is_empty(),
-        "默认设置与 TS 不一致：\n{}",
+        "默认设置与出厂快照不一致：\n{}",
         diffs.join("\n")
     );
 }
@@ -364,11 +364,11 @@ fn sample_settings_are_defaults_plus_saturated_anchors() {
         !anchored.is_empty(),
         "饱和样本的像素位置一个 anchor 都没有：D-7 的可选字段没被往返覆盖"
     );
-    let mut ts: Value = serde_json::from_str(TS_DEFAULT_SETTINGS).expect("TS 默认设置夹具");
-    ts["lang"] = Value::Null;
+    let mut factory: Value = serde_json::from_str(FACTORY_DEFAULT_SETTINGS).expect("出厂设置夹具");
+    factory["lang"] = Value::Null;
     sample["lang"] = Value::Null;
     let mut diffs = Vec::new();
-    json_eq(&ts, &sample, "settings", &mut diffs);
+    json_eq(&factory, &sample, "settings", &mut diffs);
     assert!(
         diffs.is_empty(),
         "饱和样本的 settings 段（剔除 {anchored:?} 的 anchor 后）与出厂值不一致：\n{}",

@@ -14,10 +14,8 @@ use std::path::PathBuf;
 
 fn card(id: &str, dbf_id: i64, card_type: &str, races: &[&str]) -> CardData {
     CardData {
-        name: format!("卡{id}"),
-        cost: 2,
         races: (!races.is_empty()).then(|| races.iter().map(|r| (*r).to_owned()).collect()),
-        ..hm_core::test_support::scenario::card(id, dbf_id, card_type)
+        ..hm_core::test_support::scenario::named_card(2, id, dbf_id, card_type)
     }
 }
 

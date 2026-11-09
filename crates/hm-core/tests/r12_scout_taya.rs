@@ -16,18 +16,11 @@ use hm_core::counters::default_counter_modes;
 use hm_core::events::PowerEvent;
 use hm_core::log::power::PowerLogParser;
 use hm_core::rules::RuleSet;
+use hm_core::test_support::scenario::named_card;
 use hm_core::test_support::scenario::{self, dealt, ranked_header};
 use hm_core::test_support::MapCardsDb;
 use hm_core::tracker::Tracker;
 use std::path::PathBuf;
-
-fn card(id: &str, dbf_id: i64, card_type: &str) -> CardData {
-    CardData {
-        name: format!("卡{id}"),
-        cost: 3,
-        ..hm_core::test_support::scenario::card(id, dbf_id, card_type)
-    }
-}
 
 /// 可收藏的随从：费用、种族、机制按需给（动物伙伴升级池的候选与干扰项）。
 fn minion(id: &str, dbf_id: i64, cost: i64, race: &str, mechanics: &[&str]) -> CardData {
@@ -37,7 +30,7 @@ fn minion(id: &str, dbf_id: i64, cost: i64, race: &str, mechanics: &[&str]) -> C
         races: Some(vec![race.into()]),
         mechanics: (!mechanics.is_empty())
             .then(|| mechanics.iter().map(|m| (*m).to_owned()).collect()),
-        ..card(id, dbf_id, "MINION")
+        ..named_card(3, id, dbf_id, "MINION")
     }
 }
 
@@ -61,15 +54,15 @@ fn rules() -> RuleSet {
 /// 4 / 5 / 6 / 7 / 10 费的可收藏野兽，外加两张不该进池的 4 费（龙、巨型野兽）。
 fn tracker() -> Tracker {
     let mut db = MapCardsDb::from_cards([
-        card("EDR_950", 950, "MINION"),
-        card("TOP_A", 501, "SPELL"),
-        card("TOP_B", 502, "MINION"),
-        card("OTHER", 503, "MINION"),
-        card("MEND_304", 304, "MINION"),
-        card("NEW1_031", 31, "SPELL"),
-        card("MEND_300", 300, "SPELL"),
+        named_card(3, "EDR_950", 950, "MINION"),
+        named_card(3, "TOP_A", 501, "SPELL"),
+        named_card(3, "TOP_B", 502, "MINION"),
+        named_card(3, "OTHER", 503, "MINION"),
+        named_card(3, "MEND_304", 304, "MINION"),
+        named_card(3, "NEW1_031", 31, "SPELL"),
+        named_card(3, "MEND_300", 300, "SPELL"),
         minion("MEND_303", 303, 2, "BEAST", &["BATTLECRY", "TAUNT"]),
-        card("MEND_307", 307, "SPELL"),
+        named_card(3, "MEND_307", 307, "SPELL"),
         minion("BEAST3", 603, 3, "BEAST", &[]),
         minion("BEAST4A", 604, 4, "BEAST", &[]),
         minion("BEAST4B", 605, 4, "BEAST", &["TAUNT"]),

@@ -39,9 +39,12 @@ use super::FsError;
 /// manifest 的 `files` 按这个顺序排。
 pub const BACKUP_USER_DATA_FILES: [&str; USER_DATA_FILES.len()] = file_names(Pick::All);
 
+pub(super) const MATCH_STORE_SNAPSHOT: &str = "matches.json";
+pub(super) const DECK_STORE_SNAPSHOT: &str = "decks.json";
+
 /// 用户数据文件表：备份白名单、清除前备份、战绩备份、恢复前正文校验都从这里派生，文件名只在这里写一遍。
 pub const USER_DATA_FILES: [UserDataFile; 13] = [
-    UserDataFile::json("matches.json", JsonRoot::Array)
+    UserDataFile::json(MATCH_STORE_SNAPSHOT, JsonRoot::Array)
         .match_store()
         .pre_clear(),
     UserDataFile::lines("matches.json.wal")
@@ -55,9 +58,9 @@ pub const USER_DATA_FILES: [UserDataFile; 13] = [
     UserDataFile::json("pending-matches.json", JsonRoot::Object)
         .match_store()
         .pre_clear(),
-    UserDataFile::json("decks.json", JsonRoot::Array),
+    UserDataFile::json(DECK_STORE_SNAPSHOT, JsonRoot::Array).deck_store(),
     // 卡组库的增量 WAL：不备份等于丢掉最近几次保存 / 删除
-    UserDataFile::lines("decks.json.wal"),
+    UserDataFile::lines("decks.json.wal").deck_store(),
     UserDataFile::json("settings.json", JsonRoot::Object),
     UserDataFile::json("arena.json", JsonRoot::RunsObject).pre_clear(),
     // 本机「传说 → 组卡」表：选秀时一局局攒下来的，重下载不回来
@@ -79,6 +82,8 @@ pub struct UserDataFile {
     pub pre_clear: bool,
     /// 由战绩存储持有（[`MATCH_STORE_FILES`]）：备份时在战绩的写事务内复制。
     pub match_store: bool,
+    /// 由卡组库持有（[`DECK_STORE_FILES`]）：在卡组库锁内复制。
+    deck_store: bool,
     /// 只追加、清除时整份原子换档：备份时写事务内只捕获读句柄与长度，锁外复制前缀（[`MATCH_STORE_ARCHIVE`]）。
     pub append_only: bool,
 }
@@ -90,6 +95,7 @@ impl UserDataFile {
             body: UserDataBody::Json(root),
             pre_clear: false,
             match_store: false,
+            deck_store: false,
             append_only: false,
         }
     }
@@ -100,6 +106,7 @@ impl UserDataFile {
             body: UserDataBody::Lines,
             pre_clear: false,
             match_store: false,
+            deck_store: false,
             append_only: false,
         }
     }
@@ -121,6 +128,13 @@ impl UserDataFile {
     const fn append_only(self) -> Self {
         Self {
             append_only: true,
+            ..self
+        }
+    }
+
+    const fn deck_store(self) -> Self {
+        Self {
+            deck_store: true,
             ..self
         }
     }
@@ -163,6 +177,7 @@ enum Pick {
     MatchStore,
     MatchStoreActive,
     MatchStoreArchive,
+    DeckStore,
 }
 
 impl Pick {
@@ -173,6 +188,7 @@ impl Pick {
             Self::MatchStore => file.match_store,
             Self::MatchStoreActive => file.match_store && !file.append_only,
             Self::MatchStoreArchive => file.match_store && file.append_only,
+            Self::DeckStore => file.deck_store,
         }
     }
 }
@@ -208,6 +224,9 @@ const fn file_names<const N: usize>(pick: Pick) -> [&'static str; N] {
 
 /// 战绩存储持有的文件（快照、WAL、归档、待重投队列），顺序同表。
 pub const MATCH_STORE_FILES: [&str; file_count(Pick::MatchStore)] = file_names(Pick::MatchStore);
+
+/// 卡组库存储的快照和 WAL，顺序同表。
+pub const DECK_STORE_FILES: [&str; file_count(Pick::DeckStore)] = file_names(Pick::DeckStore);
 
 /// [`MATCH_STORE_FILES`] 里要在写事务内整份复制的：除归档以外的几份。
 pub const MATCH_STORE_ACTIVE_FILES: [&str; file_count(Pick::MatchStoreActive)] =

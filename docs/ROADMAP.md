@@ -432,7 +432,7 @@ cargo xtask pre-push
   层叠冒烟（`cascade-smoke-rs` 工作流）与版式 / 对比度锁（xtask 的 `locks::layout_locks`，hm-contract 的 `tests/css_locks.rs` 按皮肤令牌算深浅两套对比度）全过。D2 截图台是仓库外的历史工具，不作验收底线。
 - 样式表加载顺序：主窗与状态窗是 `tokens.css`、`components-main.css`、`main.css`（`crates/hm-ui/src/boot.rs`），悬浮层是 `tokens.css`、`components-overlay.css`、`overlay.css`（`hm-contract` 的 `overlay::OVERLAY_STYLESHEETS`），两组不混载；令牌不生效时删重复 / 冲突声明，不要再叠一层。
 - 源码锁 / grep 型断言（`xtask/source-locks.d/` 登记的源码文本锁、`cargo xtask golden-diff`、`cargo xtask i18n-audit` 等）先断言扫描面非空（文件读到、块找得到、命中数 > 0）再断言内容，零匹配会静默全绿。
-- `crates/hm-app/tests/fixtures/ts-default-settings.json` 是当前出厂设置的快照（文件名沿用）：增删设置键或改出厂值后用
+- `crates/hm-app/tests/fixtures/factory-default-settings.json` 是当前出厂设置的快照：增删设置键或改出厂值后用
   `HM_SETTINGS_BLESS=1 cargo test -p hm-app --test settings_compat` 重写，不手改；`settings_compat.rs` 逐字节对拍（U-5 CR-36，E-19 `9121d4e9`）。
 - 宿主并发约定：引擎写入经 `EngineHost` 的具体命令与有界队列，`with` / `read` 只供测试夹具；帧先捕获一次 `EngineFrameInput`，再复用同份卡库、云统计和战绩发布面构建各投影。`facts()` 供只需小事实的独立后台循环读取。
   设置内容与壳层已拆开，设置写盘走 `SettingsState` 锁外路径，品质档案走 `Stores::flush_quality`。`LockRank` 全序现为 17 项（含仅测试的 Engine 秩）；竞技场、卡库、云统计与战绩的锁序在各领域内闭合，卡组库热读使用独立发布句柄。

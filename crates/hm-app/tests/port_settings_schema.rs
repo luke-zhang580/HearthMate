@@ -51,7 +51,7 @@ fn text<'a>(dict: &'a Map<String, Value>, key: &str) -> &'a str {
 
 /// 出厂设置快照（`settings_compat.rs` 按出厂值生成的同一份夹具）。
 fn factory_snapshot() -> Map<String, Value> {
-    serde_json::from_str(include_str!("fixtures/ts-default-settings.json"))
+    serde_json::from_str(include_str!("fixtures/factory-default-settings.json"))
         .expect("夹具是 JSON 对象")
 }
 
@@ -148,7 +148,7 @@ fn opp_hand_markers_are_registered_on_every_surface() {
 /* ───────────────────────── 设置页行表 ───────────────────────── */
 
 /// 「复位悬浮层布局」补丁覆盖全部 overlayPos* / overlaySize* 键、值等于出厂值，这里管宿主那半边：
-/// 布局键取自 `SETTING_SCHEMA`（新位置键只登记在宿主也要红），与出厂设置快照 `fixtures/ts-default-settings.json` 的布局键
+/// 布局键取自 `SETTING_SCHEMA`（新位置键只登记在宿主也要红），与出厂设置快照 `fixtures/factory-default-settings.json` 的布局键
 /// 逐一相同，宿主出厂值与夹具值都等于复位值（位置键 `{-1,-1}`、尺寸键 `{w:280,h:-1}`）。补丁那半边在 hm-ui
 /// `pages/settings/actions.rs` 的 `layout_reset_patch_covers_every_layout_key`：`layout_reset_patch()` 整份等于同一夹具的
 /// 布局键与值。两段经夹具传递，等价于「补丁覆盖 `SETTING_SCHEMA` 的全部布局键、值等于出厂值」（此前这里按原文读

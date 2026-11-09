@@ -7,7 +7,7 @@
       "measured": {
         "tests": 4241,
         "binaries": 109,
-        "at": "9cbf8860 Windows MSVC 正式 G1 实测（target/coordination/g1-runs/20261109-214749-9cbf8860/logs/34-T01.log：109 个 test result 行 / 4241 passed / 16 ignored；SHA256 1660b59c2951fae62ee14e63aedec8f9733bf9ce90b5f98c2c74d3f70c4eddbb）"
+        "at": "f0261501 Windows MSVC 正式 G1 T01，109 个结果块，4241 通过 / 16 忽略，日志 SHA-256 7c6a833b73e76c1e0a98dfb33c7a2c688b66c692e068d4b3fc78c12ad12c8745"
       },
       "minTests": 4028,
       "minBinaries": 103
@@ -16,11 +16,11 @@
       "name": "hm-ui",
       "cargo": ["test", "--locked", "--manifest-path", "crates/hm-ui/Cargo.toml"],
       "measured": {
-        "tests": 936,
+        "tests": 964,
         "binaries": 3,
-        "at": "487b17b5 Windows MSVC 完整 pre-push 实测（同上一份日志：3 个 test result 行 / 936 passed / 0 ignored）"
+        "at": "f0261501 Windows MSVC 正式 G1 T02，3 个结果块，964 通过 / 0 忽略，日志 SHA-256 eb9bd36ee5fe1d883af4ebe9cd3c011ab68df0fc62204a22edb3297ed4d2269f"
       },
-      "minTests": 889,
+      "minTests": 915,
       "minBinaries": 3
     }
   ]

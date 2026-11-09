@@ -77,11 +77,10 @@ impl Stores {
         dest: &Path,
         after_file: &mut dyn FnMut(&str),
     ) -> Result<Vec<String>, hm_data::fs::FsError> {
-        use hm_data::fs::backup::{backup_copy_user_data_files, BACKUP_USER_DATA_FILES};
-        const MATCHES_GROUP: [&str; 3] =
-            ["matches.json", "matches.json.wal", "pending-matches.json"];
-        const ARCHIVE: &str = "matches.archive.jsonl";
-        const DECKS_GROUP: [&str; 2] = ["decks.json", "decks.json.wal"];
+        use hm_data::fs::backup::{
+            backup_copy_user_data_files, BACKUP_USER_DATA_FILES, DECK_STORE_FILES,
+            MATCH_STORE_FILES,
+        };
         let user_data = self.paths.user_data.as_path();
         let mut copied: Vec<String> = Vec::new();
         let copy_one = |name: &str,
@@ -99,12 +98,12 @@ impl Stores {
         copied.extend(match_files);
         {
             let _decks = self.deck_lib.lock();
-            for name in DECKS_GROUP {
+            for name in DECK_STORE_FILES {
                 copy_one(name, &mut copied, after_file)?;
             }
         }
         for name in BACKUP_USER_DATA_FILES {
-            if MATCHES_GROUP.contains(&name) || DECKS_GROUP.contains(&name) || name == ARCHIVE {
+            if MATCH_STORE_FILES.contains(&name) || DECK_STORE_FILES.contains(&name) {
                 continue;
             }
             copy_one(name, &mut copied, after_file)?;

@@ -124,7 +124,7 @@ pub fn spawn_flush_loop(app: &AppHandle) {
                 .supervisor()
                 .tick_async(
                     LoopId::StoreFlush,
-                    crate::logging::now_ms,
+                    hm_data::clock::system_now_ms,
                     store_flush_tick(&host, &stores, &mut since_retry),
                 )
                 .await;

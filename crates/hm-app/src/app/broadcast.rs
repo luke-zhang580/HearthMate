@@ -64,7 +64,7 @@ pub fn serial_frame(ctx: &AppContext, want_dict: bool) -> SerialFrame<'_> {
         );
         // 仅更新请求与内存投影，不执行 HTTP/磁盘；与本帧同序，不能延到投递后。
         ctx.stores()
-            .schedule_constructed_refresh(input, crate::logging::now_ms());
+            .schedule_constructed_refresh(input, hm_data::clock::system_now_ms());
     }
     let data = DataPlane::collect(ctx, &engine);
     let mut settings = ctx.frame_settings(want_dict);

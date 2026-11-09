@@ -46,7 +46,7 @@ pub fn spawn_hs_process_check(app: &AppHandle) {
                 .supervisor()
                 .tick_async(
                     LoopId::ProcessCheck,
-                    crate::logging::now_ms,
+                    hm_data::clock::system_now_ms,
                     hs_process_check_tick(&handle),
                 )
                 .await;
@@ -154,7 +154,7 @@ impl ProcessIoEffects for TauriProcessIo<'_> {
     fn rerun_log_config(&self) -> bool {
         // 读改写在 `Ctx` 锁外，结论回锁落账
         let log_config = crate::log_config::run_hs_log_config(self.smoke);
-        let now = crate::logging::now_ms();
+        let now = hm_data::clock::system_now_ms();
         self.ctx.with(|c| {
             let before = (c.log_config_changed, c.log_config_error.clone());
             crate::context::apply_hs_log_config(c, log_config, now);
@@ -255,7 +255,7 @@ pub(super) fn refresh_hs_logs_silent(ctx: &AppContext) -> bool {
             logs_dir,
         )
     });
-    let now = crate::logging::now_ms();
+    let now = hm_data::clock::system_now_ms();
     // 「需要重启」已经在说同一件事；配置写失败另有一行：这两种情况不再叠一条
     let silent = !blocked
         && hs.created_ms.is_some_and(|c| {
@@ -288,7 +288,7 @@ pub(crate) fn refresh_hs_install_dir_in(ctx: &AppContext) -> bool {
     // 进程探测 2 s 一拍已拿到的 pid：候选与 product.db 都落空时反查映像路径
     let custom = ctx.read_settings(|c| c.settings.text("hsPath").to_string());
     let pid = ctx.with(|c| c.hs_pid);
-    let now = crate::logging::now_ms();
+    let now = hm_data::clock::system_now_ms();
     // 缓存住在上下文里（原函数内 static）。上一拍在持锁探测时 panic 过（监督器已重启循环）：
     // 恢复并整份重置缓存再算（旧实现 `lock() else return false`，此后整会话不再重算）
     let (mut cache, poisoned) = crate::supervise::lock_recover(&ctx.runtime().hs_dir_cache);

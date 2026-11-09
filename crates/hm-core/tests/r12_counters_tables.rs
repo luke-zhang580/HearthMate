@@ -10,12 +10,12 @@
 
 use hm_contract::counters::{CounterSide, SpecialCounterId};
 use hm_contract::presentation::UiText;
-use hm_core::cards_db::CardData;
 use hm_core::counters::badges::{counter_badges, BadgeInput, BadgeSettings};
 use hm_core::deckstring::{encode_deckstring, DeckDefinition};
 use hm_core::events::PowerEvent;
 use hm_core::log::power::PowerLogParser;
 use hm_core::rules::RuleSet;
+use hm_core::test_support::scenario::named_card;
 use hm_core::test_support::scenario::{dealt, header, lines};
 use hm_core::test_support::MapCardsDb;
 use hm_core::tracker::Tracker;
@@ -25,14 +25,6 @@ use std::path::PathBuf;
 const GLOWROOT_LURE: (&str, i64) = ("EDR_477", 1001);
 const STARSURGE: (&str, i64) = ("EDR_941", 1002);
 const FILLER: (&str, i64) = ("FILLER_1", 1003);
-
-fn card(id: &str, dbf_id: i64, card_type: &str) -> CardData {
-    CardData {
-        name: format!("卡{id}"),
-        cost: 3,
-        ..hm_core::test_support::scenario::card(id, dbf_id, card_type)
-    }
-}
 
 fn repo_rules() -> RuleSet {
     let rules = RuleSet::load(
@@ -54,9 +46,9 @@ fn repo_rules() -> RuleSet {
 /// （`eid:card:controller:zone`，card 可空）在开局发牌期建好，到第 3 回合（我方行动）。
 fn begun(deal: &str) -> (Tracker, PowerLogParser) {
     let db = MapCardsDb::from_cards([
-        card(GLOWROOT_LURE.0, GLOWROOT_LURE.1, "MINION"),
-        card(STARSURGE.0, STARSURGE.1, "SPELL"),
-        card(FILLER.0, FILLER.1, "MINION"),
+        named_card(3, GLOWROOT_LURE.0, GLOWROOT_LURE.1, "MINION"),
+        named_card(3, STARSURGE.0, STARSURGE.1, "SPELL"),
+        named_card(3, FILLER.0, FILLER.1, "MINION"),
     ]);
     let mut t = Tracker::new(Box::new(db))
         .with_now(Box::new(|| 1_789_819_200_000))

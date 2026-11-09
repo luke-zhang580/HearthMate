@@ -39,7 +39,7 @@ pub fn overlay_bounds_target(app: &AppHandle) -> DipRect {
     let Some(ctx) = app.try_state::<AppContext>() else {
         return fallback;
     };
-    let now = crate::logging::now_ms();
+    let now = hm_data::clock::system_now_ms();
     ctx.with(|c| policy::overlay_target_bounds(c.hs_window_vm.as_ref(), &fallback, now))
 }
 
@@ -108,7 +108,7 @@ fn overlay_placement_target(app: &AppHandle) -> policy::OverlayPlacement {
     let Some(ctx) = app.try_state::<AppContext>() else {
         return policy::OverlayPlacement::Logical(fallback);
     };
-    let now = crate::logging::now_ms();
+    let now = hm_data::clock::system_now_ms();
     ctx.with(|c| {
         crate::policy::overlay_placement(
             c.hs_window_vm.as_ref(),
@@ -285,7 +285,7 @@ pub fn request_overlay_rebuild(app: &AppHandle, should_show: bool) {
         return;
     };
     let quitting = ctx.with(|c| c.is_quitting);
-    let now = crate::logging::now_ms();
+    let now = hm_data::clock::system_now_ms();
     let plan = ctx
         .recovery()
         .on_lost(LostWindow::Overlay, quitting, should_show, now);

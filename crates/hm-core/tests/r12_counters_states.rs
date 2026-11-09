@@ -8,6 +8,7 @@ use hm_core::counters::badges::{counter_badges, BadgeInput, BadgeSettings};
 use hm_core::log::power::PowerLogParser;
 use hm_core::rules::RuleSet;
 use hm_core::test_support::scenario;
+use hm_core::test_support::scenario::named_card;
 use hm_core::test_support::MapCardsDb;
 use hm_core::tracker::Tracker;
 use std::path::PathBuf;
@@ -16,18 +17,10 @@ const DUKE: i64 = 493;
 const FELFISHER: i64 = 529;
 const RENFERAL: i64 = 526;
 
-fn card(id: &str, dbf_id: i64, card_type: &str) -> CardData {
-    CardData {
-        name: format!("卡{id}"),
-        cost: 2,
-        ..hm_core::test_support::scenario::card(id, dbf_id, card_type)
-    }
-}
-
 fn spell(id: &str, dbf_id: i64, school: &str) -> CardData {
     CardData {
         spell_school: Some(school.into()),
-        ..card(id, dbf_id, "SPELL")
+        ..named_card(2, id, dbf_id, "SPELL")
     }
 }
 
@@ -46,10 +39,10 @@ fn rules() -> RuleSet {
 /// 开到第 3 回合（我方回合，本地 = 1、对手 = 2）的追踪器与解析器；卡库里有三张激活牌和几张陪练牌。
 fn game() -> (Tracker, PowerLogParser) {
     let db = MapCardsDb::from_cards([
-        card("CATA_493", DUKE, "MINION"),
-        card("CATA_529", FELFISHER, "MINION"),
-        card("EDR_526", RENFERAL, "MINION"),
-        card("JUNK_M", 601, "MINION"),
+        named_card(2, "CATA_493", DUKE, "MINION"),
+        named_card(2, "CATA_529", FELFISHER, "MINION"),
+        named_card(2, "EDR_526", RENFERAL, "MINION"),
+        named_card(2, "JUNK_M", 601, "MINION"),
         spell("JUNK_S", 602, "SHADOW"),
         spell("FEL_S", 603, "FEL"),
         spell("FIRE_S", 604, "FIRE"),

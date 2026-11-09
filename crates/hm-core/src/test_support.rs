@@ -545,6 +545,15 @@ Player EntityID=3 PlayerID=2 GameAccountId=[hi=1 lo=3]
         }
     }
 
+    /// A collectible test card with a localized label and an explicit mana cost.
+    pub fn named_card(cost: i64, id: &str, dbf_id: i64, card_type: &str) -> CardData {
+        CardData {
+            name: format!("卡{id}"),
+            cost,
+            ..card(id, dbf_id, card_type)
+        }
+    }
+
     /// A real deckstring for `def`, ready for `set_active_deck` / `import_opponent_deck`.
     /// hm-core owns the codec and the tracker decodes for real, so tests feed real codes.
     /// Decoding groups cards by count (singles, pairs, rest): the decoded card order is

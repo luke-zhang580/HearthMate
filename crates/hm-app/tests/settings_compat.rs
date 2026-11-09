@@ -1,6 +1,6 @@
 //! 出厂设置快照。
 //!
-//! 夹具 `fixtures/ts-default-settings.json` 就是 [`default_settings_map`] 的落盘形态：过一遍
+//! 夹具 `fixtures/factory-default-settings.json` 就是 [`default_settings_map`] 的落盘形态：过一遍
 //! [`sanitize_stored_settings`]（整值写成整数），键序即 `AppSettings` 的声明顺序，也就是落盘顺序。
 //! 改出厂值、加 / 删设置键之后重写夹具，再看 diff 是不是正好这次要改的那几项：
 //!
@@ -16,7 +16,7 @@ use hm_app::settings::sanitize_stored_settings;
 use hm_domain::settings_rules::default_settings_map;
 use serde_json::{Map, Value};
 
-const FIXTURE: &str = "tests/fixtures/ts-default-settings.json";
+const FIXTURE: &str = "tests/fixtures/factory-default-settings.json";
 
 /// 出厂值的落盘形态。
 fn factory_on_disk() -> Map<String, Value> {

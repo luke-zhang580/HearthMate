@@ -9,18 +9,11 @@ use hm_core::cards_db::CardData;
 use hm_core::events::PowerEvent;
 use hm_core::log::power::PowerLogParser;
 use hm_core::rules::RuleSet;
+use hm_core::test_support::scenario::named_card;
 use hm_core::test_support::scenario::{self, dealt, header};
 use hm_core::test_support::MapCardsDb;
 use hm_core::tracker::rules_api::NoRules;
 use hm_core::tracker::Tracker;
-
-fn card(id: &str, dbf_id: i64, card_type: &str) -> CardData {
-    CardData {
-        name: format!("卡{id}"),
-        cost: 2,
-        ..hm_core::test_support::scenario::card(id, dbf_id, card_type)
-    }
-}
 
 fn repo_rules() -> RuleSet {
     let dir = std::path::PathBuf::from(env!("CARGO_MANIFEST_DIR"))
@@ -104,8 +97,8 @@ fn play(eid: i64) -> String {
 
 fn azalina_cards() -> Vec<CardData> {
     vec![
-        card("JAIL_430", 126_055, "MINION"),
-        card("CS2_029", 315, "SPELL"),
+        named_card(2, "JAIL_430", 126_055, "MINION"),
+        named_card(2, "CS2_029", 315, "SPELL"),
     ]
 }
 
@@ -142,7 +135,10 @@ fn azalina_setup_copies_are_recognised_from_the_table() {
 fn passive_hero_power_enters_as_a_permanent_effect_from_the_table() {
     for with_tables in [true, false] {
         let (mut t, mut p) = begun(
-            tracker(vec![card("BE_004p", 132_368, "HERO_POWER")], with_tables),
+            tracker(
+                vec![named_card(2, "BE_004p", 132_368, "HERO_POWER")],
+                with_tables,
+            ),
             "",
         );
         log(&mut t, &mut p, "+93 BE_004p\n:t=P\n:p=1\n:z=PLAY");
@@ -170,9 +166,9 @@ fn passive_hero_power_enters_as_a_permanent_effect_from_the_table() {
 
 fn fizzle_cards() -> Vec<CardData> {
     vec![
-        card("ETC_113", 92_332, "MINION"),
-        card("ETC_113t", 92_333, "SPELL"),
-        card("S_1", 11, "SPELL"),
+        named_card(2, "ETC_113", 92_332, "MINION"),
+        named_card(2, "ETC_113t", 92_333, "SPELL"),
+        named_card(2, "S_1", 11, "SPELL"),
     ]
 }
 
@@ -218,9 +214,9 @@ fn fizzle_preview_skips_the_source_card_from_the_table() {
 
 fn old_god_cards() -> Vec<CardData> {
     vec![
-        card("BE_017", 128_389, "MINION"),
-        card("BE_784", 131_851, "MINION"),
-        card("M_1", 21, "MINION"),
+        named_card(2, "BE_017", 128_389, "MINION"),
+        named_card(2, "BE_784", 131_851, "MINION"),
+        named_card(2, "M_1", 21, "MINION"),
     ]
 }
 

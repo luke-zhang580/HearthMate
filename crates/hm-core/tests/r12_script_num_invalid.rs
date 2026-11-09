@@ -13,26 +13,18 @@
 //! 实体与标签都经 [`PowerLogParser`] 产生（场景行 → 解析器 → [`Tracker`]），不手写事件。
 
 use hm_contract::ipc::CounterSide;
-use hm_core::cards_db::CardData;
 use hm_core::counters::badges::{counter_badges, BadgeInput, BadgeSettings};
 use hm_core::counters::{default_counter_modes, CounterSideModes, CounterVis, SpecialCounterId};
 use hm_core::events::PowerEvent;
 use hm_core::log::power::PowerLogParser;
 use hm_core::rules::RuleSet;
+use hm_core::test_support::scenario::named_card;
 use hm_core::test_support::scenario::{self, header};
 use hm_core::test_support::MapCardsDb;
 use hm_core::tracker::Tracker;
 use std::path::PathBuf;
 
 use SpecialCounterId as C;
-
-fn card(id: &str, dbf_id: i64, card_type: &str) -> CardData {
-    CardData {
-        name: format!("卡{id}"),
-        cost: 2,
-        ..hm_core::test_support::scenario::card(id, dbf_id, card_type)
-    }
-}
 
 /// 规则表点名的真卡（`specialCounters.json`）：深渊诅咒衍生物、奥卓克希昂的减费附魔、潜入葛拉卡、基尔加丹的传送门。
 fn new_tracker() -> Tracker {
@@ -45,16 +37,16 @@ fn new_tracker() -> Tracker {
     );
     assert!(rules.rule_data_issues().is_empty());
     let db = MapCardsDb::from_cards([
-        card("TSC_955t", 10, "SPELL"),
-        card("CATA_497e", 11, "ENCHANTMENT"),
-        card("TLC_426", 12, "SPELL"),
-        card("GDB_145e", 13, "ENCHANTMENT"),
+        named_card(2, "TSC_955t", 10, "SPELL"),
+        named_card(2, "CATA_497e", 11, "ENCHANTMENT"),
+        named_card(2, "TLC_426", 12, "SPELL"),
+        named_card(2, "GDB_145e", 13, "ENCHANTMENT"),
         // 阿沙隆的完美异变与两次进化的卡（dbfId 20 / 21）；艾维娜的进度附魔（`deckAffect.json` 进度规则 NUM_1 / 3）
-        card("TLC_229t14e", 14, "ENCHANTMENT"),
-        card("ADAPT_A", 20, "MINION"),
-        card("ADAPT_B", 21, "MINION"),
-        card("EDR_464", 30, "MINION"),
-        card("EDR_464e2", 31, "ENCHANTMENT"),
+        named_card(2, "TLC_229t14e", 14, "ENCHANTMENT"),
+        named_card(2, "ADAPT_A", 20, "MINION"),
+        named_card(2, "ADAPT_B", 21, "MINION"),
+        named_card(2, "EDR_464", 30, "MINION"),
+        named_card(2, "EDR_464e2", 31, "ENCHANTMENT"),
     ]);
     Tracker::new(Box::new(db))
         .with_now(Box::new(|| 1_789_819_200_000))

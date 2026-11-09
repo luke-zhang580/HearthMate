@@ -10,22 +10,14 @@
 
 use hm_contract::presentation::UiText;
 use hm_contract::types::{EffectKind, EffectVM, EffectsVM};
-use hm_core::cards_db::CardData;
 use hm_core::events::PowerEvent;
 use hm_core::log::power::PowerLogParser;
 use hm_core::rules::RuleSet;
+use hm_core::test_support::scenario::named_card;
 use hm_core::test_support::scenario::{self, ranked_header};
 use hm_core::test_support::MapCardsDb;
 use hm_core::tracker::Tracker;
 use std::path::PathBuf;
-
-fn card(id: &str, dbf_id: i64, card_type: &str) -> CardData {
-    CardData {
-        name: format!("卡{id}"),
-        cost: 2,
-        ..hm_core::test_support::scenario::card(id, dbf_id, card_type)
-    }
-}
 
 /// 规则表点名的真卡：死亡轮盘与它的计数附魔、阿纳克洛斯与它的时间旅行附魔。
 fn new_tracker() -> Tracker {
@@ -42,10 +34,10 @@ fn new_tracker() -> Tracker {
         rules.rule_data_issues()
     );
     let db = MapCardsDb::from_cards([
-        card("TOY_529", 10, "SPELL"),
-        card("TOY_529e1", 11, "ENCHANTMENT"),
-        card("RLK_919", 20, "MINION"),
-        card("RLK_919e", 21, "ENCHANTMENT"),
+        named_card(2, "TOY_529", 10, "SPELL"),
+        named_card(2, "TOY_529e1", 11, "ENCHANTMENT"),
+        named_card(2, "RLK_919", 20, "MINION"),
+        named_card(2, "RLK_919e", 21, "ENCHANTMENT"),
     ]);
     Tracker::new(Box::new(db))
         .with_now(Box::new(|| 1_789_819_200_000))

@@ -209,7 +209,7 @@ fn recheck_log_config_blocking(
     });
     // log.config 读改写在 `Ctx` 锁外，结论回锁落账
     let log_config = crate::log_config::run_hs_log_config(smoke);
-    let now = crate::logging::now_ms();
+    let now = hm_data::clock::system_now_ms();
     let (changed, error) = ctx.with(|c| {
         crate::context::apply_hs_log_config(c, log_config, now);
         (
@@ -509,7 +509,7 @@ fn skin_install_image(app: &AppHandle, picked: &std::path::Path) -> IpcReply<Ski
         return IpcReply::failed(IpcErrorCode::Write);
     }
     // 底图**一律复制**进 userData：设置里永远不存用户原路径
-    let dest = current_dir.join(format!("bg-{:x}.{ext}", crate::logging::now_ms()));
+    let dest = current_dir.join(format!("bg-{:x}.{ext}", hm_data::clock::system_now_ms()));
     let bytes = match std::fs::read(picked) {
         Ok(bytes) => bytes,
         Err(e) => {
@@ -886,7 +886,7 @@ fn skin_preset_save_blocking(
         &parsed.name,
         &parsed.json,
         &parsed.image,
-        crate::logging::now_ms(),
+        hm_data::clock::system_now_ms(),
     ) {
         Ok(selection) => IpcReply::Data(preset_selection_reply(selection)),
         Err(e) => IpcReply::Failed(skin_error_reply("保存预设", &e)),
@@ -922,7 +922,7 @@ fn skin_preset_rename_blocking(
         &ctx.paths().user_data,
         &parsed.id,
         &parsed.name,
-        crate::logging::now_ms(),
+        hm_data::clock::system_now_ms(),
     ) {
         Ok(preset) => IpcReply::Data(SkinPresetRenameReply::of(preset)),
         Err(e) => IpcReply::Failed(skin_error_reply("重命名预设", &e)),
@@ -1032,7 +1032,7 @@ fn skin_preset_delete_blocking(
         }
     }
     if let Err(e) =
-        crate::skin_presets::delete(&ctx.paths().user_data, &id, crate::logging::now_ms())
+        crate::skin_presets::delete(&ctx.paths().user_data, &id, hm_data::clock::system_now_ms())
     {
         if let Some(previous) = previous {
             // 同一个号回滚：期间更晚到达的写已经生效的键不动，只撤本命令写下的

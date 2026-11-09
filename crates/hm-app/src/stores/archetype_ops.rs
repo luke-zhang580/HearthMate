@@ -144,8 +144,8 @@ impl Stores {
         if db.is_empty() {
             return None;
         }
-        let now = crate::logging::now_ms();
-        let iso = crate::logging::iso_ms(now);
+        let now = hm_data::clock::system_now_ms();
+        let iso = hm_data::clock::iso_utc(now);
         let run = match self
             .matches()
             .rejudge_archetypes(&db, env!("CARGO_PKG_VERSION"), &iso, now)

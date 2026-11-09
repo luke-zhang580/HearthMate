@@ -312,7 +312,7 @@ pub fn export(app: &AppHandle, dest: &std::path::Path) -> hm_contract::ipc::Diag
             hm_contract::ipc::IpcErrorCode::Unavailable,
         );
     };
-    let iso = crate::logging::iso_ms(crate::logging::now_ms());
+    let iso = hm_data::clock::iso_utc(hm_data::clock::system_now_ms());
     let final_name = diagnostics_dir_name(&iso);
     let logs = if let Some(handle) = ctx.logger() {
         let (dir, names) = match handle.lock() {

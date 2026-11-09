@@ -15,8 +15,6 @@ use std::sync::{Arc, Mutex};
 
 use hm_domain::text::url_userinfo_at;
 
-pub use hm_data::clock::{iso_utc as iso_ms, system_now_ms as now_ms};
-
 /// userData 下的日志子目录。
 pub const LOG_DIR_NAME: &str = "logs";
 /// 日志文件名。
@@ -943,9 +941,9 @@ impl<T, E: std::fmt::Display> ResultExt for Result<T, E> {
 #[cfg(test)]
 mod tests {
     use super::{
-        dedup_key, format_log_body, format_log_line, home_variants, iso_ms, log_panic_line,
-        panic_log_body, redact_home_paths, redact_log_text, rotated_log_name, rotation_plan,
-        LogLevel, RollingFileLogger, LOG_DEDUP_SLOTS, LOG_DEDUP_WINDOW_MS, LOG_MAX_ENTRY,
+        dedup_key, format_log_body, format_log_line, home_variants, log_panic_line, panic_log_body,
+        redact_home_paths, redact_log_text, rotated_log_name, rotation_plan, LogLevel,
+        RollingFileLogger, LOG_DEDUP_SLOTS, LOG_DEDUP_WINDOW_MS, LOG_MAX_ENTRY,
         PANIC_BACKTRACE_MAX_BYTES, PANIC_LOG_MAX_ENTRY,
     };
 
@@ -1228,10 +1226,16 @@ mod tests {
 
     #[test]
     fn iso_matches_js_to_iso_string() {
-        assert_eq!(iso_ms(0), "1970-01-01T00:00:00.000Z");
+        assert_eq!(hm_data::clock::iso_utc(0), "1970-01-01T00:00:00.000Z");
         // new Date(1758240000000).toISOString() === '2025-09-19T00:00:00.000Z'
-        assert_eq!(iso_ms(1_758_240_000_000), "2025-09-19T00:00:00.000Z");
-        assert_eq!(iso_ms(1_758_240_000_005), "2025-09-19T00:00:00.005Z");
+        assert_eq!(
+            hm_data::clock::iso_utc(1_758_240_000_000),
+            "2025-09-19T00:00:00.000Z"
+        );
+        assert_eq!(
+            hm_data::clock::iso_utc(1_758_240_000_005),
+            "2025-09-19T00:00:00.005Z"
+        );
         // 闰年 2 月末
         assert_eq!(hm_core::util::civil_from_days(19_782), (2024, 2, 29));
     }

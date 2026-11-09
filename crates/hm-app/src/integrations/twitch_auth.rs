@@ -1190,7 +1190,7 @@ impl AppAuthStore {
 
 impl AuthStore for AppAuthStore {
     fn now_ms(&self) -> i64 {
-        crate::logging::now_ms()
+        hm_data::clock::system_now_ms()
     }
 
     fn pause(&self, step: Duration) {

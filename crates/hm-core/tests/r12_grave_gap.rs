@@ -41,10 +41,8 @@ fn repo_rules() -> RuleSet {
 
 fn card(id: &str, dbf_id: i64, card_type: &str, klass: &str) -> CardData {
     CardData {
-        name: format!("卡{id}"),
-        cost: 2,
         card_class: Some(klass.into()),
-        ..hm_core::test_support::scenario::card(id, dbf_id, card_type)
+        ..hm_core::test_support::scenario::named_card(2, id, dbf_id, card_type)
     }
 }
 

@@ -4,22 +4,14 @@
 //! 本文件只测消费侧；全部事件由场景行经解析器产生。
 
 use hm_contract::types::{DynamicRelatedKind, MatchSide};
-use hm_core::cards_db::CardData;
 use hm_core::events::PowerEvent;
 use hm_core::log::power::PowerLogParser;
 use hm_core::rules::RuleSet;
+use hm_core::test_support::scenario::named_card;
 use hm_core::test_support::scenario::{dealt, header, lines};
 use hm_core::test_support::MapCardsDb;
 use hm_core::tracker::Tracker;
 use std::path::PathBuf;
-
-fn card(id: &str, dbf_id: i64, card_type: &str) -> CardData {
-    CardData {
-        name: format!("卡{id}"),
-        cost: 4,
-        ..hm_core::test_support::scenario::card(id, dbf_id, card_type)
-    }
-}
 
 fn tracker() -> Tracker {
     let rules = RuleSet::load(
@@ -31,14 +23,14 @@ fn tracker() -> Tracker {
     );
     assert!(rules.rule_data_issues().is_empty());
     let db = MapCardsDb::from_cards([
-        card("EDR_494", 494, "MINION"),
-        card("EDR_494e", 4940, "ENCHANTMENT"),
-        card("RLK_086", 86, "WEAPON"),
-        card("CORE_RLK_086", 860, "WEAPON"),
-        card("ICC_314t1e", 3141, "ENCHANTMENT"),
-        card("MINION_A", 10, "MINION"),
-        card("MINION_B", 11, "MINION"),
-        card("MINION_C", 12, "MINION"),
+        named_card(4, "EDR_494", 494, "MINION"),
+        named_card(4, "EDR_494e", 4940, "ENCHANTMENT"),
+        named_card(4, "RLK_086", 86, "WEAPON"),
+        named_card(4, "CORE_RLK_086", 860, "WEAPON"),
+        named_card(4, "ICC_314t1e", 3141, "ENCHANTMENT"),
+        named_card(4, "MINION_A", 10, "MINION"),
+        named_card(4, "MINION_B", 11, "MINION"),
+        named_card(4, "MINION_C", 12, "MINION"),
     ]);
     Tracker::new(Box::new(db))
         .with_now(Box::new(|| 1_789_819_200_000))

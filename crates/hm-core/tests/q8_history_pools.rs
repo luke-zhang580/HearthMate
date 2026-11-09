@@ -7,18 +7,11 @@ use hm_core::cards_db::CardData;
 use hm_core::events::PowerEvent;
 use hm_core::log::power::PowerLogParser;
 use hm_core::rules::RuleSet;
+use hm_core::test_support::scenario::named_card;
 use hm_core::test_support::scenario::{effect_parser, lines};
 use hm_core::test_support::MapCardsDb;
 use hm_core::tracker::Tracker;
 use std::path::PathBuf;
-
-fn card(id: &str, dbf_id: i64, card_type: &str) -> CardData {
-    CardData {
-        name: format!("卡{id}"),
-        cost: 4,
-        ..hm_core::test_support::scenario::card(id, dbf_id, card_type)
-    }
-}
 
 fn with_mechanic(mut c: CardData, mechanic: &str) -> CardData {
     c.mechanics = Some(vec![mechanic.into()]);
@@ -35,20 +28,20 @@ fn tracker() -> Tracker {
     );
     assert!(rules.rule_data_issues().is_empty());
     let db = MapCardsDb::from_cards([
-        card("CAP_806", 806, "MINION"),
-        card("EDR_487", 487, "MINION"),
-        card("SC_400", 400, "MINION"),
-        card("SC_414", 414, "MINION"),
-        card("SC_414t", 415, "MINION"),
-        with_mechanic(card("MINION_A", 10, "MINION"), "REBORN"),
-        with_mechanic(card("MINION_B", 11, "MINION"), "REBORN"),
-        card("GIFT_A", 20, "SPELL"),
-        card("GIFT_B", 21, "SPELL"),
-        card("GIFT_E", 22, "ENCHANTMENT"),
-        with_mechanic(card("SHIP_A", 30, "MINION"), "STARSHIP"),
-        with_mechanic(card("PIECE_A", 31, "MINION"), "STARSHIP_PIECE"),
-        with_mechanic(card("PIECE_B", 32, "MINION"), "STARSHIP_PIECE"),
-        with_mechanic(card("NOT_SHIP", 33, "MINION"), "TAUNT"),
+        named_card(4, "CAP_806", 806, "MINION"),
+        named_card(4, "EDR_487", 487, "MINION"),
+        named_card(4, "SC_400", 400, "MINION"),
+        named_card(4, "SC_414", 414, "MINION"),
+        named_card(4, "SC_414t", 415, "MINION"),
+        with_mechanic(named_card(4, "MINION_A", 10, "MINION"), "REBORN"),
+        with_mechanic(named_card(4, "MINION_B", 11, "MINION"), "REBORN"),
+        named_card(4, "GIFT_A", 20, "SPELL"),
+        named_card(4, "GIFT_B", 21, "SPELL"),
+        named_card(4, "GIFT_E", 22, "ENCHANTMENT"),
+        with_mechanic(named_card(4, "SHIP_A", 30, "MINION"), "STARSHIP"),
+        with_mechanic(named_card(4, "PIECE_A", 31, "MINION"), "STARSHIP_PIECE"),
+        with_mechanic(named_card(4, "PIECE_B", 32, "MINION"), "STARSHIP_PIECE"),
+        with_mechanic(named_card(4, "NOT_SHIP", 33, "MINION"), "TAUNT"),
     ]);
     let mut t = Tracker::new(Box::new(db))
         .with_now(Box::new(|| 1_789_819_200_000))
@@ -168,8 +161,8 @@ fn reborn_pool_lists_unique_minions_after_game_start() {
 #[test]
 fn reborn_pool_skips_setup_and_hides_on_history_gap() {
     let mut t = Tracker::new(Box::new(MapCardsDb::from_cards([
-        card("CAP_806", 806, "MINION"),
-        card("MINION_A", 10, "MINION"),
+        named_card(4, "CAP_806", 806, "MINION"),
+        named_card(4, "MINION_A", 10, "MINION"),
     ])))
     .with_now(Box::new(|| 1_789_819_200_000))
     .with_rules(Box::new(RuleSet::default()));

@@ -95,7 +95,7 @@ fn renderer_log_blocking(app: &AppHandle, window: Window, payload: Option<Value>
     let Some(entry) = parse_renderer_log(payload.as_ref()) else {
         return IpcResult::failure(IpcErrorCode::Invalid);
     };
-    let now = crate::logging::now_ms();
+    let now = hm_data::clock::system_now_ms();
     // 上下文还没装配（极早期）时不限流：此刻不可能有渲染层在刷日志
     let admitted = app
         .try_state::<AppContext>()

@@ -69,7 +69,7 @@ pub(super) fn recover(app: &AppHandle, progress: Option<(u64, u64)>) {
         },
         quitting,
         &mut ctx.recovery(),
-        crate::logging::now_ms(),
+        hm_data::clock::system_now_ms(),
     );
     if let RenderFailurePlan::ReloadMain(delay) = plan {
         tracing::warn!("[windows] 主窗持续未响应，{delay} ms 后销毁并重建 WebView");

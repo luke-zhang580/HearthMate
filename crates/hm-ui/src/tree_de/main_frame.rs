@@ -155,7 +155,7 @@ mod tests {
 
     /// hm-app 冻结的完整出厂设置样例。
     const TS_DEFAULTS: &str =
-        include_str!("../../../hm-app/tests/fixtures/ts-default-settings.json");
+        include_str!("../../../hm-app/tests/fixtures/factory-default-settings.json");
 
     #[test]
     fn main_deck_reader_preserves_counts_premium_and_sideboard_owners() {

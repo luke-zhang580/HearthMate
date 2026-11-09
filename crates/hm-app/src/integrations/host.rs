@@ -175,7 +175,10 @@ impl IntegrationHost for AppHost {
         // 胜负只数非战棋，战棋按名次另计（`!wr` 只打战棋 / 混打时说名次）
         ctx.stores()
             .matches()
-            .today(crate::logging::now_ms(), hm_data::clock::LocalTz::System)
+            .today(
+                hm_data::clock::system_now_ms(),
+                hm_data::clock::LocalTz::System,
+            )
             .into()
     }
 

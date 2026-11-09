@@ -172,7 +172,7 @@ pub fn boot(app: &AppHandle, smoke: bool) {
     let mut settings = SettingsStore::load(
         paths.settings_file.clone(),
         secrets,
-        crate::logging::now_ms(),
+        hm_data::clock::system_now_ms(),
     );
     // 全新安装时 lang 按系统 locale 落一次（见 apply_fresh_install_lang 的说明）
     apply_fresh_install_lang(&mut settings, &os_locale());
@@ -396,7 +396,7 @@ pub(super) fn boot_runtime_background(app: &AppHandle, smoke: bool) {
     }
     // log.config 读改写在 `Ctx` 锁外，结论回锁落账
     let log_config = crate::log_config::run_hs_log_config(smoke);
-    let now = crate::logging::now_ms();
+    let now = hm_data::clock::system_now_ms();
     if let Some(ctx) = app.try_state::<AppContext>() {
         ctx.with(|c| crate::context::apply_hs_log_config(c, log_config, now));
         // 删预设时没删掉的 `.delete-*` 目录：持设置串行闸，与 skin-preset-delete 互斥
@@ -576,7 +576,8 @@ pub(super) fn spawn_drain_persister(app: &AppHandle) {
             let id = crate::supervise::LoopId::DrainPersister;
             match event {
                 crate::drain::PersistEvent::BatchDone => {
-                    ctx.supervisor().note_ok(id, crate::logging::now_ms());
+                    ctx.supervisor()
+                        .note_ok(id, hm_data::clock::system_now_ms());
                 }
                 crate::drain::PersistEvent::Panicked {
                     what,
@@ -590,7 +591,7 @@ pub(super) fn spawn_drain_persister(app: &AppHandle) {
                             "[drain] 投递 panic，丢弃的这份里有 {matches} 局战绩没能保存"
                         );
                         ctx.stores()
-                            .note_lost_matches(matches, crate::logging::now_ms());
+                            .note_lost_matches(matches, hm_data::clock::system_now_ms());
                     }
                 }
             }
@@ -628,7 +629,7 @@ pub(super) fn notify_lost_matches(
         use std::sync::atomic::Ordering::Relaxed;
         let visible = crate::window_handles::main_window(&app)
             .is_some_and(|w| w.is_visible().unwrap_or(true) && !w.is_minimized().unwrap_or(false));
-        let now = crate::logging::now_ms();
+        let now = hm_data::clock::system_now_ms();
         let prev = last_sent.load(Relaxed);
         if !hm_domain::policy::lost_match_notice_due(visible, (prev != 0).then_some(prev), now) {
             return;
@@ -666,7 +667,7 @@ pub(super) fn apply_pending_restore(
 ) -> Option<crate::stores::RestoreNotice> {
     use crate::stores::{RestoreNotice, RestoreNoticeKind};
     use hm_data::fs::restore::{apply_pending_restore, RestoreOutcome};
-    let now = crate::logging::now_ms();
+    let now = hm_data::clock::system_now_ms();
     match apply_pending_restore(user_data) {
         Ok(RestoreOutcome::Nothing) => None,
         Ok(RestoreOutcome::Applied {

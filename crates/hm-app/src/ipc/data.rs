@@ -619,7 +619,7 @@ pub async fn export_match_replay(
     };
     let body = json!({
         "version": 1,
-        "exportedAt": crate::logging::now_ms(),
+        "exportedAt": hm_data::clock::system_now_ms(),
         "record": record,
     });
     let text = serde_json::to_string_pretty(&body).expect("serde_json::Value 序列化不会失败");
@@ -673,7 +673,8 @@ pub async fn save_share_image(
     let Some(png) = decode_share_png(&data_url) else {
         return Ok(IpcSavedPath::failure(IpcErrorCode::BadData));
     };
-    let name = validate::share_png_default_name(&crate::logging::iso_ms(crate::logging::now_ms()));
+    let name =
+        validate::share_png_default_name(&hm_data::clock::iso_utc(hm_data::clock::system_now_ms()));
     let Some(path) = pick_save_file(&app, &name, "PNG", &["png"]).await else {
         return Ok(IpcSavedPath::failure(IpcErrorCode::Cancel));
     };
@@ -882,8 +883,8 @@ fn run_backup_with(
     include_replays: bool,
     copy_files: impl FnOnce(&std::path::Path) -> Result<Vec<String>, hm_data::fs::FsError>,
 ) -> BackupDataReply {
-    let now = crate::logging::now_ms();
-    let iso = crate::logging::iso_ms(now);
+    let now = hm_data::clock::system_now_ms();
+    let iso = hm_data::clock::iso_utc(now);
     // 缺省含回放片段；设置页「备份包含回放片段」取消勾选时 `includeReplays: false` 只带皮肤树
     let trees = hm_data::fs::backup::backup_trees(include_replays);
     match hm_data::fs::backup::publish_backup_with_links(

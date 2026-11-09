@@ -8,6 +8,7 @@
 use hm_core::cards_db::CardData;
 use hm_core::events::PowerEvent;
 use hm_core::log::power::PowerLogParser;
+use hm_core::test_support::scenario::named_card;
 use hm_core::test_support::scenario::{self, dealt, header};
 use hm_core::test_support::{MapCardsDb, SecretPoolRule};
 use hm_core::tracker::Tracker;
@@ -20,14 +21,6 @@ fn db_of(cards: impl IntoIterator<Item = CardData>) -> MapCardsDb {
         class_lookup: true,
         secrets_by_mechanic: SecretPoolRule::AllMechanic,
         ..MapCardsDb::from_cards(cards)
-    }
-}
-
-fn card(id: &str, dbf_id: i64, card_type: &str) -> CardData {
-    CardData {
-        name: format!("卡{id}"),
-        cost: 2,
-        ..hm_core::test_support::scenario::card(id, dbf_id, card_type)
     }
 }
 
@@ -113,7 +106,10 @@ fn known_edge(t: &Tracker, mine: bool, edge: hm_contract::types::DeckPositionNam
 #[test]
 fn deck_order_position_before_identity_and_counts_is_not_lost() {
     use hm_contract::types::DeckPositionNamed::{Bottom, Top};
-    let mut t = started(vec![card("X", 31, "MINION"), card("Y", 32, "MINION")]);
+    let mut t = started(vec![
+        named_card(2, "X", 31, "MINION"),
+        named_card(2, "Y", 32, "MINION"),
+    ]);
     let mut parser = PowerLogParser::new();
     let mut lines = midgame_head();
     for (id, pos) in [(41, 1), (42, 2)] {
@@ -370,7 +366,7 @@ fn b1_09_extreme_damage_delta_does_not_overflow() {
 #[test]
 fn b1_09_board_attack_sum_saturates() {
     let (mut t, _) = begun(
-        tracker(vec![card("M", 11, "MINION")]),
+        tracker(vec![named_card(2, "M", 11, "MINION")]),
         "30:M:1:PLAY 31:M:1:PLAY",
     );
     feed(
@@ -432,7 +428,7 @@ fn tag_in(
 #[test]
 fn ir_a_08_spell_mana_saturates() {
     let (mut t, mut p) = begun(
-        tracker(vec![card("S", 12, "SPELL")]),
+        tracker(vec![named_card(2, "S", 12, "SPELL")]),
         "40:S:1:DECK 41:S:1:DECK 50:S:2:HAND 51:S:2:HAND",
     );
     log(&mut t, &mut p, "@40 z=HAND\n@41 z=HAND");
@@ -472,7 +468,8 @@ fn ir_a_08_spell_mana_saturates() {
 /// 伤害值，不相加；诅咒离手后仍保留该值。
 #[test]
 fn q20_abyssal_curse_keeps_the_latest_value_given_to_the_other_side() {
-    let t = tracker(vec![card("TSC_955t", 70, "SPELL")]).with_rules(Box::new(repo_rules()));
+    let t =
+        tracker(vec![named_card(2, "TSC_955t", 70, "SPELL")]).with_rules(Box::new(repo_rules()));
     let curse = |eid: i64, controller: i64, value: i64| {
         tag_in(
             eid,
@@ -602,7 +599,7 @@ fn leave_gameplay(t: &mut Tracker, parser: &mut PowerLogParser) {
 fn b1_03_reconnect_after_leaving_gameplay_restores_snapshot() {
     for split_create_game in [false, true] {
         let mut parser = PowerLogParser::new();
-        let mut t = tracker(vec![card("A", 11, "MINION")]);
+        let mut t = tracker(vec![named_card(2, "A", 11, "MINION")]);
         t.on_scene(Some("GAMEPLAY".into()));
         let evs = parse(&mut parser, &b1_03_opening());
         feed(&mut t, &evs);
@@ -660,7 +657,10 @@ fn b1_03_reconnect_after_leaving_gameplay_restores_snapshot() {
 /// 整手牌入手回合被改写成重连回合（`turnsInHand` 归零），被反制的法术重新计入「本局法术」。
 #[test]
 fn ir_a_03_reconnect_after_leave_keeps_hand_enter_turn_and_countered_plays() {
-    let mut t = tracker(vec![card("A", 11, "MINION"), card("S", 12, "SPELL")]);
+    let mut t = tracker(vec![
+        named_card(2, "A", 11, "MINION"),
+        named_card(2, "S", 12, "SPELL"),
+    ]);
     t.on_scene(Some("GAMEPLAY".into()));
     let mut p = begin(
         &mut t,
@@ -745,7 +745,7 @@ fn ir_a_03_reconnect_after_leave_keeps_hand_enter_turn_and_countered_plays() {
 #[test]
 fn b1_03_new_game_after_leaving_discards_snapshot() {
     let mut parser = PowerLogParser::new();
-    let mut t = tracker(vec![card("A", 11, "MINION")]);
+    let mut t = tracker(vec![named_card(2, "A", 11, "MINION")]);
     t.on_scene(Some("GAMEPLAY".into()));
     let evs = parse(&mut parser, &b1_03_opening());
     feed(&mut t, &evs);
@@ -834,7 +834,10 @@ fn replay_lines(t: &mut Tracker, lines: &[String]) {
 /// 旧实现按张记 3。
 #[test]
 fn b2_07_shuffle_counter_counts_times_not_cards() {
-    let mut t = tracker(vec![card("SRC", 31, "SPELL"), card("X", 32, "SPELL")]);
+    let mut t = tracker(vec![
+        named_card(2, "SRC", 31, "SPELL"),
+        named_card(2, "X", 32, "SPELL"),
+    ]);
     let mut lines = midgame_head();
     let mut inner = Vec::new();
     for id in 41..=43 {
@@ -849,7 +852,10 @@ fn b2_07_shuffle_counter_counts_times_not_cards() {
 /// 两次独立的洗入效果算 2 次。
 #[test]
 fn b2_07_separate_blocks_count_separately() {
-    let mut t = tracker(vec![card("SRC", 31, "SPELL"), card("X", 32, "SPELL")]);
+    let mut t = tracker(vec![
+        named_card(2, "SRC", 31, "SPELL"),
+        named_card(2, "X", 32, "SPELL"),
+    ]);
     let mut lines = midgame_head();
     lines.extend(play_block(40, "SRC", 1, &created_into_deck(41, "X", 1, 40)));
     lines.extend(play_block(50, "SRC", 1, &created_into_deck(51, "X", 1, 50)));
@@ -861,7 +867,10 @@ fn b2_07_separate_blocks_count_separately() {
 /// 「我洗进去的」，不是「揭示」（生成牌没有 from_controller，旧实现按目标牌库控制者判成 reveal）。
 #[test]
 fn b2_07_cr50_my_shuffle_into_opp_deck() {
-    let mut t = tracker(vec![card("SRC", 31, "SPELL"), card("BOMB", 33, "SPELL")]);
+    let mut t = tracker(vec![
+        named_card(2, "SRC", 31, "SPELL"),
+        named_card(2, "BOMB", 33, "SPELL"),
+    ]);
     let mut lines = midgame_head();
     let mut inner = created_into_deck(41, "BOMB", 2, 40);
     inner.extend(created_into_deck(42, "BOMB", 2, 40));
@@ -977,7 +986,7 @@ fn assert_my_disguised_play(t: &Tracker, card_id: &str) {
 /// CONTROLLER 先于 ZONE 时，也应只给实际出牌方记账。
 #[test]
 fn b2_01_disguised_ctrl_first_is_my_play() {
-    let mut t = tracker(vec![card("JAIL_461", 21, "MINION")]);
+    let mut t = tracker(vec![named_card(2, "JAIL_461", 21, "MINION")]);
     let mut lines = my_disguised_in_hand("JAIL_461");
     lines.extend(disguised_play(10, "JAIL_461", 1, 2, true));
     replay_lines(&mut t, &lines);
@@ -987,7 +996,7 @@ fn b2_01_disguised_ctrl_first_is_my_play() {
 /// ZONE 先于 CONTROLLER 时，不得漏记此次出牌。
 #[test]
 fn b2_01_disguised_zone_first_is_my_play() {
-    let mut t = tracker(vec![card("JAIL_461", 21, "MINION")]);
+    let mut t = tracker(vec![named_card(2, "JAIL_461", 21, "MINION")]);
     let mut lines = my_disguised_in_hand("JAIL_461");
     lines.extend(disguised_play(10, "JAIL_461", 1, 2, false));
     replay_lines(&mut t, &lines);
@@ -999,8 +1008,8 @@ fn b2_01_disguised_zone_first_is_my_play() {
 #[test]
 fn b2_01_opp_disguised_onto_my_side_keeps_opp_secrets() {
     for ctrl_first in [true, false] {
-        let mut t =
-            tracker(vec![card("JAIL_455", 22, "MINION")]).with_rules(Box::new(repo_rules()));
+        let mut t = tracker(vec![named_card(2, "JAIL_455", 22, "MINION")])
+            .with_rules(Box::new(repo_rules()));
         let mut lines = midgame_head();
         lines.extend([
             pw("TAG_CHANGE Entity=GameEntity tag=TURN value=4"),
@@ -1040,7 +1049,8 @@ fn b2_01_opp_disguised_onto_my_side_keeps_opp_secrets() {
 /// 真实伪装随从日志行序仍待真机核实，此处只固定防御口径。
 #[test]
 fn ir_a_04_opp_disguised_ctrl_in_show_entity_block_leaves_no_ghost() {
-    let mut t = tracker(vec![card("JAIL_455", 22, "MINION")]).with_rules(Box::new(repo_rules()));
+    let mut t =
+        tracker(vec![named_card(2, "JAIL_455", 22, "MINION")]).with_rules(Box::new(repo_rules()));
     let hidden =
         "[entityName=UNKNOWN ENTITY [cardType=INVALID] id=10 zone=HAND zonePos=1 cardId= player=2]";
     let mut lines = midgame_head();
@@ -1120,9 +1130,9 @@ fn beatrix_deck() -> DecodedDeck {
 
 fn beatrix_cards() -> Vec<CardData> {
     vec![
-        card("A", 11, "MINION"),
-        card("JAIL_397", 126621, "MINION"),
-        card("JAIL_328", 126618, "MINION"),
+        named_card(2, "A", 11, "MINION"),
+        named_card(2, "JAIL_397", 126621, "MINION"),
+        named_card(2, "JAIL_328", 126618, "MINION"),
     ]
 }
 
@@ -1220,9 +1230,9 @@ fn b2_02_separate_sideboards_stay_out_of_the_deck() {
     };
     let (mut t, _) = bound(
         vec![
-            card("A", 11, "MINION"),
-            card("ETC_080", 90749, "MINION"),
-            card("BAND", 55, "MINION"),
+            named_card(2, "A", 11, "MINION"),
+            named_card(2, "ETC_080", 90749, "MINION"),
+            named_card(2, "BAND", 55, "MINION"),
         ],
         deck,
         "",
@@ -1241,12 +1251,12 @@ fn b2_18_zilliax_modules_follow_owner_and_cost_is_sum() {
     let zilliax = |id: &str, dbf: i64| CardData {
         name: "Zilliax Deluxe 3000".into(),
         cost: 0,
-        ..card(id, dbf, "MINION")
+        ..named_card(2, id, dbf, "MINION")
     };
     let module = |id: &str, dbf: i64, cost: i64| CardData {
         cost,
         collectible: false,
-        ..card(id, dbf, "MINION")
+        ..named_card(2, id, dbf, "MINION")
     };
     let deck = DecodedDeck {
         heroes: vec![7],
@@ -1272,7 +1282,7 @@ fn b2_18_zilliax_modules_follow_owner_and_cost_is_sum() {
     };
     let (mut t, mut p) = bound(
         vec![
-            card("A", 11, "MINION"),
+            named_card(2, "A", 11, "MINION"),
             zilliax("TOY_330", 102983),
             module("TOY_330t95", 104947, 3),
             module("TOY_330t99", 104951, 5),
@@ -1316,7 +1326,10 @@ fn b2_16_deck_transform_cards_taint_my_deck_model() {
         "EDR_873", "JAIL_719", "DRG_062", "GIL_694", "SW_078", "DMF_108",
     ] {
         let (mut t, mut p) = bound(
-            vec![card("A", 11, "MINION"), card(taint, 116495, "MINION")],
+            vec![
+                named_card(2, "A", 11, "MINION"),
+                named_card(2, taint, 116495, "MINION"),
+            ],
             DecodedDeck {
                 heroes: vec![7],
                 cards: vec![(11, 29), (116495, 1)],
@@ -1339,7 +1352,10 @@ fn b2_16_deck_transform_cards_taint_my_deck_model() {
 #[test]
 fn b2_16_identity_change_in_my_deck_taints_model() {
     let (mut t, mut p) = bound(
-        vec![card("A", 11, "MINION"), card("DRUID_X", 77, "MINION")],
+        vec![
+            named_card(2, "A", 11, "MINION"),
+            named_card(2, "DRUID_X", 77, "MINION"),
+        ],
         DecodedDeck {
             heroes: vec![7],
             cards: vec![(11, 30)],
@@ -1366,8 +1382,8 @@ fn b2_16_identity_change_in_my_deck_taints_model() {
 fn b2_16_dragon_soul_is_consumed_after_mulligan() {
     let (mut t, _) = bound(
         vec![
-            card("A", 11, "MINION"),
-            card("CATA_EVENT_110", 123345, "SPELL"),
+            named_card(2, "A", 11, "MINION"),
+            named_card(2, "CATA_EVENT_110", 123345, "SPELL"),
         ],
         DecodedDeck {
             heroes: vec![7],
@@ -1424,7 +1440,10 @@ fn deck_reveal(entity_id: i64, card_id: &str) -> PowerEvent {
 #[test]
 fn b2_08_revealed_known_created_card_is_not_double_counted() {
     let (mut t, mut p) = begun(
-        tracker(vec![card("A", 11, "MINION"), card("X", 31, "SPELL")]),
+        tracker(vec![
+            named_card(2, "A", 11, "MINION"),
+            named_card(2, "X", 31, "SPELL"),
+        ]),
         "39:SRC:1:PLAY",
     );
     t.deck.add(11, 2);
@@ -1444,7 +1463,10 @@ fn b2_08_revealed_known_created_card_is_not_double_counted() {
 #[test]
 fn b2_08_hidden_created_card_goes_to_unknown_bucket_then_converts() {
     let (mut t, mut p) = begun(
-        tracker(vec![card("A", 11, "MINION"), card("X", 31, "SPELL")]),
+        tracker(vec![
+            named_card(2, "A", 11, "MINION"),
+            named_card(2, "X", 31, "SPELL"),
+        ]),
         "39:SRC:1:PLAY",
     );
     t.deck.add(11, 2);
@@ -1468,9 +1490,9 @@ fn b2_08_hidden_created_card_goes_to_unknown_bucket_then_converts() {
 fn b2_19_deck_gen_pool_includes_known_shuffled_cards() {
     let (mut t, mut p) = begun(
         tracker(vec![
-            card("A", 11, "MINION"),
-            card("X", 31, "MINION"),
-            card("EDR_856", 500, "MINION"),
+            named_card(2, "A", 11, "MINION"),
+            named_card(2, "X", 31, "MINION"),
+            named_card(2, "EDR_856", 500, "MINION"),
         ])
         .with_rules(Box::new(repo_rules())),
         "39:SRC:1:PLAY",
@@ -1489,7 +1511,10 @@ fn b2_19_deck_gen_pool_includes_known_shuffled_cards() {
 /// 旧实现只看卡组码里有没有这张，记 0。
 #[test]
 fn b2_13_generated_copy_drawn_from_deck_counts_as_not_in_deck() {
-    let (mut t, mut p) = begun(tracker(vec![card("A", 11, "MINION")]), "39:SRC:1:PLAY");
+    let (mut t, mut p) = begun(
+        tracker(vec![named_card(2, "A", 11, "MINION")]),
+        "39:SRC:1:PLAY",
+    );
     t.deck.add(11, 2);
     log(
         &mut t,
@@ -1514,7 +1539,10 @@ fn b2_13_generated_copy_drawn_from_deck_counts_as_not_in_deck() {
 /// 原卡组里的牌正常抽出并打出，不计作非起始卡组牌。
 #[test]
 fn b2_13_original_deck_card_is_not_counted() {
-    let (mut t, mut p) = begun(tracker(vec![card("A", 11, "MINION")]), "40:A:1:DECK");
+    let (mut t, mut p) = begun(
+        tracker(vec![named_card(2, "A", 11, "MINION")]),
+        "40:A:1:DECK",
+    );
     t.deck.add(11, 2);
     log(
         &mut t,
@@ -1552,7 +1580,10 @@ fn b2_13_original_deck_card_is_not_counted() {
 /// 永不扣卡组；改为记「未知」（不标获得），卡库更新（`refresh_names`）后重算扣掉那一行。
 #[test]
 fn b2_09_unknown_card_draw_is_unresolved_then_reconciled_after_cards_refresh() {
-    let (mut t, mut p) = begun(tracker(vec![card("A", 11, "MINION")]), "10:NEW_X:1:DECK");
+    let (mut t, mut p) = begun(
+        tracker(vec![named_card(2, "A", 11, "MINION")]),
+        "10:NEW_X:1:DECK",
+    );
     t.deck.add(11, 2);
     t.deck.add(99, 1);
     log(&mut t, &mut p, "@10 z=HAND");
@@ -1568,8 +1599,8 @@ fn b2_09_unknown_card_draw_is_unresolved_then_reconciled_after_cards_refresh() {
 
     // 卡库刷新后收录了 NEW_X（dbf 99）
     t.set_cards(Box::new(db_of([
-        card("A", 11, "MINION"),
-        card("NEW_X", 99, "MINION"),
+        named_card(2, "A", 11, "MINION"),
+        named_card(2, "NEW_X", 99, "MINION"),
     ])));
     t.refresh_names();
     assert_eq!(
@@ -1583,14 +1614,17 @@ fn b2_09_unknown_card_draw_is_unresolved_then_reconciled_after_cards_refresh() {
 /// 卡库更新后仍对不上卡组（确实是卡组外的牌）→ 补记「获得·异职业」。
 #[test]
 fn b2_09_reconciled_card_outside_the_deck_is_marked_foreign() {
-    let (mut t, mut p) = begun(tracker(vec![card("A", 11, "MINION")]), "10:NEW_Y:1:DECK");
+    let (mut t, mut p) = begun(
+        tracker(vec![named_card(2, "A", 11, "MINION")]),
+        "10:NEW_Y:1:DECK",
+    );
     t.deck.add(11, 2);
     t.deck.add(99, 1);
     log(&mut t, &mut p, "@10 z=HAND");
     t.set_cards(Box::new(db_of([
-        card("A", 11, "MINION"),
-        card("NEW_X", 99, "MINION"),
-        card("NEW_Y", 98, "MINION"),
+        named_card(2, "A", 11, "MINION"),
+        named_card(2, "NEW_X", 99, "MINION"),
+        named_card(2, "NEW_Y", 98, "MINION"),
     ])));
     t.refresh_names();
     assert_eq!(t.deck.get(99).map(|e| e.remaining), Some(1));
@@ -1600,7 +1634,10 @@ fn b2_09_reconciled_card_outside_the_deck_is_marked_foreign() {
 /// 卡组全部解析得出时，查不到的抽牌仍按旧口径标「获得·异职业」。
 #[test]
 fn b2_09_unknown_draw_with_fully_resolved_deck_stays_foreign() {
-    let (mut t, mut p) = begun(tracker(vec![card("A", 11, "MINION")]), "10:NEW_X:1:DECK");
+    let (mut t, mut p) = begun(
+        tracker(vec![named_card(2, "A", 11, "MINION")]),
+        "10:NEW_X:1:DECK",
+    );
     t.deck.add(11, 2);
     log(&mut t, &mut p, "@10 z=HAND");
     assert!(t.cs.my_hand_gained.get(&10).is_some_and(|g| g.foreign));
@@ -1615,11 +1652,11 @@ fn b2_09_unknown_draw_with_fully_resolved_deck_stays_foreign() {
 fn b2_06_rewind_does_not_double_count_plays_draws_or_deaths() {
     let (mut t, mut p) = begun(
         tracker(vec![
-            card("A", 11, "MINION"),
-            card("B", 12, "MINION"),
-            card("C", 13, "MINION"),
-            card("M", 14, "MINION"),
-            card("TIME_003", 15, "MINION"),
+            named_card(2, "A", 11, "MINION"),
+            named_card(2, "B", 12, "MINION"),
+            named_card(2, "C", 13, "MINION"),
+            named_card(2, "M", 14, "MINION"),
+            named_card(2, "TIME_003", 15, "MINION"),
         ]),
         "20:A:1:DECK 21:B:1:DECK 22:C:1:DECK 30:TIME_003:1:DECK",
     );
@@ -1677,7 +1714,10 @@ fn b2_06_rewind_does_not_double_count_plays_draws_or_deaths() {
 /// 没有撤销时，「弹回手再打出」照常计两次。
 #[test]
 fn b2_06_bounce_replay_without_rewind_still_counts_twice() {
-    let (mut t, mut p) = begun(tracker(vec![card("A", 11, "MINION")]), "20:A:1:DECK");
+    let (mut t, mut p) = begun(
+        tracker(vec![named_card(2, "A", 11, "MINION")]),
+        "20:A:1:DECK",
+    );
     log(
         &mut t,
         &mut p,
@@ -1689,7 +1729,10 @@ fn b2_06_bounce_replay_without_rewind_still_counts_twice() {
 /// 单独的回溯标记（USED_REWIND 也出现在重新结算后的定义里）不撤销任何记账，再次打出照常计数。
 #[test]
 fn b2_06_lone_rewind_marker_does_not_dedupe_replays() {
-    let (mut t, mut p) = begun(tracker(vec![card("A", 11, "MINION")]), "20:A:1:DECK");
+    let (mut t, mut p) = begun(
+        tracker(vec![named_card(2, "A", 11, "MINION")]),
+        "20:A:1:DECK",
+    );
     let evs = scenario::lines(
         &mut p,
         &format!(
@@ -1769,10 +1812,10 @@ fn b2_20_drawer_survives_reconnect_and_constrains_secret() {
         mechanics: Some(vec!["SECRET".into()]),
         spell_school: Some(school.into()),
         card_class: Some("MAGE".into()),
-        ..card(id, dbf, "SPELL")
+        ..named_card(2, id, dbf, "SPELL")
     };
     let mut t = tracker(vec![
-        card("FIR_929", 40, "MINION"),
+        named_card(2, "FIR_929", 40, "MINION"),
         secret("FIRE", 50, "FIRE"),
         secret("FROST", 51, "FROST"),
     ])
@@ -1906,10 +1949,10 @@ fn f1_01_old_god_progress_uses_payment_and_summon_events() {
     );
     // 两位古神的协同位从 `specialCounters.json` 的协同表读，要带仓库规则表
     let mut t = tracker(vec![
-        card("DR", 40, "MINION"),
-        card("SPELL", 41, "SPELL"),
-        card("BE_017", 17, "MINION"),
-        card("BE_784", 784, "MINION"),
+        named_card(2, "DR", 40, "MINION"),
+        named_card(2, "SPELL", 41, "SPELL"),
+        named_card(2, "BE_017", 17, "MINION"),
+        named_card(2, "BE_784", 784, "MINION"),
     ])
     .with_rules(Box::new(repo_rules()));
     feed(&mut t, &events);

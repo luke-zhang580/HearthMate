@@ -8,6 +8,7 @@ use hm_contract::types::{DeckKnownCardVM, DeckPosition, DeckPositionNamed, Grave
 use hm_core::cards_db::CardData;
 use hm_core::events::PowerEvent;
 use hm_core::log::power::PowerLogParser;
+use hm_core::test_support::scenario::named_card;
 use hm_core::test_support::scenario::{self, dealt, header};
 use hm_core::test_support::{MapCardsDb, SecretPoolRule};
 use hm_core::tracker::Tracker;
@@ -73,14 +74,6 @@ mod trigger_rules {
         fn pool_kind_of(&self, c: &str) -> Option<PoolKind> {
             self.0.pool_kind_of(c)
         }
-    }
-}
-
-fn card(id: &str, dbf_id: i64, card_type: &str) -> CardData {
-    CardData {
-        name: format!("卡{id}"),
-        cost: 2,
-        ..hm_core::test_support::scenario::card(id, dbf_id, card_type)
     }
 }
 
@@ -208,7 +201,7 @@ fn turn(turn: i64, current_player_id: i64) -> PowerEvent {
 /// 构筑局进行到第 7 回合、轮到我方（本地 = 1、对手 = 2）：对手 1 个未知奥秘（实体 50）在场，
 /// 我方本回合已打出 1 张法术（实体 12），元素连击 2 且本回合打过元素。
 fn my_turn_mid_game() -> Tracker {
-    let mut t = tracker(vec![card("FB", 13, "SPELL")]);
+    let mut t = tracker(vec![named_card(2, "FB", 13, "SPELL")]);
     let mut p = begin(
         &mut t,
         "12:FB:1:DECK",
@@ -307,7 +300,10 @@ fn after_snapshot() -> String {
 }
 
 fn parsed_history_pair() -> (Tracker, PowerLogParser) {
-    let mut t = tracker(vec![card("M", 11, "MINION"), card("O", 12, "MINION")]);
+    let mut t = tracker(vec![
+        named_card(2, "M", 11, "MINION"),
+        named_card(2, "O", 12, "MINION"),
+    ]);
     let mut p = PowerLogParser::new();
     feed(&mut t, &scenario::ranked_header(&mut p));
     t.on_scene(Some("GAMEPLAY".into()));
@@ -516,7 +512,7 @@ fn ir2_i2_01_in_client_reconnect_on_my_turn_is_not_an_end_of_turn() {
 /// 重放里的 `Turn{N, 我}` 当成「对手回合结束」滚掉（清场后的 `my_turn = false` 曾让它判成翻转）。
 #[test]
 fn ir2_i2_01_reconnect_after_leave_keeps_opp_turn_history() {
-    let mut t = tracker(vec![card("A", 11, "MINION")]);
+    let mut t = tracker(vec![named_card(2, "A", 11, "MINION")]);
     t.on_scene(Some("GAMEPLAY".into()));
     feed(&mut t, &[game_start(None), local_player(), turn(3, 1)]);
     t.cs.history.elemental_streak.opp = 2;
@@ -557,9 +553,9 @@ fn ir2_i2_01_reconnect_after_leave_keeps_opp_turn_history() {
 fn ir2_i2_02_in_client_reconnect_rebuilds_the_board_from_the_snapshot() {
     let (mut t, mut p) = begun(
         tracker(vec![
-            card("A", 11, "MINION"),
-            card("B", 12, "MINION"),
-            card("C", 13, "MINION"),
+            named_card(2, "A", 11, "MINION"),
+            named_card(2, "B", 12, "MINION"),
+            named_card(2, "C", 13, "MINION"),
         ]),
         "70:A:1:DECK",
     );
@@ -614,10 +610,10 @@ fn ir2_i2_02_in_client_reconnect_rebuilds_the_board_from_the_snapshot() {
 fn ir2_i2_02_entities_missing_from_the_snapshot_are_dropped() {
     let (mut t, mut p) = begun(
         tracker(vec![
-            card("A", 11, "MINION"),
-            card("B", 12, "MINION"),
-            card("W", 15, "WEAPON"),
-            card("F", 16, "SPELL"),
+            named_card(2, "A", 11, "MINION"),
+            named_card(2, "B", 12, "MINION"),
+            named_card(2, "W", 15, "WEAPON"),
+            named_card(2, "F", 16, "SPELL"),
         ]),
         "20:F:1:DECK 22:A:1:DECK",
     );
@@ -641,7 +637,10 @@ fn ir2_i2_02_entities_missing_from_the_snapshot_are_dropped() {
 #[test]
 fn ir2_i2_02_draw_while_disconnected_is_debited_from_the_deck() {
     let (mut t, mut p) = begun(
-        tracker(vec![card("A", 11, "MINION"), card("D", 14, "MINION")]),
+        tracker(vec![
+            named_card(2, "A", 11, "MINION"),
+            named_card(2, "D", 14, "MINION"),
+        ]),
         "20:A:1:DECK",
     );
     t.deck.add(11, 2);
@@ -678,7 +677,10 @@ fn ir2_i2_02_draw_while_disconnected_is_debited_from_the_deck() {
 /// 有创建者的（断线期间生成进手）不是从牌库抽的，不扣卡组。
 #[test]
 fn ir2_i2_02_generated_card_in_the_snapshot_is_not_debited() {
-    let (mut t, mut p) = begun(tracker(vec![card("D", 14, "MINION")]), "23::1:DECK");
+    let (mut t, mut p) = begun(
+        tracker(vec![named_card(2, "D", 14, "MINION")]),
+        "23::1:DECK",
+    );
     t.deck.add(14, 2);
     log(&mut t, &mut p, "+22\n:p=1\n:z=DECK\n@23 z=HAND");
     let drawn = t.cs.history.cards_drawn.mine;
@@ -767,12 +769,12 @@ fn ir2_i2_02_generated_card_in_the_snapshot_is_not_debited() {
 #[test]
 fn ir2_i2_02_parser_driven_reconnect_rebuilds_the_board() {
     let t = tracker(vec![
-        card("A", 11, "MINION"),
-        card("B", 12, "MINION"),
-        card("C", 13, "MINION"),
-        card("D", 14, "MINION"),
-        card("E", 15, "MINION"),
-        card("F", 16, "MINION"),
+        named_card(2, "A", 11, "MINION"),
+        named_card(2, "B", 12, "MINION"),
+        named_card(2, "C", 13, "MINION"),
+        named_card(2, "D", 14, "MINION"),
+        named_card(2, "E", 15, "MINION"),
+        named_card(2, "F", 16, "MINION"),
     ]);
     let (mut t, mut p) = begun(
         t,
@@ -1004,7 +1006,7 @@ fn ir2_i2_02_parser_driven_reconnect_rebuilds_the_board() {
 /// 命中的奥秘）；断线期间离场的奥秘不留幽灵。
 #[test]
 fn ir2_i2_04_reconnect_after_leave_keeps_secret_eliminations() {
-    let mut t = tracker(vec![card("A", 11, "MINION")]);
+    let mut t = tracker(vec![named_card(2, "A", 11, "MINION")]);
     t.on_scene(Some("GAMEPLAY".into()));
     let mut p = begin(
         &mut t,
@@ -1249,10 +1251,10 @@ fn assert_new_marks_still_recorded(t: &mut Tracker, p: &mut PowerLogParser) {
 #[test]
 fn h157_in_client_reconnect_forgets_deck_order_but_keeps_identities() {
     let mut t = tracker(vec![
-        card("X", 11, "MINION"),
-        card("Y", 12, "MINION"),
-        card("Z", 13, "MINION"),
-        card("K", 14, "MINION"),
+        named_card(2, "X", 11, "MINION"),
+        named_card(2, "Y", 12, "MINION"),
+        named_card(2, "Z", 13, "MINION"),
+        named_card(2, "K", 14, "MINION"),
     ]);
     deck_with_known_positions(&mut t);
 
@@ -1274,10 +1276,10 @@ fn h157_in_client_reconnect_forgets_deck_order_but_keeps_identities() {
 #[test]
 fn h157_reconnect_after_leave_forgets_restored_deck_order_but_keeps_identities() {
     let mut t = tracker(vec![
-        card("X", 11, "MINION"),
-        card("Y", 12, "MINION"),
-        card("Z", 13, "MINION"),
-        card("K", 14, "MINION"),
+        named_card(2, "X", 11, "MINION"),
+        named_card(2, "Y", 12, "MINION"),
+        named_card(2, "Z", 13, "MINION"),
+        named_card(2, "K", 14, "MINION"),
     ]);
     t.on_scene(Some("GAMEPLAY".into()));
     deck_with_known_positions(&mut t);

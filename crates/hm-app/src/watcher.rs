@@ -760,7 +760,7 @@ impl LogWatcher {
 
     /// 200 ms 节流地把进度写进引擎；`force` 用于首帧与清空。
     fn publish_progress<R: Runtime>(&mut self, app: &AppHandle<R>, force: bool) {
-        let now = crate::logging::now_ms();
+        let now = hm_data::clock::system_now_ms();
         if !force && now - self.progress_at < CATCHUP_PROGRESS_MS {
             return;
         }
@@ -817,7 +817,7 @@ impl LogWatcher {
         for s in &mut self.slots {
             s.pending = false;
         }
-        self.feed(app, LogInput::Detach(crate::logging::now_ms()));
+        self.feed(app, LogInput::Detach(hm_data::clock::system_now_ms()));
         ctx_set_logs_dir(app, None);
         crate::bus::broadcast(app);
     }
@@ -847,7 +847,7 @@ impl LogWatcher {
         self.verified_store_key = None;
         self.truncated_games = 0;
         self.truncated_alert = false;
-        self.last_growth_at = crate::logging::now_ms();
+        self.last_growth_at = hm_data::clock::system_now_ms();
 
         let power_anchor = std::fs::metadata(dir.join("Power.log"))
             .map(|m| mtime_ms(&m))
@@ -952,7 +952,7 @@ impl LogWatcher {
                 self.rebase_saved_receipt(app, &ctx);
             }
         }
-        let now = crate::logging::now_ms();
+        let now = hm_data::clock::system_now_ms();
         let [power_lines, loading_lines, decks_lines] = self.held.take_or_hold(
             any_failed,
             now,
@@ -960,7 +960,7 @@ impl LogWatcher {
             [resets.power, resets.loading, resets.decks],
         );
         if grew {
-            self.last_growth_at = crate::logging::now_ms();
+            self.last_growth_at = hm_data::clock::system_now_ms();
         }
         let watcher_error = self.ingest_error();
         let watcher_issues = self.ingest_issues();
@@ -1020,7 +1020,7 @@ impl LogWatcher {
 
     /// 冷启动追赶：顺序 decks（只读不发）→ loading → arena → power。
     async fn run_catchup<R: Runtime>(&mut self, app: &AppHandle<R>) {
-        let now = crate::logging::now_ms();
+        let now = hm_data::clock::system_now_ms();
         // Loading / Arena 也能改变引擎；从首个历史输入之前就隔离对局快照。
         if self.slots[POWER].pending && self.progress.is_none() {
             self.begin_phase(CatchupPhase::Scan, 0);
@@ -1528,7 +1528,7 @@ impl LogWatcher {
             self.checkpoint_force = false;
             return;
         };
-        let now = crate::logging::now_ms();
+        let now = hm_data::clock::system_now_ms();
         if now < self.checkpoint_retry_at
             || (!force
                 && now.saturating_sub(self.checkpoint_attempt_at) < checkpoint::SAVE_INTERVAL_MS)
@@ -2295,7 +2295,7 @@ pub fn replay_log_file(
     engine.reset_session(&key, pa, arena_session_anchor(dir));
     engine.set_log_anchor(pa);
     if !arena_lines.is_empty() {
-        engine.feed_arena(&arena_lines, true, crate::logging::now_ms());
+        engine.feed_arena(&arena_lines, true, hm_data::clock::system_now_ms());
     }
     // 与实时轮询同一口径；偏移取引擎那一份，与 Tracker 同源
     let tz = engine.local_offset().clone();
@@ -2382,7 +2382,7 @@ fn run_log_watcher(
             }
             return;
         }
-        let wait = w.poll_interval_ms(running, crate::logging::now_ms());
+        let wait = w.poll_interval_ms(running, hm_data::clock::system_now_ms());
         match exit.recv_timeout(std::time::Duration::from_millis(wait)) {
             Ok(ack) => {
                 w.save_on_exit(handle);
@@ -2398,7 +2398,7 @@ fn run_log_watcher(
         }
         let tick = tauri::async_runtime::block_on(ctx.supervisor().tick_async(
             LoopId::LogWatcher,
-            crate::logging::now_ms,
+            hm_data::clock::system_now_ms,
             w.tick(handle),
         ));
         if let Tick::Panicked { backoff_ms } = tick {

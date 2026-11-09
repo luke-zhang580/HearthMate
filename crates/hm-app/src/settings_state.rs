@@ -311,7 +311,7 @@ impl SettingsState {
         before: Vec<(String, Option<u64>)>,
         seq: u64,
     ) -> Result<(), crate::settings::SettingsError> {
-        let now = crate::logging::now_ms();
+        let now = hm_data::clock::system_now_ms();
         self.mutate(|c| {
             // 后到几何即使与本次写入同值，也有独立到达序；回滚不能只按值相等撤掉它。
             let newer: Map<String, Value> = {
@@ -376,7 +376,7 @@ impl SettingsState {
             return Ok(());
         };
         let done = job.run();
-        let now = crate::logging::now_ms();
+        let now = hm_data::clock::system_now_ms();
         self.mutate(|c| c.settings.finish_write(done, now))
     }
 

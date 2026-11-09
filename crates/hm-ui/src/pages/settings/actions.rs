@@ -1945,14 +1945,14 @@ mod tests {
         );
     }
 
-    /// 布局复位补丁与 hm-app/tests/fixtures/ts-default-settings.json 的冻结出厂样例
+    /// 布局复位补丁与 hm-app/tests/fixtures/factory-default-settings.json 的冻结出厂样例
     /// 里的全部 `overlayPos*` / `overlaySize*` 键与出厂值——漏键（误拖后只能手改 settings.json）、多键、复位值不是出厂值都红。
     /// 夹具布局键与宿主 `SETTING_SCHEMA` 逐一相同、宿主出厂值一致，由 hm-app `tests/port_settings_schema.rs` 的
     /// overlay_layout_keys_match_the_ts_fixture_with_factory_values 验证。
     #[test]
     fn layout_reset_patch_covers_every_layout_key() {
         let fixture: Map<String, Value> = serde_json::from_str(include_str!(
-            "../../../../hm-app/tests/fixtures/ts-default-settings.json"
+            "../../../../hm-app/tests/fixtures/factory-default-settings.json"
         ))
         .expect("夹具是 JSON 对象");
         let want: Map<String, Value> = fixture
