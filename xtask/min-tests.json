@@ -5,12 +5,12 @@
       "name": "workspace",
       "cargo": ["test", "--locked", "--workspace", "--all-features"],
       "measured": {
-        "tests": 3700,
-        "binaries": 74,
-        "at": "487b17b5 Windows MSVC 完整 pre-push 实测（G1 取证工作树 HearthMate-g1/20261107-082237-487b17b5/logs/pre-push.log：74 个 test result 行 / 3700 passed / 13 ignored）"
+        "tests": 4241,
+        "binaries": 109,
+        "at": "9cbf8860 Windows MSVC 正式 G1 实测（target/coordination/g1-runs/20261109-214749-9cbf8860/logs/34-T01.log：109 个 test result 行 / 4241 passed / 16 ignored；SHA256 1660b59c2951fae62ee14e63aedec8f9733bf9ce90b5f98c2c74d3f70c4eddbb）"
       },
-      "minTests": 3515,
-      "minBinaries": 70
+      "minTests": 4028,
+      "minBinaries": 103
     },
     {
       "name": "hm-ui",
