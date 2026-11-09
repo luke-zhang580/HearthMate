@@ -392,7 +392,7 @@ fn system_proxy_uses_winhttp() {
     ] {
         assert!(winhttp.contains(api), "winhttp.rs 缺 {api}");
     }
-    let stores = read("crates/hm-app/src/stores.rs");
+    let stores = read("crates/hm-app/src/stores/net.rs");
     assert!(
         stores.contains("system_proxy::system_mode_proxy()"),
         "build_http_client_from 未接跟随系统代理"
