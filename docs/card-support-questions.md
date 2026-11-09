@@ -633,7 +633,7 @@
 - 把计数器 ID 的序列化从 serde 派生改为按名字表手写，删减实验估计可腾出主窗约 1.2–1.3 KB、悬浮层约 0.55–0.65 KB；之后每个 ID 只增加约 10–15 B。需要真实构建确认。
 - 设置页的计数器搜索用 64 位掩码，现有 61 个计数器，只能再加 2 个，需要先改宽。
 
-**当前口径**：第 1 批的两个已实现，覆盖 HDT 的 3 个计数器：`diedAll` 是全场随从阵亡，双方合计、本局与本回合（愤怒残魂、火山邪木、矿坑老板雷斯卡）；`bloodRunes` 是本局打出的牌所带的鲜血符文，被反制的也算（戈霍恩）。两者都只在本侧有对应卡时自动显示。第 2 批 5 个只用已有的打出 / 阵亡记录，口径照 HDT 同名计数器：`voidSoul` 显示下一只恶魔的费用（1 + 本局成功施放的虚空灵魂数）；`archmage` 是本侧本局阵亡的被绑的大法师数，写成 n/4；`ysondre` 显示下次亡语召唤的龙数（本侧本局死亡次数 + 1）；`bigSpells` 是本局成功施放的卡面 5 费及以上法术数，只在本侧有巨龙召唤者奥兰纳时自动显示；`colossus` 是本局成功施放的星灵法术数（星灵按 CardDefs 的 PROTOSS 标签，共 7 张法术）。这一批的“施放”都不算被反制的那次（HDT 的大法术计数会算进去，这里按项目统一的成功施放口径）。第 3 批 6 个要新的对局状态：`deathwing` 是本侧奥卓克希昂附魔 `CATA_497e` 记的减费之和，徽章写“-n”（本机日志核过：灭世者死亡之翼 10 → 7 → 3，正好是同一回合两张附魔的 3 + 4）；`friendlyAttacks` 是本局友方角色（英雄与随从）的攻击次数，每个攻击块一次（本机日志核过：穆拉丁的奋战的费用 9 − n 与攻击块数逐次一致），只在本侧有穆拉丁的奋战时自动显示；`beastsSummoned` 是本局进场的野兽，含召唤，只在本侧有荒野骑士 / 霜刃豹头领时自动显示；`golakka`、`kiljaeden` 照 HDT 取潜入葛拉卡的 `TAG_SCRIPT_DATA_NUM_1`、基尔加丹传送门的 `TAG_SCRIPT_DATA_NUM_2`，写“+n/+n”（本机日志里没有这两张，待验收）；`targetSpells` 是本局成功对角色施放的法术数（不分敌我；被反制、还没封口、目标未知的不算），只在本侧有海上船歌时自动显示；它按整局单独累计，不受施放缓冲上限影响，历史有缺口（重连、施放结果丢失）或这一侧有结果再也观测不到的施放时不出数（复审 H-39）。这一侧施放结果丢失时，`voidSoul`、`bigSpells`、`colossus`、`targetSpells` 与其他按成功施放计的计数器一样隐藏（复审 H-40）。第 4 批 4 个：`healed` 是本局恢复的生命值，取玩家实体的 `AMOUNT_HEALED_THIS_GAME`（本机日志核过：这个标签只挂在玩家实体上），只在本侧有晶角雄鹿时自动显示；`automaton`、`jadeDisplay` 按附魔 `TTN_401e`、`TOY_803e` 进场计数，写“+n/+n”（下一个星界自动机、青玉展品获得的属性）；`recruitBuff` 按 `MEND_803e`（+1/+1）、`MEND_800e`（+1 攻）、`MEND_801e`（+1 血）进场分别累计，写“+攻/+血”。附魔进场用解析器现有的 `ATTACHED` 事件，同一附魔实体只算一次（本机日志里没有这三类附魔，待验收）。第 5a 批 4 个：`protoss` 是本侧灵能之力 `SC_755e` 的减费之和，阿塔尼斯创建的每件算 2、其余算 1（创建者从区移动与揭示事件的 CREATOR 取，`ATTACHED` 不带创建者），徽章写“-n”，只在本侧有星灵协同卡时自动显示；`ashalon` 把阿沙隆的完美异变 `TLC_229t14e` 两格 `TAG_SCRIPT_DATA_NUM_1/2` 里的卡牌 dbfId 按先后转成卡名、用「 · 」连起来，一格也没有时写 0、不自动显示（卡库查不到的编号跳过）；`leyline` 合一枚：减费是解封魔网附魔 `MEND_501t2e` 的张数（写“-n”）、效果加成取玩家实体 `LEYLINE_EFFECT_INCREASE`（写“+n”）、额外触发取 `LEYLINE_EXTRA_TRIGGER`（写“×n”），只写大于 0 的段、一段也没有时写 0，只在本侧有魔网牌时自动显示；`asteroid` 写“2+n”，n 是流彩巨岩 `GDB_434` 给的加成，没有加成不自动显示。四个都双方分开算（除魔网减费外没有样本：金标 `real-arena-underground-2026-09-10` 里对手两次导通共 4 件 `MEND_501t2e`，其余待验收）。与 Firestone 19.3.2 的差异（线程 G 2026-11-07 17:36 第四轮，本项目维持 HDT 口径）：星灵减费每件的量这里按创建者定（阿塔尼斯 2、其余 1），Firestone 读附魔的 `SPAWN_TIME_COUNT`，解析器不另读，真机样本若是一件带 2 则两边同值；魔网效果加成 / 额外触发这里读玩家标签 `LEYLINE_EFFECT_INCREASE`（4288）/ `LEYLINE_EXTRA_TRIGGER`（4283），Firestone 数 `MEND_506` / `MEND_505t3` / `MEND_503` / `MEND_505t` 的 POWER 块；阿沙隆两格 dbfId 相同时 Firestone 去重、这里按格列；折跃门 `SC_751e`「下一张少 (3)」Firestone 有计数器、不在 HDT 清单里，不做（Firestone 多出的）。其余还没有实现的（2 费打出等）随第 5b 批，动物伙伴 / 塔雅计次已在第十二轮做了（见下一段）；`DRG_324` 有意不进元素连击的卡表（见“更正”）。倒计时类走持续效果面板，不新增计数器 ID：艾维娜的月相演变 `EDR_895t`、泰兰德的月神引力 `EDR_464e2` 在面板那一行写“进度 x/3”（艾维娜是已过的回合，泰兰德是已施放两次的法术），读附魔的 `TAG_SCRIPT_DATA_NUM_1`，口径照 HDT 的 `AvianaElunesChosenTurnCounter` / `TyrandeSpellsPlayedCounter`（本机日志 2026-11-01 / 2026-11-05 核过）；同一侧同时有两个同名效果时分不清各自的进度，只写层数。
+**当前口径**：第 1 批的两个已实现，覆盖 HDT 的 3 个计数器：`diedAll` 是全场随从阵亡，双方合计、本局与本回合（愤怒残魂、火山邪木、矿坑老板雷斯卡）；`bloodRunes` 是本局打出的牌所带的鲜血符文，被反制的也算（戈霍恩）。两者都只在本侧有对应卡时自动显示。第 2 批 5 个只用已有的打出 / 阵亡记录，口径照 HDT 同名计数器：`voidSoul` 显示下一只恶魔的费用（1 + 本局成功施放的虚空灵魂数）；`archmage` 是本侧本局阵亡的被绑的大法师数，写成 n/4；`ysondre` 显示下次亡语召唤的龙数（本侧本局死亡次数 + 1）；`bigSpells` 是本局成功施放的卡面 5 费及以上法术数，只在本侧有巨龙召唤者奥兰纳时自动显示；`colossus` 是本局成功施放的星灵法术数（星灵按 CardDefs 的 PROTOSS 标签，共 7 张法术）。这一批的“施放”都不算被反制的那次（HDT 的大法术计数会算进去，这里按项目统一的成功施放口径）。第 3 批 6 个要新的对局状态：`deathwing` 是本侧奥卓克希昂附魔 `CATA_497e` 记的减费之和，徽章写“-n”（本机日志核过：灭世者死亡之翼 10 → 7 → 3，正好是同一回合两张附魔的 3 + 4）；`friendlyAttacks` 是本局友方角色（英雄与随从）的攻击次数，每个攻击块一次（本机日志核过：穆拉丁的奋战的费用 9 − n 与攻击块数逐次一致），只在本侧有穆拉丁的奋战时自动显示；`beastsSummoned` 是本局进场的野兽，含召唤，只在本侧有荒野骑士 / 霜刃豹头领时自动显示；`golakka`、`kiljaeden` 照 HDT 取潜入葛拉卡的 `TAG_SCRIPT_DATA_NUM_1`、基尔加丹传送门的 `TAG_SCRIPT_DATA_NUM_2`，写“+n/+n”（本机日志里没有这两张，待验收）；`targetSpells` 是本局成功对角色施放的法术数（不分敌我；被反制、还没封口、目标未知的不算），只在本侧有海上船歌时自动显示；它按整局单独累计，不受施放缓冲上限影响，历史有缺口（重连、施放结果丢失）或这一侧有结果再也观测不到的施放时不出数（复审 H-39）。这一侧施放结果丢失时，`voidSoul`、`bigSpells`、`colossus`、`targetSpells` 与其他按成功施放计的计数器一样隐藏（复审 H-40）。第 4 批 4 个：`healed` 是本局恢复的生命值，取玩家实体的 `AMOUNT_HEALED_THIS_GAME`（本机日志核过：这个标签只挂在玩家实体上），只在本侧有晶角雄鹿时自动显示；`automaton`、`jadeDisplay` 按附魔 `TTN_401e`、`TOY_803e` 进场计数，写“+n/+n”（下一个星界自动机、青玉展品获得的属性）；`recruitBuff` 按 `MEND_803e`（+1/+1）、`MEND_800e`（+1 攻）、`MEND_801e`（+1 血）进场分别累计，写“+攻/+血”。附魔进场用解析器现有的 `ATTACHED` 事件，同一附魔实体只算一次（本机日志里没有这三类附魔，待验收）。第 5a 批 4 个：`protoss` 是本侧灵能之力 `SC_755e` 的减费之和，阿塔尼斯创建的每件算 2、其余算 1（创建者从区移动与揭示事件的 CREATOR 取，`ATTACHED` 不带创建者），徽章写“-n”，只在本侧有星灵协同卡时自动显示；`ashalon` 把阿沙隆的完美异变 `TLC_229t14e` 两格 `TAG_SCRIPT_DATA_NUM_1/2` 里的卡牌 dbfId 按先后转成卡名、用「 · 」连起来，一格也没有时写 0、不自动显示（卡库查不到的编号跳过）；`leyline` 合一枚：减费是解封魔网附魔 `MEND_501t2e` 的张数（写“-n”）、效果加成取玩家实体 `LEYLINE_EFFECT_INCREASE`（写“+n”）、额外触发取 `LEYLINE_EXTRA_TRIGGER`（写“×n”），只写大于 0 的段、一段也没有时写 0，只在本侧有魔网牌时自动显示；`asteroid` 写“2+n”，n 是流彩巨岩 `GDB_434` 给的加成，没有加成不自动显示。四个都双方分开算（除魔网减费外没有样本：金标 `real-arena-underground-2026-09-10` 里对手两次导通共 4 件 `MEND_501t2e`，其余待验收）。与 Firestone 19.3.2 的差异（线程 G 2026-11-07 17:36 第四轮，本项目维持 HDT 口径）：星灵减费每件的量这里按创建者定（阿塔尼斯 2、其余 1），Firestone 读附魔的 `SPAWN_TIME_COUNT`，解析器不另读，真机样本若是一件带 2 则两边同值；魔网效果加成 / 额外触发这里读玩家标签 `LEYLINE_EFFECT_INCREASE`（4288）/ `LEYLINE_EXTRA_TRIGGER`（4283），Firestone 数 `MEND_506` / `MEND_505t3` / `MEND_503` / `MEND_505t` 的 POWER 块；阿沙隆两格 dbfId 相同时 Firestone 去重、这里按格列；折跃门 `SC_751e`「下一张少 (3)」Firestone 有计数器、不在 HDT 清单里，不做（Firestone 多出的）。2 费打出已随 D-61a 实现（`3bc63814`），动物伙伴 / 塔雅计次已在第十二轮实现（见下一段）；`DRG_324` 有意不进元素连击的卡表（见“更正”）。倒计时类走持续效果面板，不新增计数器 ID：艾维娜的月相演变 `EDR_895t`、泰兰德的月神引力 `EDR_464e2` 在面板那一行写“进度 x/3”（艾维娜是已过的回合，泰兰德是已施放两次的法术），读附魔的 `TAG_SCRIPT_DATA_NUM_1`，口径照 HDT 的 `AvianaElunesChosenTurnCounter` / `TyrandeSpellsPlayedCounter`（本机日志 2026-11-01 / 2026-11-05 核过）；同一侧同时有两个同名效果时分不清各自的进度，只写层数。
 
 **当前口径（第十二轮新计数器，2026-11-07）**：这一轮加了 6 个计数器 id 与 2 张自动显示表，仍以 HDT 同名计数器为准、HDT 没有的以 Firestone 19.3.2 `counters/impl` 为旁证。`comboThisTurn` 是本回合打出的连击牌数（卡库 `COMBO`，从手牌经 PLAY 块打出，被反制的也算；亚基巨怪 `BE_721` 每张减 (2)），按打出方记、回合边界清零、不进重连快照，只在本侧有亚基巨怪时自动显示（Firestone `aqirGoliath` 的 `cards` 门控；Firestone 只做我方，这里对手侧按对手亮出过 / 导入牌表）；本回合打出过卡库查不到、或补充事实未知且卡面没写连击的牌时这一侧不出数（同本局 `combo` 的 CDB-2 口径）。`enemyHeroHitsThisTurn` 是本回合敌方英雄受到伤害的次数（每条 `META_DATA DAMAGE` 的受击者各算一次，含被护甲吸收的，0 伤害不算；狡诈的郊狼 `TIME_047` 每次减 (1)），对手那一枚数的是我方英雄，标签写成不带视角的“对面英雄”；显隐同上，Firestone `heroDamageInstancesThisTurn` 只做我方。这两个窗口量在重连 / 中途接入所在的回合有一段没看到，到下一个回合边界前两侧都不出数（同非公平游戏的 H-30 口径），不拿偏低的数当确定值。`discarded` 是本局弃掉的牌数（墓地里“从手牌进墓地且不是打出”的条目，按实体不去重；地狱公爵 `CATA_493` 每张 +2/+2、鲜血女王兰娜瑟尔 `ICC_841` 每张 +1 攻击力），只在本侧有这两张时自动显示，对手侧也只按表、不加 Firestone 的“对手是术士”门槛；战棋里手牌进墓地是酒馆流程，不算（HDT 没有同名计数器，Firestone `cardsDiscarded` 为旁证）。`felSpells` 是本局成功施放的邪能法术数（被反制的不算，按项目统一的成功施放口径；Firestone `felSpells` 用打出记录、含被反制的），只在本侧有贪婪的邪能钓鱼者 `CATA_529` 时自动显示，施放结果丢失时连 Always 也不出。`renferal` 是本局打出雷弗拉尔，恶念巨蛛 `EDR_526` 的次数（回手再打、复制都算，含被反制的），值 > 0 或本侧有牌即显示（Firestone `renferalTheMalignant`）。`animalCompanion` 显示每张召唤动物伙伴的牌会召唤几个，写 1 + n：n 取游戏给的玩家标签 `EXTRA_ANIMAL_COMPANION`（4629，HDT `ExtraAnimalCompanionCounter` 同源，全量快照会重发、不受断线缺口影响；Firestone `talyaEarthstriderGlobalAura` 数塔雅的 POWER 块，不照它），我方在卡组 / 手牌 / 已打出有会召唤动物伙伴的牌（HDT `AnimalCompanionCounter.RelatedCards` 的 11 张 + 驯服宠物 / 迁徙的雷象 / 塔雅）时 0 也显示“1”，对手侧只在对手打出过塔雅·陆行 `MEND_304` 时显示（HDT 两侧都只在 n > 0 时显示、只认塔雅）。驯服宠物 `MEND_300` / 迁徙的雷象 `MEND_303` / 自由漫步 `MEND_307` 的悬停池是费用等于“本侧当前伙伴费用 + 1 / + 2”的可收藏野兽随从（任意职业，不含巨型）：当前伙伴费用 = 3 + 本局本侧生效过的升级（驯服宠物 / 雷象各 +1、自由漫步 +2，封顶 10；生效按 `SUB_SPELL_END` 的 `CATAFX_TamePet_Reveal_*` 特效记，同一来源实体只记一次，进重连快照），口径同 Firestone 19.3.2 `libs/game-state/src/lib/services/cards/animal-companion-buffs.ts`（`min(10, 3 + buff)`）与 `animal-companion.ts`（悬停池：我方当前费用 + 偏移、对手当前费用）；历史有缺口（重连、中途接入）时累计档位说不准，整块不出；迁徙的雷象是战吼牌，离手后不再按当前状态展开（H-118）；对手侧缺省不加查询卡的偏移、只列对手当前伙伴费用的野兽（Firestone 同口径：对手的升级牌一般只在打出后才看得见，那次已计入账，再加偏移会多算一档）；只有按实体查对手手里身份已知、还没打出的那张（弹回手的雷象一类）才加偏移（复审 H-164）。升级后的三只新伙伴（缓冲实体的 `HIDDEN_SCRIPT_DATA_4/5/6`）与动物伙伴本体 / 兽群呼唤等召唤类牌的悬停池还没做。两张自动显示表：`heroPower`（英雄技能次数）的自动档只在本侧有明根捕食花 `EDR_477` / 冰霜巨人 `AT_120` 时显示，无协同时数值非零也不自动拉起，`died`（友方随从阵亡）在本侧有星涌术 `EDR_941` / 艾森娜 `EDR_430` / 乌祖尔巨人 `AV_265` 时 0 也显示，两表照 Firestone 19.3.2 `hero-power-used.ts` / `friendly-minions-dead-this-game.ts` 的 `cards`；HDT 的 `HeroPowersThisGameCounter` 只认明根捕食花、`FriendlyMinionsDiedThisGameCounter` 只认艾森娜 / 星涌术（另有“计数 ≥ 10 且有玛洛恩 `EDR_888`”与对手侧门槛）。冰霜巨人 / 乌祖尔巨人保留：卡文就是按这两个量减费，表只影响显隐不影响数值；两张都是狂野卡，相关卡表仍保留；其中英雄技能次数的对手侧只认当前公开手牌和已打出，不能由导入牌表拉起，友方阵亡维持原判据；玛洛恩条件与 HDT 的对手侧门槛没做。第十二轮的几类样本（亚基巨怪 / 郊狼 / 弃牌 / 邪能 / 雷弗拉尔 / 塔雅 / 驯服宠物特效）本机日志里都没有，待真机验收。
 
@@ -645,7 +645,7 @@
 
 解除穿透锁且未手动展开时，每侧默认显示前六枚，其余进入“+N”；锁定穿透或手动展开时全部显示。收起时过滤掉前面的徽章后，后面的存留徽章可能进入这六个位置；这是显示位置变化，不是计数值变化。
 
-**未决及所需证据**：只剩实现与验收。计数器 ID 的手写序列化已由 E-23 提交（`0ba1d23d`）；线程 D 分 5 批加入新计数器（逐项规格与体积测量见 Q 文档 Q17 各批「当前口径」），每批跑体积门禁。第 1–4 批与第 5a 批（星灵减费、阿沙隆、魔网、小行星）已实现、待验收；其余随后：2 费打出等要解析器新转发；动物伙伴 / 塔雅计次已随第十二轮实现（塔雅读 4629、升级池读 `CATAFX_TamePet_Reveal_*` 特效，待真机样本验收）。倒计时类的死亡轮盘 `TOY_529` / 阿纳克洛斯 `RLK_919` 已照 HDT 读法走持续效果面板（`deckAffect.json` 的 `playerEffects` 登记附魔 `TOY_529e1` / `RLK_919e`，两侧都显示）：附魔在场时按游戏给的脚本值原样显示——死亡轮盘只写 `TAG_SCRIPT_DATA_NUM_1` 的数字（HDT `WheelOfDeathTurnsCounter` 同样只显示数字），阿纳克洛斯写 `TAG_SCRIPT_DATA_NUM_2` / 2（HDT `AnachronosTurnCounter`），同侧多于一张在场时不写进度，附魔离场即消。本机日志里两张都没有样本，NUM_1 是剩余回合还是已过回合、附魔的控制者 / 挂点、阿纳克洛斯每次打出一张附魔还是每个随从一张，都待真机验收（真机计划 CS12-17-5b），确认后再定要不要写成「x/5」与收成一侧。
+**未决及所需证据**：已登记计数器仍待真实样本验收。计数器 ID 的手写序列化已由 E-23 提交（`0ba1d23d`）；线程 D 分 5 批加入新计数器（逐项规格与体积测量见 Q 文档 Q17 各批「当前口径」），每批跑体积门禁。第 1–4 批与第 5a 批（星灵减费、阿沙隆、魔网、小行星）已实现、待验收；2 费打出已经由 `3bc63814` 接上解析器实际支付与取消事实，待真实对局复验；动物伙伴 / 塔雅计次已随第十二轮实现（塔雅读 4629、升级池读 `CATAFX_TamePet_Reveal_*` 特效，待真机样本验收）。倒计时类的死亡轮盘 `TOY_529` / 阿纳克洛斯 `RLK_919` 已照 HDT 读法走持续效果面板（`deckAffect.json` 的 `playerEffects` 登记附魔 `TOY_529e1` / `RLK_919e`，两侧都显示）：附魔在场时按游戏给的脚本值原样显示——死亡轮盘只写 `TAG_SCRIPT_DATA_NUM_1` 的数字（HDT `WheelOfDeathTurnsCounter` 同样只显示数字），阿纳克洛斯写 `TAG_SCRIPT_DATA_NUM_2` / 2（HDT `AnachronosTurnCounter`），同侧多于一张在场时不写进度，附魔离场即消。本机日志里两张都没有样本，NUM_1 是剩余回合还是已过回合、附魔的控制者 / 挂点、阿纳克洛斯每次打出一张附魔还是每个随从一张，都待真机验收（真机计划 CS12-17-5b），确认后再定要不要写成「x/5」与收成一侧。
 
 **裁定前的问题**（用户第二轮选了全部补齐，并同意先做手写序列化）：
 
@@ -984,6 +984,63 @@
 - `CATA_529` 被反制的邪能法术算不算：按施放（卡文），与 Firestone 不同，待真机样本。
 
 **关联 B 编号**：—
+
+### D63
+
+D28 的 721 张是 Firestone 19.3.2 的协同高亮提取范围，按当次标准／狂野分桶。实际入库的规则覆盖 687 张、734 个分支。提取时有 679 张可直接登记、8 张需要新增过滤键，两组的卡牌 ID 与现行规则表一致。
+
+| 提取分桶 | 提取 | 已登记 | 未登记 |
+| --- | ---: | ---: | ---: |
+| 标准 | 172 | 163 | 9 |
+| 狂野 | 549 | 524 | 25 |
+| 合计 | 721 | 687 | 34 |
+
+下表记录这 34 张在 D63 提取时未登记的原因。D28 细化提到的 `JAIL_514` 属于无谓词、会整手高亮的情况；其余条目还有对局状态依赖、卡库标签缺失、占位谓词和过滤器表达能力等各自限制。这里的范围是悬停协同高亮，实战命中以及这些牌的其他功能按各自验收项跟踪。
+
+| 分桶 | 卡牌 | 提取时未登记的原因 |
+| --- | --- | --- |
+| 标准 | `MEND_503` Surge Needle | `isLeyline` · LEYLINE_FRANCHISE_CARD_IDS ∪ 名字含 Leyline ∪ 占位机制（按名字猜，不收） |
+| 标准 | `MEND_506` Mystic Runesaber | `isLeyline` · LEYLINE_FRANCHISE_CARD_IDS ∪ 名字含 Leyline ∪ 占位机制（按名字猜，不收） |
+| 标准 | `JAIL_514` The Unseen Atlas | `no-predicate` · 无谓词（整区都亮，如 JAIL_514） |
+| 标准 | `BE_337` Therazane the Earthmother | `hasSpellSchool` · BE_337 还看本局已施放学派（对局状态） |
+| 标准 | `FIR_955` Emberroot Destroyer | `selfDamageHero` · Firestone 实现是 `input => false`（占位，什么都不亮） |
+| 标准 | `DINO_416` Hollow Direhorn | `db-missing:mechanics:GENERATE_CORPSE` · 我方卡库 ∪ 补充表 ∪ 派生表的 `mechanics` 没有该值（GENERATE_CORPSE / LIBRAM 不在白名单）→ 扩白名单或等卡库升级 |
+| 标准 | `TLC_436` Reanimated Pterrordax | `db-missing:mechanics:GENERATE_CORPSE` · 我方卡库 ∪ 补充表 ∪ 派生表的 `mechanics` 没有该值（GENERATE_CORPSE / LIBRAM 不在白名单）→ 扩白名单或等卡库升级 |
+| 标准 | `END_026` Fragment of Nothing | `canTargetMinion` · Firestone `otherTags` TARGETS_*（hsjson 没有，白名单外） |
+| 标准 | `TIME_063` Timelord Nozdormu | `fromLatestExpansion` · 最新扩展及其迷你包（随版本漂移） |
+| 狂野 | `DED_501` Sunwing Squawker | `top` · 选择器依赖本局对友方随从施放过的最后一个法术 |
+| 狂野 | `RLK_214t` Bound Soul | `lastAffectedByCardId` · 对局状态 |
+| 狂野 | `AV_711` Double Agent | `fromAnotherClass` · 看玩家当前职业（对局状态） |
+| 狂野 | `JAM_006` Cold Feet | `not` · `not(...)` 的内容无键可表达（含 `not(side(...))` = 对手侧） |
+| 狂野 | `DAL_716` Vendetta | `fromAnotherClass` · 看玩家当前职业（对局状态） |
+| 狂野 | `VAC_332` Sea Shill | `fromAnotherClass` · 看玩家当前职业（对局状态） |
+| 狂野 | `VAC_440` Customs Enforcer | `not` · `not(...)` 的内容无键可表达（含 `not(side(...))` = 对手侧） |
+| 狂野 | `WORK_028` Eternal Layover | `db-missing:mechanics:GENERATE_CORPSE` · 我方卡库 ∪ 补充表 ∪ 派生表的 `mechanics` 没有该值（GENERATE_CORPSE / LIBRAM 不在白名单）→ 扩白名单或等卡库升级 |
+| 狂野 | `WORK_032` Job Shadower | `selfDamageHero` · Firestone 实现是 `input => false`（占位，什么都不亮） |
+| 狂野 | `RLK_570` Ghoulish Alchemist | `isConcoctionRelated` · Firestone 自定义（固定 cardIs 列表，本版未展开） |
+| 狂野 | `GDB_121` Foreboding Flame | `notInInitialDeck` · 我方 `notInInitialDeck` 键表示「成功打出的来历」，区域匹配里恒不中（H 09:58）；不可表达 |
+| 狂野 | `SC_002` Infestor | `db-missing:races:ZERG` · 我方卡库没有 ZERG / PROTOSS / TERRAN 种族值（Firestone 走 classGroup 机制，白名单外） |
+| 狂野 | `SC_004hp` Ravage | `db-missing:races:ZERG` · 我方卡库没有 ZERG / PROTOSS / TERRAN 种族值（Firestone 走 classGroup 机制，白名单外） |
+| 狂野 | `SC_008` Hydralisk | `db-missing:races:ZERG` · 我方卡库没有 ZERG / PROTOSS / TERRAN 种族值（Firestone 走 classGroup 机制，白名单外） |
+| 狂野 | `SC_009` Lurker | `db-missing:races:ZERG` · 我方卡库没有 ZERG / PROTOSS / TERRAN 种族值（Firestone 走 classGroup 机制，白名单外） |
+| 狂野 | `SC_011` Creep Tumor | `db-missing:races:ZERG` · 我方卡库没有 ZERG / PROTOSS / TERRAN 种族值（Firestone 走 classGroup 机制，白名单外） |
+| 狂野 | `SC_012` Roach | `db-missing:races:ZERG` · 我方卡库没有 ZERG / PROTOSS / TERRAN 种族值（Firestone 走 classGroup 机制，白名单外） |
+| 狂野 | `SC_018` Viper | `db-missing:races:ZERG` · 我方卡库没有 ZERG / PROTOSS / TERRAN 种族值（Firestone 走 classGroup 机制，白名单外） |
+| 狂野 | `SC_021` Evolution Chamber | `db-missing:races:ZERG` · 我方卡库没有 ZERG / PROTOSS / TERRAN 种族值（Firestone 走 classGroup 机制，白名单外） |
+| 狂野 | `SC_764` Sentry | `db-missing:races:PROTOSS` · 我方卡库没有 ZERG / PROTOSS / TERRAN 种族值（Firestone 走 classGroup 机制，白名单外） |
+| 狂野 | `SW_411` SI:7 Informant | `isSi7` · Firestone 实现是 `input => false` |
+| 狂野 | `SW_417` SI:7 Assassin | `isSi7` · Firestone 实现是 `input => false` |
+| 狂野 | `TID_098` Myrmidon | `canTargetFriendlyMinion` · Firestone `otherTags`（hsjson 没有，白名单外） |
+| 狂野 | `TOY_386` Giftwrapped Whelp | `not` · `not(...)` 的内容无键可表达（含 `not(side(...))` = 对手侧） |
+| 狂野 | `WW_430` Tae'thelan Bloodwatcher | `notInInitialDeck` · 我方 `notInInitialDeck` 键表示「成功打出的来历」，区域匹配里恒不中（H 09:58）；不可表达 |
+
+### D64
+
+D28 的标准 30 张和狂野 164 张是 Firestone 19.3.2 两张创建者表的初筛范围。原表有三个注释行 `EDR_253`、`TSC_654`、`TSC_908`，有效初筛范围为标准 29、狂野 162。
+
+找牌口径采用标准 16、狂野 37 个来源条目，去掉 `CORE_` / `VAN_` 别名重复及跨分桶重复后，`unreliableCreators` 实际登记 50 个键。现行表另有 30 个显示父卡映射和 6 个独立悬停排除项。D64 增加 103 个精确键的定牌池，包含后续扩展筛出的确定卡，范围与 194 个初筛条目有交叉。
+
+悬停只用日志公开的创建者。创建者在不可信来源或独立排除名单时，保留可确认的创建者显示，隐藏关联池；显示父卡与底层来源判断各走自己的规则。仅召唤上场、随机发现、隐藏牌复制等情形按各自证据处理。`TTN_482` / `VAC_427` 缺少足够的确定池证据，`SW_450t` / `VAC_464t31t` 暂不新增规则。实现随 `6c3fecd3` 入库，实际对局见真机计划 D64 条目。
 
 ### 本轮已自行确定、无需裁定的事项
 

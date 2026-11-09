@@ -1,12 +1,12 @@
 # 待修复问题
 
-用户 2026-11-05 曾将下列两项记为择期。**2026-11-08 改口：纳入本轮，须在最终 G1 之前修完**（ROADMAP §4 D30）。口径按本机 Firestone **19.3.2**（线程 G 解包，`target/firestone-g`）。两项已修（`b097d5f0`，方案甲 keep_fill / 影子锁测；B001 畸形值跟进 `66a2310e`），待最终 G1 统一回归。
+用户 2026-11-05 曾将下列两项记为择期。**2026-11-08 改口：纳入本轮，须在最终 G1 之前修完**（ROADMAP §4 D30）。口径按本机 Firestone **19.3.2**（线程 G 的本机解包取证）。两项已修（`b097d5f0`，方案甲 keep_fill / 影子锁测；B001 畸形值跟进 `66a2310e`），已在 `f0261501` 完成 G1 回归。
 
-取证说明：线程 G 的对话本身没有单独写 B001 / B002 结论。下面是用 G 留下的解包脚本 `target/firestone-g/tools/dump_modules.py` 从已美化的 `pretty/main.js` 抽出的卡模块与解析器（安装包 19.3.2，公开 GitHub `0a30f066` 早于这些卡的现行实现，不以公开仓为准）。
+取证说明：线程 G 的对话本身没有单独写 B001 / B002 结论。下面是用本机取证脚本 `tools/dump_modules.py` 从已美化的 `pretty/main.js` 抽出的卡模块与解析器（安装包 19.3.2，公开 GitHub `0a30f066` 早于这些卡的现行实现，不以公开仓为准）。
 
 ## B001 法术重定向后的历史目标归属
 
-- 状态：**已修（`b097d5f0`；畸形值跟进 `66a2310e`），待最终 G1 统一回归**（方案甲 keep_fill）。
+- 状态：**已修（`b097d5f0`；畸形值跟进 `66a2310e`），已在 `f0261501` 完成 G1 回归**（方案甲 keep_fill）。
 - 影响：女伯爵莉亚德琳 `BT_334` / `CORE_BT_334`、话痨鹦鹉 `VAC_407`。
 - 场景：法术 PLAY 块先带一个 Target，随后被扰咒术等改写 `CARD_TARGET`，或同一 PLAY 内目标被清零。
 - 当前处理：`power.rs` 的 `note_play_target` 按 PLAY 首次正目标 keep_fill（已有正目标则忽略之后的 `CARD_TARGET` 改写 / 清零）。块头 `Target=0` 且尚未补到正目标时，畸形 `CARD_TARGET`（非数字或负数）使本次目标保持未知且不再补全；块头缺省时，畸形值与已有 `None` 同值早退，后续正目标仍可补全。已有正目标时畸形值与改写一样忽略。
@@ -24,11 +24,11 @@
 
 ### 本仓库要实现的改动
 
-**2026-11-09 扰咒术日志后选定方案甲**：改全局 `note_play_target`（keep_fill）。已定：冻结已出现的正目标、`Target=0` 仍允许 CARD_TARGET 补全、对手莉亚德琳不做手牌贴身份、VAC_407 非角色不在本条扩大。已修（`b097d5f0`），待最终 G1 统一回归。
+**2026-11-09 扰咒术日志后选定方案甲**：改全局 `note_play_target`（keep_fill）。已定：冻结已出现的正目标、`Target=0` 仍允许 CARD_TARGET 补全、对手莉亚德琳不做手牌贴身份、VAC_407 非角色不在本条扩大。已修（`b097d5f0`），已在 `f0261501` 完成 G1 回归。
 
 ## B002 暗脉女勋爵影子的法术绑定
 
-- 状态：**已修（`b097d5f0`），待最终 G1 统一回归**（影子锁测；本体预览已有；影子 token 按 Firestone **不做绑定**）。
+- 状态：**已修（`b097d5f0`），已在 `f0261501` 完成 G1 回归**（影子锁测；本体预览已有；影子 token 按 Firestone **不做绑定**）。
 - 影响：影子「具象暗影」`REV_373t`、附魔「黑暗常驻」`REV_373e`；本体 `REV_373` / `CORE_REV_373`。
 - 当前处理：本体 lastShadow 已验收；影子不套用本体随后变化的 lastShadow。
 - 依据：[Q12.2](docs/card-support-questions.md#q122-暗脉女勋爵影子保存的法术如何从日志核实)。
@@ -54,7 +54,7 @@
 
 ### 已核对、可直接用的事实
 
-- 解包仍在本机：`target/firestone-g/pretty/main.js`、`extract/mod-lady-liadrin.js`、`mod-chatty-macaw.js`、`mod-lady-darkvein.js`（不入库）。公开 GitHub `0a30f066` 过时，不以它为准。
+- 本机解包取证包含 `pretty/main.js`、`extract/mod-lady-liadrin.js`、`mod-chatty-macaw.js`、`mod-lady-darkvein.js`（不入库）。公开 GitHub `0a30f066` 过时，不以它为准。
 - 真实日志样本（仓库内）：`crates/hm-core/tests/fixtures/power-log/armor-absorb-2026-11-01.log` 第 1301–1304 行，致聋术 `JAM_022` 的 `BLOCK_START … Target=[… id=137 …]` **已经带正目标**，紧接着同一实体 `CARD_TARGET value=137`（同值，不是改写）。说明常见有目标法术在 PLAY 块头就有 `Target=`。
 - HEAD 解析器：`crates/hm-core/src/log/power.rs` `handle_block_start` 读 PLAY 的 `Target=`；`note_play_target`（约 3957 行）keep_fill：已有正目标则忽略随后 `CARD_TARGET` 改写 / 清零。`events.rs` 写明「第一段 Zone 可能早于 CARD_TARGET」，读者在 `BLOCK_END` 封口前看到的是未完成。
 - 消费：`data/rules/genPool.json` — `BT_334` `castTarget: friendly`（`CORE_BT_334` 剥前缀命中）；`VAC_407` `castTarget: enemy` + `lastPlayed`；`REV_373` lastShadow（`CORE_REV_373` 同样剥前缀）。**没有** `REV_373t` / `REV_373e` 行；`gen_pool.rs`：无规则则调用方隐藏。
