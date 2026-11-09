@@ -31,7 +31,7 @@
 
 use std::{collections::BTreeMap, path::PathBuf};
 
-use hm_domain::text::{http_overlay_token_needs_persist, token_is_well_formed};
+use hm_domain::text::{http_overlay_token_needs_persist, token_is_well_formed, TOKEN_HEX_LEN};
 
 use crate::integration_error::IntegrationError;
 
@@ -444,9 +444,22 @@ pub struct LegacyOverlayTokenFile {
 /// 删之前只看里面是不是一个 token（[`LegacyOverlayTokenFile::had_token`]），不沿用它：明文落过盘，现役 token 由
 /// 密钥库另行生成，调用方据此提示旧地址已失效。文件不存在什么也不做；删不掉记一条 warn，下次启动再删（届时照样报）。
 pub fn remove_legacy_overlay_token_file(user_data: &std::path::Path) -> LegacyOverlayTokenFile {
+    use std::io::Read as _;
+
+    // 给旧文件的首尾空白留出余量，再多读一字节来拒绝截断后的合法前缀。
+    const MAX_TOKEN_FILE_BYTES: usize = TOKEN_HEX_LEN + 32;
     let file = user_data.join(LEGACY_OVERLAY_TOKEN_FILE);
-    let had_token =
-        std::fs::read_to_string(&file).is_ok_and(|text| token_is_well_formed(text.trim()));
+    let mut bytes = Vec::with_capacity(MAX_TOKEN_FILE_BYTES + 1);
+    let had_token = std::fs::metadata(&file)
+        .is_ok_and(|metadata| metadata.is_file() && metadata.len() <= MAX_TOKEN_FILE_BYTES as u64)
+        && std::fs::File::open(&file)
+            .and_then(|file| {
+                file.take((MAX_TOKEN_FILE_BYTES + 1) as u64)
+                    .read_to_end(&mut bytes)
+            })
+            .is_ok()
+        && bytes.len() <= MAX_TOKEN_FILE_BYTES
+        && std::str::from_utf8(&bytes).is_ok_and(|text| token_is_well_formed(text.trim()));
     let removed = match std::fs::remove_file(&file) {
         Ok(()) => true,
         Err(e) if e.kind() == std::io::ErrorKind::NotFound => false,
@@ -694,29 +707,34 @@ mod tests {
     fn legacy_plaintext_token_file_is_deleted() {
         let dir = tempfile::tempdir().expect("临时目录");
         let legacy = dir.path().join(LEGACY_OVERLAY_TOKEN_FILE);
-        std::fs::write(&legacy, format!("{TOKEN}\n")).expect("旧文件");
-        assert_eq!(
-            remove_legacy_overlay_token_file(dir.path()),
-            LegacyOverlayTokenFile {
-                had_token: true,
-                removed: true
-            }
-        );
-        assert!(!legacy.exists(), "明文 token 文件必须删掉");
+        for ending in ["", "\n", "\r\n"] {
+            std::fs::write(&legacy, format!("{TOKEN}{ending}")).expect("旧文件");
+            assert_eq!(
+                remove_legacy_overlay_token_file(dir.path()),
+                LegacyOverlayTokenFile {
+                    had_token: true,
+                    removed: true
+                }
+            );
+            assert!(!legacy.exists(), "明文 token 文件必须删掉");
+        }
         assert_eq!(
             remove_legacy_overlay_token_file(dir.path()),
             LegacyOverlayTokenFile::default(),
             "不存在时什么也不做"
         );
-        std::fs::write(&legacy, "not-a-token").expect("旧文件");
-        assert_eq!(
-            remove_legacy_overlay_token_file(dir.path()),
-            LegacyOverlayTokenFile {
-                had_token: false,
-                removed: true
-            },
-            "形状不对不算 token"
-        );
+        let oversized = format!("{TOKEN}{}", " ".repeat(4096));
+        for invalid in [b"not-a-token".as_slice(), b"\xff", oversized.as_bytes()] {
+            std::fs::write(&legacy, invalid).expect("旧文件");
+            assert_eq!(
+                remove_legacy_overlay_token_file(dir.path()),
+                LegacyOverlayTokenFile {
+                    had_token: false,
+                    removed: true
+                }
+            );
+            assert!(!legacy.exists(), "不合规的旧文件也必须删掉");
+        }
         std::fs::create_dir(&legacy).expect("同名目录占位");
         assert_eq!(
             remove_legacy_overlay_token_file(dir.path()),
