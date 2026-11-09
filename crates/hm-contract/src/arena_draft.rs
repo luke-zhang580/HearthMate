@@ -26,7 +26,7 @@ use serde::{Deserialize, Serialize};
 
 use crate::presentation::UiText;
 
-/// 本模块结构体共用的 derive 组合（同 `types.rs` 的 `contract!`，那个宏是该文件私有的）。
+/// 本模块结构体共用的 derive 组合，与 `macros.rs` 中的 `contract!` 一致。
 macro_rules! arena_draft_contract {
     ($(#[$meta:meta])* pub struct $name:ident { $($body:tt)* }) => {
         $(#[$meta])*

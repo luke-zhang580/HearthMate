@@ -4,8 +4,8 @@
 //! 每枚徽章显不显、写什么字、属于哪一节、默认收起态露不露、要不要上危险色，全由宿主判定；渲染层只按它建
 //! 徽章，不再读 `CountersVM` 的原始字段自己判 Auto / 拼数值。
 //!
-//! 只放纯类型（本 crate 的规矩见 `lib.rs` 模块头）。派生写在这里而不借 `types.rs` 的 `contract!` 宏：宏是那个
-//! 文件私有的；且 `SpecialCounterId` 没有 `Default`，[`CounterBadgeVM`](crate::badges::CounterBadgeVM) 也就不派生 `Default`。
+//! 只放纯类型（本 crate 的规矩见 `lib.rs` 模块头）。本模块直接列出派生，不使用 `macros.rs` 的 `contract!`：
+//! `SpecialCounterId` 没有 `Default`，[`CounterBadgeVM`](crate::badges::CounterBadgeVM) 因此也不派生 `Default`。
 
 use serde::{Deserialize, Serialize};
 

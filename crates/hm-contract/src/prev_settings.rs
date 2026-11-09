@@ -130,7 +130,7 @@ pub fn snapshot_body<'a>(
 }
 
 /// 把 `kind` 这一类换成 `body`、另一类原样保留，返回新槽位 JSON。上限按 UTF-8
-/// 字节计（`limit` 传 [`PREV_SETTINGS_SNAPSHOT_MAX_BYTES`](crate::prev_settings::PREV_SETTINGS_SNAPSHOT_MAX_BYTES) 或宿主净化的同值）：两类合起来超限先舍掉另一类；
+/// 字节计（`limit` 传 [`PREV_SETTINGS_SNAPSHOT_MAX_BYTES`] 或宿主净化的同值）：两类合起来超限先舍掉另一类；
 /// 这一类自己都放不下回 `None`——调用方提示 `toast.snapshotTooLarge`，槽位保持原样（不写半截，也不拿 `{}` 把另一类冲掉）。
 #[must_use]
 pub fn compose_snapshot(
