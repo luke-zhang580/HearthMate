@@ -1,4 +1,4 @@
-//! 本机 Power.log 片段 → 逐回合快照 + 文字战报（WP-4E / F1-10 的 M 档）。
+//! 本机 Power.log 片段 → 逐回合快照 + 文字战报。
 //!
 //! 片段由 hm-data 在对局结束时截取并压缩保存（`hm_data::matches::snippet`）；这里只做纯计算：
 //! 用**生产**解析器 [`crate::log::power::PowerLogParser`] 与 [`crate::tracker::Tracker`]（与实时追踪同一条路）把整局重放一遍，
@@ -298,7 +298,7 @@ const KEY_HP: &str = "matches.replayReport.hp";
 const KEY_HP_ME: &str = "matches.replayReport.hpMe";
 const KEY_HP_OPP: &str = "matches.replayReport.hpOpp";
 const KEY_COUNTS: &str = "matches.replayReport.counts";
-/// 状态行里各项之间的分隔（「｜」/「 | 」）：缺值的那一项整段不写（U-7 R5），其余照常相连。
+/// 状态行里各项之间的分隔（「｜」/「 | 」）：缺值的那一项整段不写、不猜，其余照常相连。
 const KEY_ITEM_SEP: &str = "matches.replayReport.sep";
 const KEY_BOARD: &str = "matches.replayReport.board";
 const KEY_BOARD_EMPTY: &str = "matches.replayReport.boardEmpty";
@@ -790,7 +790,7 @@ mod tests {
         );
     }
 
-    /// 缺生命 / 酒馆等级 / 名次时那一项整段不写，不写 `?`（U-7 R5）；一项都没有时整行不出。
+    /// 缺生命 / 酒馆等级 / 名次时那一项整段不写，不写 `?`；一项都没有时整行不出。
     #[test]
     fn empty_replay_says_so_and_missing_vitals_are_left_out() {
         let lines = replay_report(&MatchReplayVM::default(), &|_| None);

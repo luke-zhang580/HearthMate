@@ -1,4 +1,4 @@
-//! 第十二轮 L14：畸形的 `TAG_SCRIPT_DATA_NUM_1` 不当数值。
+//! 畸形的 `TAG_SCRIPT_DATA_NUM_1` 不当数值。
 //!
 //! 解析器把构筑里畸形的 `TAG_SCRIPT_DATA_NUM_1`（整数之外的写法，如 `5x`）记成 −1 作废观测（`log/power.rs` 的
 //! `entity_tag_value`，LOG-04）；tracker 消费侧统一经 `constructed.rs` 的 `script_num` 把负值读成 `None`，并把该

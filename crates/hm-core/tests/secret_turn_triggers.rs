@@ -162,7 +162,8 @@ fn rigged_faire_game_needs_an_undamaged_opponent_turn() {
     assert!(!excluded(&t, "DMF_107"));
 }
 
-/// 清算（用户第九轮乙）：我方随从单笔造成 3 点以上伤害就排除，打在英雄身上被护甲吸收的部分也算；吸收量未知不排除。
+/// 清算（用户 2026-11-07 裁定，见 `card-support-questions.md`「本轮已自行确定、无需裁定的事项」）：我方随从单笔造成 3 点以上伤害
+/// 就排除，打在英雄身上被护甲吸收的部分也算；吸收量未知不排除。
 #[test]
 fn reckoning_counts_armor_absorbed_damage() {
     let damage = |target: i64, is_hero: bool, amount: i64, absorbed: Option<i64>| {

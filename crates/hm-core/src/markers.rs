@@ -1,7 +1,7 @@
 //! 卡牌机制标记与「可能牌池」整理。
 //!
-//! `clipPossibleCards` / `handBuffVMs` 在 TS 里用 `compareCardName`（ICU `zh-Hans-CN`
-//! 拼音定序）排序。本模块一律**由调用方传入卡名比较器**（`name_cmp`），
+//! 候选池按费用 → 卡名 → cardId 排序，手牌增益来源按卡名 → cardId 排序。
+//! 卡名采用 `zh-Hans-CN` 拼音序，比较器由调用方传入（`name_cmp`），
 //! 卡名序在 hm-core 内部由 [`crate::collate::compare_card_name`] 提供，hm-app 侧同。
 //! cardId 的次级定序一律码点序，直接写在函数里。
 
@@ -59,7 +59,7 @@ pub fn keyword_labels(
 
 /// 一张牌的机制标记，按 [`crate::types::TRACKED_MECHANICS`] 的顺序全部列出；紧凑布局由渲染层处理。
 ///
-/// 入参大小写不敏感（TS 先 `toUpperCase()`）。
+/// 入参大小写不敏感。
 pub fn mechanic_markers<S: AsRef<str>>(mechanics: &[S]) -> Vec<TrackedMechanic> {
     if mechanics.is_empty() {
         return Vec::new();
@@ -105,7 +105,7 @@ pub struct PossibleCardLite {
     pub cost: i64,
 }
 
-/// [`dedup_possible_cards`] 的输入行（TS 的 `{ id, name, cost, type? }`）。
+/// [`dedup_possible_cards`] 的输入行。
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct PossibleCardInput {
     pub id: String,
@@ -131,7 +131,7 @@ fn card_id_rank(id: &str) -> u8 {
 
 /// 按卡名去重、按「费用 → 卡名 → cardId」排序；不截断，界面拿到的就是全部候选。
 ///
-/// `name_cmp` 是卡名定序器（TS 的 `compareCardName`，ICU `zh-Hans-CN`）；
+/// `name_cmp` 是卡名定序器（`zh-Hans-CN` 拼音序，hm-core 内用 `crate::collate::compare_card_name`）；
 /// cardId 一律按码点序。
 pub fn dedup_possible_cards(
     cards: &[PossibleCardInput],
@@ -186,7 +186,7 @@ pub fn possible_pool_worth_showing(pool: &[PossibleCardLite], known_card_id: Opt
     true
 }
 
-/// 一张牌上最多展示的增益来源数（TS `handBuffVMs` 的 `slice(0, 8)`）。
+/// 一张牌上最多展示的增益来源数。
 pub const HAND_BUFF_MAX: usize = 8;
 
 /// 手牌增益来源行。

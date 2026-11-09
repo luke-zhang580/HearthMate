@@ -1,7 +1,7 @@
-//! 第十二轮 L4b：未来的时光流汇（`TIME_436t2`，「发现并召唤一条消耗 ≥5 的龙，并获取一张它的复制」）的 tracker 半——
+//! 未来的时光流汇（`TIME_436t2`，「发现并召唤一条消耗 ≥5 的龙，并获取一张它的复制」）的 tracker 半——
 //! 复制进手的身份 = **同一次使用**（同一个块）里**同一地标实体**刚召唤到场的随从（Firestone `cards/conflux-future.ts` 的
 //! `guessCardId` 在当前场上取最新的一个；我们以块代替）。块里没召唤（满场）、不在任何块里（重连快照重放）
-//! 都不绑。发现池（规则半）归 L1b，这里不测。对手侧做成单张候选（`OppHandCardVM.possibleCards`）；我方侧只留账
+//! 都不绑。发现池（规则半）不在这里测。对手侧做成单张候选（`OppHandCardVM.possibleCards`）；我方侧只留账
 //! （`SessionHistory::conflux_hand_guess`，身份本就可见）。两边的地标各记各的。
 
 use hm_core::cards_db::CardData;

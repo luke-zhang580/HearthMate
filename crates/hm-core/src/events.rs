@@ -1,14 +1,7 @@
-//! TS 侧是**判别联合**（discriminated union），判别键是 `type`：
+//! Power.log 事件的形状。
 //!
-//! ```ts
-//! export type PowerEvent =
-//!   | { type: 'gameStart'; synthesized?: boolean; … }
-//!   | { type: 'zone'; entityId: number; … }
-//!   | …;
-//! ```
-//!
-//! Rust 侧用 `#[serde(tag = "type")]` 的内部标签枚举表达，变体名是 `type` 字面量的
-//! 大驼峰形式（逐个 `rename` 回原字面量），变体字段与 TS 逐一对应。
+//! `PowerEvent` 是 `#[serde(tag = "type")]` 的内部标签枚举：JSON 里判别键是 `type`，变体名是
+//! `type` 字面量的大驼峰形式（经 `rename_all = "camelCase"` 回到原字面量）。
 //!
 //! 数字口径同 [`crate::types`]：实体 id / 玩家 id / 回合 / 计数一律 `i64`。
 //!
@@ -32,8 +25,6 @@ pub enum LiveDeckReveal {
 }
 
 /// Power.log 解析出的一条事件。
-///
-/// 变体顺序与 `powerLog.ts` 的联合顺序一致，便于逐条对照审阅。
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 #[serde(
     tag = "type",
@@ -124,11 +115,11 @@ pub enum PowerEvent {
         #[serde(default, skip_serializing_if = "Option::is_none")]
         card_type: Option<String>,
         /// CHANGE_ENTITY/TRANSFORMING_ENTITY 与本次区移动发生在同一定义块。
-        /// TS 声明为字面量 `true`：为假不序列化（与原先 `Option<bool>` 的 `None` 同形）。
+        /// 为假时省略字段，为真时序列化为 `true`。
         #[serde(skip_serializing_if = "std::ops::Not::not")]
         identity_changed: bool,
         /// 该区状态来自重连或合成快照的实体定义，而非实时移区。
-        /// TS 声明为字面量 `true`：为假不序列化。
+        /// 为假时省略字段，为真时序列化为 `true`。
         #[serde(skip_serializing_if = "std::ops::Not::not")]
         synthesized_snapshot: bool,
         /// 这次打出的 PLAY 块内嵌套了奥秘的 TRIGGER（法术反制等先于延迟发出的 ZONE=PLAY 到达）：
@@ -136,7 +127,7 @@ pub enum PowerEvent {
         #[serde(skip_serializing_if = "std::ops::Not::not")]
         secret_triggered_in_play: bool,
         /// 解析器附带的块上下文（块序号 / 发起方 / CREATOR 控制者 / 抽牌来源 / 打出目标 / 来源事实 /
-        /// 打出目标实体 / 块发起实体，B2-07 / CR-50 / B2-06 / R20 / 第十二轮）。
+        /// 打出目标实体 / 块发起实体）。
         /// **只在进程内流转**：不序列化、不进 `events.jsonl` 金标。
         #[serde(skip_serializing)]
         block_ctx: ZoneBlockCtx,
@@ -173,7 +164,6 @@ pub enum PowerEvent {
         zone: String,
         premium: i64,
         /// CHANGE_ENTITY / TRANSFORMING_ENTITY 改写身份，而非普通 SHOW 揭示。
-        /// TS 声明为字面量 `true`。
         #[serde(default, skip_serializing_if = "Option::is_none")]
         identity_changed: Option<bool>,
         /// 创建者卡牌 dbfId（CREATOR_DBID 标签）
@@ -186,7 +176,7 @@ pub enum PowerEvent {
 
     /// 斗蛐蛐（META_DATA Meta=JOUST）：双方各从牌库亮一张，随后放回。
     ///
-    /// 身份因此已知、位置未知——对手牌库知识模型（L3）的一条来源。
+    /// 身份因此已知、位置未知——对手牌库知识模型的一条来源。
     Joust {
         entity_id: i64,
         card_id: String,
@@ -207,8 +197,8 @@ pub enum PowerEvent {
 
     /// 手牌 / 牌库计数。
     ///
-    /// TS 是 `Record<number, number>`（玩家 id → 张数），JSON 里键必然是字符串
-    /// （`{"1":3}`）。这里**有意**用 `IndexMap<String, i64>` 而不是 `IndexMap<i64, i64>`：
+    /// 玩家 id → 张数；JSON 里键是字符串（`{"1":3}`）。这里**有意**用 `IndexMap<String, i64>`
+    /// 而不是 `IndexMap<i64, i64>`：
     /// `#[serde(tag = "type")]` 的内部标签枚举要先把整条记录缓冲成 `serde::__private::Content`
     /// 才能读出判别键，而缓冲后的 map 键是 `Content::String`，无法再按 `i64` 解读
     /// （报 `invalid type: string "1", expected i64`）。键的整数语义由调用方
@@ -342,7 +332,6 @@ pub enum PowerEvent {
     /// 回溯（Rewind）日志标记。USED_REWIND 也出现在重新结算后的定义中，
     /// 单独的标记不能代表整回合都在重放；真正撤销由 ActionRollback 指定。
     /// `source` 是识别依据：`GAME_RESET`（块）/ `RESET_GAME`（行）/ `USED_REWIND`（标签）。
-    /// Rust 新增（TS 联合里没有）。
     Rewind { source: String },
 
     /// 顶层 PLAY 开始前的状态边界，包括尚未揭示的对手卡牌和英雄技能。
@@ -358,7 +347,7 @@ pub enum PowerEvent {
     /// `controller` 是块开始时发起者的控制者；`target_entity_id` 是 `BLOCK_START` 的 `Target=`
     /// 实体（`Target=0` / 缺省 → 缺省）；`hand_positions` 是块结束时该控制者手牌各实体的
     /// `(实体 id, ZONE_POSITION)` 快照（取解析器实体表而非 tracker，按站位、实体 id 排序；
-    /// 站位缺失或畸形记 0）。战棋不发。Rust 新增（TS 联合里没有）。
+    /// 站位缺失或畸形记 0）。战棋不发。
     PowerBlockEnd {
         entity_id: i64,
         card_id: String,
@@ -643,7 +632,7 @@ pub const MINION_MANA_SPENT_TAG: &str = "HM_MINION_MANA_SPENT";
 ///   升级酒馆按钮），不是牌。
 pub const PLAY_MANA_SPENT_TAG: &str = "HM_PLAY_MANA_SPENT";
 
-/// `PowerEvent::Discover` 的一个候选（TS 的内联对象 `{ entityId, cardId }`）。
+/// `PowerEvent::Discover` 的一个候选（实体 id + 卡号）。
 #[derive(Debug, Clone, PartialEq, Default, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct DiscoverChoice {
@@ -659,7 +648,7 @@ impl PowerEvent {
         map.get(&player_id.to_string()).copied()
     }
 
-    /// 判别值（= TS 里的 `type` 字面量）。
+    /// 判别值（JSON 里的 `type` 字面量）。
     #[must_use]
     #[cfg(test)]
     fn kind(&self) -> &'static str {
@@ -933,7 +922,7 @@ mod tests {
         assert_eq!(serde_json::from_str::<PowerEvent>(&s).expect("回读"), ev);
     }
 
-    /// 第十二轮的两个新变体：字段名 camelCase、站位快照是 `[实体 id, 站位]` 对的数组、
+    /// `PowerBlockEnd` / `SubSpellEnd` 两个变体：字段名 camelCase、站位快照是 `[实体 id, 站位]` 对的数组、
     /// 缺省的目标不出现在输出里；两边都能读回。
     #[test]
     fn round12_block_events_roundtrip() {

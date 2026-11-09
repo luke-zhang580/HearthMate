@@ -1,4 +1,4 @@
-//! 构筑追踪器的单点回归（2026-09-22 改进计划 §2.2 的 CR-10 / 13 / 47 / 48 / 49）。
+//! 构筑追踪器的单点回归。
 //!
 //! 每条先按旧行为写成红测，再修到绿。区移动经 [`PowerLogParser`] 产生后喂 [`Tracker`]，
 //! 其它事件（换控 / 揭示 / 回合）仍可直接构造；断言会话字段或 VM，出问题时能直接指到分支。
@@ -208,7 +208,7 @@ fn cr10_bounced_opp_card_is_not_marked_created() {
     assert_eq!(t.cs.played.opp.get("A"), Some(&2));
 }
 
-/// CR-10 对照：真生成的牌（CREATED→HAND）重打照常计。
+/// 对照：真生成的牌（CREATED→HAND）重打照常计。
 #[test]
 fn cr10_created_opp_card_still_counts() {
     let (mut t, mut p) = begun(tracker(vec![card("A", 11, "MINION")]), "");
@@ -263,7 +263,7 @@ fn cr13_control_change_does_not_double_debit() {
     assert_eq!(opp_remaining(&t, 11), 1);
 }
 
-/// CR-13 对照：原卡组牌换控照常扣一次。
+/// 对照：原卡组牌换控照常扣一次。
 #[test]
 fn cr13_control_change_of_original_opp_deck_card_debits_once() {
     let mut t = started(vec![card("A", 11, "MINION")]);
@@ -416,7 +416,7 @@ fn cr48_known_secret_is_excluded_from_unknown_candidates() {
 
 /* ────────────────────────────── */
 
-/// 客户端内断线重连（L2）同一局重打 CREATE_GAME + 全量快照。快照重放不得覆盖对手手牌的
+/// 客户端内断线重连同一局重打 CREATE_GAME + 全量快照。快照重放不得覆盖对手手牌的
 /// 入手回合与来源、我方入手回合、对手奥秘排除集，也不得重复计对手召唤。
 #[test]
 fn cr45_l2_snapshot_replay_keeps_live_model() {
@@ -565,7 +565,7 @@ fn cr46_countered_spell_does_not_eliminate_other_secrets() {
     );
 }
 
-/// CR-46 对照：正常施放照常排除。
+/// 对照：正常施放照常排除。
 #[test]
 fn cr46_resolved_spell_still_eliminates() {
     let (mut t, mut p) = secret_tracker();

@@ -1,4 +1,4 @@
-//! 第十二轮消费侧：块发起实体、PLAY 目标实体与 `SUB_SPELL_END`。
+//! 块发起实体、PLAY 目标实体与 `SUB_SPELL_END` 的消费侧。
 //! 解析器已转发 `block_source_entity` / `play_target_entity` / `subSpellEnd`；本文件只测
 //! tracker 怎么用它们：黑角 `CATA_720` 的烧牌账、宝石囤积者 `CATA_897` 的弃牌身份、遗宝挖掘工 `TLC_109`
 //! 的同稀有度发现池、恶念变异体 `CATA_697` 的复制身份。每族一条正例、一条「信息不足不猜」。
@@ -624,7 +624,7 @@ fn mutant_copy_stays_unknown_when_the_target_is_hidden() {
 /* ───────────────────── 历史缺口 / 来源过滤 / 身份时刻 / 重放与回溯 ───────────────────── */
 
 /// 三本账都是按事件累计的历史：客户端内重连之后，不带实体的汇总整块不出（缺口期间打出的那只整条缺失，汇总
-/// 清单不能当完整的给，与通用弃牌池 H-117 同口径）；带实体的悬停只看那一只，它的战吼在缺口前记完整了，照常给。
+/// 清单不能当完整的给，与通用弃牌池「缺口后机制池不出」同口径）；带实体的悬停只看那一只，它的战吼在缺口前记完整了，照常给。
 #[test]
 fn summaries_hide_after_a_history_gap_while_per_entity_hovers_stay() {
     let mut t = tracker();

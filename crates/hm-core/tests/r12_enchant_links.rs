@@ -1,5 +1,5 @@
-//! 第十二轮第 9 / 13 族（`card-support-questions.md` Q27）：饥饿古树 `EDR_494` 吃过的随从、
-//! 霜之哀伤 `RLK_086` / `CORE_RLK_086` 杀过的随从——按宿主收集附魔（`EDR_494e` / `ICC_314t1e`），
+//! 饥饿古树 `EDR_494` 吃过的随从、霜之哀伤 `RLK_086` / `CORE_RLK_086` 杀过的随从（`card-support-questions.md`
+//! Q27）——按宿主收集附魔（`EDR_494e` / `ICC_314t1e`），
 //! 经 `TAG_SCRIPT_DATA_NUM_1` 反查被吃 / 被杀实体的卡号。解析器已转发 `ATTACHED` 与 `NUM_1`，
 //! 本文件只测消费侧；全部事件由场景行经解析器产生。
 

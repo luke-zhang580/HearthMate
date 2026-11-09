@@ -1,4 +1,4 @@
-//! R12 L4a：越时因果（`TIME_061`，战吼：倒转你的牌库排序）打出后，打出方牌库的顶 / 底位置标记整体反转。
+//! 越时因果（`TIME_061`，战吼：倒转你的牌库排序）打出后，打出方牌库的顶 / 底位置标记整体反转。
 //!
 //! 场景行经 [`PowerLogParser`] 产生事件喂 [`Tracker`]。位置情报的两种表示都覆盖：
 //! `ZONE_POSITION` 序号（`Index(n)`，1 = 顶，等于张数 = 底）与效果显式置顶 / 置底（`Named`，
@@ -101,7 +101,7 @@ fn frame_up_top(t: &mut Tracker, p: &mut PowerLogParser, copy: i64, original: i6
     t.feed_power_events(&ev, false, true);
 }
 
-/// 我方牌库的全部位置情报都已作废、身份仍在（拿不准就清掉）。
+/// 我方牌库的全部位置情报都已作废，身份仍在。
 fn assert_my_marks_cleared(t: &Tracker) {
     assert!(edge(t, true, Top).is_empty(), "顶标记清掉");
     assert!(edge(t, true, Bottom).is_empty(), "底标记清掉");
@@ -516,7 +516,7 @@ fn a_history_gap_voids_the_marks_instead_of_flipping() {
     log(&mut t, &mut p0, "@41 ZONE_POSITION=1\n@43 ZONE_POSITION=3");
     assert_eq!(edge(&t, true, Top), ["X"]);
     // 客户端内重连：同一局重打 CREATE_GAME（STEP 已是 MAIN_ACTION）+ 全量快照（库牌是暗牌、手里越时因果可见），
-    // 解析器按重连起局；H-157 的钩子作废断线前的位置情报、身份保留
+    // 解析器按重连起局；重连钩子作废断线前的位置情报、身份保留
     let mut p = PowerLogParser::new();
     let events = scenario::lines(
         &mut p,

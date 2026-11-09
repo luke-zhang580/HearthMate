@@ -1,10 +1,11 @@
 //! cardId 归一化。
 //!
-//! D-17 的唯一实现：别处不得再写 `replace(/^(CORE_|VAN_)/i, '')` 或自造多键查找。
+//! 系列前缀剥除与多键查找统一使用本模块重导出的函数，避免调用方自造归一化口径。
 //!
-//! r15 起 [`crate::card_id::strip_set_prefix`] / [`crate::card_id::card_id_lookup_keys`] 定义在 [`hm_contract::card_id`]（纯函数、可编到 wasm32），
-//! 这里重导出，宿主全部调用点照旧走 `hm_core::card_id::…`；`hm-ui`（只依赖 hm-contract）直接调同一份，
-//! 不再自己平移。逐值用例在 hm-contract `card_id::tests`，本模块的两条同名用例留作「重导出仍是这一口径」的守卫。
+//! [`crate::card_id::strip_set_prefix`] / [`crate::card_id::card_id_lookup_keys`]
+//! 定义在 [`hm_contract::card_id`]（纯函数、可编到 wasm32），这里重导出。
+//! 宿主经 `hm_core::card_id` 调用，`hm-ui` 直接调用 hm-contract 中的同一实现。
+//! 逐值用例在 hm-contract `card_id::tests`，本模块的同名用例验证重导出仍遵循同一口径。
 
 use std::sync::OnceLock;
 
@@ -28,11 +29,10 @@ pub fn is_the_coin(card_id: &str) -> bool {
     coin_re().is_match(id)
 }
 
-/// TS 的 `/^(?:[A-Z][A-Z0-9]*_)(?:EVENT_)?COIN\d*$/i`。
+/// 幸运币皮肤的卡号形状：`<系列>_COIN[n]` / `<系列>_EVENT_COIN[n]`（数字可省，系列段以字母开头；大小写不敏感）。
 fn coin_re() -> &'static Regex {
     static RE: OnceLock<Regex> = OnceLock::new();
     RE.get_or_init(|| {
-        // 正则字面量与 TS 逐字符一致；`(?i)` 对应 TS 的 `/i`。
         Regex::new(r"(?i)^(?:[A-Z][A-Z0-9]*_)(?:EVENT_)?COIN\d*$").expect("内置正则必然可编译")
     })
 }
@@ -53,7 +53,7 @@ pub fn group_id_set<S: AsRef<str>>(ids: &[S]) -> indexmap::IndexSet<String> {
 
 #[cfg(test)]
 mod tests {
-    // `strip_set_prefix` / `card_id_lookup_keys` 经 `super` 取的是重导出（r15 起定义在 hm-contract）：这两条锁的是
+    // `strip_set_prefix` / `card_id_lookup_keys` 经 `super` 取的是重导出（定义在 hm-contract）：这两条锁的是
     // 宿主路径 `hm_core::card_id::…` 仍指向同一口径；逐值向量在 hm-contract `card_id::tests`。
     use super::{card_id_lookup_keys, is_the_coin, strip_set_prefix};
 
@@ -65,7 +65,7 @@ mod tests {
         assert_eq!(strip_set_prefix("EX1_609"), "EX1_609");
         assert_eq!(strip_set_prefix("CORE"), "CORE");
         assert_eq!(strip_set_prefix(""), "");
-        // 只剥一次（TS 的 `replace` 非全局）
+        // 只剥一次，不循环剥
         assert_eq!(strip_set_prefix("CORE_VAN_X"), "VAN_X");
     }
 

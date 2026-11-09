@@ -117,7 +117,7 @@ fn friendly_game_as_player_two_with_reveal_before_names_is_recorded() {
     assert!(local_resolved, "揭示证据在前、名字在后且本地槽被命名：可信");
 }
 
-/// CR-09 对照：本地 1 号位的同一行序原本就能记（名字 1 号先到、与揭示一致即升级）。
+/// 对照：本地 1 号位的同一行序原本就能记（名字 1 号先到、与揭示一致即升级）。
 #[test]
 fn friendly_game_as_player_one_with_reveal_before_names_is_recorded() {
     let reveal_p1: &[&str] = &[
@@ -132,7 +132,7 @@ fn friendly_game_as_player_one_with_reveal_before_names_is_recorded() {
     assert!(local_resolved);
 }
 
-/// CR-09 回归护栏：名字先到（旧行序）时交叉校验冲突仍然不记战绩（L-01 不变）。
+/// 回归护栏：名字先到（旧行序）时交叉校验冲突仍然不记战绩。
 #[test]
 fn names_first_then_conflicting_reveal_still_blocks_recording() {
     let setup: &[&str] = &[MULLIGAN];

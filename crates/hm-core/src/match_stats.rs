@@ -19,10 +19,10 @@ pub const WR_TONE_HIGH_MIN: f64 = 56.0;
 /// 胜率色阶的「中」下限（含）：≥45 中，其余低。
 pub const WR_TONE_MID_MIN: f64 = 45.0;
 
-/// 胜率（0–100）→ 色阶（TS `src/shared/arena.ts` 的 `arenaOfferWrTone`，渲染层 `wrTone`）。
+/// 胜率（0–100）→ 色阶。
 ///
 /// 竞技场选牌 / 参考榜 / 职业梯队、卡组战绩胶囊、战绩分桶条、分享图胜率条共用这一处阈值；
-/// 渲染层按 [`WrTone`] 的字面量直接挂类名，不再自己比 56 / 45。`NaN` 与 TS 一样落到「低」
+/// 渲染层按 [`WrTone`] 的字面量直接挂类名，不再自己比 56 / 45。`NaN` 落到「低」
 /// （两次比较都不成立）。
 #[must_use]
 pub fn wr_tone(wr: f64) -> WrTone {
@@ -51,9 +51,8 @@ mod tests {
     use super::*;
     use serde_json::json;
 
-    /// 胜率色阶与 TS `arenaOfferWrTone` 同一组输入逐条对拍（`src/test/sharedModules.test.ts`
-    /// 「IR-G3-02：竞技场选牌胜率色阶」）；分享图胜率条的 56 / 55 / 45 / 44 四点
-    /// （`shareRateColor` = 高 ok / 中 muted / 低 err）一并锁住。
+    /// 胜率色阶在阈值两侧逐点锁住（含 `NaN` 落「低」）；分享图胜率条的 56 / 55 / 45 / 44 四点
+    /// （高 ok / 中 muted / 低 err）一并锁住。
     #[test]
     fn wr_tone_matches_ts_arena_offer_wr_tone() {
         for (wr, tone) in [

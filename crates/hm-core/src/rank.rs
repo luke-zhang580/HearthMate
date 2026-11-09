@@ -1,6 +1,6 @@
 //! 天梯段位徽章 → 可读段位。
 //!
-//! 原在 `hm-data` 的 `matches::record`；WP-2C W3 / P3-1 下沉到这里，好让 `hm-domain` 的状态页
+//! 原在 `hm-data` 的 `matches::record`；下沉到这里，好让 `hm-domain` 的状态页
 //! （不许依赖 `hm-data`）与 `hm-data` 的战绩摘要共用同一份口径。`hm_data::matches::record::{rank_label,
 //! RANK_STAR_LEVEL_MAX}` 经 `pub use` 照旧可用；逐条用例仍在 `hm-data` 的 `matches::record` 测试里。
 
@@ -9,9 +9,9 @@ use crate::types::{RankLabelVM, RankMedal, RankTier};
 /// StarLevel 的上界：1 = 青铜 10 … 50 = 钻石 1。也是 [`RankMedal::star_scale`] 唯一认的值。
 pub const RANK_STAR_LEVEL_MAX: i64 = 50;
 
-/// 段位徽章 → 可读段位（TS `src/shared/matches.ts` 的 `rankMedalParts`，WASM 批 2 起
-/// 由宿主算好随战绩摘要下发）：传说名次优先；StarLevel 1 = 青铜 10 … 50 = 钻石 1。缺值 / 越界（含
-/// 「传说但没名次」的 51）返回 `None`，不凭空编段位。旧版本夹过 `stars` 的记录读盘时已整枚丢弃
+/// 段位徽章 → 可读段位（由宿主算好随战绩摘要下发）：传说名次优先；StarLevel 1 = 青铜 10 … 50 = 钻石 1。缺值 / 越界（含
+/// 「传说但没名次」的 51）返回 `None`，不凭空编段位。读盘时没有有效 `starScale` 的旧 `stars`
+/// 会丢弃，`league` / `legend` 保留；三项全缺时才省略整枚段位
 /// （`hm_data::matches::record::sanitize_match_rank`）。
 #[must_use]
 pub fn rank_label(rank: &RankMedal) -> Option<RankLabelVM> {

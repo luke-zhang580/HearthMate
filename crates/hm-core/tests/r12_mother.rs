@@ -1,4 +1,4 @@
-//! 第十二轮 L5a：纯净圣母（`BE_036`）给对手手牌的费用修正（Firestone
+//! 纯净圣母（`BE_036`）给对手手牌的费用修正（Firestone
 //! `services/cards/mother.ts` `powerEnd`）。
 //!
 //! 对手手牌收不到 `COST`、附魔 `BE_036e2` 对手侧没有卡号，宿主按 POWER 块结束事件（`powerBlockEnd`）里的

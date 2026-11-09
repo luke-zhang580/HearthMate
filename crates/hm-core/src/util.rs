@@ -11,7 +11,7 @@ use sha2::{Digest as _, Sha256};
 
 /// SHA-256 的小写十六进制摘要。
 ///
-/// `matchSourceKey` / `legacy:` 战绩键都靠它与 TS 逐字节一致（老用户升级后按键去重），
+/// `matchSourceKey` / `legacy:` 战绩键都靠它与旧版数据逐字节一致（老用户升级后按键去重），
 /// 口径锁在 FIPS 180-4 的官方向量上（见单测）。
 #[must_use]
 pub fn sha256_hex(data: &[u8]) -> String {

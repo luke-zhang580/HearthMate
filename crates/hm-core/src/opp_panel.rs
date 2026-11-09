@@ -4,9 +4,7 @@
 //! 宿主帧装配在锁外调用，将投影写入 `AppState.oppPanel`；原型云胜率由 [`crate::opp_panel::cloud_wr_of`] 给出。
 //! 只依赖对局快照的字段计算定义在 [`crate::game_view`]；Tracker 直接依赖该纯计算模块，不经过宿主面板。
 //!
-//! 契约类型定义在 `hm_contract::opp_panel`。本模块对应历史 TS 的
-//! `overlayConstructed/opp.ts`、`shared/lookup.ts` 与 `overlayMath.ts` 的云切片标签；
-//! 卡名、图标、逐行文案排列等仍由渲染层读取语义字段后拼装。
+//! 契约类型定义在 `hm_contract::opp_panel`；卡名、图标、逐行文案排列等由渲染层读取语义字段后拼装。
 
 pub use hm_contract::opp_panel::*;
 
@@ -21,8 +19,8 @@ use hm_contract::jsfmt::{is_js_space, js_to_fixed};
 
 /* ─────────────────────────── 原型 → 云端环境胜率 ─────────────────────────── */
 
-/// TS `lookupArchetypeStat` 的三级回退：精确 → 全小写 → 小写后每段空白改一个连字符；不反向猜 slug。
-/// 键存在就算命中（值是什么由调用方判），与 TS `Object.hasOwn` 同口径（`0` / 空值不穿透到下一级）。
+/// 原型名查云端表的三级回退：精确 → 全小写 → 小写后每段空白改一个连字符；不反向猜 slug。
+/// 键存在就算命中（值是什么由调用方判）：`0` / 空值不穿透到下一级。
 fn lookup_archetype_entry<'m>(
     name: &str,
     map: &'m serde_json::Map<String, Value>,
@@ -115,7 +113,7 @@ pub struct CloudSlice<'a> {
     pub time: &'a str,
 }
 
-/// 对象里一个字符串字段；缺 / 不是字符串按空串（TS 把空值写成 `''`）。
+/// 对象里一个字符串字段；缺 / 不是字符串按空串。
 fn str_field<'v>(obj: &'v serde_json::Map<String, Value>, key: &str) -> &'v str {
     obj.get(key).and_then(Value::as_str).unwrap_or("")
 }
@@ -158,11 +156,11 @@ pub fn opp_panel_vm(input: &OppPanelInput<'_>) -> OppPanelVM {
     let sections = OppPanelSectionsVM {
         // 普通模式只回答「对手打出过什么」：奥秘候选搬去贴屏浮窗
         secrets: flags.expert && flags.show_secrets,
-        // TS `gravePanelVisible`：墓地不是专家专属，普通模式（含「简洁」档）必显
+        // 墓地不是专家专属，普通模式（含「简洁」档）必显
         grave: !flags.expert || flags.show_grave,
         effects: flags.show_effects,
         play_order: flags.show_play_order,
-        // TS `oppDeckGuessVisible`
+        // 推测段：开关开着，且导入了对手卡组或有逐张推测
         guess: flags.show_opp_deck_guess && (opp.deck_imported || has_guess),
     };
     // 宿主给了逐张概率 = 这一段是推测，不让百分比冒充确定结论
@@ -178,7 +176,7 @@ pub fn opp_panel_vm(input: &OppPanelInput<'_>) -> OppPanelVM {
         mulligan,
         alerts: opp_alerts(opp, sections.guess),
         ingest_alerts: ingest_alerts(input.ingest),
-        // TS 只在推测段显示时建这枚分节标题
+        // 只在推测段显示时建这枚分节标题
         guess_tip: if sections.guess {
             guess_tip(opp, guess_inferred)
         } else {
@@ -190,7 +188,7 @@ pub fn opp_panel_vm(input: &OppPanelInput<'_>) -> OppPanelVM {
     }
 }
 
-/// 对手面板自己的告警（TS `opp.ts` `buildOppBody` 657–660）：牌库推测段显示时，导入了对手卡组但模型不可信 →
+/// 对手面板自己的告警：牌库推测段显示时，导入了对手卡组但模型不可信 →
 /// 「推算不可靠」（warn，与卡组面板的牌库模型污染告警同档，不用「未知」档，不再在列表里占一行
 /// `.placeholder`，合并进告警行）。
 fn opp_alerts(opp: &OppVM, guess_shown: bool) -> Option<Vec<PanelAlertVM>> {
@@ -202,15 +200,15 @@ fn opp_alerts(opp: &OppVM, guess_shown: bool) -> Option<Vec<PanelAlertVM>> {
     })
 }
 
-/// 对手面板要带的整局告警（TS `opp.ts` `oppIngestAlerts` 124–134 → `ingestAlertKeys`；排序同 `renderAlertLine` 的
-/// `ALERT_RANK`）。「接不接」（独立对手窗 / 卡组面板被热键收起）是窗口里的会话状态，留给渲染层；这里恒按本帧事实给。
+/// 对手面板要带的整局告警（`IngestAlertFlags::alerts` 给的几条，按卡组面板同一份 `sort_alerts` 排序）。
+/// 「接不接」（独立对手窗 / 卡组面板被热键收起）是窗口里的会话状态，留给渲染层；这里恒按本帧事实给。
 fn ingest_alerts(ingest: IngestAlertFlags) -> Option<Vec<PanelAlertVM>> {
     let mut alerts = ingest.alerts();
     sort_alerts(&mut alerts);
     (!alerts.is_empty()).then_some(alerts)
 }
 
-/// 牌库推测分节标题的键值提示（TS `opp.ts` `buildOppBody` 606–627 的 `sepTip`）：「推测」时给依据
+/// 牌库推测分节标题的键值提示：「推测」时给依据
 /// （本机样本局数 > 0 写复数句，否则「核心牌先验」）。原型只给确定结论，没有置信度行。
 fn guess_tip(opp: &OppVM, inferred: bool) -> Option<Vec<OppKvRowVM>> {
     let archetype = opp.archetype.as_ref();
@@ -286,7 +284,7 @@ const CLOUD_FORMAT_I18N: [(&str, &str); 4] = [
     ("twist", "ft.FT_TWIST"),
 ];
 
-/// TS `cloudSliceLabel` / `cloudFormatLabel`：空值写空串；表里有的走文案键（缺键回退原文），没有的原样。
+/// 切片值 → 文案：空值写空串；表里有的走文案键（缺键回退原文），没有的原样。
 fn table_label(table: &[(&str, &str)], value: &str) -> UiText {
     if value.is_empty() {
         return UiText::raw("");
@@ -297,8 +295,8 @@ fn table_label(table: &[(&str, &str)], value: &str) -> UiText {
     }
 }
 
-/// 头部副标题：chip（§6.7 行 2：职业 / 昵称 / 疑似套路 / 历史交手；放不下时先删推断类，职业 / 昵称是对局事实，
-/// 留到最后——D2-04）与完整提示（各段 ` · ` 连接，存疑说明、云端环境胜率与切片各占一行）。
+/// 头部副标题：chip（职业 / 昵称 / 疑似套路 / 历史交手；放不下时先删推断类，职业 / 昵称是对局事实，
+/// 留到最后）与完整提示（各段 ` · ` 连接，存疑说明、云端环境胜率与切片各占一行）。
 fn header(opp: &OppVM, slice: Option<CloudSlice<'_>>) -> (Vec<OppSubChipVM>, Option<UiText>) {
     let mut chips = Vec::new();
     let mut parts = Vec::new();
@@ -394,7 +392,7 @@ fn hand_head(opp: &OppVM) -> (Option<UiText>, Option<UiText>) {
     (count, mulligan)
 }
 
-/// 奥秘助手区块（TS `secretSection` + `renderSecretCandidates` 的显示门）。
+/// 奥秘助手区块（标题与贴屏浮窗的显示门）。
 ///
 /// - 演示数据：不在对局、开了预览、又没有真实奥秘——标题加「(预览示例)」；
 /// - 竞技场局：候选按本赛季竞技场池收，标题加「(竞技场池)」说明口径与天梯不同；
@@ -485,7 +483,7 @@ mod tests {
         }
     }
 
-    /* ── 原型 → 云端胜率：sharedModules.test.ts「IR-G3-02 / IR-G3-01」逐条平移 ── */
+    /* ── 原型 → 云端胜率 ── */
 
     fn stat(wr: f64, n: i64) -> CloudArchetypeStat {
         CloudArchetypeStat { wr, n }
@@ -732,7 +730,7 @@ mod tests {
         assert_eq!((vm.hand_count, vm.mulligan), (None, None));
     }
 
-    /* ── 区块显隐：overlayCounters.test.ts（gravePanelVisible / oppDeckGuessVisible）+ buildOppBody ── */
+    /* ── 区块显隐 ── */
 
     #[test]
     fn sections_follow_mode_and_switches() {
@@ -821,10 +819,9 @@ mod tests {
         assert!(!opp_panel_vm(&input(&imported_with_prob, &game, all_on)).guess_inferred);
     }
 
-    /* ── r14 告警行：opp.ts `buildOppBody` 657–660（推算不可靠）+ 124–134 `oppIngestAlerts`（整局告警） ── */
+    /* ── 告警行：「推算不可靠」+ 整局告警 ── */
 
-    /// 「推算不可靠」：推测段显示（`oppDeckGuessVisible`）、导入了对手卡组、模型不可信三者同时才有；色档 warn。
-    /// 平移 `overlayOppDom` 的 opp.ts 末尾分支。
+    /// 「推算不可靠」：推测段显示、导入了对手卡组、模型不可信三者同时才有；色档 warn。
     #[test]
     fn unreliable_guess_alert_needs_shown_imported_and_unreliable() {
         let game = GameVM::default();
@@ -853,7 +850,7 @@ mod tests {
             opp_panel_vm(&input(&reliable, &game, guess_on)).alerts,
             None
         );
-        // 推测段关着（showOppDeckGuess 关）：段不出、告警也不出（TS 在段内 push）
+        // 推测段关着（showOppDeckGuess 关）：段不出、告警也不出（告警只随段出）
         assert_eq!(
             opp_panel_vm(&input(&imported, &game, OppPanelFlags::default())).alerts,
             None
@@ -869,10 +866,9 @@ mod tests {
         );
     }
 
-    /// 整局告警：`ingestAlertKeys` 出处序（本地玩家未解析 err → 追赶丢事件 warn → 日志摄入异常 err）按
-    /// `ALERT_RANK` 稳定排好（err 两条保持出处序在前、warn 在后），与 `DeckPanelVM.alerts` 里那三条逐字相同；
-    /// 一条都没有时缺省。平移 `overlayR5Dom` IR-F-07-r1 / `overlaySoloEntryDom` IR-F-07 的告警内容
-    /// （接不接归渲染层）。
+    /// 整局告警：三条按出处序（本地玩家未解析 err → 追赶丢事件 warn → 日志摄入异常 err）经 `sort_alerts`
+    /// 稳定排好（err 两条保持出处序在前、warn 在后），判定输入与卡组面板是同一份 `IngestAlertFlags`；
+    /// 一条都没有时缺省（接不接归渲染层）。
     #[test]
     fn ingest_alerts_are_ranked_and_match_the_deck_panel_three() {
         let game = GameVM::default();
@@ -931,7 +927,7 @@ mod tests {
         assert_eq!(IngestAlertFlags::of(&live, &hs), all);
     }
 
-    /* ── r14 推测分节提示：opp.ts `buildOppBody` 606–627 的 `sepTip` ── */
+    /* ── 推测分节提示 ── */
 
     /// 「推测」行：本机样本局数 > 0 写 `fmtPlural('overlay.guessBasis', games)`，否则 `overlay.guessBasisCore`；
     /// 不是推测、或推测段不显示时缺省。原型只给确定结论，没有置信度行。
@@ -999,7 +995,7 @@ mod tests {
         );
     }
 
-    /* ── 奥秘助手：overlayCounters.test.ts「secretsUseDemo」+ secretSection 标题 + overlayBoard 浮窗门 ── */
+    /* ── 奥秘助手：演示数据 + 标题 + 贴屏浮窗门 ── */
 
     #[test]
     fn secrets_demo_only_out_of_game_with_preview() {
@@ -1057,7 +1053,7 @@ mod tests {
         let live = SecretVM {
             count: 2,
             candidates: vec![cand("b", true), cand("a", false)],
-            // 全部奥秘的池都算得出：宿主给出 x（H-110 起面板不再按候选表重算）
+            // 全部奥秘的池都算得出：宿主给出 x（面板不按候选表重算）
             possible_count: Some(1),
             ..SecretVM::default()
         };

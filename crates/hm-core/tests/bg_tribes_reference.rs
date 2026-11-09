@@ -1,14 +1,11 @@
-//! 战棋部落 `TAG_RACE` 整型 ↔ `@firestone-hs/reference-data` 的 `Race` 枚举对拍（
-//! r15 台账 G52 / G53）。
+//! 战棋部落 `TAG_RACE` 整型 ↔ `@firestone-hs/reference-data` 的 `Race` 枚举对拍（台账 G52 / G53）。
 //!
-//! 原先由 `src/test/bgTribes.test.ts` 直接 `import { Race } from '@firestone-hs/reference-data'` 对拍
-//! Rust 的 [`BG_TAG_RACE_INT`]；npm 一退场，那条对拍就断了。这里改读仓库内夹具
-//! `tests/fixtures/reference-data-race.json`：该包 3.0.211 版 `dist/enums/race.js` 的 `Race` 枚举原样固化，
-//! 出处（包名、版本、文件、文件 sha256）写在夹具的 `source` 段。Rust 用例不再依赖 `node_modules`。
+//! [`BG_TAG_RACE_INT`] 对拍的对象是仓库内夹具 `tests/fixtures/reference-data-race.json`：该包 3.0.211 版
+//! `dist/enums/race.js` 的 `Race` 枚举原样固化，出处（包名、版本、文件、文件 sha256）写在夹具的 `source` 段；
+//! 用例不依赖任何外部包。
 //!
-//! TS 用例在删 TS 之前照旧保留（直接读 npm 包），两边并存期间口径一致：同一张 Rust 表、同一份
-//! `Race` 枚举、同样的断言（「每个有整型的部落正查 / 反查都对得上」「映射表覆盖全部有整型的部落」
-//! 「畸变是 126」「无整型登记表里的部落在枚举里确实没有整型」）。
+//! 断言四条：「每个有整型的部落正查 / 反查都对得上」「映射表覆盖全部有整型的部落」「畸变是 126」
+//! 「无整型登记表里的部落在枚举里确实没有整型」。
 //!
 //! # 刷新夹具（升级 reference-data 时，手工）
 //!
@@ -55,12 +52,12 @@ fn race_table() -> Vec<(String, i64)> {
         .collect()
 }
 
-/// TS 的 `Race[name]`。
+/// 枚举正查：名字 → 整型。
 fn race_int(table: &[(String, i64)], name: &str) -> Option<i64> {
     table.iter().find(|(k, _)| k == name).map(|(_, n)| *n)
 }
 
-/// TS 数字枚举的反查 `Race[n]`：同一整型有多个名字时后声明的覆盖先声明的（JS 赋值顺序）。
+/// 枚举反查：整型 → 名字；同一整型有多个名字时后声明的覆盖先声明的（枚举源文件里反向映射按声明序赋值）。
 fn race_name(table: &[(String, i64)], n: i64) -> Option<&str> {
     table
         .iter()
@@ -99,7 +96,7 @@ fn fixture_names_its_source_and_holds_the_whole_enum() {
     }
 }
 
-/// B-17（G52）：Rust `BG_TAG_RACE_INT` 与 reference-data `Race` 逐值一致——
+/// G52：Rust `BG_TAG_RACE_INT` 与 reference-data `Race` 逐值一致——
 /// 正查 `Race[race] == n`、反查 `Race[n] == race`；映射表覆盖全部有整型的部落。
 #[test]
 fn b17_tag_race_ints_match_reference_data() {
@@ -119,9 +116,9 @@ fn b17_tag_race_ints_match_reference_data() {
     );
 }
 
-/// CR-16 / B3-17（G53，原 `bgTribes.test.ts` 的宿主那一半）：畸变进白名单，reference-data 3.0.211 起
+/// G53：畸变进白名单，reference-data 3.0.211 起
 /// `TAG_RACE` 整型 126、已补进 Rust 映射；「无整型」登记表里的部落在枚举里确实还没有整型（有了就该补进
-/// `BG_TAG_RACE_INT`）。`tribesForDisplay` 的那一句属渲染层，不在这里。
+/// `BG_TAG_RACE_INT`）。显示用的部落名列表属渲染层，不在这里测。
 #[test]
 fn cr16_aberration_is_126_and_unmapped_tribes_have_no_int() {
     let table = race_table();

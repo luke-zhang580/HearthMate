@@ -1,12 +1,12 @@
-//! 第十二轮基线审阅（`baseline-7b8156dc` 的 B1 / B2 报告）修正的场景用例：
+//! 基线审阅修正的场景用例：
 //!
-//! * **H-118**：战吼专属的状态费用 / 相对费用池（`battlecryOnly: true`）只认还在手里的来源实体；
+//! * 战吼专属的状态费用 / 相对费用池（`battlecryOnly: true`）只认还在手里的来源实体；
 //!   来源在场 / 阵亡后战吼已结算，不再按当前状态重算。亡语 / 持续效果会再读状态的牌不受影响。
-//! * **H-115**：过去来源奥秘的「创建者附魔 → 源卡」表从 `tracker/secrets.rs` 进 `secrets.json`
+//! * 过去来源奥秘的「创建者附魔 → 源卡」表从 `tracker/secrets.rs` 进 `secrets.json`
 //!   的 `creatorEnchantments`，经规则表登记与夹具校验；这里核对解析器产生的 CREATOR 仍走到过去来源的池。
 //!
-//! H-121（对手侧过滤器转换穷尽解构）的映射锁在 `tracker/related.rs` 的单测里；H-119 的实现与用例在
-//! `r12_hand_pool_assembled.rs`（第十二轮 L13）。
+//! 对手侧过滤器转换穷尽解构的映射锁在 `tracker/related.rs` 的单测里；手牌来源池（`source: hand`）的场景用例在
+//! `r12_hand_pool_assembled.rs`。
 //!
 //! 事件一律由场景行 → 解析器产生（`prepare_pool` / `run!`），规则表用仓库真表，卡库用最小替身。
 

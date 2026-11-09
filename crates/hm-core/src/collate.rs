@@ -1,19 +1,14 @@
 //! 定序器。
 //!
-//! 仓库只有两种定序口径（TS 侧注释 M-29）：
+//! 仓库只有两种定序口径：
+//! - 卡名：[`crate::collate::compare_card_name`]，`zh-Hans-CN` 整理（汉字按拼音）；
+//! - 键（cardId / race / school）：[`crate::collate::compare_key`]，码点序，不随 locale 漂移。
 //!
-//! | TS | Rust | 口径 |
-//! | --- | --- | --- |
-//! | `compareCardName` | [`crate::collate::compare_card_name`] | 卡名：`Intl.Collator(['zh-Hans-CN','zh'])`（汉字按拼音） |
-//! | `compareKey` | [`crate::collate::compare_key`] | 键（cardId / race / school）：码点序，不随 locale 漂移 |
+//! 卡名序进入 VM（战棋随从池、英雄行、商店、三连提示、墓地、场上持续物等），
+//! 因此是契约的一部分；更换定序规则会改变金标中的列表顺序。
 //!
-//! 卡名序**进 VM**（战棋随从池、英雄行、商店、三连提示、墓地、场上持续物…），
-//! 因此它是契约的一部分而不是展示层的自由发挥：用码点序会与金标逐条对不上。
-//!
-//! 实现用 ICU4X 的 `zh-Hans-CN` 默认整理（= 拼音），与 Node 的 ICU 逐字一致：
-//! `data/cards-snapshot-zhCN.json.gz` 的 24796 个去重卡名，两侧排序结果完全相同
-//! （对拍脚本见本包提交信息）。`CollatorBorrowed<'static>` 借的是编译进二进制的
-//! 静态数据，`Send + Sync`，可放进 `OnceLock` 全局复用。
+//! 实现使用 ICU4X 的 `zh-Hans-CN` 默认整理。`CollatorBorrowed<'static>` 借用编译进
+//! 二进制的静态数据，`Send + Sync`，经 `OnceLock` 全局复用；初始化失败时退到码点序。
 
 use core::cmp::Ordering;
 use std::sync::OnceLock;
@@ -34,8 +29,6 @@ fn card_name_collator() -> Option<&'static CollatorBorrowed<'static>> {
 }
 
 /// 卡名定序：汉字按拼音，拉丁字母仍是字母序。
-///
-/// 对应 TS `compareCardName`。
 #[must_use]
 pub fn compare_card_name(a: &str, b: &str) -> Ordering {
     match card_name_collator() {
@@ -46,9 +39,7 @@ pub fn compare_card_name(a: &str, b: &str) -> Ordering {
 
 /// 键定序：按 Unicode 码点，不受系统 locale 影响。
 ///
-/// 对应 TS `compareKey`（`a < b ? -1 : a > b ? 1 : 0`，JS 的 `<` 比的是 UTF-16 码元）。
-/// Rust 的 `str` 序是码点序；两者只在 BMP 外字符与代理对的混排上可能不同，
-/// 本仓库的键（cardId / race / spellSchool）全是 ASCII，两种口径一致。
+/// `str` 的默认序就是码点序；本仓库的键（cardId / race / spellSchool）全是 ASCII。
 #[must_use]
 pub fn compare_key(a: &str, b: &str) -> Ordering {
     a.cmp(b)
@@ -75,7 +66,7 @@ mod tests {
         );
     }
 
-    /// 金标 tier-1 的前九名逐条锁住（TS `Intl.Collator(['zh-Hans-CN','zh'])` 的实测结果）。
+    /// 金标 tier-1 的前九名逐条锁住。
     #[test]
     fn golden_pool_tier1_prefix_order() {
         let want = [
@@ -102,8 +93,7 @@ mod tests {
         assert_eq!(compare_key("NAGA", "MECH"), Ordering::Greater);
     }
 
-    /// 取自构筑 VM 金标里「码点序会排反」的抽样，与 Node
-    /// `Intl.Collator(['zh-Hans-CN','zh'])` 的实测结果逐对一致。
+    /// 取自构筑 VM 金标里「码点序会排反」的抽样：拼音序与码点序相反的几对，逐对锁住。
     #[test]
     fn card_names_follow_pinyin_not_code_points() {
         for (a, b) in [
@@ -131,8 +121,7 @@ mod tests {
     }
 
     /// 组卡器草稿排序（`deck_rules::sort_draft`，费用 → 卡名）注入本模块的卡名比较器后，
-    /// 同费段与卡组页 / 悬浮层的 Rust VM 行同序。期望顺序与 TS `rendererShared` 的 IR2-A-12 用例逐字相同；
-    /// hm-ui 注入 `Intl.Collator(['zh-Hans-CN','zh'])` 应得同一结果。
+    /// 同费段与卡组页 / 悬浮层的 Rust VM 行同序；hm-ui 注入 `Intl.Collator(['zh-Hans-CN','zh'])` 应得同一结果。
     #[test]
     fn builder_draft_sort_follows_card_name_collation() {
         use hm_contract::deck_rules::{sort_draft, DraftCard};
