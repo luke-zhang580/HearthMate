@@ -3,8 +3,8 @@
 //!
 //! - 卡片只由 [`card`] 一个函数出，列表行先 `.into_any()`；点击挂在画廊容器上，按「恢复上一个」按钮的
 //!   `.skin-restore` / 卡片的 `data-preset` / 用户槽按钮的类分派。
-//! - 重建时机：语言随取词订阅、用户预设表随底账订阅，帧里只看
-//!   「选中的用户槽」与快照槽位两项；其余设置（当前用户槽）在重建时不订阅地读。
+//! - 卡片列表订阅语言、用户预设表、内置预设表，以及帧中的用户槽与快照槽位。
+//!   用户卡缩略图另用细粒度闭包：选中卡读当前评估结果，其余情况读默认缩略图。
 //! - 选中态是每张卡上的细粒度闭包，「恢复上一个」可用态挂在标题行的按钮上（节点不换，键盘焦点不丢）。
 //! - 缩略图纯 CSS 变量：8 个自定义属性经 CSSOM 写（`style=("--x", v)`；CSP `style-src 'self'` 不放行内联
 //!   `style` 属性），几何在 main.css 的 `.skin-thumb-*`。
@@ -365,8 +365,9 @@ fn preset_patch(id: &str) -> Option<Map<String, Value>> {
     })
 }
 
-/// 应用内置预设：先把当前皮肤存进「上一个」槽（回滚入口），写回与预览同时发出。写回失败扳回
-/// 宿主那一套，签名与原因行按落盘值复位（[`super::revert_failed_write`]）。
+/// 应用内置预设：先把当前皮肤存进「上一个」槽（回滚入口），写回与预览同时发出。
+/// 失败按逐键所有权结算，只撤掉本次仍持有的失败值；剩余皮肤待确认值继续叠加预览，
+/// 没有此类待确认值时才恢复落盘皮肤（[`super::revert_failed_write`]）。
 fn apply_preset(env: SettingsCtx, id: &str) {
     let Some(preset) = preset_patch(id) else {
         return;
@@ -457,7 +458,8 @@ async fn remove_user_skin(tr: Tr, preset: UserSkinPreset) {
 /// 推荐标题行的「恢复上一个」按钮：补丁由宿主 `restore-prev-settings {kind: skin}` 在设置串行闸下按
 /// 落盘槽位拼、净化后写（只清皮肤这一类快照）；写回事务、保存点与失败提示同系统组「恢复上次设置」
 /// （`actions::restore_snapshot`：高级层被宿主皮肤闸摘掉时列原因、提示保存失败）。本页用同一份纯函数（`restore_patch`）
-/// 拼预览，写成才当场换肤并提示「已保存」；没有可恢复的键什么都不做。
+/// 拼预览，成功后提示「已保存」；仅动作代次仍为当前时应用预览，避免覆盖较新的动作。
+/// 没有可恢复的键时什么都不做。
 async fn restore_prev(env: SettingsCtx) {
     let next = with_settings(env, |s, lang| {
         let patch = restore_patch(

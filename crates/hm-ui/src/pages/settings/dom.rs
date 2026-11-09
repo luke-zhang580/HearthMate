@@ -117,7 +117,7 @@ fn units(host: &Element) -> Vec<Element> {
     out
 }
 
-/// 单元是否命中当前查询面（可见文字 + `data-keywords` + `data-keywords-key` 的别名，且「只看新增」时
+/// 单元是否命中当前查询面（`textContent` + `data-keywords` + `data-keywords-key` 的别名，且「只看新增」时
 /// 单元本身或里面有 `data-new-current`）。
 fn unit_matches(unit: &Element, q: &str, new_only: bool, dict: &I18n) -> bool {
     if new_only
@@ -145,8 +145,8 @@ fn unit_matches(unit: &Element, q: &str, new_only: bool, dict: &I18n) -> bool {
     text.to_lowercase().contains(q)
 }
 
-/// 过滤一遍：专家形态逐组扫、没有命中的组整组收起、有命中的组展开；普通形态只扫平铺容器，
-/// 另数藏起来的组里还有多少条命中（深链临时露出的组不算），交给过滤脚注。
+/// 过滤一遍：专家形态逐组扫、没有命中的组整组收起、有命中的组展开；普通形态扫平铺容器与外观组。
+/// 另数其余藏起来的组里还有多少条命中（外观组与深链临时露出的组不算），交给过滤脚注。
 ///
 /// 形态刚切换时先处置深链露出的标记（见 [`reveal_upkeep`]）：设置页的过滤 Effect 订阅
 /// `normal`，每次切形态都会在 DOM 落定后的 rAF 里跑到这里。

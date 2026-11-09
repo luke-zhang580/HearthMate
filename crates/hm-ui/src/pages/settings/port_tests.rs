@@ -6,7 +6,7 @@ use serde_json::{json, Map, Value};
 use super::actions::{has_mode_snapshot, parse_int_prefix};
 use super::rows::{fill_pct, range_label};
 
-/// 滑杆已填段按 (value-min)/(max-min) 写 --fill，min / 中值 / max 三点都不是缺省 50%
+/// 滑杆已填段按 (value-min)/(max-min) 写 --fill，min / 中值 / max 分别为 0% / 50% / 100%
 /// （`overlayOpacity` 的 0.4–1；中值 0.7 的浮点商是 49.999…，取整后仍须是 50%）；range 的百分比回显槽跟着值走
 /// （0.6 → 60%）。
 #[test]
@@ -21,7 +21,7 @@ fn range_fill_and_echo_follow_the_ts_points() {
     );
 }
 
-/// 数字框写的是数，不是字符串；清空不写 NaN：按整数前缀取数（`parse_int_prefix`），取不到为 `None`，
+/// 整数步长数字框写的是数，不是字符串；清空不写 NaN：按整数前缀取数（`parse_int_prefix`），取不到为 `None`，
 /// 由 `actions::on_change` 回落到行的出厂值（`default_value`）。
 #[test]
 fn number_box_parses_like_parse_int() {

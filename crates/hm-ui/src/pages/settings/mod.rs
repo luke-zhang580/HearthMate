@@ -1,6 +1,6 @@
 //! 设置页：`#tab-settings` 整页骨架。
 //!
-//! - **行全部由宿主元数据驱动**：打开设置页时取一次 `get-settings-ui-schema`（`hm_contract::settings_ui::SettingsUiSchema`，
+//! - **通用设置行由宿主元数据驱动**：打开设置页时取一次 `get-settings-ui-schema`（`hm_contract::settings_ui::SettingsUiSchema`，
 //!   整窗口缓存），各行由同一个通用行组件 [`rows::row_view`] 按 `SettingControl.kind` 渲染；依赖灰显调
 //!   `hm_contract::settings_ui::deps_on`，档位 / 专家设置偏离调同模块的纯函数，前端不复刻规则。
 //! - **普通 / 专家两种形态**：专家模式 7 个折叠组 + 左侧导航；普通模式导航与折叠组整体退场
