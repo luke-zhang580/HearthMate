@@ -69,7 +69,7 @@ fn declared_ipc_commands() -> usize {
         .unwrap()
 }
 
-/// `IPC_COMMANDS` 的声明长度与表里的条目数一致（IR2-A-09 的代码那一半）——[`declared_ipc_commands`] 的解析自检，
+/// `IPC_COMMANDS` 的声明长度与表里的条目数一致——[`declared_ipc_commands`] 的解析自检，
 /// `ipc_commands_stay_typed` 拿它核对扫到的命令数。
 #[test]
 fn ipc_commands_declared_length_matches_entries() {
@@ -102,7 +102,7 @@ fn counter_mode_sanitizer_has_a_single_definition() {
         defs(r"\bfn sanitize_counter_modes\b"),
         ["crates/hm-core/src/counters.rs"]
     );
-    // 生产零调用、只被单测调用的副本（C2-12 ② / ③ / ⑤ / ⑥）
+    // 不允许重新引入这些已删除的测试专用副本。
     for pattern in [
         r"\bstruct HandEnchantState\b",
         r"\bfn restore_user_data_files\b",

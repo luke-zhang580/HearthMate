@@ -3,7 +3,7 @@
 //! 全是源码锁，带零匹配守卫（扫描面先断言非空）。对比度用例自带一份 WCAG 算术（不复用被测模块）。
 //!
 //! 读 hm-ui / 宿主源码的前提：
-//! - 「每个类选择器都有 DOM 来源」（D1-15）的来源：hm-ui（字符串字面量、`format!` 占位符前后缀、`class:` 开关、
+//! - 类选择器的 DOM 来源：hm-ui（字符串字面量、`format!` 占位符前后缀、`class:` 开关、
 //!   两份 trunk 页、`boot.js`）与 hm-app 的 `class="…"`；另加宿主设置行表 `hm-domain/src/settings_ui_schema.rs`
 //!   的字符串（依赖规则 id 即行类名 `dep-*`，由 hm-ui `row_class` 原样拼进 class）。还没有产出点的类登记进交接表。
 //!
@@ -419,7 +419,7 @@ fn stroke_of(body: &str, label: &str) -> Rgba {
     to_rgba(&HashMap::new(), &format!("#{}", &caps[1]), label)
 }
 
-/// IR-E2-05-r1 用到的规则体（各自从 CSS 里现取）。
+/// 非文本控件对比度检查所用的规则体，逐项从当前 CSS 提取。
 struct NonTextRules<'a> {
     arrows: [Rgba; 2],
     done: &'a str,
@@ -431,7 +431,7 @@ struct NonTextRules<'a> {
     thumb: &'a str,
 }
 
-/// 一个主题下的 IR-E2-05-r1 矩阵：低于门槛的对写进 `rows`，返回核算对数。
+/// 一个主题下的非文本控件对比度矩阵：低于门槛的配对写进 `rows`，返回核算对数。
 fn non_text_matrix(
     label: &str,
     map: &HashMap<String, String>,

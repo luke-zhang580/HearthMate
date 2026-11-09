@@ -3,8 +3,8 @@
 //! 扫 `hm-core` / `hm-data` / `hm-memory` / `hm-domain` / `hm-app` 生产代码里定义的 `pub fn` / `pub(crate) fn`
 //! （含 `impl` 块里缩进的方法），统计名字在**全工作区生产代码**（`crates/` 与 `xtask/`）里另有几处出现；0 处即
 //! 「生产不可达」，再按测试代码里有没有出现分成「仅测试引用」与「零引用」。口径（词法级）：
-//!   - 生产代码 = 去掉注释 / 字符串、测试 cfg 条目后的源码；包括只由 test 或约定的
-//!     `test-support` feature 启用的条目，其他 feature / 生产分支不排除（`test-support` 只在 dev-dependencies
+//!   - 生产代码 = 去掉注释 / 字符串、测试 cfg 条目后的源码；排除仅由 test 或约定的
+//!     `test-support` feature 启用的条目；其他 feature / 生产分支不排除（`test-support` 只在 dev-dependencies
 //!     里打开、不进 default，由 `repo_locks::test_support_feature_stays_in_dev_dependencies` 守住）；
 //!     `tests/`、`benches/`、`*_tests.rs`、`test_support.rs`、`hm-golden` 整个 crate，以及只在 `cfg(test)` 下
 //!     编译的 xtask 源码锁（`xtask/src/locks/`、`repo_locks.rs`）算测试；
@@ -29,17 +29,15 @@
 //!   - 函数体按花括号配对、签名里的 `;` / `{` 按圆括号与方括号外的第一个算，`fn f() -> Foo<{ N }>` 一类
 //!     签名会提前截断（只会少报）。
 //!
-//! 另有两道自检（r15d d-npm 从 JS 版用例 `src/test/deadPubFns.test.ts` 移植）：扫到的定义数不超过 [`MIN_DEFS`]
-//! 说明扫描坏了（棘轮会空转变绿），以及 IR2-B-09 清掉的 11 个名字（[`GONE_PUB_FNS`]）不许重新落进生产不可达。
+//! 两道自检防止静默放行：扫到的定义数不超过 [`MIN_DEFS`] 时判定扫描异常；
+//! [`GONE_PUB_FNS`] 中登记的名字不许重新成为生产不可达。
 //! 「serde 字符串引用确实被认作生产引用」的实仓断言在单测里（`real_repo_scan_is_sane`）。
 //!
-//! 用法：`cargo xtask dead-pub-fns`，逐条打印；任一棘轮超上限、自检不过或有回流，退出码 1。参数一律忽略（同 JS 版）。
+//! 用法：`cargo xtask dead-pub-fns`，逐条打印；任一棘轮超上限、自检不过或有回流，退出码 1。参数一律忽略。
 //! 上限常量由编排者合并后统一改，只降不升。
 //!
-//! BLD-13（2026-11-07）是测量口径更正，不是放宽：补上漏扫（`xtask/` 作引用来源、hm-app 作定义方），并且
-//! 同名字段 / 变量、够不着的 crate、递归、传递不可达都不再给 `pub fn` 续命。旧上限 45 是漏数的结果；
-//! [`DEAD_PUB_FN_MAX`] 按新口径落地时的实测值重定，
-//! 之后随死代码删除逐批下调。
+//! 扫描范围与名字解析规则是棘轮口径的一部分；调整口径后必须重新核对实物，
+//! 不得通过遗漏定义方或引用来源让测量静默变绿。
 
 use std::collections::{HashMap, HashSet};
 use std::path::Path;
@@ -54,19 +52,14 @@ use crate::util;
 /// 生产不可达的 `pub fn` 上限（零引用 + 仅测试引用）。清理后实测为零，只许下调。
 const DEAD_PUB_FN_MAX: usize = 0;
 
-/// `Result<_, String>` 的棘轮上限（2026-10-18 卡库与战绩持久化保留 FsError 后实测 49；
-/// A8-5 之后实测 41；卡表下载保留 HttpError 后实测 40；热键 / 托盘 / 备份前冲刷 / gunzip / 清空回滚保留
-/// 原错误类型后实测 21；IPC 错误码改用 IpcErrorCode 后实测 19；开机自启改报 HostErrorVM 后实测 17；
-/// 卡组码注入接缝删掉后实测 14）。只许减少。
+/// `Result<_, String>` 的棘轮上限，只许减少；错误类型迁移后需核对实仓计数。
 const STRING_ERROR_RESULT_MAX: usize = 14;
 
 /// 扫描自检：定义方 crate 里扫到的 `pub fn` 不超过这个数就说明扫描坏了（路径 / 正则失灵时棘轮会空转变绿）。
-/// 同 JS 版用例的 `defs > 500`；r15d 时实仓约 1700。
 const MIN_DEFS: usize = 500;
 
-/// IR2-B-09（审阅在 4fe3aac 数出 58 个生产不可达）那一轮删掉或改接生产入口的 11 个 `pub fn`：再落进
-/// 「零引用 / 仅测试引用」就是回流。其中几个今天仍在、由生产入口调用，所以判的是「重新成为生产不可达」，
-/// 不是「名字再出现」（同 JS 版 `deadPubFns.test.ts`）。
+/// 不可达回流名单：这些名字若再次落入「零引用 / 仅测试引用」则报错。
+/// 仍有生产调用的同名函数可以存在；检查目标是不可达状态。
 const GONE_PUB_FNS: [&str; 11] = [
     "replay_with_report",
     "fetch_card_art_upstream",
@@ -275,7 +268,7 @@ struct Def {
     line: usize,
     /// 函数体最后一行（1 起；没有函数体就是定义行）。
     end: usize,
-    /// 不动点迭代第二轮起才判进来的：生产里的调用方都已是生产不可达的 `pub fn`。
+    /// 后续不动点迭代才判为不可达的函数：生产里的调用方都已是生产不可达的 `pub fn`。
     transitive: bool,
 }
 
@@ -816,7 +809,7 @@ mod tests {
         assert!(!is_outside_workspace("crates/hm-core/src/lib.rs"));
     }
 
-    /// 平移 `src/test/deadPubFns.test.ts`「#[cfg(test)] 条目逐行标成测试代码」。
+    /// cfg(test) 条目逐行标成测试代码。
     #[test]
     fn cfg_test_items_are_masked_line_by_line() {
         let src = [
@@ -898,7 +891,7 @@ mod tests {
         assert!(!is_test_file("crates/hm-core/src/replay.rs"));
     }
 
-    /// 平移 `deadPubFns.test.ts`「Result<_, String> 按行计」的纯函数断言。
+    /// Result<_, String> 按行计数的纯函数断言。
     #[test]
     fn string_error_results_per_line() {
         assert_eq!(
@@ -960,7 +953,7 @@ mod tests {
         defs.iter().map(|d| d.name.as_str()).collect()
     }
 
-    /// 平移 `deadPubFns.test.ts`「本轮删掉的不许回来」：名单里的名字重新成为生产不可达（仅测试 / 零引用）即回流；
+    /// 不可达回流检查：名单里的名字重新成为生产不可达（仅测试 / 零引用）即回流；
     /// 有生产调用的同名函数照常放行，不在名单里的生产不可达只进棘轮计数、不算回流。
     #[test]
     fn gone_pub_fns_must_not_become_unreachable_again() {
@@ -1284,7 +1277,7 @@ mod tests {
         assert!(scan.test_only.is_empty());
     }
 
-    /// 平移 `deadPubFns.test.ts` 的两条实仓断言：扫描自检（`defs > 500`）与 serde 字符串引用被认作生产引用；
+    /// 两条实仓断言：扫描自检（`defs > 500`）与 serde 字符串引用被认作生产引用；
     /// 顺带锁住实仓没有回流（run 里同样会红）。
     #[test]
     fn real_repo_scan_is_sane() {

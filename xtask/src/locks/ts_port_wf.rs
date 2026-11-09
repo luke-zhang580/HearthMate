@@ -3,9 +3,9 @@
 //! - 只读工作流 YAML、`.github/dependabot.yml`、`tauri.conf.json`、安装器钩子 `.nsh`，不读 `.rs`。按文本切块
 //!   （xtask 不依赖 YAML 解析器），只锁关键行。
 //! - 命令只认 `cargo xtask <任务>` 写法：JS 脚本与 npm 入口由 de-npm-check（CI 与 pre-push 都跑）拦住，不留双写法。
-//! - 安全 / 结构锁（E1-02 钉 SHA 与表达式经 env、E1-01 写权限与构建隔离、A3-06 overwrite、IR-G2-03 并组）按
+//! - SHA 固定、表达式经 env 传入、写权限、构建隔离、overwrite 与作业并组等安全和结构锁按
 //!   全部工作流扫描，不写死作业；点名的作业照样锁。
-//! - 供应链：解析依赖的 cargo 命令一律 --locked，`cargo xtask` 别名之前先 `cargo build --locked -p xtask`（Q2）。
+//! - 供应链：解析依赖的 cargo 命令一律 --locked，`cargo xtask` 别名之前先 `cargo build --locked -p xtask`。
 
 use std::collections::BTreeSet;
 
@@ -22,7 +22,7 @@ const RUST_YML: &str = ".github/workflows/rust.yml";
 const RELEASE_YML: &str = ".github/workflows/release.yml";
 const BENCH_YML: &str = ".github/workflows/bench.yml";
 
-/// 读工作流并去掉整行注释（头注释里会提到 contents: write、Electron 等历史写法）。
+/// 读取工作流并去掉整行注释，避免说明文字被当成活动配置。
 fn workflow(rel: &str) -> String {
     uncommented(&read_raw(rel))
 }
@@ -146,8 +146,8 @@ fn e1_02_dependabot_checks_github_actions_weekly() {
 }
 
 /// tag 名经 env 进脚本，按全部工作流扫：任何 `run:` 脚本都不直接内插 `${{ … }}`（tag / 分支名 / PR 字段可被推送方
-/// 控制，内插进脚本就是注入面），一律经 `env:` 传入再用 `"$VAR"`（E1-01 发版隔离的子断言）。
-/// 读原文（不去注释）：`${{ }}` 在 shell 注释里同样会被 Actions 先展开。A3-02 那三步「脚本里不直接内插表达式」也由这条覆盖。
+/// 控制，内插进脚本就是注入面），一律经 `env:` 传入再用 `"$VAR"`。
+/// 读原文（不去注释）：`${{ }}` 在 shell 注释里同样会被 Actions 先展开。禁止脚本直接内插表达式的步骤也由这条覆盖。
 /// 本地 composite action 的 `run:` 同样跑在调用方作业里，一并扫。
 #[test]
 fn e1_02_run_scripts_take_expressions_via_env_only() {
@@ -549,7 +549,7 @@ fn ir_g2_03_push_and_pr_runs_share_one_concurrency_group() {
     );
 }
 
-/// CI 与仓库里不再有任何 Electron 面（Q2）：工作流（去注释）里一个 electron 字样都不剩（含 electron-node 作业、
+/// CI 与仓库不允许重新引入 Electron：工作流（去注释）里一个 electron 字样都不剩（含 electron-node 作业、
 /// ELECTRON_RUN_AS_NODE、node_modules/electron）；仓库根没有 electron-builder / electron.vite 一类配置。
 #[test]
 fn q2_no_electron_surface_in_ci_or_repo() {
@@ -574,7 +574,7 @@ fn q2_no_electron_surface_in_ci_or_repo() {
     );
 }
 
-/// 依赖解析锁死版本（Q2 的供应链子断言）：全部工作流里解析依赖的 cargo 命令（build / test / clippy / run / install /
+/// 依赖解析锁死版本：全部工作流里解析依赖的 cargo 命令（build / test / clippy / run / install /
 /// deny / llvm-cov / tauri build …）一律带 `--locked`；`cargo xtask` 别名不带 --locked，同一作业里要先
 /// `cargo build --locked -p xtask`。
 #[test]
@@ -651,7 +651,7 @@ fn run_commands(job: &str) -> Vec<String> {
     out
 }
 
-/// E1-11 的判定（纯函数）：作业里有出包命令 `cargo tauri build`（单行 `run:` 或 `run: |` 块里的一行，可在 `&&` / `;`
+/// 出包步骤判定（纯函数）：作业里有出包命令 `cargo tauri build`（单行 `run:` 或 `run: |` 块里的一行，可在 `&&` / `;`
 /// 链后面）时，之后的某条命令必须是安装包体积预算；返回 None＝不是出包作业，Some(是否跑了体积预算)。
 fn installer_size_after_tauri_build(job: &str) -> Option<bool> {
     let build = js_re(r"(?:^|&&|;)[ \t]*cargo tauri build(?:[ \t]|$)");
@@ -688,7 +688,7 @@ fn e1_11_installer_size_budget_runs_after_every_tauri_build() {
     }
 }
 
-/// E1-11 判定的正反例：单行 / 多行块两种写法的出包命令都要认出来，体积预算须在出包之后。
+/// 出包步骤判定的正反例：单行 / 多行块两种写法的出包命令都要认出来，体积预算须在出包之后。
 #[test]
 fn e1_11_detects_tauri_build_in_single_line_and_block_runs() {
     let job = |steps: &str| format!("  package:\n    runs-on: windows-2025\n    steps:\n{steps}");
