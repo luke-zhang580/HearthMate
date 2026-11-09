@@ -582,9 +582,7 @@ pub struct ConstructedSession {
     pub created: IndexMap<String, i64>,
 
     pub played: PerSide<IndexMap<String, i64>>,
-    /// 本局实际观察到的我方身份；模式门控不因移区、变形或动作回滚遗忘。
-
-    /// 本局公开手牌或已打出的对手身份，不从导入牌表、创建者或牌库推测补入。
+    /// 各方本局已观察到的身份。对手侧只收公开事实。模式门控不因移区、变形或动作回滚遗忘。
     pub counter_seen: PerSide<IndexSet<String>>,
     pub play_timeline: PlayTimeline,
     pub entity_pos: IndexMap<i64, i64>,

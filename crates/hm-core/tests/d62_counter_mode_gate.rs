@@ -974,3 +974,138 @@ fn midgame_snapshot_deck_definitions_do_not_become_observations() {
         .unreachable_counters()
         .contains(&gated(SpecialCounterId::ElementalStreak, MINE)));
 }
+
+#[test]
+fn public_joust_on_either_side_lifts_only_that_side() {
+    for (controller, side) in [(1, MINE), (2, OPP)] {
+        let (mut t, mut p) = standard(db(cards(), None));
+        let gate = gated(SpecialCounterId::ElementalStreak, side);
+        assert!(t.unreachable_counters().contains(&gate));
+        log(
+            &mut t,
+            &mut p,
+            &format!("+30\n:t=M\n:p={controller}\n:z=DECK"),
+        );
+        assert!(t.unreachable_counters().contains(&gate));
+        let mut events = Vec::new();
+        parse(
+            &mut p,
+            &mut events,
+            "Power",
+            "META_DATA - Meta=JOUST Data=0 InfoCount=1",
+        );
+        parse(&mut p, &mut events, "Power", &format!("Info[0] = [entityName=Minion id=30 zone=DECK zonePos=1 cardId=WW_025 player={controller}]"));
+        assert!(events.iter().any(|ev| matches!(ev, PowerEvent::Joust { entity_id: 30, card_id, controller: owner, zone } if card_id == "WW_025" && *owner == controller && zone == "DECK")), "{events:?}");
+        feed(&mut t, &events);
+        let known = if controller == 1 {
+            &t.cs.history.deck_known.mine
+        } else {
+            &t.cs.history.deck_known.opp
+        };
+        assert_eq!(known[&30].card_id, "WW_025");
+        let other = if side == MINE { OPP } else { MINE };
+        let other_gate = gated(SpecialCounterId::ElementalStreak, other);
+        assert!(!t.unreachable_counters().contains(&gate));
+        assert!(t.unreachable_counters().contains(&other_gate));
+        log(&mut t, &mut p, "@30 z=REMOVEDFROMGAME");
+        assert!(!t.unreachable_counters().contains(&gate));
+        assert!(t.unreachable_counters().contains(&other_gate));
+    }
+}
+
+#[test]
+fn opponent_deck_live_show_lifts_gate_but_snapshot_and_unknown_owner_do_not() {
+    let (mut t, _) = standard(db(cards(), None));
+    t.on_scene(Some("GAMEPLAY".into()));
+    let mut p = PowerLogParser::new();
+    feed(&mut t, &reconnect_events(&mut p));
+    restore_mode(&mut t, &mut p);
+    let opp = gated(SpecialCounterId::ElementalStreak, OPP);
+    let mine = gated(SpecialCounterId::ElementalStreak, MINE);
+    let snapshot = lines(
+        &mut p,
+        "+30 WW_025\n:t=M\n:p=2\n:z=DECK\n@1 STEP=MAIN_ACTION",
+    );
+    assert!(snapshot.iter().any(|ev| matches!(
+        ev,
+        PowerEvent::Reveal {
+            entity_id: 30,
+            deck_observation: LiveDeckReveal::None,
+            ..
+        }
+    )));
+    feed(&mut t, &snapshot);
+    feed(
+        &mut t,
+        &[PowerEvent::Joust {
+            entity_id: 30,
+            card_id: "WW_025".into(),
+            controller: 0,
+            zone: "DECK".into(),
+        }],
+    );
+    assert!(t.unreachable_counters().contains(&opp));
+    let show = lines(&mut p, ">POWER 91 0\n~30 WW_025\n:t=M\n:p=2\n:z=DECK\n.");
+    assert!(show.iter().any(|ev| matches!(
+        ev,
+        PowerEvent::Reveal {
+            entity_id: 30,
+            controller: 2,
+            deck_observation: LiveDeckReveal::Confirmed,
+            ..
+        }
+    )));
+    feed(&mut t, &show);
+    assert!(!t.unreachable_counters().contains(&opp));
+    assert!(t.unreachable_counters().contains(&mine));
+}
+
+#[test]
+fn opponent_deck_edge_uses_the_reported_controller() {
+    use hm_contract::types::DeckPositionNamed;
+    let (mut t, mut p) = standard(db(cards(), None));
+    log(&mut t, &mut p, "+30\n:t=M\n:p=2\n:z=DECK");
+    let opp = gated(SpecialCounterId::ElementalStreak, OPP);
+    assert!(t.unreachable_counters().contains(&opp));
+    feed(
+        &mut t,
+        &[PowerEvent::DeckEdge {
+            entity_id: 30,
+            card_id: "WW_025".into(),
+            controller: 2,
+            edge: DeckPositionNamed::Top,
+        }],
+    );
+    assert!(!t.unreachable_counters().contains(&opp));
+    assert!(t
+        .unreachable_counters()
+        .contains(&gated(SpecialCounterId::ElementalStreak, MINE)));
+}
+
+#[test]
+fn our_shuffle_into_opponent_deck_lifts_gate_only_for_known_identity() {
+    use hm_contract::types::DeckKnownSource;
+
+    for (card, known) in [("", false), (" WW_025", true)] {
+        let (mut t, mut p) = standard(db(cards(), None));
+        let opp = gated(SpecialCounterId::ElementalStreak, OPP);
+        let mine = gated(SpecialCounterId::ElementalStreak, MINE);
+        assert!(t.unreachable_counters().contains(&opp));
+        log(
+            &mut t,
+            &mut p,
+            &format!("+90 FILLER_1\n:t=M\n:p=1\n:z=PLAY\n>POWER 90 0\n+41{card}\n:t=M\n:p=2\n:z=DECK\n:CREATOR=90\n."),
+        );
+        let deck_entry = t.cs.history.deck_known.opp.get(&41);
+        assert_eq!(
+            deck_entry.map(|entry| (entry.card_id.as_str(), entry.source)),
+            known.then_some(("WW_025", DeckKnownSource::ShuffledByMe))
+        );
+        assert_eq!(t.unreachable_counters().contains(&opp), !known);
+        assert!(t.unreachable_counters().contains(&mine));
+        log(&mut t, &mut p, "@41 z=REMOVEDFROMGAME");
+        assert!(!t.cs.history.deck_known.opp.contains_key(&41));
+        assert_eq!(t.unreachable_counters().contains(&opp), !known);
+        assert!(t.unreachable_counters().contains(&mine));
+    }
+}

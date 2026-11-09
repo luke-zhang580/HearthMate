@@ -537,7 +537,25 @@ impl Tracker {
             return;
         }
         let cs = &mut self.cs;
-        // 库存账也包含初始定义和重连快照，只有本条事件的已接受身份能补入观察史。
+        // 库存账也包含初始定义和重连快照，只采纳本条事件已经确认的身份。
+        let known =
+            |entity_id: &i64, controller: i64, card_id: &str, source: Option<DeckKnownSource>| {
+                if controller <= 0 || cs.my_player_id <= 0 || card_id.is_empty() {
+                    return None;
+                }
+                let mine = controller == cs.my_player_id;
+                let deck = if mine {
+                    &cs.history.deck_known.mine
+                } else {
+                    &cs.history.deck_known.opp
+                };
+                deck.get(entity_id)
+                    .filter(|entry| {
+                        entry.card_id == card_id
+                            && source.is_none_or(|source| entry.source == source)
+                    })
+                    .map(|entry| (mine, &entry.card_id))
+            };
         let deck_observation = match ev {
             PowerEvent::Zone {
                 entity_id,
@@ -549,16 +567,27 @@ impl Tracker {
                 during_mulligan,
                 synthesized_snapshot,
                 ..
-            } if to == "DECK"
+            } if *controller > 0
+                && to == "DECK"
                 && from != "DECK"
                 && !setup_phase
                 && !during_mulligan
                 && !synthesized_snapshot =>
             {
-                cs.my_deck_origin
-                    .get(entity_id)
-                    .filter(|id| *id == card_id)
-                    .map(|id| (*controller, id))
+                if *controller == cs.my_player_id {
+                    cs.my_deck_origin
+                        .get(entity_id)
+                        .filter(|id| !id.is_empty() && *id == card_id)
+                        .map(|id| (true, id))
+                } else {
+                    // 只采纳牌库账已经归因给我方的洗入事件。
+                    known(
+                        entity_id,
+                        *controller,
+                        card_id,
+                        Some(DeckKnownSource::ShuffledByMe),
+                    )
+                }
             }
             PowerEvent::Reveal {
                 entity_id,
@@ -573,31 +602,22 @@ impl Tracker {
                 card_id,
                 controller,
                 ..
-            } => cs
-                .history
-                .deck_known
-                .mine
-                .get(entity_id)
-                .filter(|entry| entry.card_id == *card_id)
-                .map(|entry| (*controller, &entry.card_id)),
+            } => known(entity_id, *controller, card_id, None),
             PowerEvent::Joust {
                 entity_id,
                 card_id,
                 controller,
                 zone,
-            } if zone.is_empty() || zone == "DECK" => cs
-                .history
-                .deck_known
-                .mine
-                .get(entity_id)
-                .filter(|entry| entry.card_id == *card_id)
-                .map(|entry| (*controller, &entry.card_id)),
+            } if zone.is_empty() || zone == "DECK" => known(entity_id, *controller, card_id, None),
             _ => None,
         };
-        if let Some((controller, id)) = deck_observation {
-            if controller > 0 && controller == cs.my_player_id && !id.is_empty() {
-                cs.counter_seen.mine.insert(id.clone());
-            }
+        if let Some((mine, id)) = deck_observation {
+            let seen = if mine {
+                &mut cs.counter_seen.mine
+            } else {
+                &mut cs.counter_seen.opp
+            };
+            seen.insert(id.clone());
         }
         cs.counter_seen.mine.extend(
             cs.my_hand
