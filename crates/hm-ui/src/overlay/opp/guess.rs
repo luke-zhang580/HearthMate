@@ -332,10 +332,7 @@ mod tests {
         let row = guess_row(tr, &b, true);
         assert_eq!(row.data.pct.as_deref(), Some("50.0%"));
         assert_eq!(row.tip.as_deref(), Some("本机历史学到"));
-        assert_eq!(
-            row.data.tip, row.tip,
-            "原生 title 同 data-tip（TS setTip，#30）"
-        );
+        assert_eq!(row.data.tip, row.tip, "原生 title 与 data-tip 使用相同提示");
 
         let c = OppGuessCardVM {
             core: Some(true),

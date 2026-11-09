@@ -475,7 +475,7 @@ mod tests {
         assert_eq!(
             visible_tiers(&p, Some("MECH")),
             Vec::<(usize, i64, usize)>::new(),
-            "按原名比对，不做部落归一（同 TS）"
+            "按原名比对，不做部落归一"
         );
         assert_eq!(tier_card_ids(Some(&p), 0, None), ["BG_MURLOC", "BG_MECH"]);
         assert_eq!(tier_card_ids(Some(&p), 0, Some("MURLOC")), ["BG_MURLOC"]);

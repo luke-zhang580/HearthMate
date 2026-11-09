@@ -708,7 +708,7 @@ mod tests {
         assert_eq!(
             widget(tr, "zh-CN", &silent, false).tip,
             None,
-            "空提示摘属性（TS setTip(el, '')）"
+            "空提示摘除对应属性"
         );
     }
 

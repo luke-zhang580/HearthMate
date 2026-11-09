@@ -474,10 +474,7 @@ mod tests {
         assert_eq!(row.data.marks[0].id, "i-gift");
         assert_eq!(row.data.marks[0].label, None);
         assert_eq!(row.tip.as_deref(), Some("由 兽群呼唤 生成"));
-        assert_eq!(
-            row.data.tip, row.tip,
-            "原生 title 同 data-tip（TS setTip，#30）"
-        );
+        assert_eq!(row.data.tip, row.tip, "原生 title 与 data-tip 使用相同提示");
 
         let bare = OppSummonedVM {
             card_id: "S2".to_owned(),
