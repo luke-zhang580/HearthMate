@@ -9,7 +9,7 @@
 //!
 //! # 磁盘格式
 //!
-//! `<userData>/cards/art/<压平的缓存键>.png`，裸 PNG/JPEG/WebP 字节。与 TS 逐字节兼容。
+//! `<userData>/cards/art/<压平的缓存键>.png`，裸 PNG/JPEG/WebP 字节，与既有磁盘缓存兼容。
 
 use super::url::{
     card_art_cache_key, card_art_file_name, card_art_upstream_urls_with, NormalizedCardArt,
@@ -135,8 +135,7 @@ pub fn looks_like_image(bytes: &[u8]) -> bool {
 
 /// 回源一张卡图（**不碰缓存状态**，可在任何锁外调用）：按
 /// [`super::url::card_art_upstream_urls_with`] 依次尝试，第一张像图片的即返回；基址取自覆盖文件
-/// （卡图镜像，缺省即内置基址）。原先另有一个固定走内置基址的
-/// `fetch_card_art_upstream`，生产零调用，IR2-B-09 删除。
+/// （卡图镜像，缺省即内置基址）。
 ///
 /// # Errors
 /// 全部候选失败：`Err(Some(最后一次传输错误))`；都是非图片响应时 `Err(None)`。

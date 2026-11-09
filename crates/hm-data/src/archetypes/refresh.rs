@@ -1,4 +1,4 @@
-//! `archetypes.json` 半自动刷新（D6）的**纯逻辑层**。
+//! `archetypes.json` 半自动刷新的**纯逻辑层**。
 //!
 //! 原则：云端数据只产**草稿与对账报告**，绝不直接覆盖人工策展的 `data/archetypes.json`——
 //! 权重、`excludeCards`、中文名、注释都是人工判断，自动生成会把它们冲掉。

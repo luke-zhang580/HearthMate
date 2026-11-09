@@ -28,12 +28,12 @@ const DUST_FREE_SETS: [&str; 2] = ["CORE", "EVENT"];
 /// 卡组分析的输入（`DeckDefinition` 用得上的部分）。
 ///
 /// 不直接依赖 `hm_core::deckstring::DeckDefinition`：调用方（`hm-app` 的 `ipc::deck`）
-/// 自己把字段搬过来。`From<&DeckDefinition>` 至今未加（TD-09 登记，不影响行为）。
+/// 自己把字段搬过来，避免数据层依赖完整牌组定义。
 #[derive(Debug, Clone, Default, PartialEq, Eq)]
 pub struct DeckDefinitionLike {
     /// `[dbfId, count]`。
     pub cards: Vec<(i64, i64)>,
-    /// 备牌区 `[dbfId, count]`（TS 的 `sideboards[].card` / `.count`）。
+    /// 备牌区 `[dbfId, count]`。
     pub sideboards: Vec<(i64, i64)>,
 }
 
@@ -43,8 +43,8 @@ pub struct DeckDefinitionLike {
 /// （hm-ui）调的是同一个函数。这里重导出，`hm_data::cards::analysis::mana_curve_bucket` 旧路径照旧可用。
 pub use hm_contract::deck_rules::mana_curve_bucket;
 
-/// 一组费用 → 0–7+ 八档法力曲线（TS `src/shared/curve.ts` 的 `picksToCurve`，与卡组分析 `curve` 同桶
-/// [`mana_curve_bucket`]）。竞技场页已选牌曲线由宿主按它算好随行下发（`ArenaRunRow.curve`）。
+/// 一组费用 → 0–7+ 八档法力曲线，与卡组分析共用
+/// [`mana_curve_bucket`]。竞技场页已选牌曲线由宿主按它算好随行下发（`ArenaRunRow.curve`）。
 #[must_use]
 pub fn mana_curve(costs: impl IntoIterator<Item = f64>) -> Vec<i64> {
     let mut curve = vec![0_i64; 8];
@@ -242,7 +242,7 @@ mod tests {
         assert_eq!(out.dust, 0);
     }
 
-    /// `mana_curve` 与 TS `picksToCurve` 同一组输入（`src/test/sharedModules.test.ts` 的法力曲线用例）。
+    /// `mana_curve` 覆盖负费、各档边界和 7+ 归桶。
     #[test]
     fn mana_curve_matches_ts_picks_to_curve() {
         assert_eq!(

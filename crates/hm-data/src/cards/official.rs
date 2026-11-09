@@ -3,10 +3,9 @@
 //! 没有公开的按 id 单查端点，用「按名称检索 + dbfId 精确匹配」实现，带内存 LRU 缓存、
 //! 负缓存 TTL、指数退避重试与熔断。
 //!
-//! 出网在缓存锁外（外审 A15）：调用方持锁 [`OfficialImagesCache::lookup`]（命中 / 熔断直接给结果，
+//! 出网在缓存锁外：调用方持锁 [`OfficialImagesCache::lookup`]（命中 / 熔断直接给结果，
 //! 未命中交回一份 [`OfficialFetch`]），**放锁**后 [`OfficialFetch::run`] 出网，再取锁
-//! [`OfficialImagesCache::commit`] 写回。此前整个 `images` 持锁出网（至多 15 s × 重试），并发的品质卡
-//! 详情——哪怕命中缓存——都排在它后面。TS 的单飞 `inflight` 没有照搬：同一张卡的并发未命中各自出网
+//! [`OfficialImagesCache::commit`] 写回。同一张卡的并发未命中各自出网
 //! （外联额度由宿主的限流器管），写回时核对同键是否已被并发写入，有效的命中以先到的为准。
 
 use crate::net::breaker::CircuitBreaker;
@@ -32,7 +31,7 @@ pub struct OfficialImages {
 }
 
 impl OfficialImages {
-    /// 四个字段全缺（TS 的展开式可能产出空对象 `{}`）。
+    /// 四个字段全缺，允许表示无可用图片的空对象 `{}`。
     #[must_use]
     pub fn is_empty(&self) -> bool {
         self.image.is_none()
@@ -74,7 +73,7 @@ pub fn resolve_official_premium_image(
     }
 }
 
-/// 检索 URL（逐字符与 TS 一致，`textFilter` 走 `encodeURIComponent`）。
+/// 检索 URL；`textFilter` 按 `encodeURIComponent` 编码。
 #[must_use]
 pub fn official_images_url(api_base: &str, locale: &str, name: &str) -> String {
     format!(
@@ -293,9 +292,9 @@ impl OfficialImagesCache {
 
 /// 从检索结果里挑出 `dbfId` 那一条的卡图。
 ///
-/// 返回值三态与 TS 一致：
-/// - `None`：载荷结构非法（TS 抛错 → 不写缓存）；
-/// - `Some(None)`：检索成功但查无此卡（TS 写负缓存）；
+/// 返回值三态：
+/// - `None`：载荷结构非法，不写缓存；
+/// - `Some(None)`：检索成功但查无此卡，写负缓存；
 /// - `Some(Some(images))`：命中。
 #[must_use]
 pub fn parse_official_images(raw: &Value, dbf_id: i64) -> Option<Option<OfficialImages>> {
@@ -344,7 +343,7 @@ pub fn parse_official_images(raw: &Value, dbf_id: i64) -> Option<Option<Official
             image_diamond,
             image_signature,
         };
-        // TS 展开式产物可能是空对象 `{}`；语义上仍是「命中但无图」
+        // 空对象 `{}` 仍表示「命中但无图」。
         return Some(Some(out));
     }
     Some(None)
@@ -363,7 +362,7 @@ fn safe_url(candidate: Option<&Value>) -> Option<String> {
     .then(|| url.to_string())
 }
 
-/// TS 的 `pick`：值本身是合法 URL 就用；是对象则扫前 20 个属性。
+/// 值本身是合法 URL 就用；是对象则扫前 20 个属性。
 fn pick_image(v: Option<&Value>) -> Option<String> {
     if let Some(direct) = safe_url(v) {
         return Some(direct);
@@ -558,7 +557,7 @@ mod tests {
         assert_eq!(cache.breaker.failures(), 0);
     }
 
-    /// 外审 A15：出网挪到缓存锁外后，同一张卡的两次未命中可能各自出网。写回时核对并发：先到的
+    /// 出网挪到缓存锁外后，同一张卡的两次未命中可能各自出网。写回时核对并发：先到的
     /// 有效命中不被后到的覆盖；后到的失败计入熔断，但仍交回已写进的命中、不写负缓存。
     #[test]
     fn commit_checks_for_a_concurrent_write() {
