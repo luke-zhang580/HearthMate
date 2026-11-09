@@ -8,7 +8,7 @@ use hm_contract::types::{StatusActionKind, StatusActionVM, StatusHealthKind, Sta
 
 use crate::pages::js_num;
 
-/// `.kv` 行类（TS `setStateClass(row, kind)`：六态类名单源；`hidden` / `kv` 不动）。
+/// kv 行的六态类名单源；保留 hidden 和 kv 基础类。
 pub(crate) fn kv_class(tone: StatusTone) -> &'static str {
     match tone {
         StatusTone::Ok => "kv ok",
@@ -19,7 +19,7 @@ pub(crate) fn kv_class(tone: StatusTone) -> &'static str {
     }
 }
 
-/// `.v` 的类：只有 warn / err / unknown 给值文字上色（TS `COLORED_VALUE`，§4.1：ok 行图标绿但文字不变色）。
+/// 仅 warn / err / unknown 给值文本上色，ok 只改变图标颜色。
 pub(crate) fn v_class(tone: StatusTone) -> &'static str {
     match tone {
         StatusTone::Warn => "v warn",
@@ -29,7 +29,7 @@ pub(crate) fn v_class(tone: StatusTone) -> &'static str {
     }
 }
 
-/// 六态 → 图标（TS `STATE_ICON`，`<use href>` 的值）。
+/// 六态映射到 use 图标引用。
 pub(crate) fn tone_icon(tone: StatusTone) -> &'static str {
     match tone {
         StatusTone::Ok => "#i-ok-f",
@@ -58,7 +58,7 @@ pub(crate) fn health_icon(kind: Option<StatusHealthKind>) -> &'static str {
     }
 }
 
-/// 结论条的类（`.card.status-hero.col-12` + 汇总档位；首帧前不带档位，同 index.html）。
+/// 结论条基础类加汇总色档；首帧前不带色档。
 pub(crate) fn hero_class(kind: Option<StatusHealthKind>) -> &'static str {
     match kind {
         None => "card status-hero col-12",
@@ -150,7 +150,7 @@ pub(crate) fn hero_items(fixes: &[StatusActionVM], inline: bool) -> Vec<HeroItem
         .collect()
 }
 
-/// `.v` 的悬停全文（TS `setTip(el, text)` + `tipRaw(sel, raw)`）：原文已含在可见文案里就不补；补的话是
+/// 值的悬停全文：原文已在可见文案中则不补，否则使用
 /// 「可见文案（trim）\n原文（trim）」。
 pub(crate) fn tip_with_raw(text: &str, raw: Option<&str>) -> String {
     let original = raw.map(str::trim).unwrap_or("");
@@ -165,7 +165,7 @@ pub(crate) fn tip_with_raw(text: &str, raw: Option<&str>) -> String {
 /// 结论条「就绪 n / 5」的文案键（宿主 `status_page::hero` 在错误全在旅程卡上时给它）。
 const JOURNEY_LEAD: &str = "status.hero.journey";
 
-/// 结论条「就绪 n / 5」改用渲染层的就绪步数（NEW-w2-status-03：宿主的 n 不含本会话「开过又关掉预览」那一步，侧栏
+/// 结论条采用包含本会话预览完成记忆的就绪步数；宿主计数不含该窗口记忆，侧栏
 /// 进度条含——同一口径见 `pages::onboarding::session_ready`）；别的复述原样（`None`）。
 pub(crate) fn journey_lead(lead: &UiText, ready: i64) -> Option<UiText> {
     if lead.key.as_deref() != Some(JOURNEY_LEAD) {
@@ -178,7 +178,7 @@ pub(crate) fn journey_lead(lead: &UiText, ready: i64) -> Option<UiText> {
     Some(lead)
 }
 
-/// 侧栏就绪进度条宽度（TS `${Math.round((ready / 5) * 100)}%`）。
+/// 就绪条宽度按 Math.round(ready / 5 * 100) 格式化为百分比。
 pub(crate) fn readiness_width(ready: i64) -> String {
     format!("{}%", js_num(js_round(ready as f64 / 5.0 * 100.0)))
 }
@@ -282,7 +282,7 @@ mod tests {
         );
     }
 
-    /// statusR5Dom：错误态的主按钮是修复动作、同一行只有一颗 primary
+    /// 错误态主按钮为修复动作，同一行仅一颗 primary。
     #[test]
     fn hero_button_classes() {
         assert_eq!(fix_class(true, false), "btn primary");
@@ -352,7 +352,7 @@ mod tests {
         );
     }
 
-    /// TS `tipRaw`：原文已在可见文案里不补；否则「可见\n原文」
+    /// 原文已可见时不补；否则以换行连接可见文案与原文。
     #[test]
     fn tip_appends_raw_only_when_not_shown() {
         assert_eq!(
@@ -370,7 +370,7 @@ mod tests {
         assert_eq!(tip_with_raw("a", Some("   ")), "a");
     }
 
-    /// statusR5Dom / 宿主 `hero_defers_journey_rows_to_the_onboarding_card` 的输入：错误全在旅程卡上时结论条只说
+    /// 错误都交由引导卡呈现时，结论条只说
     /// 「就绪 n / 5」——n 换成渲染层口径（含会话里完成的第 4 步）；别的复述不动。
     #[test]
     fn journey_lead_takes_the_session_ready_count() {

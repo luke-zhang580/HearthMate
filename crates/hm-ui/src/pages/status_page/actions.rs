@@ -1,10 +1,10 @@
-//! 状态页 / 首启引导的动作（TS `app.ts` 1220–1330 / 2340–2410 的修复动作与结论条按钮）：宿主给的
+//! 首页与首启引导动作：将宿主给定的
 //! [`StatusActionVM::kind`] 逐一接到现有命令或页内行为（[`run_action`]），外加结论条常驻按钮与
 //! 首启第 5 步的 `set-ui-mode`。
 //!
-//! 反馈口径照 TS：设置写入失败 `settings.saveFailed` err toast；打开目录 / 导出诊断包失败 err toast；
+//! 设置失败使用 settings.saveFailed 错误提示；打开目录与导出诊断失败也给错误提示；
 //! 按钮 loading 态只切 `.is-loading` + `disabled`（不量宽写 `min-width`，同 `pages/deck.rs`）。
-//! 命令失败（桥拒绝 / 回包解不开）一律先 [`bridge::report_error`] 落宿主日志，再按 TS 给反馈；写设置 / 切模式的
+//! 桥拒绝或回包解码失败先记录宿主日志，再反馈；设置和模式写入的
 //! 失败信封（`ok: false`）同样落日志（[`report_refused`]）。
 
 use hm_contract::ipc::{IpcReply, SetUiModeRequest, UiModeSource};
@@ -24,7 +24,7 @@ use crate::ui_text;
 use crate::value_de::ObjDe;
 
 /// 状态页各处动作共用的句柄（全是 `Copy`）：上下文 + 三颗结论条常驻按钮的 loading 态（行上的同类动作
-/// 也让对应的常驻按钮转圈，同 TS `runRefreshCards` 按 id 取 `#btn-refresh-cards`）。
+/// 也驱动对应常驻按钮的加载态。
 #[derive(Clone, Copy)]
 pub(crate) struct Env {
     pub(crate) ctx: AppCtx,
@@ -58,8 +58,8 @@ fn save_failed(tr: Tr) -> String {
         .text_or("settings.saveFailed", "Failed to save setting")
 }
 
-/// `set-ui-mode` 写失败 toast 的文案键，照 TS 两个入口各自的写法：设置页模式开关（`writeUiMode` →
-/// `writeSettings`）是 `toast.settingFailed`，首启第 5 步（`applyUiMode` → `writeSetting`）是 `settings.saveFailed`。
+/// 模式写入失败文案按来源区分：设置页使用 toast.settingFailed，
+/// 首启第 5 步使用 settings.saveFailed。
 fn ui_mode_failed_key(source: UiModeSource) -> &'static str {
     match source {
         UiModeSource::Settings => "toast.settingFailed",
@@ -122,7 +122,7 @@ pub(crate) fn report_refused(name: &str, code: Option<&str>) {
     );
 }
 
-/// 写一组设置（TS `writeSetting`，[`crate::pages::send_settings`]，日志由它落）：失败给 err toast；返回是否写成。
+/// 通过 pages::send_settings 写补丁，由其记录错误；失败给提示并返回 false。
 pub(crate) async fn write_setting(tr: Tr, patch: Value) -> bool {
     if crate::pages::send_settings(&patch)
         .await
@@ -134,7 +134,7 @@ pub(crate) async fn write_setting(tr: Tr, patch: Value) -> bool {
     false
 }
 
-/// 依次写几组设置（TS `retryMemoryReader` 一类「关掉再打开」）：前一组写成才写下一组。
+/// 依次写设置组，前一组成功后才发送下一组，适用于关后重开的修复动作。
 async fn write_chain(tr: Tr, patches: Vec<Value>) {
     for patch in patches {
         if !write_setting(tr, patch).await {
@@ -151,7 +151,7 @@ struct OpenDir {
     failed: (&'static str, &'static str),
 }
 
-/// 一个修复动作落到哪条命令 / 页内行为（宿主 `StatusActionKind` → TS `KvAct.run`，宿主报告 §1.3 的对照表）。
+/// 将宿主 StatusActionKind 映射到命令或页面行为。
 /// 纯数据：[`run_action`] 照它执行，原生单测锁「kind → 命令 + 入参」。
 #[derive(Clone, Debug, PartialEq)]
 enum Dispatch {
@@ -231,7 +231,7 @@ pub(crate) fn run_action(env: Env, action: &StatusActionVM) {
     }
 }
 
-/// 一颗修复动作按钮（TS `mkActButton`：`.btn` + 内层 `<span data-i18n>`）。`hero` = 结论条上的修复动作
+/// 修复按钮含图标与内层文案；hero 表示结论条动作，
 /// （`Some(进了「更多」菜单)`：带 `data-hero-fix`，进菜单的带 `role=menuitem`）。
 pub(crate) fn action_button(
     env: Env,
@@ -271,8 +271,8 @@ pub(crate) fn refresh_cards(env: Env) {
         busy.set(false);
         let short = match res {
             Ok(IpcReply::Data(())) => return,
-            // 本次强制下载失败时宿主回失败信封（带短因 `IpcResult.reason`）。r13 曾同 TS 只落日志不 toast；
-            // 真机验收 M26（用户 10-08 裁定：显示宿主给的短因）起弹「卡牌数据加载失败：短因」，通用短因换 toast 措辞
+            // 强制下载失败信封可携带宿主短因，
+            // 提示卡牌数据加载失败及该短因；通用短因转为适合 toast 的措辞，
             // （不带「悬停查看详情」，见 [`ui_text::failed_why_text`]）
             Ok(IpcReply::Failed(failed)) => {
                 report_refused(REFRESH_CARDS, failed.error.as_deref());
@@ -284,7 +284,7 @@ pub(crate) fn refresh_cards(env: Env) {
                 }
                 return;
             }
-            // 桥拒绝（TS `userErr(errorText(err))`）：拒绝原文不经宿主，渲染层不复刻正则，写通用短因（原文已进宿主日志）
+            // 桥拒绝原文落日志，页面使用通用短因，不复刻宿主错误分类。
             Err(_) => tr.now().text("err.kind.other"),
         };
         toast(
@@ -360,7 +360,7 @@ pub(crate) fn export_diagnostics(env: Env) {
     });
 }
 
-/// 「打开日志目录」（结论条常驻按钮，TS `bindStatusEvents` 的 `btn-open-logs`）。
+/// 结论条常驻的打开日志目录动作。
 pub(crate) fn open_logs(tr: Tr, busy: RwSignal<bool>) {
     if busy.get_untracked() {
         return;
@@ -386,7 +386,7 @@ pub(crate) fn open_logs_dir(tr: Tr) {
 }
 
 /// 打开目录类命令（`open-logs-dir` / `open-backups-dir` / `open-app-dir`）：`{ok:false}` 给本地化说法，
-/// 桥拒绝给原文（TS `errorText(err)`）。
+/// 桥拒绝原因使用桥错误文本。
 async fn open_dir(
     tr: Tr,
     name: &'static str,
@@ -461,7 +461,7 @@ async fn repick_hs_path(tr: Tr) {
     match reply.error.as_deref() {
         Some("cancel") => {}
         Some(code @ ("shape" | "missing" | "notHs")) => {
-            // TS `hsPathRejectText(code)`
+            // 安装目录拒绝码映射到文案。
             let reason = dict.text(&format!("settings.hsPath.reject.{code}"));
             toast(
                 ToastKind::Err,
@@ -481,7 +481,7 @@ async fn repick_hs_path(tr: Tr) {
 /// 与该行 `.v` 相同（`logConfig.error{err}`，短因由宿主判定）。重新渲染整页不用手动触发：宿主重探后已广播新帧。
 async fn recheck(ctx: AppCtx) {
     let tr = ctx.tr;
-    // 重算失败不挡住后面的刷新（TS 同）；失败已落宿主日志
+    // 重算失败已落日志，不阻断后续刷新。
     let _rechecked = call_reply(
         RECHECK_LOG_CONFIG,
         Value::Null,
@@ -565,7 +565,7 @@ struct UiModeArgs {
     payload: SetUiModeRequest,
 }
 
-/// 切界面模式（首启第 5 步 TS `applyUiMode`；批 3 设置页模式开关 `writeUiMode` 也走这里）：宿主在设置串行闸下拼补丁、
+/// 首启和设置页共用模式写入：宿主在串行闸中拼补丁，
 /// 按到达序写。入参由 `pages::counter_pending::ui_mode_request` 拼——计数器待确认层随请求带上，
 /// 首启另带本会话已发出、未回流的第 4 步落盘。返回是否写成（设置页据此决定模式预览撤不撤）。
 pub(crate) async fn set_ui_mode(tr: Tr, payload: SetUiModeRequest) -> bool {
@@ -667,7 +667,7 @@ mod tests {
     }
 
     /// `StatusActionKind` 逐一落到对应命令或页内行为（命令名是通道名，
-    /// 期望值按 TS 桥 `api.*` → 通道名逐字写死）。
+    /// 期望命令名使用当前通道名。
     #[test]
     fn every_action_kind_maps_to_its_command() {
         use hm_contract::types::StatusActionKind as K;
@@ -718,8 +718,8 @@ mod tests {
         }
     }
 
-    /// statusR5Dom「安装目录未找到：行上『手动指定』…点了切到设置页」与 statusHostIssuesDom「IR-E-08：状态页
-    /// 『去设置』深链到第一个失败的那一行」：深链带宿主给的锚点；没给锚点只切页签。
+    /// 目录手动指定及修复深链携带宿主锚点；
+    /// 未提供锚点时只切到设置页。
     #[test]
     fn deep_links_carry_the_host_anchor() {
         let manual = act(
@@ -764,8 +764,8 @@ mod tests {
         );
     }
 
-    /// statusR5Dom「IR2-G-01」：预览关着点「打开预览」写 `overlayPreview: true`、开着点「关闭预览」写 `false`；
-    /// IR2-G-12：总开关关着时一次写两键（「启用并预览」）；首帧前当作打开。
+    /// 预览开关写入相反状态；
+    /// 总开关关闭时同时启用，首帧前按开启预览处理。
     #[test]
     fn preview_patch_follows_the_frame() {
         assert_eq!(
@@ -840,8 +840,8 @@ mod tests {
         assert!(!err_text(&d, &BridgeError::NoHost).is_empty());
     }
 
-    /// `set-ui-mode` 写失败 toast 照 TS 分入口——设置页模式开关 `toast.settingFailed`（`writeSettings`），
-    /// 首启第 5 步 `settings.saveFailed`（`writeSetting`）。
+    /// 模式写入失败按入口选文案：设置页用 toast.settingFailed，
+    /// 首启用 settings.saveFailed。
     #[test]
     fn ui_mode_write_failure_toast_key_follows_ts() {
         assert_eq!(

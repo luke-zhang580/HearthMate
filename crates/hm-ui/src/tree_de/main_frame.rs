@@ -153,7 +153,7 @@ mod tests {
     use serde::Deserialize;
     use serde_json::{json, Map};
 
-    /// hm-app 的完整出厂设置夹具（TS `defaultSettings('en-US')` 的产物）。
+    /// hm-app 冻结的完整出厂设置样例。
     const TS_DEFAULTS: &str =
         include_str!("../../../hm-app/tests/fixtures/ts-default-settings.json");
 
@@ -216,7 +216,7 @@ mod tests {
         }
     }
 
-    /// 手写与 derive（经 `ObjDe`，即改前的生产路径）同成败、同值；多处错误不比较其报告顺序。
+    /// 对象后端手写 reader 与 derive 同成败、同值；多处错误不比较报告顺序。
     fn same<T: DeserializeOwned + PartialEq + std::fmt::Debug>(
         v: &Value,
         ours: fn(&Value) -> Result<T, Error>,

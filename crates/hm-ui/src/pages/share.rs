@@ -1,17 +1,17 @@
-//! M-10 分享图（对照 `src/renderer/src/appMatches/share.ts`）：离屏 canvas 绘制 900×500（逻辑像素）
+//! 离屏 canvas 分享图：逻辑尺寸 900×500，
 //! 战绩卡，按 [`SHARE_SCALE`] 倍出图（1x 在高分屏与聊天软件缩略图里发糊）。
 //!
-//! 口径逐项照 TS：只画摘要（全量口径）；场次 / 胜率 / 分职业 / 月度趋势只算非战棋局，有战棋局时
+//! 只画全量摘要：场次、胜率、职业分布和月趋势取非战棋统计；有战棋时
 //! 右上另起一块写场均名次 + 前四率（只打 Duo 时写前二率）；只有战棋局时下半幅换成英雄榜与名次墙；
-//! 调色板与字体栈读 `:root` 的 `--hm-*` 变量，读不到回退硬编码值（§5.5）。
+//! 调色板和字体栈读取根 CSS 变量，缺失时使用内置回退值。
 //!
 //! 要画的数字全读宿主 `MatchSummary.shareCard`（`MatchShareCardVM`：胜率与色阶、战棋局数 / 只有战棋、名次指标、
-//! 分职业前 5、最近 8 个月、英雄榜、名次墙与胜线），与战绩页指标卡同一个来源（NEW-hmui-b1-08：此前在这里按摘要
-//! 现算一份，成了同一口径的两个来源）。摘要本体只再读场次 / 胜负平与日期范围这几个原始数。
+//! 分职业前 5、最近 8 个月、英雄榜、名次墙与胜线），和战绩页指标同源，
+//! 不重复推导统计结论。摘要本体另提供场次、胜负平与日期范围。
 //!
 //! 绘制写在 [`Canvas2d`] 抽象上：生产走 [`JsCanvas`]（`CanvasRenderingContext2d` 不在 web-sys 已开特性里，
-//! 经 Reflect 调方法），单测走记录型画布——与 TS 用例的假 context 同一思路，断言绘制序列而不出图。
-//! 分享入口是战绩页页头的分享按钮（`pages::matches` 的页头 IO，WASM 批 2 接上）。
+//! 经 Reflect 调用方法；原生测试使用记录画布验证绘制序列，不生成真实图片。
+//! 入口为战绩页头分享按钮。
 
 use crate::app::MainMatchSummary as MatchSummary;
 use hm_contract::types::{BgPlaceHeadlineVM, MatchShareCardVM, WlBarRowVM, WrTone};
@@ -27,7 +27,7 @@ pub const SHARE_W: f64 = 900.0;
 /// 逻辑高。
 pub const SHARE_H: f64 = 500.0;
 
-/// 系统字体栈回退（`--hm-font` 读不到时；与 TS `FONT_FALLBACK` 逐字相同）。
+/// CSS 字体栈不可用时的系统字体回退。
 const FONT_FALLBACK: &str = "-apple-system, \"SF Pro Text\", \"Segoe UI Variable Text\", \"Segoe UI\", \"PingFang SC\", \"Microsoft YaHei UI\", sans-serif";
 
 /// 分享图用到的 2D 绘图原语（`CanvasRenderingContext2D` 的子集）。
@@ -50,7 +50,7 @@ pub trait Canvas2d {
     fn stroke(&mut self);
 }
 
-/// 分享图调色板（§5.5）：底色 / 强调色跟随当前皮肤。
+/// 分享图调色板，底色和强调色随当前皮肤。
 #[derive(Clone, Debug, PartialEq)]
 pub struct SharePalette {
     pub accent: String,
@@ -186,7 +186,7 @@ pub fn draw_share_image(
     c.set_line_width(1.0);
     c.stroke_rect(12.5, 12.5, SHARE_W - 25.0, SHARE_H - 25.0);
 
-    // 标题（§5.5：20/600）
+    // 标题使用 20px、600 字重。
     c.set_fill_style(&p.accent);
     c.set_font(&env.font(20, 600));
     c.fill_text("HearthMate", 48.0, 64.0);
@@ -196,7 +196,7 @@ pub fn draw_share_image(
     let head = card.bg_head.as_ref();
     let duo = head.is_some_and(|h| h.duo);
 
-    // 日期范围（§5.5：12）
+    // 日期范围使用 12px。
     let range = match (summary.first_ts, summary.last_ts) {
         (Some(first), Some(last)) => {
             let (from, to) = ((env.fmt_date)(first), (env.fmt_date)(last));
@@ -459,7 +459,7 @@ fn draw_bg_lower_half(c: &mut impl Canvas2d, env: &ShareEnv, card: &MatchShareCa
 
 /* ───────────────────────── 生产画布 ───────────────────────── */
 
-/// 浏览器 2D 上下文（经 Reflect 调方法 / 写属性；失败静默，与 TS 对坏 context 不做防御同口径）。
+/// 通过 Reflect 调用 2D 方法及属性；此封装不向调用方传播失败。
 pub struct JsCanvas {
     ctx: js_sys::Object,
 }
@@ -554,7 +554,7 @@ fn css_var(style: Option<&web_sys::CssStyleDeclaration>, name: &str, fallback: &
         .unwrap_or_else(|| fallback.to_owned())
 }
 
-/// 日期范围的一端（TS `fmtD`：`toLocaleDateString(lang, { year: 'numeric', month: 'short', day: 'numeric' })`）。
+/// 日期端点使用界面语言的年、短月份和日格式。
 fn fmt_share_date(lang: &str, ts: i64) -> String {
     let date = js_sys::Date::new(&JsValue::from_f64(ts as f64));
     let opts = js_options(&[("year", "numeric"), ("month", "short"), ("day", "numeric")]);
@@ -605,7 +605,7 @@ mod tests {
     use super::*;
     use crate::test_support::tr_with;
 
-    /// 记录型画布：方法调用连同当时的 fillStyle / font 一起记下（同 TS 用例的假 context）；
+    /// 记录画布同时保存调用时的 fillStyle 与 font，
     /// `measureText` 按每字 10px 量。
     #[derive(Default)]
     struct Recorder {
@@ -705,7 +705,7 @@ mod tests {
         rec
     }
 
-    /// 同 TS `rendererShare.test.ts` 第一条：倍率只 scale 一次、字体栈走 --hm-font、标题 20/600、大数 40/600、外框只描一次。
+    /// 倍率只应用一次；字体使用 CSS 变量，标题与大数字采用规定字号字重，外框只描一次。
     #[test]
     fn share_image_scales_once_and_uses_font_stack() {
         let summary = MatchSummary {
@@ -764,7 +764,7 @@ mod tests {
         );
     }
 
-    /// 同 TS 第二条（≥56 ok / <45 err / 中档 text-2，不是 accent），阈值归宿主：这里只映射宿主色阶。
+    /// 这里只把宿主色阶映射为 ok / err / text-2，不重算阈值。
     #[test]
     fn rate_color_follows_host_tone() {
         let p = SharePalette::fallback();
