@@ -68,6 +68,7 @@ pub(crate) use hs_process::{
 mod exit;
 #[cfg(test)]
 use exit::settle_then_exit;
+#[cfg(test)]
 pub(crate) use exit::shutdown_steps;
 pub use exit::{
     handle_exit_request, on_exit_requested, on_second_instance, restart_after_exit_requested,

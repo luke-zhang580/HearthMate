@@ -1,8 +1,10 @@
-//! 本机 Firestone 参考包：用户目录优先择包、从安装目录刷新并换入卡库与云端点。
+//! 本机 Firestone 参考包：从用户缓存与随包快照按版本和提取时间择优。
+//! 安装目录刷新成功后立即换入卡库；包内云端点在下一次启动构造云服务时读取。
 
 use super::*;
 
-/// 用户目录优先的 Firestone 包（卡库与云端点两处共用）。
+/// 从用户缓存与随包候选中按版本、同版本提取时间择优；全部无效时用空包。
+/// 卡库与启动时云端点装配共用这一包。
 pub(super) fn firestone_pack(paths: &StorePaths) -> hm_data::cards::firestone::FirestonePack {
     hm_data::cards::firestone::pick_best_firestone_pack(
         &hm_data::data_files::firestone_pack_candidates(&paths.cards_cache, &paths.bundled_data),
