@@ -1,24 +1,12 @@
-/* =====================================================================
-   HearthMate · tokens.css
-   来源：UI-DESIGN-SPEC §1 第 2 条、§2.1、§2.2、§3；规范未逐项列出的取值以本文件为准
-   结构：
-     A 段  :root  --hm-* 原语（深色默认值）
-     A'段  悬浮层宿主覆盖（html[data-host="overlay"]；独立面板窗同样从 html 继承）
-     B 段  html[data-base="light"] 浅色覆盖
-     C 段  旧名派生（只剩仍被 var() 引用的那些；零引用的别名 2026-09-19 已清除）
-     D 段  基础样式、字体阶 utility、状态六色派生、语义形状
-     E 段  职业色表（[data-klass] × [data-class-scheme]）、稀有度宝石、品质、费用
-     S 段  两窗共用组件（按钮 / chip / note / banner / tooltip / 卡牌行 / 卡牌弹层）
-     H 段  动效与 reduced-motion
-   两窗共用本文件；组件层已按宿主拆出去，不要再往这里加组件规则：
-     主窗组件 → components-main.css（原 F 段）  悬浮层组件 → components-overlay.css（原 G 段）
-   规则：
-     · 面积色一律 rgba(var(--hm-surface-rgb) / α) 或 rgba(var(--hm-row-rgb) / …)；
-       薄叠加层（hover / active / 骨架）用白或黑 alpha
-     · --hm-glass 下限字面 .4，浅色 .55 由 `hm_contract::skin::clamp_panel_alpha` 钳制，`hm_ui::skin::apply_vm` 写入 --panel-alpha
-     · 无外部字体（CSP），系统栈；不依赖 Electron，普通浏览器可渲染
-     · 带「[LOCK]」注释的声明被源码文本锁或冒烟用例引用，改之前先查对应用例
-   ===================================================================== */
+/* HearthMate · tokens.css
+   两窗共用的设计令牌与组件；尺寸和取值以实际声明为准。
+   A/A'：深色原语与悬浮层宿主覆盖；B：浅色覆盖；D：基础样式、字号与语义形状；
+   E：职业、稀有度、品质及费用；S：两窗共用组件；H：动效与 reduced-motion。
+   主窗专用组件在 components-main.css，悬浮层专用组件在 components-overlay.css。
+   本样式表的默认面积色以 --hm-surface-rgb/--hm-row-rgb 配合 alpha 生成；运行时皮肤可覆盖为实色。
+   默认薄覆盖层随深浅主题取白或黑。
+   --hm-glass 的 CSS 下限保留字面 .4；浅面板的 .55 下限由 hm-contract 皮肤函数钳制，hm-ui/skin 写入 --panel-alpha。
+   字体使用系统栈，遵守 CSP；[LOCK] 标记的声明修改前须核对应源码锁或浏览器验收。 */
 
 /* ---------------------------------------------------------------------
    A 段 · --hm-* 原语（深色默认）
@@ -88,7 +76,7 @@
   --hm-scrim: rgba(0, 0, 0, 0.5); /* 模态遮罩 */
   --hm-swatch-ring: color-mix(in srgb, var(--hm-text) 35%, transparent); /* 色点描边，随字色翻转明暗 */
   --hm-text-shadow:
-    0 1px 1px rgba(0, 0, 0, 0.85), 0 0 2px rgba(0, 0, 0, 0.6); /* C 双层，替换 17 处字面 */
+    0 1px 1px rgba(0, 0, 0, 0.85), 0 0 2px rgba(0, 0, 0, 0.6); /* 卡图文字的双层阴影。 */
   --hm-on-tile-halo: rgba(0, 0, 0, 0.85); /* 压在卡图上的单色图标描边（marks / trig） */
   /* 悬浮层面板底不透明度 < .7 时的文字光晕（html[data-halo='on']）：面板底透出亮色游戏画面时
      把浅字托住；浅色皮肤（深字）在 B 段换成亮晕 */
@@ -97,8 +85,7 @@
   --hm-font:
     'Inter', 'Segoe UI', system-ui, sans-serif;
   --hm-font-num: 'SF Pro Display', 'Segoe UI Variable Display', var(--hm-font); /* ≥24px 指标数字 */
-  /* UI10：两窗共用七级字号，中文标注至少 12px，英文至少 11px。
-     用户字号倍率在使用处相乘；面板缩放的屏幕最小值另由 overlay-scale 兜底。 */
+  /* 两窗共用字号阶梯：中文标注至少 12px，英文至少 11px；用户文字倍率与外部缩放补偿分别应用。 */
   --hm-fs-min-zh: 11px;
   --hm-fs-11: max(11px, var(--hm-fs-min-zh));
   --hm-fs-12: 12px;
@@ -204,11 +191,9 @@
   --z-card-pop: 50;
   --z-tip: 60;
   --z-fatal: 1100;
-  /* JS 注入、此处只给缺省：--body-zoom / --panel-alpha / --arena-draft-font-scale / --overlay-scale / --overlay-font-scale
-     （--overlay-scale = 面板实际缩放，含自动基准；--overlay-user-scale = 用户倍率，给按 vh 落位的部件用） */
+  /* 这里提供几何变量默认值；hm-ui 的皮肤、悬浮层布局与舞台组件按设置和视口更新变量。--overlay-scale 是面板实际缩放，--overlay-user-scale 为用户倍率。 */
 
-  /* 主窗间距阶（4pt 基准）。只定义有引用的档；悬浮层按 --body-zoom / --overlay-scale 缩放，不用这组。
-     2026-09-19 删过一组零引用的间距令牌，加新档时同样要有实际引用。 */
+  /* 主窗以 4pt 为间距基准，仅保留实际使用的档位；悬浮层另按自身几何和缩放变量计算。 */
   --hm-space-1: 4px; /* 图标与文字、紧凑行内边距 */
   --hm-space-2: 8px; /* 行内元素、按钮组 */
   --hm-space-3: 12px; /* 卡片标题与内容、指标卡之间 */
@@ -263,7 +248,7 @@ body.solo-panel,
   --hm-glass: rgba(var(--hm-surface-rgb) / max(var(--panel-alpha, 0.86), 0.4)); /* 下限字面 .4 */
   --hm-row-bg: var(--hm-design-row-bg, rgba(
     var(--hm-row-rgb) / calc(0.55 + 0.45 * var(--panel-alpha, 0.86))
-  )); /* 新主题使用原型行底，旧主题保留 D 联动公式 */
+  )); /* 行底优先取 --hm-design-row-bg；未提供时使用面板与行底的联动公式。 */
   --hm-row-bg-hover: var(--hm-design-row-bg, rgba(var(--hm-row-rgb) / calc(0.7 + 0.3 * var(--panel-alpha, 0.86))));
   --hm-chip-bg: rgba(var(--hm-surface-rgb) / 0.8); /* 手牌 chip、计数徽章、hud 胶囊 */
   --hm-chip-bg-strong: rgba(var(--hm-surface-rgb) / 0.92); /* 压在全亮卡图上的胶囊（卡牌行 .cnt） */
@@ -284,13 +269,7 @@ html[data-host='overlay'] {
   --hm-surface-rgb: 15 16 22;
 }
 
-/* ---------------------------------------------------------------------
-   A''段 · 中文界面覆盖（UI10 统一字号阶梯）
-   <html lang> 由主窗壳 / 悬浮层启动入口写成 zh-CN / en-US，按属性前缀选择。
-   字体栈两窗都生效：微软雅黑 UI 提到 Segoe UI 系列之前，汉字、中文标点与西文数字混排同一字族；
-   --hm-font-num（≥24px 指标数字）钉回 A 段的西文栈，不跟着换——A 段写的是 var(--hm-font)，
-   不在这里钉住的话 Win10（没有 Segoe UI Variable）的大号数字会落到雅黑。英文界面不进本段。
-   --------------------------------------------------------------------- */
+/* 中文界面按 html[lang] 前缀选择字体栈与最小字号；主窗和悬浮层入口写语言属性。大号指标数字保持单独的西文字体栈，不随中文正文栈变化。 */
 html[lang^='zh'] {
   --hm-font:
     'Inter', 'HarmonyOS Sans SC', 'PingFang SC', 'Microsoft YaHei UI', system-ui, sans-serif;
@@ -366,19 +345,12 @@ html[data-base='light'] {
 html[data-base='light'][data-host='overlay'] {
   --hm-surface-rgb: 244 244 248;
 }
-/* 工程内由 JS 写 style.colorScheme='light'（测试锁保留下面 D 段 dark 字面）；独立渲染时给个等价声明 */
+/* hm-ui/skin.rs 对浅色皮肤写 color-scheme:light；此处也为仅依赖样式表的浅色宿主提供声明。 */
 html[data-base='light'],
 html[data-base='light'] body {
   color-scheme: light;
 }
-/* 悬浮层 / 独立面板窗：压在**面板面**上的薄叠加层、单色图标、光晕按面板面的明暗取。
-   data-base 看的是主窗底色（shared/skin.resolvedSurfaceTone），面板面是 overlay.surfaceRgb，两者可以不同档：
-   · 石板等深面板预设 + 浅色基底（普通模式「外观 · 浅色」、跟随系统 + 系统浅色）：data-base=light 而面板仍深，
-     上面 B 段的深色标记 #3a3f52 压深面板 1.5–1.8:1（奥秘触发标签、手牌标记图标）→ 回深色值（= A 段）；
-   · 象牙 + 深色基底（跟随系统 + 系统深色）：data-base 不挂而面板仍浅 → 取浅色值（= B 段）。
-   判据与卡名底片同源：宿主注入器按面板面写 html[data-tile-tone]（shared/skin.tileSurfaceTone）。
-   只列不进皮肤内联表的令牌（其余由 skinToCssVars 按面板面算好写在 <html> 行内）；两块的值与 A / B 段
-   逐字相同，overlayPanelToneSkin.test 锁着。 */
+/* 悬浮层标记与光晕按实际面板面色取深浅档，data-base 与 data-tile-tone 可以不同；hm-contract/skin/vars.rs 派生，hm-ui/skin 应用。这里只补未由内联皮肤变量直接提供的令牌。 */
 html[data-host='overlay']:not([data-tile-tone='light']) {
   --hm-surface-1: rgba(255, 255, 255, 0.045);
   --hm-surface-hover: rgba(255, 255, 255, 0.08);
@@ -420,21 +392,12 @@ html[data-host='overlay'][data-tile-tone='light'] body {
   color-scheme: light;
 }
 
-/* ---------------------------------------------------------------------
-   C 段 · 旧名派生（已清空）
-
-   原先的口径是「旧名是一等公民，永久保留，不排期删除」。2026-09-19 用户裁决
-   改为：零 var() 引用的旧名别名一律清除，新代码只用 A–C 段令牌名。最后 13 个仍被
-   main.css 引用的旧名（--surface / --text / --border / --accent / --radius-sm …）
-   2026-09-23 全部迁移到 --hm-* 并删除，本段只留作索引。
-   --------------------------------------------------------------------- */
+/* C 段保留为空的历史分区索引；当前样式使用 --hm-* 令牌，不提供旧名别名。 */
 
 /* ---------------------------------------------------------------------
    D 段 · 基础样式 / 字体阶 / 状态六色派生 / 语义形状 / 图标
    --------------------------------------------------------------------- */
-/* color-scheme: dark 的字面声明只留 main.css 一份（源码文本锁要求 main.css 有这条）；
-   这里曾经也写过同选择器同声明的一份，被 main.css 同特异性的同名规则覆盖，
-   是彻底的死代码，2026-09-23 删除。 */
+/* 主窗默认 color-scheme:dark 在 main.css 定义；皮肤注入可为浅色状态覆盖。 */
 body {
   margin: 0;
   background: var(--hm-base);
@@ -493,8 +456,7 @@ a:hover {
   animation: hm-spin 900ms linear infinite;
 } /* i-loading 匀速 900ms */
 
-/* ---- 字体阶 utility（只留 .t-meta / .t-3；其余字阶从未被任何 DOM 使用，2026-09-23 删除，
-   组件直接写 font 简写） ---- */
+/* 字体 utility 保留 t-meta 与 t-3，组件另声明各自字号和字重。 */
 .t-meta {
   font: 500 var(--hm-fs-11)/14px var(--hm-font);
   letter-spacing: 0.02em;
@@ -583,10 +545,7 @@ a:hover {
   content: '●';
   color: var(--hm-text-2);
 }
-/* UI10 方案 2：主窗（没有 data-host="overlay"）的 ▲ ▼ ● 改用 CSS 画，不再取 8px 字形——字形随字体栈回退
-   （中文界面雅黑提前后字面、基线都会变），8px 下发虚。颜色仍是上面各档的 color（currentColor）；
-   盒子照旧 8px 宽（全局 border-box：边框计入 width），收窄档 12px 格与 cascade-smoke 量的形状宽都不变。
-   悬浮层照旧用字形，方案 3 再统一。.pre 变体的 ::after 由文末 FIX-shape-pre 的 !important 清掉，这里不必排除 */
+/* 主窗 ▲/▼/● 使用 CSS 几何绘制，避免小字号受字体回退影响；盒子仍为 8px，颜色来自 currentColor。悬浮层保留字形，pre 变体由末尾规则清空 after。 */
 html:not([data-host='overlay']) .shape.good::after,
 html:not([data-host='overlay']) .shape.pre.good::before,
 html:not([data-host='overlay']) .shape.bad::after,
@@ -613,7 +572,7 @@ html:not([data-host='overlay']) .shape.pre.neutral::before {
   border-radius: 50%;
   background: currentColor padding-box;
 }
-/* 胜率三档快捷：wrTone(rate) 输出的类 */
+/* 胜率三档快捷类，颜色分别对应高、中、低档。 */
 .wr-high {
   color: var(--hm-wr-high-text);
 }
@@ -833,7 +792,7 @@ html[data-base='light']:not([data-class-scheme='frame']) [data-klass='ROGUE'] {
   background: var(--hm-gem-legendary);
 }
 .gem.r-legendary::after {
-  /* 右上角 6px 星（常开；规范原写的 overlayRarityMarks 开关从未落地，已从规范删去） */
+  /* 传说宝石右上角固定显示星标。 */
   content: '';
   position: absolute;
   top: 2px;
@@ -903,7 +862,7 @@ html[data-base='light']:not([data-class-scheme='frame']) [data-klass='ROGUE'] {
     var(--fs),
     calc(var(--hm-fs-11) / var(--hm-type-transform)),
     var(--hm-fs-min-zh)
-  ); /* 13px 下 11px（中文主窗兜底到 12px，UI10）；禁 px 字号 */
+  ); /* 相对字号在 13px 基准下约为 11px，中文主窗仍受 12px 下限约束。 */
   background: color-mix(in srgb, var(--rune) 22%, transparent);
   border: 1px solid color-mix(in srgb, var(--rune) 55%, transparent);
 }
@@ -917,16 +876,7 @@ html[data-base='light']:not([data-class-scheme='frame']) [data-klass='ROGUE'] {
   --rune: var(--hm-rune-unholy);
 }
 
-/* ---------------------------------------------------------------------
-   S 段 · 两窗共用组件
-   为什么在这里：规范原把组件整块分成 F（主窗）/ G（悬浮层），但下面这几块两个宿主
-   都在用——悬浮层工具条使用 `.btn ghost xs` 与 `.btn-row`，`.chip / .badge / .note` 两窗都用；
-   主窗致命横幅由 `hm_ui::fatal::ensure_banner` 建 `.banner err fatal`，悬浮层另用 `#overlay-fatal`；
-   反过来主窗的卡组页 / 组卡器 / 卡牌弹层用的是 G 段那套卡牌行基组（`.hm-cardrow`、
-   `.deck-row`、`.pop-rel-row` 与它们的 `.shade`）与 `#card-pop` 的子元素样式。
-   按宿主拆文件时把它们留在两窗都加载的 tokens.css 里，否则拆完就是一边少半套样式。
-   顺序沿用拆分前的 F→G，保持既有覆盖关系不变。
-   --------------------------------------------------------------------- */
+/* 两窗共用的按钮、chip、提示、横幅、卡牌行与卡牌弹层子元素集中在此；主窗和悬浮层分别补专用几何。主窗致命横幅由 hm-ui/fatal 创建，悬浮层使用独立 overlay-fatal。 */
 
 /* ---- 按钮 .btn ---- */
 .btn {
@@ -1275,7 +1225,7 @@ html[data-base='light']:not([data-class-scheme='frame']) [data-klass='ROGUE'] {
      硬缝由 .shade 化开。 */
   background-position: right center;
   background-size: auto 100%;
-  background-repeat: no-repeat; /* JS 写 background-image 卡图 tile */
+  background-repeat: no-repeat; /* 卡牌行组件通过 CSSOM 写入 tile 的 background-image。 */
   /* 行尾留 5px 净空：空 pct 格收掉以后，末位元素（.cnt / marks / 奥秘触发 chip /
      留换胶囊…）会直接贴到行右缘。净空写成 padding 而不是给每个末位元素挂 margin——
      末位是谁由各区块的 append 顺序决定，挨个挂必漏。
@@ -1497,14 +1447,7 @@ html[data-tile-tone='light'] .hm-cardrow.unknown .gem {
 .hm-cardrow.depleted {
   opacity: 0.5;
 }
-/* 通道 ④ 悬浮层：已用尽 / 已排除要一眼看出「淡了一档」，但卡名、宝石数字、剩余张数、
-   触发标签仍要 ≥3:1。此前整行 .5（已排除 .32）再叠三级字，合成后卡名 2.0–2.2、浅色宝石数字 1.1、
-   奥秘已排除行 1.5–2.9，全主题读不出。现在整行只淡到 .8，其余层级交给行内各自负责：
-   · 卡图：.shade 底下垫一层 .5 面板面色，原画淡出但认得出是哪张；
-   · 宝石：换成无稀有度的灰宝石（数字仍白字）——稀有度色本身就是「还抽得到」的信号；
-   · 卡名三级字 + 删除线（奥秘已排除行的触发标签同样降到三级字，见 overlay.css）。
-   合成口径（面板底透出黑 / 白游戏画面、卡图黑 / 白两端、面板不透明度出厂值与下限）与门槛
-   （≥3:1，且不高于同位置正常行的 0.8 倍）见 overlayDimRowsContrast.test，全部预设 × 深浅基底 × 两个宿主。 */
+/* 已用尽与已排除的悬浮层行整体透明度为 .8，并分别淡化卡图、宝石和文字；删除线表达排除状态。可读性核算须叠加面板、游戏背景及卡图，保持文字至少 3:1，且视觉强度低于正常行。 */
 .row.depleted,
 .row.excluded {
   opacity: 0.8;
@@ -1976,8 +1919,7 @@ body.has-bg-image::after {
   .row.secret-known {
     border-left: 2px solid CanvasText;
   }
-  /* UI10：主窗 CSS 画的 ▲ ▼ ● ○ 在强制配色下透明边会被换成系统色（三角变方块、▲▼分不出）、● 的底被换成
-     Canvas（消失）、○ 的内阴影被丢弃；退出强制配色，统一用 CanvasText 自绘（「?」字形同色） */
+  /* 强制配色下主窗形状使用 CanvasText 自绘，避免透明边、圆底或内阴影被系统替换后丢失形状；问号使用同一系统色。 */
   html:not([data-host='overlay']) .shape::after,
   html:not([data-host='overlay']) .shape.pre::before {
     forced-color-adjust: none;
@@ -1985,12 +1927,12 @@ body.has-bg-image::after {
   }
 }
 
-/* 旧 :root 值整体回退开关：此处只留 html[data-legacy] 钩子，目前没有代码写这个属性 */
+/* 预留 data-legacy 选择器；当前运行代码不写该属性，规则体也没有覆盖声明。 */
 html[data-legacy] {
-  /* 旧值由 main.css / overlay.css 历史块提供 */
+  /* 此处不提供旧值回退。 */
 }
 
-/* FIX-shape-pre：pre 变体只用 ::before，确保 ::after 在任何语义类之后都被清空 */
+/* pre 变体仅使用 before；本规则位于所有语义类之后，清空 after。 */
 .shape.pre.ok::after,
 .shape.pre.warn::after,
 .shape.pre.err::after,

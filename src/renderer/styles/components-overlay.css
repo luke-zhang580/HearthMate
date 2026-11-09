@@ -1,10 +1,6 @@
-/* =====================================================================
-   HearthMate · components-overlay.css
-   来源：UI-DESIGN-SPEC §3 —— 原 tokens.css 的 G 段（悬浮层组件）整段移出。
-   加载：只有悬浮层页引它（`hm_contract::overlay::OVERLAY_STYLESHEETS`：tokens.css → 本文件 → overlay.css）。
-   为什么拆：见 components-main.css 头注释（同一次拆分）。
-   规则：只放悬浮层组件；本文件里的声明可被随后加载的 overlay.css 覆盖。
-   ===================================================================== */
+/* HearthMate · components-overlay.css
+   悬浮层专用组件。hm_contract::overlay::OVERLAY_STYLESHEETS 按 tokens.css → 本文件 → overlay.css 加载。
+   后加载的 overlay.css 可以覆盖这里同等特异性的声明；共用令牌和组件在 tokens.css。 */
 
 /* ---------------------------------------------------------------------
    G 段 · 悬浮层组件（UI-DESIGN-SPEC §3）
@@ -66,14 +62,11 @@
 .panel :is(#turn-line, .alert-line):empty {
   display: none;
 }
-/* 计数器区常驻一个 .counter-more 溢出按钮，永远不再 :empty —— 改按「有没有徽章」判空，
-   否则空计数器区的 padding 与上边框会常驻 */
+/* 计数器区含常驻 .counter-more 按钮，用是否存在 .counter-badge 判断是否隐藏，避免空容器留下内边距和边框。 */
 .panel .panel-counters:not(:has(.counter-badge)) {
   display: none;
 }
-/* 通用隐藏：悬浮层此前只有 .panel.hidden / #card-pop.hidden 等逐个规则，
-   第 2 档新增的 .tools-pop / .tip-once / .alert-line / .waiting-card /
-   .counter-more / .bg-combat-block 都靠 .hidden 初始收起，需要一条通用规则兜底。 */
+/* 悬浮层通用隐藏类供工具弹层、提示行、等待卡、溢出按钮和战斗块等节点使用。 */
 .hidden {
   display: none !important;
 }
@@ -146,23 +139,13 @@
   overflow: hidden;
   padding-right: calc(92px * var(--bz));
 } /* 为工具条常驻预留 4×20 + 3×2 + 6；#deck-sub 从右截断 */
-/* 卡组面板的工具条是 5 枚（2026-09-19 加了「切换卡组」）：5×20 + 4×2 + 6 = 114。
-   按 4 枚预留时副标题 chip 能伸进「切换卡组」图标下方 14px */
+/* 卡组面板工具条共 5 枚，预留 5×20 + 4×2 + 6 = 114px，避免副标题进入按钮区域；按钮由 hm-ui/overlay/tools.rs 渲染。 */
 #deck-panel .panel-sub-row {
   padding-right: calc(114px * var(--bz));
 }
-/* 胶囊组可收缩（原 `flex: none` 压过 overlay.css 的 `.panel-hp { flex: 0 1 auto }`，
-   对手有护甲 + 手牌 + 牌库 + 奥秘时 298px 塞进 262px 的行，标题宽 0、末枚越出面板）。
-   放不下的胶囊整枚折到第二行，被单行高度裁掉——不出半枚。DOM 次序即删减次序：
-   生命 → 攻 / 法伤 / 法力 → 牌库 → 手牌 → 奥秘，队尾先让出去。
-   牌库与手牌的次序对调过——奥秘数与奥秘框重复，队尾先让没问题；但原顺序
-   「手牌 → 牌库」在头部同时挤（护甲 + 手牌 + 牌库 + 奥秘等组合）时会连手牌一起把牌库也顶下去，
-   而底栏兜底去掉之后，牌库数没有任何别的可见出口（手牌数至少还能数对手手牌标记的张数）。
-   现在让手牌排在牌库后面、队尾，放不下时先丢手牌。完整数值仍在胶囊组的键值表 tooltip 里
-   （对手底栏已不再重复手牌 / 牌库数）。
-   折到第二行的胶囊被裁掉、不上屏，但 getBoundingClientRect 仍报第二行的盒子，正好落在副标题行
-   右端的工具条上。不认 overflow 裁切的对比度扫描会把工具条图标当成它的「底」，报出 2.73 / 2.85 这类
-   假阳性，图标真实的对比度见下面 `.hud-pill` 的底色。 */
+/* 胶囊组允许收缩，放不下的整枚折入下一行并被裁切，避免露出半枚。
+   展示优先级由 hm-ui/overlay/hud/hp.rs 的胶囊顺序决定，完整数值保留在宿主键值 tooltip 中。
+   几何测量仍能读到裁切外的盒子；做可见性或对比度检查时须同时考虑 overflow 裁切。 */
 .hud-pills,
 #deck-hp,
 #opp-hp {
@@ -590,8 +573,7 @@ body.solo-panel .panel-tools {
   margin-left: auto;
 }
 
-/* ---- ⑧ resize grip ----
-   静止态 --hm-text-2、不再叠 .35 透明度（原先 1.5–1.7:1）；锁定态整块收起（overlay.css） */
+/* resize grip 静止态使用 --hm-text-2，不再额外乘透明度；锁定态由 overlay.css 整块收起。 */
 .resize-grip {
   position: absolute;
   right: 0;
@@ -623,10 +605,7 @@ body.solo-panel .panel-tools {
   gap: 3px;
 }
 
-/* ---- 等待态 / 结算态 ----
-   阶段标记在 body 上，但等待卡只属于卡组面板：规则只藏 #deck-body / #deck-counters。
-   旧写法 `.panel-body > :not(.waiting-card)` 作用于所有面板——预览开着、构筑局卡组未识别时
-   对手面板只剩标题与底栏，战棋局里今日战棋一行也被一起抹掉。 */
+/* 等待卡仅属于卡组面板：按 body 阶段标记隐藏 #deck-body/#deck-counters，不影响对手或战棋面板正文。 */
 body[data-phase='waiting'] #deck-body > :not(.waiting-card),
 body[data-phase='waiting'] #turn-line,
 body[data-phase='waiting'] #deck-counters {
@@ -814,8 +793,7 @@ body[data-phase='nodeck'] #deck-counters {
   gap: 4px;
   padding: 4px 0;
 }
-/* 标题行只剩「折叠箭头 + 上次战斗」两个子元素（右侧胜率 / 模拟入口已删除）：
-   不再 space-between，否则标签被推到行最右，与下一行「› 随从池」对不齐 */
+/* 上次战斗标题行仅含折叠箭头和标题，靠起始侧排布，与下一行随从池入口对齐。 */
 .bg-combat-block .head {
   height: 20px;
   display: flex;
@@ -835,10 +813,7 @@ body[data-phase='nodeck'] #deck-counters {
   color: var(--hm-text-2);
 }
 
-/* ---- 竞技场舞台 ----
-   舞台主规则、评分格、统计格与「推荐」胶囊只在 overlay.css 写一份（原先两处各一份、
-   8 个属性互相覆盖，推荐胶囊一处钉 18px 高、另一处按 vh 放字，4K 下字高溢出底色）；
-   这里只留全屏层与独立窗共用的拖柄。 */
+/* 竞技场舞台的主体、评分格、统计格与推荐胶囊集中在 overlay.css；此处仅保留全屏层与独立窗共用的拖柄。 */
 .arena-draft-handle {
   pointer-events: auto;
   position: absolute;

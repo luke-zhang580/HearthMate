@@ -1,23 +1,13 @@
-/* HearthMate 游戏内悬浮层 — Apple 风格皮肤
-   布局尺寸 / display / flex 方向 / --body-zoom 相关计算值保持原样，
-   仅重塑配色、圆角、边框、阴影、字体与交互过渡。 */
+/* HearthMate 游戏内悬浮层：面板、舞台、手牌标记、弹层及交互状态的页面样式。 */
 
-/* ===== 设计令牌 =====
-   全表（--hm-* / 旧名派生 / --klass 职业表 / 稀有度宝石 / 压层常量 --z-*）统一收口到
-   ./tokens.css 的 A–C 段（UI-DESIGN-SPEC §2.1），overlay.html 在本文件之前引入。
-   本文件不再复制任何 token 定义，只写「悬浮层页面级布局 + 本文件独有的业务 class」。
-
-   压层设计（三档，由低到高；常量在 tokens.css）：
-     1. .panel（z-index: auto）           跟踪面板 deck/opp/bg/手牌标记条：按 DOM 序互叠，半透明可拖
-     2. .streamer-mask（--z-streamer-mask）主播遮罩贴片：必须完全不透明地盖住游戏画面内对手名，
-                                           半透明面板不得压在其上（否则名字从面板下透出）→ 高于所有 .panel
-     3. #card-pop（--z-card-pop）         悬停卡牌大图：纯信息层、鼠标穿透，始终最顶 */
+/* 令牌和共用组件在 tokens.css，面板组件在 components-overlay.css；本文件提供悬浮层布局和业务状态。
+   压层由低到高为：普通面板按 DOM 序互叠；不透明主播遮罩覆盖游戏内姓名；卡牌弹层位于更高信息层。
+   对应层级常量 --z-* 定义在 tokens.css。 */
 :root {
   /* [LOCK] overlay.css 的 --hm-glass 下限必须保持**字面 .4**，
      让 §5.2「任何层不得把面板拉到全透」由 CSS 自证（§3.9）。值与 tokens.css 同源公式。 */
   --hm-glass: rgba(var(--hm-surface-rgb) / max(var(--panel-alpha, 0.86), 0.4));
-  /* 悬浮层的旧名兼容面已于 2026-09-19 按用户裁决整体删除：本文件与 JS 行内样式
-     都只用 --hm-* 令牌名，不要再往这里加别名。 */
+  /* 悬浮层样式和运行时注入统一使用 --hm-* 令牌，不增加旧名别名。 */
 }
 
 /* ===== 全局重置 ===== */
@@ -48,11 +38,9 @@ button:focus-visible {
    骨架（宽高、玻璃底、职业色带、圆角、边框、阴影、contain、字号、transform-origin）
    全在 components-overlay.css 的 `.panel`；这里只留悬浮层页面级的落位与滚动上限。 */
 .panel {
-  /* 面板在视口内绝对落位（JS 写 left/top），tokens.css 的 position: relative 只为画布预览 */
+  /* 面板由 hm-ui/overlay 的布局与拖动代码写入 left/top，在视口内绝对定位。 */
   position: absolute;
-  /* 自动高度上限；JS 固定高度时会覆盖 height / max-height。
-     面板整体被 transform: scale(--overlay-scale) 放大（UI-06 起含随客户区高的自动基准，4K 上是 2），
-     上限按缩放前的坐标写：除以缩放后屏上仍是 82vh，不会顶出客户区底边（规范 §6「高度」）。 */
+  /* 自动高度上限按面板缩放前坐标计算，除以 --overlay-scale 后保持屏幕高度比例；用户固定高度由布局代码覆盖。 */
   max-height: calc(82vh / var(--overlay-scale, 1));
 }
 
@@ -60,22 +48,19 @@ button:focus-visible {
   display: none;
 }
 
-/* 面板由隐到显时短淡入：构筑↔战棋等模式硬切不再突兀跳变。
-   §2.5 要求改为 JS 只在真正由隐到显时加 `.just-shown`（tokens.css 已备规则），属第 3 档。 */
+/* hm-ui/overlay/phase.rs 在面板真正由隐到显时设置 .just-shown，组件样式据此短暂淡入。 */
 .panel:not(.hidden) {
   animation: hm-fade-in var(--hm-motion-enter) ease-out;
 }
 
-/* 头部为两行结构（.panel-title-row 24 + .panel-sub-row 18 = 44），高度与内边距见 tokens.css。 */
+/* 面板头为标题行和副标题行，高度与内边距在 components-overlay.css。 */
 .panel-header {
   flex-shrink: 0;
   /* 指针捕获拖拽：避免浏览器手势接管 */
   touch-action: none;
 }
 
-/* 独立窗口单面板：填满窗口，标题栏拖动由宿主处理（无边框窗，-webkit-app-region）。
-   IR-F-02：整窗打底 drag、面板本体挖回 no-drag、标题栏再设 drag——面板在时只有标题栏能拖
-   （行为不变）；面板被藏（非本模式、数据还没到）时整窗可拖，不会剩一块拖不走的空白置顶窗。 */
+/* 独立面板窗填满宿主窗口：窗口背景可拖，面板正文 no-drag，标题栏恢复 drag；即使面板隐藏也保留窗口拖动区域。 */
 body.solo-panel {
   background: var(--hm-base);
   -webkit-app-region: drag;
@@ -114,9 +99,7 @@ body.solo-panel .resize-grip {
 .panel-title {
   /* 字号 1.0em / 600 与 flex:1 由 components-overlay.css 的 `.panel-title, #deck-title, #opp-title` 给出 */
   white-space: nowrap;
-  /* flex 子项默认 min-width:auto = min-content，nowrap 文本的 min-content 就是整行宽：
-     不写 min-width:0 的话标题永不收缩，ellipsis 形同虚设、长卡组名被 .panel 硬切，
-     还会把同一行的 #deck-runes / #deck-hp 挤到下一行（P2-28，与 .panel-sub 同口径） */
+  /* 标题是可收缩 flex 子项，用 min-width:0 允许省略号生效，避免长卡组名挤走符文或生命胶囊。 */
   min-width: 0;
   overflow: hidden;
   text-overflow: ellipsis;
@@ -185,22 +168,15 @@ body.solo-panel .resize-grip {
   display: none;
 }
 
-/* 回合行的第 2 档类名（.mine / .turn-elapsed / .turn-progress > i / .turn-result.win…）
-   统一由 components-overlay.css 提供；本文件此前那份 .my-turn / .turn-who.my / .turn-clock /
-   .tone-warn / .tone-rope 旧类名已随「双份并存」收口一并删除，TS 不再双写类名。
-   顺带修掉两处被旧规则压住的表现：`.panel-turn #turn-elapsed` 的 id 特异性盖过
-   `.turn-elapsed.rope`（拉绳段永远不变红）、`.panel-turn .turn-result` 的 color 盖过
-   `.turn-result.win/.loss`（胜负永远同色）。 */
+/* 回合行的 mine、turn-elapsed、turn-progress 与 turn-result 状态统一由 components-overlay.css 提供，避免旧别名规则覆盖拉绳或胜负色。 */
 
-/* 滚动区的 flex / padding / gap 在 tokens.css；这里只加滚动条外观与 §6.4 区块顺序。 */
+/* 滚动区基础布局在 components-overlay.css；这里补滚动条与区块顺序。 */
 .panel-body {
   scrollbar-width: thin;
   scrollbar-color: var(--hm-scroll-thumb) transparent;
 }
 
-/* §6.4 区块层级（第 1 档 CSS order；第 3 档由 shared/overlay.ts 直接排 DOM）：
-   告警 → 阶段区块（B，互斥）→ 主列表（A，order 0 保持 DOM 序）→ C 级折叠区块。
-   同 order 的项保持 DOM 顺序，所以「主列表 + 其下各 .sep 区段」整体不被打散。 */
+/* 区块顺序为告警、阶段区块、主列表、辅助折叠区；相同 order 保持 DOM 顺序，不打散主列表与相邻分节。 */
 .panel-body > .waiting-card {
   order: -3;
 }
@@ -222,10 +198,7 @@ body.solo-panel .resize-grip {
   order: 1;
 }
 
-/* 底栏两行（v3 §6.1）：第一行「牌库 · 手牌」+「思考」，第二行「今日」，胶囊整枚换行、不再省略号截断
-   （280 设计宽下三枚合计约 340，单行只能截断）。IR2-F-20 当年改单行，是因为 26px 定高会把折到第二行的
-   胶囊整枚裁掉；定高已改为 min-height（components-overlay.css），高度随行数走。正文缩放按 .panel-body
-   的实际可用高度计算，胶囊出没时 footer.rs 会排一次 refit。 */
+/* 底栏胶囊允许整枚换行，高度随内容增长；今日行独占一行。hm-ui/overlay 的 footer 更新会请求重新适配正文高度。 */
 .panel-footer {
   flex-shrink: 0;
   flex-wrap: wrap;
@@ -264,10 +237,7 @@ body.solo-panel .resize-grip {
   display: none;
 }
 
-/* ===== 卡牌行 =====
-   §6.3 的槽位规范（行高 --row-h / 宝石 --gem-w / 圆角 / --hm-row-bg 联动底 / shade 渐变 /
-   name / marks / cnt / pct 的字号兜底公式与配色）整套在 tokens.css G 段；
-   本文件只保留「悬浮层要吃 --body-zoom 的尺寸」与工程实际用到的大写稀有度类名。 */
+/* 卡牌行共享槽位与状态在 tokens.css；这里补悬浮层随 --body-zoom 变化的几何。 */
 .row {
   --row-h: 26px;
   --gem-w: calc(20px * var(--body-zoom, 1));
@@ -297,12 +267,12 @@ body.solo-panel .resize-grip {
     0 1px 2px rgba(0, 0, 0, 0.28);
 }
 
-/* v2.2 精简：金卡统一由左侧费用微章的 1px 金色内描边表达，不再在牌名后重复渲染黄色 ★ 星标（UI-DESIGN-SPEC §3.3.1 #2） */
+/* 金卡品质由费用宝石的内描边及品质标记表达，不在卡名后重复增加星号文本。 */
 #deck-panel .row .marks > .ic.q-1 {
   display: none;
 }
 
-/* 稀有度渐变与传说星标单点定义在 tokens.css（.gem.r-* / --hm-gem-*）；cardRow.ts 拼小写类（C2-17） */
+/* 稀有度渐变与传说星标集中在 tokens.css 的 .gem.r-* 规则；Rust 卡牌行生成对应小写类。 */
 
 .row .name {
   padding: 0 calc(6px * var(--body-zoom, 1));
@@ -362,7 +332,7 @@ html:root .row.excluded .name > span {
   padding: 0 3px;
 }
 
-/* v2.2 牛头人 / 奇利亚斯内联备牌抽屉：鼠标悬浮或点击主行即在正下方原位展开，带左侧树形缩进线 */
+/* 内联备牌抽屉在主行下方展开，使用树形缩进线表达从属关系。 */
 .sideboard-host {
   display: flex;
   flex-direction: column;
@@ -431,16 +401,14 @@ html:root .row.excluded .name > span {
   font-variant-numeric: tabular-nums;
 }
 
-/* 分区标题里的次级小字（「调度换 3 张」）：tokens.css 那条是 .81em 裸写，`.sep` 自身又是 .81em，
-   屏上只剩 8.5px、缩放 0.8 时 6.8px，跌破 §2.2「悬浮层任何字 ≥9px」（IR2-F-11）。面板里补上兜底公式，
-   字色提到二级字（三级字小字像素实测不到 4.5:1）。主窗那份不动 */
+/* 分区标题内的次级文字使用字号下限公式，避免嵌套 em 连乘变小；提升至二级字保持可读性。 */
 .panel .sep .sample-tag {
   --fs: calc(var(--hm-fs-11) * var(--hm-type-scale));
   font-size: max(var(--fs), calc(var(--hm-fs-11) / var(--hm-type-transform)));
   color: var(--hm-text-2);
 }
 
-/* 对手传说组提示（WP-4D，F1-06 c）：「对手打出了 X，同组可能还有：」一句，行列表之前 */
+/* 对手传说组提示位于列表前，说明已打出的成员及同组可能成员。 */
 .opp-package-note {
   flex-shrink: 0;
   padding: 2px 8px 0;
@@ -475,11 +443,7 @@ html:root .row.excluded .name > span {
 
 /* ===== 对手手牌 ===== */
 
-/* 面板内手牌 chip（`.hand-chip*`，约 190 行）随对手手牌逐张改用卡牌行 `.row` 一并删除：
-   34e2bb7 删渲染代码时留下了整套样式，2026-09-19 恢复功能时选的是行式而不是 chip 式
-   （280px 面板里一行读得完，30px chip 只装得下一个数字），于是这套样式确定无人再用。
-   它当年承载的五通道映射现在由 `.row` 那套承担：来源 / 锻造 / 礼物 / 增益走 marks 槽的
-   单色图标，「身份已知」走 `.row.known` 的左缘 2px accent，久持走 `.row.age-old`。 */
+/* 对手手牌使用卡牌行；来源、锻造、礼物和增益在 marks 槽显示，已知身份用 known 左缘线，久持用 age-old。 */
 
 .row.gift {
   color: var(--hm-text);
@@ -501,12 +465,7 @@ html:root .row.excluded .name > span {
   pointer-events: none;
   z-index: 2;
 }
-/* 关联高亮走通道 ⑤（1px inset 外框），不再用金色彩底。
-   三档分开是因为它们回答三个问题（renderer/src/shared/synergy.ts）：
-     · `.synergy`        这一行受影响 —— 细描边 + 柔底；
-     · `.synergy-src`    这一行就是来源（被悬停 / 钉住的那张）—— 2px 强描边；
-     · `.synergy-locked` 整组被钉住 —— 再加一圈外发光，与「鼠标还在动」的悬停态区分。
-   同特异性下后写的规则胜出，故「来源 + 钉住」必须单列一条，否则 2px 强描边会被 locked 覆盖掉。 */
+/* 协同高亮由 hm-ui/overlay/zoom.rs 分为受影响 synergy、来源 synergy-src、钉住 synergy-locked；来源加钉住的组合须同时保留强描边与外光，不能被后一条状态规则覆盖。 */
 .card-row.synergy,
 [data-card-id].synergy {
   box-shadow: inset 0 0 0 1px var(--hm-accent-line);
@@ -560,8 +519,7 @@ html:root .row.excluded .name > span {
   background: color-mix(in srgb, var(--hm-scroll-thumb), var(--hm-text) 15%);
 }
 
-/* 品质（§6.5 通道 ②）只走两处：宝石 2px 内环（tokens.css 的 `.q-1 > .gem` 等）
-   与 .marks 槽的 i-star-f / i-diamond-f / i-brush-f。原来的 .qmark 字形已停产。 */
+/* 品质通过费用宝石内圈和 marks 槽品质图标表达，不再增加独立品质文字。 */
 
 /* 弹层卡图品质光晕：工程里 <img> 是 .pop-art 的子节点（tokens.css 版作用在 .pop-art 自身） */
 .pop-art.pq-1 img {
@@ -588,9 +546,7 @@ html:root .row.excluded .name > span {
   flex-shrink: 0;
 }
 
-/* 触发提示 chip：会被哪些我方动作检验；? = 条件型；✋ = 仅手动。
-   主信息是卡名（IR2-F-20）：此前触发标签 flex-shrink:0，长文案 / 英文下卡名被挤成「Rat…」「捕…」而
-   「Minion / Spell」完整。现在卡名至少留 6 个字宽，标签先收缩（整枚裁在右侧，全文在行提示里） */
+/* 奥秘触发标签说明可验证动作；卡名保留最小宽度，长标签优先收缩，完整说明在行提示内。 */
 .secret-trigs {
   position: relative;
   display: inline-flex;
@@ -638,13 +594,12 @@ html:root .row.excluded .name > span {
   cursor: pointer;
 }
 
-/* 焦点 / hover 走通道 ⑤：1px inset 外框，不用 outline（不改布局、不与左缘线叠成双框）；
-   协同高亮三档的行不吃 hover 描边（O-8，理由见下方 .row[data-card-id]:hover） */
+/* 焦点和悬停使用内描边；已有协同高亮的三类行排除普通悬停描边，以保留状态强度。 */
 .row.secret-row:hover:not(.synergy):not(.synergy-src):not(.synergy-locked) {
   box-shadow: inset 0 0 0 1px var(--hm-accent-line);
 }
 
-/* 已排除：与 tokens.css `.row.excluded` 同值（IR2-F-08：整行 .8 + 灰度 + 删除线，卡图 / 宝石另压一档） */
+/* 排除态与 tokens.css 的卡牌行状态一致：整体 .8、灰度、删除线，卡图与宝石另行淡化。 */
 .row.secret-row.excluded {
   opacity: 0.8;
   filter: grayscale(1);
@@ -654,7 +609,7 @@ html:root .row.excluded .name > span {
   text-decoration: line-through;
 }
 
-/* 已排除行的触发标签降到三级字：整行不再压到 .32，单色标记原样留着会比同列未排除的还亮（IR2-F-08） */
+/* 排除行的触发标签使用三级字，避免其视觉强度超过未排除行。 */
 .row.secret-row.excluded .secret-trig {
   color: var(--hm-text-3);
 }
@@ -750,16 +705,12 @@ html:root .row.excluded .name > span {
   padding-top: calc(4px * var(--body-zoom, 1));
 }
 
-/* 行 hover（非锁定）走通道 ⑤：1px inset accent 外框（tokens.css `.row:hover` 已给底色）。
-   O-8：协同高亮三档的行不吃 hover 描边——本条与 `[data-card-id].synergy-src.synergy-locked` 同特异性且写在后面，
-   指针停在刚点开钉住的来源行上时会把它的 2px 描边 + 外发光盖成 1px，三档颠倒 */
+/* 普通非锁定行悬停增加 1px 内描边；协同高亮三类行排除在外，防止覆盖来源行的强描边和钉住外光。 */
 .row[data-card-id]:hover:not(.synergy):not(.synergy-src):not(.synergy-locked) {
   box-shadow: inset 0 0 0 1px var(--hm-accent-line);
 }
 
-/* ===== 拉伸把手 =====
-   16×16 右下、静止态 --hm-text-2 不叠透明度（IR2-F-10）/ 自身 hover accent 全在 components-overlay.css；
-   图标已是 overlay.html 内联 sprite 的 <svg class="ic"><use href="#i-resize">。 */
+/* 拉伸把手的基础几何和悬停色在 components-overlay.css；使用 SVG resize 图标。 */
 .resize-grip {
   touch-action: none;
 }
@@ -767,16 +718,14 @@ html:root .row.excluded .name > span {
 /* ===== 卡牌大图弹层 =====
    底 --hm-pop-bg（不吃 --panel-alpha）、1px --hm-line-strong、--hm-shadow-pop、radius 8、
    宽 280 / two-col 400、is-pinned accent 外框：全在 tokens.css。这里只留本窗口的几何约束。 */
-/* 弹层底恒不透明（v3 §6.4，D-IR2-3 ③）：皮肤注入的 --hm-pop-bg 带 .96–.98 的透明度，压在卡牌行上
-   能看到下面的字影。底下垫一层面板实色，皮肤配色本身不变。只在悬浮层生效，主窗的弹层不受影响；
-   工具弹层 .tools-pop 的同款写法在 components-overlay.css（同一选择器不分两层写）。 */
+/* 卡牌弹层在半透明 --hm-pop-bg 下再垫实色，避免透出下方牌行文字；工具弹层在 components-overlay.css 使用相同原则。 */
 #card-pop,
 #hm-tip {
   background: linear-gradient(var(--hm-pop-bg), var(--hm-pop-bg)), rgb(var(--hm-surface-rgb));
 }
 
 #card-pop {
-  /* 超高时由 JS fitPopToViewport 裁切相关卡 */
+  /* 超出视口时由 hm-ui/components/card_zoom/overlay_host.rs 的 fit_pop_to_viewport 适配内容。 */
   max-height: calc(100vh - 16px);
   max-width: 280px;
   overflow: hidden;
@@ -956,8 +905,7 @@ html:root .row.excluded .name > span {
   border-radius: var(--hm-radius-md);
 }
 
-/* ===== 计数器 =====
-   条与徽章的尺寸 / 圆角 / 底 / 线 / label 与 val 的字号兜底公式全在 tokens.css（§6.6）。 */
+/* 计数器容器与徽章基础规则在 components-overlay.css，这里补悬浮层锁定及语义状态。 */
 .panel-counters {
   flex-shrink: 0;
 }
@@ -967,10 +915,7 @@ html:root .row.excluded .name > span {
   display: none;
 }
 
-/* 锁定态计数器最多两行（v3 §6.1，D-IR2-3 ③）。锁定时「+N」点不到，badges.rs 会把零值徽章也全部铺出，
-   原先最多四行、挤掉牌表约三行。这里先按解锁态的零值静默藏掉 .zero（全是零时不藏，免得整条空掉），
-   再限高两行；按住 Alt 窥视（html[data-peek]）时全部恢复。徽章宿主的高度签名含 html 属性，
-   锁定 / 窥视翻转都会重测（layout.rs counter_sig）。两行 = 2 × 19 徽章 + 5 行距 + 上下内距 + 1 上边框。 */
+/* 锁定态隐藏非全零组中的零值徽章并限制为两行；Alt 窥视时恢复全部。hm-ui/overlay/layout 按锁定和窥视状态重新测量容器高度。 */
 html[data-locked='true']:not([data-peek='true'])
   .panel-counters:has(.counter-badge:not(.zero))
   .counter-badge.zero {
@@ -982,10 +927,7 @@ html[data-locked='true']:not([data-peek='true']) .panel-counters {
   overflow: hidden;
 }
 
-/* §6.6：计数徽章默认 neutral（值色 --hm-text，无色点、无发光）；
-   分类只做为组件级覆写范本保留，不再给每类一个彩色圆点（语义靠值与形状，不靠底色）。
-   只留 --tone-text 一个通道：色点底色那个通道随色点一起废掉了，
-   2026-09-19 按用户裁决删除声明。 */
+/* 计数徽章默认使用中性文字；分类通过局部 --tone-text 提供语义值色，不靠彩色点或彩色底区分。 */
 .counter-badge {
   --tone-text: var(--hm-text);
   font-variant-numeric: tabular-nums;
@@ -1005,9 +947,7 @@ html[data-locked='true']:not([data-peek='true']) .panel-counters {
   opacity: 0.72;
 }
 
-/* 思考计时是底栏里一枚普通胶囊（fillFooterThink）：此前沿用旧「独占一行」的写法（width 100% + 居中 +
-   三级字），在 26px 定高底栏里被挤到第二行裁掉，浅色下三级字只有 2.84:1（IR2-F-11 / IR2-F-20）。
-   字色回到 .foot-pill 的二级字、底用 --hm-chip-bg，不再单独换行 */
+/* 思考计时是底栏普通胶囊，复用 foot-pill 的二级字和 --hm-chip-bg，不单独强制换行。 */
 .panel-footer .think-line {
   --fs: calc(var(--hm-fs-11) * var(--hm-type-scale));
   font-size: max(var(--fs), calc(var(--hm-fs-11) / var(--hm-type-transform)));
@@ -1041,8 +981,7 @@ html[data-locked='true']:not([data-peek='true']) .panel-counters {
   pointer-events: none;
 }
 
-/* .shade 是 absolute 的整行底色，会盖住同级内容 —— 行内所有实际内容都要抬一层。
-   §6.11 新加的 .bg-place / .avatar / .me-dot / .next-ic 一并列进来。 */
+/* 英雄行的 shade 为绝对定位底层，名次、头像、当前玩家标记和下个对手图标等实际内容抬高一层。 */
 .bg-hero-row .name,
 .bg-hero-row .bg-meta,
 .bg-hero-row .bg-place,
@@ -1054,9 +993,7 @@ html[data-locked='true']:not([data-peek='true']) .panel-counters {
   z-index: 1;
 }
 
-/* 名次 tile 叠在头像右下角、不占行内位置（v3 §6.5，D-IR2-3 ③）：只有名次已知的行才有 tile，
-   原先这些行的头像和名字比其余行右移 26px，整列对不齐。写在上一条之后，同特异性靠顺序覆盖 relative。
-   压在原画上时，浅色底（top4 / bottom 的 -soft）下面垫一层面板实色，字色对比度不受原画影响。 */
+/* 名次 tile 叠在头像右下方，不占行内宽度；在软色下垫面板实色，使文字对比度不依赖原画。 */
 .bg-hero-row > .bg-place {
   position: absolute;
   left: 9px;
@@ -1082,8 +1019,7 @@ html[data-locked='true']:not([data-peek='true']) .panel-counters {
   --fs: calc(var(--hm-fs-12) * var(--hm-type-scale));
   font-size: max(var(--fs), calc(var(--hm-fs-11) / var(--hm-type-transform)));
   font-weight: 500;
-  /* 名牌区压在 .98 的 shade 上，底色就是面板底：跟面板文字走 --hm-text。
-     原先取卡图上的恒白字，浅色皮肤下白字压浅 shade 只有 1.22:1（D2-06） */
+  /* 名牌区文字使用与面板底色配对的 --hm-text，不使用卡图上的恒白文字。 */
   color: var(--hm-text);
   text-shadow: var(--hm-text-shadow);
   white-space: nowrap;
@@ -1100,9 +1036,7 @@ html[data-locked='true']:not([data-peek='true']) .panel-counters {
   font-size: max(var(--fs), calc(var(--hm-fs-11) / var(--hm-type-transform)));
   color: var(--hm-text-2);
   font-variant-numeric: tabular-nums;
-  /* IR2-F-09：行尾整组（血量 / 酒馆等级 / 升本回合 / 场均）正落在英雄原画最亮的一段（遮罩右端 .06），
-     场均像素中位 2.1–2.9、最差 1.4。整组垫一块不透光胶囊（同卡牌行 .cnt 的 --hm-chip-bg-strong），
-     场均仍是二级字、升本回合仍是三级字：淡色层级不变，只是不再直接压在原画上 */
+  /* 英雄行尾的血量、酒馆等级等元信息垫不透明胶囊，保持文字层级且避免直接压在明亮原画上。 */
   padding: 1px 5px;
   border-radius: var(--hm-radius-pill);
   background: var(--hm-chip-bg-strong);
@@ -1141,8 +1075,7 @@ html[data-locked='true']:not([data-peek='true']) .panel-counters {
   padding: 2px 0 4px;
   border-left: 2px solid var(--hm-accent);
   padding-left: 6px;
-  /* 默认收起：显隐由 :hover 直接驱动，不再依赖 JS 在新建元素上等 mouseenter（P2-21）。
-     renderBgMain 每次状态推送都整建 #bg-main，JS 驱动时鼠标不动就永远等不到事件。 */
+  /* 英雄行和交手阵容共用 hover 容器，以 CSS 悬停显示；hm-ui/overlay/bg/heroes.rs 另补移出后的 linger 宽限。 */
   display: none;
 }
 
@@ -1212,9 +1145,7 @@ html[data-locked='true']:not([data-peek='true']) .panel-counters {
   white-space: nowrap;
 }
 
-/* ===== 战棋环境 / 饰品 / 种族 =====
-   单列、每行按内容自适应高度（IR-F-10）。旧写法是「固定两行、按列增长」的网格：部落 / 金币 / 商店 /
-   三连 / 饰品 / MMR 常同时出现 4–6 项，排成三列 × 83px——部落与商店折成窄高条，金币与 MMR 行被硬裁。 */
+/* 战棋环境区单列排布，各行高度随内容增长，避免多项信息挤成窄列或被定高裁切。 */
 .bg-env {
   margin: 0 0 6px;
   padding: 4px 2px 6px;
@@ -1234,7 +1165,7 @@ html[data-locked='true']:not([data-peek='true']) .panel-counters {
   gap: 4px;
 }
 
-/* WP-4C（F1-07）：饰品 / 黑暗赠礼候选——名字一行，云端 / 本机统计各一行（沿用 .bg-hero-picks 的块样式） */
+/* 饰品和黑暗赠礼候选按名称、云端统计、本机统计分行展示。 */
 .bg-offer-row {
   display: flex;
   flex-direction: column;
@@ -1288,8 +1219,7 @@ html[data-locked='true']:not([data-peek='true']) .panel-counters {
   text-overflow: ellipsis;
 }
 
-/* 这三行同时挂 `.bg-chip`（定高 20px + overflow:hidden）：可换行却被钉成一行高，英文下
-   第 5 个部落折到第二行就被裁掉，也没有「+N」（D2-08）。放开高度，最矮仍是一枚 chip 高。 */
+/* 可换行的部落等 chip 行放开固定高度，下限仍为一枚 chip 的高度，避免后续行被裁切。 */
 .bg-env-trinkets,
 .bg-env-races,
 .bg-env-triples {
@@ -1303,12 +1233,11 @@ html[data-locked='true']:not([data-peek='true']) .panel-counters {
   padding-bottom: 2px;
 }
 
-/* 金币 / 对手 MMR 两行是整串纯文本、没有子 chip 可换行：同挂的 .bg-chip 是 nowrap + overflow:hidden，
-   超宽的尾巴被硬裁、连省略号都没有（IR-F-10，英文金币行 scrollWidth 135 > 125）。放开折行。 */
+/* 金币与对手 MMR 的长文本允许换行，避免 nowrap 与隐藏溢出直接截掉尾部。 */
 .bg-env-text {
   white-space: normal;
   overflow-wrap: anywhere;
-  /* 汉字之间不断行，只在空格与「 · 」处折：1280×800 下「（疑似）」原先会被拆到两行（D-IR2-3 ③） */
+  /* 中文词内尽量不换行，优先在空格和分隔点处折行。 */
   word-break: keep-all;
   height: auto;
   line-height: 1.35;
@@ -1323,7 +1252,7 @@ html[data-locked='true']:not([data-peek='true']) .panel-counters {
   border: 1px solid var(--hm-line);
   border-radius: var(--hm-radius-xs);
   padding: 1px 5px;
-  /* 环境区单列之后一行有整面板宽（IR-F-10 收口）：原 120px 上限把多数英文卡名截成省略号 */
+  /* 环境区名称使用整行可用宽度，不受旧的固定短宽上限限制。 */
   max-width: 100%;
   white-space: nowrap;
   overflow: hidden;
@@ -1350,10 +1279,7 @@ html[data-locked='true']:not([data-peek='true']) .panel-counters {
   padding: 1px 5px;
 }
 
-/* 生命曲线（D2-30 #4，用户拍板「改折线」）：左侧折线画布拉满、右侧两色图例带最新值。
-   原来的柱对在全 40 血时是一排等高红绿竖条（像条形码），也读不出哪根是谁。
-   线色 / 线宽在 components-overlay.css 的 `.bg-hp-curve .me / .opp`（我方 ok 实线、对手 err 虚线）；
-   画布 preserveAspectRatio=none 横向拉伸，线宽靠 non-scaling-stroke 保持屏上像素。 */
+/* 生命曲线画布拉满可用宽度，右侧图例显示最新值；components-overlay.css 使用我方实线、对手虚线，SVG 非等比铺展但线宽保持屏幕像素。 */
 .bg-hp-curve {
   display: flex;
   align-items: center;
@@ -1407,7 +1333,7 @@ html[data-locked='true']:not([data-peek='true']) .panel-counters {
   color: var(--hm-accent-text);
 }
 
-/* WP-4C（F1-05）：置顶的随从 / 种族在商店里描边——warn 色与「可三连」的 accent 区分，两者叠加时内外两圈 */
+/* 商店内置顶随从和种族使用 warn 描边，与可三连的 accent 状态区分；同时命中时保留内外两圈。 */
 .bg-env-trinket.pinned {
   box-shadow: inset 0 0 0 1px var(--hm-warn-line);
   color: var(--hm-warn-text);
@@ -1604,7 +1530,7 @@ html[data-locked='true']:not([data-peek='true']) .panel-counters {
 /* 未知牌（无 cardId 的复制 / 隐藏洗入）：通道 ④ + 1px dashed 「?」宝石 */
 .row.unknown .gem {
   background: transparent;
-  color: var(--hm-text); /* 二级字压深灰渐变只有 4.1:1（IR2-F-12） */
+  color: var(--hm-text); /* 未知费用数字使用正文色，避免二级文字压深灰渐变时对比度不足。 */
   border: 1px dashed var(--hm-line-strong);
   outline: none;
   box-shadow: none;
@@ -1649,9 +1575,7 @@ html[data-locked='true']:not([data-peek='true']) .panel-counters {
   height: 62vh;
 }
 
-/* §7.6：皮肤底图 / 色罩只作用于 .panel 本体，**不作用于** 主播遮罩与弧形舞台
-   （遮罩必须实心）。用 id 选择器压过 tokens.css 的
-   `.has-bg-image .panel::before / ::after`（0,2,1）。 */
+/* 主播遮罩不使用面板底图和色罩，保持不透明；以 id 规则覆盖 components-overlay.css 的面板伪元素。 */
 #streamer-mask::before,
 #streamer-mask::after,
 #streamer-mask-bg::before,
@@ -1706,7 +1630,7 @@ html[data-locked='true']:not([data-peek='true']) .panel-counters {
   color: var(--hm-text-2);
 }
 
-/* 传说组整组分（WP-4D，F1-06 a）：独立列表里跟在父卡行尾 */
+/* 传说组整组分在独立列表中位于父卡行尾。 */
 #arena-draft-panel .arena-offer-package-score {
   margin-left: 6px;
   --fs: calc(var(--hm-fs-11) * var(--hm-type-scale));
@@ -1715,7 +1639,7 @@ html[data-locked='true']:not([data-peek='true']) .panel-counters {
   white-space: nowrap;
 }
 
-/* 重抽参考（WP-4D，F1-06 b）：分节注记 + 「可考虑替换」行左缘 2px warn 线 */
+/* 重抽参考包括分节说明与可替换行的 warn 左线。 */
 #arena-draft-panel .arena-redraft-sub {
   padding: 2px 8px 4px;
   --fs: calc(var(--hm-fs-11) * var(--hm-type-scale));
@@ -1745,9 +1669,7 @@ html[data-locked='true']:not([data-peek='true']) .panel-counters {
   line-height: 1.45;
 }
 
-/* 独立竞技场窗胜率格（IR2-F-16）：低样本「○」跟在胜率后（§6.12），tokens.css 的 .pct 定宽 34px 又不禁
-   换行，「51%」与 ○ 折成两行、越出格底（长文案「58% stress」同样）。这里改成至少 34px、不换行：
-   数字仍右对齐，带 ○ 的那格向左多出一个字形宽 */
+/* 独立竞技场胜率格至少 34px 且不换行；较长内容向左扩展，数字保持右对齐。 */
 #arena-draft-body .row .pct {
   width: auto;
   min-width: 34px;
@@ -1826,7 +1748,7 @@ html[data-locked='true']:not([data-peek='true']) .panel-counters {
   pointer-events: none;
 }
 
-/* 选秀期没有可用候选时的原因胶囊（F2-10）：横跨三列、贴评分区上沿居中，穿透不挡游戏 */
+/* 选秀期没有可用候选时，原因胶囊跨越各列并位于评分区上沿，保持点击穿透。 */
 .arena-draft-options > .arena-draft-miss,
 .mulligan-options > .arena-draft-miss {
   grid-column: 1 / -1;
@@ -1846,13 +1768,12 @@ html[data-locked='true']:not([data-peek='true']) .panel-counters {
   pointer-events: none;
 }
 
-/* 留牌舞台的整排原因胶囊（真机缺陷 #9）：字号使用留牌评分区的完整倍率，不继承三选一设置 */
+/* 留牌整排原因胶囊使用留牌舞台的字号倍率，不继承竞技场三选一设置。 */
 .mulligan-options > .arena-draft-miss {
   font-size: max(calc(var(--hm-fs-11) / var(--hm-type-transform)), calc(var(--hm-fs-14) * var(--hm-type-scale)));
 }
 
-/* 评分格铺满自己那一列（80vh ÷ 3），内容居中：原先组件层另写的 `width: 14vw` 在宽高比 > 16:9 时
-   比列宽还宽、压到邻格（IR-F-14 收成一份时去掉）；position: relative 给「推荐」胶囊定位 */
+/* 评分格填满分配的列宽并居中，relative 为推荐胶囊提供定位包含块。 */
 .arena-draft-card-widget {
   position: relative;
   display: flex;
@@ -1869,8 +1790,7 @@ html[data-locked='true']:not([data-peek='true']) .panel-counters {
   box-shadow: inset 0 0 0 1px var(--hm-ok-line);
 }
 
-/* 「推荐」ok 胶囊置格顶中央（§6.12，-0.8vh）。高度不钉 px：由 vh 字号 × 行高 + vh 内距撑出，
-   任何分辨率下字都在底色里（IR-F-14：原先组件层另有一份 `height: 18px`，4K 下 1.05vh 字高约 29px） */
+/* 推荐胶囊位于格顶中央，高度由字号、行高与内边距共同决定，避免固定像素高度裁切放大后的文字。 */
 .arena-draft-card-badge {
   position: absolute;
   top: -0.8vh;
@@ -1890,13 +1810,13 @@ html[data-locked='true']:not([data-peek='true']) .panel-counters {
   line-height: 1.3;
 }
 
-/* 舞台统计格：固定深底 --hm-stage-bg（不随皮肤 / --panel-alpha / 浅色变），圆角归到 6 */
+/* 舞台统计格使用独立 --hm-stage-bg 与舞台语义令牌，不跟随面板透明度。 */
 .arena-draft-card-stats {
   display: grid;
   grid-template-columns: minmax(0, 1fr);
   gap: 0.4vh;
   width: 100%;
-  /* 格宽随格内字号倍率（字号 × 悬浮层大小，IR2-F-18）放大，列宽（80vh ÷ 3）封顶 */
+  /* 统计格宽随舞台文字和用户倍率变化，并受所在列宽限制。 */
   max-width: calc(22vh * var(--arena-draft-font-scale, 1));
   padding: max(8px, 0.74vh) max(10px, 0.926vh);
   border-radius: 10px;
@@ -1906,7 +1826,7 @@ html[data-locked='true']:not([data-peek='true']) .panel-counters {
   box-sizing: border-box;
 }
 
-/* 单格：固定深底小盒（原组件层那份的底 / 边 / 圆角 / 内距并进来，IR-F-14 各留一份） */
+/* 单个统计盒的底色、边框、圆角与内边距集中于本规则。 */
 .arena-draft-stat {
   display: flex;
   flex-direction: row;
@@ -2084,16 +2004,13 @@ html[data-locked='true']:not([data-peek='true']) .panel-counters {
   color: var(--hm-unknown);
 }
 
-/* 评分格是调度舞台上唯一可命中的一小块（D1-02）：舞台与选项区整块 pointer-events: none
-   穿透游戏，只有这里放开，悬停出卡牌大图 + 记牌器协同高亮、看留牌率样本说明。
-   配套白名单在 shared/overlay/geometry.OVERLAY_IGNORE_CLOSEST_SEL（Rust 按它上报的矩形做命中测试）。
-   [LOCK] 冒烟 LAYOUT-OVL-STAGE 量评分格计算 pointer-events 为 auto、中心点命中它。 */
+/* 留牌评分格可接收指针，舞台空白仍穿透；命中选择器来自 hm_contract::overlay::OVERLAY_IGNORE_CLOSEST_SEL。LAYOUT-OVL-STAGE 检查实际 pointer-events 和中心命中。 */
 .mulligan-card-stats {
   display: grid;
   grid-template-columns: minmax(0, 1fr);
   gap: 0.4vh;
   width: 100%;
-  /* 格宽随格内字号倍率放大（IR2-F-18）；layoutPanels 按同一公式估评分格矩形让开两侧面板（IR2-F-04） */
+  /* 评分格宽随舞台倍率变化，hm-ui/overlay 布局使用对应几何为侧面板避让。 */
   max-width: calc(22vh * var(--mulligan-font-scale, 1));
   padding: max(8px, 0.74vh) max(10px, 0.926vh);
   border-radius: 10px;
@@ -2141,9 +2058,7 @@ html[data-locked='true']:not([data-peek='true']) .panel-counters {
   color: var(--hm-err-text);
 }
 
-/* ---- 舞台低样本（§4.2 / §6.12，D1-13）：数值不变灰、不降透明 ----
-   样本量直接写进格子头行（舞台 pointer-events:none，tip 永远弹不出来）；
-   影响值带 ▲▼ 形状通道；舞台下方 .arena-draft-note 写统计模式与样本口径。 */
+/* 舞台样本量直接显示在头行，不依赖 tooltip；数值不因样本量小而变灰，影响值保留形状通道，底部注记说明统计口径。 */
 .arena-draft-card-head,
 .mulligan-card-head {
   grid-column: 1 / -1;
@@ -2153,7 +2068,7 @@ html[data-locked='true']:not([data-peek='true']) .panel-counters {
   gap: 0.5vh;
   min-height: 1.3em;
   line-height: 1.2;
-  /* 1vh 小字压舞台深底：三级字像素实测 4.0–4.3:1（IR2-F-11），用二级字（舞台内映射到 --hm-stage-text-2） */
+  /* 舞台小字使用与 --hm-stage-bg 配对的二级文字令牌，避免对比度不足。 */
   color: var(--hm-text-2);
   white-space: nowrap;
   overflow: hidden;
@@ -2181,12 +2096,12 @@ html[data-locked='true']:not([data-peek='true']) .panel-counters {
   width: auto;
   margin-left: 0.2em;
 }
-/* 传说组整组分格（WP-4D，F1-06 a）：横跨两列，写在四格下面 */
+/* 传说组整组分跨两列，位于常规统计格下方。 */
 .arena-draft-stat.arena-draft-package {
   grid-column: 1 / -1;
 }
 
-/* 地下竞技场重抽建议（WP-4D，F1-06 b）：同 .arena-draft-note 垫舞台深底；warn 细框只表示「建议」 */
+/* 地下竞技场重抽建议使用舞台底色与 warn 细框表示建议。 */
 .arena-draft-options > .arena-draft-redraft {
   grid-column: 1 / -1;
   justify-self: center;
@@ -2214,11 +2129,7 @@ html[data-locked='true']:not([data-peek='true']) .panel-counters {
   font-size: max(calc(var(--hm-fs-11) / var(--hm-type-transform)), calc(var(--hm-fs-11) * var(--hm-type-scale)));
 }
 
-/* 舞台格固定深底（--hm-stage-bg，§7.7「舞台统计条固定深底不变」）：舞台容器内把文字与语义色
-   换成按舞台底色派生的 --hm-stage-* 那套（skin.ts / tokens.css A 段）。不换的话浅色皮肤下
-   ok / err / 次级文字取的是浅色版，压在深底上只剩 1.1–2.5:1（D2-05）。
-   放在两条舞台主规则之后：renderShellFixes 按 `.arena-draft-stage {` / `.mulligan-stage {`
-   的首个出现位置锁主规则体。 */
+/* 舞台容器将文字和语义色映射到 --hm-stage-*；hm-contract/skin/vars.rs 按舞台底色派生，hm-ui/skin 应用。此组置于主几何规则之后，仅重映射局部令牌。 */
 .arena-draft-stage,
 .mulligan-stage {
   --hm-text: var(--hm-stage-text);
@@ -2240,14 +2151,11 @@ html[data-locked='true']:not([data-peek='true']) .panel-counters {
   --hm-unknown: var(--hm-stage-unknown);
   --hm-unknown-text: var(--hm-stage-unknown-text);
   --hm-unknown-line: var(--hm-stage-unknown-line);
-  /* 浮起面（原因胶囊 .arena-draft-miss）同样垫舞台深底：--hm-base-elevated 按面板面取（IR2-F-01），
-     象牙面板下是 #fff，压舞台浅字读不出；舞台恒深，这里恒取舞台底 */
+  /* 原因胶囊也使用舞台底色，不直接借用随面板明暗变化的 --hm-base-elevated。 */
   --hm-base-elevated: var(--hm-stage-bg);
 }
 
-/* ===== 2026-09 重设计：英雄 HUD 胶囊 / 页脚胶囊 / 手牌来源标记 =====
-   §6.2 hud 胶囊与 §6.1 底栏胶囊的尺寸 / 圆角 / 底 / 线 / 字号 / tabular 与 hp<15 态在 components-overlay.css；
-   这里只留工程实际用到的语义类（hp / mana / atk / deck / hand；法伤是 .spell，图标色在组件层）的字色。 */
+/* 英雄 HUD 与底栏胶囊基础尺寸和低血态在 components-overlay.css；此处补各语义图标的颜色。 */
 .hud-pill {
   text-shadow: var(--hm-text-shadow);
 }
@@ -2265,7 +2173,7 @@ html[data-locked='true']:not([data-peek='true']) .panel-counters {
   color: var(--hm-text);
 }
 
-/* hp < 15 的整枚 err-soft 态（配 ▼，§6.2）只在 components-overlay.css 写一份（IR-F-14） */
+/* 低血时整枚 err-soft 与下箭头状态集中在 components-overlay.css。 */
 
 .foot-pill.deck {
   color: var(--hm-accent-text);
@@ -2321,11 +2229,9 @@ html[data-locked='true']:not([data-peek='true']) .panel-counters {
   color: var(--hm-cost-up);
 }
 
-/* 职业色表（wow / frame / 浅色深化）与职业点 .klass-dot 全在 tokens.css E 段；
-   面板顶部 2px --klass-line 线 + 56px --klass-soft 渐变在 tokens.css G 段 `.panel`。
-   overlay.html 已有独立的 .klass-dot 节点，此处不再用 .panel-title::before 画第二个点。 */
+/* 职业表和职业点在 tokens.css，面板职业顶线在 components-overlay.css；Rust 面板头渲染独立职业点，不再以标题伪元素重复绘制。 */
 
-/* 启动失败 / 未处理异常兜底行（overlay.ts showFatalBanner，O-02）：不依赖 i18n，左上角一行 */
+/* 启动失败或未处理异常的兜底横幅由 hm-ui/fatal 创建，不依赖 i18n 就绪。 */
 #overlay-fatal {
   position: fixed;
   left: 12px;
@@ -2371,25 +2277,12 @@ html[data-locked='true']:not([data-peek='true']) .panel-counters {
   white-space: nowrap;
 }
 
-/* ===== 战场部件：奥秘候选浮窗 =====
-   这块**不在 .panel 里**：不吃 .panel 的 transform: scale(--overlay-scale)、不吃玻璃底与
-   职业色带，而是像 .arena-draft-stage 一样直接贴在游戏画面上。所以落位一律 vh（跟着分辨率缩放，
-   §6 悬浮层口径）；横向以客户区中线为基准（牌桌区水平居中、随客户区高缩放）。
-
-   压层：不写 z-index —— 与 .panel 同属第 1 档按 DOM 序互叠；节点排在面板之后，
-   因而落在面板之上、主播遮罩（--z-streamer-mask）与 #card-pop 之下，与文件头的三档表一致。
-   pointer-events: none 是硬要求：overlayFrame.updateIgnoreAt 用 elementFromPoint 决定穿透，
-   它一旦可命中，游戏中间那片区域的点击就会被悬浮层吞掉。 */
+/* 奥秘候选浮窗不属于 .panel，不继承面板缩放和玻璃底，按游戏客户区落位；压层位于面板后、主播遮罩下。外容器保持穿透，只有列表区域按命中白名单接收指针。 */
 .secret-cands {
   --hm-type-scale: calc(var(--hm-viewport-scale) * var(--overlay-font-scale, 1) * var(--overlay-user-scale, 1));
   --hm-type-transform: 1;
   position: absolute;
-  /* 字号 token 乘客户区高度比例：块内一切盒子（padding / 行高 / 宝石 / 进度条）都用 em，整块才会跟着
-     分辨率一起缩；若照搬面板的 13px 基准，4K 上就是一条正常大小的字挂在一个巨大的空盒里。
-     这里额外乘用户倍率 --overlay-user-scale：这块不在 .panel 里、吃不到那条 transform: scale()，
-     不乘的话「悬浮层大小」对它们完全无效——一个叫这个名字的设置项不该管不着屏上的部件。
-     不乘 --overlay-scale：那是面板的实际缩放，含随客户区高的自动基准（UI-06），而 --hm-viewport-scale
-     已经随客户区缩放，再乘一次就是平方。宽度与内距全是 em，乘进字号等价于整块缩放。 */
+  /* 浮窗使用客户区比例与用户倍率，不重复乘已含客户区自动基准的 --overlay-scale；盒子以 em 跟随文字缩放。 */
   --fs: calc(var(--hm-fs-14) * var(--hm-type-scale));
   /* 同理，字号下限是真实下限，不再除以 --overlay-scale（那是给被 transform 缩过的面板
      做的分母补偿；这里没有 transform，除一次反而会在 0.7 档把下限抬到 12.9px）。
@@ -2403,18 +2296,12 @@ html[data-locked='true']:not([data-peek='true']) .panel-counters {
   pointer-events: none;
 }
 
-/* JS 清空内容后忘了加 hidden 时不要留一个空盒子在场上（.hidden 仍是主开关） */
+/* 内容为空时不留下空盒子，hidden 仍为主要显隐开关。 */
 .secret-cands:empty {
   display: none;
 }
 
-/* 奥秘候选（UI-03 / D2-29，WP-3A）：落在对手英雄簇右侧、对手手牌扇形下方——
-   旧落位（离右缘 34vh / 至少 332px、上缘 36 个 vh）正好压在两排随从的最右一两格（1080p 约 x 1286–1553、
-   y 389–756，1280×800 压住对手第 4 个随从位），对手挂奥秘的回合那几个随从点不到。
-   left 50% + 24vh：让过英雄 + 技能 + 武器（中线 ±18vh，shared/overlay.overlayAvoidZones 的 heroOpp）；
-   top 11vh：让过对手手牌（0–12vh 偏左，横向已错开）；max-height 20vh：底边停在 31vh，
-   对手随从行之上。16:10 / 4:3 上右缘仍在结束回合按钮左侧。数值待真机校准。
-   行骨架直接复用 tokens.css 的 .secret-row，这里只补浮窗容器与「已排除」的表现。 */
+/* 奥秘候选位于对手英雄簇右侧、手牌下方，当前默认 left:50%+24vh、top:11vh、max-height:20vh；实际游戏区域适配仍需真机校准。行骨架复用 tokens.css 的 secret-row。 */
 .secret-cands {
   left: calc(50% + 24vh);
   top: 11vh;
@@ -2439,18 +2326,14 @@ html[data-locked='true']:not([data-peek='true']) .panel-counters {
   font-variant-numeric: tabular-nums;
 }
 
-/* 内层可滚动列表。外层 .secret-cands 是 overflow: hidden 的定尺盒子：候选超过
-   max-height 时后面几张此前被直接裁掉，连滚动条都没有。滚动与命中都落在这一层：
-   配套白名单在 shared/overlay/geometry.OVERLAY_IGNORE_CLOSEST_SEL —— 少了那一项，
-   指针压在列表上时穿透不会解除，事件根本到不了这里。
-   这一层要接指针（pointer-events: auto）且可滚动（overflow-y: auto）。 */
+/* 候选列表在外层限高盒内滚动，pointer-events:auto 接收操作；hm_contract::overlay 的命中白名单包含 .secret-cands-list，使宿主在该区域取消穿透。 */
 .secret-cands-list {
   flex: 1 1 auto;
   min-height: 0;
   display: flex;
   flex-direction: column;
   gap: 0.2em;
-  /* 外层 max-height 是 20vh（UI-03），列表不超过它；标题行与内距由外层 overflow 兜住 */
+  /* 候选列表不超过外层 20vh 上限，标题与内边距由外层溢出规则约束。 */
   max-height: 20vh;
   overflow-y: auto;
   overscroll-behavior: contain;
@@ -2475,15 +2358,7 @@ html[data-locked='true']:not([data-peek='true']) .panel-counters {
    「压暗 + 灰度 + 删除线」直接吃 .row.secret-row.excluded —— 那两条规则在 overlay.css
    与 tokens.css 里都没有 .panel 限定，浮窗里现成可用，不必另造同义类名。 */
 
-/* ===== 对手手牌标记层（WP-2，§6.9 弧形标记 / §6.5 chip 状态映射） =====
-   与 .secret-cands 同类：**不在 .panel 里**，不吃 .panel 的 transform: scale()、
-   不吃玻璃底与职业色带，直接贴在游戏画面上。宿主刻意不挂 .panel ——
-   Tauri 侧按矩形做命中测试，.panel 会把整条横跨客户区的透明带报成点击黑洞。
-
-   [LOCK] 冒烟 LAYOUT-OVL-STAGE 量标记层舞台不夹宽、不整体 transform、空白处点击穿透。
-   舞台的宽高与落位由 JS 按像素写（shared/overlay.handMarkersStageRect），标记按 vh
-   落在这个坐标系里；整条 transform 会把弧心从 defaultX+w/2 推到 defaultX+scale·w/2，
-   与游戏手牌扇形脱开（P2-23）。 */
+/* 对手手牌标记层不带 .panel，避免将整条透明区域报告为命中面板；hm-ui/overlay/geometry.rs 提供 hand_markers_stage_rect，舞台自身不整体缩放。LAYOUT-OVL-STAGE 检查几何和空白穿透。 */
 .ohm-stage {
   --hm-type-scale: calc(var(--hm-viewport-scale) * var(--overlay-font-scale, 1));
   --hm-type-transform: 1;
@@ -2504,14 +2379,12 @@ html[data-locked='true']:not([data-peek='true']) .panel-counters {
   color: var(--hm-text);
 }
 
-/* JS 清空胶囊后忘了加 hidden 时不要留一个空盒子在场上（.hidden 仍是主开关） */
+/* 胶囊清空时不留下空盒子，hidden 仍为主要显隐开关。 */
 .ohm-stage.hidden {
   display: none;
 }
 
-/* §6.9 拖柄：22×22 圆底，与竞技场 / 留牌舞台同款。本机无真机，缺省几何只能取中性值，
-   这枚拖柄是校准的唯一手段，因此常驻半透明可见而不是 hover 才浮现。
-   [LOCK] 冒烟 LAYOUT-OVL-STAGE 按住它拖动后量落盘；pointer-events: auto 丢了就点不到它。 */
+/* 手牌标记拖柄用于落位校准；解锁态常驻可见，pointer-events:auto 接收拖动。LAYOUT-OVL-STAGE 验证拖动后的持久化位置。 */
 .ohm-stage .ohm-handle {
   position: absolute;
   left: 4px;
@@ -2550,10 +2423,7 @@ html[data-locked='true']:not([data-peek='true']) .panel-counters {
   cursor: grabbing;
 }
 
-/* 三枚舞台拖柄：带文字角标、静止态不再半透明（IR2-F-22 / IR2-F-10）。
-   调度期留牌舞台与对手手牌标记的两枚同款无标签圆点并排在屏顶，外观分不出各拖什么；.5 透明度叠
-   --hm-text-2 静止态只有 2.1–2.2:1。拖柄只在解锁态出现（锁定态淡出、不接指针，见下方 D-8 规则），
-   常显不影响直播画面。圆点改成「图标 + 9px 起的短标签」胶囊；放在三条主规则之后以覆盖宽度与透明度。 */
+/* 三枚舞台拖柄使用图标和文字标签区分用途；仅解锁态接收指针，锁定态淡出。规则位于各主几何规则之后，覆盖尺寸与透明度。 */
 .arena-draft-stage .arena-draft-handle,
 .mulligan-stage .mulligan-handle,
 .ohm-stage .ohm-handle {
@@ -2579,11 +2449,7 @@ html[data-locked='true']:not([data-peek='true']) .panel-counters {
   pointer-events: none;
 }
 
-/* 一枚标记胶囊。34e2bb7 删掉的是「30px 圆球只装一个数字」——这里是胶囊：
-   入手回合（两位数可容）+ 来源图标 + 身份已知时的费用宝石与卡名缩写 + 增益计数。
-   [LOCK] transform / transform-origin 两条一个字都不能改（P2-23）：
-   translateX(-50%) 使胶囊中心恒等于 left 值，与 --ohm-scale 无关；
-   scale 只作用到胶囊自身，舞台不参与缩放。 */
+/* 标记胶囊容纳入手回合、来源、已知身份的费用与卡名以及增益；[LOCK] translateX(-50%) 固定中心点，scale 仅作用于胶囊自身，舞台不缩放。 */
 .ohm-chips .ohm-chip {
   --hm-type-transform: var(--ohm-scale, 1);
   position: absolute;
@@ -2597,8 +2463,7 @@ html[data-locked='true']:not([data-peek='true']) .panel-counters {
   border-radius: 999px;
   border: 1px solid var(--hm-line);
   background: rgba(var(--hm-surface-rgb) / 0.9);
-  /* 下限分母是胶囊自己的缩放 --ohm-scale（屏上字号 = 字号 × --ohm-scale，遵守中英文最小字号）。此前借用面板的
-     --overlay-scale（含客户区高的自动基准，800 高时 0.8）：窄屏上胶囊无故放大 25%，挤得更满（IR2-F-02） */
+  /* 文字下限按胶囊自己的 --ohm-scale 补偿，不使用含客户区基准的面板 --overlay-scale。 */
   --fs: calc(var(--hm-fs-12) * var(--hm-type-scale));
   font-size: max(var(--fs), calc(var(--hm-fs-11) / var(--hm-type-transform)));
   font-weight: 600;
@@ -2608,9 +2473,7 @@ html[data-locked='true']:not([data-peek='true']) .panel-counters {
   transform: translateX(-50%) scale(var(--ohm-scale, 1));
   transform-origin: center center;
   pointer-events: auto;
-  /* 叠序由 JS 按张数写进 --ohm-z（中间的牌在上，贴近游戏扇形的遮挡关系）。
-     走自定义属性而不是内联 z-index：内联声明压过任何选择器，下面那条 hover 规则
-     就永远生效不了，只能靠 !important 抢回来——那正是要避免的。 */
+  /* hm-ui/overlay 按手牌位置写 --ohm-z，中间牌层级较高；使用自定义属性使 CSS 悬停规则仍可覆盖层级。 */
   z-index: var(--ohm-z, 1);
 }
 
@@ -2643,8 +2506,7 @@ html[data-locked='true']:not([data-peek='true']) .panel-counters {
     inset 2px 0 0 var(--hm-accent),
     var(--hm-shadow-chip);
 }
-/* 已知 + 悬停：上一条与 hover 同特异性且在后，会把 hover 的 1px 外框整条盖掉（UI-14）。
-   box-shadow 不能叠加，只能三层写全：左缘线 + 外框 + 投影 */
+/* 已知身份与悬停组合同时声明左缘线、悬停外框和投影，避免 box-shadow 覆盖导致状态丢失。 */
 .ohm-chips .ohm-chip.known:hover {
   box-shadow:
     inset 2px 0 0 var(--hm-accent),
@@ -2677,16 +2539,9 @@ html[data-locked='true']:not([data-peek='true']) .panel-counters {
   color: var(--hm-text-3);
 }
 
-/* 拥挤态错排（IR2-F-02）：下移量由 JS 按胶囊屏上尺寸逐张算（shared/overlay.oppHandMarkerDrops），
-   写成行内 margin-top 像素，.lower 只是「下移过」的标记。D2-07 的「奇数位固定下移 1.8em」与扇形
-   本身的纵向落差叠加后，下标 1 恰好落到下标 2 同一排，被带角标的已知牌整枚盖住。
-   用 margin-top 而不是改 transform——上面那两条 transform 是 [LOCK]（P2-23）。 */
+/* 拥挤错排由 hm-ui/overlay/geometry.rs 的 opp_hand_marker_drops 按实际胶囊尺寸计算，并写入 margin-top；不改锁定的中心补偿 transform。 */
 
-/* ===== WP-3A · 锁定态：拖柄淡出与 Alt 临时交互（D-8 / D-12） =====
-   锁定穿透时三枚舞台拖柄淡出且不接指针，拉伸把手收起——落位校准在解锁态做（D-8）。
-   命中矩形那一侧由 tauri/api.ts 按同一张 shared/overlay/geometry.OVERLAY_DRAG_HANDLE_SELS 剔除，
-   两边必须一起改：只藏不剔，屏上还留着 22px 的不穿透点；只剔不藏，直播画面上还挂着圆点。
-   选择器带上舞台类是为了压过各自的 :hover（opacity: 1）规则。 */
+/* 锁定态舞台拖柄淡出且不接指针，拉伸把手隐藏；hm_contract::overlay 的锁定命中选择器同时排除拖柄，CSS 显隐与命中表须一致。 */
 html[data-locked='true'] .arena-draft-stage .arena-draft-handle,
 html[data-locked='true'] .mulligan-stage .mulligan-handle,
 html[data-locked='true'] .ohm-stage .ohm-handle {
@@ -2698,11 +2553,7 @@ html[data-locked='true'] .panel > .resize-grip {
   display: none;
 }
 
-/* UX-3：锁定态常驻小锁角标（标题行，i-lock）。锁定后工具条整体隐藏，这是面板上唯一能看出
-   「现在点不到、要按住 Alt 解锁」的标识；说明走 data-i18n-tip，按住 Alt 悬停可读。
-   IR2-G-04：它是 <button>——按住 Alt 时宿主临时取消穿透，点它即解锁（overlay.ts bindLockBadges），
-   此前是 aria-hidden 的 span，悬浮层里没有任何解锁点，只能离开游戏去托盘 / 主窗。
-   独立面板窗不写 data-locked（没有穿透语义），角标不出。 */
+/* 锁定角标说明当前穿透状态；按住 Alt 临时交互时可点击解锁，处理在 hm-ui/overlay/tools.rs。独立面板窗不使用该穿透锁定角标。 */
 .lock-badge {
   display: none;
   flex: none;
@@ -2712,7 +2563,7 @@ html[data-locked='true'] .panel > .resize-grip {
   border: 0;
   background: none;
   font: inherit;
-  /* --hm-text-3 叠透明度后只有约 2:1（IR2-F-23）：提到二级字 */
+  /* 锁定角标使用二级文字色，避免叠加透明度后过淡。 */
   color: var(--hm-text-2);
   cursor: pointer;
 }
@@ -2733,10 +2584,7 @@ html[data-peek='true'] .lock-badge {
   color: var(--hm-accent);
 }
 
-/* IR2-F-23：解锁态在屏上与锁定态几乎无差别（唯一可见差异是低对比的工具条 / 拉伸把手），
-   解锁后忘了锁回，点面板盖住的牌桌区域没反应却看不出原因。解锁态标题行常挂开锁角标（warn 色，
-   非文本 ≥3:1；说明走 data-i18n-tip），工具条静止态也改成常显（components-overlay.css）。
-   出厂即解锁，不再给整块面板描框，免得常驻噪音。独立面板窗不写 data-locked，角标不出。 */
+/* 解锁态显示 warn 开锁角标，工具条保持可见，提示当前会接收指针；独立面板窗不使用这一穿透状态。 */
 .unlock-badge {
   display: none;
   flex: none;
@@ -2755,34 +2603,19 @@ html[data-peek='true'] .panel:not(.streamer-mask) {
   outline-offset: -1px;
 }
 
-/* UI-07：面板实际不透明度（钳制后的 --panel-alpha）< .7 时窗壳打 data-halo=on（overlay.ts 按
-   shared/overlay.overlayTextHaloOn 判），面板文字加一圈光晕——半透明底透出亮色游戏画面时字仍读得出。
-   text-shadow 继承：卡牌行名字 / 宝石数字自带阴影的照旧用自己的。主播遮罩恒不透明，不吃。 */
+/* 悬浮层按实际面板不透明度设置 data-halo；低于 .7 时增加文字光晕，卡名和宝石已有阴影继续使用各自规则，主播遮罩不参与。 */
 html[data-halo='on'] .panel:not(.streamer-mask) {
   text-shadow: var(--hm-text-halo);
 }
 
-/* UI-07 延伸（NEW-overlay，r8）：上面那条 text-shadow 管不到 SVG 描边，光晕态下给头部三枚没有专属
-   信号色的胶囊图标（手牌 / 牌库 / 奥秘，.ic 描边 currentColor、颜色继承 .panel 的 --hm-text）补一圈
-   卡图图标同款描边 --hm-on-tile-halo（深色主题近黑 .85、浅色主题近白 .92），与光晕下的文字观感一致。
-   R9-X1 订正（r10）：这条只是光晕态的观感统一，不是对比度修复，默认态也不需要它。图标压的是胶囊自己的
-   --hm-chip-bg（面板面 × .8，components-overlay.css `.hud-pill`），把胶囊底直接垫在纯白 / 纯黑上
-   （不计面板玻璃）全部预设仍 ≥8.4:1，任何面板不透明度下都过 WCAG 1.4.11 的 3:1——overlayR7Units
-   「R9-X1」两条用例锁胶囊底与图标色。r7 / r10 留牌场景扫描报的 2.73 / 2.85 是取样伪影：头部挤满时
-   队尾那枚胶囊折到第二行、被 #opp-hp 的单行高度裁掉（D2-04，不上屏），对比度扫描不认祖先 overflow
-   裁切，照它的盒子取像素，取到的是同一位置上工具条「区块」按钮的图标（--hm-text-2），比的是正文色对
-   二级字色，不是图标对它的底。 */
+/* 光晕态下为手牌、牌库和奥秘图标补轮廓，以与文字观感一致；图标正常对比度由自己的胶囊底保障，hm-contract/tests/css_locks.rs 检查该底色与图标。像素采样须考虑祖先 overflow 裁切。 */
 html[data-halo='on'] .hud-pill.hand .ic,
 html[data-halo='on'] .hud-pill.deck .ic,
 html[data-halo='on'] .hud-pill.secret .ic {
   filter: drop-shadow(0 0 1.5px var(--hm-on-tile-halo));
 }
 
-/* ===== WP-3A · 布局校准层（UX-1 / UI-02） =====
-   解锁态拖面板（html[data-dragging]，overlayFrame 打）或预览（html[data-calib='preview']）时画出
-   结束回合 / 出牌历史 / 英雄簇 / 对手手牌的避让区虚线框（shared/overlay/geometry.overlayAvoidZones）。
-   排在所有面板之前、不写 z-index：压在面板底下；pointer-events: none，也不进命中白名单。
-   锁定态一律不画（锁定时本来就拖不动）。避让区系数是 1080p 估值，待真机校准。 */
+/* 校准层由 hm-ui/overlay/calib.rs 绘制 geometry::overlay_avoid_zones 的避让区，在解锁拖动或预览时显示；位于面板下方且不接指针。默认几何仍需真实游戏校准。 */
 .calib-zones {
   position: absolute;
   inset: 0;
@@ -2801,7 +2634,7 @@ html[data-locked='true'] .calib-zones {
 
 .calib-zone {
   position: absolute;
-  /* 实色琥珀虚线 + 内外各一道深色描边（v3 §6.7，D-IR2-3 ③）：原先 45% 的琥珀虚线在浅色皮肤下融进木纹牌桌 */
+  /* 校准区使用琥珀虚线及深色内外描边，避免在浅色背景上消失。 */
   border: 1.5px dashed var(--hm-warn);
   box-shadow:
     0 0 0 1px var(--hm-on-tile-halo),
@@ -2829,10 +2662,7 @@ html[data-locked='true'] .calib-zones {
   white-space: nowrap;
 }
 
-/* ===== Windows 高对比度 / 强制配色（forced-colors，UI-18）=====
-   系统接管配色时 box-shadow 一律失效、背景色换成 Canvas：悬浮层靠内阴影 / 彩底 / 伪元素色条表达的
-   状态全部消失。改用 outline / border + 系统色关键字（Highlight / CanvasText / GrayText），
-   位置与形状通道不变。两个窗口共用的卡牌行 / 焦点环在 tokens.css 同名段。 */
+/* 强制配色下以系统色 outline/border 替代可能被移除的阴影和背景，保留悬浮层状态的位置与形状；共用卡牌行和焦点规则在 tokens.css。 */
 @media (forced-colors: active) {
   /* 面板底被换成 Canvas：给一圈系统色边框，面板边界仍看得见 */
   .panel {
@@ -2915,10 +2745,7 @@ html[data-locked='true'] .calib-zones {
   }
 }
 
-/* ===== IR2-F-20：长文案 / 英文下主信息先让位的修正（战棋英雄行） =====
-   英雄行右端 .bg-meta（血量 + 酒馆胶囊 +「Avg x.xx」）此前 flex-shrink:0 固定占 ≈120px，英文英雄名
-   只剩 ≈110px（「Ambassador …」「Mutanus the Dev…」）——要辨认的恰恰是这一行。名字至少留约 12 个
-   拉丁字符宽，场均先省略（完整值与出处在它的提示里）。单列一段放在文件末尾，覆盖前面的英雄行主规则。 */
+/* 战棋英雄名保留最小宽度，右侧元信息优先收缩；场均省略时完整信息在 tooltip。此段覆盖前面的英雄行默认排布。 */
 .bg-hero-row .name {
   min-width: min(7.5em, 50%);
 }
@@ -2935,7 +2762,7 @@ html[data-locked='true'] .calib-zones {
   white-space: nowrap;
 }
 
-/* SCREENS v2 / prototype v2.2: compact source drawers and visible keyboard controls. */
+/* Compact source drawers and visible keyboard controls. */
 .panel:focus-within .panel-tools { opacity: 1; }
 .panel-tools:focus-within { opacity: 1; }
 .row:hover:not(.synergy):not(.synergy-src):not(.synergy-locked) { box-shadow: inset 0 0 0 1px var(--hm-accent-line); }
