@@ -1,19 +1,19 @@
 //! 悬浮层鼠标穿透：`setIgnore` 去重、锁定翻转同步、命中矩形上报、锁定态 Alt 窥视。
 //!
-//! TS 来源：`overlayFrame.ts` 376–407（`setIgnore` / `syncClickThroughLock`）、607–628（`updateIgnoreAt` /
-//! `updateAltTip`），`tauri/api.ts` 595–760（`collectOverlayRects` / `ignoreKey` / `createIgnoreReporter`）。
+//! 命中节点选择、穿透结论与矩形上报在本模块协调，
+//! DOM 观察与 rAF 采样避免每个宿主帧都强制布局。
 //!
 //! Tauri 宿主按上报的可交互矩形以 60 fps 做命中测试（矩形为空一律穿透），webview 自己的结论 `ignore` 一并报上去。
 //! 矩形选择器与 webview 判穿透用的白名单是**同一张表**（`geometry::OVERLAY_IGNORE_CLOSEST_SEL`，锁定态去掉三枚拖柄
 //! = `overlay_rect_selector(true)`）：webview 认为「可点」而宿主没收到矩形，点击就会穿到游戏里；反之多出一块黑洞。
 //!
-//! 上报触发面同 TS（风险 7：不每帧采样，采样会强制布局）：首次 `setIgnore` 起观察 `<html>` 子树的
+//! 首次 set_ignore 后开始观察 html 子树的
 //! `class` / `style` / `hidden` / `data-locked` 属性与增删节点、`resize`；同一帧合并成一次采样（一律在 rAF 里、一帧至多
 //! 一次，两次上报仍隔约 16 ms），结果与上次相同不发。命中元素**内部**的 style 写入（回合计时器每秒写 `--p`、卡条回填背景图）
 //! 不挪外框，不触发。
 //!
-//! 命中节点表缓存着，只在新增命中节点 / 锁定翻转后重查（改前每次采样整棵树 `querySelectorAll`）；
-//! 面板**内部**的增删 / 改类 / 显隐（数据帧的行）不再排采样，改由 ResizeObserver 在面板尺寸真变了时排（[`impact`]）。
+//! 命中节点表缓存到新增命中节点或锁定翻转时重查；
+//! 面板内部变更在满足 exempt 条件时交给 ResizeObserver，尺寸变化才排采样（见 impact）。
 //!
 //! 独立面板窗不走穿透：[`install_hit_testing`] 直接返回，`set_ignore` 也早退。
 //!
@@ -40,7 +40,7 @@ use super::geometry::{
 use super::layout;
 use crate::bridge::document;
 
-/// 两次上报之间的最小间隔（~60 fps，TS `OVERLAY_RECT_MIN_INTERVAL_MS`）。
+/// 两次上报之间的最小间隔，约对应 60 fps。
 const RECT_MIN_INTERVAL_MS: f64 = 16.0;
 /// rAF 对齐后的间隔抖动余量（[`gap_ok`]）。
 const FRAME_JITTER_MS: f64 = 4.0;
@@ -51,11 +51,11 @@ const OBSERVED_ATTRS: [&str; 4] = ["class", "style", "hidden", "data-locked"];
 
 /// 穿透：壳根组件里调用一次，启动「指针命中 → setIgnore」与命中矩形上报（矩形集合变化才发 `overlay-set-ignore`）。
 ///
-/// - `locked` = `settings.clickThroughLocked`：首帧（设置到达）与每次翻转时同步一次穿透（TS 每帧
-///   `syncClickThroughLock`，按上次已发的锁定值早退，所以只在翻转时真干活）。首帧必须发一次——宿主对空矩形
+/// - locked 对应 settings.clickThroughLocked：首帧设置到达及锁定翻转时同步穿透；
+///   与已发锁定值相同则早退。首帧必须发一次，因为宿主对空矩形
 ///   恒穿透、穿透态 webview 收不到指针事件，只等指针事件就永远等不来。
-/// - `peek` = 锁定态按住 Alt 的窥视（`overlay-peek`）：退出时收起 Alt 唤出的说明（TS `handleOverlayPeek` 的
-///   `hideTip`；壳的同一处理里还收卡牌大图，重复收起无害）。
+/// - peek 为锁定态 Alt 窥视：退出时收起该路径唤出的说明；
+///   壳还会收起大图，重复收起无害。
 pub(crate) fn install_hit_testing(locked: Memo<bool>, peek: RwSignal<bool>) {
     let ctx = use_overlay();
     layout::init(ctx);
@@ -82,7 +82,7 @@ pub(crate) fn install_hit_testing(locked: Memo<bool>, peek: RwSignal<bool>) {
 
 /* ───────────────────────── 模块状态 ───────────────────────── */
 
-/// 一次上报的内容（去重键：TS `ignoreKey` = ignore + 全部矩形的整数坐标）。
+/// 上报去重键：穿透结论与所有矩形的整数坐标。
 type RectKey = (bool, Vec<[f64; 4]>);
 
 struct HitState {
@@ -92,7 +92,7 @@ struct HitState {
     last_pointer: Option<(f64, f64)>,
     /// 上报器：最近一次 `setIgnore` 的结论（缺省穿透）
     ignore: bool,
-    /// 上一次发出的内容（去重记录，全模块只此一份；宿主拒绝时作废，W4）
+    /// 上次发出内容的去重记录；符合重试条件的宿主拒绝会使其失效。
     last_sent: Option<RectKey>,
     last_sent_at: f64,
     /// 宿主连续拒绝后已排下的补排次数（成功即清零，[`settle_record`]）
@@ -131,7 +131,7 @@ thread_local! {
 
 /* ───────────────────────── 纯函数（原生单测） ───────────────────────── */
 
-/// 锁定翻转时该做什么（TS `syncClickThroughLock` 的分支）。
+/// 锁定翻转的动作。
 #[derive(Clone, Copy, Debug, PartialEq)]
 enum LockSync {
     /// 与上次已发的锁定值相同：什么都不做
@@ -173,7 +173,7 @@ fn rect_selector(locked_attr: Option<&str>) -> &'static str {
 
 /* ───────────────────────── 穿透判定 ───────────────────────── */
 
-/// TS `setIgnore`：按锁定态与去重记忆决定发不发；要发就交给上报器（矩形一并采）。
+/// 按锁定态和去重记忆决定是否上报；上报器同时采集矩形。
 pub(super) fn set_ignore(ignore: bool) {
     if layout::is_solo() {
         return;
@@ -189,7 +189,7 @@ pub(super) fn set_ignore(ignore: bool) {
     }
 }
 
-/// TS `syncClickThroughLock`：穿透锁翻转时立刻按锁定值重发一次，不等下一次鼠标移动才自愈。
+/// 穿透锁翻转时立刻同步，不等待下一次指针移动。
 fn sync_click_through_lock(locked: bool) {
     let action = HIT.with_borrow(|h| lock_sync(&h.memo, locked, h.last_pointer));
     match action {
@@ -210,7 +210,7 @@ fn sync_click_through_lock(locked: bool) {
     }
 }
 
-/// TS `updateIgnoreAt`：指针下的元素在白名单里（`closest`）就不穿透。
+/// 指针下元素的 closest 命中白名单时，不穿透。
 pub(super) fn update_ignore_at(x: f64, y: f64) {
     HIT.with_borrow_mut(|h| h.last_pointer = Some((x, y)));
     // elementFromPoint 收 f32（web-sys 签名）；客户区坐标远小于 f32 精度上限
@@ -237,15 +237,15 @@ pub(super) fn update_alt_tip(alt: bool, x: f64, y: f64) {
 
 /* ───────────────────────── 矩形上报器 ───────────────────────── */
 
-/// TS `IgnoreReporter.report`：记下结论，开始观察（幂等），排一次采样（穿透结论变了照 TS 重量一次矩形）。
+/// 记录穿透结论、幂等安装观察器并排采样；穿透结论变化时重新测量矩形。
 fn report(ignore: bool) {
     HIT.with_borrow_mut(|h| h.ignore = ignore);
     observe();
     schedule();
 }
 
-/// 排一次采样：下一帧（rAF）；已排的不重复排——一帧至多量一次（r15-ovl-perf-s2：改前距上次发送不足 16 ms 时另起
-/// `setTimeout`，那一轮落在帧外、多强制一次布局）。
+/// 排下一帧 rAF 采样；已排时不重复，一帧最多测量一次，
+/// 不额外安排帧外强制布局。
 fn schedule() {
     if crate::fatal::panicked() {
         return;
@@ -255,14 +255,14 @@ fn schedule() {
     }
 }
 
-/// 距上次真发 IPC 过了 `elapsed` 毫秒，这一帧能不能发（TS 两次上报至少隔 16 ms）。rAF 按显示刷新对齐、`Date.now()`
+/// elapsed 为距上次实际 IPC 的毫秒数。rAF 随刷新对齐，Date.now()
 /// 取整到毫秒，60 Hz 下相邻两帧量出来是 15–18 ms：留 [`FRAME_JITTER_MS`] 的抖动，60 Hz 不跳帧，高刷屏上压回约 60 次 / 秒。
 fn gap_ok(elapsed: f64) -> bool {
     elapsed >= RECT_MIN_INTERVAL_MS - FRAME_JITTER_MS
 }
 
-/// 采样并发送（TS `send`，rAF 回调）：与上次发送的内容相同就不发（静止时零流量，拖拽时逐帧跟手）。落定结局回到
-/// [`on_report_settled`]：宿主拒绝就退避后作废去重记录重发（W4、R15）。
+/// rAF 中采样发送；内容与上次相同时不发。发送落定交给
+/// on_report_settled：符合条件的拒绝按退避作废记录后重发。
 fn send() {
     if crate::fatal::panicked() {
         return;
@@ -308,10 +308,10 @@ fn claim_send(h: &mut HitState, rects: Vec<[f64; 4]>, now: f64) -> Option<RectKe
     Some(key)
 }
 
-/// 一次上报落定（`host::report_ignore` 的回调，W4、R15）：宿主拒绝、且去重记录还是这次的内容，就按
+/// host::report_ignore 回调：宿主拒绝且记录仍对应本次内容时，按
 /// [`RESEND_BACKOFF_MS`] 退避；到点时记录仍是这次的内容才作废——下一次采样必然重发——并排一次采样（静止画面不会再有
-/// 别的触发）。退避期内同内容的自然触发照旧被 [`claim_send`] 挡住，不提前把补排用光；内容变了照常发。改前去重记录发送
-/// 前就写好、失败不清（`host.rs` 还另记一份），IPC 失败一次宿主就一直用旧矩形。无宿主时 `resend` 恒为 `false`：记录
+/// 其他触发）。退避期间同内容自然触发仍被 claim_send 拦住；内容变化可正常发。
+/// 无宿主时 resend 恒为 false，去重记录
 /// 留着、同内容采样照旧挡住，不会每帧空转。
 fn on_report_settled(key: RectKey, resend: bool) {
     if crate::fatal::panicked() {
@@ -334,7 +334,7 @@ fn on_report_settled(key: RectKey, resend: bool) {
 /// - 不用重发（成功；无宿主 / 编码 / 解码这类重发无益的失败）：连续补排计数清零，记录不动。
 /// - 宿主拒绝，但之后已发过别的内容：不动记录（那次自己回报成败）。
 /// - 宿主拒绝、记录还是这次的内容：计数加一，按 [`RESEND_BACKOFF_MS`] 退避（记录到点才作废，[`reopen_record`]）。
-///   补排用尽（宿主每次都拒：ACL / 命令未登记）后记录留着、不再作废（回到改前的基线口径）：
+///   补排用尽后保留记录，不再作废：
 ///   之后同内容的自然触发被 [`claim_send`] 挡住，不再每次发 IPC、打日志；内容真变了（变更 / 尺寸 / 穿透结论翻转）
 ///   照常发。
 fn settle_record(h: &mut HitState, key: &RectKey, resend: bool) -> Option<u64> {
@@ -360,8 +360,8 @@ fn reopen_record(h: &mut HitState, key: &RectKey) -> bool {
     stale
 }
 
-/// TS `collectOverlayRects`：按选择器逐个命中节点取视口矩形（零尺寸 / 已摘下的跳过）。节点表缓存着（r15-ovl-perf-s2：
-/// 改前每次 `querySelectorAll` 整棵树），只在新增命中节点 / 锁定翻转后重查；退出白名单的节点（改类、锁定后的拖柄）
+/// 从命中节点缓存取视口矩形，跳过零尺寸或已摘下的节点。
+/// 新增命中节点或锁定翻转时重查缓存；已退出白名单的节点
 /// 这里按当前选择器 `matches` 滤掉，结果与现查一遍相同。
 fn collect_rects() -> Vec<[f64; 4]> {
     let Some(doc) = document() else {
@@ -412,7 +412,7 @@ fn requery(doc: &Document) {
     });
 }
 
-/// TS `observe`：MutationObserver（属性 + 子树）与 `resize`，从第一次 `report()` 起（独立面板窗从不报，不自启）；
+/// 首次 report 时安装属性、子树和 resize 观察；独立面板窗不报告，也不自启。
 /// 另挂尺寸观察器（命中节点的尺寸变了就排一次采样：面板内容增删撑高 / 缩矮面板走这条，见 [`impact`]）。
 fn observe() {
     if HIT.with_borrow_mut(|h| std::mem::replace(&mut h.observing, true)) {
@@ -446,14 +446,14 @@ fn observe() {
     match ResizeObserver::new(sized.as_ref().unchecked_ref()) {
         // 节点表在首次采样时查（`requery` 挂观察）
         Ok(sizes) => HIT.with_borrow_mut(|h| h.sizes = Some(sizes)),
-        // 无 ResizeObserver：面板内部的变更照 TS 一律重采（`exempt` 恒假）
+        // 没有 ResizeObserver 时 exempt 恒假，面板内部变更也重采。
         Err(err) => leptos::logging::warn!("[hm-ui] 命中节点尺寸观察不可用：{err:?}"),
     }
     sized.forget();
     let _resize = window_event_listener_untyped("resize", |_| schedule());
 }
 
-/// TS `onMutations`：逐条看会不会挪动命中矩形（[`impact`]），有一条会就排一次采样；有新增命中节点时节点表作废。
+/// 逐条判断 DOM 变更对矩形的影响；需移动时排采样，新增命中节点时作废缓存。
 fn on_mutations(records: &JsValue) {
     if crate::fatal::panicked() {
         return;
@@ -536,7 +536,7 @@ trait RecFacts {
     fn style_moves(&self) -> bool;
 }
 
-/// 一条变更记录的影响。与 TS `onMutations` 的差别只有一处：`exempt` 时（有尺寸观察、面板里没嵌命中节点），
+/// DOM 变更影响：exempt 表示已有尺寸观察且面板里没有嵌套命中节点，此时
 /// **面板内部**不涉及命中节点的增删 / 改类 / 显隐不排采样——它们只可能改面板自己的尺寸，尺寸真变了由 ResizeObserver 排；
 /// 面板根本身的 class / style / hidden（显隐、折叠、落位）照旧排。数据帧的行增删、行类名都落在面板内部，不再每帧整轮重量。
 /// 新增命中节点（增删或改类让节点进白名单，含 `.ohm-chips .ohm-chip` 这类按祖先类名命中的）作废节点表。
@@ -657,7 +657,7 @@ mod tests {
         );
         // 锁上：立即穿透
         assert_eq!(lock_sync(&fresh, true, None), LockSync::Ignore);
-        // 与上次已发的锁定值相同：早退（TS 每帧调用，只在翻转时干活）
+        // 已发送相同锁定值时早退。
         let locked = IgnoreSendMemo {
             last_sent: Some(true),
             last_locked: Some(true),
@@ -762,7 +762,7 @@ mod tests {
         stale: false,
     };
 
-    /// 面板内部的行增删 / 行类名 / 显隐交给尺寸观察；面板外、面板根自身、新增命中节点照 TS 排采样。
+    /// 面板内部变更交给尺寸观察；面板外、面板根及新增命中节点仍排采样。
     #[test]
     fn panel_inner_changes_wait_for_the_size_observer() {
         for kind in [RecKind::Children, RecKind::Class, RecKind::Hidden] {
@@ -771,9 +771,9 @@ mod tests {
                 ..Fake::of(kind)
             };
             assert_eq!(impact(&inner, true), NONE, "{kind:?}");
-            // 没有尺寸观察（或面板里嵌着命中节点）：照 TS 一律重采
+            // 无尺寸观察或存在嵌套命中节点时，内部变更仍重采。
             assert_eq!(impact(&inner, false), MOVES, "{kind:?}");
-            // 面板外：照 TS
+            // 面板外变更仍重采。
             assert_eq!(impact(&Fake::of(kind), true), MOVES, "{kind:?}");
         }
         // 面板根自身改类（显隐 / 折叠 / 淡入）：照排；已在表里不重查
@@ -882,7 +882,7 @@ mod tests {
         });
     }
 
-    /// W4、R15：上报被宿主拒绝后按 50 / 200 / 800 ms 递增退避，到点时记录还是这次的内容才作废（下一次采样必然重发）；
+    /// 拒绝后按 50 / 200 / 800 ms 退避；到点记录仍为本次内容时才作废并重发。
     /// 旧内容的失败、或退避期内已发过别的内容，都不动新内容的记录；一直拒绝时补排至多三次、之后记录留着（同内容不再
     /// 重发）；成功 / 无宿主不动记录并清零计数。
     #[test]
@@ -933,7 +933,7 @@ mod tests {
         );
     }
 
-    /// W4：宿主一直拒绝时，补排用尽后同内容的自然触发不再发 IPC（也就不再打失败日志）；
+    /// 宿主一直拒绝时，补排用尽后同内容自然触发不再发 IPC；
     /// 内容变了照常发一次，被拒也不再补排、同内容不再重发；成功一次后计数清零，又能补排。
     #[test]
     fn exhausted_resends_stop_sending_the_same_rects() {

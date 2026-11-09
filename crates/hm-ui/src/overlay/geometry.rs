@@ -1,14 +1,14 @@
-//! 悬浮层几何纯函数（WASM-BRIEF-w4 §4.8；TS 来源 `src/shared/overlay/geometry.ts`）。
+//! 悬浮层几何纯函数。
 //!
 //! 无 DOM、无 web-sys、无宿主调用：调用方负责把算出来的数写进 style / 窗口几何 IPC。
-//! 单位（像素 / 比例 / vh）与 TS 相同；TS 的默认实参在 Rust 里写成显式实参，调用方照 TS 缺省传
+//! 像素、比例与 vh 的单位由各参数约定；常用布局参数显式传入
 //! （`margin` 60、`gap` 6、`min_h` 160、`fallback` 280、`base` 13、`min_w` 220 / `max_w` 420、`max_drop` 4、`slop` 2）。
 //!
 //! JS 语义对位：`Math.round` 是「半数向 +∞」（Rust `f64::round` 是向远离 0），统一走 [`js_round`]；
 //! `Math.min` / `Math.max` 遇 NaN 得 NaN（Rust `f64::min` / `max` 吞掉 NaN），统一走 [`mn`] / [`mx`]。
 //!
-//! 不平移（宿主已下发结论 / 另有归属）：`oppHandMarkerCompact`（用 `OppHandMarkersVM.compact`）、`curveBarHeightPct` /
-//! `curveBarLabel`（无调用方）、`SOLO_PANEL_NAMES` / `isSoloPanelName`（归 w4-shell `overlay/route.rs`）。
+//! 手牌标记紧凑态读取宿主 OppHandMarkersVM.compact；
+//! 独立面板名的解析与白名单由 overlay/route.rs 管理。
 
 pub(crate) use hm_contract::jsfmt::js_round;
 use hm_contract::types::{OverlayAnchor, OverlayAnchorEdge, OverlayPixelPos, OverlayRatioPos};
@@ -30,7 +30,7 @@ pub(crate) struct Rect {
     pub h: f64,
 }
 
-/// 舞台几何（TS `{ width, height, defaultX, defaultY }`）。
+/// 舞台尺寸与缺省坐标。
 #[derive(Clone, Copy, Debug, PartialEq, Default)]
 pub(crate) struct StageRect {
     pub width: f64,
@@ -85,7 +85,7 @@ fn round_ratio(v: f64) -> f64 {
     js_round(v * ANCHOR_PRECISION) / ANCHOR_PRECISION
 }
 
-/// 倍率入参：有限且 > 0 才用，否则按 1（TS `Number.isFinite(v) && v > 0 ? v : 1`）。
+/// 倍率只接受有限正数，其余按 1；保持 Number.isFinite 加正数判断的边界。
 fn pos_or_one(v: f64) -> f64 {
     if v.is_finite() && v > 0.0 {
         v
@@ -103,7 +103,7 @@ pub(crate) fn counter_host_needs_refit(prev: (usize, f64), next: (usize, f64)) -
 
 /* ───────────────────────── 锚边 + 比例 ───────────────────────── */
 
-/// 位置里带的锚点，合法才返回（TS `validOverlayAnchor(pos.anchor)`）。
+/// 仅返回通过合法性校验的位置锚点。
 fn valid_anchor_of(pos: &OverlayPixelPos) -> Option<&OverlayAnchor> {
     pos.anchor.as_ref().filter(|a| a.is_valid())
 }
@@ -197,7 +197,7 @@ pub(crate) enum AvoidZoneId {
     OppHand,
 }
 
-/// 避让区矩形（客户区像素、整数；TS `OverlayAvoidZone`）。
+/// 避让区矩形：客户区整数像素。
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub(crate) struct AvoidZone {
     pub id: AvoidZoneId,
@@ -207,7 +207,7 @@ pub(crate) struct AvoidZone {
     pub h: f64,
 }
 
-/// 游戏界面里悬浮层不该压住的地方，顺序同 TS：endTurn / history / heroOpp / heroMine / oppHand。
+/// 避让区依次为 endTurn、history、heroOpp、heroMine、oppHand。
 ///
 /// 系数一律以**客户区高**为单位、相对 4:3 牌桌区取，数值是 1080p 画面的估值——**待真机校准**。
 pub(crate) fn overlay_avoid_zones(inner_w: f64, inner_h: f64) -> Vec<AvoidZone> {
@@ -341,12 +341,12 @@ pub(crate) fn overlay_panel_top_avoiding(panel: Rect, rects: &[Rect], gap: f64) 
 }
 
 /// 三选一 / 留牌舞台格内字号倍率 = 字号倍率 × 「悬浮层大小」，取三位小数。
-/// TS 的 `undefined` 由调用方先取设置值；非有限 / ≤ 0 按 1。
+/// 缺省设置由调用方读取；非有限或非正倍率按 1。
 pub(crate) fn overlay_stage_scale(font_scale: f64, user_scale: f64) -> f64 {
     js_round(pos_or_one(font_scale) * pos_or_one(user_scale) * 1000.0) / 1000.0
 }
 
-/// [`mulligan_stats_rects`] 入参（TS opts 逐字段）。
+/// mulligan_stats_rects 的显式入参。
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub(crate) struct MulliganRectsInput {
     pub inner_h: f64,
@@ -384,7 +384,7 @@ pub(crate) fn mulligan_stats_rects(i: &MulliganRectsInput) -> Vec<Rect> {
         .collect()
 }
 
-/// [`secret_cands_placement`] 入参（TS opts 逐字段）。`avoid` = 我方面板屏上矩形的左上角
+/// secret_cands_placement 的入参；avoid 为我方面板屏上矩形左上角
 /// （不在屏上时 `None`）；`gap` 缺省 4。
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub(crate) struct SecretCandsInput {
@@ -436,7 +436,7 @@ pub(crate) fn secret_cands_placement(i: &SecretCandsInput) -> SecretCandsPlaceme
     }
 }
 
-/// overlay 面板坐标：夹进视口并留 `margin`（TS 缺省 60）边。
+/// 面板坐标夹进视口，并保留调用方传入的 margin。
 pub(crate) fn clamp_overlay_panel_pos(pos: Xy, inner_w: f64, inner_h: f64, margin: f64) -> Xy {
     Xy {
         x: mx(0.0, mn(pos.x, inner_w - margin)),
@@ -458,12 +458,12 @@ pub(crate) fn overlay_base_scale(inner_h: f64) -> f64 {
 }
 
 /// 面板实际缩放 = 自动基准 × 用户「悬浮层大小」，取三位小数（它进 `transform` 与缩放指纹）。
-/// TS 的 `undefined` 由调用方先取设置值；非有限 / ≤ 0 按 1。
+/// 缺省设置由调用方读取；非有限或非正倍率按 1。
 pub(crate) fn overlay_effective_scale(user_scale: f64, inner_h: f64) -> f64 {
     js_round(overlay_base_scale(inner_h) * pos_or_one(user_scale) * 1000.0) / 1000.0
 }
 
-/// 面板宽：`w > 0` 取 `w`，否则 `fallback`（TS 缺省 280）。
+/// 面板宽度：正数 w 原样使用，否则使用 fallback。
 pub(crate) fn overlay_panel_width(w: f64, fallback: f64) -> f64 {
     if w > 0.0 {
         w
@@ -473,7 +473,7 @@ pub(crate) fn overlay_panel_width(w: f64, fallback: f64) -> f64 {
 }
 
 /// 自动高度面板的上限，单位是缩放前的像素。屏上占用 = 上限 × 缩放，须同时不超过客户区高的 82%、
-/// 底边不越过客户区（留 [`overlay_edge_gap`]）；不低于 `min_h`（TS 缺省 160），贴底时宁可越界。
+/// 底边留 overlay_edge_gap，且高度不低于 min_h；贴底时优先保证最小高度。
 pub(crate) fn overlay_panel_auto_max_height(top: f64, inner_h: f64, scale: f64, min_h: f64) -> f64 {
     let h_ = mx(1.0, inner_h);
     let s = pos_or_one(scale);
@@ -481,7 +481,7 @@ pub(crate) fn overlay_panel_auto_max_height(top: f64, inner_h: f64, scale: f64, 
     mx(min_h, (screen / s).floor())
 }
 
-/// 固定高度：不低于 `min_h`（TS 缺省 160），不超过视口剩余 / scale（`scale` 为 0 / NaN 按 1）。
+/// 固定高度不低于 min_h；视口剩余高度除以 scale 给出上限，零或 NaN scale 按 1。
 pub(crate) fn overlay_panel_fixed_height(
     requested_h: f64,
     top: f64,
@@ -498,7 +498,7 @@ pub(crate) fn overlay_panel_fixed_height(
     mx(min_h, mn(requested_h, max_h))
 }
 
-/// [`overlay_panel_zoom_key`] 入参（TS opts 逐字段）。
+/// overlay_panel_zoom_key 的显式入参。
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub(crate) struct ZoomKeyInput<'a> {
     pub explicit_h: bool,
@@ -510,8 +510,8 @@ pub(crate) struct ZoomKeyInput<'a> {
     pub inner_h: f64,
 }
 
-/// 正文 zoom 的去重键：`explicit|fontScale|overlayScale|width|height|innerWxinnerH`（TS 键的字段与顺序）。
-/// 只拿来与上一次的键比相等（`layout::enqueue_zoom`），不上 DOM、不跟 TS 比串：四个浮点按位（`to_bits`）写成整数——
+/// 正文 zoom 去重键依次包含 explicit、fontScale、overlayScale、宽高与视口宽高。
+/// 只与上次键比较，不上 DOM；四个浮点用 to_bits 写成整数，
 /// 不链 Rust 的 f64 格式化（同 `layout.rs` 的布局签名）。最短往返的 `Display` 本就与值一一对应，按位比相等与按串比
 /// 只差在 NaN 载荷（不同载荷的 NaN 按位算变了，多重算一次缩放，无害）。
 pub(crate) fn overlay_panel_zoom_key(i: &ZoomKeyInput<'_>) -> String {
@@ -665,7 +665,7 @@ pub(crate) struct OhmChipBox {
 }
 
 /// 对手手牌标记的错排：按胶囊实际宽高从左到右逐张排，与已排好的相交就往下错一排，返回每张下移的排数
-/// （0 = 原位）。每排下移 `row_step` 像素；`max_drop`（TS 缺省 4）排都放不下时取压得最少、同样少取更靠后的一排。
+/// （0 = 原位）。每排下移 row_step；max_drop 排都放不下时选重叠最少且更靠后的一排。
 pub(crate) fn opp_hand_marker_drops(
     boxes: &[OhmChipBox],
     row_step: f64,
@@ -722,12 +722,12 @@ pub(crate) fn hand_markers_stage_rect(inner_w: f64, inner_h: f64) -> StageRect {
 
 /* ───────────────────────── 内容高度与正文缩放 ───────────────────────── */
 
-/// 拉伸后的面板宽（TS 缺省 `min_w` 220 / `max_w` 420）。
+/// 将拉伸后的宽度夹入显式 min_w / max_w。
 pub(crate) fn overlay_resize_width(start_w: f64, dw: f64, min_w: f64, max_w: f64) -> f64 {
     mx(min_w, mn(start_w + dw, max_w))
 }
 
-/// 拖拽落点（TS 缺省 `margin` 60）。
+/// 拖拽落点，视口边距由 margin 指定。
 pub(crate) fn overlay_drag_pos(
     client_x: f64,
     client_y: f64,
@@ -788,7 +788,7 @@ pub(crate) fn body_zoom_refit(z: f64, avail: f64, now: f64) -> f64 {
     )
 }
 
-/// 实测高与可用高相差超过 `slop`（TS 缺省 2）才需要修正。
+/// 实测高度为正且与可用高度之差超过 slop 时才修正。
 pub(crate) fn body_zoom_needs_fix(now: f64, avail: f64, slop: f64) -> bool {
     now > 0.0 && (now - avail).abs() > slop
 }
@@ -800,7 +800,7 @@ pub(crate) use hm_contract::overlay::OVERLAY_IGNORE_CLOSEST_SEL;
 use hm_contract::overlay::OVERLAY_RECT_SEL_LOCKED;
 
 /// 悬浮层的悬停容器与它们的可命中块 `(container, hit)`。`hit` 必须在
-/// [`OVERLAY_IGNORE_CLOSEST_SEL`] 里。TS 表里的 `reach` 全是 `'pointer'`（`'memory'` 预留未用），这里不带。
+/// OVERLAY_IGNORE_CLOSEST_SEL 中；本表只描述指针悬停容器。
 pub(crate) const OVERLAY_HOVER_CONTAINERS: &[(&str, &str)] = &[
     ("#deck-body", ".panel"),
     ("#opp-body", ".panel"),
@@ -837,7 +837,7 @@ pub(crate) struct IgnoreSendMemo {
     pub last_locked: Option<bool>,
 }
 
-/// [`next_ignore_send`] 的结果（TS `{ send, value, memo }`）。
+/// next_ignore_send 的发送决策、值与新记忆。
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub(crate) struct IgnoreSend {
     pub send: bool,
@@ -846,7 +846,7 @@ pub(crate) struct IgnoreSend {
 }
 
 /// `clickThroughLocked` 翻转时上次已发值失效，必须重发；否则只在最终值变化时发。
-/// 形状照 TS `nextIgnoreSend(memo, locked, ignore)`（编排者给的 `now` 参数 TS 里没有，不加）。
+/// 只依赖上次发送记忆、锁定态与指针穿透结论，不涉及时间。
 pub(crate) fn next_ignore_send(memo: &IgnoreSendMemo, locked: bool, ignore: bool) -> IgnoreSend {
     let value = locked || ignore;
     let lock_flipped = memo.last_locked.is_some_and(|l| l != locked);
@@ -940,7 +940,7 @@ mod tests {
         }
     }
 
-    // D1-02（选择器侧断言；overlay.html 含 id、overlay.css 放开 pointer-events 的两条归 w4-d2 探针）
+    // 选择器侧验证悬停容器的命中块均在白名单内；不验证实际 DOM 或 CSS。
     #[test]
     fn d1_02_hover_containers_hit_blocks_are_in_the_whitelist() {
         let white = selectors(OVERLAY_IGNORE_CLOSEST_SEL);
@@ -975,7 +975,7 @@ mod tests {
         }
         near(overlay_effective_scale(1.2, 1440.0), 1.6);
         near(overlay_effective_scale(1.0, 1080.0), 1.0);
-        // TS undefined → 调用方先取设置值；这里用 NaN 代表「未设置」，按 1
+        // 调用方先读取设置；这里用 NaN 验证坏倍率按 1。
         near(overlay_effective_scale(f64::NAN, 2160.0), 2.0);
         near(overlay_effective_scale(0.0, 1080.0), 1.0);
         // 三位小数：进 transform 与缩放指纹，不带浮点尾巴
@@ -1165,7 +1165,7 @@ mod tests {
     }
 
     // 坏锚点不用；按锚点折算出的负坐标照常夹进视口，不落回缺省位置
-    // （锚点数值域的逐例在 hm-contract `settings_guard::tests`；TS 里形状错误的坏值在 Rust 里由类型解码挡掉）
+    // 锚点数值域由契约测试覆盖；形状不匹配由类型解码拒绝。
     #[test]
     fn d7_bad_anchors_and_resolve() {
         use OverlayAnchorEdge::{Left, Right};
@@ -1320,7 +1320,7 @@ mod tests {
         );
     }
 
-    // UX-1（选择器侧）：校准层不进命中白名单（其余 CSS / HTML 断言归 w4-tools 的 D2 探针）
+    // 校准层不进入命中白名单；此处只验证选择器。
     #[test]
     fn ux1_calib_not_in_whitelist() {
         assert!(!OVERLAY_IGNORE_CLOSEST_SEL.contains("calib"));
@@ -1443,7 +1443,7 @@ mod tests {
                 }
             }
         }
-        // 前置（修前实测 hits x61）：1280×800 缺省对手面板横向压住最左一格 61px、上缘在格底之上
+        // 此输入下，对手面板横向覆盖最左格且上缘高于格底，用于验证避让。
         let r800 = rects_for(1280.0, 800.0, 1.0, 4);
         let opp = overlay_default_panel_pos(PanelSide::Left, 224.0, 1280.0, 800.0);
         near(
@@ -1557,7 +1557,7 @@ mod tests {
 
     /* ── 新增（TS 无对应用例的函数，防平移手误） ── */
 
-    /// `Math.round` 在 [−0.5, 0) 上得 −0：舞台缺省落位与锚点比例同 TS 带出 −0；折算成像素时归一成 +0。
+    /// Math.round 在 [−0.5, 0) 得 −0；舞台缺省位置与锚点比例保留负零，像素坐标归一为 +0。
     #[test]
     fn negative_zero_follows_math_round() {
         // 客户区比舞台窄 0.5px：(1511.5 − 1512) / 2 = −0.25
@@ -1780,7 +1780,7 @@ mod tests {
             inner_h: 1080.0,
         };
         let k = overlay_panel_zoom_key(&base);
-        // 字段顺序同 TS 键；浮点按位写整数（不经 f64 格式化）
+        // 固定字段顺序；浮点按位写整数，不调用 f64 格式化。
         assert_eq!(
             k,
             format!(
@@ -1793,7 +1793,7 @@ mod tests {
         );
         let again = base;
         assert_eq!(overlay_panel_zoom_key(&again), k, "同输入同键");
-        // 去重语义：任一字段变了键就变（含 ±0 之分，同改前 `Display` 的 "0" / "-0"）
+        // 任一字段变化都改变去重键，包括正负零。
         let variants = [
             ZoomKeyInput {
                 explicit_h: false,
@@ -1803,7 +1803,7 @@ mod tests {
                 font_scale: 1.15,
                 ..base
             },
-            // 相邻的下一个 f64：改前 `Display` 也能区分的最小改动
+            // 相邻的下一个可表示 f64 也要改变键。
             ZoomKeyInput {
                 overlay_scale: f64::from_bits(1.5_f64.to_bits() + 1),
                 ..base
@@ -1841,8 +1841,8 @@ mod tests {
         assert_eq!(keys.len(), variants.len(), "各变体互不相同");
     }
 
-    /// overlayFp「turnProgressScale：0–100 → 0–1 并夹紧，非有限数归 0」逐点（r15-test-ledger G09：`small_helpers` 只取了
-    /// 50 / 250 / NaN，这里补 0 / 100 / 140 / -5）。
+    /// 回合进度由 0–100 转为 0–1 并夹紧，非有限数归 0；
+    /// 覆盖两端点、超界与负值。
     #[test]
     fn turn_progress_scale_ports_ts_vectors() {
         near(turn_progress_scale(0.0), 0.0);

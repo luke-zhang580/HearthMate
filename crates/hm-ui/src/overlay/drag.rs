@@ -1,19 +1,19 @@
-//! 悬浮层拖拽 / 拉伸 / 待回显：TS `overlayFrame.ts` 104–175（`isPointerHeld` /
-//! `resolvePendingPos` / 待回显记忆）、409–606（`startDrag` / `bindDrag` / `bindResize` / `commitDrag` /
-//! `commitResize` / `commitPointerOps`）与 630–699 的指针收尾（`bindOverlayPointerChrome`；
-//! 其中穿透 / Alt 窥视两条分支调 `hit.rs`）。
+//! 悬浮层拖拽、拉伸与异步设置待回显。
+//! 按节点记录指针操作、待回显位置和尺寸；
+//! document 级监听统一跟手、提交和收尾，
+//! 穿透与 Alt 窥视交给 hit.rs。
 //!
 //! - **面板**（[`super::layout::bind_panel`] 登记）：标题栏（`.panel-header`，没有就整块）拖动位置、直属
 //!   `.resize-grip` 拉伸尺寸。拖动 / 拉伸中位置与尺寸归指针管，落位引擎整帧不碰这块节点。
 //! - **舞台与遮罩**（[`bind_stage_drag`]）：留牌 / 三选一 / 手牌标记三枚专属拖柄（相对居中缺省记 `center` 锚点；
 //!   三选一的拖柄另认双击复位，[`on_arena_dblclick`]），
-//!   主播遮罩两片（整块即拖柄，比例键存 0–1 屏幕比例，TS `RATIO_POS_KEYS`）。舞台 / 遮罩的落位由调用方按几何写，
+//!   主播遮罩两片使用整块拖柄，位置存为 0–1 屏幕比例；舞台与遮罩落位由调用方按几何写，
 //!   调用方在自己的落位里先问 [`pointer_held`]（拖动中不写）、再过 [`resolve_pending_ratio`]（比例键；松手到回显之间
 //!   用提交值，不闪回）。像素键的舞台（留牌 / 手牌标记 / 三选一等）与落位引擎一样走
 //!   [`pending_pixel_untracked`]（不订阅，rAF 内用）。
-//! - **待回显**（TS `pendingPos` / `pendingSize`，按节点身份记）：`set-setting` 是异步的，松手后的头几帧设置里还是
+//! - 待回显按节点身份记录：set-setting 异步执行，松手后的设置帧可能仍为
 //!   旧值；写入请求在途时一直保留提交值，回包后才启动 [`PENDING_ECHO_TIMEOUT_MS`] 等待回显；拒写立即让位。
-//!   TS 是惰性的（下一帧渲染时才判超时），这里另挂一次定时器在超时后通知订阅方重算（没有新帧也会让位）。
+//!   另挂到期定时器通知订阅方重算，没有新帧也会让位。
 //!
 //! 锁定穿透态不开始拖拽与拉伸。独立面板窗不绑任何拖拽（窗口由 OS / `-webkit-app-region` 拖动）。
 
@@ -41,10 +41,10 @@ pub(crate) const DRAG_THRESHOLD_PX: f64 = 3.0;
 /// 回显等待上限：超过即认为主进程没照写（拒写 / 夹取），回到设置值（值在契约里，冒烟按它等弹回）。
 pub(crate) const PENDING_ECHO_TIMEOUT_MS: f64 =
     hm_contract::overlay::OVERLAY_PENDING_ECHO_TIMEOUT_MS as f64;
-/// 拉伸后的宽度区间（TS `overlayResizeWidth` 缺省 `minW` / `maxW`）。
+/// 拉伸宽度的上下限。
 const RESIZE_MIN_W: f64 = 220.0;
 const RESIZE_MAX_W: f64 = 420.0;
-/// 拉伸的最小高（TS `Math.max(160, …)`）与「动过高度」的门槛（TS `Math.abs(dh) >= 3`）。
+/// 最小高度与判定实际改变高度的位移门槛。
 const RESIZE_MIN_H: f64 = 160.0;
 const RESIZE_H_TOUCH_PX: f64 = 3.0;
 /// 比例坐标落盘后的浮点抖动容差。
@@ -73,7 +73,7 @@ const STAGE_COUNT: usize = 5;
 
 /// 贴屏舞台（留牌 / 竞技场三选一 / 手牌标记层）与主播遮罩的拖柄：拖动改位置并写回 `key` 对应的设置。
 /// 舞台落位本身由调用方按几何算好写 style（拖动中先问 [`pointer_held`]、松手后过 `resolve_pending_*`）。
-/// 遮罩没有专属拖柄：`stage` 与 `handle` 传同一个 `NodeRef`。独立面板窗里不绑（TS `bindDrag` 在 solo 早退）。
+/// 遮罩用同一个 NodeRef 作为 stage 与 handle；独立面板窗不绑定。
 pub(crate) fn bind_stage_drag(
     key: StageKey,
     stage: NodeRef<leptos::html::Div>,
@@ -105,8 +105,8 @@ pub(crate) fn pointer_held(el: &Element) -> bool {
     held_untracked(el)
 }
 
-/// 本帧该用的比例位置（TS `resolvePendingPos` 的比例键版本，主播遮罩用）：有未回显的提交值且设置还没追上 → 用
-/// 提交值；设置已回显同值或已超时 → 清掉记忆、用设置值。订阅拖拽纪元（同 [`pointer_held`]）。
+/// 本帧比例位置：未回显且未过期的提交值优先；
+/// 设置已回显同值或超时则清掉记忆，使用设置值。订阅拖拽纪元。
 pub(crate) fn resolve_pending_ratio(el: &Element, saved: OverlayRatioPos) -> OverlayRatioPos {
     track_epoch();
     match take_pending(el, (saved.x, saved.y), js_sys::Date::now()) {
@@ -115,8 +115,8 @@ pub(crate) fn resolve_pending_ratio(el: &Element, saved: OverlayRatioPos) -> Ove
     }
 }
 
-/// 本帧该用的像素位置（TS `resolvePendingPos` 的像素键版本），不订阅（落位引擎在 rAF 里用：响应式上下文之外读信号，
-/// debug 构建会告警）：同 [`resolve_pending_ratio`]；提交值带锚点，合并口径同 TS `{ ...saved, ...pending }`。
+/// 本帧像素位置：与比例位置使用相同待回显判据，但不订阅信号，供 rAF 中使用；
+/// 提交位置覆盖保存的位置与锚点，对应对象展开的后值覆盖语义。
 pub(super) fn pending_pixel_untracked(el: &Element, saved: OverlayPixelPos) -> OverlayPixelPos {
     match take_pending(el, (saved.x, saved.y), js_sys::Date::now()) {
         Some(p) => OverlayPixelPos {
@@ -293,7 +293,7 @@ pub(super) fn stage_el(key: StageKey) -> Option<HtmlElement> {
     DRAG.with_borrow(|d| d.stages[stage_index(key)].as_ref().map(|s| s.el.clone()))
 }
 
-/// 拉伸刚提交、尚未回显的宽（TS `pendingSize.get(panel)?.value.w`，不判超时，同 TS `positionPanel`）。
+/// 刚提交尚未回显的宽度；此读取本身不判超时。
 pub(super) fn pending_size_w(el: &Element) -> Option<f64> {
     DRAG.with_borrow(|d| d.pending_size.iter().find(|p| p.el == *el).map(|p| p.w))
 }
@@ -314,7 +314,7 @@ pub(super) fn resolve_pending_size(el: &Element, saved: &OverlaySize) -> (f64, f
     })
 }
 
-/// 取一条仍有效的待回显位置；回显同值或超时的就地清掉（TS `resolvePendingPos` 的判定）。
+/// 读取有效待回显位置；已回显同值或超时的记录就地清掉。
 fn take_pending(el: &Element, saved: (f64, f64), now: f64) -> Option<OverlayPixelPos> {
     DRAG.with_borrow_mut(|d| {
         let i = d.pending_pos.iter().position(|p| p.el == *el)?;
@@ -359,7 +359,7 @@ fn arm_expiry() {
     if DRAG.with_borrow_mut(|d| std::mem::replace(&mut d.expiry_armed, true)) {
         return;
     }
-    // 多等 20ms：到点时 `now - at` 一定已 > 上限（TS 判据是严格大于）
+    // 多等 20 ms，使触发时满足严格大于等待上限的判据。
     set_timeout(
         on_expiry,
         Duration::from_millis(PENDING_ECHO_TIMEOUT_MS as u64 + 20),
@@ -383,12 +383,12 @@ fn on_expiry() {
 
 /* ───────────────────────── 纯函数（原生单测） ───────────────────────── */
 
-/// TS `samePoint`：1e-6 以内算同值（比例坐标落盘后的浮点抖动；像素坐标是整数，不受影响）。
+/// 两轴差值都严格小于 1e-6 时视为同一点，容纳比例坐标落盘抖动。
 fn same_point(a: (f64, f64), b: (f64, f64)) -> bool {
     (a.0 - b.0).abs() < SAME_POINT_EPS && (a.1 - b.1).abs() < SAME_POINT_EPS
 }
 
-/// 超过回显等待上限（TS `Date.now() - p.at > PENDING_ECHO_TIMEOUT_MS`）。
+/// 当前时间与记录时间之差严格大于回显等待上限。
 fn pending_expired(at: f64, now: f64) -> bool {
     now - at > PENDING_ECHO_TIMEOUT_MS
 }
@@ -409,17 +409,17 @@ fn reset_due(dragged_at: f64, now: f64) -> bool {
     now - dragged_at >= RESET_AFTER_DRAG_MS
 }
 
-/// 遮罩提交的屏幕比例（TS `Math.max(0, Math.min(1, offset / Math.max(1, inner)))`）。
+/// 遮罩位置除以至少为 1 的视口尺寸，再夹入 0–1。
 fn ratio_of(offset: f64, inner: f64) -> f64 {
     (offset / inner.max(1.0)).clamp(0.0, 1.0)
 }
 
-/// 拉伸跟手的高（TS `Math.max(160, Math.min(startH + dh, maxH))`）。
+/// 跟手高度不超过 max_h，但至少为最小高度。
 fn resize_height(start_h: f64, dh: f64, max_h: f64) -> f64 {
     (start_h + dh).min(max_h).max(RESIZE_MIN_H)
 }
 
-/// 拉伸提交的高（TS `hTouched ? Math.max(160, el.offsetHeight) : (prev?.h ?? -1)`）。
+/// 改过高度时提交不低于最小值的 offsetHeight；否则保留旧高度，缺省 -1。
 fn committed_height(h_touched: bool, offset_h: f64, prev_h: Option<f64>) -> f64 {
     if h_touched {
         offset_h.max(RESIZE_MIN_H)
@@ -507,9 +507,9 @@ fn send_patch(patch: Map<String, Value>) {
 
 /* ───────────────────────── 绑定 ───────────────────────── */
 
-/// 面板根节点的指针入口（TS `bindDrag(panel, key)` + `bindResize(panel, key)`；落位引擎登记新节点时调）：
-/// 按下点在直属 `.resize-grip` 里 → 拉伸；在 `.panel-header` 里（工具条 `.panel-tools` 除外，TS 那里
-/// `stopPropagation`）→ 拖动；面板没有标题栏时整块可拖。
+/// 落位引擎登记面板根时绑定指针入口：
+/// 直属 resize-grip 触发拉伸，panel-header 触发拖动，panel-tools 除外；
+/// 没有标题栏时整块面板可拖。
 pub(super) fn bind_panel_pointer(p: PanelName, el: &HtmlElement, resizable: bool) {
     install_pointer_chrome();
     let panel = el.clone();
@@ -592,7 +592,7 @@ fn on_panel_pointerdown(p: PanelName, panel: &HtmlElement, resizable: bool, ev: 
             return;
         }
     }
-    // 默认用标题栏作把手（TS `panel.querySelector('.panel-header') ?? panel`）
+    // 优先用标题栏作把手，无标题栏则用整块面板。
     let handle = match panel.query_selector(".panel-header").ok().flatten() {
         Some(_) => {
             let Some(header) = closest(&target, ".panel-header").filter(|h| contains(root, h))
@@ -669,7 +669,7 @@ fn start_drag(target: Target, el: &HtmlElement, capture: Element, pe: &PointerEv
     }
 }
 
-/// TS `bindResize` 的 pointerdown 体。
+/// 拉伸开始时捕获指针并记录起始尺寸。
 fn start_resize(p: PanelName, el: &HtmlElement, grip: Element, pe: &PointerEvent) {
     let _captured = grip.set_pointer_capture(pe.pointer_id());
     set_dragging(true);
@@ -712,7 +712,7 @@ fn set_dragging(on: bool) {
 
 /* ───────────────────────── document 级指针收尾 ───────────────────────── */
 
-/// 挂 document 级指针监听（TS `bindOverlayPointerChrome`；页面生命期内一次）：拖拽 / 拉伸跟手、丢 up 自愈、
+/// 安装页面同寿的 document 指针监听：跟手、丢失 up 自愈与
 /// 统一提交；不在拖的时候按指针算穿透（`hit.rs`）与锁定态 Alt 窥视。独立面板窗不挂（那里不拖、不穿透）。
 pub(super) fn install_pointer_chrome() {
     if CHROME.replace(true) {
