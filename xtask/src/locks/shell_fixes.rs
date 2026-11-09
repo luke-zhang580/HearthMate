@@ -58,7 +58,7 @@ fn ir_h2_01_builder_result_names_use_plain_text() {
     );
 }
 
-/// deck.source==='none' 不再显示成「自动检测」（P3）。契约一半读真源 `crates/hm-contract/src/types.rs` 的
+/// deck.source==='none' 不再显示成「自动检测」（P3）。契约一半读真源 `crates/hm-contract/src/types/deck.rs` 的
 /// `DeckSource` 三态。
 #[test]
 fn p3_deck_source_none_is_not_auto() {
@@ -72,7 +72,7 @@ fn p3_deck_source_none_is_not_auto() {
             text(&dict, "deck.source.auto")
         );
     }
-    let types = read("crates/hm-contract/src/types.rs");
+    let types = read("crates/hm-contract/src/types/deck.rs");
     let at = types
         .find("pub enum DeckSource {")
         .expect("契约缺 DeckSource");
