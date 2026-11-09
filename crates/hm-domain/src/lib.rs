@@ -35,7 +35,7 @@
 //! | [`status_page`] | `status_page.rs`（`from_settings` 改泛型 `S: SettingsView`；热键行 id 查 [`settings_ui_schema`] 的行表；深链锚点用例留 hm-app） |
 //! | [`onboarding`] | `onboarding.rs`（去掉 ui_mode 部分；走真实 `SettingsStore` 落盘的引导开关用例留 hm-app） |
 //! | [`ui_mode`] | `onboarding.rs` 拆出的 `ui_mode_show_patch` / `UI_MODE_SHOW_KEYS` / `NORMAL_MODULE_OFF`（及计数器表口径的转出） |
-//! | [`ipc_validate`] | `ipc/validate.rs`（调 `hm_data::normalize_meta_format` 的函数留 hm-app；卡面外联限流器在 hm-app 的 `card_art::CardArtLimiter`） |
+//! | [`ipc_validate`] | `ipc/validate.rs`（调 `hm_data::cloud::meta_decks::normalize_meta_format` 的函数留 hm-app；卡面外联限流器在 hm-app 的 `card_art::CardArtLimiter`） |
 //! | [`settings_ui_schema`] | `settings/ui_schema.rs` + `settings/ui_schema_tests.rs` |
 
 #![forbid(unsafe_code)]

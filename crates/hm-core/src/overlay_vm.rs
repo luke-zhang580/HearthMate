@@ -95,7 +95,7 @@ pub fn overlay_vm(i: &OverlayInput<'_>) -> OverlayVM {
     let in_game = game.in_game;
     let scene = overlay_scene(game);
     let settling = overlay_settling(in_game, game.result.as_deref(), i.hs.scene.as_deref());
-    // `overlay.ts` `applyPhase` 的入参拼法；`previewable` 随窗口变，分两份给
+    // 全屏层用 `f.overlay_preview` 计算阶段；独立卡组窗按可预览计算。
     let phase_of = |previewable: bool| {
         overlay_phase(&PhaseInput {
             previewable,
@@ -141,7 +141,7 @@ pub fn overlay_vm(i: &OverlayInput<'_>) -> OverlayVM {
         }),
         secrets_in_deck: f.expert && f.show_secrets && !f.show_opponent_panel,
     };
-    // 独立面板窗（`?panel=`）：卡组窗恒按可预览算阶段；战棋窗看 bgPanelShouldShow；竞技场窗看选秀
+    // 独立卡组窗恒按可预览计算阶段。战棋窗与竞技场窗分别使用各自的显示条件。
     let solo = OverlaySoloVM {
         deck_phase: phase_of(true),
         bg: bg_wanted,
@@ -183,7 +183,7 @@ pub fn overlay_vm(i: &OverlayInput<'_>) -> OverlayVM {
     }
 }
 
-/// 本帧场景（`overlay.ts` `applyDefaultBlockSets`：`!inGame ? 'wait' : turn <= 1 ? 'mull' : myTurn ? 'mine' : 'opp'`）。
+/// 不在局时为等待；在局且回合数 ≤ 1 时为留牌场景，之后按当前行动方区分。
 fn overlay_scene(game: &GameVM) -> OverlayScene {
     if !game.in_game {
         OverlayScene::Wait
@@ -196,7 +196,7 @@ fn overlay_scene(game: &GameVM) -> OverlayScene {
     }
 }
 
-/// 本局标识（`overlay.ts` `applyDefaultBlockSets`：`${matchStartedAt ?? 0}|${inGame ? 1 : 0}`）。
+/// 本局标识由对局开始时间（缺省 0）和是否在局组成。
 fn overlay_match_key(game: &GameVM) -> String {
     format!(
         "{}|{}",
@@ -296,7 +296,7 @@ fn auto_expand_keys<'a>(input: &AutoExpandInput<'a>) -> Vec<&'a str> {
     fresh(&out)
 }
 
-/// 贴牌舞台的调度候选张数（`panel.ts` `mulliganOfferCards(hand).length`）：去掉幸运币（后手币不在换牌区），
+/// 贴牌舞台的换牌候选张数去掉幸运币（后手币不在换牌区），
 /// 3 张或 4 张即可出，多的截到 4，不足 3 张不出。
 fn mulligan_offer_len(hand: &[CardLiteVM]) -> usize {
     let n = hand

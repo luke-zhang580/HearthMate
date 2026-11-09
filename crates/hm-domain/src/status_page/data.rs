@@ -322,7 +322,7 @@ pub(super) fn pending_matches_line(hs: &HsVM) -> Option<Line> {
     )
 }
 
-/// `#st-loops`（`ui/statusRows.ts` 的 `renderLoopHealthRow`，动作 `app.ts`）。
+/// `#st-loops` 的循环健康行。
 pub(super) fn loops_line(hs: &HsVM) -> Option<Line> {
     let restarts = hs.loop_health.as_ref().map_or(0, |l| l.restarts);
     (restarts > 0).then(|| {
@@ -451,7 +451,7 @@ pub(super) fn local_unresolved_line(game: &GameVM) -> Option<Line> {
     })
 }
 
-/// 「从备份恢复」结论行（`ui/statusRows.ts` 的 `renderRestoreRow`，动作 `app.ts`）：
+/// 「从备份恢复」结论行：
 /// 延期 / 丢弃 warn、失败 err；成功只 toast 不占行。行上的 `{error}` 按类别取短因，原文进悬停。
 pub(super) fn restore_line(hs: &HsVM) -> Option<Line> {
     let notice = hs
@@ -477,7 +477,7 @@ pub(super) fn restore_line(hs: &HsVM) -> Option<Line> {
     )
 }
 
-/// 原型库行（`ui/statusRows.ts` 的 `renderArchetypesRow`，D12；动作 `app.ts`）：过期才露出，
+/// 原型库行仅在数据过期时露出，
 /// 补丁号不知道时不写补丁号那半句。
 pub(super) fn archetypes_line(input: &StatusInput<'_>) -> Option<Line> {
     input.archetypes_stale.then(|| {

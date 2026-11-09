@@ -71,7 +71,7 @@ const COUNTER_MAX_SHOWN: usize = 6;
 /// 牌库张数未知时使用 99 作为显示判定占位，不触发 ≤ 6 或 ≤ 3 的危险阈值。
 const DECK_LEFT_UNKNOWN: i64 = 99;
 
-/// 克苏恩本体身材（Firestone CthunParser：DEFAULT + tag），`overlay/counters.ts` 的 `CTHUN_BASE_ATK/HP`。
+/// 克苏恩本体的初始攻防取自 Firestone CthunParser 的默认值与标签。
 const CTHUN_BASE: i64 = 6;
 
 /// 无界空宇基础费用。
@@ -376,7 +376,7 @@ impl Pick {
     }
 }
 
-/// 57 条规格（每臂注 `overlayHud.ts` 起始行，行号以提交 `6fd4357b` 为准）：
+/// 按计数器 ID 生成徽章规格。
 /// `None` = 该侧无数据（连 Always 也隐藏）。
 fn counter_spec(id: SpecialCounterId, c: &CountersVM, s: Pick, x: &Ctx<'_>) -> Option<Spec> {
     use SpecialCounterId as C;
@@ -1101,7 +1101,7 @@ fn shown(text: UiText, auto: bool) -> Option<Spec> {
     })
 }
 
-/// 疲劳（`overlayHud.ts` + `counterSemantics` 的疲劳分支）。
+/// 显示下一次抽空牌库时的疲劳伤害。
 fn fatigue(c: &CountersVM, s: Pick, x: &Ctx<'_>) -> Spec {
     let side = s.n(c.my_fatigue, c.opp_fatigue);
     let damage = fatigue_next_damage(side);

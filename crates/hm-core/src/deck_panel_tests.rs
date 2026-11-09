@@ -945,7 +945,7 @@ fn settings_from_json_read_four_flags() {
     );
 }
 
-/// overlayConstructed/opp.ts 导入卡组行：模型可信时给概率（分母 = 对手牌库张数）并灰显抽光的行，不可信时都不给。
+/// 对手导入卡组：模型可信时给概率（分母是对手牌库张数）并灰显抽光的行，否则都不给。
 #[test]
 fn opp_deck_rows_follow_model_reliability() {
     let mut state = state_with(deck_of(vec![card("A", 1)]));
@@ -1025,7 +1025,7 @@ fn turn_no_only_in_game_without_result() {
     assert_eq!(turn_of(true, 9, Some("")), round("5"));
 }
 
-/// overlayConstructed/opp.ts 推测段：宿主给了逐张概率即「推测」，未见的牌写 `formatDrawPct(prob)`，已见的不写；
+/// 对手推测段：宿主给逐张概率即进入推测。未见的牌写 `formatDrawPct(prob)`，已见的牌省略。
 /// 导入了卡组时推测段不出百分比；一张都没给概率（原型只有核心牌）时也不写。
 #[test]
 fn opp_guess_rows_format_inferred_probabilities() {

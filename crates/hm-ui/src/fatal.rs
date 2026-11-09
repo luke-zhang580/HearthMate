@@ -2,7 +2,7 @@
 //!
 //!
 //! - `window` 的 `error` / `unhandledrejection` → 顶部致命横幅「Unexpected error: …」，同时经 `renderer-log`
-//!   落主进程日志（release 包没有 stderr，渲染层异常只在 devtools 里可见）；
+//!   落宿主日志（release 包没有 stderr，渲染层异常只在 devtools 里可见）；
 //! - panic：在 `console_error_panic_hook`（控制台打栈）之后再挂一层 hook，把 panic 文本交给同一条横幅；
 //! - 入口初始化失败由壳的 start_frames 回调调用 show_fatal(FatalKind::Init, …)。
 //!
@@ -51,7 +51,7 @@ use wasm_bindgen::JsCast;
 
 use crate::i18n::I18n;
 
-/// 单条渲染层上报的长度上限；主进程另做截断。
+/// 单条渲染层上报的长度上限；宿主另做截断。
 pub const RENDERER_LOG_MAX_CHARS: usize = 4000;
 /// 横幅与状态页失败 toast 共用的错误文本展示长度上限。
 pub(crate) const DETAIL_MAX_CHARS: usize = 200;
@@ -767,7 +767,7 @@ fn bring_banner_into_reach(doc: &web_sys::Document) {
     }
 }
 
-/// 经 `renderer-log` 落主进程日志（同步发出、不等回包；无宿主时什么都不做）。
+/// 经 `renderer-log` 落宿主日志（同步发出、不等回包；无宿主时什么都不做）。
 fn report(message: &str) {
     let payload = Object::new();
     let _level = Reflect::set(
@@ -785,7 +785,7 @@ fn report(message: &str) {
     let _sent = crate::bridge::invoke_detached("renderer_log", &args);
 }
 
-/// 致命错误的统一出口：控制台、主进程日志、顶部横幅。
+/// 致命错误的统一出口：控制台、宿主日志、顶部横幅。
 /// detail 是展示原文，折叠空白并按字符截断；log 是可包含栈信息的日志正文。
 fn raise(kind: FatalKind, detail: &str, log: &str) {
     if kind != FatalKind::Panic {

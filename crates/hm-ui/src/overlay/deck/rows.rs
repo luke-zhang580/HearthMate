@@ -313,6 +313,7 @@ fn paint_pct(el: &web_sys::Element, last: &(String, String), now: &(String, Stri
     }
     if let Some(tip) = tip {
         for key in ["data-tip", "title"] {
+            // 悬停属性使用固定名称，写入失败不影响卡牌行。
             let _ = if tip.is_empty() {
                 el.remove_attribute(key)
             } else {

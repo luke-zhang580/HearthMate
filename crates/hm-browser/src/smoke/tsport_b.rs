@@ -1,9 +1,7 @@
-//! 删 TS 前补锁：TS 用例整体删除之后仍随产物出货、此前只有 TS 用例在锁的两样东西，在真 Chromium 里补行为锁。
+//! 在 Chromium 中检查主窗启动脚本和窄宽样式的行为。
 //!
-//! - TSPORT-B-01 ~ 03：hm-ui 引导脚本 `crates/hm-ui/boot.js`（产物根目录 `boot.js`；主窗 / 悬浮层两个 WASM 包都经它起，是
-//!   wasm 起来之前唯一在跑的代码）。接替 `src/test/hmUiBootJs.test.ts` 的 4 条 happy-dom 用例（a559ba34 之后新建）。
-//! - 主窗样式（产物 `styles/{tokens,components-main,main}.css`，WASM 主窗照样加载）的 UI10 中文最小字号兜底。
-//!   接替 `src/test/r8UiCascade.test.ts`「NEW-ui-css-03」里 UI10（f32afc7c）新增的断言。
+//! - TSPORT-B-01 ~ 03：主窗和悬浮层共用 `boot.js`。启动前检查皮肤缓存和故障提示。
+//! - 主窗样式 `styles/{tokens,components-main,main}.css` 的中文最小字号与窄宽布局。
 //! - 共享向量对拍（`tsp_b05`）：boot.js 与 Rust 两侧读同一份向量 `crates/hm-ui/boot-vectors.json`（选包规则、首屏预写的 token 白名单与
 //!   值长上限），JS 一侧在这里跑产物 boot.js，Rust 一侧是 hm-ui 的原生单测。
 //!
@@ -132,8 +130,8 @@ impl Smoke {
     }
 
     /* ───────── hmUiBootJs「R13-X2」两条 ───────── */
-    /// 原 TS 用例：`R13-X2：主窗包在 import 胶水 JS 之前按 TS primeSkinFromCache 口径预写 <html>（白名单 / ≤200 字 / meta）`
-    /// 与 `R13-X2：皮肤关闭 / 缓存损坏 / localStorage 不可用时静默跳过；悬浮层包不预写；都照常 init`。
+    /// 主窗加载 WASM 前按白名单、长度上限与 meta 写入皮肤。
+    /// 皮肤关闭、缓存损坏或 localStorage 不可用时跳过预写，继续启动。悬浮层也跳过预写。
     pub(super) async fn tsp_b01(&self) -> R<Outcome> {
         let primed_doc = write_boot_doc("", PROBE_GLUE, false);
         let primed = self
@@ -211,7 +209,7 @@ impl Smoke {
     }
 
     /* ───────── WASM 启动失败的日志与致命横幅 ───────── */
-    /// 原 TS 用例：`r13 w3-parity-fix P2-2（da22d716）：wasm 起不来时落 renderer_log 并写双语致命横幅；wasm 已挂出的横幅不覆盖`。
+    /// WASM 启动失败时写 `renderer_log` 和双语横幅；保留已有横幅。
     pub(super) async fn tsp_b02(&self) -> R<Outcome> {
         // ① 页面里没有横幅：照 fatal.rs ensure_banner 造一个；「打开日志目录」点击 / 被拒 / 桥同步抛
         let doc = write_boot_doc("", BROKEN_GLUE, false);
@@ -332,7 +330,7 @@ impl Smoke {
     }
 
     /* ───────── hmUiBootJs「外部审阅 U7」 ───────── */
-    /// 原 TS 用例：`外部审阅 U7：打开日志目录失败时横幅给出日志路径；「导出诊断」成功给目录、失败说一句、取消不提示`。
+    /// 打开日志目录失败时显示路径；导出诊断按成功、失败、取消分别处理。
     pub(super) async fn tsp_b03(&self) -> R<Outcome> {
         let doc = write_boot_doc("", BROKEN_GLUE, false);
         let got = self
@@ -424,8 +422,7 @@ impl Smoke {
     }
 
     /* ───────── r8UiCascade「NEW-ui-css-03」的 UI10 新增断言 ───────── */
-    /// 原 TS 用例：`NEW-ui-css-03：内容区 ≤949（出厂 1000 宽）选牌行胜率格只留形状、让宽给卡名；1280 宽与参考榜不变`
-    /// （a559ba34 之后 UI10 方案 2 改 / 加的字号断言）。
+    /// 内容宽度 ≤949 时选牌行胜率格只留形状，给卡名留宽；宽屏和参考榜保持原样。
     pub(super) async fn tsp_b04(&self) -> R<Outcome> {
         let got = self
             .with_blank(async |tab: &Tab| {
@@ -525,7 +522,7 @@ impl Smoke {
     }
 }
 
-/// U7 的点击序列（同原 TS 用例的顺序与回包）。
+/// 诊断按钮的点击顺序和宿主回包。
 const U7_SCRIPT: &str = r#"(async () => {
   const t = window.__tsp, $ = (id) => document.getElementById(id);
   const tick = () => new Promise((r) => setTimeout(r, 30));
@@ -567,7 +564,7 @@ const U7_SCRIPT: &str = r#"(async () => {
   return r;
 })()"#;
 
-/// UI10 夹具：主窗三份样式 + 一个 inline-size 容器（代内容区，@container 按它的宽）里选牌榜 / 参考榜各一行（同原 TS 夹具）。
+/// 夹具含三份主窗样式，选牌榜与参考榜各一行；容器查询按 inline-size 生效。
 const UI10_DOC: &str = r#"(() => {
   const row = (id) => `<div class="deck-row hm-cardrow" id="${id}"><div class="shade"></div><div class="gem">4</div>` +
     '<div class="name"><span>Frostbitten Freebooter</span></div><div class="cnt">48.0</div>' +

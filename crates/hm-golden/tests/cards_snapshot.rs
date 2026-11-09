@@ -1,16 +1,12 @@
 //! 卡库快照对拍（自建夹具）。
 //!
 //! 金标里没有卡库域（`MANIFEST.json` 只记了快照的 build
-//! 与卡数），所以这一组夹具由本包现场产生：
-//!
-//! ```text
-//! node -e "…"   # 从当时的随包 data/cards-snapshot-zhCN.json.gz（build 255026）抽 50 张卡，按 canonical JSON 落盘
-//!   → fixtures/golden/cards/snapshot-zhCN-sample.json
-//! ```
+//! 与卡数），所以这一组夹具由本包自建：从当时的随包 `data/cards-snapshot-zhCN.json.gz`（build 255026）
+//! 抽 50 张卡，按 canonical JSON 落盘为 `fixtures/golden/cards/snapshot-zhCN-sample.json`。
 //!
 //! 那份快照已逐字节固定为金标重放输入 `fixtures/golden/cards/cards-snapshot-255026.json.gz`
 //! （[`hm_golden::replay_snapshot`]），随包卡库此后照常随补丁更新。抽样口径是**确定性**的
-//! （按 `sha256(id)` 升序取前 50），同一份快照重跑得到同一批卡；再生命令写在夹具的 `_comment` 里。
+//! （按 `sha256(id)` 升序取前 50），同一份快照重跑得到同一批卡；口径也记在夹具的 `_comment` 里。
 //!
 //! 对拍内容：
 //! 1. 固定历史快照：`decodeCardsSnapshot` 的外层字段（`v` / `locale` / `build` / `generatedAt` /

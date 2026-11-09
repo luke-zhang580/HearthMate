@@ -221,7 +221,7 @@ pub struct GenPoolFilter {
     /// 缺省 true：Discover 不会发现来源卡自身（游戏规则）。
     ///
     /// 随机生成 / 召唤 / 施放（Add a random …）可以产生自身（`BOT_533` 自己就是元素），
-    /// `build-genpool.mjs` 对非 Discover 子句一律写 `excludeSelf: false`。
+    /// `cargo xtask build-genpool` 对非 Discover 子句一律写 `excludeSelf: false`。
     #[serde(skip_serializing_if = "Option::is_none")]
     pub exclude_self: Option<bool>,
     /// true：不限职业；缺省为玩家职业 + 中立。

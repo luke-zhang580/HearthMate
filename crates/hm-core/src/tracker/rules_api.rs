@@ -23,7 +23,7 @@ use crate::rules::pools::PoolKind;
 use crate::rules::secrets::{SecretTrigger, SecretTriggerCtx, SecretTriggerInfo};
 use crate::rules::special_counters::PlayerCounterTagKind;
 
-/// `hs/specialCounters.ts` 里各张 `counterTable(...)` 表与 token 表的名字。
+/// 计数器规则表和衍生物表的名称。
 ///
 /// 变体对应规则 JSON 的表名，规则层按同名键查
 /// `data/rules/specialCounters.json`。
@@ -373,7 +373,7 @@ pub trait RulesProvider: Send + Sync {
     /// 持有期间法术记录上限。
     ///
     /// `None` 表示不封顶，
-    /// 调用点（`trackerCs.ts` 的 `spells.length >= cap`）据此改写成
+    /// 调用方按成功施放次数与上限比较，
     /// 「`cap` 存在且已满才跳过」。
     fn held_oracle_cap(&self, card_id: &str) -> Option<usize>;
 

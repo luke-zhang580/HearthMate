@@ -1,9 +1,9 @@
-//! 冒烟场景：构造起真实 Chromium 需要的 `window.__HM_SCENARIO__`（逐项平移 `scripts/cascade-smoke/scenarios.mjs`）。
+//! 冒烟场景：构造起真实 Chromium 需要的 `window.__HM_SCENARIO__`。
 //!
 //! `state` 以 `crates/hm-core/tests/fixtures/appstate.sample.json`（契约回环测试用的「每个可选字段都有值」夹具）为底，
 //! 只覆盖每条冒烟检查需要的少数字段；`i18n` 换成仓库当前的真实词典（`locales/<lang>.json`）。悬浮层场景（`ovl-*`）
 //! 例外：以 hm-ui 回放夹具（宿主导出的整帧）为底，见「悬浮层场景」一节。
-//! 键序、`undefined` 键、数字都照 JS 的对象展开与 `JSON.stringify` 口径（见 [`crate::json`]），注入页面的 JSON 与 JS 版逐字相同。
+//! 键序、`undefined` 键、数字都照 JS 的对象展开与 `JSON.stringify` 口径（见 [`crate::json`]）。
 
 use std::path::Path;
 
@@ -522,11 +522,11 @@ fn build_deck_lib(now: i64) -> Value {
 //（[`super::wovl::replay_frame`]）——宿主导出、契约完整，`overlay` / `deckPanel` / `oppPanel` / `counterBadges` / `skin`
 // 这些宿主 VM 都是宿主按同一帧算好的。场景只覆上自己特有的内容，被覆盖的原始字段连同由它们派生的宿主 VM 一起照宿主口径改
 //（对手手牌 → `overlay.handMarkers`、奥秘 → `oppPanel.secrets`、炉石回主界面 → `overlay.settling` / `solo.deckPhase`、
-// 独立面板窗 → `overlay.panels`）。r15b-3 前这几条开的是 TS 悬浮层页（不校验契约），那时手搭的状态缺了二十多个契约字段，
-// WASM 悬浮层整帧拒收（`missing field deckKnown`），页面全空。
+// 独立面板窗 → `overlay.panels`）。
+// 缺少契约必填字段的帧会被悬浮层拒收，页面无法渲染。
 //
-// 夹具是一局地下竞技场（`GT_UNDERGROUND_ARENA`）：「构筑态」指非战棋的对局悬浮层（TS `overlayConstructed/`，宿主
-// `opp_hand_markers_should_show` 只排除战棋），竞技场局同属此类，不改对局类型（改了要连带重算卡组头、奥秘标题等宿主 VM）。
+// 夹具是一局地下竞技场（`GT_UNDERGROUND_ARENA`）。「构筑态」是非战棋的对局悬浮层，
+// `opp_hand_markers_should_show` 只排除战棋。改类型会连带改变卡组头、奥秘标题等宿主 VM。
 //
 // 三条场景按原语义选真实回放帧：留牌4槽；竞技场第11回合对手9张手牌；竞技场胜利结算。
 // 不依赖帧序号或抽样数量，找不到原场景前提即失败。
@@ -601,7 +601,7 @@ fn opp_hand_known(c: &Value) -> bool {
     non_empty("cardId") && non_empty("name")
 }
 
-/// 宿主 `hm_core::opp_panel::decorate_opp_hand`：逐张补 `sourceKind` / `known` / `aged` / `turnLabel`。
+/// 宿主 `hm_core::game_view::decorate_opp_hand`：逐张补 `sourceKind` / `known` / `aged` / `turnLabel`。
 fn decorate_opp_hand(hand: Vec<Value>) -> Vec<Value> {
     hand.into_iter()
         .map(|mut c| {
@@ -810,8 +810,7 @@ fn overlay_scenario(
     }
     st.set("lang", lang);
     st.set("i18n", i18n);
-    // 退役键 `overlayEngine`（r15c 删）r15d 已从夹具里摘掉，这里不再兜底；单测 `overlay_scenarios_are_whole_host_frames`
-    // 锁住它不再出现
+    // 单测 `overlay_scenarios_are_whole_host_frames` 检查完整帧与退役键 `overlayEngine`。
     let merged = st
         .prop("settings")
         .spread(jobj! { "lang" => lang })
@@ -858,8 +857,8 @@ fn locale_file(lang: &str) -> &'static str {
 /// 场景名：modal | logconfig-error | matches-table | matches-bg | matches-export | status-ok | status-err-many
 /// | arena-ladder | settings-expert | matches-fail | matches-mixed | arena-runs | decklib-long
 /// | settings-normal | skin-write-fail | skin-refusals | skin-pick-cancel（A10 W-main）
-/// | schema-fail | skin-write-fail-custom | skin-refusals-more（R15b1-X2，A10-W-11 起）
-/// | twitch-unconfigured | twitch-configured（r15d d-twitch，A10-W-31）
+/// | schema-fail | skin-write-fail-custom | skin-refusals-more（A10-W-11 起）
+/// | twitch-unconfigured | twitch-configured（A10-W-31）
 /// | matches-note-race | decklib-stats-race | matches-replay-race（审阅 A04 ~ A06 竞态回归，AUDIT-A04 ~ 06）
 /// | skin-save-preset（wp17 真机疑点 W-U3）
 /// | status-ok-events（替身不给 Channel，状态流回落事件）
@@ -1102,7 +1101,7 @@ pub fn scenario(name: &str, repo: &Path, lang: &str, settings: &Value) -> R<Valu
             sc.set("fail", fail);
             sc
         }
-        // R15b1-X2（见 [`super::wmain`] 的 A10-W-11 起）：设置页元数据拉取失败；W-11 在页内撤掉 fail 模拟宿主恢复
+        // A10-W-11（见 [`super::wmain`]）：设置页元数据拉取失败；撤掉 fail 模拟宿主恢复。
         "schema-fail" => {
             let mut sc = wrap("main", state);
             sc.set(
@@ -1447,7 +1446,7 @@ mod tests {
             assert_eq!(st.at(&["settings", "lang"]).as_str(), Some("en-US"));
             assert!(st.at(&["settings", "overlayEngine"]).is_undef());
         }
-        // 退役键整份夹具都不该再出现（r15d 摘掉）。
+        // 整份夹具都不应包含退役键。
         let replay =
             std::fs::read_to_string(repo().join("crates/hm-ui/fixtures/overlay-replay.ndjson"))
                 .expect("读回放夹具");

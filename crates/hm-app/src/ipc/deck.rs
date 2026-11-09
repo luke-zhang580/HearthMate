@@ -9,7 +9,7 @@
 //! | --- | --- |
 //! | `import-deck` / `import-opp-deck` | `hm_core::tracker::Tracker::{set_active_deck, import_opponent_deck}` |
 //! | `clear-deck` / `clear-opp-deck` | 同上的 `clear_*` |
-//! | `analyze-deck` | `hm_core::deckstring::decode` + `hm_data::cards::analysis::analyze_deck` |
+//! | `analyze-deck` | `hm_core::deckstring::decode_deckstring` + `hm_data::cards::analysis::analyze_deck` |
 //! | `encode-deck` / `decode-deck` | `hm_core::deckstring::{encode,decode}_deckstring` |
 //! | `deck-lib-*` 五条 | `hm_data::decklib::DeckLibrary`（经 `Stores`） |
 //! | `deck-lib-next` | `crate::deck_switch::switch_to_next_deck`（服务层，与热键共用，定位规则 `policy::next_deck_code`） |

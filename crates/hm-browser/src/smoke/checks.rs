@@ -1,5 +1,5 @@
-//! 20 条断言（逐项平移 `scripts/cascade-smoke/run.mjs` 的 `checks`）+ A10 W-ovl 的 WASM 悬浮层接线场景（[`super::wovl`]）与 W-main / W-main2 的主窗接线场景（[`super::wmain`]，JS 版都没有）：页面里执行的量取脚本逐字照抄，
-//! 判定与 detail 的键序照 JS，便于与 JS 版的 `summary.json` 逐条对拍。
+//! 断言表与各条的量取 / 判定：主窗与悬浮层几何、WASM 悬浮层接线场景（[`super::wovl`]）、
+//! 主窗接线场景（[`super::wmain`]）等。detail 的键序固定，便于前后两次的 `summary.json` 逐条比较。
 
 use crate::browser::{Tab, R};
 use crate::jobj;
@@ -202,7 +202,7 @@ pub const CHECKS: &[Check] = &[
     Check { id: "IR2-F-04", title: "留牌评分格不压两侧面板（16:10 / 4:3 / 1080p × 1.4）", needs_settings_schema: false, run: CheckFn::F04 },
     Check { id: "IR2-F-05", title: "我方面板缺省落位不压结束回合按钮估算区（1366×768 / 1280×800）", needs_settings_schema: false, run: CheckFn::F05 },
     Check { id: "IR2-F-06", title: "独立卡组窗（300×640）不放大、只在装不下且缩得下时缩小；头部 ≤64px", needs_settings_schema: false, run: CheckFn::F06 },
-    // A10 W-ovl：hm-ui 悬浮层（WASM overlay.html）的 DOM 接线，替代悬浮层源码锁的 W 类（见 [`super::wovl`]）
+    // A10-W-01 ~ 03：hm-ui 悬浮层（WASM overlay.html）的 DOM 接线，替代悬浮层源码锁的 W 类（见 [`super::wovl`]）
     Check {
         id: "A10-W-01",
         title: "WASM 悬浮层留牌格：卡牌锚点与宿主一致（G23），混合统计状态下各格水平对齐",
@@ -221,7 +221,7 @@ pub const CHECKS: &[Check] = &[
         needs_settings_schema: false,
         run: CheckFn::W03,
     },
-    // A10 W-main：hm-ui 主窗（WASM）设置页的 DOM 接线，替代 A10 清理删掉的主窗源码锁（见 [`super::wmain`]）
+    // A10-W-04 ~ 06：hm-ui 主窗（WASM）设置页的 DOM 接线，替代 A10 清理删掉的主窗源码锁（见 [`super::wmain`]）
     Check {
         id: "A10-W-04",
         title: "WASM 主窗深链露出收回（IR-A10-L1）：再点设置导航或宿主切专家时摘掉露出标记，回到普通模式仅外观组常驻",
@@ -240,7 +240,7 @@ pub const CHECKS: &[Check] = &[
         needs_settings_schema: true,
         run: CheckFn::W06,
     },
-    // A10 W-ovl2：悬浮层（WASM overlay.html）里余下 5 条 W 类锁的场景替代（见 [`super::wovl`]，W-10 一条替两条锁）
+    // A10-W-07 ~ 10：悬浮层（WASM overlay.html）里余下 5 条 W 类锁的场景替代（见 [`super::wovl`]，W-10 一条替两条锁）
     Check {
         id: "A10-W-07",
         title: "WASM 悬浮层战棋随从池：行进可见区才挂卡图背景、滚进来补上，行卸下后观察器不留脱离文档的行（C-41）",
@@ -265,7 +265,7 @@ pub const CHECKS: &[Check] = &[
         needs_settings_schema: false,
         run: CheckFn::W10,
     },
-    // R15b1-X2 W-main2：A10 删锁后主窗三处接线里 W-04 ~ 06 没覆盖到的调用点（见 [`super::wmain`]）
+    // A10-W-11 ~ 13：A10 删锁后主窗三处接线里 W-04 ~ 06 没覆盖到的调用点（见 [`super::wmain`]）
     Check {
         id: "A10-W-11",
         title: "WASM 主窗设置页元数据拉取失败（IR-A10-L1）：在途切走不 panic；卡片挂失败提示 +「重试」，点了先收起再重拉，宿主恢复后复原",
@@ -284,7 +284,7 @@ pub const CHECKS: &[Check] = &[
         needs_settings_schema: true,
         run: CheckFn::W13,
     },
-    // W-09 补强（ACCEPTANCE-LOG-r15b1 §5 / NEW-GW-02）：卡组副标题拉宽、窗口缩放、面板显隐三路（见 [`super::wovl`]）
+    // W-09 补强：卡组副标题拉宽、窗口缩放、面板显隐三路（见 [`super::wovl`]）
     Check {
         id: "A10-W-14",
         title: "WASM 悬浮层卡组副标题：只改卡组面板宽（overlaySizeDeck）280 → 420 → 280，拉宽后补回 chip、改回窄后再删（NEW-GW-02）",
@@ -303,7 +303,7 @@ pub const CHECKS: &[Check] = &[
         needs_settings_schema: false,
         run: CheckFn::W16,
     },
-    // r15 删 TS 前补锁：TS 用例删掉后仍出货的 boot.js 与主窗样式 UI10 兜底（见 [`super::tsport_b`]）
+    // 出货的 boot.js 与主窗样式中文最小字号兜底的行为锁（见 [`super::tsport_b`]）
     Check {
         id: "TSPORT-B-01",
         title: "hm-ui boot.js 首屏预写皮肤（R13-X2）：主窗包在 import 胶水 JS 之前按缓存预写 <html>（白名单 / ≤200 字 / meta）；关闭 / 损坏 / 存储不可用 / 悬浮层包静默跳过，都照常 init",
@@ -328,7 +328,7 @@ pub const CHECKS: &[Check] = &[
         needs_settings_schema: false,
         run: CheckFn::TspB04,
     },
-    // ovl-pre-1 四项（r15a A 组，悬浮层切默认 WASM 前）补真 DOM 场景（见 [`super::wovl`] 的子模块 ovlpre1）
+    // ovl-pre-1 四项（悬浮层切默认 WASM 前）补真 DOM 场景（见 [`super::wovl`] 的子模块 ovlpre1）
     Check {
         id: "A10-W-17",
         title: "WASM 悬浮层 html[lang] 跟帧（ovl-pre-1 ①）：中文首帧不重写；推 en-US 帧后 lang / --hm-font / 文案随帧换，同值与空串不写，切回复原",
@@ -378,7 +378,8 @@ pub const CHECKS: &[Check] = &[
         needs_settings_schema: false,
         run: CheckFn::W24,
     },
-    // hb-hit-panic：命中矩形上报与 panic 自动恢复（真机清单 O01 / O02 / O04 / O25 / O30 / O32 的浏览器半段，见 [`super::wovl_hit`]）
+    // 命中矩形上报与 panic 自动恢复（真机清单 O01 / O02 / O04 / O25 / O30 / O32 的浏览器半段，
+    // 见 [`super::wovl_hit`]）
     Check {
         id: "A10-W-25",
         title: "WASM 悬浮层命中矩形：首帧即发；面板关 / 开、拖动中、松手、锁定 / 解锁后宿主收到的矩形 = DOM，锁定态拖柄不上报，同内容不重发",
@@ -734,8 +735,9 @@ impl Smoke {
         }
     }
 
-    /// r15 删 TS 前补锁与切默认 WASM 悬浮层前补的场景（A10-W-17 ~ 30）及其后的主窗场景：从 [`Self::run_check`] 拆出来，
-    /// 压住单个 match 的认知复杂度（clippy cognitive_complexity 上限 40）。
+    /// boot.js / 主窗样式补锁（TSPORT-B-01 ~ 04）、切默认 WASM 悬浮层前补的场景（A10-W-17 ~ 30）
+    /// 及其后的主窗场景：从 [`Self::run_check`] 拆出来，压住单个 match 的认知复杂度
+    /// （clippy cognitive_complexity 上限 40）。
     async fn run_late_check(&self, which: CheckFn) -> R<Outcome> {
         match which {
             CheckFn::TspB01 => self.tsp_b01().await,
@@ -1799,7 +1801,7 @@ impl Smoke {
         let (pass, detail) = self
             .overlay_cases(&cases, measure, |r, _| {
                 let mut out = Vec::new();
-                // 防假绿（hb-irf）：面板没显示时头部高 0、zoom 缺省 1、scroll [0,0]，几条判据全都「满足」
+                // 防假绿：面板没显示时头部高 0、zoom 缺省 1、scroll [0,0]，几条判据全都「满足」
                 if !r.prop("shown").truthy() {
                     out.push("卡组面板没显示（#deck-panel.hidden）".to_owned());
                 }
@@ -2028,7 +2030,7 @@ fn frame_bad_logs(tab: &Tab) -> Value {
     Value::Array(bad.into_iter().map(json::js).collect())
 }
 
-/// 防假绿判据（hb-irf）：首帧没挂上、页面日志里有契约拒收 / fatal init / 崩溃、量取脚本抛错，都判该 case 失败。
+/// 防假绿判据：首帧没挂上、页面日志里有契约拒收 / fatal init / 崩溃、量取脚本抛错，都判该 case 失败。
 fn frame_reasons(r: &Value) -> Vec<String> {
     let frame = r.prop("frame");
     let mut out = Vec::new();
@@ -2204,7 +2206,7 @@ fn judge_hero_overlong(m: &Value) -> Vec<String> {
     out
 }
 
-/// 一个结论条用例的判定（run.mjs `judgeHero`）
+/// 一个结论条用例的判定
 fn judge_hero(scenario: &str, m: &Value) -> (bool, Value) {
     if m.prop("missing").truthy() {
         return (false, Value::Array(vec![json::js("结论条节点缺失")]));
@@ -2301,7 +2303,7 @@ fn judge_hero(scenario: &str, m: &Value) -> (bool, Value) {
 
 /* ───────────── 表头 sticky ───────────── */
 
-/// 读当前滚动位置下表头 / 页头 / 行的几何（run.mjs `readSticky`）
+/// 读当前滚动位置下表头 / 页头 / 行的几何
 async fn read_sticky(tab: &Tab, table: &str) -> R<Value> {
     tab.eval(&format!(
         "((sel) => {{
@@ -2348,7 +2350,7 @@ async fn scroll_content_to(tab: &Tab, y: f64) -> R<()> {
     Ok(())
 }
 
-/// 把 #content 滚到「表顶 = 页头底 - offset」处；返回滚动后的实测（run.mjs `scrollTableUnderHead`）
+/// 把 #content 滚到「表顶 = 页头底 - offset」处；返回滚动后的实测
 async fn scroll_table_under_head(
     tab: &Tab,
     table: &str,
@@ -2382,7 +2384,7 @@ fn not_lt(a: f64, b: f64) -> bool {
     a.partial_cmp(&b) != Some(std::cmp::Ordering::Less)
 }
 
-/// 一个滚动状态的量取 + 判定（run.mjs `stickyState`）
+/// 一个滚动状态的量取 + 判定
 async fn sticky_state(tab: &Tab, table: &str, state: &str) -> R<Value> {
     let m = match state {
         "top" => {
@@ -2469,11 +2471,11 @@ mod tests {
             ]
         );
         let checks = &CHECKS[2..90];
-        // JS 版 20 条在前（顺序照 run.mjs），其后 A10 W-ovl 3 条、W-main 3 条、W-ovl2 4 条、W-main2 3 条（R15b1-X2）、
-        // W-09 补强 3 条（w0910：A10-W-14 ~ 16）；再后 r15 删 TS 前补锁 tsport-b 4 条（TSPORT-B-01 ~ 04）；
+        // 主窗 / 悬浮层几何 20 条在前，其后悬浮层 / 主窗接线 3 + 3 + 4 + 3 条（A10-W-01 ~ 13）、
+        // W-09 补强 3 条（A10-W-14 ~ 16）；再后 boot.js / 主窗样式补锁 4 条（TSPORT-B-01 ~ 04）；
         // 切默认 WASM 悬浮层前补场景：ovl-pre-1 4 条（A10-W-17 ~ 20）、锁定角标 / 切语言 / 折叠 / 工具弹层 4 条
         // （`A10-W-21` ~ `A10-W-24`）、命中矩形 / panic 恢复 4 条（`A10-W-25` ~ `A10-W-28`）、台账 D2 探针
-        // P-G27 / P-G25 2 条（hb-pg：A10-W-29 / 30）、「连接 Twitch」按应用 ID 显隐 1 条（r15d d-twitch：A10-W-31）；
+        // P-G27 / P-G25 2 条（A10-W-29 / 30）、「连接 Twitch」按应用 ID 显隐 1 条（A10-W-31）；
         // 审阅 2026-10-11 A04 ~ A06 竞态回归 3 条（AUDIT-A04 ~ 06）；wp17 真机疑点实测 2 条（都要设置页
         // 元数据：W-O6 的皮肤 VM 夹具由同一步导出）；RR-02～05 异步与无损回归 3 条；R25 异步详情 / 分页 / 回放重试及提示更新 4 条，导出焦点与皮肤预览对比度各 1 条。
         // 其后是状态流两条路、竞技场舞台双击复位与副标题胶囊重删各 1 条；再后是悬浮层本地重建观察（`wovl_rebuild.rs`）与 boot.js

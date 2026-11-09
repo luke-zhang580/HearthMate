@@ -388,13 +388,14 @@ fn report_decode(name: &str, err: &BridgeError) {
     }
 }
 
-/// 经 `renderer-log` 落主进程日志；无宿主时什么也不做，日志通道本身失败不再上报（避免循环）。
+/// 经 `renderer-log` 落宿主日志；无宿主时什么也不做，日志通道本身失败不再上报（避免循环）。
 fn send_renderer_log(message: String) {
     if !has_tauri() {
         return;
     }
     leptos::task::spawn_local(async move {
         let args = serde_json::json!({ "payload": { "level": "error", "message": message } });
+        // 日志通道失败时不再上报，以免循环。
         let _ = call("renderer_log", args).await;
     });
 }
@@ -418,7 +419,7 @@ pub fn fire(name: &'static str) {
     });
 }
 
-/// 页面拉取失败但界面只画失败态时用：控制台打一条，再经 `renderer-log` 落主进程日志，
+/// 页面拉取失败但界面只画失败态时用：控制台打一条，再经 `renderer-log` 落宿主日志，
 /// 将页面失败保留到诊断日志中。
 /// 无宿主时只写控制台；Decode 已由命令解码层上报，这里不重复发送。
 pub fn report_error(what: &str, err: &BridgeError) {

@@ -35,7 +35,7 @@ pub enum StatusRowKind {
     Unknown,
 }
 
-/// 健康汇总档位（同 `app.ts` 的 `healthKind`：有 err 即 err，有 warn / unknown 即 warn，否则 ok）。
+/// 健康汇总档位。有 err 即 err，有 warn 或 unknown 即 warn，否则 ok。
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Default, Serialize, Deserialize)]
 pub enum StatusHealthKind {
     #[default]
@@ -58,7 +58,7 @@ contract! {
 }
 
 contract! {
-    /// 状态页一组的计数（组标题 `.normal` 的文案输入，`app.ts` 的 `groupAttentionText`）。
+    /// 状态页分组计数，供组标题 `.normal` 生成文案。
     pub struct StatusGroupHealthVM {
         pub group: StatusGroup,
         /// 本组 err 行数
@@ -109,7 +109,7 @@ contract! {
     /// 主窗壳的宿主 VM（`AppState.status`）。
     pub struct StatusVM {
         pub health: StatusHealthVM,
-        /// 「这个人玩竞技场」的现成信号（`app.ts` 的 `hasArenaContext`，普通模式下竞技场页签的显隐依据）：
+        /// 竞技场参与信号，用于决定普通模式下是否显示竞技场页签：
         /// 全量轮次数 / 本赛季轮次数 / 三选一评分 / SetDraftMode / 侧车候选 / 当前是竞技场局 /
         /// 活动集战绩里有竞技场局，任一即真。「一经出现本次会话不再隐藏」的粘滞由渲染层保留
         pub arena_context: bool,

@@ -5,7 +5,7 @@
 //! （[`SecretToggle`]）在这里，贴屏浮窗（`secret_cands.rs`）共用同一套，只多一个右键大图。
 //!
 //! 只读宿主：标题「奥秘 ×N（竞技场池 / 预览示例）」、「可能 x/y」、用不用演示数据都在 `OppPanelVM.secrets`；候选已按
-//! 「仍可能在前、已排除沉底」排好（`hm_core::opp_panel::sort_secret_candidates`），不在这里再排。
+//! 「仍可能在前、已排除沉底」排好（`hm_core::game_view::sort_secret_candidates`），不在这里再排。
 
 use std::time::Duration;
 

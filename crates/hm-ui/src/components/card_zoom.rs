@@ -516,6 +516,7 @@ fn mount_store(
         s.ovl = ovl;
     });
     on_cleanup(|| {
+        // 组件已卸载，线程局部状态不可用时无须继续清理。
         let _ = SESSION.try_with(|cell| {
             if let Ok(mut s) = cell.try_borrow_mut() {
                 // 监听器常驻（闸门保留），其余会话清空；之后的事件因 store 为空而空转

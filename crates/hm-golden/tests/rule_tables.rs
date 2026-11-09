@@ -1351,7 +1351,7 @@ fn snapshot_en_names() -> std::collections::HashMap<String, String> {
         .collect()
 }
 
-/// 复刻标注（「[CORE 2024] Cheat Death」）不算改名：去掉再比（与 build-genpool.mjs 同口径）。
+/// 复刻标注（「[CORE 2024] Cheat Death」）不算改名：去掉再比（与 `cargo xtask build-genpool` 同口径）。
 fn norm_card_name(name: &str) -> String {
     let t = name.trim();
     let t = match t.strip_prefix('[').and_then(|r| r.split_once(']')) {

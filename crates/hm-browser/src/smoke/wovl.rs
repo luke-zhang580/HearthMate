@@ -48,7 +48,7 @@ mod ovl_layout;
 #[path = "wovl_layout2.rs"]
 mod ovl_layout2;
 
-/// WASM 悬浮层页（相对 frontendDist）。r15 删 TS 悬浮层后它就是唯一的悬浮层页 [`super::OVERLAY_PAGE`]，这里留同名别名，
+/// WASM 悬浮层页（相对 frontendDist），沿用 [`super::OVERLAY_PAGE`] 的同名别名，
 /// A10 W-ovl 各场景的写法不变。
 pub const OVERLAY_PAGE_WASM: &str = super::OVERLAY_PAGE;
 const REPLAY: &str = "crates/hm-ui/fixtures/overlay-replay.ndjson";
@@ -1172,7 +1172,7 @@ impl Smoke {
         ))
     }
 
-    /// A10-W-14（NEW-GW-02：卡组副标题与修复前的对手副标题同构）：卡组补一条战绩凑满 4 枚 chip，只推帧改「卡组面板尺寸」
+    /// A10-W-14：卡组补一条战绩凑满 4 枚 chip，只推帧改「卡组面板尺寸」
     /// `overlaySizeDeck.w` 280 → 420 → 280，判法同 [`Self::w09`]（`#deck-sub`）。
     pub(super) async fn w14(&self) -> R<Outcome> {
         let res = self.width_steps("__hmDeckChips").await?;
@@ -1312,7 +1312,7 @@ impl Smoke {
     /// 4 枚 chip 并把对手面板拉到 640 → 量一次（base）；插样式表把副标题 chip / 对手手牌标记胶囊字号改大（模拟真字体
     /// 到达，不经宿主帧 / 视口变化）→ 放行前仍是旧删减：对手 / 卡组副标题溢出（stale）；放行 `fonts.ready` → 两帧内
     /// 两处副标题按新字宽重删到不溢出、可见 chip 变少；对手手牌标记 9 枚胶囊 stale 时须互相压盖（>10%，不构成即判失败、
-    /// 不再跳过——ACCEPTANCE-LOG-r15b1 登记的空转），放行后须重排到压盖 ≤10% 或比 stale 小。
+    /// 不再跳过），放行后须重排到压盖 ≤10% 或比 stale 小。
     pub(super) async fn w10(&self) -> R<Outcome> {
         let init = vec![
             FONT_GATE_JS.to_owned(),
@@ -1508,7 +1508,7 @@ fn judge_width_steps(res: &Value, side: &str) -> Vec<String> {
         judge_sub_step(&mut bad, res, step, side, w);
     }
     regrow(&mut bad, res, side, "narrow", "wideFresh");
-    // 拉宽后补回：量在新宽落位之后（44217760 修对手、NEW-GW-02 疑卡组的缺陷是这里仍停在窄时的数）
+    // 拉宽后按新的落位量取，避免沿用窄宽时的矩形。
     same_n(&mut bad, res, side, "wide", "wideFresh");
     same_n(&mut bad, res, side, "narrowAgain", "narrow");
     crash_bad(&mut bad, res);

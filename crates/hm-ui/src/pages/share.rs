@@ -479,10 +479,12 @@ impl JsCanvas {
 
     fn call_nums(&self, method: &str, nums: &[f64]) {
         let args: Vec<JsValue> = nums.iter().map(|n| JsValue::from_f64(*n)).collect();
+        // 绘图按尽力完成处理，单个图形操作失败时继续绘制。
         let _ = self.call(method, &args);
     }
 
     fn set(&self, prop: &str, value: JsValue) {
+        // 画布属性是表现设置，赋值失败时沿用上下文当前值。
         let _ = js_sys::Reflect::set(&self.ctx, &JsValue::from_str(prop), &value);
     }
 }
@@ -510,6 +512,7 @@ impl Canvas2d for JsCanvas {
         self.call_nums("strokeRect", &[x, y, w, h]);
     }
     fn fill_text(&mut self, text: &str, x: f64, y: f64) {
+        // 单处文字绘制失败时继续生成分享图。
         let _ = self.call(
             "fillText",
             &[
@@ -526,6 +529,7 @@ impl Canvas2d for JsCanvas {
             .unwrap_or(f64::NAN)
     }
     fn begin_path(&mut self) {
+        // 路径操作失败时保留其余已绘制内容。
         let _ = self.call("beginPath", &[]);
     }
     fn move_to(&mut self, x: f64, y: f64) {
@@ -535,12 +539,15 @@ impl Canvas2d for JsCanvas {
         self.call_nums("arcTo", &[x1, y1, x2, y2, r]);
     }
     fn close_path(&mut self) {
+        // 收尾失败只影响当前路径。
         let _ = self.call("closePath", &[]);
     }
     fn fill(&mut self) {
+        // 填充失败时继续绘制其余图层。
         let _ = self.call("fill", &[]);
     }
     fn stroke(&mut self) {
+        // 描边失败时继续绘制其余图层。
         let _ = self.call("stroke", &[]);
     }
 }

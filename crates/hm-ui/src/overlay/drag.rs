@@ -38,7 +38,7 @@ use super::layout::{self, Prop, VIEW_MARGIN};
 
 /// 拖拽门槛：按下后任一轴位移 ≥3px 才算拖；不到门槛松手 = 单击，不挪面板、不提交。
 pub(crate) const DRAG_THRESHOLD_PX: f64 = 3.0;
-/// 回显等待上限：超过即认为主进程没照写（拒写 / 夹取），回到设置值（值在契约里，冒烟按它等弹回）。
+/// 回显等待上限：超过即认为宿主没照写（拒写 / 夹取），回到设置值（值在契约里，冒烟按它等弹回）。
 pub(crate) const PENDING_ECHO_TIMEOUT_MS: f64 =
     hm_contract::overlay::OVERLAY_PENDING_ECHO_TIMEOUT_MS as f64;
 /// 拉伸宽度的上下限。
@@ -98,7 +98,7 @@ pub(crate) fn bind_stage_drag(
 }
 
 /// 这块节点正被指针拖着 / 拉着：每帧落位会按设置值重写位置与尺寸，而设置值要等
-/// 松手提交、主进程回显之后才更新——拖动中照写就会把它一帧一帧拽回旧位置，所以拖动 / 拉伸中的节点整帧不碰。
+/// 松手提交、宿主回显之后才更新——拖动中照写就会把它一帧一帧拽回旧位置，所以拖动 / 拉伸中的节点整帧不碰。
 /// 在 Effect / Memo 里调用时订阅拖拽纪元（松手、待回显超时后会再通知一次）。
 pub(crate) fn pointer_held(el: &Element) -> bool {
     track_epoch();

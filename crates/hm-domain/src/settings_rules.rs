@@ -342,7 +342,7 @@ fn setting_num_value(n: f64) -> Value {
 pub fn sanitize_ratio_pos(value: &Value) -> Option<Value> {
     let x = finite_num(value.get("x"))?;
     let y = finite_num(value.get("y"))?;
-    // 整值（含哨兵 -1）落成整数，与 TS 的 `JSON.stringify(-1)` 一致
+    // 整值（含哨兵 -1）使用 JS `JSON.stringify` 的整数写法。
     if x == -1.0 && y == -1.0 {
         return Some(serde_json::json!({
             "x": setting_num_value(x),
@@ -1261,7 +1261,7 @@ mod tests {
 
     #[test]
     fn numbers_are_clamped_not_rejected() {
-        // 整值落成整数（TS `JSON.stringify(1)` 出 `1`）；见 `setting_num_value`
+        // 整数不带小数部分（JS `JSON.stringify(1)` 输出 `1`）；见 `setting_num_value`。
         assert_eq!(
             patch(json!({"overlayOpacity": 9}))["overlayOpacity"],
             json!(1)

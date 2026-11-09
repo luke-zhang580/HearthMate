@@ -383,6 +383,7 @@ fn focus_code_input() {
         .unwrap_or_else(|| input.clone());
     scroll_into_view(&target, "center");
     if let Some(el) = input.dyn_ref::<web_sys::HtmlElement>() {
+        // 滚动已完成，聚焦失败时保留当前焦点。
         let _ = el.focus();
     }
 }

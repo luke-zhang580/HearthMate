@@ -1,6 +1,6 @@
 //! A10 W-main：hm-ui 主窗（WASM）里只在真 DOM 里成立的接线冒烟——替代 A10 清理时删掉、原生测试写不出行为断言的
 //! 设置元数据加载、写入失败回退与皮肤拒绝提示的主窗接线。
-//! A10-W-11 ~ 13（W-main2，R15b1-X2）补上同三处接线里 W-04 ~ 06 没覆盖到的部分：设置页元数据拉取失败的提示 / 重试 /
+//! A10-W-11 ~ 13 覆盖设置页元数据拉取失败后的提示 / 重试 /
 //! 卸载后防 panic（settings/mod.rs `load_schema` / `schema_note`）、`revert_failed_write` 在 actions.rs / advanced.rs 的调用点、
 //! `report_skin_refusal` 在删除预设 / 导入导出 / 移除底图的调用点。
 //! 主播组「连接 Twitch」块按宿主 `twitch-auth` 回包的 `clientIdConfigured` 显隐（出货包没有

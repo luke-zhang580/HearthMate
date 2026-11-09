@@ -13,7 +13,7 @@ use crate::counters::{CounterSide, SpecialCounterId};
 use crate::presentation::UiText;
 
 /// 徽章所属小节（色调点 / 分组）：与设置页「计数器」组的五个小节同一张表。
-/// 悬浮层 `overlayHud.ts` 把「对局」叫 `game`，与这里的 `match` 同义。
+/// `match` 表示对局内使用的徽章。
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Default, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub enum CounterBadgeTone {

@@ -4,8 +4,8 @@
 //! `AppState` 及其子 VM、设置 `AppSettings`、战绩 / 竞技场 / 卡组库记录、卡面详情（[`types`]），
 //! 以及宿主自己拼的 IPC 回包（[`ipc`]）。
 //!
-//! 2026-09-24 从 `hm-core` 抽出：将来的
-//! `hm-ui`（Leptos → wasm32）只依赖本 crate，与宿主共用同一份 Rust 类型。所以这里只放**纯类型**：
+//! 2026-09-24 从 `hm-core` 抽出。
+//! `hm-ui`（Leptos → wasm32）与宿主共用本 crate 的 Rust 类型。这里以纯类型为主：
 //!
 //! - 依赖只有 serde / serde_json / indexmap；不得引入 regex、
 //!   icu 或任何 IO——本 crate 要能编到 wasm32；

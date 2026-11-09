@@ -1,16 +1,18 @@
-//! `hm-browser cascade-smoke`：主窗「真层叠」冒烟套件（替代 `scripts/cascade-smoke/{run,harness,server,summarize,measure}.mjs`）。
+//! `hm-browser cascade-smoke`：主窗「真层叠」冒烟套件。
+//! 来源：旧版 `scripts/cascade-smoke/{run,harness,server,summarize,measure}.mjs`。
 //!
 //! 起真实 Chromium 加载**已构建**的渲染层（`dist/tauri`），替身 Tauri 的 IPC 面（`crates/hm-browser/assets/tauri-mock.js`，
-//! 原样注入、不改），核对 happy-dom 量不到的层叠 / 布局回归：主窗与悬浮层几何（起于 JS 版的主窗 15 + 悬浮层 5 条），条数以 [`checks::CHECKS`] 为准、不在注释里写死；另有 A10 W-ovl 的 WASM 悬浮层（`overlay.html`）接线场景（[`wovl`] 及其子模块）、W-main / W-main2 的主窗设置页接线场景（[`wmain`]）与删 TS 前补锁场景（[`tsport_b`]）。
+//! 原样注入、不改），核对不做布局的 DOM 模拟量不到的层叠 / 布局回归：主窗与悬浮层几何，
+//! 条数以 [`checks::CHECKS`] 为准、不在注释里写死；另有 WASM 悬浮层（`overlay.html`）接线场景
+//! （[`wovl`] 及其子模块）、主窗设置页接线场景（[`wmain`]）与 boot.js / 主窗样式补锁场景（[`tsport_b`]）。
 //!
-//! 主窗（r15 删 TS 主窗）：开 `crates/hm-app/tauri.conf.json` 的主窗——只能是 WASM 主窗 `index.html`。
-//! 悬浮层几何五条开 hm-ui 悬浮层页 `overlay.html`（r15 起唯一的悬浮层，TS 的 `renderer/overlay.html` 已删；
-//! DOM / 类名与 TS 1:1，选择器不变）。
+//! 主窗：开 `crates/hm-app/tauri.conf.json` 的主窗——只能是 WASM 主窗 `index.html`。
+//! 悬浮层几何五条开 hm-ui 悬浮层页 `overlay.html`（唯一的悬浮层页）。
 //! WASM 设置页的行由宿主 `get-settings-ui-schema` 下发；标记 `needs_settings_schema` 的检查
 //! 要 `HM_SMOKE_SETTINGS_SCHEMA=<settings_ui_schema() 产出的 JSON>`。没给时记 SKIP
 //!（`skip: true`，不算失败；汇总时每条发 `::warning`）。
 //! 输出：`<out>/summary.json`（每条 `{id, title, pass, skip?, detail, expect?}`）+ 控制台逐条 PASS / FAIL / SKIP；退出码：任一断言未过 → 1，
-//! 产物缺页 → 2。`summarize` 子命令把 summary.json 写成作业摘要 + 注解（同 summarize.mjs）。
+//! 产物缺页 → 2。`summarize` 子命令把 summary.json 写成作业摘要 + 注解。
 
 pub mod async_ui;
 pub mod checks;
@@ -43,7 +45,6 @@ const MOCK_JS: &str = include_str!("../../assets/tauri-mock.js");
 /// 主窗页（相对 frontendDist；`xtask/src/main_window.rs` 的 `MAIN_PAGE`）：WASM 主窗。
 const MAIN_PAGE: &str = "index.html";
 /// 悬浮层 / 独立面板页（相对 frontendDist 根；`xtask/src/main_window.rs` 的 `OVERLAY_PAGE`）：hm-ui 悬浮层页。
-/// r15 起是唯一的悬浮层页（TS 的 `renderer/overlay.html` 已删）。
 pub const OVERLAY_PAGE: &str = "overlay.html";
 const TAURI_CONF: &str = "crates/hm-app/tauri.conf.json";
 
@@ -73,7 +74,7 @@ fn conf_main_page(repo: &Path) -> R<&'static str> {
     ))
 }
 
-/// 开页参数（run.mjs `withPage` 的 opts）。
+/// `with_page` 的开页参数。
 pub struct OpenOpts {
     pub page_overlay: bool,
     pub lang: String,
@@ -107,7 +108,7 @@ pub struct Smoke {
 }
 
 impl Smoke {
-    /// run.mjs `withPage` + harness.mjs `openScenario`：新上下文、注入场景与替身、开页、等稳定、量、关页。
+    /// 新上下文、注入场景与替身、开页、等稳定、量、关页。
     pub async fn with_page<T>(
         &self,
         name: &str,
@@ -231,7 +232,7 @@ fn smoke_only_ids(raw: Option<&str>, ci: bool) -> Result<Vec<String>, String> {
         .collect())
 }
 
-/// 跑全部断言（run.mjs `main`），返回退出码。
+/// 跑全部断言，返回退出码。
 pub async fn run(args: &Args) -> R<i32> {
     // 只跑指定场景（定位单条失败用）：`HM_SMOKE_ONLY=A10-W-25,IR-H-01`，逗号分隔、按 id 精确匹配；未设或空串跑全部。
     // 用了它时 summary 只含选中的几条，退出码照常（选中的有 FAIL 即非 0），不能拿来顶整套门禁：CI 下直接报错退出
@@ -358,12 +359,12 @@ pub async fn run(args: &Args) -> R<i32> {
     Ok(i32::from(bad > 0))
 }
 
-/// `summarize`：同 summarize.mjs（`SMOKE_OUTCOME` 是「跑」那一步的结论）。
+/// `summarize`：把 summary.json 写成作业摘要 + 注解（`SMOKE_OUTCOME` 是「跑」那一步的结论）。
 pub fn summarize(args: &Args) -> i32 {
     summary::cli(&args.out().join("summary.json"))
 }
 
-/// `probe`：单场景量取（同 scripts/cascade-smoke/measure.mjs，调试 / 复现用）。
+/// `probe`：单场景量取（调试 / 复现用）。
 /// 参数：`<scenario> <lang> <w> <h> <theme> '<js 表达式>' [actions]`，actions 用 `;;` 分隔的 `click::<sel>` / `eval::<js>`。
 pub async fn probe(args: &Args) -> R<i32> {
     let a = &args.rest;
@@ -426,7 +427,7 @@ pub async fn probe(args: &Args) -> R<i32> {
     Ok(0)
 }
 
-/// `dump-scenario <name> [lang] [settings-json]`：打印注入页面的场景 JSON（与 JS 版逐字对拍用）。
+/// `dump-scenario <name> [lang] [settings-json]`：打印注入页面的场景 JSON。
 pub fn dump_scenario(args: &Args) -> R<i32> {
     let Some(name) = args.rest.first() else {
         eprintln!("用法: hm-browser cascade-smoke dump-scenario <scenario> [lang] [settings-json]");
@@ -442,7 +443,7 @@ pub fn dump_scenario(args: &Args) -> R<i32> {
     Ok(0)
 }
 
-/// `serve [--root <dir>] [--port 4790]`：只起静态服务（同 `node scripts/cascade-smoke/server.mjs`）。
+/// `serve [--root <dir>] [--port 4790]`：只起静态服务。
 pub async fn serve(args: &Args) -> R<i32> {
     let mut root = args.dist();
     let mut port = 4790u16;

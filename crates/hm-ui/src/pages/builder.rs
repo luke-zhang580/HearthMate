@@ -1,21 +1,21 @@
-//! M-05 组卡器（对照 `src/renderer/src/appBuilder.ts`；规则对照 `src/shared/deckBuilder.ts` /
-//! `src/shared/curve.ts`，已下沉到 `hm_contract::deck_rules`，这里一条都不复刻）。
+//! M-05 组卡器。组卡规则与费用曲线在 `hm_contract::deck_rules`，这里一条都不复刻。
 //!
-//! DOM 与 `src/renderer/index.html` 的 `#builder-section`（2722–2877 行）+ `appBuilder.ts` 渲染出的结构逐元素
-//! 对应：职业下拉包进 `.builder-hero-pick` 并带职业方块（`syncBuilderHeroTile`）、格式 / 类型 / 稀有度 / 费用
-//! 下拉、搜卡框、标准过期提示、结果区（骨架 + `aria-busy` / 结果行）、草稿环 + 计数 / 曲线、草稿行、
-//! 编码 / 存入卡组库 / 复制 / 清空 + `#builder-msg` 三态、载入卡组码、`#builder-code` 与图标复制按钮。
+//! `#builder-section` 的 DOM 依次是：职业下拉包进 `.builder-hero-pick` 并带职业方块、格式 / 类型 /
+//! 稀有度 / 费用下拉、搜卡框、标准过期提示、结果区（骨架 + `aria-busy` / 结果行）、草稿环 + 计数 /
+//! 曲线、草稿行、编码 / 存入卡组库 / 复制 / 清空 + `#builder-msg` 三态、载入卡组码、`#builder-code`
+//! 与图标复制按钮。
 //!
-//! 页内状态放 `thread_local` 的 [`model::BuilderMemory`]（TS 的模块级变量与常驻 DOM 同寿命：卡组库页切走
+//! 页内状态放 `thread_local` 的 [`model::BuilderMemory`]（与会话同寿命，不随页面卸载：卡组库页切走
 //! 再切回，草稿 / 结果 / 下拉值照旧）；挂载中的页面登记一组刷新信号，底账某一块变了就刷新对应信号。
 //!
 //! 对外接口：
 //! - [`BuilderSection`]：渲染 `<section id="builder-section" class="col-12">` 整块（卡组库页在原位放置）；
 //! - 存入卡组库成功后调 `crate::pages::decklib::request_reload()`，刷新卡组库列表。
 //!
-//! 与 TS 的差异：草稿行 / 结果行沿用 TS 组卡器自己的行结构（`builderRowBody`），
-//! 不走公共 `CardRow`（TS 也没走 `cardRow.ts`，换成 `CardRow` 会多出 `.shade` / `.cnt` 槽、截图对拍不过）；
-//! 编码回包记下的是**取牌时**的草稿版本（TS 记回包时的版本：编码在途时改了草稿，复制会拿到旧码）。
+//! 草稿行 / 结果行用组卡器自己的行结构，不走公共 `CardRow`：`CardRow` 会多出 `.shade` / `.cnt` 槽。
+//! 编码回包记下的是**取牌时**的草稿版本，避免编码在途时改了草稿、复制拿到旧码。
+//!
+//! 来源：旧版 `src/renderer/src/appBuilder.ts`。
 
 mod model;
 mod sideboard;
@@ -114,8 +114,8 @@ thread_local! {
     /// 搜卡框 200 ms 防抖
     static SEARCH_TIMER: RefCell<Option<crate::timers::Timer>> = const { RefCell::new(None) };
     static PRIME: RefCell<Option<PrimeObserver>> = const { RefCell::new(None) };
-    /// 卡名整理序：`Intl.Collator(['zh-Hans-CN','zh']).compare`，与 TS `CARD_NAME_COLLATOR`、
-    /// 宿主 `hm_core::collate::compare_card_name` 同口径。只建一次（`compare` getter 返回已绑定的函数）
+    /// 卡名排序使用 `Intl.Collator(['zh-Hans-CN','zh']).compare`，
+    /// 与宿主 `hm_core::collate::compare_card_name` 同口径。只构造一次比较器。
     static CARD_NAME_CMP: Function = js_sys::Intl::Collator::new(
         &Array::of2(&JsValue::from_str("zh-Hans-CN"), &JsValue::from_str("zh")),
         &Object::new(),
@@ -170,7 +170,7 @@ fn current_lang_key() -> String {
     }
 }
 
-/// 职业下拉的初值只在第一次挂载时定（TS 启动时 `fillBuilderHeroSelect`，之后保留用户选择）。
+/// 职业下拉的初值只在第一次挂载时定，之后保留用户选择。
 fn ensure_hero(ctx: AppCtx) {
     if with_mem(|m| !m.hero.is_empty()) {
         return;
@@ -195,7 +195,7 @@ fn card_name_cmp(a: &str, b: &str) -> Ordering {
 
 /* ───────────────────────── 搜索 ───────────────────────── */
 
-/// TS `runBuilderSearch`：开跑即铺骨架、撤掉上一轮的搜索提示；回包按序号作废乱序旧响应。
+/// 搜索开始即显示骨架、撤掉上一轮提示；按序号丢弃迟到回包。
 async fn run_search() {
     let key = current_lang_key();
     let started = with_mem_mut(|m| m.begin_search(key));
@@ -267,6 +267,7 @@ fn prime_search(epoch: u64, target: &JsValue) {
         // 回调里只断开观察、不释放闭包（正在执行的 Closure 不能 drop），释放留到卸载
         PRIME.with_borrow(|slot| {
             if let Some(prime) = slot {
+                // 尝试断开观察器后照常首查；闭包和注册状态留到清理时释放。
                 let _ = bridge::call_js_method(&prime.observer, "disconnect", &Array::new());
             }
         });
@@ -280,6 +281,7 @@ fn prime_search(epoch: u64, target: &JsValue) {
     };
     let targets = Array::new();
     targets.push(target);
+    // 观察器用于预热；挂不上时仍可通过正常输入发起搜索。
     let _ = bridge::call_js_method(&observer, "observe", &targets);
     disconnect_prime(None);
     PRIME.with_borrow_mut(|slot| {
@@ -291,7 +293,7 @@ fn prime_search(epoch: u64, target: &JsValue) {
     });
 }
 
-/// 首查：标记已跑，结果区空着才真的查（TS `if (!results.childElementCount)`）。
+/// 首查先登记为已启动，结果区仍空时发起搜索。
 fn fire_prime() {
     let run = with_mem_mut(|m| {
         m.primed = true;
@@ -327,13 +329,14 @@ fn disconnect_prime(epoch: Option<u64>) {
         }
     });
     if let Some(prime) = taken {
+        // 已取走预热状态，断开失败无需恢复它。
         let _ = bridge::call_js_method(&prime.observer, "disconnect", &Array::new());
     }
 }
 
 /* ───────────────────────── 载入卡组码 ───────────────────────── */
 
-/// TS `loadBuilderCode`：解码与卡牌明细在宿主（`decode-deck`），卡库未就绪时按 dbfId 降级建行。
+/// 宿主 `decode-deck` 解码并返回牌面，卡库未就绪时按 dbfId 降级建行。
 /// 职业变了搜索结果面也要跟着换：先等搜索跑完再写载入结果的提示（顺序反了会被搜索的「无结果」盖掉）。
 async fn load_code() {
     let i18n = i18n_now();
@@ -593,12 +596,15 @@ fn flash_row(ev: &web_sys::MouseEvent) {
         return;
     };
     let classes = row.class_list();
+    // 固定类名，移除失败时至多失去本次动画重播。
     let _ = classes.remove_1("just-added");
     // 读一次布局强制回流：连点同一行时动画能重放
     let _ = row.get_bounding_client_rect();
+    // 动画提示失败不影响草稿更新。
     let _ = classes.add_1("just-added");
     set_timeout(
         move || {
+            // 清理动画类是尽力操作，草稿内容已经更新。
             let _ = row.class_list().remove_1("just-added");
         },
         Duration::from_millis(120),
@@ -703,6 +709,7 @@ fn restore_list_focus_later(key: Option<String>) {
             return;
         }
         if !list.has_attribute("tabindex") {
+            // 可编程聚焦只作辅助，属性写入失败不阻止浏览卡牌。
             let _ = list.set_attribute("tabindex", "-1");
         }
         focus_quietly(&list);
@@ -734,7 +741,7 @@ fn selected(ticks: Ticks, field: Field, value: &str) -> bool {
     })
 }
 
-/// 下拉 change（TS `bindBuilderEvents` 的五个 change）：职业 / 格式变了作废卡组码；都查一次职业冲突并重搜。
+/// 下拉变化后检查职业冲突并重搜；职业或格式变动也会作废卡组码。
 fn on_select(tr: Tr, ev: &web_sys::Event, field: Field) {
     let value = event_target::<web_sys::HtmlSelectElement>(ev).value();
     let i18n = tr.now();
@@ -781,7 +788,7 @@ fn plain_option(ticks: Ticks, field: Field, value: &'static str) -> impl IntoVie
     view! { <option value=value prop:selected=move || selected(ticks, field, value)>{value}</option> }
 }
 
-/// 职业方块的 `data-klass`（TS `(sel.value || 'NEUTRAL').toUpperCase()`）。
+/// 职业方块的 `data-klass` 使用大写职业键，空值按 `NEUTRAL`。
 fn hero_tile_klass(hero: &str) -> String {
     if hero.is_empty() {
         "NEUTRAL".to_owned()
@@ -924,12 +931,12 @@ fn toolbar(tr: Tr, ticks: Ticks) -> impl IntoView {
     }
 }
 
-/// 有值才写的悬停说明（TS `setTip(el, '')` 会移除属性）。
+/// 悬停说明有值才写，空值时移除属性。
 fn non_empty(text: &str) -> Option<String> {
     (!text.is_empty()).then(|| text.to_owned())
 }
 
-/// 搜索结果行（TS `builderRowBody(row, cost, name, klass, true, rarity)`）：职业后缀拆成独立的 `.t-3` 小字
+/// 搜索结果行将职业后缀拆成独立的 `.t-3` 小字，
 /// 并加分隔；宝石按稀有度上色。
 fn result_row(tr: Tr, card: DraftCard) -> impl IntoView {
     let suffix = card
@@ -1003,7 +1010,7 @@ fn results_area(tr: Tr, ticks: Ticks, node: NodeRef<leptos::html::Div>) -> impl 
         }
     };
     view! {
-        // 首查已登记（TS `results.dataset.primed = '1'`，进页即写）
+        // 结果区挂载时写入首查标记。
         <div id="builder-results" class="deck-list" data-primed="1" aria-busy=busy node_ref=node>
             {body}
         </div>

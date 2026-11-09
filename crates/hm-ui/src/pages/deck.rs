@@ -1053,12 +1053,14 @@ pub fn DeckPage() -> impl IntoView {
         if let Some(ta) = import_ref.get_untracked() {
             let target = ta.closest(".card").ok().flatten();
             if let Some(drawer) = &target {
+                // 固定的 open 属性用于展开说明，写入失败时仍尝试定位。
                 let _ = drawer.set_attribute("open", "");
             }
             match target {
                 Some(card) => scroll_into_view(&card, "center"),
                 None => scroll_into_view(&ta, "center"),
             }
+            // 聚焦只是定位辅助，失败时保留当前焦点。
             let _ = ta.focus();
         }
     };
