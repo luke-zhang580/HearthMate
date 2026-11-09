@@ -124,7 +124,7 @@ pub struct MatchListQuery<'a> {
 /// 战绩存储的错误。
 #[derive(Debug, thiserror::Error)]
 pub enum MatchStoreError {
-    /// 记录本身非法（TS `throw new Error('invalid match record')`）。
+    /// 记录本身非法。
     ///
     /// 这是**永久失败**：重试无意义，见 `super::pending::is_permanent_match_write_error`。
     #[error("invalid match record")]
@@ -207,7 +207,7 @@ impl MatchExportSnapshot {
     }
 }
 
-/// 归档行（去重后、按时刻排序）+ 活动集（B4-01 / IR-C-07 的去重口径）。
+/// 去重并按时刻排序的归档行，以及活动集。
 fn merge_archive_before_active(
     lines: Vec<(String, MatchRecord)>,
     active: Vec<MatchRecord>,
@@ -233,7 +233,7 @@ fn merge_archive_before_active(
 /// 一套卡组的战绩（`get-deck-stats` IPC）：契约类型，定义在 `hm_contract::ipc`，这里保留旧路径。
 pub use hm_contract::ipc::DeckStats;
 
-/// [`MatchStore::open`] 的可选参数（TS 的 `opts` + 金标注入点）。
+/// [`MatchStore::open`] 的可选参数，含金标注入点。
 #[derive(Debug, Clone, Default)]
 pub struct MatchStoreOptions {
     /// `pending-matches.json` 路径；`clear_all` 会一并备份并清空它。
@@ -303,7 +303,7 @@ impl WalOp {
         matches!(self, Self::Checkpoint { .. })
     }
 
-    /// 序列化成 WAL 行（键序与 TS 的对象字面量一致，便于人工比对）。
+    /// 序列化成 WAL 行，保持既有磁盘格式的字段顺序。
     fn to_json(&self) -> Value {
         match self {
             Self::Append(rec) => json!({ "op": "append", "rec": rec }),
@@ -493,7 +493,7 @@ fn replace_keeping_ts_order(records: &mut Vec<MatchRecord>, index: usize, rec: M
     }
 }
 
-/// 同键重放合并的「无变化」判定（第十四轮裁定：真机验收执行记录 §14.3 第 4 条选 B；原口径是整条 `==`）：
+/// 同键重放合并的「无变化」判定：
 /// 逐字段相等，但落库时从卡库解析出来的**展示名**不参与比较——
 /// - 牌表 `myPlayed` / `oppPlayed` 只比（牌 ID，张数），**不比顺序**：落库按「张数 → 费用 → 卡名」排
 ///   （`played_list`），卡名换了语言，同张数同费用那几张的先后也跟着变；
@@ -502,7 +502,7 @@ fn replace_keeping_ts_order(records: &mut Vec<MatchRecord>, index: usize, rec: M
 ///
 /// 这些名字都是 `build_match_record` 按**当时**卡库语言解析的，只用于展示，不进任何统计口径（统计都按牌 ID）。
 /// 同一局换了语言再重放、只差这些名字时视为同一条：不写 WAL、已存记录原样保留（卡名停在先落库那种语言）——
-/// 否则每切一次语言，冷启动追赶就把窗口内每一局再写一行 WAL（wp18 S-2 诊断：同键 5 行、卡名中英来回；§12.2）。
+/// 否则每次切换卡库语言，冷启动追赶都可能为窗口内同一局再写一行 WAL。
 /// 用户笔记、卡组名、玩家名是用户文本，不是卡库解析的名字，照样算差异；牌 ID / 张数 / 其余字段任一不同仍覆盖写。
 fn same_record_ignoring_card_names(a: &MatchRecord, b: &MatchRecord) -> bool {
     strip_card_names(a) == strip_card_names(b)
@@ -545,8 +545,8 @@ fn strip_card_names(record: &MatchRecord) -> MatchRecord {
 }
 
 /// 同键重放合并时哪几项变了，只给字段名（日志不写
-/// 对手名 / 卡组码）。牌表与逐次打出的牌和张数都相同、只差卡名时记 `*.name`——卡库语言前后不同（wp18 S-2 诊断）。
-/// 第十四轮起只差卡名不再触发写入（[`same_record_ignoring_card_names`]），`*.name` 只会与别的差异一起出现在日志里。
+/// 对手名 / 卡组码）。牌表与逐次打出的牌和张数都相同、只差卡名时记 `*.name`，表示卡库语言前后不同。
+/// 只差卡名不触发写入（[`same_record_ignoring_card_names`]），`*.name` 只会与别的差异一起出现在日志里。
 fn identity_diff_fields(old: &MatchRecord, new: &MatchRecord) -> Vec<&'static str> {
     fn played_ids(rows: &Option<Vec<hm_core::types::MatchPlayedCard>>) -> Option<Vec<(&str, i64)>> {
         rows.as_ref().map(|v| {
@@ -762,7 +762,7 @@ enum Slot {
 }
 
 /// 摘要缓存的范围 + 筛选键（`summary_cache` 与 `summary_reply_cache` 共用）。范围必须进键，否则「含归档」与
-/// 「只看活动集」会互相串味（D4）；筛选按 [`MatchFilter::cache_key`]（筛选项填空串与不填同键）。
+/// 「只看活动集」会互相串味；筛选按 [`MatchFilter::cache_key`]（筛选项填空串与不填同键）。
 fn summary_cache_key(filter: Option<&MatchFilter>, include_archived: bool) -> String {
     format!(
         "{}|{}",
@@ -859,7 +859,7 @@ pub struct MatchStore {
     fingerprint: Arc<dyn DeckFingerprint>,
     clock: Clock,
     tz: LocalTz,
-    /// 最近一次 `clear_all` 走到的事务步骤（TS `lastClearSteps`，供 UI 展示）。
+    /// 最近一次 `clear_all` 走到的事务步骤，供 UI 展示。
     pub last_clear_steps: Vec<String>,
     /// 最近一次 `clear_all` 的失败原因。
     pub last_clear_error: Option<String>,
@@ -1014,8 +1014,7 @@ fn base_name(path: &Path) -> String {
 impl MatchStore {
     /// 打开（或首次创建）战绩存储。
     ///
-    /// 构造过程永不失败：读盘问题一律记进 [`MatchStore::issues`] 并按拒写闸门降级，
-    /// 与 TS 构造函数同口径。
+    /// 构造过程永不失败：读盘问题一律记进 [`MatchStore::issues`] 并按拒写闸门降级。
     #[must_use]
     pub fn open(file: &Path, opts: MatchStoreOptions) -> Self {
         let mut wal_name = file.as_os_str().to_os_string();
@@ -1224,13 +1223,13 @@ impl MatchStore {
         self.issue_list.clone()
     }
 
-    /// 活动集只读快照（TS `list()`；返回副本，调用方随便排序也不会破坏内部不变量）。
+    /// 活动集只读快照；返回副本，调用方排序不会破坏内部不变量。
     #[must_use]
     pub fn list(&self) -> Vec<MatchRecord> {
         self.records.clone()
     }
 
-    /// 活动集条数（TS `list().length`，不必复制整表）。
+    /// 活动集条数，不复制整表。
     #[must_use]
     pub fn len(&self) -> usize {
         self.records.len()
@@ -1382,7 +1381,7 @@ impl MatchStore {
             .position(|(record, record_key)| known_key_hits(record, record_key, key))
     }
 
-    /// 活动集全部去重键（[`match_record_key`]，M-09：取自内存记忆，不再逐条现算）。
+    /// 活动集全部去重键（[`match_record_key`]），取自内存记忆，不逐条现算。
     ///
     /// `get-match-page`（含归档）据此标出哪几行来自归档：旧实现由调用方在 matches 锁内对 `records()`
     /// 逐条算键，无 `sourceKey` 的旧记录每条一次 JSON + SHA-256，与范围里的去重各付一遍。
@@ -1392,7 +1391,7 @@ impl MatchStore {
         self.active_keys_view().iter().cloned().collect()
     }
 
-    /* ─────────────────────────── 归档可查（D4） ─────────────────────────── */
+    /* ─────────────────────────── 归档可查 ─────────────────────────── */
 
     /// 归档按月聚合索引。
     ///
@@ -1563,7 +1562,7 @@ impl MatchStore {
         }
     }
 
-    /// 活动集之外的归档局数（TS `archivedCount()`；复用索引与轻量缓存）。
+    /// 活动集之外的归档局数，复用索引与轻量缓存。
     pub fn archived_count(&mut self) -> i64 {
         self.archive_index().total
     }
@@ -1575,7 +1574,7 @@ impl MatchStore {
         self.archive_index().months
     }
 
-    /// 确保归档轻量缓存与当前文件一致；按 size 记忆化（TS `archiveRecords()` 的读取段）。
+    /// 确保归档轻量缓存与当前文件一致；按 size 记忆化。
     ///
     /// 读失败（含 stat 失败）返回 `false`：**不缓存**、记 issue，调用方按「这一次拿不到归档」处理。
     fn ensure_archive_cache(&mut self) -> bool {
@@ -1747,7 +1746,7 @@ impl MatchStore {
             .collect()
     }
 
-    /// 按需含归档的全量记录（TS `allRecords`；去重口径同 [`MatchStore::page_view`]）。生产的 CSV / 导出
+    /// 按需含归档的全量记录，去重口径同 [`MatchStore::page_view`]。生产的 CSV / 导出
     /// 已全部改走 [`MatchStore::export_snapshot`]；这里留给单测、集成测试（`matches_volume`）
     /// 与 hm-app 的测试当「锁内全量」对拍基准，跨 crate 的测试经 `test-support` 特性取。
     ///
@@ -1936,12 +1935,12 @@ impl MatchStore {
         out
     }
 
-    /// `get-match-summary` 的回包（M-06「摘要为唯一口径」）：[`MatchStore::summary`] 本体 + 宿主
+    /// `get-match-summary` 的回包以摘要为唯一口径：[`MatchStore::summary`] 本体 + 宿主
     /// 派生的展示投影（[`super::view::attach_summary_views`]：分享图数字、段位折线、MMR 曲线、月度趋势、
     /// 筛选下拉选项、只有战棋局时的战棋四格）。
     ///
     /// 本体照旧按筛选键缓存（金标只比本体）；逐局序列按同一个范围、同一个筛选（含「结果」筛选；主播模式下
-    /// 也按对手名筛，与摘要本体同口径——TS 旧 `filteredMatches` 在主播模式下跳过对手名筛选）派生——
+    /// 也按对手名筛，与摘要本体同口径）派生。
     /// 范围是全量（「含归档」时连归档），不再只看渲染层已加载的页。
     ///
     /// 整份回包按「数据代次 + 范围 + 筛选」缓存（`summary_reply_cache`），与摘要本体缓存同时作废
@@ -1989,7 +1988,7 @@ impl MatchStore {
         out
     }
 
-    /// 卡组码 → 牌表指纹，带记忆化（TS `deckListFingerprintMemo`，规格 D-10）。
+    /// 卡组码 → 牌表指纹，带记忆化。
     fn deck_list_fingerprint_memo(&mut self, code: &str) -> Option<String> {
         if let Some(cached) = self.fingerprint_cache.get(code) {
             return cached.clone();
@@ -2010,7 +2009,7 @@ impl MatchStore {
         include_archived: bool,
     ) -> MatchSummary {
         let tz = self.tz;
-        // 卡组码 → 指纹先算好（记忆化要可变借用 self，汇总阶段只读借用）；F1-02 留牌统计按牌表归组
+        // 卡组码 → 指纹先算好（记忆化要可变借用 self，汇总阶段只读借用）；留牌统计按牌表归组。
         let mut codes: indexmap::IndexSet<String> = indexmap::IndexSet::new();
         for slot in slots {
             if let Some(code) = self
@@ -2064,7 +2063,7 @@ impl MatchStore {
                 MatchSummaryScope::Active
             },
             mulligan: None,
-            // 分享图数字与 WASM 批 2 的逐局序列 / 图表数值由 `summary_reply`（`get-match-summary` 命令）
+            // 分享图数字、逐局序列与图表数值由 `summary_reply`（`get-match-summary` 命令）
             // 从本摘要派生后附上（`super::view::attach_summary_views`），摘要本体不带（金标同口径）
             share_card: None,
             rank_series: None,
@@ -2072,7 +2071,7 @@ impl MatchStore {
             month_trend: None,
             filter_options: None,
             bg_only_metrics: None,
-            // r10 补缺的卡片投影（四宫格行 / 战棋统计卡）同上，只在回包上附（`super::panels`）
+            // 四宫格行与战棋统计卡同上，只附在回包上（`super::panels`）。
             bar_rows: None,
             bg_stats: None,
         };
@@ -2119,7 +2118,7 @@ impl MatchStore {
             // `_`（界面叫「未知」），分职业 / 对阵职业各多一行「未知 2-1」，按时长也混进前四率；
             // 总胜负 / 场次 / 月份 / 连胜同样把「前四」当胜。用户拍板：战棋从总胜负里拆出来——
             // 总胜负、场次、月份、先后手、按时长、分职业 / 对阵职业、连胜只统计非战棋局；
-            // 战棋另有 `bg` / `bgDuo` 两个桶（场均名次 / 前四率，Duo 前二）。持久化的 `result` 不变（R2）。
+            // 战棋另有 `bg` / `bgDuo` 两个桶（场均名次 / 前四率，Duo 前二）。持久化的 `result` 不变。
             let battlegrounds = is_battlegrounds_type(record.game_type.as_deref());
             if !battlegrounds {
                 add_summary_result_top(&mut out, &record.result);
@@ -2278,7 +2277,7 @@ impl MatchStore {
     /// 而玩家心里那套牌是跨小改动连续的。名字为空（竞技场、未命名卡组）时退回纯牌表匹配。
     ///
     /// 战棋 / 佣兵记录一律不算（[`hm_core::game_type::is_deckless_type`]）：旧版本在
-    /// 「同一次启动先构筑后战棋」时把上一局的卡组码 / 卡组名照写进了这类记录，盘上格式不动（R2），
+    /// 「同一次启动先构筑后战棋」时把上一局的卡组码 / 卡组名照写进了这类记录，盘上格式不动，
     /// 读时排除——否则战棋前四（`WON`）会算进这副构筑卡组的胜负。
     pub fn deck_stats(&mut self, deck_code: &str, deck_name: Option<&str>) -> DeckStats {
         self.deck_stats_batch(&[(deck_code, deck_name)])
@@ -2907,8 +2906,8 @@ impl MatchStore {
     }
 
     /// 重放命中已有记录：新字段覆盖旧字段，但保留原 `sourceKey`、用户笔记与
-    /// `ts` / `durationSec`（后两者原记录缺失时才取重放值，TS `mergeReplayInto`）。完整合并结果无变化才不写 WAL
-    /// （重复 catchup 不膨胀日志）；「无变化」不看卡库解析的卡名（[`same_record_ignoring_card_names`]，§14.3 第 4 条选 B）。
+    /// `ts` / `durationSec`（后两者原记录缺失时才取重放值）。完整合并结果无变化才不写 WAL
+    /// （重复 catchup 不膨胀日志）；「无变化」不看卡库解析的卡名（[`same_record_ignoring_card_names`]）。
     fn merge_replay_into(
         &mut self,
         index: usize,
@@ -3268,7 +3267,7 @@ impl MatchStore {
         let raw = match serde_json::from_str::<ClearJournal>(&text) {
             Ok(raw) if raw.v == 1 && raw.phase == CLEAR_PHASE_MUTATING => raw,
             // 已提交的清空只剩清理没做完——删掉残留副本与 journal，绝不回滚；
-            // IR-G-03：已回滚完的同理
+            // 已回滚完的同理。
             Ok(raw)
                 if raw.v == 1
                     && (raw.phase == CLEAR_PHASE_COMMITTED
@@ -3482,7 +3481,7 @@ impl MatchStore {
     /// 清空全部对局记录（含 WAL 与归档），连同待重投队列里的清除边界一起提交（见 [`ClearOptions`]），
     /// 返回删除条数。
     ///
-    /// 顺序按「保护先于破坏」（规格 §3.1 / M-01）：
+    /// 按保护先于破坏的顺序执行：
     /// 恢复副本 → journal → 归档清空 → 快照写空 → WAL 写空 → 改内存。
     /// 副本失败即放弃（此时磁盘一字未动），之后任一步失败按 journal 回滚，内存不变。
     /// 用户可见的备份由调用方事先写成标准备份包（[`super::service::MatchService::clear`]）。
@@ -3804,7 +3803,7 @@ fn merge_pending_from_backup(
     .map_err(|source| ClearRestoreError::WriteQueue { file: name, source })
 }
 
-/// `MatchSummary` 自身也是一个胜负桶（TS 里 `interface MatchSummary extends MatchSummaryBucket`）。
+/// `MatchSummary` 自身也是一个胜负桶。
 fn add_summary_result_top(out: &mut MatchSummary, result: &str) {
     out.total += 1;
     match result {
@@ -3825,7 +3824,7 @@ pub(crate) fn classify_wal_line(line: &str) -> WalLineClass {
     }
 }
 
-/// 解析一行 WAL（TS `replayWal` 里那串 if/else）。
+/// 解析一行 WAL。
 fn parse_wal_line(line: &str) -> WalLine {
     let Ok(Value::Object(obj)) = serde_json::from_str::<Value>(line) else {
         return WalLine::Bad;
@@ -4138,7 +4137,7 @@ mod tests {
             (rows[0].key.as_str(), rows[0].rate, rows[0].rate_tone),
             ("MAGE", 60, hm_core::types::WrTone::High)
         );
-        // 总胜率的色阶随战绩下发（TS `fillDeckRecord`：60 → 高档）
+        // 总胜率的色阶随战绩下发，60 → 高档。
         assert_eq!(
             (all[0].rate, all[0].rate_tone),
             (60, hm_core::types::WrTone::High)
@@ -4183,7 +4182,7 @@ mod tests {
     }
 
     /// 旧版本在「同一次启动先构筑后战棋」时，把上一局构筑的卡组码 / 卡组名写进了战棋记录
-    /// （佣兵同理）。盘上格式不动（R2），卡组战绩读时排除这类记录——按牌表、按卡组名两条匹配路都不收。
+    /// （佣兵同理）。盘上格式不动，卡组战绩读时排除这类记录——按牌表、按卡组名两条匹配路都不收。
     #[test]
     fn deck_stats_skip_legacy_deckless_records_carrying_a_deck() {
         const CODE: &str = "AAECAa0GAewHAoYIicMCAA==";
@@ -4220,7 +4219,7 @@ mod tests {
             (0, 1, 1, 0),
             "同名那条路也不收战棋 / 佣兵：{by_name:?}"
         );
-        // 读时过滤，不改盘上记录（R2）
+        // 读时过滤，不改盘上记录
         assert_eq!(
             store
                 .records()
@@ -4253,7 +4252,7 @@ mod tests {
         );
     }
 
-    /// IR-H2-04（用户拍板：战棋拆出总胜负）：顶层 w / l / tied / total、月份、先后手与连胜只数非战棋局；
+    /// 战棋拆出总胜负：顶层 w / l / tied / total、月份、先后手与连胜只数非战棋局；
     /// 战棋前四（`result = WON`）既不算胜也不打断构筑连胜，只进 `bg` / `bgDuo`。
     /// 全部局数 = total + bg.games + bgDuo.games；日期范围仍覆盖全部筛选后的记录。
     #[test]
@@ -4485,7 +4484,7 @@ mod tests {
             vec![1000, 1500, 2000, 3000],
             "乱序快照 + WAL 重放后同样有序"
         );
-        // H05：已加载窗口里的晚到旧局必须增量出现；窗口之前的补录留给「更早」。
+        // 已加载窗口里的晚到旧局必须增量出现；窗口之前的补录留给「更早」。
         let mut store = store;
         let first = store.page_view(MatchListQuery {
             limit: 2,
@@ -4674,7 +4673,7 @@ mod tests {
             .count()
     }
 
-    /// wp18 S-2（验收 §12.2）：截断写回后按实时口径重读同一局——同键、时刻折到当天（差 7 h）、时长按墙钟
+    /// 截断写回后按实时口径重读同一局——同键、时刻折到当天（差 7 h）、时长按墙钟
     /// （原记录有时长，以原记录为准），合并结果与已存记录相同：不写 WAL、不升修订号（不广播）、返回「不是新记录」。
     #[test]
     fn same_key_identical_replay_writes_no_wal_line() {
@@ -4756,7 +4755,7 @@ mod tests {
         assert_eq!(store.records()[0].my_hero.as_deref(), Some("HERO_08"));
     }
 
-    /// wp18 S-2 诊断：只差卡名（卡库语言前后不同，牌与张数相同、排序随名字变）记 `*.name`；真不同的字段记字段名。
+    /// 只差卡名（卡库语言前后不同，牌与张数相同、排序随名字变）记 `*.name`；真不同的字段记字段名。
     #[test]
     fn identity_diff_fields_tells_locale_only_name_changes_apart() {
         let card = |id: &str, name: &str, count: i64| hm_core::types::MatchPlayedCard {
@@ -4799,7 +4798,7 @@ mod tests {
         assert!(identity_diff_fields(&zh, &zh).is_empty());
     }
 
-    /// 第十四轮裁定（§14.3 第 4 条选 B）的比较规则本身：卡库解析的展示名（牌表 / timeline / 调度记录的卡名、
+    /// 卡库解析的展示名（牌表 / timeline / 调度记录的卡名、
     /// 战棋英雄名、上次战斗阵容的随从名）不算差异，牌表不比顺序；牌 ID、张数、timeline 顺序 / 回合、调度的
     /// 云端建议、用户文本、英雄 ID 任一不同都算。
     #[test]
@@ -4960,7 +4959,7 @@ mod tests {
         differs(&|r| r.result = "LOST".to_string(), "胜负");
     }
 
-    /// 同一局在某种卡库语言下落库的样子：牌表 / timeline / 调度记录都带该语言的卡名（wp18 S-2 证据包里
+    /// 同一局在某种卡库语言下落库的样子：牌表 / timeline / 调度记录都带该语言的卡名（既有诊断样本中
     /// 中英来回的就是这类名字）。牌表顺序也随语言变——落库按「张数 → 费用 → 卡名」排，这两张同张数同费用，
     /// 中文 鹦鹉乐园 排前、英文 Fly Off the Shelves 排前。
     fn localized_rec_json(ts: i64, english: bool) -> Value {
@@ -4997,7 +4996,7 @@ mod tests {
         rec
     }
 
-    /// 第十四轮裁定（真机验收执行记录 §14.3 第 4 条选 B，§12.2）：同一局换了卡库语言再重放——牌表 / timeline /
+    /// 同一局换了卡库语言再重放——牌表 / timeline /
     /// 调度记录只差卡名（同张数同费用的牌表顺序也随名字变），判同一条：不写 WAL（字节数都不变）、不升修订号、
     /// 已存记录原样保留。
     #[test]
@@ -5600,7 +5599,7 @@ mod tests {
         );
     }
 
-    /// 写一份「清空进行到一半」的事务日志（TS `MatchClearJournal`，phase = mutating）。
+    /// 写一份「清空进行到一半」的事务日志，phase = mutating。
     fn write_mutating_journal(file: &Path, journal: &serde_json::Value) {
         fs::write(
             match_clear_journal_path(file),
@@ -7323,7 +7322,7 @@ mod tests {
         assert_eq!(store.records[1].note, None, "不继承旧记录的笔记");
     }
 
-    /// CR-08 的前提：watcher 恒给会话目录键，实时对局落库时恒带 `sourceKey`（hm-core 开局时由会话键 +
+    /// watcher 提供会话目录键，实时对局落库时带 `sourceKey`（hm-core 开局时由会话键 +
     /// CREATE_GAME 时刻生成），所以删掉「同局升级」只影响旧构建留下的无键记录。
     #[test]
     fn live_tracker_records_always_carry_a_source_key() {
@@ -7436,7 +7435,7 @@ mod tests {
     }
 }
 
-/// F1-03，R2：对手原型回填 / 对阵矩阵的读写测试（单独成文件，免与本文件的大测试块冲突）。
+/// 对手原型回填 / 对阵矩阵的读写测试，单独成文件。
 #[cfg(test)]
 #[path = "store_archetype_tests.rs"]
 mod archetype_tests;

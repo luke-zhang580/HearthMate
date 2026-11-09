@@ -1,5 +1,5 @@
-//! 战绩落库失败的受控重试（规格 T-02 / T-04）+
-//! 启动 catchup 的侧车补录队列（TS `stats.ts` 里的 `*SidecarEnrichment*`，规格 P2-20）。
+//! 战绩落库失败的受控重试，
+//! 以及启动 catchup 的侧车补录队列。
 //!
 //! # `pending-matches.json` 的字节格式
 //!
@@ -58,7 +58,7 @@ pub const PENDING_MATCHES_FILE: &str = "pending-matches.json";
 pub const MAX_PENDING_MATCH_WRITES: usize = 200;
 /// 单条记录跨启动累计重试上限。
 pub const MAX_MATCH_WRITE_ATTEMPTS: u32 = 40;
-/// `failed` 里 `invalid` 只保留最近 N 条（TS `MAX_FAILED_MATCH_WRITES`；可重投的两类不裁）。
+/// `failed` 里 `invalid` 只保留最近 N 条；可重投的两类不裁。
 const MAX_FAILED_MATCH_WRITES: usize = 50;
 /// 读盘未确认后 `write()` 拒写的可判别错误串。
 pub const PENDING_SPILL_LOAD_FAILED: &str =
@@ -126,7 +126,7 @@ pub enum MatchDeliverOutcome {
 
 /// 是否永久失败。
 ///
-/// [`MatchStoreError::InvalidRecord`] 对应 TS 的 `Error('invalid match record')`：重试无意义。
+/// [`MatchStoreError::InvalidRecord`] 表示记录非法，重试无意义。
 /// 其它异常（ENOSPC / EPERM / WAL 写失败）视为可重试。
 #[must_use]
 pub fn is_permanent_match_write_error(err: &MatchStoreError) -> bool {
@@ -257,14 +257,14 @@ fn is_record_like(v: &Value) -> bool {
     v.get("ts").and_then(Value::as_f64).is_some()
 }
 
-/// TS `sanitizePending`：只要求 `record.ts` 是数字，其余字段补缺省。
+/// 清洗待重试项：只要求 `record.ts` 是数字，其余字段补缺省。
 fn sanitize_pending(raw: &Value) -> Option<PendingMatchWrite> {
     let obj = raw.as_object()?;
     let record_value = obj.get("record")?;
     if !is_record_like(record_value) {
         return None;
     }
-    // TS 这里**不**做 sanitizeMatchRecord（原样保留，落库时才清洗）；
+    // 此处不做完整战绩清洗，记录原样保留，落库时才清洗；
     // Rust 需要具体类型，因此按契约反序列化，失败即丢弃该条。
     let record: MatchRecord = serde_json::from_value(record_value.clone()).ok()?;
     let catchup = obj
@@ -284,7 +284,7 @@ fn sanitize_pending(raw: &Value) -> Option<PendingMatchWrite> {
     })
 }
 
-/// TS `sanitizeFailed`：`reason` 不认识时归到 `invalid`，`at` 非数字归 0。
+/// 清洗失败项：`reason` 不认识时归到 `invalid`，`at` 非数字归 0。
 fn sanitize_failed(raw: &Value) -> Option<FailedMatchWrite> {
     let obj = raw.as_object()?;
     let record_value = obj.get("record")?;
@@ -561,7 +561,7 @@ pub fn stamp_sidecar_enrichment(
     item
 }
 
-/// 出队前按补录窗口分流（TS `partitionSidecarEnrichment`，规格 P2-20）。
+/// 出队前按补录窗口分流。
 ///
 /// 入队有 10 分钟窗口、出队却完全不看时间的话，一条两小时前的战棋对局会被后来某一帧
 /// 读到的 MMR 补写上去，且「已有值不覆盖」让这个错值永久固化。窗口口径必须入队出队一致：
@@ -625,7 +625,7 @@ pub fn enqueue_pending_sidecar_enrichment(
     next
 }
 
-/// 对局结束时刻的补录种类（TS `m.gameType?.startsWith('GT_BATTLEGROUNDS') ? 'bg' : 'ladder'`）。
+/// 对局结束时刻的补录种类：战棋类为 bg，其余为 ladder。
 #[must_use]
 pub fn sidecar_enrich_kind(game_type: Option<&str>) -> SidecarEnrichKind {
     if hm_core::game_type::is_battlegrounds_duo(game_type) {
@@ -689,7 +689,7 @@ pub fn rank_for_format(
 
 /// 这一局落库前能不能叠「当前」内存帧的分数。
 ///
-/// 实时局一律可以（TS `bootTracker.onMatch` 同）。追赶重放的是**历史**对局：
+/// 实时局一律可以。追赶重放的是**历史**对局：
 /// 内存帧是此刻的分数，只有结束不足补录窗口（[`SIDECAR_ENRICH_MAX_AGE_MS`]）的那几局
 /// 才可信——否则每次冷启动都会把当前 MMR 写进几天前的战棋局，而重放合并「新字段覆盖旧字段」
 /// 会让错值逐次漂移。窗口与补录队列同口径。
@@ -711,12 +711,12 @@ pub fn bg_rating_for(
     }
 }
 
-/// 落库前叠内存帧的 `bgRating` / `rank`（TS `bootTracker.onMatch` 的补写段）。返回是否改了记录。
+/// 落库前叠内存帧的 `bgRating` / `rank`。返回是否改了记录。
 ///
 /// - 战棋：`bg_rating > 0` 才写，夹到 `0..=30000`；Duo 局由调用方传 Duo 分（见 [`bg_rating_for`]）；
 /// - 天梯标准 / 狂野局：按赛制取段位徽章；
-/// - 其余模式（竞技场 / 休闲 / 乱斗 / 好友 / 幻变…）不写（TS 的 `else` 分支不分模式，
-///   把此刻的天梯徽章写进了这些局）。
+/// - 其余模式（竞技场 / 休闲 / 乱斗 / 好友 / 幻变…）不写，
+///   防止把当前天梯徽章带入不适用的对局。
 pub fn enrich_match_from_sidecar(
     record: &mut MatchRecord,
     bg_rating: Option<i64>,

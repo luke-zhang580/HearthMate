@@ -14,7 +14,7 @@ use std::path::{Path, PathBuf};
 /// 战绩 WAL 的文件名后缀：快照路径后面直接接上它。
 pub(crate) const MATCHES_WAL_SUFFIX: &str = ".wal";
 
-/// 清除失败的原因（TS 里的 `error: 'cancel' | 'backup' | 'write' | 'flush'`）。
+/// 清除失败的原因：取消、备份、写入或刷盘失败。
 #[derive(Debug, Clone, Copy, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
 #[serde(rename_all = "lowercase")]
 pub enum ClearMatchesError {
@@ -43,7 +43,7 @@ pub struct ClearMatchesResult {
     /// 全部备份路径（同上，只有那个包）。
     #[serde(skip_serializing_if = "Option::is_none")]
     pub backups: Option<Vec<PathBuf>>,
-    /// store 事务走到的步骤（供 UI 展示，规格 N07）。
+    /// store 事务走到的步骤（供 UI 展示）。
     #[serde(skip_serializing_if = "Option::is_none")]
     pub steps: Option<Vec<String>>,
     /// 失败细节。
@@ -72,7 +72,7 @@ impl ClearMatchesResult {
         }
     }
 
-    /// 把 store 事务步骤与失败细节附到结果上（TS `attachClearDiagnostics`，规格 N07）。
+    /// 把 store 事务步骤与失败细节附到结果上。
     #[must_use]
     pub fn with_diagnostics(mut self, steps: &[String], detail: Option<&str>) -> Self {
         if !steps.is_empty() {
