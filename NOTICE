@@ -89,7 +89,7 @@ below are facts and stay as written.
      counters/impl 为准的表（crates/hm-core/src/rules/special_counters.rs 与
      data/rules/specialCounters.json：克苏恩、青玉等，圣契用 LIBRAM_IDS、遗物用 RELIC_IDS）、
      起始牌库分组的五道闸与玛瑟里顿 BT_850、黑暗之主 LOOT_526 的排除
-     （crates/hm-core/src/rules/start_deck.rs、crates/hm-data/src/cards/db.rs ←
+     （crates/hm-core/src/rules/start_deck.rs、crates/hm-data/src/cards/db/pools.rs ←
      dynamic-pools.ts / BAN_LIST）、云统计时间窗与竞技场礼包
      （crates/hm-data/src/cloud/slices.rs、crates/hm-data/src/arena_pick_score.rs）等，
      代码注释与各表 src 里逐处标明了参照来源。这些是用 Rust 重写的实现，不是逐行翻译；Firestone
@@ -234,7 +234,7 @@ English
      data/rules/specialCounters.json: C'Thun, Jade and others, Librams via LIBRAM_IDS, Relics
      via RELIC_IDS), the five start-deck group gates and the exclusion of Magtheridon BT_850
      and The Darkness LOOT_526 (crates/hm-core/src/rules/start_deck.rs,
-     crates/hm-data/src/cards/db.rs ← dynamic-pools.ts / BAN_LIST), the cloud-stats time
+     crates/hm-data/src/cards/db/pools.rs ← dynamic-pools.ts / BAN_LIST), the cloud-stats time
      windows and Arena packages (crates/hm-data/src/cloud/slices.rs,
      crates/hm-data/src/arena_pick_score.rs) and others; the code comments and the tables'
      src fields name the reference at each place. These are Rust rewrites, not line-by-line
