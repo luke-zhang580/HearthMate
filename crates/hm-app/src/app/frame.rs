@@ -1,0 +1,792 @@
+//! 帧装配：壳层输入、compose_frame 与各面板 VM 的挂接、数据面采样、HsVM。
+
+use super::*;
+
+/// 用给定的引擎侧输入装一帧（`Ctx` 锁内调；引擎侧须在锁外先取好，见 [`EngineFrameInput::collect`]）。
+/// 测试直接构造任意对局快照喂进来，不必再写假的 `TrackerLike`。
+#[cfg(test)]
+#[must_use]
+pub fn build_frame_with(
+    c: &ShellState,
+    settings: crate::settings_state::FrameSettings,
+    engine: EngineFrameInput,
+    seq: i64,
+    data: &DataPlane,
+) -> crate::state::StateFrame {
+    let shell = ShellFrameInput::collect(c, settings, &engine.hs, data);
+    compose_frame(engine, shell, seq, data)
+}
+
+impl ShellFrameInput {
+    /// 在壳层锁内调：只抄壳层字段；设置与引擎快照由调用方预先采齐。
+    #[must_use]
+    pub fn collect(
+        c: &ShellState,
+        settings: crate::settings_state::FrameSettings,
+        engine: &EngineHsInput,
+        data: &DataPlane,
+    ) -> Self {
+        ShellFrameInput {
+            hs: build_hs_vm_with(c, &settings.hs, engine, data),
+            mask: settings.mask,
+            lang: settings.lang,
+            settings: settings.shard,
+            status_flags: settings.status_flags,
+            page_settings: settings.page_settings,
+            client_config_error: c.onboard.client_config_error.clone(),
+            overlay_flags: settings.overlay_flags,
+        }
+    }
+}
+
+/// 两侧输入 + 数据面 → 一帧（两把锁外做：叠查表、主播脱敏、热帧序列化）。
+///
+/// 对局态来自 [`crate::engine::Engine::state_snapshot`]（`hm_core::tracker`）；
+/// 数据面（`cardsDb` / `cloud` / `metaStats` 三片 / 两个 revision / `hs` 里的竞技场与
+/// 落库队列字段）由 [`crate::stores::Stores`] 提供，全部**按版本号记忆化**。
+///
+/// 分片直接带 revision 出来：`metaStats` / `metaStatsSources` / `cloud` 用存储层
+/// 记忆化的版本号（键没变 → 同一个 `Arc<Value>`），`settings` 用 `SettingsStore` 的修订号
+/// （脱敏副本按修订号记忆化）、`bgPool` 用引擎的池身份、`metaStatsSample` 用布尔值本身——
+/// 都不再每帧克隆 + 序列化取指纹。热帧里不再夹着分片，广播时不必再拆一次。
+///
+/// 热帧**只序列化一次**：数据面按字段叠进同一份类型化 `AppState`，
+/// 由 [`crate::state::hot_frame_body`] 直接写成 JSON。S5 起这一步连 `Ctx` 锁都不持。
+/// 只给部分窗口的字段（`scoped_fields`）单独序列化后按受众拼回（r10-gaps-b 按窗口裁剪）：
+/// `hot_json` 是全量，`views` 是各受众收的裁剪版（悬浮层 / 面板、没声明受众的主窗，以及声明了主窗投影的 hm-ui 主窗——
+/// 后者只收 `hm_contract::ipc::MAIN_PROJECTION_KEYS`，分片同样只收表里的，见 [`crate::state`] 模块头「订阅时声明受众」）。
+#[must_use]
+pub fn compose_frame(
+    engine: EngineFrameInput,
+    shell: ShellFrameInput,
+    seq: i64,
+    data: &DataPlane,
+) -> crate::state::StateFrame {
+    use crate::state::ShardValue;
+    let EngineFrameInput {
+        mut snapshot,
+        local_player_name,
+        bg_pool_shard,
+        bg_pool: pool_vm,
+        bg_session_pins,
+        cards,
+        spell_results_lost,
+        history_gap,
+        unknown_counters,
+        unreachable_counters,
+        client_table,
+        ..
+    } = engine;
+    // 构筑云统计的入参就取这一份快照（叠查表 / 脱敏之前取，与引擎口径逐字段相同）
+    // 存储与云端只能在锁外读，于是锁外整片取好、这里按键叠（TS 在 `buildState` 里就地读 store）
+    attach_store_lookups(&mut snapshot, &data.lookups);
+    // 对手传说组提示：本机表锁外取好，卡名取引擎手上的不可变卡库快照
+    // （WP-2B 适配：compose_frame 在锁外、拿不到 Ctx，卡库随 EngineFrameInput 在引擎锁内采集）
+    attach_arena_package_hints(&mut snapshot, &data.arena_packages, cards.as_deref());
+    // 出口脱敏必须是这一层的最后一步：oppMmr / playerName 刚在上一行叠上去（TS main.ts 同序）
+    if let Some((opponent, opponent_n)) = shell.mask {
+        let labels = hm_domain::streamer::MaskLabels {
+            opponent,
+            opponent_n: Some(opponent_n),
+            my_name: local_player_name,
+        };
+        hm_domain::streamer::mask_opponent_names(&mut snapshot, &labels);
+    }
+    // 引擎侧已按池身份给出分片；直接构造的输入（测试）按内容取指纹
+    let bg_pool = snapshot.bg_pool.take();
+    let bg_pool_shard = bg_pool_shard.unwrap_or_else(|| {
+        ShardValue::by_content(serde_json::to_value(&bg_pool).expect("BgPoolVM 是契约结构体"))
+    });
+    // `hs` / `cardsDb` 由契约类型序列化：字段集就是 `HsVM` / `CardsDbVM` 的字段集
+    snapshot.hs = shell.hs;
+    // 数据面
+    snapshot.cards_db = data.cards_db.clone();
+    snapshot.matches_revision = data.matches_revision;
+    snapshot.arena_revision = data.arena_revision;
+    snapshot.lang = shell.lang;
+    // 主窗壳的宿主 VM（健康汇总 / 竞技场上下文）与 `game.isArena`，读的都是本帧已叠好的字段
+    attach_shell_vm(
+        &mut snapshot,
+        shell.status_flags,
+        &shell.page_settings,
+        shell.client_config_error.as_ref(),
+        data,
+    );
+    // 悬浮层阶段机（场景 / 阶段标记 / 面板显隐 / 自动展开），读本帧已叠好的 `hs` / 对局态
+    attach_overlay_vm(&mut snapshot, shell.overlay_flags, client_table);
+    // 留牌贴牌舞台的逐格评分（门在上一步的 `overlay.panels.mulliganStage`），读 metaStats 分片
+    attach_mulligan_stage(&mut snapshot, data);
+    // 悬浮层计数徽章，读本帧 `counters` / `game` / `opp` / `deck` 与下发的那份设置分片
+    attach_counter_badges(
+        &mut snapshot,
+        &shell.settings.1,
+        spell_results_lost,
+        history_gap,
+        &unknown_counters,
+        &unreachable_counters,
+    );
+    // 竞技场选秀悬浮层的展示投影，读本帧 `hs` 的三选一 / 重抽 / 侧车与设置分片里的两个开关
+    attach_arena_draft(&mut snapshot, &shell.settings.1);
+    // 原型云端胜率（`opp.archetype.cloudWr`）与对手面板 VM——读脱敏之后的对手名、本帧
+    // `opp` / `secrets` / `game`、云统计分片与下发的那份设置分片
+    attach_opp_panel(&mut snapshot, &shell.settings.1, &data.cloud.value);
+    // 构筑·卡组面板的逐行口径与面板级 VM，读本帧 `deck` / `opp` / `game` / `hs` / `session`、
+    // 下发的设置分片与 meta / 云统计分片原值
+    attach_deck_panel(&mut snapshot, &shell.settings.1, data);
+    // 战棋面板，读本帧已叠好云端 / 榜单并已脱敏的 `bg`、引擎带出的随从池（直接构造的输入退回
+    // `snapshot.bg_pool`）与本局置顶、下发的那份设置分片
+    attach_bg_panel(
+        &mut snapshot,
+        pool_vm.as_deref().or(bg_pool.as_ref()),
+        &bg_session_pins,
+        &shell.settings.1,
+    );
+    // 只给部分窗口的字段先摘下：其余字段照旧只序列化一次，再按受众拼回
+    let scoped = scoped_fields(&mut snapshot);
+    // seq 不进热帧（去重指纹要剥掉它），i18n 字典另走 `i18n` 事件：`hot_frame_body` 跳过。顺手记下各顶层字段的
+    // 区间：只收部分顶层键的受众（声明了主窗投影的 hm-ui 主窗）按区间挑字段，不再序列化一遍
+    let body = crate::state::hot_frame_body(&snapshot).unwrap_or_else(|e| {
+        tracing::warn!("[broadcast] 热帧序列化失败：{e}");
+        crate::state::HotBody::empty()
+    });
+    let hot = crate::state::assemble_scoped(&body, &scoped);
+    let (settings_rev, settings) = shell.settings;
+    // 皮肤 VM 随设置一起是低频分片，按皮肤输入指纹记忆化（皮肤键没变不重算、不重发）；
+    // P3-4：设置分片没换（同修订号、同一个 Arc）时连指纹都不算
+    let skin_shard = data.skin.shard(settings_rev, &settings);
+    crate::state::StateFrame::new(
+        seq,
+        hot,
+        snapshot.lang,
+        vec![
+            ("settings", ShardValue::versioned(settings_rev, settings)),
+            ("metaStats", data.meta.clone()),
+            ("metaStatsSources", data.meta_sources.clone()),
+            (
+                "metaStatsSample",
+                ShardValue::versioned(
+                    u64::from(data.meta_sample),
+                    std::sync::Arc::new(Value::from(data.meta_sample)),
+                ),
+            ),
+            ("cloud", data.cloud.clone()),
+            ("bgPool", bg_pool_shard),
+            ("skin", skin_shard),
+        ],
+    )
+}
+
+/// 一个受众字段的值 JSON（序列化失败按 `null` 下发并告警，同热帧的兜底口径）。
+pub(super) fn scoped_json<T: serde::Serialize>(key: &str, value: &T) -> String {
+    serde_json::to_string(value).unwrap_or_else(|e| {
+        tracing::warn!("[broadcast] 热帧字段 {key} 序列化失败：{e}");
+        "null".to_string()
+    })
+}
+
+/// 只发给部分窗口的顶层字段（按窗口裁剪；见 [`crate::state`] 模块头「按窗口裁剪」）：从快照上摘下、
+/// 单独序列化，由 [`crate::state::assemble_scoped`] 按受众拼回热帧（按这里的顺序追加在末尾——与 `AppState` 末尾的
+/// 字段序一致）。全量热帧（`get-state` / 事件回落 / 去重指纹）是各受众字段的并集；经每窗 Channel 收流的窗口只收
+/// 自己那份。两类对称：
+///
+/// - 主窗专属：`status.page` / `status.onboarding`（状态页整页 + 首启引导，每帧 3–6 KB）——
+///   悬浮层 / 独立面板的 `status` 只留 `health` / `arenaContext`；
+/// - 悬浮层类专属（[`crate::state::ScopedField::overlay_only`]，主窗整键不带）：`overlay`（w4-host-overlay 的
+///   `OverlayVM`）、`arenaDraft`（w5-host-arena 的 `ArenaDraftVM`，只在选秀界面帧里有值）。批 4 的 `counterBadges`（挂 `AppState` 末尾）合并时照 `overlay` 加一行：
+///   `ScopedField::overlay_only("counterBadges", snapshot.counter_badges.take().map(|v| scoped_json("counterBadges", &v)))`。
+///   批 4 O-02 的 `oppPanel`（对手面板）同此——主窗不画对手面板；`opp.archetype.cloudWr` 在 `opp`
+///   里，各窗口都收。
+///   批 4 O-01 的 `deckPanel`（w4-host-deckpanel：卡组面板告警行 / 底栏胶囊）同此。逐行口径挂在 `deck` / `opp` 里，
+///   不裁剪（主窗卡组页也读 `deck`）。
+///   批 5 的 `bgPanel`（O-05 战棋面板）同样一行；它只在有战棋 VM 的帧里有。
+///
+/// 声明了主窗投影的订阅（[`crate::state::FrameAudience::MainProjection`]，hm-ui 主窗包）不靠这里逐键登记：
+/// 它只收 `hm_contract::ipc::MAIN_PROJECTION_KEYS` 里的顶层键，这里的悬浮层类字段与热帧主体里的对局态 7 键（`secrets` /
+/// `grave` / `board` / `counters` / `effects` / `discover` / `bg`）一并不收，`status` 收整份（同主窗）。主窗订阅没声明受众时
+/// 收 [`crate::state::FrameAudience::Main`] 这一份。
+///
+/// 键名写线上名（camelCase），与契约的 serde 名一致（`frame_scoped_fields_*` 用例对拍）。
+pub(super) fn scoped_fields(
+    snapshot: &mut hm_contract::types::AppState,
+) -> Vec<crate::state::ScopedField> {
+    use crate::state::{FrameAudience, ScopedField};
+    let mut out = Vec::new();
+    if let Some(counters) = snapshot.counters.take() {
+        // 徽章已经是宿主投影；悬浮层只额外读取血量胶囊的法力上限。
+        let mana = serde_json::json!({
+            "myMaxResources": counters.my_max_resources,
+            "oppMaxResources": counters.opp_max_resources,
+        });
+        out.push(ScopedField {
+            key: "counters",
+            full: Some(scoped_json("counters", &counters)),
+            views: vec![(FrameAudience::Overlay, Some(scoped_json("counters", &mana)))],
+        });
+    }
+    if let Some(status) = snapshot.status.take() {
+        let lite = scoped_json(
+            "status",
+            &OverlayStatus {
+                health: &status.health,
+                arena_context: status.arena_context,
+            },
+        );
+        out.push(ScopedField {
+            key: "status",
+            full: Some(scoped_json("status", &status)),
+            views: vec![(FrameAudience::Overlay, Some(lite))],
+        });
+    }
+    out.push(ScopedField::overlay_only(
+        "overlay",
+        snapshot
+            .overlay
+            .take()
+            .map(|vm| scoped_json("overlay", &vm)),
+    ));
+    // 悬浮层计数徽章同属悬浮层类：主窗帧不带
+    out.push(ScopedField::overlay_only(
+        "counterBadges",
+        snapshot
+            .counter_badges
+            .take()
+            .map(|badges| scoped_json("counterBadges", &badges)),
+    ));
+    // 竞技场选秀悬浮层同属悬浮层类：舞台与独立竞技场窗读，主窗帧不带
+    out.push(ScopedField::overlay_only(
+        "arenaDraft",
+        snapshot
+            .arena_draft
+            .take()
+            .map(|vm| scoped_json("arenaDraft", &vm)),
+    ));
+    // 对手面板同属悬浮层类：主窗不画对手面板
+    out.push(ScopedField::overlay_only(
+        "oppPanel",
+        snapshot
+            .opp_panel
+            .take()
+            .map(|panel| scoped_json("oppPanel", &panel)),
+    ));
+    // 构筑·卡组面板的面板级 VM（告警行 / 底栏胶囊）同属悬浮层类：主窗帧不带
+    out.push(ScopedField::overlay_only(
+        "deckPanel",
+        snapshot
+            .deck_panel
+            .take()
+            .map(|vm| scoped_json("deckPanel", &vm)),
+    ));
+    // 战棋面板同属悬浮层类：主窗帧不带；非战棋局本帧没有这个键
+    out.push(ScopedField::overlay_only(
+        "bgPanel",
+        snapshot
+            .bg_panel
+            .take()
+            .map(|panel| scoped_json("bgPanel", &panel)),
+    ));
+    out
+}
+
+/// 主窗壳的宿主 VM：`status`（状态页健康汇总 + 竞技场上下文，[`hm_domain::status`]）与
+/// `game.isArena`。纯计算：`hs` / `cardsDb` / `game` 取本帧快照，`cloud` 两项读云统计分片原值
+/// （TS 读 `state.cloud?.degraded` / `archetypesStale`，关着时分片是 `null`），「活动集里有竞技场局」
+/// 读锁外查表面的战绩投影。
+///
+/// 同一次还给出状态页整页（`status.page`）与首启引导（`status.onboarding`）——额外读设置里那几项
+/// （`page_settings`，壳层段在 `Ctx` 锁内抄好）、本帧的 `session` 与云统计分片的 `archetypesPatch`。全部是本帧
+/// 已有字段的纯函数（不读时钟），内容不变时热帧去重照常生效。`client.config` 的失败原文同样由壳层段抄好，只进
+/// 状态页那一行。
+pub(super) fn attach_shell_vm(
+    snapshot: &mut hm_contract::types::AppState,
+    flags: hm_domain::status_input::StatusFlags,
+    page_settings: &hm_domain::status_page::StatusPageSettings,
+    client_config_error: Option<&hm_contract::types::HostErrorVM>,
+    data: &DataPlane,
+) {
+    let cloud: &Value = &data.cloud.value;
+    let cloud_flag = |key: &str| cloud.get(key).and_then(Value::as_bool).unwrap_or(false);
+    let is_arena = hm_contract::game_type::is_arena_type(snapshot.game.game_type.as_deref());
+    snapshot.game.is_arena = is_arena.then_some(true);
+    let status = hm_domain::status::status_vm(
+        &hm_domain::status_input::StatusInput {
+            hs: &snapshot.hs,
+            cards_db: &snapshot.cards_db,
+            game: &snapshot.game,
+            flags,
+            cloud_degraded: cloud_flag("degraded"),
+            archetypes_stale: cloud_flag("archetypesStale"),
+            archetypes_patch: cloud.get("archetypesPatch").and_then(Value::as_str),
+            has_arena_match: data
+                .lookups
+                .matches
+                .iter()
+                .any(|m| hm_contract::game_type::is_arena_type(m.game_type.as_deref())),
+            client_config_error,
+        },
+        &hm_domain::status_page::StatusPageExtras {
+            settings: page_settings,
+            session: snapshot.session.as_ref(),
+        },
+    );
+    snapshot.status = Some(status);
+}
+
+/// 悬浮层阶段机（[`hm_core::overlay_vm`]）：`AppState.overlay`。纯计算，读本帧已叠好的
+/// `hs`（场景 / 三选一 / SetDraftMode）、`game` / `deck` / `opp` / `bg`、引擎带出的客户端牌桌状态与壳层段抄好的
+/// 设置开关；不读时钟，内容不变时热帧去重照常生效。
+///
+/// 选秀界面判定用竞技场域那一份（`hm_data::arena_pick_score::arena_draft_active` 与 `policy::overlay_scene_flags`
+/// 第二项同义，输入换成本帧 `hs.arenaOffer`——与 TS `renderArenaDraftPanel` 读的同一片），再按
+/// `arena_draft_panel_visible` 扣掉对局中。窗口整扇显隐仍归 `policy` / `overlay.rs`，本 VM 只管窗口里的面板。
+///
+/// 帧按窗口裁剪（主窗不需要这一片）由帧组装 / 广播段决定，这里只负责叠上。
+pub(super) fn attach_overlay_vm(
+    snapshot: &mut hm_contract::types::AppState,
+    flags: hm_core::overlay_vm::OverlayFlags,
+    client_table: hm_core::overlay_vm::ClientTable,
+) {
+    use hm_data::arena_pick_score::{arena_draft_active, arena_draft_panel_visible};
+    let hs = &snapshot.hs;
+    let drafting = arena_draft_active(
+        hs.scene.as_deref(),
+        hs.arena_offer.as_ref().map_or(0, |o| o.cards.len()),
+        hs.arena_draft_mode.as_deref(),
+    );
+    let vm = hm_core::overlay_vm::overlay_vm(&hm_core::overlay_vm::OverlayInput {
+        game: &snapshot.game,
+        hs,
+        deck: snapshot.deck.as_ref(),
+        opp: &snapshot.opp,
+        has_bg: snapshot.bg.is_some(),
+        arena_draft_ui: arena_draft_panel_visible(drafting, snapshot.game.in_game),
+        client_table,
+        flags,
+    });
+    snapshot.overlay = Some(vm);
+}
+
+/// 留牌舞台整排无留牌率诊断（真机缺陷 #9）上次记过的候选（同一组只记一次）。
+pub(super) static LAST_MULLIGAN_MISS: std::sync::Mutex<String> =
+    std::sync::Mutex::new(String::new());
+
+/// 留牌贴牌舞台的逐格评分（[`hm_core::overlay_stage::mulligan_stage_vm`]）：`AppState.overlay.mulligan`。
+///
+/// 只在 `overlay.panels.mulliganStage` 为真时给（门由 [`attach_overlay_vm`] 判好，这里不重判）。评分读的是下发给渲染层的
+/// 同一组分片——`metaStats` / `metaStatsSources` / `metaStatsSample` 与云统计分片的 `constructed`（`aggregate` 定可信，
+/// 整段给「留牌一句」的来源句，TS `mulliganAdvice` 读的就是这几项）——所以要在数据面到手之后叠，不能放进对局态
+/// VM。纯计算、不读时钟。
+pub(super) fn attach_mulligan_stage(snapshot: &mut hm_contract::types::AppState, data: &DataPlane) {
+    let Some(overlay) = snapshot.overlay.as_mut() else {
+        return;
+    };
+    if !overlay.panels.mulligan_stage {
+        return;
+    }
+    let hand = snapshot
+        .deck
+        .as_ref()
+        .and_then(|d| d.mulligan_hand.as_deref())
+        .unwrap_or_default();
+    // 第十四轮 D26：战绩页留牌统计卡（`hm_data::matches::insights::mulligan_summary`）在出厂视图（不筛选、活动集）里
+    // 有没有这套卡组——同一个卡组认法（牌表指纹，`MatchLite::shares_deck_list`）、同一个计入门槛
+    // （`MatchLite::mulligan_stats`）。查表面在帧外按修订算好，这里只剩字符串比较
+    let has_local = snapshot
+        .deck
+        .as_ref()
+        .and_then(|d| d.code.as_deref())
+        .filter(|c| !c.is_empty())
+        .is_some_and(|code| {
+            let fingerprint = hm_core::deckstring::deck_list_fingerprint(Some(code));
+            data.lookups
+                .matches
+                .iter()
+                .any(|m| m.mulligan_stats && m.shares_deck_list(code, fingerprint.as_deref()))
+        });
+    overlay.mulligan =
+        hm_core::overlay_stage::mulligan_stage_vm(&hm_core::overlay_stage::MulliganStageInput {
+            hand,
+            meta: &data.meta.value,
+            sources: &data.meta_sources.value,
+            sample: data.meta_sample,
+            // r14「留牌一句」的云统计来源句（TS `metaSampleSuffix` 读 `state.cloud.constructed`）
+            cloud: Some(&*data.cloud.value),
+            has_local,
+        });
+    // 真机缺陷 #9 诊断：整排无留牌率时记一次原因与云端构筑摘要（同一组候选只记一次，热帧不重复）
+    let Some(miss) = overlay.mulligan.as_ref().and_then(|m| m.miss.as_ref()) else {
+        return;
+    };
+    let ids: Vec<&str> = hand.iter().map(|c| c.card_id.as_str()).collect();
+    let key = ids.join(",");
+    let mut last = LAST_MULLIGAN_MISS
+        .lock()
+        .unwrap_or_else(std::sync::PoisonError::into_inner);
+    if *last == key {
+        return;
+    }
+    let constructed = data.cloud.value.get("constructed");
+    let field = |k: &str| {
+        constructed
+            .and_then(|c| c.get(k))
+            .map_or_else(|| "无".to_owned(), Value::to_string)
+    };
+    tracing::info!(
+        "[overlay] 留牌舞台整排无留牌率（{miss:?}）：构筑摘要 环境 {} 聚合 {} 原型 {}，metaStats {} 条，候选 {key}",
+        field("format"),
+        field("aggregate"),
+        field("archetypeId"),
+        data.meta.value.as_object().map_or(0, serde_json::Map::len)
+    );
+    *last = key;
+}
+
+/// 悬浮层计数徽章（[`hm_core::counters::badges`]）：`AppState.counterBadges`，宿主每帧恒给
+/// （计数器模块关着 / 本帧没有 `counters` 时为空表）。纯计算，读本帧已叠好的 `counters` / `game` / `opp` / `deck`
+/// 与下发给渲染层的那份脱敏设置分片（`showCounters` / `counterModes` / `clickThroughLocked` 都不是密钥），
+/// 以及引擎锁内带出的两侧「施放结果丢失」、本局历史缺口与「不知道」的计数（快照里都没有）；
+/// 另有自动档按本局模式的可用卡池收起的计数（`Tracker::unreachable_counters`，快照里同样没有）；
+/// 不读时钟，内容不变时热帧去重照常生效。渲染层的「+N」展开态是窗口里的会话记忆，不进宿主。
+pub(super) fn attach_counter_badges(
+    snapshot: &mut hm_contract::types::AppState,
+    settings: &Value,
+    (mine_lost, opp_lost): (bool, bool),
+    history_gap: Option<hm_core::counters::badges::HistoryGap>,
+    unknown: &[hm_core::counters::badges::UnknownCounter],
+    unreachable: &[hm_core::counters::badges::UnreachableCounter],
+) {
+    use hm_core::counters::badges::{counter_badges, BadgeInput, BadgeSettings};
+    let settings = BadgeSettings::from_settings_json(settings);
+    let badges = counter_badges(
+        &BadgeInput::from_state(snapshot, &settings)
+            .with_spell_results_lost(mine_lost, opp_lost)
+            .with_history_gap(history_gap)
+            .with_unknown(unknown)
+            .with_unreachable(unreachable),
+    );
+    snapshot.counter_badges = Some(badges);
+}
+
+/// 竞技场选秀悬浮层（[`hm_data::arena::draft_view`]）：`AppState.arenaDraft`。只在选秀界面进行中且
+/// 不在对局时给（与 [`attach_overlay_vm`] 的 `arena_draft_ui` 同一判定，即 `overlay.panels.arenaStage` / `solo.arena`
+/// 为真的那些帧），其余帧缺省。纯计算：读本帧 `hs.arenaOffer` / `hs.arenaRedraft` / `hs.memReader` 与下发给渲染层的
+/// 那份设置分片（`memoryReaderEnabled` 按真值判、`cloudStatsEnabled` 只认显式 `false`，同 TS `arena.ts`）；不读时钟，
+/// 内容不变时热帧去重照常生效。舞台几何与格内字号归 `hm-ui`，不在这里。
+pub(super) fn attach_arena_draft(snapshot: &mut hm_contract::types::AppState, settings: &Value) {
+    use hm_data::arena::draft_view::{arena_draft_vm, ArenaDraftInput};
+    use hm_data::arena_pick_score::{arena_draft_active, arena_draft_panel_visible};
+    let hs = &snapshot.hs;
+    let drafting = arena_draft_active(
+        hs.scene.as_deref(),
+        hs.arena_offer.as_ref().map_or(0, |o| o.cards.len()),
+        hs.arena_draft_mode.as_deref(),
+    );
+    if !arena_draft_panel_visible(drafting, snapshot.game.in_game) {
+        snapshot.arena_draft = None;
+        return;
+    }
+    let flag = |key: &str| settings.get(key).and_then(Value::as_bool);
+    let vm = arena_draft_vm(&ArenaDraftInput {
+        offer: hs.arena_offer.as_ref(),
+        redraft: hs.arena_redraft.as_ref(),
+        mem_reader: hs.mem_reader.as_ref(),
+        memory_reader_enabled: flag("memoryReaderEnabled") == Some(true),
+        cloud_stats_enabled: flag("cloudStatsEnabled") != Some(false),
+    });
+    snapshot.arena_draft = Some(vm);
+}
+
+/// 构筑对手面板（[`hm_core::opp_panel`]）：先给对手原型叠云端环境胜率（`opp.archetype.cloudWr`，
+/// 进热帧、各窗口都收），再算 `AppState.oppPanel`（宿主每帧恒给，只发悬浮层类窗口，见 [`scoped_fields`]）。
+///
+/// 纯计算，读本帧已叠好的 `opp`（历史交手已叠、对手名已按主播模式脱敏——所以必须在 `mask_opponent_names` 之后）、
+/// `secrets` / `game`，云统计分片原值（TS 读 `state.cloud?.archetypes` / `.constructed`，关着时分片是 `null`）与下发给
+/// 渲染层的那份脱敏设置分片（`uiMode` / `show*` / `overlayPreview` 都不是密钥）；不读时钟，内容不变时热帧去重照常生效。
+pub(super) fn attach_opp_panel(
+    snapshot: &mut hm_contract::types::AppState,
+    settings: &Value,
+    cloud: &Value,
+) {
+    use hm_core::deck_panel::IngestAlertFlags;
+    use hm_core::opp_panel::{cloud_wr_of, opp_panel_vm, CloudSlice, OppPanelFlags, OppPanelInput};
+    if let Some(archetype) = snapshot.opp.archetype.as_mut() {
+        archetype.cloud_wr = cloud_wr_of(archetype, cloud);
+    }
+    let panel = opp_panel_vm(&OppPanelInput {
+        opp: &snapshot.opp,
+        secrets: snapshot.secrets.as_ref(),
+        game: &snapshot.game,
+        slice: CloudSlice::from_cloud_json(cloud),
+        flags: OppPanelFlags::from_settings_json(settings),
+        // r14 `oppPanel.ingestAlerts`：读叠好的 `game` / `hs`（`attach_shell_vm` 之后才有 `hs.logIngestError`）
+        ingest: IngestAlertFlags::of(&snapshot.game, &snapshot.hs),
+    });
+    snapshot.opp_panel = Some(panel);
+}
+
+/// 悬浮层构筑·卡组面板（[`hm_core::deck_panel`]）：`deck` / `opp` 的逐行口径（抽牌概率、meta 胜率、
+/// 联动、显示已抽过滤与灰显、牌库已知牌与手牌标签）与 `AppState.deckPanel`（告警行、底栏胶囊；宿主每帧恒给）。
+///
+/// 纯计算、锁外：设置读下发给渲染层的那份脱敏分片（四项开关都不是密钥）；meta 胜率按卡 id 在 `metaStats` /
+/// `metaStatsSources` 分片原值里多键回查（只查本帧卡组行，不反序列化整张表），云统计来源句读 `cloud` 分片的
+/// `constructed`。不读时钟，内容不变时热帧去重照常生效。必须在 `attach_shell_vm` 之后（读叠好的 `hs`）。
+pub(super) fn attach_deck_panel(
+    snapshot: &mut hm_contract::types::AppState,
+    settings: &Value,
+    data: &DataPlane,
+) {
+    use hm_core::deck_panel::{DeckPanelSettings, MetaTables};
+    let meta = MetaTables {
+        stats: Some(&*data.meta.value),
+        sources: Some(&*data.meta_sources.value),
+        sample: data.meta_sample,
+        cloud: Some(&*data.cloud.value),
+    };
+    hm_core::deck_panel::attach_deck_panel(
+        snapshot,
+        DeckPanelSettings::from_settings_json(settings),
+        &meta,
+    );
+}
+
+/// 战棋面板（[`hm_core::bg::panel`]）：`AppState.bgPanel`，本帧有战棋 VM 时给（只发悬浮层类窗口）。
+/// 读本帧已叠好云端场均 / 英雄候选 / 对手 MMR 并已脱敏的 `bg`、随从池、`session` / `game`、宿主内存里的本局置顶，以及
+/// 下发给渲染层的那份脱敏设置分片（置顶三键 / 云统计开关 / 切片 / 今日会话开关都不是密钥）。纯计算、不读时钟，内容不变时
+/// 热帧去重照常生效；渲染层的折叠 / 展开 / 种族筛选是窗口里的视图状态，不进宿主。
+pub(super) fn attach_bg_panel(
+    snapshot: &mut hm_contract::types::AppState,
+    pool: Option<&hm_contract::bg::BgPoolVM>,
+    session_pins: &hm_core::bg::panel::BgPins,
+    settings: &Value,
+) {
+    use hm_core::bg::panel::{bg_panel_vm, BgPanelInput, BgPanelSettings};
+    use hm_core::deck_panel::IngestAlertFlags;
+    let settings = BgPanelSettings::from_settings_json(settings);
+    let panel = snapshot.bg.as_ref().map(|bg| {
+        bg_panel_vm(&BgPanelInput {
+            bg,
+            pool,
+            session: snapshot.session.as_ref(),
+            turn: snapshot.game.turn,
+            game_type: snapshot.game.game_type.as_deref(),
+            session_pins,
+            settings: &settings,
+            // 告警行读叠好的 `game` / `hs`（`attach_shell_vm` 之后才有 `hs.logIngestError`）
+            ingest: IngestAlertFlags::of(&snapshot.game, &snapshot.hs),
+        })
+    });
+    snapshot.bg_panel = panel;
+}
+
+/// 对手传说组提示：竞技场对局里按本机「传说 → 组卡」表叠 `opp.arenaPackageHints`。
+///
+/// 判定是 hm-data 的纯函数 [`hm_data::arena::packages::arena_package_hints`]；这里只取对手打出过的牌、
+/// 查卡面。非竞技场对局 / 表为空 / 没有命中时不填（缺省）。
+pub(super) fn attach_arena_package_hints(
+    snapshot: &mut hm_contract::types::AppState,
+    index: &hm_data::arena::packages::ArenaPackageIndex,
+    cards: Option<&hm_data::cards::CardsDb>,
+) {
+    snapshot.opp.arena_package_hints = None;
+    if index.is_empty()
+        || !hm_contract::game_type::is_arena_type(snapshot.game.game_type.as_deref())
+        || snapshot.opp.played.is_empty()
+    {
+        return;
+    }
+    let played: Vec<&str> = snapshot
+        .opp
+        .played
+        .iter()
+        .map(|c| c.card_id.as_str())
+        .collect();
+    let lookup = |id: &str| {
+        let card = cards?.get(id)?;
+        Some(hm_contract::types::CardLiteVM {
+            card_id: id.to_string(),
+            name: card.name.clone(),
+            cost: card.cost,
+            rarity: card.rarity.clone(),
+            ..hm_contract::types::CardLiteVM::default()
+        })
+    };
+    let hints = hm_data::arena::packages::arena_package_hints(index, &played, &lookup);
+    if !hints.is_empty() {
+        snapshot.opp.arena_package_hints = Some(hints);
+    }
+}
+
+impl DataPlane {
+    /// 在 `Ctx` 锁外采一帧（TS `buildState` 里对 store 的那一批读）。
+    ///
+    /// 竞技场键与三选一候选来自本帧已经捕获的引擎输入，不另读其它修订的事实。
+    #[must_use]
+    pub fn collect(ctx: &AppContext, engine: &EngineFrameInput) -> Self {
+        let cloud_input = ctx.read_settings(|c| crate::stores::CloudShardInput::of(&c.settings));
+        let cloud_enabled = cloud_input.enabled;
+        // 竞技场对局：metaStats 叠当前模式 + 职业的竞技场胜率
+        let arena_meta = hm_data::arena::runs::arena_mode_from_game_type(
+            engine.snapshot.game.game_type.as_deref(),
+        )
+        .map(|mode| crate::stores::ArenaMetaInput {
+            mode,
+            hero_class: engine.snapshot.game.my_class.clone(),
+            cloud_enabled,
+        });
+        let stores = ctx.stores();
+        let cloud = stores.cloud_snapshot();
+        let matches = stores.match_snapshot();
+        let (cards_db, cards) = stores.cards_frame_view();
+        let cards_revision = cards_db.revision;
+        let arena_view =
+            stores.arena_runs_view_at(&cloud, &matches, cards_revision, &cards, cloud_enabled);
+        let updated_at = cloud.state.stats_updated_at.map(|v| v as i64);
+        let fetched_at = cloud.state.stats_fetched_at.map(|v| v as i64);
+        let stale_at = cloud.state.stats_stale_at.map(|v| v as i64);
+        Self {
+            cards_db,
+            cloud: stores.cloud_shard_at(&cloud, &cloud_input),
+            meta: stores.meta_shard_at(&cloud, arena_meta.as_ref()),
+            meta_sources: stores.meta_sources_shard_at(&cloud, arena_meta.as_ref()),
+            meta_sample: hm_data::meta::meta_stats_sample_flag(
+                cloud.meta.is_empty(),
+                cloud.meta.is_sample(),
+            ),
+            matches_revision: matches.revision as i64,
+            arena_revision: stores.arena_revision(),
+            arena_season: arena_view.season_vm.clone(),
+            arena_runs_total: arena_view.rows.len() as i64,
+            pending_match_writes: stores.pending_match_writes_vm(),
+            lost_matches: stores.lost_matches_vm(),
+            arena_draft_mode: stores.arena().draft_mode(),
+            arena_offer: stores.build_arena_offer_at(
+                &cloud,
+                cards_revision,
+                &cards,
+                &arena_offer_input(&engine.hs),
+                cloud_enabled,
+            ),
+            cloud_stats_updated_at: updated_at,
+            cloud_stats_fetched_at: fetched_at,
+            cloud_stats_stale_at: stale_at,
+            card_sets_degraded: cards.arena_sets_status().degraded,
+            update_source_configured: crate::update::update_source_configured(ctx.update_repo()),
+            store_issues: stores.store_issues(),
+            loop_health: ctx.supervisor().vm(),
+            shell: ctx.shell_plane(),
+            restore_notice: stores.restore_notice_vm(),
+            lookups: stores.state_lookups_at(&cloud, &matches),
+            arena_deck_frame_stats: stores.arena_deck_frame_stats(),
+            arena_redraft: stores
+                .arena()
+                .is_redrafting()
+                .then(|| arena_view.redraft.clone())
+                .flatten(),
+            arena_packages: stores.arena_package_index(),
+            net_health: stores.net_health_vm(),
+            skin: std::sync::Arc::clone(ctx.skin_shards()),
+        }
+    }
+}
+
+/// `AppState.hs`（状态页的数据源，类型化 `HsVM`）：`Ctx` 的壳层字段、引擎那四项（锁外先取好）
+/// 与数据面合成。
+///
+/// 在 `Ctx` 锁内调，引擎那四项由调用方在引擎锁内先取好（[`EngineHsInput::collect`]，不得在 `Ctx` 锁内取）：
+/// 生产两个调用点 [`ShellFrameInput::collect`]（帧）与诊断快照都是这个顺序。原先经 `c.tracker` 现取引擎的
+/// 迁移期适配 `build_hs_vm` 已删。
+///
+/// **结构体字面量逐字段写全、不用 `..Default::default()`**：`HsVM` 新增字段时这里编译不过，
+/// 逼着装配方想清楚它从哪来——TD-01 那次 9 个字段就是在手拼 `Map` 上静默丢掉的。
+#[must_use]
+pub fn build_hs_vm_with(
+    c: &ShellState,
+    settings: &crate::settings_state::HsSettings,
+    engine: &EngineHsInput,
+    data: &DataPlane,
+) -> hm_contract::types::HsVM {
+    // 存档问题：四个存储 + settings（TS `storeIssuesOf` 同序）
+    let mut issues = data.store_issues.clone();
+    issues.extend(settings.issues.clone());
+    let integrations =
+        data.shell
+            .integrations
+            .hs_fields(crate::integrations::IntegrationsEnabled {
+                obs: settings.obs_enabled,
+                twitch: settings.twitch_enabled,
+                http_overlay: settings.http_overlay_enabled,
+            });
+    let obs_secret_issue = settings.obs_secret_issue;
+    let twitch_secret_issue = settings.twitch_secret_issue;
+    // ── 引擎侧的四项（`engine`，引擎锁内先取好）──
+    // （`arenaDraftMode` 不在这里：TS `buildState` 取的是 `arenaStore.draftMode()`，
+    //   即数据面那一份——引擎解析出的 `SetDraftMode` 经 `Stores::on_arena_event` 进的
+    //   正是它，两者同源而后者带历史。）
+    hm_contract::types::HsVM {
+        app_version: Some(env!("CARGO_PKG_VERSION").to_string()),
+        hs_path: Some(c.hs_install_dir.clone()).filter(|s| !s.is_empty()),
+        logs_dir: c.watcher_logs_dir.clone(),
+        scene: engine.scene.clone(),
+        process_running: c.hs_process_running,
+        process_detection_error: c.hs_process_detection_error.then_some(true),
+        log_config_changed: c.log_config_changed.then_some(true),
+        log_config_error: c.log_config_error.clone(),
+        // `hm_core::log::tail::log_ingest_error_text(watcher 降级, 本局解析异常)`；
+        // 引擎未装配时退回 `Ctx` 上那份（占位写入点）
+        log_ingest_error: engine
+            .log_ingest_error
+            .clone()
+            .or_else(|| c.log_ingest_error.clone()),
+        // 常驻循环健康度：状态页据 restarts 露出「追踪线程已重启 N 次」
+        loop_health: Some(data.loop_health.clone()),
+        update_available: c.update_available.clone(),
+        update_check_error: c.update_check_error.clone(),
+        update_source_configured: data.update_source_configured,
+        auto_launch_error: c.auto_launch_error.clone(),
+        pending_match_writes: data.pending_match_writes.clone(),
+        lost_matches: data.lost_matches.clone(),
+        store_issues: (!issues.is_empty()).then_some(issues),
+        obs_connected: integrations.obs_connected,
+        obs_foreign_recording: integrations.obs_foreign_recording,
+        obs_auth_error: integrations.obs_auth_error,
+        obs_secret_issue,
+        // TS `extraDeckWindowReady()` 不套 whenEnabled：没开面板就是 false
+        extra_deck_window_ready: Some(data.shell.extra_deck_window_ready),
+        twitch_connected: integrations.twitch_connected,
+        twitch_auth_error: integrations.twitch_auth_error,
+        twitch_secret_issue,
+        obs_remote_blocked: integrations.obs_remote_blocked,
+        http_overlay_ready: integrations.http_overlay_ready,
+        http_overlay_error: integrations.http_overlay_error,
+        http_overlay_token_reset: integrations.http_overlay_token_reset,
+        cloud_stats_updated_at: data.cloud_stats_updated_at,
+        cloud_stats_fetched_at: data.cloud_stats_fetched_at,
+        cloud_stats_stale_at: data.cloud_stats_stale_at,
+        mem_reader: engine
+            .mem_reader
+            .as_ref()
+            .map(|m| with_arena_deck_frame_stats(m, data.arena_deck_frame_stats.clone())),
+        hs_window: c.hs_window_vm.clone(),
+        arena_runs_total: (data.arena_runs_total > 0).then_some(data.arena_runs_total),
+        arena_season: Some(data.arena_season.clone()),
+        arena_offer: data.arena_offer.clone(),
+        arena_draft_mode: data.arena_draft_mode.clone(),
+        card_sets_degraded: data.card_sets_degraded.then_some(true),
+        catchup: engine.catchup.clone(),
+        // 炉石在跑却没有输出对局日志
+        logs_silent: c.onboard.hs_logs_silent.then_some(true),
+        // 设置里的自定义安装目录没被采用的原因码
+        hs_path_rejected: c.onboard.hs_path_reject.map(|r| r.code().into()),
+        // 本次启动「从备份恢复」的换入结论（渲染层首帧 toast 一次）
+        restore_notice: data.restore_notice.clone(),
+        // 地下竞技场输后重抽的整副排序
+        arena_redraft: data.arena_redraft.clone(),
+        // 离线快照模式 / 国服官网卡库兜底不可用（状态页「网络」行）
+        net_health: data.net_health.clone(),
+        // 日志摄入故障的结构化形态（渲染层按 i18n 拼句，诊断串只进悬停）
+        log_ingest_issues: (!engine.log_ingest_issues.is_empty())
+            .then(|| engine.log_ingest_issues.clone()),
+        // 注册失败的全部热键（设置页挂到各自那一行）
+        hotkey_register_failures: (!c.hotkey_register_failures.is_empty())
+            .then(|| c.hotkey_register_failures.clone()),
+    }
+}
