@@ -6,12 +6,12 @@
 //!
 //! - 「+N」展开 / 收起（`countersExpanded`，窗口里的会话记忆，换局复位）：宿主只给 `visible`（默认收起态露不露），
 //!   用户展开后渲染层全显；溢出数 = 该侧 `visible == false` 的枚数；锁定穿透时宿主已全给 `true`；
-//! - 哪个窗口画哪一侧（独立窗 `soloPanel`）、DOM 增量补丁（`countersPatchPlan`）、高度重测（`counterHostNeedsRefit`）。
+//! - 哪个窗口画哪一侧、DOM 更新与高度重测由渲染层负责。
 //!
-//! # 与规范的出入（照 TS 行为）
+//! # 登记顺序与默认显示上限
 //!
-//! `counters.ts` 的注释说徽章优先级是 turn > game > resource > tribe > card（规范 §6.6），但 TS 实现从未按小节
-//! 排序——`visibleCounters` 按 `COUNTER_SPECS` 的顺序出，「最多 6 枚」截的也是这个顺序。这里照 TS 行为。
+//! 徽章按 SPECIAL_COUNTER_IDS 的登记顺序生成，不按小节重新排序。
+//! 默认最多显示 6 枚时也按此顺序截取，小节类别不改变该顺序。
 
 use crate::game_type::is_battlegrounds_type;
 use crate::types::{
@@ -66,10 +66,10 @@ pub struct UnreachableCounter {
     pub side: CounterSide,
 }
 
-/// 每侧默认最多露出的枚数（规范 §6.6）；其余进「+N」。
+/// 每侧默认最多露出的枚数，其余进「+N」。
 const COUNTER_MAX_SHOWN: usize = 6;
 
-/// 本侧牌库张数不可知时的占位（TS `deck?.totalRemaining ?? 99`）：够大，不触发「≤ 6 / ≤ 3」两条阈值。
+/// 牌库张数未知时使用 99 作为显示判定占位，不触发 ≤ 6 或 ≤ 3 的危险阈值。
 const DECK_LEFT_UNKNOWN: i64 = 99;
 
 /// 克苏恩本体身材（Firestone CthunParser：DEFAULT + tag），`overlay/counters.ts` 的 `CTHUN_BASE_ATK/HP`。
@@ -81,10 +81,10 @@ const CEASELESS_BASE_COST: i64 = 100;
 /// 纳迦巨人基础费用。
 const NAGA_GIANT_BASE_COST: i64 = 20;
 
-/// 徽章区读的三项设置（TS 读 `state.settings.showCounters` / `.counterModes` / `.clickThroughLocked`）。
+/// 徽章区使用计数器开关、各计数器模式与锁定穿透设置。
 ///
 /// [`Default`] 是「计数器模块关、全 auto、未锁定」；`counter_modes` 里缺的 id 按 `auto` 读
-/// （TS `counterModes?.[id]?.[side]` 缺省即 auto）。
+/// 模式表缺少该 id 或侧时使用 auto。
 #[derive(Debug, Clone, PartialEq, Default)]
 pub struct BadgeSettings {
     /// 悬浮层模块「机制计数器」（关着时两侧都不出徽章）
@@ -125,7 +125,7 @@ impl BadgeSettings {
     }
 }
 
-/// 一帧的输入：本帧快照里徽章要读的字段（TS `visibleCounters` 的 `liveState()` 读点）。
+/// 本帧徽章判定需要的快照字段。
 #[derive(Debug, Clone, Copy)]
 pub struct BadgeInput<'a> {
     /// `state.counters`（无对局数据时 `None`：两侧都不出徽章）
@@ -217,7 +217,7 @@ impl<'a> BadgeInput<'a> {
     }
 }
 
-/// 本帧两侧要画的徽章：我方在前、对手在后，各侧按 [`crate::types::SPECIAL_COUNTER_IDS`] 的顺序（= TS `COUNTER_SPECS`）。
+/// 本帧两侧要画的徽章：我方在前、对手在后，各侧按 [`crate::types::SPECIAL_COUNTER_IDS`] 的顺序。
 ///
 /// 每侧逐个计数器：该侧不可得（单例 / 对手日志不可得）跳过 → 该侧施放结果丢失
 /// 或本局历史有缺口（`hidden_by_history_gap`）而这项按事件累计的跳过、连 Always 也不显示 → tracker 说
@@ -238,7 +238,7 @@ pub fn counter_badges(input: &BadgeInput<'_>) -> Vec<CounterBadgeVM> {
     out
 }
 
-/// 一侧的徽章（TS `visibleCounters(side)` + `counterShownCount` 的「前 6 枚」）。
+/// 一侧的徽章与默认可见数量；默认取登记顺序中的前 6 枚。
 fn side_badges(
     c: &CountersVM,
     input: &BadgeInput<'_>,
@@ -301,7 +301,7 @@ fn side_badges(
 }
 
 /// 只数「成功施放」的计数（反制与结果未知的都不计）：tracker 里经 `cast_count` 或施放目标算的都在这里
-/// （复审 H-40 补了虚空之魂、大法术、巨像、对角色施法）。
+/// 包括虚空之魂、大法术、巨像与对角色施法等累计量。
 fn reads_spell_results(id: SpecialCounterId) -> bool {
     use SpecialCounterId as C;
     matches!(
@@ -320,7 +320,7 @@ fn reads_spell_results(id: SpecialCounterId) -> bool {
     )
 }
 
-/// 复审 H-152（写法同 H-40 的 [`reads_spell_results`] 门）：本局历史有缺口时，按事件累计的计数
+/// 与 [`reads_spell_results`] 使用相同的历史完整性门：本局历史有缺口时，按事件累计的计数
 /// （[`reads_history`] 归 `Game` / `Turn` 的）连 Always 也不显示——缺口期间的事件没看到，数值只是下界；
 /// 读标签的不受影响，回合窗口类在缺口回合之后重新可信（[`HistoryGap::trusts`]）。两侧同一道门：缺口是整局的。
 fn hidden_by_history_gap(id: SpecialCounterId, gap: Option<HistoryGap>, turn: i64) -> bool {
@@ -346,7 +346,7 @@ struct Ctx<'a> {
     deck_left: i64,
 }
 
-/// 按侧取字段（TS `num` / `flag`：`side === 'mine' ? mine : opp`，缺省按 0 / false）。
+/// 按侧读取数值或布尔字段，缺省分别按 0 或 false。
 #[derive(Debug, Clone, Copy)]
 struct Pick {
     opp: bool,
@@ -361,17 +361,17 @@ impl Pick {
         }
     }
 
-    /// TS `num`（数值字段）。
+    /// 按侧读取数值字段。
     fn n(self, mine: i64, opp: i64) -> i64 {
         self.pick(mine, opp)
     }
 
-    /// TS `num` 读 B2-21 新机制字段（缺省即 0）。
+    /// 按侧读取可缺省的数值字段，缺省为 0。
     fn n_opt(self, mine: Option<i64>, opp: Option<i64>) -> i64 {
         self.pick(mine, opp).unwrap_or(0)
     }
 
-    /// TS `flag`（`*Synergy`，缺省即 false）。
+    /// 按侧读取协同标志，缺省为 false。
     fn on(self, mine: Option<bool>, opp: Option<bool>) -> bool {
         self.pick(mine, opp).unwrap_or(false)
     }
@@ -572,8 +572,8 @@ fn counter_spec(id: SpecialCounterId, c: &CountersVM, s: Pick, x: &Ctx<'_>) -> O
             s.on(c.my_secrets_synergy, c.opp_secrets_synergy),
             plain,
         ),
-        // TS 无此计数器（激活牌 DMF_109 / MIS_914 / TTN_088，HSJSON 256589）；历史有缺口时上游给 `None`，
-        // 整格不出、连 Always 也不显示（复审 B2-3 → H-111，口径同连击）
+        // 激活牌为 DMF_109 / MIS_914 / TTN_088（HSJSON 256589）；历史缺口时上游给 None，
+        // 整格隐藏，即使 Always 也不显示，与连击的未知状态一致。
         C::SecretsTriggered => card_counter(
             x,
             s.pick(c.my_secrets_triggered, c.opp_secrets_triggered)?,
@@ -778,7 +778,7 @@ fn counter_spec(id: SpecialCounterId, c: &CountersVM, s: Pick, x: &Ctx<'_>) -> O
             ),
             |v| format!("-{v}"),
         ),
-        // :1303 B2-21：字段缺省即 0
+        // 字段缺省为 0。
         C::Herald => card_counter(
             x,
             s.n_opt(c.my_herald, c.opp_herald),
@@ -1017,28 +1017,28 @@ fn counter_spec(id: SpecialCounterId, c: &CountersVM, s: Pick, x: &Ctx<'_>) -> O
                 c.opp_enemy_hero_hits_this_turn_synergy,
             ),
         ),
-        // 第十二轮 L2b：本局弃牌数是通用对局量，只在本侧有地狱公爵 / 鲜血女王时自动显示（Firestone `cards` 门控）
+        // 本局弃牌数是通用对局量，只在本侧有地狱公爵 / 鲜血女王时自动显示（Firestone `cards` 门控）
         C::Discarded => synergy_counter(
             x,
             s.n_opt(c.my_discarded, c.opp_discarded),
             s.on(c.my_discarded_synergy, c.opp_discarded_synergy),
             plain,
         ),
-        // 第十二轮 L2b：本局邪能法术施放数同上，只在本侧有贪婪的邪能钓鱼者时自动显示
+        // 本局邪能法术施放数同上，只在本侧有贪婪的邪能钓鱼者时自动显示
         C::FelSpells => synergy_counter(
             x,
             s.n_opt(c.my_fel_spells, c.opp_fel_spells),
             s.on(c.my_fel_spells_synergy, c.opp_fel_spells_synergy),
             plain,
         ),
-        // 第十二轮 L2b：雷弗拉尔本局打出次数；打出过（值 > 0）或牌在本侧即自动显示（Firestone 对手侧 0 不显示）
+        // 雷弗拉尔本局打出次数；打出过（值 > 0）或牌在本侧即自动显示（Firestone 对手侧 0 不显示）
         C::Renferal => card_counter(
             x,
             s.n_opt(c.my_renferal, c.opp_renferal),
             s.on(c.my_renferal_synergy, c.opp_renferal_synergy),
             plain,
         ),
-        // `card-support-questions.md` Q17 第 5b 批 / 第十二轮第 12 族：每张召唤动物伙伴的牌会召唤几个 =
+        // `card-support-questions.md` Q17：每张召唤动物伙伴的牌会召唤几个 =
         // 1 + 本局塔雅·陆行的战吼次数（同伊森德雷：VM 存次数，徽章写 n + 1）
         C::AnimalCompanion => card_counter(
             x,
@@ -1111,7 +1111,7 @@ fn fatigue(c: &CountersVM, s: Pick, x: &Ctx<'_>) -> Spec {
         // 任一方疲劳 > 0 或牌库 ≤ 6（fatigueAutoVisible），再按本侧收窄
         auto: fatigue_auto_visible(c.my_fatigue, c.opp_fatigue, x.deck_left)
             && (side > 0 || x.deck_left <= 6),
-        // 下次伤害 > 1 或**本侧**牌库 ≤ 3：坏消息（WP-4b #12：此前两侧都读我方牌库）
+        // 下次伤害 > 1 或**本侧**牌库 ≤ 3：坏消息（分别读取各侧牌库）
         danger: damage > 1 || x.deck_left <= 3,
     }
 }
@@ -1151,7 +1151,7 @@ fn abyssal_curse(c: &CountersVM, s: Pick, x: &Ctx<'_>) -> Option<Spec> {
     )
 }
 
-/// 「有数值或有协同」的卡牌专属计数（TS `cardCounter`，Auto = `cardSpecificCounterAuto`）。
+/// 卡牌专属计数：auto 在有数值或协同时显示。
 fn card_counter(x: &Ctx<'_>, n: i64, synergy: bool, value: fn(i64) -> String) -> Option<Spec> {
     shown(
         UiText::raw(value(n)),
@@ -1159,7 +1159,7 @@ fn card_counter(x: &Ctx<'_>, n: i64, synergy: bool, value: fn(i64) -> String) ->
     )
 }
 
-/// 只有协同卡才自动显示（TS `synergyCounter`，Auto = `synergyOnlyAuto`，Firestone `cards` 门控）。
+/// 仅有协同卡时自动显示，使用 Firestone cards 白名单门控。
 ///
 /// 亡语召唤数、随从法力、英雄技能次数、龙、法术学派这五枚通用对局量也按此门控（用户 2026-11-08 09:15 裁定
 /// （线程 C 转达））：数值照算，自动档只在「这一方有相关卡」时亮——我方看牌表 / 手牌 / 已打出，对手只看已公开的牌
@@ -1169,7 +1169,7 @@ fn synergy_counter(x: &Ctx<'_>, n: i64, synergy: bool, value: fn(i64) -> String)
     shown(UiText::raw(value(n)), synergy_only_auto(x.bg, synergy))
 }
 
-/// TS 工厂的默认 `format = String`。
+/// 默认数值文本使用整数字符串。
 fn plain(n: i64) -> String {
     n.to_string()
 }
@@ -1243,7 +1243,7 @@ fn kindred_text(races: Option<&[String]>, schools: Option<&[String]>) -> UiText 
 fn badge(id: SpecialCounterId, side: CounterSide, spec: Spec, visible: bool) -> CounterBadgeVM {
     let label = UiText::key(format!("counter.{}", id.as_str()));
     // 悬停详情 = `counterBadgeTitle(label, value, tOr('counterTip.<id>', ''))`：`标签 · 数值\n解释`。每个 id 两份
-    // 字典都有解释文案；万一缺键，解释段渲染成空串（TS 那时连换行一起省掉，这里会剩一个结尾换行）
+    // 缺少解释字典键时，解释段为空串；与前段连接后仍保留结尾换行。
     let tip = UiText::join(
         vec![
             UiText::join(vec![label.clone(), spec.text.clone()], " · "),
@@ -1356,9 +1356,8 @@ fn played_this_turn_visible(in_game: bool, played: i64) -> bool {
     in_game && played > 0
 }
 
-/// TS 用例平移：期望值逐条取自 `src/test/overlayCounters.test.ts`（纯函数）、`overlayHudDom.test.ts`（徽章行为）、
-/// `overlayR7Dom.test.ts`「IR2-F-13」（最多 6 枚）、`sharedModules.test.ts`「IR-G3-02」（三态 / 侧可得 / 登记齐全），
-/// 用例名写明出处。文案用本模块的 `render` 按 `UiText` 规则渲染（字典给几条中文示意）。
+/// 徽章判定与文案回归：默认上限、三态、侧可用性与登记完整性。
+/// 文案通过本模块 render 按 UiText 规则渲染；不将这些纯函数用例称为 DOM 验收。
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -1706,7 +1705,7 @@ mod tests {
 
     /* ───────────── 纯函数 ───────────── */
 
-    /// overlayCounters「playedThisTurnVisible：只在对局中且出过牌时显示」。
+    /// 本回合出牌计数只在对局中且出过牌时显示。
     #[test]
     fn played_this_turn_visible_only_in_game_with_plays() {
         assert!(played_this_turn_visible(true, 2));
@@ -1718,7 +1717,7 @@ mod tests {
         assert!(!played_this_turn_visible(false, 0));
     }
 
-    /// overlayCounters「menagerie / 卡牌专属 auto 显隐」（英雄技能次数已不再按「用过才显」，见
+    /// 种族组合与卡牌专属 auto 显隐（英雄技能次数不按“用过才显”，见
     /// `five_match_counters_show_only_with_a_related_card`）。
     #[test]
     fn menagerie_and_card_counter_autos() {
@@ -1746,15 +1745,15 @@ mod tests {
         assert_eq!(fatigue_next_damage(4), 5);
     }
 
-    /// overlayCounters「本回合计数后缀 / 场面攻血 / 法力与武器行」的计数器部分（场面攻血 / 法力 / 武器行
-    /// 不是计数徽章，归 O-01 / O-02）。
+    /// 本回合计数的后缀（场面攻血 / 法力 / 武器行
+    /// 不属于计数徽章，由场面与持续物视图覆盖）。
     #[test]
     fn counter_turn_suffix_only_brackets_this_turn() {
         assert_eq!(counter_turn_suffix(8, 0), "8");
         assert_eq!(counter_turn_suffix(8, 2), "8 (2)");
     }
 
-    /// overlayCounters「2026-09 扩充计数器 Auto 口径与徽章文案」。
+    /// 各计数器的 auto 显隐与徽章文案。
     #[test]
     fn extended_counter_autos_and_labels() {
         assert!(synergy_only_auto(false, true));
@@ -1782,7 +1781,7 @@ mod tests {
 
     /* ───────────── 徽章行为 ───────────── */
 
-    /// overlayHudDom「计数徽章：疲劳危险色按各自牌库判断」：我方牌库只剩 2 张、对手 30 张，
+    /// 疲劳危险色按各自牌库判断：我方牌库只剩 2 张、对手 30 张，
     /// 只有我方那枚是危险色；反过来亦然。两侧都设 always 才比得出同一帧里两枚上色不同。
     #[test]
     fn fatigue_danger_follows_each_sides_own_deck() {
@@ -1829,7 +1828,7 @@ mod tests {
         assert!(find(&b, C::Fatigue, OPP).is_none());
     }
 
-    /// overlayHudDom「深渊诅咒接上协同门控」：有标签但当前为 0，靠协同亮出来；缺标签整侧隐藏，
+    /// 深渊诅咒协同门控：有标签但当前为 0 时可因协同显示；缺标签则整侧隐藏，
     /// 协同不得凭空造一个 0。
     #[test]
     fn abyssal_curse_synergy_gate_needs_the_tag() {
@@ -1865,7 +1864,7 @@ mod tests {
         );
     }
 
-    /// overlayHudDom「B2-21 新机制（兆示 / 延系 / 拉法姆）按协同出现，字段缺省按 0 / 空读」。
+    /// 兆示、延系与拉法姆按协同显示，字段缺省按 0 或空读。
     #[test]
     fn b2_21_herald_kindred_rafaam() {
         let dict = [("race.BEAST", "野兽"), ("school.FIRE", "火焰")];
@@ -1916,7 +1915,7 @@ mod tests {
         assert_eq!(mine_text(&b, C::MinionMana), "0/30");
     }
 
-    /* ───────────── overlayR7Dom.test.ts「IR2-F-13」：默认最多 6 枚 ───────────── */
+    /* ───────────── 默认最多 6 枚 ───────────── */
 
     /// 9 枚 always 的我方计数器：默认收起态只露前 6 枚（按计数器表顺序），其余计入「+N」；锁定穿透时全露。
     #[test]
@@ -1966,7 +1965,7 @@ mod tests {
         assert!(b[first_opp..].iter().all(|x| x.side == OPP));
     }
 
-    /* ───────────── sharedModules.test.ts「IR-G3-02」 ───────────── */
+    /* ───────────── 三态与侧可用性 ───────────── */
 
     /// 每个计数器恰好登记一条规格——全 Always、深渊诅咒有标签、连击与奥秘触发有数时，我方 57 枚按 id 表
     /// 顺序一枚不缺，对手侧 54 枚（去掉单例与对手不可得的三项）。
@@ -2002,7 +2001,7 @@ mod tests {
         }
     }
 
-    /// IR-G3-02 三态：never 压过 auto=true；always 连 0 也显示（零值降级）；模式表缺这一格按 auto。
+    /// 三态：never 压过 auto=true；always 连 0 也显示（零值降级）；模式表缺这一格按 auto。
     /// 英雄技能次数的 auto 要本侧有相关卡，两侧都给协同位。
     #[test]
     fn never_beats_auto_and_always_shows_zero() {
@@ -2029,7 +2028,7 @@ mod tests {
         assert!(find(&b, C::MaxResources, OPP).is_none());
     }
 
-    /// 模式表缺这一格（TS `counterModes?.[id]?.[side]` 为 undefined）按 auto：与写明 auto 同结果。
+    /// 模式表缺项按 auto：与显式 auto 得到相同结果。
     #[test]
     fn missing_mode_reads_as_auto() {
         let mut fx = Fx::new();
@@ -2042,7 +2041,7 @@ mod tests {
         assert!(find(&implicit, C::HeroPower, MINE).is_some());
     }
 
-    /// 计数器模块关着、或本帧没有 counters：两侧都不出（TS `visibleCounters` 开头两个早退）。
+    /// 计数器模块关闭或本帧无 counters 时，两侧都不显示。
     #[test]
     fn module_off_or_no_counters_yields_nothing() {
         let mut fx = Fx::new().all_always();
@@ -2506,7 +2505,7 @@ mod tests {
         assert_eq!(super::leyline_text(0, 0, 0), "0");
     }
 
-    /// 第十二轮 L2b：弃牌数与邪能法术数是通用对局量，有数没协同不自动显示、有协同才出（0 也出）；雷弗拉尔打出过就出，
+    /// 弃牌数与邪能法术数是通用对局量，有数没协同不自动显示、有协同才出（0 也出）；雷弗拉尔打出过就出，
     /// 对手没打出过也没亮出过则不出。
     #[test]
     fn r12_discarded_fel_spells_and_renferal_badges() {

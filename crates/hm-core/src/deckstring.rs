@@ -3,23 +3,20 @@
 //! 格式：`base64( 0x00, varint version, varint format, heroes[], x1 卡列表, x2 卡列表,
 //! (dbfId,count) 列表, 可选备牌区 )`。参考 HearthSim 社区对格式的公开描述。
 //!
-//! **错误消息是契约**：ipc 层按消息文本分流，金标 `fixtures/golden/deckstring/invalid.json`
-//! 逐条锁住。[`crate::deckstring::DeckstringError`] 的 `Display` 与 TS `throw new Error(...)` 的文本逐字相同。
-//!
-//! TS 的 `VarintWriter` 早期用 `n >>> 0` 截断（D-11 已修）；Rust 侧一律走 `u64`，
-//! 天然没有 32 位截断问题，范围检查仍按 TS 的 `MAX_VARINT` 口径显式做。
+//! 错误消息属于对外契约，IPC 会按文本分流，金标 invalid.json 锁定这些消息。
+//! Varint 使用 u64 累积，并通过 MAX_VARINT 显式检查范围，不做 32 位截断。
 
 use serde::{Deserialize, Serialize};
 use std::borrow::Cow;
 use std::sync::OnceLock;
 
-/* ───────────────────────── 解析安全上限（照抄 TS） ───────────────────────── */
+/* ───────────────────────── 解析安全上限 ───────────────────────── */
 
 /// 解码后字节数上限（真实卡组码通常 <300 字节）。
 const MAX_DECKSTRING_BYTES: usize = 8192;
 /// 在 base64 解码前限制文本长度，避免先分配超大缓冲区再检查。
 ///
-/// TS：`Math.ceil(MAX_DECKSTRING_BYTES / 3) * 4`。
+/// 上限按完整三字节组换算为 base64 文本长度。
 const MAX_DECKSTRING_CHARS: usize = MAX_DECKSTRING_BYTES.div_ceil(3) * 4;
 /// 分享文本在按行切分前限制总长。
 const MAX_SHARE_TEXT_CHARS: usize = 256 * 1024;
@@ -54,7 +51,7 @@ pub struct DeckDefinition {
     pub sideboards: Vec<SideboardCard>,
 }
 
-/// 编解码失败原因。`Display` 文本 = TS `Error.message`，是对外契约。
+/// 编解码失败原因；Display 文本属于对外错误契约。
 #[derive(Debug, Clone, PartialEq, Eq, thiserror::Error)]
 pub enum DeckstringError {
     #[error("deckstring: invalid base64")]
@@ -120,7 +117,7 @@ fn b64_value(c: u8) -> Option<u32> {
 
 /// 解码去掉尾部 `=` 后的 base64 文本；非法字符或非法余数返回 `None`。
 ///
-/// 对应 Node `Buffer.from(s, 'base64')` 在已通过 TS 侧正则与长度校验后的行为。
+/// 解码已通过形状与长度校验的 base64 文本。
 fn b64_decode(body: &[u8]) -> Option<Vec<u8>> {
     if body.len() % 4 == 1 {
         return None;
@@ -139,7 +136,7 @@ fn b64_decode(body: &[u8]) -> Option<Vec<u8>> {
     Some(out)
 }
 
-/// 标准 base64（带 `=` 补位），等价于 Node `buf.toString('base64')`。
+/// 标准 base64 编码，使用等号补位。
 fn b64_encode(bytes: &[u8]) -> String {
     let mut out = String::with_capacity(bytes.len().div_ceil(3) * 4);
     for chunk in bytes.chunks(3) {
@@ -163,7 +160,7 @@ fn b64_encode(bytes: &[u8]) -> String {
     out
 }
 
-/// TS 的 `/^[A-Za-z0-9+/]+={0,2}$/`（手写，免得为一条常量正则拉运行期开销）。
+/// 非空 base64 字符串，末尾允许 0 到 2 个等号补位；直接扫描字符。
 fn is_base64_shape(s: &str) -> bool {
     let b = s.as_bytes();
     let pad = b.iter().rev().take_while(|&&c| c == b'=').count();
@@ -200,7 +197,7 @@ impl<'a> VarintReader<'a> {
         Ok(b)
     }
 
-    /// 与 TS `readVarint` 逐条件对应：5 字节上限、溢出检查、非规范尾字节检查。
+    /// 读取 varint，检查五字节上限、溢出与非规范尾字节。
     fn read_varint(&mut self) -> Result<u64> {
         let mut result: u64 = 0;
         let mut multiplier: u64 = 1;
@@ -242,7 +239,7 @@ impl VarintWriter {
         self.bytes.push(n);
     }
 
-    /// TS 早期 `n >>> 0` 会把 dbfId 4294967301 静默截断成 5；这里显式拒绝越界。
+    /// 显式拒绝越界，避免将大于 32 位的 dbfId 截断成另一张卡。
     fn write_varint(&mut self, n: i64) -> Result<()> {
         if n < 0 || n as u64 > MAX_VARINT {
             return Err(DeckstringError::VarintOutOfRange(n));
@@ -277,9 +274,9 @@ fn strip_format_characters(text: &str) -> Cow<'_, str> {
 /// 解码卡组码。去掉格式控制字符并 `trim`，再校验 base64 和逐段读 varint。
 ///
 /// # Errors
-/// 见 [`DeckstringError`]；每个变体对应 TS 的一条 `throw`。
+/// 失败通过 [`DeckstringError`] 返回，消息由其 Display 定义。
 pub fn decode_deckstring(code: &str) -> Result<DeckDefinition> {
-    // TS 用 UTF-16 code unit 数做长度判定，这里照做（纯 ASCII 码两者相同）。
+    // 长度按 UTF-16 码元计算；对纯 ASCII 码与字节数相同。
     if code.encode_utf16().count() > MAX_DECKSTRING_CHARS {
         return Err(DeckstringError::TooLong);
     }
@@ -296,7 +293,7 @@ pub fn decode_deckstring(code: &str) -> Result<DeckDefinition> {
     }
     let body = cleaned.trim_end_matches('=');
     let buf = b64_decode(body.as_bytes()).ok_or(DeckstringError::InvalidBase64)?;
-    // TS 把 buf 重新编码回 base64 再与原文（去尾 `=`）比对，借此拒绝非规范补位。
+    // 重新编码后与去掉尾等号的输入比较，拒绝非规范补位。
     let canonical = b64_encode(&buf);
     if canonical.trim_end_matches('=') != body {
         return Err(DeckstringError::InvalidBase64);
@@ -358,7 +355,7 @@ pub fn decode_deckstring(code: &str) -> Result<DeckDefinition> {
             let mut sb = SideboardAcc::default();
             let s1 = read_list_length(&mut r, MAX_LIST_ENTRIES)?;
             for _ in 0..s1 {
-                // 参数求值顺序与 TS 的从左到右一致：先 card 后 owner。
+                // 按从左到右的顺序读取，先 card 后 owner。
                 let card = to_i64(r.read_varint()?);
                 let owner = to_i64(r.read_varint()?);
                 sb.add(card, owner, 1)?;
@@ -578,7 +575,7 @@ pub fn encode_deckstring(def: &DeckDefinition) -> Result<String> {
 ///
 /// 解不出码时返回 `None`，调用方回退原始 `deckCode`。
 ///
-/// 产物与 TS `JSON.stringify([format, heroes, cards, sideboards])` 逐字符相同
+/// 指纹是 [format, heroes, cards, sideboards] 的紧凑 JSON；
 ///（备牌区对象键序固定为 `card` / `owner` / `count`）。
 #[must_use]
 pub fn deck_list_fingerprint(code: Option<&str>) -> Option<String> {
@@ -628,7 +625,7 @@ pub fn extract_deckstring(text: &str) -> Option<String> {
         if t.is_empty() || t.starts_with('#') {
             continue;
         }
-        // TS 的 /^[A-Za-z0-9+/=]{16,}$/
+        // 只接受至少 16 个 base64 字母、数字、加号、斜线或等号。
         if t.len() >= 16
             && t.bytes()
                 .all(|c| c == b'=' || c == b'+' || c == b'/' || c.is_ascii_alphanumeric())
@@ -699,7 +696,7 @@ pub fn clipboard_deck_if_changed(
 /// 基础英雄 cardId（职业 → `HERO_NN`），供战绩导入对手卡组等编码路径使用；反方向（`HERO_NN` → 职业）也只查这一张，
 /// 如竞技场英雄卡在卡库未就绪时的职业兜底（hm-data `arena_hero_card_class`）。
 ///
-/// 顺序与 TS 对象字面量一致。
+/// 按基础英雄编号登记各职业。
 pub const BASIC_HERO_CARD_ID: [(&str, &str); 11] = [
     ("WARRIOR", "HERO_01"),
     ("SHAMAN", "HERO_02"),
@@ -723,9 +720,9 @@ pub fn basic_hero_card_id(klass: &str) -> Option<&'static str> {
         .map(|(_, v)| *v)
 }
 
-/// 职业 → 基础英雄 dbfId；`lookup` 由卡库提供（TS 里是 `(cardId) => { dbfId? }`）。
+/// 根据职业查询基础英雄 dbfId，lookup 由卡库提供。
 ///
-/// `dbfId` 为 0 视同缺失（照抄 TS 的 `if (!dbf)` 假值判定）。
+/// dbfId 为 0 时视为缺失。
 pub fn hero_dbf_for_class(
     klass: Option<&str>,
     lookup: impl Fn(&str) -> Option<i64>,
@@ -837,7 +834,7 @@ mod tests {
         assert_eq!(back.sideboards, def.sideboards);
     }
 
-    /// IR-G-04（A3-07 的兄弟路径）：剪贴板里是当前卡组的另一种写法（游戏收藏复制的官方码、
+    /// 剪贴板是同一牌表的另一种编码时，例如官方码、
     /// 旧码缺尾 0x00、备牌排序不同）时不弹「剪贴板卡组」横幅——按牌表指纹比，不按码文本。
     #[test]
     fn clipboard_ignores_the_same_list_written_differently() {
@@ -872,7 +869,7 @@ mod tests {
         assert_eq!(d.cards.iter().map(|(_, n)| *n).sum::<i64>(), 30);
     }
 
-    /// 基础英雄表与组卡器职业表（`deck_rules::BUILDER_CLASSES`，M-05 单源）同集同序：职业下拉里的每一项
+    /// 基础英雄表与组卡器职业表（`deck_rules::BUILDER_CLASSES`）同集同序：职业下拉里的每一项
     /// 都有基础英雄 cardId，编码时 `hero-dbf-for-class` 不会因为表里缺职业而回 `heroMissing`。
     #[test]
     fn basic_hero_table_follows_builder_classes() {

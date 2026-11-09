@@ -1,41 +1,14 @@
-//! 卡库查询接口（规格 §1）。
+//! 卡库查询接口：`hm-core` 通过 [`CardsDb`] 获取卡牌与候选池，不在此执行 IO。
+//! 生产实现由 `hm-data` 提供；测试可使用 `crate::test_support::MapCardsDb`。
 //!
-//! `hm-core` 不做 IO，对卡库的全部需求收口在 [`CardsDb`] 这一个 trait 上，由 `hm-data`
-//! 实现。测试里用内存实现（`hm-golden::cards_fixture`）即可。
+//! 单卡查询借用 [`crate::cards_db::CardData`]，包含状态机需要的职业、种族、机制与符文等字段；
+//! [`crate::cards_db::CardData::to_lite`] 只在需要渲染卡面时投影。精确 id 查询与别名回退查询不可互换。
+//! 衍生关系由 [`crate::cards_db::RelatedGroups`] 区分母卡和衍生物；生成池使用
+//! [`crate::cards_db::pool_filter::GenPoolFilter`] 声明过滤条件。
 //!
-//! # 契约变更（合并时定案）
-//!
-//! P0-A 的骨架让 `get_by_alias` / `get_by_dbf` 返回 [`crate::types::CardLiteVM`]。
-//! `CardLiteVM` 是**渲染契约**（`hm_core::types`，TS 由它生成），只有 9 个字段；而 TS 侧
-//! `CardsDb.get*` 返回的是 `archive/electron-ts:src/main/cards.ts` 的 `CardData`（21 个字段），tracker
-//! 逐事件路径要读其中的 `dbfId` / `cardClass` / `classes` / `races` / `spellSchool` /
-//! `runeCost` / `set` / `collectible` —— 这些在 `CardLiteVM` 里根本不存在，
-//! 骨架签名无法支撑状态机。据此：
-//!
-//! - 新增 [`crate::cards_db::CardData`]（= TS `CardData` 的逐字段翻译）与
-//!   [`crate::cards_db::RuneCost`]；
-//! - `get_by_alias` / `get_by_dbf` 改返回 `Option<&CardData>`（TS 返回的是索引里的对象引用，
-//!   不是拷贝；返回 `&` 才不会让每次查表都克隆七个 `String`）；
-//! - 新增 `get`（TS 的精确 id 查表，与 `get_by_alias` 的别名回退是两套语义，调用点逐处区分）；
-//! - `related_groups_of` 改返回 [`crate::cards_db::RelatedGroups`]（TS：`{ parents, tokens }`），
-//!   原 `Vec<Vec<String>>` 与 TS 形状对不上；
-//! - `secrets_of_class` 增加 `format` 参数并返回 `Vec<CardData>`（TS 同名方法的签名）；
-//! - `special_pool_key` 改取一组候选 id（TS：`specialPoolKey(ids: readonly string[])`），
-//!   新增 `pool_looks_like_dark_gifts`；
-//! - `name_of` 改返回 `String`（TS 查不到时回落 cardId 本身，不返回 `undefined`）。
-//!
-//! `collectible_pool` 的签名已重整成 TS 的
-//! `collectiblePool(filter: GenPoolFilter, format, klass?) -> CardData[]`（`GenPoolFilter`
-//! 在 [`crate::cards_db::pool_filter`]）。
-//!
-//! # 战棋随从池
-//!
-//! [`crate::cards_db::CardData`] 已含 `races` / `tech_level` / `bg_pool` / `attack` / `health`，
-//! 战棋单卡直接查 `get`、就地借字段（不先投影成 [`crate::cards_db::BgCard`]，免得多一次克隆）；
-//! [`crate::cards_db::CardData::to_bg_card`] 只在分桶建池时用。
-//! trait 上只留 `bg_minions_by_tier`：
-//! 它要按酒馆等级分桶、按 `cost → 卡名` 排序，还要缓存（调用方按
-//! [`crate::cards_db::BgMinionPool`] 的 `Arc` 身份判缓存命中），没法从单卡查询推出来。
+//! 战棋单卡可直接借用 `CardData` 字段，分桶建池时才用 [`crate::cards_db::CardData::to_bg_card`]。
+//! [`CardsDb::bg_minions_by_tier`] 按酒馆等级分桶、按费用与卡名排序；
+//! 调用方按 [`crate::cards_db::BgMinionPool`] 的 `Arc` 身份识别可复用的池。
 
 use std::sync::Arc;
 
@@ -56,14 +29,14 @@ pub struct RuneCost {
 
 /// 卡库里的一张牌。
 ///
-/// 字段名按 TS 同名字段转写；`type` 是 Rust 关键字，改名 `card_type`。
+/// 卡面类型存入 `card_type`，避免使用 Rust 关键字 `type`。
 #[derive(Debug, Clone, PartialEq, Default)]
 pub struct CardData {
     pub id: String,
     pub dbf_id: i64,
     pub name: String,
     pub cost: i64,
-    /// TS `type`
+    /// 卡面类型，如随从、法术或武器。
     pub card_type: Option<String>,
     pub rarity: Option<String>,
     /// HearthstoneJSON `elite`（传说边框），只在稀有度缺失时保留。
@@ -109,7 +82,7 @@ impl CardData {
         }
     }
 
-    /// 是否带某机制（TS `card.mechanics?.includes(m)`）。
+    /// 机制列表中是否包含给定名称；缺列表时为否。
     #[must_use]
     pub fn has_mechanic(&self, mechanic: &str) -> bool {
         self.mechanics
@@ -123,7 +96,7 @@ impl CardData {
         matches_minion_race(self.races.as_deref().unwrap_or_default(), race)
     }
 
-    /// 转成渲染契约的最小卡牌形状（TS `cardDetailsLite` 同口径：缺攻血/关键词不占位）。
+    /// 投影成渲染卡面；缺攻血、缺机制或空机制列表不占位。
     #[must_use]
     pub fn to_lite(&self) -> CardLiteVM {
         CardLiteVM {
@@ -134,7 +107,7 @@ impl CardData {
             rarity: self.rarity.clone(),
             attack: self.attack,
             health: self.health,
-            // TS `cardDetailsLite`：`c.mechanics && c.mechanics.length > 0` 才展开，
+            // 只保留非空机制列表，
             // 空表与缺省一样不占位（否则金标里会多出 `"mechanics":[]`）。
             mechanics: self.mechanics.clone().filter(|m| !m.is_empty()),
             pos: None,
@@ -170,7 +143,7 @@ impl From<&CardData> for BgCard {
     }
 }
 
-/// `CardsDb.relatedGroupsOf` 的返回形状（TS：`{ parents: CardData[]; tokens: CardData[] }`）。
+/// 相关卡组：分别列出母卡和衍生物。
 #[derive(Debug, Clone, Default, PartialEq)]
 pub struct RelatedGroups {
     /// 会产生这张牌的母卡。
@@ -179,7 +152,7 @@ pub struct RelatedGroups {
     pub tokens: Vec<CardData>,
 }
 
-/// TS `CardPoolFormat`：奥秘候选 / 生成池的格式裁剪档。
+/// 奥秘候选与生成池的格式裁剪档。
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
 pub enum CardPoolFormat {
     /// 只取标准合法系列。
@@ -257,11 +230,11 @@ const CARD_CLASSES: [(i64, &str); 12] = [
     (14, "DEMONHUNTER"),
 ];
 
-/// 战棋追踪读到的卡面（[`CardData`] 的战棋子集）。
+/// 战棋追踪读到的卡面（[`crate::cards_db::CardData`] 的战棋子集）。
 ///
 /// 战棋侧只用得到 `races` / `tech_level` / 攻血这几项，且随从池要按等级分桶后整桶
-/// 长期持有（[`BgMinionPool`]）；存整张 [`CardData`] 会把 `mechanics`
-/// 等构筑字段一起拖进池里。保留这个投影结构，由 [`CardData::to_bg_card`] 产出。
+/// 长期持有（[`crate::cards_db::BgMinionPool`]）；存整张 [`crate::cards_db::CardData`] 会把 `mechanics`
+/// 等构筑字段一起拖进池里。保留这个投影结构，由 [`crate::cards_db::CardData::to_bg_card`] 产出。
 #[derive(Debug, Clone, Default, PartialEq, Eq)]
 pub struct BgCard {
     /// `CardData.id`
@@ -383,10 +356,9 @@ pub struct AssembleCardPool {
     pub donors: IndexMap<String, i64>,
 }
 
-/// 战棋随从池：酒馆等级 → 该档随从，**组内序即 TS `bgMinionsByTier` 的 `cost → 卡名` 序**。
+/// 战棋随从池：酒馆等级 → 该档随从，组内按费用、卡名排序。
 ///
-/// 用 [`Arc`] 传出而不是每次重建：TS 侧 `bgMinionsByTier()` 带缓存，调用方
-/// （`BgOps::bg_pool_vm`）按 `Map` 身份判定缓存命中；Rust 侧对应 [`Arc::ptr_eq`]。
+/// 用 [`Arc`] 共享缓存结果，调用方通过 [`Arc::ptr_eq`] 判断是否为同一池。
 pub type BgMinionPool = Arc<IndexMap<i64, Vec<BgCard>>>;
 
 /// hm-core 对卡库的唯一需求面。
@@ -395,8 +367,7 @@ pub type BgMinionPool = Arc<IndexMap<i64, Vec<BgCard>>>;
 pub trait CardsDb: Send + Sync {
     /// 按精确 cardId 取卡。
     ///
-    /// **与 [`CardsDb::get_by_alias`] 不是同义词**：TS 在 41 处调用点逐处区分了两者，
-    /// `get` 不做 `CORE_`/`VAN_` 回退，翻译时不得互换。
+    /// 与 [`CardsDb::get_by_alias`] 不同：`get` 不做 `CORE_` / `VAN_` 回退，调用时不可互换。
     fn get(&self, card_id: &str) -> Option<&CardData>;
 
     /// 按 cardId 取卡，精确 id 优先，再试剥 `CORE_`/`VAN_` 与复刻前缀。
@@ -411,14 +382,7 @@ pub trait CardsDb: Send + Sync {
     /// 某职业的全部可收藏奥秘（奥秘助手候选池）；与生成池一样排除不可生成系列。
     fn secrets_of_class(&self, class: &str, format: CardPoolFormat) -> Vec<CardData>;
 
-    /// 生成 / 发现池（TS `CardsDb.collectiblePool(filter, format, klass?)`）。
-    ///
-    /// **契约变更**：阶段 0 的骨架签名是
-    /// `collectible_pool(format: Option<i64>) -> Vec<String>`（只按格式裁剪、返回 id），
-    /// 唯一的消费者 `dynamicRelated` 的生成池支要的却是
-    /// 「按 [`GenPoolFilter`] 裁剪后的整张卡」。hm-data 当时把真实现放在
-    /// `hm_data::cards::db::CardsDb::collectible_pool_filtered` 上等签名收口，
-    /// 现在连调用点一起改过来。
+    /// 生成 / 发现池：按 [`GenPoolFilter`]、赛制与可选职业筛选，返回完整卡面。
     ///
     /// 口径（实现方必须一致，`crates/hm-golden/tests/cards_db_parity.rs` 对拍）：
     /// 可收藏、格式合法、`card_matches_gen_pool(card, filter, klass)`；普通随机生成池
@@ -479,7 +443,7 @@ pub trait CardsDb: Send + Sync {
         None
     }
 
-    /// 卡牌职业（中立为 `NEUTRAL`）。TS：`getByAlias(cardId)?.cardClass`。
+    /// 通过别名查询取得卡牌职业；中立为 `NEUTRAL`。
     fn class_of(&self, card_id: &str) -> Option<String>;
 
     /// 是否噩梦礼品（DARK_GIFTS）。

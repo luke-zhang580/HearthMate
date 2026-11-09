@@ -1,15 +1,14 @@
-//! IPC 返回形状（D-1 / S7「IPC 返回值类型化」）的宿主侧派生。
+//! IPC 返回形状的宿主侧派生。
 //!
-//! 形状本身定义在 [`hm_contract::ipc`]（纯类型 crate，2026-09-24 WASM 重写批 0 从本模块抽出），调用方直接从那里引。
-//! 带业务计算的构造留在本 crate：渲染层（`hm-ui`，wasm32）只收宿主算好的成品，不依赖这些派生逻辑。
+//! 契约类型定义在 [`hm_contract::ipc`]；本模块保留归档摘要等业务派生计算。
+//! 渲染层接收宿主计算的结果，不依赖这些派生逻辑。
 
 use hm_contract::ipc::ArchiveSummaryReply;
 use indexmap::IndexMap;
 
 use crate::types::MatchSummaryBucket;
 
-/// `get-archive-summary` 的返回：由归档索引的 `total`（含战棋）与 `months`（非战棋）派生其余字段
-/// （原 `ArchiveSummaryReply::from_index`；类型迁到 `hm-contract` 后派生留在这里）。
+/// `get-archive-summary` 的返回：由归档索引的 `total`（含战棋）与 `months`（非战棋）派生其余字段。
 ///
 /// `months` 按键升序重排（`YYYY-MM` 的字典序即时间序；索引按归档写入顺序插键，恢复旧备份后
 /// 不保证有序）。战棋局数按差值算，索引不自洽（`months` 之和大于 `total`）时记 0，不出负数。
@@ -29,7 +28,7 @@ pub fn archive_summary_from_index(
         months,
         first_month,
         last_month,
-        // r10 补缺的展示投影（总胜率 / 胜负平合计 / 按月条）由 hm-data `matches::panels::attach_archive_views`
+        // 展示投影（总胜率 / 胜负平合计 / 按月条）由 hm-data `matches::panels::attach_archive_views`
         // 在 `get-archive-summary` 回包上附，这里只派生索引两项
         rate: None,
         non_bg_wl: None,

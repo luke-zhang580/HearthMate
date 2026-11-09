@@ -1,22 +1,10 @@
-//! 专用计数器 id 表与 Auto/Always/Never 模式。
+//! 专用计数器的设置清洗与 Auto / Always / Never 显隐规则。
 //!
-//! TS 侧 `SPECIAL_COUNTER_IDS` 是 `SpecialCounterId` 的唯一定义源；Rust 侧两者都在
-//! [`crate::types`]（P0-A 契约），本模块只补设置清洗。id 的字符串往返（`as_str` / `from_key`）
-//! 随类型迁到 `hm-contract`（2026-09-24，孤儿规则要求 inherent impl 与类型同 crate），调用写法不变。
-//!
-//! WASM 批 4 起悬浮层计数徽章由宿主判定（[`crate::counters::badges`]），渲染层原先独享的几条口径随之移到这里。「侧可显」与
-//! 「小节分组」两张表的**唯一定义**在 `hm_contract::counters_ui`（设置页 `hm-ui` 与宿主 `set-ui-mode` 都直接调）：
-//! 本模块重导出 [`crate::counters::counter_side_available`]，[`crate::counters::counter_tone`] 由
-//! `counters_ui::counter_section` 一一映射（此前两边各抄一份、互不对拍）：
-//!
-//! | TS（`src/shared/counters.ts`） | Rust |
-//! | --- | --- |
-//! | `shouldShowCounter`（三态：never 压过一切、always 显示 0、auto 交给协同判定） | [`crate::counters::should_show_counter`] |
-//! | `SINGLETON_COUNTER_IDS` / `OPP_UNAVAILABLE_COUNTER_IDS` / `counterSideAvailable` | [`crate::counters::counter_side_available`]（= `counters_ui` 那一份） |
-//! | `CounterTone` / `SPECIAL_COUNTER_TONE`（设置页五小节 = 悬浮层徽章分组） | [`hm_contract::badges::CounterBadgeTone`] / [`crate::counters::counter_tone`]（映射 `counters_ui::counter_section`） |
-//!
-//! `counterVisSelectValue`（设置页下拉把未知值当 auto）仍只在渲染层；宿主读设置走更严的
-//! [`crate::counters::sanitize_counter_modes`]（未知值不覆盖）。
+//! 计数器类型、登记表与字符串往返由 `hm-contract` 定义，本模块重导出并提供设置清洗。
+//! 侧可见性和设置小节的定义位于 `hm_contract::counters_ui`；
+//! [`crate::counters::counter_tone`] 将设置小节映射为徽章色调，宿主徽章由 [`crate::counters::badges`] 生成。
+//! [`crate::counters::should_show_counter`] 中 never 优先隐藏，always 显示，auto 使用调用方给出的协同判定。
+//! [`crate::counters::sanitize_counter_modes`] 忽略未知模式，不让它覆盖已有默认值。
 
 pub use crate::types::{
     default_counter_modes, CounterModes, CounterSideModes, CounterVis, SpecialCounterId,
@@ -24,7 +12,7 @@ pub use crate::types::{
 };
 pub use hm_contract::badges::CounterBadgeTone;
 /// 计数器在该侧是否可设置 / 可渲染：唯一定义在 `hm_contract::counters_ui`（设置页的专家补丁
-/// `hm-app::onboarding` 与悬浮层徽章 [`crate::counters::badges`] 读同一份）。
+/// `hm-domain::onboarding` 与悬浮层徽章 [`crate::counters::badges`] 读同一份）。
 pub use hm_contract::counters_ui::counter_side_available;
 
 use hm_contract::counters_ui::{counter_section, CounterSection};
@@ -42,7 +30,7 @@ pub fn should_show_counter(mode: CounterVis, auto: bool) -> bool {
     }
 }
 
-/// 计数器所属小节的徽章色调（TS `SPECIAL_COUNTER_TONE`；与悬浮层 `COUNTER_SPECS` 的 `tone` 逐项一致，`game` ≡ `match`）：
+/// 计数器所属设置小节的徽章色调；`game` 小节对应 `match` 色调：
 /// 按设置页小节表 `counters_ui::counter_section` 一一映射，不另抄一份全量计数器的表（设置页五小节 = 悬浮层徽章分组）。
 #[must_use]
 pub fn counter_tone(id: SpecialCounterId) -> CounterBadgeTone {
@@ -74,7 +62,7 @@ pub enum HistoryKind {
 ///
 /// | 来源 | 计数器 |
 /// | --- | --- |
-/// | 标签（`Tag`） | `fatigue`（FATIGUE）、`atk`（场上随从 ATK）、`corpses` / `corpsesSpent`、`excavate`、`maxResources`、`overload` / `overloadGame`、`heroPower`（NUM_TIMES_HERO_POWER_USED_THIS_GAME）、`cthun` / `cthunShattered` / `cthunAbilities`、`jade`、`galakrond`（INVOKE_COUNTER）、`imbue`、`starship`、`starshipPieces`（场上零件）、`dragonsInHand`（手牌）、`herald`、`healed`（AMOUNT_HEALED_THIS_GAME）、`asteroid`（玩家标签 3559）、`animalCompanion`（玩家标签 4629，L17 改读） |
+/// | 标签（`Tag`） | `fatigue`（FATIGUE）、`atk`（场上随从 ATK）、`corpses` / `corpsesSpent`、`excavate`、`maxResources`、`overload` / `overloadGame`、`heroPower`（NUM_TIMES_HERO_POWER_USED_THIS_GAME）、`cthun` / `cthunShattered` / `cthunAbilities`、`jade`、`galakrond`（INVOKE_COUNTER）、`imbue`、`starship`、`starshipPieces`（场上零件）、`dragonsInHand`（手牌）、`herald`、`healed`（AMOUNT_HEALED_THIS_GAME）、`asteroid`（玩家标签 3559）、`animalCompanion`（玩家标签 4629） |
 /// | 整局累计（`Game`） | `died` / `diedAll` / `drawn`、`schools` / `secrets` / `holy` / `spellsPlayed` / `spellMana` / `voidSoul` / `bigSpells` / `colossus` / `targetSpells`、`dragons` / `menagerie` / `classPlayed` / `otherClass` / `combo` / `pogo` / `libram` / `libramReduction` / `relic` / `chaoticTendril` / `rafaam` / `bloodRunes` / `notInDeck`、`watchPost` / `shuffled` / `discovers` / `heroAttacks` / `locationsUsed` / `damageOnTurn` / `friendlyAttacks`、`dragonsSummoned` / `piratesSummoned` / `treants` / `earthenGolem` / `beastsSummoned` / `deathrattleSummons`、`treantsDead` / `volatileSkeleton` / `elwynnBoar` / `archmage` / `ysondre`（墓地）、`ceaseless`、`minionMana`、`secretsTriggered`、`elementalStreak`（跨回合连击）、`abyssalCurse` / `deathwing` / `golakka` / `kiljaeden`（`TAG_SCRIPT_DATA_NUM_*` 按实体 / 控制者累计的最近值或和）、`automaton` / `jadeDisplay` / `recruitBuff` / `protoss`（附魔进场计数）、`ashalon`（附魔上的 `TAG_SCRIPT_DATA_NUM_1/2`）、`leyline`（三段里的减费段数 `LeylineCostEnchantments` 附魔进场计数；效果 / 触发两段虽是玩家标签 4288 / 4283，同一枚徽章按最弱的一段归类）、`discarded`（墓地）、`felSpells`（学派施放数）、`renferal`（打出记录）、`twoMana`（打出时的实付） |
 /// | 回合窗口（`Turn`） | `played`、`spells`、`elementals`、`kindred`、`comboThisTurn`、`enemyHeroHitsThisTurn` |
 ///
@@ -252,7 +240,7 @@ mod tests {
         assert_eq!(defaults, rust, "default_counter_modes 的键序与 id 表不一致");
     }
 
-    /// R2：B2-21 之前的设置文件只有 54 项；读进来时新加的三项按 auto 补齐，老值原样保留。
+    /// 只含登记表前 54 项的旧设置读入后，缺项按 auto 补齐，已有值保持。
     #[test]
     fn sanitize_fills_counters_added_after_the_file_was_written() {
         let mut old = serde_json::Map::new();
@@ -313,8 +301,8 @@ mod tests {
         }
     }
 
-    /// `shouldShowCounter` 三态——never 压过一切、always 连 0 也
-    /// 显示、auto 交给协同判定。TS 表里 `undefined` 两行在 Rust 侧对应「模式表缺这一格按 auto」，见
+    /// 三态显隐：never 优先隐藏、always 连 0 也显示、auto 使用协同判定。
+    /// 模式表缺项按 auto 处理，见
     /// `badges::tests::missing_mode_reads_as_auto`。
     #[test]
     fn should_show_counter_three_states() {
@@ -363,7 +351,7 @@ mod tests {
         );
     }
 
-    /// 每个计数器归哪一节与 TS `SPECIAL_COUNTER_TONE` 逐项相同
+    /// 逐项检查计数器所属小节与徽章色调。
     /// （悬浮层 `COUNTER_SPECS` 的 `game` ≡ 这里的 `match`）；顺序即 [`SPECIAL_COUNTER_IDS`]。
     #[test]
     fn counter_tone_matches_special_counter_tone() {
@@ -577,7 +565,7 @@ mod tests {
 
     /// 悬浮层徽章与设置页读的「侧可显」「小节分组」是同一份——全部计数器 × 两侧逐格对拍
     /// 徽章路径（本模块）与设置页路径（`hm_contract::counters_ui`，`hm-ui` 设置页与 `set-ui-mode` 用），徽章色调的线上字面量
-    /// 等于设置页小节的 `data-counter-tone`。哪天有人在这里另抄一份表又改了一边，这条先红（C-22 当年修过的同类分叉）。
+    /// 等于设置页小节的 `data-counter-tone`。哪天有人在这里另抄一份表又改了一边，这条先红。
     #[test]
     fn badge_tables_are_the_settings_tables() {
         use super::{counter_side_available, counter_tone};

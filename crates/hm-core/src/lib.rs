@@ -1,33 +1,17 @@
 //! # hm-core
 //!
-//! HearthMate 的**纯逻辑层**：不做任何 IO，不依赖 Tauri / 文件系统 / 网络。
-//! 输入是日志文本行与卡库查询（经 [`CardsDb`] trait 抽象），输出是
-//! [`types`] 里的视图模型——渲染契约的唯一来源。
-//! 契约类型本身定义在纯类型 crate `hm-contract`（可编到 wasm32，2026-09-24 抽出），
-//! [`types`] 全量重导出；其余契约模块（`ipc`、组卡器规则、皮肤引擎等）调用方直接从 `hm_contract` 引。
-//! 例外：[`game_type`] 也整模块重导出（宿主照旧写 `hm_core::game_type`），是过渡做法，等 [`types`] 的全量重导出
-//! 撤掉时一并删，宿主届时改从 `hm_contract` 引。
+//! HearthMate 的追踪与规则计算层，不依赖 Tauri 或网络；规则文件读取是文件 IO 入口。
+//! 输入为日志文本与 [`CardsDb`] 查询，输出为解析事件、追踪状态和视图模型。
+//! 渲染契约定义在 `hm-contract`；[`types`] 与 [`game_type`] 目前仍提供重导出。
 //!
-//! 模块划分见 `docs/rust/00-架构与阶段.md` §3：
+//! - [`log`] 解析各类游戏日志，向 [`tracker`] 与 [`bg`] 提供观测。
+//! - [`cards_db`] 描述卡库查询，生产实现位于 `hm-data`；[`collate`] 规定卡名与键的定序。
+//! - [`rules`] 解释规则表与过滤条件，供追踪与查询使用。
+//! - [`deckstring`]、[`markers`]、[`counters`] 与 [`card_id`] 提供编解码、标记、计数和标识处理。
+//! - [`overlay_vm`]、[`overlay_stage`]、[`opp_panel`] 与 [`deck_panel`] 生成悬浮层显示所需的纯投影。
 //!
-//! | 模块 | TS 对应 | 阶段 |
-//! | --- | --- | --- |
-//! | [`types`]  | 原 `src/shared/types.ts`（定义在 `hm-contract`） | P0-A |
-//! | [`events`] | `archive/electron-ts:src/main/hs/powerLog.ts` 的 `PowerEvent` | P0-A |
-//! | [`cards_db`] | `archive/electron-ts:src/main/cards.ts` 的查询面（trait，由 `hm-data` 实现） | P0-A，后随 tracker / 战棋扩面 |
-//! | [`collate`] | `archive/electron-ts:src/main/collate.ts`（ICU zh 定序，卡名序即契约） | 战棋起步 |
-//! | [`log`]    | `hs/{powerLog,logTime,decksLog,arenaLog,loadingScreen,logWatcher}` | 解析 |
-//! | [`tracker`] | `gameSession` / `tracker*` | 追踪 |
-//! | [`rules`]  | `hs/{ruleData,secrets,poolRules,…}` + `data/rules/*.json` | 规则 |
-//! | [`bg`]     | `trackerBg`（去模拟）/ `bgLeaderboard` / `bgHpCurve` | 战棋 |
-//! | [`deckstring`] / [`markers`] / [`counters`] / [`card_id`] | 同名 TS 模块 | 规则 |
-//! | [`overlay_vm`] | `src/shared/overlay/panel.ts` 的阶段 / 自动展开 + `overlay.ts` 的面板显隐 | WASM 批 4 |
-//! | [`overlay_stage`] | `overlayConstructed/{mulligan,oppHandMarkers}.ts` 的格子 / 胶囊内容 + `overlayHud.ts` 的主播遮罩窗口 | WASM 批 4 |
-//! | [`opp_panel`] | `overlayConstructed/opp.ts` / `secretRows.ts`、`overlayBoard.ts`、`overlayHud.ts` 的奥秘 / 墓地 / 持续物 / 入场序口径、`shared/lookup.ts` | WASM 批 4 |
-//! | [`deck_panel`] | `src/shared/overlay/prob.ts` + `overlayConstructed/{deck,deckKnown}.ts` + `overlayMath.ts` 的 `metaOf` + `overlayHud.ts` 底栏 | WASM 批 4 |
-//!
-//! 契约：所有跨 IPC 的结构体遵守规格 §2.1（camelCase、`Option` + `skip_serializing_if`、
-//! 字面量枚举 rename、`IndexMap` 保序）。
+//! IPC 字段按契约类型上的序列化属性输出；需要稳定键序的映射使用 `IndexMap`。
+//! 可空字段与可缺省字段由各字段属性分别约定，不将所有 `Option` 一概省略。
 
 #![deny(unsafe_code)]
 #![deny(missing_debug_implementations)]
@@ -56,16 +40,16 @@ pub mod deckstring;
 /// `PowerEvent` 等解析器出口事件。
 pub mod events;
 
-/// 日志解析（`hs/powerLog` / `logTime` / `decksLog` / `arenaLog` / `loadingScreen` / tail 算法）。
+/// 日志行解析、时间换算与追加读取算法。
 pub mod log;
 
-/// 规则表与 DSL（`hs/ruleData` / `secrets` / `poolRules` / `oracles` …）。
+/// 规则表、过滤条件、奥秘与候选池查询。
 pub mod rules;
 
-/// 对局状态机与 VM 组装（`gameSession` / `trackerCs` / `tracker*`）。
+/// 对局状态机与视图模型组装。
 pub mod tracker;
 
-/// 渲染契约：定义在 [`hm_contract::types`]（纯类型 crate，WASM 重写批 0 抽出），
+/// 渲染契约：定义在 [`hm_contract::types`]（纯类型 crate），
 /// 这里全量重导出，`hm_core::types::X` 旧路径照旧可用。
 pub mod types {
     pub use hm_contract::types::*;
@@ -93,8 +77,7 @@ pub mod game_turn;
 /// 对局快照字段的共用纯计算，不依赖宿主设置或面板。
 pub mod game_view;
 
-/// 天梯段位徽章 → 可读段位（`rankMedalParts`；WP-2C W3 从 `hm-data` 的 `matches::record` 下沉，`hm-domain` 状态页与
-/// `hm-data` 战绩摘要共用）。
+/// 天梯段位徽章转为可读段位；`hm-domain` 状态页与 `hm-data` 战绩摘要共用。
 pub mod rank;
 
 /// 本机 Power.log 片段 → 逐回合快照 + 文字战报。

@@ -18,7 +18,7 @@ use crate::types::{
 /// 多半是打不出的高费牌、或在等某个条件；2 会把正常留牌全标上，6 基本等不到。
 const OPP_HAND_AGED_TURNS: i64 = 4;
 
-/// TS `oppHandSource`：偷来的优先，其余照 `origin`。
+/// 手牌来源：偷来的优先，其余按 origin 判定。
 fn opp_hand_source(origin: OppHandOrigin, stolen: bool) -> OppHandSource {
     if stolen {
         return OppHandSource::Stolen;
@@ -30,18 +30,18 @@ fn opp_hand_source(origin: OppHandOrigin, stolen: bool) -> OppHandSource {
     }
 }
 
-/// TS `oppHandKnown`：cardId 与卡名都有才算已知——只有 id 没名字说明卡库里查不到（新版本 / 裁剪快照），
+/// cardId 与卡名均非空才算已知；卡库未收录时不显示空卡名，
 /// 当未知牌画比显示一个空卡名诚实。
 fn opp_hand_known(card_id: Option<&str>, name: Option<&str>) -> bool {
     card_id.is_some_and(|id| !id.is_empty()) && name.is_some_and(|n| !n.is_empty())
 }
 
-/// TS `oppHandAged`：缺省（刚入手 / 无 tag）按 0 计。
+/// 久持判定：缺省入手时长按 0 计算。
 fn opp_hand_aged(turns_in_hand: Option<i64>) -> bool {
     turns_in_hand.unwrap_or(0) >= OPP_HAND_AGED_TURNS
 }
 
-/// TS `oppHandTurnLabel`：起手牌与回合标签还没落的牌（`turn <= 0`）归调度期，写起手（与标记层胶囊
+/// 起手牌与尚无有效回合标签的牌（turn <= 0）写起手，与标记层胶囊
 /// `overlay_stage::marker_turn` 同一判定，不写「回合 0」）；其余把 TURN tag（半回合）折成游戏回合——漏了这一步
 /// 就是真机报过的「回合 5 / 在手 10 回合」两套单位同屏。偷来的起手牌不算「起手」（它是对面某个回合从我这儿拿走的）。
 fn opp_hand_turn_label(source: OppHandSource, turn: i64) -> OppHandTurnLabelVM {
@@ -68,8 +68,7 @@ pub fn decorate_opp_hand(hand: &mut [OppHandCardVM]) {
 
 /* ─────────────────────────── 奥秘（SecretVM） ─────────────────────────── */
 
-/// TS `sortSecretCandidates`：仍可能的在前（保持池内原序）、已排除沉底。稳定排序，排两次结果不变——TS 渲染层
-/// 照旧再排一遍也不会换序。
+/// 仍可能的候选在前、已排除的沉底；同组保持原序，重复排序不会改变次序。
 ///
 /// 已排除的不从列表里删：「排除了什么」和「还剩什么」一样有用；沉底是因为浮窗一屏放不下十几张候选，
 /// 已排除的留在中间等于让人绕过一堆删除线去找还剩谁。
@@ -77,7 +76,7 @@ pub fn sort_secret_candidates(candidates: &mut [SecretCardVM]) {
     candidates.sort_by_key(|c| !c.possible);
 }
 
-/// TS `secretPossibleCount` 的 `possible`（`total` 就是候选数）。
+/// 仍可能的奥秘候选数量；总数为候选数组长度。
 #[must_use]
 pub fn secret_possible_count(candidates: &[SecretCardVM]) -> i64 {
     i64::try_from(candidates.iter().filter(|c| c.possible).count()).unwrap_or(i64::MAX)
@@ -92,7 +91,7 @@ const GRAVE_POOL_KEYS: [GravePoolKey; 3] = [
     GravePoolKey::Murloc,
 ];
 
-/// 阵亡行上挂的池标记（TS `graveSection`：可复活池 = 全部阵亡随从，逐行再标没有信息，只标亡语与鱼人）。
+/// 阵亡行只标亡语与鱼人池；全部阵亡随从都属于可复活池，无需逐行重复标记。
 const GRAVE_ROW_MARK_KEYS: [GravePoolKey; 2] = [GravePoolKey::Deathrattle, GravePoolKey::Murloc];
 
 fn pool_badge(pools: &GravePoolsVM, key: GravePoolKey) -> &GravePoolBadgeVM {
@@ -103,12 +102,12 @@ fn pool_badge(pools: &GravePoolsVM, key: GravePoolKey) -> &GravePoolBadgeVM {
     }
 }
 
-/// TS `graveTotalCount`：区头「墓地 ×N」的 N。
+/// 墓地区头的张数合计。
 fn grave_total_count(cards: &[GraveCardVM]) -> i64 {
     cards.iter().map(|c| c.count).sum()
 }
 
-/// 区头要出的池徽章（TS `gravePoolBadgeVisible`：数量 > 0 才出）。
+/// 仅显示数量大于 0 的机制池徽章。
 fn grave_pool_badges(pools: &GravePoolsVM) -> Vec<GravePoolKey> {
     GRAVE_POOL_KEYS
         .into_iter()
@@ -116,7 +115,7 @@ fn grave_pool_badges(pools: &GravePoolsVM) -> Vec<GravePoolKey> {
         .collect()
 }
 
-/// 这张牌在不在本侧某个机制池里（TS `gravePoolCardIds(pool).has(cardId)`；池没有牌表时恒假）。
+/// 指定卡牌是否属于本侧机制池；池无牌表时为否。
 fn in_pool(pools: Option<&GravePoolsVM>, key: GravePoolKey, card_id: &str) -> bool {
     pools.is_some_and(|p| {
         pool_badge(p, key)
@@ -158,7 +157,7 @@ pub fn decorate_grave(vm: &mut GraveVM) {
 
 /* ─────────────────────────── 场面（BoardMinionVM） ─────────────────────────── */
 
-/// TS `boardAtkHp`：「攻/血」；缺一项只写知道的那项、留在它自己那一侧（`5/`、`/2`），不写 `?`（U-7 R5）；
+/// 场面“攻/血”文本（U-7 R5）：缺项留在原侧空位，例如 5/ 或 /2，不写问号；
 /// 两项都没有时不写。
 fn board_atk_hp(atk: Option<i64>, health: Option<i64>) -> Option<String> {
     match (atk, health) {
@@ -176,7 +175,7 @@ pub fn decorate_board_minion(minion: &mut BoardMinionVM) {
 
 /* ─────────────────────────── 持续物（EffectVM） ─────────────────────────── */
 
-/// TS `weaponAtkDurability`：剩余耐久 = 耐久 − 已受伤害（伤害负数按 0、结果不低于 0）；只有一项时只写那一项。
+/// 武器剩余耐久为耐久减伤害；负伤害按 0，结果不低于 0，缺项只显示已知部分。
 fn weapon_atk_durability(
     atk: Option<i64>,
     durability: Option<i64>,
@@ -191,7 +190,7 @@ fn weapon_atk_durability(
     }
 }
 
-/// TS `effectsSection` 武器行的右端文案：只有耐久（无攻击）时套带单位的 `overlay.weaponDurability{n}`，其余原样写
+/// 武器只有耐久而无攻击时使用 overlay.weaponDurability 的带单位文案，其余按攻/耐写
 /// [`weapon_atk_durability`] 的结果（`攻/剩余耐久` 或只有攻击）；两项都没有时不写。
 fn weapon_text(atk: Option<i64>, durability: Option<i64>, damage: Option<i64>) -> Option<UiText> {
     let text = weapon_atk_durability(atk, durability, damage)?;
@@ -230,7 +229,7 @@ mod tests {
         }
     }
 
-    /* ── 对手手牌：overlayCounters.test.ts「oppHandSource / oppHandAged / oppHandTurnLabel / oppHandKnown」逐条平移 ── */
+    /* ── 对手手牌来源、久持、入手回合与已知身份 ── */
 
     #[test]
     fn opp_hand_source_prefers_stolen() {
@@ -302,7 +301,7 @@ mod tests {
         assert!(!opp_hand_known(Some(""), Some("奥术飞弹")));
     }
 
-    /// overlayOppDom「对手手牌逐张」①③ 的宿主口径：起手写起手、抽到 / 生成写游戏回合；久持只看 turnsInHand；
+    /// 对手手牌逐张标签：起手写起手，抽到或生成写游戏回合，久持只看 turnsInHand；
     /// 已知 / 久持只写 true。
     #[test]
     fn decorate_opp_hand_fills_the_four_fields() {
@@ -364,7 +363,7 @@ mod tests {
         assert!(wire.get("aged").is_none(), "久持只写 true：{wire}");
     }
 
-    /* ── 奥秘：overlayCounters.test.ts「奥秘候选排序 / 计数」 ── */
+    /* ── 奥秘候选排序与计数 ── */
 
     fn cand(id: &str, possible: bool) -> SecretCardVM {
         SecretCardVM {
@@ -386,13 +385,13 @@ mod tests {
         let ids: Vec<&str> = list.iter().map(|c| c.card_id.as_str()).collect();
         assert_eq!(ids, ["b", "d", "a", "c"], "可能在前且保持原序，已排除沉底");
         assert_eq!(secret_possible_count(&list), 2);
-        // 稳定：再排一遍不换序（TS 渲染层照旧再排）
+        // 稳定排序：再次排序不改变相对次序。
         let before = list.clone();
         sort_secret_candidates(&mut list);
         assert_eq!(list, before);
     }
 
-    /* ── 墓地：overlayCounters.test.ts（graveTotalCount / GRAVE_POOL_KEYS / gravePoolBadgeVisible）+ graveSection 行内标记 ── */
+    /* ── 墓地总数、池徽章与逐行机制标记 ── */
 
     fn grave(id: &str, count: i64, kind: GraveKind) -> GraveCardVM {
         GraveCardVM {
@@ -519,7 +518,7 @@ mod tests {
         assert_eq!(bare.atk_hp, None);
     }
 
-    /* ── 持续物：overlayCounters.test.ts「weaponAtkDurability」+ effectsSection 的任务达成 ── */
+    /* ── 武器耐久与持续效果任务达成 ── */
 
     #[test]
     fn weapon_text_and_quest_done() {
@@ -559,7 +558,7 @@ mod tests {
         decorate_effect(&mut weapon);
         assert_eq!(weapon.atk_durability, Some(UiText::raw("3/1")));
         assert_eq!(weapon.done, None);
-        // 只有耐久（无攻击）时 TS 写带单位的「耐久 {n}」，不是裸数字
+        // 只有耐久而无攻击时使用带单位文案，不显示裸数字。
         let mut dur_only = EffectVM {
             kind: EffectKind::Weapon,
             durability: Some(2),

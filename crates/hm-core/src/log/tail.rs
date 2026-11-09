@@ -17,7 +17,7 @@ use super::time::{
 pub const CATCHUP_CHUNK: u64 = 64 * 1024;
 /// 反向定位的最大窗口；更老上下文按「不可信 catchup」保守处理。
 pub const MAX_REVERSE_SCAN_BYTES: u64 = 64 * 1024 * 1024;
-/// 一次追赶最多补记的对局数（L1）。窗口内 CREATE_GAME 更多时丢弃最早的若干局：
+/// 一次追赶最多补记的对局数。窗口内 CREATE_GAME 更多时丢弃最早的若干局：
 /// 重放窗口必须有界，而最近的对局对用户最有价值。
 pub const MAX_CATCHUP_CREATE_GAMES: usize = 200;
 /// 防止损坏 / 稀疏文件中无换行的超长「行」让流式缓存无界增长（UTF-16 码元数）。
@@ -1044,7 +1044,7 @@ pub fn locate_power_catchup_start<R: Read + Seek>(
 
 /// 定位冷启动 Power 追赶的回放起点（只定位，不回放）：
 ///
-/// 1. 正扫窗口内**全部** `CREATE_GAME`，取最早一局（L1）；
+/// 1. 正扫窗口内**全部** `CREATE_GAME`，取最早一局；
 /// 2. 一个都没有时回退到最后一个 **GameState** `GameEntity EntityID=` 定义行
 ///    （续写日志的重连快照；PowerTaskList 的回显不算，见 [`scan_last_gamestate_game_entity`]）；
 /// 3. 都没有 / 行首超出有界窗口 → `None`（调用方跳到文件尾）。

@@ -3,8 +3,8 @@
 //! 与思考胶囊。
 //!
 //! 契约形状在 `hm_contract::deck_panel`（另有几处挂在 `CardVM` / `DeckVM` / `DeckKnownCardVM` 末尾），
-//! 这里全量重导出并给出唯一入口 [`crate::deck_panel::attach_deck_panel`]：宿主帧装配（`hm-app` 的 `compose_frame`）每帧调一次，金标
-//! `tracker_vm` 以出厂设置、无 meta 调一次。TS 渲染层本波照旧自己算（发布仍是 TS 悬浮层），WASM 悬浮层读这里的结论。
+//! 这里重导出契约并提供 [`crate::deck_panel::attach_deck_panel`]；宿主 compose_frame 调用它，
+//! tracker_vm 金标以出厂设置且不提供 meta 统计调用同一入口。
 //!
 //! 符文显隐（`deckRunesVisible`）不另设字段：`DeckVM.runes` 由 `Tracker::deck_vm` 只在某一系 > 0 时给出，「有即画」。
 //!
@@ -35,7 +35,7 @@ use hm_contract::jsfmt::{format_mm_ss, js_number_to_string, js_round, js_to_fixe
 /// 悬停给出的累计档：下一抽之外再看 2 / 3 抽内。
 const DRAW_WITHIN_STEPS: [i64; 2] = [2, 3];
 
-/// 卡组面板读的四项设置（TS 读 `state.settings.overlayDrawOdds` / `.overlayShowDrawn` / `.showSession` / `.showTimer`）。
+/// 卡组面板使用的概率、已抽牌、今日战绩与计时四项设置。
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
 pub struct DeckPanelSettings {
     /// `overlayDrawOdds`：概率列（我方主列表 / 对手导入卡组行）
@@ -50,7 +50,7 @@ pub struct DeckPanelSettings {
 
 impl DeckPanelSettings {
     /// 从设置的 JSON 形态取（宿主传下发给渲染层的那份脱敏设置分片——四项都不是密钥）。缺键 / 类型不符按 `false`
-    ///（TS `!!st.overlayDrawOdds` 同口径）。
+    /// 从设置取得抽牌概率开关。
     #[must_use]
     pub fn from_settings_json(settings: &Value) -> Self {
         let flag = |key: &str| settings.get(key).and_then(Value::as_bool).unwrap_or(false);
@@ -180,7 +180,7 @@ fn decorate_deck(
 fn decorate_opp(opp: &mut OppVM, settings: DeckPanelSettings) {
     let reliable = opp.deck_model_reliable;
     let odds_on = settings.draw_odds && reliable;
-    // 导入卡组行的概率列开关随 VM 下发（TS `opp.ts` 316 / 667 的 `oddsOn`），渲染层不再拿设置与可信度自己合
+    // 导入对手卡组的概率列显隐由宿主下发，渲染层无需重新组合设置与模型可信度。
     opp.odds_column = odds_on.then_some(true);
     let left = opp.deck_count;
     for c in &mut opp.deck {
@@ -191,7 +191,7 @@ fn decorate_opp(opp: &mut OppVM, settings: DeckPanelSettings) {
             None
         };
     }
-    // TS `opp.ts` 推测段：宿主给了逐张概率 = 这一段是推测（`inferred`），未见的牌写百分比、已见的不写
+    // 推测段：逐张概率由宿主提供，未见牌显示概率，已见牌不显示。
     let inferred = !opp.deck_imported && opp.guess.iter().flatten().any(|g| g.prob.is_some());
     for g in opp.guess.iter_mut().flatten() {
         g.prob_pct = if inferred && !g.seen {
@@ -318,7 +318,7 @@ fn opp_created_link_keys(opp: &OppVM) -> HashSet<String> {
     keys
 }
 
-/// TS `cardLinkedToOppSet`：剥前缀后的 id 非空且在联动键里。
+/// 剥前缀后的卡牌 id 非空且属于联动键集合。
 fn linked_to(card_id: &str, keys: &HashSet<String>) -> bool {
     let key = strip_set_prefix(card_id);
     !key.is_empty() && keys.contains(key)
@@ -376,8 +376,8 @@ pub(crate) fn constructed_of(cloud: &Value) -> Option<CloudConstructedVM> {
     serde_json::from_value(constructed.clone()).ok()
 }
 
-/// TS `metaOf` / `metaSourceOf` 的多键回查：按 `cardIdLookupKeys` 的顺序取第一个在表里的键。`metaSourceOf` 遇到
-/// 空值会接着找下一个键（`if (sources)`），`metaOf` 不会（`Object.hasOwn` 命中即返回）——由 `skip_null` 区分。
+/// 按 card_id_lookup_keys 顺序查询首个命中的 meta 与来源条目；来源查询遇到
+/// 空值会接着找下一个键；meta 查询命中键即返回，包括空值，由 `skip_null` 区分。
 fn lookup_entry<'v>(table: Option<&'v Value>, card_id: &str, skip_null: bool) -> Option<&'v Value> {
     let map = table?.as_object()?;
     card_id_lookup_keys(card_id).iter().find_map(|key| {
@@ -386,7 +386,7 @@ fn lookup_entry<'v>(table: Option<&'v Value>, card_id: &str, skip_null: bool) ->
     })
 }
 
-/// 一行的胜率（TS `deckRowPct` 的胜率段）：有胜率写 `meta.wr`（带来源注记与样本数，样本多少都照常写）；没有胜率不给。
+/// 卡牌胜率行：有胜率则带来源注记与样本数显示，无胜率则省略，不按样本量隐藏。
 fn card_meta(card_id: &str, meta: &MetaTables<'_>, cloud_present: bool) -> Option<CardMetaVM> {
     let entry: MetaStatEntry =
         serde_json::from_value(lookup_entry(meta.stats, card_id, false)?.clone()).ok()?;
@@ -397,13 +397,13 @@ fn card_meta(card_id: &str, meta: &MetaTables<'_>, cloud_present: bool) -> Optio
     Some(CardMetaVM {
         line: UiText::with_vars("meta.wr", [("wr", UiText::raw(meta_num(wr)))]),
         note: note_kind(source, entry.wr_sliced, meta.sample, cloud_present),
-        // TS `meta.wrN ? … : ''`：0 不写
+        // 样本数为 0 时不写。
         sample_n: entry.wr_n.filter(|n| *n != 0),
     })
 }
 
-/// TS `metaSampleSuffix` 的分支：来源标着示例（或来源缺省而整表是示例数据）→ 示例注记；来源是云统计且有构筑摘要 →
-/// 云统计来源句（胜率从非切片的原型总表补回时不带切片）；其余不挂。留牌舞台的「留牌一句」（`crate::overlay_stage`）
+/// 样本来源注记：条目标为示例，或来源缺省且整表是示例时给示例注记；来源为云统计且有构筑摘要时
+/// 给云统计来源句（胜率从非切片的原型总表补回时不带切片）；其余不挂。留牌舞台的「留牌一句」（`crate::overlay_stage`）
 /// 走同一份分支。
 pub(crate) fn note_kind(
     source: Option<MetaStatSource>,
@@ -424,12 +424,12 @@ pub(crate) fn note_kind(
     })
 }
 
-/// TS `overlayMetaNum`：整数原样，否则四舍五入到一位小数（JS `String(n)` 的最短写法）。
+/// 数值整数原样显示，否则四舍五入到一位小数，并使用 JS String(n) 最短写法。
 fn meta_num(n: f64) -> String {
     js_number_to_string(js_round(n * 10.0) / 10.0)
 }
 
-/// 云统计来源句（TS `metaSampleSuffix` 的云统计段）：命中单一原型且不是聚合表时说原型与命中张数，否则说切片。
+/// 云统计来源句：命中单一原型且非聚合表时说明原型与命中张数，其余说明切片。
 pub(crate) fn cloud_source_text(src: &CloudConstructedVM, sliced: bool) -> UiText {
     let updated = source_time_part("meta.sourceUpdated", src.updated_at);
     let fetched = source_time_part("meta.sourceFetched", src.fetched_at);
@@ -495,7 +495,7 @@ fn source_time_part(key: &str, ts: Option<i64>) -> UiText {
     }
 }
 
-/// TS `constructedSliceSuffix`：实际用上的先后手 / 对阵职业切片，各段以 ` · ` 起头连接；没有切片时空串。
+/// 按实际使用的先后手和对阵职业切片拼接后缀；每段以“ · ”起头，无切片则空串。
 fn constructed_slice_suffix(src: &CloudConstructedVM) -> UiText {
     let mut bits = vec![UiText::raw("")];
     match src.coin_play {
@@ -521,7 +521,7 @@ fn constructed_slice_suffix(src: &CloudConstructedVM) -> UiText {
     UiText::join(bits, " · ")
 }
 
-/// TS `cloudFormatLabel`：构筑格式 slug → 与主窗同一组 `ft.*`；表外原样，空值空串。
+/// 构筑格式 slug 映射到主窗共用的 ft.* 文案键；表外原样，空值为空串。
 fn cloud_format_label(value: &str) -> UiText {
     let key = match value {
         "" => return UiText::raw(""),
@@ -534,7 +534,7 @@ fn cloud_format_label(value: &str) -> UiText {
     UiText::key(key).or_missing(UiText::raw(value))
 }
 
-/// TS `cloudSliceLabel`（`CLOUD_SLICE_I18N`）：段位 / 时间窗 / 战棋分段切片 → 文案键；表外原样，空值空串。
+/// 段位、时间窗与战棋分段切片映射到文案键；表外原样，空值为空串。
 fn cloud_slice_label(value: &str) -> UiText {
     let key = match value {
         "" => return UiText::raw(""),
@@ -605,13 +605,12 @@ fn deck_alerts(game: &GameVM, hs: &HsVM, deck: Option<&DeckVM>) -> Vec<PanelAler
     alerts
 }
 
-/// 「整局视图可能不可信」三条告警的判定输入（TS `shared/overlay/panel.ts` `ingestAlertKeys` 的入参）：卡组面板告警行
-/// （`deck_alerts`）与战棋面板告警行（`crate::bg::panel` 的 `BgPanelVM.alerts`）同一份口径（r13 抽出）。
+/// 整局摄入告警的公共输入，卡组面板与战棋面板使用同一判定。
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
 pub struct IngestAlertFlags {
     /// 本地玩家未解析（`game.localUnresolved`）
     pub local_unresolved: bool,
-    /// 局内追赶丢了事件（TS `pendingOverflowShouldShow(game.inGame, game.pendingOverflow)`）
+    /// 局内追赶期间丢失事件。
     pub pending_overflow: bool,
     /// 日志摄入异常（`hs.logIngestError` 非空）
     pub log_ingest: bool,
@@ -631,7 +630,7 @@ impl IngestAlertFlags {
         }
     }
 
-    /// TS `ingestAlertKeys`：本地玩家未解析（err）→ 追赶丢事件（warn）→ 日志摄入异常（err），出处顺序、未按紧要程度排。
+    /// 依次生成本地玩家未解析、追赶丢事件、日志摄入异常告警；此处不按严重程度排序。
     #[must_use]
     pub fn alerts(self) -> Vec<PanelAlertVM> {
         [
@@ -657,12 +656,12 @@ impl IngestAlertFlags {
     }
 }
 
-/// 告警行按紧要程度稳定排序（TS `renderAlertLine` 的 `ALERT_RANK`，同档保持出处顺序）：卡组面板与战棋面板共用。
+/// 卡组与战棋面板告警按严重程度稳定排序，同档保留生成顺序。
 pub(crate) fn sort_alerts(alerts: &mut [PanelAlertVM]) {
     alerts.sort_by_key(|a| std::cmp::Reverse(alert_rank(a.tone)));
 }
 
-/// TS `ui.ts` 的 `ALERT_RANK`（数字越大越紧要；`sample` 档状态色里没有，卡组面板也不出）。
+/// 告警排序秩，数值越大越严重；sample 不是这里的状态色。
 fn alert_rank(tone: StatusTone) -> u8 {
     match tone {
         StatusTone::Err => 6,
@@ -681,7 +680,7 @@ fn session_pill(session: &SessionRecapVM, game_type: Option<&str>) -> SessionPil
     }
 }
 
-/// TS `sessionPillFace` + `sessionPillText`：今日有非战棋局（或一局没打）写 W-L；当天只打了战棋写该桶的场均名次 +
+/// 今日有非战棋局或没有任何对局时显示 W-L；当天仅有战棋时显示对应桶的场均名次与
 /// 前四率（Duo 前二率），缺哪项就不写哪项。
 fn session_face(s: &SessionRecapVM, game_type: Option<&str>) -> UiText {
     let decided = s.wins + s.losses + s.tied;
@@ -749,7 +748,7 @@ const DUO_KEYS: BucketKeys = BucketKeys {
     rating: "session.duoRating",
 };
 
-/// TS `sessionFootPill` 的键值表：按 `bgSessionBucket` 选单人 / Duo 桶，场均 / 第一 / 前四（前二）各一行，有局数时补
+/// 按 bgSessionBucket 选择单人或 Duo 桶，生成场均、第一、前四或前二等条目；有局数时补
 /// 前四率（前二率）与样本局数，段位差带正号。
 fn session_rows(s: &SessionRecapVM, game_type: Option<&str>) -> Vec<SessionPillRowVM> {
     let duo = session_bg_bucket(Some(s), game_type) == Some(SessionBgBucket::Duo);
@@ -830,7 +829,7 @@ fn think_text(game: &GameVM, show_timer: bool) -> Option<UiText> {
     ))
 }
 
-/// 回合行的「回合 N」（TS `deck.ts` `renderTurnLine` 325–328 + `shared/overlay/panel.ts` `turnLineMode` 381–389）：
+/// 回合行显示游戏回合 N，结算、局外或无有效 TURN 时不提供回合号：
 /// 有结算结果时是结算态（渲染层画胜 / 负 / 平），否则对局中且 TURN > 0 才写回合；N 是游戏回合（[`game_round`]）。
 fn turn_no(game: &GameVM) -> Option<UiText> {
     let has_result = game.result.as_deref().is_some_and(|r| !r.is_empty());
@@ -843,12 +842,8 @@ fn num(n: i64) -> UiText {
     UiText::raw(n.to_string())
 }
 
-/// 平移的 TS 断言：`overlayProb.test.ts`（四例全平移）、`overlayDeckDom.test.ts`（灰显 / 隐藏两档、概率列、污染降级、
-/// 牌库顶底已知）、`overlayDeckArenaWrDom.test.ts`（竞技场样本不足）、`overlayCounters.test.ts` / `overlayFp.test.ts`
-///（两向联动键、`deckKnownPositionLabel`、`formatMmSs` / `thinkLineShouldShow`、`overlayMetaNum`）、
-/// `overlayHandHighlightDom.test.ts`（手牌三个纯函数）、`overlayTodayBgSplitDom.test.ts`（今日胶囊）、
-/// `rendererShared.test.ts` / `overlayIngestAlertDom.test.ts`（告警行）。用例名写明出处；文案用本模块的 `render`
-/// 按 `UiText` 规则渲染（字典给几条中文）。DOM 结构 / 指纹 / 原位补丁那部分断言是渲染层的事，不平移。
+/// 卡组面板的概率、灰显、已知位置、联动键、今日胶囊与告警回归。
+/// 文案通过本模块 render 按 UiText 规则渲染；DOM 结构和增量更新由渲染层测试负责。
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -988,7 +983,7 @@ mod tests {
         )
     }
 
-    /// overlayProb「nextDrawChance：k/N；牌库空或已抽光都是 0，不是 NaN」（NaN 入参在 i64 上不存在）。
+    /// 下一抽概率为 k/N；牌库空或已抽光时为 0。
     #[test]
     fn next_draw_chance_is_k_over_n_never_nan() {
         near(next_draw_chance(2, 30), 2.0 / 30.0);
@@ -1001,7 +996,7 @@ mod tests {
         near(next_draw_chance(5, 3), 1.0);
     }
 
-    /// overlayProb「drawWithinChance：超几何 1 − C(N−k,d)/C(N,d)，逐档对手算值」。
+    /// 若干抽内概率使用超几何公式，逐项与手算值比较。
     #[test]
     fn draw_within_chance_matches_hand_computed_values() {
         near(draw_within_chance(2, 30, 1), 2.0 / 30.0);
@@ -1026,7 +1021,7 @@ mod tests {
         }
     }
 
-    /// overlayProb「formatDrawPct：一位小数百分比，夹在 0–100 之间」。
+    /// 概率按一位小数百分比显示，并限制在 0–100。
     #[test]
     fn format_draw_pct_is_one_decimal_and_clamped() {
         assert_eq!(format_draw_pct(2.0 / 3.0), "66.7%");
@@ -1038,7 +1033,7 @@ mod tests {
         assert_eq!(format_draw_pct(f64::NAN), "", "NaN 不许上屏");
     }
 
-    /// overlayProb「drawOddsFor：抽光的牌返回 null（那一格必须留空，不能写 0.0%）」。
+    /// 抽光的牌不提供概率，保留空格而非 0.0%。
     #[test]
     fn draw_odds_blank_when_depleted() {
         assert_eq!(draw_odds_vm(0, 30), None);
@@ -1059,7 +1054,7 @@ mod tests {
         );
     }
 
-    /// overlayDeckDom「已抽走的牌灰显留位 / 隐藏两档，以及下一抽概率列」①–⑤。
+    /// 已抽牌的灰显保留、隐藏与概率列规则。
     #[test]
     fn main_list_dims_or_hides_drawn_rows_and_gives_next_draw_odds() {
         let cards = || vec![card("A", 2), card("B", 0), card("C", 1)];
@@ -1131,7 +1126,7 @@ mod tests {
         );
     }
 
-    /// overlayDeckDom「备牌每组」：备牌区抽光即灰显（不看污染、没有概率）。
+    /// 备牌组抽光后灰显，不读取污染状态或显示概率。
     #[test]
     fn sideboard_rows_dim_when_spent() {
         let mut d = deck_of(vec![card("A", 1)]);
@@ -1146,7 +1141,7 @@ mod tests {
         assert!(sb.iter().all(|c| c.draw_odds.is_none()));
     }
 
-    /// overlayDeckDom (2)「牌库顶 / 底已知」+ overlayCounters「deckKnownPositionLabel」：来源恒给，位置可知时给。
+    /// 牌库已知顶底牌始终给来源，位置已知时才给位置。
     #[test]
     fn deck_known_rows_carry_source_and_position_texts() {
         let known =
@@ -1199,7 +1194,7 @@ mod tests {
         );
     }
 
-    /// overlayCounters「oppCreatedLinkKeys / remainingDeckLinkKeys / cardLinkedToOpp」+ overlayFp「O-14 联动键 Set」。
+    /// 对手已生成牌与我方剩余牌库的双向联动键。
     #[test]
     fn link_keys_in_both_directions() {
         let opp = OppVM {
@@ -1506,7 +1501,7 @@ mod tests {
             .collect()
     }
 
-    /// overlayTodayBgSplitDom「IR-H2-04：今日胶囊的胜负剔除战棋；只打了战棋时面上改写战棋场均 + 前四率」①–④。
+    /// 今日胜负剔除战棋；仅有战棋时显示场均与前四率。
     #[test]
     fn session_pill_splits_battlegrounds_from_the_wl() {
         // ① 只打了战棋：不写「今日 0-0」，写战棋场均 3.3 · 前四 67%；键值表补前四率与样本局数
@@ -1586,7 +1581,7 @@ mod tests {
         serde_json::from_str(&text).expect("字典是扁平的 JSON 对象")
     }
 
-    /// TS `overlayHud.ts` 的 `tLabel` / `overlayBg/session.ts` 的 `label`：去掉 `{n}`、去掉句尾 `×`、修剪，空串回退原文。
+    /// 统计标签去掉 n 占位与句尾乘号，再修剪空白；空结果回退原文。
     fn t_label(raw: &str) -> String {
         let cut = raw.replace("{n}", "");
         let cut = cut.trim_end();
@@ -1675,7 +1670,7 @@ mod tests {
         assert_eq!(session_bg_bucket(None, None), None);
     }
 
-    /// overlayCounters「thinkLineShouldShow」：开了计时、有对局或结算、且不是局外双 0。「formatMmSs」的逐值用例在
+    /// 计时已开启，且有对局或结算时才显示思考行；局外双 0 隐藏。逐值时间格式用例在
     /// hm-contract `jsfmt::tests`。
     #[test]
     fn think_line_gate_and_mm_ss() {
@@ -1704,7 +1699,7 @@ mod tests {
         );
     }
 
-    /// rendererShared「L-23」+ overlayIngestAlertDom：告警按 err > warn > info 排（同档保持出处顺序）；追赶丢事件 /
+    /// 告警按 err > warn > info 稳定排序；追赶丢事件与
     /// 打出序列截断只在对局中出；未置位的不出。
     #[test]
     fn alerts_rank_err_over_warn_over_info() {
@@ -1755,7 +1750,7 @@ mod tests {
         assert_eq!(no_deck.deck_panel.expect("面板 VM").alerts.len(), 1);
     }
 
-    /// overlayCounters「overlayMetaNum」与概率格的 `toFixed(1)` 取舍（恰好一半取大、按双精度精确值；`toFixed` 本身的
+    /// 数值显示与概率格 toFixed(1) 的半值处理，按双精度精确值取绝对值较大者；toFixed 的
     /// 逐值用例在 hm-contract `jsfmt::tests`）。
     #[test]
     fn meta_num_and_fixed1_follow_js() {
@@ -1824,7 +1819,7 @@ mod tests {
             .all(|c| c.draw_odds.is_none() && c.depleted.is_none()));
     }
 
-    /// r14 `OppVM.oddsColumn`：TS `opp.ts` 316 / 667 的 `oddsOn = !!s.overlayDrawOdds && opp.deckModelReliable`——
+    /// 对手概率列须设置已开启且模型可信；
     /// 设置开着且模型可信才开列（同 `DeckVM.oddsColumn` 只写 `true`）；任一不满足缺省，列关时行上也不给概率。
     #[test]
     fn opp_odds_column_follows_setting_and_reliability() {
@@ -1851,8 +1846,7 @@ mod tests {
         assert_eq!(s.opp.odds_column, None);
     }
 
-    /// r14 `DeckPanelVM.turnNo`：TS `deck.ts` `renderTurnLine` 325–328（`fmt('overlay.turn', { n: gameRound(turn) })`）
-    /// 与 `panel.ts` `turnLineMode` 381–389（有 result → 结算态；局内且 TURN > 0 → 回合；其余空）。
+    /// 回合号只在局内且无结果时提供，将 TURN 换算为游戏回合；结算或局外省略。
     #[test]
     fn turn_no_only_in_game_without_result() {
         let turn_of = |in_game: bool, turn: i64, result: Option<&str>| {
@@ -1959,7 +1953,7 @@ mod tests {
         );
     }
 
-    /// overlayCounters「DECK_KNOWN_SOURCE_I18N：DeckKnownCardVM.source 五个取值一个不缺」（G17）：`decorate_known` 的
+    /// G17：已知牌库来源的五个枚举值均有装饰文案；decorate_known 的
     /// `match` 对枚举穷尽（少一支编不过），这里再锁线上字面量全集，以及每个取值都落到 `overlay.deckKnown.<字面量>`。
     #[test]
     fn deck_known_source_covers_five_wire_literals() {

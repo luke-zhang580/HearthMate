@@ -124,7 +124,7 @@ const STRUCTURAL_POWER_PREFIXES: [&str; 11] = [
 const ENTITY_SOFT_CAP: usize = 3000;
 /// 终态实体至少跨过这么多个回合才回收（亡语 / CREATOR 引用多在死亡当回合内完成）。
 const ENTITY_RECYCLE_TURN_GRACE: i64 = 2;
-/// 回收前固化的创建者 cardId（L8）。**不是炉石真实标签**：实体表回收时写进快照，
+/// 回收前固化的创建者 cardId。**不是炉石真实标签**：实体表回收时写进快照，
 /// 之后 CREATOR 指向的实体已不在表里也能答出「由 X 生成」。
 const CREATOR_CARDID_TAG: &str = "HM_CREATOR_CARDID";
 /// 块栈深度上限：正常日志嵌套不过十几层，超限只可能是损坏日志漏了 `BLOCK_END`。
@@ -214,7 +214,7 @@ const CONTROLLER_COUNTER_TAGS: [&str; 3] = [
     "EXTRA_ANIMAL_COMPANION",
 ];
 
-/// 按实体转发的构筑标签（Q8 五个、第十二轮的 `USE_ALTERNATE_CARD_TEXT` 与第 6 项三个）的取值规则：
+/// 按实体转发的构筑标签的取值规则：
 /// 整个值必须是整数（[`strict_int`]）；`HAS_BEEN_REBORN` / `IS_NIGHTMARE_BONUS` / `DISPLAY_CARD_ON_MOUSEOVER`
 /// （关联牌 dbfId，0 = 没有）/ `TAG_SCRIPT_DATA_ENT_1`（实体 id）只发正值；`SHATTERED` 只发 1；
 /// 其余 0 与负值照发。不发的返回 `None`。
@@ -721,7 +721,7 @@ pub struct PowerLogParser {
     live_definitions: bool,
     /// PLAY 块内打出者 HAND→PLAY：等 `BLOCK_END` 再发，避免 ZONE 行先于 DORMANT
     /// 的独立 `TAG_CHANGE` 把起始休眠当成普通打出。
-    /// 栈而非单槽（L10）：嵌套 PLAY 块时另一实体的挂起不得把前一条静默冲掉。
+    /// 栈而非单槽：嵌套 PLAY 块时另一实体的挂起不得把前一条静默冲掉。
     pending_play_zones: Vec<PendingPlayZone>,
     /// 下一次 `emit_zone_change` 带上 `secret_triggered_in_play`（只由挂起打出区移动置位，发完即清）
     emit_secret_triggered_in_play: bool,
@@ -1228,7 +1228,7 @@ impl PowerLogParser {
 
     /* -------------------------------------------------- 玩家引用 */
 
-    /// 玩家引用 → playerId。名字匹配必须精确（L6）：子串匹配会把 `Bob#1` 的发现事件
+    /// 玩家引用 → playerId。名字匹配必须精确：子串匹配会把 `Bob#1` 的发现事件
     /// 归给 `Bob#12`。先按完整 BattleTag 全等，引用不带 `#` 时再按去掉 `#id` 的全名全等。
     /// 数字引用：`[… player=N]` 的 `player=` 是 PlayerID，`id=N` 与裸数字是 EntityID。
     fn resolve_player_ref(&self, r: &str) -> i64 {
@@ -1609,7 +1609,7 @@ impl PowerLogParser {
         self.emit(PowerEvent::Counts { hand, deck });
     }
 
-    /* -------------------------------------------------- 实体回收（L8） */
+    /* -------------------------------------------------- 实体回收 */
 
     /// 局内实体表只在 `reset_game` 清空；长局（战棋）数万实体 × 十余标签可堆到 ~20 MB。
     /// 顶层 `BLOCK_END` 且实体数超软上限时，回收已进 GRAVEYARD/REMOVEDFROMGAME 至少
@@ -1669,7 +1669,7 @@ impl PowerLogParser {
         self.terminal_since.retain(|id, _| !doomed_set.contains(id));
     }
 
-    /// 回收前把 CREATOR→cardId 固化进引用方的实体快照（L8）。CREATOR 存的是创建者实体 id，
+    /// 回收前把 CREATOR→cardId 固化进引用方的实体快照。CREATOR 存的是创建者实体 id，
     /// 创建者被回收后按 id 查 cardId 只能得 `undefined`，衍生牌就此丢掉「由 X 生成」。
     fn freeze_creator_card_ids(&mut self, doomed: &HashSet<i64>) {
         let mut writes: Vec<(i64, String)> = Vec::new();
@@ -1694,7 +1694,7 @@ impl PowerLogParser {
         }
     }
 
-    /// 创建者的 cardId：优先回收前固化下来的快照，其次按实体 id 现查（L8）。
+    /// 创建者的 cardId：优先回收前固化下来的快照，其次按实体 id 现查。
     fn creator_card_id_of(&self, id: i64) -> Option<String> {
         if let Some(frozen) = self.tag_opt(id, CREATOR_CARDID_TAG) {
             return Some(frozen);
@@ -2337,7 +2337,7 @@ impl PowerLogParser {
     }
 
     /// `META_DATA` 头行与随后的 `Info[i]` 行（头行给出 InfoCount，用有界计数器接住）：
-    /// 构筑 DAMAGE 的实际伤害量（已含护甲吸收）与受击目标；JOUST 双方各亮一张牌库牌（L3 的一条身份来源）。
+    /// 构筑 DAMAGE 的实际伤害量（已含护甲吸收）与受击目标；JOUST 双方各亮一张牌库牌（牌库身份的一条来源）。
     /// 认领了这一行返回 `true`。
     fn handle_meta_line(&mut self, t: &str) -> bool {
         if let Some(meta) = RE_META_DATA.captures(t) {
@@ -2922,9 +2922,9 @@ impl PowerLogParser {
             "HIDDEN_SCRIPT_DATA_4" | "HIDDEN_SCRIPT_DATA_5" | "HIDDEN_SCRIPT_DATA_6" => {
                 self.forward_hidden_script_data(id, tag, value);
             }
-            // `USE_ALTERNATE_CARD_TEXT`（955，第十二轮）：锐目侦察兵 `EDR_950` 与 `TAG_SCRIPT_DATA_NUM_6`
+            // `USE_ALTERNATE_CARD_TEXT`（955）：锐目侦察兵 `EDR_950` 与 `TAG_SCRIPT_DATA_NUM_6`
             // 配对，0 = 不再知道下一张；别的实体也带它（替换文本），解析器不按区过滤，tracker 按卡号认。
-            // 第十二轮第 6 项：`DISPLAY_CARD_ON_MOUSEOVER`（1078，关联牌 dbfId：阿扎达斯之锤 / 恐怖之卵 /
+            // `DISPLAY_CARD_ON_MOUSEOVER`（1078，关联牌 dbfId：阿扎达斯之锤 / 恐怖之卵 /
             // 上层精灵学徒的衍生牌）、`TAG_SCRIPT_DATA_ENT_1`（4，要重放那张牌的实体 id：乌索尔的光环）、
             // `SHATTERED`（4240，时间之沙碎裂过的创建牌）；取值规则见 `constructed_entity_tag_value`
             "HAS_BEEN_REBORN"
@@ -2960,7 +2960,7 @@ impl PowerLogParser {
                     });
                 }
             }
-            // COPIED_FROM_ENTITY_ID / LINKED_ENTITY 是复制来源（L3）：牌库里的复制牌据此反查原牌身份。
+            // COPIED_FROM_ENTITY_ID / LINKED_ENTITY 是复制来源：牌库里的复制牌据此反查原牌身份。
             // TAG_SCRIPT_DATA_NUM_1 / 2 是附魔的一对数值（血宝石：攻记 NUM_1、血记 NUM_2）。
             "ZONE_POSITION"
             | "COPIED_FROM_ENTITY_ID"
@@ -3317,7 +3317,7 @@ impl PowerLogParser {
             tag: tag.to_owned(),
             value: self.entity_tag_value(tag, value),
             card_type: self.tag_opt(id, "CARDTYPE"),
-            // 牌库知识模型要按区分流（L3/L4）：库内位置与手牌站位语义完全不同
+            // 牌库知识模型要按区分流：库内位置与手牌站位语义完全不同
             zone: self.tag_opt(id, "ZONE"),
         };
         self.emit(ev);
@@ -4273,7 +4273,7 @@ impl PowerLogParser {
         }
     }
 
-    /// 同一实体再次移区前先把它自己的挂起发掉，不动栈里别人的（L10）。
+    /// 同一实体再次移区前先把它自己的挂起发掉，不动栈里别人的。
     fn flush_pending_play_zone_for(&mut self, entity_id: i64) {
         let Some(at) = self
             .pending_play_zones
@@ -4394,7 +4394,7 @@ impl PowerLogParser {
         }
     }
 
-    /// `card-support-questions.md` Q8 与第十二轮（第 1 / 6 项）按实体转发的构筑标签：取值规则见
+    /// 构筑模式按实体转发的标签：取值规则见
     /// [`constructed_entity_tag_value`]，读不成整数的都不发。定义块里的值等收尾、CONTROLLER 就位后再发
     /// （同 [`CONTROLLER_COUNTER_TAGS`]）。
     fn note_constructed_entity_tag(&mut self, id: i64, tag: &str, value: &str) {
@@ -7782,7 +7782,7 @@ Player EntityID=3 PlayerID=2 GameAccountId=[hi=1 lo=3]
 
     /* ------------------------------------------------ 卡牌支持：标签转发 / 块关事件 / 块上下文 */
 
-    /// 第十二轮第 1 项：`USE_ALTERNATE_CARD_TEXT` 的 entityTag 事件，按发出顺序。
+    /// `USE_ALTERNATE_CARD_TEXT` 的 entityTag 事件，按发出顺序。
     fn alt_text_tags(events: &[PowerEvent]) -> Vec<PowerEvent> {
         events
             .iter()
@@ -7793,7 +7793,7 @@ Player EntityID=3 PlayerID=2 GameAccountId=[hi=1 lo=3]
             .collect()
     }
 
-    /// 第十二轮第 2 / 4 项：POWER 块关事件与特效关事件，按发出顺序。
+    /// POWER 块关事件与特效关事件，按发出顺序。
     fn block_end_events(events: &[PowerEvent]) -> Vec<PowerEvent> {
         events
             .iter()
@@ -7823,7 +7823,7 @@ Player EntityID=3 PlayerID=2 GameAccountId=[hi=1 lo=3]
             .unwrap_or_else(|| panic!("实体 {id} 进 {to_zone} 的 Zone：{events:?}"))
     }
 
-    /// 第十二轮第 1 项：`USE_ALTERNATE_CARD_TEXT` 名字与数值（955）写法都认、统一成名字转发；任何整数都发、
+    /// `USE_ALTERNATE_CARD_TEXT` 名字与数值（955）写法都认、统一成名字转发；任何整数都发、
     /// 含 0（0 = 侦察兵不再知道下一张），读不成整数的不发；数值写法在入口归一，实体表里只有名字。
     #[test]
     fn use_alternate_card_text_forwards_every_integer_by_name() {
@@ -7926,7 +7926,7 @@ Player EntityID=3 PlayerID=2 GameAccountId=[hi=1 lo=3]
         }
     }
 
-    /// 第十二轮第 1 项：战棋不发（战棋里英雄技能 / 饰品也带这个标签）；同一段脚本在构筑里照发。
+    /// 战棋不发（战棋里英雄技能 / 饰品也带这个标签）；同一段脚本在构筑里照发。
     #[test]
     fn use_alternate_card_text_is_not_published_in_battlegrounds() {
         const SCRIPT: &str = "+100 EDR_950
@@ -7960,7 +7960,7 @@ Player EntityID=3 PlayerID=2 GameAccountId=[hi=1 lo=3]
         );
     }
 
-    /// 第十二轮第 6 项：三个实体标签的 entityTag 事件，按发出顺序。
+    /// 三个实体标签的 entityTag 事件，按发出顺序。
     fn item6_tags(events: &[PowerEvent]) -> Vec<PowerEvent> {
         events
             .iter()
@@ -7974,7 +7974,7 @@ Player EntityID=3 PlayerID=2 GameAccountId=[hi=1 lo=3]
             .collect()
     }
 
-    /// 第十二轮第 6 项：`DISPLAY_CARD_ON_MOUSEOVER`（1078）/ `TAG_SCRIPT_DATA_ENT_1`（4）/ `SHATTERED`（4240）
+    /// `DISPLAY_CARD_ON_MOUSEOVER`（1078）/ `TAG_SCRIPT_DATA_ENT_1`（4）/ `SHATTERED`（4240）
     /// 名字与数值写法都认、统一成名字转发；前两个只发正值（0 = 没有关联牌 / 实体），`SHATTERED` 只发 1；
     /// 0、负值、读不成整数的都不发；数值写法在入口归一。
     #[test]
@@ -8004,7 +8004,7 @@ Player EntityID=3 PlayerID=2 GameAccountId=[hi=1 lo=3]
         }
     }
 
-    /// 第十二轮第 6 项：定义块里的值等收尾（控制者就位）再发；同一定义里不发的 0 不占位、后写覆盖先写；
+    /// 定义块里的值等收尾（控制者就位）再发；同一定义里不发的 0 不占位、后写覆盖先写；
     /// `SHOW_ENTITY` 里的 `SHATTERED=0` 不发。
     #[test]
     fn round12_item6_tags_in_definitions_wait_for_the_close() {
@@ -8054,7 +8054,7 @@ Player EntityID=3 PlayerID=2 GameAccountId=[hi=1 lo=3]
         }
     }
 
-    /// 第十二轮第 6 项：战棋不发（定义块里的值与独立 TAG_CHANGE 都不发）；同一段脚本在构筑里照发。
+    /// 战棋不发（定义块里的值与独立 TAG_CHANGE 都不发）；同一段脚本在构筑里照发。
     #[test]
     fn round12_item6_tags_are_not_published_in_battlegrounds() {
         const SCRIPT: &str = "+100 CARD_A
@@ -8087,7 +8087,7 @@ Player EntityID=3 PlayerID=2 GameAccountId=[hi=1 lo=3]
         );
     }
 
-    /// 第十二轮第 2 项：白名单卡牌的 POWER 块只在 `BLOCK_END` 发一条——带块开始时发起者的控制者、
+    /// 白名单卡牌的 POWER 块只在 `BLOCK_END` 发一条——带块开始时发起者的控制者、
     /// `BLOCK_START` 的 `Target=` 实体（真实行形，`Target=0` 为 `None`）与该控制者手牌在块结束时的站位
     /// 快照（块内进手的算、离手的与刚打出的不算、对手手牌不算）；不在白名单的卡不发；打出者自己的
     /// HAND→PLAY 推迟到 PLAY 块尾，所以关事件先于它到达。
@@ -8169,7 +8169,7 @@ BLOCK_START BlockType=POWER Entity=[entityName=纯净圣母 id=12 zone=PLAY zone
         }
     }
 
-    /// 第十二轮第 2 项：战棋不发；同一段脚本在构筑里照发。站位缺失记 0。
+    /// 战棋不发；同一段脚本在构筑里照发。站位缺失记 0。
     #[test]
     fn power_block_end_is_not_published_in_battlegrounds() {
         const SCRIPT: &str = "+12 BE_036
@@ -8200,7 +8200,7 @@ BLOCK_START BlockType=POWER Entity=[entityName=纯净圣母 id=12 zone=PLAY zone
         );
     }
 
-    /// 第十二轮第 3 项：打出者 Zone 的块上下文带 PLAY 块 `Target=` 的实体 id；`Target=0` 为 `None`；
+    /// 打出者 Zone 的块上下文带 PLAY 块 `Target=` 的实体 id；`Target=0` 为 `None`；
     /// 块内别的实体（获得的复制）不带；战棋恒 `None`。
     #[test]
     fn play_target_entity_reaches_the_zone_block_ctx() {
@@ -8248,7 +8248,7 @@ BLOCK_START BlockType=POWER Entity=[entityName=纯净圣母 id=12 zone=PLAY zone
         }
     }
 
-    /// 第十二轮第 5 项：块上下文带最内层 POWER / TRIGGER 块的发起实体 id——两个同名囤积者分得开
+    /// 块上下文带最内层 POWER / TRIGGER 块的发起实体 id——两个同名囤积者分得开
     /// （`draw_source_card_id` 只有卡号）；嵌套取最内层；只在 PLAY 块里或不在块里为 `None`；
     /// 战棋同样填（同 `draw_source_card_id`）。
     #[test]
@@ -8325,7 +8325,7 @@ BLOCK_START BlockType=POWER Entity=[entityName=纯净圣母 id=12 zone=PLAY zone
         }
     }
 
-    /// 第十二轮第 4 项：白名单 prefab 只在 `SUB_SPELL_END` 发一条（块内区移动之后），带冒号前的 prefab、
+    /// 白名单 prefab 只在 `SUB_SPELL_END` 发一条（块内区移动之后），带冒号前的 prefab、
     /// `Source=` 实体及其卡号 / 控制者、`Targets[i]` 的实体（按行序）；`Source = …` 行不碍事；
     /// 不在白名单的 prefab 不发。
     #[test]
@@ -8373,7 +8373,7 @@ SUB_SPELL_END
         }
     }
 
-    /// 第十二轮第 4 项：`Source=0` 用所在块的发起实体（这里是塔雅，她的 POWER 块关事件也照发）；
+    /// `Source=0` 用所在块的发起实体（这里是塔雅，她的 POWER 块关事件也照发）；
     /// 不在块内时来源为 0、卡号空、控制者 0，仍然发出。
     #[test]
     fn sub_spell_source_zero_falls_back_to_the_enclosing_block_actor() {
@@ -8415,7 +8415,7 @@ SUB_SPELL_END";
         }
     }
 
-    /// 第十二轮第 4 项：战棋不发；同一段脚本在构筑里照发。
+    /// 战棋不发；同一段脚本在构筑里照发。
     #[test]
     fn sub_spell_end_is_not_published_in_battlegrounds() {
         const SCRIPT: &str = "+60 CATA_720
@@ -8468,7 +8468,7 @@ SUB_SPELL_END";
     }
 
     /// `SUB_SPELL_START` / `Targets[i]` / `SUB_SPELL_END` 行照旧关闭当前实体定义块（解析器一直这么做，
-    /// 第十二轮只是另记特效栈）。
+    /// 记录特效栈不改变此行为）。
     #[test]
     fn sub_spell_lines_still_close_entity_definitions() {
         use crate::test_support::scenario;

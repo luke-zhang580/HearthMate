@@ -32,7 +32,7 @@ pub enum GenPoolSource {
 /// 由当前对局状态提供的费用。缺少所需观测时不展开候选。
 ///
 /// 多数状态解出的是**精确**费用（「消耗等于 X」）；[`Self::is_upper_bound`] 为真的几种解出的是
-/// **上限**（「可用的」= 消耗 ≤ X，`card-support-questions.md` Q9 / r12）。
+/// **上限**（「可用的」= 消耗 ≤ X，`card-support-questions.md` Q9）。
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub enum GenPoolCostState {
@@ -324,7 +324,7 @@ pub enum GenPoolFormat {
 }
 
 impl GenPoolFilter {
-    /// 复刻 TS 的 `{ ...filter, any: undefined, ...sub }`。
+    /// 合并父过滤器与子过滤器；`any` 只取子项，`all` 在双方都有时串联。
     ///
     /// 「JSON 里不存在的键不会覆盖父值」——所以是 `sub.x.or(self.x)` 而不是直接取 `sub.x`。
     #[must_use]
@@ -409,14 +409,14 @@ impl GenPoolFilter {
 }
 
 impl GenPoolFilter {
-    /// TS `trackerPools.resolveGenPoolCards` 展开 `any` 子池时的合并口径。
+    /// 展开 `any` 子池时的合并口径。
     ///
     /// 与 [`GenPoolFilter::merged_with`] 的差别：父的十个「相对过滤器 / 结构字段」
     /// （`highestCost` / `highestDistinct` / `lastDied` / `lastPlayed` / `firstPlayed` /
     /// `playedThisTurn` / `playedLastTurn` / `branches` / `ids` / `playerClassOrNeutral`）先被显式清空，
-    /// 只有子池自己写了才生效——TS 那一大串 `xxx: undefined` 就是这个意思。
+    /// 只有子池自己写了才生效。
     /// `playerClassOrNeutral` 只对 `ids` 有意义，随 `ids` 一起清：否则子池继承到一个没有 `ids` 的开关，
-    /// `rule_tables` 护栏会把合并后的子池判成「没有 `ids` 却写该键」（D-57 预审 L21 / H-169）。
+    /// `rule_tables` 护栏会把合并后的子池判成「没有 `ids` 却写该键」。
     /// 相对过滤器要在**合并后的整体结果**上再施加一次（见调用点），
     /// 在子池内先做会把「最高费」算成每个子池各自的最高费。
     #[must_use]
@@ -436,7 +436,7 @@ impl GenPoolFilter {
         base.merged_with(sub)
     }
 
-    /// TS `{ ...filter, source: undefined }`：对局内集合不再按「取材来源」二次裁剪。
+    /// 清除取材来源条件：对局内集合不再按来源二次裁剪。
     #[must_use]
     pub fn without_source(&self) -> Self {
         Self {
@@ -445,7 +445,7 @@ impl GenPoolFilter {
         }
     }
 
-    /// TS `{ ...filter, source: undefined, anyClass: undefined }`。
+    /// 清除取材来源和任意职业开关，其余条件保留。
     #[must_use]
     pub fn without_source_and_any_class(&self) -> Self {
         Self {
