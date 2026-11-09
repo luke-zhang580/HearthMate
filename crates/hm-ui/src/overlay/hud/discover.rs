@@ -11,7 +11,7 @@ use super::{hud_row, row_class, rows_shape, swap_block, HudRowData};
 use crate::i18n::Tr;
 use crate::overlay::ctx::{use_overlay, PanelName};
 
-/// 区块头（TS：有来源牌名写「发现 · 名字」，否则「发现」）。
+/// 区块头：有来源牌名写「发现 · 名字」，否则「发现」。
 pub(super) fn discover_head(tr: Tr, d: &DiscoverVM) -> String {
     match d.source_name.as_deref().filter(|s| !s.is_empty()) {
         Some(name) => tr.fmt("overlay.discoverFrom", &[("name", name)]),
@@ -19,11 +19,11 @@ pub(super) fn discover_head(tr: Tr, d: &DiscoverVM) -> String {
     }
 }
 
-/// 一行候选：右端「发现池」+「抽到 N%」；在发现池里的行挂 `.arena-offer-best`（只加在行上，`.cnt` 不加 best——TS
-/// 这里是事后 `classList.add`，不走 `opts.best`）；有胜率时行说明带样本数。
+/// 一行候选：右端「发现池」+「抽到 N%」；在发现池里的行挂 `.arena-offer-best`（只加在行上，`.cnt` 不加 best）；
+/// 有胜率时行说明带样本数。
 pub(super) fn discover_row(tr: Tr, c: &DiscoverCardVM) -> HudRowData {
     let in_pool = c.in_arena_pool == Some(true);
-    // TS `Math.round(wr)`：胜率 0–100，取整后按整数写（不走浮点格式化）
+    // 胜率 0–100，取整后按整数写（不走浮点格式化）
     let wr =
         c.wr.filter(|w| w.is_finite())
             .map(|w| (js_round(w) as i64).to_string());
@@ -100,8 +100,8 @@ fn discover_view(m: DiscoverModel) -> AnyView {
     .into_any()
 }
 
-/// 发现区块（`.discover-block`；TS 只在卡组面板的阶段区块里出）。门：`settings.showDiscover` 且宿主有候选；门关着不留
-/// 节点。区块根上的 `order` 由调用方经属性展开给（TS `setOrder(disc, DECK_ORDER.stage)`）。
+/// 发现区块（`.discover-block`；只在卡组面板的阶段区块里出）。门：`settings.showDiscover` 且宿主有候选；门关着不留
+/// 节点。区块根上的 `order` 由调用方经属性展开给。
 #[component]
 pub(crate) fn DiscoverSection() -> impl IntoView {
     let ctx = use_overlay();

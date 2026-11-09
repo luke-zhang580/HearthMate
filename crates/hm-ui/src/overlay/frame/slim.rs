@@ -12,7 +12,7 @@
 //! 与契约的唯一差别同一级投影：这些子树里悬浮层不读的字段坏了，以前整帧拒收，现在照收（宿主序列化的是同一份契约，
 //! 不会产出这种帧）。不派生 `Serialize`（产品代码不序列化整帧；单测要按线上名逐字段核对，才在 `cfg(test)` 下派生，
 //! 不带 `skip_serializing_if`，`None` 写成 `null`）。`Default` 与契约相同：[`OvlSettings`] 取 `AppSettings::default()`
-//! （TS 出厂值）的同名字段，其余五个与契约一样是逐字段缺省。
+//! （出厂值）的同名字段，其余五个与契约一样是逐字段缺省。
 //!
 //! 字段的读者（面板模块）写在字段文档里。防漂移由 `super::tests` 两处守卫：`same_name!` 逐字段同名搬（字段名或类型与
 //! 契约不一致即编不过）；`slim_fields_match_the_contract` 按样例快照核线上名、形状与「必填 / 缺省」。
@@ -34,7 +34,7 @@ use serde::Deserialize;
 crate::slim_schema::slim_schema!(OvlSettings, define []);
 
 impl Default for OvlSettings {
-    /// 与契约 `AppSettings::default()`（TS 出厂值）的同名字段相同。
+    /// 与契约 `AppSettings::default()`（出厂值）的同名字段相同。
     fn default() -> Self {
         let d = AppSettings::default();
         Self {

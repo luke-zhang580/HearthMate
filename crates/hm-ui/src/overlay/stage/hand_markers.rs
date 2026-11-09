@@ -1,16 +1,16 @@
-//! O-07d 对手手牌标记层 `#opp-hand-markers`。
+//! 对手手牌标记层 `#opp-hand-markers`。
 //!
 //! 门与胶囊内容是宿主的：`OverlayVM.panels.oppHandMarkers`（悬浮层与开关都开着、构筑对局中、对手有手牌）+
 //! `OverlayVM.handMarkers`（逐张入手回合 / 来源角标 / 预备 / 宝石 / 卡名缩写 / 增益计数 / 久持，拥挤态已裁好，
 //! `hm_core::overlay_stage`）。`chips[i]` 与 `opp.hand[i]` 同下标：弹层锚点（`data-card-id` / 候选池三件套）
 //! 与悬停键值表读 `opp.hand[i]` 的原始字段（来源档用宿主的 `sourceKind`，入手回合用胶囊上宿主给的 `round`）。
 //!
-//! 前端只做几何（照 TS）：舞台 `min(W,H) × 0.1H` 居中方形条（`hand_markers_stage_rect`，拖过按设置落位），
+//! 前端只做几何：舞台 `min(W,H) × 0.1H` 居中方形条（`hand_markers_stage_rect`，拖过按设置落位），
 //! 每枚胶囊 `left: calc(50% + Lvh); top: Tvh`（Firestone 扇形表 `hand_arc_offset_vh`）、`--ohm-z` 叠序，以及拥挤错排：
 //! 量每枚胶囊的实测盒（`offsetWidth` / `offsetHeight`，量不到按 overlay.css 盒模型估），交给
 //! `opp_hand_marker_drops` 排，结果写成 `margin-top` / `data-drop` / `.lower`（`transform` 是 [LOCK]）。
-//! 量在 `request_animation_frame` 里做（帧应用的 DOM 更新都落定之后、绘制之前），先量全部再一次写回，与 TS
-//! `layoutChipRows` 同序。缩放只作用到胶囊自身（`--ohm-scale`），舞台恒 1:1。
+//! 量在 `request_animation_frame` 里做（帧应用的 DOM 更新都落定之后、绘制之前），先量全部再一次写回。
+//! 缩放只作用到胶囊自身（`--ohm-scale`），舞台恒 1:1。
 //!
 //! 胶囊列表是按下标的带键 `<For>`：对手抽 / 打一张只增删末尾那一枚，其余胶囊按值原位改（扇形落位随张数变，本就要改
 //! `left` / `top`），不整列重建。
@@ -40,16 +40,16 @@ use crate::overlay::opp::hand_drawer;
 use crate::pages::js_num;
 use crate::ui_text;
 
-/// 「已预备」角标图标（TS `OPP_HAND_PREPARED_ICON`：对手面板行、胶囊与图例三处同源）。
+/// 「已预备」角标图标（对手面板行 `opp/hand.rs`、胶囊（本文件）与图例 `legend.rs` 三处各自写死同一个 `i-bolt`，改要一起改）。
 const PREPARED_ICON: &str = "#i-bolt";
 /// 增益角标图标。
 const BUFF_ICON: &str = "#i-buff";
-/// 错排最多下移几排（TS `oppHandMarkerDrops` 的缺省 `maxDrop = 4`）。
+/// 错排最多下移几排（`opp_hand_marker_drops` 的 `max_drop`）。
 const MAX_DROP: u32 = 4;
 /// 胶囊里的图标（`.ic`）是 16px 定宽，不随胶囊字号缩放（tokens.css `.ic`）。
 const OHM_ICON_PX: f64 = 16.0;
 
-/// 来源角标 → 图标（TS `sourceIcon`；优先级由宿主排好）。
+/// 来源角标 → 图标（优先级由宿主排好）。
 const fn badge_icon(b: OppHandMarkerBadge) -> &'static str {
     match b {
         OppHandMarkerBadge::Stolen => "#i-steal",
@@ -69,10 +69,9 @@ const fn source_key(s: OppHandSource) -> &'static str {
     }
 }
 
-/// 标记层的内容（门开着才有）：独立面板窗里恒 `None`（TS `oppHandMarkersShouldShow` 的 `soloPanel` 条件）。
+/// 标记层的内容（门开着才有）：独立面板窗里恒 `None`。
 ///
-/// 在借用上与上一份比较（[`memo_step`]）：`overlay` 子树别处变了（多半每帧都变）不克隆、不通知；
-/// 改前每帧先整份克隆 `handMarkers` 再比较。
+/// 在借用上与上一份比较（[`memo_step`]）：`overlay` 子树别处变了（场景、显隐门、留牌格等）不克隆、不通知。
 fn markers_vm(ctx: OverlayCtx) -> Memo<Option<OppHandMarkersVM>> {
     let solo = ctx.solo.is_some();
     Memo::new_owning(move |prev: Option<Option<OppHandMarkersVM>>| {
@@ -89,7 +88,7 @@ fn markers_vm(ctx: OverlayCtx) -> Memo<Option<OppHandMarkersVM>> {
     })
 }
 
-/// 舞台几何 + `--ohm-scale`（TS `layoutStage` + `stage.style.setProperty('--ohm-scale', String(s.overlayScale))`）。
+/// 舞台几何 + `--ohm-scale`。
 /// 位置先过待回显（[`stage_pos`]：松手到回显之前用提交值，宿主拒写超时后回到设置值）。
 fn stage_style(ctx: OverlayCtx, vp: Viewport, el: &web_sys::Element) -> Option<StageStyle> {
     let (saved, scale) = ctx.frame.settings.with(|s| {
@@ -102,7 +101,7 @@ fn stage_style(ctx: OverlayCtx, vp: Viewport, el: &web_sys::Element) -> Option<S
     Some(StageStyle::new("--ohm-scale", scale, false, &rect, pos))
 }
 
-/// 拖柄文案（TS `renderOppHandMarkers` 末尾）：跟窗快照缺省时悬浮层按显示器铺满、vh 坐标对不上客户区，提示要拖一次校准。
+/// 拖柄文案：跟窗快照缺省时悬浮层按显示器铺满、vh 坐标对不上客户区，提示要拖一次校准。
 fn handle_label_text(tr: Tr, tracked: bool) -> String {
     if tracked {
         tr.tracked()
@@ -112,8 +111,7 @@ fn handle_label_text(tr: Tr, tracked: bool) -> String {
     }
 }
 
-/// `#opp-hand-markers`：舞台 + 左上角拖柄 + `#opp-hand-markers-chips` 胶囊。DOM 同 `overlay.html` 2499–2514 行与 TS
-/// `renderOppHandMarkers` / `buildMarkerChip`。
+/// `#opp-hand-markers`：舞台 + 左上角拖柄 + `#opp-hand-markers-chips` 胶囊。
 #[component]
 pub(crate) fn OppHandMarkers() -> AnyView {
     let ctx = use_overlay();
@@ -126,7 +124,7 @@ pub(crate) fn OppHandMarkers() -> AnyView {
             .hs
             .with(|h| h.as_ref().is_some_and(|h| h.hs_window.is_some()))
     });
-    // 拖柄的 data-tip / title / aria-label 只在显示路径上写（TS 胶囊重建时写），收起后原样留着
+    // 拖柄的 data-tip / title / aria-label 只在显示路径上写，收起后原样留着
     let handle_label = Memo::new(move |prev: Option<&Option<String>>| {
         sticky(shown.get(), prev, || {
             Some(handle_label_text(tr, tracked.get()))
@@ -138,7 +136,7 @@ pub(crate) fn OppHandMarkers() -> AnyView {
     let handle_ref = NodeRef::<leptos::html::Div>::new();
     let chips_ref = NodeRef::<leptos::html::Div>::new();
     install_stage_style(stage_ref, shown, move |el| stage_style(ctx, vp.get(), el));
-    // 独立面板窗用标题栏拖窗口本身，舞台不绑拖拽（TS `bindDrag` 早退）
+    // 独立面板窗用标题栏拖窗口本身，舞台不绑拖拽
     if ctx.solo.is_none() {
         bind_stage_drag(StageKey::OppHandMarkers, stage_ref, handle_ref);
     }
@@ -190,7 +188,7 @@ struct ChipLayout {
     row_step: f64,
 }
 
-/// 胶囊里一格的种类（TS `chipLayoutSize` 按 class 分的四支）。
+/// 胶囊里一格的种类（按 class 分四支）。
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 enum ChipPart {
     /// 回合 / 卡名：按字符宽估
@@ -203,7 +201,7 @@ enum ChipPart {
     Buff,
 }
 
-/// 子节点 class → 种类（TS `classList.contains` 的先后：宝石 → 角标 → 增益 → 其余按文字）。
+/// 子节点 class → 种类（判定先后：宝石 → 角标 → 增益 → 其余按文字）。
 fn part_kind(class: &str) -> ChipPart {
     let has = |name: &str| class.split_ascii_whitespace().any(|t| t == name);
     if has("ohm-gem") {
@@ -217,14 +215,14 @@ fn part_kind(class: &str) -> ChipPart {
     }
 }
 
-/// 字符宽（em，TS `textEm`）：CJK 全宽（码点 ≥ U+2E80）按 1em，其余按 0.6em（胶囊字重 600、等宽数字）。
+/// 字符宽（em）：CJK 全宽（码点 ≥ U+2E80）按 1em，其余按 0.6em（胶囊字重 600、等宽数字）。
 fn text_em(text: &str) -> f64 {
     text.chars()
         .map(|ch| if u32::from(ch) >= 0x2e80 { 1.0 } else { 0.6 })
         .sum()
 }
 
-/// 胶囊布局尺寸的估算（像素，未乘 `--ohm-scale`；TS `chipLayoutSize` 量不到时那一支）：左右内距 0.4em×2、上下
+/// 胶囊布局尺寸的估算（像素，未乘 `--ohm-scale`；量不到实测盒时用）：左右内距 0.4em×2、上下
 /// 0.16em×2、1px 边，各格间距 0.25em，宝石至少 1.35em 见方，图标 16px，整枚不超过 max-width 14em。
 fn estimate_chip_size(parts: &[(ChipPart, String)], font_px: f64) -> (f64, f64) {
     let mut w = 0.8 * font_px + 2.0;
@@ -252,7 +250,7 @@ fn estimate_chip_size(parts: &[(ChipPart, String)], font_px: f64) -> (f64, f64) 
     (w.min(14.0 * font_px + 2.0), content + 0.32 * font_px + 2.0)
 }
 
-/// 「悬浮层大小」的有效值（TS `Number.isFinite(userScale) && userScale > 0 ? userScale : 1`）。
+/// 「悬浮层大小」的有效值（非有限或不大于 0 时取 1）。
 fn pos_or_one(v: f64) -> f64 {
     if v.is_finite() && v > 0.0 {
         v
@@ -286,13 +284,13 @@ fn chip_layout(sizes: &[(f64, f64)], inner_h: f64, scale: f64) -> ChipLayout {
     }
 }
 
-/// 下移排数 → `margin-top`（TS `` d > 0 ? `${Math.round(d * rowStep)}px` : '' ``；`margin` 平移布局盒，屏上正好下移同样的像素）。
+/// 下移排数 → `margin-top`（0 排不写，其余按排数 × `row_step` 取整成像素；`margin` 平移布局盒，屏上正好下移同样的像素）。
 fn drop_margin(d: u32, row_step: f64) -> Option<String> {
     (d > 0).then(|| px(js_round(f64::from(d) * row_step)))
 }
 
 /// 量宽缓存的「代」：胶囊字号、悬浮层大小（`--ohm-scale` 进字号下限）、样式纪元（样式表落定 / 换语言 / 强制配色开关，
-/// `layout::restyle`）、`html` 行内样式（皮肤变量 / 字号倍率）、`html[lang]`（UI10 按 `html[lang^='zh']` 换字体栈；纪元
+/// `layout::restyle`）、`html` 行内样式（皮肤变量 / 字号倍率）、`html[lang]`（按 `html[lang^='zh']` 换字体栈；纪元
 /// 之外再直接比一次，换语言不论经哪条路都作废）。任一变了整表作废。
 #[derive(PartialEq)]
 struct ChipGen {
@@ -307,7 +305,7 @@ struct ChipGen {
 /// `HashMap`：条数少，查找是几十次字符串比较，省一份散列表的单态化体积。
 const CHIP_CACHE_MAX: usize = 64;
 
-/// 胶囊实测盒的缓存（r15：同一种胶囊只量一次，命中不读 `offsetWidth` / `offsetHeight`、不强制布局）。
+/// 胶囊实测盒的缓存（同一种胶囊只量一次，命中不读 `offsetWidth` / `offsetHeight`、不强制布局）。
 #[derive(Default)]
 struct ChipSizeCache {
     current: Option<ChipGen>,
@@ -347,7 +345,7 @@ thread_local! {
 
 /// 量宽缓存键：一枚胶囊里决定盒子大小的渲染值——根类（去掉错排标记 `lower`：它只配行内 `margin-top`，CSS
 /// 里没有按它改盒子的规则）+ 各子节点（回合 / 来源 / 预备 / 宝石 / 卡名 / 增益）的有无与文本。取自 [`chip_row`] 的结果，
-/// 与 [`chip_view`] 画的是同一份值：不从 DOM 拼（改前每轮逐枚读子节点 class / textContent），也不在 VM 侧另写一遍渲染
+/// 与 [`chip_view`] 画的是同一份值：不从 DOM 拼（不逐枚读子节点 class / textContent），也不在 VM 侧另写一遍渲染
 /// （不漂移）。穷尽解构 `ChipRow`：加字段编不过，逼着决定它进不进键。
 fn size_key(r: &ChipRow) -> String {
     let ChipRow {
@@ -394,8 +392,8 @@ fn size_key(r: &ChipRow) -> String {
 }
 
 /// 逐枚胶囊的量宽键（错排的触发面里「胶囊内容」那一项）：只有某枚胶囊的盒子输入真变了（张数、回合文案、宝石、卡名、
-/// 角标、已知 / 久持）才通知；回合数、悬停提示、候选池这类 VM 字段变了不通知（改前错排 Effect 订阅整份 VM，任一字段变
-/// 都排一轮 rAF 重量）。用渲染同一个 [`chip_row`] 算（错排未定、不带 `opp.hand[i]`——这两样只进根类 `lower` 与锚点 /
+/// 角标、已知 / 久持）才通知；回合数、悬停提示、候选池这类 VM 字段变了不通知（订阅整份 VM 的话，任一字段变
+/// 都要排一轮 rAF 重量）。用渲染同一个 [`chip_row`] 算（错排未定、不带 `opp.hand[i]`——这两样只进根类 `lower` 与锚点 /
 /// 提示，不进键），字典 / 语言经回合文案订阅。
 fn size_keys(ctx: OverlayCtx, vm: Memo<Option<OppHandMarkersVM>>) -> Memo<Vec<String>> {
     let tr = ctx.tr;
@@ -459,7 +457,7 @@ fn chip_sizes<N>(
 }
 
 /// 量全部胶囊、算错排（先读后写，读完才交回结果）。节点没挂上 / 首帧前没有设置时 `None`。键表与 DOM 同序（按下标的
-/// `<For>`）；rAF 时帧应用的渲染微任务早已落地，两边张数一致，万一对不上按短的一边量（同改前「有几枚节点量几枚」）。
+/// `<For>`）；rAF 时帧应用的渲染微任务早已落地，两边张数一致，万一对不上按短的一边量。
 fn measure_layout(
     ctx: OverlayCtx,
     keys: Memo<Vec<String>>,
@@ -510,7 +508,7 @@ fn chip_sizing(s: &OvlSettings) -> (f64, f64) {
     (s.overlay_font_scale, s.overlay_scale)
 }
 
-/// 错排的触发面（TS 指纹里会改变胶囊尺寸 / 落位的那几项）：胶囊内容（逐枚量宽键 [`size_keys`]，含字典 / 语言对回合
+/// 错排的触发面（会改变胶囊尺寸 / 落位的那几项）：胶囊内容（逐枚量宽键 [`size_keys`]，含字典 / 语言对回合
 /// 文案的影响）、客户区、字号倍率 / 悬浮层大小、样式纪元（样式表落定 / 换语言 / 强制配色开关）。任一变化就排一次 `request_animation_frame`（同一时刻
 /// 至多一个；经 [`on_frame`] 与落位 / 采样同一个回调），在回调里量、写回 [`ChipLayout`]。层收起时清空。
 fn install_relayout(
@@ -521,13 +519,13 @@ fn install_relayout(
     layout: RwSignal<ChipLayout>,
 ) {
     let queued = Rc::new(Cell::new(false));
-    // 只跟会改胶囊尺寸的两项设置（w4-parity-audit-b §8 R9：订阅整份 settings 时拖拽回显等任一设置变化都多量一轮）
+    // 只跟会改胶囊尺寸的两项设置（订阅整份 settings 时拖拽回显等任一设置变化都多量一轮）
     let sizing = Memo::new(move |_| ctx.frame.settings.with(|s| s.as_ref().map(chip_sizing)));
     Effect::new(move |_| {
         let n = keys.with(Vec::len);
         crate::state::track_value(&vp);
         crate::state::track_value(&sizing);
-        // 样式环境换代后重排一次（胶囊尺寸按文本量：样式表落定前量的是 UA 缺省样式，换语言换字体栈、强制配色
+        // 样式环境换代后重排一次（胶囊尺寸按文本量：样式表落定前量的是 UA 缺省样式；换语言换字体栈、强制配色
         // 改边框宽时文本不变、键不变，只能靠纪元）
         track_settled();
         if n == 0 {
@@ -592,7 +590,7 @@ struct ChipRow {
     buffs: Option<String>,
 }
 
-/// 胶囊根类（TS `className = 'ohm-chip'` + `known` + `aged` + 错排后的 `lower`）。
+/// 胶囊根类：`ohm-chip` + `known` + `aged` + 错排后的 `lower`。
 fn chip_class(known: bool, aged: bool, lower: bool) -> String {
     let mut class = String::from("ohm-chip");
     for (on, name) in [(known, " known"), (aged, " aged"), (lower, " lower")] {
@@ -603,7 +601,7 @@ fn chip_class(known: bool, aged: bool, lower: bool) -> String {
     class
 }
 
-/// 弹层锚点（TS `const popId = c.cardId ?? c.creatorCardId; if (popId) …`：空串不算，也不回退到创建者）。
+/// 弹层锚点：本体 id 缺省时取创建者 id；本体 id 是空串时不算，也不回退到创建者。
 fn pop_anchor_id(c: &OppHandCardVM) -> Option<String> {
     c.card_id
         .as_deref()
@@ -612,7 +610,7 @@ fn pop_anchor_id(c: &OppHandCardVM) -> Option<String> {
         .map(str::to_owned)
 }
 
-/// 候选池锚点（TS `buildMarkerChip` 末段）：未知生成牌（无本体、有创建者）或有候选列表时挂 `data-possible-pool`。
+/// 候选池锚点：未知生成牌（无本体、有创建者）或有候选列表时挂 `data-possible-pool`。
 /// 候选本身不进 DOM，卡牌大图按 `data-entity-id` 回查当前帧（没有候选列表时退回创建者 `related`）。
 fn possible_pool(c: &OppHandCardVM) -> bool {
     let unknown_created = c.card_id.as_deref().is_none_or(str::is_empty)
@@ -622,7 +620,7 @@ fn possible_pool(c: &OppHandCardVM) -> bool {
     unknown_created || c.possible_cards.as_deref().is_some_and(|l| !l.is_empty())
 }
 
-/// 具名生成池的名字（TS `poolKeyLabel`：`pool.<key>`，表里没有的池退回原始键名）。
+/// 具名生成池的名字（`pool.<key>`，表里没有的池退回原始键名）。
 fn pool_key_label(tr: Tr, key: &str) -> String {
     let full = format!("pool.{key}");
     let text = tr.get(&full);
@@ -633,11 +631,10 @@ fn pool_key_label(tr: Tr, key: &str) -> String {
     }
 }
 
-/// 胶囊的悬停键值表（TS `chipTipRows`，锁定穿透时按住 Alt 由坐标唤出）。行序同 TS：来源 → 入手回合 → 生成者 →
-/// 在手 → 增益 → 预备 → 生成池 → 候选 N → 机制标记（标签同对手面板行提示的「标记」）。
+/// 胶囊的悬停键值表（锁定穿透时按住 Alt 由坐标唤出）。行序：来源 → 入手回合 → 生成者 → 抽牌来源 →
+/// 在手 → 增益 → 预备 → 生成池 → 候选 N → 机制标记（标签同对手面板行提示的「标记」）→ 拼装说明。
 ///
-/// 「在手」行：宿主 `turnsInHand` 已是游戏回合（契约与 `hm_core::opp_panel` 注释），这里原样写；TS 胶囊提示又过了
-/// 一次 `gameRound`（折半）——与对手面板行（不折半）两套单位，见报告「偏离」。
+/// 「在手」行：宿主 `turnsInHand` 已是游戏回合（见契约字段注释），这里原样写（不折半）。
 ///
 /// 「入手回合」行读宿主 `OppHandMarkerChipVM.round`（与胶囊左端「T N」同一判定，调度期缺省），不从胶囊文案的变量里抠。
 fn chip_tip_rows(tr: Tr, c: &OppHandCardVM, chip: &OppHandMarkerChipVM) -> Vec<(String, String)> {
@@ -707,7 +704,7 @@ fn chip_tip_rows(tr: Tr, c: &OppHandCardVM, chip: &OppHandMarkerChipVM) -> Vec<(
     rows
 }
 
-/// 键值表 → `data-tip-kv` / `data-tip-title` / 原生 `title`（TS `setTipKv(chip, rows, c.name)`）。身份未知时不写标题
+/// 键值表 → `data-tip-kv` / `data-tip-title` / 原生 `title`。身份未知时不写标题
 /// （不写「身份未知」），键值表照常。
 fn chip_tip(
     tr: Tr,
@@ -728,7 +725,7 @@ fn chip_tip(
     )
 }
 
-/// 一枚胶囊的全部渲染值（TS `buildMarkerChip` + `renderOppHandMarkers` 的落位 + `layoutChipRows` 的错排）。
+/// 一枚胶囊的全部渲染值（内容 + 扇形落位 + 错排）。
 /// `card` = `opp.hand[ix]`（宿主两份数组同下标；缺了就只画胶囊本身，不挂锚点与提示）。
 fn chip_row(
     tr: Tr,
@@ -775,8 +772,7 @@ fn chip_row(
 
 /// 第 `ix` 枚胶囊：胶囊级 Memo 合本张的宿主胶囊、`opp.hand[ix]`、张数与错排结果，值没变就不碰 DOM。
 ///
-/// `card` / `chip` 在借用上比较（[`memo_step`]）：别的牌 / 对手面板别处变了不克隆、不通知；改前每帧
-/// `.cloned()` 整张再比较。
+/// `card` / `chip` 在借用上比较（[`memo_step`]）：别的牌 / 对手面板别处变了不克隆、不通知。
 fn marker_chip(
     ix: usize,
     count: Memo<usize>,
@@ -785,7 +781,7 @@ fn marker_chip(
 ) -> impl IntoView {
     let ctx = use_overlay();
     let tr = ctx.tr;
-    // 只在本张变了时通知：对手面板其余字段（已打出、推测…）每帧变也不牵动胶囊
+    // 只在本张变了时通知：对手面板其余字段（已打出、推测…）变了也不牵动胶囊
     let card = Memo::new_owning(move |prev: Option<Option<OppHandCardVM>>| {
         ctx.frame
             .opp
@@ -812,7 +808,7 @@ fn marker_chip(
     move || row.with(|r| r.as_ref().map(chip_view))
 }
 
-/// 一枚胶囊的 DOM（TS `buildMarkerChip`：回合 → 来源 → 预备 → 宝石 → 卡名 → 增益）。
+/// 一枚胶囊的 DOM（回合 → 来源 → 预备 → 宝石 → 卡名 → 增益）。
 fn chip_view(r: &ChipRow) -> impl IntoView {
     let turn = (!r.turn.is_empty()).then(|| {
         view! { <span class="ohm-turn">{r.turn.clone()}</span> }
@@ -941,7 +937,7 @@ mod tests {
         }
     }
 
-    /// TS `overlayOppHandMarkersDom` 的 5 张手牌（起手已知 / 抽到已知 / 生成带候选池 / 偷走的 / 无 pos 且久持），
+    /// 5 张样例手牌（起手已知 / 抽到已知 / 生成带候选池 / 偷走的 / 无 pos 且久持），
     /// 胶囊 VM 是宿主对它们的产出（`hm_core::overlay_stage` `chips_match_the_dom_contract` 锁 VM 本身）。
     fn ts_hand() -> Vec<(OppHandCardVM, OppHandMarkerChipVM)> {
         let mut a = card(0, OppHandOrigin::Start);
@@ -1029,8 +1025,8 @@ mod tests {
             .collect()
     }
 
-    /// TS `overlayOppHandMarkersDom`「逐张胶囊、扇形落位、dataset 契约」① ② ③ ④（显隐 ⑦–⑨、拖柄 ⑩ 与穿透白名单 ⑤
-    /// 归 D2 DOM 探针 / w4-geom，见报告对照表）。
+    /// 逐张胶囊、扇形落位、dataset 契约（显隐不在这里测；拖柄文案见 `handle_label_follows_window_tracking`，
+    /// 穿透白名单见 `geometry` 里锁定矩形选择器去掉三枚拖柄的那条用例）。
     #[test]
     fn chips_follow_the_ts_dom_contract() {
         let hand = ts_hand();
@@ -1082,7 +1078,7 @@ mod tests {
             .all(|r| r.drop.is_none() && r.margin_top.is_none()));
     }
 
-    /// TS `chipTipRows` 的行序与各行文案。
+    /// 胶囊悬停键值表的行序与各行文案。
     #[test]
     fn tip_rows_follow_ts_order() {
         let tr = tr_zh();
@@ -1179,7 +1175,7 @@ mod tests {
         c.creator_card_id = Some("CRE".to_owned());
         assert_eq!(pop_anchor_id(&c).as_deref(), Some("CRE"));
         assert!(possible_pool(&c), "未知生成牌（有创建者）挂 possible-pool");
-        // `cardId ?? creatorCardId`：本体是空串时取到的就是空串，不设锚点也不回退到创建者
+        // 本体优先、没有才取创建者（`pop_anchor_id`）：本体是空串时取到的就是空串，不设锚点也不回退到创建者
         c.card_id = Some(String::new());
         assert_eq!(pop_anchor_id(&c), None);
         assert!(possible_pool(&c), "空串本体按「没有本体」算");
@@ -1267,7 +1263,7 @@ mod tests {
         assert_eq!(chip_row(tr, "zh-CN", slot, &host, None).turn, "");
     }
 
-    /// §8 R9（A10：原源码锁改行为）：错排重量只跟字号倍率 / 悬浮层大小两项设置（[`chip_sizing`]）——拖拽回显、预览、锁定、
+    /// 错排重量只跟字号倍率 / 悬浮层大小两项设置（[`chip_sizing`]）——拖拽回显、预览、锁定、
     /// 透明度这类别的设置变了值相等（`sizing` Memo 不通知，不多量一轮）；两项任一变了值不等。
     #[test]
     fn relayout_sizing_follows_only_font_scale_and_overlay_size() {
@@ -1299,7 +1295,7 @@ mod tests {
         }
     }
 
-    /// r15（布局抖动）：同一种胶囊本代只量一次——命中不调 `measure`（不读 `offsetWidth`）；量不到的不进缓存。
+    /// 防布局抖动：同一种胶囊本代只量一次——命中不调 `measure`（不读 `offsetWidth`）；量不到的不进缓存。
     #[test]
     fn chip_size_cache_measures_each_kind_once() {
         let calls = Cell::new(0_u32);
@@ -1356,7 +1352,7 @@ mod tests {
         assert_eq!(cache.size_of("a", || None), None, "根样式变了也作废");
     }
 
-    /// 换语言（UI10 换字体栈）后，文本与语言无关的胶囊（未知牌）键不变，也得作废重量——
+    /// 换语言（换字体栈）后，文本与语言无关的胶囊（未知牌）键不变，也得作废重量——
     /// `html[lang]` 进代；纪元换了（换语言 / 强制配色开关经 `layout::restyle`）同样作废。换回原语言同样重量（上一代已清）。
     #[test]
     fn chip_size_cache_clears_on_lang_or_restyle() {
@@ -1461,7 +1457,7 @@ mod tests {
         assert_ne!(split("ab", None), split("a", Some("b")));
     }
 
-    /// r15（A10：原源码锁改行为）：一轮量宽（[`chip_sizes`]）先按字号 / 缩放 / 就绪纪元换代再逐枚取——同代里同一种胶囊只读
+    /// 一轮量宽（[`chip_sizes`]）先按字号 / 缩放 / 就绪纪元换代再逐枚取——同代里同一种胶囊只读
     /// 一次 DOM、命中不读；就绪纪元或字号变了整表重读；读不到走估算；节点比键少按短的一边。
     #[test]
     fn layout_pass_regens_first_and_reads_only_on_miss() {
@@ -1502,7 +1498,8 @@ mod tests {
         );
     }
 
-    /// TS 用例里的胶囊盒模型（`overlayOppHandDenseDom` 的 `chipSize`）：回合文字 + 图标数 + 宝石 + 增益。
+    /// 对拍用的另一份胶囊盒模型（与 `estimate_chip_size` 各写各的，下面的对拍用例拿两者逐项比）：回合文字 + 图标数 +
+    /// 宝石 + 增益。
     fn ts_chip_size(
         turn: &str,
         icons: usize,
@@ -1588,7 +1585,7 @@ mod tests {
         (ix * iy) / (a.w * a.h).min(b.w * b.h)
     }
 
-    /// TS `overlayOppHandDenseDom`「IR2-F-02：真实金标 9 张手牌……任意两枚重叠 ≤10%」：估算尺寸 → 本模块的
+    /// 真实金标 9 张手牌：估算尺寸 → 本模块的
     /// `chip_layout`（扇形表 + 缩放补偿 + 错排）→ 按 margin-top 复原上缘，两两重叠 ≤10%、最多下移 3 排；
     /// margin-top / data-drop / .lower 三者同步。
     #[test]
@@ -1677,8 +1674,8 @@ mod tests {
         assert!((pos_or_one(1.25) - 1.25).abs() < 1e-9);
     }
 
-    /// TS `overlayOppHandMarkersDom`「handArcOffsetVh：1 / 7 / 12 逐字对齐 Firestone 表，>12 按比例映射，越界不抛」
-    /// 与「handMarkersStageRect」逐条（几何函数本身归 w4-geom，这里锁本层用到的口径；TS 的负下标在 usize 下无对应）。
+    /// `hand_arc_offset_vh`（1 / 7 / 12 逐字对齐 Firestone 表，>12 按比例映射，越界不抛）与 `hand_markers_stage_rect`
+    /// 逐条（几何函数本身归 `geometry.rs`，这里锁本层用到的口径；负下标在 usize 下无对应）。
     #[test]
     fn ts_arc_and_stage_vectors() {
         assert_eq!(hand_arc_offset_vh(1, 0), (-6.2, 5.8));
@@ -1714,7 +1711,7 @@ mod tests {
         );
     }
 
-    /// TS `overlayOppHandDenseDom`「oppHandMarkerFontPx」与「放得下就不动；放不下时取压得最少的那一排」逐条。
+    /// `opp_hand_marker_font_px` 与「放得下就不动；放不下时取压得最少的那一排」逐条。
     #[test]
     fn ts_font_and_drop_vectors() {
         assert!(
@@ -1738,7 +1735,7 @@ mod tests {
         assert_eq!(opp_hand_marker_drops(&stacked, 22.0, 1), [0, 1, 1]);
     }
 
-    /// TS `overlayOppHandMarkersDom` ⑩：跟窗时拖柄写「拖动对手手牌标记」，跟窗快照缺省时提示要拖动校准。
+    /// 跟窗时拖柄写「拖动对手手牌标记」，跟窗快照缺省时提示要拖动校准。
     #[test]
     fn handle_label_follows_window_tracking() {
         let tr = tr_with(&[

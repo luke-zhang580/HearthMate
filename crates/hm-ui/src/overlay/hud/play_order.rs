@@ -1,7 +1,7 @@
-//! 场上随从入场序区块（TS `overlayHud.ts` `playOrderSection` 276–306；亡语触发顺序近似）。
+//! 场上随从入场序区块（亡语触发顺序近似）。
 //!
 //! 只读宿主：关键词（`BoardMinionVM.keywords`，宿主拼好的文案；只知道一部分时宿主不给，这里就不出）与身材「攻/血」
-//! （`BoardMinionVM.atkHp`，宿主只写已知的那项、两项都缺不给）由 `hm_core::opp_panel::decorate_board_minion` 给；
+//! （`BoardMinionVM.atkHp`，`hm_core::game_view::decorate_board_minion` 给：宿主只写已知的那项、两项都缺不给）；
 //! 这里只拼「身材 #序号」。
 
 use hm_contract::overlay::OverlayFoldKey;
@@ -26,11 +26,10 @@ fn title_key(side: Side) -> &'static str {
     }
 }
 
-/// 一行入场序（TS `playOrderSection` 的行）：右端「身材 #序号」+ 泰坦技能数 + 关键词，超过 4 项截成 4 项加「+n」；
+/// 一行入场序：右端「身材 #序号」+ 泰坦技能数 + 关键词，超过 4 项截成 4 项加「+n」；
 /// 有关键词、泰坦或拼装文案时整串（拼装文案接在最后）以 ` · ` 连成行说明。
 pub(super) fn play_order_row(tr: Tr, m: &BoardMinionVM) -> HudRowData {
     let index = format!("#{}", m.play_index);
-    // TS `playOrderRight(playIndex, atkHp)`
     let first = match m.atk_hp.as_deref().filter(|s| !s.is_empty()) {
         Some(atk_hp) => format!("{atk_hp} {index}"),
         None => index,
@@ -83,7 +82,7 @@ struct PlayOrderModel {
 }
 
 /// 本侧入场序区块（`.play-order-block`）。门：`OppPanelVM.sections.playOrder`（showPlayOrder，两侧同一口径）且本侧
-/// 场上有随从；门关着不留节点。折叠键 `poMine` / `poOpp`。区块根上的 `order` 由调用方经属性展开给（TS `setOrder(po, …)`）。
+/// 场上有随从；门关着不留节点。折叠键 `poMine` / `poOpp`。区块根上的 `order` 由调用方经属性展开给。
 #[component]
 pub(crate) fn PlayOrderSection(side: Side) -> impl IntoView {
     let ctx = use_overlay();
