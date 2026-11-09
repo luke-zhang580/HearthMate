@@ -6,7 +6,7 @@
 //! DOM 焦点操作在同级 dom 模块。
 //!
 //! 页面将 LibMemory 放进 thread_local 底账，切走再切回后列表、
-//! 展开 / 编辑态、表单内容都还在），视图只读、事件与异步回包才写。
+//! 展开编辑态与表单内容仍在；视图只读，事件和回包负责写入。
 
 use std::collections::HashSet;
 use std::sync::Arc;
@@ -570,7 +570,7 @@ impl LibMemory {
     }
 
     /// 非强制且有在途请求时复用；新请求进入 loading，统计失败记忆
-    /// 缓存里，由页面随后清掉）。
+    /// 由页面随后从共用缓存清理。
     pub(super) fn begin_reload(&mut self, force: bool) -> Option<u64> {
         let seq = self.reload.begin(force)?;
         self.load = LoadState::Loading;

@@ -273,7 +273,7 @@ impl Ready {
     }
 }
 
-/// `<html>` 上的 CSS 变量（CSSOM `style.setProperty`，CSP `style-src 'self'` 下合法；
+/// CSSOM style.setProperty 在当前 CSP 下设置根 CSS 变量；
 /// 不使用会被 CSP 拦截的 `style="…"` 字面属性。
 pub fn set_root_style(name: &str, value: &str) {
     let root = document()

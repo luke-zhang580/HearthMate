@@ -149,7 +149,7 @@ impl RowFlags {
 }
 
 /// 主列表一行的数据：行内容、linked 根悬停与手牌条件已满足的
-/// 原因（宿主 `CardVM.conditionMet`，第十二轮 L3b；与联动提示合成多行）+ 概率格悬停末行的胜率行。概率列开着时 `data.pct` 恒为空槽 `Some("")`、`pct_title` 恒缺省：这一格的文本与悬停由 [`MainRow`] 经节点引用原位写
+/// 条件原因读取 CardVM.conditionMet，与联动提示合成多行；概率格悬停末尾追加胜率行。概率列开启时 data.pct 留空槽，pct_title 缺省，由 MainRow 原位写入。
 /// （[`pct_cell`]），`CardRow` 只建空槽、原位重建时也只见到这两个常量（不会拿旧值盖掉写进去的概率）。
 #[derive(Clone, Debug, PartialEq, Default)]
 pub(super) struct MainRowModel {

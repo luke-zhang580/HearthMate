@@ -10,7 +10,7 @@
 //! 折叠态不在壳的折叠表里，是本包的 [`super::grave_collapsed`]（工具条「区块」弹层也读写它），新一局（`OverlayVM.matchKey`
 //! 变了）回到展开。install_grave_reset 在常驻的
 //! 卡组面板根组件里安装一次，与墓地区块是否挂载无关：战棋局、局中关闭对手
-//! 面板、专家档关墓地——重新挂上时不该把上一局的收起态带进新局）。
+//! 面板或墓地区块关闭后再挂载，也不把上一局折叠态带入新局。
 
 use hm_contract::opp_panel::GravePoolKey;
 use hm_contract::types::{GraveCardVM, GraveKind, GravePoolBadgeVM, GravePoolsVM, GraveVM};

@@ -534,7 +534,7 @@ mod tests {
         payload: T,
     }
 
-    /// 导出 / 另存为预设的具名参数与此前 `Payload<ExportBody>` / `Payload<SaveBody>`（`id` 缺省不写）的序列化逐字节相同。
+    /// 导出与另存参数和本测试结构体序列化逐字节相同；id 缺省时不写。
     #[test]
     fn export_and_save_args_match_the_former_structs() {
         #[derive(serde::Serialize)]

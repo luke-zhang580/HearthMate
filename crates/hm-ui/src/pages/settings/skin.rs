@@ -206,7 +206,7 @@ fn notes_of(errors: &[SkinIssueVM], warnings: &[SkinIssueVM]) -> Vec<Note> {
 }
 
 /// 宿主皮肤闸原因来自 SettingsCtx::skin_issues 或
-/// `restore-prev-settings` 的 `skinIssues` / `skin-import` 的 `issues`）：表单消息显示首条、逐条列 `.note.err`。没有原因返回 `false`。
+/// 恢复与导入回包；表单提示首条原因，再逐条列错误，没有原因返回 false。
 fn note_host_issues(issues: &[SkinIssueVM]) -> bool {
     let Some(first) = issues.first() else {
         return false;
@@ -542,7 +542,7 @@ pub(super) fn preview_patch(env: SettingsCtx, patch: &Map<String, Value>) {
 /// 帧回流后按输入签名更新原因行；签名未变时跳过重复求值。
 ///
 /// 签名只随它的输入重算：落盘设置（`env.frame` 按值去重，12 个皮肤键与 `overlayOpacity`）、语言（换语言时 `Tr` 先换）、系统
-/// 深浅色。此前订阅整帧，每个热帧都克隆 12 个皮肤键（高级层最大 64 KB）再比一遍。
+/// 深浅色，无关热帧不重新克隆并比较整份高级 JSON。
 fn install_live_notes(env: SettingsCtx) {
     let sig = live_sig_memo(env.frame, env.app.state, env.app.tr);
     Effect::new(move |_| {
@@ -579,7 +579,7 @@ fn live_sig_memo(
 }
 
 /// 仅匹配简单层皮肤控件，返回设置键与原始值：data-setting 需以 skin 开头，
-/// 不是高级层，且是 `input` / `select`；`range` 按 `parseFloat`，其余原样字符串）。
+/// 排除高级层，接受 input / select；range 按 parseFloat，其余保留字符串。
 fn skin_control(ev: &web_sys::Event) -> Option<(String, Value)> {
     let el = ev.target()?.dyn_into::<web_sys::Element>().ok()?;
     if !matches!(el.tag_name().as_str(), "INPUT" | "SELECT") {
@@ -653,8 +653,8 @@ fn install_live_preview(env: SettingsCtx) {
 
 /* ───────────────────────── IPC ───────────────────────── */
 
-// 皮肤 IPC 的具名参数直接拼成 JSON 树交给非泛型的 `bridge::call`（形状与此前的 `Payload` / `IdArgs` /
-// `NoArgs` 结构体序列化结果逐字节相同，键序同字段序）。
+// 皮肤 IPC 具名参数直接构造有序 JSON 树，再交给 bridge::call；
+// 单测用局部结构体序列化作形状与键序对照。
 const LIST_PRESETS: &str = "skin-preset-list";
 const SELECT_PRESET: &str = "skin-preset-select";
 
@@ -835,8 +835,8 @@ mod tests {
         SkinIssue { code, params }.to_vm()
     }
 
-    /// 皮肤 IPC 的具名参数改为直接拼 JSON 树：与此前 `IdArgs` / `Payload<…>` / `NoArgs` 结构体的序列化
-    /// 逐字节相同（含键序）。
+    /// 具名 JSON 参数与测试内 IdArgs、Payload、NoArgs 结构体序列化
+    /// 逐字节一致，包含键序。
     #[test]
     fn ipc_args_match_the_former_structs() {
         #[derive(serde::Serialize)]

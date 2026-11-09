@@ -52,8 +52,8 @@ thread_local! {
         RefCell::new(MatrixMemory { seq: 0, synced: None })
     };
     /// 矩阵、在途与失败状态存在页外底账，
-    /// 不挂页面 Owner，页面直接读它（[`MatrixStore::kept`]，同 deck.rs `OPP_MSG`）。此前挂载时把底账复制进页内
-    /// 信号，在途时切走再切回、回包晚于重挂才到，只写进底账与旧页已释放的信号，新页卡在骨架或上一次的筛选。
+    /// 不挂页面 Owner，由 MatrixStore::kept 直接接入页面；
+    /// 在途切页后回包仍更新相同底账，新页面不会只持有过期副本。
     static DATA: ArcRwSignal<Option<Arc<ArchetypeMatrix>>> = ArcRwSignal::new(None);
     static LOADING: ArcRwSignal<bool> = ArcRwSignal::new(false);
     static FAILED: ArcRwSignal<bool> = ArcRwSignal::new(false);
@@ -1438,7 +1438,7 @@ mod tests {
         FAILED.with(|s| s.set(false));
     }
 
-    /// 手上没有矩阵时在途切走、回包到达前切回——回包落到新挂的这一页，骨架收起。此前挂载时把底账复制进页内
+    /// 无矩阵时在途切走又返回，新页面直接读取回包底账，骨架随之收起；
     /// 信号；本实现回包写页外底账，新挂页面可以读取。
     #[test]
     fn reply_landing_after_remount_reaches_the_new_page() {
@@ -1467,7 +1467,7 @@ mod tests {
     }
 
     /// 有旧矩阵时改筛选，切走再切回仍先展示旧矩阵；回包到达后换为新筛选
-    /// 结果。此前停在上一次的筛选，直到再换筛选、首页成功或再切一次页。
+    /// 结果，不等待再次切页或修改筛选。
     #[test]
     fn remounted_page_with_an_old_matrix_shows_the_new_filter_reply() {
         reset_ledger();

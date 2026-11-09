@@ -9,7 +9,7 @@
 //! 分职业前 5、最近 8 个月、英雄榜、名次墙与胜线），和战绩页指标同源，
 //! 不重复推导统计结论。摘要本体另提供场次、胜负平与日期范围。
 //!
-//! 绘制写在 [`Canvas2d`] 抽象上：生产走 [`JsCanvas`]（`CanvasRenderingContext2d` 不在 web-sys 已开特性里，
+//! 绘制走 Canvas2d 抽象；生产 JsCanvas 不依赖 web-sys 的完整 CanvasRenderingContext2d，
 //! 经 Reflect 调用方法；原生测试使用记录画布验证绘制序列，不生成真实图片。
 //! 入口为战绩页头分享按钮。
 

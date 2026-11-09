@@ -657,7 +657,7 @@ pub(super) fn reuse_unchanged(
 }
 
 /// 笔记保存后应用编辑期间暂存的新行；该行已因筛选变化等离开列表时，
-/// 被新一页整体替换）时什么都不做。
+/// 则不再应用该暂存行。
 pub(super) fn apply_deferred_row() {
     let Some(row) = book(|b| b.deferred_row.take()) else {
         return;

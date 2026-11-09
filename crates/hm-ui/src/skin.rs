@@ -1,7 +1,7 @@
 //! 皮肤令牌注入，服务主窗与悬浮层。
 //!
 //! 令牌表和宿主属性直接读取 AppState.skin，
-//! （`hm_contract::skin::SkinFrameVM`，宿主按皮肤输入指纹只在变化时随低频分片 `skin` 重发）：
+//! 其类型为 SkinFrameVM；宿主按输入指纹变化发布 skin 分片。
 //!
 //! 1. **挑一套**（[`main_vm`]）：主窗取 `main`；基底「跟随系统」且系统偏好浅色时取 `autoLight.main`（宿主只在
 //!    基底为 auto 时给 `autoLight`）。系统深浅色切换（`matchMedia` change）即重挑，不必等宿主；
@@ -22,7 +22,7 @@
 //! `auto` 基底时要用）。帧里没有 `skin` 时不注入，界面停在首屏预写 / tokens.css 静态默认值。
 //!
 //! 主窗 install 选择 main / autoLight.main，底图失败给警告；悬浮层与
-//! 独立面板窗 [`install_with`]`(…, `[`overlay_vm`]`, …)`（取 `overlay` / `autoLight.overlay`；那一套带 `panelAlpha`，注入时另写
+//! 独立面板窗 install_with 选择 overlay / autoLight.overlay，若 VM 带 panelAlpha 则另写
 //! --panel-alpha；悬浮层不提供底图失败提示。hm.skin.vars /
 //! hm.skin.meta 使用同一对缓存键，各窗口写入自身实际令牌；悬浮层不做首屏预写。
 
@@ -533,7 +533,7 @@ fn media_prefers_light() -> bool {
         .unwrap_or(false)
 }
 
-/// 媒体查询结果翻转时回调（`matchMedia(query)` 的 `change`，监听与页面同寿）：系统深浅色（`skinBase = auto` 靠它跟随，
+/// 媒体查询 change 监听与页面同寿，结果翻转时回调。
 /// 系统偏好变化时重新选择令牌；悬浮层强制配色还用于量宽换代。
 pub(crate) fn on_media_change(query: &str, cb: impl Fn() + 'static) {
     let Some(mql) = media_query(query) else {

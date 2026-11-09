@@ -9,11 +9,11 @@
 //!   `onboardingDone` 从 true 变回 false（设置页「重新显示引导」）时复位全部会话记忆；
 //! - 「不再显示」先就地收起再写设置；
 //! - 底部内存读取、云统计开关使用宿主 OnboardingVM.toggles，切换后先乐观显示用户值，
-//!   显示，`set-setting` 写失败扳回宿主值。
+//!   写失败时撤销仍属于该动作的乐观值。
 //!
 //! 会话记忆与计时器由常驻侧栏安装一次，跨页仍跟踪；
 //! 卡片本体仅在首页挂载。第 5 步选档调用 set-ui-mode，并携带计数器待确认层，
-//! 与设置页同一份 `pages::counter_pending`）。
+//! 和设置页共用 pages::counter_pending。
 
 use std::cell::Cell;
 use std::time::Duration;
@@ -477,7 +477,7 @@ fn settle_toggle(local: Option<bool>, wrote: bool, saved: bool) -> Option<bool> 
 }
 
 /// 底部就地开关：privacy-row 包含标题、说明与复选框，
-/// `.hint#<id>-hint`）+ `span.switch > input#<id> + .switch-knob`。不写 `data-setting`：设置页的委托监听按它认行。
+/// 标题和说明分别提供 id，输入框置于 switch 内；不写 data-setting，避免被通用设置行重复处理。
 /// 写入走设置页同一个 `set-setting`（[`write_setting`]，失败自带 err toast）。
 fn privacy_row(tr: Tr, vm: CardMemo, t: OnboardToggleVM) -> impl IntoView {
     let local = RwSignal::new(None::<bool>);
@@ -890,7 +890,7 @@ mod tests {
     }
 
     /// 侧栏进度与结论条「就绪 n / 5」同一口径——第 4 步宿主侧未完成、本会话开过又关掉预览时加 1；
-    /// 预览还开着 / 宿主已算进去不加（复现：只有旅程行出错时开关一次预览，两处数字此前差 1）。
+    /// 预览仍开启或宿主已计入时不重复加一，侧栏与结论条使用同一就绪步数。
     #[test]
     fn session_ready_counts_the_preview_closed_this_session() {
         let ses = session();

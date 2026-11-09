@@ -110,7 +110,7 @@ thread_local! {
     static MEMORY: RefCell<ArenaMemory> = RefCell::new(ArenaMemory::default());
     static REFETCH_TIMER: RefCell<Option<crate::timers::Timer>> = const { RefCell::new(None) };
     /// 当前挂载的那一页的信号：拉取回包 / 去抖定时器到点时写**此刻**挂着的页面，不写调度时捕获
-    /// 的旧页（切走又在 150 ms 内切回时，旧定时器的结果此前只写进已释放的旧信号）
+    /// 旧页；切走再快速返回时，新页仍可接收在途结果。
     static MOUNTED: Cell<Option<ArenaStore>> = const { Cell::new(None) };
     /// 参考榜拉取计时跨页保留。
     static REF_RETRY: RefCell<RefRetryClock> = RefCell::new(RefRetryClock::default());
@@ -1305,7 +1305,7 @@ fn two_line_row_view(row: TwoLineRow) -> AnyView {
 }
 
 /// 图片 error 时取当前 src 在回退链中的下一项；耗尽或当前 src
-/// 不在链里）为 `None`。
+/// 不在链中时返回 None。
 fn next_art_src<'a>(urls: &'a [String], current: Option<&str>) -> Option<&'a str> {
     urls.iter()
         .position(|u| current == Some(u.as_str()))

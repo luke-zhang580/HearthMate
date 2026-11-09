@@ -10,7 +10,7 @@
 //! - **状态流** [`subscribe_frames`]：`state` / `state-shard` / `i18n` 三条流的原始载荷（[`FrameMsg`]），
 //!   合帧语义在 `state.rs`（`FrameMerger`，按版本号合并快照与低频分片）。
 //!   优先使用每窗 tauri::ipc::Channel（subscribe-state-stream，1 字节标签后接 JSON 字节），
-//!   契约 `hm_contract::ipc::{decode_stream_message, StateStreamSubscribed, STATE_STREAM_FORMAT}`），
+//!   线上格式见 hm_contract::ipc::{decode_stream_message, StateStreamSubscribed, STATE_STREAM_FORMAT}；
 //!   没有 `core.Channel` 或订阅失败时回落三个事件；两条路产出同样的 [`FrameMsg`]，`state.rs` 与页面不区分。
 //!   Channel 路径按接收条数回执，节流由 stream_ack.rs 管理；事件回落不发送回执。
 //! - **单播事件** [`listen_event`] / [`listen_raw`]：`clipboard-deck` / `focus-main` / `overlay-notify` /
@@ -20,7 +20,7 @@
 //! wasm-bindgen-futures 直接依赖——依赖白名单只放行 hm-contract）；`async fn` 由
 //! `leptos::task::spawn_local` 驱动。
 //!
-//! 回调式 invoke / on_settle / fetch_text 接口供状态页 PoC 帧打点与
+//! 回调式 invoke、on_settle 与 fetch_text 用于帧测量入口和
 //! 启动图标加载使用。
 
 use std::cell::RefCell;
@@ -768,7 +768,7 @@ fn channel_accepted(reply: &IpcReply<StateStreamSubscribed>) -> Option<u64> {
 }
 
 /// 状态流回执入参为 { sub, received, resync? }；resync=true 表示订阅丢过坏帧，请求整份重发，仅在
-/// 要请求时带；限速见 `stream_ack.rs`），回包 `{ ok }` 不看。
+/// 请求时才携带；限速由 stream_ack.rs 管理，不读取 ok 回包。
 const STATE_STREAM_ACK: &str = commands::STATE_STREAM_ACK;
 
 /// 一条 Channel 订阅的回执接线：节流状态机（[`AckPacer`]）+ 尾包 / 心跳两只计时（`crate::timers`，原样 id）。

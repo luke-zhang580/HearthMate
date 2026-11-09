@@ -166,7 +166,7 @@ pub(crate) fn tip_with_raw(text: &str, raw: Option<&str>) -> String {
 const JOURNEY_LEAD: &str = "status.hero.journey";
 
 /// 结论条采用包含本会话预览完成记忆的就绪步数；宿主计数不含该窗口记忆，侧栏
-/// 进度条含——同一口径见 `pages::onboarding::session_ready`）；别的复述原样（`None`）。
+/// 与结论条统一使用 onboarding::session_ready；其他宿主复述保持原值。
 pub(crate) fn journey_lead(lead: &UiText, ready: i64) -> Option<UiText> {
     if lead.key.as_deref() != Some(JOURNEY_LEAD) {
         return None;

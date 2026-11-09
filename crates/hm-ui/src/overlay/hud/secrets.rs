@@ -264,7 +264,7 @@ impl SecretToggle {
     }
 }
 
-/* ───────────────────────── 委托（TS 每行一个监听，这里挂在列表容器上） ───────────────────────── */
+/* ───────────────────────── 列表容器事件委托 ───────────────────────── */
 
 fn candidate_id(target: Option<web_sys::EventTarget>) -> Option<String> {
     let el = target?.dyn_into::<web_sys::Element>().ok()?;

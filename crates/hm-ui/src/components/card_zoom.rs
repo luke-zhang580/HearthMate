@@ -17,7 +17,7 @@
 //! **两个宿主**：主窗 [`CardZoomHost`]（`#main-card-pop`，签名与 DOM 不变）与悬浮层
 //! OverlayCardZoomHost（#card-pop）通过 overlay_host 提供悬浮层专用行为：偏左落位、
 //! 裁高分页、离开保护、可能的牌与纯池锚点、点击行钉住、穿透窗口的 Ctrl 状态处理、
-//! 卡图异步加载后重定位、详情到达时锚点已丢则收起、meta 行、协同高亮回调、文字模式）。两窗共用这里的会话 /
+//! 卡图加载后重定位、锚点丢失时收起、meta 行、高亮回调与文字模式。两窗共用会话、
 //! 事件 / 视图；悬浮层的差异只经会话里的 [`overlay_host::OverlayHost`]（函数指针表 + 悬浮层自己的信号）进来，
 //! 而它只由 `OverlayCardZoomHost` 装进会话——悬浮层专属代码不在主窗包的调用图里（链接期剥掉），主窗包只多出几处
 //! `Option` 判断与间接调用。
@@ -482,7 +482,7 @@ fn pool_cost_chips(cards: &[CardLiteVM]) -> Vec<(String, usize)> {
 
 /// 类型 chip 去重并按字符串字节字典序排列。
 ///
-/// 二分有序插入，不经 `BTreeSet` 收集：结果逐项相同（`String` 的 `Ord` 就是 `str::cmp` 的字节字典序，
+/// 二分有序插入与 String 的 Ord 字节字典序一致，
 /// 已存在的类型不重复插入，避免额外单态化 String 稳定排序与 B 树批量构造。
 /// 二分查到新类型后才克隆，不为已有类型分配新字符串。
 fn pool_types(cards: &[CardLiteVM]) -> Vec<String> {
@@ -1013,7 +1013,7 @@ fn current_anchor_box() -> Option<AnchorBox> {
 }
 
 /// 悬浮层先裁高，再测量弹层尺寸，量不到时使用
-/// 270×360）落位——主窗靠右、悬浮层偏左，CSSOM 写 left / top。
+/// 270×360 回退尺寸；主窗靠右、悬浮层偏左，通过 CSSOM 写 left / top。
 fn position_now() {
     if !pop_visible() {
         return;
@@ -3010,7 +3010,7 @@ mod tests {
     }
 
     /// 有效宿主 titleKey 优先；缺译回退种类标题，不把键名显示给用户。
-    /// 空态键不随标题键变，但条件区块的空列表不写空态行（「条件已满足」/ 本回合、上回合、起始卡组类条件没有可列的牌，
+    /// 条件区块的空列表不生成牌库空态行，
     /// 对此不写牌库空态文案；抽牌池分支分别成组。
     #[test]
     fn host_title_key_and_drawpool_branches() {

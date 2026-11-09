@@ -924,7 +924,7 @@ mod tests {
         mx(0.0, mn(x + w, z.x + z.w) - mx(x, z.x))
     }
 
-    /* ── overlayPlacement.test.ts（16）的可平移部分 ── */
+    /* ── 落位与缩放向量 ── */
 
     // 锁定态命中矩形选择器去掉三枚拖柄，其余照报；未锁定原样
     #[test]
@@ -1326,7 +1326,7 @@ mod tests {
         assert!(!OVERLAY_IGNORE_CLOSEST_SEL.contains("calib"));
     }
 
-    /* ── overlayR7Units.test.ts 几何部分（IR2-F-03 / 04 / 05 / 06 / 18） ── */
+    /* ── 舞台几何边界 ── */
 
     fn secret_in(w: f64, h: f64, font: f64, user: f64, avoid: Option<Xy>) -> SecretCandsPlacement {
         secret_cands_placement(&SecretCandsInput {
@@ -1555,7 +1555,7 @@ mod tests {
         near(overlay_stage_scale(0.0, f64::NAN), 1.0);
     }
 
-    /* ── 新增（TS 无对应用例的函数，防平移手误） ── */
+    /* ── 数字与几何补充边界 ── */
 
     /// Math.round 在 [−0.5, 0) 得 −0；舞台缺省位置与锚点比例保留负零，像素坐标归一为 +0。
     #[test]
@@ -1853,7 +1853,7 @@ mod tests {
         near(turn_progress_scale(f64::NAN), 0.0);
     }
 
-    /// rendererShared「OVERLAY_IGNORE_CLOSEST_SEL：固定态提示条 .pop-pin-hint 可点击」与「衍生牌完整卡面 .pop-rel-card
+    /// 固定提示条 pop-pin-hint 与关联卡 pop-rel-card
     /// 可点击」：两项都在穿透白名单里；它们不是拖柄，锁定态的矩形选择器也照样上报。
     #[test]
     fn pinned_pop_hint_and_related_cards_stay_clickable() {

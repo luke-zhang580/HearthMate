@@ -23,7 +23,7 @@
 //!
 //! **悬浮层分支**：壳调用 set_overlay_host 后，错误改走左上角致命提示行
 //! #overlay-fatal（role="alert"，文案为 head: msg，不创建按钮）。
-//! 样式在 `overlay.css`：`pointer-events: none`，不挡游戏点击），运行期错误（`Unhandled`）8 s 后自动收起，启动失败与
+//! overlay.css 使用 pointer-events:none，不挡游戏点击；运行期错误 8 s 后收起，启动失败与
 //! panic 常驻；不复用主窗的通栏 `#fatal-banner`（44 px 整宽、不在命中白名单里、锁定时点不到「关闭」）。全屏穿透层
 //! panic 时先发一条空矩形的 `overlay-set-ignore`（宿主对空矩形恒穿透），再画提示：trap 之后命中矩形不再上报，
 //! 宿主若沿用最后一次的矩形，面板区域会一直吞掉游戏点击。独立面板窗不走穿透，不发。trap 之后观察器 / rAF / 事件回调

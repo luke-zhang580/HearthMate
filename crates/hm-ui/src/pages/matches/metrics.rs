@@ -7,8 +7,8 @@
 //! 「统计暂不可用」，不在已加载页上现算；缺的数值一律留空（不写占位符），连胜没有时写 0。
 //!
 //! 胜率、色阶、战棋局数与名次指标读取 summary.shareCard，
-//! `rateTone`、名次色档 `bgHead.avgTone` 同样恒给；样本少照常显示）；连胜读 `summary.streak`（宿主剔
-//! 「结果」筛选）；战棋四格整块读 `summary.bgOnlyMetrics`（选桶、场均、前四 / 前二率、最佳名次、
+//! rateTone 与 bgHead.avgTone 也由宿主给出，少样本照常显示；连胜读 summary.streak，
+//! 宿主在连胜统计中剔除结果筛选；战棋四格读 summary.bgOnlyMetrics（选桶、场均、前四 / 前二率、最佳名次、
 //! 场均色档都由宿主算好）。前端只剩格式化（一位小数、`%`）与「色阶类名 → 形状类名」的映射，不比阈值。
 
 use crate::app::MainMatchSummary as MatchSummary;

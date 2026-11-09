@@ -1,7 +1,7 @@
 //! 悬浮层投影 [`OverlayState`]：悬浮层包的整帧解码类型。
 //!
 //! 宿主提供 AppState 帧；全屏悬浮层与独立面板窗只解码下列 25 个顶层字段。
-//! `OverlayState` 只声明这 25 个：字段名、serde 口径与 `AppState` 同名字段相同（`camelCase`；`Option` 缺键即
+//! 字段名与线上 camelCase 口径和 AppState 对应项一致；Option 缺键得到
 //! None，必填字段缺键时整帧拒收。部分子树只保留悬浮层实际读取的字段：
 //!
 //! - counters：[`CountersLite`]，只取血量胶囊法力回退用的两项；

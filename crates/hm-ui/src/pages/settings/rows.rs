@@ -88,7 +88,7 @@ fn handwritten(control: &SettingControl) -> bool {
 }
 
 /// 这一行跟手写行一起排在宿主之后：本身是手写行，或行表里同组更靠前已有手写行——专家折叠组按行表顺序铺，
-/// 「备份占用上限」紧跟「数据与备份」（与普通模式同序；真机验收缺陷 #5：原先排进宿主、跑到备份行上面）。
+/// 备份占用上限紧跟数据与备份行，两种界面模式顺序一致。
 fn after_host(rows: &[SettingRowSchema], idx: usize) -> bool {
     let group = rows[idx].group;
     rows[..=idx]
@@ -599,7 +599,7 @@ pub(super) fn row_view(
         }
     };
     // 行根 div / label 共用视图类型，运行时选择标签；不用的可选属性不写出，
-    // div 行挂 `id`（行根挂行 id 的控件）/ `data-ui-mode-row`，label 行挂 `for`；DOM 与两个分支各写一份时逐字节相同
+    // div 根使用 id 与 data-ui-mode-row，label 根使用 for。
     let (id, ui_mode, label_for) = if div {
         (
             id_on_root(&row.control).then(|| row.id.clone()),

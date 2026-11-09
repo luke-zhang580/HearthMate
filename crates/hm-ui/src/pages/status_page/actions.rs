@@ -23,7 +23,7 @@ use crate::pages::{go_settings, lang_or_default};
 use crate::ui_text;
 use crate::value_de::ObjDe;
 
-/// 状态页各处动作共用的句柄（全是 `Copy`）：上下文 + 三颗结论条常驻按钮的 loading 态（行上的同类动作
+/// 首页动作共用上下文和三颗常驻按钮的加载信号，行内同类动作
 /// 也驱动对应常驻按钮的加载态。
 #[derive(Clone, Copy)]
 pub(crate) struct Env {
@@ -666,7 +666,7 @@ mod tests {
         );
     }
 
-    /// `StatusActionKind` 逐一落到对应命令或页内行为（命令名是通道名，
+    /// StatusActionKind 逐项映射到对应命令或页内行为，
     /// 期望命令名使用当前通道名。
     #[test]
     fn every_action_kind_maps_to_its_command() {

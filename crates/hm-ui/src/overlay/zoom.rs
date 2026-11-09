@@ -41,7 +41,7 @@ const SYNERGY_SRC: &str = "synergy-src";
 const SYNERGY_LOCKED: &str = "synergy-locked";
 const SYNERGY_ANY_SEL: &str = ".synergy, .synergy-src, .synergy-locked";
 
-/* ───────────────────────── 协同高亮（TS shared/overlay synergyKeySet / synergyLinked） ───────────────────────── */
+/* ───────────────────────── 协同高亮 ───────────────────────── */
 
 /// 候选池里的卡牌 id（空串不算）。
 fn pool_ids(pool: &[PossibleCardVM]) -> impl Iterator<Item = &str> {

@@ -34,7 +34,7 @@ use super::geometry::{
 };
 use super::layout::{self, Prop, VIEW_MARGIN};
 
-/* ───────────────────────── 常量（TS 同名） ───────────────────────── */
+/* ───────────────────────── 指针操作常量 ───────────────────────── */
 
 /// 拖拽门槛：按下后任一轴位移 ≥3px 才算拖；不到门槛松手 = 单击，不挪面板、不提交。
 pub(crate) const DRAG_THRESHOLD_PX: f64 = 3.0;
@@ -967,7 +967,7 @@ mod tests {
 
     #[test]
     fn drag_threshold_is_three_px_on_either_axis() {
-        // overlayFrameDom「IR2-F-14」：手抖 2px 不算拖，10px 算
+        // 位移 2px 不提交拖动，10px 提交。
         assert!(!past_threshold((1700.0, 122.0), (1702.0, 123.0)));
         assert!(past_threshold((1700.0, 122.0), (1690.0, 122.0)));
         assert!(past_threshold((0.0, 0.0), (0.0, -3.0)));

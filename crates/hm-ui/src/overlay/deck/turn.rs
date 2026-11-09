@@ -248,7 +248,7 @@ pub(super) fn TurnLine(env: DeckEnv) -> impl IntoView {
     });
     let clock_on = Memo::new(move |_| model.with(|m| m.clock));
     // 回合行或秒表显隐会改变正文可用高度：排一次正文 zoom 适配，
-    // `enqueueZoom`，固定高度的面板不重算会裁掉末行或留空）
+    // 避免固定高度面板裁掉末行或留下空白。
     let line_shape = Memo::new(move |_| model.with(TurnModel::shape));
     Effect::new(move |_| {
         crate::state::track_value(&line_shape);

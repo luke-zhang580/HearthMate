@@ -1257,7 +1257,7 @@ fn restore_failed_text(
 }
 
 /// restore-data 的 invalid 表示恢复前校验失败、当前数据未改；有缺陷短因时
-/// `restore.defect.*`，带问题文件名）写 `status.restoreInvalidWhy{err}`；没有短因写 `status.restoreInvalid`。
+/// 使用 status.restoreInvalidWhy，缺短因则使用 status.restoreInvalid。
 fn restore_invalid_text(
     dict: &I18n,
     reason: Option<&UiText>,
@@ -1352,7 +1352,7 @@ async fn restore_flow(tr: Tr, mut res: Result<RestoreDataReply, bridge::BridgeEr
 }
 
 /// 备份回放复选框：有目录体积时显示带 size 参数的标签，
-/// `formatByteCount` 口径，如「12.3 MB」），没拿到写 `settings.backupReplays`。
+/// 体积按 formatByteCount 格式化；缺体积只显示开关名称。
 pub(super) fn backup_replays_label(dict: &I18n, bytes: Option<u64>) -> String {
     match bytes {
         Some(n) => {

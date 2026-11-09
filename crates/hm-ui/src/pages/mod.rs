@@ -22,13 +22,13 @@ pub mod deck;
 pub mod decklib;
 pub mod matches;
 pub mod onboarding;
-// 分享图入口在战绩页（批 2 接上 `build_share_image`）；只剩确实无生产调用的项各自带 expect
+// 分享图由战绩页调用；仅确实没有生产调用的项保留对应 expect。
 pub mod share;
 // 设置页。
 pub mod settings;
 pub mod status_page;
 
-// 壳（w1-shell `app/shell.rs`）按全路径 `pages::deck::DeckPage` / `pages::arena::ArenaPage` 路由，这里不再重导出
+// 壳按 pages 下的页面类型路由，此处不再重导出。
 
 use hm_contract::ipc::IpcApplied;
 use leptos::prelude::*;

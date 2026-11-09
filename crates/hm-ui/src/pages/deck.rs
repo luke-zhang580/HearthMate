@@ -293,7 +293,7 @@ fn deck_meta_items(
         let (w, l, rate) = (r.w.to_string(), r.l.to_string(), js_num(r.rate));
         items.push(MetaItem::Record {
             wl: tr.fmt("arena.record", &[("w", w.as_str()), ("l", l.as_str())]),
-            // 形状通道读宿主色阶 `DeckRecord.rateTone`（w1-host @ `3d880077`），不在前端比阈值
+            // 形状通道读取宿主 DeckRecord.rateTone，不在前端比较阈值。
             shape: r.rate_tone.shape_class(),
             rate: tr.fmt("cloud.wr", &[("n", rate.as_str())]),
             tip: tr.fmt(
@@ -403,7 +403,7 @@ fn list_key(items: &[ListItem]) -> String {
 }
 
 /// 按牌表结构键选择重建分支；键未变时原位重建，静态行只改
-/// 剩余张数与抽光 class），变了换到另一支。`last` = 上次的结构键与所在支。
+/// 剩余张数与抽光类；结构键变化时换支。last 记录上次键及分支。
 fn list_branch(last: &mut (String, bool), items: &[ListItem]) -> bool {
     let key = list_key(items);
     if last.0 != key {
@@ -749,7 +749,7 @@ thread_local! {
     /// 导入也写入这里，回到卡组页仍可看到，不依赖页面 Owner。
     static IMPORT_MSG: ArcRwSignal<Option<(bool, String)>> = ArcRwSignal::new(None);
     /// 两张表单未提交文字与对手提示跨页保留；页面组件卸载后
-    /// 整页重挂）：同 `IMPORT_MSG` 放页外底账、不挂页面 Owner。提交成功清空文字（[`clear_draft`]）或用户删光即清掉。
+    /// 重挂仍读同一份无页面 Owner 的底账；提交成功或用户删光时清空文字。
     static IMPORT_TEXT: ArcRwSignal<String> = ArcRwSignal::new(String::new());
     static OPP_TEXT: ArcRwSignal<String> = ArcRwSignal::new(String::new());
     static OPP_MSG: ArcRwSignal<Option<(bool, String)>> = ArcRwSignal::new(None);
@@ -1692,7 +1692,7 @@ mod tests {
         again.cleanup();
 
         // A10：原「DeckPage 接底账 / 提交函数写 show_*_msg」的源码锁改为底账往返——回包在切页之后才到时只写页外底账，
-        // 重挂的页面读得到（提交函数的异步接线原生跑不到，见 a10-cleanup.md L2）
+        // 重挂页面能读取同一底账；此原生测试不覆盖异步提交接线。
         show_import_msg(true, "已导入".to_owned());
         show_opp_msg(false, "对手失败".to_owned());
         let last = Owner::new();
