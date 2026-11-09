@@ -5,20 +5,20 @@
 | `appstate.sample.json`                        | 契约往返用的 `AppState` 饱和样本                                                      | `tests/contract_roundtrip.rs`、hm-ui 若干单测（`include_str!`） | `cargo xtask gen-contract-fixture`                                                               |
 | `reference-data-race.json`                    | `@firestone-hs/reference-data` 的 `Race` 枚举（`TAG_RACE` 整型 ↔ 种族名）             | `tests/bg_tribes_reference.rs`                                  | 见下文，手工刷新                                                                                 |
 | `power-log/spellpower-minion-2026-11-01.log`  | 真实 Power.log 片段：对手法伤随从入场、离场（`CURRENT_SPELLPOWER_BASE` 1 → 0）        | `tests/spell_power_base.rs`                                     | 见下文「power-log 片段」                                                                         |
-| `power-log/spellpower-double-2026-11-05.log`  | 真实 Power.log 片段：`SPELLPOWER_DOUBLE` 1 → 0                                        | `tests/spell_power_base.rs`、`src/log/power.rs` 单测            | 见下文「power-log 片段」                                                                         |
+| `power-log/spellpower-double-2026-11-05.log`  | 真实 Power.log 片段：`SPELLPOWER_DOUBLE` 1 → 0                                        | `tests/spell_power_base.rs`、`src/log/power_tests.rs` 单测            | 见下文「power-log 片段」                                                                         |
 | `power-log/damage-gauntlet-2026-11-05.log`    | 真实 Power.log 片段：英雄受击带 `Meta=DAMAGE`，随后护甲触发推高 `DAMAGE` 而没有元数据 | `tests/damage_meta_only.rs`                                     | 见下文「power-log 片段」                                                                         |
 | `power-log/damage-alexstrasza-2026-11-01.log` | 真实 Power.log 片段：阿莱克丝塔萨把英雄生命设为 15，没有元数据                        | `tests/damage_meta_only.rs`                                     | 见下文「power-log 片段」                                                                         |
-| `power-log/armor-absorb-2026-11-01.log`       | 真实 Power.log 片段：英雄护甲全吸收、部分吸收，随从受击；法术指向随从                 | `tests/armor_absorbed.rs`、`src/log/power.rs` 单测              | 见下文「power-log 片段」                                                                         |
-| `power-log/armor-reconnect-2026-11-01.log`    | 真实 Power.log 片段：重连快照里护甲未知的英雄受伤；法术指向英雄                       | `tests/armor_absorbed.rs`、`src/log/power.rs` 单测              | 见下文「power-log 片段」                                                                         |
+| `power-log/armor-absorb-2026-11-01.log`       | 真实 Power.log 片段：英雄护甲全吸收、部分吸收，随从受击；法术指向随从                 | `tests/armor_absorbed.rs`、`src/log/power_tests.rs` 单测              | 见下文「power-log 片段」                                                                         |
+| `power-log/armor-reconnect-2026-11-01.log`    | 真实 Power.log 片段：重连快照里护甲未知的英雄受伤；法术指向英雄                       | `tests/armor_absorbed.rs`、`src/log/power_tests.rs` 单测              | 见下文「power-log 片段」                                                                         |
 
-表里 `appstate.sample.json` 一行只列了 hm-core 与 hm-ui 的单测（hm-ui 的 `src/bridge.rs` 有一处用的是 `include_bytes!`）。
+表里 `appstate.sample.json` 一行只列了 hm-core 与 hm-ui 的单测（hm-ui 的 `crates/hm-ui/src/bridge.rs` 有一处用的是 `include_bytes!`）。
 它另有三处读者：hm-contract 的 `tests/contract_paths.rs` 按路径读它，核对夹具覆盖契约的每一条字段路径；
-hm-browser 的 `src/smoke/scenarios.rs` 拿它当冒烟场景的底稿；hm-ui 测量包（feature `replay`）没有宿主时读
+hm-browser 的 `crates/hm-browser/src/smoke/scenarios.rs` 拿它当冒烟场景的底稿；hm-ui 测量包（feature `replay`）没有宿主时读
 `samples/appstate.sample.json`，那是 trunk 按 `index.html` 从这里拷过去的副本。
 
 ## reference-data-race.json
 
-**为什么有这份夹具**：战棋部落的 `TAG_RACE` 整型（`src/bg/tribes.rs` 的 `BG_TAG_RACE_INT`）是手写的，
+**为什么有这份夹具**：战棋部落的 `TAG_RACE` 整型（`crates/hm-core/src/bg/tribes.rs` 的 `BG_TAG_RACE_INT`）是手写的，
 必须与 Firestone 的 `@firestone-hs/reference-data` 里 `Race` 枚举逐值一致（B-17 / CR-16）。
 这条对拍原先由 TS 用例 `src/test/bgTribes.test.ts`（`3240f9fa` 删除，
 `git show 3240f9fa~1:src/test/bgTribes.test.ts` 可取）直接 import npm 包完成；仓库去 npm 之后包就没了，
@@ -80,7 +80,7 @@ cargo test -p hm-core --test bg_tribes_reference   # 不带变量整跑一遍
 `package/package.json`，另记 `race.js` 的 sha256；行形认不出时直接失败，不会写出半张表。之后：
 
 1. 用 `git diff` 看枚举变了什么；
-2. 新部落有了整型：补进 `src/bg/tribes.rs` 的 `BG_TAG_RACE_INT`，并从 `BG_TRIBES_WITHOUT_RACE_INT` 里删掉；
+2. 新部落有了整型：补进 `crates/hm-core/src/bg/tribes.rs` 的 `BG_TAG_RACE_INT`，并从 `BG_TRIBES_WITHOUT_RACE_INT` 里删掉；
 3. 去 npm 之前这一步是把仓库 `package.json` 钉的 reference-data 版本改成同一个，由用例
    `fixture_version_matches_the_pinned_npm_package` 比对两边；`3b299438` 删 npm 清单时这条用例一并删除，现在不用做。
 
