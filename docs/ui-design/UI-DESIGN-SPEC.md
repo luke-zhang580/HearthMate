@@ -81,7 +81,7 @@
 
 - **全屏透明穿透宿主**：同时承载 `#deck-panel`（我方牌库）、`#opp-panel`（对手记牌）、`#bg-panel`（酒馆战棋，战棋局自动隐藏构筑双面板 `deckPanelHiddenForBg / oppPanelHiddenForBg`）、`#mulligan-stage`（起手留牌舞台）、`#arena-draft-stage`（竞技场三选一舞台）、`#opp-hand-markers`（对手扇形手牌弧线标记）、`#secret-cands`（贴屏奥秘候选浮窗）、`#card-pop`（卡牌大图与文字说明弹层）及 `#streamer-mask`（主播遮罩）。
 - **4 类独立单面板宿主 (`?panel=deck|opp|bg|arena`)**：挂 `body.solo-panel`，填满独立窗口，支持副屏摆放与 OBS 窗口源捕获。
-- **左侧面板缺省宽**：客户区 16:9 及更宽时，左侧面板缺省设计宽 262（`overlay/geometry.rs` 的 `LEFT_PANEL_W_WIDE`），16:10 / 4:3 维持 280（ROADMAP §4 D12，`ce9573ea`）。对手面板出厂 / 复位宽为「自动」（`df7a6cd9`）；此前存过 280 宽的，要在设置里点一次「复位布局」才改用自动宽。
+- **左侧面板缺省宽**：全屏悬浮层的对手、战棋面板采用自动宽时，客户区 16:9 及更宽用设计宽 262，16:10 / 4:3 用 280（`overlay/geometry.rs` 的 `LEFT_PANEL_W_WIDE`，ROADMAP §4 D12）。竞技场三选一舞台和独立面板窗各自布局。对手面板出厂 / 复位宽为「自动」（`df7a6cd9`）；此前存过 280 宽的，要在设置里点一次「复位布局」才改用自动宽。右侧我方面板默认落位的水平交叠达到「结束回合」估算区宽度的 25% 时，整块移到估算区下方（ROADMAP §4 D16）；左侧出牌历史栏的低分辨率容差见 D20。实际按钮与历史栏位置留真机量测。
 
 ### 3.2 面板头部 `.panel-header` 与就地工具条 `.panel-tools` (`deck/header.rs`, `opp/header.rs`, `sub_chips.rs`, `tools.rs`, `tools_pop.rs`)
 
@@ -95,11 +95,11 @@
      - 两侧末尾：英雄关键词胶囊 `.hud-pill.keywords`（圣盾 / 扰魔 / 冻结等，宿主拼好的文案，最多显示两项、其余折成「+n」，悬停列全部；图标 `i-shield`，`i-sparkle` 在图例里表示「生成」，不再借用）。
 2. **第二行 `.panel-sub-row`**：
    - **左侧元信息芯片组**：
-     - 我方：`#deck-runes`（死骑三色符文 `.rune-chip.rune-blood|frost|unholy`）+ `#deck-sub`（按宽度从右向左依优先级自动省略的 `.sub-chip`：职业 > 模式 > 本机胜率 `W-L` > 先后手）。
+     - 我方：`#deck-runes`（死骑三色符文 `.rune-chip.rune-blood|frost|unholy`）+ `#deck-sub`（`.sub-chip` 按「职业、模式、先后手、战绩」排列，空间不足时依「职业、模式、战绩、先后手」顺序逐项隐藏）。
      - 对手：`#opp-sub`（原型名只在把握高时出现，不写“疑似”（ROADMAP §4 D18 第 1 项）、历史交手 `⚔ X胜Y负`、战网昵称）。
      - 战棋：`#bg-sub`（`回合 N` · `酒馆 T4` · `金币 N`，金币悬停提示下回合金币与血宝石）。
    - **右侧就地工具条 `.panel-tools`**：
-     - 锚定于第二行右侧（我方面板 5 枚：`切换卡组 / 调整 / 区块 / 锁定 / 图例`；对手与战棋面板 4 枚：`调整 / 区块 / 锁定 / 图例`），锁定穿透态自动隐藏。
+     - 锚定于第二行右侧（我方面板 5 枚：`切换卡组 / 调整 / 区块 / 锁定 / 图例`；对手与战棋面板 4 枚：`调整 / 区块 / 锁定 / 图例`），锁定穿透态自动隐藏。独立面板窗没有可用的锁定按钮，工具条常显。
      - **`.tools-pop` 弹层 (`tools_pop.rs`)**：
        - `调整 (Adjust)`：无原生输入框，采用点击分段胶囊——不透明度 5 档（`.40 / .56 / .70 / .86 / 1.0`）、字号 3 档（`90% / 100% / 115%`）、`📌 固定高度`、`↺ 重置本面板位置`、`更多设置…`。
        - `区块 (Blocks)`：就地切换本面板辅助区块的折叠状态。
@@ -132,7 +132,7 @@
    - **精修方案**：单张 `.cnt-single`（`×1`）采用紧凑、无描边底片，多张 `.cnt-multi`（如 `维伦，流亡者领袖 ×2`、`未知牌 ×27`）采用较宽的描边胶囊，以间距、字重和边框区分。两者的底色均为不透明 `rgb(var(--hm-surface-rgb))`，字色均为配对的 `--hm-text`；金色只保留在多张边框。数量落在卡图区域，不能用透明底或额外淡化文字来降噪。`R25-OVERLAY-COUNT-CONTRAST` 覆盖内置预设及明暗面色/行色组合的 `×1/×2`，要求 ≥4.5:1；不把该结果外推为任意自定义字色的保证。
 4. **顶栏去灰雾、去方框化与工具条悬停渐显（Header De-boxing）**：
    - **旧版痛点**：牧师职业色 `#d8d8d8` 在顶部 `56px` 渐变下形成浑浊灰雾；第二行挤入 4 个带框 `.sub-chip`（`牧师 / 狂野 / 1-6 (14%) / 后手`）与 5 个常驻工具图标，视觉极其局促。
-   - **精修方案**：取消浑浊大面积顶栏灰雾，改为顶部 `2px` 精致职业/主题色饰线；第二行 `.sub-chip` 去方框化，合并为干净的圆点分隔微排版 `狂野 · 后手 · 1-6 (14%)`（标题已含职业名时自动省去重复职业芯片）；右侧 5 枚 `.panel-tools` 图标在全屏悬浮层闲置时保持 `opacity: 0.75`，以保留可辨认的图标对比度；鼠标移入面板、键盘焦点进入面板或工具条带 `.show` 时为 `opacity: 1`，独立面板窗恒为 `1`；锁定态整块隐藏（`display: none`）。
+   - **精修方案**：取消浑浊大面积顶栏灰雾，改为顶部 `2px` 精致职业/主题色饰线；第二行 `.sub-chip` 去方框化，合并为干净的圆点分隔微排版 `狂野 · 后手 · 1-6 (14%)`（标题已含职业名时自动省去重复职业芯片）；我方全屏悬浮层右侧的 `.panel-tools` 图标在全屏悬浮层闲置时保持 `opacity: 0.75`，以保留可辨认的图标对比度；鼠标移入面板、键盘焦点进入面板或工具条带 `.show` 时为 `opacity: 1`，独立面板窗恒为 `1`；锁定态整块隐藏（`display: none`）。
 5. **备牌（E.T.C.）与局内衍生分区树状缩进层级**：
    - **旧版痛点**：`v 乐队经理精英牛头人酋长 · 备牌 ×3` 与 `获得 / 洗入的牌` 标题平铺直叙，子卡与主牌库混为一谈。
    - **精修方案**：分区标题 `.sep` 增加左侧 `2.5px` 语义色竖标，冗长前缀精简为 `牛头人酋长 · 备牌`；备牌改成主人行正下方的内联抽屉 `.sideboard-host > .sideboard-drawer`（左缩进 `6px`、`1.5px` 纵向引导线，主人行挂 `✦ 备牌 N ▾` 小胶囊）；获得 / 洗入的衍生行 `[data-deck-gained='1']` 左缩进 `6px`、带 `1px` 纵向引导线（`overlay.css`）。
@@ -161,7 +161,7 @@
   - `order: 2` `SummonedSection`（`衍生 / 召唤`，含 `.row.gift` 礼物牌）
   - `order: 5/6/8` 对手场上持续物 / 入场序 / 墓地。
 - **底部计数器条 `#deck-counters` / `#opp-counters` (`overlay/badges.rs`)**：
-  - 收起态按宿主给出的默认可见组展示：其中有非零项时，将该组的零值项一起折入其余项；默认可见组全部为零时保留该组，避免底栏空掉。存在折叠项时 `button.counter-more` 显示 `+N`，展开后显示本侧已提供的全部徽章，按钮可切回收起；没有折叠项、也无需提供收起操作时按钮隐藏。锁定态显示本侧全部徽章，见 §3.3.1 第 6 项。悬停唤起 `#card-pop.text-mode` 显示 `counterTip` 详细说明。
+  - 收起态按宿主给出的默认可见组展示：其中有非零项时，将该组的零值项一起折入其余项；默认可见组全部为零时保留该组，避免底栏空掉。存在折叠项时 `button.counter-more` 显示 `+N`，展开后显示本侧已提供的全部徽章，按钮可切回收起；没有折叠项、也无需提供收起操作时按钮隐藏。锁定态显示本侧全部徽章，见 §3.3.1 第 6 项。悬停由 `#hm-tip` 显示计数器详细说明。
 - **回合行 `#turn-line`**：回合读数超过 15 分钟、对局钟超过 3 小时不显示该读数，两个都超限时整个秒表不挂（`overlay/deck/turn.rs` 的 `TURN_CLOCK_CAP_SEC` / `MATCH_CLOCK_CAP_SEC`；按 U-7 不显示不确定的信息，v3 §6.1，`21de17ab`）。底栏两行见 §3.3.1 第 6 项。
 
 ### 3.5 对手扇形手牌弧线标记层 `#opp-hand-markers` (`overlay/stage/hand_markers.rs`)
@@ -171,7 +171,7 @@
 
 ### 3.6 起手留牌舞台 `#mulligan-stage` (`overlay/stage/mulligan.rs`)
 
-- **舞台几何**：`1.4H × H` 居中舞台（与竞技场舞台同几何），左上角配 `#mulligan-handle`（`svg#i-drag` + `.handle-label` `留牌评分`），主体 `#mulligan-options[data-count="3|4"]` 严格对齐炉石起手 3 张（先手）或 4 张（后手）候选牌（自动过滤幸运币）。
+- **舞台几何**：`1.4H × H` 居中舞台（与竞技场舞台同几何），左上角配 `#mulligan-handle`（`svg#i-drag` + `.handle-label` `留牌评分`），主体 `#mulligan-options[data-count="3|4"]` 按客户区比例估算落位，对应炉石起手 3 张（先手）或 4 张（后手）候选牌（过滤幸运币），贴牌位置需在游戏中量测。
 - **单卡组件 `<section class="mulligan-card-widget [mull-offer-best]" data-card-id="...">`**：
   1. **顶部建议胶囊 `.mulligan-card-badge`**：
      - `.mull-adv-keep`：`建议留 ▲`（`--hm-ok-soft` 底 + `--hm-ok` 字）
@@ -203,7 +203,7 @@
        - `.arena-draft-redraft`：`重抽参考 · 可考虑替换：弱卡一 ×2 · 弱卡二 ×1`
    - **`Redraft` 态（地下竞技场战败重抽阶段）**：单独渲染 `.arena-draft-redraft` 替换建议胶囊。
    - **`Miss` 态**：渲染 `.arena-draft-miss` 原因说明胶囊。
-   - **拖柄 `.arena-draft-handle`**：拖动写回 `overlayPosArena`；双击拖柄单独复位（只发 `overlayPosArena = {x:-1,y:-1}`，舞台与独立选秀面板共用这个键、一起回缺省；拖动刚松手或第二下有位移的双击不复位；缺陷 #12，ROADMAP §4 D26，`ae1d92f8`）。
+   - **拖柄 `.arena-draft-handle`**：拖动写回 `overlayPosArena`；双击拖柄单独复位（发 `overlayPosArena = {x:-1,y:-1}` 复位舞台，独立选秀窗外框由 `extraWinArenaBounds` 管理；拖动刚松手或第二下有位移的双击不复位；缺陷 #12，ROADMAP §4 D26，`ae1d92f8`）。
 2. **独立选秀面板 `#arena-draft-panel` (`?panel=arena`, `arena/list.rs`)**：
    - **候选列表**：主卡 `.row[.arena-offer-best]` 显示费用宝石、卡名、`.arena-offer-package-score`（`整组 均 58.6 · 低 56.2`）、`.cnt`（`推荐` / `评分 X`）与 `.pct`（胜率）；其下缩进渲染礼包附属子卡 `.row.arena-offer-package`，带 `<span class="arena-offer-package-mark">礼包内</span>` 标识。
    - **重抽参考区块 (`redraft_section`)**：`.sep`（`重抽参考`）+ `.arena-redraft-sub`（`当前牌组按云端入组胜率从低到高排列，分数最低的 5 张标为「可考虑替换」`）+ `.row.arena-redraft-replace`（带 `#i-warn-f` 与 `可考虑替换`；同名牌在牌组里有两张及以上时写 `可考虑替换 N 张`，N 是其中被标记的张数）。
@@ -225,8 +225,8 @@
 
 - **单栏/双栏自适应 `#card-pop[.has-related]`**：
   - **右栏 `.pop-main`**：高清卡图 `.pop-art` + 固定提示胶囊 `.pop-pin-hint`（`已固定` + `i-pin`，说明 `Ctrl 或点击取消` 放 `.pop-meta`）+ 云端胜率/留牌率 `.pop-meta`。
-  - **左栏 `.pop-side`**：展示父卡/衍生 Token 画廊网格（最多 4 列）、动态关联牌列表，或带 **费用 / 类型 / 攻血 / 机制筛选芯片与分页器** 的交互式生成池浏览器（GenPool Browser）。
-- **文字说明模式 `#card-pop.text-mode`**：承接计数器说明（`counterTip`）、回合耗时预算、以及 16 项视觉符号图例（`legend.rs`）。
+  - **左栏 `.pop-side`**：展示父卡/衍生 Token 画廊网格（最多 4 列）、动态关联牌列表，或带 **费用 / 类型 / 攻血 / 机制筛选芯片与分页器** 的交互式生成池浏览器（GenPool Browser）。搜索框仅在独立面板窗启用。
+- **文字说明模式 `#card-pop.text-mode`**：承接回合耗时预算以及 16 项视觉符号图例（`legend.rs`）。计数器说明使用 `#hm-tip`。
 
 ---
 
