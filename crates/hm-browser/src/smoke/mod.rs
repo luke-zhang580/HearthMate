@@ -33,7 +33,8 @@ use std::path::{Path, PathBuf};
 
 use crate::browser::{Ctx, PageOpts, Session, Tab, R};
 use crate::jobj;
-use crate::json::J;
+use crate::json::{self, JsExt};
+use serde_json::Value;
 
 /// 宿主替身：原样注入（早于页面任何脚本执行）。
 const MOCK_JS: &str = include_str!("../../assets/tauri-mock.js");
@@ -49,15 +50,15 @@ const TAURI_CONF: &str = "crates/hm-app/tauri.conf.json";
 fn conf_main_page(repo: &Path) -> R<&'static str> {
     let conf = scenarios::load_json(repo, TAURI_CONF)?;
     let windows = conf.at(&["app", "windows"]);
-    if !matches!(windows, J::Arr(_)) {
+    if !matches!(windows, Value::Array(_)) {
         return Err(format!("{TAURI_CONF} 缺 app.windows"));
     }
     let main = windows
         .items()
         .iter()
-        .find(|w| w.get("label").as_str() == Some("main"))
+        .find(|w| w.prop("label").as_str() == Some("main"))
         .ok_or_else(|| format!("{TAURI_CONF} 的 app.windows 里没有 label=\"main\" 的窗口"))?;
-    let url = main.get("url").as_str().unwrap_or("index.html");
+    let url = main.prop("url").as_str().unwrap_or("index.html");
     let clean = url
         .trim_start_matches('/')
         .split(['?', '#'])
@@ -78,7 +79,7 @@ pub struct OpenOpts {
     pub width: i64,
     pub height: i64,
     pub light: bool,
-    pub settings: J,
+    pub settings: Value,
     pub query: Option<String>,
 }
 
@@ -90,7 +91,7 @@ impl OpenOpts {
             width,
             height,
             light: false,
-            settings: J::obj(),
+            settings: jobj! {},
             query: None,
         }
     }
@@ -101,7 +102,7 @@ pub struct Smoke {
     origin: String,
     session: Session,
     main_page: &'static str,
-    schema: Option<J>,
+    schema: Option<Value>,
 }
 
 impl Smoke {
@@ -186,13 +187,13 @@ impl Args {
 }
 
 /// 设置页宿主元数据：`HM_SMOKE_SETTINGS_SCHEMA` 指向宿主 `settings_ui_schema()` 真实产出的 JSON；没给为 None。
-fn settings_schema() -> R<Option<J>> {
+fn settings_schema() -> R<Option<Value>> {
     match std::env::var_os("HM_SMOKE_SETTINGS_SCHEMA") {
         Some(p) if !p.is_empty() => {
             let path = PathBuf::from(p);
             let text = std::fs::read_to_string(&path).ctx(&format!("读 {}", path.display()))?;
             Ok(Some(
-                J::parse(&text).ctx(&format!("解析 {}", path.display()))?,
+                json::parse(&text).ctx(&format!("解析 {}", path.display()))?,
             ))
         }
         _ => Ok(None),
@@ -306,7 +307,7 @@ pub async fn run(args: &Args) -> R<i32> {
     session.close().await;
     drop(server);
 
-    let results = J::Arr(results);
+    let results = Value::Array(results);
     let summary_file = out_dir.join("summary.json");
     std::fs::write(
         &summary_file,
@@ -315,24 +316,24 @@ pub async fn run(args: &Args) -> R<i32> {
     .ctx(&format!("写 {}", summary_file.display()))?;
     let (mut bad, mut skipped) = (0, 0);
     for r in results.items() {
-        let mark = if r.get("pass").truthy() {
+        let mark = if r.prop("pass").truthy() {
             "PASS"
-        } else if r.get("skip").truthy() {
+        } else if r.prop("skip").truthy() {
             "SKIP"
         } else {
             "FAIL"
         };
-        if r.get("skip").truthy() {
+        if r.prop("skip").truthy() {
             skipped += 1;
-        } else if !r.get("pass").truthy() {
+        } else if !r.prop("pass").truthy() {
             bad += 1;
         }
         println!(
             "[{mark}] {} {}",
-            r.get("id").js_string(),
-            r.get("title").js_string()
+            r.prop("id").js_string(),
+            r.prop("title").js_string()
         );
-        let expect = r.get("expect");
+        let expect = r.prop("expect");
         println!(
             "       期望: {}",
             if expect.is_nullish() {
@@ -341,7 +342,7 @@ pub async fn run(args: &Args) -> R<i32> {
                 expect.js_string()
             }
         );
-        println!("       实测: {}", r.get("detail").to_compact());
+        println!("       实测: {}", r.prop("detail").to_compact());
     }
     let ran = results.len() - skipped;
     println!(
@@ -432,8 +433,8 @@ pub fn dump_scenario(args: &Args) -> R<i32> {
     };
     let lang = args.rest.get(1).map_or("zh-CN", String::as_str);
     let settings = match args.rest.get(2) {
-        Some(s) => J::parse(s).ctx("settings-json")?,
-        None => J::obj(),
+        Some(s) => json::parse(s).ctx("settings-json")?,
+        None => jobj! {},
     };
     let sc = scenarios::scenario(name, &args.repo, lang, &settings)?;
     println!("{}", sc.to_compact());

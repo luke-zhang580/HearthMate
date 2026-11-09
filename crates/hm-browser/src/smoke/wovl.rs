@@ -15,13 +15,13 @@ use std::path::Path;
 
 use chromiumoxide::cdp::browser_protocol::{emulation, input};
 use hm_contract::overlay::OVERLAY_PENDING_ECHO_TIMEOUT_MS;
-use serde_json::json;
+use serde_json::{json, Value};
 
 use super::checks::Outcome;
 use super::{scenarios, Smoke, MOCK_JS};
 use crate::browser::{sleep, Ctx, PageOpts, Tab, R};
 use crate::jobj;
-use crate::json::J;
+use crate::json::{self, JsExt};
 
 /// ovl-pre-1 四项的真 DOM 场景（A10-W-17 ～ 20）：子模块，复用本模块私有的起页 / 推帧 / 稳定助手与探针。
 #[path = "wovl_ovlpre1.rs"]
@@ -72,25 +72,25 @@ const PUSH_JS: &str = r"(() => {
 
 /// 真实留牌整帧 + 显式 synthetic 四格评分模型 + 中文词典；不改变原始 replay_frame。
 /// `fail` 是替身命令的固定回包（如 `set_setting` 只回 ok、不推帧 = 宿主不回显）。
-fn scenario(repo: &Path, fail: J) -> R<J> {
+fn scenario(repo: &Path, fail: Value) -> R<Value> {
     let mut state = replay_frame(repo, ReplayFrame::Mulligan)?;
     model_mulligan_scores_ready(&mut state)?;
     state.set("i18n", scenarios::load_json(repo, "locales/zh-CN.json")?);
     Ok(jobj! {
         "label" => "overlay",
         "state" => state,
-        "matches" => J::Arr(vec![]),
-        "archived" => J::Arr(vec![]),
+        "matches" => Value::Array(vec![]),
+        "archived" => Value::Array(vec![]),
         "fail" => fail,
         "h160Model" => "synthetic-mulligan-scores-ready",
     })
 }
 
-pub(super) fn outcome(pass: bool, detail: J, expect: &str) -> Outcome {
+pub(super) fn outcome(pass: bool, detail: Value, expect: &str) -> Outcome {
     Outcome {
         pass,
         detail,
-        expect: J::from(expect),
+        expect: json::js(expect),
     }
 }
 
@@ -150,11 +150,11 @@ impl std::fmt::Display for ReplayFrame {
 }
 
 impl ReplayFrame {
-    fn matches(self, s: &J) -> bool {
-        let yes = |path: &[&str]| s.at(path) == &J::Bool(true);
+    fn matches(self, s: &Value) -> bool {
+        let yes = |path: &[&str]| s.at(path) == &Value::Bool(true);
         let arena = s.at(&["game", "gameType"]).as_str() == Some("GT_UNDERGROUND_ARENA");
         let in_game = yes(&["game", "inGame"]);
-        let opponent_turn = s.at(&["game", "myTurn"]) == &J::Bool(false);
+        let opponent_turn = s.at(&["game", "myTurn"]) == &Value::Bool(false);
         let panels = yes(&["overlay", "panels", "deck"]) && yes(&["overlay", "panels", "opp"]);
         match self {
             Self::Mulligan => {
@@ -177,7 +177,7 @@ impl ReplayFrame {
             }
             Self::Waiting => {
                 arena
-                    && s.at(&["game", "inGame"]) == &J::Bool(false)
+                    && s.at(&["game", "inGame"]) == &Value::Bool(false)
                     && s.at(&["game", "result"]).as_str() == Some("WON")
                     && s.at(&["hs", "scene"]).as_str() == Some("GAMEPLAY")
             }
@@ -185,11 +185,11 @@ impl ReplayFrame {
                 in_game
                     && s.at(&["game", "gameType"]).as_str() == Some("GT_BATTLEGROUNDS")
                     && yes(&["overlay", "panels", "bg"])
-                    && matches!(s.at(&["bgPanel", "pool"]), J::Obj(_))
+                    && s.at(&["bgPanel", "pool"]).as_obj().is_some()
                     && (1..=3).all(|tier| {
                         s.at(&["bgPool", "tiers"]).items().iter().any(|t| {
-                            t.get("tier").num() == f64::from(tier)
-                                && !t.get("minions").items().is_empty()
+                            t.prop("tier").num() == f64::from(tier)
+                                && !t.prop("minions").items().is_empty()
                         })
                     })
             }
@@ -201,27 +201,27 @@ impl ReplayFrame {
                         .items()
                         .iter()
                         .enumerate()
-                        .find(|(_, row)| matches!(row.get("board"), J::Obj(_)))
+                        .find(|(_, row)| row.prop("board").as_obj().is_some())
                         .is_some_and(|(i, row)| {
                             let Some(hero) = s.at(&["bg", "heroes"]).items().get(i) else {
                                 return false;
                             };
-                            if hero.get("heroCardId") != row.get("heroCardId") {
+                            if !hero.prop("heroCardId").same(row.prop("heroCardId")) {
                                 return false;
                             }
                             let latest = row.at(&["board", "latest"]);
                             if latest.is_nullish() {
-                                !hero.get("lastBoard").items().is_empty()
+                                !hero.prop("lastBoard").items().is_empty()
                             } else {
                                 let n = latest.num();
                                 n.is_finite()
                                     && n >= 0.0
                                     && n.fract() == 0.0
                                     && hero
-                                        .get("boards")
+                                        .prop("boards")
                                         .items()
                                         .get(n as usize)
-                                        .is_some_and(|snap| !snap.get("cards").items().is_empty())
+                                        .is_some_and(|snap| !snap.prop("cards").items().is_empty())
                             }
                         })
             }
@@ -251,11 +251,11 @@ const FAR_PX: f64 = 200.0;
 
 /// Select the first accumulated real capture satisfying the original test preconditions.
 /// Missing scenarios fail explicitly; no index or arbitrary-frame fallback.
-fn select_replay(text: &str, selection: ReplayFrame) -> R<J> {
-    let mut acc = J::obj();
+fn select_replay(text: &str, selection: ReplayFrame) -> R<Value> {
+    let mut acc = jobj! {};
     for (seen, line) in text.lines().filter(|l| !l.trim().is_empty()).enumerate() {
-        let frame = J::parse(line).ctx(&format!("解析 {REPLAY} 第 {seen} 帧"))?;
-        let J::Obj(kv) = frame else {
+        let frame = json::parse(line).ctx(&format!("解析 {REPLAY} 第 {seen} 帧"))?;
+        let Some(kv) = frame.into_obj() else {
             return Err(format!("{REPLAY} 第 {seen} 帧不是对象"));
         };
         for (k, v) in kv {
@@ -270,7 +270,7 @@ fn select_replay(text: &str, selection: ReplayFrame) -> R<J> {
 
 /// Explicit synthetic scores for the historical four-cell layout workload.
 /// These constants are test data, not current cloud/log facts. Raw replay selection is unchanged.
-pub(super) fn model_mulligan_scores_ready(state: &mut J) -> R<()> {
+pub(super) fn model_mulligan_scores_ready(state: &mut Value) -> R<()> {
     let cards = state.at(&["overlay", "mulligan", "cards"]).items();
     if cards.len() != 4 {
         return Err("mulligan layout model requires four real slots".to_owned());
@@ -321,16 +321,16 @@ pub(super) fn model_mulligan_scores_ready(state: &mut J) -> R<()> {
             "sample" => jobj! { "key" => "meta.sampleN", "vars" => jobj! { "n" => jobj! { "raw" => sample } } },
         })
     }).collect();
-    state.get_mut("overlay").set(
+    state.prop_mut("overlay").set(
         "mulligan",
-        jobj! { "withHead" => true, "cards" => J::Arr(cards) },
+        jobj! { "withHead" => true, "cards" => Value::Array(cards) },
     );
     Ok(())
 }
 
 /// Explicit browser-model geometry, not a window observation from the source game log.
-fn model_window(state: &mut J) {
-    state.get_mut("hs").set(
+fn model_window(state: &mut Value) {
+    state.prop_mut("hs").set(
         "hsWindow",
         jobj! {
             "client" => jobj! {"x" => 0, "y" => 0, "width" => 1920, "height" => 1080},
@@ -340,7 +340,7 @@ fn model_window(state: &mut J) {
     );
 }
 
-pub(super) fn replay_frame(repo: &Path, selection: ReplayFrame) -> R<J> {
+pub(super) fn replay_frame(repo: &Path, selection: ReplayFrame) -> R<Value> {
     let path = repo.join(REPLAY);
     let text = std::fs::read_to_string(&path).ctx(&format!("读 {}", path.display()))?;
     let mut state = select_replay(&text, selection)?;
@@ -350,7 +350,7 @@ pub(super) fn replay_frame(repo: &Path, selection: ReplayFrame) -> R<J> {
 
 /// init 脚本：`window.__HM_FRAMES__[selector]` = 满足场景前提的整帧（[`push_frame`] 下发）。
 pub(super) fn frames_init(repo: &Path, ns: &[ReplayFrame]) -> R<String> {
-    let mut frames = J::obj();
+    let mut frames = jobj! {};
     for &n in ns {
         frames.set(&n.to_string(), replay_frame(repo, n)?);
     }
@@ -358,7 +358,7 @@ pub(super) fn frames_init(repo: &Path, ns: &[ReplayFrame]) -> R<String> {
 }
 
 /// 把语义选择出的整帧当宿主新帧下发（词典沿用当前帧的）。
-pub(super) async fn push_frame(tab: &Tab, n: ReplayFrame) -> R<J> {
+pub(super) async fn push_frame(tab: &Tab, n: ReplayFrame) -> R<Value> {
     tab.eval(&format!(
         "window.__hmPush((s) => ({{ ...window.__HM_FRAMES__['{n}'], i18n: s.i18n }}))"
     ))
@@ -366,7 +366,7 @@ pub(super) async fn push_frame(tab: &Tab, n: ReplayFrame) -> R<J> {
 }
 
 /// 副标题删减的一步：页内执行 `edit`（推帧，如 `__hmOppChips(420)`），稳定后量 `__hmSubs()`。
-async fn sub_step(tab: &Tab, edit: &str) -> R<J> {
+async fn sub_step(tab: &Tab, edit: &str) -> R<Value> {
     tab.eval(edit).await?;
     raf_settle(tab, 300).await?;
     tab.eval("window.__hmSubs()").await
@@ -374,7 +374,7 @@ async fn sub_step(tab: &Tab, edit: &str) -> R<J> {
 
 /// 「当场重画」后的 `__hmSubs()`（[`PROBES_JS`] 的 `__hmRefresh`：两处 chip 内容先变再变回，按已落定的宽重量）：
 /// 同一状态下正确删减的基准。
-async fn refreshed(tab: &Tab) -> R<J> {
+async fn refreshed(tab: &Tab) -> R<Value> {
     sub_step(tab, "window.__hmRefresh(1)").await?;
     sub_step(tab, "window.__hmRefresh(2)").await
 }
@@ -555,7 +555,7 @@ const LATE_FONT_JS: &str = "(() => { const sh = new CSSStyleSheet(); \
 
 impl Smoke {
     pub(super) async fn overlay_max_health(&self) -> R<Outcome> {
-        let row = self.with_wasm_overlay(J::obj(), async |tab: &Tab| {
+        let row = self.with_wasm_overlay(jobj! {}, async |tab: &Tab| {
             let probe = r"(() => {
                 const read = id => { const p = document.querySelector('#'+id+' .hud-pill.hp');
                     return {text:p?.querySelector('span')?.textContent,
@@ -601,7 +601,7 @@ impl Smoke {
 
     pub(super) async fn overlay_panel_drag(&self) -> R<Outcome> {
         let result = self
-            .with_wasm_overlay(J::obj(), async |tab: &Tab| {
+            .with_wasm_overlay(jobj! {}, async |tab: &Tab| {
                 resize(tab, 2560, 1440).await?;
                 tab.eval(
                     r"window.__hmPush(s => ({...s, settings: {...s.settings,
@@ -630,7 +630,7 @@ impl Smoke {
                 const h=e.querySelector('.panel-header').getBoundingClientRect();
                 return {left:e.offsetLeft,top:e.offsetTop,x:h.left+30,y:h.top+12};})()";
                 let start = tab.eval(read).await?;
-                let (x, y) = (start.get("x").num(), start.get("y").num());
+                let (x, y) = (start.prop("x").num(), start.prop("y").num());
                 mouse(tab, "mouseMoved", x, y, 0).await?;
                 mouse(tab, "mousePressed", x, y, 1).await?;
                 for step in 1..=6 {
@@ -670,8 +670,8 @@ impl Smoke {
                 .await?;
                 raf_settle(tab, 200).await?;
                 let start = tab.eval(read).await?;
-                let (x, y) = (start.get("x").num(), start.get("y").num());
-                let dy = 20.0 - start.get("top").num();
+                let (x, y) = (start.prop("x").num(), start.prop("y").num());
+                let dy = 20.0 - start.prop("top").num();
                 mouse(tab, "mouseMoved", x, y, 0).await?;
                 mouse(tab, "mousePressed", x, y, 1).await?;
                 for step in 1..=6 {
@@ -688,7 +688,7 @@ impl Smoke {
                     "start"=>start,"held"=>held,"released"=>released,"after"=>after}})
             })
             .await?;
-        let row = result.get("delayed");
+        let row = result.prop("delayed");
         let pass = near(
             row.at(&["held", "left"]).num(),
             row.at(&["waiting", "left"]).num(),
@@ -699,7 +699,7 @@ impl Smoke {
             <= 2.0
             && (row.at(&["held", "top"]).num() - row.at(&["after", "top"]).num()).abs() <= 2.0
             && (row.at(&["start", "left"]).num() - row.at(&["after", "left"]).num()).abs() > 200.0;
-        let mulligan = result.get("mulligan");
+        let mulligan = result.prop("mulligan");
         let stays_put = ["released", "after"].iter().all(|step| {
             ["left", "top"].iter().all(|axis| {
                 (mulligan.at(&["held", axis]).num() - mulligan.at(&[step, axis]).num()).abs() <= 2.0
@@ -716,7 +716,7 @@ impl Smoke {
     }
 
     /// 开 WASM 悬浮层页（1920×1080 深色、中文），等我方面板挂上并稳定后跑 `f`，关页。
-    async fn with_wasm_overlay<T>(&self, fail: J, f: impl AsyncFnOnce(&Tab) -> R<T>) -> R<T> {
+    async fn with_wasm_overlay<T>(&self, fail: Value, f: impl AsyncFnOnce(&Tab) -> R<T>) -> R<T> {
         self.with_wasm_overlay_opts(fail, Vec::new(), false, f)
             .await
     }
@@ -726,7 +726,7 @@ impl Smoke {
     ///（[`Tab::settle`] 会等 `fonts.ready`，放行前一直等不到）。
     pub(super) async fn with_wasm_overlay_opts<T>(
         &self,
-        fail: J,
+        fail: Value,
         extra_init: Vec<String>,
         fonts_gated: bool,
         f: impl AsyncFnOnce(&Tab) -> R<T>,
@@ -776,7 +776,7 @@ impl Smoke {
     /// `data-card-id` 依次等于宿主下发的卡牌 id；另检查三 / 四张起手的混合统计状态在不同语言、窗口和字号下水平对齐。
     pub(super) async fn w01(&self) -> R<Outcome> {
         let res = self
-            .with_wasm_overlay(J::obj(), async |tab: &Tab| {
+            .with_wasm_overlay(jobj! {}, async |tab: &Tab| {
                 let mut res = tab.eval(
                     "(() => { const opts = document.getElementById('mulligan-options');
                       const want = window.__HM_SCENARIO__.state.overlay.mulligan.cards.map((c) => c.cardId);
@@ -794,8 +794,8 @@ impl Smoke {
                 Ok(res)
             })
             .await?;
-        let want = res.get("want").items();
-        let cells = res.get("cells").items();
+        let want = res.prop("want").items();
+        let cells = res.prop("cells").items();
         let mut bad = Vec::new();
         for message in res.at(&["alignment", "bad"]).items() {
             bad.push(message.as_str().unwrap_or("留牌格对齐检查失败").to_owned());
@@ -808,17 +808,17 @@ impl Smoke {
             ));
         }
         for (i, (cell, id)) in cells.iter().zip(want).enumerate() {
-            let ok = cell.get("tag").as_str() == Some("section")
-                && cell.get("widget").truthy()
-                && cell.get("direct").truthy()
-                && cell.get("id").as_str() == id.as_str();
+            let ok = cell.prop("tag").as_str() == Some("section")
+                && cell.prop("widget").truthy()
+                && cell.prop("direct").truthy()
+                && cell.prop("id").as_str() == id.as_str();
             if !ok {
                 bad.push(format!("第 {i} 格：{}", cell.to_compact()));
             }
         }
         Ok(outcome(
             bad.is_empty(),
-            jobj! { "cells" => res.get("cells").clone(), "alignment" => res.get("alignment").clone(), "bad" => J::Arr(bad.into_iter().map(J::from).collect()) },
+            jobj! { "cells" => res.prop("cells").clone(), "alignment" => res.prop("alignment").clone(), "bad" => Value::Array(bad.into_iter().map(json::js).collect()) },
             "评分块的卡牌锚点与宿主一致；三 / 四张起手、中英文与不同窗口和字号下，两项都没有 / 缺一项 / 无建议文案 / 建议留混排时：两项都没有的格为空格位，缺一项的格只出一行，无建议文案的徽章不可见但留同高占位，其余格统计框与首行数值水平对齐",
         ))
     }
@@ -832,7 +832,7 @@ impl Smoke {
               hasReason: (el.textContent || '').includes('a10-w02'), alerts: document.querySelectorAll('[role=alert]').length,
               dialogs: document.querySelectorAll('dialog[open]').length } : null; })()";
         let (shown, later) = self
-            .with_wasm_overlay(J::obj(), async |tab: &Tab| {
+            .with_wasm_overlay(jobj! {}, async |tab: &Tab| {
                 tab.eval("(() => { Promise.reject(new Error('a10-w02')); return true; })()")
                     .await?;
                 sleep(500).await;
@@ -842,14 +842,14 @@ impl Smoke {
                 Ok((shown, later))
             })
             .await?;
-        let pass = shown.get("role").as_str() == Some("alert")
-            && shown.get("inBody").truthy()
-            && shown.get("buttons").num() == 0.0
-            && !shown.get("hidden").truthy()
-            && shown.get("hasReason").truthy()
-            && shown.get("alerts").num() == 1.0
-            && shown.get("dialogs").num() == 0.0
-            && later.get("hidden").truthy();
+        let pass = shown.prop("role").as_str() == Some("alert")
+            && shown.prop("inBody").truthy()
+            && shown.prop("buttons").num() == 0.0
+            && !shown.prop("hidden").truthy()
+            && shown.prop("hasReason").truthy()
+            && shown.prop("alerts").num() == 1.0
+            && shown.prop("dialogs").num() == 0.0
+            && later.prop("hidden").truthy();
         Ok(outcome(
             pass,
             jobj! { "shown" => shown, "after8s" => later },
@@ -870,9 +870,9 @@ impl Smoke {
         for (stage, handle, var) in stages {
             for echo in [false, true] {
                 let fail = if echo {
-                    J::obj()
+                    jobj! {}
                 } else {
-                    jobj! { "set_setting" => jobj! { "ok" => true, "error" => J::Null } }
+                    jobj! { "set_setting" => jobj! { "ok" => true, "error" => Value::Null } }
                 };
                 let row = self
                     .with_wasm_overlay(fail, async |tab: &Tab| {
@@ -895,7 +895,7 @@ impl Smoke {
         }
         Ok(outcome(
             bad.is_empty(),
-            jobj! { "cases" => J::Arr(rows), "bad" => J::Arr(bad.into_iter().map(J::from).collect()) },
+            jobj! { "cases" => Value::Array(rows), "bad" => Value::Array(bad.into_iter().map(json::js).collect()) },
             "拖动中 left/top = 起点 + 指针位移（±2px）且缩放变量随新帧更新；不回显：松手 0.6 s 仍在拖到处、2 s 后回到起点；回显：松手 2 s 后仍在拖到处",
         ))
     }
@@ -903,7 +903,7 @@ impl Smoke {
 
 /// 一次拖动：起点 → 按住拖柄移到 (dx, +40)（朝视口中线方向）→（不回显时拖动中推帧改 overlayScale 1.25、量完改回）→
 /// 松手 → 量。
-async fn drag_stage(tab: &Tab, stage: &str, handle: &str, var: &str, echo: bool) -> R<J> {
+async fn drag_stage(tab: &Tab, stage: &str, handle: &str, var: &str, echo: bool) -> R<Value> {
     let probe = stage_probe(stage, var);
     let start = tab.eval(&probe).await?;
     let grip = tab
@@ -912,13 +912,13 @@ async fn drag_stage(tab: &Tab, stage: &str, handle: &str, var: &str, echo: bool)
              return {{ x: r.left + r.width / 2, y: r.top + r.height / 2, mid: window.innerWidth / 2 }}; }})()"
         ))
         .await?;
-    if start.is_nullish() || grip.is_nullish() || !start.get("shown").truthy() {
+    if start.is_nullish() || grip.is_nullish() || !start.prop("shown").truthy() {
         return Ok(
             jobj! { "error" => "舞台或拖柄没挂出 / 未显示", "start" => start, "grip" => grip },
         );
     }
-    let (x, y) = (grip.get("x").num(), grip.get("y").num());
-    let dx = if x < grip.get("mid").num() {
+    let (x, y) = (grip.prop("x").num(), grip.prop("y").num());
+    let dx = if x < grip.prop("mid").num() {
         300.0
     } else {
         -300.0
@@ -957,11 +957,11 @@ async fn drag_stage(tab: &Tab, stage: &str, handle: &str, var: &str, echo: bool)
     )
 }
 
-fn judge_drag(row: &J, echo: bool) -> Vec<String> {
-    if !row.get("error").is_nullish() {
-        return vec![row.get("error").js_string()];
+fn judge_drag(row: &Value, echo: bool) -> Vec<String> {
+    if !row.prop("error").is_nullish() {
+        return vec![row.prop("error").js_string()];
     }
-    let (dx, dy) = (row.get("dx").num(), row.get("dy").num());
+    let (dx, dy) = (row.prop("dx").num(), row.prop("dy").num());
     let at = |k: &str| (row.at(&[k, "left"]).num(), row.at(&[k, "top"]).num());
     let (x0, y0) = at("start");
     let moved = |p: (f64, f64)| near(p.0, x0 + dx) && near(p.1, y0 + dy);
@@ -988,8 +988,8 @@ fn judge_drag(row: &J, echo: bool) -> Vec<String> {
 
 /* ───────── W-ovl2：A10-W-07 起 ───────── */
 
-pub(super) fn strs(v: Vec<String>) -> J {
-    J::Arr(v.into_iter().map(J::from).collect())
+pub(super) fn strs(v: Vec<String>) -> Value {
+    Value::Array(v.into_iter().map(json::js).collect())
 }
 
 /// 页面日志里 Rust panic / 未捕获异常（卡图 404 之类的资源错误不算）。
@@ -1011,7 +1011,7 @@ impl Smoke {
             POOL_PROBE_JS.to_owned(),
         ];
         let res = self
-            .with_wasm_overlay_opts(J::obj(), init, false, async |tab: &Tab| {
+            .with_wasm_overlay_opts(jobj! {}, init, false, async |tab: &Tab| {
                 push_frame(tab, POOL_FRAME).await?;
                 tab.wait_for(
                     "!!document.querySelector('#bg-pool-host .bg-pool-head')",
@@ -1031,9 +1031,9 @@ impl Smoke {
                 let target = first
                     .items()
                     .iter()
-                    .find(|r| r.get("gap").num() >= FAR_PX)
-                    .map(|r| r.get("i").num());
-                let mut second = J::Null;
+                    .find(|r| r.prop("gap").num() >= FAR_PX)
+                    .map(|r| r.prop("i").num());
+                let mut second = Value::Null;
                 if let Some(i) = target {
                     tab.eval(&format!(
                         "(() => {{ const el = document.querySelectorAll('#bg-pool-host .row[data-card-id]')[{i}]; \
@@ -1049,7 +1049,7 @@ impl Smoke {
                 let after = tab.eval("window.__hmPoolWatched()").await?;
                 Ok(jobj! {
                     "opened" => opened,
-                    "target" => target.map_or(J::Null, J::from),
+                    "target" => target.map_or(Value::Null, json::js),
                     "first" => first,
                     "second" => second,
                     "watched" => watched,
@@ -1059,11 +1059,11 @@ impl Smoke {
             })
             .await?;
         let bad = judge_pool(&res);
-        let rows = res.get("first").items();
+        let rows = res.prop("first").items();
         let brief = |pick: &dyn Fn(f64) -> bool| {
-            J::Arr(
+            Value::Array(
                 rows.iter()
-                    .filter(|r| pick(r.get("gap").num()))
+                    .filter(|r| pick(r.prop("gap").num()))
                     .take(6)
                     .cloned()
                     .collect(),
@@ -1075,10 +1075,10 @@ impl Smoke {
                 "rows" => rows.len(),
                 "inViewSample" => brief(&|g| g <= -4.0),
                 "farSample" => brief(&|g| g >= FAR_PX),
-                "target" => res.get("target").clone(),
-                "watched" => res.get("watched").clone(),
-                "after" => res.get("after").clone(),
-                "crash" => res.get("crash").clone(),
+                "target" => res.prop("target").clone(),
+                "watched" => res.prop("watched").clone(),
+                "after" => res.prop("after").clone(),
+                "crash" => res.prop("crash").clone(),
                 "bad" => strs(bad),
             },
             "可见区内的行有行内 background-image、无 data-tile-src；离可见区 ≥200px 的行无背景、挂 data-tile-src；滚进来的行补上背景；收起后观察器里 0 个脱离文档的随从池行，无 panic / 未捕获异常",
@@ -1094,8 +1094,8 @@ impl Smoke {
             PROBES_JS.to_owned(),
         ];
         let steps = self
-            .with_wasm_overlay_opts(J::obj(), init, false, async |tab: &Tab| {
-                let mut steps = J::obj();
+            .with_wasm_overlay_opts(jobj! {}, init, false, async |tab: &Tab| {
+                let mut steps = jobj! {};
                 push_frame(tab, GRAVE_FRAME).await?;
                 tab.wait_for(
                     "document.querySelectorAll('#deck-panel .grave-head, #opp-panel .grave-head').length >= 2",
@@ -1190,11 +1190,11 @@ impl Smoke {
     pub(super) async fn w15(&self) -> R<Outcome> {
         let res = self
             .with_wasm_overlay_opts(
-                J::obj(),
+                jobj! {},
                 vec![PROBES_JS.to_owned()],
                 false,
                 async |tab: &Tab| {
-                    let mut out = J::obj();
+                    let mut out = jobj! {};
                     let both = format!("window.__hmOppChips({WIDE}), window.__hmDeckChips({WIDE})");
                     out.set("big", sub_step(tab, &both).await?);
                     for (step, fresh, (w, h)) in [
@@ -1244,11 +1244,11 @@ impl Smoke {
     pub(super) async fn w16(&self) -> R<Outcome> {
         let res = self
             .with_wasm_overlay_opts(
-                J::obj(),
+                jobj! {},
                 vec![PROBES_JS.to_owned()],
                 false,
                 async |tab: &Tab| {
-                    let mut out = J::obj();
+                    let mut out = jobj! {};
                     let both =
                         |w: i32| format!("window.__hmOppChips({w}), window.__hmDeckChips({w})");
                     out.set("narrow", sub_step(tab, &both(NARROW)).await?);
@@ -1287,13 +1287,13 @@ impl Smoke {
 
     /// 只推帧改一侧面板宽（`push` = `__hmOppChips` / `__hmDeckChips`）280 → 420，420 时当场重画一次当基准，
     /// 再改回 280；每步量 `__hmSubs()`。
-    async fn width_steps(&self, push: &'static str) -> R<J> {
+    async fn width_steps(&self, push: &'static str) -> R<Value> {
         self.with_wasm_overlay_opts(
-            J::obj(),
+            jobj! {},
             vec![PROBES_JS.to_owned()],
             false,
             async |tab: &Tab| {
-                let mut out = J::obj();
+                let mut out = jobj! {};
                 let set = |w: i32| format!("window.{push}({w})");
                 out.set("narrow", sub_step(tab, &set(NARROW)).await?);
                 out.set("wide", sub_step(tab, &set(WIDE)).await?);
@@ -1320,7 +1320,7 @@ impl Smoke {
             frames_init(&self.repo, &[OHM_FRAME])?,
         ];
         let res = self
-            .with_wasm_overlay_opts(J::obj(), init, true, async |tab: &Tab| {
+            .with_wasm_overlay_opts(jobj! {}, init, true, async |tab: &Tab| {
                 let held = tab
                     .eval("window.__hmFontsHeld ? window.__hmFontsHeld() : null")
                     .await?;
@@ -1354,29 +1354,32 @@ impl Smoke {
 }
 
 /// 行已回填：行内 `background-image` 已写、`data-tile-src` 已摘。
-fn tile_loaded(r: &J) -> bool {
-    r.get("bg").truthy() && !r.get("pending").truthy()
+fn tile_loaded(r: &Value) -> bool {
+    r.prop("bg").truthy() && !r.prop("pending").truthy()
 }
 
 /// 行待加载：背景空着、挂着 `data-tile-src`。
-fn tile_deferred(r: &J) -> bool {
-    !r.get("bg").truthy() && r.get("pending").truthy()
+fn tile_deferred(r: &Value) -> bool {
+    !r.prop("bg").truthy() && r.prop("pending").truthy()
 }
 
-fn judge_pool(res: &J) -> Vec<String> {
+fn judge_pool(res: &Value) -> Vec<String> {
     let mut bad = Vec::new();
-    let rows = res.get("first").items();
+    let rows = res.prop("first").items();
     if rows.is_empty() {
         bad.push(format!(
             "随从池没有行（点开了 {} 档）",
-            res.get("opened").js_string()
+            res.prop("opened").js_string()
         ));
         return bad;
     }
-    let in_view: Vec<&J> = rows.iter().filter(|r| r.get("gap").num() <= -4.0).collect();
-    let far: Vec<&J> = rows
+    let in_view: Vec<&Value> = rows
         .iter()
-        .filter(|r| r.get("gap").num() >= FAR_PX)
+        .filter(|r| r.prop("gap").num() <= -4.0)
+        .collect();
+    let far: Vec<&Value> = rows
+        .iter()
+        .filter(|r| r.prop("gap").num() >= FAR_PX)
         .collect();
     if in_view.is_empty() {
         bad.push("可见区内没有随从池行".to_owned());
@@ -1396,46 +1399,46 @@ fn judge_pool(res: &J) -> Vec<String> {
             r.to_compact()
         ));
     }
-    if let J::Num(i) = *res.get("target") {
+    if let Some(i) = res.prop("target").as_num() {
         let row = res
-            .get("second")
+            .prop("second")
             .items()
             .iter()
-            .find(|r| r.get("i").num() == i);
+            .find(|r| r.prop("i").num() == i);
         match row {
-            Some(r) if r.get("gap").num() <= -4.0 && tile_loaded(r) => {}
+            Some(r) if r.prop("gap").num() <= -4.0 && tile_loaded(r) => {}
             Some(r) => bad.push(format!("滚进来的行没补上背景：{}", r.to_compact())),
             None => bad.push(format!("滚动后找不到第 {i} 行")),
         }
     }
-    let watched = res.get("watched");
-    if watched.get("pool").num() <= 0.0 {
+    let watched = res.prop("watched");
+    if watched.prop("pool").num() <= 0.0 {
         bad.push(format!(
             "收起前观察器里没有待加载的随从池行：{}",
             watched.to_compact()
         ));
     }
-    let after = res.get("after");
-    if after.get("rows").num() != 0.0 {
+    let after = res.prop("after");
+    if after.prop("rows").num() != 0.0 {
         bad.push(format!("收起 3 档后仍有行：{}", after.to_compact()));
     }
-    if after.get("stale").num() != 0.0 {
+    if after.prop("stale").num() != 0.0 {
         bad.push(format!(
             "行卸下后观察器仍在观察脱离文档的行：{}",
             after.to_compact()
         ));
     }
-    if !res.get("crash").items().is_empty() {
+    if !res.prop("crash").items().is_empty() {
         bad.push(format!(
             "页面 panic / 未捕获异常：{}",
-            res.get("crash").to_compact()
+            res.prop("crash").to_compact()
         ));
     }
     bad
 }
 
 /// 副标题删减的一步站得住：有宿主、面板显示、面板布局宽（`offsetWidth`）= 推的宽（不被 CSS 夹宽）、不溢出。
-fn judge_sub_step(bad: &mut Vec<String>, res: &J, step: &str, side: &str, want_w: i32) {
+fn judge_sub_step(bad: &mut Vec<String>, res: &Value, step: &str, side: &str, want_w: i32) {
     let v = |k: &str| res.at(&[step, side, k]).num();
     if res.at(&[step, side]).is_nullish() {
         bad.push(format!("{step}：没有 #{side}-sub"));
@@ -1461,7 +1464,7 @@ fn judge_sub_step(bad: &mut Vec<String>, res: &J, step: &str, side: &str, want_w
 }
 
 /// 两步可见 chip 数相同（`got` 是被测路径，`want` 是基准）。
-fn same_n(bad: &mut Vec<String>, res: &J, side: &str, got: &str, want: &str) {
+fn same_n(bad: &mut Vec<String>, res: &Value, side: &str, got: &str, want: &str) {
     let n = |step: &str| res.at(&[step, side, "n"]).num();
     if n(got) != n(want) {
         bad.push(format!(
@@ -1473,7 +1476,7 @@ fn same_n(bad: &mut Vec<String>, res: &J, side: &str, got: &str, want: &str) {
 }
 
 /// 场景构成了删减：宽的基准（`wide`）可见 chip 多于窄时（`narrow`）；不多说明 280 时就没删，测不出补回。
-fn regrow(bad: &mut Vec<String>, res: &J, side: &str, narrow: &str, wide: &str) {
+fn regrow(bad: &mut Vec<String>, res: &Value, side: &str, narrow: &str, wide: &str) {
     let n = |step: &str| res.at(&[step, side, "n"]).num();
     if n(wide) <= n(narrow) {
         bad.push(format!(
@@ -1484,17 +1487,17 @@ fn regrow(bad: &mut Vec<String>, res: &J, side: &str, narrow: &str, wide: &str) 
     }
 }
 
-fn crash_bad(bad: &mut Vec<String>, res: &J) {
-    if !res.get("crash").items().is_empty() {
+fn crash_bad(bad: &mut Vec<String>, res: &Value) {
+    if !res.prop("crash").items().is_empty() {
         bad.push(format!(
             "页面 panic / 未捕获异常：{}",
-            res.get("crash").to_compact()
+            res.prop("crash").to_compact()
         ));
     }
 }
 
 /// 280 → 420 → 420 当场重画 → 280。
-fn judge_width_steps(res: &J, side: &str) -> Vec<String> {
+fn judge_width_steps(res: &Value, side: &str) -> Vec<String> {
     let mut bad = Vec::new();
     for (step, w) in [
         ("narrow", NARROW),
@@ -1512,10 +1515,10 @@ fn judge_width_steps(res: &J, side: &str) -> Vec<String> {
     bad
 }
 
-fn judge_fonts(res: &J) -> Vec<String> {
+fn judge_fonts(res: &Value) -> Vec<String> {
     let mut bad = Vec::new();
     if !res.at(&["held", "proxied"]).truthy() {
-        bad.push(format!("字体闸门没装上：{}", res.get("held").to_compact()));
+        bad.push(format!("字体闸门没装上：{}", res.prop("held").to_compact()));
     }
     let v = |step: &str, side: &str, k: &str| res.at(&[step, side, k]).num();
     for side in ["opp", "deck"] {
@@ -1566,10 +1569,10 @@ fn judge_fonts(res: &J) -> Vec<String> {
             "对手手牌标记胶囊放行后没重排：压盖 {stale_ohm} → {after_ohm}"
         ));
     }
-    if !res.get("crash").items().is_empty() {
+    if !res.prop("crash").items().is_empty() {
         bad.push(format!(
             "页面 panic / 未捕获异常：{}",
-            res.get("crash").to_compact()
+            res.prop("crash").to_compact()
         ));
     }
     bad
@@ -1596,7 +1599,7 @@ mod replay_selection_tests {
             if selection == ReplayFrame::Mulligan {
                 assert_eq!(expected.at(&["opp", "hand"]).len(), 3);
                 let mut wrong_hand = expected.clone();
-                wrong_hand.get_mut("opp").set("hand", J::Arr(vec![]));
+                wrong_hand.prop_mut("opp").set("hand", Value::Array(vec![]));
                 assert!(!selection.matches(&wrong_hand));
             }
             let padded = format!("{{\"seq\":-2}}\n{{\"seq\":-1}}\n{text}");
@@ -1615,10 +1618,12 @@ mod replay_selection_tests {
     fn bg_board_requires_source_cards_for_the_first_rendered_group() {
         let repo = Path::new(env!("CARGO_MANIFEST_DIR")).join("../..");
         let mut state = replay_frame(&repo, ReplayFrame::BgBoard).expect("actual board");
-        state.get_mut("bg").set("heroes", J::Arr(vec![]));
+        state.prop_mut("bg").set("heroes", Value::Array(vec![]));
         assert!(!ReplayFrame::BgBoard.matches(&state));
         let mut state = replay_frame(&repo, ReplayFrame::BgBoard).unwrap();
-        state.get_mut("bgPanel").set("heroes", J::Arr(vec![]));
+        state
+            .prop_mut("bgPanel")
+            .set("heroes", Value::Array(vec![]));
         assert!(!ReplayFrame::BgBoard.matches(&state));
     }
 
@@ -1627,14 +1632,14 @@ mod replay_selection_tests {
         let repo = Path::new(env!("CARGO_MANIFEST_DIR")).join("../..");
         let text = std::fs::read_to_string(repo.join(REPLAY)).expect("replay fixture");
         let mut pool = select_replay(&text, ReplayFrame::Pool).expect("pool scenario");
-        pool.get_mut("bgPool").set("tiers", J::Arr(vec![]));
+        pool.prop_mut("bgPool").set("tiers", Value::Array(vec![]));
         assert!(!ReplayFrame::Pool.matches(&pool));
         let mut actual = select_replay(&text, ReplayFrame::Constructed).expect("hand scenario");
         let hand = actual.at(&["opp", "hand"]).clone();
-        let game = actual.get("game").clone();
+        let game = actual.prop("game").clone();
         model_window(&mut actual);
         assert_eq!(actual.at(&["opp", "hand"]), &hand);
-        assert_eq!(actual.get("game"), &game);
+        assert_eq!(actual.prop("game"), &game);
         assert_eq!(
             actual.at(&["hs", "hsWindow", "client", "width"]).num(),
             1920.0
@@ -1650,11 +1655,11 @@ mod replay_selection_tests {
             .at(&["overlay", "mulligan", "cards"])
             .items()
             .iter()
-            .all(|c| c.get("keepPct").is_nullish() && c.get("keepWr").is_nullish()));
+            .all(|c| c.prop("keepPct").is_nullish() && c.prop("keepWr").is_nullish()));
         let mut model = raw.clone();
         model_mulligan_scores_ready(&mut model).expect("four-cell model");
         for key in ["game", "opp", "board", "discover"] {
-            assert_eq!(model.get(key), raw.get(key));
+            assert_eq!(model.prop(key), raw.prop(key));
         }
         for (a, b) in raw
             .at(&["overlay", "mulligan", "cards"])
@@ -1663,14 +1668,14 @@ mod replay_selection_tests {
             .zip(model.at(&["overlay", "mulligan", "cards"]).items())
         {
             for key in ["cardId", "name", "pos"] {
-                assert_eq!(a.get(key), b.get(key));
+                assert_eq!(a.prop(key), b.prop(key));
             }
-            assert!(!b.get("keepPct").is_nullish() && !b.get("keepWr").is_nullish());
+            assert!(!b.prop("keepPct").is_nullish() && !b.prop("keepWr").is_nullish());
         }
         assert!(model.at(&["overlay", "mulligan", "miss"]).is_nullish());
         let mut restored = model.clone();
         restored
-            .get_mut("overlay")
+            .prop_mut("overlay")
             .set("mulligan", raw.at(&["overlay", "mulligan"]).clone());
         assert_eq!(restored, raw, "only modeled stage score facts may change");
         assert_eq!(
@@ -1683,14 +1688,14 @@ mod replay_selection_tests {
     #[test]
     fn actual_mulligan_scenario_retains_missing_stats_without_layout_model() {
         let repo = Path::new(env!("CARGO_MANIFEST_DIR")).join("../..");
-        let actual = scenarios::scenario("ovl-mulligan-actual", &repo, "zh-CN", &J::obj()).unwrap();
-        let model = scenarios::scenario("ovl-mulligan", &repo, "zh-CN", &J::obj()).unwrap();
-        assert!(actual.get("h160Model").is_nullish());
+        let actual = scenarios::scenario("ovl-mulligan-actual", &repo, "zh-CN", &jobj! {}).unwrap();
+        let model = scenarios::scenario("ovl-mulligan", &repo, "zh-CN", &jobj! {}).unwrap();
+        assert!(actual.prop("h160Model").is_nullish());
         assert!(!actual
             .at(&["state", "overlay", "mulligan", "miss"])
             .is_nullish());
         assert_eq!(
-            model.get("h160Model").as_str(),
+            model.prop("h160Model").as_str(),
             Some("synthetic-mulligan-scores-ready")
         );
         assert!(model

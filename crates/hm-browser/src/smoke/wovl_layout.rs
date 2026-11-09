@@ -17,9 +17,10 @@ use hm_contract::overlay::OVERLAY_DRAG_HANDLE_SELS;
 use super::{crash_logs, mouse, outcome, raf_settle, strs};
 use crate::browser::{sleep, Tab, R};
 use crate::jobj;
-use crate::json::J;
+use crate::json::{self, JsExt};
 use crate::smoke::checks::Outcome;
 use crate::smoke::{OpenOpts, Smoke};
+use serde_json::Value;
 
 /// 每次推帧 / 操作后的稳定时长（rAF 两拍之后再等）。
 const STEP_MS: u64 = 250;
@@ -78,19 +79,22 @@ impl Smoke {
     /// `wovl_lock` 的锁定角标场景里断言。
     pub(in crate::smoke) async fn layout_ovl_lock(&self) -> R<Outcome> {
         let en_tip = crate::smoke::scenarios::load_json(&self.repo, "locales/en-US.json")?
-            .get("overlay.unlockedTip")
+            .prop("overlay.unlockedTip")
             .clone();
-        let handles: Vec<J> = OVERLAY_DRAG_HANDLE_SELS
+        let handles: Vec<Value> = OVERLAY_DRAG_HANDLE_SELS
             .iter()
-            .map(|s| J::from(*s))
+            .map(|s| json::js(*s))
             .collect();
         let init = vec![
-            format!("window.__HM_HANDLES__ = {};", J::Arr(handles).to_compact()),
+            format!(
+                "window.__HM_HANDLES__ = {};",
+                Value::Array(handles).to_compact()
+            ),
             LOCK_PROBE_JS.to_owned(),
         ];
         let steps = self
-            .with_wasm_overlay_opts(J::obj(), init, false, async |tab: &Tab| {
-                let mut steps = J::obj();
+            .with_wasm_overlay_opts(jobj! {}, init, false, async |tab: &Tab| {
+                let mut steps = jobj! {};
                 steps.set("unlocked", tab.eval("window.__lyLock()").await?);
                 tab.eval("window.__hmPush((s) => ({ ...s, settings: { ...s.settings, clickThroughLocked: true } }))")
                     .await?;
@@ -127,38 +131,38 @@ impl Smoke {
     }
 }
 
-fn judge_lock(s: &J) -> Vec<String> {
+fn judge_lock(s: &Value) -> Vec<String> {
     let mut bad = Vec::new();
-    let un = s.get("unlocked");
-    let tip = un.get("unlockedTip");
+    let un = s.prop("unlocked");
+    let tip = un.prop("unlockedTip");
     if tip.is_nullish() || tip.as_str() == Some("") {
         bad.push("词典里没有 overlay.unlockedTip（场景不成立）".to_owned());
     }
-    let unlocks = un.get("unlocks").items();
+    let unlocks = un.prop("unlocks").items();
     if unlocks.len() != PANELS.len() {
         bad.push(format!(
             "开锁角标探针应回三块面板：{}",
-            un.get("unlocks").to_compact()
+            un.prop("unlocks").to_compact()
         ));
     }
     for u in unlocks {
         // 战棋面板在回放里不显示，只核说明属性
-        let must_show = u.get("id").as_str() != Some("bg-panel");
-        if (must_show && !u.get("shown").truthy()) || u.get("tip") != tip {
+        let must_show = u.prop("id").as_str() != Some("bg-panel");
+        if (must_show && !u.prop("shown").truthy()) || !u.prop("tip").same(tip) {
             bad.push(format!(
                 "解锁态开锁角标没露出或说明不是 overlay.unlockedTip：{}",
                 u.to_compact()
             ));
         }
     }
-    let locked = s.get("locked");
-    if locked.get("locked").as_str() != Some("true") {
+    let locked = s.prop("locked");
+    if locked.prop("locked").as_str() != Some("true") {
         bad.push(format!(
             "推锁定帧后 html[data-locked] 不是 true：{}",
-            locked.get("locked").to_compact()
+            locked.prop("locked").to_compact()
         ));
     }
-    let groups = locked.get("handles").items();
+    let groups = locked.prop("handles").items();
     if groups.len() != OVERLAY_DRAG_HANDLE_SELS.len() {
         bad.push(format!(
             "拖柄探针只回了 {} 组（契约 {} 个选择器）",
@@ -167,66 +171,66 @@ fn judge_lock(s: &J) -> Vec<String> {
         ));
     }
     for g in groups {
-        let els = g.get("els").items();
+        let els = g.prop("els").items();
         if els.is_empty() {
             bad.push(format!(
                 "锁定帧里拖柄选择器 {} 一枚都没匹配到（该拖柄没渲染）",
-                g.get("sel").to_compact()
+                g.prop("sel").to_compact()
             ));
         }
         for h in els {
-            if h.get("opacity").as_str() != Some("0") || h.get("pe").as_str() != Some("none") {
+            if h.prop("opacity").as_str() != Some("0") || h.prop("pe").as_str() != Some("none") {
                 bad.push(format!("锁定态拖柄没淡出 / 仍接指针：{}", h.to_compact()));
             }
         }
     }
-    for g in locked.get("grips").items() {
-        if g.get("display").as_str() != Some("none") {
+    for g in locked.prop("grips").items() {
+        if g.prop("display").as_str() != Some("none") {
             bad.push(format!("锁定态拉伸把手没收起：{}", g.to_compact()));
         }
     }
-    let badges = locked.get("badges").items();
+    let badges = locked.prop("badges").items();
     if badges.len() != PANELS.len() {
         bad.push(format!(
             "锁标探针应回三块面板：{}",
-            locked.get("badges").to_compact()
+            locked.prop("badges").to_compact()
         ));
     }
     for b in badges {
-        if b.get("missing").truthy()
-            || b.get("tag").as_str() != Some("button")
-            || !b.get("icon").truthy()
-            || b.get("ariaHidden").truthy()
-            || b.get("display").as_str() == Some("none")
+        if b.prop("missing").truthy()
+            || b.prop("tag").as_str() != Some("button")
+            || !b.prop("icon").truthy()
+            || b.prop("ariaHidden").truthy()
+            || b.prop("display").as_str() == Some("none")
         {
             bad.push(format!(
                 "锁定态标题行锁标应是可见的 button、带 #i-lock 图标、不挂 aria-hidden：{}",
                 b.to_compact()
             ));
         }
-        if b.get("color").is_nullish() || b.get("color") == locked.get("accent") {
+        if b.prop("color").is_nullish() || b.prop("color").same(locked.prop("accent")) {
             bad.push(format!(
                 "锁定态（未窥视）锁标字色不该已是强调色 {}：{}",
-                locked.get("accent").to_compact(),
+                locked.prop("accent").to_compact(),
                 b.to_compact()
             ));
         }
     }
-    let peek = s.get("peek");
-    let accent = peek.get("accent");
-    if peek.get("peek").as_str() != Some("true") || accent.is_nullish() {
+    let peek = s.prop("peek");
+    let accent = peek.prop("accent");
+    if peek.prop("peek").as_str() != Some("true") || accent.is_nullish() {
         bad.push(format!(
             "overlay-peek=true 后 html[data-peek] 不是 true 或强调色没解出：peek={} accent={}",
-            peek.get("peek").to_compact(),
+            peek.prop("peek").to_compact(),
             accent.to_compact()
         ));
     }
-    for b in peek.get("badges").items() {
+    for b in peek.prop("badges").items() {
         // 战棋面板不显示，量不到命中，只核计算样式
-        let must_hit = b.get("id").as_str() != Some("bg-panel");
-        if b.get("color") != accent
-            || b.get("pe").as_str() != Some("auto")
-            || (must_hit && !b.get("hit").truthy())
+        let must_hit = b.prop("id").as_str() != Some("bg-panel");
+        if !b.prop("color").same(accent)
+            || b.prop("pe").as_str() != Some("auto")
+            || (must_hit && !b.prop("hit").truthy())
         {
             bad.push(format!(
                 "按住 Alt（overlay-peek）时锁标应换强调色 {}、接指针且中心点命中自己：{}",
@@ -235,12 +239,12 @@ fn judge_lock(s: &J) -> Vec<String> {
             ));
         }
     }
-    let outline = peek.get("outline");
-    let accent_line = peek.get("accentLine");
-    if outline.get("style").as_str() != Some("solid")
-        || outline.get("width").as_str() != Some("1px")
+    let outline = peek.prop("outline");
+    let accent_line = peek.prop("accentLine");
+    if outline.prop("style").as_str() != Some("solid")
+        || outline.prop("width").as_str() != Some("1px")
         || accent_line.is_nullish()
-        || outline.get("color") != accent_line
+        || !outline.prop("color").same(accent_line)
     {
         bad.push(format!(
             "按住 Alt 时卡组面板应描 1px solid --hm-accent-line（{}）：{}",
@@ -248,10 +252,10 @@ fn judge_lock(s: &J) -> Vec<String> {
             outline.to_compact()
         ));
     }
-    if peek.get("maskOutline").as_str() != Some("none") {
+    if peek.prop("maskOutline").as_str() != Some("none") {
         bad.push(format!(
             "按住 Alt 时主播遮罩不该描边（或没找到 #streamer-mask）：{}",
-            peek.get("maskOutline").to_compact()
+            peek.prop("maskOutline").to_compact()
         ));
     }
     if !s.at(&["peekOff", "peek"]).is_nullish() {
@@ -260,8 +264,8 @@ fn judge_lock(s: &J) -> Vec<String> {
             s.at(&["peekOff", "peek"]).to_compact()
         ));
     }
-    if !s.get("crash").items().is_empty() {
-        bad.push(format!("页面报错：{}", s.get("crash").to_compact()));
+    if !s.prop("crash").items().is_empty() {
+        bad.push(format!("页面报错：{}", s.prop("crash").to_compact()));
     }
     bad
 }
@@ -375,8 +379,8 @@ impl Smoke {
     /// （见模块头）；另量全页 backdrop-filter 都是 none。
     pub(in crate::smoke) async fn layout_ovl_panel(&self) -> R<Outcome> {
         let steps = self
-            .with_wasm_overlay_opts(J::obj(), vec![PANEL_PROBE_JS.to_owned()], false, async |tab: &Tab| {
-                let mut steps = J::obj();
+            .with_wasm_overlay_opts(jobj! {}, vec![PANEL_PROBE_JS.to_owned()], false, async |tab: &Tab| {
+                let mut steps = jobj! {};
                 steps.set("first", tab.eval("window.__lyPanel()").await?);
                 tab.eval(LONG_TEXT_PUSH).await?;
                 raf_settle(tab, 400).await?;
@@ -410,13 +414,10 @@ impl Smoke {
     }
 }
 
-fn judge_panel(s: &J) -> Vec<String> {
+fn judge_panel(s: &Value) -> Vec<String> {
     let mut bad = Vec::new();
-    let first = s.get("first");
-    for (id, missing) in match first.get("missing") {
-        J::Obj(kv) => kv.clone(),
-        _ => Vec::new(),
-    } {
+    let first = s.prop("first");
+    for (id, missing) in first.prop("missing").as_obj().cloned().unwrap_or_default() {
         if !missing.items().is_empty() {
             bad.push(format!("#{id} 缺第 2 档节点：{}", missing.to_compact()));
         }
@@ -424,26 +425,26 @@ fn judge_panel(s: &J) -> Vec<String> {
     if !s.at(&["waiting", "shown"]).truthy() {
         bad.push(format!(
             "阶段改 waiting 后卡组面板没露出等待卡：{}",
-            s.get("waiting").to_compact()
+            s.prop("waiting").to_compact()
         ));
     }
-    let long = s.get("long");
-    let panel = long.get("panel");
-    let Some(panel_r) = num_opt(panel.get("r")) else {
+    let long = s.prop("long");
+    let panel = long.prop("panel");
+    let Some(panel_r) = num_opt(panel.prop("r")) else {
         bad.push(format!("推长文字后量不到卡组面板：{}", panel.to_compact()));
         return bad;
     };
-    let title = long.get("title");
+    let title = long.prop("title");
     if !matches!(
-        (num_opt(title.get("sw")), num_opt(title.get("cw"))),
+        (num_opt(title.prop("sw")), num_opt(title.prop("cw"))),
         (Some(sw), Some(cw)) if sw > cw
     ) || !matches!(num_opt(title.at(&["box", "r"])), Some(r) if r <= panel_r + 0.5)
         || !matches!(
-            (num_opt(title.at(&["box", "w"])), num_opt(title.get("fs"))),
+            (num_opt(title.at(&["box", "w"])), num_opt(title.prop("fs"))),
             (Some(w), Some(fs)) if w >= 4.0 * fs - 0.5
         )
-        || title.get("to").as_str() != Some("ellipsis")
-        || title.get("ox").as_str() != Some("hidden")
+        || title.prop("to").as_str() != Some("ellipsis")
+        || title.prop("ox").as_str() != Some("hidden")
     {
         bad.push(format!(
             "超长卡组名：标题应 ellipsis + overflow-x hidden 且确被截、不越出面板、宽 ≥ 4em：title={} panel={}",
@@ -451,9 +452,9 @@ fn judge_panel(s: &J) -> Vec<String> {
             panel.to_compact()
         ));
     }
-    let opp_title = long.get("oppTitle");
+    let opp_title = long.prop("oppTitle");
     if !matches!(
-        (num_opt(opp_title.get("sw")), num_opt(opp_title.get("cw"))),
+        (num_opt(opp_title.prop("sw")), num_opt(opp_title.prop("cw"))),
         (Some(sw), Some(cw)) if sw <= cw + 0.5
     ) {
         bad.push(format!(
@@ -461,29 +462,29 @@ fn judge_panel(s: &J) -> Vec<String> {
             opp_title.to_compact()
         ));
     }
-    let sub = long.get("sub");
-    if !matches!(num_opt(sub.get("r")), Some(r) if r <= panel_r + 0.5) {
+    let sub = long.prop("sub");
+    if !matches!(num_opt(sub.prop("r")), Some(r) if r <= panel_r + 0.5) {
         bad.push(format!(
             "卡组副标题越出面板：sub={} panel={}",
             sub.to_compact(),
             panel.to_compact()
         ));
     }
-    let alert = long.get("alert");
-    let txt = alert.get("txt");
-    if !alert.get("shown").truthy()
+    let alert = long.prop("alert");
+    let txt = alert.prop("txt");
+    if !alert.prop("shown").truthy()
         || !matches!(
-            (num_opt(alert.get("txtSw")), num_opt(alert.get("txtCw"))),
+            (num_opt(alert.prop("txtSw")), num_opt(alert.prop("txtCw"))),
             (Some(sw), Some(cw)) if sw > cw
         )
         || !matches!(
-            (num_opt(alert.at(&["box", "h"])), num_opt(alert.get("lh"))),
+            (num_opt(alert.at(&["box", "h"])), num_opt(alert.prop("lh"))),
             (Some(h), Some(lh)) if lh > 0.0 && h <= lh * 1.6 + 4.0
         )
         || !matches!(num_opt(alert.at(&["box", "r"])), Some(r) if r <= panel_r + 0.5)
-        || txt.get("to").as_str() != Some("ellipsis")
-        || txt.get("ox").as_str() != Some("hidden")
-        || txt.get("ws").as_str() != Some("nowrap")
+        || txt.prop("to").as_str() != Some("ellipsis")
+        || txt.prop("ox").as_str() != Some("hidden")
+        || txt.prop("ws").as_str() != Some("nowrap")
     {
         bad.push(format!(
             "超长告警应单行、.txt 以 ellipsis + overflow-x hidden + nowrap 截断、不越出面板：alert={} panel={}",
@@ -492,14 +493,14 @@ fn judge_panel(s: &J) -> Vec<String> {
         ));
     }
     for (key, name) in [("panelLayoutW", "卡组"), ("oppLayoutW", "对手")] {
-        if !matches!(num_opt(long.get(key)), Some(w) if (w - 280.0).abs() <= 1.0) {
+        if !matches!(num_opt(long.prop(key)), Some(w) if (w - 280.0).abs() <= 1.0) {
             bad.push(format!(
                 "推窄面板 + 超长文字后{name}面板布局宽不是 280：{}",
-                long.get(key).to_compact()
+                long.prop(key).to_compact()
             ));
         }
     }
-    let pills = long.get("pills").items();
+    let pills = long.prop("pills").items();
     if pills.is_empty() {
         bad.push("卡组面板没有可见的 HUD 胶囊组（场景不成立）".to_owned());
     }
@@ -514,36 +515,36 @@ fn judge_panel(s: &J) -> Vec<String> {
             ));
         }
     }
-    judge_squeeze(&mut bad, s.get("squeeze"));
-    judge_art(&mut bad, first.get("art"));
-    if !first.get("blurred").items().is_empty() {
+    judge_squeeze(&mut bad, s.prop("squeeze"));
+    judge_art(&mut bad, first.prop("art"));
+    if !first.prop("blurred").items().is_empty() {
         bad.push(format!(
             "悬浮层仍有 backdrop-filter：{}",
-            first.get("blurred").to_compact()
+            first.prop("blurred").to_compact()
         ));
     }
-    if !s.get("crash").items().is_empty() {
-        bad.push(format!("页面报错：{}", s.get("crash").to_compact()));
+    if !s.prop("crash").items().is_empty() {
+        bad.push(format!("页面报错：{}", s.prop("crash").to_compact()));
     }
     bad
 }
 
 /// 卡牌行插图按行高贴右、淡出宽 = 行高 × 256/59，且 .shade 的渐变站点跟 `--art-w` 走。
-fn judge_art(bad: &mut Vec<String>, art: &J) {
-    let want_art = art.get("h").num() * 256.0 / 59.0;
-    if art.get("size").as_str() != Some("auto 100%")
-        || art.get("pos").as_str() != Some("100% 50%")
-        || !matches!(num_opt(art.get("artW")), Some(w) if (w - want_art).abs() <= 1.0)
+fn judge_art(bad: &mut Vec<String>, art: &Value) {
+    let want_art = art.prop("h").num() * 256.0 / 59.0;
+    if art.prop("size").as_str() != Some("auto 100%")
+        || art.prop("pos").as_str() != Some("100% 50%")
+        || !matches!(num_opt(art.prop("artW")), Some(w) if (w - want_art).abs() <= 1.0)
     {
         bad.push(format!(
             "卡牌行插图应 auto 100% 贴右、淡出宽 = 行高 × 256/59（{want_art:.1}）：{}",
             art.to_compact()
         ));
     }
-    let shade = art.get("shadeArt");
-    if !shade.get("changed").truthy()
+    let shade = art.prop("shadeArt");
+    if !shade.prop("changed").truthy()
         || !shade
-            .get("forced")
+            .prop("forced")
             .as_str()
             .is_some_and(|g| g.contains("72px") && g.contains("36px"))
     {
@@ -555,42 +556,42 @@ fn judge_art(bad: &mut Vec<String>, art: &J) {
 }
 
 /// 数值字段：缺字段 / null / 非数都算量不到，不让 NaN 比较悄悄放行。
-fn num_opt(v: &J) -> Option<f64> {
-    match v {
-        J::Num(n) if n.is_finite() => Some(*n),
+fn num_opt(v: &Value) -> Option<f64> {
+    match v.as_num().as_ref() {
+        Some(n) if n.is_finite() => Some(*n),
         _ => None,
     }
 }
 
 /// HUD 胶囊组被塞满时：宽被挤到胶囊总宽以下、高守 18px 单行、多出的整枚折到首行之下并被裁掉（计算 overflow-y 为
 /// hidden，且折走的最后一枚中心点打不中它自己）、不越出面板，卡组标题仍 ≥ 4em、对手标题不截断。
-fn judge_squeeze(bad: &mut Vec<String>, sq: &J) {
+fn judge_squeeze(bad: &mut Vec<String>, sq: &Value) {
     for (id, own_title_min) in [("deck-hp", true), ("opp-hp", false)] {
-        let m = sq.get(id);
-        let host = m.get("host");
+        let m = sq.prop(id);
+        let host = m.prop("host");
         let wrapped = matches!(
-            (num_opt(host.get("h")), num_opt(m.get("ch")), num_opt(m.get("sh"))),
+            (num_opt(host.prop("h")), num_opt(m.prop("ch")), num_opt(m.prop("sh"))),
             (Some(h), Some(ch), Some(sh)) if h <= 18.5 && sh > ch + 1.0
-        ) && m.get("lastBelow").truthy();
-        let clipped = m.get("overflowY").as_str() == Some("hidden")
-            && !matches!(m.get("lastHit"), J::Bool(true));
+        ) && m.prop("lastBelow").truthy();
+        let clipped = m.prop("overflowY").as_str() == Some("hidden")
+            && !matches!(m.prop("lastHit"), Value::Bool(true));
         let shrunk = matches!(
-            (num_opt(host.get("w")), num_opt(m.get("pillsW"))),
+            (num_opt(host.prop("w")), num_opt(m.prop("pillsW"))),
             (Some(w), Some(total)) if w + 1.0 < total
         );
         let inside = matches!(
-            (num_opt(host.get("r")), num_opt(m.get("panelR"))),
+            (num_opt(host.prop("r")), num_opt(m.prop("panelR"))),
             (Some(r), Some(pr)) if r <= pr + 0.5
         );
-        let t = m.get("title");
+        let t = m.prop("title");
         let title_ok = if own_title_min {
             matches!(
-                (num_opt(t.get("w")), num_opt(t.get("fs"))),
+                (num_opt(t.prop("w")), num_opt(t.prop("fs"))),
                 (Some(w), Some(fs)) if w >= 4.0 * fs - 0.5
             )
         } else {
             matches!(
-                (num_opt(t.get("sw")), num_opt(t.get("cw"))),
+                (num_opt(t.prop("sw")), num_opt(t.prop("cw"))),
                 (Some(sw), Some(cw)) if sw <= cw + 0.5
             )
         };
@@ -719,11 +720,11 @@ impl Smoke {
     pub(in crate::smoke) async fn layout_ovl_stage(&self) -> R<Outcome> {
         let res = self
             .with_wasm_overlay_opts(
-                J::obj(),
+                jobj! {},
                 vec![STAGE_PROBE_JS.to_owned()],
                 false,
                 async |tab: &Tab| {
-                    let mut res = J::obj();
+                    let mut res = jobj! {};
                     res.set("stage", tab.eval("window.__lyStage()").await?);
                     res.set("rows", tab.eval("window.__lyRowChannels()").await?);
                     tab.eval(&format!(
@@ -735,7 +736,7 @@ impl Smoke {
                     tab.eval("window.__hmPush((s) => ({ ...s, settings: { ...s.settings, overlayScale: 1 } }))")
                         .await?;
                     raf_settle(tab, STEP_MS).await?;
-                    let mut drags = J::obj();
+                    let mut drags = jobj! {};
                     for (handle, key) in [
                         ("mulligan-handle", "overlayPosMulligan"),
                         ("opp-hand-markers-handle", "overlayPosOppHandMarkers"),
@@ -786,7 +787,7 @@ impl Smoke {
 }
 
 /// 拖柄按住拖 40px 后松手，替身收到的 `set_setting` 补丁里有没有 `key`。
-async fn drag_writes(tab: &Tab, handle: &str, key: &str) -> R<J> {
+async fn drag_writes(tab: &Tab, handle: &str, key: &str) -> R<Value> {
     let from = tab
         .eval("(window.__HM_CALLS__ || []).filter((c) => c.cmd === 'set_setting').length")
         .await?
@@ -795,7 +796,7 @@ async fn drag_writes(tab: &Tab, handle: &str, key: &str) -> R<J> {
     if grip.is_nullish() {
         return Ok(jobj! { "error" => format!("#{handle} 没挂出") });
     }
-    let (x, y) = (grip.get("x").num(), grip.get("y").num());
+    let (x, y) = (grip.prop("x").num(), grip.prop("y").num());
     mouse(tab, "mouseMoved", x, y, 0).await?;
     mouse(tab, "mousePressed", x, y, 1).await?;
     for i in 1..=4_i32 {
@@ -822,13 +823,13 @@ async fn drag_writes(tab: &Tab, handle: &str, key: &str) -> R<J> {
 }
 
 /// 留牌评分格是舞台上唯一接指针的一块：每格计算 pointer-events 为 auto，中心点命中它自己或其后代。
-fn judge_cells(bad: &mut Vec<String>, cells: &J) {
+fn judge_cells(bad: &mut Vec<String>, cells: &Value) {
     let cells = cells.items();
     if cells.is_empty() {
         bad.push("留牌评分格没挂出（场景不成立）".to_owned());
     }
     for c in cells {
-        if c.get("pe").as_str() != Some("auto") || !matches!(c.get("hit"), J::Bool(true)) {
+        if c.prop("pe").as_str() != Some("auto") || !matches!(c.prop("hit"), Value::Bool(true)) {
             bad.push(format!(
                 "留牌评分格应接指针（计算 pointer-events auto、中心点命中它）：{}",
                 c.to_compact()
@@ -837,36 +838,37 @@ fn judge_cells(bad: &mut Vec<String>, cells: &J) {
     }
 }
 
-fn judge_stage(r: &J) -> Vec<String> {
+fn judge_stage(r: &Value) -> Vec<String> {
     let mut bad = Vec::new();
-    let stage = r.get("stage");
+    let stage = r.prop("stage");
     for (name, s) in [
-        ("留牌舞台", stage.get("mull")),
-        ("手牌标记层", stage.get("ohm")),
+        ("留牌舞台", stage.prop("mull")),
+        ("手牌标记层", stage.prop("ohm")),
     ] {
-        if !matches!(num_opt(s.get("free")), Some(f) if f >= 3.0) {
+        if !matches!(num_opt(s.prop("free")), Some(f) if f >= 3.0) {
             bad.push(format!(
                 "{name}没挂出 / 没有空白处可量（场景不成立）：{}",
                 s.to_compact()
             ));
             continue;
         }
-        if !matches!(num_opt(s.get("caught")), Some(c) if c < 0.5)
-            || s.get("pe").as_str() != Some("none")
+        if !matches!(num_opt(s.prop("caught")), Some(c) if c < 0.5)
+            || s.prop("pe").as_str() != Some("none")
         {
             bad.push(format!(
                 "{name}空白处吃了点击（应穿透到游戏）：{}",
                 s.to_compact()
             ));
         }
-        if s.get("transform").as_str() != Some("none") || s.get("maxWidth").as_str() != Some("none")
+        if s.prop("transform").as_str() != Some("none")
+            || s.prop("maxWidth").as_str() != Some("none")
         {
             bad.push(format!("{name}被整体 transform / 夹宽：{}", s.to_compact()));
         }
     }
-    let bottom = stage.get("cellsBottom");
+    let bottom = stage.prop("cellsBottom");
     if !matches!(
-        (num_opt(bottom), num_opt(stage.get("vh"))),
+        (num_opt(bottom), num_opt(stage.prop("vh"))),
         (Some(b), Some(vh)) if b <= vh / 2.0
     ) {
         bad.push(format!(
@@ -874,48 +876,45 @@ fn judge_stage(r: &J) -> Vec<String> {
             bottom.to_compact()
         ));
     }
-    judge_cells(&mut bad, stage.get("cellHits"));
-    let chips = stage.get("chips").items();
+    judge_cells(&mut bad, stage.prop("cellHits"));
+    let chips = stage.prop("chips").items();
     if chips.is_empty() {
         bad.push("对手手牌标记胶囊没挂出（场景不成立）".to_owned());
     }
     for c in chips {
-        if c.get("display").as_str() != Some("flex") || !px_pill(c.get("radius"), c.get("h")) {
+        if c.prop("display").as_str() != Some("flex") || !px_pill(c.prop("radius"), c.prop("h")) {
             bad.push(format!(
                 "标记胶囊应 flex 横排、全圆角（圆角须是 px 且 ≥ 高 / 2）：{}",
                 c.to_compact()
             ));
         }
     }
-    match num_opt(stage.get("optsTop")) {
-        Some(top) if (top - stage.get("vh").num() * 0.16).abs() <= 2.0 => {}
+    match num_opt(stage.prop("optsTop")) {
+        Some(top) if (top - stage.prop("vh").num() * 0.16).abs() <= 2.0 => {}
         _ => bad.push(format!(
             "留牌评分行上缘应在舞台顶下 16vh（±2px）：{} / vh {}",
-            stage.get("optsTop").to_compact(),
-            stage.get("vh").to_compact()
+            stage.prop("optsTop").to_compact(),
+            stage.prop("vh").to_compact()
         )),
     }
-    judge_chips(&mut bad, r.get("chips"));
-    judge_row_channels(&mut bad, r.get("rows"));
-    for (handle, d) in match r.get("drags") {
-        J::Obj(kv) => kv.clone(),
-        _ => Vec::new(),
-    } {
-        if !d.get("wrote").truthy() {
+    judge_chips(&mut bad, r.prop("chips"));
+    judge_row_channels(&mut bad, r.prop("rows"));
+    for (handle, d) in r.prop("drags").as_obj().cloned().unwrap_or_default() {
+        if !d.prop("wrote").truthy() {
             bad.push(format!(
                 "拖动 #{handle} 松手后没写自己的落盘键：{}",
                 d.to_compact()
             ));
         }
     }
-    if !r.get("crash").items().is_empty() {
-        bad.push(format!("页面报错：{}", r.get("crash").to_compact()));
+    if !r.prop("crash").items().is_empty() {
+        bad.push(format!("页面报错：{}", r.prop("crash").to_compact()));
     }
     bad
 }
 
 /// 圆角是 px（`50%` 之类的百分比不算）且不小于高的一半。
-fn px_pill(radius: &J, h: &J) -> bool {
+fn px_pill(radius: &Value, h: &Value) -> bool {
     let Some(r) = radius.as_str() else {
         return false;
     };
@@ -930,18 +929,18 @@ fn px_pill(radius: &J, h: &J) -> bool {
 
 /// 悬浮层大小 ≠ 1 时：每枚胶囊屏上中心 = 槽位 left（±1px）、屏上宽 = offsetWidth × 缩放（±1px），且缩放确实是推下去的值；
 /// 胶囊里的费用宝石是 flex 容器且全圆角（px）、卡名单行省略、入手回合是 --hm-text-2。
-fn judge_chips(bad: &mut Vec<String>, c: &J) {
-    let geo = c.get("geo").items();
+fn judge_chips(bad: &mut Vec<String>, c: &Value) {
+    let geo = c.prop("geo").items();
     if geo.is_empty() {
         bad.push("推悬浮层大小后没量到标记胶囊（场景不成立）".to_owned());
     }
     for g in geo {
         let centred = matches!(
-            (num_opt(g.get("cx")), num_opt(g.get("slot"))),
+            (num_opt(g.prop("cx")), num_opt(g.prop("slot"))),
             (Some(cx), Some(slot)) if (cx - slot).abs() <= 1.0
         );
         let scaled = matches!(
-            (num_opt(g.get("w")), num_opt(g.get("ow")), num_opt(g.get("scale"))),
+            (num_opt(g.prop("w")), num_opt(g.prop("ow")), num_opt(g.prop("scale"))),
             (Some(w), Some(ow), Some(s)) if (s - CHIP_SCALE).abs() < 0.01 && (w - ow * s).abs() <= 1.0
         );
         if !centred || !scaled {
@@ -951,28 +950,28 @@ fn judge_chips(bad: &mut Vec<String>, c: &J) {
             ));
         }
     }
-    let cells = c.get("cells");
+    let cells = c.prop("cells");
     if cells.is_nullish() {
         bad.push("没有非久持的标记胶囊可塞探针格（场景不成立）".to_owned());
         return;
     }
-    let gem = cells.get("gem");
+    let gem = cells.prop("gem");
     // 宝石是 flex 胶囊的直接子项，样式表写的 inline-flex 计算值被块化成 flex；丢了 display 会落成 block
-    if gem.get("display").as_str() != Some("flex") || !px_pill(gem.get("radius"), gem.get("h")) {
+    if gem.prop("display").as_str() != Some("flex") || !px_pill(gem.prop("radius"), gem.prop("h")) {
         bad.push(format!(
             "胶囊费用宝石 .ohm-gem 应是 flex 容器（inline-flex 块化后）、全圆角（px）：{}",
             gem.to_compact()
         ));
     }
-    let name = cells.get("name");
-    if name.get("to").as_str() != Some("ellipsis") || name.get("ox").as_str() != Some("hidden") {
+    let name = cells.prop("name");
+    if name.prop("to").as_str() != Some("ellipsis") || name.prop("ox").as_str() != Some("hidden") {
         bad.push(format!(
             "胶囊卡名 .ohm-name 应 ellipsis + overflow-x hidden：{}",
             name.to_compact()
         ));
     }
-    let turn = cells.get("turn");
-    if turn.get("want").is_nullish() || turn.get("color") != turn.get("want") {
+    let turn = cells.prop("turn");
+    if turn.prop("want").is_nullish() || !turn.prop("color").same(turn.prop("want")) {
         bad.push(format!(
             "胶囊入手回合 .ohm-turn 应是 --hm-text-2：{}",
             turn.to_compact()
@@ -982,19 +981,19 @@ fn judge_chips(bad: &mut Vec<String>, c: &J) {
 
 /// 面板行通道：linked / known 的 ::before 是 2px 宽、绝对定位、强调色的左缘线；gift 行字色换 --hm-text；
 /// age-old 只把数量胶囊压成 --hm-text-3。
-fn judge_row_channels(bad: &mut Vec<String>, r: &J) {
-    if r.get("missing").truthy() {
+fn judge_row_channels(bad: &mut Vec<String>, r: &Value) {
+    if r.prop("missing").truthy() {
         bad.push("卡组面板没有可挂通道类的普通行（场景不成立）".to_owned());
         return;
     }
-    let accent = r.get("accent");
+    let accent = r.prop("accent");
     for cls in ["linked", "known"] {
-        let b = r.get(cls);
-        if b.get("pos").as_str() != Some("absolute")
-            || b.get("w").as_str() != Some("2px")
+        let b = r.prop(cls);
+        if b.prop("pos").as_str() != Some("absolute")
+            || b.prop("w").as_str() != Some("2px")
             || accent.is_nullish()
-            || b.get("bg") != accent
-            || b.get("content")
+            || !b.prop("bg").same(accent)
+            || b.prop("content")
                 .as_str()
                 .is_none_or(|c| c == "none" || c == "normal")
         {
@@ -1005,56 +1004,56 @@ fn judge_row_channels(bad: &mut Vec<String>, r: &J) {
             ));
         }
     }
-    let text = r.get("text");
-    if text.is_nullish() || r.at(&["plain", "color"]) == text {
+    let text = r.prop("text");
+    if text.is_nullish() || r.at(&["plain", "color"]).same(text) {
         bad.push(format!(
             "普通行字色已经是 --hm-text，gift 通道看不出差别（场景不成立）：{}",
-            r.get("plain").to_compact()
+            r.prop("plain").to_compact()
         ));
-    } else if r.get("gift") != text {
+    } else if !r.prop("gift").same(text) {
         bad.push(format!(
             "行挂 .gift 后字色应换 --hm-text（{}）：{}",
             text.to_compact(),
-            r.get("gift").to_compact()
+            r.prop("gift").to_compact()
         ));
     }
-    let text3 = r.get("text3");
-    if text3.is_nullish() || r.get("ageCnt") != text3 || r.at(&["plain", "cnt"]) == text3 {
+    let text3 = r.prop("text3");
+    if text3.is_nullish() || !r.prop("ageCnt").same(text3) || r.at(&["plain", "cnt"]).same(text3) {
         bad.push(format!(
             "行挂 .age-old 后数量胶囊应压成 --hm-text-3（{}），且普通行不是：plain={} age-old={}",
             text3.to_compact(),
             r.at(&["plain", "cnt"]).to_compact(),
-            r.get("ageCnt").to_compact()
+            r.prop("ageCnt").to_compact()
         ));
     }
 }
 
-fn judge_secrets(bad: &mut Vec<String>, s: &J) {
-    if !s.get("shown").truthy() {
+fn judge_secrets(bad: &mut Vec<String>, s: &Value) {
+    if !s.prop("shown").truthy() {
         bad.push("对局帧里奥秘候选浮窗没出来（场景不成立）".to_owned());
         return;
     }
-    if !matches!(num_opt(s.get("caught")), Some(c) if c < 0.5)
-        || !matches!(num_opt(s.get("free")), Some(f) if f >= 3.0)
+    if !matches!(num_opt(s.prop("caught")), Some(c) if c < 0.5)
+        || !matches!(num_opt(s.prop("free")), Some(f) if f >= 3.0)
     {
         bad.push(format!(
             "奥秘候选浮窗列表以外的区域吃了点击：{}",
             s.to_compact()
         ));
     }
-    if s.get("pe").as_str() != Some("none") {
+    if s.prop("pe").as_str() != Some("none") {
         bad.push(format!(
             "奥秘候选浮窗外层应 pointer-events none：{}",
-            s.get("pe").to_compact()
+            s.prop("pe").to_compact()
         ));
     }
     let placed = match (
-        num_opt(s.get("vw")),
-        num_opt(s.get("vh")),
-        num_opt(s.get("l")),
-        num_opt(s.get("t")),
-        num_opt(s.get("b")),
-        num_opt(s.get("maxH")),
+        num_opt(s.prop("vw")),
+        num_opt(s.prop("vh")),
+        num_opt(s.prop("l")),
+        num_opt(s.prop("t")),
+        num_opt(s.prop("b")),
+        num_opt(s.prop("maxH")),
     ) {
         (Some(vw), Some(vh), Some(l), Some(t), Some(b), Some(max_h)) => {
             l > vw / 2.0
@@ -1097,35 +1096,35 @@ impl Smoke {
             })
             .await?;
         let mut bad = Vec::new();
-        if r.get("missing").truthy() || !r.get("shown").truthy() || !r.get("solo").truthy() {
+        if r.prop("missing").truthy() || !r.prop("shown").truthy() || !r.prop("solo").truthy() {
             bad.push(format!(
                 "独立卡组窗没显示面板（场景不成立）：{}",
                 r.to_compact()
             ));
         } else {
-            if r.get("radius").as_str() != Some("0px")
+            if r.prop("radius").as_str() != Some("0px")
                 || !r
-                    .get("border")
+                    .prop("border")
                     .as_str()
                     .is_some_and(|b| b.starts_with("0px") || b.ends_with("none"))
-                || r.get("shadow").as_str() != Some("none")
+                || r.prop("shadow").as_str() != Some("none")
             {
                 bad.push(format!(
                     "独立面板窗的面板应去掉圆角 / 边框 / 投影：{}",
                     r.to_compact()
                 ));
             }
-            let region = r.get("region");
+            let region = r.prop("region");
             for (part, want) in [
                 ("body", "drag"),
                 ("panel", "no-drag"),
                 ("header", "drag"),
                 ("pop", "no-drag"),
             ] {
-                if region.get(part).as_str() != Some(want) {
+                if region.prop(part).as_str() != Some(want) {
                     bad.push(format!(
                         "独立面板窗拖动区：{part} 应为 {want}，实为 {}",
-                        region.get(part).to_compact()
+                        region.prop(part).to_compact()
                     ));
                 }
             }

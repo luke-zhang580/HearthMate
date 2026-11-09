@@ -9,7 +9,8 @@ use std::path::Path;
 
 use crate::browser::{Ctx, R};
 use crate::jobj;
-use crate::json::{js_round, J};
+use crate::json::{self, js_round, JsExt};
+use serde_json::Value;
 
 /// 11 个职业（口径同 hm-core CardClass）
 const CLASSES: [&str; 11] = [
@@ -32,10 +33,10 @@ const DAY: i64 = 24 * HOUR;
 /// `Date.UTC(2026, 8, 24, 12, 0, 0)`
 const NOW: i64 = 1_790_251_200_000;
 
-pub fn load_json(repo: &Path, rel: &str) -> R<J> {
+pub fn load_json(repo: &Path, rel: &str) -> R<Value> {
     let path = repo.join(rel);
     let text = std::fs::read_to_string(&path).ctx(&format!("读 {}", path.display()))?;
-    J::parse(&text).ctx(&format!("解析 {}", path.display()))
+    json::parse(&text).ctx(&format!("解析 {}", path.display()))
 }
 
 fn class(i: usize) -> &'static str {
@@ -47,7 +48,7 @@ fn class(i: usize) -> &'static str {
 /// 来源键按全局序号 `seq` 编（审阅 A11）：胜、负两个循环的 `i` 都从 0 起，旧写法 `smoke-{my}-{opp}-{i}` 让 260 条只剩
 /// 186 个不同键（真实存储按来源键去重，界面的展开 / 回放状态又按键索引，一次点击会连带另一行）。`i` 仍只决定 ts / 回合 /
 /// 时长 / 对手名 / 先后手，所以首键仍是 `smoke-MAGE-MAGE-0`，时间戳与统计分布不变。
-fn build_matches(now: i64) -> J {
+fn build_matches(now: i64) -> Value {
     let mut records = Vec::new();
     let mut ts = now - 1000 * 60 * 60 * 24 * 90;
     let mut seq = 0_usize;
@@ -67,7 +68,7 @@ fn build_matches(now: i64) -> J {
             "result" => result,
             "turns" => 8 + (i % 6),
             "durationSec" => 300 + (i % 5) * 240,
-            "deckCode" => J::Undef,
+            "deckCode" => json::undef(),
             "coinPlay" => if i % 2 == 0 { "coin" } else { "play" },
         });
     };
@@ -85,11 +86,11 @@ fn build_matches(now: i64) -> J {
             push(klass, "MAGE", "LOST", i);
         }
     }
-    J::Arr(records)
+    Value::Array(records)
 }
 
 /// 战棋单人局：36 个英雄各 2 局（名次 1..8 轮转），再配 40 局构筑。
-fn build_bg_matches(now: i64) -> J {
+fn build_bg_matches(now: i64) -> Value {
     let mut records = Vec::new();
     let mut ts = now - 1000 * 60 * 60 * 24 * 30;
     for i in 0..72i64 {
@@ -129,11 +130,11 @@ fn build_bg_matches(now: i64) -> J {
             "coinPlay" => if i % 2 == 0 { "coin" } else { "play" },
         });
     }
-    J::Arr(records)
+    Value::Array(records)
 }
 
 /// 健康态的宿主面（炉石在跑、日志配置就绪、侧车已附加、无边框窗口在前台、云端数据刚拉取过）。
-fn healthy_hs(base: &J, now: i64, overrides: J) -> J {
+fn healthy_hs(base: &Value, now: i64, overrides: Value) -> Value {
     let mr = base.at(&["hs", "memReader"]);
     jobj! {
         "appVersion" => base.at(&["hs", "appVersion"]),
@@ -146,8 +147,8 @@ fn healthy_hs(base: &J, now: i64, overrides: J) -> J {
         "cloudStatsFetchedAt" => now - 18 * MIN,
         "memReader" => jobj! {
             "attached" => true,
-            "scene" => mr.get("scene"),
-            "rankDetail" => mr.get("rankDetail"),
+            "scene" => mr.prop("scene"),
+            "rankDetail" => mr.prop("rankDetail"),
         },
         "hsWindow" => base.at(&["hs", "hsWindow"]).spread(jobj! {
             "mode" => "borderless",
@@ -188,8 +189,8 @@ fn wr_tone(wr: f64) -> &'static str {
 }
 
 /// 竞技场职业梯队：11 个职业（playerClass 小写、wr 为百分数、wrTone 照宿主口径），按胜率降序（稳定排序）。
-fn arena_ladder(seed: i64) -> J {
-    let mut rows: Vec<(f64, J)> = CLASSES
+fn arena_ladder(seed: i64) -> Value {
+    let mut rows: Vec<(f64, Value)> = CLASSES
         .iter()
         .enumerate()
         .map(|(i, klass)| {
@@ -210,17 +211,17 @@ fn arena_ladder(seed: i64) -> J {
         })
         .collect();
     rows.sort_by(|a, b| b.0.partial_cmp(&a.0).unwrap_or(std::cmp::Ordering::Equal));
-    J::Arr(rows.into_iter().map(|(_, v)| v).collect())
+    Value::Array(rows.into_iter().map(|(_, v)| v).collect())
 }
 
 /// WASM 主窗的状态页与侧栏胶囊读宿主算好的 `status.page` / `status.health`：换成与本场景一致的结论条、err 行与胶囊。
 /// `err_rows`：`[行 id, 组, 行名文案键, 短因原文]`，第一条是结论条复述的那条。
-fn wasm_status(state: J, tone: &str, err_rows: &[[&str; 4]]) -> J {
-    let status = state.get("status").clone();
-    if !status.get("page").truthy() || !status.get("health").truthy() {
+fn wasm_status(state: Value, tone: &str, err_rows: &[[&str; 4]]) -> Value {
+    let status = state.prop("status").clone();
+    if !status.prop("page").truthy() || !status.prop("health").truthy() {
         return state;
     }
-    let rows: Vec<J> = err_rows
+    let rows: Vec<Value> = err_rows
         .iter()
         .map(|[id, group, _, reason]| {
             jobj! {
@@ -228,12 +229,12 @@ fn wasm_status(state: J, tone: &str, err_rows: &[[&str; 4]]) -> J {
                 "group" => *group,
                 "tone" => "err",
                 "text" => jobj! { "raw" => *reason },
-                "actions" => J::Arr(vec![]),
+                "actions" => Value::Array(vec![]),
             }
         })
         .collect();
     let first = err_rows.first();
-    let vars = first.map_or(J::Undef, |f| {
+    let vars = first.map_or(json::undef(), |f| {
         jobj! { "row" => jobj! { "key" => f[2] }, "reason" => jobj! { "raw" => f[3] } }
     });
     let lead = if tone == "ok" {
@@ -248,33 +249,33 @@ fn wasm_status(state: J, tone: &str, err_rows: &[[&str; 4]]) -> J {
     } else {
         jobj! { "key" => "status.health.errors", "n" => err_rows.len(), "plural" => true }
     };
-    let health = status.get("health").spread(jobj! {
+    let health = status.prop("health").spread(jobj! {
         "kind" => tone,
         "err" => err_rows.len(),
         "warn" => 0,
         "unknown" => 0,
-        "firstErr" => first.map_or(J::Undef, |f| J::from(f[0])),
-        "firstWarn" => J::Undef,
-        "firstUnknown" => J::Undef,
+        "firstErr" => first.map_or(json::undef(), |f| json::js(f[0])),
+        "firstWarn" => json::undef(),
+        "firstUnknown" => json::undef(),
         "pill" => pill,
     });
-    let page = status.get("page").spread(jobj! {
-        "rows" => J::Arr(rows),
+    let page = status.prop("page").spread(jobj! {
+        "rows" => Value::Array(rows),
         "hero" => jobj! {
             "tone" => tone,
             "lead" => lead,
-            "fixes" => if tone == "ok" { J::Arr(vec![]) } else { status.at(&["page", "hero", "fixes"]).clone() },
+            "fixes" => if tone == "ok" { Value::Array(vec![]) } else { status.at(&["page", "hero", "fixes"]).clone() },
         },
     });
     // 这些场景不出引导卡：步骤留空，`active` 照宿主口径取自设置的 `onboardingDone`
     let onboarding = jobj! {
         "active" => !state.at(&["settings", "onboardingDone"]).truthy(),
-        "steps" => J::Arr(vec![]),
+        "steps" => Value::Array(vec![]),
         "ready" => 0,
         "allDone" => false,
         "previewMarkDue" => false,
         "previewStepValue" => 0,
-        "toggles" => J::Arr(vec![]),
+        "toggles" => Value::Array(vec![]),
     };
     let new_status = status.spread(jobj! {
         "onboarding" => onboarding,
@@ -285,10 +286,10 @@ fn wasm_status(state: J, tone: &str, err_rows: &[[&str; 4]]) -> J {
 }
 
 /// 出厂用户的健康态 AppState：引导已走完、不在对局、可选集成关闭，状态页全绿。
-fn healthy_state(base: &J, state: &J, lang: &str, now: i64) -> J {
-    let db = base.get("cardsDb");
+fn healthy_state(base: &Value, state: &Value, lang: &str, now: i64) -> Value {
+    let db = base.prop("cardsDb");
     state.spread(jobj! {
-        "settings" => base.get("settings").spread(jobj! {
+        "settings" => base.prop("settings").spread(jobj! {
             "lang" => lang,
             "uiMode" => "normal",
             "onboardingDone" => true,
@@ -304,17 +305,17 @@ fn healthy_state(base: &J, state: &J, lang: &str, now: i64) -> J {
             "memoryReaderEnabled" => true,
             "cloudStatsEnabled" => true,
         }),
-        "hs" => healthy_hs(base, now, J::obj()),
+        "hs" => healthy_hs(base, now, jobj! {}),
         "cardsDb" => jobj! {
             "status" => "ready",
             "locale" => if lang == "en-US" { "enUS" } else { "zhCN" },
-            "count" => db.get("count"),
-            "source" => db.get("source"),
-            "build" => db.get("build"),
-            "firestone" => db.get("firestone"),
+            "count" => db.prop("count"),
+            "source" => db.prop("source"),
+            "build" => db.prop("build"),
+            "firestone" => db.prop("firestone"),
         },
         "game" => jobj! { "inGame" => false, "turn" => 0, "myTurn" => false, "myThinkSec" => 0, "oppThinkSec" => 0 },
-        "cloud" => base.get("cloud").spread(jobj! {
+        "cloud" => base.prop("cloud").spread(jobj! {
             "degraded" => false,
             "archetypesStale" => false,
             "arenaClasses" => jobj! { "underground" => arena_ladder(1), "normal" => arena_ladder(2) },
@@ -323,7 +324,7 @@ fn healthy_state(base: &J, state: &J, lang: &str, now: i64) -> J {
 }
 
 /// 地下竞技场 / 战棋 / 天梯三类行混排，每 4 行挂一条笔记。
-fn build_mixed_matches(now: i64) -> J {
+fn build_mixed_matches(now: i64) -> Value {
     let mut records = Vec::new();
     let mut ts = now - 1000 * 60 * 60 * 24 * 7;
     for i in 0..24usize {
@@ -331,9 +332,9 @@ fn build_mixed_matches(now: i64) -> J {
         ts += 1000 * 60 * (29 + (n % 9));
         let kind = i % 3;
         let note = if i % 4 == 1 {
-            J::from(format!("smoke note {i}"))
+            json::js(format!("smoke note {i}"))
         } else {
-            J::Undef
+            json::undef()
         };
         let won = if i % 2 == 1 { "WON" } else { "LOST" };
         if kind == 0 {
@@ -370,7 +371,7 @@ fn build_mixed_matches(now: i64) -> J {
             });
         }
     }
-    J::Arr(records)
+    Value::Array(records)
 }
 
 /// 一轮已结束的 26 张选牌，含 1280 宽三列时会被截的英文长卡名。
@@ -403,8 +404,8 @@ const ARENA_PICK_NAMES: [&str; 26] = [
     "Dragonbane Shot",
 ];
 
-fn build_arena_runs(now: i64) -> J {
-    let picks: Vec<J> = ARENA_PICK_NAMES
+fn build_arena_runs(now: i64) -> Value {
+    let picks: Vec<Value> = ARENA_PICK_NAMES
         .iter()
         .enumerate()
         .map(|(i, name)| {
@@ -422,16 +423,16 @@ fn build_arena_runs(now: i64) -> J {
     // 宿主 `hm_data::arena::view`：法力曲线按牌表逐张分 0–7+ 八档，展示张数就是牌表行数
     let mut curve = [0_i64; 8];
     for p in &picks {
-        curve[hm_contract::deck_rules::mana_curve_bucket(p.get("cost").num())] += 1;
+        curve[hm_contract::deck_rules::mana_curve_bucket(p.prop("cost").num())] += 1;
     }
     let display_count = picks.len();
-    J::Arr(vec![jobj! {
+    Value::Array(vec![jobj! {
         "id" => "run-smoke-1",
         "startTs" => now - 1000 * 60 * 60 * 26,
         "heroCardId" => "HERO_08",
         "heroName" => "Jaina Proudmoore",
-        "picks" => J::Arr(picks),
-        "curve" => J::Arr(curve.into_iter().map(J::from).collect()),
+        "picks" => Value::Array(picks),
+        "curve" => Value::Array(curve.into_iter().map(json::js).collect()),
         "displayCount" => display_count,
         "done" => true,
         "mode" => "normal",
@@ -447,8 +448,8 @@ pub(super) const RACE_REPLAY_REPORT: &str = "smoke-replay-R2-success";
 
 /// 竞态回归（审阅 A04 / A06）：单条带来源键、无笔记的天梯战绩——缩到一行，展开 / 笔记 / 回放只对应这一行，排除多行
 /// 夹具键冲突的干扰（同审阅实验）。来源键是回放按钮的前提（detail.rs 只给带来源键的战绩挂）。
-fn build_race_match(now: i64) -> J {
-    J::Arr(vec![jobj! {
+fn build_race_match(now: i64) -> Value {
+    Value::Array(vec![jobj! {
         "ts" => now - 2 * HOUR,
         "sourceKey" => "smoke-race-0",
         "gameType" => "GT_RANKED",
@@ -465,7 +466,7 @@ fn build_race_match(now: i64) -> J {
 }
 
 /// 两套卡组的批量统计回包，用于检查修订追平只发一次批量 IPC。
-fn deck_stats_reply(list_key: &str, w: i64, l: i64, rate: i64) -> J {
+fn deck_stats_reply(list_key: &str, w: i64, l: i64, rate: i64) -> Value {
     let stats = jobj! {
             "scope" => "active",
             "activeLimit" => 2000,
@@ -476,14 +477,14 @@ fn deck_stats_reply(list_key: &str, w: i64, l: i64, rate: i64) -> J {
             "total" => w + l,
             "rate" => rate,
             "rateTone" => wr_tone(rate as f64),
-            "byOpp" => J::obj(),
+            "byOpp" => jobj! {},
             "byNameCount" => 0,
     };
-    jobj! { "ok" => true, "stats" => J::Arr(vec![stats.clone(), stats]) }
+    jobj! { "ok" => true, "stats" => Value::Array(vec![stats.clone(), stats]) }
 }
 
 /// 卡组库长短名混排。
-fn build_deck_lib(now: i64) -> J {
+fn build_deck_lib(now: i64) -> Value {
     let names = [
         ("冰法 · 天梯上分", "MAGE"),
         (
@@ -494,7 +495,7 @@ fn build_deck_lib(now: i64) -> J {
         ("奥秘骑 — 狂野实验版（别删）", "PALADIN"),
         ("Rogue", "ROGUE"),
     ];
-    J::Arr(
+    Value::Array(
         names
             .iter()
             .enumerate()
@@ -505,7 +506,7 @@ fn build_deck_lib(now: i64) -> J {
                     "name" => *name,
                     "code" => format!("AAECAf0EBsmoke{i}"),
                     "klass" => *klass,
-                    "tags" => J::Arr(vec![]),
+                    "tags" => Value::Array(vec![]),
                     "notes" => "",
                     "createdAt" => now - (40 - n * 5) * 86_400_000,
                     "updatedAt" => now - (10 - n) * 86_400_000,
@@ -544,7 +545,7 @@ const OVL_CONSTRUCTED_FRAME: super::wovl::ReplayFrame = super::wovl::ReplayFrame
 const OVL_WAITING_FRAME: super::wovl::ReplayFrame = super::wovl::ReplayFrame::Waiting;
 
 /// 明确的浏览器测试模型：9张对手手牌（下标 2 是生成、已预备、被增益的已揭示牌）。宿主口径的四个语义字段见 [`decorate_opp_hand`]。
-fn golden_opp_hand() -> Vec<J> {
+fn golden_opp_hand() -> Vec<Value> {
     let turns = [1, 3, 3, 5, 7, 9, 11, 11, 11];
     turns
         .iter()
@@ -559,7 +560,7 @@ fn golden_opp_hand() -> Vec<J> {
                     "cardId" => "EX1_012",
                     "name" => "Bloodmage Thalnos",
                     "cost" => 2,
-                    "buffs" => J::Arr(vec![jobj! { "cardId" => "EX1_009e", "name" => "Enrage" }]),
+                    "buffs" => Value::Array(vec![jobj! { "cardId" => "EX1_009e", "name" => "Enrage" }]),
                     "turnsInHand" => 3,
                 }),
                 4 | 7 => base.spread(jobj! { "origin" => "created", "creatorCardId" => "TLC_461" }),
@@ -567,7 +568,7 @@ fn golden_opp_hand() -> Vec<J> {
                     "cardId" => "EX1_287",
                     "name" => "Counterspell",
                     "cost" => 3,
-                    "markers" => J::Arr(vec![J::from("SECRET")]),
+                    "markers" => Value::Array(vec![json::js("SECRET")]),
                 }),
                 _ => base,
             }
@@ -576,7 +577,7 @@ fn golden_opp_hand() -> Vec<J> {
 }
 
 /// 整数字段（缺省按 `or`；宿主 `Option<i64>::unwrap_or`）。
-fn int_or(v: &J, or: i64) -> i64 {
+fn int_or(v: &Value, or: i64) -> i64 {
     let n = v.num();
     if n.is_finite() {
         n as i64
@@ -595,27 +596,27 @@ fn game_round(turn: i64) -> i64 {
 }
 
 /// 宿主 `oppHandKnown`：cardId 与卡名都非空才算身份已知。
-fn opp_hand_known(c: &J) -> bool {
-    let non_empty = |k: &str| c.get(k).as_str().is_some_and(|s| !s.is_empty());
+fn opp_hand_known(c: &Value) -> bool {
+    let non_empty = |k: &str| c.prop(k).as_str().is_some_and(|s| !s.is_empty());
     non_empty("cardId") && non_empty("name")
 }
 
 /// 宿主 `hm_core::opp_panel::decorate_opp_hand`：逐张补 `sourceKind` / `known` / `aged` / `turnLabel`。
-fn decorate_opp_hand(hand: Vec<J>) -> Vec<J> {
+fn decorate_opp_hand(hand: Vec<Value>) -> Vec<Value> {
     hand.into_iter()
         .map(|mut c| {
-            let source = if c.get("stolen").truthy() {
+            let source = if c.prop("stolen").truthy() {
                 "stolen".to_owned()
             } else {
-                c.get("origin").js_string()
+                c.prop("origin").js_string()
             };
             let label = if source == "start" {
                 jobj! { "kind" => "start" }
             } else {
-                jobj! { "kind" => "turn", "round" => game_round(int_or(c.get("turn"), 0)) }
+                jobj! { "kind" => "turn", "round" => game_round(int_or(c.prop("turn"), 0)) }
             };
             let known = opp_hand_known(&c);
-            let aged = int_or(c.get("turnsInHand"), 0) >= 4;
+            let aged = int_or(c.prop("turnsInHand"), 0) >= 4;
             c.set("sourceKind", source);
             if known {
                 c.set("known", true);
@@ -631,13 +632,13 @@ fn decorate_opp_hand(hand: Vec<J>) -> Vec<J> {
 
 /// 宿主 `hm_core::overlay_stage::opp_hand_markers_vm` 的**拥挤态**（≥7 张）：已知牌只留回合与宝石、未知牌只留回合与
 /// 来源角标；卡名 / 预备 / 增益宿主一律不给（只用于金标 9 张，非拥挤态的卡名缩写不在这里平移）。
-fn crowded_hand_markers(hand: &[J]) -> J {
+fn crowded_hand_markers(hand: &[Value]) -> Value {
     assert!(hand.len() >= 7, "只平移拥挤态（≥7 张）");
     let chips = hand
         .iter()
         .map(|c| {
-            let start = c.get("origin").as_str() == Some("start");
-            let turn = int_or(c.get("turn"), 0);
+            let start = c.prop("origin").as_str() == Some("start");
+            let turn = int_or(c.prop("turn"), 0);
             let round = (!start && turn > 0).then(|| game_round(turn));
             let mut chip = jobj! {
                 "turn" => round.map_or_else(
@@ -652,15 +653,15 @@ fn crowded_hand_markers(hand: &[J]) -> J {
             // 来源角标优先级：偷取 > 锻造 > 礼品 > 生成（拥挤态的已知牌不出）
             let badge = ["stolen", "forged", "gift"]
                 .into_iter()
-                .find(|k| c.get(k).truthy())
-                .or_else(|| (c.get("origin").as_str() == Some("created")).then_some("created"));
+                .find(|k| c.prop(k).truthy())
+                .or_else(|| (c.prop("origin").as_str() == Some("created")).then_some("created"));
             if let (Some(b), false) = (badge, known) {
                 chip.set("badge", b);
             }
             if known {
-                chip.set("cost", int_or(c.get("cost"), 0));
+                chip.set("cost", int_or(c.prop("cost"), 0));
             }
-            if int_or(c.get("turnsInHand"), 0) >= 4 {
+            if int_or(c.prop("turnsInHand"), 0) >= 4 {
                 chip.set("aged", true);
             }
             if let Some(n) = round {
@@ -669,24 +670,24 @@ fn crowded_hand_markers(hand: &[J]) -> J {
             chip
         })
         .collect();
-    jobj! { "compact" => true, "chips" => J::Arr(chips) }
+    jobj! { "compact" => true, "chips" => Value::Array(chips) }
 }
 
-fn overlay_secrets() -> J {
+fn overlay_secrets() -> Value {
     let cand = |id: &str, name: &str, trigger: &str| {
         jobj! {
             "cardId" => id,
             "name" => name,
             "cost" => 3,
             "possible" => true,
-            "triggers" => J::Arr(vec![J::from(trigger)]),
+            "triggers" => Value::Array(vec![json::js(trigger)]),
         }
     };
     // 宿主 `tracker::secrets`：没有已确认的奥秘时 `known` 缺省（不写空数组）；三张候选全部可能、格子已解析 → `possibleCount` 3
     jobj! {
         "count" => 1,
         "possibleCount" => 3,
-        "candidates" => J::Arr(vec![
+        "candidates" => Value::Array(vec![
             cand("EX1_287", "Counterspell", "SPELL_PLAYED"),
             cand("EX1_294", "Mirror Entity", "MINION_PLAYED"),
             cand("EX1_289", "Ice Barrier", "ATTACK"),
@@ -697,10 +698,10 @@ fn overlay_secrets() -> J {
 /// 宿主 `hm_core::opp_panel::secrets_section`（非演示）：标题「奥秘 ×n」（竞技场局加口径注）、「可能 x/y」、贴屏浮窗门
 ///（场上仍有未破的奥秘且有已确认或候选的牌）。
 /// 「可能 x」读宿主给的 `possibleCount`（任一格子未解析时宿主不给，这里也不出药丸），不按候选表重算。
-fn opp_secrets_vm(secrets: &J, game_type: &J) -> J {
-    let count = int_or(secrets.get("count"), 0);
-    let cands = secrets.get("candidates").items();
-    let possible_count = secrets.get("possibleCount").num();
+fn opp_secrets_vm(secrets: &Value, game_type: &Value) -> Value {
+    let count = int_or(secrets.prop("count"), 0);
+    let cands = secrets.prop("candidates").items();
+    let possible_count = secrets.prop("possibleCount").num();
     let mut title = vec![
         jobj! { "key" => "overlay.secrets" },
         jobj! { "raw" => format!(" ×{count}") },
@@ -712,7 +713,7 @@ fn opp_secrets_vm(secrets: &J, game_type: &J) -> J {
         title.push(jobj! { "raw" => " " });
         title.push(jobj! { "key" => "overlay.secretsArenaNote" });
     }
-    let mut vm = jobj! { "title" => jobj! { "parts" => J::Arr(title), "sep" => "" } };
+    let mut vm = jobj! { "title" => jobj! { "parts" => Value::Array(title), "sep" => "" } };
     if !cands.is_empty() && possible_count.is_finite() {
         vm.set(
             "possible",
@@ -725,7 +726,7 @@ fn opp_secrets_vm(secrets: &J, game_type: &J) -> J {
             },
         );
     }
-    let known = secrets.get("known").items();
+    let known = secrets.prop("known").items();
     vm.set("demo", false);
     vm.set(
         "floatReady",
@@ -737,57 +738,63 @@ fn opp_secrets_vm(secrets: &J, game_type: &J) -> J {
 /// ovl-constructed：对手手牌换成金标 9 张、对手亮出 1 个奥秘（3 张候选），连带重算宿主的标记层与奥秘区块 VM。
 /// 这一帧还带两个字段：纯净圣母的费用修正落在已知牌（下标 2）与压缩行里的未知牌（下标 4），卡组第一张还在
 /// 牌库里的牌带「条件已满足」原因。
-fn overlay_constructed(st: &mut J) {
+fn overlay_constructed(st: &mut Value) {
     let mut hand = decorate_opp_hand(golden_opp_hand());
     for (i, delta) in [(2, -4), (4, -5)] {
         if let Some(card) = hand.get_mut(i) {
             card.set("costDelta", delta);
         }
     }
-    if let J::Arr(cards) = st.get_mut("deck").get_mut("cards") {
-        if let Some(card) = cards.iter_mut().find(|c| c.get("remaining").num() > 0.0) {
+    if let Value::Array(cards) = st.prop_mut("deck").prop_mut("cards") {
+        if let Some(card) = cards.iter_mut().find(|c| c.prop("remaining").num() > 0.0) {
             card.set("conditionMet", jobj! { "raw" => "本局打出过同名" });
         }
     }
     let markers = crowded_hand_markers(&hand);
     let opp = st
-        .get("opp")
-        .spread(jobj! { "handSize" => hand.len(), "hand" => J::Arr(hand) });
+        .prop("opp")
+        .spread(jobj! { "handSize" => hand.len(), "hand" => Value::Array(hand) });
     st.set("opp", opp);
-    st.get_mut("overlay").set("handMarkers", markers);
+    st.prop_mut("overlay").set("handMarkers", markers);
     let secrets = overlay_secrets();
     let vm = opp_secrets_vm(&secrets, st.at(&["game", "gameType"]));
-    st.get_mut("oppPanel").set("secrets", vm);
+    st.prop_mut("oppPanel").set("secrets", vm);
     st.set("secrets", secrets);
 }
 
 /// ovl-waiting：炉石回到主界面（HUB）。宿主 `overlay_vm`：结算态只认 GAMEPLAY → `settling=false`；全屏层预览关着不挂阶段，
 /// 卡组独立窗恒按可预览算 → `solo.deckPhase = waiting`（夹具第 52 帧已是 `scene=wait`、各贴屏部件的门都关着）。
-fn overlay_back_to_hub(st: &mut J) {
-    st.get_mut("hs").set("scene", "HUB");
-    let overlay = st.get_mut("overlay");
+fn overlay_back_to_hub(st: &mut Value) {
+    st.prop_mut("hs").set("scene", "HUB");
+    let overlay = st.prop_mut("overlay");
     overlay.set("settling", false);
-    overlay.get_mut("solo").set("deckPhase", "waiting");
+    overlay.prop_mut("solo").set("deckPhase", "waiting");
 }
 
 /// 设置开着独立面板窗（`extraWindows`）：宿主 `overlay_vm` 的 `skip_panels`——全屏层不画卡组 / 对手 / 战棋三块面板；
 /// 卡组独立窗已就绪。
-fn overlay_panels_detached(st: &mut J) {
-    let panels = st.get_mut("overlay").get_mut("panels");
+fn overlay_panels_detached(st: &mut Value) {
+    let panels = st.prop_mut("overlay").prop_mut("panels");
     for key in ["deck", "opp", "bg"] {
         panels.set(key, false);
     }
-    st.get_mut("hs").set("extraDeckWindowReady", true);
+    st.prop_mut("hs").set("extraDeckWindowReady", true);
 }
 
-fn wrap(label: &str, state: J) -> J {
-    jobj! { "label" => label, "state" => state, "matches" => J::Arr(vec![]), "archived" => J::Arr(vec![]) }
+fn wrap(label: &str, state: Value) -> Value {
+    jobj! { "label" => label, "state" => state, "matches" => Value::Array(vec![]), "archived" => Value::Array(vec![]) }
 }
 
 /// 悬浮层场景：ovl-constructed | ovl-mulligan | ovl-mulligan-actual | ovl-waiting。
 /// ovl-mulligan 显式补 synthetic 四格评分；actual 保留真实 miss 与原始评分。
 /// `settings` 覆盖回放帧里的宿主设置。
-fn overlay_scenario(name: &str, repo: &Path, lang: &str, i18n: J, settings: &J) -> R<J> {
+fn overlay_scenario(
+    name: &str,
+    repo: &Path,
+    lang: &str,
+    i18n: Value,
+    settings: &Value,
+) -> R<Value> {
     let frame = match name {
         "ovl-mulligan" | "ovl-mulligan-actual" => OVL_MULLIGAN_FRAME,
         "ovl-constructed" => OVL_CONSTRUCTED_FRAME,
@@ -806,7 +813,7 @@ fn overlay_scenario(name: &str, repo: &Path, lang: &str, i18n: J, settings: &J) 
     // 退役键 `overlayEngine`（r15c 删）r15d 已从夹具里摘掉，这里不再兜底；单测 `overlay_scenarios_are_whole_host_frames`
     // 锁住它不再出现
     let merged = st
-        .get("settings")
+        .prop("settings")
         .spread(jobj! { "lang" => lang })
         .spread(settings.clone());
     st.set("settings", merged);
@@ -824,9 +831,9 @@ fn overlay_scenario(name: &str, repo: &Path, lang: &str, i18n: J, settings: &J) 
 /// hm-ui 只看 `hsWindow` 有无（`OvlHsWindow` 是空结构，决定对手手牌标记层拖柄的文案），面板落位、校准层、标记层几何
 /// 都按页面视口（`innerWidth` / `innerHeight`）算——这里只为帧语义与视口自洽。独立面板窗（`?panel=`）不调：那时
 /// `hsWindow` 仍是炉石窗口，不是面板窗。
-pub fn follow_viewport(sc: &mut J, width: i64, height: i64) {
-    let win = sc.get_mut("state").get_mut("hs").get_mut("hsWindow");
-    if !matches!(win, J::Obj(_)) {
+pub fn follow_viewport(sc: &mut Value, width: i64, height: i64) {
+    let win = sc.prop_mut("state").prop_mut("hs").prop_mut("hsWindow");
+    if win.as_obj().is_none() {
         return;
     }
     win.set(
@@ -857,7 +864,7 @@ fn locale_file(lang: &str) -> &'static str {
 /// | skin-save-preset（wp17 真机疑点 W-U3）
 /// | status-ok-events（替身不给 Channel，状态流回落事件）
 /// | ovl-constructed | ovl-mulligan | ovl-mulligan-actual | ovl-waiting（悬浮层）。`settings` 只作用于悬浮层场景。
-pub fn scenario(name: &str, repo: &Path, lang: &str, settings: &J) -> R<J> {
+pub fn scenario(name: &str, repo: &Path, lang: &str, settings: &Value) -> R<Value> {
     let i18n = load_json(repo, locale_file(lang))?;
     if name.starts_with("ovl-") {
         return overlay_scenario(name, repo, lang, i18n, settings);
@@ -865,8 +872,10 @@ pub fn scenario(name: &str, repo: &Path, lang: &str, settings: &J) -> R<J> {
     let base = load_json(repo, "crates/hm-core/tests/fixtures/appstate.sample.json")?;
     let now = NOW;
     let state = base.spread(jobj! { "lang" => lang, "i18n" => i18n, "seq" => 1 });
-    let expert = |state: &J| {
-        let settings = state.get("settings").spread(jobj! { "uiMode" => "expert" });
+    let expert = |state: &Value| {
+        let settings = state
+            .prop("settings")
+            .spread(jobj! { "uiMode" => "expert" });
         state.spread(jobj! { "settings" => settings })
     };
     let sc = match name {
@@ -877,13 +886,13 @@ pub fn scenario(name: &str, repo: &Path, lang: &str, settings: &J) -> R<J> {
             let mut sc = wrap("main", state);
             sc.set(
                 "script",
-                jobj! { "get_state" => J::Arr(vec![jobj! { "hold" => true }]) },
+                jobj! { "get_state" => Value::Array(vec![jobj! { "hold" => true }]) },
             );
             sc
         }
         "logconfig-error" => {
             let long_err = "Configuration failed: Access is denied. (os error 5) · C:\\Users\\Alice\\AppData\\Local\\Blizzard\\Hearthstone\\log.config · 2 errors in the last 5 minutes · retrying with backoff";
-            let hs = state.get("hs").spread(jobj! {
+            let hs = state.prop("hs").spread(jobj! {
                 "logConfigError" => jobj! { "kind" => "perm", "detail" => long_err },
                 "logConfigChanged" => false,
                 "processRunning" => false,
@@ -896,7 +905,7 @@ pub fn scenario(name: &str, repo: &Path, lang: &str, settings: &J) -> R<J> {
             wrap("main", st)
         }
         "matches-table" | "matches-export" => {
-            let mut sc = jobj! { "label" => "main", "state" => state, "matches" => build_matches(now), "archived" => J::Arr(vec![]) };
+            let mut sc = jobj! { "label" => "main", "state" => state, "matches" => build_matches(now), "archived" => Value::Array(vec![]) };
             if name == "matches-export" {
                 sc.set(
                     "exportPath",
@@ -909,17 +918,17 @@ pub fn scenario(name: &str, repo: &Path, lang: &str, settings: &J) -> R<J> {
             let mut matches = build_bg_matches(now);
             // 名次墙全落一档：战棋局一律第 1 名，满格柱要完整放进墙里
             if name == "matches-bg-top1" {
-                if let J::Arr(records) = &mut matches {
+                if let Value::Array(records) = &mut matches {
                     for r in records
                         .iter_mut()
-                        .filter(|r| r.get("gameType").as_str() == Some("GT_BATTLEGROUNDS"))
+                        .filter(|r| r.prop("gameType").as_str() == Some("GT_BATTLEGROUNDS"))
                     {
                         r.set("bgPlace", 1);
                         r.set("result", "WON");
                     }
                 }
             }
-            jobj! { "label" => "main", "state" => state, "matches" => matches, "archived" => J::Arr(vec![]) }
+            jobj! { "label" => "main", "state" => state, "matches" => matches, "archived" => Value::Array(vec![]) }
         }
         "status-ok" => wrap(
             "main",
@@ -937,7 +946,7 @@ pub fn scenario(name: &str, repo: &Path, lang: &str, settings: &J) -> R<J> {
         "onboarding" => {
             let st = wasm_status(healthy_state(&base, &state, lang, now), "ok", &[]);
             let settings = st
-                .get("settings")
+                .prop("settings")
                 .spread(jobj! { "onboardingDone" => false, "onboardingStep" => 2 });
             let steps = (0..5)
                 .map(|i| {
@@ -951,11 +960,11 @@ pub fn scenario(name: &str, repo: &Path, lang: &str, settings: &J) -> R<J> {
                 .collect();
             let onboarding = st.at(&["status", "onboarding"]).spread(jobj! {
                 "active" => true,
-                "steps" => J::Arr(steps),
+                "steps" => Value::Array(steps),
                 "ready" => 2,
             });
             let status = st
-                .get("status")
+                .prop("status")
                 .spread(jobj! { "onboarding" => onboarding });
             wrap(
                 "main",
@@ -970,7 +979,7 @@ pub fn scenario(name: &str, repo: &Path, lang: &str, settings: &J) -> R<J> {
                 jobj! {
                     "logConfigChanged" => true,
                     "processDetectionError" => true,
-                    "hotkeyRegisterFailures" => J::Arr(vec![jobj! {
+                    "hotkeyRegisterFailures" => Value::Array(vec![jobj! {
                         "key" => "hotkeyToggleOverlay",
                         "accel" => "Control+Shift+Alt+F12",
                     }]),
@@ -980,7 +989,7 @@ pub fn scenario(name: &str, repo: &Path, lang: &str, settings: &J) -> R<J> {
                         "failed" => 1,
                         "spillError" => jobj! { "kind" => "perm", "detail" => "Access is denied. (os error 5)" },
                     },
-                    "storeIssues" => J::Arr(vec![
+                    "storeIssues" => Value::Array(vec![
                         jobj! {
                             "store" => "matches",
                             "kind" => "corrupt",
@@ -998,7 +1007,7 @@ pub fn scenario(name: &str, repo: &Path, lang: &str, settings: &J) -> R<J> {
                     ]),
                     "loopHealth" => jobj! {
                         "restarts" => 3,
-                        "loops" => J::Arr(vec![
+                        "loops" => Value::Array(vec![
                             jobj! { "name" => "watcher", "restarts" => 2, "lastTickAt" => now - 5000 },
                             jobj! { "name" => "memory", "restarts" => 1 },
                         ]),
@@ -1008,10 +1017,10 @@ pub fn scenario(name: &str, repo: &Path, lang: &str, settings: &J) -> R<J> {
                 },
             );
             let cloud = healthy
-                .get("cloud")
+                .prop("cloud")
                 .spread(jobj! { "archetypesStale" => true, "archetypesPatch" => "36.2" });
             let game = healthy
-                .get("game")
+                .prop("game")
                 .spread(jobj! { "localUnresolved" => true });
             let st = healthy.spread(jobj! { "hs" => hs, "cloud" => cloud, "game" => game });
             let st = wasm_status(
@@ -1035,7 +1044,7 @@ pub fn scenario(name: &str, repo: &Path, lang: &str, settings: &J) -> R<J> {
         "arena-ladder" => {
             let healthy = healthy_state(&base, &state, lang, now);
             let mut sc = wrap("main", expert(&healthy));
-            sc.set("arenaRuns", J::Arr(vec![]));
+            sc.set("arenaRuns", Value::Array(vec![]));
             sc
         }
         "settings-expert" => wrap("main", expert(&state)),
@@ -1045,7 +1054,7 @@ pub fn scenario(name: &str, repo: &Path, lang: &str, settings: &J) -> R<J> {
             sc
         }
         "matches-mixed" => {
-            jobj! { "label" => "main", "state" => state, "matches" => build_mixed_matches(now), "archived" => J::Arr(vec![]) }
+            jobj! { "label" => "main", "state" => state, "matches" => build_mixed_matches(now), "archived" => Value::Array(vec![]) }
         }
         "arena-runs" => {
             let mut sc = wrap("main", expert(&state));
@@ -1058,7 +1067,7 @@ pub fn scenario(name: &str, repo: &Path, lang: &str, settings: &J) -> R<J> {
             // 组卡器搜卡回包（替身 `search_cards`）：量结果行的皮肤
             sc.set(
                 "searchCards",
-                J::Arr(vec![
+                Value::Array(vec![
                     jobj! { "runeCost" => jobj! { "blood" => 0, "frost" => 0, "unholy" => 0 }, "deckEligible" => true, "type" => "SPELL", "cardId" => "CS2_029", "name" => "火球术", "cost" => 4, "rarity" => "FREE", "cardClass" => "MAGE", "dbfId" => 315 },
                     jobj! { "runeCost" => jobj! { "blood" => 0, "frost" => 0, "unholy" => 0 }, "deckEligible" => true, "type" => "SPELL", "cardId" => "CS2_032", "name" => "烈焰风暴", "cost" => 7, "rarity" => "FREE", "cardClass" => "MAGE", "dbfId" => 877 },
                     jobj! { "runeCost" => jobj! { "blood" => 0, "frost" => 0, "unholy" => 0 }, "deckEligible" => true, "type" => "SPELL", "cardId" => "EX1_279", "name" => "炎爆术", "cost" => 10, "rarity" => "EPIC", "cardClass" => "MAGE", "dbfId" => 1087 },
@@ -1079,7 +1088,7 @@ pub fn scenario(name: &str, repo: &Path, lang: &str, settings: &J) -> R<J> {
         "skin-refusals" | "skin-pick-cancel" => {
             // 取图按钮依赖 skinBgMode=image，否则禁用
             let settings = state
-                .get("settings")
+                .prop("settings")
                 .spread(jobj! { "uiMode" => "expert", "skinBgMode" => "image" });
             let mut sc = wrap("main", state.spread(jobj! { "settings" => settings }));
             let fail = if name == "skin-refusals" {
@@ -1106,13 +1115,13 @@ pub fn scenario(name: &str, repo: &Path, lang: &str, settings: &J) -> R<J> {
             // 外观不在出厂值（强调色洋红），「全部重置外观」的预览才看得出变化；帧里宿主那一套 VM 同步换成洋红
             let accent = "#d94f9a";
             let settings = state
-                .get("settings")
+                .prop("settings")
                 .spread(jobj! { "uiMode" => "expert", "skinAccent" => accent });
-            let skin = state.get("skin");
+            let skin = state.prop("skin");
             let vars = skin
                 .at(&["main", "cssVars"])
                 .spread(jobj! { "--hm-accent" => accent });
-            let main = skin.get("main").spread(jobj! { "cssVars" => vars });
+            let main = skin.prop("main").spread(jobj! { "cssVars" => vars });
             let skin = skin.spread(jobj! { "main" => main });
             let mut sc = wrap(
                 "main",
@@ -1126,7 +1135,7 @@ pub fn scenario(name: &str, repo: &Path, lang: &str, settings: &J) -> R<J> {
         }
         "skin-refusals-more" => {
             // 移除底图要 skinBgMode=image 且已有底图；删除预设要列表里有一个用户槽（fail 回成功信封当固定回包）
-            let settings = state.get("settings").spread(jobj! {
+            let settings = state.prop("settings").spread(jobj! {
                 "uiMode" => "expert",
                 "skinBgMode" => "image",
                 "skinBgImage" => "C:\\Users\\player\\Pictures\\hm-smoke-bg.png",
@@ -1141,7 +1150,7 @@ pub fn scenario(name: &str, repo: &Path, lang: &str, settings: &J) -> R<J> {
             sc.set(
                 "fail",
                 jobj! {
-                    "skin_preset_list" => jobj! { "schemaVersion" => 1, "presets" => J::Arr(vec![user_preset]), "ok" => true },
+                    "skin_preset_list" => jobj! { "schemaVersion" => 1, "presets" => Value::Array(vec![user_preset]), "ok" => true },
                     "skin_preset_delete" => jobj! { "ok" => false, "error" => "mock-delete-refused" },
                     "skin_import" => jobj! { "ok" => false, "error" => "mock-import-refused" },
                     "skin_export" => jobj! { "ok" => false, "error" => "mock-export-refused" },
@@ -1164,11 +1173,11 @@ pub fn scenario(name: &str, repo: &Path, lang: &str, settings: &J) -> R<J> {
         // 审阅 A04 ~ A06 竞态回归（见 [`super::wmain`] 的 AUDIT-A04 起）：夹具缩到单条战绩 / 单套卡组，回包由替身的
         // 按调用排队脚本（`script`）控制先后——hold 的那次调用压到用例 `__HM_RELEASE__(cmd, n)` 才回
         "matches-note-race" => {
-            let mut sc = jobj! { "label" => "main", "state" => state, "matches" => build_race_match(now), "archived" => J::Arr(vec![]) };
+            let mut sc = jobj! { "label" => "main", "state" => state, "matches" => build_race_match(now), "archived" => Value::Array(vec![]) };
             // 第 0 次（笔记 A）宿主回 false = 保存失败；第 1 次（笔记 B）回 true = 成功。两次都压住，由用例控制放行（界面同键串行，B 在 A 回包后才发）
             sc.set(
                 "script",
-                jobj! { "set_match_note" => J::Arr(vec![
+                jobj! { "set_match_note" => Value::Array(vec![
                     jobj! { "hold" => true, "reply" => false },
                     jobj! { "hold" => true, "reply" => true },
                 ]) },
@@ -1176,21 +1185,21 @@ pub fn scenario(name: &str, repo: &Path, lang: &str, settings: &J) -> R<J> {
             sc
         }
         "matches-replay-race" => {
-            let mut sc = jobj! { "label" => "main", "state" => state, "matches" => build_race_match(now), "archived" => J::Arr(vec![]) };
+            let mut sc = jobj! { "label" => "main", "state" => state, "matches" => build_race_match(now), "archived" => Value::Array(vec![]) };
             // 第 0 次打开（R1）回 io 失败，第 1 次打开（R2）回带战报的成功；两次都压住，由用例决定先回 R2
             let ok = jobj! {
                 "ok" => true,
-                "error" => J::Null,
+                "error" => Value::Null,
                 "replay" => jobj! {
                     "bgMode" => false,
-                    "turns" => J::Arr(vec![]),
+                    "turns" => Value::Array(vec![]),
                     "lines" => 1,
-                    "report" => J::Arr(vec![J::from(RACE_REPLAY_REPORT)]),
+                    "report" => Value::Array(vec![json::js(RACE_REPLAY_REPORT)]),
                 },
             };
             sc.set(
                 "script",
-                jobj! { "get_match_replay" => J::Arr(vec![
+                jobj! { "get_match_replay" => Value::Array(vec![
                     jobj! { "hold" => true, "reply" => jobj! { "ok" => false, "error" => "io" } },
                     jobj! { "hold" => true, "reply" => ok },
                 ]) },
@@ -1200,10 +1209,13 @@ pub fn scenario(name: &str, repo: &Path, lang: &str, settings: &J) -> R<J> {
         "decklib-stats-race" => {
             // 样例帧的 matchesRevision 是 42：第 0 次统计（修订 42）压住、放行时回空统计；之后（修订 43 的补取）回 7-3
             let mut sc = wrap("main", expert(&state));
-            sc.set("deckLib", J::Arr(build_deck_lib(now).items()[..2].to_vec()));
+            sc.set(
+                "deckLib",
+                Value::Array(build_deck_lib(now).items()[..2].to_vec()),
+            );
             sc.set(
                 "script",
-                jobj! { "get_deck_stats_batch" => J::Arr(vec![
+                jobj! { "get_deck_stats_batch" => Value::Array(vec![
                     jobj! { "hold" => true, "reply" => deck_stats_reply("smoke-rev42", 0, 0, 0) },
                     jobj! { "reply" => deck_stats_reply("smoke-rev43", 7, 3, 70) },
                 ]) },
@@ -1222,13 +1234,13 @@ mod tests {
     #[test]
     fn ladder_is_sorted_by_wr_desc_with_integer_wins() {
         let ladder = arena_ladder(2);
-        let wrs: Vec<f64> = ladder.items().iter().map(|r| r.get("wr").num()).collect();
+        let wrs: Vec<f64> = ladder.items().iter().map(|r| r.prop("wr").num()).collect();
         assert_eq!(wrs.len(), 11);
         assert!(wrs.windows(2).all(|w| w[0] >= w[1]));
         assert!(ladder
             .items()
             .iter()
-            .all(|r| r.get("wins").num().fract() == 0.0));
+            .all(|r| r.prop("wins").num().fract() == 0.0));
     }
 
     #[test]
@@ -1249,22 +1261,22 @@ mod tests {
     }
 
     /// 替身 `recKey` 的口径（`tauri-mock.js`）：有来源键记 `source:<key>`，否则 `ts:<ts>`。
-    fn record_keys(matches: &J) -> Vec<String> {
+    fn record_keys(matches: &Value) -> Vec<String> {
         matches
             .items()
             .iter()
-            .map(|m| match m.get("sourceKey").as_str() {
+            .map(|m| match m.prop("sourceKey").as_str() {
                 Some(k) if !k.is_empty() => format!("source:{k}"),
-                _ => format!("ts:{}", m.get("ts").js_string()),
+                _ => format!("ts:{}", m.prop("ts").js_string()),
             })
             .collect()
     }
 
-    fn deck_ids(decks: &J) -> Vec<String> {
+    fn deck_ids(decks: &Value) -> Vec<String> {
         decks
             .items()
             .iter()
-            .map(|d| d.get("id").js_string())
+            .map(|d| d.prop("id").js_string())
             .collect()
     }
 
@@ -1287,14 +1299,14 @@ mod tests {
         let won = m
             .items()
             .iter()
-            .filter(|r| r.get("result").as_str() == Some("WON"))
+            .filter(|r| r.prop("result").as_str() == Some("WON"))
             .count();
         let others = CLASSES.len() - 1;
         assert_eq!((won, m.len() - won), (126 + others * 6, 34 + others * 4));
-        let ts: Vec<f64> = m.items().iter().map(|r| r.get("ts").num()).collect();
+        let ts: Vec<f64> = m.items().iter().map(|r| r.prop("ts").num()).collect();
         assert!(ts.windows(2).all(|w| w[0] < w[1]), "ts 须严格递增");
         assert_eq!(
-            m.idx(259).get("sourceKey").as_str(),
+            m.idx(259).prop("sourceKey").as_str(),
             Some("smoke-DEATHKNIGHT-MAGE-259")
         );
         assert_unique("build_bg_matches", &record_keys(&build_bg_matches(NOW)));
@@ -1319,11 +1331,11 @@ mod tests {
             "matches-replay-race",
             "decklib-stats-race",
         ] {
-            let sc = scenario(name, &repo(), "zh-CN", &J::obj()).unwrap();
-            let mut keys = record_keys(sc.get("matches"));
-            keys.extend(record_keys(sc.get("archived")));
+            let sc = scenario(name, &repo(), "zh-CN", &jobj! {}).unwrap();
+            let mut keys = record_keys(sc.prop("matches"));
+            keys.extend(record_keys(sc.prop("archived")));
             assert_unique(name, &keys);
-            assert_unique(name, &deck_ids(sc.get("deckLib")));
+            assert_unique(name, &deck_ids(sc.prop("deckLib")));
         }
     }
 
@@ -1331,38 +1343,38 @@ mod tests {
     #[test]
     fn race_scenarios_script_the_out_of_order_replies() {
         let repo = repo();
-        let note = scenario("matches-note-race", &repo, "zh-CN", &J::obj()).unwrap();
-        assert_eq!(note.get("matches").len(), 1);
+        let note = scenario("matches-note-race", &repo, "zh-CN", &jobj! {}).unwrap();
+        assert_eq!(note.prop("matches").len(), 1);
         let steps = note.at(&["script", "set_match_note"]).items();
         assert_eq!(steps.len(), 2);
-        assert!(steps.iter().all(|s| s.get("hold").truthy()));
-        assert_eq!(steps[0].get("reply"), &J::Bool(false));
-        assert_eq!(steps[1].get("reply"), &J::Bool(true));
+        assert!(steps.iter().all(|s| s.prop("hold").truthy()));
+        assert_eq!(steps[0].prop("reply"), &Value::Bool(false));
+        assert_eq!(steps[1].prop("reply"), &Value::Bool(true));
 
-        let replay = scenario("matches-replay-race", &repo, "zh-CN", &J::obj()).unwrap();
-        assert_eq!(replay.get("matches").len(), 1);
+        let replay = scenario("matches-replay-race", &repo, "zh-CN", &jobj! {}).unwrap();
+        assert_eq!(replay.prop("matches").len(), 1);
         let steps = replay.at(&["script", "get_match_replay"]).items();
         assert_eq!(steps.len(), 2);
-        assert!(steps.iter().all(|s| s.get("hold").truthy()));
+        assert!(steps.iter().all(|s| s.prop("hold").truthy()));
         assert_eq!(steps[0].at(&["reply", "error"]).as_str(), Some("io"));
         assert_eq!(
             steps[1].at(&["reply", "replay", "report"]).idx(0).as_str(),
             Some(RACE_REPLAY_REPORT)
         );
 
-        let stats = scenario("decklib-stats-race", &repo, "zh-CN", &J::obj()).unwrap();
-        assert_eq!(stats.get("deckLib").len(), 2);
+        let stats = scenario("decklib-stats-race", &repo, "zh-CN", &jobj! {}).unwrap();
+        assert_eq!(stats.prop("deckLib").len(), 2);
         assert_eq!(stats.at(&["state", "matchesRevision"]).num(), 42.0);
         let steps = stats.at(&["script", "get_deck_stats_batch"]).items();
         assert_eq!(steps.len(), 2);
-        assert!(steps[0].get("hold").truthy() && !steps[1].get("hold").truthy());
+        assert!(steps[0].prop("hold").truthy() && !steps[1].prop("hold").truthy());
         assert_eq!(steps[0].at(&["reply", "stats"]).len(), 2);
         assert_eq!(
-            steps[0].at(&["reply", "stats"]).idx(0).get("total").num(),
+            steps[0].at(&["reply", "stats"]).idx(0).prop("total").num(),
             0.0
         );
         assert_eq!(
-            steps[1].at(&["reply", "stats"]).idx(0).get("total").num(),
+            steps[1].at(&["reply", "stats"]).idx(0).prop("total").num(),
             10.0
         );
     }
@@ -1376,48 +1388,48 @@ mod tests {
     #[test]
     fn golden_hand_markers_follow_host_crowded_rules() {
         let hand = decorate_opp_hand(golden_opp_hand());
-        assert_eq!(hand[2].get("sourceKind").as_str(), Some("created"));
-        assert!(hand[2].get("known").truthy());
-        assert!(hand[0].get("known").is_undef());
+        assert_eq!(hand[2].prop("sourceKind").as_str(), Some("created"));
+        assert!(hand[2].prop("known").truthy());
+        assert!(hand[0].prop("known").is_undef());
         assert_eq!(hand[8].at(&["turnLabel", "round"]).num(), 6.0);
         let vm = crowded_hand_markers(&hand);
-        assert!(vm.get("compact").truthy());
-        let chips = vm.get("chips").items();
+        assert!(vm.prop("compact").truthy());
+        let chips = vm.prop("chips").items();
         assert_eq!(chips.len(), 9);
-        let rounds: Vec<f64> = chips.iter().map(|c| c.get("round").num()).collect();
+        let rounds: Vec<f64> = chips.iter().map(|c| c.prop("round").num()).collect();
         assert_eq!(rounds, [1.0, 2.0, 2.0, 3.0, 4.0, 5.0, 6.0, 6.0, 6.0]);
         assert_eq!(
             chips[2].to_compact(),
             r#"{"turn":{"key":"overlay.oppHandMarkTurn","vars":{"n":{"raw":"2"}}},"cost":2,"round":2}"#
         );
-        assert_eq!(chips[4].get("badge").as_str(), Some("created"));
-        assert_eq!(chips[6].get("cost").num(), 3.0);
-        assert!(chips[0].get("badge").is_undef() && chips[0].get("cost").is_undef());
+        assert_eq!(chips[4].prop("badge").as_str(), Some("created"));
+        assert_eq!(chips[6].prop("cost").num(), 3.0);
+        assert!(chips[0].prop("badge").is_undef() && chips[0].prop("cost").is_undef());
     }
 
     /// 回落事件的场景与 status-ok 是同一份帧，只多替身开关 `noChannel: true`。
     #[test]
     fn events_scenario_is_status_ok_without_channel() {
-        let ok = scenario("status-ok", &repo(), "zh-CN", &J::obj()).unwrap();
-        let events = scenario("status-ok-events", &repo(), "zh-CN", &J::obj()).unwrap();
-        assert!(!ok.get("noChannel").truthy());
-        assert!(events.get("noChannel").truthy());
+        let ok = scenario("status-ok", &repo(), "zh-CN", &jobj! {}).unwrap();
+        let events = scenario("status-ok-events", &repo(), "zh-CN", &jobj! {}).unwrap();
+        assert!(!ok.prop("noChannel").truthy());
+        assert!(events.prop("noChannel").truthy());
         assert_eq!(
-            ok.get("state").to_compact(),
-            events.get("state").to_compact()
+            ok.prop("state").to_compact(),
+            events.prop("state").to_compact()
         );
-        assert_eq!(ok.get("label").as_str(), events.get("label").as_str());
+        assert_eq!(ok.prop("label").as_str(), events.prop("label").as_str());
     }
 
     /// 三个悬浮层场景都带齐 WASM 悬浮层按契约必读的宿主 VM 与子字段（缺一个整帧拒收），且语义与场景一致。
     #[test]
     fn overlay_scenarios_are_whole_host_frames() {
         for name in ["ovl-constructed", "ovl-mulligan", "ovl-waiting"] {
-            let sc = overlay_scenario(name, &repo(), "en-US", J::obj(), &J::obj())
+            let sc = overlay_scenario(name, &repo(), "en-US", jobj! {}, &jobj! {})
                 .unwrap_or_else(|e| panic!("{name}: {e}"));
-            let st = sc.get("state");
+            let st = sc.prop("state");
             for key in ["deckPanel", "oppPanel", "overlay", "counterBadges", "skin"] {
-                assert!(st.get(key).truthy(), "{name}: 缺 {key}");
+                assert!(st.prop(key).truthy(), "{name}: 缺 {key}");
             }
             // game.turnStartedAt 是 Option（hm-contract types.rs），对局结束后的帧（ovl-waiting）宿主不下发，不在必读之列
             let paths: [&[&str]; 6] = [
@@ -1431,7 +1443,7 @@ mod tests {
             for path in paths {
                 assert!(!st.at(path).is_undef(), "{name}: 缺 {}", path.join("."));
             }
-            assert_eq!(st.get("lang").as_str(), Some("en-US"));
+            assert_eq!(st.prop("lang").as_str(), Some("en-US"));
             assert_eq!(st.at(&["settings", "lang"]).as_str(), Some("en-US"));
             assert!(st.at(&["settings", "overlayEngine"]).is_undef());
         }
@@ -1443,30 +1455,30 @@ mod tests {
             !replay.contains("\"overlayEngine\""),
             "回放夹具仍带退役键 overlayEngine"
         );
-        let st = overlay_scenario("ovl-constructed", &repo(), "en-US", J::obj(), &J::obj())
+        let st = overlay_scenario("ovl-constructed", &repo(), "en-US", jobj! {}, &jobj! {})
             .unwrap_or_else(|e| panic!("{e}"));
-        let st = st.get("state");
+        let st = st.prop("state");
         assert_eq!(st.at(&["overlay", "handMarkers", "chips"]).len(), 9);
         assert_eq!(st.at(&["opp", "hand"]).len(), 9);
         let ids: Vec<f64> = st
             .at(&["opp", "hand"])
             .items()
             .iter()
-            .map(|card| card.get("entityId").num())
+            .map(|card| card.prop("entityId").num())
             .collect();
         assert_eq!(ids, (60_001..=60_009).map(f64::from).collect::<Vec<_>>());
         assert!(st.at(&["overlay", "panels", "secretCands"]).truthy());
         assert!(st.at(&["oppPanel", "secrets", "floatReady"]).truthy());
         assert_eq!(st.at(&["secrets", "count"]).num(), 1.0);
-        let st = overlay_scenario("ovl-mulligan", &repo(), "en-US", J::obj(), &J::obj())
+        let st = overlay_scenario("ovl-mulligan", &repo(), "en-US", jobj! {}, &jobj! {})
             .unwrap_or_else(|e| panic!("{e}"));
-        let st = st.get("state");
+        let st = st.prop("state");
         assert!(st.at(&["overlay", "panels", "mulliganStage"]).truthy());
         assert_eq!(st.at(&["overlay", "mulligan", "cards"]).len(), 4);
         assert!(st.at(&["game", "duringMulligan"]).truthy());
-        let st = overlay_scenario("ovl-waiting", &repo(), "en-US", J::obj(), &J::obj())
+        let st = overlay_scenario("ovl-waiting", &repo(), "en-US", jobj! {}, &jobj! {})
             .unwrap_or_else(|e| panic!("{e}"));
-        let st = st.get("state");
+        let st = st.prop("state");
         assert_eq!(st.at(&["hs", "scene"]).as_str(), Some("HUB"));
         assert!(!st.at(&["game", "inGame"]).truthy());
         assert!(!st.at(&["overlay", "settling"]).truthy());
@@ -1480,9 +1492,9 @@ mod tests {
     #[test]
     fn detached_panels_and_viewport_follow_the_host() {
         let detached = jobj! { "extraWindows" => true };
-        let mut sc = overlay_scenario("ovl-mulligan", &repo(), "en-US", J::obj(), &detached)
+        let mut sc = overlay_scenario("ovl-mulligan", &repo(), "en-US", jobj! {}, &detached)
             .unwrap_or_else(|e| panic!("{e}"));
-        let st = sc.get("state");
+        let st = sc.prop("state");
         assert!(!st.at(&["overlay", "panels", "deck"]).truthy());
         assert!(!st.at(&["overlay", "panels", "opp"]).truthy());
         assert!(st.at(&["hs", "extraDeckWindowReady"]).truthy());
@@ -1496,14 +1508,14 @@ mod tests {
     #[test]
     fn twitch_scenarios_differ_only_in_the_client_id_flag() {
         for (name, configured) in [("twitch-unconfigured", false), ("twitch-configured", true)] {
-            let sc = scenario(name, &repo(), "zh-CN", &J::obj())
+            let sc = scenario(name, &repo(), "zh-CN", &jobj! {})
                 .unwrap_or_else(|e| panic!("{name}: {e}"));
             assert_eq!(
                 sc.at(&["state", "settings", "uiMode"]).as_str(),
                 Some("expert"),
                 "{name}"
             );
-            assert_eq!(sc.get("twitchClientId").truthy(), configured, "{name}");
+            assert_eq!(sc.prop("twitchClientId").truthy(), configured, "{name}");
         }
         let mock = include_str!("../../assets/tauri-mock.js");
         assert!(
@@ -1515,13 +1527,13 @@ mod tests {
     /// 「另存为预设」场景是专家模式、不预置失败；替身对存 / 选用户预设有成功回包（否则存成后落错误 toast）。
     #[test]
     fn skin_save_preset_scenario_is_expert_and_mock_saves() {
-        let sc = scenario("skin-save-preset", &repo(), "zh-CN", &J::obj())
+        let sc = scenario("skin-save-preset", &repo(), "zh-CN", &jobj! {})
             .unwrap_or_else(|e| panic!("{e}"));
         assert_eq!(
             sc.at(&["state", "settings", "uiMode"]).as_str(),
             Some("expert")
         );
-        assert!(sc.get("fail").is_nullish());
+        assert!(sc.prop("fail").is_nullish());
         let mock = include_str!("../../assets/tauri-mock.js");
         for handler in ["skin_preset_save: ", "skin_preset_select: "] {
             assert!(mock.contains(handler), "替身缺 {handler}处理函数");

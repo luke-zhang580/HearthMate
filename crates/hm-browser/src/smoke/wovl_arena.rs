@@ -11,14 +11,14 @@
 //! 页面在拖柄上数 `dblclick` 的派发次数：三步都要真派发过一次，否则「不复位」不能说明守卫生效（场景不成立）。
 
 use chromiumoxide::cdp::browser_protocol::input;
-use serde_json::json;
+use serde_json::{json, Value};
 
 use super::checks::Outcome;
 use super::wovl::{outcome, raf_settle};
 use super::Smoke;
 use crate::browser::{sleep, Tab, R};
 use crate::jobj;
-use crate::json::J;
+use crate::json::{self, JsExt};
 
 /// hm-ui `drag.rs` `RESET_AFTER_DRAG_MS`：越过门槛的拖动松手后这么久之内的双击不复位。步与步之间多等一些。
 const RESET_AFTER_DRAG_MS: u64 = 500;
@@ -100,25 +100,25 @@ async fn double_click(tab: &Tab, at: (f64, f64), slide: f64) -> R<()> {
 }
 
 /// 等回显落定再量一次。
-async fn settled(tab: &Tab) -> R<J> {
+async fn settled(tab: &Tab) -> R<Value> {
     sleep(STEP_GAP_MS).await;
     raf_settle(tab, 100).await?;
     tab.eval(PROBE_JS).await
 }
 
-fn at_handle(probe: &J) -> (f64, f64) {
-    (probe.get("x").num(), probe.get("y").num())
+fn at_handle(probe: &Value) -> (f64, f64) {
+    (probe.prop("x").num(), probe.prop("y").num())
 }
 
 impl Smoke {
     /// 三选一舞台拖柄双击复位：见模块头。
     pub(super) async fn overlay_arena_reset(&self) -> R<Outcome> {
         let res = self
-            .with_wasm_overlay_opts(J::obj(), Vec::new(), false, async |tab: &Tab| {
+            .with_wasm_overlay_opts(jobj! {}, Vec::new(), false, async |tab: &Tab| {
                 tab.eval(SETUP_JS).await?;
                 raf_settle(tab, 300).await?;
                 let boot = tab.eval(PROBE_JS).await?;
-                if !boot.get("shown").truthy() {
+                if !boot.prop("shown").truthy() {
                     return Ok(jobj! { "boot" => boot });
                 }
                 let at = at_handle(&boot);
@@ -133,15 +133,15 @@ impl Smoke {
                 let saved = tab
                     .eval("window.__HM_MOCK__.getState().settings.overlayPosArena")
                     .await?;
-                let panics: Vec<J> = tab
+                let panics: Vec<Value> = tab
                     .logs()
                     .into_iter()
                     .filter(|l| l.contains("panicked at"))
-                    .map(|l| J::from(l.chars().take(200).collect::<String>()))
+                    .map(|l| json::js(l.chars().take(200).collect::<String>()))
                     .collect();
                 Ok(jobj! {
                     "boot" => boot, "dragged" => dragged, "slid" => slid, "reset" => reset,
-                    "saved" => saved, "panics" => J::Arr(panics),
+                    "saved" => saved, "panics" => Value::Array(panics),
                 })
             })
             .await?;
@@ -149,14 +149,14 @@ impl Smoke {
         let mut detail = res;
         detail.set(
             "bad",
-            J::Arr(bad.iter().map(|s| J::from(s.as_str())).collect()),
+            Value::Array(bad.iter().map(|s| json::js(s.as_str())).collect()),
         );
         Ok(outcome(bad.is_empty(), detail, EXPECT))
     }
 }
 
 /// `step` 比 `prev` 多出来的 `set_setting` 补丁。
-fn new_patches<'a>(res: &'a J, prev: &str, step: &str) -> &'a [J] {
+fn new_patches<'a>(res: &'a Value, prev: &str, step: &str) -> &'a [Value] {
     let from = res.at(&[prev, "patches"]).len();
     res.at(&[step, "patches"])
         .items()
@@ -165,26 +165,26 @@ fn new_patches<'a>(res: &'a J, prev: &str, step: &str) -> &'a [J] {
 }
 
 /// 一个只写 `overlayPosArena` 的拖动落点（两轴非负、带锚点）。
-fn is_drag_patch(p: &J) -> bool {
-    let J::Obj(kv) = p else {
+fn is_drag_patch(p: &Value) -> bool {
+    let Some(kv) = p.as_obj() else {
         return false;
     };
-    let pos = p.get("overlayPosArena");
+    let pos = p.prop("overlayPosArena");
     kv.len() == 1
-        && pos.get("x").num() >= 0.0
-        && pos.get("y").num() >= 0.0
-        && !pos.get("anchor").is_nullish()
+        && pos.prop("x").num() >= 0.0
+        && pos.prop("y").num() >= 0.0
+        && !pos.prop("anchor").is_nullish()
 }
 
-fn near(a: &J, b: &J) -> bool {
+fn near(a: &Value, b: &Value) -> bool {
     ["left", "top"]
         .iter()
-        .all(|k| (a.get(k).num() - b.get(k).num()).abs() <= NEAR_PX)
+        .all(|k| (a.prop(k).num() - b.prop(k).num()).abs() <= NEAR_PX)
 }
 
-fn judge(res: &J) -> Vec<String> {
-    let boot = res.get("boot");
-    if !boot.get("shown").truthy() {
+fn judge(res: &Value) -> Vec<String> {
+    let boot = res.prop("boot");
+    if !boot.prop("shown").truthy() {
         return vec![format!(
             "起页：三选一舞台或拖柄没挂出（场景不成立）：{}",
             boot.to_compact()
@@ -211,13 +211,13 @@ fn judge(res: &J) -> Vec<String> {
         if patches.len() != 1 || !is_drag_patch(&patches[0]) {
             bad.push(format!(
                 "{tag}：应只有拖动那一个补丁（不复位），实为 {}",
-                J::Arr(patches.to_vec()).to_compact()
+                Value::Array(patches.to_vec()).to_compact()
             ));
         }
     }
-    let dragged = res.get("dragged");
-    let moved = (dragged.get("left").num() - boot.get("left").num() - DRAG_DX).abs() <= NEAR_PX
-        && (dragged.get("top").num() - boot.get("top").num() - DRAG_DY).abs() <= NEAR_PX;
+    let dragged = res.prop("dragged");
+    let moved = (dragged.prop("left").num() - boot.prop("left").num() - DRAG_DX).abs() <= NEAR_PX
+        && (dragged.prop("top").num() - boot.prop("top").num() - DRAG_DY).abs() <= NEAR_PX;
     if !moved {
         bad.push(format!(
             "拖动刚松手的双击：舞台没停在拖到处（{} → {}，应移 {DRAG_DX} / {DRAG_DY}）",
@@ -227,30 +227,30 @@ fn judge(res: &J) -> Vec<String> {
     }
     let want = jobj! { "overlayPosArena" => jobj! { "x" => -1.0, "y" => -1.0 } };
     let patches = new_patches(res, "slid", "reset");
-    if patches.len() != 1 || patches[0] != want {
+    if patches.len() != 1 || !patches[0].same(&want) {
         bad.push(format!(
             "原地双击：应只发一个 {{overlayPosArena: {{x: -1, y: -1}}}}，实为 {}",
-            J::Arr(patches.to_vec()).to_compact()
+            Value::Array(patches.to_vec()).to_compact()
         ));
     }
-    let reset = res.get("reset");
+    let reset = res.prop("reset");
     if !near(reset, boot) {
         bad.push(format!(
             "原地双击：舞台没回到起页的缺省位置（起页 {} / {}，复位后 {} / {}）",
-            boot.get("left").to_compact(),
-            boot.get("top").to_compact(),
-            reset.get("left").to_compact(),
-            reset.get("top").to_compact()
+            boot.prop("left").to_compact(),
+            boot.prop("top").to_compact(),
+            reset.prop("left").to_compact(),
+            reset.prop("top").to_compact()
         ));
     }
     if res.at(&["saved", "x"]).num() != -1.0 || res.at(&["saved", "y"]).num() != -1.0 {
         bad.push(format!(
             "原地双击：替身状态里的 overlayPosArena 不是复位哨兵：{}",
-            res.get("saved").to_compact()
+            res.prop("saved").to_compact()
         ));
     }
-    if !res.get("panics").items().is_empty() {
-        bad.push(format!("页面 panic：{}", res.get("panics").to_compact()));
+    if !res.prop("panics").items().is_empty() {
+        bad.push(format!("页面 panic：{}", res.prop("panics").to_compact()));
     }
     bad
 }

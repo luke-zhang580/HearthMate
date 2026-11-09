@@ -24,14 +24,14 @@ use hm_contract::overlay::{
     OVERLAY_DRAG_HANDLE_SELS, OVERLAY_HIT_RESEND_BACKOFF_MS as RESEND_BACKOFF_MS,
     OVERLAY_IGNORE_CLOSEST_SEL, OVERLAY_PANIC_RELOAD_KEY as RELOAD_KEY, OVERLAY_RECT_SEL_LOCKED,
 };
-use serde_json::json;
+use serde_json::{json, Value};
 
 use super::checks::Outcome;
 use super::wovl::OVERLAY_PAGE_WASM;
 use super::Smoke;
 use crate::browser::{sleep, Tab, R};
 use crate::jobj;
-use crate::json::J;
+use crate::json::{self, JsExt};
 
 /// 补排间隔的容差：下限扣 `performance.now()` 取整，上限留 rAF 对齐与无头调度的余量。
 const GAP_SLACK_LO: f64 = 3.0;
@@ -191,7 +191,7 @@ fn hit_init() -> String {
     format!(
         "window.__HM_HIT_SEL__ = {}; window.__HM_RELOAD_KEY__ = {};",
         sel.to_compact(),
-        J::from(RELOAD_KEY).to_compact()
+        json::js(RELOAD_KEY).to_compact()
     )
 }
 
@@ -222,7 +222,7 @@ async fn frames(tab: &Tab, ms: u64) -> R<()> {
 }
 
 /// 页内执行 `edit`（推帧等）→ 稳定 → `__hmHit()`。
-async fn hit_step(tab: &Tab, edit: &str) -> R<J> {
+async fn hit_step(tab: &Tab, edit: &str) -> R<Value> {
     tab.eval(edit).await?;
     frames(tab, 300).await?;
     tab.eval("window.__hmHit()").await
@@ -243,7 +243,7 @@ async fn wait_soft(tab: &Tab, expr: &str, timeout_ms: u64) -> bool {
 }
 
 /// eval 失败（页面正在重载等）收成 `{ error }`，判定里当缺项。
-async fn probe(tab: &Tab, expr: &str) -> J {
+async fn probe(tab: &Tab, expr: &str) -> Value {
     tab.eval(expr)
         .await
         .unwrap_or_else(|e| jobj! { "error" => e })
@@ -254,7 +254,7 @@ fn fatal_says(needle: &str) -> String {
     format!(
         "(() => {{ const el = document.getElementById('overlay-fatal'); \
          return !!el && !el.classList.contains('hidden') && (el.textContent || '').includes({}); }})()",
-        J::from(needle).to_compact()
+        json::js(needle).to_compact()
     )
 }
 
@@ -267,17 +267,17 @@ fn panic_logs(tab: &Tab) -> Vec<String> {
         .collect()
 }
 
-fn strs(v: Vec<String>) -> J {
-    J::Arr(v.into_iter().map(J::from).collect())
+fn strs(v: Vec<String>) -> Value {
+    Value::Array(v.into_iter().map(json::js).collect())
 }
 
-fn outcome(bad: Vec<String>, detail: J, expect: &str) -> Outcome {
+fn outcome(bad: Vec<String>, detail: Value, expect: &str) -> Outcome {
     let mut detail = detail;
     detail.set("bad", strs(bad.clone()));
     Outcome {
         pass: bad.is_empty(),
         detail,
-        expect: J::from(expect),
+        expect: json::js(expect),
     }
 }
 
@@ -297,7 +297,7 @@ impl Smoke {
         if panic_kit {
             init.push(PANIC_JS.to_owned());
         }
-        self.with_wasm_overlay_opts(J::obj(), init, false, f).await
+        self.with_wasm_overlay_opts(jobj! {}, init, false, f).await
     }
 
     /// A10-W-25（O01 / O02 / O25 的上报半段，hit.rs 矩形上报）：宿主收下每次上报。起页（首帧即发、无指针时
@@ -307,7 +307,7 @@ impl Smoke {
     pub(super) async fn w25(&self) -> R<Outcome> {
         let res = self
             .with_hit_overlay(false, async |tab: &Tab| {
-                let mut out = J::obj();
+                let mut out = jobj! {};
                 out.set("boot", tab.eval("window.__hmHit()").await?);
                 out.set("hidden", hit_step(tab, "window.__hmPanelsOn(false)").await?);
                 out.set("shown", hit_step(tab, "window.__hmPanelsOn(true)").await?);
@@ -341,7 +341,7 @@ impl Smoke {
     pub(super) async fn w26(&self) -> R<Outcome> {
         let res = self
             .with_hit_overlay(false, async |tab: &Tab| {
-                let mut out = J::obj();
+                let mut out = jobj! {};
                 let steps = [
                     (
                         "reject1",
@@ -393,7 +393,7 @@ impl Smoke {
                 let mut rows = Vec::new();
                 for (gen, sec) in [(1_usize, 1_u64), (2, 5)] {
                     let row = panic_once(tab, gen, sec).await?;
-                    let loaded = row.get("loaded").truthy();
+                    let loaded = row.prop("loaded").truthy();
                     rows.push(row);
                     if !loaded {
                         break;
@@ -405,17 +405,17 @@ impl Smoke {
                     "fatal" => probe(tab, "window.__hmFatal()").await,
                     "hit" => probe(tab, "window.__hmHit()").await,
                 };
-                Ok(jobj! { "rows" => J::Arr(rows), "restored" => restored, "panics" => strs(panic_logs(tab)) })
+                Ok(jobj! { "rows" => Value::Array(rows), "restored" => restored, "panics" => strs(panic_logs(tab)) })
             })
             .await?;
         let mut bad = Vec::new();
-        for row in res.get("rows").items() {
+        for row in res.prop("rows").items() {
             judge_reload_row(&mut bad, row);
         }
-        if res.get("rows").len() < 2 {
+        if res.prop("rows").len() < 2 {
             bad.push("没走完两次 panic → 重载".to_owned());
         }
-        judge_restored(&mut bad, res.get("restored"));
+        judge_restored(&mut bad, res.prop("restored"));
         judge_panic_count(&mut bad, &res);
         Ok(outcome(
             bad,
@@ -432,7 +432,7 @@ impl Smoke {
         let url = format!("{}/{OVERLAY_PAGE_WASM}", self.origin);
         let res = self
             .with_hit_overlay(true, async |tab: &Tab| {
-                let mut out = J::obj();
+                let mut out = jobj! {};
                 tab.eval(&format!(
                     "(() => {{ const now = Date.now(); \
                      sessionStorage.setItem('{RELOAD_KEY}', [now - 120000, now - 60000].join(',')); \
@@ -465,7 +465,7 @@ impl Smoke {
 
 /// W-25 的拖动：卡组面板标题栏上可按的点（避开工具条）按住，分 6 步移到 (dx, dy)，拖动中量 `held`；松手等回显后量
 /// `released`。
-async fn drag_deck(tab: &Tab, out: &mut J) -> R<()> {
+async fn drag_deck(tab: &Tab, out: &mut Value) -> R<()> {
     let grip = tab.eval("window.__hmGrip()").await?;
     if grip.is_nullish() {
         out.set(
@@ -474,13 +474,13 @@ async fn drag_deck(tab: &Tab, out: &mut J) -> R<()> {
         );
         return Ok(());
     }
-    let (x, y) = (grip.get("x").num(), grip.get("y").num());
-    let dx = if x < grip.get("midX").num() {
+    let (x, y) = (grip.prop("x").num(), grip.prop("y").num());
+    let dx = if x < grip.prop("midX").num() {
         DRAG_DX
     } else {
         -DRAG_DX
     };
-    let dy = if y < grip.get("midY").num() {
+    let dy = if y < grip.prop("midY").num() {
         DRAG_DY
     } else {
         -DRAG_DY
@@ -504,7 +504,7 @@ async fn drag_deck(tab: &Tab, out: &mut J) -> R<()> {
 
 /// W-26 的一段：`host`（改替身回包）→ 记下已有上报数 → `edit`（改帧）→ 等 `ms` → 这段里的 `overlay_set_ignore` 与
 /// `__hmHit()`（最后一次上报对 DOM）。
-async fn ladder_step(tab: &Tab, host: &str, edit: &str, ms: u64) -> R<J> {
+async fn ladder_step(tab: &Tab, host: &str, edit: &str, ms: u64) -> R<Value> {
     tab.eval(host).await?;
     let from = tab.eval("window.__hmIgnoreCalls(0).length").await?.num();
     tab.eval(edit).await?;
@@ -516,7 +516,7 @@ async fn ladder_step(tab: &Tab, host: &str, edit: &str, ms: u64) -> R<J> {
 
 /// 注入一次 panic，致命行写出 `sec` 秒倒数时量一次，再等第 `gen + 1` 次起页、首帧挂出；`delay` = 新页起页时刻 −
 /// 注入时刻（ms，同一 `Date.now()` 时钟）。
-async fn panic_once(tab: &Tab, gen: usize, sec: u64) -> R<J> {
+async fn panic_once(tab: &Tab, gen: usize, sec: u64) -> R<Value> {
     let t = tab.eval("window.__hmPanicNow()").await?.num();
     // 1 s 档要在重载前量到：等待上限压在倒数之内
     let painted = wait_soft(tab, &fatal_says(&format!("{sec} 秒后重新载入")), sec * 600).await;
@@ -543,7 +543,7 @@ async fn panic_once(tab: &Tab, gen: usize, sec: u64) -> R<J> {
 }
 
 /// 注入一次 panic，等致命行写出 `needle` 后量一次；再静等 `watch_ms` 量一次（`gen` 标记还在、起页次数不变 = 没重载）。
-async fn panic_watch(tab: &Tab, needle: &str, watch_ms: u64) -> R<J> {
+async fn panic_watch(tab: &Tab, needle: &str, watch_ms: u64) -> R<Value> {
     tab.eval("window.__hmPanicNow()").await?;
     let painted = wait_soft(tab, &fatal_says(needle), 3_000).await;
     let fatal = probe(tab, "window.__hmFatal()").await;
@@ -555,50 +555,50 @@ async fn panic_watch(tab: &Tab, needle: &str, watch_ms: u64) -> R<J> {
 /* ───────── 判定 ───────── */
 
 /// 首帧、每步「上报 = DOM」、显隐与锁定的场景成立性、去重。
-fn judge_rects(res: &J) -> Vec<String> {
+fn judge_rects(res: &Value) -> Vec<String> {
     let mut bad = Vec::new();
-    let boot = res.get("boot");
-    if boot.get("n").num() < 1.0 || !matches!(boot.get("first"), J::Bool(true)) {
+    let boot = res.prop("boot");
+    if boot.prop("n").num() < 1.0 || !matches!(boot.prop("first"), Value::Bool(true)) {
         bad.push(format!(
             "boot：首帧没向宿主发穿透（IR-F-01：无指针时首发 ignore=true）：n={}，first={}",
-            boot.get("n").to_compact(),
-            boot.get("first").to_compact()
+            boot.prop("n").to_compact(),
+            boot.prop("first").to_compact()
         ));
     }
     for step in [
         "boot", "hidden", "shown", "held", "released", "locked", "unlocked",
     ] {
-        let row = res.get(step);
-        if !row.get("same").truthy() {
+        let row = res.prop(step);
+        if !row.prop("same").truthy() {
             bad.push(format!(
                 "{step}：宿主最后收到的矩形 ≠ DOM（sent={}，dom={}）",
-                row.get("sent").to_compact(),
-                row.get("dom").to_compact()
+                row.prop("sent").to_compact(),
+                row.prop("dom").to_compact()
             ));
         }
     }
     let after = res.at(&["dedup", "after"]);
-    if after.get("n").num() != res.at(&["dedup", "before"]).num() {
+    if after.prop("n").num() != res.at(&["dedup", "before"]).num() {
         bad.push(format!(
             "dedup：派发 resize + 推原样帧后多发了上报（{} → {}）",
             res.at(&["dedup", "before"]).to_compact(),
-            after.get("n").to_compact()
+            after.prop("n").to_compact()
         ));
     }
-    if after.get("dupes").num() != 0.0 {
+    if after.prop("dupes").num() != 0.0 {
         bad.push(format!(
             "dedup：宿主收下的情况下出现 {} 次相邻同内容上报",
-            after.get("dupes").to_compact()
+            after.prop("dupes").to_compact()
         ));
     }
-    if !res.get("panics").items().is_empty() {
-        bad.push(format!("页面 panic：{}", res.get("panics").to_compact()));
+    if !res.prop("panics").items().is_empty() {
+        bad.push(format!("页面 panic：{}", res.prop("panics").to_compact()));
     }
     bad
 }
 
 /// 显隐 / 拖动 / 锁定各步的场景成立性（面板真藏了、真跟了指针、拖柄真进出了上报）。
-fn judge_rect_moves(bad: &mut Vec<String>, res: &J) {
+fn judge_rect_moves(bad: &mut Vec<String>, res: &Value) {
     let boot_n = res.at(&["boot", "dom"]).len();
     if !res.at(&["hidden", "deck"]).is_null() || res.at(&["hidden", "dom"]).len() >= boot_n {
         bad.push(format!(
@@ -612,8 +612,8 @@ fn judge_rect_moves(bad: &mut Vec<String>, res: &J) {
             res.at(&["shown", "dom"]).len()
         ));
     }
-    let drag = res.get("drag");
-    if drag.get("error").truthy() || drag.is_undef() {
+    let drag = res.prop("drag");
+    if drag.prop("error").truthy() || drag.is_undef() {
         bad.push(format!("drag：{}", drag.to_compact()));
     } else {
         let from = res.at(&["shown", "deck"]);
@@ -621,14 +621,14 @@ fn judge_rect_moves(bad: &mut Vec<String>, res: &J) {
         let rel = res.at(&["released", "deck"]);
         let mx = held.idx(0).num() - from.idx(0).num();
         let my = held.idx(1).num() - from.idx(1).num();
-        let followed = near(mx, drag.get("dx").num()) && near(my, drag.get("dy").num());
+        let followed = near(mx, drag.prop("dx").num()) && near(my, drag.prop("dy").num());
         if !followed {
             bad.push(format!(
                 "held：拖动中卡组面板没跟指针（{} → {}，应移 {} / {}）",
                 from.to_compact(),
                 held.to_compact(),
-                drag.get("dx").to_compact(),
-                drag.get("dy").to_compact()
+                drag.prop("dx").to_compact(),
+                drag.prop("dy").to_compact()
             ));
         }
         let stayed =
@@ -641,44 +641,44 @@ fn judge_rect_moves(bad: &mut Vec<String>, res: &J) {
             ));
         }
     }
-    let locked = res.get("locked");
-    if !locked.get("locked").truthy() || !matches!(locked.get("ignore"), J::Bool(true)) {
+    let locked = res.prop("locked");
+    if !locked.prop("locked").truthy() || !matches!(locked.prop("ignore"), Value::Bool(true)) {
         bad.push(format!(
             "locked：html[data-locked] 没翻成 true 或最后一次上报 ignore 不是 true（locked={}，ignore={}）",
-            locked.get("locked").to_compact(),
-            locked.get("ignore").to_compact()
+            locked.prop("locked").to_compact(),
+            locked.prop("ignore").to_compact()
         ));
     }
-    if locked.get("handlesSent").num() != 0.0 {
+    if locked.prop("handlesSent").num() != 0.0 {
         bad.push(format!(
             "locked：锁定态拖柄仍在上报的矩形里（D-8）：{}",
-            locked.get("handles").to_compact()
+            locked.prop("handles").to_compact()
         ));
     }
     if res.at(&["boot", "handles"]).len() == 0 {
         bad.push("boot：没有可见拖柄（留牌 / 手牌标记层没挂出，D-8 一项不成立）".to_owned());
     }
-    let un = res.get("unlocked");
-    let un_n = un.get("handles").len();
-    if un_n == 0 || un.get("handlesSent").num() != un_n as f64 {
+    let un = res.prop("unlocked");
+    let un_n = un.prop("handles").len();
+    if un_n == 0 || un.prop("handlesSent").num() != un_n as f64 {
         bad.push(format!(
             "unlocked：解锁后拖柄没全回到上报里（{} / {un_n}）",
-            un.get("handlesSent").to_compact()
+            un.prop("handlesSent").to_compact()
         ));
     }
 }
 
-fn call_key(c: &J) -> String {
+fn call_key(c: &Value) -> String {
     format!(
         "{}|{}",
-        c.get("ignore").to_compact(),
-        c.get("rects").to_compact()
+        c.prop("ignore").to_compact(),
+        c.prop("rects").to_compact()
     )
 }
 
 /// 一段完整退避（同一内容 1 + 补排上限次，间隔依次按 [`RESEND_BACKOFF_MS`]），且最后一次上报 = DOM。
-fn judge_ladder(bad: &mut Vec<String>, tag: &str, step: &J) {
-    let calls = step.get("calls").items();
+fn judge_ladder(bad: &mut Vec<String>, tag: &str, step: &Value) {
+    let calls = step.prop("calls").items();
     let want = 1 + RESEND_BACKOFF_MS.len();
     if calls.len() != want {
         bad.push(format!(
@@ -694,7 +694,7 @@ fn judge_ladder(bad: &mut Vec<String>, tag: &str, step: &J) {
         }
     }
     for (i, (pair, ms)) in calls.windows(2).zip(RESEND_BACKOFF_MS).enumerate() {
-        let gap = pair[1].get("t").num() - pair[0].get("t").num();
+        let gap = pair[1].prop("t").num() - pair[0].prop("t").num();
         let ms = ms as f64;
         let (lo, hi) = (ms - GAP_SLACK_LO, ms + GAP_SLACK_HI);
         if !(lo..=hi).contains(&gap) {
@@ -713,9 +713,9 @@ fn judge_ladder(bad: &mut Vec<String>, tag: &str, step: &J) {
     }
 }
 
-fn judge_reject(res: &J) -> Vec<String> {
+fn judge_reject(res: &Value) -> Vec<String> {
     let mut bad = Vec::new();
-    judge_ladder(&mut bad, "reject1", res.get("reject1"));
+    judge_ladder(&mut bad, "reject1", res.prop("reject1"));
     let quiet = res.at(&["quiet", "calls"]).len();
     if quiet != 0 {
         bad.push(format!("quiet：补排用尽后 1.5 s 内又发了 {quiet} 次"));
@@ -745,67 +745,67 @@ fn judge_reject(res: &J) -> Vec<String> {
     judge_ladder(
         &mut bad,
         "reject2（成功后补排从头再来）",
-        res.get("reject2"),
+        res.prop("reject2"),
     );
-    if !res.get("panics").items().is_empty() {
-        bad.push(format!("页面 panic：{}", res.get("panics").to_compact()));
+    if !res.prop("panics").items().is_empty() {
+        bad.push(format!("页面 panic：{}", res.prop("panics").to_compact()));
     }
     bad
 }
 
 /// W-27 / 28：panic 后的致命行与现场（O04 / O32）：`role=alert` 可见、其余节点全藏、最后一次穿透上报为空矩形、落 error 日志。
-fn judge_fatal(bad: &mut Vec<String>, tag: &str, fatal: &J) {
-    if !fatal.get("shown").truthy() || fatal.get("role").as_str() != Some("alert") {
+fn judge_fatal(bad: &mut Vec<String>, tag: &str, fatal: &Value) {
+    if !fatal.prop("shown").truthy() || fatal.prop("role").as_str() != Some("alert") {
         bad.push(format!(
             "{tag}：#overlay-fatal[role=alert] 没挂出（{}）",
             fatal.to_compact()
         ));
     }
-    if fatal.get("othersShown").len() != 0 || fatal.get("others").num() < 1.0 {
+    if fatal.prop("othersShown").len() != 0 || fatal.prop("others").num() < 1.0 {
         bad.push(format!(
             "{tag}：panic 后仍有内容没藏：{}",
-            fatal.get("othersShown").to_compact()
+            fatal.prop("othersShown").to_compact()
         ));
     }
-    let last = fatal.get("lastIgnore");
-    let empty = matches!(last.get("rects"), J::Arr(r) if r.is_empty());
-    if !matches!(last.get("ignore"), J::Bool(true)) || !empty {
+    let last = fatal.prop("lastIgnore");
+    let empty = matches!(last.prop("rects"), Value::Array(r) if r.is_empty());
+    if !matches!(last.prop("ignore"), Value::Bool(true)) || !empty {
         bad.push(format!(
             "{tag}：panic 后宿主最后收到的不是 ignore=true + 空矩形（O04）：{}",
             last.to_compact()
         ));
     }
-    if fatal.get("errLogs").num() < 1.0 {
+    if fatal.prop("errLogs").num() < 1.0 {
         bad.push(format!("{tag}：没落 error 级宿主日志（renderer_log）"));
     }
 }
 
 /// W-27 的一行：倒数文案、现场、账、自动重载与时刻。
-fn judge_reload_row(bad: &mut Vec<String>, row: &J) {
-    let gen = row.get("gen").num();
-    let sec = row.get("sec").num();
+fn judge_reload_row(bad: &mut Vec<String>, row: &Value) {
+    let gen = row.prop("gen").num();
+    let sec = row.prop("sec").num();
     let tag = format!("第 {gen} 次 panic");
-    let fatal = row.get("fatal");
-    if !row.get("painted").truthy() {
+    let fatal = row.prop("fatal");
+    if !row.prop("painted").truthy() {
         bad.push(format!(
             "{tag}：重载前致命行没写出「{sec} 秒后重新载入」（{}；注入 {} 次）",
-            fatal.get("text").to_compact(),
-            fatal.get("kicks").to_compact()
+            fatal.prop("text").to_compact(),
+            fatal.prop("kicks").to_compact()
         ));
     }
     judge_fatal(bad, &tag, fatal);
-    if fatal.get("ledgerN").num() != gen {
+    if fatal.prop("ledgerN").num() != gen {
         bad.push(format!(
             "{tag}：重载账应记 {gen} 次，实记 {}（{}）",
-            fatal.get("ledgerN").to_compact(),
-            fatal.get("ledger").to_compact()
+            fatal.prop("ledgerN").to_compact(),
+            fatal.prop("ledger").to_compact()
         ));
     }
-    if !row.get("loaded").truthy() {
+    if !row.prop("loaded").truthy() {
         bad.push(format!("{tag}：{sec} s 档没自动重载 / 重载后首帧没挂出"));
         return;
     }
-    let delay = row.get("delay").num();
+    let delay = row.prop("delay").num();
     let want = sec * 1000.0;
     if !(want - 20.0..=want + RELOAD_SLACK_MS).contains(&delay) {
         bad.push(format!(
@@ -817,16 +817,16 @@ fn judge_reload_row(bad: &mut Vec<String>, row: &J) {
 }
 
 /// 两次重载后悬浮层恢复。
-fn judge_restored(bad: &mut Vec<String>, restored: &J) {
-    let fatal = restored.get("fatal");
-    let hit = restored.get("hit");
-    if fatal.get("shown").truthy() || fatal.get("loads").num() != 3.0 {
+fn judge_restored(bad: &mut Vec<String>, restored: &Value) {
+    let fatal = restored.prop("fatal");
+    let hit = restored.prop("hit");
+    if fatal.prop("shown").truthy() || fatal.prop("loads").num() != 3.0 {
         bad.push(format!(
             "restored：第 2 次重载后应无致命行、起页 3 次：{}",
             fatal.to_compact()
         ));
     }
-    if hit.get("deck").is_nullish() || !hit.get("same").truthy() || hit.get("n").num() < 1.0 {
+    if hit.prop("deck").is_nullish() || !hit.prop("same").truthy() || hit.prop("n").num() < 1.0 {
         bad.push(format!(
             "restored：重载后卡组面板没回来 / 首帧上报 ≠ DOM：{}",
             hit.to_compact()
@@ -834,8 +834,8 @@ fn judge_restored(bad: &mut Vec<String>, restored: &J) {
     }
 }
 
-fn judge_panic_count(bad: &mut Vec<String>, res: &J) {
-    let n = res.get("panics").len();
+fn judge_panic_count(bad: &mut Vec<String>, res: &Value) {
+    let n = res.prop("panics").len();
     if n < 2 {
         bad.push(format!(
             "页面日志里 panicked at 只有 {n} 条（应 ≥ 2：注入的是真 Rust panic；没有就是注入没生效，见 hb-scenarios.md 的钩子说明）"
@@ -844,25 +844,25 @@ fn judge_panic_count(bad: &mut Vec<String>, res: &J) {
 }
 
 /// W-28 第 3 次：30 s 档、账 3 次、6 s 内不重载。
-fn judge_third(bad: &mut Vec<String>, res: &J) {
-    let third = res.get("third");
-    let fatal = third.get("fatal");
-    if !third.get("painted").truthy() {
+fn judge_third(bad: &mut Vec<String>, res: &Value) {
+    let third = res.prop("third");
+    let fatal = third.prop("fatal");
+    if !third.prop("painted").truthy() {
         bad.push(format!(
             "第 3 次：致命行没写「30 秒后重新载入」（{}；注入 {} 次）",
-            fatal.get("text").to_compact(),
-            fatal.get("kicks").to_compact()
+            fatal.prop("text").to_compact(),
+            fatal.prop("kicks").to_compact()
         ));
     }
     judge_fatal(bad, "第 3 次 panic", fatal);
-    if fatal.get("ledgerN").num() != 3.0 {
+    if fatal.prop("ledgerN").num() != 3.0 {
         bad.push(format!(
             "第 3 次：重载账应记 3 次，实记 {}",
-            fatal.get("ledgerN").to_compact()
+            fatal.prop("ledgerN").to_compact()
         ));
     }
-    let later = third.get("later");
-    if later.get("gen").num() != 1.0 || later.get("loads").num() != 1.0 {
+    let later = third.prop("later");
+    if later.prop("gen").num() != 1.0 || later.prop("loads").num() != 1.0 {
         bad.push(format!(
             "第 3 次：6 s 内就重载了（应等 30 s）：{}",
             later.to_compact()
@@ -874,49 +874,49 @@ fn judge_third(bad: &mut Vec<String>, res: &J) {
 }
 
 /// W-28 第 4 次：用尽后停在 fatalStopped、账不变、不重载、致命行常驻、内容仍藏、仍是空矩形。
-fn judge_fourth(bad: &mut Vec<String>, res: &J) {
-    let fourth = res.get("fourth");
-    let fatal = fourth.get("fatal");
-    if !fourth.get("painted").truthy() {
+fn judge_fourth(bad: &mut Vec<String>, res: &Value) {
+    let fourth = res.prop("fourth");
+    let fatal = fourth.prop("fatal");
+    if !fourth.prop("painted").truthy() {
         bad.push(format!(
             "第 4 次：致命行没写「已停止自动恢复」（{}；注入 {} 次）",
-            fatal.get("text").to_compact(),
-            fatal.get("kicks").to_compact()
+            fatal.prop("text").to_compact(),
+            fatal.prop("kicks").to_compact()
         ));
     }
     if fatal
-        .get("text")
+        .prop("text")
         .as_str()
         .is_some_and(|t| t.contains("秒后重新载入"))
     {
         bad.push("第 4 次：用尽后仍在倒数重载".to_owned());
     }
     judge_fatal(bad, "第 4 次 panic", fatal);
-    if fatal.get("ledger") != res.at(&["reopened", "ledger"]) {
+    if !fatal.prop("ledger").same(res.at(&["reopened", "ledger"])) {
         bad.push(format!(
             "第 4 次：用尽后账不该再写（{} → {}）",
             res.at(&["reopened", "ledger"]).to_compact(),
-            fatal.get("ledger").to_compact()
+            fatal.prop("ledger").to_compact()
         ));
     }
-    let later = fourth.get("later");
-    if later.get("gen").num() != 2.0 || later.get("loads").num() != 2.0 {
+    let later = fourth.prop("later");
+    if later.prop("gen").num() != 2.0 || later.prop("loads").num() != 2.0 {
         bad.push(format!(
             "第 4 次：用尽后 8.5 s 内仍重载了：{}",
             later.to_compact()
         ));
     } else {
-        if !later.get("shown").truthy() {
+        if !later.prop("shown").truthy() {
             bad.push("第 4 次：8.5 s 后致命行收起了（panic 应常驻）".to_owned());
         }
-        if later.get("othersShown").len() != 0 {
+        if later.prop("othersShown").len() != 0 {
             bad.push(format!(
                 "第 4 次：8.5 s 后有内容重新露出：{}",
-                later.get("othersShown").to_compact()
+                later.prop("othersShown").to_compact()
             ));
         }
-        let last = later.get("lastIgnore");
-        if !matches!(last.get("rects"), J::Arr(r) if r.is_empty()) {
+        let last = later.prop("lastIgnore");
+        if !matches!(last.prop("rects"), Value::Array(r) if r.is_empty()) {
             bad.push(format!(
                 "第 4 次：8.5 s 后宿主最后收到的不再是空矩形：{}",
                 last.to_compact()

@@ -16,13 +16,14 @@ use super::checks::Outcome;
 use super::Smoke;
 use crate::browser::{PageOpts, Tab, R};
 use crate::jobj;
-use crate::json::J;
+use crate::json::{self, JsExt};
+use serde_json::Value;
 
-fn outcome(pass: bool, detail: J, expect: &str) -> Outcome {
+fn outcome(pass: bool, detail: Value, expect: &str) -> Outcome {
     Outcome {
         pass,
         detail,
-        expect: J::from(expect),
+        expect: json::js(expect),
     }
 }
 
@@ -67,8 +68,8 @@ fn write_boot_doc(body: &str, glue: &str, overlay: bool) -> String {
          '<script type=\"module\" src=\"/boot.js\" data-hm-boot data-js=\"' + js + \
          '\" data-wasm=\"data:application/wasm;base64,\"' + entry + '></' + 'script></body></html>'); \
          document.close(); return true; }})({}, {}, {overlay})",
-        J::from(body).to_compact(),
-        J::from(glue).to_compact(),
+        json::js(body).to_compact(),
+        json::js(glue).to_compact(),
     )
 }
 
@@ -116,7 +117,7 @@ impl Smoke {
     }
 
     /// 起一遍会失败的引导（胶水 JS 一求值就抛），等 bootFailed 落定后读横幅现状。
-    async fn failing_boot(&self, body: &str, tauri: bool, overlay: bool) -> R<J> {
+    async fn failing_boot(&self, body: &str, tauri: bool, overlay: bool) -> R<Value> {
         let doc = write_boot_doc(body, BROKEN_GLUE, overlay);
         self.with_blank(async |tab: &Tab| {
             if tauri {
@@ -149,10 +150,10 @@ impl Smoke {
                 .await
             })
             .await?;
-        let mut pass = primed.get("atImport").to_compact() == PRIMED
-            && primed.get("init").truthy()
-            && primed.get("base").as_str() == Some("#f4f1ea")
-            && primed.get("written").items().is_empty();
+        let mut pass = primed.prop("atImport").to_compact() == PRIMED
+            && primed.prop("init").truthy()
+            && primed.prop("base").as_str() == Some("#f4f1ea")
+            && primed.prop("written").items().is_empty();
 
         // (名字, 布置脚本, 悬浮层包)
         let cases: [(&str, &str, bool); 5] = [
@@ -196,13 +197,13 @@ impl Smoke {
                         .await
                 })
                 .await?;
-            let ok = got.get("atImport").to_compact() == NOT_PRIMED && got.get("init").truthy();
+            let ok = got.prop("atImport").to_compact() == NOT_PRIMED && got.prop("init").truthy();
             pass &= ok;
             skipped.push(jobj! { "case" => name, "ok" => ok, "got" => got });
         }
         Ok(outcome(
             pass,
-            jobj! { "primed" => primed, "skipped" => J::Arr(skipped) },
+            jobj! { "primed" => primed, "skipped" => Value::Array(skipped) },
             "主窗包：胶水 JS 求值时 <html> 已按缓存预写 --hm-accent / data-base=light / data-class-scheme=frame，--hm-base 写上，\
              color / --HM-UPPER / 超 200 字 / 非字符串四项不写，照常 init；皮肤关闭、缓存非 JSON、缓存是数组、读 localStorage \
              即抛、悬浮层包五种都不预写且照常 init",
@@ -241,25 +242,25 @@ impl Smoke {
             })
             .await?;
         let classes: Vec<&str> = fresh
-            .get("classes")
+            .prop("classes")
             .items()
             .iter()
-            .filter_map(J::as_str)
+            .filter_map(Value::as_str)
             .collect();
         let logs_classes: Vec<&str> = fresh
-            .get("logsClasses")
+            .prop("logsClasses")
             .items()
             .iter()
-            .filter_map(J::as_str)
+            .filter_map(Value::as_str)
             .collect();
-        let text = fresh.get("text").js_string();
-        let first = fresh.get("firstCalls");
+        let text = fresh.prop("text").js_string();
+        let first = fresh.prop("firstCalls");
         let log_call = first.idx(0);
-        let fresh_ok = !fresh.get("init").truthy()
-            && fresh.get("role").as_str() == Some("alert")
+        let fresh_ok = !fresh.prop("init").truthy()
+            && fresh.prop("role").as_str() == Some("alert")
             && classes.contains(&"fatal-banner")
             && !classes.contains(&"hidden")
-            && fresh.get("position").as_str() == Some("fixed")
+            && fresh.prop("position").as_str() == Some("fixed")
             && text.contains("HearthMate failed to start: glue 404 not found. Restart the app")
             && text.contains("HearthMate 界面启动失败，请重启应用")
             && first.items().len() == 1
@@ -270,44 +271,46 @@ impl Smoke {
                 .at(&["payload", "message"])
                 .js_string()
                 .starts_with("[hm-ui] boot: glue 404 not found")
-            && fresh.get("logsInBanner").truthy()
+            && fresh.prop("logsInBanner").truthy()
             && logs_classes.contains(&"btn")
             && logs_classes.contains(&"secondary")
             && fresh
-                .get("logsText")
+                .prop("logsText")
                 .js_string()
                 .contains("Open logs folder")
-            && fresh.get("logsText").js_string().contains("打开日志目录")
-            && fresh.get("afterClick").to_compact() == r#"[["open_app_dir",{"kind":"logs"}]]"#
-            && *fresh.get("hiddenAfter") == J::Bool(false)
-            && fresh.get("logsCount").num() == 1.0
-            && fresh.get("note").js_string().contains("无法打开日志目录");
+            && fresh.prop("logsText").js_string().contains("打开日志目录")
+            && fresh.prop("afterClick").to_compact() == r#"[["open_app_dir",{"kind":"logs"}]]"#
+            && *fresh.prop("hiddenAfter") == Value::Bool(false)
+            && fresh.prop("logsCount").num() == 1.0
+            && fresh.prop("note").js_string().contains("无法打开日志目录");
 
         // ② 隐藏的静态横幅：复用，文案写进 #fatal-banner-text，摘掉 hidden，钮挂在它里面
         let reused = self
             .failing_boot(&static_banner("", true), true, false)
             .await?;
-        let reused_ok = reused.get("banners").num() == 1.0
-            && *reused.get("hidden") == J::Bool(false)
+        let reused_ok = reused.prop("banners").num() == 1.0
+            && *reused.prop("hidden") == Value::Bool(false)
             && reused
-                .get("text")
+                .prop("text")
                 .js_string()
                 .contains("HearthMate failed to start")
-            && reused.get("logsInBanner").truthy();
+            && reused.prop("logsInBanner").truthy();
 
         // ③ wasm 的 panic 兜底已挂出可见横幅：只补日志、不覆盖、不加钮
         let kept = self
             .failing_boot(&static_banner("Unexpected error: boom", false), true, false)
             .await?;
-        let kept_ok = kept.get("text").as_str() == Some("Unexpected error: boom")
-            && kept.get("calls").to_compact() == r#"["renderer_log"]"#
-            && !kept.get("logs").truthy();
+        let kept_ok = kept.prop("text").as_str() == Some("Unexpected error: boom")
+            && kept.prop("calls").to_compact() == r#"["renderer_log"]"#
+            && !kept.prop("logs").truthy();
 
         // ④ 没有 Tauri 宿主 / 悬浮层包：横幅照写，不加「打开日志目录」「导出诊断」
         let no_host = self.failing_boot("", false, false).await?;
         let overlay = self.failing_boot("", true, true).await?;
-        let bare_ok = |r: &J| {
-            *r.get("hidden") == J::Bool(false) && !r.get("logs").truthy() && !r.get("diag").truthy()
+        let bare_ok = |r: &Value| {
+            *r.prop("hidden") == Value::Bool(false)
+                && !r.prop("logs").truthy()
+                && !r.prop("diag").truthy()
         };
         let no_host_ok = bare_ok(&no_host);
         let overlay_ok = bare_ok(&overlay);
@@ -341,31 +344,31 @@ impl Smoke {
                 tab.eval(U7_SCRIPT).await
             })
             .await?;
-        let note_saved = got.get("noteSaved").js_string();
-        let refused = got.get("noteRefused").js_string();
+        let note_saved = got.prop("noteSaved").js_string();
+        let refused = got.prop("noteRefused").js_string();
         let checks = [
-            ("buttons", !got.get("missing").truthy()),
-            ("diagInBanner", got.get("diagInBanner").truthy()),
-            ("diagFollowsLogs", got.get("diagFollowsLogs").truthy()),
+            ("buttons", !got.prop("missing").truthy()),
+            ("diagInBanner", got.prop("diagInBanner").truthy()),
+            ("diagFollowsLogs", got.prop("diagFollowsLogs").truthy()),
             (
                 "diagClasses",
-                got.get("diagClasses").to_compact().contains("\"btn\"")
+                got.prop("diagClasses").to_compact().contains("\"btn\"")
                     && got
-                        .get("diagClasses")
+                        .prop("diagClasses")
                         .to_compact()
                         .contains("\"secondary\""),
             ),
             (
                 "diagText",
-                got.get("diagText")
+                got.prop("diagText")
                     .js_string()
                     .contains("Export diagnostics")
-                    && got.get("diagText").js_string().contains("导出诊断"),
+                    && got.prop("diagText").js_string().contains("导出诊断"),
             ),
-            ("openOkNoNote", got.get("noteAfterOpenOk").truthy()),
+            ("openOkNoNote", got.prop("noteAfterOpenOk").truthy()),
             (
                 "refusedCalls",
-                got.get("callsAfterRefuse").to_compact() == r#"["open_app_dir","get_about_info"]"#,
+                got.prop("callsAfterRefuse").to_compact() == r#"["open_app_dir","get_about_info"]"#,
             ),
             (
                 "refusedNote",
@@ -373,15 +376,15 @@ impl Smoke {
                     && refused.contains("无法打开日志目录")
                     && refused.contains("C:\\HM\\logs"),
             ),
-            ("noteBeforeLogs", got.get("noteBeforeLogs").truthy()),
+            ("noteBeforeLogs", got.prop("noteBeforeLogs").truthy()),
             (
                 "bridgeGoneNote",
-                got.get("noteBridgeGone").as_str()
+                got.prop("noteBridgeGone").as_str()
                     == Some("Could not open the logs folder. 无法打开日志目录。"),
             ),
             (
                 "exportCall",
-                got.get("lastCall").as_str() == Some("export_diagnostics"),
+                got.prop("lastCall").as_str() == Some("export_diagnostics"),
             ),
             (
                 "savedNote",
@@ -389,29 +392,31 @@ impl Smoke {
             ),
             (
                 "cancelKeepsNote",
-                got.get("noteCancel").js_string().contains("D:\\diag\\hm-1"),
+                got.prop("noteCancel")
+                    .js_string()
+                    .contains("D:\\diag\\hm-1"),
             ),
             (
                 "writeFailNote",
-                got.get("noteWriteFail").as_str()
+                got.prop("noteWriteFail").as_str()
                     == Some("Could not export diagnostics. 导出诊断失败。"),
             ),
             (
                 "rejectedNote",
-                got.get("noteRejected").as_str()
+                got.prop("noteRejected").as_str()
                     == Some("Could not export diagnostics. 导出诊断失败。"),
             ),
-            ("oneNote", got.get("noteCount").num() == 1.0),
-            ("bannerShown", *got.get("hidden") == J::Bool(false)),
+            ("oneNote", got.prop("noteCount").num() == 1.0),
+            ("bannerShown", *got.prop("hidden") == Value::Bool(false)),
         ];
-        let failed: Vec<J> = checks
+        let failed: Vec<Value> = checks
             .iter()
             .filter(|(_, ok)| !ok)
-            .map(|(k, _)| J::from(*k))
+            .map(|(k, _)| json::js(*k))
             .collect();
         Ok(outcome(
             failed.is_empty(),
-            jobj! { "failed" => J::Arr(failed), "got" => got },
+            jobj! { "failed" => Value::Array(failed), "got" => got },
             "「导出诊断」.btn.secondary 紧跟「打开日志目录」；打开成功不提示；回 {ok:false} 时依次调 open_app_dir、get_about_info，\
              短句（双语 + 日志路径）插在按钮之前；桥同步抛且路径取不到只说失败；导出成功给落地目录、取消不改提示、失败 / 拒绝说一句；\
              短句始终一条、横幅不藏",
@@ -454,8 +459,8 @@ impl Smoke {
     /// 起一遍主窗包，写上 `<html>` 的恰是 `primed` 为真的那几项（Rust 一侧是 hm-ui `skin::tests` 的同名向量用例）。
     pub(super) async fn tsp_b05(&self) -> R<Outcome> {
         let vectors = super::scenarios::load_json(&self.repo, BOOT_VECTORS)?;
-        let page = vectors.get("page").clone();
-        let (cache, keys) = skin_cache(vectors.get("skinVars"))?;
+        let page = vectors.prop("page").clone();
+        let (cache, keys) = skin_cache(vectors.prop("skinVars"))?;
         let rules = self
             .with_blank(async |tab: &Tab| {
                 tab.eval(&format!("({PAGE_RULES_JS})({})", page.to_compact()))
@@ -481,10 +486,10 @@ impl Smoke {
             })
             .await?;
         let mut bad: Vec<String> = Vec::new();
-        if let Some(err) = rules.get("error").as_str() {
+        if let Some(err) = rules.prop("error").as_str() {
             bad.push(err.to_owned());
         }
-        let rows = rules.get("rows").items();
+        let rows = rules.prop("rows").items();
         if rows.len() < page.len() {
             bad.push(format!(
                 "选包规则只跑了 {} 条（向量 {} 条）",
@@ -492,13 +497,13 @@ impl Smoke {
                 page.len()
             ));
         }
-        for row in rows.iter().filter(|r| !r.get("ok").truthy()) {
+        for row in rows.iter().filter(|r| !r.prop("ok").truthy()) {
             bad.push(format!("选包规则与向量不符：{}", row.to_compact()));
         }
-        let on: Vec<&str> = written.items().iter().filter_map(J::as_str).collect();
-        for v in vectors.get("skinVars").items() {
-            let key = v.get("key").js_string();
-            let want = v.get("primed").truthy();
+        let on: Vec<&str> = written.items().iter().filter_map(Value::as_str).collect();
+        for v in vectors.prop("skinVars").items() {
+            let key = v.prop("key").js_string();
+            let want = v.prop("primed").truthy();
             if on.contains(&key.as_str()) != want {
                 bad.push(format!(
                     "首屏预写 {key}：{}（向量 primed={want}，{}）",
@@ -507,13 +512,13 @@ impl Smoke {
                     } else {
                         "不该写却写了"
                     },
-                    v.get("note").js_string()
+                    v.prop("note").js_string()
                 ));
             }
         }
         Ok(outcome(
             bad.is_empty(),
-            jobj! { "bad" => J::Arr(bad.into_iter().map(J::from).collect()), "rules" => rules, "written" => written },
+            jobj! { "bad" => Value::Array(bad.into_iter().map(json::js).collect()), "rules" => rules, "written" => written },
             "boot.js <boot-rules> 段逐条跑 boot-vectors.json 的 page 向量（label 经两条取法各跑一遍）：wantsOverlay() 都等于向量的 overlay；\
              skinVars 向量整份种进 hm.skin.vars 起主窗包：写上 <html> 的恰是 primed 为真的项（白名单、200 个 UTF-16 码元上限，含满 emoji 的边界）",
         ))
@@ -620,23 +625,23 @@ const PAGE_RULES_JS: &str = r"(async (vectors) => {
 })";
 
 /// `skinVars` 段 → 种进 `hm.skin.vars` 的对象（`repeat` × `times` 展开成字符串，否则用 `value` 原样）与键表。
-fn skin_cache(vectors: &J) -> R<(J, J)> {
-    let mut cache = J::obj();
+fn skin_cache(vectors: &Value) -> R<(Value, Value)> {
+    let mut cache = jobj! {};
     let mut keys = Vec::new();
     for v in vectors.items() {
-        let key = v.get("key").js_string();
-        let value = match (v.get("repeat").as_str(), v.get("times")) {
-            (Some(unit), J::Num(n)) if *n >= 0.0 => J::from(unit.repeat(*n as usize)),
-            _ => v.get("value").clone(),
+        let key = v.prop("key").js_string();
+        let value = match (v.prop("repeat").as_str(), v.prop("times").as_num().as_ref()) {
+            (Some(unit), Some(n)) if *n >= 0.0 => json::js(unit.repeat(*n as usize)),
+            _ => v.prop("value").clone(),
         };
-        if !cache.get(&key).is_undef() {
+        if !cache.prop(&key).is_undef() {
             return Err(format!("{BOOT_VECTORS} 的 skinVars 键重复：{key}"));
         }
         cache.set(&key, value);
-        keys.push(J::from(key));
+        keys.push(json::js(key));
     }
     if keys.is_empty() {
         return Err(format!("{BOOT_VECTORS} 缺 skinVars 段"));
     }
-    Ok((cache, J::Arr(keys)))
+    Ok((cache, Value::Array(keys)))
 }

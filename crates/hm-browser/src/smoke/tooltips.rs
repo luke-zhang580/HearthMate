@@ -4,7 +4,8 @@ use super::checks::Outcome;
 use super::{scenarios, OpenOpts, Smoke};
 use crate::browser::{Tab, R};
 use crate::jobj;
-use crate::json::J;
+use crate::json::{self, JsExt};
+use serde_json::Value;
 
 impl Smoke {
     pub(super) async fn tooltip_updates(&self) -> R<Outcome> {
@@ -31,13 +32,13 @@ impl Smoke {
                 })
                 .await?;
             let pass = !detail.items().is_empty()
-                && detail.items().iter().all(|row| row.get("pass").truthy());
+                && detail.items().iter().all(|row| row.prop("pass").truthy());
             runs.push(jobj! { "window" => if overlay { "overlay" } else { "main" }, "pass" => pass, "detail" => detail });
         }
         Ok(Outcome {
-            pass: runs.iter().all(|run| run.get("pass").truthy()),
-            detail: J::Arr(runs),
-            expect: J::from(
+            pass: runs.iter().all(|run| run.prop("pass").truthy()),
+            detail: Value::Array(runs),
+            expect: json::js(
                 "主窗中英提示随语言更新；两窗悬停/聚焦期间更新、清空、同任务移开均不恢复旧标题",
             ),
         })

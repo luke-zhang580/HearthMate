@@ -23,7 +23,8 @@ hm-contract = { path = "../hm-contract" }
 chromiumoxide = { version = "=0.9.1", default-features = false }
 futures = "0.3"
 serde = { version = "1", features = ["derive"] }
-serde_json = "=1.0.151"
+# serde_json 开 preserve_order：src/json.rs 靠 Map 的插入序保住注入页面的场景 JSON 与 summary.json 的键序（hm-contract 经根工作区也开了，这里写明，不靠它）。
+serde_json = { version = "=1.0.151", features = ["preserve_order"] }
 tokio = { version = "=1.53.3", features = ["rt-multi-thread", "macros", "time", "fs", "process", "net", "io-util"] }
 
 # 独立工作区的根（同 hm-ui）：lint 口径抄根工作区 [workspace.lints.clippy]（两边改动要同步），本包以

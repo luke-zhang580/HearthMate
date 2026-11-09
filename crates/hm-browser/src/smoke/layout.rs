@@ -14,7 +14,8 @@ use super::checks::Outcome;
 use super::{OpenOpts, Smoke};
 use crate::browser::{Tab, R};
 use crate::jobj;
-use crate::json::J;
+use crate::json::{self, JsExt};
+use serde_json::Value;
 
 /// 切页签（侧栏导航按钮）后稳定。
 async fn goto(tab: &Tab, name: &str) -> R<()> {
@@ -102,13 +103,16 @@ const CLEAR_MSG_JS: &str = "(() => {
     return out;
   })()";
 
-fn outcome(bad: Vec<String>, detail: J, expect: &str) -> Outcome {
+fn outcome(bad: Vec<String>, detail: Value, expect: &str) -> Outcome {
     let mut detail = detail;
-    detail.set("bad", J::Arr(bad.iter().cloned().map(J::from).collect()));
+    detail.set(
+        "bad",
+        Value::Array(bad.iter().cloned().map(json::js).collect()),
+    );
     Outcome {
         pass: bad.is_empty(),
         detail,
-        expect: J::from(expect),
+        expect: json::js(expect),
     }
 }
 
@@ -154,18 +158,23 @@ impl Smoke {
             })
             .await?;
         let mut bad = Vec::new();
-        let names =
-            |r: &J| -> Vec<String> { r.get("sheets").items().iter().map(J::js_string).collect() };
+        let names = |r: &Value| -> Vec<String> {
+            r.prop("sheets")
+                .items()
+                .iter()
+                .map(Value::js_string)
+                .collect()
+        };
         let main_sheets = names(&main);
         if main_sheets != ["tokens.css", "components-main.css", "main.css"] {
             bad.push(format!(
                 "主窗样式表应依次为 tokens / components-main / main，实为 {main_sheets:?}"
             ));
         }
-        if !main.get("host").is_null() {
+        if !main.prop("host").is_null() {
             bad.push(format!(
                 "主窗页不该有 html[data-host]（实为 {}）",
-                main.get("host").to_compact()
+                main.prop("host").to_compact()
             ));
         }
         let overlay_sheets = names(&overlay);
@@ -181,10 +190,10 @@ impl Smoke {
                 "组件层样式串了宿主：主窗 {main_sheets:?} / 悬浮层 {overlay_sheets:?}"
             ));
         }
-        if overlay.get("host").as_str() != Some("overlay") {
+        if overlay.prop("host").as_str() != Some("overlay") {
             bad.push(format!(
                 "悬浮层页 html[data-host] 应为 overlay（实为 {}）",
-                overlay.get("host").to_compact()
+                overlay.prop("host").to_compact()
             ));
         }
         Ok(outcome(
@@ -256,7 +265,7 @@ impl Smoke {
 
 impl Smoke {
     /// 卡组库「我的卡组」两栏（`#tab-decklib > .lib-view > .col-8` 与侧栏 `aside.is-sticky`）的几何与侧栏 position。
-    async fn decklib_columns(&self, w: i64, h: i64) -> R<J> {
+    async fn decklib_columns(&self, w: i64, h: i64) -> R<Value> {
         self.with_page(
             "decklib-long",
             OpenOpts::main(w, h, "zh-CN"),
@@ -499,7 +508,7 @@ impl Smoke {
     /// 不认 subgrid 时的条形退路列宽在 Chromium 里量不到，那一半仍按样式表原文留在 `layout_locks.rs`。
     pub(super) async fn layout_pages(&self) -> R<Outcome> {
         let mut bad = Vec::new();
-        let mut detail = J::obj();
+        let mut detail = jobj! {};
         for (w, h) in [(1000_i64, 700_i64), (820, 600)] {
             let deck = self
                 .with_page("modal", OpenOpts::main(w, h, "zh-CN"), async |tab: &Tab| {
@@ -559,9 +568,9 @@ impl Smoke {
             )
             .await?;
         judge_decklib(&mut bad, &decklib);
-        judge_toast(&mut bad, decklib.get("toast"));
-        judge_builder_search(&mut bad, decklib.get("builderSearch"));
-        judge_builder_rows(&mut bad, decklib.get("builderRows"));
+        judge_toast(&mut bad, decklib.prop("toast"));
+        judge_builder_search(&mut bad, decklib.prop("builderSearch"));
+        judge_builder_rows(&mut bad, decklib.prop("builderRows"));
         detail.set("decklib1000", decklib);
         let seg_help = self
             .with_page(
@@ -648,26 +657,26 @@ impl Smoke {
 }
 
 /// 两列页：宽档并排 + 侧栏粘顶；窄档侧栏在主栏下方 + 不粘顶。
-fn judge_columns(bad: &mut Vec<String>, tag: &str, r: &J, wide: bool, breakpoint: f64) {
-    let (main, side) = (r.get("main"), r.get("side"));
+fn judge_columns(bad: &mut Vec<String>, tag: &str, r: &Value, wide: bool, breakpoint: f64) {
+    let (main, side) = (r.prop("main"), r.prop("side"));
     if main.is_nullish() || side.is_nullish() {
         bad.push(format!("{tag}：主栏 / 侧栏没挂出：{}", r.to_compact()));
         return;
     }
-    let container = r.get("container").num();
+    let container = r.prop("container").num();
     if wide != (container >= breakpoint) {
         bad.push(format!("{tag}：#content 宽 {container} 不在预期断点档"));
     }
-    let beside = side.get("l").num() >= main.get("r").num() - 1.0
-        && (side.get("t").num() - main.get("t").num()).abs() <= 2.0;
-    let below = side.get("t").num() >= main.get("b").num() - 1.0;
-    let pos = r.get("sidePos").as_str().unwrap_or_default();
-    if wide && (!beside || pos != "sticky" || !stick_top_ok(r.get("sideTop"))) {
+    let beside = side.prop("l").num() >= main.prop("r").num() - 1.0
+        && (side.prop("t").num() - main.prop("t").num()).abs() <= 2.0;
+    let below = side.prop("t").num() >= main.prop("b").num() - 1.0;
+    let pos = r.prop("sidePos").as_str().unwrap_or_default();
+    if wide && (!beside || pos != "sticky" || !stick_top_ok(r.prop("sideTop"))) {
         bad.push(format!(
             "{tag}：应两列并排且侧栏粘顶（top = 页头高 + 页签间距）：main={} side={} position={pos} top={}",
             main.to_compact(),
             side.to_compact(),
-            r.get("sideTop").to_compact()
+            r.prop("sideTop").to_compact()
         ));
     }
     if !wide && (!below || pos != "static") {
@@ -680,30 +689,30 @@ fn judge_columns(bad: &mut Vec<String>, tag: &str, r: &J, wide: bool, breakpoint
 }
 
 /// 引导卡的两句模式说明：上下两行排开、说明块贴卡片内容区右缘、每一行文字的右端都贴说明块右缘（右对齐）。
-fn judge_seg_help(bad: &mut Vec<String>, r: &J) {
-    let ps = r.get("ps").items();
-    if !r.get("shown").truthy() || ps.len() != 2 {
+fn judge_seg_help(bad: &mut Vec<String>, r: &Value) {
+    let ps = r.prop("ps").items();
+    if !r.prop("shown").truthy() || ps.len() != 2 {
         bad.push(format!("引导卡的两句模式说明没挂出：{}", r.to_compact()));
         return;
     }
-    let help_r = r.get("help").get("r").num();
-    if ps[1].get("t").num() < ps[0].get("b").num() - 0.5 {
+    let help_r = r.prop("help").prop("r").num();
+    if ps[1].prop("t").num() < ps[0].prop("b").num() - 0.5 {
         bad.push(format!(
             "引导卡两句说明应上下排开：{}",
-            r.get("ps").to_compact()
+            r.prop("ps").to_compact()
         ));
     }
-    if (help_r - r.get("innerR").num()).abs() > 1.0 {
+    if (help_r - r.prop("innerR").num()).abs() > 1.0 {
         bad.push(format!(
             "引导卡说明块应贴卡片内容区右缘：说明右缘 {help_r} / 内容区右缘 {}",
-            r.get("innerR").num()
+            r.prop("innerR").num()
         ));
     }
     let off: Vec<f64> = r
-        .get("lineRights")
+        .prop("lineRights")
         .items()
         .iter()
-        .flat_map(|p| p.items().iter().map(J::num).collect::<Vec<_>>())
+        .flat_map(|p| p.items().iter().map(Value::num).collect::<Vec<_>>())
         .filter(|x| (x - help_r).abs() > 1.5)
         .collect();
     if !off.is_empty() {
@@ -753,7 +762,7 @@ const BUILDER_ROW_FOCUS_JS: &str = "(() => {
   })()";
 
 /// 组卡器搜卡（关键词两个字过门槛，200 ms 防抖）→ 量第一枚结果行，指针移上去量悬停底色，再给键盘焦点量描边。
-async fn builder_rows(tab: &Tab) -> R<J> {
+async fn builder_rows(tab: &Tab) -> R<Value> {
     tab.eval(
         "(() => { const s = document.getElementById('builder-search'); s.value = '火球'; \
          s.dispatchEvent(new Event('input', { bubbles: true })); return true; })()",
@@ -766,10 +775,10 @@ async fn builder_rows(tab: &Tab) -> R<J> {
     .await
     .map_err(|e| format!("{e}（组卡器搜索回包未生成结果行）"))?;
     let base = tab.eval(BUILDER_ROW_JS).await?;
-    let r = base.get("rect");
+    let r = base.prop("rect");
     let (x, y) = (
-        r.get("l").num() + r.get("w").num() / 2.0,
-        r.get("t").num() + r.get("h").num() / 2.0,
+        r.prop("l").num() + r.prop("w").num() / 2.0,
+        r.prop("t").num() + r.prop("h").num() / 2.0,
     );
     super::wovl::mouse(tab, "mouseMoved", x, y, 0).await?;
     tab.settle(150).await?;
@@ -791,19 +800,19 @@ async fn builder_rows(tab: &Tab) -> R<J> {
 }
 
 /// 组卡器结果行：原生按钮外观去掉、底色 = surface-1，悬停换 surface-hover，键盘焦点 2px 实线强调色描边。
-fn judge_builder_rows(bad: &mut Vec<String>, r: &J) {
-    for (tag, row) in [("results", r), ("list", r.get("list"))] {
+fn judge_builder_rows(bad: &mut Vec<String>, r: &Value) {
+    for (tag, row) in [("results", r), ("list", r.prop("list"))] {
         if row.is_nullish()
-            || row.get("missing").truthy()
-            || row.get("appearance").as_str() != Some("none")
-            || row.get("bg") != row.get("surface1")
-            || row.get("color") != row.get("text")
-            || row.get("borderColor") != row.get("line")
-            || row.get("borderWidth").as_str() != Some("1px")
-            || row.get("borderStyle").as_str() != Some("solid")
-            || row.get("radius") != row.get("wantRadius")
-            || row.get("font").items().len() != 5
-            || row.get("font") != row.get("parentFont")
+            || row.prop("missing").truthy()
+            || row.prop("appearance").as_str() != Some("none")
+            || !row.prop("bg").same(row.prop("surface1"))
+            || !row.prop("color").same(row.prop("text"))
+            || !row.prop("borderColor").same(row.prop("line"))
+            || row.prop("borderWidth").as_str() != Some("1px")
+            || row.prop("borderStyle").as_str() != Some("solid")
+            || !row.prop("radius").same(row.prop("wantRadius"))
+            || row.prop("font").items().len() != 5
+            || !row.prop("font").same(row.prop("parentFont"))
         {
             bad.push(format!(
                 "组卡器 {tag} 行皮肤 / 字体继承不符：{}",
@@ -812,40 +821,40 @@ fn judge_builder_rows(bad: &mut Vec<String>, r: &J) {
         }
     }
 
-    if r.get("missing").truthy() {
+    if r.prop("missing").truthy() {
         bad.push("组卡器搜不出结果行".to_owned());
         return;
     }
-    if r.get("appearance").as_str() != Some("none") {
+    if r.prop("appearance").as_str() != Some("none") {
         bad.push(format!(
             "组卡器结果行应去掉原生按钮外观：appearance={}",
-            r.get("appearance").to_compact()
+            r.prop("appearance").to_compact()
         ));
     }
-    if r.get("bg") != r.get("surface1") {
+    if !r.prop("bg").same(r.prop("surface1")) {
         bad.push(format!(
             "组卡器结果行底色应为 surface-1：{} / {}",
-            r.get("bg").to_compact(),
-            r.get("surface1").to_compact()
+            r.prop("bg").to_compact(),
+            r.prop("surface1").to_compact()
         ));
     }
-    if r.get("hoverBg") != r.get("hover") {
+    if !r.prop("hoverBg").same(r.prop("hover")) {
         bad.push(format!(
             "组卡器结果行悬停应换 surface-hover：{} / {}",
-            r.get("hoverBg").to_compact(),
-            r.get("hover").to_compact()
+            r.prop("hoverBg").to_compact(),
+            r.prop("hover").to_compact()
         ));
     }
-    let f = r.get("focus");
-    if !f.get("visible").truthy()
-        || f.get("style").as_str() != Some("solid")
-        || f.get("width").as_str() != Some("2px")
-        || f.get("color") != r.get("accent")
+    let f = r.prop("focus");
+    if !f.prop("visible").truthy()
+        || f.prop("style").as_str() != Some("solid")
+        || f.prop("width").as_str() != Some("2px")
+        || !f.prop("color").same(r.prop("accent"))
     {
         bad.push(format!(
             "组卡器结果行键盘焦点应有 2px 强调色实线描边：{} / 强调色 {}",
             f.to_compact(),
-            r.get("accent").to_compact()
+            r.prop("accent").to_compact()
         ));
     }
 }
@@ -862,30 +871,30 @@ const PLACE_WALL_JS: &str = "(() => {
   })()";
 
 /// 名次墙：全落一档时那根满格柱的计算高 = 写定的高（不被压缩），柱与标签都在墙内，墙不溢出。
-fn judge_place_wall(bad: &mut Vec<String>, r: &J) {
+fn judge_place_wall(bad: &mut Vec<String>, r: &Value) {
     let walls = r.items();
     if walls.is_empty() {
         bad.push("战棋视图没挂出名次墙".to_owned());
         return;
     }
     for w in walls {
-        let wall = w.get("wall");
-        let cols = w.get("cols").items();
+        let wall = w.prop("wall");
+        let cols = w.prop("cols").items();
         let full = cols
             .iter()
-            .max_by(|a, b| a.get("set").num().total_cmp(&b.get("set").num()));
+            .max_by(|a, b| a.prop("set").num().total_cmp(&b.prop("set").num()));
         let Some(full) = full else {
             bad.push(format!("名次墙没有柱：{}", w.to_compact()));
             continue;
         };
-        let inside = |b: &J| {
-            b.get("t").num() >= wall.get("t").num() - 0.5
-                && b.get("b").num() <= wall.get("b").num() + 0.5
+        let inside = |b: &Value| {
+            b.prop("t").num() >= wall.prop("t").num() - 0.5
+                && b.prop("b").num() <= wall.prop("b").num() + 0.5
         };
-        if (full.get("got").num() - full.get("set").num()).abs() > 0.5
-            || !inside(full.get("bar"))
-            || !inside(full.get("label"))
-            || w.get("overflow").num() > 0.5
+        if (full.prop("got").num() - full.prop("set").num()).abs() > 0.5
+            || !inside(full.prop("bar"))
+            || !inside(full.prop("label"))
+            || w.prop("overflow").num() > 0.5
         {
             bad.push(format!(
                 "名次墙满格柱应完整可见、不被压缩或裁切：{}",
@@ -896,8 +905,8 @@ fn judge_place_wall(bad: &mut Vec<String>, r: &J) {
 }
 
 /// 卡组页：元信息 chip 间距 / 居中，卡组行插图铺满与淡出宽。
-fn judge_deck_rows(bad: &mut Vec<String>, r: &J) {
-    let chips = r.get("chips").items();
+fn judge_deck_rows(bad: &mut Vec<String>, r: &Value) {
+    let chips = r.prop("chips").items();
     if chips.len() < 2 {
         bad.push(format!(
             "卡组元信息区只有 {} 枚 chip（场景不成立）",
@@ -905,8 +914,8 @@ fn judge_deck_rows(bad: &mut Vec<String>, r: &J) {
         ));
     }
     for pair in chips.windows(2) {
-        let gap = pair[1].get("l").num() - pair[0].get("r").num();
-        let mid = |c: &J| c.get("t").num() + c.get("h").num() / 2.0;
+        let gap = pair[1].prop("l").num() - pair[0].prop("r").num();
+        let mid = |c: &Value| c.prop("t").num() + c.prop("h").num() / 2.0;
         if gap < 2.0 || (mid(&pair[0]) - mid(&pair[1])).abs() > 1.5 {
             bad.push(format!(
                 "卡组元信息相邻 chip 间距 {gap} / 不垂直居中：{} {}",
@@ -915,11 +924,11 @@ fn judge_deck_rows(bad: &mut Vec<String>, r: &J) {
             ));
         }
     }
-    let row = r.get("row");
+    let row = r.prop("row");
     if row.is_nullish() {
         bad.push("卡组页没有卡组行（场景不成立）".to_owned());
-    } else if row.get("size").as_str() != Some("cover")
-        || !near(row.get("artW"), row.get("w").num(), 1.0)
+    } else if row.prop("size").as_str() != Some("cover")
+        || !near(row.prop("artW"), row.prop("w").num(), 1.0)
     {
         bad.push(format!(
             "主窗卡组行插图应 cover 铺满、淡出宽 = 行宽：{}",
@@ -929,24 +938,24 @@ fn judge_deck_rows(bad: &mut Vec<String>, r: &J) {
 }
 
 /// 卡组库：展开行随内容长高、职业方块顶对齐；缺节点 / 缺数值一律判红。
-fn judge_decklib(bad: &mut Vec<String>, r: &J) {
-    let e = r.get("expand");
-    if e.get("missing").truthy() || e.get("form").is_nullish() {
+fn judge_decklib(bad: &mut Vec<String>, r: &Value) {
+    let e = r.prop("expand");
+    if e.prop("missing").truthy() || e.prop("form").is_nullish() {
         bad.push(format!("卡组库：没能展开编辑表单：{}", e.to_compact()));
         return;
     }
-    let (item, body, bar) = (e.get("item"), e.get("body"), e.get("bar"));
+    let (item, body, bar) = (e.prop("item"), e.prop("body"), e.prop("bar"));
     let measured = [
-        item.get("h"),
-        body.get("h"),
-        body.get("t"),
-        bar.get("t"),
+        item.prop("h"),
+        body.prop("h"),
+        body.prop("t"),
+        bar.prop("t"),
         e.at(&["before", "h"]),
-        e.get("clip"),
+        e.prop("clip"),
     ];
     if measured
         .iter()
-        .any(|v| !matches!(v, J::Num(n) if n.is_finite()))
+        .any(|v| !matches!(v.as_num().as_ref(), Some(n) if n.is_finite()))
     {
         bad.push(format!(
             "卡组库：展开行 / 正文 / 职业方块没量全：{}",
@@ -954,24 +963,24 @@ fn judge_decklib(bad: &mut Vec<String>, r: &J) {
         ));
         return;
     }
-    if !e.get("expanded").truthy()
-        || e.get("clip").num() > 1.0
-        || item.get("h").num() < body.get("h").num() - 0.5
-        || item.get("h").num() <= e.at(&["before", "h"]).num() + 20.0
+    if !e.prop("expanded").truthy()
+        || e.prop("clip").num() > 1.0
+        || item.prop("h").num() < body.prop("h").num() - 0.5
+        || item.prop("h").num() <= e.at(&["before", "h"]).num() + 20.0
     {
         bad.push(format!(
             "卡组库展开行没随内容长高 / 被裁 / 没挂 is-expanded：{}",
             e.to_compact()
         ));
     }
-    if e.get("minH").as_str() != Some("56px") || e.at(&["before", "h"]).num() < 55.5 {
+    if e.prop("minH").as_str() != Some("56px") || e.at(&["before", "h"]).num() < 55.5 {
         bad.push(format!(
             "卡组库行高下限应为 56px：min-height={} 收起时高 {}",
-            e.get("minH").to_compact(),
+            e.prop("minH").to_compact(),
             e.at(&["before", "h"]).to_compact()
         ));
     }
-    if (bar.get("t").num() - body.get("t").num()).abs() > 2.0 {
+    if (bar.prop("t").num() - body.prop("t").num()).abs() > 2.0 {
         bad.push(format!(
             "卡组库展开行的职业方块没顶对齐：bar={} body={}",
             bar.to_compact(),
@@ -981,14 +990,14 @@ fn judge_decklib(bad: &mut Vec<String>, r: &J) {
 }
 
 /// toast 正文写长路径：折行、不越出 toast、toast 无横向溢出。
-fn judge_toast(bad: &mut Vec<String>, t: &J) {
-    if !t.get("missing").is_nullish() {
+fn judge_toast(bad: &mut Vec<String>, t: &Value) {
+    if !t.prop("missing").is_nullish() {
         bad.push(format!("没弹出 toast（场景不成立）：{}", t.to_compact()));
         return;
     }
-    if t.get("txtR").num() > t.get("toastR").num() + 0.5
-        || t.get("txtH").num() < t.get("lh").num() * 1.5
-        || t.get("overflow").num() > 1.0
+    if t.prop("txtR").num() > t.prop("toastR").num() + 0.5
+        || t.prop("txtH").num() < t.prop("lh").num() * 1.5
+        || t.prop("overflow").num() > 1.0
     {
         bad.push(format!(
             "toast 正文写无空格长路径后没折行 / 越出 toast：{}",
@@ -998,35 +1007,35 @@ fn judge_toast(bad: &mut Vec<String>, t: &J) {
 }
 
 /// 组卡器搜索框：两框都真聚焦上，底色同导入卡组码框、聚焦换上与它相同的焦点样式；根元素 color-scheme 深色。
-fn judge_builder_search(bad: &mut Vec<String>, s: &J) {
-    if !s.get("missing").is_nullish() {
+fn judge_builder_search(bad: &mut Vec<String>, s: &Value) {
+    if !s.prop("missing").is_nullish() {
         bad.push(format!(
             "组卡器搜索框没挂出（场景不成立）：{}",
             s.to_compact()
         ));
         return;
     }
-    if !s.get("searchActive").truthy() || !s.get("textActive").truthy() {
+    if !s.prop("searchActive").truthy() || !s.prop("textActive").truthy() {
         bad.push(format!(
             "组卡器搜索框 / 导入卡组码框 focus() 后没成为 activeElement（不能拿未聚焦样式作对照）：search={} text={}",
-            s.get("searchActive").to_compact(),
-            s.get("textActive").to_compact()
+            s.prop("searchActive").to_compact(),
+            s.prop("textActive").to_compact()
         ));
         return;
     }
-    let (before, plain, focused) = (s.get("before"), s.get("plain"), s.get("focused"));
-    if before.get("bg") != plain.get("bg") {
+    let (before, plain, focused) = (s.prop("before"), s.prop("plain"), s.prop("focused"));
+    if !before.prop("bg").same(plain.prop("bg")) {
         bad.push(format!(
             "组卡器搜索框没吃到皮肤输入框底色：search={} text={}",
-            before.get("bg").to_compact(),
-            plain.get("bg").to_compact()
+            before.prop("bg").to_compact(),
+            plain.prop("bg").to_compact()
         ));
     }
-    let plain_focused = s.get("plainFocused");
+    let plain_focused = s.prop("plainFocused");
     if before.to_compact() == focused.to_compact()
-        || focused.get("border") != plain_focused.get("border")
-        || focused.get("shadow") != plain_focused.get("shadow")
-        || focused.get("outline") != plain_focused.get("outline")
+        || !focused.prop("border").same(plain_focused.prop("border"))
+        || !focused.prop("shadow").same(plain_focused.prop("shadow"))
+        || !focused.prop("outline").same(plain_focused.prop("outline"))
     {
         bad.push(format!(
             "组卡器搜索框聚焦应换上与普通文本框聚焦相同的焦点样式：search={} text={}",
@@ -1034,25 +1043,29 @@ fn judge_builder_search(bad: &mut Vec<String>, s: &J) {
             plain_focused.to_compact()
         ));
     }
-    if !s.get("scheme").as_str().is_some_and(|v| v.contains("dark")) {
+    if !s
+        .prop("scheme")
+        .as_str()
+        .is_some_and(|v| v.contains("dark"))
+    {
         bad.push(format!(
             "主窗根元素 color-scheme 不是 dark：{}",
-            s.get("scheme").to_compact()
+            s.prop("scheme").to_compact()
         ));
     }
 }
 
 /// 战绩筛选条与行焦点环。
-fn judge_matches(bad: &mut Vec<String>, r: &J) {
-    let f = r.get("filters");
-    if !f.get("missing").is_nullish() || !f.get("opened").truthy() {
+fn judge_matches(bad: &mut Vec<String>, r: &Value) {
+    let f = r.prop("filters");
+    if !f.prop("missing").is_nullish() || !f.prop("opened").truthy() {
         bad.push(format!(
             "战绩筛选条没能展开「更多筛选」（场景不成立）：{}",
             f.to_compact()
         ));
         return;
     }
-    let selects: Vec<f64> = f.get("selects").items().iter().map(J::num).collect();
+    let selects: Vec<f64> = f.prop("selects").items().iter().map(Value::num).collect();
     if selects.is_empty() {
         bad.push("战绩筛选条没有下拉（场景不成立）".to_owned());
     }
@@ -1061,13 +1074,13 @@ fn judge_matches(bad: &mut Vec<String>, r: &J) {
             "战绩筛选下拉宽应在 120–200 且按内容放宽：{selects:?}"
         ));
     }
-    if !near(f.get("longW"), 200.0, 0.5) {
+    if !near(f.prop("longW"), 200.0, 0.5) {
         bad.push(format!(
             "战绩筛选下拉换上超长选项后应停在上限 200：{}",
-            f.get("longW").to_compact()
+            f.prop("longW").to_compact()
         ));
     }
-    let search = f.get("search").items();
+    let search = f.prop("search").items();
     if search.len() < 2 {
         bad.push(format!(
             "展开后只量到 {} 枚文字筛选框（对手名 / 备注两枚，场景不成立）",
@@ -1075,11 +1088,11 @@ fn judge_matches(bad: &mut Vec<String>, r: &J) {
         ));
     }
     for s in search {
-        let w = s.get("w").num();
-        if s.get("mb").as_str() != Some("0px")
-            || !near(s.get("h"), s.get("autoH").num(), 0.5)
-            || s.get("minW").as_str() != Some("140px")
-            || s.get("maxW").as_str() != Some("220px")
+        let w = s.prop("w").num();
+        if s.prop("mb").as_str() != Some("0px")
+            || !near(s.prop("h"), s.prop("autoH").num(), 0.5)
+            || s.prop("minW").as_str() != Some("140px")
+            || s.prop("maxW").as_str() != Some("220px")
             || !(139.5..=220.5).contains(&w)
         {
             bad.push(format!(
@@ -1088,21 +1101,21 @@ fn judge_matches(bad: &mut Vec<String>, r: &J) {
             ));
         }
     }
-    let ring = r.get("ring");
-    let inset = |s: &J, part: &str| s.as_str().is_some_and(|v| v.contains(part));
-    let tb = |s: &J| inset(s, "0px 2px 0px 0px inset") && inset(s, "0px -2px 0px 0px inset");
-    let accent = ring.get("accent").js_string();
-    if ring.get("missing").truthy()
-        || !ring.get("focusVisible").truthy()
-        || ring.get("outline").as_str() != Some("none")
-        || !tb(ring.get("mid"))
-        || !tb(ring.get("first"))
-        || !inset(ring.get("first"), " 2px 0px 0px 0px inset")
-        || !inset(ring.get("last"), "-2px 0px 0px 0px inset")
+    let ring = r.prop("ring");
+    let inset = |s: &Value, part: &str| s.as_str().is_some_and(|v| v.contains(part));
+    let tb = |s: &Value| inset(s, "0px 2px 0px 0px inset") && inset(s, "0px -2px 0px 0px inset");
+    let accent = ring.prop("accent").js_string();
+    if ring.prop("missing").truthy()
+        || !ring.prop("focusVisible").truthy()
+        || ring.prop("outline").as_str() != Some("none")
+        || !tb(ring.prop("mid"))
+        || !tb(ring.prop("first"))
+        || !inset(ring.prop("first"), " 2px 0px 0px 0px inset")
+        || !inset(ring.prop("last"), "-2px 0px 0px 0px inset")
         || accent.is_empty()
         || ["first", "mid", "last"]
             .iter()
-            .any(|k| !inset(ring.get(k), &accent))
+            .any(|k| !inset(ring.prop(k), &accent))
     {
         bad.push(format!(
             "战绩行焦点环应画在格内（强调色 inset 上下边、首尾格补左右边）、行不画 outline：{}",
@@ -1112,21 +1125,21 @@ fn judge_matches(bad: &mut Vec<String>, r: &J) {
 }
 
 /// 条形统计：页面实际宽与 211px 两档都要轨道列线一致、宽 ≥32、数值不压轨道、无横向溢出，非条形子项独占一整行。
-fn judge_bars(bad: &mut Vec<String>, r: &J) {
-    if r.get("missing").truthy() {
+fn judge_bars(bad: &mut Vec<String>, r: &Value) {
+    if r.prop("missing").truthy() {
         bad.push(format!("「按职业」条形统计不足 3 行：{}", r.to_compact()));
         return;
     }
-    for (tag, m) in [("实际宽", r.get("natural")), ("211px", r.get("narrow"))] {
-        let rows = m.get("rows").items();
+    for (tag, m) in [("实际宽", r.prop("natural")), ("211px", r.prop("narrow"))] {
+        let rows = m.prop("rows").items();
         let Some(first) = rows.first() else {
             bad.push(format!("条形统计（{tag}）没量到行：{}", m.to_compact()));
             continue;
         };
         for row in rows {
-            if !near(row.get("trackL"), first.get("trackL").num(), 0.5)
-                || !near(row.get("trackW"), first.get("trackW").num(), 0.5)
-                || !near(row.get("valueR"), first.get("valueR").num(), 0.5)
+            if !near(row.prop("trackL"), first.prop("trackL").num(), 0.5)
+                || !near(row.prop("trackW"), first.prop("trackW").num(), 0.5)
+                || !near(row.prop("valueR"), first.prop("valueR").num(), 0.5)
             {
                 bad.push(format!(
                     "条形统计（{tag}）各行列线不齐：{} vs {}",
@@ -1136,62 +1149,62 @@ fn judge_bars(bad: &mut Vec<String>, r: &J) {
                 break;
             }
         }
-        if !matches!(first.get("trackW"), J::Num(w) if *w >= 31.5)
+        if !matches!(first.prop("trackW").as_num().as_ref(), Some(w) if *w >= 31.5)
             || rows
                 .iter()
-                .any(|row| !matches!(row.get("gap"), J::Num(g) if *g >= 0.0))
+                .any(|row| !matches!(row.prop("gap").as_num().as_ref(), Some(g) if *g >= 0.0))
         {
             bad.push(format!(
                 "条形统计（{tag}）写四位数战绩后轨道被压到 32px 以下 / 数值压进轨道：{}",
-                m.get("rows").to_compact()
+                m.prop("rows").to_compact()
             ));
         }
-        if !matches!(m.get("overflow"), J::Num(v) if *v <= 1.0)
-            || !matches!(m.get("hostOverflow"), J::Num(v) if *v <= 1.0)
+        if !matches!(m.prop("overflow").as_num().as_ref(), Some(v) if *v <= 1.0)
+            || !matches!(m.prop("hostOverflow").as_num().as_ref(), Some(v) if *v <= 1.0)
         {
             bad.push(format!(
                 "条形统计（{tag}）写四位数战绩后横向溢出：{} / {}",
-                m.get("overflow").to_compact(),
-                m.get("hostOverflow").to_compact()
+                m.prop("overflow").to_compact(),
+                m.prop("hostOverflow").to_compact()
             ));
         }
-        if !near(m.get("noteW"), m.get("hostW").num(), 1.0) || !m.get("noteAbove").truthy() {
+        if !near(m.prop("noteW"), m.prop("hostW").num(), 1.0) || !m.prop("noteAbove").truthy() {
             bad.push(format!(
                 "条形统计（{tag}）的非条形子项没独占一整行：宽 {} / 容器内宽 {}",
-                m.get("noteW").to_compact(),
-                m.get("hostW").to_compact()
+                m.prop("noteW").to_compact(),
+                m.prop("hostW").to_compact()
             ));
         }
     }
 }
 
-fn near(a: &J, b: f64, eps: f64) -> bool {
-    matches!(a, J::Num(n) if (*n - b).abs() <= eps)
+fn near(a: &Value, b: f64, eps: f64) -> bool {
+    matches!(a.as_num().as_ref(), Some(n) if (*n - b).abs() <= eps)
 }
 
 /// `__lyStickTop` 的结果：两个数都量到、相差不过半像素。
-fn stick_top_ok(t: &J) -> bool {
-    matches!(t.get("want"), J::Num(want) if near(t.get("got"), *want, 0.5))
+fn stick_top_ok(t: &Value) -> bool {
+    matches!(t.prop("want").as_num().as_ref(), Some(want) if near(t.prop("got"), *want, 0.5))
 }
 
 /// 专家模式 1000×700：两列、粘顶、窄宽档的行、行高、输入框对齐、行内结果折行。
-fn judge_settings_wide(bad: &mut Vec<String>, r: &J) {
-    let grid = r.get("grid");
-    if grid.get("missing").truthy() {
+fn judge_settings_wide(bad: &mut Vec<String>, r: &Value) {
+    let grid = r.prop("grid");
+    if grid.prop("missing").truthy() {
         bad.push(format!("1000：设置页没挂出：{}", grid.to_compact()));
         return;
     }
-    let (nav, card) = (grid.get("nav"), grid.get("card"));
-    if grid.get("container").num() < 780.0 {
+    let (nav, card) = (grid.prop("nav"), grid.prop("card"));
+    if grid.prop("container").num() < 780.0 {
         bad.push(format!(
             "1000：#content 宽 {} < 780，场景不在两列档",
-            grid.get("container").to_compact()
+            grid.prop("container").to_compact()
         ));
     }
-    if !grid.get("navShown").truthy()
-        || nav.get("r").num() > card.get("l").num() + 1.0
-        || (nav.get("t").num() - card.get("t").num()).abs() > 2.0
-        || !(160.0..=176.0).contains(&nav.get("w").num())
+    if !grid.prop("navShown").truthy()
+        || nav.prop("r").num() > card.prop("l").num() + 1.0
+        || (nav.prop("t").num() - card.prop("t").num()).abs() > 2.0
+        || !(160.0..=176.0).contains(&nav.prop("w").num())
     {
         bad.push(format!(
             "1000：导航与设置卡不是「约 168px + 正文」两列并排：nav={} card={}",
@@ -1199,43 +1212,43 @@ fn judge_settings_wide(bad: &mut Vec<String>, r: &J) {
             card.to_compact()
         ));
     }
-    let stick = r.get("stick");
-    let moved = stick.get("before").num() - stick.get("after").num();
-    if grid.get("navPos").as_str() != Some("sticky")
-        || !stick_top_ok(grid.get("navTop"))
-        || !matches!(stick.get("scrolled"), J::Num(s) if *s >= 300.0)
-        || !matches!(stick.get("after"), J::Num(_))
-        || moved > stick.get("scrolled").num() - 100.0
+    let stick = r.prop("stick");
+    let moved = stick.prop("before").num() - stick.prop("after").num();
+    if grid.prop("navPos").as_str() != Some("sticky")
+        || !stick_top_ok(grid.prop("navTop"))
+        || !matches!(stick.prop("scrolled").as_num().as_ref(), Some(s) if *s >= 300.0)
+        || stick.prop("after").as_num().is_none()
+        || moved > stick.prop("scrolled").num() - 100.0
     {
         bad.push(format!(
             "1000：导航没有粘顶（position={}，top={}，滚动 {} 顶边移动 {moved}）",
-            grid.get("navPos").to_compact(),
-            grid.get("navTop").to_compact(),
-            stick.get("scrolled").to_compact()
+            grid.prop("navPos").to_compact(),
+            grid.prop("navTop").to_compact(),
+            stick.prop("scrolled").to_compact()
         ));
     }
-    if !matches!(grid.get("overflow"), J::Num(v) if *v <= 1.0) {
+    if !matches!(grid.prop("overflow").as_num().as_ref(), Some(v) if *v <= 1.0) {
         bad.push(format!(
             "1000：#content 横向溢出 {}px",
-            grid.get("overflow").to_compact()
+            grid.prop("overflow").to_compact()
         ));
     }
-    let rows = r.get("rows");
-    let wrap = rows.get("wrap").items();
+    let rows = r.prop("rows");
+    let wrap = rows.prop("wrap").items();
     if wrap.len() < 3 {
         bad.push(format!("1000：带说明的设置行只量到 {} 行", wrap.len()));
     }
     for w in wrap {
-        if !w.get("ownLine").truthy() || !w.get("wide").truthy() {
+        if !w.prop("ownLine").truthy() || !w.prop("wide").truthy() {
             bad.push(format!(
                 "1000（窄宽档）：行说明没另起一行占满整行：{}",
                 w.to_compact()
             ));
         }
     }
-    let heights = rows.get("heights").items();
-    let floor = match rows.get("floor") {
-        J::Num(f) if (40.0..=60.0).contains(f) => *f,
+    let heights = rows.prop("heights").items();
+    let floor = match rows.prop("floor") {
+        v if v.as_num().is_some_and(|f| (40.0..=60.0).contains(&f)) => v.num(),
         other => {
             bad.push(format!(
                 "设置行上读不到行高下限 --setting-row-h（或不在 40–60px）：{}",
@@ -1245,8 +1258,8 @@ fn judge_settings_wide(bad: &mut Vec<String>, r: &J) {
         }
     };
     for h in heights {
-        if !matches!(h.get("clip"), J::Num(c) if *c <= 1.0)
-            || !matches!(h.get("h"), J::Num(v) if *v >= floor - 0.5)
+        if !matches!(h.prop("clip").as_num().as_ref(), Some(c) if *c <= 1.0)
+            || !matches!(h.prop("h").as_num().as_ref(), Some(v) if *v >= floor - 0.5)
         {
             bad.push(format!(
                 "设置行高被钉住 / 低于下限 {floor}px / 内容被裁：{}",
@@ -1254,26 +1267,26 @@ fn judge_settings_wide(bad: &mut Vec<String>, r: &J) {
             ));
         }
     }
-    if !heights.iter().any(|h| h.get("h").num() > floor + 1.0) {
+    if !heights.iter().any(|h| h.prop("h").num() > floor + 1.0) {
         bad.push("没有一行由内容撑高（行高像是定值）".to_owned());
     }
-    let pairs = rows.get("pairs").items();
+    let pairs = rows.prop("pairs").items();
     if pairs.is_empty() {
         bad.push("没找到带按钮的输入行（场景不成立）".to_owned());
     }
     for p in pairs {
-        if !near(p.get("dy"), 0.0, 1.0) {
+        if !near(p.prop("dy"), 0.0, 1.0) {
             bad.push(format!(
                 "输入框与同行按钮没对齐（中线差）：{}",
                 p.to_compact()
             ));
         }
     }
-    let msg = r.get("clearMsg");
-    if msg.get("missing").truthy() {
+    let msg = r.prop("clearMsg");
+    if msg.prop("missing").truthy() {
         bad.push("没有 #clear-matches-msg".to_owned());
-    } else if msg.get("right").num() > msg.get("cardRight").num() + 0.5
-        || msg.get("h").num() < msg.get("lh").num() * 1.5
+    } else if msg.prop("right").num() > msg.prop("cardRight").num() + 0.5
+        || msg.prop("h").num() < msg.prop("lh").num() * 1.5
     {
         bad.push(format!(
             "「清除全部战绩」行内结果写长路径后没折行 / 越出卡片：{}",
@@ -1283,66 +1296,66 @@ fn judge_settings_wide(bad: &mut Vec<String>, r: &J) {
 }
 
 /// 专家模式 820×600：单列、导航横排、不粘顶、无横向溢出。
-fn judge_settings_narrow(bad: &mut Vec<String>, r: &J) {
-    let grid = r.get("grid");
-    if grid.get("missing").truthy() {
+fn judge_settings_narrow(bad: &mut Vec<String>, r: &Value) {
+    let grid = r.prop("grid");
+    if grid.prop("missing").truthy() {
         bad.push(format!("820：设置页没挂出：{}", grid.to_compact()));
         return;
     }
-    if grid.get("container").num() > 779.0 {
+    if grid.prop("container").num() > 779.0 {
         bad.push(format!(
             "820：#content 宽 {} > 779，场景不在单列档",
-            grid.get("container").to_compact()
+            grid.prop("container").to_compact()
         ));
     }
-    let (nav, card) = (grid.get("nav"), grid.get("card"));
-    if card.get("t").num() < nav.get("b").num() - 1.0 {
+    let (nav, card) = (grid.prop("nav"), grid.prop("card"));
+    if card.prop("t").num() < nav.prop("b").num() - 1.0 {
         bad.push(format!(
             "820：设置卡没落到导航下方（单列）：nav={} card={}",
             nav.to_compact(),
             card.to_compact()
         ));
     }
-    let btns = grid.get("btns").items();
-    let row = btns.len() >= 2 && (btns[0].get("t").num() - btns[1].get("t").num()).abs() <= 1.0;
+    let btns = grid.prop("btns").items();
+    let row = btns.len() >= 2 && (btns[0].prop("t").num() - btns[1].prop("t").num()).abs() <= 1.0;
     let narrow_btns = btns
         .iter()
-        .all(|b| b.get("w").num() < nav.get("w").num() * 0.6);
+        .all(|b| b.prop("w").num() < nav.prop("w").num() * 0.6);
     if !row || !narrow_btns {
         bad.push(format!(
             "820：导航按钮没有横排或仍撑满整行：{}",
-            grid.get("btns").to_compact()
+            grid.prop("btns").to_compact()
         ));
     }
-    let stick = r.get("stick");
-    let moved = stick.get("before").num() - stick.get("after").num();
-    if grid.get("navPos").as_str() != Some("static")
-        || (moved - stick.get("scrolled").num()).abs() > 2.0
+    let stick = r.prop("stick");
+    let moved = stick.prop("before").num() - stick.prop("after").num();
+    if grid.prop("navPos").as_str() != Some("static")
+        || (moved - stick.prop("scrolled").num()).abs() > 2.0
     {
         bad.push(format!(
             "820：导航仍粘顶（position={}，滚动 {} 顶边移动 {moved}）",
-            grid.get("navPos").to_compact(),
-            stick.get("scrolled").to_compact()
+            grid.prop("navPos").to_compact(),
+            stick.prop("scrolled").to_compact()
         ));
     }
-    if grid.get("overflow").num() > 1.0 {
+    if grid.prop("overflow").num() > 1.0 {
         bad.push(format!(
             "820：#content 横向溢出 {}px",
-            grid.get("overflow").to_compact()
+            grid.prop("overflow").to_compact()
         ));
     }
 }
 
 /// 普通模式 1000×700：导航隐藏，设置卡占满页签内容盒（不留空列）。
-fn judge_settings_normal(bad: &mut Vec<String>, r: &J) {
-    if r.get("missing").truthy() {
+fn judge_settings_normal(bad: &mut Vec<String>, r: &Value) {
+    if r.prop("missing").truthy() {
         bad.push(format!("普通模式：设置页没挂出：{}", r.to_compact()));
         return;
     }
-    let (card, inner) = (r.get("card"), r.get("tabInner"));
-    if r.get("navShown").truthy()
-        || (card.get("l").num() - inner.get("l").num()).abs() > 1.0
-        || (card.get("r").num() - inner.get("r").num()).abs() > 1.0
+    let (card, inner) = (r.prop("card"), r.prop("tabInner"));
+    if r.prop("navShown").truthy()
+        || (card.prop("l").num() - inner.prop("l").num()).abs() > 1.0
+        || (card.prop("r").num() - inner.prop("r").num()).abs() > 1.0
     {
         bad.push(format!(
             "普通模式：设置卡没占满整行（导航隐藏时留了空列）：card={} 页签内容盒={}",

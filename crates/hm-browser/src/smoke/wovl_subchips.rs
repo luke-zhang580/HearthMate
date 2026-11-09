@@ -17,9 +17,10 @@ use super::{
 };
 use crate::browser::{Tab, R};
 use crate::jobj;
-use crate::json::J;
+use crate::json::JsExt;
 use crate::smoke::checks::Outcome;
 use crate::smoke::Smoke;
+use serde_json::Value;
 
 /// 拖拽一步往左移的屏上像素与步数（420 拖到约 260，对手 / 卡组 4 枚胶囊在途中被逐枚摘掉）。
 const DRAG_STEP_PX: f64 = 10.0;
@@ -65,9 +66,10 @@ impl Smoke {
         let mut bad = Vec::new();
         judge_bg(&mut bad, &bg);
         for side in ["opp", "deck"] {
-            judge_drag(&mut bad, drag.get(side), side);
+            judge_drag(&mut bad, drag.prop(side), side);
             let (after, fresh) = (drag.at(&["after", side]), drag.at(&["fresh", side]));
-            if after.is_nullish() || !fits(after) || after.get("n").num() != fresh.get("n").num() {
+            if after.is_nullish() || !fits(after) || after.prop("n").num() != fresh.prop("n").num()
+            {
                 bad.push(format!(
                     "{side}：松手后可见胶囊数应等于当场重画、不溢出：{} / {}",
                     after.to_compact(),
@@ -76,7 +78,7 @@ impl Smoke {
             }
         }
         for (name, r) in [("战棋", &bg), ("拖拽", &drag)] {
-            for l in r.get("crash").items() {
+            for l in r.prop("crash").items() {
                 bad.push(format!("{name}：页面报错 {}", l.to_compact()));
             }
         }
@@ -91,13 +93,13 @@ impl Smoke {
 
     /// 战棋一路：回放到 [`POOL_FRAME`]（战棋局）、给三枚胶囊，逐档改字号倍率与客户区，
     /// 每档量一次再当场重画一次。
-    async fn subchips_bg(&self) -> R<J> {
+    async fn subchips_bg(&self) -> R<Value> {
         let init = vec![
             OVLPRE1_JS.to_owned(),
             frames_init(&self.repo, &[POOL_FRAME])?,
         ];
-        self.with_wasm_overlay_opts(J::obj(), init, false, async |tab: &Tab| {
-            let mut out = J::obj();
+        self.with_wasm_overlay_opts(jobj! {}, init, false, async |tab: &Tab| {
+            let mut out = jobj! {};
             push_frame(tab, POOL_FRAME).await?;
             tab.wait_for("!!document.getElementById('bg-sub')", 5_000)
                 .await
@@ -126,10 +128,10 @@ impl Smoke {
     }
 
     /// 拖拽一路：第 0 帧，解锁、两面板各 4 枚胶囊宽 420；先拖对手面板、再拖卡组面板，各记一遍增删。
-    async fn subchips_drag(&self) -> R<J> {
+    async fn subchips_drag(&self) -> R<Value> {
         let init = vec![PROBES_JS.to_owned(), SUBCHIPS_JS.to_owned()];
-        self.with_wasm_overlay_opts(J::obj(), init, false, async |tab: &Tab| {
-            let mut out = J::obj();
+        self.with_wasm_overlay_opts(jobj! {}, init, false, async |tab: &Tab| {
+            let mut out = jobj! {};
             tab.eval("window.__hmUnlock()").await?;
             let both = format!("window.__hmOppChips({WIDE}), window.__hmDeckChips({WIDE})");
             out.set("wide", sub_step(tab, &both).await?);
@@ -155,12 +157,12 @@ impl Smoke {
 }
 
 /// 按住 `panel` 的拉伸把手分 [`DRAG_STEPS`] 步往左拖、每步等两帧，拖动期间记 `sub` 里胶囊节点的增删，松手前收账。
-async fn drag_narrow(tab: &Tab, panel: &str, sub: &str) -> R<J> {
+async fn drag_narrow(tab: &Tab, panel: &str, sub: &str) -> R<Value> {
     let grip = tab.eval(&format!("window.__hmGrip('{panel}')")).await?;
     if grip.is_nullish() {
         return Ok(jobj! { "error" => format!("#{panel} 没有可见的拉伸把手（没解锁？）") });
     }
-    let (x, y) = (grip.get("x").num(), grip.get("y").num());
+    let (x, y) = (grip.prop("x").num(), grip.prop("y").num());
     mouse(tab, "mouseMoved", x, y, 0).await?;
     mouse(tab, "mousePressed", x, y, 1).await?;
     raf_settle(tab, 60).await?;
@@ -177,15 +179,15 @@ async fn drag_narrow(tab: &Tab, panel: &str, sub: &str) -> R<J> {
 }
 
 /// 一步量到的 `{n, sw, cw}`：不溢出（留 1px 取整）。
-fn fits(r: &J) -> bool {
-    r.get("cw").num() > 0.0 && r.get("sw").num() <= r.get("cw").num() + 1.0
+fn fits(r: &Value) -> bool {
+    r.prop("cw").num() > 0.0 && r.prop("sw").num() <= r.prop("cw").num() + 1.0
 }
 
-fn judge_bg(bad: &mut Vec<String>, r: &J) {
+fn judge_bg(bad: &mut Vec<String>, r: &Value) {
     let steps = ["base", "grown", "back", "small", "bigAgain"];
     for step in steps {
         for k in [step.to_owned(), format!("{step}Fresh")] {
-            let s = r.get(&k);
+            let s = r.prop(&k);
             if s.is_nullish() || !fits(s) {
                 bad.push(format!(
                     "战棋 {k}：#bg-sub 没挂出或溢出：{}",
@@ -206,25 +208,25 @@ fn judge_bg(bad: &mut Vec<String>, r: &J) {
     if r.at(&["grownFresh", "n"]).num() == r.at(&["baseFresh", "n"]).num() {
         bad.push(format!(
             "战棋：字号倍率 1 → 1.3 当场重画的枚数没变，场景没构成重删：{} / {}",
-            r.get("baseFresh").to_compact(),
-            r.get("grownFresh").to_compact()
+            r.prop("baseFresh").to_compact(),
+            r.prop("grownFresh").to_compact()
         ));
     }
 }
 
-fn judge_drag(bad: &mut Vec<String>, r: &J, side: &str) {
-    let w = r.get("watched");
-    if !r.get("error").is_nullish() || w.is_nullish() {
+fn judge_drag(bad: &mut Vec<String>, r: &Value, side: &str) {
+    let w = r.prop("watched");
+    if !r.prop("error").is_nullish() || w.is_nullish() {
         bad.push(format!("{side}：拖拽没成立：{}", r.to_compact()));
         return;
     }
-    if w.get("added").num() > 0.0 {
+    if w.prop("added").num() > 0.0 {
         bad.push(format!(
             "{side}：拖拽调窄期间副标题插回过胶囊（先画出未删减的整行再摘）：{}",
             w.to_compact()
         ));
     }
-    if w.get("removed").num() < 1.0 {
+    if w.prop("removed").num() < 1.0 {
         bad.push(format!(
             "{side}：拖拽调窄期间一枚都没摘，场景没构成删减：{}",
             w.to_compact()

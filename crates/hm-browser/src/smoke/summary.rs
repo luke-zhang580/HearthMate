@@ -8,10 +8,11 @@
 //!   `HM_SMOKE_ONLY` 只跑了几条）或多了都按一条失败报（`::error` + 摘要顶部一行）；
 //! - 退出码：有失败 → 1；全过 → 0。
 
-use crate::json::{js_slice_utf16, J};
+use crate::json::{self, js_slice_utf16, JsExt};
+use serde_json::Value;
 
 /// Markdown 表格单元格转义
-fn cell(v: &J) -> String {
+fn cell(v: &Value) -> String {
     let s = if v.is_nullish() {
         String::new()
     } else {
@@ -23,11 +24,11 @@ fn cell(v: &J) -> String {
 }
 
 fn cell_str(s: &str) -> String {
-    cell(&J::from(s))
+    cell(&json::js(s))
 }
 
 /// 工作流命令（`::error::`）的消息转义
-fn annot(v: &J) -> String {
+fn annot(v: &Value) -> String {
     let s = if v.is_nullish() {
         String::new()
     } else {
@@ -39,7 +40,7 @@ fn annot(v: &J) -> String {
 }
 
 fn annot_str(s: &str) -> String {
-    annot(&J::from(s))
+    annot(&json::js(s))
 }
 
 pub struct Summary {
@@ -49,8 +50,8 @@ pub struct Summary {
 }
 
 /// `results` 与清单 `expected_ids` 对不上时的说明（条数、缺的 id、清单外的 id）；对得上为 None。
-fn coverage_gap(results: &[J], expected_ids: &[&str]) -> Option<String> {
-    let got: Vec<String> = results.iter().map(|r| r.get("id").js_string()).collect();
+fn coverage_gap(results: &[Value], expected_ids: &[&str]) -> Option<String> {
+    let got: Vec<String> = results.iter().map(|r| r.prop("id").js_string()).collect();
     let missing: Vec<&str> = expected_ids
         .iter()
         .copied()
@@ -84,7 +85,7 @@ fn coverage_gap(results: &[J], expected_ids: &[&str]) -> Option<String> {
 /// 纯函数：`results` 为 None 时按「套件没跑完」报（`load_error` 是原因）。`expected_ids` 是清单
 /// （[`super::checks::CHECKS`] 的 id），条目对不上清单按一条失败计（见 [`coverage_gap`]）。
 pub fn summarize(
-    results: Option<&[J]>,
+    results: Option<&[Value]>,
     expected_ids: &[&str],
     summary_label: &str,
     load_error: &str,
@@ -115,13 +116,13 @@ pub fn summarize(
             failed: 1,
         };
     };
-    let bad: Vec<&J> = results
+    let bad: Vec<&Value> = results
         .iter()
-        .filter(|r| !r.get("pass").truthy() && !r.get("skip").truthy())
+        .filter(|r| !r.prop("pass").truthy() && !r.prop("skip").truthy())
         .collect();
-    let skipped: Vec<&J> = results.iter().filter(|r| r.get("skip").truthy()).collect();
+    let skipped: Vec<&Value> = results.iter().filter(|r| r.prop("skip").truthy()).collect();
     let ran = results.len() - skipped.len();
-    let skip_reason = |r: &J| {
+    let skip_reason = |r: &Value| {
         let reason = r.at(&["detail", "reason"]);
         if reason.truthy() {
             reason.js_string()
@@ -154,30 +155,30 @@ pub fn summarize(
         lines.push(format!(
             "**{} 条 SKIP（没跑，不算失败；这几条本次没有真层叠覆盖）**：{}——原因见下方「SKIP」一节",
             skipped.len(),
-            skipped.iter().map(|r| cell(r.get("id"))).collect::<Vec<_>>().join("、")
+            skipped.iter().map(|r| cell(r.prop("id"))).collect::<Vec<_>>().join("、")
         ));
         lines.push(String::new());
     }
     lines.push("| 结果 | 条目 | 说明 |".to_owned());
     lines.push("| --- | --- | --- |".to_owned());
     for r in results {
-        let mark = if r.get("pass").truthy() {
+        let mark = if r.prop("pass").truthy() {
             "PASS"
-        } else if r.get("skip").truthy() {
+        } else if r.prop("skip").truthy() {
             "SKIP"
         } else {
             "**FAIL**"
         };
         let reason = r.at(&["detail", "reason"]);
-        let why = if r.get("skip").truthy() && reason.truthy() {
+        let why = if r.prop("skip").truthy() && reason.truthy() {
             format!("（SKIP：{}）", reason.js_string())
         } else {
             String::new()
         };
         lines.push(format!(
             "| {mark} | {} | {}{} |",
-            cell(r.get("id")),
-            cell(r.get("title")),
+            cell(r.prop("id")),
+            cell(r.prop("title")),
             cell_str(&why)
         ));
     }
@@ -195,22 +196,22 @@ pub fn summarize(
         for r in &skipped {
             lines.push(format!(
                 "| {} | {} | {} |",
-                cell(r.get("id")),
-                cell(r.get("title")),
+                cell(r.prop("id")),
+                cell(r.prop("title")),
                 cell_str(&skip_reason(r))
             ));
             annotations.push(format!(
                 "::warning title=cascade-smoke SKIP {}::{}（SKIP：{}）",
-                annot(r.get("id")),
-                annot(r.get("title")),
+                annot(r.prop("id")),
+                annot(r.prop("title")),
                 annot_str(&skip_reason(r))
             ));
         }
     }
     for r in &bad {
-        let detail = r.get("detail");
+        let detail = r.prop("detail");
         let detail = if detail.is_nullish() {
-            &J::Null
+            &Value::Null
         } else {
             detail
         };
@@ -219,9 +220,9 @@ pub fn summarize(
             .unwrap_or_else(|| "null".to_owned());
         lines.extend([
             String::new(),
-            format!("### FAIL {}", cell(r.get("id"))),
+            format!("### FAIL {}", cell(r.prop("id"))),
             String::new(),
-            format!("期望：{}", cell(r.get("expect"))),
+            format!("期望：{}", cell(r.prop("expect"))),
             String::new(),
             "```json".to_owned(),
             js_slice_utf16(&json, 8000).to_owned(),
@@ -229,9 +230,9 @@ pub fn summarize(
         ]);
         annotations.push(format!(
             "::error title=cascade-smoke {}::{}（期望：{}）",
-            annot(r.get("id")),
-            annot(r.get("title")),
-            annot(r.get("expect"))
+            annot(r.prop("id")),
+            annot(r.prop("title")),
+            annot(r.prop("expect"))
         ));
     }
     Summary {
@@ -245,9 +246,9 @@ pub fn summarize(
 pub fn cli(summary_file: &std::path::Path) -> i32 {
     let loaded = std::fs::read_to_string(summary_file)
         .map_err(|e| e.to_string())
-        .and_then(|text| J::parse(&text).map_err(|e| e.to_string()))
+        .and_then(|text| json::parse(&text).map_err(|e| e.to_string()))
         .and_then(|v| match v {
-            J::Arr(items) if !items.is_empty() => Ok(items),
+            Value::Array(items) if !items.is_empty() => Ok(items),
             _ => Err("summary.json 为空或不是数组".to_owned()),
         });
     let run_outcome = std::env::var("SMOKE_OUTCOME").unwrap_or_default();
@@ -305,7 +306,7 @@ mod tests {
     #[test]
     fn skips_warn_and_list_separately_fail_errors() {
         let results = vec![
-            jobj! { "id" => "A", "title" => "a|b", "pass" => true, "detail" => J::Arr(vec![]), "expect" => "x" },
+            jobj! { "id" => "A", "title" => "a|b", "pass" => true, "detail" => Value::Array(vec![]), "expect" => "x" },
             jobj! {
                 "id" => "B", "title" => "b", "pass" => false, "skip" => true,
                 "detail" => jobj! { "reason" => "no schema" }, "expect" => "（未跑）",
@@ -339,8 +340,8 @@ mod tests {
         );
     }
 
-    fn row(id: &str) -> J {
-        jobj! { "id" => id, "title" => id, "pass" => true, "detail" => J::Arr(vec![]), "expect" => "x" }
+    fn row(id: &str) -> Value {
+        jobj! { "id" => id, "title" => id, "pass" => true, "detail" => Value::Array(vec![]), "expect" => "x" }
     }
 
     #[test]

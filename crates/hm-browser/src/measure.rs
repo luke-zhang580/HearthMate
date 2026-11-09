@@ -21,7 +21,8 @@ use std::time::{Duration, Instant};
 
 use crate::browser::{PageOpts, Session, R};
 use crate::jobj;
-use crate::json::{js_num, pad_end, pad_start, to_fixed, J};
+use crate::json::{self, js_num, pad_end, pad_start, to_fixed, JsExt};
+use serde_json::Value;
 
 struct Opts {
     dist: PathBuf,
@@ -37,8 +38,8 @@ struct Opts {
 }
 
 impl Opts {
-    fn to_json(&self) -> J {
-        let list = |v: &[String]| J::Arr(v.iter().map(J::from).collect());
+    fn to_json(&self) -> Value {
+        let list = |v: &[String]| Value::Array(v.iter().map(json::js).collect());
         jobj! {
             "dist" => self.dist.display().to_string(),
             "pages" => list(&self.pages),
@@ -56,7 +57,7 @@ impl Opts {
 
 /// 按 JS `Number(v)` 转数字（空串 → 0，非法 → NaN）。
 fn js_number(v: &str) -> f64 {
-    J::from(v).num()
+    json::js(v).num()
 }
 
 fn absolute(p: &str) -> PathBuf {
@@ -119,7 +120,7 @@ fn compressed_len(cmd: &str, args: &[&str], file: &Path) -> Option<u64> {
     out.status.success().then_some(out.stdout.len() as u64)
 }
 
-fn size_report(dist: &Path) -> R<J> {
+fn size_report(dist: &Path) -> R<Value> {
     let mut names: Vec<String> = std::fs::read_dir(dist)
         .map_err(|e| format!("读 {}: {e}", dist.display()))?
         .filter_map(|e| e.ok().and_then(|e| e.file_name().into_string().ok()))
@@ -142,7 +143,7 @@ fn size_report(dist: &Path) -> R<J> {
         }
         rows.push(jobj! { "file" => name, "raw" => raw, "gzip" => gzip, "brotli" => brotli });
     }
-    Ok(jobj! { "rows" => J::Arr(rows), "wasmGzip" => wasm_gzip })
+    Ok(jobj! { "rows" => Value::Array(rows), "wasmGzip" => wasm_gzip })
 }
 
 /// 页面里执行：只在 running 期间数 DOM 变更记录（排除 #hm-perf 自身的打点写入）
@@ -179,7 +180,7 @@ fn form_encode(s: &str) -> String {
     out
 }
 
-async fn run_scenario(session: &Session, origin: &str, page: &str, mode: &str, o: &Opts) -> J {
+async fn run_scenario(session: &Session, origin: &str, page: &str, mode: &str, o: &Opts) -> Value {
     let tab = match session
         .new_tab(&PageOpts {
             width: 1280,
@@ -194,7 +195,7 @@ async fn run_scenario(session: &Session, origin: &str, page: &str, mode: &str, o
     {
         Ok(tab) => tab,
         Err(e) => {
-            return jobj! { "page" => page, "mode" => mode, "ok" => false, "error" => e, "perfNode" => J::Null, "errors" => J::Arr(vec![]) };
+            return jobj! { "page" => page, "mode" => mode, "ok" => false, "error" => e, "perfNode" => Value::Null, "errors" => Value::Array(vec![]) };
         }
     };
     let query = [
@@ -243,28 +244,28 @@ async fn run_scenario(session: &Session, origin: &str, page: &str, mode: &str, o
     let row = match attempt {
         Ok(result) => {
             let frames = result.at(&["summary", "frames"]);
-            let mutations = result.get("mutations");
+            let mutations = result.prop("mutations");
             let per_frame = if frames.truthy() && !mutations.is_null() {
-                J::Num(mutations.num() / frames.num())
+                json::num(mutations.num() / frames.num())
             } else {
-                J::Null
+                Value::Null
             };
             jobj! { "page" => page, "mode" => mode, "ok" => true }
                 .spread(result)
-                .spread(jobj! { "mutationsPerFrame" => per_frame, "errors" => J::Arr(tab.logs().into_iter().map(J::from).collect()) })
+                .spread(jobj! { "mutationsPerFrame" => per_frame, "errors" => Value::Array(tab.logs().into_iter().map(json::js).collect()) })
         }
         Err(e) => {
             let perf = tab
                 .eval("(() => { const node = document.getElementById('hm-perf'); return node ? { ...node.dataset } : null; })()")
                 .await
-                .unwrap_or(J::Null);
+                .unwrap_or(Value::Null);
             jobj! {
                 "page" => page,
                 "mode" => mode,
                 "ok" => false,
                 "error" => e,
                 "perfNode" => perf,
-                "errors" => J::Arr(tab.logs().into_iter().map(J::from).collect()),
+                "errors" => Value::Array(tab.logs().into_iter().map(json::js).collect()),
             }
         }
     };
@@ -272,14 +273,14 @@ async fn run_scenario(session: &Session, origin: &str, page: &str, mode: &str, o
     row
 }
 
-fn fmt(v: &J) -> String {
-    match v {
-        J::Num(n) => to_fixed(*n, 3),
+fn fmt(v: &Value) -> String {
+    match v.as_num().as_ref() {
+        Some(n) => to_fixed(*n, 3),
         _ => "-".to_owned(),
     }
 }
 
-fn kb(n: &J) -> String {
+fn kb(n: &Value) -> String {
     if n.is_nullish() {
         "-".to_owned()
     } else {
@@ -311,24 +312,24 @@ pub async fn main(argv: &[String], crate_dir: &Path) -> i32 {
         }
     };
     println!("== 体积（dist/*.wasm, *.js）==");
-    for r in sizes.get("rows").items() {
+    for r in sizes.prop("rows").items() {
         println!(
             "{} raw {}  gzip {}  br {}",
-            pad_end(&r.get("file").js_string(), 44),
-            pad_start(&kb(r.get("raw")), 10),
-            pad_start(&kb(r.get("gzip")), 10),
-            pad_start(&kb(r.get("brotli")), 10)
+            pad_end(&r.prop("file").js_string(), 44),
+            pad_start(&kb(r.prop("raw")), 10),
+            pad_start(&kb(r.prop("gzip")), 10),
+            pad_start(&kb(r.prop("brotli")), 10)
         );
     }
     println!(
         "wasm gzip 合计 {}（GNU gzip -9 -n，两包相加，只作参考；分包门禁：cargo xtask ui-size，上限见 crates/hm-ui/size-budget.json）",
-        kb(sizes.get("wasmGzip"))
+        kb(sizes.prop("wasmGzip"))
     );
     let mut report = jobj! {
         "generatedAt" => iso_now(),
         "options" => o.to_json(),
         "sizes" => sizes,
-        "scenarios" => J::Arr(vec![]),
+        "scenarios" => Value::Array(vec![]),
     };
     let mut failed = 0;
     if !o.sizes_only {
@@ -352,7 +353,7 @@ pub async fn main(argv: &[String], crate_dir: &Path) -> i32 {
             for page in &o.pages {
                 for mode in &o.modes {
                     let r = run_scenario(&session, &server.origin, page, mode, &o).await;
-                    if !r.get("ok").truthy() {
+                    if !r.prop("ok").truthy() {
                         failed += 1;
                     }
                     scenarios.push(jobj! { "run" => run }.spread(r));
@@ -365,11 +366,14 @@ pub async fn main(argv: &[String], crate_dir: &Path) -> i32 {
         println!("\n== 帧耗时（毫秒；apply = 写信号到 DOM 写完，layout = 其后强制样式/布局）==");
         println!("run page     mode     frames  avg     p50     p95     max     layoutAvg mut/frame rows bootMs");
         for s in &scenarios {
-            let run_s = pad_end(&s.get("run").js_string(), 3);
-            let page = pad_end(&s.get("page").js_string(), 8);
-            let mode = pad_end(&s.get("mode").js_string(), 8);
-            if !s.get("ok").truthy() {
-                println!("{run_s} {page} {mode} 失败：{}", s.get("error").js_string());
+            let run_s = pad_end(&s.prop("run").js_string(), 3);
+            let page = pad_end(&s.prop("page").js_string(), 8);
+            let mode = pad_end(&s.prop("mode").js_string(), 8);
+            if !s.prop("ok").truthy() {
+                println!(
+                    "{run_s} {page} {mode} 失败：{}",
+                    s.prop("error").js_string()
+                );
                 continue;
             }
             let a = s.at(&["summary", "applyMs"]);
@@ -381,22 +385,22 @@ pub async fn main(argv: &[String], crate_dir: &Path) -> i32 {
                     page,
                     mode,
                     pad_end(&s.at(&["summary", "frames"]).js_string(), 7),
-                    pad_end(&fmt(a.get("avg")), 7),
-                    pad_end(&fmt(a.get("p50")), 7),
-                    pad_end(&fmt(a.get("p95")), 7),
-                    pad_end(&fmt(a.get("max")), 7),
-                    pad_end(&fmt(l.get("avg")), 9),
-                    pad_end(&fmt(s.get("mutationsPerFrame")), 9),
-                    pad_end(&s.get("rows").js_string(), 4),
+                    pad_end(&fmt(a.prop("avg")), 7),
+                    pad_end(&fmt(a.prop("p50")), 7),
+                    pad_end(&fmt(a.prop("p95")), 7),
+                    pad_end(&fmt(a.prop("max")), 7),
+                    pad_end(&fmt(l.prop("avg")), 9),
+                    pad_end(&fmt(s.prop("mutationsPerFrame")), 9),
+                    pad_end(&s.prop("rows").js_string(), 4),
                     fmt(s.at(&["boot", "initMs"])),
                 ]
                 .join(" ")
             );
-            for e in s.get("errors").items() {
+            for e in s.prop("errors").items() {
                 println!("    {}", e.js_string());
             }
         }
-        report.set("scenarios", J::Arr(scenarios));
+        report.set("scenarios", Value::Array(scenarios));
     }
     if let Some(out) = &o.out {
         let text = format!("{}\n", report.stringify_indent(2).unwrap_or_default());
@@ -459,9 +463,9 @@ mod tests {
 
     #[test]
     fn kb_and_fmt_like_js() {
-        assert_eq!(kb(&J::from(343_424u64)), "335.4 KB");
-        assert_eq!(kb(&J::Null), "-");
-        assert_eq!(fmt(&J::Num(0.123_45)), "0.123");
-        assert_eq!(fmt(&J::Null), "-");
+        assert_eq!(kb(&json::js(343_424u64)), "335.4 KB");
+        assert_eq!(kb(&Value::Null), "-");
+        assert_eq!(fmt(&json::num(0.123_45)), "0.123");
+        assert_eq!(fmt(&Value::Null), "-");
     }
 }

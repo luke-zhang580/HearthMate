@@ -4,7 +4,8 @@ use super::checks::Outcome;
 use super::{OpenOpts, Smoke};
 use crate::browser::{Tab, R};
 use crate::jobj;
-use crate::json::J;
+use crate::json::{self, JsExt};
+use serde_json::Value;
 
 impl Smoke {
     pub(super) async fn export_focus(&self) -> R<Outcome> {
@@ -18,13 +19,13 @@ impl Smoke {
                 )
                 .await?;
             let pass = !detail.items().is_empty()
-                && detail.items().iter().all(|row| row.get("pass").truthy());
+                && detail.items().iter().all(|row| row.prop("pass").truthy());
             runs.push(jobj! { "lang" => lang, "pass" => pass, "detail" => detail });
         }
         Ok(Outcome {
-            pass: runs.iter().all(|run| run.get("pass").truthy()),
-            detail: J::Arr(runs),
-            expect: J::from(
+            pass: runs.iter().all(|run| run.prop("pass").truthy()),
+            detail: Value::Array(runs),
+            expect: json::js(
                 "中英文：导出单飞；成功、取消、失败后不滚动地还焦点；主动移焦及卸载后不抢焦点",
             ),
         })
@@ -44,13 +45,13 @@ impl Smoke {
                 )
                 .await?;
             let pass = !detail.items().is_empty()
-                && detail.items().iter().all(|row| row.get("pass").truthy());
+                && detail.items().iter().all(|row| row.prop("pass").truthy());
             runs.push(jobj! { "lang" => lang, "pass" => pass, "detail" => detail });
         }
         Ok(Outcome {
-            pass: runs.iter().all(|run| run.get("pass").truthy()),
-            detail: J::Arr(runs),
-            expect: J::from("中英文：回放 busy 后原地重试保持单飞，关闭/卡库换代后旧回包失效"),
+            pass: runs.iter().all(|run| run.prop("pass").truthy()),
+            detail: Value::Array(runs),
+            expect: json::js("中英文：回放 busy 后原地重试保持单飞，关闭/卡库换代后旧回包失效"),
         })
     }
 
@@ -68,13 +69,13 @@ impl Smoke {
                 )
                 .await?;
             let pass = !detail.items().is_empty()
-                && detail.items().iter().all(|row| row.get("pass").truthy());
+                && detail.items().iter().all(|row| row.prop("pass").truthy());
             runs.push(jobj! { "lang" => lang, "pass" => pass, "detail" => detail });
         }
         Ok(Outcome {
-            pass: runs.iter().all(|run| run.get("pass").truthy()),
-            detail: J::Arr(runs),
-            expect: J::from("中英文：分页在途期间新增/清除追上最新修订，旧排序回包不覆盖新范围"),
+            pass: runs.iter().all(|run| run.prop("pass").truthy()),
+            detail: Value::Array(runs),
+            expect: json::js("中英文：分页在途期间新增/清除追上最新修订，旧排序回包不覆盖新范围"),
         })
     }
 
@@ -96,13 +97,13 @@ impl Smoke {
                 })
                 .await?;
             let pass = !detail.items().is_empty()
-                && detail.items().iter().all(|row| row.get("pass").truthy());
+                && detail.items().iter().all(|row| row.prop("pass").truthy());
             runs.push(jobj! { "window" => if overlay { "overlay" } else { "main" }, "pass" => pass, "detail" => detail });
         }
         Ok(Outcome {
-            pass: runs.iter().all(|run| run.get("pass").truthy()),
-            detail: J::Arr(runs),
-            expect: J::from(
+            pass: runs.iter().all(|run| run.prop("pass").truthy()),
+            detail: Value::Array(runs),
+            expect: json::js(
                 "主窗与悬浮层：逆序详情、卡库/语言换代、钉住、关闭/重开、热帧不重复请求",
             ),
         })

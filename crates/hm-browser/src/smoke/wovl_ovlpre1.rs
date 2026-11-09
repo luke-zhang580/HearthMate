@@ -11,7 +11,7 @@
 //! 雅黑 / Segoe 都不在，单靠真实字体栈测不出宽度变化。
 
 use chromiumoxide::cdp::browser_protocol::emulation;
-use serde_json::json;
+use serde_json::{json, Value};
 
 use super::{
     crash_logs, frames_init, outcome, push_frame, raf_settle, strs, sub_step, FONT_GATE_JS,
@@ -19,7 +19,7 @@ use super::{
 };
 use crate::browser::{Tab, R};
 use crate::jobj;
-use crate::json::J;
+use crate::json::{self, JsExt};
 use crate::smoke::checks::Outcome;
 use crate::smoke::{scenarios, Smoke};
 
@@ -135,7 +135,7 @@ pub(super) const OVLPRE1_JS: &str = r"(() => {
 
 /// 页内挂 / 摘一张可构造样式表的表达式（`css` 为 `None` 摘掉）。
 fn sheet_js(name: &str, css: Option<&str>) -> String {
-    let css = css.map_or_else(|| "null".to_owned(), |c| J::from(c).to_compact());
+    let css = css.map_or_else(|| "null".to_owned(), |c| json::js(c).to_compact());
     format!("window.__hmSheet('{name}', {css})")
 }
 
@@ -156,14 +156,14 @@ async fn forced_colors(tab: &Tab, on: bool) -> R<()> {
 }
 
 /// 战棋副标题的一步：页内执行 `edit`，稳定后量 `__hmBgSubs()`。
-pub(super) async fn bg_step(tab: &Tab, edit: &str) -> R<J> {
+pub(super) async fn bg_step(tab: &Tab, edit: &str) -> R<Value> {
     tab.eval(edit).await?;
     raf_settle(tab, 300).await?;
     tab.eval("window.__hmBgSubs()").await
 }
 
 /// 战棋副标题「当场重画」：金币文案先换再换回 `gold`（胶囊换一组，摘除数从 0 按此刻样式重量），同状态下的正确 chip 数。
-pub(super) async fn bg_fresh(tab: &Tab, gold: &str) -> R<J> {
+pub(super) async fn bg_fresh(tab: &Tab, gold: &str) -> R<Value> {
     bg_step(tab, "window.__hmBgSub('金币 99/99')").await?;
     bg_step(tab, &format!("window.__hmBgSub('{gold}')")).await
 }
@@ -181,15 +181,15 @@ impl Smoke {
     pub(in crate::smoke) async fn w17(&self) -> R<Outcome> {
         let en = scenarios::load_json(&self.repo, "locales/en-US.json")?;
         let zh = scenarios::load_json(&self.repo, "locales/zh-CN.json")?;
-        let word = |d: &J| d.get("overlay.deck").as_str().unwrap_or("?").to_owned();
+        let word = |d: &Value| d.prop("overlay.deck").as_str().unwrap_or("?").to_owned();
         let (zh_deck, en_deck) = (word(&zh), word(&en));
         let init = vec![
             format!("window.__HM_EN__ = {};", en.to_compact()),
             OVLPRE1_JS.to_owned(),
         ];
         let res = self
-            .with_wasm_overlay_opts(J::obj(), init, false, async |tab: &Tab| {
-                let mut out = J::obj();
+            .with_wasm_overlay_opts(jobj! {}, init, false, async |tab: &Tab| {
+                let mut out = jobj! {};
                 out.set("load", tab.eval("window.__hmLangProbe()").await?);
                 for (step, edit) in [
                     ("en", "window.__hmLang('en-US', 'en')"),
@@ -225,8 +225,8 @@ impl Smoke {
             frames_init(&self.repo, &[OHM_FRAME])?,
         ];
         let res = self
-            .with_wasm_overlay_opts(J::obj(), init, false, async |tab: &Tab| {
-                let mut out = J::obj();
+            .with_wasm_overlay_opts(jobj! {}, init, false, async |tab: &Tab| {
+                let mut out = jobj! {};
                 push_frame(tab, OHM_FRAME).await?;
                 raf_settle(tab, 300).await?;
                 out.set(
@@ -288,8 +288,8 @@ impl Smoke {
             frames_init(&self.repo, &[POOL_FRAME])?,
         ];
         let res = self
-            .with_wasm_overlay_opts(J::obj(), init, true, async |tab: &Tab| {
-                let mut out = J::obj();
+            .with_wasm_overlay_opts(jobj! {}, init, true, async |tab: &Tab| {
+                let mut out = jobj! {};
                 out.set(
                     "held",
                     tab.eval("window.__hmFontsHeld ? window.__hmFontsHeld() : null")
@@ -333,10 +333,10 @@ impl Smoke {
     pub(in crate::smoke) async fn w20(&self) -> R<Outcome> {
         let init = vec![PROBES_JS.to_owned(), OVLPRE1_JS.to_owned()];
         let res = self
-            .with_wasm_overlay_opts(J::obj(), init, false, async |tab: &Tab| {
-                let mut out = J::obj();
+            .with_wasm_overlay_opts(jobj! {}, init, false, async |tab: &Tab| {
+                let mut out = jobj! {};
                 let hover = tab.eval("window.__hmHover(2)").await?;
-                let anchored = hover.get("anchor").truthy();
+                let anchored = hover.prop("anchor").truthy();
                 out.set("hover", hover);
                 if !anchored {
                     return Ok(out);
@@ -370,28 +370,28 @@ impl Smoke {
     }
 }
 
-fn s_at<'a>(res: &'a J, path: &[&str]) -> &'a str {
+fn s_at<'a>(res: &'a Value, path: &[&str]) -> &'a str {
     res.at(path).as_str().unwrap_or_default()
 }
 
-fn log_len(res: &J, step: &str) -> usize {
+fn log_len(res: &Value, step: &str) -> usize {
     res.at(&[step, "log"]).items().len()
 }
 
 /// 写入记录里最后一条 `[旧值, 新值]`。
-fn last_write(res: &J, step: &str) -> (String, String) {
+fn last_write(res: &Value, step: &str) -> (String, String) {
     let log = res.at(&[step, "log"]).items();
     let pick = |i: usize| {
         log.last()
             .and_then(|r| r.items().get(i))
-            .and_then(J::as_str)
+            .and_then(Value::as_str)
             .unwrap_or("∅")
             .to_owned()
     };
     (pick(0), pick(1))
 }
 
-fn judge_lang(res: &J, zh_deck: &str, en_deck: &str) -> Vec<String> {
+fn judge_lang(res: &Value, zh_deck: &str, en_deck: &str) -> Vec<String> {
     let mut bad = Vec::new();
     let lang = |step: &str| s_at(res, &[step, "lang"]);
     let font = |step: &str| s_at(res, &[step, "font"]);
@@ -401,7 +401,7 @@ fn judge_lang(res: &J, zh_deck: &str, en_deck: &str) -> Vec<String> {
         .at(&["load", "log"])
         .items()
         .iter()
-        .filter(|r| r.items().get(1).and_then(J::as_str) == Some("zh-CN"))
+        .filter(|r| r.items().get(1).and_then(Value::as_str) == Some("zh-CN"))
         .count();
     if lang("load") != "zh-CN" {
         bad.push(format!("起页 html[lang] = {:?}，应为 zh-CN", lang("load")));
@@ -486,7 +486,7 @@ fn judge_lang(res: &J, zh_deck: &str, en_deck: &str) -> Vec<String> {
 }
 
 /// 一步里对手手牌标记胶囊重排过（压盖 ≤10%，或比 stale 小）、两处副标题不溢出。
-fn relaid(bad: &mut Vec<String>, res: &J, step: &str, stale_ohm: f64) {
+fn relaid(bad: &mut Vec<String>, res: &Value, step: &str, stale_ohm: f64) {
     let ohm = res.at(&[step, "ohm", "overlap"]).num();
     if ohm > 0.1 && ohm >= stale_ohm {
         bad.push(format!(
@@ -506,7 +506,7 @@ fn relaid(bad: &mut Vec<String>, res: &J, step: &str, stale_ohm: f64) {
 }
 
 /// 一步回到起始：胶囊压盖不比起始大、两处副标题 chip 数同起始。
-fn restored(bad: &mut Vec<String>, res: &J, step: &str) {
+fn restored(bad: &mut Vec<String>, res: &Value, step: &str) {
     let (got, base) = (
         res.at(&[step, "ohm", "overlap"]).num(),
         res.at(&["base", "ohm", "overlap"]).num(),
@@ -521,7 +521,7 @@ fn restored(bad: &mut Vec<String>, res: &J, step: &str) {
     }
 }
 
-fn judge_restyle(res: &J) -> Vec<String> {
+fn judge_restyle(res: &Value) -> Vec<String> {
     let mut bad = Vec::new();
     let n_ohm = res.at(&["base", "ohm", "n"]).num();
     let stale_ohm = res.at(&["stale", "ohm", "overlap"]).num();
@@ -544,7 +544,7 @@ fn judge_restyle(res: &J) -> Vec<String> {
             ));
         }
     }
-    if !res.get("fcMatch").truthy() {
+    if !res.prop("fcMatch").truthy() {
         bad.push("CDP 开强制配色后 matchMedia('(forced-colors: active)') 仍不成立（仿真没生效，场景不成立）".to_owned());
     }
     relaid(&mut bad, res, "fcOn", stale_ohm);
@@ -561,17 +561,17 @@ fn judge_restyle(res: &J) -> Vec<String> {
     bad
 }
 
-fn judge_bg_sub(res: &J) -> Vec<String> {
+fn judge_bg_sub(res: &Value) -> Vec<String> {
     let mut bad = Vec::new();
     let n = |step: &str| res.at(&[step, "n"]).num();
     let overflow = |step: &str| res.at(&[step, "sw"]).num() > res.at(&[step, "cw"]).num() + 1.0;
     if !res.at(&["held", "proxied"]).truthy() {
-        bad.push(format!("字体闸门没装上：{}", res.get("held").to_compact()));
+        bad.push(format!("字体闸门没装上：{}", res.prop("held").to_compact()));
     }
-    if res.get("full").is_nullish() || n("full") < 2.0 {
+    if res.prop("full").is_nullish() || n("full") < 2.0 {
         bad.push(format!(
             "战棋头部胶囊不足 2 枚（场景不成立）：{}",
-            res.get("full").to_compact()
+            res.prop("full").to_compact()
         ));
         return bad;
     }
@@ -595,10 +595,10 @@ fn judge_bg_sub(res: &J) -> Vec<String> {
             "放行 fonts.ready（样式表落定换代）后 chip 数 {} ≠ 当场重画的 {}（旧摘除数没清）：{}",
             n("settled"),
             n("settledFresh"),
-            res.get("settled").to_compact()
+            res.prop("settled").to_compact()
         ));
     }
-    if !res.get("fcMatch").truthy() {
+    if !res.prop("fcMatch").truthy() {
         bad.push("CDP 开强制配色后 matchMedia('(forced-colors: active)') 仍不成立（仿真没生效，场景不成立）".to_owned());
     }
     if n("fcBig") >= n("fcFresh") {
@@ -613,7 +613,7 @@ fn judge_bg_sub(res: &J) -> Vec<String> {
             "开强制配色（换代）后 chip 数 {} ≠ 当场重画的 {}（旧摘除数没清）：{}",
             n("fcOn"),
             n("fcFresh"),
-            res.get("fcOn").to_compact()
+            res.prop("fcOn").to_compact()
         ));
     }
     super::crash_bad(&mut bad, res);
@@ -621,41 +621,41 @@ fn judge_bg_sub(res: &J) -> Vec<String> {
 }
 
 /// tip 落位等于按锚点此刻矩形算的应在位置（±2px）。
-fn placed_on_anchor(r: &J) -> bool {
-    let d = |a: &str, b: &str| (r.get(a).num() - r.get(b).num()).abs() <= 2.0;
+fn placed_on_anchor(r: &Value) -> bool {
+    let d = |a: &str, b: &str| (r.prop(a).num() - r.prop(b).num()).abs() <= 2.0;
     d("left", "wantLeft") && d("top", "wantTop")
 }
 
-fn judge_tip(res: &J) -> Vec<String> {
+fn judge_tip(res: &Value) -> Vec<String> {
     let mut bad = Vec::new();
-    let hover = res.get("hover");
-    if !hover.get("anchor").truthy() || hover.get("rows").num() < 3.0 {
+    let hover = res.prop("hover");
+    if !hover.prop("anchor").truthy() || hover.prop("rows").num() < 3.0 {
         bad.push(format!(
             "卡组面板主牌库不足 3 行或第 3 行没有 tip 锚点（场景不成立）：{}",
             hover.to_compact()
         ));
         return bad;
     }
-    let step = |s: &str| res.get(s);
-    if !step("first").get("shown").truthy() || !placed_on_anchor(step("first")) {
+    let step = |s: &str| res.prop(s);
+    if !step("first").prop("shown").truthy() || !placed_on_anchor(step("first")) {
         bad.push(format!(
             "首次落位与 place_tip 公式不符（探针与 tip.rs 不一致，场景不成立）：{}",
             step("first").to_compact()
         ));
     }
     let moved = step("moved");
-    if !moved.get("connected").truthy() {
+    if !moved.prop("connected").truthy() {
         bad.push(format!(
             "隐藏第 1 行后悬停行节点被换掉（不是带键 <For> 挪位，场景没走到跟随路径）：{}",
             moved.to_compact()
         ));
-    } else if (moved.get("aTop").num() - step("first").get("aTop").num()).abs() < 4.0 {
+    } else if (moved.prop("aTop").num() - step("first").prop("aTop").num()).abs() < 4.0 {
         bad.push(format!(
             "隐藏第 1 行后悬停行没挪位（场景不成立）：{} → {}",
-            step("first").get("aTop").num(),
-            moved.get("aTop").num()
+            step("first").prop("aTop").num(),
+            moved.prop("aTop").num()
         ));
-    } else if !moved.get("shown").truthy() {
+    } else if !moved.prop("shown").truthy() {
         bad.push(format!(
             "行挪位后 tip 被收起（应跟随）：{}",
             moved.to_compact()
@@ -667,20 +667,20 @@ fn judge_tip(res: &J) -> Vec<String> {
         ));
     }
     let gone = step("gone");
-    if gone.get("connected").truthy() {
+    if gone.prop("connected").truthy() {
         bad.push(format!(
             "隐藏这行后行仍在文档里（场景不成立）：{}",
             gone.to_compact()
         ));
-    } else if gone.get("shown").truthy() {
+    } else if gone.prop("shown").truthy() {
         bad.push(format!("锚点行被摘后 tip 仍挂着：{}", gone.to_compact()));
     }
-    if !step("second").get("shown").truthy() {
+    if !step("second").prop("shown").truthy() {
         bad.push(format!(
             "悬停剩下的第 1 行没出 tip：{}",
             step("second").to_compact()
         ));
-    } else if step("folded").get("shown").truthy() {
+    } else if step("folded").prop("shown").truthy() {
         bad.push(format!(
             "面板关掉（锚点矩形全 0 / 脱离）后 tip 仍挂着：{}",
             step("folded").to_compact()

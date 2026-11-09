@@ -14,9 +14,10 @@
 use super::{crash_logs, frames_init, mouse, outcome, push_frame, raf_settle, strs};
 use crate::browser::{sleep, Tab, R};
 use crate::jobj;
-use crate::json::J;
+use crate::json::{self, JsExt};
 use crate::smoke::checks::Outcome;
 use crate::smoke::Smoke;
+use serde_json::Value;
 
 /// 短名：出厂面板宽下不截断。
 const SHORT: &str = "火球术";
@@ -109,16 +110,16 @@ const PG_JS: &str = r#"(() => {
 })();"#;
 
 fn js_str(s: &str) -> String {
-    J::from(s).to_compact()
+    json::js(s).to_compact()
 }
 
 /// 真鼠标移到探针给的点（`{x, y}`）。
-async fn move_to(tab: &Tab, p: &J) -> R<()> {
-    mouse(tab, "mouseMoved", p.get("x").num(), p.get("y").num(), 0).await
+async fn move_to(tab: &Tab, p: &Value) -> R<()> {
+    mouse(tab, "mouseMoved", p.prop("x").num(), p.prop("y").num(), 0).await
 }
 
 /// 悬停探针给的点 → 等 tip（`want_tip`）或干等 [`HOVER_MS`] → `{ waited, tip, node }`（`node` 按 `probe` 重量）。
-async fn hover_step(tab: &Tab, at: &J, probe: &str, want_tip: bool) -> R<J> {
+async fn hover_step(tab: &Tab, at: &Value, probe: &str, want_tip: bool) -> R<Value> {
     move_to(tab, at).await?;
     let waited = if want_tip {
         tab.wait_for("window.__pgTip().shown", WAIT_MS)
@@ -136,7 +137,7 @@ async fn hover_step(tab: &Tab, at: &J, probe: &str, want_tip: bool) -> R<J> {
 }
 
 /// 移到空白处、稳定后 → `{ tip, node }`。
-async fn leave_step(tab: &Tab, blank: &J, probe: &str) -> R<J> {
+async fn leave_step(tab: &Tab, blank: &Value, probe: &str) -> R<Value> {
     move_to(tab, blank).await?;
     raf_settle(tab, STEP_MS).await?;
     Ok(jobj! {
@@ -146,7 +147,7 @@ async fn leave_step(tab: &Tab, blank: &J, probe: &str) -> R<J> {
 }
 
 /// 页内执行 `edit`（推帧 / 发事件），稳定后量 `__pgPops()`。
-async fn pops_after(tab: &Tab, edit: &str) -> R<J> {
+async fn pops_after(tab: &Tab, edit: &str) -> R<Value> {
     tab.eval(edit).await?;
     raf_settle(tab, STEP_MS).await?;
     tab.eval("window.__pgPops()").await
@@ -154,7 +155,7 @@ async fn pops_after(tab: &Tab, edit: &str) -> R<J> {
 
 /// 页内执行 `edit`，稳定后量 `{ pops: __pgPops(), tip: __pgTip() }`。不量卡名：`__pgName` 会 `scrollIntoView`，真滚了
 /// 就触发 tip 的 scroll 收起，混淆归因。
-async fn tip_after(tab: &Tab, edit: &str) -> R<J> {
+async fn tip_after(tab: &Tab, edit: &str) -> R<Value> {
     tab.eval(edit).await?;
     raf_settle(tab, STEP_MS).await?;
     Ok(jobj! {
@@ -166,20 +167,20 @@ async fn tip_after(tab: &Tab, edit: &str) -> R<J> {
 /// 自绘 tip 一步：移开、推解锁帧，再真鼠标悬停被截断的长名 [`LONG`]（`data-tip-overflow`，锁定后仍在、不随
 /// `.panel-tools` 一起 `display: none`，tip 不会因锚点消失而收）等 `#hm-tip` 出来。返回 `{ unlocked, before, hover }`；
 /// 长名没截断 / 中心被遮时不悬停（`hover` 缺省，判场景不成立）。
-async fn tip_shown(tab: &Tab, blank: &J) -> R<J> {
+async fn tip_shown(tab: &Tab, blank: &Value) -> R<Value> {
     move_to(tab, blank).await?;
     let mut step = jobj! { "unlocked" => pops_after(tab, "window.__pgLock(false)").await? };
     let probe = format!("window.__pgName({})", js_str(LONG));
     let before = tab.eval(&probe).await?;
     step.set("before", &before);
-    if before.get("hit").truthy() && before.get("sw").num() > before.get("cw").num() {
+    if before.prop("hit").truthy() && before.prop("sw").num() > before.prop("cw").num() {
         step.set("hover", hover_step(tab, &before, &probe, true).await?);
     }
     Ok(step)
 }
 
 /// 真点卡组面板一行（[`Tab::click`]）→ 等 `#card-pop.is-pinned`。返回 `{ row, pinned }`（找不到行时 `row` 为 null）。
-async fn pin_row(tab: &Tab) -> R<J> {
+async fn pin_row(tab: &Tab) -> R<Value> {
     let row = tab.eval("window.__pgRow()").await?;
     if row.is_nullish() {
         return Ok(jobj! { "row" => row, "pinned" => false });
@@ -208,8 +209,8 @@ impl Smoke {
     pub(in crate::smoke) async fn w29(&self) -> R<Outcome> {
         let init = vec![PG_JS.to_owned()];
         let res = self
-            .with_wasm_overlay_opts(J::obj(), init, false, async |tab: &Tab| {
-                let mut out = J::obj();
+            .with_wasm_overlay_opts(jobj! {}, init, false, async |tab: &Tab| {
+                let mut out = jobj! {};
                 tab.eval(&format!(
                     "window.__pgNames({}, {})",
                     js_str(SHORT),
@@ -228,7 +229,7 @@ impl Smoke {
                     let probe = format!("window.__pgName({})", js_str(name));
                     let before = tab.eval(&probe).await?;
                     let mut step = jobj! { "before" => &before };
-                    if before.get("hit").truthy() {
+                    if before.prop("hit").truthy() {
                         step.set("hover", hover_step(tab, &before, &probe, want_tip).await?);
                         step.set("left", leave_step(tab, &blank, &probe).await?);
                     }
@@ -236,14 +237,14 @@ impl Smoke {
                 }
                 // 对照：工具条平时靠 `.panel:hover` 现形，先把指针放到卡组标题上再量按钮
                 let title = tab.eval("window.__pgAt('#deck-title')").await?;
-                if title.get("hit").truthy() {
+                if title.prop("hit").truthy() {
                     move_to(tab, &title).await?;
                     raf_settle(tab, STEP_MS).await?;
                 }
                 let probe = "window.__pgAt('#deck-tool-adjust')";
                 let before = tab.eval(probe).await?;
                 let mut ctrl = jobj! { "before" => &before };
-                if before.get("hit").truthy() {
+                if before.prop("hit").truthy() {
                     ctrl.set("hover", hover_step(tab, &before, probe, true).await?);
                     ctrl.set("left", leave_step(tab, &blank, probe).await?);
                 }
@@ -264,7 +265,7 @@ impl Smoke {
                         format!("window.__pgAt('#{side}-counters [data-counter=\"fatigue\"]')");
                     let before = tab.eval(&probe).await?;
                     let mut step = jobj! { "side" => side, "before" => &before };
-                    if before.get("hit").truthy() {
+                    if before.prop("hit").truthy() {
                         step.set("hover", hover_step(tab, &before, &probe, true).await?);
                         sleep(HOVER_MS).await;
                         step.set("pops", tab.eval("window.__pgPops()").await?);
@@ -272,7 +273,7 @@ impl Smoke {
                     }
                     badges.push(step);
                 }
-                out.set("badges", J::Arr(badges));
+                out.set("badges", Value::Array(badges));
                 out.set("crash", strs(crash_logs(tab)));
                 Ok(out)
             })
@@ -298,8 +299,8 @@ impl Smoke {
     pub(in crate::smoke) async fn w30(&self) -> R<Outcome> {
         let init = vec![frames_init(&self.repo, &[GAME_FRAME])?, PG_JS.to_owned()];
         let res = self
-            .with_wasm_overlay_opts(J::obj(), init, false, async |tab: &Tab| {
-                let mut out = J::obj();
+            .with_wasm_overlay_opts(jobj! {}, init, false, async |tab: &Tab| {
+                let mut out = jobj! {};
                 push_frame(tab, GAME_FRAME).await?;
                 tab.wait_for(
                     "!!document.querySelector('#deck-body [data-card-id]')",
@@ -393,32 +394,32 @@ fn check(bad: &mut Vec<String>, ok: bool, msg: impl FnOnce() -> String) {
     }
 }
 
-fn crash_bad(bad: &mut Vec<String>, res: &J) {
-    let crash = res.get("crash");
+fn crash_bad(bad: &mut Vec<String>, res: &Value) {
+    let crash = res.prop("crash");
     check(bad, crash.items().is_empty(), || {
         format!("页面有 panic / 未捕获异常：{}", crash.to_compact())
     });
 }
 
 /// 悬停期间锚点还在、且原生 `title` 已被摘掉（节点找不到不算摘掉）。
-fn title_stashed(hover: &J) -> bool {
-    !hover.get("node").is_nullish() && hover.at(&["node", "title"]).is_nullish()
+fn title_stashed(hover: &Value) -> bool {
+    !hover.prop("node").is_nullish() && hover.at(&["node", "title"]).is_nullish()
 }
 
-fn judge_w29(res: &J) -> Vec<String> {
+fn judge_w29(res: &Value) -> Vec<String> {
     let mut bad = Vec::new();
-    if res.get("blank").is_nullish() {
+    if res.prop("blank").is_nullish() {
         bad.push("找不到面板 / 锚点之外的空白点（场景不成立）".to_owned());
         return bad;
     }
     for (key, name) in [("short", SHORT), ("long", LONG)] {
-        judge_name(&mut bad, res.get(key), key, name);
+        judge_name(&mut bad, res.prop(key), key, name);
     }
-    judge_ctrl(&mut bad, res.get("ctrl"));
-    for step in res.get("badges").items() {
+    judge_ctrl(&mut bad, res.prop("ctrl"));
+    for step in res.prop("badges").items() {
         let want = step.at(&["before", "tip"]).as_str().unwrap_or_default();
-        let hover = step.get("hover");
-        let left = step.get("left");
+        let hover = step.prop("hover");
+        let left = step.prop("left");
         check(
             &mut bad,
             step.at(&["before", "hit"]).truthy()
@@ -433,7 +434,7 @@ fn judge_w29(res: &J) -> Vec<String> {
             || format!("底部疲劳徽章提示重复或显隐异常：{}", step.to_compact()),
         );
     }
-    check(&mut bad, res.get("badges").items().len() == 2, || {
+    check(&mut bad, res.prop("badges").items().len() == 2, || {
         "底部提示回归场景未覆盖双方徽章".to_owned()
     });
     crash_bad(&mut bad, res);
@@ -441,30 +442,30 @@ fn judge_w29(res: &J) -> Vec<String> {
 }
 
 /// 一个卡名（短 / 长）的悬停前、悬停中、移开后。
-fn judge_name(bad: &mut Vec<String>, step: &J, key: &str, name: &str) {
-    let before = step.get("before");
-    if !before.get("hit").truthy() {
+fn judge_name(bad: &mut Vec<String>, step: &Value, key: &str, name: &str) {
+    let before = step.prop("before");
+    if !before.prop("hit").truthy() {
         bad.push(format!(
             "{key}：卡组面板主牌库行里找不到卡名「{name}」的 .name，或中心点被遮（场景不成立）：{}",
             before.to_compact()
         ));
         return;
     }
-    let (sw, cw) = (before.get("sw").num(), before.get("cw").num());
-    check(bad, before.get("overflow").truthy(), || {
+    let (sw, cw) = (before.prop("sw").num(), before.prop("cw").num());
+    check(bad, before.prop("overflow").truthy(), || {
         format!(
             "{key}：.name 没挂 data-tip-overflow：{}",
             before.to_compact()
         )
     });
-    check(bad, before.get("title").as_str() == Some(name), || {
+    check(bad, before.prop("title").as_str() == Some(name), || {
         format!(
             "{key}：悬停前 .name 的 title 应为「{name}」：{}",
             before.to_compact()
         )
     });
-    let hover = step.get("hover");
-    let left = step.get("left");
+    let hover = step.prop("hover");
+    let left = step.prop("left");
     if key == "short" {
         check(bad, sw <= cw, || {
             format!("short：短名竟被截断（scrollWidth {sw} > clientWidth {cw}，场景不成立）")
@@ -491,7 +492,7 @@ fn judge_name(bad: &mut Vec<String>, step: &J, key: &str, name: &str) {
         let text = hover.at(&["tip", "text"]).as_str().unwrap_or_default();
         check(
             bad,
-            hover.get("waited").truthy() && hover.at(&["tip", "shown"]).truthy(),
+            hover.prop("waited").truthy() && hover.at(&["tip", "shown"]).truthy(),
             || {
                 format!(
                     "long：截断的卡名悬停后 #hm-tip 没出：{}",
@@ -525,15 +526,15 @@ fn judge_name(bad: &mut Vec<String>, step: &J, key: &str, name: &str) {
 }
 
 /// 对照：普通 `data-tip` 节点（工具条按钮）照常出 tip。
-fn judge_ctrl(bad: &mut Vec<String>, ctrl: &J) {
-    let before = ctrl.get("before");
-    if before.get("hit").truthy() {
-        let want = before.get("tip").as_str().unwrap_or_default();
-        let hover = ctrl.get("hover");
+fn judge_ctrl(bad: &mut Vec<String>, ctrl: &Value) {
+    let before = ctrl.prop("before");
+    if before.prop("hit").truthy() {
+        let want = before.prop("tip").as_str().unwrap_or_default();
+        let hover = ctrl.prop("hover");
         let text = hover.at(&["tip", "text"]).as_str().unwrap_or_default();
         check(
             bad,
-            !before.get("overflow").truthy() && !want.is_empty(),
+            !before.prop("overflow").truthy() && !want.is_empty(),
             || {
                 format!(
                 "ctrl：#deck-tool-adjust 应是没挂 data-tip-overflow 的普通 data-tip 节点（场景不成立）：{}",
@@ -543,7 +544,7 @@ fn judge_ctrl(bad: &mut Vec<String>, ctrl: &J) {
         );
         check(
             bad,
-            hover.get("waited").truthy()
+            hover.prop("waited").truthy()
                 && hover.at(&["tip", "shown"]).truthy()
                 && text.contains(want),
             || {
@@ -561,9 +562,9 @@ fn judge_ctrl(bad: &mut Vec<String>, ctrl: &J) {
     }
 }
 
-fn judge_w30(res: &J) -> Vec<String> {
+fn judge_w30(res: &Value) -> Vec<String> {
     let mut bad = Vec::new();
-    if res.get("blank").is_nullish() {
+    if res.prop("blank").is_nullish() {
         bad.push("找不到面板 / 锚点之外的空白点（场景不成立）".to_owned());
         return bad;
     }
@@ -572,9 +573,9 @@ fn judge_w30(res: &J) -> Vec<String> {
         ("tools", "tools", "#deck-tools-pop"),
         ("pin", "pinned", "钉住的大图"),
     ] {
-        let round = res.get(key);
-        let open = round.get("open");
-        let locked = round.get("locked");
+        let round = res.prop(key);
+        let open = round.prop("open");
+        let locked = round.prop("locked");
         check(
             &mut bad,
             round.at(&["unlocked", "locked"]).as_str() == Some("false"),
@@ -585,7 +586,7 @@ fn judge_w30(res: &J) -> Vec<String> {
                 )
             },
         );
-        if !open.get(field).truthy() {
+        if !open.prop(field).truthy() {
             bad.push(format!(
                 "{key}：解锁后没能打开{what}（场景不成立）：{}",
                 round.to_compact()
@@ -594,7 +595,7 @@ fn judge_w30(res: &J) -> Vec<String> {
         }
         check(
             &mut bad,
-            locked.get("locked").as_str() == Some("true"),
+            locked.prop("locked").as_str() == Some("true"),
             || {
                 format!(
                     "{key}：推锁定帧后 html[data-locked] 不是 true：{}",
@@ -602,11 +603,11 @@ fn judge_w30(res: &J) -> Vec<String> {
                 )
             },
         );
-        check(&mut bad, !locked.get(field).truthy(), || {
+        check(&mut bad, !locked.prop(field).truthy(), || {
             format!("{key}：锁定翻转那一帧{what}没收起：{}", locked.to_compact())
         });
         if key == "pin" {
-            check(&mut bad, !locked.get("zoom").truthy(), || {
+            check(&mut bad, !locked.prop("zoom").truthy(), || {
                 format!(
                     "pin：锁定后大图仍显示（只摘了钉住态）：{}",
                     locked.to_compact()
@@ -614,13 +615,13 @@ fn judge_w30(res: &J) -> Vec<String> {
             });
         }
     }
-    judge_w30_tip(&mut bad, res.get("tip"), res.get("tipHotkey"));
-    let hotkey = res.get("hotkey");
+    judge_w30_tip(&mut bad, res.prop("tip"), res.prop("tipHotkey"));
+    let hotkey = res.prop("hotkey");
     if hotkey.at(&["open", "pinned"]).truthy() {
-        let after = hotkey.get("after");
+        let after = hotkey.prop("after");
         check(
             &mut bad,
-            !after.get("zoom").truthy() && !after.get("pinned").truthy(),
+            !after.prop("zoom").truthy() && !after.prop("pinned").truthy(),
             || {
                 format!(
                     "hotkey：发 toggle-lock 热键后钉住的大图没当场收起：{}",
@@ -630,7 +631,7 @@ fn judge_w30(res: &J) -> Vec<String> {
         );
         check(
             &mut bad,
-            after.get("locked").as_str() == Some("false"),
+            after.prop("locked").as_str() == Some("false"),
             || {
                 format!(
                     "hotkey：热键后 html[data-locked] 应仍为 false（没推帧，收起只能来自热键）：{}",
@@ -644,18 +645,18 @@ fn judge_w30(res: &J) -> Vec<String> {
             hotkey.to_compact()
         ));
     }
-    let same = res.get("noFlip");
+    let same = res.prop("noFlip");
     if same.at(&["open", "pinned"]).truthy() {
         check(&mut bad, same.at(&["after", "pinned"]).truthy(), || {
             format!(
                 "noFlip：推一帧仍未锁（没翻转）后钉住的大图被收起了：{}",
-                same.get("after").to_compact()
+                same.prop("after").to_compact()
             )
         });
-        let esc = same.get("esc");
+        let esc = same.prop("esc");
         check(
             &mut bad,
-            !esc.get("zoom").truthy() && !esc.get("pinned").truthy(),
+            !esc.prop("zoom").truthy() && !esc.prop("pinned").truthy(),
             || {
                 format!(
                     "noFlip：钉住后按 Esc 大图没收起（O37）：{}",
@@ -674,27 +675,27 @@ fn judge_w30(res: &J) -> Vec<String> {
 }
 
 /// 自绘 tip 能显示（[`tip_shown`] 的一步）：解锁帧生效、长名截断且可命中、悬停后 `#hm-tip` 出来；否则判场景不成立。
-fn tip_step_ok(bad: &mut Vec<String>, key: &str, step: &J) -> bool {
+fn tip_step_ok(bad: &mut Vec<String>, key: &str, step: &Value) -> bool {
     check(
         bad,
         step.at(&["unlocked", "locked"]).as_str() == Some("false"),
         || {
             format!(
                 "{key}：推解锁帧后 html[data-locked] 不是 false：{}",
-                step.get("unlocked").to_compact()
+                step.prop("unlocked").to_compact()
             )
         },
     );
-    let before = step.get("before");
-    if !before.get("hit").truthy() || before.get("sw").num() <= before.get("cw").num() {
+    let before = step.prop("before");
+    if !before.prop("hit").truthy() || before.prop("sw").num() <= before.prop("cw").num() {
         bad.push(format!(
             "{key}：卡组面板主牌库行里找不到被截断且可命中的长名「{LONG}」（场景不成立）：{}",
             before.to_compact()
         ));
         return false;
     }
-    let hover = step.get("hover");
-    if !(hover.get("waited").truthy() && hover.at(&["tip", "shown"]).truthy()) {
+    let hover = step.prop("hover");
+    if !(hover.prop("waited").truthy() && hover.at(&["tip", "shown"]).truthy()) {
         bad.push(format!(
             "{key}：解锁后悬停截断的长名没出 #hm-tip（场景不成立）：{}",
             hover.to_compact()
@@ -705,21 +706,21 @@ fn tip_step_ok(bad: &mut Vec<String>, key: &str, step: &J) -> bool {
 }
 
 /// `#hm-tip` 已收起：不显示且挂着 `hidden`。
-fn tip_gone(tip: &J) -> bool {
-    !tip.get("shown").truthy() && tip.get("hidden").truthy()
+fn tip_gone(tip: &Value) -> bool {
+    !tip.prop("shown").truthy() && tip.prop("hidden").truthy()
 }
 
 /// 自绘 tip：未翻转的帧不收（反例）、锁定翻转那一帧收、锁定热键（不推帧）当场收。
-fn judge_w30_tip(bad: &mut Vec<String>, tip: &J, hotkey: &J) {
+fn judge_w30_tip(bad: &mut Vec<String>, tip: &Value, hotkey: &Value) {
     if tip_step_ok(bad, "tip", tip) {
-        let flat = tip.get("flat");
+        let flat = tip.prop("flat");
         check(bad, flat.at(&["tip", "shown"]).truthy(), || {
             format!(
                 "tip：推一帧仍未锁（没翻转）后自绘 tip 被收起了（反例不成立，锁定那一步的收起无从归因）：{}",
                 flat.to_compact()
             )
         });
-        let locked = tip.get("locked");
+        let locked = tip.prop("locked");
         check(
             bad,
             locked.at(&["pops", "locked"]).as_str() == Some("true"),
@@ -730,7 +731,7 @@ fn judge_w30_tip(bad: &mut Vec<String>, tip: &J, hotkey: &J) {
                 )
             },
         );
-        check(bad, tip_gone(locked.get("tip")), || {
+        check(bad, tip_gone(locked.prop("tip")), || {
             format!(
                 "tip：锁定翻转那一帧自绘 tip #hm-tip 没收起：{}",
                 locked.to_compact()
@@ -738,8 +739,8 @@ fn judge_w30_tip(bad: &mut Vec<String>, tip: &J, hotkey: &J) {
         });
     }
     if tip_step_ok(bad, "tipHotkey", hotkey) {
-        let after = hotkey.get("after");
-        check(bad, tip_gone(after.get("tip")), || {
+        let after = hotkey.prop("after");
+        check(bad, tip_gone(after.prop("tip")), || {
             format!(
                 "tipHotkey：发 toggle-lock 热键后自绘 tip #hm-tip 没当场收起：{}",
                 after.to_compact()

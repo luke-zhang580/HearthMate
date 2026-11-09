@@ -3,22 +3,23 @@
 
 use crate::browser::{Tab, R};
 use crate::jobj;
-use crate::json::{js_num, js_round, to_fixed, J};
+use crate::json::{self, js_num, js_round, to_fixed, IntoJs, JsExt};
 
 use super::{OpenOpts, Smoke};
+use serde_json::Value;
 
 /// 一条断言的结论（`{ pass, detail, expect }`）。
 pub struct Outcome {
     pub pass: bool,
-    pub detail: J,
-    pub expect: J,
+    pub detail: Value,
+    pub expect: Value,
 }
 
-fn outcome(pass: bool, detail: J, expect: impl Into<J>) -> Outcome {
+fn outcome(pass: bool, detail: Value, expect: impl IntoJs) -> Outcome {
     Outcome {
         pass,
         detail,
-        expect: expect.into(),
+        expect: expect.into_js(),
     }
 }
 
@@ -859,16 +860,16 @@ impl Smoke {
                 tab.eval(PROBE).await
             })
             .await?;
-        let pass = channel.get("channel").as_str() == Some("function")
-            && channel.get("subscribe").num() == 1.0
-            && channel.get("acks").num() >= 1.0
-            && channel.get("arrived").truthy()
-            && channel.get("unhandled").num() == 0.0
-            && events.get("channel").as_str() == Some("undefined")
-            && events.get("subscribe").num() == 0.0
-            && events.get("acks").num() == 0.0
-            && events.get("arrived").truthy()
-            && events.get("unhandled").num() == 0.0;
+        let pass = channel.prop("channel").as_str() == Some("function")
+            && channel.prop("subscribe").num() == 1.0
+            && channel.prop("acks").num() >= 1.0
+            && channel.prop("arrived").truthy()
+            && channel.prop("unhandled").num() == 0.0
+            && events.prop("channel").as_str() == Some("undefined")
+            && events.prop("subscribe").num() == 0.0
+            && events.prop("acks").num() == 0.0
+            && events.prop("arrived").truthy()
+            && events.prop("unhandled").num() == 0.0;
         Ok(outcome(
             pass,
             jobj! { "channel" => channel, "events" => events },
@@ -888,8 +889,8 @@ impl Smoke {
                      return { x: rect.x, y: rect.y, w: rect.width, margin: getComputedStyle(d).margin, open: d.open }; })()",
                 )
                 .await?;
-            let expect_x = (1280.0 - r.get("w").num()) / 2.0;
-            let pass = r.get("open").truthy() && r.get("y").num() > 0.0 && (r.get("x").num() - expect_x).abs() <= 24.0;
+            let expect_x = (1280.0 - r.prop("w").num()) / 2.0;
+            let pass = r.prop("open").truthy() && r.prop("y").num() > 0.0 && (r.prop("x").num() - expect_x).abs() <= 24.0;
             Ok(outcome(pass, r, format!("open && y>0 && x≈{}", to_fixed(expect_x, 0))))
         })
         .await
@@ -909,8 +910,8 @@ impl Smoke {
                      return { heroRight: hero.right, leadRight: lead.right, icTop: ic.top, leadTop: lead.top }; })()",
                 )
                 .await?;
-            let pass = r.get("leadRight").num() <= r.get("heroRight").num() + 1.0
-                && (r.get("icTop").num() - r.get("leadTop").num()).abs() <= 4.0;
+            let pass = r.prop("leadRight").num() <= r.prop("heroRight").num() + 1.0
+                && (r.prop("icTop").num() - r.prop("leadTop").num()).abs() <= 4.0;
             Ok(outcome(pass, r, "leadRight<=heroRight && icTop≈leadTop（同一行）"))
         })
         .await
@@ -960,14 +961,15 @@ impl Smoke {
                 "lang" => "zh-CN",
                 "viewport" => "1000x700",
                 "pass" => long_reasons.is_empty(),
-                "reasons" => J::Arr(long_reasons.into_iter().map(J::from).collect()),
+                "reasons" => Value::Array(long_reasons.into_iter().map(json::js).collect()),
             }
             .spread(long),
         );
-        let pass = detail.len() == cases.len() + 1 && detail.iter().all(|d| d.get("pass").truthy());
+        let pass =
+            detail.len() == cases.len() + 1 && detail.iter().all(|d| d.prop("pass").truthy());
         Ok(outcome(
             pass,
-            J::Arr(detail),
+            Value::Array(detail),
             "所有用例：预览入口在页头、不在结论条；健康态：结论条隐藏；\
              多错误态：结论条显示，文案完整，或可见字符 >=60% 且复述的错误原因（前 16 字）与「n 项错误」计数都在可见区域；\
              文案计算样式为 -webkit-box（新版 Chromium 报 flow-root）+ line-clamp 2 + overflow-y hidden + overflow-wrap:anywhere；按钮行折到文案下方、右缘贴卡片内容区右缘（±1.5px）；\
@@ -1006,28 +1008,30 @@ impl Smoke {
                         .await
                     })
                     .await?;
-                let rows = r.get("rows").items();
-                let truncated: Vec<J> = rows
+                let rows = r.prop("rows").items();
+                let truncated: Vec<Value> = rows
                     .iter()
                     .filter(|x| {
                         !matches!(
-                            (x.get("scrollWidth"), x.get("clientWidth")),
-                            (J::Num(sw), J::Num(cw)) if sw <= cw
+                            (x.prop("scrollWidth").as_num().as_ref(), x.prop("clientWidth").as_num().as_ref()),
+                            (Some(sw), Some(cw)) if sw <= cw
                         )
                     })
                     .cloned()
                     .collect();
                 let tracks: Vec<f64> = rows
                     .iter()
-                    .map(|x| x.get("track"))
+                    .map(|x| x.prop("track"))
                     .filter(|t| !t.is_null())
-                    .map(J::num)
+                    .map(Value::num)
                     .collect();
                 let min = tracks.iter().copied().fold(f64::INFINITY, f64::min);
                 let max = tracks.iter().copied().fold(f64::NEG_INFINITY, f64::max);
-                let overflowing: Vec<J> = rows
+                let overflowing: Vec<Value> = rows
                     .iter()
-                    .filter(|x| !matches!(x.get("overflow"), J::Num(v) if *v <= 1.0))
+                    .filter(
+                        |x| !matches!(x.prop("overflow").as_num().as_ref(), Some(v) if *v <= 1.0),
+                    )
                     .cloned()
                     .collect();
                 let tracks_ok = tracks.len() == rows.len() && min >= 31.5 && max <= 100.5;
@@ -1035,20 +1039,20 @@ impl Smoke {
                     "lang" => lang,
                     "viewport" => format!("{w}x{h}"),
                     "pass" => rows.len() >= 11 && truncated.is_empty() && tracks_ok && overflowing.is_empty(),
-                    "overflowing" => J::Arr(overflowing),
+                    "overflowing" => Value::Array(overflowing),
                     "rows" => rows.len(),
-                    "truncated" => J::Arr(truncated),
-                    "trackMin" => if tracks.is_empty() { J::Null } else { J::Num(min) },
-                    "trackMax" => if tracks.is_empty() { J::Null } else { J::Num(max) },
-                    "sideRight" => r.get("sideRight"),
-                    "hostRight" => r.get("hostRight"),
+                    "truncated" => Value::Array(truncated),
+                    "trackMin" => if tracks.is_empty() { Value::Null } else { json::num(min) },
+                    "trackMax" => if tracks.is_empty() { Value::Null } else { json::num(max) },
+                    "sideRight" => r.prop("sideRight"),
+                    "hostRight" => r.prop("hostRight"),
                 });
             }
         }
-        let pass = detail.len() == 6 && detail.iter().all(|d| d.get("pass").truthy());
+        let pass = detail.len() == 6 && detail.iter().all(|d| d.prop("pass").truthy());
         Ok(outcome(
             pass,
-            J::Arr(detail),
+            Value::Array(detail),
             "每个 .arena-ladder-name scrollWidth<=clientWidth（职业名不出省略号；挤不下时由细条让宽到下限），\
              每行都有细条且宽在 32–100px（trackMin>=32、trackMax<=100），每行内容不溢出行盒（.arena-ladder-row scrollWidth - clientWidth <= 1），\
              且每个用例至少量到 11 行",
@@ -1090,7 +1094,7 @@ impl Smoke {
                             tab.wait_for(
                                 &format!(
                                     "!!document.querySelector({})",
-                                    J::from(ready).to_compact()
+                                    json::js(ready).to_compact()
                                 ),
                                 10_000,
                             )
@@ -1111,10 +1115,10 @@ impl Smoke {
                 }
             }
         }
-        let pass = !detail.is_empty() && detail.iter().all(|d| d.get("pass").truthy());
+        let pass = !detail.is_empty() && detail.iter().all(|d| d.prop("pass").truthy());
         Ok(outcome(
             pass,
-            J::Arr(detail),
+            Value::Array(detail),
             "top：thTop>=页头底-1 且 thTop<首行.top 且 thBottom<=首行.top+2（R5-X1 现状 thTop 比首行低 25px）；\
              shallow（表顶滚到页头底上方 12px）：|thTop-页头底|<=1 且 thTop<首行.top 且表头在最上层；\
              deep（滚进表内约一半）：|thTop-页头底|<=1 且表头在最上层 且表头下方第一条完整可见行在它之下；\
@@ -1142,7 +1146,7 @@ impl Smoke {
                          gap: box.right - mark - textBox.right }; }); })()",
                 )
                 .await?;
-            let pass = r.len() > 0 && r.items().iter().all(|row| row.get("gap").num() <= 2.0);
+            let pass = r.len() > 0 && r.items().iter().all(|row| row.prop("gap").num() <= 2.0);
             Ok(outcome(pass, r, "每行 .bar-text 的文字右缘 == 列右缘减去 ::after 趋势标记（gap<=2px）"))
         })
         .await
@@ -1168,7 +1172,7 @@ impl Smoke {
                        contentScroll: content.scrollWidth, contentClient: content.clientWidth }; })()",
                 )
                 .await?;
-            let pass = r.get("contentScroll").num() <= r.get("contentClient").num() + 1.0;
+            let pass = r.prop("contentScroll").num() <= r.prop("contentClient").num() + 1.0;
             Ok(outcome(pass, r, "contentScroll<=contentClient（#content 无横向溢出）"))
         })
         .await
@@ -1203,19 +1207,19 @@ impl Smoke {
                     .await
                 })
                 .await?;
-            let inside = |x: &J, range: &J| {
+            let inside = |x: &Value, range: &Value| {
                 let x = x.num();
                 x >= range.idx(0).num() && x <= range.idx(1).num()
             };
-            let pass = !r.get("missing").truthy()
-                && inside(r.get("mine"), r.get("mineSel"))
-                && inside(r.get("opp"), r.get("oppSel"));
+            let pass = !r.prop("missing").truthy()
+                && inside(r.prop("mine"), r.prop("mineSel"))
+                && inside(r.prop("opp"), r.prop("oppSel"));
             detail.push(jobj! { "lang" => lang, "pass" => pass }.spread(r));
         }
-        let pass = detail.iter().all(|d| d.get("pass").truthy());
+        let pass = detail.iter().all(|d| d.prop("pass").truthy());
         Ok(outcome(
             pass,
-            J::Arr(detail),
+            Value::Array(detail),
             "表头「我」文字中心落在首行第一个下拉 [left,right] 内，「对手」落在第二个下拉内",
         ))
     }
@@ -1239,13 +1243,13 @@ impl Smoke {
                          lblColor: lbl ? getComputedStyle(lbl).color : null }; }) }; })()",
                 )
                 .await?;
-            let text3 = r.get("text3");
-            let is_one_or_null = |v: &J| v.is_null() || matches!(v, J::Num(n) if *n == 1.0);
-            let pass = r.get("rows").num() > 0.0
-                && r.get("items").items().iter().all(|it| {
-                    is_one_or_null(it.get("lblOpacity"))
-                        && is_one_or_null(it.get("hntOpacity"))
-                        && (it.get("lblColor").is_null() || it.get("lblColor") == text3)
+            let text3 = r.prop("text3");
+            let is_one_or_null = |v: &Value| v.is_null() || matches!(v.as_num().as_ref(), Some(n) if *n == 1.0);
+            let pass = r.prop("rows").num() > 0.0
+                && r.prop("items").items().iter().all(|it| {
+                    is_one_or_null(it.prop("lblOpacity"))
+                        && is_one_or_null(it.prop("hntOpacity"))
+                        && (it.prop("lblColor").is_null() || it.prop("lblColor").same(text3))
                 });
             Ok(outcome(
                 pass,
@@ -1272,11 +1276,11 @@ impl Smoke {
                        kv: kv ? kv.getBoundingClientRect().left : null, port: lblLeft('set-http-overlay-port') }; })()",
                 )
                 .await?;
-            let near = |a: &J, b: &J| !a.is_null() && !b.is_null() && (a.num() - b.num()).abs() <= 1.0;
-            let pass = r.get("opacityGroup").as_str() == Some("appearance")
-                && matches!(r.get("appearanceDepOverlay"), J::Num(n) if *n == 3.0)
-                && near(r.get("opacity"), r.get("sibling"))
-                && near(r.get("kv"), r.get("port"));
+            let near = |a: &Value, b: &Value| !a.is_null() && !b.is_null() && (a.num() - b.num()).abs() <= 1.0;
+            let pass = r.prop("opacityGroup").as_str() == Some("appearance")
+                && matches!(r.prop("appearanceDepOverlay").as_num().as_ref(), Some(n) if *n == 3.0)
+                && near(r.prop("opacity"), r.prop("sibling"))
+                && near(r.prop("kv"), r.prop("port"));
             Ok(outcome(
                 pass,
                 r,
@@ -1300,7 +1304,7 @@ impl Smoke {
                 )
                 .await?;
             let pass = r.items().iter().all(|x| {
-                x.get("w").num() >= 24.0 && x.get("h").num() >= 24.0 && x.get("tip").truthy() && x.get("icon").truthy()
+                x.prop("w").num() >= 24.0 && x.prop("h").num() >= 24.0 && x.prop("tip").truthy() && x.prop("icon").truthy()
             });
             Ok(outcome(pass, r, "两枚复位控件 ≥24×24、有复位图标、data-tip 非空（修前 8×8 无字圆点）"))
         })
@@ -1327,19 +1331,19 @@ impl Smoke {
                     .await
                 })
                 .await?;
-            let ih = r.get("innerHeight").num();
-            let pass = r.get("bannerVisible").truthy()
-                && !r.get("bannerBottom").is_null()
-                && r.get("bannerBottom").num() <= ih
-                && !r.get("retryBottom").is_null()
-                && r.get("retryBottom").num() <= ih
-                && !r.get("metricsVisible").truthy();
+            let ih = r.prop("innerHeight").num();
+            let pass = r.prop("bannerVisible").truthy()
+                && !r.prop("bannerBottom").is_null()
+                && r.prop("bannerBottom").num() <= ih
+                && !r.prop("retryBottom").is_null()
+                && r.prop("retryBottom").num() <= ih
+                && !r.prop("metricsVisible").truthy();
             detail.push(jobj! { "lang" => lang, "pass" => pass }.spread(r));
         }
-        let pass = detail.iter().all(|d| d.get("pass").truthy());
+        let pass = detail.iter().all(|d| d.prop("pass").truthy());
         Ok(outcome(
             pass,
-            J::Arr(detail),
+            Value::Array(detail),
             "横幅可见且 bottom<=innerHeight、「重试」bottom<=innerHeight、#matches-metrics 不显示",
         ))
     }
@@ -1369,12 +1373,12 @@ impl Smoke {
                        moreTop: more.top, clearTop: clear.top, noteRows: noteRows.length, noteMarks }; })()",
                 )
                 .await?;
-            let pass = r.get("rows").num() > 0.0
-                && r.get("maxH").num() - r.get("minH").num() <= 1.0
-                && r.get("contentScroll").num() <= r.get("contentClient").num() + 1.0
-                && (r.get("moreTop").num() - r.get("clearTop").num()).abs() <= 2.0
-                && r.get("noteRows").num() > 0.0
-                && r.get("noteMarks").items().iter().all(|m| m.get("w").num() >= 12.0 && m.get("slack").num() >= -1.0);
+            let pass = r.prop("rows").num() > 0.0
+                && r.prop("maxH").num() - r.prop("minH").num() <= 1.0
+                && r.prop("contentScroll").num() <= r.prop("contentClient").num() + 1.0
+                && (r.prop("moreTop").num() - r.prop("clearTop").num()).abs() <= 2.0
+                && r.prop("noteRows").num() > 0.0
+                && r.prop("noteMarks").items().iter().all(|m| m.prop("w").num() >= 12.0 && m.prop("slack").num() >= -1.0);
             Ok(outcome(
                 pass,
                 r,
@@ -1400,7 +1404,7 @@ impl Smoke {
                 )
                 .await?;
             let pass = r.len() >= 5
-                && r.items().iter().all(|x| x.get("gap").num() <= 12.0 && x.get("sameLine").truthy());
+                && r.items().iter().all(|x| x.prop("gap").num() <= 12.0 && x.prop("sameLine").truthy());
             Ok(outcome(pass, r, "每行 .decklib-actions 右缘与行右缘差 ≤12px，且与卡名同一行"))
         })
         .await
@@ -1469,16 +1473,16 @@ impl Smoke {
                     Ok(layout.spread(jobj! { "rowUpdates" => rows }))
                 })
                 .await?;
-            let pass = r.get("sideRight").num() <= r.get("tabRight").num() - 27.0
-                && r.get("pageScroll").num() <= r.get("innerWidth").num()
-                && (w < 1280 || r.get("cut").num() <= (r.get("names").num() * 0.05).floor())
-                && r.get("rowUpdates").get("pass").truthy();
+            let pass = r.prop("sideRight").num() <= r.prop("tabRight").num() - 27.0
+                && r.prop("pageScroll").num() <= r.prop("innerWidth").num()
+                && (w < 1280 || r.prop("cut").num() <= (r.prop("names").num() * 0.05).floor())
+                && r.prop("rowUpdates").prop("pass").truthy();
             detail.push(jobj! { "viewport" => format!("{w}x{h}"), "pass" => pass }.spread(r));
         }
-        let pass = detail.iter().all(|d| d.get("pass").truthy());
+        let pass = detail.iter().all(|d| d.prop("pass").truthy());
         Ok(outcome(
             pass,
-            J::Arr(detail),
+            Value::Array(detail),
             "右栏不溢出，1280宽截断卡名≤5%；轮次插入/换序保留历史行及焦点，实时报价不改历史行，行更新/删除按id生效",
         ))
     }
@@ -1490,8 +1494,8 @@ impl Smoke {
         &self,
         cases: &[OvlCase],
         measure: &str,
-        judge: impl Fn(&J, &OvlCase) -> Vec<String>,
-    ) -> R<(bool, J)> {
+        judge: impl Fn(&Value, &OvlCase) -> Vec<String>,
+    ) -> R<(bool, Value)> {
         let mut detail = Vec::new();
         for c in cases {
             let opts = OpenOpts {
@@ -1543,13 +1547,13 @@ impl Smoke {
                 jobj! {
                     "case" => label.trim(),
                     "pass" => reasons.is_empty(),
-                    "reasons" => J::Arr(reasons.into_iter().map(J::from).collect()),
+                    "reasons" => Value::Array(reasons.into_iter().map(json::js).collect()),
                 }
                 .spread(r),
             );
         }
-        let pass = !detail.is_empty() && detail.iter().all(|d| d.get("pass").truthy());
-        Ok((pass, J::Arr(detail)))
+        let pass = !detail.is_empty() && detail.iter().all(|d| d.prop("pass").truthy());
+        Ok((pass, Value::Array(detail)))
     }
 
     /* ────────────────── */
@@ -1573,10 +1577,10 @@ impl Smoke {
         let (pass, detail) = self
             .overlay_cases(&cases, &measure, |r, _| {
                 let mut out = Vec::new();
-                if r.get("n").num() != 9.0 {
-                    out.push(format!("胶囊 {} 枚（应为 9）", r.get("n").js_string()));
+                if r.prop("n").num() != 9.0 {
+                    out.push(format!("胶囊 {} 枚（应为 9）", r.prop("n").js_string()));
                 }
-                for p in r.get("pairs").items() {
+                for p in r.prop("pairs").items() {
                     if p.idx(2).num() > 0.1 {
                         out.push(format!(
                             "{}/{} 重叠 {}",
@@ -1629,13 +1633,13 @@ impl Smoke {
         let (pass, detail) = self
             .overlay_cases(&cases, &measure, |r, c| {
                 let mut out = Vec::new();
-                if !r.get("shown").truthy() {
+                if !r.prop("shown").truthy() {
                     out.push("奥秘浮窗没出来".to_owned());
                 }
-                if !r.get("deckShown").truthy() {
+                if !r.prop("deckShown").truthy() {
                     out.push("我方面板没出来".to_owned());
                 }
-                if r.get("hit").truthy() {
+                if r.prop("hit").truthy() {
                     out.push(format!(
                         "浮窗与面板相交 {}px",
                         js_num(js_round(r.at(&["hit", "ix"]).num()))
@@ -1685,13 +1689,13 @@ impl Smoke {
         let (pass, detail) = self
             .overlay_cases(&cases, &measure, |r, _| {
                 let mut out = Vec::new();
-                if r.get("cells").num() != 4.0 {
+                if r.prop("cells").num() != 4.0 {
                     out.push(format!(
                         "评分格 {} 个（应为 4）",
-                        r.get("cells").js_string()
+                        r.prop("cells").js_string()
                     ));
                 }
-                for hit in r.get("hits").items() {
+                for hit in r.prop("hits").items() {
                     out.push(format!(
                         "{} 压第 {} 格 {}px",
                         hit.idx(0).js_string(),
@@ -1729,17 +1733,17 @@ impl Smoke {
         );
         let (pass, detail) = self
             .overlay_cases(&cases, &measure, |r, _| {
-                if r.get("missing").truthy() {
+                if r.prop("missing").truthy() {
                     return vec!["校准层没有结束回合避让区".to_owned()];
                 }
                 let mut out = Vec::new();
-                if r.get("covered").num() > 0.0 {
+                if r.prop("covered").num() > 0.0 {
                     out.push(format!(
                         "我方面板盖住结束回合区 {}%",
-                        r.get("covered").js_string()
+                        r.prop("covered").js_string()
                     ));
                 }
-                if !r.get("bottomInView").truthy() {
+                if !r.prop("bottomInView").truthy() {
                     out.push("让位后面板底边越出客户区".to_owned());
                 }
                 out
@@ -1776,28 +1780,28 @@ impl Smoke {
             .overlay_cases(&cases, measure, |r, _| {
                 let mut out = Vec::new();
                 // 防假绿（hb-irf）：面板没显示时头部高 0、zoom 缺省 1、scroll [0,0]，几条判据全都「满足」
-                if !r.get("shown").truthy() {
+                if !r.prop("shown").truthy() {
                     out.push("卡组面板没显示（#deck-panel.hidden）".to_owned());
                 }
-                if r.get("header").num() <= 0.0 || r.get("rows").num() <= 0.0 {
+                if r.prop("header").num() <= 0.0 || r.prop("rows").num() <= 0.0 {
                     out.push(format!(
                         "卡组面板没渲染出来（头部 {}px、主列表 {} 行）",
-                        r.get("header").js_string(),
-                        r.get("rows").js_string()
+                        r.prop("header").js_string(),
+                        r.prop("rows").js_string()
                     ));
                 }
-                let header = r.get("header");
+                let header = r.prop("header");
                 if header.num() > 64.0 {
                     out.push(format!("头部 {}px", header.js_string()));
                 }
-                let scroll = r.get("scroll");
+                let scroll = r.prop("scroll");
                 let fits = scroll.idx(0).num() <= scroll.idx(1).num() + 2.0;
-                let zoom = r.get("zoom").num();
+                let zoom = r.prop("zoom").num();
                 if !((0.9..=1.1).contains(&zoom)) && !fits {
                     let joined = scroll
                         .items()
                         .iter()
-                        .map(J::js_string)
+                        .map(Value::js_string)
                         .collect::<Vec<_>>()
                         .join("/");
                     out.push(format!("缩放 {} 且仍要滚动 {joined}", js_num(zoom)));
@@ -1843,17 +1847,17 @@ impl Smoke {
         let (each, windows) = self
             .overlay_cases(&cases, &measure, |r, _| {
                 let mut out = Vec::new();
-                let which = r.get("which").js_string();
-                if !r.get("shown").truthy() {
+                let which = r.prop("which").js_string();
+                if !r.prop("shown").truthy() {
                     out.push(format!("#{which}-panel 没显示"));
                 }
-                if r.get("tone").as_str() != Some("light") {
+                if r.prop("tone").as_str() != Some("light") {
                     out.push(format!(
                         "html[data-tile-tone] = {}（应为 light）",
-                        r.get("tone").js_string()
+                        r.prop("tone").js_string()
                     ));
                 }
-                if r.get("surface").as_str().unwrap_or("").is_empty() {
+                if r.prop("surface").as_str().unwrap_or("").is_empty() {
                     out.push("--hm-surface-rgb 为空".to_owned());
                 }
                 out
@@ -1861,27 +1865,27 @@ impl Smoke {
             .await?;
         // 两扇窗逐项对拍：实测值直接写进说明
         let (deck, opp) = (windows.idx(0), windows.idx(1));
-        let diff: Vec<J> = ["tone", "surface", "panelBg"]
+        let diff: Vec<Value> = ["tone", "surface", "panelBg"]
             .into_iter()
-            .filter(|k| deck.get(k).to_compact() != opp.get(k).to_compact())
+            .filter(|k| deck.prop(k).to_compact() != opp.prop(k).to_compact())
             .map(|k| {
-                J::from(format!(
+                json::js(format!(
                     "{k}：卡组窗 {} ≠ 对手窗 {}",
-                    deck.get(k).js_string(),
-                    opp.get(k).js_string()
+                    deck.prop(k).js_string(),
+                    opp.prop(k).js_string()
                 ))
             })
             .collect();
-        let ov = vm.get("overlay");
+        let ov = vm.prop("overlay");
         let host = jobj! {
-            "base" => ov.get("base").clone(),
-            "tileTone" => ov.get("tileTone").clone(),
-            "panelAlpha" => ov.get("panelAlpha").clone(),
+            "base" => ov.prop("base").clone(),
+            "tileTone" => ov.prop("tileTone").clone(),
+            "panelAlpha" => ov.prop("panelAlpha").clone(),
             "surface" => ov.at(&["cssVars", "--hm-surface-rgb"]).clone(),
         };
         Ok(outcome(
             each && windows.len() == 2 && diff.is_empty(),
-            jobj! { "diff" => J::Arr(diff), "hostVm" => host, "windows" => windows },
+            jobj! { "diff" => Value::Array(diff), "hostVm" => host, "windows" => windows },
             "象牙 + 深色基底（宿主 VM 由 schema 导出步顺带写）：?panel=deck / ?panel=opp 两扇 300×640 独立窗都显示面板，\
              html[data-tile-tone] 都是 light、--hm-surface-rgb 相同、#deck-panel / #opp-panel 计算背景色相同",
         ))
@@ -1894,7 +1898,7 @@ impl Smoke {
 /// 量到的仍是回放夹具那套 slate。
 const SKIN_VM_FILE: &str = "skin-vm-ivory-dark.json";
 
-fn skin_vm_ivory_dark() -> R<J> {
+fn skin_vm_ivory_dark() -> R<Value> {
     let schema = std::env::var_os("HM_SMOKE_SETTINGS_SCHEMA")
         .filter(|p| !p.is_empty())
         .ok_or_else(|| "W-O6 要 HM_SMOKE_SETTINGS_SCHEMA（皮肤 VM 夹具在它同目录）".to_owned())?;
@@ -1905,7 +1909,7 @@ fn skin_vm_ivory_dark() -> R<J> {
             path.display()
         )
     })?;
-    J::parse(&text).map_err(|e| format!("解析 {} 失败：{e}", path.display()))
+    json::parse(&text).map_err(|e| format!("解析 {} 失败：{e}", path.display()))
 }
 
 /// W-O6 的页内量取（接在推皮肤帧之后）：等两拍 rAF + 300 ms，量根节点的 tone / base / `--hm-surface-rgb` /
@@ -1934,7 +1938,7 @@ pub struct OvlCase {
     lang: &'static str,
     label: Option<String>,
     pinned: bool,
-    settings: J,
+    settings: Value,
     query: Option<&'static str>,
     /// 首帧稳定后、量取之前在页内执行（推帧改落位等），返回值记进 detail 的 `prepared`
     prepare: Option<&'static str>,
@@ -1949,7 +1953,7 @@ impl OvlCase {
             lang: "en-US",
             label: None,
             pinned: false,
-            settings: J::obj(),
+            settings: jobj! {},
             query: None,
             prepare: None,
         }
@@ -1993,7 +1997,7 @@ const OVL_BAD_LOG_MARKS: [&str; 6] = [
 ];
 
 /// 页面日志里命中 [`OVL_BAD_LOG_MARKS`] 的行（去重、最多 5 条）。
-fn frame_bad_logs(tab: &Tab) -> J {
+fn frame_bad_logs(tab: &Tab) -> Value {
     let mut bad: Vec<String> = Vec::new();
     for line in tab.logs() {
         if OVL_BAD_LOG_MARKS.iter().any(|m| line.contains(m)) && !bad.contains(&line) {
@@ -2001,22 +2005,22 @@ fn frame_bad_logs(tab: &Tab) -> J {
         }
     }
     bad.truncate(5);
-    J::Arr(bad.into_iter().map(J::from).collect())
+    Value::Array(bad.into_iter().map(json::js).collect())
 }
 
 /// 防假绿判据（hb-irf）：首帧没挂上、页面日志里有契约拒收 / fatal init / 崩溃、量取脚本抛错，都判该 case 失败。
-fn frame_reasons(r: &J) -> Vec<String> {
-    let frame = r.get("frame");
+fn frame_reasons(r: &Value) -> Vec<String> {
+    let frame = r.prop("frame");
     let mut out = Vec::new();
-    if !frame.get("mounted").truthy() {
+    if !frame.prop("mounted").truthy() {
         out.push(format!(
             "悬浮层首帧没挂上（{OVL_FIRST_FRAME_MS} ms 内 html[data-calib] 未写，空页面）"
         ));
     }
-    for line in frame.get("bad").items() {
+    for line in frame.prop("bad").items() {
         out.push(format!("页面日志：{}", line.js_string()));
     }
-    if let Some(err) = r.get("measureError").as_str() {
+    if let Some(err) = r.prop("measureError").as_str() {
         out.push(format!("量取脚本出错：{err}"));
     }
     out
@@ -2139,149 +2143,146 @@ const HERO_OVERLONG_JS: &str = r"(async () => {
   })()";
 
 /// 超长原因用例的判定：恰两行且确有被截掉的行、宽度不被长标识撑开、按钮行在文案下方贴右。
-fn judge_hero_overlong(m: &J) -> Vec<String> {
-    if m.get("missing").truthy() {
+fn judge_hero_overlong(m: &Value) -> Vec<String> {
+    if m.prop("missing").truthy() {
         return vec!["结论条节点缺失或未显示".to_owned()];
     }
-    let num = |k: &str| match m.get(k) {
-        J::Num(n) => Some(*n),
-        _ => None,
-    };
+    let num = |k: &str| m.prop(k).as_num();
     let mut out = Vec::new();
     match (num("lines"), num("clientHeight"), num("scrollHeight")) {
         (Some(l), Some(ch), Some(sh))
             if (l - 2.0).abs() < 0.5
                 && sh > ch + 10.0
-                && m.get("overflowY").as_str() == Some("hidden") => {}
+                && m.prop("overflowY").as_str() == Some("hidden") => {}
         _ => out.push(format!(
             "超长原因应截成两行并裁掉其余行（实为 {} 行，overflow-y {}，scrollHeight {} / clientHeight {}）",
-            m.get("lines").to_compact(),
-            m.get("overflowY").to_compact(),
-            m.get("scrollHeight").to_compact(),
-            m.get("clientHeight").to_compact()
+            m.prop("lines").to_compact(),
+            m.prop("overflowY").to_compact(),
+            m.prop("scrollHeight").to_compact(),
+            m.prop("clientHeight").to_compact()
         )),
     }
     match (num("scrollWidth"), num("clientWidth"), num("leadRight"), num("heroInnerRight")) {
         (Some(sw), Some(cw), Some(lr), Some(ir)) if sw <= cw + 1.0 && lr <= ir + 1.0 => {}
         _ => out.push(format!(
             "无断点长标识把文案横向撑开：scrollWidth {} / clientWidth {}，右缘 {} / 卡片内容区右缘 {}",
-            m.get("scrollWidth").to_compact(),
-            m.get("clientWidth").to_compact(),
-            m.get("leadRight").to_compact(),
-            m.get("heroInnerRight").to_compact()
+            m.prop("scrollWidth").to_compact(),
+            m.prop("clientWidth").to_compact(),
+            m.prop("leadRight").to_compact(),
+            m.prop("heroInnerRight").to_compact()
         )),
     }
     match (num("rowRight"), num("heroInnerRight")) {
-        (Some(a), Some(b)) if m.get("buttonsWrapped").truthy() && (a - b).abs() <= 1.5 => {}
+        (Some(a), Some(b)) if m.prop("buttonsWrapped").truthy() && (a - b).abs() <= 1.5 => {}
         _ => out.push(format!(
             "超长原因下按钮行应折到文案下方并贴右：wrapped={} 右缘 {} / {}",
-            m.get("buttonsWrapped").to_compact(),
-            m.get("rowRight").to_compact(),
-            m.get("heroInnerRight").to_compact()
+            m.prop("buttonsWrapped").to_compact(),
+            m.prop("rowRight").to_compact(),
+            m.prop("heroInnerRight").to_compact()
         )),
     }
     out
 }
 
 /// 一个结论条用例的判定（run.mjs `judgeHero`）
-fn judge_hero(scenario: &str, m: &J) -> (bool, J) {
-    if m.get("missing").truthy() {
-        return (false, J::Arr(vec![J::from("结论条节点缺失")]));
+fn judge_hero(scenario: &str, m: &Value) -> (bool, Value) {
+    if m.prop("missing").truthy() {
+        return (false, Value::Array(vec![json::js("结论条节点缺失")]));
     }
     let mut reasons: Vec<String> = Vec::new();
-    let full = m.get("scrollWidth").num() <= m.get("clientWidth").num()
-        && m.get("scrollHeight").num() <= m.get("clientHeight").num();
-    let kind = m.get("kind").js_string();
-    if m.get("hasPreview").truthy() || !m.get("headPreview").truthy() {
+    let full = m.prop("scrollWidth").num() <= m.prop("clientWidth").num()
+        && m.prop("scrollHeight").num() <= m.prop("clientHeight").num();
+    let kind = m.prop("kind").js_string();
+    if m.prop("hasPreview").truthy() || !m.prop("headPreview").truthy() {
         reasons.push("预览入口应在页头，不在结论条".to_owned());
     }
     if scenario == "status-ok" {
         if kind != "ok" {
             reasons.push(format!("健康态场景的结论条不是 ok（{kind}）——替身数据漂移"));
         }
-        if !m.get("hidden").truthy() {
+        if !m.prop("hidden").truthy() {
             reasons.push("健康态不应显示结论条".to_owned());
         }
     } else {
-        if m.get("hidden").truthy() || !m.get("diagnosticsInMenu").truthy() {
+        if m.prop("hidden").truthy() || !m.prop("diagnosticsInMenu").truthy() {
             reasons.push("修复态应显示结论条，并将日志 / 诊断放进更多".to_owned());
         }
         if kind != "err" {
             reasons.push(format!("多错误场景的结论条不是 err（{kind}）"));
         }
-        if !matches!(m.get("errRows"), J::Num(n) if *n >= 2.0) {
+        if !matches!(m.prop("errRows").as_num().as_ref(), Some(n) if *n >= 2.0) {
             reasons.push(format!(
                 "多错误场景只有 {} 条 err 行——替身数据漂移",
-                m.get("errRows").js_string()
+                m.prop("errRows").js_string()
             ));
         }
-        if m.get("clamp").as_str().map(str::trim) != Some("2")
+        if m.prop("clamp").as_str().map(str::trim) != Some("2")
             // 新版 Chromium 把 -webkit-box + 纵向 + line-clamp 的计算 display 报成 flow-root
-            || !matches!(m.get("display").as_str(), Some("-webkit-box" | "flow-root"))
-            || m.get("overflowWrap").as_str() != Some("anywhere")
-            || m.get("overflowY").as_str() != Some("hidden")
+            || !matches!(m.prop("display").as_str(), Some("-webkit-box" | "flow-root"))
+            || m.prop("overflowWrap").as_str() != Some("anywhere")
+            || m.prop("overflowY").as_str() != Some("hidden")
         {
             reasons.push(format!(
                 "文案应两行截断（-webkit-box + line-clamp 2 + overflow hidden）且任意处可断：display={} clamp={} overflow-y={} overflow-wrap={}",
-                m.get("display").to_compact(),
-                m.get("clamp").to_compact(),
-                m.get("overflowY").to_compact(),
-                m.get("overflowWrap").to_compact()
+                m.prop("display").to_compact(),
+                m.prop("clamp").to_compact(),
+                m.prop("overflowY").to_compact(),
+                m.prop("overflowWrap").to_compact()
             ));
         }
-        if !m.get("buttonsWrapped").truthy() {
+        if !m.prop("buttonsWrapped").truthy() {
             reasons.push("按钮行没有先折到文案下方".to_owned());
         }
         if !matches!(
-            (m.get("rowRight"), m.get("heroInnerRight")),
-            (J::Num(a), J::Num(b)) if (a - b).abs() <= 1.5
+            (m.prop("rowRight").as_num().as_ref(), m.prop("heroInnerRight").as_num().as_ref()),
+            (Some(a), Some(b)) if (a - b).abs() <= 1.5
         ) {
             reasons.push(format!(
                 "按钮行没贴卡片内容区右缘：{} vs {}",
-                m.get("rowRight").to_compact(),
-                m.get("heroInnerRight").to_compact()
+                m.prop("rowRight").to_compact(),
+                m.prop("heroInnerRight").to_compact()
             ));
         }
         if !full {
-            if m.get("visibleRatio").num() < 0.6 {
+            if m.prop("visibleRatio").num() < 0.6 {
                 reasons.push(format!(
                     "文案可见比例 {}% < 60%",
-                    to_fixed(m.get("visibleRatio").num() * 100.0, 0)
+                    to_fixed(m.prop("visibleRatio").num() * 100.0, 0)
                 ));
             }
-            if !m.get("reasonVisible").truthy() {
+            if !m.prop("reasonVisible").truthy() {
                 reasons.push("复述的错误原因不在可见区域".to_owned());
             }
-            if !m.get("countVisible").truthy() {
+            if !m.prop("countVisible").truthy() {
                 reasons.push(format!(
                     "错误计数「{}」不在可见区域",
-                    m.get("countPhrase").js_string()
+                    m.prop("countPhrase").js_string()
                 ));
             }
         }
     }
-    if m.get("visibleLines").num() > 2.0 {
+    if m.prop("visibleLines").num() > 2.0 {
         reasons.push(format!(
             "文案可见 {} 行（上限 2 行）",
-            m.get("visibleLines").js_string()
+            m.prop("visibleLines").js_string()
         ));
     }
-    if m.get("leadRight").num() > m.get("heroRight").num() + 1.0 {
+    if m.prop("leadRight").num() > m.prop("heroRight").num() + 1.0 {
         reasons.push("文案越出卡片右缘".to_owned());
     }
-    if (m.get("icTop").num() - m.get("leadTop").num()).abs() > 4.0 {
+    if (m.prop("icTop").num() - m.prop("leadTop").num()).abs() > 4.0 {
         reasons.push("图标与文案不在同一行（IR-H-02）".to_owned());
     }
     (
         reasons.is_empty(),
-        J::Arr(reasons.into_iter().map(J::from).collect()),
+        Value::Array(reasons.into_iter().map(json::js).collect()),
     )
 }
 
 /* ───────────── 表头 sticky ───────────── */
 
 /// 读当前滚动位置下表头 / 页头 / 行的几何（run.mjs `readSticky`）
-async fn read_sticky(tab: &Tab, table: &str) -> R<J> {
+async fn read_sticky(tab: &Tab, table: &str) -> R<Value> {
     tab.eval(&format!(
         "((sel) => {{
     const content = document.getElementById('content');
@@ -2313,7 +2314,7 @@ async fn read_sticky(tab: &Tab, table: &str) -> R<J> {
       thOnTop: !!hit && tbl.contains(hit) && !!hit.closest('thead'),
     }};
   }})({})",
-        J::from(table).to_compact()
+        json::js(table).to_compact()
     ))
     .await
 }
@@ -2328,27 +2329,31 @@ async fn scroll_content_to(tab: &Tab, y: f64) -> R<()> {
 }
 
 /// 把 #content 滚到「表顶 = 页头底 - offset」处；返回滚动后的实测（run.mjs `scrollTableUnderHead`）
-async fn scroll_table_under_head(tab: &Tab, table: &str, offset_of: impl Fn(&J) -> f64) -> R<J> {
+async fn scroll_table_under_head(
+    tab: &Tab,
+    table: &str,
+    offset_of: impl Fn(&Value) -> f64,
+) -> R<Value> {
     let before = read_sticky(tab, table).await?;
-    if before.get("missing").truthy() {
+    if before.prop("missing").truthy() {
         return Ok(before);
     }
     let offset = offset_of(&before);
-    let scroll_to = async |y: f64| -> R<J> {
+    let scroll_to = async |y: f64| -> R<Value> {
         scroll_content_to(tab, y).await?;
         tab.settle(200).await?;
         read_sticky(tab, table).await
     };
-    let target_of = |m: &J| {
-        m.get("scrollTop").num() + (m.get("tableTop").num() - m.get("headBottom").num()) + offset
+    let target_of = |m: &Value| {
+        m.prop("scrollTop").num() + (m.prop("tableTop").num() - m.prop("headBottom").num()) + offset
     };
     let mut target = target_of(&before);
     let mut after = scroll_to(target).await?;
-    if (after.get("tableTop").num() - (after.get("headBottom").num() - offset)).abs() > 1.0 {
+    if (after.prop("tableTop").num() - (after.prop("headBottom").num() - offset)).abs() > 1.0 {
         target = target_of(&after);
         after = scroll_to(target).await?;
     }
-    let want = after.get("headBottom").num() - offset;
+    let want = after.prop("headBottom").num() - offset;
     Ok(after.spread(jobj! { "wantTableTop" => want, "targetScrollTop" => target }))
 }
 
@@ -2358,7 +2363,7 @@ fn not_lt(a: f64, b: f64) -> bool {
 }
 
 /// 一个滚动状态的量取 + 判定（run.mjs `stickyState`）
-async fn sticky_state(tab: &Tab, table: &str, state: &str) -> R<J> {
+async fn sticky_state(tab: &Tab, table: &str, state: &str) -> R<Value> {
     let m = match state {
         "top" => {
             tab.eval("(() => { document.getElementById('content').scrollTop = 0; })()")
@@ -2369,20 +2374,20 @@ async fn sticky_state(tab: &Tab, table: &str, state: &str) -> R<J> {
         "shallow" => scroll_table_under_head(tab, table, |_| 12.0).await?,
         _ => {
             scroll_table_under_head(tab, table, |b| {
-                let th = b.get("thBottom").num() - b.get("thTop").num();
+                let th = b.prop("thBottom").num() - b.prop("thTop").num();
                 // Math.max(40, Math.min(600, Math.floor(x)))：f64::clamp 同样让 NaN 原样传下去
-                ((b.get("tableHeight").num() - th) / 2.0)
+                ((b.prop("tableHeight").num() - th) / 2.0)
                     .floor()
                     .clamp(40.0, 600.0)
             })
             .await?
         }
     };
-    if m.get("missing").truthy() {
+    if m.prop("missing").truthy() {
         return Ok(jobj! { "state" => state, "pass" => false }.spread(m));
     }
     let mut reasons: Vec<String> = Vec::new();
-    let n = |k: &str| m.get(k).num();
+    let n = |k: &str| m.prop(k).num();
     if n("thTop") < n("headBottom") - 1.0 {
         reasons.push("表头钻到页头底下（thTop < 页头底）".to_owned());
     }
@@ -2394,7 +2399,7 @@ async fn sticky_state(tab: &Tab, table: &str, state: &str) -> R<J> {
             reasons.push("表头下缘盖住首行".to_owned());
         }
     } else {
-        if !m.get("wantTableTop").is_undef() && (n("tableTop") - n("wantTableTop")).abs() > 2.0 {
+        if !m.prop("wantTableTop").is_undef() && (n("tableTop") - n("wantTableTop")).abs() > 2.0 {
             reasons.push(format!(
                 "滚动被夹住（表顶 {}，应为 {}）",
                 to_fixed(n("tableTop"), 1),
@@ -2404,14 +2409,14 @@ async fn sticky_state(tab: &Tab, table: &str, state: &str) -> R<J> {
         if (n("thTop") - n("headBottom")).abs() > 1.0 {
             reasons.push("没有吸在页头正下方（|thTop-页头底|>1）".to_owned());
         }
-        if !m.get("thOnTop").truthy() {
+        if !m.prop("thOnTop").truthy() {
             reasons.push("表头中点被别的元素盖住".to_owned());
         }
         if state == "shallow" && not_lt(n("thTop"), n("firstRowTop")) {
             reasons.push("表头压在首行上".to_owned());
         }
         if state == "deep"
-            && !(!m.get("firstVisibleRowTop").is_null() && n("thTop") < n("firstVisibleRowTop"))
+            && !(!m.prop("firstVisibleRowTop").is_null() && n("thTop") < n("firstVisibleRowTop"))
         {
             reasons.push("表头下方找不到完整可见的行".to_owned());
         }
@@ -2419,7 +2424,7 @@ async fn sticky_state(tab: &Tab, table: &str, state: &str) -> R<J> {
     Ok(jobj! {
         "state" => state,
         "pass" => reasons.is_empty(),
-        "reasons" => J::Arr(reasons.into_iter().map(J::from).collect()),
+        "reasons" => Value::Array(reasons.into_iter().map(json::js).collect()),
     }
     .spread(m))
 }

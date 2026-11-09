@@ -11,9 +11,10 @@
 use super::{crash_logs, frames_init, outcome, push_frame, raf_settle, strs};
 use crate::browser::{Tab, R};
 use crate::jobj;
-use crate::json::J;
+use crate::json::JsExt;
 use crate::smoke::checks::Outcome;
 use crate::smoke::Smoke;
+use serde_json::Value;
 
 /// 夹具累积帧：对局中，卡组 / 对手面板与两侧墓地都在（同 `wovl_lock` 区块折叠场景用的帧）。
 const GAME_FRAME: super::ReplayFrame = super::ReplayFrame::Grave;
@@ -79,7 +80,7 @@ impl Smoke {
             REBUILD_JS.to_owned(),
         ];
         let res = self
-            .with_wasm_overlay_opts(J::obj(), init, false, async |tab: &Tab| {
+            .with_wasm_overlay_opts(jobj! {}, init, false, async |tab: &Tab| {
                 push_frame(tab, GAME_FRAME).await?;
                 tab.wait_for(
                     "!!document.querySelector('#deck-panel .grave-block .row[data-card-id]')",
@@ -101,24 +102,24 @@ impl Smoke {
     }
 }
 
-fn judge(res: &J) -> Vec<String> {
+fn judge(res: &Value) -> Vec<String> {
     let mut bad = Vec::new();
-    if let Some(err) = res.get("error").as_str() {
+    if let Some(err) = res.prop("error").as_str() {
         bad.push(format!("{err}（{}）", res.to_compact()));
         return bad;
     }
     let on = |step: &str| {
-        let m = res.get(step);
-        m.get("src").truthy() && m.get("locked").truthy()
+        let m = res.prop(step);
+        m.prop("src").truthy() && m.prop("locked").truthy()
     };
     let off = |step: &str| {
-        let m = res.get(step);
-        !m.get("src").truthy() && !m.get("locked").truthy()
+        let m = res.prop(step);
+        !m.prop("src").truthy() && !m.prop("locked").truthy()
     };
-    if !res.get("pinned").truthy() || !on("afterPin") {
+    if !res.prop("pinned").truthy() || !on("afterPin") {
         bad.push(format!(
             "点行后大图没钉住或来源行没挂协同 class：{}",
-            res.get("afterPin").to_compact()
+            res.prop("afterPin").to_compact()
         ));
         return bad;
     }
@@ -134,20 +135,20 @@ fn judge(res: &J) -> Vec<String> {
     if !on("afterLocal") {
         bad.push("在 #deck-body 里增删子节点（本地重建）之后下一帧没有重涂".to_owned());
     }
-    let fold = res.get("fold");
-    if fold.get("expanded").as_str() != Some("false") || fold.get("rowConnected").truthy() {
+    let fold = res.prop("fold");
+    if fold.prop("expanded").as_str() != Some("false") || fold.prop("rowConnected").truthy() {
         bad.push(format!(
             "点区头没折起卡组墓地（场景不成立）：{}",
             fold.to_compact()
         ));
-    } else if !res.get("popBeforeFold").truthy() || fold.get("popShown").truthy() {
+    } else if !res.prop("popBeforeFold").truthy() || fold.prop("popShown").truthy() {
         bad.push(format!(
             "锚点行随折叠卸下后，下一帧钉住的大图没有收起：{}",
             fold.to_compact()
         ));
     }
-    if !res.get("crash").items().is_empty() {
-        bad.push(format!("页面报错：{}", res.get("crash").to_compact()));
+    if !res.prop("crash").items().is_empty() {
+        bad.push(format!("页面报错：{}", res.prop("crash").to_compact()));
     }
     bad
 }

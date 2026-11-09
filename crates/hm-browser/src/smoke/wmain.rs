@@ -13,19 +13,19 @@
 //! 调用记进 `window.__HM_CALLS__`。
 
 use chromiumoxide::cdp::browser_protocol::input;
-use serde_json::json;
+use serde_json::{json, Value};
 
 use super::checks::Outcome;
 use super::{OpenOpts, Smoke};
 use crate::browser::{Tab, R};
 use crate::jobj;
-use crate::json::{js_num, J};
+use crate::json::{self, js_num, JsExt};
 
-fn outcome(pass: bool, detail: J, expect: &str) -> Outcome {
+fn outcome(pass: bool, detail: Value, expect: &str) -> Outcome {
     Outcome {
         pass,
         detail,
-        expect: J::from(expect),
+        expect: json::js(expect),
     }
 }
 
@@ -36,11 +36,11 @@ async fn goto_tab(tab: &Tab, name: &str) -> R<()> {
 }
 
 /// 预览经宿主异步求值；压住写回，观察预览生效后再明确释放失败，避免用同步读值或固定 sleep 代替时序。
-async fn refused_preview_round(tab: &Tab, selector: &str, expected: &str) -> R<J> {
+async fn refused_preview_round(tab: &Tab, selector: &str, expected: &str) -> R<Value> {
     let script = format!(
         "(async () => {{ {RR_HELPERS} const selector={}; const expected={}; {} }})()",
-        J::from(selector).to_compact(),
-        J::from(expected).to_compact(),
+        json::js(selector).to_compact(),
+        json::js(expected).to_compact(),
         r#"
  const read=()=>document.documentElement.style.getPropertyValue('--hm-accent').trim();
  const before=read();
@@ -111,18 +111,18 @@ impl Smoke {
                 tab.settle(300).await?;
                 let back = tab.eval(REVEAL_PROBE).await?;
 
-                let only_system = revealed.get("revealedFolds").items().len() == 1
-                    && revealed.get("revealedFolds").items()[0].as_str() == Some("system");
+                let only_system = revealed.prop("revealedFolds").items().len() == 1
+                    && revealed.prop("revealedFolds").items()[0].as_str() == Some("system");
                 let pass = only_system
-                    && revealed.get("systemVisible").truthy()
-                    && revealed.get("hspathVisible").truthy()
-                    && reactivated.get("marks").num() == 0.0
-                    && !reactivated.get("systemVisible").truthy()
-                    && reactivated.get("normalList").truthy()
-                    && expert.get("marks").num() == 0.0
-                    && back.get("marks").num() == 0.0
-                    && back.get("visibleFolds").items().len() == 1
-                    && back.get("visibleFolds").items()[0].as_str() == Some("appearance");
+                    && revealed.prop("systemVisible").truthy()
+                    && revealed.prop("hspathVisible").truthy()
+                    && reactivated.prop("marks").num() == 0.0
+                    && !reactivated.prop("systemVisible").truthy()
+                    && reactivated.prop("normalList").truthy()
+                    && expert.prop("marks").num() == 0.0
+                    && back.prop("marks").num() == 0.0
+                    && back.prop("visibleFolds").items().len() == 1
+                    && back.prop("visibleFolds").items()[0].as_str() == Some("appearance");
                 Ok(outcome(
                     pass,
                     jobj! { "deeplink" => revealed, "reactivate" => reactivated, "expert" => expert, "backToNormal" => back },
@@ -152,14 +152,14 @@ impl Smoke {
                          writes: window.__HM_CALLS__.filter((c) => c.cmd === 'set_setting').length }))()",
                     )
                     .await?;
-                let base = first.get("before").js_string();
-                let preview = first.get("after").js_string();
+                let base = first.prop("before").js_string();
+                let preview = first.prop("after").js_string();
                 let pass = !preview.is_empty()
                     && preview != base
-                    && again.get("before").js_string() == base
-                    && again.get("after").js_string() == preview
-                    && tail.get("accent").js_string() == base
-                    && tail.get("writes").num() >= 2.0;
+                    && again.prop("before").js_string() == base
+                    && again.prop("after").js_string() == preview
+                    && tail.prop("accent").js_string() == base
+                    && tail.prop("writes").num() >= 2.0;
                 Ok(outcome(
                     pass,
                     jobj! { "first" => first, "again" => again, "end" => tail },
@@ -202,15 +202,15 @@ impl Smoke {
             )
             .await?;
         // 有一条日志同时含 a 与 b（b 为空只看 a）
-        let has = |r: &J, a: &str, b: &str| {
-            r.get("rlog").items().iter().any(|l| {
+        let has = |r: &Value, a: &str, b: &str| {
+            r.prop("rlog").items().iter().any(|l| {
                 let l = l.js_string();
                 l.contains(a) && l.contains(b)
             })
         };
         let pass = has(&refused, "skin-preset-list", "mock-list-refused")
             && has(&refused, "skin-pick-image", "badData")
-            && cancelled.get("picks").num() >= 1.0
+            && cancelled.prop("picks").num() >= 1.0
             && !has(&cancelled, "skin-pick-image", "");
         Ok(outcome(
             pass,
@@ -245,15 +245,15 @@ const CRASH_PROBE: &str = "(() => { const b = document.getElementById('fatal-ban
      return { panics: window.__HM_RLOG__.map((e) => JSON.stringify(e)).filter((l) => l.includes('[hm-ui] panic')).length, \
        reloaded: window.__HM_X2_MARK__ !== 1, ledger, banner: !!b && !b.classList.contains('hidden') }; })()";
 
-fn crashed(p: &J) -> bool {
-    p.get("panics").num() > 0.0
-        || p.get("reloaded").truthy()
-        || !p.get("ledger").js_string().is_empty()
+fn crashed(p: &Value) -> bool {
+    p.prop("panics").num() > 0.0
+        || p.prop("reloaded").truthy()
+        || !p.prop("ledger").js_string().is_empty()
 }
 
 /// 点一个元素（`el.click()`，不做命中测试：确认框 / 折叠里的按钮、被 toast 盖住的都照点）；不在页面上记错。
 async fn js_click(tab: &Tab, selector: &str) -> R<()> {
-    let sel = J::from(selector).to_compact();
+    let sel = json::js(selector).to_compact();
     let hit = tab
         .eval(&format!(
             "(() => {{ const el = document.querySelector({sel}); if (!el) return false; el.click(); return true; }})()"
@@ -283,8 +283,8 @@ const SCHEMA_PROBE: &str = "(() => { const card = document.querySelector('#tab-s
 /// 失败提示上的「重试」（`note()` 的 ghost 按钮，无 id）。
 const SCHEMA_RETRY: &str = "#tab-settings .card.settings > p.note.err > button";
 
-fn note_is(p: &J, tone: Option<&str>) -> bool {
-    p.get("note").as_str() == tone
+fn note_is(p: &Value, tone: Option<&str>) -> bool {
+    p.prop("note").as_str() == tone
 }
 
 /// 根节点上的强调色与 `set_setting` 次数。
@@ -293,7 +293,7 @@ const ACCENT_PROBE: &str =
      writes: window.__HM_CALLS__.filter((c) => c.cmd === 'set_setting').length }))()";
 
 /// 「全部重置外观」一轮：点按钮 → 确认框点确定 → 写回在途（回包已由调用方压后）时量一次 → 回包落定后再量一次。
-async fn reset_round(tab: &Tab) -> R<J> {
+async fn reset_round(tab: &Tab) -> R<Value> {
     let before = tab.eval(ACCENT_PROBE).await?;
     js_click(tab, "#btn-skin-reset-all").await?;
     tab.wait_for("!!document.getElementById('hm-modal')?.open", 3_000)
@@ -345,20 +345,20 @@ impl Smoke {
                 let recovered = tab.eval(SCHEMA_PROBE).await?;
                 let crash = tab.eval(CRASH_PROBE).await?;
 
-                let fetches = |p: &J| p.get("fetches").num();
-                let pass = inflight.get("mounted").truthy()
+                let fetches = |p: &Value| p.prop("fetches").num();
+                let pass = inflight.prop("mounted").truthy()
                     && note_is(&inflight, Some("info"))
                     && fetches(&inflight) == fetches(&start) + 1.0
-                    && !away.get("mounted").truthy()
+                    && !away.prop("mounted").truthy()
                     && !crashed(&away_crash)
                     && note_is(&failed, Some("err"))
-                    && failed.get("retry").truthy()
-                    && failed.get("folds").num() == 0.0
+                    && failed.prop("retry").truthy()
+                    && failed.prop("folds").num() == 0.0
                     && fetches(&failed) >= fetches(&away) + 2.0
                     && note_is(&retrying, Some("info"))
                     && fetches(&retrying) == fetches(&failed) + 1.0
                     && note_is(&recovered, None)
-                    && recovered.get("folds").num() > 0.0
+                    && recovered.prop("folds").num() > 0.0
                     && fetches(&recovered) == fetches(&failed) + 1.0
                     && !crashed(&crash);
                 Ok(outcome(
@@ -385,7 +385,7 @@ impl Smoke {
                 tab.eval(DELAY_JS).await?;
                 goto_tab(tab, "settings").await?;
                 let dot = "#tab-settings .color-dot[data-color=\"#30b0c7\"]";
-                let dot_js = J::from(dot).to_compact();
+                let dot_js = json::js(dot).to_compact();
                 tab.wait_for(
                     &format!(
                         "!!document.querySelector({dot_js}) && !!document.getElementById('btn-skin-reset-all')"
@@ -402,16 +402,16 @@ impl Smoke {
                 let reset1 = reset_round(tab).await?;
                 let reset2 = reset_round(tab).await?;
 
-                let base = first.get("before").js_string();
-                let preview = first.get("after").js_string();
+                let base = first.prop("before").js_string();
+                let preview = first.prop("after").js_string();
                 let dot_ok = !base.is_empty()
                     && !preview.is_empty()
                     && preview != base
-                    && again.get("before").js_string() == base
-                    && again.get("after").js_string() == preview
-                    && dot_end.get("accent").js_string() == base
-                    && dot_end.get("writes").num() >= 2.0;
-                let round_ok = |r: &J| {
+                    && again.prop("before").js_string() == base
+                    && again.prop("after").js_string() == preview
+                    && dot_end.prop("accent").js_string() == base
+                    && dot_end.prop("writes").num() >= 2.0;
+                let round_ok = |r: &Value| {
                     let mid = r.at(&["mid", "accent"]).js_string();
                     r.at(&["before", "accent"]).js_string() == base
                         && !mid.is_empty()
@@ -445,7 +445,7 @@ impl Smoke {
                 async |tab: &Tab| {
                     goto_tab(tab, "settings").await?;
                     let del = "#tab-settings .skin-user-preset .skin-user-actions > .btn.danger";
-                    let del_js = J::from(del).to_compact();
+                    let del_js = json::js(del).to_compact();
                     tab.wait_for(&format!("!!document.querySelector({del_js})"), 5_000)
                         .await?;
                     // gallery.rs `remove_user_skin`：确认框点确定后才发 skin-preset-delete
@@ -484,16 +484,16 @@ impl Smoke {
             )
             .await?;
         // 含 a 的日志行
-        let lines = |r: &J, a: &str| {
-            r.get("rlog")
+        let lines = |r: &Value, a: &str| {
+            r.prop("rlog")
                 .items()
                 .iter()
-                .map(J::js_string)
+                .map(Value::js_string)
                 .filter(|l| l.contains(a))
                 .collect::<Vec<_>>()
         };
-        let has = |r: &J, a: &str, b: &str| lines(r, a).iter().any(|l| l.contains(b));
-        let calls = |r: &J, k: &str| r.at(&["calls", k]).num();
+        let has = |r: &Value, a: &str, b: &str| lines(r, a).iter().any(|l| l.contains(b));
+        let calls = |r: &Value, k: &str| r.at(&["calls", k]).num();
         let pass = has(&refused, "skin-preset-delete", "mock-delete-refused")
             && has(&refused, "skin-import", "mock-import-refused")
             && has(&refused, "skin-export", "mock-export-refused")
@@ -556,16 +556,16 @@ impl Smoke {
                 },
             )
             .await?;
-        let pass = unconfigured.get("oauth").truthy()
-            && unconfigured.get("queries").num() >= 1.0
-            && !unconfigured.get("connect").truthy()
-            && !unconfigured.get("status").truthy()
-            && !unconfigured.get("button").truthy()
-            && configured.get("oauth").truthy()
-            && configured.get("connect").truthy()
-            && configured.get("status").truthy()
-            && configured.get("button").truthy()
-            && configured.get("before").truthy();
+        let pass = unconfigured.prop("oauth").truthy()
+            && unconfigured.prop("queries").num() >= 1.0
+            && !unconfigured.prop("connect").truthy()
+            && !unconfigured.prop("status").truthy()
+            && !unconfigured.prop("button").truthy()
+            && configured.prop("oauth").truthy()
+            && configured.prop("connect").truthy()
+            && configured.prop("status").truthy()
+            && configured.prop("button").truthy()
+            && configured.prop("before").truthy();
         Ok(outcome(
             pass,
             jobj! { "unconfigured" => unconfigured, "configured" => configured },
@@ -681,8 +681,8 @@ impl Smoke {
                   window.__HM_MOCK__.patchState({matchesRevision:revision+1});
                   return {revision,count};
                 })()"#).await?;
-                let page_count = setup.get("count").num() as u32;
-                let revision = setup.get("revision").num() as i64;
+                let page_count = setup.prop("count").num() as u32;
+                let revision = setup.prop("revision").num() as i64;
                 wait_calls(tab, "get_match_page", page_count + 1).await?;
                 tab.eval(&format!("(() => {{ window.__HM_MOCK__.patchState({{matchesRevision:{}}}); window.__HM_MOCK__.patchState({{matchesRevision:{}}}); return true; }})()", revision + 2, revision + 3)).await?;
                 tab.settle(150).await?;
@@ -695,19 +695,19 @@ impl Smoke {
                 tab.wait_for("document.querySelector('tr.match-row')?.innerText.includes('H05 reset')", 3_000).await?;
                 let reset = tab.eval("({rows:document.querySelectorAll('tr.match-row').length,pages:window.__HM_CALLS__.filter(c=>c.cmd==='get_match_page').length})").await?;
 
-                let notes = settled.get("notes").to_compact();
+                let notes = settled.prop("notes").to_compact();
                 let pass = lazy.num() == 0.0
-                    && start.get("value").as_str() == Some("")
-                    && queued.get("saves").num() == 1.0
+                    && start.prop("value").as_str() == Some("")
+                    && queued.prop("saves").num() == 1.0
                     && notes == r#"["smoke-note-A","smoke-note-B"]"#
-                    && settled.get("errHint").num() == 0.0
-                    && remount.get("value").as_str() == Some("smoke-note-B")
-                    && remount.get("errHint").num() == 0.0
-                    && remount.get("saves").num() == 2.0
+                    && settled.prop("errHint").num() == 0.0
+                    && remount.prop("value").as_str() == Some("smoke-note-B")
+                    && remount.prop("errHint").num() == 0.0
+                    && remount.prop("saves").num() == 2.0
                     && in_flight.num() == (page_count + 1) as f64
-                    && delta.get("rows").num() == 1.0
-                    && reset.get("rows").num() == 1.0
-                    && reset.get("pages").num() == (page_count + 3) as f64;
+                    && delta.prop("rows").num() == 1.0
+                    && reset.prop("rows").num() == 1.0
+                    && reset.prop("pages").num() == (page_count + 3) as f64;
                 Ok(outcome(
                     pass,
                     jobj! { "lazyDetails" => lazy, "start" => start, "queued" => queued, "settled" => settled, "remount" => remount, "delta" => delta, "reset" => reset },
@@ -739,12 +739,12 @@ impl Smoke {
                 tab.settle(1_200).await?;
                 let end = tab.eval(STATS_PROBE).await?;
 
-                let pass = inflight.get("revision").num() == 42.0
-                    && pushed.get("revision").num() == 43.0
-                    && end.get("requests").num() == 2.0
-                    && end.get("batchSizes").to_compact() == "[2,2]"
-                    && end.get("pill").as_str() == Some("7-3")
-                    && !end.get("loading").truthy();
+                let pass = inflight.prop("revision").num() == 42.0
+                    && pushed.prop("revision").num() == 43.0
+                    && end.prop("requests").num() == 2.0
+                    && end.prop("batchSizes").to_compact() == "[2,2]"
+                    && end.prop("pill").as_str() == Some("7-3")
+                    && !end.prop("loading").truthy();
                 Ok(outcome(
                     pass,
                     jobj! { "inflight" => inflight, "pushed" => pushed, "end" => end },
@@ -784,16 +784,16 @@ impl Smoke {
                 tab.settle(300).await?;
                 let after = tab.eval(REPLAY_PROBE).await?;
 
-                let shows_r2 = |p: &J| {
-                    p.get("report")
+                let shows_r2 = |p: &Value| {
+                    p.prop("report")
                         .as_str()
                         .is_some_and(|t| t.contains(super::scenarios::RACE_REPLAY_REPORT))
                 };
                 let pass = shows_r2(&before)
-                    && after.get("open").truthy()
+                    && after.prop("open").truthy()
                     && shows_r2(&after)
-                    && after.get("err").num() == 0.0
-                    && after.get("requests").num() == 2.0;
+                    && after.prop("err").num() == 0.0
+                    && after.prop("requests").num() == 2.0;
                 Ok(outcome(
                     pass,
                     jobj! { "before" => before, "after" => after },
@@ -861,33 +861,33 @@ async fn open_prompt(tab: &Tab) -> R<bool> {
 }
 
 /// 判据说明（逐条，实测值写在说明里）→ 数组。
-fn lines(reasons: Vec<String>) -> J {
-    J::Arr(reasons.into_iter().map(J::from).collect())
+fn lines(reasons: Vec<String>) -> Value {
+    Value::Array(reasons.into_iter().map(json::js).collect())
 }
 
 /// 开框后按 Esc 关闭的判据，实测值直接写进说明。
-fn esc_reasons(opened: bool, first: &J, after_esc: &J) -> Vec<String> {
+fn esc_reasons(opened: bool, first: &Value, after_esc: &Value) -> Vec<String> {
     let mut out = Vec::new();
     if !opened {
         out.push(format!(
             "真鼠标点「另存为预设」后取名框没露出（open={}，输入框露出={}）",
-            first.get("open").js_string(),
-            first.get("inputShown").js_string()
+            first.prop("open").js_string(),
+            first.prop("inputShown").js_string()
         ));
     }
-    if !first.get("inputFocused").truthy() {
+    if !first.prop("inputFocused").truthy() {
         out.push(format!(
             "开框后焦点在 {}（应为 hm-modal-input）",
-            first.get("focus").js_string()
+            first.prop("focus").js_string()
         ));
     }
-    if after_esc.get("open").truthy() {
+    if after_esc.prop("open").truthy() {
         out.push("CDP 按 Esc 后取名框没关".to_owned());
     }
-    if after_esc.get("focus").as_str() != Some(SAVE_PRESET_BTN) {
+    if after_esc.prop("focus").as_str() != Some(SAVE_PRESET_BTN) {
         out.push(format!(
             "Esc 关框后焦点在 {}（应为 {SAVE_PRESET_BTN}）",
-            after_esc.get("focus").js_string()
+            after_esc.prop("focus").js_string()
         ));
     }
     out
@@ -913,7 +913,7 @@ impl Smoke {
                 tab.settle(150).await?;
                 let after_esc = tab.eval(PROMPT_PROBE).await?;
                 let mut reasons = esc_reasons(opened, &first, &after_esc);
-                if after_esc.get("open").truthy() {
+                if after_esc.prop("open").truthy() {
                     // 框还开着：遮罩挡住按钮，无法再次点击开框，到此为止
                     return Ok(outcome(
                         false,
@@ -941,33 +941,33 @@ impl Smoke {
                 tab.settle(500).await?;
                 let after_save = tab.eval(PROMPT_PROBE).await?;
                 let save = tab.eval(SAVE_PROBE).await?;
-                let name_len = save.get("nameLens").idx(0).num();
+                let name_len = save.prop("nameLens").idx(0).num();
                 if !reopened {
                     reasons.push("第二次真点「另存为预设」后取名框没露出".to_owned());
                 }
-                if !saved || save.get("calls").num() != 1.0 {
+                if !saved || save.prop("calls").num() != 1.0 {
                     reasons.push(format!(
                         "确认后 2 s 内 skin_preset_save 调用 {} 次（应为 1）",
-                        save.get("calls").js_string()
+                        save.prop("calls").js_string()
                     ));
                 } else if name_len != 64.0 {
                     reasons.push(format!(
                         "交给宿主的 name 长 {}（写入 {} 个 N，应截到 64）",
-                        save.get("nameLens").idx(0).js_string(),
+                        save.prop("nameLens").idx(0).js_string(),
                         filled.js_string()
                     ));
                 }
-                if after_save.get("open").truthy() {
+                if after_save.prop("open").truthy() {
                     reasons.push("点确认后取名框没关".to_owned());
                 }
                 let new_errs =
-                    after_save.get("errToasts").num() - before_save.get("errToasts").num();
-                if new_errs > 0.0 || !save.get("rlog").items().is_empty() {
+                    after_save.prop("errToasts").num() - before_save.prop("errToasts").num();
+                if new_errs > 0.0 || !save.prop("rlog").items().is_empty() {
                     reasons.push(format!(
                         "存预设后落了错误 toast {} 条（{}）、宿主日志 {} 条",
                         js_num(new_errs),
-                        after_save.get("errTexts").to_compact(),
-                        save.get("rlog").len()
+                        after_save.prop("errTexts").to_compact(),
+                        save.prop("rlog").len()
                     ));
                 }
                 Ok(outcome(
@@ -1052,13 +1052,13 @@ impl Smoke {
  return results;
 "#);
                 let detail = tab.eval(&finish).await?;
-                Ok(outcome(detail.items().iter().all(|r| r.get("pass").truthy()), detail, "预览后才确认；Esc 取消；重复点击只提交一次；最小窗口可阅读全部内容"))
+                Ok(outcome(detail.items().iter().all(|r| r.prop("pass").truthy()), detail, "预览后才确认；Esc 取消；重复点击只提交一次；最小窗口可阅读全部内容"))
             }).await?;
             runs.push(jobj! {"lang" => lang, "pass" => run.pass, "detail" => run.detail});
         }
         Ok(outcome(
-            runs.iter().all(|r| r.get("pass").truthy()),
-            J::Arr(runs),
+            runs.iter().all(|r| r.prop("pass").truthy()),
+            Value::Array(runs),
             "中英文恢复预览及确认/取消全流程",
         ))
     }
@@ -1196,7 +1196,7 @@ impl Smoke {
  return results;
 "#);
             let detail=tab.eval(&script).await?;
-            Ok(outcome(detail.items().iter().all(|r|r.get("pass").truthy()),detail,"快照贯通异步操作；未知备牌保留及删除确认；千变机甲选择/预览/保存/复制/重载；不支持格式只读"))
+            Ok(outcome(detail.items().iter().all(|r|r.prop("pass").truthy()),detail,"快照贯通异步操作；未知备牌保留及删除确认；千变机甲选择/预览/保存/复制/重载；不支持格式只读"))
         }).await
     }
 
@@ -1264,7 +1264,7 @@ impl Smoke {
  return results;
 "#);
             let detail=tab.eval(&script).await?;
-            Ok(outcome(detail.items().iter().all(|r|r.get("pass").truthy()),detail,"旧失败不撤新预览；悬浮层示意按真实配色、透明度和字号即时预览并回滚"))
+            Ok(outcome(detail.items().iter().all(|r|r.prop("pass").truthy()),detail,"旧失败不撤新预览；悬浮层示意按真实配色、透明度和字号即时预览并回滚"))
         }).await
     }
 }

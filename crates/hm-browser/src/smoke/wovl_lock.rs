@@ -12,14 +12,14 @@
 use std::path::Path;
 
 use chromiumoxide::cdp::browser_protocol::input;
-use serde_json::json;
+use serde_json::{json, Value};
 
 use super::checks::Outcome;
 use super::wovl::{crash_logs, frames_init, mouse, outcome, push_frame, raf_settle, strs};
 use super::{scenarios, Smoke};
 use crate::browser::{Tab, R};
 use crate::jobj;
-use crate::json::J;
+use crate::json::JsExt;
 
 /// 夹具累积帧（同 [`super::wovl`] 的 `GRAVE_FRAME`）：对局中，两块面板与两侧墓地都在，对手手牌 8 张、已使用 4 张。
 const GAME_FRAME: super::wovl::ReplayFrame = super::wovl::ReplayFrame::Grave;
@@ -28,20 +28,20 @@ const STEP_MS: u64 = 250;
 /// 尺寸复原的容差（px）。
 const SIZE_EPS: f64 = 2.0;
 
-fn dicts(repo: &Path) -> R<(J, J)> {
+fn dicts(repo: &Path) -> R<(Value, Value)> {
     Ok((
         scenarios::load_json(repo, "locales/zh-CN.json")?,
         scenarios::load_json(repo, "locales/en-US.json")?,
     ))
 }
 
-fn text(dict: &J, key: &str) -> String {
-    dict.get(key).as_str().unwrap_or_default().to_owned()
+fn text(dict: &Value, key: &str) -> String {
+    dict.prop(key).as_str().unwrap_or_default().to_owned()
 }
 
 /// init 脚本：`window.__HM_DICT__[lang]` = 词典；`__hmLang(lang)` 推帧切语言；`__hmLock(bool)` 推帧改锁定；
 /// `__hmWrites()` = 替身收到的 `set_setting` 补丁（按先后）。
-fn dict_init(zh: &J, en: &J) -> String {
+fn dict_init(zh: &Value, en: &Value) -> String {
     format!(
         "window.__HM_DICT__ = {{ 'zh-CN': {}, 'en-US': {} }};\n{HELPERS_JS}",
         zh.to_compact(),
@@ -198,14 +198,14 @@ const TOOLS_PROBE_JS: &str = r#"(() => {
 })();"#;
 
 /// 页内执行 `edit`（推帧 / 点击），稳定后跑 `probe`。
-async fn step(tab: &Tab, edit: &str, probe: &str) -> R<J> {
+async fn step(tab: &Tab, edit: &str, probe: &str) -> R<Value> {
     tab.eval(edit).await?;
     raf_settle(tab, STEP_MS).await?;
     tab.eval(probe).await
 }
 
 /// 真点一次（CDP 鼠标，[`Tab::click`] 的可点判定与落点），稳定后跑 `probe`。
-async fn click_step(tab: &Tab, selector: &str, probe: &str) -> R<J> {
+async fn click_step(tab: &Tab, selector: &str, probe: &str) -> R<Value> {
     tab.click(selector, true).await?;
     raf_settle(tab, STEP_MS).await?;
     tab.eval(probe).await
@@ -247,12 +247,12 @@ fn check(bad: &mut Vec<String>, ok: bool, msg: impl FnOnce() -> String) {
     }
 }
 
-fn writes_since(all: &J, before: usize) -> Vec<J> {
+fn writes_since(all: &Value, before: usize) -> Vec<Value> {
     all.items().iter().skip(before).cloned().collect()
 }
 
-fn is_only_write(writes: &[J], key: &str, value: bool) -> bool {
-    writes.len() == 1 && writes[0].get(key) == &J::Bool(value)
+fn is_only_write(writes: &[Value], key: &str, value: bool) -> bool {
+    writes.len() == 1 && writes[0].prop(key) == &Value::Bool(value)
 }
 
 impl Smoke {
@@ -272,7 +272,7 @@ impl Smoke {
         let probe = "window.__hmLockProbe()";
         let steps = self
             .with_wasm_overlay_opts(fail, init, false, async |tab: &Tab| {
-                let mut steps = J::obj();
+                let mut steps = jobj! {};
                 game_frame(
                     tab,
                     "document.querySelectorAll('.panel .lock-badge').length >= 2",
@@ -289,7 +289,7 @@ impl Smoke {
                     .await?;
                 raf_settle(tab, STEP_MS).await?;
                 let all = tab.eval("window.__hmWrites()").await?;
-                steps.set("writesBadge", J::Arr(writes_since(&all, before)));
+                steps.set("writesBadge", Value::Array(writes_since(&all, before)));
                 steps.set(
                     "unlocked",
                     step(tab, "window.__hmLock(false)", probe).await?,
@@ -299,7 +299,7 @@ impl Smoke {
                     .await?;
                 raf_settle(tab, STEP_MS).await?;
                 let all = tab.eval("window.__hmWrites()").await?;
-                steps.set("writesIdle", J::Arr(writes_since(&all, before)));
+                steps.set("writesIdle", Value::Array(writes_since(&all, before)));
                 steps.set("crash", strs(crash_logs(tab)));
                 Ok(steps)
             })
@@ -333,8 +333,8 @@ impl Smoke {
             OPP_PROBE_JS.to_owned(),
         ];
         let res = self
-            .with_wasm_overlay_opts(J::obj(), init, false, async |tab: &Tab| {
-                let mut res = J::obj();
+            .with_wasm_overlay_opts(jobj! {}, init, false, async |tab: &Tab| {
+                let mut res = jobj! {};
                 game_frame(
                     tab,
                     "document.querySelectorAll('#opp-body [data-opp-hand]').length >= 2",
@@ -357,7 +357,7 @@ impl Smoke {
                     "window.__hmOppRows('en-US')",
                 )
                 .await?;
-                res.set("emptiedRows", emptied.get("rows").len());
+                res.set("emptiedRows", emptied.prop("rows").len());
                 res.set(
                     "enRebuilt",
                     step(
@@ -398,8 +398,8 @@ impl Smoke {
             FOLD_PROBE_JS.to_owned(),
         ];
         let steps = self
-            .with_wasm_overlay_opts(J::obj(), init, false, async |tab: &Tab| {
-                let mut steps = J::obj();
+            .with_wasm_overlay_opts(jobj! {}, init, false, async |tab: &Tab| {
+                let mut steps = jobj! {};
                 game_frame(
                     tab,
                     "!!document.querySelector('#opp-panel .grave-head') && \
@@ -457,7 +457,7 @@ impl Smoke {
         let probe = "window.__hmTools()";
         let steps = self
             .with_wasm_overlay_opts(fail, init, false, async |tab: &Tab| {
-                let mut steps = J::obj();
+                let mut steps = jobj! {};
                 game_frame(
                     tab,
                     "!!document.querySelector('#deck-tool-blocks') && \
@@ -492,7 +492,7 @@ impl Smoke {
                 if blank.is_nullish() {
                     return Err("页面上找不到面板 / 弹层之外的空白点".to_owned());
                 }
-                let (x, y) = (blank.get("x").num(), blank.get("y").num());
+                let (x, y) = (blank.prop("x").num(), blank.prop("y").num());
                 mouse(tab, "mouseMoved", x, y, 0).await?;
                 mouse(tab, "mousePressed", x, y, 1).await?;
                 mouse(tab, "mouseReleased", x, y, 0).await?;
@@ -519,10 +519,10 @@ impl Smoke {
                 let before = tab.eval("window.__hmWrites()").await?.len();
                 steps.set("lockHint", click_step(tab, "#deck-tool-lock", probe).await?);
                 let all = tab.eval("window.__hmWrites()").await?;
-                steps.set("writesHint", J::Arr(writes_since(&all, before)));
+                steps.set("writesHint", Value::Array(writes_since(&all, before)));
                 steps.set("lockTool", click_step(tab, "#deck-tool-lock", probe).await?);
                 let all = tab.eval("window.__hmWrites()").await?;
-                steps.set("writesLock", J::Arr(writes_since(&all, before)));
+                steps.set("writesLock", Value::Array(writes_since(&all, before)));
                 steps.set("crash", strs(crash_logs(tab)));
                 Ok(steps)
             })
@@ -537,16 +537,16 @@ impl Smoke {
     }
 }
 
-fn crash_bad(bad: &mut Vec<String>, steps: &J) {
-    check(bad, steps.get("crash").len() == 0, || {
+fn crash_bad(bad: &mut Vec<String>, steps: &Value) {
+    check(bad, steps.prop("crash").len() == 0, || {
         format!(
             "页面有 panic / 未捕获异常：{}",
-            steps.get("crash").to_compact()
+            steps.prop("crash").to_compact()
         )
     });
 }
 
-fn judge_lock(steps: &J, zh: &(String, String), en: &(String, String)) -> Vec<String> {
+fn judge_lock(steps: &Value, zh: &(String, String), en: &(String, String)) -> Vec<String> {
     let mut bad = Vec::new();
     let plan = [
         ("unlocked0", false, zh),
@@ -555,13 +555,13 @@ fn judge_lock(steps: &J, zh: &(String, String), en: &(String, String)) -> Vec<St
         ("unlocked", false, en),
     ];
     for (name, locked, (tip, aria)) in plan {
-        let s = steps.get(name);
+        let s = steps.prop(name);
         let want_attr = if locked { "true" } else { "false" };
-        let attr = s.get("locked").as_str();
+        let attr = s.prop("locked").as_str();
         check(&mut bad, attr == Some(want_attr), || {
             format!("{name}：html[data-locked] = {attr:?}，应为 {want_attr}")
         });
-        let shown = s.get("shownPanels").num();
+        let shown = s.prop("shownPanels").num();
         check(&mut bad, shown == 2.0, || {
             format!("{name}：显示中的面板 {shown} 块，应为 2（卡组 + 对手）")
         });
@@ -571,7 +571,7 @@ fn judge_lock(steps: &J, zh: &(String, String), en: &(String, String)) -> Vec<St
             ("visibleUnlock", open_n, "露出的开锁角标"),
             ("toolsShown", open_n, "显示的工具条"),
         ] {
-            let got = s.get(key).num();
+            let got = s.prop(key).num();
             check(&mut bad, got == want, || {
                 format!("{name}：{what} {got}，应为 {want}")
             });
@@ -584,23 +584,23 @@ fn judge_lock(steps: &J, zh: &(String, String), en: &(String, String)) -> Vec<St
                 });
                 continue;
             }
-            let badges = p.get("badges").items();
-            if badges.len() != 1 || badges[0].get("tag").as_str() != Some("BUTTON") {
+            let badges = p.prop("badges").items();
+            if badges.len() != 1 || badges[0].prop("tag").as_str() != Some("BUTTON") {
                 bad.push(format!(
                     "{name}：#{id} 应恰好一枚 button.lock-badge，实为 {}",
-                    p.get("badges").to_compact()
+                    p.prop("badges").to_compact()
                 ));
                 continue;
             }
             let b = &badges[0];
-            let want_visible = locked && p.get("shown").truthy();
-            check(&mut bad, b.get("visible").truthy() == want_visible, || {
+            let want_visible = locked && p.prop("shown").truthy();
+            check(&mut bad, b.prop("visible").truthy() == want_visible, || {
                 format!(
                     "{name}：#{id} 锁角标露出 = {}，应为 {want_visible}",
-                    b.get("visible").truthy()
+                    b.prop("visible").truthy()
                 )
             });
-            let (got_tip, got_aria) = (b.get("tip").as_str(), b.get("aria").as_str());
+            let (got_tip, got_aria) = (b.prop("tip").as_str(), b.prop("aria").as_str());
             check(
                 &mut bad,
                 got_tip == Some(tip.as_str()) && got_aria == Some(aria.as_str()),
@@ -612,38 +612,38 @@ fn judge_lock(steps: &J, zh: &(String, String), en: &(String, String)) -> Vec<St
             );
         }
     }
-    let badge = steps.get("writesBadge").items();
+    let badge = steps.prop("writesBadge").items();
     check(
         &mut bad,
         is_only_write(badge, "clickThroughLocked", false),
         || {
             format!(
                 "锁定时点角标应只写一次 {{clickThroughLocked:false}}，实为 {}",
-                steps.get("writesBadge").to_compact()
+                steps.prop("writesBadge").to_compact()
             )
         },
     );
-    check(&mut bad, steps.get("writesIdle").len() == 0, || {
+    check(&mut bad, steps.prop("writesIdle").len() == 0, || {
         format!(
             "未锁时点角标不应写设置，实为 {}",
-            steps.get("writesIdle").to_compact()
+            steps.prop("writesIdle").to_compact()
         )
     });
     crash_bad(&mut bad, steps);
     bad
 }
 
-fn row_keys(snap: &J) -> Vec<String> {
-    snap.get("rows")
+fn row_keys(snap: &Value) -> Vec<String> {
+    snap.prop("rows")
         .items()
         .iter()
-        .map(|r| r.get("k").as_str().unwrap_or_default().to_owned())
+        .map(|r| r.prop("k").as_str().unwrap_or_default().to_owned())
         .collect()
 }
 
-fn judge_opp_lang(res: &J) -> Vec<String> {
+fn judge_opp_lang(res: &Value) -> Vec<String> {
     let mut bad = Vec::new();
-    let (zh, en) = (res.get("zh"), res.get("en"));
+    let (zh, en) = (res.prop("zh"), res.prop("en"));
     if zh.is_nullish() || en.is_nullish() {
         bad.push("没找到 #opp-body".to_owned());
         return bad;
@@ -660,34 +660,34 @@ fn judge_opp_lang(res: &J) -> Vec<String> {
         ("enRebuilt", "en-US"),
         ("zhAgain", "zh-CN"),
     ] {
-        let s = res.get(name);
-        check(&mut bad, s.get("htmlLang").as_str() == Some(lang), || {
+        let s = res.prop(name);
+        check(&mut bad, s.prop("htmlLang").as_str() == Some(lang), || {
             format!(
                 "{name}：html[lang] = {:?}，应为 {lang}",
-                s.get("htmlLang").as_str()
+                s.prop("htmlLang").as_str()
             )
         });
-        check(&mut bad, s.get("cntsOk").truthy(), || {
+        check(&mut bad, s.prop("cntsOk").truthy(), || {
             format!(
                 "{name}：手牌行 .cnt 不全是 {lang} 的「起手 / 回合 N」：{}",
-                s.get("cnts").to_compact()
+                s.prop("cnts").to_compact()
             )
         });
         check(
             &mut bad,
-            s.get("handHead").as_str() == s.get("handHeadWant").as_str(),
+            s.prop("handHead").as_str() == s.prop("handHeadWant").as_str(),
             || {
                 format!(
                     "{name}：手牌区头 {:?}，应为 {:?}",
-                    s.get("handHead").as_str(),
-                    s.get("handHeadWant").as_str()
+                    s.prop("handHead").as_str(),
+                    s.prop("handHeadWant").as_str()
                 )
             },
         );
-        check(&mut bad, s.get("playedHeadOk").truthy(), || {
+        check(&mut bad, s.prop("playedHeadOk").truthy(), || {
             format!(
                 "{name}：区头里没有 {lang} 的「已使用」：{}",
-                s.get("heads").to_compact()
+                s.prop("heads").to_compact()
             )
         });
     }
@@ -696,36 +696,36 @@ fn judge_opp_lang(res: &J) -> Vec<String> {
         format!("切英文后行键序列变了（丢行 / 多行 / 换位）：{keys:?} → {en_keys:?}")
     });
     if en_keys == keys {
-        let (zr, er) = (zh.get("rows").items(), en.get("rows").items());
+        let (zr, er) = (zh.prop("rows").items(), en.prop("rows").items());
         for (i, (a, b)) in zr.iter().zip(er).enumerate() {
-            let k = a.get("k").as_str().unwrap_or_default();
-            if k.starts_with("hand:") && a.get("t") == b.get("t") {
+            let k = a.prop("k").as_str().unwrap_or_default();
+            if k.starts_with("hand:") && a.prop("t").same(b.prop("t")) {
                 bad.push(format!(
                     "第 {i} 行（{k}）切英文后文本没变：{:?}",
-                    b.get("t").as_str()
+                    b.prop("t").as_str()
                 ));
             }
         }
     }
-    let emptied = res.get("emptiedRows").num();
+    let emptied = res.prop("emptiedRows").num();
     check(&mut bad, emptied == 0.0, || {
         format!("清空两张表后仍有 {emptied} 行（没构成重建）")
     });
-    let rebuilt = res.get("enRebuilt");
+    let rebuilt = res.prop("enRebuilt");
     for part in ["rows", "heads"] {
-        check(&mut bad, en.get(part) == rebuilt.get(part), || {
+        check(&mut bad, en.prop(part).same(rebuilt.prop(part)), || {
             format!(
                 "原位切英文的 {part} 与当场重建不同：{} ≠ {}",
-                en.get(part).to_compact(),
-                rebuilt.get(part).to_compact()
+                en.prop(part).to_compact(),
+                rebuilt.prop(part).to_compact()
             )
         });
-        let again = res.get("zhAgain");
-        check(&mut bad, zh.get(part) == again.get(part), || {
+        let again = res.prop("zhAgain");
+        check(&mut bad, zh.prop(part).same(again.prop(part)), || {
             format!(
                 "切回中文的 {part} 与初次不同：{} ≠ {}",
-                zh.get(part).to_compact(),
-                again.get(part).to_compact()
+                zh.prop(part).to_compact(),
+                again.prop(part).to_compact()
             )
         });
     }
@@ -734,14 +734,14 @@ fn judge_opp_lang(res: &J) -> Vec<String> {
 }
 
 /// 一侧折叠后的判定：`folded` 为折起那一步、`open` 为展开那一步，`base` 为初态。
-fn judge_fold_side(bad: &mut Vec<String>, steps: &J, side: &str, folded: &str, open: &str) {
+fn judge_fold_side(bad: &mut Vec<String>, steps: &Value, side: &str, folded: &str, open: &str) {
     let base = steps.at(&["before", side]);
     let (f, o) = (steps.at(&[folded, side]), steps.at(&[open, side]));
     check(
         bad,
-        base.get("head").truthy()
-            && base.get("expanded").as_str() == Some("true")
-            && base.get("rows").num() >= 1.0,
+        base.prop("head").truthy()
+            && base.prop("expanded").as_str() == Some("true")
+            && base.prop("rows").num() >= 1.0,
         || {
             format!(
                 "before {side}：区头应在、展开、至少 1 行：{}",
@@ -751,7 +751,7 @@ fn judge_fold_side(bad: &mut Vec<String>, steps: &J, side: &str, folded: &str, o
     );
     check(
         bad,
-        f.get("expanded").as_str() == Some("false") && f.get("rows").num() == 0.0,
+        f.prop("expanded").as_str() == Some("false") && f.prop("rows").num() == 0.0,
         || {
             format!(
                 "{folded} {side}：应 aria-expanded=false 且行全卸：{}",
@@ -761,35 +761,35 @@ fn judge_fold_side(bad: &mut Vec<String>, steps: &J, side: &str, folded: &str, o
     );
     check(
         bad,
-        f.get("focused").truthy() && o.get("focused").truthy(),
+        f.prop("focused").truthy() && o.prop("focused").truthy(),
         || {
             format!(
                 "{side}：键盘翻转后焦点应留在（当前这枚）区头上：折起 {} / 展开 {}",
-                f.get("focused").truthy(),
-                o.get("focused").truthy()
+                f.prop("focused").truthy(),
+                o.prop("focused").truthy()
             )
         },
     );
     let (b_body, f_body, o_body) = (
-        base.get("bodyH").num(),
-        f.get("bodyH").num(),
-        o.get("bodyH").num(),
+        base.prop("bodyH").num(),
+        f.prop("bodyH").num(),
+        o.prop("bodyH").num(),
     );
     let (b_panel, f_panel, o_panel) = (
-        base.get("panelH").num(),
-        f.get("panelH").num(),
-        o.get("panelH").num(),
+        base.prop("panelH").num(),
+        f.prop("panelH").num(),
+        o.prop("panelH").num(),
     );
     check(bad, f_body < b_body && f_panel <= b_panel + 1.0, || {
         format!("{folded} {side}：正文应变矮、面板不变高：正文 {b_body} → {f_body}，面板 {b_panel} → {f_panel}")
     });
     check(
         bad,
-        o.get("expanded").as_str() == Some("true") && o.get("rows") == base.get("rows"),
+        o.prop("expanded").as_str() == Some("true") && o.prop("rows").same(base.prop("rows")),
         || {
             format!(
                 "{open} {side}：应 aria-expanded=true、行数回到 {}：{}",
-                base.get("rows").num(),
+                base.prop("rows").num(),
                 o.to_compact()
             )
         },
@@ -803,10 +803,10 @@ fn judge_fold_side(bad: &mut Vec<String>, steps: &J, side: &str, folded: &str, o
     );
 }
 
-fn judge_fold(steps: &J) -> Vec<String> {
+fn judge_fold(steps: &Value) -> Vec<String> {
     let mut bad = Vec::new();
     for (name, sel) in [("oppFocus", ".grave-head"), ("deckFocus", ".grave-head")] {
-        check(&mut bad, steps.get(name).truthy(), || {
+        check(&mut bad, steps.prop(name).truthy(), || {
             format!("{sel} 拿不到焦点")
         });
     }
@@ -822,13 +822,13 @@ fn judge_fold(steps: &J) -> Vec<String> {
     let deck_rows = steps.at(&["before", "deck", "rows"]);
     check(
         &mut bad,
-        steps.at(&["oppFolded", "deck", "rows"]) == deck_rows,
+        steps.at(&["oppFolded", "deck", "rows"]).same(deck_rows),
         || "对手墓地折起时卡组手牌行数变了".to_owned(),
     );
     let opp_rows = steps.at(&["before", "opp", "rows"]);
     check(
         &mut bad,
-        steps.at(&["deckFolded", "opp", "rows"]) == opp_rows,
+        steps.at(&["deckFolded", "opp", "rows"]).same(opp_rows),
         || "卡组手牌折起时对手墓地行数变了".to_owned(),
     );
     for (name, want) in [
@@ -844,55 +844,55 @@ fn judge_fold(steps: &J) -> Vec<String> {
     bad
 }
 
-fn open_pops(s: &J) -> Vec<String> {
-    s.get("open")
+fn open_pops(s: &Value) -> Vec<String> {
+    s.prop("open")
         .items()
         .iter()
         .map(|v| v.as_str().unwrap_or_default().to_owned())
         .collect()
 }
 
-fn judge_tools(steps: &J, (hint, toast): &(String, String)) -> Vec<String> {
+fn judge_tools(steps: &Value, (hint, toast): &(String, String)) -> Vec<String> {
     let mut bad = Vec::new();
     let pops = |name: &str, want: &[&str], bad: &mut Vec<String>| {
-        let got = open_pops(steps.get(name));
+        let got = open_pops(steps.prop(name));
         check(bad, got == want, || {
             format!("{name}：开着的弹层 {got:?}，应为 {want:?}")
         });
     };
     pops("start", &[], &mut bad);
     pops("blocks", &["deck-tools-pop"], &mut bad);
-    let blocks = steps.get("blocks");
+    let blocks = steps.prop("blocks");
     let box_ok =
         blocks.at(&["deckPopBox", "w"]).num() > 0.0 && blocks.at(&["deckPopBox", "h"]).num() > 0.0;
     check(
         &mut bad,
-        blocks.get("deckRows").num() == 4.0 && box_ok,
+        blocks.prop("deckRows").num() == 4.0 && box_ok,
         || {
             format!(
                 "blocks：卡组「区块」弹层应 4 个可点行且有盒：{} 行，盒 {}",
-                blocks.get("deckRows").num(),
-                blocks.get("deckPopBox").to_compact()
+                blocks.prop("deckRows").num(),
+                blocks.prop("deckPopBox").to_compact()
             )
         },
     );
     pops("adjustOpp", &["opp-tools-pop"], &mut bad);
     pops("adjustOppAgain", &[], &mut bad);
     pops("blockFlip", &["deck-tools-pop"], &mut bad);
-    let flip = steps.get("blockFlip");
+    let flip = steps.prop("blockFlip");
     check(
         &mut bad,
         steps.at(&["start", "deckGrave"]).as_str() == Some("true")
-            && flip.get("deckGrave").as_str() == Some("false"),
+            && flip.prop("deckGrave").as_str() == Some("false"),
         || {
             format!(
                 "blockFlip：卡组墓地区头 aria-expanded 应 true → false，实为 {:?} → {:?}",
                 steps.at(&["start", "deckGrave"]).as_str(),
-                flip.get("deckGrave").as_str()
+                flip.prop("deckGrave").as_str()
             )
         },
     );
-    let chev = flip.get("deckChevs").idx(3).as_str();
+    let chev = flip.prop("deckChevs").idx(3).as_str();
     check(&mut bad, chev == Some("#i-chevron-right"), || {
         format!("blockFlip：弹层「墓地」行箭头 {chev:?}，应为 #i-chevron-right（翻转后重画）")
     });
@@ -931,20 +931,20 @@ fn judge_tools(steps: &J, (hint, toast): &(String, String)) -> Vec<String> {
     check(&mut bad, tip == Some(hint.as_str()), || {
         format!("lockHint：首点锁定按钮的提示行 {tip:?}，应为 tools.lockHint {hint:?}")
     });
-    check(&mut bad, steps.get("writesHint").len() == 0, || {
+    check(&mut bad, steps.prop("writesHint").len() == 0, || {
         format!(
             "lockHint：首点不应写设置，实为 {}",
-            steps.get("writesHint").to_compact()
+            steps.prop("writesHint").to_compact()
         )
     });
-    let writes = steps.get("writesLock").items();
+    let writes = steps.prop("writesLock").items();
     check(
         &mut bad,
         is_only_write(writes, "clickThroughLocked", true),
         || {
             format!(
                 "lockTool：两次点击合计应只写一次 {{clickThroughLocked:true}}，实为 {}",
-                steps.get("writesLock").to_compact()
+                steps.prop("writesLock").to_compact()
             )
         },
     );

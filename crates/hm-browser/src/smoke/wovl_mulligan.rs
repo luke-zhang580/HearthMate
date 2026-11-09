@@ -6,7 +6,8 @@ use std::path::Path;
 use super::{raf_settle, resize, scenarios};
 use crate::browser::{Tab, R};
 use crate::jobj;
-use crate::json::J;
+use crate::json::{self, JsExt};
+use serde_json::Value;
 
 /// 每种格应有的统计行数（`None` = 不渲染统计块）与徽章是否隐藏。
 fn expect(kind: &str) -> (Option<usize>, bool) {
@@ -20,7 +21,7 @@ fn expect(kind: &str) -> (Option<usize>, bool) {
 
 const KINDS: [&str; 4] = ["none", "partial", "noadvice", "keep"];
 
-pub(super) async fn alignment(tab: &Tab, repo: &Path) -> R<J> {
+pub(super) async fn alignment(tab: &Tab, repo: &Path) -> R<Value> {
     let dicts = jobj! {
         "zh-CN" => scenarios::load_json(repo, "locales/zh-CN.json")?,
         "en-US" => scenarios::load_json(repo, "locales/en-US.json")?,
@@ -63,33 +64,34 @@ pub(super) async fn alignment(tab: &Tab, repo: &Path) -> R<J> {
                         badgeHidden: !!badge && getComputedStyle(badge).visibility === 'hidden' };
                     })"#).await?;
                     let list = cells.items();
-                    let shown: Vec<&J> = list
+                    let shown: Vec<&Value> = list
                         .iter()
-                        .map(|c| c.get("stats"))
+                        .map(|c| c.prop("stats"))
                         .filter(|s| !s.is_nullish())
                         .collect();
                     let aligned = shown.iter().all(|s| {
                         let first = shown[0];
-                        (s.get("top").num() - first.get("top").num()).abs() <= 1.0
-                            && (s.get("lines").idx(0).num() - first.get("lines").idx(0).num()).abs()
+                        (s.prop("top").num() - first.prop("top").num()).abs() <= 1.0
+                            && (s.prop("lines").idx(0).num() - first.prop("lines").idx(0).num())
+                                .abs()
                                 <= 1.0
                     });
                     let shapes = list.len() == count
                         && list.iter().zip(KINDS).all(|(cell, kind)| {
                             let (lines, badge_hidden) = expect(kind);
-                            let stats = cell.get("stats");
-                            cell.get("width").num() > 0.0
+                            let stats = cell.prop("stats");
+                            cell.prop("width").num() > 0.0
                                 && match lines {
-                                    None => cell.get("kids").num() == 0.0,
+                                    None => cell.prop("kids").num() == 0.0,
                                     Some(n) => {
-                                        stats.get("lines").items().len() == n
-                                            && cell.get("badgeHidden").truthy() == badge_hidden
+                                        stats.prop("lines").items().len() == n
+                                            && cell.prop("badgeHidden").truthy() == badge_hidden
                                     }
                                 }
                         });
                     let case = format!("{width}×{height} {lang} {count} 张 ×{scale}");
                     if !aligned || !shapes {
-                        bad.push(J::from(format!(
+                        bad.push(json::js(format!(
                             "留牌格形状或对齐错误（{case}）：{}",
                             cells.to_compact()
                         )));
@@ -99,5 +101,5 @@ pub(super) async fn alignment(tab: &Tab, repo: &Path) -> R<J> {
             }
         }
     }
-    Ok(jobj! { "rows" => J::Arr(rows), "bad" => J::Arr(bad) })
+    Ok(jobj! { "rows" => Value::Array(rows), "bad" => Value::Array(bad) })
 }

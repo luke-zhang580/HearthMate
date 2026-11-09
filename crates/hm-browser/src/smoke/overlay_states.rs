@@ -4,7 +4,8 @@ use super::checks::Outcome;
 use super::{OpenOpts, Smoke};
 use crate::browser::{Tab, R};
 use crate::jobj;
-use crate::json::J;
+use crate::json::{self, JsExt};
+use serde_json::Value;
 
 impl Smoke {
     pub(super) async fn overlay_state_contrast(&self) -> R<Outcome> {
@@ -21,8 +22,8 @@ impl Smoke {
         }
         Ok(Outcome {
             pass: runs.iter().all(|r| r.at(&["detail", "pass"]).truthy()),
-            detail: J::Arr(runs),
-            expect: J::from("中英文 × 全预设 × 明暗基底 × 11 组行色/面色/字色 × 两档透明度：排除/已见卡名 ≥3，关联卡名 ≥4.5；灰度、淡化与删除线语义保留"),
+            detail: Value::Array(runs),
+            expect: json::js("中英文 × 全预设 × 明暗基底 × 11 组行色/面色/字色 × 两档透明度：排除/已见卡名 ≥3，关联卡名 ≥4.5；灰度、淡化与删除线语义保留"),
         })
     }
 }

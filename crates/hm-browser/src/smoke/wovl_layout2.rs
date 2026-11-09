@@ -20,9 +20,10 @@ use super::{
 };
 use crate::browser::{sleep, Tab, R};
 use crate::jobj;
-use crate::json::J;
+use crate::json::JsExt;
 use crate::smoke::checks::Outcome;
 use crate::smoke::{OpenOpts, Smoke};
+use serde_json::Value;
 
 /// 环境区改帧（真实池场景的环境区）：部落条整份给出 6 个部落（正常口径，不挂 `.approx`）、对手 MMR 一行超长英文、我方饰品一枚较长的英文名。
 const ENV_PUSH_JS: &str = "window.__hmPush((s) => ({ ...s,
@@ -84,14 +85,14 @@ impl Smoke {
     pub(in crate::smoke) async fn layout_ovl_bg(&self) -> R<Outcome> {
         let init = vec![frames_init(&self.repo, &[POOL_FRAME, BOARD_FRAME])?];
         let steps = self
-            .with_wasm_overlay_opts(J::obj(), init, false, async |tab: &Tab| {
+            .with_wasm_overlay_opts(jobj! {}, init, false, async |tab: &Tab| {
                 push_frame(tab, POOL_FRAME).await?;
                 tab.wait_for("!!document.querySelector('#bg-panel .bg-env')", 5_000)
                     .await
                     .map_err(|e| format!("{e}（{POOL_FRAME} 场景没挂出战棋环境区）"))?;
                 tab.eval(ENV_PUSH_JS).await?;
                 raf_settle(tab, 300).await?;
-                let mut steps = J::obj();
+                let mut steps = jobj! {};
                 steps.set("env", tab.eval(ENV_MEASURE_JS).await?);
                 steps.set("board", last_board_steps(tab).await?);
                 steps.set("crash", strs(crash_logs(tab)));
@@ -111,7 +112,7 @@ impl Smoke {
 }
 
 /// 推带阵容的帧，量五个时刻：未悬停、悬停、悬停中推帧、刚移开、移开 300 ms。
-async fn last_board_steps(tab: &Tab) -> R<J> {
+async fn last_board_steps(tab: &Tab) -> R<Value> {
     push_frame(tab, BOARD_FRAME).await?;
     tab.wait_for(
         "!!document.querySelector('#bg-panel .bg-hero-group')",
@@ -120,10 +121,10 @@ async fn last_board_steps(tab: &Tab) -> R<J> {
     .await
     .map_err(|e| format!("{e}（{BOARD_FRAME} 场景没挂出带阵容的英雄组）"))?;
     raf_settle(tab, 200).await?;
-    let mut out = J::obj();
+    let mut out = jobj! {};
     out.set("idle", tab.eval(BOARD_STATE_JS).await?);
     let at = tab.eval(GROUP_AT_JS).await?;
-    mouse(tab, "mouseMoved", at.get("x").num(), at.get("y").num(), 0).await?;
+    mouse(tab, "mouseMoved", at.prop("x").num(), at.prop("y").num(), 0).await?;
     raf_settle(tab, 100).await?;
     out.set("hover", tab.eval(BOARD_STATE_JS).await?);
     tab.eval(HP_PUSH_JS).await?;
@@ -137,39 +138,40 @@ async fn last_board_steps(tab: &Tab) -> R<J> {
 }
 
 /// 战棋环境区：单列、部落换行全可见、MMR 折行不裁、饰品名不截；英雄组阵容的悬停 / 宽限 / 收起。
-fn judge_env(steps: &J) -> Vec<String> {
+fn judge_env(steps: &Value) -> Vec<String> {
     let mut bad: Vec<String> = steps
-        .get("crash")
+        .prop("crash")
         .items()
         .iter()
         .map(|l| format!("页面报错：{}", l.to_compact()))
         .collect();
-    let env = steps.get("env");
-    if env.get("missing").truthy() {
+    let env = steps.prop("env");
+    if env.prop("missing").truthy() {
         bad.push("战棋环境区没挂出".to_owned());
         return bad;
     }
-    let rows = env.get("rows").items();
-    let left = rows.first().map(|r| r.get("l").num()).unwrap_or_default();
+    let rows = env.prop("rows").items();
+    let left = rows.first().map(|r| r.prop("l").num()).unwrap_or_default();
     let stacked = rows
         .windows(2)
-        .all(|w| w[1].get("t").num() >= w[0].get("b").num() - 0.5);
-    if rows.len() < 3 || !stacked || rows.iter().any(|r| (r.get("l").num() - left).abs() > 1.0) {
+        .all(|w| w[1].prop("t").num() >= w[0].prop("b").num() - 0.5);
+    if rows.len() < 3 || !stacked || rows.iter().any(|r| (r.prop("l").num() - left).abs() > 1.0) {
         bad.push(format!(
             "环境区应纵向单列、左缘对齐、上下不叠：{}",
-            env.get("rows").to_compact()
+            env.prop("rows").to_compact()
         ));
     }
-    let tribes = env.get("tribes");
-    let chips = tribes.get("chips").items();
-    let row = tribes.get("row");
+    let tribes = env.prop("tribes");
+    let chips = tribes.prop("chips").items();
+    let row = tribes.prop("row");
     let mut tops: Vec<i64> = chips
         .iter()
-        .map(|c| c.get("t").num().round() as i64)
+        .map(|c| c.prop("t").num().round() as i64)
         .collect();
     tops.dedup();
     let inside = chips.iter().all(|c| {
-        c.get("b").num() <= row.get("b").num() + 0.5 && c.get("r").num() <= row.get("r").num() + 0.5
+        c.prop("b").num() <= row.prop("b").num() + 0.5
+            && c.prop("r").num() <= row.prop("r").num() + 0.5
     });
     if chips.len() != 6 || tops.len() < 2 || !inside {
         bad.push(format!(
@@ -177,36 +179,36 @@ fn judge_env(steps: &J) -> Vec<String> {
             tribes.to_compact()
         ));
     }
-    let mmr = env.get("mmr");
+    let mmr = env.prop("mmr");
     let mmr_numbers = [
         mmr.at(&["box", "h"]),
         mmr.at(&["box", "w"]),
-        mmr.get("lineH"),
-        mmr.get("sw"),
-        mmr.get("cw"),
-        mmr.get("sh"),
-        mmr.get("ch"),
+        mmr.prop("lineH"),
+        mmr.prop("sw"),
+        mmr.prop("cw"),
+        mmr.prop("sh"),
+        mmr.prop("ch"),
     ];
     if mmr.is_nullish()
         || mmr_numbers
             .iter()
-            .any(|v| !matches!(v, J::Num(n) if n.is_finite() && *n > 0.0))
-        || !mmr.get("text").js_string().contains("Opponent MMR 7,234")
-        || env.get("goldRows").num() != 0.0
-        || mmr.get("box").get("h").num() < 2.0 * mmr.get("lineH").num() - 0.5
-        || mmr.get("sw").num() > mmr.get("cw").num() + 1.0
-        || mmr.get("sh").num() > mmr.get("ch").num() + 1.0
+            .any(|v| !matches!(v.as_num().as_ref(), Some(n) if n.is_finite() && *n > 0.0))
+        || !mmr.prop("text").js_string().contains("Opponent MMR 7,234")
+        || env.prop("goldRows").num() != 0.0
+        || mmr.prop("box").prop("h").num() < 2.0 * mmr.prop("lineH").num() - 0.5
+        || mmr.prop("sw").num() > mmr.prop("cw").num() + 1.0
+        || mmr.prop("sh").num() > mmr.prop("ch").num() + 1.0
     {
         bad.push(format!(
             "超长英文 MMR 行应折行、不被裁：{}",
             mmr.to_compact()
         ));
     }
-    judge_board(&mut bad, steps.get("board"));
-    let t = env.get("trinket");
+    judge_board(&mut bad, steps.prop("board"));
+    let t = env.prop("trinket");
     if t.is_nullish()
-        || t.get("sw").num() > t.get("cw").num() + 1.0
-        || t.get("box").get("r").num() > t.get("row").get("r").num() + 0.5
+        || t.prop("sw").num() > t.prop("cw").num() + 1.0
+        || t.prop("box").prop("r").num() > t.prop("row").prop("r").num() + 0.5
     {
         bad.push(format!(
             "较长英文饰品名应按内容放宽、不截成省略号、不越出所在行：{}",
@@ -217,39 +219,39 @@ fn judge_env(steps: &J) -> Vec<String> {
 }
 
 /// 上次交手阵容：默认收起；悬停展开；悬停中推帧仍展开；刚移开在宽限里仍展开；300 ms 后收起。
-fn judge_board(bad: &mut Vec<String>, b: &J) {
+fn judge_board(bad: &mut Vec<String>, b: &Value) {
     let open = |k: &str| {
-        b.get(k).get("display").as_str() == Some("block") && b.get(k).get("h").num() > 0.0
+        b.prop(k).prop("display").as_str() == Some("block") && b.prop(k).prop("h").num() > 0.0
     };
-    let shut = |k: &str| b.get(k).get("display").as_str() == Some("none");
+    let shut = |k: &str| b.prop(k).prop("display").as_str() == Some("none");
     if !shut("idle") {
         bad.push(format!(
             "英雄组阵容默认应收起：{}",
-            b.get("idle").to_compact()
+            b.prop("idle").to_compact()
         ));
     }
     if !open("hover") {
         bad.push(format!(
             "指针停在英雄行上应展开上次交手阵容：{}",
-            b.get("hover").to_compact()
+            b.prop("hover").to_compact()
         ));
     }
-    if !open("pushed") || b.get("pushed").get("hp").as_str() != Some("1+0") {
+    if !open("pushed") || b.prop("pushed").prop("hp").as_str() != Some("1+0") {
         bad.push(format!(
             "悬停中推帧（行原位更新）不应收起阵容：{}",
-            b.get("pushed").to_compact()
+            b.prop("pushed").to_compact()
         ));
     }
-    if !open("left") || !b.get("left").get("linger").truthy() {
+    if !open("left") || !b.prop("left").prop("linger").truthy() {
         bad.push(format!(
             "刚移开时应在 150 ms 宽限里仍展开、组挂 linger：{}",
-            b.get("left").to_compact()
+            b.prop("left").to_compact()
         ));
     }
-    if !shut("after") || b.get("after").get("linger").truthy() {
+    if !shut("after") || b.prop("after").prop("linger").truthy() {
         bad.push(format!(
             "移开 300 ms 后阵容应收起：{}",
-            b.get("after").to_compact()
+            b.prop("after").to_compact()
         ));
     }
 }
@@ -318,8 +320,8 @@ impl Smoke {
         let en = crate::smoke::scenarios::load_json(&self.repo, "locales/en-US.json")?;
         let init = vec![format!("window.__HM_EN__ = {};", en.to_compact())];
         let steps = self
-            .with_wasm_overlay_opts(J::obj(), init, false, async |tab: &Tab| {
-                let mut steps = J::obj();
+            .with_wasm_overlay_opts(jobj! {}, init, false, async |tab: &Tab| {
+                let mut steps = jobj! {};
                 steps.set("synergy", synergy_steps(tab).await?);
                 tab.eval(EN_PUSH_JS).await?;
                 raf_settle(tab, 300).await?;
@@ -335,13 +337,13 @@ impl Smoke {
             })
             .await?;
         let mut bad: Vec<String> = steps
-            .get("crash")
+            .prop("crash")
             .items()
             .iter()
             .map(|l| format!("页面报错：{}", l.to_compact()))
             .collect();
-        judge_synergy(&mut bad, steps.get("synergy"));
-        judge_legend(&mut bad, steps.get("legend"));
+        judge_synergy(&mut bad, steps.prop("synergy"));
+        judge_legend(&mut bad, steps.prop("legend"));
         Ok(outcome(
             bad.is_empty(),
             jobj! { "steps" => steps, "bad" => strs(bad) },
@@ -354,7 +356,7 @@ impl Smoke {
 }
 
 /// 每个协同状态分别量 idle / hover，并测无协同的普通行对照；最后还原探针类。
-async fn synergy_steps(tab: &Tab) -> R<J> {
+async fn synergy_steps(tab: &Tab) -> R<Value> {
     let mut cases = Vec::new();
     for kind in ["card", "secret", "known"] {
         for classes in [
@@ -368,7 +370,7 @@ async fn synergy_steps(tab: &Tab) -> R<J> {
         ] {
             mouse(tab, "mouseMoved", 1.0, 1.0, 0).await?;
             let prep = tab.eval(&synergy_prep_js(classes, kind)).await?;
-            if prep.get("missing").truthy() {
+            if prep.prop("missing").truthy() {
                 cases.push(prep);
                 continue;
             }
@@ -398,21 +400,21 @@ async fn synergy_steps(tab: &Tab) -> R<J> {
     }
     mouse(tab, "mouseMoved", 1.0, 1.0, 0).await?;
     tab.eval("document.querySelectorAll('[data-ly-probe]').forEach(el => { el.classList.remove('synergy', 'synergy-src', 'synergy-locked', 'secret-row', 'secret-known'); delete el.dataset.lyProbe; })").await?;
-    Ok(J::Arr(cases))
+    Ok(Value::Array(cases))
 }
 
 /// 三类的孤立与叠加状态都不能被 hover 覆盖；锁定态另核外发光，来源态核 2px 内框。
-fn judge_synergy(bad: &mut Vec<String>, cases: &J) {
+fn judge_synergy(bad: &mut Vec<String>, cases: &Value) {
     if cases.items().len() != 21 {
         bad.push("协同 CSS 状态未量齐 21 档".to_owned());
     }
     for s in cases.items() {
-        let classes = s.get("classes").as_str().unwrap_or_default();
-        let idle = s.get("synIdle").as_str().unwrap_or_default();
-        let hover = s.get("synHover");
+        let classes = s.prop("classes").as_str().unwrap_or_default();
+        let idle = s.prop("synIdle").as_str().unwrap_or_default();
+        let hover = s.prop("synHover");
         let has_classes = classes.split_whitespace().all(|c| {
             hover
-                .get("cls")
+                .prop("cls")
                 .js_string()
                 .split_whitespace()
                 .any(|x| x == c)
@@ -427,11 +429,11 @@ fn judge_synergy(bad: &mut Vec<String>, cases: &J) {
         } else {
             "0px 0px 6px 1px"
         };
-        if s.get("missing").truthy()
+        if s.prop("missing").truthy()
             || classes.is_empty()
             || !has_classes
-            || !hover.get("hover").truthy()
-            || hover.get("shadow").as_str() != Some(idle)
+            || !hover.prop("hover").truthy()
+            || hover.prop("shadow").as_str() != Some(idle)
             || !idle.contains(expected_width)
             || (classes.contains("synergy-locked") && !idle.contains(glow))
         {
@@ -440,13 +442,17 @@ fn judge_synergy(bad: &mut Vec<String>, cases: &J) {
                 s.to_compact()
             ));
         }
-        let plain_style_ok = if s.get("kind").as_str() == Some("known") {
-            s.get("plainIdle") == s.get("knownFrame")
-                && s.get("plainHover").get("shadow") == s.get("knownFrame")
+        let plain_style_ok = if s.prop("kind").as_str() == Some("known") {
+            s.prop("plainIdle").same(s.prop("knownFrame"))
+                && s.prop("plainHover")
+                    .prop("shadow")
+                    .same(s.prop("knownFrame"))
         } else {
-            s.get("plainHover").get("shadow") != s.get("plainIdle")
+            !s.prop("plainHover")
+                .prop("shadow")
+                .same(s.prop("plainIdle"))
         };
-        if !s.get("plainHover").get("hover").truthy() || !plain_style_ok {
+        if !s.prop("plainHover").prop("hover").truthy() || !plain_style_ok {
             bad.push(format!(
                 "无协同对照行的悬停样式不符（已确认奥秘应保留绿色左框）：{}",
                 s.to_compact()
@@ -456,14 +462,14 @@ fn judge_synergy(bad: &mut Vec<String>, cases: &J) {
 }
 
 /// 英文图例：文字模式、内层不宽于宿主内容区、不横向滚动、文字末尾不被裁。
-fn judge_legend(bad: &mut Vec<String>, l: &J) {
-    if l.get("missing").truthy() || !l.get("textMode").truthy() {
+fn judge_legend(bad: &mut Vec<String>, l: &Value) {
+    if l.prop("missing").truthy() || !l.prop("textMode").truthy() {
         bad.push(format!("图例文字弹层没挂出：{}", l.to_compact()));
         return;
     }
-    if l.get("innerW").num() > l.get("contentW").num() + 0.5
-        || l.get("innerSW").num() > l.get("innerCW").num() + 1.0
-        || l.get("maxTextR").num() > l.get("contentR").num() + 0.5
+    if l.prop("innerW").num() > l.prop("contentW").num() + 0.5
+        || l.prop("innerSW").num() > l.prop("innerCW").num() + 1.0
+        || l.prop("maxTextR").num() > l.prop("contentR").num() + 0.5
     {
         bad.push(format!(
             "英文图例弹层的内层不得宽于宿主、文字末尾不得被裁：{}",
@@ -499,8 +505,8 @@ impl Smoke {
         let en = crate::smoke::scenarios::load_json(&self.repo, "locales/en-US.json")?;
         let init = vec![format!("window.__HM_EN__ = {};", en.to_compact())];
         let steps = self
-            .with_wasm_overlay_opts(J::obj(), init, false, async |tab: &Tab| {
-                let mut steps = J::obj();
+            .with_wasm_overlay_opts(jobj! {}, init, false, async |tab: &Tab| {
+                let mut steps = jobj! {};
                 resize(tab, 1280, 720).await?;
                 tab.eval(MIN_SCALE_PUSH_JS).await?;
                 raf_settle(tab, 400).await?;
@@ -513,13 +519,13 @@ impl Smoke {
             })
             .await?;
         let mut bad: Vec<String> = steps
-            .get("crash")
+            .prop("crash")
             .items()
             .iter()
             .map(|l| format!("页面报错：{}", l.to_compact()))
             .collect();
-        judge_font_floor(&mut bad, steps.get("zh"), 12.0, "zh-CN");
-        judge_font_floor(&mut bad, steps.get("en"), 11.0, "en-US");
+        judge_font_floor(&mut bad, steps.prop("zh"), 12.0, "zh-CN");
+        judge_font_floor(&mut bad, steps.prop("en"), 11.0, "en-US");
         let skin = self.skin_steps().await?;
         judge_skin(&mut bad, &skin);
         Ok(outcome(
@@ -537,45 +543,45 @@ impl Smoke {
 }
 
 /// 最小档字号：最小一处的屏上字号不低于语言下限（留 0.05px 舍入）。
-fn judge_font_floor(bad: &mut Vec<String>, r: &J, floor: f64, lang: &str) {
+fn judge_font_floor(bad: &mut Vec<String>, r: &Value, floor: f64, lang: &str) {
     let setting = |key: &str, expected: f64| {
-        r.get(key)
+        r.prop(key)
             .as_str()
             .and_then(|s| s.parse::<f64>().ok())
             .is_some_and(|n| n.is_finite() && (n - expected).abs() < 0.001)
     };
-    if !r.get("overlay").truthy()
-        || !r.get("page").js_string().ends_with("overlay.html")
-        || r.get("vw").num() != 1280.0
-        || r.get("vh").num() != 720.0
-        || r.get("lang").as_str() != Some(lang)
+    if !r.prop("overlay").truthy()
+        || !r.prop("page").js_string().ends_with("overlay.html")
+        || r.prop("vw").num() != 1280.0
+        || r.prop("vh").num() != 720.0
+        || r.prop("lang").as_str() != Some(lang)
         || !setting("scale", 0.56)
-        || (r.get("scale").num() / r.get("user").num() - 0.8).abs() > 0.001
+        || (r.prop("scale").num() / r.prop("user").num() - 0.8).abs() > 0.001
         || !setting("user", 0.7)
         || !setting("font", 0.85)
     {
         bad.push(format!("{lang}最小档页面或设置未生效：{}", r.to_compact()));
         return;
     }
-    let min = r.get("min").items();
-    if r.get("n").num() < 10.0 || min.is_empty() {
+    let min = r.prop("min").items();
+    if r.prop("n").num() < 10.0 || min.is_empty() {
         bad.push(format!(
             "{lang}最小档：面板里可量的文字太少：{}",
             r.to_compact()
         ));
         return;
     }
-    let low: Vec<&J> = min
+    let low: Vec<&Value> = min
         .iter()
-        .filter(|m| !m.get("px").num().is_finite() || m.get("px").num() < floor - 0.05)
+        .filter(|m| !m.prop("px").num().is_finite() || m.prop("px").num() < floor - 0.05)
         .collect();
     if !low.is_empty() {
         bad.push(format!(
             "{lang}最小档有文字低于 {floor}px：{}（缩放 {} / 用户 {} / 字号 {}）",
-            J::Arr(low.into_iter().cloned().collect()).to_compact(),
-            r.get("scale").to_compact(),
-            r.get("user").to_compact(),
-            r.get("font").to_compact()
+            Value::Array(low.into_iter().cloned().collect()).to_compact(),
+            r.prop("scale").to_compact(),
+            r.prop("user").to_compact(),
+            r.prop("font").to_compact()
         ));
     }
 }
@@ -648,7 +654,7 @@ const LIGHT_TILE_JS: &str = "(() => {
 impl Smoke {
     /// LAYOUT-OVL-SKIN 的第二段：起 `ovl-constructed`（带奥秘候选浮窗），经替身 `set_setting` 逐项改设置。全页
     /// backdrop-filter 为 none 在 LAYOUT-OVL-PANEL 量。
-    async fn skin_steps(&self) -> R<J> {
+    async fn skin_steps(&self) -> R<Value> {
         let opts = OpenOpts {
             page_overlay: true,
             ..OpenOpts::main(1920, 1080, "zh-CN")
@@ -660,7 +666,7 @@ impl Smoke {
             )
             .await?;
             tab.settle(400).await?;
-            let mut out = J::obj();
+            let mut out = jobj! {};
             out.set("base", tab.eval(SKIN_MEASURE_JS).await?);
             out.set("rowBase", tab.eval(ROW_BG_PROBE_JS).await?);
             tab.eval(&set_setting_js("{ overlayFontScale: 1.3 }"))
@@ -696,7 +702,7 @@ impl Smoke {
 }
 
 /// 卡牌行底色的 alpha（`rgb()` 记 1）。
-fn rgba_alpha(c: &J) -> Option<f64> {
+fn rgba_alpha(c: &Value) -> Option<f64> {
     let s = c.as_str()?;
     let inner = s.split_once('(')?.1.trim_end_matches(')');
     let parts: Vec<&str> = inner.split([',', '/']).map(str::trim).collect();
@@ -709,8 +715,8 @@ fn rgba_alpha(c: &J) -> Option<f64> {
 
 /// 奥秘候选字号随字号倍率 ×1.3、随自动基准只 ×1.5、随用户倍率 ×1.2；面板高度上限换算到屏上恒为 82vh；不透明度 0.4 挂光晕、面板吃光晕、
 /// 行底（含悬停档）变透、主题实心行底不变；面板面浅色时换亮晕；主播遮罩不吃光晕。
-fn judge_skin(bad: &mut Vec<String>, s: &J) {
-    let fs = |k: &str| s.get(k).get("secretFs").num();
+fn judge_skin(bad: &mut Vec<String>, s: &Value) {
+    let fs = |k: &str| s.prop(k).prop("secretFs").num();
     let near = |a: f64, b: f64| (a - b).abs() <= b * 0.03;
     if !(fs("base") > 0.0 && near(fs("font13"), fs("base") * 1.3)) {
         bad.push(format!(
@@ -734,13 +740,13 @@ fn judge_skin(bad: &mut Vec<String>, s: &J) {
         ));
     }
     for k in ["base", "tall", "user12"] {
-        let r = s.get(k);
+        let r = s.prop(k);
         let (vh, scale) = (
-            r.get("vh").num(),
-            r.get("scale").js_string().parse::<f64>().unwrap_or(0.0),
+            r.prop("vh").num(),
+            r.prop("scale").js_string().parse::<f64>().unwrap_or(0.0),
         );
-        let css_cap = r.get("deckCssMax").num() * scale;
-        if r.get("deckH").num() > 0.82 * vh + 1.0 || r.get("deckBottom").num() > vh + 1.0 {
+        let css_cap = r.prop("deckCssMax").num() * scale;
+        if r.prop("deckH").num() > 0.82 * vh + 1.0 || r.prop("deckBottom").num() > vh + 1.0 {
             bad.push(format!(
                 "卡组面板屏上高应 ≤ 82vh（{:.1}px）、底边不越出视口：{}",
                 0.82 * vh,
@@ -751,17 +757,17 @@ fn judge_skin(bad: &mut Vec<String>, s: &J) {
             bad.push(format!("样式表兜底的面板高度上限按缩放前坐标写，屏上应为 82vh（{:.1}px），实为 {css_cap:.1}px：{}", 0.82 * vh, r.to_compact()));
         }
     }
-    if s.get("tall").get("scale").as_str() != Some("1.5") {
+    if s.prop("tall").prop("scale").as_str() != Some("1.5") {
         bad.push(format!(
             "视口 1920×1620 的自动基准应为 1.5：{}",
-            s.get("tall").to_compact()
+            s.prop("tall").to_compact()
         ));
     }
-    let thin = s.get("thin");
-    let base_a = rgba_alpha(s.get("base").get("rowBg")).unwrap_or(0.0);
-    let thin_a = rgba_alpha(thin.get("rowBg")).unwrap_or(1.0);
-    if thin.get("halo").as_str() != Some("on")
-        || thin.get("deckShadow").as_str().unwrap_or("none") == "none"
+    let thin = s.prop("thin");
+    let base_a = rgba_alpha(s.prop("base").prop("rowBg")).unwrap_or(0.0);
+    let thin_a = rgba_alpha(thin.prop("rowBg")).unwrap_or(1.0);
+    if thin.prop("halo").as_str() != Some("on")
+        || thin.prop("deckShadow").as_str().unwrap_or("none") == "none"
         || thin_a >= base_a
     {
         bad.push(format!(
@@ -769,28 +775,28 @@ fn judge_skin(bad: &mut Vec<String>, s: &J) {
             thin.to_compact()
         ));
     }
-    let (rb, rt) = (s.get("rowBase"), s.get("rowThin"));
+    let (rb, rt) = (s.prop("rowBase"), s.prop("rowThin"));
     for k in ["row", "hover"] {
         let (a, b) = (
-            rgba_alpha(rb.get(k)).unwrap_or(0.0),
-            rgba_alpha(rt.get(k)).unwrap_or(1.0),
+            rgba_alpha(rb.prop(k)).unwrap_or(0.0),
+            rgba_alpha(rt.prop(k)).unwrap_or(1.0),
         );
         if b >= a {
             bad.push(format!(
                 "主题没指定行底时 --hm-{k} 行底应随不透明度变透：alpha {a} → {b}"
             ));
         }
-        if rt.get("design").get(k).as_str() != Some("rgb(10, 20, 30)") {
+        if rt.prop("design").prop(k).as_str() != Some("rgb(10, 20, 30)") {
             bad.push(format!(
                 "主题指定实心行底时 {k} 应直接用它、不随不透明度变：{}",
                 rt.to_compact()
             ));
         }
     }
-    let light = s.get("light");
-    if light.get("halo").as_str() != Some("on")
+    let light = s.prop("light");
+    if light.prop("halo").as_str() != Some("on")
         || !light
-            .get("deckShadow")
+            .prop("deckShadow")
             .as_str()
             .unwrap_or_default()
             .contains("255, 255, 255")
@@ -800,9 +806,9 @@ fn judge_skin(bad: &mut Vec<String>, s: &J) {
             light.to_compact()
         ));
     }
-    let streamer = s.get("streamer");
-    if streamer.get("halo").as_str() != Some("on")
-        || streamer.get("maskShadow").as_str() != Some("none")
+    let streamer = s.prop("streamer");
+    if streamer.prop("halo").as_str() != Some("on")
+        || streamer.prop("maskShadow").as_str() != Some("none")
     {
         bad.push(format!(
             "光晕开着时主播遮罩里的文字不吃光晕：{}",
@@ -896,8 +902,8 @@ impl Smoke {
         let en = crate::smoke::scenarios::load_json(&self.repo, "locales/en-US.json")?;
         let init = vec![format!("window.__HM_EN__ = {};", en.to_compact())];
         let steps = self
-            .with_wasm_overlay_opts(J::obj(), init, false, async |tab: &Tab| {
-                let mut steps = J::obj();
+            .with_wasm_overlay_opts(jobj! {}, init, false, async |tab: &Tab| {
+                let mut steps = jobj! {};
                 steps.set(
                     "mullHeads",
                     tab.eval(
@@ -921,7 +927,7 @@ impl Smoke {
             })
             .await?;
         let mut bad: Vec<String> = steps
-            .get("crash")
+            .prop("crash")
             .items()
             .iter()
             .map(|l| format!("页面报错：{}", l.to_compact()))
@@ -940,90 +946,91 @@ impl Smoke {
     }
 }
 
-fn judge_arena(bad: &mut Vec<String>, s: &J) {
-    if s.get("mullHeads").num() < 1.0 {
+fn judge_arena(bad: &mut Vec<String>, s: &Value) {
+    if s.prop("mullHeads").num() < 1.0 {
         bad.push(format!(
             "留牌格没有格头行：{}",
-            s.get("mullHeads").to_compact()
+            s.prop("mullHeads").to_compact()
         ));
     }
-    let hd = s.get("hd");
-    if !hd.get("shown").truthy() || hd.get("widgets").num() != 3.0 {
+    let hd = s.prop("hd");
+    if !hd.prop("shown").truthy() || hd.prop("widgets").num() != 3.0 {
         bad.push(format!(
             "三选一舞台没挂出三张父卡（场景不成立）：{}",
             hd.to_compact()
         ));
         return;
     }
-    let st = hd.get("stage");
-    if st.get("free").num() < 3.0
-        || st.get("caught").num() > 0.0
-        || st.get("pe").as_str() != Some("none")
-        || st.get("transform").as_str() != Some("none")
-        || st.get("maxWidth").as_str() != Some("none")
+    let st = hd.prop("stage");
+    if st.prop("free").num() < 3.0
+        || st.prop("caught").num() > 0.0
+        || st.prop("pe").as_str() != Some("none")
+        || st.prop("transform").as_str() != Some("none")
+        || st.prop("maxWidth").as_str() != Some("none")
     {
         bad.push(format!(
             "三选一舞台空白处应穿透、不夹宽、不整体 transform：{}",
             st.to_compact()
         ));
     }
-    let h = hd.get("handle");
-    if !h.get("grabs").truthy() || !h.get("sent").truthy() || h.get("stageSent").truthy() {
+    let h = hd.prop("handle");
+    if !h.prop("grabs").truthy() || !h.prop("sent").truthy() || h.prop("stageSent").truthy() {
         bad.push(format!(
             "拖柄应接指针并进穿透载荷（整块舞台不进）：{}",
             h.to_compact()
         ));
     }
-    if hd.get("align").as_str() != Some("start") || hd.get("heads").num() != 3.0 {
+    if hd.prop("align").as_str() != Some("start") || hd.prop("heads").num() != 3.0 {
         bad.push(format!(
             "评分区应顶对齐、三格都有格头行：align-content {}，格头行 {}",
-            hd.get("align").to_compact(),
-            hd.get("heads").to_compact()
+            hd.prop("align").to_compact(),
+            hd.prop("heads").to_compact()
         ));
     }
-    if hd.get("faded").num() != 0.0
-        || !hd.get("lowHead").js_string().contains("120")
-        || hd.get("lowHead").js_string().contains('○')
+    if hd.prop("faded").num() != 0.0
+        || !hd.prop("lowHead").js_string().contains("120")
+        || hd.prop("lowHead").js_string().contains('○')
     {
         bad.push(format!(
             "样本量 120 写在格头行且不带低样本标记，格与数值不降透明、不变灰：降透明 / 变灰 {} 处，低样本格头行 {}",
-            hd.get("faded").to_compact(),
-            hd.get("lowHead").to_compact()
+            hd.prop("faded").to_compact(),
+            hd.prop("lowHead").to_compact()
         ));
     }
-    let n = hd.get("note");
+    let n = hd.prop("note");
     // 注记按内容收窄、在横跨整行的格子区域里居中：中心对齐三格外缘的中点（只占第一列时中心落在第一列中点）
-    let spans = ((n.get("l").num() + n.get("r").num()) - (n.get("cl").num() + n.get("cr").num()))
-        .abs()
-        <= 3.0;
+    let spans =
+        ((n.prop("l").num() + n.prop("r").num()) - (n.prop("cl").num() + n.prop("cr").num())).abs()
+            <= 3.0;
     if n.is_nullish()
         || !spans
-        || !n.get("below").truthy()
-        || n.get("bg") != n.get("wantBg")
-        || n.get("color") != n.get("wantColor")
+        || !n.prop("below").truthy()
+        || !n.prop("bg").same(n.prop("wantBg"))
+        || !n.prop("color").same(n.prop("wantColor"))
     {
         bad.push(format!(
             "注记应在三格之下、横跨三格居中、垫舞台深底、用二级字：{}",
             n.to_compact()
         ));
     }
-    if hd.get("badges").num() != 1.0 || !hd.get("badge").get("best").truthy() {
+    if hd.prop("badges").num() != 1.0 || !hd.prop("badge").prop("best").truthy() {
         bad.push(format!(
             "应只有一枚「推荐」胶囊且落在推荐格里：{}",
             hd.to_compact()
         ));
     }
     for k in ["hd", "uhd"] {
-        let r = s.get(k);
-        let (vh, b) = (r.get("vh").num(), r.get("badge"));
+        let r = s.prop(k);
+        let (vh, b) = (r.prop("vh").num(), r.prop("badge"));
         let near = |a: f64, want: f64| (a - want).abs() <= 0.3;
-        let ok = b.get("pos").as_str() == Some("absolute")
-            && (b.get("top").num() + 0.008 * vh).abs() <= 0.5
-            && b.get("fs").num() >= 11.99
-            && near(b.get("pt").num(), (0.002_78 * vh).max(3.0))
-            && near(b.get("pl").num(), (0.011_11 * vh).max(12.0))
-            && b.get("ch").num() >= b.get("fs").num() + b.get("pt").num() + b.get("pb").num() - 1.0
-            && b.get("sh").num() <= b.get("ch").num() + 1.0;
+        let ok = b.prop("pos").as_str() == Some("absolute")
+            && (b.prop("top").num() + 0.008 * vh).abs() <= 0.5
+            && b.prop("fs").num() >= 11.99
+            && near(b.prop("pt").num(), (0.002_78 * vh).max(3.0))
+            && near(b.prop("pl").num(), (0.011_11 * vh).max(12.0))
+            && b.prop("ch").num()
+                >= b.prop("fs").num() + b.prop("pt").num() + b.prop("pb").num() - 1.0
+            && b.prop("sh").num() <= b.prop("ch").num() + 1.0;
         if !ok {
             bad.push(format!(
                 "视口高 {vh} 时「推荐」胶囊的定位 / 字号 / 内距 / 内容高不对：{}",
@@ -1031,13 +1038,13 @@ fn judge_arena(bad: &mut Vec<String>, s: &J) {
             ));
         }
     }
-    if s.get("uhd").get("badge").get("fs").num() <= hd.get("badge").get("fs").num() {
+    if s.prop("uhd").prop("badge").prop("fs").num() <= hd.prop("badge").prop("fs").num() {
         bad.push("4K 下「推荐」胶囊字号应随视口放大".to_owned());
     }
-    let ps = s.get("pseudo");
-    if ps.get("n").num() < 100.0
-        || ps.get("lang").as_str() != Some("en-US")
-        || !ps.get("hits").items().is_empty()
+    let ps = s.prop("pseudo");
+    if ps.prop("n").num() < 100.0
+        || ps.prop("lang").as_str() != Some("en-US")
+        || !ps.prop("hits").items().is_empty()
     {
         bad.push(format!(
             "英文界面下伪元素 content 里有中文（或页面没起来）：{}",

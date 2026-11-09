@@ -23,10 +23,10 @@ use chromiumoxide::cdp::js_protocol::runtime;
 use chromiumoxide::{Command, Page};
 use futures::StreamExt;
 use serde::de::DeserializeOwned;
-use serde_json::json;
+use serde_json::{json, Value};
 use tokio::task::JoinHandle;
 
-use crate::json::J;
+use crate::json::{self, JsExt};
 
 pub type R<T> = Result<T, String>;
 
@@ -380,7 +380,7 @@ impl Tab {
     }
 
     /// `page.evaluate(expr)`：表达式（可返回 Promise）的值，经页面 `JSON.stringify` 保序带回。
-    pub async fn eval(&self, expr: &str) -> R<J> {
+    pub async fn eval(&self, expr: &str) -> R<Value> {
         let wrapped = format!(
             "(async () => {{ const __hmValue = await ({expr}\n); return JSON.stringify(__hmValue, \
              (k, v) => (typeof v === 'number' && !Number.isFinite(v) ? {{ '\\u0000hm-nonfinite': String(v) }} : v)); }})()"
@@ -399,10 +399,10 @@ impl Tab {
         }
         match ret.result.value {
             Some(serde_json::Value::String(s)) => {
-                let v = J::parse(&s).ctx("page.evaluate 结果不是 JSON")?;
+                let v = json::parse(&s).ctx("page.evaluate 结果不是 JSON")?;
                 Ok(revive_nonfinite(v))
             }
-            _ => Ok(J::Undef),
+            _ => Ok(json::undef()),
         }
     }
 
@@ -435,7 +435,7 @@ impl Tab {
 
     /// `page.locator(sel).click()`（`strict`）或 `.first().click()`（非 strict），超时 30 s。
     pub async fn click(&self, selector: &str, strict: bool) -> R<()> {
-        let sel = J::from(selector).to_compact();
+        let sel = json::js(selector).to_compact();
         let start = Instant::now();
         let mut attempt = 0;
         let mut last = String::from("未开始");
@@ -450,7 +450,7 @@ impl Tab {
             let state = self
                 .eval(&format!("({ACTIONABLE})({sel}, {strict})"))
                 .await?;
-            let state = state.get("state").as_str().unwrap_or("?").to_owned();
+            let state = state.prop("state").as_str().unwrap_or("?").to_owned();
             match state.as_str() {
                 "ok" => {}
                 "strict" => {
@@ -498,7 +498,7 @@ impl Tab {
             let vp = self
                 .eval("({ width: innerWidth, height: innerHeight })")
                 .await?;
-            let (vw, vh) = (vp.get("width").num(), vp.get("height").num());
+            let (vw, vh) = (vp.prop("width").num(), vp.prop("height").num());
             let point = quads.quads.iter().find_map(|q| {
                 let pts: Vec<(f64, f64)> = q
                     .inner()
@@ -578,19 +578,21 @@ fn half_pixel_fix(v: f64) -> f64 {
 }
 
 /// 把页面标记的非有限数还原成 f64。
-fn revive_nonfinite(v: J) -> J {
+fn revive_nonfinite(v: Value) -> Value {
     match v {
-        J::Obj(kv) if kv.len() == 1 && kv[0].0 == NONFINITE_KEY => match kv[0].1.as_str() {
-            Some("Infinity") => J::Num(f64::INFINITY),
-            Some("-Infinity") => J::Num(f64::NEG_INFINITY),
-            _ => J::Num(f64::NAN),
-        },
-        J::Obj(kv) => J::Obj(
+        Value::Object(kv) if kv.len() == 1 && kv.contains_key(NONFINITE_KEY) => {
+            match kv.values().next().and_then(Value::as_str) {
+                Some("Infinity") => json::num(f64::INFINITY),
+                Some("-Infinity") => json::num(f64::NEG_INFINITY),
+                _ => json::num(f64::NAN),
+            }
+        }
+        Value::Object(kv) => Value::Object(
             kv.into_iter()
                 .map(|(k, v)| (k, revive_nonfinite(v)))
                 .collect(),
         ),
-        J::Arr(items) => J::Arr(items.into_iter().map(revive_nonfinite).collect()),
+        Value::Array(items) => Value::Array(items.into_iter().map(revive_nonfinite).collect()),
         other => other,
     }
 }
