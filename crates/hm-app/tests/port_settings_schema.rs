@@ -4,6 +4,9 @@
 //! 表驱动守卫「`SETTING_SCHEMA` 每个键在设置页恰好一行，或登记为隐藏」已在
 //! `settings::ui_schema_tests::every_schema_key_has_exactly_one_row_or_is_registered_hidden`，这里不重复。
 
+#[path = "../../hm-contract/tests/support/locales.rs"]
+pub mod shared_locales;
+
 use std::collections::BTreeSet;
 use std::path::Path;
 
@@ -36,7 +39,7 @@ fn read_repo(rel: &str) -> String {
 
 /// 读一份 locale（键 → 文案）。
 fn locale(lang: &str) -> Map<String, Value> {
-    serde_json::from_str(&read_repo(&format!("locales/{lang}.json"))).expect("locales 是 JSON 对象")
+    shared_locales::parse(&read_repo(&format!("locales/{lang}.json")))
 }
 
 /// locale 里一条文案。

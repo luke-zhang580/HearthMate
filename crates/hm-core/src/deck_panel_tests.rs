@@ -1,3 +1,6 @@
+#[path = "../../hm-contract/tests/support/locales.rs"]
+mod shared_locales;
+
 use super::*;
 use hm_contract::types::{OppHandCardVM, OppSummonedVM, PossibleCardVM, SideboardGroupVM};
 use serde_json::json;
@@ -724,12 +727,10 @@ fn session_pill_splits_battlegrounds_from_the_wl() {
 
 /// 读 `locales/<lang>.json`（扁平键 → 文案）。
 fn locale(lang: &str) -> serde_json::Map<String, Value> {
-    let path = std::path::Path::new(env!("CARGO_MANIFEST_DIR"))
-        .join("../../locales")
-        .join(format!("{lang}.json"));
-    let text = std::fs::read_to_string(&path)
-        .unwrap_or_else(|e| panic!("读 {} 失败：{e}", path.display()));
-    serde_json::from_str(&text).expect("字典是扁平的 JSON 对象")
+    shared_locales::load(
+        &std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("../.."),
+        lang,
+    )
 }
 
 /// 统计标签去掉 n 占位与句尾乘号，再修剪空白；空结果回退原文。

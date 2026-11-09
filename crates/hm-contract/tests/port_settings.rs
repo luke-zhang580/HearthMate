@@ -8,6 +8,9 @@
 //! - 英文界面下外观组的回退原因行与高级层校验消息是英文的数据面（hm-ui
 //!   `pages::settings::skin::resolve_live` 同链，私有）。
 
+#[path = "support/locales.rs"]
+mod shared_locales;
+
 use std::path::{Path, PathBuf};
 
 use hm_contract::repo_root;
@@ -22,9 +25,7 @@ use serde_json::{json, Map, Value};
 
 /// 读一份 locale（键 → 文案）。
 fn locale(lang: &str) -> Map<String, Value> {
-    let path = repo_root!().join(format!("locales/{lang}.json"));
-    let text = std::fs::read_to_string(&path).expect("读 locales");
-    serde_json::from_str(&text).expect("locales 是 JSON 对象")
+    shared_locales::load(&repo_root!(), lang)
 }
 
 /// `skin.issue.<code>` 的模板。

@@ -1,6 +1,9 @@
 //! 设置页行表 × 文案的源码锁：设置行表读宿主真源 [`settings_ui_schema`]，文案读 `locales/*.json`。
 //! 同族其余文本锁在 `xtask/src/locks/`（`cargo test -p xtask`）。
 
+#[path = "../../hm-contract/tests/support/locales.rs"]
+mod shared_locales;
+
 use hm_contract::repo_root;
 
 use hm_contract::settings_ui::{SettingControl, SettingRowSchema};
@@ -10,10 +13,7 @@ use serde_json::{Map, Value};
 
 /// 一份 locale（键 → 文案）。
 fn locale(lang: &str) -> Map<String, Value> {
-    let path = repo_root!().join("locales").join(format!("{lang}.json"));
-    let text =
-        std::fs::read_to_string(&path).unwrap_or_else(|e| panic!("读不到 {}：{e}", path.display()));
-    serde_json::from_str(&text).expect("locales 是 JSON 对象")
+    shared_locales::load(&repo_root!(), lang)
 }
 
 /// `dict[key] ?? ''`。
