@@ -1,26 +1,26 @@
-//! 窗壳与阶段：TS `overlay.ts` 的 `applyFrameChrome`（345–422）、`applyPhase`（888–912 的标记部分）、
-//! `applyDefaultBlockSets` / `autoExpand`（736–824）、`markJustShown`（826–842）与 `main()` 开头的 `body.solo-panel`。
+//! 窗壳与阶段：根属性、跨局折叠记账、锁定反馈与面板淡入。
 //!
-//! 阶段与显隐的**结论**都在宿主 `OverlayVM`（`hm_core::overlay_vm`）：这里只把结论写到根节点上，外加三份宿主不留的
+//!
+//! 阶段与显隐结论来自宿主 OverlayVM；这里写入根节点，并维护宿主不留的
 //! 帧间记账——「本局每个折叠键只自动展开一次」（[`FoldBook`]）、淡入（[`just_shown_step`]）、锁上那一帧收起浮层、
 //! 「面板在独立窗」翻转那一帧收起卡牌大图（[`detached_flipped`]）。
 //!
 //! 根属性只有壳写：
 //!
-//! | 节点 / 属性 | 值 | TS |
-//! | --- | --- | --- |
-//! | `html[lang]` | `state.lang` | `applyFrameChrome` |
-//! | `html[data-locked]` | 全屏层 `true` / `false`；独立面板窗摘掉 | 同上 |
-//! | `html[data-calib]` | 解锁 + 预览 → `preview`，其余 `off`（独立面板窗恒 `off`） | 同上 |
-//! | `html[data-halo]` | 面板实际不透明度（皮肤钳过的 `--panel-alpha`）< .7 → `on`（独立面板窗恒 `off`） | 同上（UI-07） |
-//! | `html[data-peek]` | 锁定态按住 Alt 时 `true`，松开摘掉 | `handleOverlayPeek` |
-//! | `--overlay-scale` / `--overlay-user-scale` | 面板实际缩放 / 用户倍率（独立面板窗恒 1） | 同上（UI-06） |
-//! | `--overlay-font-scale` | 字号倍率（非有限按 1） | 同上（IR-F-15） |
-//! | `body[data-phase]` | 全屏层 `overlay.phase`、独立卡组窗 `overlay.solo.deckPhase`、其余独立窗不挂 | `applyPhase` |
-//! | `body.solo-panel` | 独立面板窗 | `main()` |
+//! | 节点 / 属性 | 值 |
+//! | --- | --- |
+//! | html[lang] | state.lang |
+//! | html[data-locked] | 全屏层 true / false；独立面板窗摘掉 |
+//! | html[data-calib] | 解锁且预览时 preview，其余 off；独立窗恒 off |
+//! | html[data-halo] | 生效皮肤不透明度低于 .7 时 on；独立窗恒 off |
+//! | html[data-peek] | 锁定态按 Alt 时 true，松开摘掉 |
+//! | --overlay-scale / --overlay-user-scale | 面板实际缩放 / 用户倍率；独立窗恒 1 |
+//! | --overlay-font-scale | 字号倍率，非有限值按 1 |
+//! | body[data-phase] | 全屏层取 overlay.phase；独立卡组窗取 solo.deckPhase；其他独立窗不挂 |
+//! | body.solo-panel | 独立面板窗安装时添加 |
 //!
-//! 首帧到达前一律不写（TS 这几样都在 `renderOverlayFrame` 里，`state` 为空时不跑）。面板根字号（`style.fontSize`）在
-//! 面板根节点的 `style` 上，归 w4-frame 的 `bind_panel`；`html[data-dragging]` 归 w4-frame（拖动 / 拉伸进出）。
+//! 首帧前不写帧派生属性；独立窗的 body.solo-panel 在安装时添加。面板根字号写在
+//! 面板根节点 style 上，归 layout::bind_panel；html[data-dragging] 归 drag 的拖动、拉伸生命周期。
 
 use std::cell::{Cell, RefCell};
 use std::collections::{HashMap, HashSet};
@@ -39,7 +39,7 @@ use crate::bridge::document;
 use crate::pages::js_num;
 use crate::skin;
 
-/// 淡入类的停留时长（TS `markJustShown` 的 `setTimeout(…, 400)`）。
+/// 面板由隐到显时淡入类的停留时长。
 const JUST_SHOWN_MS: u64 = 400;
 /// 面板实际不透明度低于它时文字加光晕。
 const HALO_ALPHA_BELOW: f64 = 0.7;
@@ -60,7 +60,7 @@ pub(crate) fn phase_attr(solo: Option<PanelName>, vm: &OverlayVM) -> Option<&'st
     })
 }
 
-/// `html[data-calib]`（UX-1 布局校准层）：全屏层解锁且预览开着时常显避让区。
+/// html[data-calib]：全屏层解锁且预览开着时常显避让区。
 pub(crate) fn calib_attr(solo: bool, locked: bool, preview: bool) -> &'static str {
     if !solo && !locked && preview {
         "preview"
@@ -85,7 +85,7 @@ pub(crate) fn halo_value(frame: Option<&SkinFrameVM>, light: bool, solo: bool) -
     }
 }
 
-/// `--overlay-font-scale`：非有限值按 1（TS `Number.isFinite(s.overlayFontScale) ? … : 1`）。
+/// --overlay-font-scale：非有限值按 1，保持 JavaScript Number.isFinite 的判定边界。
 pub(crate) fn font_scale_var(v: f64) -> f64 {
     if v.is_finite() {
         v
@@ -99,18 +99,18 @@ pub(crate) fn font_scale_css(s: &super::frame::OvlSettings) -> String {
     js_num(font_scale_var(s.overlay_font_scale))
 }
 
-/// 锁定态这一帧是不是「刚锁上」（TS `locked && lastChromeLocked === false`；首帧不算翻转）。
+/// 锁定态是否由上一帧 false 变为 true；首帧不算翻转。
 pub(crate) fn locked_just_now(prev: Option<bool>, now: Option<bool>) -> bool {
     prev == Some(false) && now == Some(true)
 }
 
-/// 「面板在独立窗」口径翻转了没有（TS `panelsDetached` 与 `lastPanelsDetached`，初值 `false`）：翻转那一帧收起可能锚在
+/// 面板独立窗口径是否翻转：尚无前值时按 false。翻转那一帧收起可能锚在
 /// 面板行上的卡牌大图。`now` 为 `None`（首帧前）时不算。
 pub(crate) fn detached_flipped(prev: Option<bool>, now: Option<bool>) -> bool {
     now.is_some_and(|now| now != prev.unwrap_or(false))
 }
 
-/// 淡入记账的一步（TS `markJustShown`：首帧按「隐藏」起算）。
+/// 淡入记账的一步：首帧按隐藏起算。
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub(crate) enum JustShown {
     /// 由隐到显：挂 `.just-shown`，400 ms 后摘
@@ -268,8 +268,8 @@ pub(crate) fn install(ctx: OverlayCtx, skin_frame: Memo<Option<SkinFrameVM>>) {
         }
     }
 
-    // html[lang] 跟帧里的 `state.lang`（TS `applyFrameChrome` / `overlay.ts`；首帧前是 boot.rs 按 URL 参数写的缺省）。
-    // UI10 按 `html[lang^='zh']` 换 `--hm-font`：英文用户首帧到达即改成 en-US，对局中切语言即时跟
+    // html[lang] 跟帧里的 state.lang；首帧前使用 boot.rs 按 URL 参数写入的缺省。
+    // html[lang^=zh] 决定字体栈；英文首帧改为 en-US，对局中切换语言也跟随。
     let lang = ctx.frame.lang;
     Effect::new(move |_| {
         lang.with(|l| {
@@ -387,7 +387,7 @@ pub(crate) fn install(ctx: OverlayCtx, skin_frame: Memo<Option<SkinFrameVM>>) {
     });
     Effect::new(move |prev: Option<Option<bool>>| {
         let now = detached.get();
-        // TS `if (cardPopCtl.activeCardId()) hideCardPop()`
+        // 存在活跃大图时收起，包括钉住的大图。
         if detached_flipped(prev.flatten(), now) && crate::components::card_zoom::card_zoom_active()
         {
             crate::components::card_zoom::hide_card_zoom();
@@ -410,7 +410,7 @@ pub(crate) fn install(ctx: OverlayCtx, skin_frame: Memo<Option<SkinFrameVM>>) {
     });
 }
 
-/// 折叠表的跨局重置与「本局只自动展开一次」。墓地两档的折叠态在 w4-opp-b 内部按
+/// 折叠表的跨局重置与本局一次自动展开。墓地两档的折叠态由 hud/grave 内部按
 /// `match_key` 复位。
 fn install_folds(ctx: OverlayCtx) {
     let input = Memo::new(move |_| {
@@ -431,7 +431,7 @@ fn install_folds(ctx: OverlayCtx) {
     });
 }
 
-/// 面板由隐到显时挂 `.just-shown` 400 ms（TS `markJustShown`，§2.5 面板进入动画只播一次）。同一块面板同一时刻只有一个
+/// 面板由隐到显时挂 .just-shown 400 ms，同一块面板同一时刻只有一个
 /// 计时器。
 fn install_just_shown(ctx: OverlayCtx) {
     for p in PanelName::ALL {
@@ -536,7 +536,7 @@ mod tests {
     }
 
     /// WASM 悬浮层的 `html[lang]` 跟帧里的 `state.lang`（经 `OverlayFrame.lang` 段记忆），不是恒为
-    /// boot 写的 zh-CN——英文用户首帧即改成 en-US（UI10 的 `html[lang^='zh']` 字体栈不再命中），对局中切语言即时跟。
+    /// boot 写的 zh-CN——英文首帧改为 en-US，字体栈随根语言选择；对局中切语言即时跟。
     #[test]
     fn html_lang_follows_the_frame_lang() {
         let owner = Owner::new();
@@ -654,7 +654,7 @@ mod tests {
 
     /* ── 窗壳光晕按钳制后的不透明度判、字号变量的 JS 数字写法 ── */
 
-    /// overlayPanelsIrDom「UI-07：面板实际不透明度低于 .7 时窗壳打 data-halo，浅色预设按钳制后的值判」（G11）：
+    /// 面板实际不透明度低于 .7 时开启光晕；浅色预设也读取钳制后的值。
     /// 钳制本身由 hm-contract `tests/skin.rs` 的 `panel_alpha_clamp_and_literal_css_floor` /
     /// `skin_frame_vm_matches_the_injector` 锁；这里把「钳制 → 判光晕」两段接起来，并用 `halo_value`（`data-halo`
     /// 的取值函数）锁住它读的是本窗口皮肤 VM 在当前明暗下钳过的 `panel_alpha`，而不是设置里的原值。
@@ -713,7 +713,7 @@ mod tests {
         );
     }
 
-    /// overlayR5Dom「IR-F-15：窗壳每帧注入 --overlay-font-scale」（G12）：注入值是「字号」的 JS 数字写法（1.15 / 0.9 /
+    /// 窗壳注入 --overlay-font-scale：使用字号倍率的 JS 数字写法（1.15 / 0.9 /
     /// 缺省 1，坏值按 1）；面板行内字号与它同源，由 CSS token 相乘，不把倍率先取整。
     #[test]
     fn font_scale_var_writes_js_numbers() {
