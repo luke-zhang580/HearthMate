@@ -1,13 +1,11 @@
 //! 时钟与本地日历。
 //!
-//! TS 侧到处直接用 `Date.now()` 与 `new Date(ts).getFullYear()`（本地时区）。
-//! Rust 标准库没有时区，因此这里分两层：
+//! 墙钟与本地日历分别抽象，生产跟随系统时区，测试可注入固定值。
 //!
-//! - [`Clock`]：墙钟。生产用系统时钟，测试 / 金标注入固定值
-//!   （TS 侧 `ArenaStore` 的 `opts.now`、`dumpGolden` 的 `GOLDEN_NOW_MS` 同一用途）。
+//! - [`Clock`]：墙钟。生产用系统时钟，测试 / 金标注入固定值。
 //! - [`LocalTz`]：某一时刻的本地 UTC 偏移。`matchMonthKey`（`YYYY-MM`）、
 //!   CSV 的 `formatLocalIso`、「今日战绩」的本地 00:00 都按本地日历算，换机器换时区
-//!   结果就不同——这是 TS 既有口径，向后兼容要求原样保留。
+//!   结果会随机器时区变化；持久化月份键与导出格式沿用这一口径。
 //!
 //! 日历换算（epoch 毫秒 ↔ 年月日时分秒）用 Howard Hinnant 的 `civil_from_days`，
 //! 不依赖第三方格式化，保证与 JS `Date` 的公历口径逐字段一致（含 1970 年前的负时间戳）。
@@ -23,7 +21,7 @@ pub fn system_now_ms() -> i64 {
     }
 }
 
-/// 墙钟来源。`Fixed` 用于测试与金标（TS 的 `opts.now` 注入点）。
+/// 墙钟来源；`Fixed` 用于测试与金标。
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
 pub enum Clock {
     /// 系统时钟。
@@ -261,9 +259,9 @@ pub fn parse_past_iso8601_ms(date: Option<&str>, now: i64) -> Option<i64> {
 /// 载荷时间戳（`cloud::parse::payload_source_updated_at`）都走这里。此前两边各写一份，赛季那份
 /// 忽略时区偏移——`+08:00` 的补丁日晚算 8 小时，窗口边界附近的轮次归属与云统计对不上。
 ///
-/// 口径：只有日期、或有时刻但没写偏移的，都按 UTC（与上游实测形状一致；TS `Date.parse` 对
+/// 口径：只有日期、或有时刻但没写偏移的，都按 UTC（与上游实测形状一致；JS `Date.parse` 对
 /// 无偏移的日期时刻按本地时区，这一点不跟）；小数秒取前三位；时 / 分 / 秒越界返回 `None`；
-/// 偏移之后的尾随字符不看。无法解析返回 `None`（等价于 TS `Date.parse` → `NaN`）。
+/// 偏移之后的尾随字符不看。无法解析返回 `None`，不以非有限数表示失败。
 #[must_use]
 pub fn parse_iso8601_ms(text: &str) -> Option<i64> {
     let s = text.trim();
@@ -331,7 +329,7 @@ pub fn parse_iso8601_ms(text: &str) -> Option<i64> {
 /// 该时刻所在**本地**自然日的起点（epoch 毫秒）：墙钟 00:00。夏令时恰在午夜起跳的那天（智利等西半球时区）
 /// 墙钟 00:00 不存在，起点是当天第一个存在的时刻（新偏移下的 01:00），不会落到前一天的 23:00。
 ///
-/// 对应 TS `todayRecordFrom` 里的 `start.setHours(0,0,0,0)`（JS 对不存在的本地时刻同样顺延）。
+/// 本地日历当日的零点；不存在的本地时刻顺延，与 JS `setHours(0,0,0,0)` 的规则一致。
 /// 换算在 [`hm_core::log::time::LocalOffset::local_day_start_ms`]。
 #[must_use]
 pub fn local_day_start_ms(ts_ms: i64, tz: LocalTz) -> i64 {
