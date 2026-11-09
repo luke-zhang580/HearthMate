@@ -9,7 +9,7 @@
 //!   matches.archive.jsonl
 //!   …
 //!   skins/…                ← BACKUP_USER_DATA_TREES 整树复制（皮肤底图与命名预设）
-//!   replays/…              ← 同上（逐回合回放片段 `<键>.log.gz`，审阅 A03）
+//!   replays/…              ← 同上（逐回合回放片段 `<键>.log.gz`）
 //!   manifest.json          ← { format, version, createdAt, files, entries, skippedLinks?, note }
 //! ```
 //!
@@ -219,7 +219,7 @@ pub const MATCH_STORE_ARCHIVE: &str = file_names::<1>(Pick::MatchStoreArchive)[0
 /// 需要整树复制的用户资源；相对 userData 的单层目录名。
 ///
 /// - `skins`：皮肤底图与命名预设；
-/// - `replays`：逐回合回放片段（`matches::snippet::SNIPPET_DIR`，审阅 A03）——战绩按 `sourceKey`
+/// - `replays`：逐回合回放片段（`matches::snippet::SNIPPET_DIR`）——战绩按 `sourceKey`
 ///   索引它们，不进包则换机 / 重装恢复后战绩回来、回放全是 `notFound`。目录受保留上限约束
 ///   （`SNIPPET_KEEP_MAX` 个 / `SNIPPET_TOTAL_MAX_BYTES`），单包最多多出这么大。
 ///
@@ -229,13 +229,13 @@ pub const MATCH_STORE_ARCHIVE: &str = file_names::<1>(Pick::MatchStoreArchive)[0
 /// （`restore::stage_restore`）。
 pub const BACKUP_USER_DATA_TREES: [&str; 2] = ["skins", BACKUP_REPLAYS_TREE];
 
-/// 回放片段整树（`matches::snippet::SNIPPET_DIR`，审阅 A03）。
+/// 回放片段整树（`matches::snippet::SNIPPET_DIR`）。
 pub const BACKUP_REPLAYS_TREE: &str = "replays";
 
 /// 不含回放片段的整树（[`backup_trees`]`(false)`）。
 const BACKUP_USER_DATA_TREES_WITHOUT_REPLAYS: [&str; 1] = ["skins"];
 
-/// 「备份」要带的整树（审阅 A03）：缺省含回放片段；`include_replays = false` 去掉 `replays`
+/// 「备份」要带的整树：缺省含回放片段；`include_replays = false` 去掉 `replays`
 ///（设置页「备份包含回放片段」取消勾选，`backup-data` 的 `includeReplays: false`）。
 #[must_use]
 pub fn backup_trees(include_replays: bool) -> &'static [&'static str] {
@@ -246,7 +246,7 @@ pub fn backup_trees(include_replays: bool) -> &'static [&'static str] {
     }
 }
 
-/// 回放片段目录（`userData/replays`，[`BACKUP_REPLAYS_TREE`]）当前占用的字节数（审阅 A03 跟进：设置页「备份包含回放
+/// 回放片段目录（`userData/replays`，[`BACKUP_REPLAYS_TREE`]）当前占用的字节数（设置页「备份包含回放
 /// 片段」复选框旁的体积）。只 stat、不读内容；口径同「备份」复制整树（[`walk_tree`]）：递归计普通文件，跳过原子写的
 /// 临时文件（`.<名>.<pid>.<hex>.tmp`）、链接与非 UTF-8 文件名；目录不存在 / 读不了的项记 0。
 #[must_use]
@@ -296,8 +296,8 @@ pub fn backups_dir(user_data: &Path) -> PathBuf {
     user_data.join(BACKUPS_DIR_NAME)
 }
 
-/// 清单末尾的固定提示（TS `BACKUP_MANIFEST_NOTE`；Rust 版凭据改存系统凭据管理器，
-/// 见 `hm-app::secrets`，原文 "machine-bound safeStorage" 已不符，审阅附带项改写）。
+/// 清单末尾的固定提示：集成凭据留在系统凭据管理器中，
+/// 不纳入备份，恢复后可能需要重新输入；实现见 `hm-app::secrets`。
 pub const BACKUP_MANIFEST_NOTE: &str =
     "Integration secrets are kept in the OS credential store (Windows Credential Manager) and are not included; they may need to be re-entered.";
 
@@ -520,7 +520,7 @@ fn walk_tree(
             let Some(name) = entry.file_name().to_str().map(str::to_string) else {
                 continue;
             };
-            // 原子写的临时文件（`.<名>.<pid>.<hex>.tmp`）：写到一半的片段 / 底图不进包（审阅 A03）
+            // 原子写的临时文件（`.<名>.<pid>.<hex>.tmp`）：写到一半的片段 / 底图不进包
             if name != "." && name != ".." && !(name.starts_with('.') && name.ends_with(".tmp")) {
                 names.push(name);
             }
@@ -576,7 +576,7 @@ pub struct BackupManifestEntry {
     pub sha256: String,
 }
 
-/// 备份清单（TS `backupManifestJson` 的入参 + 固定字段）。
+/// 备份清单的输入参数与固定字段。
 #[derive(Debug, Clone, Serialize)]
 #[serde(rename_all = "camelCase")]
 struct BackupManifest<'a> {
@@ -779,11 +779,11 @@ pub struct PublishedBackup {
     pub skipped_links: Vec<String>,
 }
 
-/// 发布一个备份包（TS `backup-data` 的后半段；「备份」按钮与清除前备份共用）。
+/// 发布一个备份包；「备份」按钮与清除前备份共用。
 ///
 /// 暂存目录 `.hearthmate-backup-<pid>-<ms>.tmp` → `copy_files` 复制白名单文件 →
 /// `trees` 里的整树复制（空切片 = 不带整树；只认 [`BACKUP_USER_DATA_TREES`] 里的名字——恢复也只认这些，
-/// 审阅 A03；树里的链接跳过并记进清单 `skippedLinks`）→ 逐文件 sha256 写 manifest →
+/// 树里的链接跳过并记进清单 `skippedLinks`）→ 逐文件 sha256 写 manifest →
 /// 整体改名为 `hearthmate-backup-<stamp><dir_suffix>`。任一步失败清掉暂存目录、返回错误；暂存目录删不掉时
 /// 记日志，由 [`sweep_backup_leftovers`] 补删。
 ///
@@ -791,7 +791,7 @@ pub struct PublishedBackup {
 ///
 /// # Errors
 /// 建暂存目录 / 复制 / 读回算摘要 / 写 manifest / 改名任一失败。
-// 改 `#[expect]`（C3-10 的口径）——8 个参数确实超过默认阈值 7，
+// 8 个参数超过默认阈值 7；
 // 拆结构体会让调用点（备份 / 清除战绩前置备份两处）各自多包一层，暂不做。
 #[expect(
     clippy::too_many_arguments,
@@ -824,7 +824,7 @@ pub fn publish_backup_with_links(
                 skipped_links.extend(tree.skipped_links);
             }
         }
-        // A01：读不回刚复制的文件就让整次发布失败——静默漏项会写出一份「缺摘要」的清单，
+        // 读不回刚复制的文件就让整次发布失败——静默漏项会写出一份「缺摘要」的清单，
         // 恢复前校验就核不到这个文件
         let entries = copied
             .iter()
@@ -898,7 +898,7 @@ pub fn publish_backup(
     .map(|published| (published.dir, published.copied))
 }
 
-/// 一个目标文件的全部 `.corrupt-<ts>` 残留（TS `listCorruptBackups` 的元素）。
+/// 一个目标文件的全部 `.corrupt-<ts>` 残留。
 #[cfg(test)]
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct CorruptBackupGroup {
@@ -1036,7 +1036,7 @@ mod tests {
     }
 
     /// 链接（Windows 上是 junction）不跟随：整树复制跳过并记下（以前整包失败），白名单单文件
-    /// 本身是链接仍拒绝；体积统计同口径不计入。junction 仍被认作链接（NET-01 去掉重解析属性判断后）。
+    /// 本身是链接仍拒绝；体积统计同口径不计入。junction 同样被认作链接。
     #[cfg(any(windows, unix))]
     #[test]
     fn backup_tree_never_follows_links_outside_user_data() {
@@ -1396,7 +1396,7 @@ mod tests {
         assert_eq!(discover_backup_dirs(&user), vec![pkg(4), pkg(3), pkg(2)]);
     }
 
-    /// 审阅 A01：清单条目读不回（复制回调报了暂存目录里不存在的文件）时整次发布失败，
+    /// 清单条目读不回（复制回调报了暂存目录里不存在的文件）时整次发布失败，
     /// 暂存目录照旧清掉、不留半个备份包——以前 `filter_map` 静默漏项，写出缺摘要的清单。
     #[test]
     fn publish_fails_when_an_entry_cannot_be_read_back() {
@@ -1427,13 +1427,13 @@ mod tests {
         assert!(left.is_empty(), "暂存目录已清、没有备份包：{left:?}");
     }
 
-    /// 审阅 A03：整树常量里的回放目录名与片段模块一致（改名时两边一起改）。
+    /// 整树常量里的回放目录名与片段模块一致（改名时两边一起改）。
     #[test]
     fn replays_tree_matches_snippet_dir() {
         assert!(BACKUP_USER_DATA_TREES.contains(&crate::matches::snippet::SNIPPET_DIR));
     }
 
-    /// 审阅 A03 跟进：回放目录体积只数普通文件（含子目录），跳过原子写临时文件；目录不存在记 0。
+    /// 回放目录体积只数普通文件（含子目录），跳过原子写临时文件；目录不存在记 0。
     #[test]
     fn replays_dir_bytes_counts_files_and_skips_temp() {
         let dir = tempfile::tempdir().expect("临时目录");
@@ -1447,7 +1447,7 @@ mod tests {
         assert_eq!(replays_dir_bytes(&user), 7);
     }
 
-    /// 审阅 A03：「备份」（`include_trees`）把回放片段整树带进包，manifest 里有逐文件摘要；
+    /// 「备份」（`include_trees`）把回放片段整树带进包，manifest 里有逐文件摘要；
     /// 清除前备份（不带整树）不带。
     #[test]
     fn publish_backup_with_trees_includes_replays() {

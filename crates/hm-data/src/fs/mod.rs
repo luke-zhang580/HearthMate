@@ -2,14 +2,14 @@
 //!
 //! 六个子模块各管一段：
 //!
-//! | 子模块 | 管什么 | TS 对应 |
-//! | --- | --- | --- |
-//! | [`atomic`] | 原子写、fsync 档位、rename 退避、临时文件清理、带重试的读 | `writeFileAtomic*` / `cleanupStaleTempFiles` / `readTextFileWithRetry` |
-//! | [`safe_json`] | 安全读 JSON、损坏三态、`.corrupt-<ts>` 备份与轮转 | `readJson*Safe` / `backupCorrupt` / `copyCorrupt` / `pruneCorruptBackups` |
-//! | [`backup`] | 备份包白名单、清单、目录名、恢复入口 | `BACKUP_USER_DATA_FILES` / `backup*` / `restoreUserDataFiles` / `listCorruptBackups` |
-//! | [`backup_quota`] | 备份包清点、占用上限自动清理、按名删除（用户 10-11 裁定：默认 2 GB、手动包不自动删） | — |
-//! | [`backup_verify`] | 恢复前校验备份包：清单摘要 + 正文（审阅 A01） | —（Electron 版不校验） |
-//! | [`restore`] | 恢复备份的两段式换入：暂存 + 标记，下次启动 store 打开前原子换入（CR-44） | —（Electron 版直接覆盖） |
+//! | 子模块 | 职责 |
+//! | --- | --- |
+//! | [`atomic`] | 原子写、fsync 档位、rename 退避、临时文件清理、带重试的读 |
+//! | [`safe_json`] | 安全读 JSON、损坏三态、`.corrupt-<ts>` 备份与轮转 |
+//! | [`backup`] | 备份包白名单、清单、目录名、恢复入口 |
+//! | [`backup_quota`] | 备份包清点、占用上限自动清理、按名删除；默认 2 GB，手动包不自动删 |
+//! | [`backup_verify`] | 恢复前校验备份包的清单摘要与正文 |
+//! | [`restore`] | 恢复备份的两段式换入：暂存与标记，下次启动 store 打开前原子换入 |
 
 pub mod atomic;
 pub mod backup;
@@ -63,7 +63,7 @@ pub enum FsError {
         /// 出问题的路径。
         path: PathBuf,
     },
-    /// 备份包没通过恢复前校验（审阅 A01）：损坏 / 不完整 / 与清单不配套。
+    /// 备份包没通过恢复前校验：损坏 / 不完整 / 与清单不配套。
     /// 只防损坏与不配套，不是来源认证（见 [`backup_verify`] 模块头）。
     #[error("备份校验未通过：{0}")]
     BackupInvalid(backup_verify::BackupDefect),

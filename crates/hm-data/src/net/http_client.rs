@@ -1,6 +1,6 @@
 //! 受限 fetch 的注入接口。
 //!
-//! > **分工（集成时定案）**：策略判据全在 [`crate::net::policy`]（纯函数），
+//! > **分工**：策略判据全在 [`crate::net::policy`]（纯函数），
 //! > 本文件只管注入面与传输。`reqwest-client` 特性提供的 `ReqwestHttpClient` 每次请求先把 [`HttpRequest`]
 //! > 投影成 [`FetchPolicy`]（[`HttpRequest::fetch_policy`]），头部合并、重定向判定与
 //! > 目标校验、重试判据、退避时长、尝试次数上限逐项调 `policy` 的函数，
@@ -8,15 +8,15 @@
 //!
 //! # 为什么是**阻塞**接口
 //!
-//! TS 侧全链路 `async`，但 Rust 侧把它做成阻塞 trait：
+//! 使用阻塞 trait 的原因：
 //!
 //! 1. 对象安全（`dyn HttpClient`）。`async fn` in trait 不是对象安全的，改成
 //!    `-> impl Future` 就没法用 `Arc<dyn HttpClient>` 注入，而卡库 / 云统计 / 卡图三处
 //!    都要在运行期换实现（生产 reqwest、测试桩、离线回放空实现）。
 //! 2. 数据层本来就在做同步文件 IO（卡库缓存、云信封、卡图落盘），再引入一套 async 文件 IO
 //!    只会让同一个模块里两种执行模型并存。
-//! 3. 调用方（hm-app）在 tokio 上用 `spawn_blocking` 包一层即可，与 TS 的「后台刷新」
-//!    语义一致；这一点在各调用点的文档注释里写明。
+//! 3. 调用方（hm-app）在 tokio 上用 `spawn_blocking` 执行后台刷新，
+//!    避免阻塞异步任务线程。
 
 use std::time::Duration;
 
@@ -25,7 +25,7 @@ use crate::net::policy::{FetchPolicy, DEFAULT_RETRY_BASE_DELAY_MS};
 /// 取数失败。转自 [`crate::net::policy`]：重试判据按它的变体分类，类型只有一份。
 pub use crate::net::policy::HttpError;
 
-/// 出站请求统一 UA 标识（`fetchSafe.ts` 的 `HEARTHMATE_USER_AGENT`，逐字节一致）。
+/// 出站请求统一 UA 标识。
 ///
 /// 转自 [`crate::net::policy`]：常量只有一份。
 pub use crate::net::policy::HEARTHMATE_USER_AGENT;
@@ -43,7 +43,7 @@ pub struct RedirectPolicy {
 }
 
 impl RedirectPolicy {
-    /// 只允许同主机 https 重定向（TS 的缺省口径）。
+    /// 缺省只允许同主机 https 重定向。
     #[must_use]
     pub fn same_host() -> Self {
         Self::default()
@@ -69,30 +69,30 @@ pub enum HttpMethod {
 /// 一次受限取数请求。
 ///
 /// 字段与 `fetchSafe.ts` 的 `FetchPolicy & { maxBytes }` 一一对应；
-/// TS 里缺省不限时 / 不重试的口径在这里用 `Option` / `1` 表达。
+/// 缺省不限时、不重试，分别用 `Option::None` 与尝试次数 `1` 表达。
 #[derive(Debug, Clone)]
 pub struct HttpRequest {
     pub url: String,
     /// 响应体硬上限（字节）。声明 `content-length` 超限即拒，流式阶段也要复核。
     pub max_bytes: u64,
-    /// 单次尝试的超时；`None` 表示不限时（TS 的 `timeoutMs` 缺省）。
+    /// 单次尝试的超时；`None` 表示不限时。
     pub timeout: Option<Duration>,
-    /// 总尝试次数（1 = 不重试）；实现方按 TS 的 `sanitizeAttempts` 夹到 1..=10。
+    /// 总尝试次数（1 = 不重试）；实现方夹到 1..=10。
     pub max_attempts: u32,
-    /// 重试指数退避基数；实现方按 TS 夹到 ≤30 s。
+    /// 重试指数退避基数；实现方夹到 ≤30 s。
     pub retry_base_delay: Duration,
     pub user_agent: Option<String>,
     /// 额外请求头（与 `user_agent` 合并；显式头优先）。
     pub headers: Vec<(String, String)>,
     pub redirect: RedirectPolicy,
-    /// 请求方法（缺省 GET；F1-08 / WP-4F 起才有 POST）。
+    /// 请求方法，缺省 GET。
     pub method: HttpMethod,
     /// 请求体（仅 [`HttpMethod::Post`]）。
     pub body: Option<Vec<u8>>,
 }
 
 impl HttpRequest {
-    /// TS 的「常规一发」：UA 已填、单次尝试、给定上限与超时。
+    /// 常规单次请求：UA 已填，使用给定上限与超时。
     #[must_use]
     pub fn new(url: impl Into<String>, max_bytes: u64, timeout: Duration) -> Self {
         Self {
@@ -203,7 +203,7 @@ pub trait HttpClient: Send + Sync + std::fmt::Debug {
     /// # Errors
     /// 传输失败同 [`HttpClient::fetch_bytes_limited`]；解析失败归到
     /// [`HttpError::Network`] 之外的确定性失败由调用方判断，这里统一折成
-    /// [`HttpError::Network`] 并带上解析错误文本（TS 侧 `JSON.parse` 抛的也是普通 Error）。
+    /// [`HttpError::Network`] 并带上解析错误文本。
     fn fetch_json_limited(&self, req: &HttpRequest) -> Result<serde_json::Value, HttpError> {
         let bytes = self.fetch_bytes_limited(req)?;
         serde_json::from_slice(&bytes).map_err(|e| HttpError::Network(e.to_string()))
@@ -259,7 +259,7 @@ pub enum GzJsonError {
 /// `.gz.json` 端点正文解码。
 ///
 /// 先按明文解析（部分 CDN 已在传输层解压），失败再 gunzip。`max_output` 对应
-/// TS 的 `maxOutputLength`：解压产物超限即失败，不把 64 MB 的炸弹读进内存。
+/// 解压产物超限即失败，不把超限正文完整读进内存。
 ///
 /// # Errors
 /// 明文与 gunzip 两条路都解析不出 JSON。
@@ -289,7 +289,7 @@ pub fn gunzip_limited(buf: &[u8], max_output: u64) -> Result<Vec<u8>, GunzipErro
 
 /// 测试桩：按 URL 查表返回字节；未登记的 URL 返回 [`HttpError::Status`]`(404)`。
 ///
-/// 对应 TS 测试里注入的 `fetchFn`。金标与单测**必须离线可跑**，所有网络路径都走它。
+/// 可注入的传输接口。金标与单测**必须离线可跑**，所有网络路径都走它。
 #[cfg(any(test, feature = "test-support"))]
 #[derive(Debug, Default)]
 pub struct StubHttpClient {
@@ -430,7 +430,7 @@ mod reqwest_client {
 
     impl ReqwestHttpClient {
         /// 建一个不自动跟随重定向的客户端（跳数与目标校验由本模块自己做，
-        /// 对应 TS 的 `redirect: 'manual'`）。
+        /// 使用手动重定向，逐跳执行策略校验）。
         ///
         /// # Errors
         /// TLS / 连接池初始化失败。
@@ -518,7 +518,7 @@ mod reqwest_client {
             if !(200..300).contains(&status) {
                 return Err(HttpError::Status(status));
             }
-            // 声明长度先判（TS：`content-length > maxBytes` 直接拒）
+            // 先检查声明长度，content-length 超过 maxBytes 直接拒绝。
             let declared = res.content_length();
             if let Some(declared) = declared {
                 if declared > req.max_bytes {
@@ -590,7 +590,7 @@ mod reqwest_client {
                 }
             }
         }
-        // 跳数耗尽：TS 按最后一次的重定向状态码报错，这里统一用 310（Too many redirects）。
+        // 跳数耗尽时统一用状态码 310（Too many redirects）。
         Err(HttpError::Status(310))
     }
 
@@ -624,7 +624,7 @@ mod reqwest_client {
 
     fn map_reqwest_err(e: reqwest::Error) -> HttpError {
         // 建连阶段（含代理隧道 / TLS 握手）失败——包括客户端 `connect_timeout` 到点——一律算「连不上」
-        // （真机验收 H-2：代理指向死端口时短因应是「网络不可达」，不是「请求超时」）
+        // 代理指向死端口时短因应是「网络不可达」，不是「请求超时」。
         if e.is_timeout() && !e.is_connect() {
             HttpError::Timeout
         } else {
@@ -692,7 +692,7 @@ mod reqwest_client {
             }
         }
 
-        /// R02：多跳共享一次尝试的超时预算——每跳拿到剩余时长；相对 Location 按当前 URL 解析。
+        /// 多跳共享一次尝试的超时预算——每跳拿到剩余时长；相对 Location 按当前 URL 解析。
         #[test]
         fn redirect_hops_share_one_timeout_budget() {
             let req = HttpRequest::new("https://a.example/start", 16, Duration::from_secs(10));
@@ -729,7 +729,7 @@ mod reqwest_client {
             );
         }
 
-        /// R02：预算在跳转途中用完即超时，不再发下一跳。
+        /// 预算在跳转途中用完即超时，不再发下一跳。
         #[test]
         fn redirect_chain_times_out_when_the_budget_runs_out() {
             let req = HttpRequest::new("https://a.example/", 16, Duration::from_secs(10));
@@ -823,7 +823,7 @@ mod reqwest_client {
             assert_eq!(sent, 1);
         }
 
-        /// R02：读体阶段超时报 Timeout。服务端先写出部分正文再通知；客户端已读到这部分（进度回调为证），
+        /// 读体阶段超时报 Timeout。服务端先写出部分正文再通知；客户端已读到这部分（进度回调为证），
         /// 说明超时确实发生在读体阶段，而不是收响应头之前。
         #[test]
         fn body_timeout_is_reported_as_timeout() {

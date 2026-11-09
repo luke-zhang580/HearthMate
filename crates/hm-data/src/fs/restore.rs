@@ -23,7 +23,7 @@
 //!   再重新换入。撤销只依赖「文件在哪个目录」这一事实，不依赖内存状态：
 //!   暂存目录里缺了某个文件 ⇔ 它已经被改名进 userData。
 //! - 成功后被替换 / 挪走的原文件发布成标准备份包 `backups/hearthmate-backup-<stamp>-pre-restore/`
-//!   （「从备份恢复」列得出、不会被下一次恢复删掉）。换入延期（B4-08）的那次会话照常在
+//!   （「从备份恢复」列得出、不会被下一次恢复删掉）。换入延期的那次会话照常在
 //!   旧数据上读写，这些改动下次换入时就进这个包，而不是只留在 `.restore-previous/`（只留一代，下一次
 //!   恢复先删）。发布失败才退回旧口径 `.restore-previous/`；旧口径目录被替换前同样先尝试落包。
 //! - 安置原文件绝不靠删除了事：上一次没安置完的 `.restore-rollback/` 落包失败时改名成
@@ -40,12 +40,12 @@
 //!
 //! 整树资源（[`BACKUP_USER_DATA_TREES`]：`skins` 皮肤底图与命名预设、`replays` 逐回合回放片段）
 //! 同样暂存、整树换入、失败按同一套规则撤销：以前只换白名单文件，`settings.json` 回来了、
-//! 它指向的 `skins/<槽>/` 底图却没回来；回放片段不进包时战绩回来了、回放全是 `notFound`（审阅 A03）。
+//! 它指向的 `skins/<槽>/` 底图却没回来；回放片段不进包时战绩回来了、回放全是 `notFound`。
 //! 备份里有这棵树就整树换入，**空目录也算**（备份那一刻确实没有回放：换入空目录，现存的进恢复前备份包）；
 //! 备份里根本没有这个目录时现存的原样保留（不带回放的备份没有 `replays/`：现存片段按 `sourceKey` 索引、
 //! 对不上的只是孤儿，受片段保留上限约束，无害）。
 //!
-//! 战绩的待重投队列 `pending-matches.json` 同理（审阅 A02）：它是恢复前那一代战绩的待写记录，
+//! 战绩的待重投队列 `pending-matches.json` 同理：它是恢复前那一代战绩的待写记录，
 //! 启动重投会把它们写进刚恢复的另一代战绩；备份里有快照却没有它时一并挪走（随恢复前备份包留底）。
 //!
 //! 战绩归档同理：备份里有 `matches.json` 却没有 `matches.archive.jsonl`（备份时还没滚动过）
@@ -100,7 +100,7 @@ pub const ARCHETYPE_REJUDGE_MARKER_FILE: &str = "archetype-rejudge.json";
 
 /// 快照 → 备份里缺了就要挪走的伴生文件（WAL / 归档 / 待重投队列）。
 ///
-/// `pending-matches.json`（审阅 A02）：启动时 `replay_pending_matches` 把它整份重投进战绩存储。
+/// `pending-matches.json`：启动时 `replay_pending_matches` 把它整份重投进战绩存储。
 /// 备份里有战绩快照却没有它（备份那一刻没有 spill 文件）时，现存的那份是**恢复前**这一代战绩的
 /// 待写记录——留着就会被重投进刚换入的另一代战绩。与 WAL 同一语义：挪进回滚目录，随
 /// `-pre-restore` 备份包留底（原队列可从那里找回）；备份里有它时照常换入。
@@ -173,7 +173,7 @@ pub struct RestoreMarker {
     /// 上一次换入失败的原因。
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub last_error: Option<String>,
-    /// 整树换入的目录（`skins` / `replays`，审阅 A03；省略即不换目录）。
+    /// 整树换入的目录（`skins` / `replays`；省略即不换目录）。
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub trees: Vec<String>,
 }
@@ -286,9 +286,8 @@ fn clear_readonly(file: &Path) {
     }
     #[cfg(not(unix))]
     {
-        // C3-10 之后 `#[allow]` 回流，改回 `#[expect]`——这条在
-        // windows-clippy 交叉编译作业里确实会触发（suspicious 组默认开），
-        // 属有效豁免，不是像上面 `is_zero` 那样的死注解。
+        // Windows 只读是单个属性位；清除该位会触发此 lint，
+        // 这里使用 expect 明确记录平台限定的豁免。
         #[expect(
             clippy::permissions_set_readonly_false,
             reason = "Windows：只读是单个属性位"
@@ -354,14 +353,14 @@ pub fn prepare_restore(
         let mut tree_files = Vec::new();
         for tree in BACKUP_USER_DATA_TREES {
             let copied = backup_copy_user_data_tree(tree, backup_dir, &preview_dir)?;
-            // 审阅 A03：备份里有这棵树就整树换入，空目录也算（备份那一刻确实没有回放 / 皮肤，复制会建出
+            // 备份里有这棵树就整树换入，空目录也算（备份那一刻确实没有回放 / 皮肤，复制会建出
             // 空目录）；备份里根本没有这个目录（不带回放的备份、清除前备份）才保留现存的
             if !copied.is_empty() || preview_dir.join(tree).is_dir() {
                 trees.push(tree.to_string());
                 tree_files.extend(copied);
             }
         }
-        // A01：校验暂存副本（换入的就是这里验过的字节），不通过不写标记；
+        // 校验暂存副本（换入的就是这里验过的字节），不通过不写标记；
         // 放在判空之前——清单列了文件、备份里却一个都没有，是「不完整」而不是「空」
         let verdict = verify_staged_backup(
             backup_dir,
@@ -678,7 +677,7 @@ fn publish_dir_as_backup(
     now_ms: i64,
 ) -> Result<Option<PathBuf>, FsError> {
     let names = files_in(dir);
-    // 整树（换入前的旧 `skins` / `replays`，审阅 A03）一并进包
+    // 整树（换入前的旧 `skins` / `replays`）一并进包
     let has_trees = BACKUP_USER_DATA_TREES
         .iter()
         .any(|tree| dir.join(tree).is_dir());
@@ -942,7 +941,7 @@ pub fn apply_pending_restore(user_data: &Path) -> Result<RestoreOutcome, FsError
     if let Err(e) = settle_rollback(user_data, now_ms) {
         return Ok(defer(user_data, marker, e.host_error()));
     }
-    // 先落进 swapping 标记再动文件：中断后下次启动按同一份清单撤销（IR-G-10 的动态残留也在内）
+    // 先落进 swapping 标记再动文件：中断后下次启动按同一份清单撤销，包含动态残留。
     let swapping = RestoreMarker {
         phase: RestorePhase::Swapping,
         displaced: displaced_at_apply(user_data, &marker),
@@ -1855,7 +1854,7 @@ mod tests {
         assert!(ud.join("matches.json.clear-restore-1").is_file());
     }
 
-    /// 审阅 A03：用真实的「备份」发布（带整树）出的包恢复到全新的空用户目录（换机 / 重装）：
+    /// 用真实的「备份」发布（带整树）出的包恢复到全新的空用户目录（换机 / 重装）：
     /// 战绩快照与回放片段都回来。
     #[test]
     fn backup_with_replays_restores_into_an_empty_user_data() {
@@ -1894,7 +1893,7 @@ mod tests {
         );
     }
 
-    /// 审阅 A03：备份带回放时整树换入，现存片段进 `-pre-restore` 包。
+    /// 备份带回放时整树换入，现存片段进 `-pre-restore` 包。
     #[test]
     fn replays_tree_is_swapped_in_and_the_old_one_kept_in_pre_restore() {
         let (_root, ud, bk) = fixture();
@@ -1926,7 +1925,7 @@ mod tests {
         );
     }
 
-    /// 审阅 A03：备份里有 `replays/` 但为空（备份那一刻确实没有回放）——发布时包里建出空目录，
+    /// 备份里有 `replays/` 但为空（备份那一刻确实没有回放）——发布时包里建出空目录，
     /// 恢复时换入空目录，现存片段进 `-pre-restore` 包；与「备份里没有这个目录」（不带回放的备份，保留现存）区分。
     #[test]
     fn empty_replays_dir_in_backup_swaps_in_an_empty_tree() {
@@ -1975,7 +1974,7 @@ mod tests {
         );
     }
 
-    /// 审阅 A03：不带回放的备份（没有 `replays/`）恢复后现存回放目录原样保留。
+    /// 不带回放的备份（没有 `replays/`）恢复后现存回放目录原样保留。
     #[test]
     fn restoring_a_backup_without_replays_keeps_current_replays() {
         let (_root, ud, bk) = fixture();
@@ -1999,7 +1998,7 @@ mod tests {
     const OLD_PENDING: &str = r#"{"v":1,"pending":[{"tag":"old"}],"failed":[]}"#;
     const NEW_PENDING: &str = r#"{"v":1,"pending":[{"tag":"backup"}],"failed":[]}"#;
 
-    /// 审阅 A02：备份有战绩快照、没有待重投队列——现存队列是恢复前那一代的待写记录，
+    /// 备份有战绩快照、没有待重投队列——现存队列是恢复前那一代的待写记录，
     /// 挪进回滚目录并随 `-pre-restore` 包留底；换入后启动重投读到的是空队列。
     #[test]
     fn restoring_matches_without_pending_displaces_the_current_pending_spill() {
@@ -2057,7 +2056,7 @@ mod tests {
         );
     }
 
-    /// 审阅 A02：备份里带着待重投队列时照常换入备份那份（现存的随 `-pre-restore` 包留底）。
+    /// 备份里带着待重投队列时照常换入备份那份（现存的随 `-pre-restore` 包留底）。
     #[test]
     fn restoring_matches_with_pending_swaps_in_the_backup_spill() {
         use crate::matches::pending::PENDING_MATCHES_FILE;
@@ -2093,7 +2092,7 @@ mod tests {
         );
     }
 
-    /// 审阅 A02：备份里没有战绩快照（只恢复设置）时，待重投队列属于现存战绩，原样留着。
+    /// 备份里没有战绩快照（只恢复设置）时，待重投队列属于现存战绩，原样留着。
     #[test]
     fn restoring_without_matches_keeps_the_pending_spill() {
         use crate::matches::pending::PENDING_MATCHES_FILE;
@@ -2131,7 +2130,7 @@ mod tests {
         assert!(!ud.join(RESTORE_STAGING_DIR).exists());
     }
 
-    /* ───────────── 审阅 A01：恢复前校验（backup_verify） ───────────── */
+    /* ───────────── 恢复前校验（backup_verify） ───────────── */
 
     use super::super::backup::BACKUP_MANIFEST_FORMAT;
     use super::super::backup_verify::{verify_staged_backup, BackupDefect};
@@ -2767,7 +2766,7 @@ mod tests {
         assert_eq!(read(&ud, "matches.json").as_deref(), Some(r#"[{"ts":1}]"#));
     }
 
-    /// Electron 版的明文覆盖页 token 文件不在白名单里：备份不带它；旧包里带着（清单也列着）时恢复既不暂存、
+    /// 旧版明文覆盖页 token 文件不在白名单里：备份不带它；旧包里带着（清单也列着）时恢复既不暂存、
     /// 也不换入。
     #[test]
     fn overlay_token_file_is_neither_backed_up_nor_restored() {
