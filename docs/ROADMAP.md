@@ -48,6 +48,8 @@
 - 浏览器层叠冒烟（hm-browser 的 `cascade-smoke`，见 §6），零失败、零跳过；本机用 Chrome 稳定版，与 CI 钉的 Chrome for Testing 版本不同。
 - `cargo tauri build` 出包与安装包体积预算（`installer-size`），以及原生冒烟 / 回放（未安装的 release 构建，跑法见 §3.14「统一回归」）。
 
+`build-sidecar` 不进 G1：`HmReader.exe` 是保留给外部工具的独立二进制，应用本体不消费、不随包，只在 CI / 发版前单独跑。G1 的常规包不配置 Twitch 应用 ID，不能据此声称真实 OAuth 授权已验收。
+
 不在 G1 里、只在推送后的 CI 上跑的：Linux 上的 Clippy 与测试（`rust.yml` 的 `linux` 作业）、`x86_64-pc-windows-gnu` 交叉 Clippy、装包后的静默安装、冒烟与卸载（`package` 作业）、`cargo deny` 依赖审计，以及覆盖率报告（无阈值）。
 
 真实日志或外部条件暂缺时，继续处理不依赖它们的项目；每批先完成全部功能修改并登记待测，再统一验证。

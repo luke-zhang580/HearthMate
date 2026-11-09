@@ -22,11 +22,11 @@
 2. **一色制 + 六态 + 五形。**
    全产品每个主题只有一个主强调色 `--hm-accent`（代表可交互 / 当前 / 关联）；四个语义状态（`ok / warn / err / info`）各有固定的「图标 + 色彩 token + 文案模式」，首页「系统状态」的“未知”档沿用 `info` 图标、配 `--hm-unknown` 色；数据语义携带无障碍几何形状 **`▲ ▼ ●`**（形状是第一通道，颜色是第二通道）。按 ROADMAP §4 D15（U-7）与 D18 第 6 项（R4），拿不准的内容不显示、不再用 `?` 标注，样本少照常显示数值、不再加 `○`。职业色只出现在面板顶部色带、职业点 `.klass-dot`、职业方块 `.klass-tile` 三处。
 3. **源码契约零破坏（不改 ID、不破锁、皮肤可变）。**
-   所有 DOM `id`、`data-setting`、`data-i18n`、`.row` / `.ohm-chip` / `.mulligan-card-widget` / `.arena-draft-card-widget` 结构、穿透白名单选择器（`overlay/geometry.rs` 的 `OVERLAY_IGNORE_CLOSEST_SEL`，共 13 项，含 `.panel`、`.arena-draft-handle`、`.mulligan-handle`、`.ohm-handle`、`.pop-pin-hint`；xtask `locks/shell_fixes.rs` 读它断言）以及单元测试锁定的字面 CSS 声明原样保留。带 `data-i18n` 的节点内不放子元素，图标永远作为兄弟 `<svg class="ic">` 节点。
+   所有 DOM `id`、`data-setting`、`data-i18n`、`.row` / `.ohm-chip` / `.mulligan-card-widget` / `.arena-draft-card-widget` 结构、穿透白名单选择器（`overlay/geometry.rs` 的 `OVERLAY_IGNORE_CLOSEST_SEL`，共 13 项，含 `.panel`、`.arena-draft-handle`、`.mulligan-handle`、`.ohm-handle`、`.pop-pin-hint`；xtask `locks/shell_fixes.rs` 读它断言）以及单元测试锁定的字面 CSS 声明原样保留。当前界面通常将翻译文字与图标分为兄弟节点；`data-i18n` 只标识文案键，不另设「不得有子元素」的源码锁。文案键由现有字典审计检查，修改节点时仍须保持实际消费者与交互契约。
 4. **可见面先有最短表达，Tooltip / 弹层只承接「更多」。**
    在鼠标穿透锁定态（`clickThroughLocked`）、全屏贴牌舞台或 0.5 秒快速扫视场景下，核心结论必须直接呈现在可见面上（图标 / 数值 / ≤4 字胶囊）；`#card-pop`（含 `.text-mode` 文字模式）与主窗 `#hm-tip` 仅用于补充解释与键值明细。
-5. **素雅克制禁止清单（一票否决）。**
-   严禁厚重木纹 / 皮革 / 石纹贴图；严禁金色花纹角饰与双线框；严禁文字金属渐变与衬线展示字体；严禁大面积高饱和色块（饱和度 >60%）；严禁使用彩色 Emoji 充当 UI 图标；严禁卡片左侧粗色条（仅允许 `.row` 2px 语义关联线）；严禁 hover 放大 >1.02 或弹性果冻动画。
+5. **素雅克制禁止清单（设计审阅准则）。**
+   严禁厚重木纹 / 皮革 / 石纹贴图；严禁金色花纹角饰与双线框；严禁文字金属渐变与衬线展示字体；严禁大面积高饱和色块（饱和度 >60%）；严禁使用彩色 Emoji 充当 UI 图标；严禁卡片左侧粗色条（仅允许 `.row` 2px 语义关联线）；严禁 hover 放大 >1.02 或弹性果冻动画。此清单用于设计审阅，不声称每一项都有源码锁；现有 `backdrop-filter` 禁用和玻璃底不透明度等专项护栏继续有效。
 
 ---
 
