@@ -3,40 +3,22 @@
 //! 共用展示原语及战棋、留牌、计数器、皮肤、战绩展示类型由各领域模块定义；本模块重导出旧路径。
 //! 领域模块直接依赖所属类型，不反向依赖应用状态聚合；每种契约仍只有一份定义。
 //!
-//! 宿主与 WASM 渲染层直接共享这些 Rust 类型。TypeScript 渲染层已归档，类型不再承担逐行
-//! 对位要求。更改线上形状时同步契约饱和夹具与消费者。
+//! 宿主与 WASM 渲染层直接共享这些 Rust 类型。更改线上形状时同步契约饱和夹具与消费者。
+//! `hm_core::types` 提供兼容调用路径，具体类型由本 crate 定义。
 //!
-//! 2026-09-24 起本文件在 `hm-contract`（原 `crates/hm-core/src/types.rs`）：
-//! 这里只放纯类型，`hm_core::types` 全量重导出、旧路径照旧可用。
+//! # 序列化约束
 //!
-//! 只给 Rust 内部用、不该出现在线上的字段标 `#[serde(skip)]`；序列化出 `null` 的可空字段不带
-//! `skip_serializing_if`（键恒写出，值可为 `null`）。
-//!
-//! # 翻译口径
-//!
-//! | TS | Rust |
-//! | --- | --- |
-//! | `interface X { … }` | `#[derive(Serialize, Deserialize)] #[serde(rename_all = "camelCase")] struct X` |
-//! | `f?: T` | `Option<T>` + `#[serde(skip_serializing_if = "Option::is_none")]`（TS 的 `JSON.stringify` 会省略 undefined，金标比对按「缺省 = 不存在」） |
-//! | `'a' \| 'b'` | `enum` + 逐个 `#[serde(rename = "…")]` |
-//! | `Record<string, T>` | [`IndexMap<String, T>`](indexmap::IndexMap)（保序；`Map` 语义被依赖处同样用它） |
-//! | `interface X extends Y` | 把 Y 的字段**平铺**进 X（TS 的 extends 在 JSON 上就是平铺；不用 `serde(flatten)`：带它的结构体报不出字段表，契约路径与字段集合的核对都看不进去） |
-//! | 内联对象字面量 | 提升为具名结构体，名字用 `<宿主><字段>`，如 [`DeckRunes`](crate::types::DeckRunes) |
+//! - 仅内部使用的字段标 `#[serde(skip)]`；可空且键恒存在的字段不带 `skip_serializing_if`。
+//! - 可缺省字段用 `Option<T>` 配合 `skip_serializing_if = "Option::is_none"`；缺省与显式 `null` 分开约定。
+//! - 对象字段采用 camelCase，枚举的线上字面量由 serde rename 指定。
+//! - 依赖键序的映射使用 [`IndexMap`]；共享字段直接平铺，便于字段表和契约路径检查。
 //!
 //! # 数字类型选择
 //!
-//! 规格 §2.1：「TS `number` 一律 `f64` 除非 TS 侧明确是整数计数」。本文件据此分两类：
+//! - **`i64`**：离散计数、标识、序号、修订号与 epoch 毫秒时间戳；有符号类型也能表示负差值。
+//! - **`f64`**：比率、百分比、均值、几何量、透明度与比例坐标，保留小数。
 //!
-//! - **`i64`**：离散计数与标识——`entityId` / `dbfId` / `playerId` / `count` / `turn` /
-//!   `seq` / `*Revision` / 各计数器、以及 epoch 毫秒时间戳。TS 侧 `JSON.stringify` 对整数
-//!   值不会写成 `1.0`，所以反序列化成 `i64` 安全；写成 `i64` 才能让「计数」在 Rust 侧
-//!   保持精确整数语义。时间戳用 `i64` 而非 `u64`：TS 里 `Date.now()` 恒为正，但差值
-//!   （`*Delta`）可以是负的，统一有符号免得两处不一致。
-//! - **`f64`**：比率、百分比、均值、几何量——`wr` / `rate` / `avgPlace` / `confidence` /
-//!   `overlayOpacity` / `skinBgMask`、以及 DIP 矩形与悬浮层坐标（可以是小数；主播遮罩
-//!   位置更是 0–1 的屏幕比例）。
-//!
-//! 金标比对时 `1` 与 `1.0` 视为相等（见 `hm_golden::json_eq_canonical`）。
+//! 金标比较将数值 `1` 与 `1.0` 视为相等，见 `hm_golden::json_eq_canonical`。
 
 use indexmap::IndexMap;
 use serde::{Deserialize, Serialize};
@@ -96,7 +78,7 @@ contract! {
         /// 灰显（`.depleted`）：抽光且剩余可信的行（我方模型未污染 / 备牌区 / 对手模型可信）；只写 `Some(true)`
         #[serde(skip_serializing_if = "Option::is_none")]
         pub depleted: Option<bool>,
-        /// 手牌条件已满足的原因（第十二轮 L3b：希尔瓦娜斯的胜利 / 怨毒焰魔 / 威拉诺兹 / 智者野语者 / 顽强防御者等
+        /// 手牌条件已满足的原因（希尔瓦娜斯的胜利 / 怨毒焰魔 / 威拉诺兹 / 智者野语者 / 顽强防御者等
         /// `poolRules.json` `deckCondition` 带 `conditionKind` 的牌）：只在我方主列表、对局中且条件确定满足时给
         /// `cond.*` 文案；不满足、拿不准或不是条件牌时缺省。
         #[serde(default, skip_serializing_if = "Option::is_none")]
@@ -150,7 +132,7 @@ contract! {
     pub struct DeckRecord {
         pub w: i64,
         pub l: i64,
-        /// 胜率百分数 0–100（TS `matchRateFromWl` 就是 `round(w / decided * 100)`）
+        /// 胜率百分数 0–100（`round(w / decided * 100)`）
         pub rate: f64,
         /// `rate` 的色阶（卡组页战绩胶囊的形状通道）
         pub rate_tone: WrTone,
@@ -186,9 +168,9 @@ contract! {
         /// 本机同牌表战绩（含卡组码不同的版本）；无对局缺省
         #[serde(skip_serializing_if = "Option::is_none")]
         pub record: Option<DeckRecord>,
-        /// 我方牌库顶已知牌（挖掘 / 「置于牌库顶」效果），越靠前越先抽到（L4）
+        /// 我方牌库顶已知牌（挖掘 / 「置于牌库顶」效果），越靠前越先抽到
         pub top_known: Vec<DeckKnownCardVM>,
-        /// 我方牌库底已知牌（挖掘置底等，L4）
+        /// 我方牌库底已知牌（挖掘置底等）
         pub bottom_known: Vec<DeckKnownCardVM>,
         /// 我方牌库整体变形 / 送进虚空：逐张剩余与抽牌概率不再可信，张数格留空、不给概率。
         /// 只写 `Some(true)`，本局粘性。
@@ -204,7 +186,7 @@ contract! {
         /// 行内胜率引用到的来源注记（见 `CardMetaVM.note`）；没有行引用时缺省
         #[serde(skip_serializing_if = "Option::is_none")]
         pub meta_notes: Option<crate::deck_panel::MetaNotesVM>,
-        /// 当前卡组是卡组库里的哪一套（`SavedDeck.id`；TS `overlay.ts` `currentDeckIndex` → `deckIndexOf`：先认
+        /// 当前卡组是卡组库里的哪一套（`SavedDeck.id`；先认
         /// 卡组码文本相同的第一套，认不出再按牌表指纹认第一套）。悬浮层切换卡组弹层据此给那一行标 `.on`；
         /// 没有卡组码、或库里没有同牌表的一套时缺省
         #[serde(default, skip_serializing_if = "Option::is_none")]
@@ -362,7 +344,7 @@ contract! {
         /// 对手把这张牌「预备」过（PREPARE_REVEALED）：下回合它会减费
         #[serde(skip_serializing_if = "Option::is_none")]
         pub prepared: Option<bool>,
-        /// 纯净圣母 `BE_036` 给这张手牌的累计费用修正（第十二轮 L5a）：负数是减了几费；0 或没有时缺省。
+        /// 纯净圣母 `BE_036` 给这张手牌的累计费用修正：负数是减了几费；0 或没有时缺省。
         /// 只记我们从 POWER 块里算出来的那部分，不是实体当前费用（对手手牌费用日志不给）。
         #[serde(default, skip_serializing_if = "Option::is_none")]
         pub cost_delta: Option<i64>,
@@ -421,8 +403,7 @@ pub enum DeckKnownSource {
     Dredge,
 }
 
-/// `DeckKnownCardVM.position`：TS 是 `'top' | 'bottom' | number` 的**混合联合**
-///（字面量 + 原始类型），Rust 侧用 untagged 枚举表达。
+/// `DeckKnownCardVM.position`：线上取 `top` / `bottom` 字符串或数值，用 untagged 枚举表达。
 ///
 /// 反序列化顺序有意义：先试字面量，再退回数字——`serde(untagged)` 按变体声明序尝试。
 #[derive(Debug, Clone, Copy, PartialEq, Serialize, Deserialize)]
@@ -444,11 +425,11 @@ pub enum DeckPositionNamed {
 }
 
 contract! {
-    /// 牌库中身份已知的一张牌（L3/L4）。
+    /// 牌库中身份已知的一张牌。
     ///
-    /// TS：`interface DeckKnownCardVM extends CardLiteVM`——父接口字段在此平铺。
+    /// 已知位置的牌；`CardLiteVM` 字段在此平铺。
     pub struct DeckKnownCardVM {
-        // ── 以下 8 个字段来自 CardLiteVM（TS extends 在 JSON 上就是平铺） ──
+        // ── 以下 8 个字段来自 CardLiteVM（序列化为同层字段） ──
         pub card_id: String,
         pub name: String,
         pub cost: i64,
@@ -496,8 +477,7 @@ contract! {
 }
 
 contract! {
-    /// 原型核心卡猜测（TS 是 `CardLiteVM & { seen: boolean }` 的**交叉类型**，
-    /// Rust 没有交叉类型，提升为具名结构体并平铺）。
+    /// 原型核心卡猜测：卡牌明细字段与 `seen` 标记平铺在同一对象中。
     pub struct OppGuessCardVM {
         // ── CardLiteVM ──
         pub card_id: String,
@@ -571,14 +551,13 @@ contract! {
         /// 与该对手历史交手战绩（精确 BattleTag）；0-0 时不填
         #[serde(skip_serializing_if = "Option::is_none")]
         pub history: Option<OppHistoryVM>,
-        /// 对手牌库中身份已知的牌（L3）：揭示 / 斗蛐蛐 / 复制 / 我方洗入。
+        /// 对手牌库中身份已知的牌：揭示 / 斗蛐蛐 / 复制 / 我方洗入。
         pub deck_known: Vec<DeckKnownCardVM>,
         /// 竞技场对局：对手打出了本机「传说 → 组卡」表里某组的牌时，列出同组其余的牌。
         /// 由 hm-app 按本机表叠加（同 `history`）；非竞技场 / 没有命中时缺省
         #[serde(skip_serializing_if = "Option::is_none")]
         pub arena_package_hints: Option<Vec<ArenaPackageHintVM>>,
-        /// 导入卡组行的概率列开着（同 `DeckVM.oddsColumn`；TS `opp.ts` 的 `oddsOn = overlayDrawOdds &&
-        /// deckModelReliable`）：概率设置开着且对手卡组模型可信（可信即已导入）。只写 `Some(true)`，由帧装配叠
+        /// 导入卡组行的概率列开着（同 `DeckVM.oddsColumn`）：概率设置开着且对手卡组模型可信（可信即已导入）。只写 `Some(true)`，由帧装配叠
         #[serde(default, skip_serializing_if = "Option::is_none")]
         pub odds_column: Option<bool>,
     }
@@ -822,9 +801,9 @@ pub enum OracleKind {
     Macaw,
 }
 
-/// 与 TS `ORACLE_KINDS` 同集；未知 kind 一律丢弃，不让脏数据进查询路径。
+/// 预知结果的允许种类；未知 kind 一律丢弃，不让脏数据进入查询路径。
 ///
-/// 原在 `hm_core::rules::oracles`（那里仍重导出）；随 [`OracleKind`] 迁来，`OracleKind::from_key` 靠它反查。
+/// `OracleKind::from_key` 使用此表反查种类。
 pub const ORACLE_KINDS: [OracleKind; 5] = [
     OracleKind::Tess,
     OracleKind::Mixtape,
@@ -990,7 +969,7 @@ contract! {
         pub assemble: Option<AssembleComponentVM>,
         #[serde(default, skip_serializing_if = "Option::is_none")]
         pub dynamic_parts: Option<Vec<CardDynamicPartVM>>,
-        /// TS：`CardLiteVM | null` ——**显式 null**（不是缺省），所以序列化时不跳过
+        /// 卡牌详情或显式 `null`；序列化时不跳过字段
         pub card: Option<CardLiteVM>,
         /// 会产生这张牌的母卡（本卡为衍生物时）
         pub parents: Vec<CardLiteVM>,
@@ -1004,11 +983,8 @@ contract! {
         pub premium_image: Option<String>,
         /// 对局动态关联：备牌区内容 / 受影响的牌。
         ///
-        /// TS 是 `DynamicRelatedVM | null` **且可选**——`Option<Option<_>>` 会把
-        /// 「缺省」与「显式 null」区分开，但 serde 默认把两者都反序列化成 `None`，
-        /// 这里按单层 `Option` 处理：缺省与 null 在渲染层同义（都走「无动态关联」）。
-        // 宿主恒写出（不在对局中 / 没有动态关联时是 `null`）：`get-card-details` 原先手拼 Map 时就这样写，
-        // 回包类型化后照旧、线上字节不变，所以这里不带 `skip_serializing_if`。
+        /// 单层 `Option` 将缺省与 `null` 都解码为 `None`，渲染层均按无动态关联处理。
+        /// 宿主恒写出此字段；不在对局中或没有动态关联时写 `null`，不省略键。
         pub dynamic: Option<DynamicRelatedVM>,
         /// `card-support-questions.md` Q16：“如果你的牌库里没有 X”的条件区块，与 `dynamic` 并存、不替换它。
         #[serde(default, skip_serializing_if = "Option::is_none")]
@@ -1030,7 +1006,7 @@ contract! {
 contract! {
     /// 机制计数器面板：双方离散计数与协同标志。
     ///
-    /// 全部数值字段都是**离散计数**，按口径用 `i64`；`*Synergy` 是 TS 里的 `boolean?`。
+    /// 全部数值字段都是**离散计数**，按口径用 `i64`；`*Synergy` 是可缺省布尔值。
     pub struct CountersVM {
         pub my_fatigue: i64,
         pub opp_fatigue: i64,
@@ -1372,7 +1348,7 @@ contract! {
         pub my_starship_synergy: Option<bool>,
         #[serde(skip_serializing_if = "Option::is_none")]
         pub opp_starship_synergy: Option<bool>,
-        // ---- 2025–26 新机制计数器（D-13 放行）----
+        // ---- 机制计数器 ----
         // 口径：缺省即 0 / 空 / false——只有非零 / 非空 / 为真才写出。渲染层按缺省读
         // （`num` / `flag` 早就把 undefined 当 0 / false），这样老金标的 391 份 `counters`
         // 不因加字段整体漂移。
@@ -1658,7 +1634,7 @@ contract! {
         pub my_enemy_hero_hits_this_turn_synergy: Option<bool>,
         #[serde(default, skip_serializing_if = "Option::is_none")]
         pub opp_enemy_hero_hits_this_turn_synergy: Option<bool>,
-        /// 本局弃掉的牌数：墓地里「弃牌」条目之和，按实体不去重（没有时缺省，第十二轮 L2b）。
+        /// 本局弃掉的牌数：墓地里「弃牌」条目之和，按实体不去重（没有时缺省）。
         #[serde(default, skip_serializing_if = "Option::is_none")]
         pub my_discarded: Option<i64>,
         #[serde(default, skip_serializing_if = "Option::is_none")]
@@ -1667,7 +1643,7 @@ contract! {
         pub my_discarded_synergy: Option<bool>,
         #[serde(default, skip_serializing_if = "Option::is_none")]
         pub opp_discarded_synergy: Option<bool>,
-        /// 本局施放的邪能法术数：学派施放计数里 `FEL` 的那一项，被反制的不算（没有时缺省，第十二轮 L2b）。
+        /// 本局施放的邪能法术数：学派施放计数里 `FEL` 的那一项，被反制的不算（没有时缺省）。
         #[serde(default, skip_serializing_if = "Option::is_none")]
         pub my_fel_spells: Option<i64>,
         #[serde(default, skip_serializing_if = "Option::is_none")]
@@ -1676,7 +1652,7 @@ contract! {
         pub my_fel_spells_synergy: Option<bool>,
         #[serde(default, skip_serializing_if = "Option::is_none")]
         pub opp_fel_spells_synergy: Option<bool>,
-        /// 本局打出雷弗拉尔 `EDR_526` 的次数，复制与回手再打都算（没有时缺省，第十二轮 L2b）。
+        /// 本局打出雷弗拉尔 `EDR_526` 的次数，复制与回手再打都算（没有时缺省）。
         #[serde(default, skip_serializing_if = "Option::is_none")]
         pub my_renferal: Option<i64>,
         #[serde(default, skip_serializing_if = "Option::is_none")]
@@ -1686,7 +1662,7 @@ contract! {
         #[serde(default, skip_serializing_if = "Option::is_none")]
         pub opp_renferal_synergy: Option<bool>,
         /// 本局塔雅·陆行 `MEND_304` 的战吼次数 = 每张召唤动物伙伴的牌会**多**召唤的个数（徽章写 1 + n；
-        /// 没有时缺省，`card-support-questions.md` Q17 第 5b 批 / 第十二轮第 12 族）。
+        /// 没有时缺省，`card-support-questions.md` Q17 中的持续效果约束）。
         #[serde(default, skip_serializing_if = "Option::is_none")]
         pub my_animal_companion: Option<i64>,
         #[serde(default, skip_serializing_if = "Option::is_none")]
@@ -1773,9 +1749,9 @@ contract! {
         /// 地标：剩余使用次数（TAG_SCRIPT_DATA_NUM_1，>0 才有）
         #[serde(skip_serializing_if = "Option::is_none")]
         pub uses: Option<i64>,
-        /// 武器行右端的文案（TS `overlayHud.ts` `effectsSection`；剩余耐久 = 耐久 − 已受伤害，不低于 0）：有攻击时原样
+        /// 武器行右端的文案（剩余耐久 = 耐久 − 已受伤害，不低于 0）：有攻击时原样
         /// `攻/剩余耐久`（缺耐久只写攻）；只有耐久时 `overlay.weaponDurability{n}`（「耐久 {n}」）。非武器缺省
-        ///（r13 起由裸串改为 `UiText`，渲染层不再自己补「只有耐久」那一支的单位）
+        /// 文案由 `UiText` 携带，只有耐久时的单位也由该文案提供。
         #[serde(default, skip_serializing_if = "Option::is_none")]
         pub atk_durability: Option<UiText>,
         /// 任务已达成（进度 ≥ 目标且目标 > 0）；只写 true
@@ -1817,7 +1793,7 @@ contract! {
         /// 本局已见随从种族集合（渐进近似）
         #[serde(skip_serializing_if = "Option::is_none")]
         pub seen_races: Option<Vec<String>>,
-        /// 本局可用部落（内存侧车 GameState.AvailableRaces；B3-07 起日志侧不再给，侧车关闭时缺省）
+        /// 本局可用部落（内存侧车 GameState.AvailableRaces；日志侧不提供，侧车关闭时缺省）
         #[serde(skip_serializing_if = "Option::is_none")]
         pub available_races: Option<Vec<String>>,
         /// 差一张三连（场+手，不含商店）
@@ -1964,9 +1940,8 @@ contract! {
         /// 本局开始墙钟（epoch ms）；catchup / 非对局时缺省
         #[serde(skip_serializing_if = "Option::is_none")]
         pub match_started_at: Option<i64>,
-        /// 本局打出序列已超长被截断（L9）。
+        /// 本局打出序列已超长被截断。
         ///
-        /// TS 声明是字面量类型 `true`（不是 `boolean`）——Rust 没有字面量类型，
         /// 用 `Option<bool>` 表达「缺省 / true」，写入方只许写 `Some(true)`。
         #[serde(skip_serializing_if = "Option::is_none")]
         pub play_timeline_truncated: Option<bool>,
@@ -1974,7 +1949,7 @@ contract! {
         /// 卡组名为空时按它回退到 `gt.<gameType>`）。帧装配时由 `hm-app` 叠上，只写 `Some(true)`，否则缺省
         #[serde(skip_serializing_if = "Option::is_none")]
         pub is_arena: Option<bool>,
-        /// 主播遮罩主贴片（默认档，O-07g）的收起时刻（epoch ms，宿主墙钟）：主播模式开着且对局中才给。
+        /// 主播遮罩主贴片（默认档）的收起时刻（epoch ms，宿主墙钟）：主播模式开着且对局中才给。
         /// 起点取本局开始与对局中途打开主播模式两者较晚的那个，加 20 秒；渲染层 now 小于它即在窗口内，
         /// 到点自己挂定时器收起（常驻档与预览不看它）
         #[serde(skip_serializing_if = "Option::is_none")]
@@ -2220,7 +2195,7 @@ contract! {
 }
 
 contract! {
-    /// DIP（逻辑像素）矩形；与 Electron `BrowserWindow.setBounds` 同形。
+    /// DIP（逻辑像素）矩形。
     ///
     /// 用 `f64`：DIP 是物理像素除以缩放比，125% / 150% 下必然出现小数。
     pub struct DipRect {
@@ -2263,13 +2238,13 @@ contract! {
         /// GetDpiForWindow，96 = 100%
         #[serde(skip_serializing_if = "Option::is_none")]
         pub dpi: Option<i64>,
-        /// 主进程收到该快照的时刻（epoch ms）
+        /// 宿主收到该快照的时刻（epoch ms）
         pub updated_at: i64,
     }
 }
 
 contract! {
-    /// 段位徽章（标准 / 狂野各一份），字段取自游戏的 `MedalInfo`（IR2-C-01 核对）：
+    /// 段位徽章（标准 / 狂野各一份），字段取自游戏的 `MedalInfo`：
     /// - `league`：`LeagueId`，联赛表 id（新手联赛 / 常规天梯之类），**不是段位**、没有大小序，只存不解读；
     /// - `stars`：`StarLevel`，1 = 青铜 10 … 50 = 钻石 1（每 10 级一段）；传说看 `legend`；
     /// - `legend`：传说名次（`LegendRank`，> 0 才有效）。
@@ -2314,9 +2289,8 @@ pub enum RankTier {
 }
 
 contract! {
-    /// 可读段位（TS `src/shared/matches.ts` 的 `rankMedalParts`，口径源
-    /// `hm_core::rank::rank_label`，WP-2C W3 / P3-1 从 hm-data 下沉，`hm_data::matches::record` 留再导出）：传说给 `legend`，否则给 `tier` + `n`（钻石 5 =
-    /// `{ tier: "diamond", n: 5 }`）。线上形状与 TS 函数的返回值相同；读不出段位时整项缺省。
+    /// 可读段位，由 `hm_core::rank::rank_label` 派生：传说给 `legend`，否则给 `tier` + `n`
+    /// （钻石 5 = `{ tier: "diamond", n: 5 }`）；读不出段位时整项缺省。
     pub struct RankLabelVM {
         /// 传说名次（> 0）
         #[serde(skip_serializing_if = "Option::is_none")]
@@ -2371,7 +2345,7 @@ contract! {
         /// 内存读到的本局可用部落 TAG_RACE 整型，已映射为种族名
         #[serde(skip_serializing_if = "Option::is_none")]
         pub bg_races: Option<Vec<String>>,
-        /// A-01 影响度量：按「有/无进行中轮次 × 快照 none/empty/nonEmpty × scene」计数
+        /// 影响度量：按「有/无进行中轮次 × 快照 none/empty/nonEmpty × scene」计数
         #[serde(skip_serializing_if = "Option::is_none")]
         pub arena_deck_frame_stats: Option<IndexMap<String, ArenaDeckFrameStat>>,
         /// 炉石进程在，但打不开（权限被拒：炉石 / 战网以管理员运行或安全软件拦截）
@@ -2404,7 +2378,7 @@ contract! {
 }
 
 contract! {
-    /// 战绩落库受控重试队列（`HsVM.pendingMatchWrites`，T-02/T-04）。
+    /// 战绩落库受控重试队列（`HsVM.pendingMatchWrites`）。
     pub struct PendingMatchWritesVM {
         pub retrying: i64,
         pub failed: i64,
@@ -2465,7 +2439,7 @@ pub enum CatchupPhase {
 }
 
 contract! {
-    /// 冷启动日志追赶进度（`HsVM.catchup`，L1）。
+    /// 冷启动日志追赶进度（`HsVM.catchup`）。
     pub struct CatchupVM {
         pub phase: CatchupPhase,
         pub bytes_done: i64,
@@ -2518,7 +2492,7 @@ contract! {
         /// 开机自启设置写入失败（类别 + 原文）。i18n: status.autoLaunchFailed
         #[serde(skip_serializing_if = "Option::is_none")]
         pub auto_launch_error: Option<HostErrorVM>,
-        /// 战绩落库受控重试队列（T-02/T-04）。i18n: status.pendingMatches
+        /// 战绩落库受控重试队列。i18n: status.pendingMatches
         #[serde(skip_serializing_if = "Option::is_none")]
         pub pending_match_writes: Option<PendingMatchWritesVM>,
         /// 本次运行没能保存的对局（C8）；一局没丢时缺省。i18n: status.lostMatches / lostMatch.toast
@@ -2583,7 +2557,7 @@ contract! {
         /// 实验性只读内存侧车状态；未启用时缺省
         #[serde(skip_serializing_if = "Option::is_none")]
         pub mem_reader: Option<MemReaderVM>,
-        /// 侧车上报的炉石窗口（协议 v2 §4），矩形已转成 DIP
+        /// 侧车上报的炉石窗口，矩形已转成 DIP
         #[serde(skip_serializing_if = "Option::is_none")]
         pub hs_window: Option<HsWindowVM>,
         /// 本地竞技场**全量**轮次数（不限赛季窗口）
@@ -2601,7 +2575,7 @@ contract! {
         /// 卡牌库赛季哨兵。i18n: builder.standardSetsStale
         #[serde(skip_serializing_if = "Option::is_none")]
         pub card_sets_degraded: Option<bool>,
-        /// 冷启动日志追赶进度（L1）。空闲时缺省。
+        /// 冷启动日志追赶进度。空闲时缺省。
         #[serde(skip_serializing_if = "Option::is_none")]
         pub catchup: Option<CatchupVM>,
         /// 地下竞技场输后重抽的整副排序与「可考虑替换」标记；不在重抽中时缺省
@@ -3022,7 +2996,7 @@ pub enum ArenaTimeSlice {
     Past20,
 }
 
-/// `AppSettings.uiMode`：信息量档位（§5.2）。
+/// `AppSettings.uiMode`：信息量档位。
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Default, Serialize, Deserialize)]
 pub enum UiMode {
     #[default]
@@ -3035,8 +3009,7 @@ pub enum UiMode {
 contract_custom_default! {
     /// 应用设置。新增字段须同步出厂值、设置校验与界面 schema；当前版本的文件缺键时，读盘按出厂值补齐。
     ///
-    /// [`Default`] 实现照抄 `archive/electron-ts:src/main/settings.ts` 的 `defaultSettings('en-US')`
-    /// （皮肤段来自 `src/shared/skin.ts` 的 `SKIN_SETTING_DEFAULTS`）。
+    /// [`Default`] 提供出厂设置；皮肤字段须与默认皮肤配置保持一致。
     pub struct AppSettings {
         pub lang: Lang,
         pub overlay_enabled: bool,
@@ -3106,7 +3079,7 @@ contract_custom_default! {
         pub hotkey_panel_arena: String,
         /// 切换到卡组库里的下一套卡组；空字符串=禁用
         pub hotkey_next_deck: String,
-        /// 常驻托盘图标（r15 U3）；false 时不建托盘，`minimize_to_tray` 随之被纠正为 false
+        /// 常驻托盘图标；false 时不建托盘，`minimize_to_tray` 随之被纠正为 false
         pub tray_resident: bool,
         /// 关闭主窗口时最小化到托盘而非退出（需同时开启 trayResident）
         pub minimize_to_tray: bool,
@@ -3116,7 +3089,7 @@ contract_custom_default! {
         pub auto_launch: bool,
         /// 监听剪贴板中的卡组码
         pub clipboard_watch: bool,
-        /// 主窗藏在托盘时识别到卡组码发系统通知（r15 R14；默认开，同一卡组码只发一次）
+        /// 主窗藏在托盘时识别到卡组码发系统通知（默认开，同一卡组码只发一次）
         pub clipboard_notify: bool,
         /// 启动后检查 GitHub Releases 更新
         pub check_updates: bool,
@@ -3210,9 +3183,8 @@ contract_custom_default! {
         // ───── 外观 / 皮肤（UI-DESIGN-SPEC §4 设置页「外观组」；全部扁平键） ─────
         /// 当前主题预设 id；`custom:<slug>` 表示用户槽，故是 str 而非 enum
         pub skin_preset: String,
-        /// 基底明暗；light 时 html[data-base="light"] 生效，悬浮层 alpha 由 JS 钳 ≥.55。
-        /// `auto` = 跟随系统深浅色，由渲染层在注入 token 前解析成 dark / light。
-        /// /
+        /// 皮肤基底偏好；`auto` 跟随系统深浅色，宿主提供两种求值结果供渲染层选择。
+        /// 悬浮层透明度下限按实际面板色调判定；联动预设可为悬浮层单独选择暗色。
         pub skin_base: SkinBase,
         /// 背景：纯色或图片，二选一
         pub skin_bg_mode: SkinBgMode,
@@ -3235,7 +3207,7 @@ contract_custom_default! {
         /// 高级层 token JSON（≤64KB）；只在 validateSkin.ok 时落盘
         pub skin_advanced_json: String,
 
-        // ───── 引导与提示（§5.2 / §6.13） ─────
+        // ───── 引导与提示 ─────
         /// 五步就绪旅程是否走完
         pub onboarding_done: bool,
         /// 就绪旅程当前步 0–5
@@ -3245,7 +3217,7 @@ contract_custom_default! {
         /// 首启信息量改写前的设置快照（≤16 KB，按 UTF-8 字节计），供「恢复上次设置」回滚
         pub prev_settings_snapshot: String,
         /// 悬浮层教练提示已展示次数 0–9。
-        /// **只由主进程经 IPC `overlayHintShown()` 自增**：悬浮层不在写入白名单里（§7.5）。
+        /// **只由宿主经 IPC `overlay-hint-shown` 自增**：悬浮层不在写入白名单里。
         /// /
         pub overlay_hints_seen: i64,
         /// 更新横幅「永久关闭」记住的版本号
@@ -3264,7 +3236,7 @@ contract_custom_default! {
         /// /
         pub settings_version: i64,
 
-        // ───── r15 外审 UI2：主窗几何（隐藏键，宿主专用） ─────
+        // ───── 主窗几何（隐藏键，宿主专用） ─────
         /// 主窗位置与内尺寸（逻辑像素；x/y=-1 表示按主屏工作区居中）。宿主另存外框左上角物理像素 px / py
         /// 与显示器布局指纹 sig（契约不列）；布局变了退回居中
         pub main_win_bounds: ExtraWinBounds,
@@ -3277,12 +3249,8 @@ contract_custom_default! {
 }
 
 impl Default for AppSettings {
-    /// 照抄 `archive/electron-ts:src/main/settings.ts` 的 `defaultSettings('en-US')`，锁定穿透与整层开关热键
-    /// 两项除外（见字段处）。
-    ///
-    /// `lang` 在 TS 侧按 OS locale 选 zh-CN / en-US；Rust 侧的 `Default` 没有 locale
-    /// 可读，取 `ZhCn`（与 `Lang::default()` 一致），真实值由 hm-app 启动时按系统
-    /// locale 覆盖。「普通模式外壳」的模块开关口径依赖这里的模块开关值。
+    /// 出厂设置不读取系统 locale，语言取 `ZhCn`（与 `Lang::default()` 一致）。
+    /// 首次启动的语言选择由 hm-app 处理；普通模式的模块开关默认值也由这里提供。
     fn default() -> Self {
         AppSettings {
             lang: Lang::ZhCn,
@@ -3415,9 +3383,7 @@ impl Default for AppSettings {
             streamer_mask_always: false,
             overlay_pos_streamer_mask: OverlayRatioPos { x: -1.0, y: -1.0 },
             overlay_pos_streamer_mask_bg: OverlayRatioPos { x: -1.0, y: -1.0 },
-            // 皮肤出厂值与 shared/skin.SKIN_SETTING_DEFAULTS（「恢复默认外观」吃那一份）同值：
-            // 本段 ↔ 出厂设置夹具由 hm-app settings_compat 锁，TS 常量 ↔ 夹具由
-            // src/test/sharedModules.test「IR-G3-02 ③」锁
+            // 皮肤出厂值与恢复默认外观共用的配置须一致；hm-app settings_compat 核对出厂设置夹具。
             skin_preset: "linked".to_string(),
             skin_base: SkinBase::Light,
             skin_bg_mode: SkinBgMode::Color,
@@ -3672,7 +3638,7 @@ contract! {
 }
 
 contract! {
-    /// 分享图要画的数字，WASM 批 1 起由宿主
+    /// 分享图要画的数字，由宿主
     /// 从同一份摘要派生；渲染层只管绘制、日期格式与取词。
     pub struct MatchShareCardVM {
         /// 非战棋胜率 0–100（平局不进分母，无胜负记 0）
@@ -3714,8 +3680,7 @@ contract! {
 }
 
 contract! {
-    /// 段位折线（TS `appMatches/charts.ts` 的 `renderRankSparkline`，打分与标注按 IR2-C-01 的
-    /// StarLevel 口径）：只取天梯（`GT_RANKED`）的标准 / 狂野局与缺赛制的旧记录，只画一个赛制
+    /// 段位折线（打分与标注按 StarLevel 口径）：只取天梯（`GT_RANKED`）的标准 / 狂野局与缺赛制的旧记录，只画一个赛制
     /// ——最近一局所在赛制不足 2 点时改画「自己最近一局」最晚、且点数够的那个。
     /// 输入是摘要的全部筛选范围（不再只看渲染层已加载的页）。
     pub struct MatchRankSeriesVM {
@@ -3820,7 +3785,7 @@ contract! {
 contract! {
     /// 只有战棋局时顶部的战棋四格：
     /// 单人桶有局时看单人（前四率），否则看 Duo 桶（前二率）。**选桶按「有局」**，与分享图 / 指标卡④ 的
-    /// `bgPlaceHeadline`（按「有名次」）不完全同一，照 TS 原样保留。
+    /// `bgPlaceHeadline`（按「有名次」）不完全相同。
     pub struct MatchBgOnlyMetricsVM {
         /// 看的是 Duo 桶（标签随之换成 Duo 局数 / 前二率）
         pub duo: bool,
@@ -3839,7 +3804,7 @@ contract! {
         /// 最佳名次（名次墙第一个非零档；没有名次墙时有第一名记 1）；判不出时缺省
         #[serde(skip_serializing_if = "Option::is_none")]
         pub best: Option<i64>,
-        /// `avg` 的色档（r10 补缺：TS `placeShape`）；`avg` 缺省时缺省
+        /// `avg` 的色档；`avg` 缺省时缺省
         #[serde(default, skip_serializing_if = "Option::is_none")]
         pub avg_tone: Option<PlaceTone>,
     }
@@ -3848,10 +3813,10 @@ contract! {
 contract! {
     /// 战绩汇总（`get-match-summary` IPC）。
     ///
-    /// TS：`interface MatchSummary extends MatchSummaryBucket`——父字段在此平铺。
+    /// `MatchSummaryBucket` 的字段在此平铺。
     pub struct MatchSummary {
         // ── MatchSummaryBucket ──
-        // IR-H2-04：w / l / tied / total 与 months / byCoin / byDuration / byClass / vsClass / streak
+        // w / l / tied / total 与 months / byCoin / byDuration / byClass / vsClass / streak
         // 只统计非战棋局（战棋前四不算胜）；战棋只进 bg / bgDuo。全部局数 = total + bg.games + bgDuo.games。
         pub w: i64,
         pub l: i64,
@@ -3865,8 +3830,7 @@ contract! {
         pub by_coin: IndexMap<String, MatchSummaryBucket>,
         /// 时长桶 short / mid / long
         pub by_duration: IndexMap<String, MatchSummaryBucket>,
-        // `byDeck` / `byDeckList` / `deckListKeys` 随 IR-G1c-11 删除：渲染层从没读过（按卡组的战绩走
-        // `get-deck-stats`，同牌表并桶在那边做），每次拉摘要都白算、白传一遍全部卡组码。
+        // 按卡组的战绩通过 `get-deck-stats` 查询，并在该路径按同牌表聚合。
         pub facets: MatchSummaryFacets,
         #[serde(skip_serializing_if = "Option::is_none")]
         pub first_ts: Option<i64>,
@@ -3874,7 +3838,7 @@ contract! {
         pub last_ts: Option<i64>,
         #[serde(skip_serializing_if = "Option::is_none")]
         pub streak: Option<StreakVM>,
-        /// 战棋单人局（B3-11 起不含 Duo）
+        /// 战棋单人局（不含 Duo）
         pub bg: MatchSummaryBg,
         /// 战棋 Duo 局：4 队、名次 1–4、以前二为胜；`places` 长 4，`top4` 即全部有名次的局，
         /// 胜场看 `top2`。没有 Duo 局时缺省
@@ -3910,7 +3874,7 @@ contract! {
         /// `byClass` / `vsClass` / `byCoin` / `byDuration` 派生
         #[serde(default, skip_serializing_if = "Option::is_none")]
         pub bar_rows: Option<MatchBarRowsVM>,
-        /// 战棋统计卡的总览 / 名次墙 / 英雄表（r10 补缺，恒给）：场均与百分比由宿主从 `bg` / `bgDuo` 派生；
+        /// 战棋统计卡的总览 / 名次墙 / 英雄表（恒给）：场均与百分比由宿主从 `bg` / `bgDuo` 派生；
         /// 两桶都缺省时整卡收起
         #[serde(default, skip_serializing_if = "Option::is_none")]
         pub bg_stats: Option<MatchBgStatsVM>,
@@ -4022,7 +3986,7 @@ contract! {
     }
 }
 
-/// `ArenaOfferVM.source`：TS 里是**单值字面量** `'memory'`。
+/// `ArenaOfferVM.source` 的线上字面量为 `memory`。
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Default, Serialize, Deserialize)]
 pub enum ArenaOfferSource {
     #[default]
@@ -4096,7 +4060,7 @@ contract! {
     }
 }
 
-/* ── 地下竞技场辅助（F1-06 b / c）：重抽整副排序、对手传说组提示 ── */
+/* ── 地下竞技场辅助：重抽整副排序、对手传说组提示 ── */
 
 contract! {
     /// 重抽参考里的一张牌（`ArenaRedraftVM.cards` 的元素）。
@@ -4208,7 +4172,7 @@ contract! {
         /// 地下竞技场重抽进行中（OnRedraftBegin 置位）
         #[serde(skip_serializing_if = "Option::is_none")]
         pub redrafting: Option<bool>,
-        /// 本轮发生过重抽。TS 声明是字面量 `true`，Rust 用 `Option<bool>`（只写 `Some(true)`）
+        /// 本轮发生过重抽。用 `Option<bool>` 表达，只写 `Some(true)`
         #[serde(skip_serializing_if = "Option::is_none")]
         pub redrafted: Option<bool>,
         /// 本轮排队进对局用过的开局卡组码（上限 `ARENA_RUN_MAX_DECK_CODES`）
@@ -4527,7 +4491,7 @@ contract! {
     }
 }
 
-/// `AppState.cloud.constructed.source`：TS 里是**单值字面量** `'Firestone'`。
+/// `AppState.cloud.constructed.source` 的线上字面量为 `Firestone`。
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Default, Serialize, Deserialize)]
 pub enum CloudSource {
     #[default]
@@ -4688,9 +4652,7 @@ contract! {
 }
 
 contract! {
-    /// 状态页健康汇总（`StatusVM.health`）。此前由 `app.ts` 的 `summarizeStatusRows` 扫描
-    /// 状态页 DOM 上 `.kv` 的 `err` / `warn` / `unknown` 类名得出；现在宿主按同一套行级判定
-    /// （`hm-app` 的 `status` 模块，逐行对照 `renderStatus`）算好下发。
+    /// 状态页健康汇总（`StatusVM.health`），由 `hm-domain::status` 按行级状态计算、宿主装配下发。
     pub struct StatusHealthVM {
         pub kind: StatusHealthKind,
         pub err: i64,
@@ -4730,13 +4692,12 @@ contract! {
 }
 
 contract! {
-    /// 主进程推给渲染层的整帧状态。
+    /// 宿主推给渲染层的整帧状态。
     ///
-    /// 可空字段（TS 写成 `X | null`）在 Rust 侧是 `Option<X>` 且**不跳过序列化**——
-    /// TS 端 `JSON.stringify` 会把 `null` 写出来，渲染层也按「键存在、值为 null」读，
-    /// 跳过会让 `'settings' in src` 一类判断（preload 的分片合并）失效。
+    /// 可空字段使用 `Option<X>` 且不跳过序列化：键存在、值可为 `null`。
+    /// 渲染层合并状态分片时须区分键缺省与显式空值。
     pub struct AppState {
-        /// 单调递增序号：preload/渲染端据此丢弃乱序到达的旧快照
+        /// 单调递增序号：渲染端据此丢弃乱序到达的旧快照
         pub seq: i64,
         pub arena_revision: i64,
         /// 战绩存储发生追加/补全时递增；包括启动 catchup，不依赖 game.result 边沿
@@ -4769,7 +4730,7 @@ contract! {
         pub meta_stats_sample: bool,
         /// Firestone 公开云端统计摘要；未启用或无数据时为 null
         pub cloud: Option<CloudVM>,
-        /// 主窗壳的宿主 VM（WASM 批 1：健康汇总 / 竞技场上下文）；宿主每帧恒给，热帧里（不是分片）
+        /// 主窗壳的宿主 VM（健康汇总 / 竞技场上下文）；宿主每帧恒给，热帧里（不是分片）
         #[serde(skip_serializing_if = "Option::is_none")]
         pub status: Option<StatusVM>,
         /// 悬浮层阶段机（场景 / 阶段标记 / 面板显隐 / 自动展开）；宿主每帧恒给，热帧里
@@ -4796,7 +4757,7 @@ contract! {
     }
 }
 
-/* ═════════════════════════ WP-4A 对手原型 ═════════════════════════ */
+/* ═════════════════════════ 对手原型 ═════════════════════════ */
 
 contract! {
     /// 对局记录里的对手原型（`MatchRecord.oppArchetype`）。
@@ -4815,7 +4776,7 @@ contract! {
     }
 }
 
-/// 低频分片键（`archive/electron-ts:src/main/stateShards.ts` 的 `STATE_SHARD_KEYS`，preload 的合并语义依赖它）。
+/// 低频分片键；宿主发布与渲染层合并状态时共用此集合。
 ///
 /// `skin`：宿主出的 `SkinFrameVM` 只随皮肤设置变化，按皮肤输入指纹记版本，不进热帧。
 pub const STATE_SHARD_KEYS: [&str; 7] = [
@@ -4833,7 +4794,7 @@ pub const STATE_SHARD_KEYS: [&str; 7] = [
 // 两条新 IPC 的返回体，不进 `AppState`：
 // - `get-match-replay`：本机保存的 Power.log 片段（`<userData>/replays/`）经 hm-core 重放出的
 //   逐回合快照 + 文字战报（`hm_core::replay`）；
-// - `get-meta-decks`：Firestone 公开统计里的环境卡组（云统计开关下，D-11 自用口径）。
+// - `get-meta-decks`：Firestone 公开统计里的环境卡组（云统计开关下）。
 
 contract! {
     /// 回放快照里的一张牌（打出的牌 / 场上随从 / 战棋阵容）。
@@ -4910,7 +4871,7 @@ contract! {
 }
 
 contract! {
-    /// `get-match-replay` 的回放体：本机保存的 Power.log 片段经 hm-core 重放得出（F1-10 M 档）。
+    /// `get-match-replay` 的回放体：本机保存的 Power.log 片段经 hm-core 重放得出。
     pub struct MatchReplayVM {
         pub bg_mode: bool,
         pub turns: Vec<ReplayTurnVM>,
@@ -4936,7 +4897,7 @@ contract! {
 }
 
 contract! {
-    /// 环境卡组一条（`get-meta-decks`；Firestone 公开统计，D-11 自用口径）。
+    /// 环境卡组一条（`get-meta-decks`；Firestone 公开统计）。
     pub struct MetaDeckVM {
         pub deck_code: String,
         /// 大写职业码（与 `MatchRecord.myClass` 同口径，如 `DEATHKNIGHT`）
@@ -4977,10 +4938,10 @@ contract! {
 /* ═════════════════════════ 状态页 / 首启引导 ═════════════════════════ */
 //
 // 状态页「每行说哪一句 / 什么色档 / 显不显 / 给什么修复动作」与首启
-// 五步的完成判定此前全在 `app.ts`。批 2 起由宿主（`hm-app` 的 `status_page` / `onboarding` 模块）判定，
+// 五步的完成判定由 `hm_domain::status_page` / `hm_domain::onboarding` 提供，
 // 文案一律给键 + 变量（[`UiText`]），渲染层只取词插值、不在前端拼句。
 
-/// 状态行 / 引导步骤 / 结论条修复动作的种类（TS `app.ts` 各 `KvAct` 的 `run`）。渲染层按它绑定点击行为。
+/// 状态行 / 引导步骤 / 结论条修复动作的种类。渲染层按它绑定点击行为。
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Default, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub enum StatusActionKind {
@@ -5041,7 +5002,7 @@ contract! {
         pub tone: StatusTone,
         /// `.v` 的文案（单行省略，悬停看全文）
         pub text: UiText,
-        /// 悬停在全文之后补的原文 / 诊断（TS `tipRaw` / `setTip` 附加段）：渲染后若 `.v` 文案已含这段则不补
+        /// 悬停在全文之后补的原文 / 诊断：渲染后若 `.v` 文案已含这段则不补
         #[serde(skip_serializing_if = "Option::is_none")]
         pub tip_raw: Option<UiText>,
         /// `.kv-act` 里的修复动作（页面顺序）
@@ -5050,7 +5011,7 @@ contract! {
 }
 
 contract! {
-    /// 状态页一组的组标题计数文案（`h2 .normal`，TS `groupAttentionText`）。
+    /// 状态页一组的组标题计数文案（`h2 .normal`）。
     pub struct StatusPageGroupVM {
         pub group: StatusGroup,
         pub text: UiText,
@@ -5058,7 +5019,7 @@ contract! {
 }
 
 contract! {
-    /// 健康总览结论条（`.status-hero`，TS `renderStatusHero` / `layoutHeroActions`）。
+    /// 健康总览结论条（`.status-hero`）。
     pub struct StatusHeroVM {
         /// 结论条档位（同侧栏胶囊）
         pub tone: StatusHealthKind,
@@ -5094,7 +5055,7 @@ contract! {
 }
 
 contract! {
-    /// 今日会话指标条（`#status-session-strip`，TS `renderSessionStrip`）。
+    /// 今日会话指标条（`#status-session-strip`）。
     pub struct StatusSessionVM {
         /// 首格 W-L 大数（`#st-session`）；缺省 = 空态「—」（未开会话 / 只打了战棋）
         #[serde(skip_serializing_if = "Option::is_none")]
@@ -5110,7 +5071,7 @@ contract! {
 }
 
 contract! {
-    /// 一条要弹的 toast（「从备份恢复」的换入结论，TS `maybeToastRestoreNotice`）。按 `id` 去重的会话记忆留在渲染层。
+    /// 一条要弹的 toast（「从备份恢复」的换入结论）。按 `id` 去重的会话记忆留在渲染层。
     pub struct StatusToastVM {
         /// 去重键
         pub id: i64,
@@ -5140,7 +5101,7 @@ contract! {
 }
 
 contract! {
-    /// 首启引导的一步（`#onboard-card .step`，TS `app.ts` 的 `OnboardStep`）。
+    /// 首启引导的一步（`#onboard-card .step`）。
     pub struct OnboardStepVM {
         pub done: bool,
         pub err: bool,
@@ -5183,7 +5144,7 @@ impl OnboardToggleVM {
 }
 
 contract! {
-    /// 首启引导卡（`StatusVM.onboarding`，TS `onboardStepModels`）。
+    /// 首启引导卡（`StatusVM.onboarding`）。
     pub struct OnboardingVM {
         /// 引导未完成（`!settings.onboardingDone`）：卡片展开、侧栏胶囊让位给就绪进度
         pub active: bool,
@@ -5199,7 +5160,7 @@ contract! {
         /// 第 4 步因「正在对局」而算完成、但还没落盘：渲染层应写 `{ onboardingStep: previewStepValue }`
         ///（「开过又关掉预览」的会话记忆仍在渲染层，满足时同样写这个值）
         pub preview_mark_due: bool,
-        /// 第 4 步落盘时要写的 `onboardingStep`（保留已选档那一位，IR-E-06 的位编码由宿主算）
+        /// 第 4 步落盘时要写的 `onboardingStep`（保留已选档那一位，位编码由宿主计算）
         pub preview_step_value: i64,
         /// 卡片底部的就地开关（外审 U4，恒两项、页面顺序：内存读取、云统计）。跳过引导不另弹窗，状态页照旧
         pub toggles: Vec<OnboardToggleVM>,
