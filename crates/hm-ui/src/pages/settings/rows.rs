@@ -1,10 +1,10 @@
-//! 设置页通用行（76 行一份 view；TS `settingsRows.buildSettingRow` / `appendControl` / `labelNativeControl` /
-//! `hintMoreButton` 与 `appSettings.ts` 的回显 / 依赖灰显 / 保存点 / 行内错误）。
+//! 设置页 schema 驱动的通用行，共用视图、回显、依赖灰显、
+//! 保存点和行内错误展示。
 //!
 //! 一行的 DOM：行根 `label` 或 `div`，类 `setting-row row[ col][ dep dep-…]`，子节点依次是
 //! `.lbl`、`[.badge.sample]`、`[.badge.info.new-in]`、`[.hnt]`、`.ctl`（ⓘ 打头 + 控件）、`.save-dot`，行内错误追加在末尾。
 //!
-//! label 关联口径照 R9-X5：
+//! 标签关联：
 //! - 行根是 `<label>` 的一律写 `for=<控件 id>`（ⓘ 排在控件前也抢不走关联）；
 //! - 行根是 `div` 且有原生控件 / 分段的：`.lbl` 给 id `<id>-lbl`，控件挂 `aria-labelledby`（模式开关 `#set-ui-mode-lbl` 同此）；
 //! - ⓘ `button.hnt-more` 在 `.ctl` 打头，click 只 `preventDefault`（卡片上的委托里做，不拦冒泡）。
@@ -31,7 +31,7 @@ use crate::pages::{icon, js_num, t_or};
 
 /* ───────────────────────── 纯函数 ───────────────────────── */
 
-/// 一行此刻落在哪（TS `NORMAL_ROWS` / `normalRowWanted` / 两条普通模式专属行的「一项都没有时整行不出」）。
+/// 按行模式与条件决定放在专家组、普通平铺或不显示。
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub(super) enum Place {
     /// 专家形态的折叠组里（普通模式下组是藏着的）
@@ -63,7 +63,7 @@ pub(super) fn place(
     }
 }
 
-/// 行根类（TS `['setting-row', 'row', meta.rowClass]`；`rowClass` = `col` + `dep dep-…`，依赖规则 id 即类名）。
+/// 行根依次使用 setting-row、row、col 及 schema 依赖类。
 pub(super) fn row_class(row: &SettingRowSchema) -> String {
     let mut class = String::from("setting-row row");
     if row.col {
@@ -96,7 +96,7 @@ fn after_host(rows: &[SettingRowSchema], idx: usize) -> bool {
         .any(|r| r.group == group && handwritten(&r.control))
 }
 
-/// `div` 行里 `.lbl` 要不要给 id、控件挂 `aria-labelledby`（有原生控件或分段的才挂；TS `labelNativeControl` / `labelSeg`）。
+/// div 行带原生控件或分段时，给标签 id 并由控件 aria-labelledby 引用。
 fn native_labelled(control: &SettingControl) -> bool {
     !matches!(
         control,
@@ -107,7 +107,7 @@ fn native_labelled(control: &SettingControl) -> bool {
     )
 }
 
-/// 行根挂行 id 的控件（TS：底图行只有按钮、行 id 落在行根上；手写的备份行 / 「正在生效的专家设置」行同此）。
+/// 没有直接输入控件的底图、备份等行，把行 id 挂在根节点。
 fn id_on_root(control: &SettingControl) -> bool {
     matches!(
         control,
@@ -117,7 +117,7 @@ fn id_on_root(control: &SettingControl) -> bool {
     )
 }
 
-/// 版本号里的 `major.minor.patch`（TS `versionCore`：`/(\d+\.\d+\.\d+)/` 取第一处；`v0.9.1-beta.2` → `0.9.1`）。
+/// 提取首个 major.minor.patch 数字片段，忽略前后版本修饰文本。
 pub(super) fn version_core(version: &str) -> String {
     let b = version.as_bytes();
     let mut i = 0;
@@ -159,12 +159,12 @@ fn triple_end(b: &[u8], first_end: usize) -> Option<usize> {
     Some(at)
 }
 
-/// 这一行是不是「本版本新增」（TS `syncNewInUi`：只认 `newIn` 的版本核心等于当前应用版本的行）。
+/// newIn 核心版本与当前应用版本一致时显示新增标记。
 pub(super) fn is_new(new_in: Option<&str>, current: &str) -> bool {
     !current.is_empty() && new_in.is_some_and(|v| version_core(v) == current)
 }
 
-/// 搜索命中区间（TS `highlightUnit`：小写后找第一处）；转小写改了字节长度的文本不高亮（偏移对不上）。
+/// 小写后查找首个命中；转小写改变字节长度时不高亮，避免偏移错位。
 pub(super) fn hit_range(text: &str, q: &str) -> Option<(usize, usize)> {
     if q.is_empty() {
         return None;
@@ -186,7 +186,7 @@ pub(super) fn range_label(value: f64, unit: Option<&str>) -> String {
     }
 }
 
-/// 滑杆已填段（TS `rangeFillPercent`，取整到 1%）；算不出时 `50%`（CSS 缺省同值）。
+/// 滑杆填充比例按 Math.round 取整到百分比；无法计算时为 50%。
 pub(super) fn fill_pct(value: f64, min: f64, max: f64) -> String {
     if !min.is_finite() || !max.is_finite() || max <= min || !value.is_finite() {
         return "50%".to_owned();
@@ -207,7 +207,7 @@ pub(super) fn str_of(v: &Value) -> String {
     v.as_str().map(str::to_owned).unwrap_or_default()
 }
 
-/// 数值回显（TS `Number(raw)`，非有限值按 0）。
+/// 数值回显按 Number(raw) 转换，非有限值回落 0。
 pub(super) fn num_of(v: &Value) -> f64 {
     v.as_f64().unwrap_or(0.0)
 }
@@ -217,7 +217,7 @@ fn checked_of(v: &Value) -> bool {
     v.as_bool().unwrap_or(false) || v.as_str() == Some("expert")
 }
 
-/// 页面现场填字的槽的文字（TS `renderSettings` 按槽 id 写的 `tOr`；文案键与回退句由宿主表的 `labelText` / `hintText` 给）。
+/// schema 文案槽优先查字典，缺键时使用宿主 labelText / hintText 中的回退句。
 fn slot_text(tr: Tr, slot: &SettingSlotText) -> String {
     t_or(tr, &slot.key, slot.fallback.clone())
 }
@@ -237,7 +237,7 @@ fn holds(env: SettingsCtx, when: SettingNormalWhen) -> bool {
     }
 }
 
-/// 「正在生效的专家设置」里点名的行标签（TS `anchorLabel`：取那一行的标签本身，取不到退回锚点 id）。
+/// 生效专家设置的行标签；取不到时回退锚点 id。
 fn anchor_label(tr: Tr, schema: &SettingsUiSchema, anchor: &str) -> String {
     let text = schema
         .rows
@@ -253,7 +253,7 @@ fn anchor_label(tr: Tr, schema: &SettingsUiSchema, anchor: &str) -> String {
     }
 }
 
-/// 「有 N 项专家设置正在生效：…」（TS `syncExpertActiveUi`：复数文案，`{names}` 用 `list.sep` 连接）。
+/// 专家设置数量用复数文案，名称以 list.sep 连接。
 fn expert_summary(
     env: SettingsCtx,
     schema: &SettingsUiSchema,
@@ -289,7 +289,7 @@ fn hint_text(env: SettingsCtx, schema: &SettingsUiSchema, row: &SettingRowSchema
     {
         return expert_summary(env, schema, summary_key, entries);
     }
-    // 藏起时不填字（TS 只在没配更新源时写 `#set-updates-nosource`）
+    // 隐藏说明槽不填字。
     if row.hint_hidden_when.is_some_and(|w| holds(env, w)) {
         return String::new();
     }
@@ -325,7 +325,7 @@ pub(super) fn hl(text: String, q: &str) -> AnyView {
 /// 一行除了值以外的回显（一个 Memo：灰显 / 保存点 / 行内错误）。
 #[derive(Clone, Debug, Default, PartialEq)]
 pub(super) struct RowMeta {
-    /// 依赖未开（行根 `.off`，TS `syncDepDisabled`）
+    /// 依赖未开启，行根标记 off。
     off: bool,
     /// 控件禁用（依赖未开，或行的 `enabledWhen` 不成立：「检查更新」在没配更新源时）
     disabled: bool,
@@ -355,7 +355,7 @@ fn value_memo(env: SettingsCtx, schema: Arc<SettingsUiSchema>, idx: usize) -> Me
     })
 }
 
-/// 本行亮保存点 / 挂写回失败用的键（`data-setting`）：模式开关不挂（TS 的保存点 / 写回失败都按 `[data-setting]` 找行），
+/// data-setting 关联保存点与写回失败；模式开关不挂此属性，
 /// 「恢复上次设置」的补丁带 `uiMode` 时这一键照常记账，但这一行不亮点、不挂失败。
 fn dot_key(row: &SettingRowSchema) -> Option<&String> {
     row.key
@@ -371,7 +371,7 @@ fn meta_memo(env: SettingsCtx, schema: Arc<SettingsUiSchema>, idx: usize) -> Mem
         let off = !env
             .settings
             .with(|m| deps_on(&row.deps, &schema.dep_rules, m));
-        // 模式开关不挂 data-setting（TS 的保存点 / 写回失败都按 `[data-setting]` 找行）：「恢复上次设置」的补丁带 `uiMode`
+        // 模式开关没有 data-setting；恢复补丁包含 uiMode 时
         // 时这一键照常记账，但这一行不亮点、不挂失败
         let dotted = dot_key(row);
         let (dot, failed) = dotted.map_or((None, false), |k| {
@@ -478,7 +478,7 @@ fn aside_view(tr: Tr, aside: &SettingAside) -> AnyView {
     }
 }
 
-/// 一颗带文案的按钮（图标是兄弟 `<svg>`、文案在内层 `<span data-i18n>`，TS `iconButton`）。行内按钮与手写块共用。
+/// 图标与内层 data-i18n 文案组成的按钮，供通用行和手写区块共用。
 /// 在共同入口完成视图封装，避免九个调用点把完整按钮实现重复展开到各自的父视图。
 #[inline(never)]
 pub(super) fn button_view(
@@ -529,7 +529,7 @@ fn tip_button(tr: Tr, key: String) -> impl IntoView {
     }
 }
 
-/// 通用行（TS `buildSettingRow` + 回显）。`in_normal` = 落在普通模式平铺里（换用 `normalLabelKey`，TS `NORMAL_RELABEL`）。
+/// schema 通用行；普通平铺形态可使用 normalLabelKey。
 pub(super) fn row_view(
     env: SettingsCtx,
     schema: &Arc<SettingsUiSchema>,
@@ -598,7 +598,7 @@ pub(super) fn row_view(
                 .map(|_| "")
         }
     };
-    // 行根 `div` / `label` 共用一个视图类型（③：标签名运行时定，属性按 TS 的生成顺序排，用不到的为 None 不写出）——
+    // 行根 div / label 共用视图类型，运行时选择标签；不用的可选属性不写出，
     // div 行挂 `id`（行根挂行 id 的控件）/ `data-ui-mode-row`，label 行挂 `for`；DOM 与两个分支各写一份时逐字节相同
     let (id, ui_mode, label_for) = if div {
         (
@@ -633,7 +633,7 @@ fn hint_view(
     if row.hint_key.is_none() && row.hint_id.is_none() && !expert {
         return None;
     }
-    // 带 `hintHiddenWhen` 的槽（「没配更新源」说明）`.hidden` 按条件切、附加类里的 `hidden` 只是初值；其余照抄 TS 的附加类
+    // hintHiddenWhen 动态控制槽的 hidden，其余附加类直接使用 schema 值。
     let hide_when = row.hint_hidden_when;
     let mut class = String::from("hnt");
     for part in row
@@ -717,7 +717,7 @@ fn row_errors(tr: Tr, meta: Memo<RowMeta>) -> impl IntoView {
     }
 }
 
-/* ───────────────────────── 控件（TS `appendControl`，按 kind 铺进 `.ctl`） ───────────────────────── */
+/* ───────────────────────── 按 kind 构造 ctl 中的控件 ───────────────────────── */
 
 fn control_view(
     env: SettingsCtx,
@@ -847,7 +847,7 @@ fn control_view(
         }
         SettingControl::Actions { buttons } => {
             let backup_at = buttons.iter().position(|b| b.id == actions::BACKUP_BTN);
-            // 「数据与备份」行：「备份」按钮前挂「备份包含回放片段」复选框（审阅 A03 跟进）
+            // 备份按钮前放回放片段复选框。
             let replays = backup_at.map(|_| backup_replays_check(env, meta));
             // 「备份」之后挂「管理备份…」（用户 10-11 裁定：随时可开备份占用弹窗；宿主表里没有这颗）：插成一颗普通行按钮，
             // 与宿主按钮同一份渲染（不另起元组 / Option 的视图类型，体积）
@@ -870,7 +870,7 @@ fn control_view(
     }
 }
 
-/// 「备份包含回放片段（约 X）」复选框（审阅 A03 跟进）：出厂勾选、只在本次运行内记住（不写设置）；取消勾选时「备份」传
+/// 回放片段开关默认选中，仅在本次运行内保存；取消时备份命令传
 /// `includeReplays: false`。外壳同战绩页「保留真实名称」：`label.fb-check-row` 包住原生复选框，可访问名称即这段文字；
 /// 随行禁用。体积取进页刷新的 `replaysBytes`，没拿到只写「备份包含回放片段」。
 fn backup_replays_check(env: SettingsCtx, meta: Memo<RowMeta>) -> impl IntoView {
@@ -1081,7 +1081,7 @@ fn text_input(
 }
 
 /// 密钥：`span.input-wrap > input[type=password] + 眼睛`，已设置时 `.ctl` 末尾挂「已设置」。
-/// `ids` = [控件 id, 眼睛 id, 眼睛 aria 文案键]；眼睛的显隐切换在卡片委托里（只改 DOM，同 TS `bindSecretEyes`）。
+/// ids 包含输入框、眼睛按钮及其 aria 文案键；卡片委托只改变 DOM 密码显隐。
 fn secret_view(
     tr: Tr,
     ids: [String; 3],
@@ -1094,7 +1094,7 @@ fn secret_view(
     let [id, eye_id, eye_key] = ids;
     let eye_label = eye_key.clone();
     let disabled = dis(meta);
-    // 「已设置」也是 TS `highlightUnit` 会画的 `.hnt` 槽（在 `.setting-row` 单元里）
+    // 已设置提示也是行内可搜索高亮的 hnt 槽。
     let query = super::use_settings().query;
     let set = move || {
         val.with(|v| v.as_str().is_some_and(|s| !s.is_empty()))
@@ -1176,7 +1176,7 @@ fn select_view(
     .into_any()
 }
 
-/// 分段单选（`.seg[role=radiogroup]`，TS `ui/seg.ts`：每项 `tabindex=0`、选中 `aria-checked` + `.on`）。点击 / 方向键在卡片委托里。
+/// 单选分段使用 radiogroup、可聚焦项目及 aria-checked/on；点击和方向键由卡片委托处理。
 fn seg_view(
     tr: Tr,
     attrs: [Option<String>; 3],
@@ -1217,7 +1217,7 @@ fn seg_view(
     .into_any()
 }
 
-/// 取色器 + `[.hex]` + 预设色点 / 「恢复默认」（TS：有色点时它们连同复位进 `.color-dots`，否则复位直接挂 `.ctl`）。
+/// 取色器、十六进制框与色点；有色点时复位按钮放 color-dots，否则直接放 ctl。
 fn color_view(
     env: SettingsCtx,
     row: &SettingRowSchema,
@@ -1380,7 +1380,7 @@ mod tests {
         }
     }
 
-    /// TS `applyUiModeLayout`：专家组的行恒在组里；两种模式都在的行普通模式搬去平铺；普通模式专属行只在普通模式出现；
+    /// 专家组行留在折叠组，共有行在普通模式平铺，普通专属行仅普通模式出现；
     /// `set-updates` 在没配更新源时普通模式不出（留在组里），「正在生效的专家设置」一项都没有时整行不出。
     #[test]
     fn rows_land_where_the_ts_layout_puts_them() {
@@ -1407,7 +1407,7 @@ mod tests {
         assert_eq!(place(&active, true, false, true), Place::Normal);
     }
 
-    /// TS `rowClass`：`col` 在前，依赖类按表序；多依赖（回合音量）两条都挂。
+    /// col 在前，依赖类按 schema 顺序；多依赖全部保留。
     #[test]
     fn row_class_matches_settings_meta_row_class() {
         let mut r = row(SettingRowMode::ExpertOnly, None);
@@ -1444,7 +1444,7 @@ mod tests {
         assert_eq!(hit_range("Overlay", "zz"), None);
     }
 
-    /// TS `rangeLabelText` / `rangeFillPercent`。
+    /// 数字标签格式与滑杆填充百分比。
     #[test]
     fn range_echo_matches_ts() {
         assert_eq!(range_label(0.94, None), "94%");
@@ -1458,7 +1458,7 @@ mod tests {
         assert_eq!(fill_pct(f64::NAN, 0.0, 1.0), "50%");
     }
 
-    /// 页面现场填字的槽（宿主表的 `labelText` / `hintText`）照 TS `tOr`：字典有键取译文、缺键写表给的回退句；
+    /// schema 文案槽有译文时采用译文，缺键时采用表内回退句；
     /// 有固定文案键的行仍按键取词。
     #[test]
     fn slot_text_follows_ts_t_or() {

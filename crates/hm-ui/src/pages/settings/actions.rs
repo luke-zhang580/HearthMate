@@ -1,11 +1,11 @@
-//! 设置页的写回事务与动作（TS `appSettings.ts` 的 `writeSetting` / `writeSettings` / `bindDataSettings` / `bindRangeInput` /
-//! `bindSecretInput` / `bindPrivacyEvents` / `bindSkinSeg` / `bindColorDots` / `bindHsPathBrowse` / 引导小节 / 动作行，
-//! `ui/backup.ts`，`app.ts` 的 `bindRestoreGuide`）。
+//! 设置页的逐键写回事务与事件动作。
+//! 覆盖通用控件、目录选择、界面模式、备份恢复与引导动作，
+//! 皮肤和计数器复用同一设置卡片的事件委托。
 //!
 //! 行内控件不各挂闭包：卡片上一个 click / change / input / keydown 委托，按目标的 id / 类 / `data-*` 分派；计数器 / 皮肤
 //! 两包的节点也在卡片里，认不出的目标一律不碰（不 `preventDefault`）。
 //!
-//! 反馈口径照 TS：写设置失败 `toast.settingFailed`（缺键退 `settings.saveFailed`）err toast；部分副作用没生效
+//! 设置失败给 err toast，优先 toast.settingFailed，缺键退回 settings.saveFailed；副作用失败使用
 //! `toast.settingApplyFailed` warn toast；宿主拒绝（失败信封 / 桥失败）一律先 `bridge::report_error` 落宿主日志。
 
 use std::cell::{Cell, RefCell};
@@ -42,7 +42,7 @@ const BACKUP_DATA: &str = "backup-data";
 /// 「数据与备份」行的「备份」按钮 id（行里的回放复选框挂在它前面，见 `rows::backup_replays_check`）。[`click_button`] 的分派
 /// 分支照旧写字面量——hm-domain 的按钮 id 对拍用例按 `"<id>" =>` 扫分支。
 pub(super) const BACKUP_BTN: &str = "btn-settings-backup";
-/// 「备份包含回放片段」复选框的 id（审阅 A03 跟进）
+/// 备份包含回放片段复选框的 id。
 pub(super) const BACKUP_REPLAYS_ID: &str = "set-backup-replays";
 const OPEN_BACKUPS: &str = "open-backups-dir";
 const ROTATE_TOKEN: &str = "rotate-http-overlay-token";
@@ -69,11 +69,11 @@ enum WriteOutcome {
     Stale { saved: bool },
 }
 
-/// 写回事务（TS `shared/settingWrite.ts` 的 `SettingWriteBook` + 保存点）：每键独立序号，失败只回退最新一次，乱序回包不盖新值。
+/// 逐键独立序号的写回事务：仅当前请求可落定，不让迟到回包覆盖新值。
 ///
-/// 待确认值的去留（r13 ①「帧追平才撤」）：预览与在途写入一直有效；写成后帧里已是写入值就撤，否则记下此刻帧里的值，等帧里
+/// 预览与在途值持续有效；成功时帧已追平则撤，否则记下当时帧值，等待
 /// 这一键动了（追上写入值，或被宿主规整 / 别处改写，[`Self::reconcile`]）再撤，最迟成功点淡出时兜底撤（[`Self::fade`]）；
-/// 写失败立即撤。TS 回包即撤、靠 `setIfIdle` 不回写持焦控件挡住旧帧；`prop:value` 不看焦点，这里改为等帧。
+/// 失败撤掉仍归本次请求拥有的值；prop:value 不按焦点过滤，因此成功后还需等待帧。
 #[derive(Debug, Default)]
 pub(crate) struct Book {
     /// 待确认的值（写入在途 / 写成等帧 / 滑杆拖动中 / 文本输入中）：页面按它回显，帧里的旧值不盖上来
@@ -203,8 +203,8 @@ fn one(key: &str, value: Value) -> Map<String, Value> {
     patch
 }
 
-/// `toast.settingFailed`（TS `flashSettingFailed` / `writeSettings` 的失败提示）；宿主回了短因（外审 U5：权限 / 占用 /
-/// 磁盘满 / 本次会话拒写，[`IpcApplied::reason`]）时写 `toast.settingFailedWhy{err}`。
+/// 设置写入失败提示；宿主提供短因时使用 toast.settingFailedWhy，
+/// 原因来自 IpcApplied::reason，通用短因转换为适合 toast 的措辞。
 fn setting_failed(tr: Tr, reason: Option<&UiText>) -> String {
     let dict = tr.now();
     crate::ui_text::failed_why_text(
@@ -256,7 +256,7 @@ fn note_apply_errors(tr: Tr, errors: Option<&[String]>) {
     );
 }
 
-/// 写一组设置（TS `writeSetting` / `writeSettings` 合一）：每键记账与保存点；只有 `lang` 一键时走 `set-lang`。
+/// 写设置补丁并逐键记账；仅有 lang 一键时调用 set-lang。
 /// `quiet` = 失败不弹通用 toast（调用方自己说，如主播模式开启失败）。返回是否全部写成。
 pub(super) async fn write(env: SettingsCtx, patch: Map<String, Value>, quiet: bool) -> bool {
     matches!(
@@ -471,7 +471,7 @@ fn json_map(value: Value) -> Map<String, Value> {
     }
 }
 
-/// 卡片 change：按行的控件形态写回（TS `bindDataSettings`；语言 `set-lang`、模式开关 `set-ui-mode`、密钥单独保存）。
+/// 按 schema 控件类型处理 change；语言、模式与密钥走各自专用路径。
 pub(super) fn on_change(env: SettingsCtx, ev: &web_sys::Event) {
     let Some(t) = target(ev) else {
         return;
@@ -544,9 +544,9 @@ pub(super) fn on_input(env: SettingsCtx, ev: &web_sys::Event) {
     }
 }
 
-/// 卡片 focusout：文本 / 取色离开时收回只在本地的预览（r13 ②：改了又改回原样时浏览器不发 change，预览会一直盖住帧——
-/// 「浏览…」、恢复上次设置、皮肤预设对这一键的改动都被挡住）。TS 的预览只在 DOM 里、失焦后按落盘值回显与校验
-/// （`syncHsPathUi` 等只跳过持焦的框）。发过 change 的已转成写入（在途 / 等帧），不动。
+/// focusout 收回纯本地预览，避免改回原值而没有 change 时预览长期覆盖帧。
+/// 后续浏览目录、恢复设置或预设写入才能正常回显；
+/// 已转为在途写入或成功等帧的值不在此撤销。
 pub(super) fn on_focusout(env: SettingsCtx, ev: &web_sys::Event) {
     let Some(t) = target(ev) else {
         return;
@@ -569,7 +569,7 @@ pub(super) fn on_focusout(env: SettingsCtx, ev: &web_sys::Event) {
     }
 }
 
-/// 卡片 keydown：分段的方向键 / Home / End（焦点移到目标项的同时选中，TS `ui/seg.ts`）。
+/// 分段控件的方向键与 Home / End 同时移动焦点并选中。
 pub(super) fn on_keydown(env: SettingsCtx, ev: &web_sys::KeyboardEvent) {
     let Some(item) = target(ev).and_then(|t| closest(&t, ".seg-item")) else {
         return;
@@ -638,8 +638,8 @@ fn parse_f64(raw: &str) -> f64 {
     dom::parse_float_strict(raw.trim()).unwrap_or(f64::NAN)
 }
 
-/// 数字框写回值：整数步长照 TS `parseInt`（端口）；小数步长（备份占用上限 0.5 GB）按小数解析——
-/// 走 `parseInt` 会把 0.5 截成 0（= 不限，真机验收缺陷 #4）。解析不出数一律回落出厂值。
+/// 整数步长使用 parseInt 前缀语义；小数步长保留小数，
+/// 避免将 0.5 GB 截为表示不限的 0；解析失败回落出厂值。
 fn number_value(step: f64, default_value: f64, raw: &str) -> Value {
     if step.fract() == 0.0 {
         return Value::from(parse_int_prefix(raw).unwrap_or(default_value as i64));
@@ -717,9 +717,9 @@ fn put_opp_name(frame: &mut Option<std::sync::Arc<crate::app::MainState>>, name:
     }
 }
 
-/// 切界面模式（TS `writeUiMode`；WASM 起由宿主 `set-ui-mode` 在设置串行闸下拼补丁，计数器待确认层随请求带上）：先按目标
+/// 切模式由宿主 set-ui-mode 串行拼补丁，携带计数器待确认层；先本地按目标
 /// 形态重排（不等往返）；本地值与其他行同一套去留（[`Book::land`]：失败撤回、写成等帧追平再撤），所以形态只重排这一次
-/// （r13 ①：此前回包即撤，旧帧把形态排回去、新帧再排过来，共重建三次）。重排会重建模式开关，原先聚焦在它上面就送回去。
+/// 以免旧帧覆盖乐观形态；重排后原焦点在模式开关上时恢复到该开关。
 pub(super) fn switch_mode(env: SettingsCtx, expert: bool) {
     let Some(state) = env.app.state.get_untracked() else {
         return;
@@ -790,9 +790,9 @@ fn seg_pick(env: SettingsCtx, item: &web_sys::Element) {
     }
 }
 
-/// 外观组不经 input / select 的控件写回（分段 / 色点 / 「恢复默认」）：当场换肤（TS `applyLiveSkin({ ...s, ...patch })`，
-/// [`super::skin::preview_patch`]），写失败扳回宿主那一套、签名与原因行按落盘值复位（同画廊预设，
-/// [`super::skin::revert_failed_write`]）；写成后以宿主回推为准。
+/// 分段、色点和恢复默认等外观控件先请求草稿预览，
+/// 失败时按逐键所有权撤销本次失败值，保留其他待确认输入继续预览，
+/// 没有剩余预览时才恢复宿主令牌；成功后采用宿主回推。
 pub(super) fn write_skin(env: SettingsCtx, patch: Map<String, Value>) {
     super::skin::preview_patch(env, &patch);
     // 在同步事件中登记所有权；同一轮点击 A/B 也不能由任务调度次序倒置预览。
@@ -850,7 +850,7 @@ fn reset_color(env: SettingsCtx, btn: &web_sys::Element) {
     }
 }
 
-/// 眼睛：密码框明文 / 掩码切换（只改 DOM，同 TS `bindSecretEyes`）。
+/// 密码框眼睛按钮只切换 DOM 的明文与掩码类型。
 fn toggle_secret(btn: &web_sys::Element) {
     let Some(input) = btn
         .parent_element()
@@ -899,7 +899,7 @@ async fn save_secret(tr: Tr, input: web_sys::Element, key: String) {
 
 /* ───────────────────────── 就地校验 ───────────────────────── */
 
-/// 安装目录不被采用的原因码 → 文案键（TS `hsPathRejectText`：未知码按「不是炉石目录」说）。
+/// 安装目录拒绝原因映射到文案键，未知码使用非炉石目录提示。
 fn hs_reject_key(code: &str) -> String {
     let known = matches!(code, "shape" | "missing" | "notHs");
     format!(
@@ -951,7 +951,7 @@ pub(super) fn check_error(env: SettingsCtx, key: Option<&str>) -> Option<String>
 
 /* ───────────────────────── 动作 ───────────────────────── */
 
-/// 系统组「恢复上次设置」可不可点（`mode` 快照里有现行设置键，TS `hasSnapshot`）。
+/// mode 快照中至少有一个现行设置键时可恢复上次设置。
 pub(super) fn has_mode_snapshot(settings: &Map<String, Value>) -> bool {
     let raw = settings
         .get("prevSettingsSnapshot")
@@ -962,7 +962,7 @@ pub(super) fn has_mode_snapshot(settings: &Map<String, Value>) -> bool {
     })
 }
 
-/// 破坏性 / 需确认动作的确认框（TS `confirmByKey(id, danger)`：确认键 danger 时取 `modal.<id>.confirm`，否则通用「确定」）。
+/// 需确认动作：危险态使用动作专用确认文案，否则使用通用确认。
 pub(super) fn confirm_spec(tr: Tr, id: &str, danger: bool) -> ConfirmSpec {
     let dict = tr.now();
     ConfirmSpec {
@@ -977,7 +977,7 @@ pub(super) fn confirm_spec(tr: Tr, id: &str, danger: bool) -> ConfirmSpec {
     }
 }
 
-/// 「复位悬浮层布局」一次写回的补丁（TS `OVERLAY_LAYOUT_RESET_PATCH`，D1-03：全部位置键回 `{-1,-1}`、两个面板尺寸回出厂值）。
+/// 布局复位补丁：位置恢复 -1/-1，两个面板尺寸恢复出厂值。
 /// 对手面板的出厂宽是「自动」（`w = -1`，悬浮层按客户区宽高比取缺省宽）。
 fn layout_reset_patch() -> Value {
     let anchor = json!({ "x": -1, "y": -1 });
@@ -1042,12 +1042,12 @@ fn restore_settlement(reply: Option<RestorePrevSettingsReply>) -> Option<Option<
     }
 }
 
-/// 两个「恢复」入口（系统组「恢复上次设置」= `mode`、皮肤画廊「恢复上一个」= `skin`）的写回事务，与其他行同一套保存点（TS
-/// `restorePrev` → `writeSettings`；LOG-r12 §6.2 P4「恢复上一个不亮保存点」）。补丁照旧由宿主 `restore-prev-settings` 在设置
-/// 串行闸下按落盘槽位拼、净化、按到达序写（r10 既定）；本页按帧里的槽位用同一个 `restore_patch` 拼出同一份补丁，逐键记账、亮
+/// mode 与 skin 两种恢复入口共用逐键事务和保存点。
+/// 宿主 restore-prev-settings 在设置串行闸中读取落盘快照并净化写入；
+/// 前端用当前帧快照生成乐观补丁，逐键记账并显示
 /// 「写入中」、待确认值先回显，回包后照 [`settle`] 落定：写成亮「已保存」并等帧追平再撤，皮肤闸摘掉的 `skinAdvancedJson` 记失败、
-/// 原因交皮肤编辑器（`SettingsCtx::skin_issues`），有失败 toast `toast.settingFailed`（同 TS `writeSettings`），副作用没生效 warn。
-/// 这一类没有可恢复的键时不发命令（TS `if (!keys.length) return`）。返回是否写成（调用方据此提示「已保存」）。
+/// 原因进入皮肤编辑器；写入失败给 err toast，副作用失败给 warn。
+/// 无可恢复键时不发命令；返回写入结果供调用方反馈。
 pub(super) async fn restore_snapshot(env: SettingsCtx, kind: SettingsSnapshotKind) -> bool {
     let frame = frame_now(env);
     let raw = frame
@@ -1244,8 +1244,8 @@ async fn undo_clear(env: SettingsCtx) {
 }
 
 /// restore-data 失败 toast 的正文（`error` 不是 `cancel` / `empty`）：有短因写 `status.restoreFailedWhy{err}`（通用短因换
-/// toast 措辞，见 [`crate::ui_text::failed_why_text`]）；没有短因照旧 `status.restoreFailed`。显示宿主短因本身是 r13 §6.2
-/// 用户裁定的有意差异（TS 只写「恢复失败」）。
+/// toast 措辞）；没有短因时使用 status.restoreFailed。
+/// 保留宿主提供的具体失败原因。
 fn restore_failed_text(
     dict: &I18n,
     reason: Option<&UiText>,
@@ -1256,7 +1256,7 @@ fn restore_failed_text(
     })
 }
 
-/// restore-data 回 `invalid`（审阅 A01：备份没通过恢复前校验，当前数据一概没动）的 toast 正文：有短因（缺陷类别
+/// restore-data 的 invalid 表示恢复前校验失败、当前数据未改；有缺陷短因时
 /// `restore.defect.*`，带问题文件名）写 `status.restoreInvalidWhy{err}`；没有短因写 `status.restoreInvalid`。
 fn restore_invalid_text(
     dict: &I18n,
@@ -1326,7 +1326,7 @@ async fn restore_flow(tr: Tr, mut res: Result<RestoreDataReply, bridge::BridgeEr
             Some(NOT_PREPARED) => {
                 feedback::toast(ToastKind::Err, dict.text("restore.preview.notPrepared"))
             }
-            // 审阅 A01：备份损坏 / 不完整 / 不配套 / 来自更新版本——宿主已把细节记进日志，这里说清「没改任何数据」+ 哪类问题
+            // 恢复前校验失败，提示数据未改及宿主报告的缺陷类别。
             Some("invalid") => {
                 let text = restore_invalid_text(&dict, reply.reason.as_ref(), |reason| {
                     crate::ui_text::render(tr, reason, "")
@@ -1335,8 +1335,8 @@ async fn restore_flow(tr: Tr, mut res: Result<RestoreDataReply, bridge::BridgeEr
             }
             code => {
                 report_refused(RESTORE_DATA, code);
-                // `write` 失败时宿主给 IO 原文的短因（`RestoreDataReply.reason`，TS `userErrText` 口径），
-                // 写 `status.restoreFailedWhy{err}`（TS `runRestoreData` 有短因时的句子）；没有短因照旧 `restoreFailed`。
+                // 写入失败时展示宿主 RestoreDataReply.reason 的短因，
+                // 没有短因则使用通用恢复失败提示。
                 // 短因只有「键 / 原文」两种形状、不含本地化数值，`lang` 用不上。通用短因换 toast 措辞（见 [`restore_failed_text`]）
                 let text = restore_failed_text(&dict, reply.reason.as_ref(), |reason| {
                     crate::ui_text::render(tr, reason, "")
@@ -1351,7 +1351,7 @@ async fn restore_flow(tr: Tr, mut res: Result<RestoreDataReply, bridge::BridgeEr
     }
 }
 
-/// 「备份包含回放片段」复选框的文字（审阅 A03 跟进）：拿到回放目录体积写 `settings.backupReplaysSize{size}`（`size` 按
+/// 备份回放复选框：有目录体积时显示带 size 参数的标签，
 /// `formatByteCount` 口径，如「12.3 MB」），没拿到写 `settings.backupReplays`。
 pub(super) fn backup_replays_label(dict: &I18n, bytes: Option<u64>) -> String {
     match bytes {
@@ -1364,7 +1364,7 @@ pub(super) fn backup_replays_label(dict: &I18n, bytes: Option<u64>) -> String {
 }
 
 /// 立即备份：成功说出落在哪个目录、toast 带「打开备份目录」。`include_replays` 即「备份包含回放
-/// 片段」复选框（审阅 A03 跟进），取消勾选时宿主只带白名单文件与皮肤树。
+/// 片段复选框；取消勾选时只打包宿主白名单数据及皮肤树。
 async fn backup(tr: Tr, btn: web_sys::Element, include_replays: bool) {
     let was = dom::loading(&btn, true, false);
     let res = bridge::call(BACKUP_DATA, json!({ "includeReplays": include_replays })).await;
@@ -1486,7 +1486,7 @@ fn restore_doc(tr: Tr) {
     }
 }
 
-/// 「查看」：就地露出正在生效的那些专家设置行（普通模式深链逃生口，TS `revealExpertActive`），滚到第一行。
+/// 普通模式下临时露出正在生效的专家设置行，并滚动到第一行。
 fn reveal_expert_active(env: SettingsCtx) {
     let Some(schema) = env.schema.try_get_untracked().flatten() else {
         return;
@@ -1508,19 +1508,19 @@ fn reveal_expert_active(env: SettingsCtx) {
     }
 }
 
-/// 底图选择失败原因 → 文案（TS `skinImageErrText`：没有对应键退回 `toast.imageFailed`）。
+/// 底图失败码映射文案，缺专用键时回退 toast.imageFailed。
 fn image_err(dict: &I18n, code: &str) -> String {
     let fallback = dict.text_or("toast.imageFailed", "Image failed");
     dict.text_or(&format!("skin.{code}"), &fallback)
 }
 
-/// 选底图（`url` = 宿主回的底图地址）/ 移除底图（空串）后宿主写下的两个皮肤键（TS `{ skinBgImage, skinBgMode }`）。
+/// 底图选择或移除成功后，构造宿主已写入的 skinBgImage / skinBgMode 两键补丁。
 fn image_patch(url: &str) -> Map<String, Value> {
     let mode = if url.is_empty() { "color" } else { "image" };
     json_map(json!({ "skinBgImage": url, "skinBgMode": mode }))
 }
 
-/// 选底图 / 移除底图成功后当场换肤（TS 回包后 `applyLiveSkin`）；底图缩略图照旧等帧。
+/// 选图或移除成功后请求即时预览；缩略图等待帧回流。
 fn preview_image(env: SettingsCtx, url: &str) {
     super::skin::preview_patch(env, &image_patch(url));
 }
@@ -1633,7 +1633,7 @@ mod tests {
         one(KEY, v)
     }
 
-    /// TS `settingWrite`：每键独立序号，过期回包不改账；失败记错、成功清错；成功点只在没再写过时淡出。
+    /// 每键序号防止迟到回包改账；成功、失败和保存点淡出均受当前序号保护。
     #[test]
     fn write_book_drops_stale_replies() {
         let mut book = Book::default();
@@ -1659,7 +1659,7 @@ mod tests {
         assert!(book.dots.is_empty());
     }
 
-    /// r13 ①「帧追平才撤」：回包早于帧（宿主广播 80 ms 去抖）时写成的值留着，旧帧不盖上来；帧里这一键动了才撤——
+    /// 成功回包早于帧时保留已写值，直到帧中该键变化再撤；
     /// 追上写入值（数按数值比），或被宿主规整成别的值。
     #[test]
     fn written_value_holds_until_the_frame_moves() {
@@ -1807,8 +1807,8 @@ mod tests {
         assert!(book.drop_preview("skinAccent"), "写失败之后的预览照样收回");
     }
 
-    /// 选图 / 移除底图成功后预览用的补丁与宿主写下的两键一致（TS `{ ...s, skinBgImage: res.url, skinBgMode: 'image' }`
-    /// / `{ skinBgImage: '', skinBgMode: 'color' }`）。
+    /// 图片预览补丁与宿主写入的地址、背景模式两键一致：
+    /// 选择图片用 image，移除图片清空地址并用 color。
     #[test]
     fn image_preview_patch_matches_what_the_host_writes() {
         assert_eq!(
@@ -1887,7 +1887,7 @@ mod tests {
         )
     }
 
-    /// TS `clearMatchesResultText`：成功带路径 / 无备份；backup / flush 各自成句；其余失败带步骤与备份路径。
+    /// 清除结果区分成功路径、无备份、备份失败、flush 失败及其他步骤错误。
     #[test]
     fn clear_matches_text_follows_ts() {
         let d = dict();
@@ -1941,10 +1941,10 @@ mod tests {
         );
     }
 
-    /// TS `OVERLAY_LAYOUT_RESET_PATCH`：补丁整份等于 TS 冻结夹具（`hm-app/tests/fixtures/ts-default-settings.json`）
+    /// 布局复位补丁与 hm-app/tests/fixtures/ts-default-settings.json 的冻结出厂样例
     /// 里的全部 `overlayPos*` / `overlaySize*` 键与出厂值——漏键（误拖后只能手改 settings.json）、多键、复位值不是出厂值都红。
     /// 夹具布局键与宿主 `SETTING_SCHEMA` 逐一相同、宿主出厂值一致，由 hm-app `tests/port_settings_schema.rs` 的
-    /// `overlay_layout_keys_match_the_ts_fixture_with_factory_values` 钉住（A10：取代那边按原文读本函数源码的对拍）。
+    /// overlay_layout_keys_match_the_ts_fixture_with_factory_values 验证。
     #[test]
     fn layout_reset_patch_covers_every_layout_key() {
         let fixture: Map<String, Value> = serde_json::from_str(include_str!(
@@ -2125,7 +2125,7 @@ mod tests {
         assert_eq!(hs_reject_key("weird"), "settings.hsPath.reject.notHs");
     }
 
-    /// r13 §6.2 用户裁定：restore-data / 撤销清除失败的 toast 照旧显示宿主短因（有意差异），只是通用短因
+    /// 恢复或撤销清除失败时保留宿主短因，只有通用短因
     /// `err.kind.other` 的「（悬停查看详情）」在 toast 里没法悬停——换 toast 专用的 `err.kind.otherToast`；状态行等能悬停的
     /// 地方仍用原键。
     #[test]
@@ -2174,7 +2174,7 @@ mod tests {
         }
     }
 
-    /// 审阅 A03 跟进：「备份包含回放片段」复选框的文字——有体积按 `formatByteCount` 口径写约数，没有只写开关名；
+    /// 备份回放标签有体积时显示格式化约数，没有体积时只显示开关名；
     /// 两种语言都有这两个键、带体积的那句留了 `{size}` 槽。
     #[test]
     fn backup_replays_label_shows_the_size_when_known() {
@@ -2261,7 +2261,7 @@ mod tests {
         }
     }
 
-    /// 审阅 A01：恢复校验失败（`invalid`）的 toast 说清「没改任何数据」+ 宿主给的缺陷类别；没有短因落笼统那一句。
+    /// invalid 恢复结果说明数据未改并展示缺陷类别，缺短因时使用通用句。
     #[test]
     fn invalid_restore_toast_names_the_defect() {
         let dict = i18n_with(
