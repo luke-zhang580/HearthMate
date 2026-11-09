@@ -291,18 +291,8 @@ pub(crate) fn write_json_atomic<T: serde::Serialize + ?Sized>(
     crate::fs::write_json_atomic(path, &value, None, crate::fs::AtomicWriteOptions::fast())
 }
 
-/* ───────────────────── 卡 id 工具与卡名整理（转自 hm-core） ─────────────────────
-
-   两组函数都已由 hm-core 落地（`hm_core::card_id` / `hm_core::collate`），本包在文件
-   顶部 re-export，不再自己实现：
-
-   - `strip_set_prefix` / `card_id_lookup_keys` / `is_the_coin`：
-     `hm_core::card_id`，与本包原实现逐条同口径（单测在 hm-core 那边）。
-   - `compare_card_name` / `compare_key`：`hm_core::collate`，走 ICU4X 的 zh 默认
-     （拼音）整理。
-     本包原先那版是**无 ICU 的退化实现**（ASCII 大小写不敏感 + 码点序），
-     曾以 `knownDivergence: cards/collate` 登记在本文件的文档注释里；
-     hm-core 的 ICU4X 版合入后该偏差不复存在，登记随实现一并撤销。
+/* 卡 id 工具由 `hm_core::card_id` 提供，并在本模块顶部重导出。
+   卡名比较由 `hm_core::collate` 提供，采用 ICU4X 的中文默认拼音排序。
 */
 
 /// 卡池排序键：先费用后卡名（同费用按 [`compare_card_name`]）。

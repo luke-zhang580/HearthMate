@@ -483,7 +483,7 @@ fn related_groups_merge_children_and_firestone() {
     let _ = std::fs::remove_dir_all(&dir);
 }
 
-/// R21b 补充表：卡文点名、官网与 Firestone 都漏的衍生卡按 dbfId 生效，母卡方向同样补上；dbfId 对不上不生效。
+/// 补充表：卡文点名、官网与 Firestone 都漏的衍生卡按 dbfId 生效，母卡方向同样补上；dbfId 对不上不生效。
 #[test]
 fn related_supplement_adds_named_tokens_both_ways() {
     let dir = tmp_dir("related-supplement");
@@ -1666,7 +1666,7 @@ fn load_downloads_from_the_configured_mirror() {
     assert_eq!(stub.call_count(&snapshot::hsjson_cards_url("zhCN")), 0);
     // 按 build 目录取卡表的请求同样走镜像（镜像没登记 build 目录
     // → 404 → 回落镜像别名）。只查别名的话，build 目录误打缺省地址也会被 404 回落掩住、
-    // 照样绿（int-r6）。
+    // 照样通过。
     assert_eq!(
         stub.call_count("https://hsjson.mirror.cn/v1/251952/zhCN/cards.json"),
         1,

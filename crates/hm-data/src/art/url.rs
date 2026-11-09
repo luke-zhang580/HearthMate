@@ -529,7 +529,7 @@ mod tests {
         );
     }
 
-    /// 渲染层 `shared/cardArt.ts` 拼的 `card-art://<key>.png` 必须能被协议处理器解回同一张图。
+    /// 协议 URL 中的缓存键必须能被解析回同一张图。
     #[test]
     fn protocol_url_round_trips_through_cache_key() {
         let art = render("CS2_029", 0, "zhCN", 256);

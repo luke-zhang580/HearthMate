@@ -103,7 +103,7 @@ fn old_scope(store: &mut MatchStore, include_archived: bool) -> Vec<Slot> {
         }
     }
     out.extend((0..store.records.len()).map(Slot::Active));
-    // H05 的全局顺序是 (ts, recordKey)；去重基准仍直接从记录重算，不读取键缓存。
+    // 全局顺序是 (ts, recordKey)；去重基准仍直接从记录重算，不读取键缓存。
     out.sort_by_cached_key(|slot| match *slot {
         Slot::Active(i) => (store.records[i].ts, match_record_key(&store.records[i])),
         Slot::Archived(i) => {

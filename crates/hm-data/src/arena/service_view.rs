@@ -304,7 +304,7 @@ pub(super) fn run_records(
 ) {
     use crate::arena::runs as runs_mod;
     let refs: Vec<runs_mod::ArenaMatchRef<'_>> = rows.iter().map(ArenaMatchRow::as_ref).collect();
-    // D3：开局码指纹优先归轮，时间窗只兜底。同一串码在轮次表与战绩里反复出现：
+    // 开局码指纹优先归轮，时间窗只兜底。同一串码在轮次表与战绩里反复出现：
     // 本次构建内按码记忆化，并沿用上一次构建算过的
     let fp_memo: std::cell::RefCell<std::collections::HashMap<String, Option<String>>> =
         std::cell::RefCell::default();

@@ -552,7 +552,7 @@ impl MatchService {
                 at: now,
             });
             drop(queue);
-            // C8：`invalid` 是真放弃了（`hs.pendingMatchWrites.failed` 加一）；exhausted 只是暂停重试，
+            // `invalid` 是真放弃了（`hs.pendingMatchWrites.failed` 加一）；exhausted 只是暂停重试，
             // 写盘恢复 / 下次启动还会重投，不算丢
             if !reason.is_retryable() {
                 tracing::error!("[matches] 战绩判永久失败、放弃落库（ts={}）", record.ts);

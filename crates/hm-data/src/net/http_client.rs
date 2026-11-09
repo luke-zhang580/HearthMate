@@ -33,7 +33,7 @@ pub use crate::net::policy::HEARTHMATE_USER_AGENT;
 /// 最大重定向跳数。转自 [`crate::net::policy`]。
 pub use crate::net::policy::MAX_REDIRECTS;
 
-/// 重定向策略（`fetchSafe.ts`：`redirect: 'manual'` + 同主机 https 白名单 + 5 跳）。
+/// 手动检查重定向；缺省仅允许同主机 HTTPS，最多跟随五跳。
 #[derive(Debug, Clone, Default, PartialEq, Eq)]
 pub struct RedirectPolicy {
     /// 允许跟随到的**额外**主机名（小写）。起始 URL 的主机永远允许。
@@ -68,7 +68,7 @@ pub enum HttpMethod {
 
 /// 一次受限取数请求。
 ///
-/// 字段与 `fetchSafe.ts` 的 `FetchPolicy & { maxBytes }` 一一对应；
+/// 显式携带响应体上限、超时、重试与重定向限制。
 /// 缺省不限时、不重试，分别用 `Option::None` 与尝试次数 `1` 表达。
 #[derive(Debug, Clone)]
 pub struct HttpRequest {
