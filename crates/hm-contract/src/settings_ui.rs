@@ -1287,7 +1287,7 @@ mod tests {
         }
     }
 
-    /// 同一段 JSON 经 `from_str` 与 `from_value` 两个入口，手写版与 derive 版同成败、成功时序列化结果逐字节相同。
+    /// 同一段 JSON 经 `from_str` 与 `from_value` 两个入口，手写版与 derive 版同成败，成功时转出的 JSON 值相同。
     fn same_as_derived<Ours, Theirs>(input: &str)
     where
         Ours: serde::de::DeserializeOwned + serde::Serialize,

@@ -3,10 +3,7 @@
 //! 与 `Math.round` 在负半轴的 .5 上不同，`Display` 没有 JS 的指数写法，`char::is_whitespace` 与 JS 空白差 U+FEFF / U+0085，
 //! `u8::from_str_radix` 会收 `decodeURIComponent` 拒收的 `%+F`。
 //!
-//! `toFixed` 此前在仓库里有七份手写实现（`hm-app` `status_page::js_fixed1`、`hm-core` `deck_panel::js_fixed1` /
-//! `opp_panel::js_fixed1` / `overlay_stage::to_fixed1` / `bg::panel::js_to_fixed`、`hm-data`
-//! `arena::draft_view::js_to_fixed`、`hm-ui` `pages::to_fixed`），两种算法各自正确但互不对拍，现收成本模块一份；trim /
-//! round / Number→String / 百分号解码等同样散有多份副本，口径以本模块为准。宿主直接调用。
+//! 数值格式化、舍入、空白与百分号解码共用本模块的语义；宿主直接调用。
 //!
 //! 纯函数、无 IO、可编到 wasm32（同 [`crate::deck_rules`] 的例外）。但 [`js_to_fixed`](crate::jsfmt::js_to_fixed)、[`js_number_to_string`](crate::jsfmt::js_number_to_string)、
 //! [`compact_count`](crate::jsfmt::compact_count) 走 Rust 浮点格式化：hm-ui 的 wasm 目标不得调用，那边交给 JS，只在原生单测里拿它们作替身。
@@ -215,7 +212,7 @@ pub fn format_mm_ss(total_sec: f64) -> String {
 mod tests {
     use super::*;
 
-    /// 七份旧实现各自的用例并集（期望值即 JS `x.toFixed(d)` 的结果），出处写在每组前。
+    /// 固定小数位的边界用例；期望值按 JS `x.toFixed(d)` 的数值语义。
     #[test]
     fn js_to_fixed_matches_js_to_fixed() {
         let cases: &[(f64, u32, &str)] = &[
@@ -272,9 +269,7 @@ mod tests {
         assert_eq!(js_to_fixed(f64::NEG_INFINITY, 0), "-Infinity");
     }
 
-    /// 旧实现里另一种算法（按 60 位精确十进制展开逐位取舍，`status_page` / `deck_panel` / `opp_panel` / `bg::panel`
-    /// 用过）在本仓库用到的量级上与本函数逐值相同：扫一遍 0–20 的千分位、0–100 的 0.05 步长（百分比）与几组边界值
-    /// 对拍，锁住合并没有改变任何读数。
+    /// 用按 60 位十进制展开逐位取舍的参考算法对照：覆盖 0–20 的千分位、0–100 的 0.05 步长与边界值。
     #[test]
     fn js_to_fixed_agrees_with_exact_expansion_algorithm() {
         fn by_expansion(x: f64, digits: usize) -> String {
@@ -331,7 +326,7 @@ mod tests {
         }
     }
 
-    /// 期望值即 JS `String(x)`。xtask `json::number_to_string` 与 hm-contract `skin::color::js_num_str` 的用例并入。
+    /// 数值字符串的期望值按 JS `String(x)` 的语义。
     #[test]
     fn js_number_to_string_matches_js_string() {
         let cases: &[(f64, &str)] = &[

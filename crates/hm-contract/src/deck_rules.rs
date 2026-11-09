@@ -1,11 +1,9 @@
 //! 组卡器规则：**纯规则、无 IO**。
 //!
-//! 原在渲染层三处：`src/shared/deckBuilder.ts`（合法性七问题、份数上限、40 张硬上限、标准过期提示判定）、
-//! `src/shared/curve.ts`（法力曲线分桶）、`src/renderer/src/appBuilder.ts`（职业表 `BUILDER_CLASSES`、
-//! 加一张 / 减一张 / 载入卡组码的草稿变换、编码前拦截的提示选择）。
+//! 提供草稿合法性、份数与总量上限、标准过期提示、法力曲线分桶、职业表、草稿变换与编码前提示。
 //!
-//! 放在 `hm-contract` 而不是 `hm-core`：`hm-ui`（Leptos → wasm32）只依赖本 crate，`hm-core` 带 ICU /
-//! regex 进不了 wasm。宿主侧直接调同一份：`hm-app` 的
+//! `hm-ui`（Leptos → wasm32）通过本 crate 共用规则，无需引入 `hm-core` 的 ICU / regex 依赖。
+//! 宿主侧直接调同一份：`hm-app` 的
 //! `encode-deck` / `search-cards` / `hero-dbf-for-class` 入参校验，`hm-data` 卡组分析的曲线分桶。
 //!
 //! 约束与本 crate 其余模块相同：不做 IO、不读时钟、不查卡库，本模块连 serde 都不用。卡的稀有度 / 费用 /
@@ -19,9 +17,6 @@
 //!
 //! - 宿主（和宿主侧单测）传 `hm_core::collate::compare_card_name`；
 //! - `hm-ui` 传 `js_sys::Intl::Collator(['zh-Hans-CN','zh'])` 的 `compare`。
-//!
-//! 后者与 TS `compareBuilderDraftCards` 同一口径。`collate.rs` 头注释写明 ICU4X 与 JS ICU 在 24796 个
-//! 快照卡名上逐字一致。
 
 use core::cmp::Ordering;
 
@@ -37,10 +32,10 @@ pub const DECK_STANDARD_SIZE: i64 = 30;
 /// 雷纳索尔 40 张卡组：组卡器总量硬上限。
 pub const DECK_MAX_SIZE: i64 = 40;
 
-/// 卡组码卡种上限：`encode-deck` 入参校验与组卡器编码前预检同口径（TS `parseEncodeDeck` 的 120）。
+/// 卡组码卡种上限：`encode-deck` 入参校验与组卡器编码前预检同口径。
 pub const ENCODE_MAX_KINDS: usize = 120;
 
-/// 卡组码单种张数上限：同上（TS `parseEncodeDeck` 的 40）。
+/// 卡组码单种张数上限：同上。
 pub const ENCODE_MAX_COPIES: i64 = 40;
 
 /// 组卡器格式下拉：1 = 狂野。
@@ -73,7 +68,7 @@ pub const BUILDER_CLASSES: [&str; 11] = [
     "DEATHKNIGHT",
 ];
 
-/// 是不是组卡器职业（大小写敏感，同 TS `BUILDER_CLASSES.includes(x)`；`NEUTRAL` 与空串都不是）。
+/// 是不是组卡器职业（大小写敏感；`NEUTRAL` 与空串都不是）。
 #[must_use]
 pub fn is_builder_class(klass: &str) -> bool {
     BUILDER_CLASSES.contains(&klass)
@@ -112,7 +107,6 @@ pub struct DraftCard {
 
 impl DraftCard {
     /// `search-cards` 的一行 → 候选牌（份数记 1）。没有 dbfId（缺省或 0）的行不能进草稿，回 `None`
-    /// （TS `if (!c.dbfId) continue;`）。
     #[must_use]
     pub fn from_search_row(row: &SearchCardRow) -> Option<Self> {
         let dbf_id = row.dbf_id.filter(|&d| d != 0)?;
@@ -133,7 +127,7 @@ impl DraftCard {
         })
     }
 
-    /// `decode-deck` 的一张牌 → 草稿行（TS `loadBuilderCode` 的建行）。
+    /// `decode-deck` 的一张牌 → 草稿行。
     ///
     /// 卡库缺这张时 cardId 回退为 dbfId 的十进制串、卡名回退为 `#dbfId`；稀有度 / 职业为空串时视同缺省。
     #[must_use]
@@ -165,7 +159,7 @@ impl DraftCard {
     }
 }
 
-/// 草稿问题（TS `BuilderDraftProblem`，即「合法性七问题」）。
+/// 草稿合法性问题。
 ///
 /// 前五个挡编码（[`DraftProblem::blocks_encoding`]），其余保留可编码草稿并说明游戏规则问题。
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
@@ -199,7 +193,7 @@ pub enum DraftProblem {
 }
 
 impl DraftProblem {
-    /// TS 字面量（`'empty'` / `'noClass'` / …），对照与诊断用。
+    /// 线上字面量（`'empty'` / `'noClass'` / …），对照与诊断用。
     #[must_use]
     pub fn as_str(self) -> &'static str {
         match self {
@@ -219,7 +213,7 @@ impl DraftProblem {
         }
     }
 
-    /// 这条问题会不会挡住编码（TS `builderCanEncode` 列出的五种）。
+    /// 这条问题会不会挡住编码。
     #[must_use]
     pub fn blocks_encoding(self) -> bool {
         matches!(
@@ -229,7 +223,7 @@ impl DraftProblem {
     }
 }
 
-/// 编码前本地预检的结论（TS `BuilderEncodeProblem`，[`DraftProblem`] 前五种里除 `NoClass` 外的四种）。
+/// 编码前本地预检的结论（[`DraftProblem`] 前五种里除 `NoClass` 外的四种）。
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
 pub enum EncodeProblem {
     /// 草稿为空
@@ -277,7 +271,7 @@ impl AddVerdict {
     }
 }
 
-/// 点「编码 / 保存 / 复制」时被本地拦下的原因（TS `encode()` 开头的提示选择）。
+/// 点「编码 / 保存 / 复制」时被本地拦下的原因。
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
 pub enum EncodeGate {
     /// 没选职业（优先级最高：空草稿且没选职业时也报这个）
@@ -303,13 +297,13 @@ impl EncodeGate {
     }
 }
 
-/// 草稿总张数（TS `builderTotal`；饱和加，异常份数不 panic）。
+/// 草稿总张数（饱和加，异常份数不 panic）。
 #[must_use]
 pub fn draft_total(cards: &[DraftCard]) -> i64 {
     cards.iter().fold(0_i64, |s, c| s.saturating_add(c.count))
 }
 
-/// 单种份数上限：传说 1 张，其余 2 张（TS `builderMaxCopies`；稀有度不分大小写，缺省按非传说）。
+/// 单种份数上限：传说 1 张，其余 2 张（稀有度不分大小写，缺省按非传说）。
 #[must_use]
 pub fn max_copies(rarity: Option<&str>) -> i64 {
     if rarity.is_some_and(|r| r.to_uppercase() == LEGENDARY) {
@@ -511,10 +505,9 @@ pub fn is_legal_deck(problems: &[DraftProblem]) -> bool {
     problems.is_empty()
 }
 
-/// 编码被本地拦下时报哪条（TS `encode()` 的提示选择）；能编码时 `None`。
+/// 编码被本地拦下时报哪条；能编码时 `None`。
 ///
-/// 优先级：没选职业 → 空草稿 → 总量 / 卡种超限 → 其余。TS 在这之后还有一道 `builderEncodeProblem` 复查，
-/// `problems` 由 [`draft_problems`] 从同一份草稿算出时它恒不触发（预检结论已在 `problems` 里），不再单列。
+/// 优先级：没选职业 → 空草稿 → 总量 / 卡种超限 → 其余；输入由 [`draft_problems`] 计算。
 #[must_use]
 pub fn encode_gate(problems: &[DraftProblem]) -> Option<EncodeGate> {
     if can_encode(problems) {
@@ -545,12 +538,11 @@ pub fn compare_draft_cards(
         .then_with(|| name_cmp(a.name.as_str(), b.name.as_str()))
 }
 
-/// 草稿按 [`compare_draft_cards`] 稳定排序（TS `builderCards.sort(compareBuilderDraftCards)`）。
+/// 草稿按 [`compare_draft_cards`] 稳定排序。
 /// 费用、卡名都相同的行保持原序。组卡草稿很小，二分插入避免在 WASM 中单态化整套稳定排序引擎，
 /// 并将跨 JS 卡名比较次数限制在 O(n log n)。
 ///
-/// 比较口径只在 [`compare_draft_cards`] 写一份（NEW-w2-deck-matches-04：此前这里另抄了一遍，那个 pub 函数
-/// 没有任何生产调用方）。
+/// 比较口径统一由 [`compare_draft_cards`] 提供。
 pub fn sort_draft(cards: &mut [DraftCard], mut name_cmp: impl FnMut(&str, &str) -> Ordering) {
     for i in 1..cards.len() {
         let at = cards[..i].partition_point(|card| {
@@ -562,11 +554,11 @@ pub fn sort_draft(cards: &mut [DraftCard], mut name_cmp: impl FnMut(&str, &str) 
     }
 }
 
-/// 点搜索结果行把 `card` 加一张进草稿（TS 结果行 click 处理）。
+/// 点搜索结果行把 `card` 加一张进草稿。
 ///
 /// 先按 [`can_add`] 判定，拒绝时草稿不动、原样回结论（提示见 [`AddVerdict::i18n_key`]）。放得下时，
 /// 草稿里已有同 dbfId 的行就份数加一（不超过 [`max_copies`]），否则**追加到末尾**、份数记 1。加牌不重排，
-/// 只有载入卡组码时才排序（与 TS 相同）。
+/// 只有载入卡组码时才排序。
 pub fn add_one(cards: &mut Vec<DraftCard>, card: &DraftCard) -> AddVerdict {
     let rarity = card.rarity.as_deref();
     let verdict = can_add(cards, card.dbf_id, rarity);
@@ -594,7 +586,7 @@ pub fn add_one(cards: &mut Vec<DraftCard>, card: &DraftCard) -> AddVerdict {
     AddVerdict::Ok
 }
 
-/// 草稿行「−」：第一条同 dbfId 的行份数减一，减到 0 就删掉这一行（TS 草稿行 minus 处理）。
+/// 草稿行「−」：第一条同 dbfId 的行份数减一，减到 0 就删掉这一行。
 /// 草稿里没有这张时回 `false`、草稿不动。
 pub fn remove_one(cards: &mut Vec<DraftCard>, dbf_id: i64) -> bool {
     let Some(i) = cards.iter().position(|c| c.dbf_id == dbf_id) else {
@@ -609,8 +601,7 @@ pub fn remove_one(cards: &mut Vec<DraftCard>, dbf_id: i64) -> bool {
     true
 }
 
-/// 载入卡组码：`decode-deck` 的牌 → 按 [`sort_draft`] 排好的新草稿（TS `loadBuilderCode` 的建行 + 排序，
-/// 与宿主给的顺序无关）。职业只在 [`is_builder_class`] 时才改下拉、格式照回包，这两步在调用方。
+/// 载入卡组码：`decode-deck` 的牌 → 按 [`sort_draft`] 排好的新草稿（与宿主给的顺序无关）。职业只在 [`is_builder_class`] 时才改下拉、格式照回包，这两步在调用方。
 #[must_use]
 pub fn draft_from_decoded(
     cards: &[DecodedDeckCard],
@@ -648,8 +639,7 @@ pub fn mana_curve_bucket(cost: f64) -> usize {
     (cost.floor() as i64).clamp(0, 7) as usize
 }
 
-/// 草稿的 0–7+ 八档法力曲线：每种牌按份数计入，份数 ≤0 的行不计（TS 把草稿按 count 展开后
-/// `picksToCurve`）。
+/// 草稿的 0–7+ 八档法力曲线：每种牌按份数计入，份数 ≤0 的行不计。
 #[must_use]
 pub fn draft_curve(cards: &[DraftCard]) -> [i64; 8] {
     let mut curve = [0_i64; 8];
@@ -664,7 +654,7 @@ pub fn draft_curve(cards: &[DraftCard]) -> [i64; 8] {
 mod tests {
     use super::*;
 
-    /// 只带 dbfId / 份数的草稿行（TS 用例里的 `{ dbfId, count }`）。
+    /// 只带 dbfId / 份数的草稿行。
     fn card(dbf_id: i64, count: i64) -> DraftCard {
         DraftCard {
             standard_legal: None,
@@ -687,7 +677,7 @@ mod tests {
         cards.iter().map(|c| c.name.as_str()).collect()
     }
 
-    /// TS `rendererShared`「builderCanAdd / builderCapFor：单卡份数与 40 张硬上限」逐条平移。
+    /// 单卡份数限制与 40 张总量硬上限。
     #[test]
     fn copies_cap_and_forty_card_hard_limit() {
         assert_eq!(max_copies(Some("LEGENDARY")), 1);
@@ -710,7 +700,7 @@ mod tests {
         );
     }
 
-    /// 稀有度比较不分大小写（TS 先 `toUpperCase()`）；空串按非传说。
+    /// 稀有度比较不分大小写；空串按非传说。
     #[test]
     fn legendary_check_ignores_case() {
         assert_eq!(max_copies(Some("legendary")), 1);
@@ -719,7 +709,7 @@ mod tests {
         assert_eq!(max_copies(Some("RARE")), 2);
     }
 
-    /// TS `rendererShared`「builderEncodeProblem：拒绝条件与总量上限（空 / 张数 / 卡种 / 总量）」逐条平移。
+    /// 编码预检拒绝空草稿、非法张数、过多卡种与总量超限。
     #[test]
     fn encode_problem_rejects_like_encode_deck_plus_total_cap() {
         assert_eq!(encode_problem(&[]), Some(EncodeProblem::Empty));
@@ -756,7 +746,7 @@ mod tests {
         );
     }
 
-    /// TS `rendererShared`「builderDraftProblems：职业冲突与未完成草稿可编码但不是合法卡组」逐条平移。
+    /// 职业冲突与未完成草稿可编码，但不能视为合法卡组。
     #[test]
     fn class_conflict_and_incomplete_are_encodable_but_not_legal() {
         let draft = [DraftCard {
@@ -769,7 +759,7 @@ mod tests {
         assert!(problems.contains(&DraftProblem::Incomplete));
         assert!(can_encode(&problems));
         assert!(!is_legal_deck(&problems));
-        // TS 按集合比；Rust 顺序固定为 noClass → 预检
+        // 问题顺序固定为 noClass → 预检
         assert_eq!(
             draft_problems(&[], ""),
             [
@@ -975,7 +965,7 @@ mod tests {
         assert!(from_encode.iter().all(|p| p.blocks_encoding()));
     }
 
-    /// 结构与 IR2-A-12 同：费用是第一键，同费交给注入的卡名比较器，稳定排序。真实 ICU 口径的期望顺序在
+    /// 费用是第一键，同费交给注入的卡名比较器，稳定排序。真实 ICU 口径的期望顺序在
     /// hm-core `collate::tests::builder_draft_sort_follows_card_name_collation`（本 crate 不带 ICU）。
     #[test]
     fn draft_sort_is_cost_first_then_injected_name_order() {
@@ -1013,7 +1003,7 @@ mod tests {
         );
     }
 
-    /// TS `rendererShared`「X-07：builderStandardSetsStaleVisible 只在标准 + 哨兵 degraded 时为真」逐条平移。
+    /// 标准过期提示只在标准格式且赛季哨兵降级时出现。
     #[test]
     fn standard_stale_hint_only_for_standard_and_degraded() {
         assert!(standard_sets_stale_visible(
@@ -1032,7 +1022,7 @@ mod tests {
         assert!(standard_sets_stale_visible(2, Some(true)));
     }
 
-    /// TS `sharedModules`「IR-G3-02：法力曲线八档与已选牌汇总」逐条平移；草稿按份数展开计入。
+    /// 法力曲线八档与已选牌汇总；草稿按份数展开计入。
     #[test]
     fn mana_curve_buckets_and_draft_curve() {
         assert_eq!(mana_curve_bucket(f64::NAN), 0, "非法费用按 0");
@@ -1081,7 +1071,7 @@ mod tests {
         }
     }
 
-    /// TS `rendererBuilder`「载入卡组码：草稿按费用排序…」与「卡库没明细时按 dbfId 降级建行」的建行口径。
+    /// 载入卡组码后按费用排序；卡库没有明细时按 dbfId 建行。
     #[test]
     fn decoded_cards_become_a_sorted_draft_with_fallbacks() {
         let decoded = [
@@ -1181,7 +1171,7 @@ mod tests {
         assert_eq!(draft.len(), 1);
     }
 
-    /// TS `encode()` 的提示优先级；能编码但不合法时走 encodedDraft。
+    /// 编码提示的优先级；能编码但不合法时走 encodedDraft。
     #[test]
     fn encode_gate_priority() {
         assert_eq!(
@@ -1239,7 +1229,7 @@ mod tests {
         }
     }
 
-    /// TS `runBuilderSearch` 的起查门槛：关键词按 UTF-16 码元计长（与 JS `length` 同）。
+    /// 搜索门槛按 UTF-16 码元计算关键词长度。
     #[test]
     fn search_needs_two_chars_or_a_class() {
         assert!(!search_query_ready("火", ""));

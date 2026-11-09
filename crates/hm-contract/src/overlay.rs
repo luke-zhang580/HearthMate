@@ -1,9 +1,6 @@
 //! 悬浮层阶段机的渲染契约：`AppState.overlay`。
 //!
-//! 此前「本帧在哪个场景、卡组面板挂不挂等待 / 无卡组标记、哪几块面板与贴屏部件该出、场景切换时自动展开
-//! 哪些折叠区块」全在渲染层：`src/shared/overlay/panel.ts` 的 `overlayPhase` / `overlaySettling` /
-//! `autoExpandKeys`，`src/renderer/src/overlay.ts` 的 `applyPhase` / `applyDefaultBlockSets` 与各面板
-//! render 函数开头的显隐分支。批 4 起由宿主（`hm_core::overlay_vm`）按同一套分支判定、随帧下发。
+//! 场景、等待与无卡组标记、面板及贴屏部件显隐、场景切换时的自动展开由 `hm_core::overlay_vm` 判定。
 //!
 //! 这里只放形状，外加两条不含业务计算的折叠键命名规则（[`spare_fold_key`](crate::overlay::spare_fold_key) / [`overlay_fold_family`](crate::overlay::overlay_fold_family)）：
 //! 渲染层应用 [`OverlayVM::auto_expand`](crate::overlay::OverlayVM::auto_expand) 时要按族比对「本局已自动展开过」，而 `hm-ui` 只依赖本 crate。
@@ -11,7 +8,7 @@
 //!
 //! # 与窗口级显隐的分工
 //!
-//! 窗口整扇显不显示归宿主窗口策略（`hm-app` 的 `policy::overlay_should_show` / `overlay_scene_flags` /
+//! 窗口整扇显不显示归宿主窗口策略（`hm_domain::policy` 的 `overlay_should_show` / `overlay_scene_flags` /
 //! `extra_panel_should_show`，作用在 Tauri 窗口上）；本 VM 只回答**窗口已在屏上时**窗口里哪块面板、
 //! 哪个贴屏部件该出。热键收起（`overlay-hotkey` 的 `toggle-panel`，本局内有效、新一局复位）是渲染层的
 //! 手动态，不进 VM：渲染层在 VM 的结论上再叠一层。
@@ -19,9 +16,8 @@
 use serde::{Deserialize, Serialize};
 
 /// 悬浮层页（`hm-ui` 的 `Page::Overlay`，悬浮层窗与独立面板窗）按序加载的样式表，`src/renderer/styles/` 下的文件名，
-/// 与 TS `overlay.html` 的 `<link rel="stylesheet">` 同序。层叠结果取决于这个顺序：`hm-ui` 的引导按它插 `<link>`，
-/// hm-contract 的 CSS 层叠 / 对比度用例（`tests/css_locks.rs`）按它算级联——放在契约里两边共用一份（A10：此前用例
-/// 读 `hm-ui/src/boot.rs` 的源码取表）。不含业务计算，同本模块的折叠键命名规则。
+/// 样式表的加载顺序。层叠结果取决于这个顺序：`hm-ui` 的引导按它插 `<link>`，
+/// hm-contract 的 CSS 层叠 / 对比度用例（`tests/css_locks.rs`）按它算级联——放在契约里两边共用一份。不含业务计算，同本模块的折叠键命名规则。
 pub const OVERLAY_STYLESHEETS: [&str; 3] = ["tokens.css", "components-overlay.css", "overlay.css"];
 
 /// 悬浮层的可交互命中白名单（`hm-ui` 的 `overlay/hit.rs`：webview 判穿透与命中矩形上报是同一张表）：面板内，或池浏览器
@@ -58,7 +54,7 @@ macro_rules! overlay_contract {
     };
 }
 
-/// 悬浮层四场景（§6.4，TS `ScenePhase`）：等待 / 调度 / 我方回合 / 对方回合。
+/// 悬浮层四场景：等待 / 调度 / 我方回合 / 对方回合。
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Default, Serialize, Deserialize)]
 pub enum OverlayScene {
     /// 局外
@@ -74,7 +70,7 @@ pub enum OverlayScene {
     Opp,
 }
 
-/// 卡组面板的阶段标记（§6.13，`body[data-phase]` 的取值；`None` = 不挂标记）。
+/// 卡组面板的阶段标记（`body[data-phase]` 的取值；`None` = 不挂标记）。
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
 pub enum OverlayPhase {
     /// 局间等待：卡组面板换成等待卡
@@ -111,7 +107,7 @@ pub enum OverlayFoldKey {
     Spare,
 }
 
-/// 固定折叠键全集，顺序 = TS `Object.keys(overlayFold)` 的固定段（专家 / 锁定档「全部展开」按这个顺序给）。
+/// 固定折叠键全集；专家 / 锁定档的「全部展开」按此顺序处理。
 pub const OVERLAY_FOLD_KEYS: [OverlayFoldKey; 6] = [
     OverlayFoldKey::Secrets,
     OverlayFoldKey::FxMine,
@@ -209,7 +205,7 @@ overlay_contract! {
     /// 全部字段都是本帧事实的纯函数（不读时钟、不带帧间状态）：内容不变时热帧去重照常生效。
     /// 「每个折叠键本局只自动展开一次」的帧间记账留在渲染层（见 [`OverlayVM::auto_expand`]）。
     pub struct OverlayVM {
-        /// 本帧场景（§6.4）：局外 wait；局内 turn ≤ 1 为 mull，否则按 myTurn 分 mine / opp
+        /// 本帧场景：局外 wait；局内 turn ≤ 1 为 mull，否则按 myTurn 分 mine / opp
         pub scene: OverlayScene,
         /// 本局标识（matchStartedAt|inGame）：变了就是新一局，渲染层清空本局已自动展开集、折叠态回默认
         pub match_key: String,
@@ -233,14 +229,14 @@ overlay_contract! {
     }
 }
 
-/* ───────────── 悬浮层 ↔ 宿主的命令入参与事件载荷（w4-shell 追加） ─────────────
+/* ───────────── 悬浮层 ↔ 宿主的命令入参与事件载荷 ─────────────
  *
  * WASM 悬浮层（`hm-ui`）与宿主共用这一份：宿主按 `OverlayHotkeyPayload` 序列化 `overlay-hotkey` 事件；`overlay-set-ignore`
  * 的入参宿主不按 `OverlayIgnoreRequest` 反序列化，由校验器（`hm_domain::ipc_validate`）逐字段取值后落成 `OverlayRectVM`，
  * 改这里的字段名或形状要同步改校验器（`hm-app` `policy.rs` 的用例锁住）。
  */
 
-/// 可交互矩形（`overlay-set-ignore` 入参的一项）：逻辑像素、相对悬浮层左上角（TS `OverlayRect` 同形）。
+/// 可交互矩形（`overlay-set-ignore` 入参的一项）：逻辑像素、相对悬浮层左上角。
 #[derive(Debug, Clone, Copy, PartialEq, Default, Serialize, Deserialize)]
 pub struct OverlayRectVM {
     pub x: f64,
@@ -257,7 +253,7 @@ impl OverlayRectVM {
     }
 }
 
-/// `overlay-set-ignore` 的入参（命令参数名 `payload`，TS `OverlayIgnorePayload`）：`ignore` 是 webview 自己的命中结论，
+/// `overlay-set-ignore` 的入参（命令参数名 `payload`）：`ignore` 是 webview 自己的命中结论，
 /// `rects` 是宿主命中测试的权威依据。
 #[derive(Debug, Clone, PartialEq, Default, Serialize, Deserialize)]
 pub struct OverlayIgnoreRequest {
@@ -265,7 +261,7 @@ pub struct OverlayIgnoreRequest {
     pub rects: Vec<OverlayRectVM>,
 }
 
-/// 全局热键推给悬浮层的动作（`overlay-hotkey` 事件，TS `OverlayHotkeyAction`）。
+/// 全局热键推给悬浮层的动作（`overlay-hotkey` 事件）。
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "kebab-case")]
 pub enum OverlayHotkeyAction {
@@ -276,7 +272,7 @@ pub enum OverlayHotkeyAction {
 
 /// `overlay-hotkey` 事件载荷：`panel` 只在 `toggle-panel` 时有意义，取值 `deck` / `opp` /
 /// `bg` / `arena`（宿主 `policy::ExtraPanel::name`）。这里收成字符串：别的动作带了认不出的 `panel` 时照收
-/// （TS `parseOverlayHotkey` 只在 `toggle-panel` 时校验 `panel`），白名单校验在渲染层。
+/// 渲染层仅在 `toggle-panel` 分支对 `panel` 做白名单校验。
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct OverlayHotkeyPayload {
     pub action: OverlayHotkeyAction,
@@ -300,7 +296,7 @@ mod tests {
         assert_eq!(OverlayFoldKey::from_key(""), None);
     }
 
-    /// TS `overlayCounters.test.ts`「spareFoldKey / overlayFoldFamily：按组的动态键归到基键 spare 下」逐条平移。
+    /// 按组生成动态备牌键，查询所属折叠族时归到基键 `spare`。
     #[test]
     fn spare_fold_key_and_family() {
         assert_eq!(spare_fold_key("ETC_080"), "spare:ETC_080");
@@ -316,7 +312,7 @@ mod tests {
         );
     }
 
-    /// 线上字面量：场景 / 阶段 / 折叠键与 TS 渲染层读的字符串一致；可选字段缺省不写出。
+    /// 线上字面量：场景 / 阶段 / 折叠键采用约定字符串；可选字段缺省不写出。
     #[test]
     fn wire_literals_and_omitted_optionals() {
         let vm = OverlayVM {
@@ -346,8 +342,7 @@ mod tests {
         );
     }
 
-    /// `overlay-hotkey` 载荷与 `overlay-set-ignore` 入参的线上形状（与 TS `OverlayHotkeyPayload` /
-    /// `OverlayIgnorePayload` 同字面量）。
+    /// `overlay-hotkey` 载荷与 `overlay-set-ignore` 入参的字段与线上字面量。
     #[test]
     fn overlay_ipc_payload_wire_shapes() {
         let p = OverlayHotkeyPayload {
@@ -386,7 +381,7 @@ mod tests {
         );
     }
 
-    /// 锁定态命中矩形选择器 = 白名单按 `, ` 拆开后去掉三枚拖柄（同 TS 拼串）；三枚拖柄都在白名单里（否则解锁态拖不动）。
+    /// 锁定态命中矩形选择器 = 白名单按 `, ` 拆开后去掉三枚拖柄；三枚拖柄都在白名单里（否则解锁态拖不动）。
     #[test]
     fn locked_rect_selector_is_the_whitelist_minus_drag_handles() {
         let all: Vec<&str> = OVERLAY_IGNORE_CLOSEST_SEL.split(", ").collect();

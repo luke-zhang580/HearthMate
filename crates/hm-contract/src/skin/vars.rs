@@ -35,7 +35,8 @@ const GAME_GRAY: Rgb = Rgb::opaque(128.0, 128.0, 128.0);
 /// 解析失败时的中灰（状态色派生的兜底）。
 const MID_GRAY: Rgb = Rgb::opaque(128.0, 128.0, 128.0);
 
-/// tokens.css A / B 段里不经 JS 注入的两种薄叠加层：卡片（`--hm-surface-1`）与输入框凹底（`--hm-surface-3`）。
+/// 对比度模型使用的卡片与输入框薄叠加层色值。
+/// alabaster / dusk / linked 的实际表面令牌另由 `design_surfaces` 派生。
 const fn thin_layers(base: SkinTone) -> [Rgb; 2] {
     match base {
         SkinTone::Dark => [

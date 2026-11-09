@@ -117,8 +117,7 @@ pub mod bg_panel;
 /// 那几个。
 pub mod jsfmt;
 
-/// cardId 集合前缀归一与多键互查（全仓唯一实现，从 `hm_core::card_id` 移来）：宿主经 `hm_core::card_id` 重导出，
-/// `hm-ui` 卡牌大图 meta 行直接调，取代它此前逐行平移的副本。
+/// cardId 集合前缀归一与多键互查；宿主与 `hm-ui` 卡牌大图 meta 行共用此实现。
 pub mod card_id;
 
 /// 设置写入两侧共用的判定与代理地址形状的共享测试向量：宿主入口校验（hm-domain `settings_rules`）与界面即时校验

@@ -1,23 +1,10 @@
-//! IPC 返回形状（D-1 / S7「IPC 返回值类型化」）。
+//! IPC 返回类型与状态流协议。
 //!
-//! 此前 58 条命令一律返回手拼的 `serde_json::Value`，渲染层 `MainApi` / `OverlayApi` 的返回类型
-//! 是另一份手写的内联字面量——两边各写各的，形状对不上也没人红（审阅 C1「手拼 JSON 契约」）。
-//! 这里把**宿主自己拼的**返回形状定义成契约类型：hm-app 的 `ipc::reply` 与各命令体按它们构造
-//! 再序列化，渲染层（`hm-ui`）按同一份类型解码。
+//! 宿主按这些类型构造回包，`hm-ui` 按同一份类型解码。成功数据与失败信封的组合由
+//! [`IpcReply`] 表示；可选字段按各自 serde 属性区分缺省与显式 `null`。
 //!
-//! 覆盖面（2026-09-23）：`{ ok, error }` 信封一族（约 30 条命令）、`get-match-page`、
-//! `search-cards`、`hero-dbf-for-class`。返回裸契约类型的命令（`get-state` → `AppState`、
-//! `get-match-summary` → `MatchSummary`、`get-card-details` → `CardDetailVM`、`deck-lib-list` →
-//! `SavedDeck[]`、`analyze-deck` → `DeckAnalysis | null`、`get-arena-runs` 的元素 `ArenaRun`…）
-//! 本来就走 `hm_core::types`。其余手拼形状（`get-deck-stats`、`decode-deck`、备份 / 恢复 / 清除、
-//! 皮肤预设、`recheck-log-config` 等）仍是渲染层手写的返回类型，逐条收口见审阅报告。
-//!
-//! 线上字节形态与改造前逐字节相同：各类型的字段顺序、「`error` 恒写出（`null`）」与「缺省不写出」
-//! 的口径都照抄原 `json!` 写法，hm-app `ipc::reply` 的单测逐字段锁死。
-//!
-//! 2026-09-24 起本文件在 `hm-contract`（原 `crates/hm-core/src/ipc.rs`），
-//! 调用方直接从这里引。这里只留纯类型与无业务计算的构造辅助（[`IpcResult::success`](crate::ipc::IpcResult::success) 一类）；
-//! 带派生计算的构造留在 hm-core——`ArchiveSummaryReply` 的派生是 `hm_core::ipc::archive_summary_from_index`。
+//! 这里只定义纯类型与无业务计算的构造辅助；派生计算由调用方完成，例如
+//! `hm_core::ipc::archive_summary_from_index` 构造归档概览。
 
 use indexmap::IndexMap;
 use serde::de::DeserializeOwned;
@@ -230,7 +217,7 @@ impl std::fmt::Display for IpcErrorCode {
 }
 
 ipc_contract! {
-    /// `{ ok, error }`：成功 `error: null`、失败 `error: <错误码>`（TS `ipcOk` / `ipcErr` 一族）。
+    /// `{ ok, error }`：成功 `error: null`、失败 `error: <错误码>`。
     ///
     /// `error` **恒写出**：渲染层按「键存在」判定，缺省与 `null` 不同义。
     pub struct IpcResult {
@@ -285,7 +272,7 @@ impl IpcResult {
 }
 
 ipc_contract! {
-    /// 设置写入的结论（`set-lang` / `set-setting`，TS `ipcOkApplied`）：设置已落盘、但部分副作用
+    /// 设置写入的结论（`set-lang` / `set-setting`）：设置已落盘、但部分副作用
     /// 没生效时，失败的副作用名进 `applyErrors`；全部生效时与 [`IpcResult`] 同形。
     ///
     /// `skinIssues`（只追加）：`set-setting` 补丁里的 `skinAdvancedJson` 没过宿主皮肤闸、
@@ -308,8 +295,8 @@ ipc_contract! {
 
 ipc_contract! {
     /// 存盘类命令的结论（`export-matches-csv` / `export-match-replay` / `save-share-image` /
-    /// `skin-export`，TS `ipcSavedPath`）：成功 `{ ok: true, path }`；失败沿用 `{ ok: false, error }`。
-    /// 例外：`save-share-image` 落盘成功但写剪贴板失败时回 `{ ok: true, path, error: "clipboard" }`（外审 M1）。
+    /// `skin-export`）：成功 `{ ok: true, path }`；失败沿用 `{ ok: false, error }`。
+    /// 例外：`save-share-image` 落盘成功但写剪贴板失败时回 `{ ok: true, path, error: "clipboard" }`。
     pub struct IpcSavedPath {
         pub ok: bool,
         #[serde(skip_serializing_if = "Option::is_none")]
@@ -320,8 +307,7 @@ ipc_contract! {
 }
 
 ipc_contract! {
-    /// 打开目录类命令的三态（`open-logs-dir` / `open-backups-dir` / `open-app-dir`，TS
-    /// `ipcOpenDirResult`）：找到即 `{ ok: true }`；找不到时**不带** `error`，打开失败才带。
+    /// 打开目录类命令的三态（`open-logs-dir` / `open-backups-dir` / `open-app-dir`）：找到即 `{ ok: true }`；找不到时**不带** `error`，打开失败才带。
     pub struct IpcOpenResult {
         pub ok: bool,
         #[serde(skip_serializing_if = "Option::is_none")]
@@ -482,7 +468,7 @@ ipc_contract! {
 }
 
 ipc_contract! {
-    /// `get-archive-summary` 的返回：战绩页「归档概览」（契约化属 IR2-C-05 一类）。
+    /// `get-archive-summary` 的返回：战绩页「归档概览」。
     ///
     /// 数据只来自归档按月聚合索引（`matches.archive.index.json`，size 即指纹，不重读整份归档）。
     /// 字段只增不减：`total` / `months` 是 D4 以来的原形状，后四个由这两项派生。索引不记战棋局的月份，
@@ -502,10 +488,10 @@ ipc_contract! {
         /// `months` 里最晚的月份；没有非战棋归档时缺省
         #[serde(skip_serializing_if = "Option::is_none")]
         pub last_month: Option<String>,
-        /// 非战棋归档的总胜率 0–100（平局不进分母；r10 补缺，TS `renderArchiveOverview`）；没有分出胜负的局时缺省
+        /// 非战棋归档的总胜率 0–100（平局不进分母）；没有分出胜负的局时缺省
         #[serde(default, skip_serializing_if = "Option::is_none")]
         pub rate: Option<i64>,
-        /// 非战棋归档的胜负平合计（`months` 各桶之和；胜率格的悬停说明用，r10 补缺）；`get-archive-summary` 恒给
+        /// 非战棋归档的胜负平合计（`months` 各桶之和；胜率格的悬停说明用）；`get-archive-summary` 恒给
         #[serde(default, skip_serializing_if = "Option::is_none")]
         pub non_bg_wl: Option<MatchSummaryBucket>,
         /// 按月横条（新 → 旧，同战绩表；胜率 / 色阶已算好）；`get-archive-summary` 恒给
@@ -643,25 +629,14 @@ mod tests {
     }
 }
 
-/* ═══════════════ 命令回包类型化（r7-infra 追加段） ═══════════════
- *
- * 本段整体追加在文件末尾，便于 r7-wasm0a 抽 `hm-contract` 时整段迁走（与上面的类型同一个模块）。
- *
- * - `IpcReply<T>`：「本命令的数据形状 `T`，或失败信封 `IpcResult`」——命令体改为返回它之后，
- *   宿主侧的回包形状在编译期落到具名类型上（此前 62 条命令全是 `Result<Value, ()>`）。
- * - 四类此前渲染层手写形状的回包：竞技场轮次行、卡组战绩、原型对阵矩阵、原型库刷新
- *   报告。矩阵 / 刷新两族的结构体原在 `hm-data`（`archetypes::{db, matrix, draft, refresh}`），
- *   卡组战绩原在 `hm-data::matches::store`，竞技场参考榜条目原在 `hm-data::cloud::parse`：定义移到这里
- *   （契约只在一处），`hm-data` 经 `pub use` 保留旧路径，字段与 serde 口径逐字照搬（线上字节不变）。
- */
+/* ═══════════════ 命令数据与失败信封 ═══════════════ */
 
 /// 一条命令的回包：本命令的数据形状 `T`，或失败信封 [`IpcResult`]（越权 `forbidden`、入参非法
 /// `invalid`、存储不可用等）。
 ///
-/// 序列化 `untagged`：线上字节就是 `T` 或 `{ ok: false, error }` 本身，与改造前手拼的 `Value` 逐字节相同。
-/// 反序列化（WASM 前端）手写，见下面的 `impl Deserialize`：按声明顺序先试 `Data`——本段各 `T` 都有
-/// `IpcResult` 没有的必填字段，失败信封不会被误读成数据。泛型不导出到 TS——TS 宿主桥按数据形状声明返回
-/// 类型（失败信封只在越权 / 非法入参时出现，渲染层按 `ok === false` 兜底）。
+/// 序列化 `untagged`：直接写出 `T` 或 `{ ok: false, error }`，不加变体标签。
+/// 反序列化先尝试 `Data(T)`，失败后再尝试 `Failed(IpcResult)`；若 `T` 本身能接收失败信封的形状，
+/// 它会优先被读成 `Data`。调用方应按实际数据形状与 `ok` 字段处理结果。
 #[derive(Debug, Clone, PartialEq, Serialize)]
 #[serde(untagged)]
 pub enum IpcReply<T> {
@@ -680,9 +655,9 @@ impl<T> IpcReply<T> {
 }
 
 /// 与 `#[derive(Deserialize)] #[serde(untagged)]` 同序同义：先试 `Data(T)`、再试 `Failed(IpcResult)`，都不匹配时
-/// 报 untagged 的原文案。不用 derive 的原因（w-size 报告 §10.6 / 写法规约 W-9）：untagged 先把输入缓冲成 serde
+/// 报 untagged 的原文案。不用 derive 的原因：untagged 先把输入缓冲成 serde
 /// 内部的 `Content` 再逐变体试，WASM 前端里每个装进 `IpcReply` 的回包类型都因此多编一整份
-/// `ContentRefDeserializer` 版（94da61de 实测这一路 151.8 KB raw）；这里先整体读成 `serde_json::Value`，再按
+/// `ContentRefDeserializer` 版；这里先整体读成 `serde_json::Value`，再按
 /// `&Value` 解，与 hm-ui 的整帧 / 命令解码共用一个后端。
 ///
 /// 与 derive 版的差别只在非法输入上：同一对象里的重复键，`Content` 保留每一项（结构体报「duplicate field」），
@@ -703,7 +678,7 @@ impl<'de, T: DeserializeOwned> Deserialize<'de> for IpcReply<T> {
 
 /* ───────────── 原型对阵矩阵（`get-archetype-matrix`，原 `hm_data::archetypes::matrix` / `db`） ───────────── */
 
-/// 当前生效的原型库文件来自哪里（WP-4A：界面如实写明来源，刷新后可撤销）。
+/// 当前生效的原型库文件来自哪里（界面如实显示来源，刷新后可撤销）。
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Default, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub enum ArchetypeOrigin {
@@ -784,8 +759,7 @@ ipc_contract! {
         pub cells: Vec<MatchSummaryBucket>,
         /// 其中升级后重判的局数。
         pub backfilled: i64,
-        /// 与 `cells` 逐格对齐的展示投影（胜率 / 色阶；r10 补缺，TS `archetypeMatrix.ts` 的
-        /// `rateOf` / `fillBucketCell`）。宿主恒给。
+        /// 与 `cells` 逐格对齐的展示投影（胜率 / 色阶）。宿主恒给。
         #[serde(default, skip_serializing_if = "Option::is_none")]
         pub cell_views: Option<Vec<ArchetypeCellVM>>,
         /// 合计列的展示投影（同上）。宿主恒给。
@@ -899,7 +873,7 @@ pub struct UnknownCoreCard {
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct ArchetypeRefreshReport {
-    /// 恒 `true`（TS 生成字面量，渲染层按 `ok` 区分成功报告与失败信封）
+    /// 恒 `true`（渲染层按 `ok` 区分成功报告与失败信封）
     pub ok: bool,
     /// 候选库内容的摘要（确认时核对：界面看到的就是要写入的）。
     pub draft_id: String,
@@ -1160,7 +1134,7 @@ pub struct ArenaRunRow {
     /// 当前三选一评分（仅进行中且内存读到候选）
     #[serde(skip_serializing_if = "Option::is_none")]
     pub offer: Option<crate::types::ArenaOfferVM>,
-    // ── 竞技场页此前在渲染层现算的口径，宿主算好随行下发 ──
+    // ── 竞技场页的展示派生，由宿主计算后随行下发 ──
     /// W-L 胶囊判色：普通满 5 胜 / 地下 ≥7 胜为 `ok`，已结束且普通 ≤1 胜 / 地下 ≤3 胜为 `err`，
     /// 其余不上色（缺省）
     #[serde(skip_serializing_if = "Option::is_none")]
@@ -1270,7 +1244,7 @@ mod r7_infra_tests {
         );
     }
 
-    /// w-size §10.6：`IpcReply` 去掉 derive 的 untagged 反序列化后，各类 `T`（结构体 / `()` / `Option` / 数组 /
+    /// `IpcReply` 手写的 untagged 反序列化对各类 `T`（结构体 / `()` / `Option` / 数组 /
     /// 数值 / `Value`）对数据形状、失败信封、`{ ok: true }` 信封与各种不匹配输入的结果与改造前相同。
     #[test]
     fn ipc_reply_deserialize_matches_derived_untagged() {
@@ -1373,9 +1347,7 @@ mod r7_infra_tests {
 
 /* ═══════════════ `ipc/{data,deck,cards,archetypes,replay}.rs` 其余命令的回包 ═══════════════
  *
- * 此前这些命令回 `Result<Value, ()>`、形状只在渲染层 `types.d.ts` 手写。本段给它们具名回包类型，
- * 字段顺序、「恒写出（`null`）」与「缺省不写出」的口径逐条照抄原 `json!` / `Map::insert` / `{ ...ipcOk(), … }`
- * 的拼法——线上字节不变（下面的用例与 hm-app 各命令的用例逐字节对拍）。两种写法：
+ * 字段顺序、显式 `null` 与缺省字段由下面的类型和序列化测试约束。回包分两种形状：
  *
  * - 失败信封 `{ ok: false, error }` 本身就是本类型的一个合法值（`ok` + 可缺省 / 可空字段）：命令直接回本类型，
  *   越权信封经 `From<IpcResult>` 转（[`EncodeDeckReply`] / [`DecodeDeckReply`] / [`RestoreDataReply`] /
@@ -1519,7 +1491,7 @@ ipc_contract! {
 
 ipc_contract! {
     /// `decode-deck` 的回包：成功 `{ ok: true, error: null, format, heroes, cards, sideboards, heroClass? }`；失败
-    /// `{ ok: false, error }`（`badData` / `error` / `forbidden`）。字段顺序照抄原 `{ ...ipcOk(), … }` 手拼；成功时
+    /// `{ ok: false, error }`（`badData` / `error` / `forbidden`）。字段按声明顺序序列化；成功时
     /// 四个数组 / 数字字段恒写出（备牌区没有时是空数组），`heroClass` 只在卡库查得到首个英雄的职业时出现。
     pub struct DecodeDeckReply {
         pub ok: bool,
@@ -1607,7 +1579,7 @@ ipc_contract! {
 }
 
 // `skip_serializing_if` 的谓词：serde 要求接引用（`trivially_copy_pass_by_ref` 属 pedantic，工作区未开）。
-// 默认值不写出，让 `backup-data` 未超限、未清理时的回包与加字段前逐字节相同。
+// 未超限、未清理时不写出默认值字段。
 fn is_false(v: &bool) -> bool {
     !*v
 }
@@ -1827,7 +1799,7 @@ ipc_contract! {
 ipc_contract! {
     /// `restore-data` 的回包：预览 `{ok:true,preview}`，取消 `{ok:true}`；确认成功 `{ ok: true, restored, restarting: true }`（备份已暂存，宿主随即自动
     /// 重启换入）；失败 `{ ok: false, error }`（`empty` / `cancel` / `write` / `invalid` / `forbidden`）。`invalid`（审阅 A01）=
-    /// 备份没通过恢复前校验（损坏 / 不完整 / 与清单不配套 / 来自更新版本），什么都没改。
+    /// 备份没通过恢复前校验（损坏 / 不完整 / 与清单不配套 / 格式不受支持），什么都没改。
     pub struct RestoreDataReply {
         pub ok: bool,
         /// 仅 preview 成功时返回；此时尚未写恢复标记、不会重启。
@@ -1914,7 +1886,7 @@ impl From<IpcResult> for RestoreDataReply {
 }
 
 ipc_contract! {
-    /// `clear-matches` 的回包（M-01 / N07）：hm-data `ClearMatchesResult` 的线上形状（键序同它，路径转成字符串）。
+    /// `clear-matches` 的回包：hm-data `ClearMatchesResult` 的线上形状（键序同它，路径转成字符串）。
     /// 失败时 `error` 为 `backup` / `write` / `flush`，并带上已执行的步骤与备份路径；越权是不带 `cleared` 的
     /// `{ ok: false, error: "forbidden" }`，走 [`IpcReply::Failed`]。
     pub struct ClearMatchesReply {
@@ -2142,7 +2114,7 @@ mod w0_typed_a_tests {
         }
     }
 
-    /// 失败信封可以是本类型一个值的几种回包：成功形状与原手拼逐字节相同，越权信封经 `From<IpcResult>` 转过来
+    /// 失败信封可以是本类型一个值的几种回包：越权信封经 `From<IpcResult>` 转过来
     /// 与 `IpcResult::failure` 同字节。
     #[test]
     fn flat_replies_serialize_like_the_hand_built_json() {
@@ -2396,17 +2368,9 @@ mod w0_typed_a_tests {
     }
 }
 
-/* ═══════════════ 壳 / 设置 / 皮肤 / 桥命令的回包（w0-typed-b 追加段） ═══════════════
- *
- * hm-app `ipc/{core,shell,bridge,renderer_log}.rs` 的 26 条命令此前一律回手拼的 `Value`。
- * 已有契约类型能原样承载的直接用：`{ ok, error }` 一族回 [`IpcResult`]，设置写入回 [`IpcApplied`]，
- * 打开目录回 [`IpcOpenResult`]，`skin-export` 回 [`IpcSavedPath`]，成功时回 `null` / 裸字符串的回
- * `IpcReply<()>` / `IpcReply<Option<String>>`。本段补其余的形状：字段序、「恒写出 `null`」与「缺省
- * 不写出」逐字照抄原 `json!` / `reply::*` 写法——线上字节不变，hm-app 各命令模块的
- * `*_replies_match_the_hand_built_json` 用例把新回包与旧写法逐字节对拍。
- *
- * 成功形状里恒为 `true` 的 `ok` 在 TS 里生成字面量 `true`（同 [`DeckStatsReply`]）：失败走
- * [`IpcReply::Failed`]，渲染层按 `ok` 在「成功形状 | `{ ok: false; error: string }`」之间收窄。
+/* ═══════════════ 壳 / 设置 / 皮肤 / 桥命令的回包 ═══════════════
+ * 通用结果使用 IpcResult / IpcApplied / IpcOpenResult / IpcSavedPath；其余成功形状在此定义。
+ * 字段顺序、显式 null 与缺省字段由各类型及序列化测试约束。失败信封通过 IpcReply::Failed 返回。
  */
 
 /// `get-state` 的回包：一帧完整的 [`crate::types::AppState`]（含 `i18n` 字典）。
@@ -2418,7 +2382,7 @@ mod w0_typed_a_tests {
 /// `get_state_snapshot_is_wire_transparent_and_app_state_shaped` 用例锁住「顶层键集与 `AppState` 相同」。
 ///
 /// 读侧（WASM 前端）直接按 `IpcReply<AppState>` 反序列化（键序无关；本类型接受任意对象，读不出失败信封）。
-/// 不导出到 TS：渲染层按 `AppState` 声明 `getState()`。
+/// 渲染层按 `AppState` 解码完整状态。
 ///
 /// 例外是声明了 [`STATE_STREAM_AUDIENCE_MAIN`] 的 `get-state`：回的是子集，只有
 /// [`MAIN_PROJECTION_KEYS`] 与 `i18n`，按主窗投影读（hm-ui 的 `MainState`），不能按 `AppState` 读。
@@ -2445,8 +2409,8 @@ ipc_contract! {
 }
 
 ipc_contract! {
-    /// `recheck-log-config` 成功：当场探一次炉石进程、重跑 log.config 自检后的结论。字段序照抄原
-    /// `json!`：`ok`、`error`、`changed`、`path`、`config`。失败只有越权信封（[`IpcReply::Failed`]）。
+    /// `recheck-log-config` 成功：当场探一次炉石进程、重跑 log.config 自检后的结论。字段序为
+    /// `ok`、`error`、`changed`、`path`、`config`。失败只有越权信封（[`IpcReply::Failed`]）。
     pub struct RecheckLogConfigReply {
         /// 恒 `true`
         pub ok: bool,
@@ -2537,7 +2501,7 @@ impl RotateHttpOverlayTokenReply {
 }
 
 ipc_contract! {
-    /// `skin-pick-image` 成功：`{ ok: true, url }`（**没有** `error` 字段，与 TS 版同）；`url` 是底图复制进
+    /// `skin-pick-image` 成功：`{ ok: true, url }`（**没有** `error` 字段）；`url` 是底图复制进
     /// `userData/skins/current/` 之后的 `file://` 地址。失败（`cancel` / `badExt` / `empty` / `tooBig` /
     /// `write` / `forbidden`）走 [`IpcReply::Failed`]。
     pub struct SkinPickImageReply {
@@ -2552,7 +2516,7 @@ ipc_contract! {
     /// JSON、顶层不是对象）走 [`IpcReply::Failed`] `badData`；其余失败（`cancel` / 读文件的错误码 / `forbidden`）同样走
     /// [`IpcReply::Failed`]。
     ///
-    /// 形状对、但宿主皮肤闸（`hm_contract::skin::advanced_json_issues`，WASM 批 3 起与渲染层同一份校验）不收的文件
+    /// 形状对、但宿主皮肤闸（`hm_contract::skin::advanced_json_issues`，与渲染层共用校验）不收的文件
     /// **照样回原文**，另带 `issues`（渲染层照修前把原文填进编辑框、逐条列 `skin.issue.*` 原因、不落盘）。
     pub struct SkinImportReply {
         /// 恒 `true`
@@ -2591,9 +2555,7 @@ impl SkinImportReply {
 }
 
 ipc_contract! {
-    /// 一个用户皮肤预设的索引条目：`userData/skins/index.json` 与 `skin-preset-*` 回包共用（原
-    /// `hm-app` 的 `skin_presets::UserSkinPreset`，w0-typed-b 移入契约，`hm-app` 经 `pub use` 保留旧路径；
-    /// serde 口径逐字照搬，盘上文件与线上字节都不变）。
+    /// 一个用户皮肤预设的索引条目：`userData/skins/index.json` 与 `skin-preset-*` 回包共用。
     pub struct UserSkinPreset {
         pub id: String,
         pub name: String,
@@ -2618,7 +2580,7 @@ ipc_contract! {
 ipc_contract! {
     /// `skin-preset-save` / `skin-preset-select` 成功：选中槽位的内容加 `ok: true`（同上，先序列化再追加：
     /// `preset`、`json`、`image`、`ok`）。失败（`invalid` / `write` / `forbidden`；`skin-preset-select` 另有 `badData`：
-    /// 预设里的高级层没过宿主皮肤闸，整次不写——r10-accept-fix4 P3-1）走 [`IpcReply::Failed`]。
+    /// 预设里的高级层没过宿主皮肤闸，整次不写）走 [`IpcReply::Failed`]。
     pub struct SkinPresetSelectionReply {
         pub preset: UserSkinPreset,
         /// 槽内的皮肤 JSON
@@ -2882,15 +2844,12 @@ mod w0_typed_b_tests {
 
 /* ───────────── 状态流的每窗 Channel（`subscribe-state-stream`） ───────────── */
 /*
- * 三条状态流（`i18n` 字典 / `state-shard` 分片 / `state` 热帧）此前一律全局 `emit_str`：tauri 在**每个**
- * 有该事件 JS 监听的 webview 里把整份载荷当 JS 字面量 `eval` 一次。改为每窗一条 `tauri::ipc::Channel`
- * 之后，宿主只往订阅了的那扇窗写**原始字节**，渲染层自己解析（TS 桥 `JSON.parse`；hm-ui 在 wasm 里
- * `serde_json::from_slice`，不再先过一遍 JS 对象）。
+ * 三条状态流（`i18n` 字典 / `state-shard` 分片 / `state` 热帧）共用每窗一条 `tauri::ipc::Channel`。
+ * 宿主向订阅窗口发送原始字节，`hm-ui` 在 WASM 中解析 JSON。
  *
- * 帧格式（[`STATE_STREAM_FORMAT`] = 1）：每条消息 = 1 字节流标签（[`StreamKind::tag`]）+ 该流载荷的
- * UTF-8 JSON，载荷与事件路径的 `payload` **逐字节相同**（热帧 `{"seq":N,…}`、分片 `{键: 值}`、整本字典）。
- * 同一扇窗三条流共用一条 Channel：tauri 的 JS `Channel` 按消息 index 重排，到达顺序 = 宿主发出顺序
- * （字典 → 分片 → 热帧），事件路径的三条硬约束（顺序 / 去重 / 补发）原样成立。
+ * 帧格式（STATE_STREAM_FORMAT = 1）：1 字节流标签（StreamKind::tag）+ 该流载荷的 UTF-8 JSON。
+ * 热帧形如 {"seq":N,…}，分片形如 {键: 值}，字典为整本字典。
+ * Channel 按消息 index 重排，保持宿主发送顺序：字典 → 分片 → 热帧；流处理还须保持去重与补发约束。
  *
  * 订阅：`invoke('subscribe_state_stream', { onFrame: new __TAURI__.core.Channel() })`，回包
  * `IpcReply<StateStreamSubscribed>`。之后 `renderer-ready` 的整份补发也走这条 Channel。宿主按窗口 label
@@ -2948,7 +2907,7 @@ impl StreamKind {
     /// 全部三种，按同一次广播里的发出顺序。
     pub const ALL: [StreamKind; 3] = [StreamKind::I18n, StreamKind::Shard, StreamKind::State];
 
-    /// 消息首字节（ASCII：`i` / `h` / `s`；TS 桥 `STATE_STREAM_TAGS` 与之对拍）。
+    /// 消息首字节（ASCII：`i` / `h` / `s`）。
     #[must_use]
     pub const fn tag(self) -> u8 {
         match self {
@@ -3115,7 +3074,7 @@ mod w0_channel_tests {
         assert_eq!(decode_stream_message(&[]), None);
         assert_eq!(decode_stream_message(b"x{}"), None);
         assert_eq!(StreamKind::from_event(events::OVERLAY_HOTKEY), None);
-        // 标签是互不相同的 ASCII 字母（TS 桥按 charCode 分流）
+        // 标签是互不相同的 ASCII 字母（接收端按首字节分流）
         let tags: std::collections::BTreeSet<u8> =
             StreamKind::ALL.iter().map(|k| k.tag()).collect();
         assert_eq!(tags.len(), 3);
@@ -3199,11 +3158,9 @@ mod r14_frame_keys_tests {
 
 /* ───────────── `set-ui-mode`（普通 / 专家模式的宿主原子写） ───────────── */
 //
-// 此前「普通 / 专家」补丁由渲染层拼（`src/shared/uiMode.ts` 的 `uiModeShowPatch` / `uiModeCounterModes`，经
-// `appSettings.uiModePatch` 叠计数器待确认层），再整份 `set-setting`。批 2 起宿主在设置串行闸下读当前值、
-// 拼补丁、按到达序写（`hm-app` 的 `onboarding::ui_mode_plan` + `ipc::core::set_ui_mode`），口径与 TS 一致：
-// IR2-G-03 用户裁决「切专家一键开启全部模块、计数器 auto 抬成 always（手调的 never 保留）」，切普通回到
-// `NORMAL_MODULE_OFF` 四项关、计数器全 auto、`showSession` 不动；被改动键的旧值进「恢复上次设置」的 `mode` 快照。
+// 宿主在设置串行闸下读当前值、构造补丁并按到达顺序写入。
+// 专家模式开启全部模块，将计数器 auto 提升为 always，保留手调的 never；普通模式关闭
+// NORMAL_MODULE_OFF 四项、计数器全 auto、showSession 不动。改动键的旧值进入 mode 恢复快照。
 
 /// `set-ui-mode` 的调用处：两处写的键不同。
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Default, Serialize, Deserialize)]
@@ -3216,8 +3173,7 @@ pub enum UiModeSource {
     Settings,
 }
 
-/// 渲染层计数器表「待确认写入层」里的一格（TS `settingsCounters.pendingCounterModes`——
-/// 用户刚改了、`set-setting` 还没回流的那几格）。宿主以「落盘值 ⊕ 这一层」为底算专家补丁。
+/// 渲染层计数器表中的一格待确认写入：用户已修改，但 `set-setting` 尚未回流。宿主以「落盘值 ⊕ 这一层」为底算专家补丁。
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct CounterModeOverride {

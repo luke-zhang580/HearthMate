@@ -1,10 +1,6 @@
 //! 构筑对手面板 / 奥秘 / 墓地 / 持续物 / 场面标记的宿主口径。
 //!
-//! 此前这几块「怎么分类、怎么排、显不显示、写成什么字」全在渲染层：`src/shared/overlay/panel.ts` 的
-//! `oppHandSource` / `oppHandAged` / `oppHandTurnLabel` / `sortSecretCandidates` / `graveTotalCount` /
-//! `boardKeywordMarks` …、`src/shared/lookup.ts` 的原型 → 云端胜率查找、`overlayConstructed/opp.ts` 的头部 chip 与
-//! 提示、`overlayHud.ts` 的奥秘助手 / 墓地 / 持续物 / 入场序区块。批 4 起由宿主（`hm_core::opp_panel`）按同一套分支
-//! 判定、随帧下发。形状分两类：
+//! 分类、排序、显隐与文案由 `hm_core::opp_panel` 判定后随帧下发。形状分两类：
 //!
 //! 1. **对局态 VM 上的语义字段**：宿主 tracker 组装时就填、进 `tracker_vm` 金标。本模块只定义它们引用的枚举 / 小结构——
 //!    [`OppHandSource`](crate::opp_panel::OppHandSource) / [`OppHandTurnLabelVM`](crate::opp_panel::OppHandTurnLabelVM)（`OppHandCardVM.sourceKind` / `.turnLabel`）、[`GravePoolKey`](crate::opp_panel::GravePoolKey)
@@ -63,7 +59,7 @@ pub enum OppHandTurnKind {
 }
 
 opp_contract! {
-    /// 对手手牌的「入手回合」标签（TS `oppHandTurnLabel` 的返回值：`{ kind: 'start' } | { kind: 'turn', round }`）。
+    /// 对手手牌的入手回合标签：起手为 `{ kind: 'start' }`，其余为 `{ kind: 'turn', round }`。
     pub struct OppHandTurnLabelVM {
         /// 起手 / 某回合入手
         pub kind: OppHandTurnKind,
@@ -73,7 +69,7 @@ opp_contract! {
     }
 }
 
-/// 墓地机制池（TS `GRAVE_POOL_KEYS`，顺序即区头徽章的顺序）。
+/// 墓地机制池；枚举登记顺序即区头徽章顺序。
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Default, Serialize, Deserialize)]
 pub enum GravePoolKey {
     /// 可复活（全部阵亡随从）
@@ -173,14 +169,14 @@ opp_contract! {
         /// 奥秘助手区块：本帧有真实奥秘、或用演示数据时才有
         #[serde(default, skip_serializing_if = "Option::is_none")]
         pub secrets: Option<OppSecretsVM>,
-        /// 对手面板自己的告警：只有「推算不可靠」一条（色档 unknown，
+        /// 对手面板自己的告警：只有「推算不可靠」一条（色档 warn，
         /// `overlay.oppDeckGuessUnreliable`）——牌库推测段显示、导入了对手卡组且模型不可信时；没有时缺省
         #[serde(default, skip_serializing_if = "Option::is_none")]
         pub alerts: Option<Vec<PanelAlertVM>>,
-        /// 「整局视图可能不可信」三条告警（TS `opp.ts` `oppIngestAlerts` → `ingestAlertKeys`：本地玩家未解析 /
+        /// 「整局视图可能不可信」三条告警（本地玩家未解析 /
         /// 追赶丢事件 / 日志摄入异常，与 `DeckPanelVM.alerts` 里那三条同一份口径），已按紧要程度排好（err > warn）；
         /// 一条都没有时缺省。接不接由渲染层定（独立对手窗，或全屏层卡组面板被热键收起时接；卡组面板看得见时不重复）。
-        /// 接时排在 `alerts` 之前：这里只有 err / warn、`alerts` 只有 unknown，两段直接拼接即是告警行的全序
+        /// 接入时整局告警排在 `alerts` 之前；渲染层按此顺序拼接两段，不再次排序。
         #[serde(default, skip_serializing_if = "Option::is_none")]
         pub ingest_alerts: Option<Vec<PanelAlertVM>>,
         /// 牌库推测分节标题的键值提示：原型置信度（有才给）、「推测」的
@@ -191,7 +187,7 @@ opp_contract! {
 }
 
 opp_contract! {
-    /// 键值提示的一行（TS `setTipKv` 的 `[键, 值]`；形状同 `crate::bg_panel::BgKvRowVM`）。
+    /// 键值提示的一行；形状同 `crate::bg_panel::BgKvRowVM`。
     pub struct OppKvRowVM {
         pub key: UiText,
         pub value: UiText,
@@ -201,7 +197,7 @@ opp_contract! {
 /// 预览模式的一张演示奥秘。
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub struct DemoSecret {
-    /// 卡牌 id（已有 CORE 复刻，不新造 id；TS `DEMO_SECRET_IDS`）
+    /// 卡牌 id（已有 CORE 复刻，不新造 id）
     pub card_id: &'static str,
     /// 名字的文案键
     pub name_key: &'static str,
@@ -232,7 +228,7 @@ pub const DEMO_SECRETS: [DemoSecret; 3] = [
     },
 ];
 
-/// 演示数据里「对手在场奥秘数」（TS `demoSecrets().count`）。
+/// 演示数据中的对手在场奥秘数。
 pub const DEMO_SECRET_COUNT: i64 = 1;
 
 #[cfg(test)]
@@ -260,7 +256,7 @@ mod tests {
         }
     }
 
-    /// 起手标签不写 `round`；某回合入手写 `{ kind: 'turn', round }`（TS 返回值的两种形态）。
+    /// 起手标签不写 `round`；某回合入手写 `{ kind: 'turn', round }`。
     #[test]
     fn turn_label_shapes() {
         let start = serde_json::to_value(OppHandTurnLabelVM::default()).expect("序列化");
@@ -275,7 +271,7 @@ mod tests {
         assert_eq!(back, turn);
     }
 
-    /// r14 追加的三项（`alerts` / `ingestAlerts` / `guessTip`）都可缺省：缺省不写出、缺键读回缺省；
+    /// 三项（`alerts` / `ingestAlerts` / `guessTip`）都可缺省：缺省不写出、缺键读回缺省；
     /// 有值时线上键名与形状同 `DeckPanelVM.alerts` / `setTipKv` 的 `[键, 值]`，往返不变。
     #[test]
     fn r14_alert_and_tip_fields_are_optional() {
@@ -316,7 +312,7 @@ mod tests {
         assert_eq!(back, vm);
     }
 
-    /// 演示表照 TS `demoSecrets`：三张同费 3，前两张仍可能、第三张已排除；id 是 `DEMO_SECRET_IDS` 的顺序。
+    /// 演示表：三张同费 3，前两张仍可能、第三张已排除；id 是 `DEMO_SECRET_IDS` 的顺序。
     #[test]
     fn demo_secrets_match_ts_demo() {
         let ids: Vec<&str> = DEMO_SECRETS.iter().map(|d| d.card_id).collect();

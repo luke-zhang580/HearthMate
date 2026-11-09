@@ -1,12 +1,8 @@
 //! 悬浮层战棋面板的渲染契约：`AppState.bgPanel` 与置顶命令
 //! `bg-pin` 的入参 / 回包。
 //!
-//! 此前战棋面板「环境行出不出、商店哪几张补三连 / 命中置顶、英雄血量与云端场均怎么写、对手那一列取谁的盘面、随从池
-//! 种族 chips 怎么排、今日战棋看哪个桶、名次分布怎么摘要、饰品 / 黑暗赠礼候选的云端与本机两栏怎么写」
-//! 全在渲染层，
-//! 本局置顶还存在渲染层的模块内存里（全屏层与独立战棋窗各一份）。批 5 起由宿主（`hm_core::bg::panel`）按同一口径判定、
-//! 随帧下发 [`BgPanelVM`](crate::bg_panel::BgPanelVM)（只发悬浮层类窗口）；本局置顶挪进宿主（战棋会话），读写经类型化命令 `bg-pin`
-//! （[`BgPinRequest`](crate::bg_panel::BgPinRequest) / [`BgPinReply`](crate::bg_panel::BgPinReply)）。
+//! 战棋面板派生由 `hm_core::bg::panel` 计算，随帧发给悬浮层类窗口。
+//! 本局置顶由宿主战棋会话保存，通过 `bg-pin` 命令读写。
 //!
 //! # 与 `BgVM` / `BgPoolVM` 的分工
 //!
@@ -28,7 +24,7 @@ use crate::bg::{BgBoardSnapVM, BgOfferKind, BgPoolMinionVM, SessionBgBucket};
 use crate::deck_panel::PanelAlertVM;
 use crate::presentation::UiText;
 
-/// 本模块结构体共用的 derive 组合（同 `types.rs` 的 `contract!`：`Option` 字段导出为 TS 可选字段）。
+/// 本模块结构体共用的 derive 组合与 camelCase 序列化命名；可选字段是否省略由字段属性决定。
 macro_rules! bg_panel_contract {
     ($(#[$meta:meta])* pub struct $name:ident { $($body:tt)* }) => {
         $(#[$meta])*
@@ -40,7 +36,7 @@ macro_rules! bg_panel_contract {
 
 /* ───────────────────────────── 枚举 ───────────────────────────── */
 
-/// 置顶的一类（TS `'minion' | 'race'`）；商店 chip 的置顶命中也用它（随从本身被置顶 / 它的种族被置顶）。
+/// 置顶类型，线上字面量为 `minion` / `race`；商店 chip 的置顶命中也用它（随从本身被置顶 / 它的种族被置顶）。
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Default, Serialize, Deserialize)]
 pub enum BgPinKind {
     #[default]
@@ -175,7 +171,7 @@ bg_panel_contract! {
 }
 
 bg_panel_contract! {
-    /// 商店里的一张（TS `renderBgEnvRow` 商店段；与 `bg.shop` 逐下标对齐）。
+    /// 商店中的一张，与 `bg.shop` 按下标对齐。
     pub struct BgShopChipVM {
         pub card_id: String,
         pub name: String,
@@ -226,7 +222,7 @@ bg_panel_contract! {
 /* ───────────────────────────── 候选（英雄 / 饰品 / 黑暗赠礼） ───────────────────────────── */
 
 bg_panel_contract! {
-    /// 选人阶段候选的一行（TS `renderBgHeroPicks`；与 `bg.heroPicks` 逐下标对齐）。
+    /// 选人阶段候选的一行，与 `bg.heroPicks` 按下标对齐。
     pub struct BgHeroPickRowVM {
         pub hero_card_id: String,
         pub name: String,
@@ -236,7 +232,7 @@ bg_panel_contract! {
 }
 
 bg_panel_contract! {
-    /// 饰品 / 黑暗赠礼候选的一行（TS `renderBgOffer`；与 `bg.offer.candidates` 逐下标对齐）。
+    /// 饰品 / 黑暗赠礼候选的一行，与 `bg.offer.candidates` 按下标对齐。
     pub struct BgOfferRowVM {
         pub card_id: String,
         /// 名字，同时是悬停全文（黑暗赠礼：`名字 · 礼品名`，没有礼品名时只写名字）
@@ -303,7 +299,7 @@ bg_panel_contract! {
 }
 
 bg_panel_contract! {
-    /// 悬停展开的交手阵容（TS 英雄行的 `.bg-last-board`）：既没有 `lastBoard` 也没有 `boards` 时缺省。
+    /// 悬停展开的交手阵容（英雄行的 `.bg-last-board`）：既没有 `lastBoard` 也没有 `boards` 时缺省。
     pub struct BgHeroBoardVM {
         /// 最新一次阵容：缺省 = 画 `lastBoard`；有值 = 画 `boards[latest]`（lastBoard 为空时取回合最大的那份）
         #[serde(skip_serializing_if = "Option::is_none")]
@@ -316,7 +312,7 @@ bg_panel_contract! {
 }
 
 bg_panel_contract! {
-    /// 英雄列表一行的派生（TS `renderBgMain` 英雄行段；与 `bg.heroes` 逐下标对齐）。
+    /// 英雄列表一行的派生，与 `bg.heroes` 按下标对齐。
     pub struct BgHeroRowVM {
         pub hero_card_id: String,
         /// 名次 tile；名次未解析时缺省（不建 tile）
@@ -365,7 +361,7 @@ bg_panel_contract! {
 }
 
 bg_panel_contract! {
-    /// 今日战棋的一项（TS `bgSessionBits` 的一项）：行内 `fmt(labelKey, {n: value})`；键值表的键 = 文案模板去掉 `{n}` 与尾部 `×`。
+    /// 今日战棋的一项：行内 `fmt(labelKey, {n: value})`；键值表的键 = 文案模板去掉 `{n}` 与尾部 `×`。
     ///
     /// 四项的 `labelKey` 都是带 `{n}` 的行内短句，渲染层一律把短句裁剪成键值表的键（卡组面板「今日」胶囊的
     /// [`crate::deck_panel::SessionPillRowVM`] 要靠 `labelTemplate` 区分，这里不需要）。
@@ -394,7 +390,7 @@ bg_panel_contract! {
 /* ───────────────────────────── 随从池 ───────────────────────────── */
 
 bg_panel_contract! {
-    /// 随从池「已置顶」分组的一行（TS `bgPoolPinnedMinions`：按置顶顺序，本局池里没有的跳过）。
+    /// 随从池「已置顶」分组的一行：按置顶顺序列出，本局池中没有的跳过。
     pub struct BgPoolPinnedVM {
         /// 该随从所在的酒馆等级（行的宝石）
         pub tier: i64,
@@ -455,7 +451,7 @@ bg_panel_contract! {
         pub pool: Option<BgPoolPanelVM>,
         /// 告警行：「整局视图可能不可信」三条——本地玩家未解析（err）/
         /// 追赶丢事件（warn）/ 日志摄入异常（err），口径与卡组面板告警行的同名三条单源（`ingestAlertKeys`），已按紧要程度排好
-        ///（渲染层同卡组面板：上行第一条、其余计入「+n」）；一条都没有时缺省 = 收起告警行（r13 追加）
+        ///（渲染层同卡组面板：上行第一条、其余计入「+n」）；一条都没有时缺省 = 收起告警行
         #[serde(default, skip_serializing_if = "Option::is_none")]
         pub alerts: Option<Vec<PanelAlertVM>>,
     }
@@ -494,7 +490,7 @@ bg_panel_contract! {
 
 /* ───────────────────────────── 随从池筛选（`hm-ui` 直接调） ───────────────────────────── */
 
-/// 随从池筛选的生效种族（TS `bgPoolSelectedRace` + CR-20 回落）：没选 / 选了「全部」（`ALL`）/ 选中的种族不在本局池里
+/// 随从池筛选的生效种族：没选 / 选了「全部」（`ALL`）/ 选中的种族不在本局池里
 /// （轮空：筛选跨局保留，上局选的种族这局可能没有）都回 `None`，即「全部」。
 #[must_use]
 pub fn bg_pool_effective_race<'a>(
@@ -508,7 +504,7 @@ pub fn bg_pool_effective_race<'a>(
         .then_some(race)
 }
 
-/// 一只随从是否留在当前筛选里：`None`（全部）恒留；否则按种族原名精确比对（不归一，同 TS）。
+/// 一只随从是否留在当前筛选里：`None`（全部）恒留；否则按种族原名精确比对（不归一）。
 #[must_use]
 pub fn bg_pool_race_matches(minion: &BgPoolMinionVM, race: Option<&str>) -> bool {
     race.is_none_or(|r| minion.races.iter().any(|x| x.as_str() == r))
@@ -527,7 +523,7 @@ mod tests {
         }
     }
 
-    /// overlayBgPoolDom「CR-20：上局选中的种族在新局轮空时回落『全部』」与对照用例的口径：选中的种族本局仍在时保持。
+    /// 已选种族仍在本局列表时保持，失效时回落全部；无选择和 `ALL` 同样表示全部。
     #[test]
     fn effective_race_falls_back_to_all_when_absent() {
         let races = [chip("BEAST"), chip("DEMON")];
@@ -554,7 +550,7 @@ mod tests {
         );
     }
 
-    /// 线上字面量：枚举与 TS 渲染层读的字符串一致；可选字段缺省不写出；入参缺 `op` 不成立。
+    /// 线上字面量：枚举使用约定字符串；可选字段缺省不写出；入参缺 `op` 不成立。
     #[test]
     fn wire_literals_and_request_shape() {
         assert_eq!(

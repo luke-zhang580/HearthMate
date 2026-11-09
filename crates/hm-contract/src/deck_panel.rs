@@ -1,9 +1,6 @@
 //! 悬浮层构筑·卡组面板的渲染契约。
 //!
-//! 此前卡组面板「这一格写几成概率、悬停写哪条胜率与来源、哪一行与对手联动、抽光的行灰显还是收起、牌库顶 / 底
-//! 已知牌与手牌右端写什么、告警行与底栏『今日』『思考』两枚胶囊写什么」全在渲染层算
-//! （`src/shared/overlay/prob.ts`、`overlayConstructed/{deck,deckKnown}.ts`、`overlayMath.ts` 的 `metaOf` 多键回查、
-//! `overlayHud.ts` 的底栏段）。批 4 起由宿主（`hm_core::deck_panel`）按同一套口径算好随帧下发：
+//! 概率、胜率与来源、行联动、灰显与收起、已知牌位置文案及底栏派生由 `hm_core::deck_panel` 计算：
 //!
 //! - 对局态的逐行事实挂在既有结构体末尾（`CardVM.drawOdds` / `.meta` / `.linked` / `.hidden` / `.depleted`、
 //!   `DeckVM.linkKeys` / `.oddsColumn` / `.metaNotes`、`DeckKnownCardVM.sourceText` / `.positionText`），进 `tracker_vm` 金标；
@@ -69,9 +66,8 @@ pub enum MetaNoteKind {
 
 deck_panel_contract! {
     /// 一行的 meta 胜率（`CardVM.meta`）：宿主按 `cardIdLookupKeys` 多键回查 `metaStats` / `metaStatsSources` 的结论
-    ///（TS `overlayMath.ts` 的 `metaOf` / `metaSourceOf` + `deck.ts` 的 `deckRowPct` 胜率段）。
     ///
-    /// 悬停挂在 pct 格上，所以只在概率列开着、且这张牌有胜率时给（列不在时 TS 也看不到这一行；竞技场表外 / 样本不足
+    /// 悬停挂在 pct 格上，所以只在概率列开着、且这张牌有胜率时给（列隐藏时没有对应悬停入口；竞技场表外 / 样本不足
     /// 的牌没有胜率）。渲染：`line`，`note` 有值时换行接 `DeckVM.metaNotes` 里的那条，`sampleN` 有值时再接 ` · ` +
     /// `meta.sampleN`（`{n}` = 样本数）；整行接在概率行之后。
     pub struct CardMetaVM {
@@ -102,7 +98,7 @@ deck_panel_contract! {
 }
 
 deck_panel_contract! {
-    /// 卡组面板告警行的一条（`DeckPanelVM.alerts` 的元素，TS `deck.ts` 的 `buildDeckAlerts`）。
+    /// 卡组面板告警行的一条，即 `DeckPanelVM.alerts` 的元素。
     pub struct PanelAlertVM {
         /// 六态里的色档（卡组面板只出 `err` / `warn` / `unknown`）
         pub tone: StatusTone,
@@ -119,7 +115,7 @@ deck_panel_contract! {
         /// 键的文案键
         pub label_key: String,
         /// 键文案是带 `{n}` 占位的行内短句（`session.bgAvg` 一类）：渲染时去掉 `{n}` 与句尾的 `×` 再修剪
-        ///（TS `overlayHud.ts` 的 `tLabel`，复用既有文案键、不另开「键」用的文案）；缺省按 `t(labelKey)`
+        ///（复用既有文案键，不另设专用键名文案）；缺省按 `t(labelKey)`
         #[serde(skip_serializing_if = "Option::is_none")]
         pub label_template: Option<bool>,
         /// 值（宿主已格式化：名次 / 次数原样，率为整数百分比，段位差带正号）
@@ -128,7 +124,7 @@ deck_panel_contract! {
 }
 
 deck_panel_contract! {
-    /// 底栏「今日」胶囊（`DeckPanelVM.session`，TS `overlayHud.ts` 的 `sessionFootPill`）。
+    /// 底栏「今日」胶囊，即 `DeckPanelVM.session`。
     pub struct SessionPillVM {
         /// 面文案：有非战棋局（或一局没打）写 `session.today`（W-L 只数非战棋）；当天只打了战棋写
         /// `session.todayBg` / `session.todayDuo`（场均一位小数、前四 / 前二率整数百分比）；缺哪项就换成不带它的
@@ -153,8 +149,8 @@ deck_panel_contract! {
         /// 底栏思考时间胶囊（`counter.think`，`{my}` / `{opp}` 为 `m:ss`）；设置关掉、局外无结算或局外双 0 时不给
         #[serde(skip_serializing_if = "Option::is_none")]
         pub think: Option<UiText>,
-        /// 回合行的「回合 N」（TS `deck.ts` `renderTurnLine` 的 `turn` 档：`overlay.turn`，`{n}` = 游戏回合，日志
-        /// TURN 半回合已折算）：没有结算结果、对局中且 TURN > 0 时才给（TS `turnLineMode` 为 `turn`）；结算态与局外缺省
+        /// 回合行的「回合 N」（`overlay.turn`，`{n}` = 游戏回合，日志
+        /// TURN 半回合已折算）：没有结算结果、对局中且 TURN > 0 时才给；结算态与局外缺省
         #[serde(default, skip_serializing_if = "Option::is_none")]
         pub turn_no: Option<UiText>,
     }
@@ -192,7 +188,7 @@ mod tests {
         assert_eq!(v["labelTemplate"], true);
         let back: SessionPillRowVM = serde_json::from_value(v).expect("反序列化");
         assert_eq!(back, row);
-        // r14 追加的 turnNo：缺省不写出（上面 `{ alerts: [] }` 已锁），有值时往返不变
+        // turnNo：缺省不写出（上面 `{ alerts: [] }` 已锁），有值时往返不变
         let panel = DeckPanelVM {
             turn_no: Some(UiText::key("overlay.turn")),
             ..DeckPanelVM::default()

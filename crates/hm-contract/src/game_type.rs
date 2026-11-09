@@ -1,23 +1,12 @@
 //! 对局类型（炉石 `GameType` 枚举名，如 `GT_RANKED`）、赛制（`FormatType` 枚举名，如 `FT_STANDARD`）与判定谓词。
 //!
-//! 对局记录、VM 与设置里的 `gameType` / `formatType` 字段**仍是字符串**（与既有
-//! `matches.json` 逐字节一致，序列化形态不变）；这里把下表各处的 `"GT_*"` / `"FT_*"` 字面量
-//! 与「是不是战棋」这类判断收成一份。纯函数、无 IO：宿主经 `hm_core::game_type` 重导出，`hm-ui` 直接调。
-//! 下表之外还有按 `FT_*` 字面量比较或换算的地方没并进来：`hm-data/cloud/parse.rs`（`FT_WILD`）、
-//! `hm-data/matches/store.rs`（`FT_UNKNOWN`）、`hm-app/ipc/data.rs`（赛制 → 卡组码格式号）、
-//! `hm-app/stores.rs` 的 `constructed_input_for_record`（卡组码格式号 → `FT_WILD` / `FT_STANDARD`）、
-//! `hm-ui/pages/matches/detail.rs`（滤掉 `FT_UNKNOWN`）。
+//! 对局记录、VM 与设置中的 `gameType` / `formatType` 仍按字符串序列化，保持持久化记录的字段形态。
+//! 本模块提供纯函数，无 IO；宿主与 `hm-ui` 共用类型名、赛制名与以下模式判定。
 //!
-//! 下表路径都相对 `crates/`、省去 `src/`。
-//!
-//! | 判定 | 口径 | 原先的副本 |
-//! | --- | --- | --- |
-//! | [`is_battlegrounds_type`](crate::game_type::is_battlegrounds_type) | `GT_BATTLEGROUNDS` 前缀（单人 / 双人 / 好友 / 未来变体） | `hm-core/{log/power,bg/session,tracker/model}.rs`、`hm-data/matches/record.rs`、`hm-ui/pages/matches/store.rs::is_bg_type`，外加 `hm-data/matches/pending.rs` / `hm-data/cloud/{orchestrate,parse}.rs` 内联 |
-//! | [`is_battlegrounds_duo`](crate::game_type::is_battlegrounds_duo) | 含 `BATTLEGROUNDS_DUO` | `hm-core/bg/session.rs::bg_is_duo`、`hm-ui/pages/matches/store.rs::is_duo_type`，外加 `hm-core/tracker/{mod,constructed}.rs` 内联 |
-//! | [`is_arena_type`](crate::game_type::is_arena_type) | `GT_ARENA` / `GT_UNDERGROUND_ARENA` | `hm-core/tracker/{mod,constructed}.rs`、`hm-data/{arena/runs,cloud/parse}.rs`、`hm-ui/app/mod.rs::is_arena_game_type` |
-//! | [`is_mercenaries_type`](crate::game_type::is_mercenaries_type) | `GT_MERCENARIES` 前缀 | `hm-core/tracker/model.rs` |
-//! | [`is_deckless_type`](crate::game_type::is_deckless_type) | 战棋全部变体 + 佣兵（不用玩家构筑卡组的模式） | 新增 |
-//! | [`FormatType`](crate::game_type::FormatType) | `FT_*` 字面量 | `hm-core/tracker/secrets.rs`、`hm-data/matches/{view,pending}.rs` 内联 |
+//! - 战棋类型匹配 `GT_BATTLEGROUNDS` 前缀，包含单人、双人、好友及未来变体。
+//! - 双人战棋按是否包含 `BATTLEGROUNDS_DUO` 判定。
+//! - 竞技场只匹配 `GT_ARENA` / `GT_UNDERGROUND_ARENA`；佣兵匹配 `GT_MERCENARIES` 前缀。
+//! - 无玩家构筑卡组的模式包括战棋全部变体与佣兵。
 
 /// 代码里按名字判断过的对局类型（其余取值原样留在字符串里，不强制归类）。
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]

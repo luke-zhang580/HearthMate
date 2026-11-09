@@ -246,7 +246,7 @@ fn tone_of_color(value: &str) -> SkinTone {
     }
 }
 
-/// 薄叠加层不经 JS 注入，取 tokens.css A / B 段的静态值（四个数）。
+/// 测试对比度模型使用的卡片、激活态与输入框薄叠加层色值。
 struct Thin {
     card: &'static str,
     active: &'static str,
