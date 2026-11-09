@@ -2,7 +2,7 @@
 //!
 //! 留在 hm-app 的只有碰宿主的部分：
 //! - [`parse_meta_decks_query`]：调 `hm_data::cloud::meta_decks::normalize_meta_format`（hm-domain 不依赖 hm-data）；
-//! - [`parse_payload`]：按契约类型严格读入参，读不进时记日志（hm-domain 不依赖 tracing）。
+//! - `parse_payload`：按契约类型严格读入参，读不进时记日志（hm-domain 不依赖 tracing）。
 //!
 //! 卡面外联限流（`RateLimiter` 本体在 [`crate::renderer_log_gate`]，缺省窗口是
 //! [`hm_domain::ipc_validate::CARD_DETAILS_FETCH_WINDOW_MS`] / [`hm_domain::ipc_validate::CARD_DETAILS_FETCH_MAX`]）

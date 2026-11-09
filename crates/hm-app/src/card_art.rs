@@ -638,7 +638,7 @@ mod tests {
         assert!(rl.allow(1100), "第一次已滑出窗口");
     }
 
-    /// 卡面外联缺省窗口：`CardArtLimiter::default()` 取下沉后的 `CARD_DETAILS_FETCH_*`。
+    /// 卡面外联缺省窗口：`CardArtLimiter::default()` 取 `hm_domain::ipc_validate` 的 `CARD_DETAILS_FETCH_*`。
     #[test]
     fn card_art_limiter_default_uses_card_details_window() {
         let limiter = CardArtLimiter::default();

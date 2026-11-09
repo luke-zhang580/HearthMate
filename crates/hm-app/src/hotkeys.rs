@@ -8,7 +8,7 @@
 //!
 //! # 本应用内的重复组合
 //!
-//! 注册前按**解析后的组合**去重（[`hotkey_plan`]：修饰键顺序 / 大小写不同也算同一组合）：先出现的
+//! 注册前按**解析后的组合**去重（`hotkey_plan`：修饰键顺序 / 大小写不同也算同一组合）：先出现的
 //! 那一项（顺序 = 整层开关在前，其余按 [`OVERLAY_HOTKEY_BINDINGS`]）照常注册，后出现的不再去注册，
 //! 记 `reason: duplicate` + `conflictsWith: <先占用的设置键>`。此前后一项照样去注册、撞上自家的注册，
 //! 状态页说「可能被其它程序占用」，用户去找别的程序。出厂不设任何全局热键（七个键的出厂值都是空串）。
@@ -21,10 +21,10 @@
 //! 命令线程上 `unregister_all`：改热键的那一刻用户按下任一已注册热键 → 主线程等锁、命令线程等主线程
 //! → 整个应用永久卡死；托盘退出的收尾（`app::shutdown`）走的是同一条路径。
 //!
-//! 现在注册 / 注销**一律在主线程上执行**（[`schedule_apply`] / [`schedule_clear`] →
-//! [`HotkeyBackend::run_on_main`]；已在主线程上时就地执行，boot 那一次也一样）：主线程上插件宏
+//! 现在注册 / 注销**一律在主线程上执行**（`schedule_apply` / `schedule_clear` →
+//! `HotkeyBackend::run_on_main`；已在主线程上时就地执行，boot 那一次也一样）：主线程上插件宏
 //! 就地执行，没有跨线程等待，`WM_HOTKEY` 只能排在整段之前或之后。命令线程只算「要注册的清单」
-//! （[`hotkey_plan`]）；注销也不再调插件的全量注销，逐个注销上一轮登记过的键（[`HotkeyRegistry`]）。
+//! （`hotkey_plan`）；注销也不再调插件的全量注销，逐个注销上一轮登记过的键（[`HotkeyRegistry`]）。
 //!
 //! 热键回调本身在主线程上：回调体只做投递（`spawn_blocking`），写设置 / 读卡组库 /
 //! 等待引擎命令回复都在阻塞池里，事件循环不跟着停；回调入口经 [`crate::supervise::guard_main`] 兜住 panic。
@@ -34,10 +34,10 @@
 //! 设置值用 `tauri-plugin-global-shortcut` 的写法（解析器是 `global-hotkey 0.8` 的 `Shortcut: FromStr`，如
 //! `Alt+H` / `CommandOrControl+Shift+O`；回车只认 `Enter`，不认 `Return`）。注册前与设置净化都先过
 //! [`hm_domain::policy::normalize_hotkey_accel`]（去首尾空白）。解析不了的串（[`parse_accelerator`] 回 `None`）不去
-//! 注册、记成这一行的注册失败（[`hotkey_plan`]），不让一个手改坏的设置值把整组热键带崩。
+//! 注册、记成这一行的注册失败（`hotkey_plan`），不让一个手改坏的设置值把整组热键带崩。
 //!
 //! 归一与「是不是同一个组合」的口径单源在 `hm_contract::hotkey`：设置页
-//! 捕获器（`hm-ui`）产出的加速键、本应用内重复的就地提示与这里注册前的去重（[`hotkey_plan`]）
+//! 捕获器（`hm-ui`）产出的加速键、本应用内重复的就地提示与这里注册前的去重（`hotkey_plan`）
 //! 是同一套规则——`tests::contract_parser_agrees_with_global_hotkey` 逐项对拍 `hm_contract::hotkey::parse_accel` 与
 //! global-hotkey 的解析结论，`tests::capture_table_matches_capture_main_keys` 锁住捕获器主键表与下面的
 //! `CAPTURE_MAIN_KEYS` 双向一致。

@@ -9,7 +9,7 @@ pub const AUTOSTART_ENTRY_NAME: &str = "HearthMate";
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum AutoLaunchSource {
     /// 每次启动的例行对账：只修 Run 值（缺失 / 不带引号 / 路径过期），**不动**用户在任务管理器
-    /// 「启动应用」里设的「已禁用」（Electron 版的 `autoLaunchNeedsWrite` 同样不看 StartupApproved）
+    /// 「启动应用」里设的「已禁用」
     Boot,
     /// 用户在设置页主动改了「开机自启」：打开时连同 StartupApproved 一起置回启用
     UserToggle,
@@ -34,7 +34,7 @@ pub fn apply_auto_launch_user_toggle(app: &AppHandle) -> Result<(), AutoLaunchEr
     auto_launch_user_toggle(|source| apply_auto_launch(app, source)).map_err(AutoLaunchError)
 }
 
-/// 两个入口各自定死来源（A10：替掉钉 `boot` 与 `ipc::core` 实参的源码锁）：调用方不再传
+/// 两个入口各自定死来源：调用方不传
 /// [`AutoLaunchSource`]，入口与来源的对应（接上真判定）由单测按行为断言。
 pub(super) fn auto_launch_on_boot<T>(apply: impl FnOnce(AutoLaunchSource) -> T) -> T {
     apply(AutoLaunchSource::Boot)
@@ -163,8 +163,7 @@ pub enum WindowsAutostartPlan {
 /// 旧路径都会被改写。要开却没有可用命令（exe 路径不合规）时不写半截值。
 ///
 /// 任务管理器里的「已禁用」：启动期对账（[`AutoLaunchSource::Boot`]）只修 Run 值、
-/// 不碰 StartupApproved——用户在任务管理器里禁用之后，下一次手动打开应用不会把它静默改回「已启用」
-/// （旧实现按插件 `is_enabled()` 口径视为未启用、每次启动都重新启用，相对 Electron 版回归）；
+/// 不碰 StartupApproved——用户在任务管理器里禁用之后，下一次手动打开应用不会把它静默改回「已启用」；
 /// 只有用户在设置页主动打开自启（[`AutoLaunchSource::UserToggle`]）才一并置回启用。
 #[must_use]
 pub fn windows_autostart_plan(

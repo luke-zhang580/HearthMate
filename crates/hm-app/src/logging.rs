@@ -318,8 +318,8 @@ fn device_prefix_len(text: &str, at: usize) -> (usize, bool) {
 /// 与通用的 `X:\Users\<名>` / `/home/<名>` / `/Users/<名>`（覆盖别的账户、别的机器的路径）。
 /// 不在主目录下的绝对路径（如 `D:\Games\Hearthstone`）保留——安装目录是排查要看的。
 ///
-/// 全角标点 / 汉字紧贴的路径（[`path_start_ok`]）与 `\\?\`、`\\?\UNC\` 前缀
-/// （[`device_prefix_len`]，前缀原样保留）同样替换。
+/// 全角标点 / 汉字紧贴的路径（`path_start_ok`）与 `\\?\`、`\\?\UNC\` 前缀
+/// （`device_prefix_len`，前缀原样保留）同样替换。
 #[must_use]
 pub fn redact_home_paths(text: &str, homes: &[String]) -> String {
     let bytes = text.as_bytes();

@@ -19,7 +19,7 @@
 //! - 传输经 [`TokenHttp`]：生产是 [`ReqwestTokenHttp`]（代理口径与取数客户端一致，见
 //!   [`crate::stores::build_raw_http_client`]；与 `hm_data::net::HttpClient` 不同，**4xx 的响应体也读回来**——Twitch 的
 //!   「等待授权 / 过期 / 拒绝」都是 400 + JSON 体）；单测用脚本桩；
-//! - 宿主读写经 [`AuthStore`]：生产是 [`AppAuthStore`]（设置写走 [`crate::context::write_host_settings`]，续期记录走集成密钥库）。
+//! - 宿主读写经 [`AuthStore`]：生产是 [`AppAuthStore`]（设置写走 `crate::context::write_host_settings`，续期记录走集成密钥库）。
 //!
 //! # 手工令牌优先
 //!
@@ -291,7 +291,7 @@ pub enum PollOutcome {
     Pending,
     /// 轮询太快（`slow_down` / 429）：间隔加 5 s
     SlowDown,
-    /// 连不上 / 5xx：照原间隔再试（连续 [`MAX_TRANSIENT_FAILURES`] 次放弃）
+    /// 连不上 / 5xx：照原间隔再试（连续 `MAX_TRANSIENT_FAILURES` 次放弃）
     Transient,
     /// 设备码过期
     Expired,
@@ -1029,7 +1029,7 @@ impl RefreshStep {
 }
 
 /// 续期一拍：持闸读记录与令牌 → 决策 → **放闸**发续期请求（至多 15 s，期间「断开」/ 授权落盘不被卡住）→ 再取闸核对令牌与
-/// 记录都没变（[`unchanged_since`]）→ 存回或作废（单次有效的 refresh token 换到就先存）。
+/// 记录都没变（`unchanged_since`）→ 存回或作废（单次有效的 refresh token 换到就先存）。
 pub fn refresh_once(client_id: &str, http: &dyn TokenHttp, store: &dyn AuthStore) -> RefreshStep {
     let (raw, oauth, record) = {
         let _gate = store_gate();
@@ -1159,7 +1159,7 @@ pub fn disconnect_with(store: &dyn AuthStore) -> Result<(), IpcErrorCode> {
 /// 进程内唯一的流程槽。
 static FLOW: AuthFlow = AuthFlow::new();
 
-/// [`AuthStore`] 的生产实现：设置走 [`crate::context::write_host_settings`]（副作用经命令面注册的执行器），续期记录走集成密钥库
+/// [`AuthStore`] 的生产实现：设置走 `crate::context::write_host_settings`（副作用经命令面注册的执行器），续期记录走集成密钥库
 /// （[`super::host::IntegrationsState::secrets`]）。**只在非主线程用**（设置副作用会同步等主线程）。
 #[derive(Debug, Clone)]
 pub struct AppAuthStore {

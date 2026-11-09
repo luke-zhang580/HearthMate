@@ -1,6 +1,6 @@
 //! 启动顺序、状态装配、广播与退出清理。
 //!
-//! # 启动顺序（与 TS 逐步对应，顺序不能乱）
+//! # 启动顺序与依赖
 //!
 //! 第一阶段（[`boot`]，在 `setup()` 里）：
 //!
@@ -12,7 +12,7 @@
 //!
 //! 第二阶段（[`boot_runtime`]，在 `RunEvent::Ready` 上，事件循环已经在跑）：
 //!
-//! 6. 悬浮层（按 `overlayShouldShow` 建）与独立面板
+//! 6. 按悬浮层显隐策略建立窗口与独立面板
 //! 7. 常驻服务：跟窗采样 / 穿透轮询 / 剪贴板 / 进程探测 / 更新检查
 //!
 //! 为什么要分两段见 [`boot_runtime`] 的文档。`--smoke` 时第二阶段整段不跑。
@@ -87,13 +87,12 @@ struct TauriReady<'a> {
 
 /* ─────────────────── 引擎 → 存储的落库链 ─────────────────── */
 
-// 落库编排（drain_engine / deliver_drain / flush_drains / 今日战绩回喂）在 `crate::drain`（WP-2C 切法 B1），
-// 与持久化线程同住（W3 收尾：调用方已直引 `crate::drain`，这里只是本模块自用的 `use`）。持久化线程的装配与 C8 通知要碰窗口 / 系统通知
-// （L3 服务），属启动装配，留在本模块。
+// 落库编排（drain_engine / deliver_drain / flush_drains / 今日战绩回喂）由 `crate::drain` 负责。
+// 本模块装配持久化线程与「对局没存上」系统通知；下面的导入供装配代码使用。
 use crate::drain::sync_session_rows;
 use crate::drain::{deliver_drain, drain_engine, flush_drains};
 
-/// C8：「对局没存上」系统通知的本次运行状态。`seen` 归持久化线程的 `after` 回调独占；`last_sent` 与发通知的
+/// 「对局没存上」系统通知的本次运行状态。`seen` 归持久化线程的 `after` 回调独占；`last_sent` 与发通知的
 /// 阻塞任务共享（上一条真正发出的时刻，epoch ms；0 = 本次运行还没发过）。
 #[derive(Debug, Default)]
 struct LostMatchNotice {
@@ -113,7 +112,7 @@ pub struct AutoLaunchError(hm_contract::types::HostErrorVM);
 
 pub use crate::engine_host::{EngineFrameInput, EngineHsInput};
 
-/// 帧的壳层侧输入（S5：`Ctx` 锁内只抄这些，对局快照与序列化都在锁外）。
+/// 帧的壳层侧输入；壳层字段在锁内采集，对局快照读取与序列化在壳层锁外。
 #[derive(Debug)]
 pub struct ShellFrameInput {
     /// 主播模式的脱敏文案（对手 / 对手 {n}）；`None` = 不脱敏
@@ -132,8 +131,8 @@ pub struct ShellFrameInput {
     overlay_flags: hm_core::overlay_vm::OverlayFlags,
 }
 
-/// 悬浮层阶段机读的设置开关（`Ctx` 锁内抄，微秒级）。键名与 TS 渲染层读的 `state.settings.*` 一致；
-/// `showBgPanel` 照 TS `bgPanelShouldShow` 的 `!== false`（缺省按开）。
+/// 测试使用的悬浮层设置投影入口；规则由 `settings_state::overlay_flags_of` 提供。
+/// `showBgPanel` 仅显式 false 关闭，缺省按开。
 #[cfg(test)]
 pub(crate) use crate::settings_state::overlay_flags_of;
 
@@ -153,7 +152,7 @@ struct OverlayStatus<'a> {
 pub struct DataPlane {
     /// `AppState.cardsDb`（含 source / build / status / 下载进度）
     pub cards_db: hm_contract::types::CardsDbVM,
-    /// `AppState.cloud`（`buildCloudState` 的记忆化口径，带 revision）
+    /// `AppState.cloud` 的记忆化分片，带 revision
     pub cloud: crate::state::ShardValue,
     /// `AppState.metaStats`（带 revision）
     pub meta: crate::state::ShardValue,
@@ -169,7 +168,7 @@ pub struct DataPlane {
     pub arena_runs_total: i64,
     /// `hs.pendingMatchWrites`
     pub pending_match_writes: Option<hm_contract::types::PendingMatchWritesVM>,
-    /// `hs.lostMatches`（C8）
+    /// `hs.lostMatches`
     pub lost_matches: Option<hm_contract::types::LostMatchesVM>,
     /// `hs.arenaDraftMode`
     pub arena_draft_mode: Option<String>,
@@ -211,13 +210,12 @@ pub struct DataPlane {
     pub skin: std::sync::Arc<crate::skin_vm::SkinShardCache>,
 }
 
-// 独立卡组面板的存活记账已搬到 `crate::windows::note_extra_deck_window`（WP-2C W4 / P4-3：
-// windows 的 `Destroyed` 回调不再向上引用 app）。
+// 独立卡组面板的存活由 `crate::windows::note_extra_deck_window` 记账，销毁回调由 windows 处理。
 
 /* ─────────────────────────────── 广播 ─────────────────────────────── */
 
-// 投递 / 分发 / 去抖广播 / 设置合并写在 `crate::bus`（WP-2C 切法 B1，W3 收尾：调用方已直引，
-// 这里只是本模块自用的 `use`）。建帧（`serial_frame`）与 flush 之后的上层副作用仍在本模块，经 [`install_bus_hooks`] 挂到总线上。
+// 投递 / 分发 / 去抖广播 / 设置合并写由 `crate::bus` 负责。建帧（`serial_frame`）与
+// flush 之后的上层副作用经 `install_bus_hooks` 挂到总线上；此处导入供本模块使用。
 use crate::bus::{broadcast, dispatch_via, SerialFrame};
 
 /// 生产的 [`ProcessIoEffects`]（阻塞池线程上：没有 [`crate::blocking::OnBlockingPool`] 造不出来）。

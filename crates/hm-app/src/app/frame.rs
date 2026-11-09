@@ -51,8 +51,8 @@ impl ShellFrameInput {
 /// 都不再每帧克隆 + 序列化取指纹。热帧里不再夹着分片，广播时不必再拆一次。
 ///
 /// 热帧**只序列化一次**：数据面按字段叠进同一份类型化 `AppState`，
-/// 由 [`crate::state::hot_frame_body`] 直接写成 JSON。S5 起这一步连 `Ctx` 锁都不持。
-/// 只给部分窗口的字段（`scoped_fields`）单独序列化后按受众拼回（r10-gaps-b 按窗口裁剪）：
+/// 由 [`crate::state::hot_frame_body`] 直接写成 JSON；序列化时不持 `Ctx` 锁。
+/// 只给部分窗口的字段（`scoped_fields`）单独序列化后按受众拼回：
 /// `hot_json` 是全量，`views` 是各受众收的裁剪版（悬浮层 / 面板、没声明受众的主窗，以及声明了主窗投影的 hm-ui 主窗——
 /// 后者只收 `hm_contract::ipc::MAIN_PROJECTION_KEYS`，分片同样只收表里的，见 [`crate::state`] 模块头「订阅时声明受众」）。
 #[must_use]
@@ -78,12 +78,12 @@ pub fn compose_frame(
         ..
     } = engine;
     // 构筑云统计的入参就取这一份快照（叠查表 / 脱敏之前取，与引擎口径逐字段相同）
-    // 存储与云端只能在锁外读，于是锁外整片取好、这里按键叠（TS 在 `buildState` 里就地读 store）
+    // 存储与云端数据在内容锁外采齐，这里叠入同一份快照。
     attach_store_lookups(&mut snapshot, &data.lookups);
     // 对手传说组提示：本机表锁外取好，卡名取引擎手上的不可变卡库快照
-    // （WP-2B 适配：compose_frame 在锁外、拿不到 Ctx，卡库随 EngineFrameInput 在引擎锁内采集）
+    // compose_frame 不访问 Ctx，卡库由 EngineFrameInput 带入。
     attach_arena_package_hints(&mut snapshot, &data.arena_packages, cards.as_deref());
-    // 出口脱敏必须是这一层的最后一步：oppMmr / playerName 刚在上一行叠上去（TS main.ts 同序）
+    // 查表叠完 oppMmr / playerName 后再脱敏，避免新叠入的身份绕过脱敏。
     if let Some((opponent, opponent_n)) = shell.mask {
         let labels = hm_domain::streamer::MaskLabels {
             opponent,
@@ -152,7 +152,7 @@ pub fn compose_frame(
     let hot = crate::state::assemble_scoped(&body, &scoped);
     let (settings_rev, settings) = shell.settings;
     // 皮肤 VM 随设置一起是低频分片，按皮肤输入指纹记忆化（皮肤键没变不重算、不重发）；
-    // P3-4：设置分片没换（同修订号、同一个 Arc）时连指纹都不算
+    // 设置分片没换（同修订号、同一个 Arc）时连指纹都不算
     let skin_shard = data.skin.shard(settings_rev, &settings);
     crate::state::StateFrame::new(
         seq,
@@ -191,14 +191,10 @@ pub(super) fn scoped_json<T: serde::Serialize>(key: &str, value: &T) -> String {
 ///
 /// - 主窗专属：`status.page` / `status.onboarding`（状态页整页 + 首启引导，每帧 3–6 KB）——
 ///   悬浮层 / 独立面板的 `status` 只留 `health` / `arenaContext`；
-/// - 悬浮层类专属（[`crate::state::ScopedField::overlay_only`]，主窗整键不带）：`overlay`（w4-host-overlay 的
-///   `OverlayVM`）、`arenaDraft`（w5-host-arena 的 `ArenaDraftVM`，只在选秀界面帧里有值）。批 4 的 `counterBadges`（挂 `AppState` 末尾）合并时照 `overlay` 加一行：
-///   `ScopedField::overlay_only("counterBadges", snapshot.counter_badges.take().map(|v| scoped_json("counterBadges", &v)))`。
-///   批 4 O-02 的 `oppPanel`（对手面板）同此——主窗不画对手面板；`opp.archetype.cloudWr` 在 `opp`
-///   里，各窗口都收。
-///   批 4 O-01 的 `deckPanel`（w4-host-deckpanel：卡组面板告警行 / 底栏胶囊）同此。逐行口径挂在 `deck` / `opp` 里，
-///   不裁剪（主窗卡组页也读 `deck`）。
-///   批 5 的 `bgPanel`（O-05 战棋面板）同样一行；它只在有战棋 VM 的帧里有。
+/// - 悬浮层类专属（[`crate::state::ScopedField::overlay_only`]，主窗整键不带）：`overlay`、`arenaDraft`、
+///   `counterBadges`、`oppPanel`、`deckPanel`、`bgPanel`。`arenaDraft` 只在选秀界面帧里有值，
+///   `bgPanel` 只在有战棋 VM 的帧里有值。对手环境胜率仍放在 `opp.archetype.cloudWr`；
+///   `deck` / `opp` 内的逐行信息不由这些面板字段裁剪，主窗卡组页仍读 `deck`。
 ///
 /// 声明了主窗投影的订阅（[`crate::state::FrameAudience::MainProjection`]，hm-ui 主窗包）不靠这里逐键登记：
 /// 它只收 `hm_contract::ipc::MAIN_PROJECTION_KEYS` 里的顶层键，这里的悬浮层类字段与热帧主体里的对局态 7 键（`secrets` /
@@ -289,7 +285,7 @@ pub(super) fn scoped_fields(
 
 /// 主窗壳的宿主 VM：`status`（状态页健康汇总 + 竞技场上下文，[`hm_domain::status`]）与
 /// `game.isArena`。纯计算：`hs` / `cardsDb` / `game` 取本帧快照，`cloud` 两项读云统计分片原值
-/// （TS 读 `state.cloud?.degraded` / `archetypesStale`，关着时分片是 `null`），「活动集里有竞技场局」
+/// （`degraded` / `archetypesStale`，关着时分片是 `null`），「活动集里有竞技场局」
 /// 读锁外查表面的战绩投影。
 ///
 /// 同一次还给出状态页整页（`status.page`）与首启引导（`status.onboarding`）——额外读设置里那几项
@@ -336,7 +332,7 @@ pub(super) fn attach_shell_vm(
 /// 设置开关；不读时钟，内容不变时热帧去重照常生效。
 ///
 /// 选秀界面判定用竞技场域那一份（`hm_data::arena_pick_score::arena_draft_active` 与 `policy::overlay_scene_flags`
-/// 第二项同义，输入换成本帧 `hs.arenaOffer`——与 TS `renderArenaDraftPanel` 读的同一片），再按
+/// 第二项同义，输入取本帧 `hs.arenaOffer`），再按
 /// `arena_draft_panel_visible` 扣掉对局中。窗口整扇显隐仍归 `policy` / `overlay.rs`，本 VM 只管窗口里的面板。
 ///
 /// 帧按窗口裁剪（主窗不需要这一片）由帧组装 / 广播段决定，这里只负责叠上。
@@ -373,7 +369,7 @@ pub(super) static LAST_MULLIGAN_MISS: std::sync::Mutex<String> =
 ///
 /// 只在 `overlay.panels.mulliganStage` 为真时给（门由 [`attach_overlay_vm`] 判好，这里不重判）。评分读的是下发给渲染层的
 /// 同一组分片——`metaStats` / `metaStatsSources` / `metaStatsSample` 与云统计分片的 `constructed`（`aggregate` 定可信，
-/// 整段给「留牌一句」的来源句，TS `mulliganAdvice` 读的就是这几项）——所以要在数据面到手之后叠，不能放进对局态
+/// 整段给「留牌一句」的来源句）——所以要在数据面到手之后叠，不能放进对局态
 /// VM。纯计算、不读时钟。
 pub(super) fn attach_mulligan_stage(snapshot: &mut hm_contract::types::AppState, data: &DataPlane) {
     let Some(overlay) = snapshot.overlay.as_mut() else {
@@ -387,7 +383,7 @@ pub(super) fn attach_mulligan_stage(snapshot: &mut hm_contract::types::AppState,
         .as_ref()
         .and_then(|d| d.mulligan_hand.as_deref())
         .unwrap_or_default();
-    // 第十四轮 D26：战绩页留牌统计卡（`hm_data::matches::insights::mulligan_summary`）在出厂视图（不筛选、活动集）里
+    // 留牌缺失原因的数据依据：战绩页留牌统计卡（`hm_data::matches::insights::mulligan_summary`）在出厂视图（不筛选、活动集）里
     // 有没有这套卡组——同一个卡组认法（牌表指纹，`MatchLite::shares_deck_list`）、同一个计入门槛
     // （`MatchLite::mulligan_stats`）。查表面在帧外按修订算好，这里只剩字符串比较
     let has_local = snapshot
@@ -408,7 +404,7 @@ pub(super) fn attach_mulligan_stage(snapshot: &mut hm_contract::types::AppState,
             meta: &data.meta.value,
             sources: &data.meta_sources.value,
             sample: data.meta_sample,
-            // r14「留牌一句」的云统计来源句（TS `metaSampleSuffix` 读 `state.cloud.constructed`）
+            // 「留牌一句」的云统计来源句读取本帧 cloud.constructed。
             cloud: Some(&*data.cloud.value),
             has_local,
         });
@@ -469,7 +465,7 @@ pub(super) fn attach_counter_badges(
 /// 竞技场选秀悬浮层（[`hm_data::arena::draft_view`]）：`AppState.arenaDraft`。只在选秀界面进行中且
 /// 不在对局时给（与 [`attach_overlay_vm`] 的 `arena_draft_ui` 同一判定，即 `overlay.panels.arenaStage` / `solo.arena`
 /// 为真的那些帧），其余帧缺省。纯计算：读本帧 `hs.arenaOffer` / `hs.arenaRedraft` / `hs.memReader` 与下发给渲染层的
-/// 那份设置分片（`memoryReaderEnabled` 按真值判、`cloudStatsEnabled` 只认显式 `false`，同 TS `arena.ts`）；不读时钟，
+/// 那份设置分片（`memoryReaderEnabled` 按真值判、`cloudStatsEnabled` 仅显式 false 关闭）；不读时钟，
 /// 内容不变时热帧去重照常生效。舞台几何与格内字号归 `hm-ui`，不在这里。
 pub(super) fn attach_arena_draft(snapshot: &mut hm_contract::types::AppState, settings: &Value) {
     use hm_data::arena::draft_view::{arena_draft_vm, ArenaDraftInput};
@@ -499,7 +495,7 @@ pub(super) fn attach_arena_draft(snapshot: &mut hm_contract::types::AppState, se
 /// 进热帧、各窗口都收），再算 `AppState.oppPanel`（宿主每帧恒给，只发悬浮层类窗口，见 [`scoped_fields`]）。
 ///
 /// 纯计算，读本帧已叠好的 `opp`（历史交手已叠、对手名已按主播模式脱敏——所以必须在 `mask_opponent_names` 之后）、
-/// `secrets` / `game`，云统计分片原值（TS 读 `state.cloud?.archetypes` / `.constructed`，关着时分片是 `null`）与下发给
+/// `secrets` / `game`，云统计分片原值（`archetypes` / `constructed`，关着时分片是 `null`）与下发给
 /// 渲染层的那份脱敏设置分片（`uiMode` / `show*` / `overlayPreview` 都不是密钥）；不读时钟，内容不变时热帧去重照常生效。
 pub(super) fn attach_opp_panel(
     snapshot: &mut hm_contract::types::AppState,
@@ -517,7 +513,7 @@ pub(super) fn attach_opp_panel(
         game: &snapshot.game,
         slice: CloudSlice::from_cloud_json(cloud),
         flags: OppPanelFlags::from_settings_json(settings),
-        // r14 `oppPanel.ingestAlerts`：读叠好的 `game` / `hs`（`attach_shell_vm` 之后才有 `hs.logIngestError`）
+        // `oppPanel.ingestAlerts`：读叠好的 `game` / `hs`（`attach_shell_vm` 之后才有 `hs.logIngestError`）
         ingest: IngestAlertFlags::of(&snapshot.game, &snapshot.hs),
     });
     snapshot.opp_panel = Some(panel);
@@ -616,7 +612,7 @@ pub(super) fn attach_arena_package_hints(
 }
 
 impl DataPlane {
-    /// 在 `Ctx` 锁外采一帧（TS `buildState` 里对 store 的那一批读）。
+    /// 在 `Ctx` 锁外采集数据面快照。
     ///
     /// 竞技场键与三选一候选来自本帧已经捕获的引擎输入，不另读其它修订的事实。
     #[must_use]
@@ -692,11 +688,10 @@ impl DataPlane {
 /// 与数据面合成。
 ///
 /// 在 `Ctx` 锁内调，引擎那四项由调用方在引擎锁内先取好（[`EngineHsInput::collect`]，不得在 `Ctx` 锁内取）：
-/// 生产两个调用点 [`ShellFrameInput::collect`]（帧）与诊断快照都是这个顺序。原先经 `c.tracker` 现取引擎的
-/// 迁移期适配 `build_hs_vm` 已删。
+/// 生产两个调用点 [`ShellFrameInput::collect`]（帧）与诊断快照都按此顺序采集。
 ///
 /// **结构体字面量逐字段写全、不用 `..Default::default()`**：`HsVM` 新增字段时这里编译不过，
-/// 逼着装配方想清楚它从哪来——TD-01 那次 9 个字段就是在手拼 `Map` 上静默丢掉的。
+/// 装配方必须为新增字段明确提供来源，避免在手拼 Map 时静默遗漏。
 #[must_use]
 pub fn build_hs_vm_with(
     c: &ShellState,
@@ -704,7 +699,7 @@ pub fn build_hs_vm_with(
     engine: &EngineHsInput,
     data: &DataPlane,
 ) -> hm_contract::types::HsVM {
-    // 存档问题：四个存储 + settings（TS `storeIssuesOf` 同序）
+    // 存档问题先取四个存储，再追加 settings。
     let mut issues = data.store_issues.clone();
     issues.extend(settings.issues.clone());
     let integrations =
@@ -718,9 +713,8 @@ pub fn build_hs_vm_with(
     let obs_secret_issue = settings.obs_secret_issue;
     let twitch_secret_issue = settings.twitch_secret_issue;
     // ── 引擎侧的四项（`engine`，引擎锁内先取好）──
-    // （`arenaDraftMode` 不在这里：TS `buildState` 取的是 `arenaStore.draftMode()`，
-    //   即数据面那一份——引擎解析出的 `SetDraftMode` 经 `Stores::on_arena_event` 进的
-    //   正是它，两者同源而后者带历史。）
+    // `arenaDraftMode` 取数据面的存储视图：引擎解析的 SetDraftMode 经
+    // Stores::on_arena_event 写入该视图，视图还包含历史。
     hm_contract::types::HsVM {
         app_version: Some(env!("CARGO_PKG_VERSION").to_string()),
         hs_path: Some(c.hs_install_dir.clone()).filter(|s| !s.is_empty()),
@@ -749,7 +743,7 @@ pub fn build_hs_vm_with(
         obs_foreign_recording: integrations.obs_foreign_recording,
         obs_auth_error: integrations.obs_auth_error,
         obs_secret_issue,
-        // TS `extraDeckWindowReady()` 不套 whenEnabled：没开面板就是 false
+        // 独立卡组面板存活状态直接下发，不套集成开关；未开面板就是 false。
         extra_deck_window_ready: Some(data.shell.extra_deck_window_ready),
         twitch_connected: integrations.twitch_connected,
         twitch_auth_error: integrations.twitch_auth_error,

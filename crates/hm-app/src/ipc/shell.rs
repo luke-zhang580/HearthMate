@@ -1542,10 +1542,10 @@ mod tests {
         }
     }
 
-    /// `skin-preset-list` / `-save` / `-select` / `-rename`：与改造前「先序列化再追加 `ok`」的写法逐字节相同。
+    /// `skin-preset-list` / `-save` / `-select` / `-rename`：与「先序列化再追加 `ok`」的参照写法逐字节相同。
     #[test]
     fn skin_preset_replies_match_the_hand_built_json() {
-        /// 改造前的 `preset_reply`（原样照抄，只在这里做对拍）。
+        /// 对拍参照：先将预设响应序列化，再追加 `ok`。
         fn old_preset_reply<T: serde::Serialize>(value: &T) -> Value {
             let mut out = serde_json::to_value(value)
                 .ok()

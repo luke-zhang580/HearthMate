@@ -1,7 +1,7 @@
 //! 回放请求闸：`get-match-replay` 的同键合并 + 全局限并发 + 无人等待不开工。
 //!
 //! 回放单次就可能解压 + 重放上百 MiB：同一（战绩键, 界面语言, 卡库修订号）的请求合并成一次计算。
-//! 全局同时执行不超过 [`REPLAY_MAX_CONCURRENT`](crate::replay_gate::REPLAY_MAX_CONCURRENT)，执行及等待合计不超过 [`REPLAY_MAX_FLIGHTS`](crate::replay_gate::REPLAY_MAX_FLIGHTS)；
+//! 全局同时执行不超过 `REPLAY_MAX_CONCURRENT`，执行及等待合计不超过 `REPLAY_MAX_FLIGHTS`；
 //! 排到时已无人等待就不开工。
 //!
 //! 闸挂在 `AppContext` 上，所以单独做成顶层**叶子模块**（自 `ipc/replay.rs` 挪出）：放在 `ipc` 里会给

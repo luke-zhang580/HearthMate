@@ -172,7 +172,7 @@ impl SettingsSequencer {
     ///
     /// 写盘挪到 设置内容 锁外之后，「剔除 → 改内存 → 记账」仍须在同一次 设置内容 持锁内完成
     /// （两条并发的写不能交错），而写盘结论要等锁外 IO 回来才知道——所以先记账，写盘失败再
-    /// [`SettingsSequencer::finish_applied`] 撤销。
+    /// `SettingsSequencer::finish_applied` 撤销。
     pub fn mark_applied_undoable<'a>(
         &self,
         keys: impl IntoIterator<Item = &'a String>,

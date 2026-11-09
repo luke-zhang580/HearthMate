@@ -122,7 +122,7 @@ pub(super) fn pick_os_locale(
     "en-US".to_string()
 }
 
-/// 全新安装时按系统 locale 落一次界面语言（TS `defaultSettings(osLocale)`）；已有设置文件
+/// 全新安装时按系统 locale 落一次界面语言；已有设置文件
 /// 时什么都不做。
 ///
 /// 此前用 `settings.text("lang").is_empty()` 判断「是不是全新安装」，但
@@ -214,7 +214,7 @@ pub fn boot(app: &AppHandle, smoke: bool) {
     }
 
     // 5. 上下文
-    // D3：运行期环境变量 > 编译期内嵌的更新源（hm-app Cargo 元数据）> 空
+    // 更新源优先级：运行期环境变量 > 编译期内嵌的更新源（hm-app Cargo 元数据）> 空
     let update_repo = crate::update::resolve_update_repo(
         |k| std::env::var(k).ok(),
         crate::update::BUNDLED_UPDATE_REPO,
@@ -299,7 +299,7 @@ pub fn boot_runtime(app: &AppHandle) {
 }
 
 /// `RunEvent::Ready` 回调在事件循环主线程上做的事。生产接 [`TauriReady`]，
-/// 测试接记录型替身（A10：替掉钉 `boot_runtime` 函数体的源码锁）：回调里只有这几步，文件 IO、
+/// 测试接记录型替身；回调里只有这几步，文件 IO、
 /// 独立面板建窗、集成同步都在 `spawn_background` 交出去的阻塞池里。
 pub(crate) trait ReadyEffects {
     /// 悬浮层显隐 + 起常驻服务（只起线程 / 排任务，都是非阻塞的 spawn）。
@@ -329,7 +329,7 @@ pub(crate) fn ready_steps(ctx: &AppContext, fx: &impl ReadyEffects) {
     fx.place_main_window();
     // 主窗在 tauri.conf 里 visible=false，等事件循环 Ready 后再 show：
     // 建窗阶段就 visible 会在 WebView 导航完成前闪一帧空白。
-    // 「启动时最小化到托盘」时不显示（TS `if (!smoke && !startHidden()) show()`）：
+    // 「启动时最小化到托盘」时不显示：
     // 第一阶段已按同一判定 hide，这里再 show 会让每次登录都弹出主窗并抢焦点。
     if !start_hidden_now(ctx) {
         fx.show_main_window();
@@ -468,7 +468,7 @@ pub(super) fn schedule_pending_replay(app: &AppHandle) {
 /// 引擎吃的是 `Stores` 的**不可变快照**（`Arc<CardsDb>`），不是那把 `RwLock`：
 /// `hm_core::CardsDb::get` 返回 `&CardData`，借用活不过读守卫。
 ///
-/// 全程在锁外做文件 IO，只有最后装进引擎宿主那一下取引擎锁（S5：不进 `Ctx`）。
+/// 文件 IO 不放进 `Ctx` 闭包；装配完成后经 EngineHost::install 将引擎交给 actor 线程。
 pub(super) fn install_engine(app: &AppHandle) {
     let Some(ctx) = app.try_state::<AppContext>() else {
         return;
@@ -563,7 +563,7 @@ pub(super) fn spawn_drain_persister(app: &AppHandle) {
                 prewarm_frame_memos(&ctx);
                 broadcast(&handle);
             }
-            // C8：这批里又有对局没存上（投递 panic / 重试队列放弃）：主窗看不见时发系统通知
+            // 这批里又有对局没存上（投递 panic / 重试队列放弃）：主窗看不见时发系统通知
             notify_lost_matches(&handle, &after_stores, &mut lost_notice);
         },
         // 投递 panic 只丢那一份、线程继续；计数与心跳进 `hs.loopHealth`。
@@ -584,7 +584,7 @@ pub(super) fn spawn_drain_persister(app: &AppHandle) {
                     matches,
                 } => {
                     ctx.supervisor().note_skipped(id, what, payload);
-                    // C8：丢掉的那份里带已完成对局：记进 `hs.lostMatches`，主窗据此提示「没能保存」
+                    // 丢掉的那份里带已完成对局：记进 `hs.lostMatches`，主窗据此提示「没能保存」
                     if matches > 0 {
                         tracing::error!(
                             "[drain] 投递 panic，丢弃的这份里有 {matches} 局战绩没能保存"
@@ -601,7 +601,7 @@ pub(super) fn spawn_drain_persister(app: &AppHandle) {
     }
 }
 
-/// C8：每批之后看一眼 `hs.lostMatches`：累计数涨了、主窗看不见（藏在托盘 / 最小化，游戏中常见）就发一条系统
+/// 每批之后检查 `hs.lostMatches`：累计数涨了、主窗看不见（藏在托盘 / 最小化，游戏中常见）就发一条系统
 /// 通知，同一次运行 10 分钟节流（[`hm_domain::policy::lost_match_notice_due`]）；主窗看得见时由主窗 toast 提示。
 ///
 /// 窗口可见性与发通知放进阻塞池：本回调跑在持久化线程上，退出时主线程正等它排空（[`flush_drains`]），
@@ -753,7 +753,7 @@ pub(super) fn with_arena_deck_frame_stats(
 
 /// 启动时是否隐藏主窗：勾了「启动时最小化」与「最小化到托盘」，且托盘真的建起来了。
 ///
-/// 没有托盘就必须照常显示，否则应用等于没启动。第一阶段（[`apply_start_visibility`]）与
+/// 没有托盘就必须照常显示，否则应用等于没启动。第一阶段（`apply_start_visibility`）与
 /// 第二阶段（[`boot_runtime`] 末尾）共用这一个判定。
 #[must_use]
 pub fn start_hidden(start_minimized: bool, minimize_to_tray: bool, tray_present: bool) -> bool {

@@ -25,11 +25,10 @@ use crate::settings::SettingsStore;
 use crate::state::Broadcaster;
 use crate::stores::StoreLookups;
 
-// 测试入口：生产里经 `c.tracker` 在 `Ctx` 内现取引擎的迁移期适配已删，
-// 这几个只收**裸** `Ctx`（`ctx(dir)` / `maximal_frame_inputs` 造的结构体，没经过 `AppContext::with`
-// 上锁），按生产 `serial_frame` 的顺序：先在任何锁外经 `c.tracker` 取齐引擎侧，再让 `Ctx` 只抄。
-// 手上是真 `AppContext` 时照 `extra_deck_window_ready_follows_panel_lifecycle` 那样在 `app.with`
-// 之外先 `collect(app.engine())`——在闭包里调这几个就是 `Ctx` → 引擎反序，debug 构建直接 panic。
+// 这些辅助函数接收本模块的测试 Ctx（未经过 AppContext::with 上锁）。
+// 先经 c.tracker 读取 EngineHost 已发布的快照，再与测试设置和壳状态组帧。
+// collect 读取发布槽，不等同于测试专用 EngineHost::with 的 fixture 访问门；
+// 后者的锁秩约束由 engine_lock_inside_ctx_panics_in_debug_builds 单独验证。
 
 /// 生产的 `hs`（[`build_hs_vm_with`]；引擎那四项锁外先取）。
 fn build_hs_vm(c: &Ctx, data: &DataPlane) -> hm_contract::types::HsVM {
@@ -63,7 +62,7 @@ fn build_frame_with(
     super::build_frame_with(&c.shell, settings, engine, seq, data)
 }
 
-/// 一帧合回完整 `AppState` 的 `Map`（TS `buildState` 形态）。
+/// 将一帧合回完整 `AppState` 对象。
 fn build_state_map(
     c: &mut Ctx,
     seq: i64,
@@ -72,10 +71,9 @@ fn build_state_map(
     build_frame(c, seq, data).to_state_map()
 }
 
-/// `Ctx` 锁内现取引擎（`AppContext::with` 闭包里进引擎锁）是反序，
-/// debug 构建当场 panic（带秩锁，引擎秩在 `Ctx` 之前）。A10：替掉「生产代码里不得出现
-/// `pub fn build_state_map(` / `collect(&c.tracker)`」的源码锁——那几个适配器之所以危险，正是因为
-/// 它们在 `Ctx` 内取引擎；这里直接断言这条嵌套会被锁序拦下。
+/// 测试专用的 EngineHost::with 先取 fixture 门；它的 engine 锁秩在 ctx 之前。
+/// 在 AppContext::with 闭包中调用该测试入口，debug 构建必须报告反序。
+/// 此用例检查测试访问门的嵌套约束，不表示生产 actor 持有一把供外部访问的引擎内容锁。
 #[cfg(debug_assertions)]
 #[test]
 fn engine_lock_inside_ctx_panics_in_debug_builds() {
@@ -211,8 +209,8 @@ fn shutdown_notes_each_stage_before_running_it() {
 
 /// 退出清理里**关日志是最后一步**。旧实现先关日志再停集成 / 收面板几何 / 销毁托盘，
 /// 这些步骤的告警和「清理完成」全被丢掉（`admit` 在关闭后恒 false），排查「退出后面板位置
-/// 没存」「OBS 录像没停」时日志是空的。A10：经 [`super::ShutdownEffects`] 记录调用序列断言顺序；
-/// 闸门没抢到（AR-15 已清理过）时一步都不做。
+/// 没存」「OBS 录像没停」时日志是空的。经 [`super::ShutdownEffects`] 记录调用序列断言顺序；
+/// 退出闸门未获准时不再重复执行清理。
 #[test]
 fn shutdown_closes_the_log_file_last() {
     let fx = Recorder::default();
@@ -279,10 +277,10 @@ impl super::ReadyEffects for Recorder {
 /// Ready 回调（事件循环主线程）只做 [`super::ReadyEffects`] 这几步——战绩重投
 /// 交持久化线程、面板建窗 / `log.config` / 集成同步整体交阻塞池（`background`），不在回调里同步做；
 /// 末尾只在「非启动隐藏」时显示主窗（旧实现无条件 `show_main_window`，第一阶段刚按设置 hide 的
-/// 主窗在每次登录时又弹出来并抢焦点）。A10：替掉钉 `boot_runtime` 函数体的两条源码锁。
+/// 主窗在每次登录时又弹出来并抢焦点）。
 #[test]
 fn boot_runtime_only_shows_main_window_when_not_start_hidden() {
-    // 外审 UI2：启动隐藏时也先摆好主窗（place_main），只是不显示
+    // 启动隐藏时也先摆好主窗（place_main），只是不显示
     const READY: [&str; 6] = [
         "services",
         "replay",
@@ -356,7 +354,7 @@ fn windows_autostart_plan_rewrites_unquoted_or_stale_run_values() {
 
 /// 启动期对账不把任务管理器里的「已禁用」改回「已启用」，只修 Run 值。
 /// 旧实现 `windows_autostart_plan(Some(cmd), true, true, Some(cmd)) == Write`：用户在任务管理器
-/// 里禁用之后手动打开一次应用，此后每次开机它又自动启动（相对 Electron 版回归）。
+/// 里禁用之后手动打开一次应用，此后每次开机它又自动启动。
 #[test]
 fn boot_reconcile_respects_task_manager_disabled() {
     use super::{windows_autostart_plan as plan, AutoLaunchSource as S, WindowsAutostartPlan as P};
@@ -388,8 +386,8 @@ fn boot_reconcile_respects_task_manager_disabled() {
 }
 
 /// 两个自启入口各自定死来源——启动期对账不把任务管理器里的「已禁用」改回启用，
-/// 设置页主动打开才一并置回启用。A10：入口经闭包驱动、接上真判定，替掉钉 `boot` 与
-/// `ipc::core` 实参的源码锁（`AutoLaunchSource` 不再由调用方传）。
+/// 设置页主动打开才一并置回启用。入口经闭包驱动、接上真判定，
+/// AutoLaunchSource 由入口固定，不由调用方传入。
 #[test]
 fn auto_launch_sources_are_wired_boot_and_user_toggle() {
     use super::{
@@ -535,7 +533,7 @@ fn maximal_frame_inputs(dir: &std::path::Path) -> (Ctx, DataPlane) {
         arena_draft_mode: Some("DRAFTING".to_string()),
         arena_offer: Some(hm_contract::types::ArenaOfferVM::default()),
         pending_match_writes: Some(hm_contract::types::PendingMatchWritesVM::default()),
-        // r15b C8：本次运行丢了局（计数为 0 时缺省，夹具要点亮）
+        // 本次运行丢了局；计数为 0 时缺省，因此夹具显式设为非零。
         lost_matches: Some(hm_contract::types::LostMatchesVM {
             count: 1,
             last_at: 5,
@@ -706,7 +704,7 @@ fn log_config_restart_stays_pending_until_hearthstone_really_restarts() {
     );
 }
 
-/// F2-01 反向误报：写入时炉石没开 → 之后启动的炉石自然读到新配置，不挂 warn。
+/// 日志配置重启提醒的反例：写入时炉石没开 → 之后启动的炉石自然读到新配置，不挂 warn。
 #[test]
 fn log_config_written_while_hearthstone_idle_is_not_pending() {
     const T: i64 = 1_758_600_000_000;
@@ -829,7 +827,7 @@ fn status_page_shows_the_client_config_row_only_after_a_failed_write() {
     assert_eq!(row(&mut c), None);
 }
 
-/// 重算安装目录报「目录或 F2-05 拒绝原因变了」——进程探测一拍与 set-setting 的
+/// 重算安装目录报「目录或拒绝原因变了」——进程探测一拍与 set-setting 的
 /// 重算副作用据此广播；缓存新鲜时不重算、不报变化。
 #[test]
 fn refresh_hs_install_dir_reports_reject_changes() {
@@ -1116,8 +1114,8 @@ fn deck_record_absent_without_code() {
     );
 }
 
-/// r14 `deck.libDeckId`：TS `shared/overlay/panel.ts` `deckIndexOf` 884–893（`overlay.ts` 1264 `currentDeckIndex`）——
-/// 先认码文本相同的第一套（同牌表的分享整段排在前面也不抢），认不出再按牌表指纹（`sameDeckList`）认第一套；
+/// `deck.libDeckId` 先认码文本相同的第一套（同牌表的分享整段排在前面也不抢），
+/// 认不出再按牌表指纹认第一套；
 /// 库里没有同牌表的一套时缺省。
 #[test]
 fn lib_deck_id_prefers_text_then_deck_list_fingerprint() {
@@ -1165,7 +1163,7 @@ fn lib_deck_id_prefers_text_then_deck_list_fingerprint() {
         None,
         "库里没有同牌表的一套"
     );
-    // 解不开的码：只有文本相同才认（TS `a === b` 先于指纹）
+    // 解不开的码：只有文本相同才认（文本相等判断先于牌表指纹）
     assert_eq!(
         current("not-a-deck", vec![lite("x", "not-a-deck")]).as_deref(),
         Some("x")
@@ -1558,7 +1556,7 @@ fn diagnostics_state_carries_mem_reader_from_engine() {
 /// 出口脱敏此前定义了但没接线：主播模式下对手名 / 战网名 / MMR 照样进广播帧。
 #[test]
 fn streamer_mode_masks_the_broadcast_frame() {
-    // 直接构造引擎侧输入（S5：不再需要假的 `TrackerLike`）
+    // 直接构造引擎侧输入。
     let seated = || super::EngineFrameInput {
         snapshot: {
             let base = bg_with_two_heroes();
@@ -1606,7 +1604,7 @@ fn streamer_mode_masks_the_broadcast_frame() {
     );
 }
 
-/// 第十四轮 D26：主播模式把对手手牌标记层换成收起态（3 张也收）；对手面板的手牌行与压缩行（`opp.hand`）和
+/// 对手手牌标记层：主播模式把对手手牌标记层换成收起态（3 张也收）；对手面板的手牌行与压缩行（`opp.hand`）和
 /// 分区计数 / 调度 / 显隐（`oppPanel`）照旧。
 #[test]
 fn streamer_mode_collapses_hand_markers_but_not_the_opp_panel() {
@@ -1794,7 +1792,7 @@ fn state_map_keys_match_the_app_state_contract() {
         .collect();
     // 字典另走 `i18n` 事件，热帧里刻意不带
     want.remove("i18n");
-    // `status` 在契约里是可选字段（缺省值不写出，TS 旧用例的 AppState 夹具不必补它），
+    // `status` 在契约里是可选字段，缺省值不写出；
     // 生产装配每帧恒给
     want.insert("status".to_string());
     // `overlay` 同为可选字段、生产装配每帧恒给
@@ -2296,7 +2294,7 @@ fn frame_carries_mulligan_stage() {
     }
 }
 
-/// 第十四轮 D26（缺陷 #9）：整排没有留牌率时，战绩页留牌统计卡里有这套卡组（同牌表、有调度决策的局）才在原因后
+/// 留牌缺失原因：整排没有留牌率时，战绩页留牌统计卡里有这套卡组（同牌表、有调度决策的局）才在原因后
 /// 接「战绩页有本机留牌统计」；只有不带调度决策的局不加；换成别的卡组跟着变。
 #[test]
 fn mulligan_miss_points_to_local_stats_of_this_deck() {
@@ -2940,13 +2938,13 @@ fn hs_vm_carries_data_plane_fields() {
     assert_eq!(hs["storeIssues"][0]["store"], serde_json::json!("matches"));
 }
 
-/// C1-01 运行期契约：**生产实际发出的** `hs`（`build_frame` 的热帧）必须覆盖
+/// 运行期契约：**生产实际发出的** `hs`（`build_frame` 的热帧）必须覆盖
 /// 契约类型 `HsVM` 的全部字段，且不多出契约不认识的键。字段表取 Rust 真源
 /// （`test_support::contract_fields`）。
 ///
 /// 夹具把每一个输入都填上（设置开着三个集成、引擎里有场景 / 追赶 / 内存侧车、数据面
 /// 每个字段都有值）：只要有字段在装配链上被丢掉（手拼漏键、数据面没带、集成状态拿不到），
-/// 这里就红——TD-01 删错的那 9 个字段正是这样静默丢掉的，静态守卫只比类型定义照不出。
+/// 这里就失败；仅比较类型定义的静态守卫无法证明实际装配字段齐全。
 #[test]
 fn production_hs_covers_every_ts_field() {
     let dir = tempfile::tempdir().expect("临时目录");
@@ -2969,7 +2967,7 @@ fn production_hs_covers_every_ts_field() {
     );
 }
 
-/// 集成状态按 TS `whenEnabled` 口径进帧——开关关着一律缺省；开着时布尔照实下发
+/// 集成状态按开关过滤后进帧——开关关着一律缺省；开着时布尔照实下发
 /// （`false` 也下发，状态页据此显示「未连接」「启动失败」），认证错误只在有时下发。
 #[test]
 fn integration_fields_follow_when_enabled() {
@@ -3104,8 +3102,8 @@ fn extra_deck_window_ready_follows_panel_lifecycle() {
     assert_eq!(frame_flag(&app), serde_json::json!(false));
 }
 
-/// 云端构筑 meta 的来源注记要带用户选的段位 / 时间切片（TS 取设置里的
-/// `constructedRank` / `constructedTime`）；旧实现恒为空串，tooltip 渲染成「标准 ·  · 」。
+/// 云端构筑 meta 的来源注记包含设置中的 `constructedRank` / `constructedTime`，
+/// 避免来源提示缺少用户所选的段位与时间切片。
 /// 切片变了记忆化键也要变（否则换了段位仍发旧分片）。
 #[test]
 fn cloud_constructed_view_carries_the_selected_slice() {
@@ -3430,10 +3428,10 @@ fn hot_only_frame() -> crate::state::StateFrame {
     crate::state::StateFrame::from_state_map(&state)
 }
 
-/// AR-04 回归 + D-4：一次广播每扇窗恰好收到一份热帧，且热帧只投递**一次**。
+/// 一次广播每扇窗恰好收到一份热帧，且热帧只投递**一次**。
 ///
-/// AR-04 之前逐窗 `win.emit`（全局广播）：N 扇窗 × N 份；AR-04 改成逐窗定向后每扇窗只回调
-/// 一次，但仍是 N 次 emit——tauri 对每个有监听的 webview 各 eval 一次载荷，共 N² 次解析。
+/// 逐窗调用全局 emit 会让 N 扇窗收到 N 份；逐窗定向但仍执行 N 次 emit 也会让
+/// tauri 对每个有监听的 webview 重复 eval 载荷。因此此用例同时核对接收数与 emit 次数。
 #[test]
 fn dispatch_delivers_one_frame_per_window_with_a_single_emit() {
     let sets: [&[&str]; 3] = [
@@ -3697,10 +3695,8 @@ fn os_locale_is_never_empty() {
 
 /// 全新安装按系统 locale 落一次语言；已有设置文件时一个字节都不改。
 ///
-/// 09-22 的 CR-43 把 `os_locale()` 改成读系统 API，但调用它的分支
-/// `settings.text("lang").is_empty()` 恒为假（`SettingsStore::load` 已经用
-/// `default_settings_map()` 把 lang 铺成非空的 zh-CN），所以从未真正生效过——不管
-/// 系统是什么 locale，界面永远是中文。这里直接单测 `apply_fresh_install_lang` 本身。
+/// `SettingsStore::load` 会铺上非空默认 lang，不能以 lang 是否为空判断全新安装。
+/// 这里直接测试 `apply_fresh_install_lang` 按设置文件是否原已存在决定是否写入系统语言。
 #[test]
 fn fresh_install_lang_follows_os_locale_existing_file_untouched() {
     let dir = tempfile::tempdir().expect("临时目录");

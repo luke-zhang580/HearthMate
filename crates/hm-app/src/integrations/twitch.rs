@@ -11,7 +11,7 @@
 //! - **入站白名单**：频道 / 昵称必须满足 `^[a-z0-9_]{1,25}$`（[`normalize_irc_name`]），
 //!   不满足是**拒绝**而不是修补——悄悄换身份比停机更糟；
 //! - **出站剥 CR/LF**：[`sanitize_outbound_message`] 把控制字符折叠成空格并截断到
-//!   [`MAX_PRIVMSG_LEN`]，[`IrcWriter::send_raw`] 再做一次「任何出站行不得携带内嵌 CR/LF」
+//!   [`MAX_PRIVMSG_LEN`]，`IrcWriter::send_raw` 再做一次「任何出站行不得携带内嵌 CR/LF」
 //!   的最后防线（防注入额外 IRC 指令）；
 //! - **令牌只出现在 `PASS` 行**：日志、状态广播都不带。
 

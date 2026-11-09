@@ -326,7 +326,7 @@ pub struct ShellPlane {
     pub extra_deck_window_ready: bool,
 }
 
-/* ─────────── 住在上下文里的纯数据状态（从 integrations / clipboard 搬来：context 不向上引用它们） ─────────── */
+/* ─────────── 上下文持有的纯数据状态（不依赖 integrations / clipboard） ─────────── */
 
 /// 三个集成进帧的状态快照（`AppState.hs` 的 8 个字段的原料）。
 ///
@@ -815,7 +815,7 @@ impl AppContext {
         self.settings.write_settings(patch)
     }
 
-    /// 宿主自发的设置写段（[`write_host_settings`]）：取
+    /// 宿主自发的设置写段（`write_host_settings`）：取
     /// [`Self::settings_serial`] → 读旧热键 → 按「此刻到达」领号写（[`Self::write_settings`]）→ 以旧热键调
     /// `effects` 跑副作用，串行闸**持到副作用跑完**。与 `set-setting` 同一把闸、同一顺序。
     ///
@@ -903,7 +903,7 @@ impl AppContext {
     }
 }
 
-/* ─────────── log.config 自检的锁内落账（从 log_config.rs 搬来：log_config 不再向上引用 context） ─────────── */
+/* ─────────── log.config 自检的锁内落账（文件操作由 log_config 在锁外完成） ─────────── */
 
 /// 锁内那一半：把 [`run_hs_log_config`](crate::log_config::run_hs_log_config) 的结论写进 [`ShellState`]（纯内存，随 `state` 下发）。
 pub fn apply_hs_log_config(
@@ -993,7 +993,7 @@ pub fn apply_client_config(ctx: &mut ShellState, run: crate::log_config::ClientC
     changed
 }
 
-/* ─────────── 宿主自发的设置写（从 ipc/core.rs 搬来：Twitch 授权落令牌不再向上引用命令面） ─────────── */
+/* ─────────── 宿主自发的设置写（Twitch 授权落令牌不依赖命令面） ─────────── */
 
 /// 设置副作用执行器：入参是**已落盘**的补丁与写前的 `hotkeyToggleOverlay`，返回失败的步骤名。
 ///

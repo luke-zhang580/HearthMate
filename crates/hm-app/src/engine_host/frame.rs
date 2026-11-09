@@ -70,7 +70,7 @@ pub struct EngineFrameInput {
 
 impl EngineFrameInput {
     /// 克隆最近一次完整发布（快照 + `bgPool` 分片 + `hs` + BattleTag + 本局置顶）。
-    /// 未装配时是空快照（与旧 `StubTracker` 同）。
+    /// 未装配时是空快照。
     #[must_use]
     pub fn collect(host: &crate::engine_host::EngineHost) -> Self {
         (*host.snapshot()).clone()

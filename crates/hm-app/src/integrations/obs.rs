@@ -10,18 +10,18 @@
 //! # 连接口径（真机复验项）
 //!
 //! 1. `obws` 0.15 默认校验 OBS Studio ≥ 30.2 与 obs-websocket ^5.5；本模块只要求 obs-websocket 是 v5。
-//!    为了不把老 OBS 用户挡在外面，[`connect_obs`] 显式传 `DangerousConnectConfig`
+//!    为了不把老 OBS 用户挡在外面，`connect_obs` 显式传 `DangerousConnectConfig`
 //!    跳过两处版本校验；代价是 `obws` 每次连接会打一行 "dangerous configuration is being
 //!    used" 的 `warn!`。
 //! 2. 一条事件都不订阅（`eventSubscriptions` = 0）。`obws` 在**关闭** `events`
 //!    特性时发的就是 `EventSubscription::NONE`，所以本包不启用 `events`。
 //! 3. 握手超时要罩住**整个**握手，而 `obws` 的 `ConnectConfig::connect_timeout` 只覆盖 TCP 与 WS 升级，
 //!    等 Identified / GetVersion 没有超时。所以本模块在外面再罩一层 [`OBS_HANDSHAKE_TIMEOUT_MS`]，并让建连与停机
-//!    命令一起 `select!`（[`connect_or_shutdown`]）——OBS 回了 Hello 之后卡住时任务不再
+//!    命令一起 `select!`（`connect_or_shutdown`）——OBS 回了 Hello 之后卡住时任务不再
 //!    永远挂在连接阶段，连接期间关掉集成也能立即退出。
 //! 4. **`wss://` 真走 TLS**：按 scheme 选明文 / TLS。
 //!    `obws` 开了 `tls` 特性，[`parse_obs_endpoint`] 把 scheme 记进 [`ObsEndpoint::tls`]，
-//!    [`obs_connect_config`] 原样传给 `ConnectConfig::tls`：`wss` 只走 TLS（rustls + webpki
+//!    `obs_connect_config` 原样传给 `ConnectConfig::tls`：`wss` 只走 TLS（rustls + webpki
 //!    根证书，证书须由公共 CA 签发、主机名匹配），TLS 握手失败按普通连接失败退避重试，
 //!    **不会**改用明文 `ws://`；`ws` 照旧明文、不尝试 TLS。旧实现没开 `tls`，`wss` 地址被悄悄
 //!    拼成 `ws://`，对端恰好也收明文时用户不知情地走了明文。
@@ -489,7 +489,7 @@ impl ObsIntegration {
     ///   [`IntegrationError::ObsRemoteBlocked`]；
     /// - 地址解析不出 `ws://` / `wss://` 的 host/port → 停机并返回 [`IntegrationError::ObsBadUrl`]；
     ///   `wss://` 照常起任务，只走 TLS；
-    /// - 任务在跑、只是地址 / 密码变了 → 不重启任务，发 [`ObsCmd::Retarget`] 让它自己切换：
+    /// - 任务在跑、只是地址 / 密码变了 → 不重启任务，发 `ObsCmd::Retarget` 让它自己切换：
     ///   本端正在录就等这段录像停下再切（旧实现直接停任务、截断当前这一局）；
     ///   只改「允许远程」开关（地址仍放行）连命令都不发。
     ///

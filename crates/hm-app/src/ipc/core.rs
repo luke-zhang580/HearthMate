@@ -717,8 +717,8 @@ pub(crate) fn write_setting_patch<'a>(
 }
 
 /// 宿主自发设置写的副作用：[`crate::context::write_host_settings`] 的执行器，`lib::run` 启动时经
-/// [`crate::context::register_host_settings_effects`] 注册。写段（串行闸 → 读旧热键 → 落盘）随宿主写设置搬到了
-/// context（Twitch 授权落令牌不再向上引用命令面）；这里只按写前的旧热键算清单、逐步隔离执行，返回失败的步骤名。
+/// [`crate::context::register_host_settings_effects`] 注册。context 负责写段（串行闸 → 读旧热键 → 落盘），
+/// Twitch 授权落令牌无需依赖命令面；这里只按写前的旧热键算清单、逐步隔离执行，返回失败的步骤名。
 /// 调用时串行闸仍在写段手里（持到副作用跑完）。
 pub(crate) fn host_settings_effects(
     app: &AppHandle,

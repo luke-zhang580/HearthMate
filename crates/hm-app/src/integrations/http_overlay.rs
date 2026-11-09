@@ -9,7 +9,7 @@
 //!
 //! 三道门，依次：
 //!
-//! 1. **Host 头校验**在路由之前（[`host_guard`]）——服务本就只绑 127.0.0.1，此检查用于挡
+//! 1. **Host 头校验**在路由之前（`host_guard`）——服务本就只绑 127.0.0.1，此检查用于挡
 //!    DNS rebinding（攻击域名解析到 127.0.0.1 后从浏览器同源读本服务）。不合法直接 403，
 //!    连 404 都不给。
 //! 2. **token 校验**（[`token_matches`]）：query `?token=` 或请求头 `x-overlay-token`，
@@ -560,7 +560,7 @@ impl HttpOverlayConfig {
 pub struct HttpOverlayStatus {
     /// `hs.httpOverlayReady`
     pub ready: bool,
-    /// 上一次启动失败的原因（[`listen_error_vm`]）；启动成功、停机或还没启动过时为 `None`
+    /// 上一次启动失败的原因（`listen_error_vm`）；启动成功、停机或还没启动过时为 `None`
     pub error: Option<HttpOverlayErrorVM>,
     /// 带 token 的完整地址；未就绪时 `None`。**不进广播**，只给
     /// `get-http-overlay-url` 命令与设置页（后者由 hm-ui 的 `masked_http_overlay_url` 掩码）

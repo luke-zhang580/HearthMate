@@ -7,7 +7,7 @@
 //!
 //! `refresh-archetypes` 的三步见 `crate::stores` 的 `archetype_ops`：生成草稿与差异报告（**不改原型库**，
 //! 云统计关着时 `cloudDisabled`、不出网）→ 用户在界面上看过报告后确认才写入 → 可撤销。
-//! 出网与读写文件都在阻塞线程池里跑（[`crate::ipc::blocking`]）。
+//! 出网与读写文件都在阻塞线程池里跑（`crate::ipc::blocking`）。
 
 // 同 data.rs：Tauri 异步命令的 `Result<_, ()>` 只是类型学噪声，失败一律走 `{ok:false,error}`。
 // 这两条命令的回包已类型化（`IpcReply<ArchetypeMatrix>` / `ArchetypeRefreshReply`）。

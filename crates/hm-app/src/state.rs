@@ -211,7 +211,7 @@ impl ShardValue {
 
 /// 从一份引擎快照提取构筑云统计上下文，组帧前据此安排刷新。
 ///
-/// 从 `engine.rs` 搬来：帧层不再反向依赖引擎。
+/// 帧层持有这份纯数据，不依赖引擎的可变状态。
 #[derive(Debug, Clone, Default, PartialEq)]
 pub struct ConstructedCloudKeys {
     /// 当前卡组的 `(cardId, initial)`。
@@ -1689,7 +1689,7 @@ impl FrameChannels {
     /// - [`EmitTarget::All`]：写给每个订阅，受在途预算约束：降级 / 停写中的不写，再写就超预算的就地停写；
     /// - [`EmitTarget::Window`]：只写给那扇窗的订阅（没有订阅时 `routed[i]` 为假，调用方走事件）。这是
     ///   `renderer-ready` / 确认触发的整份重发，作为一个整体只在本批第一条前判定一次
-    ///   （[`FrameSub::may_start_replay`]），判定发就整份写完（不看预算）并恢复投递；判定不发也算已接手（不回落事件）。
+    ///   （`FrameSub::may_start_replay`），判定发就整份写完（不看预算）并恢复投递；判定不发也算已接手（不回落事件）。
     ///   每条订阅至多一份未确认完的整份重发：上一份没确认完时判定不发、合并成一份待发；
     /// - 每个订阅按自己的受众挑字节：[`Emit::views`] 里有它的受众就写裁剪版，否则写全量；
     /// - 不属于状态流的消息（[`StreamKind::from_event`] 认不出）不经 Channel；

@@ -168,7 +168,7 @@ pub const IPC_CHANNEL_POLICY: &[ChannelPolicy] = &[
         roles: ALL_WINDOWS,
         args: &["patch"],
     },
-    // 跨包（WP-G 悬浮层内切换卡组）：对悬浮层开放。入参仍过 parse_deck_text
+    // 悬浮层内切换卡组：对悬浮层开放。入参仍过 parse_deck_text
     ChannelPolicy {
         channel: "import-deck",
         roles: ALL_WINDOWS,
@@ -229,7 +229,7 @@ pub const IPC_CHANNEL_POLICY: &[ChannelPolicy] = &[
         roles: MAIN_ONLY,
         args: &["payload"],
     },
-    // 跨包（WP-G）：悬浮层要列出卡组库才能「切到下一套」；只读，无副作用
+    // 悬浮层要列出卡组库才能「切到下一套」；只读，无副作用
     ChannelPolicy {
         channel: "deck-lib-list",
         roles: ALL_WINDOWS,

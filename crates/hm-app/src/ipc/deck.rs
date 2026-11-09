@@ -12,7 +12,7 @@
 //! | `analyze-deck` | `hm_core::deckstring::decode` + `hm_data::cards::analysis::analyze_deck` |
 //! | `encode-deck` / `decode-deck` | `hm_core::deckstring::{encode,decode}_deckstring` |
 //! | `deck-lib-*` 五条 | `hm_data::decklib::DeckLibrary`（经 `Stores`） |
-//! | `deck-lib-next` | [`crate::deck_switch::switch_to_next_deck`]（服务层，与热键共用，定位规则 `policy::next_deck_code`） |
+//! | `deck-lib-next` | `crate::deck_switch::switch_to_next_deck`（服务层，与热键共用，定位规则 `policy::next_deck_code`） |
 //!
 //! # 回包
 //!
@@ -83,7 +83,7 @@ pub(crate) fn import_reply(err: Option<IpcErrorCode>) -> IpcResult {
     }
 }
 
-/// 通道 `import-deck`：手动导入我方卡组（悬浮层也可调，WP-G）。
+/// 通道 `import-deck`：手动导入我方卡组（悬浮层也可调）。
 #[tauri::command]
 pub async fn import_deck(
     app: AppHandle,
@@ -145,7 +145,7 @@ pub async fn clear_opp_deck(app: AppHandle, window: Window) -> Result<IpcReply<(
     Ok(IpcReply::Data(()))
 }
 
-/// 通道 `deck-lib-list`：卡组库列表（只读，悬浮层也可调，WP-G；**裸数组**，越权时是 `forbidden` 信封）。
+/// 通道 `deck-lib-list`：卡组库列表（只读，悬浮层也可调；**裸数组**，越权时是 `forbidden` 信封）。
 #[tauri::command]
 pub async fn deck_lib_list(app: AppHandle, window: Window) -> Result<IpcReply<Vec<SavedDeck>>, ()> {
     crate::ipc::blocking(app, move |app| {
@@ -163,7 +163,7 @@ fn deck_lib_list_blocking(window: Window, ctx: State<'_, AppContext>) -> IpcRepl
 
 /// 通道 `deck-lib-next`：悬浮层 / 独立面板工具条的「下一套卡组」。
 ///
-/// 与热键同走 [`crate::deck_switch::switch_to_next_deck`]（服务层），「下一套卡组」只有这一份定位规则。
+/// 与热键同走 `crate::deck_switch::switch_to_next_deck`（服务层），「下一套卡组」只有这一份定位规则。
 /// 回包是契约类型 `IpcResult`：
 /// 换上 `{ ok: true, error: null }`；库为空 `empty`、库里只有与当前同牌表的卡组 `noOther`、导入失败为
 /// 引擎的错误码、越权 `forbidden`。

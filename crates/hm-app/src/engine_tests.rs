@@ -83,7 +83,7 @@ fn memory_frame_rejects_malformed_card_ids() {
     assert_eq!(vm.hover_card_id.as_deref(), Some("CS2_029"));
 }
 
-/// C2-14 的卡 id 形状校验与侧车源端同一谓词，偏移失准时读到的字段名 / 枚举名这类
+/// 卡 id 形状校验与侧车源端使用同一谓词，偏移失准时读到的字段名 / 枚举名这类
 /// 「像 id」的串（`Default` / `m_minions`）照样过——这一层零增益。`offsetsSuspect` 的帧一律不采信
 /// 候选 / 礼包 / 弹层 / 商店 / 悬停卡；合法 id（`TB_BaconShop_HERO_xx`、`BG31_xxx_G`、`CORE_xxx`、
 /// `_t` 衍生）在正常帧里照样通过。
@@ -302,7 +302,7 @@ fn poisoned_decks_parser_lock_recovers() {
     assert!(!e.deck_block_sink.is_poisoned());
 }
 
-/// 外审 C5：某一行让解析器确定性 panic 时，日志循环每次重启都整段重放、又撞上它，追踪永久失效。
+/// 毒行重放边界：某一行让解析器确定性 panic 时，日志循环每次重启都整段重放、又撞上它，追踪永久失效。
 /// 现在同一行连续 3 次 panic 即判毒行：再重放时跳过它，后面的正常行照常解析（建出一局），
 /// 状态页的日志摄入行报「已跳过 1 行」。panic 由测试注入点在这一行上触发（解析器持锁形态）。
 #[test]
@@ -862,7 +862,7 @@ fn decks_truncation_mid_game_keeps_power_running() {
     assert!(f.take_matches().is_empty(), "截断后的半局不记");
 }
 
-/// IR-A-02（B1-02 残留）：观战好友一局后客户端只打了 `End Spectator Game`（好友下线 / 被踢回
+/// 观战好友一局后客户端只打了 `End Spectator Game`（好友下线 / 被踢回
 /// 主界面，或 `End Spectator Mode` 随断线丢失），玩家回主界面、进竞技场、自己排队进对局——
 /// 这一局必须照常记战绩。旧实现退出观战只认 `End Spectator Mode`、没有任何兜底：本次炉石会话内
 /// 自己的全部对局 `local_resolved = false`，战绩静默不记、不报错，直到重启炉石。
@@ -1044,7 +1044,7 @@ fn ingest_issues_are_structured_and_the_diagnostic_is_english_only() {
     );
 }
 
-/// B1-13「GAMEPLAY 有行无事件」告警按时间到点成立——驱动方必须拿到广播信号。
+/// 「GAMEPLAY 有行无事件」告警按时间到点成立——驱动方必须拿到广播信号。
 /// 告警在装帧时现算，而「有行无事件」恰好是 tracker 零事件、`on_change` 从不触发：旧实现
 /// `take_changed()` 恒为 false，整局没有任何路径推帧，状态页 / 悬浮层的告警行一直不出现。
 #[test]
@@ -1128,7 +1128,7 @@ fn client_table_follows_scene_and_fade_in() {
     assert_eq!(e.client_table(), ClientTable::Loading);
 }
 
-/// UI-MULL-1 兜底：进入 GAMEPLAY 后一直没有淡入行，到时限按淡入完成放行；时限内的淡入照常生效、兜底作废。
+/// 牌桌淡入兜底：进入 GAMEPLAY 后一直没有淡入行，到时限按淡入完成放行；时限内的淡入照常生效、兜底作废。
 #[test]
 fn client_table_falls_back_to_ready_without_fade_in() {
     let mut e = engine();

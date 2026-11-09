@@ -167,7 +167,7 @@ mod tests {
         r.is_err()
     }
 
-    /// C5：同一行连续 3 次 panic 才判毒行；之后 `enter` 拒绝它，别的行照常放行。
+    /// 同一行连续 3 次 panic 才判毒行；之后 `enter` 拒绝它，别的行照常放行。
     #[test]
     fn same_line_three_strikes_then_skipped() {
         let mut g = LineGuard::default();

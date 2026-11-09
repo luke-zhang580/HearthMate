@@ -32,7 +32,7 @@
 //! | --- | --- |
 //! | `with_rules` | `hm_core::rules::RuleSet::load(<随包 data/rules>)`（[`Engine::new`] 的 `rules_dir`） |
 //! | `with_bg` | [`hm_core::bg::BgOps::new`] |
-//! | `with_decks` | [`DecksBridge`]（与 [`Engine`] 共享同一个 `DecksLogParser`） |
+//! | `with_decks` | `DecksBridge`（与 [`Engine`] 共享同一个 `DecksLogParser`） |
 //! | `with_power_reset` | 本包 `PowerLogParser::reset`（解析器因此是 `Arc<Mutex<_>>`） |
 //! | `with_now` / `with_local_offset` / `with_log_anchor` | `hm_data::clock` / 系统时区（`LocalTz::System.local_offset()`） / watcher 读好的 mtime |
 //! | `with_on_change` / `with_on_match` | `Signals` 的变更位 / 待落库战绩队列 |
@@ -40,7 +40,7 @@
 //! | `set_cards` / `set_settings` | [`Engine::set_cards`] / [`Engine::apply_settings`] |
 //!
 //! 另有两条不经 `Tracker`：卡库就绪 / 换快照后先调一次
-//! `CardsDb::secrets_of_class_ruled` 预热奥秘池（[`Engine::preheat_secret_pools`]，
+//! `CardsDb::secrets_of_class_ruled` 预热奥秘池（`Engine::preheat_secret_pools`，
 //! 与 trait 的 `secrets_of_class` 共用缓存，先调哪条哪条的结果被缓存；标准 / 狂野 / 竞技场 / 经典
 //! 四档全预热，因为 `Tracker` 在竞技场局与经典局查的是 `CardPoolFormat::Arena` / `Classic` 两档）；
 //! 定时器仍归宿主（[`crate::engine_timers::spawn_engine_timers`]）。
@@ -96,7 +96,7 @@ use hm_core::tracker::{
 
 use crate::line_guard::{LineGuard, LineSource};
 
-/// 战绩投递队列上限：追赶期可能一次重放上百局，超出即丢最旧的（TS 的 `MAX_PENDING` 同理）。
+/// 战绩投递队列上限：追赶期可能一次重放上百局，超出即丢最旧的。
 const MATCH_QUEUE_MAX: usize = 256;
 /// 竞技场事件队列上限（同上；数据面每拍取走）。
 ///
@@ -108,7 +108,7 @@ const ARENA_QUEUE_MAX: usize = 4096;
 /// 追赶期整读的 Arena.log 至多 8 MiB（约十万行）。只有投递长时间停摆才会触顶，此时按
 /// [`push_arena_event_bounded`] 的口径整份丢最旧的，并在 `hs.logIngestError` 标降级。
 pub const ARENA_QUEUE_HARD_MAX: usize = 131_072;
-/// 每次 [`Engine::drain`] 最多带出多少条竞技场事件（CR-29 分块投递）。
+/// 每次 [`Engine::drain`] 最多带出多少条竞技场事件。
 pub const ARENA_DRAIN_CHUNK: usize = 4096;
 /// 进入 GAMEPLAY 后等不到 `LoadingScreen.OnFadeInComplete()` 时，按淡入完成放行留牌舞台的时限。
 ///
@@ -157,7 +157,7 @@ pub fn push_arena_event_bounded(
 /// 追赶失败后整段重放（[`Engine::restart_power_catchup`]）会把首轮已投、还没被定时 drain
 /// 带走的同一局再投一次：追赶投出的记录若与队列里一条**追赶**记录 `sourceKey` 相同，
 /// 原位替换而不是追加（重放那条与首轮逐位同构，替换只是去掉重复）。实时记录与没有
-/// `sourceKey` 的记录照旧追加；满 [`MATCH_QUEUE_MAX`] 丢最旧的。
+/// `sourceKey` 的记录照旧追加；满 `MATCH_QUEUE_MAX` 丢最旧的。
 pub fn push_match_deduped(
     queue: &mut Vec<(MatchRecord, bool)>,
     record: MatchRecord,
@@ -195,7 +195,7 @@ fn persisted_key<'a>(
 
 /* ═════════════════════════ 注入件 ═════════════════════════ */
 
-/// 取引擎内部锁；**中毒时自愈**（把 AR-05「panic 后重建」延伸到引擎）。
+/// 取引擎内部锁；**中毒时自愈**。
 ///
 /// 持锁方 panic（如 `PowerLogParser::handle_line_into` 在某一行上 panic）后，监督器会捕获并
 /// 重启日志循环；但这些锁住在 [`Engine`] 里、不随循环重建，原先所有调用点都是
@@ -238,8 +238,8 @@ fn lock_keep<'a, T>(m: &'a Mutex<T>, what: &str) -> MutexGuard<'a, T> {
 
 /// `Decks.log` 解析器与 `Tracker::decks` 的桥。
 ///
-/// 解析器归 [`Engine`]（截断 / 换会话要清它），`Tracker` 又要读它的两个候选
-/// ——TS 里两者本就是同一个对象，Rust 侧靠 `Arc<Mutex<_>>` 共享。
+/// 解析器归 [`Engine`]（截断 / 换会话要清它）；`Tracker` 通过桥读取它的两个候选，
+/// 两端使用同一个 `Arc<Mutex<_>>`。
 ///
 /// 五个方法**全部直通 `impl DecksSource for DecksLogParser`**，本桥只加两件事：
 /// 一把锁，以及把 `handle_line` 顺带产出的 [`DeckBlock`] 攒进 `sink`——竞技场开局码绑定
@@ -323,7 +323,7 @@ pub struct Engine {
     /// 冷启动追赶期按日志时间插进 Power 回放的场景切换：独立的一份解析器，只为
     /// 观战兜底推算「上一个场景」，不碰 [`Engine::loading`] 与 Tracker 的场景。
     catchup_scenes: LoadingScreenParser,
-    /// 本轮追赶是否已经收到过 Power 批次（含 watcher 的空边界批次，IR-A-02-r2 / r3）：之前到的场景
+    /// 本轮追赶是否已经收到过 Power 批次（含 watcher 的空边界批次）：之前到的场景
     /// 切换早于「观战状态已确认」的起点，不喂兜底。
     catchup_scenes_live: bool,
     cards: Arc<hm_data::cards::CardsDb>,
@@ -419,7 +419,7 @@ pub struct EngineDrain {
     pub deck_blocks: Vec<DeckBlock>,
     /// 内存侧车读到的竞技场牌集。
     pub memory_deck: Option<hm_memory::protocol::ArenaDraft>,
-    /// 「记录好友对战」关着（TS `shouldPersistMatch` 的设置半边）：`GT_VS_FRIEND` 不落库。
+    /// 「记录好友对战」关着：`GT_VS_FRIEND` 不落库。
     ///
     /// 反着命名是有意的：`EngineDrain::default()` 必须是「全部落库」，
     /// 免得测试 / 重放路径漏写这一项就把好友局静默吞掉。
@@ -447,7 +447,7 @@ impl std::fmt::Debug for Engine {
 }
 
 impl Engine {
-    /// 装配（TS `bootTracker` 那一段）。
+    /// 装配解析器、追踪器及其共享输入。
     ///
     /// - `cards`：与命令层共享的同一份卡库（[`crate::stores::Stores::cards_snapshot`]）；
     /// - `rules_dir`：随包 `data/rules`（打包后随资源走，开发档回落仓库根，口径见
@@ -487,8 +487,8 @@ impl Engine {
         let anchor_read = Arc::clone(&anchor);
         let power_reset = Arc::clone(&power);
 
-        // 本地时区（TS `dayStartMs` 走 `new Date(...)`，即系统时区）。
-        // 与竞技场解析器、watcher 的 tail 锚点同一来源（CR-01～03）。
+        // 取系统本地时区，供按本地日期划分会话。
+        // 与竞技场解析器、watcher 的 tail 锚点使用同一时间来源。
         let local_offset = tz.local_offset();
         let tracker = Tracker::new(Box::new(Arc::clone(&cards)))
             .with_rules(Box::new((*rules).clone()))
@@ -497,7 +497,7 @@ impl Engine {
                 parser: Arc::clone(&decks),
                 sink: Arc::clone(&deck_block_sink),
             }))
-            // TS `clearAfterGame` 的 `this.power.reset()`：跨局实体 id 会复用，不清的话
+            // 清场时重置 Power 解析器：跨局实体 id 会复用，不清的话
             // 上一局的卡面会被带进新局。四个 `clear_after_game` 触发点都会调到这里。
             .with_power_reset(Box::new(move || {
                 lock_power(&power_reset).reset();
@@ -604,7 +604,7 @@ impl Engine {
         self.signals.changed.store(true, Ordering::Release);
     }
 
-    /// 同步设置（TS 的 `getSettings()` 是每次现读；Rust 侧由宿主在变更时推）。
+    /// 同步宿主在设置变更时推送的设置快照。
     ///
     /// 设置下发是事件：主播模式由关切开的那一刻在这里记，
     /// 时钟与 `Tracker::game_start_wall` 同一个（`hm_data::clock::system_now_ms`），两个起点可以直接比。
@@ -618,7 +618,7 @@ impl Engine {
         self.tracker.set_settings(settings);
     }
 
-    /// 品质档案（TS `bootTracker` 里的 `new QualityStore(...)`）。
+    /// 连接品质档案读取接口。
     ///
     /// 换掉 `hm_core` 的 `MemoryQualityStore` 占位，接
     /// [`crate::stores::Stores::with_quality`] 那份落盘存储。
@@ -626,7 +626,7 @@ impl Engine {
         self.tracker.set_quality(quality);
     }
 
-    /// 本地原型库（TS `bootStats` 里建、`trackerOpp` 用的那份 `ArchetypeDb`）。
+    /// 设置对手原型推断使用的本地原型库。
     ///
     /// 接 [`crate::stores::ArchetypeBridge`]；不接的话 `opp.archetype` 与「对手可能还有」
     /// 的核心卡清单整块缺失。
@@ -662,10 +662,9 @@ impl Engine {
 
     /// 一个 poll 批次（已按日志时间归并过的 Power / Loading / Decks 行）。
     ///
-    /// `catchup` 与 TS `feedPower(lines, catchup, catchupFinal)` 的第二参同义。
-    /// **第三参恒 `false`**：TS 侧 watcher 的三处 catchup emit 都显式传 `false`，
-    /// 追赶收口走独立事件 `power-catchup-end` → [`Engine::finish_power_catchup`]，
-    /// 本包照此接线（否则「最后一批」会被提前判定，中途清掉未播完的对局）。
+    /// `catchup` 标明追赶批次；喂给 tracker 的收口标志恒为 false。
+    /// 追赶结束由独立的 [`Engine::finish_power_catchup`] 处理，
+    /// 避免把普通批次当成最后一批而提前清掉未播完的对局。
     pub fn feed_batches(&mut self, batches: &[LineBatch], catchup: bool) {
         for b in batches {
             match b.kind {
@@ -680,21 +679,21 @@ impl Engine {
     ///
     /// `Power` / `Decks` 同 `feed_batches(batches, true)`。`Loading` 是按日志时间插进来的场景切换，
     /// **只喂观战兜底**（[`hm_core::log::power::PowerLogParser::on_scene_change`]）：
-    /// 场景本身在追赶第 2 步已整批交给 Tracker（TS 同序，离场事件先于对局回放），这里不重放，
+    /// 场景本身在追赶第 2 步已整批交给 Tracker（离场事件先于对局回放），这里不重放，
     /// 免得 Tracker 二次清场。
     ///
-    /// IR-A-02 的兜底原先只挂在实时路径上：追赶时 LoadingScreen 先于 Power 整段回放，兜底跑完了
-    /// 观战标记才回放出来，追赶窗口内「陈旧观战 → 自己排队」的对局仍按观战拦下。
+    /// 追赶时 LoadingScreen 先于 Power 整段回放，若观战兜底仅在实时路径运行，则兜底跑完后
+    /// 观战标记才回放出来，追赶窗口内「陈旧观战 → 自己排队」的对局会被误按观战拦下。
     ///
     /// 第一个 Power 批次（可以是**空**批次）之前的场景切换早于「观战状态已确认」的起点，只推进场景
-    /// 状态、不喂兜底，也不动观战标记的「见过」水位。起点由 watcher 按日志时间定（IR-A-02-r2 / r3，
+    /// 状态、不喂兜底，也不动观战标记的「见过」水位。起点由 watcher 按日志时间定（
     /// 见 [`crate::watcher::CatchupScenes::boundary`]）：反扫重放了观战标记时是那一行、挂追赶守卫时是
     /// 反扫窗口下界那一行——watcher 先发排在它之前的场景切换，再发一个空 Power 批次作信号；没有边界
     /// 时就是回放区间的第一行 Power。
     ///
     /// 为什么不按到达顺序：观战标记行是在这些切换之前单独重放的（`replay_spectate_marker`），时间上
     /// 却晚于其中一部分。把更早的「对战模式 → 对局」当成标记之后的切换喂兜底，会把真实的观战当成
-    /// 陈旧的清掉；反过来把标记之后、回放起点之前的切换一律挡掉（r1 的写法），窗口内第一局自己的
+    /// 陈旧的清掉；反过来把标记之后、回放起点之前的切换一律挡掉，窗口内第一局自己的
     /// 对局仍被拦。标记之前的切换也不能记成「见过标记」：否则标记之后的第一次切换（在竞技场界面点开
     /// 观战后进入对局）看不出标记是新的，被观战的一局会落成自己的战绩。
     pub fn feed_catchup_batches(&mut self, batches: &[LineBatch]) {
@@ -741,7 +740,7 @@ impl Engine {
         self.catchup_scenes_live = false;
     }
 
-    /// TS `feedPower(lines, catchup, false)`。
+    /// 解析 Power 行并将事件交给 tracker；本批不负责追赶收口。
     pub fn feed_power(&mut self, lines: &[String], catchup: bool) {
         if lines.is_empty() {
             return;
@@ -753,7 +752,7 @@ impl Engine {
             let mut p = lock_power(&self.power);
             let session = self.tracker.log_session_key.as_str();
             for line in lines {
-                // C5：毒行跳过；其余行先记在途，panic 时日志循环据此归因到这一行
+                // 毒行跳过；其余行先记在途，panic 时日志循环据此归因到这一行
                 if !self.line_guard.enter(LineSource::Power, line) {
                     continue;
                 }
@@ -827,7 +826,7 @@ impl Engine {
         self.snippets.set_existing_stems(stems);
     }
 
-    /// TS `power-catchup-end` → `tracker.finishPowerCatchup()`。
+    /// 清空追赶专用状态并通知 tracker 收口，然后重算到期任务。
     pub fn finish_power_catchup(&mut self) {
         // 追赶收口：实时对局照常截取片段
         self.snippets
@@ -841,7 +840,7 @@ impl Engine {
         self.arm_timers();
     }
 
-    /// TS `spectate-guard`（Begin/End 必须配对）。
+    /// 设置追赶观战守卫；开启与结束必须配对。
     ///
     /// 走解析器独立的 `catchup_guard` 而不是 `set_spectating`：收口撤销守卫时
     /// 不能冲掉追赶回放里真实读到的「正在观战」。回放中晚于反扫窗口下界的「自己排队 → 对局」
@@ -850,11 +849,11 @@ impl Engine {
         lock_power(&self.power).set_catchup_guard(begin);
     }
 
-    /// TS `decks.handleLine` → `syncDeck`（外加 `bootArena.wireArenaQueuedDeck` 的那一路）。
+    /// 喂入 Decks 日志并收集竞技场开局码绑定使用的卡组块。
     pub fn feed_decks(&mut self, lines: &[String]) {
         // 行直接进 `Tracker`：它逐行调 [`DecksBridge::handle_line`]，产出 `queue` / `edit`
         // 块时自己触发 `syncDeck`（`library` 块不触发，口径在 hm-core 那一侧）。
-        // C5：Tracker 逐行拉取，过滤器在交出每一行之前记在途、跳过毒行
+        // Tracker 逐行拉取，过滤器在交出每一行之前记在途、跳过毒行
         let guard = &mut self.line_guard;
         self.tracker.feed_decks(
             lines
@@ -876,7 +875,7 @@ impl Engine {
         }
     }
 
-    /// TS `loading.onChange` → `tracker.onScene`：每次场景变化都交给 Tracker（CR-12：
+    /// 每次场景变化都交给 Tracker（
     /// 只交最后一个会丢掉同一批里「离场 → 回场」的离场，上一局残留不清）。
     ///
     /// 场景切换与淡入同时推进 [`ClientTable`]。追赶第 2 步整批喂的也是这里，追赶收口时的
@@ -972,7 +971,7 @@ impl Engine {
 
     /* ────────────────────── 会话生命周期 ────────────────────── */
 
-    /// 换会话目录（TS `resetSession(logSessionKey)`）。`anchor_ms` 是 `Power.log` 的 mtime。
+    /// 更换日志会话目录。`anchor_ms` 是 `Power.log` 的 mtime。
     pub fn reset_session(&mut self, key: &str, anchor_ms: i64, arena_anchor: SessionAnchor) {
         self.set_log_anchor(anchor_ms);
         {
@@ -1041,7 +1040,7 @@ impl Engine {
         *lock_keep(&self.log_anchor_ms, "Power.log 锚点") = mtime_ms;
     }
 
-    /// 排一次「结算后 10 s 清场」与「解绑宽限」的到期时刻（TS 的两个 `setTimeout`）。
+    /// 排一次「结算后 10 s 清场」与「解绑宽限」的到期时刻。
     fn arm_timers(&mut self) {
         let now = hm_data::clock::system_now_ms();
         let needs_clear = !self.tracker.cs.game.in_game && self.tracker.cs.game.result.is_some();
@@ -1198,14 +1197,14 @@ impl Engine {
         )
     }
 
-    /// `deck` VM（HTTP 覆盖页；C1-05：只算这一件，与快照的 `deck` 段同一份）。
+    /// HTTP 覆盖页使用的 `deck` VM；只计算这一段，口径与快照的 `deck` 相同。
     #[must_use]
     pub fn deck_vm(&self) -> Option<hm_contract::types::DeckVM> {
         self.tracker.deck_vm()
     }
 
-    /// 竞技场对局的（模式, 我方职业）：`metaStats` 叠加竞技场胜率的键（TS
-    /// `arenaModeFromGameType(game.gameType)` + `game.myClass`）。非竞技场对局返回 `None`。
+    /// 竞技场对局的（模式, 我方职业），用作 `metaStats` 叠加竞技场胜率的键；
+    /// 非竞技场对局返回 `None`。
     #[must_use]
     pub fn arena_meta_keys(&self) -> Option<(hm_contract::types::ArenaMode, Option<String>)> {
         let mode = hm_data::arena::runs::arena_mode_from_game_type(
@@ -1267,7 +1266,7 @@ impl Engine {
             let note = tail::power_silence_text(lines);
             text = Some(text.map_or_else(|| note.clone(), |t| format!("{t}; {note}")));
         }
-        // C5：判为毒行、此后跳过的行（英文诊断串，同上只进悬停与日志）
+        // 判为毒行、此后跳过的行（英文诊断串，同上只进悬停与日志）
         for (src, n) in self.line_guard.skipped() {
             let note = format!(
                 "{}: skipped {n} corrupt line(s) that crashed the parser {} times in a row",
@@ -1279,7 +1278,7 @@ impl Engine {
         if self.arena_dropped == 0 {
             return text;
         }
-        // CR-29 的降级标记：竞技场事件积压触顶、整份丢过快照。与其余几段同为英文诊断串
+        // 竞技场事件队列的降级标记：竞技场事件积压触顶、整份丢过快照。与其余几段同为英文诊断串
         // （界面文案走 `hs.logIngestIssues` + i18n，这里只进悬停提示与日志）
         let note = format!(
             "Arena.log: event backlog full, dropped {} oldest events",
@@ -1420,7 +1419,7 @@ impl Engine {
 
     /* ────────────────────── 状态快照 ────────────────────── */
 
-    /// `AppState` 的对局态部分（TS `buildState` 里 `deck`/`opp`/`game`/… 那一半）。
+    /// `AppState` 的对局态部分（`deck` / `opp` / `game` 等引擎字段）。
     ///
     /// `hs` 段由 [`crate::app::build_hs_vm_with`] 拼、[`crate::app::compose_frame`] 合进帧；`settings` / `seq` /
     /// `lang` 同理。
@@ -1571,7 +1570,7 @@ impl Engine {
         self.tracker.active_code.clone()
     }
 
-    /// TS `importDeck`：返回错误码，`None` = 成功。tracker 只有「卡组码抠不出 / 解不开」这一种失败（`invalid`）。
+    /// 导入卡组并返回错误码，`None` = 成功。tracker 只有「卡组码抠不出 / 解不开」这一种失败（`invalid`）。
     pub fn import_deck(&mut self, text: &str) -> Option<IpcErrorCode> {
         self.tracker
             .set_active_deck(text)
@@ -1608,7 +1607,7 @@ impl Engine {
 /// `hm_memory::Frame` → `hs.memReader`。
 ///
 /// **不含 `hsWindow`**：跟窗那一路由 [`crate::memory::spawn_window_tracker`] 独占
-/// （TS 侧 `memStateForWire` 也是把 `hsWindow` 删掉再上线的）。
+/// 窗口句柄不进入下发的内存读取快照。
 #[must_use]
 pub fn frame_to_mem_reader(frame: &hm_memory::Frame) -> MemReaderVM {
     let mut vm = MemReaderVM {
@@ -1686,7 +1685,7 @@ pub(crate) fn drop_untrusted_reads(vm: &mut MemReaderVM) {
     vm.hover_card_id = None;
 }
 
-/// TS `formatRank`：`标准段X★Y / 狂野传奇#N`。
+/// 段位诊断文本：`标准段X★Y / 狂野传奇#N`。
 fn format_rank(rank: &hm_memory::protocol::Rank) -> Option<String> {
     let mut parts: Vec<String> = Vec::new();
     let mut push = |label: &str, m: &hm_memory::protocol::RankMedal| {
@@ -1703,7 +1702,7 @@ fn format_rank(rank: &hm_memory::protocol::Rank) -> Option<String> {
     (!parts.is_empty()).then(|| parts.join(" / "))
 }
 
-/// TS `rankDetailFromLine`：`legend <= 0` 不算数；三项全无即整档缺省。
+/// 从日志段位行生成分档详情：`legend <= 0` 不算数；三项全无即整档缺省。
 ///
 /// 侧车的 `stars` 是 `StarLevel`（1–50）：带上量程标记 `starScale = 50`，落库后据此与
 /// 旧版本夹到 0–10 的记录区分开。
@@ -1726,8 +1725,8 @@ fn rank_detail(rank: &hm_memory::protocol::Rank) -> Option<RankDetail> {
 
 /* ═════════════════════════ 定时器 ═════════════════════════ */
 
-// WP-2C W1 / P1-3（切法 B6）：定时器任务要取 `AppContext`、调 `app::drain_engine` / `app::broadcast`，
-// 已搬到 `engine_timers.rs`，引擎不再反向依赖 app / context（W3 调用点改直引后旧路径垫片已删）。
+// 定时器编排位于 `engine_timers.rs`：它读取 AppContext 并安排落库 / 广播，
+// Engine 只保存到期状态，不反向依赖 app / context。
 
 #[cfg(test)]
 #[path = "engine_tests.rs"]

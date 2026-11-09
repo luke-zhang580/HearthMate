@@ -10,8 +10,8 @@
 //! （卡组码解码与卡组库存储不另起一套）。命令体都在阻塞线程池里跑，不持 `Ctx` 锁做 IO。
 //!
 //! 回放单次就可能解压 + 重放上百 MiB，`get-match-replay` 另过
-//! [`crate::replay_gate::ReplayGate`]：同一（战绩键, 界面语言, 卡库修订号）的请求合并成一次计算。
-//! 同时执行不超过 [`crate::replay_gate::REPLAY_MAX_CONCURRENT`]，在途至多 8 路，超出直接回 `busy`；
+//! `crate::replay_gate::ReplayGate`：同一（战绩键, 界面语言, 卡库修订号）的请求合并成一次计算。
+//! 同时执行不超过 `crate::replay_gate::REPLAY_MAX_CONCURRENT`，在途至多 8 路，超出直接回 `busy`；
 //! 排到时已无人等待就不开工。闸挂在 `AppContext`
 //! 上，本体在顶层叶子模块 `replay_gate`（不放 `ipc` 里，免得 context → ipc 的边把模块绕成环）。
 
@@ -101,7 +101,7 @@ pub(crate) fn match_replay_payload(
     IpcReply::Data(MatchReplayReply::of(vm))
 }
 
-/// 闸（[`crate::replay_gate::ReplayGate`]）里共享出来的回包：序列化时直接借 `Arc` 里的值——同键合并的
+/// 闸（`crate::replay_gate::ReplayGate`）里共享出来的回包：序列化时直接借 `Arc` 里的值——同键合并的
 /// 多个调用方不各克隆一份大对象。
 #[derive(Debug)]
 pub struct SharedReply<T>(pub(crate) Arc<T>);

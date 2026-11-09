@@ -573,7 +573,7 @@ pub fn hs_process_state_should_broadcast(
     running != last_running || had_detection_error
 }
 
-/* ─────────── 会话目录（从 watcher.rs 搬来：log_config 探测会话日志不再经 watcher） ─────────── */
+/* ─────────── 会话目录（供日志配置探测与 watcher 共用） ─────────── */
 
 /// 会话目录名的前缀（`Logs/Hearthstone_2026_09_19_10_11_12`）。
 const SESSION_PREFIX: &str = "Hearthstone_";
@@ -653,7 +653,7 @@ pub fn find_newest_session_dir(logs_dir: &std::path::Path) -> Option<std::path::
     newest_session_dir(&entries).map(|n| logs_dir.join(n))
 }
 
-/* ─────────── 会话锚（从 watcher.rs 搬来：store_tasks 回填竞技场不再经 watcher） ─────────── */
+/* ─────────── 会话锚（供 store_tasks 回填竞技场与 watcher 共用） ─────────── */
 
 /// 文件 mtime（epoch 毫秒）；取不到按 0。
 #[must_use]

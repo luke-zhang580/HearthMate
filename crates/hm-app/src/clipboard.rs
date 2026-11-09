@@ -3,8 +3,8 @@
 //! 轮询剪贴板文本，发现**新的**卡组码就给主窗发 `clipboard-deck` 事件。
 //! 节拍由 [`hm_domain::policy::clipboard_poll_interval_ms`] 决定：托盘隐藏且炉石未运行时降频
 //! （8 s），否则 2 s。窗口重新显示时立即扫一次，避免漏掉卡组码。
-//! 主窗藏在托盘时另发一条系统通知把人叫回来，通知不点名卡组码（[`hidden_deck_notice`]）。
-//! 通知有开关（`clipboardNotify`，默认开）；同一卡组码只发一次，主窗就绪补扫不重复发（[`deck_notice_once`]）。
+//! 主窗藏在托盘时另发一条系统通知把人叫回来，通知不点名卡组码（`hidden_deck_notice`）。
+//! 通知有开关（`clipboardNotify`，默认开）；同一卡组码只发一次，主窗就绪补扫不重复发（`deck_notice_once`）。
 //! Windows 通知点击经 WinRT 激活回调调度回主线程，复用托盘的主窗显示与剪贴板补扫入口；
 //! 此回调只在当前进程仍运行时有效。
 //!

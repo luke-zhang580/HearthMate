@@ -2,7 +2,7 @@
 
 use super::*;
 
-/// 把本模块的实现挂到总线上（B1：bus 不反向依赖 app）：建帧用 [`serial_frame`]；[`crate::bus::flush_now`] 投完一帧后跑
+/// 把本模块的实现挂到总线上（bus 不反向依赖 app）：建帧用 [`serial_frame`]；[`crate::bus::flush_now`] 投完一帧后跑
 /// `after_flush_now`；[`broadcast`] 去抖到点后刷新悬浮层显隐。
 ///
 /// [`boot`] 在托管 `AppContext` 之前调，此后任何广播都落得到；重复调是空操作。
@@ -17,7 +17,7 @@ pub fn install_bus_hooks(app: &AppHandle) {
     );
 }
 
-/// [`crate::bus::flush_now`] 投完一帧之后的上层副作用（总线的 `after_flush` 钩子；顺序与搬迁前相同）。
+/// [`crate::bus::flush_now`] 投完一帧之后的上层副作用（总线的 `after_flush` 钩子）。
 pub(super) fn after_flush_now(app: &AppHandle, ctx: &AppContext) {
     // 真局开局收回首启预览的临时解锁；托盘属于壳层编排，避免悬浮层反向依赖托盘。
     let in_game = ctx.engine().facts().in_game;
@@ -25,7 +25,7 @@ pub(super) fn after_flush_now(app: &AppHandle, ctx: &AppContext) {
         crate::tray::sync_tray_menu(app);
         broadcast(app);
     }
-    // 主窗原生标题栏跟皮肤的有效基底（UI5；明暗没变是空操作）
+    // 主窗原生标题栏跟皮肤的有效基底；明暗没变是空操作。
     crate::windows::sync_main_title_theme(app, ctx);
     // 网络任务仍在投递后启动；构筑上下文已在组帧前同步，首帧不会借用上一局的留牌率。
     crate::store_tasks::ensure_arena_class_stats(app);
@@ -33,7 +33,7 @@ pub(super) fn after_flush_now(app: &AppHandle, ctx: &AppContext) {
     maybe_flash_turn(app);
 }
 
-/// 串行构建一帧（AR-14 / C1-13 / S5）。
+/// 串行构建一帧。
 ///
 /// 0. 取锁**之前**先把按版本号记忆化的两份重视图（竞技场轮次视图、查表面）建好
 ///    （[`crate::stores::Stores::prewarm_frame_memos`]）：版本号刚跳时的 O(轮次) /
@@ -41,11 +41,10 @@ pub(super) fn after_flush_now(app: &AppHandle, ctx: &AppContext) {
 /// 1. 取广播锁——所有取 `seq` 的路径都在这把锁上排队；
 /// 2. 克隆 actor 发布的完整对局快照（[`EngineFrameInput::collect`]），不等待引擎计算；
 /// 3. 以同一引擎输入在锁内采数据面（`Ctx` 锁之外；第 0 步之后只剩记忆化命中。极少数「预热之后、取锁之前版本号又跳了」
-///    的帧在锁内补建一次，换来的是 C1-13 的「新 seq 不带旧数据面」）；
+///    的帧在锁内补建一次，保证「新 seq 不带旧数据面」）；
 /// 4. 依次采设置与壳层字段（[`ShellFrameInput::collect`]），采齐后由广播器生成全局 `seq`；
 /// 5. 两把锁外叠查表、脱敏、序列化（[`compose_frame`]）。
 ///
-/// S5 之前第 3～5 步整段在 `Ctx` 锁内（p95 约 4 ms），16 ms 的穿透轮询与跟窗都排在它后面。
 /// 引擎发布槽与 `Ctx` 是依次取的、不嵌套；两步都在广播锁内，所以 seq 的先后 = 采快照的先后 =
 /// 投递的先后：seq 更大的帧，引擎修订号不会更小（`wiring_tests` 并发压测断言）。
 ///
@@ -181,7 +180,7 @@ pub fn maybe_flash_turn(app: &AppHandle) {
     let Some(ctx) = app.try_state::<AppContext>() else {
         return;
     };
-    // 引擎发布的事实（S5：不在 `Ctx` 锁内去等引擎）
+    // 引擎已发布的事实；不在 `Ctx` 锁内等待引擎处理。
     let my_turn = ctx.engine().facts().my_turn;
     let notify = ctx.read_settings(|c| c.settings.flag("notifyTurnFlash"));
     let (should, hs_hwnd) = ctx.with(|c| {

@@ -1,6 +1,6 @@
 //! 卡库相关命令。
 //!
-//! 卡库本体是 [`crate::stores::Stores::cards`]（`hm_data::cards::CardsDb`）。
+//! 卡库本体是 `crate::stores::Stores::cards`（`hm_data::cards::CardsDb`）。
 //! `refresh-cards` 的下载在 `spawn_blocking` 里跑——`HttpClient` 是阻塞接口，占着 tokio 工作线程会把 IPC 卡住；
 //! `get-card-details` 只读本地卡库与引擎，卡图（含品质图）由 `card-art:` 协议另行回源。
 //!
@@ -29,20 +29,18 @@ use tauri::{AppHandle, Manager as _, State, Window};
 
 use crate::context::AppContext;
 
-/// 通道 `refresh-cards`：重新拉取 / 重建卡库。成功**无返回值**（线上 `null`，TS handler 也不返回）。
+/// 通道 `refresh-cards`：重新拉取 / 重建卡库，成功回包不携带额外数据。
 ///
-/// 副作用顺序（基本同 TS）：
+/// 副作用顺序：
 /// 1. 只等 `CardsDb::load(locale, force = true)`；
-/// 2. `refresh_related` 是 fire-and-forget（官网卡牌库 API，慢且可失败，完成后自己广播）——真机验收 H-2 起在卡库
-///    加载**之后**才派出：它全程持 `cards_load_gate`，先派出时可能先拿到闸门，断网时卡库下载要排在它的
-///    3 次重试之后，「刷新卡牌数据」迟迟没有结论（TS 无此闸门，两者并行）；
+/// 2. `refresh_related` 在卡库加载**之后**异步派出，完成后自行广播；它持有 `cards_load_gate`，
+///    若先派出，卡库下载可能排在衍生关系请求与重试之后，因此此处不让两者争抢加载顺序；
 /// 3. 待绑定的竞技场开局码再试一轮（dbfId → cardId 现在查得到了）；
-/// 4. 重载本地 meta 并抬 `metaStatsRevision`（让 `buildState` 的记忆化失效）。
+/// 4. 重载本地 meta 并抬 `metaStatsRevision`（使状态分片的记忆化失效）。
 ///
 /// 本次强制下载失败（卡库留着 `error`）时，副作用照跑完，回失败信封
-/// `{ ok: false, error: "download", reason }`——`reason` 是宿主按原文判定的短因（[`refresh_failed_reply`]，与状态行
-/// `cards.error{err}` 同一个 `status_page::user_err`）。出货 TS 渲染层不读这个回包（`runRefreshCards` 只在 reject 时
-/// 提示），可见行为不变；WASM 状态页按它写「卡牌数据加载失败：短因」。
+/// `{ ok: false, error: "download", reason }`——`reason` 是宿主按原文判定的短因（`refresh_failed_reply`，与状态行
+/// `cards.error{err}` 同一个 `status_page::user_err`）；状态页据失败信封显示短因。
 #[tauri::command]
 pub async fn refresh_cards(app: AppHandle, window: Window) -> Result<IpcReply<()>, ()> {
     if let Some(denied) = crate::ipc::deny_reply(window.label(), "refresh-cards") {
@@ -66,7 +64,7 @@ fn refresh_cards_blocking(app: AppHandle) -> IpcReply<()> {
         crate::store_tasks::push_cards_snapshot(&app);
     }
 
-    // 2. 衍生卡关系：不阻塞本条命令；卡库加载完才派出，不与它抢 `cards_load_gate`（真机验收 H-2）
+    // 2. 衍生卡关系：不阻塞本条命令；卡库加载完才派出，不与它抢 `cards_load_gate`
     let related_stores = std::sync::Arc::clone(&stores);
     let related_app = app.clone();
     let related_file = crate::stores::user_related_file(stores.paths());
@@ -108,7 +106,7 @@ fn refresh_failed_reply(error: Option<&hm_contract::types::HostErrorVM>) -> IpcR
 /// 通道 `get-card-details`：本地卡面详情；图片由 `card-art` 独立回源（`premium` 只校验，回包不带品质图 URL）。
 ///
 /// 回包是契约 `CardDetailVM`，线上键序 `{ querySide?, assemble?, dynamicParts?, card, parents, related, dynamic }`：
-/// `card` / `dynamic` 查不到时为 `null`（恒写出）；`parents` / `related` 是静态母卡 / 衍生物（[`static_relations`]）；
+/// `card` / `dynamic` 查不到时为 `null`（恒写出）；`parents` / `related` 是静态母卡 / 衍生物（`static_relations`）；
 /// `querySide` 是 tracker 接受的查询阵营（上下文格式不对或被拒时缺省；接受了但这张牌没有对局结果也照样给），
 /// `assemble` / `dynamicParts` 来自引擎按 `context` 的解析，缺省不占位。
 /// 卡 id 为空时整条回 `null`。
@@ -207,7 +205,7 @@ fn lite_list(cards: &[hm_core::cards_db::CardData]) -> Vec<CardLiteVM> {
         .collect()
 }
 
-/// TS `cardDetailsPayload`（契约 `CardDetailVM`）：填卡面、静态关系、品质图与 `dynamic`，`querySide` / `assemble` /
+/// 卡牌详情基础载荷（契约 `CardDetailVM`）：填卡面、静态关系、品质图与 `dynamic`，`querySide` / `assemble` /
 /// `dynamicParts` / `condition` 由调用方补。`dynamic` 来自对局态（`Tracker::card_related_context`）；`card` / `dynamic` 为 `None`
 /// 时写出 `null`，其余可选字段为 `None` 时不写。
 fn details_payload(
@@ -426,7 +424,7 @@ pub async fn get_deck_stats(
 }
 
 /// 回包是契约类型 `IpcReply<DeckStatsReply>`（成功 `{ ok: true, error: null, stats }`，
-/// 失败 `badData` / `forbidden` 信封），此前手拼 `json!`、渲染层手写 `DeckStatsVM`。
+/// 失败使用 `badData` / `forbidden` 信封）。
 fn get_deck_stats_blocking(
     window: Window,
     ctx: State<'_, AppContext>,
@@ -476,8 +474,8 @@ pub async fn get_deck_stats_batch(
 
 /// `card-art:` 协议处理器（**异步**版）：读盘放进 `spawn_blocking`，webview / UI 线程只负责转交。
 ///
-/// 从 card_art.rs 挪来（WP-2C W1 / P1-4，切法 B5）：取 `AppContext` 的这一步留在宿主侧，card_art 只剩协议
-/// 业务体 [`crate::card_art::respond`]（经 [`crate::card_art::ArtSink`] 拿存储），不再引用 context / stores。
+/// 本处理器从 `AppContext` 取得存储；协议业务体 [`crate::card_art::respond`] 通过
+/// [`crate::card_art::ArtSink`] 访问存储，不引用 context / stores。
 /// 由 `lib.rs` 的 `register_asynchronous_uri_scheme_protocol(card_art::SCHEME, …)` 注册。
 pub fn card_art_protocol<R: tauri::Runtime>(
     ctx: tauri::UriSchemeContext<'_, R>,
@@ -579,8 +577,7 @@ mod tests {
         );
     }
 
-    /// WP-1D 遗留：截断与否由主进程直接告诉渲染层（`truncated`），渲染层不再按条数猜
-    /// （以前两边各写一份 80，改一边就对不上）。
+    /// 宿主通过 `truncated` 明确告知是否截断；渲染层无需复制搜索上限并按条数猜测。
     #[test]
     fn search_reports_truncation_explicitly() {
         let dir = tempfile::tempdir().expect("临时目录");
@@ -796,7 +793,7 @@ mod tests {
         let plain = wire(&plain_typed);
         assert!(plain.get("goldImage").is_none());
         assert!(plain.get("premiumImage").is_none());
-        // 不在对局中时 `dynamic` 为 null，但键必须在（TS 同）
+        // 不在对局中时 `dynamic` 为 null，但键必须在。
         assert_eq!(plain["dynamic"], json!(null));
         assert_eq!(plain["parents"], json!([]));
         assert_eq!(
@@ -1099,7 +1096,7 @@ mod tests {
         );
     }
 
-    /// APP-3 / APP-4 宿主端到端：原样的 IPC 上下文经解析交给真引擎宿主，再投影成回包。引擎没装配、装配了但不在
+    /// 宿主端到端：原样的 IPC 上下文经解析交给真引擎宿主，再投影成回包。引擎没装配、装配了但不在
     /// 对局中、对局中但上下文过期（`matchStartedAt` 不符）或实体对不上，动态部分都为空，静态母卡 / 衍生物照给，
     /// 也不回显阵营；格式不对的上下文不进引擎，也不回显阵营；对得上的上下文即使这张牌没有对局结果也回显阵营。
     #[test]

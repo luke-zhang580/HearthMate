@@ -23,7 +23,7 @@
 //! `restore-data` / `export-diagnostics` 回 `RestoreDataReply` / `DiagnosticsExportReply`。全部是契约类型
 //! （`hm_contract::ipc`），线上字节与原手拼相同（本模块用例对拍）。
 //!
-//! 带文件对话框的几条统一走 [`crate::ipc::dialog`]，取消一律 `{ ok: false, error: "cancel" }`。
+//! 带文件对话框的几条统一走 `crate::ipc::dialog`，取消一律 `{ ok: false, error: "cancel" }`。
 
 // Tauri 的**异步**命令一旦带上 `State<'_, _>` 这样的生命周期参数，返回类型就必须是
 // `Result<_, E>`（否则 `#[tauri::command]` 展开时借用活不过 future）。我们这几条命令

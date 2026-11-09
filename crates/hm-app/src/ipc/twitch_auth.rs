@@ -8,7 +8,7 @@
 //! `{ ok: false, phase, error }`，原因码见 [`crate::integrations::twitch_auth`]。
 //!
 //! 只有主窗设置页有入口，故 `MAIN_ONLY`。`start` 要同步申请设备码（至多 15 s）、`disconnect` 要写设置与凭据，
-//! 一律进阻塞线程池（[`crate::ipc::blocking`]）。
+//! 一律进阻塞线程池（`crate::ipc::blocking`）。
 
 #![expect(
     clippy::result_unit_err,

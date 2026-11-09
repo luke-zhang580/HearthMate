@@ -1,10 +1,9 @@
 //! 存储层的 `AppHandle` 编排段（服务层）：常驻后台任务（flush 循环、卡库加载 /
 //! 补丁日追更、开窗后的 Firestone 本地包刷新、云统计循环、竞技场职业分表按需拉、战棋榜循环）与引擎卡库同步。
 //!
-//! 原样搬自 `src/stores.rs`（原「后台任务（Tauri 侧）」一节）。
 //! 存储侧的阻塞体（[`refresh_cloud_stats_blocking`]、`refresh_leaderboard_blocking`、
-//! [`current_arena_hero_class`]）与出网装配（`build_http_client`）仍在 stores.rs。
-//! 搬迁不改锁、本模块不持新锁（方案 §5「锁序」）：取锁口径与原位置逐处相同，锁序见 stores.rs 模块头。
+//! [`current_arena_hero_class`]）与出网装配由 `stores` 提供；本模块调度任务并发布结果。
+//! 锁顺序与跨线程等待边界见 `stores` 模块头，网络作业不放进存储内容锁。
 
 use std::sync::Arc;
 

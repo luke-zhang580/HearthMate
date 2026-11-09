@@ -1,8 +1,8 @@
 //! 诊断包导出（`export-diagnostics`）。
 //!
 //! 产物是一个文件夹：滚动日志若干份 + 脱敏设置 + 环境说明 + 状态快照
-//! （`state.redacted.json`：HsVM 与 memReader，验收计划 §2.2 E 看 `hoverCardId`、
-//! §5 Q6 看 `hs.memReader.arenaDeckFrameStats`）。整包先写同目录临时文件夹，
+//! （`state.redacted.json`：HsVM 与 memReader；字段用途见 `docs/Windows真机验收计划-2026-10-11.md`
+//! §2.2 E 的 `hoverCardId` 与 §5 Q6 的 `hs.memReader.arenaDeckFrameStats`）。整包先写同目录临时文件夹，
 //! 完成后用 rename 原子发布，调用方不会看到半包。
 //! **脱敏是硬要求**：日志即使落盘时已经脱敏，导出仍再过一次
 //! [`crate::logging::redact_log_text`]；设置先走 [`hm_domain::settings_rules::redact_settings`]，
@@ -170,7 +170,7 @@ fn redact_state_string(s: &str, known_names: &[String]) -> String {
 }
 
 /// 诊断快照整棵树脱敏：键名命中玩家名 / 密钥的整值替换，其余字符串逐个过
-/// [`redact_state_string`]。在 `Value` 层做而不是序列化后做，Windows 路径的反斜杠
+/// `redact_state_string`。在 `Value` 层做而不是序列化后做，Windows 路径的反斜杠
 /// 不会先被 JSON 转义成 `\\` 再去匹配。
 #[must_use]
 pub fn redact_state_value(value: Value, known_names: &[String]) -> Value {

@@ -118,13 +118,13 @@ pub(super) fn hs_process_io_tick(
     )
 }
 
-/// 进程探测一拍里阻塞池那一半的五步（A10：生产接 [`TauriProcessIo`]，接线测试接记录型替身）。
+/// 进程探测一拍里阻塞池那一半的五步（生产接 [`TauriProcessIo`]，接线测试接记录型替身）。
 pub(crate) trait ProcessIoEffects {
     /// 炉石刚退出：重跑 `log.config` 自检并落账，返回结论是否变了。
     fn rerun_log_config(&self) -> bool;
     /// 静默重探 Logs 目录，返回是否变了。
     fn refresh_logs(&self) -> bool;
-    /// 重算安装目录，返回目录或 F2-05 拒绝原因是否变了。
+    /// 重算安装目录，返回目录或拒绝原因是否变了。
     fn refresh_install_dir(&self) -> bool;
     /// 安装目录 `client.config` 的日志大小上限（[`refresh_client_config`]），返回状态页那一行是否变了。
     fn sync_client_config(&self, force: bool) -> bool;
@@ -140,7 +140,7 @@ pub(crate) fn process_io_steps(exited: bool, fx: &impl ProcessIoEffects) -> bool
         should_broadcast |= fx.rerun_log_config();
     }
     should_broadcast |= fx.refresh_logs();
-    // 安装目录：命中给长缓存，未命中按 2 的幂退避（M5）；目录或 F2-05 拒绝原因变了要推帧
+    // 安装目录：命中给长缓存，未命中按 2 的幂退避；目录或拒绝原因变了要推帧
     // （炉石没开时跟窗 / 内存读取 / watcher 都不广播，不在这里推就到不了设置页）
     should_broadcast |= fx.refresh_install_dir();
     // client.config 跟着刚算出的安装目录走：目录第一次知道或换了就写；炉石刚退出时与 log.config 自检一起重做
@@ -181,7 +181,7 @@ impl ProcessIoEffects for TauriProcessIo<'_> {
     }
 }
 
-/// 进程探测一拍的结果写进 `Ctx`，返回是否该广播（TS `checkHsProcess` 的回调体）。
+/// 进程探测一拍的结果写进 `Ctx`，返回是否该广播。
 pub(crate) fn note_hs_process_probe(
     c: &mut ShellState,
     pid: Option<u32>,
@@ -275,7 +275,7 @@ pub(super) fn refresh_hs_logs_silent(ctx: &AppContext) -> bool {
 
 /// 按缓存节奏重解析安装目录。
 ///
-/// 返回安装目录或 F2-05 拒绝原因是否变了：变了调用方要广播。
+/// 返回安装目录或拒绝原因是否变了：变了调用方要广播。
 pub(crate) fn refresh_hs_install_dir(app: &AppHandle) -> bool {
     let Some(ctx) = app.try_state::<AppContext>() else {
         return false;

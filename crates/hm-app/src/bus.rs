@@ -21,7 +21,7 @@
 //! 没注册时（单测只托管了上下文）：缺建帧钩子就记 error 并跳过这一帧；缺 flush 后续就只投递。生产在
 //! `app::boot` 托管 `AppContext` **之前**注册，之后任何广播都走得到。
 //!
-//! # 去抖语义（与搬迁前一致）
+//! # 去抖语义
 //!
 //! [`broadcast`]：`claim_broadcast` 占槽，已有一拍在排队就直接返回（合并）；80 ms 后**先** `release_broadcast`
 //! 放槽，**再**进阻塞池做 [`flush_now`]（含 `after_flush`）→ `after_broadcast`。放槽在建帧之前，flush 期间的新变化
@@ -194,7 +194,7 @@ pub(crate) fn forget_window_frame_channel<R: tauri::Runtime>(app: &AppHandle<R>,
 
 /// 立刻推一帧。主播模式开关等隐私边界走这条，不排去抖。
 ///
-/// 投完之后的主窗标题栏主题、云刷新调度、回合闪烁是 app 注册的 [`FlushHooks::after_flush`]，顺序同搬迁前；
+/// 投完之后的主窗标题栏主题、云刷新调度、回合闪烁由 app 注册的 [`FlushHooks::after_flush`] 执行；
 /// 没注册时只投递。
 pub fn flush_now<R: tauri::Runtime>(app: &AppHandle<R>) {
     let Some(ctx) = app.try_state::<AppContext>() else {

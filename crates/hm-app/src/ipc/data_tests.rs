@@ -519,7 +519,7 @@ fn csv_export_includes_every_record() {
 }
 
 /// 导出正文锁外拼装——含归档时归档行在前（去重）、筛选与脱敏照旧；
-/// 与旧的「锁内 all_records」口径逐字节一致。
+/// 与直接读取 all_records 的参照计算逐字节一致。
 #[test]
 fn csv_text_with_archive_matches_the_locked_path() {
     let dir = tempfile::tempdir().expect("临时目录");

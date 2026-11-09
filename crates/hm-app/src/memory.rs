@@ -258,7 +258,7 @@ const DISABLED_IDLE_MS: u64 = 500;
 
 /// 起进程内的内存读取线程。
 ///
-/// 线程内先 `App::new(embedded_table())`，之后按 [`ReaderCadence`] 到期 `capture()` 一帧。
+/// 线程内先 `App::new(embedded_table())`，之后按 `ReaderCadence` 到期 `capture()` 一帧。
 /// 节奏按 v1：疑点 5 s / 热态 200 ms / 有关键数据 1 s / 否则 2 s 心跳
 /// （[`hm_memory::sched::full_interval_ms`]，排程事实取侧车同一份 [`hm_memory::runner::SampleFacts`]）；
 /// 两次采样之间按 ≤500 ms 的切片睡眠，只为及时响应退出与开关。
@@ -420,8 +420,8 @@ const MISS_LOG_MAX: u32 = 8;
 /// 诊断日志比对的帧字段：（场景, 段位串, 战棋分, Duo 分）。
 type FieldFacts = (Option<i64>, Option<String>, Option<i64>, Option<i64>);
 
-/// 内存读取的诊断日志（真机缺陷 #10 / #14：此前全份应用日志里没有一行内存读取，分不清「侧车没读到」与
-/// 「读到了但宿主 / 渲染层丢了」）。附着 / 断开 / 偏移疑点翻转 / 帧字段变化时各记一行，不逐帧写；
+/// 内存读取的诊断日志，用于区分「侧车没读到」与「读到了但宿主 / 渲染层丢了」。
+/// 附着 / 断开 / 偏移疑点翻转 / 帧字段变化时各记一行，不逐帧写；
 /// 段位与战棋分写原值（不含战网名），悬停卡只记有无。
 #[derive(Debug, Default)]
 pub(crate) struct MemLog {

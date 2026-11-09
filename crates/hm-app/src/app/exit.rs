@@ -166,7 +166,7 @@ pub fn shutdown(app: &AppHandle) {
     shutdown_steps(&TauriShutdown { app });
 }
 
-/// 退出清理的各步（A2-13 / A10：生产接 [`TauriShutdown`]，测试接记录型替身断言顺序）。
+/// 退出清理的各步：生产接 [`TauriShutdown`]，测试接记录型替身断言顺序。
 pub(crate) trait ShutdownEffects {
     /// 抢「只跑一次」的闸门；`false` = 已有人清理过。
     fn claim_shutdown(&self) -> bool;
