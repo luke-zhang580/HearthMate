@@ -108,7 +108,7 @@ const MAIN_RELOAD_KEY: &str = "hmMainPanicReloads";
 const MAIN_RELOAD_NAME_PREFIX: &str = "hmMainPanicReloads=";
 /// 主窗存在未保存输入时的最短自动重载等待时间，留出取消或抄录的机会。
 const MAIN_EDIT_GRACE_MS: u32 = 15_000;
-/// 判断主窗是否有可见且重载后会丢失的输入：panic 路径不读取信号，只同步查询 DOM
+/// 判断主窗是否有可见且重载后会丢失的输入：panic 路径不读取信号，只同步查询 DOM（
 /// 不派发事件）：卡组 / 对手卡组导入框、卡组库新增表单里打了字（`:placeholder-shown` 不成立）；卡组库行内编辑展开着；
 /// 组卡器草稿非空；有打开着的对话框；焦点停在可输入的框里。设置页逐项即存，只按焦点算。
 const MAIN_EDITING_SELECTOR: &str = "#deck-import:not(:placeholder-shown),\
@@ -538,7 +538,7 @@ fn overlay_line(dict: &I18n, kind: FatalKind, detail: &str) {
 }
 
 /// panic hook 在 trap 前、绘制致命行前隐藏悬浮层内容，避免过期牌表和计数继续覆盖游戏画面。
-/// 候选不能继续盖在游戏画面上。`<body>` 下除 `#overlay-fatal` 外的子节点一律内联 `display: none !important`——内联
+/// body 下除 #overlay-fatal 外的子节点统一设置 display: none !important；内联
 /// `!important` 压得过面板自己的 `display` 规则（`hidden` 属性压不住 `.panel { display: flex }`），整棵子树一起藏。
 /// 同步、只写样式，不派发事件；样式变动触发的命中观察器回调重入 wasm 后先看 [`panicked`] 早退。还没造的
 /// `#overlay-fatal` 随后追加在 body 末尾，不受影响。
@@ -1180,7 +1180,7 @@ mod tests {
     /// A10 白名单：K（wasm 中止后安全）——panic hook 里不同步 `close()`（同步派发焦点事件会重入 wasm），关框 / 再滚回交给
     /// `setTimeout` + 纯 JS 绑定函数；悬浮层分支先 return。
     /// panic 横幅挂出之后（只在 panic 时）`#content` 滚回顶部、打开着的 `<dialog>` 经 `setTimeout` + 纯 JS 绑定
-    /// 函数关掉——hook 里不同步 `close()`（会同步派发焦点事件重入 wasm）。DOM 行为原生单测里跑不到，锁接线（真机核对
+    /// 函数关掉；hook 内不同步 close，避免焦点事件重入 wasm。原生测试只检查这条接线，
     /// 对应的行为目标是下滚或存在模态框时，panic 后仍能操作恢复按钮。
     #[test]
     fn panic_banner_is_brought_into_view_and_out_of_inert() {
@@ -1517,7 +1517,7 @@ mod tests {
     }
 
     /// 主窗倒计时优先取字典并填 sec，不足1秒记1；缺译使用双语，编辑态提示保留未保存输入，
-    /// 未保存的输入会丢；两语文案键都在、带 `{sec}`；「取消自动重载」两语都有。
+    /// 两份字典均需提供 sec 占位与取消自动重载文案。
     #[test]
     fn main_reload_text_uses_locale_or_bilingual_fallback() {
         let empty = I18n::default();
