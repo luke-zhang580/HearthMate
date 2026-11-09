@@ -6,7 +6,7 @@
 //! `boot-vectors.json` 对拍）；
 //! 包内再按 [`Entry::page`] 收口：主窗包只挂主窗，悬浮层包挂悬浮层或 PoC 状态页结论条（`?page=status`，帧耗时打点页；
 //! 只在测量包里，见 [`MEASURE`]）。
-//! 拆包依据：w-size 报告 §3.5 / §10.5（悬浮层包 gz 约 122 KB，合包时悬浮层窗要载整份主窗代码）。
+//! 两个入口分包，使悬浮层窗口不必下载与实例化主窗页面代码。
 //!
 //! 主窗与悬浮层的样式表互斥（overlay.css 与 main.css 都给 body 定样式）。`index.html` 为首帧骨架静态挂着主窗三张
 //! （wasm 下载 / 编译期间页面已有 tokens 底色、无样式闪烁），本页要的不是这三张时（转载悬浮层包
@@ -28,14 +28,14 @@ use crate::bridge::document;
 pub enum Page {
     /// 主窗（`index.html` 的 `#app`：侧栏 + 页签 + 反馈宿主），见 `app::MainApp`
     Main,
-    /// 悬浮层正式实现（全屏悬浮层与独立面板窗 `?panel=`，见 `overlay` 模块；WASM 批 4 / 5）
+    /// 悬浮层正式实现，包括全屏悬浮层与独立面板窗 `?panel=`，见 `overlay` 模块。
     Overlay,
-    /// 主窗状态页结论条（PoC 帧耗时打点页；正式状态页批 2 进主窗）。只有测量包挂它（[`MEASURE`]）；出货包解析照旧
+    /// 状态页结论条 PoC，仅测量包挂载（[`MEASURE`]）；正式首页属于主窗。出货包仍解析该页名
     /// （与 `boot.js` 共用选包规则），挂页时收口成悬浮层（[`Entry::page`]）
     Status,
 }
 
-/// 本包带不带测量件（W10）：回放驱动、状态页 PoC 与帧耗时打点（`perf`）只在 feature `replay`（测量包）与原生单测里编译。
+/// 测量件包括回放驱动、状态页 PoC 与帧耗时打点（`perf`），仅在 feature `replay` 或原生单测中编译。
 pub const MEASURE: bool = cfg!(any(test, feature = "replay"));
 
 impl Page {
@@ -49,7 +49,7 @@ impl Page {
         }
     }
 
-    /// 与 TS 两份 HTML 的 `<link rel="stylesheet">` 同序。
+    /// 本页三张样式表的加载顺序：基础令牌、公共组件、页面专用样式。
     fn stylesheets(self) -> [&'static str; 3] {
         match self {
             Self::Overlay => hm_contract::overlay::OVERLAY_STYLESHEETS,
@@ -96,9 +96,9 @@ impl Entry {
 pub enum Mode {
     /// 细粒度：只改变化的行级信号（等价于 `reactive_stores` 的 Patch；宿主帧已在内存里）
     Fine,
-    /// 同 Fine，但每帧先 `serde_json::from_str` 整帧（模拟台账 §4.3「状态流改 Channel、wasm 内反序列化」）
+    /// 同 Fine，但每帧先把整帧 JSON 反序列化，用于测量包含解码的更新耗时。
     Json,
-    /// 粗粒度：每帧整表重建（对照 TS 现状的 `body.innerHTML = ''` + 重建）
+    /// 粗粒度对照：每帧重建整表。
     Rebuild,
 }
 
@@ -117,7 +117,7 @@ impl Mode {
 /// `page=main|overlay|status`（缺省按窗口 label，见 [`Page::for_window`]）、`mode=fine|json|rebuild`、`frames=N`（计入统计的帧数，0 = 不开帧驱动，
 /// 截图对拍用静态页）、`warmup=N`、`interval=毫秒`、`lang=zh-CN|en-US`（样例模式的字典）、
 /// `base=light`（浅色基底）、`art=cdn`（卡牌行背景走 HearthstoneJSON 小图，缺省不加载卡图）。
-/// `mode` / `frames` / `warmup` / `interval` 只给测量件（[`MEASURE`]），出货包不认这几个参数（W10）。
+/// `mode` / `frames` / `warmup` / `interval` 仅供测量件（[`MEASURE`]）使用，出货包不读取。
 #[derive(Clone, Debug)]
 pub struct Params {
     pub page: Page,
@@ -274,7 +274,7 @@ impl Ready {
 }
 
 /// `<html>` 上的 CSS 变量（CSSOM `style.setProperty`，CSP `style-src 'self'` 下合法；
-/// 禁止写 `style="…"` 字面属性，台账 §4.1 R4）。
+/// 不使用会被 CSP 拦截的 `style="…"` 字面属性。
 pub fn set_root_style(name: &str, value: &str) {
     let root = document()
         .and_then(|d| d.document_element())
@@ -299,7 +299,7 @@ pub fn set_root_attr(name: &str, value: &str) {
 ///
 /// 样式表：页面里现有的样式表正好是本页要的三张且同序（`index.html` 的主窗包、`index.html?page=status`）就
 /// 原样沿用；不是（`index.html` 转载悬浮层包的 `?page=overlay` / 非 main 窗口，或 `overlay.html` 一张都没有）就摘掉
-/// 现有的、按页插——三条路最终挂的样式表与改前「全部由这里插」相同。
+/// 现有的、再按本页所需顺序插入。
 pub fn prepare_document(params: &Params) -> Rc<Ready> {
     let sheets = params.page.stylesheets();
     let ready = Ready::new(sheets.len() as u32);
@@ -400,8 +400,8 @@ fn append_stylesheet(
     Ok(())
 }
 
-/// 图标 sprite：`icons.svg` 由 trunk 拷进 dist，启动时注入一次（台账 §4.5，取代 sync-icons.mjs
-/// 「全文写进两份 HTML」）。插在 body 最前，与 TS 两份 HTML 的位置相同，`<use href="#i-*">` 照旧解析。
+/// 图标 sprite 由 trunk 复制到 dist，启动时注入 body 最前，供 `<use href="#i-*">` 引用。
+/// 注入成功后不重复创建同一份 sprite。
 /// `boot.js` 已在 wasm 挂载前注入（页面一挂上图标就在）时不再取；它没取到才由这里补。
 fn inject_icons(ready: Rc<Ready>) {
     let injected = document()
@@ -415,7 +415,7 @@ fn inject_icons(ready: Rc<Ready>) {
         match res {
             Ok(svg) => {
                 // 源文件根元素是 style="display: none"：内联样式属性在 CSP style-src 'self' 下被拦，
-                // sprite 会按 300×150 的默认尺寸占位。与 sync-icons.mjs 写进 HTML 的形态一致，改成 class="hidden"。
+                // sprite 会按 300×150 默认尺寸占位，因此改用 class="hidden" 隐藏。
                 let svg = svg.replacen("style=\"display: none\"", "class=\"hidden\"", 1);
                 let body = document().and_then(|d| d.body());
                 match body.map(|b| b.insert_adjacent_html("afterbegin", &svg)) {

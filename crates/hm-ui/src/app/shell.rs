@@ -1,9 +1,9 @@
 //! 主窗壳视图：`#app`（侧栏 + 内容区：横幅栈 + 当前页）+ `#app` 之后的全局宿主节点
 //! （卡牌大图 / toast / tooltip / 说明框 / 确认框）。页面组件按当前路由挂载，页内状态在各模块保留。
 //!
-//! 行为对照 `app.ts`：
-//! - 导航：`activateTab`（切页收起悬停大图、`#content` 恢复该页位置、`.active` / `aria-current` 同步、点击后
-//!   焦点落到新页 h1）、`syncNavVisibility`（普通 / 专家模式显隐；藏掉的正好是当前页时落回状态页；
+//! 壳层职责：
+//! - 导航：切页收起悬停大图，恢复该页滚动位置，同步 `.active` / `aria-current`，导航点击后
+//!   聚焦新页 h1；普通与专家模式控制页签显隐，模式切换隐藏当前页时返回首页；
 //!   竞技场 / 卡组库被点名即就地露出，本会话保留）；
 //! - 侧栏：版本号（`hs.appVersion`）、语言快捷切换（`set-lang`）、更新红点；
 //! - 横幅栈：致命横幅（`get-state` 失败 = 初始化失败）、剪贴板卡组横幅（`clipboard-deck` →
@@ -12,7 +12,7 @@
 //!   `main-hidden-to-tray` → 一次性常驻提示；
 //! - `<html lang>` 与 `document.title` 随语言。
 //!
-//! 侧栏健康胶囊 / 就绪进度、「关于」对话框、恢复通知 toast 随状态页接上：胶囊与就绪进度由
+//! 侧栏健康胶囊、就绪进度与「关于」对话框由首页模块提供：
 //! `pages::status_page::sidebar_status` 渲染（读 `StatusVM.health` / `.onboarding`），版本号与更新横幅「查看」打开
 //! `pages::status_page::open_about`。
 //!
@@ -66,13 +66,12 @@ impl NavFlags {
         }
     }
 
-    /// 专家模式（首帧前按普通，同 TS `state ? uiMode !== 'expert' : true`）。
+    /// 首帧前按普通模式；有帧后按 ui_mode 判断是否为 expert。
     fn expert(self) -> bool {
         self.expert.get() == Some(true)
     }
 
-    /// 某页现在该不该出现在侧栏（订阅模式与两面旗）。首帧前六项全露（TS `syncNavVisibility` 在 `!state` 时不动
-    /// DOM，index.html 静态六项全显）。
+    /// 侧栏显隐订阅模式与会话标志；首帧前六项导航均显示。
     fn visible(self, tab: Tab) -> bool {
         nav_tab_shown(
             tab,
@@ -106,13 +105,13 @@ pub(crate) fn activate(ctx: AppCtx, tab: Tab) {
             positions.insert(ctx.tab.get_untracked().page(), content.scroll_top());
         });
     }
-    // 上一次深链在设置页临时露出的组到此为止（TS `activateTab` → `clearRevealedSettingFolds`；同页深链不重建设置页，
-    // 不收回会越积越多）；本次深链要露的在 `sync_active_section` 的 rAF 里重新露
+    // 收回上一条深链临时展开的设置组；同页深链不重建设置页，也需要清理上次展开状态。
+    // 本次锚点需要的组在 sync_active_section 的 rAF 中重新展开。
     crate::pages::settings::clear_revealed();
     ctx.tab.set(tab);
 }
 
-/// 深链（TS `ui/deepLink.ts` 的 `deepLink(tab, anchor)`）：切页（收起悬停大图），页签上屏后滚到锚点并高亮
+/// 深链先切页并收起悬停大图，待页签上屏后滚到锚点并高亮
 /// 1.2 s（`sync_active_section` → `highlight_anchor`）。`anchor` 缺省时用该页的默认锚点（组卡器区块）。
 ///
 /// 经 `crate::app::deep_link` 对页面开放：`pages::go_settings`（设置行深链）、「关于」的「反馈」
@@ -197,7 +196,7 @@ fn sync_active_section(tab: Tab) {
         feedback::focus_active_heading();
     }
     if let Some(anchor) = PENDING_ANCHOR.with_borrow_mut(Option::take) {
-        // 折在 <details> 里 / 普通模式整组收起的设置行先就地露出（TS `revealSettingAnchor`，批 3 设置页）
+        // 锚点位于折叠 details 或普通模式隐藏的设置组时，先就地展开。
         crate::pages::settings::reveal_anchor(&anchor);
         highlight_anchor(&anchor);
     }
@@ -265,7 +264,7 @@ fn maybe_show_tray_hint(ctx: AppCtx) {
     );
 }
 
-/// 剪贴板卡组横幅的状态（TS `pendingClipboardCode` + 横幅文案）。
+/// 剪贴板卡组横幅状态，包括待导入代码与当前提示。
 #[derive(Clone, Debug, PartialEq)]
 struct ClipBanner {
     code: String,
@@ -310,12 +309,12 @@ fn bind_host_events(ctx: AppCtx, clip: RwSignal<Option<ClipBanner>>) {
         bridge::listen_event::<String>(events::CLIPBOARD_DECK, move |code| {
             clip.set(Some(ClipBanner { code, error: None }));
         }),
-        // 悬浮层「更多设置…」深链（§6.1 工具 1 / §4.3）
+        // 悬浮层的设置深链。
         bridge::listen_event_with(events::FOCUS_MAIN, focus_main_payload, move |p| {
             let tab = Tab::from_key(&p.tab).unwrap_or(Tab::Status);
             deep_link(ctx, tab, p.anchor);
         }),
-        // 悬浮层的次要提示统一落到主窗 toast（§6.1 工具 3）；锁定后工具条整体隐藏，锁定 toast 必须自带
+        // 悬浮层次要提示显示为主窗 toast；锁定提示自带
         // 「解锁」
         bridge::listen_event_with(events::OVERLAY_NOTIFY, overlay_notify_payload, move |n| {
             let dict = ctx.tr.now();
@@ -360,8 +359,8 @@ fn nav_button(ctx: AppCtx, flags: NavFlags, tab: Tab) -> impl IntoView {
             class:hidden=hidden
             data-tab=tab.key()
             aria-current=move || active().then_some("page")
-            // 审阅 A09：主窗视口 <760 时侧栏收成图标轨（main.css），文案 span 视觉隐藏、仍是可访问名称；
-            // 这时才出 tip（`data-tip-when-iconic`：文案可见时不出，同页头导出按钮 D2-22 / IR2-E-11）
+            // 主窗视口窄于 760px 时，main.css 将侧栏收成图标轨；文案仍提供可访问名称。
+            // data-tip-when-iconic 仅在文案视觉隐藏时展示提示。
             data-i18n-tip=key
             data-tip=tr.t(key)
             data-tip-when-iconic=""
@@ -385,7 +384,7 @@ fn sidebar(
     banner_dismissed: RwSignal<bool>,
 ) -> impl IntoView {
     let tr = ctx.tr;
-    // 首帧前 / 宿主没给版本号时保持 index.html 的静态文案
+    // 首帧前或宿主未给版本号时使用初始占位文案。
     let version = Memo::new(move |_| {
         ctx.state
             .with(|s| {
@@ -407,8 +406,7 @@ fn sidebar(
         request_animation_frame(|| {
             let banner = document().and_then(|d| d.get_element_by_id("update-banner"));
             if let Some(banner) = banner {
-                // TS `banner.focus({ preventScroll: true })`：聚焦不跳滚，滚动只交给下面那次平滑的 nearest
-                // （此前裸 `focus()` 先瞬跳一次再平滑滚）
+                // 聚焦时禁止自动滚动，滚动位置由随后显式的 nearest 平滑滚动处理。
                 let _focused = feedback::focus_quietly(&banner);
                 scroll_into_view(&banner, "nearest", true);
             }
@@ -436,7 +434,7 @@ fn sidebar(
                 <span data-i18n="app.title">{tr.t("app.title")}</span>
             </div>
             <nav>{nav}</nav>
-            // 健康胶囊 / 就绪进度（批 2：读 StatusVM.health / .onboarding；首帧前保持隐藏骨架）
+            // 健康胶囊与就绪进度读取 StatusVM.health / onboarding；首帧前保留隐藏骨架。
             {crate::pages::status_page::sidebar_status(ctx)}
             <div id="sidebar-footer">
                 <span class="version-wrap">
@@ -482,8 +480,8 @@ fn sidebar(
 
 /* ───────────────────────── 横幅栈 ───────────────────────── */
 
-/// 致命错误横幅：静态节点，同 `index.html`。显隐、文案与「关闭」都由 [`crate::fatal`] 直接写 DOM
-/// （同 TS `shared/fatal.ts` 管 `index.html` 的静态横幅）——panic 之后响应式系统已停，横幅不能靠信号驱动。
+/// 致命错误横幅：显隐、文案与关闭操作由 [`crate::fatal`] 直接修改 DOM。
+/// panic 后响应式系统可能已无法继续工作，因此横幅不依赖信号驱动。
 fn fatal_banner(tr: Tr) -> impl IntoView {
     view! {
         <div id="fatal-banner" class="fatal-banner hidden" role="alert">
@@ -650,7 +648,7 @@ pub fn MainApp(has_host: bool, sample_lang: String) -> impl IntoView {
     let clip_busy = RwSignal::new(false);
     let banner_dismissed = RwSignal::new(false);
 
-    // 读 state 之前先铺上次生效的 token，避免换肤后重启闪一帧旧色（§11-15）
+    // 读取首帧前先应用缓存中的皮肤 token，减少启动时默认底色短暂出现。
     skin::prime_from_cache();
     skin::install(state, tr);
     delegates::install();
@@ -662,10 +660,10 @@ pub fn MainApp(has_host: bool, sample_lang: String) -> impl IntoView {
     });
     if has_host {
         bind_host_events(ctx, clip);
-        // 备份占用超限：见到首帧后每个会话自动查一次（用户 10-11 裁定）
+        // 首帧到达后，每个会话自动检查一次备份占用。
         super::backups::install(ctx);
     }
-    // C8：宿主报本次运行又有对局没存上（`hs.lostMatches` 涨了）：弹 warn toast，页面首帧只记基线
+    // hs.lostMatches 增长时显示警告 toast；首帧只记录基线。
     super::lost_matches::install(ctx);
     // 备份占用弹窗记下上下文（框在第一次打开时命令式建，不进壳的视图，体积）
     super::backups::host(ctx);
@@ -682,7 +680,7 @@ pub fn MainApp(has_host: bool, sample_lang: String) -> impl IntoView {
         })
     });
 
-    // 竞技场上下文一经出现就留到本次会话结束（只在普通模式下看，同 TS navTabVisible）
+    // 普通模式下，竞技场上下文一经出现便在本次会话保留对应导航入口。
     Effect::new(move |_| {
         if flags.arena_seen.get_untracked() || flags.expert() {
             return;
@@ -692,7 +690,7 @@ pub fn MainApp(has_host: bool, sample_lang: String) -> impl IntoView {
         }
     });
 
-    // 页签落在不可见的页上：刚切过去的（深链 / 页面点名）就地露出；模式变了把当前页藏掉的落回状态页
+    // 点名不可见页面时就地露出；模式变化隐藏当前页时返回首页。
     Effect::new(move |prev: Option<Tab>| {
         let current = tab.get();
         if flags.visible(current) {
@@ -784,7 +782,7 @@ mod tests {
         assert_eq!(toggled_lang(Some("EN-US")), "zh-CN");
     }
 
-    /// 两种主窗推送的载荷：逐键删、换类型、加未知键与 derive（`listen_event` 原来的解码路径）同成败、同值。
+    /// 两种主窗推送载荷逐键删除、换类型、添加未知键，与 derive 参考解码同成败、同值。
     #[test]
     fn host_event_payloads_decode_like_the_derive() {
         check_tree_with(

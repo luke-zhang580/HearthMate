@@ -48,13 +48,13 @@ function wantsOverlay() {
 }
 // </boot-rules>
 
-// 首屏预写皮肤（R13-X2；同 TS `skin.ts` primeSkinFromCache 与 src/skin.rs prime_from_cache 的口径）：主窗包在 import
-// 胶水 JS 之前就把上次生效的 token 铺到 <html> 上。此前只有挂载时的 prime_from_cache，要等 wasm 下载、编译、挂载之后才跑，
-// 浅色 / 自定义皮肤每次冷启动先看一段 tokens 默认深色。规则逐项同 TS：`hm.skin.enabled` 为 "false" 不写；`hm.skin.vars`
+// 首屏预写皮肤：主窗在导入 wasm 胶水前，将缓存中上次生效的 token 写到 <html>。
+// 挂载后的 src/skin.rs prime_from_cache 仍读取同一缓存；提前写入可覆盖 wasm 下载与编译期间的底色。
+// hm.skin.enabled 为 "false" 时不写；hm.skin.vars
 // 只收键名合 `^--hm-[a-z0-9-]+$`、值是字符串且不超过 200 个 UTF-16 码元的项（防被篡改的 localStorage 注入任意 CSS 属性；
 // 与 src/skin.rs 读同一份向量 boot-vectors.json 的 skinVars 段，hm-browser 冒烟在 Chromium 里对拍）；
 // `hm.skin.meta` 的 base=light 挂 data-base 与 color-scheme，classScheme=frame 挂 data-class-scheme。localStorage 读不到、
-// 缓存损坏都静默跳过。悬浮层 / 状态页包不预写（TS 悬浮层本来就不调：缓存各宿主共用，面板面明暗按宿主而异）。
+// 缓存损坏时跳过预写。悬浮层与状态页包不预写，面板配色由各自宿主状态决定。
 // 挂载后 prime_from_cache 再按同一份缓存写一遍（幂等），并接手「上一批键」的记账。CSSOM 写法在 CSP style-src 'self' 下合法。
 function primeSkin() {
   try {
@@ -87,15 +87,15 @@ if (el?.dataset.entry !== 'overlay' && overlayPackage) {
   jsUrl = new URL('hm-ui-overlay.js', jsUrl).href;
 }
 if (!overlayPackage) primeSkin();
-// 图标 sprite（r13 w3-parity-fix P2-1）：与胶水 JS 并行取，赶在 wasm 挂载页面之前注入 body 最前——页面一挂上 `<use>`
-// 就能解析，不再先空一拍。改写同 src/boot.rs inject_icons：根元素 style="display: none" 在 CSP style-src 'self' 下
-// 被拦，换成 class="hidden"。取不到（null）就交给 boot.rs 照旧补取；boot.rs 见到 `body > svg > symbol` 就不再取。
+// 图标 sprite 与胶水 JS 并行获取，在 wasm 挂载前注入 body 最前，使首次创建的 <use> 可直接解析。
+// 与 src/boot.rs inject_icons 一样，将根元素的 style="display: none" 改为 class="hidden"；前者会被 CSP
+// style-src 拦截。获取失败时由 boot.rs 补取；body 已有 svg > symbol 时不重复取。
 const icons = fetch(new URL('icons.svg', document.baseURI))
   .then((res) => (res.ok ? res.text() : null))
   .catch(() => null);
 // wasm 起不来（胶水 JS / wasm 404、CSP 拦下 WebAssembly 编译、wasm 校验或实例化失败、main() 同步段 panic 后 trap）时，
-// wasm 里的致命兜底（src/fatal.rs）还没装上或已随 trap 停摆（r13 w3-parity-fix P2-2）。这里尽力经 renderer_log 落主进程
-// 日志（参数形状同 fatal.rs report：{ payload: { level, message } }），再往 body 写一条静态横幅：id / 类名 / role 同
+// wasm 内的 src/fatal.rs 可能尚未安装或无法继续工作；这里尽力通过 renderer_log 写入宿主日志，
+// 参数为 { payload: { level, message } }，再向 body 添加静态横幅；id / 类名 / role 对齐
 // fatal.rs ensure_banner（banner err fatal fatal-banner），英文、中文各一句，不依赖字典；兜底内联样式经 CSSOM 写（CSP
 // style-src 'self' 下合法，与 fatal.rs FALLBACK_CSS 逐字相同）。wasm 的 panic 兜底已经挂出横幅时不覆盖它。
 const FALLBACK_CSS =
@@ -105,9 +105,9 @@ const FALLBACK_CSS =
   'border-bottom:1px solid var(--hm-err-line,transparent);' +
   'font:13px/1.4 var(--hm-font,sans-serif)';
 
-// 横幅上的「打开日志目录」「导出诊断」（外部审阅 U7）：「打开日志目录」经 open_app_dir { kind: 'logs' } 打开应用自己的
-// 日志目录（上面那条 renderer_log 与 panic 记录都落在那里；open_logs_dir 开的是炉石日志目录，不是这里要的）；「导出诊断」
-// 经 export_diagnostics 让用户选目录落诊断包（同状态页「导出诊断包」）。只在主窗包且有 Tauri 宿主时加——宿主只对主窗
+// 致命横幅提供「打开日志目录」与「导出诊断」：前者通过 open_app_dir { kind: "logs" } 打开应用日志，
+// renderer_log 与 panic 记录也位于此目录；open_logs_dir 指向炉石日志目录。「导出诊断」
+// 经 export_diagnostics 选择目录并写入诊断包。仅主窗包且有 Tauri 宿主时显示按钮；宿主通道策略
 // 放行这两个通道（IPC_CHANNEL_POLICY），悬浮层窗口点了也是越权。按钮形状同 fatal.rs reload_button（.btn.secondary，
 // 第一颗经 CSSOM 写 margin-left:auto），插在「关闭」之前；已经有就不再加。
 // 结果写成横幅里的一句短话（#fatal-banner-note，插在按钮前）：打开日志目录失败（{ ok: false } / 拒绝 / 桥同步抛）时说明
@@ -229,8 +229,8 @@ try {
       svg.replace('style="display: none"', 'class="hidden"'),
     );
   await init({ module_or_path: wasmUrl });
-  // 冷启动：取 JS 胶水 + 取 wasm + 编译实例化 + main() 同步部分（首帧数据是异步的，不含在内）；r13 起含等图标 sprite
-  // 与注入它（与胶水 JS 并行取，通常先到；注入原先在 main() 之后异步做）
+  // 冷启动计时包含胶水导入、wasm 下载与实例化、main() 同步部分，以及图标获取与注入；不含异步首帧。
+  // 图标与胶水并行获取，挂载前完成注入。
   window.__HM_BOOT__ = { initMs: performance.now() - t0 };
 } catch (err) {
   bootFailed(err);
