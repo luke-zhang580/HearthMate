@@ -830,7 +830,7 @@ impl CloudStatsService {
             http,
             &format!("assemble-card-pools-{file}"),
             url,
-            crate::cards::assemble_pools::is_valid_payload,
+            crate::cards::assemble_pools::is_valid_cloud_payload,
             CloudEndpointKind::AssemblePools,
         )
     }

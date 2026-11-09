@@ -616,6 +616,55 @@ fn assemble_pools_fetch_cache_and_reject_noise() {
 }
 
 #[test]
+fn assemble_pools_reject_bad_bodies_and_cutoffs_before_replacing_disk_cache() {
+    let dir = tempfile::tempdir().expect("临时缓存目录");
+    let mut svc = service(dir.path(), fixed(NOW));
+    let stub = StubHttpClient::new();
+    let url = crate::cards::assemble_pools::POOL_FILES[0].1;
+    let name = "assemble-card-pools-constructed";
+    let through = "2026-11-09 03:00:00";
+    let old = json!({
+        "countedThrough": "2026-11-07 00:50:30",
+        "cards": {"BE_004": {"bases": {"OLD": 1}}}
+    });
+    stub.route_json(url, &old);
+    assert_eq!(
+        svc.assemble_card_pools(&stub, "constructed"),
+        Some(old.clone())
+    );
+    let cache = dir.path().join(format!("{name}.json"));
+    let old_bytes = std::fs::read(&cache).expect("旧磁盘缓存");
+    advance(&mut svc, CLOUD_CACHE_TTL_MS as f64 + 1.0);
+    for bad in [
+        json!({"countedThrough": through, "cards": {"BE_004": {"byClass": {"NOTACLASS": {"bases": {"NOISE": 1}}}}}}),
+        json!({"countedThrough": through, "cards": {"BE_004": null}}),
+        json!({"countedThrough": through, "cards": {"BE_004": {"bases": [], "donors": []}}}),
+        json!({"cards": {"BE_004": {"bases": {"MISSING_TIME": 1}}}}),
+        json!({"countedThrough": "2026-11-09T03:00:00Z", "cards": {"BE_004": {"bases": {"BAD_TIME": 1}}}}),
+    ] {
+        stub.route_json(url, &bad);
+        assert_eq!(
+            svc.assemble_card_pools(&stub, "constructed"),
+            Some(old.clone()),
+            "{bad}"
+        );
+        assert_eq!(std::fs::read(&cache).expect("旧缓存原样"), old_bytes);
+        assert!(svc.cloud_degraded());
+    }
+    let corrected = json!({
+        "countedThrough": through,
+        "cards": {"BE_004": {"byClass": {"MAGE": {"donors": {"ZERO": 0}}}}, "NOISE": null}
+    });
+    stub.route_json(url, &corrected);
+    assert_eq!(
+        svc.assemble_card_pools(&stub, "constructed"),
+        Some(corrected.clone())
+    );
+    assert_eq!(svc.read_envelope(name).expect("新缓存").data, corrected);
+    assert!(!svc.cloud_degraded());
+}
+
+#[test]
 fn slice_change_clears_endpoint_status_and_keys() {
     let dir = tmp_dir("slice");
     let mut svc = service(&dir, fixed(NOW));

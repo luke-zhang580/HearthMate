@@ -4,6 +4,7 @@
 //! 构筑、竞技场、乱斗各一份，某一份没有这张牌时读合并的 `all`。随包快照是 `data/assemble-pools.json.gz`；
 //! 云统计换上的每日文件是同一形状，`countedThrough` 比随包新才替换那一份。
 
+use hm_contract::deck_rules::is_builder_class;
 use hm_core::cards_db::{AssembleCardPool, AssembleMode};
 use indexmap::IndexMap;
 use serde_json::Value;
@@ -108,13 +109,10 @@ impl AssemblePools {
     /// 两边都先核是定宽的 `YYYY-MM-DD HH:MM:SS`（Firestone 写的 UTC 文本，见 [`is_counted_through`]），
     /// 合格式时字典序即时间序；来的那份不合格式（服务端换了写法）就不换，不会换上形状未知的数据。
     pub fn apply_cloud_file(&mut self, mode: &str, raw: &Value) -> bool {
-        if mode.is_empty() || !is_valid_payload(raw) {
+        if mode.is_empty() {
             return false;
         }
-        let Some(cards) = read_pools_file(raw) else {
-            return false;
-        };
-        let Some(through) = counted_through_of(raw) else {
+        let Some((through, cards)) = read_cloud_file(raw) else {
             return false;
         };
         if self
@@ -131,12 +129,33 @@ impl AssemblePools {
     }
 }
 
-/// 原文件有 `cards` 对象，且 13 张拼装牌里至少有一张。
+/// 快照生成器的原始输入有 `cards` 对象，且至少包含一个已知拼装牌键。
 #[must_use]
 pub fn is_valid_payload(json: &Value) -> bool {
     json.get("cards")
         .and_then(Value::as_object)
         .is_some_and(|cards| ASSEMBLE_CARD_IDS.iter().any(|id| cards.contains_key(*id)))
+}
+
+/// 云缓存与模式替换都要求可用的观测数据及有效的统计截止时间。
+pub(crate) fn is_valid_cloud_payload(raw: &Value) -> bool {
+    read_cloud_file(raw).is_some()
+}
+
+fn read_cloud_file(raw: &Value) -> Option<(&str, IndexMap<String, PoolEntry>)> {
+    let through = counted_through_of(raw)?;
+    let cards = read_pools_file(raw)?;
+    let usable = ASSEMBLE_CARD_IDS
+        .iter()
+        .filter_map(|id| cards.get(*id))
+        .any(|entry| {
+            has_data(&entry.pool)
+                || entry
+                    .by_class
+                    .iter()
+                    .any(|(class, pool)| is_builder_class(class) && has_data(pool))
+        });
+    usable.then_some((through, cards))
 }
 
 /// 只认定宽 `YYYY-MM-DD HH:MM:SS` 的统计截止时间；别的写法当没有。
@@ -290,6 +309,62 @@ mod tests {
         assert_eq!(pool.donors.get("Y"), Some(&0));
     }
 
+    #[test]
+    fn invalid_cloud_pools_preserve_modes_and_allow_a_correction_at_the_same_time() {
+        let mut p = pools();
+        let mode = AssembleMode::Constructed;
+        let through = "2026-11-09 03:00:00";
+        for (file, bad_entry) in [
+            (
+                "constructed",
+                json!({"byClass": {"NOTACLASS": {"bases": {"NOISE": 1}}}}),
+            ),
+            ("constructed", json!(null)),
+            ("all", json!({"bases": [], "donors": []})),
+            ("constructed", json!({})),
+            ("all", json!({"bases": {"": 1}})),
+            (
+                "constructed",
+                json!({"byClass": {"ALL": {"bases": {"UNREACHABLE": 1}}}}),
+            ),
+        ] {
+            let bad = json!({
+                "countedThrough": through,
+                "cards": {"BE_004": bad_entry, "UNKNOWN": {"bases": {"NOISE": 1}}}
+            });
+            assert!(!super::is_valid_cloud_payload(&bad), "{bad}");
+            assert!(!p.apply_cloud_file(file, &bad), "{bad}");
+        }
+        assert!(p
+            .pool("BE_004", mode, None)
+            .is_some_and(|p| p.bases.contains_key("A")));
+        assert!(p
+            .pool("BE_044", mode, None)
+            .is_some_and(|p| p.bases.contains_key("X")));
+        let corrected = json!({
+            "countedThrough": through,
+            "cards": {
+                "BE_004": {"byClass": {"MAGE": {"donors": {"ZERO": 0}}}},
+                "UNKNOWN": {"bases": {"NOISE": 1}}
+            }
+        });
+        assert!(super::is_valid_cloud_payload(&corrected));
+        assert!(p.apply_cloud_file("constructed", &corrected));
+        assert_eq!(
+            p.pool("BE_004", mode, Some("Mage"))
+                .expect("职业切片")
+                .donors
+                .get("ZERO"),
+            Some(&0)
+        );
+        assert!(p
+            .pool("BE_004", mode, None)
+            .is_some_and(|p| p.bases.contains_key("Z")));
+        assert!(p
+            .pool("BE_044", mode, None)
+            .is_some_and(|p| p.bases.contains_key("X")));
+    }
+
     /// 随包快照四份统计都在、都含 13 张拼装牌（补丁日按 SOP 刷新时这里会红）。
     #[test]
     fn bundled_snapshot_covers_every_assemble_card_in_every_mode() {
@@ -301,6 +376,7 @@ mod tests {
             .expect("快照是 gzip 的 JSON");
         let pools = AssemblePools::from_snapshot(&raw);
         for file in ["constructed", "arena", "brawl", "all"] {
+            assert!(super::is_valid_cloud_payload(&raw["modes"][file]), "{file}");
             assert_eq!(
                 pools.files.get(file).map(|cards| cards.len()),
                 Some(13),
