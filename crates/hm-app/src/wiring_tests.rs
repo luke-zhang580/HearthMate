@@ -159,7 +159,7 @@ fn concurrent_drains_reach_the_persister_in_take_order() {
             persister
                 .send(crate::engine::EngineDrain {
                     matches: vec![(
-                        hm_core::types::MatchRecord {
+                        hm_contract::types::MatchRecord {
                             ts: 1,
                             source_key: Some("before-clear".into()),
                             result: "WON".into(),
@@ -506,7 +506,7 @@ fn click_through_panic_falls_back_to_force_click_through() {
     });
     ctx.update_overlay_geom(|g| {
         *g = Some(hm_domain::policy::OverlayGeom::from_logical(
-            &hm_core::types::DipRect {
+            &hm_contract::types::DipRect {
                 x: 0.0,
                 y: 0.0,
                 width: 100.0,

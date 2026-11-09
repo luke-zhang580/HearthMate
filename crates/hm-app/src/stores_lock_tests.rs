@@ -687,7 +687,7 @@ fn store_flush_tick_catches_up_latest_cloud_identity_after_blocked_round() {
 #[test]
 fn store_flush_tick_publishes_card_progress_while_network_is_blocked() {
     use crate::test_support::{within, GatedHttp};
-    use hm_core::types::{CardsDbStatus, CardsDbVM};
+    use hm_contract::types::{CardsDbStatus, CardsDbVM};
     use std::sync::Mutex;
 
     struct Host {

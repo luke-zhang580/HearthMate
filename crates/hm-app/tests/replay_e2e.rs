@@ -31,7 +31,7 @@ use std::sync::Arc;
 use hm_app::engine::Engine;
 use hm_app::watcher::replay_log_file;
 use hm_contract::repo_root;
-use hm_core::types::DeckSource;
+use hm_contract::types::DeckSource;
 
 fn fixture_dir() -> PathBuf {
     repo_root!().join("fixtures/golden/power/real-arena-underground-2026-09-10")
@@ -265,7 +265,7 @@ fn real_arena_game_replays_into_app_state() {
     // ── 调度记录。真实日志的形态是开局发牌在 BEGIN_MULLIGAN 之前、调度期
     //    先换入后洗回；真值逐张对照 input.log 的 SHOW_ENTITY / ZONE 变化 ──
     let m = last.0.mulligan.as_ref().expect("竞技场局该带调度记录");
-    let ids = |list: &[hm_core::types::MatchMulliganCard]| -> Vec<String> {
+    let ids = |list: &[hm_contract::mulligan::MatchMulliganCard]| -> Vec<String> {
         list.iter().map(|c| c.card_id.clone()).collect()
     };
     assert_eq!(

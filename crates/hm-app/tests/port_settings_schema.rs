@@ -10,7 +10,7 @@ use std::path::Path;
 use hm_contract::settings_ui::{
     SettingControl, SettingGroup, SettingRowMode, SettingRowSchema, SettingRowTag, SettingsUiSchema,
 };
-use hm_core::types::UiMode;
+use hm_contract::types::UiMode;
 use hm_domain::settings_rules::{
     default_settings_map, setting_enum_values, setting_kind, SettingKind, CURRENT_SETTINGS_VERSION,
     SETTING_SCHEMA,

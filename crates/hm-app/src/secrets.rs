@@ -69,7 +69,7 @@ pub const SECRETS_FILE_NAME: &str = "secrets.json";
 /// 密钥后端（设置与集成共用）。
 ///
 /// 三个方法都不 panic：后端不可用时返回 [`IntegrationError::Secret`]。集成按「密钥缺失」降级（对应集成
-/// 不启动）；设置按 [`hm_core::types::SecretIssueKind`] 区分「条目没了」与「后端读不动」。
+/// 不启动）；设置按 [`hm_contract::types::SecretIssueKind`] 区分「条目没了」与「后端读不动」。
 pub trait SecretStore: std::fmt::Debug + Send + Sync {
     /// 读一个密钥；不存在返回 `Ok(None)`。
     ///

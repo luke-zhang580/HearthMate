@@ -143,7 +143,7 @@ pub(crate) fn meta_decks_payload(stores: &Stores, format: &str) -> IpcReply<Meta
         Ok(None) => return IpcReply::failed(IpcErrorCode::Unavailable),
         Ok(Some(load)) => load,
     };
-    let data = hm_core::types::MetaDecksVM {
+    let data = hm_contract::types::MetaDecksVM {
         decks: load.decks,
         format: load.format,
         rank: load.rank,

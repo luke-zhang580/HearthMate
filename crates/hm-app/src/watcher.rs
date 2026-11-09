@@ -39,12 +39,12 @@ use std::fs::File;
 use std::io::{Read as _, Seek as _, SeekFrom};
 use std::path::{Path, PathBuf};
 
+use hm_contract::types::{CatchupPhase, CatchupVM};
 use hm_core::log::tail::{
     self, CatchupLineSplitter, LineBatch, CATCHUP_FAIL_BUDGET_MS, CATCHUP_MAX_FAILURES,
     MAX_CATCHUP_LINE_CHARS, MAX_REVERSE_SCAN_BYTES, MAX_TAIL_LINE_BYTES,
 };
 use hm_core::log::time::LocalOffset;
-use hm_core::types::{CatchupPhase, CatchupVM};
 use tauri::{AppHandle, Manager as _, Runtime};
 
 use crate::context::AppContext;
@@ -709,8 +709,8 @@ impl LogWatcher {
     /// `hs.logIngestIssues` 的 watcher 那一半：与 [`LogWatcher::ingest_error`] 同源，
     /// 但不拼句子——渲染层按 i18n 说，读失败原因（`os error N` 等）只进悬停提示。
     #[must_use]
-    pub fn ingest_issues(&self) -> Vec<hm_core::types::IngestIssue> {
-        use hm_core::types::{IngestIssue, IngestIssueKind};
+    pub fn ingest_issues(&self) -> Vec<hm_contract::types::IngestIssue> {
+        use hm_contract::types::{IngestIssue, IngestIssueKind};
         let mut out = Vec::new();
         for (name, s) in WATCHED_FILES.iter().zip(&self.slots) {
             if s.degraded {
@@ -1746,7 +1746,7 @@ fn unsaved_matches(
     receipt: Option<crate::engine_persist::FlushReport>,
     saved: SavedReceipt,
     lost_matches: i64,
-    pending: Option<&hm_core::types::PendingMatchWritesVM>,
+    pending: Option<&hm_contract::types::PendingMatchWritesVM>,
 ) -> Option<&'static str> {
     if receipt.is_some_and(|r| r.deliver_panics > saved.deliver_panics)
         && lost_matches > saved.lost_matches
@@ -2642,7 +2642,7 @@ mod tests {
         assert!(text.contains("incremental read failing"), "{text}");
         assert!(text.contains("; "), "两段用分号连接：{text}");
         // 同一组问题的结构化形态（渲染层按 i18n 拼句，读失败原因只进悬停）
-        use hm_core::types::IngestIssueKind;
+        use hm_contract::types::IngestIssueKind;
         let issues = w.ingest_issues();
         assert_eq!(issues.len(), 2);
         assert_eq!(issues[0].kind, IngestIssueKind::CatchupSkipped);

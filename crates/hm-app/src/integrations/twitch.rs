@@ -17,7 +17,7 @@
 
 use std::{sync::Arc, time::Duration};
 
-use hm_core::types::DeckVM;
+use hm_contract::types::DeckVM;
 use tokio::{
     io::{AsyncReadExt as _, AsyncWriteExt as _},
     net::TcpStream,
@@ -529,7 +529,7 @@ pub struct TwitchConfig {
 impl TwitchConfig {
     /// 从 `AppSettings` 取四个 twitch* 键。
     #[must_use]
-    pub fn from_settings(s: &hm_core::types::AppSettings) -> Self {
+    pub fn from_settings(s: &hm_contract::types::AppSettings) -> Self {
         Self {
             enabled: s.twitch_enabled,
             channel: s.twitch_channel.clone(),
@@ -949,7 +949,7 @@ async fn handle_line<W: tokio::io::AsyncWrite + Unpin>(
 mod tests {
     use std::sync::Arc;
 
-    use hm_core::types::AppSettings;
+    use hm_contract::types::AppSettings;
     use tokio::{sync::watch, time::Instant};
 
     use super::super::{test_host::StubHost, IntegrationError, IntegrationHost};
@@ -1465,7 +1465,7 @@ mod tests {
     }
 
     impl IntegrationHost for LocalesHost {
-        fn deck_vm(&self) -> Option<hm_core::types::DeckVM> {
+        fn deck_vm(&self) -> Option<hm_contract::types::DeckVM> {
             None
         }
         fn winrate_summary(&self) -> super::super::WinrateSummary {
@@ -1627,7 +1627,7 @@ mod tests {
         #[derive(Debug)]
         struct Localized(StubHost);
         impl IntegrationHost for Localized {
-            fn deck_vm(&self) -> Option<hm_core::types::DeckVM> {
+            fn deck_vm(&self) -> Option<hm_contract::types::DeckVM> {
                 self.0.deck_vm()
             }
             fn winrate_summary(&self) -> super::super::WinrateSummary {

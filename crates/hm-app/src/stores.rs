@@ -29,8 +29,8 @@ use indexmap::IndexMap;
 use serde_json::Value;
 
 use hm_contract::ipc::ArenaRunRow;
+use hm_contract::types::StoreIssue;
 use hm_core::log::arena::ArenaEvent as CoreArenaEvent;
-use hm_core::types::StoreIssue;
 use hm_data::archetypes::db::ArchetypeDb;
 use hm_data::arena::service::{ArenaMatchRow, ArenaRunsRequest, ArenaService};
 pub use hm_data::arena::service::{ArenaOfferInput, ArenaRunsView, ARENA_DRAFT_FLUSH_COALESCE_MS};
@@ -203,7 +203,7 @@ impl SettingsSnapshot {
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct ArenaMetaInput {
     /// 对局 gameType 推出的竞技场模式
-    pub mode: hm_core::types::ArenaMode,
+    pub mode: hm_contract::types::ArenaMode,
     /// 我方职业（`MAGE` 等）；职业分表优先，缺表回退全职业表
     pub hero_class: Option<String>,
     /// `cloudStatsEnabled`：关着就不叠（竞技场表来自云端）
@@ -313,8 +313,8 @@ impl IssueBoard {
 /// 这一次照常改用随包数据或缺省值；不挂的话与「没有这个文件」分不开，用户的覆盖文件静默失效。
 fn unreadable_config_issue(file_name: &str, error: &std::io::Error) -> StoreIssue {
     StoreIssue {
-        store: hm_core::types::StoreKind::Config,
-        kind: hm_core::types::StoreIssueKind::ReadError,
+        store: hm_contract::types::StoreKind::Config,
+        kind: hm_contract::types::StoreIssueKind::ReadError,
         ts: Clock::System.now_ms(),
         backup: None,
         dropped: None,
@@ -330,8 +330,8 @@ fn unreadable_config_issue(file_name: &str, error: &std::io::Error) -> StoreIssu
 /// 这一次照常改用随包数据或缺省值；界面按前缀换成本地化的一句，解析错误原文（英文、带行列）只进悬停。
 fn invalid_json_config_issue(file_name: &str, parse_error: &str) -> StoreIssue {
     StoreIssue {
-        store: hm_core::types::StoreKind::Config,
-        kind: hm_core::types::StoreIssueKind::Corrupt,
+        store: hm_contract::types::StoreKind::Config,
+        kind: hm_contract::types::StoreIssueKind::Corrupt,
         ts: Clock::System.now_ms(),
         backup: None,
         dropped: None,
@@ -350,8 +350,8 @@ fn invalid_json_config_issue(file_name: &str, parse_error: &str) -> StoreIssue {
 /// 原型名显示成「��」，状态页的存档问题一栏却是空的。
 fn lossy_config_issue(file_name: &str) -> StoreIssue {
     StoreIssue {
-        store: hm_core::types::StoreKind::Config,
-        kind: hm_core::types::StoreIssueKind::Corrupt,
+        store: hm_contract::types::StoreKind::Config,
+        kind: hm_contract::types::StoreIssueKind::Corrupt,
         ts: Clock::System.now_ms(),
         backup: None,
         dropped: None,
@@ -404,7 +404,7 @@ pub struct RestoreNotice {
     pub files: usize,
     /// 已失败次数（`Deferred` / `Failed`）。
     pub attempts: u32,
-    pub error: Option<hm_core::types::HostErrorVM>,
+    pub error: Option<hm_contract::types::HostErrorVM>,
     /// 结论产生的时刻（渲染层据此只提示一次）。
     pub ts: i64,
 }
@@ -415,7 +415,7 @@ impl RestoreNotice {
         kind: RestoreNoticeKind,
         files: usize,
         attempts: u32,
-        error: Option<hm_core::types::HostErrorVM>,
+        error: Option<hm_contract::types::HostErrorVM>,
         ts: i64,
     ) -> Self {
         Self {
@@ -428,9 +428,9 @@ impl RestoreNotice {
     }
 
     /// `HsVM.restoreNotice` 契约类型（C1-01 合并时由手拼 JSON 改为类型化）。
-    fn to_vm(&self) -> hm_core::types::RestoreNoticeVM {
-        use hm_core::types::RestoreNoticeKind as K;
-        hm_core::types::RestoreNoticeVM {
+    fn to_vm(&self) -> hm_contract::types::RestoreNoticeVM {
+        use hm_contract::types::RestoreNoticeKind as K;
+        hm_contract::types::RestoreNoticeVM {
             kind: match self.kind {
                 RestoreNoticeKind::Applied => K::Applied,
                 RestoreNoticeKind::Deferred => K::Deferred,
@@ -447,8 +447,8 @@ impl RestoreNotice {
     /// 没恢复成的那几种挂一条存档问题（状态页常驻，直到下次启动）。
     fn issue(&self) -> Option<StoreIssue> {
         (self.kind != RestoreNoticeKind::Applied).then(|| StoreIssue {
-            store: hm_core::types::StoreKind::Restore,
-            kind: hm_core::types::StoreIssueKind::PersistFailed,
+            store: hm_contract::types::StoreKind::Restore,
+            kind: hm_contract::types::StoreIssueKind::PersistFailed,
             ts: self.ts,
             backup: None,
             dropped: None,
@@ -573,7 +573,7 @@ impl hm_core::tracker::ArchetypeDb for ArchetypeBridge {
         &self,
         klass: Option<&str>,
         played: &[String],
-    ) -> Option<hm_core::types::MatchOppArchetype> {
+    ) -> Option<hm_contract::types::MatchOppArchetype> {
         archetype_ops::classify_for_record(&self.0, klass, played)
     }
 }
@@ -1433,7 +1433,7 @@ impl Stores {
 
     /// `hs.netHealth`：离线快照模式，或国服兜底已开启但最近一次失败时下发；一切正常时 `None`。
     #[must_use]
-    pub fn net_health_vm(&self) -> Option<hm_core::types::NetHealthVM> {
+    pub fn net_health_vm(&self) -> Option<hm_contract::types::NetHealthVM> {
         let status = self.net_health.status();
         let cn_fallback_error = if self.cn_fallback_enabled() {
             self.cn_fallback.last_error()
@@ -1443,7 +1443,7 @@ impl Stores {
         if !status.slow && cn_fallback_error.is_none() {
             return None;
         }
-        Some(hm_core::types::NetHealthVM {
+        Some(hm_contract::types::NetHealthVM {
             slow: status.slow,
             slow_since: status.slow_since,
             cn_fallback_error,
@@ -1517,7 +1517,7 @@ impl Stores {
 
     /// `hs.restoreNotice`。
     #[must_use]
-    pub fn restore_notice_vm(&self) -> Option<hm_core::types::RestoreNoticeVM> {
+    pub fn restore_notice_vm(&self) -> Option<hm_contract::types::RestoreNoticeVM> {
         self.issue_board
             .lock()
             .restore
@@ -1561,7 +1561,7 @@ impl Stores {
         &self,
         bg_rating: Option<i64>,
         bg_duos_rating: Option<i64>,
-        rank_detail: Option<&hm_core::types::RankDetail>,
+        rank_detail: Option<&hm_contract::types::RankDetail>,
         scene: Option<i64>,
         now: i64,
     ) -> bool {
@@ -1573,13 +1573,13 @@ impl Stores {
             now,
         )
     }
-    pub fn pending_match_writes_vm(&self) -> Option<hm_core::types::PendingMatchWritesVM> {
+    pub fn pending_match_writes_vm(&self) -> Option<hm_contract::types::PendingMatchWritesVM> {
         self.matches.pending_match_writes_vm()
     }
     pub fn note_lost_matches(&self, n: u32, now: i64) {
         self.matches.note_lost_matches(n, now);
     }
-    pub fn lost_matches_vm(&self) -> Option<hm_core::types::LostMatchesVM> {
+    pub fn lost_matches_vm(&self) -> Option<hm_contract::types::LostMatchesVM> {
         self.matches.lost_matches_vm()
     }
     /* ─────────────────── 竞技场入口（引擎侧调用） ─────────────────── */
@@ -1780,11 +1780,11 @@ impl Stores {
     }
 
     #[must_use]
-    pub fn cards_db_vm(&self) -> hm_core::types::CardsDbVM {
+    pub fn cards_db_vm(&self) -> hm_contract::types::CardsDbVM {
         self.cards.view()
     }
 
-    pub(crate) fn cards_frame_view(&self) -> (hm_core::types::CardsDbVM, Arc<CardsDb>) {
+    pub(crate) fn cards_frame_view(&self) -> (hm_contract::types::CardsDbVM, Arc<CardsDb>) {
         self.cards.frame_view()
     }
 
@@ -1866,14 +1866,15 @@ impl Stores {
             if let Some(sources) = map.as_mut() {
                 for (id, src) in sources.iter_mut() {
                     src.wr = arena_wr_covered(table, id)
-                        .then_some(hm_core::types::MetaStatSource::Local);
+                        .then_some(hm_contract::types::MetaStatSource::Local);
                 }
             }
             let overlay = arena_stats_as_meta(table);
             if !overlay.is_empty() {
                 let sources = map.get_or_insert_with(IndexMap::new);
                 for id in overlay.into_keys() {
-                    sources.entry(id).or_default().wr = Some(hm_core::types::MetaStatSource::Local);
+                    sources.entry(id).or_default().wr =
+                        Some(hm_contract::types::MetaStatSource::Local);
                 }
             }
         }
@@ -1912,8 +1913,10 @@ impl Stores {
             return None;
         }
         let (global, classes) = match a.mode {
-            hm_core::types::ArenaMode::Normal => (&state.arena_cards, &state.arena_by_class_normal),
-            hm_core::types::ArenaMode::Underground => {
+            hm_contract::types::ArenaMode::Normal => {
+                (&state.arena_cards, &state.arena_by_class_normal)
+            }
+            hm_contract::types::ArenaMode::Underground => {
                 (&state.arena_ug_cards, &state.arena_by_class_ug)
             }
         };
@@ -1928,7 +1931,7 @@ impl Stores {
     /// （`MatchRecord.mulligan.initial[*].advice`）。口径同悬浮层留牌徽章：数据不可信不给建议。
     ///
     /// 落库前取同一份云与 meta 快照；没有调度记录时不取快照。
-    pub fn attach_mulligan_advice(&self, record: &mut hm_core::types::MatchRecord) {
+    pub fn attach_mulligan_advice(&self, record: &mut hm_contract::types::MatchRecord) {
         use hm_core::tracker::mulligan::{
             attach_mulligan_advice, mulligan_advice_for, MulliganAdviceInput,
         };
@@ -1952,7 +1955,7 @@ impl Stores {
         attach_mulligan_advice(mulligan, |card_id| {
             let st = meta.get(card_id)?;
             let from_cloud = meta.sources_of(card_id).and_then(|s| s.mull_keep)
-                == Some(hm_core::types::MetaStatSource::Cloud);
+                == Some(hm_contract::types::MetaStatSource::Cloud);
             if from_cloud && !context_matches {
                 return None;
             }
@@ -1971,12 +1974,12 @@ impl Stores {
     // 延迟 drain 的记录可能已经不是当前对局；只能以记录自己的牌表和切片核对已加载统计。
     fn constructed_input_for_record(
         &self,
-        record: &hm_core::types::MatchRecord,
+        record: &hm_contract::types::MatchRecord,
     ) -> Option<ConstructedInput> {
         use hm_core::deckstring::{decode_deckstring, extract_deckstring};
         use hm_core::rules::deck_model::SideboardKind;
         use hm_data::cloud::parse;
-        if !hm_core::game_type::is_archetype_eligible(record.game_type.as_deref()) {
+        if !hm_contract::game_type::is_archetype_eligible(record.game_type.as_deref()) {
             return None;
         }
         let code = extract_deckstring(record.deck_code.as_deref()?)?;
@@ -2014,7 +2017,7 @@ impl Stores {
             })?;
         let coin = record
             .coin_play
-            .map(|c| c == hm_core::types::CoinPlay::Coin);
+            .map(|c| c == hm_contract::types::CoinPlay::Coin);
         let format = record
             .format_type
             .as_deref()
@@ -2098,7 +2101,7 @@ impl Stores {
     /// `hs.arenaRedraft`：进行中轮次处于重抽时的整副排序（测试用；帧装配同口径就地取）。
     #[cfg(test)]
     #[must_use]
-    pub fn arena_redraft(&self, cloud_enabled: bool) -> Option<hm_core::types::ArenaRedraftVM> {
+    pub fn arena_redraft(&self, cloud_enabled: bool) -> Option<hm_contract::types::ArenaRedraftVM> {
         self.arena
             .is_redrafting()
             .then(|| self.arena_runs_view(cloud_enabled).redraft.clone())
@@ -2110,7 +2113,7 @@ impl Stores {
     /// 偏移失准（`offsetsSuspect`）的帧不学：那时读到的候选可能是垃圾串拼出的合法形状。
     /// 同时记为本轮最近一次见到的传说组候选（[`hm_data::arena::store::ArenaStore::note_recent_packages`]）。
     /// 返回表是否有变化；表只在对局里给对手提示用，调用方**不必**为它广播。
-    pub fn learn_arena_packages(&self, mem: &hm_core::types::MemReaderVM) -> bool {
+    pub fn learn_arena_packages(&self, mem: &hm_contract::types::MemReaderVM) -> bool {
         self.arena.learn_packages(mem, self.arena_season_start())
     }
 
@@ -2206,7 +2209,7 @@ impl Stores {
         &self,
         input: &ArenaOfferInput,
         cloud_enabled: bool,
-    ) -> Option<hm_core::types::ArenaOfferVM> {
+    ) -> Option<hm_contract::types::ArenaOfferVM> {
         let (revision, cards) = self.cards_snapshot_with_revision();
         self.build_arena_offer_at(
             &self.cloud.snapshot(),
@@ -2224,7 +2227,7 @@ impl Stores {
         cards: &CardsDb,
         input: &ArenaOfferInput,
         cloud_enabled: bool,
-    ) -> Option<hm_core::types::ArenaOfferVM> {
+    ) -> Option<hm_contract::types::ArenaOfferVM> {
         let (cloud_token, _) = Self::arena_cloud_token(cloud, cloud_enabled);
         self.arena.build_offer(
             input,
@@ -2574,7 +2577,7 @@ fn build_cloud_value(
     })
 }
 
-/// `AppState.cloud` 按契约类型 [`hm_core::types::CloudVM`] 逐字段构造。
+/// `AppState.cloud` 按契约类型 [`hm_contract::types::CloudVM`] 逐字段构造。
 ///
 /// 旧实现用 `Map` + `json!` 手拼：契约类型零构造、键名与大小写只靠人眼对齐，改字段时静态守卫照不出
 /// （C2-05 的 rank / time 空串就出在这段）。现在字段集由类型决定，运行期键集另有对拍测试。
@@ -2583,8 +2586,10 @@ fn build_cloud_vm(
     state: &CloudState,
     input: &CloudShardInput,
     archetypes: &ArchetypeDb,
-) -> Option<hm_core::types::CloudVM> {
-    use hm_core::types::{CloudArchetypeStat, CloudArenaClassRow, CloudArenaClassesVM, CloudVM};
+) -> Option<hm_contract::types::CloudVM> {
+    use hm_contract::types::{
+        CloudArchetypeStat, CloudArenaClassRow, CloudArenaClassesVM, CloudVM,
+    };
     let enabled = input.enabled;
     let mut cloud = CloudVM::default();
     let mut attached = false;
@@ -2657,8 +2662,8 @@ fn build_cloud_vm(
 fn constructed_view(
     state: &CloudState,
     input: &CloudShardInput,
-) -> hm_core::types::CloudConstructedVM {
-    use hm_core::types::{CloudConstructedVM, CloudSource, CoinPlay};
+) -> hm_contract::types::CloudConstructedVM {
+    use hm_contract::types::{CloudConstructedVM, CloudSource, CoinPlay};
     let mut out = CloudConstructedVM {
         source: CloudSource::Firestone,
         format: state.constructed_format.clone(),
@@ -3170,8 +3175,8 @@ mod tests {
         let s = open(dir.path());
         s.with_cards_mut(|db| {
             db.status = hm_data::cards::db::CardsDbStatus::Downloading;
-            db.error = Some(hm_core::types::HostErrorVM {
-                kind: hm_core::types::ErrKind::Net,
+            db.error = Some(hm_contract::types::HostErrorVM {
+                kind: hm_contract::types::ErrKind::Net,
                 detail: "boom".to_string(),
             });
             db.source = Some(hm_data::cards::db::CardsDbSource::Bundled);
@@ -3191,7 +3196,7 @@ mod tests {
         let vm = serde_json::to_value(s.cards_db_vm()).expect("序列化");
         let got: std::collections::BTreeSet<String> =
             vm.as_object().expect("对象").keys().cloned().collect();
-        let want = crate::test_support::contract_fields::<hm_core::types::CardsDbVM>();
+        let want = crate::test_support::contract_fields::<hm_contract::types::CardsDbVM>();
         assert_eq!(
             got, want,
             "生产 cardsDb 与契约类型 CardsDbVM 的字段表不一致"
@@ -3221,7 +3226,7 @@ mod tests {
             .recv_timeout(Duration::from_secs(10))
             .expect("下载请求没发出去");
         let vm = stores.cards_db_vm();
-        assert_eq!(vm.status, hm_core::types::CardsDbStatus::Downloading);
+        assert_eq!(vm.status, hm_contract::types::CardsDbStatus::Downloading);
         assert_eq!(vm.downloaded_bytes, Some(0), "下载一开始就报 0 字节");
         assert_eq!(vm.total_bytes, None, "总长未知时不编一个");
         http.open();
@@ -3261,12 +3266,12 @@ mod tests {
         http.open();
         loader.join().expect("加载线程");
         let (status, _) = read.expect("下载期间读卡库状态被写锁挡住");
-        assert_eq!(status, hm_core::types::CardsDbStatus::Downloading);
+        assert_eq!(status, hm_contract::types::CardsDbStatus::Downloading);
         assert!(busy.is_some(), "下载期间查卡被挡住");
         // 下载失败且无缓存：落到 Error，读者随后看得到
         assert_ne!(
             stores.cards_db_vm().status,
-            hm_core::types::CardsDbStatus::Downloading
+            hm_contract::types::CardsDbStatus::Downloading
         );
     }
 
@@ -3831,13 +3836,13 @@ exports.RELATED_CARDS_DATA = {
         let issues = s.store_issues();
         let issue = issues
             .iter()
-            .find(|i| i.store == hm_core::types::StoreKind::Config)
+            .find(|i| i.store == hm_contract::types::StoreKind::Config)
             .unwrap_or_else(|| panic!("要挂一条配置文件问题：{issues:?}"));
         assert_eq!(
             issue.detail.as_deref(),
             Some("invalid-utf8: archetypes.json")
         );
-        assert_eq!(issue.kind, hm_core::types::StoreIssueKind::Corrupt);
+        assert_eq!(issue.kind, hm_contract::types::StoreIssueKind::Corrupt);
         drop(s);
         std::fs::write(
             dir.path().join("archetypes.json"),
@@ -3848,7 +3853,7 @@ exports.RELATED_CARDS_DATA = {
         assert!(
             s.store_issues()
                 .iter()
-                .all(|i| i.store != hm_core::types::StoreKind::Config),
+                .all(|i| i.store != hm_contract::types::StoreKind::Config),
             "改回 UTF-8 后不再报"
         );
     }
@@ -3857,7 +3862,7 @@ exports.RELATED_CARDS_DATA = {
     /// 照常改用随包数据或缺省值，同时挂一条读失败的存档问题。
     #[test]
     fn unreadable_user_config_file_is_reported_as_a_store_issue() {
-        use hm_core::types::{StoreIssueKind, StoreKind};
+        use hm_contract::types::{StoreIssueKind, StoreKind};
         use hm_data::cloud::endpoints::CLOUD_ENDPOINTS_FILE;
         let files = ["meta-stats.json", CLOUD_ENDPOINTS_FILE, "archetypes.json"];
         let dir = tempfile::tempdir().expect("临时目录");
@@ -3891,7 +3896,7 @@ exports.RELATED_CARDS_DATA = {
     /// 解析错误原文留在 `detail` 里。同时又不是 UTF-8 的只挂这一条。改好后重开即消失。
     #[test]
     fn invalid_json_user_config_file_is_reported_as_a_store_issue() {
-        use hm_core::types::{StoreIssueKind, StoreKind};
+        use hm_contract::types::{StoreIssueKind, StoreKind};
         use hm_data::cloud::endpoints::CLOUD_ENDPOINTS_FILE;
         let dir = tempfile::tempdir().expect("临时目录");
         std::fs::write(dir.path().join("meta-stats.json"), "{\"decks\":[").expect("写坏");
@@ -4076,7 +4081,11 @@ exports.RELATED_CARDS_DATA = {
             "拒收前不再先整份重读缓存"
         );
         let vm = s.cards_db_vm();
-        assert_eq!(vm.status, hm_core::types::CardsDbStatus::Ready, "保留旧库");
+        assert_eq!(
+            vm.status,
+            hm_contract::types::CardsDbStatus::Ready,
+            "保留旧库"
+        );
         assert!(
             vm.error
                 .as_ref()
@@ -4734,8 +4743,8 @@ exports.RELATED_CARDS_DATA = {
             RestoreNoticeKind::Deferred,
             0,
             1,
-            Some(hm_core::types::HostErrorVM {
-                kind: hm_core::types::ErrKind::Busy,
+            Some(hm_contract::types::HostErrorVM {
+                kind: hm_contract::types::ErrKind::Busy,
                 detail: "rename matches.json: busy".to_string(),
             }),
             42,
@@ -4743,12 +4752,12 @@ exports.RELATED_CARDS_DATA = {
         let issues = s.store_issues();
         let issue = issues
             .iter()
-            .find(|i| i.store == hm_core::types::StoreKind::Restore)
+            .find(|i| i.store == hm_contract::types::StoreKind::Restore)
             .expect("挂一条恢复问题");
         assert_eq!(issue.detail.as_deref(), Some("deferred"));
         assert_eq!(
             issue.error.as_ref().map(|e| e.kind),
-            Some(hm_core::types::ErrKind::Busy)
+            Some(hm_contract::types::ErrKind::Busy)
         );
         let vm = serde_json::to_value(s.restore_notice_vm().expect("vm")).expect("序列化");
         assert_eq!(vm["kind"], json!("deferred"));
@@ -4765,7 +4774,7 @@ exports.RELATED_CARDS_DATA = {
         assert!(
             s.store_issues()
                 .iter()
-                .all(|i| i.store != hm_core::types::StoreKind::Restore),
+                .all(|i| i.store != hm_contract::types::StoreKind::Restore),
             "成功不挂存档问题"
         );
         assert_eq!(s.restore_notice_vm().expect("vm").files, 3);
@@ -5103,7 +5112,7 @@ exports.RELATED_CARDS_DATA = {
     /// 旧实现只以 meta 版本号为键、从不合并——卡组行 tooltip 显示的是构筑 meta 或空白。
     #[test]
     fn arena_game_meta_merges_arena_card_winrates() {
-        use hm_core::types::ArenaMode;
+        use hm_contract::types::ArenaMode;
         let dir = tempfile::tempdir().expect("临时目录");
         let s = open(dir.path());
         let stat = |wr: f64| hm_data::cloud::parse::ArenaCardCloudStat {
@@ -5172,7 +5181,7 @@ exports.RELATED_CARDS_DATA = {
     /// 也不再挂 Firestone 构筑注记（来源撤掉）。旧实现保留构筑值与 `cloud` 来源。
     #[test]
     fn arena_game_meta_drops_constructed_wr_outside_the_arena_table() {
-        use hm_core::types::ArenaMode;
+        use hm_contract::types::ArenaMode;
         let dir = tempfile::tempdir().expect("临时目录");
         let s = open(dir.path());
         let constructed = |wr: f64| hm_data::meta::MetaCardStats {
@@ -5323,7 +5332,7 @@ exports.RELATED_CARDS_DATA = {
         };
         // 字段表取 Rust 真源
         use crate::test_support::contract_fields as fields;
-        use hm_core::types as contract;
+        use hm_contract::types as contract;
         let v = &cloud.value;
         assert_eq!(keys(v), fields::<contract::CloudVM>(), "cloud：{v}");
         assert_eq!(
@@ -5348,7 +5357,7 @@ exports.RELATED_CARDS_DATA = {
         // 梯队行的色阶随行下发（55 → 中档），渲染层不再 wrTone(row.wr)
         assert_eq!(v["arenaClasses"]["normal"][0]["wrTone"], json!("wr-mid"));
         // 反序列化回契约类型也要成立（形状由类型决定，不靠手拼对齐）
-        let typed: hm_core::types::CloudVM =
+        let typed: hm_contract::types::CloudVM =
             serde_json::from_value((**v).clone()).expect("cloud 分片是 CloudVM");
         assert_eq!(typed.degraded, Some(true));
 
@@ -5374,11 +5383,11 @@ exports.RELATED_CARDS_DATA = {
             "metaStatsSources：{}",
             sources.value
         );
-        let typed: IndexMap<String, hm_core::types::MetaStatSourceEntry> =
+        let typed: IndexMap<String, hm_contract::types::MetaStatSourceEntry> =
             serde_json::from_value((*sources.value).clone()).expect("是 MetaStatSourceEntry 表");
         assert_eq!(
             typed["CS2_029"].wr,
-            Some(hm_core::types::MetaStatSource::Cloud)
+            Some(hm_contract::types::MetaStatSource::Cloud)
         );
     }
 
@@ -5574,7 +5583,8 @@ exports.RELATED_CARDS_DATA = {
     /// ≤45 换；没数据的牌不给；换入的牌不写。
     #[test]
     fn mulligan_advice_snapshot_follows_meta_trust() {
-        use hm_core::types::{MatchMulligan, MatchMulliganCard, MatchRecord, MulliganAdvice};
+        use hm_contract::mulligan::{MatchMulligan, MatchMulliganCard, MulliganAdvice};
+        use hm_contract::types::MatchRecord;
         let dir = tempfile::tempdir().expect("临时目录");
         let s = open(dir.path());
         test_load_cards(
@@ -5615,7 +5625,7 @@ exports.RELATED_CARDS_DATA = {
             deck_code: Some(deck_code(vec![(315, 2), (906, 2)])),
             my_class: Some("MAGE".into()),
             opp_class: Some("ROGUE".into()),
-            coin_play: Some(hm_core::types::CoinPlay::Play),
+            coin_play: Some(hm_contract::types::CoinPlay::Play),
             mulligan: Some(MatchMulligan {
                 initial: vec![card("CS2_029"), card("EX1_066"), card("NO_DATA_1")],
                 replaced: vec![card("EX1_066")],
@@ -5676,7 +5686,7 @@ exports.RELATED_CARDS_DATA = {
             match changed {
                 "deck" => stale.deck_code = Some(deck_code(vec![(315, 2)])),
                 "opponent" => stale.opp_class = Some("DRUID".into()),
-                "coin" => stale.coin_play = Some(hm_core::types::CoinPlay::Coin),
+                "coin" => stale.coin_play = Some(hm_contract::types::CoinPlay::Coin),
                 "unknown-coin" => stale.coin_play = None,
                 "class" => stale.my_class = Some("DRUID".into()),
                 "format" => stale.format_type = Some("FT_WILD".into()),
@@ -5802,7 +5812,7 @@ exports.RELATED_CARDS_DATA = {
             .expect("有候选");
         assert_eq!(
             offer.stats_mode,
-            Some(hm_core::types::ArenaStatsMode::Normal),
+            Some(hm_contract::types::ArenaStatsMode::Normal),
             "模式未知：普通表优先"
         );
         assert_eq!(offer.cards[0].wr, Some(52.0));
@@ -5974,7 +5984,7 @@ exports.RELATED_CARDS_DATA = {
         assert_eq!(vm.replace_n, 5);
         assert_eq!(
             vm.stats_mode,
-            Some(hm_core::types::ArenaStatsMode::Underground)
+            Some(hm_contract::types::ArenaStatsMode::Underground)
         );
         let rows: Vec<(&str, i64, Option<i64>)> = vm
             .cards
@@ -6314,12 +6324,12 @@ exports.RELATED_CARDS_DATA = {
         };
         assert_eq!(
             mode_of("draft:1"),
-            Some(hm_core::types::ArenaMode::Normal),
+            Some(hm_contract::types::ArenaMode::Normal),
             "普通轮按指纹写上模式"
         );
         assert_eq!(
             mode_of("draft:2"),
-            Some(hm_core::types::ArenaMode::Underground),
+            Some(hm_contract::types::ArenaMode::Underground),
             "地下轮不被普通局改写"
         );
     }
@@ -6345,16 +6355,16 @@ exports.RELATED_CARDS_DATA = {
         assert!(s.bind_arena_queue_deck("1000000003", &code));
         assert_eq!(
             mode(),
-            Some(hm_core::types::ArenaMode::Underground),
+            Some(hm_contract::types::ArenaMode::Underground),
             "开局码绑上后按指纹补写模式"
         );
         // 已有模式（界面选过）不被补写覆盖
         s.with_arena(|a| {
             let id = a.list()[0].id.clone();
-            a.set_run_mode(&id, hm_core::types::ArenaMode::Normal);
+            a.set_run_mode(&id, hm_contract::types::ArenaMode::Normal);
         });
         s.bind_arena_queue_deck("1000000003", &code);
-        assert_eq!(mode(), Some(hm_core::types::ArenaMode::Normal));
+        assert_eq!(mode(), Some(hm_contract::types::ArenaMode::Normal));
     }
 
     /// 竞技场轮次胜负在落库时固化进轮次；活动集滚动归档（2000 局上限）之后，
@@ -6398,7 +6408,7 @@ exports.RELATED_CARDS_DATA = {
                     assert!(s.on_match(&rec, false).appended);
                 }
             }
-            let tallies: Vec<Option<hm_core::types::ArenaRunTally>> = s.with_arena(|a| {
+            let tallies: Vec<Option<hm_contract::types::ArenaRunTally>> = s.with_arena(|a| {
                 hm_data::arena::runs::sort_arena_runs_chronologically(a.list())
                     .into_iter()
                     .map(|r| r.tally)
@@ -6406,7 +6416,7 @@ exports.RELATED_CARDS_DATA = {
             });
             assert_eq!(
                 tallies[0],
-                Some(hm_core::types::ArenaRunTally {
+                Some(hm_contract::types::ArenaRunTally {
                     normal_wins: 0,
                     normal_losses: 0,
                     underground_wins: 2,
@@ -6446,7 +6456,7 @@ exports.RELATED_CARDS_DATA = {
         assert_eq!(wl(2), (3, 0));
         assert_eq!(
             rows[0].format,
-            hm_core::types::ArenaMode::Underground,
+            hm_contract::types::ArenaMode::Underground,
             "赛制不被重判为普通竞技场"
         );
     }
@@ -6602,17 +6612,17 @@ exports.RELATED_CARDS_DATA = {
             .apply_match_modes(stale_modes.revision, &stale_modes.arena);
         assert_eq!(
             s.arena.current().expect("轮次").mode,
-            Some(hm_core::types::ArenaMode::Underground),
+            Some(hm_contract::types::ArenaMode::Underground),
             "清除前迟到的模式投影不能盖掉新局"
         );
         let current = s.match_snapshot();
         let id = s.arena.current().expect("轮次").id;
         s.arena
-            .set_run_mode(&id, hm_core::types::ArenaMode::Normal, current.revision);
+            .set_run_mode(&id, hm_contract::types::ArenaMode::Normal, current.revision);
         s.arena.apply_match_modes(current.revision, &current.arena);
         assert_eq!(
             s.arena.current().expect("轮次").mode,
-            Some(hm_core::types::ArenaMode::Normal),
+            Some(hm_contract::types::ArenaMode::Normal),
             "同一份事实重复到达不撤销手动选择"
         );
     }

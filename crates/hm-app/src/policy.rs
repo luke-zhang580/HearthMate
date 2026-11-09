@@ -5,7 +5,7 @@
 //! 私有换算，以及 [`overlay_placement`]——它把原始快照的客户区转成 [`PhysicalClient`] 后交给
 //! [`overlay_placement_for_client`]。与 `ipc::validate` 对拍的契约用例也留在这里（要用 hm-app 的校验器）。
 
-use hm_core::types::{DipRect, HsWindowMode, HsWindowVM};
+use hm_contract::types::{DipRect, HsWindowMode, HsWindowVM};
 use hm_domain::policy::{overlay_placement_for_client, OverlayPlacement, PhysicalClient};
 use hm_memory::protocol::{HsWindow, WindowMode};
 
@@ -127,7 +127,7 @@ pub fn overlay_placement(
 #[cfg(test)]
 mod tests {
     use super::{hs_window_fingerprint, hs_window_to_vm};
-    use hm_core::types::DipRect;
+    use hm_contract::types::DipRect;
     use hm_memory::protocol::{HsWindow, MonitorRect, Rect, WindowMode};
 
     fn rect(x: f64, y: f64, width: f64, height: f64) -> DipRect {

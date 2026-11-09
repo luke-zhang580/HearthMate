@@ -44,7 +44,7 @@ use hm_contract::ipc::{
     DeckSideboardCard, DecodeDeckReply, DecodedDeckCard, EncodeDeckReply, IpcErrorCode, IpcReply,
     IpcResult,
 };
-use hm_core::types::{DeckAnalysis, SavedDeck};
+use hm_contract::types::{DeckAnalysis, SavedDeck};
 use hm_domain::ipc_validate as validate;
 use serde_json::Value;
 use tauri::{AppHandle, Manager as _, State, Window};
@@ -299,7 +299,7 @@ fn decklib_failure(err: &hm_data::decklib::DeckLibraryError) -> IpcResult {
     // 写盘失败 / 启动读失败拒写带短因（[`IpcResult::reason`]），删除失败的 toast 拼进句子；错误码不变
     match err {
         hm_data::decklib::DeckLibraryError::LoadFailed => {
-            reply.with_reason(hm_core::types::UiText::key("err.kind.readOnly"))
+            reply.with_reason(hm_contract::presentation::UiText::key("err.kind.readOnly"))
         }
         hm_data::decklib::DeckLibraryError::Fs(e) => {
             reply.with_reason(hm_domain::status_page::err_toast_text(&e.host_error()))
@@ -552,7 +552,7 @@ pub(crate) fn decode_reply(
             card_type: card.and_then(|c| c.card_type.clone()),
             rune_cost: card.map(|c| {
                 let r = c.rune_cost.unwrap_or_default();
-                hm_core::types::DeckRunes {
+                hm_contract::types::DeckRunes {
                     blood: r.blood,
                     frost: r.frost,
                     unholy: r.unholy,
@@ -654,7 +654,7 @@ mod tests {
     use super::decklib_error_code;
     use crate::stores::{test_load_cards, test_stores};
     use hm_contract::ipc::{IpcErrorCode, IpcReply};
-    use hm_core::types::{DeckAnalysis, SavedDeck};
+    use hm_contract::types::{DeckAnalysis, SavedDeck};
     use hm_data::decklib::{DeckLibraryError, DeckPatch};
     use serde_json::{json, Value};
 

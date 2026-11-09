@@ -287,7 +287,7 @@ pub(super) fn classify_for_record(
     stores: &Stores,
     klass: Option<&str>,
     played: &[String],
-) -> Option<hm_core::types::MatchOppArchetype> {
+) -> Option<hm_contract::types::MatchOppArchetype> {
     let patch = current_patch(stores);
     stores.with_archetypes(|db| classify_opp_archetype(db, klass, played, patch.as_deref()))
 }

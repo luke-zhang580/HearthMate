@@ -143,7 +143,7 @@ impl LoopId {
         LoopId::StoreFlush,
     ];
 
-    /// 稳定名（进状态与日志，契约见 `hm_core::types::LoopHealthVM`）。
+    /// 稳定名（进状态与日志，契约见 `hm_contract::types::LoopHealthVM`）。
     #[must_use]
     pub fn name(self) -> &'static str {
         match self {
@@ -291,14 +291,14 @@ impl Supervisor {
 
     /// `hs.loopHealth`（`lastTickAt` 按 [`LAST_TICK_BUCKET_MS`] 取整，从未跑过的缺省）。
     #[must_use]
-    pub fn vm(&self) -> hm_core::types::LoopHealthVM {
-        hm_core::types::LoopHealthVM {
+    pub fn vm(&self) -> hm_contract::types::LoopHealthVM {
+        hm_contract::types::LoopHealthVM {
             restarts: i64::from(self.total_restarts()),
             loops: LoopId::ALL
                 .iter()
                 .map(|id| {
                     let at = self.last_tick_at(*id);
-                    hm_core::types::LoopHealthEntryVM {
+                    hm_contract::types::LoopHealthEntryVM {
                         name: id.name().to_string(),
                         last_tick_at: (at > 0).then(|| at - at.rem_euclid(LAST_TICK_BUCKET_MS)),
                         restarts: i64::from(self.restarts(*id)),

@@ -503,7 +503,7 @@ pub fn spawn_leaderboard_loop(app: &AppHandle) {
             let stores = ctx.stores();
             let now = Clock::System.now_ms();
             // Duo 局查 Duo 榜；手上的榜模式不符时不等退避，立即重拉
-            let duo = hm_core::game_type::is_battlegrounds_duo(game_type.as_deref());
+            let duo = hm_contract::game_type::is_battlegrounds_duo(game_type.as_deref());
             if !stores.cloud().leaderboard_due(now, duo) {
                 continue;
             }

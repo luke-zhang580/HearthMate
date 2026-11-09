@@ -6,7 +6,7 @@
 use crate::drain::deliver_drain;
 use crate::engine::EngineDrain;
 use crate::stores::test_stores;
-use hm_core::types::{MatchRecord, MemReaderVM};
+use hm_contract::types::{MatchRecord, MemReaderVM};
 
 fn now_ms() -> i64 {
     hm_data::clock::system_now_ms()
@@ -75,8 +75,8 @@ fn friendly_match_lands_when_setting_on() {
 }
 
 /// 侧车读到的段位（`stars` 是 StarLevel 1–50，宿主带量程标记）。
-fn medal(league: i64, stars: i64) -> hm_core::types::RankMedal {
-    hm_core::types::RankMedal {
+fn medal(league: i64, stars: i64) -> hm_contract::types::RankMedal {
+    hm_contract::types::RankMedal {
         league: Some(league),
         stars: Some(stars),
         legend: None,
@@ -84,11 +84,11 @@ fn medal(league: i64, stars: i64) -> hm_core::types::RankMedal {
     }
 }
 
-fn mem(bg_rating: Option<i64>, standard: Option<hm_core::types::RankMedal>) -> MemReaderVM {
+fn mem(bg_rating: Option<i64>, standard: Option<hm_contract::types::RankMedal>) -> MemReaderVM {
     MemReaderVM {
         attached: true,
         bg_rating,
-        rank_detail: standard.map(|m| hm_core::types::RankDetail {
+        rank_detail: standard.map(|m| hm_contract::types::RankDetail {
             standard: Some(m),
             wild: None,
         }),
@@ -196,7 +196,7 @@ fn non_ladder_matches_never_take_the_ladder_rank() {
         format_type: Some(format_type.to_string()),
         ..record(ts, game_type)
     };
-    let both = |stars: i64| hm_core::types::RankDetail {
+    let both = |stars: i64| hm_contract::types::RankDetail {
         standard: Some(medal(5, stars)),
         wild: Some(medal(5, stars + 1)),
     };
@@ -529,7 +529,7 @@ fn frame_stats_ride_on_the_mem_reader_vm() {
     let mut stats = crate::arena_mem_deck::ArenaDeckFrameStats::new();
     stats.insert(
         "run/nonEmpty/scene10".to_string(),
-        hm_core::types::ArenaDeckFrameStat {
+        hm_contract::types::ArenaDeckFrameStat {
             frames: 120,
             first_ts: 1,
             last_ts: 2,

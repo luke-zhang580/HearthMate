@@ -190,7 +190,7 @@ pub(crate) fn apply_window_frame(
         c.hs_window_key = key;
         c.hs_window_vm = crate::policy::hs_window_to_vm(
             Some(&frame),
-            |r| hm_core::types::DipRect {
+            |r| hm_contract::types::DipRect {
                 x: r.x / scale,
                 y: r.y / scale,
                 width: r.width / scale,
@@ -234,7 +234,7 @@ fn hs_window_scale_factor(frame: &hm_memory::protocol::HsWindow, fallback: f64) 
         .unwrap_or(1.0)
 }
 
-fn refresh_hs_window_timestamp(vm: &mut Option<hm_core::types::HsWindowVM>, now: i64) {
+fn refresh_hs_window_timestamp(vm: &mut Option<hm_contract::types::HsWindowVM>, now: i64) {
     if let Some(vm) = vm {
         vm.updated_at = hs_window_stamp(now);
     }
@@ -324,7 +324,7 @@ fn memory_reader_loop(app: &AppHandle) {
 pub(crate) fn mem_reader_vm(
     frame: &hm_memory::Frame,
     suspect_latched: bool,
-) -> hm_core::types::MemReaderVM {
+) -> hm_contract::types::MemReaderVM {
     let mut vm = crate::engine::frame_to_mem_reader(frame);
     if frame.attached && suspect_latched {
         vm.offsets_suspect = Some(true);
@@ -346,7 +346,7 @@ pub(crate) fn mem_reader_inputs(
     frame: &hm_memory::Frame,
     suspect_latched: bool,
 ) -> (
-    hm_core::types::MemReaderVM,
+    hm_contract::types::MemReaderVM,
     Option<hm_memory::protocol::ArenaDraft>,
 ) {
     let vm = mem_reader_vm(frame, suspect_latched);
@@ -450,7 +450,7 @@ impl MemLog {
     pub(crate) fn note(
         &mut self,
         frame: &hm_memory::Frame,
-        vm: &hm_core::types::MemReaderVM,
+        vm: &hm_contract::types::MemReaderVM,
         attach: Option<(u32, String, String)>,
         suspect: bool,
     ) -> Vec<String> {
@@ -720,7 +720,7 @@ mod tests {
                 pid: Some(4242),
                 ..Default::default()
             });
-            c.hs_window_vm = Some(hm_core::types::HsWindowVM::default());
+            c.hs_window_vm = Some(hm_contract::types::HsWindowVM::default());
         });
         assert_eq!(
             app.with(super::window_tracker_step),
@@ -968,10 +968,10 @@ mod tests {
 
         shown(&mut engine);
         engine.set_mem_reader(
-            Some(hm_core::types::MemReaderVM {
+            Some(hm_contract::types::MemReaderVM {
                 attached: true,
                 offsets_suspect: Some(true),
-                ..hm_core::types::MemReaderVM::default()
+                ..hm_contract::types::MemReaderVM::default()
             }),
             None,
         );
@@ -1034,7 +1034,7 @@ mod tests {
     /// `assemble:changed` / `assemble:choicesChanged` 只记一行，也挤不掉段位 / 悬停的诊断。
     #[test]
     fn assembly_misses_have_their_own_log_budget() {
-        use hm_core::types::MemReaderVM;
+        use hm_contract::types::MemReaderVM;
         use hm_memory::Frame;
         let mut log = super::MemLog::default();
         let attach = || Some((42u32, "6000.3.11".to_string(), "6000.3".to_string()));
@@ -1128,7 +1128,7 @@ mod tests {
 
     use super::{apply_window_frame, hs_window_scale_factor, refresh_hs_window_timestamp};
     use crate::policy::{hs_window_fingerprint, hs_window_to_vm};
-    use hm_core::types::ArenaMode;
+    use hm_contract::types::ArenaMode;
     use hm_memory::protocol::{ArenaDecks, DeckSlot, DeckSlots, HsWindow, Rect};
 
     fn slots(tag: &str) -> DeckSlots {
@@ -1245,9 +1245,9 @@ mod tests {
     /// 整个失效；按 5 s 取整后同一窗口内的连续采样指纹不变，而 15 s 的新鲜度判定仍然成立。
     #[test]
     fn unchanged_window_poll_stamp_is_bucketed() {
-        let mut vm = Some(hm_core::types::HsWindowVM {
+        let mut vm = Some(hm_contract::types::HsWindowVM {
             updated_at: 0,
-            ..hm_core::types::HsWindowVM::default()
+            ..hm_contract::types::HsWindowVM::default()
         });
         refresh_hs_window_timestamp(&mut vm, 20_150);
         let a = vm.as_ref().map(|v| v.updated_at);
@@ -1342,9 +1342,9 @@ mod tests {
 
     #[test]
     fn unchanged_window_poll_keeps_cached_vm_fresh() {
-        let mut vm = Some(hm_core::types::HsWindowVM {
+        let mut vm = Some(hm_contract::types::HsWindowVM {
             updated_at: 10,
-            ..hm_core::types::HsWindowVM::default()
+            ..hm_contract::types::HsWindowVM::default()
         });
         refresh_hs_window_timestamp(&mut vm, 20_000);
         assert_eq!(vm.expect("cached window").updated_at, 20_000);
@@ -1402,7 +1402,7 @@ mod tests {
     /// 真机缺陷 #10 / #14：内存读取诊断日志只在附着 / 断开 / 疑点 / 字段变化时写，同值不重复，悬停翻转限量。
     #[test]
     fn mem_log_writes_only_on_changes() {
-        use hm_core::types::MemReaderVM;
+        use hm_contract::types::MemReaderVM;
         use hm_memory::Frame;
         let mut log = super::MemLog::default();
         let attach = || Some((42u32, "6000.3.11".to_string(), "6000.3".to_string()));

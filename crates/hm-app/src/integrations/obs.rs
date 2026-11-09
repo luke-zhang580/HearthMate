@@ -345,7 +345,7 @@ pub struct ObsConfig {
 impl ObsConfig {
     /// 从 `AppSettings` 取四个 obs* 键。空 URL 回落到出厂默认。
     #[must_use]
-    pub fn from_settings(s: &hm_core::types::AppSettings) -> Self {
+    pub fn from_settings(s: &hm_contract::types::AppSettings) -> Self {
         let url = s.obs_url.trim();
         Self {
             enabled: s.obs_enabled,
@@ -1142,7 +1142,7 @@ async fn stop_recording(
 mod tests {
     use std::{sync::Arc, time::Duration};
 
-    use hm_core::types::AppSettings;
+    use hm_contract::types::AppSettings;
 
     use super::super::{test_host::StubHost, IntegrationError, IntegrationHost};
     use super::{

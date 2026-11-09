@@ -662,9 +662,9 @@ fn applied_from(result: IpcResult) -> IpcApplied {
 
 /// 设置没写成的短因（[`IpcApplied::reason`]）：启动时读失败、本次会话一律拒写 → `err.kind.readOnly`；
 /// 落盘失败按源头判定的类别写短因（toast 口径，判不出的落 `err.kind.otherToast`）。
-pub(crate) fn write_failure_reason(e: &SettingsError) -> hm_core::types::UiText {
+pub(crate) fn write_failure_reason(e: &SettingsError) -> hm_contract::presentation::UiText {
     match e {
-        SettingsError::LoadFailed => hm_core::types::UiText::key("err.kind.readOnly"),
+        SettingsError::LoadFailed => hm_contract::presentation::UiText::key("err.kind.readOnly"),
         SettingsError::Write(err) => hm_domain::status_page::err_toast_text(err),
     }
 }
@@ -1192,12 +1192,12 @@ mod tests {
         const TOKEN: &str = "0123456789abcdef0123456789abcdef";
         let host: Arc<dyn IntegrationHost> = Arc::new(StubHost::default());
         let mut integrations = Integrations::default();
-        let settings = hm_core::types::AppSettings {
+        let settings = hm_contract::types::AppSettings {
             obs_enabled: true,
             obs_url: "ws://127.0.0.1:1".to_owned(),
             twitch_enabled: true,
             twitch_channel: String::new(),
-            ..hm_core::types::AppSettings::default()
+            ..hm_contract::types::AppSettings::default()
         };
         let apply_errors =
             |report: &Result<crate::integrations::IntegrationsSyncReport, String>,
@@ -1219,7 +1219,7 @@ mod tests {
 
         // 真正的失败（OBS 地址解析不出 ws/wss 端点）只记在 syncObsClient 上，一个补丁碰到两个集成
         // 也只记一次。`wss://` 已支持，这里用 opt-in 远程后的非 ws/wss scheme 触发 ObsBadUrl
-        let bad = hm_core::types::AppSettings {
+        let bad = hm_contract::types::AppSettings {
             obs_url: "http://127.0.0.1:4455".to_owned(),
             obs_allow_remote: true,
             ..settings.clone()
@@ -1510,7 +1510,7 @@ mod tests {
 
         let map = old.as_object().expect("快照是对象");
         let keys: BTreeSet<&str> = map.keys().map(String::as_str).collect();
-        let shape = serde_json::to_value(hm_core::types::AppState::default()).expect("序列化");
+        let shape = serde_json::to_value(hm_contract::types::AppState::default()).expect("序列化");
         let mut want: BTreeSet<&str> = shape
             .as_object()
             .expect("AppState 是对象")
@@ -1604,8 +1604,9 @@ mod tests {
 #[cfg(test)]
 mod set_ui_mode_tests {
     use super::{settings_invoke_arg, write_setting_patch, write_ui_mode, SET_UI_MODE_COMMAND};
+    use hm_contract::counters::{CounterVis, SpecialCounterId};
     use hm_contract::ipc::{CounterModeOverride, CounterSide, SetUiModeRequest, UiModeSource};
-    use hm_core::types::{CounterVis, SpecialCounterId, UiMode};
+    use hm_contract::types::UiMode;
     use serde_json::json;
 
     /// 出厂计数器表里「疲劳·我方」改成 never 的整表（设置页改一格后 `set-setting { counterModes }` 提交的形状）。
@@ -1831,7 +1832,7 @@ mod restore_prev_settings_tests {
     };
     use hm_contract::ipc::{SetUiModeRequest, UiModeSource};
     use hm_contract::prev_settings::{SettingsSnapshotKind, PREV_SETTINGS_SNAPSHOT_MAX_BYTES};
-    use hm_core::types::UiMode;
+    use hm_contract::types::UiMode;
     use serde_json::{json, Value};
 
     /// 与 `set-setting` / `set-ui-mode` 同口径：invoke 包装层按 `payload` 领号，命令体先认领（被 ACL 拒掉的也认领）、
@@ -2141,7 +2142,7 @@ mod bg_pin_tests {
         });
         run("set-ui-mode", true, &|| {
             let req = hm_contract::ipc::SetUiModeRequest {
-                mode: hm_core::types::UiMode::Expert,
+                mode: hm_contract::types::UiMode::Expert,
                 source: hm_contract::ipc::UiModeSource::Settings,
                 ..hm_contract::ipc::SetUiModeRequest::default()
             };
@@ -2329,7 +2330,7 @@ mod write_reason_tests {
     /// 错误码仍是 `write`；没有短因的失败（越权 / 入参不对）与改前同字节。
     #[test]
     fn write_failure_reason_names_the_cause() {
-        use hm_core::types::{ErrKind, HostErrorVM};
+        use hm_contract::types::{ErrKind, HostErrorVM};
         let key = |e: SettingsError| write_failure_reason(&e).key;
         let write = |kind: ErrKind, detail: &str| {
             SettingsError::Write(HostErrorVM {

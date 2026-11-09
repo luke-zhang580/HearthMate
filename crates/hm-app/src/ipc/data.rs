@@ -39,7 +39,7 @@ use hm_contract::ipc::{
     IpcErrorCode, IpcReply, IpcResult, IpcSavedPath, MatchDetailReply, MatchPageReply,
     RestoreDataAction, RestoreDataReply,
 };
-use hm_core::types::MatchSummary;
+use hm_contract::types::MatchSummary;
 use hm_domain::ipc_validate as validate;
 use serde_json::{json, Value};
 use tauri::{AppHandle, Manager as _, State, Window};
@@ -301,7 +301,7 @@ fn set_match_note_blocking(
 pub(crate) fn find_match_record(
     stores: &crate::stores::Stores,
     key: &str,
-) -> Option<hm_core::types::MatchRecord> {
+) -> Option<hm_contract::types::MatchRecord> {
     stores.matches().find_record(key)
 }
 
@@ -420,7 +420,7 @@ fn get_arena_runs_blocking(
         return IpcReply::Data(rows);
     };
     // 只算一次：命中的行最多一条（进行中的那轮）
-    let mut offer: Option<Option<hm_core::types::ArenaOfferVM>> = None;
+    let mut offer: Option<Option<hm_contract::types::ArenaOfferVM>> = None;
     for row in rows
         .iter_mut()
         .filter(|row| !row.done.unwrap_or(false) && row.id == current_id)
@@ -535,7 +535,7 @@ pub(crate) fn matches_csv_text(
             .matches()
             .note_export_archive_read(archive_error.as_ref());
     }
-    let mut rows: Vec<hm_core::types::MatchRecord> = all
+    let mut rows: Vec<hm_contract::types::MatchRecord> = all
         .into_iter()
         .filter(|r| hm_data::matches::filter::matches_filter(r, filter, Default::default()))
         .collect();
@@ -1226,7 +1226,7 @@ fn confirm_restore_blocking(prepared: hm_data::fs::restore::PreparedRestore) -> 
 /// `restore.defect.*`，带得出问题文件名的给 `{file}`（原样文本）；摘要 / 解析错误等细节只进日志（上面那条 warn）。
 /// 校验发生在预览副本中，不通过时只清预览，当前数据与此前已确认的恢复计划都不动。
 fn restore_invalid(defect: &hm_data::fs::backup_verify::BackupDefect) -> RestoreDataReply {
-    use hm_core::types::UiText;
+    use hm_contract::presentation::UiText;
     use hm_data::fs::backup_verify::BackupDefect;
     let with_file = |key: &str, file: &str| UiText::with_vars(key, [("file", UiText::raw(file))]);
     let reason = match defect {
@@ -1856,7 +1856,7 @@ mod tests {
             "Old#9",
         ))
         .expect("清洗");
-        archived.rank = Some(hm_core::types::RankMedal {
+        archived.rank = Some(hm_contract::types::RankMedal {
             legend: Some(123),
             ..Default::default()
         });
@@ -2041,7 +2041,7 @@ mod tests {
     fn clearing_matches_zeroes_arena_run_tallies_and_undo_restores_them() {
         let dir = tempfile::tempdir().expect("临时目录");
         let s = seeded(dir.path());
-        let tally = hm_core::types::ArenaRunTally {
+        let tally = hm_contract::types::ArenaRunTally {
             normal_wins: 3,
             normal_losses: 1,
             underground_wins: 0,
@@ -2560,7 +2560,7 @@ mod tests {
         let legacy = wire_text(&wire(&summary));
         let reply = IpcReply::Data(summary);
         assert_eq!(wire_text(&reply), legacy, "与原 to_value(summary) 同字节");
-        let back: IpcReply<hm_core::types::MatchSummary> =
+        let back: IpcReply<hm_contract::types::MatchSummary> =
             serde_json::from_str(&legacy).expect("读回");
         assert_eq!(back, reply);
 
@@ -2614,7 +2614,7 @@ mod tests {
         assert_eq!(scores, [26, 46], "StarLevel 口径（IR2-C-01）：升段折线上升");
         assert_eq!(
             rank.last.as_ref().map(|l| (l.tier, l.n)),
-            Some((Some(hm_core::types::RankTier::Diamond), Some(5))),
+            Some((Some(hm_contract::types::RankTier::Diamond), Some(5))),
             "末点「钻石 5」"
         );
         let mmr = reply.bg_rating_series.as_ref().expect("MMR 曲线恒给");
@@ -2938,7 +2938,7 @@ mod tests {
         .expect("读回");
         assert_eq!(
             back.reason,
-            Some(hm_core::types::UiText::key("err.kind.perm"))
+            Some(hm_contract::presentation::UiText::key("err.kind.perm"))
         );
     }
 

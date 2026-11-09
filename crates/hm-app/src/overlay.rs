@@ -24,7 +24,7 @@
 //! - 独占全屏（`HsWindowMode::Fullscreen`）下置顶窗画不上去，状态页提示改无边框。
 //! - `set_ignore_cursor_events` 在 Windows 上对 `WS_EX_LAYERED` 透明窗的行为需真机确认。
 
-use hm_core::types::DipRect;
+use hm_contract::types::DipRect;
 use tauri::{
     AppHandle, LogicalPosition, LogicalSize, Manager as _, PhysicalPosition, PhysicalSize,
 };
@@ -76,7 +76,8 @@ fn overlay_show_facts<R: tauri::Runtime>(app: &AppHandle<R>) -> OverlayShowFacts
             draft_mode.as_deref(),
         );
         // 战棋判定读发布事实里的本局 `game_type`，不在 Ctx 锁内取引擎
-        let battlegrounds = hm_core::game_type::is_battlegrounds_type(facts.game_type.as_deref());
+        let battlegrounds =
+            hm_contract::game_type::is_battlegrounds_type(facts.game_type.as_deref());
         let show = policy::overlay_should_show(&policy::OverlayShowInput {
             overlay_enabled: settings.overlay_enabled,
             overlay_preview: settings.overlay_preview,
@@ -640,7 +641,7 @@ mod tests {
     fn set_geom(ctx: &AppContext, visible: bool) {
         ctx.update_overlay_geom(|g| {
             *g = Some(OverlayGeom::from_logical(
-                &hm_core::types::DipRect {
+                &hm_contract::types::DipRect {
                     x: 0.0,
                     y: 0.0,
                     width: 100.0,

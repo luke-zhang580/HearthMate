@@ -429,7 +429,7 @@ mod tests {
     fn drain(n: i64) -> DrainMsg {
         DrainMsg::Deliver(Box::new(crate::engine::EngineDrain {
             matches: vec![(
-                hm_core::types::MatchRecord {
+                hm_contract::types::MatchRecord {
                     ts: n,
                     ..Default::default()
                 },
@@ -489,7 +489,7 @@ mod tests {
         tx.send(DrainMsg::Deliver(Box::default())).unwrap();
         for _ in 0..2 {
             tx.send(DrainMsg::Deliver(Box::new(crate::engine::EngineDrain {
-                mem: Some(hm_core::types::MemReaderVM {
+                mem: Some(hm_contract::types::MemReaderVM {
                     bg_rating: Some(7_000),
                     ..Default::default()
                 }),
@@ -770,7 +770,7 @@ mod tests {
             panic!("战绩")
         };
         data.matches[0].0.note = Some("测".repeat(1024));
-        data.mem = Some(hm_core::types::MemReaderVM {
+        data.mem = Some(hm_contract::types::MemReaderVM {
             arena_choices: Some(vec!["CARD".repeat(1024)]),
             ..Default::default()
         });

@@ -296,7 +296,7 @@ pub(crate) fn sync_session_rows(ctx: &AppContext, stores: &crate::stores::Stores
 mod tests {
     use super::{DrainPersister, PersistEvent};
     use crate::engine::EngineDrain;
-    use hm_core::types::MatchRecord;
+    use hm_contract::types::MatchRecord;
     use std::sync::{Arc, Mutex};
     use std::time::Duration;
 

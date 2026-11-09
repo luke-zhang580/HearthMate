@@ -8,9 +8,9 @@ pub struct EngineHsInput {
     /// `hs.logIngestError` 的引擎那一份（watcher 降级 + 本局解析异常 + GAMEPLAY 无事件 + 竞技场积压）
     pub log_ingest_error: Option<String>,
     /// 同一组问题的结构化形态（`hs.logIngestIssues`）
-    pub log_ingest_issues: Vec<hm_core::types::IngestIssue>,
-    pub mem_reader: Option<hm_core::types::MemReaderVM>,
-    pub catchup: Option<hm_core::types::CatchupVM>,
+    pub log_ingest_issues: Vec<hm_contract::types::IngestIssue>,
+    pub mem_reader: Option<hm_contract::types::MemReaderVM>,
+    pub catchup: Option<hm_contract::types::CatchupVM>,
 }
 
 impl EngineHsInput {
@@ -37,7 +37,7 @@ impl EngineHsInput {
 #[derive(Debug, Clone, Default)]
 pub struct EngineFrameInput {
     /// 对局态快照（`Engine::state_snapshot`；`bgPool` 已取走、换成下面的分片）
-    pub snapshot: hm_core::types::AppState,
+    pub snapshot: hm_contract::types::AppState,
     /// 本地玩家 BattleTag（主播模式脱敏时保住「我」自己那一格）
     pub local_player_name: Option<String>,
     /// `bgPool` 分片（引擎按池身份记忆化）；`None` = 按 `snapshot.bg_pool` 的内容取指纹
@@ -49,7 +49,7 @@ pub struct EngineFrameInput {
     pub revision: u64,
     /// 本帧的随从池（与 `bg_pool_shard` 同一份，`Arc` 共享不复制）：帧装配算战棋面板的随从池派生用；
     /// 非战棋局 / 直接构造的输入为 `None`（后者退回 `snapshot.bg_pool`）
-    pub bg_pool: Option<std::sync::Arc<hm_core::types::BgPoolVM>>,
+    pub bg_pool: Option<std::sync::Arc<hm_contract::bg::BgPoolVM>>,
     /// 宿主内存里的本局置顶（战棋会话 `BgSession.bg_session_pins`；`bg-pin` 写，战棋面板读）
     pub bg_session_pins: hm_core::bg::panel::BgPins,
     /// （我方, 对手）有法术的施放结果再也观测不到（`Tracker::spell_results_lost`）：

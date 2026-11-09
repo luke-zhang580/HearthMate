@@ -352,7 +352,7 @@ mod tests {
             set(&["plainValue", "maybeValue", "explicitName"])
         );
         // 真契约类型：字段名是 serde 改名后的 camelCase
-        let hs = contract_fields::<hm_core::types::HsVM>();
+        let hs = contract_fields::<hm_contract::types::HsVM>();
         assert!(hs.contains("processRunning") && hs.contains("hotkeyRegisterFailures"));
         assert!(
             !hs.iter().any(|f| f.contains('_')),

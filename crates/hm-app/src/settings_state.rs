@@ -507,16 +507,16 @@ impl FrameSettings {
 /// 健康与集成状态装配要用的设置事实；不含密钥值。
 #[derive(Debug)]
 pub struct HsSettings {
-    pub issues: Vec<hm_core::types::StoreIssue>,
+    pub issues: Vec<hm_contract::types::StoreIssue>,
     pub obs_enabled: bool,
     pub twitch_enabled: bool,
     pub http_overlay_enabled: bool,
-    pub obs_secret_issue: Option<hm_core::types::SecretIssueKind>,
-    pub twitch_secret_issue: Option<hm_core::types::SecretIssueKind>,
+    pub obs_secret_issue: Option<hm_contract::types::SecretIssueKind>,
+    pub twitch_secret_issue: Option<hm_contract::types::SecretIssueKind>,
 }
 impl HsSettings {
     pub fn of(settings: &SettingsStore) -> Self {
-        use hm_core::types::{StoreIssue, StoreKind};
+        use hm_contract::types::{StoreIssue, StoreKind};
         let obs_enabled = settings.flag("obsEnabled");
         let twitch_enabled = settings.flag("twitchEnabled");
         Self {

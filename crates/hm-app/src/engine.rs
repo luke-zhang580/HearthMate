@@ -75,7 +75,12 @@ use std::path::Path;
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, Mutex, MutexGuard};
 
+use hm_contract::bg::BgPoolVM;
 use hm_contract::ipc::IpcErrorCode;
+use hm_contract::types::{
+    AppSettings, AppState, CardLiteVM, CardsDbStatus, CardsDbVM, CatchupVM, MatchRecord,
+    MemReaderVM, RankDetail, RankMedal,
+};
 use hm_core::bg::BgOps;
 use hm_core::log::arena::{ArenaEvent, ArenaLogParser, SessionAnchor};
 use hm_core::log::decks::{DeckBlock, DecksLogParser};
@@ -87,10 +92,6 @@ use hm_core::rules::RuleSet;
 use hm_core::tracker::decks_impl::block_triggers_sync;
 use hm_core::tracker::{
     ArchetypeDb, DeckCandidate, DecksSource, Tracker, DETACH_GRACE_MS, POST_GAME_CLEAR_MS,
-};
-use hm_core::types::{
-    AppSettings, AppState, BgPoolVM, CardLiteVM, CardsDbStatus, CardsDbVM, CatchupVM, MatchRecord,
-    MemReaderVM, RankDetail, RankMedal,
 };
 
 use crate::line_guard::{LineGuard, LineSource};
@@ -332,7 +333,7 @@ pub struct Engine {
     /// `LogWatcher` 的追赶降级文案（`hs.logIngestError` 的前半段）。
     watcher_error: Option<String>,
     /// 同一组 watcher 问题的结构化形态（`hs.logIngestIssues` 的前半段）。
-    watcher_issues: Vec<hm_core::types::IngestIssue>,
+    watcher_issues: Vec<hm_contract::types::IngestIssue>,
     /// 冷启动追赶进度（`hs.catchup`）。
     catchup: Option<CatchupVM>,
     /// 内存读取快照（`hs.memReader`）。
@@ -1199,14 +1200,14 @@ impl Engine {
 
     /// `deck` VM（HTTP 覆盖页；C1-05：只算这一件，与快照的 `deck` 段同一份）。
     #[must_use]
-    pub fn deck_vm(&self) -> Option<hm_core::types::DeckVM> {
+    pub fn deck_vm(&self) -> Option<hm_contract::types::DeckVM> {
         self.tracker.deck_vm()
     }
 
     /// 竞技场对局的（模式, 我方职业）：`metaStats` 叠加竞技场胜率的键（TS
     /// `arenaModeFromGameType(game.gameType)` + `game.myClass`）。非竞技场对局返回 `None`。
     #[must_use]
-    pub fn arena_meta_keys(&self) -> Option<(hm_core::types::ArenaMode, Option<String>)> {
+    pub fn arena_meta_keys(&self) -> Option<(hm_contract::types::ArenaMode, Option<String>)> {
         let mode = hm_data::arena::runs::arena_mode_from_game_type(
             self.tracker.cs.meta.game_type.as_deref(),
         )?;
@@ -1293,8 +1294,8 @@ impl Engine {
     /// 旧实现把 watcher 的英文串、解析器的英文串与竞技场积压的中文串（全角分号）拼成一句，
     /// 两种语言的界面都会出现混语言长句。
     #[must_use]
-    pub fn log_ingest_issues_at(&self, now: i64) -> Vec<hm_core::types::IngestIssue> {
-        use hm_core::types::{IngestIssue, IngestIssueKind};
+    pub fn log_ingest_issues_at(&self, now: i64) -> Vec<hm_contract::types::IngestIssue> {
+        use hm_contract::types::{IngestIssue, IngestIssueKind};
         let mut out = self.watcher_issues.clone();
         if let Some(report) = lock_power(&self.power).parse_error_report() {
             out.push(IngestIssue {
@@ -1344,7 +1345,7 @@ impl Engine {
     }
 
     /// watcher 侧的降级问题（结构化，与 [`Engine::set_watcher_error`] 同源同时调用）。
-    pub fn set_watcher_issues(&mut self, issues: Vec<hm_core::types::IngestIssue>) {
+    pub fn set_watcher_issues(&mut self, issues: Vec<hm_contract::types::IngestIssue>) {
         self.watcher_issues = issues;
     }
 
@@ -1488,7 +1489,7 @@ impl Engine {
     /// 今日战绩（`session`；设置关掉时为 `None`）。输入是存储回喂的当日战绩行，不随历史回放变化，
     /// 追赶期间照常发布。
     #[must_use]
-    pub fn session_recap(&self) -> Option<hm_core::types::SessionRecapVM> {
+    pub fn session_recap(&self) -> Option<hm_contract::types::SessionRecapVM> {
         self.tracker
             .settings
             .show_session
@@ -1944,7 +1945,7 @@ mod tests {
     #[test]
     fn streamer_mask_window_follows_game_start_and_switch_on() {
         let mut e = engine();
-        let mut settings = hm_core::types::AppSettings::default();
+        let mut settings = hm_contract::types::AppSettings::default();
         e.apply_settings(settings.clone());
         assert_eq!(
             e.state_snapshot().game.streamer_mask_until,
@@ -2040,7 +2041,7 @@ mod tests {
     #[test]
     fn deterministic_panic_line_is_skipped_after_three_strikes() {
         use crate::line_guard::{LineSource, POISON_STRIKES};
-        use hm_core::types::IngestIssueKind;
+        use hm_contract::types::IngestIssueKind;
         let mut e = engine();
         let trap = "D 00:00:00.0000000 HM-C5-TRAP".to_string();
         let mut lines = real_log_head(400);
@@ -2485,9 +2486,9 @@ mod tests {
             let mut records = 0;
             for (index, chunk) in lines.chunks(400).enumerate() {
                 if index == disable_at {
-                    disabled.apply_settings(hm_core::types::AppSettings {
+                    disabled.apply_settings(hm_contract::types::AppSettings {
                         save_replay_snippets: false,
-                        ..hm_core::types::AppSettings::default()
+                        ..hm_contract::types::AppSettings::default()
                     });
                 }
                 disabled.feed_power(chunk, false);
@@ -2496,7 +2497,7 @@ mod tests {
                 assert!(drain.snippets.is_empty(), "关闭后不捕获或认领片段");
             }
             assert_eq!(records, 1, "关闭片段保存不影响战绩");
-            disabled.apply_settings(hm_core::types::AppSettings::default());
+            disabled.apply_settings(hm_contract::types::AppSettings::default());
             assert!(
                 disabled.drain().snippets.is_empty(),
                 "重新开启不补出关闭期间的残片"
@@ -2522,7 +2523,7 @@ mod tests {
     /// 队列去重只认「追赶 × 同 sourceKey」：实时记录与无 sourceKey 的记录照旧追加。
     #[test]
     fn match_queue_dedupes_only_catchup_records_with_source_key() {
-        use hm_core::types::MatchRecord;
+        use hm_contract::types::MatchRecord;
         let rec = |key: Option<&str>, ts: i64| MatchRecord {
             source_key: key.map(str::to_owned),
             ts,
@@ -2728,7 +2729,7 @@ mod tests {
     /// 同一组问题的诊断串（`hs.logIngestError`，只进悬停）不再混进中文句子与全角分号。
     #[test]
     fn ingest_issues_are_structured_and_the_diagnostic_is_english_only() {
-        use hm_core::types::{IngestIssue, IngestIssueKind};
+        use hm_contract::types::{IngestIssue, IngestIssueKind};
         let now = hm_data::clock::system_now_ms();
         let mut e = engine();
         assert!(e.log_ingest_issues_at(now).is_empty());

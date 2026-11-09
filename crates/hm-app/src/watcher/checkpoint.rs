@@ -593,7 +593,7 @@ mod tests {
     fn unsaved_match_gate_only_counts_losses_that_a_replay_recovers() {
         use super::super::{unsaved_matches, SavedReceipt};
         use crate::engine_persist::FlushReport;
-        use hm_core::types::PendingMatchWritesVM;
+        use hm_contract::types::PendingMatchWritesVM;
         let saved = SavedReceipt {
             deliver_panics: 1,
             lost_matches: 2,
@@ -634,7 +634,7 @@ mod tests {
         let pending = |retrying, spill: Option<&str>| PendingMatchWritesVM {
             retrying,
             failed: 1,
-            spill_error: spill.map(|detail| hm_core::types::HostErrorVM {
+            spill_error: spill.map(|detail| hm_contract::types::HostErrorVM {
                 detail: detail.to_owned(),
                 ..Default::default()
             }),
@@ -693,7 +693,7 @@ mod tests {
         );
         persister
             .send(EngineDrain {
-                mem: Some(hm_core::types::MemReaderVM::default()),
+                mem: Some(hm_contract::types::MemReaderVM::default()),
                 ..EngineDrain::default()
             })
             .unwrap();
@@ -707,11 +707,11 @@ mod tests {
             advanced, baseline,
             "after panic 与内存帧投递 panic 不冻结断点"
         );
-        let record = hm_core::types::MatchRecord {
+        let record = hm_contract::types::MatchRecord {
             result: "WON".into(),
             game_type: Some("GT_RANKED".into()),
             source_key: Some("lost".into()),
-            ..hm_core::types::MatchRecord::default()
+            ..hm_contract::types::MatchRecord::default()
         };
         persister
             .send(EngineDrain {
@@ -1247,11 +1247,11 @@ mod tests {
         assert!(root.path().join("user").join(FILE_NAME).exists());
     }
 
-    fn truncated_mid_game(watcher: &LogWatcher) -> Vec<hm_core::types::IngestIssue> {
+    fn truncated_mid_game(watcher: &LogWatcher) -> Vec<hm_contract::types::IngestIssue> {
         watcher
             .ingest_issues()
             .into_iter()
-            .filter(|i| i.kind == hm_core::types::IngestIssueKind::TruncatedMidGame)
+            .filter(|i| i.kind == hm_contract::types::IngestIssueKind::TruncatedMidGame)
             .collect()
     }
 

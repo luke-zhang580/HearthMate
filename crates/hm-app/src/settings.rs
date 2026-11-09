@@ -2,7 +2,7 @@
 //!
 //! # 落盘与读盘
 //!
-//! 落盘体由 `AppSettings` 序列化而来（camelCase、字段顺序 = `hm_core::types::AppSettings` 的声明顺序），
+//! 落盘体由 `AppSettings` 序列化而来（camelCase、字段顺序 = `hm_contract::types::AppSettings` 的声明顺序），
 //! 密钥只留 `keyring:v1:` 占位（真值在凭据后端，[`crate::secrets::SecretStore`]）。读盘走「版本校验 → 净化 →
 //! `{...defaults, ...clean}`」，解析、形状检查与留底用 [`hm_data::fs::safe_json`] 的安全读：
 //!
@@ -22,7 +22,7 @@ use std::collections::BTreeMap;
 use std::path::{Path, PathBuf};
 use std::sync::Arc;
 
-use hm_core::types::{AppSettings, SecretIssueKind, StoreIssueKind};
+use hm_contract::types::{AppSettings, SecretIssueKind, StoreIssueKind};
 use hm_domain::settings_rules::{
     couple_tray_patch, default_settings_map, redact_settings, stored_settings_version_is_current,
     KEYRING_SECRET_PREFIX, SECRET_KEYS, SETTINGS_LOAD_FAILED,
@@ -94,13 +94,13 @@ fn write_settings_file(file: &Path, body: &[u8]) -> std::io::Result<()> {
 
 /* ─────────────────────────────── Store ─────────────────────────────── */
 
-/// 存档问题（子集；完整类型在 `hm_core::types`）。
+/// 存档问题（子集；完整类型在 `hm_contract::types`）。
 #[derive(Debug, Clone, PartialEq)]
 pub struct SettingsIssue {
     pub kind: StoreIssueKind,
     pub ts: i64,
     pub detail: Option<String>,
-    pub error: Option<hm_core::types::HostErrorVM>,
+    pub error: Option<hm_contract::types::HostErrorVM>,
     pub backup: Option<String>,
 }
 
@@ -130,12 +130,12 @@ pub enum SettingsError {
     LoadFailed,
     /// 没写成：类别在源头判定（回包短因据此取），原文只进日志
     #[error("设置落盘失败：{}", .0.detail)]
-    Write(hm_core::types::HostErrorVM),
+    Write(hm_contract::types::HostErrorVM),
 }
 
 impl SettingsError {
     fn io(e: &std::io::Error) -> Self {
-        Self::Write(hm_core::types::HostErrorVM {
+        Self::Write(hm_contract::types::HostErrorVM {
             kind: hm_core::err_kind::of_io(e),
             detail: e.to_string(),
         })
@@ -143,14 +143,14 @@ impl SettingsError {
 
     /// 判不出类别的失败（凭据后端、序列化、宿主上下文未装配）。
     pub(crate) fn other(detail: impl Into<String>) -> Self {
-        Self::Write(hm_core::types::HostErrorVM {
+        Self::Write(hm_contract::types::HostErrorVM {
             kind: hm_core::err_kind::ErrKind::Other,
             detail: detail.into(),
         })
     }
 
     /// 存档问题那一份（类别 + 原文）。
-    fn host_error(&self) -> hm_core::types::HostErrorVM {
+    fn host_error(&self) -> hm_contract::types::HostErrorVM {
         match self {
             Self::Write(e) => e.clone(),
             Self::LoadFailed => hm_core::err_kind::other(SETTINGS_LOAD_FAILED),
@@ -384,10 +384,10 @@ pub struct SettingsStore {
     /// 读失败的时刻（文件在但读不动，或坏档没留住副本）；有值即本次会话拒写
     load_failed_at: Option<i64>,
     /// 读不动时系统给的失败（坏档没留住副本时没有）
-    load_error: Option<hm_core::types::HostErrorVM>,
+    load_error: Option<hm_contract::types::HostErrorVM>,
     corrupt: Option<CorruptNote>,
     /// 最近一次落盘失败：`(时刻, 原因)`，下一次落盘成功即清
-    persist_error: Option<(i64, hm_core::types::HostErrorVM)>,
+    persist_error: Option<(i64, hm_contract::types::HostErrorVM)>,
     /// 逐键的密钥缺失原因：`SECRET_KEYS` 里查得到值但用不了的才登记；
     /// 用户重填成功（[`SettingsStore::commit_written`]）即清掉。
     secret_issues: BTreeMap<String, SecretIssueKind>,
@@ -1038,7 +1038,7 @@ mod tests {
     /// 只有像素、没有锚点的位置读盘时整项非法，回落出厂哨兵，下次落盘写的也是哨兵。
     #[test]
     fn anchored_pos_survives_restart_and_pixel_only_pos_falls_back_to_sentinel() {
-        use hm_core::types::{OverlayAnchor, OverlayAnchorEdge};
+        use hm_contract::types::{OverlayAnchor, OverlayAnchorEdge};
         let dir = tempfile::tempdir().expect("临时目录");
         let file = dir.path().join("settings.json");
         std::fs::write(

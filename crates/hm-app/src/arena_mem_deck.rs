@@ -3,11 +3,11 @@
 pub use hm_data::arena::memory_deck::ArenaDeckFrameStats;
 use hm_data::arena::memory_deck::{ArenaMemoryDecks, ArenaMemoryDraft};
 
-fn deck_slots(slots: &hm_memory::protocol::DeckSlots) -> Vec<hm_core::types::ArenaDeckEntry> {
+fn deck_slots(slots: &hm_memory::protocol::DeckSlots) -> Vec<hm_contract::types::ArenaDeckEntry> {
     slots
         .slots
         .iter()
-        .map(|slot| hm_core::types::ArenaDeckEntry {
+        .map(|slot| hm_contract::types::ArenaDeckEntry {
             card_id: slot.card_id.clone(),
             count: i64::from(slot.count),
         })
@@ -135,7 +135,7 @@ mod tests {
         let dir = tempfile::tempdir().expect("临时目录");
         let s = crate::stores::test_stores(dir.path());
         let now = hm_data::clock::system_now_ms();
-        let entry = |id: &str, count: i64| hm_core::types::ArenaDeckEntry {
+        let entry = |id: &str, count: i64| hm_contract::types::ArenaDeckEntry {
             card_id: id.to_string(),
             count,
         };
@@ -145,7 +145,7 @@ mod tests {
             mapped_cards: 3,
             missing_dbfs: Vec::new(),
             complete: true,
-            sideboards: vec![hm_core::types::ArenaSideboardEntry {
+            sideboards: vec![hm_contract::types::ArenaSideboardEntry {
                 owner_card_id: "JAIL_397".to_string(),
                 card_id: "SB_MINI".to_string(),
                 count: 1,

@@ -86,7 +86,7 @@
 
 #![deny(unsafe_code)]
 
-use hm_core::types::DeckVM;
+use hm_contract::types::DeckVM;
 
 pub mod host;
 pub mod http_overlay;
@@ -289,7 +289,7 @@ impl IntegrationsSyncReport {
 
 /// 三个集成的状态汇总，喂给 `AppState.hs` 的对应字段。
 ///
-/// 字段名与契约 `HsVM` 逐条对应（见 `hm_core::types` 里
+/// 字段名与契约 `HsVM` 逐条对应（见 `hm_contract::types` 里
 /// `obs_connected` / `obs_foreign_recording` / `obs_auth_error` / `obs_remote_blocked` /
 /// `twitch_connected` / `twitch_auth_error` / `http_overlay_ready` / `http_overlay_token_reset`）。
 #[derive(Debug, Clone, Default, PartialEq, Eq)]
@@ -344,7 +344,7 @@ pub struct IntegrationsHsFields {
     pub twitch_connected: Option<bool>,
     pub twitch_auth_error: Option<String>,
     pub http_overlay_ready: Option<bool>,
-    pub http_overlay_error: Option<hm_core::types::HttpOverlayErrorVM>,
+    pub http_overlay_error: Option<hm_contract::types::HttpOverlayErrorVM>,
     pub http_overlay_token_reset: Option<bool>,
 }
 
@@ -395,7 +395,7 @@ impl Integrations {
     /// 预期态与真正的失败由 [`IntegrationsSyncReport::failure`] 区分。
     pub fn sync(
         &mut self,
-        settings: &hm_core::types::AppSettings,
+        settings: &hm_contract::types::AppSettings,
         host: &std::sync::Arc<dyn IntegrationHost>,
         token: &str,
     ) -> IntegrationsSyncReport {
@@ -443,7 +443,7 @@ pub(crate) mod test_host {
 
     use std::sync::atomic::{AtomicBool, Ordering};
 
-    use hm_core::types::{CardVM, DeckSource, DeckVM, SideboardGroupVM};
+    use hm_contract::types::{CardVM, DeckSource, DeckVM, SideboardGroupVM};
 
     use super::{IntegrationHost, WinrateSummary};
 
@@ -560,7 +560,7 @@ mod tests {
     #[tokio::test]
     async fn sync_with_everything_disabled_is_a_no_op() {
         let host: Arc<dyn IntegrationHost> = Arc::new(StubHost::default());
-        let settings = hm_core::types::AppSettings::default();
+        let settings = hm_contract::types::AppSettings::default();
         let mut integrations = super::Integrations::default();
         let report = integrations.sync(&settings, &host, "0123456789abcdef0123456789abcdef");
         assert!(
@@ -586,7 +586,7 @@ mod tests {
                 &super::http_overlay::HttpOverlayConfig {
                     enabled: true,
                     port: 0,
-                    lang: hm_core::types::Lang::ZhCn,
+                    lang: hm_contract::types::Lang::ZhCn,
                     token: "0123456789abcdef0123456789abcdef".to_owned(),
                 },
                 &host,
@@ -600,9 +600,9 @@ mod tests {
         integrations.stop_all();
     }
 
-    fn other_error() -> hm_core::types::HttpOverlayErrorVM {
-        hm_core::types::HttpOverlayErrorVM {
-            kind: hm_core::types::HttpOverlayErrorKind::Other,
+    fn other_error() -> hm_contract::types::HttpOverlayErrorVM {
+        hm_contract::types::HttpOverlayErrorVM {
+            kind: hm_contract::types::HttpOverlayErrorKind::Other,
             port: None,
             detail: "拒绝访问".to_owned(),
         }
@@ -674,7 +674,7 @@ mod tests {
     }
 
     impl IntegrationHost for CountingHost {
-        fn deck_vm(&self) -> Option<hm_core::types::DeckVM> {
+        fn deck_vm(&self) -> Option<hm_contract::types::DeckVM> {
             None
         }
         fn winrate_summary(&self) -> WinrateSummary {
@@ -714,7 +714,7 @@ mod tests {
                 &super::http_overlay::HttpOverlayConfig {
                     enabled: true,
                     port: 0,
-                    lang: hm_core::types::Lang::ZhCn,
+                    lang: hm_contract::types::Lang::ZhCn,
                     token: "0123456789abcdef0123456789abcdef".to_owned(),
                 },
                 &host,
@@ -752,7 +752,7 @@ mod tests {
                 "前提：本线程没有 Tokio 上下文（与 Tauri 事件循环主线程相同）"
             );
             let host: Arc<dyn IntegrationHost> = Arc::new(StubHost::with_deck());
-            let settings = hm_core::types::AppSettings {
+            let settings = hm_contract::types::AppSettings {
                 // 端口 1 上不会有 obs-websocket：任务起得来、连接立刻失败进退避
                 obs_enabled: true,
                 obs_url: "ws://127.0.0.1:1".to_owned(),
@@ -762,7 +762,7 @@ mod tests {
                 twitch_nick: "mynick".to_owned(),
                 http_overlay_enabled: true,
                 http_overlay_port: i64::from(port),
-                ..hm_core::types::AppSettings::default()
+                ..hm_contract::types::AppSettings::default()
             };
             let mut integrations = super::Integrations::default();
             let report = integrations.sync(&settings, &host, TOKEN);
@@ -809,14 +809,14 @@ mod tests {
         use super::{IntegrationError, IntegrationKind};
         const TOKEN: &str = "0123456789abcdef0123456789abcdef";
         let host: Arc<dyn IntegrationHost> = Arc::new(StubHost::default());
-        let base = hm_core::types::AppSettings {
+        let base = hm_contract::types::AppSettings {
             // 端口 1 上不会有 obs-websocket：任务起得来、连接失败进退避
             obs_enabled: true,
             obs_url: "ws://127.0.0.1:1".to_owned(),
             // 刚打开 Twitch、还没填频道
             twitch_enabled: true,
             twitch_channel: String::new(),
-            ..hm_core::types::AppSettings::default()
+            ..hm_contract::types::AppSettings::default()
         };
         let mut integrations = super::Integrations::default();
 
@@ -833,7 +833,7 @@ mod tests {
         assert!(report.failures().is_empty(), "{report:?}");
 
         // 远程被拒：同样是预期态（hs.obsRemoteBlocked）
-        let remote = hm_core::types::AppSettings {
+        let remote = hm_contract::types::AppSettings {
             obs_url: "ws://192.168.1.4:4455".to_owned(),
             ..base.clone()
         };
@@ -847,7 +847,7 @@ mod tests {
 
         // 真正的失败（地址解析不出 ws/wss 端点 → ObsBadUrl）只归 OBS。`wss://` 已支持，
         // 解析失败只剩非 ws/wss 的 scheme：要先 opt-in 远程，才越得过本机判定走到解析这一步
-        let bad = hm_core::types::AppSettings {
+        let bad = hm_contract::types::AppSettings {
             obs_url: "http://127.0.0.1:4455".to_owned(),
             obs_allow_remote: true,
             ..base.clone()
@@ -864,7 +864,7 @@ mod tests {
         // 端口被占：预期态（hs.httpOverlayReady = false）
         let busy = std::net::TcpListener::bind(("127.0.0.1", 0)).expect("占端口");
         let port = busy.local_addr().expect("端口").port();
-        let overlay = hm_core::types::AppSettings {
+        let overlay = hm_contract::types::AppSettings {
             http_overlay_enabled: true,
             http_overlay_port: i64::from(port),
             ..base.clone()
@@ -882,7 +882,10 @@ mod tests {
             .expect("记下失败原因");
         assert_eq!(
             (error.kind, error.port),
-            (hm_core::types::HttpOverlayErrorKind::PortInUse, Some(port)),
+            (
+                hm_contract::types::HttpOverlayErrorKind::PortInUse,
+                Some(port)
+            ),
             "经 hs 字段呈现：{error:?}"
         );
         integrations.stop_all();

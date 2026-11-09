@@ -785,9 +785,9 @@ fn apply_pending_restore(user_data: &std::path::Path) -> Option<crate::stores::R
 /// 把侧车牌集帧计数的低频快照挂到 `hs.memReader` 上：
 /// 没有计数时原样返回（不挂空字段）。
 fn with_arena_deck_frame_stats(
-    vm: &hm_core::types::MemReaderVM,
+    vm: &hm_contract::types::MemReaderVM,
     stats: Option<crate::arena_mem_deck::ArenaDeckFrameStats>,
-) -> hm_core::types::MemReaderVM {
+) -> hm_contract::types::MemReaderVM {
     let mut out = vm.clone();
     if let Some(stats) = stats.filter(|s| !s.is_empty()) {
         out.arena_deck_frame_stats = Some(stats);
@@ -845,7 +845,7 @@ pub enum AutoLaunchSource {
 /// 两个自启入口的失败（平台不支持 / 写失败；同一份已写进 `autoLaunchError` 供状态页提示）。`Display` 是原文。
 #[derive(Debug, thiserror::Error)]
 #[error("{}", .0.detail)]
-pub struct AutoLaunchError(hm_core::types::HostErrorVM);
+pub struct AutoLaunchError(hm_contract::types::HostErrorVM);
 
 /// 启动期的自启例行对账（[`AutoLaunchSource::Boot`]）：只修 Run 值，不改任务管理器里的「已禁用」。
 ///
@@ -886,7 +886,7 @@ fn auto_launch_user_toggle<T>(apply: impl FnOnce(AutoLaunchSource) -> T) -> T {
 fn apply_auto_launch(
     app: &AppHandle,
     source: AutoLaunchSource,
-) -> Result<(), hm_core::types::HostErrorVM> {
+) -> Result<(), hm_contract::types::HostErrorVM> {
     let Some(ctx) = app.try_state::<AppContext>() else {
         return Err(hm_core::err_kind::other("上下文未装配"));
     };
@@ -1036,7 +1036,7 @@ pub fn startup_approved_disabled(bytes: &[u8]) -> bool {
 fn apply_windows_auto_launch(
     desired: &hm_domain::settings_rules::LoginItemSettings,
     source: AutoLaunchSource,
-) -> Result<(), hm_core::types::HostErrorVM> {
+) -> Result<(), hm_contract::types::HostErrorVM> {
     use hm_core::err_kind::{io_error, other};
     use winreg::enums::{RegType::REG_BINARY, HKEY_CURRENT_USER, KEY_READ, KEY_SET_VALUE};
     use winreg::{RegKey, RegValue};
@@ -1100,7 +1100,7 @@ fn apply_windows_auto_launch(
                 Ok(()) => {}
                 Err(e) if not_found(&e) => {}
                 Err(e) if task_manager_disabled => {
-                    return Err(hm_core::types::HostErrorVM {
+                    return Err(hm_contract::types::HostErrorVM {
                         kind: hm_core::err_kind::of_io(&e),
                         detail: format!("任务管理器的启用标记写入失败：{e}"),
                     });
@@ -1162,7 +1162,7 @@ pub use crate::engine_host::{EngineFrameInput, EngineHsInput};
 pub struct ShellFrameInput {
     /// 主播模式的脱敏文案（对手 / 对手 {n}）；`None` = 不脱敏
     mask: Option<(String, String)>,
-    hs: hm_core::types::HsVM,
+    hs: hm_contract::types::HsVM,
     lang: String,
     /// 脱敏后的设置分片（按修订号记忆化：命中时只克隆 `Arc`）
     settings: (u64, std::sync::Arc<Value>),
@@ -1171,7 +1171,7 @@ pub struct ShellFrameInput {
     /// 状态页整页 / 首启引导要读的其余设置（`StatusVM.page` / `.onboarding`）
     page_settings: hm_domain::status_page::StatusPageSettings,
     /// 安装目录 `client.config` 读改写失败的原文（状态页「日志大小上限」一行，不进 `hs`）
-    client_config_error: Option<hm_core::types::HostErrorVM>,
+    client_config_error: Option<hm_contract::types::HostErrorVM>,
     /// 悬浮层阶段机要读的设置开关（`AppState.overlay`）
     overlay_flags: hm_core::overlay_vm::OverlayFlags,
 }
@@ -1352,7 +1352,7 @@ fn scoped_json<T: serde::Serialize>(key: &str, value: &T) -> String {
 #[derive(serde::Serialize)]
 #[serde(rename_all = "camelCase")]
 struct OverlayStatus<'a> {
-    health: &'a hm_core::types::StatusHealthVM,
+    health: &'a hm_contract::types::StatusHealthVM,
     arena_context: bool,
 }
 
@@ -1378,7 +1378,7 @@ struct OverlayStatus<'a> {
 /// 收 [`crate::state::FrameAudience::Main`] 这一份。
 ///
 /// 键名写线上名（camelCase），与契约的 serde 名一致（`frame_scoped_fields_*` 用例对拍）。
-fn scoped_fields(snapshot: &mut hm_core::types::AppState) -> Vec<crate::state::ScopedField> {
+fn scoped_fields(snapshot: &mut hm_contract::types::AppState) -> Vec<crate::state::ScopedField> {
     use crate::state::{FrameAudience, ScopedField};
     let mut out = Vec::new();
     if let Some(counters) = snapshot.counters.take() {
@@ -1467,15 +1467,15 @@ fn scoped_fields(snapshot: &mut hm_core::types::AppState) -> Vec<crate::state::S
 /// 已有字段的纯函数（不读时钟），内容不变时热帧去重照常生效。`client.config` 的失败原文同样由壳层段抄好，只进
 /// 状态页那一行。
 fn attach_shell_vm(
-    snapshot: &mut hm_core::types::AppState,
+    snapshot: &mut hm_contract::types::AppState,
     flags: hm_domain::status_input::StatusFlags,
     page_settings: &hm_domain::status_page::StatusPageSettings,
-    client_config_error: Option<&hm_core::types::HostErrorVM>,
+    client_config_error: Option<&hm_contract::types::HostErrorVM>,
     data: &DataPlane,
 ) {
     let cloud: &Value = &data.cloud.value;
     let cloud_flag = |key: &str| cloud.get(key).and_then(Value::as_bool).unwrap_or(false);
-    let is_arena = hm_core::game_type::is_arena_type(snapshot.game.game_type.as_deref());
+    let is_arena = hm_contract::game_type::is_arena_type(snapshot.game.game_type.as_deref());
     snapshot.game.is_arena = is_arena.then_some(true);
     let status = hm_domain::status::status_vm(
         &hm_domain::status_input::StatusInput {
@@ -1490,7 +1490,7 @@ fn attach_shell_vm(
                 .lookups
                 .matches
                 .iter()
-                .any(|m| hm_core::game_type::is_arena_type(m.game_type.as_deref())),
+                .any(|m| hm_contract::game_type::is_arena_type(m.game_type.as_deref())),
             client_config_error,
         },
         &hm_domain::status_page::StatusPageExtras {
@@ -1511,7 +1511,7 @@ fn attach_shell_vm(
 ///
 /// 帧按窗口裁剪（主窗不需要这一片）由帧组装 / 广播段决定，这里只负责叠上。
 fn attach_overlay_vm(
-    snapshot: &mut hm_core::types::AppState,
+    snapshot: &mut hm_contract::types::AppState,
     flags: hm_core::overlay_vm::OverlayFlags,
     client_table: hm_core::overlay_vm::ClientTable,
 ) {
@@ -1544,7 +1544,7 @@ static LAST_MULLIGAN_MISS: std::sync::Mutex<String> = std::sync::Mutex::new(Stri
 /// 同一组分片——`metaStats` / `metaStatsSources` / `metaStatsSample` 与云统计分片的 `constructed`（`aggregate` 定可信，
 /// 整段给「留牌一句」的来源句，TS `mulliganAdvice` 读的就是这几项）——所以要在数据面到手之后叠，不能放进对局态
 /// VM。纯计算、不读时钟。
-fn attach_mulligan_stage(snapshot: &mut hm_core::types::AppState, data: &DataPlane) {
+fn attach_mulligan_stage(snapshot: &mut hm_contract::types::AppState, data: &DataPlane) {
     let Some(overlay) = snapshot.overlay.as_mut() else {
         return;
     };
@@ -1616,7 +1616,7 @@ fn attach_mulligan_stage(snapshot: &mut hm_core::types::AppState, data: &DataPla
 /// 另有自动档按本局模式的可用卡池收起的计数（`Tracker::unreachable_counters`，快照里同样没有）；
 /// 不读时钟，内容不变时热帧去重照常生效。渲染层的「+N」展开态是窗口里的会话记忆，不进宿主。
 fn attach_counter_badges(
-    snapshot: &mut hm_core::types::AppState,
+    snapshot: &mut hm_contract::types::AppState,
     settings: &Value,
     (mine_lost, opp_lost): (bool, bool),
     history_gap: Option<hm_core::counters::badges::HistoryGap>,
@@ -1640,7 +1640,7 @@ fn attach_counter_badges(
 /// 为真的那些帧），其余帧缺省。纯计算：读本帧 `hs.arenaOffer` / `hs.arenaRedraft` / `hs.memReader` 与下发给渲染层的
 /// 那份设置分片（`memoryReaderEnabled` 按真值判、`cloudStatsEnabled` 只认显式 `false`，同 TS `arena.ts`）；不读时钟，
 /// 内容不变时热帧去重照常生效。舞台几何与格内字号归 `hm-ui`，不在这里。
-fn attach_arena_draft(snapshot: &mut hm_core::types::AppState, settings: &Value) {
+fn attach_arena_draft(snapshot: &mut hm_contract::types::AppState, settings: &Value) {
     use hm_data::arena::draft_view::{arena_draft_vm, ArenaDraftInput};
     use hm_data::arena_pick_score::{arena_draft_active, arena_draft_panel_visible};
     let hs = &snapshot.hs;
@@ -1670,7 +1670,7 @@ fn attach_arena_draft(snapshot: &mut hm_core::types::AppState, settings: &Value)
 /// 纯计算，读本帧已叠好的 `opp`（历史交手已叠、对手名已按主播模式脱敏——所以必须在 `mask_opponent_names` 之后）、
 /// `secrets` / `game`，云统计分片原值（TS 读 `state.cloud?.archetypes` / `.constructed`，关着时分片是 `null`）与下发给
 /// 渲染层的那份脱敏设置分片（`uiMode` / `show*` / `overlayPreview` 都不是密钥）；不读时钟，内容不变时热帧去重照常生效。
-fn attach_opp_panel(snapshot: &mut hm_core::types::AppState, settings: &Value, cloud: &Value) {
+fn attach_opp_panel(snapshot: &mut hm_contract::types::AppState, settings: &Value, cloud: &Value) {
     use hm_core::deck_panel::IngestAlertFlags;
     use hm_core::opp_panel::{cloud_wr_of, opp_panel_vm, CloudSlice, OppPanelFlags, OppPanelInput};
     if let Some(archetype) = snapshot.opp.archetype.as_mut() {
@@ -1694,7 +1694,11 @@ fn attach_opp_panel(snapshot: &mut hm_core::types::AppState, settings: &Value, c
 /// 纯计算、锁外：设置读下发给渲染层的那份脱敏分片（四项开关都不是密钥）；meta 胜率按卡 id 在 `metaStats` /
 /// `metaStatsSources` 分片原值里多键回查（只查本帧卡组行，不反序列化整张表），云统计来源句读 `cloud` 分片的
 /// `constructed`。不读时钟，内容不变时热帧去重照常生效。必须在 `attach_shell_vm` 之后（读叠好的 `hs`）。
-fn attach_deck_panel(snapshot: &mut hm_core::types::AppState, settings: &Value, data: &DataPlane) {
+fn attach_deck_panel(
+    snapshot: &mut hm_contract::types::AppState,
+    settings: &Value,
+    data: &DataPlane,
+) {
     use hm_core::deck_panel::{DeckPanelSettings, MetaTables};
     let meta = MetaTables {
         stats: Some(&*data.meta.value),
@@ -1714,8 +1718,8 @@ fn attach_deck_panel(snapshot: &mut hm_core::types::AppState, settings: &Value, 
 /// 下发给渲染层的那份脱敏设置分片（置顶三键 / 云统计开关 / 切片 / 今日会话开关都不是密钥）。纯计算、不读时钟，内容不变时
 /// 热帧去重照常生效；渲染层的折叠 / 展开 / 种族筛选是窗口里的视图状态，不进宿主。
 fn attach_bg_panel(
-    snapshot: &mut hm_core::types::AppState,
-    pool: Option<&hm_core::types::BgPoolVM>,
+    snapshot: &mut hm_contract::types::AppState,
+    pool: Option<&hm_contract::bg::BgPoolVM>,
     session_pins: &hm_core::bg::panel::BgPins,
     settings: &Value,
 ) {
@@ -1743,13 +1747,13 @@ fn attach_bg_panel(
 /// 判定是 hm-data 的纯函数 [`hm_data::arena::packages::arena_package_hints`]；这里只取对手打出过的牌、
 /// 查卡面。非竞技场对局 / 表为空 / 没有命中时不填（缺省）。
 fn attach_arena_package_hints(
-    snapshot: &mut hm_core::types::AppState,
+    snapshot: &mut hm_contract::types::AppState,
     index: &hm_data::arena::packages::ArenaPackageIndex,
     cards: Option<&hm_data::cards::CardsDb>,
 ) {
     snapshot.opp.arena_package_hints = None;
     if index.is_empty()
-        || !hm_core::game_type::is_arena_type(snapshot.game.game_type.as_deref())
+        || !hm_contract::game_type::is_arena_type(snapshot.game.game_type.as_deref())
         || snapshot.opp.played.is_empty()
     {
         return;
@@ -1762,12 +1766,12 @@ fn attach_arena_package_hints(
         .collect();
     let lookup = |id: &str| {
         let card = cards?.get(id)?;
-        Some(hm_core::types::CardLiteVM {
+        Some(hm_contract::types::CardLiteVM {
             card_id: id.to_string(),
             name: card.name.clone(),
             cost: card.cost,
             rarity: card.rarity.clone(),
-            ..hm_core::types::CardLiteVM::default()
+            ..hm_contract::types::CardLiteVM::default()
         })
     };
     let hints = hm_data::arena::packages::arena_package_hints(index, &played, &lookup);
@@ -1783,7 +1787,7 @@ fn attach_arena_package_hints(
 #[derive(Debug, Clone, Default)]
 pub struct DataPlane {
     /// `AppState.cardsDb`（含 source / build / status / 下载进度）
-    pub cards_db: hm_core::types::CardsDbVM,
+    pub cards_db: hm_contract::types::CardsDbVM,
     /// `AppState.cloud`（`buildCloudState` 的记忆化口径，带 revision）
     pub cloud: crate::state::ShardValue,
     /// `AppState.metaStats`（带 revision）
@@ -1795,17 +1799,17 @@ pub struct DataPlane {
     pub matches_revision: i64,
     pub arena_revision: i64,
     /// `hs.arenaSeason`
-    pub arena_season: hm_core::types::ArenaSeasonVM,
+    pub arena_season: hm_contract::types::ArenaSeasonVM,
     /// `hs.arenaRunsTotal`（全量轮次数，不限赛季窗口）
     pub arena_runs_total: i64,
     /// `hs.pendingMatchWrites`
-    pub pending_match_writes: Option<hm_core::types::PendingMatchWritesVM>,
+    pub pending_match_writes: Option<hm_contract::types::PendingMatchWritesVM>,
     /// `hs.lostMatches`（C8）
-    pub lost_matches: Option<hm_core::types::LostMatchesVM>,
+    pub lost_matches: Option<hm_contract::types::LostMatchesVM>,
     /// `hs.arenaDraftMode`
     pub arena_draft_mode: Option<String>,
     /// `hs.arenaOffer`（内存三选一候选 + `arena_pick_score` 评分）
-    pub arena_offer: Option<hm_core::types::ArenaOfferVM>,
+    pub arena_offer: Option<hm_contract::types::ArenaOfferVM>,
     /// `hs.cloudStatsUpdatedAt` / `FetchedAt` / `StaleAt`
     pub cloud_stats_updated_at: Option<i64>,
     pub cloud_stats_fetched_at: Option<i64>,
@@ -1818,13 +1822,13 @@ pub struct DataPlane {
     /// 锁内状态——早先的缺口（状态页恒显示「更新源未配置」），已随数据面补上。
     pub update_source_configured: bool,
     /// 四个存储的存档问题（设置那一份由 [`build_hs_vm_with`] 自己加）
-    pub store_issues: Vec<hm_core::types::StoreIssue>,
+    pub store_issues: Vec<hm_contract::types::StoreIssue>,
     /// `hs.loopHealth`（住在 `AppContext` 上而不在 `Ctx` 里，所以随数据面带进锁内）
-    pub loop_health: hm_core::types::LoopHealthVM,
+    pub loop_health: hm_contract::types::LoopHealthVM,
     /// 壳层状态：三个集成的状态 + 独立卡组面板存活
     pub shell: crate::context::ShellPlane,
     /// `hs.restoreNotice`：本次启动「从备份恢复」的换入结论（首帧 toast）
-    pub restore_notice: Option<hm_core::types::RestoreNoticeVM>,
+    pub restore_notice: Option<hm_contract::types::RestoreNoticeVM>,
     /// 锁外取好的查表面（卡组战绩 / 重逢战绩 / 发现胜率 / 战棋云端英雄 / 官方榜）
     pub lookups: std::sync::Arc<StoreLookups>,
     /// 侧车牌集帧计数的已发布快照（`hs.memReader.arenaDeckFrameStats`）。
@@ -1833,11 +1837,11 @@ pub struct DataPlane {
     /// [`crate::stores::Stores`] 里、随数据面在锁外取。
     pub arena_deck_frame_stats: Option<crate::arena_mem_deck::ArenaDeckFrameStats>,
     /// `hs.arenaRedraft`：地下竞技场输后重抽的整副排序
-    pub arena_redraft: Option<hm_core::types::ArenaRedraftVM>,
+    pub arena_redraft: Option<hm_contract::types::ArenaRedraftVM>,
     /// 本机「传说 → 组卡」表的查表索引（`opp.arenaPackageHints` 的数据源）
     pub arena_packages: std::sync::Arc<hm_data::arena::packages::ArenaPackageIndex>,
     /// `hs.netHealth`（离线快照模式 / 国服官网卡库兜底不可用）
-    pub net_health: Option<hm_core::types::NetHealthVM>,
+    pub net_health: Option<hm_contract::types::NetHealthVM>,
     /// 皮肤分片的记忆化（[`AppContext::skin_shards`]）：[`compose_frame`] 按本帧的设置分片取 `skin` 分片
     pub skin: std::sync::Arc<crate::skin_vm::SkinShardCache>,
 }
@@ -1933,7 +1937,7 @@ pub fn build_hs_vm_with(
     settings: &crate::settings_state::HsSettings,
     engine: &EngineHsInput,
     data: &DataPlane,
-) -> hm_core::types::HsVM {
+) -> hm_contract::types::HsVM {
     // 存档问题：四个存储 + settings（TS `storeIssuesOf` 同序）
     let mut issues = data.store_issues.clone();
     issues.extend(settings.issues.clone());
@@ -1951,7 +1955,7 @@ pub fn build_hs_vm_with(
     // （`arenaDraftMode` 不在这里：TS `buildState` 取的是 `arenaStore.draftMode()`，
     //   即数据面那一份——引擎解析出的 `SetDraftMode` 经 `Stores::on_arena_event` 进的
     //   正是它，两者同源而后者带历史。）
-    hm_core::types::HsVM {
+    hm_contract::types::HsVM {
         app_version: Some(env!("CARGO_PKG_VERSION").to_string()),
         hs_path: Some(c.hs_install_dir.clone()).filter(|s| !s.is_empty()),
         logs_dir: c.watcher_logs_dir.clone(),
@@ -2949,7 +2953,7 @@ mod tests {
     // 之外先 `collect(app.engine())`——在闭包里调这几个就是 `Ctx` → 引擎反序，debug 构建直接 panic。
 
     /// 生产的 `hs`（[`build_hs_vm_with`]；引擎那四项锁外先取）。
-    fn build_hs_vm(c: &Ctx, data: &DataPlane) -> hm_core::types::HsVM {
+    fn build_hs_vm(c: &Ctx, data: &DataPlane) -> hm_contract::types::HsVM {
         let engine = EngineHsInput::collect(&c.tracker);
         super::build_hs_vm_with(
             &c.shell,
@@ -3399,27 +3403,27 @@ mod tests {
         c.hs_process_running = true;
         c.hs_process_detection_error = true;
         c.log_config_changed = true;
-        c.log_config_error = Some(hm_core::types::HostErrorVM {
-            kind: hm_core::types::ErrKind::Perm,
+        c.log_config_error = Some(hm_contract::types::HostErrorVM {
+            kind: hm_contract::types::ErrKind::Perm,
             detail: "denied".to_string(),
         });
         c.update_available = Some("v9.9.9".to_string());
-        c.update_check_error = Some(hm_core::types::HostErrorVM {
-            kind: hm_core::types::ErrKind::Net,
+        c.update_check_error = Some(hm_contract::types::HostErrorVM {
+            kind: hm_contract::types::ErrKind::Net,
             detail: "offline".to_string(),
         });
-        c.hotkey_register_failures = vec![hm_core::types::HotkeyRegisterFailure {
+        c.hotkey_register_failures = vec![hm_contract::types::HotkeyRegisterFailure {
             key: "hotkeyToggleOverlay".to_string(),
             accel: "Alt+H".to_string(),
             // 可选字段也填满
-            reason: Some(hm_core::types::HotkeyFailureReason::Duplicate),
+            reason: Some(hm_contract::types::HotkeyFailureReason::Duplicate),
             conflicts_with: Some("hotkeyNextDeck".to_string()),
         }];
-        c.auto_launch_error = Some(hm_core::types::HostErrorVM {
-            kind: hm_core::types::ErrKind::Perm,
+        c.auto_launch_error = Some(hm_contract::types::HostErrorVM {
+            kind: hm_contract::types::ErrKind::Perm,
             detail: "reg".to_string(),
         });
-        c.hs_window_vm = Some(hm_core::types::HsWindowVM::default());
+        c.hs_window_vm = Some(hm_contract::types::HsWindowVM::default());
         c.onboard.hs_logs_silent = true;
         c.onboard.hs_path_reject = Some(crate::hs_path::HsPathReject::Missing);
         let db = hm_data::cards::CardsDb::new(
@@ -3430,19 +3434,19 @@ mod tests {
         let mut engine = crate::engine::Engine::new(std::sync::Arc::new(db), "zhCN", &rules);
         engine.tracker_mut().scene = Some("GAMEPLAY".to_string());
         engine.set_watcher_error(Some("tail failed".to_string()));
-        engine.set_watcher_issues(vec![hm_core::types::IngestIssue {
-            kind: hm_core::types::IngestIssueKind::ReadFailing,
+        engine.set_watcher_issues(vec![hm_contract::types::IngestIssue {
+            kind: hm_contract::types::IngestIssueKind::ReadFailing,
             n: 3,
             file: "Power.log".to_string(),
             detail: Some("tail failed".to_string()),
         }]);
-        engine.set_catchup(Some(hm_core::types::CatchupVM {
-            phase: hm_core::types::CatchupPhase::Replay,
+        engine.set_catchup(Some(hm_contract::types::CatchupVM {
+            phase: hm_contract::types::CatchupPhase::Replay,
             bytes_done: 1,
             bytes_total: 2,
         }));
         engine.set_mem_reader(
-            Some(hm_core::types::MemReaderVM {
+            Some(hm_contract::types::MemReaderVM {
                 attached: true,
                 ..Default::default()
             }),
@@ -3453,10 +3457,10 @@ mod tests {
             arena_season: season_fixture(),
             arena_runs_total: 4,
             arena_draft_mode: Some("DRAFTING".to_string()),
-            arena_offer: Some(hm_core::types::ArenaOfferVM::default()),
-            pending_match_writes: Some(hm_core::types::PendingMatchWritesVM::default()),
+            arena_offer: Some(hm_contract::types::ArenaOfferVM::default()),
+            pending_match_writes: Some(hm_contract::types::PendingMatchWritesVM::default()),
             // r15b C8：本次运行丢了局（计数为 0 时缺省，夹具要点亮）
-            lost_matches: Some(hm_core::types::LostMatchesVM {
+            lost_matches: Some(hm_contract::types::LostMatchesVM {
                 count: 1,
                 last_at: 5,
             }),
@@ -3465,12 +3469,12 @@ mod tests {
             cloud_stats_stale_at: Some(3),
             card_sets_degraded: true,
             update_source_configured: true,
-            store_issues: vec![hm_core::types::StoreIssue::default()],
-            loop_health: hm_core::types::LoopHealthVM::default(),
-            restore_notice: Some(hm_core::types::RestoreNoticeVM::default()),
-            arena_redraft: Some(hm_core::types::ArenaRedraftVM::default()),
+            store_issues: vec![hm_contract::types::StoreIssue::default()],
+            loop_health: hm_contract::types::LoopHealthVM::default(),
+            restore_notice: Some(hm_contract::types::RestoreNoticeVM::default()),
+            arena_redraft: Some(hm_contract::types::ArenaRedraftVM::default()),
             // 离线快照模式
-            net_health: Some(hm_core::types::NetHealthVM {
+            net_health: Some(hm_contract::types::NetHealthVM {
                 slow: true,
                 slow_since: Some(4),
                 cn_fallback_error: Some(hm_core::err_kind::other("HTTP 503")),
@@ -3485,8 +3489,8 @@ mod tests {
                     twitch_connected: true,
                     twitch_auth_error: Some("Login authentication failed".to_string()),
                     http_overlay_ready: true,
-                    http_overlay_error: Some(hm_core::types::HttpOverlayErrorVM {
-                        kind: hm_core::types::HttpOverlayErrorKind::PortInUse,
+                    http_overlay_error: Some(hm_contract::types::HttpOverlayErrorVM {
+                        kind: hm_contract::types::HttpOverlayErrorKind::PortInUse,
                         port: Some(9666),
                         detail: "address in use".to_string(),
                     }),
@@ -3499,10 +3503,10 @@ mod tests {
         (c, data)
     }
 
-    fn season_fixture() -> hm_core::types::ArenaSeasonVM {
-        hm_core::types::ArenaSeasonVM {
+    fn season_fixture() -> hm_contract::types::ArenaSeasonVM {
+        hm_contract::types::ArenaSeasonVM {
             start_ts: 1_700_000_000_000,
-            underground: Some(hm_core::types::ArenaSeasonModeVM {
+            underground: Some(hm_contract::types::ArenaSeasonModeVM {
                 games: 3,
                 wins: 12,
                 losses: 5,
@@ -3587,8 +3591,8 @@ mod tests {
         apply_hs_log_config(&mut c, HsLogConfigRun::NoLocalAppData, T);
         assert_eq!(
             c.log_config_error,
-            Some(hm_core::types::HostErrorVM {
-                kind: hm_core::types::ErrKind::Other,
+            Some(hm_contract::types::HostErrorVM {
+                kind: hm_contract::types::ErrKind::Other,
                 detail: hm_domain::log_config_text::LOG_CONFIG_NO_LOCALAPPDATA.to_string(),
             })
         );
@@ -3666,7 +3670,7 @@ mod tests {
         assert!(!c.log_config_changed);
         assert_eq!(
             c.log_config_error.as_ref().map(|e| e.kind),
-            Some(hm_core::types::ErrKind::Perm),
+            Some(hm_contract::types::ErrKind::Perm),
             "类别按 io 错误在源头判定"
         );
         assert!(!super::note_hs_launch(&mut c, Some(7), Some(0)));
@@ -3704,7 +3708,7 @@ mod tests {
         assert!(failed.detail.contains("client.config"), "{failed:?}");
         assert_eq!(
             failed.kind,
-            hm_core::types::ErrKind::Perm,
+            hm_contract::types::ErrKind::Perm,
             "只读文件是权限不足"
         );
         assert_eq!(
@@ -3918,22 +3922,22 @@ mod tests {
             },
         )]);
         let index = ArenaPackageIndex::from_groups(&groups);
-        let snap_of = |game_type: &str| hm_core::types::AppState {
-            game: hm_core::types::GameVM {
+        let snap_of = |game_type: &str| hm_contract::types::AppState {
+            game: hm_contract::types::GameVM {
                 game_type: Some(game_type.to_string()),
-                ..hm_core::types::GameVM::default()
+                ..hm_contract::types::GameVM::default()
             },
-            opp: hm_core::types::OppVM {
-                played: vec![hm_core::types::OppCardVM {
+            opp: hm_contract::types::OppVM {
+                played: vec![hm_contract::types::OppCardVM {
                     card_id: "LEG_A".to_string(),
                     name: "传说 A".to_string(),
                     cost: 5,
                     count: 1,
                     premium: None,
                 }],
-                ..hm_core::types::OppVM::default()
+                ..hm_contract::types::OppVM::default()
             },
-            ..hm_core::types::AppState::default()
+            ..hm_contract::types::AppState::default()
         };
         let mut arena = snap_of("GT_UNDERGROUND_ARENA");
         attach_arena_package_hints(&mut arena, &index, None);
@@ -3998,12 +4002,12 @@ mod tests {
 
     #[test]
     fn deck_record_counts_only_matches_sharing_the_card_list() {
-        let mut snap = hm_core::types::AppState {
-            deck: Some(hm_core::types::DeckVM {
+        let mut snap = hm_contract::types::AppState {
+            deck: Some(hm_contract::types::DeckVM {
                 code: Some(DECK_A.to_string()),
-                ..hm_core::types::DeckVM::default()
+                ..hm_contract::types::DeckVM::default()
             }),
-            ..hm_core::types::AppState::default()
+            ..hm_contract::types::AppState::default()
         };
         attach_store_lookups(&mut snap, &lookups());
         let record = snap
@@ -4021,14 +4025,14 @@ mod tests {
             "胜率是 0–100 的整数百分比"
         );
         // 战绩胶囊的形状通道随行下发（67 ≥ 56 → 高），渲染层不再 wrShapeClass
-        assert_eq!(record.rate_tone, hm_core::types::WrTone::High);
+        assert_eq!(record.rate_tone, hm_contract::match_views::WrTone::High);
     }
 
     #[test]
     fn deck_record_absent_without_code() {
-        let mut snap = hm_core::types::AppState {
-            deck: Some(hm_core::types::DeckVM::default()),
-            ..hm_core::types::AppState::default()
+        let mut snap = hm_contract::types::AppState {
+            deck: Some(hm_contract::types::DeckVM::default()),
+            ..hm_contract::types::AppState::default()
         };
         attach_store_lookups(&mut snap, &lookups());
         assert!(snap.deck.as_ref().and_then(|d| d.record.as_ref()).is_none());
@@ -4053,12 +4057,12 @@ mod tests {
             fingerprint: hm_core::deckstring::deck_list_fingerprint(Some(code)),
         };
         let current = |code: &str, lib: Vec<DeckLibLite>| {
-            let mut snap = hm_core::types::AppState {
-                deck: Some(hm_core::types::DeckVM {
+            let mut snap = hm_contract::types::AppState {
+                deck: Some(hm_contract::types::DeckVM {
                     code: Some(code.to_string()),
-                    ..hm_core::types::DeckVM::default()
+                    ..hm_contract::types::DeckVM::default()
                 }),
-                ..hm_core::types::AppState::default()
+                ..hm_contract::types::AppState::default()
             };
             let lk = StoreLookups {
                 deck_lib: lib,
@@ -4131,16 +4135,16 @@ mod tests {
             .into(),
             ..StoreLookups::default()
         };
-        let mut snap = hm_core::types::AppState {
-            deck: Some(hm_core::types::DeckVM {
+        let mut snap = hm_contract::types::AppState {
+            deck: Some(hm_contract::types::DeckVM {
                 code: Some(DECK_A.to_string()),
-                ..hm_core::types::DeckVM::default()
+                ..hm_contract::types::DeckVM::default()
             }),
-            opp: hm_core::types::OppVM {
+            opp: hm_contract::types::OppVM {
                 name: Some("Foo#1234".to_string()),
-                ..hm_core::types::OppVM::default()
+                ..hm_contract::types::OppVM::default()
             },
-            ..hm_core::types::AppState::default()
+            ..hm_contract::types::AppState::default()
         };
         attach_store_lookups(&mut snap, &lk);
         let record = snap
@@ -4159,24 +4163,24 @@ mod tests {
 
     #[test]
     fn opp_history_needs_an_exact_battle_tag_and_a_decided_game() {
-        let mut snap = hm_core::types::AppState {
-            opp: hm_core::types::OppVM {
+        let mut snap = hm_contract::types::AppState {
+            opp: hm_contract::types::OppVM {
                 name: Some("Foo#1234".to_string()),
-                ..hm_core::types::OppVM::default()
+                ..hm_contract::types::OppVM::default()
             },
-            ..hm_core::types::AppState::default()
+            ..hm_contract::types::AppState::default()
         };
         attach_store_lookups(&mut snap, &lookups());
         let h = snap.opp.history.clone().expect("交手过三局");
         assert_eq!((h.wins, h.losses), (2, 1));
 
         // 没交手过的对手不填这一段（不是填 0-0）
-        let mut fresh = hm_core::types::AppState {
-            opp: hm_core::types::OppVM {
+        let mut fresh = hm_contract::types::AppState {
+            opp: hm_contract::types::OppVM {
                 name: Some("Nobody#1".to_string()),
-                ..hm_core::types::OppVM::default()
+                ..hm_contract::types::OppVM::default()
             },
-            ..hm_core::types::AppState::default()
+            ..hm_contract::types::AppState::default()
         };
         attach_store_lookups(&mut fresh, &lookups());
         assert!(fresh.opp.history.is_none());
@@ -4187,22 +4191,22 @@ mod tests {
         let mut lk = lookups();
         std::sync::Arc::make_mut(&mut lk.discover_wr)
             .insert("EX1_001".to_string(), (57.5, Some(1200.0)));
-        let mut snap = hm_core::types::AppState {
-            discover: Some(hm_core::types::DiscoverVM {
+        let mut snap = hm_contract::types::AppState {
+            discover: Some(hm_contract::types::DiscoverVM {
                 cards: vec![
-                    hm_core::types::DiscoverCardVM {
+                    hm_contract::types::DiscoverCardVM {
                         // CORE_ 前缀归一到本体后才查得到（`MetaStatsDb::get` 的同款回退）
                         card_id: "CORE_EX1_001".to_string(),
-                        ..hm_core::types::DiscoverCardVM::default()
+                        ..hm_contract::types::DiscoverCardVM::default()
                     },
-                    hm_core::types::DiscoverCardVM {
+                    hm_contract::types::DiscoverCardVM {
                         card_id: "NO_SUCH_CARD".to_string(),
-                        ..hm_core::types::DiscoverCardVM::default()
+                        ..hm_contract::types::DiscoverCardVM::default()
                     },
                 ],
-                ..hm_core::types::DiscoverVM::default()
+                ..hm_contract::types::DiscoverVM::default()
             }),
-            ..hm_core::types::AppState::default()
+            ..hm_contract::types::AppState::default()
         };
         attach_store_lookups(&mut snap, &lk);
         let cards = &snap.discover.as_ref().expect("有发现面板").cards;
@@ -4211,26 +4215,26 @@ mod tests {
         assert!(cards[1].wr.is_none(), "查不到就不下伪分");
     }
 
-    fn bg_with_two_heroes() -> hm_core::types::AppState {
-        let hero = |card: &str, mine: bool, player: Option<&str>| hm_core::types::BgHeroVM {
+    fn bg_with_two_heroes() -> hm_contract::types::AppState {
+        let hero = |card: &str, mine: bool, player: Option<&str>| hm_contract::bg::BgHeroVM {
             hero_card_id: card.to_string(),
             is_mine: mine.then_some(true),
             player_name: player.map(str::to_owned),
-            ..hm_core::types::BgHeroVM::default()
+            ..hm_contract::bg::BgHeroVM::default()
         };
-        hm_core::types::AppState {
-            bg: Some(hm_core::types::BgVM {
+        hm_contract::types::AppState {
+            bg: Some(hm_contract::types::BgVM {
                 heroes: vec![
                     hero("HERO_MINE", true, Some("Me#1")),
                     hero("HERO_OPP", false, Some("Rival#7")),
                 ],
-                hero_picks: Some(vec![hm_core::types::BgHeroPickVM {
+                hero_picks: Some(vec![hm_contract::bg::BgHeroPickVM {
                     hero_card_id: "HERO_OPP".to_string(),
-                    ..hm_core::types::BgHeroPickVM::default()
+                    ..hm_contract::bg::BgHeroPickVM::default()
                 }]),
-                ..hm_core::types::BgVM::default()
+                ..hm_contract::types::BgVM::default()
             }),
-            ..hm_core::types::AppState::default()
+            ..hm_contract::types::AppState::default()
         }
     }
 
@@ -4292,7 +4296,7 @@ mod tests {
     /// 云端没有的只叠本机，本机没出现过的不写；黑暗赠礼不查云端（没有公开统计）。
     #[test]
     fn bg_offer_candidates_get_cloud_and_personal_stats() {
-        use hm_core::types::{BgOfferCandidateVM, BgOfferKind, BgOfferVM};
+        use hm_contract::bg::{BgOfferCandidateVM, BgOfferKind, BgOfferVM};
         let cand = |id: &str| BgOfferCandidateVM {
             card_id: id.to_string(),
             stat_id: Some(id.to_string()),
@@ -4325,19 +4329,19 @@ mod tests {
                 place_sum: 1,
             },
         );
-        let mut snap = hm_core::types::AppState {
-            game: hm_core::types::GameVM {
+        let mut snap = hm_contract::types::AppState {
+            game: hm_contract::types::GameVM {
                 game_type: Some("GT_BATTLEGROUNDS".to_string()),
-                ..hm_core::types::GameVM::default()
+                ..hm_contract::types::GameVM::default()
             },
-            bg: Some(hm_core::types::BgVM {
+            bg: Some(hm_contract::types::BgVM {
                 offer: Some(BgOfferVM {
                     kind: BgOfferKind::Trinket,
                     candidates: vec![cand("T_A"), cand("T_B"), cand("T_C")],
                 }),
-                ..hm_core::types::BgVM::default()
+                ..hm_contract::types::BgVM::default()
             }),
-            ..hm_core::types::AppState::default()
+            ..hm_contract::types::AppState::default()
         };
         attach_store_lookups(&mut snap, &lk);
         let offer = snap
@@ -4449,14 +4453,14 @@ mod tests {
         let mut stats = indexmap::IndexMap::new();
         stats.insert(
             "run:nonEmpty:DRAFT".to_string(),
-            hm_core::types::ArenaDeckFrameStat {
+            hm_contract::types::ArenaDeckFrameStat {
                 frames: 7,
                 first_ts: 1,
                 last_ts: 2,
             },
         );
         engine.set_mem_reader(
-            Some(hm_core::types::MemReaderVM {
+            Some(hm_contract::types::MemReaderVM {
                 attached: true,
                 hover_card_id: Some("CORE_CS2_029".to_string()),
                 arena_deck_frame_stats: Some(stats),
@@ -4489,8 +4493,8 @@ mod tests {
         let seated = || super::EngineFrameInput {
             snapshot: {
                 let base = bg_with_two_heroes();
-                hm_core::types::AppState {
-                    opp: hm_core::types::OppVM {
+                hm_contract::types::AppState {
+                    opp: hm_contract::types::OppVM {
                         name: Some("Rival#7".to_string()),
                         ..base.opp
                     },
@@ -4538,23 +4542,23 @@ mod tests {
     #[test]
     fn streamer_mode_collapses_hand_markers_but_not_the_opp_panel() {
         use serde_json::json;
-        let hand_card = |turn: i64| hm_core::types::OppHandCardVM {
+        let hand_card = |turn: i64| hm_contract::types::OppHandCardVM {
             turn,
-            origin: hm_core::types::OppHandOrigin::Drawn,
-            ..hm_core::types::OppHandCardVM::default()
+            origin: hm_contract::types::OppHandOrigin::Drawn,
+            ..hm_contract::types::OppHandCardVM::default()
         };
         let engine = || super::EngineFrameInput {
-            snapshot: hm_core::types::AppState {
-                game: hm_core::types::GameVM {
+            snapshot: hm_contract::types::AppState {
+                game: hm_contract::types::GameVM {
                     in_game: true,
                     turn: 6,
                     game_type: Some("GT_RANKED".to_string()),
-                    ..hm_core::types::GameVM::default()
+                    ..hm_contract::types::GameVM::default()
                 },
-                opp: hm_core::types::OppVM {
+                opp: hm_contract::types::OppVM {
                     hand: vec![
                         // 身份已知由 tracker 组装手牌时标好（`game_view::decorate_opp_hand`），标记层只读它
-                        hm_core::types::OppHandCardVM {
+                        hm_contract::types::OppHandCardVM {
                             card_id: Some("CS2_029".to_string()),
                             name: Some("火球术".to_string()),
                             cost: Some(4),
@@ -4565,9 +4569,9 @@ mod tests {
                         hand_card(1),
                     ],
                     deck_count: 20,
-                    ..hm_core::types::OppVM::default()
+                    ..hm_contract::types::OppVM::default()
                 },
-                ..hm_core::types::AppState::default()
+                ..hm_contract::types::AppState::default()
             },
             ..super::EngineFrameInput::default()
         };
@@ -4652,11 +4656,11 @@ mod tests {
         let dir = tempfile::tempdir().expect("临时目录");
         let mut c = ctx(dir.path());
         c.hs_install_dir = r"C:\HS".to_string();
-        c.log_config_error = Some(hm_core::types::HostErrorVM {
-            kind: hm_core::types::ErrKind::Perm,
+        c.log_config_error = Some(hm_contract::types::HostErrorVM {
+            kind: hm_contract::types::ErrKind::Perm,
             detail: "denied".to_string(),
         });
-        c.hotkey_register_failures = vec![hm_core::types::HotkeyRegisterFailure {
+        c.hotkey_register_failures = vec![hm_contract::types::HotkeyRegisterFailure {
             key: "hotkeyToggleOverlay".to_string(),
             accel: "Alt+H".to_string(),
             ..Default::default()
@@ -4688,7 +4692,7 @@ mod tests {
 
     /// 数据面字段与 `AppState` 契约的顶层形状对照。
     ///
-    /// 判据是「键集合等于 `AppState` 契约」——`hm_core::types::AppState` 是契约单源，渲染层按同一份类型解码，
+    /// 判据是「键集合等于 `AppState` 契约」——`hm_contract::types::AppState` 是契约单源，渲染层按同一份类型解码，
     /// 所以这条断言等价于「build_state_map 不多不少地填满 `AppState`」。
     #[test]
     fn state_map_keys_match_the_app_state_contract() {
@@ -4696,7 +4700,7 @@ mod tests {
         let dir = tempfile::tempdir().expect("临时目录");
         let mut c = ctx(dir.path());
         let data = DataPlane {
-            cards_db: hm_core::types::CardsDbVM {
+            cards_db: hm_contract::types::CardsDbVM {
                 locale: "zhCN".to_string(),
                 ..Default::default()
             },
@@ -4712,7 +4716,7 @@ mod tests {
         };
         let s = build_state_map(&mut c, 3, &data);
 
-        let contract = serde_json::to_value(hm_core::types::AppState::default()).expect("契约");
+        let contract = serde_json::to_value(hm_contract::types::AppState::default()).expect("契约");
         let mut want: BTreeSet<String> = contract
             .as_object()
             .expect("对象")
@@ -4763,12 +4767,12 @@ mod tests {
         let mut c = ctx(dir.path());
         let data = DataPlane::default();
         let engine = |game_type: &str| super::EngineFrameInput {
-            snapshot: hm_core::types::AppState {
-                game: hm_core::types::GameVM {
+            snapshot: hm_contract::types::AppState {
+                game: hm_contract::types::GameVM {
                     game_type: Some(game_type.to_string()),
-                    ..hm_core::types::GameVM::default()
+                    ..hm_contract::types::GameVM::default()
                 },
-                ..hm_core::types::AppState::default()
+                ..hm_contract::types::AppState::default()
             },
             ..super::EngineFrameInput::default()
         };
@@ -4859,11 +4863,11 @@ mod tests {
         assert_eq!(main, rest, "其余字段与全量相同（主窗）");
         assert_eq!(lite, rest, "其余字段与全量相同（悬浮层）");
         // 契约字段名对拍：摘下再拼回的键就是 `AppState.status` / `.overlay`、`StatusVM.page` / `.onboarding` 的线上名
-        let contract = serde_json::to_value(hm_core::types::AppState {
-            status: Some(hm_core::types::StatusVM::default()),
+        let contract = serde_json::to_value(hm_contract::types::AppState {
+            status: Some(hm_contract::types::StatusVM::default()),
             overlay: Some(hm_core::overlay_vm::OverlayVM::default()),
             deck_panel: Some(hm_core::deck_panel::DeckPanelVM::default()),
-            ..hm_core::types::AppState::default()
+            ..hm_contract::types::AppState::default()
         })
         .expect("契约");
         assert!(contract["status"].get("page").is_some());
@@ -4875,15 +4879,15 @@ mod tests {
     /// 悬浮层 / 独立面板那份 `status` 只有 `health`、`arenaContext` 两键（次序同契约），全量那份照契约整份序列化。
     #[test]
     fn overlay_status_view_is_health_and_arena_context_only() {
-        let status = hm_core::types::StatusVM {
+        let status = hm_contract::types::StatusVM {
             arena_context: true,
-            ..hm_core::types::StatusVM::default()
+            ..hm_contract::types::StatusVM::default()
         };
         let health = serde_json::to_string(&status.health).expect("health");
         let full = serde_json::to_string(&status).expect("status");
-        let mut snapshot = hm_core::types::AppState {
+        let mut snapshot = hm_contract::types::AppState {
             status: Some(status),
-            ..hm_core::types::AppState::default()
+            ..hm_contract::types::AppState::default()
         };
         let fields = super::scoped_fields(&mut snapshot);
         let status = fields
@@ -4916,25 +4920,25 @@ mod tests {
             ..DataPlane::default()
         };
         let engine = super::EngineFrameInput {
-            snapshot: hm_core::types::AppState {
-                game: hm_core::types::GameVM {
+            snapshot: hm_contract::types::AppState {
+                game: hm_contract::types::GameVM {
                     in_game: true,
                     turn: 3,
                     game_type: Some("GT_RANKED".to_string()),
-                    ..hm_core::types::GameVM::default()
+                    ..hm_contract::types::GameVM::default()
                 },
-                secrets: Some(hm_core::types::SecretVM::default()),
-                grave: Some(hm_core::types::GraveVM::default()),
-                board: Some(hm_core::types::BoardVM::default()),
-                counters: Some(hm_core::types::CountersVM {
+                secrets: Some(hm_contract::types::SecretVM::default()),
+                grave: Some(hm_contract::types::GraveVM::default()),
+                board: Some(hm_contract::types::BoardVM::default()),
+                counters: Some(hm_contract::types::CountersVM {
                     my_max_resources: 7,
                     opp_max_resources: 8,
                     my_deathrattle_summons: Some(3),
-                    ..hm_core::types::CountersVM::default()
+                    ..hm_contract::types::CountersVM::default()
                 }),
-                effects: Some(hm_core::types::EffectsVM::default()),
-                discover: Some(hm_core::types::DiscoverVM::default()),
-                ..hm_core::types::AppState::default()
+                effects: Some(hm_contract::types::EffectsVM::default()),
+                discover: Some(hm_contract::types::DiscoverVM::default()),
+                ..hm_contract::types::AppState::default()
             },
             ..super::EngineFrameInput::default()
         };
@@ -5057,24 +5061,24 @@ mod tests {
         c.settings.set(&patch).expect("写盘");
         let data = DataPlane::default();
         let engine = |in_game: bool, turn: i64, with_deck: bool| super::EngineFrameInput {
-            snapshot: hm_core::types::AppState {
-                game: hm_core::types::GameVM {
+            snapshot: hm_contract::types::AppState {
+                game: hm_contract::types::GameVM {
                     in_game,
                     turn,
                     match_started_at: Some(1_700_000_000_000),
                     game_type: Some("GT_RANKED".to_string()),
-                    ..hm_core::types::GameVM::default()
+                    ..hm_contract::types::GameVM::default()
                 },
-                deck: with_deck.then(|| hm_core::types::DeckVM {
-                    cards: vec![hm_core::types::CardVM {
+                deck: with_deck.then(|| hm_contract::types::DeckVM {
+                    cards: vec![hm_contract::types::CardVM {
                         card_id: "CS2_029".to_string(),
                         initial: 2,
                         remaining: 2,
-                        ..hm_core::types::CardVM::default()
+                        ..hm_contract::types::CardVM::default()
                     }],
-                    ..hm_core::types::DeckVM::default()
+                    ..hm_contract::types::DeckVM::default()
                 }),
-                ..hm_core::types::AppState::default()
+                ..hm_contract::types::AppState::default()
             },
             ..super::EngineFrameInput::default()
         };
@@ -5118,32 +5122,33 @@ mod tests {
         use serde_json::json;
         let dir = tempfile::tempdir().expect("临时目录");
         let mut c = ctx(dir.path());
-        let lite = |id: &str, name: &str, cost: i64, pos: Option<i64>| hm_core::types::CardLiteVM {
-            card_id: id.to_string(),
-            name: name.to_string(),
-            cost,
-            pos,
-            ..hm_core::types::CardLiteVM::default()
-        };
+        let lite =
+            |id: &str, name: &str, cost: i64, pos: Option<i64>| hm_contract::types::CardLiteVM {
+                card_id: id.to_string(),
+                name: name.to_string(),
+                cost,
+                pos,
+                ..hm_contract::types::CardLiteVM::default()
+            };
         let engine = |during: bool| super::EngineFrameInput {
-            snapshot: hm_core::types::AppState {
-                game: hm_core::types::GameVM {
+            snapshot: hm_contract::types::AppState {
+                game: hm_contract::types::GameVM {
                     in_game: true,
                     turn: 1,
                     during_mulligan: Some(during),
                     game_type: Some("GT_RANKED".to_string()),
-                    ..hm_core::types::GameVM::default()
+                    ..hm_contract::types::GameVM::default()
                 },
-                deck: Some(hm_core::types::DeckVM {
+                deck: Some(hm_contract::types::DeckVM {
                     mulligan_hand: Some(vec![
                         lite("GAME_005", "幸运币", 0, None),
                         lite("C3", "丙", 3, Some(3)),
                         lite("A1", "甲", 1, Some(1)),
                         lite("B2", "乙", 2, Some(2)),
                     ]),
-                    ..hm_core::types::DeckVM::default()
+                    ..hm_contract::types::DeckVM::default()
                 }),
-                ..hm_core::types::AppState::default()
+                ..hm_contract::types::AppState::default()
             },
             ..super::EngineFrameInput::default()
         };
@@ -5234,28 +5239,28 @@ mod tests {
         const DECK_B: &str = "AAECAa0GAAGGCAA=";
         let dir = tempfile::tempdir().expect("临时目录");
         let mut c = ctx(dir.path());
-        let lite = |id: &str, pos: i64| hm_core::types::CardLiteVM {
+        let lite = |id: &str, pos: i64| hm_contract::types::CardLiteVM {
             card_id: id.to_string(),
             name: id.to_string(),
             cost: pos,
             pos: Some(pos),
-            ..hm_core::types::CardLiteVM::default()
+            ..hm_contract::types::CardLiteVM::default()
         };
         let engine = |code: &str| super::EngineFrameInput {
-            snapshot: hm_core::types::AppState {
-                game: hm_core::types::GameVM {
+            snapshot: hm_contract::types::AppState {
+                game: hm_contract::types::GameVM {
                     in_game: true,
                     turn: 1,
                     during_mulligan: Some(true),
                     game_type: Some("GT_RANKED".to_string()),
-                    ..hm_core::types::GameVM::default()
+                    ..hm_contract::types::GameVM::default()
                 },
-                deck: Some(hm_core::types::DeckVM {
+                deck: Some(hm_contract::types::DeckVM {
                     code: Some(code.to_string()),
                     mulligan_hand: Some(vec![lite("A1", 1), lite("B2", 2), lite("C3", 3)]),
-                    ..hm_core::types::DeckVM::default()
+                    ..hm_contract::types::DeckVM::default()
                 }),
-                ..hm_core::types::AppState::default()
+                ..hm_contract::types::AppState::default()
             },
             ..super::EngineFrameInput::default()
         };
@@ -5299,14 +5304,14 @@ mod tests {
     fn overlay_flags_follow_factory_settings() {
         let dir = tempfile::tempdir().expect("临时目录");
         let c = ctx(dir.path());
-        let d = hm_core::types::AppSettings::default();
+        let d = hm_contract::types::AppSettings::default();
         assert_eq!(
             super::overlay_flags_of(&c.settings),
             hm_core::overlay_vm::OverlayFlags {
                 overlay_enabled: d.overlay_enabled,
                 overlay_preview: d.overlay_preview,
                 extra_windows: d.extra_windows,
-                expert: d.ui_mode == hm_core::types::UiMode::Expert,
+                expert: d.ui_mode == hm_contract::types::UiMode::Expert,
                 click_through_locked: d.click_through_locked,
                 show_opponent_panel: d.show_opponent_panel,
                 show_secrets: d.show_secrets,
@@ -5328,25 +5333,25 @@ mod tests {
         let mut c = ctx(dir.path());
         let data = DataPlane::default();
         let engine = || super::EngineFrameInput {
-            snapshot: hm_core::types::AppState {
-                game: hm_core::types::GameVM {
+            snapshot: hm_contract::types::AppState {
+                game: hm_contract::types::GameVM {
                     in_game: true,
                     game_type: Some("GT_RANKED".to_string()),
                     my_class: Some("MAGE".to_string()),
-                    ..hm_core::types::GameVM::default()
+                    ..hm_contract::types::GameVM::default()
                 },
                 // 对手牌库给满：否则缺省 0 张会让对手疲劳按「牌库 ≤ 6」自动亮出来
-                opp: hm_core::types::OppVM {
+                opp: hm_contract::types::OppVM {
                     klass: Some("WARRIOR".to_string()),
                     deck_count: 30,
-                    ..hm_core::types::OppVM::default()
+                    ..hm_contract::types::OppVM::default()
                 },
-                counters: Some(hm_core::types::CountersVM {
+                counters: Some(hm_contract::types::CountersVM {
                     my_hero_power: 2,
                     my_hero_power_synergy: Some(true),
-                    ..hm_core::types::CountersVM::default()
+                    ..hm_contract::types::CountersVM::default()
                 }),
-                ..hm_core::types::AppState::default()
+                ..hm_contract::types::AppState::default()
             },
             ..super::EngineFrameInput::default()
         };
@@ -5404,20 +5409,20 @@ mod tests {
         );
         c.settings.set(&patch).expect("写盘");
         let engine = |spell_results_lost| super::EngineFrameInput {
-            snapshot: hm_core::types::AppState {
-                game: hm_core::types::GameVM {
+            snapshot: hm_contract::types::AppState {
+                game: hm_contract::types::GameVM {
                     in_game: true,
                     game_type: Some("GT_RANKED".to_string()),
                     my_class: Some("MAGE".to_string()),
-                    ..hm_core::types::GameVM::default()
+                    ..hm_contract::types::GameVM::default()
                 },
-                opp: hm_core::types::OppVM {
+                opp: hm_contract::types::OppVM {
                     klass: Some("WARRIOR".to_string()),
                     deck_count: 30,
-                    ..hm_core::types::OppVM::default()
+                    ..hm_contract::types::OppVM::default()
                 },
-                counters: Some(hm_core::types::CountersVM::default()),
-                ..hm_core::types::AppState::default()
+                counters: Some(hm_contract::types::CountersVM::default()),
+                ..hm_contract::types::AppState::default()
             },
             spell_results_lost,
             ..super::EngineFrameInput::default()
@@ -5473,27 +5478,27 @@ mod tests {
         patch.insert("memoryReaderEnabled".to_string(), json!(true));
         patch.insert("cloudStatsEnabled".to_string(), json!(false));
         c.settings.set(&patch).expect("写盘");
-        let bare = |id: &str| hm_core::types::ArenaOfferCard {
+        let bare = |id: &str| hm_contract::types::ArenaOfferCard {
             card_id: id.to_string(),
             name: id.to_string(),
             cost: 1,
-            ..hm_core::types::ArenaOfferCard::default()
+            ..hm_contract::types::ArenaOfferCard::default()
         };
         let data = DataPlane {
             arena_draft_mode: Some("DRAFTING".to_string()),
-            arena_offer: Some(hm_core::types::ArenaOfferVM {
+            arena_offer: Some(hm_contract::types::ArenaOfferVM {
                 cards: vec![bare("A"), bare("B"), bare("C")],
-                ..hm_core::types::ArenaOfferVM::default()
+                ..hm_contract::types::ArenaOfferVM::default()
             }),
             ..DataPlane::default()
         };
         let engine = |scene: &str, in_game: bool| super::EngineFrameInput {
-            snapshot: hm_core::types::AppState {
-                game: hm_core::types::GameVM {
+            snapshot: hm_contract::types::AppState {
+                game: hm_contract::types::GameVM {
                     in_game,
-                    ..hm_core::types::GameVM::default()
+                    ..hm_contract::types::GameVM::default()
                 },
-                ..hm_core::types::AppState::default()
+                ..hm_contract::types::AppState::default()
             },
             hs: super::EngineHsInput {
                 scene: Some(scene.to_string()),
@@ -5546,9 +5551,9 @@ mod tests {
         let hot = build_frame_with(&mut c, engine("GAMEPLAY", true), 2, &data).hot_map();
         assert!(hot.get("arenaDraft").is_none(), "对局中不给 arenaDraft");
         // 契约字段名对拍：摘下再拼回的键就是 `AppState.arenaDraft` 的线上名
-        let contract = serde_json::to_value(hm_core::types::AppState {
+        let contract = serde_json::to_value(hm_contract::types::AppState {
             arena_draft: Some(hm_contract::arena_draft::ArenaDraftVM::default()),
-            ..hm_core::types::AppState::default()
+            ..hm_contract::types::AppState::default()
         })
         .expect("契约");
         assert!(contract.get("arenaDraft").is_some());
@@ -5575,24 +5580,24 @@ mod tests {
             ..DataPlane::default()
         };
         let engine = || super::EngineFrameInput {
-            snapshot: hm_core::types::AppState {
-                game: hm_core::types::GameVM {
+            snapshot: hm_contract::types::AppState {
+                game: hm_contract::types::GameVM {
                     in_game: true,
                     game_type: Some("GT_RANKED".to_string()),
-                    ..hm_core::types::GameVM::default()
+                    ..hm_contract::types::GameVM::default()
                 },
-                opp: hm_core::types::OppVM {
+                opp: hm_contract::types::OppVM {
                     klass: Some("DRUID".to_string()),
                     name: Some("Foo#1234".to_string()),
-                    archetype: Some(hm_core::types::OppArchetypeVM {
+                    archetype: Some(hm_contract::types::OppArchetypeVM {
                         name: "攻击德（树人德）".to_string(),
                         matched_count: 4,
                         cloud_key: Some("treant-druid".to_string()),
-                        ..hm_core::types::OppArchetypeVM::default()
+                        ..hm_contract::types::OppArchetypeVM::default()
                     }),
-                    ..hm_core::types::OppVM::default()
+                    ..hm_contract::types::OppVM::default()
                 },
-                ..hm_core::types::AppState::default()
+                ..hm_contract::types::AppState::default()
             },
             ..super::EngineFrameInput::default()
         };
@@ -5659,42 +5664,42 @@ mod tests {
             })),
             ..DataPlane::default()
         };
-        let card = |id: &str, remaining: i64| hm_core::types::CardVM {
+        let card = |id: &str, remaining: i64| hm_contract::types::CardVM {
             card_id: id.to_string(),
             initial: 2,
             remaining,
-            ..hm_core::types::CardVM::default()
+            ..hm_contract::types::CardVM::default()
         };
         let engine = || super::EngineFrameInput {
-            snapshot: hm_core::types::AppState {
-                game: hm_core::types::GameVM {
+            snapshot: hm_contract::types::AppState {
+                game: hm_contract::types::GameVM {
                     in_game: true,
                     turn: 3,
                     game_type: Some("GT_RANKED".to_string()),
-                    ..hm_core::types::GameVM::default()
+                    ..hm_contract::types::GameVM::default()
                 },
-                deck: Some(hm_core::types::DeckVM {
+                deck: Some(hm_contract::types::DeckVM {
                     cards: vec![
                         card("CS2_029", 2),
                         card("CORE_EX1_277", 1),
                         card("CS2_032", 0),
                     ],
                     total_remaining: 3,
-                    ..hm_core::types::DeckVM::default()
+                    ..hm_contract::types::DeckVM::default()
                 }),
-                opp: hm_core::types::OppVM {
-                    hand: vec![hm_core::types::OppHandCardVM {
-                        origin: hm_core::types::OppHandOrigin::Created,
+                opp: hm_contract::types::OppVM {
+                    hand: vec![hm_contract::types::OppHandCardVM {
+                        origin: hm_contract::types::OppHandOrigin::Created,
                         creator_card_id: Some("SRC_001".to_string()),
-                        possible_cards: Some(vec![hm_core::types::PossibleCardVM {
+                        possible_cards: Some(vec![hm_contract::types::PossibleCardVM {
                             card_id: "VAN_EX1_277".to_string(),
-                            ..hm_core::types::PossibleCardVM::default()
+                            ..hm_contract::types::PossibleCardVM::default()
                         }]),
-                        ..hm_core::types::OppHandCardVM::default()
+                        ..hm_contract::types::OppHandCardVM::default()
                     }],
-                    ..hm_core::types::OppVM::default()
+                    ..hm_contract::types::OppVM::default()
                 },
-                ..hm_core::types::AppState::default()
+                ..hm_contract::types::AppState::default()
             },
             ..super::EngineFrameInput::default()
         };
@@ -5837,14 +5842,14 @@ mod tests {
             arena_season: season_fixture(),
             arena_runs_total: 4,
             arena_draft_mode: Some("DRAFTING".to_string()),
-            pending_match_writes: Some(hm_core::types::PendingMatchWritesVM {
+            pending_match_writes: Some(hm_contract::types::PendingMatchWritesVM {
                 retrying: 2,
                 ..Default::default()
             }),
             cloud_stats_fetched_at: Some(1_700_000_000_000),
             cloud_stats_stale_at: Some(1_600_000_000_000),
             card_sets_degraded: true,
-            store_issues: vec![hm_core::types::StoreIssue {
+            store_issues: vec![hm_contract::types::StoreIssue {
                 ts: 1,
                 ..Default::default()
             }],
@@ -5882,7 +5887,7 @@ mod tests {
         let hot = frame.hot_map();
         let hs = hot["hs"].as_object().expect("hs 是对象");
         let got: std::collections::BTreeSet<String> = hs.keys().cloned().collect();
-        let want = crate::test_support::contract_fields::<hm_core::types::HsVM>();
+        let want = crate::test_support::contract_fields::<hm_contract::types::HsVM>();
         assert!(
             want.len() >= 35,
             "字段表读少了：HsVM 只取到 {} 个字段",
@@ -6105,7 +6110,7 @@ mod tests {
         captured.snapshot.game.game_type = Some("GT_ARENA".into());
         captured.snapshot.game.my_class = Some("MAGE".into());
         captured.hs.scene = Some("DRAFT".into());
-        captured.hs.mem_reader = Some(hm_core::types::MemReaderVM {
+        captured.hs.mem_reader = Some(hm_contract::types::MemReaderVM {
             arena_choices: Some(vec!["HERO_01".into(), "HERO_02".into(), "HERO_03".into()]),
             ..Default::default()
         });
@@ -6131,8 +6136,8 @@ mod tests {
         let hs = hs_json(
             &c,
             &DataPlane {
-                restore_notice: Some(hm_core::types::RestoreNoticeVM {
-                    kind: hm_core::types::RestoreNoticeKind::Applied,
+                restore_notice: Some(hm_contract::types::RestoreNoticeVM {
+                    kind: hm_contract::types::RestoreNoticeKind::Applied,
                     files: 2,
                     attempts: 0,
                     error: None,

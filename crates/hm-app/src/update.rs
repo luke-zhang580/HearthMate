@@ -6,7 +6,7 @@
 //! `hs.updateSourceConfigured`）。HTTP 那一段由 [`JsonFetcher`] 注入，生产实现是
 //! [`NetFetcher`]（`hm_data::net` 的受限 fetch：重定向白名单 / 5 跳 / 体积上限 / 超时）。
 
-use hm_core::types::HostErrorVM;
+use hm_contract::types::HostErrorVM;
 use hm_data::net::HttpError;
 use serde_json::Value;
 use tauri::{AppHandle, Manager as _};

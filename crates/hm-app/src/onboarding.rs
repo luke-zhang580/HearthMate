@@ -4,7 +4,9 @@
 
 #[cfg(test)]
 mod tests {
-    use hm_core::types::{CardsDbStatus, CardsDbVM, GameVM, HsVM, OnboardToggleVM, OnboardingVM};
+    use hm_contract::types::{
+        CardsDbStatus, CardsDbVM, GameVM, HsVM, OnboardToggleVM, OnboardingVM,
+    };
     use hm_domain::onboarding::onboarding_vm;
     use hm_domain::status_input::{StatusFlags, StatusInput};
     use hm_domain::status_page::StatusPageSettings;

@@ -24,7 +24,7 @@
 use std::sync::{Arc, Mutex};
 
 use hm_contract::ipc::IpcErrorCode;
-use hm_core::types::DeckVM;
+use hm_contract::types::DeckVM;
 use tauri::{AppHandle, Manager as _};
 
 use super::{IntegrationHost, Integrations, IntegrationsSyncReport, WinrateSummary};
@@ -293,7 +293,7 @@ pub fn sync_report(app: &AppHandle) -> Result<IntegrationsSyncReport, String> {
 /// 提示位在启停**之后**再下发一次：`start` / `stop` 换掉覆盖页实例时它不会丢。
 pub(crate) fn sync_integrations(
     integrations: &mut Integrations,
-    settings: &hm_core::types::AppSettings,
+    settings: &hm_contract::types::AppSettings,
     host: &Arc<dyn IntegrationHost>,
     token: &str,
     token_reset: bool,
@@ -386,7 +386,7 @@ pub fn rotate_overlay_token(app: &AppHandle) -> Result<Option<String>, IpcErrorC
 mod tests {
     use std::sync::Arc;
 
-    use hm_core::types::AppSettings;
+    use hm_contract::types::AppSettings;
 
     use super::{sync_integrations, IntegrationHost, OverlayTokenSession};
     use crate::integrations::{test_host::StubHost, Integrations, IntegrationsEnabled};

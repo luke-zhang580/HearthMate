@@ -109,7 +109,7 @@ use hm_contract::ipc::{encode_stream_message, events, StreamKind};
 use serde_json::{Map, Value};
 use tauri::ipc::{Channel, InvokeResponseBody};
 
-pub use hm_core::types::STATE_SHARD_KEYS;
+pub use hm_contract::types::STATE_SHARD_KEYS;
 
 /// 宿主 → 渲染层的分片推送通道。
 pub const STATE_SHARD_CHANNEL: &str = events::STATE_SHARD;
@@ -230,7 +230,7 @@ pub struct ConstructedCloudKeys {
 impl ConstructedCloudKeys {
     /// 从本帧快照取，复用已经算好的 `game` / `deck` / `opp`。
     #[must_use]
-    pub fn from_snapshot(snapshot: &hm_core::types::AppState) -> Self {
+    pub fn from_snapshot(snapshot: &hm_contract::types::AppState) -> Self {
         Self::from_parts(
             &snapshot.game,
             snapshot.deck.as_ref(),
@@ -239,8 +239,8 @@ impl ConstructedCloudKeys {
     }
 
     pub(crate) fn from_parts(
-        game: &hm_core::types::GameVM,
-        deck: Option<&hm_core::types::DeckVM>,
+        game: &hm_contract::types::GameVM,
+        deck: Option<&hm_contract::types::DeckVM>,
         opp_class: Option<String>,
     ) -> Self {
         ConstructedCloudKeys {
@@ -252,8 +252,8 @@ impl ConstructedCloudKeys {
             }),
             deck_hero_dbf: deck.and_then(|d| d.hero_dbf),
             coin_play: game.coin_play.map(|c| match c {
-                hm_core::types::CoinPlay::Coin => "coin",
-                hm_core::types::CoinPlay::Play => "play",
+                hm_contract::types::CoinPlay::Coin => "coin",
+                hm_contract::types::CoinPlay::Play => "play",
             }),
             opp_class,
             in_game: game.in_game,
@@ -1899,7 +1899,7 @@ mod tests {
     /// 逐字节相同——字段序、`null` 的写法、浮点与整数的形态都不变。
     #[test]
     fn hot_frame_json_matches_the_value_tree_path() {
-        use hm_core::types::{AppState, CardsDbVM, GameVM, HsVM};
+        use hm_contract::types::{AppState, CardsDbVM, GameVM, HsVM};
         let mut st = AppState {
             seq: 41,
             arena_revision: 3,
@@ -2224,8 +2224,8 @@ mod tests {
     /* ─────────── 订阅时声明受众（主窗投影） ─────────── */
 
     /// 对局态 7 键都有值的一帧（`seq` / 字典 / 分片照旧不进热帧主体；`status` 由受众字段另挂，同生产装配先摘下）。
-    fn in_game_state() -> hm_core::types::AppState {
-        use hm_core::types::{AppState, GameVM};
+    fn in_game_state() -> hm_contract::types::AppState {
+        use hm_contract::types::{AppState, GameVM};
         AppState {
             seq: 9,
             lang: "zh-CN".to_string(),
@@ -2719,12 +2719,12 @@ mod channel_tests {
     #[test]
     fn declared_main_projection_gets_trimmed_bytes_and_undeclared_windows_do_not() {
         use super::ShardValue;
-        let st = hm_core::types::AppState {
+        let st = hm_contract::types::AppState {
             lang: "zh-CN".to_string(),
             secrets: Some(Default::default()),
             counters: Some(Default::default()),
             bg: Some(Default::default()),
-            ..hm_core::types::AppState::default()
+            ..hm_contract::types::AppState::default()
         };
         let body = super::hot_frame_body(&st).expect("直出");
         let f = StateFrame::new(

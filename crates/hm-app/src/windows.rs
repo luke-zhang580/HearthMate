@@ -10,7 +10,7 @@
 use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
 use std::sync::Mutex;
 
-use hm_core::types::DipRect;
+use hm_contract::types::DipRect;
 use hm_domain::labels::{MAIN_LABEL, OVERLAY_LABEL};
 use serde_json::{json, Value};
 use tauri::{AppHandle, LogicalSize, Manager as _, PhysicalPosition, WebviewUrl, WebviewWindow};
@@ -2509,7 +2509,7 @@ mod tests {
         // 回到跟随系统
         assert!(gate.admit(6, None));
     }
-    use hm_core::types::DipRect;
+    use hm_contract::types::DipRect;
     use hm_domain::policy::{ExtraPanel, MonitorArea};
     use serde_json::json;
 
@@ -3670,7 +3670,7 @@ mod main_geometry_tests {
         MAIN_WIN_DEFAULT_HEIGHT, MAIN_WIN_DEFAULT_WIDTH, MAIN_WIN_MIN_DEGENERATE,
         MAIN_WIN_MIN_FLOOR_HEIGHT, MAIN_WIN_MIN_HEIGHT, MAIN_WIN_MIN_WIDTH,
     };
-    use hm_core::types::DipRect;
+    use hm_contract::types::DipRect;
     use hm_domain::policy::DisplaySig;
     use serde_json::{json, Value};
 

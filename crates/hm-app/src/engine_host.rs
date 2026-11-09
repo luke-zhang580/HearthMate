@@ -5,7 +5,7 @@
 use crate::engine::{CheckpointGame, Engine, EngineDrain, SessionRow, TruncationResets};
 use crate::lock_order::{LockRank, OrderedRwLock};
 use hm_contract::ipc::IpcErrorCode;
-use hm_core::types::{AppSettings, ArenaMode, CatchupVM, DeckVM, IngestIssue, MemReaderVM};
+use hm_contract::types::{AppSettings, ArenaMode, CatchupVM, DeckVM, IngestIssue, MemReaderVM};
 use std::sync::{Arc, Mutex};
 use std::time::Duration;
 use tokio::sync::{mpsc, oneshot};
@@ -217,7 +217,7 @@ enum Command {
     Import(String, bool),
     Clear(bool),
     Secret(String),
-    CardRelated(String, Option<hm_core::types::CardQueryContext>),
+    CardRelated(String, Option<hm_contract::types::CardQueryContext>),
     SessionPins(hm_core::bg::panel::BgPins),
     Tick(i64),
     Drain(Option<crate::engine_persist::DrainPersister>),
@@ -459,7 +459,7 @@ impl EngineHost {
     pub async fn card_related_async(
         &self,
         id: String,
-        query: Option<hm_core::types::CardQueryContext>,
+        query: Option<hm_contract::types::CardQueryContext>,
     ) -> hm_core::tracker::card_details::CardRelatedContext {
         // 引擎不可用时没有对局上下文可用，但本卡的静态母卡 / 衍生物照样成立
         let fallback = hm_core::tracker::card_details::CardRelatedContext {
@@ -1219,8 +1219,8 @@ mod tests {
         host.install(crate::test_support::test_engine());
         let before = serde_json::to_value(&host.snapshot().snapshot).expect("初始快照");
         host.with(|engine| {
-            engine.set_catchup(Some(hm_core::types::CatchupVM {
-                phase: hm_core::types::CatchupPhase::Replay,
+            engine.set_catchup(Some(hm_contract::types::CatchupVM {
+                phase: hm_contract::types::CatchupPhase::Replay,
                 bytes_done: 64,
                 bytes_total: 1024,
             }));
@@ -1237,7 +1237,7 @@ mod tests {
         assert_eq!(host.snapshot().hs.catchup.as_ref().unwrap().bytes_done, 64);
 
         host.set_memory(
-            Some(hm_core::types::MemReaderVM {
+            Some(hm_contract::types::MemReaderVM {
                 attached: true,
                 ..Default::default()
             }),
@@ -1277,8 +1277,8 @@ mod tests {
         let game_before = serde_json::to_value(&host.snapshot().snapshot.game).unwrap();
         let session_before = serde_json::to_value(&host.snapshot().snapshot.session).unwrap();
         host.with(|engine| {
-            engine.set_catchup(Some(hm_core::types::CatchupVM {
-                phase: hm_core::types::CatchupPhase::Replay,
+            engine.set_catchup(Some(hm_contract::types::CatchupVM {
+                phase: hm_contract::types::CatchupPhase::Replay,
                 bytes_done: 64,
                 bytes_total: 1024,
             }));
@@ -1343,8 +1343,8 @@ mod tests {
         let host = EngineHost::new();
         host.install(crate::test_support::test_engine());
         host.with(|engine| {
-            engine.set_catchup(Some(hm_core::types::CatchupVM {
-                phase: hm_core::types::CatchupPhase::Replay,
+            engine.set_catchup(Some(hm_contract::types::CatchupVM {
+                phase: hm_contract::types::CatchupPhase::Replay,
                 bytes_done: 64,
                 bytes_total: 1024,
             }));
@@ -1388,7 +1388,7 @@ mod tests {
             host.tx
                 .try_send(Envelope {
                     command: Command::Memory(Box::new((
-                        Some(hm_core::types::MemReaderVM {
+                        Some(hm_contract::types::MemReaderVM {
                             attached: true,
                             ..Default::default()
                         }),

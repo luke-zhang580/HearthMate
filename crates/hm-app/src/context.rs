@@ -76,7 +76,7 @@ pub struct ShellState {
     /// `log.config` 被我们改过（需要重启炉石）
     pub log_config_changed: bool,
     /// `log.config` 写不进去的类别与原文
-    pub log_config_error: Option<hm_core::types::HostErrorVM>,
+    pub log_config_error: Option<hm_contract::types::HostErrorVM>,
     /// 日志摄入故障
     pub log_ingest_error: Option<String>,
     /// OBS：炉石刚退出后等一帧全新的对局状态，避免残留状态误开录
@@ -91,7 +91,7 @@ pub struct ShellState {
     pub hs_window: Option<hm_memory::protocol::HsWindow>,
     /// 上面那帧换算成 DIP 的缓存；`key` 是内容指纹。几何内容只在 key 变化时重算，
     /// `updatedAt` 则在每次成功采样时刷新，避免稳定窗口被误判为陈旧。
-    pub hs_window_vm: Option<hm_core::types::HsWindowVM>,
+    pub hs_window_vm: Option<hm_contract::types::HsWindowVM>,
     pub hs_window_key: String,
 
     // --- 窗口 / 托盘 / 剪贴板 / 更新（写：windows.rs / tray.rs / clipboard.rs / update.rs） ---
@@ -100,11 +100,11 @@ pub struct ShellState {
     pub tray_present: bool,
     pub last_my_turn: bool,
     pub update_available: Option<String>,
-    pub update_check_error: Option<hm_core::types::HostErrorVM>,
+    pub update_check_error: Option<hm_contract::types::HostErrorVM>,
     pub update_check_scheduled: bool,
     /// 注册失败的全部热键（设置键 + 加速键）：设置页把错误挂到各自那一行
-    pub hotkey_register_failures: Vec<hm_core::types::HotkeyRegisterFailure>,
-    pub auto_launch_error: Option<hm_core::types::HostErrorVM>,
+    pub hotkey_register_failures: Vec<hm_contract::types::HotkeyRegisterFailure>,
+    pub auto_launch_error: Option<hm_contract::types::HostErrorVM>,
     pub last_clipboard_text: String,
     /// 最近一次宣告过（推横幅 / 判过要不要发通知）的剪贴板卡组码。主窗就绪补扫只清
     /// `last_clipboard_text`、不清这个：补扫重推横幅，但同一卡组码不再发系统通知。
@@ -147,7 +147,7 @@ pub struct OnboardDiag {
     /// 进程探测一拍发现安装目录与它不同就再做一遍
     pub client_config_dir: String,
     /// 那一次读改写的失败（类别 + 带动作与路径的原文）；成功或没做过为 `None`。状态页据此露出「日志大小上限」一行
-    pub client_config_error: Option<hm_core::types::HostErrorVM>,
+    pub client_config_error: Option<hm_contract::types::HostErrorVM>,
 }
 
 /// 原先散在各模块里的进程级 `static`：收进上下文后每个 [`AppContext`] 各有一份，
@@ -344,7 +344,7 @@ pub struct IntegrationsFrame {
     pub twitch_auth_error: Option<String>,
     pub http_overlay_ready: bool,
     /// 覆盖页启动失败的原因；`None` 且未就绪 = 启动中
-    pub http_overlay_error: Option<hm_core::types::HttpOverlayErrorVM>,
+    pub http_overlay_error: Option<hm_contract::types::HttpOverlayErrorVM>,
     pub http_overlay_token_reset: bool,
 }
 
@@ -917,7 +917,7 @@ pub fn apply_hs_log_config(
         HsLogConfigRun::Skipped => {}
         HsLogConfigRun::NoLocalAppData => {
             // 状态页显示「日志配置不可用」而不是假装成功
-            ctx.log_config_error = Some(hm_core::types::HostErrorVM {
+            ctx.log_config_error = Some(hm_contract::types::HostErrorVM {
                 kind: hm_core::err_kind::ErrKind::Other,
                 detail: LOG_CONFIG_NO_LOCALAPPDATA.to_string(),
             });
@@ -957,7 +957,7 @@ pub fn apply_log_config_result(
             );
         }
         Err(e) => {
-            ctx.log_config_error = Some(hm_core::types::HostErrorVM {
+            ctx.log_config_error = Some(hm_contract::types::HostErrorVM {
                 kind: hm_core::err_kind::of_io(&e),
                 detail: clip_log_config_error(&e.to_string(), 300),
             });
@@ -981,7 +981,7 @@ pub fn apply_client_config(ctx: &mut ShellState, run: crate::log_config::ClientC
             result,
         } => (
             install_dir,
-            result.err().map(|e| hm_core::types::HostErrorVM {
+            result.err().map(|e| hm_contract::types::HostErrorVM {
                 kind: hm_core::err_kind::of_io(&e),
                 detail: clip_log_config_error(&e.to_string(), 300),
             }),

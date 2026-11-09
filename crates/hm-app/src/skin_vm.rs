@@ -32,7 +32,7 @@ use std::sync::{Arc, Mutex, MutexGuard};
 use hm_contract::skin::{
     advanced_json_issues, skin_frame_vm, SkinIssue, SkinIssueVM, SkinSettings, SkinTone,
 };
-use hm_core::types::AppSettings;
+use hm_contract::types::AppSettings;
 use serde_json::{Map, Value};
 
 use crate::state::ShardValue;

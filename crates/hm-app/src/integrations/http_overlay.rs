@@ -40,7 +40,7 @@ use axum::{
     routing::get,
     Router,
 };
-use hm_core::types::{DeckVM, HttpOverlayErrorKind, HttpOverlayErrorVM, Lang};
+use hm_contract::types::{DeckVM, HttpOverlayErrorKind, HttpOverlayErrorVM, Lang};
 use serde::{Deserialize, Serialize};
 use sha2::{Digest, Sha256};
 use subtle::ConstantTimeEq as _;
@@ -545,7 +545,7 @@ pub struct HttpOverlayConfig {
 impl HttpOverlayConfig {
     /// 从 `AppSettings` 取两个 `httpOverlay*` 键 + `lang`，token 由调用方给。
     #[must_use]
-    pub fn from_settings(s: &hm_core::types::AppSettings, token: &str) -> Self {
+    pub fn from_settings(s: &hm_contract::types::AppSettings, token: &str) -> Self {
         Self {
             enabled: s.http_overlay_enabled,
             port: http_overlay_listen_port(s.http_overlay_port),
@@ -1069,7 +1069,7 @@ mod tests {
         body::Body,
         http::{Request, StatusCode},
     };
-    use hm_core::types::{HttpOverlayErrorKind, HttpOverlayErrorVM, Lang};
+    use hm_contract::types::{HttpOverlayErrorKind, HttpOverlayErrorVM, Lang};
     use tower::ServiceExt as _;
 
     use super::super::{test_host::StubHost, IntegrationError, IntegrationHost};

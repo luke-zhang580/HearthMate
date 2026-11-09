@@ -47,8 +47,8 @@ use std::sync::Mutex;
 use tauri::{AppHandle, Manager as _};
 use tauri_plugin_global_shortcut::{GlobalShortcutExt as _, Shortcut, ShortcutState};
 
+use hm_contract::types::{HotkeyFailureReason, HotkeyRegisterFailure};
 use hm_core::overlay_vm::OverlayHotkeyAction;
-use hm_core::types::{HotkeyFailureReason, HotkeyRegisterFailure};
 
 use crate::context::AppContext;
 use crate::deck_switch::NextDeckOutcome;
@@ -484,7 +484,7 @@ mod tests {
     /// `…+Return` 不再归一成 `…+Enter`：解析不了，注册清单里记成失败（设置行与状态页报「注册失败」，重绑即可）。
     #[test]
     fn return_is_not_an_enter_alias() {
-        use hm_core::types::HotkeyRegisterFailure;
+        use hm_contract::types::HotkeyRegisterFailure;
         for accel in ["Ctrl+Return", "Alt+return", "Shift+RETURN"] {
             assert!(parse_accelerator(accel).is_none(), "{accel}");
         }
@@ -721,7 +721,7 @@ mod tests {
     /// （不重复广播），全部成功后清空。
     #[test]
     fn every_failed_hotkey_is_recorded_by_setting_key() {
-        use hm_core::types::HotkeyRegisterFailure;
+        use hm_contract::types::HotkeyRegisterFailure;
         let dir = tempfile::tempdir().expect("临时目录");
         let app = crate::context::test_context(dir.path());
         let failed = vec![
@@ -764,7 +764,7 @@ mod lock_order_tests {
     use std::thread::ThreadId;
     use std::time::Duration;
 
-    use hm_core::types::{HotkeyFailureReason, HotkeyRegisterFailure};
+    use hm_contract::types::{HotkeyFailureReason, HotkeyRegisterFailure};
     use tauri_plugin_global_shortcut::Shortcut;
 
     use super::{

@@ -21,8 +21,8 @@ use hm_contract::ipc::{
     DeckStatsBatchReply, DeckStatsReply, HeroDbfReply, IpcErrorCode, IpcReply, SearchCardRow,
     SearchCardsReply,
 };
+use hm_contract::types::{CardDetailVM, CardLiteVM, DynamicRelatedVM};
 use hm_core::tracker::card_details::CardRelatedContext;
-use hm_core::types::{CardDetailVM, CardLiteVM, DynamicRelatedVM};
 use hm_domain::ipc_validate as validate;
 use serde_json::Value;
 use tauri::{AppHandle, Manager as _, State, Window};
@@ -95,7 +95,7 @@ fn refresh_cards_blocking(app: AppHandle) -> IpcReply<()> {
 
 /// `refresh-cards` 的回包：本次强制下载没留下错误 → 成功（线上 `null`）；否则失败信封
 /// `{ ok: false, error: "download", reason: <短因> }`，短因与状态行同一个 `status_page::err_text`。
-fn refresh_failed_reply(error: Option<&hm_core::types::HostErrorVM>) -> IpcReply<()> {
+fn refresh_failed_reply(error: Option<&hm_contract::types::HostErrorVM>) -> IpcReply<()> {
     match error {
         None => IpcReply::Data(()),
         Some(err) => IpcReply::Failed(
@@ -167,7 +167,7 @@ fn card_detail(
     detail.dynamic_parts = resolved.dynamic_parts;
     detail.condition = resolved.condition;
     detail.highlight = resolved.highlight.filter(|_| {
-        resolved.query_side == Some(hm_core::types::MatchSide::Me)
+        resolved.query_side == Some(hm_contract::types::MatchSide::Me)
             && !resolved.suppress_creator_relations
     });
     detail.query_side = resolved.query_side;
@@ -335,7 +335,7 @@ fn search_card_row(db: &hm_data::cards::CardsDb, c: &hm_core::cards_db::CardData
         construction: db.construction_of(c.dbf_id),
         rune_cost: {
             let r = c.rune_cost.unwrap_or_default();
-            hm_core::types::DeckRunes {
+            hm_contract::types::DeckRunes {
                 blood: r.blood,
                 frost: r.frost,
                 unholy: r.unholy,
@@ -395,7 +395,7 @@ pub(crate) fn hero_dbf_payload(stores: &crate::stores::Stores, klass: &str) -> H
         return hero_dbf_failed(IpcErrorCode::NoClass);
     }
     let cards = stores.cards_db_vm();
-    let unavailable = cards.status != hm_core::types::CardsDbStatus::Ready && cards.count == 0;
+    let unavailable = cards.status != hm_contract::types::CardsDbStatus::Ready && cards.count == 0;
     if unavailable {
         return hero_dbf_failed(IpcErrorCode::CardsUnavailable);
     }
@@ -514,10 +514,10 @@ mod tests {
     use super::{details_payload, hero_dbf_payload};
     use crate::stores::{test_load_cards, test_stores, Stores};
     use hm_contract::ipc::{IpcErrorCode, IpcReply, SearchCardsReply};
-    use hm_core::tracker::card_details::CardRelatedContext;
-    use hm_core::types::{
+    use hm_contract::types::{
         CardDetailVM, CardLiteVM, DynamicRelatedKind, DynamicRelatedVM, MatchSide,
     };
+    use hm_core::tracker::card_details::CardRelatedContext;
     use hm_domain::ipc_validate as validate;
     use serde_json::json;
 
@@ -851,7 +851,8 @@ mod tests {
     /// `err_text`）；没有错误 → 成功 `null`，线上字节与旧版相同。
     #[test]
     fn refresh_reply_carries_the_short_reason_of_a_failed_download() {
-        use hm_core::types::{ErrKind, HostErrorVM, UiText};
+        use hm_contract::presentation::UiText;
+        use hm_contract::types::{ErrKind, HostErrorVM};
         let err = |kind: ErrKind, detail: &str| HostErrorVM {
             kind,
             detail: detail.into(),
@@ -962,7 +963,7 @@ mod tests {
     /// 引擎解析出的对局部分原样进回包：`dynamic` / `assemble` / `dynamicParts` / `querySide` 照搬。
     #[test]
     fn card_detail_carries_the_engine_resolution() {
-        use hm_core::types::{AssembleComponentVM, CardDynamicPartVM};
+        use hm_contract::types::{AssembleComponentVM, CardDynamicPartVM};
         let dir = tempfile::tempdir().expect("临时目录");
         let s = related_stores(dir.path());
         let part = CardDynamicPartVM {
@@ -1033,7 +1034,7 @@ mod tests {
 
     #[test]
     fn exact_hidden_creator_policy_clears_pools_but_keeps_the_card_face() {
-        use hm_core::types::{AssembleComponentVM, CardDynamicPartVM};
+        use hm_contract::types::{AssembleComponentVM, CardDynamicPartVM};
         let dir = tempfile::tempdir().expect("temporary directory");
         let s = related_stores(dir.path());
         let resolved = CardRelatedContext {
