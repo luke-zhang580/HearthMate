@@ -8,7 +8,8 @@
 //! 开局、英雄技能次数（玩家标签 `NUM_TIMES_HERO_POWER_USED_THIS_GAME`）与对手的打出都由 [`PowerLogParser`] 从
 //! 场景行产生（`test_support::scenario`），不手写事件、不直接写会话状态。
 
-use hm_contract::counters::CounterSide;
+use hm_contract::counters::{CounterSide, SpecialCounterId};
+use hm_contract::presentation::UiText;
 use hm_core::cards_db::CardData;
 use hm_core::counters::badges::{counter_badges, BadgeInput, BadgeSettings};
 use hm_core::deckstring::{encode_deckstring, DeckDefinition};
@@ -18,7 +19,6 @@ use hm_core::rules::RuleSet;
 use hm_core::test_support::scenario::{dealt, header, lines};
 use hm_core::test_support::MapCardsDb;
 use hm_core::tracker::Tracker;
-use hm_core::types::{SpecialCounterId, UiText};
 use std::path::PathBuf;
 
 /// 明根捕食花 / 星涌术 / 与任何计数器表都无关的填充牌。

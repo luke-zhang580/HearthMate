@@ -11,7 +11,7 @@
 
 use super::assemble::{offered_half, Half};
 use super::Tracker;
-use crate::types::{DiscoverCardVM, DiscoverVM, MatchSide};
+use hm_contract::types::{DiscoverCardVM, DiscoverVM, MatchSide};
 
 /// How long one capture stays usable without a fresh read.
 const LIVE_ASSEMBLY_TTL_MS: i64 = 1500;

@@ -5,8 +5,8 @@ use indexmap::IndexMap;
 use serde::Deserialize;
 
 use crate::card_id::strip_set_prefix;
-use crate::types::AssembleComponentVM;
-use crate::types::{AffectKind, DynamicRelatedKind};
+use hm_contract::types::AssembleComponentVM;
+use hm_contract::types::{AffectKind, DynamicRelatedKind};
 
 use super::data::RuleLoader;
 #[cfg(any(test, feature = "test-support"))]

@@ -44,7 +44,7 @@
 use super::rules_api::{CounterTable, RulesProvider};
 use crate::card_id::strip_set_prefix;
 use crate::cards_db::CardData;
-use crate::types::OracleKind;
+use hm_contract::types::OracleKind;
 
 use crate::rules::deck_affect::DeckAffectRule;
 use crate::rules::deck_model::SideboardKind;
@@ -254,7 +254,7 @@ mod tests {
     use crate::rules::special_counters::COUNTER_TABLE_NAMES;
     use crate::rules::RuleSet;
     use crate::tracker::rules_api::{CounterTable, RulesProvider, COUNTER_TABLES_ALL};
-    use crate::types::OracleKind;
+    use hm_contract::types::OracleKind;
     use std::path::PathBuf;
 
     fn repo_rules_dir() -> PathBuf {

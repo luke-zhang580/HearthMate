@@ -86,9 +86,10 @@ use crate::events::PowerEvent;
 // 回合口径独立于 Tracker；保留既有公开路径。
 pub use crate::game_turn::{game_round, hand_age_rounds};
 use crate::log::time::LogDayCursor;
-use crate::types::{
-    AppSettings, BgPoolVM, BgVM, BoardVM, CoinPlay, DeckSource, DiscoverCardVM, DiscoverVM,
-    EffectVM, EffectsVM, GameVM, MatchRecord,
+use hm_contract::bg::BgPoolVM;
+use hm_contract::types::{
+    AppSettings, BgVM, BoardVM, CoinPlay, DeckSource, DiscoverCardVM, DiscoverVM, EffectVM,
+    EffectsVM, GameVM, MatchRecord,
 };
 
 use bg_api::{BgCtx, BgOps, BgReadCtx, NoBg};
@@ -236,7 +237,7 @@ pub trait ArchetypeDb: Send + Sync {
         &self,
         klass: Option<&str>,
         played: &[String],
-    ) -> Option<crate::types::MatchOppArchetype> {
+    ) -> Option<hm_contract::types::MatchOppArchetype> {
         let _ = (klass, played);
         None
     }
@@ -1082,7 +1083,7 @@ impl Tracker {
             self.bg.bg_mode = true;
         }
         // 乱斗常为随机/预设卡组：本局没有新的排队事件时不得沿用上一局的 lastQueued。
-        if crate::game_type::GameType::TavernBrawl.is(game_type) && !self.synthesized_bind {
+        if hm_contract::game_type::GameType::TavernBrawl.is(game_type) && !self.synthesized_bind {
             self.drop_stale_brawl_deck();
         }
     }
@@ -1093,7 +1094,7 @@ impl Tracker {
         // TEAM_ID 可能晚于首攻冻结盘；补齐关系后立即重建四盘输入。
         if previous != Some(team_id)
             && self.bg.bg_board_frozen
-            && crate::game_type::is_battlegrounds_duo(self.cs.meta.game_type.as_deref())
+            && hm_contract::game_type::is_battlegrounds_duo(self.cs.meta.game_type.as_deref())
         {
             self.with_bg_ctx(|ops, ctx| ops.complete_frozen_duo_team_boards(ctx));
         }
@@ -1675,7 +1676,7 @@ impl Tracker {
             .as_deref()
             .and_then(|id| self.cards.get_by_alias(id));
         let arena_gate = self.arena_discover_ids.is_some()
-            && crate::game_type::is_arena_type(self.cs.meta.game_type.as_deref());
+            && hm_contract::game_type::is_arena_type(self.cs.meta.game_type.as_deref());
         Some(DiscoverVM {
             source_name: d
                 .source_card_id
@@ -1717,13 +1718,13 @@ impl Tracker {
             }
             let player_effect = matches!(
                 e.kind,
-                crate::types::EffectKind::Permanent
-                    | crate::types::EffectKind::Conditional
-                    | crate::types::EffectKind::Temporary
+                hm_contract::types::EffectKind::Permanent
+                    | hm_contract::types::EffectKind::Conditional
+                    | hm_contract::types::EffectKind::Temporary
             )
             .then(|| self.rules.player_effect_of(&e.card_id))
             .flatten();
-            if (player_effect.is_some() || e.kind == crate::types::EffectKind::Objective)
+            if (player_effect.is_some() || e.kind == hm_contract::types::EffectKind::Objective)
                 && self.cs.my_player_id <= 0
             {
                 continue;
@@ -1735,7 +1736,7 @@ impl Tracker {
                 rule.mode == PlayerEffectMode::Temporary
                     && rule.target == PlayerEffectTarget::Controller
             }) && self.cs.effects.values().any(|source| {
-                source.kind == crate::types::EffectKind::Objective
+                source.kind == hm_contract::types::EffectKind::Objective
                     && source.controller == e.controller
                     && self.same_card(&source.card_id, display_id)
             }) {
@@ -1771,13 +1772,13 @@ impl Tracker {
                 }
             }
             // A quest's progress means nothing until its goal has been read.
-            if e.kind == crate::types::EffectKind::Quest {
+            if e.kind == hm_contract::types::EffectKind::Quest {
                 if let (Some(progress), Some(total)) = (e.progress, e.total.filter(|t| *t > 0)) {
                     vm.progress = Some(progress);
                     vm.total = Some(total);
                 }
             }
-            if e.kind == crate::types::EffectKind::Objective {
+            if e.kind == hm_contract::types::EffectKind::Objective {
                 vm.progress = e.progress;
                 vm.total = e.total;
             }
@@ -1785,12 +1786,12 @@ impl Tracker {
             let durability = e
                 .durability
                 .filter(|_| !self.cs.effect_damage_unlisted.contains(&e.entity_id));
-            if e.kind == crate::types::EffectKind::Weapon {
+            if e.kind == hm_contract::types::EffectKind::Weapon {
                 vm.durability = durability;
                 vm.damage = e.damage;
                 vm.atk = self.cs.weapon_atk.get(&e.entity_id).copied().or(e.atk);
             }
-            if e.kind == crate::types::EffectKind::Location {
+            if e.kind == hm_contract::types::EffectKind::Location {
                 vm.cooldown = e.cooldown;
                 vm.uses = durability.map(|n| (n - e.damage.unwrap_or(0)).max(0));
             }
@@ -1853,9 +1854,9 @@ impl Tracker {
         controller: i64,
         card_id: &str,
         rule: crate::rules::deck_affect::EffectProgressRule,
-    ) -> Option<crate::types::UiText> {
+    ) -> Option<hm_contract::presentation::UiText> {
         use crate::rules::deck_affect::ScriptDataTag;
-        use crate::types::UiText;
+        use hm_contract::presentation::UiText;
         if rule.total.is_some_and(|total| total <= 0) {
             return None;
         }
@@ -1902,9 +1903,10 @@ impl Tracker {
         &self,
         controller: i64,
         card_id: &str,
-    ) -> Option<Vec<crate::types::UiText>> {
+    ) -> Option<Vec<hm_contract::presentation::UiText>> {
         use crate::rules::deck_affect::PlayerEffectMode;
-        use crate::types::{EffectKind, UiText};
+        use hm_contract::presentation::UiText;
+        use hm_contract::types::EffectKind;
         // HearthDb SpellSchool 1..7; missing/unrecognized tags remain unknown.
         const KEYS: [&str; 7] = [
             "school.ARCANE",
@@ -2044,7 +2046,7 @@ mod tests {
     use crate::events::PowerEvent;
     use crate::log::power::PowerLogParser;
     use crate::test_support::scenario::{self, card, effect_parser, empty, header, power, ready};
-    use crate::types::EffectKind;
+    use hm_contract::types::EffectKind;
 
     fn effect_rules() -> crate::rules::RuleSet {
         fn temporary(card_id: &str) -> serde_json::Value {
@@ -2101,7 +2103,7 @@ mod tests {
     /// (owner's side, other side).
     fn effect_rows(t: &Tracker, owner: i64) -> (Rows, Rows) {
         let vm = t.effects_vm().unwrap_or_default();
-        let rows = |list: Vec<crate::types::EffectVM>| -> Rows {
+        let rows = |list: Vec<hm_contract::types::EffectVM>| -> Rows {
             list.into_iter().map(|e| (e.kind, e.card_id)).collect()
         };
         if owner == 1 {

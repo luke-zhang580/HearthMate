@@ -11,11 +11,10 @@ pub use hm_contract::opp_panel::*;
 use serde_json::Value;
 
 use crate::deck_panel::{sort_alerts, IngestAlertFlags, PanelAlertVM};
-use crate::game_type::is_arena_type;
-use crate::types::{
-    CloudArchetypeStat, GameVM, OppArchetypeVM, OppVM, SecretVM, StatusTone, UiText,
-};
+use hm_contract::game_type::is_arena_type;
 use hm_contract::jsfmt::{is_js_space, js_to_fixed};
+use hm_contract::presentation::{StatusTone, UiText};
+use hm_contract::types::{CloudArchetypeStat, GameVM, OppArchetypeVM, OppVM, SecretVM};
 
 /* ─────────────────────────── 原型 → 云端环境胜率 ─────────────────────────── */
 
@@ -458,7 +457,7 @@ fn len_i64(n: usize) -> i64 {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::types::{
+    use hm_contract::types::{
         CardLiteVM, OppGuessCardVM, OppHandCardVM, OppHandOrigin, OppHistoryVM, SecretCardVM,
     };
     use serde_json::json;
@@ -920,9 +919,9 @@ mod tests {
             pending_overflow: Some(true),
             ..GameVM::default()
         };
-        let hs = crate::types::HsVM {
+        let hs = hm_contract::types::HsVM {
             log_ingest_error: Some("boom".to_string()),
-            ..crate::types::HsVM::default()
+            ..hm_contract::types::HsVM::default()
         };
         assert_eq!(IngestAlertFlags::of(&live, &hs), all);
     }

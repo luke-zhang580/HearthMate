@@ -3,6 +3,7 @@
 //! 经 `TAG_SCRIPT_DATA_NUM_1` 反查被吃 / 被杀实体的卡号。解析器已转发 `ATTACHED` 与 `NUM_1`，
 //! 本文件只测消费侧；全部事件由场景行经解析器产生。
 
+use hm_contract::types::{DynamicRelatedKind, MatchSide};
 use hm_core::cards_db::CardData;
 use hm_core::events::PowerEvent;
 use hm_core::log::power::PowerLogParser;
@@ -10,7 +11,6 @@ use hm_core::rules::RuleSet;
 use hm_core::test_support::scenario::{dealt, header, lines};
 use hm_core::test_support::MapCardsDb;
 use hm_core::tracker::Tracker;
-use hm_core::types::{DynamicRelatedKind, MatchSide};
 use std::path::PathBuf;
 
 fn card(id: &str, dbf_id: i64, card_type: &str) -> CardData {

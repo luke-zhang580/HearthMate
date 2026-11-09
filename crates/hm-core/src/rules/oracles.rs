@@ -23,7 +23,7 @@
 use indexmap::{IndexMap, IndexSet};
 
 // `ORACLE_KINDS` 与 `OracleKind::{as_str, from_key}` 随类型在 hm-contract（孤儿规则），这里重导出、旧路径不变
-pub use crate::types::{OracleKind, ORACLE_KINDS};
+pub use hm_contract::types::{OracleKind, ORACLE_KINDS};
 
 use crate::card_id::strip_set_prefix;
 

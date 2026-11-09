@@ -6,7 +6,7 @@ use indexmap::IndexMap;
 
 use crate::cards_db::{CardData, CardsDb};
 use crate::collate::compare_card_name;
-use crate::types::{
+use hm_contract::types::{
     BoardMinionVM, BoardVM, GraveCardVM, GraveKind, GravePoolBadgeVM, GravePoolCardVM,
     GravePoolsVM, GraveVM,
 };
@@ -260,7 +260,7 @@ pub fn board_vm_from(
     my_player_id: i64,
     cards: &dyn CardsDb,
     combat_of: impl Fn(i64) -> BoardCombatSnap,
-    keywords_of: impl Fn(i64) -> Option<Vec<crate::types::UiText>>,
+    keywords_of: impl Fn(i64) -> Option<Vec<hm_contract::presentation::UiText>>,
     decorate: impl Fn(i64, &mut BoardMinionVM),
 ) -> Option<BoardVM> {
     if bg_mode || minions_in_play.is_empty() {
@@ -323,7 +323,7 @@ mod tests {
     use crate::test_support::MapCardsDb;
     use crate::tracker::model::GraveEntry;
     use crate::tracker::session::HeroVitals;
-    use crate::types::GraveKind;
+    use hm_contract::types::GraveKind;
 
     fn minion(id: &str, name: &str, cost: i64, mechanics: &[&str], races: &[&str]) -> CardData {
         CardData {

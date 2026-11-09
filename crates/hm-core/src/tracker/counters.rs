@@ -8,8 +8,9 @@ use indexmap::IndexMap;
 use crate::cards_db::{matches_minion_race, CardData, CardsDb, MechanicFacts};
 use crate::counters::badges::UnreachableCounter;
 use crate::counters::counter_side_available;
-use crate::types::{CountersVM, SpecialCounterId, SPECIAL_COUNTER_IDS};
+use hm_contract::counters::{SpecialCounterId, SPECIAL_COUNTER_IDS};
 use hm_contract::ipc::CounterSide;
+use hm_contract::types::CountersVM;
 
 use super::model::schools_to_list;
 use super::rules_api::CounterTable as T;
@@ -92,7 +93,7 @@ fn non_zero(n: i64) -> Option<i64> {
 fn count_discarded(grave: &IndexMap<String, super::model::GraveEntry>) -> i64 {
     grave
         .values()
-        .filter(|g| g.kind == crate::types::GraveKind::Discarded)
+        .filter(|g| g.kind == hm_contract::types::GraveKind::Discarded)
         .fold(0_i64, |sum, g| sum.saturating_add(g.count))
 }
 
@@ -999,11 +1000,11 @@ impl Tracker {
             // 历史有缺口就不出
             my_target_spells: cs
                 .play_timeline
-                .character_casts(crate::types::MatchSide::Me)
+                .character_casts(hm_contract::types::MatchSide::Me)
                 .and_then(non_zero),
             opp_target_spells: cs
                 .play_timeline
-                .character_casts(crate::types::MatchSide::Opp)
+                .character_casts(hm_contract::types::MatchSide::Opp)
                 .and_then(non_zero),
             my_healed: non_zero(my_of(&cs.amount_healed)),
             opp_healed: non_zero(opp_of(&cs.amount_healed)),
@@ -1225,7 +1226,7 @@ impl Tracker {
     /// 本局模式确定得了的卡池；确定不了（或不该裁剪）的模式回 `None`。与奥秘 / 生成池的 `card_pool_format` 分开判：
     /// 那边把练习 / 冒险带 `FT_STANDARD` 的局也归标准、未识别归狂野，这里只认真实的构筑 PvP 与竞技场。
     fn counter_card_pool(&self) -> Option<CounterCardPool> {
-        use crate::game_type::{is_arena_type, FormatType, GameType};
+        use hm_contract::game_type::{is_arena_type, FormatType, GameType};
         let game_type = self.cs.meta.game_type.as_deref();
         if is_arena_type(game_type) {
             return Some(CounterCardPool::Arena);
@@ -1505,11 +1506,11 @@ impl Tracker {
                 .filter(|id| !self.once_per_game_used(side, id))
                 .collect()
         };
-        let my_ids = unused(&my_cards, crate::types::MatchSide::Me);
-        let opp_ids = unused(&opp_cards, crate::types::MatchSide::Opp);
+        let my_ids = unused(&my_cards, hm_contract::types::MatchSide::Me);
+        let opp_ids = unused(&opp_cards, hm_contract::types::MatchSide::Opp);
         // 五枚通用对局量的对手侧只认对手亮出过的牌（见 `opp_revealed_cards`）
         let opp_revealed = self.opp_revealed_cards();
-        let opp_revealed_ids = unused(&opp_revealed, crate::types::MatchSide::Opp);
+        let opp_revealed_ids = unused(&opp_revealed, hm_contract::types::MatchSide::Opp);
         // 这些协同字段显式保留 false，以维持线上形状；不能用 then_some(true) 将它们省略。
         let touches = |ids: &[String], table: T| -> Option<bool> {
             let refs: Vec<&str> = ids.iter().map(String::as_str).collect();
@@ -2043,7 +2044,7 @@ mod tests {
     #[test]
     fn spells_on_characters_count_sealed_character_targets() {
         use crate::events::{PlayTarget, PlayTargetObservation};
-        use crate::types::{MatchSide, MatchTimelinePlay};
+        use hm_contract::types::{MatchSide, MatchTimelinePlay};
         let mut timeline = crate::tracker::model::PlayTimeline::default();
         let mut cast = |side: MatchSide, target: PlayTarget, countered: Option<bool>| {
             let observation = PlayTargetObservation::pending(target);
@@ -2085,7 +2086,7 @@ mod tests {
     #[test]
     fn spells_on_characters_survive_eviction_and_hide_after_gaps() {
         use crate::events::{PlayTarget, PlayTargetObservation};
-        use crate::types::{MatchSide, MatchTimelinePlay};
+        use hm_contract::types::{MatchSide, MatchTimelinePlay};
         let minion = PlayTarget::Character {
             controller: 2,
             minion: true,
@@ -2214,7 +2215,7 @@ mod tests {
     /// 协同位缺省。负数、非空列表、任何一个有值的协同位（不论真假）都不算空。
     #[test]
     fn all_zero_means_zero_counts_empty_lists_and_absent_flags() {
-        use crate::types::{CountersVM, SpellSchoolCountVM};
+        use hm_contract::types::{CountersVM, SpellSchoolCountVM};
         let zero = CountersVM::default();
         assert!(counters_all_zero(&zero));
         let empty = [
@@ -2298,7 +2299,7 @@ mod tests {
     fn lost_and_badges(log: &str, chunk: usize) -> ((bool, bool), (bool, bool)) {
         use crate::counters::badges::{counter_badges, BadgeInput, BadgeSettings};
         use crate::test_support::scenario::{card, header, power, ready};
-        use crate::types::{CounterSideModes, CounterVis, SpecialCounterId};
+        use hm_contract::counters::{CounterSideModes, CounterVis, SpecialCounterId};
         use hm_contract::ipc::CounterSide;
 
         let cards = crate::test_support::MapCardsDb::from_cards([card("FB", 1, "SPELL")]);
@@ -2379,7 +2380,7 @@ mod tests {
     #[test]
     fn mode_gate_exempts_generic_class_and_tableless_counters_only() {
         use crate::tracker::rules_api::COUNTER_TABLES_ALL;
-        use crate::types::{SpecialCounterId as C, SPECIAL_COUNTER_IDS};
+        use hm_contract::counters::{SpecialCounterId as C, SPECIAL_COUNTER_IDS};
         let exempt = [
             C::Fatigue,
             C::Died,

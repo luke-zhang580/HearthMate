@@ -37,7 +37,8 @@ use super::bg_api::{BgCtx, BgOps as TrackerBgOps, BgReadCtx};
 use super::session::ConstructedSession;
 use crate::cards_db::CardsDb;
 use crate::events::PowerEvent;
-use crate::types::{BgBoardCardVM, BgPoolVM, BgVM};
+use hm_contract::bg::{BgBoardCardVM, BgPoolVM};
+use hm_contract::types::BgVM;
 
 use crate::bg::ops::{is_bg_teammate_of, BgContext, BgOps};
 use crate::bg::session::BgSession;

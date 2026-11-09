@@ -5,7 +5,7 @@
 
 use super::*;
 use crate::bg::ops::BgOps;
-use crate::types::{
+use hm_contract::bg::{
     BgBoardCardVM, BgDuoBoardVM, BgDuoBoardsVM, BgHeroPickVM, BgOppMmrVM, BgPoolMinionVM,
     BgPoolTierVM,
 };
@@ -1359,7 +1359,8 @@ fn session_metrics_are_template_rows() {
 /// 追赶丢事件只在局内算，日志摄入错误是空串不算。
 #[test]
 fn bg_alert_line_carries_the_three_ingest_alerts() {
-    use crate::types::{GameVM, HsVM, StatusTone};
+    use hm_contract::presentation::StatusTone;
+    use hm_contract::types::{GameVM, HsVM};
 
     let game = GameVM {
         in_game: true,

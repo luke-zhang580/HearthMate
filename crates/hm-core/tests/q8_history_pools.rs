@@ -2,6 +2,7 @@
 //! 解析器已发 `HAS_BEEN_REBORN` / `IS_NIGHTMARE_BONUS` / `TAG_SCRIPT_DATA_NUM_6` /
 //! `LAUNCHPAD` / `PARENT_CARD`；本文件只测消费侧。动物伙伴三张随 Q17 第 5b 批。
 
+use hm_contract::types::{DynamicRelatedKind, MatchSide};
 use hm_core::cards_db::CardData;
 use hm_core::events::PowerEvent;
 use hm_core::log::power::PowerLogParser;
@@ -9,7 +10,6 @@ use hm_core::rules::RuleSet;
 use hm_core::test_support::scenario::{effect_parser, lines};
 use hm_core::test_support::MapCardsDb;
 use hm_core::tracker::Tracker;
-use hm_core::types::{DynamicRelatedKind, MatchSide};
 use std::path::PathBuf;
 
 fn card(id: &str, dbf_id: i64, card_type: &str) -> CardData {

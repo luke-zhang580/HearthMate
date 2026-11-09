@@ -23,7 +23,8 @@
 
 use crate::cards_db::CardsDb;
 use crate::events::PowerEvent;
-use crate::types::{BgBoardCardVM, BgPoolVM, BgVM};
+use hm_contract::bg::{BgBoardCardVM, BgPoolVM};
+use hm_contract::types::BgVM;
 
 use super::session::{BgSession, ConstructedSession};
 

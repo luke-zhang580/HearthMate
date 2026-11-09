@@ -15,7 +15,7 @@ use std::path::Path;
 
 use hm_contract::arena_draft::*;
 use hm_contract::match_views::*;
-use hm_core::types::*;
+use hm_contract::types::*;
 use serde_json::Value;
 
 mod contract_sample;

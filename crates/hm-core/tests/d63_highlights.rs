@@ -5,6 +5,9 @@
 //! `ranked_header` 开局（解析器自己从名字行认出本地玩家 1），场景行建手牌 / 牌库 / 场上实体，卡组码导入给牌库模型。
 //! 只亮确定的：只看我方；手牌只算身份已知的实体；卡组模型不可靠时不亮牌库；补充事实未知的候选不收。
 
+use hm_contract::types::{
+    CardQueryContext, DynamicRelatedKind, HighlightTargetZone, HighlightVM, MatchSide,
+};
 use hm_core::cards_db::CardData;
 use hm_core::deckstring::DeckDefinition;
 use hm_core::log::power::PowerLogParser;
@@ -12,9 +15,6 @@ use hm_core::rules::RuleSet;
 use hm_core::test_support::scenario::{dealt, lines, ranked_header};
 use hm_core::test_support::MapCardsDb;
 use hm_core::tracker::Tracker;
-use hm_core::types::{
-    CardQueryContext, DynamicRelatedKind, HighlightTargetZone, HighlightVM, MatchSide,
-};
 use std::path::PathBuf;
 
 /* ───────────────────────────── 夹具 ───────────────────────────── */

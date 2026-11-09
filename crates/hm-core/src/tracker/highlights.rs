@@ -4,7 +4,7 @@ use indexmap::{IndexMap, IndexSet};
 
 use crate::cards_db::CardData;
 use crate::rules::highlights::{highlight_filter_matches, HighlightRule, HighlightZone};
-use crate::types::{HighlightTargetVM, HighlightTargetZone, HighlightVM, MatchSide};
+use hm_contract::types::{HighlightTargetVM, HighlightTargetZone, HighlightVM, MatchSide};
 
 use super::related::sort_gen_pool;
 use super::Tracker;

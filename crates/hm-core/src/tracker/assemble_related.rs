@@ -1,7 +1,7 @@
 //! Resolve the two reviewed halves independently. Unknown definitions never borrow printed pools.
 
 use crate::rules::assemble::AssembleRelation;
-use crate::types::{CardDynamicPartVM, CardQueryContext};
+use hm_contract::types::{CardDynamicPartVM, CardQueryContext};
 
 use super::assemble::Half;
 use super::{card_details::CardRelatedContext, Tracker};

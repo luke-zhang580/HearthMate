@@ -392,11 +392,11 @@ mod tests {
     fn pool_query_reads_every_suffix() {
         let (id, branch, half, ctx) = scenario::pool_query("^X@deck/2#7");
         assert_eq!((id, branch, half), ("X", Some("deck"), Some(2)));
-        assert_eq!(ctx.side, crate::types::MatchSide::Opp);
+        assert_eq!(ctx.side, hm_contract::types::MatchSide::Opp);
         assert_eq!(ctx.entity_id, Some(7));
         let (id, branch, half, ctx) = scenario::pool_query("X");
         assert_eq!((id, branch, half, ctx.entity_id), ("X", None, None, None));
-        assert_eq!(ctx.side, crate::types::MatchSide::Me);
+        assert_eq!(ctx.side, hm_contract::types::MatchSide::Me);
     }
 
     #[test]
@@ -519,10 +519,10 @@ Player EntityID=3 PlayerID=2 GameAccountId=[hi=1 lo=3]
     }
 
     pub fn ctx(
-        side: crate::types::MatchSide,
+        side: hm_contract::types::MatchSide,
         entity_id: Option<i64>,
-    ) -> crate::types::CardQueryContext {
-        crate::types::CardQueryContext {
+    ) -> hm_contract::types::CardQueryContext {
+        hm_contract::types::CardQueryContext {
             side,
             entity_id,
             match_started_at: 36000000,
@@ -711,12 +711,12 @@ Player EntityID=3 PlayerID=2 GameAccountId=[hi=1 lo=3]
         &str,
         Option<&str>,
         Option<u8>,
-        crate::types::CardQueryContext,
+        hm_contract::types::CardQueryContext,
     ) {
         let side = if raw.starts_with('^') {
-            crate::types::MatchSide::Opp
+            hm_contract::types::MatchSide::Opp
         } else {
-            crate::types::MatchSide::Me
+            hm_contract::types::MatchSide::Me
         };
         let query = raw.trim_start_matches('^');
         let (query, eid) = query
@@ -759,7 +759,7 @@ Player EntityID=3 PlayerID=2 GameAccountId=[hi=1 lo=3]
         }
     }
 
-    pub fn pool_cards(t: &Tracker, query: &str) -> Option<Vec<crate::types::CardLiteVM>> {
+    pub fn pool_cards(t: &Tracker, query: &str) -> Option<Vec<hm_contract::types::CardLiteVM>> {
         let (query, branch, half, context) = pool_query(query);
         let detail = t.card_related_context(query, Some(&context));
         let data = if let Some(half) = half {

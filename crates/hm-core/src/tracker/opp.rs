@@ -10,7 +10,7 @@ use crate::markers::{
     possible_pool_worth_showing, PossibleCardInput,
 };
 use crate::rules::gen_pool::GenPoolFilter;
-use crate::types::{
+use hm_contract::types::{
     CardVM, OppArchetypeVM, OppCardVM, OppGuessCardVM, OppHandCardVM, OppSummonedVM, OppVM,
     PossibleCardVM,
 };
@@ -78,7 +78,7 @@ impl Tracker {
             .cs
             .opp_hand
             .values()
-            .filter(|rec| rec.origin == crate::types::OppHandOrigin::Drawn)
+            .filter(|rec| rec.origin == hm_contract::types::OppHandOrigin::Drawn)
             .filter_map(|rec| rec.card_id.clone())
             .collect();
         let mut debits: Vec<(String, i64)> = Vec::new();
@@ -381,7 +381,7 @@ impl Tracker {
 
         let klass = self.class_of_player(self.resolve_opp_pid(None));
         let lang = self.settings.lang.short();
-        let names_apply = crate::game_type::archetype_names_apply(
+        let names_apply = hm_contract::game_type::archetype_names_apply(
             self.cs.meta.game_type.as_deref(),
             self.cs.meta.format_type.as_deref(),
         );
@@ -487,7 +487,7 @@ impl Tracker {
                 .opp_hand
                 .values()
                 .filter(|c| {
-                    c.origin != crate::types::OppHandOrigin::Created
+                    c.origin != hm_contract::types::OppHandOrigin::Created
                         && c.creator_card_id.is_none()
                         && !self.cs.history.opp_deck_generated.contains(&c.entity_id)
                 })
@@ -878,7 +878,7 @@ mod possible_pool_tests {
     use crate::rules::gen_pool::GenPoolFilter;
     use crate::test_support::MapCardsDb;
     use crate::tracker::Tracker;
-    use crate::types::OppHandOrigin;
+    use hm_contract::types::OppHandOrigin;
 
     const TOKENS: i64 = 30;
 
@@ -1004,7 +1004,7 @@ mod snapshot_keyword_tests {
     use crate::test_support::scenario::{card, header, power, ready};
     use crate::test_support::MapCardsDb;
     use crate::tracker::Tracker;
-    use crate::types::{MatchSide, TrackedMechanic};
+    use hm_contract::types::{MatchSide, TrackedMechanic};
 
     /// 逐行与整批两种喂法。
     const BOTH: [usize; 2] = [1, usize::MAX];

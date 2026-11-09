@@ -2,7 +2,7 @@
 //! （贪婪的邪能钓鱼者 `CATA_529`）读学派施放计数、雷弗拉尔（`EDR_526`）读本局打出记录。每族一条「本侧有该卡 → 计数随事件
 //! 增长、徽章自动显示」，一条「没有 → 值照记但不显示」。区移动一律由解析器从场景行产生（`test_support::scenario`）。
 
-use hm_contract::counters::CounterSide;
+use hm_contract::counters::{CounterSide, SpecialCounterId};
 use hm_core::cards_db::CardData;
 use hm_core::counters::badges::{counter_badges, BadgeInput, BadgeSettings};
 use hm_core::log::power::PowerLogParser;
@@ -10,7 +10,6 @@ use hm_core::rules::RuleSet;
 use hm_core::test_support::scenario;
 use hm_core::test_support::MapCardsDb;
 use hm_core::tracker::Tracker;
-use hm_core::types::SpecialCounterId;
 use std::path::PathBuf;
 
 const DUKE: i64 = 493;

@@ -6,7 +6,7 @@
 //! `rust/00` §0 第 1 条：不移植 `bgSim*` / `bgBestPos` / `bgManualSim`
 //! / `bgSimSanitize` / `bgSimPro.worker`，也不嵌入 JavaScript 运行时。因此：
 //!
-//! - [`types::BgVM`](crate::types::BgVM) **没有** `sim*` 字段：`showBgSim` 设置、`simulate-bg-battle` 命令
+//! - [`hm_contract::types::BgVM`](hm_contract::types::BgVM) **没有** `sim*` 字段：`showBgSim` 设置、`simulate-bg-battle` 命令
 //!   与悬浮层「暂不支持」占位行也随模拟一并删除
 //!   （此前是恒缺省的结果字段加恒为 `"unsupported"` 的 `simUnsupportedReason`）。
 //!

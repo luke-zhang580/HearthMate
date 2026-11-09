@@ -4,6 +4,7 @@
 //! （不认阿扎莉娜 / 不记永久效果 / 不拍快照 / 不给古神 4 项 / 不点亮协同），与其它规则表的
 //! 降级口径一致。区移动一律经 [`PowerLogParser`] 产生。
 
+use hm_contract::types::EffectKind;
 use hm_core::cards_db::CardData;
 use hm_core::events::PowerEvent;
 use hm_core::log::power::PowerLogParser;
@@ -12,7 +13,6 @@ use hm_core::test_support::scenario::{self, dealt, header};
 use hm_core::test_support::MapCardsDb;
 use hm_core::tracker::rules_api::NoRules;
 use hm_core::tracker::Tracker;
-use hm_core::types::EffectKind;
 
 fn card(id: &str, dbf_id: i64, card_type: &str) -> CardData {
     CardData {

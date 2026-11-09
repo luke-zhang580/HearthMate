@@ -11,6 +11,7 @@
 //!
 //! 三条缺口路径都走解析器的真实产出（场景行 → [`PowerLogParser`] → [`Tracker`]，写法同 `r12_history_gap_badges.rs`）。
 
+use hm_contract::types::{GraveCardVM, GraveKind, GraveVM};
 use hm_core::cards_db::CardData;
 use hm_core::counters::badges::HistoryGap;
 use hm_core::events::PowerEvent;
@@ -19,7 +20,6 @@ use hm_core::rules::RuleSet;
 use hm_core::test_support::scenario::{self, dealt, header};
 use hm_core::test_support::MapCardsDb;
 use hm_core::tracker::Tracker;
-use hm_core::types::{GraveCardVM, GraveKind, GraveVM};
 use std::path::PathBuf;
 
 /* ─────────────── 替身 ─────────────── */

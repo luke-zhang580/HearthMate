@@ -25,8 +25,7 @@
 //!   形状）与代理地址形状的共享测试向量，宿主入口校验与界面即时校验调同一份。
 //! - [`game_type`]：对局类型 / 赛制字面量与判定谓词，宿主与 `hm-ui` 战绩页调同一份。
 //!
-//! `hm-core` 只剩 [`types`] 的全量重导出（`hm_core::types::X` 照旧可用）与 [`game_type`] 的模块重导出（宿主照旧经
-//! `hm_core::game_type` 调），其余模块宿主直接从本 crate 引。
+//! 宿主与渲染层直接从本 crate 的契约定义模块引入类型与对局判定。
 //! 契约的翻译口径（camelCase、`Option` + `skip_serializing_if`、字面量枚举 rename、`IndexMap` 保序）
 //! 见 [`types`] 模块头。
 
@@ -124,9 +123,9 @@ pub mod card_id;
 /// （hm-ui 设置页、悬浮层）调同一份。
 pub mod settings_guard;
 
-/// 对局类型 / 赛制字面量与判定谓词（`GameType` / `FormatType`、「是不是战棋 / 竞技场」）：纯函数、无 IO；宿主经
-/// `hm_core::game_type` 重导出，`hm-ui` 战绩页直接调同一份。
+/// 对局类型 / 赛制字面量与判定谓词（`GameType` / `FormatType`、「是不是战棋 / 竞技场」）：纯函数、无 IO；宿主与
+/// `hm-ui` 战绩页直接调同一份。
 pub mod game_type;
 
-/// 手动代理地址判定 `ProxyMode::manual_url_valid`（设置页即时校验与宿主清洗共用，hm-data 经 `hm_core::types` 调）。
+/// 手动代理地址判定 `ProxyMode::manual_url_valid`（设置页即时校验与宿主清洗共用，hm-data 直接从本 crate 引入类型）。
 mod proxy_url;

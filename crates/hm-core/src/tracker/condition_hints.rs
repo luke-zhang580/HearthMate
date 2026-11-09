@@ -21,7 +21,8 @@
 use crate::card_id::strip_set_prefix;
 use crate::cards_db::CardData;
 use crate::rules::pools::HandCondition;
-use crate::types::{DynamicRelatedKind, DynamicRelatedVM, MatchSide, UiText};
+use hm_contract::presentation::UiText;
+use hm_contract::types::{DynamicRelatedKind, DynamicRelatedVM, MatchSide};
 
 use super::related::{last_played_turn_of, sort_gen_pool};
 use super::Tracker;

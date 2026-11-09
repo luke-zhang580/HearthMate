@@ -3,16 +3,14 @@
 //! 这些用例使用合成日志行，经 [`PowerLogParser`] 检查事件形态后送入 [`Tracker`]，
 //! 包括 Turn{N, 0} 等解析产出；不将合成日志覆盖等同真实客户端重连验收。
 
+use hm_contract::bg::{BgHpCurvePointVM, BgOfferKind, MatchBgOfferPick};
+use hm_contract::types::{DeckKnownCardVM, DeckPosition, DeckPositionNamed, GraveKind};
 use hm_core::cards_db::CardData;
 use hm_core::events::PowerEvent;
 use hm_core::log::power::PowerLogParser;
 use hm_core::test_support::scenario::{self, dealt, header};
 use hm_core::test_support::{MapCardsDb, SecretPoolRule};
 use hm_core::tracker::Tracker;
-use hm_core::types::{
-    BgHpCurvePointVM, BgOfferKind, DeckKnownCardVM, DeckPosition, DeckPositionNamed, GraveKind,
-    MatchBgOfferPick,
-};
 
 /* ─────────────── 替身 ─────────────── */
 
@@ -24,12 +22,12 @@ struct TriggerRules(hm_core::tracker::rules_api::NoRules);
 
 mod trigger_rules {
     use super::{TriggerRules, END_TURN_SECRET};
+    use hm_contract::types::OracleKind;
     use hm_core::cards_db::CardData;
     use hm_core::rules::pools::PoolKind;
     use hm_core::rules::secrets::{SecretTrigger, SecretTriggerCtx, SecretTriggerInfo};
     use hm_core::rules::special_counters::PlayerCounterTagKind;
     use hm_core::tracker::rules_api::{CounterTable, RulesProvider};
-    use hm_core::types::OracleKind;
 
     impl RulesProvider for TriggerRules {
         fn oracle_base_id(&self, c: &str) -> String {

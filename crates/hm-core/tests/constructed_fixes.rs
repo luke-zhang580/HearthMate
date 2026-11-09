@@ -3,13 +3,13 @@
 //! 每条先按旧行为写成红测，再修到绿。区移动经 [`PowerLogParser`] 产生后喂 [`Tracker`]，
 //! 其它事件（换控 / 揭示 / 回合）仍可直接构造；断言会话字段或 VM，出问题时能直接指到分支。
 
+use hm_contract::types::OppHandOrigin;
 use hm_core::cards_db::CardData;
 use hm_core::events::PowerEvent;
 use hm_core::log::power::PowerLogParser;
 use hm_core::test_support::scenario::{self, dealt, header};
 use hm_core::test_support::{MapCardsDb, SecretPoolRule};
 use hm_core::tracker::Tracker;
-use hm_core::types::OppHandOrigin;
 
 fn card(id: &str, dbf_id: i64, card_type: &str) -> CardData {
     CardData {
@@ -486,12 +486,12 @@ struct SpellRules(hm_core::tracker::rules_api::NoRules);
 
 mod spell_rules {
     use super::SpellRules;
+    use hm_contract::types::OracleKind;
     use hm_core::cards_db::CardData;
     use hm_core::rules::pools::PoolKind;
     use hm_core::rules::secrets::{SecretTrigger, SecretTriggerCtx, SecretTriggerInfo};
     use hm_core::rules::special_counters::PlayerCounterTagKind;
     use hm_core::tracker::rules_api::{CounterTable, RulesProvider};
-    use hm_core::types::OracleKind;
 
     impl RulesProvider for SpellRules {
         fn oracle_base_id(&self, c: &str) -> String {
@@ -610,7 +610,7 @@ fn ir2_i2_06_opening_coin_in_hand_is_marked_gained() {
 /// 已知的公开附魔实体驱动永久效果，不从战吼是否打出猜条件；沿用区域/揭示/重连事件验证生命周期。
 #[test]
 fn permanent_player_effects_follow_live_enchantments() {
-    use hm_core::types::EffectKind;
+    use hm_contract::types::EffectKind;
     let rules = hm_core::rules::RuleSet::load(
         &std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("../../data/rules"),
     );

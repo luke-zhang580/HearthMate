@@ -3,7 +3,7 @@
 //! 大于 1 是来源卡 dbf；负数是日志里的非法值，按「拿不准」处理。
 
 use crate::card_id::strip_set_prefix;
-use crate::types::AssembleComponentVM;
+use hm_contract::types::AssembleComponentVM;
 
 use super::Tracker;
 

@@ -27,7 +27,7 @@ use std::collections::VecDeque;
 use indexmap::{IndexMap, IndexSet};
 
 use crate::events::{DiscoverChoice, PlayResolution, PlayTargetObservation};
-use crate::types::{DeckKnownSource, DeckPosition, GameVM, OppHandOrigin};
+use hm_contract::types::{DeckKnownSource, DeckPosition, GameVM, OppHandOrigin};
 
 use super::model::{DeckIndex, EffectEntry, GraveEntry, PlayTimeline};
 
@@ -450,7 +450,7 @@ pub struct SessionHistory {
     pub opp_deck: DeckIndex,
     pub opp_deck_imported: bool,
     pub mulligan_count: i64,
-    pub opening_coin_play: Option<crate::types::CoinPlay>,
+    pub opening_coin_play: Option<hm_contract::types::CoinPlay>,
     /// 独立备牌区候选实体 → (主人 dbf, 候选 dbf)。只在实际离开 SETASIDE 时消费。
     pub sideboard_offers: IndexMap<i64, (i64, i64)>,
     /// 已取出的备牌实体与所属备牌区；普通同名牌、回手重打均不重复扣减。
@@ -934,7 +934,7 @@ impl ConstructedSession {
 
     /// Printed abilities are not evidence of an active board/hero effect. A partly known
     /// set gives `None`: listing only the known keywords would read as the whole set.
-    pub fn current_keywords(&self, entity: i64) -> Option<Vec<crate::types::UiText>> {
+    pub fn current_keywords(&self, entity: i64) -> Option<Vec<hm_contract::presentation::UiText>> {
         if self.keywords_unlisted(entity) {
             return None;
         }

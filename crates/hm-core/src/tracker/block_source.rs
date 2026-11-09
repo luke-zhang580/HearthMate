@@ -24,7 +24,7 @@ use indexmap::IndexMap;
 use crate::card_id::strip_set_prefix;
 use crate::cards_db::CardData;
 use crate::rules::gen_pool::GenPoolFilter;
-use crate::types::{DynamicRelatedKind, DynamicRelatedVM, MatchSide};
+use hm_contract::types::{DynamicRelatedKind, DynamicRelatedVM, MatchSide};
 
 use super::constructed::{is_play_move, ZoneEv};
 use super::related::sort_gen_pool;

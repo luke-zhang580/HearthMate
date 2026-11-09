@@ -8,9 +8,8 @@ use std::collections::BTreeSet;
 
 use crate::bg::tribes::normalize_bg_race;
 
-use crate::types::{
-    BgBoardCardVM, BgBoardSnapVM, BgHeroVM, BgVM, MatchBgCombat, MatchBgCombatMinion,
-};
+use hm_contract::bg::{BgBoardCardVM, BgBoardSnapVM, BgHeroVM, MatchBgCombat, MatchBgCombatMinion};
+use hm_contract::types::BgVM;
 
 /// 单张随从最多导出的附魔数。
 const MAX_EXPORT_ENCHANTS: usize = 8;
@@ -271,7 +270,8 @@ pub fn snapshot_bg_board_export(bg: &BgVM) -> Option<MatchBgCombat> {
 #[cfg(test)]
 mod board_export_tests {
     use super::{bg_board_minion_to_json, pick_opp_combat_board, snapshot_bg_board_export};
-    use crate::types::{BgBoardCardVM, BgBoardSnapVM, BgCardRefVM, BgHeroVM, BgVM};
+    use hm_contract::bg::{BgBoardCardVM, BgBoardSnapVM, BgCardRefVM, BgHeroVM};
+    use hm_contract::types::BgVM;
 
     fn minion(card_id: &str, atk: i64, health: i64) -> BgBoardCardVM {
         BgBoardCardVM {

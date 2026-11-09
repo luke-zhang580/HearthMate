@@ -10,6 +10,7 @@
 //! 记账（场上随从的 POWER 块里建一张已知牌进我方牌库 → `record_deck_entry` 记进 `created`），「模型不可靠」由打出
 //! `deckModel.json` `taintOnPlay` 名单里的普瑞斯托女士 `SW_078` 触发（`note_my_play`），不直接写会话状态。
 
+use hm_contract::types::{CardQueryContext, DynamicRelatedKind, MatchSide};
 use hm_core::cards_db::CardData;
 use hm_core::deckstring::{encode_deckstring, DeckDefinition, SideboardCard};
 use hm_core::log::power::PowerLogParser;
@@ -17,7 +18,6 @@ use hm_core::rules::RuleSet;
 use hm_core::test_support::scenario::{dealt, lines, ranked_header};
 use hm_core::test_support::MapCardsDb;
 use hm_core::tracker::Tracker;
-use hm_core::types::{CardQueryContext, DynamicRelatedKind, MatchSide};
 use std::path::PathBuf;
 
 /* ───────────────────────────── 夹具 ───────────────────────────── */

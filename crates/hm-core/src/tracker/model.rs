@@ -6,7 +6,7 @@ use crate::cards_db::{CardData, CardsDb};
 use crate::collate::{compare_card_name, compare_key};
 use crate::events::PlayResolution;
 use crate::rules::deck_affect::{PlayerEffectMode, PlayerEffectRule};
-use crate::types::{
+use hm_contract::types::{
     DeckKnownCardVM, DeckPosition, DeckPositionNamed, EffectKind, EffectVM, GameVM, GraveKind,
     MatchTimelinePlay, SpellSchoolCountVM, UnsupportedMode,
 };
@@ -51,7 +51,7 @@ pub struct PlayTimeline {
 
 #[derive(Debug)]
 struct CastTarget {
-    side: crate::types::MatchSide,
+    side: hm_contract::types::MatchSide,
     target: crate::events::PlayTargetObservation,
 }
 
@@ -180,7 +180,7 @@ impl PlayTimeline {
 
     /// 这一方本局确定成功、目标是角色（不分敌我）的施放次数；还没封口的不算。历史有缺口（重连、施放结果丢失），
     /// 或这一方有再也封不了口的施放时，整局次数无从得知，返回 `None`。
-    pub(super) fn character_casts(&self, side: crate::types::MatchSide) -> Option<i64> {
+    pub(super) fn character_casts(&self, side: hm_contract::types::MatchSide) -> Option<i64> {
         if self.gap != HistoryGap::None {
             return None;
         }
@@ -345,8 +345,8 @@ pub(super) fn push_effect_vm(
     list.push(vm);
 }
 
-pub use crate::game_type::is_battlegrounds_type;
-use crate::game_type::{is_mercenaries_type, GameType};
+pub use hm_contract::game_type::is_battlegrounds_type;
+use hm_contract::game_type::{is_mercenaries_type, GameType};
 
 /// 不记战绩的对局类型。
 #[must_use]
@@ -360,14 +360,14 @@ pub fn is_unrecorded_game_type(game_type: Option<&str>) -> bool {
         || gt.ends_with("_AI")
         || gt.contains("_VS_AI")
         || gt.contains("_AI_VS_")
-        || crate::game_type::is_constructed_duos(Some(gt))
+        || hm_contract::game_type::is_constructed_duos(Some(gt))
 }
 
 /// 日志不可完整跟踪的模式。
 #[must_use]
 pub fn unsupported_game_mode(game_type: Option<&str>) -> Option<UnsupportedMode> {
     // 构筑双人模式（37.0 预埋）只兜底——告警行提示，对手区可能混入队友
-    if crate::game_type::is_constructed_duos(game_type) {
+    if hm_contract::game_type::is_constructed_duos(game_type) {
         return Some(UnsupportedMode::Duos);
     }
     is_mercenaries_type(game_type).then_some(UnsupportedMode::Mercenaries)
@@ -692,7 +692,9 @@ mod tests {
         GraveEntry, PlayTimeline, ReplayPath,
     };
     use crate::events::PlayTargetObservation;
-    use crate::types::{EffectKind, GraveKind, MatchSide, MatchTimelinePlay, UnsupportedMode};
+    use hm_contract::types::{
+        EffectKind, GraveKind, MatchSide, MatchTimelinePlay, UnsupportedMode,
+    };
     use indexmap::{IndexMap, IndexSet};
 
     fn record(timeline: &mut PlayTimeline, turn: i64, cast: bool) {

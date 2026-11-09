@@ -2,7 +2,7 @@
 //!
 //! HearthMate 的追踪与规则计算层，不依赖 Tauri 或网络；规则文件读取是文件 IO 入口。
 //! 输入为日志文本与 [`CardsDb`] 查询，输出为解析事件、追踪状态和视图模型。
-//! 渲染契约定义在 `hm-contract`；[`types`] 与 [`game_type`] 目前仍提供重导出。
+//! 渲染契约定义在 `hm-contract`，调用方直接从契约定义模块引入类型与对局判定。
 //!
 //! - [`log`] 解析各类游戏日志，向 [`tracker`] 与 [`bg`] 提供观测。
 //! - [`cards_db`] 描述卡库查询，生产实现位于 `hm-data`；[`collate`] 规定卡名与键的定序。
@@ -49,12 +49,6 @@ pub mod rules;
 /// 对局状态机与视图模型组装。
 pub mod tracker;
 
-/// 渲染契约：定义在 [`hm_contract::types`]（纯类型 crate），
-/// 这里全量重导出，`hm_core::types::X` 旧路径照旧可用。
-pub mod types {
-    pub use hm_contract::types::*;
-}
-
 /// IPC 返回形状的宿主侧派生构造；形状本身在 [`hm_contract::ipc`]。
 pub mod ipc;
 
@@ -66,10 +60,6 @@ pub mod util;
 
 /// 宿主错误的类别：按 `io::ErrorKind` 与 Windows 系统错误码判定（契约 `ErrKind`）。
 pub mod err_kind;
-
-/// 对局类型 / 赛制字面量与判定谓词（`isBattlegroundsType` 等）：定义在 [`hm_contract::game_type`]（`hm-ui` 直接调），
-/// 这里重导出给宿主。
-pub use hm_contract::game_type;
 
 /// 日志 TURN 与游戏回合的共用纯换算。
 pub mod game_turn;

@@ -2,7 +2,7 @@
 
 use crate::cards_db::{CardData, MechanicFacts};
 use crate::rules::gen_pool::{GenPoolCostSource, GenPoolRelativeCost, GenPoolTargeting};
-use crate::types::{EffectKind, MatchSide};
+use hm_contract::types::{EffectKind, MatchSide};
 
 use super::Tracker;
 

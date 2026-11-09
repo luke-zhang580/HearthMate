@@ -11,7 +11,7 @@
 use indexmap::IndexMap;
 
 use crate::collate::compare_card_name;
-use crate::types::BgHeroPickVM;
+use hm_contract::bg::BgHeroPickVM;
 
 /// 战棋英雄皮肤 → 基础英雄 id：去掉 `_SKIN_*` 后缀（`TB_BaconShop_HERO_49_SKIN_A` →
 /// `TB_BaconShop_HERO_49`）。Firestone 英雄统计的键全是基础英雄 id，随包快照里有 600 多个英雄皮肤 id；

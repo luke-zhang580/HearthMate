@@ -12,6 +12,8 @@
 //! 「如果你在本回合中施放过火焰法术」、威拉诺兹「如果你的套牌中随从牌的法力值消耗之和为100」、年迈的荒语者 /
 //! 根心之石「如果你在上回合没有使用随从牌」、顽强的防御者 / P1CK-P0K3T「如果你的牌库中有25张或以上的牌」。
 
+use hm_contract::presentation::UiText;
+use hm_contract::types::{DynamicRelatedKind, MatchSide};
 use hm_core::cards_db::CardData;
 use hm_core::deckstring::{encode_deckstring, DeckDefinition, SideboardCard};
 use hm_core::events::PowerEvent;
@@ -20,7 +22,6 @@ use hm_core::rules::RuleSet;
 use hm_core::test_support::scenario::{dealt, lines, ranked_header};
 use hm_core::test_support::MapCardsDb;
 use hm_core::tracker::Tracker;
-use hm_core::types::{DynamicRelatedKind, MatchSide, UiText};
 use std::path::PathBuf;
 
 /* ───────────────────────────── 夹具 ───────────────────────────── */

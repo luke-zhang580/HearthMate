@@ -481,7 +481,7 @@ fn ashalon_hides_the_whole_side_after_a_malformed_slot() {
 /// 面板写「1/3」；畸形观测作废后表里删键，面板**不写进度**（不是把无键读成「0/3」）；再来一条正常观测恢复「2/3」。
 #[test]
 fn effect_progress_is_unknown_after_a_malformed_observation() {
-    use hm_core::types::UiText;
+    use hm_contract::presentation::UiText;
     let progress = |x: &str| {
         Some(vec![UiText::with_vars(
             "overlay.questProgress",

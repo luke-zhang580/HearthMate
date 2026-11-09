@@ -38,11 +38,12 @@ use crate::bg::tribes::normalize_bg_race;
 use crate::cards_db::{CardData, CardsDb};
 use crate::collate::{compare_card_name, compare_key};
 use crate::events::PowerEvent;
-use crate::game_type::is_battlegrounds_duo;
-use crate::types::{
+use hm_contract::bg::{
     BgBoardCardVM, BgCardRefVM, BgDuoBoardVM, BgDuoBoardsVM, BgHeroVM, BgHpCurvePointVM, BgPoolVM,
-    BgTierUpVM, BgVM, CardLiteVM,
+    BgTierUpVM,
 };
+use hm_contract::game_type::is_battlegrounds_duo;
+use hm_contract::types::{BgVM, CardLiteVM};
 
 /// 战棋追踪需要的**构筑会话上下文**。
 ///
@@ -4239,7 +4240,7 @@ mod tests {
         }
     }
 
-    fn offer_vm(h: &Harness, db: &FakeDb) -> Option<crate::types::BgOfferVM> {
+    fn offer_vm(h: &Harness, db: &FakeDb) -> Option<hm_contract::bg::BgOfferVM> {
         h.ops.bg_vm(&h.cs.ctx(db)).and_then(|vm| vm.offer)
     }
 
@@ -4260,7 +4261,7 @@ mod tests {
             ),
         );
         let offer = offer_vm(&h, &db).expect("窗口打开时出候选表");
-        assert_eq!(offer.kind, crate::types::BgOfferKind::Trinket);
+        assert_eq!(offer.kind, hm_contract::bg::BgOfferKind::Trinket);
         assert_eq!(offer.candidates.len(), 2);
         assert_eq!(offer.candidates[1].name, "卡BG30_MagicItem_2");
         h.feed(&db, &PowerEvent::DiscoverEnd { choice_id: Some(2) });
@@ -4318,7 +4319,7 @@ mod tests {
             ),
         );
         let offer = offer_vm(&h, &db).expect("候选表");
-        assert_eq!(offer.kind, crate::types::BgOfferKind::DarkGift);
+        assert_eq!(offer.kind, hm_contract::bg::BgOfferKind::DarkGift);
         assert_eq!(
             offer.candidates[0].stat_id.as_deref(),
             Some("BG36_MidGameEffect_000t13")
@@ -4337,7 +4338,7 @@ mod tests {
         h.feed(&db, &zone(11, "BG27_024", 1, "SETASIDE", "HAND"));
         let picks = &h.ops.session().bg_offer_picks;
         assert_eq!(picks.len(), 1);
-        assert_eq!(picks[0].kind, crate::types::BgOfferKind::DarkGift);
+        assert_eq!(picks[0].kind, hm_contract::bg::BgOfferKind::DarkGift);
         assert_eq!(picks[0].chosen, "BG36_MidGameEffect_000t2");
         assert_eq!(
             picks[0].offered,

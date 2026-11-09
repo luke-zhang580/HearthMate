@@ -25,7 +25,7 @@ use crate::rules::pools::{
     DrawPoolFilter,
 };
 use crate::rules::start_deck::StartDeck;
-use crate::types::{
+use hm_contract::types::{
     AssemblePoolVM, CardLiteVM, DeckSource, DynamicRelatedBranchVM, DynamicRelatedKind,
     DynamicRelatedVM, GraveKind, GraveVM, MatchSide, OracleKind, PoolSource,
 };
@@ -1769,7 +1769,7 @@ impl Tracker {
             GenPoolCostState::RemainingMana => {
                 let entity = entity_id?;
                 let in_play = self.cs.effects.get(&entity).is_some_and(|e| {
-                    e.controller == player && e.kind == crate::types::EffectKind::Location
+                    e.controller == player && e.kind == hm_contract::types::EffectKind::Location
                 });
                 let in_hand = match side {
                     MatchSide::Me => self.cs.my_hand.contains_key(&entity),
@@ -1833,7 +1833,7 @@ impl Tracker {
     }
 
     pub(super) fn related_weapon(&self, player: i64) -> Option<&super::model::EffectEntry> {
-        use crate::types::EffectKind;
+        use hm_contract::types::EffectKind;
         if self
             .cs
             .unknown_type_in_play
@@ -2874,7 +2874,7 @@ mod tests {
     use crate::test_support::scenario::{cast_scenario, dealt, effect_parser, lines, power, ready};
     use crate::test_support::MapCardsDb;
     use crate::tracker::Tracker;
-    use crate::types::{
+    use hm_contract::types::{
         CardLiteVM,
         MatchSide::{self, Me},
     };
@@ -3065,8 +3065,8 @@ mod tests {
         let vm = t
             .dynamic_related_for("TIME_103", MatchSide::Opp, None)
             .expect("应列出对手打出过的牌");
-        assert_eq!(vm.kind, crate::types::DynamicRelatedKind::Genpool);
-        assert_eq!(vm.pool_source, Some(crate::types::PoolSource::Played));
+        assert_eq!(vm.kind, hm_contract::types::DynamicRelatedKind::Genpool);
+        assert_eq!(vm.pool_source, Some(hm_contract::types::PoolSource::Played));
         assert_eq!(vm.title_key.as_deref(), Some("pop.genPoolPlayed"));
         let mut got: Vec<&str> = vm
             .cards

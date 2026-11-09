@@ -11,7 +11,7 @@ use crate::cards_db::CardData;
 use crate::events::{
     EntityOriginObservation, OriginCreator, OriginDefinition, PlayResolution, PlayTargetObservation,
 };
-use crate::types::MatchSide;
+use hm_contract::types::MatchSide;
 
 use super::constructed::{is_play_move, ZoneEv, MAX_PLAY_TIMELINE};
 use super::related::sort_gen_pool;

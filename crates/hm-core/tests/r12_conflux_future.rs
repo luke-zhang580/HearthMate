@@ -4,13 +4,13 @@
 //! 都不绑。发现池（规则半）不在这里测。对手侧做成单张候选（`OppHandCardVM.possibleCards`）；我方侧只留账
 //! （`SessionHistory::conflux_hand_guess`，身份本就可见）。两边的地标各记各的。
 
+use hm_contract::types::OppHandCardVM;
 use hm_core::cards_db::CardData;
 use hm_core::events::PowerEvent;
 use hm_core::log::power::PowerLogParser;
 use hm_core::test_support::scenario::{card, header, lines};
 use hm_core::test_support::MapCardsDb;
 use hm_core::tracker::Tracker;
-use hm_core::types::OppHandCardVM;
 
 const CONFLUX: &str = "TIME_436t2";
 

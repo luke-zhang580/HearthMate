@@ -8,6 +8,8 @@
 //!
 //! 实体与标签都经 [`PowerLogParser`] 产生（`ranked_header` 开局 → 场景行 → [`Tracker`]），不手写事件。
 
+use hm_contract::presentation::UiText;
+use hm_contract::types::{EffectKind, EffectVM, EffectsVM};
 use hm_core::cards_db::CardData;
 use hm_core::events::PowerEvent;
 use hm_core::log::power::PowerLogParser;
@@ -15,7 +17,6 @@ use hm_core::rules::RuleSet;
 use hm_core::test_support::scenario::{self, ranked_header};
 use hm_core::test_support::MapCardsDb;
 use hm_core::tracker::Tracker;
-use hm_core::types::{EffectKind, EffectVM, EffectsVM, UiText};
 use std::path::PathBuf;
 
 fn card(id: &str, dbf_id: i64, card_type: &str) -> CardData {

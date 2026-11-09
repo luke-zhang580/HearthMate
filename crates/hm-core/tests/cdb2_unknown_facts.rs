@@ -3,12 +3,12 @@
 //!
 //! 区移动经 [`PowerLogParser`] 产生后喂 [`Tracker`]。
 
+use hm_contract::types::EffectKind;
 use hm_core::cards_db::CardData;
 use hm_core::log::power::PowerLogParser;
 use hm_core::test_support::scenario::{self, game};
 use hm_core::test_support::MapCardsDb;
 use hm_core::tracker::Tracker;
-use hm_core::types::EffectKind;
 
 fn spawn(unknown: &[&str]) -> (Tracker, PowerLogParser) {
     let mut db = MapCardsDb::from_cards([CardData {

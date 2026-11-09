@@ -15,7 +15,7 @@ use crate::rules::deck_model::SideboardKind;
 use crate::rules::gen_pool::GenPoolFilter;
 use crate::rules::highlights::HighlightRule;
 use crate::rules::pools::{DeckListRule, DrawPoolFilter, HandCondition};
-use crate::types::OracleKind;
+use hm_contract::types::OracleKind;
 
 use super::model::GraveEntry;
 
@@ -617,7 +617,7 @@ pub trait RulesProvider: Send + Sync {
     fn count_died_against(&self, grave: &IndexMap<String, GraveEntry>, table: CounterTable) -> i64 {
         grave
             .values()
-            .filter(|g| g.kind == crate::types::GraveKind::Died)
+            .filter(|g| g.kind == hm_contract::types::GraveKind::Died)
             .filter(|g| self.counter_table_contains(table, &g.card_id))
             .map(|g| g.count)
             .sum()
@@ -636,7 +636,7 @@ pub trait RulesProvider: Send + Sync {
             }
         }
         for g in grave.values() {
-            if g.kind != crate::types::GraveKind::Died {
+            if g.kind != hm_contract::types::GraveKind::Died {
                 continue;
             }
             if let Some(per) = self.libram_reduction_on_death(&g.card_id) {
@@ -708,7 +708,7 @@ impl RulesProvider for NoRules {
 #[cfg(test)]
 mod tests {
     use super::{CounterTable, NoRules, RulesProvider, SecretTrigger, SecretTriggerCtx};
-    use crate::types::GraveKind;
+    use hm_contract::types::GraveKind;
     use indexmap::IndexMap;
 
     #[test]
@@ -735,7 +735,7 @@ mod tests {
             fn oracle_base_id(&self, c: &str) -> String {
                 c.into()
             }
-            fn oracle_of(&self, _c: &str) -> Option<crate::types::OracleKind> {
+            fn oracle_of(&self, _c: &str) -> Option<hm_contract::types::OracleKind> {
                 None
             }
             fn held_oracle_cap(&self, _c: &str) -> Option<usize> {

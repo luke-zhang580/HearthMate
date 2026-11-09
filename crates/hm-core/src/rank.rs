@@ -4,7 +4,7 @@
 //! （不许依赖 `hm-data`）与 `hm-data` 的战绩摘要共用同一份口径。`hm_data::matches::record::{rank_label,
 //! RANK_STAR_LEVEL_MAX}` 经 `pub use` 照旧可用；逐条用例仍在 `hm-data` 的 `matches::record` 测试里。
 
-use crate::types::{RankLabelVM, RankMedal, RankTier};
+use hm_contract::types::{RankLabelVM, RankMedal, RankTier};
 
 /// StarLevel 的上界：1 = 青铜 10 … 50 = 钻石 1。也是 [`RankMedal::star_scale`] 唯一认的值。
 pub const RANK_STAR_LEVEL_MAX: i64 = 50;

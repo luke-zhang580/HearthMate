@@ -5,6 +5,7 @@
 //!
 //! 事件一律由场景行经解析器产生（`lanes/COMMON.md` 21:05 补充），不手写 zone 事件字面量。
 
+use hm_contract::types::{DynamicRelatedKind, GraveKind, MatchSide};
 use hm_core::cards_db::CardData;
 use hm_core::events::PowerEvent;
 use hm_core::log::power::PowerLogParser;
@@ -13,7 +14,6 @@ use hm_core::test_support::scenario::{effect_parser, lines};
 use hm_core::test_support::MapCardsDb;
 use hm_core::tracker::session::ActorCards;
 use hm_core::tracker::Tracker;
-use hm_core::types::{DynamicRelatedKind, GraveKind, MatchSide};
 
 /// 黑角烧牌特效的 `SUB_SPELL_START` 行（`power.rs` `SUB_SPELL_PREFABS` 里的 DeckBurn）。
 fn deck_burn_start(source: i64, targets: usize) -> String {
@@ -158,7 +158,7 @@ fn related(
     card_id: &str,
     side: MatchSide,
     entity_id: Option<i64>,
-) -> Option<hm_core::types::DynamicRelatedVM> {
+) -> Option<hm_contract::types::DynamicRelatedVM> {
     let vm = t.dynamic_related_for(card_id, side, entity_id)?;
     assert_eq!(vm.kind, DynamicRelatedKind::Genpool);
     Some(vm)

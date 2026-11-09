@@ -9,7 +9,7 @@
 
 pub use hm_contract::overlay::*;
 
-use crate::types::{CardLiteVM, DeckVM, GameVM, HsVM, OppVM};
+use hm_contract::types::{CardLiteVM, DeckVM, GameVM, HsVM, OppVM};
 
 /// 悬浮层判定使用的设置开关，由宿主从设置快照采集后传入。
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
@@ -136,7 +136,7 @@ pub fn overlay_vm(i: &OverlayInput<'_>) -> OverlayVM {
             overlay_enabled: f.overlay_enabled,
             show_opp_hand_markers: f.show_opp_hand_markers,
             in_game,
-            battlegrounds: crate::game_type::is_battlegrounds_type(game.game_type.as_deref()),
+            battlegrounds: hm_contract::game_type::is_battlegrounds_type(game.game_type.as_deref()),
             hand_len: i.opp.hand.len(),
         }),
         secrets_in_deck: f.expert && f.show_secrets && !f.show_opponent_panel,
@@ -346,7 +346,7 @@ fn opp_hand_markers_should_show(o: &HandMarkersInput) -> bool {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::types::{ArenaOfferVM, CardVM, OppHandCardVM};
+    use hm_contract::types::{ArenaOfferVM, CardVM, OppHandCardVM};
 
     /* ───────── 自动展开键回归 ───────── */
 
@@ -985,7 +985,7 @@ mod tests {
             // tracker 组装手牌时已标好 `known`（`game_view::decorate_opp_hand`），胶囊只读它
             OppHandCardVM {
                 turn: 5,
-                origin: crate::types::OppHandOrigin::Drawn,
+                origin: hm_contract::types::OppHandOrigin::Drawn,
                 card_id: Some("CS2_029".to_string()),
                 name: Some("火球术".to_string()),
                 cost: Some(4),
@@ -1023,7 +1023,7 @@ mod tests {
             // tracker 组装手牌时已标好 `known`（`game_view::decorate_opp_hand`），胶囊只读它
             OppHandCardVM {
                 turn: 5,
-                origin: crate::types::OppHandOrigin::Drawn,
+                origin: hm_contract::types::OppHandOrigin::Drawn,
                 card_id: Some("CS2_029".to_string()),
                 name: Some("火球术".to_string()),
                 cost: Some(4),

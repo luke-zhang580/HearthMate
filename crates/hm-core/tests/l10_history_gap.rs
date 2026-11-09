@@ -10,6 +10,7 @@
 //!   机制池徽章在缺口后整块不出；金刚鹦鹉的「上一个战吼」在缺口之后重新观测到打出才恢复。
 
 use hm_contract::counters::CounterSide;
+use hm_contract::types::{GraveKind, MatchSide, OracleKind};
 use hm_core::cards_db::CardData;
 use hm_core::counters::badges::{counter_badges, BadgeInput, BadgeSettings};
 use hm_core::counters::{default_counter_modes, CounterSideModes, CounterVis, SpecialCounterId};
@@ -19,7 +20,6 @@ use hm_core::rules::RuleSet;
 use hm_core::test_support::scenario::{self, dealt, header};
 use hm_core::test_support::MapCardsDb;
 use hm_core::tracker::Tracker;
-use hm_core::types::{GraveKind, MatchSide, OracleKind};
 use std::path::PathBuf;
 
 /* ─────────────── 替身 ─────────────── */

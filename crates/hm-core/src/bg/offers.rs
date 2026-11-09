@@ -24,8 +24,9 @@ use regex::Regex;
 
 use crate::bg::session::{is_bg_trinket_card, is_bg_trinket_slot};
 use crate::events::DiscoverChoice;
-use crate::game_type::is_battlegrounds_duo;
-use crate::types::{BgOfferCandidateVM, BgOfferKind, BgOfferVM, MatchBgOfferPick, MatchRecord};
+use hm_contract::bg::{BgOfferCandidateVM, BgOfferKind, BgOfferVM, MatchBgOfferPick};
+use hm_contract::game_type::is_battlegrounds_duo;
+use hm_contract::types::MatchRecord;
 
 /// 进行中的一次选择（`BgSession::bg_offer`）。
 ///
@@ -329,7 +330,8 @@ mod tests {
         dark_gift_stat_id, is_dark_gift_button, pick_dark_gift, pick_trinket, BgPendingOffer,
     };
     use crate::events::DiscoverChoice;
-    use crate::types::{BgOfferKind, MatchBgOfferPick, MatchRecord};
+    use hm_contract::bg::{BgOfferKind, MatchBgOfferPick};
+    use hm_contract::types::MatchRecord;
     use indexmap::IndexMap;
 
     fn choice(entity_id: i64, card_id: &str) -> DiscoverChoice {

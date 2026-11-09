@@ -508,12 +508,12 @@ fn playable_cost_states_resolve_as_upper_bounds() {
     assert_eq!(ids(&t, "EDR_449p"), want(&["S_PRIEST_0"]));
     // 指名别的实体不出；指名在场技能实体照常
     assert!(
-        t.dynamic_related_for("EDR_449p", hm_core::types::MatchSide::Me, Some(100))
+        t.dynamic_related_for("EDR_449p", hm_contract::types::MatchSide::Me, Some(100))
             .is_none(),
         "指名的实体不是在场的技能"
     );
     assert!(t
-        .dynamic_related_for("EDR_449p", hm_core::types::MatchSide::Me, Some(64))
+        .dynamic_related_for("EDR_449p", hm_contract::types::MatchSide::Me, Some(64))
         .is_some());
     // 剩余法力未知（没有资源标签）→ 不猜
     let t2 = tracker();

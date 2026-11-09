@@ -11,7 +11,7 @@
 //!
 //! 同一点三项全等不重复写：[`snapshot_bg_hp`] 返回 `false`（未改动），调用方据此跳过写回。
 
-use crate::types::BgHpCurvePointVM;
+use hm_contract::bg::BgHpCurvePointVM;
 
 /// 曲线保留点数上限，单位是**游戏回合**（一轮一点）：单人局打满 16 轮以上也有富余，
 /// 只在异常长局才从头部丢。
@@ -46,7 +46,7 @@ pub fn snapshot_bg_hp(
 #[cfg(test)]
 mod tests {
     use super::{snapshot_bg_hp, BG_HP_CURVE_MAX};
-    use crate::types::BgHpCurvePointVM;
+    use hm_contract::bg::BgHpCurvePointVM;
 
     fn point(turn: i64, mine: i64, opp: Option<i64>) -> BgHpCurvePointVM {
         BgHpCurvePointVM { turn, mine, opp }

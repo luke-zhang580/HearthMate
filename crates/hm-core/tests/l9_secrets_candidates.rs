@@ -8,6 +8,8 @@
 //! 区移动经 [`PowerLogParser`] 产生后喂 [`Tracker`]（场景行写法同 `secrets_counters.rs`）；
 //! 规则表用仓库 `data/rules`，卡库用 `MapCardsDb`（按职业 + 赛制取奥秘池）。
 
+use hm_contract::presentation::UiText;
+use hm_contract::types::{GameVM, HsVM, OppVM, SecretVM};
 use hm_core::cards_db::CardData;
 use hm_core::deck_panel::IngestAlertFlags;
 use hm_core::events::PowerEvent;
@@ -17,7 +19,6 @@ use hm_core::rules::RuleSet;
 use hm_core::test_support::scenario::{self, dealt, header};
 use hm_core::test_support::{MapCardsDb, SecretPoolRule};
 use hm_core::tracker::Tracker;
-use hm_core::types::{GameVM, HsVM, OppVM, SecretVM, UiText};
 use serde_json::json;
 use std::path::PathBuf;
 

@@ -11,7 +11,7 @@
 //! [`BG_LEADERBOARD_PAGE_SIZE`] / [`BG_LEADERBOARD_MAX_PAGES`] / [`bg_leaderboard_url`]
 //! 三项常量与函数上，调用方按同样规则循环即可。
 
-use crate::types::BgOppMmrVM;
+use hm_contract::bg::BgOppMmrVM;
 use hm_contract::jsfmt::js_round;
 
 /// 官方榜分区。

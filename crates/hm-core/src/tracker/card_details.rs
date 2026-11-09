@@ -1,6 +1,6 @@
 //! Resolve a detail request against the current game, controller and exact entity.
 
-use crate::types::{
+use hm_contract::types::{
     AssembleComponentVM, CardDynamicPartVM, CardQueryContext, DynamicRelatedVM, MatchSide,
 };
 
@@ -22,7 +22,7 @@ pub struct CardRelatedContext {
     pub dynamic_parts: Option<Vec<CardDynamicPartVM>>,
     /// `card-support-questions.md` Q16 condition block, shown next to `dynamic`.
     pub condition: Option<DynamicRelatedVM>,
-    pub highlight: Option<crate::types::HighlightVM>,
+    pub highlight: Option<hm_contract::types::HighlightVM>,
 }
 
 impl Tracker {
@@ -217,8 +217,8 @@ mod tests {
     use crate::rules::RuleSet;
     use crate::test_support::scenario::{card, ctx, empty, ready};
     use crate::tracker::Tracker;
-    use crate::types::MatchSide::{Me, Opp};
-    use crate::types::{CardQueryContext, DynamicRelatedKind};
+    use hm_contract::types::MatchSide::{Me, Opp};
+    use hm_contract::types::{CardQueryContext, DynamicRelatedKind};
 
     /// TIME_037 owns a registered sideboard of CS2_029, so its printed pool is
     /// never empty for our side.

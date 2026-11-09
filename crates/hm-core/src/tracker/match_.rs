@@ -11,7 +11,7 @@ use crate::log::time::{
     anchored_log_time_ms, cursor_first_line_day, day_start_ms, log_time_of_day_ms,
     session_day_start_ms,
 };
-use crate::types::{MatchPlayedCard, MatchRecord, SessionRecapVM, StreakResult, StreakVM};
+use hm_contract::types::{MatchPlayedCard, MatchRecord, SessionRecapVM, StreakResult, StreakVM};
 
 use super::Tracker;
 
@@ -172,7 +172,7 @@ impl Tracker {
         // 照写会让战棋前四（WON）记进那副卡组的战绩。竞技场 / 乱斗的卡组照旧写（乱斗另有
         // `drop_stale_brawl_deck` 守卫）。
         let deckless = self.bg.bg_mode
-            || crate::game_type::is_deckless_type(self.cs.meta.game_type.as_deref());
+            || hm_contract::game_type::is_deckless_type(self.cs.meta.game_type.as_deref());
         let mut rec = MatchRecord {
             ts: recorded_at.unwrap_or(now),
             source_key: self.cs.match_source_key.clone(),
@@ -226,7 +226,7 @@ impl Tracker {
         }
         // 结算写入对手原型——只对标准赛制的构筑 PvP，与悬浮层实时显示同一个判定
         if !self.bg.bg_mode
-            && crate::game_type::archetype_names_apply(
+            && hm_contract::game_type::archetype_names_apply(
                 rec.game_type.as_deref(),
                 rec.format_type.as_deref(),
             )
@@ -262,7 +262,7 @@ impl Tracker {
                 if let Some(place) = hero.place {
                     rec.bg_place = Some(place);
                     // 战棋以前四为胜；Duo 只有 4 队、名次 1–4，以前二为胜
-                    let win_cutoff = if crate::game_type::is_battlegrounds_duo(
+                    let win_cutoff = if hm_contract::game_type::is_battlegrounds_duo(
                         self.cs.meta.game_type.as_deref(),
                     ) {
                         2
@@ -302,8 +302,8 @@ impl From<&MatchRecord> for SessionRow {
             result: r.result.clone(),
             bg_place: r.bg_place,
             bg_rating: r.bg_rating,
-            duo: crate::game_type::is_battlegrounds_duo(r.game_type.as_deref()),
-            battlegrounds: crate::game_type::is_battlegrounds_type(r.game_type.as_deref()),
+            duo: hm_contract::game_type::is_battlegrounds_duo(r.game_type.as_deref()),
+            battlegrounds: hm_contract::game_type::is_battlegrounds_type(r.game_type.as_deref()),
         }
     }
 }
@@ -457,7 +457,7 @@ impl Tracker {
 mod archetype_record_tests {
     use crate::test_support::MapCardsDb;
     use crate::tracker::{ArchetypeDb, ArchetypeHit, Tracker};
-    use crate::types::MatchOppArchetype;
+    use hm_contract::types::MatchOppArchetype;
     use std::sync::{Arc, Mutex};
 
     /// 每次判定调用的入参（职业，已打牌）。
@@ -709,7 +709,7 @@ mod tests {
 mod session_tests {
     use super::{session_recap_from, SessionRow};
     use crate::log::time::day_start_ms;
-    use crate::types::StreakResult;
+    use hm_contract::types::StreakResult;
 
     const DAY: i64 = 24 * 60 * 60 * 1000;
 

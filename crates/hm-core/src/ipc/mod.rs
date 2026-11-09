@@ -6,7 +6,7 @@
 use hm_contract::ipc::ArchiveSummaryReply;
 use indexmap::IndexMap;
 
-use crate::types::MatchSummaryBucket;
+use hm_contract::types::MatchSummaryBucket;
 
 /// `get-archive-summary` 的返回：由归档索引的 `total`（含战棋）与 `months`（非战棋）派生其余字段。
 ///
@@ -43,7 +43,7 @@ mod tests {
     use serde::Serialize;
 
     use super::archive_summary_from_index;
-    use crate::types::MatchSummaryBucket;
+    use hm_contract::types::MatchSummaryBucket;
 
     fn s<T: Serialize>(x: &T) -> String {
         serde_json::to_string(x).expect("序列化")

@@ -27,7 +27,7 @@ use crate::events::PowerEvent;
 use crate::game_turn::game_round;
 use crate::log::power::PowerLogParser;
 use crate::tracker::Tracker;
-use crate::types::{
+use hm_contract::types::{
     MatchReplayVM, MatchSide, ReplayBgVM, ReplayCardVM, ReplaySideVM, ReplayTurnVM,
 };
 
@@ -169,7 +169,7 @@ impl Recorder {
                 })
                 .collect()
         };
-        let minions = |list: Option<&Vec<crate::types::BoardMinionVM>>| -> Vec<ReplayCardVM> {
+        let minions = |list: Option<&Vec<hm_contract::types::BoardMinionVM>>| -> Vec<ReplayCardVM> {
             list.map_or_else(Vec::new, |l| {
                 l.iter()
                     .map(|m| ReplayCardVM {
@@ -629,7 +629,7 @@ mod tests {
         builtin_report_template, fill_template, replay_power_lines, replay_report, REPORT_KEYS,
     };
     use crate::test_support::NullCardsDb;
-    use crate::types::{
+    use hm_contract::types::{
         MatchReplayVM, MatchSide, ReplayBgVM, ReplayCardVM, ReplaySideVM, ReplayTurnVM,
     };
 

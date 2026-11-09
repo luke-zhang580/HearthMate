@@ -17,7 +17,7 @@ use indexmap::IndexMap;
 pub mod pool_filter;
 
 use self::pool_filter::GenPoolFilter;
-use crate::types::CardLiteVM;
+use hm_contract::types::CardLiteVM;
 
 /// 死亡骑士符文消耗。
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]

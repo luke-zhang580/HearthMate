@@ -31,7 +31,8 @@ use indexmap::{IndexMap, IndexSet};
 
 use crate::card_id::is_the_coin;
 use crate::events::PowerEvent;
-use crate::types::{CoinPlay, MatchMulligan, MatchMulliganCard, MulliganAdvice};
+use hm_contract::mulligan::{MatchMulligan, MatchMulliganCard, MulliganAdvice};
+use hm_contract::types::CoinPlay;
 
 use super::Tracker;
 
@@ -331,7 +332,7 @@ mod tests {
     use crate::events::PowerEvent;
     use crate::log::power::PowerLogParser;
     use crate::test_support::scenario::{dealt, header, lines};
-    use crate::types::{MatchMulligan, MatchMulliganCard, MulliganAdvice};
+    use hm_contract::mulligan::{MatchMulligan, MatchMulliganCard, MulliganAdvice};
 
     const ME: i64 = 1;
 

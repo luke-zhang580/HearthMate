@@ -13,7 +13,9 @@
 //! 名字行认出），不手写事件、不直接写会话状态。
 
 use hm_contract::badges::CounterBadgeVM;
-use hm_contract::counters::CounterSide;
+use hm_contract::counters::{CounterSide, SpecialCounterId};
+use hm_contract::presentation::UiText;
+use hm_contract::types::CountersVM;
 use hm_core::cards_db::CardData;
 use hm_core::counters::badges::{counter_badges, BadgeInput, BadgeSettings};
 use hm_core::counters::{default_counter_modes, CounterSideModes, CounterVis};
@@ -24,7 +26,6 @@ use hm_core::rules::RuleSet;
 use hm_core::test_support::scenario::{self, ranked_header};
 use hm_core::test_support::MapCardsDb;
 use hm_core::tracker::Tracker;
-use hm_core::types::{CountersVM, SpecialCounterId, UiText};
 use std::path::PathBuf;
 
 use SpecialCounterId as C;

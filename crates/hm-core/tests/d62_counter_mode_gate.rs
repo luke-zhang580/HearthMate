@@ -11,7 +11,8 @@
 //! `WW_026` / `WW_424`）。卡库里只放这两张表的全部成员与几张填充牌：别的计数器的相关卡都查不到，按可达不门控，
 //! 用例只观察这两枚。
 
-use hm_contract::counters::CounterSide;
+use hm_contract::counters::{CounterSide, CounterSideModes, CounterVis, SpecialCounterId};
+use hm_contract::presentation::UiText;
 use hm_core::cards_db::CardData;
 use hm_core::counters::badges::{counter_badges, BadgeInput, BadgeSettings, UnreachableCounter};
 use hm_core::events::{LiveDeckReveal, PowerEvent};
@@ -20,7 +21,6 @@ use hm_core::rules::RuleSet;
 use hm_core::test_support::scenario::{lines, parse, ranked_header};
 use hm_core::test_support::MapCardsDb;
 use hm_core::tracker::Tracker;
-use hm_core::types::{CounterSideModes, CounterVis, SpecialCounterId, UiText};
 use std::path::PathBuf;
 
 const MINE: CounterSide = CounterSide::Mine;

@@ -99,7 +99,7 @@ fn feed(t: &mut Tracker, evs: &[PowerEvent]) {
     t.feed_power_events(evs, false, true);
 }
 
-fn known_edge(t: &Tracker, mine: bool, edge: hm_core::types::DeckPositionNamed) -> Vec<String> {
+fn known_edge(t: &Tracker, mine: bool, edge: hm_contract::types::DeckPositionNamed) -> Vec<String> {
     let (known, count) = if mine {
         (&t.cs.history.deck_known.mine, t.cs.counts.deck.mine)
     } else {
@@ -116,7 +116,7 @@ fn known_edge(t: &Tracker, mine: bool, edge: hm_core::types::DeckPositionNamed) 
 
 #[test]
 fn deck_order_position_before_identity_and_counts_is_not_lost() {
-    use hm_core::types::DeckPositionNamed::{Bottom, Top};
+    use hm_contract::types::DeckPositionNamed::{Bottom, Top};
     let mut t = started(vec![card("X", 31, "MINION"), card("Y", 32, "MINION")]);
     let mut parser = PowerLogParser::new();
     let mut lines = midgame_head();
@@ -178,7 +178,7 @@ fn deck_order_position_before_identity_and_counts_is_not_lost() {
 /// 2026-10-30 术士对牧师：保留真实日志的先创建后揭示、LINKED_ENTITY 与选择行顺序；省去个人信息。
 #[test]
 fn deck_order_imp_gangster_bottom_and_frame_up_top_follow_real_log_order() {
-    use hm_core::types::DeckPositionNamed::{Bottom, Top};
+    use hm_contract::types::DeckPositionNamed::{Bottom, Top};
     let mut t = started(vec![]);
     let mut parser = PowerLogParser::new();
     let mut lines = midgame_head();
@@ -241,7 +241,7 @@ fn deck_order_imp_gangster_bottom_and_frame_up_top_follow_real_log_order() {
 
 #[test]
 fn deck_order_shuffle_is_scoped_to_player_and_plain_reveal_has_no_edge() {
-    use hm_core::types::{
+    use hm_contract::types::{
         DeckPosition,
         DeckPositionNamed::{Bottom, Top},
     };
@@ -266,7 +266,7 @@ fn deck_order_shuffle_is_scoped_to_player_and_plain_reveal_has_no_edge() {
         43,
         1,
         "REVEALED",
-        hm_core::types::DeckKnownSource::Reveal,
+        hm_contract::types::DeckKnownSource::Reveal,
         None,
     );
     assert!(known_edge(&t, true, Top).is_empty());
@@ -883,8 +883,8 @@ fn b2_07_cr50_my_shuffle_into_opp_deck() {
     assert_eq!(
         sources,
         vec![
-            hm_core::types::DeckKnownSource::ShuffledByMe,
-            hm_core::types::DeckKnownSource::ShuffledByMe
+            hm_contract::types::DeckKnownSource::ShuffledByMe,
+            hm_contract::types::DeckKnownSource::ShuffledByMe
         ]
     );
 }
@@ -970,7 +970,7 @@ fn assert_my_disguised_play(t: &Tracker, card_id: &str) {
             .iter()
             .map(|p| (p.side, p.card_id.as_str()))
             .collect();
-    assert_eq!(timeline, vec![(hm_core::types::MatchSide::Me, card_id)]);
+    assert_eq!(timeline, vec![(hm_contract::types::MatchSide::Me, card_id)]);
     assert_eq!(
         t.cs.minions_in_play.get(&10).map(|m| m.controller),
         Some(2),

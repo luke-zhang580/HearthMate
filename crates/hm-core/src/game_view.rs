@@ -7,9 +7,10 @@
 use hm_contract::opp_panel::{GravePoolKey, OppHandSource, OppHandTurnKind, OppHandTurnLabelVM};
 
 use crate::game_turn::game_round;
-use crate::types::{
+use hm_contract::presentation::UiText;
+use hm_contract::types::{
     BoardMinionVM, EffectKind, EffectVM, GraveCardVM, GraveKind, GravePoolBadgeVM, GravePoolsVM,
-    GraveVM, OppHandCardVM, OppHandOrigin, SecretCardVM, UiText,
+    GraveVM, OppHandCardVM, OppHandOrigin, SecretCardVM,
 };
 
 /* ─────────────────────────── 对手手牌（OppHandCardVM） ─────────────────────────── */
@@ -218,7 +219,7 @@ pub fn decorate_effect(effect: &mut EffectVM) {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::types::GravePoolCardVM;
+    use hm_contract::types::GravePoolCardVM;
     use serde_json::json;
 
     fn hand_card(turn: i64, origin: OppHandOrigin) -> OppHandCardVM {

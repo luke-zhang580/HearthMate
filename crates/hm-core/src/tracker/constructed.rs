@@ -21,7 +21,7 @@ use crate::cards_db::CardPoolFormat;
 use crate::events::{
     DiscoverChoice, PlayResolution, PlayTargetObservation, PowerEvent, ZoneBlockCtx,
 };
-use crate::types::{
+use hm_contract::types::{
     DeckKnownSource, DeckPosition, EffectKind, GraveKind, MatchSide, MatchTimelinePlay,
     OppHandOrigin,
 };
@@ -448,7 +448,7 @@ impl Tracker {
                     &mut self.cs.history.deck_known.opp
                 };
                 if let Some(index) = known.get_index_of(entity_id) {
-                    let target = if *edge == crate::types::DeckPositionNamed::Top {
+                    let target = if *edge == hm_contract::types::DeckPositionNamed::Top {
                         0
                     } else {
                         known.len() - 1
@@ -1615,7 +1615,8 @@ impl Tracker {
         to_me: bool,
         to_controller: i64,
     ) {
-        let is_duo = crate::game_type::is_battlegrounds_duo(self.cs.meta.game_type.as_deref());
+        let is_duo =
+            hm_contract::game_type::is_battlegrounds_duo(self.cs.meta.game_type.as_deref());
         let mine_before_move = self.bg.bg_my_play_minions.get(&entity_id).cloned();
         if self.bg.bg_board_collecting && is_duo {
             let mut moved = None;
@@ -5423,7 +5424,7 @@ impl Tracker {
         {
             return;
         }
-        if self.rules.oracle_of(card_id) != Some(crate::types::OracleKind::Held3) {
+        if self.rules.oracle_of(card_id) != Some(hm_contract::types::OracleKind::Held3) {
             self.cs.reconnect_held_replay.shift_remove(&entity_id);
             self.cs.held_spell_casts.shift_remove(&entity_id);
             return;
@@ -5473,7 +5474,9 @@ impl Tracker {
             self.cs.fizzle_snapshot = Some(self.cs.my_hand.values().cloned().collect());
         }
         let has_battlecry = mechanics.is_some_and(|m| m.iter().any(|x| x == "BATTLECRY"));
-        if has_battlecry && self.rules.oracle_of(card_id) != Some(crate::types::OracleKind::Macaw) {
+        if has_battlecry
+            && self.rules.oracle_of(card_id) != Some(hm_contract::types::OracleKind::Macaw)
+        {
             self.cs.last_battlecry_card_id = Some(card_id.to_string());
         }
     }
@@ -6332,8 +6335,8 @@ BLOCK_END",
         assert_eq!(line, batch);
         let (live, redefined, retagged) = batch;
         let both = vec![
-            crate::types::UiText::key("marker.TAUNT"),
-            crate::types::UiText::key("marker.DIVINE_SHIELD"),
+            hm_contract::presentation::UiText::key("marker.TAUNT"),
+            hm_contract::presentation::UiText::key("marker.DIVINE_SHIELD"),
         ];
         assert_eq!(
             live,
@@ -6568,7 +6571,7 @@ BLOCK_END",
             let weapon = |mine: bool| {
                 let side = if mine { &effects.mine } else { &effects.opp };
                 side.iter()
-                    .find(|e| e.kind == crate::types::EffectKind::Weapon)
+                    .find(|e| e.kind == hm_contract::types::EffectKind::Weapon)
                     .map(|e| (e.durability, e.damage, e.atk_durability.clone()))
             };
             (
@@ -6576,7 +6579,7 @@ BLOCK_END",
                 [weapon(true), weapon(false)],
             )
         };
-        let text = |s: &str| Some(crate::types::UiText::raw(s));
+        let text = |s: &str| Some(hm_contract::presentation::UiText::raw(s));
         let [line, batch] = BOTH.map(|chunk| {
             let mut t = ready(Tracker::new(Box::new(MapCardsDb::from_cards([
                 card("M1", 2, "MINION"),

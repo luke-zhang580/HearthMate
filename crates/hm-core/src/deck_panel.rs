@@ -23,14 +23,15 @@ use serde_json::Value;
 
 use crate::card_id::{card_id_lookup_keys, strip_set_prefix};
 use crate::game_turn::game_round;
-use crate::game_type::is_battlegrounds_duo;
-use crate::types::{
+use hm_contract::bg::SessionBgBucket;
+use hm_contract::game_type::is_battlegrounds_duo;
+use hm_contract::jsfmt::{format_mm_ss, js_number_to_string, js_round, js_to_fixed};
+use hm_contract::presentation::{StatusTone, UiText, UiTextFormat};
+use hm_contract::types::{
     AppState, CardVM, CloudConstructedVM, CloudSource, CoinPlay, DeckKnownCardVM, DeckKnownSource,
     DeckPosition, DeckPositionNamed, DeckVM, GameVM, HsVM, MetaStatEntry, MetaStatSource,
-    MetaStatSourceEntry, OppHandOrigin, OppVM, SessionBgBucket, SessionRecapVM, StatusTone, UiText,
-    UiTextFormat, UnsupportedMode,
+    MetaStatSourceEntry, OppHandOrigin, OppVM, SessionRecapVM, UnsupportedMode,
 };
-use hm_contract::jsfmt::{format_mm_ss, js_number_to_string, js_round, js_to_fixed};
 
 /// 悬停给出的累计档：下一抽之外再看 2 / 3 抽内。
 const DRAW_WITHIN_STEPS: [i64; 2] = [2, 3];
@@ -847,7 +848,7 @@ fn num(n: i64) -> UiText {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::types::{OppHandCardVM, OppSummonedVM, PossibleCardVM, SideboardGroupVM};
+    use hm_contract::types::{OppHandCardVM, OppSummonedVM, PossibleCardVM, SideboardGroupVM};
     use serde_json::json;
 
     const ZH: &[(&str, &str)] = &[
@@ -1877,7 +1878,7 @@ mod tests {
     /// 导入了卡组时推测段不出百分比；一张都没给概率（原型只有核心牌）时也不写。
     #[test]
     fn opp_guess_rows_format_inferred_probabilities() {
-        use crate::types::OppGuessCardVM;
+        use hm_contract::types::OppGuessCardVM;
         let guess = |id: &str, seen: bool, prob: Option<f64>| OppGuessCardVM {
             card_id: id.to_string(),
             seen,

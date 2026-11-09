@@ -61,7 +61,7 @@ fn int_or_none(s: &str) -> Option<i64> {
     }
 }
 
-use crate::game_type::is_battlegrounds_type;
+use hm_contract::game_type::is_battlegrounds_type;
 
 mod rewind;
 
@@ -1135,7 +1135,7 @@ impl PowerLogParser {
                             entity_id: original,
                             controller: self.controller_of(original),
                             card_id,
-                            edge: crate::types::DeckPositionNamed::Top,
+                            edge: hm_contract::types::DeckPositionNamed::Top,
                         });
                     }
                 }
@@ -1158,7 +1158,7 @@ impl PowerLogParser {
                 entity_id: id,
                 controller: self.controller_of(id),
                 card_id: self.card_id_of(id),
-                edge: crate::types::DeckPositionNamed::Bottom,
+                edge: hm_contract::types::DeckPositionNamed::Bottom,
             });
         }
     }
@@ -2411,7 +2411,7 @@ impl PowerLogParser {
                 other => other,
             }
             .to_owned();
-            if crate::game_type::is_constructed_duos(Some(&gt))
+            if hm_contract::game_type::is_constructed_duos(Some(&gt))
                 && self.meta.game_type.as_deref() != Some(gt.as_str())
             {
                 self.push_diag_note(format!(
@@ -3606,10 +3606,11 @@ impl PowerLogParser {
         }
         // Publish after zone/reveal. Silence first, then actual current grants, regardless
         // of definition tag order (a silenced entity can subsequently gain new keywords).
-        for tag in ["SILENCED", "FROZEN", "VENOMOUS"]
-            .into_iter()
-            .chain(crate::types::TRACKED_MECHANICS.iter().map(|m| m.as_str()))
-        {
+        for tag in ["SILENCED", "FROZEN", "VENOMOUS"].into_iter().chain(
+            hm_contract::types::TRACKED_MECHANICS
+                .iter()
+                .map(|m| m.as_str()),
+        ) {
             if let Some(value) = self.tag_of(id, tag).map(str::to_owned) {
                 self.emit_combat_tag(id, tag, &value);
             }

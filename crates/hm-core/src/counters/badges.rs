@@ -13,12 +13,11 @@
 //! 徽章按 SPECIAL_COUNTER_IDS 的登记顺序生成，不按小节重新排序。
 //! 默认最多显示 6 枚时也按此顺序截取，小节类别不改变该顺序。
 
-use crate::game_type::is_battlegrounds_type;
-use crate::types::{
-    AppState, CounterModes, CounterVis, CountersVM, SpecialCounterId, SpellSchoolCountVM, UiText,
-    SPECIAL_COUNTER_IDS,
-};
+use hm_contract::counters::{CounterModes, CounterVis, SpecialCounterId, SPECIAL_COUNTER_IDS};
+use hm_contract::game_type::is_battlegrounds_type;
 use hm_contract::ipc::CounterSide;
+use hm_contract::presentation::UiText;
+use hm_contract::types::{AppState, CountersVM, SpellSchoolCountVM};
 
 use super::{
     counter_side_available, counter_tone, default_counter_modes, reads_history,
@@ -217,7 +216,7 @@ impl<'a> BadgeInput<'a> {
     }
 }
 
-/// 本帧两侧要画的徽章：我方在前、对手在后，各侧按 [`crate::types::SPECIAL_COUNTER_IDS`] 的顺序。
+/// 本帧两侧要画的徽章：我方在前、对手在后，各侧按 [`hm_contract::counters::SPECIAL_COUNTER_IDS`] 的顺序。
 ///
 /// 每侧逐个计数器：该侧不可得（单例 / 对手日志不可得）跳过 → 该侧施放结果丢失
 /// 或本局历史有缺口（`hidden_by_history_gap`）而这项按事件累计的跳过、连 Always 也不显示 → tracker 说
@@ -1361,9 +1360,10 @@ fn played_this_turn_visible(in_game: bool, played: i64) -> bool {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::types::{CounterSideModes, DeckVM, GameVM, OppVM};
+    use hm_contract::counters::CounterSideModes;
+    use hm_contract::types::{DeckVM, GameVM, OppVM};
 
-    use crate::types::SpecialCounterId as C;
+    use hm_contract::counters::SpecialCounterId as C;
 
     /// 测试用渲染：`parts` → 各段以 `sep` 连接；`key` → 查 `dict`，缺键走 `fallback`、再缺写键名；否则 `raw`。
     fn render(text: &UiText, dict: &[(&str, &str)]) -> String {

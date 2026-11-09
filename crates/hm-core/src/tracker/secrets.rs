@@ -27,7 +27,7 @@ use crate::rules::gen_pool::{
     card_matches_gen_pool_shape_known, gen_pool_card_of, GenPoolFilter, GenPoolSource,
 };
 use crate::rules::pools::DrawPoolFilter;
-use crate::types::{CardLiteVM, SecretCardVM, SecretVM};
+use hm_contract::types::{CardLiteVM, SecretCardVM, SecretVM};
 
 use super::constructed::{TagEv, ZoneEv};
 use super::session::FacelessEnigmaRec;
@@ -85,16 +85,16 @@ impl Tracker {
     /// | 其余（狂野；幻变 `FT_TWIST` 已退役） | 狂野 | 狂野 |
     #[must_use]
     pub(crate) fn card_pool_format(&self, generated: bool) -> CardPoolFormat {
-        use crate::game_type::FormatType;
+        use hm_contract::game_type::FormatType;
         let gt = self.cs.meta.game_type.as_deref();
-        if crate::game_type::is_arena_type(gt) {
+        if hm_contract::game_type::is_arena_type(gt) {
             return if generated {
                 CardPoolFormat::Wild
             } else {
                 CardPoolFormat::Arena
             };
         }
-        if crate::game_type::GameType::TavernBrawl.is(gt) {
+        if hm_contract::game_type::GameType::TavernBrawl.is(gt) {
             return CardPoolFormat::Wild;
         }
         match FormatType::of(self.cs.meta.format_type.as_deref()) {

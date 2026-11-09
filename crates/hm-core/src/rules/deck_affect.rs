@@ -42,7 +42,7 @@ use indexmap::IndexMap;
 use indexmap::IndexSet;
 use serde::{Deserialize, Serialize};
 
-pub use crate::types::AffectKind;
+pub use hm_contract::types::AffectKind;
 
 use crate::card_id::strip_set_prefix;
 

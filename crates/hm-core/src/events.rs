@@ -3,7 +3,7 @@
 //! `PowerEvent` 是 `#[serde(tag = "type")]` 的内部标签枚举：JSON 里判别键是 `type`，变体名是
 //! `type` 字面量的大驼峰形式（经 `rename_all = "camelCase"` 回到原字面量）。
 //!
-//! 数字口径同 [`crate::types`]：实体 id / 玩家 id / 回合 / 计数一律 `i64`。
+//! 数字口径同 [`hm_contract::types`]：实体 id / 玩家 id / 回合 / 计数一律 `i64`。
 //!
 //! 事件流本身由 [`crate::log::power`] 产出；本模块只定义形状。
 
@@ -192,7 +192,7 @@ pub enum PowerEvent {
         entity_id: i64,
         controller: i64,
         card_id: String,
-        edge: crate::types::DeckPositionNamed,
+        edge: hm_contract::types::DeckPositionNamed,
     },
 
     /// 手牌 / 牌库计数。
@@ -1030,7 +1030,7 @@ mod tests {
                 entity_id: 1,
                 controller: 1,
                 card_id: String::new(),
-                edge: crate::types::DeckPositionNamed::Bottom,
+                edge: hm_contract::types::DeckPositionNamed::Bottom,
             },
             PowerEvent::Counts {
                 hand: IndexMap::new(),

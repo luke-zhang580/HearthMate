@@ -3,7 +3,7 @@
 use crate::collate::compare_card_name;
 use crate::deckstring::{decode_deckstring, extract_deckstring};
 use crate::rules::deck_model::SideboardKind;
-use crate::types::{
+use hm_contract::types::{
     CardLiteVM, CardVM, CreatedCardVM, DeckPositionNamed, DeckRunes, DeckSource, DeckVM,
     SideboardGroupVM,
 };

@@ -1,6 +1,7 @@
 //! `hm-core::tracker` 的公开面冒烟：金标覆盖的是「整串事件 → VM」，
 //! 这里补几条**单点语义**的断言，出问题时能直接指到分支。
 
+use hm_contract::types::{CoinPlay, GraveKind, MatchRecord};
 use hm_core::cards_db::CardData;
 use hm_core::events::PowerEvent;
 use hm_core::log::decks::DecksLogParser;
@@ -9,7 +10,6 @@ use hm_core::rules::RuleSet;
 use hm_core::test_support::scenario::{dealt, header, lines, parse};
 use hm_core::test_support::MapCardsDb;
 use hm_core::tracker::Tracker;
-use hm_core::types::{CoinPlay, GraveKind, MatchRecord};
 use std::path::PathBuf;
 use std::sync::{Arc, Mutex};
 
@@ -292,7 +292,7 @@ fn opp_hand_is_tracked_card_by_card() {
     t.feed_power_events(&evs, false, true);
     let vm = t.opp_vm();
     assert_eq!(vm.hand.len(), 1);
-    assert_eq!(vm.hand[0].origin, hm_core::types::OppHandOrigin::Drawn);
+    assert_eq!(vm.hand[0].origin, hm_contract::types::OppHandOrigin::Drawn);
     assert_eq!(vm.hand[0].card_id, None, "抽到的牌身份未知");
     assert_eq!(t.cs.history.cards_drawn.opp, 1);
 

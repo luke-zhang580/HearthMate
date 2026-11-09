@@ -11,7 +11,8 @@
 //! 全部事件由 [`PowerLogParser`] 从场景行产生（`test_support::scenario`），真实日志形状：付费的 `TAG_CHANGE`
 //! 在该牌的区移动之前，都在这张牌自己的 PLAY 块里。
 
-use hm_contract::counters::CounterSide;
+use hm_contract::counters::{CounterSide, SpecialCounterId};
+use hm_contract::presentation::UiText;
 use hm_core::cards_db::CardData;
 use hm_core::counters::badges::{counter_badges, BadgeInput, BadgeSettings, HistoryGap};
 use hm_core::counters::{default_counter_modes, CounterSideModes, CounterVis};
@@ -22,7 +23,6 @@ use hm_core::rules::RuleSet;
 use hm_core::test_support::scenario::{self, dealt};
 use hm_core::test_support::MapCardsDb;
 use hm_core::tracker::Tracker;
-use hm_core::types::{SpecialCounterId, UiText};
 use std::path::PathBuf;
 
 const MINE: CounterSide = CounterSide::Mine;

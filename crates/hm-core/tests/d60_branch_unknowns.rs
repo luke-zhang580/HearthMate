@@ -9,6 +9,10 @@
 //!
 //! 事件一律由场景行经解析器产生（开局用 `scenario::ranked_header`，本地玩家由解析器自己认出）。
 
+use hm_contract::types::{
+    CardQueryContext, DynamicRelatedBranchVM, DynamicRelatedKind, DynamicRelatedVM, MatchSide,
+    PoolSource,
+};
 use hm_core::cards_db::CardData;
 use hm_core::deckstring::{encode_deckstring, DeckDefinition};
 use hm_core::log::power::PowerLogParser;
@@ -16,10 +20,6 @@ use hm_core::rules::RuleSet;
 use hm_core::test_support::scenario::{dealt, lines, ranked_header};
 use hm_core::test_support::MapCardsDb;
 use hm_core::tracker::Tracker;
-use hm_core::types::{
-    CardQueryContext, DynamicRelatedBranchVM, DynamicRelatedKind, DynamicRelatedVM, MatchSide,
-    PoolSource,
-};
 use indexmap::IndexMap;
 use std::path::PathBuf;
 
@@ -165,7 +165,7 @@ fn details(t: &Tracker, card_id: &str, entity_id: Option<i64>) -> Option<Dynamic
     detail.dynamic
 }
 
-fn ids(cards: &[hm_core::types::CardLiteVM]) -> Vec<&str> {
+fn ids(cards: &[hm_contract::types::CardLiteVM]) -> Vec<&str> {
     cards.iter().map(|c| c.card_id.as_str()).collect()
 }
 

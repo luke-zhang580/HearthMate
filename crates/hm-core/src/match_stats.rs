@@ -2,7 +2,8 @@
 //!
 //! 只处理结果计数、胜率和色阶，不依赖战绩存储、原型库或云服务。
 
-use crate::types::{MatchSummaryBucket, WrTone};
+use hm_contract::match_views::WrTone;
+use hm_contract::types::MatchSummaryBucket;
 
 /// 已汇总 W/L 的胜率：平局不进分母。
 #[must_use]

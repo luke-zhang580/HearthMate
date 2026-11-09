@@ -30,11 +30,13 @@ use crate::collate::compare_card_name;
 use crate::deck_panel::{cloud_source_text, constructed_of, note_kind, MetaNoteKind};
 use crate::game_turn::game_round;
 use crate::tracker::mulligan::mulligan_advice_of_keep;
-use crate::types::{
-    CardLiteVM, CloudConstructedVM, MetaStatEntry, MetaStatSource, MetaStatSourceEntry,
-    MulliganAdvice, OppHandCardVM, OppHandOrigin, UiText,
-};
 use hm_contract::jsfmt::{compact_count, js_number_to_string, js_round};
+use hm_contract::mulligan::MulliganAdvice;
+use hm_contract::presentation::UiText;
+use hm_contract::types::{
+    CardLiteVM, CloudConstructedVM, MetaStatEntry, MetaStatSource, MetaStatSourceEntry,
+    OppHandCardVM, OppHandOrigin,
+};
 
 /* ═════════════════════════ 留牌贴牌舞台 ═════════════════════════ */
 
@@ -460,7 +462,7 @@ impl StreamerMaskClock {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::types::{CardBuffVM, PossibleCardVM};
+    use hm_contract::types::{CardBuffVM, PossibleCardVM};
     use serde_json::json;
 
     /* ───────── 调度候选排序与截断 ───────── */

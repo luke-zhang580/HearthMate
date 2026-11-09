@@ -11,12 +11,12 @@
 
 use std::path::PathBuf;
 
+use hm_contract::types::MatchSide;
 use hm_core::cards_db::CardData;
 use hm_core::rules::gen_pool::GenPoolSource;
 use hm_core::rules::RuleSet;
 use hm_core::test_support::scenario::{self, ctx, pool_cards, prepare_pool};
 use hm_core::tracker::Tracker;
-use hm_core::types::MatchSide;
 
 /// 山岭野熊 `AV_337`（嘲讽。亡语：…）与白鸽学徒 `TIME_037`（战吼：…）的 dbf，拼装半段标签按 dbf 指向捐献卡。
 const BEAR: i64 = 70245;

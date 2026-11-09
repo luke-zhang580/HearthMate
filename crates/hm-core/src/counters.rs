@@ -6,11 +6,11 @@
 //! [`crate::counters::should_show_counter`] 中 never 优先隐藏，always 显示，auto 使用调用方给出的协同判定。
 //! [`crate::counters::sanitize_counter_modes`] 忽略未知模式，不让它覆盖已有默认值。
 
-pub use crate::types::{
+pub use hm_contract::badges::CounterBadgeTone;
+pub use hm_contract::counters::{
     default_counter_modes, CounterModes, CounterSideModes, CounterVis, SpecialCounterId,
     SPECIAL_COUNTER_IDS,
 };
-pub use hm_contract::badges::CounterBadgeTone;
 /// 计数器在该侧是否可设置 / 可渲染：唯一定义在 `hm_contract::counters_ui`（设置页的专家补丁
 /// `hm-domain::onboarding` 与悬浮层徽章 [`crate::counters::badges`] 读同一份）。
 pub use hm_contract::counters_ui::counter_side_available;

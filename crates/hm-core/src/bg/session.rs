@@ -11,7 +11,7 @@ use std::sync::OnceLock;
 use indexmap::{IndexMap, IndexSet};
 use regex::Regex;
 
-use crate::types::{BgBoardCardVM, BgBoardSnapVM, BgCardRefVM, BgHpCurvePointVM, BgTierUpVM};
+use hm_contract::bg::{BgBoardCardVM, BgBoardSnapVM, BgCardRefVM, BgHpCurvePointVM, BgTierUpVM};
 
 /// 每个英雄保留的交手阵容历史条数。
 pub const BG_BOARDS_MAX: usize = 6;
@@ -205,7 +205,7 @@ pub struct BgSession {
     /// 进行中的选择（窗口关闭后保留到认出选中项，见 [`crate::bg::offers`]）
     pub bg_offer: Option<crate::bg::offers::BgPendingOffer>,
     /// 本局已认出的选择；落库时写进 `MatchRecord.bgOfferPicks`
-    pub bg_offer_picks: Vec<crate::types::MatchBgOfferPick>,
+    pub bg_offer_picks: Vec<hm_contract::bg::MatchBgOfferPick>,
     /* ── 本局置顶 ── */
     /// 本局置顶（「记住置顶」关着时生效）。挂在会话上：离开战棋 / 换局整份换新即清空，
     /// 重连快照随会话带回。宿主命令 `bg-pin` 写、帧装配读（[`crate::bg::panel`]）。

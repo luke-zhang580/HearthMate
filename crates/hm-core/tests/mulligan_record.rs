@@ -7,13 +7,14 @@
 
 use std::sync::{Arc, Mutex};
 
+use hm_contract::mulligan::MatchMulliganCard;
+use hm_contract::types::MatchRecord;
 use hm_core::cards_db::CardData;
 use hm_core::events::PowerEvent;
 use hm_core::log::power::PowerLogParser;
 use hm_core::test_support::scenario::{dealt, header, lines};
 use hm_core::test_support::MapCardsDb;
 use hm_core::tracker::Tracker;
-use hm_core::types::{MatchMulliganCard, MatchRecord};
 
 const NOW: i64 = 1_789_819_200_000;
 

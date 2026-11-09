@@ -3,6 +3,7 @@
 //!
 //! 区移动经 [`PowerLogParser`] 产生后喂 [`Tracker`]；被拉上场是无 PLAY 块的进场，打出是 PLAY 块。
 
+use hm_contract::types::MatchSide::{Me, Opp};
 use hm_core::cards_db::CardData;
 use hm_core::events::PowerEvent;
 use hm_core::log::power::PowerLogParser;
@@ -10,7 +11,6 @@ use hm_core::rules::RuleSet;
 use hm_core::test_support::scenario::{self, header};
 use hm_core::test_support::MapCardsDb;
 use hm_core::tracker::Tracker;
-use hm_core::types::MatchSide::{Me, Opp};
 use std::path::PathBuf;
 
 fn card(id: &str, dbf_id: i64, card_type: &str, races: &[&str]) -> CardData {

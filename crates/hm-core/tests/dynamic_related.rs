@@ -7,6 +7,7 @@
 //!
 //! 区移动经 [`PowerLogParser`] 产生后喂 [`Tracker`]；英雄、牌库张数等其它事件仍直接构造。
 
+use hm_contract::types::{AffectKind, CardQueryContext, DynamicRelatedKind, MatchSide, PoolSource};
 use hm_core::cards_db::{AssembleCardPool, CardData};
 use hm_core::deckstring::{encode_deckstring, DeckDefinition, SideboardCard};
 use hm_core::events::PowerEvent;
@@ -15,7 +16,6 @@ use hm_core::rules::RuleSet;
 use hm_core::test_support::scenario::{dealt, header, lines};
 use hm_core::test_support::MapCardsDb;
 use hm_core::tracker::Tracker;
-use hm_core::types::{AffectKind, CardQueryContext, DynamicRelatedKind, MatchSide, PoolSource};
 use indexmap::IndexMap;
 use std::path::PathBuf;
 
@@ -230,7 +230,7 @@ fn log(t: &mut Tracker, p: &mut PowerLogParser, text: &str) {
     t.feed_power_events(&lines(p, &close_def(text)), false, true);
 }
 
-fn names(vm: &hm_core::types::DynamicRelatedVM) -> Vec<&str> {
+fn names(vm: &hm_contract::types::DynamicRelatedVM) -> Vec<&str> {
     vm.cards.iter().map(|c| c.card_id.as_str()).collect()
 }
 
@@ -943,7 +943,7 @@ fn starting_hand_pools_follow_the_mulligan() {
         );
     }
     assert!(
-        t.dynamic_related_for("TTN_718", hm_core::types::MatchSide::Opp, None)
+        t.dynamic_related_for("TTN_718", hm_contract::types::MatchSide::Opp, None)
             .is_none(),
         "对手侧不出"
     );
@@ -1133,7 +1133,7 @@ fn assemble_follows_observed_stats_when_present() {
         false,
         true,
     );
-    let ids = |b: &hm_core::types::DynamicRelatedBranchVM| -> Vec<String> {
+    let ids = |b: &hm_contract::types::DynamicRelatedBranchVM| -> Vec<String> {
         b.cards.iter().map(|c| c.card_id.clone()).collect()
     };
     let rajh = t
@@ -1825,7 +1825,7 @@ fn start_deck_groups_gate_random_generation() {
         "起始牌库有克苏恩组与兆示的牌：这两组放行，灌注、星灵不再按职业猜"
     );
     let opp = t
-        .dynamic_related_for("BOT_101", hm_core::types::MatchSide::Opp, None)
+        .dynamic_related_for("BOT_101", hm_contract::types::MatchSide::Opp, None)
         .expect("对手侧");
     let mut got = names(&opp);
     got.sort_unstable();
@@ -1843,7 +1843,7 @@ fn start_deck_groups_gate_random_generation() {
     t.import_opponent_deck(&encode_deckstring(&def).expect("编码卡组码"))
         .expect("导入对手卡组码");
     let opp = t
-        .dynamic_related_for("BOT_101", hm_core::types::MatchSide::Opp, None)
+        .dynamic_related_for("BOT_101", hm_contract::types::MatchSide::Opp, None)
         .expect("对手侧");
     let mut got = names(&opp);
     got.sort_unstable();

@@ -19,7 +19,7 @@ use std::sync::Arc;
 use crate::bg::session::{is_golden_card_id, BgSession};
 use crate::bg::view::bg_minion_in_available_races;
 use crate::cards_db::{BgCard, BgMinionPool, CardsDb};
-use crate::types::{BgPoolMinionVM, BgPoolTierVM, BgPoolVM};
+use hm_contract::bg::{BgPoolMinionVM, BgPoolTierVM, BgPoolVM};
 
 /// 战棋共享池每酒馆等级份数（T1–T7）。
 ///

@@ -266,7 +266,7 @@ fn named_and_numeric_tags_reach_hero_and_quest_views() {
         });
         let vm = tracker.effects_vm().expect("任务应出现在持续物面板");
         assert_eq!(vm.mine.len(), 1);
-        assert_eq!(vm.mine[0].kind, hm_core::types::EffectKind::Quest);
+        assert_eq!(vm.mine[0].kind, hm_contract::types::EffectKind::Quest);
         assert_eq!(vm.mine[0].card_id, "UNG_028");
         assert_eq!(
             (vm.mine[0].progress, vm.mine[0].total),

@@ -26,11 +26,13 @@ use crate::bg::view::pick_opp_combat_source;
 use crate::card_id::strip_set_prefix;
 use crate::deck_panel::{sort_alerts, IngestAlertFlags, PanelAlertVM};
 use crate::game_turn::game_round;
-use crate::types::{
+use hm_contract::bg::{
     BgBoardSnapVM, BgCardRefVM, BgHeroVM, BgHpCurvePointVM, BgOfferCandidateVM, BgOfferKind,
-    BgOfferVM, BgPoolVM, BgTierUpVM, BgVM, CardLiteVM, SessionBgBucket, SessionRecapVM, UiText,
+    BgOfferVM, BgPoolVM, BgTierUpVM, SessionBgBucket,
 };
 use hm_contract::jsfmt::{js_number_to_string, js_round, js_to_fixed, js_trim};
+use hm_contract::presentation::UiText;
+use hm_contract::types::{BgVM, CardLiteVM, SessionRecapVM};
 
 /// 每类置顶上限（与宿主设置净化的 `MAX_SETTING_ID_LIST` 同值）。
 pub const BG_PINS_MAX: usize = 64;

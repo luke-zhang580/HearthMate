@@ -7,16 +7,16 @@
 //! 反转次数：只在能确定战吼恰好结算一次时翻；施放方场上有布莱恩·铜须、本局打出过深岩矿工布莱恩、
 //! 或沙德沃克重放越时因果时，次数拿不准，就清掉施放方的顶 / 底标记（身份保留）。
 
+use hm_contract::types::{
+    DeckPosition,
+    DeckPositionNamed::{self, Bottom, Top},
+};
 use hm_core::events::PowerEvent;
 use hm_core::log::power::PowerLogParser;
 use hm_core::test_support::scenario::{self, card, game, started};
 use hm_core::test_support::MapCardsDb;
 use hm_core::tracker::model::{deck_known_vms, known_at_deck_edge};
 use hm_core::tracker::Tracker;
-use hm_core::types::{
-    DeckPosition,
-    DeckPositionNamed::{self, Bottom, Top},
-};
 
 const IMP_GRANNY: &str = "JAIL_399t1";
 /// 布莱恩·铜须（光环：你的战吼会触发两次）。

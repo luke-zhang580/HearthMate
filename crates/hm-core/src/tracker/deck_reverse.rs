@@ -30,7 +30,7 @@
 //! 状态全在 `ConstructedSession` 里：回溯随动作检查点整体回滚，重连快照无需新字段。
 
 use crate::card_id::strip_set_prefix;
-use crate::types::{DeckPosition, DeckPositionNamed};
+use hm_contract::types::{DeckPosition, DeckPositionNamed};
 
 use super::constructed::{is_play_move, ZoneEv};
 use super::Tracker;

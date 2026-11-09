@@ -7,9 +7,9 @@
 
 use std::cmp::Ordering;
 
-pub use crate::types::{TrackedMechanic, TRACKED_MECHANICS};
+pub use hm_contract::types::{TrackedMechanic, TRACKED_MECHANICS};
 
-use crate::types::CardBuffVM;
+use hm_contract::types::CardBuffVM;
 
 use crate::card_id::strip_set_prefix;
 
@@ -41,23 +41,23 @@ pub fn apply_keyword_overrides(
 pub fn keyword_labels(
     marks: &[TrackedMechanic],
     values: Option<&indexmap::IndexMap<String, bool>>,
-) -> Vec<crate::types::UiText> {
+) -> Vec<hm_contract::presentation::UiText> {
     let mut labels: Vec<_> = marks
         .iter()
-        .map(|m| crate::types::UiText::key(format!("marker.{}", m.as_str())))
+        .map(|m| hm_contract::presentation::UiText::key(format!("marker.{}", m.as_str())))
         .collect();
     for (tag, key) in [
         ("FROZEN", "overlay.boardFrozen"),
         ("SILENCED", "overlay.boardSilence"),
     ] {
         if values.is_some_and(|v| v.get(tag) == Some(&true)) {
-            labels.push(crate::types::UiText::key(key));
+            labels.push(hm_contract::presentation::UiText::key(key));
         }
     }
     labels
 }
 
-/// 一张牌的机制标记，按 [`crate::types::TRACKED_MECHANICS`] 的顺序全部列出；紧凑布局由渲染层处理。
+/// 一张牌的机制标记，按 [`hm_contract::types::TRACKED_MECHANICS`] 的顺序全部列出；紧凑布局由渲染层处理。
 ///
 /// 入参大小写不敏感。
 pub fn mechanic_markers<S: AsRef<str>>(mechanics: &[S]) -> Vec<TrackedMechanic> {

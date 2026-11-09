@@ -5,7 +5,7 @@
 
 use crate::card_id::strip_set_prefix;
 use crate::rules::once_per_game::{OnceCertain, OnceCondition, OnceTrigger};
-use crate::types::MatchSide;
+use hm_contract::types::MatchSide;
 
 use super::Tracker;
 
@@ -73,7 +73,7 @@ impl Tracker {
 #[cfg(test)]
 mod tests {
     use super::OncePerGameLedger;
-    use crate::types::MatchSide;
+    use hm_contract::types::MatchSide;
 
     #[test]
     fn ledger_is_per_side_and_shared_by_name() {

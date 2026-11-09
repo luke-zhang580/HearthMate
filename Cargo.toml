@@ -32,7 +32,7 @@ publish = false
 # 版本在这里统一；成员 crate 一律写 `dep.workspace = true`，
 # 避免同一依赖在工作区内出现两个语义版本（编译两遍、类型不互通）。
 [workspace.dependencies]
-# 工作区内的纯类型 crate（渲染契约）：hm-core 保留兼容重导出；hm-app / hm-ui 直接依赖
+# 工作区内的渲染契约：各使用方直接依赖并从定义模块引入类型。
 hm-contract = { path = "crates/hm-contract" }
 serde = { version = "1", features = ["derive"] }
 serde_json = { version = "1", features = ["preserve_order"] }

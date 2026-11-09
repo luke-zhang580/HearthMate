@@ -10,13 +10,13 @@
 
 use std::path::PathBuf;
 
+use hm_contract::types::{MatchSide, OppHandCardVM, OppHandOrigin};
 use hm_core::cards_db::CardData;
 use hm_core::log::power::PowerLogParser;
 use hm_core::rules::RuleSet;
 use hm_core::test_support::scenario::{self, pool_cards, ranked_header};
 use hm_core::test_support::MapCardsDb;
 use hm_core::tracker::Tracker;
-use hm_core::types::{MatchSide, OppHandCardVM, OppHandOrigin};
 
 fn rules() -> RuleSet {
     let dir = PathBuf::from(env!("CARGO_MANIFEST_DIR"))
@@ -504,7 +504,7 @@ fn reconnect_snapshot_replaces_the_hidden_creator_binding() {
         "Snapshot removes the old hand entity"
     );
     let now = t.match_started_at().expect("current game");
-    let new_query = hm_core::types::CardQueryContext {
+    let new_query = hm_contract::types::CardQueryContext {
         side: MatchSide::Opp,
         entity_id: Some(91),
         match_started_at: now,

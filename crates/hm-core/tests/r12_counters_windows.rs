@@ -5,7 +5,8 @@
 //!（Firestone `cards` 门控），结算画面不残留「本回合」。值 `None` 只表示不知道：这一侧
 //! 本回合打出过是不是连击说不准的牌、或重连 / 中途接入所在的回合没看全时整格不出；看全了没打出 / 没受击写 0。
 
-use hm_contract::counters::CounterSide;
+use hm_contract::counters::{CounterSide, SpecialCounterId};
+use hm_contract::presentation::UiText;
 use hm_core::cards_db::CardData;
 use hm_core::counters::badges::{counter_badges, BadgeInput, BadgeSettings, CounterBadgeVM};
 use hm_core::events::PowerEvent;
@@ -14,7 +15,6 @@ use hm_core::rules::RuleSet;
 use hm_core::test_support::scenario;
 use hm_core::test_support::MapCardsDb;
 use hm_core::tracker::Tracker;
-use hm_core::types::{SpecialCounterId, UiText};
 use std::path::PathBuf;
 
 /// 亚基巨怪 / 狡诈的郊狼（HSJSON 256589 的 dbfId）。

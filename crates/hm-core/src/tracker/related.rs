@@ -20,7 +20,7 @@ use crate::rules::gen_pool::{
     GenPoolSource,
 };
 use crate::rules::pools::{card_matches_draw_pool, draw_pool_card_of, DrawPoolFilter};
-use crate::types::{
+use hm_contract::types::{
     AffectKind, CardLiteVM, DynamicRelatedKind, DynamicRelatedVM, GraveKind, MatchSide, OracleKind,
     PoolSource,
 };
