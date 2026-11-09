@@ -1,10 +1,10 @@
-//! 面板头行 1 右端的英雄胶囊组 `#deck-hp` / `#opp-hp`（TS `overlayHud.ts` `patchHeroHp` 349–510，§6.2）：当前生命/上限（+护甲）/
+//! 面板头右侧英雄胶囊组 #deck-hp / #opp-hp：当前生命、上限、护甲、
 //! 攻 / 法伤 / 法力，对手一侧再加牌库 / 手牌 / 奥秘数；两侧末尾是英雄身上的关键词（圣盾、扰魔、冻结等，宿主拼好的文案）。
 //!
-//! 没有宿主 VM（台账 §6「血量胶囊法力回退」：宿主不改）：读 `GameVM` 的英雄字段，本回合水晶数缺省时回退投影里
+//! 读取 GameVM 英雄字段；本回合水晶数缺省时回退投影中
 //! `counters` 的 `myMaxResources` / `oppMaxResources`；对手的手牌 / 牌库读 `OppVM`，奥秘数读 `SecretVM.count`（宿主没给
-//! `SecretVM` = 没有权威奥秘数据，不把未知写成 0）。胶囊怎么拆、低血阈值、法力「当前/上限」写法照 TS（排版口径）。
-//! 局外整组清空、摘掉说明属性（TS 同）。
+//! SecretVM 表示没有权威奥秘数据，不把未知写成 0）。胶囊拆分、低血阈值与法力格式由此处负责。
+//! 局外整组清空并摘掉说明属性。
 
 use leptos::prelude::*;
 
@@ -14,10 +14,10 @@ use crate::overlay::ctx::use_overlay;
 use crate::overlay::layout::request_refit;
 use crate::pages::tip_kv_attrs;
 
-/// §6.2：生命低于此值时生命胶囊转 err 态并补 ▼ 形状
+/// 生命低于此值时显示 err 态并补 ▼ 形状。
 const HP_LOW_THRESHOLD: i64 = 15;
 
-/// 一侧胶囊组要读的数（TS `fillHud` 的 opts；`None` = 该项不出）。
+/// 一侧胶囊组输入；None 表示该项不显示。
 #[derive(Clone, Debug, PartialEq, Default)]
 struct HpInput {
     hp: Option<i64>,
@@ -51,7 +51,7 @@ struct Pill {
     tip: Vec<(String, String)>,
 }
 
-/// TS `manaCrystalLine`：两项都没有（或上限 ≤ 0）不出；缺一项只写另一项；都有写「当前/上限」。
+/// 法力文本：两项都缺或上限非正时不出；缺一项只写另一项；齐全时写当前/上限。
 fn mana_line(current: Option<i64>, max: Option<i64>) -> Option<String> {
     let max = max.filter(|m| *m > 0);
     match (current, max) {
@@ -62,7 +62,7 @@ fn mana_line(current: Option<i64>, max: Option<i64>) -> Option<String> {
     }
 }
 
-/// 胶囊组（TS `fillHud` 的 pills 段）。DOM 次序即让位次序：牌库排在手牌前面。
+/// 胶囊 DOM 次序也是让位次序，牌库排在手牌前面。
 fn build_pills(tr: Tr, i: &HpInput) -> Vec<Pill> {
     let mut out = Vec::new();
     if let Some(hp) = i.hp {
@@ -155,7 +155,7 @@ fn build_pills(tr: Tr, i: &HpInput) -> Vec<Pill> {
     out
 }
 
-/// 胶囊组宿主上的三项属性（TS：`data-sig` 签名、`data-tip-kv` + 降级 `title` 为全部胶囊说明的合并表）。
+/// 胶囊宿主属性：data-sig 签名、data-tip-kv 与降级 title 合并全部胶囊说明。
 #[derive(Clone, Debug, PartialEq, Eq, Default)]
 struct HostAttrs {
     sig: Option<String>,
@@ -163,7 +163,7 @@ struct HostAttrs {
     title: Option<String>,
 }
 
-/// 局外（`None`）三项都摘；局内签名照 TS 拼（`cls:text[armor][!]` 以 `|` 连，没有胶囊时是空串）。
+/// 局外摘掉三项属性；局内签名以 | 连接 cls:text[armor][!]，没有胶囊时为空串。
 fn host_attrs(pills: Option<&[Pill]>) -> HostAttrs {
     let Some(pills) = pills else {
         return HostAttrs::default();
@@ -223,15 +223,15 @@ fn pill_view(p: Pill) -> impl IntoView {
 }
 
 /// 英雄胶囊组的**内容**（逐枚 `.hud-pill`）：放进面板包画的宿主 `<span class="hud-pills panel-hp" id="deck-hp|opp-hp">`
-/// 里（w4-deck `deck/header.rs` / w4-opp-a `opp/header.rs`）。宿主上的 `data-sig` / `data-tip-kv` / `title` 由本组件按 id
-/// 同步（TS `patchHeroHp` 写在宿主上）。胶囊变了只改变了的那几枚（列表原位重建按值比较）；数量变了排一次所在面板的正文
-/// zoom 适配（头行换行会改正文可用高度，TS 每帧在 `patchHeroHp` 之后量）。
+/// 里（deck/header.rs / opp/header.rs）。宿主 data-sig / data-tip-kv / title 由本组件按 id
+/// 同步；胶囊按值比较，只更新变化的内容；数量变化时排一次所在面板的正文
+/// zoom 适配，因为头行换行会改变可用高度。
 #[component]
 pub(crate) fn HeroHpPills(side: Side) -> impl IntoView {
     let ctx = use_overlay();
     let tr = ctx.tr;
     // 胶囊的输入是生命、资源与关键词（`HpInput`），先按值记忆——`game` / `counters` / `opp` / `secrets`
-    // 回放里几乎每帧都在变，但这些数没变时不重拼胶囊（改前每次都 `build_pills` 拼文案 / 键值表再整份比较）
+    // 数值没变时不重拼胶囊文案与键值表。
     let input = Memo::new(move |_| -> Option<HpInput> {
         let input: Option<HpInput> = ctx.frame.game.with(|g| {
             g.as_ref().filter(|g| g.in_game).map(|g| match side {
@@ -292,8 +292,8 @@ pub(crate) fn HeroHpPills(side: Side) -> impl IntoView {
             request_refit(*p);
         }
     });
-    // 宿主 `<span class="hud-pills panel-hp" id=…>` 是面板包画的外壳（r14 边界：外壳归面板包、HUD 只画里面）；
-    // TS 把签名与合并说明写在宿主本身，这里按 id 找到它同步三项属性（同值不写，避免多记 attributes 变更）
+    // 面板包绘制 hud-pills panel-hp 外壳，HUD 只画内部胶囊；
+    // 按 id 找到外壳同步三项属性，同值不写，避免无效 attributes 变更。
     let host_key = host_id(side);
     Effect::new(move |_| {
         let a = attrs.get();
@@ -324,12 +324,12 @@ const fn host_id(side: Side) -> &'static str {
     }
 }
 
-/// 属性值与目标不同才写（`None` = 摘掉）；TS `setAttribute` / `removeAttribute` 同口径。
+/// 属性值不同才写；None 表示摘掉。
 fn sync_attr(el: &web_sys::Element, name: &str, value: Option<&str>) {
     if el.get_attribute(name).as_deref() == value {
         return;
     }
-    // 写失败只可能是属性名非法（这里都是字面量），与 TS 静默同口径
+    // 属性名均为固定合法字面量；不向用户暴露属性写入错误。
     let _ = match value {
         Some(v) => el.set_attribute(name, v),
         None => el.remove_attribute(name),

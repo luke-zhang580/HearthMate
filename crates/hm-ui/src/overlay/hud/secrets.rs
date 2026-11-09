@@ -1,4 +1,4 @@
-//! 奥秘助手区块（TS `overlayHud.ts` `secretSection` 178–228 + `overlayConstructed/secretRows.ts`）：专家模式对手面板里，
+//! 奥秘助手区块：位于专家模式对手面板，
 //! 或对手面板关着时退到卡组面板（`OverlayPanelsVM.secretsInDeck`，由卡组面板在外面判，见 [`SecretsSection`]）。
 //!
 //! 行构建与交互单源：已确认行 / 候选行的数据（[`known_row`] / [`candidate_row`]）、点击 / 回车排除与恢复
@@ -32,7 +32,7 @@ const FOLD_KEY: &str = OverlayFoldKey::Secrets.as_str();
 const CANDIDATE_SEL: &str = ".secret-row[role=\"button\"]";
 
 /// 乐观切换的回滚时限：点击即本地翻转排除态，宿主回推（排除态真变了）后以宿主为准；`toggle-secret` 是不等回包的命令
-/// （`host::toggle_secret`），IPC 失败时不会有回推——到点还没等到就撤掉本地翻转，显示回到宿主口径（TS 在 IPC 失败时回滚）。
+/// （host::toggle_secret）；失败时无回推，到期撤掉本地翻转，恢复宿主口径。
 /// 取悬浮层待回显超时（[`PENDING_ECHO_TIMEOUT_MS`]）。
 const SECRET_ECHO_TIMEOUT: Duration = Duration::from_millis(PENDING_ECHO_TIMEOUT_MS as u64);
 
@@ -53,7 +53,7 @@ impl SecretSource {
         }
     }
 
-    /// 预览模式的演示候选（TS `demoSecrets`：宿主 `DEMO_SECRETS` 单源，名字取词）。
+    /// 预览演示候选取自宿主 DEMO_SECRETS，名字经字典渲染。
     fn demo(tr: Tr) -> Self {
         Self {
             known: Vec::new(),
@@ -106,7 +106,7 @@ pub(super) fn known_row(tr: Tr, k: &CardLiteVM) -> HudRowData {
 
 /// 候选行：已排除走 `.excluded`（压暗 + 灰度 + 删除线），手动排除另挂 `.manual`、
 /// 仅手动挂 `.manual-only`；触发 chip 插在 `.cnt` 之前；可键盘触达。`excluded` 是显示态（宿主口径叠乐观翻转），
-/// 行说明按宿主口径写（TS 乐观切换只翻 class、不改说明）。
+/// 行说明读取宿主数据；本地乐观切换只改 class，不改说明。
 pub(super) fn candidate_row(tr: Tr, c: &SecretCardVM, excluded: bool) -> HudRowData {
     let mut extra = vec!["secret-row"];
     if c.manual == Some(true) {
@@ -274,7 +274,7 @@ fn candidate_id(target: Option<web_sys::EventTarget>) -> Option<String> {
         .get_attribute("data-card-id")
 }
 
-/// 候选行左键：排除 / 恢复，并截住冒泡（TS `e.stopPropagation()`：不让面板的卡牌大图点击钉住接到这一下）。
+/// 候选行左键排除或恢复，并截住冒泡，避免触发面板的大图点击钉住。
 pub(super) fn on_row_click(
     ev: &web_sys::MouseEvent,
     toggle: SecretToggle,
@@ -358,7 +358,7 @@ fn secrets_view(
 /// 奥秘助手区块（`.secret-block`）。门：`OppPanelVM.sections.secrets`（专家模式且开了 showSecrets）且宿主给了
 /// `OppPanelVM.secrets`；门关着不留节点。**卡组面板里嵌它时由卡组面板再判 `OverlayPanelsVM.secretsInDeck`**
 /// （对手面板关着才退到卡组面板；本组件不知道自己在哪块面板里）。
-/// 区块根上的 `order` 由调用方经属性展开给（`<SecretsSection style:order=…/>`），同 TS `setOrder(sec, …)`。
+/// 区块根 order 由调用方通过属性展开传入。
 #[component]
 pub(crate) fn SecretsSection() -> impl IntoView {
     let ctx = use_overlay();
@@ -423,7 +423,7 @@ mod tests {
         }
     }
 
-    /// overlayR5Dom「IR-F-21」：触发 chip / 仅手动 / 条件型 / 已确认行说明逐项（面板与浮窗同一份构建）。
+    /// 触发 chip、仅手动、条件型与已确认行的说明逐项验证，面板与浮窗共用构建。
     #[test]
     fn candidate_row_trigger_chips_manual_and_conditional() {
         let tr = zh();
@@ -586,9 +586,9 @@ mod tests {
         assert!(rows[2].class.contains("excluded"));
     }
 
-    /// overlayR5Units「IR-F-11：竞技场局奥秘标题不再写『(全卡池)』」（r15-test-ledger G21）：宿主
-    /// `opp_panel::secrets_section` 在竞技场局给标题接 `overlay.secretsArenaNote`（hm-core
-    /// `live_secrets_title_count_and_float_gate` 锁键），这里锁两份字典里这句的措辞：说竞技场池，不说全卡池。
+    /// 竞技场奥秘标题使用竞技场池措辞：宿主
+    /// opp_panel::secrets_section 追加 overlay.secretsArenaNote；
+    /// 这里验证中英字典不把它表述为全卡池。
     #[test]
     fn arena_secret_note_says_arena_pool_in_both_locales() {
         for (lang, banned, must) in [

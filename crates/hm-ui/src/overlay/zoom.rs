@@ -2,8 +2,8 @@
 //! 构造 `ZoomEnv` / `OverlayZoomCfg` 交给 `components::card_zoom::OverlayCardZoomHost`（弹层本体、事件委托、裁高、
 //! 文字模式都在那边）；这里放要读悬浮层帧的几样：
 //!
-//! - **协同高亮**（TS `shared/synergy.ts` + `overlay.ts` 1634–1700 的 `popSynergy` / `applyMemSynergy`）：三档 class
-//!   `.synergy`（受影响）/ `.synergy-src`（来源）/ `.synergy-locked`（钉住整组）；键集合只留 `HashSet`，
+//! - 协同高亮：动态池键集合与宿主精确 side / zone / cardId 高亮目标并存，使用三档 class
+//!   .synergy（受影响）、.synergy-src（来源）、.synergy-locked（钉住整组）；两类目标分开缓存，
 //!   面板重建后按缓存重涂——壳在每帧与本地重建（折叠 / 视图状态等不经宿主帧的 DOM 增删）后的 rAF 里调
 //!   [`synergy_repaint`]，本地重建时先经 [`reconcile_card_pop`] 核对大图锚点；
 //! - **内存读卡悬停**：`hs.memReader.hoverCardId` 变了才取详情，同一张牌按缓存键重涂；
@@ -13,8 +13,8 @@
 //! - **文字模式入口**：[`show_text_pop_custom`]（工具条图例）、[`text_pop_open`]、
 //!   [`hide_text_pop`]——`#card-pop` 只由卡牌大图宿主一家管 class 与子节点，外部代码不直接写。
 //!
-//! 宿主口径：meta 行只是查表 + 拼宿主文案（宿主没有 meta 行 VM）；协同键集合是渲染层的
-//! 「哪些行该亮」判断（TS 同样在渲染层算），不涉及宿主统计口径。
+//! meta 行查表并拼文案；协同高亮将宿主详情目标与当前 DOM 的侧、区域和卡牌身份匹配，
+//! 动态池联动保留独立的卡号归一规则，不反写宿主统计或来源账。
 
 use std::cell::RefCell;
 use std::collections::{HashMap, HashSet};
@@ -135,7 +135,7 @@ fn synergy_linked(
     pool_ids(el_pool).any(|k| strip_set_prefix(k) == hover_key)
 }
 
-/// 一个元素的三档：`[.synergy, .synergy-src, .synergy-locked]`（TS `applySynergyKeys` 的逐元素判断）。
+/// 动态池逐元素三档：synergy、synergy-src 与 synergy-locked。
 fn synergy_marks(
     el_card_id: Option<&str>,
     el_pool: &[PossibleCardVM],
@@ -237,12 +237,12 @@ fn clear_synergy() {
     }
 }
 
-/// 本窗口的协同高亮缓存（TS `popSynergy` 会话 + `lastMemHover` / `lastMemHoverKeys`）与帧上下文。
+/// 本窗口的弹层、内存悬停高亮缓存与帧上下文。
 #[derive(Default)]
 struct ZoomState {
     /// 悬浮层上下文（`OverlayZoom` 挂载时登记；卡牌大图的回调与异步任务里没有 owner，取不到 context）
     ctx: Option<OverlayCtx>,
-    /// 弹层路径：来源卡 + 键集合（TS `createPopSynergy` 的 cardId / keys）
+    /// 弹层路径：来源卡与动态池、精确目标集合。
     pop: Option<(String, SynergyKeys)>,
     /// 内存读卡悬停：当前卡与键集合
     mem_hover: String,
@@ -285,8 +285,8 @@ fn lock_pop_synergy(locked: bool) {
 
 /// 详情换代或收起时摘高亮、丢缓存，旧同卡回包也不能恢复已作废的键集合。
 ///
-/// 排重涂（work-fe ovl-early 预审 P3）：TS 与 06267e39 靠「下一帧」补涂内存读卡悬停；ovl-early 后只换 seq 的同内容帧
-/// 不再重涂，钉住大图 → 悬停手牌 → Ctrl / Esc 收起后面板会一直没有悬停高亮，直到下次内容变化。
+/// 主动排一次重涂：只有 seq 变化的同内容帧不会重涂，
+/// 因此收起大图后不能依赖下一条同内容推送恢复内存悬停高亮。
 fn invalidate_details() {
     ZOOM.with_borrow_mut(|z| {
         z.pop = None;
@@ -391,8 +391,8 @@ fn apply_mem_hover() {
     });
 }
 
-/// 面板重建后重涂协同高亮（壳在每帧 rAF 末尾调；TS `renderOverlayFrame` 末尾的 `popSynergy.repaint` +
-/// `applyMemHover`）：弹层路径按缓存键集合重涂（钉住态照旧），再走一遍内存读卡悬停。没有会话时不扫文档。
+/// 面板重建后重涂：壳在 rAF 调用，弹层路径按缓存键集合重涂，
+/// 保留钉住态，再处理内存悬停；没有弹层会话时不执行该会话的文档扫描。
 pub(crate) fn synergy_repaint() {
     let locked = card_zoom::card_zoom_pinned();
     ZOOM.with_borrow(|z| {
@@ -403,22 +403,22 @@ pub(crate) fn synergy_repaint() {
     apply_mem_hover();
 }
 
-/// 本地重建后核对卡牌大图锚点（TS `reconcileCardPop`：跟随 / 按 cardId 找回 / 锚点丢了收起）。壳在不经宿主帧的面板
-/// DOM 增删后调（`overlay::observe_local_rebuilds`，审计 a #136、c C-75）；宿主帧路径由卡牌大图宿主按帧 seq 自己做。
+/// 本地重建后核对卡牌大图锚点。壳在不经宿主帧的面板
+/// DOM 增删后调用；宿主帧路径由大图宿主按帧 seq 自行核对。
 pub(crate) fn reconcile_card_pop() {
     card_zoom::reconcile_card_zoom();
 }
 
 /* ───────────────────────── meta 行 ───────────────────────── */
 
-/// 按卡 id 多键回查（TS `metaOf`：`cardIdLookupKeys` 依次试）。
+/// 按 card_id_lookup_keys 的顺序尝试卡号键。
 fn meta_of<'a>(map: &'a HashMap<String, MetaLite>, card_id: &str) -> Option<&'a MetaLite> {
     card_id_lookup_keys(card_id)
         .iter()
         .find_map(|key| map.get(key))
 }
 
-/// TS `overlayMetaNum` 的数值部分：整数原样，否则 `Math.round(n * 10) / 10`。
+/// meta 数值：整数原样，否则按 Math.round(n * 10) / 10 取一位。
 fn meta_num_value(n: f64) -> f64 {
     if n.fract() == 0.0 {
         n
@@ -427,7 +427,7 @@ fn meta_num_value(n: f64) -> f64 {
     }
 }
 
-/// TS `overlayMetaNum`（`String(n)` 走 JS）。
+/// meta 文本使用 JavaScript String(n) 数字格式。
 fn meta_num(n: f64) -> String {
     js_number_text(meta_num_value(n))
 }
@@ -487,7 +487,7 @@ fn gen_pool_search_enabled(solo: Option<PanelName>) -> bool {
     solo.is_some()
 }
 
-/// 节点在不在悬停容器里（TS 按 `OVERLAY_HOVER_CONTAINERS` 逐个 `bindHoverContainer`；这里文档级委托，`closest` 判）。
+/// 通过 closest 判断节点是否位于 OVERLAY_HOVER_CONTAINERS 任一容器；事件采用文档级委托。
 fn in_hover_containers(node: &Node) -> bool {
     let el = match node.dyn_ref::<Element>() {
         Some(el) => el.clone(),
@@ -503,7 +503,7 @@ fn in_hover_containers(node: &Node) -> bool {
 
 /// 卡牌大图会话已完整收起（含钉住的、含 `onHide` 清协同高亮）的凭据：只能经 [`hide_card_zoom_session`] 拿到，
 /// [`show_text_pop_custom`] 要它——文字模式本身只清卡图会话、不发 `onHide`，图例「先收卡图再进文字模式」
-/// （TS `showLegend` 的 `cardPopCtl.hide()` 在前，审计 a #110）由类型保证。
+/// 由同一大图宿主管理卡牌与文字模式，避免两套弹层同时显示。
 #[must_use]
 pub(crate) struct CardZoomHidden(());
 
@@ -538,7 +538,7 @@ pub(crate) fn hide_text_pop() {
 
 /* ───────────────────────── 组件 ───────────────────────── */
 
-/// 悬浮层卡牌大图：壳在骨架 `#card-pop` 位置放它（body 直接子节点顺序见 WASM-BRIEF-w4 §5.2）。
+/// 壳在 body 的 #card-pop 骨架位置安装悬浮层大图。
 #[component]
 pub(crate) fn OverlayZoom() -> impl IntoView {
     let ctx = use_overlay();
@@ -630,7 +630,7 @@ mod tests {
             .collect()
     }
 
-    // overlayFp.test.ts「synergyKeySet / synergyLinked：CORE_/VAN_ 归一；缓存键集合足以重涂」
+    // 动态池键归一 CORE_/VAN_，缓存集合用于重涂。
     #[test]
     fn synergy_key_set_and_linked_match_ts() {
         let det = CardDetailVM {
@@ -695,7 +695,7 @@ mod tests {
         assert!(synergy_linked(Some("OPP_1"), &[], "SRC", &set, false));
     }
 
-    // overlayHandHighlightDom.test.ts ②④⑥：受影响行 .synergy、来源行 .synergy-src、钉住整组 .synergy-locked、
+    // 受影响行 synergy、来源行 synergy-src、钉住整组 synergy-locked，
     // 内存悬停 includeSelf 时来源行自己也算受影响
     #[test]
     fn synergy_marks_follow_three_tiers() {
@@ -874,7 +874,7 @@ mod tests {
         assert!(meta_of(&map, "").is_none());
     }
 
-    // overlayCounters.test.ts：overlayMetaNum(12) === '12'、overlayMetaNum(12.34) === '12.3'
+    // meta 数值格式：整数 12 与一位小数 12.3。
     #[test]
     fn meta_num_matches_ts() {
         let text = |n: f64| crate::pages::js_num(meta_num_value(n));
@@ -896,7 +896,7 @@ mod tests {
         )
     }
 
-    // overlay.ts buildPopMetaLine；U-7：缺的那项不写、都缺不出这一行，R4：有数值照常显示
+    // meta 缺项不写、都缺不出行；存在数值时正常显示。
     #[test]
     fn meta_line_writes_only_known_values() {
         let d = zh();
@@ -966,7 +966,7 @@ mod tests {
         );
     }
 
-    // renderShellFixes.test.ts：genPoolSearchEnabled(null / undefined / '') 为 false，SOLO_PANEL_NAMES 逐个为 true
+    // 无独立面板名时不启用生成池搜索；合法面板名逐项验证。
     #[test]
     fn gen_pool_search_only_in_solo_panels() {
         assert!(!gen_pool_search_enabled(None));

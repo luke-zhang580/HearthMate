@@ -1,32 +1,32 @@
-//! O-01 构筑卡组面板（`#deck-panel`）与独立卡组窗（`?panel=deck`）：WASM 批 4，包 w4-deck。
+//! 构筑卡组面板 #deck-panel 与独立卡组窗 ?panel=deck。
 //!
-//! TS 来源：`overlayConstructed/{deck,deckKnown,sections,state,ui}.ts`、`overlayHud.ts` 640–777（回合行 / 回合秒表）与
-//! 1539–1650（底栏思考 / 今日胶囊）、`overlay.ts` 838–1011 里等待卡 / 无卡组卡的**内容**（阶段判定读宿主
-//! `OverlayVM.phase` / `.solo.deckPhase`）。DOM / 类名 / `data-*` / 内联 `order` 与 TS 构建逐节点一致，CSS 零改动。
+//! 本包绘制卡组列表、回合行、底栏、等待卡与无卡组占位；
+//! 阶段判定读取宿主
+//! OverlayVM.phase / solo.deckPhase。
 //!
 //! # 数据口径
 //!
 //! 只读宿主 VM（`DeckVM` + 行上的 `drawOdds` / `meta` / `linked` / `hidden` / `depleted`、`DeckPanelVM` 的告警 / 今日 /
-//! 思考、`OverlayVM` 的阶段与 `panels.secretsInDeck`），不在前端重算宿主口径；留在渲染层的只有 TS 本来就在 DOM 侧做的
+//! 思考、OverlayVM 的阶段与 panels.secretsInDeck），不在前端重算；渲染层只负责
 //! 几件：行内固定格式（`×n` / 污染时的 `≤n`、概率悬停的两枚固定标签、胜率行拼接次序、`.linked` 行的「卡组联动」）、
 //! 折叠态、区块顺序（`DECK_ORDER`）、副标题 chip 的宽度删减、回合秒表（墙钟）。
 //!
-//! # 更新粒度（帧应用 p95 ≤ 2 ms、每帧 DOM 变更数 ≤ TS）
+//! # 更新粒度
 //!
-//! TS 的结构 / 数值两级指纹 + `patchDeckPanelValues` 在细粒度信号下改写成：
+//! 结构与数值分别记忆：
 //! - **结构 Memo**（[`DeckShape`]：主列表可见行的下标、已知牌段长度、备牌组、衍生 / 未知）——它变了对应列表
 //!   按键增删（带键 `<For>`：只增删 / 挪动变了的那几行，不整段新建 + 卸旧）；
 //! - **行级 Memo**（每行一份 `CardRowData`，内容不变不通知）——结构没变时只有数据变了的那几行原位重建，tachys 按值比较，
-//!   只改真正变了的文本 / 属性（TS 的原位 patch 每帧对每行都写 `textContent`）。
+//!   只改真正变了的文本与属性。
 //!
-//! 面板不可见（全屏层 `overlay.panels.deck` 为假、或本窗口是别的独立面板窗）时 TS 不跑 `renderDeckPanel`，DOM 停在最后一次；
-//! 这里同口径：全部内容 Memo 经 [`follow`] 在不可见时沿用上一次的值（不订阅帧子树、不写 DOM），HUD 区块不可见时卸下。
+//! 面板不可见（全屏层 overlay.panels.deck 为假，或本窗口是别的独立面板窗）时保留最后一次内容；
+//! 全部内容 Memo 经 follow 沿用上次值，不订阅帧子树、不写 DOM；HUD 区块不可见时卸下。
 //!
 //! # 壳与别包的接口
 //!
-//! 面板根节点交 w4-frame 的 `bind_panel`（本包不在根上写 `style`）；显隐类走壳的 `panel_root_class`。内嵌
+//! 面板根节点交 layout::bind_panel 管理 style；显隐类走壳的 panel_root_class。内嵌
 //! `<PanelTools/>` / `<PanelToolPops/>`、`<CounterBadges/>`、我方 HUD 区块，插入点与
-//! TS `overlay.html` + `deck.ts` 的 append 顺序一致。[`AlertLine`] 给对手 / 战棋面板复用，[`sections::SectionHost`]
+//! 按页面骨架的顺序插入。AlertLine 给对手与战棋面板复用，sections::SectionHost
 //! 给对手面板复用（墓地 / 持续物常驻宿主）。
 
 mod footer;
@@ -71,8 +71,8 @@ pub(super) struct DeckEnv {
 }
 
 /// 面板不可见时冻结的 Memo：可见时照常计算（内容不变不通知），不可见时沿用上一次的值、也不订阅 `f` 读的帧子树
-/// （TS：面板隐藏 / 在独立窗 / 战棋局 / 选秀期 `renderDeckPanel` 不跑，DOM 停在最后一次）。从未可见过时是缺省值
-/// （TS 从没渲染过的节点就是 `overlay.html` 里的空壳）。
+/// 面板隐藏、移到独立窗、战棋局或选秀期不跟帧时，保留最后一次值；
+/// 从未可见时使用缺省值。
 ///
 /// `Memo::new_owning`：reactive_graph 0.2.14 `computed/memo.rs` 220–228（回调拿走上一次的值，返回「新值 + 是否变了」）。
 pub(super) fn follow<T>(live: Memo<bool>, f: impl Fn() -> T + Send + Sync + 'static) -> Memo<T>
@@ -91,8 +91,8 @@ where
 
 /// 行级窄订阅：同 [`follow`] 在面板不可见时冻结（不订阅帧子树），值是整份卡组投影里本行的那一片。
 /// `pick` 在借用上取片，与上一次相等就原样留下（不克隆、不通知，下游的行 Memo 不重算），不等才克隆一份（[`memo_step`]，
-/// 与帧子树记忆同口径）。改前每行 `deck.with(|d| 整行重拼字符串 + 比较)`：卡组里任何一处变了（手牌、已知牌、别的行），
-/// 每一行都把卡名 / 概率悬停 / 胜率行重拼一遍；改后只有本行那一片真的变了才重拼。
+/// 与帧子树记忆同口径）。只在本行对应切片改变时重拼卡名、概率悬停与胜率行，
+/// 其他行或卡组字段变化不触发本行重算。
 pub(super) fn follow_slice<T>(
     env: DeckEnv,
     pick: impl Fn(&DeckVM) -> Option<&T> + Send + Sync + 'static,
@@ -111,10 +111,10 @@ where
     })
 }
 
-/// 卡组面板的结构（TS `deckStructureSlice` 里决定「整建」的那部分；张数 / 概率 / 文案这类数值走行级 Memo）。
+/// 卡组面板结构：张数、概率、文案等数值走行级 Memo。
 #[derive(Clone, Debug, PartialEq, Default)]
 pub(super) struct DeckShape {
-    /// 主列表有牌（`deck.cards` 非空）：否则正文出「未识别卡组」占位（TS `!deck || deck.cards.length === 0`）
+    /// 主列表有牌；deck.cards 为空时正文显示未识别卡组占位。
     pub has_cards: bool,
     /// 主列表可见行在 `deck.cards` 里的下标（宿主 `CardVM.hidden` 已按「显示已抽」两档滤过）
     pub main: Vec<usize>,
@@ -179,7 +179,7 @@ const DECK_FOLD_FAMILIES: [OverlayFoldKey; 4] = [
 ];
 
 /// 折叠表里卡组面板用到的那几项（按键排好序；Memo 的值）：对手面板的 `fxOpp` / `poOpp` 翻转不让卡组面板重量正文
-/// zoom（w4-parity-audit-b §8 R8：此前订阅整张折叠表）。
+/// zoom；与本面板无关的折叠键不触发。
 fn deck_folds(folds: &HashMap<String, bool>) -> Vec<(String, bool)> {
     let mut mine: Vec<(String, bool)> = folds
         .iter()
@@ -193,7 +193,7 @@ fn deck_folds(folds: &HashMap<String, bool>) -> Vec<(String, bool)> {
     mine
 }
 
-/// 卡组面板（`#deck-panel` 整块）。根节点交 w4-frame 的 `bind_panel` 管 `style`；显隐 / 淡入 / 拖拽态类走壳的
+/// 卡组面板 #deck-panel：layout::bind_panel 管理根 style；显隐、淡入、拖拽态类走壳的
 /// `panel_root_class`。
 #[component]
 pub(crate) fn DeckPanel() -> AnyView {
@@ -205,9 +205,9 @@ pub(crate) fn DeckPanel() -> AnyView {
     install_grave_reset();
 
     // 本窗口里卡组面板跟不跟帧：宿主结论（全屏层 `overlay.panels.deck`、独立卡组窗恒显、别的独立窗恒隐），不叠热键收起
-    // （TS 热键收起是渲染之后再藏，`renderDeckPanel` 照跑）
+    // 热键收起只隐藏已渲染的面板，不改变内容跟帧条件。
     let live = Memo::new(move |_| ctx.panel_live(PanelName::Deck));
-    // 正文第一次可见之后才建（TS：从没渲染过的面板里只有 overlay.html 的等待卡）；建好后不再拆
+    // 正文第一次可见后才建；建好后不再拆。
     let ever_live =
         Memo::new(move |prev: Option<&bool>| prev.copied().unwrap_or(false) || live.get());
     let env = DeckEnv { ctx, live };
@@ -230,7 +230,7 @@ pub(crate) fn DeckPanel() -> AnyView {
     });
     let header = header_memo(env);
 
-    // 结构变了（行集合 / 区块出没 / 本面板的折叠翻转）排一次正文 zoom 适配（TS 整建后 `enqueueZoom(deckPanel, dirty)`）
+    // 行集合、区块出没或本面板折叠翻转时，排一次正文 zoom 适配。
     let folds = Memo::new(move |_| ctx.ui.folds.with(deck_folds));
     Effect::new(move |_| {
         crate::state::track_value(&shape);
@@ -253,7 +253,7 @@ pub(crate) fn DeckPanel() -> AnyView {
                     }
                     .into_any()
                 } else {
-                    // TS `buildDeckBody` 的无卡组分支：占位行（DECK_ORDER.placeholder = -2）
+                    // 无卡组时显示占位行，order = DECK_ORDER.placeholder。
                     view! { <div class="placeholder" style:order="-2">{tr.t("overlay.noDeck")}</div> }
                         .into_any()
                 }
@@ -293,24 +293,24 @@ pub(crate) fn DeckPanel() -> AnyView {
 
 /* ───────────────────────── 告警行（三面板同形） ───────────────────────── */
 
-/// 告警行的一次渲染结果（TS `ui.ts` 的 `renderAlertLine` 写进 DOM 的东西）。
+/// 告警行的一次渲染结果。
 #[derive(Clone, Debug, PartialEq, Default)]
 struct AlertView {
     /// 有告警：去掉 `.hidden`
     shown: bool,
     /// `data-state`：最紧要一条的六态名（空集合时摘掉）
     state: Option<&'static str>,
-    /// `.ic` 里 `<use>` 的 symbol id（TS 首次有告警才补 `<use>`，之后空集合也不删）
+    /// .ic 中的 symbol id；首次告警后保留图标，空集合也不删。
     icon: Option<&'static str>,
     /// `.txt`：最紧要一条的整句
     text: String,
     /// `.more`：`+n`（只有一条时空串）
     more: String,
-    /// `data-tip` + `title`：全部文案以 ` · ` 连接（TS 空集合时不动它，沿用上一次）
+    /// 全部文案以 · 连接的 data-tip 与 title；空集合时沿用上次值。
     tip: Option<String>,
 }
 
-/// 六态 → `data-state`（`StatusTone` 的线上名，同 TS `AlertState`）。
+/// 六态到 data-state：使用 StatusTone 线上名。
 const fn alert_state(tone: StatusTone) -> &'static str {
     match tone {
         StatusTone::Ok => "ok",
@@ -331,7 +331,7 @@ const fn alert_icon(tone: StatusTone) -> &'static str {
     }
 }
 
-/// TS `renderAlertLine`：宿主已按紧要程度排好（`DeckPanelVM.alerts` 文档），第一条上行、其余计入「+n」。
+/// 宿主已按紧要程度排序：第一条上行，其余计入 +n。
 fn alert_view(prev: Option<&AlertView>, items: &[(StatusTone, String)]) -> AlertView {
     let Some((tone, text)) = items.first() else {
         return AlertView {
@@ -359,8 +359,8 @@ fn alert_view(prev: Option<&AlertView>, items: &[(StatusTone, String)]) -> Alert
     }
 }
 
-/// 告警行（`.alert-line` > `svg.ic` + `.txt` + `.more`）：卡组 / 对手 / 战棋三面板同形，w4-opp-a / w5-bg 复用。
-/// 节点常驻（TS `overlay.html` 里就有），空集合时挂 `.hidden`；`id` 是各面板的 `#deck-alert` / `#opp-alert` / `#bg-alert`。
+/// 告警行（.alert-line > svg.ic + .txt + .more）：卡组、对手、战棋三面板复用。
+/// 节点常驻，空集合时挂 hidden；id 分别为 deck-alert / opp-alert / bg-alert。
 #[component]
 pub(crate) fn AlertLine(
     /// 节点 id
@@ -454,11 +454,11 @@ mod tests {
         assert!(!none.has_cards);
         assert!(none.main.is_empty());
         assert!(none.gained.expert);
-        // 有卡组对象但主列表为空：同样是占位分支（TS `deck.cards.length === 0`）
+        // 卡组对象存在但主列表为空时也走占位分支。
         assert!(!deck_shape(Some(&DeckVM::default()), false).has_cards);
     }
 
-    /// overlayIngestAlertDom「告警行露出 / 恢复后收起」+ ui.ts `renderAlertLine` 的 DOM 写法。
+    /// 告警出现与恢复时，显示属性及保留值的边界。
     #[test]
     fn alert_view_follows_render_alert_line() {
         let empty = alert_view(None, &[]);
@@ -485,7 +485,7 @@ mod tests {
         assert_eq!(single.icon, Some("i-info-f"), "不画「?」图标");
         assert_eq!(single.more, "");
 
-        // 恢复：收起、摘 data-state、清空文字；图标与 tip 沿用上一次（TS 不动它们）
+        // 恢复时收起、摘 data-state、清空文字；图标与 tip 沿用上次值。
         let gone = alert_view(Some(&shown), &[]);
         assert!(!gone.shown);
         assert_eq!(gone.state, None);
@@ -495,7 +495,7 @@ mod tests {
         assert_eq!(gone.tip, shown.tip);
     }
 
-    /// §8 R8：refit 只跟卡组面板用到的折叠键（含备牌组的动态键 `spare:<id>`），对手面板的键不算；结果按键排序（Memo
+    /// refit 只跟卡组面板用到的折叠键（含 spare:<id>），对手面板的键不算；结果按键排序（Memo
     /// 比较与 HashMap 遍历序无关）。
     #[test]
     fn deck_folds_keep_only_this_panels_keys() {
@@ -533,9 +533,9 @@ mod tests {
         assert_eq!(alert_icon(StatusTone::Info), "i-info-f");
     }
 
-    /// overlayR5Units「IR-F-12：告警行正文不再按 12 个 UTF-16 单元硬截，截断交给 CSS 按宽度省略」的逻辑半边
-    /// （r15-test-ledger G36；`.alert-line` / `.txt` 的 nowrap + ellipsis + min-width:0 那半边是 CSS 源码锁，交
-    /// r15-css-locks）：英文三条长告警整句进 `.txt`，tip 是全部文案。
+    /// 告警正文不按 UTF-16 长度截断，宽度省略由 CSS 负责；
+    /// 此用例只验证数据侧：
+    /// 英文三条长告警整句进入正文，tip 包含全部文案。
     #[test]
     fn alert_text_is_never_hard_truncated() {
         let en = crate::test_support::locale("en-US");

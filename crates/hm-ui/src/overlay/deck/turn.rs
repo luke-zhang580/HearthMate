@@ -1,10 +1,10 @@
-//! 回合行 `#turn-line`（§6.2 行 3）与回合秒表（TS `deck.ts` 的 `renderTurnLine`、`overlayHud.ts` 640–777 的
-//! `updateTurnElapsed` / `ensureTurnElapsedTimer`）。
+//! 回合行 #turn-line 与墙钟驱动的回合秒表。
+//!
 //!
 //! 回合行只看 `game.{result, myTurn}`、宿主 `DeckPanelVM.turnNo`（「回合 N」，半回合已折算）与秒表开关，不连累主列表
-//! （TS docs/12 §4.4 单列指纹，这里本来就是独立 Memo）。秒表读墙钟，宿主口径里没有（VM 是本帧事实的纯函数），只能前端走：定时器对齐回合 / 对局起点的整秒
+//! （使用独立 Memo）。秒表读墙钟：定时器对齐回合或对局起点的整秒
 //! 边界逐跳，局外 / 关计时 / 面板不跟帧时停；每跳只改文本节点与几个属性（不重建子节点，
-//! 矩形上报的 MutationObserver 不因秒表整表重采），进度条只写 `--p`（CSSOM `setProperty`，同 TS）。
+//! 矩形上报的 MutationObserver 不因秒表整表重采），进度条只经 CSSOM 写 --p。
 
 use std::time::Duration;
 
@@ -30,7 +30,7 @@ const TURN_ROPE_WARN_SEC: f64 = 20.0;
 const TURN_CLOCK_CAP_SEC: f64 = 900.0;
 const MATCH_CLOCK_CAP_SEC: f64 = 10_800.0;
 
-/// 回合行左段（TS `turnLineMode` 三态）。
+/// 回合行左段的三种显示模式。
 #[derive(Clone, Debug, PartialEq, Default)]
 enum TurnHead {
     /// 局外且无结果：不出字
@@ -70,7 +70,7 @@ fn fresh(now: f64, v: Option<i64>, cap_sec: f64) -> Option<i64> {
     stamp(v).filter(|t| now - *t as f64 <= cap_sec * 1000.0)
 }
 
-/// TS `renderTurnLine` 的结构部分（`turnLineMode` + 结果色档 + 秒表有无）。回合档读宿主 `DeckPanelVM.turnNo`
+/// 回合行结构：模式、结果色档与秒表显隐。回合档读宿主 DeckPanelVM.turnNo
 /// （`turn_no`：宿主只在没有结算结果、对局中且 TURN > 0 时给，「回合 N」的 N 已按游戏回合折算），「我方 / 对方回合」
 /// 与 `mine` 仍读 `game.myTurn`。秒表要有一个距 `now` 未超读数上限的起点。
 fn turn_model(
@@ -141,7 +141,7 @@ fn turn_timer_tone(elapsed_sec: f64) -> TimerTone {
     }
 }
 
-/// 回合进度条百分比（TS `turnProgressPct`：0–100 整数，超时封顶；`Math.round` = 加 0.5 取下整）。
+/// 回合进度百分比：0–100 整数、超时封顶；按 Math.round 的半数向正无穷取整。
 fn turn_progress_pct(elapsed_sec: f64) -> f64 {
     if !elapsed_sec.is_finite() || elapsed_sec <= 0.0 {
         return 0.0;
@@ -164,7 +164,7 @@ fn turn_tick_delay_ms(now: f64, started_at: Option<i64>) -> f64 {
     }
 }
 
-/// TS `tLabel`：带占位的文案模板 → 键值表的「键」（去掉 `{ph}` 与句尾 `×`，修剪；去光了就用原文）。
+/// 带占位符模板转键值表标签：去掉占位符和句尾 ×，修剪后为空则回退原文。
 pub(super) fn t_label(raw: &str, ph: &str) -> String {
     let stripped = raw.replace(&format!("{{{ph}}}"), "");
     let tail = stripped.trim_end();
@@ -177,7 +177,7 @@ pub(super) fn t_label(raw: &str, ph: &str) -> String {
     }
 }
 
-/// 秒表一跳的读数（TS `updateTurnElapsed` 局内分支）。
+/// 秒表一跳的局内读数。
 #[derive(Clone, Debug, PartialEq, Default)]
 struct ClockModel {
     /// 对局总时长（有未超上限的对局起点才有）
@@ -207,7 +207,7 @@ fn clock_model(now: f64, turn_at: Option<i64>, match_at: Option<i64>) -> ClockMo
     }
 }
 
-/// 秒表的 class（TS `setClassIfChanged` 写的 `warn` / `rope`）。
+/// 秒表 class：按色档附加 warn 或 rope。
 const fn elapsed_class(tone: TimerTone) -> &'static str {
     match tone {
         TimerTone::Ok => "turn-elapsed",
@@ -247,7 +247,7 @@ pub(super) fn TurnLine(env: DeckEnv) -> impl IntoView {
         })
     });
     let clock_on = Memo::new(move |_| model.with(|m| m.clock));
-    // 回合行出没 / 秒表出没改变正文可用高度：排一次正文 zoom 适配（#58；TS 每次整建都
+    // 回合行或秒表显隐会改变正文可用高度：排一次正文 zoom 适配，
     // `enqueueZoom`，固定高度的面板不重算会裁掉末行或留空）
     let line_shape = Memo::new(move |_| model.with(TurnModel::shape));
     Effect::new(move |_| {
@@ -300,7 +300,7 @@ fn TurnClock(env: DeckEnv) -> impl IntoView {
         clock_model(now.get(), turn_at, match_at)
     });
 
-    // 逐跳定时器：起点变了（新回合）立刻刷一次并重新对齐；面板不跟帧时停（TS 局外 / 关计时自停）
+    // 起点改变时立刻刷一次并重对齐；面板不跟帧时停止逐跳定时器。
     let handle = StoredValue::new(None::<crate::timers::Timer>);
     let anchor = Memo::new(move |_| stamps.with(|(t, m)| t.or(*m)));
     Effect::new(move |_| {
@@ -321,7 +321,7 @@ fn TurnClock(env: DeckEnv) -> impl IntoView {
         }
     });
 
-    // 进度条只写 `--p`（TS：内联 transform 会压住 CSS，留自定义属性一份）；值没变不写
+    // 进度条只写 --p，避免内联 transform 覆盖 CSS；值没变不写。
     let bar = NodeRef::<leptos::html::I>::new();
     Effect::new(move |prev: Option<Option<String>>| {
         let p = to_fixed4(clock.with(|c| c.bar));
@@ -653,8 +653,8 @@ mod tests {
 
     /* ── 回合计时的边界、节拍与开关向量 ── */
 
-    /// overlayCounters「回合计时预算：75 秒拉绳、最后 20 秒预警、进度封顶」逐点（G01：上面
-    /// `timer_tone_progress_and_tick_alignment` 只取了 10 / 55 / 75，这里补 54.9 / 74.9 两个边界与 -5 / NaN）。
+    /// 75 秒回合预算与最后 20 秒预警的边界：
+    /// 覆盖 54.9 / 55 / 74.9 / 75，以及负数、NaN 和超时封顶。
     #[test]
     fn budget_tone_and_progress_boundaries_match_ts() {
         assert!(near(TURN_BUDGET_SEC, 75.0));
@@ -669,7 +669,7 @@ mod tests {
         assert!(near(turn_progress_pct(200.0), 100.0));
     }
 
-    /// overlayFp「turnTickDelayMs：对齐 startedAt 的整秒边界；跨秒瞬间恰好翻转」原样的向量（G08）：真实量级的起点、
+    /// 对齐 startedAt 整秒边界：真实量级起点、
     /// 差 1 ms 到边界、起点 0 与缺省同为墙钟整秒、时钟回拨落在 (0, 1000]、逐跳累加 5 跳不漂移。
     #[test]
     fn tick_delay_matches_ts_vectors_and_never_drifts() {
@@ -689,9 +689,9 @@ mod tests {
         }
     }
 
-    /// overlayFp「turnTimerShouldRun：局外 / 关计时 / 无起点都停，其余活」（G18）：hm-ui 没有同名纯函数，秒表组件
-    /// `TurnClock` 只在 `TurnModel.clock` 为真时挂上（`TurnLine` 的 `clock_on`），定时器随组件卸载清掉；这里按 TS 的
-    /// 六个向量锁 `turn_model` 的 `clock` 位。
+    /// 局外、关闭计时或没有起点时停止；秒表组件
+    /// TurnClock 仅在 TurnModel.clock 为真时挂载，卸载时清理定时器；这里以
+    /// 六个向量验证 turn_model 的 clock 位。
     #[test]
     fn clock_gate_ports_turn_timer_should_run() {
         let tr = Tr::default();

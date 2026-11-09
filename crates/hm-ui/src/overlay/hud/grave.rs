@@ -1,4 +1,4 @@
-//! 墓地区块（TS `overlayHud.ts` `graveSection` 512–633）：面板末尾的可折叠墓地，区头「墓地 ×N」、机制池徽章（可复活 /
+//! 面板末尾可折叠的墓地：区头墓地数量、机制池徽章（可复活 /
 //! 亡语 / 鱼人，两侧同一套）、阵亡随从（一只只列一次，池归属是行内标记）→「被弃」→「被磨」。
 //!
 //! 只读宿主：合计（`GraveVM.mineTotal` / `.oppTotal`）、要出的池徽章及顺序（`GravePoolsVM.badges`）、阵亡行的池标记
@@ -8,8 +8,8 @@
 //! 拿不准就不显示。
 //!
 //! 折叠态不在壳的折叠表里，是本包的 [`super::grave_collapsed`]（工具条「区块」弹层也读写它），新一局（`OverlayVM.matchKey`
-//! 变了）回到展开（TS `applyDefaultBlockSets` 的 `setGraveCollapsed(…, false)`）。复位由 [`install_grave_reset`] 在常驻的
-//! 卡组面板根组件里挂一次，与墓地区块此刻挂没挂上无关（w4-parity-audit-b #103：区块跨局未挂——战棋局、局中关对手
+//! 变了）回到展开。install_grave_reset 在常驻的
+//! 卡组面板根组件里安装一次，与墓地区块是否挂载无关：战棋局、局中关闭对手
 //! 面板、专家档关墓地——重新挂上时不该把上一局的收起态带进新局）。
 
 use hm_contract::opp_panel::GravePoolKey;
@@ -49,7 +49,7 @@ const fn pool_label_key(key: GravePoolKey) -> &'static str {
     }
 }
 
-/// 区头徽章（TS：`grave.pool.<key>`{n} = 池数量，牌名以 ` · ` 连成说明）：宿主 `badges` 给的池、按它的顺序。
+/// 区头机制池徽章：数量填入取词参数，牌名以 · 连接为说明；顺序由宿主 badges 给定。
 fn pool_badges(tr: Tr, pools: Option<&GravePoolsVM>) -> Vec<PoolBadge> {
     let Some(pools) = pools else {
         return Vec::new();
@@ -69,7 +69,7 @@ fn pool_badges(tr: Tr, pools: Option<&GravePoolsVM>) -> Vec<PoolBadge> {
         .collect()
 }
 
-/// 阵亡行的池标记（TS：亡语 `i-skull`、鱼人 `i-tribe`，说明不含数量）；可复活池 = 全部阵亡随从，不逐行标。
+/// 阵亡行池标记：亡语用 i-skull、鱼人用 i-tribe，说明不含数量；可复活池不逐行标。
 fn row_marks(tr: Tr, c: &GraveCardVM) -> RowMarks {
     let marks: Vec<(&'static str, String)> = c
         .pool_marks
@@ -93,7 +93,7 @@ fn grave_row(c: &GraveCardVM, marks: RowMarks, counted: bool) -> HudRowData {
     HudRowData {
         cost: c.cost,
         name: c.name.clone(),
-        // TS `timesCountLabel`（阵亡）与被弃 / 被磨行同一个「×N」；历史有缺口时张数只是下界，不写
+        // 阵亡、被弃和被磨行共用 ×N；历史缺口下数量只是下界，不写
         right: if counted {
             format!("×{}", c.count)
         } else {
@@ -179,7 +179,7 @@ fn shape(m: &GraveModel) -> String {
     key
 }
 
-/// 区头点击 / 回车：翻转本侧折叠态（TS `head.addEventListener('click', …)` 先 `stopPropagation`）。
+/// 区头点击或回车翻转本侧折叠态，并先截住冒泡。
 fn toggle(side: Side) {
     set_grave_collapsed(side, !grave_collapsed_untracked(side));
 }
@@ -250,7 +250,7 @@ fn grave_reset_due(prev: Option<&str>, now: &str) -> bool {
     prev.is_some_and(|p| p != now)
 }
 
-/// 新一局两侧墓地回到展开（TS `overlay.ts` `applyDefaultBlockSets` 777–797：全局每帧比 `matchKey`，与面板渲染与否无关）。
+/// 新局两侧墓地回到展开；常驻根订阅 matchKey，不依赖墓地区块是否显示。
 /// 由常驻的卡组面板根组件调用一次（每个窗口恰好一份，独立窗里同样常驻）。
 pub(crate) fn install_grave_reset() {
     let ctx = use_overlay();

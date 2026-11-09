@@ -1,13 +1,13 @@
-//! 卡组面板的卡牌行：主列表、备牌区（每组一把折叠钥匙）、「获得 / 洗入」与未知牌（TS `deck.ts` 的 `buildDeckBody` 主列表
-//! 循环、`buildDeckSideboards`、`buildDeckGained`、`deckMainCountLabel`、`deckRowPct` 的渲染半边；`shared/cardRow.ts` 的
-//! `buildUnknownRow`）。
+//! 卡组面板卡牌行：主列表、每组独立折叠的备牌区、获得或洗入行与未知牌。
+//!
+//!
 //!
 //! 行一律 `OverlayCardRow` + `overlay_row_style()`；行数据 `CardRowData` 由本文件的纯函数从宿主 VM 映射（原生单测）。宿主口径
-//! （概率、胜率、联动、灰显 / 隐藏）全读 `CardVM` 上的 WASM 批 4 字段；这里只做 TS 本来就在 DOM 侧写的固定格式：
+//! 概率、胜率、联动、灰显与隐藏均读 CardVM；这里只负责固定格式：
 //! `×n`（污染时不写）、概率悬停两枚固定标签（`overlay.drawNext` / `overlay.drawWithin`）、胜率行的拼接次序、
 //! `.linked` 行的「卡组联动」悬停。
 //!
-//! 与 TS 的行级标记一致：主列表 `data-deck-main="1"`、衍生行 `data-deck-gained="1"`（组件属性透传到行根），内联
+//! 主列表带 data-deck-main=1，衍生行带 data-deck-gained=1；组件属性透传到行根，内联
 //! `order` 照 `DECK_ORDER`。
 
 use hm_contract::deck_panel::{CardMetaVM, MetaNoteKind, MetaNotesVM};
@@ -25,7 +25,7 @@ use crate::i18n::Tr;
 use crate::overlay::frame::OvlDeck as DeckVM;
 use crate::ui_text;
 
-/* ───────────────────────── 纯函数（与 TS 同口径） ───────────────────────── */
+/* ───────────────────────── 行数据纯函数 ───────────────────────── */
 
 /// 主列表张数：卡组模型已污染时剩余只是上界，不是确定数，不写。
 pub(super) fn count_label(remaining: i64, tainted: bool) -> String {
@@ -62,7 +62,7 @@ fn meta_line(tr: Tr, lang: &str, notes: Option<&MetaNotesVM>, meta: &CardMetaVM)
 /// `.pct` 格：`(文本, 悬停)`。文本是下一抽概率（抽光 / 牌库空的行给空串、不写 0.0%）；悬停是下一抽、
 /// 2 / 3 抽内累计各一行，胜率行（`meta`，[`main_row`] 已算好）接在最后，全空时空串（不挂，同 `CardRow` 的 `non_empty`）。
 ///
-/// TS 每次整建 / 原位 patch 都当场算 `pctTitle` 写进 DOM（不是悬停时才算），这里同样随本行的概率 Memo 算好；抽一张牌整列
+/// 概率提示随本行的概率 Memo 预先计算，不等悬停才算；抽一张牌整列
 /// `draw_odds` 都变，只重算这一格（s3-rows：不再重拼胜率行、不再重建整行 `CardRow`）。
 pub(super) fn pct_cell(tr: Tr, c: &CardVM, meta: Option<&str>) -> (String, String) {
     let mut text = String::new();
@@ -127,7 +127,7 @@ fn body_step(prev: Option<Option<CardVM>>, c: Option<&CardVM>) -> (Option<CardVM
 }
 
 /// 主列表各行共用的面板级输入：宿主 `DeckVM` 上行数据要读的三处（污染标记、概率列开关、胜率来源注记表）。主列表建一份，
-/// 行 Memo 只在它或本行的 `CardVM` 变了时重算（r15-ovl-perf-rows：改前每行订阅整份 `deck`）。
+/// 行 Memo 只在这些值或本行 CardVM 变化时重算。
 #[derive(Clone, Debug, PartialEq, Default)]
 pub(super) struct RowFlags {
     /// `DeckVM.modelTainted`：剩余只是上界，张数格不写
@@ -148,7 +148,7 @@ impl RowFlags {
     }
 }
 
-/// 主列表一行的渲染数据：行数据 + `.linked` 时根节点的悬停（TS `setTip(rowEl, t('overlay.linked'))`）+ 手牌条件已满足的
+/// 主列表一行的数据：行内容、linked 根悬停与手牌条件已满足的
 /// 原因（宿主 `CardVM.conditionMet`，第十二轮 L3b；与联动提示合成多行）+ 概率格悬停末行的胜率行。概率列开着时 `data.pct` 恒为空槽 `Some("")`、`pct_title` 恒缺省：这一格的文本与悬停由 [`MainRow`] 经节点引用原位写
 /// （[`pct_cell`]），`CardRow` 只建空槽、原位重建时也只见到这两个常量（不会拿旧值盖掉写进去的概率）。
 #[derive(Clone, Debug, PartialEq, Default)]
@@ -159,7 +159,7 @@ pub(super) struct MainRowModel {
     pub meta: Option<String>,
 }
 
-/// 主列表一行（TS `buildDeckBody` 的循环体 + `deckRowPct` 的胜率行）。概率列有无看宿主 `DeckVM.oddsColumn`：开着时每行都造
+/// 主列表行：概率列有无看宿主 DeckVM.oddsColumn；开着时每行都造
 /// `.pct` 空槽，关着时整列不造（胜率行也不算——它只进概率格的悬停）。
 pub(super) fn main_row(tr: Tr, lang: &str, flags: &RowFlags, c: &CardVM) -> MainRowModel {
     let tainted = flags.tainted;
@@ -219,7 +219,7 @@ fn condition_mark(tr: Tr, lang: &str, c: &CardVM) -> Option<RowMark> {
     })
 }
 
-/// 备牌行（TS `buildDeckSideboards`：`×剩余`，抽光灰显看宿主 `CardVM.depleted`）。
+/// 备牌行：显示 ×剩余；抽光灰显读宿主 CardVM.depleted。
 pub(super) fn spare_row(c: &CardVM) -> CardRowData {
     CardRowData {
         cost: c.cost,
@@ -232,7 +232,7 @@ pub(super) fn spare_row(c: &CardVM) -> CardRowData {
     }
 }
 
-/// 备牌分组标题（TS：`{主人名} · 备牌` + 组内剩余合计）。
+/// 备牌分组标题：主人名、备牌标签及组内剩余合计。
 pub(super) fn spare_head(tr: Tr, g: &SideboardGroupVM) -> (String, String) {
     let remain: i64 = g.cards.iter().map(|c| c.remaining).sum();
     (
@@ -241,7 +241,7 @@ pub(super) fn spare_head(tr: Tr, g: &SideboardGroupVM) -> (String, String) {
     )
 }
 
-/// 衍生 / 洗入行（TS `buildDeckGained`：`×count`）。
+/// 衍生或洗入行：显示 ×count。
 pub(super) fn gained_row(c: &CreatedCardVM) -> CardRowData {
     CardRowData {
         cost: c.cost,
@@ -262,7 +262,7 @@ fn main_row_view(m: MainRowModel, pct_ref: NodeRef<leptos::html::Div>) -> impl I
         ..
     } = m;
     // 联动行追加 `.linked`（CSS 左缘 accent 线）。不走 `CardRowData.linked`——那条通道会在 marks 槽补 `i-link` 标记，
-    // TS 卡组主列表的联动行只加类、不加标记（`deck.ts` 事后 `classList.add('linked')`）
+    // 卡组主列表联动行只加 linked 类，不另加标记。
     let style = row_style(if linked_tip.is_some() { "linked" } else { "" });
     let tip = row_tip(&linked_tip, &condition_tip);
     overlay_card_row_at(
@@ -345,8 +345,8 @@ pub(super) fn MainRows(env: DeckEnv, keys: Memo<Vec<usize>>) -> impl IntoView {
 /// 主列表一行：窄 Memo（本行的 `CardVM`，在借用上比较，别的行 / 别的区块变了不通知）→ 行体 Memo（除概率外相等就不通知）→
 /// 行级 Memo（只在行体、面板级输入或语言变了时重拼，内容不变不通知）→ 原位重建（tachys 按值比较，只改变了的文本 / 属性）。
 ///
-/// 概率格单列（s3-rows）：抽一张牌整列 `draw_odds` 都变，改前每行都重拼行数据（含胜率行的 `ui_text::render`）并整行重建
-/// `CardRow`；改后行体相等、行级 Memo 不重算，只有本行的概率 Memo（`pct_cell`）变，由 Effect 经节点引用改那一格的文本与
+/// 概率格单独更新：抽牌导致整列 draw_odds 变化时，
+/// 若行体相等，行级 Memo 不重算；仅概率 Memo（pct_cell）经节点引用更新该格文本与
 /// 悬停。Effect 随行组件建一次（不随 `CardRow` 重建换新），记着写进哪个节点、写了什么：节点换了（概率列关了又开）按空槽重写，
 /// 没换只写变了的部分。行重建时 `CardRow` 只见到空槽常量，不会写这一格。
 #[component]
@@ -525,7 +525,7 @@ fn SpareBlock(env: DeckEnv, gi: usize, owner: String) -> impl IntoView {
                 .map_or(0, |g| g.cards.len())
         })
     });
-    // 该组还没有自己的钥匙时落回基键 `spare`（壳的 `fold_collapsed` 按族回落，TS `overlayFold[key] ?? spareDefault`）
+    // 该组尚无独立钥匙时，按折叠族回落到 spare 基键。
     let collapsed = {
         let key = fold_key.clone();
         Memo::new(move |_| ctx.ui.collapsed(&key))
@@ -583,7 +583,7 @@ fn SpareRow(env: DeckEnv, gi: usize, ri: usize) -> impl IntoView {
 /// 「获得 / 洗入」（DECK_ORDER.gained = 3）：普通档不出分节标题、行照留（衍生牌就在牌库里，底栏「牌库 N」算它们）；
 /// 专家档有衍生或未知牌时出 `.sep` 标题。未知身份的牌两档都是一条背面朝上的「×N」裸行。
 ///
-/// 标题 / 衍生行 / 未知行三段各自更新（§8 R1 / R3）：衍生行是按下标的带键 `<For>`（多洗入一张只插一行），标题与
+/// 标题、衍生行与未知行分别更新：衍生行按下标键控，多洗入一张只插一行；标题与
 /// 未知行只在出没时建 / 卸，换语言只改标题文字。
 #[component]
 pub(super) fn Gained(env: DeckEnv, shape: Memo<GainedShape>) -> impl IntoView {
@@ -807,7 +807,7 @@ mod tests {
             cell(tr, &flags, &c),
             Some((String::new(), "胜率 61%".to_owned()))
         );
-        // 注记种类在本帧注记表里缺：不出注记行（TS metaSampleSuffix 取不到来源时回空串）
+        // 本帧注记表缺少该种类时，不显示注记行。
         c.meta = Some(CardMetaVM {
             line: UiText::raw("胜率 50%"),
             note: Some(MetaNoteKind::Cloud),
