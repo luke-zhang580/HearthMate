@@ -302,7 +302,7 @@ mod tests {
             "pub const PENDING_MATCHES_FILE: &str = \"pending-matches.json\";",
         );
         has(
-            "crates/hm-data/src/matches/store.rs",
+            "crates/hm-data/src/matches/store/clear_txn.rs",
             "parent_dir(file).join(\"matches.clear-journal.json\")",
         );
         has(
