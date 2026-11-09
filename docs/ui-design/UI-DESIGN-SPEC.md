@@ -161,7 +161,7 @@
   - `order: 2` `SummonedSection`（`衍生 / 召唤`，含 `.row.gift` 礼物牌）
   - `order: 5/6/8` 对手场上持续物 / 入场序 / 墓地。
 - **底部计数器条 `#deck-counters` / `#opp-counters` (`overlay/badges.rs`)**：
-  - 默认隐藏未触发的 `0` 值项，仅展示非零活跃计数器（如 `已抽 N`、`疲劳 N`、已触发的亡语/法术派系），超出或零值项收拢至右侧常驻的 `+N` 按钮 `button.counter-more`；锁定态见 §3.3.1 第 6 项；悬停唤起 `#card-pop.text-mode` 显示 `counterTip` 详细说明。
+  - 收起态按宿主给出的默认可见组展示：其中有非零项时，将该组的零值项一起折入其余项；默认可见组全部为零时保留该组，避免底栏空掉。存在折叠项时 `button.counter-more` 显示 `+N`，展开后显示本侧已提供的全部徽章，按钮可切回收起；没有折叠项、也无需提供收起操作时按钮隐藏。锁定态显示本侧全部徽章，见 §3.3.1 第 6 项。悬停唤起 `#card-pop.text-mode` 显示 `counterTip` 详细说明。
 - **回合行 `#turn-line`**：回合读数超过 15 分钟、对局钟超过 3 小时不显示该读数，两个都超限时整个秒表不挂（`overlay/deck/turn.rs` 的 `TURN_CLOCK_CAP_SEC` / `MATCH_CLOCK_CAP_SEC`；按 U-7 不显示不确定的信息，v3 §6.1，`21de17ab`）。底栏两行见 §3.3.1 第 6 项。
 
 ### 3.5 对手扇形手牌弧线标记层 `#opp-hand-markers` (`overlay/stage/hand_markers.rs`)
@@ -177,13 +177,13 @@
      - `.mull-adv-keep`：`建议留 ▲`（`--hm-ok-soft` 底 + `--hm-ok` 字）
      - `.mull-adv-swap`：`建议换 ▼`（`--hm-err-soft` 底 + `--hm-err` 字）
      - `.mull-adv-mid`：`均可 ●`（中性圆点 `.shape.neutral`）
-     - `.mull-adv-none`：宿主没有建议色阶时使用；有统计但没有建议文案时，徽章保留同高空白占位。某张牌的留牌率与留牌胜率都未知时，只留空的 `aria-hidden` 格位；整组都没有统计时舞台只出一枚「暂无留牌统计 · 原因」胶囊，战绩页有同牌表的本机留牌统计时末尾再接「战绩页有本机留牌统计」（ROADMAP §4 D26）
+     - `.mull-adv-none`：宿主没有建议色阶时使用；有统计但没有建议文案时，徽章保留同高空白占位。生产装配中，某张牌没有留牌率时不提供可显示统计，只留空的 `aria-hidden` 格位；整组都没有留牌率时舞台只出一枚「暂无留牌统计 · 原因」胶囊，战绩页有同牌表的本机留牌统计时末尾再接「战绩页有本机留牌统计」（ROADMAP §4 D26）
   2. **数据盒 `.mulligan-card-stats`**：
      - 可选头部 `.mulligan-card-head`：`样本 5.2k`（任一槽位有头部时全列对齐渲染）。
-     - 至多两行 `.mulligan-stat`，只显示有对应数值的项：
+     - 至多两行 `.mulligan-stat`；生产装配先要求有留牌率，再按留牌胜率是否存在显示第二行：
        1. `留牌率`（`overlay.mullKeepLabel`）→ `.value.impact-pos` / `.impact-neg`
        2. `留牌胜率`（`overlay.mullWrLabel`）→ 普通 `.value`
-- **降级提示**：无候选或未开云统计时渲染居中单行胶囊 `.arena-draft-miss`。
+- **显隐与缺数据提示**：不满足舞台显隐条件（含过滤幸运币后候选不足 3 张）时舞台隐藏。舞台已启用但整组没有留牌率时，渲染居中单行胶囊 `.arena-draft-miss`；原因由宿主根据本帧统计数据给出，界面不单凭云统计开关决定显示胶囊。
 
 ### 3.7 竞技场三选一贴牌舞台 `#arena-draft-stage` 与独立选秀面板 `#arena-draft-panel` (`overlay/arena/stage.rs`, `arena/list.rs`)
 
