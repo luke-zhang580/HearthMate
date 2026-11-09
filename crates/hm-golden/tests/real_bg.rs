@@ -138,7 +138,7 @@ struct Finished {
     pool: BgPoolVM,
     session: BgSession,
     records: Vec<MatchRecord>,
-    /// 构筑口径的对手 VM（NEW-core-data-02：战棋局应为空）
+    /// 构筑口径的对手 VM；战棋局应为空。
     opp: OppVM,
 }
 
@@ -302,7 +302,7 @@ fn catchup_split(text: &str) -> (Vec<String>, u64) {
     (lines, sp.line_boundary())
 }
 
-/// wp17 I-2（测法问题，非追赶缺陷）：139963 的 `input.log` 末行 `STATE=COMPLETE` 没有换行
+/// 139963 的 `input.log` 末行 `STATE=COMPLETE` 没有换行：验证尾部不完整行的保留与续读。
 /// （103 字节，真实客户端每行以 CRLF 结尾）。追赶 / 实时 tail 都按「不完整行」留住它、不交给
 /// 解析器，续读点停在末行行首（= 验收记下的收口偏移 32889030）——所以原样追赶这份文件不落库。
 /// ① 锁住这条切行口径；② 补上 CRLF 后按追赶口径喂，照常落一条（第 1 名、所选英雄、带来源键）。

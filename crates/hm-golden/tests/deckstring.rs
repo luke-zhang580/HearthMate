@@ -16,8 +16,7 @@
 //! cargo test -p hm-golden --test deckstring -j2                          # 重写后必须全绿
 //! ```
 //!
-//! 2026-09-22 起编码器无备牌区时补写尾部 `varint(0)`，与游戏官方码逐字一致，
-//! 两个编码字段因此 bless 过一次。
+//! 编码器无备牌区时仍写尾部 `varint(0)`，这一编码约定由金标中的编码字段锁定。
 
 use hm_core::deckstring::{
     basic_hero_card_id, deck_list_fingerprint, decode_deckstring, encode_deckstring,

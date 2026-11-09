@@ -2,14 +2,10 @@
 //!
 //! # 全集严格比对（无掩码）
 //!
-//! 早期规则表与战棋还是 `NoRules` / `NoBg` 空实现，依赖它们的 VM 字段
-//! （`bg` / `bgPool` / `secrets.candidates` / 86 个 `*Synergy` / 54 组计数 /
-//! 战棋局的 `opp`）当时从比对中剔除，掩码外 413/413。三条接缝接上之后
-//! **掩码全部撤除**：`game` / `deck` / `opp` / `secrets` / `grave` / `board` /
-//! `counters` / `effects` / `discover` / `bg` / `bgPool` 十一个键逐字段相等，
-//! 目标 421/421。WASM 批 4 起再加第十三个键 `counterBadges`（第十二个是 `overlay`）：悬浮层计数徽章
-//! （`hm_core::counters::badges`，设置口径见 [`golden_badge_settings`]），首次由 bless 写入。第十四个键 `oppPanel`
-//! （对手面板，口径见 [`golden_opp_panel`]）同样首次由 bless 写入。
+//! [`compare`] 列出的十六个键逐字段比对，不使用字段掩码。样本数量由 [`EXPECTED_CASES`] 守卫。
+//! 基础对局字段之外，悬浮层阶段机、计数徽章、对手面板、卡组面板与战棋面板均按下述固定输入派生；
+//! 设置口径分别见 [`golden_overlay`]、[`golden_badge_settings`]、[`golden_opp_panel`]、
+//! [`golden_deck_panel_settings`] 与 [`golden_bg_panel`]。
 //!
 //! 接上的是真实现，不是对拍胶水：
 //!
@@ -39,8 +35,8 @@
 //!
 //! 战斗模拟不移植（用户定案，见 `hm_core::bg` 模块文档）。此前 `BgVM` 带着恒缺省的 `sim*` 结果字段与恒为
 //! `"unsupported"` 的 `simUnsupportedReason`，比对时两侧一起剔除、bless 时保留金标原值；
-//! D-5（2026-09-23）把这些字段从契约里删掉、金标同步 bless 掉，本文件不再有任何 `sim*` 特判，
-//! `bg` 与其余十个键一样整棵比对。
+//! 这些字段已从契约与金标移除，本文件没有 `sim*` 特判，
+//! `bg` 与其余键一样整棵比对。
 //!
 //! # 第十二个键 `overlay`
 //!
@@ -65,7 +61,7 @@
 //!
 //! # `HM_GOLDEN_BLESS=1`：契约加字段时重写金标
 //!
-//! TS 导出器归档后，金标不再是「另一份实现的产出」，而是 **Rust 自己的回归快照**。
+//! 当前金标是 Rust 实现的回归快照，更新快照需要人工检查真实差异。
 //! 于是契约新增的字段（如上面的 `AppState.bgPanel`）没有第二个实现可以重跑——只能把当前 Rust 产出
 //! 写回 `vm.json`。开关是环境变量，不设时行为一字不变：
 //!
@@ -76,7 +72,7 @@
 //! ```
 //!
 //! 写回用 [`hm_golden::canonical_json_file`]（键按 UTF-16 码元序、`-0` → `0`、
-//! 整数不写小数尾、末尾一个换行），与当初 TS 导出器的 `canonicalJson.ts` 逐字节同口径；
+//! 整数不写小数尾、末尾一个换行），保持既有金标的序列化格式；
 //! 否则整棵树会因为排版差异而"全变"，diff 核对也就失去意义。
 //!
 //! **bless 不是门禁的一部分**：它跳过比对，把结果写进工作区，由人看 `git diff`
@@ -97,8 +93,8 @@ use hm_golden::cards_fixture::{replay_production_db, FixtureCardsDb};
 use hm_golden::{bless_requested, shared_rules, split_log};
 use serde_json::{json, Value};
 
-/// power case 数；扫描面塌了要红（§9.1：零匹配不算通过）。导出时 421，B3-18 加 6 个真实战棋 case、
-/// 退役 89 + 2 个合成战棋 case（见 fixtures/golden/README.md）。
+/// 带 VM 的 power case 数量守卫；样本丢失或扫描为空不能算通过。
+/// 真实日志与退役合成样本的范围见 `fixtures/golden/README.md`。
 const EXPECTED_CASES: usize = 336;
 
 /// 一个 case 的元信息（`meta.json` 里本测试用到的那些键）。
@@ -110,7 +106,7 @@ struct CaseMeta {
     chunks: Vec<Chunk>,
     /// `meta.inputs`：该 case 喂过的输入文件（缺省 = 只有 `input.log`）。
     inputs: Vec<String>,
-    /// `meta.records`：同时对拍 `on_match` 投出的战绩（`records.json`，B3-18 真实战棋局）。
+    /// `meta.records`：同时对拍 `on_match` 投出的战绩（`records.json`，真实战棋局）。
     records: bool,
 }
 
@@ -192,7 +188,7 @@ fn records_value(records: &[MatchRecord]) -> Value {
 /// 时区变体注入的日志会话：会话键 + `Power.log` mtime（= 追赶行的日期锚）。
 ///
 /// 金标导出从不调 `resetSession`，`log_anchor` 恒 0：追赶批次的 ts 回落到「现在」，
-/// Tracker 的追赶游标（CR-02 / A1-01 / B1-07 的换帧全在那里）在变体里整条空转。
+/// 未注入会话时，变体未覆盖 Tracker 依据日志会话日期锚推进追赶游标的路径。
 #[derive(Debug, Clone)]
 struct InjectedSession {
     key: String,
@@ -343,7 +339,7 @@ fn run_case_with(
     Ok((vm, records))
 }
 
-/// `AppState.overlay`（WASM 批 4 O-00 的悬浮层阶段机）的金标口径：宿主帧装配里它另有 `hs` 与设置两路输入，
+/// `AppState.overlay` 悬浮层阶段机的金标口径：宿主帧装配里它另有 `hs` 与设置两路输入，
 /// 金标只锁对局态这一路——`hs` 取缺省（无场景、无三选一）、设置取出厂值（契约 `AppSettings::default()`，
 /// 与 hm-app `overlay_flags_follow_factory_settings` 同口径）、不在选秀。点击穿透锁定例外，钉为关：锁定时
 /// `auto_expand` 展开全部非豁免键，与对局态无关，由 hm-app 的用例覆盖。对局态（`game` / `deck` / `opp` / 有无 `bg`）
@@ -384,7 +380,7 @@ fn golden_overlay(vm: &Value) -> Result<Value, String> {
     serde_json::to_value(overlay).map_err(|e| format!("overlay 序列化：{e}"))
 }
 
-/// `AppState.oppPanel`（WASM 批 4 O-02 的对手面板）的金标口径：宿主帧装配里它另有设置、云统计分片与主播脱敏三路
+/// `AppState.oppPanel` 对手面板的金标口径：宿主帧装配里它另有设置、云统计分片与主播脱敏三路
 /// 输入，金标只锁对局态这一路——设置取出厂值（契约 `AppSettings::default()`：普通模式、预览关、showGrave / showSecrets /
 /// showOppDeckGuess 开、showEffects / showPlayOrder 关），云统计关（没有云端胜率与切片行），不脱敏。对局态（`game` /
 /// `opp` / `secrets`）从本 case 已产出的 VM 读回，与生产帧装配读同一组字段。
@@ -413,13 +409,13 @@ fn golden_opp_panel(vm: &Value) -> Result<Value, String> {
             show_opp_deck_guess: d.show_opp_deck_guess,
             overlay_preview: d.overlay_preview,
         },
-        // r14 整局告警（`ingestAlerts`）：与卡组面板 / 战棋面板同口径读 `game` 与缺省 `hs`（金标不带 `hs`）
+        // 整局告警（`ingestAlerts`）：与卡组面板 / 战棋面板同口径读 `game` 与缺省 `hs`（金标不带 `hs`）
         ingest: IngestAlertFlags::of(&game, &HsVM::default()),
     });
     serde_json::to_value(panel).map_err(|e| format!("oppPanel 序列化：{e}"))
 }
 
-/// `AppState.bgPanel`（WASM 批 5 O-05 的战棋面板）的金标口径：宿主帧装配里它另读设置、今日会话与宿主内存里的本局置顶，
+/// `AppState.bgPanel` 战棋面板的金标口径：宿主帧装配里它另读设置、今日会话与宿主内存里的本局置顶，
 /// 金标只锁对局态这一路——设置取出厂值（契约 `AppSettings::default()` 序列化成设置分片的形状）、今日会话缺省、本局置顶为空；
 /// `bg` / `bgPool` / `game` 从本 case 已产出的 VM 读回，与生产帧装配读同一组字段。非战棋 case（`bg` 为 null）为 null。
 fn golden_bg_panel(vm: &Value) -> Result<Value, String> {
@@ -570,7 +566,7 @@ fn tracker_vm_matches_golden() {
         }
         total += 1;
         let vm_path = dir.join("vm.json");
-        // bless 允许新 case 还没有 vm.json（B3-18 引入真实日志 case 时由本测试首写）
+        // bless 模式允许新 case 尚无 vm.json，由本测试首次写出。
         let raw = match std::fs::read_to_string(&vm_path) {
             Ok(s) => s,
             Err(_) if bless => String::new(),
@@ -697,7 +693,7 @@ fn tracker_vm_matches_golden() {
     assert_eq!(total, EXPECTED_CASES, "有 vm 的 case 数与导出时不符");
 }
 
-/// EN-13b 时区变体：注入的本地偏移（UTC+8，分钟）。
+/// 时区变体注入的本地偏移（UTC+8，分钟）。
 const TZ_OFFSET_MIN: i32 = 480;
 const TZ_OFFSET_MS: i64 = TZ_OFFSET_MIN as i64 * 60_000;
 
@@ -758,7 +754,7 @@ fn tracker_end_to_end_benchmark() {
 /// 口径是「**同一墙钟时刻**」：UTC+8 这一轮的墙钟取 `nowMs − 8h`，于是两轮的本地墙钟
 /// 读数完全相同（行内 `HH:MM:SS` 是本地时刻），折日 / 跨午夜回卷 / 单调钳制走的是
 /// 同一条分支，差别只剩「墙钟帧 → epoch」的出口换算。若偏移在某处被漏乘、按 UTC 折日
-/// （CR-01 / CR-02 那一族），差值就不再是恰好 8 h。时长（`durationSec`）与 `sourceKey`
+/// 等路径出错，差值就不再恰好为 8 h。时长（`durationSec`）与 `sourceKey`
 /// 取自行内时刻与墙钟差，必须一字不变。
 #[test]
 fn tracker_tz_variant_shifts_match_ts_by_offset() {

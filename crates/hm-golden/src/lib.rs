@@ -403,7 +403,7 @@ pub fn canonical_json(value: &serde_json::Value) -> String {
     out
 }
 
-/// 落盘用：canonical JSON + 末尾换行（POSIX 文本文件口径，同 `canonicalJsonFile`）。
+/// 落盘用：canonical JSON 加一个末尾换行，保持既有金标文本格式。
 #[must_use]
 pub fn canonical_json_file(value: &serde_json::Value) -> String {
     let mut text = canonical_json(value);
@@ -411,7 +411,8 @@ pub fn canonical_json_file(value: &serde_json::Value) -> String {
     text
 }
 
-/// JS `String(n)`：整数不带小数尾，`-0` 归一为 `0`，非有限数写 `null`。
+/// 金标数字文本：整型直接写十进制；有限浮点的安全整数分支去掉小数尾并归一化负零，
+/// 其余有限浮点用 Rust 浮点格式，无法取数或非有限值写 `null`。
 fn write_number(n: &serde_json::Number, out: &mut String) {
     if let Some(i) = n.as_i64() {
         out.push_str(&i.to_string());
@@ -429,7 +430,7 @@ fn write_number(n: &serde_json::Number, out: &mut String) {
         out.push_str("null");
         return;
     }
-    // 2^53：超过这个量级 JS 的 String(n) 也开始用指数写法，VM 里不会出现
+    // 仅在绝对值小于 2^53 的整数浮点分支转为 i64；其余数值交给下面的浮点格式。
     if f.fract() == 0.0 && f.abs() < 9_007_199_254_740_992.0 {
         let i = f as i64;
         out.push_str(&i.to_string());

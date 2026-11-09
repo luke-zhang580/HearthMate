@@ -323,7 +323,7 @@ fn reads_arena_choices_packages_and_decks() {
     assert!(decks_json.underground_redraft.is_none());
 }
 
-/// IR-D-04 的前提：选秀一开始 `DraftManager.m_draftDeck` 就在，`m_slots` 还是空表时牌集这一路也算
+/// 空牌集仍是成功读取：选秀一开始 `DraftManager.m_draftDeck` 就在，`m_slots` 还是空表时牌集这一路也算
 /// 「读到了」（`Some(vec![])`、`is_hit()` 为真）——`arenaMiss` 因此不能以「牌集也读不到」为前提。
 #[test]
 fn empty_draft_deck_still_counts_as_read() {
@@ -508,7 +508,7 @@ fn garbage_field_values_do_not_panic_the_reader() {
 #[test]
 fn probe_budget_is_shared_across_readers_of_one_capture() {
     // 选秀重扫会换一份类表、从而换一个 Reader；预算必须跟着走，
-    // 否则一次采样能打出数倍于 6000 的 RPM（A-11 要挡的正是这个）。
+    // 否则更换 Reader 会重置预算，使单次采样的读取次数突破共同上限。
     let mut g = Game::new();
     let (_, vt) = g.plain_class(
         "Chain",
