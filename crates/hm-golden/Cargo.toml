@@ -1,6 +1,6 @@
 [package]
 name = "hm-golden"
-description = "HearthMate 金标对拍（dev-only）：读 fixtures/golden/**，与 TS 产物逐字段比对"
+description = "HearthMate 金标对拍（dev-only）：读 fixtures/golden/**，与已批准金标逐字段比对"
 version.workspace = true
 edition.workspace = true
 rust-version.workspace = true

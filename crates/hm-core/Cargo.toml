@@ -1,6 +1,6 @@
 [package]
 name = "hm-core"
-description = "HearthMate 纯逻辑层：日志解析、对局状态机、规则表、卡组码、VM 组装（无 IO）"
+description = "HearthMate 核心层：日志解析、对局状态机、规则加载、卡组码与 VM 组装"
 version.workspace = true
 edition.workspace = true
 rust-version.workspace = true

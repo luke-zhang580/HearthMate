@@ -1,6 +1,6 @@
 [package]
 name = "xtask"
-description = "HearthMate 仓库脚本的 Rust 实现（cargo xtask <任务>；IR2 C.md §5.1 批 0 ④）：门禁、生成与构建辅助，不进产品"
+description = "HearthMate 仓库脚本的 Rust 实现（cargo xtask <任务>）：门禁、生成与构建辅助，不进产品"
 version.workspace = true
 edition.workspace = true
 rust-version.workspace = true
