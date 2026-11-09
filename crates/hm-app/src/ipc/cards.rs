@@ -1224,6 +1224,10 @@ mod tests {
         let dir = tempfile::tempdir().unwrap();
         let ctx = crate::context::test_context(dir.path());
         ctx.with(|s| s.hs_process_running = true);
+        if let Some(settings) = input["settings"].as_object() {
+            ctx.write_settings(settings)
+                .expect("explicit host settings");
+        }
         let mut i18n = crate::context::I18n::default();
         i18n.load(&root.join("locales"), "zh-CN");
         ctx.replace_i18n(i18n);
@@ -1259,7 +1263,10 @@ mod tests {
             for query in phase["queries"].as_array().unwrap() {
                 let id = query["cardId"].as_str().unwrap();
                 let side = query["side"].as_str().unwrap();
-                let context = json!({"side":side,"matchStartedAt":started + query["staleOffset"].as_i64().unwrap_or(0)});
+                let mut context = json!({"side":side,"matchStartedAt":started + query["staleOffset"].as_i64().unwrap_or(0)});
+                if let Some(entity_id) = query["entityId"].as_i64() {
+                    context["entityId"] = json!(entity_id);
+                }
                 let resolved = tauri::async_runtime::block_on(super::resolve_card_context(
                     ctx.engine(),
                     id,
@@ -1267,6 +1274,10 @@ mod tests {
                 ));
                 let detail = super::card_detail(&db, id, resolved);
                 let value = wire(&detail);
+                std::fs::write(
+                    out.join("last-query.json"),
+                    serde_json::to_vec_pretty(&json!({"phase":phase["name"],"query":query,"context":context,"reply":value})).unwrap(),
+                ).unwrap();
                 for expected in query["mustContain"].as_array().unwrap() {
                     assert!(
                         value["highlight"]["targets"]
