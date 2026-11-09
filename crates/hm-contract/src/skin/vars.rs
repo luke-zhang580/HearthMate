@@ -1,7 +1,6 @@
 //! 完整皮肤 → `--hm-*` 令牌表（[`skin_to_css_vars`] 及其护栏）。
 //!
-//! 本模块只产出令牌的**字符串值**，不碰 DOM：仍在用的旧名（`--surface / --accent / --radius-sm …`）
-//! 由 tokens.css C 段 `var()` 自动跟随，这里**不写旧名**。
+//! 本模块只产出 `--hm-*` 令牌的**字符串值**，不碰 DOM；消费方直接使用这些令牌。
 
 use super::color::{
     adjust_lightness, hue_distance, hue_of, js_clamp, js_num_str, js_round, triple_rgb,
@@ -34,6 +33,10 @@ const GAME_GRAY: Rgb = Rgb::opaque(128.0, 128.0, 128.0);
 
 /// 解析失败时的中灰（状态色派生的兜底）。
 const MID_GRAY: Rgb = Rgb::opaque(128.0, 128.0, 128.0);
+
+// 护栏与最终令牌共用实底色，避免先算薄层、后输出另一套背景。
+const DESIGN_CARD_FACE: (&str, &str) = ("#20242c", "#ffffff");
+const DESIGN_INPUT_FACE: (&str, &str) = ("#2b303b", "#f0eee8");
 
 /// 对比度模型使用的卡片与输入框薄叠加层色值。
 /// alabaster / dusk / linked 的实际表面令牌另由 `design_surfaces` 派生。
@@ -334,17 +337,27 @@ impl Guard<'_> {
 
 /// 图标 / 细线色在一组承载面上都 ≥ 3:1：不够时同色相逐档（L ±.02）朝远离这组面的方向走，
 /// 按落盘后的十六进制判定；走到明度边界仍不够就停在边界。承载面第一项定方向。
-fn ensure_non_text_on_faces(value: &str, faces: &[Rgb]) -> String {
+fn ensure_non_text_on_faces(value: &str, faces: &[Rgb], soft_pct: f64) -> String {
     let (Some(c), Some(first)) = (parse_color(value), faces.first()) else {
         return value.to_string();
     };
-    let mut cur = snap(c.with_alpha(1.0));
-    if worst_contrast(cur, faces) >= NON_TEXT_MIN_CONTRAST {
+    // soft 背景保留强调色自己的 alpha，再乘 color-mix 的占比。
+    // 先检查原样输出；需要调色时，每档都按最终落盘 hex 重新合成。
+    let worst = |candidate: Rgb| {
+        let soft = candidate.with_alpha(candidate.a * soft_pct / 100.0);
+        faces.iter().fold(f64::INFINITY, |ratio, face| {
+            ratio
+                .min(contrast(candidate, *face))
+                .min(contrast(candidate, over(soft, *face)))
+        })
+    };
+    if worst(c) >= NON_TEXT_MIN_CONTRAST {
         return value.to_string();
     }
+    let mut cur = snap(c.with_alpha(1.0));
     let towards_light = luminance(*first) < 0.5;
     for _ in 0..48 {
-        if worst_contrast(cur, faces) >= NON_TEXT_MIN_CONTRAST {
+        if worst(cur) >= NON_TEXT_MIN_CONTRAST {
             break;
         }
         cur = snap(adjust_lightness(cur, towards_light, 0.02));
@@ -446,6 +459,35 @@ struct Semantic {
     warn: String,
 }
 
+/// 主窗实际实底与通用薄层取最坏；只派生颜色，不提前写令牌，保持输出键序。
+fn main_text_faces(cx: &Ctx<'_>, out: &Out) -> [Rgb; 8] {
+    let thin = thin_layers(cx.surf_base);
+    let card = over(thin[0], cx.bg_rgb);
+    let actual = if matches!(cx.skin.name.as_str(), "alabaster" | "dusk" | "linked") {
+        let light = cx.text_base == SkinTone::Light;
+        let pick = |pair: (&str, &str), fallback| {
+            parse_color(if light { pair.1 } else { pair.0 }).unwrap_or(fallback)
+        };
+        [
+            pick(DESIGN_CARD_FACE, thin[0]),
+            pick(DESIGN_INPUT_FACE, thin[1]),
+        ]
+    } else {
+        thin
+    };
+    let actual_card = over(actual[0], cx.bg_rgb);
+    [
+        cx.bg_rgb,
+        parse_color(out.get("--hm-base-sidebar")).unwrap_or(cx.bg_rgb),
+        card,
+        over(thin[1], cx.bg_rgb),
+        over(thin[0], card),
+        actual_card,
+        over(actual[1], cx.bg_rgb),
+        over(actual[0], actual_card),
+    ]
+}
+
 /// 面 / 线：侧栏 / 浮起面 / 线按真实底色或面板面的明暗取；面与底色不同档、
 /// 线与底色同档时回落到默认调色板在该侧的值。
 fn surfaces(cx: &Ctx<'_>, out: &mut Out) {
@@ -538,20 +580,7 @@ fn texts(cx: &Ctx<'_>, out: &mut Out, guard: &mut Guard<'_>) {
     );
     // 主窗二 / 三级字的 AA 护栏：叠在侧栏 / 卡片 / 输入框 / 嵌套卡片上也要 ≥ 4.5:1
     if cx.host == SkinHost::Main {
-        let mut layers = vec![
-            cx.bg_rgb,
-            parse_color(out.get("--hm-base-sidebar")).unwrap_or(cx.bg_rgb),
-        ];
-        let thin = thin_layers(if cx.light {
-            SkinTone::Light
-        } else {
-            SkinTone::Dark
-        });
-        for t in thin {
-            layers.push(over(t, cx.bg_rgb));
-        }
-        // 卡片里再叠一层卡片
-        layers.push(over(thin[0], over(thin[0], cx.bg_rgb)));
+        let layers = main_text_faces(cx, out);
         for key in ["--hm-text-2", "--hm-text-3"] {
             let v = ensure_aa_alpha(out.get(key), &layers);
             out.set(key, v);
@@ -661,17 +690,22 @@ fn accent_color(cx: &Ctx<'_>, out: &Out, sem: &mut Semantic, guard: &mut Guard<'
     accent = guard.ensure_contrast(&accent, cx.contrast_bg, &accent_dflt, "accent.color");
     if cx.host == SkinHost::Main {
         let sidebar = parse_color(out.get("--hm-base-sidebar")).unwrap_or(cx.bg_rgb);
-        let (active, card_layer) = accent_face_layers(cx.surf_base);
-        let card = over(card_layer, cx.bg_rgb);
+        let (active, _) = accent_face_layers(cx.surf_base);
+        let faces = main_text_faces(cx, out);
         accent = ensure_non_text_on_faces(
             &accent,
             &[
-                cx.bg_rgb,
-                sidebar,
+                faces[0],
+                faces[1],
+                faces[2],
+                faces[3],
+                faces[4],
+                faces[5],
+                faces[6],
+                faces[7],
                 over(active, sidebar),
-                card,
-                over(card_layer, card),
             ],
+            skin.accent.soft_pct,
         );
     }
     accent
@@ -1038,8 +1072,8 @@ fn design_surfaces(cx: &Ctx<'_>, out: &mut Out) {
         }
     };
     for (key, dark, pale) in [
-        ("--hm-surface-1", "#20242c", "#ffffff"),
-        ("--hm-surface-3", "#2b303b", "#f0eee8"),
+        ("--hm-surface-1", DESIGN_CARD_FACE.0, DESIGN_CARD_FACE.1),
+        ("--hm-surface-3", DESIGN_INPUT_FACE.0, DESIGN_INPUT_FACE.1),
         (
             "--hm-surface-hover",
             "rgba(236,234,228,.06)",
