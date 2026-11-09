@@ -5,7 +5,7 @@
 //!
 //! # 为什么重定向要自己跟
 //!
-//! `redirect: 'follow'` 不校验目标（规格 D-13）：公开数据源一旦被劫持 / 配错，
+//! 自动跟随重定向而不校验目标时，公开数据源一旦被劫持 / 配错，
 //! 请求会连同 UA 一起跟到任意主机去。这里改成 `redirect: 'manual'` + 逐跳校验：
 //!
 //! - 目标必须是 **https**；
@@ -73,7 +73,7 @@ impl Default for FetchPolicy {
 }
 
 impl FetchPolicy {
-    /// 合并后的请求头（TS `fetchAttempt` 里的 `headers` 构造）：显式 headers 覆盖 UA。
+    /// 合并后的请求头：显式 headers 覆盖 UA。
     #[must_use]
     pub fn merged_headers(&self) -> Vec<(String, String)> {
         let mut out: Vec<(String, String)> = Vec::new();
@@ -107,7 +107,7 @@ impl FetchPolicy {
         self.retry_base_delay_ms.min(MAX_RETRY_DELAY_MS)
     }
 
-    /// 第 `attempt` 次失败后的等待时长（`attempt` 从 1 开始；TS `baseDelay * 2 ** (attempt - 1)`）。
+    /// 第 `attempt` 次失败后的等待时长（从 1 开始）：基数乘以 `2 ** (attempt - 1)`。
     #[must_use]
     pub fn backoff(&self, attempt: u32) -> Duration {
         Duration::from_millis(crate::backoff::doubling_ms(
@@ -118,14 +118,14 @@ impl FetchPolicy {
     }
 }
 
-/// 取数失败。`Status` 的 `Display` 与 TS 的 `HttpStatusError` 逐字一致（`HTTP 404`）；
+/// 取数失败。`Status` 的显示格式为 `HTTP <状态码>`，例如 `HTTP 404`。
 /// [`retryable`] 按变体判是否重试。
 #[derive(Debug, thiserror::Error)]
 pub enum HttpError {
     /// 非 2xx（含耗尽跳数的重定向）。`Display` 逐字保持 `HTTP <status>`。
     #[error("HTTP {0}")]
     Status(u16),
-    /// 声明或实际体积超过 `max_bytes`。消息前缀 `response too large` 与 TS 一致。
+    /// 声明或实际体积超过 `max_bytes`，消息前缀为 `response too large`。
     #[error("response too large ({actual} > {limit})")]
     TooLarge { actual: u64, limit: u64 },
     /// 重定向目标被拒（非 https / 主机不在白名单 / URL 非法 / 带 userinfo）。
@@ -217,7 +217,7 @@ pub(super) fn redirect_target_from_origin(
     redirect_target(initial, target.as_str(), policy)
 }
 
-/* ───────────────────────── 代理设置（M4） ───────────────────────── */
+/* ───────────────────────── 代理设置 ───────────────────────── */
 
 /// 代理模式。
 pub const PROXY_MODES: [&str; 3] = ["system", "direct", "manual"];
@@ -265,7 +265,7 @@ fn parse_proxy_rules(trimmed: &str) -> Option<String> {
     })
 }
 
-/// 代理配置（TS `ProxyConfig`，对应 Electron `session.setProxy` 入参）。
+/// 代理配置。
 #[derive(Debug, Clone, PartialEq, Eq, Default)]
 pub struct ProxyConfig {
     /// `direct` / `system`；有 `proxy_rules` 时为 `None`。

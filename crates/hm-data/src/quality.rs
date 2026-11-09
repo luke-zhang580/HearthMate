@@ -25,15 +25,15 @@
 //! | --- | --- |
 //! | 读盘 I/O 失败 | 内存是空档案，写回去等于抹掉用户积累 → 本生命周期拒写 |
 //! | 根形状损坏且**备份失败** | 原始坏档还在原地，不得覆盖 → 拒写 |
-//! | `global` 字段坏 / 丢条目 / 缺 `version`，且备份失败 | 同上（规格 P2-17：此前它坏掉既不备份也不透出，下一次 `set()` 就把清零后的档案原子写回） |
+//! | `global` 字段坏 / 丢条目 / 缺 `version`，且备份失败 | 原始文件仍未受保护，不得用净化后的空档案覆盖 → 拒写 |
 //! | 读到**未来版本** | 降级运行时学到的品质不得用 v2 空档案覆盖新格式 → 拒写 |
 //!
-//! # 与 TS 的一处结构差异：写盘重试
+//! # 写盘重试
 //!
-//! TS 用 `setTimeout` 做 250 ms 防抖 + 失败后翻倍退避（最多 3 次）。
-//! Rust 侧存储不自带事件循环：[`QualityStore::flush`] 是同步的，
+//! 存储不自带事件循环；宿主以 250 ms 为退避基准，连续失败时按次数翻倍。
+//! [`QualityStore::flush`] 是同步的，
 //! [`QualityStore::persist_retries`] 暴露已失败次数，由 hm-app 在事件循环里择机重试。
-//! 「失败几次后放弃并记 issue」「新的学习重置重试预算」两条语义保留。
+//! 最多尝试 3 次（含首次），达到上限后放弃并记 issue；新的学习重置重试预算。
 
 use std::path::{Path, PathBuf};
 
@@ -74,7 +74,7 @@ struct QualityFile<'a> {
     global: &'a IndexMap<String, i64>,
 }
 
-/// `global` 字段的清洗结果（TS `sanitizeGlobalCards` 的三态返回）。
+/// `global` 字段清洗的三态结果。
 #[derive(Debug, Default)]
 struct SanitizedGlobal {
     map: IndexMap<String, i64>,
@@ -84,7 +84,7 @@ struct SanitizedGlobal {
     total: i64,
 }
 
-/// v2 的 `global` 清洗（TS `sanitizeGlobalCards`，规格 P2-17）。
+/// v2 的 `global` 清洗。
 ///
 /// 返回三态信息，让调用方能像 MatchStore / DeckLibrary 一样区分「根形状坏」与
 /// 「元素级坏」，而不是把两者都当成「空档案 / 精简档案」静默接受。
@@ -245,7 +245,7 @@ impl QualityStore {
         store
     }
 
-    /// v2 的真实数据全在 `global` 里（TS `loadGlobal`，规格 P2-17）。
+    /// v2 的真实数据全在 `global` 里。
     ///
     /// 与根形状损坏同一套三态：**先备份**（保护先于破坏），
     /// 备份成功才允许后续覆盖；备份失败即本生命周期拒写，两种情况都进 `issues()`。
@@ -456,7 +456,7 @@ impl QualityStore {
 }
 
 impl Drop for QualityStore {
-    /// 与 TS 的 `dispose()` 同口径：析构时尽力落盘。
+    /// 析构时尽力落盘。
     fn drop(&mut self) {
         self.flush();
     }
