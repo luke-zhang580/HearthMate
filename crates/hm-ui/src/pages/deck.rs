@@ -1,13 +1,13 @@
-//! M-03 实时卡组页（对照 `src/renderer/src/appDeck.ts`；对阵分布对照 `appDeckLib.ts` 的
-//! `renderDeckMatchup` + `appMatches/charts.ts` 的 `renderBarSummary`）。
+//! 实时卡组页：卡组信息、导入与本套对阵。
 //!
-//! DOM 与 `src/renderer/index.html` 的 `#tab-deck` 逐元素对应：左栏卡组信息 / 空态 / 牌表，右栏导入我方 /
-//! 对手卡组与本套对阵。TS 的「结构 / 数值两级指纹 + 原位 patch」在这里由 `Memo`（帧切片按值比较，
-//! 无关字段变化不重建）与细粒度闭包代替。
 //!
-//! 与 TS 的有意差异（报告里逐条列出）：
-//! - 分析 / 战绩统计缓存与卡组库页共用 [`super::analysis_cache`]（TS `appDeckLib` 的模块级 Map 同口径）；
-//! - 按钮 loading 态只切 `.is-loading` 与 `disabled`，不先量宽写 `min-width`（CSP 下只能走 CSSOM，批 2 随 feedback 统一）。
+//! 左栏为卡组信息、空态与牌表，右栏导入我方或
+//! 对手卡组并展示本套对阵。帧切片由 Memo 按值比较，
+//! 无关字段变化不重建；行内容由细粒度闭包更新。
+//!
+//! 缓存与交互：
+//! - 分析与战绩统计和卡组库共用 analysis_cache；
+//! - 按钮 loading 态切换 is-loading 与 disabled，不额外测量宽度。
 
 use std::cell::{Cell, RefCell};
 use std::thread::LocalKey;
@@ -43,17 +43,17 @@ pub(crate) const OPP_IMPORT_INPUT_ID: &str = "opp-deck-import";
 /// 卡组页从整帧里读的字段（按值比较：热帧里别的字段变了不重建本页）。
 #[derive(Clone, Debug, Default, PartialEq)]
 struct DeckFrame {
-    /// 首帧已到（此前保持 index.html 的静态初值：`#deck-meta` 写「—」）
+    /// 首帧已到；此前卡组元信息显示占位横线。
     ready: bool,
     deck: Option<DeckVM>,
     game_type: Option<String>,
-    /// 当前是竞技场局（宿主 `GameVM.isArena`，w1-host @ `3d880077`）：卡组名为空时回退到模式名
+    /// 宿主 GameVM.isArena；卡组名为空时回退模式名。
     is_arena: bool,
     my_class: Option<String>,
     format_type: Option<String>,
     /// `deckMetaInMatch(inGame, !!result)`：对局中或结算画面
     in_match: bool,
-    /// 分析缓存键前缀 = 卡库代次（状态 / 语言 / 张数 / build 任一换代，旧分析自然落空；与卡组库同一口径）
+    /// 分析键前缀含卡库状态、语言、张数、build 与内容 revision，和卡组库同源。
     db_gen: String,
     matches_revision: i64,
     opp_deck_imported: bool,
@@ -105,7 +105,7 @@ impl DeckFrame {
 
 /* ───────────────────────── 分析 / 战绩统计缓存（与卡组库共用） ───────────────────────── */
 
-/// 已缓存且成功的分析（TS `hasDeckAnalysis(code) && peekDeckAnalysis(code)`）。
+/// 读取已就绪的分析；待处理或缺失时不显示分析。
 fn cached_analysis(frame: &DeckFrame) -> Option<DeckAnalysis> {
     let key = frame.analysis_key()?;
     match analysis_cache::with_cache(|c| c.analysis.panel(&key)) {
@@ -114,7 +114,7 @@ fn cached_analysis(frame: &DeckFrame) -> Option<DeckAnalysis> {
     }
 }
 
-/// 当前可显示的统计与失败标记（在途时返回旧值；TS `ensureDeckStats` 的读半边）。
+/// 读取统计状态；缓存已有旧值时仍可展示，否则区分失败与加载中。
 fn cached_stats(deck: &DeckVM) -> (Option<DeckStats>, bool) {
     let Some(code) = deck.code.as_deref().filter(|c| !c.is_empty()) else {
         return (None, false);
@@ -132,8 +132,8 @@ struct TextArgs {
     text: String,
 }
 
-/// 分析缓存未命中时发一次 `analyze-deck`，回包到了经 [`analysis_cache::touch`] 补渲染（TS
-/// `renderDeckContentInner` 开头）；被拒也记成 `null`（TS `rememberDeckAnalysis(code, null)`）。
+/// 缺失分析时认领请求，回包后通过 analysis_cache::touch 通知；
+/// 此调用方以 remember_rejection=true 把被拒结果记为 None。
 fn start_analysis(frame: Memo<DeckFrame>) {
     Effect::new(move |_| {
         let Some((key, code)) = frame.with(|f| f.analysis_key().zip(f.code().map(str::to_owned)))
@@ -148,8 +148,8 @@ fn start_analysis(frame: Memo<DeckFrame>) {
     });
 }
 
-/// 本套对阵的统计按需补取（TS `ensureDeckStats` 的取数半边）：缺失或 matchesRevision 过期时发一次
-/// `get-deck-stats`；回包数字没变不触发重建。在途时修订前进由回包就地追平（A05）：本 effect 只订阅
+/// 本套统计缺失或 matchesRevision 过期时按需请求；
+/// 回包数值未变则不重建，在途修订前进由回包就地追平。本 effect 只订阅
 /// 帧，统计回包不会让它重跑。组件体内调一次（挂载登记随本页卸载撤销）。
 fn start_stats(frame: Memo<DeckFrame>) {
     analysis_cache::hold_stats();
@@ -378,7 +378,7 @@ enum ListItem {
     Unknown(i64),
 }
 
-/// 牌表的结构键（TS `deckPanelStructureSlice` / `deckPanelValueSlice` 的分界）：行的种类、卡牌 id 与卡名、分隔文案，
+/// 牌表结构键包含行种类、卡号、卡名与分隔文案，
 /// 不含剩余张数（`×N` / 抽光是数值）。键只决定「整块换新还是原位改」：同键时原位重建照样把任何差异改对，
 /// 所以费用 / 稀有度这类同 id 内的变化不进键也不会画错，只是多记几条变更。
 fn list_key(items: &[ListItem]) -> String {
@@ -402,7 +402,7 @@ fn list_key(items: &[ListItem]) -> String {
     key
 }
 
-/// 牌表两级重建（TS `renderDeck` 的结构 / 数值两级指纹）选哪一支：结构键没变留在原支（原位重建，静态行只改
+/// 按牌表结构键选择重建分支；键未变时原位重建，静态行只改
 /// 剩余张数与抽光 class），变了换到另一支。`last` = 上次的结构键与所在支。
 fn list_branch(last: &mut (String, bool), items: &[ListItem]) -> bool {
     let key = list_key(items);
@@ -561,7 +561,7 @@ fn matchup_model(
     let Some(stats) = stats.filter(|_| !failed) else {
         return Matchup::Nothing;
     };
-    // 宿主的展示行与 `byOpp` 逐桶一一对应：没有行即「还没有对局」（TS `Object.keys(stats.byOpp).length === 0`）
+    // 宿主展示行为空时显示尚无对局，不在这里另行拼统计桶。
     let rows = stats.by_opp_rows.as_deref().unwrap_or_default();
     if rows.is_empty() {
         return Matchup::Empty;
@@ -661,7 +661,7 @@ fn list_item_view(item: ListItem) -> AnyView {
     match item {
         ListItem::Row { data, main: true } => {
             let data = *data;
-            // 主列表行标记（TS 原位 patch 的定位点；CardRow 没有这个通道，经组件属性透传到行根）
+            // 主列表标记通过组件属性透传到 CardRow 根节点。
             view! { <CardRow data=data attr:data-deck-main="1" /> }.into_any()
         }
         ListItem::Row { data, main: false } => {
@@ -705,7 +705,7 @@ fn bar_row_view(row: BarRow) -> impl IntoView {
     }
 }
 
-/// 表单提示（`#import-msg` / `#opp-import-msg`，§4.1：成功与失败不能长得一样）。
+/// 导入表单提示，区分成功与失败的图标、色彩与文案。
 fn form_msg(id: &'static str, msg: RwSignal<Option<(bool, String)>>) -> impl IntoView {
     let class = move || {
         msg.with(|m| match m {
@@ -745,10 +745,10 @@ fn clear_opp_spec(tr: Tr) -> ConfirmSpec {
 }
 
 thread_local! {
-    /// 我方导入表单的提示 `#import-msg`（TS 的 DOM 节点常驻、内容跨页保留）：放在页外的底账里，剪贴板横幅在别的页
-    /// 导入时也写这里，回到卡组页照样看得到（IR2-G-08 三入口同一套反馈）。不挂页面 Owner。
+    /// 我方导入提示存于页外底账；剪贴板横幅在其他页面
+    /// 导入也写入这里，回到卡组页仍可看到，不依赖页面 Owner。
     static IMPORT_MSG: ArcRwSignal<Option<(bool, String)>> = ArcRwSignal::new(None);
-    /// 两张导入表单未提交的文字与对手表单的提示（r13 §6.2 用户裁定：TS 隐藏页签保留 DOM，切页回来原样在；hm-ui 切页
+    /// 两张表单未提交文字与对手提示跨页保留；页面组件卸载后
     /// 整页重挂）：同 `IMPORT_MSG` 放页外底账、不挂页面 Owner。提交成功清空文字（[`clear_draft`]）或用户删光即清掉。
     static IMPORT_TEXT: ArcRwSignal<String> = ArcRwSignal::new(String::new());
     static OPP_TEXT: ArcRwSignal<String> = ArcRwSignal::new(String::new());
@@ -760,12 +760,12 @@ thread_local! {
     static LIST_BRANCH: RefCell<(String, bool)> = const { RefCell::new((String::new(), false)) };
 }
 
-/// 写卡组页 `#import-msg`（壳的剪贴板横幅导入用：TS `app.ts` 的 `#clipboard-import` 也写这个槽）。
+/// 写入卡组页 import-msg；剪贴板横幅导入也使用这个提示槽。
 pub(crate) fn show_import_msg(ok: bool, text: String) {
     IMPORT_MSG.with(|msg| msg.set(Some((ok, text))));
 }
 
-/// 写卡组页 `#opp-import-msg` 的页外底账（r13 §6.2 起对手提示也跨页保留）：对手表单的导入 / 清除回包同我方
+/// 写入跨页保留的对手提示底账；对手导入和清除回包与我方
 /// 不写页面的 `form.msg` 句柄——回包在切页后才到时那份句柄已随页面 Owner 释放，写它是空操作。
 fn show_opp_msg(ok: bool, text: String) {
     OPP_MSG.with(|msg| msg.set(Some((ok, text))));
@@ -951,7 +951,7 @@ fn clear_opp(tr: Tr) {
     });
 }
 
-/// M-03 实时卡组页（`#tab-deck`）。
+/// 实时卡组页面根 #tab-deck。
 #[component]
 pub fn DeckPage() -> impl IntoView {
     let ctx = use_app();
@@ -994,7 +994,7 @@ pub fn DeckPage() -> impl IntoView {
         })
     };
 
-    // 牌表（`#deck-cards` 整个元素）：行是静态视图（`CardRow` 不挂闭包）。两级重建同 TS `renderDeck`——
+    // 牌表行使用静态 CardRow 视图；按结构键分支重建，
     // - 只有剩余张数变了：留在同一支原位重建，tachys 按值比较，只改 `×N` 文本与抽光 class（悬停锚点天然保持）；
     // - 结构变了（换卡组 / 行集合或顺序变了）：换到另一支，tachys 跨分支 rebuild 在脱离文档时建好整个新列表再换下旧的
     //   （tachys 0.2.18 `src/view/either.rs:38–49`），只记 2 条 childList；原位逐行改写要几十上百条。
@@ -1048,7 +1048,7 @@ pub fn DeckPage() -> impl IntoView {
         }
     };
 
-    // 空态主动作：展开导入抽屉、滚过去并聚焦 textarea（§5.3）
+    // 空态主动作展开导入抽屉，滚动后聚焦 textarea。
     let focus_import = move |_| {
         if let Some(ta) = import_ref.get_untracked() {
             let target = ta.closest(".card").ok().flatten();
@@ -1638,7 +1638,7 @@ mod tests {
         reset();
     }
 
-    /// r13 §6.2 用户裁定：两张导入表单未提交的文字与对手表单的提示切页不丢（TS 隐藏页签保留 DOM）；提交成功清空文字即
+    /// 两张导入表单文字和对手提示跨页保留；成功提交清空文字后
     /// 清掉底账，两张表单各记各的；`busy` 按页。页面 Owner 销毁 = 切走（页内句柄随之销毁，底账留着）。
     #[test]
     fn import_drafts_survive_leaving_the_page() {

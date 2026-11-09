@@ -1,11 +1,11 @@
 //! 卡组库页的纯逻辑（不碰 DOM、不建信号，原生 `cargo test` 可跑）。
 //!
-//! 对照 TS：`appDeckLib.ts`（重载序号 / 列表形态 / 战绩三态 / 编辑草稿；统计 / 分析缓存与卡组页共用，在
-//! `pages::analysis_cache`）、
-//! `shared/deckLibReload.ts`（X-06 在途复用与序号判定）、`appMetaDecks.ts`（环境卡组筛选与文案）、
-//! `appDeck.ts`（卡组库表单的错误码文案）、`shared/dom.ts` 的 `pageStickyOffsetPx` / `focusKeyOf`。
+//! 包含重载序号、列表形态、战绩状态、编辑草稿，
+//! 环境卡组筛选与文案、表单错误提示；
+//! 统计和分析缓存由 pages::analysis_cache 共用，
+//! DOM 焦点操作在同级 dom 模块。
 //!
-//! 页面把这里的 [`LibMemory`] 放进 `thread_local`（与 TS 的模块级变量同寿命：切走再切回，列表、
+//! 页面将 LibMemory 放进 thread_local 底账，切走再切回后列表、
 //! 展开 / 编辑态、表单内容都还在），视图只读、事件与异步回包才写。
 
 use std::collections::HashSet;
@@ -54,7 +54,7 @@ impl ReloadCtl {
         Some(self.seq)
     }
 
-    /// 回包所属序号是否仍是最新（`deckLibReloadIsCurrent`）。
+    /// 该回包序号是否仍为最新。
     pub(super) fn is_current(&self, seq: u64) -> bool {
         seq == self.seq
     }
@@ -69,12 +69,12 @@ impl ReloadCtl {
     }
 }
 
-/* ───────────────────────── 战绩统计缓存（IR2-H-02 / U8） ───────────────────────── */
+/* ───────────────────────── 共用统计缓存 ───────────────────────── */
 
 /* ───────────────────────── 列表行 ───────────────────────── */
 
 /// 卡组库一行的展示数据（`SavedDeck` 的子集）；`fp` 是 `<For>` 的键：内容变了才重建这一行，
-/// 别的行（含正在编辑的表单与焦点）原样保留——比 TS 的整表指纹重建更细。
+/// 其他行及其编辑表单与焦点原样保留。
 #[derive(Clone, Debug, PartialEq)]
 pub(super) struct DeckRow {
     pub(super) fp: String,
@@ -110,12 +110,12 @@ impl DeckRow {
     }
 }
 
-/// 展示序：按加入顺序倒序（最新在前，TS `[...deckLibCache].reverse()`）。
+/// 按加入顺序倒序展示，最新卡组在前。
 pub(super) fn display_rows(decks: &[SavedDeck]) -> Vec<DeckRow> {
     decks.iter().rev().map(DeckRow::of).collect()
 }
 
-/// 28px 职业 tile 的 `data-klass`：大写，缺职业按中立（TS `(d.klass || 'NEUTRAL').toUpperCase()`）。
+/// 职业图使用大写 data-klass，缺职业时按中立。
 pub(super) fn klass_attr(klass: Option<&str>) -> String {
     klass
         .filter(|k| !k.is_empty())
@@ -135,7 +135,7 @@ pub(super) fn name_tip(name: &str, tags: &[String], notes: &str) -> String {
     lines.join("\n")
 }
 
-/* ───────────────────────── 战绩三态（§5.4） ───────────────────────── */
+/* ───────────────────────── 战绩状态 ───────────────────────── */
 
 /// 战绩格的形态。
 #[derive(Clone, Debug, PartialEq)]
@@ -165,8 +165,8 @@ pub(super) struct RecordModel {
     pub(super) body: RecordBody,
 }
 
-/// 胜率文字的形状 + 色阶类（`shape good wr-high`）：读宿主 `DeckStats.rateTone`（r10 补缺；TS `fillDeckRecord`
-/// 的 `wrShapeClass` / `wrTone`）。前端只做「色阶 → 类名」的映射（`WrTone::shape_class` / `as_str`），不比阈值。
+/// 战绩形状和颜色读取宿主 DeckStats.rateTone，
+/// 前端只映射 WrTone 的形状与类名，不重新比较阈值。
 pub(super) fn record_rate_class(stats: &DeckStats) -> String {
     let tone = stats.rate_tone;
     format!("shape {} {}", tone.shape_class(), tone.as_str())
@@ -228,7 +228,7 @@ pub(super) fn record_model(tr: Tr, view: StatsView<'_>) -> RecordModel {
 
 /* ───────────────────────── 分析面板文案 ───────────────────────── */
 
-/// 类型分布一行文字（进指标卡副行；数量为 0 的类型不写，TS `typeBreakdown`）。
+/// 指标卡副行的类型分布，数量为零的类型不写。
 pub(super) fn type_breakdown(tr: Tr, types: &DeckAnalysisTypes) -> String {
     [
         ("analysis.minion", types.minion),
@@ -317,7 +317,7 @@ impl EditDraft {
         }
     }
 
-    /// 一个输入框改了（TS `saveDraft`：输入即记草稿）。
+    /// 输入变化时立即保存草稿。
     pub(super) fn with(mut self, field: DraftField, value: String) -> Self {
         match field {
             DraftField::Name => self.name = value,
@@ -335,7 +335,7 @@ impl EditDraft {
     }
 }
 
-/// 标签输入 → 标签表（TS `split(/[,，]/).map(trim).filter(Boolean)`）。
+/// 按中英文逗号拆标签，去掉前后空白与空项。
 pub(super) fn parse_tags(raw: &str) -> Vec<String> {
     raw.split([',', '，'])
         .map(str::trim)
@@ -382,7 +382,7 @@ impl MetaFormat {
         }
     }
 
-    /// `<select>` 的值 → 格式（只认 `wild`，其余按标准，同 TS）。
+    /// 只认 wild，其余值按标准格式。
     pub(super) fn of_value(value: &str) -> Self {
         if value == "wild" {
             Self::Wild
@@ -392,7 +392,7 @@ impl MetaFormat {
     }
 }
 
-/// 环境卡组区的阶段（TS `MetaDecksState`；失败原因码 TS 也不显示，这里不存）。
+/// 环境卡组阶段；失败只显示通用状态，不保存原因码。
 #[derive(Clone, Debug, Default)]
 pub(super) enum MetaPhase {
     #[default]
@@ -409,7 +409,7 @@ pub(super) struct MetaMemory {
     pub(super) format: MetaFormat,
     /// 职业筛选（空串 = 全部）
     pub(super) klass: String,
-    /// 加载请求序号：换格式重拉时旧格式回包晚到不得覆盖新格式（TS `loadMetaDecks` 同病）
+    /// 换格式重拉时，旧格式迟到回包不得覆盖新格式。
     seq: u64,
 }
 
@@ -431,7 +431,7 @@ impl MetaMemory {
     }
 }
 
-/// 按职业筛（空串 = 全部，TS `filterMetaDecks`）。
+/// 按职业筛选，空串表示全部。
 pub(super) fn filter_meta_decks<'a>(decks: &'a [MetaDeckVM], klass: &str) -> Vec<&'a MetaDeckVM> {
     decks
         .iter()
@@ -494,7 +494,7 @@ pub(super) fn meta_deck_import_note(tr: Tr, deck: &MetaDeckVM, data: &MetaDecksV
     )
 }
 
-/// 职业下拉的选项：去重后按字典序（TS `[...new Set(decks.map(d => d.klass))].sort()`）。
+/// 职业选项去重后按字典序排列。
 pub(super) fn meta_class_options(decks: &[MetaDeckVM]) -> Vec<String> {
     let mut classes: Vec<String> = Vec::new();
     for d in decks {
@@ -506,8 +506,8 @@ pub(super) fn meta_class_options(decks: &[MetaDeckVM]) -> Vec<String> {
     classes
 }
 
-/// 职业下拉当前显示的值：筛选值不在选项里时显示「全部」（TS `classes.includes(klassFilter) ? klassFilter : ''`；
-/// 筛选值本身不改，与 TS 相同）。
+/// 筛选值不在当前选项中时，下拉显示全部；
+/// 底账中的筛选值保持不变。
 pub(super) fn meta_class_selected(options: &[String], klass: &str) -> String {
     if options.iter().any(|k| k.as_str() == klass) {
         klass.to_owned()
@@ -536,14 +536,14 @@ pub(super) fn meta_updated_line(tr: Tr, time: &str, data: &MetaDecksVM) -> Strin
 
 /* ───────────────────────── 页面底账 ───────────────────────── */
 
-/// `#decklib-msg` 的一条提示（§4.1：成功与失败永远不能长得一样——图标 + 色 + 文案三件套）。
+/// 卡组库提示同时用图标、颜色与文案区分结果。
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub(super) struct FormMsg {
     pub(super) ok: bool,
     pub(super) text: String,
 }
 
-/// 卡组库页的底账（TS `appDeckLib.ts` / `appMetaDecks.ts` 的模块级变量 + 卡组库表单的 DOM 值）。
+/// 卡组库页的持久底账。
 #[derive(Debug, Default)]
 pub(super) struct LibMemory {
     pub(super) decks: Arc<Vec<SavedDeck>>,
@@ -557,19 +557,19 @@ pub(super) struct LibMemory {
     /// 输入、开合与提交的归属代次；迟到的保存不能关闭后续编辑。
     edit_seq: u64,
     pub(super) msg: Option<FormMsg>,
-    /// 「新增卡组」表单里的名称 / 卡组码（TS 是 DOM 里的值，切页不丢）
+    /// 新增表单的名称与卡组码，切页不丢。
     pub(super) add_name: String,
     pub(super) add_code: String,
     pub(super) meta: MetaMemory,
 }
 
 impl LibMemory {
-    /// 首次加载（缓存还空）：出 3 条骨架行、不闪空态（§5.4）。
+    /// 首次加载无缓存时显示三条骨架，不闪空态。
     pub(super) fn skeleton(&self) -> bool {
         self.load == LoadState::Loading && self.decks.is_empty()
     }
 
-    /// 发起重载（`runDeckLibReload` 的 `onStart`）：复用在途时返回 `None`；否则置 loading（统计失败记忆在共用
+    /// 非强制且有在途请求时复用；新请求进入 loading，统计失败记忆
     /// 缓存里，由页面随后清掉）。
     pub(super) fn begin_reload(&mut self, force: bool) -> Option<u64> {
         let seq = self.reload.begin(force)?;
@@ -577,7 +577,7 @@ impl LibMemory {
         Some(seq)
     }
 
-    /// 重载结束（`onList` / `onError`，只认最新序号）；返回是否要报「加载失败」。
+    /// 仅最新序号可落定重载；返回是否应提示加载失败。
     pub(super) fn finish_reload(&mut self, seq: u64, list: Option<Vec<SavedDeck>>) -> bool {
         if !self.reload.settle(seq) {
             return false;
@@ -595,7 +595,7 @@ impl LibMemory {
         }
     }
 
-    /// 编辑按钮（TS `btnEdit` click）：同一套再点收起；收起时保留草稿，切到别的卡组编辑时丢掉旧草稿。
+    /// 编辑开关：同卡再点收起且保留草稿，切换卡组时丢弃旧草稿。
     pub(super) fn toggle_edit(&mut self, id: &str) {
         self.edit_seq = self.edit_seq.wrapping_add(1);
         let collapsing = self.editing.as_deref() == Some(id);
@@ -657,7 +657,7 @@ mod tests {
     use super::*;
     use crate::test_support::tr_with;
 
-    /// `rendererDeckLib.test.ts` 的 I18N：只给两个模板真值。
+    /// 测试取词仅提供两个模板真值。
     fn record_tr() -> Tr {
         tr_with(&[("arena.record", "{w}-{l}"), ("cloud.wr", "{n}%")])
     }
@@ -739,7 +739,7 @@ mod tests {
 
     #[test]
     fn record_model_three_states() {
-        // rendererDeckLib：战绩三态——在途 .skel / 失败 + 重试 / 有数 W-L 胶囊（样本少也只写数值）
+        // 战绩状态：加载骨架、失败重试、已有数值显示 W-L 胶囊。
         let tr = record_tr();
         let loading = record_model(tr, StatsView::Loading);
         assert_eq!(loading.body, RecordBody::Loading);
@@ -795,7 +795,7 @@ mod tests {
 
     #[test]
     fn rows_are_newest_first_with_uppercase_klass() {
-        // rendererDeckLib：列表按加入顺序倒序；职业 tile 取 data-klass 大写，缺职业按中立
+        // 最新卡组在前；职业图取大写职业，缺失按中立。
         let decks = [
             saved("d1", "快攻猎", Some("HUNTER")),
             saved("d2", "奇迹贼", Some("rogue")),
@@ -1017,7 +1017,7 @@ mod tests {
         assert_eq!(tip, "鲜血 2 · 冰霜 1");
     }
 
-    /// `rendererMetaDecks.test.ts` 的模板与样例。
+    /// 环境卡组取词模板与测试样例。
     fn meta_tr() -> Tr {
         tr_with(&[
             (

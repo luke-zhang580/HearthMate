@@ -1,4 +1,4 @@
-//! 卡组库一行（TS `rebuildDeckLibList` 的循环体）与行上动作：使用 / 复制 / 分析 / 编辑 / 删除。
+//! 卡组库单行及使用、复制、分析、编辑、删除动作。
 //!
 //! DOM：
 //! `.decklib-item[.is-expanded] > .decklib-klass-bar.klass-tile[data-klass] + .decklib-body >`
@@ -6,7 +6,7 @@
 //! `+ [.deck-analysis] + [.decklib-edit-form]`；`.decklib-actions` = 「使用」主按钮 +
 //! `details.decklib-more > summary + .menu[role=menu] > 4 × button.item`。
 //!
-//! 与 TS 的差别：TS 任一处变了就整表重建（再靠 `data-focus-key` 找回焦点）；这里每行的战绩格 / 展开态 /
+//! 每行的战绩、展开态、
 //! 分析面板 / 编辑表单各自订阅，只重画变了的那一块，编辑中的输入框不会被战绩回包打断。
 
 use hm_contract::ipc::IpcResult;
@@ -97,23 +97,23 @@ fn toggle_edit(id: &str) {
     bump(Tick::Rows);
 }
 
-/// 删除的二次确认框（外部审阅 U13）：danger，正文点名卡组。
+/// 删除确认框使用危险态，并在正文点名卡组。
 fn delete_confirm_spec(tr: Tr, name: &str) -> ConfirmSpec {
     ConfirmSpec {
         title: tr.get("decklib.delete"),
         body: tr.fmt("decklib.deleteConfirm", &[("name", name)]),
-        // 没有 modal.deleteDeck.* 键：确认键用通用「确定」（同 TS confirmModal 不传 confirmLabel）
+        // 采用通用确认按钮文案。
         confirm_label: String::new(),
         danger: true,
     }
 }
 
-/// 删除成功的提示：「已删除卡组」，不是通用的「已清除」（外部审阅 U13）。
+/// 删除成功使用已删除卡组的专用提示。
 fn deleted_toast_text(tr: Tr) -> String {
     tr.get("decklib.deleted")
 }
 
-/// 删除失败的提示（外审 U5）：宿主回了短因写 `decklib.err.deleteWhy{err}`，否则照旧 `decklib.err.delete`。
+/// 删除失败时优先拼入宿主短因，缺短因则使用通用失败提示。
 fn delete_failed_text(tr: Tr, reason: Option<&UiText>) -> String {
     let dict = tr.now();
     crate::ui_text::failed_why_text(
@@ -125,7 +125,7 @@ fn delete_failed_text(tr: Tr, reason: Option<&UiText>) -> String {
     )
 }
 
-/// 「删除」：danger + 二次确认（§4.3），确认框点名卡组（外部审阅 U13）；成功后清掉该卡组的编辑 / 展开态并强制重载。
+/// 删除需二次确认；成功后清理该卡组编辑及展开态并强制重载。
 fn delete_deck(tr: Tr, id: String, name: String) {
     spawn_local(async move {
         if !confirm(delete_confirm_spec(tr, &name)).await {
@@ -134,7 +134,7 @@ fn delete_deck(tr: Tr, id: String, name: String) {
         let res: Result<IpcResult, _> =
             bridge::cmd("deck_lib_delete", &IdArgs { id: id.clone() }).await;
         // 删不到（`{ ok: false, error: null }`）与写失败同说「删除失败」；桥失败另落宿主日志。
-        // 外审 U5：宿主给了短因（写盘失败 / 启动读失败拒写）就拼进句子
+        // 宿主提供短因时，将其拼进失败提示。
         if !matches!(res, Ok(ref r) if r.ok) {
             let reason = match res {
                 Ok(r) => r.reason,
@@ -153,7 +153,7 @@ fn delete_deck(tr: Tr, id: String, name: String) {
     });
 }
 
-/// 编辑表单「保存」：先记草稿（失败可重试且不丢稿），成功后收起、清草稿并强制重载。
+/// 保存前记录草稿；成功时仅当前动作代次可关闭编辑，随后提示并强制重载。
 fn save_edit(tr: Tr, row: DeckRow, busy: RwSignal<bool>) {
     if busy.get_untracked() {
         return;
@@ -193,7 +193,7 @@ fn save_edit(tr: Tr, row: DeckRow, busy: RwSignal<bool>) {
     });
 }
 
-/* ───────────────────────── 战绩格（§5.4 三态） ───────────────────────── */
+/* ───────────────────────── 战绩格 ───────────────────────── */
 
 fn record_view(env: Env, model: RecordModel, key: String) -> AnyView {
     let tr = env.tr;
@@ -266,7 +266,7 @@ fn record_view(env: Env, model: RecordModel, key: String) -> AnyView {
 
 /* ───────────────────────── 「使用」+「更多」菜单 ───────────────────────── */
 
-/// 菜单里的一项（`mkIconButton` + `asMenuItem`）。
+/// 带图标的菜单项。
 struct MenuItem {
     tr: Tr,
     glyph: &'static str,
@@ -385,7 +385,7 @@ fn actions_view(
     }
 }
 
-/* ───────────────────────── 分析面板（§5.4：四块 .metric.mini + 法力曲线） ───────────────────────── */
+/* ───────────────────────── 分析面板：指标与法力曲线 ───────────────────────── */
 
 fn metric_text(label: String, value: String, sub: Option<String>) -> impl IntoView {
     metric(MetricModel {
@@ -458,7 +458,7 @@ fn analysis_panel(tr: Tr, a: &DeckAnalysis) -> impl IntoView {
     }
 }
 
-/// 展开区：在途先不画（TS 等回包才重绘）；没有可用分析写「分析失败」。
+/// 分析在途时不画；没有可用分析时显示失败。
 fn analysis_view(env: Env, key: Option<String>, requested: Option<String>) -> Option<AnyView> {
     let key = key?;
     // 新源尚未进入请求账本时属于待加载，不能把缓存未命中画成失败。
@@ -569,7 +569,7 @@ pub(super) fn deck_item(env: Env, row: DeckRow) -> impl IntoView {
             with_lib(|m| m.editing.as_deref() == Some(id.as_str()))
         })
     };
-    // 职业色一律走 [data-klass]（§3.1 一张表在 tokens.css）
+    // 职业色通过 data-klass 选择 tokens.css 中的统一样式。
     let klass_data = klass_attr(row.klass.as_deref());
     let klass_raw = row.klass.clone();
     let klass_label = move || t_enum(tr, "class", klass_raw.as_deref());
@@ -633,8 +633,8 @@ mod tests {
     use crate::test_support::{locale, tr_with};
     use hm_contract::types::UiText;
 
-    /// 外部审阅 U13（小的一半）：删除确认框点名卡组，成功提示是「已删除卡组」而不是通用的「已清除」。A10 起由源码锁改为
-    /// 驱动抽出的 `delete_confirm_spec` / `deleted_toast_text`（确认框与 toast 本身走异步 + DOM，原生跑不到）。
+    /// 验证删除确认框点名卡组以及专用成功提示，
+    /// 直接驱动文案构建函数，不覆盖异步确认框与 toast 的 DOM 交互。
     #[test]
     fn delete_confirm_names_the_deck_and_toast_says_deleted() {
         let tr = tr_with(&[
@@ -662,8 +662,8 @@ mod tests {
         }
     }
 
-    /// 外审 U5：删除失败的 toast 带宿主短因（写盘失败按 IO 原文换的 `err.kind.*`、启动读失败拒写 `err.kind.readOnly`）；
-    /// 通用短因换 toast 措辞；没有短因（删不到 / 桥失败）照旧笼统一句。
+    /// 删除失败提示带宿主短因；
+    /// 通用短因转换为 toast 措辞，缺短因时使用通用失败提示。
     #[test]
     fn delete_failure_toast_carries_the_host_reason() {
         let tr = tr_with(&[

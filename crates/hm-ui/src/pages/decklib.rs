@@ -1,8 +1,8 @@
-//! M-04 卡组库页 + 环境卡组区。
+//! 卡组库页与环境卡组区。
 //!
-//! 对照 TS：`src/renderer/src/appDeckLib.ts`（列表 / 战绩 / 分析 / 编辑 / 删除 / 页内锚点）、
-//! `appMetaDecks.ts`（环境卡组区）、`appDeck.ts` 的卡组库表单段（新增 / 保存当前 / 重试 / 空态主动作）
-//! 与 `src/renderer/index.html` 的 `#tab-decklib`。DOM 与类名逐元素对应（验收靠 D2 截图对拍）。
+//! 页面包含卡组列表、战绩、分析、编辑、删除和页内锚点，
+//! 以及环境卡组、新增卡组和保存当前卡组表单，
+//! 统一挂在 #tab-decklib 下。
 //!
 //! 模块划分：
 //! - 本文件：页面根、底账（`thread_local`）与刷新信号、列表重载、统计补取、新增表单；
@@ -15,8 +15,8 @@
 //! 页面分三个页签（我的卡组 / 组卡器 / 环境卡组，`#decklib-nav`），一次只显示一个；从组卡器入口
 //! （`Tab::Builder`）进来时直接落在组卡器页签。
 //!
-//! 状态模型：TS 的模块级变量（列表缓存、展开 / 编辑态、草稿、表单值）放进 `thread_local` 底账
-//! [`model::LibMemory`]，与 TS 同寿命——壳切页会卸掉页面组件，切回来一切照旧。视图只读底账、按「刷新信号」
+//! 列表缓存、展开编辑态、草稿与表单值保存在 thread_local 底账
+//! model::LibMemory；壳卸载页面后底账仍在，切回时恢复。视图按刷新信号
 //! （[`Tick`]）订阅；事件与异步回包写底账后 [`bump`] 对应信号。统计 / 分析两本账在共用缓存里，订阅与通知走
 //! `analysis_cache::{track, touch}`。
 //! 异步任务不持有页面信号：回包时经 `MOUNTED` 找到**当前挂载**的那一页的刷新信号（页面切走再切回，
@@ -54,13 +54,13 @@ use crate::i18n::Tr;
 /// 卡组库页从整帧里读的字段（按值比较：热帧里别的字段变了不重建）。
 #[derive(Clone, Debug, Default, PartialEq)]
 struct LibFrame {
-    /// 首帧已到（TS `renderDeckLib` 的 `if (!liveState()) return`）
+    /// 首帧已到，允许页面读取当前状态。
     ready: bool,
     lang: String,
     matches_revision: i64,
     /// 卡库代次（分析缓存键前缀）
     db_gen: String,
-    /// 当前有卡组码（「保存当前卡组」可用，TS `syncActionButtons`）
+    /// 有当前卡组码时才能保存当前卡组。
     has_deck_code: bool,
     /// 云统计开关（环境卡组区只在开着时向宿主要数据）
     cloud_enabled: bool,
@@ -190,7 +190,7 @@ fn fail(text: String) {
     toast(ToastKind::Err, text);
 }
 
-/* ───────────────────────── IPC 入参（形状同 TS `IPC_ARG_NAMES`） ───────────────────────── */
+/* ───────────────────────── IPC 入参 ───────────────────────── */
 
 #[derive(Debug, Serialize)]
 struct IdArgs {
@@ -250,7 +250,7 @@ async fn reload(tr: Tr, force: bool) {
         return;
     };
     bump(Tick::List);
-    // 重载开始清统计失败记忆（TS `onStart`；共用缓存，卡组页的「本套对阵」同样重取）
+    // 重载开始时清统计失败记忆；卡组页共用同一本账。
     if analysis_cache::with_cache_mut(|c| c.stats.clear_failures()) {
         analysis_cache::touch(Part::Stats);
     }
@@ -275,10 +275,10 @@ async fn reload(tr: Tr, force: bool) {
     dom::restore_focus_later(focus);
 }
 
-/// 卡组库外的变更（组卡器「保存到卡组库」、环境卡组导入）成功后让列表重拉（TS 各处
-/// `reloadDeckLib({ force: true })`）：变更后必须 force，统计失败记忆随之清空。
+/// 组卡器保存或环境卡组导入成功后，请求强制重载列表；
+/// force 推进序号，重载开始时清除统计失败记忆。
 ///
-/// 接口约定见 `impl/r9/WASM-BRIEF-w2B.md` §3（w2-ui-builder 调用）。卡组库页还没挂过时什么都不做——
+/// 卡组库尚未挂载过时不发请求，
 /// 列表仍是未就绪，下次进页按 [`LoadState`] 自然重拉。
 pub(crate) fn request_reload() {
     if let Some(tr) = PAGE_TR.get() {
@@ -305,7 +305,7 @@ fn retry_stats(key: &str, rev: i64) {
     ensure_all_stats(rev);
 }
 
-/* ───────────────────────── 新增卡组表单（TS appDeck.ts 卡组库段） ───────────────────────── */
+/* ───────────────────────── 新增卡组表单 ───────────────────────── */
 
 /// 「保存」（`#btn-decklib-add`）：成功清空表单并强制重载。
 fn add_deck(tr: Tr, name: RwSignal<String>, code: RwSignal<String>, busy: RwSignal<bool>) {
@@ -371,7 +371,7 @@ fn save_current(tr: Tr, busy: RwSignal<bool>) {
     });
 }
 
-/// 空态主动作「新增卡组」：把焦点送进右侧表单的卡组码框（§5.4）。
+/// 新增卡组空态动作把焦点送到右侧卡组码框。
 fn focus_code_input() {
     let Some(input) = bridge::document().and_then(|d| d.get_element_by_id("decklib-code")) else {
         return;
@@ -446,7 +446,7 @@ fn list_block(env: Env) -> impl IntoView {
         ticks.list.track();
         with_lib(LibMemory::skeleton)
     };
-    // 首次加载（缓存还空）：3 条 `.skel-row` 占位，别闪一下空态再闪出列表（§5.4）
+    // 首次加载缓存为空时显示三条骨架行，避免先闪空态。
     let skeleton_rows = move || {
         skeleton().then(|| {
             (0..3)
@@ -499,7 +499,7 @@ fn list_block(env: Env) -> impl IntoView {
     }
 }
 
-/// `#decklib-msg`（§4.1：成功与失败永远不能长得一样——图标 + 色 + 文案三件套）。
+/// decklib-msg 同时用图标、颜色和文案区分成功与失败。
 fn msg_view(ticks: Ticks) -> impl IntoView {
     let msg = move || {
         ticks.msg.track();
@@ -616,7 +616,7 @@ fn form_card(env: Env) -> impl IntoView {
     }
 }
 
-/// M-04 卡组库页（`#tab-decklib`；组卡器 `Tab::Builder` 也落在这一页）。
+/// 卡组库页面根，组卡器 Tab::Builder 也落在此页。
 #[component]
 pub fn DeckLibPage() -> impl IntoView {
     let ctx = use_app();
@@ -634,7 +634,7 @@ pub fn DeckLibPage() -> impl IntoView {
     mount(ticks);
     PAGE_TR.set(Some(tr));
 
-    // 切到本页（含 组卡器 ↔ 卡组库）：列表未就绪就拉（TS activateTab：`deckLibLoadState() !== 'ready'`）
+    // 进入本页时，列表未就绪则拉取，包含组卡器和卡组库之间切换。
     Effect::new(move |prev: Option<Tab>| {
         let current = ctx.tab.get();
         let entered = prev != Some(current) && current.page() == Tab::DeckLib;
@@ -645,7 +645,7 @@ pub fn DeckLibPage() -> impl IntoView {
     });
 
     // 统计按需补取：列表变了 / matchesRevision 变了（版本号变化本身不重建）；在途被拒的那几套由回包
-    // 就地追平，本页挂着才追（A05，`analysis_cache::hold_stats`）
+    // 就地追平；仅本页仍持有 analysis_cache::hold_stats 时继续。
     analysis_cache::hold_stats();
     let store_rev = Memo::new(move |_| frame.with(|f| f.ready.then_some(f.matches_revision)));
     Effect::new(move |_| {

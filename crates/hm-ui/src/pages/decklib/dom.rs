@@ -18,7 +18,7 @@ pub(super) struct FocusMemo {
     key: Option<String>,
 }
 
-/// 记下当前焦点（TS `preserveFocus` 的前半：只管列表里的焦点）。
+/// 记录列表内焦点元素及其身份。
 pub(super) fn capture_focus() -> FocusMemo {
     let Some(d) = document() else {
         return FocusMemo::default();
@@ -81,7 +81,7 @@ fn restore_focus(key: Option<&str>) {
     }
 }
 
-/// 变更落到 DOM 之后（下一帧）按记下的身份找回焦点（TS `preserveFocus` 的后半）。
+/// DOM 更新后的下一帧按记录身份恢复焦点。
 pub(super) fn restore_focus_later(memo: FocusMemo) {
     if !memo.inside {
         return;
@@ -91,8 +91,8 @@ pub(super) fn restore_focus_later(memo: FocusMemo) {
 
 /* ───────────────────────── 下拉菜单 ───────────────────────── */
 
-/// 菜单项点完即收起（TS `asMenuItem`：`more.open = false`），焦点回到它的「更多」按钮
-/// （TS 靠整表重建时的 `data-focus-return` 落到同一处）。
+/// 菜单项执行后收起 details，
+/// 再把焦点送回对应的更多按钮。
 pub(super) fn close_menu(ev: &web_sys::MouseEvent) {
     let details = ev
         .current_target()
