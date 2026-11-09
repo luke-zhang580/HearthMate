@@ -43,7 +43,7 @@ pub(super) fn today_pill(tr: Tr, lang: &str, s: &SessionPillVM) -> TodayPill {
     }
 }
 
-/// 牌库胶囊「牌库 N」（N = 宿主 `DeckVM.totalRemaining`）：只在主列表有牌时出（TS 无卡组分支底栏只剩「今日」与思考）。
+/// 牌库胶囊同时显示宿主剩余牌库张数与手牌张数；只在主列表有牌时出，无卡组时底栏保留其余可用胶囊。
 pub(super) fn deck_pill(tr: Tr, d: Option<&DeckVM>) -> Option<String> {
     d.filter(|d| !d.cards.is_empty()).map(|d| {
         format!(

@@ -134,7 +134,7 @@ pub(super) fn header_memo(env: DeckEnv) -> Memo<Option<HeaderModel>> {
     })
 }
 
-/// `.panel-title-row`：职业点、标题、锁 / 解锁角标（行为由 w4-tools 的全局委托接）、我方血量胶囊。
+/// `.panel-title-row`：职业点、标题、锁 / 解锁角标（行为由 `tools` 的全局点击委托接）、我方血量胶囊。
 #[component]
 pub(super) fn DeckTitleRow(header: Memo<Option<HeaderModel>>) -> impl IntoView {
     let tr = use_overlay().tr;

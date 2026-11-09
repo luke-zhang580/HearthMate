@@ -32,8 +32,7 @@ fn remember_request(on: bool) -> BgPinRequest {
     }
 }
 
-/// 发 `bg-pin`、不等界面：结果随宿主推来的下一帧到达。失败经 `renderer-log` 落主进程日志（TS 此处 `void setSetting`，
-/// 失败无声；这里至少留痕）。
+/// 发 `bg-pin`，界面状态等待宿主后续推帧；失败信封记前端告警，桥接错误交给 `bridge::report_error`。
 fn send(req: BgPinRequest) {
     leptos::task::spawn_local(async move {
         match crate::overlay::host::bg_pin(req).await {

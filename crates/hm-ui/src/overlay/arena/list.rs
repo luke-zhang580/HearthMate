@@ -10,7 +10,7 @@
 //! `buildMarks` 的 `<div>`）、推荐是只加行类不加 `.cnt.best`、行尾还要接两枚 span。行骨架与 `CardRow` 共用
 //! （`card_row::row_shell` / `single_mark`），[`row_view`] 只填这几项（主窗竞技场页的两行行另写，`pages/arena.rs`
 //! `two_line_row_view`）。
-//! 面板根节点的 style（独立窗铺满、字号）归 w4-frame 的 `bind_panel`，这里不写。
+//! 面板根节点的 style（独立窗铺满、字号）归 `layout::bind_panel`，这里不写。
 
 use hm_contract::arena_draft::{
     ArenaDraftListKind, ArenaDraftListVM, ArenaDraftRedraftRowVM, ArenaDraftRedraftVM,
@@ -565,7 +565,7 @@ mod tests {
     }
 
     /// TS `renderArenaDraftListPanel` 候选支：行类按推荐 / 样本少 / 礼包子卡的先后补；推荐补 `i-ok-f` 标记（不加 `.cnt.best`）；
-    /// `.pct` 恒有、有胜率才挂色阶类与提示；样本少在胜率后补 ○；礼包子卡行尾「礼包」、父卡行尾整组分（IR2-E-19 宝石按稀有度）。
+    /// `.pct` 恒有、有胜率才挂色阶类与提示；样本少在胜率后补 ○；礼包子卡行尾「礼包」、父卡行尾整组分；宝石类按稀有度白名单取。
     #[test]
     fn offer_rows_follow_ts_slots() {
         let tr = tr_with(ZH);

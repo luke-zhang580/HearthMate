@@ -1,12 +1,12 @@
 //! 卡组面板正文里的 HUD 区块挂点（TS `deck.ts` 的 `buildDeckStageSections` 与 `sections.ts` 的常驻宿主）。
 //!
-//! 区块内容是 w4-opp-b 的组件（`DiscoverSection` / `SecretsSection` / `EffectsSection` / `PlayOrderSection` /
+//! 区块内容来自 `overlay::hud`（`DiscoverSection` / `SecretsSection` / `EffectsSection` / `PlayOrderSection` /
 //! `GraveSection`）；本文件只管 TS 由卡组面板决定的三件事：插入位置（append 顺序）、内联 `order`（`DECK_ORDER`，经属性
 //! 展开写到区块根上，同 TS `setOrder(sec, …)`）、「该不该在卡组面板出」的门（奥秘助手退到卡组面板读宿主
 //! `overlay.panels.secretsInDeck`——区块组件不知道自己在哪块面板里）。区块自己的门（`showDiscover` /
 //! `OppPanelVM.sections.*`）与无数据判断在区块组件里，门关时不留节点。
 //!
-//! 外壳边界（编排者 r14 统一）：`.sec-host` 外壳由面板包画、HUD 组件只画外壳里面的内容。TS 里只有墓地与持续物有这层
+//! 外壳边界：`.sec-host` 外壳由面板包画、HUD 组件只画外壳里面的内容。TS 里只有墓地与持续物有这层
 //! 宿主容器；发现 / 奥秘 / 入场序在 TS 是区块根直接进 `#deck-body`（无外壳），这里照 DOM 不另加外壳。
 //!
 //! 墓地与持续物是**常驻宿主**（`.empty-slot.sec-host[data-sec-host="grave:mine"]`，空的时候 CSS 折 0 高）：TS 为了让
@@ -40,7 +40,7 @@ const fn host_key(kind: SecKind, side: Side) -> &'static str {
 }
 
 /// 墓地 / 持续物的常驻宿主：宿主节点常在、按面板区块序写 `order`，
-/// 内容是 w4-opp-b 的区块组件，`live` 为假（面板不跟帧）时卸下。
+/// 内容来自 `overlay::hud` 的区块组件，`live` 为假（面板不跟帧）时卸下。
 #[component]
 pub(crate) fn SectionHost(
     /// 墓地或持续物

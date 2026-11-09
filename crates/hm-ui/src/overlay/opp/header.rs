@@ -1,9 +1,9 @@
 //! 对手面板头部（TS `opp.ts` `renderOppPanel` 的头部段 + `ui.ts` `renderSubChips`；骨架 `overlay.html` 2275–2340）。
 //!
-//! - 标题行：职业点（`data-klass` + 职业名提示）、标题「对手」、锁 / 解锁角标（点击由 w4-tools 的全局委托处理）、
-//!   血量胶囊宿主 `#opp-hp`（内容是 w4-opp-b 的 `HeroHpPills`）；
+//! - 标题行：职业点（`data-klass` + 职业名提示）、标题「对手」、锁 / 解锁角标（点击由 `tools` 的全局委托处理）、
+//!   血量胶囊宿主 `#opp-hp`（内容是 `hud::HeroHpPills`）；
 //! - 副标题行：`#opp-sub` 的 chip（宿主 `OppPanelVM.chips`，按 DOM 顺序）与完整提示（`OppPanelVM.subTip`）、工具条
-//!   （w4-tools 的 `PanelTools`）。
+//!   （`tools::PanelTools`）。
 //!
 //! 胶囊放不下时按 `prio` 从小到大摘（疑似套路 1 → 历史交手 2 → 昵称 3 → 职业 4），量宽与删减在
 //! [`super::super::sub_chips`]。

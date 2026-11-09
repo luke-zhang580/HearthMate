@@ -5,8 +5,8 @@
 //! 无阶段时挂 `.hidden`、内容停在上一次（同 TS：签名作废、内容不清）。内容按 TS 签名
 //! `[phase, lang, running, scene, coach, hotkey, libHas]` 去重（签名也写在 `data-sig` 上，同 TS DOM）。
 //!
-//! 教练行可见性与「卡组库有没有存货」用 w4-tools 导出的 `coach_visible` / `deck_lib_has_decks`（同一份会话内退化计数与
-//! 卡组库缓存）；「教练提示真被看见才上报」也在 w4-tools（读本卡 DOM 判定）。
+//! 教练行可见性与「卡组库有没有存货」用 `tools` 导出的 `coach_visible` / `deck_lib_has_decks`（同一份会话内退化计数与
+//! 卡组库缓存）；「教练提示真被看见才上报」也在 `tools::report_coach_hint_if_shown`（读本卡 DOM 判定）。
 
 use hm_contract::overlay::OverlayPhase;
 use leptos::prelude::*;
@@ -55,7 +55,7 @@ struct WaitingModel {
     button: Option<WaitButton>,
 }
 
-/// 生成一次内容要看的帧外输入（宿主 `hs` / 设置 / 两个 w4-tools 判定）。
+/// 阶段之外的内容输入（宿主 `hs` / 设置 / `tools` 的教练可见性与卡组库判定）。
 struct WaitingInputs<'a> {
     lang: &'a str,
     running: bool,
@@ -411,7 +411,7 @@ mod tests {
             .is_empty());
     }
 
-    /// overlayWaitingDom「局内无卡组复用同一张卡」+ IR2-G-26：卡组库有存货时教练行指向工具条。
+    /// 无卡组模型切换标题、图标和教练文案：卡组库有存货时指向工具条，否则提示去主窗粘贴卡组码。
     #[test]
     fn nodeck_card_switches_title_icon_and_coach() {
         let m = waiting_model(zh(), OverlayPhase::NoDeck, &inputs("GAMEPLAY", ""));
@@ -445,8 +445,7 @@ mod tests {
         assert_eq!(scene_text(tr_with(&[]), "BACON"), "");
     }
 
-    /// overlayEntryDom「教练行（F2-02）：热键说成『显示 / 隐藏整个悬浮层』并带实际按键，不再说锁定 / 解锁」
-    /// （r15-test-ledger G19）：用真字典（`locales/zh-CN.json`）跑一遍，插值与留空两支都看；锁定提示与锁定 toast
+    /// 教练行用真实中文字典说明热键控制整个悬浮层的显隐，检查实际按键插值与未设置两支；锁定提示与锁定 toast
     /// 同样不得再说「按 Alt+H 解锁」。按键取自 `settings.hotkeyToggleOverlay`（`WaitingCard` 里 trim 后传入）。
     #[test]
     fn coach_line_names_the_toggle_overlay_hotkey_with_real_dict() {

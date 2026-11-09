@@ -1,7 +1,7 @@
-//! O-06 竞技场选秀悬浮层：全屏三选一舞台 `#arena-draft-stage`（[`ArenaStage`]）与
-//! 独立竞技场窗的列表面板 `#arena-draft-panel`（[`ArenaDraftPanel`]）。平移 TS `overlayConstructed/arena.ts`。
+//! 竞技场选秀悬浮层：全屏三选一舞台 `#arena-draft-stage`（[`ArenaStage`]）与
+//! 独立竞技场窗的列表面板 `#arena-draft-panel`（[`ArenaDraftPanel`]）。
 //!
-//! 「画哪一支、每格写什么数字上什么色、提示里说哪几句」在 r10 起已下沉到宿主（`hm_data::arena::draft_view`，
+//! 「画哪一支、每格写什么数字上什么色、提示里说哪几句」由宿主派生（`hm_data::arena::draft_view`，
 //! 契约 `hm_contract::arena_draft::ArenaDraftVM`，随帧在 `AppState.arenaDraft`）；本模块只按 VM 建 DOM，
 //! 不比阈值、不拼句。前端只剩两件事：舞台几何（1.4H × H、默认居中、`overlayPosArena` 落位，`overlay::geometry`）
 //! 与格内字号变量 `--arena-draft-font-scale`（`overlay_stage_scale`）。
@@ -10,8 +10,8 @@
 //!
 //! - 舞台不在屏上时（选秀结束 / 进对局）TS 留着上一次的 DOM 不清；这里的两个内容 `Memo` 同样保留上一次的结论
 //!   （宿主此时不发 `arenaDraft`），隐藏中的节点不多做一次整块清空。
-//! - TS 拖动中（`isPointerHeld`）与松手到回显前（`resolvePendingPos`）每帧都要守着不写几何；这里几何只在
-//!   视口 / `overlayPosArena` / 显隐变化时才重算，拖动中这些都不变，回显到达才按新设置写一次。
+//! - 几何输入由视口、`overlayPosArena` 与舞台启用状态驱动；落位时仍先检查指针占用，并读取待回显位置。
+//!   拖拽纪元变化会重新安排落位，松手后的提交值在回显或超时前保留。
 
 mod list;
 mod stage;

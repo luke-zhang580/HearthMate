@@ -52,8 +52,8 @@ pub(in crate::overlay) fn known_row(
 /// 一段已知牌（DECK_ORDER.known = 1，紧跟主列表）：`.sep.deck-known-head` 标题（「牌库顶 ×n」）+ 逐行。
 /// `top` = 牌库顶（`data-deck-known="top"`），否则牌库底（`"bottom"`）。
 ///
-/// 段只在出没时建 / 卸；张数变了只改标题里的 `×n` 与增删那一行（按下标的带键 `<For>`），换语言只改标题文字——不再整段
-/// 新建 + 卸旧。
+/// 段只在出没时建 / 卸；张数变化更新标题里的 `×n` 与按下标索引的行。换语言时标题及行内来源 / 位置文案各自更新，
+/// 无需替换整个分节。
 #[component]
 pub(super) fn KnownSection(env: DeckEnv, top: bool, count: Memo<usize>) -> impl IntoView {
     let tr = env.ctx.tr;

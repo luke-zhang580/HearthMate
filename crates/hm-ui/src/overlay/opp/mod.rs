@@ -1,4 +1,4 @@
-//! O-02 构筑对手面板主体与独立对手窗：TS `overlayConstructed/opp.ts`（776 行）的平移。
+//! 构筑对手面板主体与独立对手窗：按宿主语义字段渲染列表，保留既有区块顺序与交互约定。
 //!
 //! `#opp-panel` 按宿主对手面板 VM 渲染，
 //! 样式表零改动。数据只读宿主 VM（`AppState.opp` 上 tracker 填好的语义字段 + `AppState.oppPanel`），前端不重算宿主
@@ -12,8 +12,8 @@
 //! - `guess`：牌库推测段（推测行 / 导入卡组行）与「推算不可靠」告警；
 //! - `lists`：牌库已知、传说组提示、已使用、衍生 / 召唤。
 //!
-//! HUD 区块（奥秘 / 持续物 / 入场序 / 墓地 / 血量胶囊）是 w4-opp-b 的组件，计数徽章是 w4-badges、工具条与弹层是
-//! w4-tools、告警行是 w4-deck 的 `AlertLine`；本面板只按 TS 的 append 顺序放置。
+//! HUD 区块（奥秘 / 持续物 / 入场序 / 墓地 / 血量胶囊）由 `hud` 提供，计数徽章由 `badges` 提供，工具条与弹层由
+//! `tools` 提供，告警行复用 `deck::AlertLine`；本面板负责这些组件的插入顺序。
 //!
 //! # 更新粒度（§5.5）
 //!
@@ -24,7 +24,7 @@
 //!
 //! # 与 TS 的差异
 //!
-//! - 副标题 chip 的溢出删减挪到 `requestAnimationFrame` 里量（面板落位 / 宽度由 w4-frame 在同一帧写好之后）；
+//! - 副标题 chip 的溢出删减挪到 `requestAnimationFrame` 里量（面板落位 / 宽度由 `layout` 写好之后）；
 //! - 卡图背景同步写入（TS 列表构建期挂 IntersectionObserver 懒加载；与 `CardRow` 同一处差异）；
 //! - 推测行 / 衍生行的行级单句提示（TS `setTip(row, …)`）拆两半：`data-tip` 经行根透传，原生 `title` 走
 //!   `CardRowData.tip`（`CardRow` 的行根 `title` 归组件管，透传的会被抹掉；#30）。
@@ -91,7 +91,7 @@ mod order {
 
 /// 对手面板（整块 `#opp-panel`）。
 ///
-/// 根节点的 `style` 归 w4-frame（[`bind_panel`]），本组件不写；显隐类经 [`panel_root_class`]（全屏层看
+/// 根节点的 `style` 归落位引擎（[`bind_panel`]），本组件不写；显隐类经 [`panel_root_class`]（全屏层看
 /// `overlay.panels.opp`、独立窗看 `?panel=`，再叠热键收起）。
 #[component]
 pub(crate) fn OppPanel() -> AnyView {
@@ -191,7 +191,7 @@ fn OppBody() -> impl IntoView {
     let grave_on = on(|s| s.grave);
 
     // 奥秘 / 入场序：TS 对 `ui.secretSection()` / `ui.playOrderSection('opp')` 的根节点 `setOrder`，这里经组件属性
-    // 透传到区块根（w4-opp-b 自己也写同值时无害）
+    // 透传到 HUD 区块根，保持与正文其余区块相同的排序坐标系。
     let secrets = move || {
         secrets_on.get().then(|| {
             view! { <SecretsSection style:order={order::SECRETS} /> }
@@ -297,15 +297,15 @@ pub(super) fn row_keys<'a>(ids: impl IntoIterator<Item = &'a str>) -> Vec<RowKey
         .collect()
 }
 
-/// 没有行身份的列表（对手手牌）：键即下标。
+/// 按下标构造占位键；手牌调用方随后逐项替换为真实实体编号，不以这些占位键追踪手牌身份。
 pub(super) fn index_keys(len: usize) -> Vec<RowKey> {
     row_keys(std::iter::repeat_n("", len))
 }
 
-/// 列表的两级更新（§4.5 + w4-parity-audit-b §8 R1）：带键 `<For>`——键序列变了只增删 / 挪动变化的那几行（对手抽一张 =
+/// 列表的两级更新：带键 `<For>`——键序列变了只增删 / 挪动变化的那几行（对手抽一张 =
 /// 末尾加一行、打出一张 = 卸那一行），不整段新建 + 卸旧；每行一个行级 Memo（按行键找到本帧下标、`pick` 取本行数据），
 /// 内容变了只原位重建那一行（tachys 按值比对，只写变了的文本 / 属性）。行闭包订阅字典：`CardRow` 体内的品质卡名提示与
-/// 标记说明随换语言换新（#84；组件体本身不跟踪信号）。行视图一律 `.into_any()`。
+/// 标记说明随换语言换新（组件体本身不跟踪信号）。行视图一律 `.into_any()`。
 fn keyed_rows<T, V>(
     tr: Tr,
     keys: Memo<Vec<RowKey>>,
@@ -427,8 +427,8 @@ mod tests {
         }
     }
 
-    /// overlayR5Dom「IR-F-07-r1」/ overlaySoloEntryDom「IR-F-07」：卡组面板看不见时宿主 `ingestAlerts` 三条转到对手面板
-    /// （顺序沿用宿主排好的，最紧要的 err 上行）；看得见时不重复。
+    /// 接手整局告警时，宿主 `ingestAlerts` 按原序接入对手面板；不接手时不重复这些告警。
+    /// 本例检查三条宿主告警的顺序与首条严重度，不在前端重新排序。
     #[test]
     fn ingest_alerts_follow_deck_panel_visibility() {
         let p = panel(true, false);

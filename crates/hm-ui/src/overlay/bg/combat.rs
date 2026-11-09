@@ -145,7 +145,7 @@ mod tests {
         }
     }
 
-    /// D-5 / F2-11 + Duo 四方：每列按 side 取盘面，右列是身材；没有盘面的列为空（只画标题）。
+    /// Duo 四方列按宿主 side 取盘面，卡牌右端显示身材；没有盘面的列保留标题、卡牌列表为空。
     #[test]
     fn columns_pick_boards_by_side() {
         let bg = BgVM {

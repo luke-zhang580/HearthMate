@@ -112,7 +112,7 @@ fn env_block(ctx: OverlayCtx) -> impl IntoView {
             {move || {
                 mmr.get()
                     .map(|m| {
-                        // B9 / IR-F-10：纯文本行（可折行），只按昵称匹配上的分数宿主已套「疑似」
+                        // 宿主给出的对手分数文案作为可折行纯文本；匹配置信度的措辞也由宿主决定。
                         view! { <div class="bg-chip bg-env-races bg-env-text">{ui(ctx, &m)}</div> }
                     })
             }}

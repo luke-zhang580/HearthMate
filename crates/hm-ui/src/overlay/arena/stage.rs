@@ -5,7 +5,7 @@
 //! （TS `applyHotkeyPanelHides` 里「全屏层的『显隐：竞技场面板』收的是舞台」）。几何与格内字号是前端排版：
 //! 舞台宽高 = 1.4H × H、落位按 `overlayPosArena`（`arena_draft_stage_rect` / `arena_draft_stage_pos`），字号倍率 =
 //! 字号 × 悬浮层大小（`overlay_stage_scale`），全部经 CSSOM 写在舞台根节点上（CSP 不许 `style="…"`）。
-//! 拖柄的拖动 / 写回设置归 w4-frame 的 `bind_stage_drag`；落位时照 TS `layoutArenaDraftStage` 先问 `pointer_held`
+//! 拖柄的拖动 / 写回设置归 `drag::bind_stage_drag`；落位时照 TS `layoutArenaDraftStage` 先问 `pointer_held`
 //! （拖动中整帧不碰）、再过待回显（松手到回显之间用提交值；宿主拒写 / 夹取时 1.5 s 后回到设置值），写之前与行内样式
 //! 当前值比（拖动直接改过 left / top，不能按「上次写入值」去重）。
 
@@ -43,7 +43,7 @@ pub(super) struct StatCell {
     pub shape: Option<&'static str>,
 }
 
-/// 格头行（`.arena-draft-card-head`，§6.12 / D1-13）。
+/// 格头行（`.arena-draft-card-head`）：样本量由宿主给出，缺失时仍保留对齐用的空节点。
 #[derive(Clone, Debug, PartialEq)]
 pub(super) struct CardHead {
     /// 「样本 2.4k」；本张没有样本量时为空串（节点照留，三格行高一致）
@@ -310,7 +310,7 @@ pub(super) fn stage_root() -> impl IntoView {
     let solo = ctx.solo;
 
     // 本窗口该画舞台：全屏层（独立窗一律不画）+ 宿主判定选秀进行中且不在对局。热键收起不算——TS 被热键藏着时
-    // 内容照常记账，放回来即是最新内容（IR-F-09「再按一次舞台回来」）
+    // 内容仍按 active 跟帧；热键再次显示时无需等下一帧才更新。
     let active = Memo::new(move |_| {
         solo.is_none()
             && frame
@@ -597,7 +597,7 @@ mod tests {
         assert!(line.contains("可考虑替换"), "措辞必须是建议：{line}");
     }
 
-    /// overlayR7Dom IR2-F-17：三格里有一格要头行就三格都出，没有样本量的那张留空串；低样本的格照常只写样本量、
+    /// 宿主 `with_head` 为真时三格都出头行，没有样本量的那张留空串；低样本的格照常只写样本量、
     /// 不挂标记或修饰类。不出头行时一格都不出。
     #[test]
     fn low_sample_head_rows() {
@@ -649,7 +649,7 @@ mod tests {
         assert!(widgets.iter().all(|w| w.head.is_none()));
     }
 
-    /// overlayArenaAssistDom ③ ④ + overlayR5Dom IR-F-17：改牌阶段只画建议行；建议没了退回原因胶囊（原因全文由宿主给，
+    /// 宿主 Redraft 分支画建议行，Miss 分支画原因胶囊；前端不按建议是否缺失重判分支（原因全文由宿主给，
     /// 统计全缺时不带参考榜指引）；空提示不挂属性。
     #[test]
     fn redraft_and_miss_kinds() {

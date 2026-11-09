@@ -455,7 +455,7 @@ mod tests {
         }
     }
 
-    /// overlayBgPoolDom「CR-20：上局选中的种族在新局轮空时回落『全部』」与对照：本局仍在时保持；`ALL` / 没选不算轮空。
+    /// 已选种族不在当前宿主种族列表时判为失效，供筛选状态回落全部；仍在时保持，`ALL` / 空值不算失效。
     #[test]
     fn stale_race_falls_back() {
         let races = [chip("BEAST"), chip("DEMON")];

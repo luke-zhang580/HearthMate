@@ -759,7 +759,7 @@ mod tests {
             .contains(&("附魔".to_owned(), "力量祝福 · 王者祝福".to_owned())));
     }
 
-    /// overlayOppDom「B2-20」/ overlayR5Dom「IR-F-16」：预备牌一枚 `i-bolt`（不借 HUD 的 i-mana），说明下回合减费。
+    /// 已预备手牌使用 `i-bolt` 标记，并在键值提示中说明下回合减费。
     #[test]
     fn prepared_mark_and_tip() {
         let tr = zh();

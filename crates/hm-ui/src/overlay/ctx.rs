@@ -4,14 +4,14 @@
 //!
 //! - [`OverlayFrame`]：整帧信号按子树拆成 `Memo`——本帧子树与上一份相等就原样留下（不克隆、不通知，
 //!   [`Memo::new_owning`]），只有真变了的子树才通知它的读者。面板一律读这里，不直接 `ctx.state.with(..)`
-//!   （例外：`meta_stats` 整表不进 Memo，w4-zoom 用 `ctx.state.with_untracked` 现查）。
+//!   （例外：`meta_stats` 整表不进 Memo，`zoom::meta_line_for` 经 `ctx.state.try_with_untracked` 现查）。
 //!   段记忆不订阅整帧信号：[`FrameSplit`] 是整帧信号的立即订阅者，换帧时在帧应用路径上把每段
 //!   「上一帧 / 本帧」比一次，变了才涨该段的版本；段记忆只订阅自己的段版本，没变的段连同它下游的 Memo / Effect 都不被唤醒。
 //! - [`OverlayUi`]：TS 里散在 `overlay.ts` 模块级变量的渲染层状态（`overlayFold` / `hotkeyHiddenPanels` / 窥视 /
 //!   `toolsPop` …）。新一局复位的记账在 `phase.rs`（折叠）/ `hotkey.rs`（热键收起），面板不自己复位这几样。卡组库缓存与
-//!   教练提示计数归 w4-tools（`tools::deck_lib_has_decks` / `tools::coach_visible`），不在这里。
+//!   教练提示计数归 `tools`（`tools::deck_lib_has_decks` / `tools::coach_visible`），不在这里。
 //! - 面板根节点的 class 只经 [`panel_root_class`] 算（显隐 = 宿主 `OverlayVM` 的结论 + 热键收起 + 淡入），面板包
-//!   不自己判显隐、不在根节点写 `class:` / `style`（`style` 归 w4-frame 的 `bind_panel`）。
+//!   不自己判显隐、不在根节点写 `class:` / `style`（`style` 归 `layout::bind_panel`）。
 //! - 折叠区块头一律用 [`FoldHead`]（TS `chevronize` + `bindOverlayFold` + `makeKeyboardClickable`，一份实现，箭头也由它画）。
 
 use std::borrow::Cow;
@@ -76,7 +76,7 @@ impl PanelName {
     }
 }
 
-/// 当前打开的工具弹层种类（同一时刻至多一个，w4-tools 写 [`OverlayUi::tool_pop`]；锁定不是弹层，图例走 `#card-pop`
+/// 当前打开的工具弹层种类（同一时刻至多一个，`tools` 写 [`OverlayUi::tool_pop`]；锁定不是弹层，图例走 `#card-pop`
 /// 文字模式、开合记在 `legend.rs`）。
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub(crate) enum ToolKind {
@@ -386,7 +386,7 @@ pub(crate) struct OverlayUi {
     pub peek: RwSignal<bool>,
     /// 当前打开的工具弹层（同一时刻至多一个；图例不算，见 [`ToolKind`]）
     pub tool_pop: RwSignal<Option<(PanelName, ToolKind)>>,
-    /// 拖拽 / 拉伸进行中（w4-frame 写；面板与命中上报读）
+    /// 拖拽 / 拉伸进行中（`drag` 经 `layout::set_pointer_op` 写；面板与命中上报读）
     pub pointer_op: RwSignal<Option<PanelName>>,
     /// 由隐到显的淡入（TS `markJustShown` 的 `.just-shown`，400 ms；壳在 `phase.rs` 记账），下标 = [`PanelName::index`]
     pub just_shown: RwSignal<[bool; 4]>,
@@ -442,8 +442,8 @@ impl OverlayUi {
         self.set_collapsed(key, next);
     }
 
-    /// 这块面板是否被热键收起（**订阅**）。卡组面板被收起时整局告警改走对手面板（w4-opp-a 读）；
-    /// 全屏竞技场舞台也看 `PanelName::Arena` 这一格（TS `applyHotkeyPanelHides`，w5-arena 读）。
+    /// 这块面板是否被热键收起（**订阅**）。卡组面板被收起时整局告警改走对手面板（`opp::OppPanel` 读）；
+    /// 全屏竞技场舞台也看 `PanelName::Arena` 这一格（`arena::stage` 读）。
     pub(crate) fn panel_hidden_by_hotkey(self, p: PanelName) -> bool {
         self.hotkey_hidden.with(|h| h[p.index()])
     }
