@@ -18,12 +18,11 @@ pub struct DeckLibLite {
     pub fingerprint: Option<String>,
 }
 
-/// 宿主在锁外按版本获取的查表面；帧装配只做纯查表。
+/// 宿主按发布快照的修订号获取查表面，帧装配只做纯查表。
 ///
-/// 这几项的共同点是「要先有对局态才知道查什么」——卡组码、对手名、发现候选、战棋英雄
-/// 都出自 `Engine::state_snapshot`，而存储调用会读写磁盘，不能进 `Ctx` 锁。于是按版本号
-/// 在锁外整片取好（`Arc` 共享，每帧克隆是 O(1)），装配时只按键查（`compose_frame`
-/// 本身也在引擎锁与 `Ctx` 锁之外）。
+/// `Stores::state_lookups_at` 接收已采样的云统计和战绩快照，再读取卡组库快照。
+/// 发布槽与记忆化缓存各用短锁取得或更新 `Arc`；版本未变时复用已有查表面。
+/// `DataPlane::collect` 准备查表面后，`compose_frame` 在引擎锁与上下文锁外按键叠加。
 #[derive(Debug, Default)]
 pub struct StoreLookups {
     /// 活动集战绩（`MatchStore::list` 的极简投影）

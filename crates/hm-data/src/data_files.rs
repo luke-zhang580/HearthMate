@@ -139,7 +139,7 @@ pub fn firestone_pack_candidates(cards_cache: &Path, bundled_dir: &Path) -> Vec<
     .collect()
 }
 
-/// 同名文件在用户目录与随包数据目录两处的「路径 + mtime + size」签名：任一份变了签名就变。
+/// 同名文件在用户目录与随包数据目录两处的签名，仅由路径文本、毫秒修改时刻和大小组成；元数据相同的正文改写不改变签名。
 /// 取不到元数据的那一份按大小 0、修改时刻 0 记。
 #[must_use]
 pub fn sources_signature(user_dir: &Path, bundled_dir: &Path, file_name: &str) -> String {

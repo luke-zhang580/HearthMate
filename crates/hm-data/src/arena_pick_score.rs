@@ -1037,7 +1037,7 @@ pub fn resolve_arena_live_offer<T: Clone>(
     None
 }
 
-/// 选秀中判定，与 `hm-app` `policy::overlay_scene_flags` 第二项同义。
+/// 选秀中判定，与 `hm_domain::policy::overlay_scene_flags` 第二项同义。
 ///
 /// 生产读点：`hm-app` 帧装配的悬浮层阶段机（`AppState.overlay`），入参取本帧 `hs`。
 #[must_use]
