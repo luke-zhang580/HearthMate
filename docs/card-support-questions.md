@@ -734,9 +734,9 @@
 - HDT 的 `AbyssalCurseCounter`：我方计数是“我给对手的诅咒”。
 - 依据：[HDT `AbyssalCurseCounter.cs` 第 40–55 行](https://github.com/HearthSim/Hearthstone-Deck-Tracker/blob/2698623dc0e91491671a614ae176f9db68831aa7/Hearthstone%20Deck%20Tracker/Hearthstone/CounterSystem/Counters/AbyssalCurseCounter.cs#L40-L55)（诅咒的 `TAG_SCRIPT_DATA_NUM_1` 变化时，对手控制的那张记进我方计数）。
 
-**当前口径**：按 HDT：我方徽章 = 我给对手的诅咒，即对手控制的深渊诅咒最近一次的伤害值；对手徽章反之。取最近一次、不相加，诅咒离手后值仍保留；没见过时为 0。
+**当前口径**：按 HDT：我方徽章 = 我给对手的诅咒，即对手控制的深渊诅咒最近一次的伤害值；对手徽章反之。取最近一次、不相加，诅咒离手后值仍保留；未曾观测为 0，最近一次观测被作废则整侧未知。
 
-**未决及所需证据**：只剩验收。已实现（`e9eefa8d`）：`tracker/constructed.rs` 在诅咒的 `TAG_SCRIPT_DATA_NUM_1` 变化时按控制者记最近一次的值，`tracker/counters.rs` 的 `abyssal_curse_in_hand` 换成 `abyssal_curse_given`；两份合成金标 `counters-487c42552b45`、`counters-cf47f490f2cd` 按新口径重新 bless。之后用含深渊诅咒的真实对局核对，例如我方连续给出两张诅咒后，我方徽章是第二张的伤害值。
+**未决及所需证据**：只剩验收。已实现（`e9eefa8d`）：`crates/hm-core/src/tracker/constructed/entity_tags.rs` 在诅咒的 `TAG_SCRIPT_DATA_NUM_1` 变化时按控制者记最近一次的值，`tracker/counters.rs` 的 `abyssal_curse_in_hand` 换成 `abyssal_curse_given`；两份合成金标 `counters-487c42552b45`、`counters-cf47f490f2cd` 按新口径重新 bless。之后用含深渊诅咒的真实对局核对，例如我方连续给出两张诅咒后，我方徽章是第二张的伤害值。
 
 **裁定前的选项**（用户选了甲）：
 
