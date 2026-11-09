@@ -11,7 +11,7 @@
 //!
 //! 对外接口：
 //! - [`BuilderSection`]：渲染 `<section id="builder-section" class="col-12">` 整块（卡组库页在原位放置）；
-//! - 存入卡组库成功后调 `crate::pages::decklib::request_reload()`（w2-ui-decklib 提供）。
+//! - 存入卡组库成功后调 `crate::pages::decklib::request_reload()`，刷新卡组库列表。
 //!
 //! 与 TS 的差异：草稿行 / 结果行沿用 TS 组卡器自己的行结构（`builderRowBody`），
 //! 不走公共 `CardRow`（TS 也没走 `cardRow.ts`，换成 `CardRow` 会多出 `.shade` / `.cnt` 槽、截图对拍不过）；

@@ -45,7 +45,7 @@ fn prev_disabled(cur: i64) -> bool {
     cur <= 0
 }
 
-/// 「下一步」不可用：已在最后一步（空时间轴同样不可用）。
+/// 「下一步」不可用：游标已达末尾；空时间轴的非负游标同样不可用。
 fn next_disabled(cur: i64, len: usize) -> bool {
     cur >= len as i64 - 1
 }
@@ -633,7 +633,7 @@ mod tests {
     }
 
     /// 上一步 / 下一步的可用边界：
-    /// 94da61de 修过「下一步」恒可用（`view!` 属性里的 `>` 被当成标签结束），这里锁住边界本身。
+    /// `view!` 的按钮属性通过独立判定函数计算边界，避免 `>` 被宏当成标签结束；这里锁住判定边界。
     #[test]
     fn step_buttons_disable_at_both_ends() {
         assert!(prev_disabled(0));
