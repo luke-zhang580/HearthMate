@@ -1,16 +1,16 @@
-//! M-07 竞技场页（对照 `src/renderer/src/appArena.ts`）。
+//! 竞技场页。
 //!
-//! DOM 与 `src/renderer/index.html` 的 `#tab-arena` + `appArena.ts` 各 `mk*` 渲染出的结构逐元素对应：
+//! 页面结构：
 //! 胜率图例、轮次卡（头行 / 进行中的已选与模式下拉与法力曲线 / 三选一评分 / 重抽参考 / 高胜率参考 /
 //! 「选牌 N 张」开关 / 牌表 / 备牌区）、「加载更早轮次」、两份空态，右栏赛季摘要 / 职业梯队 / 高胜场次。
 //!
-//! 已落的 r7 / r8 口径：备牌区「组卡时并入牌库」类只写一行出处说明、模式未定时「自动（首局后
+//! 备牌中组卡时已并入牌库的类别只写出处说明；模式未定时自动占位项（首局后
 //! 确定）」占位项先插入、逐抓格只写评分数字、已结束轮次默认折叠、
 //! 候选 / 逐抓宝石按稀有度着色（读宿主 `rarity`）。
 //!
 //! 宿主口径不在前端重算：W-L 判色、已选曲线、展示张数、高胜门槛直接读类型化的宿主 VM。
-//! 页内状态（轮次缓存、折叠 / 展开、显示全部）放 `thread_local`，与 TS 的模块级变量同寿命：切走再切回
-//! 本页照旧（TS 的切页即强制重拉 `maybeRefetchArena(true)` 也照做）。
+//! 轮次缓存、折叠展开及显示全部状态保存在 thread_local 底账，切页不丢；
+//! 重新进入本页时强制重拉轮次。
 
 use std::cell::{Cell, RefCell};
 use std::collections::{BTreeMap, BTreeSet, HashSet};
@@ -45,9 +45,9 @@ use crate::i18n::Tr;
 /// `get-arena-runs` 的显示投影；宿主归并轮次用的中间字段不参与页面比较与重建。
 type ArenaRunVM = crate::app::MainArenaRun;
 
-/// 列表默认只渲染前 N 轮（与 `arenaPickScore.ARENA_LIST_LIMIT` 同口径）。
+/// 列表默认渲染的轮次数量上限。
 const ARENA_LIST_LIMIT: usize = 50;
-/// 参考榜 ≤30 行（§5.6：只是旁证，不做无限长表）。
+/// 参考榜最多 30 行，作为选牌旁证。
 const REF_LIST_LIMIT: usize = 30;
 /// 职业梯队每档最多 12 行。
 const LADDER_LIMIT: usize = 12;
@@ -92,7 +92,7 @@ impl ArenaFrame {
     }
 }
 
-/// 页内状态的底账（TS 的模块级 `arenaCache` / `arenaLoaded` / `arenaShowAll` / `expandedArenaRuns` …）。
+/// 页内底账：轮次缓存、加载态、展开态与参考榜计时。
 #[derive(Clone, Debug, Default)]
 struct ArenaMemory {
     runs: Arc<Vec<ArenaRunVM>>,
@@ -112,9 +112,9 @@ thread_local! {
     /// 当前挂载的那一页的信号：拉取回包 / 去抖定时器到点时写**此刻**挂着的页面，不写调度时捕获
     /// 的旧页（切走又在 150 ms 内切回时，旧定时器的结果此前只写进已释放的旧信号）
     static MOUNTED: Cell<Option<ArenaStore>> = const { Cell::new(None) };
-    /// 参考榜「拉取中」计时：同 TS 模块级状态，切页往返不重置
+    /// 参考榜拉取计时跨页保留。
     static REF_RETRY: RefCell<RefRetryClock> = RefCell::new(RefRetryClock::default());
-    /// 「拉取中」到点重画的定时器（TS `arenaRefStallTimer`，同时只挂一个）
+    /// 到点重画的定时器，同时至多一个。
     static REF_STALL_TIMER: RefCell<Option<crate::timers::Timer>> = const { RefCell::new(None) };
 }
 
@@ -127,7 +127,7 @@ struct ArenaStore {
     show_all: RwSignal<bool>,
     ref_collapsed: RwSignal<bool>,
     expanded: RwSignal<HashSet<String>>,
-    /// 参考榜「拉取中」超时集变了就 +1（TS 把 `arenaRefStalled` 放进 renderArena 指纹：到点那一帧必须重画）
+    /// 超时集变化时增加修订号，通知参考榜重画。
     ref_tick: RwSignal<u64>,
 }
 
@@ -163,7 +163,7 @@ fn release_mount(st: ArenaStore) {
     }
 }
 
-/// 拉取竞技场轮次（TS `maybeRefetchArena(true)`）：序号丢弃乱序旧响应；失败保留上次缓存并标失败态。
+/// 拉取轮次：序号丢弃乱序旧响应，失败保留缓存并标失败态。
 /// 底账先写（页面可能已切走），再写**当前挂载页**的信号（页面不在时只写底账，下次进页从底账恢复）。
 async fn refetch() {
     let seq = MEMORY.with_borrow_mut(|m| {
@@ -226,7 +226,7 @@ fn schedule_refetch(ctx: AppCtx) {
 
 /* ───────────────────────── 纯函数：数字与文案 ───────────────────────── */
 
-/// 大样本压缩成 1.2k / 3.4M（TS `compactCount`，U9：行内格子只有一两个字的余量）。
+/// 大样本压缩为 1.2k / 3.4M，适应行内窄格。
 fn compact_count(n: f64) -> String {
     if !n.is_finite() {
         return String::new();
@@ -290,7 +290,7 @@ fn offer_wr_label(tr: Tr, kind: Option<ArenaWrKind>) -> String {
     }
 }
 
-/// 逐抓的胜率口径标签：`deck` 入组胜率，其余抽到胜率（TS 历史轮次段的判法与三选一相反，照抄）。
+/// 逐抓胜率标签：deck 表示入组胜率，其余为抽到胜率；与三选一默认分支不同。
 fn pick_wr_label(tr: Tr, kind: Option<ArenaWrKind>) -> String {
     if kind == Some(ArenaWrKind::Deck) {
         tr.t("arena.refDeckWr")()
@@ -324,7 +324,7 @@ fn stats_class_label(tr: Tr, context: Option<&ArenaStatContext>) -> Option<Strin
     Some(tr.fmt("arena.statsClass", &[("klass", klass.as_str())]))
 }
 
-/* ───────────────────────── 纯函数：两行卡牌行（§5.6） ───────────────────────── */
+/* ───────────────────────── 纯函数：两行卡牌行 ───────────────────────── */
 
 /// 行内 mini stat：`标签 值`，可带样本量尾注。
 #[derive(Clone, Debug, PartialEq)]
@@ -439,7 +439,7 @@ fn package_score_text(tr: Tr, p: &ArenaOfferCard) -> String {
     }
 }
 
-/// 三选一候选的一行（TS `mkArenaOfferPanel` 循环体）。
+/// 三选一候选行。
 fn offer_row(tr: Tr, p: &ArenaOfferCard) -> TwoLineRow {
     let recommended = p.recommended.unwrap_or(false);
     let package_card = p.is_package_card.unwrap_or(false);
@@ -459,7 +459,7 @@ fn offer_row(tr: Tr, p: &ArenaOfferCard) -> TwoLineRow {
             tone: "ok",
         });
     }
-    // 协同取首个，其余折成 +N（U9）
+    // 只展示首个协同，其余折成 +N。
     if let Some(first) = p.synergies.as_deref().and_then(<[String]>::first) {
         let extra = p.synergies.as_ref().map_or(0, Vec::len) - 1;
         let first = synergy_label(tr, first);
@@ -532,7 +532,7 @@ fn offer_row(tr: Tr, p: &ArenaOfferCard) -> TwoLineRow {
     }
 }
 
-/// 候选行的悬停键值表（原先压在 `.pct` title 里的十二段说明，§5.6 / §6.10）。
+/// 候选行悬停键值表，集中呈现统计说明。
 fn offer_kv(tr: Tr, p: &ArenaOfferCard) -> Vec<(String, String)> {
     let mut kv = Vec::new();
     if let Some(wr) = p.wr {
@@ -593,7 +593,7 @@ fn offer_kv(tr: Tr, p: &ArenaOfferCard) -> Vec<(String, String)> {
     kv
 }
 
-/// 三选一为空时的三种空态（§5.6 / §4.2）。
+/// 三选一为空时的三种原因。
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 enum OfferEmpty {
     /// 只读内存侧车未开：info +「去设置」
@@ -627,7 +627,7 @@ fn offer_context_tip(tr: Tr, offer: &ArenaOfferVM) -> String {
     })
 }
 
-/// 重抽参考的一行（TS `mkArenaRedraftPanel` 循环体）。
+/// 重抽参考行。
 fn redraft_row(tr: Tr, c: &ArenaRedraftCardVM) -> TwoLineRow {
     let replace = c.replace_count.unwrap_or(0);
     let mut line1 = Vec::new();
@@ -688,7 +688,7 @@ fn redraft_row(tr: Tr, c: &ArenaRedraftCardVM) -> TwoLineRow {
     }
 }
 
-/// 高胜率参考榜的一行（TS `mkArenaRefPanel` 循环体）：胜率在上行 `.pct`，样本 / 选取率 / 提供样本进下行。
+/// 高胜率参考行：胜率在上行 pct，样本、选取率、提供样本在下行。
 fn ref_row(tr: Tr, p: &ArenaRefCard) -> TwoLineRow {
     let wr_label = if p.wr_kind == "drawn" {
         tr.t("arena.refDrawnWr")()
@@ -779,7 +779,7 @@ fn ref_empty_sub(tr: Tr, reason: RefEmpty) -> String {
 /// 参考榜落在「拉取中」持续这么久仍没表才补「重试」。
 const REF_RETRY_AFTER_MS: f64 = 20_000.0;
 
-/// 「拉取中」计时的底账（TS `appArena.ts` 模块级 `arenaRefLoadingSince` / `arenaRefStalled`）。
+/// 拉取计时底账：记录起始时间与已超时轮次。
 /// 只存毫秒数、不碰 DOM，时刻由调用方传入（生产 `js_sys::Date::now()`，单测直接给数）。
 #[derive(Debug, Default)]
 struct RefRetryClock {
@@ -797,7 +797,7 @@ enum RefStall {
 }
 
 impl RefRetryClock {
-    /// TS `arenaRefLoadingStalled`：起点只记一次（副标题与正文各问一次、热帧重画都不会重置它）。
+    /// 起点只记一次，重复查询或重画都不重置。
     fn observe(&mut self, run_id: &str, now: f64) -> RefStall {
         let since = *self.since.entry(run_id.to_owned()).or_insert(now);
         let left = REF_RETRY_AFTER_MS - (now - since);
@@ -809,14 +809,14 @@ impl RefRetryClock {
         }
     }
 
-    /// TS `clearArenaRefLoading`：拿到表、换成别的原因（云统计关 / 降级 / 空表）或点了「重试」。
+    /// 拿到表、原因变化或点击重试时清理起点与超时标记。
     fn clear(&mut self, run_id: &str) {
         self.since.remove(run_id);
         self.stalled.remove(run_id);
     }
 
-    /// 到点重算（TS 定时器回调）：到点的轮次记进超时集，返回「超时集变没变」（变了才重画）与
-    /// 「最近一个还没到点的轮次还差多久」（TS 只定一次；这里接着定，同时有几轮在拉取也不漏）。
+    /// 到点轮次进入超时集，返回集合是否变化以及
+    /// 最近待到期轮次的剩余时间，以继续安排下一次计时。
     fn tick(&mut self, now: f64) -> (bool, Option<f64>) {
         let mut changed = false;
         let mut next: Option<f64> = None;
@@ -832,7 +832,7 @@ impl RefRetryClock {
     }
 }
 
-/// 参考榜是否「还在拉取」（TS `arenaRefEmptyReason` 的 `loading`：没有表、云统计开着、没降级），
+/// 参考榜是否仍在拉取：无表、云统计开启且未降级，
 /// 即 [`ref_empty`] 落到 `AutoMode` / `Loading` 两支。
 fn ref_loading(frame: &ArenaFrame, run: &ArenaRunVM) -> bool {
     matches!(
@@ -855,7 +855,7 @@ fn ref_retry_step(
     Some(clock.observe(run_id, now))
 }
 
-/// 参考副标题的职业（宿主 `refKlass`，同 `arenaPickScore.arenaRefKlass` 口径）：职业名，全中立写 `arena.refNeutral`。
+/// 参考副标题职业读取宿主 refKlass；全中立时使用 arena.refNeutral。
 fn ref_klass_label(tr: Tr, ref_klass: Option<&str>) -> String {
     match ref_klass.filter(|k| !k.is_empty()) {
         Some(klass) => t_enum(tr, "class", Some(klass)),
@@ -953,7 +953,7 @@ fn record_text(tr: Tr, wins: i64, losses: i64) -> String {
     tr.fmt("arena.record", &[("w", w.as_str()), ("l", l.as_str())])
 }
 
-/// 历史轮次每一抓（TS `renderArenaContent` 的 picks 循环）：右侧只写评分数字，「评分」二字
+/// 历史轮次逐抓行右侧只写评分数字，评分标签
 /// 进悬停键值表；胜率进 `.pct`（没有时给空串，列宽不抖）。
 fn pick_row(tr: Tr, p: &ArenaOfferCard) -> CardRowData {
     let name = display_name(&p.name, &p.card_id);
@@ -1134,7 +1134,7 @@ fn season_blocks(tr: Tr, season: &ArenaSeasonVM) -> Vec<(String, Vec<MetricModel
     .collect()
 }
 
-/// 职业梯队一行（§5.6）：名次 + 20px 职业 tile + 职业名 + 胜率（色阶 + 形状）+ 细条。
+/// 职业梯队行：名次、20px 职业图、职业名、胜率色阶与形状、细条。
 #[derive(Clone, Debug, PartialEq)]
 struct LadderRow {
     rank: String,
@@ -1205,7 +1205,7 @@ fn high_win_rows(
 
 /* ───────────────────────── 视图：小件 ───────────────────────── */
 
-/// 宝石类（`gem` + 稀有度白名单小写；§3.2）。
+/// 宝石类：gem 加稀有度白名单的小写类。
 fn gem_class(rarity: Option<&str>) -> String {
     const RARITIES: [&str; 5] = ["FREE", "COMMON", "RARE", "EPIC", "LEGENDARY"];
     match rarity.filter(|r| RARITIES.contains(r)) {
@@ -1304,7 +1304,7 @@ fn two_line_row_view(row: TwoLineRow) -> AnyView {
     .into_any()
 }
 
-/// 英雄卡图 `error` 时的下一档（TS `bindImgSrcFallback` 同序）：当前 `src` 在回退链里的后一个；耗尽（或当前 `src`
+/// 图片 error 时取当前 src 在回退链中的下一项；耗尽或当前 src
 /// 不在链里）为 `None`。
 fn next_art_src<'a>(urls: &'a [String], current: Option<&str>) -> Option<&'a str> {
     urls.iter()
@@ -1313,12 +1313,12 @@ fn next_art_src<'a>(urls: &'a [String], current: Option<&str>) -> Option<&'a str
         .map(String::as_str)
 }
 
-/// 轮次头行的英雄 tile：安全占位图标常在，卡图按回退链逐档尝试，耗尽即藏起（TS `bindImgSrcFallback` 耗尽时摘掉 `<img>`，
-/// 看到的同是只剩占位图标）。
+/// 轮次英雄图：占位图标常在，卡图按链逐档尝试，耗尽后藏起，
+/// 只留下占位图标。
 ///
-/// `<img>` 是静态节点、回退在 `error` 回调里按当前 `src` 找下一档：此前图片挂在读回退档信号的
-/// 闭包里，轮次列表每次原位重建都整段换新 `<img>`（tachys 0.2.18 `reactive_graph/mod.rs:77–83`），重新请求卡图且
-/// 回退档归零。现在列表原位重建时 `src` 按值比较、没变不写，已回退到的档位留在节点上。
+/// img 为静态节点，error 回调按当前 src 找下一档；
+/// 列表原位重建时不会整段换新图片，
+/// src 按值比较、未变则不写，已回退档位保留在节点上。
 ///
 /// 耗尽只挂 `hidden`、不摘节点：节点归 tachys 管，在它之外 `remove()` 之后，原位重建把下一轮的 `src` 写到
 /// 脱离文档的节点上（经「无图」再回来连挂载点都没了），槽位一直丢图到切页重挂。换卡后新 `src` 加载成功（`load`）再摘掉
@@ -1448,7 +1448,7 @@ fn mode_select(env: Env, run: &ArenaRunVM) -> impl IntoView {
                 Ok(ArenaModeSetResult::Unchanged) => {}
                 Ok(ArenaModeSetResult::NotFound) => {
                     select.set_value(previous);
-                    // 此前静默回退，用户不知道为什么
+                    // 模式写入失败时提示原因并恢复当前值。
                     toast(ToastKind::Err, tr.t("arena.mode.notFound")());
                 }
                 Err(refused) => {
@@ -1523,7 +1523,7 @@ fn stalled_retry_action(env: Env, run_id: &str) -> Option<NoteAction> {
     ))
 }
 
-/// 渲染参考榜时调（TS 在 `arenaRefEmptyReason` 里调 `arenaRefLoadingStalled`）：返回本轮是否该露出超时
+/// 参考榜渲染时查询本轮是否应显示超时
 /// 「重试」；还没到点时挂一个到点重画的定时器。只动底账与定时器，不写信号。
 fn ref_stalled(st: ArenaStore, frame: &ArenaFrame, run: &ArenaRunVM) -> bool {
     let loading = ref_loading(frame, run);
@@ -1562,7 +1562,7 @@ fn arm_ref_stall_timer(st: ArenaStore, wait_ms: f64) {
     }
 }
 
-/// 三选一评分面板（直播三选一优先于轮次快照，同 `arenaPickScore.arenaOfferPreferLive`）。
+/// 三选一评分面板：优先使用正在进行的三选一，其次读取轮次快照。
 fn offer_panel(env: Env, frame: &ArenaFrame, run: &ArenaRunVM) -> impl IntoView {
     let tr = env.tr;
     let offer = frame.offer.as_ref().or(run.offer.as_ref());
@@ -2047,7 +2047,7 @@ fn legend_chip(
     }
 }
 
-/// M-07 竞技场页（`#tab-arena`）。
+/// 竞技场页面根 #tab-arena。
 #[component]
 pub fn ArenaPage() -> impl IntoView {
     let ctx = use_app();
@@ -2059,14 +2059,14 @@ pub fn ArenaPage() -> impl IntoView {
     let lang = Memo::new(move |_| frame.with(|frame| frame.lang.clone()));
     let season_data = Memo::new(move |_| frame.with(|frame| frame.season.clone()));
     let ladder_data = Memo::new(move |_| frame.with(|frame| frame.ladders.clone()));
-    // 「拉取中」到点定时器捕获的是上次进页的信号：重进本页先撤掉，由首次渲染按本次的信号重定
+    // 重进本页时撤掉旧计时器，首次渲染再按当前信号重定。
     REF_STALL_TIMER.with_borrow_mut(|t| {
         if let Some(handle) = t.take() {
             handle.clear();
         }
     });
 
-    // 切到本页：强制重拉（TS app.ts `if (tab === 'arena') void maybeRefetchArena(true)`）
+    // 进入本页时强制重拉轮次。
     Effect::new(move |prev: Option<bool>| {
         let active = ctx.tab.with(|t| matches!(t, Tab::Arena));
         if active && prev != Some(true) {
@@ -2074,7 +2074,7 @@ pub fn ArenaPage() -> impl IntoView {
         }
         active
     });
-    // arenaRevision 变了：150 ms 去抖后重拉（TS app.ts `if (arenaChanged) scheduleArenaRefetch()`；首帧不算变化）
+    // arenaRevision 变化后以 150 ms 去抖重拉，首帧不算变化。
     Effect::new(move |prev: Option<Option<i64>>| {
         let rev = frame.with(|f| f.ready.then_some(f.arena_revision));
         if let (Some(Some(before)), Some(now)) = (prev, rev) {
@@ -2127,7 +2127,7 @@ pub fn ArenaPage() -> impl IntoView {
         />
     };
 
-    // 右栏三块只在拉取过之后出场（TS renderArena 由 isArenaLoaded 门控）
+    // 右栏三块只在列表已加载后显示。
     let season = move || {
         if !st.loaded.get() {
             return None;
@@ -2261,7 +2261,7 @@ mod tests {
         assert!(MOUNTED.get().is_none());
     }
 
-    /// 取词句柄：只给出用例要看值的键，其余回显键名（同 TS 用例的 I18N / KEYS 代理）；胜率 / 样本两个模板恒给。
+    /// 只给测试需要的取词值，其余回显键名；胜率和样本模板恒给。
     fn tr_with(pairs: &[(&str, &str)]) -> Tr {
         let mut all = vec![("cloud.wr", "{n}%"), ("meta.sampleN", "样本 {n}")];
         all.extend_from_slice(pairs);
@@ -2287,7 +2287,7 @@ mod tests {
         serde_json::from_value(v).expect("契约样例")
     }
 
-    /// 同 TS 用例的 OFFER_CARD（宿主色阶 56.4 → `wr-high`）。
+    /// 候选样例，宿主色阶为 wr-high。
     fn offer_card() -> ArenaOfferCard {
         from_wire(json!({
             "cardId": "EX1_001", "name": "寒冰箭", "cost": 2, "wr": 56.4, "wrKind": "deck",
@@ -2296,7 +2296,7 @@ mod tests {
         }))
     }
 
-    /// 同 TS 用例的 REF_CARD（宿主色阶 54 → `wr-mid`）。
+    /// 参考卡样例，宿主色阶为 wr-mid。
     fn ref_card() -> ArenaRefCard {
         from_wire(json!({
             "cardId": "EX1_002", "name": "火球术", "cost": 4.0, "klass": "MAGE", "wr": 54.0,
@@ -2332,7 +2332,7 @@ mod tests {
         assert_eq!(compact_count(f64::NAN), "");
     }
 
-    /// rendererArena「候选行：样本量作为胜率的尾注上行内，协同以 chip 跟在卡名后（U9）」。
+    /// 候选样本量随胜率显示，协同 chip 跟在卡名后。
     #[test]
     fn offer_row_puts_sample_tail_and_synergy_chip_inline() {
         let tr = tr_with(&[]);
@@ -2387,7 +2387,7 @@ mod tests {
             .contains(&("arena.scoreLabel".to_owned(), "55.3".to_owned())));
     }
 
-    /// rendererArena「传说组父卡：整组分以 chip 跟在卡名后……（F1-06 a）」。
+    /// 传说组父卡在卡名后显示整组分 chip。
     #[test]
     fn package_parent_gets_group_chip_and_kv() {
         let tr = tr_with(&[]);
@@ -2459,7 +2459,7 @@ mod tests {
         );
     }
 
-    /// rendererArena「参考榜：样本 / 选取率 / 提供样本改为带标签的行内 mini stat（U9）」。
+    /// 参考榜样本、选取率、提供样本使用带标签的 mini stat。
     #[test]
     fn ref_row_uses_two_line_form_with_labeled_stats() {
         let tr = tr_with(&[]);
@@ -2484,7 +2484,7 @@ mod tests {
             .contains(&("arena.sampleLabel".to_owned(), "2400".to_owned())));
     }
 
-    /// rendererArena「历史轮次每一抓：tooltip 的样本行读宿主产出的 n（C2-07）」+ IR2-E-32（只写评分数字）。
+    /// 历史逐抓样本取宿主 n，行内评分只写数字。
     #[test]
     fn pick_row_writes_score_number_and_sample_kv() {
         let tr = tr_with(&[]);
@@ -2529,7 +2529,7 @@ mod tests {
         assert_eq!(bare.tip_title, None);
     }
 
-    /// rendererArena「重抽参考：……最低的几张挂『可考虑替换』徽章（F1-06 b）」。
+    /// 重抽参考中被宿主标记的行显示可考虑替换徽章。
     #[test]
     fn redraft_rows_badge_replacements_and_mark_no_score() {
         let tr = tr_with(&[]);
@@ -2596,7 +2596,7 @@ mod tests {
         assert!(no_data.stats.is_empty(), "没有分数不出评分格");
     }
 
-    /// r7UiBArena「IR2-G-24：模式未定显示『自动（首局后确定）』」：占位项先插入、预选且禁用。
+    /// 模式未定占位项先插入、预选且禁用。
     #[test]
     fn mode_options_put_auto_placeholder_first() {
         let tr = tr_with(&[]);
@@ -2639,7 +2639,7 @@ mod tests {
         );
     }
 
-    /// r7UiBArena「IR2-E-39」+ IR-H2-09：参考榜空态按原因分，顺序即优先级。
+    /// 参考榜空态按明确优先级选择原因。
     #[test]
     fn ref_empty_reason_follows_priority() {
         let pending = run(json!({ "mode": "normal" }));
@@ -2663,7 +2663,7 @@ mod tests {
         );
     }
 
-    /// r7UiBArena「IR2-E-39（r8）」：「拉取中」只在 AutoMode / Loading 两支，云统计关 / 降级 / 有表（含空表）都不算。
+    /// 只有 AutoMode / Loading 计时；云统计关闭、降级或已有表均不计时。
     #[test]
     fn ref_loading_is_exactly_the_two_pending_branches() {
         let pending = run(json!({ "mode": "normal" }));
@@ -2683,7 +2683,7 @@ mod tests {
         assert!(!ref_loading(&frame(true, false), &empty_table));
     }
 
-    /// r7UiBArena「IR2-E-39（r8）」同序：0 / 19 s 不给、21 s 给；点「重试」从头计时；拿到过表后不沿用旧起点。
+    /// 0 / 19 s 不超时、21 s 超时；重试或拿到表后清掉旧起点。
     #[test]
     fn ref_retry_appears_after_twenty_seconds_and_restarts_on_click() {
         let mut clock = RefRetryClock::default();
@@ -2815,7 +2815,7 @@ mod tests {
         }))
     }
 
-    /// rendererArena「IR2-I-08：并入牌库类只写一行出处说明、不重复列卡，其余备牌区按主人分组」。
+    /// 已并入牌库的备牌只写出处，不重复列卡；其余按主人分组。
     #[test]
     fn sideboards_group_separate_owners_and_note_merged_copies() {
         let tr = tr_with(&[("arena.sideboard", "备牌区 · {owner}")]);
@@ -2841,7 +2841,7 @@ mod tests {
         assert_eq!(notes, vec!["贝阿特丽克丝：小随从 ×10".to_owned()]);
     }
 
-    /// rendererArena「赛季摘要按普通 / 地下分列（B3-14 / D-15）」。
+    /// 赛季摘要按普通与地下模式分列。
     #[test]
     fn season_splits_by_mode_with_perfect_label_on_normal() {
         let tr = tr_with(&[]);

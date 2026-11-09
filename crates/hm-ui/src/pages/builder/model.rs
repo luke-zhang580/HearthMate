@@ -1,12 +1,12 @@
 //! 组卡器的页内底账与纯函数（原生 `cargo test` 可跑，不碰 JS）。
 //!
-//! TS `appBuilder.ts` 的模块级状态（`builderCards` / `builderDraftRev` / `builderCodeRev` /
-//! `builderMsgFromSearch` / `builderSearchSeq` / `builderResultsLangKey`）与下拉 / 输入框的当前值，
-//! 在这里收成一份 [`BuilderMemory`]；TS 里散在各事件回调里的「改草稿 → 写提示 → 作废卡组码」序列
+//! 草稿、版本号、搜索来源与查询序号、结果语言及控件值
+//! 统一保存在 BuilderMemory，
+//! 改草稿、写提示和作废卡组码的操作
 //! 收成它的方法，页面（`builder.rs`）只负责发 IPC、刷新信号、碰 DOM。
 //!
 //! **规则一律调 `hm_contract::deck_rules`**（加牌 / 减牌 / 份数上限 / 规则检查 / 编码拦截 / 载入建行与
-//! 排序 / 起查门槛 / 标准过期判定 / 曲线），这里只做 TS 里本来就在 `appBuilder.ts` 的提示选择与状态迁移。
+//! 排序、起查门槛、标准过期判定与曲线），这里只负责提示选择与状态迁移。
 
 use std::cmp::Ordering;
 use std::sync::Arc;
@@ -28,7 +28,7 @@ use crate::pages::to_fixed;
 
 /* ───────────────────────── `#builder-msg` 三态 ───────────────────────── */
 
-/// `#builder-msg` 的色档（TS `setBuilderMsg` 的 `'ok' | 'err' | 'warn' | ''`）。
+/// builder-msg 的成功、失败、警告与普通色档。
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
 pub(super) enum Tone {
     /// 无状态类（`form-msg`），不带图标
@@ -40,7 +40,7 @@ pub(super) enum Tone {
 }
 
 impl Tone {
-    /// `msg.className`（§4.1：成功与失败永远不能长得一样）。
+    /// 提示 class，区分成功与失败。
     pub(super) fn class(self) -> &'static str {
         match self {
             Self::Neutral => "form-msg",
@@ -78,12 +78,12 @@ pub(super) enum Results {
     Idle,
     /// 请求在途：3 条骨架行 + `aria-busy="true"`
     Loading,
-    /// 结果行（已滤掉没有 dbfId 的行，同 TS `if (!c.dbfId) continue`）
+    /// 已滤除没有 dbfId 的结果行。
     Rows(Arc<Vec<DraftCard>>),
 }
 
 impl Results {
-    /// 结果区有没有子节点（TS `results.childElementCount`，首查只在空着时跑）。
+    /// 结果区是否已有子节点；首次查询只在空区启动。
     pub(super) fn has_children(&self) -> bool {
         match self {
             Self::Idle => false,
@@ -93,9 +93,9 @@ impl Results {
     }
 }
 
-/* ───────────────────────── IPC 入参（形状同 TS `IPC_ARG_NAMES`） ───────────────────────── */
+/* ───────────────────────── IPC 入参 ───────────────────────── */
 
-/// `search-cards` 的查询对象（TS `searchCards({ query, cardClass, rarity, type, cost, format })`，键序相同）。
+/// search-cards 查询对象，按声明顺序序列化查询与筛选键。
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub(super) struct SearchQuery {
     pub(super) sideboard_owner: Option<i64>,
@@ -199,7 +199,7 @@ pub(super) struct ModuleCatalog {
     seq: u64,
 }
 
-/// 组卡器的全部页内状态（TS 的模块级变量 + 各控件的当前值）。页面切走再切回照旧——与 TS 的 DOM 常驻同寿命。
+/// 全部页内状态，切走再切回保留。
 #[derive(Debug)]
 pub(super) struct BuilderMemory {
     /// 草稿（行序：加牌追加到末尾，载入卡组码时按「费用 → 卡名」排）
@@ -219,7 +219,7 @@ pub(super) struct BuilderMemory {
     loaded_hero: String,
     loaded_format: i64,
     pub(super) read_only: bool,
-    /// 现成卡组码对应的草稿版本（TS `builderCodeRev`，`-1` 记作 `None`）
+    /// 已编码卡组码对应的草稿版本，None 表示没有可复用版本。
     pub(super) code_rev: Option<u64>,
     /// `#builder-code` 的值
     pub(super) code: String,
@@ -237,7 +237,7 @@ pub(super) struct BuilderMemory {
     pub(super) primed: bool,
     /// `#builder-hero`（首次挂载前为空串）
     pub(super) hero: String,
-    /// `#builder-format`（TS `Number(value) || 2`）
+    /// builder-format 使用 Number(value) || 2 的数值转换语义。
     pub(super) format: i64,
     /// `#builder-type`
     pub(super) card_type: String,
@@ -428,18 +428,18 @@ impl BuilderMemory {
 
     /* ── 提示条 ── */
 
-    /// TS `setBuilderMsg(text, tone, fromSearch)`：空文案时「来自搜索」一并清掉。
+    /// 写提示；文案为空时同时清除搜索来源标记。
     pub(super) fn set_msg(&mut self, text: String, tone: Tone, from_search: bool) {
         self.msg_from_search = from_search && !text.is_empty();
         self.msg = Msg { text, tone };
     }
 
-    /// TS `setBuilderMsg('')`。
+    /// 清空提示及其来源标记。
     pub(super) fn clear_msg(&mut self) {
         self.set_msg(String::new(), Tone::Neutral, false);
     }
 
-    /// TS `clearSearchMsg`：只清搜索自己写的提示（草稿类提示不归搜索管）。
+    /// 只清搜索自己写的提示，保留草稿类提示。
     pub(super) fn clear_search_msg(&mut self) {
         if self.msg_from_search {
             self.clear_msg();
@@ -448,7 +448,7 @@ impl BuilderMemory {
 
     /* ── 草稿 ── */
 
-    /// TS `invalidateBuilderCode`：草稿版本加一，`#builder-code` 清空。
+    /// 增加草稿版本并清空已编码卡组码。
     pub(super) fn invalidate_code(&mut self) {
         self.draft_rev = self.draft_rev.wrapping_add(1);
         self.code.clear();
@@ -712,7 +712,7 @@ impl BuilderMemory {
         true
     }
 
-    /// TS `applyBuilderStatus`：只在职业冲突时写一条 warn。
+    /// 仅职业冲突时写警告提示。
     pub(super) fn apply_status(&mut self, i18n: &I18n) {
         if let Some(key) = self.editing_problem() {
             self.set_msg(i18n.text(key), Tone::Warn, false);
@@ -723,7 +723,7 @@ impl BuilderMemory {
         }
     }
 
-    /// 点搜索结果行（TS 结果行 click）：拒绝时写 err 提示、草稿不动；加上时作废卡组码、清提示、查职业冲突。
+    /// 点击搜索行：拒绝时写错误且不改草稿；添加后作废卡组码、清提示并检查职业冲突。
     pub(super) fn add_card(&mut self, card: &DraftCard, i18n: &I18n) -> AddVerdict {
         if self.read_only {
             self.apply_status(i18n);
@@ -854,7 +854,7 @@ impl BuilderMemory {
         true
     }
 
-    /// 首查要不要跑（TS `primeBuilderSearch` 的 `!results.childElementCount`）。
+    /// 结果区没有子节点时才触发首次查询。
     pub(super) fn prime_needed(&self) -> bool {
         !self.results.has_children()
     }
@@ -997,7 +997,7 @@ impl BuilderMemory {
         Some(problems)
     }
 
-    /// `hero-dbf-for-class` 拿不到英雄时的提示（TS `heroDbfForBuilder` 的错误码）。
+    /// hero-dbf-for-class 没有可用英雄时的提示。
     pub(super) fn hero_failed(&mut self, error: &str, i18n: &I18n) {
         const NO_CLASS: &str = IpcErrorCode::NoClass.as_str();
         const CARDS_UNAVAILABLE: &str = IpcErrorCode::CardsUnavailable.as_str();
@@ -1034,7 +1034,7 @@ impl BuilderMemory {
         self.set_msg(i18n.text("builder.encodeFail"), Tone::Err, false);
     }
 
-    /// 复制时可直接用的现成码：只在它对应的正是当前草稿时（TS `builderCodeRev === builderDraftRev`）。
+    /// 只复用版本与当前草稿一致的已编码卡组码。
     pub(super) fn reusable_code(&self) -> Option<String> {
         (self.code_rev == Some(self.draft_rev) && !self.code.is_empty()).then(|| self.code.clone())
     }
@@ -1113,7 +1113,7 @@ pub(super) fn lang_key(state: Option<&MainState>) -> String {
     }
 }
 
-/// 职业下拉的初值（TS `fillSelect(sel, BUILDER_CLASSES, sel.value || myClass)`）：当前对局职业是组卡器职业就
+/// 职业下拉初值：当前对局职业在组卡器白名单内时使用，
 /// 选它，否则落到第一项（`<select>` 没有匹配项时选中首项）。
 pub(super) fn default_hero(my_class: Option<&str>) -> String {
     my_class
@@ -1122,7 +1122,7 @@ pub(super) fn default_hero(my_class: Option<&str>) -> String {
         .to_owned()
 }
 
-/// 格式下拉的值 → 格式（TS `Number(value) || 2`）。
+/// 格式下拉转换保留 Number(value) || 2 的数值与假值规则。
 pub(super) fn parse_format(value: &str) -> i64 {
     value
         .trim()
@@ -1148,10 +1148,10 @@ pub(super) fn ring_full(n: i64, cap: i64) -> bool {
     cap > 0 && n >= cap
 }
 
-/// 稀有度白名单（TS `cardRow.ts` 的 `RARITY_CLASS`，大小写敏感）。
+/// 稀有度白名单，区分大小写。
 const RARITIES: [&str; 5] = ["FREE", "COMMON", "RARE", "EPIC", "LEGENDARY"];
 
-/// `.gem` 的 class（TS `gem${rarityClass(rarity)}`）：白名单内加 ` r-<小写>`。
+/// gem 类：白名单值追加 r-小写稀有度。
 pub(super) fn gem_class(rarity: Option<&str>) -> String {
     match rarity.filter(|r| RARITIES.contains(r)) {
         Some(r) => format!("gem r-{}", r.to_ascii_lowercase()),
@@ -1159,12 +1159,12 @@ pub(super) fn gem_class(rarity: Option<&str>) -> String {
     }
 }
 
-/// 草稿行 `.name` 的文本（TS `builderRowBody(row, cost, name, '×N')`：卡名与份数之间一个空格）。
+/// 草稿行名称：卡名与 ×份数之间保留一个空格。
 pub(super) fn draft_row_text(name: &str, count: i64) -> String {
     format!("{name} ×{count}")
 }
 
-/// 「存入卡组库」的卡组名（TS `tEnum('class', klass) || t('builder.title')`）。
+/// 存入卡组库的名称：优先职业译名，缺失时用组卡器标题。
 pub(super) fn save_name(i18n: &I18n, hero: &str) -> String {
     let name = i18n.enum_text("class", Some(hero), "");
     if name.is_empty() {
@@ -1182,7 +1182,7 @@ mod tests {
 
     use super::*;
 
-    /// 只给出用例要看值的几个键，其余回显键名（同 TS 用例的 I18N 代理：值直接用键名）。
+    /// 仅提供测试需要的译文，其余回显键名。
     fn i18n(pairs: &[(&str, &str)]) -> I18n {
         crate::test_support::i18n_with("zh-CN", pairs)
     }
@@ -1205,7 +1205,7 @@ mod tests {
         }
     }
 
-    /// TS 用例的 `CARDS`：雪崩 3 费 ×2、寒冰箭 1 费 ×1（普通）。
+    /// 卡牌样例：雪崩 3 费两张、寒冰箭 1 费一张。
     fn cards() -> Vec<DecodedDeckCard> {
         vec![
             decoded(2, 2, "EX1_002", "雪崩", 3),
@@ -1274,7 +1274,7 @@ mod tests {
         }
     }
 
-    /// rendererBuilder.test.ts「载入卡组码：草稿按费用排序，职业与格式跟着卡组码走」
+    /// 载入卡组码后按费用排序，并采用编码中的职业与格式。
     #[test]
     fn load_sorts_by_cost_and_follows_hero_and_format() {
         let tr = i18n(&[]);
@@ -1312,7 +1312,7 @@ mod tests {
         assert_eq!(mem.msg.tone, Tone::Ok);
     }
 
-    /// rendererBuilder.test.ts 的结构部分：同费卡按注入的卡名比较器排（ICU 期望顺序在 hm-core / 真机）
+    /// 同费卡按注入的卡名比较器排序；此处不验证实际 ICU 排序。
     #[test]
     fn load_uses_the_injected_name_order_for_equal_cost() {
         let tr = i18n(&[]);
@@ -1326,7 +1326,7 @@ mod tests {
         assert_eq!(names(&mem), ["c ×1", "b ×1", "a ×1"], "反序比较器 → 反序");
     }
 
-    /// rendererBuilder.test.ts「载入卡组码：卡库没明细时按 dbfId 降级建行，而不是整个拒绝」
+    /// 卡库没有明细时按 dbfId 降级建行，不拒绝整个草稿。
     #[test]
     fn load_falls_back_to_dbf_rows() {
         let tr = i18n(&[]);
@@ -1439,7 +1439,7 @@ mod tests {
         }
     }
 
-    /// rendererBuilder.test.ts「载入卡组码：空输入与解码失败都给错误提示，且不动既有草稿」
+    /// 空输入或解码失败时给出错误，并保留既有草稿。
     #[test]
     fn load_empty_input_and_decode_failure_keep_the_draft() {
         let tr = i18n(&[]);
@@ -1502,7 +1502,7 @@ mod tests {
         assert!(mem.read_only);
     }
 
-    /// rendererBuilder.test.ts「组卡器搜索：在途出骨架 + aria-busy；新回包先清掉上一次的「无结果 / 已截断」；
+    /// 搜索在途显示骨架并标 busy，新回包清掉上一轮无结果或截断提示；
     /// 乱序旧回包作废」的状态部分
     #[test]
     fn search_lifecycle_messages_and_stale_replies() {
@@ -1574,7 +1574,7 @@ mod tests {
         assert!(mem.msg_from_search);
     }
 
-    /// rendererBuilder.test.ts「组卡器搜索：草稿类提示（如载入结果）不归搜索管，有结果的搜索回包不清它」
+    /// 有结果的搜索回包不清除载入结果等草稿提示。
     #[test]
     fn draft_messages_survive_searches() {
         let tr = i18n(&[]);
@@ -1663,7 +1663,7 @@ mod tests {
         assert!(mem.refresh_needed("zh-CN|enUS"), "卡库语言变了");
     }
 
-    /// 结果行点击：份数上限 / 40 张硬上限给 err 提示、草稿不动；职业冲突 warn（rendererShared.test.ts 的流程版）
+    /// 份数或总张数超限时不改草稿并报错；职业冲突显示警告。
     #[test]
     fn add_card_messages_and_class_conflict() {
         let tr = i18n(&[("builder.full", "卡组已满（{cap} 张）")]);
@@ -1702,7 +1702,7 @@ mod tests {
         assert_eq!(draft_curve(&full.draft)[1], 40, "曲线按份数计");
     }
 
-    /// rendererBuilder.test.ts「D1-07」的数据部分：减一张、减到 0 删行；清空草稿
+    /// 减少份数，减到零时删行；清空时移除整个草稿。
     #[test]
     fn remove_and_clear_follow_the_builder_flow() {
         let tr = i18n(&[]);
@@ -1896,7 +1896,7 @@ mod tests {
         assert_eq!(Tone::Err.icon(), Some("i-err-f"));
     }
 
-    /// IPC 入参形状（与 TS `ipcArgs` 打包结果逐键相同）
+    /// IPC 入参逐键检查形状与内容。
     #[test]
     fn ipc_args_match_ts_shapes() {
         let encode = EncodePayload {
