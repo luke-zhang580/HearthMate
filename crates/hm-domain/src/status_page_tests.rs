@@ -13,7 +13,7 @@ fn host_err(kind: ErrKind, detail: &str) -> HostErrorVM {
     }
 }
 
-/// 一切正常的底（照 `src/test/fixtures/entry.ts` 的 `baseState`）：找到炉石与日志目录、炉石在跑、卡库就绪、
+/// 健康场景底：找到炉石与日志目录、炉石在跑、卡库就绪、
 /// 云统计已拉到、侧车已附加、无边框窗口已跟随；悬浮层 / 云统计 / 内存读取开着、引导已完成、会话开着。
 struct Fx {
     hs: HsVM,
@@ -191,7 +191,7 @@ fn page_rows_and_health_agree() {
     );
 }
 
-/// rendererStatusRows「云端数据：stale 回落且未抓到新鲜数据时说『离线缓存』，不拿 updatedAt 冒充『更新于』」。
+/// 云端数据：stale 回落且未抓到新鲜数据时说『离线缓存』，不拿 updatedAt 冒充『更新于』。
 #[test]
 fn cloud_stale_without_fresh_fetch_says_offline_cache() {
     let mut fx = Fx::healthy();
@@ -206,7 +206,7 @@ fn cloud_stale_without_fresh_fetch_says_offline_cache() {
     assert_eq!(row.tone, StatusTone::Warn);
 }
 
-/// rendererStatusRows「云端数据：抓到新鲜数据后回到『更新于 …』，时间取数据源自报值」。
+/// 云端数据：抓到新鲜数据后回到『更新于 …』，时间取数据源自报值。
 #[test]
 fn cloud_fresh_fetch_uses_source_updated_at() {
     let mut fx = Fx::healthy();
@@ -218,7 +218,7 @@ fn cloud_fresh_fetch_uses_source_updated_at() {
     assert_eq!(row.tone, StatusTone::Ok);
 }
 
-/// rendererStatusRows「云端数据：降级优先于其它三档（按 info），全无时间戳时是『拉取中』」；关闭整行收起。
+/// 云端数据：降级优先于其它三档（按 info），全无时间戳时是『拉取中』；关闭整行收起。
 #[test]
 fn cloud_degraded_first_then_pending() {
     let mut fx = Fx::healthy();
@@ -237,7 +237,7 @@ fn cloud_degraded_first_then_pending() {
     assert!(fx.row("st-cloud").is_none());
 }
 
-/// rendererStatusRows「原型库：过期才露出该行，文案带标注补丁号」+「补丁号缺失也要露出警告，只是不写补丁号」。
+/// 原型库：过期才露出该行，文案带标注补丁号；补丁号缺失也要露出警告，只是不写补丁号。
 #[test]
 fn archetypes_row_only_when_stale_with_or_without_patch() {
     let mut fx = Fx::healthy();
@@ -260,7 +260,7 @@ fn archetypes_row_only_when_stale_with_or_without_patch() {
     }
 }
 
-/// rendererStatusRows「追踪线程（AR-05）：重启过才露出『已重启 N 次』」；动作是导出诊断包。
+/// 追踪线程：重启过才露出『已重启 N 次』；动作是导出诊断包。
 #[test]
 fn loop_restarts_row() {
     let mut fx = Fx::healthy();
@@ -283,7 +283,7 @@ fn loop_restarts_row() {
     assert!(fx.row("st-loops").is_none());
 }
 
-/// rendererStatusRows「网络行：离线快照模式按 warn 露出并带去设置；正常时收起」。
+/// 网络行：离线快照模式按 warn 露出并带去设置；正常时收起。
 #[test]
 fn net_row_slow_only_goes_to_proxy_settings() {
     let mut fx = Fx::healthy();
@@ -318,7 +318,7 @@ fn net_row_slow_only_goes_to_proxy_settings() {
     assert!(fx.row("st-net").is_none(), "slow 为假且无其它失败时收起");
 }
 
-/// rendererStatusRows「国服官网卡库不可用如实露出原因、按 warn 计；与离线快照模式同时成立时两句都写」；
+/// 国服官网卡库不可用如实露出原因、按 warn 计；与离线快照模式同时成立时两句都写；
 /// 只有国服兜底不可用时去兜底开关。
 #[test]
 fn net_row_cn_fallback_and_slow() {
@@ -353,7 +353,7 @@ fn net_row_cn_fallback_and_slow() {
     assert_eq!(row.actions[0].anchor.as_deref(), Some("set-proxy-mode"));
 }
 
-/// rendererStatusRows「IR2-E-35 残留（r8）：国服兜底失败的宿主英文原文不进网络行正文（换短因），原文进悬停」：
+/// 国服兜底失败的宿主英文原文不进网络行正文（换短因），原文进悬停：
 /// 短因按源头的类别取；判不出（`other`）时才按国服兜底的说法认（熔断暂停）。
 #[test]
 fn net_row_cn_fallback_english_becomes_short_reason() {
@@ -383,8 +383,8 @@ fn net_row_cn_fallback_english_becomes_short_reason() {
     );
 }
 
-/// rendererStatusRows「IR2-G-02：衍生关系 / 云统计 / 更新检查联网失败合并进『网络』一行按 warn 计，宿主原文只进悬停」；
-/// statusR5Dom「IR-H-07：衍生关系刷新失败并进网络一行带『重试』，结论条按 warn 且不复述英文系统串」。
+/// 衍生关系 / 云统计 / 更新检查联网失败合并进『网络』一行按 warn 计，宿主原文只进悬停；
+/// 衍生关系刷新失败并进网络一行带『重试』，结论条按 warn 且不复述英文系统串。
 #[test]
 fn net_row_merges_enhancement_failures() {
     let mut fx = Fx::healthy();
@@ -425,7 +425,7 @@ fn net_row_merges_enhancement_failures() {
     );
 }
 
-/// rendererStatusRows「IR2-E-09：『从备份恢复』延期 / 丢弃按 warn、失败按 err 常驻『数据』组（带打开备份目录），成功不占行」；
+/// 『从备份恢复』延期 / 丢弃按 warn、失败按 err 常驻『数据』组（带打开备份目录），成功不占行；
 /// 行上的原因按源头的类别取短因，系统原文进悬停；丢弃的说明（`other`）照写。
 #[test]
 fn restore_row_tiers() {
@@ -490,7 +490,7 @@ const NEXT_AT: i64 = 1_790_253_000_000;
 /// `ready_db` 落后于游戏 build 101 时的「游戏 / 卡库」两段。
 const BUILDS: &str = "builds=cards.buildGame|n=101 / cards.buildCards|n=100";
 
-/// rendererCardsStatus「落后于游戏：等待数据源是 info、连不上是 warn，都给下次时刻与立即刷新」。
+/// 落后于游戏：等待数据源是 info、连不上是 warn，都给下次时刻与立即刷新。
 #[test]
 fn cards_behind_game_tiers() {
     let waiting = CardsDbVM {
@@ -539,7 +539,7 @@ fn cards_behind_game_tiers() {
     );
 }
 
-/// rendererCardsStatus「上次更新失败：ready 下也把原因上屏，warn + 立即刷新」；带计数的 readyWithError 走复数。
+/// 上次更新失败：ready 下也把原因上屏，warn + 立即刷新；带计数的 readyWithError 走复数。
 #[test]
 fn cards_ready_with_failure_reason() {
     let behind = CardsDbVM {
@@ -630,7 +630,7 @@ fn cards_row_actions_tip_and_download_progress() {
     assert_eq!(fx.text("st-cards"), "cards.downloading");
 }
 
-/// statusR5Dom「拍板 D2-30 #7 + IR2-E-27：错误态复用第一条 err 行的修复动作，登记了设置行的才带『去设置』」。
+/// 错误态复用第一条 err 行的修复动作，登记了设置行的才带『去设置』。
 #[test]
 fn hero_reuses_row_fixes_and_adds_go_settings_only_when_registered() {
     // 独占全屏：该行没有自带动作、也没有可改的设置项 → 不补「去设置」
@@ -679,7 +679,7 @@ fn hero_reuses_row_fixes_and_adds_go_settings_only_when_registered() {
     );
 }
 
-/// statusR5Dom「IR-E-12：关掉『今日会话』写『已关闭』而不是『还没有对局记录』」。
+/// 关掉『今日会话』写『已关闭』而不是『还没有对局记录』。
 #[test]
 fn session_off_says_off() {
     let mut fx = Fx::healthy();
@@ -693,7 +693,7 @@ fn session_off_says_off() {
     assert_eq!(render(&fx.page().session.sub), "matches.empty.none");
 }
 
-/// statusR5Dom「IR-E-12：本地玩家未识别时结论条落 warn 并复述该行，侧栏胶囊不再『运行正常』」。
+/// 本地玩家未识别时结论条落 warn 并复述该行，侧栏胶囊不再『运行正常』。
 #[test]
 fn local_unresolved_hero_is_warn_and_restates_the_row() {
     let mut fx = Fx::healthy();
@@ -720,7 +720,7 @@ fn local_unresolved_hero_is_warn_and_restates_the_row() {
     );
 }
 
-/// statusR5Dom「IR-H2-07：侧车行场景 / 窗口模式按 i18n 显示，偏移可疑不重复『已附加』，告警排在段位分之前」。
+/// 侧车行场景 / 窗口模式按 i18n 显示，偏移可疑不重复『已附加』，告警排在段位分之前。
 #[test]
 fn memory_reader_row_orders_warnings_before_rating_and_tips_the_scene() {
     let mut fx = Fx::healthy();
@@ -841,7 +841,7 @@ fn memory_reader_rank_detail_is_localized() {
     );
 }
 
-/// statusR5Dom「IR-H2-08：手填目录被拒时状态行 / 结论条说出原因并给『重新选择』」。
+/// 手填目录被拒时状态行 / 结论条说出原因并给『重新选择』。
 #[test]
 fn rejected_hs_path_says_reason_and_offers_repick() {
     let mut fx = Fx::healthy();
@@ -866,7 +866,7 @@ fn rejected_hs_path_says_reason_and_offers_repick() {
         format!("status.hero.errRow|row=status.hsPath,reason={want}")
     );
     assert_ne!(vm.health.pill.key, "status.health.err");
-    // 「重新选择」没有锚点：结论条照 TS 补一颗去安装目录行的「去设置」
+    // 「重新选择」没有锚点：结论条补一颗去安装目录行的「去设置」
     assert_eq!(
         labels(&page.hero.fixes),
         vec![
@@ -880,7 +880,7 @@ fn rejected_hs_path_says_reason_and_offers_repick() {
     );
 }
 
-/// 真机验收 H-1：手填目录被拒、自动探测另找到了炉石——行上照写回落目录，但改 warn、说出被拒原因与
+/// 手填目录被拒、自动探测另找到了炉石——行上照写回落目录，但改 warn、说出被拒原因与
 /// 「已改用自动探测」，给「重新选择」；结论条按待处理复述这一行（不是 err，不挂修复按钮）。改回自动探测后恢复绿勾。
 #[test]
 fn rejected_hs_path_with_auto_detect_fallback_warns() {
@@ -1043,7 +1043,7 @@ fn autolaunch_row_reason_follows_the_kind() {
     assert!(row.tip_raw.is_none(), "原文为空不出悬停");
 }
 
-/// statusHostIssuesDom「IR-E-05 + IR2-G-21：侧车行不上屏裸场景号；内存场景与日志场景不一致时按译名进悬停」。
+/// 侧车行不上屏裸场景号；内存场景与日志场景不一致时按译名进悬停。
 #[test]
 fn memory_scene_goes_to_tip_only_when_it_differs() {
     let mut fx = Fx::healthy();
@@ -1084,7 +1084,7 @@ fn memory_scene_goes_to_tip_only_when_it_differs() {
     assert!(fx.row("st-scene").is_none());
 }
 
-/// statusHostIssuesDom「IR-E-05：日志摄入按结构化问题逐条本地化」：各条以 `list.sepClause` 连接，诊断串进悬停。
+/// 日志摄入按结构化问题逐条本地化：各条以 `list.sepClause` 连接，诊断串进悬停。
 #[test]
 fn ingest_issues_are_localized_one_by_one() {
     let mut fx = Fx::healthy();
@@ -1148,7 +1148,7 @@ fn truncated_mid_game_is_stated_with_the_game_count() {
     );
 }
 
-/// statusHostIssuesDom「IR-E-08：状态页报全部失败并深链到第一个失败的行」+「IR2-J-12：本应用内重复的另说」。
+/// 状态页报全部失败并深链到第一个失败的行；本应用内重复的另说。
 #[test]
 fn hotkey_row_lists_all_failures_and_links_the_first() {
     let mut fx = Fx::healthy();
@@ -1213,7 +1213,7 @@ fn metric_values(s: &StatusSessionVM) -> Vec<Option<String>> {
     s.metrics.iter().map(|m| m.value.clone()).collect()
 }
 
-/// rendererSessionStrip「D2-09：首格只写 W-L 大数，副行『n games today』，战棋四项不再拼进首格」。
+/// 首格只写 W-L 大数，副行『n games today』，战棋四项不再拼进首格。
 #[test]
 fn session_strip_wl_sub_and_bg_metrics() {
     let s = SessionRecapVM {
@@ -1256,7 +1256,7 @@ fn session_strip_wl_sub_and_bg_metrics() {
     );
 }
 
-/// rendererSessionStrip「IR-H2-04：当天只打了战棋——首格 W-L 走空态，副行写『今日战棋 n 局』，三格照常」；
+/// 当天只打了战棋——首格 W-L 走空态，副行写『今日战棋 n 局』，三格照常；
 /// 只打 Duo 时看 Duo 桶；一局没打仍是 0-0。
 #[test]
 fn session_strip_bg_only_and_duo_bucket() {
@@ -1483,7 +1483,7 @@ fn user_err_toast_swaps_only_the_generic_fallback() {
     }
 }
 
-/// `ui/errText.ts` 的 `cnFallbackErrText`。
+/// 国服兜底错误短因的各分支。
 #[test]
 fn cn_fallback_err_variants() {
     let r = |raw: &str| render(&cn_fallback_err(raw));
@@ -1508,7 +1508,7 @@ fn cn_fallback_err_variants() {
     assert_eq!(r("国服接口说了中文"), "国服接口说了中文");
 }
 
-/// `storeIssueText` 的分支：损坏无备份 / 元素级损坏 / 归档读失败 / 非 UTF-8 / 不是合法 JSON / 配置文件读不了 /
+/// 存储问题短因的分支：损坏无备份 / 元素级损坏 / 归档读失败 / 非 UTF-8 / 不是合法 JSON / 配置文件读不了 /
 /// 恢复失败；存档行 err，数据类问题挂「打开备份目录」、配置文件类挂「打开数据目录」，两类都有时两个都挂，原文进悬停。
 #[test]
 fn store_issue_texts() {

@@ -4,9 +4,9 @@ use super::*;
 
 /* ───────────────────────────── 游戏组 ───────────────────────────── */
 
-/// `#st-hspath`：`hs.hsPath ?? hsPathMissingText()`，有值 ok、否则 err + `hsPathAct()`。
+/// 安装路径行：非空路径为 ok；空串保留为空且标 err，None 使用缺失说明，错误时提供路径动作。
 ///
-/// IR-D-07（真机验收 H-1）：手填目录被拒、自动探测另找到了炉石时，行上照写回落到的目录，但改 warn 并说明
+/// 手填目录被拒、自动探测另找到了炉石时，行上照写回落到的目录，但改 warn 并说明
 /// 手填值没生效（被拒原因复述手填路径 +「已改用自动探测到的目录」），给「重新选择」——此前照常绿勾，
 /// 用户看不出设置里那条路径没被采用。
 pub(super) fn hs_path_line(hs: &HsVM, s: &StatusPageSettings) -> Line {
@@ -38,7 +38,7 @@ pub(super) fn hs_path_line(hs: &HsVM, s: &StatusPageSettings) -> Line {
     line
 }
 
-/// `hsPathRejectedCode`：只在确实没找到炉石时算数。
+/// 路径拒绝码仅在没有非空炉石路径时有效。
 pub(super) fn hs_path_rejected_code(hs: &HsVM) -> Option<&str> {
     if text_on(hs.hs_path.as_deref()) {
         return None;
@@ -46,7 +46,7 @@ pub(super) fn hs_path_rejected_code(hs: &HsVM) -> Option<&str> {
     hs.hs_path_rejected.as_deref().filter(|c| !c.is_empty())
 }
 
-/// `hsPathMissingText` + `hsPathRejectedText`：被拒说原因并复述设置里那条路径，否则「未找到」。
+/// 路径被拒时说明原因并复述设置中的路径，否则显示「未找到」。
 pub(crate) fn hs_path_missing_text(hs: &HsVM, s: &StatusPageSettings) -> UiText {
     match hs_path_rejected_code(hs) {
         None => k("status.notFound"),
@@ -90,7 +90,7 @@ pub(super) fn process_line(hs: &HsVM) -> Line {
     }
 }
 
-/// `sceneLabel`：字典里没有 `scene.<raw>` 时回退
+/// 字典里没有 `scene.<raw>` 时回退
 /// 「场景 {raw}」（`scene.unknown`）。
 pub(super) fn scene_label(raw: &str) -> UiText {
     k(&format!("scene.{raw}")).or_missing(UiText::with_vars(

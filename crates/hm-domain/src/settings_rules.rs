@@ -1,8 +1,6 @@
-//! 设置的 schema、规整（sanitize）、脱敏（redact）与默认值（WP-2C W2 / P2-1，
-//! 自 hm-app `src/settings.rs` 下沉）。
+//! 设置的 schema、规整（sanitize）、脱敏（redact）与默认值。
 //!
-//! 落盘、密钥后端与 `SettingsStore`（读写文件、锁）留在 hm-app，调用方直接从本模块引规则。TS → Rust 对照表与
-//! 读盘口径见 hm-app `settings.rs` 的模块文档。
+//! 落盘、密钥后端与 `SettingsStore`（读写文件、锁）由 hm-app 负责；调用方直接引用本模块的规则。
 //!
 //! 本 crate 不依赖 `tracing`：净化时因超限丢弃的 JSON 键由 [`oversized_json_settings`] 列出，由 hm-app 记 `warn!`。
 
@@ -37,7 +35,7 @@ pub const MAX_SETTING_NUM: f64 = 1e9;
 
 /// 支持的语言白名单。lang 参与文件名拼接，必须严格枚举。
 pub const SUPPORTED_LANGS: [&str; 2] = ["zh-CN", "en-US"];
-/// TS `i18n.DEFAULT_LANG`。
+/// 默认语言标签。
 pub const DEFAULT_LANG: &str = "zh-CN";
 
 /// 归一化语言值：白名单内原样返回，其余（含穿越串）回退默认语言。
@@ -73,11 +71,11 @@ pub enum SettingKind {
     Enum,
     Path,
     Json,
-    /// 字符串 id 列表（WP-4C 战棋置顶：cardId / 种族名），见 [`sanitize_setting_id_list`]
+    /// 字符串 id 列表（战棋置顶 cardId / 种族名），见 [`sanitize_setting_id_list`]
     IdList,
 }
 
-/// `set-setting` 白名单：AppSettings 全键 → 校验类别（TS `SETTING_SCHEMA`，顺序照抄）。
+/// `set-setting` 白名单：AppSettings 全键 → 校验类别（按登记顺序）。
 ///
 /// 这张表是唯一登记面：不在表里的键在净化时被丢弃（读盘时也一样，下次落盘不再写出）。
 pub const SETTING_SCHEMA: &[(&str, SettingKind)] = &[
@@ -187,7 +185,7 @@ pub const SETTING_SCHEMA: &[(&str, SettingKind)] = &[
     ("settingsVersion", SettingKind::Version),
     // 国服官网卡库兜底（缺省关）
     ("cnCardsFallback", SettingKind::Bool),
-    // r15 外审 UI2：主窗几何（隐藏键；宿主在关窗 / 退出时记、启动时按工作区夹取复位，`windows::place_main_window`）
+    // 主窗几何（隐藏键；宿主在关窗 / 退出时记、启动时按工作区夹取复位，`windows::place_main_window`）
     ("mainWinBounds", SettingKind::Bounds),
     // 用户 2026-10-11 裁定：备份占用上限（GB，0 = 不限）
     ("backupQuotaGb", SettingKind::Num),
@@ -234,7 +232,7 @@ pub fn setting_enum_values(key: &str) -> Option<&'static [&'static str]> {
         "skinBase" => &["dark", "light", "auto"],
         "skinBgMode" => &["color", "image"],
         "skinBgFit" => &["cover", "contain", "tile"],
-        // TS `fetchSafe.PROXY_MODES`
+        // 代理模式白名单
         "proxyMode" => &["system", "direct", "manual"],
         "skinClassScheme" => &["wow", "frame"],
         "skinSemanticScheme" => &["default", "deuteranopia", "tritanopia", "high-contrast"],
@@ -243,16 +241,16 @@ pub fn setting_enum_values(key: &str) -> Option<&'static [&'static str]> {
     })
 }
 
-/// `kind: 'str'` 里那几个走白名单的键（TS 由 `cloudSlices.parse*` 负责）。
+/// `kind: 'str'` 里那几个走白名单的键。
 ///
-/// hm-app 的设置页元数据（`settings/ui_schema.rs` 取下拉选项值）也用它，下沉后跨 crate 调用，故为 `pub`。
+/// 同 crate 的 `settings_ui_schema::option_values` 也从这里读取下拉选项白名单。
 pub fn str_whitelist(key: &str) -> Option<&'static [&'static str]> {
     Some(match key {
         "constructedRank" => &["legend-diamond", "legend"],
         "constructedTime" => &["last-patch", "past-seven", "past-three"],
         "bgMmrSlice" => &["mmr-100"],
         "bgTimeSlice" => &["last-patch", "past-seven", "past-three"],
-        // 竞技场时间窗与构筑拼写不同（past-3 而非 past-three），见 cloudSlices 的实测说明
+        // 竞技场时间窗与构筑拼写不同：past-3 而非 past-three。
         "arenaTimeSlice" => &[
             "last-patch",
             "current-season",
@@ -477,7 +475,7 @@ fn sanitize_skin_image_path(value: &Value) -> Option<Value> {
 
 /// JSON 文本键：必须可解析且顶层是对象，受体积上限约束。
 ///
-/// 上限按 **UTF-8 字节**计（渲染层 `shared/settingsMeta.ts:snapshotFitsLimit` 同口径）。
+/// 上限按 **UTF-8 字节**计。
 /// 超限只丢这一个键、补丁其余照写；不静默丢弃——本 crate 不依赖 `tracing`，超限键由
 /// [`oversized_json_settings`] 列出，hm-app 的净化外壳据此记一条 `warn!`。
 fn sanitize_setting_json(key: &str, value: &Value) -> Option<Value> {
@@ -514,7 +512,7 @@ pub const MAX_SETTING_ID_LEN: usize = 64;
 /// id 列表的项数上限（战棋置顶：每类最多 64 项）。
 pub const MAX_SETTING_ID_LIST: usize = 64;
 
-/// id 列表（WP-4C 战棋置顶）：只收 `[A-Za-z0-9_]{1,64}` 的字符串，去重保序，最多
+/// id 列表（战棋置顶）：只收 `[A-Za-z0-9_]{1,64}` 的字符串，去重保序，最多
 /// [`MAX_SETTING_ID_LIST`] 项；非法项逐个丢弃。不是数组 → 整键丢弃（回落默认空表）。
 #[must_use]
 pub fn sanitize_setting_id_list(value: &Value) -> Option<Value> {
@@ -552,7 +550,7 @@ pub fn counter_modes_setting_value(value: &Value) -> Option<Value> {
 /// 设置补丁净化的核心。
 ///
 /// `drop_secret_placeholders = true` 即 IPC 路径：额外丢弃等于 [`SECRET_PLACEHOLDER`] 的密钥值
-/// （设置页回显值防覆盖），并拒绝渲染进程改写 `settingsVersion`。
+/// （设置页回显值防覆盖），并拒绝渲染层改写 `settingsVersion`。
 fn sanitize_settings(raw: &Value, drop_secret_placeholders: bool) -> Map<String, Value> {
     let mut out = Map::new();
     let Some(obj) = raw.as_object() else {
@@ -683,7 +681,7 @@ pub fn sanitize_stored_settings(raw: &Value) -> Map<String, Value> {
     sanitize_settings(raw, false)
 }
 
-/// 广播给渲染进程的设置：密钥换成占位符，空密钥保持空串。
+/// 广播给渲染层的设置：密钥换成占位符，空密钥保持空串。
 #[must_use]
 pub fn redact_settings(mut s: Value) -> Value {
     for key in SECRET_KEYS {
@@ -749,7 +747,7 @@ pub fn redact_settings_for_diagnostics(s: Value) -> Value {
 /* ────────────────────── 角色过滤 / 副作用键组 ────────────────────── */
 
 /// 非主窗角色的 `set-setting` 补丁：只保留悬浮层可写键（[`overlay_setting_allowed`]），其余静默丢弃
-/// （TS `restrictSettingsPatchToOverlayKeys`；悬浮层发命令前按同一份白名单先滤，两道构成纵深）。
+/// （悬浮层发命令前按同一份白名单先滤，与宿主入口检查构成纵深）。
 #[must_use]
 pub fn restrict_settings_patch_to_overlay_keys(raw: &Value) -> Value {
     let mut out = Map::new();
@@ -777,7 +775,7 @@ pub fn settings_patch_is_geometry_only(patch: &Map<String, Value>) -> bool {
     })
 }
 
-/// TS `settingsPatchHasAny`。
+/// 补丁是否包含给定键集合中的任意一项。
 #[must_use]
 pub fn settings_patch_has_any(patch: &Map<String, Value>, keys: &[&str]) -> bool {
     keys.iter().any(|k| patch.contains_key(*k))
@@ -792,7 +790,7 @@ pub const SETTINGS_TWITCH_SYNC_KEYS: [&str; 4] = [
     "twitchOauth",
 ];
 pub const SETTINGS_HTTP_OVERLAY_SYNC_KEYS: [&str; 2] = ["httpOverlayEnabled", "httpOverlayPort"];
-/// 托盘两项的耦合（r15 U3）：`trayResident = false` 时托盘不建，`minimizeToTray = true` 会让关窗把
+/// 托盘两项的耦合：`trayResident = false` 时托盘不建，`minimizeToTray = true` 会让关窗把
 /// 主窗藏进一个不存在的托盘——无处可回。这个非法组合**自动纠正、不拒绝**：
 ///
 /// - 补丁里明确把 `minimizeToTray` 设成 true（且没带 `trayResident`）→ 跟着补 `trayResident = true`；
@@ -881,9 +879,9 @@ pub fn stored_settings_version_is_current(raw: &Map<String, Value>) -> bool {
     raw.get("settingsVersion").and_then(Value::as_i64) == Some(CURRENT_SETTINGS_VERSION)
 }
 
-/// `AppSettings::default()`（= TS `defaultSettings('en-US')` 的逐字对应）的 JSON 形态。
+/// `AppSettings::default()` 的 JSON 对象形态。
 ///
-/// `lang` 由调用方按系统 locale 覆盖（TS 侧 `osLocale.startsWith('zh')`）。
+/// `lang` 由调用方按系统 locale 覆盖。
 #[must_use]
 pub fn default_settings_map() -> Map<String, Value> {
     // 给空表会让所有键都成未知键，所以这里宁可失败得响亮
@@ -895,7 +893,7 @@ pub fn default_settings_map() -> Map<String, Value> {
     map
 }
 
-/// 系统 locale → 默认语言（TS `defaultSettings(osLocale)` 的第一行）。
+/// 系统 locale → 默认语言。
 #[must_use]
 pub fn default_lang_for_locale(os_locale: &str) -> &'static str {
     hm_contract::types::Lang::from_tag(os_locale).tag()
@@ -1027,7 +1025,7 @@ mod tests {
         }
     }
 
-    /// 没有合法锚点的像素位置（D-7 之前只存像素、锚点越界 / 未知锚边 / 形状不对、单轴哨兵）整项非法——
+    /// 没有合法锚点的像素位置（仅含像素而没有锚点、锚点越界 / 未知锚边 / 形状不对、单轴哨兵）整项非法——
     /// 读盘时丢掉该键、回落出厂哨兵（落位用缺省），IPC 写入时不落。
     #[test]
     fn pixel_pos_without_a_valid_anchor_falls_back_to_the_sentinel() {
@@ -1231,11 +1229,7 @@ mod tests {
         }
     }
 
-    /// 2026-09-15 裁决 U1：出厂默认必须就是普通模式那套模块开关（`defaultSettings` 与
-    /// `uiModeShowPatch('normal')` 逐键一致）。TS 侧载体随 `archive/electron-ts:src/main/settings.ts` 归档
-    /// （2026-09-22），改由这里锁：`show*` 键在 `NORMAL_MODULE_OFF` 里的默认 false，其余默认 true。
-    ///
-    /// 这里锁：出厂 `uiMode` 是 normal，`show*` 模块开关都是布尔且扫描面非空。
+    /// 出厂 `uiMode` 为 normal；`show*` 模块开关都是布尔值，且扫描集合非空。
     #[test]
     fn defaults_are_normal_ui_mode_with_boolean_show_keys() {
         let defaults = default_settings_map();
@@ -1591,8 +1585,8 @@ mod tests {
         }
     }
 
-    /// r5 两级判据漏掉的三种形态（纯数字密码、`@` 在 `/?#` 之前、只有 / 空用户名），
-    /// 写入剥离、`patch()` 落盘值与诊断包打码同样生效；E1-09 的保留用例不变。
+    /// 凭据的三种边界形态（纯数字密码、`@` 在 `/?#` 之前、只有 / 空用户名），
+    /// 写入剥离、`patch()` 落盘值与诊断包打码同样生效；不含可判定凭据的 URL 原样保留。
     #[test]
     fn url_userinfo_forms_missed_by_the_two_level_rule_are_stripped_and_masked() {
         for (input, stripped, masked) in [
@@ -1623,7 +1617,7 @@ mod tests {
             super::strip_url_userinfo("http://u:pw@host:8080/a@b:1"),
             "http://host:8080/a@b:1"
         );
-        // 保留用例；`bob:1234/x@h`（最后一个 `@` 之后不带端口）与 E1-09 保留用例逐字节同形，判不出
+        // 这些 URL 不含可判定的凭据；`bob:1234/x@h` 的最后一个 `@` 之后不带端口，无法据此判定 userinfo
         for keep in [
             "http://proxy.lan:8080/path?a=b@c",
             "https://host/p@th",

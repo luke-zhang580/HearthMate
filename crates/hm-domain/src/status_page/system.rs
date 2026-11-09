@@ -31,7 +31,7 @@ pub(super) fn hotkey_status_text(failures: &[HotkeyRegisterFailure]) -> UiText {
     UiText::join_key(parts, "list.sepClause")
 }
 
-/// 热键行（`app.ts`，D4 / IR-E-08）：宿主的注册失败清单
+/// 热键行：宿主的注册失败清单
 /// 非空才露出，err +「去设置」深链到第一个失败的那一行。
 pub(super) fn hotkey_line(hs: &HsVM) -> Option<Line> {
     let failures = hs.hotkey_register_failures.as_deref()?;

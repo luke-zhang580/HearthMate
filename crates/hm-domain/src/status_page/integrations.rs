@@ -58,7 +58,7 @@ pub(super) fn cloud_line(input: &StatusInput<'_>) -> Option<Line> {
             UiText::with_vars("status.cloudStats.stale", [("t", local_time(stale))]),
         ));
     }
-    // `cloudStatusClock`：源自报 > 0 优先，否则本地抓取 > 0
+    // 优先使用大于零的源自报时钟，否则使用大于零的本地抓取时钟。
     let clock = hs
         .cloud_stats_updated_at
         .filter(|t| *t > 0)
@@ -100,8 +100,7 @@ pub(super) fn rank_tier_key(tier: RankTier) -> &'static str {
     }
 }
 
-/// 单个段位：`钻石 5` / `传说 #1234`；可读段位口径复用
-/// w2-host-matches 的 [`hm_core::rank::rank_label`]（= TS `rankMedalParts`，WP-2C W3 从 hm-data 下沉）。
+/// 单个段位（钻石 5 / 传说 #1234）的标签由 [`hm_core::rank::rank_label`] 生成。
 pub(super) fn rank_text(medal: &RankMedal) -> Option<UiText> {
     let label = hm_core::rank::rank_label(medal)?;
     match (label.legend, label.tier, label.n) {
@@ -229,7 +228,7 @@ pub(super) fn hs_window_mode(mode: Option<HsWindowMode>) -> Option<(&'static str
     }
 }
 
-/// 跟窗行（`app.ts`，M2 / O4 / IR-H2-07）。
+/// 跟窗状态行。
 pub(super) fn hs_window_line(input: &StatusInput<'_>) -> Option<Line> {
     let f = input.flags;
     let win = input.hs.hs_window.as_ref();

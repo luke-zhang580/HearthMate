@@ -409,7 +409,7 @@ pub const SKIP_UNKNOWN_WINDOW: &str = "不是本应用登记的窗口";
 ///
 /// 只有「浏览器进程退出」（整个 WebView2 环境没了，每扇 webview 各报一次）与「渲染进程退出」
 /// （崩溃 / 被杀 / OOM）需要恢复：渲染进程退出时主窗 reload，悬浮层 / 面板销毁后补建；浏览器进程退出时
-/// 环境已失效，整应用重启一次（[`WindowRecovery::on_browser_process_exited`]，真机缺陷 #1）。「渲染进程未响应」可能只是
+/// 环境已失效，整应用重启一次（[`WindowRecovery::on_browser_process_exited`]）。「渲染进程未响应」可能只是
 /// 一时繁忙：先停写状态流（[`RenderFailurePlan::StallStream`]）；宿主恢复期结束仍无有效心跳时，再按渲染失败恢复。
 /// 退出中一律不动。
 pub fn render_failure_plan(

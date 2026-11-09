@@ -101,7 +101,7 @@ pub(super) static CN_FALLBACK_KINDS: LazyLock<[(Regex, &'static str); 3]> = Lazy
 pub(super) static CN_PREFIX: LazyLock<Regex> =
     LazyLock::new(|| compile(r"(?i)^cn cards request failed:\s*"));
 
-/// `HTTP_SHORT_CODE`（`errText.ts`；JS 的 `\d` 只认 ASCII 数字）。
+/// `HTTP_SHORT_CODE`（只认 ASCII 数字）。
 pub(super) static HTTP_SHORT_CODE: LazyLock<Regex> = LazyLock::new(|| compile(r"^HTTP [0-9]{3}$"));
 
 pub(super) static ASCII_PRINTABLE: LazyLock<Regex> = LazyLock::new(|| compile(r"^[\x20-\x7E]+$"));
@@ -148,7 +148,7 @@ pub(super) fn guess_kind(text: &str) -> Option<ErrKind> {
         })
 }
 
-/// `cnFallbackErrText`：源头判不出类别（`other`）时，国服兜底失败的宿主英文 Display → 短因。
+/// 源头判不出类别（`other`）时，将国服兜底失败的宿主英文 Display 转为短因。
 pub(crate) fn cn_fallback_err(raw: &str) -> UiText {
     let text = js_trim(raw);
     if text.is_empty() {
@@ -160,7 +160,7 @@ pub(crate) fn cn_fallback_err(raw: &str) -> UiText {
     let inner = CN_PREFIX.replace(text, "");
     let inner: &str = &inner;
     let shown = user_err(inner);
-    // TS `shown !== inner`：换成了短因（键 / 「发生错误」）
+    // 显示内容已换成短因（键 / 「发生错误」）
     let changed = shown.raw.as_deref() != Some(inner);
     if changed || HTTP_SHORT_CODE.is_match(inner) {
         return shown;

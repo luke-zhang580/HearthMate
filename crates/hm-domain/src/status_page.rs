@@ -1,19 +1,12 @@
 //! 状态页整页的宿主 VM（`StatusVM.page`）。
 //!
-//! # 从 `app.ts` 下沉了什么
-//!
-//! TS 主窗的状态页（`app.ts` 的 `renderStatus` 与它调用的 `ui/statusRows.ts` / `ui/cardsStatus.ts` /
-//! `ui/hostIssues.ts` / `ui/sessionStrip.ts` / `ui/rankText.ts` / `ui/errText.ts`）每一行「说哪一句、什么色档、
-//! 显不显、给什么修复动作、悬停补什么原文」都是渲染层现算。批 2 起由这里逐行判定：每个 `*_line` 函数的文档
-//! 写明 TS 出处（文件与函数名），文案一律是 [`UiText`]（键 + 变量），渲染层只取词插值。
-//!
-//! 结论条（`renderStatusHero` / `layoutHeroActions` / `heroErrText` / `heroPendingText`）、组标题计数文案
-//! （`groupAttentionText`）、会话条（`renderSessionStrip`）、预览按钮态、页脚提示与「从备份恢复」toast 也在这里。
+//! 本模块统一计算各行文案、档位、显隐、修复动作与诊断提示，并生成结论条、组标题计数、
+//! 会话条、预览按钮态、页脚和恢复通知。文案使用 [`UiText`] 的键与变量，渲染层负责取词插值。
 //!
 //! # 与健康汇总同一份判定
 //!
 //! 侧栏胶囊 / 结论条的计数（`StatusVM.health`）由本模块的 `row_slots` 派生：行的档位与显隐只在这里
-//! 写一次（此前批 1 在 `status.rs` 里另抄了一份只定档位的判定），[`crate::status::status_vm`] 用同一份行位（真实
+//! 写一次，[`crate::status::status_vm`] 用同一份行位（真实
 //! 设置）既出整页又算汇总。[`StatusFlags`] 承载的悬浮层、内存读取等开关会影响相关行的显隐与档位。
 //! [`StatusPageSettings`] 影响文案与动作，以及 `st-mem-arena` 一行的显隐（专家模式才露出，
 //! `mem_arena_line`）；该行恒 info、不计入汇总。
@@ -90,7 +83,7 @@ pub struct StatusPageSettings {
 }
 
 impl StatusPageSettings {
-    /// 从设置里取（`uiMode` 只认 `expert`，其余一律按普通——同 TS `uiMode !== 'expert'`）。
+    /// 从设置里取（`uiMode` 只认 `expert`，其余一律按普通）。
     #[must_use]
     pub fn from_settings<S: SettingsView + ?Sized>(settings: &S) -> Self {
         let step = settings
@@ -308,7 +301,7 @@ fn k(key: &str) -> UiText {
     UiText::key(key)
 }
 
-/// 整数变量（TS `String(n)` / 模板串里的数字）。
+/// 整数变量，转为十进制文本。
 fn num(n: i64) -> UiText {
     UiText::raw(n.to_string())
 }
@@ -327,7 +320,7 @@ fn act(kind: StatusActionKind, label_key: &str) -> StatusActionVM {
     }
 }
 
-/// 深链到设置页某一行（TS `deepLink('settings', anchor)`）。
+/// 深链到设置页某一行。
 fn go(label_key: &str, anchor: &str) -> StatusActionVM {
     StatusActionVM {
         kind: StatusActionKind::DeepLink,
@@ -346,18 +339,18 @@ fn local_time(ms: i64) -> UiText {
     UiText::localized(UiTextFormat::LocalTime, ms as f64)
 }
 
-/// TS `tipRaw(sel, raw)` 的「原文」半边：去掉首尾空白，空串不补。是否已含在 `.v` 文案里
+/// 悬停补充的原文：去掉首尾空白，空串不补。是否已含在 `.v` 文案里
 /// 由渲染层在取词后判断（`StatusPageRowVM.tipRaw` 的口径）。
 fn tip_of(raw: Option<&str>) -> Option<UiText> {
     raw.map(js_trim).filter(|t| !t.is_empty()).map(UiText::raw)
 }
 
-/// 字节 → MB（一位小数，`app.ts` 的 `mbText`）。
+/// 字节 → MB，保留一位小数。
 fn mb_text(bytes: i64) -> String {
     js_to_fixed(bytes.max(0) as f64 / (1024.0 * 1024.0), 1)
 }
 
-/// `hsPathAct`：被拒 →「重新选择」；未指定 →「手动指定」（深链设置页安装目录行）。
+/// 安装路径被拒时提供「重新选择」；未指定时提供「手动指定」，深链设置页安装目录行。
 pub(crate) fn hs_path_act(hs: &HsVM) -> StatusActionVM {
     if hs_path_rejected_code(hs).is_some() {
         act(StatusActionKind::RepickHsPath, "act.repick")
@@ -436,7 +429,7 @@ fn net_line(input: &StatusInput<'_>) -> Option<Line> {
     Some(line.tip((!tips.is_empty()).then(|| UiText::join(tips, "\n"))))
 }
 
-/// OBS 行（`app.ts`；动作 `obsRowAct`）。
+/// OBS 状态行及修复动作。
 fn obs_line(hs: &HsVM, f: StatusFlags) -> Option<Line> {
     if !f.obs_enabled {
         return None;
@@ -535,10 +528,9 @@ fn http_token_line(hs: &HsVM) -> Option<Line> {
     })
 }
 
-/// 热键设置键 → 设置页那一行的控件 id（`ui/hostIssues.ts` 的 `hotkeyRowId`：`SETTING_ROWS.find(key)?.id`）。
-/// 直接查同 crate 的设置页行表 `settings_ui_schema::row_id_of_key`（与 `SETTING_SCHEMA` 同源、表驱动测试对拍 TS，
-/// NEW-w2-status-04：设置行改 id 时深链跟着走、不再静默漂移）；登记面外的键回落到「显示 / 隐藏悬浮层」。
-/// WP-2C W4 / P4-1：设置页元数据下沉后删掉了 W3 / P3-1 留下的过渡表 `HOTKEY_ROW_IDS`。
+/// 热键设置键映射到设置页对应行的控件 id。
+/// 查询同 crate 设置页行表 `settings_ui_schema::row_id_of_key`，设置行 id 变化时深链同步。
+/// 未登记的键回落到「显示 / 隐藏悬浮层」。
 #[must_use]
 pub fn hotkey_row_id(key: &str) -> &'static str {
     crate::settings_ui_schema::row_id_of_key(key).unwrap_or("set-hotkey")
@@ -591,9 +583,8 @@ const ERR_SETTING_ANCHOR: [(&str, &str); 8] = [
     ("st-autolaunch", "set-autolaunch"),
 ];
 
-/// 结论条复述 err 行时的修复动作（`app.ts` 的 `layoutHeroActions` 前半）：行上的动作 + 登记了设置行时补
-/// 「去设置」。去重口径照 TS：行上已有文案是「去设置」的动作，或带同一锚点的动作——TS 只在
-/// 「手动指定」（`hsPathAct`，`app.ts`）上写 `anchor`，所以「同锚点」只认它。
+/// 结论条复述 err 行时沿用该行的修复动作；登记了设置行且没有重复入口时补「去设置」。
+/// 已有动作的文案为「去设置」，或为「手动指定」且指定了相同锚点时，不再补入口。
 fn hero_fixes(slot: &RowSlot) -> Vec<StatusActionVM> {
     let mut acts = slot
         .line
@@ -697,7 +688,7 @@ fn hero(
 }
 
 /// 今日会话看哪个战棋桶：与悬浮层卡组面板「今日」胶囊
-/// 同一份口径（`hm_core::deck_panel::session_bg_bucket`，WASM 批 4 O-01 起单源）。
+/// 同一份口径（`hm_core::deck_panel::session_bg_bucket`）。
 fn session_bg_bucket(
     session: Option<&SessionRecapVM>,
     game_type: Option<&str>,
@@ -924,7 +915,7 @@ pub(crate) fn status_page_vm(
     }
 }
 
-/// 测试用的文案渲染：与 TS 用例同款「键|变量」写法——
+/// 测试用的文案渲染采用「键|变量」写法——
 /// `t` 恒返回键本身、`fmt` 写 `键|k=v,…`、`fmtPlural` 把 `n` 放在最前；分隔文案键写键本身；本地化数值写
 /// `T{ms}` / `C{ms}` / `B{n}`。`missing` 里的键当作字典缺键（走 `fallback`）。
 #[cfg(test)]
@@ -978,9 +969,7 @@ pub(crate) mod test_render {
     }
 }
 
-/// TS 用例平移：期望值逐条取自 `src/test/rendererStatusRows.test.ts` / `statusR5Dom.test.ts` /
-/// `statusHostIssuesDom.test.ts` / `rendererSessionStrip.test.ts` / `rendererCardsStatus.test.ts`（用例名写明出处），
-/// 文案按 [`test_render`] 的「键|变量」写法比对。
+/// 状态行、结论条、宿主问题、会话统计与卡库状态回归；文案按 `test_render` 的「键|变量」写法比对。
 #[cfg(test)]
 #[path = "status_page_tests.rs"]
 mod tests;
