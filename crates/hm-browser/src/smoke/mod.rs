@@ -14,6 +14,7 @@
 
 pub mod async_ui;
 pub mod checks;
+mod highlights;
 mod layout;
 mod overlay_count;
 mod overlay_names;

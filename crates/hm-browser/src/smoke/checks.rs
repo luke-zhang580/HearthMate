@@ -122,6 +122,11 @@ pub enum CheckFn {
     LayoutOvlText,
     LayoutOvlSkin,
     LayoutOvlArena,
+    D63Side,
+    D63Zones,
+    D63ExactId,
+    D63Coexist,
+    D63Lifecycle,
 }
 
 pub const CHECKS: &[Check] = &[
@@ -621,6 +626,11 @@ pub const CHECKS: &[Check] = &[
         needs_settings_schema: false,
         run: CheckFn::LayoutOvlArena,
     },
+    Check { id: "D63-HIGHLIGHT-SIDE", title: "真实宿主高亮只命中我方拥有者", needs_settings_schema: false, run: CheckFn::D63Side },
+    Check { id: "D63-HIGHLIGHT-ZONES", title: "真实分支区域与牌库及非牌库节点边界", needs_settings_schema: false, run: CheckFn::D63Zones },
+    Check { id: "D63-HIGHLIGHT-EXACT-ID", title: "高亮按精确卡号匹配，前缀变体不互染", needs_settings_schema: false, run: CheckFn::D63ExactId },
+    Check { id: "D63-HIGHLIGHT-COEXIST", title: "真实动态池与拼装半段同高亮并存", needs_settings_schema: false, run: CheckFn::D63Coexist },
+    Check { id: "D63-HIGHLIGHT-LIFECYCLE", title: "真实高亮钉住重涂清除与源节点移除", needs_settings_schema: false, run: CheckFn::D63Lifecycle },
 ];
 
 impl Smoke {
@@ -713,9 +723,14 @@ impl Smoke {
             | CheckFn::OverlayPanelDrag
             | CheckFn::OverlayMaxHealth
             | CheckFn::OverlayStateContrast => self.run_late_check(which).await,
-            CheckFn::StreamTransport | CheckFn::OverlayArenaReset | CheckFn::OvlSubChips => {
-                self.run_tail_check(which).await
-            }
+            CheckFn::StreamTransport
+            | CheckFn::OverlayArenaReset
+            | CheckFn::OvlSubChips
+            | CheckFn::D63Side
+            | CheckFn::D63Zones
+            | CheckFn::D63ExactId
+            | CheckFn::D63Coexist
+            | CheckFn::D63Lifecycle => self.run_tail_check(which).await,
         }
     }
 
@@ -816,6 +831,11 @@ impl Smoke {
             CheckFn::StreamTransport => self.stream_transport().await,
             CheckFn::OverlayArenaReset => self.overlay_arena_reset().await,
             CheckFn::OvlSubChips => self.ovl_subchips().await,
+            CheckFn::D63Side => self.d63_highlights("SIDE").await,
+            CheckFn::D63Zones => self.d63_highlights("ZONES").await,
+            CheckFn::D63ExactId => self.d63_highlights("EXACT-ID").await,
+            CheckFn::D63Coexist => self.d63_highlights("COEXIST").await,
+            CheckFn::D63Lifecycle => self.d63_highlights("LIFECYCLE").await,
             other => Err(format!(
                 "run_tail_check 收到 {other:?}（应由 run_check / run_late_check 派发）"
             )),
@@ -2435,10 +2455,20 @@ mod tests {
 
     #[test]
     fn js_checks_keep_their_order_then_a10_scenarios() {
-        assert_eq!(CHECKS.len(), 90);
+        assert_eq!(CHECKS.len(), 95);
         assert_eq!(CHECKS[0].id, "OVERLAY-MAX-HEALTH");
         assert_eq!(CHECKS[1].id, "OVERLAY-PANEL-DRAG");
-        let checks = &CHECKS[2..];
+        assert_eq!(
+            CHECKS[90..].iter().map(|c| c.id).collect::<Vec<_>>(),
+            [
+                "D63-HIGHLIGHT-SIDE",
+                "D63-HIGHLIGHT-ZONES",
+                "D63-HIGHLIGHT-EXACT-ID",
+                "D63-HIGHLIGHT-COEXIST",
+                "D63-HIGHLIGHT-LIFECYCLE"
+            ]
+        );
+        let checks = &CHECKS[2..90];
         // JS 版 20 条在前（顺序照 run.mjs），其后 A10 W-ovl 3 条、W-main 3 条、W-ovl2 4 条、W-main2 3 条（R15b1-X2）、
         // W-09 补强 3 条（w0910：A10-W-14 ~ 16）；再后 r15 删 TS 前补锁 tsport-b 4 条（TSPORT-B-01 ~ 04）；
         // 切默认 WASM 悬浮层前补场景：ovl-pre-1 4 条（A10-W-17 ~ 20）、锁定角标 / 切语言 / 折叠 / 工具弹层 4 条

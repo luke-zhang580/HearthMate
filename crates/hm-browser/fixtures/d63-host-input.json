@@ -1,0 +1,724 @@
+{
+  "provenance": "synthetic raw Power.log and valid production deck codec over exact bundled snapshot; no live-game or legal deck claim; targets only actual host query output; v2 expectations independently checked against frozen Firestone selector source; settings explicit via real host SettingsState",
+  "deck": {
+    "format": 1,
+    "heroes": [
+      637
+    ],
+    "cards": [
+      [
+        122500,
+        3
+      ],
+      [
+        123419,
+        3
+      ],
+      [
+        123570,
+        3
+      ],
+      [
+        98769,
+        3
+      ],
+      [
+        117545,
+        3
+      ],
+      [
+        1186,
+        3
+      ],
+      [
+        629,
+        3
+      ],
+      [
+        69902,
+        3
+      ],
+      [
+        613,
+        3
+      ],
+      [
+        1655,
+        3
+      ],
+      [
+        126619,
+        1
+      ],
+      [
+        2780,
+        3
+      ],
+      [
+        1068,
+        2
+      ],
+      [
+        90749,
+        1
+      ],
+      [
+        126598,
+        1
+      ],
+      [
+        614,
+        1
+      ],
+      [
+        126094,
+        1
+      ]
+    ],
+    "sideboards": [
+      {
+        "card": 1186,
+        "owner": 90749,
+        "count": 1
+      }
+    ]
+  },
+  "loading": [
+    "D 10:00:00.0000000 LoadingScreen.OnSceneLoaded() - prevMode=HUB currMode=GAMEPLAY",
+    "D 10:00:00.0000000 LoadingScreen.OnFadeInComplete() - Scene loaded"
+  ],
+  "phases": [
+    {
+      "name": "mulligan",
+      "power": [
+        "D 10:00:00.0000000 GameState.DebugPrintPower() - CREATE_GAME",
+        "D 10:00:00.0000000 GameState.DebugPrintPower() - GameEntity EntityID=1",
+        "D 10:00:00.0000000 GameState.DebugPrintPower() -     tag=CARDTYPE value=GAME",
+        "D 10:00:00.0000000 GameState.DebugPrintPower() - Player EntityID=2 PlayerID=1 GameAccountId=[hi=1 lo=2]",
+        "D 10:00:00.0000000 GameState.DebugPrintPower() -     tag=CARDTYPE value=PLAYER",
+        "D 10:00:00.0000000 GameState.DebugPrintPower() - Player EntityID=3 PlayerID=2 GameAccountId=[hi=1 lo=3]",
+        "D 10:00:00.0000000 GameState.DebugPrintPower() -     tag=CARDTYPE value=PLAYER",
+        "D 10:00:00.0000000 GameState.DebugPrintGame() - PlayerID=1, PlayerName=Alice#111",
+        "D 10:00:00.0000000 GameState.DebugPrintGame() - PlayerID=2, PlayerName=UNKNOWN HUMAN PLAYER",
+        "D 10:00:01.0000000 GameState.DebugPrintGame() - GameType=GT_RANKED",
+        "D 10:00:01.0000000 GameState.DebugPrintGame() - FormatType=FT_WILD",
+        "D 10:00:00.0000000 GameState.DebugPrintPower() - FULL_ENTITY - Creating ID=10 CardID=HERO_08",
+        "D 10:00:00.0000000 GameState.DebugPrintPower() -     tag=CONTROLLER value=1",
+        "D 10:00:00.0000000 GameState.DebugPrintPower() -     tag=CARDTYPE value=HERO",
+        "D 10:00:00.0000000 GameState.DebugPrintPower() -     tag=ZONE value=PLAY",
+        "D 10:00:00.0000000 GameState.DebugPrintPower() -     tag=ZONE_POSITION value=1",
+        "D 10:00:00.0000000 GameState.DebugPrintPower() - FULL_ENTITY - Creating ID=11 CardID=HERO_08",
+        "D 10:00:00.0000000 GameState.DebugPrintPower() -     tag=CONTROLLER value=2",
+        "D 10:00:00.0000000 GameState.DebugPrintPower() -     tag=CARDTYPE value=HERO",
+        "D 10:00:00.0000000 GameState.DebugPrintPower() -     tag=ZONE value=PLAY",
+        "D 10:00:00.0000000 GameState.DebugPrintPower() -     tag=ZONE_POSITION value=2",
+        "D 10:00:00.0000000 GameState.DebugPrintPower() - FULL_ENTITY - Creating ID=20 CardID=EX1_572",
+        "D 10:00:00.0000000 GameState.DebugPrintPower() -     tag=CONTROLLER value=1",
+        "D 10:00:00.0000000 GameState.DebugPrintPower() -     tag=CARDTYPE value=MINION",
+        "D 10:00:00.0000000 GameState.DebugPrintPower() -     tag=ZONE value=HAND",
+        "D 10:00:00.0000000 GameState.DebugPrintPower() -     tag=ZONE_POSITION value=1",
+        "D 10:00:00.0000000 GameState.DebugPrintPower() - FULL_ENTITY - Creating ID=21 CardID=EX1_259",
+        "D 10:00:00.0000000 GameState.DebugPrintPower() -     tag=CONTROLLER value=1",
+        "D 10:00:00.0000000 GameState.DebugPrintPower() -     tag=CARDTYPE value=SPELL",
+        "D 10:00:00.0000000 GameState.DebugPrintPower() -     tag=ZONE value=HAND",
+        "D 10:00:00.0000000 GameState.DebugPrintPower() -     tag=ZONE_POSITION value=2",
+        "D 10:00:00.0000000 GameState.DebugPrintPower() - FULL_ENTITY - Creating ID=22 CardID=VAN_EX1_259",
+        "D 10:00:00.0000000 GameState.DebugPrintPower() -     tag=CONTROLLER value=1",
+        "D 10:00:00.0000000 GameState.DebugPrintPower() -     tag=CARDTYPE value=SPELL",
+        "D 10:00:00.0000000 GameState.DebugPrintPower() -     tag=ZONE value=HAND",
+        "D 10:00:00.0000000 GameState.DebugPrintPower() -     tag=ZONE_POSITION value=3",
+        "D 10:00:00.0000000 GameState.DebugPrintPower() - FULL_ENTITY - Creating ID=23 CardID=AT_039",
+        "D 10:00:00.0000000 GameState.DebugPrintPower() -     tag=CONTROLLER value=1",
+        "D 10:00:00.0000000 GameState.DebugPrintPower() -     tag=CARDTYPE value=MINION",
+        "D 10:00:00.0000000 GameState.DebugPrintPower() -     tag=ZONE value=HAND",
+        "D 10:00:00.0000000 GameState.DebugPrintPower() -     tag=ZONE_POSITION value=4",
+        "D 10:00:00.0000000 GameState.DebugPrintPower() - FULL_ENTITY - Creating ID=24 CardID=CATA_111",
+        "D 10:00:00.0000000 GameState.DebugPrintPower() -     tag=CONTROLLER value=1",
+        "D 10:00:00.0000000 GameState.DebugPrintPower() -     tag=CARDTYPE value=MINION",
+        "D 10:00:00.0000000 GameState.DebugPrintPower() -     tag=ZONE value=DECK",
+        "D 10:00:00.0000000 GameState.DebugPrintPower() -     tag=ZONE_POSITION value=5",
+        "D 10:00:00.0000000 GameState.DebugPrintPower() - FULL_ENTITY - Creating ID=25 CardID=CATA_487",
+        "D 10:00:00.0000000 GameState.DebugPrintPower() -     tag=CONTROLLER value=1",
+        "D 10:00:00.0000000 GameState.DebugPrintPower() -     tag=CARDTYPE value=MINION",
+        "D 10:00:00.0000000 GameState.DebugPrintPower() -     tag=ZONE value=DECK",
+        "D 10:00:00.0000000 GameState.DebugPrintPower() -     tag=ZONE_POSITION value=6",
+        "D 10:00:00.0000000 GameState.DebugPrintPower() - FULL_ENTITY - Creating ID=26 CardID=CATA_308",
+        "D 10:00:00.0000000 GameState.DebugPrintPower() -     tag=CONTROLLER value=1",
+        "D 10:00:00.0000000 GameState.DebugPrintPower() -     tag=CARDTYPE value=SPELL",
+        "D 10:00:00.0000000 GameState.DebugPrintPower() -     tag=ZONE value=DECK",
+        "D 10:00:00.0000000 GameState.DebugPrintPower() -     tag=ZONE_POSITION value=7",
+        "D 10:00:00.0000000 GameState.DebugPrintPower() - FULL_ENTITY - Creating ID=27 CardID=WW_003",
+        "D 10:00:00.0000000 GameState.DebugPrintPower() -     tag=CONTROLLER value=1",
+        "D 10:00:00.0000000 GameState.DebugPrintPower() -     tag=CARDTYPE value=MINION",
+        "D 10:00:00.0000000 GameState.DebugPrintPower() -     tag=ZONE value=DECK",
+        "D 10:00:00.0000000 GameState.DebugPrintPower() -     tag=ZONE_POSITION value=8",
+        "D 10:00:00.0000000 GameState.DebugPrintPower() - FULL_ENTITY - Creating ID=28 CardID=TLC_817t",
+        "D 10:00:00.0000000 GameState.DebugPrintPower() -     tag=CONTROLLER value=1",
+        "D 10:00:00.0000000 GameState.DebugPrintPower() -     tag=CARDTYPE value=SPELL",
+        "D 10:00:00.0000000 GameState.DebugPrintPower() -     tag=ZONE value=DECK",
+        "D 10:00:00.0000000 GameState.DebugPrintPower() -     tag=ZONE_POSITION value=9",
+        "D 10:00:00.0000000 GameState.DebugPrintPower() - FULL_ENTITY - Creating ID=32 CardID=EX1_259",
+        "D 10:00:00.0000000 GameState.DebugPrintPower() -     tag=CONTROLLER value=2",
+        "D 10:00:00.0000000 GameState.DebugPrintPower() -     tag=CARDTYPE value=SPELL",
+        "D 10:00:00.0000000 GameState.DebugPrintPower() -     tag=ZONE value=HAND",
+        "D 10:00:00.0000000 GameState.DebugPrintPower() -     tag=ZONE_POSITION value=3",
+        "D 10:00:01.0000000 GameState.DebugPrintPower() - FULL_ENTITY - Creating ID=40 CardID=JAIL_329",
+        "D 10:00:01.0000000 GameState.DebugPrintPower() -     tag=CONTROLLER value=1",
+        "D 10:00:01.0000000 GameState.DebugPrintPower() -     tag=CARDTYPE value=WEAPON",
+        "D 10:00:01.0000000 GameState.DebugPrintPower() -     tag=ZONE value=DECK",
+        "D 10:00:01.0000000 GameState.DebugPrintPower() - FULL_ENTITY - Creating ID=41 CardID=AT_039",
+        "D 10:00:01.0000000 GameState.DebugPrintPower() -     tag=CONTROLLER value=1",
+        "D 10:00:01.0000000 GameState.DebugPrintPower() -     tag=CARDTYPE value=MINION",
+        "D 10:00:01.0000000 GameState.DebugPrintPower() -     tag=ZONE value=DECK",
+        "D 10:00:01.0000000 GameState.DebugPrintPower() - FULL_ENTITY - Creating ID=42 CardID=CS2_088",
+        "D 10:00:01.0000000 GameState.DebugPrintPower() -     tag=CONTROLLER value=1",
+        "D 10:00:01.0000000 GameState.DebugPrintPower() -     tag=CARDTYPE value=MINION",
+        "D 10:00:01.0000000 GameState.DebugPrintPower() -     tag=ZONE value=DECK",
+        "D 10:00:01.0000000 GameState.DebugPrintPower() - FULL_ENTITY - Creating ID=43 CardID=ETC_080",
+        "D 10:00:01.0000000 GameState.DebugPrintPower() -     tag=CONTROLLER value=1",
+        "D 10:00:01.0000000 GameState.DebugPrintPower() -     tag=CARDTYPE value=MINION",
+        "D 10:00:01.0000000 GameState.DebugPrintPower() -     tag=ZONE value=DECK",
+        "D 10:00:01.0000000 GameState.DebugPrintPower() - FULL_ENTITY - Creating ID=44 CardID=JAIL_387",
+        "D 10:00:01.0000000 GameState.DebugPrintPower() -     tag=CONTROLLER value=1",
+        "D 10:00:01.0000000 GameState.DebugPrintPower() -     tag=CARDTYPE value=SPELL",
+        "D 10:00:01.0000000 GameState.DebugPrintPower() -     tag=ZONE value=DECK",
+        "D 10:00:01.0000000 GameState.DebugPrintPower() - FULL_ENTITY - Creating ID=45 CardID=EX1_608",
+        "D 10:00:01.0000000 GameState.DebugPrintPower() -     tag=CONTROLLER value=1",
+        "D 10:00:01.0000000 GameState.DebugPrintPower() -     tag=CARDTYPE value=MINION",
+        "D 10:00:01.0000000 GameState.DebugPrintPower() -     tag=ZONE value=DECK",
+        "D 10:00:01.0000000 GameState.DebugPrintPower() - FULL_ENTITY - Creating ID=46 CardID=JAIL_029",
+        "D 10:00:01.0000000 GameState.DebugPrintPower() -     tag=CONTROLLER value=1",
+        "D 10:00:01.0000000 GameState.DebugPrintPower() -     tag=CARDTYPE value=MINION",
+        "D 10:00:01.0000000 GameState.DebugPrintPower() -     tag=ZONE value=DECK",
+        "D 10:00:00.0000000 GameState.DebugPrintPower() - TAG_CHANGE Entity=1 tag=STEP value=BEGIN_MULLIGAN",
+        "D 10:00:00.0000000 GameState.DebugPrintPower() - TAG_CHANGE Entity=2 tag=MULLIGAN_STATE value=INPUT"
+      ],
+      "queries": [
+        {
+          "name": "dragon-hand-deck",
+          "cardId": "CATA_111",
+          "side": "me",
+          "mustContain": [
+            {
+              "cardId": "EX1_572",
+              "zone": "hand"
+            },
+            {
+              "cardId": "CATA_111",
+              "zone": "deck"
+            }
+          ],
+          "mustNotContain": [
+            {
+              "cardId": "EX1_572",
+              "zone": "board"
+            }
+          ],
+          "highlightAbsent": false,
+          "staleOffset": 0
+        },
+        {
+          "name": "exact-derived-damage",
+          "cardId": "CATA_487",
+          "side": "me",
+          "mustContain": [
+            {
+              "cardId": "EX1_259",
+              "zone": "hand"
+            },
+            {
+              "cardId": "EX1_259",
+              "zone": "deck"
+            }
+          ],
+          "mustNotContain": [
+            {
+              "cardId": "VAN_EX1_259",
+              "zone": "hand"
+            }
+          ],
+          "highlightAbsent": false,
+          "staleOffset": 0
+        },
+        {
+          "name": "truth-seeker-branch-regions",
+          "cardId": "JAIL_329",
+          "side": "me",
+          "mustContain": [
+            {
+              "cardId": "AT_039",
+              "zone": "hand"
+            },
+            {
+              "cardId": "AT_039",
+              "zone": "deck"
+            }
+          ],
+          "mustNotContain": [
+            {
+              "cardId": "AT_039",
+              "zone": "board"
+            }
+          ],
+          "highlightAbsent": false,
+          "staleOffset": 0
+        },
+        {
+          "name": "exact-id-positive-control",
+          "cardId": "EX1_608",
+          "side": "me",
+          "mustContain": [
+            {
+              "cardId": "VAN_EX1_259",
+              "zone": "hand"
+            },
+            {
+              "cardId": "EX1_259",
+              "zone": "hand"
+            }
+          ],
+          "mustNotContain": [],
+          "highlightAbsent": false,
+          "staleOffset": 0
+        }
+      ]
+    },
+    {
+      "name": "accepted",
+      "power": [
+        "D 10:00:00.0000000 GameState.DebugPrintPower() - FULL_ENTITY - Creating ID=30 CardID=EX1_572",
+        "D 10:00:00.0000000 GameState.DebugPrintPower() -     tag=CONTROLLER value=1",
+        "D 10:00:00.0000000 GameState.DebugPrintPower() -     tag=CARDTYPE value=MINION",
+        "D 10:00:00.0000000 GameState.DebugPrintPower() -     tag=ZONE value=HAND",
+        "D 10:00:00.0000000 GameState.DebugPrintPower() -     tag=ZONE_POSITION value=1",
+        "D 10:00:00.0000000 GameState.DebugPrintPower() - FULL_ENTITY - Creating ID=31 CardID=EX1_572",
+        "D 10:00:00.0000000 GameState.DebugPrintPower() -     tag=CONTROLLER value=2",
+        "D 10:00:00.0000000 GameState.DebugPrintPower() -     tag=CARDTYPE value=MINION",
+        "D 10:00:00.0000000 GameState.DebugPrintPower() -     tag=ZONE value=HAND",
+        "D 10:00:00.0000000 GameState.DebugPrintPower() -     tag=ZONE_POSITION value=2",
+        "D 10:00:00.0000000 GameState.DebugPrintPower() - FULL_ENTITY - Creating ID=33 CardID=EX1_001",
+        "D 10:00:00.0000000 GameState.DebugPrintPower() -     tag=CONTROLLER value=1",
+        "D 10:00:00.0000000 GameState.DebugPrintPower() -     tag=CARDTYPE value=MINION",
+        "D 10:00:00.0000000 GameState.DebugPrintPower() -     tag=ZONE value=HAND",
+        "D 10:00:00.0000000 GameState.DebugPrintPower() -     tag=ZONE_POSITION value=4",
+        "D 10:00:00.0000000 GameState.DebugPrintPower() - TAG_CHANGE Entity=2 tag=MULLIGAN_STATE value=DONE",
+        "D 10:00:00.0000000 GameState.DebugPrintPower() - TAG_CHANGE Entity=3 tag=MULLIGAN_STATE value=DONE",
+        "D 10:00:00.0000000 GameState.DebugPrintPower() - TAG_CHANGE Entity=1 tag=STEP value=MAIN_READY",
+        "D 10:00:00.0000000 GameState.DebugPrintPower() - TAG_CHANGE Entity=1 tag=TURN value=3",
+        "D 10:00:00.0000000 GameState.DebugPrintPower() - TAG_CHANGE Entity=2 tag=CURRENT_PLAYER value=1",
+        "D 10:00:00.0000000 GameState.DebugPrintPower() - TAG_CHANGE Entity=30 tag=ZONE value=PLAY",
+        "D 10:00:00.0000000 GameState.DebugPrintPower() - TAG_CHANGE Entity=31 tag=ZONE value=PLAY",
+        "D 10:00:00.0000000 GameState.DebugPrintPower() - TAG_CHANGE Entity=33 tag=ZONE value=GRAVEYARD",
+        "D 10:00:00.0000000 GameState.DebugPrintPower() - TAG_CHANGE Entity=1 tag=STEP value=MAIN_ACTION",
+        "D 10:00:01.0000000 GameState.DebugPrintPower() - FULL_ENTITY - Creating ID=70 CardID=AT_039",
+        "D 10:00:01.0000000 GameState.DebugPrintPower() -     tag=CONTROLLER value=1",
+        "D 10:00:01.0000000 GameState.DebugPrintPower() -     tag=CARDTYPE value=MINION",
+        "D 10:00:01.0000000 GameState.DebugPrintPower() -     tag=ZONE value=HAND",
+        "D 10:00:01.0000000 GameState.DebugPrintPower() - FULL_ENTITY - Creating ID=71 CardID=CS2_088",
+        "D 10:00:01.0000000 GameState.DebugPrintPower() -     tag=CONTROLLER value=1",
+        "D 10:00:01.0000000 GameState.DebugPrintPower() -     tag=CARDTYPE value=MINION",
+        "D 10:00:01.0000000 GameState.DebugPrintPower() -     tag=ZONE value=HAND",
+        "D 10:00:01.0000000 GameState.DebugPrintPower() - FULL_ENTITY - Creating ID=72 CardID=AT_039",
+        "D 10:00:01.0000000 GameState.DebugPrintPower() -     tag=CONTROLLER value=2",
+        "D 10:00:01.0000000 GameState.DebugPrintPower() -     tag=CARDTYPE value=MINION",
+        "D 10:00:01.0000000 GameState.DebugPrintPower() -     tag=ZONE value=HAND",
+        "D 10:00:01.0000000 GameState.DebugPrintPower() - FULL_ENTITY - Creating ID=73 CardID=CATA_111",
+        "D 10:00:01.0000000 GameState.DebugPrintPower() -     tag=CONTROLLER value=2",
+        "D 10:00:01.0000000 GameState.DebugPrintPower() -     tag=CARDTYPE value=MINION",
+        "D 10:00:01.0000000 GameState.DebugPrintPower() -     tag=ZONE value=HAND",
+        "D 10:00:01.0000000 GameState.DebugPrintPower() - FULL_ENTITY - Creating ID=74 CardID=CS2_004",
+        "D 10:00:01.0000000 GameState.DebugPrintPower() -     tag=CONTROLLER value=1",
+        "D 10:00:01.0000000 GameState.DebugPrintPower() -     tag=CARDTYPE value=SPELL",
+        "D 10:00:01.0000000 GameState.DebugPrintPower() -     tag=ZONE value=HAND",
+        "D 10:00:01.0000000 GameState.DebugPrintPower() - TAG_CHANGE Entity=70 tag=ZONE value=PLAY",
+        "D 10:00:01.0000000 GameState.DebugPrintPower() - TAG_CHANGE Entity=71 tag=ZONE value=PLAY",
+        "D 10:00:01.0000000 GameState.DebugPrintPower() - TAG_CHANGE Entity=72 tag=ZONE value=PLAY",
+        "D 10:00:01.0000000 GameState.DebugPrintPower() - TAG_CHANGE Entity=73 tag=ZONE value=PLAY",
+        "D 10:00:01.0000000 GameState.DebugPrintPower() - TAG_CHANGE Entity=1 tag=STEP value=MAIN_ACTION"
+      ],
+      "queries": [
+        {
+          "name": "dragon-hand-deck",
+          "cardId": "CATA_111",
+          "side": "me",
+          "mustContain": [
+            {
+              "cardId": "EX1_572",
+              "zone": "hand"
+            },
+            {
+              "cardId": "CATA_111",
+              "zone": "deck"
+            }
+          ],
+          "mustNotContain": [
+            {
+              "cardId": "EX1_572",
+              "zone": "board"
+            }
+          ],
+          "highlightAbsent": false,
+          "staleOffset": 0
+        },
+        {
+          "name": "legend-board",
+          "cardId": "CATA_308",
+          "side": "me",
+          "mustContain": [
+            {
+              "cardId": "EX1_572",
+              "zone": "board"
+            }
+          ],
+          "mustNotContain": [],
+          "highlightAbsent": false,
+          "staleOffset": 0
+        },
+        {
+          "name": "exact-derived-damage",
+          "cardId": "CATA_487",
+          "side": "me",
+          "mustContain": [
+            {
+              "cardId": "EX1_259",
+              "zone": "hand"
+            },
+            {
+              "cardId": "EX1_259",
+              "zone": "deck"
+            }
+          ],
+          "mustNotContain": [
+            {
+              "cardId": "VAN_EX1_259",
+              "zone": "hand"
+            }
+          ],
+          "highlightAbsent": false,
+          "staleOffset": 0
+        },
+        {
+          "name": "other-known-board",
+          "cardId": "WW_003",
+          "side": "me",
+          "mustContain": [
+            {
+              "cardId": "EX1_572",
+              "zone": "board"
+            }
+          ],
+          "mustNotContain": [],
+          "highlightAbsent": false,
+          "staleOffset": 0
+        },
+        {
+          "name": "dynamic-and-highlight",
+          "cardId": "TLC_817t",
+          "side": "me",
+          "mustContain": [
+            {
+              "cardId": "CS2_004",
+              "zone": "hand"
+            }
+          ],
+          "mustNotContain": [],
+          "highlightAbsent": false,
+          "staleOffset": 0
+        },
+        {
+          "name": "opponent-denied",
+          "cardId": "CATA_111",
+          "side": "opp",
+          "mustContain": [],
+          "mustNotContain": [],
+          "highlightAbsent": true,
+          "staleOffset": 0,
+          "entityId": 73
+        },
+        {
+          "name": "stale-denied",
+          "cardId": "CATA_111",
+          "side": "me",
+          "mustContain": [],
+          "mustNotContain": [],
+          "highlightAbsent": true,
+          "staleOffset": 1
+        },
+        {
+          "name": "truth-seeker-branch-regions",
+          "cardId": "JAIL_329",
+          "side": "me",
+          "mustContain": [
+            {
+              "cardId": "AT_039",
+              "zone": "hand"
+            },
+            {
+              "cardId": "AT_039",
+              "zone": "deck"
+            },
+            {
+              "cardId": "CS2_088",
+              "zone": "board"
+            }
+          ],
+          "mustNotContain": [
+            {
+              "cardId": "AT_039",
+              "zone": "board"
+            }
+          ],
+          "highlightAbsent": false,
+          "staleOffset": 0
+        },
+        {
+          "name": "board-positive-control",
+          "cardId": "JAIL_029",
+          "side": "me",
+          "mustContain": [
+            {
+              "cardId": "AT_039",
+              "zone": "board"
+            }
+          ],
+          "mustNotContain": [],
+          "highlightAbsent": false,
+          "staleOffset": 0
+        }
+      ]
+    },
+    {
+      "name": "known-edges-and-discover",
+      "power": [
+        "D 10:00:01.0000000 GameState.DebugPrintPower() - TAG_CHANGE Entity=24 tag=ZONE_POSITION value=1",
+        "D 10:00:01.0000000 GameState.DebugPrintPower() - FULL_ENTITY - Creating ID=80 CardID=JAIL_399",
+        "D 10:00:01.0000000 GameState.DebugPrintPower() -     tag=CONTROLLER value=1",
+        "D 10:00:01.0000000 GameState.DebugPrintPower() -     tag=CARDTYPE value=MINION",
+        "D 10:00:01.0000000 GameState.DebugPrintPower() -     tag=ZONE value=GRAVEYARD",
+        "D 10:00:01.0000000 GameState.DebugPrintPower() - BLOCK_START BlockType=TRIGGER Entity=80 EffectCardId= EffectIndex=0 Target=0",
+        "D 10:00:01.0000000 GameState.DebugPrintPower() - FULL_ENTITY - Creating ID=81 CardID=",
+        "D 10:00:01.0000000 GameState.DebugPrintPower() -     tag=ZONE value=DECK",
+        "D 10:00:01.0000000 GameState.DebugPrintPower() -     tag=CONTROLLER value=1",
+        "D 10:00:01.0000000 GameState.DebugPrintPower() - SHOW_ENTITY - Updating Entity=81 CardID=JAIL_399t1",
+        "D 10:00:01.0000000 GameState.DebugPrintPower() -     tag=CONTROLLER value=1",
+        "D 10:00:01.0000000 GameState.DebugPrintPower() -     tag=CARDTYPE value=MINION",
+        "D 10:00:01.0000000 GameState.DebugPrintPower() -     tag=ZONE value=DECK",
+        "D 10:00:01.0000000 GameState.DebugPrintPower() -     tag=CREATOR value=80",
+        "D 10:00:01.0000000 GameState.DebugPrintPower() - HIDE_ENTITY - Entity=81 tag=ZONE value=DECK",
+        "D 10:00:01.0000000 GameState.DebugPrintPower() - BLOCK_END",
+        "D 10:00:01.0000000 GameState.DebugPrintPower() - FULL_ENTITY - Creating ID=90 CardID=EX1_572",
+        "D 10:00:01.0000000 GameState.DebugPrintPower() -     tag=CONTROLLER value=1",
+        "D 10:00:01.0000000 GameState.DebugPrintPower() -     tag=CARDTYPE value=MINION",
+        "D 10:00:01.0000000 GameState.DebugPrintPower() -     tag=ZONE value=SETASIDE",
+        "D 10:00:01.0000000 GameState.DebugPrintPower() - FULL_ENTITY - Creating ID=91 CardID=EX1_259",
+        "D 10:00:01.0000000 GameState.DebugPrintPower() -     tag=CONTROLLER value=1",
+        "D 10:00:01.0000000 GameState.DebugPrintPower() -     tag=CARDTYPE value=SPELL",
+        "D 10:00:01.0000000 GameState.DebugPrintPower() -     tag=ZONE value=SETASIDE",
+        "D 10:00:01.0000000 GameState.DebugPrintPower() - TAG_CHANGE Entity=1 tag=STEP value=MAIN_ACTION",
+        "D 10:00:01.0000000 GameState.DebugPrintEntityChoices() - id=9 Player=Alice#111 TaskList=1 ChoiceType=GENERAL CountMin=1 CountMax=1",
+        "D 10:00:01.0000000 GameState.DebugPrintEntityChoices() - Source=[entityName=Discover id=80 zone=GRAVEYARD zonePos=0 cardId=JAIL_399 player=1]",
+        "D 10:00:01.0000000 GameState.DebugPrintEntityChoices() - Entities[0]=[entityName=Ysera id=90 zone=SETASIDE zonePos=0 cardId=EX1_572 player=1]",
+        "D 10:00:01.0000000 GameState.DebugPrintEntityChoices() - Entities[1]=[entityName=Storm id=91 zone=SETASIDE zonePos=0 cardId=EX1_259 player=1]"
+      ],
+      "queries": [
+        {
+          "name": "all-minions-edges-and-exclusions",
+          "cardId": "JAIL_387",
+          "side": "me",
+          "mustContain": [
+            {
+              "cardId": "JAIL_399t1",
+              "zone": "deck"
+            }
+          ],
+          "mustNotContain": [],
+          "highlightAbsent": false,
+          "staleOffset": 0
+        },
+        {
+          "name": "dragon-top-and-exclusions",
+          "cardId": "CATA_111",
+          "side": "me",
+          "mustContain": [
+            {
+              "cardId": "CATA_111",
+              "zone": "deck"
+            }
+          ],
+          "mustNotContain": [],
+          "highlightAbsent": false,
+          "staleOffset": 0
+        }
+      ]
+    },
+    {
+      "name": "hand-left",
+      "power": [
+        "D 10:00:00.0000000 GameState.DebugPrintPower() - TAG_CHANGE Entity=20 tag=ZONE value=GRAVEYARD"
+      ],
+      "queries": [
+        {
+          "name": "hand-target-removed",
+          "cardId": "CATA_111",
+          "side": "me",
+          "mustContain": [],
+          "mustNotContain": [
+            {
+              "cardId": "EX1_572",
+              "zone": "hand"
+            }
+          ],
+          "highlightAbsent": false,
+          "staleOffset": 0
+        }
+      ]
+    },
+    {
+      "name": "assembled",
+      "power": [
+        "D 10:00:04.0000000 GameState.DebugPrintPower() - FULL_ENTITY - Creating ID=100 CardID=CATA_487",
+        "D 10:00:04.0000000 GameState.DebugPrintPower() -     tag=CONTROLLER value=1",
+        "D 10:00:04.0000000 GameState.DebugPrintPower() -     tag=CARDTYPE value=MINION",
+        "D 10:00:04.0000000 GameState.DebugPrintPower() -     tag=ZONE value=HAND",
+        "D 10:00:04.0000000 GameState.DebugPrintPower() -     tag=CRAFTABLE_FIRST_HALF_DBID value=118766",
+        "D 10:00:04.0000000 GameState.DebugPrintPower() -     tag=CRAFTABLE_SECOND_HALF_DBID value=0",
+        "D 10:00:04.0000000 GameState.DebugPrintPower() - TAG_CHANGE Entity=1 tag=STEP value=MAIN_ACTION",
+        "D 10:00:04.0000000 GameState.DebugPrintPower() - TAG_CHANGE Entity=100 tag=ZONE value=PLAY",
+        "D 10:00:04.0000000 GameState.DebugPrintPower() - TAG_CHANGE Entity=1 tag=STEP value=MAIN_ACTION"
+      ],
+      "queries": [
+        {
+          "name": "assembled-dynamic-parts-and-highlight",
+          "cardId": "CATA_487",
+          "side": "me",
+          "entityId": 100,
+          "staleOffset": 0,
+          "highlightAbsent": false,
+          "mustContain": [
+            {
+              "cardId": "EX1_259",
+              "zone": "hand"
+            },
+            {
+              "cardId": "EX1_259",
+              "zone": "deck"
+            }
+          ],
+          "mustNotContain": [
+            {
+              "cardId": "VAN_EX1_259",
+              "zone": "hand"
+            }
+          ]
+        }
+      ]
+    }
+  ],
+  "settings": {
+    "uiMode": "expert",
+    "showPlayOrder": true,
+    "showGrave": true,
+    "showDiscover": true
+  },
+  "input_changes": [
+    "CATA_487 deck expected positive per upstream raw94924",
+    "JAIL_329 AT_039 branch Hand/Deck only and CS2_088 Board positive per raw530805",
+    "Known top uses real ZONE_POSITION; bottom follows r12_time_061 real-log JAIL_399 sequence",
+    "Discover and sideboard projected by actual parser/deck codec; no VM/targets fabrication",
+    "Explicit existing host settings reveal owning DOM without changing core rules",
+    "Actual assembled entity100 CATA_487 first half DINO_434 exactdbf 118766 and own second half: reviewed genPoolBranch plus exact printed-effect highlight; no manual dynamicParts or targets"
+  ],
+  "initial_entities_metadata_original": [
+    [
+      10,
+      "HERO_08",
+      1,
+      "PLAY"
+    ],
+    [
+      11,
+      "HERO_08",
+      2,
+      "PLAY"
+    ],
+    [
+      20,
+      "EX1_572",
+      1,
+      "HAND"
+    ],
+    [
+      21,
+      "EX1_259",
+      1,
+      "HAND"
+    ],
+    [
+      22,
+      "VAN_EX1_259",
+      1,
+      "HAND"
+    ],
+    [
+      23,
+      "CS2_004",
+      1,
+      "HAND"
+    ],
+    [
+      24,
+      "CATA_111",
+      1,
+      "DECK"
+    ],
+    [
+      25,
+      "CATA_487",
+      1,
+      "DECK"
+    ],
+    [
+      26,
+      "CATA_308",
+      1,
+      "DECK"
+    ],
+    [
+      27,
+      "WW_003",
+      1,
+      "DECK"
+    ],
+    [
+      28,
+      "TLC_817t",
+      1,
+      "DECK"
+    ],
+    [
+      30,
+      "EX1_572",
+      1,
+      "HAND"
+    ],
+    [
+      31,
+      "EX1_572",
+      2,
+      "HAND"
+    ],
+    [
+      32,
+      "EX1_259",
+      2,
+      "HAND"
+    ],
+    [
+      33,
+      "EX1_001",
+      1,
+      "HAND"
+    ]
+  ],
+  "metadata_note": "Original historical entity inventory retained only as source audit; actual current entities are exclusively defined by phase Power.log input."
+}

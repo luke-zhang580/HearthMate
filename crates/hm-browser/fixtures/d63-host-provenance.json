@@ -1,0 +1,79 @@
+{
+  "schema": 1,
+  "capture_source_commit": "ef8e4c5be93ad26a1d298512f82c15664adf86bc",
+  "capture_source_tree": "f95994b785d2f5698ac41acf62eeef5543416f14",
+  "current_helper_commit": "92649619b522ac476878ba521678434272c0b64e",
+  "capture_kind": "synthetic Power.log via actual parser, EngineHost, card_detail and frame builder; production deck codec; no manually authored targets",
+  "input_sha256": "9206f38deb5d97207721d99833d4026e1ef420f6ea5e83997405846781043c33",
+  "projection_sha256": "2933cf2b4ad1ccd547a8ca26593ce7eee9f872df94cf3f2be0710b5b04a39f0f",
+  "cards": {
+    "path": "data/cards-snapshot-enUS.json.gz",
+    "gzip_sha256": "fc8168b1f94beb89bdc7b85a8436a82e7de676829ede4c309b5eb1b12df59cf1",
+    "json_sha256": "e9289367543ffd7847b421db137c4a72c3d61b90b3e78d84a683d0eac9c08c4c",
+    "build": 256589
+  },
+  "rule_inputs": {
+    "data/rules/assemble.json": "eb7b46db8a833ca91b04d138dfd74b912f674a63362e8c50589607291875264d",
+    "data/rules/deckAffect.json": "9e059cf8e1fb7fd64cb8ad9ef15ff21c737669850f606dc1d039b06433cea9b8",
+    "data/rules/deckModel.json": "fb19fdc430ac9dd8f64afcaf40168d1f059fd45f28e537d70aa2d29422d90d18",
+    "data/rules/genPool.json": "6af0bbd81f11c69eb13b7309d85f90496075dedf1ffa52c98d03579f0e0b4339",
+    "data/rules/highlights.json": "2cc1bd19174b6fed148a434b90bd7cdb2d036d7a2477e57fe6a663748fb0ea43",
+    "data/rules/oncePerGame.json": "e4c852b6135cd8df390de7ba1345f6fa528e1af6fe96fd76e69fc5f5f77d7383",
+    "data/rules/oracles.json": "4258b539dce953792beb450b607777c8379178800814477cde83b382731ea2c2",
+    "data/rules/poolRules.json": "044cc9480e53fc3e8575eea77d894361f5116d7715d0590138213d62672a7bef",
+    "data/rules/secrets.json": "f36c629802731c3e000fb9d53ff36e64c1f5ef85b9dbb4af74b11977316ad901",
+    "data/rules/specialCounters.json": "76503a3f1ca52e45e6b7df502ce15c709fb7d65377354e49e354d9f0a2d64862",
+    "data/rules/startDeckGroups.json": "6faaa720eab517a7bc2e6ec5a1615c924eec33e6b3d051a0cb0ab2d221f19a55"
+  },
+  "derived_tags": {
+    "path": "crates/hm-data/data/firestone-card-tags.json",
+    "sha256": "757f080d33ca1676c3f47a3ac0588e18a62d93a72ac36ec36faf717837d36cf5"
+  },
+  "clock_variations": [
+    {
+      "pointer": "/phases/1/frame/game/turnStartedAt",
+      "phase": "accepted",
+      "type": "positive integer milliseconds",
+      "source": "tracker game_vm uses ConstructedSession.turn_start_wall, set from wall clock when processing turn transition; replay input does not fix this processing clock"
+    },
+    {
+      "pointer": "/phases/2/frame/game/turnStartedAt",
+      "phase": "known-edges-and-discover",
+      "type": "positive integer milliseconds",
+      "source": "tracker game_vm uses ConstructedSession.turn_start_wall, set from wall clock when processing turn transition; replay input does not fix this processing clock"
+    },
+    {
+      "pointer": "/phases/3/frame/game/turnStartedAt",
+      "phase": "hand-left",
+      "type": "positive integer milliseconds",
+      "source": "tracker game_vm uses ConstructedSession.turn_start_wall, set from wall clock when processing turn transition; replay input does not fix this processing clock"
+    },
+    {
+      "pointer": "/phases/4/frame/game/turnStartedAt",
+      "phase": "assembled",
+      "type": "positive integer milliseconds",
+      "source": "tracker game_vm uses ConstructedSession.turn_start_wall, set from wall clock when processing turn transition; replay input does not fix this processing clock"
+    }
+  ],
+  "browser_excluded_queries": {
+    "accepted/stale-denied": "actual host only; stale timestamp must not masquerade as a current UI request",
+    "accepted/exact-derived-damage": "actual host checked; equivalent exact-id DOM exercised in mulligan"
+  },
+  "browser_models": [
+    "window geometry",
+    "explicit existing mulligan score readiness preserving identities",
+    "real locale dictionary companion"
+  ],
+  "upstream_expectation_sources": {
+    "bundle_sha256": "c84e5f66d32b38f976ec22aa3fdc78bb8947e8cd519b45256abd10b6570ce57e",
+    "CATA_308": "19.3.2 raw94525-94526 Hand/Deck/Play legendary excluding HERO",
+    "CATA_487": "19.3.2 raw94923-94924 Hand/Deck spell DAMAGE",
+    "JAIL_329": "19.3.2 raw530803-530805 Paladin/minion Hand/Deck/Play OR GivesHeroAttack Hand/Deck"
+  },
+  "limits": [
+    "WW_003 Other only known local Board minion subset",
+    "local card-art service is not part of this fixture; 53 card-art 404s were retained in initial DOM acceptance",
+    "not a legal-deck or live-game capture",
+    "global dynamic pool linking is retained separately from scoped highlights"
+  ]
+}
