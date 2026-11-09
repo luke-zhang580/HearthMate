@@ -1,8 +1,8 @@
 //! Opt-in, read-only real-log capture for H160. Outputs only below HM_H160_EXPORT_DIR.
+use hm_contract::types::AppState;
 use hm_core::{
     log::{decks::DecksLogParser, power::PowerLogParser, time::LocalOffset},
     tracker::Tracker,
-    types::AppState,
 };
 use serde_json::{json, Value};
 use std::collections::BTreeSet;

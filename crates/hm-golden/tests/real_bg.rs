@@ -17,11 +17,12 @@
 use std::collections::HashMap;
 use std::sync::{Arc, Mutex, OnceLock};
 
+use hm_contract::bg::{BgOfferKind, BgPoolVM};
+use hm_contract::types::{BgVM, GameVM, MatchRecord, OppVM};
 use hm_core::bg::BgSession;
 use hm_core::log::power::PowerLogParser;
 use hm_core::log::tail::{CatchupLineSplitter, MAX_CATCHUP_LINE_CHARS};
 use hm_core::tracker::Tracker;
-use hm_core::types::{BgOfferKind, BgPoolVM, BgVM, GameVM, MatchRecord, OppVM};
 use hm_golden::cards_fixture::replay_production_db;
 use hm_golden::{power_case_dir, shared_rules};
 

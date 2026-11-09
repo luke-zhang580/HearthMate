@@ -2,16 +2,16 @@
 
 #![cfg(test)]
 
+use hm_contract::types::{
+    EffectKind,
+    MatchSide::{Me, Opp},
+};
 use hm_core::test_support::scenario::*;
 use hm_core::{
     events::PowerEvent as E,
     log::power::PowerLogParser as P,
     rules::RuleSet,
     tracker::{reconnect as rec, Tracker},
-    types::{
-        EffectKind,
-        MatchSide::{Me, Opp},
-    },
 };
 use hm_data::cards::db::PAST_SETS_BUILD;
 use hm_golden::{load_rules as rules, repo_json as fixture_json, repo_root};
@@ -849,7 +849,7 @@ GDB_128|CS2_065
     }
 }
 
-fn one_effect(t: &Tracker, side: i64) -> hm_core::types::EffectVM {
+fn one_effect(t: &Tracker, side: i64) -> hm_contract::types::EffectVM {
     let vm = t.effects_vm().unwrap();
     let mut rows = if side == 1 { vm.mine } else { vm.opp };
     eq!(rows.len() => 1);
@@ -1507,8 +1507,8 @@ RESET_GAME
 /// the supplement table has them for the card's exact identity, and loading layers them on.
 #[test]
 fn facts() {
+    use hm_contract::types::{TrackedMechanic, TRACKED_MECHANICS};
     use hm_core::markers::mechanic_markers;
-    use hm_core::types::{TrackedMechanic, TRACKED_MECHANICS};
     let cases: Vec<_> = "TIME_003:REWIND
 TLC_107:KINDRED
 CATA_156:HERALD

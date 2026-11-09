@@ -86,13 +86,13 @@ use std::collections::BTreeSet;
 use std::path::{Path, PathBuf};
 use std::sync::{Arc, Mutex};
 
+use hm_contract::types::{AppState, MatchRecord};
 use hm_core::counters::badges::{counter_badges, BadgeInput, BadgeSettings};
 use hm_core::deck_panel::{attach_deck_panel, DeckPanelSettings, MetaTables};
 use hm_core::log::decks::DecksLogParser;
 use hm_core::log::power::PowerLogParser;
 use hm_core::log::time::LocalOffset;
 use hm_core::tracker::Tracker;
-use hm_core::types::{AppState, MatchRecord};
 use hm_golden::cards_fixture::{replay_production_db, FixtureCardsDb};
 use hm_golden::{bless_requested, shared_rules, split_log};
 use serde_json::{json, Value};
@@ -164,7 +164,7 @@ fn golden_badge_settings() -> BadgeSettings {
 /// 卡组面板金标的设置口径（`deckPanel` 与 `deck` / `opp` 的逐行口径）：出厂值（契约
 /// `AppSettings::default()`）——概率列开、抽光的牌灰显留位、今日会话与思考时间开（金标没有今日会话，胶囊恒缺省）。
 fn golden_deck_panel_settings() -> DeckPanelSettings {
-    let d = hm_core::types::AppSettings::default();
+    let d = hm_contract::types::AppSettings::default();
     DeckPanelSettings {
         draw_odds: d.overlay_draw_odds,
         show_drawn: d.overlay_show_drawn,
@@ -349,8 +349,8 @@ fn run_case_with(
 /// `auto_expand` 展开全部非豁免键，与对局态无关，由 hm-app 的用例覆盖。对局态（`game` / `deck` / `opp` / 有无 `bg`）
 /// 从本 case 已产出的 VM 读回，与生产帧装配读同一组字段。
 fn golden_overlay(vm: &Value) -> Result<Value, String> {
+    use hm_contract::types::{AppSettings, DeckVM, GameVM, HsVM, OppVM, UiMode};
     use hm_core::overlay_vm::{overlay_vm, ClientTable, OverlayFlags, OverlayInput};
-    use hm_core::types::{AppSettings, DeckVM, GameVM, HsVM, OppVM, UiMode};
     let game: GameVM =
         serde_json::from_value(vm["game"].clone()).map_err(|e| format!("game 读回：{e}"))?;
     let deck: Option<DeckVM> =
@@ -389,9 +389,9 @@ fn golden_overlay(vm: &Value) -> Result<Value, String> {
 /// showOppDeckGuess 开、showEffects / showPlayOrder 关），云统计关（没有云端胜率与切片行），不脱敏。对局态（`game` /
 /// `opp` / `secrets`）从本 case 已产出的 VM 读回，与生产帧装配读同一组字段。
 fn golden_opp_panel(vm: &Value) -> Result<Value, String> {
+    use hm_contract::types::{AppSettings, GameVM, HsVM, OppVM, SecretVM, UiMode};
     use hm_core::deck_panel::IngestAlertFlags;
     use hm_core::opp_panel::{opp_panel_vm, OppPanelFlags, OppPanelInput};
-    use hm_core::types::{AppSettings, GameVM, HsVM, OppVM, SecretVM, UiMode};
     let game: GameVM =
         serde_json::from_value(vm["game"].clone()).map_err(|e| format!("game 读回：{e}"))?;
     let opp: OppVM =
@@ -423,9 +423,10 @@ fn golden_opp_panel(vm: &Value) -> Result<Value, String> {
 /// 金标只锁对局态这一路——设置取出厂值（契约 `AppSettings::default()` 序列化成设置分片的形状）、今日会话缺省、本局置顶为空；
 /// `bg` / `bgPool` / `game` 从本 case 已产出的 VM 读回，与生产帧装配读同一组字段。非战棋 case（`bg` 为 null）为 null。
 fn golden_bg_panel(vm: &Value) -> Result<Value, String> {
+    use hm_contract::bg::BgPoolVM;
+    use hm_contract::types::{AppSettings, BgVM, GameVM, HsVM};
     use hm_core::bg::panel::{bg_panel_vm, BgPanelInput, BgPanelSettings, BgPins};
     use hm_core::deck_panel::IngestAlertFlags;
-    use hm_core::types::{AppSettings, BgPoolVM, BgVM, GameVM, HsVM};
     let bg: Option<BgVM> =
         serde_json::from_value(vm["bg"].clone()).map_err(|e| format!("bg 读回：{e}"))?;
     let Some(bg) = bg else {

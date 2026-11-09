@@ -9,9 +9,9 @@
 //! | `real-arena-underground-2026-09-10` | 地下竞技场，后手（coin），12 个日志回合，胜 |
 //! | `real-bg-36393` | 战棋单人（HearthSim CC0），12 轮，第 4 名 |
 
+use hm_contract::types::{MatchReplayVM, MatchSide};
 use hm_core::replay::{replay_power_lines, replay_report};
 use hm_core::tracker::game_round;
-use hm_core::types::{MatchReplayVM, MatchSide};
 use hm_golden::cards_fixture::replay_production_db;
 use hm_golden::power_case_dir;
 use serde_json::Value;
