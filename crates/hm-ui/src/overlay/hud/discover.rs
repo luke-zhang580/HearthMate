@@ -1,7 +1,7 @@
-//! 发现 / 三选助手区块（TS `overlayHud.ts` `discoverSection` 308–347）：卡组面板阶段区块（B 级），不折叠。
+//! 发现 / 三选助手区块：卡组面板阶段区块（B 级），不折叠。
 //!
 //! 只读宿主：竞技场发现池命中（`DiscoverCardVM.inArenaPool`）与构筑云统计抽到胜率（`.wr` / `.wrN`，宿主
-//! `attachDiscoverWr` 挂的；不回退 `metaStats`——样本库会把演示胜率画成真数）。胜率按 TS `Math.round` 取整后填文案。
+//! `hm_data::state_view::attach_store_lookups` 挂的；不回退 `metaStats`——样本库会把演示胜率画成真数）。胜率按 `js_round` 取整后填文案。
 
 use hm_contract::jsfmt::js_round;
 use hm_contract::types::{DiscoverCardVM, DiscoverVM};

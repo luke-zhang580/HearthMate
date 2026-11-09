@@ -1,22 +1,20 @@
-//! 悬浮层贴屏舞台（WASM-BRIEF-w4 §3「w4-stage」、§4.5）：
+//! 悬浮层贴屏舞台：
 //!
-//! - [`MulliganStage`]（`#mulligan-stage`）：留牌评分格叠在游戏换牌展示牌上方，TS
-//!   `overlayConstructed/mulligan.ts`；
-//! - [`OppHandMarkers`]（`#opp-hand-markers`）：对手手牌扇形上每张一枚胶囊，TS
-//!   `overlayConstructed/oppHandMarkers.ts`。
+//! - [`MulliganStage`]（`#mulligan-stage`）：留牌评分格叠在游戏换牌展示牌上方；
+//! - [`OppHandMarkers`]（`#opp-hand-markers`）：对手手牌扇形上每张一枚胶囊。
 //!
 //! 两块都只读宿主 VM：显隐门是 `OverlayVM.panels.{mulliganStage, oppHandMarkers}`，内容是
 //! `OverlayVM.mulligan`（`MulliganStageVM`）/ `OverlayVM.handMarkers`（`OppHandMarkersVM`，与 `opp.hand` 同下标）。
-//! 前端只做「只能前端排版」的部分（O-07e 舞台几何，照 TS）：舞台矩形与落位（`overlay::geometry`）、扇形偏移、
+//! 前端只做「只能前端排版」的部分（舞台几何）：舞台矩形与落位（`overlay::geometry`）、扇形偏移、
 //! 拥挤错排（量胶囊实测盒，在 `request_animation_frame` 里量、写 `margin-top`）。
 //!
-//! 舞台根节点的内联 `style` 只由本模块写（[`install_stage_style`]：TS `layoutStage` / `layoutMulliganStage`）。几何
-//! 照 TS 的待回显口径（WASM-BRIEF-w4 §10 w4-frame 条）：拖动中（`drag::pointer_held`）几何
+//! 舞台根节点的内联 `style` 只由本模块写（[`install_stage_style`]）。几何
+//! 走待回显口径：拖动中（`drag::pointer_held`）几何
 //! 整帧不碰、只写自定义属性；松手到设置回显之前用提交值（`drag::pending_pixel_untracked`）；回显同值或超时（宿主拒写 /
 //! 夹取）后回到设置值——舞台随之弹回。写不写按节点上**当前**的行内值比（不按「上次自己写的值」去重：拖柄引擎拖动时
-//! 直接改 left / top，按自记账比会漏掉弹回与下一局的复位）。拖柄交给 w4-frame 的 `bind_stage_drag`。
+//! 直接改 left / top，按自记账比会漏掉弹回与下一局的复位）。拖柄交给 `drag.rs` 的 `bind_stage_drag`。
 //! `#opp-hand-markers` 不挂 `.panel`（[LOCK]：命中矩形按 `.panel` 上报，整条透明带会变成点击黑洞）。独立面板窗
-//! （`?panel=`）里两块恒不出（TS `ui.soloPanel` 早退）。
+//! （`?panel=`）里两块恒不出。
 
 mod hand_markers;
 mod mulligan;

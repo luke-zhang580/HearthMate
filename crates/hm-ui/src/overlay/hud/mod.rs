@@ -1,24 +1,22 @@
 //! 悬浮层 HUD 区块：卡组 / 对手两面板共用的奥秘助手、墓地与池徽章、场上持续物、
-//! 入场序、发现、英雄胶囊（血量 / 法力 / 关键词等），外加贴屏奥秘候选浮窗 `#secret-cands`。TS 来源：`overlayHud.ts` 166–635、
-//! `overlayConstructed/secretRows.ts`（147）、`overlayBoard.ts`（146）。
+//! 入场序、发现、英雄胶囊（血量 / 法力 / 关键词等），外加贴屏奥秘候选浮窗 `#secret-cands`。
 //!
 //! 只读宿主 VM：候选排序（`SecretVM.candidates` 已是「仍可能在前、已排除沉底」）、奥秘标题 / 「可能 x/y」/ 演示数据 /
 //! 浮窗门（`OppPanelVM.secrets`）、各区块显隐（`OppPanelVM.sections`、`OverlayPanelsVM.secretCands`）、墓地合计与池徽章 /
 //! 阵亡行池标记（`GraveVM.mineTotal` / `GravePoolsVM.badges` / `GraveCardVM.poolMarks`）、入场序关键词与身材
 //! （`BoardMinionVM.keywords` / `.atkHp`）、武器耐久文案与任务达成（`EffectVM.atkDurability` / `.done`）都由宿主
-//! （`hm_core::opp_panel`）算好；这里只取词、拼行内文案、排 DOM。血量胶囊没有宿主 VM（台账 §6：读 `GameVM` 与投影里
-//! `counters` 的两项，法力缺省时回退），胶囊的拆分与阈值照 TS `patchHeroHp`。
+//! 算好；这里只取词、拼行内文案、排 DOM。血量胶囊没有专用的宿主胶囊 VM（读 `GameVM` 与投影里
+//! `counters` 的两项，法力缺省时回退）。
 //!
-//! # 更新粒度（§5.5）
+//! # 更新粒度
 //! 每个区块一份 `Memo<Option<模型>>`：模型是区块里要画的全部文案与行数据（取词在 Memo 里做，随字典换新），内容没变
 //! 不通知。区块视图本身是静态的（行里不挂响应式闭包），模型变了按 [`swap_block`] 两级重建：
 //! - 结构（行身份序列、折叠态）没变：原位重建，tachys 对静态文本 / 属性按值比较，只写变了的那几处（一张候选被排除 =
 //!   1 条 class 记录；一个随从掉血 = 1 条文本记录）；
-//! - 结构变了：换到另一支，新块在文档外建好再换下旧块（tachys 0.2.18 `src/view/either.rs:38–49`），整块 2 条 childList，
-//!   与 TS 整块 `replaceChildren` 同量级。
+//! - 结构变了：换到另一支，新块在文档外建好再换下旧块（tachys 0.2.18 `src/view/either.rs:38–49`），整块 2 条 childList。
 //!
 //! 不用「每行一个响应式闭包」：tachys 的响应式闭包在父级重建时是「建新的 + 卸旧的」（`src/reactive_graph/mod.rs:77–83`），
-//! 行数一变每行都整段换新节点，变更数反而高于 TS。
+//! 行数一变每行都整段换新节点，变更数反而更多。
 //!
 //! # 行
 //! HUD 的行不走 `components::card_row::OverlayCardRow` 组件：行中段的 `.secret-trigs`、任务达成 `data-quest-done`、
