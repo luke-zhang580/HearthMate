@@ -309,7 +309,7 @@ powershell.exe -NoProfile -ExecutionPolicy Bypass -File scripts/start-dev.ps1
 - `.github/workflows/cascade-smoke-rs.yml`：按路径触发（可用 `candidate/**` 标签补验），两个必过作业：hm-browser 的 fmt / clippy / test，以及无头 Chrome 里的 Rust 版真层叠冒烟；两项都在 `release.yml` 的必需检查里。
 - `.github/workflows/bench.yml`：每周与手动跑 `#[ignore]` 的基准，不进必需检查；`.github/dependabot.yml` 每周升级 action 版本。
 - 本地 pre-push 钩子（不强制）：`git config core.hooksPath scripts/githooks` 启用后每次 push 前跑 `cargo xtask pre-push`（步骤以 `cargo xtask pre-push --list` 为准）；`git push --no-verify` 可跳过一次；`scripts/pre-push.sh` 也可手动运行。共享开发机上先 `export HM_HEAVY=<全机锁脚本>`，重型步骤各自经它排锁。
-- 去 npm 进度：`cargo xtask de-npm-check` 列出仍受控的 `*.ts` / `*.mjs` / `*.js` / `*.cjs` / `package*.json` / `tsconfig*.json` / JS 锁文件（运行期 JS 白名单除外：`crates/hm-ui/boot.js` 与 `crates/hm-browser/assets/` 下的 7 份冒烟 / 回归脚本，共 8 份，清单以 `xtask/src/tasks/de_npm_check.rs` 的 `JS_ALLOWLIST` 为准；白名单文件被删报「白名单过期」）与工作流里的 npm / npx / pnpm / yarn / bun / `node <参数>` 调用，全部为 0 才算完成（r15 去 npm 后应为 0）。
+- 去 npm 进度：`cargo xtask de-npm-check` 列出仍受控的 `*.ts` / `*.mjs` / `*.js` / `*.cjs` / `package*.json` / `tsconfig*.json` / JS 锁文件（运行期 JS 白名单除外：`crates/hm-ui/boot.js` 与 `crates/hm-browser/assets/` 下登记的冒烟 / 回归脚本，清单以 `xtask/src/tasks/de_npm_check.rs` 的 `JS_ALLOWLIST` 为准；白名单文件被删报「白名单过期」）与工作流里的 npm / npx / pnpm / yarn / bun / `node <参数>` 调用，全部为 0 才算完成（r15 去 npm 后应为 0）。
 
 ### 更新检查源
 
