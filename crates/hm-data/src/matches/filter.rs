@@ -3,8 +3,8 @@
 //! 页 / 汇总 / CSV 导出共用这一处口径。**空串等于不筛**——界面的筛选表单把没填的项当空串发过来，
 //! 所以这条不是可有可无的细节。
 
+use hm_contract::types::{MatchRecord, RankTier};
 use hm_core::rank::rank_label;
-use hm_core::types::{MatchRecord, RankTier};
 
 use super::record::{match_duration_bucket, match_month_key, match_note_hits, match_opp_name_hits};
 use crate::clock::LocalTz;
@@ -143,8 +143,8 @@ pub fn matches_filter(record: &MatchRecord, filter: Option<&MatchFilter>, tz: Lo
     }
     if let Some(want) = active(&filter.coin_play) {
         let current = record.coin_play.map(|c| match c {
-            hm_core::types::CoinPlay::Coin => "coin",
-            hm_core::types::CoinPlay::Play => "play",
+            hm_contract::types::CoinPlay::Coin => "coin",
+            hm_contract::types::CoinPlay::Play => "play",
         });
         if current != Some(want) {
             return false;
@@ -179,7 +179,7 @@ pub fn matches_filter(record: &MatchRecord, filter: Option<&MatchFilter>, tz: Lo
 #[cfg(test)]
 mod tests {
     use super::*;
-    use hm_core::types::CoinPlay;
+    use hm_contract::types::CoinPlay;
 
     fn rec() -> MatchRecord {
         MatchRecord {
@@ -261,7 +261,7 @@ mod tests {
 
     #[test]
     fn rank_filter_buckets_by_rank_label() {
-        use hm_core::types::RankMedal;
+        use hm_contract::types::RankMedal;
         let filter = |tier: &str| MatchFilter {
             rank_tier: Some(tier.into()),
             ..Default::default()

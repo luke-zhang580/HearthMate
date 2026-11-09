@@ -99,12 +99,12 @@ impl FsError {
 
     /// 界面上的一次失败：类别只有 `Io` 看得出（按原始 I/O 错误判），其余变体判不出；原文只进悬停提示与日志。
     #[must_use]
-    pub fn host_error(&self) -> hm_core::types::HostErrorVM {
+    pub fn host_error(&self) -> hm_contract::types::HostErrorVM {
         let kind = match self {
             Self::Io { source, .. } => hm_core::err_kind::of_io(source),
             _ => hm_core::err_kind::ErrKind::Other,
         };
-        hm_core::types::HostErrorVM {
+        hm_contract::types::HostErrorVM {
             kind,
             detail: self.to_string(),
         }

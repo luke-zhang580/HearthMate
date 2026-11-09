@@ -208,13 +208,13 @@ impl CardsService {
         true
     }
 
-    pub fn view(&self) -> hm_core::types::CardsDbVM {
+    pub fn view(&self) -> hm_contract::types::CardsDbVM {
         self.frame_view().0
     }
 
     /// 状态摘要和内容身份同次捕获，帧内评分与卡库修订不能再各自重读发布槽。
-    pub fn frame_view(&self) -> (hm_core::types::CardsDbVM, Arc<CardsDb>) {
-        use hm_core::types::{CardsDbSource as Src, CardsDbStatus as St};
+    pub fn frame_view(&self) -> (hm_contract::types::CardsDbVM, Arc<CardsDb>) {
+        use hm_contract::types::{CardsDbSource as Src, CardsDbStatus as St};
         let db = lock(&self.state);
         let game = self.game_build.load(Ordering::Relaxed);
         let game_build = db
@@ -226,7 +226,7 @@ impl CardsService {
             .filter(|game| catchup.build == *game)
             .map(|_| catchup.last_at + catchup_interval(catchup.since, catchup.last_at));
         let (revision, cards) = self.snapshot();
-        let view = hm_core::types::CardsDbVM {
+        let view = hm_contract::types::CardsDbVM {
             revision,
             status: match db.status {
                 CardsDbStatus::Idle => St::Idle,
@@ -249,14 +249,14 @@ impl CardsService {
                 .filter(|n| *n > 0),
             error: db.error.clone(),
             related_error: db.last_related_error.as_ref().map(|r| {
-                hm_core::types::CardsDbRelatedError {
+                hm_contract::types::CardsDbRelatedError {
                     message: r.message.clone(),
                     page: r.page,
                     attempts: r.attempts,
                 }
             }),
             firestone: db.firestone_version.clone().map(|version| {
-                hm_core::types::CardsDbFirestone {
+                hm_contract::types::CardsDbFirestone {
                     version,
                     related: i64::try_from(db.firestone_related_count).unwrap_or(i64::MAX),
                 }
@@ -322,7 +322,7 @@ mod tests {
     struct InspectingHttp<'a> {
         service: &'a CardsService,
         inner: StubHttpClient,
-        frames: Mutex<Vec<(hm_core::types::CardsDbVM, Arc<CardsDb>)>>,
+        frames: Mutex<Vec<(hm_contract::types::CardsDbVM, Arc<CardsDb>)>>,
     }
 
     impl HttpClient for InspectingHttp<'_> {
@@ -351,7 +351,7 @@ mod tests {
             // 未找到目标缓存时仍保留旧索引；不能仅因开始读新语言而改写身份。
             assert!(!service.load_cache_only(target));
             let (pending, cards) = service.frame_view();
-            assert_eq!(pending.status, hm_core::types::CardsDbStatus::Ready);
+            assert_eq!(pending.status, hm_contract::types::CardsDbStatus::Ready);
             assert_eq!(pending.locale, initial);
             assert_eq!(pending.revision, before.revision);
             assert!(Arc::ptr_eq(&cards, &old_cards));
@@ -373,14 +373,14 @@ mod tests {
             let frames = lock(&client.frames);
             assert!(frames.len() >= 2, "目录与正文请求都检查加载中身份");
             for (view, cards) in frames.iter() {
-                assert_eq!(view.status, hm_core::types::CardsDbStatus::Downloading);
+                assert_eq!(view.status, hm_contract::types::CardsDbStatus::Downloading);
                 assert_eq!(view.locale, initial);
                 assert_eq!(view.locale, cards.locale);
                 assert_eq!(view.revision, before.revision);
                 assert_eq!(cards.get("CS2_029").expect("old card").name, initial_name);
             }
             let (ready, cards) = service.frame_view();
-            assert_eq!(ready.status, hm_core::types::CardsDbStatus::Ready);
+            assert_eq!(ready.status, hm_contract::types::CardsDbStatus::Ready);
             assert_eq!(ready.locale, target);
             assert_eq!(ready.locale, cards.locale);
             assert!(ready.revision > before.revision);
@@ -403,7 +403,10 @@ mod tests {
             let (before, old_cards) = service.frame_view();
             service.set_locale(target);
             service.load(&OfflineHttpClient, target, true);
-            assert_eq!(service.view().status, hm_core::types::CardsDbStatus::Error);
+            assert_eq!(
+                service.view().status,
+                hm_contract::types::CardsDbStatus::Error
+            );
             assert_eq!(service.snapshot().0, before.revision);
             // 随后的衍生数据更新会发布新快照，但它仍然使用原语言卡牌。
             service.apply_firestone_pack(&FirestonePack {
@@ -466,7 +469,7 @@ mod tests {
         }));
         assert!(crashed.is_err());
         let view = service.view();
-        assert_eq!(view.status, hm_core::types::CardsDbStatus::Error);
+        assert_eq!(view.status, hm_contract::types::CardsDbStatus::Error);
         assert_eq!(view.error, None, "上一次的原因不挂到这次");
         assert_eq!(
             (
@@ -488,7 +491,10 @@ mod tests {
             &json!([{ "id": "CS2_029", "dbfId": 315, "name": "火球术", "cost": 4 }]),
         );
         assert!(service.load(&ok, "zhCN", true));
-        assert_eq!(service.view().status, hm_core::types::CardsDbStatus::Ready);
+        assert_eq!(
+            service.view().status,
+            hm_contract::types::CardsDbStatus::Ready
+        );
     }
 
     #[test]
@@ -499,7 +505,7 @@ mod tests {
         let (view, cards) = service.frame_view();
         assert_eq!(view.count, 0);
         assert_eq!(cards.count(), 0);
-        assert_eq!(view.status, hm_core::types::CardsDbStatus::Error);
+        assert_eq!(view.status, hm_contract::types::CardsDbStatus::Error);
         assert_eq!(view.locale, "enUS");
     }
 }

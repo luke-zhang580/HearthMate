@@ -6,7 +6,7 @@ use crate::arena::view::{
 };
 use crate::arena::{runs, season};
 use hm_contract::ipc::ArenaRunRow;
-use hm_core::types::ArenaRun;
+use hm_contract::types::ArenaRun;
 use std::sync::{atomic::Ordering, Arc};
 
 #[derive(Debug)]
@@ -16,9 +16,9 @@ pub struct ArenaRunsView {
     /// 赛季摘要
     pub season: crate::arena::season::ArenaSeasonRecap,
     /// `hs.arenaSeason`（类型化，每帧直接克隆这份小对象）
-    pub season_vm: hm_core::types::ArenaSeasonVM,
+    pub season_vm: hm_contract::types::ArenaSeasonVM,
     /// `hs.arenaRedraft`：进行中轮次处于重抽时的整副排序；与轮次行同一次构建
-    pub redraft: Option<hm_core::types::ArenaRedraftVM>,
+    pub redraft: Option<hm_contract::types::ArenaRedraftVM>,
 }
 
 impl ArenaRunsView {
@@ -43,7 +43,7 @@ pub(super) struct ArenaCache {
     rows: Option<Arc<ArenaRowCache>>,
     builds: u64,
     scored: u64,
-    offer: Option<(String, Option<hm_core::types::ArenaOfferVM>)>,
+    offer: Option<(String, Option<hm_contract::types::ArenaOfferVM>)>,
     offer_builds: u64,
 }
 
@@ -148,7 +148,7 @@ impl ArenaService {
         cards_revision: u64,
         cloud_token: &str,
         builder: &ArenaViewBuilder<'_>,
-    ) -> Option<hm_core::types::ArenaOfferVM> {
+    ) -> Option<hm_contract::types::ArenaOfferVM> {
         use std::hash::Hasher as _;
         let has_memory_draft = input.choices.as_ref().is_some_and(|c| !c.is_empty())
             || input.package_popup.as_ref().is_some_and(|p| !p.is_empty());
@@ -212,7 +212,7 @@ struct ArenaRowEntry {
     hash: u64,
     row: Arc<ArenaRunRow>,
     /// 进行中且重抽时的整副排序（与该行同一份统计表口径）
-    redraft: Option<hm_core::types::ArenaRedraftVM>,
+    redraft: Option<hm_contract::types::ArenaRedraftVM>,
 }
 
 /// 逐轮评分的增量缓存：随轮次视图一起发布，下一次未命中时按轮复用。
@@ -231,7 +231,7 @@ struct ArenaRowCache {
 struct ArenaRowsBuilt {
     /// 全部轮次行（时间正序）
     rows: Vec<Arc<ArenaRunRow>>,
-    redraft: Option<hm_core::types::ArenaRedraftVM>,
+    redraft: Option<hm_contract::types::ArenaRedraftVM>,
     /// 下一次构建要复用的缓存
     cache: ArenaRowCache,
     /// 本次真正重算的轮数
@@ -277,7 +277,7 @@ fn hash_serialized<T: serde::Serialize + ?Sized>(
 /// 一轮的内容指纹：`ArenaRun` 全部字段 + 归属到它的竞技场局 W-L / 判定模式。
 /// 行只由这些 + 卡库 / 云表决定，后两者由缓存的 `token` 管。
 fn arena_run_content_hash(
-    run: &hm_core::types::ArenaRun,
+    run: &hm_contract::types::ArenaRun,
     record: &crate::arena::runs::ArenaRunRecord,
 ) -> u64 {
     use std::hash::{Hash as _, Hasher as _};
@@ -287,8 +287,8 @@ fn arena_run_content_hash(
     record.losses.hash(&mut h);
     let mode: u8 = match record.observed_mode {
         None => 0,
-        Some(hm_core::types::ArenaMode::Normal) => 1,
-        Some(hm_core::types::ArenaMode::Underground) => 2,
+        Some(hm_contract::types::ArenaMode::Normal) => 1,
+        Some(hm_contract::types::ArenaMode::Underground) => 2,
     };
     mode.hash(&mut h);
     h.finish()
@@ -370,7 +370,7 @@ fn build_rows(
         }
     }
     let mut out = Vec::with_capacity(runs.len());
-    let mut redraft: Option<hm_core::types::ArenaRedraftVM> = None;
+    let mut redraft: Option<hm_contract::types::ArenaRedraftVM> = None;
     let mut entries: std::collections::HashMap<String, ArenaRowEntry> =
         std::collections::HashMap::with_capacity(runs.len());
     for (run, slot) in runs.iter().zip(slots) {

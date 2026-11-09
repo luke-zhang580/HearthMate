@@ -19,7 +19,7 @@
 
 use std::time::Duration;
 
-use hm_core::types::ProxyMode;
+use hm_contract::types::ProxyMode;
 use url::Url;
 
 /// 出站请求统一 UA。

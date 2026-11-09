@@ -480,7 +480,7 @@ pub struct CardsDb {
     pub status: CardsDbStatus,
     pub locale: String,
     /// 最近一次卡表下载失败的类别与原文（[`CardsDownloadError`]）。
-    pub error: Option<hm_core::types::HostErrorVM>,
+    pub error: Option<hm_contract::types::HostErrorVM>,
     /// 卡库下载成功但写盘失败：内存已可用，只记状态供状态页。
     pub persist_error: Option<String>,
     /// `refresh_related` 抓取成功但写盘失败。
@@ -1004,7 +1004,7 @@ impl CardsDb {
         hm_contract::deck_rules::DraftCard {
             construction: self.construction_of(c.dbf_id),
             card_type: c.card_type.clone(),
-            rune_cost: Some(hm_core::types::DeckRunes {
+            rune_cost: Some(hm_contract::types::DeckRunes {
                 blood: r.blood,
                 frost: r.frost,
                 unholy: r.unholy,
@@ -2141,12 +2141,12 @@ enum CardsDownloadError {
 }
 
 impl CardsDownloadError {
-    fn host_error(&self) -> hm_core::types::HostErrorVM {
+    fn host_error(&self) -> hm_contract::types::HostErrorVM {
         let kind = match self {
             Self::Http(e) => e.err_kind(),
             _ => hm_core::err_kind::ErrKind::Other,
         };
-        hm_core::types::HostErrorVM {
+        hm_contract::types::HostErrorVM {
             kind,
             detail: self.to_string(),
         }
@@ -5251,7 +5251,7 @@ mod tests {
         assert_eq!(db.latest_build, Some(251_952));
         assert_eq!(
             db.error,
-            Some(hm_core::types::HostErrorVM {
+            Some(hm_contract::types::HostErrorVM {
                 kind: hm_core::err_kind::ErrKind::Other,
                 detail: "HTTP 503".into(),
             })

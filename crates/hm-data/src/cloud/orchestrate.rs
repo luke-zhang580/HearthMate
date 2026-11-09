@@ -22,7 +22,7 @@ pub const BG_LEADERBOARD_RETRY_MS: i64 = 2 * 60 * 1000;
 /// `game_type` 覆盖 bgVM 尚未成形（刚进本局、英雄选择之前）的窗口。
 #[must_use]
 pub fn bg_leaderboard_wanted(bg_present: bool, game_type: Option<&str>) -> bool {
-    bg_present || hm_core::game_type::is_battlegrounds_type(game_type)
+    bg_present || hm_contract::game_type::is_battlegrounds_type(game_type)
 }
 
 /// 榜单刷新是否被退避挡住。

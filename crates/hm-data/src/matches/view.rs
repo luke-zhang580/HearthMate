@@ -27,12 +27,13 @@
 //! `byOppRows`，其余由 `get-match-summary` 命令经 [`super::MatchStore::summary_reply`] →
 //! [`attach_summary_views`] 从摘要与同一遍筛选出的记录派生后附上。
 
-use hm_core::game_type::{is_battlegrounds_duo, is_battlegrounds_type, FormatType, GameType};
-use hm_core::types::{
+use hm_contract::game_type::{is_battlegrounds_duo, is_battlegrounds_type, FormatType, GameType};
+use hm_contract::match_views::WlBarRowVM;
+use hm_contract::types::{
     BgPlaceHeadlineVM, MatchBgOnlyMetricsVM, MatchBgRatingSeriesVM, MatchMonthBarVM,
     MatchMonthTrendVM, MatchRankPointVM, MatchRankSeriesVM, MatchRatingCurveVM, MatchRatingPointVM,
     MatchRatingStatsVM, MatchRecord, MatchShareBgHeroVM, MatchShareCardVM, MatchSummary,
-    MatchSummaryBg, MatchSummaryBucket, MatchSummaryFacets, RankMedal, TrendTickVM, WlBarRowVM,
+    MatchSummaryBg, MatchSummaryBucket, MatchSummaryFacets, RankMedal, TrendTickVM,
 };
 use indexmap::IndexMap;
 
@@ -581,8 +582,8 @@ pub fn attach_summary_views(
 mod tests {
     use super::*;
     use crate::matches::record::MATCH_RANK_LEGEND_BASE;
-    use hm_contract::match_views::PlaceTone;
-    use hm_core::types::{MatchSummaryBgHero, RankLabelVM, RankTier, WrTone};
+    use hm_contract::match_views::{PlaceTone, WrTone};
+    use hm_contract::types::{MatchSummaryBgHero, RankLabelVM, RankTier};
 
     fn bucket(w: i64, l: i64, tied: i64) -> MatchSummaryBucket {
         MatchSummaryBucket {
@@ -1423,15 +1424,15 @@ pub struct ArenaMatchRow {
 }
 
 impl ArenaMatchRow {
-    pub fn from_records(records: &[hm_core::types::MatchRecord]) -> Vec<Self> {
+    pub fn from_records(records: &[hm_contract::types::MatchRecord]) -> Vec<Self> {
         records
             .iter()
             .filter(|r| {
                 matches!(
-                    hm_core::game_type::GameType::of(r.game_type.as_deref()),
+                    hm_contract::game_type::GameType::of(r.game_type.as_deref()),
                     Some(
-                        hm_core::game_type::GameType::Arena
-                            | hm_core::game_type::GameType::UndergroundArena
+                        hm_contract::game_type::GameType::Arena
+                            | hm_contract::game_type::GameType::UndergroundArena
                     )
                 )
             })

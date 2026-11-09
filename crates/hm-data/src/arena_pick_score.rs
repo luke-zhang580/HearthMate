@@ -3,7 +3,7 @@
 //! 三张候选只认内存侧车读到的 cardId，不从牌池或参考榜推断。
 //! 分数只来自已拉取的 Firestone 公开统计；缺样本不下伪分、不推荐。
 //!
-//! 输出结构用 `hm_core::types::{ArenaOfferCard, ArenaWrKind, ArenaRedraftCardVM}`（契约，直出 IPC）。
+//! 输出结构用 `hm_contract::types::{ArenaOfferCard, ArenaWrKind, ArenaRedraftCardVM}`（契约，直出 IPC）。
 
 use crate::cards::firestone::related_synergy_hit;
 use crate::cards::{card_id_lookup_keys, strip_set_prefix};
@@ -12,8 +12,8 @@ use crate::cloud::parse::{
     ARENA_OVERLAY_LOW_DATA, WILSON_Z95,
 };
 use crate::meta::MetaCardStats;
+use hm_contract::types::{ArenaOfferCard, ArenaRedraftCardVM, ArenaWrKind};
 use hm_core::deckstring::BASIC_HERO_CARD_ID;
-use hm_core::types::{ArenaOfferCard, ArenaRedraftCardVM, ArenaWrKind};
 use indexmap::{IndexMap, IndexSet};
 
 /// `cardsDb.firestoneRelatedIds` 注入点。

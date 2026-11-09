@@ -7,13 +7,13 @@
 use std::path::Path;
 use std::sync::{Arc, Mutex};
 
+use hm_contract::types::MatchRecord;
 use hm_core::log::arena::{ArenaEvent, ArenaLogParser, SessionAnchor};
 use hm_core::log::power::PowerLogParser;
 use hm_core::log::tail::TickRollbackCounter;
 use hm_core::log::time::{log_time_ticks, LocalOffset};
 use hm_core::test_support::NullCardsDb;
 use hm_core::tracker::Tracker;
-use hm_core::types::MatchRecord;
 use hm_data::arena::store::{ArenaStore, ArenaStoreOptions};
 use hm_data::clock::{Clock, LocalTz};
 use hm_data::matches::store::{MatchStore, MatchStoreOptions};

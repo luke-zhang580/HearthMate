@@ -13,8 +13,8 @@ use crate::archetypes::{
 };
 use crate::clock::{Clock, LocalTz};
 use crate::sync::lock;
+use hm_contract::types::{MatchRecord, StoreIssue};
 use hm_core::tracker::match_::SessionRow;
-use hm_core::types::{MatchRecord, StoreIssue};
 use indexmap::IndexMap;
 use serde_json::Value;
 use std::collections::HashMap;
@@ -29,7 +29,7 @@ const REJUDGE_BACKUP_FILES: &[&str] = &crate::fs::backup::MATCH_STORE_FILES;
 struct PendingQueue {
     pending: Vec<PendingMatchWrite>,
     failed: Vec<FailedMatchWrite>,
-    spill_error: Option<hm_core::types::HostErrorVM>,
+    spill_error: Option<hm_contract::types::HostErrorVM>,
 }
 #[derive(Debug, Default)]
 struct LostMatches {
@@ -237,7 +237,7 @@ impl MatchService {
         self.deliver_match(&clean, catchup, 0, None)
     }
 
-    fn remember_sidecar_enrichment(&self, record: &hm_core::types::MatchRecord, now: i64) {
+    fn remember_sidecar_enrichment(&self, record: &hm_contract::types::MatchRecord, now: i64) {
         let Some(kind) =
             sidecar_enrich_kind_for(record.game_type.as_deref(), record.format_type.as_deref())
         else {
@@ -269,7 +269,7 @@ impl MatchService {
         &self,
         bg_rating: Option<i64>,
         bg_duos_rating: Option<i64>,
-        rank_detail: Option<&hm_core::types::RankDetail>,
+        rank_detail: Option<&hm_contract::types::RankDetail>,
         scene: Option<i64>,
         now: i64,
     ) -> bool {
@@ -397,7 +397,7 @@ impl MatchService {
 
     fn deliver_match(
         &self,
-        record: &hm_core::types::MatchRecord,
+        record: &hm_contract::types::MatchRecord,
         catchup: bool,
         attempts: u32,
         batch_epoch: Option<u64>,
@@ -488,10 +488,10 @@ impl MatchService {
             queued: false,
             failed: false,
             arena_changed: matches!(
-                hm_core::game_type::GameType::of(record.game_type.as_deref()),
+                hm_contract::game_type::GameType::of(record.game_type.as_deref()),
                 Some(
-                    hm_core::game_type::GameType::Arena
-                        | hm_core::game_type::GameType::UndergroundArena
+                    hm_contract::game_type::GameType::Arena
+                        | hm_contract::game_type::GameType::UndergroundArena
                 )
             ),
         }
@@ -523,7 +523,7 @@ impl MatchService {
 
     fn enqueue_failure(
         &self,
-        record: &hm_core::types::MatchRecord,
+        record: &hm_contract::types::MatchRecord,
         catchup: bool,
         next_attempts: u32,
         outcome: MatchDeliverOutcome,
@@ -595,7 +595,7 @@ impl MatchService {
         lock(&self.queue).spill_error = error;
     }
 
-    pub fn pending_match_writes_vm(&self) -> Option<hm_core::types::PendingMatchWritesVM> {
+    pub fn pending_match_writes_vm(&self) -> Option<hm_contract::types::PendingMatchWritesVM> {
         let queue = lock(&self.queue);
         if queue.pending.is_empty() && queue.failed.is_empty() && queue.spill_error.is_none() {
             return None;
@@ -605,7 +605,7 @@ impl MatchService {
             .iter()
             .filter(|f| f.reason.is_retryable())
             .count();
-        Some(hm_core::types::PendingMatchWritesVM {
+        Some(hm_contract::types::PendingMatchWritesVM {
             retrying: i64::try_from(queue.pending.len() + parked).unwrap_or(i64::MAX),
             failed: i64::try_from(queue.failed.len() - parked).unwrap_or(i64::MAX),
             spill_error: queue.spill_error.clone(),
@@ -622,9 +622,9 @@ impl MatchService {
             .fetch_add(i64::from(n), Ordering::Relaxed);
     }
 
-    pub fn lost_matches_vm(&self) -> Option<hm_core::types::LostMatchesVM> {
+    pub fn lost_matches_vm(&self) -> Option<hm_contract::types::LostMatchesVM> {
         let count = self.lost_matches.count.load(Ordering::Relaxed);
-        (count > 0).then(|| hm_core::types::LostMatchesVM {
+        (count > 0).then(|| hm_contract::types::LostMatchesVM {
             count,
             last_at: self.lost_matches.last_at.load(Ordering::Relaxed),
         })
@@ -645,7 +645,11 @@ impl MatchService {
     pub fn find_record(&self, key: &str) -> Option<MatchRecord> {
         self.with_store(|m| m.find_record(key, true))
     }
-    pub fn summary(&self, filter: &MatchFilter, archived: bool) -> hm_core::types::MatchSummary {
+    pub fn summary(
+        &self,
+        filter: &MatchFilter,
+        archived: bool,
+    ) -> hm_contract::types::MatchSummary {
         self.with_store(|m| m.summary_reply(Some(filter), archived))
     }
     pub fn archive_summary(&self) -> hm_contract::ipc::ArchiveSummaryReply {
@@ -967,7 +971,7 @@ fn match_write_failure_note(reason: Option<FailedMatchReason>) -> &'static str {
         Some(_) => "记录非法，永久失败、放弃落库",
     }
 }
-fn sidecar_rank_presence(detail: Option<&hm_core::types::RankDetail>) -> &'static str {
+fn sidecar_rank_presence(detail: Option<&hm_contract::types::RankDetail>) -> &'static str {
     match detail.map(|d| (d.standard.is_some(), d.wild.is_some())) {
         Some((true, true)) => "有（标准 + 狂野）",
         Some((true, false)) => "仅标准",
@@ -1046,10 +1050,10 @@ mod tests {
         let dir = tempfile::tempdir().expect("临时目录");
         let s = open(dir.path());
         assert!(s.lost_matches_vm().is_none(), "一局没丢时缺省");
-        let rec = hm_core::types::MatchRecord {
+        let rec = hm_contract::types::MatchRecord {
             ts: 1,
             result: "WON".to_string(),
-            ..hm_core::types::MatchRecord::default()
+            ..hm_contract::types::MatchRecord::default()
         };
         s.enqueue_failure(
             &rec,

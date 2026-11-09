@@ -29,7 +29,7 @@ use std::io::Write;
 use std::path::{Path, PathBuf};
 use std::sync::{Arc, Mutex};
 
-use hm_core::types::{HostErrorVM, SavedDeck, StoreIssue, StoreIssueKind, StoreKind};
+use hm_contract::types::{HostErrorVM, SavedDeck, StoreIssue, StoreIssueKind, StoreKind};
 use serde_json::{json, Value};
 
 use crate::clock::Clock;

@@ -8,8 +8,8 @@ use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicI64, AtomicU32, Ordering};
 use std::sync::{Arc, Mutex, OnceLock};
 
+use hm_contract::types::{ArenaMode, ArenaRun, StoreIssue};
 use hm_core::log::arena::{ArenaEvent, ARENA_CONTAINS_SETTLE_MS};
-use hm_core::types::{ArenaMode, ArenaRun, StoreIssue};
 
 use super::memory_deck::{ArenaDeckFrameStats, ArenaMemoryDeckApply, ArenaMemoryDraft};
 use super::store::{ArenaFlushStep, ArenaStore, ArenaStoreOptions, RarityLookup, SetRunModeResult};
@@ -401,7 +401,7 @@ impl ArenaService {
         lock(&self.state).store.set_package_members_of(lookup);
     }
     /// `season_start`：本赛季起点（`super::season::arena_season_start_ts`），早于它见到的组整组换新。
-    pub fn learn_packages(&self, mem: &hm_core::types::MemReaderVM, season_start: i64) -> bool {
+    pub fn learn_packages(&self, mem: &hm_contract::types::MemReaderVM, season_start: i64) -> bool {
         if mem.offsets_suspect == Some(true) {
             return false;
         }

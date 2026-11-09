@@ -37,7 +37,7 @@
 
 use std::path::{Path, PathBuf};
 
-use hm_core::types::{HostErrorVM, StoreIssue, StoreIssueKind, StoreKind};
+use hm_contract::types::{HostErrorVM, StoreIssue, StoreIssueKind, StoreKind};
 use indexmap::IndexMap;
 use serde::Serialize;
 use serde_json::Value;

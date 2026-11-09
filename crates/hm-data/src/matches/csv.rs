@@ -16,7 +16,7 @@
 //!
 //! 是否含归档由调用方决定：`MatchStore::export_snapshot(include_archived)`。
 
-use hm_core::types::MatchRecord;
+use hm_contract::types::MatchRecord;
 
 use crate::clock::{civil_from_ms, LocalTz};
 
@@ -133,8 +133,8 @@ pub fn matches_to_csv(records: &[MatchRecord], tz: LocalTz) -> String {
             m.deck_code.clone().unwrap_or_default(),
             m.coin_play
                 .map(|c| match c {
-                    hm_core::types::CoinPlay::Coin => "coin",
-                    hm_core::types::CoinPlay::Play => "play",
+                    hm_contract::types::CoinPlay::Coin => "coin",
+                    hm_contract::types::CoinPlay::Play => "play",
                 })
                 .unwrap_or_default()
                 .to_string(),
@@ -158,7 +158,7 @@ pub fn matches_to_csv(records: &[MatchRecord], tz: LocalTz) -> String {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use hm_core::types::RankMedal;
+    use hm_contract::types::RankMedal;
 
     #[test]
     fn local_iso_carries_offset() {

@@ -30,7 +30,7 @@ use super::parse::{constructed_cache_slice_key, winrate_scale_of};
 use super::service::{CloudEndpointKind, CloudStatsService};
 use super::slices::constructed_time_url_slug;
 use crate::net::http_client::HttpClient;
-use hm_core::types::MetaDeckVM;
+use hm_contract::types::MetaDeckVM;
 
 /// 构筑卡组榜端点路径模板（相对 `base`）。
 pub const CONSTRUCTED_DECKS_PATH: &str =

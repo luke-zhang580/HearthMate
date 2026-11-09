@@ -21,13 +21,14 @@
 //! 字符边界切断：上限恰好落在一个星际平面字符中间时少留那一个字符，不留半个字符。
 
 // 通用统计口径定义在纯逻辑层；保留原有公开路径。
+use hm_contract::bg::{BgOfferKind, MatchBgCombat, MatchBgCombatMinion, MatchBgOfferPick};
 use hm_contract::match_views::PlaceTone;
-pub use hm_core::match_stats::{match_rate_from_wl, wr_tone, WR_TONE_HIGH_MIN, WR_TONE_MID_MIN};
-use hm_core::types::{
-    BgOfferKind, CoinPlay, MatchBgCombat, MatchBgCombatMinion, MatchBgOfferPick, MatchMulligan,
-    MatchMulliganCard, MatchOppArchetype, MatchPlayedCard, MatchRecord, MatchSide,
-    MatchTimelinePlay, MulliganAdvice, RankMedal, StreakResult, StreakVM,
+use hm_contract::mulligan::{MatchMulligan, MatchMulliganCard, MulliganAdvice};
+use hm_contract::types::{
+    CoinPlay, MatchOppArchetype, MatchPlayedCard, MatchRecord, MatchSide, MatchTimelinePlay,
+    RankMedal, StreakResult, StreakVM,
 };
+pub use hm_core::match_stats::{match_rate_from_wl, wr_tone, WR_TONE_HIGH_MIN, WR_TONE_MID_MIN};
 use serde_json::{json, Value};
 
 use crate::clock::{civil_from_ms, local_day_start_ms, LocalTz};
@@ -873,13 +874,13 @@ pub(crate) fn today_record_from_session(
     out
 }
 
-/// 是否战棋类对局（单源在 `hm_core::game_type`）。
-pub use hm_core::game_type::is_battlegrounds_type;
+/// 是否战棋类对局（单源在 `hm_contract::game_type`）。
+pub use hm_contract::game_type::is_battlegrounds_type;
 
 #[cfg(test)]
 mod tests {
     use super::*;
-    use hm_core::types::{RankLabelVM, RankTier};
+    use hm_contract::types::{RankLabelVM, RankTier};
 
     fn rec(ts: i64) -> MatchRecord {
         MatchRecord {

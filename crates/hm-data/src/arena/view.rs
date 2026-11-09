@@ -4,7 +4,7 @@
 //! 从领域输入直接构造契约行，避免持久化 JSON → 插键 → IPC 反序列化的中间表示。
 
 use hm_contract::ipc::{ArenaRunRow, ArenaRunSideboardRow};
-use hm_core::types::{
+use hm_contract::types::{
     ArenaDeckEntry, ArenaMode, ArenaRedraftVM, ArenaRun, ArenaSeasonModeVM, ArenaSeasonVM,
     ArenaStatContext, ArenaStatsMode,
 };
@@ -324,7 +324,7 @@ impl ArenaViewBuilder<'_> {
         &self,
         input: &ArenaOfferInput,
         run: Option<&ArenaRun>,
-    ) -> Option<hm_core::types::ArenaOfferVM> {
+    ) -> Option<hm_contract::types::ArenaOfferVM> {
         let cards = self.cards;
 
         use crate::arena_pick_score as score_mod;
@@ -337,8 +337,8 @@ impl ArenaViewBuilder<'_> {
         let normal_bundle = &self.normal;
         let ug_bundle = &self.underground;
         let stats_mode = run.and_then(|r| r.mode).map(|m| match m {
-            hm_core::types::ArenaMode::Underground => score_mod::ArenaStatsMode::Underground,
-            hm_core::types::ArenaMode::Normal => score_mod::ArenaStatsMode::Normal,
+            hm_contract::types::ArenaMode::Underground => score_mod::ArenaStatsMode::Underground,
+            hm_contract::types::ArenaMode::Normal => score_mod::ArenaStatsMode::Normal,
         });
         let picked = score_mod::pick_arena_stat_bundle(
             stats_mode,
@@ -380,10 +380,10 @@ impl ArenaViewBuilder<'_> {
                 related_ids_of: Some(&|id: &str| cards.firestone_related_ids(id).to_vec()),
             })
         };
-        let offer_vm = |list: Vec<hm_core::types::ArenaOfferCard>| {
-            Some(hm_core::types::ArenaOfferVM {
+        let offer_vm = |list: Vec<hm_contract::types::ArenaOfferCard>| {
+            Some(hm_contract::types::ArenaOfferVM {
                 cards: list,
-                source: hm_core::types::ArenaOfferSource::Memory,
+                source: hm_contract::types::ArenaOfferSource::Memory,
                 stats_mode: picked.stats_mode.map(arena_stats_mode_vm),
                 // `global` / 职业键（`mage` …）→ 契约枚举；不认识的键不下发（与缺省同义）
                 stats_context: picked
@@ -401,19 +401,19 @@ impl ArenaViewBuilder<'_> {
             .as_ref()
             .filter(|c| c.len() == 3 && c.iter().all(|id| id.starts_with("HERO_")))
         {
-            let mut list: Vec<hm_core::types::ArenaOfferCard> = heroes
+            let mut list: Vec<hm_contract::types::ArenaOfferCard> = heroes
                 .iter()
                 .map(|id| {
                     let klass = score_mod::arena_hero_card_class(Some(id.as_str()), |id: &str| {
                         cards.get(id).and_then(|c| c.card_class.clone())
                     });
                     let row = class_row(klass.as_deref());
-                    hm_core::types::ArenaOfferCard {
+                    hm_contract::types::ArenaOfferCard {
                         card_id: id.clone(),
                         name: cards.get(id).map_or_else(|| id.clone(), |c| c.name.clone()),
                         wr: row.map(|r| r.wr),
                         n: row.map(|r| r.games as i64),
-                        ..hm_core::types::ArenaOfferCard::default()
+                        ..hm_contract::types::ArenaOfferCard::default()
                     }
                 })
                 .collect();
@@ -468,11 +468,11 @@ impl ArenaViewBuilder<'_> {
                         score(std::slice::from_ref(&child_id.to_string()))
                             .into_iter()
                             .next()
-                            .unwrap_or_else(|| hm_core::types::ArenaOfferCard {
+                            .unwrap_or_else(|| hm_contract::types::ArenaOfferCard {
                                 card_id: child_id.to_string(),
                                 name: child_id.to_string(),
                                 cost: 0,
-                                ..hm_core::types::ArenaOfferCard::default()
+                                ..hm_contract::types::ArenaOfferCard::default()
                             })
                     },
                 );
@@ -487,11 +487,11 @@ impl ArenaViewBuilder<'_> {
                         let mut row = score(std::slice::from_ref(id))
                             .into_iter()
                             .next()
-                            .unwrap_or_else(|| hm_core::types::ArenaOfferCard {
+                            .unwrap_or_else(|| hm_contract::types::ArenaOfferCard {
                                 card_id: id.clone(),
                                 name: id.clone(),
                                 cost: 0,
-                                ..hm_core::types::ArenaOfferCard::default()
+                                ..hm_contract::types::ArenaOfferCard::default()
                             });
                         row.recommended = Some(false);
                         row.is_package_card = Some(true);

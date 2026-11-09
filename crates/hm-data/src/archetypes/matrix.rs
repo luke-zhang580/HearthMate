@@ -12,10 +12,10 @@
 //!
 //! 行名在这里按当前原型库解析（战绩里只存 id）；库里已经没有的 id 原样显示。
 
+use hm_contract::game_type::is_archetype_eligible;
 use hm_contract::match_views::ArchetypeCellVM;
-use hm_core::game_type::is_archetype_eligible;
+use hm_contract::types::{MatchRecord, MatchSummaryBucket};
 use hm_core::match_stats::{add_summary_result, match_rate_from_wl, wr_tone};
-use hm_core::types::{MatchRecord, MatchSummaryBucket};
 use indexmap::IndexMap;
 
 use super::db::ArchetypeLabel;
@@ -220,7 +220,8 @@ pub fn build_archetype_matrix(
 #[cfg(test)]
 mod tests {
     use super::*;
-    use hm_core::types::{MatchOppArchetype, WrTone};
+    use hm_contract::match_views::WrTone;
+    use hm_contract::types::MatchOppArchetype;
 
     fn rec(ts: i64, gt: &str, deck: &str, arch: Option<(&str, bool)>, result: &str) -> MatchRecord {
         MatchRecord {

@@ -36,7 +36,7 @@ pub(super) fn with_blocked_wal(dir: &Path, action: impl FnOnce()) {
     }
 }
 
-fn ranks() -> hm_core::types::RankDetail {
+fn ranks() -> hm_contract::types::RankDetail {
     serde_json::from_value(json!({
         "standard": {"league": 2, "stars": 41, "starScale": 50},
         "wild": {"league": 2, "stars": 50, "legend": 123, "starScale": 50}

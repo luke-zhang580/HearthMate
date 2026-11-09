@@ -41,8 +41,8 @@
 
 use std::path::{Path, PathBuf};
 
+use hm_contract::types::{HostErrorVM, MatchRecord};
 use hm_core::err_kind::{of_io, ErrKind};
-use hm_core::types::{HostErrorVM, MatchRecord};
 use serde::{Deserialize, Serialize};
 use serde_json::{Map, Value};
 
@@ -594,7 +594,7 @@ pub fn should_enqueue_sidecar_enrichment(
     now_ms: i64,
     kind: SidecarEnrichKind,
     bg_rating: Option<i64>,
-    rank: Option<&hm_core::types::RankMedal>,
+    rank: Option<&hm_contract::types::RankMedal>,
 ) -> bool {
     let age = now_ms.saturating_sub(ended_at);
     if !(0..SIDECAR_ENRICH_MAX_AGE_MS).contains(&age) {
@@ -628,9 +628,9 @@ pub fn enqueue_pending_sidecar_enrichment(
 /// 对局结束时刻的补录种类：战棋类为 bg，其余为 ladder。
 #[must_use]
 pub fn sidecar_enrich_kind(game_type: Option<&str>) -> SidecarEnrichKind {
-    if hm_core::game_type::is_battlegrounds_duo(game_type) {
+    if hm_contract::game_type::is_battlegrounds_duo(game_type) {
         SidecarEnrichKind::Bgduo
-    } else if hm_core::game_type::is_battlegrounds_type(game_type) {
+    } else if hm_contract::game_type::is_battlegrounds_type(game_type) {
         SidecarEnrichKind::Bg
     } else {
         SidecarEnrichKind::Ladder
@@ -639,13 +639,13 @@ pub fn sidecar_enrich_kind(game_type: Option<&str>) -> SidecarEnrichKind {
 
 /// 这一局该不该带天梯段位：只有天梯（`GT_RANKED`）的标准 / 狂野局。
 ///
-/// 内存里的段位只有标准 / 狂野两档天梯徽章（[`hm_core::types::RankDetail`]）。竞技场 / 休闲 /
+/// 内存里的段位只有标准 / 狂野两档天梯徽章（[`hm_contract::types::RankDetail`]）。竞技场 / 休闲 /
 /// 乱斗 / 好友 / 练习局没有段位可言，写进去就是「此刻的天梯徽章」冒充这局的段位——段位折线
 /// 打完一局竞技场（日志赛制 `FT_WILD`）就换成由竞技场局组成的「狂野」线；幻变（`FT_TWIST`）/
 /// 经典（`FT_CLASSIC`）天梯各有自己的徽章、内存没读，写标准徽章同样是错值。缺赛制的判不出档，也不写。
 #[must_use]
 pub fn ladder_rank_applies(game_type: Option<&str>, format_type: Option<&str>) -> bool {
-    use hm_core::game_type::{FormatType, GameType};
+    use hm_contract::game_type::{FormatType, GameType};
     GameType::Ranked.is(game_type)
         && matches!(
             FormatType::of(format_type),
@@ -675,10 +675,10 @@ pub fn sidecar_enrich_kind_for(
 /// 标准 / 狂野以外的赛制一律不取。
 #[must_use]
 pub fn rank_for_format(
-    detail: Option<&hm_core::types::RankDetail>,
+    detail: Option<&hm_contract::types::RankDetail>,
     format_type: Option<&str>,
-) -> Option<hm_core::types::RankMedal> {
-    use hm_core::game_type::FormatType;
+) -> Option<hm_contract::types::RankMedal> {
+    use hm_contract::game_type::FormatType;
     let detail = detail?;
     match FormatType::of(format_type)? {
         FormatType::Wild => detail.wild.clone(),
@@ -720,7 +720,7 @@ pub fn bg_rating_for(
 pub fn enrich_match_from_sidecar(
     record: &mut MatchRecord,
     bg_rating: Option<i64>,
-    rank_detail: Option<&hm_core::types::RankDetail>,
+    rank_detail: Option<&hm_contract::types::RankDetail>,
 ) -> bool {
     match sidecar_enrich_kind_for(record.game_type.as_deref(), record.format_type.as_deref()) {
         None => false,
@@ -1103,7 +1103,7 @@ mod tests {
     /// 落库前叠内存帧——战棋写 MMR（夹上限），其余按赛制取段位。
     #[test]
     fn enrich_writes_bg_rating_or_rank_by_kind() {
-        use hm_core::types::{RankDetail, RankMedal};
+        use hm_contract::types::{RankDetail, RankMedal};
         let medal = |league: i64| RankMedal {
             league: Some(league),
             stars: Some(3),
@@ -1162,7 +1162,7 @@ mod tests {
     /// 既不叠当前帧的天梯徽章，也不进补录队列（旧实现一律按 `Ladder` 写「此刻的标准 / 狂野徽章」）。
     #[test]
     fn only_ranked_standard_or_wild_takes_a_rank() {
-        use hm_core::types::{RankDetail, RankMedal};
+        use hm_contract::types::{RankDetail, RankMedal};
         let medal = |stars: i64| RankMedal {
             league: Some(5),
             stars: Some(stars),

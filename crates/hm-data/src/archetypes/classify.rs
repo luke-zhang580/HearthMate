@@ -3,8 +3,8 @@
 //! 和悬浮层实时显示是同一个判定（[`ArchetypeDb::match_archetype`]，口径见 `super::db` 模块头
 //! 「叫名字」）：局末叫得出名字才写进战绩；叫不出、或中途撤下过，就不写（战绩页记作「未识别」）。
 
-use hm_core::game_type::{archetype_names_apply, is_archetype_eligible};
-use hm_core::types::{MatchOppArchetype, MatchRecord, MatchSide};
+use hm_contract::game_type::{archetype_names_apply, is_archetype_eligible};
+use hm_contract::types::{MatchOppArchetype, MatchRecord, MatchSide};
 
 use super::db::ArchetypeDb;
 
@@ -80,7 +80,7 @@ pub fn rejudge_opp_archetype(
 #[cfg(test)]
 mod tests {
     use super::*;
-    use hm_core::types::{MatchPlayedCard, MatchTimelinePlay};
+    use hm_contract::types::{MatchPlayedCard, MatchTimelinePlay};
     use serde_json::{json, Value};
 
     const PATCH: Option<&str> = Some("36.6");

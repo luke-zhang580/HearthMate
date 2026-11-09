@@ -15,11 +15,12 @@
 //!   张次（同名多张的建议相同，按张次计）；
 //! - **样本不足**：分出胜负的局数低于 [`MULLIGAN_MIN_SAMPLE`] 时 `reliable = false`，界面灰显。
 
-use hm_core::collate::compare_card_name;
-use hm_core::types::{
-    MatchMulligan, MatchMulliganCard, MatchMulliganViewVM, MatchRecord, MulliganAdvice,
-    MulliganCardStat, MulliganDecisionVM, MulliganGroupStat, MulliganSummary,
+use hm_contract::mulligan::{
+    MatchMulligan, MatchMulliganCard, MatchMulliganViewVM, MulliganAdvice, MulliganCardStat,
+    MulliganDecisionVM, MulliganGroupStat, MulliganSummary,
 };
+use hm_contract::types::MatchRecord;
+use hm_core::collate::compare_card_name;
 use indexmap::IndexMap;
 
 /// 留牌统计的样本下限（分出胜负的局数）：低于它的行灰显「样本不足」。
@@ -332,9 +333,10 @@ mod tests {
         counts_for_mulligan_stats, match_mulligan_view, mulligan_summary, MULLIGAN_MIN_SAMPLE,
         MULLIGAN_NO_DECK_KEY,
     };
-    use hm_core::types::{
-        MatchMulligan, MatchMulliganCard, MatchRecord, MulliganAdvice, MulliganGroupStat,
+    use hm_contract::mulligan::{
+        MatchMulligan, MatchMulliganCard, MulliganAdvice, MulliganGroupStat,
     };
+    use hm_contract::types::MatchRecord;
 
     fn card(id: &str, advice: Option<MulliganAdvice>) -> MatchMulliganCard {
         MatchMulliganCard {

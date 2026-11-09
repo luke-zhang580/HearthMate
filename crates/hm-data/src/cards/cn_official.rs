@@ -38,8 +38,8 @@ use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::Mutex;
 use std::time::Duration;
 
+use hm_contract::types::HostErrorVM;
 use hm_core::err_kind::ErrKind;
-use hm_core::types::HostErrorVM;
 use indexmap::IndexMap;
 use serde_json::{json, Value};
 use url::Url;

@@ -19,7 +19,7 @@
 //! 赛制由 [`arena_run_format`] 定：轮次模式 → 对局 gameType → 战绩推断。
 
 use hm_contract::ipc::ArenaRecordTone;
-use hm_core::types::ArenaMode;
+use hm_contract::types::ArenaMode;
 use serde::{Deserialize, Serialize};
 
 /// 普通竞技场的胜 / 负上限（5 胜 2 负止）。

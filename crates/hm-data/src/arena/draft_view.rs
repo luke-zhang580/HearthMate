@@ -20,9 +20,10 @@ use hm_contract::arena_draft::{
     ArenaDraftWidgetVM, ArenaStatTone,
 };
 use hm_contract::jsfmt::{compact_count, js_number_to_string, js_round, js_to_fixed};
-use hm_core::types::{
+use hm_contract::presentation::UiText;
+use hm_contract::types::{
     ArenaOfferCard, ArenaOfferVM, ArenaRedraftCardVM, ArenaRedraftVM, ArenaStatContext,
-    ArenaStatsMode, ArenaWrKind, MemReaderVM, UiText,
+    ArenaStatsMode, ArenaWrKind, MemReaderVM,
 };
 
 /// 提示 / 注记 / 建议行各段之间的分隔。
@@ -560,7 +561,7 @@ fn score_label(rank_score: Option<f64>) -> Option<String> {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use hm_core::types::ArenaOfferSource;
+    use hm_contract::types::ArenaOfferSource;
     use std::collections::HashMap;
 
     /// `locales/<lang>.json`（扁平键 → 文案）。

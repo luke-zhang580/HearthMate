@@ -30,8 +30,8 @@ use std::fs;
 use std::io::Write;
 use std::path::{Path, PathBuf};
 
+use hm_contract::types::{MatchRecord, MatchSummaryBucket};
 use hm_core::match_stats::add_summary_result;
-use hm_core::types::{MatchRecord, MatchSummaryBucket};
 use indexmap::IndexMap;
 use serde::{Deserialize, Serialize};
 use serde_json::Value;

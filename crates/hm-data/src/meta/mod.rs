@@ -16,7 +16,7 @@ pub const MAX_META_CARDS: usize = 10_000;
 
 /// 单卡 meta 表现（胜率 / 调度留牌）。
 ///
-/// 与 `hm_core::types::MetaStatEntry` 是同一份契约；这里用 `f64` 存样本量，
+/// 与 `hm_contract::types::MetaStatEntry` 是同一份契约；这里用 `f64` 存样本量，
 /// 跨 IPC 时用 [`MetaCardStats::to_vm`] 转成契约类型。
 #[derive(Debug, Clone, PartialEq, Default, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
@@ -226,8 +226,8 @@ impl MetaCardStats {
 
     /// 转成 IPC 契约类型（样本量取整）。
     #[must_use]
-    pub fn to_vm(&self) -> hm_core::types::MetaStatEntry {
-        hm_core::types::MetaStatEntry {
+    pub fn to_vm(&self) -> hm_contract::types::MetaStatEntry {
+        hm_contract::types::MetaStatEntry {
             wr: self.wr,
             mull_keep: self.mull_keep,
             mull_wr: self.mull_wr,
@@ -246,7 +246,7 @@ impl MetaCardStats {
 
 /// 单条 meta 指标的来源 / 逐指标来源（`AppState.metaStatsSources` 的值形状）：直接用契约类型，
 /// 不另写同形副本——生产下发的与契约测试守着的是同一份。
-pub use hm_core::types::{MetaStatSource, MetaStatSourceEntry};
+pub use hm_contract::types::{MetaStatSource, MetaStatSourceEntry};
 
 /// 空库时不下 sample 标。
 #[must_use]

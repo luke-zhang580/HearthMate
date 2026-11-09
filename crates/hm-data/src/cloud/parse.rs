@@ -1186,7 +1186,7 @@ pub fn constructed_cloud_format(
     if !in_game {
         return CONSTRUCTED_FORMAT.into();
     }
-    use hm_core::game_type::{is_arena_type, is_battlegrounds_type, GameType};
+    use hm_contract::game_type::{is_arena_type, is_battlegrounds_type, GameType};
     if is_arena_type(game_type)
         || is_battlegrounds_type(game_type)
         || GameType::TavernBrawl.is(game_type)

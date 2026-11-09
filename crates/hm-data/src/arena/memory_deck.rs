@@ -4,7 +4,7 @@
 //! 将轮次写入和去重记账作为一次操作完成。
 
 use super::ArenaStore;
-use hm_core::types::ArenaDeckEntry;
+use hm_contract::types::ArenaDeckEntry;
 use indexmap::IndexMap;
 
 /// 侧车帧中与权威牌表相关的输入。
@@ -45,9 +45,9 @@ pub fn pick_arena_memory_deck(
     decks: &ArenaMemoryDecks,
     underground_active: Option<bool>,
     redrafting: bool,
-    mode: Option<hm_core::types::ArenaMode>,
+    mode: Option<hm_contract::types::ArenaMode>,
 ) -> Option<&[ArenaDeckEntry]> {
-    use hm_core::types::ArenaMode;
+    use hm_contract::types::ArenaMode;
     let known_normal = mode == Some(ArenaMode::Normal);
     let known_underground = mode == Some(ArenaMode::Underground)
         || (mode.is_none() && underground_active == Some(true));
@@ -100,7 +100,7 @@ fn arena_deck_fingerprint(slots: &[ArenaDeckEntry]) -> String {
 /// `ArenaRun.deck` 同口径比指纹、写入——两种口径的同一副牌不会被当成「牌集变了」来回改写。
 fn arena_memory_main_slots(
     slots: &[ArenaDeckEntry],
-    sideboards: &[hm_core::types::ArenaSideboardEntry],
+    sideboards: &[hm_contract::types::ArenaSideboardEntry],
 ) -> Vec<ArenaDeckEntry> {
     if !sideboards.iter().any(|entry| entry.merge_copies.is_some()) {
         return slots.to_vec();
@@ -121,7 +121,7 @@ fn expand_slots(slots: &[ArenaDeckEntry]) -> Vec<String> {
 }
 
 /// 帧计数表（`HsVM.memoryReader.arenaDeckFrameStats`）：键 → 帧数与首末时刻。
-pub type ArenaDeckFrameStats = IndexMap<String, hm_core::types::ArenaDeckFrameStat>;
+pub type ArenaDeckFrameStats = IndexMap<String, hm_contract::types::ArenaDeckFrameStat>;
 
 /// 汇总日志节流：每 60 s 或键集合变化时打一条。
 pub const ARENA_DECK_FRAME_LOG_MS: i64 = 60_000;
@@ -154,7 +154,7 @@ impl ArenaMemoryDeckApply {
         scene: Option<i64>,
         now: i64,
     ) -> ArenaMemoryApplyOutcome {
-        use hm_core::types::ArenaMode;
+        use hm_contract::types::ArenaMode;
         let (run_id, run_mode, redrafting, run_deck_fp, run_sideboards) =
             arena
                 .current()
@@ -234,7 +234,7 @@ impl ArenaMemoryDeckApply {
             None => {
                 self.stats.insert(
                     key.to_string(),
-                    hm_core::types::ArenaDeckFrameStat {
+                    hm_contract::types::ArenaDeckFrameStat {
                         frames: 1,
                         first_ts: now,
                         last_ts: now,
@@ -309,7 +309,7 @@ fn arena_deck_frame_key(
 #[cfg(test)]
 mod tests {
     use super::*;
-    use hm_core::types::ArenaMode;
+    use hm_contract::types::ArenaMode;
 
     fn slots(tag: &str) -> Vec<ArenaDeckEntry> {
         vec![ArenaDeckEntry {

@@ -59,7 +59,7 @@ use std::path::{Path, PathBuf};
 use hm_contract::ipc::{
     RestoreEntryKind, RestorePreview, RestorePreviewEntry, RestoreSkippedLines,
 };
-use hm_core::types::HostErrorVM;
+use hm_contract::types::HostErrorVM;
 use serde::{Deserialize, Serialize};
 
 use super::atomic::{removal_logged, write_json_atomic, AtomicWriteOptions, STALE_TEMP_MAX_AGE_MS};

@@ -4,7 +4,7 @@
 
 use std::collections::BTreeMap;
 
-use hm_core::types::MatchRecord;
+use hm_contract::types::MatchRecord;
 use serde::{Deserialize, Serialize};
 
 use super::record::{collision_family_prefix, match_record_key};

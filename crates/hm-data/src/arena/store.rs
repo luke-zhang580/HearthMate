@@ -50,7 +50,7 @@
 use std::path::{Path, PathBuf};
 use std::sync::Arc;
 
-use hm_core::types::{
+use hm_contract::types::{
     ArenaDeckEntry, ArenaMode, ArenaOfferVM, ArenaPick, ArenaRun, ArenaRunTally,
     ArenaSideboardEntry, HostErrorVM, StoreIssue, StoreIssueKind, StoreKind,
     ARENA_RUN_MAX_DECK_CODES, MAX_ARENA_RUNS,

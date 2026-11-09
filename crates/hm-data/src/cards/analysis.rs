@@ -4,10 +4,10 @@
 //! `sideboard` 单列备牌区的张数 / 曲线 / 尘。卡牌库查不到的 dbfId **不计入曲线**，
 //! 只计 `unknownCards`。
 //!
-//! 输出结构用 `hm_core::types::DeckAnalysis`（契约，`analyze-deck` IPC 直出）。
+//! 输出结构用 `hm_contract::types::DeckAnalysis`（契约，`analyze-deck` IPC 直出）。
 
 use super::{type_upper, CardData};
-use hm_core::types::{
+use hm_contract::types::{
     DeckAnalysis, DeckAnalysisRarity, DeckAnalysisSideboard, DeckAnalysisTypes, DeckRunes,
 };
 

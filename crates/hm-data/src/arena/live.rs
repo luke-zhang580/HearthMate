@@ -16,7 +16,7 @@
 //! 直播三选一本身（`ArenaOfferVM`）存在 [`super::store::ArenaStore::live_offer`] 里，
 //! **仅进程内、不落盘**——选秀中途短暂读空时回放，避免 UI 闪烁。
 
-use hm_core::types::{ArenaDeckEntry, ArenaPick, ArenaRun};
+use hm_contract::types::{ArenaDeckEntry, ArenaPick, ArenaRun};
 
 /// 进行中的选秀轮次：已结束的一律不算。
 #[must_use]

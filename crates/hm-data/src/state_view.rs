@@ -78,7 +78,7 @@ impl StoreLookups {
 }
 
 /// 将存储查询快照叠到对局视图上；只查内存，不持锁、不执行 IO。
-pub fn attach_store_lookups(snapshot: &mut hm_core::types::AppState, lk: &StoreLookups) {
+pub fn attach_store_lookups(snapshot: &mut hm_contract::types::AppState, lk: &StoreLookups) {
     // `deck.record`：同牌表战绩。按 `matchesShareDeckList` 比牌表，不是比卡组码字符串，
     // 于是换了个名字 / 换了英雄皮肤的同一套牌仍然算同一套。
     if let Some(deck) = snapshot.deck.as_mut() {
@@ -95,14 +95,14 @@ pub fn attach_store_lookups(snapshot: &mut hm_core::types::AppState, lk: &StoreL
             let results: Vec<&str> = lk
                 .matches
                 .iter()
-                .filter(|m| !hm_core::game_type::is_deckless_type(m.game_type.as_deref()))
+                .filter(|m| !hm_contract::game_type::is_deckless_type(m.game_type.as_deref()))
                 .filter(|m| m.shares_deck_list(code, code_fingerprint.as_deref()))
                 .map(|m| m.result.as_str())
                 .collect();
             let wl = crate::matches::record::match_wl_of(&results);
             // 门限用 total 而不是 decided：整套牌只打出过平局时仍然显示 0-0，
             // 「没有这一行」与「打过但没分出胜负」是两回事
-            deck.record = (wl.total > 0).then_some(hm_core::types::DeckRecord {
+            deck.record = (wl.total > 0).then_some(hm_contract::types::DeckRecord {
                 w: wl.w,
                 l: wl.l,
                 rate: wl.rate as f64,
@@ -122,7 +122,7 @@ pub fn attach_store_lookups(snapshot: &mut hm_core::types::AppState, lk: &StoreL
                 continue;
             }
             // 战棋没有「对手」，名次换算的 WON / LOST 也不是胜负：旧记录若带了大厅玩家名也不算
-            if hm_core::game_type::is_battlegrounds_type(m.game_type.as_deref()) {
+            if hm_contract::game_type::is_battlegrounds_type(m.game_type.as_deref()) {
                 continue;
             }
             match m.result.as_str() {
@@ -132,7 +132,7 @@ pub fn attach_store_lookups(snapshot: &mut hm_core::types::AppState, lk: &StoreL
             }
         }
         snapshot.opp.history =
-            (wins > 0 || losses > 0).then_some(hm_core::types::OppHistoryVM { wins, losses });
+            (wins > 0 || losses > 0).then_some(hm_contract::types::OppHistoryVM { wins, losses });
     }
 
     // `discover.cards[].wr`：发现助手的抽到胜率。样本库与 `wrReliable === false` 在
@@ -187,7 +187,7 @@ pub fn attach_store_lookups(snapshot: &mut hm_core::types::AppState, lk: &StoreL
         // 切换 Solo / Duo 后，新榜尚未返回时不能把上一模式的分数叠进当前局。
         bg.opp_mmr = None;
         if lk.leaderboard_duo
-            == hm_core::game_type::is_battlegrounds_duo(snapshot.game.game_type.as_deref())
+            == hm_contract::game_type::is_battlegrounds_duo(snapshot.game.game_type.as_deref())
             && !lk.leaderboard.is_empty()
         {
             let names: Vec<Option<String>> = bg
@@ -209,11 +209,11 @@ pub fn attach_store_lookups(snapshot: &mut hm_core::types::AppState, lk: &StoreL
 /// - 云端只有饰品（Firestone 没有公开的黑暗赠礼统计）；查不到就不写，界面那一栏为空；
 /// - 本机统计出现过就写出现 / 选取次数（0 次选取也写，界面照常给选取率与次数）。
 fn attach_bg_offer_stats(
-    offer: &mut hm_core::types::BgOfferVM,
+    offer: &mut hm_contract::bg::BgOfferVM,
     cloud: &indexmap::IndexMap<String, crate::cloud::bg_trinkets::BgTrinketCloudStat>,
     mine: &indexmap::IndexMap<String, hm_core::bg::offers::BgOfferPersonalStat>,
 ) {
-    let trinket = offer.kind == hm_core::types::BgOfferKind::Trinket;
+    let trinket = offer.kind == hm_contract::bg::BgOfferKind::Trinket;
     for c in &mut offer.candidates {
         let Some(id) = c.stat_id.clone() else {
             continue;

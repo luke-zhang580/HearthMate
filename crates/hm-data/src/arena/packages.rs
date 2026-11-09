@@ -36,7 +36,7 @@ use std::collections::HashMap;
 use std::path::{Path, PathBuf};
 use std::sync::Arc;
 
-use hm_core::types::{
+use hm_contract::types::{
     ArenaPackageHintVM, CardLiteVM, HostErrorVM, StoreIssue, StoreIssueKind, StoreKind,
 };
 use indexmap::IndexMap;

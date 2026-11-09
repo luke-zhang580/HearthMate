@@ -16,12 +16,10 @@
 
 use hm_contract::ipc::ArchiveSummaryReply;
 use hm_contract::match_views::{
-    MatchBarRowsVM, MatchBgBucketStatsVM, MatchBgHeroRowVM, MatchBgStatsVM,
+    MatchBarRowsVM, MatchBgBucketStatsVM, MatchBgHeroRowVM, MatchBgStatsVM, WlBarRowVM,
 };
-use hm_core::types::{
-    MatchSummary, MatchSummaryBg, MatchSummaryBgHero, MatchSummaryBucket, MulliganSummary,
-    WlBarRowVM,
-};
+use hm_contract::mulligan::MulliganSummary;
+use hm_contract::types::{MatchSummary, MatchSummaryBg, MatchSummaryBgHero, MatchSummaryBucket};
 
 use super::view::{wl_bar_row, wl_bar_rows_by_total};
 
@@ -184,7 +182,7 @@ mod tests {
     use indexmap::IndexMap;
 
     use super::*;
-    use hm_core::types::WrTone;
+    use hm_contract::match_views::WrTone;
 
     fn bucket(w: i64, l: i64, tied: i64) -> MatchSummaryBucket {
         MatchSummaryBucket {
@@ -403,7 +401,7 @@ mod tests {
     /// 建议 → 缺省（界面「—」与「没有可对比的云端建议」）。
     #[test]
     fn mulligan_rates_match_ts_stats_card() {
-        use hm_core::types::{MulliganCardStat, MulliganGroupStat};
+        use hm_contract::mulligan::{MulliganCardStat, MulliganGroupStat};
         let card =
             |offered, kept, kept_wins, kept_decided, advice_n, advice_agree| MulliganCardStat {
                 card_id: "CS2_029".to_string(),

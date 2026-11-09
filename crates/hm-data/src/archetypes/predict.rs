@@ -19,8 +19,8 @@
 //! 所以界面一律写「推测」。已经见过的牌不再给概率：核心牌照旧列出并标已见，非核心牌已在
 //! 「已使用」里，不重复列。
 
-use hm_core::game_type::is_archetype_eligible;
-use hm_core::types::MatchRecord;
+use hm_contract::game_type::is_archetype_eligible;
+use hm_contract::types::MatchRecord;
 use indexmap::{IndexMap, IndexSet};
 
 /// 普通核心牌（权重 1）的先验出现率。
@@ -207,7 +207,7 @@ pub fn predict_archetype_cards(
 #[cfg(test)]
 mod tests {
     use super::*;
-    use hm_core::types::{MatchOppArchetype, MatchPlayedCard};
+    use hm_contract::types::{MatchOppArchetype, MatchPlayedCard};
 
     fn core(ids: &[(&str, f64)]) -> Vec<CoreCardRef> {
         ids.iter()

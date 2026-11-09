@@ -25,7 +25,7 @@
 //! 轮次行的构建需要卡库、云统计与每抓评分，
 //! 由 [`super::view::ArenaViewBuilder`] 构造类型化行；宿主只装配输入与缓存。
 
-use hm_core::types::{ArenaMode, ArenaPick, ArenaRun, ArenaRunTally};
+use hm_contract::types::{ArenaMode, ArenaPick, ArenaRun, ArenaRunTally};
 use indexmap::IndexMap;
 
 /// 卡组码 → 牌表指纹（实现在 `hm_core::deckstring`）。
@@ -36,7 +36,7 @@ pub type DeckFingerprintFn<'a> = &'a dyn Fn(&str) -> Option<String>;
 /// `gameType` → 竞技场模式。
 #[must_use]
 pub fn arena_mode_from_game_type(game_type: Option<&str>) -> Option<ArenaMode> {
-    use hm_core::game_type::GameType;
+    use hm_contract::game_type::GameType;
     match GameType::of(game_type)? {
         GameType::UndergroundArena => Some(ArenaMode::Underground),
         GameType::Arena => Some(ArenaMode::Normal),
@@ -335,7 +335,7 @@ fn resolve_arena_run_index(
 #[must_use]
 pub fn arena_run_pick_rows(
     picks: &[ArenaPick],
-    deck: Option<&[hm_core::types::ArenaDeckEntry]>,
+    deck: Option<&[hm_contract::types::ArenaDeckEntry]>,
 ) -> Vec<ArenaPick> {
     let deck = deck.unwrap_or_default();
     let deck_sum: i64 = deck.iter().map(|d| d.count.max(0)).sum();
@@ -376,7 +376,7 @@ pub fn arena_pick_display_name(name_hint: &str, card_name: Option<&str>, card_id
 #[cfg(test)]
 mod tests {
     use super::*;
-    use hm_core::types::ArenaRun;
+    use hm_contract::types::ArenaRun;
 
     fn run(id: &str, start_ts: i64, codes: &[&str]) -> ArenaRun {
         ArenaRun {
@@ -518,11 +518,11 @@ mod tests {
             name: "火球术".into(),
         }];
         let deck = vec![
-            hm_core::types::ArenaDeckEntry {
+            hm_contract::types::ArenaDeckEntry {
                 card_id: "A".into(),
                 count: 2,
             },
-            hm_core::types::ArenaDeckEntry {
+            hm_contract::types::ArenaDeckEntry {
                 card_id: "B".into(),
                 count: 1,
             },

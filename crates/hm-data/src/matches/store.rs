@@ -51,12 +51,12 @@ use std::path::{Path, PathBuf};
 use std::sync::Arc;
 
 use hm_contract::ipc::MATCH_PAGE_MAX_LIMIT;
-use hm_core::match_stats::add_summary_result;
-use hm_core::types::{
+use hm_contract::types::{
     HostErrorVM, MatchOppArchetype, MatchRecord, MatchSummary, MatchSummaryBg, MatchSummaryBgHero,
     MatchSummaryBucket, MatchSummaryFacets, MatchSummaryScope, RankMedal, StoreIssue,
     StoreIssueKind, StoreKind,
 };
+use hm_core::match_stats::add_summary_result;
 use indexmap::IndexMap;
 use serde::{Deserialize, Serialize};
 use serde_json::{json, Value};
@@ -511,7 +511,7 @@ fn same_record_ignoring_card_names(a: &MatchRecord, b: &MatchRecord) -> bool {
 /// [`same_record_ignoring_card_names`] 的归一化：抹掉卡库解析的展示名，牌表按（牌 ID，张数）排序；其余字段原样，
 /// 于是两份归一化结果的 `==` 就是「除展示名外逐字段相等」——`MatchRecord` 以后加字段也自动参与比较。
 fn strip_card_names(record: &MatchRecord) -> MatchRecord {
-    fn strip_played(rows: &mut Option<Vec<hm_core::types::MatchPlayedCard>>) {
+    fn strip_played(rows: &mut Option<Vec<hm_contract::types::MatchPlayedCard>>) {
         if let Some(rows) = rows.as_mut() {
             for row in rows.iter_mut() {
                 row.name.clear();
@@ -548,7 +548,9 @@ fn strip_card_names(record: &MatchRecord) -> MatchRecord {
 /// 对手名 / 卡组码）。牌表与逐次打出的牌和张数都相同、只差卡名时记 `*.name`，表示卡库语言前后不同。
 /// 只差卡名不触发写入（[`same_record_ignoring_card_names`]），`*.name` 只会与别的差异一起出现在日志里。
 fn identity_diff_fields(old: &MatchRecord, new: &MatchRecord) -> Vec<&'static str> {
-    fn played_ids(rows: &Option<Vec<hm_core::types::MatchPlayedCard>>) -> Option<Vec<(&str, i64)>> {
+    fn played_ids(
+        rows: &Option<Vec<hm_contract::types::MatchPlayedCard>>,
+    ) -> Option<Vec<(&str, i64)>> {
         rows.as_ref().map(|v| {
             let mut ids: Vec<(&str, i64)> =
                 v.iter().map(|c| (c.card_id.as_str(), c.count)).collect();
@@ -558,8 +560,8 @@ fn identity_diff_fields(old: &MatchRecord, new: &MatchRecord) -> Vec<&'static st
         })
     }
     fn timeline_ids(
-        rows: &Option<Vec<hm_core::types::MatchTimelinePlay>>,
-    ) -> Option<Vec<(i64, hm_core::types::MatchSide, &str)>> {
+        rows: &Option<Vec<hm_contract::types::MatchTimelinePlay>>,
+    ) -> Option<Vec<(i64, hm_contract::types::MatchSide, &str)>> {
         rows.as_ref().map(|v| {
             v.iter()
                 .map(|p| (p.turn, p.side, p.card_id.as_str()))
@@ -2144,8 +2146,8 @@ impl MatchStore {
                 add_summary_result(out.months.entry(month).or_default(), &record.result);
                 if let Some(coin) = record.coin_play {
                     let key = match coin {
-                        hm_core::types::CoinPlay::Coin => "coin",
-                        hm_core::types::CoinPlay::Play => "play",
+                        hm_contract::types::CoinPlay::Coin => "coin",
+                        hm_contract::types::CoinPlay::Play => "play",
                     };
                     add_summary_result(
                         out.by_coin.entry(key.to_string()).or_default(),
@@ -2161,7 +2163,7 @@ impl MatchStore {
                 continue;
             }
             // Duo（4 队、名次 1–4）与单人分桶，前四率 / 场均名次不再混算
-            let duo = hm_core::game_type::is_battlegrounds_duo(record.game_type.as_deref());
+            let duo = hm_contract::game_type::is_battlegrounds_duo(record.game_type.as_deref());
             let slots: i64 = if duo { 4 } else { 8 };
             let bucket = if duo {
                 out.bg_duo.get_or_insert_with(|| MatchSummaryBg {
@@ -2276,7 +2278,7 @@ impl MatchStore {
     /// 给了 `deck_name` 就按「同名 ∪ 同牌表」聚合：只按牌表指纹匹配意味着换一张牌统计就归零，
     /// 而玩家心里那套牌是跨小改动连续的。名字为空（竞技场、未命名卡组）时退回纯牌表匹配。
     ///
-    /// 战棋 / 佣兵记录一律不算（[`hm_core::game_type::is_deckless_type`]）：旧版本在
+    /// 战棋 / 佣兵记录一律不算（[`hm_contract::game_type::is_deckless_type`]）：旧版本在
     /// 「同一次启动先构筑后战棋」时把上一局的卡组码 / 卡组名照写进了这类记录，盘上格式不动，
     /// 读时排除——否则战棋前四（`WON`）会算进这副构筑卡组的胜负。
     pub fn deck_stats(&mut self, deck_code: &str, deck_name: Option<&str>) -> DeckStats {
@@ -2345,7 +2347,7 @@ impl MatchStore {
             .records
             .iter()
             // 战棋 / 佣兵不用构筑卡组，旧记录里带的码 / 名是上一局构筑残留的
-            .filter(|r| !hm_core::game_type::is_deckless_type(r.game_type.as_deref()))
+            .filter(|r| !hm_contract::game_type::is_deckless_type(r.game_type.as_deref()))
             .map(|r| {
                 (
                     r.deck_code.clone().filter(|c| !c.is_empty()),
@@ -2870,7 +2872,7 @@ impl MatchStore {
             .into_iter()
             .filter(|s| {
                 let r = self.slot_record(*s);
-                hm_core::game_type::archetype_names_apply(
+                hm_contract::game_type::archetype_names_apply(
                     r.game_type.as_deref(),
                     r.format_type.as_deref(),
                 ) && matches_filter(r, filter, tz)
@@ -4135,12 +4137,12 @@ mod tests {
         assert_eq!(rows.len(), 1, "{rows:?}");
         assert_eq!(
             (rows[0].key.as_str(), rows[0].rate, rows[0].rate_tone),
-            ("MAGE", 60, hm_core::types::WrTone::High)
+            ("MAGE", 60, hm_contract::match_views::WrTone::High)
         );
         // 总胜率的色阶随战绩下发，60 → 高档。
         assert_eq!(
             (all[0].rate, all[0].rate_tone),
-            (60, hm_core::types::WrTone::High)
+            (60, hm_contract::match_views::WrTone::High)
         );
         // 同名换了牌表：按名字并进来，计入 by_name_count
         let mut renamed = rec_json(10_000);
@@ -4293,7 +4295,7 @@ mod tests {
         let streak = summary.streak.as_ref().expect("最新一局构筑是负");
         assert_eq!(
             (streak.result, streak.count),
-            (hm_core::types::StreakResult::Lost, 1),
+            (hm_contract::types::StreakResult::Lost, 1),
             "连胜只看构筑局：战棋前四不算连胜"
         );
         let bg_all = summary.bg.games + summary.bg_duo.as_ref().map_or(0, |b| b.games);
@@ -4758,14 +4760,14 @@ mod tests {
     /// 只差卡名（卡库语言前后不同，牌与张数相同、排序随名字变）记 `*.name`；真不同的字段记字段名。
     #[test]
     fn identity_diff_fields_tells_locale_only_name_changes_apart() {
-        let card = |id: &str, name: &str, count: i64| hm_core::types::MatchPlayedCard {
+        let card = |id: &str, name: &str, count: i64| hm_contract::types::MatchPlayedCard {
             card_id: id.to_string(),
             name: name.to_string(),
             count,
         };
-        let play = |id: &str, name: &str| hm_core::types::MatchTimelinePlay {
+        let play = |id: &str, name: &str| hm_contract::types::MatchTimelinePlay {
             turn: 1,
-            side: hm_core::types::MatchSide::Me,
+            side: hm_contract::types::MatchSide::Me,
             card_id: id.to_string(),
             name: name.to_string(),
         };
@@ -4803,10 +4805,9 @@ mod tests {
     /// 云端建议、用户文本、英雄 ID 任一不同都算。
     #[test]
     fn same_record_ignoring_card_names_compares_ids_and_counts_only() {
-        use hm_core::types::{
-            MatchBgCombat, MatchBgCombatMinion, MatchMulligan, MatchMulliganCard, MatchPlayedCard,
-            MatchSide, MatchTimelinePlay, MulliganAdvice,
-        };
+        use hm_contract::bg::{MatchBgCombat, MatchBgCombatMinion};
+        use hm_contract::mulligan::{MatchMulligan, MatchMulliganCard, MulliganAdvice};
+        use hm_contract::types::{MatchPlayedCard, MatchSide, MatchTimelinePlay};
         let card = |id: &str, name: &str, count: i64| MatchPlayedCard {
             card_id: id.to_string(),
             name: name.to_string(),
@@ -5119,7 +5120,7 @@ mod tests {
         assert!(store.revision() > rev);
         assert_eq!(
             store.records()[0].coin_play,
-            Some(hm_core::types::CoinPlay::Coin)
+            Some(hm_contract::types::CoinPlay::Coin)
         );
     }
 

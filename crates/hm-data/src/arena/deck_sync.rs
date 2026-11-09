@@ -32,7 +32,7 @@
 //! [`strip_merged_sideboard_copies`] 归一到并入前的口径——两种口径的同一副牌读成同一副，不来回翻、
 //! 不误判陈旧。
 
-use hm_core::types::{ArenaDeckEntry, ArenaPick, ArenaSideboardEntry};
+use hm_contract::types::{ArenaDeckEntry, ArenaPick, ArenaSideboardEntry};
 use indexmap::IndexMap;
 
 use super::store::RarityLookup;
