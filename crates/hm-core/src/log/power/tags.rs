@@ -562,7 +562,7 @@ impl PowerLogParser {
                 }
             }
             "EXHAUSTED" => {
-                // 战棋英雄技能「本回合已用」信号（D5）：仅 HERO_POWER 实体需要转发。
+                // 战棋英雄技能「本回合已用」信号：仅 HERO_POWER 实体需要转发。
                 if self.tag_of(id, "CARDTYPE") == Some("HERO_POWER") {
                     self.emit_entity_tag(id, tag, value);
                 }

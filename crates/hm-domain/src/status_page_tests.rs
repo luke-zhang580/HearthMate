@@ -1123,7 +1123,7 @@ fn ingest_issues_are_localized_one_by_one() {
     assert!(fx.row("st-ingest").is_none(), "问题消失后行收起");
 }
 
-/// C10c：Power.log 在对局中被截断，状态页按局数说一句事实。
+/// Power.log 在对局中被截断，状态页按局数说一句事实。
 #[test]
 fn truncated_mid_game_is_stated_with_the_game_count() {
     let mut fx = Fx::healthy();
@@ -1463,7 +1463,7 @@ fn raw_error_text_trims_like_js() {
     assert_eq!(tip_of(Some("\u{85}")), Some(UiText::raw("\u{85}")));
 }
 
-/// U12：`user_err_toast` 只把兜底的「（悬停查看详情）」换成 toast 口径的 `err.kind.otherToast`，短因 / 原样分支同 `user_err`。
+/// `user_err_toast` 只把兜底的「（悬停查看详情）」换成 toast 口径的 `err.kind.otherToast`，短因 / 原样分支同 `user_err`。
 #[test]
 fn user_err_toast_swaps_only_the_generic_fallback() {
     let r = |raw: &str| render(&user_err_toast(raw));
@@ -1653,7 +1653,7 @@ fn pending_matches_row() {
     );
 }
 
-/// C8：本次运行有对局没能保存——重试队列空着时同一行单独露出（err、复数句、动作导出诊断包）；与挂起 / 失败
+/// 本次运行有对局没能保存——重试队列空着时同一行单独露出（err、复数句、动作导出诊断包）；与挂起 / 失败
 /// 并存时句末接上、动作仍是打开数据目录；计数 0 当作没丢。
 #[test]
 fn pending_matches_row_reports_lost_matches() {

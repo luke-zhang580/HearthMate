@@ -488,7 +488,7 @@ fn toml_string_array(toml: &str, name: &str) -> Vec<String> {
 }
 
 /// cargo-deny 的许可证白名单与 cargo-about 的 accepted 逐条相同（两处一起改），范围限出货平台；四项全审
-/// （advisories / licenses / bans / sources，后两项只认 crates.io、通配版本红；外审 R10），
+/// （advisories / licenses / bans / sources，后两项只认 crates.io、通配版本会被门禁拒绝），
 /// CI 的 deps-audit 作业对根工作区、hm-ui、hm-browser 三份 lock 各跑一遍，push / PR 到 feat/rust-rewrite 也跑；
 /// hm-browser 跑在 linux runner 与本机 Windows 上，用自己的 `crates/hm-browser/deny.toml`：平台范围换成这两个，
 /// 其余逐行同根配置；CI 钉死的 cargo-deny 版本与 deny.toml 头注释里的本地安装命令一致。

@@ -201,7 +201,7 @@ fn tag(entity_id: i64, controller: i64, card_id: &str, tag: &str, value: i64) ->
     }
 }
 
-/// B1：只记我方占用。商店阶段酒馆座位上的随从是 Bob 的商店，不开盘面收集。
+/// 只记我方占用。商店阶段酒馆座位上的随从是 Bob 的商店，不开盘面收集。
 #[test]
 fn pool_holding_counts_my_side_only() {
     let db = fake_db().with("BG_A", "MINION", 0, Some(1));
@@ -219,7 +219,7 @@ fn pool_holding_counts_my_side_only() {
     assert!(h.ops.session().bg_shop.contains_key(&51), "而是商店");
 }
 
-/// B1：卖出 / 回手自动回补——日志里并没有「卖出」这个事件，靠的就是离场释放。
+/// 卖出 / 回手自动回补——日志里并没有「卖出」这个事件，靠的就是离场释放。
 #[test]
 fn pool_holding_refunds_on_leave() {
     let db = fake_db().with("BG_A", "MINION", 0, Some(1));

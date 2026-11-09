@@ -25,7 +25,7 @@ pub enum GenPoolSource {
     /// 我方实际触发过的奥秘，不包括只施放、摧毁或偷取。
     SecretsTriggered,
     Discarded,
-    /// 我方调度结束后的起手（不含幸运币），只看己方（R22 N2：星光雏龙、超时空鳍侠）。
+    /// 我方调度结束后的起手（不含幸运币），只看己方（如星光雏龙、超时空鳍侠）。
     StartingHand,
 }
 

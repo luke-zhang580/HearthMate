@@ -115,7 +115,7 @@ impl Tracker {
             return;
         }
         if ev.tag == "EXHAUSTED" {
-            // D5 的「本回合已用」镜像（`bgHeroPowerByPid[].exhausted`）只喂战斗模拟，
+            // 战棋英雄技能「本回合已用」镜像（`bgHeroPowerByPid[].exhausted`）只喂战斗模拟，
             // 随模拟一起不移植（见 `crate::bg` 模块文档的「被砍掉的模拟相关成员」）。
             // EXHAUSTED 在此处理后返回，不进入后面的标签流水线。
             return;

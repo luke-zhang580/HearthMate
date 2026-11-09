@@ -112,13 +112,13 @@ pub enum CounterTable {
     AshalonEnchantments,
     LeylineCostEnchantments,
     LeylineCounterCards,
-    /// 英雄技能次数计数的激活牌（`card-support-20261106` R12）。
+    /// 英雄技能次数计数的激活牌。
     HeroPowerCounterCards,
-    /// 友方随从阵亡计数的激活牌（`card-support-20261106` R12）。
+    /// 友方随从阵亡计数的激活牌。
     DiedCounterCards,
-    /// 本回合连击牌计数的激活牌：亚基巨怪（R12）。
+    /// 本回合连击牌计数的激活牌：亚基巨怪。
     ComboThisTurnCounterCards,
-    /// 敌方英雄本回合受击计数的激活牌：狡诈的郊狼（R12）。
+    /// 敌方英雄本回合受击计数的激活牌：狡诈的郊狼。
     EnemyHeroHitsCounterCards,
     /// 亡语随从召唤计数的激活牌（`BE_017`）。
     DeathrattleSummonsCounterCards,

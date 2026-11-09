@@ -705,7 +705,7 @@ mod tests {
         );
     }
 
-    /// 来源账（R20）、奥秘触发次数、备牌区、未确认与待定施法随快照往返。待定施法的
+    /// 来源账、奥秘触发次数、备牌区、未确认与待定施法随快照往返。待定施法的
     /// 打出观测在采集时脱钩：恢复的是断线那一刻的结论，之后解析器再封口也不会改到快照里那一份。
     #[test]
     fn origin_triggers_sideboards_and_pending_casts_survive_reconnect_snapshot() {

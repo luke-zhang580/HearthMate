@@ -54,7 +54,7 @@ pub fn roll_turn_counters(cs: &mut ConstructedSession, side: Side) {
     cs.cards_drawn_this_turn.opp = 0;
     cs.minions_died_this_turn.mine = 0;
     cs.minions_died_this_turn.opp = 0;
-    // R12：亚基巨怪 / 狡诈的郊狼的窗口量也从交接重新计
+    // 亚基巨怪 / 狡诈的郊狼的窗口量也从交接重新计
     cs.combo_this_turn.clear();
     cs.combo_unknown_this_turn.clear();
     cs.hero_hits_this_turn.clear();
@@ -696,7 +696,7 @@ impl Tracker {
         let me = cs.my_player_id;
         let my_of = |m: &IndexMap<i64, i64>| m.get(&me).copied().unwrap_or(0);
         let opp_of = |m: &IndexMap<i64, i64>| m.get(&opp_pid).copied().unwrap_or(0);
-        // R12 的两个回合窗口量：这一回合从头看到现在才给确定值（见下方 `my_combo_this_turn` 的注释）
+        // 两个回合窗口量：这一回合从头看到现在才给确定值（见下方 `my_combo_this_turn` 的注释）
         let turn_window_known = !self.bg.bg_mode && cs.unobserved_turn.is_none();
         let combo_window_known =
             |player: i64| turn_window_known && !cs.combo_unknown_this_turn.contains(&player);
@@ -1044,7 +1044,7 @@ impl Tracker {
             opp_leyline_trigger: non_zero(opp_of(&cs.leyline_trigger)),
             my_asteroid: non_zero(my_of(&cs.asteroid_damage)),
             opp_asteroid: non_zero(opp_of(&cs.asteroid_damage)),
-            // R12：按打出方记的本回合连击牌数；敌方英雄受击次数按英雄的控制者记，所以两侧对调着取。
+            // 按打出方记的本回合连击牌数；敌方英雄受击次数按英雄的控制者记，所以两侧对调着取。
             // `None` 表示不知道，徽章整格不出：重连或中途接入所在回合有一段未观测，
             //（`unobserved_turn`，与非公平游戏的完整观测门一致），或本侧打出过连击身份不明的牌；
             // 看全了没打出 / 没受击写 0。战棋不记这两项，照旧缺省（战棋金标不随这项变动）
@@ -1717,12 +1717,12 @@ impl Tracker {
         vm.opp_protoss_synergy = only_true(touches(&opp_ids, T::ProtossCounterCards));
         vm.my_leyline_synergy = only_true(touches(&my_ids, T::LeylineCounterCards));
         vm.opp_leyline_synergy = only_true(touches(&opp_ids, T::LeylineCounterCards));
-        // `card-support-20261106` R12：两枚现成计数器（英雄技能次数 / 友方随从阵亡）的自动显示表
+        // 两枚现成计数器（英雄技能次数 / 友方随从阵亡）的自动显示表
         vm.my_hero_power_synergy = only_true(touches(&my_ids, T::HeroPowerCounterCards));
         vm.opp_hero_power_synergy = only_true(touches(&opp_revealed_ids, T::HeroPowerCounterCards));
         vm.my_died_synergy = only_true(touches(&my_ids, T::DiedCounterCards));
         vm.opp_died_synergy = only_true(touches(&opp_ids, T::DiedCounterCards));
-        // R12：亚基巨怪 / 狡诈的郊狼（Firestone `cards` 门控：牌库 / 手牌 / 已打出有该卡）
+        // 亚基巨怪 / 狡诈的郊狼（Firestone `cards` 门控：牌库 / 手牌 / 已打出有该卡）
         vm.my_combo_this_turn_synergy = only_true(touches(&my_ids, T::ComboThisTurnCounterCards));
         vm.opp_combo_this_turn_synergy = only_true(touches(&opp_ids, T::ComboThisTurnCounterCards));
         vm.my_enemy_hero_hits_this_turn_synergy =

@@ -166,13 +166,13 @@ ipc_contract! {
     pub struct StateStreamSubscribed {
         pub ok: bool,
         pub format: u32,
-        /// 这条订阅的代次（审阅 A08）：宿主全局单调递增、每次订阅分配新值，从 1 起。渲染层确认
+        /// 这条订阅的代次：宿主全局单调递增、每次订阅分配新值，从 1 起。渲染层确认
         /// （`state-stream-ack`）时原样带回，宿主据此拒掉上一页 / 上一条订阅的迟到确认
         pub sub: u64,
     }
 }
 
-/* 状态流的消费者确认（审阅 A08 缓解，`state-stream-ack`）
+/* 状态流的消费者确认（`state-stream-ack`）
  *
  * Tauri 的 `Channel::send` 成功只说明消息进了宿主侧队列（≥1024 字节的进 `ChannelDataIpcQueue`，等页面来取），
  * 不说明渲染层已消费；渲染层卡住时宿主若照写，队列只涨不消。于是渲染层按订阅累计确认：
@@ -187,7 +187,7 @@ ipc_contract! {
  * - 宿主：每窗未确认至多 [`STATE_STREAM_MAX_UNACKED`] 条且 [`STATE_STREAM_MAX_UNACKED_BYTES`] 字节，超了这扇窗
  *   停写；之后收到确认（含心跳）且在途降到一半以下，宿主给这扇窗定向整份重发（字典 → 全部分片 → 热帧），
  *   渲染层照 `renderer-ready` 的补发处理即可。
- * - 可选入参 `resync`（审阅 A08 复核）：`invoke('state_stream_ack', { sub, received, resync: true })` 表示渲染层
+ * - 可选入参 `resync`：`invoke('state_stream_ack', { sub, received, resync: true })` 表示渲染层
  *   丢弃过字典 / 分片帧（解码失败）、需要整份重发；缺省 / `null` 即 `false`，不是布尔回 `invalid`。被丢弃的消息
  *   照样计入 `received`（它只数「处理过」的条数，否则累计确认永远越不过去）。宿主先按常规处理 `received`，再对
  *   这条订阅记下待重发；同一订阅每 2 s 至多受理一次，多余的忽略（不报错），降级的窗口不受理。渲染层侧自己限速：
@@ -196,11 +196,11 @@ ipc_contract! {
  *   （`renderer-ready`、停写恢复、`resync`）不叠发，只合并成一份待发；确认越过上一份的结束序号后宿主再发这一份。
  */
 
-/// 每窗状态流未确认消息的条数上限（审阅 A08）。广播去抖 80 ms，一秒至多约 12 条热帧；渲染层每 250 ms
+/// 每窗状态流未确认消息的条数上限。广播去抖 80 ms，一秒至多约 12 条热帧；渲染层每 250 ms
 /// 确认一次时在途通常只有 3–4 条，32 条约合 2.5 s 不确认——足够区分「一时繁忙」与「卡住」。
 pub const STATE_STREAM_MAX_UNACKED: usize = 32;
 
-/// 每窗状态流未确认消息的字节上限（审阅 A08）：4 MiB。热帧通常几到几十 KB，这个量够正常收流不触发；卡住的
+/// 每窗状态流未确认消息的字节上限：4 MiB。热帧通常几到几十 KB，这个量够正常收流不触发；卡住的
 /// 渲染层最多让宿主侧队列积压这么多（外加至多一份整份重发）。
 pub const STATE_STREAM_MAX_UNACKED_BYTES: u64 = 4 * 1024 * 1024;
 

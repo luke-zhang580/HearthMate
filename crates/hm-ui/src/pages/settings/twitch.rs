@@ -14,7 +14,7 @@
 //!   没有宿主，一律不露——宁可不露入口，也不让用户点进必失败的流程。构建时配上 `HM_TWITCH_CLIENT_ID`，
 //!   入口自动回来；宿主 `start` 没应用 ID 时仍回 `noClientId`（[`Show::NoClientId`]）兜底。隐藏期间本块的文案键照留。
 //! - 手工粘贴令牌行照旧留在下面，作为高级回退（本构建没配应用 ID、或想用别的账号的令牌）。
-//! - 原因码（`network` / `http` / `badReply` …）不直接给用户看，经 [`reason_key`] 换成一句短因（外部审阅 R12）。
+//! - 原因码（`network` / `http` / `badReply` …）不直接给用户看，经 [`reason_key`] 换成一句短因。
 //! - 纯逻辑（回包 → 快照、快照 → 显示态 / 按钮、倒计时、续轮询、动作失败提示、原因码 → 短因）在本文件单测里。
 
 use std::cell::Cell;
@@ -730,7 +730,7 @@ mod tests {
             (P::Error, Some("noClientId"))
         );
         assert_eq!(show_of(&f, false, 0.0), Show::NoClientId);
-        // R12：被顶掉的那次 start（宿主回 notWaiting，阶段 / 代码是新一轮的）按失败显示，短因是「被取代」而非「原因不明」
+        // 被顶掉的那次 start（宿主回 notWaiting，阶段 / 代码是新一轮的）按失败显示，短因是「被取代」而非「原因不明」
         let superseded = TwitchAuthReply {
             ok: false,
             error: Some("notWaiting".to_owned()),

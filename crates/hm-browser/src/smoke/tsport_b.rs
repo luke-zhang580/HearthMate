@@ -329,7 +329,7 @@ impl Smoke {
         ))
     }
 
-    /* ───────── hmUiBootJs「外部审阅 U7」 ───────── */
+    /* ───────── 主窗启动脚本回归 ───────── */
     /// 打开日志目录失败时显示路径；导出诊断按成功、失败、取消分别处理。
     pub(super) async fn tsp_b03(&self) -> R<Outcome> {
         let doc = write_boot_doc("", BROKEN_GLUE, false);
@@ -421,7 +421,7 @@ impl Smoke {
         ))
     }
 
-    /* ───────── r8UiCascade「NEW-ui-css-03」的 UI10 新增断言 ───────── */
+    /* ───────── 主窗样式层叠回归 ───────── */
     /// 内容宽度 ≤949 时选牌行胜率格只留形状，给卡名留宽；宽屏和参考榜保持原样。
     pub(super) async fn tsp_b04(&self) -> R<Outcome> {
         let got = self

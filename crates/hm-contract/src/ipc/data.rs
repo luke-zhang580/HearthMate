@@ -252,7 +252,7 @@ ipc_contract! {
 
 ipc_contract! {
     /// `restore-data` 的回包：预览 `{ok:true,preview}`，取消 `{ok:true}`；确认成功 `{ ok: true, restored, restarting: true }`（备份已暂存，宿主随即自动
-    /// 重启换入）；失败 `{ ok: false, error }`（`empty` / `cancel` / `write` / `invalid` / `forbidden`）。`invalid`（审阅 A01）=
+    /// 重启换入）；失败 `{ ok: false, error }`（`empty` / `cancel` / `write` / `invalid` / `forbidden`）。`invalid`=
     /// 备份没通过恢复前校验（损坏 / 不完整 / 与清单不配套 / 格式不受支持），什么都没改。
     pub struct RestoreDataReply {
         pub ok: bool,

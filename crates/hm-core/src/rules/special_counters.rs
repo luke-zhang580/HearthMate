@@ -661,7 +661,7 @@ impl SpecialCounterTables {
                 HDT_HSJSON,
                 RuleExpect::name_or_text("(?i)leyline"),
             );
-            // `card-support-20261106` R12：英雄技能次数 / 友方随从阵亡两枚现成计数器的自动显示表
+            // 英雄技能次数 / 友方随从阵亡两枚现成计数器的自动显示表
             //（Firestone 19.3.2 `hero-power-used.ts` / `friendly-minions-dead-this-game.ts` 的 `cards`）
             push(
                 "HERO_POWER_COUNTER_CARDS",
@@ -673,7 +673,7 @@ impl SpecialCounterTables {
                 FS_19,
                 RuleExpect::text("(?i)friendly minions? (that |have )?died this game"),
             );
-            // R12：亚基巨怪（Firestone `aqirGoliath`）/ 狡诈的郊狼（Firestone `heroDamageInstancesThisTurn`）
+            // 亚基巨怪（Firestone `aqirGoliath`）/ 狡诈的郊狼（Firestone `heroDamageInstancesThisTurn`）
             push(
                 "COMBO_THIS_TURN_COUNTER_CARDS",
                 FS_19,
@@ -965,14 +965,14 @@ counter_tables! {
     /// 魔网计数的激活牌：三张魔网与魔网系列随从、魔网地图。（`card-support-questions.md` Q17）
     leyline_counter_cards => "LEYLINE_COUNTER_CARDS",
     /// 英雄技能次数计数（`heroPower`）的激活牌：明根捕食花、冰霜巨人——有它们时 0 次也自动显示
-    ///（Firestone `heroPowerUse` 同集；`card-support-20261106` R12）。
+    ///（Firestone `heroPowerUse` 同集）。
     hero_power_counter_cards => "HERO_POWER_COUNTER_CARDS",
     /// 友方随从阵亡计数（`died`）的激活牌：星涌术、艾森娜、乌祖尔巨人——有它们时 0 个也自动显示
-    ///（Firestone `friendlyDeadMinionsThisGame` 同集；`card-support-20261106` R12）。
+    ///（Firestone `friendlyDeadMinionsThisGame` 同集）。
     died_counter_cards => "DIED_COUNTER_CARDS",
-    /// 本回合连击牌计数的激活牌：亚基巨怪 `BE_721`（Firestone `aqirGoliath`，R12）。
+    /// 本回合连击牌计数的激活牌：亚基巨怪 `BE_721`（Firestone `aqirGoliath`）。
     combo_this_turn_counter_cards => "COMBO_THIS_TURN_COUNTER_CARDS",
-    /// 敌方英雄本回合受击计数的激活牌：狡诈的郊狼 `TIME_047`（Firestone `heroDamageInstancesThisTurn`，R12）。
+    /// 敌方英雄本回合受击计数的激活牌：狡诈的郊狼 `TIME_047`（Firestone `heroDamageInstancesThisTurn`）。
     enemy_hero_hits_counter_cards => "ENEMY_HERO_HITS_COUNTER_CARDS",
     /// 亡语随从召唤计数的激活牌：恩佐斯，梦境之末 `BE_017`。
     deathrattle_summons_counter_cards => "DEATHRATTLE_SUMMONS_COUNTER_CARDS",

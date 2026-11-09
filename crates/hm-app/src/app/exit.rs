@@ -270,7 +270,7 @@ impl ShutdownEffects for TauriShutdown<'_> {
     fn checkpoint_state(&self) {
         if let Some(ctx) = self.app.try_state::<AppContext>() {
             ctx.with(|c| c.is_quitting = true);
-            // 外审 UI2：托盘「退出」等不经关窗的退出也记下主窗几何（主窗已销毁时什么也不做），随下面一并落盘
+            // 托盘「退出」等不经关窗的退出也记下主窗几何（主窗已销毁时什么也不做），随下面一并落盘
             crate::windows::record_main_bounds(self.app);
         }
         crate::restart_guard::checkpoint_data(self.app, std::time::Duration::from_secs(3));

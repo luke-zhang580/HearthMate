@@ -616,7 +616,7 @@ fn every_counter_id_has_exactly_one_badge_under_always() {
     fx.counters.opp_combo = Some(0);
     fx.counters.my_secrets_triggered = Some(0);
     fx.counters.opp_secrets_triggered = Some(0);
-    // R12 的两个回合窗口量：缺省 = 这一回合没看全，连 Always 也不出；看全了写 0
+    // 两个回合窗口量：缺省 = 这一回合没看全，连 Always 也不出；看全了写 0
     fx.counters.my_combo_this_turn = Some(0);
     fx.counters.opp_combo_this_turn = Some(0);
     fx.counters.my_enemy_hero_hits_this_turn = Some(0);

@@ -383,7 +383,7 @@ fn counter_spec(id: SpecialCounterId, c: &CountersVM, s: Pick, x: &Ctx<'_>) -> O
     match id {
         // :862
         C::Fatigue => Some(fatigue(c, s, x)),
-        // :871 `card-support-20261106` R12：本侧有星涌术 / 艾森娜 / 乌祖尔巨人时 0 也自动显示
+        // 本侧有星涌术 / 艾森娜 / 乌祖尔巨人时 0 也自动显示
         C::Died => turn_total_or_synergy(
             s.n(c.my_minions_died, c.opp_minions_died),
             s.n(c.my_minions_died_this_turn, c.opp_minions_died_this_turn),
@@ -997,14 +997,14 @@ fn counter_spec(id: SpecialCounterId, c: &CountersVM, s: Pick, x: &Ctx<'_>) -> O
             let extra = s.n_opt(c.my_asteroid, c.opp_asteroid);
             shown(UiText::raw(format!("2+{extra}")), !x.bg && extra > 0)
         }
-        // R12：亚基巨怪——本回合打出的连击牌数（每张减 (2)），只在本侧有亚基巨怪时自动显示
+        // 亚基巨怪——本回合打出的连击牌数（每张减 (2)），只在本侧有亚基巨怪时自动显示
         //（值缺省 = 这一回合没看全或有说不准的牌，整格不出，连 Always 也不出）
         C::ComboThisTurn => turn_window_counter(
             x,
             s.pick(c.my_combo_this_turn, c.opp_combo_this_turn)?,
             s.on(c.my_combo_this_turn_synergy, c.opp_combo_this_turn_synergy),
         ),
-        // R12：狡诈的郊狼——本回合敌方英雄受到伤害的次数（每次减 (1)），只在本侧有狡诈的郊狼时自动显示
+        // 狡诈的郊狼——本回合敌方英雄受到伤害的次数（每次减 (1)），只在本侧有狡诈的郊狼时自动显示
         C::EnemyHeroHitsThisTurn => turn_window_counter(
             x,
             s.pick(
@@ -1071,7 +1071,7 @@ fn two_mana_auto(opp_side: bool, n: i64, synergy: bool, bg: bool) -> bool {
     !bg && (synergy || (opp_side && n > 2))
 }
 
-/// 按回合清零的窗口量（R12）：Auto 同 [`synergy_counter`]（Firestone `cards` 门控），另加「对局中」——
+/// 按回合清零的窗口量：Auto 同 [`synergy_counter`]（Firestone `cards` 门控），另加「对局中」——
 /// 结算画面上「本回合」已无所指，同 `played_this_turn_visible`。
 fn turn_window_counter(x: &Ctx<'_>, n: i64, synergy: bool) -> Option<Spec> {
     shown(int(n), x.in_game && synergy_only_auto(x.bg, synergy))
@@ -1120,7 +1120,7 @@ fn turn_total(total: i64, this_turn: i64) -> Option<Spec> {
     turn_total_or_synergy(total, this_turn, false)
 }
 
-/// [`turn_total`] 再叠一层协同表（`card-support-20261106` R12 的友方随从阵亡）：有协同卡时 0 也自动显示。
+/// [`turn_total`] 再叠一层协同表（友方随从阵亡）：有协同卡时 0 也自动显示。
 fn turn_total_or_synergy(total: i64, this_turn: i64, synergy: bool) -> Option<Spec> {
     shown(
         UiText::raw(counter_turn_suffix(total, this_turn)),

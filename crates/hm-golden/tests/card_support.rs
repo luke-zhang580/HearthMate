@@ -803,7 +803,7 @@ MIS_701|80|51 18 32 83|P"
     assert!(t.dynamic_related("CFM_313").is_none());
 }
 
-/// R20 on the production DB from raw lines: one row per family. The full matrix
+/// The starting-deck provenance cases use the production database and raw log lines: one row per family. The full matrix
 /// (coin, counters, rewind, reconnect, transforms) is `hm-core/tests/origin_history.rs`.
 #[test]
 fn origin_history() {

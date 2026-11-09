@@ -658,7 +658,7 @@
       stream = { channel, sub: (stream ? stream.sub : 0) + 1 };
       return { ok: true, format: 1, sub: stream.sub };
     },
-    // 审阅 A08：状态流回执（只在 Channel 路径发；noChannel 场景走事件回落、不发）
+    // 状态流回执（只在 Channel 路径发；noChannel 场景走事件回落、不发）
     state_stream_ack: () => ({ ok: true }),
     get_about_info: () =>
       SC.aboutInfo ?? {
@@ -806,7 +806,7 @@
     focus_main: () => ({ ok: true }),
     overlay_hint_shown: () => ({ ok: true }),
     overlay_notify: () => ({ ok: true }),
-    // r15d d-twitch：Twitch Device Code 授权（契约 TwitchAuthReply，clientIdConfigured 必填）。场景没给 SC.twitchClientId 时回
+    // Twitch Device Code 授权（契约 TwitchAuthReply，clientIdConfigured 必填）。场景没给 SC.twitchClientId 时回
     // false，同出货包没配应用 ID（设置页不露「连接 Twitch」）；给 true 时按配了应用 ID 回（块露出）。不跑真流程：一律回 idle
     twitch_auth: () => ({
       ok: true,

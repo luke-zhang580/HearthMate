@@ -907,7 +907,7 @@ fn gen_pool_branches_carry_their_pool_source() {
     assert!(t.cs.created.is_empty(), "预览候选不制造实际洗入牌");
 }
 
-/// R22 N2 星光雏龙 / 超时空鳍侠：调度结束后的起手（不含幸运币，含这张牌自己）；调度还没结束、对手侧都不出。
+/// 星光雏龙 / 超时空鳍侠：调度结束后的起手（不含幸运币，含这张牌自己）；调度还没结束、对手侧都不出。
 #[test]
 fn starting_hand_pools_follow_the_mulligan() {
     let mut cards = vec![card("HERO_08", 637, "Mage", 0, "HERO")];
@@ -945,7 +945,7 @@ fn starting_hand_pools_follow_the_mulligan() {
     );
 }
 
-/// R22b 幼虫三张：11 张职业幼虫去掉玩家当前职业那张；职业未识别时整块不出。
+/// 幼虫三张：11 张职业幼虫去掉玩家当前职业那张；职业未识别时整块不出。
 #[test]
 fn larvae_pools_exclude_the_player_class() {
     let classes = [

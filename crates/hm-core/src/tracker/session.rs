@@ -862,13 +862,13 @@ pub struct ConstructedSession {
     /// 我方调度记录的取数状态机：结算时写进 `MatchRecord.mulligan`。
     pub mulligan_capture: super::mulligan::MulliganCapture,
     /// 本回合各方打出的连击牌数（打出方 playerId → 张数；卡库 `COMBO`，含被反制的，回溯重放不重复计；
-    /// 亚基巨怪 `BE_721`，R12）。回合边界清零，不进重连快照。
+    /// 亚基巨怪 `BE_721`）。回合边界清零，不进重连快照。
     pub combo_this_turn: IndexMap<i64, i64>,
     /// 本回合打出过「是不是连击说不准」的牌的玩家（卡库查不到，或补充事实未知且卡面没写连击）：
     /// 这一侧的 `comboThisTurn` 不出数（口径同本局的 `count_played_combo`）。回合边界清零，不进重连快照。
     pub combo_unknown_this_turn: IndexSet<i64>,
     /// 本回合各英雄受到伤害的次数（英雄控制者 playerId → 次数；每条 `Meta=DAMAGE` 受击算一次，含被护甲
-    /// 吸收的，0 伤害不算；狡诈的郊狼 `TIME_047` 读对手英雄那份，R12）。回合边界清零，不进重连快照。
+    /// 吸收的，0 伤害不算；狡诈的郊狼 `TIME_047` 读对手英雄那份）。回合边界清零，不进重连快照。
     pub hero_hits_this_turn: IndexMap<i64, i64>,
 }
 

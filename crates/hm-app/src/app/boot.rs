@@ -312,7 +312,7 @@ pub(crate) trait ReadyEffects {
     fn spawn_background(&self);
     /// 广播一帧。
     fn broadcast(&self);
-    /// 按工作区夹取 / 复位主窗几何（外审 UI2，[`crate::windows::place_main_window`]）。
+    /// 按工作区夹取 / 复位主窗几何（见 [`crate::windows::place_main_window`]）。
     fn place_main_window(&self);
     /// 显示主窗。
     fn show_main_window(&self);
@@ -325,7 +325,7 @@ pub(crate) fn ready_steps(ctx: &AppContext, fx: &impl ReadyEffects) {
     fx.start_store_tasks();
     fx.spawn_background();
     fx.broadcast();
-    // 外审 UI2：显示之前先摆好主窗（启动隐藏时也摆：之后从托盘拉出来就在对的位置）
+    // 显示之前先摆好主窗（启动隐藏时也摆：之后从托盘拉出来就在对的位置）
     fx.place_main_window();
     // 主窗在 tauri.conf 里 visible=false，等事件循环 Ready 后再 show：
     // 建窗阶段就 visible 会在 WebView 导航完成前闪一帧空白。

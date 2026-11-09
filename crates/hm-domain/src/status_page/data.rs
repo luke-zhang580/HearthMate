@@ -264,7 +264,7 @@ pub(super) fn store_issue_text(issue: &StoreIssue) -> UiText {
 
 /// `#st-pending-matches`：有挂起才露出；永久失败 / spill 异常 err，其余 warn。
 ///
-/// C8：本次运行有对局没能保存（`hs.lostMatches`）时同一行也露出（err），句末接「本次运行有 N 局没能保存」；
+/// 本次运行有对局没能保存（`hs.lostMatches`）时同一行也露出（err），句末接「本次运行有 N 局没能保存」；
 /// 只有这一句（重试队列空着，丢在投递 panic 上）时动作是导出诊断包（详情在日志里），同追踪线程行。
 pub(super) fn pending_matches_line(hs: &HsVM) -> Option<Line> {
     let lost_at = hs

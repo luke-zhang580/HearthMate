@@ -112,7 +112,7 @@ impl Stores {
         &self.art_fetch
     }
 
-    /// 官网卡图缓存。**闭包里不得出网**（外审 A15）：只做 `lookup` / `commit`，检索本身在锁外
+    /// 官网卡图缓存。**闭包里不得出网**：只做 `lookup` / `commit`，检索本身在锁外
     /// `OfficialFetch::run`（见 `Stores::official_images`）。
     pub fn with_official<R>(&self, f: impl FnOnce(&mut OfficialImagesCache) -> R) -> R {
         f(&mut self.official.lock())

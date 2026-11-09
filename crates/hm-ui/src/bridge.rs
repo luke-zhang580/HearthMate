@@ -942,7 +942,7 @@ fn ack_close(link: &AckCell) {
 /// `invoke('subscribe_state_stream', { onFrame, audience? })`（`audience` 见 [`subscribe_frames`]）。成功返回 `true`；
 /// 没有 `core.Channel` / 订阅失败返回 `false`（Channel 回调就地停用，调用方改挂事件）。
 ///
-/// 回执（审阅 A08）：每条消息处理完（交给合帧器，或作坏帧丢弃）计一条，按订阅回包的 `sub` 与 `stream_ack.rs` 的节流
+/// 回执：每条消息处理完（交给合帧器，或作坏帧丢弃）计一条，按订阅回包的 `sub` 与 `stream_ack.rs` 的节流
 /// 发 `state-stream-ack` 并挂 1 s 心跳；回包前到的消息照计、等回包再回。本订阅成为本页当前订阅时，旧订阅的回执停掉。
 /// 坏帧（丢的可能是字典 / 分片）另记待请求重同步，下一次回执带 `resync: true` 请宿主整份重发（限速见 `stream_ack.rs`）。
 ///

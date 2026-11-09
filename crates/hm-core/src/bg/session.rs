@@ -153,7 +153,7 @@ pub struct BgSession {
     pub bg_pending_trinkets: IndexMap<i64, IndexMap<i64, String>>,
     pub bg_seen_races: BTreeSet<String>,
     pub bg_available_races: BTreeSet<String>,
-    /// 随从池占用（B1）：基础随从 id → **我方当前占着**的份数（金卡算 3）
+    /// 随从池占用：基础随从 id → **我方当前占着**的份数（金卡算 3）
     pub bg_pool_seen: IndexMap<String, i64>,
     /// 当前被记为占用的实体 id（= `bg_pool_held` 的键集，供快速判活）
     pub bg_pool_counted: IndexSet<i64>,

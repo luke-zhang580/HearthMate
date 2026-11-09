@@ -852,7 +852,7 @@ impl Tracker {
 
         // 越时因果打出：反转打出方牌库的位置情报（须先于 note_my_play 登记 turn_played）
         self.note_deck_reverse_play(&ev);
-        // 本回合连击牌（R12）：在流水线把这张登进 `turn_played` 之前判回溯重放
+        // 本回合连击牌：在流水线把这张登进 `turn_played` 之前判回溯重放
         self.note_combo_play_this_turn(&ev);
         // 以恰好 2 费打出的牌：打出者自己 PLAY 块里第一条区移动带的实付
         self.note_two_mana_play(&ev);
@@ -1285,7 +1285,7 @@ impl Tracker {
 
     /// 处理伤害观测。
     fn on_damage(&mut self, ev: DamageEv) {
-        // 本回合英雄受击次数（R12）
+        // 本回合英雄受击次数
         self.note_hero_hit_this_turn(ev);
         // 己方回合内英雄受到的伤害（累计饱和：畸形日志的极值不得溢出）
         if !self.bg.bg_mode && ev.is_hero && ev.controller > 0 {
@@ -3301,9 +3301,9 @@ impl Tracker {
         self.cs.history.opp_hand_buffs.shift_remove(&parent_id);
     }
 
-    /* ═══════════ 本回合窗口量（R12：亚基巨怪 / 狡诈的郊狼） ═══════════ */
+    /* ═══════════ 本回合窗口量（亚基巨怪 / 狡诈的郊狼） ═══════════ */
 
-    /// 亚基巨怪（`BE_721`，R12）：本回合打出的连击牌按打出方记一张。口径同 `cards_played_this_turn.mine`——
+    /// 亚基巨怪（`BE_721`）：本回合打出的连击牌按打出方记一张。口径同 `cards_played_this_turn.mine`——
     /// 从手牌经 PLAY 块打出，被反制的也算（Firestone 用打出记录）；连击看卡库 `COMBO`。卡库查不到的牌、补充事实未知
     ///（`MechanicFacts::Unknown`）且卡面没写连击的牌可能另带连击，不能当「不是连击」给确定值：记进
     /// `combo_unknown_this_turn`，这一侧本回合的数整个不出（口径同本局的 `count_played_combo`）。
@@ -3412,7 +3412,7 @@ impl Tracker {
         *n = n.saturating_sub(1).max(0);
     }
 
-    /// 狡诈的郊狼（`TIME_047`，R12）：英雄每受到一次伤害按英雄的控制者记一次。每条 `Meta=DAMAGE` 的受击者各算
+    /// 狡诈的郊狼（`TIME_047`）：英雄每受到一次伤害按英雄的控制者记一次。每条 `Meta=DAMAGE` 的受击者各算
     /// 一次（一次多目标各记各的），量含被护甲吸收的部分；0 伤害与非当前英雄解析器已滤掉，这里再守一道。
     fn note_hero_hit_this_turn(&mut self, ev: DamageEv) {
         if self.bg.bg_mode || !ev.is_hero || ev.controller <= 0 || ev.amount <= 0 {

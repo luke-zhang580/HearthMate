@@ -338,7 +338,7 @@ macro_rules! slim_schema {
             pub arena_redraft: Option<ArenaRedraftVM> => [opt: super::arena::redraft];
             /// 设置页热键行内错误（`pages/settings/hotkey.rs:104`）
             pub hotkey_register_failures: Option<Vec<HotkeyRegisterFailure>> => [opt: |v| seq_with(v, hotkey_failure)];
-            /// 壳的「刚才那局战绩没能保存」toast（C8，`app/lost_matches.rs`）
+            /// 壳的「刚才那局战绩没能保存」toast（见 `app/lost_matches.rs`）
             pub lost_matches: Option<LostMatchesVM> => [opt: lost_matches];
             }
         );

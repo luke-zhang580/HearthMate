@@ -2,7 +2,7 @@
 //!
 //! * `deckAffect.json` `playerEffects` 的附魔 → 来源卡映射与 `unique` / `mode` / `target` /
 //!   `progress` 逐条固定。锁表 160 行（取值 2026-11-08）的依据分三份：
-//!   - 156 条（B6 审阅时未改过的条目）与 HDT `2698623` EffectSystem 的 156 个效果类逐条核对过
+//!   - 156 条（保持上游效果值的条目）与 HDT `2698623` EffectSystem 的 156 个效果类逐条核对过
 //!     （显示卡、UniqueEffect、EffectDuration、EffectTarget 全部一致；HDT 的 5 个 MultipleTurns 效果
 //!     `ETC_335e` / `TTN_851e` / `TTN_854e` / `TTN_908e` / `WW_341e` 本项目记 `temporary`，只在附魔在场时显示）；
 //!   - `EDR_464e2`（泰兰德 → 月神引力）/ `EDR_895t`（艾维娜 → 月相演变）两条不在那次比对里：`progress` 的标签 /

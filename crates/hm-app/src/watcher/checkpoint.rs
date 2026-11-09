@@ -1255,7 +1255,7 @@ mod tests {
             .collect()
     }
 
-    /// C10c：Power.log 在对局进行中被截断，新文件里是同一局的后半段、没有开局，这一局记不下来：
+    /// Power.log 在对局进行中被截断，新文件里是同一局的后半段、没有开局，这一局记不下来：
     /// 告警带本会话的局数；对局之间的截断不加；下一局开局撤下告警（局数不清），换会话清零。
     #[test]
     fn truncation_mid_game_is_reported_until_the_next_game() {
@@ -1337,7 +1337,7 @@ mod tests {
         assert_eq!(watcher.truncated_games, 0);
     }
 
-    /// C10c：上一局已经打完，截断时没有进行中的对局，不丢局，不报。
+    /// 上一局已经打完，截断时没有进行中的对局，不丢局，不报。
     #[test]
     fn truncation_between_games_is_not_reported() {
         let root = tempfile::tempdir().unwrap();

@@ -113,7 +113,7 @@ pub fn user_err(raw: &str) -> UiText {
 }
 
 /// 没地方悬停看原文的位置（首启引导步骤 `OnboardStepVM` 没有 tip）用的 `user_err`：认不出的系统错误串落成
-/// toast 口径的 `err.kind.otherToast`（「详情已记入日志」），不出现「（悬停查看详情）」（U12）；其余同 `user_err`。
+/// toast 口径的 `err.kind.otherToast`（「详情已记入日志」），不出现「（悬停查看详情）」；其余同 `user_err`。
 pub fn user_err_toast(raw: &str) -> UiText {
     user_err_or(raw, "err.kind.otherToast")
 }
