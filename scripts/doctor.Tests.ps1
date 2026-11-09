@@ -24,7 +24,10 @@ $script:scenario = 'healthy'
 
 # Simulate externally observable tool behavior, including an executable that
 # claims success but fails to produce its output. Never run the fake binaries.
-function Find-DoctorTool { param([string]$Name) return $null }
+function Find-DoctorTool {
+    param([string]$Name)
+    if ($Name -eq 'vswhere.exe') { 'fake-vswhere.exe' }
+}
 function Find-ResourceCompiler {
     if ($script:scenario -ne 'missing-rc') { 'fake-rc.exe' }
 }
@@ -56,6 +59,7 @@ function Invoke-DoctorCommand {
         'trunk' { $output = if ($script:scenario -eq 'wrong-trunk') { 'trunk 0.0.0' } else { "trunk $trunkVersion" } }
         'cargo-tauri' { $output = "tauri-cli $tauriVersion" }
         'gzip' { $output = 'gzip 1.13' }
+        'fake-vswhere.exe' { $output = 'C:\MockVisualStudio' }
         'fake-rc.exe' {
             if ($script:scenario -ne 'rc-no-output') { [IO.File]::WriteAllText($Arguments[2], 'fake resource output') }
         }
@@ -86,6 +90,7 @@ try {
         $report = Get-Content -LiteralPath $reportPath -Raw | ConvertFrom-Json
         Assert-Doctor ($code -eq [int]($case[0] -ne 'healthy')) "Unexpected exit for $($case[0])."
         Assert-Doctor ($report.exitCode -eq $code) 'The report exit code must agree with the process result.'
+        Assert-Doctor ($report.visualStudio -eq 'C:\MockVisualStudio') 'The simulated VS installation must be recorded.'
         if ($case[1]) {
             Assert-Doctor (@($report.checks | Where-Object { $_.name -eq $case[1] -and $_.status -eq 'fail' }).Count -eq 1) "Missing failure: $($case[1])."
         }
