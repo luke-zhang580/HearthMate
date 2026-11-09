@@ -24,7 +24,7 @@
 //! `get-match-summary` 会变成永不筛选）。
 //!
 //! 渲染层（hm-ui）没有第二份入参名表：调用点经 `bridge::cmd` / `bridge::cmd_reply` 传 serde 请求结构体，
-//! 序列化后的键就是入参名，由各调用点的原生单测断言 JSON 形状（如 `pages/builder/model.rs` 的
+//! 序列化后的键就是入参名，由各调用点的原生单测断言 JSON 形状（如 `pages/builder/model_tests.rs` 的
 //! `ipc_args_match_ts_shapes`）；通道名字面量由 xtask 的 `hm_ui_command_literals_are_registered_ipc_commands`
 //! 锁到 `IPC_COMMANDS`。
 //!
