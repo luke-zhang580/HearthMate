@@ -188,7 +188,7 @@ fn sync_text_query() -> bool {
 
 /// 筛选变更的统一入口：撤掉两个文本框的去抖计时，把它们的当前文字一并并进 `query`，再 [`fetch::bump`]——文本没提交时
 /// 改下拉 / 勾「含归档」只拉一轮；若保留计时器，当前文字已经同步，280 ms 去抖到点仍会再次 bump，
-/// 让分页 / 摘要 / 矩阵重复请求。
+/// 让分页与摘要重复请求。
 fn bump_filters(ctx: AppCtx) {
     clear_text_timer(QField::OppName);
     clear_text_timer(QField::Note);
