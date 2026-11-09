@@ -1,17 +1,10 @@
-/* =====================================================================
-   HearthMate · components-main.css
-   来源：UI-DESIGN-SPEC §4（未逐项列出的尺寸以本文件为准）—— 原 tokens.css 的 F 段（主窗组件）整段移出。
-   加载：只有 index.html 引它（tokens.css → 本文件 → main.css）。
-   为什么拆：两个宿主原先都加载 4446 行的 tokens.css，悬浮层白读 1600 行主窗组件、
-   主窗白读 1800 行悬浮层组件；选择器同名时还会互相盖（.row / .panel 都两边有）。
-   规则：只放「主窗才用得到」的组件；令牌、职业色、动效仍在 tokens.css，
-   本文件里的声明可被随后加载的 main.css 覆盖（既有覆盖关系不变）。
-   ===================================================================== */
+/* HearthMate · components-main.css
+   主窗专用组件；index.html 按 tokens.css → 本文件 → main.css 加载。
+   令牌、职业色和共用动效在 tokens.css；本文件不随悬浮层加载。
+   后加载的 main.css 可以覆盖这里同等特异性的声明；尺寸以实际规则为准。 */
 
-/* 下列选择器原在此重复定义、且被 main.css 里同名规则逐条盖掉，随组件层拆分一并删除：
-   .matches-filters input[type='search'] / .rank-spark（含 polyline、.area）/
-   .bg-place-wall（含 .col）/ #builder-results .card-row（含 :hover、:focus-visible）。
-   它们的最终生效版本在 main.css，[LOCK] 断言读的也是 main.css。 */
+/* 战绩筛选、rank-spark、bg-place-wall 与组卡器结果行的专用规则集中在 main.css，
+   此处不重复定义。对应布局验收从真实页面读取计算样式。 */
 
 /* ---------------------------------------------------------------------
    F 段 · 主窗组件（§4）
@@ -195,7 +188,7 @@
   font: 400 var(--hm-fs-11)/1 var(--hm-font);
   color: var(--hm-text-3);
   font-variant-numeric: tabular-nums;
-  /* 版本号是「关于」的入口（F2-14）：按钮外观归零，只留文字 */
+  /* 版本号是“关于”的入口：按钮外观归零，只留文字。 */
   padding: 2px 0;
   border: 0;
   background: none;
@@ -205,7 +198,7 @@
   color: var(--hm-text-2);
   text-decoration: underline;
 }
-/* 「关于」正文（ui/about.ts） */
+/* “关于”正文由 hm-ui/pages/status_page/about.rs 的 open_about 创建。 */
 .hm-info .about-h {
   margin: 12px 0 4px;
   font: 600 var(--hm-fs-13)/18px var(--hm-font);
@@ -263,8 +256,7 @@
   max-width: 1240px;
   margin: 0 auto;
   padding: var(--hm-space-6) 28px;
-  /* 默认收起，`.tab.active`（main.css）才显示成 12 栏 grid；原先这里写 grid、main.css 再写
-     none 覆盖——同一选择器两处各写一份（D1-15） */
+  /* 默认收起；main.css 中 .tab.active 显示为 12 栏 grid。 */
   display: none;
   grid-template-columns: repeat(12, minmax(0, 1fr));
   gap: var(--hm-tab-gap);
@@ -308,12 +300,11 @@
   align-items: center;
   min-width: 0;
 }
-/* 勾选项文字不折行（D2-22：820 宽英文「Keep real names」折成三行、勾选框顶出页头） */
+/* 勾选项文字不折行，避免窄页头中标签多行挤出勾选框。 */
 .page-tools .fb-check-row {
   white-space: nowrap;
 }
-/* IR-E2-04：结果路径（导出 CSV / 分享图）是不可断行的长词，56px 定高、不折行的页头放不下
-   一整条 —— toast 已经报过结果，这里收成单行省略，完整路径进 tooltip。 */
+/* 结果路径可能是不可断行的长串；页头内收成单行省略，完整路径通过 tooltip 查看。 */
 #matches-io-msg {
   min-width: 0;
   overflow: hidden;
@@ -344,8 +335,7 @@ input[type='url'],
 input:not([type]),
 textarea,
 select {
-  /* IR-E2-07：`.input` 已删——全仓没有 class="input" / classList(...'input') 的来源，
-     `'input'` 只是事件名 / 标签名字面量，死类门禁的宽松来源收集把它误判成活的 */
+  /* 输入控件按标签与作用域选择，不依赖名为 .input 的通用类。 */
   height: 32px;
   padding: 0 10px;
   border-radius: var(--hm-radius-sm);
@@ -415,10 +405,9 @@ select {
   background-position: right 8px center;
   background-size: 12px;
 }
-/* IR-E2-05-r1：下拉箭头是非文本 UI 元素（WCAG 1.4.11 ≥3:1）。data URI 里取不到 var()，按底色明暗
-   各给一档：深色 #999 叠输入框 6.3:1 起；浅色 #999 只有 2.1–2.3:1，换成与三级字叠输入框同档的
-   #636366（默认浅色 4.45:1 起，自定义浅底色如 #e8e0d0 最低 3.8:1）。data-base 已按真实底色
-   明暗定（IR-E2-06） */
+/* 下拉箭头是非文本 UI 元素，目标对比度为 WCAG 1.4.11 的 ≥3:1。
+   data URI 不能读取 var()，因此按 data-base 分深浅两档：深色使用 #999，浅色使用 #636366。
+   data-base 由 hm-contract 皮肤派生结果确定，hm-ui/skin 应用到文档。 */
 html[data-base='light'] select {
   background-image: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 20 20' fill='none' stroke='%23636366' stroke-width='1.5' stroke-linecap='round' stroke-linejoin='round'%3E%3Cpath d='M5 8l5 5 5-5'/%3E%3C/svg%3E");
 }
@@ -480,7 +469,7 @@ select option {
   margin: 0;
   cursor: pointer;
 }
-/* 轨道 .switch-knob 的样式在 main.css（IR-E-22：两套等价实现合为一套） */
+/* 轨道 .switch-knob 的样式集中在 main.css。 */
 
 /* ---- 滑杆 .range-wrap ---- */
 .range-wrap {
@@ -496,9 +485,8 @@ select option {
   padding: 0;
   border: 0;
   border-radius: 2px;
-  /* IR-E2-01：--fill 由 appSettings.bindRangeInput / setRangeIfIdle 按 (value-min)/(max-min)
-     写入，缺省 50% 只在挂载首帧（状态还没落地）短暂生效；未填段改用 --hm-track（UI-09
-     已有的空轨道令牌），浅色主题下不再是几乎看不见的白 alpha */
+  /* --fill 由 hm-ui/pages/settings/rows.rs 的 range 控件按 (value-min)/(max-min) 写入。
+     缺省值为 50%；未填段使用 --hm-track，随深浅主题调整。 */
   background: linear-gradient(
     to right,
     var(--hm-accent) 0 var(--fill, 50%),
@@ -514,16 +502,15 @@ select option {
   height: 16px;
   border-radius: 50%;
   background: var(--hm-knob);
-  /* IR-E2-05-r1：thumb 是滑杆的取值指示（WCAG 1.4.11 ≥3:1）。浅色下白 thumb 对未填轨道 1.44、
-     对卡片 1.21，原 --hm-line-strong 描边也只有 1.44；改控件描边（半透明描边叠在 thumb 自己的白底上，
-     对卡片 4.55 / 对未填轨道 3.81:1；深色下白 thumb 本身已 ≥12:1） */
+  /* thumb 是滑杆的取值指示，目标对比度为 WCAG 1.4.11 的 ≥3:1。
+     白色 thumb 在浅色卡片和未填轨道上不足以区分，使用控件描边保留边界；深色也使用同一描边规则。 */
   border: 1px solid var(--hm-control-stroke);
   box-shadow: var(--hm-shadow-1);
   transition: transform var(--hm-motion-fast) ease;
 }
 .range-wrap input[type='range']:hover::-webkit-slider-thumb {
   transform: scale(1.125);
-} /* 16 → 18 */
+} /* 滑杆 thumb 的直径。 */
 .range-wrap input[type='range']:focus-visible {
   outline: 1px solid var(--hm-control-stroke);
 }
@@ -571,10 +558,7 @@ select option {
   color: var(--hm-text);
   box-shadow: var(--hm-shadow-1);
 }
-/* IR-H2-12：原来是 grid-auto-flow:column 双列，两段说明各自撑满整段自然宽度、从卡片左缘
-   起铺（第一步骤按钮组在最右，两句说明够不到它们正下方）。改右对齐竖排——`.seg`（上方按钮组）
-   本来就贴右缘，这里同样贴右缘、按钮的顺序（普通 / 专家）上下堆两行，读起来仍是「这句对应
-   哪个按钮」，不会再看着像「一整段随便甩在卡片正中」。 */
+/* 分段控件说明靠右竖排，按上方按钮顺序逐行对应，不将两句各自撑满整栏。 */
 .seg-help {
   display: flex;
   flex-direction: column;
@@ -645,8 +629,8 @@ select option {
 }
 .kv .k .skel {
   width: 48px;
-} /* applyI18n 前占位，不写默认中文 */
-/* 值槽占位条：宽度原先写在 56 处内联 style 上，CSP 去掉 'unsafe-inline' 后收进这里（D1-19） */
+} /* 键值行文本的空槽占位。 */
+/* 值槽的占位宽度集中为 CSS 类，避免依赖 style 字面属性。 */
 .kv .v .skel {
   width: 60px;
 }
@@ -701,12 +685,8 @@ select option {
   font: 400 var(--hm-fs-11)/1 var(--hm-font);
   color: var(--hm-text-3);
 }
-/* 健康总览结论条（§5.2 ②）：28px 图标 + 结论文案 + 右侧主动作（最多 3 颗 +「更多」，D2-30 #7）。
-   [FIX] IR2-E-01：一行放不下时，按钮行整体折到第二行（靠右），而不是压缩文案。
-   此前 .lead 是 `flex: 1 1 0`（IR-H-02 r1），换行判断时文案的假想宽度恒为 0，按钮行永远排在第一行，
-   文案只分到「卡片内宽 − 图标 − 按钮行」：820×600 中文只剩 15px（一个「一」字），1000×700 英文
-   98px，多错误态的原因与错误计数在 1920 下也看不全。现在换行判断按文案的真实宽度做（见 .lead）。
-   各项顶端对齐，再用固定偏移对齐到 32px 按钮的中线；文案折成两行时图标对齐首行，不居中到两行中间。 */
+/* 健康结论条：图标、文案与主动作行。文案和动作放不下时，动作整行折到下一行并靠右。
+   顶端对齐配合固定偏移，使图标与首行文字对齐到 32px 按钮的中线；不随多行文案垂直居中。 */
 .status-hero {
   display: flex;
   flex-wrap: wrap;
@@ -726,16 +706,10 @@ select option {
   color: var(--st, var(--hm-ok));
 }
 .status-hero .lead {
-  /* 换行判断看假想宽度 = flex-basis（auto 即文案本身宽）夹在 min / max 之间：
-     - 文案 + 按钮行放得下 → 同一行，文案 flex-grow 撑满剩余空间；
-     - 放不下 → 按钮行折到第二行，文案独占第一行（图标之后的整行宽）。
-     max-width = 行宽 − 图标 28 − 间距 12：长文案的假想宽度被夹在这里，永远排得进图标所在的
-     第一行（IR-H-02 r1 担心的「图标留第一行、文案被单独挤到第二行」不会发生）；所以文案的
-     实际宽度下限就是 min(文案本身宽, 行宽 − 40px)，不会被按钮挤成竖排。
-     超长（错误原因含路径 / 技术串）时最多两行、第二行末尾省略；长串可任意断开，不撑出卡片。
-     悬停看全文（app.ts renderStatusHero 的 setTip）。
-     padding-top 6 = (32 − 20) / 2：首行文字与 32px 按钮同一中线。只加在上边——line-clamp 按
-     「内边距盒」裁切，下内边距会露出第三行的上半截。 */
+  /* 换行按 flex-basis:auto 的内容宽度与 min/max 限制计算：能放下时文案撑满余宽，
+     放不下时动作折到下一行。文案 max-width 扣除图标与间距，保持图标和文案同排。
+     长串允许任意断开，最多两行并省略；hm-ui/pages/status_page.rs 为 lead 设置完整 data-tip/title。
+     padding-top 6 = (32 − 20) / 2，与按钮中线对齐；底部不加内边距，避免 line-clamp 露出下一行。 */
   flex: 1 1 auto;
   min-width: 0;
   max-width: calc(100% - 40px);
@@ -747,14 +721,13 @@ select option {
   overflow-wrap: anywhere;
   font: 600 var(--hm-fs-14)/20px var(--hm-font);
 }
-/* 与文案同一行时文案已撑满剩余空间，margin-left:auto 为 0；折到第二行时靠右（§5.2「右三按钮」），
-   按钮行自身再折行（820 英文）时也靠右排 */
+/* 与文案同排时由文案撑满余宽；折到下一行后动作靠右，动作行再次折行时仍靠右排列。 */
 .status-hero > .btn-row {
   margin-left: auto;
   justify-content: flex-end;
 }
 
-/* 结论条「更多」菜单（D2-30 #7）：主动作之外的按钮由 app.ts 挪进 .menu，保留 .btn 外壳、去掉按钮底色 */
+/* 结论条更多菜单由 hm-ui/pages/status_page.rs 渲染；菜单内保留按钮结构并去掉常态按钮底色。 */
 .hero-more {
   position: relative;
 }
@@ -798,8 +771,8 @@ select option {
   font: 600 var(--hm-fs-11)/1 var(--hm-font);
   color: var(--hm-text-2);
 }
-/* IR-E2-05-r1：白色图标 / 数字压在实底上按文字算（≥4.5:1）；--hm-ok / --hm-err 本身压白字
-   深色只有 2.57 / 4.00:1，改走同色相加深一档的 -fill（tokens.css A 段 / skin.ts 按皮肤派生） */
+/* 图标和数字压在实底上按文字对比度 ≥4.5:1 设计，使用加深的语义 -fill 色。
+   默认值在 tokens.css，皮肤值由 hm-contract/skin 派生并由 hm-ui/skin 应用。 */
 #onboard-card .step.done .num {
   background: var(--hm-ok-fill);
   border-color: var(--hm-ok-fill);
@@ -828,8 +801,7 @@ select option {
   font: 500 var(--hm-fs-13)/1 var(--hm-font);
   color: var(--hm-text-2);
 }
-/* 外审 U4：卡片底部两行就地开关（内存读取 / 云统计；hm-ui 主窗，TS 回退主窗仍是 #onboard-memory-note）。
-   说明沿用全局 .hint；开关沿用 .switch / .switch-knob */
+/* 卡片底部是内存读取、云统计两项就地开关，由 hm-ui/pages/onboarding.rs 渲染；说明与开关复用共用样式。 */
 #onboard-card .onboard-privacy {
   display: flex;
   flex-direction: column;
@@ -888,8 +860,7 @@ select option {
 .toast .txt {
   flex: 1;
   min-width: 0;
-  /* [FIX] IR-H-03：备份路径这类无空格长串默认不会在 word 内换行，会横向溢出
-     压在 .action（撤销键）下面并越出 toast 右缘；anywhere 允许在任意字符处折行。 */
+  /* 备份路径等无空格长串允许任意字符处换行，避免压住撤销按钮或溢出 toast。 */
   overflow-wrap: anywhere;
 }
 .toast .action {
@@ -905,10 +876,7 @@ select option {
 }
 
 /* ---- modal / dialog ---- */
-/* [FIX] IR-H-01：main.css 的 `* {margin:0}` 覆盖了 UA 的 `dialog:modal{margin:auto}`，
-   所有主窗对话框（关于 / 清除确认 / 恢复说明 / 预设命名 / 删卡组）都贴在视口左上角、
-   盖住侧栏。`dialog.hm-modal` 比 `*` 更具体，这里显式声明 margin:auto 找回原生居中，
-   不用去动全局清零规则。 */
+/* main.css 的全局 margin 清零也影响 dialog；dialog.hm-modal 显式 margin:auto 恢复原生模态框居中。 */
 dialog.hm-modal {
   width: 420px;
   max-width: calc(100vw - 32px);
@@ -932,7 +900,7 @@ dialog.hm-modal p {
   font: 400 var(--hm-fs-13)/19px var(--hm-font);
   color: var(--hm-text-2);
 }
-/* 取名类对话框的输入框（promptModal，D1-18）：整宽，与按钮行隔开 */
+/* 取名对话框输入框占满可用宽度，并与按钮行保持间隔。 */
 dialog.hm-modal .hm-modal-input {
   display: block;
   width: 100%;
@@ -984,7 +952,7 @@ dialog.hm-modal.has-details {
 .restore-entries td:not(:first-child) {
   white-space: nowrap;
 }
-/* 说明型对话框（恢复说明 / 关于，ui/infoDialog.ts）：正文是多段 / 多行，宽一档、可滚 */
+/* 说明型对话框（恢复说明、关于）正文可多段、多行，采用较宽容器并允许滚动。 */
 dialog.hm-modal.hm-info {
   width: 560px;
 }
@@ -999,8 +967,7 @@ dialog.hm-modal.hm-info .hm-info-body p {
 dialog.hm-modal.hm-info .actions {
   flex-wrap: wrap;
 }
-/* 备份占用弹窗（用户 10-11 裁定，hm-ui app/backups.rs）：列表可滚，每行复选框 + 类型 + 时间 + 大小；
-   二次确认是按钮行就地换成的一行 */
+/* 备份占用弹窗由 hm-ui/app/backups.rs 渲染：列表可滚，每行含复选框、类型、时间和大小；二次确认替换原按钮行。 */
 dialog.hm-modal.hm-backups {
   width: 520px;
 }
@@ -1052,16 +1019,10 @@ dialog.hm-modal.hm-backups .bq-err {
 }
 
 /* ---- 表格 .table ---- */
-/* R5-X1 / IR-E2-03：表头 `position:sticky` 相对**最近的滚动容器**计算。按 CSS Overflow 3，只有
-   overflow 取 visible / clip 的盒子不是滚动容器——auto / scroll / hidden 都是（hidden 只是不画
-   滚动条），而且一个轴写了非 visible 值、另一个轴的 visible 会被换算成 auto。85bab62 给包裹写
-   `overflow-x:auto; overflow-y:hidden`，包裹仍是滚动容器、自身又从不纵向滚动，sticky 于是
-   相对它计算：th 的 `top:56px` 变成恒定下推 56px，盖住第 1–2 行，而且从不吸顶。
-   现在 .table-wrap / .table-scroll 在宽内容区（页头粘顶的那一档）不写 overflow，表头的滚动容器
-   就是 #content，吸在 56px 页头正下方；横向溢出交给外层（#content 本就 overflow:auto）。
-   ≤640 那一档页头本身不粘顶，包裹恢复成横向滚动容器、表头 top 回 0（见 main.css 同档容器查询）。
-   只有注定很宽的表（原型对阵矩阵，列数随原型数增长）另挂 .table-scroll-x 走卡内横向滚动——
-   它的表头因此不吸顶，top 必须为 0，否则同样会被下推。 */
+/* sticky 表头相对最近的滚动容器计算；overflow:auto/scroll/hidden 都会建立该容器。
+   宽内容区的 .table-wrap/.table-scroll 不另建滚动容器，表头相对 #content 停在页头下方。
+   ≤640 时 main.css 恢复包裹的横向滚动，页头不粘顶，表头 top 归零。
+   对阵矩阵使用 .table-scroll-x 在卡片内横向滚动，表头不吸顶，因此 top 为零。 */
 .table-scroll-x {
   overflow-x: auto;
 }
@@ -1075,9 +1036,8 @@ dialog.hm-modal.hm-backups .bq-err {
 }
 .table th {
   position: sticky;
-  /* 滚动容器是 #content（包裹不再是滚动容器，见上），它自己的页头是 56px sticky
-     （--hm-page-head-h）；top:0 会让表头吸到页头底下、被整半行压住，改按页头高让位（IR-E2-03）。
-     这个让位量只在「滚动容器 = #content 且页头粘顶」时成立，layoutLocks 的 R5-X1 用例按层叠核这条。 */
+  /* 表头的滚动容器是 #content 时，top 使用 --hm-page-head-h 为 sticky 页头让位。
+     窄内容区的归零规则见 main.css；真实滚动验收在 hm-browser 的布局场景中。 */
   top: var(--hm-page-head-h, 56px);
   /* 吸顶后行从它底下滚过：行里的定位元素（明细行的 sticky 回合头、卡牌行 z-index:1 的子项）
      按树序画在它上面，给表头一个层级压住它们；仍低于页头（z-index 5） */
@@ -1099,13 +1059,12 @@ dialog.hm-modal.hm-backups .bq-err {
 .table tbody tr:hover {
   background: var(--hm-surface-hover);
 }
-/* 键盘聚焦 / scrollIntoView 把行滚进视口时，给粘顶页头 + 粘顶表头（约 32px）让出位置，
-   否则焦点行正好停在两层 sticky 底下（R5-X1 附带的 X-2，WCAG 2.4.11）。≤640 两层都不粘顶，归 0（main.css）。 */
+/* 键盘聚焦或 scrollIntoView 时，为粘顶页头和表头让出位置，避免焦点被遮挡（WCAG 2.4.11）。
+   ≤640 时两层不再占据该粘顶空间，main.css 将偏移归零。 */
 .table tbody tr {
   scroll-margin-top: calc(var(--hm-page-head-h, 56px) + 40px);
 }
-/* 战绩行键盘焦点（D1-21）：窄内容区（≤640）行在横向滚动的 .table-wrap 里，全局 outline 会被左右裁掉；
-   改在格子里画 inset 线——上下两条每格都画，左右只画首尾格，拼成一个完整的框 */
+/* 窄内容区战绩行在横向滚动容器里，外描边可能被裁切；用每格内侧线拼出整行焦点框。 */
 tr.match-row:focus-visible {
   outline: none;
 }
@@ -1180,11 +1139,8 @@ tr.match-row:focus-visible > td:last-child {
 /* ---- 条形统计 .bar-stats / 图表 .bar ---- */
 .bar-stats .bar-row {
   display: grid;
-  /* 列线由容器 .bar-stats（main.css）统一给：标签 minmax(44px,104px) / 轨道 minmax(32px,1fr) /
-     数值 max-content，每行 subgrid 共用，各行轨道起止对齐（D2-11 / IR-E2-02）。IR-E2-02-r1 之前
-     每行各自一张 minmax(56px,76px) 的栅格，数值超过 76px 就向左压进进度条。
-     前一条是不认 subgrid 的旧 WebView 的退路：同一套列宽逐行各算，数值不压条、只是各行轨道
-     右端可能差几像素；认 subgrid 的（WebView2 / WebKitGTK 2.38+）取后一条 */
+  /* 容器 .bar-stats 在 main.css 定义三列：标签、轨道、数值；支持 subgrid 时各行共用列宽。
+     前一条逐行 grid 是兼容回退：数值不覆盖轨道，但不同数据行的轨道右端可能不对齐。 */
   grid-column: 1 / -1;
   grid-template-columns: minmax(44px, 104px) minmax(32px, 1fr) max-content;
   grid-template-columns: subgrid;
@@ -1207,9 +1163,7 @@ tr.match-row:focus-visible > td:last-child {
   overflow: hidden;
   text-overflow: ellipsis;
 }
-/* IR-E2-07：`.bar-stats .track` 删——条形轨道的真实类名是 `.bar-track`（charts.ts），
-   `.bar-stats .text` 删——真实类名是 `.bar-text`（main.css 已有 `.bar-row .bar-text` 补齐），
-   两条都无 DOM 来源，只是死类门禁把通用词 'track' / 'text' 当来源放行了。 */
+/* 条形图的轨道类为 .bar-track，数值类为 .bar-text；数值布局由 main.css 的 .bar-row .bar-text 补充。 */
 .bar-track {
   height: 6px;
   border-radius: 4px;
@@ -1260,7 +1214,7 @@ tr.match-row:focus-visible > td:last-child {
   border-top: 1px solid var(--hm-grid);
 }
 .chart .tick {
-  font: 400 var(--hm-fs-11)/1 var(--hm-font); /* 规范最小标注字号 11（UI-12）；中文主窗 12（UI10） */
+  font: 400 var(--hm-fs-11)/1 var(--hm-font); /* 标注最低字号：英文 11px，中文主窗 12px。 */
   color: var(--hm-text-3);
 }
 .chart .cols {
@@ -1412,7 +1366,7 @@ tr.match-row:focus-visible > td:last-child {
 }
 .setting-row {
   /* 行高下限单源；main.css 的 .settings .row 要用同一个值把 tokens.css 里
-     `.row` 的定高（悬浮层卡牌行 27px）顶回去，见那里的注释 */
+     `.row` 的定高卡牌行规则顶回去，见那里的注释 */
   --setting-row-h: 44px;
   display: flex;
   align-items: center;
@@ -1422,7 +1376,7 @@ tr.match-row:focus-visible > td:last-child {
   border-bottom: 1px solid var(--hm-line);
 }
 .setting-row .lbl {
-  /* 标签 ≤12 字不折行；长提示收缩（D2-17：「联网拉取环境统 / 计」孤字换行、开关跟着右移） */
+  /* 短标签保持一行，长提示允许收缩，避免标签折行把控件向右挤出。 */
   flex: none;
   white-space: nowrap;
   font: 400 var(--hm-fs-13)/18px var(--hm-font);
@@ -1453,14 +1407,12 @@ tr.match-row:focus-visible > td:last-child {
   align-items: center;
   gap: 8px;
 }
-/* IR2-G-05：「数据与备份」一行三枚按钮（英文最长约 410px）——窄窗（820 × 普通模式平铺）放不下时折行，
-   不横向溢出设置卡 */
+/* 数据与备份的按钮组在窄窗中允许折行，不横向溢出设置卡。 */
 #set-data-backup-row .ctl {
   flex-wrap: wrap;
   justify-content: flex-end;
 }
-/* 审阅 A03 跟进：「备份包含回放片段（约 X MB）」复选框排在三枚按钮前；勾选框与文字不拆行，
-   窄窗时随 .ctl 整项折行 */
+/* 包含回放片段的复选框位于操作按钮前，勾选框与文字保持一组，窄窗随控件区整体折行。 */
 #set-data-backup-row .fb-check-row {
   display: inline-flex;
   align-items: center;
@@ -1484,22 +1436,16 @@ tr.match-row:focus-visible > td:last-child {
   height: 16px;
   color: var(--st, transparent);
 }
-/* 依赖行缩进 16px，表示「挂在上面那个总开关下」（IR2-E-31）：
-   · 键值行 / 按钮行（浏览器源地址、复制 / 换新地址）不是 .setting-row，原先拿不到缩进，文字起点比同组
-     依赖行少 12px——补上同一缩进；
-   · 「悬浮层不透明度 / 缩放 / 字号」原在外观组、缩进挂在「强调色」下，看起来像强调色的子项。IR2-G-23 起
-     两种模式都归悬浮层组、紧跟「启用游戏内悬浮层」，依赖的正是同组总开关，与组内其它依赖行同一缩进；
-     原先专给外观组这三行去缩进的例外规则随之删除（外观组里已没有依赖悬浮层开关的行）。 */
+/* 依赖行缩进 16px；通用设置行以及相关键值行、按钮行使用同一缩进。
+   悬浮层不透明度、缩放和字号归入悬浮层设置，依赖对应总开关，不属于强调色的子项。 */
 .setting-row.dep,
 .kv.dep,
 .btn-row.dep {
   padding-left: 16px;
 }
-/* 依赖未开启的行（IR2-E-04）：此前整行 opacity .45，行里的「启用前须知」说明（OBS 在哪开 WebSocket、
-   Twitch 令牌怎么取）跟着降到 1.87（浅）/ 2.0（深），行名 2.74——用户在打开总开关前读不清怎么配。
-   现在只有控件本身弱化（input / select / .btn / 开关 / 滑杆各自的 :disabled 规则，syncDepDisabled 置
-   disabled；WCAG 1.4.3 的「非活动组件」例外只覆盖控件）；行名、数值、键值行降到三级字（≥4.5，
-   高于压暗行 3:1 的下限，仍比正常行淡一档），说明段（.hnt 本就是三级字）不再额外压暗。 */
+/* 依赖未开启时仅控件停用弱化，行名、数值和说明仍保持可读。
+   hm-ui/pages/settings/rows.rs 根据依赖状态设置控件 disabled 与行的 off 类；
+   WCAG 1.4.3 的非活动组件例外不用于整段说明文字。 */
 .settings-fold:has(#set-obs-enabled:not(:checked)) .dep-obs,
 .settings-fold:has(#set-twitch:not(:checked)) .dep-twitch,
 .settings-fold:has(#set-http-overlay:not(:checked)) .dep-http,
@@ -1516,10 +1462,8 @@ tr.match-row:focus-visible > td:last-child {
 .dep.off > .v {
   color: var(--hm-text-3);
 }
-/* 行里的「更多说明 ⓘ」（IR2-G-20）不属于被停用的控件：挪进 ⓘ 的正是「启用前须知」（Twitch 令牌到哪取、
-   OBS wss 反代说明），总开关关着时最需要读——整行 pointer-events:none 会连它一起封死、悬停拿不到 tip
-   （NEW-ui-css-01）。pointer-events 可继承、子元素可以改回 auto；覆盖 :has() 兜底与 .off 两条路径，
-   syncDepDisabled 也不再给它置 disabled（否则 .btn:disabled 又把它压回 none / .45）。 */
+/* “更多说明”按钮在依赖未开启时仍须可读可操作，方便查看启用前的配置说明。
+   行的 pointer-events 限制由该按钮显式恢复 auto；停用规则不应把说明按钮当作输入控件。 */
 .dep .hnt-more {
   pointer-events: auto;
 }
@@ -1637,7 +1581,7 @@ tr.match-row:focus-visible > td:last-child {
   animation: hm-flash-accent var(--hm-motion-fast) ease;
 }
 .toolbar {
-  /* 可换行：筛选控件多时折成两行（原 main.css 另写一份 height:auto / padding 覆盖，D1-15 并回） */
+  /* 筛选控件多时允许折行，行高随内容增长。 */
   height: auto;
   min-height: 40px;
   flex-wrap: wrap;
@@ -1680,16 +1624,8 @@ tr.match-row:focus-visible > td:last-child {
   margin-top: 6px;
 }
 
-/* ---------------------------------------------------------------------
-   Windows 高对比度 / 强制配色（forced-colors，UI-18-r1）：tokens.css 同名段已兜住两窗
-   共用的卡牌行 / 焦点环；这里补主窗专有的三处——都是靠低 alpha 背景色 / box-shadow
-   表达状态，forced-colors 下背景统一变 Canvas、box-shadow 被丢弃，视觉信号会整片消失：
-     · 侧栏导航当前项：`.nav-btn[aria-current] / .active` 只靠 --hm-surface-active 的
-       9% 白 alpha 区分，与其余按钮的透明底在 Canvas 上会长得一模一样；
-     · 分段控件选中项：`.seg` 选中项靠 --hm-base-elevated 背景 + box-shadow 区分；
-     · 状态页结论条：`.status-hero` 依赖的是 `.card` 的普通描边，不是「重要横幅」该有的
-       醒目边框，容易被当成普通卡片略过。
-   --------------------------------------------------------------------- */
+/* Windows 强制配色：共用卡牌行与焦点环由 tokens.css 覆盖；这里补主窗导航当前项、分段选中项和健康结论条。
+   它们平时依赖低 alpha 背景或阴影，而 forced-colors 可能替换背景并移除 box-shadow，需额外边框保留状态。 */
 @media (forced-colors: active) {
   .nav-btn[aria-current='page'],
   .nav-btn.active {
@@ -1704,10 +1640,8 @@ tr.match-row:focus-visible > td:last-child {
   .status-hero {
     border-left: 3px solid Highlight;
   }
-  /* UI-18-r2：开关 .switch-knob 的系统色自绘在 main.css 同名段——它的常态规则在 main.css，
-     main.css 后加载，放在这里会被同特异性的常态规则压回去。下面两处常态规则都在本文件：
-     滑杆的渐变轨道在 forced-colors 下被整条丢掉，只剩 thumb；皮肤画廊选中卡只靠 box-shadow +
-     accent 角标，与未选卡长得一样（R5A-UI18-01，同一次仿真里一并露出） */
+  /* 开关的强制配色规则位于 main.css，以免被后加载的常态规则覆盖。
+     此处处理本文件拥有的滑杆轨道与皮肤画廊选中态，保留系统色下的轨道边界和选择信号。 */
   .range-wrap input[type='range'] {
     forced-color-adjust: none;
     outline-color: CanvasText;
