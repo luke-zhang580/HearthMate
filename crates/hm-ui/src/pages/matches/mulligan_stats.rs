@@ -90,7 +90,7 @@ fn group_options(tr: Tr, m: &MulliganSummary) -> Vec<GroupOption> {
 }
 
 /// 组摘要行：「n 局 · 胜率 x% · 与云端建议一致 y%（a/b 次决策）」；没有分出胜负（宿主不给胜率）时
-/// 只写「n 局」。
+/// 摘要前半段只写「n 局」；后半段仍显示建议一致情况或「暂无建议」。
 fn group_line(tr: Tr, g: &MulliganGroupStat) -> String {
     let games = g.games.to_string();
     let first = match g.win_rate {
