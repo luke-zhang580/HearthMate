@@ -28,7 +28,7 @@ struct QueryArgs<T> {
     query: T,
 }
 
-/// 摘要查询：十键筛选 + 统计范围（TS `{ ...matchFilterQuery(), includeArchived }`）。
+/// 摘要查询：十键筛选加 includeArchived 统计范围。
 #[derive(Serialize)]
 #[serde(rename_all = "camelCase")]
 struct FilterQuery<'a> {
@@ -113,7 +113,7 @@ fn doc_hidden() -> bool {
         .is_some_and(|d| d.hidden())
 }
 
-/// 本页此刻是否可见（页签激活且主窗未隐藏，TS `matchesVisible`）。
+/// 本页可见条件：页签激活且主窗未隐藏。
 fn page_visible(ctx: AppCtx) -> bool {
     ctx.tab.with_untracked(|t| t.page() == Tab::Matches) && !doc_hidden()
 }
@@ -207,15 +207,15 @@ impl Book {
     }
 }
 
-/// 当前筛选键是不是「摘要失败、正在退避重试」（TS `matchSummaryFailed`：失败键非空且等于当前键）。按键现算——
-/// 切回失败过的键立刻写「统计暂不可用」，再失败也不会停在「加载中」（NEW-hmui-b2-03：此前 `bump` 把失败信号
-/// 清成假、却留着失败键，「失败键 A → 改到 B（在途）→ 改回 A 再失败」时信号不再置真）。
+/// 当前键是否处于摘要失败重试：失败键非空且与当前键相同。
+/// 按键现算，切回失败过的键时立即显示统计暂不可用；
+/// 不另存可能与失败键脱节的布尔信号。
 fn summary_failed_for(failed_key: &str, key: &str) -> bool {
     !failed_key.is_empty() && failed_key == key
 }
 
-/// 页面挂载时装上：帧驱动的刷新、主窗重新可见时补拉（TS `app.ts` 的 `onState` / `renderMainWindow` /
-/// `visibilitychange` 三处调用）。
+/// 页面挂载时接入帧驱动刷新，以及主窗重新可见后的补拉，
+/// 两条路径共用请求编排。
 pub(super) fn install(ctx: AppCtx) {
     let frame = Memo::new(move |_| ctx.state.with(|s| FetchFrame::of(s.as_deref())));
     Effect::new(move |_| {
@@ -401,7 +401,7 @@ pub(super) fn bump(ctx: AppCtx) {
             timer.clear();
         }
         b.summary_retry_delay_ms = RETRY_BASE_MS;
-        // invalidateMatchSummaryReq：失效旧请求并释放在途键（R06）
+        // 作废旧摘要请求并释放在途键。
         b.summary_seq += 1;
         b.summary_in_flight = None;
         b.fetch_seq += 1;
@@ -417,7 +417,7 @@ pub(super) fn bump(ctx: AppCtx) {
         s.board.maybe_update(|b| b.retain_rows(&[]));
         s.total.set(0);
         // 新筛选键还没有摘要：界面走「加载中」骨架，不拿旧筛选的数字顶；切回刚失败过的键则写
-        // 「统计暂不可用，正在重试」（失败态按键现算，TS `matchSummaryFailed`）
+        // 失败状态按当前筛选键现算。
         s.summary.set(None);
         s.summary_failed.set(failed);
         s.display_limit.set(DISPLAY_STEP);

@@ -1,9 +1,9 @@
-//! 战棋统计卡 `#matches-bg-stats`（对照 `src/renderer/src/appMatches/charts.ts` 的 `renderBgStats`
-//! 与 `appMatches/bgInsights.ts` 的 `buildPlaceWall` / `renderBgDuoOverview` / `renderDuoHeroes` /
-//! `drawRatingCurve` / `renderBgRatingCurves`）。
+//! 战棋统计卡 #matches-bg-stats：
+//! 单人及双人总览、名次墙、英雄表和 MMR 曲线。
 //!
-//! - 单人 / Duo 两桶的总览四格、名次墙、英雄表读宿主 `bgStats`（r10 补缺，hm-data `matches::panels::match_bg_stats`：
-//!   场均、前四 / 前二 / 第一率、名次墙档数校验、英雄按局数降序都由宿主算好；Duo 以前二为胜）；
+//!
+//! - 单人和 Duo 总览、名次墙、英雄表读取宿主 bgStats；
+//!   场均、各档比例、名次墙校验及英雄排序由宿主完成，Duo 以前二为胜；
 //! - 两条 MMR 曲线读宿主新字段 `bgRatingSeries`（整个筛选范围、每条 ≤ 2000 点，首末 / 区间变化由宿主算），
 //!   `omitted > 0` 时标题补「显示最近 n 场（共 m 场）」；
 //! - 摘要缺席时整卡收起；宿主两桶都没给（单人、Duo 都没有局）时收起。
@@ -25,7 +25,7 @@ use crate::app::use_app;
 use crate::i18n::Tr;
 use crate::pages::{js_num, to_fixed};
 
-/// 名次墙的轨道高度（px，`shared/overlay/geometry.ts` 的 `BG_PLACE_WALL_TRACK_PX`）。
+/// 名次墙轨道高度，单位像素。
 const PLACE_WALL_TRACK_PX: i64 = 40;
 
 /* ───────────────────────── 共用小件（今日会话卡也用） ───────────────────────── */
@@ -64,8 +64,8 @@ pub(crate) fn place_bar_height_px(count: i64, max: i64) -> i64 {
     (js_round(n / m * PLACE_WALL_TRACK_PX as f64) as i64).max(2)
 }
 
-/// 名次墙（`buildPlaceWall`）：`counts[i]` = 第 i+1 名的局数；`win_cut` 之后的名次挂 `.bottom`（单人 4、Duo 2，
-/// IR2-E-17：会话墙与统计墙同一份）。
+/// counts[i] 对应第 i+1 名；win_cut 后的名次标记 bottom，单人取 4、Duo 取 2，
+/// 会话墙与统计墙共用。
 pub(crate) fn place_wall(tr: Tr, counts: &[i64], win_cut: usize) -> impl IntoView {
     let max = counts.iter().copied().fold(1, i64::max);
     let tip = tr.t("matches.bgPlaceWall")();
@@ -357,7 +357,7 @@ fn heroes_body(tr: Tr, heroes: Option<&[HeroRow]>) -> AnyView {
     }
 }
 
-/// 战棋统计卡（index.html `#matches-bg-stats` 1:1）。
+/// 战棋统计卡根。
 #[component]
 pub(crate) fn BgStatsCard() -> AnyView {
     let ctx = use_app();
@@ -438,7 +438,7 @@ pub(crate) fn BgStatsCard() -> AnyView {
             <div id="matches-bg-overview" class="bg-overview metric-row" class:hidden=overview_hidden>
                 {overview}
             </div>
-            // Duo 汇总（B3-11 分桶，WP-4B 补展示）与单人 / Duo 两条 MMR 曲线
+            // Duo 汇总以及单人、Duo 两条 MMR 曲线。
             <div id="matches-bg-duo" class="bg-duo-block" class:hidden=duo_hidden>
                 {duo}
             </div>
@@ -532,8 +532,8 @@ mod tests {
             None,
             "宿主两桶都没给：整卡收起"
         );
-        // rendererBgSplit.test.ts「IR-H2-04：只有战棋局」：3 局 / 3.3 / 67%（宿主口径见 hm-data
-        // `bg_stats_solo_bucket_matches_ts`，这里按宿主会给的 bgStats 写死）
+        // 仅战棋样例：宿主给定场次、场均与比例，
+        // 本测试验证显示格式，不重新计算统计口径。
         let s = summary(serde_json::json!({
             "bgStats": {
                 "solo": {

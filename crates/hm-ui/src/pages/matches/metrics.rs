@@ -1,12 +1,12 @@
-//! 指标行 `#matches-metrics`（§5.5 四格：胜率 / 场次 / 连胜 / 战棋场均）与只有战棋局时换上的战棋四格
+//! 普通指标行 #matches-metrics 与仅战棋时使用的四格
 //! `#matches-bg-metrics`。
 //!
-//! 对照 `appMatches.ts` 的 `renderMatchMetrics` / `renderMatchMetricsPending`、`appMatches/charts.ts` 写
-//! 连胜（`renderStreakMetric`，含摘要缺席时的加载态）与战棋场均（`renderBgAvgMetric`）的两处，以及
-//! `renderBgOnlyMetrics`。**摘要是唯一数据源**：摘要缺席时数值留空带 `loading`，失败退避中写
+//! 本模块绘制胜率、场次、连胜与战棋指标；
+//! 包含摘要缺席时的加载状态。
+//! 摘要是唯一数据源：缺席时数值留空并标 loading，失败退避时显示
 //! 「统计暂不可用」，不在已加载页上现算；缺的数值一律留空（不写占位符），连胜没有时写 0。
 //!
-//! 宿主读点：胜率 / 胜率色阶 / 战棋局数 / 战棋名次指标读 `summary.shareCard`（批 1 恒给；色阶
+//! 胜率、色阶、战棋局数与名次指标读取 summary.shareCard，
 //! `rateTone`、名次色档 `bgHead.avgTone` 同样恒给；样本少照常显示）；连胜读 `summary.streak`（宿主剔
 //! 「结果」筛选）；战棋四格整块读 `summary.bgOnlyMetrics`（选桶、场均、前四 / 前二率、最佳名次、
 //! 场均色档都由宿主算好）。前端只剩格式化（一位小数、`%`）与「色阶类名 → 形状类名」的映射，不比阈值。
@@ -92,7 +92,7 @@ struct Head {
     shape: &'static str,
 }
 
-/// 场均名次的形状类：宿主 `PlaceTone` 的线上字面量就是类名（`good` / `neutral` / `bad`，TS `placeShape`）。
+/// PlaceTone 的线上值直接对应 good / neutral / bad 形状类。
 fn place_class(tone: Option<PlaceTone>) -> &'static str {
     tone.unwrap_or_default().as_str()
 }
@@ -209,7 +209,7 @@ fn metrics_model(tr: Tr, input: &Input) -> Metrics {
         String::new()
     };
     let winrate = if decided > 0 {
-        // 大数一位小数（§5.5「56.3%」）
+        // 胜率格式保留一位小数。
         let big = to_fixed(w as f64 / decided as f64 * 100.0, 1);
         let class = format!(
             "value winrate shape {} {}",

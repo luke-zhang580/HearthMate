@@ -1,5 +1,5 @@
-//! 「原型对阵」卡 `#matches-archetype-matrix`（WP-4A / PR-02 + 刷新原型库 PR-01，对照
-//! `src/renderer/src/appMatches/archetypeMatrix.ts`）。
+//! 原型对阵卡 #matches-archetype-matrix 与原型库草稿刷新。
+//!
 //!
 //! - 矩阵：行 = 对手原型（宿主按当前原型库与界面语言解析名字），列 = 我的卡组（同牌表合并），格 = 胜负与胜率；
 //!   自己拉 `get-archetype-matrix`，入参 = `MatchesCtx.query`（十项筛选）+ `includeArchived`，与战绩摘要同范围。
@@ -8,13 +8,13 @@
 //!   出空态；已有一份时重拉不闪骨架。
 //! - 刷新：`refresh-archetypes { action: "draft" }` 先出草稿（不改原型库），用户确认才 `apply`；云统计关着时按钮
 //!   置灰并说明原因；当前库是应用内刷新生成的才出「恢复原型库」。
-//! - 只有战棋局（摘要 `shareCard.bgOnly`）时整卡收起（TS 在 `appMatches.ts` 里切这张卡的 `.hidden`）。
+//! - 摘要 shareCard.bgOnly 为真时收起整卡。
 //!
-//! 草稿报告照 TS 用说明框（`feedback::show_info`，`#hm-info`：正文含来源 / 摘要 / 补丁 / 新增 / 疑似过期 / 未收录 /
-//! 查不到的核心卡，动作「确认写入」）；没有说明框宿主时走 TS 自带的降级路径——确认框只写摘要句
-//! （`matrix.draft.summary`），确认后同样 `apply`。
+//! 草稿通过说明框显示来源、摘要、补丁、新增、疑似过期、未收录与
+//! 未找到的核心卡，并提供确认写入；没有说明框宿主时降级为只含摘要的确认框，
+//! 确认后才执行 apply。
 //! 格内胜率、色阶读宿主 `ArchetypeMatrixRow.cellViews` / `totalView`
-//! （r10 补缺，hm-data `archetypes::matrix`），前端不再算 `round(w / (w + l) × 100)`、不比 56 / 45。
+//! （由 hm-data archetypes::matrix 生成），前端不重算胜率或阈值。
 
 use std::cell::{Cell, RefCell};
 use std::sync::Arc;
@@ -51,7 +51,7 @@ thread_local! {
     static MEMORY: RefCell<MatrixMemory> = const {
         RefCell::new(MatrixMemory { seq: 0, synced: None })
     };
-    /// 矩阵 / 在途 / 失败三项（TS `mx.data` / `loading` / `failed`；TS 的 DOM 常驻，回包随时落到卡上）：放页外底账、
+    /// 矩阵、在途与失败状态存在页外底账，
     /// 不挂页面 Owner，页面直接读它（[`MatrixStore::kept`]，同 deck.rs `OPP_MSG`）。此前挂载时把底账复制进页内
     /// 信号，在途时切走再切回、回包晚于重挂才到，只写进底账与旧页已释放的信号，新页卡在骨架或上一次的筛选。
     static DATA: ArcRwSignal<Option<Arc<ArchetypeMatrix>>> = ArcRwSignal::new(None);
@@ -71,13 +71,13 @@ struct MatrixKey {
     include_archived: bool,
 }
 
-/// 这一轮要不要拉矩阵（N-1 残余分支），并把基准更新成 `now`。对照 TS 的两处调用：
+/// 判断本轮是否拉矩阵并更新同步基准：
 /// - 首页拉取成功：`rev` 变了即拉；
-/// - 改筛选 / 统计范围（`:753` `bumpMatchFilters`）：立刻拉，**不看首页成功过没有**——首页首拉失败或还在途时改筛选，
-///   TS 照样出矩阵（此前 hm-ui 在 `rev == 0` 时一律不拉）；
-/// - 切页再切回：TS 的 DOM 常驻、不是一次拉取；WASM 页面重挂时 Effect 首跑，三项与上次对齐的相同就不拉（此前进页即重拉，
-///   多一次 IPC）。不在本页期间首页又成功过（在途请求切页后才到，或回页补拉）时 `rev` 不同，照拉；
-/// - 首次挂载且首页还没成功过（`rev == 0`）：只记基准，等首页成功或筛选变化（N-1 主分支，`:707` 之前不拉）。
+/// - 筛选或统计范围变化立即拉，不要求战绩首页已成功；
+///   首页首次失败或仍在途时也接受筛选变化。
+/// - 页面重挂时三项与上次一致则不拉；
+///   离页期间首页请求成功，使 rev 变化时仍会拉取；
+/// - 首次挂载且 rev 为 0 时只记录基准，等待首页成功或筛选变化。
 fn matrix_due(synced: &mut Option<MatrixKey>, now: MatrixKey) -> bool {
     let due = synced.as_ref().map_or(now.rev != 0, |prev| *prev != now);
     *synced = Some(now);
@@ -115,8 +115,8 @@ fn begin_fetch() -> u64 {
 }
 
 /// 落一次回包（`fresh` = 拿到的矩阵，`None` = 失败；失败保留上一份）。只写页外底账：此刻挂着的页面——哪怕是在途时切走
-/// 再切回、新挂的那一页——直接读它。被更新的请求取代时什么都不写、返回 `false`（同 TS
-/// `if (mySeq !== mx.seq) return`）。
+/// 再切回的新页面也直接读取底账。已被新请求取代的回包不写，
+/// 返回 false。
 fn settle_fetch(seq: u64, fresh: Option<Arc<ArchetypeMatrix>>) -> bool {
     if MEMORY.with_borrow(|m| m.seq != seq) {
         return false;
@@ -449,18 +449,18 @@ fn draft_summary(d: &I18n, r: &ArchetypeRefreshReport) -> String {
     )
 }
 
-/* ───────────── 草稿报告正文（说明框，TS `buildDraftBody`） ───────────── */
+/* ───────────── 草稿报告说明框正文 ───────────── */
 
 /// 草稿报告的一块正文。
 #[derive(Clone, Debug, PartialEq)]
 enum DraftBlock {
     /// 段落（`hint` = `p.hint` 次要说明）
     Para { text: String, hint: bool },
-    /// 小节标题 `h3` + `ul.matrix-draft-list`（空表整节不出，TS `listSection`）
+    /// 小节标题与 matrix-draft-list 列表；空表整节不显示。
     List { title: String, items: Vec<String> },
 }
 
-/// 未收录原因 → 文案（逐条字面键，TS `skipReasonText`）。
+/// 未收录原因映射到逐条字面文案键。
 fn skip_reason_text(d: &I18n, reason: hm_contract::ipc::DraftSkipReason) -> String {
     use hm_contract::ipc::DraftSkipReason as R;
     match reason {
@@ -610,7 +610,7 @@ async fn refresh_cmd(payload: serde_json::Value) -> Result<ArchetypeRefreshReply
     bridge::decode_archetype_refresh("refresh_archetypes", &reply)
 }
 
-/// 桥本身失败（宿主拒绝 / 回包解不开）：落日志 + 通用失败提示（TS 这里是未处理的 Promise 拒绝，静默）。
+/// 桥拒绝或回包解码失败时落日志并显示通用失败提示。
 fn bridge_failed(env: Env, err: &BridgeError) {
     bridge::report_error("refresh_archetypes", err);
     toast(ToastKind::Err, refresh_error_text(&env.tr.now(), "ipc"));
@@ -624,7 +624,7 @@ struct Env {
     revert_busy: RwSignal<bool>,
 }
 
-/// 确认写入（`applyDraft`）。
+/// 执行确认后的草稿写入。
 async fn apply_draft(env: Env, draft_id: String) {
     let res = refresh_cmd(serde_json::json!({ "action": "apply", "draftId": draft_id })).await;
     let d = env.tr.now();
@@ -687,7 +687,7 @@ fn start_refresh(env: Env) {
         if shown {
             return;
         }
-        // 没有说明框宿主：退回确认框，至少让用户看到摘要再决定（TS 同一降级）
+        // 无说明框宿主时退回摘要确认框，仍由用户决定是否写入。
         let ok = confirm(ConfirmSpec {
             title,
             body: draft_summary(&d, &report),
@@ -829,7 +829,7 @@ pub(crate) fn ArchetypeMatrixCard() -> AnyView {
     };
 
     // 筛选 / 范围 / 战绩版本变化即重拉；同一轮里连改几个信号只跑一次。三个信号每轮都读（订阅），拉不拉由
-    // [`matrix_due`] 对照 TS 判（首页成功之前只在改筛选时拉；重挂进页不重拉）
+    // matrix_due 区分首次等待、筛选变化、成功修订与不变重挂。
     Effect::new(move |_| {
         let now = MatrixKey {
             rev: mc.rev.get(),
@@ -987,7 +987,7 @@ mod tests {
     use crate::test_support::{i18n_with, tr_with};
     use hm_contract::ipc::IpcErrorCode;
 
-    /// 文案取键名本身（同 TS 用例的 Proxy 写法）：断言只认「用的是哪个键」。
+    /// 测试文案回显键名，用来判断选中的文案键。
     fn tr_keys() -> Tr {
         Tr::default()
     }
@@ -1001,8 +1001,8 @@ mod tests {
         }
     }
 
-    /// rendererArchetypeMatrix.test.ts 的 `MATRIX`（按线上 JSON 读回），加上宿主会给的格投影（口径用例在
-    /// hm-data `archetypes::matrix::cell_views_match_ts_fill_bucket_cell`）。
+    /// 按线上 JSON 构造矩阵样例，包含宿主格投影；
+    /// 数值与色阶规则由 hm-data 的矩阵测试负责。
     fn matrix_wire() -> serde_json::Value {
         serde_json::json!({
             "decks": [
@@ -1256,7 +1256,7 @@ mod tests {
         );
     }
 
-    /// rendererArchetypeMatrix.test.ts ③：草稿报告正文含来源 / 摘要 / 新增 / 疑似过期 / 未收录；
+    /// 草稿正文包含来源、摘要、新增、疑似过期与未收录；
     /// 补丁变了才写补丁行，空小节整节不出，最后是确认说明。
     #[test]
     fn draft_report_blocks_follow_build_draft_body() {
@@ -1274,7 +1274,7 @@ mod tests {
                 ("class.HUNTER", "猎人"),
             ],
         );
-        // TS 用例的 `REPORT`
+        // 草稿报告样例。
         let mut report: ArchetypeRefreshReport = serde_json::from_value(serde_json::json!({
             "ok": true, "draftId": "0123abcd0123abcd", "generatedAt": 1, "source": "Firestone",
             "slice": { "format": "standard", "rank": "legend-diamond", "time": "last-patch" },
@@ -1371,8 +1371,8 @@ mod tests {
         }
     }
 
-    /// N-1 残余分支：首页首拉失败 / 在途（`rev` 一直是 0）时，TS 改筛选照样拉矩阵
-    /// （`appMatches.ts` 不看首页成过没有）；首次挂载本身不拉，等首页成功（`:707`）。
+    /// 首页首次失败或在途时 rev 为 0，修改筛选仍触发矩阵请求；
+    /// 首次挂载本身等待首页成功。
     #[test]
     fn filter_change_fetches_the_matrix_before_any_first_page_success() {
         let mut synced = None;
@@ -1398,7 +1398,7 @@ mod tests {
         );
     }
 
-    /// 进页即重拉的预存差异：TS 切页不重建 DOM、不拉；WASM 重挂时三项与上次对齐的相同就不拉。切走期间首页又成功过
+    /// 重挂时同步键不变则不拉；离页期间首页成功
     /// （在途请求切页后才到 / 回页补拉）时 `rev` 不同，照拉。
     #[test]
     fn remount_with_nothing_changed_does_not_refetch() {
@@ -1412,12 +1412,12 @@ mod tests {
             matrix_due(&mut synced, key(2, "", false)),
             "回页时 rev 已涨：拉"
         );
-        // 改回此前用过的筛选也算变化（TS 每次改筛选都拉）
+        // 改回先前用过的筛选仍属于变化。
         assert!(matrix_due(&mut synced, key(2, "2026-09", false)));
         assert!(matrix_due(&mut synced, key(2, "", false)));
     }
 
-    /// 理论上首挂时首页已成功过（底账 `rev > 0`、本页从没挂过矩阵卡）：照 TS 首页成功即拉。
+    /// 首挂时首页已成功、rev 非零，立即拉取矩阵。
     #[test]
     fn first_mount_after_a_first_page_success_fetches() {
         let mut synced = None;
@@ -1439,7 +1439,7 @@ mod tests {
     }
 
     /// 手上没有矩阵时在途切走、回包到达前切回——回包落到新挂的这一页，骨架收起。此前挂载时把底账复制进页内
-    /// 信号，回包只写进底账与旧页已释放的信号，新页停在骨架（TS 的 DOM 常驻，回包随时落到卡上）。
+    /// 信号；本实现回包写页外底账，新挂页面可以读取。
     #[test]
     fn reply_landing_after_remount_reaches_the_new_page() {
         reset_ledger();
@@ -1466,7 +1466,7 @@ mod tests {
         reset_ledger();
     }
 
-    /// R14-X1 之二：已有上一份矩阵时改筛选、在途切走再切回——切回先照旧显示上一份（不闪骨架），回包一到即换成新筛选的
+    /// 有旧矩阵时改筛选，切走再切回仍先展示旧矩阵；回包到达后换为新筛选
     /// 结果。此前停在上一次的筛选，直到再换筛选、首页成功或再切一次页。
     #[test]
     fn remounted_page_with_an_old_matrix_shows_the_new_filter_reply() {
@@ -1501,7 +1501,7 @@ mod tests {
         reset_ledger();
     }
 
-    /// 序号丢弃乱序到达的旧回包；失败保留上一份、只亮失败位（同 TS `mx.failed`）。
+    /// 乱序旧响应丢弃；失败保留旧矩阵并置失败标记。
     #[test]
     fn stale_replies_are_dropped_and_failures_keep_the_last_matrix() {
         reset_ledger();

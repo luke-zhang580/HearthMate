@@ -1,5 +1,5 @@
-//! 战绩页的页内状态与纯函数（对照 `appMatches/state.ts` 的 `st`、`filters.ts` 的筛选键、
-//! `src/shared/matches.ts` 的分页 / 合并 / 记录键口径）。
+//! 战绩页状态与纯函数：筛选键、分页、列表合并与记录身份。
+//!
 //!
 //! 状态分两份：
 //!
@@ -44,7 +44,7 @@ pub(super) const CACHE_MAX: usize = 2000;
 pub(super) const RETRY_BASE_MS: u64 = 1000;
 pub(super) const RETRY_MAX_MS: u64 = 30_000;
 
-/// `{ key }`（按战绩键的命令：`import-opp-from-match` / `get-match-replay`，TS `IPC_ARG_NAMES` 的 `key`）。
+/// 按战绩键执行的命令入参，如对手导入和复盘读取。
 #[derive(Serialize)]
 pub(super) struct KeyArgs<'a> {
     pub(super) key: &'a str,
@@ -61,7 +61,7 @@ pub(super) enum IoKind {
 /// 逐回合复盘区的状态，按战绩键存。
 #[derive(Clone, Debug, PartialEq)]
 pub(super) enum Board {
-    /// 在途；`gen` 是这次打开的代次（[`BoardCache::open`] 发号），回包只认同代次（审阅 A06）
+    /// 在途请求带本次打开代次，仅同代次回包可落定。
     Loading { gen: u64 },
     Ready {
         vm: Arc<MatchReplayVM>,
@@ -71,10 +71,10 @@ pub(super) enum Board {
     Error(String),
 }
 
-/// 复盘 VM 缓存的软上限（审阅 A07）：一份 VM 带整局逐回合快照（双方场面 / 本回合打出 / 战棋阵容）与文字战报，
+/// 复盘 VM 软上限：每份包含整局回合快照、双方场面、打出记录与战报，
 /// 长局可到数百 KB；4 份够「来回对照最近几局」，超了先淘汰最久未用且没展开的行。
 pub(super) const BOARD_CACHE_CAP: usize = 4;
-/// 硬上限（审阅 A07 复核）：展开很多行时软上限护不住，超过它连展开中的也按最久未用淘汰，只豁免正在播放 /
+/// 硬上限：超限时已展开行也按最久未用淘汰，仅豁免正在播放或
 /// 方向键焦点 / 刚打开的那一格；被淘汰的复盘区收起，再点即重新加载（代次保证旧回包不串）。
 pub(super) const BOARD_CACHE_HARD_CAP: usize = 8;
 
@@ -96,9 +96,9 @@ impl BoardGuard {
 /// 逐回合复盘区的页内缓存：战绩键 → [`Board`]，在即「复盘区开着」。
 ///
 /// - `next_gen` 是打开代次的单调计数，随底账活整个会话（组件重建、清空都不归零）：收起再开时新请求的代次总比
-///   在途旧请求大，旧回包（失败或成功）都落不进新槽位，也不会把已选回合重置回第 0 个（审阅 A06）；
+///   旧代次回包不能进入新槽位，也不能重置已选回合；
 /// - `order` 是访问序（越靠后越新）：折叠行不立刻删 VM（重开仍停在原回合），交给软 / 硬上限按最久未用回收；
-///   行刷新后不在当前记录里的键删掉（审阅 A07）；
+///   列表刷新后移除不再属于当前记录的缓存键；
 /// - `source` 是缓存对应的界面语言和卡库修订号：任一变化就整体作废，在途回包随槽位一起作废。
 #[derive(Clone, Debug, Default)]
 pub(super) struct BoardCache {
@@ -240,7 +240,7 @@ pub(super) enum MatchView {
     Bg,
 }
 
-/// 界面订阅的页内状态（对照 TS `st` 中进渲染的部分 + 各分节模块的小状态）。
+/// 界面订阅的页内状态。
 pub(super) struct PageStore {
     /// 当前视图；切走本页再切回时保留
     pub(super) view: ArcRwSignal<MatchView>,
@@ -266,7 +266,7 @@ pub(super) struct PageStore {
     pub(super) display_limit: ArcRwSignal<usize>,
     /// 首页拉取失败：成功即清
     pub(super) load_error: ArcRwSignal<bool>,
-    /// 表格区加载态（筛选变更在途，§5.5 `.is-loading` 骨架）
+    /// 筛选变化在途时的表格加载态。
     pub(super) loading: ArcRwSignal<bool>,
     /* 摘要 */
     pub(super) summary: ArcRwSignal<Option<Arc<MatchSummary>>>,
@@ -284,12 +284,12 @@ pub(super) struct PageStore {
     pub(super) details: ArcRwSignal<HashMap<String, Detail>>,
     /// 未失焦的文字独立于明细请求，刷新或重挂载不会丢失草稿。
     pub(super) note_drafts: ArcRwSignal<HashMap<String, String>>,
-    /// 本会话保存过的笔记（乐观更新；TS 直接改缓存里的记录对象）
+    /// 本会话已保存笔记，用于页面记录的乐观更新。
     pub(super) notes: ArcRwSignal<HashMap<String, String>>,
     /* 页头 / 归档 */
     pub(super) io_msg: ArcRwSignal<Option<(IoKind, String)>>,
     pub(super) archive: ArcRwSignal<Option<Arc<ArchiveSummaryReply>>>,
-    /* 笔记保存提示（审阅 A04） */
+    /* 笔记保存提示 */
     /// 各行笔记栏的保存提示（记录键 → 提示；无键即不显示）：放在这里而不是组件里，明细行收起再展开、整行重建
     /// 后照样接得上在途保存的结局
     pub(super) note_hint: ArcRwSignal<HashMap<String, NoteHint>>,
@@ -330,7 +330,7 @@ impl PageStore {
     }
 }
 
-/// 请求编排的记账（TS `st` 中不进渲染的部分）。
+/// 不直接参与渲染的请求编排底账。
 #[derive(Debug)]
 pub(super) struct Book {
     pub(super) loaded: bool,
@@ -363,7 +363,7 @@ pub(super) struct Book {
     /// 笔记编辑中被跳过重建的那一行的新内容（[`reuse_unchanged`] 的暂存）：失焦保存成功后由 [`apply_deferred_row`]
     /// 换上；下一次首页刷新整体覆盖
     pub(super) deferred_row: Option<Row>,
-    /// 笔记保存槽（记录键 → [`NoteSlot`]；代次在这里而不在组件里，重挂载不重置，审阅 A04）
+    /// 笔记保存代次按记录键存储，组件重挂不重置。
     pub(super) note_slots: HashMap<String, NoteSlot>,
 }
 
@@ -627,7 +627,7 @@ pub(super) fn merge_page(
 /// 新列表里与旧列表同键且内容相同的行沿用旧的 `Arc`（明细表按「键 + 指针」做键控 diff：内容没变的行
 /// 不重建，展开中的笔记草稿 / 回放状态保住；内容变了——侧车补录——才重画那一行）。
 ///
-/// `editing`：焦点正在其笔记框里的那一行的键（TS「笔记编辑中跳过重建」）——它即便内容变了也沿用旧 `Arc`，整行连同
+/// editing 是当前笔记输入焦点所在记录；内容变化时仍保留旧 Arc，让整行连同
 /// 未失焦的草稿、「已保存」提示、导入按钮三态都不重建；新内容作为第二个返回值暂存，失焦保存成功后再换上。
 pub(super) fn reuse_unchanged(
     old: &[Row],
@@ -656,7 +656,7 @@ pub(super) fn reuse_unchanged(
     (rows, deferred)
 }
 
-/// 把笔记编辑期间暂存的新行换上（TS 失焦保存后 `renderMatches()` 的兜底补渲染）：那一行已不在列表里（筛选变了、
+/// 笔记保存后应用编辑期间暂存的新行；该行已因筛选变化等离开列表时，
 /// 被新一页整体替换）时什么都不做。
 pub(super) fn apply_deferred_row() {
     let Some(row) = book(|b| b.deferred_row.take()) else {
@@ -673,7 +673,7 @@ pub(super) fn apply_deferred_row() {
     });
 }
 
-/* ───────────────────────── 笔记自动保存（审阅 A04） ───────────────────────── */
+/* ───────────────────────── 笔记自动保存 ───────────────────────── */
 
 /// 笔记栏的保存提示（`setNoteHint`）。
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
@@ -870,8 +870,8 @@ pub(super) fn next_delay(delay_ms: u64) -> u64 {
 
 /* ───────────────────────── 战棋 / 结果口径的展示映射 ───────────────────────── */
 
-/// 已加载记录里有没有非战棋局（TS `renderChartsPending` 的
-/// `recs.some((m) => !isBattlegroundsType(m.gameType))`；缺 gameType 的旧记录按非战棋算，同 TS）。
+/// 已加载记录中是否存在非战棋局；
+/// 缺失 gameType 的旧记录也按非战棋处理。
 pub(super) fn has_constructed(rows: &[Row]) -> bool {
     rows.iter()
         .any(|r| !is_battlegrounds_type(r.game_type.as_deref()))
@@ -1068,7 +1068,7 @@ mod tests {
             typed(Some("GT_BATTLEGROUNDS")),
             typed(Some("GT_RANKED")),
         ]));
-        // 缺 gameType 的旧记录按非战棋算（TS isBattlegroundsType(undefined) = false）
+        // 缺 gameType 视为非战棋。
         assert!(has_constructed(&[typed(None)]));
     }
 

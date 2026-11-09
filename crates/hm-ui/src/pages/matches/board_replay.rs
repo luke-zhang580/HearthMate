@@ -1,9 +1,9 @@
-//! 明细行的「逐回合复盘」（对照 `appMatches/boardReplay.ts`）。
+//! 战绩明细的逐回合复盘。
 //!
 //! 数据来自宿主 `get-match-replay`：对局结束时本机保存的 Power.log 片段经 hm-core 重放出的逐回合快照
 //! （双方生命 / 手牌 / 牌库 / 法力 / 场面 / 本回合打出；战棋是每轮的生命 / 酒馆等级 / 名次 / 阵容）与文字
 //! 战报。这里只渲染，不做推断。状态按战绩键存在页内状态（[`Board`]），明细行重建时原样恢复（加载中 / 失败 /
-//! 当前回合）；回包只落进同一次打开的槽位，收起后、或收起又重开后才到的旧回包一律丢弃（审阅 A06）。
+//! 当前回合）；回包仅落入同一次打开的槽位，收起或重新打开后的旧回包一律丢弃。
 
 use std::sync::Arc;
 
@@ -98,7 +98,7 @@ fn toggle_slot(board: &mut BoardCache, key: &str, guard: &BoardGuard) -> Option<
     }
 }
 
-/// 当前的回收保护名单：展开中的行；正在自动播放 / 方向键焦点的行（审阅 A07）。
+/// 回收保护名单：已展开行，以及正在自动播放或有方向键焦点的行。
 fn guard() -> BoardGuard {
     let (expanded, playing) = sto(|s| (s.expanded.get_untracked(), s.playing.get_untracked()));
     let focus = book(|b| b.replay_focus.clone());
@@ -176,7 +176,7 @@ fn load(key: String, gen: u64) {
                 Board::Error("failed".to_owned())
             }
         };
-        // 只认这次打开的代次：收起后、或收起又重开后才到的旧结果丢弃（审阅 A06）
+        // 只接受当前打开代次；收起后或重新打开后的旧结果丢弃。
         sto(|s| s.board.maybe_update(|b| b.land(&key, gen, next)));
     });
 }
@@ -381,7 +381,7 @@ fn section_view(tr: Tr, key: &str, state: Board) -> AnyView {
     .into_any()
 }
 
-/// 复盘区（展开时；收起时不占位）：状态一变整块重建（TS 的 `rerender` 只替换这一块）。
+/// 复盘区展开时显示；状态变化只重建本区域，收起时不占位。
 pub(super) fn section(tr: Tr, key: String) -> impl IntoView {
     let k_state = key.clone();
     let state = Memo::new(move |_| sto(|s| s.board.with(|b| b.get(&k_state).cloned())));

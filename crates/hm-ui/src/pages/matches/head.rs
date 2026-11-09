@@ -1,9 +1,9 @@
-//! 页头 IO（对照 `appMatches/io.ts`：导出 CSV / 分享图 / `#matches-io-msg` 行内提示；备份 / 恢复按
-//! IR2-G-05 只在设置页）、范围说明 `#matches-scope`（`syncMatchesScopeNote`）与页顶加载失败横幅
+//! 战绩页头：导出 CSV、分享图与行内结果提示；备份恢复位于设置页。
+//! 本模块还绘制范围说明 matches-scope 和页顶加载失败横幅
 //! `#matches-load-error`。
 //!
-//! 按钮可用性照 `app.ts` 的 `syncActionButtons`：导出要有已加载记录；分享图只画摘要（全量口径），
-//! 摘要就绪前禁用。分享图本体是 M-10 的 [`build_share_image`]（批 1 交付，这里接上按钮）。
+//! 导出需有已加载记录；分享图使用全量摘要，
+//! 摘要就绪前禁用。图像由 build_share_image 构建。
 
 use crate::app::MainMatchSummary as MatchSummary;
 use hm_contract::ipc::{IpcErrorCode, IpcSavedPath};
@@ -22,11 +22,11 @@ use crate::i18n::Tr;
 use crate::pages::icon;
 use crate::pages::share::build_share_image;
 
-/// 分享图 data URL 的前缀与体积守卫（与 TS 桥 `saveShareImage` 同口径：坏数据不占一次 IPC）。
+/// 分享图 data URL 的类型与体积守卫，无效数据不发 IPC。
 const SHARE_PREFIX: &str = "data:image/png;base64,";
 const SHARE_MAX_CHARS: usize = 12 * 1024 * 1024;
 
-/// `export-matches-csv` 的 `opts`（TS `{ filter, includeArchived, preserveRealNames }`）。
+/// export-matches-csv 入参包含筛选、归档范围及真实名字保留选项。
 #[derive(Serialize)]
 #[serde(rename_all = "camelCase")]
 struct CsvOpts {
@@ -46,7 +46,7 @@ struct ShareArgs {
     data_url: String,
 }
 
-/// 结果双写：`#matches-io-msg` 行内（详细路径留在页面上）+ toast（§4.3 四通道）。
+/// 结果同时写入行内提示和 toast；详细路径保留在页面。
 fn announce(kind: IoKind, line: String, toast_text: String) {
     let toast_kind = match kind {
         IoKind::Ok => ToastKind::Ok,
@@ -341,9 +341,9 @@ pub(super) fn page_head(env: Env) -> impl IntoView {
                         prop:checked=move || sto(|s| s.preserve_names.get())
                         on:change=on_preserve
                     />
-                    // TS index.html 里 input 与 span 之间的换行缩进是一个行内空白（≈3.6px 间隙，
-                    // `.page-tools .fb-check-row` 是 flex 项、内部为行内格式化上下文）；
-                    // view! 不保留源码空白，显式写一个 " " 文本节点（w-d2b D-1）
+                    // input 和 span 间显式保留一个行内空白，
+                    // 形成随字体度量的文字间距；
+                    // view! 不保留源码缩进，须使用独立空格文本节点。
                     " "
                     <span data-i18n="matches.preserveRealNames">
                         {tr.t("matches.preserveRealNames")}

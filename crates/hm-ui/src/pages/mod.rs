@@ -1,16 +1,16 @@
 //! 主窗页面：
 //!
-//! - [`deck`]：M-03 实时卡组页（对照 `src/renderer/src/appDeck.ts` + `appDeckLib.ts` 的 `renderDeckMatchup`）；
-//! - [`arena`]：M-07 竞技场页（对照 `src/renderer/src/appArena.ts`）；
-//! - [`share`]：M-10 分享图（对照 `src/renderer/src/appMatches/share.ts`；入口是战绩页页头的分享按钮）；
-//! - [`matches`]：M-06 战绩页（对照 `src/renderer/src/appMatches.ts` + `appMatches/*.ts`）；
-//! - [`analysis_cache`]：卡组页与卡组库页共用的分析 / 战绩统计缓存（TS `appDeckLib.ts` 的模块级 Map）；
-//! - [`counter_pending`]：计数器表「待确认写入层」的窗口级存储（TS `settingsCounters.ts` 的模块级 Map，首启 / 设置页共用）。
+//! - deck：实时卡组页与本套对阵；
+//! - arena：竞技场页；
+//! - share：由战绩页分享按钮调用的分享图构建；
+//! - matches：战绩页；
+//! - analysis_cache：卡组页和卡组库共用的分析与统计缓存；
+//! - counter_pending：首启与设置页共用的窗口级计数器待确认写入层。
 //!
 //! 页面复用共享样式与组件；数据只读 `AppCtx.state` 与 `bridge::cmd` 拉取的类型化回包。
 //!
 //! 本文件放三页共用的小件：JS 数字口径（`String(n)` / `toFixed` / `Math.round` / `parseFloat`）、卡库代次、取词辅助、
-//! 主窗小构件（chip / badge / note / metric / 职业 tile / 法力曲线，对照 `appDeckLib.ts` 的 `mk*`）、
+//! 主窗共用 chip、badge、note、metric、职业图与法力曲线，
 //! 焦点 / 滚动 / 深链。卡图地址口径只在 `components`（`card_art_tile_css` / `card_art_tile_urls`）一处；宿主色阶 /
 //! 色档的类名读 `hm_contract::match_views` 的 `WrTone` / `PlaceTone`。
 
@@ -24,7 +24,7 @@ pub mod matches;
 pub mod onboarding;
 // 分享图入口在战绩页（批 2 接上 `build_share_image`）；只剩确实无生产调用的项各自带 expect
 pub mod share;
-// M-08 设置页
+// 设置页。
 pub mod settings;
 pub mod status_page;
 
@@ -40,7 +40,7 @@ use crate::i18n::Tr;
 
 /* ───────────────────────── IPC 入参 ───────────────────────── */
 
-/// 无参命令的入参：序列化成 `{}`（与 TS `ipcArgs(channel, [])` 同形）。
+/// 无参命令序列化为空对象。
 #[derive(Debug, Serialize)]
 pub(crate) struct NoArgs {}
 
@@ -73,7 +73,7 @@ pub(crate) async fn send_settings(patch: &serde_json::Value) -> Option<IpcApplie
 
 /// JS `String(n)`：整数不带 `.0`、小数取最短往返表示；`-0` 写 `0`，非有限值照 JS 写 `NaN` / `Infinity`。
 ///
-/// W-7（悬浮层包不链 Rust 的浮点格式化 flt2dec；悬浮层的舞台 / 手牌标记 / 字号倍率 / 大图 meta / 皮肤透明度都经这里）：
+/// 悬浮层避免链接 Rust 浮点格式化链，舞台、手牌标记、字号、大图 meta 与皮肤数值共用此函数：
 /// `|x| < 1e15` 的整数走 `i64` 整型格式化（转 `i64` 无截断，`-0` → `0`）；其余在 wasm 里交给 JS
 /// `Number#toString`（[`crate::components::js_number_text`]，即 `String(n)` 本身），原生单测换成与宿主同一份的
 /// `hm_contract::jsfmt::js_number_to_string`（同为 `String(n)` 口径，指数写法也相同）。
@@ -200,7 +200,7 @@ pub(crate) fn parse_float_prefix(raw: &str) -> Option<f64> {
 /* ───────────────────────── 小表排序 ───────────────────────── */
 
 /// 按 `.0` 升序的稳定排序（同 `sort_by_key(|p| p.0)`：只在前一项**严格**更大时后移，同键保持原序）。手写插入排序，
-/// 只给竞技场「高胜场次」这类小表用；省掉该元素类型一份 driftsort（twiggy @11afadb4 约 4 K raw）。
+/// 只供竞技场高胜场次等小表使用，避免为该元素类型引入通用排序实现。
 pub(crate) fn sort_pairs_by_key<T>(v: &mut [(i64, T)]) {
     for i in 1..v.len() {
         let mut j = i;
@@ -278,7 +278,7 @@ pub(crate) fn fmt_plural_num(tr: Tr, key: &str, n: f64, vars: &[(&str, &str)]) -
     tr.fmt(key, &all)
 }
 
-/// 帧里的界面语言；无帧或空串时 `zh-CN`（同 TS `liveState()?.lang ?? 'zh-CN'`）。
+/// 帧中语言缺失或为空时使用 zh-CN。
 pub(crate) fn lang_or_default(lang: &str) -> String {
     if lang.is_empty() {
         "zh-CN".to_owned()
@@ -297,7 +297,7 @@ pub(crate) fn js_options(pairs: &[(&str, &str)]) -> js_sys::Object {
     obj
 }
 
-/// 主窗短时间（`shared/format.ts` 的 `fmtTime`：月/日 时:分，本地时区，`FMT_TIME_OPTS`）。
+/// 本地时区的月日与时分，选项由 FMT_TIME_OPTS 固定。
 pub(crate) fn fmt_time(lang: &str, ts: i64) -> String {
     let date = js_sys::Date::new(&JsValue::from_f64(ts as f64));
     let opts = js_options(&[
@@ -332,7 +332,7 @@ pub(crate) fn attr_selector(attr: &str, value: &str) -> String {
     format!("[{attr}=\"{}\"]", css_string_escape(value))
 }
 
-/// 当前焦点元素的 `data-focus-key`（整块重建前记下，重建后按它找回；同 `shared/dom.ts` 的 `preserveFocus`）。
+/// 整块重建前记录焦点的 data-focus-key，用于重建后恢复。
 pub(crate) fn active_focus_key() -> Option<String> {
     let doc = web_sys::window()?.document()?;
     doc.active_element()?.get_attribute("data-focus-key")
@@ -350,7 +350,7 @@ pub(crate) fn refocus_later(key: String) {
             })
             .and_then(|el| el.dyn_into::<web_sys::HtmlElement>().ok());
         if let Some(el) = found {
-            // 失败只可能是节点已不可聚焦（被隐藏），与 TS `el.focus()` 静默失败同口径
+            // 节点已隐藏等情形可能无法聚焦，保持当前焦点。
             let _focused = el.focus();
         }
     });
@@ -390,7 +390,7 @@ pub(crate) fn go_settings(ctx: AppCtx, row_id: &str) {
     crate::app::deep_link(ctx, Tab::Settings, anchor);
 }
 
-/* ───────────────────────── 主窗小构件（appDeckLib.ts 的 mk*） ───────────────────────── */
+/* ───────────────────────── 主窗共用构件 ───────────────────────── */
 
 /// `mkIcon(name, cls)`：`<svg class aria-hidden><use href="#name"/></svg>`。
 pub(crate) fn icon(name: &str, cls: &'static str) -> impl IntoView {
@@ -483,7 +483,7 @@ pub(crate) fn note(tone: NoteTone, text: String, action: Option<NoteAction>) -> 
     note_classed(tone, text, action, "")
 }
 
-/// 同 [`note`]，`extra` 追加在 `.note.<tone>` 之后（TS 的 `note.classList.add(extra)`）。
+/// 在 note 的语义类之后追加 extra。
 /// 状态提示在多个页面反复使用；共同入口封装视图，保留原有 DOM 和事件而共享构建实现。
 #[inline(never)]
 pub(crate) fn note_classed(
@@ -591,7 +591,7 @@ pub(crate) fn curve_chart(
 }
 
 /// `setTipKv` 的两个属性值：`data-tip-kv` 的 JSON（`JSON.stringify([[k, v], …])`）与降级 `title`
-/// （逐行 `k v`）。空表返回 `None`（TS 不写属性）。
+/// 逐行 k v 组成降级标题；空表不生成属性。
 pub(crate) fn tip_kv_attrs(rows: &[(String, String)]) -> Option<(String, String)> {
     if rows.is_empty() {
         return None;

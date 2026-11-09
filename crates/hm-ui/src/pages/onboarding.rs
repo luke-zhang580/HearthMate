@@ -1,4 +1,4 @@
-//! M-02 首启引导卡（`#onboard-card`，TS `app.ts` 895–1218 的就绪旅程 + `bindOnboardEvents`）。
+//! 首启引导卡 #onboard-card 与窗口会话记忆。
 //!
 //! 五步的完成判定 / 文案 / 动作全读宿主 `OnboardingVM`（`StatusVM.onboarding`），渲染层不重判；只有宿主看不见
 //! 的窗口会话记忆留在这里：
@@ -8,11 +8,11 @@
 //! - 五步全绿 400 ms 后折叠成「已就绪 · 重看引导」一行并写 `onboardingDone`；
 //!   `onboardingDone` 从 true 变回 false（设置页「重新显示引导」）时复位全部会话记忆；
 //! - 「不再显示」先就地收起再写设置；
-//! - 卡片底部两行就地开关（外审 U4：内存读取 / 云统计，宿主 `OnboardingVM.toggles`）的乐观勾选：切换后先照用户的值
+//! - 底部内存读取、云统计开关使用宿主 OnboardingVM.toggles，切换后先乐观显示用户值，
 //!   显示，`set-setting` 写失败扳回宿主值。
 //!
-//! TS 的 `renderStatus` 不论当前页签每帧都跑，所以记忆与计时器由常驻侧栏装一次（[`install_session`]），
-//! 卡片本体（[`onboard_card`]）只在状态页挂载时渲染。第 5 步选档走类型化命令 `set-ui-mode`（计数器待确认层随请求带上，
+//! 会话记忆与计时器由常驻侧栏安装一次，跨页仍跟踪；
+//! 卡片本体仅在首页挂载。第 5 步选档调用 set-ui-mode，并携带计数器待确认层，
 //! 与设置页同一份 `pages::counter_pending`）。
 
 use std::cell::Cell;
@@ -90,13 +90,13 @@ pub(crate) fn preview_seen_closed(overlay_preview: bool) -> bool {
 }
 
 /// 就绪步数（侧栏进度条与结论条「就绪 n / 5」同一口径）：宿主算的完成步数（只看落盘位与
-/// 「正在对局」），第 4 步宿主侧未完成而本会话「开过又关掉预览」时另加 1（TS `previewStepDone()` 含会话记忆）。
+/// 正在对局），第 4 步未完成但本会话已开关过预览时另加 1。
 /// 只在第 4 步宿主侧未完成时才订阅会话记忆。
 pub(crate) fn session_ready(ready: i64, preview_done: bool, overlay_preview: bool) -> i64 {
     ready + i64::from(!preview_done && preview_seen_closed(overlay_preview))
 }
 
-/// 全局钩子的帧切片（TS `trackPreviewProgress` + `renderOnboard` 的折叠判定要看的字段）。
+/// 会话跟踪与折叠判定所需的帧切片。
 #[derive(Clone, Debug, Default, PartialEq)]
 struct Track {
     done: bool,
@@ -149,17 +149,17 @@ struct Memory {
 struct Plan {
     /// `onboardingDone` 落盘为 true 之后又变回 false（设置页「重新显示引导」）：复位全部会话记忆
     reset: bool,
-    /// 记下「本会话见过预览开着」（TS `previewOpenSeen = true`）
+    /// 记下本会话见过预览开启。
     open_seen: bool,
     /// 写第 4 步落盘 `{ onboardingStep: previewStepValue }`
     mark_preview: bool,
-    /// 起 400 ms 折叠计时器（TS `renderOnboard` 末段）
+    /// 启动 400 ms 折叠计时器。
     start_collapse: bool,
 }
 
-/// 首启会话记忆的决策（纯函数；TS `trackPreviewProgress` + `markPreviewDone` 的去重 + `renderOnboard` 的复位 /
-/// 折叠判定）：输入帧切片与会话记忆，输出这一帧要做的事。复位之后的判定按复位后的记忆算（TS 先 `resetOnboardCard`
-/// 再往下走）。
+/// 根据帧切片与会话记忆决定本帧动作；
+/// 如需复位，后续完成与折叠判断使用复位后的记忆，
+/// 避免旧会话状态渗入重新显示的引导。
 fn plan(t: &Track, m: Memory) -> Plan {
     // 只认「已落盘为 true 之后又变回 false」：折叠计时器写 true 之前帧里仍是 false，那段不算
     let reset = m.last_done == Some(true) && !t.done;
@@ -193,7 +193,7 @@ fn memory(ses: Session) -> Memory {
     }
 }
 
-/// 「不再显示」写入落定（#2）：点击时先收起（同 TS `classList.add('hidden')`），写失败再露出——引导仍未完成，
+/// 不再显示：先乐观收起，写失败再露出；引导仍未完成时
 /// 藏着的卡片下次启动又会出现，不如当场露出（失败原因由 `write_setting` 提示）；写成功等宿主回流 `onboardingDone`。
 fn settle_dismiss(ses: Session, saved: bool) {
     if !saved {
@@ -225,7 +225,7 @@ fn mark_preview(t: &Track, ses: Session) {
     });
 }
 
-/// 全绿 400 ms 后折叠并落 `onboardingDone`（TS `renderOnboard` 末段）。
+/// 五步完成后等 400 ms，再折叠并写 onboardingDone。
 fn start_collapse(tr: Tr, ses: Session) {
     let fire = move || {
         COLLAPSE_TIMER.set(None);
@@ -239,7 +239,7 @@ fn start_collapse(tr: Tr, ses: Session) {
     }
 }
 
-/// 装首启的窗口会话记忆与折叠计时器（侧栏调一次；TS `trackPreviewProgress` + `renderOnboard` 的非 DOM 部分）。
+/// 常驻侧栏安装窗口会话记忆与折叠计时器。
 pub(crate) fn install_session(ctx: AppCtx) {
     let ses = session();
     let track = Memo::new(move |_| ctx.state.with(|s| s.as_deref().and_then(Track::of)));
@@ -286,7 +286,7 @@ fn step_model(tr: Tr, st: &OnboardStepVM, by_session: bool, lang: &str) -> StepM
         err: st.err,
         loading: st.loading,
         text: ui_text::render(tr, &st.text, lang),
-        // 本步已完成就不再给动作（TS `act: previewStepDone() ? null : …`）
+        // 已完成的步骤不再提供动作。
         action: if by_session { None } else { st.action.clone() },
     }
 }
@@ -323,7 +323,7 @@ fn step_view(env: Env, i: usize, vm: CardMemo, lang: Memo<String>) -> impl IntoV
         };
         view! { <span class="act">{button}</span> }.into_any()
     };
-    // 第 5 步的分段以标题为组名（TS `labelSeg(seg, '.title')`：标题 id = `${seg.id}-lbl`）
+    // 第 5 步分段用标题作为组名，标题 id 为分段 id 加 -lbl。
     let title_id = (i == UI_MODE_STEP).then_some("onboard-ui-mode-lbl");
     view! {
         <div
@@ -476,7 +476,7 @@ fn settle_toggle(local: Option<bool>, wrote: bool, saved: bool) -> Option<bool> 
     }
 }
 
-/// 卡片底部一行就地开关（外审 U4）：`div.privacy-row[data-toggle=<key>]` > `span.txt`（`.title#<id>-lbl` +
+/// 底部就地开关：privacy-row 包含标题、说明与复选框，
 /// `.hint#<id>-hint`）+ `span.switch > input#<id> + .switch-knob`。不写 `data-setting`：设置页的委托监听按它认行。
 /// 写入走设置页同一个 `set-setting`（[`write_setting`]，失败自带 err toast）。
 fn privacy_row(tr: Tr, vm: CardMemo, t: OnboardToggleVM) -> impl IntoView {
@@ -544,7 +544,7 @@ fn privacy_row(tr: Tr, vm: CardMemo, t: OnboardToggleVM) -> impl IntoView {
 }
 
 /// `#onboard-privacy`：卡片底部的就地开关（宿主恒给两项、页面顺序：内存读取、云统计）。替换原 `#onboard-memory-note`
-///（TS 回退主窗仍是那条说明 + 「去设置」）；跳过引导不另弹窗，设置页照旧可改。
+/// 主窗提供说明与去设置动作；跳过引导不另弹窗，设置页仍可修改。
 fn privacy_toggles(tr: Tr, vm: CardMemo, collapsed: RwSignal<bool>) -> impl IntoView {
     let toggles = Memo::new(move |_| {
         vm.with(|v| {
@@ -569,7 +569,7 @@ fn privacy_toggles(tr: Tr, vm: CardMemo, collapsed: RwSignal<bool>) -> impl Into
 }
 
 /// `#onboard-card`（index.html「① 就绪旅程」1:1）。展开 = 引导未完成且没点「不再显示」；折叠后整卡保留为
-/// 「已就绪 · 重看引导」一行（本会话内，TS 同）。
+/// 本会话已就绪与重看引导一行。
 pub(crate) fn onboard_card(env: Env, lang: Memo<String>) -> impl IntoView {
     let ctx = env.ctx;
     let tr = ctx.tr;
@@ -656,7 +656,7 @@ pub(crate) fn onboard_card(env: Env, lang: Memo<String>) -> impl IntoView {
                     {tr.t("onboard.uiMode.expertDesc")}
                 </p>
             </div>
-            // 内存读取 / 云统计就地开关（外审 U4；D-19：默认仍开，可关）
+            // 内存读取与云统计就地开关，读取宿主当前值。
             {privacy_toggles(tr, vm, collapsed)}
             {collapsed_row}
         </section>
@@ -680,7 +680,7 @@ mod tests {
         }
     }
 
-    /// statusR5Dom「IR2-G-01：第 4 步按钮文案随预览开关切换」的会话记忆：预览关着什么都不做 → 打开（宿主回流）记下
+    /// 第 4 步会话记忆：预览关闭时无动作，宿主回流开启后记录
     /// 「见过」→ 关掉（宿主回流）写第 4 步落盘一次；回流前同样的帧不重复写。
     #[test]
     fn preview_opened_then_closed_marks_step_four_once() {
@@ -732,7 +732,7 @@ mod tests {
         assert!(!plan(&closed, Memory::default()).mark_preview);
     }
 
-    /// TS `trackPreviewProgress` 的 `inGame` 分支（宿主 `previewMarkDue`）：没开过预览也写；引导已完成 / 已发出不写。
+    /// 宿主 previewMarkDue 为真时，即使未打开过预览也写完成；已完成或已发出则不重写。
     #[test]
     fn in_game_marks_step_four_without_preview() {
         let due = Track {
@@ -784,7 +784,7 @@ mod tests {
         assert!(p.reset && p.start_collapse);
     }
 
-    /// TS `renderOnboard` 末段：五步全绿起一次 400 ms 折叠；计时器在走 / 已折叠 / 已完成 / 没有步骤都不起。
+    /// 五步全绿启动一次 400 ms 折叠；在计时、已折叠、已完成或无步骤时不重复启动。
     /// 第 4 步可由会话记忆补齐（开过又关掉，同一帧也写落盘）。
     #[test]
     fn all_green_starts_the_collapse_once() {
@@ -840,7 +840,7 @@ mod tests {
         }
     }
 
-    /// IR2-G-01 末段「开过又关掉应算完成、完成后不再给按钮」；会话记忆没满足时照宿主给「打开预览」。
+    /// 本会话开过又关掉预览时算完成，不再显示动作；未满足时采用宿主动作。
     #[test]
     fn step_four_done_by_session_drops_its_action() {
         let tr = crate::test_support::tr_locale("zh-CN");
@@ -863,7 +863,7 @@ mod tests {
         assert_eq!(m.action, None, "完成后不再给按钮");
     }
 
-    /// statusR5Dom「IR-H2-08」首启第 1 步同口径：手填目录被拒说出原因、按钮「重新选择」（文案与动作取宿主）。
+    /// 第 1 步手填路径被拒时，文案和重新选择动作直接来自宿主。
     #[test]
     fn rejected_hs_path_step_says_reason_and_repicks() {
         let tr = crate::test_support::tr_locale("zh-CN");
@@ -919,7 +919,7 @@ mod tests {
         assert!(ses.dismissed.get_untracked(), "写成功：保持收起");
     }
 
-    /// rendererSeg「方向键移焦并选中，两端回环；上下与左右等价」「Home / End 直接定位两端」「无关按键不拦截」。
+    /// 方向键移动焦点并选中、两端回环；Home / End 定位两端，无关按键不拦截。
     #[test]
     fn seg_keys_loop_and_jump_to_the_ends() {
         for key in ["ArrowRight", "ArrowDown", "ArrowLeft", "ArrowUp"] {
@@ -952,7 +952,7 @@ mod tests {
         }
     }
 
-    /// 外审 U4：按设置键找宿主当前值，补丁只动被切换的那一项。
+    /// 按设置键读取宿主当前值，补丁只写被切换项。
     #[test]
     fn privacy_toggle_reads_host_value_by_key() {
         let toggles = [
@@ -966,7 +966,7 @@ mod tests {
         assert_eq!(toggles[1].patch(true), json!({ "cloudStatsEnabled": true }));
     }
 
-    /// 外审 U4：勾选乐观——切换后照用户的值显示；写失败扳回宿主值；写成或已被后一次切换覆盖都不动。
+    /// 乐观勾选：失败时回退宿主值；成功或已被后一次切换覆盖时不回滚。
     #[test]
     fn privacy_toggle_is_optimistic_and_reverts_on_failure() {
         assert!(shown_checked(None, true), "没切过：照宿主");
