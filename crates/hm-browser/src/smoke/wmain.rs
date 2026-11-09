@@ -1208,6 +1208,7 @@ impl Smoke {
  const read=()=>document.documentElement.style.getPropertyValue('--hm-accent').trim();
  const pick=id=>document.querySelector(`#skin-presets .skin-card[data-preset="${id}"]`).click();
  const base=read();
+ const initialSettings=structuredClone(window.__HM_SCENARIO__.state.settings);
  let n=queue('set_setting',[{hold:true,reply:{ok:false}},{hold:true,reply:{ok:false}}]);
  pick('charcoal-gold');await held('set_setting',n);await until(()=>read()==='#e0a13a');
  pick('ivory');await held('set_setting',n+1);await until(()=>read()==='#2468c4');const b=read();
@@ -1218,18 +1219,58 @@ impl Smoke {
  pick('ivory');await held('set_setting',n+1);await until(()=>read()==='#2468c4');const b2=read();
  await release('set_setting',n+1);await release('set_setting',n);
  check('B success then A failure preserves B',read()===b2 && window.__HM_MOCK__.getState().settings.skinPreset==='ivory',{expected:b2,actual:read(),host:window.__HM_MOCK__.getState().settings.skinPreset});
- const previewAccent=()=>{const field=document.querySelector('input[data-setting="skinAccent"]');field.value='#9966cc';field.dispatchEvent(new Event('input',{bubbles:true}));};
- previewAccent();await until(()=>read()==='#d3378b');const expected=read();
+ // 对比度护栏会调整最终 token。按用例预期的两套设置独立调用只读宿主求值，不从 DOM 或实际 IPC 请求反推期望。
+ const accent='#9966cc';
+ const catalog=await (await fetch('/__mock/skin-catalog')).json();
+ const ivory=catalog.builtins.find(preset=>preset.id==='ivory');
+ const charcoal=catalog.builtins.find(preset=>preset.id==='charcoal-gold');
+ if(!ivory||!charcoal)throw Error('missing race fixture presets in host catalog');
+ const draftKeys=['skinPreset','skinBase','skinBgMode','skinBgColor','skinBgImage','skinBgMask','skinBgBlur',
+   'skinBgFit','skinAccent','skinClassScheme','skinSemanticScheme','skinAdvancedJson'];
+ const draftInput=settings=>({
+   settings:Object.fromEntries(draftKeys.map(key=>[key,settings[key]])),
+   overlayOpacity:settings.overlayOpacity,prefersLight:matchMedia('(prefers-color-scheme: light)').matches,
+ });
+ const ivoryDraft=draftInput({...initialSettings,...ivory.patch,skinPreset:'ivory',skinAccent:accent});
+ const charcoalDraft=draftInput({...initialSettings,...charcoal.patch,skinPreset:'charcoal-gold',skinAccent:accent});
+ const expectedAccent=async payload=>{
+   const response=await fetch('/__mock/skin-evaluate',{
+     method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify(payload),
+   });
+   if(!response.ok)throw Error('draft oracle HTTP '+response.status);
+   const reply=await response.json();
+   const token=reply.main?.cssVars?.['--hm-accent']?.trim();
+   if(!reply.ok||!reply.valid||!/^#[0-9a-f]{6}$/i.test(token??''))throw Error('draft oracle did not return a valid hex accent');
+   return token;
+ };
+ const expected=await expectedAccent(ivoryDraft);
+ const expectedPending=await expectedAccent(charcoalDraft);
+ check('saved and pending draft accents are distinct',expected!==expectedPending,{expected,expectedPending});
+ const matchesDraft=(actual,wanted)=>actual?.overlayOpacity===wanted.overlayOpacity
+   &&actual?.prefersLight===wanted.prefersLight&&actual.settings&&Object.keys(actual.settings).length===draftKeys.length
+   &&draftKeys.every(key=>actual.settings[key]===wanted.settings[key]);
+ const previewAccent=()=>{
+   const field=document.querySelector('input[data-setting="skinAccent"]');
+   field.value=accent;
+   field.dispatchEvent(new Event('input',{bubbles:true}));
+ };
+ let start=calls('skin_evaluate_draft').length;
+ previewAccent();await until(()=>read()===expected);
+ let requested=calls('skin_evaluate_draft').slice(start).at(-1)?.args.payload;
+ check('saved ivory preview requests the intended draft',matchesDraft(requested,ivoryDraft),{requested,expected,actual:read()});
  n=queue('set_setting',[{hold:true,reply:{ok:false}}]);pick('charcoal-gold');await held('set_setting',n);
- previewAccent();await flush();previewAccent();await until(()=>read()==='#6a7fe0');
+ start=calls('skin_evaluate_draft').length;
+ previewAccent();await flush();previewAccent();await until(()=>read()===expectedPending);
+ requested=calls('skin_evaluate_draft').slice(start).at(-1)?.args.payload;
+ check('pending charcoal preview requests the intended draft',matchesDraft(requested,charcoalDraft),{requested,expectedPending,actual:read()});
  // 回滚按落盘预设叠加新草稿异步求值；两帧不能代表宿主求值已完成。
  const draftN=queue('skin_evaluate_draft',[{hold:true}]);
  await release('set_setting',n);
  await held('skin_evaluate_draft',draftN);
- const draft=calls('skin_evaluate_draft')[draftN].args.payload.settings;
- check('rollback evaluation keeps the saved preset and newer unsubmitted colour',draft.skinPreset==='ivory'&&draft.skinAccent==='#9966cc'&&document.querySelector('input[data-setting="skinAccent"]').value==='#9966cc'&&window.__HM_MOCK__.getState().settings.skinPreset==='ivory',{preset:draft.skinPreset,accent:draft.skinAccent,waitingAccent:read()});
+ const rollback=calls('skin_evaluate_draft')[draftN].args.payload;
+ check('rollback evaluation keeps the saved preset and newer unsubmitted colour',matchesDraft(rollback,ivoryDraft)&&document.querySelector('input[data-setting="skinAccent"]').value===accent&&window.__HM_MOCK__.getState().settings.skinPreset==='ivory',{request:rollback,waitingAccent:read()});
  await release('skin_evaluate_draft',draftN);await until(()=>read()===expected);
- check('multi-key failure preserves newer same-value unsubmitted preview',read()===expected&&document.querySelector('input[data-setting="skinAccent"]').value==='#9966cc'&&calls('set_setting').length===n+1&&window.__HM_MOCK__.getState().settings.skinPreset==='ivory',{expected,actual:read()});
+ check('multi-key failure preserves newer same-value unsubmitted preview',read()===expected&&document.querySelector('input[data-setting="skinAccent"]').value===accent&&calls('set_setting').length===n+1&&window.__HM_MOCK__.getState().settings.skinPreset==='ivory',{expected,actual:read()});
  pick('linked');await until(()=>window.__HM_MOCK__.getState().settings.skinPreset==='linked');await flush();
  const panel=document.querySelector('.skin-preview-panel'),preview=document.getElementById('skin-preview');
  const alpha=()=>Number(panel.style.getPropertyValue('--panel-alpha'));
