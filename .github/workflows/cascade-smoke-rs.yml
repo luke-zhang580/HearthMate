@@ -11,7 +11,7 @@
 #     不写死；不起浏览器）。它是自带 [workspace] 的独立工作区（根 Cargo.toml 的 exclude），rust.yml 根上的 fmt / clippy /
 #     test 都管不到它（同 hm-ui）；
 #   · cascade-smoke-rs —— 下面说的真 Chrome 冒烟。冒烟前用 hm-app 的 ignored 导出用例现生成设置页 schema
-#     （HM_SMOKE_SETTINGS_SCHEMA），要设置页 schema 的各条不因缺夹具记 SKIP。
+#     （HM_SMOKE_SETTINGS_SCHEMA），要设置页 schema 的各条不因缺夹具记 SKIP。D63 还会重导该候选的真实宿主投影并严格对拍。
 # 本工作流按路径触发：发版提交改 crates/hm-app/tauri.conf.json 的版本号，落在触发路径里，tag 指向的提交自然跑过；
 # 不改这些路径的提交可推 candidate/<完整 SHA> 标签补验同一提交，或通过手动入口指定候选 SHA。
 #
@@ -61,6 +61,9 @@ on:
       - 'crates/hm-ui/**'
       - 'crates/hm-contract/**'
       - 'crates/hm-browser/**'
+      - 'scripts/d63-host-fixture.py'
+      - 'data/cards-snapshot-enUS.json.gz'
+      - 'data/rules/**'
       # 设置页 schema 由 hm-app 的 settings_ui_schema() 现导（M8），整个 crate 都算；连同 hm-app 在本工作区里的全部
       # 依赖（schema 真源已下沉 hm-domain）与根工作区的 Cargo.toml / Cargo.lock（依赖版本 / features / profile）。
       # 清单由 xtask 用例 ts_port_ci::smoke_rs_paths_cover_build_inputs 按各 crate 的 Cargo.toml 推导核对
@@ -86,6 +89,9 @@ on:
       - 'crates/hm-ui/**'
       - 'crates/hm-contract/**'
       - 'crates/hm-browser/**'
+      - 'scripts/d63-host-fixture.py'
+      - 'data/cards-snapshot-enUS.json.gz'
+      - 'data/rules/**'
       # 设置页 schema 由 hm-app 的 settings_ui_schema() 现导（M8），整个 crate 都算；连同 hm-app 在本工作区里的全部
       # 依赖（schema 真源已下沉 hm-domain）与根工作区的 Cargo.toml / Cargo.lock（依赖版本 / features / profile）。
       # 清单由 xtask 用例 ts_port_ci::smoke_rs_paths_cover_build_inputs 按各 crate 的 Cargo.toml 推导核对
@@ -244,12 +250,19 @@ jobs:
       # 导出失败不挡冒烟：其余各条照跑（Run 的 if 放行这一种失败），要设置页 schema 的各条记 SKIP（Summarize 逐条 ::warning）；
       # 本步另发 ::error 并标红，作业随之为红（必过之后 SKIP 掉这些条不算过）。
       # 输出写绝对路径：cargo test 的工作目录是 crates/hm-app，相对路径会落到那里
-      - name: Install Tauri Linux deps (hm-app, for schema export)
+      - name: Install Tauri Linux deps (hm-app, for host exports)
         run: |
           sudo apt-get update
           sudo apt-get install -y --no-install-recommends \
             libwebkit2gtk-4.1-dev libgtk-3-dev librsvg2-dev \
             libayatana-appindicator3-dev libssl-dev patchelf
+      - name: Verify D63 projection against a fresh host export
+        shell: bash
+        run: |
+          out="$RUNNER_TEMP/d63-host-export"
+          python3 scripts/d63-host-fixture.py prepare --out "$out"
+          HM_D63_EXPORT_DIR="$out" cargo test --locked -p hm-app --all-features --lib export_highlight_host_projection -- --ignored --nocapture
+          python3 scripts/d63-host-fixture.py verify --out "$out"
       - name: Export settings UI schema (hm-app, ignored test)
         id: schema
         shell: bash
@@ -283,5 +296,13 @@ jobs:
         with:
           name: cascade-smoke-rs-${{ github.run_id }}
           path: target/cascade-smoke/
+          if-no-files-found: ignore
+          overwrite: true
+      - name: Upload D63 host comparison
+        if: always()
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: d63-host-comparison-${{ github.run_id }}
+          path: ${{ runner.temp }}/d63-host-export/comparison.json
           if-no-files-found: ignore
           overwrite: true

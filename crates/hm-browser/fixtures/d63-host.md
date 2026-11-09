@@ -19,7 +19,7 @@ From the repository root, choose a new output directory:
 ```powershell
 python scripts/d63-host-fixture.py prepare --out target/d63-host-export
 $env:HM_D63_EXPORT_DIR = (Resolve-Path target/d63-host-export).Path
-cargo test --locked -p hm-app --lib export_highlight_host_projection -- --ignored --nocapture
+cargo test --locked -p hm-app --all-features --lib export_highlight_host_projection -- --ignored --nocapture
 python scripts/d63-host-fixture.py verify --out target/d63-host-export
 ```
 
@@ -30,6 +30,8 @@ cards or duplicate the expanded snapshot in the source tree. It refuses to reuse
 an existing output directory. `verify` records differences in `comparison.json`
 and never rewrites the committed fixture. A changed rule/card input fails its
 identity check and requires an explicit reviewed capture update.
+The Chrome workflow runs this comparison before the suite. Its
+`d63-host-comparison` artifact records the result for the candidate.
 
 Every value and type is compared. The only allowed variations are the following
 positive integer millisecond fields, whose source is the processing wall clock
@@ -50,8 +52,8 @@ allow-list expansion or an automatic blessing mechanism.
 ## Registered browser coverage
 
 Five `D63-HIGHLIGHT-*` entries follow the original 90 entries without reordering
-them. The 15 cases retain 69 explicit assertions: SIDE 12, ZONES 30, EXACT-ID 7,
-COEXIST 8 and LIFECYCLE 12. Each real mouse request must match the captured card
+them. The 15 cases cover 71 explicit assertions: SIDE 12, ZONES 30, EXACT-ID 7,
+COEXIST 8 and LIFECYCLE 14. Each real mouse request must match the captured card
 id and complete context, including entity id when present. The existing mock's
 fixed-reply facility returns that capture unchanged.
 
@@ -64,7 +66,10 @@ Window geometry is an explicit browser model. Mulligan cases apply the existing
 score-ready presentation model while preserving actual cardId/name/position.
 The dictionary is the repository's current locale companion. Pin, repaint,
 Escape and folding use real UI handlers. Repaint re-emits the same captured frame
-with a monotonic sequence. The ordinary dynamic pool and assembled dynamicParts
+with a monotonic sequence. The lifecycle case then models an exhausted original
+row and one shuffled copy of the same card. The fresh request and the following
+repaint keep the shuffled row highlighted while the exhausted row stays unlit.
+The ordinary dynamic pool and assembled dynamicParts
 cases both retain the independent highlight block.
 
 Two of the 17 host queries are not separate DOM cases: `accepted/stale-denied`
