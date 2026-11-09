@@ -2,9 +2,9 @@
 //!
 //! # 通道名 ↔ 命令名的映射
 //!
-//! 通道名是 **kebab-case**（`get-state` / `deck-lib-save` / …，登记在 `IPC_CHANNEL_POLICY`）。Tauri v2 的
-//! `#[tauri::command]` **不支持重命名命令本身**——`rename_all` 只作用于**参数名**，
-//! 命令名恒等于函数名。因此：
+//! 通道名是 **kebab-case**（`get-state` / `deck-lib-save` / …，登记在 `IPC_CHANNEL_POLICY`）。本项目使用 Rust 函数名作为命令名，
+//! 并统一使用默认的 `#[tauri::command]` 属性。`rename_all` 只作用于参数名。
+//! 因此：
 //!
 //! **函数名 = 通道名的 snake_case 形式**，渲染层（hm-ui）桥在 `window.__TAURI__.core.invoke()` 之前把 `-` 换成 `_`
 //!（`crates/hm-ui/src/bridge.rs` 的 `command_name`：`channel.replace('-', "_")`）。
@@ -613,89 +613,111 @@ pub fn deny_reply(label: &str, channel: &str) -> Option<hm_contract::ipc::IpcRes
     ))
 }
 
-/// 把 75 条命令交给 `tauri::Builder::invoke_handler`。
-///
-/// 单独成函数是为了让 `generate_handler!` 的巨型展开只出现一次，
-/// 也让「注册面」与「登记面」能在测试里对齐（[`IPC_COMMANDS`]）。
-pub fn handler() -> impl Fn(tauri::ipc::Invoke) -> bool + Send + Sync + 'static {
-    tauri::generate_handler![
-        core::get_state,
-        core::renderer_ready,
-        core::set_lang,
-        core::set_setting,
-        deck::import_deck,
-        deck::clear_deck,
-        deck::import_opp_deck,
-        deck::clear_opp_deck,
-        cards::refresh_cards,
-        data::get_match_page,
-        data::get_match_detail,
-        data::get_match_summary,
-        data::get_archive_summary,
-        data::get_arena_runs,
-        data::set_arena_mode,
-        data::set_match_note,
-        deck::deck_lib_list,
-        deck::analyze_deck,
-        deck::deck_lib_save,
-        deck::deck_lib_update,
-        deck::deck_lib_delete,
-        deck::deck_lib_save_current,
-        shell::overlay_set_ignore,
-        shell::open_logs_dir,
-        shell::open_backups_dir,
-        shell::recheck_log_config,
-        cards::get_card_details,
-        cards::toggle_secret,
-        shell::get_http_overlay_url,
-        shell::rotate_http_overlay_token,
-        data::export_matches_csv,
-        data::backup_data,
-        data::export_diagnostics,
-        data::restore_data,
-        data::clear_matches,
-        data::save_share_image,
-        deck::encode_deck,
-        deck::decode_deck,
-        data::import_opp_from_match,
-        data::export_match_replay,
-        cards::search_cards,
-        cards::hero_dbf_for_class,
-        cards::get_deck_stats,
-        cards::get_deck_stats_batch,
-        shell::skin_evaluate_draft,
-        shell::skin_pick_image,
-        shell::skin_remove_image,
-        shell::skin_export,
-        shell::skin_import,
-        shell::skin_preset_list,
-        shell::skin_preset_save,
-        shell::skin_preset_rename,
-        shell::skin_preset_delete,
-        shell::skin_preset_select,
-        bridge::focus_main,
-        bridge::overlay_hint_shown,
-        bridge::overlay_notify,
-        renderer_log::renderer_log,
-        shell::pick_hs_install_dir,
-        shell::get_about_info,
-        shell::open_app_dir,
-        archetypes::get_archetype_matrix,
-        archetypes::refresh_archetypes,
-        replay::get_match_replay,
-        replay::get_meta_decks,
-        deck::deck_lib_next,
-        stream::subscribe_state_stream,
-        core::set_ui_mode,
-        core::restore_prev_settings,
-        settings_ui::get_settings_ui_schema,
-        core::bg_pin,
-        twitch_auth::twitch_auth,
-        stream::state_stream_ack,
-        data::get_backup_usage,
-        data::delete_backups,
-    ]
+// WebView IPC runs on the Windows UI thread. Keep each generated command wrapper
+// out of the dispatcher so async reply temporaries cannot share one large stack frame.
+macro_rules! ipc_handler {
+    ($($module:ident::$command:ident),+ $(,)?) => {
+        mod command_wrappers {
+            $(
+                #[inline(never)]
+                pub(super) fn $command(invoke: tauri::ipc::Invoke) -> bool {
+                    let dispatch: fn(tauri::ipc::Invoke) -> bool =
+                        tauri::generate_handler![super::$module::$command];
+                    dispatch(invoke)
+                }
+            )+
+        }
+
+        /// Dispatch the registered Tauri commands from the WebView invoke handler.
+        pub fn handler() -> impl Fn(tauri::ipc::Invoke) -> bool + Send + Sync + 'static {
+            |invoke: tauri::ipc::Invoke| match invoke.message.command() {
+                $(stringify!($command) => command_wrappers::$command(invoke),)+
+                _ => false,
+            }
+        }
+
+        #[cfg(test)]
+        const HANDLED_COMMANDS: &[&str] = &[$(stringify!($command)),+];
+    };
 }
+
+ipc_handler![
+    core::get_state,
+    core::renderer_ready,
+    core::set_lang,
+    core::set_setting,
+    deck::import_deck,
+    deck::clear_deck,
+    deck::import_opp_deck,
+    deck::clear_opp_deck,
+    cards::refresh_cards,
+    data::get_match_page,
+    data::get_match_detail,
+    data::get_match_summary,
+    data::get_archive_summary,
+    data::get_arena_runs,
+    data::set_arena_mode,
+    data::set_match_note,
+    deck::deck_lib_list,
+    deck::analyze_deck,
+    deck::deck_lib_save,
+    deck::deck_lib_update,
+    deck::deck_lib_delete,
+    deck::deck_lib_save_current,
+    shell::overlay_set_ignore,
+    shell::open_logs_dir,
+    shell::open_backups_dir,
+    shell::recheck_log_config,
+    cards::get_card_details,
+    cards::toggle_secret,
+    shell::get_http_overlay_url,
+    shell::rotate_http_overlay_token,
+    data::export_matches_csv,
+    data::backup_data,
+    data::export_diagnostics,
+    data::restore_data,
+    data::clear_matches,
+    data::save_share_image,
+    deck::encode_deck,
+    deck::decode_deck,
+    data::import_opp_from_match,
+    data::export_match_replay,
+    cards::search_cards,
+    cards::hero_dbf_for_class,
+    cards::get_deck_stats,
+    cards::get_deck_stats_batch,
+    shell::skin_evaluate_draft,
+    shell::skin_pick_image,
+    shell::skin_remove_image,
+    shell::skin_export,
+    shell::skin_import,
+    shell::skin_preset_list,
+    shell::skin_preset_save,
+    shell::skin_preset_rename,
+    shell::skin_preset_delete,
+    shell::skin_preset_select,
+    bridge::focus_main,
+    bridge::overlay_hint_shown,
+    bridge::overlay_notify,
+    renderer_log::renderer_log,
+    shell::pick_hs_install_dir,
+    shell::get_about_info,
+    shell::open_app_dir,
+    archetypes::get_archetype_matrix,
+    archetypes::refresh_archetypes,
+    replay::get_match_replay,
+    replay::get_meta_decks,
+    deck::deck_lib_next,
+    stream::subscribe_state_stream,
+    core::set_ui_mode,
+    core::restore_prev_settings,
+    settings_ui::get_settings_ui_schema,
+    core::bg_pin,
+    twitch_auth::twitch_auth,
+    stream::state_stream_ack,
+    data::get_backup_usage,
+    data::delete_backups,
+];
 
 #[cfg(test)]
 mod tests {
@@ -875,6 +897,7 @@ mod tests {
 
     #[test]
     fn command_list_matches_policy() {
+        assert_eq!(super::HANDLED_COMMANDS, IPC_COMMANDS);
         let from_policy: Vec<String> = IPC_CHANNEL_POLICY.iter().map(|p| p.command()).collect();
         let listed: Vec<String> = IPC_COMMANDS.iter().map(|c| (*c).to_string()).collect();
         assert_eq!(
@@ -921,6 +944,12 @@ mod tests {
                 if !line.starts_with("#[tauri::command") {
                     continue;
                 }
+                assert_eq!(
+                    line,
+                    "#[tauri::command]",
+                    "{}: IPC dispatch uses the Rust command name and default Tauri arguments",
+                    path.display()
+                );
                 let Some(sig) = lines.find(|l| l.starts_with("pub ")) else {
                     continue;
                 };
