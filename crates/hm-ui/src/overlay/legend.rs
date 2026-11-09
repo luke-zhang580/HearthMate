@@ -9,7 +9,7 @@
 //!
 //! 开关：再点一次图例按钮收起；面板外按下 / 点别的工具 / 锁定时收起。「图例开着」= 本模块记着
 //! 开过 **且** zoom 的文字模式还开着——卡牌大图接管 `#card-pop` 后文字模式自然关掉，不必在卡牌锚点
-//! mouseover 时手动「放生」；计数徽章的文字浮窗也走文字模式，有这个本地标记才不会把它当成图例收掉。
+//! mouseover 时手动清除本地标记。计数徽章另走 `#hm-tip`，不占用图例的文字模式。
 
 use std::cell::Cell;
 
@@ -163,7 +163,7 @@ fn show_legend(tr: Tr, anchor: &web_sys::HtmlElement) {
     super::zoom::show_text_pop_custom(zoom_hidden, &title, legend_rows, anchor, place_legend);
 }
 
-/// 收起图例：图例没开着时什么也不做（不碰计数徽章的文字浮窗、也不碰卡牌大图）。
+/// 收起图例：图例没开着时什么也不做，不影响其他提示层或卡牌大图。
 pub(crate) fn hide_legend() {
     let open = legend_open();
     LEGEND_OPEN.set(false);

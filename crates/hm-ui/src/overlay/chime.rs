@@ -5,8 +5,9 @@
 //! 不为真）时由全屏层兜底；没开独立面板窗时只有全屏层响。首帧不响。
 //!
 //! WebAudio 经 `js_sys::Reflect` 调（不加 web-sys 的 Audio* 特性，README「依赖白名单」惯例）。`AudioContext` 单例复用
-//! （每回合 new + close 会反复建销音频线程）；挂起态（首次手势限制）先 `resume()`。任何一步失败都不打断悬浮层，
-//! 只记一条控制台告警：用户开了提示音却没响时，日志里看得出是建不了 `AudioContext` 还是播放失败。
+//! （每回合 new + close 会反复建销音频线程）；挂起态（首次手势限制）先 `resume()`。
+//! 缺少 AudioContext、构造失败或同步播放失败会记控制台告警；resume 的 Promise 拒绝由 catch 吸收，
+//! 避免变成 unhandledrejection，不能据没有告警判断恢复音频成功。
 
 use std::cell::RefCell;
 

@@ -1585,7 +1585,7 @@ mod tests {
         (ix * iy) / (a.w * a.h).min(b.w * b.h)
     }
 
-    /// 真实金标 9 张手牌：估算尺寸 → 本模块的
+    /// 固定九胶囊布局模型：估算尺寸 → 本模块的
     /// `chip_layout`（扇形表 + 缩放补偿 + 错排）→ 按 margin-top 复原上缘，两两重叠 ≤10%、最多下移 3 排；
     /// margin-top / data-drop / .lower 三者同步。
     #[test]

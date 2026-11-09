@@ -1,12 +1,12 @@
 //! 回放驱动（`?frames=N`，帧应用 p95 ≤ 2 ms 与每帧 DOM 变更数的实测入口）：复用 `perf::start` 的计时与
 //! `#hm-perf` 打点，`apply` 把下一条回放帧写进 `ctx.state`（不经合帧器：[`Cursor`] 在计时窗口外累积出整帧）。
 //!
-//! 回放帧来源依次是：
-//! 1. `fixtures/overlay-replay.ndjson`（已按宿主装饰；NDJSON 一行一帧，由单行 JSON 数组拆行而来，
-//!    每行就是原数组元素的 `JSON.stringify` 文本、帧序与帧内键序都不变——键序是生成器的 serde 字段序 / IndexMap
-//!    插入序，带语义，不能按字母重排。第 0 行是完整 AppState 帧，其余每行只带相对上一帧变了的顶层键，[`Cursor`]
-//!    按顶层键覆盖累积成整帧，循环回第 0 帧时重置。不能改喂 `state::FrameMerger`：合帧器只沿用 7 个低频分片键，热键
-//!    缺了不沿用上一帧）；
+//! 本模块仅在 test / replay feature 下编译。回放帧来源依次是：
+//! 1. `fixtures/overlay-replay.ndjson`：按同目录 `overlay-replay.capture.json` 锁定的真实日志与输入，
+//!    经 Parser / Tracker / 宿主按时间窗口装配变化帧，再取悬浮层受众字段；实体身份来自原日志，不按名称补造。
+//!    首行是完整受众投影，其余行只带相对上一帧变化的顶层键。保留字段序与对象插入序，不按字母重排。
+//!    [`Cursor`] 按顶层键覆盖累积成投影，循环回首帧时重置；捕获的传输 seq 与播放时持续递增的 seq 分开处理。
+//!    不能改喂 `state::FrameMerger`：合帧器只沿用低频分片键，热键缺席时不会沿用上一帧。
 //! 2. 没有 / 读不出 / 没有帧时拿样例快照 `samples/appstate.sample.json` 做两帧交替（改 `game.turn` 与第一张牌的
 //!    `remaining`），至少有一行文本与一个计数器在变。
 //!

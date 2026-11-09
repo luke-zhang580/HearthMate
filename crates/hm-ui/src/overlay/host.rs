@@ -224,7 +224,7 @@ fn ignore_error_worth_logging(
     *err != BridgeError::NoHost || !no_host_logged.replace(true)
 }
 
-/// 穿透上报失败后要不要重发：只有宿主拒绝（invoke 的 Promise reject）——宿主没收下这次矩形。无宿主是常态、重发只会
+/// 穿透上报失败后仅 `BridgeError::Rejected` 重发：包括 invoke 拒绝和 resolve 后识别出的失败信封。无宿主是常态、重发只会
 /// 空转；编码失败每次都一样；回包解码失败时宿主已经收下了矩形。
 fn ignore_error_needs_resend(err: &BridgeError) -> bool {
     matches!(err, BridgeError::Rejected(_))

@@ -493,7 +493,7 @@ fn on_lock_badge_click(ev: web_sys::Event) {
 /// 藏、教练行有内容）才算用户看见，每轮等待态（`body[data-phase]` 出现到消失）只报一次。
 ///
 /// 会话内计数只在通道失败时 +1（`host::overlay_hint_shown` 的失败回调）：
-/// 若每报一次就 +1，会话中途宿主把 `overlayHintsSeen` 清零（恢复默认）后本会话就再也不出教练行。
+/// 若每报一次就 +1，累积达到 3 后，即使宿主把 `overlayHintsSeen` 清零（恢复默认），本会话仍会被本地计数压住。
 fn report_coach_hint_if_shown() {
     let Some(doc) = document() else {
         return;

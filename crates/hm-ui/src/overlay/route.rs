@@ -1,6 +1,6 @@
 //! 独立面板窗路由：`overlay.html?panel=deck|opp|bg|arena` → 本窗口是哪一块面板的独立窗。
 //!
-//! `?panel=` 不进 `boot::Params`（boot.rs 归 A 组）；这里自己读 `location.search`：取第一个 `panel` 参数，只认白名单
+//! `?panel=` 不进 `boot::Params`；这里自己读 `location.search`：取第一个 `panel` 参数，只认白名单
 //! [`SOLO_PANEL_NAMES`]（宿主 `policy::ExtraPanel::url_query` 同表）；不在白名单里的值（宿主从不这样开窗）
 //! 一律按全屏层。
 
