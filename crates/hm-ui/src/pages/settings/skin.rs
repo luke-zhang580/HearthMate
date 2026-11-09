@@ -405,10 +405,9 @@ fn forget_live() {
     evaluation::invalidate();
 }
 
-/// 外观组写回失败（分段 / 色点 / 「恢复默认」、画廊预设、「全部重置外观」）：令牌表扳回宿主那一套，
-/// 签名与原因行按落盘值重算。对齐 TS：`writeSettings` 失败 → `settle` 清 `lastSettingsFp` 并 `scheduleRender` →
-/// `renderSettings` 的 `applyLiveSkin(落盘值)`，`lastSkinSig` 随之换成落盘值的签名。此前只扳令牌表：`LIVE_SIG` 停在
-/// 失败那次预览上，紧接着重点同一项时 [`apply_live`] 按签名相同短路、没有当场换肤，原因行也停在失败预览的结果上。
+/// 外观写回失败后先作废预览签名；调用方已按逐键所有权撤掉本次仍持有的失败值。
+/// 若还有皮肤待确认值，就在落盘设置上叠加它们继续预览；否则恢复落盘令牌表，
+/// 并按落盘值重算签名与原因行，避免失败预览的缓存挡住下一次同值操作。
 pub(super) fn revert_failed_write(env: SettingsCtx) {
     forget_live();
     // settle 已按键撤掉本次失败值；剩余 pending 属于更新的预览/成功但等帧的写入。
@@ -443,7 +442,7 @@ fn resync_saved(saved: Option<LiveSig>) {
     }
 }
 
-/// 按当前设置改几个皮肤键后预览（TS `applyLiveSkin({ ...s, ...patch })`）。
+/// 在落盘设置叠加待确认值的签名上修改皮肤键，再请求预览。
 fn preview_with(env: SettingsCtx, edit: impl FnOnce(&mut SkinSettings)) {
     if let Some(mut sig) = current_sig(env) {
         edit(&mut sig.ss);
@@ -527,9 +526,9 @@ pub(super) fn background_echo(env: SettingsCtx) -> (String, bool) {
         )
 }
 
-/// 外观组里不经 input / select 的控件（基底 / 背景模式分段、色点、颜色「恢复默认」、选图 / 移除底图）当场换肤（TS 各处
-/// `applyLiveSkin({ ...s, ...patch })`）：按当前帧改补丁里的皮肤键后预览（非皮肤键不认）。宿主回推的那一套照常
-/// 按值守卫应用（以宿主为准）；写回失败由调用方 `crate::skin::reapply` 扳回。
+/// 外观控件的补丁预览：开启新动作代次并登记待确认皮肤值，再叠加当前草稿请求换肤。
+/// 非皮肤键不由此处修改；写回失败经 [`revert_failed_write`] 按逐键所有权恢复，
+/// 保留其它仍待确认的皮肤值。
 pub(super) fn preview_patch(env: SettingsCtx, patch: &Map<String, Value>) {
     evaluation::begin_action();
     super::actions::preview_skin_values(env, patch);
