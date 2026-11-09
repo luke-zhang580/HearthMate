@@ -1,14 +1,14 @@
-//! 战绩页各卡片的展示投影（WASM 批 2 补缺）。
+//! 战绩页各卡片的展示投影。
 //!
-//! 批 2 的 hm-ui 战绩页（w2-ui-matches-a / -b）有一批数值暂按 TS 公式在前端现算，缺字段清单见两包报告。
-//! 这里按同一口径算好，类型在 `hm_contract::match_views` 与既有契约结构体的末尾字段：
+//! 在宿主统一计算展示数值，渲染层只绑定回包中的结果。
+//! 类型在 `hm_contract::match_views` 与既有契约结构体的末尾字段：
 //!
-//! | TS | Rust | 挂到 |
+//! | 展示内容 | 计算入口 | 回包字段 |
 //! | --- | --- | --- |
-//! | `appMatches/charts.ts` `renderMatchCharts` 四宫格段（`renderBarSummary` / `appendBarRow` / `durationOrdered`） | [`match_bar_rows`] | `MatchSummary.barRows` |
-//! | `appMatches/charts.ts` `renderBgStats` 总览 / 名次墙 / 英雄表 + `bgInsights.ts` `renderBgDuoOverview` / `renderDuoHeroes` | [`match_bg_stats`] | `MatchSummary.bgStats` |
-//! | `appMatches/mulligan.ts` `renderGroupLine` / `renderGroupTable` 的 `pctOrNull` | [`attach_mulligan_rates`] | `MulliganGroupStat` / `MulliganCardStat` 的 `*Rate` / `*Wr` |
-//! | `appMatches/archiveOverview.ts` `renderArchiveOverview` 的总胜率与按月条 | [`attach_archive_views`] | `ArchiveSummaryReply.rate` / `nonBgWl` / `monthRows` |
+//! | 分桶统计四宫格 | [`match_bar_rows`] | `MatchSummary.barRows` |
+//! | 战棋总览、名次墙与英雄表 | [`match_bg_stats`] | `MatchSummary.bgStats` |
+//! | 留牌组摘要与逐张统计的百分比 | [`attach_mulligan_rates`] | `MulliganGroupStat` / `MulliganCardStat` 的 `*Rate` / `*Wr` |
+//! | 归档总胜率与按月条 | [`attach_archive_views`] | `ArchiveSummaryReply.rate` / `nonBgWl` / `monthRows` |
 //!
 //! 与 [`super::view`] 同一约定：摘要本体（存储层缓存、`fixtures/golden/matches`）不带这些字段，`get-match-summary`
 //! 回包经 [`super::view::attach_summary_views`] 附上；归档概览由 hm-app 的 `get-archive-summary` 调
@@ -25,7 +25,7 @@ use hm_core::types::{
 
 use super::view::{wl_bar_row, wl_bar_rows_by_total};
 
-/// 时长桶的固定顺序（短 / 中 / 长，口径同 [`super::match_duration_bucket`]；TS `charts.ts` 的 `DURATION_ORDER`）。
+/// 时长桶的固定顺序：短 / 中 / 长，与 [`super::match_duration_bucket`] 一致。
 const DURATION_ORDER: [&str; 3] = ["short", "mid", "long"];
 
 /// 百分比取整（JS `Math.round(part / whole * 100)`）；`whole ≤ 0` 时 `None`。
@@ -37,7 +37,7 @@ fn pct(part: i64, whole: i64) -> Option<i64> {
     }
 }
 
-/// 「分桶统计」四宫格（TS `renderMatchCharts` 的四处 `renderBarSummary`）：职业 / 对阵职业 / 先后手按局数
+/// 「分桶统计」四宫格：职业 / 对阵职业 / 先后手按局数
 /// 降序（同局数保持摘要顺序）；时长是有序类别，固定短 / 中 / 长，其余未知键按摘要顺序跟在后面（
 /// `durationOrdered` + `keepOrder`）。行内胜率 / 色阶同 [`wl_bar_row`]。
 pub(super) fn match_bar_rows(summary: &MatchSummary) -> MatchBarRowsVM {
@@ -68,13 +68,13 @@ fn avg_place(place_sum: i64, place_n: i64) -> Option<f64> {
     }
 }
 
-/// 一个百分比格（TS `bgInsights.ts` 的 `pctText(num, den)`：`den > 0` 且分子有值才出数）。
+/// 一个百分比格：`den > 0` 且分子有值才出数。
 fn pct_of(part: Option<i64>, whole: i64) -> Option<i64> {
     part.and_then(|part| pct(part, whole))
 }
 
 /// 名次墙：档数须是 `slots`（单人 8 / Duo 4），负数记 0；档数不对或
-/// 全为 0 时为空（不画）。Duo 墙 TS 不夹负数，界面柱高本就按 `max(0, n)` 画，结果相同。
+/// 全为 0 时为空（不画）。Duo 墙不夹负数，界面柱高按 `max(0, n)` 画。
 fn place_wall(places: &[i64], slots: usize) -> Vec<i64> {
     let wall: Vec<i64> = if places.len() == slots {
         places.iter().map(|n| (*n).max(0)).collect()
@@ -100,9 +100,9 @@ fn bg_hero_row(card_id: &str, hero: &MatchSummaryBgHero, top: Option<i64>) -> Ma
     }
 }
 
-/// 战棋统计卡的一桶（TS `renderBgStats` 单人段 / `renderBgDuoOverview`）：`duo` 时前二率读 `top2`（Duo 以前二为胜）、
-/// 名次墙 4 档，否则前四率读 `top4`、名次墙 8 档。英雄按局数降序（JS 稳定排序：同局数保持
-/// 摘要顺序）。
+/// 战棋统计卡的一桶：`duo` 时前二率读 `top2`（Duo 以前二为胜）、
+/// 名次墙 4 档，否则前四率读 `top4`、名次墙 8 档。英雄按局数降序，同局数保持
+/// 摘要顺序。
 fn bg_bucket_stats(bucket: &MatchSummaryBg, duo: bool) -> MatchBgBucketStatsVM {
     let n = bucket.place_n;
     let top = if duo { bucket.top2 } else { Some(bucket.top4) };
@@ -125,7 +125,7 @@ fn bg_bucket_stats(bucket: &MatchSummaryBg, duo: bool) -> MatchBgBucketStatsVM {
     }
 }
 
-/// 战棋统计卡（TS `renderBgStats` + `renderBgDuoOverview` / `renderDuoHeroes`，摘要为唯一口径 IR2-A-01）：单人桶
+/// 战棋统计卡以摘要为唯一口径：单人桶
 /// 有局时给 `solo`、Duo 桶有局时给 `duo`；只打 Duo 时单人总览与英雄表整块收起。
 /// MMR 曲线另见 `bgRatingSeries`（[`super::view`]）。
 pub(super) fn match_bg_stats(summary: &MatchSummary) -> MatchBgStatsVM {
@@ -139,7 +139,7 @@ pub(super) fn match_bg_stats(summary: &MatchSummary) -> MatchBgStatsVM {
     }
 }
 
-/// 留牌统计的百分比（TS `appMatches/mulligan.ts`：组摘要行 `renderGroupLine` 的胜率 / 与建议一致率，逐张表
+/// 留牌统计的百分比：组摘要行的胜率 / 与建议一致率，逐张表
 /// `renderGroupTable` 的留牌率 / 留下时胜率 / 换掉时胜率 / 与建议一致率；口径 `pctOrNull`：分母为 0 时缺省，
 /// 界面写「—」）。计数本身仍随摘要（`hm_data::matches::insights::mulligan_summary`），这里只在回包上补百分比。
 pub(super) fn attach_mulligan_rates(summary: &mut MulliganSummary) {
@@ -206,8 +206,8 @@ mod tests {
         rows.iter().map(|r| r.key.as_str()).collect()
     }
 
-    /// `rendererCharts.test.ts`「IR2-E-25：按时长条形统计固定按 短 / 中 / 长 排，不按样本数」（长 6-4、短 1-0、
-    /// 中 3-2 → 短 / 中 / 长）；未知键跟在后面；先后手按局数降序（hm-ui `bar_stats` 原用例平移）。
+    /// 按时长条形统计固定按短 / 中 / 长排，不按样本数（长 6-4、短 1-0、
+    /// 中 3-2 → 短 / 中 / 长）；未知键跟在后面；先后手按局数降序。
     #[test]
     fn duration_rows_are_short_mid_long_then_unknown_keys() {
         let summary = MatchSummary {
@@ -234,7 +234,7 @@ mod tests {
         assert!(rows.by_class.is_empty() && rows.vs_class.is_empty());
     }
 
-    /// 职业桶按局数降序、同局数保持摘要顺序（JS 稳定排序）；胜率 `Math.round`（1/8 = 12.5 → 13）、平局不进分母。
+    /// 职业桶按局数降序，同局数保持摘要顺序；胜率按 `Math.round`（1/8 = 12.5 → 13），平局不进分母。
     #[test]
     fn class_rows_sort_by_games_and_carry_host_rate() {
         let summary = MatchSummary {
@@ -267,7 +267,7 @@ mod tests {
         assert_eq!(keys(&rows.vs_class), ["DRUID"]);
     }
 
-    /// `matchesArchiveOverviewDom.test.ts`「有归档：四格 + 按月胜负（新 → 旧，只算非战棋）」：MIXED 两个月
+    /// 有归档时展示四格与按月胜负；月份新 → 旧，只算非战棋。MIXED 两个月
     /// （1-1-1 / 2-0）→ 总胜率 75%、提示里胜 3 负 1 平 1、按月 2026-01（100%）在前；只有战棋归档时没有胜率与按月条。
     #[test]
     fn archive_views_match_ts_overview() {
@@ -314,8 +314,8 @@ mod tests {
         }
     }
 
-    /// `rendererBgSplit.test.ts`「IR-H2-04：只有战棋局」：单人 3 局 / 场均 3.3 / 前四 67% / 第一 33%；名次墙 8 档；
-    /// 英雄按局数降序、无名次的写「—」（hm-ui `bg_stats` 原用例平移）。
+    /// 只有战棋局：单人 3 局 / 场均 3.3 / 前四 67% / 第一 33%；名次墙 8 档；
+    /// 英雄按局数降序，无名次的写「—」。
     #[test]
     fn bg_stats_solo_bucket_matches_ts() {
         let summary = MatchSummary {
@@ -360,7 +360,7 @@ mod tests {
         assert!(place_wall(&[], 4).is_empty());
     }
 
-    /// `rendererDuoBuckets.test.ts`「IR-B-06：只打 Duo」/「IR-B-06-r1」：单人 0 局时单人桶缺省（总览与英雄表收起），
+    /// 只打 Duo：单人 0 局时单人桶缺省（总览与英雄表收起），
     /// Duo 桶用前二率（4 局 / 2.3 / 75% / 25%）、名次墙 4 档；Duo 英雄缺前二计数时前二率缺省。
     #[test]
     fn bg_stats_duo_only_uses_top2() {
@@ -398,7 +398,7 @@ mod tests {
         );
     }
 
-    /// `rendererMulligan.test.ts`「留牌统计卡：分组下拉 + 逐张列…」的 SUMMARY：火球术 12 次起手、留 9、留下 7/11、
+    /// 留牌统计卡的分组摘要与逐张列表：火球术 12 次起手、留 9、留下 7/11、
     /// 换掉 1/3、建议一致 8/10 → 75% / 64% / 33% / 80%；全部对手组 8/13 胜、建议 15/20 → 62% / 75%；猎人组没有
     /// 建议 → 缺省（界面「—」与「没有可对比的云端建议」）。
     #[test]

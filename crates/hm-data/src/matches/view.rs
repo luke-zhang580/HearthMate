@@ -1,24 +1,24 @@
 //! 战绩摘要的展示投影。
 //!
 //! 摘要（[`super::MatchStore::summary`] / [`super::MatchStore::deck_stats`]）只给原始的胜负桶；
-//! 这些桶怎么排、胜率怎么取整、条是什么色阶、分享图画哪几行，此前都在渲染层现算。
-//! WASM 渲染层只绑定 VM，于是按同一口径在这里算好：
+//! 这些桶的排序、胜率取整、色阶与分享图数字都由这里计算，
+//! WASM 渲染层只绑定 VM 中的展示结果：
 //!
-//! | TS | Rust |
+//! | 展示内容 | 计算入口 |
 //! | --- | --- |
-//! | `renderBarSummary` 的排序（局数降序）+ `appendBarRow` 的胜率 / `wrTone` | [`wl_bar_rows_by_total`] |
-//! | `bgPlaceHeadline` | [`bg_place_headline`] |
-//! | `buildShareImageDataUrl` / `drawBgLowerHalf` 画的数字 | [`match_share_card`] |
+//! | 局数降序的分桶行、胜率与色阶 | [`wl_bar_rows_by_total`] |
+//! | 战棋名次标题 | [`bg_place_headline`] |
+//! | 分享图数字 | [`match_share_card`] |
 //!
-//! WASM 批 2（摘要为唯一口径）再把战绩页里仍在前端现算的数值挪过来，同样只附在回包上：
+//! 战绩页其他展示字段同样以摘要为唯一口径，只附在回包上：
 //!
-//! | TS | Rust |
+//! | 展示内容 | 计算入口与字段 |
 //! | --- | --- |
-//! | `appMatches/charts.ts` `renderRankSparkline` 的取点 / 选赛制 / 末点标注（`shared/matches.ts` `matchRankScore` / `rankMedalParts`） | `match_rank_series` → `MatchSummary.rankSeries` |
-//! | `shared/matchInsights.ts` `bgRatingSeries` + `ratingSeriesStats` | `match_bg_rating_series` → `bgRatingSeries` |
-//! | `charts.ts` `renderMatchTrend` 的柱高 / 胜率 / 跨年 + `trendTicks` | `match_month_trend` → `monthTrend` |
-//! | `shared/matches.ts` `facetOptions`（筛选下拉保留选中值） | `match_filter_options` → `filterOptions` |
-//! | `charts.ts` `renderBgOnlyMetrics` + `matchInsights.ts` `bgBestPlace` | `bg_only_metrics` → `bgOnlyMetrics` |
+//! | 段位折线的取点、赛制与末点标注 | `match_rank_series` → `MatchSummary.rankSeries` |
+//! | 战棋评分曲线及其统计 | `match_bg_rating_series` → `bgRatingSeries` |
+//! | 月度趋势的柱高、胜率与跨年标记 | `match_month_trend` → `monthTrend` |
+//! | 筛选下拉保留当前选中值 | `match_filter_options` → `filterOptions` |
+//! | 只有战棋局时的指标 | `bg_only_metrics` → `bgOnlyMetrics` |
 //!
 //! 指标卡① 的色阶（`shareCard.rateTone`）、场均名次色档（`avgTone`，
 //! [`super::record::place_tone`]）在本文件；四宫格行等卡片级投影在 [`super::panels`]。
@@ -108,7 +108,7 @@ const SHARE_MONTHS: usize = 8;
 /// 分享图（只有战棋局时）英雄栏取前几名。
 const SHARE_TOP_BG_HEROES: usize = 5;
 
-/// 一个胜负桶 → 分桶条的一行（TS `appendBarRow` 的输入：胜率 `round(w / (w + l) * 100)`、色阶）。
+/// 一个胜负桶 → 分桶条的一行，包含胜率 `round(w / (w + l) * 100)` 与色阶。
 /// 四宫格的时长条与归档按月条（[`super::panels`]）按固定顺序逐桶调它。
 pub(super) fn wl_bar_row(key: &str, bucket: &MatchSummaryBucket) -> WlBarRowVM {
     let rate = match_rate_from_wl(bucket.w, bucket.l);
@@ -123,8 +123,8 @@ pub(super) fn wl_bar_row(key: &str, bucket: &MatchSummaryBucket) -> WlBarRowVM {
     }
 }
 
-/// 分桶条（TS `renderBarSummary(container, groups, …)` 缺省 `keepOrder = false` 的那条路）：按局数降序，
-/// 同局数保持桶的原顺序（JS `Array.prototype.sort` 稳定）。
+/// 分桶条按局数降序，
+/// 同局数保持桶的原顺序。
 #[must_use]
 pub fn wl_bar_rows_by_total(groups: &IndexMap<String, MatchSummaryBucket>) -> Vec<WlBarRowVM> {
     let mut rows: Vec<WlBarRowVM> = groups.iter().map(|(k, b)| wl_bar_row(k, b)).collect();
@@ -166,7 +166,7 @@ pub fn bg_place_headline(
     })
 }
 
-/// 分享图要画的数字（TS `appMatches/share.ts`：`buildShareImageDataUrl` + `drawBgLowerHalf`）。
+/// 分享图要画的数字。
 ///
 /// - 胜率、分职业、月度趋势只算非战棋局（摘要同口径）；
 /// - 只有战棋局（非战棋 0 局、战棋有局）时下半幅换成战棋：英雄栏取 `bgHead.duo` 对应的桶
@@ -237,15 +237,15 @@ pub fn match_share_card(summary: &MatchSummary) -> MatchShareCardVM {
         bg_heroes,
         bg_places,
         bg_win_cut: if head_duo { 2 } else { 4 },
-        // 战绩页指标卡① 的色阶（TS `renderMatchMetrics`：`wrShape(rate)` / `wrTone(rate)`）
+        // 战绩页指标卡① 的色阶。
         rate_tone: wr_tone(rate as f64),
     }
 }
 
 /* ─────────────── 逐局序列与图表数值（`get-match-summary` 回包附上） ─────────────── */
 
-/// 逐局折线（段位 / MMR）一条最多下发多少个点：与活动集上限同值——TS 版只画渲染层已加载的记录，
-/// 缓存上限同为 2000；「含归档」范围可以远超它，更早的点只报数（`omitted`）不下发。
+/// 逐局折线（段位 / MMR）一条最多下发多少个点，与活动集上限同值；
+/// 上限为 2000，「含归档」范围可以远超它，更早的点只报数（`omitted`）不下发。
 pub const SERIES_MAX_POINTS: usize = MATCH_ACTIVE_RECORDS_MAX;
 
 /// 这条记录的段位能不能进段位折线：
@@ -266,11 +266,11 @@ struct RankPoint<'a> {
     ts: i64,
     score: i64,
     rank: &'a RankMedal,
-    /// `formatType`，缺赛制记空串（TS `m.formatType ?? ''`）
+    /// `formatType`，缺赛制记空串。
     format: &'a str,
 }
 
-/// 段位折线（TS `renderRankSparkline` 的取点、选赛制与标注；像素几何留在渲染层）。
+/// 段位折线的取点、选赛制与标注；像素几何留在渲染层。
 ///
 /// 1. 合格记录按时间升序（稳定），打不出分（[`match_rank_score`] 为 `None`）的丢掉；
 /// 2. 按赛制分组；先取最近一局所在赛制，它不足 2 点时改取「自己最近一局」最晚、且 ≥ 2 点的赛制
@@ -335,7 +335,7 @@ fn match_rank_series(records: &[&MatchRecord]) -> MatchRankSeriesVM {
     }
 }
 
-/// 一条 MMR 曲线（TS `bgRatingSeries` 的一半 + `ratingSeriesStats`）：按时间升序（稳定），只留最近
+/// 一条 MMR 曲线：按时间升序（稳定），只留最近
 /// [`SERIES_MAX_POINTS`] 个点，统计按下发的点算。
 fn rating_curve(mut all: Vec<MatchRatingPointVM>) -> MatchRatingCurveVM {
     all.sort_by_key(|p| p.ts);
@@ -466,7 +466,7 @@ fn with_selected(base: &[String], keep: Option<&str>) -> Vec<String> {
     out
 }
 
-/// 筛选下拉的选项（TS `refreshMatchFilters` 的五个 facet 下拉）：摘要的 `facets` 全集并上本次查询的选中值。
+/// 筛选下拉的选项：摘要的 `facets` 全集并上本次查询的选中值。
 fn match_filter_options(
     facets: &MatchSummaryFacets,
     filter: Option<&MatchFilter>,
@@ -547,7 +547,7 @@ fn bg_only_metrics(
     })
 }
 
-/// `get-match-summary` 回包上的展示投影（WASM 批 1 / 批 2）：分享图数字、段位折线、MMR 曲线、月度趋势、
+/// `get-match-summary` 回包上的展示投影：分享图数字、段位折线、MMR 曲线、月度趋势、
 /// 筛选下拉选项、只有战棋局时的战棋四格。摘要本体（存储层缓存、`fixtures/golden/matches`）不带这些，
 /// 由 [`super::MatchStore::summary_reply`] 从同一份摘要与同一遍筛选出的记录派生后附上。
 ///
@@ -568,7 +568,7 @@ pub fn attach_summary_views(
     summary.bg_rating_series = Some(match_bg_rating_series(filtered));
     summary.month_trend = Some(match_month_trend(&summary.months));
     summary.filter_options = Some(match_filter_options(&summary.facets, filter));
-    // r10 补缺（`super::panels`）：四宫格行、战棋统计卡
+    // 卡片级投影（`super::panels`）：四宫格行、战棋统计卡。
     summary.bar_rows = Some(super::panels::match_bar_rows(summary));
     summary.bg_stats = Some(super::panels::match_bg_stats(summary));
     // 留牌统计的百分比（计数随摘要本体，百分比只在回包上补）
@@ -652,7 +652,7 @@ mod tests {
         assert_eq!((h.avg, h.rate, h.n, h.duo), (2.25, 75, 4, true));
         assert_eq!(h.avg_tone, PlaceTone::Good);
         assert!(bg_place_headline(Some(&none), None).is_none());
-        // 指标卡④ 的形状通道随名次指标下发（TS `placeShape`：4.2 中、5.25 差）
+        // 指标卡④ 的形状通道随名次指标下发：4.2 中、5.25 差。
         let mid = bg(5, 5, 21, 2, None);
         assert_eq!(
             bg_place_headline(Some(&mid), None).map(|h| h.avg_tone),
@@ -696,7 +696,7 @@ mod tests {
         );
     }
 
-    /// `rendererShare.test.ts` 第一例的摘要（1 胜 1 负、法师一桶、一个月、战棋 0 局）：胜率 50、
+    /// 分享图摘要：1 胜 1 负、法师一桶、一个月、战棋 0 局，胜率 50、
     /// 分职业与月度各一行、不是只有战棋局、下半幅为空。
     #[test]
     fn share_card_matches_ts_share_fixture() {
@@ -902,7 +902,7 @@ mod tests {
         })
     }
 
-    /// `rendererCharts.test.ts`「段位折线：…（UI-13）」/「图表有文字替代…（UI-17）」的 `rankedRecs()`：
+    /// 段位折线的取点与文字替代，使用 rankedRecs 样本：
     /// 三局缺赛制的天梯，末点是传说 1234——3 个点、分数单调、末点标注传说名次。
     #[test]
     fn rank_series_matches_ts_ranked_recs() {
@@ -943,7 +943,7 @@ mod tests {
         assert_eq!(match_rank_series(&reversed), series);
     }
 
-    /// `rendererCharts.test.ts`「IR2-I-02」：休闲 / 幻变 / 竞技场局带的天梯徽章不进点集，也不算「其他赛制」。
+    /// 休闲 / 幻变 / 竞技场局带的天梯徽章不进点集，也不算「其他赛制」。
     #[test]
     fn rank_series_only_takes_ranked_standard_and_wild() {
         let std = Some("FT_STANDARD");
@@ -966,7 +966,7 @@ mod tests {
         assert_eq!(series.other_formats, 0, "非天梯局不算「其他赛制」");
     }
 
-    /// `rendererR5Units.test.ts`「IR-E-10」：只画最近一局所在赛制，其余局数进说明行。
+    /// 只画最近一局所在赛制，其余局数进说明行。
     #[test]
     fn rank_series_draws_only_the_latest_format() {
         let std = Some("FT_STANDARD");
@@ -998,7 +998,7 @@ mod tests {
         );
     }
 
-    /// `rendererR5Units.test.ts`「IR-E-10-r1」：最近一局所在赛制不足 2 点时改画「自己最近一局」最晚、
+    /// 最近一局所在赛制不足 2 点时改画「自己最近一局」最晚、
     /// 点数够的那个赛制；都不够时维持最近一局那个（点数 < 2，渲染层不画）。
     #[test]
     fn rank_series_falls_back_to_the_latest_format_with_two_points() {
@@ -1063,7 +1063,7 @@ mod tests {
         assert_eq!(series.format, "FT_WILD");
     }
 
-    /// IR2-C-01 验收 ④：两局 StarLevel 26 / 46 → 折线上升、末点「钻石 5」；没有段位的记录（含读盘时丢掉了
+    /// 两局 StarLevel 26 / 46 → 折线上升、末点「钻石 5」；没有段位的记录（含读盘时丢掉了
     /// 段位的旧记录）不进折线。
     #[test]
     fn rank_series_uses_star_level_and_skips_records_without_rank() {
@@ -1106,7 +1106,7 @@ mod tests {
         }
     }
 
-    /// `rendererBgInsights.test.ts`「bgRatingSeries：…」：单人 / Duo 分两条、按时间排序，没读到分与非战棋局跳过；
+    /// 单人 / Duo 分两条评分曲线，按时间排序，没读到分与非战棋局跳过；
     /// 首末差与最低最高（`ratingSeriesStats`）。
     #[test]
     fn bg_rating_series_matches_ts() {
@@ -1155,7 +1155,7 @@ mod tests {
             .collect()
     }
 
-    /// `rendererCharts.test.ts`「趋势图纵轴…（UI-12）」与「图表有文字替代…（UI-17）」：7 / 4 / 0 三个刻度，
+    /// 趋势图纵轴刻度与文字替代：7 / 4 / 0 三个刻度，
     /// 中值按 4/7 的真实比例定位；每月胜率 67% / 57%。
     #[test]
     fn month_trend_matches_ts_ticks_and_bars() {
@@ -1182,7 +1182,7 @@ mod tests {
         assert!(match_month_trend(&IndexMap::new()).bars.is_empty());
     }
 
-    /// `rendererCharts.test.ts`「trendTicks：max=1 时中值与顶重合，省掉；max=2 中值 1 正中」；柱高下限 6%；跨年首月。
+    /// 趋势刻度：max=1 时中值与顶重合，省掉；max=2 中值 1 正中；柱高下限 6%；跨年首月。
     #[test]
     fn trend_ticks_and_bar_floor_and_year_mark() {
         let pairs = |max: i64| -> Vec<(f64, i64)> {
@@ -1219,7 +1219,7 @@ mod tests {
         }
     }
 
-    /// `rendererShared.test.ts`「facetOptions：…当前值永远保留」：选中值不在全集里时补进去再排序，否则原样。
+    /// 筛选下拉始终保留当前值：选中值不在全集里时补进去再排序，否则原样。
     #[test]
     fn filter_options_keep_the_selected_values() {
         let base = facets();
@@ -1274,7 +1274,7 @@ mod tests {
         }
     }
 
-    /// `rendererDuoBuckets.test.ts`「IR2-E-23（用户裁决）：只打 Duo 时…」与 `rendererBgSplit.test.ts`「IR-H2-04：只有战棋局…」：
+    /// 只有战棋局时的指标选择：
     /// 单人桶有局看单人（前四率）、否则看 Duo（前二率）；最佳名次 = 名次墙第一个非零档。
     #[test]
     fn bg_only_metrics_match_ts() {
@@ -1379,14 +1379,12 @@ mod tests {
 /// 战绩行在「卡组战绩 / 重逢战绩」与留牌原因胶囊的本机提示上只用到这几列。
 #[derive(Debug, Clone)]
 pub struct MatchLite {
-    /// 落库时的卡组码；`matchesShareDeckList` 按牌表比，不是按码逐字比
+    /// 落库时的卡组码；同牌表判断先比较码，再比较指纹。
     pub deck_code: Option<String>,
-    /// `deck_code` 的牌表指纹，**在这里算一次**。
+    /// `deck_code` 的牌表指纹，由 `MatchService::publish` 构建轻量记录时填入。
     ///
-    /// 直接在每帧里调 `matches_share_deck_list` 的话，活动集每一行都要 base64 解码 +
-    /// 序列化两遍（`deck_list_fingerprint` 对两侧各跑一次），2000 条实测 ~22 ms/帧（release），
-    /// 而这段跑在 `Ctx` 互斥锁内。TS 侧 `withDeckRecord` 按 `(卡组码, matchesRevision)`
-    /// 记忆化，整个扫描只在换卡组或新落库时跑一次——这里用同样的口径：指纹随版本号算一次，
+    /// 同一卡组码沿用上一份快照的指纹，只为新卡组码解码并求指纹。
+    /// 战绩修订未变时复用已有轻量记录，避免在每帧重新解码活动集的卡组码；
     /// 帧里只剩字符串比较。
     pub deck_fingerprint: Option<String>,
     pub opp_name: Option<String>,
@@ -1394,7 +1392,7 @@ pub struct MatchLite {
     /// 对局类型：战棋 / 佣兵的旧记录可能带着上一局构筑的卡组码，
     /// 卡组战绩读时按它排除；战棋「前四记 WON」也不进重逢战绩。
     pub game_type: Option<String>,
-    /// 这局计入战绩页留牌统计（`insights::counts_for_mulligan_stats`，第十四轮 D26）
+    /// 这局计入战绩页留牌统计（`insights::counts_for_mulligan_stats`）。
     pub mulligan_stats: bool,
 }
 
