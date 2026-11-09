@@ -1,11 +1,10 @@
-//! 全局致命兜底（TS `renderer/src/shared/fatal.ts` 的 `bindFatalHandlers` / `showFatalBanner`，
-//! 验收登记 NEW-hmui-b1-03，批 3 前置）：
+//! 全局致命兜底：窗口异常、未处理拒绝、入口初始化失败与 Rust panic。
+//!
 //!
 //! - `window` 的 `error` / `unhandledrejection` → 顶部致命横幅「Unexpected error: …」，同时经 `renderer-log`
 //!   落主进程日志（release 包没有 stderr，渲染层异常只在 devtools 里可见）；
 //! - panic：在 `console_error_panic_hook`（控制台打栈）之后再挂一层 hook，把 panic 文本交给同一条横幅；
-//! - 入口初始化失败（壳的 `start_frames` 回调）→ [`show_fatal`]`(FatalKind::Init, …)`，与 TS
-//!   `main().catch(showFatalBanner)` 同口径。
+//! - 入口初始化失败由壳的 start_frames 回调调用 show_fatal(FatalKind::Init, …)。
 //!
 //! **panic 路径的约束**：hm-ui 两档 profile 都是 `panic = "abort"`，hook 返回后 wasm 立刻 trap，实例此后
 //! 不能再可靠运行（借用标记、响应式图都停在半途）。所以 hook 里只做**同步**的 DOM 写入和一次**同步发出**
@@ -13,32 +12,32 @@
 //! `renderer-log` 的 Promise 交给 JS 内建 `Boolean` 收尾（[`crate::bridge::invoke_detached`]），落定时不回 wasm；
 //! 「关闭」按钮的点击处理是 `classList.toggle.bind(classList, "hidden", true)`——纯 JS 绑定函数，trap 之后也能关。
 //! panic 之后再来的 `error`（trap 本身会以 `RuntimeError: unreachable` 冒到 window）不再改写横幅。
-//! trap 后整窗停止响应（帧不再更新、按钮全失效；TS 的异常只中断一个回调），所以 panic 横幅在文案后追加一句
+//! trap 后 wasm 无法可靠继续处理帧与交互，所以 panic 横幅在文案后追加
 //! 「界面已停止响应」，并在「关闭」前加一颗「重新载入」，点击处理是 `location.reload.bind(location)`（同样是纯 JS
 //! 绑定函数）。普通（非 panic）错误的横幅不变。
 //!
-//! 横幅 DOM / 类名同 TS：页面已有 `#fatal-banner`（主窗壳 / 状态页 PoC 照 `index.html` 渲染的静态节点）就复用，
-//! 没有就照 TS `ensureBanner` 造一个（`banner err fatal fatal-banner hidden`、`role="alert"`、图标 + `.txt` 文案 +
-//! `.btn.ghost` 关闭钮，最小内联样式经 CSSOM 写——CSP 安全）。文案：字典就绪时用 `fatal.init` / `fatal.unhandled` /
-//! `fatal.dismiss`，否则英文回退同 TS；字典由壳在换字典时经 [`remember_dict`] 抄一份进来。
+//! 页面已有 #fatal-banner 时复用，没有时创建静态横幅：
+//! banner err fatal fatal-banner hidden 类、role="alert"、图标、.txt 文案与
+//! .btn.ghost 关闭按钮；最小兜底样式通过 CSSOM 设置。字典就绪时使用 fatal.init / fatal.unhandled /
+//! fatal.dismiss，否则使用英文回退；壳在字典变化时调用 remember_dict 保存快照。
 //!
-//! **悬浮层分支**（r14 对等审计 a #7 / #8）：悬浮层壳开头调 [`set_overlay_host`] 后，三类错误都改走 TS 悬浮层
-//! `overlay.ts` `showFatalBanner` 的口径——左上角一行 `#overlay-fatal`（`role="alert"`，文案 `head: msg`，不造按钮；
+//! **悬浮层分支**：壳调用 set_overlay_host 后，错误改走左上角致命提示行
+//! #overlay-fatal（role="alert"，文案为 head: msg，不创建按钮）。
 //! 样式在 `overlay.css`：`pointer-events: none`，不挡游戏点击），运行期错误（`Unhandled`）8 s 后自动收起，启动失败与
 //! panic 常驻；不复用主窗的通栏 `#fatal-banner`（44 px 整宽、不在命中白名单里、锁定时点不到「关闭」）。全屏穿透层
 //! panic 时先发一条空矩形的 `overlay-set-ignore`（宿主对空矩形恒穿透），再画提示：trap 之后命中矩形不再上报，
 //! 宿主若沿用最后一次的矩形，面板区域会一直吞掉游戏点击。独立面板窗不走穿透，不发。trap 之后观察器 / rAF / 事件回调
 //! 仍会重入 wasm，命中矩形的采样与上报都先看 [`panicked`] 早退，免得报出非空矩形盖掉这条。
 //!
-//! **悬浮层 panic 的恢复**（外部审阅 W1）：悬浮层上没有可点的「重新载入」，r15 切换后也没有 TS 回退，panic 一次整层就
-//! 冻到重启。所以悬浮层 panic 时 hook 里（trap 之前）先把 `<body>` 下除 `#overlay-fatal` 外的节点全部藏起
+//! **悬浮层 panic 的恢复**：悬浮层没有可点击的重载按钮，因此 hook 在 trap 前
+//! 先隐藏 body 下除 #overlay-fatal 外的节点，
 //! （[`conceal_overlay`]：过期的牌表 / 计数不能继续挂在游戏画面上），再按退避排一次 `location.reload`
 //! （[`schedule_overlay_reload`]）：重载函数是 `location.reload.bind(location)` 交给 `setTimeout`——纯 JS 绑定函数，
 //! trap 之后由浏览器自己执行、不回 wasm；CSP 没有 `unsafe-eval`，不用 `eval` / `new Function` / 字符串 setTimeout。
 //! 退避记账在 sessionStorage（同窗口重载后还在；不可用时退到 `window.name`，按首次起算）：5 分钟内第 1 / 2 / 3 次分别等 1 s / 5 s / 30 s，再多就不重载，
 //! 致命行第二行改写「已停止自动恢复，请重启 HearthMate」（[`plan_overlay_reload`] / [`overlay_recovery_text`]）。
 //!
-//! **主窗 panic 的自动恢复**（外部审阅 UI14）：主窗复用同一套退避（[`auto_reload_main`]），账记在另一个键
+//! **主窗 panic 自动恢复**：复用同一套退避（auto_reload_main），记账使用独立键
 //! [`MAIN_RELOAD_KEY`]，两窗不互相计数。横幅文案后接一句倒计时，「重新载入」之后加「取消自动重载」（撤计时、删倒计时句、
 //! 删自己，都是纯 JS 绑定函数）。页面上还有看得见的未保存输入（[`MAIN_EDITING_SELECTOR`]）时至少等 15 s，倒计时句提醒先
 //! 抄走或取消。退避用尽后不再排，横幅停在原样，手动「重新载入」照旧。
@@ -52,12 +51,12 @@ use wasm_bindgen::JsCast;
 
 use crate::i18n::I18n;
 
-/// 单条上报的长度上限（同 TS `RENDERER_LOG_MAX_CHARS`；主进程另有截断）。
+/// 单条渲染层上报的长度上限；主进程另做截断。
 pub const RENDERER_LOG_MAX_CHARS: usize = 4000;
-/// 错误原文展示的长度上限（同 TS `errorText(err)` 的缺省 `max = 200`；横幅与状态页的失败 toast 共用）。
+/// 横幅与状态页失败 toast 共用的错误文本展示长度上限。
 pub(crate) const DETAIL_MAX_CHARS: usize = 200;
 const SVG_NS: &str = "http://www.w3.org/2000/svg";
-/// 动态造的横幅在没有对应 CSS 的窗口里也要可见：最小内联样式（与 TS `ensureBanner` 逐字相同）。
+/// 动态横幅的最小 CSSOM 兜底样式，使缺少页面对应 CSS 时仍可见。
 const FALLBACK_CSS: &str =
     "position:fixed;top:0;left:0;right:0;z-index:var(--z-fatal,1100);display:flex;\
 align-items:center;gap:12px;min-height:44px;padding:0 16px;\
@@ -68,16 +67,16 @@ font:13px/1.4 var(--hm-font,sans-serif)";
 /// 致命错误的来源。
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum FatalKind {
-    /// 入口初始化失败（TS `'init'`）
+    /// 入口初始化失败。
     Init,
-    /// 未处理的 Promise 拒绝 / 未捕获异常（TS `'unhandled'`）
+    /// 未处理的 Promise 拒绝或未捕获异常。
     Unhandled,
     /// Rust panic（横幅文案同 `Unhandled`；日志里单独标出）
     Panic,
 }
 
 impl FatalKind {
-    /// 日志里的种类名（TS `reportRendererError(`[renderer] ${kind}`, …)`）。
+    /// 写入日志正文的错误种类名。
     pub fn label(self) -> &'static str {
         match self {
             Self::Init => "init",
@@ -87,29 +86,29 @@ impl FatalKind {
     }
 }
 
-/// 悬浮层致命行的 id（TS `overlay.ts` `showFatalBanner`；样式 `overlay.css` `#overlay-fatal`）。
+/// 悬浮层致命行 id，对应 overlay.css 中的 #overlay-fatal。
 const OVERLAY_FATAL_ID: &str = "overlay-fatal";
-/// 运行期错误提示的自动收起（TS `setTimeout(…, 8000)`：「不长期挡住游戏画面」）。
+/// 运行期错误提示在 8 秒后收起，避免持续遮挡游戏画面。
 const OVERLAY_HIDE_MS: i32 = 8000;
 
-/// panic 后自动重载的退避（W1）：本窗口统计窗内第 1 / 2 / 3 次分别等 1 s / 5 s / 30 s，再有就不重载。
+/// 自动重载退避：统计窗内前三次分别等待 1、5、30 秒，之后停止自动重载。
 const OVERLAY_RELOAD_BACKOFF_MS: [u32; 3] = [1_000, 5_000, 30_000];
-/// 自动重载的统计窗（W1）：只数最近 5 分钟内的。账里是整数毫秒（不链 Rust 浮点格式化 / 解析，体积规约 W-7）。
+/// 自动重载统计窗为 5 分钟；账中使用整数毫秒，避免浮点格式化与解析。
 const OVERLAY_RELOAD_WINDOW_MS: u64 = 300_000;
-/// sessionStorage 不可用时的退路（W1）：账改记在 `window.name`（同一窗口重载后也在），前缀是记账键
+/// sessionStorage 不可用时将账记在 window.name，前缀为
 /// [`OVERLAY_RELOAD_KEY`]（契约常量；sessionStorage 跟着窗口走，同窗口 `location.reload` 之后还在，重启应用 / 宿主
 /// 重建窗口后清零）加 `=`；不带这个前缀的 name 不是我们的，当空账。
 const OVERLAY_RELOAD_NAME_PREFIX: &str = "hmOverlayPanicReloads=";
-/// panic 时要藏的节点（W1）：`<body>` 下除致命行以外的全部子节点（面板、校准区、主播遮罩、大图、tooltip）。
+/// panic 时隐藏 body 下除致命行外的子节点，包括面板、校准、遮罩、大图和 tooltip。
 const OVERLAY_CONCEAL_SELECTOR: &str = "body > :not(#overlay-fatal)";
 
-/// 主窗 panic 后自动重载的记账（UI14）：退避与统计窗同悬浮层，键分开——两窗各数各的，不互相占档。
+/// 主窗自动重载使用独立记账键，与悬浮层不共享次数。
 const MAIN_RELOAD_KEY: &str = "hmMainPanicReloads";
-/// 主窗记账的 `window.name` 退路前缀（UI14，同 [`OVERLAY_RELOAD_NAME_PREFIX`]）。
+/// 主窗在 window.name 中的记账前缀，规则同 OVERLAY_RELOAD_NAME_PREFIX。
 const MAIN_RELOAD_NAME_PREFIX: &str = "hmMainPanicReloads=";
-/// 主窗「编辑中」时自动重载至少等这么久（UI14）：留出点「取消自动重载」、把没存的输入抄走的时间。
+/// 主窗存在未保存输入时的最短自动重载等待时间，留出取消或抄录的机会。
 const MAIN_EDIT_GRACE_MS: u32 = 15_000;
-/// 主窗「编辑中」（UI14）：页面上还看得见、一重载就丢的输入。trap 之后读不了信号，只看 DOM（同步 `querySelector`，
+/// 判断主窗是否有可见且重载后会丢失的输入：panic 路径不读取信号，只同步查询 DOM
 /// 不派发事件）：卡组 / 对手卡组导入框、卡组库新增表单里打了字（`:placeholder-shown` 不成立）；卡组库行内编辑展开着；
 /// 组卡器草稿非空；有打开着的对话框；焦点停在可输入的框里。设置页逐项即存，只按焦点算。
 const MAIN_EDITING_SELECTOR: &str = "#deck-import:not(:placeholder-shown),\
@@ -118,7 +117,7 @@ const MAIN_EDITING_SELECTOR: &str = "#deck-import:not(:placeholder-shown),\
 input:focus:not([type=checkbox]):not([type=radio]):not([type=range])";
 
 /// 悬浮层模式（[`set_overlay_host`]）。悬浮层专属代码走函数指针、只经 [`set_overlay_host`] 装进来：主窗包不调它，
-/// 这几段（含 W1 的藏内容与自动重载）不在主窗包的调用图里，链接期剥掉（同 `card_zoom` 的 `OPS` 做法）。
+/// 专属的隐藏内容与自动重载函数仅从这份登记表进入调用图，主窗未登记时可由链接器剥除。
 #[derive(Clone, Copy)]
 struct OverlayFatal {
     /// 全屏穿透层（非独立面板窗）：panic 时要先放开宿主的命中矩形
@@ -127,7 +126,7 @@ struct OverlayFatal {
     paint: fn(&I18n, FatalKind, &str),
     /// 放开命中矩形（[`release_click_through`]）
     release: fn(),
-    /// panic 时藏起悬浮层内容（[`conceal_overlay`]，W1）
+    /// panic 时隐藏悬浮层内容（conceal_overlay）。
     conceal: fn(),
 }
 
@@ -158,8 +157,8 @@ pub(crate) fn mark_panicked() {
 
 /* ───────────────────────── 纯函数（原生单测） ───────────────────────── */
 
-/// 错误原文的展示形（TS `errorText` 的后半段）：空白折成一个空格、去首尾；空串写 `Unknown error`；
-/// 超过 `max` 个字符截成 `max − 1` 个 + `…`（TS 按 UTF-16 码元计，这里按字符计）。
+/// 错误展示文本：折叠连续空白并去首尾，空串用 Unknown error。
+/// 超长时保留 max−1 个 Unicode 标量值并加省略号；计数按 Rust chars，不按 UTF-16 码元。
 pub fn error_text(raw: &str, max: usize) -> String {
     let text = raw.split_whitespace().collect::<Vec<_>>().join(" ");
     if text.is_empty() {
@@ -173,7 +172,7 @@ pub fn error_text(raw: &str, max: usize) -> String {
     cut
 }
 
-/// 横幅文案（TS `showFatalBanner` 的两档 `fmtOr`）：字典有键用译文，没有就用英文回退。
+/// 横幅文案按错误种类取词，字典缺键时使用英文回退。
 pub fn banner_text(dict: &I18n, kind: FatalKind, detail: &str) -> String {
     let vars = [("err", detail)];
     match kind {
@@ -188,8 +187,8 @@ pub fn banner_text(dict: &I18n, kind: FatalKind, detail: &str) -> String {
     }
 }
 
-/// 悬浮层致命行文案（TS `overlay.ts` `showFatalBanner`：`${head}: ${msg}`，`head` 走 `tOr` 两档）。panic 用运行期那档
-/// （TS 没有 panic）；不追加主窗那句「请重新载入」——悬浮层上没有可点的按钮。
+/// 悬浮层提示为 head: msg，panic 使用运行期错误标题。
+/// 不追加主窗的重新载入指引，因为悬浮层提示不提供可点击按钮。
 fn overlay_fatal_text(dict: &I18n, kind: FatalKind, detail: &str) -> String {
     let head = match kind {
         FatalKind::Init => dict.text_or("overlay.fatalBoot", "HearthMate overlay failed to start"),
@@ -200,7 +199,7 @@ fn overlay_fatal_text(dict: &I18n, kind: FatalKind, detail: &str) -> String {
     format!("{head}: {detail}")
 }
 
-/// 悬浮层致命行要不要到点收起（TS：启动失败常驻、运行期偶发错误几秒后收起）。panic 之后界面已冻住，常驻。
+/// 仅运行期错误自动收起；初始化失败和 panic 保持显示。
 fn overlay_auto_hide(kind: FatalKind) -> bool {
     kind == FatalKind::Unhandled
 }
@@ -222,7 +221,7 @@ fn panic_texts(dict: &I18n) -> (String, String) {
     )
 }
 
-/// 账里的一个时刻（W1）：只认纯十进制数字（手写，不链 Rust 的数字解析）；空串、负号、小数点、溢出都不认。
+/// 记账时刻先 trim，再解析纯十进制数字；空串、符号、小数点、非数字或溢出均拒绝。
 fn ledger_ms(s: &str) -> Option<u64> {
     let s = s.trim();
     if s.is_empty() {
@@ -237,7 +236,7 @@ fn ledger_ms(s: &str) -> Option<u64> {
     })
 }
 
-/// 本窗口记账里还在统计窗内的重载时刻（W1）：解不出的数丢掉；离现在超过统计窗的丢掉——两个方向都算，时钟回拨后
+/// 保留与当前时刻相差小于统计窗的重载记录；坏数及两个方向越界的时刻都丢弃，
 /// 「未来」很远的旧账也丢，免得一次回拨把自动重载封死。重复的时刻只算一次：两份账（sessionStorage / `window.name`）
 /// 合起来读时同一次重载可能两边都有，而两次重载之间至少隔 1 s，不会撞在同一毫秒。
 fn recent_reloads(ledger: &str, now_ms: u64) -> Vec<u64> {
@@ -250,7 +249,7 @@ fn recent_reloads(ledger: &str, now_ms: u64) -> Vec<u64> {
     recent
 }
 
-/// 这次 panic 要不要自动重载（W1，纯函数）：统计窗内已重载 n 次，n 还在档内就按第 n 档等待，并把这次记进账；
+/// 按统计窗内已有次数选择退避档，并将当前时刻追加到账；
 /// 满档返回 `None`（不再重载，致命行常驻）。返回 (等待毫秒, 写回的新账)。整数格式化与包内其他整数共用一份实现。
 fn plan_overlay_reload(ledger: &str, now_ms: u64) -> Option<(u32, String)> {
     let mut recent = recent_reloads(ledger, now_ms);
@@ -264,7 +263,7 @@ fn plan_overlay_reload(ledger: &str, now_ms: u64) -> Option<(u32, String)> {
     Some((delay, next))
 }
 
-/// 主窗这次 panic 的重载计划（UI14，纯函数）：退避与记账同 [`plan_overlay_reload`]；「编辑中」时至少等
+/// 主窗复用 plan_overlay_reload 的记账与退避；存在未保存输入时至少等待
 /// [`MAIN_EDIT_GRACE_MS`]。满档照样不重载（编辑中也不放宽次数）。
 fn plan_main_reload(ledger: &str, now_ms: u64, editing: bool) -> Option<(u32, String)> {
     let (delay, next) = plan_overlay_reload(ledger, now_ms)?;
@@ -272,11 +271,11 @@ fn plan_main_reload(ledger: &str, now_ms: u64, editing: bool) -> Option<(u32, St
     Some((delay.max(floor), next))
 }
 
-/// 这次 panic 用的账（W1，纯函数）：sessionStorage 里的（`stored`；不可用 / `getItem` 抛异常是 `None`，没记过账是
-/// 空串）与 `window.name` 里带 [`OVERLAY_RELOAD_NAME_PREFIX`] 的拼在一起（重复的由 [`recent_reloads`] 去掉）。
+/// 合并 sessionStorage 与当前窗口 name 中带指定前缀的记账；存储不可用或读取失败视为缺省，
+/// 未记账时为空串，重复时刻由 recent_reloads 去重。
 /// 写账时 sessionStorage 写不进去才退到 `window.name`，所以「读得到、写不进」时次数也照样累计。两边都没有就是空账——
 /// 按首次处理，不因记不了账就把第一次 panic 说成「反复出错」。
-/// `prefix` 是本窗口账在 `window.name` 里的前缀（悬浮层 / 主窗各一个，UI14）。
+/// prefix 区分主窗与悬浮层在 window.name 中的记账。
 fn pick_ledger(stored: Option<String>, name: Option<String>, prefix: &str) -> String {
     let mut ledger = stored.unwrap_or_default();
     if let Some(rest) = name.as_deref().and_then(|n| n.strip_prefix(prefix)) {
@@ -286,10 +285,10 @@ fn pick_ledger(stored: Option<String>, name: Option<String>, prefix: &str) -> St
     ledger
 }
 
-/// 悬浮层 panic 致命行的第二行（W1）：排了重载写「n 秒后自动重新载入」，放弃了写怎么手动恢复。字典里没有这两个键
-/// （panic 早于首个字典、借用冲突退回空字典）时用内置双语，英文在前、中文在后（同 [`panic_texts`]）。托盘的「悬浮层」
-/// 开关只改设置、不重建窗口，冻住的页面不会因它恢复，所以只说重启应用。r15 R11：托盘可关（`trayResident`），
-/// 退出路径不能只靠托盘——没有托盘时关主窗即退出（`main_window_close_should_hide` 看托盘在不在），再兜底任务管理器。
+/// 悬浮层恢复提示：已排重载时显示静态等待秒数，否则显示手动恢复方式。缺少字典时
+/// 使用内置双语，英文在前、中文在后。托盘的悬浮层开关只改设置，
+/// 不重建窗口，不能恢复已 trap 的实例，因此提示重启应用。托盘可以关闭，
+/// 恢复说明同时提供关闭主窗及任务管理器的退出路径。
 fn overlay_recovery_text(dict: &I18n, delay_ms: Option<u32>) -> String {
     match delay_ms {
         Some(ms) => {
@@ -311,7 +310,7 @@ HearthMate：右键托盘图标选「退出」；没有托盘图标时关闭主�
     }
 }
 
-/// 主窗 panic 横幅的倒计时句（UI14）：静态秒数（trap 之后不能逐秒刷新）；「编辑中」时提醒先抄走没存的输入或取消。
+/// 主窗重载提示使用静态秒数；trap 后不逐秒刷新，检测到未保存输入时提醒抄录或取消。
 /// 字典里没有这两个键时用内置双语（同 [`panic_texts`]）。
 fn main_reload_text(dict: &I18n, delay_ms: u32, editing: bool) -> String {
     let sec = (delay_ms / 1000).max(1).to_string();
@@ -453,7 +452,7 @@ struct BannerNodes {
     text: web_sys::Element,
 }
 
-/// 复用页面里的 `#fatal-banner`，没有就照 TS `ensureBanner` 造一个插到 `<body>` 最前。
+/// 复用页面中的 #fatal-banner；没有时创建并插到 body 最前。
 fn ensure_banner(doc: &web_sys::Document, dismiss_label: &str) -> Option<BannerNodes> {
     if let (Some(banner), Some(text)) = (
         doc.get_element_by_id("fatal-banner"),
@@ -480,7 +479,7 @@ fn ensure_banner(doc: &web_sys::Document, dismiss_label: &str) -> Option<BannerN
     button.set_attribute("type", "button").ok()?;
     button.set_id("fatal-banner-dismiss");
     button.set_class_name("btn ghost");
-    // 文案槽结构与 index.html 一致：图标是兄弟 <svg>，文案在内层 <span>（§2.4 按钮结构）
+    // 图标为外层兄弟 svg，文案位于 .txt 内的 span。
     let close = svg_icon(doc, "i-close", "ic")?;
     let label = doc.create_element("span").ok()?;
     label.set_text_content(Some(dismiss_label));
@@ -507,7 +506,7 @@ fn paint_banner(text: &str, dismiss_label: &str, reload_label: Option<&str>) {
         add_reload(&doc, &nodes.banner, label);
     }
     let _shown = nodes.banner.class_list().remove_1("hidden");
-    // .hidden 由各窗口 CSS 定义；动态造的横幅清掉内联 display 兜底（同 TS `style.display = ''`）
+    // 由页面 CSS 控制 hidden；显示动态横幅时清除其内联 display 兜底。
     if let Some(html) = nodes.banner.dyn_ref::<web_sys::HtmlElement>() {
         let _cleared = html.style().set_property("display", "");
     }
@@ -527,8 +526,8 @@ pub fn set_overlay_host(click_through: bool) {
     let _set = OVERLAY.try_with(|o| o.set(Some(mode)));
 }
 
-/// 悬浮层致命行：文案（[`overlay_fatal_text`]）+ 落 DOM，运行期错误 8 s 收起（审计 a #7）。panic 时（只从
-/// [`on_panic`] 来）先按退避排自动重载，第二行写重载倒数或放弃后的手动恢复说明（W1；`#overlay-fatal` 是 `pre-wrap`）。
+/// 悬浮层致命行按 overlay_fatal_text 取文案；运行期错误 8 秒后收起。panic 时
+/// 按退避安排重载，并在 pre-wrap 的第二行显示重载等待或手动恢复说明。
 fn overlay_line(dict: &I18n, kind: FatalKind, detail: &str) {
     let mut text = overlay_fatal_text(dict, kind, detail);
     if kind == FatalKind::Panic {
@@ -538,7 +537,7 @@ fn overlay_line(dict: &I18n, kind: FatalKind, detail: &str) {
     paint_overlay_line(&text, overlay_auto_hide(kind));
 }
 
-/// panic 时藏起悬浮层内容（W1；hook 里、trap 之前、画致命行之前调）：trap 之后帧不再更新，过期的牌表 / 计数 / 奥秘
+/// panic hook 在 trap 前、绘制致命行前隐藏悬浮层内容，避免过期牌表和计数继续覆盖游戏画面。
 /// 候选不能继续盖在游戏画面上。`<body>` 下除 `#overlay-fatal` 外的子节点一律内联 `display: none !important`——内联
 /// `!important` 压得过面板自己的 `display` 规则（`hidden` 属性压不住 `.panel { display: flex }`），整棵子树一起藏。
 /// 同步、只写样式，不派发事件；样式变动触发的命中观察器回调重入 wasm 后先看 [`panicked`] 早退。还没造的
@@ -565,7 +564,7 @@ fn conceal_overlay() {
     }
 }
 
-/// 悬浮层 panic 的自动重载（W1；只从 [`overlay_line`] 调）：账在 [`OVERLAY_RELOAD_KEY`]。返回等待毫秒。
+/// 从 overlay_line 安排悬浮层 panic 自动重载，使用 OVERLAY_RELOAD_KEY，返回等待毫秒。
 fn schedule_overlay_reload() -> Option<u32> {
     schedule_reload(
         OVERLAY_RELOAD_KEY,
@@ -575,7 +574,7 @@ fn schedule_overlay_reload() -> Option<u32> {
     .map(|(delay, _)| delay)
 }
 
-/// 按退避排一次 panic 后的自动重载（W1 悬浮层 / UI14 主窗，账各记各的：`key` / `prefix`）。`plan` 给出
+/// 按指定窗口的 key / prefix 记账并安排一次重载；plan 返回
 /// (等待毫秒, 新账)。返回等待毫秒与计时句柄，`None` = 不再自动重载。
 /// - 记账：sessionStorage 的 `key`，经 `Reflect` 取、`getItem` / `setItem` 读写（异常都收成 `Err`，不 panic）。
 ///   sessionStorage 不可用 / 读写失败时退到 `window.name`（[`pick_ledger`]），按首次起算；两边都写不进去才放弃：
@@ -615,7 +614,7 @@ fn schedule_reload(
     Some((delay, timer))
 }
 
-/// 主窗 panic 后的自动重载（UI14；hook 里、横幅挂出之后、关框之前调——关框前看「编辑中」才不漏对话框里的输入）：
+/// 主窗 panic 在横幅创建后、关闭对话框前调用；先检查编辑状态，避免漏掉对话框内的输入。
 /// 按退避排一次重载（账在 [`MAIN_RELOAD_KEY`]，与悬浮层分开），横幅文案后接一句倒计时（[`main_reload_text`]），
 /// 「关闭」前加「取消自动重载」。取消钮挂三只纯 JS 绑定函数：撤计时（`clearTimeout`）、删倒计时句、删自己——trap
 /// 之后照样能点（绑定函数被事件调用时多收的 event 参数这三个方法都不看）。「编辑中」（[`MAIN_EDITING_SELECTOR`]）至少等
@@ -675,7 +674,7 @@ fn overlay_mode() -> Option<OverlayFatal> {
     OVERLAY.try_with(Cell::get).ok().flatten()
 }
 
-/// 悬浮层致命行（TS `overlay.ts` `showFatalBanner`，同步、只碰 DOM）：`#overlay-fatal` 没有就造一个追加到 `<body>`
+/// 同步写悬浮层致命行：#overlay-fatal 不存在时创建并追加到 body
 /// 末尾（`role="alert"`），写文案、摘 `hidden`；上一条的收起计时作废；`auto_hide` 时 8 s 后加回 `hidden`——回调是
 /// `classList.add.bind(classList, "hidden")` 纯 JS 绑定函数（不回 wasm，panic 路径也安全）。
 fn paint_overlay_line(text: &str, auto_hide: bool) {
@@ -732,7 +731,7 @@ fn release_click_through() {
 }
 
 /// panic 横幅挂出后让它看得见、点得到。只在 panic 时做：trap 之后整窗冻住，只剩横幅上的纯 JS 按钮能点；
-/// TS 的异常不冻界面，横幅同位（`#content` 顶端）、不吸顶、也不关框，hm-ui 普通错误同 TS 不动。
+/// 普通错误只更新原位置的横幅，不执行这里的滚动或关框操作。
 /// - 主窗横幅在 `#content` 滚动区顶端：用户下滚过就看不到「界面已停止响应 / 重新载入」——同步滚回顶部（只写
 ///   `scrollTop`，`scroll` 事件异步派发，不重入 wasm）；
 /// - 模态框（`showModal()`）开着时框外是 inert 的，横幅上的按钮点不到——把打开着的 `<dialog>` 关掉。`close()` 会同步
@@ -787,7 +786,7 @@ fn report(message: &str) {
 }
 
 /// 致命错误的统一出口：控制台、主进程日志、顶部横幅。
-/// `detail` 是给人看的原文（会再按 TS `errorText` 折空白、截 200 字），`log` 是日志正文（可带栈）。
+/// detail 是展示原文，折叠空白并按字符截断；log 是可包含栈信息的日志正文。
 fn raise(kind: FatalKind, detail: &str, log: &str) {
     if kind != FatalKind::Panic {
         if panicked() {
@@ -798,7 +797,7 @@ fn raise(kind: FatalKind, detail: &str, log: &str) {
     report(&log_text(kind, log));
     let dict = dict_snapshot();
     if let Some(mode) = overlay_mode() {
-        // 悬浮层（审计 a #7）：左上一行、穿透、不造按钮；运行期错误 8 s 收起
+        // 悬浮层使用左上穿透提示，不创建按钮；运行期错误 8 秒后收起。
         (mode.paint)(&dict, kind, &error_text(detail, DETAIL_MAX_CHARS));
         return;
     }
@@ -817,7 +816,7 @@ fn raise(kind: FatalKind, detail: &str, log: &str) {
     );
     if kind == FatalKind::Panic {
         if let Some(doc) = web_sys::window().and_then(|w| w.document()) {
-            // UI14：按退避自动重载（横幅上倒计时 + 「取消自动重载」）；在关框之前看「编辑中」
+            // 先检查是否编辑中，再安排退避重载和取消按钮，最后才关闭对话框。
             auto_reload_main(&doc, &dict);
             bring_banner_into_reach(&doc);
         }
@@ -831,7 +830,7 @@ pub fn show_fatal(kind: FatalKind, detail: &str) {
 
 /* ───────────────────────── 事件与 panic hook ───────────────────────── */
 
-/// JS 异常 / 拒绝值 → 原文（TS `errorText` 的前半段：null / undefined 为空，其余同 `bridge::js_error_text`）。
+/// 异常或拒绝值转文本：null / undefined 为空，其余交给 bridge::js_error_text。
 fn js_detail(value: &JsValue) -> String {
     if value.is_null() || value.is_undefined() {
         return String::new();
@@ -839,7 +838,7 @@ fn js_detail(value: &JsValue) -> String {
     crate::bridge::js_error_text(value)
 }
 
-/// 日志正文：原文 + 栈（有则附，同 TS `rendererLogText`）。
+/// 日志正文保留错误文本；对象有字符串 stack 时另起一行追加。
 fn js_log(value: &JsValue, detail: &str) -> String {
     let stack = if value.is_object() {
         Reflect::get(value, &JsValue::from_str("stack"))
@@ -854,7 +853,7 @@ fn js_log(value: &JsValue, detail: &str) -> String {
     }
 }
 
-/// `window` 的 `error`：TS `e.error ?? e.message`。
+/// 窗口 error 优先读取非 null/undefined 的 error，缺少时回退 message。
 fn on_error(ev: web_sys::Event) {
     let ev_js: &JsValue = ev.as_ref();
     let error = Reflect::get(ev_js, &JsValue::from_str("error"))
@@ -867,7 +866,7 @@ fn on_error(ev: web_sys::Event) {
     raise(FatalKind::Unhandled, &detail, &js_log(&value, &detail));
 }
 
-/// `window` 的 `unhandledrejection`：TS `e.reason`。
+/// 窗口 unhandledrejection 使用事件的 reason。
 fn on_rejection(ev: web_sys::Event) {
     let ev_js: &JsValue = ev.as_ref();
     let reason = Reflect::get(ev_js, &JsValue::from_str("reason")).unwrap_or(JsValue::UNDEFINED);
@@ -882,11 +881,11 @@ fn on_panic(info: &std::panic::PanicHookInfo<'_>) {
         return;
     }
     if let Some(mode) = overlay_mode() {
-        // 全屏穿透层（审计 a #8）：trap 后命中矩形不再上报——先报一条空矩形让宿主整窗穿透，再画提示
+        // 全屏穿透层先发送空命中矩形，避免 trap 后最后一份面板矩形继续吞掉游戏点击。
         if mode.click_through {
             (mode.release)();
         }
-        // W1：先藏旧数据（两种悬浮层窗都藏），自动重载随后在画致命行时排（`overlay_line`）
+        // 两类悬浮层窗口都先隐藏旧内容，随后画致命行时安排自动重载。
         (mode.conceal)();
     }
     let detail = panic_message(info.payload());
@@ -976,7 +975,7 @@ mod tests {
         assert_eq!(css, FALLBACK_CSS);
     }
 
-    /// 字典没就绪（getState 失败时常见）：英文回退与 TS `fmtOr` 的回退串逐字相同。
+    /// 字典未就绪时使用固定英文回退文案。
     #[test]
     fn banner_text_falls_back_to_ts_english() {
         let empty = I18n::default();
@@ -1030,7 +1029,7 @@ mod tests {
         );
     }
 
-    /// TS `errorText`：空白折叠、去首尾、空串兜底、200 字截断加省略号。
+    /// 错误文本折叠空白、去首尾，空串兜底，超长截断并加省略号。
     #[test]
     fn error_text_matches_ts_error_text() {
         assert_eq!(error_text("  a \n\t b  ", 200), "a b");
@@ -1067,7 +1066,7 @@ mod tests {
         &SRC[start..start + len]
     }
 
-    /// 审计 a #7：悬浮层致命行文案同 TS `overlay.ts` `showFatalBanner`（`${head}: ${msg}`，head 走 `tOr` 两档），
+    /// 悬浮层错误文案为 head: msg，初始化与运行期使用不同标题；
     /// 英文回退与 `locales/en-US.json` 同文；panic 用运行期那档、不追加「请重新载入」。
     #[test]
     fn overlay_fatal_text_matches_ts() {
@@ -1107,7 +1106,7 @@ mod tests {
         );
     }
 
-    /// 审计 a #7：启动失败与 panic 常驻，运行期错误 8 s 收起（TS `kind !== 'boot'` 才挂计时）；到点后的句柄不再清。
+    /// 初始化失败与 panic 保持显示，只有运行期错误自动收起；已到点句柄不再清除。
     #[test]
     fn overlay_line_auto_hides_only_runtime_errors() {
         assert!(overlay_auto_hide(FatalKind::Unhandled));
@@ -1121,7 +1120,7 @@ mod tests {
 
     /// A10 白名单：K（wasm 中止后安全）——悬浮层致命行的收起回调须是交给 `timeout_js` 的纯 JS 绑定函数（计时可能在 trap
     /// 之后到点，不能回 wasm），原生测不到。
-    /// 审计 a #7 的 DOM 骨架一半（悬浮层不画通栏横幅、`#overlay-fatal[role=alert]` 挂在 body 下、不造按钮、8 s 后收起）
+    /// DOM 骨架（悬浮层不用通栏横幅、致命行挂 body 下、不创建按钮、8 秒后收起）
     /// 由 hm-browser cascade-smoke `A10-W-02` 在真页面里断言，这里只留收起回调不经 wasm 的那一半。
     #[test]
     fn overlay_mode_paints_ts_overlay_line() {
@@ -1137,7 +1136,7 @@ mod tests {
 
     /// A10 白名单：K（wasm 中止后安全）——panic hook 里先置位、再同步发空矩形放开穿透、再画提示，trap 之后命中上报早退、
     /// 不回 wasm；通道 / 载荷与 `report_ignore` 同形。panic = abort 的 hook 原生测不到。
-    /// 审计 a #8（源码锁）：panic hook 在全屏穿透层先发空矩形的 `overlay-set-ignore`、再画提示；通道与载荷形状同
+    /// 检查先发送 overlay-set-ignore 空矩形再绘制提示，通道及载荷形状与
     /// `overlay/host.rs` 的 `report_ignore`（`{ payload: { ignore, rects } }`）。
     #[test]
     fn panic_releases_click_through_before_painting() {
@@ -1182,7 +1181,7 @@ mod tests {
     /// `setTimeout` + 纯 JS 绑定函数；悬浮层分支先 return。
     /// panic 横幅挂出之后（只在 panic 时）`#content` 滚回顶部、打开着的 `<dialog>` 经 `setTimeout` + 纯 JS 绑定
     /// 函数关掉——hook 里不同步 `close()`（会同步派发焦点事件重入 wasm）。DOM 行为原生单测里跑不到，锁接线（真机核对
-    /// 见报告）：用户下滚后 panic 能看到「重新载入」，模态框开着时 panic 也点得到。
+    /// 对应的行为目标是下滚或存在模态框时，panic 后仍能操作恢复按钮。
     #[test]
     fn panic_banner_is_brought_into_view_and_out_of_inert() {
         let raise = fn_body("raise");
@@ -1195,7 +1194,7 @@ mod tests {
             .rfind("if kind == FatalKind::Panic {")
             .expect("只在 panic 时做（普通错误界面照常可用，同 TS 不动）");
         assert!(paint < gate);
-        // r14 悬浮层分支（审计 a #7）在这之前就 return：悬浮层 panic 不滚 `#content`、不关框
+        // 悬浮层分支在此之前返回，不滚动主窗内容或关闭主窗对话框。
         let overlay = raise.find("(mode.paint)(").expect("悬浮层分支");
         assert!(
             overlay < paint && raise[overlay..paint].contains("return;"),
@@ -1224,7 +1223,7 @@ mod tests {
         );
     }
 
-    /// W1：退避 1 s / 5 s / 30 s，5 分钟内第 4 次放弃（账不变）；每次重载把时刻追加进账；出了统计窗的旧账不算。
+    /// 退避为 1、5、30 秒，5 分钟内第4次停止且账不变；滑出统计窗的记录不再计数。
     #[test]
     fn overlay_reload_backs_off_then_gives_up() {
         assert_eq!(OVERLAY_RELOAD_BACKOFF_MS, [1_000, 5_000, 30_000]);
@@ -1257,7 +1256,7 @@ mod tests {
         );
     }
 
-    /// W1：记账容错——坏数丢掉（含小数、负号、溢出：账只记整数毫秒）；正好 5 分钟前的不算；时钟回拨后「未来」统计窗
+    /// 记账容错：坏数丢弃，边界 5 分钟不计；时钟回拨后统计窗内的未来时刻仍计入，
     /// 内的照算（宁可少重载），很远的丢掉；同一时刻只算一次。
     #[test]
     fn recent_reloads_tolerates_garbage_and_clock_skew() {
@@ -1282,7 +1281,7 @@ mod tests {
         );
     }
 
-    /// W1：sessionStorage 不可用时按首次处理——第一次 panic 排 1 s 重载，不说「反复出错」；
+    /// sessionStorage 不可用时，空账按首次处理；可写 window.name 时将账持久到窗口重载，
     /// 账改记在 `window.name`，之后照样 1 / 5 / 30 s 退避、第 4 次放弃。别人的 name（不带前缀）当空账。
     #[test]
     fn overlay_reload_without_session_storage_starts_at_first_tier() {
@@ -1354,9 +1353,9 @@ mod tests {
         assert!(first.contains("1 秒后") && !first.contains("反复"));
     }
 
-    /// W1：致命行第二行——字典有键用译文（`{sec}` 填秒数），没有用内置双语；两语文案键都在、占位符一致；放弃时只说
+    /// 恢复提示优先使用字典并填入 sec；缺译用内置双语，两份字典的键与占位一致。放弃时只提示
     /// 重启应用（托盘「悬浮层」开关不重建窗口，救不回冻住的页面），退出项的叫法同托盘菜单。
-    /// r15 R11：托盘可关，放弃文案还得给不靠托盘的退出路径（关主窗 / 任务管理器）。
+    /// 无托盘时也提供关闭主窗或任务管理器的退出路径。
     #[test]
     fn overlay_recovery_text_uses_locale_or_bilingual_fallback() {
         let empty = I18n::default();
@@ -1404,9 +1403,9 @@ mod tests {
 
     /// A10 白名单：K（CSP / wasm 中止后安全）——悬浮层 panic 的自动重载是 `location.reload` 原生绑定函数交给 `setTimeout`，
     /// 不经 Rust 闭包；生产代码无 `eval` / `Function::new` / 字符串计时（CSP 无 unsafe-eval）。
-    /// W1（源码锁）：hook 里置位 → 放开命中矩形 → 藏内容 → 画提示；自动重载只在 panic 时排，重载函数是
+    /// 源码锁验证置位、释放命中、隐藏内容、绘制提示的顺序；重载只在 panic 时安排，
     /// `location.reload` 的原生绑定函数交给 `setTimeout`（不经 Rust 闭包；不用 eval / new Function / 字符串计时），
-    /// 记账走 sessionStorage（排重载那段 UI14 起与主窗共用 `schedule_reload`）；主窗「重新载入」钮不变。
+    /// 记账与主窗共用 schedule_reload，主窗手动重新载入按钮仍为原生绑定函数。
     #[test]
     fn overlay_panic_conceals_then_reloads_without_wasm() {
         let hook = fn_body("on_panic");
@@ -1468,11 +1467,11 @@ mod tests {
                 assert!(!line.contains(forbidden), "{forbidden}：{line}");
             }
         }
-        // 主窗「重新载入」钮仍是 `location.reload` 的绑定函数（UI14 的自动重载与悬浮层共用上面那段排重载）
+        // 主窗手动重新载入同样使用 location.reload 的原生绑定函数。
         assert!(fn_body("reload_button").contains(r#"js_bound(&location, "reload", &[])"#));
     }
 
-    /// UI14：主窗的账与悬浮层分开（键、`window.name` 前缀都不同，互不认对方的账）；退避同悬浮层 1 / 5 / 30 s、
+    /// 主窗与悬浮层的记账键及 name 前缀分别独立；退避均为 1、5、30 秒，
     /// 第 4 次放弃；「编辑中」至少等 15 s（30 s 档不变），满档照样放弃、不因编辑中多给次数。
     #[test]
     fn main_reload_backs_off_on_its_own_ledger() {
@@ -1517,7 +1516,7 @@ mod tests {
         }
     }
 
-    /// UI14：主窗倒计时句——字典有键用译文（`{sec}` 填秒数，不足 1 s 记 1），没有用内置双语；「编辑中」那句提醒
+    /// 主窗倒计时优先取字典并填 sec，不足1秒记1；缺译使用双语，编辑态提示保留未保存输入，
     /// 未保存的输入会丢；两语文案键都在、带 `{sec}`；「取消自动重载」两语都有。
     #[test]
     fn main_reload_text_uses_locale_or_bilingual_fallback() {
