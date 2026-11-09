@@ -971,11 +971,7 @@ fn highlight_rules_exist_in_the_snapshot_and_are_not_self_contradictory() {
     let names = snapshot_en_names();
     let set = rules();
     let table = set.highlights();
-    assert!(
-        table.rules().len() == 687,
-        "协同高亮只有 {} 条，扫描面塌了？",
-        table.rules().len()
-    );
+    assert_eq!(table.rules().len(), 688, "协同高亮表的登记数量");
     let mut problems = Vec::new();
     for (id, rule) in table.rules() {
         if !names.contains_key(id) {

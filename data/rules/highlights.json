@@ -5165,6 +5165,26 @@
         ]
       }
     },
+    "RLK_570": {
+      "zones": [
+        "hand",
+        "deck"
+      ],
+      "filter": {
+        "ids": [
+          "PVPDR_Scarlet_T6",
+          "RLK_568",
+          "RLK_569",
+          "RLK_570t1",
+          "RLK_570t2",
+          "RLK_570t3",
+          "RLK_570t4",
+          "RLK_570t5",
+          "RLK_571",
+          "RLK_572"
+        ]
+      }
+    },
     "RLK_592": {
       "zones": [
         "hand",

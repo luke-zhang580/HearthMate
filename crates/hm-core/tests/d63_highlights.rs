@@ -180,6 +180,37 @@ fn broodmother_lights_dragons_in_hand_and_deck() {
     );
 }
 
+#[test]
+fn ghoulish_alchemist_lights_known_concoctions_and_generators_in_hand_and_deck() {
+    let mut concoction = card("RLK_570t1", 8801, "Concoction", 3, "SPELL");
+    concoction.collectible = false;
+    let mut t = custom_tracker(
+        vec![
+            concoction,
+            card("RLK_568", 8802, "Concoctor", 1, "MINION"),
+            card("RLK_569", 8803, "Potion Belt", 2, "SPELL"),
+            card("FAKE_POTION", 8804, "Concoction", 2, "SPELL"),
+            card("RLK_570", 8805, "Ghoulish Alchemist", 2, "MINION"),
+        ],
+        &[],
+        &[],
+    );
+    begin(
+        &mut t,
+        "10:RLK_570t1:1:HAND 11:FAKE_POTION:1:HAND 12:RLK_568:1:PLAY 13:RLK_569:2:HAND",
+    );
+    import_deck(&mut t, &[(8802, 1), (8804, 1)]);
+    let vm = query(&t, "RLK_570", MatchSide::Me).expect("fixed Firestone card IDs match");
+    let targets: Vec<_> = vm
+        .targets
+        .iter()
+        .map(|target| (target.card_id.as_str(), target.zone))
+        .collect();
+    assert_eq!(targets.len(), 2);
+    assert!(targets.contains(&("RLK_570t1", HighlightTargetZone::Hand)));
+    assert!(targets.contains(&("RLK_568", HighlightTargetZone::Deck)));
+}
+
 /// 麦迪文的凯旋 `CATA_308`（`and(side(inputSide), or(inDeck, inHand, inPlay), legendary, not(cardType(HERO)))`）：
 /// 手牌里的传说法术、牌库里的传说随从、我方场上的传说随从都亮；传说英雄牌与非传说不亮；对手场上的传说随从不算我方。
 #[test]

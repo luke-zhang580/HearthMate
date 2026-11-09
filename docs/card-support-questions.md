@@ -987,7 +987,7 @@
 
 ### D63
 
-D28 的 721 张是 Firestone 19.3.2 的协同高亮提取范围，按当次标准／狂野分桶。实际入库的规则覆盖 687 张、734 个分支。提取时有 679 张可直接登记、8 张需要新增过滤键，两组的卡牌 ID 与现行规则表一致。
+D28 的 721 张是 Firestone 19.3.2 的协同高亮提取范围，按当次标准／狂野分桶。D63 冻结版登记了 687 张、734 个分支，包含 679 个可直接登记的卡号和 8 个需要新增过滤键的卡号。
 
 | 提取分桶 | 提取 | 已登记 | 未登记 |
 | --- | ---: | ---: | ---: |
@@ -1033,6 +1033,11 @@ D28 的 721 张是 Firestone 19.3.2 的协同高亮提取范围，按当次标�
 | 狂野 | `TID_098` Myrmidon | `canTargetFriendlyMinion` · Firestone `otherTags`（hsjson 没有，白名单外） |
 | 狂野 | `TOY_386` Giftwrapped Whelp | `not` · `not(...)` 的内容无键可表达（含 `not(side(...))` = 对手侧） |
 | 狂野 | `WW_430` Tae'thelan Bloodwatcher | `notInInitialDeck` · 我方 `notInInitialDeck` 键表示「成功打出的来历」，区域匹配里恒不中（H 09:58）；不可表达 |
+
+后续补录依据为 Firestone 19.3.2 安装包中的 `CONCOCTIONS` 和 `CONCOCTION_GENERATORS`。
+Ghoulish Alchemist（`RLK_570`）对本方已知手牌与可靠牌库应用这两份表的十个明确卡号，不按名字匹配。
+补录后规则表覆盖 688 张、735 个分支。上表保留 D63 冻结版的 34 张原始差额。
+其中 `FIR_955`、`WORK_032`、`SW_411` 和 `SW_417` 的原选择器恒为 false，维持无高亮。
 
 ### D64
 

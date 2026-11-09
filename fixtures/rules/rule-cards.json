@@ -1,5 +1,5 @@
 {
-  "source": "255026 基础 + 256589 增补（HearthstoneJSON enUS：https://api.hearthstonejson.com/v1/255026/enUS/cards.json；https://api.hearthstonejson.com/v1/256589/enUS/cards.json）；r12 L1 增补 180 行（HSJSON 256589，thread G 2026-11-07）",
+  "source": "255026 基础 + 256589 增补（HearthstoneJSON enUS：https://api.hearthstonejson.com/v1/255026/enUS/cards.json；https://api.hearthstonejson.com/v1/256589/enUS/cards.json）；r12 L1 增补 180 行（HSJSON 256589，thread G 2026-11-07）；D63 配药补录 11 行（HSJSON 256589）",
   "generated": "2026-10-18",
   "cards": [
     {
@@ -31186,6 +31186,18 @@
       "text": "Summon a random Horde Warrior."
     },
     {
+      "id": "PVPDR_Scarlet_T6",
+      "name": "Contagion Concoction",
+      "type": "SPELL",
+      "cost": 2,
+      "cardClass": "DEATHKNIGHT",
+      "referencedTags": [
+        "DEATHRATTLE"
+      ],
+      "set": "TB",
+      "text": "Infect a minion with \" Deathrattle: Deal 3 damage to your hero, then infect a neighbor.\""
+    },
+    {
       "id": "REV_000",
       "name": "Suspicious Alchemist",
       "type": "MINION",
@@ -32885,6 +32897,96 @@
       "text": "Each time you cast a spell, transform this into a copy of it."
     },
     {
+      "id": "RLK_568",
+      "name": "Concoctor",
+      "type": "MINION",
+      "cost": 1,
+      "cardClass": "ROGUE",
+      "mechanics": [
+        "BATTLECRY"
+      ],
+      "rarity": "COMMON",
+      "set": "RETURN_OF_THE_LICH_KING",
+      "collectible": true,
+      "text": "Battlecry: Add a random Concoction to your hand."
+    },
+    {
+      "id": "RLK_569",
+      "name": "Potion Belt",
+      "type": "SPELL",
+      "cost": 2,
+      "cardClass": "ROGUE",
+      "mechanics": [
+        "DISCOVER"
+      ],
+      "rarity": "RARE",
+      "set": "RETURN_OF_THE_LICH_KING",
+      "collectible": true,
+      "text": "Discover 2 Concoctions."
+    },
+    {
+      "id": "RLK_570",
+      "name": "Ghoulish Alchemist",
+      "type": "MINION",
+      "cost": 2,
+      "cardClass": "ROGUE",
+      "mechanics": [
+        "BATTLECRY"
+      ],
+      "races": [
+        "UNDEAD"
+      ],
+      "rarity": "RARE",
+      "set": "RETURN_OF_THE_LICH_KING",
+      "collectible": true,
+      "text": "Battlecry : Your next Concoction costs (0)."
+    },
+    {
+      "id": "RLK_570t1",
+      "name": "Slimy Concoction",
+      "type": "SPELL",
+      "cost": 3,
+      "cardClass": "ROGUE",
+      "set": "RETURN_OF_THE_LICH_KING",
+      "text": "Summon a random 3-Cost minion. Add another Concoction to your hand to mix together!"
+    },
+    {
+      "id": "RLK_570t2",
+      "name": "Dreadful Concoction",
+      "type": "SPELL",
+      "cost": 3,
+      "cardClass": "ROGUE",
+      "set": "RETURN_OF_THE_LICH_KING",
+      "text": "Destroy a random enemy minion. Add another Concoction to your hand to mix together!"
+    },
+    {
+      "id": "RLK_570t3",
+      "name": "Bubbling Concoction",
+      "type": "SPELL",
+      "cost": 3,
+      "cardClass": "ROGUE",
+      "set": "RETURN_OF_THE_LICH_KING",
+      "text": "Deal $3 damage. Add another Concoction to your hand to mix together!"
+    },
+    {
+      "id": "RLK_570t4",
+      "name": "Hazy Concoction",
+      "type": "SPELL",
+      "cost": 3,
+      "cardClass": "ROGUE",
+      "set": "RETURN_OF_THE_LICH_KING",
+      "text": "Add a card to your hand from another class. It costs (3) less. Add another Concoction to your hand to mix together!"
+    },
+    {
+      "id": "RLK_570t5",
+      "name": "Gleaming Concoction",
+      "type": "SPELL",
+      "cost": 3,
+      "cardClass": "ROGUE",
+      "set": "RETURN_OF_THE_LICH_KING",
+      "text": "Draw 2 cards. Add another Concoction to your hand to mix together!"
+    },
+    {
       "id": "RLK_570tt3",
       "name": "Mixed Concoction",
       "type": "SPELL",
@@ -32892,6 +32994,40 @@
       "cardClass": "ROGUE",
       "set": "RETURN_OF_THE_LICH_KING",
       "text": "Draw 2 cards. Add a card to your hand from another class. It costs (3) less."
+    },
+    {
+      "id": "RLK_571",
+      "name": "Vile Apothecary",
+      "type": "MINION",
+      "cost": 3,
+      "cardClass": "ROGUE",
+      "mechanics": [
+        "TRIGGER_VISUAL"
+      ],
+      "races": [
+        "UNDEAD"
+      ],
+      "rarity": "EPIC",
+      "set": "RETURN_OF_THE_LICH_KING",
+      "collectible": true,
+      "text": "At the end of your turn, add a random Concoction to your hand."
+    },
+    {
+      "id": "RLK_572",
+      "name": "Potionmaster Putricide",
+      "type": "MINION",
+      "cost": 2,
+      "cardClass": "ROGUE",
+      "mechanics": [
+        "TRIGGER_VISUAL"
+      ],
+      "races": [
+        "UNDEAD"
+      ],
+      "rarity": "LEGENDARY",
+      "set": "RETURN_OF_THE_LICH_KING",
+      "collectible": true,
+      "text": "After a minion dies, add a Concoction to your hand."
     },
     {
       "id": "RLK_590",
