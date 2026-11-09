@@ -2,31 +2,58 @@ use super::{entity_is_hero, js_parse_int, PowerLogParser, PARSE_ERROR_ALERT_THRE
 use crate::events::PowerEvent;
 use indexmap::IndexMap;
 
-/// crate 级 lint 白名单：`clippy::cognitive_complexity` 豁免站点数只降不升。
-///
-/// `#[expect(clippy::cognitive_complexity)]` 站点数只登记「降」不登记「升」——
-/// `Cargo.toml` 的 `[workspace.lints.clippy]` 注释里手写了站点数，本用例把它变成会
-/// 红的机械断言。LOG-06 拆分 `handle_power`（31/40）与 `apply_tag`（38/40）后本文件已无豁免站点：
-/// 新增超标函数时这条用例会先红，逼着一并去改 `Cargo.toml` 那段注释里的数字
-/// （而不是悄悄加一个 `#[expect]` 就当没这回事）。
+/// power 生产模块的复杂度豁免计数；独立测试文件与 tests 子树不在读取范围。
+/// 直属生产文件清单必须与目录一致，防止新增模块后漏计；测试常量不截断生产文本。
 #[test]
 fn cognitive_complexity_expect_sites_do_not_grow_silently() {
-    let path = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("src/log/power.rs");
-    let src = std::fs::read_to_string(&path).expect("power.rs 应该存在");
-    // 只数 `mod tests {` 之前的生产代码：本用例自己就在测试模块里提到这个 lint 路径的
-    // 字面量好几次，连测试模块一起数会把自己算进去，数字虚高。注意文件里还有别的
-    // `#[cfg(test)]`（测试专用的正则常量），所以按 `mod tests {` 这个更唯一的锚点切，
-    // 不能直接按第一个 `#[cfg(test)]` 切（会把生产代码里的 `#[expect]` 一起切掉）。
-    let production = src
-        .split_once("\nmod tests {")
-        .map_or(src.as_str(), |(head, _)| head);
-    let count = production.matches("::cognitive_complexity").count();
-    assert!(
-        count == 0,
-        "power.rs 里 `clippy::cognitive_complexity` 的豁免站点从 0 涨到了 {count}——\
-             这不是不能做，但要同时更新 Cargo.toml 里 [workspace.lints.clippy] 的注释与本用例的上限，\
-             不能让复杂度门禁的基线只涨不跌、没人看见"
+    let dir = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("src/log/power");
+    let children = [
+        "blocks.rs",
+        "choices.rs",
+        "entities.rs",
+        "game_over.rs",
+        "players.rs",
+        "rewind.rs",
+        "tags.rs",
+    ];
+    let mut actual: Vec<_> = std::fs::read_dir(&dir)
+        .expect("power 生产模块目录应存在")
+        .map(|entry| entry.expect("生产模块目录项").path())
+        .filter(|path| path.is_file() && path.extension().is_some_and(|ext| ext == "rs"))
+        .map(|path| {
+            path.file_name()
+                .expect("文件名")
+                .to_string_lossy()
+                .into_owned()
+        })
+        .collect();
+    actual.sort();
+    assert_eq!(
+        actual, children,
+        "power 直属生产模块变化时须更新复杂度守卫读取清单"
     );
+    // 这八份文件按平铺生产模块组织；测试模块在同级 power_tests.rs。
+    // 拒绝内联模块和测试函数，避免未来把内联 cfg(test) 内容混入生产计数。
+    let inline_tests = regex::Regex::new(
+        r"(?m)^\s*(?:pub(?:\([^)]*\))?\s+)?mod\s+[A-Za-z_]\w*\s*\{|^\s*#\[(?:\w+::)*test\]",
+    )
+    .expect("固定布局表达式");
+    let paths =
+        std::iter::once(dir.with_extension("rs")).chain(children.iter().map(|name| dir.join(name)));
+    let count: usize = paths
+        .map(|path| {
+            let src = std::fs::read_to_string(&path)
+                .unwrap_or_else(|error| panic!("读 {} 失败：{error}", path.display()));
+            assert!(
+                !inline_tests.is_match(&src),
+                "{} 含内联模块或测试函数，须先明确生产/测试文件边界",
+                path.display()
+            );
+            src.matches("::cognitive_complexity").count()
+        })
+        .sum();
+    assert!(count == 0,
+        "power 生产模块里 clippy::cognitive_complexity 豁免从0涨到了{count}；必须与Cargo.toml及全仓守卫共同审定，不能静默放宽");
 }
 
 fn feed(parser: &mut PowerLogParser, lines: &[&str]) -> Vec<PowerEvent> {

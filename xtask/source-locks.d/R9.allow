@@ -5,5 +5,5 @@ crates/hm-app/src/ipc/mod.rs::command_args_match_real_signatures  1  # K2 crate 
 crates/hm-app/src/ipc/mod.rs::every_command_is_async  1  # K2 crate 级 lint：扫整个 src/ipc，tauri 命令一律 async（同步命令在主线程内联卡界面）
 crates/hm-app/src/supervise.rs::production_locks_never_give_up_on_poison  1  # K2 crate 级 lint：扫整个 hm-app src 生产代码，锁毒化不放弃
 crates/hm-contract/tests/port_settings.rs::retired_features_stay_retired  2  # K2 crate 级 lint：扫 hm-ui / hm-contract 全部源码与样式表、locale，已删功能不回流
-crates/hm-core/src/log/power_tests.rs::cognitive_complexity_expect_sites_do_not_grow_silently  1  # K2 单文件计数（非 crate 级）：只读 power.rs 自身 `mod tests {` 之前的生产段，clippy::cognitive_complexity 豁免站点 = 0（上限与 Cargo.toml 注释同数）；全工作区计数与同一上限在 xtask lint-attrs
+crates/hm-core/src/log/power_tests.rs::cognitive_complexity_expect_sites_do_not_grow_silently  1  # K2 power生产模块计数：明确读取power.rs与power/七个直属生产文件，目录清单必须相同且不得含内联模块/测试函数；排除power_tests.rs与tests子树，cfg(test)常量不截断；复杂度豁免上限仍0，与Cargo及xtask同数
 crates/hm-domain/src/settings_ui_schema_tests.rs::hm_ui_click_dispatch_ids_exist  3  # K2 crate 级 lint（编排者 10-09 裁定）：只读 hm-ui 设置页两份源码——pages/settings/actions.rs 的 click_button 分派分支与同目录 mod.rs 的手写按钮字面量（不扫整个 hm-ui），与宿主设置 schema 的按钮 id 跨工作区对拍

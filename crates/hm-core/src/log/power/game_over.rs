@@ -1,0 +1,437 @@
+//! 收局：关闭待定状态、终局事件、未记录 / 诊断备注的收集与取走、对局重置。
+
+use super::*;
+
+impl PowerLogParser {
+    /// 记一条一次性诊断（有界，见 `diag_notes`）。
+    pub(super) fn push_diag_note(&mut self, note: String) {
+        if self.diag_notes.len() >= UNRECORDED_NOTES_MAX {
+            self.diag_notes.remove(0);
+        }
+        self.diag_notes.push(note);
+    }
+
+    pub(super) fn close_pending(&mut self) {
+        self.fill_omitted_zero_tags();
+        let Some(PendingEntityDefinition {
+            id,
+            is_create,
+            origin_fresh,
+            synthesized_snapshot,
+            live_deck_reveal,
+            revealed,
+            identity_changed,
+            zone,
+            ctrl,
+            combat_tags,
+            controller_counters,
+            entity_tags,
+            count_dirty,
+            ..
+        }) = self.pending_entity.take()
+        else {
+            return;
+        };
+        if !self.entities.contains_key(&id) {
+            return;
+        }
+        if origin_fresh
+            && !synthesized_snapshot
+            && !self.synthesized_start
+            && !self.resumed_from_snapshot
+            && !self.play_stack.iter().any(|b| b.block_type == "GAME_RESET")
+        {
+            use crate::events::OriginDefinition;
+            let definition = if self.setup_phase
+                && self.tag_of(id, "ZONE") == Some("DECK")
+                && self.play_stack.is_empty()
+            {
+                OriginDefinition::InitialDeckObserved
+            } else if !self.setup_phase && !self.mulligan_phase {
+                OriginDefinition::LiveCreationObserved
+            } else {
+                OriginDefinition::Unknown
+            };
+            let controller = self.controller_of(id);
+            if let Some(entity) = self.entity_mut(id) {
+                entity.origin.definition = definition;
+                entity.origin.initial_controller = (definition != OriginDefinition::Unknown
+                    && controller > 0)
+                    .then_some(controller);
+            }
+        }
+        for (tag, value) in controller_counters {
+            self.forward_controller_counter(id, &tag, value);
+        }
+        for (tag, value) in entity_tags {
+            self.forward_constructed_entity_tag(id, &tag, value);
+        }
+        let not_secret =
+            self.tag_of(id, "CARDTYPE") == Some("ENCHANTMENT") || self.is_quest_entity(id);
+        let card_id = self.card_id_of(id);
+        for frame in self.play_stack.iter_mut().filter(|f| f.entity_id == id) {
+            // 变形后的一切 SHOW 都只描述新身份，不能再回填原未知触发。
+            frame.secret_identity_changed |= identity_changed;
+            if frame.secret_identity_changed {
+                continue;
+            }
+            if not_secret {
+                frame.secret_trigger = None;
+            } else if revealed {
+                if let Some(card) = frame.secret_trigger.as_mut().filter(|c| c.is_empty()) {
+                    card.clone_from(&card_id);
+                }
+            }
+        }
+        self.emit_secret_trigger(false);
+        let combat_tags: Vec<String> = combat_tags.into_iter().collect();
+        let deferred_play = !self.is_bg()
+            && !identity_changed
+            && !self.play_stack.iter().any(|b| b.block_type == "GAME_RESET")
+            && zone.as_ref().is_some_and(|z| {
+                z.from == "HAND" && self.defer_play_zone(id, &z.from, &z.to, revealed)
+            });
+
+        // CARDTYPE/ZONE/CONTROLLER 已齐。战斗 tag 必须在 zone 之前发出：
+        // 战棋阵容快照在 CREATED→PLAY 时拷贝战斗缓存，后发会变成白板随从。
+        for tag in &combat_tags {
+            // 挂起的构筑入场在 Zone 后统一初始化，避免此处与收尾重复发标签。
+            if deferred_play {
+                continue;
+            }
+            if !self.is_bg()
+                && (self.tag_of(id, "ZONE") == Some("HAND")
+                    || crate::markers::is_entity_keyword(tag))
+            {
+                continue;
+            }
+            let Some(value) = self.tag_of(id, tag).map(str::to_owned) else {
+                continue;
+            };
+            self.emit_combat_tag(id, tag, &value);
+        }
+        let attached = self.tag_of(id, "ATTACHED").map(str::to_owned);
+        if let Some(attached) = attached.filter(|s| !s.is_empty()) {
+            if self.tag_of(id, "CARDTYPE") == Some("ENCHANTMENT") {
+                let ev = PowerEvent::EntityTag {
+                    pending_two_mana_cancelled: false,
+                    entity_id: id,
+                    controller: self.tag_int(id, "CONTROLLER"),
+                    card_id: self.card_id_of(id),
+                    tag: "ATTACHED".to_owned(),
+                    value: int_or_zero(&attached),
+                    card_type: Some("ENCHANTMENT".to_owned()),
+                    zone: None,
+                };
+                self.emit(ev);
+            }
+        }
+
+        let mut entered_play = false;
+        let mut counts_published = false;
+        if is_create {
+            let zone = self.tag_str(id, "ZONE");
+            self.emit_zone_change(id, "CREATED", &zone, None, false, synthesized_snapshot);
+            counts_published = true;
+            entered_play = zone == "PLAY";
+            self.emit_deck_effect_edge(id);
+        }
+        if let Some(z) = zone {
+            // 同块换控已并入 zone 事件的 fromController，不另发 ControlChange。
+            let from_controller = if z.from_controller != 0 {
+                Some(z.from_controller)
+            } else {
+                None
+            };
+            if !deferred_play {
+                self.flush_pending_play_zone_for(id);
+                self.emit_zone_change(
+                    id,
+                    &z.from,
+                    &z.to,
+                    from_controller,
+                    identity_changed,
+                    synthesized_snapshot,
+                );
+            }
+            counts_published = true;
+            entered_play = z.to == "PLAY";
+        } else if let Some(c) = ctrl {
+            let ev = PowerEvent::ControlChange {
+                entity_id: id,
+                card_id: self.card_id_of(id),
+                from_controller: c.from,
+                to_controller: c.to,
+                zone: self.tag_str(id, "ZONE"),
+            };
+            self.emit(ev);
+            self.emit_counts();
+            counts_published = true;
+        }
+        let live_deck_reveal = live_deck_reveal && self.tag_of(id, "ZONE") == Some("DECK");
+        if revealed || live_deck_reveal {
+            let controller = self.tag_int(id, "CONTROLLER");
+            let zone = self.tag_str(id, "ZONE");
+            // 本地玩家判定兜底（弱启发）与双名局交叉校验：调度阶段只有「我」的手牌会被揭示。
+            // 观战时被揭示的是「被观战者」，故弱启发解析的 local 不可用于战绩
+            self.note_setup_reveal(id, controller, &zone);
+            // 推迟的打出：揭示必须晚于它的 Zone（tracker 按首次入场计召唤类计数），随挂起一起发
+            if !deferred_play {
+                let observation = match (live_deck_reveal, revealed) {
+                    (true, true) => crate::events::LiveDeckReveal::Revealed,
+                    (true, false) => crate::events::LiveDeckReveal::Confirmed,
+                    (false, _) => crate::events::LiveDeckReveal::None,
+                };
+                self.emit_reveal(id, &zone, identity_changed, observation);
+                if revealed {
+                    self.emit_deck_effect_edge(id);
+                }
+            }
+        }
+        // 英雄实体揭示
+        let hero_pid = self.hero_wanted.get(&id).copied().unwrap_or(0);
+        let card_id = self.card_id_of(id);
+        if hero_pid != 0 && !card_id.is_empty() {
+            self.emit_hero(hero_pid, id, &card_id);
+        }
+        // 块内已发过的随从标签不重复；持续物在入场或场上换身份后才完成登记，
+        // 其缓存属性需要在登记后补发，避免变形后的耐久 / 冷却被重建状态清空。
+        if !deferred_play && (entered_play || self.tag_of(id, "ZONE") == Some("PLAY")) {
+            self.emit_cached_constructed_play_combat(id, &combat_tags);
+        }
+        if self.tag_of(id, "ZONE") == Some("HAND") {
+            self.emit_cached_hand_state(id);
+        }
+        if self.tag_of(id, "ZONE") == Some("DECK") && !self.is_bg() {
+            self.emit_cached_cost(id);
+        }
+        // Identity/zone publication clears old assembly. Publish the new halves afterwards,
+        // including SETASIDE choice entities and Rajh's HERO_POWER.
+        for name in CRAFTABLE_HALF_TAGS {
+            if let Some(value) = self.tag_of(id, name).map(str::to_owned) {
+                self.forward_be_tag(id, name, &value);
+            }
+        }
+        if count_dirty && !counts_published {
+            self.emit_counts();
+        }
+    }
+
+    pub(super) fn emit_game_over(&mut self, log_time: Option<&str>) {
+        if self.game_over_emitted {
+            return;
+        }
+        self.game_over_emitted = true;
+        self.running = false;
+        // 开局阶段内就终局（畸形 / 截断日志）：压着的 localPlayer 先于 gameOver 发出
+        self.flush_deferred_local();
+
+        // 双名局交叉校验冲突：调度期揭示证明本地是另一方，结果 / 姓名按证据方给（胜负不反转），
+        // 但下游按 localPlayerId 记的牌不可信 → localResolved=false 不记战绩
+        let local_pid = if self.local_conflict_pid != 0 {
+            self.local_conflict_pid
+        } else {
+            self.local_player_id
+        };
+        let my_name = if local_pid != 0 {
+            self.players.get(&local_pid).and_then(|p| p.name.clone())
+        } else {
+            None
+        };
+        let mut result = "UNKNOWN".to_owned();
+        let mine = if local_pid != 0 {
+            self.results_by_pid.get(&local_pid).map(String::as_str)
+        } else {
+            None
+        };
+        match mine {
+            Some(m) if m != "PLAYING" && m != "INVALID" => {
+                result = if m == "CONCEDED" { "LOST" } else { m }.to_owned();
+            }
+            // 本地玩家都没认出来时没有「对手」可言：取第一个玩家的结果取反等于随机猜边
+            _ if local_pid == 0 => {}
+            _ => {
+                // 反推：用对手的结果取反（对手投降 / 离开 = 我方胜）
+                for (pid, v) in &self.results_by_pid {
+                    if *pid == local_pid {
+                        continue;
+                    }
+                    if v == "WON" {
+                        result = "LOST".to_owned();
+                    } else if v == "LOST" || v == "CONCEDED" {
+                        result = "WON".to_owned();
+                    } else if v == "TIED" {
+                        result = "TIED".to_owned();
+                    }
+                    if result != "UNKNOWN" {
+                        break;
+                    }
+                }
+            }
+        }
+        let mut opp_name: Option<String> = None;
+        if self.is_bg() {
+            // 战棋大厅 8 人都有名，「最后一个有名者」是无关玩家；只认当前交手对手，没有就不写
+            let next_opp = self.bg_next_opp_pid();
+            if next_opp != 0 {
+                if let Some(opp) = self.players.get(&next_opp) {
+                    if opp.player_id != local_pid {
+                        opp_name = opp.name.clone();
+                    }
+                }
+            }
+        } else {
+            let my_team = self.team_id_of(local_pid);
+            let pids: Vec<i64> = self.players.values().map(|p| p.player_id).collect();
+            for pid in pids {
+                if pid == local_pid {
+                    continue;
+                }
+                let Some(name) = self.players.get(&pid).and_then(|p| p.name.clone()) else {
+                    continue;
+                };
+                // 同队（TEAM_ID 相同）的是队友，不是对手
+                if my_team.is_some() && self.team_id_of(pid) == my_team {
+                    continue;
+                }
+                opp_name = Some(name);
+            }
+        }
+        // 战绩可信门槛：local 已解析且由玩家名解析（弱启发不算）、双名局校验无冲突、非观战、非重连合成局
+        let local_resolved = self.local_player_id > 0
+            && self.local_via_names
+            && self.local_conflict_pid == 0
+            && !self.spectating
+            && !self.catchup_guard
+            && !self.synthesized_start;
+        if !local_resolved {
+            self.note_unrecorded(log_time);
+        }
+        let spectated = if self.spectating || self.catchup_guard {
+            Some(true)
+        } else {
+            None
+        };
+        self.emit(PowerEvent::GameOver {
+            result,
+            turns: self.last_turn,
+            my_name,
+            opp_name,
+            local_resolved,
+            log_time: log_time.filter(|s| !s.is_empty()).map(str::to_owned),
+            spectated,
+        });
+    }
+
+    /// 记一条「本局不记战绩」的原因（与上面 `local_resolved` 的各项一一对应，可同时成立，全列）。
+    /// 附模式、回合、DebugPrintGame 真名数、是否经重连快照接续、终局时刻，供真机日志定位。
+    pub(super) fn note_unrecorded(&mut self, log_time: Option<&str>) {
+        let mut why: Vec<&str> = Vec::new();
+        if self.local_player_id <= 0 {
+            why.push("未识别本地玩家");
+        } else if !self.local_via_names {
+            why.push("本地玩家仅由调度期揭示弱启发认定（未经玩家名确认）");
+        }
+        if self.local_conflict_pid != 0 {
+            why.push("双名局交叉校验冲突");
+        }
+        if self.spectating {
+            why.push("观战");
+        }
+        if self.catchup_guard {
+            why.push("追赶观战守卫未撤");
+        }
+        if self.synthesized_start {
+            why.push("重连快照合成局（未见 CREATE_GAME）");
+        }
+        if self.unrecorded_notes.len() >= UNRECORDED_NOTES_MAX {
+            self.unrecorded_notes.remove(0);
+        }
+        self.unrecorded_notes.push(format!(
+            "{}；模式={}，回合={}，真名数={}{}，终局时刻={}",
+            why.join("、"),
+            self.meta.game_type.as_deref().unwrap_or("?"),
+            self.last_turn,
+            self.printed_names,
+            if self.resumed_from_snapshot {
+                "，经重连快照接续"
+            } else {
+                ""
+            },
+            log_time.filter(|s| !s.is_empty()).unwrap_or("?"),
+        ));
+    }
+
+    /// 取走「本局不记战绩」诊断（见 `unrecorded_notes`）。hm-core 不依赖日志框架，由宿主
+    /// 在解析器锁外写日志；不取也只留最近 `UNRECORDED_NOTES_MAX` 条。
+    pub fn take_unrecorded_notes(&mut self) -> Vec<String> {
+        std::mem::take(&mut self.unrecorded_notes)
+    }
+
+    /// 取走其他一次性诊断（见 `diag_notes`，如本地玩家更正）。宿主在解析器锁外写日志。
+    pub fn take_diag_notes(&mut self) -> Vec<String> {
+        std::mem::take(&mut self.diag_notes)
+    }
+
+    pub(super) fn reset_game(&mut self) {
+        self.action_checkpoint = None;
+        self.entities.clear();
+        self.origin_entity_high_water = 0;
+        self.be_named_seen.clear();
+        self.be_numeric_noted.clear();
+        self.assemble_noted.clear();
+        self.players.clear();
+        self.hand_count.clear();
+        self.deck_count.clear();
+        self.game_entity_id = 0;
+        self.pending_entity = None;
+        self.zero_tag_definitions.clear();
+        self.live_definitions = false;
+        self.pending_play_zones.clear();
+        self.two_mana_payment_order = 0;
+        self.last_two_mana_payment.clear();
+        self.suppressed_play_ctrl.clear();
+        self.hero_wanted.clear();
+        self.current_hero_by_pid.clear();
+        self.hero_emitted.clear();
+        self.local_player_id = 0;
+        self.mulligan_phase = false;
+        self.setup_phase = true;
+        self.last_turn = 0;
+        self.current_player_id = 0;
+        // 没等到 BLOCK_END 的 PLAY 再也封不了口：结果按未知封口，tracker 不再等它
+        for frame in self.play_stack.drain(..) {
+            frame.play_target.abandon();
+        }
+        self.sub_spells.clear();
+        self.results_by_pid.clear();
+        self.meta = GameMetaState::default();
+        self.game_over_emitted = false;
+        self.local_via_names = false;
+        self.local_emit_deferred = false;
+        self.weak_local_src = None;
+        self.local_conflict_pid = 0;
+        self.printed_names = 0;
+        self.name_lines_seen = 0;
+        self.synthesized_start = false;
+        self.resumed_from_snapshot = false;
+        self.synthesized_snapshot_active = false;
+        self.pending_create_game = None;
+        self.pending_joust_infos = 0;
+        self.pending_damage_meta = None;
+        self.damage_meta_targets.clear();
+        self.armor_damage = None;
+        self.pending_discover = None;
+        self.bg_next_opp_by_pid.clear();
+        self.chosen_deck_top = false;
+        self.bg_seat_alias_owner.clear();
+        self.bg_seat_named_turn = 0;
+        self.terminal_since.clear();
+        self.last_counts = None;
+        self.last_meta_key.clear();
+        self.parse_error_count = 0;
+        self.last_parse_error.clear();
+        // spectating 有意保留：观战会话跨多局，由 ==== 标记行 / reset_spectating() 控制
+        // out 也有意保留：它是本行事件出口，不是局内状态
+    }
+}

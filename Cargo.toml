@@ -79,8 +79,8 @@ unwrap_used = "deny"
 # `#[expect(cognitive_complexity)]` 豁免站点的上限是 0。
 # 新增任何一处都必须同时把这条注释和
 # `hm-core::log::power::tests::cognitive_complexity_expect_sites_do_not_grow_silently`
-# 的上限一起改，不能只在源码里悄悄多加一个 `#[expect]`。该用例只数 power.rs，
-# 全工作区的站点数由 `cargo xtask lint-attrs`（`COGNITIVE_COMPLEXITY_SITE_CAP`）数（上限同为 0），两处上限一起改。
+# 的上限一起改，不能只在源码里悄悄多加一个 `#[expect]`。该用例覆盖 power.rs 及 power/ 的七个生产子模块，
+# 并核对直属文件布局；全工作区的站点数由 `cargo xtask lint-attrs`（`COGNITIVE_COMPLEXITY_SITE_CAP`）数（上限同为 0），两处上限一起改。
 cognitive_complexity = "warn"
 # `#[allow]` 回流由下面两条 lint 拦（门禁 `-D warnings`，
 # Linux 与 windows-gnu 交叉两道 clippy 都跑）：
