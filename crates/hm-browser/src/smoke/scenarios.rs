@@ -763,7 +763,7 @@ fn overlay_constructed(st: &mut Value) {
 }
 
 /// ovl-waiting：炉石回到主界面（HUB）。宿主 `overlay_vm`：结算态只认 GAMEPLAY → `settling=false`；全屏层预览关着不挂阶段，
-/// 卡组独立窗恒按可预览算 → `solo.deckPhase = waiting`（夹具第 52 帧已是 `scene=wait`、各贴屏部件的门都关着）。
+/// 卡组独立窗恒按可预览算 → `solo.deckPhase = waiting`；本函数主动设为大厅、非结算状态，不依赖回放的物理帧号。
 fn overlay_back_to_hub(st: &mut Value) {
     st.prop_mut("hs").set("scene", "HUB");
     let overlay = st.prop_mut("overlay");

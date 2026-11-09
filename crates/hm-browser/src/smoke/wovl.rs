@@ -1603,10 +1603,9 @@ mod replay_selection_tests {
                 assert!(!selection.matches(&wrong_hand));
             }
             let padded = format!("{{\"seq\":-2}}\n{{\"seq\":-1}}\n{text}");
-            assert_eq!(
-                select_replay(&padded, selection).expect("semantic selection"),
-                expected
-            );
+            assert!(select_replay(&padded, selection)
+                .expect("semantic selection")
+                .same(&expected));
             assert!(
                 select_replay("{}\n", selection).is_err(),
                 "{selection} must not fall back"
@@ -1638,8 +1637,8 @@ mod replay_selection_tests {
         let hand = actual.at(&["opp", "hand"]).clone();
         let game = actual.prop("game").clone();
         model_window(&mut actual);
-        assert_eq!(actual.at(&["opp", "hand"]), &hand);
-        assert_eq!(actual.prop("game"), &game);
+        assert!(actual.at(&["opp", "hand"]).same(&hand));
+        assert!(actual.prop("game").same(&game));
         assert_eq!(
             actual.at(&["hs", "hsWindow", "client", "width"]).num(),
             1920.0
@@ -1659,7 +1658,7 @@ mod replay_selection_tests {
         let mut model = raw.clone();
         model_mulligan_scores_ready(&mut model).expect("four-cell model");
         for key in ["game", "opp", "board", "discover"] {
-            assert_eq!(model.prop(key), raw.prop(key));
+            assert!(model.prop(key).same(raw.prop(key)));
         }
         for (a, b) in raw
             .at(&["overlay", "mulligan", "cards"])
@@ -1668,7 +1667,7 @@ mod replay_selection_tests {
             .zip(model.at(&["overlay", "mulligan", "cards"]).items())
         {
             for key in ["cardId", "name", "pos"] {
-                assert_eq!(a.prop(key), b.prop(key));
+                assert!(a.prop(key).same(b.prop(key)));
             }
             assert!(!b.prop("keepPct").is_nullish() && !b.prop("keepWr").is_nullish());
         }
@@ -1677,10 +1676,14 @@ mod replay_selection_tests {
         restored
             .prop_mut("overlay")
             .set("mulligan", raw.at(&["overlay", "mulligan"]).clone());
-        assert_eq!(restored, raw, "only modeled stage score facts may change");
-        assert_eq!(
-            replay_frame(&repo, ReplayFrame::Mulligan).unwrap(),
-            raw,
+        assert!(
+            restored.same(&raw),
+            "only modeled stage score facts may change"
+        );
+        assert!(
+            replay_frame(&repo, ReplayFrame::Mulligan)
+                .unwrap()
+                .same(&raw),
             "raw replay must not be mutated"
         );
     }
@@ -1701,6 +1704,8 @@ mod replay_selection_tests {
         assert!(model
             .at(&["state", "overlay", "mulligan", "miss"])
             .is_nullish());
-        assert_eq!(actual.at(&["state", "opp"]), model.at(&["state", "opp"]));
+        assert!(actual
+            .at(&["state", "opp"])
+            .same(model.at(&["state", "opp"])));
     }
 }
