@@ -9,7 +9,7 @@
 //! decks.json.wal   增量：每条 "\n" + {"op":"put","deck":{…}} | {"op":"remove","id":"…"} + "\n"
 //! ```
 //!
-//! # 为什么要 WAL（规格 D-22）
+//! # 为什么要 WAL
 //!
 //! 「写盘成功再改内存」是本包所有存储的共同不变量。卡组库上限是
 //! 1000 副 × `notes` ≤ 100K 字符——每次点「保存」都全量重写一遍快照，
@@ -44,7 +44,7 @@ use crate::sync::lock;
 
 /// 卡组库条数上限。
 pub const MAX_SAVED_DECKS: usize = 1000;
-/// WAL 累计到这么多条就压成快照（TS `MAX_DECK_WAL_OPS`，规格 D-22）。
+/// WAL 累计到这么多条就压成快照。
 pub const MAX_DECK_WAL_OPS: usize = 50;
 
 /// 快照文件 → WAL 文件名。
@@ -62,7 +62,7 @@ pub fn deck_library_wal_path(file: &Path) -> PathBuf {
 #[derive(Debug, thiserror::Error)]
 pub enum DeckLibraryError {
     /// 读盘未确认磁盘内容安全，禁止再用内存覆盖 `decks.json`
-    /// （TS `DECK_LIBRARY_LOAD_FAILED`；IPC 回错误码 `deckLibraryLoadFailed`）。
+    /// IPC 回错误码 `deckLibraryLoadFailed`。
     #[error("deck-library-load-failed")]
     LoadFailed,
     /// 已达 [`MAX_SAVED_DECKS`]。
@@ -373,7 +373,7 @@ impl DeckLibrary {
         Ok(())
     }
 
-    /// 时间前缀便于排查 + 48 位随机（TS `newId`，规格 D-34）。
+    /// 时间前缀便于排查，后接 48 位随机值。
     ///
     /// Rust 侧用「时钟 + 进程内序号」代替 `randomBytes(6)`：
     /// 这个 id 只是本地存档主键，不跨进程比对。
@@ -461,7 +461,7 @@ impl DeckLibrary {
         Ok(true)
     }
 
-    /// 增量写盘（TS `commit`，规格 D-22）：**先追加 WAL 再改内存**。
+    /// 增量写盘：**先追加 WAL 再改内存**。
     fn commit(&mut self, op: &DeckWalOp, next: Vec<SavedDeck>) -> Result<(), DeckLibraryError> {
         self.assert_writable()?;
         self.append_wal(op)?;
@@ -595,7 +595,7 @@ impl DeckLibrary {
     }
 }
 
-/// 恢复前校验（审阅 A01，`fs::backup_verify`）用：这一行在 `replay_wal` 里算不算合法记录——同一套
+/// 恢复前校验（`fs::backup_verify`）用：这一行在 `replay_wal` 里算不算合法记录——同一套
 /// 「JSON 解析 + `parse_deck_wal_op`」，校验口径不会比真实重放更严或更松。
 pub(crate) fn deck_wal_line_is_valid(line: &str, now_ms: i64) -> bool {
     serde_json::from_str::<Value>(line)

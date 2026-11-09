@@ -3,7 +3,7 @@
 //! S3 gzip JSON，无需鉴权。磁盘缓存 `<cacheDir>/<key>.json`，TTL 12 h；
 //! 网络失败回落缓存或 `None`，并记该端点降级。数据来源致谢：Firestone / Zero-to-Heroes。
 //!
-//! # 磁盘格式（**必须与 TS 逐字节兼容**）
+//! # 磁盘格式（保持既有缓存的字节布局）
 //!
 //! `<cacheDir>/<name>.json` = `{"fetchedAt":<number>,"data":<原始端点载荷>}`。
 //! `fetchedAt` 固定写在最前，[`CloudStatsService::oldest_cache_age_ms`] 只读文件头 64 字节
@@ -13,7 +13,7 @@
 //! | --- | --- |
 //! | `arena-meta-patch` | `patches.json`（两个补丁字段共用，沿用历史名） |
 //! | `bg-hero-stats-<mmr>-<time>` | 战棋英雄概览 |
-//! | `bg-trinket-stats-<time>` | 战棋饰品统计（WP-4C；mmr 分层在载荷里，键不带 mmr） |
+//! | `bg-trinket-stats-<time>` | 战棋饰品统计（mmr 分层在载荷里，键不带 mmr） |
 //! | `arena-cards-<mode>-<time>-<context>` | 竞技场卡表 |
 //! | `arena-draft-<mode>-<time>-<context>` | 竞技场选秀表 |
 //! | `arena-classes-<mode>-<time>` | 竞技场职业总表 |
@@ -21,15 +21,12 @@
 //! | `constructed-archetypes-<slice>` | 构筑原型概览 |
 //! | `constructed-archetype-<slice>-<id>` | 构筑原型明细 |
 //! | `constructed-cards-agg-<slice>` | 合并后的聚合件（`data` 是 `{ stats, sourceUpdatedAt }`，不是端点原始载荷） |
-//! | `assemble-card-pools-<mode>` | 拼装观测统计（Q3；mode = constructed / arena / brawl / all） |
+//! | `assemble-card-pools-<mode>` | 拼装观测统计（mode = constructed / arena / brawl / all） |
 //!
-//! # 与 TS 的结构性差异
+//! # 同步调度
 //!
-//! | TS | Rust | 理由 |
-//! | --- | --- | --- |
-//! | `endpointInflight` / `constructedInflight` 单飞 | 无 | 本实现阻塞、`&mut self`，同一实例上不可能有两次调用交错（见 [`crate::net::http_client`] 模块头） |
-//! | `constructedGeneration` 代际提交 | 无 | 同上：没有「过期代际写实例字段」这回事 |
-//! | `reportSelection` 回调 | 返回值里的 [`ConstructedStatsOutcome`] | 数据层不持有 UI 回调 |
+//! 本实现阻塞并独占 `&mut self`，同一实例不允许两次调用交错（见 [`crate::net::http_client`]）。
+//! 数据层不持有 UI 回调，构筑统计选择结果通过 [`ConstructedStatsOutcome`] 返回。
 
 use super::bg_trinkets::{self, BgTrinketCloudStat};
 use super::endpoints::{
@@ -74,7 +71,7 @@ pub enum CloudEndpointKind {
     ArenaMetaPatch,
     ConstructedOverview,
     ConstructedDetail,
-    /// 拼装观测统计（Q3；与 `patches.json` 同一前缀，不走 `cloud-endpoints.json`）。
+    /// 拼装观测统计（与 `patches.json` 同一前缀，不走 `cloud-endpoints.json`）。
     AssemblePools,
 }
 
@@ -263,7 +260,7 @@ impl CloudStatsService {
         )
     }
 
-    /// 当前切片的构筑段位与时间窗（设置里的拼写；按需端点复用，WP-4E 环境卡组）。
+    /// 当前切片的构筑段位与时间窗（设置里的拼写，供环境卡组等按需端点复用）。
     #[must_use]
     pub fn constructed_rank_time(&self) -> (String, String) {
         (
@@ -272,7 +269,7 @@ impl CloudStatsService {
         )
     }
 
-    /// 端点根（已含用户 `cloud-endpoints.json` 的 `base` 覆盖；WP-4E 环境卡组）。
+    /// 端点根，已含用户 `cloud-endpoints.json` 的 `base` 覆盖。
     #[must_use]
     pub fn endpoints_base(&self) -> &str {
         &self.endpoints.base
@@ -370,7 +367,7 @@ impl CloudStatsService {
             format!("constructed-cards-agg-{constructed_slice}"),
             // 追加在末尾（调用方按下标取前几项）
             format!("bg-trinket-stats-{}", self.slice.bg_time_slice),
-            // Q3：再追加，不改 [0..11]
+            // 再追加，不改 [0..11]
             "assemble-card-pools-constructed".into(),
             "assemble-card-pools-arena".into(),
             "assemble-card-pools-brawl".into(),
@@ -625,7 +622,7 @@ impl CloudStatsService {
         slices::parse_arena_meta_patch(&json)
     }
 
-    /// `patches.json` 里的 `currentConstructedMetaPatch`（含 `version`），供原型库过期判定（D12）。
+    /// `patches.json` 里的 `currentConstructedMetaPatch`（含 `version`），供原型库过期判定。
     pub fn load_constructed_meta_patch(&mut self, http: &dyn HttpClient) -> Option<MetaPatchInfo> {
         let json =
             self.load_meta_patch(http, |v| slices::parse_constructed_meta_patch(v).is_some())?;
@@ -820,7 +817,7 @@ impl CloudStatsService {
         (!ids.is_empty()).then_some(ids)
     }
 
-    /// Firestone 拼装观测统计原文件（Q3）。`mode` 为 `constructed` / `arena` / `brawl` / `all`。
+    /// Firestone 拼装观测统计原文件。`mode` 为 `constructed` / `arena` / `brawl` / `all`。
     pub fn assemble_card_pools(&mut self, http: &dyn HttpClient, mode: &str) -> Option<Value> {
         if !self.enabled {
             return None;
@@ -859,7 +856,7 @@ impl CloudStatsService {
         (!map.is_empty()).then_some(map)
     }
 
-    /// 原型库刷新（PR-01）的输入：当前切片的原型概览 + 场次最多的 `top_n` 个原型明细。
+    /// 原型库刷新的输入：当前切片的原型概览 + 场次最多的 `top_n` 个原型明细。
     ///
     /// 与云统计同一套端点、缓存与校验。**`enabled = false` 时直接返回 `None`、不发任何请求**
     /// （挂在云统计开关下，关掉即不出网）。概览拿不到或为空也是 `None`；个别明细失败

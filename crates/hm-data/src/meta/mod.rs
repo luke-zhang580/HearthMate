@@ -5,7 +5,7 @@
 //! # 磁盘格式
 //!
 //! `<userData>/meta-stats.json` 与随包 `data/meta-stats.json`：
-//! `{ version?, _sample?: boolean, cards: { "<cardId>": MetaCardStats } }`。与 TS 逐字节兼容。
+//! `{ version?, _sample?: boolean, cards: { "<cardId>": MetaCardStats } }`，保持既有磁盘格式。
 
 use indexmap::IndexMap;
 use serde::{Deserialize, Serialize};
@@ -57,7 +57,7 @@ pub struct MetaCardStats {
     pub mull_wr_sliced: Option<bool>,
 }
 
-/// 三个指标束之一。TS 里用四元组字符串键表达，这里用枚举。
+/// 三个指标束之一。
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum MetricBundle {
     Wr,
@@ -65,7 +65,7 @@ pub enum MetricBundle {
     MullWr,
 }
 
-/// 全部指标束，顺序与 TS 的数组一致。
+/// 全部指标束的固定顺序。
 pub const METRIC_BUNDLES: [MetricBundle; 3] = [
     MetricBundle::Wr,
     MetricBundle::MullKeep,
@@ -130,7 +130,7 @@ impl MetaCardStats {
         }
     }
 
-    /// 三个指标是否全空（TS 的「无值也无分母」判据）。
+    /// 三个指标是否全空：既无数值，也无分母。
     #[must_use]
     pub fn is_empty(&self) -> bool {
         METRIC_BUNDLES
@@ -310,7 +310,7 @@ pub fn sanitize_stats(v: &Value) -> Option<MetaCardStats> {
     (!entry.is_empty()).then_some(entry)
 }
 
-/// 一次成功加载的解析结果（M-26 记忆化用）。
+/// 一次成功加载的解析结果，供记忆化使用。
 #[derive(Debug, Clone, Default)]
 struct LoadedMeta {
     signature: String,
@@ -333,7 +333,7 @@ pub struct MetaStatsDb {
     /// 而协调层的 `constructed_loaded` 仍为 true、不会重拉。现在重建后把这份重新套上；
     /// 真要退回纯本地（换卡组作废云数据）时调 [`MetaStatsDb::clear_external`]。
     cloud_overlay: IndexMap<String, MetaCardStats>,
-    /// 演示模式（D5）：关闭（默认）时内置 `_sample` 合成数不进可见视图。
+    /// 演示模式：关闭（默认）时内置 `_sample` 合成数不进可见视图。
     demo_mode: bool,
     cap_warned: bool,
 }
@@ -341,7 +341,7 @@ pub struct MetaStatsDb {
 /// [`MetaStatsDb::load_from_sources`] 的一个候选文件。
 #[derive(Debug, Clone)]
 pub struct MetaStatsSource {
-    /// 用于日志的来源标识（TS 用文件路径）。
+    /// 用于日志的来源标识。
     pub label: String,
     /// 已读出的 JSON；读盘由调用方完成，便于离线测试。
     pub json: Value,
@@ -406,7 +406,7 @@ impl MetaStatsDb {
         true
     }
 
-    /// 换一整轮云端条目（TS `refreshCloudStats` 的 `reloadLocalMetaStats(); mergeExternal(..)`）：
+    /// 换一整轮云端条目：重新加载本地统计后，再合并这轮外部条目。
     /// 先退回纯本地视图（内存里的上次加载结果，不读盘），再合并这一轮。
     ///
     /// 与逐次 [`MetaStatsDb::merge_external`] 的区别：上一轮有、这一轮没有的卡不会残留。
@@ -423,7 +423,7 @@ impl MetaStatsDb {
 
     /// 按优先级加载（先用户目录后内置）。
     ///
-    /// `signature` 对应 TS 的「路径 + mtime + size」文件集签名：与上次成功加载一致时
+    /// `signature` 是「路径 + mtime + size」文件集签名：与上次成功加载一致时
     /// 直接从记忆恢复，不重新解析。
     pub fn load_from_sources(
         &mut self,
@@ -544,7 +544,7 @@ impl MetaStatsDb {
     }
 
     fn restore_local(&mut self, loaded: &LoadedMeta) {
-        // D5：演示模式关闭时 `_sample` 条目一律不进可见视图
+        // 演示模式关闭时 `_sample` 条目一律不进可见视图
         let hidden = |id: &str, loaded: &LoadedMeta| {
             !self.demo_mode && loaded.provenance.get(id) == Some(&MetaStatSource::Sample)
         };
@@ -579,7 +579,7 @@ impl MetaStatsDb {
             .or_else(|| self.cards.get(card_id))
     }
 
-    /// 按 cardId 查逐指标来源（归一化口径同 [`MetaStatsDb::get`]；WP-4B 调度建议快照用：
+    /// 按 cardId 查逐指标来源（归一化口径同 [`MetaStatsDb::get`]），供调度建议快照使用：
     /// 跨原型聚合只对云端来源的留牌率降级）。
     #[must_use]
     pub fn sources_of(&self, card_id: &str) -> Option<MetaStatSourceEntry> {
@@ -632,7 +632,7 @@ impl MetaStatsDb {
             if normalized.is_empty() {
                 continue;
             }
-            // 外部条目也走一遍 sanitize（TS 同此）
+            // 外部条目也走一遍 sanitize。
             let Some(entry) = serde_json::to_value(st)
                 .ok()
                 .as_ref()
@@ -848,7 +848,7 @@ mod tests {
         assert!(db.get("B").is_some());
     }
 
-    /// TS 在整轮拿到新构筑数据时先 `reloadLocalMetaStats` 再合并：上一轮的云端卡不能残留。
+    /// 整轮构筑数据更新时先重载本地数据再合并；上一轮的云端卡不能残留。
     #[test]
     fn replace_external_drops_previous_round() {
         let mut db = MetaStatsDb::new();
@@ -998,11 +998,11 @@ mod tests {
 
     #[test]
     fn disk_shape_round_trips() {
-        // 分母按整数写出（与 TS 的 Math.floor 结果同形），比例保持 f64
+        // 分母按向下取整后的整数写出，比例保持 f64。
         let text = r#"{"wr":55.0,"wrN":100,"wrReliable":true}"#;
         let st: MetaCardStats = serde_json::from_str(text).expect("parse");
         assert_eq!(serde_json::to_string(&st).expect("serialize"), text);
-        // 读 TS 写的 `"wrN":100`（整数）同样能回来
+        // 既有文件中的 `"wrN":100`（整数）同样能读回。
         let from_ts: MetaCardStats =
             serde_json::from_str(r#"{"wr":55,"wrN":100,"wrReliable":true}"#).expect("parse ts");
         assert_eq!(from_ts.wr_n, Some(100.0));

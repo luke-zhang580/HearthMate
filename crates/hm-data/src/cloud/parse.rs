@@ -5,8 +5,8 @@
 //!
 //! # 数字口径
 //!
-//! TS 侧全是 `number`，这里一律 `f64`（含样本量）：上游偶尔会给小数分母，
-//! 强行 `i64` 会与 TS 产生真实偏差。金标比对按 `hm_golden::json_eq_canonical`，
+//! 数值一律使用 `f64`（含样本量）：上游偶尔会给小数分母，
+//! 强行 `i64` 会丢失这一信息。金标比对按 `hm_golden::json_eq_canonical`，
 //! `150` 与 `150.0` 视为相等。
 
 use crate::cards::strip_set_prefix;
@@ -129,7 +129,7 @@ pub fn is_cache_fresh(fetched_at: f64, now: f64, ttl_ms: f64) -> bool {
 
 /* ═════════════════════════ 小工具 ═════════════════════════ */
 
-/// TS 的 `finiteNonNegative`：必须是有限数且 ≥ 0，否则 `None`。
+/// 必须是有限数且 ≥ 0，否则 `None`。
 fn finite_non_negative(v: Option<&Value>) -> Option<f64> {
     v?.as_f64().filter(|n| n.is_finite() && *n >= 0.0)
 }
@@ -715,7 +715,7 @@ where
             cost,
             klass: klass_out,
             wr,
-            // 参考榜胜率胶囊的色阶随行下发（TS 按 `wrTone(p.wr)` 现算）
+            // 参考榜胜率胶囊的色阶随行下发。
             wr_tone: hm_core::match_stats::wr_tone(wr),
             pick_rate: st.pick_rate.filter(|p| p.is_finite()),
             wr_kind: wr_kind.to_string(),
@@ -865,7 +865,7 @@ pub fn is_valid_constructed_overview_payload(json: &Value) -> bool {
 
 /* ═════════════════════════ 构筑单卡明细 ═════════════════════════ */
 
-/// 宽松数字：非数字（字符串 / null / 缺省）一律 `None`，与 TS 的 `typeof x === 'number'` 同义。
+/// 宽松数字：非数字（字符串 / null / 缺省）一律 `None`。
 fn lenient_number<'de, D: Deserializer<'de>>(d: D) -> Result<Option<f64>, D::Error> {
     let v = Option::<Value>::deserialize(d)?;
     Ok(v.as_ref().and_then(Value::as_f64))
@@ -953,7 +953,7 @@ struct ConstructedAcc {
 }
 
 impl Default for ConstructedAcc {
-    /// 三个 `*_complete` 起手是 `true`（TS 的初始对象字面量同此）：
+    /// 三个 `*_complete` 起手是 `true`：
     /// 只有出现「分子缺失或大于分母」才翻成 `false`。
     fn default() -> Self {
         Self {
@@ -1357,7 +1357,7 @@ pub fn select_constructed_archetypes_to_load(
             hero_card_class: klass,
         });
     }
-    // 稳定排序（JS `Array.prototype.sort` 也是稳定的），同场次保持概览顺序
+    // 稳定排序，同场次保持概览顺序。
     valid.sort_by(|a, b| cmp_desc(b.total_games.unwrap_or(0.0), a.total_games.unwrap_or(0.0)));
     let hot: Vec<ConstructedArchetypePick> = valid.iter().take(hot_limit).cloned().collect();
     let mut seen: indexmap::IndexSet<i64> = hot.iter().map(|a| a.id).collect();
@@ -1605,7 +1605,7 @@ pub fn payload_source_updated_at(json: &Value) -> Option<f64> {
                     numeric
                 }
             }
-            // TS 回落 `Date.parse(raw)`；Rust 侧只认 RFC3339（上游实测就是 ISO-8601）。
+            // 只认 RFC3339 时间戳；上游载荷使用 ISO-8601 格式。
             // 解析器与竞技场补丁日共用 crate 内唯一一份
             _ => crate::clock::parse_iso8601_ms(s)? as f64,
         }

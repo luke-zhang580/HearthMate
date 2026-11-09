@@ -22,7 +22,7 @@ pub struct DeckLibLite {
 ///
 /// 这几项的共同点是「要先有对局态才知道查什么」——卡组码、对手名、发现候选、战棋英雄
 /// 都出自 `Engine::state_snapshot`，而存储调用会读写磁盘，不能进 `Ctx` 锁。于是按版本号
-/// 在锁外整片取好（`Arc` 共享，每帧克隆是 O(1)），装配时只按键查（S5 起 `compose_frame`
+/// 在锁外整片取好（`Arc` 共享，每帧克隆是 O(1)），装配时只按键查（`compose_frame`
 /// 本身也在引擎锁与 `Ctx` 锁之外）。
 #[derive(Debug, Default)]
 pub struct StoreLookups {
@@ -45,7 +45,7 @@ pub struct StoreLookups {
 }
 
 impl StoreLookups {
-    /// 当前卡组码在卡组库里是哪一套（TS `shared/overlay/panel.ts` `deckIndexOf` 884–893）：先认码文本相同的第一套
+    /// 当前卡组码在卡组库里是哪一套：先认码文本相同的第一套
     /// （常见路径），认不出再按牌表指纹认第一套（`sameDeckList`：同一张牌表的码可以有不止一种写法）；`code` 为空、
     /// 或库里没有同牌表的一套时 `None`。`code_fingerprint` 是当前码的指纹（帧里只算一次）。
     #[must_use]
@@ -86,12 +86,12 @@ pub fn attach_store_lookups(snapshot: &mut hm_core::types::AppState, lk: &StoreL
         if let Some(code) = deck.code.as_deref().filter(|c| !c.is_empty()) {
             // 当前码的指纹每帧只算一次；每行那一份在 `Stores::state_lookups()` 里按版本号算过了
             let code_fingerprint = hm_core::deckstring::deck_list_fingerprint(Some(code));
-            // r14 `deck.libDeckId`：当前卡组是卡组库里的哪一套（TS `deckIndexOf`，悬浮层切换卡组弹层标 `.on`）
+            // `deck.libDeckId` 标识当前卡组在卡组库中的位置，供悬浮层切换弹层标记选中项。
             let lib_deck_id = lk
                 .deck_lib_id_of(code, code_fingerprint.as_deref())
                 .map(str::to_owned);
             // 战棋 / 佣兵不用构筑卡组——旧版本「先构筑后战棋」时把卡组码照写进了这类记录
-            // （盘上不动，R2），读时排除，否则战棋前四（WON）会算进这副卡组的战绩。
+            // （盘上不动），读时排除，否则战棋前四（WON）会算进这副卡组的战绩。
             // 主窗「当前卡组」与悬浮层卡组面板读的都是这一个 `deck.record`。
             let results: Vec<&str> = lk
                 .matches
@@ -101,13 +101,13 @@ pub fn attach_store_lookups(snapshot: &mut hm_core::types::AppState, lk: &StoreL
                 .map(|m| m.result.as_str())
                 .collect();
             let wl = crate::matches::record::match_wl_of(&results);
-            // 门限跟 TS 一样用 total 而不是 decided：整套牌只打出过平局时仍然显示 0-0，
+            // 门限用 total 而不是 decided：整套牌只打出过平局时仍然显示 0-0，
             // 「没有这一行」与「打过但没分出胜负」是两回事
             deck.record = (wl.total > 0).then_some(hm_core::types::DeckRecord {
                 w: wl.w,
                 l: wl.l,
                 rate: wl.rate as f64,
-                // 卡组页战绩胶囊的形状通道（TS `wrShapeClass(deck.record.rate)`）
+                // 卡组页战绩胶囊的形状通道。
                 rate_tone: hm_core::match_stats::wr_tone(wl.rate as f64),
             });
             deck.lib_deck_id = lib_deck_id;
@@ -173,7 +173,7 @@ pub fn attach_store_lookups(snapshot: &mut hm_core::types::AppState, lk: &StoreL
                     hero.top1_pct = st.top1.filter(|v| v.is_finite());
                 }
             }
-            // 决策发生在选之前，候选也要叠同一份（WP-D）
+            // 决策发生在选之前，候选也要叠同一份
             if let Some(picks) = bg.hero_picks.as_mut() {
                 for pick in picks {
                     if let Some(st) = cloud_stat(&pick.hero_card_id) {
