@@ -1,11 +1,11 @@
-//! 取词（台账 §4.2 i18n 行）：字典由宿主整份推送（`get-state` 回包 / `i18n` 事件），放进一个信号；
+//! 取词：宿主通过 get-state 回包或 i18n 事件推送字典，前端将其保存在信号中。
 //! 复数 zh / en 两档手写，不把 ICU 编进 wasm。
 //!
-//! 与 TS `renderer/src/shared/i18n.ts` 同口径：
+//! 取词与插值规则：
 //! - `t` 缺键显示键名；`text_or` / `format_or` 缺键回退调用点给的英文文案；
 //! - `{name}` 占位逐个替换（全部出现处）；
 //! - `fmt_plural` 在非 `other` 档且字典里有 `<key>.<cat>` 变体时用变体，`{n}` 自动注入、`vars` 里
-//!   再给 `n` 会覆盖它（TS `{ n, ...vars }`）；
+//!   再给 n 时使用调用方的值。
 //! - `enum_or_empty` / `enum_text` 带前缀的枚举翻译：raw 缺失 → 空值文案，缺译 → 原文。
 //!
 //! 纯逻辑都在 [`I18n`] 上（原生 `cargo test` 可测），[`Tr`] 只是包一层信号；事件回调 / 异步任务里
@@ -38,7 +38,7 @@ const BOOT_TEXT: [(&str, &str); 8] = [
     ("status.title", "Home"),
 ];
 
-/// `{k}` → v 逐个替换（同 TS `fmt()`：按 vars 顺序，替换全部出现处）。
+/// 按 vars 顺序逐项替换 {k}，替换该占位的全部出现处。
 fn fill(template: String, vars: &[(&str, &str)]) -> String {
     let mut out = template;
     for (k, v) in vars {
@@ -47,8 +47,8 @@ fn fill(template: String, vars: &[(&str, &str)]) -> String {
     out
 }
 
-/// 复数档：zh 恒为 other；en 只有 1 → one（台账 §4.2：两档手写，不引 ICU；与
-/// `Intl.PluralRules('en-US')` 对整数的结果一致）。
+/// 复数档只有 one 与 other：en-US 且 n 恰为 1 时用 one，其他情况均为 other。
+/// 不引入 ICU；负数也按此显式条件处理。
 pub fn plural_category(lang: &str, n: i64) -> &'static str {
     if Lang::from_tag(lang) == Lang::EnUs && n == 1 {
         "one"
@@ -80,7 +80,7 @@ impl I18n {
         }
     }
 
-    /// 缺键时回退键名本身（同 TS `t()`）；首帧前的启动字典缺键写空串。
+    /// 缺键回退键名；启动字典例外，缺键返回空串。
     pub fn text(&self, key: &str) -> String {
         match self.dict.get(key) {
             Some(v) => v.clone(),
@@ -89,7 +89,7 @@ impl I18n {
         }
     }
 
-    /// 缺键时回退给定文案（同 TS `tOr()`）。
+    /// 缺键时返回调用方给定的回退文案。
     pub fn text_or(&self, key: &str, fallback: &str) -> String {
         self.dict
             .get(key)
@@ -101,12 +101,12 @@ impl I18n {
         self.dict.contains_key(key)
     }
 
-    /// 同 TS `fmt()`。
+    /// 先取词，再按 vars 顺序替换全部占位。
     pub fn format(&self, key: &str, vars: &[(&str, &str)]) -> String {
         fill(self.text(key), vars)
     }
 
-    /// 同 TS `fmtOr()`。
+    /// 取词缺键时使用 fallback，再按 vars 顺序替换占位。
     pub fn format_or(&self, key: &str, fallback: &str, vars: &[(&str, &str)]) -> String {
         fill(self.text_or(key, fallback), vars)
     }
@@ -122,7 +122,7 @@ impl I18n {
         }
     }
 
-    /// 同 TS `fmtPlural()`：`{n}` 自动注入；`vars` 里再给 `n` 时以 `vars` 为准。
+    /// 按复数档选词并插值；自动提供 n，调用方显式传 n 时使用调用方值。
     pub fn format_plural(&self, key: &str, n: i64, vars: &[(&str, &str)]) -> String {
         let n_text = n.to_string();
         let mut all: Vec<(&str, &str)> = Vec::with_capacity(vars.len() + 1);
@@ -133,7 +133,7 @@ impl I18n {
         fill(self.text(&self.plural_key(key, n)), &all)
     }
 
-    /// 同 TS `tEnumOr(prefix, raw, empty)`（口径单源 `shared/overlay.i18nEnumValue`）：
+    /// 按前缀查枚举翻译：
     /// raw 缺失 / 空 → `empty`；有 `<prefix>.<raw>` → 译文；缺译 → 原文。
     pub fn enum_text(&self, prefix: &str, raw: Option<&str>, empty: &str) -> String {
         let Some(raw) = raw.filter(|r| !r.is_empty()) else {
@@ -241,7 +241,7 @@ impl Tr {
         self.0.with(|d| d.has(key))
     }
 
-    /// 缺键时回退给定文案（同 TS `tOr`：`i18n[key] ?? fallback`，订阅字典）；首帧前的启动字典同样走回退。
+    /// 订阅字典并取词；缺键时使用给定文案，启动字典同样遵守该回退规则。
     pub fn get_or(self, key: &str, fallback: String) -> String {
         self.0
             .with(|d| d.dict.get(key).cloned())
@@ -250,8 +250,7 @@ impl Tr {
 
     /// 当前字典的快照（不订阅；事件回调 / 异步任务里取词用，`Arc` 克隆是 O(1)）。组件体、rAF / 量布局回调同样用它：
     /// 那里不在追踪上下文，追踪读（`get` / `fmt` / `t` …）取值相同，但 debug 构建每次都打 reactive_graph
-    /// 「outside a reactive tracking context」告警（悬浮层每帧重建的 `CardRow` 曾因此在回放里多出约 200 ms
-    /// `console.warn`；A10 删了原先的源码锁，这条约定留在这里）。
+    /// 会产生追踪上下文告警，因此此类读取使用不订阅快照。
     pub fn now(self) -> I18n {
         self.0.get_untracked()
     }
@@ -261,17 +260,17 @@ impl Tr {
         self.0.get()
     }
 
-    /// 带前缀的枚举翻译（同 TS `tEnumOr(prefix, raw, '')`）：raw 缺失 → 空串；缺译 → 原文。
+    /// 带前缀的枚举翻译：raw 缺失时返回空串，缺译时返回原文。
     pub fn enum_or_empty(self, prefix: &str, raw: Option<&str>) -> String {
         self.0.with(|d| d.enum_text(prefix, raw, ""))
     }
 
-    /// 占位替换（同 TS `fmt()`）。
+    /// 订阅字典，取词并按 vars 顺序替换占位。
     pub fn fmt(self, key: &str, vars: &[(&str, &str)]) -> String {
         self.0.with(|d| d.format(key, vars))
     }
 
-    /// 复数（同 TS `fmtPlural()`）：`n` 自动作为 `{n}` 填入。
+    /// 订阅字典并按复数规则取词；n 自动填入，调用方显式提供 n 时优先使用调用方值。
     pub fn fmt_plural(self, key: &str, n: i64, vars: &[(&str, &str)]) -> String {
         self.0.with(|d| d.format_plural(key, n, vars))
     }
@@ -320,7 +319,7 @@ mod tests {
     }
 
     /// 「缺键走回退」按字典有没有这个键判——首帧前的启动字典缺键写空串，按「取词结果 == 键名」判会把
-    /// 空串当成译文、不走回退（`pages::t_or`、`ui_text::render` 的 `fallback` 都改调这两个方法）。
+    /// 空串当成译文而漏掉 fallback；验证 pages::t_or 与 ui_text::render 共用的取词入口。
     #[test]
     fn fallback_checks_presence_not_echo_even_before_the_first_frame() {
         let tr = Tr::default();

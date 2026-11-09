@@ -1,7 +1,7 @@
 //! `UiText` 渲染器。
 //!
-//! 宿主把状态页 / 首启引导的每段文案定稿成「键 + 变量」（[`hm_contract::types::UiText`]），渲染层只取词插值、
-//! 不拼句。规则与 TS `shared/i18n.ts` 的 `t` / `fmt` / `fmtPlural` 同口径，按字段先到先得：
+//! 宿主将文案组织成 UiText 的键、变量或组合片段，渲染层负责取词与递归插值，
+//! 不另改宿主语义。字段按以下优先级解析：
 //! 1. `parts` 有值 → 逐段渲染，以 `t(sepKey)`（优先）或字面 `sep`（缺省空串）连接；
 //! 2. `key` 有值 → 字典缺这个键且给了 `fallback` → 渲染 `fallback`；否则 `plural` → `fmtPlural(key, plural, vars)`、
 //!    `vars` → `fmt(key, vars)`、都没有 → `t(key)`（缺键显示键名）；每个变量值先按本规则递归渲染成串；
@@ -81,8 +81,7 @@ pub(crate) fn render(tr: Tr, t: &UiText, lang: &str) -> String {
     }
 }
 
-/// 本地化数值（规则 4）。时间两档走 `js_sys::Date`（只在 wasm 里调用），结果按键缓存（[`cached_local`]）；字节数是纯函数（一位小数在 wasm 里交给 JS `toFixed`）。
-/// 失败句拼宿主短因（`IpcResult.reason` / `IpcApplied.reason`；外审 U5）：有短因写 `why_key{err}`——通用短因
+/// 失败提示拼接宿主短因（IpcResult.reason / IpcApplied.reason）；有短因时使用 why_key 的 err 占位。通用短因
 /// `err.kind.other` 的「（悬停查看详情）」是给状态行写的，toast 没法悬停，换 toast 专用的 `err.kind.otherToast`（详情在宿主
 /// 日志）；其余交 `render`（`render(tr, reason, "")`：短因只有「键 / 原文」两种形状）。没有短因回 `plain()`（笼统那一句）。
 pub(crate) fn failed_why_text(
@@ -157,7 +156,7 @@ fn cached_local(key: LocalKey, lang: &str, make: impl FnOnce() -> String) -> Str
     })
 }
 
-/// 字节单位阶梯（1024 进位，同 TS `BYTE_UNITS`）。
+/// 字节单位按 1024 进位。
 const BYTE_UNITS: [&str; 4] = ["KB", "MB", "GB", "TB"];
 
 /// `formatByteCount(bytes, locale)`：不足 1 KB 写「512 B」，其余按 KB / MB / GB
@@ -417,7 +416,7 @@ mod tests {
         assert_eq!(render(tr, &progress, "zh-CN"), "11.8 MB / 40.0 MB（29%）");
     }
 
-    /// 平移 TS `formatByteCount` 的口径
+    /// 字节格式覆盖单位边界、四舍五入后的进位和千分位。
     #[test]
     fn byte_count_matches_format_byte_count() {
         assert_eq!(format_byte_count(512.0), "512 B");

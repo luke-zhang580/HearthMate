@@ -1,27 +1,27 @@
-//! 宿主桥（台账 §4.3 推荐第 4 条）：仍经 `window.__TAURI__.core.invoke` / `event.listen`
-//! （`tauri.conf.json` 的 `app.withGlobalTauri: true` 已注入），不依赖 `tauri-sys`。审阅工具 D2 与
-//! cascade-smoke 的 `tauri-mock.js` 替的正是这个全局对象，所以两套替身可原样驱动 WASM 页面，
-//! 做 TS 构建 ↔ WASM 构建的截图对拍。无宿主时测量包读内置样例帧（同源静态文件，见 `state.rs`）。
+//! 宿主桥通过 `window.__TAURI__.core.invoke` 与 `event.listen` 调用宿主。
+//! 该全局对象由 Tauri 的 app.withGlobalTauri 配置注入，不依赖 tauri-sys；浏览器测试使用
+//! tauri-mock.js 提供同名接口，驱动实际 WASM 页面。
+//! 无宿主时测量包读取同源静态样例帧，入口见 state.rs。
 //!
 //! 三层：
 //! - **类型化命令** [`cmd`]：请求按 serde 序列化成 Tauri 的具名参数对象，回包按声明类型反序列化
-//!   （契约类型在 `hm_contract::ipc`）。命令名 = 通道名 kebab → snake（`get-state` → `get_state`，同 TS
-//!   `ipcCommandName`），两种写法都收。
+//!   （契约类型在 hm_contract::ipc）。命令名把通道名的连字符换成下划线，如 get-state → get_state；
+//!   已使用下划线的命令名原样保留。
 //! - **状态流** [`subscribe_frames`]：`state` / `state-shard` / `i18n` 三条流的原始载荷（[`FrameMsg`]），
 //!   合帧语义在 `state.rs`（`FrameMerger`，按版本号合并快照与低频分片）。
-//!   先走 w0-channel 的每窗 `tauri::ipc::Channel`（`subscribe-state-stream`，1 字节流标签 + JSON 原始字节，
+//!   优先使用每窗 tauri::ipc::Channel（subscribe-state-stream，1 字节标签后接 JSON 字节），
 //!   契约 `hm_contract::ipc::{decode_stream_message, StateStreamSubscribed, STATE_STREAM_FORMAT}`），
 //!   没有 `core.Channel` 或订阅失败时回落三个事件；两条路产出同样的 [`FrameMsg`]，`state.rs` 与页面不区分。
-//!   Channel 路径按条回执（`state-stream-ack`，审阅 A08 消费者背压；节流在 `stream_ack.rs`），事件回落不回执。
+//!   Channel 路径按接收条数回执，节流由 stream_ack.rs 管理；事件回落不发送回执。
 //! - **单播事件** [`listen_event`] / [`listen_raw`]：`clipboard-deck` / `focus-main` / `overlay-notify` /
-//!   `main-hidden-to-tray`，一律只收发给本窗口的（同 TS `listenOwn`）。
+//!   main-hidden-to-tray，使用本窗口 label 限定目标；取不到 label 时退回默认目标。
 //!
 //! Promise → Future 用本文件的 [`promise_future`]（Promise 回调 + 单次信道，不引
 //! wasm-bindgen-futures 直接依赖——依赖白名单只放行 hm-contract）；`async fn` 由
 //! `leptos::task::spawn_local` 驱动。
 //!
-//! PoC 时代的回调式接口（[`invoke`] / [`on_settle`] / [`fetch_text`]）保留给 `status.rs` 的帧打点页面与
-//! `boot.rs` 的图标表（PoC 悬浮层的 `listen` 随批 4 正式实现删除）。
+//! 回调式 invoke / on_settle / fetch_text 接口供状态页 PoC 帧打点与
+//! 启动图标加载使用。
 
 use std::cell::RefCell;
 use std::collections::HashSet;
@@ -78,7 +78,7 @@ fn get_path(root: &JsValue, path: &[&str]) -> Option<JsValue> {
     Some(cur)
 }
 
-/// 当前窗口 label（同 TS `currentWindowLabel`）：优先
+/// 当前窗口 label 优先取
 /// `__TAURI__.webviewWindow.getCurrentWebviewWindow().label`，其次
 /// `__TAURI_INTERNALS__.metadata.currentWebview.label`；都取不到（替身 / 普通浏览器）为 `None`。
 pub fn current_window_label() -> Option<String> {
@@ -154,12 +154,12 @@ pub fn js_error_text(err: &JsValue) -> String {
 
 /* ───────────────────────── 命令 ───────────────────────── */
 
-/// 通道名 → Tauri 命令名（kebab → snake；已是 snake 的原样）。同 TS `ipcCommandName`。
+/// 通道名中的连字符转为下划线；已是下划线形式时不变。
 pub fn command_name(channel: &str) -> String {
     channel.replace('-', "_")
 }
 
-/// 请求（已序列化成 JSON 树）→ Tauri 具名参数对象。`null`（`()` / `None`）= 不带参数，与 TS 桥「undefined 整键省略」同口径。
+/// 已序列化 JSON 请求转为 Tauri 具名参数；null（() / None）表示不传参数对象。
 fn encode_args(value: &Value) -> Result<Option<JsValue>, BridgeError> {
     if value.is_null() {
         return Ok(None);
@@ -195,7 +195,7 @@ fn invoke_with(cmd: &str, args: Option<&JsValue>) -> Result<Promise, BridgeError
 /// 类型化命令。
 ///
 /// - `name`：通道名（`"get-arena-runs"`）或命令名（`"get_arena_runs"`）；
-/// - `req`：具名参数对象，形状与 TS `IPC_ARG_NAMES` 一致（如 `set-lang` 传 `{"lang": "en-US"}`）。
+/// - req：契约声明的具名参数对象，例如 set-lang 传 {"lang": "en-US"}。
 ///   无参命令传 `&()`（序列化为 `null` → 不带参数）；
 /// - `Resp`：回包类型（`hm_contract::ipc::*` / `hm_contract::types::*`）；命令返回 `()` 时写 `()`。
 ///
@@ -330,7 +330,7 @@ const ARCHETYPE_REFRESH_MISMATCH: &str =
 /// ——依次试报告、已写入、已撤销、失败信封，都不是时报 untagged 原文案（成败、变体、报错文本逐例对拍，见
 /// `size_main_tests`）。区别只在路径：derive 版先把回包缓冲成 serde 的 `Content`，再用 `ContentRefDeserializer` 逐变体
 /// 试，给报告整棵（`DraftSlice` / `ArchetypeDiffReport` / `DraftAddition` / `DraftSkipped` …）编一份 `Content` 后端
-/// （twiggy @11afadb4 约 25 K raw）；回包本来就是 [`call`] 给的树，前三种用 `tree_de` 的字段读取器、失败信封用 [`ObjDe`]
+/// 这里回包已是 call 给出的树，前三种变体直接使用 tree_de 字段读取器，失败信封使用 ObjDe，
 /// 在同一棵树上试，不缓冲。唯一口径差同 [`ObjDe`]：结构体只收对象（宿主序列化结构体恒为对象）。
 pub(crate) fn archetype_refresh_from_tree(
     reply: &Value,
@@ -367,7 +367,7 @@ fn decode_failed(name: &str, detail: String) -> BridgeError {
 }
 
 thread_local! {
-    /// 已经落过宿主日志的「回包形状不符」命令（NEW-hmui-b1-05：按命令名限流，每个命令每次运行只落一条）
+    /// 已上报回包解码失败的命令集合；同一规范命令名在页面生命周期内只上报一次。
     static DECODE_REPORTED: RefCell<HashSet<String>> = RefCell::new(HashSet::new());
 }
 
@@ -378,8 +378,8 @@ fn first_decode_failure(seen: &mut HashSet<String>, name: &str) -> bool {
     cmd != "renderer_log" && seen.insert(cmd)
 }
 
-/// 回包形状与声明的类型对不上（严格反序列化，TS 不校验形状、没有这种失败）：控制台每次都打，宿主日志按命令名
-/// 只落第一次（NEW-hmui-b1-05：此前多数调用点把失败吞成「不出数」——尘 / 对阵 / 衍生物不出，诊断包里也没有痕迹）。
+/// 回包与声明类型不匹配时，每次写控制台，宿主日志按规范命令名
+/// 仅记录首次失败；日志通道自己不再上报。
 fn report_decode(name: &str, err: &BridgeError) {
     let message = format!("[hm-ui] {name} 回包解码失败：{err}");
     leptos::logging::error!("{message}");
@@ -401,8 +401,8 @@ fn send_renderer_log(message: String) {
 
 /// JSON 文本 → `T`：先解成 `serde_json::Value`，再在树上解（[`ObjDe`]）。
 ///
-/// 整个 wasm 里契约类型只走「`Value` 树 + [`ObjDe`]」这一个反序列化后端（整帧也是，见 `state.rs::decode_frame`）：直接 `from_str::<T>` 会给每个回包类型再编一份 `&str` 后端，单类型解码代码翻倍（
-/// 写法规约 W-9）。解码成功时结果与 `from_str::<T>` 相同；失败时的报错文本不带行列号。
+/// 契约回包与整帧复用 Value 树上的 ObjDe 解码，避免为每个类型再单态化文本反序列化后端。
+/// 合法输入与 from_str::<T> 结果相同；此路径错误文本不带原 JSON 的行列号。
 fn decode_text<T: DeserializeOwned>(text: &str) -> Result<T, BridgeError> {
     let tree =
         serde_json::from_str::<Value>(text).map_err(|e| BridgeError::Decode(e.to_string()))?;
@@ -419,8 +419,8 @@ pub fn fire(name: &'static str) {
 }
 
 /// 页面拉取失败但界面只画失败态时用：控制台打一条，再经 `renderer-log` 落主进程日志，
-/// 免得「整页加载失败、诊断包里什么都没有」（w-d2：竞技场回包缺必填字段时就是这样）。
-/// 无宿主（D2 / 单测）时只打控制台；回包解码失败已由 [`cmd`] 按命令名落过（限流），这里不再重复发。
+/// 将页面失败保留到诊断日志中。
+/// 无宿主时只写控制台；Decode 已由命令解码层上报，这里不重复发送。
 pub fn report_error(what: &str, err: &BridgeError) {
     let message = format!("[hm-ui] {what} 失败：{err}");
     leptos::logging::error!("{message}");
@@ -451,7 +451,7 @@ pub fn invoke_detached(name: &str, args: &JsValue) -> bool {
     true
 }
 
-/// `window.__TAURI__.core.invoke(cmd)`（PoC 回调式接口，只用于无参命令；只有状态页 PoC 用，随它进测量包，W10）。
+/// 测量页的无参回调式命令入口，返回 window.__TAURI__.core.invoke(cmd) 的 Promise。
 #[cfg(any(test, feature = "replay"))]
 pub fn invoke(cmd: &str) -> Result<Promise, JsValue> {
     let args = Array::new();
@@ -605,7 +605,7 @@ fn listen_with(
     Ok(promise)
 }
 
-/// 只收本窗口的事件（同 TS `listenOwn`），回调收到原始 `event.payload`。
+/// 按本窗口目标订阅，回调接收原始 event.payload；无窗口 label 时使用默认目标。
 pub fn listen_raw(
     event: &str,
     on_payload: impl FnMut(JsValue) + 'static,
@@ -652,7 +652,7 @@ pub fn decode_value<T: DeserializeOwned>(value: &JsValue) -> Result<T, BridgeErr
 
 /* ───────────────────────── 状态流 ───────────────────────── */
 
-/// 状态通道名（契约 `hm_contract::ipc::events`，宿主发的就是它；TS `STATE_CHANNEL` 等）。
+/// 状态通道名来自 hm_contract::ipc::events，与宿主发送端共用。
 pub const STATE_CHANNEL: &str = events::STATE;
 /// 低频分片通道。
 pub const STATE_SHARD_CHANNEL: &str = events::STATE_SHARD;
@@ -705,7 +705,7 @@ pub enum FrameTransport {
     Events,
 }
 
-/// Channel 消息 → 字节。消息形态认三种（同 TS 桥）：`ArrayBuffer`（绝大多数）、字节视图（typed array /
+/// Channel 消息转为字节，接受 ArrayBuffer、字节视图（typed array /
 /// DataView）、数字数组（IPC 退到 postMessage 时 `Vec<u8>` 被写成数组）；认不出 / 数组里有非字节值返回 `None`。
 fn message_bytes(msg: &JsValue) -> Option<Vec<u8>> {
     if let Some(buf) = msg.dyn_ref::<js_sys::ArrayBuffer>() {
@@ -745,8 +745,8 @@ fn byte_of(n: f64) -> Option<u8> {
 /// `hm_contract::ipc::decode_stream_message`）。空消息 / 未知标签 / 坏 JSON 返回 `None`（整条丢弃）。
 ///
 /// 先 `str::from_utf8` 再 `from_str`，不用 `from_slice`：wasm 里 JSON 文本解析只留 `StrRead` 一份
-/// （`call` / 事件回落 / 回包都走 `from_str`），`from_slice` 会把 `SliceRead` 整套解析器再编一份（twiggy @30915638
-/// 约 9 K raw）。成败与结果不变：`SliceRead` 对字符串里的非法 UTF-8 本来就报错（`InvalidUnicodeCodePoint`），
+/// （call、事件回落与回包都走 from_str），避免再单态化 SliceRead 文本解析器。
+/// SliceRead 对字符串中的非法 UTF-8 同样报错；
 /// 字符串外的非 ASCII 字节在 JSON 里本来就是语法错，所以「整段是合法 UTF-8」正是 `from_slice` 能成功的前提；
 /// 合法 UTF-8 上两种读法逐字节同解（单测 `frame_bytes_decode_same_as_from_slice`）。
 pub fn decode_frame_bytes(bytes: &[u8]) -> Option<FrameMsg> {
@@ -767,7 +767,7 @@ fn channel_accepted(reply: &IpcReply<StateStreamSubscribed>) -> Option<u64> {
     }
 }
 
-/// 状态流回执命令（审阅 A08）：入参 `{ sub, received, resync? }`（`resync: true` = 本订阅丢过坏帧、请整份重发，只在
+/// 状态流回执入参为 { sub, received, resync? }；resync=true 表示订阅丢过坏帧，请求整份重发，仅在
 /// 要请求时带；限速见 `stream_ack.rs`），回包 `{ ok }` 不看。
 const STATE_STREAM_ACK: &str = commands::STATE_STREAM_ACK;
 
@@ -1033,14 +1033,14 @@ async fn subscribe_channel(sink: &FrameSink, audience: Option<&str>) -> bool {
 }
 
 /// 订阅三条状态流，挂上后返回实际传输——调用方随后
-/// `get-state`、再发 `renderer-ready`（w0-channel §2 的顺序：订阅 → get_state → renderer_ready）。
+/// 调 get-state，再发 renderer-ready；先建立订阅，避免快照与后续更新之间漏接消息。
 ///
 /// `audience`：订阅 Channel 时向宿主声明的受众（`crate::state::Frame::AUDIENCE`）；`None` = 不声明，宿主按
 /// 窗口 label 定受众。回落到事件时不起作用（全局事件没法按窗口给不同载荷）。
 ///
 /// 先走每窗 Channel（原始字节 → [`decode_frame_bytes`]，不再过一遍 JS 对象）；没有 `core.Channel`
 /// （冒烟替身场景设 `noChannel: true`）或订阅失败时回落 `event.listen`（载荷是 JS 对象，先 `JSON.stringify` 再
-/// `serde_json`），与 TS `tauri/api.ts` 的 `subscribeStateStreams` 同口径。两条路产出同样的 [`FrameMsg`]。
+/// serde_json）。两条路径统一产出 FrameMsg。
 pub async fn subscribe_frames(
     audience: Option<&str>,
     cb: impl FnMut(FrameMsg) + 'static,
@@ -1049,7 +1049,7 @@ pub async fn subscribe_frames(
     if subscribe_channel(&sink, audience).await {
         return Ok(FrameTransport::Channel);
     }
-    // 回落：与 TS createStateBridge 同序 i18n → state-shard → state
+    // 回落事件按 i18n → state-shard → state 的顺序登记。
     let pending = [
         frame_listener(I18N_CHANNEL, FrameMsg::I18n, Rc::clone(&sink))?,
         frame_listener(STATE_SHARD_CHANNEL, FrameMsg::Shard, Rc::clone(&sink))?,
@@ -1135,7 +1135,7 @@ fn storage_call(method: &str, args: &Array) -> Option<JsValue> {
 }
 
 /// `localStorage.getItem(key)`；存储不可用 / 缺键为 `None`。经 Reflect 调用，不需要 web-sys 的
-/// `Storage` 特性（Cargo.toml 的特性表只随 §2 约定接口增补）。
+/// Storage 特性。
 pub fn storage_get(key: &str) -> Option<String> {
     let args = Array::new();
     args.push(&JsValue::from_str(key));
@@ -1353,7 +1353,7 @@ mod tests {
         assert_eq!(Pin::new(&mut rx).poll(&mut cx), Poll::Ready(None));
     }
 
-    /// w-size §10.6：回包经 `&Value` 解与直接 `from_str::<T>` 结果相同（整帧样例 + 信封两种形状），
+    /// 回包经 Value 树解码与直接 from_str::<T> 结果相同，覆盖整帧样例与信封；
     /// 坏 JSON / 形状不符都归到 `Decode`。
     #[test]
     fn decode_text_goes_through_value_with_same_result() {
