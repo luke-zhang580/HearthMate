@@ -424,7 +424,7 @@ mod tests {
         }
     }
 
-    /// overlayDeckDom「灰显 / 隐藏两档」的结构半边：隐藏档（宿主标 `hidden`）的行不进主列表，灰显档留在原位。
+    /// 主列表隐藏行不进入结构，灰显行留在原位。
     #[test]
     fn shape_skips_hidden_rows_and_counts_sections() {
         let deck = DeckVM {

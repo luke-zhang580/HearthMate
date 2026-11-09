@@ -350,7 +350,7 @@ mod tests {
             .collect()
     }
 
-    /// overlayGraveDom「墓地展开态：阵亡随从只列一次，池归属改走徽章 + 行内标记」逐条平移（① ～ ⑨）。
+    /// 阵亡随从只列一次，池归属由区头徽章与行标记表示。
     #[test]
     fn died_listed_once_pool_marks_and_badges() {
         let tr = zh();

@@ -1076,7 +1076,7 @@ pub fn json_text(value: &JsValue) -> Option<String> {
         .and_then(|s| JsValue::from(s).as_string())
 }
 
-/// 宿主载荷（JS 对象）→ JSON 文本（PoC 页面用；同 [`json_text`]；随状态页 PoC 进测量包，W10）。
+/// 将宿主 JS 载荷转为 JSON 文本，供测量入口使用；序列化规则同 json_text。
 #[cfg(any(test, feature = "replay"))]
 pub fn to_json_text(value: &JsValue) -> Option<String> {
     json_text(value)

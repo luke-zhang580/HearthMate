@@ -9,7 +9,7 @@
 //!
 //! 页面复用共享样式与组件；数据只读 `AppCtx.state` 与 `bridge::cmd` 拉取的类型化回包。
 //!
-//! 本文件放三页共用的小件：JS 数字口径（`String(n)` / `toFixed` / `Math.round` / `parseFloat`）、卡库代次、取词辅助、
+//! 本文件提供页面共用的 JS 数字语义、卡库代次、取词辅助，
 //! 主窗共用 chip、badge、note、metric、职业图与法力曲线，
 //! 焦点 / 滚动 / 深链。卡图地址口径只在 `components`（`card_art_tile_css` / `card_art_tile_urls`）一处；宿主色阶 /
 //! 色档的类名读 `hm_contract::match_views` 的 `WrTone` / `PlaceTone`。

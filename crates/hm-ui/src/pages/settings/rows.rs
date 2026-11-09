@@ -973,9 +973,9 @@ struct Field {
     num: Option<[String; 4]>,
 }
 
-/// 文本类原生输入框（属性顺序同各控件原先单写时：`type` `id` `data-setting` `aria-labelledby` `[spellcheck]`
-/// `[placeholder]` `[autocomplete]` `[min max step data-setting-default]`，再 `prop:value` / `.is-invalid` / `disabled`；
-/// 用不到的为 None 不写出，DOM 与四份各写时逐字节相同）。
+/// 文本控件属性依次为 type、id、data-setting、aria-labelledby、可选 spellcheck，
+/// 以及形态相关属性；
+/// 不适用的可选属性不写出。
 fn field_input(
     f: Field,
     value: Signal<String>,

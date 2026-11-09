@@ -256,7 +256,7 @@ async fn reload(tr: Tr, force: bool) {
     }
     let res: Result<IpcReply<Vec<SavedDeck>>, _> =
         bridge::cmd_reply_with("deck_lib_list", &NoArgs {}, crate::tree_de::saved_decks).await;
-    // 越权 / 存储不可用的失败信封与 IPC 拒绝同按「加载失败」；IPC 本身失败另落主进程日志（w-d2）
+    // 失败信封与桥拒绝均记为加载失败；桥错误另记录宿主日志。
     let list = match res {
         Ok(IpcReply::Data(list)) => Some(list),
         Ok(IpcReply::Failed(_)) => None,
