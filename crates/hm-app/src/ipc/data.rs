@@ -1213,10 +1213,20 @@ fn prepare_restore_blocking(
 }
 
 fn confirm_restore_blocking(prepared: hm_data::fs::restore::PreparedRestore) -> RestoreDataReply {
+    let legacy_pending = prepared.preview().legacy_pending_set_aside;
     match hm_data::fs::restore::stage_restore(prepared) {
-        Ok(names) => {
-            tracing::warn!("[restore] 已确认备份 {} 项，等重启换入", names.len());
-            RestoreDataReply::staged(names)
+        Ok(mut names) => {
+            if legacy_pending == Some(true) {
+                names.retain(|name| name != hm_data::matches::pending::PENDING_MATCHES_FILE);
+                tracing::warn!("[restore] 旧待重投文件已暂存，等重启留底");
+            }
+            tracing::warn!(
+                "[restore] 已确认可加载的备份 {} 项，等重启换入",
+                names.len()
+            );
+            let mut reply = RestoreDataReply::staged(names);
+            reply.legacy_pending_set_aside = legacy_pending;
+            reply
         }
         Err(error) => restore_write_failed(&error),
     }

@@ -1315,7 +1315,11 @@ async fn restore_flow(tr: Tr, mut res: Result<RestoreDataReply, bridge::BridgeEr
             let n = reply.restored.as_ref().map_or(0, Vec::len) as i64;
             feedback::toast(
                 ToastKind::Ok,
-                dict.format_plural("status.restoreDone", n, &[]),
+                if reply.legacy_pending_set_aside == Some(true) {
+                    dict.format_plural("status.restoreLegacyPendingStaged", n, &[])
+                } else {
+                    dict.format_plural("status.restoreDone", n, &[])
+                },
             );
         }
         Ok(reply) if reply.ok => {}

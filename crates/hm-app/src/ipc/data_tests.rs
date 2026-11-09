@@ -1009,6 +1009,39 @@ fn restore_copies_whitelisted_files_only() {
     );
 }
 
+#[test]
+fn restore_confirmation_counts_recoverable_files_separately_from_legacy_pending() {
+    for with_arena in [false, true] {
+        let root = tempfile::tempdir().expect("临时目录");
+        let src = root.path().join("src");
+        std::fs::create_dir(&src).expect("备份源");
+        std::fs::write(
+            src.join("pending-matches.json"),
+            r#"{"v":1,"pending":[],"failed":[],"catchupClearedThrough":100}"#,
+        )
+        .expect("旧待重投队列");
+        if with_arena {
+            std::fs::write(src.join("arena.json"), r#"{"runs":[]}"#).expect("竞技场记录");
+        }
+        let published = run_backup(&root.path().join("backup"), &src, "9.9.9");
+        let package = std::path::Path::new(published["path"].as_str().expect("path"));
+        let target = root.path().join("userData");
+        std::fs::create_dir(&target).expect("恢复目标");
+        let reply = restore_staged(package, &target);
+        let restored = if with_arena {
+            json!(["arena.json"])
+        } else {
+            json!([])
+        };
+        assert_eq!(
+            reply,
+            json!({
+                "ok": true, "restored": restored, "restarting": true, "legacyPendingSetAside": true
+            })
+        );
+    }
+}
+
 /// 战棋记录的 `bgLastCombat`（最后一战双方阵容）不随分页下发，它唯一的出口是
 /// 单局「导出回放」——按键取整条记录（`find_match_record`，活动集 / 归档都取完整行），导出件的
 /// `record.bgLastCombat` 就是外部模拟器要粘的盘面。锁住「分页不带、整条记录带」：谁把整条记录也

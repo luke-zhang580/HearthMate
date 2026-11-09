@@ -13,6 +13,7 @@ struct_readers! {
         req ok,
         opt preview: |v| preview(v).map(Box::new),
         opt restored,
+        opt legacy_pending_set_aside,
         opt restarting,
         opt error,
         opt reason,
@@ -24,6 +25,7 @@ struct_readers! {
         req displaced,
         req retained_trees,
         req skipped_lines: |v| seq_with(v, skipped_lines),
+        opt legacy_pending_set_aside,
         req replaces_scheduled_restore,
         opt created_at,
         opt app_version,
@@ -63,6 +65,7 @@ mod tests {
                 "retainedTrees":["skins","replays"],
                 "skippedLines":[{"file":"matches.json.wal","lines":u64::MAX},
                     {"file":"matches.archive.jsonl","lines":1}],
+                "legacyPendingSetAside":true,
                 "replacesScheduledRestore":scheduled,
                 "createdAt":"2026-10-27T01:02:03Z","appVersion":"0.9.0"
             }});
@@ -77,6 +80,7 @@ mod tests {
             assert_eq!(p.skipped_lines[0].lines, u64::MAX);
             assert_eq!(p.skipped_lines[1].file, "matches.archive.jsonl");
             assert_eq!(p.replaces_scheduled_restore, scheduled);
+            assert_eq!(p.legacy_pending_set_aside, Some(true));
             check_tree_with(wire.clone(), restore_data);
             for kind in [
                 json!({"file":null}),
@@ -99,6 +103,7 @@ mod tests {
         for wire in [
             json!({"ok":true}),
             json!({"ok":true,"preview":null,"restored":[],"restarting":false}),
+            json!({"ok":true,"restored":[],"legacyPendingSetAside":true,"restarting":true}),
             json!({"ok":true,"restored":["pending-matches.json","matches.json"],"restarting":true}),
             json!({"ok":false,"error":"invalid","reason":{"key":"restore.defect.body",
                 "vars":{"file":{"raw":"pending-matches.json"}},

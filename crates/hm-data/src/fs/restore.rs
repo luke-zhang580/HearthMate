@@ -197,7 +197,7 @@ pub enum RestoreOutcome {
     Nothing,
     /// 已换入。
     Applied {
-        /// 换进 userData 的文件（随后是整树换入的目录名，如 `skins`）。
+        /// 实际换进 userData 的文件（随后是整树换入的目录名，如 `skins`）。
         files: Vec<String>,
         /// 实际挪走的旧 WAL。
         displaced: Vec<String>,
@@ -438,6 +438,7 @@ pub fn prepare_restore(
                     lines: lines as u64,
                 })
                 .collect(),
+            legacy_pending_set_aside: verdict.legacy_pending_set_aside.then_some(true),
             replaces_scheduled_restore: marker_path(user_data).exists(),
             created_at: verdict.created_at,
             app_version: verdict.app_version,

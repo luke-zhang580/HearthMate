@@ -77,8 +77,19 @@ pub struct BodyCheckers {
     /// `matches.archive.jsonl` 的一行原始字节（已去 `\r`、非空白）能否解析出一条战绩
     /// （归档读取器 `parse_match_archive_lines` 的逐行解析）。
     pub archive_line: fn(&[u8]) -> bool,
-    /// pending 队列头与清除元数据能否由当前读取器识别；消费 JSON，避免克隆全部身份历史。
-    pub pending_metadata: fn(Value) -> bool,
+    /// pending 队列头与清除元数据在当前启动读取器中的处理方式。
+    pub pending_metadata: fn(Value) -> PendingMetadata,
+}
+
+/// 恢复预览对待重投文件的分类，与启动读取器共用元数据解析。
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum PendingMetadata {
+    /// 队列交给当前读取器加载。
+    Load,
+    /// 启动读取器识别为旧格式，成功留底后按空队列重建。
+    SetAside,
+    /// 元数据无法识别，当前读取器拒写。
+    Reject,
 }
 
 /// 战绩 WAL 一行的分类：开档读 WAL（`matches::store`）与恢复前校验共用同一个判定。
@@ -134,6 +145,8 @@ pub struct BackupVerdict {
     pub digests_checked: usize,
     /// 按读取器口径会被跳过的坏行：`(文件名, 行数)`，只列行数 > 0 的。
     pub skipped_lines: Vec<(String, usize)>,
+    /// 待重投文件仅换入供启动读取器留底。
+    pub legacy_pending_set_aside: bool,
     /// 清单自带的备份时间与应用版本；缺省或为空时不猜测。
     pub created_at: Option<String>,
     pub app_version: Option<String>,
@@ -363,6 +376,7 @@ pub fn verify_staged_backup(
     let manifest = read_manifest(backup_dir)?;
     let entries = check_listing(&manifest, names, staged_files, staged_tree_files)?;
     let mut skipped_lines = Vec::new();
+    let mut legacy_pending_set_aside = false;
     for entry in &entries {
         let name = entry.name.as_str();
         let path = backup_join(staging, name)?;
@@ -391,11 +405,17 @@ pub fn verify_staged_backup(
                 if !root_matches(root, &value) {
                     return Err(body_defect(name, format!("顶层应是 {root:?}")));
                 }
-                if name == "pending-matches.json" && !(checkers.pending_metadata)(value) {
-                    return Err(body_defect(
-                        name,
-                        "待重试队列头或清除元数据无法由当前版本读取",
-                    ));
+                if name == "pending-matches.json" {
+                    match (checkers.pending_metadata)(value) {
+                        PendingMetadata::Load => {}
+                        PendingMetadata::SetAside => legacy_pending_set_aside = true,
+                        PendingMetadata::Reject => {
+                            return Err(body_defect(
+                                name,
+                                "待重试队列头或清除元数据无法由当前版本读取",
+                            ));
+                        }
+                    }
                 }
             }
             Some(UserDataBody::Lines) => {
@@ -416,6 +436,7 @@ pub fn verify_staged_backup(
     Ok(BackupVerdict {
         digests_checked: entries.len(),
         skipped_lines,
+        legacy_pending_set_aside,
         created_at: manifest.created_at,
         app_version: manifest.app_version,
     })
@@ -430,7 +451,7 @@ mod tests {
             match_wal_line: |_| WalLineClass::Valid,
             deck_wal_line: |_, _| true,
             archive_line: |_| true,
-            pending_metadata: |_| true,
+            pending_metadata: |_| PendingMetadata::Load,
         }
     }
 

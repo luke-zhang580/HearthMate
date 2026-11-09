@@ -47,11 +47,17 @@ fn preview_content(dict: &I18n, preview: &RestorePreview) -> Option<Element> {
             entry.name.clone()
         };
         let bytes = crate::ui_text::format_byte_count(entry.bytes as f64);
-        let action = dict.text(if entry.replaces_current {
-            "restore.preview.replace"
-        } else {
-            "restore.preview.add"
-        });
+        let action = dict.text(
+            if preview.legacy_pending_set_aside == Some(true)
+                && entry.name == "pending-matches.json"
+            {
+                "restore.preview.legacyPending"
+            } else if entry.replaces_current {
+                "restore.preview.replace"
+            } else {
+                "restore.preview.add"
+            },
+        );
         for text in [&name, &bytes, &action] {
             let cell = body.el("td", "", Some(text))?;
             row.append_child(&cell).ok()?;
@@ -82,6 +88,12 @@ fn preview_content(dict: &I18n, preview: &RestorePreview) -> Option<Element> {
             })
             .collect();
         body.list("note warn", &lines);
+    }
+    if preview.legacy_pending_set_aside == Some(true) {
+        body.paragraph(
+            &dict.text("restore.preview.legacyPendingDetail"),
+            "note warn",
+        );
     }
     if preview.replaces_scheduled_restore {
         body.paragraph(&dict.text("restore.preview.pending"), "note warn");

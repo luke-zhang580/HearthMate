@@ -18,7 +18,7 @@ pub fn body_checkers() -> BodyCheckers {
         match_wal_line: crate::matches::store::classify_wal_line,
         deck_wal_line: crate::decklib::deck_wal_line_is_valid,
         archive_line: |raw| crate::matches::archive::parse_match_archive_line(raw).is_some(),
-        pending_metadata: crate::matches::pending::spill_metadata_is_readable,
+        pending_metadata: crate::matches::pending::classify_spill_metadata,
     }
 }
 
@@ -29,6 +29,7 @@ mod tests {
 
     #[test]
     fn pending_metadata_checker_agrees_with_startup_write_protection() {
+        use crate::fs::backup_verify::PendingMetadata;
         use crate::matches::{
             pending::PendingMatchSpill, sanitize_match_record, CatchupClearBoundary,
         };
@@ -112,7 +113,11 @@ mod tests {
         for (body, readable, set_aside) in cases {
             assert_eq!(
                 (body_checkers().pending_metadata)(body.clone()),
-                readable,
+                match (readable, set_aside) {
+                    (false, _) => PendingMetadata::Reject,
+                    (true, true) => PendingMetadata::SetAside,
+                    (true, false) => PendingMetadata::Load,
+                },
                 "{body}"
             );
             let dir = tempfile::tempdir().expect("临时目录");

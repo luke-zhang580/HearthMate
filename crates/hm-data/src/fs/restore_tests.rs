@@ -1427,8 +1427,12 @@ fn a01_pending_older_build_metadata_is_restored_then_set_aside() {
     );
     let mut identities = serde_json::to_value(identities).expect("身份集合");
     identities["legacyThrough"] = json!(1_600_000_000_000_i64);
+    let record = crate::matches::sanitize_match_record(&json!({
+        "sourceKey":"queued-before-upgrade", "ts":7, "result":"WON"
+    }))
+    .expect("合法待重投记录");
     let queued = json!([{
-        "record": {"sourceKey":"queued-before-upgrade", "ts":7, "result":"WON"},
+        "record": record,
         "context": {"catchup": true},
         "attempts": 2
     }]);
@@ -1437,42 +1441,75 @@ fn a01_pending_older_build_metadata_is_restored_then_set_aside() {
     });
     let mut with_identities = time_only.clone();
     with_identities["catchupClearedMatches"] = identities;
-    for body in [time_only, with_identities] {
-        let (root, ud, src) = a01_fixture();
+    for (body, only_pending, copy_fails) in [
+        (time_only.clone(), false, false),
+        (with_identities, true, false),
+        (time_only, false, true),
+    ] {
+        let (root, ud, mut src) = a01_fixture();
+        if only_pending {
+            src = root.path().join("only-pending");
+        }
         let original = body.to_string();
         write(&src, "pending-matches.json", &original);
         let backup = published(root.path(), &src);
         let prepared = prepare_restore(&BACKUP_USER_DATA_FILES, &backup, &ud, &checkers())
             .expect("旧队列文件不拦整包")
             .expect("有内容");
+        assert_eq!(prepared.preview().legacy_pending_set_aside, Some(true));
+        assert!(prepared
+            .preview()
+            .entries
+            .iter()
+            .any(|entry| entry.name == "pending-matches.json"));
         super::stage_restore(prepared).expect("确认");
-        assert!(matches!(
-            apply_pending_restore(&ud).expect("换入"),
-            RestoreOutcome::Applied { .. }
-        ));
-        assert_eq!(read(&ud, "matches.json").as_deref(), Some(r#"[{"ts":1}]"#));
+        // 旧版本写下的恢复标记只登记实际换入的文件。
+        let marker: serde_json::Value =
+            serde_json::from_str(&read(&ud, super::RESTORE_MARKER_FILE).expect("已确认的恢复标记"))
+                .expect("有效标记");
+        assert!(marker.get("legacyPendingSetAside").is_none());
+        let RestoreOutcome::Applied { files, .. } = apply_pending_restore(&ud).expect("换入")
+        else {
+            panic!("应换入旧文件供留底");
+        };
+        assert!(files.iter().any(|file| file == "pending-matches.json"));
+        assert_eq!(files.len() == 1, only_pending);
+        assert_eq!(
+            read(&ud, "matches.json").as_deref(),
+            Some(if only_pending { "[]" } else { r#"[{"ts":1}]"# })
+        );
         assert_eq!(
             read(&ud, "pending-matches.json").as_deref(),
             Some(original.as_str()),
             "已校验字节原样换入"
         );
+        let backup = ud.join("pending-matches.json.corrupt-42");
+        if copy_fails {
+            fs::create_dir(&backup).expect("占用留底路径");
+        }
         let mut spill = crate::matches::pending::PendingMatchSpill::new(
             &ud.join("pending-matches.json"),
             crate::clock::Clock::Fixed(42),
         );
         let restored = spill.read();
-        assert!(!spill.write_blocked(), "{original}");
-        assert!(restored.pending.is_empty(), "队列条目只在留底里");
-        assert_eq!(
-            read(&ud, "pending-matches.json.corrupt-42").as_deref(),
-            Some(original.as_str()),
-            "整份留底"
-        );
-        assert!(spill.write(&[], &[]).is_none());
-        assert_eq!(
-            read(&ud, "pending-matches.json").as_deref(),
-            Some(r#"{"v":1,"pending":[],"failed":[]}"#)
-        );
+        assert_eq!(spill.write_blocked(), copy_fails);
+        assert!(restored.error.is_some());
+        if copy_fails {
+            assert_eq!(restored.pending.len(), 1, "留底失败时保留内存队列");
+            assert!(spill.write(&[], &[]).is_some(), "留底失败时拒绝覆盖");
+            assert_eq!(
+                read(&ud, "pending-matches.json").as_deref(),
+                Some(original.as_str())
+            );
+        } else {
+            assert!(restored.pending.is_empty(), "队列条目只在留底里");
+            assert_eq!(fs::read_to_string(&backup).expect("留底"), original);
+            assert!(spill.write(&[], &[]).is_none());
+            assert_eq!(
+                read(&ud, "pending-matches.json").as_deref(),
+                Some(r#"{"v":1,"pending":[],"failed":[]}"#)
+            );
+        }
     }
 }
 

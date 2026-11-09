@@ -359,16 +359,19 @@ fn has_spill_queue(map: &Map<String, Value>) -> bool {
         .any(|key| map.get(*key).is_some_and(Value::is_array))
 }
 
-/// 只判定读取器会拒写的队列头 / 清除元数据；队列条目仍沿用逐条容错口径。
-/// 旧构建写的清除元数据算可读：读取器整份留底后按空队列重建，不拒写。
-pub(crate) fn spill_metadata_is_readable(mut value: Value) -> bool {
-    value.as_object_mut().is_some_and(|map| {
-        has_spill_queue(map)
-            && matches!(
-                read_clear_metadata(map),
-                Ok(_) | Err(PendingMetadataError::OlderBuild)
-            )
-    })
+/// 分类队列头和清除元数据。队列条目仍沿用启动读取器的逐条容错口径。
+pub(crate) fn classify_spill_metadata(
+    mut value: Value,
+) -> crate::fs::backup_verify::PendingMetadata {
+    use crate::fs::backup_verify::PendingMetadata;
+    let Some(map) = value.as_object_mut().filter(|map| has_spill_queue(map)) else {
+        return PendingMetadata::Reject;
+    };
+    match read_clear_metadata(map) {
+        Ok(_) => PendingMetadata::Load,
+        Err(PendingMetadataError::OlderBuild) => PendingMetadata::SetAside,
+        Err(_) => PendingMetadata::Reject,
+    }
 }
 
 impl PendingMatchSpill {

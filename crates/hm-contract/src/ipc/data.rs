@@ -239,6 +239,9 @@ ipc_contract! {
         pub displaced: Vec<String>,
         pub retained_trees: Vec<String>,
         pub skipped_lines: Vec<RestoreSkippedLines>,
+        /// 旧待重投队列会在启动时留底。
+        #[serde(skip_serializing_if = "Option::is_none")]
+        pub legacy_pending_set_aside: Option<bool>,
         pub replaces_scheduled_restore: bool,
         #[serde(skip_serializing_if = "Option::is_none")]
         pub created_at: Option<String>,
@@ -256,10 +259,13 @@ ipc_contract! {
         /// 仅 preview 成功时返回；此时尚未写恢复标记、不会重启。
         #[serde(skip_serializing_if = "Option::is_none")]
         pub preview: Option<Box<RestorePreview>>,
-        /// 已暂存的文件名
+        /// 已暂存、启动时按现行格式加载的条目。
         #[serde(skip_serializing_if = "Option::is_none")]
         pub restored: Option<Vec<String>>,
-        /// 恒 `true`：宿主据此排定自动重启（渲染层只看 `ok` / `restored`）
+        /// 已暂存旧待重投文件供启动时留底，另计于 restored。
+        #[serde(skip_serializing_if = "Option::is_none")]
+        pub legacy_pending_set_aside: Option<bool>,
+        /// 确认成功时为 `true`，宿主据此排定自动重启。
         #[serde(skip_serializing_if = "Option::is_none")]
         pub restarting: Option<bool>,
         #[serde(skip_serializing_if = "Option::is_none")]
@@ -281,6 +287,7 @@ impl RestoreDataReply {
             ok: true,
             preview: None,
             restored: Some(restored),
+            legacy_pending_set_aside: None,
             restarting: Some(true),
             error: None,
             reason: None,
