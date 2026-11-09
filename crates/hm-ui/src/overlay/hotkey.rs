@@ -1,5 +1,5 @@
-//! 全局热键与 Alt 窥视（TS `overlay.ts` 1841–1902、1939–1986：`hotkeyHiddenPanels` / `resetHotkeyHidesOnNewMatch` /
-//! `handleOverlayHotkey` / `handleOverlayPeek`）。
+//! 全局热键、跨局重置与 Alt 窥视。
+//!
 //!
 //! - `toggle-lock` / `next-deck`：权威动作宿主已做过（`hm-app` `hotkeys.rs::run_hotkey` 先翻设置 / 换卡组再推事件），这里
 //!   **只做反馈**——每扇收到事件的窗口各执行一遍会让锁定互相抵消、卡组连跳几套。锁上：收起工具弹层 / 图例 /
@@ -19,7 +19,7 @@ use leptos::prelude::*;
 use super::ctx::{OverlayCtx, PanelName};
 use super::host;
 
-/// 校验过的热键事件（TS `parseOverlayHotkey` 的结果）。
+/// 校验过的热键事件。
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub(crate) enum HotkeyEvent {
     ToggleLock,
@@ -84,10 +84,10 @@ enum HotkeyReaction {
 /// 热键事件 → 反馈（纯函数）。`toggle-lock` 的 `was_locked` 是这一帧（多半还是翻转前）的锁定值，按它推断翻转后的
 /// 方向：事件可能先于新一帧到达，锁上方向当场收起，不等壳在「刚锁上」那一帧收。
 ///
-/// `toggle-panel` 只翻面板根 class（r15 重评 r14-ovl-fix-a §2「热键收起不接重涂」，保持现状）：TS `toggle-panel` 虽调
-/// `render()`，宿主帧没变时各面板指纹早退、不跑 `reconcileCardPop` / `popSynergy.repaint`；真有行增删时由壳的本地重建
-/// 观察排重涂 + 锚点核对——两边都是「重建才重涂」。热键路径不直接重涂 / 核对：锚点行在 `display:none` 下矩形全 0，
-/// 核对会把大图挪到视口边距处。
+/// toggle-panel 只翻面板根 class，不直接排重涂或锚点核对。
+/// 真有行增删时，由壳的本地重建观察器排重涂与锚点核对；
+/// 热键收起本身没有重建。隐藏锚点在 display:none 下矩形全为 0，
+/// 此时核对会把大图挪到视口边距处。
 fn hotkey_reaction(ev: HotkeyEvent, was_locked: bool) -> HotkeyReaction {
     match ev {
         HotkeyEvent::ToggleLock if was_locked => HotkeyReaction::FlashTools,
@@ -101,7 +101,7 @@ fn handle_hotkey(ctx: OverlayCtx, payload: &OverlayHotkeyPayload) {
     let Some(ev) = HotkeyEvent::from_payload(payload) else {
         return;
     };
-    // TS `if (!ev || !state) return`：首帧前不响应
+    // 首帧前不响应热键。
     let Some(was_locked) = ctx
         .state
         .with_untracked(|s| s.as_ref().map(|s| s.settings.click_through_locked))
@@ -120,7 +120,7 @@ fn handle_peek(ctx: OverlayCtx, active: bool) {
     ctx.ui.peek.set(active);
     if !active {
         super::tip::hide_tip();
-        // TS `if (cardPopCtl.activeCardId()) hideCardPop()`：钉住的也收
+        // 活跃大图一并收起，包括钉住的大图。
         if crate::components::card_zoom::card_zoom_active() {
             crate::components::card_zoom::hide_card_zoom();
         }
@@ -159,7 +159,7 @@ mod tests {
         }
     }
 
-    /// TS `parseOverlayHotkey`：`toggle-panel` 要合法面板名；其余动作不看 `panel`。
+    /// toggle-panel 要合法面板名；其余动作不看 panel。
     #[test]
     fn payload_validation_matches_ts() {
         use OverlayHotkeyAction as A;
@@ -235,8 +235,8 @@ mod tests {
         assert!(b.step(true, Some(5)));
     }
 
-    /// overlayPanelsIrDom「IR-F-06：锁定翻转（托盘 / 主窗 / 热键任一来源）收起已固定的卡图大图、图例与工具弹层」
-    /// （r15-test-ledger G25）的热键那一路：按翻转前的锁定值当场收（解锁方向改亮工具条）。托盘 / 主窗 / 工具条锁定经
+    /// 热键锁定路径按翻转前的锁定值立即收起浮层，解锁方向改为亮起工具条。
+    /// 托盘、主窗和工具条锁定经
     /// 设置回推、壳在「刚锁上」那一帧收，判定见 `phase::tests::lock_flip_ignores_first_frame`；DOM 层面的「三者真的
     /// hidden」需由 hm-browser 的真实页面场景验证，本用例只验证热键反应。
     #[test]
@@ -259,7 +259,7 @@ mod tests {
         }
     }
 
-    /// r15 重评 r14-ovl-fix-a §2「热键收起不接重涂」（见 [`hotkey_reaction`]）：`toggle-panel` 不论锁定态都只翻热键收起位，
+    /// toggle-panel 不论锁定态都只翻热键收起位（见 hotkey_reaction），
     /// 反馈枚举里没有重涂 / 核对这一项。
     #[test]
     fn toggle_panel_only_flips_hotkey_hidden() {

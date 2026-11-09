@@ -1,15 +1,15 @@
-//! 悬浮层投影 [`OverlayState`]：悬浮层包的整帧解码类型（体积规约 W-10）。
+//! 悬浮层投影 [`OverlayState`]：悬浮层包的整帧解码类型。
 //!
-//! 宿主每帧发整份 `hm_contract::types::AppState`（32 个顶层字段）；悬浮层（全屏层 + 4 扇独立面板窗）只读其中 25 个。
+//! 宿主提供 AppState 帧；全屏悬浮层与独立面板窗只解码下列 25 个顶层字段。
 //! `OverlayState` 只声明这 25 个：字段名、serde 口径与 `AppState` 同名字段相同（`camelCase`；`Option` 缺键即
-//! `None`，非 `Option` 缺键即整帧解不出、退回合帧闸门），类型除两处瘦身结构外照抄 `AppState`：
+//! None，必填字段缺键时整帧拒收。部分子树只保留悬浮层实际读取的字段：
 //!
-//! - `counters`：[`CountersLite`]，只取血量胶囊法力回退用的两项（`CountersVM` 里悬浮层不读的字段不解码，w4-opp-b 读）；
-//! - `meta_stats`：按卡 id 的 [`MetaLite`] 表，只取卡牌大图 meta 行要的两项（w4-zoom 读；整表不进 Memo，现查）。
+//! - counters：[`CountersLite`]，只取血量胶囊法力回退用的两项；
+//! - meta_stats：按卡 id 的 [`MetaLite`] 表，只取卡牌大图 meta 行的两项（整表不进 Memo，现查）。
 //! - `cards_db`：只取修订号，让已打开的卡牌详情在卡库更新后重新取数。
 //!
-//! **二级投影**（做法同主窗 r14-proj2）：只部分读取的六个子树 `settings` / `hs` / `game` / `opp` / `deck` / `bg`
-//! 换成 `slim.rs` 的精简结构（[`OvlSettings`] / [`OvlHs`] / [`OvlGame`] / [`OvlOpp`] / [`OvlDeck`] / [`OvlBg`]），只声明
+//! 二级投影：settings / hs / game / opp / deck / bg / board
+//! 使用 slim.rs 中对应的精简结构，只声明
 //! 悬浮层读到的字段，口径与契约逐字段相同（见 `slim.rs` 模块头）。
 //!
 //! 合帧器只拷 / 只留 [`OVERLAY_FRAME_KEYS`] 里的顶层键（`state::Frame::KEYS`），帧里其余的键收下即丢。
@@ -17,11 +17,11 @@
 //! 去掉的字段（悬浮层零引用，见 `tests::OVERLAY_DROPPED`）：`arenaRevision` / `matchesRevision`（主窗刷新计数）、
 //! `i18n`（字典另走 `Tr`）、`session`（由 `deckPanel.session` / `bgPanel.session` 取代）、
 //! `metaStatsSources`（由 `CardVM.meta.note` 取代）、`cloud`（由 `oppPanel` / `deckPanel.metaNotes` / `overlay.mulligan` /
-//! `arenaDraft` 取代）、`status`（主窗状态页）。
+//! arenaDraft 取代）、status（主窗首页）。
 //!
 //! 维护：`AppState` 增删顶层字段时 `tests::every_app_state_field_is_classified` 失败——悬浮层要读就加进投影与
 //! [`OVERLAY_FRAME_KEYS`]，不读就加进 `OVERLAY_DROPPED`。字段类型与 `AppState` 不一致时 `tests::project` 编不过。
-//! 六个精简结构：字段名或类型与契约子 VM 不一致时 `tests::project`（`same_name!` 逐字段同名搬）编不过；线上名、形状、
+//! 精简结构：字段名或类型与契约子 VM 不一致时 tests::project（same_name! 逐字段同名搬）编不过；线上名、形状、
 //! 「必填 / 缺省」与契约不一致时 `tests::slim_fields_match_the_contract` 失败。
 
 use std::collections::HashMap;
@@ -118,7 +118,7 @@ pub struct CardsRevision {
     pub revision: u64,
 }
 
-/// `CountersVM` 的瘦身：血量胶囊的法力回退（`GameVM.myManaMax` / `oppManaMax` 缺省时 TS 回退这两项）。
+/// CountersVM 的瘦身：GameVM.myManaMax / oppManaMax 缺省时，血量胶囊回退到这两项。
 #[derive(Debug, Clone, PartialEq, Default, Deserialize)]
 #[cfg_attr(test, derive(serde::Serialize))]
 #[serde(rename_all = "camelCase", default)]
@@ -137,7 +137,7 @@ pub struct MetaLite {
 }
 
 impl crate::state::Frame for OverlayState {
-    // 合帧器只拷 / 只留这些顶层键（r14-frame-keys 的键集接口 (a)）。受众不声明：悬浮层与独立面板窗按窗口 label 收全量
+    // 合帧器只拷 / 只留这些顶层键。受众不声明：悬浮层与独立面板窗按窗口 label 收全量。
     const KEYS: &'static [&'static str] = &OVERLAY_FRAME_KEYS;
 
     fn lang(&self) -> &str {
@@ -400,7 +400,7 @@ mod tests {
         })
     }
 
-    /// 整帧契约 → 投影（逐字段搬）：字段类型与 `AppState` 不一致时这里编不过；六个子树经上面的同名搬。
+    /// 整帧契约 → 投影：类型不一致时这里编不过；精简子树经上面的同名搬。
     fn project(a: &AppState) -> OverlayState {
         OverlayState {
             seq: a.seq,
@@ -539,7 +539,7 @@ mod tests {
         bad["game"] = Value::Null;
         assert!(OverlayState::deserialize(&bad).is_err(), "必填字段照旧必填");
 
-        // 二级投影：六个子树里悬浮层不读的字段坏了也不挡帧；读的必填字段照旧必填
+        // 精简子树里悬浮层不读的字段坏了不挡帧；读的必填字段照旧必填。
         let mut v = sample();
         v["settings"]["obsUrl"] = Value::from(3);
         v["hs"]["loopHealth"] = Value::String("not-a-loop-health-vm".to_owned());
@@ -620,7 +620,7 @@ mod tests {
             "/hs/arenaRedraft/cards/0",
             redraft_card_of,
         );
-        // 精简结构的缺省与契约相同（`OvlSettings` 是 TS 出厂值）
+        // 精简结构的缺省与契约相同（OvlSettings 对应设置出厂值）。
         assert_eq!(OvlSettings::default(), settings_of(AppSettings::default()));
         assert_eq!(OvlHs::default(), hs_of(HsVM::default()));
         assert_eq!(OvlGame::default(), game_of(GameVM::default()));

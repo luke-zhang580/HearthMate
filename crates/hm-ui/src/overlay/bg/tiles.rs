@@ -1,12 +1,12 @@
-//! 随从池行卡图懒加载：TS `shared/dom.ts` `makeTileLazyLoader` + `overlayBg/state.ts` 的共享实例
-//! `bgPoolTiles`（`rootMargin: '120px'`，root = 视口）。
+//! 随从池行卡图懒加载：本窗口共用 IntersectionObserver，
+//! 根为视口，预读边距为 120px。
 //!
 //! - 行挂上时（[`prepare`]）：本窗口已回填过的卡图（只记 cardId，窗口生命期内不清）直接写背景；否则背景留空、
 //!   挂 `data-tile-src = cardId` 交给观察器，进入视口（含 120px 预读）才写 `background-image`、摘掉 `data-tile-src`、
 //!   停止观察这一行。
-//! - 行卸下时（[`forget`]）：停止观察（TS 在整建前 `reset()` 断开全部旧目标；这里行是逐行建 / 拆的，逐行断开），
+//! - 行卸下时（[`forget`]）：逐行停止观察，
 //!   不让脱离文档的行留在观察器里。
-//! - 环境没有 `IntersectionObserver` 时同步写背景（TS 兜底）。
+//! - 环境没有 IntersectionObserver 时同步写背景。
 //!
 //! web-sys 没开 `IntersectionObserver` 特性，照 `pages/decklib/dom.rs` 的惯例经 `js_sys::Reflect` 构造与调用，不改 Cargo.toml。
 
@@ -22,10 +22,10 @@ use crate::components::card_art_tile_css;
 
 /// 待回填的卡图 id 挂在行上的属性。
 const TILE_SRC_ATTR: &str = "data-tile-src";
-/// 预读边距（TS `makeTileLazyLoader(rootMargin = '120px')`）。
+/// 视口外提前载图的预读边距。
 const ROOT_MARGIN: &str = "120px";
 
-/// 行挂上时怎么写卡图（TS `TileLazyLoader.prepare` 的两支 + 无观察器兜底）。
+/// 行挂上时的卡图决策：已回填或无观察器时立即写，其余延迟。
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 enum TilePlan {
     /// 立即写背景：没有观察器，或这张卡图本窗口已回填过
@@ -51,7 +51,7 @@ struct LazyTiles {
 }
 
 thread_local! {
-    /// 本窗口一份（同 TS 模块级 `bgPoolTiles`），第一次 [`prepare`] 时建
+    /// 本窗口一份，第一次 prepare 时建立。
     static TILES: RefCell<Option<LazyTiles>> = const { RefCell::new(None) };
 }
 
@@ -65,7 +65,7 @@ fn set_tile(row: &web_sys::HtmlElement, card_id: &str) {
 /// 观察器实例与它的回调闭包（闭包须与观察器同寿）。
 type ObserverParts = (Option<JsValue>, Option<Closure<dyn FnMut(JsValue)>>);
 
-/// 建观察器（TS `new IntersectionObserver(cb, { rootMargin })`）；环境没有时两项都是 `None`。
+/// 建立带 rootMargin 的观察器；环境没有该构造器时两项都是 None。
 fn new_observer() -> ObserverParts {
     let ctor = web_sys::window()
         .and_then(|w| Reflect::get(&w, &JsValue::from_str("IntersectionObserver")).ok())
@@ -91,7 +91,7 @@ fn new_observer() -> ObserverParts {
     }
 }
 
-/// 观察回调（TS `makeTileLazyLoader` 的回调）：进入视口的行回填背景、记进已回填、摘 `data-tile-src`，停止观察。
+/// 观察回调：进入视口的行回填背景、记进已回填、摘 data-tile-src，停止观察。
 fn on_entries(entries: JsValue) {
     let list = Array::from(&entries);
     for i in 0..list.length() {
@@ -168,7 +168,7 @@ pub(super) fn forget(row: &web_sys::HtmlElement) {
 mod tests {
     use super::*;
 
-    /// TS `makeTileLazyLoader`：没有观察器同步写；本窗口回填过的同一张直接写（不先清空等下一帧）；其余等进视口。
+    /// 没有观察器同步写；本窗口回填过的同一张直接写；其余等进视口。
     #[test]
     fn tile_plan_follows_ts_lazy_loader() {
         assert_eq!(
@@ -181,7 +181,7 @@ mod tests {
         assert_eq!(tile_plan(true, false), TilePlan::Defer);
     }
 
-    /// 与 TS 同名属性 / 同一预读边距（D2 探针比 `data-tile-src`）。
+    /// 待载图属性名与预读边距保持固定。
     #[test]
     fn lazy_tile_constants_match_ts() {
         assert_eq!(TILE_SRC_ATTR, "data-tile-src", "TS row.dataset.tileSrc");

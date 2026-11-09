@@ -1,9 +1,9 @@
-//! O-03 悬浮层计数徽章与「+N」（TS `overlayHud.ts` 1343–1538 的渲染段）。
+//! 悬浮层计数徽章与「+N」展开按钮。
 //!
 //! 宿主 `AppState.counterBadges`（[`CounterBadgeVM`]）已定稿每枚徽章的显隐 / 文案 / 小节 / 危险色 / 零值降级，
-//! 本模块只按它建 DOM：`COUNTER_SPECS`（TS 822–1342）不平移，`counterSemantics` 由 `danger` 取代。
+//! 本模块只按宿主结论建 DOM，不重算计数规则；危险色读取 danger。
 //!
-//! DOM 与 TS 一致：`#deck-counters` / `#opp-counters`（`.panel-counters`）里依次是
+//! DOM 结构：`#deck-counters` / `#opp-counters`（`.panel-counters`）里依次是
 //! `span.counter-badge.tone-* [.bad] [.zero]`（`data-counter`、`title` / `data-tip`；
 //! 子节点 `.counter-label`、`.counter-val`、危险时再接 `span.shape.bad`），最后是常驻的 `button.counter-more`。
 //!
@@ -32,7 +32,7 @@ pub(crate) const fn tone_class(tone: CounterBadgeTone) -> &'static str {
     }
 }
 
-/// 徽章根 class：`counter-badge tone-*`，再按 TS `applyCounterTone` 的 toggle 顺序接 `bad` / `zero`。
+/// 徽章根 class：`counter-badge tone-*`，再依次接 `bad` / `zero`。
 fn badge_class(tone: CounterBadgeTone, danger: bool, zero: bool) -> String {
     let mut out = format!("counter-badge tone-{}", tone_class(tone));
     if danger {
@@ -51,7 +51,7 @@ struct MorePlan {
     shown: usize,
     hidden: usize,
     /// 已展开且宿主默认档有收起的枚（`visible == false`，即超过 6 枚）：按钮留着、文案换「收起」。
-    /// 「每侧前 6 枚」只在宿主 `counters/badges.rs` 定一份，这里不重复常量（#27）
+    /// 「每侧前 6 枚」只在宿主 counters/badges.rs 定一份，这里不重复常量。
     collapsible: bool,
 }
 
@@ -61,7 +61,7 @@ impl MorePlan {
     }
 }
 
-/// 收起态应露出的徽章数（v2.2 零值静默折叠）：若可见枚里至少有一枚非零（`zero != Some(true)`），
+/// 收起态应露出的徽章数：若可见枚里至少有一枚非零（`zero != Some(true)`），
 /// 则把 `zero == Some(true)` 的枚（如「元素 0」「海盗 0」）折进 `+N`，面板底栏只留有意义的计数；
 /// 若全部可见枚都是零，则保留原 `visible` 集合，避免底栏空掉。
 fn collapsed_visible_count(items: &[CounterBadgeVM]) -> usize {
@@ -128,7 +128,7 @@ fn more_label(plan: MorePlan, collapse_text: &str) -> Option<String> {
 }
 
 /// 本侧徽章表的一步（`Memo::new_owning` 的函数体）：在借用上与上一份逐枚比较，相等就原样留下
-/// （不克隆、不通知），不等才克隆本侧那几枚。改前 `counterBadges` 每变一次（哪一侧变都算）两侧都整份克隆再比较。
+/// （不克隆、不通知），不等才克隆本侧那几枚。
 fn side_step(
     prev: Option<Vec<CounterBadgeVM>>,
     all: &[CounterBadgeVM],
@@ -217,8 +217,8 @@ fn tip_of(b: &CounterBadgeVM) -> Option<&UiText> {
     Some(&b.tip)
 }
 
-/// 徽章的一段文案：本枚徽章或语言变了时渲染（缺省空串）。改前三段各写一份闭包、每段 `lang.get()`
-/// 克隆一次语言串；改后 `lang.with` 不克隆，`pick` 用函数指针、三段共用一份单态化（体积不增）。不再按本段 `UiText`
+/// 徽章的一段文案：本枚徽章或语言变了时渲染（缺省空串）。lang.with 借用语言，
+/// pick 用函数指针，让三段共用同一份单态化。不再按本段 UiText
 /// 二级收窄：那要多一种 `Memo<Option<UiText>>` 值类型的单态化，省下的只是数值变时标签的一次渲染。
 fn badge_text(
     tr: Tr,
@@ -440,7 +440,7 @@ mod tests {
         assert!(p.button_hidden());
     }
 
-    /// #27：「收起」读宿主 `visible`，不按总数与本地常量比——宿主全标 visible（锁定口径）时即使
+    /// 「收起」读宿主 visible，不按总数与本地常量比——宿主全标 visible（锁定口径）时即使
     /// 超过 6 枚也不出「收起」；宿主标了不可见的那一侧，展开后就有「收起」。
     #[test]
     fn collapse_reads_host_visible_not_a_local_count() {
@@ -461,7 +461,7 @@ mod tests {
         assert_eq!(more_label(p, "收起").as_deref(), Some("收起"));
     }
 
-    /// v2.2 零值静默折叠：收起态下只要有一枚可见非零徽章，`zero == Some(true)` 的枚自动折入 `+N`；
+    /// 零值静默折叠：收起态下只要有一枚可见非零徽章，zero == Some(true) 的枚自动折入 +N；
     /// 展开态或锁定态全显。
     #[test]
     fn collapsed_folds_zero_badges_when_nonzero_present() {

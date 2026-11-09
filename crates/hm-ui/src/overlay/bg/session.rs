@@ -11,8 +11,8 @@ use super::{ui, Tip};
 use crate::i18n::Tr;
 use crate::overlay::ctx::use_overlay;
 
-/// 键值表的键：行内短句模板去掉 `{n}` 与句尾的 `×` 再修剪，修剪完是空串时回退原文（TS `label`：
-/// `raw.replaceAll('{n}', '').replace(/\s*×\s*$/, '').trim() || raw`；IR2-F-21 起行内写「Top 4 ×{n}」）。
+/// 键值表的键：移除模板中的全部 {n}，再去掉句尾 × 和前后空白；
+/// 裁剪后为空串时回退原文。
 fn template_label(raw: &str) -> String {
     let filled = raw.replace("{n}", "");
     let trimmed = filled.trim_end();
@@ -92,7 +92,7 @@ pub(super) fn SessionLine(show: Memo<bool>) -> impl IntoView {
 mod tests {
     use super::*;
 
-    /// overlayBgSessionDuoDom / overlayHud `tLabel` 同口径：去掉 `{n}` 与句尾 ×，空了回退原文。
+    /// 模板裁剪：去掉 {n} 与句尾 ×，空了回退原文。
     #[test]
     fn template_label_strips_placeholder_and_trailing_times() {
         assert_eq!(template_label("场均 {n}"), "场均");

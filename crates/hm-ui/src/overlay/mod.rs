@@ -1,35 +1,35 @@
-//! 悬浮层正式实现（WASM 批 4 / 批 5 悬浮层面板）：全屏悬浮层 + 4 扇独立面板窗（`?panel=deck|opp|bg|arena`）
-//! 共用这一个入口 [`page`]。r15 起这就是出货悬浮层：TS 悬浮层（原 `src/renderer/overlay.html` + `overlay.entry.ts`）与试用开关
-//! `overlayEngine` 已删，宿主 `OVERLAY_PAGE` 恒为 hm-ui 的 `overlay.html`（`crates/hm-app/src/windows.rs`）。
+//! 全屏悬浮层与四扇独立面板窗（?panel=deck|opp|bg|arena）
+//! 共用入口 page；宿主 OVERLAY_PAGE 指向 hm-ui 的 overlay.html，
+//! 窗口路由由 hm-app 的 windows.rs 管理。
 //!
 //! 壳（本文件 + `frame` / `ctx` / `phase` / `route` / `host` / `hotkey` / `chime` / `replay`）只做接线：
 //! 整帧 → 悬浮层投影 [`frame::OverlayState`]（合帧器只拷它的 25 个键）→ 子树记忆 [`ctx::OverlayFrame`] → 经
 //! [`ctx::OverlayCtx`] 交给各面板；根属性（`html[data-locked]` / `body[data-phase]` …）、折叠表的跨局记账、热键收起、
 //! Alt 窥视、提示音、皮肤注入（`skin::install_with` + `skin::overlay_vm`）、回放驱动都在壳里。面板内部交给面板包：
 //!
-//! | 模块 | 包 | 内容 |
-//! | --- | --- | --- |
-//! | `layout` / `drag` / `hit` | w4-frame | 落位 / 缩放 / 正文 zoom、拖拽 / 拉伸（`drag::bind_stage_drag`）、穿透与命中矩形 |
-//! | `geometry` | w4-geom | `shared/overlay/geometry.ts` 纯函数 |
-//! | `tools` / `tools_pop` / `legend` / `calib` / `streamer` / `tip` | w4-tools | 工具条与弹层、图例、校准层、主播遮罩、`#hm-tip` |
-//! | `deck/` | w4-deck | `#deck-panel` |
-//! | `opp/` | w4-opp-a | `#opp-panel` |
-//! | `hud/` | w4-opp-b | HUD 区块（奥秘 / 墓地 / 持续物 / 入场序 / 发现 / 血量）+ `#secret-cands` |
-//! | `badges` | w4-badges | `#deck-counters` / `#opp-counters` |
-//! | `stage/` | w4-stage | `#mulligan-stage`、`#opp-hand-markers` |
-//! | `zoom` | w4-zoom | `#card-pop`（卡牌大图悬浮层版、协同高亮、内存读卡悬停、meta 行） |
-//! | `bg/` | w5-bg | `#bg-panel` |
-//! | `arena/` | w5-arena | `#arena-draft-panel`、`#arena-draft-stage` |
+//! | 模块 | 内容 |
+//! | --- | --- |
+//! | layout / drag / hit | 落位、缩放、正文 zoom、拖拽、拉伸与命中矩形 |
+//! | geometry | 几何纯函数 |
+//! | tools / tools_pop / legend / calib / streamer / tip | 工具条、弹层、图例、校准层、主播遮罩与自绘提示 |
+//! | deck/ | #deck-panel |
+//! | opp/ | #opp-panel |
+//! | hud/ | 奥秘、墓地、持续物、入场序、发现、血量及 #secret-cands |
+//! | badges | #deck-counters / #opp-counters |
+//! | stage/ | #mulligan-stage / #opp-hand-markers |
+//! | zoom | 卡牌大图、协同高亮、内存读卡悬停与 meta 行 |
+//! | bg/ | #bg-panel |
+//! | arena/ | #arena-draft-panel / #arena-draft-stage |
 //!
 //! 面板包需要新子模块时在自己目录的 `mod.rs` 里声明，不改本文件。
 //!
-//! body 直接子节点的顺序同 TS `overlay.html` 2147 行起：图标 sprite（`boot` 注入）→ `#calib-zones` → `#streamer-mask` →
+//! body 直接子节点依次为：图标 sprite（boot 注入）→ #calib-zones → #streamer-mask →
 //! `#streamer-mask-bg` → `#deck-panel` → `#opp-panel` → `#arena-draft-panel` → `#arena-draft-stage` → `#mulligan-stage` →
 //! `#bg-panel` → `#opp-hand-markers` → `#secret-cands` → `#card-pop` → `#hm-tip`。独立面板窗是同一份 DOM：别的面板照样
-//! 留在 DOM 里带 `hidden`（`ctx::panel_root_class`）。`?frames=N`（N > 0）时另有回放打点节点 `#hm-perf`（`replay`，只在测量包里：feature `replay`，W10）。
+//! 留在 DOM 里带 hidden（ctx::panel_root_class）。?frames=N（N > 0）的回放打点节点 #hm-perf 只存在于 replay 特性包。
 //!
-//! 致命兜底走悬浮层分支（[`page`] 开头 `fatal::set_overlay_host`，r14 对等审计 a #7 / #8）：启动失败（`get-state` 失败 /
-//! 快照解不进投影）、运行期异常与 panic 都落 TS 同形的左上角 `#overlay-fatal` 一行（穿透、不造按钮，运行期异常 8 s 收起），
+//! 致命兜底使用悬浮层分支（page 开头设置 fatal::set_overlay_host）：启动失败（get-state 失败或
+//! 快照解不进投影）、运行期异常与 panic 都显示左上角 #overlay-fatal 一行（穿透、无按钮，运行期异常 8 s 收起），
 //! 不用主窗的通栏 `#fatal-banner`；全屏层 panic 时先发一条空矩形的 `overlay-set-ignore` 放开宿主命中矩形。
 
 mod arena;
@@ -50,7 +50,7 @@ mod layout;
 mod legend;
 mod opp;
 mod phase;
-// 回放驱动只进测量包（feature `replay`，W10）与原生单测；出货包不带，生产路径不调它
+// 回放驱动只编入 replay 特性包与原生单测；默认生产构建不包含该模块。
 #[cfg(any(test, feature = "replay"))]
 mod replay;
 mod route;
@@ -79,8 +79,8 @@ use crate::i18n::Tr;
 use crate::skin;
 use crate::state::{self, FrameSignal};
 
-/// 协同高亮重涂 / 卡牌大图锚点核对的排期（TS `renderOverlayFrame` 末尾 `anyDirty` 时的 `reconcileCardPop` +
-/// `popSynergy.repaint` + `applyMemHover`）：同一帧多次请求只排一只 rAF。
+/// 协同高亮重涂、卡牌大图锚点核对与内存悬停的排期：
+/// 同一帧多次请求只排一只 rAF。
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
 struct RepaintPlan {
     /// 已排 rAF、尚未执行
@@ -130,7 +130,7 @@ fn request_repaint(local: bool) {
     }
 }
 
-/// TS 同序：先核对卡牌大图锚点（跟随 / 找回 / 锚点丢了收起），再按缓存键重涂协同高亮与内存读卡悬停；最后核对自绘 tip
+/// 先核对卡牌大图锚点，再按缓存键重涂协同高亮与内存读卡悬停；最后核对自绘 tip
 /// 的锚点（悬停行被带键 `<For>` 挪位就跟、被摘掉就收）。
 fn run_repaint() {
     let mut plan = REPAINT.get();
@@ -160,16 +160,16 @@ fn repaint_step(prev: Option<u32>, seq: Memo<i64>, act: impl FnOnce()) -> u32 {
 }
 
 /// 自己会增删子节点、又不是面板内容的子树：卡牌大图（裁行、文字浮窗）、自绘 tip、回放打点。它们的变化由重涂 / 核对 /
-/// 悬停本身引起，不算本地重建（防自激）。回放打点 `#hm-perf` 只在测量包里有（feature `replay`，W10），出货包的选择器
-/// 不带它（审阅 work-fe：出货悬浮层包里不留测量件的字样）。
+/// 悬停本身引起，不算本地重建（防自激）。回放打点 #hm-perf 只在 replay 特性包里有，
+/// 默认生产构建的选择器不带它。
 #[cfg(not(feature = "replay"))]
 const SELF_MANAGED_SEL: &str = "#card-pop, #hm-tip";
 #[cfg(feature = "replay")]
 const SELF_MANAGED_SEL: &str = "#card-pop, #hm-tip, #hm-perf";
 
-/// 本地重建（r14 对等审计 a #136、c C-75）：折叠头、区块弹层翻格、墓地折叠、战棋随从池档 / 切种族 / 「上次战斗」展开
+/// 本地重建：折叠头、区块弹层翻格、墓地折叠、战棋随从池档、种族切换与上次战斗展开
 /// 这类纯视图状态变化会增删面板行，却不经宿主帧——新建的行没有 `.synergy*` 与内存悬停高亮，钉住的卡牌大图还按旧矩形
-/// 停在被摘掉的行旁，要等下一条宿主推送（安静回合可能数秒）。TS 这些路径都同步 `render()`，帧末 `anyDirty` 时重涂。
+/// 停在被摘掉的行旁，因此本地重建也需要排重涂与锚点核对，不能只等下一条宿主推送。
 ///
 /// 这里不逐个接视图信号（各面板的视图状态是面板包私有的），而是观察 `<body>` 子树的**子节点增删**：有一条不在
 /// [`SELF_MANAGED_SEL`] 里就排一次重涂 + 锚点核对；与宿主帧落在同一帧时合并成一次（核对交给卡牌大图宿主）。不看属性：
@@ -241,7 +241,7 @@ fn settle_after_fonts() {
     }
 }
 
-/// 悬浮层页面（全屏悬浮层与独立面板窗共用）。入口签名同 PoC，`lib.rs` 不改。
+/// 悬浮层页面：全屏悬浮层与独立面板窗共用。
 pub fn page(params: Params, ready: Rc<Ready>) -> impl IntoView {
     let solo = route::solo_panel();
     // 致命兜底改走悬浮层分支（`#overlay-fatal` 一行；全屏层 panic 时放开命中矩形）
@@ -293,14 +293,14 @@ pub fn page(params: Params, ready: Rc<Ready>) -> impl IntoView {
             }
         });
     }
-    // 样式表落定后补量一次（胶囊宽、头部胶囊摘除、正文 zoom、对手手牌错排、计数徽章）：TS 的样式表是阻塞渲染的
-    // 静态 `<link>`，resize 时 `scheduleRender` 整体重量；这里样式表由 `prepare_document` 异步插入，闸门全开（样式表
+    // 样式表落定后补量胶囊宽、头部胶囊摘除、正文 zoom、对手手牌错排与计数徽章。
+    // prepare_document 异步插入样式表，闸门全开（样式表
     // 落定 + 图标注入 + 首帧上屏）后的下一帧补量（`document.fonts.ready` 见 [`settle_after_fonts`]）
     ready.on_all(|| request_animation_frame(settle_after_fonts));
     // 对局中开 / 关 Windows 高对比（`@media (forced-colors)`：胶囊已知态左边框 1px → 3px 等）：文本不变、盒子变了，
     // 换一代样式让量宽读者重量
     crate::skin::on_media_change("(forced-colors: active)", layout::restyle);
-    // 回放驱动（`?frames=N`）：只在测量包里（W10）
+    // 回放驱动（?frames=N）只在 replay 特性包里启用。
     #[cfg(any(test, feature = "replay"))]
     replay::start(&params, ready, state);
 
@@ -318,7 +318,7 @@ pub fn page(params: Params, ready: Rc<Ready>) -> impl IntoView {
         <stage::OppHandMarkers/>
         <hud::SecretCandsFloat/>
         <zoom::OverlayZoom/>
-        // 自绘 tooltip（§6.10）：锁定穿透时按住 Alt 由 w4-frame 按坐标唤出；pointer-events: none，不参与穿透判定
+        // 自绘 tooltip：锁定穿透时按 Alt，由 hit 按坐标唤出；pointer-events:none，不参与命中判定。
         <div id="hm-tip" class="tip" role="tooltip" hidden></div>
     }
     .into_any()
@@ -328,7 +328,7 @@ pub fn page(params: Params, ready: Rc<Ready>) -> impl IntoView {
 mod tests {
     use super::*;
 
-    /// 审计 a #136 / c C-75：同一帧的请求合并成一只 rAF；只有本地重建时由这里核对卡牌大图锚点，有宿主帧时交给卡牌大图
+    /// 同一帧请求合并成一只 rAF；只有本地重建时由这里核对锚点，有宿主帧时交给卡牌大图
     /// 宿主（不重复核对）；每轮执行后复位。
     #[test]
     fn repaint_plan_merges_and_reconciles_only_local_rebuilds() {
