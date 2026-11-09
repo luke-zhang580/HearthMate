@@ -272,7 +272,7 @@ impl Smoke {
         Ok(outcome(
             bad.is_empty(),
             jobj! { "steps" => res, "bad" => strs(bad) },
-            "第 50 帧：大字号不经换代时胶囊压盖 >10%、副标题溢出（构成）；大字号挂在强制配色 / html[lang=en-US] 下，开强制配色或推 en-US 帧后两帧内胶囊压盖 ≤10% 或减小、卡组 / 对手副标题不溢出；关掉 / 切回后复原",
+            "对手手牌标记整帧：大字号不经换代时胶囊压盖 >10%、副标题溢出（构成）；大字号挂在强制配色 / html[lang=en-US] 下，开强制配色或推 en-US 帧后两帧内胶囊压盖 ≤10% 或减小、卡组 / 对手副标题不溢出；关掉 / 切回后复原",
         ))
     }
 
@@ -298,7 +298,7 @@ impl Smoke {
                 push_frame(tab, POOL_FRAME).await?;
                 tab.wait_for("!!document.getElementById('bg-sub')", 5_000)
                     .await
-                    .map_err(|e| format!("{e}（第 {POOL_FRAME} 帧没挂出 #bg-sub）"))?;
+                    .map_err(|e| format!("{e}（{POOL_FRAME} 场景没挂出 #bg-sub）"))?;
                 let gold = |g: &str| format!("window.__hmBgSub('{g}')");
                 out.set("full", bg_step(tab, &gold("金币 7/10")).await?);
                 tab.eval(&sheet_js("big", Some(BG_BIG))).await?;
@@ -527,7 +527,7 @@ fn judge_restyle(res: &J) -> Vec<String> {
     let stale_ohm = res.at(&["stale", "ohm", "overlap"]).num();
     if n_ohm < 9.0 {
         bad.push(format!(
-            "对手手牌标记只有 {n_ohm} 枚胶囊（应为夹具第 {OHM_FRAME} 帧的 9 枚）"
+            "对手手牌标记只有 {n_ohm} 枚胶囊（应为 {OHM_FRAME} 场景的 9 枚）"
         ));
     } else if stale_ohm <= 0.1 {
         bad.push(format!(

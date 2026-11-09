@@ -101,7 +101,7 @@ impl Smoke {
             push_frame(tab, POOL_FRAME).await?;
             tab.wait_for("!!document.getElementById('bg-sub')", 5_000)
                 .await
-                .map_err(|e| format!("{e}（第 {POOL_FRAME} 帧没挂出 #bg-sub）"))?;
+                .map_err(|e| format!("{e}（{POOL_FRAME} 场景没挂出 #bg-sub）"))?;
             out.set("base", bg_step(tab, "window.__hmBgSub('金币 7/10')").await?);
             out.set("baseFresh", bg_fresh(tab, "金币 7/10").await?);
             for (step, scale) in [("grown", 1.3), ("back", 1.0)] {
