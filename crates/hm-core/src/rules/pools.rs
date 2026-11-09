@@ -212,7 +212,7 @@ pub fn uses_deck_only_card_keys(filter: &DrawPoolFilter) -> bool {
 }
 
 impl DrawPoolFilter {
-    /// 复刻 TS 的 `{ ...filter, any: undefined, ...sub }`：父过滤器去掉 `any` 后，
+    /// 合并父子过滤器：父过滤器去掉 `any` 后，
     /// 被子过滤器里**出现过**的字段覆盖（JSON 里不存在的键不会覆盖父值）。
     #[must_use]
     pub(crate) fn merged_with(&self, sub: &Self) -> Self {
@@ -279,7 +279,7 @@ pub struct DrawPoolCard {
     pub classes: Option<Vec<String>>,
 }
 
-/// `CardsDb` 卡 → 抽牌池 / 联动判定用的投影（TS 里直接传 `CardData`）。
+/// 卡库卡面投影成抽牌池与联动判定所需字段。
 #[must_use]
 pub fn draw_pool_card_of(c: &crate::cards_db::CardData) -> DrawPoolCard {
     DrawPoolCard {
@@ -792,7 +792,7 @@ impl HandCondition {
 }
 
 /// `schoolThisTurn` 装表接受的学派（大写）。不满足时的标题键 `pop.conditionSchoolThisTurn` 文案写死「火焰」，
-/// 学派没有走变量：登进第二个学派的卡时，先把标题改成带 `{school}` 变量，再往这里加（R12 预审 G3-B5）。
+/// 学派没有走变量：登进第二个学派的卡时，先把标题改成带 `{school}` 变量，再往这里加。
 /// 写别的学派的条目丢弃并留痕，不会出现数据说冰霜、标题说火焰的区块。
 pub const SCHOOL_THIS_TURN_SCHOOLS: [&str; 1] = ["FIRE"];
 
@@ -1528,7 +1528,7 @@ mod tests {
     }
 
     /// 只有牌库清单支持的键写进抽牌池会被丢弃；牌库清单与条件卡的形态不对同样丢弃并留痕；
-    /// 「看起始卡组」只有条件卡的顶层认（R12 L3a）。
+    /// 「看起始卡组」只有条件卡的顶层认。
     #[test]
     fn deck_list_keys_stay_in_deck_lists() {
         let mut texts = indexmap::IndexMap::new();

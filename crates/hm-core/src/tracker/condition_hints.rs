@@ -12,7 +12,7 @@
 //! 有卡库查不到的牌、卡组带并入牌库的备牌区（Beatrix，见 [`Tracker::my_start_deck_copies`]）。
 //!
 //! [`Tracker::condition_met_reason`] 给卡组行 / 手牌行的「条件已满足」标记用：满足时返回原因文案
-//! （`cond.*` 键，数值走变量），否则 `None`；接线点是 `CardVM.conditionMet`（契约字段由 D 落）。
+//! （`cond.*` 键，数值走变量），否则 `None`；接线点是 `CardVM.conditionMet`。
 //!
 //! Firestone 对照（19.3.2 `cards/sylvanass-triumph.ts` / `baleful-blazer.ts` / `wizened-wildspeaker.ts` /
 //! `heartroot-stones.ts` / `scrappy-defender.ts` / `p1ck-p0k3t.ts` / `vyranoth.ts`）：

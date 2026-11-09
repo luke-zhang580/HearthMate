@@ -1,29 +1,17 @@
 //! 悬浮层阶段机：本帧场景、卡组面板阶段标记、面板 / 贴屏部件
 //! 显隐、场景默认展开集 → [`hm_contract::overlay::OverlayVM`]（`AppState.overlay`）。
 //!
-//! 契约形状在 `hm_contract::overlay`，这里全量重导出并给出唯一的判定入口 [`crate::overlay_vm::overlay_vm`]；宿主帧装配
-//! （`hm-app` 的 `compose_frame`）每帧调一次。TS 渲染层本波照旧自己判定（发布仍是 TS 悬浮层），WASM
-//! 悬浮层读这里的结论。
+//! 契约形状在 hm_contract::overlay；宿主 compose_frame 调用 [`overlay_vm`] 生成当前帧结论。
 //!
-//! # 无帧间状态
-//!
-//! TS 的 `applyDefaultBlockSets` 带着三份帧间状态：上一帧场景、上一帧锁定态（只在两者有变时重算）与
-//! 本局已自动展开集（每键一次）。宿主侧不留帧间状态——帧会被合并 / 去重，宿主记「上一帧」既不可靠也会让
-//! 同内容的帧不再相等：
-//!
-//! - 「第一次离开等待场景时展开持续物 / 入场序」改按「本帧不在等待场景」给出（等价于 TS 的
-//!   `prevPhase === ''`——渲染层每局的第一帧正是这一支）；
-//! - 「已自动展开过的不再给」由渲染层按 [`hm_contract::overlay::OverlayVM::match_key`] 分局记账、按族比对
-//!   （`hm_contract::overlay::overlay_fold_family`），VM 每帧给的是**本帧想要展开**的全集。
-//!
-//! 由此只有一处口径差（报告登记）：局中把「持续物 / 入场序」开关从关拨到开，TS 不展开（错过了离开等待
-//! 那一帧），VM 口径会在下一帧展开一次——这正是审阅 #11 要的效果（开关开着、面板里却是折叠标题）。
+//! 本模块不保留跨帧展开状态：每帧给出当前应展开的键，渲染层按 match_key 分局、按折叠族记账，
+//! 每键每局只自动展开一次。普通模式在非等待场景提供已启用的持续物与入场序；
+//! 局中开启相应开关后，下一帧也可请求展开，无需等待新的场景切换。
 
 pub use hm_contract::overlay::*;
 
 use crate::types::{CardLiteVM, DeckVM, GameVM, HsVM, OppVM};
 
-/// [`overlay_vm`] 读的设置开关（宿主帧装配在 `Ctx` 锁内从设置里抄好）。
+/// 悬浮层判定使用的设置开关，由宿主从设置快照采集后传入。
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
 pub struct OverlayFlags {
     pub overlay_enabled: bool,
@@ -38,9 +26,9 @@ pub struct OverlayFlags {
     pub show_opp_hand_markers: bool,
     pub show_effects: bool,
     pub show_play_order: bool,
-    /// TS `showBgPanel !== false`
+    /// 是否显示战棋面板。
     pub show_bg_panel: bool,
-    /// 主播模式（`streamerMode`）：对手手牌标记层张数少也用收起态（第十四轮 D26）。只在宿主里用，不进 VM
+    /// 主播模式（`streamerMode`）：对手手牌标记层张数少也用收起态。只在宿主里用，不进 VM
     pub streamer_mode: bool,
 }
 
@@ -89,9 +77,9 @@ pub struct OverlayInput<'a> {
     pub hs: &'a HsVM,
     pub deck: Option<&'a DeckVM>,
     pub opp: &'a OppVM,
-    /// 本帧有战棋 VM（TS `!!state.bg`）
+    /// 本帧是否含战棋视图。
     pub has_bg: bool,
-    /// 竞技场选秀界面进行中且不在对局（TS `renderArenaDraftPanel` 的 `drafting`；宿主用
+    /// 竞技场选秀进行中且不在对局（宿主用
     /// `hm_data::arena_pick_score::{arena_draft_active, arena_draft_panel_visible}` 按 `hs` 算好传入）
     pub arena_draft_ui: bool,
     /// 客户端牌桌是否已出现（[`ClientTable`]；宿主按 LoadingScreen.log 推进后传入）
@@ -217,14 +205,14 @@ fn overlay_match_key(game: &GameVM) -> String {
     )
 }
 
-/// 结算画面（`panel.ts` `overlaySettling`，§6.13 结算态 / IR-F-04-r1）：对局已结束（`inGame=false`、胜负已写好），
+/// 结算画面：对局已结束、胜负已写好，
 /// 炉石还停在 GAMEPLAY。这段时间不是局间等待——卡组面板要留着这一局的牌表与结果行；回到主界面才进等待态。
 /// `result` 按 JS 真值判（空串不算）。
 fn overlay_settling(in_game: bool, result: Option<&str>, scene: Option<&str>) -> bool {
     !in_game && result.is_some_and(|r| !r.is_empty()) && scene == Some("GAMEPLAY")
 }
 
-/// [`overlay_phase`] 的入参（TS `overlayPhase` 的对象参数去掉恒真的 `deckHosted`：只给全屏层与独立卡组窗算）。
+/// 卡组面板阶段判定的输入，仅用于全屏层与独立卡组窗。
 #[derive(Debug, Clone, Copy, Default)]
 struct PhaseInput {
     /// 预览开着或本窗口是独立面板窗
@@ -239,7 +227,7 @@ struct PhaseInput {
     bg_game: bool,
 }
 
-/// 卡组面板阶段标记（`panel.ts` `overlayPhase`，§6.13）：只在预览或独立卡组窗里设；竞技场选秀、结算画面
+/// 卡组面板阶段标记：只在预览或独立卡组窗设置；竞技场选秀、结算画面
 /// 都不设（只承载 opp / bg / arena 的独立窗在契约里没有阶段字段）；局外 = waiting，局内无卡组 =
 /// nodeck（战棋局不进：卡组面板整块隐藏，「未检测到卡组」不是战棋的事）。
 fn overlay_phase(o: &PhaseInput) -> Option<OverlayPhase> {
@@ -252,7 +240,7 @@ fn overlay_phase(o: &PhaseInput) -> Option<OverlayPhase> {
     (o.no_deck && !o.bg_game).then_some(OverlayPhase::NoDeck)
 }
 
-/// [`auto_expand_keys`] 的入参（TS `AutoExpandInput` 去掉 `prevPhase`：宿主不留帧间状态，恒按 `''` 算）。
+/// 自动展开判定的输入；宿主不保存上一帧场景。
 #[derive(Debug, Clone, Copy)]
 struct AutoExpandInput<'a> {
     scene: OverlayScene,
@@ -266,12 +254,12 @@ struct AutoExpandInput<'a> {
     keys: &'a [&'a str],
 }
 
-/// 本帧应当自动展开哪些折叠键（`panel.ts` `autoExpandKeys`，§6.4）：
+/// 本帧请求自动展开的折叠键：
 ///
 /// - 只增不减：返回的键一律置为展开，永远不返回「该折起」的键；
 /// - 每键本局一次：已在 `auto_expanded` 里的（或其族在里面的）不再返回；
 /// - 专家档与锁定穿透档都按 more 档渲染：本局还没自动展开过的键一次性展开；
-/// - 普通模式：不在等待场景时给开着的持续物 / 入场序（TS「第一次离开等待」那一支，见模块头）；对方回合额外给
+/// - 普通模式：非等待场景提供已开启的持续物与入场序；对方回合额外提供
 ///   奥秘助手。
 fn auto_expand_keys<'a>(input: &AutoExpandInput<'a>) -> Vec<&'a str> {
     let fresh = |keys: &[&'a str]| -> Vec<&'a str> {
@@ -339,7 +327,7 @@ fn mulligan_section_visible(
     during_mulligan.unwrap_or(turn <= 1)
 }
 
-/// [`opp_hand_markers_should_show`] 的入参（TS `oppHandMarkersShouldShow` 去掉恒空的 `soloPanel`）。
+/// 对手手牌标记层显隐判定的输入，仅用于全屏层。
 #[derive(Debug, Clone, Copy)]
 struct HandMarkersInput {
     overlay_enabled: bool,
@@ -360,7 +348,7 @@ mod tests {
     use super::*;
     use crate::types::{ArenaOfferVM, CardVM, OppHandCardVM};
 
-    /* ───────── 平移 TS `overlayCounters.test.ts`：autoExpandKeys ───────── */
+    /* ───────── 自动展开键回归 ───────── */
 
     const FOLD_KEYS: [&str; 6] = ["secrets", "fxMine", "fxOpp", "poMine", "poOpp", "spare"];
     /// 跨局重置后调用方预先登记的族（备牌只由用户说了算）
@@ -492,7 +480,7 @@ mod tests {
         .is_empty());
     }
 
-    /* ───────── 平移 TS `overlayCounters.test.ts`：mulliganSectionVisible / mulliganOfferCards ───────── */
+    /* ───────── 调度区显隐与候选排序 ───────── */
 
     #[test]
     fn mulligan_section_visibility() {
@@ -575,7 +563,7 @@ mod tests {
         }
     }
 
-    /// 幸运币不算候选；3 张或 4 张即可出、多的截到 4、不足 3 张不出（TS 断言：`[币, 甲, 乙]` → 不足 3 张）。
+    /// 幸运币不算候选；3 或 4 张可显示，多于 4 张截断，少于 3 张不显示。
     #[test]
     fn mulligan_offer_len_drops_coin_and_clamps() {
         assert_eq!(
@@ -594,7 +582,7 @@ mod tests {
         assert_eq!(mulligan_offer_len(&[]), 0);
     }
 
-    /* ───────── 平移 TS `overlayOppHandMarkersDom.test.ts`：oppHandMarkersShouldShow ───────── */
+    /* ───────── 对手手牌标记层显隐 ───────── */
 
     /// 「五个条件缺一不可」（独立面板窗那一条由调用面保证：本函数只给全屏层用）
     #[test]
@@ -859,7 +847,7 @@ mod tests {
         );
     }
 
-    /// `overlayPanelsIrDom` IR-F-04：构筑局预览、卡组未识别 → nodeck，对手面板照常；战棋局不进 nodeck，
+    /// 构筑预览且未识别卡组时为 nodeck，对手面板仍显示；战棋不进入 nodeck，
     /// 卡组 / 对手面板收起（`deckPanelHiddenForBg` / `oppPanelHiddenForBg`）、战棋面板出（`bgPanelShouldShow`）。
     #[test]
     fn nodeck_is_constructed_only_and_bg_hides_constructed_panels() {
@@ -1025,7 +1013,7 @@ mod tests {
         assert_eq!(f.vm().hand_markers, None);
     }
 
-    /// 第十四轮 D26：主播模式只把标记层换成收起态（3 张也收），VM 其余部分与关着时相同。
+    /// 主播模式只把标记层换成收起态（3 张也收），VM 其余部分与关着时相同。
     #[test]
     fn streamer_mode_only_collapses_hand_markers() {
         let mut f = Frame::new();

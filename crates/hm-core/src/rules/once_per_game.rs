@@ -36,7 +36,7 @@ pub enum OnceCondition {
     OtherDragonsSummoned(i64),
 }
 
-/// 什么证据算“确定用掉”。效果为空也算用掉（用户 2026-11-06 第四轮）。
+/// 什么证据算“确定用掉”。效果为空也算用掉。
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum OnceCertain {
     /// 触发即用掉。

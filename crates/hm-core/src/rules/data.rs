@@ -1,24 +1,12 @@
 //! 规则表的外置载入。
 //!
-//! 装表一律走这四个**留痕版**（与 TS 同口径的宽容自由函数 `string_record` 等只剩单测对拍，`#[cfg(test)]`）（[`RuleLoader::string_record_noted`] /
-//! [`RuleLoader::string_list_record_noted`] / [`RuleLoader::object_record_noted`] /
-//! [`RuleLoader::string_set_noted`]，外加取段的 [`RuleLoader::object_section`] /
-//! [`RuleLoader::array_section`]）：段存在却形态不对、条目值类型不对都留痕，
-//! 丢弃口径不变。自由函数保留给不需要留痕的调用方。
+//! 装表通过 [`RuleLoader`] 的留痕读取方法取得对象、数组与类型化条目。
+//! 段存在但形态不对、条目值类型不对时留痕，并丢弃对应段或条目；
+//! 缺席的段按空表处理，文件级 JSON、对象形态或 schema 校验失败则整份文件不加载。
 //!
-//! 失败策略照抄 TS：读不到 / 解析失败 / schema 不符一律**降级为空表并留痕**，
-//! 绝不用半份表继续跑——奥秘助手宁可什么都不排除，也不能按残表误排除。
-//!
-//! # 与 TS 的差异（已登记）
-//!
-//! 1. TS 的 `candidateDirs()` 从 `__dirname` 上溯三级再以 `cwd` 兜底；Rust 侧由调用方
-//!    显式给目录（[`super::RuleSet::load`] 单目录，[`super::RuleSet::load_from_dirs`] 多目录），
-//!    hm-core 不猜进程布局。
-//! 2. `bad JSON (…)` 括号里的文本来自 `serde_json`，与 V8 的措辞不同（同样是定位信息，
-//!    不参与任何判定）。
-//! 3. 条目值**结构**不合法时（如 `cost` 写成字符串），TS 会把脏条目留在表里、让匹配函数
-//!    自然判否；Rust 侧类型化反序列化失败即丢弃该条目并留痕。两者都是「少匹配」方向，
-//!    与文件头的 fail-close 口径一致。
+//! 目录由调用方显式提供，`hm-core` 不猜进程布局；读文件失败会尝试下一目录，
+//! 读到文件后校验失败则不继续回退。解析错误的定位文本来自 `serde_json`。
+//! 文件末尾的宽容自由函数仅供单测对照，生产装表不使用它们。
 
 use std::fmt;
 use std::path::PathBuf;
@@ -32,7 +20,7 @@ use serde_json::{Map, Value};
 pub struct RuleDataIssue {
     /// 规则文件名，如 `secrets.json`。
     pub file: String,
-    /// 失败原因（TS 侧 `issues.push(`${fileName}: ${lastError}`)` 的后半段）。
+    /// 失败原因；文件名由独立字段记录。
     pub reason: String,
 }
 
@@ -97,7 +85,7 @@ impl RuleLoader {
 
     /// 规则表对应的游戏 build（`ruleMeta` 用它填 `RuleTable.gameBuild`）；未载入时空串。
     ///
-    /// 取**第一份**带非空 `gameBuild` 的文件，与 TS 的 `cachedGameBuild` 同语义；
+    /// 取第一份带非空 `gameBuild` 的文件；
     /// 载入顺序见 [`super::RuleSet::load_from_dirs`]。
     #[must_use]
     pub fn rule_game_build(&self) -> &str {
@@ -110,7 +98,7 @@ impl RuleLoader {
         &self.issues
     }
 
-    /// 记下首个非空 `gameBuild` 作全局值（TS `cachedGameBuild` 同语义）。各份文件头自己的 `gameBuild` 只有
+    /// 记下首个非空 `gameBuild` 作全局值。各份文件头自己的 `gameBuild` 只有
     /// 规则表登记要（`TableSource` 随表记）。
     fn remember_build(&mut self, build: Option<String>) {
         if let Some(build) = build.filter(|b| !b.is_empty()) {
@@ -149,7 +137,7 @@ impl RuleLoader {
 
     /// 读一份规则文件；失败返回 `None` 并记入 [`RuleLoader::issues`]。
     ///
-    /// 与 TS 逐分支对应：读失败 → 换下一个目录；读到之后 JSON 坏 / 非对象 / schema 不符 → 直接放弃
+    /// 读失败 → 换下一个目录；读到之后 JSON 坏 / 非对象 / schema 不符 → 直接放弃
     /// （`accept`，与不碰磁盘的文本路径同一份判定）。
     pub fn load_rule_file(&mut self, file_name: &str, schema: &str) -> Option<Value> {
         if !self.texts.is_empty() {
@@ -216,7 +204,7 @@ impl RuleLoader {
     /* ── 段读取的留痕版──
      *
      * 文件末尾四个宽容自由函数（`string_record` 等，现只在单测里对拍）对「段存在但形态不对」与「条目值类型不对」一律静默
-     * 跳过：IR-A-07 声明的「装表前非法项一律留痕」只覆盖了条目级字段与键名。装表一律改走这组
+     * 跳过。生产装表走这组
      * 方法——段缺席照旧按空表（不留痕，缺席由各表的计数锁兜），段存在却形态不对、条目值类型
      * 不对都留痕后再按原口径丢弃。 */
 
@@ -396,7 +384,7 @@ fn read_error_reason(err: &std::io::Error) -> String {
     }
 }
 
-/// 核对日期的格式 `YYYY-MM-DD`（TS 的 `/^\d{4}-\d{2}-\d{2}$/`；手写，免得为一条常量正则拉运行期开销）。
+/// 核对日期须为 `YYYY-MM-DD` 的数字格式；直接扫描，避免引入正则运行期开销。
 pub(super) fn is_iso_date(s: &str) -> bool {
     let b = s.as_bytes();
     b.len() == 10

@@ -189,11 +189,7 @@ pub struct SecretTriggerCtx {
 }
 
 impl SecretTriggerCtx {
-    /// tracker 采集时的叠加：TS 的 `{ ...secretCtx(), ...extra }`，`extra` 里**存在**的字段覆盖基底。
-    ///
-    /// TS 侧 `extra` 的构造点一律用 `...(x !== undefined ? { x } : {})`，
-    /// 所以「`extra` 里是 `undefined`」与「`extra` 里没这个键」同义 —— Rust 用
-    /// `Option::or` 表达即可（`extra` 为 `Some` 则覆盖）。
+    /// 叠加 tracker 采集的补充事实：`extra` 为 `Some` 的字段覆盖基底，`None` 保留基底。
     #[must_use]
     pub fn overlay(self, extra: &SecretTriggerCtx) -> Self {
         Self {
@@ -308,7 +304,7 @@ impl SecretTables {
         let raw = file.as_ref();
 
         // 未知触发名一律丢弃并留痕（拼错的名字此前静默消失，奥秘少排除也没人知道）；
-        // 丢空的条目整条不登记（TS 的 `.filter(list.length > 0)`）。
+        // 空列表对应的条目不登记。
         let mut triggers: IndexMap<String, Vec<SecretTrigger>> = IndexMap::new();
         let trigger_section = raw.and_then(|v| v.get("triggers"));
         for (id, names) in loader.string_list_record_noted(FILE, "triggers", trigger_section) {
@@ -472,8 +468,7 @@ impl SecretTables {
             .unwrap_or_else(|| base.to_owned())
     }
 
-    /// 把一条 DSL 规则编译成判定函数（TS `compileSecretCondition`；TS 还收一个只用来报错的 `cardId`，
-    /// Rust 侧装表时已把结构非法的条目留痕，这里不需要）。
+    /// 将一条 DSL 规则转成判定函数；结构非法的条目已在装表时丢弃并留痕。
     ///
     /// 空规则不自动排除。判定时直接遍历子句，不创建临时列表。
     pub fn compile_secret_condition<'a>(
@@ -492,8 +487,7 @@ impl SecretTables {
 
     /// 求值该 id 的条件；没有条件时返回 `true`（= 不受条件限制）。
     ///
-    /// 对应 TS 的 `SECRET_TRIGGER_CONDITIONS`（`{...CONDITIONAL_SECRETS,
-    /// ...manualOnly→NEVER}`）：仅手动表压过条件表，故先查仅手动。
+    /// 仅手动表优先于条件表，命中时直接返回 `false`。
     #[must_use]
     pub fn eval_secret_trigger_condition(
         &self,
@@ -801,7 +795,7 @@ mod tests {
     fn missing_ctx_fields_are_never_satisfied() {
         let empty = SecretTriggerCtx::default();
         for op in SECRET_CONDITION_OPS {
-            // boardFullyKnown 是唯一的例外：TS 写的是 `ownerHasUnknownInPlay !== true`，
+            // boardFullyKnown 是唯一的例外：仅显式观察到未知实体时判否，
             // 字段缺省即视为「没有未知实体」。它从不单独成条，总与计数类子句并列，
             // 那些子句在空 ctx 上判否，整条仍然不排除。
             if op == Op::BoardFullyKnown {
@@ -862,7 +856,7 @@ mod tests {
     #[test]
     fn board_fully_known_only_when_not_unknown() {
         let mut ctx = SecretTriggerCtx::default();
-        // ownerHasUnknownInPlay 缺省时 TS 也判真（`!== true`）。
+        // ownerHasUnknownInPlay 缺省时仍视为没有已知的未知实体。
         assert!(eval_secret_clause(
             &clause(Op::BoardFullyKnown, None, None),
             &ctx

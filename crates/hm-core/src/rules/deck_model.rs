@@ -1,6 +1,6 @@
-//! 卡组模型规则表（`data/rules/deckModel.json`，WP-1B：B2-02 / B2-18 / B2-16）。
+//! 卡组模型规则表（`data/rules/deckModel.json`）。
 //!
-//! 我方 / 对手卡组模型只认卡组码里的主牌条目，2025–26 的几类新机制会让它跟不上：
+//! 我方 / 对手卡组模型只认卡组码里的主牌条目，备牌区、开局拆牌和牌库整体变形等机制需额外登记：
 //!
 //! | 段 | 含义 | 追踪口径 |
 //! | --- | --- | --- |
@@ -11,8 +11,8 @@
 //! （标准 `EDR_873`；狂野 `DRG_062` / `GIL_694` / `SW_078` / `DMF_108`），以及把牌库送进虚空的
 //! `JAIL_719`。只变形自身的（`DAL_052` / `AV_267`）不收。
 //! | `consumedAtStart` | 开局效果把自己拆掉 | 过了调度即视为不在牌库（剩余归零） |
-//! | `setupDeckCopyCreators` | 开局把对手牌库的复制洗进自己牌库的卡（裂魂者阿扎莉娜） | 发牌期 CREATOR / CREATOR_DBID 指向它的 `CREATED → DECK` 算进牌库（TD-E-109，原 `tracker` 写死 `JAIL_430`） |
-//! | `unreliableCreators` | CREATOR 指向它不能证明「这张牌是本局生成的」的卡 | 来源账本不把它当可信创建者（TD-E-109，原 `tracker/origin.rs` 写死六张；HDT CreatorChanged / Firestone 原卡回插例外） |
+//! | `setupDeckCopyCreators` | 开局把对手牌库的复制洗进自己牌库的卡（裂魂者阿扎莉娜） | 发牌期 CREATOR / CREATOR_DBID 指向它的 `CREATED → DECK` 算进牌库 |
+//! | `unreliableCreators` | CREATOR 指向它不能证明「这张牌是本局生成的」的卡 | 来源账本不把它当可信创建者（HDT CreatorChanged / Firestone 原卡回插例外） |
 //! | `creatorDisplayParents` | 日志里当 CREATOR 出现的附魔 / 衍生 → 界面上显示的父卡 | 胶囊卡名、卡图按父卡取（只跳一层，不递归）；确定候选优先原始创建者；来源账本仍按原始 CREATOR 判，不走这张表 |
 //!
 //! `unreliableCreators` 里的找牌类（莫卓克的附魔、魔网枢纽、翡翠厚赠、巨熊之槌、异教地图的附魔、栉龙、后备预案、
@@ -434,7 +434,7 @@ impl DeckModelTables {
 /// 查卡库费用、查不到按 0；和为 0（没有模块 / 模块都查不到）返回 `None`，调用方回落卡库里本体的费用。
 ///
 /// 卡组 VM（卡组页 / 悬浮层，`Tracker` 的 `attached_owner_cost`）与组卡器载入卡组码（hm-app `decode-deck`）
-/// 共用这一份口径（NEW-core-data-04：此前组卡器用卡库原费用 0，同一套牌 Zilliax 两边排序位置不同）。
+/// 共用这一份口径，避免以卡库原费用 0 排序，导致同一套牌的 Zilliax 位置不一致。
 #[must_use]
 pub fn attached_owner_cost<I, F>(parts: I, cost_of: F) -> Option<i64>
 where

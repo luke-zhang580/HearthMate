@@ -5,12 +5,10 @@
 //!
 //! # 来源谓词（`gained` / `copiedFromOpponent` / `otherClass` / `includeDeck`）
 //!
-//! TS 侧的规则只能描述卡面形态，于是「神秘访客 REV_246」这类按**来源**取牌的卡
-//! 只能在 `trackerPools.ts` 里硬编码一支分支。Rust 侧把来源提成三个可选谓词，
-//! 那支分支随之收敛成 `deckAffect.json` 里的一条普通规则——要不要进「受影响」
-//! 列表，从此只由规则表说了算。
+//! 卡面过滤器以外，规则还声明来源谓词，区分获得、从对手复制、异职业及是否包含牌库。
+//! 查询列表按 `deckAffect.json` 的过滤器与来源条件计算。
 //!
-//! # 「从对手复制」的证据：creator 表（`copiedFromOpponentCreators`，IR-A2-06-r1 / r2）
+//! # 「从对手复制」的证据：creator 表（`copiedFromOpponentCreators`）
 //!
 //! 日志里没有「这张是复制自对手」的标签，能用的证据是实体的 CREATOR：身份窃贼、思维窃取、
 //! 心灵咒术师……这类卡造出来的牌必定是对手牌的复制。同文件的 `copiedFromOpponentCreators`
@@ -78,8 +76,7 @@ pub enum DeckAffectSource {
 
 /// 一条联动规则：过滤器表示「它会改 / 抽的那类牌」。
 ///
-/// TS 里是 `interface DeckAffectRule extends DrawPoolFilter`；Rust 用
-/// `#[serde(flatten)]` 把过滤器字段平铺回同一层 JSON。
+/// `#[serde(flatten)]` 将过滤器字段平铺到同一层 JSON。
 ///
 /// `filter` 只能描述**卡面形态**（类型 / 种族 / 费用 / 学派…），
 /// 而「不在你的牌库中」「另一个职业的牌」这类卡说的是**来源**——同一张火球术
@@ -188,7 +185,7 @@ const FILE: &str = "deckAffect.json";
 /// 规则文件的 schema 标识。
 pub const SCHEMA: &str = "hearthmate.rules.deckAffect/1";
 
-/// 「复制对手牌」creator 表在规则文件里的键（IR-A2-06-r1 / r2）。
+/// 「复制对手牌」creator 表在规则文件里的键。
 pub const COPY_CREATORS_KEY: &str = "copiedFromOpponentCreators";
 
 /// 入场即为永久效果的英雄技能表在规则文件里的键。
@@ -201,7 +198,7 @@ pub const COPY_CREATOR_TEXT: &str =
 
 /// `copiedFromOpponentCreators` 段：卡牌 id（去系列前缀）→ 说明。
 ///
-/// 值须是非空字符串（给人看的卡名 + 复制去向）；不是的条目丢弃并留痕（IR-A-07 口径：
+/// 值须是非空字符串（给人看的卡名 + 复制去向）；不是的条目丢弃并留痕（
 /// 装表前的非法项一律留痕，不静默吞掉）。
 fn copy_creators(
     loader: &mut RuleLoader,
@@ -299,7 +296,7 @@ fn granted_mechanics(
 pub struct DeckAffectTables {
     rules: IndexMap<String, DeckAffectRule>,
     player_effects: IndexMap<String, PlayerEffectRule>,
-    /// 「复制对手牌」的生成者（去系列前缀的 id → 说明，IR-A2-06-r1 / r2）。
+    /// 「复制对手牌」的生成者（去系列前缀的 id → 说明）。
     copied_from_opponent_creators: IndexMap<String, String>,
     /// 入场即为永久效果的英雄技能（去系列前缀的 id → 说明）。
     passive_hero_powers: IndexMap<String, String>,
@@ -383,7 +380,7 @@ impl DeckAffectTables {
         let file = loader.load_rule_file(FILE, SCHEMA);
         let raw = file.as_ref();
         // `affect` / `source` 是必填枚举：值非法时 serde 反序列化失败，丢弃该条目并留痕，
-        // 与 TS 的 `.filter(KINDS.has(...))` 同效。
+        // 只保留登记在 KINDS 中的种类。
         //
         // 键名拼错：过滤器是 `flatten` 平铺进来的，serde 的 `deny_unknown_fields`
         // 管不到这一层，未知键会被静默吞掉、约束随之消失（fail-open）。按两张键表手查，
@@ -502,7 +499,7 @@ impl DeckAffectTables {
         self.player_effects.get(strip_set_prefix(enchantment_id))
     }
 
-    /// CREATOR 是这张卡的实体是不是来源确定的敌方复制（id 归一化，IR-A2-06-r1 / r2）。
+    /// CREATOR 是这张卡的实体是不是来源确定的敌方复制（id 归一化）。
     #[must_use]
     pub fn copies_from_opponent(&self, creator_card_id: &str) -> bool {
         self.copied_from_opponent_creators
@@ -563,7 +560,7 @@ impl DeckAffectTables {
                 &source.verified,
                 self.rules.keys().cloned(),
                 // 卡文必须真在改费用 / 加身材（`AV_109` 凝冰护盾、`ONY_017` 拉希奥的角
-                // 这类 TS 继承的错条目只查类型照样过）；`double` 对应「属性值翻倍」（`DEEP_036`）。
+                // 这类错条目只查类型照样过）；`double` 对应「属性值翻倍」（`DEEP_036`）。
                 // 不分减费 / 加成的三张各按专有措辞放行：范达尔·鹿盔（抉择两个效果都有）、
                 // 纸板魔像（光环持续时间）、蒸汽清洁器（摧毁不在起始套牌的牌）
                 Some(RuleExpect {
@@ -590,7 +587,7 @@ impl DeckAffectTables {
                 None,
                 &source.game_build,
             ),
-            // 「复制对手牌」的生成者（IR-A2-06-r1 / r2）：卡文须说到复制对手 / 敌方的牌。
+            // 「复制对手牌」的生成者：卡文须说到复制对手 / 敌方的牌。
             // 含宝藏 / 套牌这类不可收藏 token 与 Copycat 的延时附魔（DED_514e）
             rule_table(
                 "COPIED_FROM_OPPONENT_CREATORS",
@@ -810,7 +807,7 @@ mod tests {
         assert_eq!(back["affect"], "costReduce");
     }
 
-    /// IR-A2-06-r1 / r2：「复制对手牌」creator 表登记与查询都按去前缀 id；
+    /// 「复制对手牌」creator 表登记与查询都按去前缀 id；
     /// 说明不是非空字符串的条目丢弃并留痕；登记成一张独立的规则表。
     #[test]
     fn copy_creators_normalize_ids_and_record_bad_entries() {

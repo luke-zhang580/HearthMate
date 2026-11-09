@@ -4,21 +4,16 @@
 //!（最近一次逐 id 核对日期）。`crates/hm-golden/tests/rule_tables.rs` 用
 //! `fixtures/rules/rule-cards.json`（HearthstoneJSON enUS 子集，`cargo xtask build-rule-fixture`
 //! 生成）逐表校验「id 存在」与「类型 / 机制 / 系列 / 名称 / 卡文符合表语义」，并核对标准 /
-//! 竞技场卡池里每张奥秘都有触发规则（TS 侧 `ruleTables.test` 随归档删除后在 Rust 侧重建）。
+//! 竞技场卡池里每张奥秘都有触发规则。
 //!
 //! 登记只给金标对拍与规则表校验用，生产不构建：本模块与各表的 `rule_tables()` 只在测试 /
 //! `test-support` 下编译；`verified` 的格式在装表时另行留痕（[`super::data::RuleLoader::verified_noted`]），
 //! 宿主的规则数据告警照旧看得到。
 //!
-//! # 与 TS 的差异（已登记）
-//!
-//! * TS 的 `ruleTable()` 在 `verified` 格式非法时**模块加载即抛**；Rust 侧返回
-//!   [`RuleMetaError`]，由 [`super::RuleSet::rule_tables_checked`] 单独交出、该表不登记
-//!   （规格「运行期不 unwrap / 不 panic」）。
-//! * `RuleExpect` 的 `namePattern` 等在 TS 里是 `RegExp` 字面量；Rust 侧存正则源码字符串
-//!   （已含 `(?i)`），只有 `hm-golden` 的规则表校验会编译它们，hm-core 运行期不用。
-//! * TS 的 `meta` 参数（`gameBuild` / `fetchedAt` / `support`）没有调用方传过值：`gameBuild` 直接取
-//!   规则文件头，另外两项不收。
+//! `verified` 格式非法时返回 [`RuleMetaError`]；
+//! [`super::RuleSet::rule_tables_checked`] 单独交出失败，该表不登记。
+//! `RuleExpect` 的名称和卡文模式保存正则源码字符串，只由 `hm-golden` 校验编译。
+//! `gameBuild` 来自规则文件头，不另收取抓取时间或支持级别参数。
 
 use std::fmt;
 
@@ -146,7 +141,7 @@ pub enum RuleMetaError {
 /// `game_build` 是所在规则文件头的 `gameBuild`（规则表已外置，登记处不必再手写一遍）；空串记作没写。
 ///
 /// # Errors
-/// `verified` 格式非法时返回 [`RuleMetaError::BadVerified`]（TS 侧是 `throw`）。
+/// `verified` 格式非法时返回 [`RuleMetaError::BadVerified`]。
 pub fn rule_table<I, S>(
     name: &str,
     src: &str,

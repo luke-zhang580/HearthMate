@@ -1,5 +1,5 @@
-//! 悬浮层贴屏部件的内容：O-04 留牌贴牌舞台的逐格评分、O-07d 对手手牌
-//! 标记层的逐张胶囊、O-07g 主播遮罩主贴片的 20 s 窗口。
+//! 悬浮层贴屏部件的内容：留牌贴牌舞台的逐格评分、对手手牌
+//! 标记层的逐张胶囊、主播遮罩主贴片的 20 s 窗口。
 //!
 //! 契约形状在 `hm_contract::overlay_stage`（舞台 / 胶囊）与 `GameVM.streamer_mask_until`（遮罩），这里全量重导出
 //! 前者并给出三个入口：
@@ -10,16 +10,15 @@
 //! | `opp_hand_markers_vm` | [`crate::overlay_vm::overlay_vm`]（`panels.oppHandMarkers` 为真时） | `OverlayVM.handMarkers` |
 //! | [`crate::overlay_stage::StreamerMaskClock`] | hm-app 引擎（设置下发时记沿、出快照时算窗口） | `GameVM.streamerMaskUntil` |
 //!
-//! 显隐门（留牌舞台 / 标记层出不出）是 w4-host-overlay 的 `OverlayPanelsVM`，这里不重判；几何（舞台矩形、扇形
+//! 显隐由 OverlayPanelsVM 决定，此处不重复判定；舞台矩形、扇形
 //! 偏移、拥挤错排、胶囊字号）留给 `hm-ui::geometry`。
 //!
 //! # 主播遮罩：组帧不读时钟
 //!
-//! TS 在渲染层按 `inGame` / `streamerMode` 的沿记 `Date.now()`，再挂定时器到点重绘。宿主侧把两个起点都改成
-//! **事件发生时**记下的墙钟：本局开始取引擎在 `CREATE_GAME` 那一刻记的 `Tracker::game_start_wall`，「对局中途打开
-//! 主播模式」取引擎收到设置下发那一刻（[`crate::overlay_stage::StreamerMaskClock::observe`]）。出快照时只做比较与加法
-//! （[`crate::overlay_stage::StreamerMaskClock::mask_until`]），同内容的两帧仍然相等、热帧去重照常；到点收起由渲染层按本机时钟比较
-//! `streamerMaskUntil` 并自己挂定时器（TS `streamerMaskTimerDelay` 的口径）。
+//! 两个起点均由宿主在事件发生时记录：本局开始使用 Tracker::game_start_wall，
+//! 中途开启主播模式使用 [`crate::overlay_stage::StreamerMaskClock::observe`] 收到设置的时刻。
+//! [`crate::overlay_stage::StreamerMaskClock::mask_until`] 只做比较与加法，组帧不重新读取墙钟；
+//! 渲染层根据 streamerMaskUntil 与本机时间安排到期重绘。
 
 pub use hm_contract::overlay_stage::*;
 
@@ -37,9 +36,9 @@ use crate::types::{
 };
 use hm_contract::jsfmt::{compact_count, js_number_to_string, js_round};
 
-/* ═════════════════════════ O-04 留牌贴牌舞台 ═════════════════════════ */
+/* ═════════════════════════ 留牌贴牌舞台 ═════════════════════════ */
 
-/// [`mulligan_stage_vm`] 的输入：本帧调度手牌 + 与 TS 渲染层读的同一组帧字段。
+/// 留牌舞台输入：本帧调度手牌与评分所需字段。
 #[derive(Debug, Clone, Copy)]
 pub struct MulliganStageInput<'a> {
     /// `deck.mulliganHand`（含幸运币，宿主按费用、卡名排过；这里再按 ZONE_POSITION 重排）
@@ -52,7 +51,7 @@ pub struct MulliganStageInput<'a> {
     pub sample: bool,
     /// `AppState.cloud` 分片原值（无数据时 `null` / `None`）：「留牌一句」的云统计来源句读其中的 `constructed`
     pub cloud: Option<&'a Value>,
-    /// 战绩页留牌统计卡在出厂视图（不筛选、活动集）里有当前这套卡组的一组：整排原因末尾提示去那里看（第十四轮 D26）
+    /// 战绩页留牌统计卡在出厂视图（不筛选、活动集）里有当前这套卡组的一组：整排原因末尾提示去那里看
     pub has_local: bool,
 }
 
@@ -83,7 +82,7 @@ pub fn mulligan_stage_vm(i: &MulliganStageInput<'_>) -> Option<MulliganStageVM> 
 /// 整排都没有留牌率时的原因（真机缺陷 #9：狂野自定义卡组对阵画面四格全是「无统计 + —」，读不出为什么）：
 /// 云统计分片里没有构筑摘要 = 本局环境的云端构筑数据没取到（换环境 / 换卡组后作废重拉中、拉取失败或云统计关闭）；
 /// 有摘要但这几张都不在表里 = 云端数据未收录。有一格有留牌率就不给（逐格徽章已能说明）。战绩页有这套卡组的本机
-/// 留牌统计时末尾接一句去那里看（`has_local`，第十四轮 D26）。
+/// 留牌统计时末尾接一句去那里看（`has_local`）。
 fn miss_reason(
     cards: &[MulliganStageCardVM],
     has_constructed: bool,
@@ -125,7 +124,7 @@ fn mulligan_offer_cards(hand: &[CardLiteVM]) -> Vec<&CardLiteVM> {
     }
 }
 
-/// 一格（TS `mulliganAdvice`；U-7 R4 / R5）：
+/// 留牌建议的一格（U-7 R4 / R5）：
 ///
 /// - 无留牌率：格子只留卡位（`cardId` / `name` / `pos`，与游戏换牌位对齐），不带任何可显示内容——徽章、两格数值
 ///   都是空文案，样本量与悬停提示缺省；
@@ -151,7 +150,7 @@ fn stage_card(
     };
     card.keep_pct = Some(keep);
     card.keep_text = pct_text(keep);
-    // 留牌胜率只在有留牌率时上屏（TS 在同一个分支里取）
+    // 仅当留牌率存在时展示留牌胜率，两者使用同一分支。
     if let Some(wr) = meta.mull_wr {
         card.keep_wr = Some(wr);
         card.wr_text = pct_text(wr);
@@ -177,7 +176,7 @@ fn stage_card(
     card
 }
 
-/// `metaStats` 里这张牌的那一条（TS `metaOf`：按 `cardIdLookupKeys` 依次找第一个**存在**的键）。
+/// 按 card_id_lookup_keys 顺序取 metaStats 中第一个存在的条目。
 fn meta_entry(meta: &Value, card_id: &str) -> Option<MetaStatEntry> {
     let map = meta.as_object()?;
     let hit = card_id_lookup_keys(card_id)
@@ -186,7 +185,7 @@ fn meta_entry(meta: &Value, card_id: &str) -> Option<MetaStatEntry> {
     MetaStatEntry::deserialize(hit).ok()
 }
 
-/// 这张牌留牌率的来源（TS `metaSourceOf(id, 'mullKeep')`：依次找第一个有值的来源条目，取其 `mullKeep`）。
+/// 按卡牌查询键顺序取第一个来源条目的 mullKeep 来源。
 fn keep_source_of(sources: &Value, card_id: &str) -> Option<MetaStatSource> {
     let map = sources.as_object()?;
     card_id_lookup_keys(card_id)
@@ -196,8 +195,7 @@ fn keep_source_of(sources: &Value, card_id: &str) -> Option<MetaStatSource> {
         .and_then(|s| s.mull_keep)
 }
 
-/// 格的整段悬停提示（TS `mulligan.ts` 182：`setTip(widget, [c.name || c.cardId, advice.keepTitle].filter(Boolean)
-/// .join(' · '))`）：卡名（空时用 cardId）以 ` · ` 接「留牌一句」；卡名与 cardId 都空时只有留牌一句。
+/// 悬停提示将卡名（为空时用 cardId）与留牌一句以“ · ”连接；两者都无身份文本时只给留牌一句。
 fn cell_tip(c: &CardLiteVM, keep_line: UiText) -> UiText {
     let label = if c.name.is_empty() {
         c.card_id.as_str()
@@ -211,7 +209,7 @@ fn cell_tip(c: &CardLiteVM, keep_line: UiText) -> UiText {
     }
 }
 
-/// 悬停提示的「留牌一句」（TS `mulligan.ts` `mulliganAdvice` 99–112 的 `keepTitle`；U-7 R4 / R5）：
+/// 悬停提示的留牌一句（U-7 R4 / R5）：
 ///
 /// - 正文：「留牌率 x%」，有留牌胜率时以 ` · ` 接「留牌胜率 y%」（标签与格内同一组键，缺的那项不写），数值走
 ///   `overlayMetaNum`；
@@ -277,7 +275,7 @@ fn keep_title(
     UiText::join(parts, "")
 }
 
-/// 百分数格（TS `` `${metaNum(v)}%` ``）。
+/// 百分数格：格式化数值后追加百分号。
 fn pct_text(v: f64) -> UiText {
     UiText::raw(format!("{}%", meta_num(v)))
 }
@@ -291,16 +289,16 @@ fn meta_num(n: f64) -> String {
     }
 }
 
-/* ═════════════════════════ O-07d 对手手牌标记层 ═════════════════════════ */
+/* ═════════════════════════ 对手手牌标记层 ═════════════════════════ */
 
 /// 拥挤口径：≥7 张时相邻两张牌只隔约 4vh，带卡名或角标的胶囊会把邻居整枚盖住。
 const MARKER_COMPACT_AT: usize = 7;
 
-/// 卡名宽度预算，单位半字（TS `oppHandMarkerName` 的 `budget = 4`：全宽字记 1、其余记 0.5）。
+/// 卡名宽度预算以半字计：全宽字占 1，其余占 0.5，总预算为 4。
 const MARKER_NAME_BUDGET_HALVES: u32 = 8;
 
-/// 对手手牌标记层的胶囊内容（TS `renderOppHandMarkers` 里与几何无关的部分）。显隐门由调用方先看。
-/// 主播模式下张数少也用拥挤态（第十四轮 D26）：直播画面上每枚只留入手回合与宝石 / 来源，卡名、预备、增益进悬停提示。
+/// 对手手牌标记胶囊的内容，不含几何；调用方先判显隐。
+/// 主播模式下张数少也用拥挤态：直播画面上每枚只留入手回合与宝石 / 来源，卡名、预备、增益进悬停提示。
 pub(crate) fn opp_hand_markers_vm(hand: &[OppHandCardVM], streamer_mode: bool) -> OppHandMarkersVM {
     let compact = streamer_mode || hand.len() >= MARKER_COMPACT_AT;
     OppHandMarkersVM {
@@ -336,8 +334,7 @@ fn marker_chip(c: &OppHandCardVM, compact: bool) -> OppHandMarkerChipVM {
     }
 }
 
-/// 入手的游戏回合（TS `oppHandMarkerTurn` 的 `{ kind: 'turn', round }`，键值表「入手回合」行用它，
-/// `oppHandMarkers.ts` `chipTipRows` 72–75）：与 [`marker_turn`] 同一判定，调度期缺省。
+/// 入手游戏回合，与 [`marker_turn`] 同一判定；调度期省略，供详情键值行使用。
 fn marker_round(c: &OppHandCardVM) -> Option<i64> {
     (c.origin != OppHandOrigin::Start && c.opening_coin != Some(true) && c.turn > 0)
         .then(|| game_round(c.turn))
@@ -395,8 +392,8 @@ fn marker_name(name: &str) -> String {
     out
 }
 
-/// 全宽区间（TS 同一张字符类：谚文字母 / CJK 统一表意文字与假名 / 谚文音节 / 兼容表意文字 / 竖排与全角标点）。
-/// BMP 外的字符（代理对）不在任何区间里，按半宽算——与 TS 不带 `u` 标志的正则逐码元比对同口径。
+/// 全宽区间：谚文字母、CJK 表意文字与假名、谚文音节、兼容表意文字、竖排与全角标点。
+/// BMP 外字符按 UTF-16 代理码元计半宽，保留既定码元匹配口径。
 fn marker_wide(ch: char) -> bool {
     matches!(
         ch,
@@ -410,19 +407,19 @@ fn marker_wide(ch: char) -> bool {
     )
 }
 
-/* ═════════════════════════ O-07g 主播遮罩窗口 ═════════════════════════ */
+/* ═════════════════════════ 主播遮罩窗口 ═════════════════════════ */
 
 /// 默认档遮罩显示时长：对局开始起约 20 秒，覆盖 VS 加载画面。
 const STREAMER_MASK_SHOW_MS: i64 = 20_000;
 
-/// 主播遮罩主贴片的窗口起点（TS `noteStreamerGameFlow` 的帧间状态，宿主版）。
+/// 主播遮罩主贴片的窗口起点。
 ///
-/// TS 的四个动作在这里的对应：
+/// 起点的四种状态迁移：
 ///
 /// - `set`（对局开始）：起点取本局开始的墙钟，由引擎在 `CREATE_GAME` 时记（`Tracker::game_start_wall`），不在这里存；
 /// - `reset`（对局中途把主播模式由关切开）：[`Self::observe`] 在设置下发时记下那一刻；
 /// - `clear`（离局）：[`Self::mask_until`] 局外恒 `None`；
-/// - `keep`：其余情形不动。首次下发不算「中途打开」（TS `lastStreamerModeOn === null`），关掉开关也不清起点。
+/// - keep：其余情形不动；首次下发不算中途开启，关闭开关也不清除起点。
 ///
 /// 两个起点取较晚的那个：中途打开早于本局开始（上一局或局外打开的）时自然让位给本局开始。
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
@@ -466,7 +463,7 @@ mod tests {
     use crate::types::{CardBuffVM, PossibleCardVM};
     use serde_json::json;
 
-    /* ───────── 候选排序与截断（平移 `overlayCounters.test.ts` 的 mulliganOfferCards 三条） ───────── */
+    /* ───────── 调度候选排序与截断 ───────── */
 
     fn lite(card_id: &str, name: &str, cost: i64, pos: Option<i64>) -> CardLiteVM {
         CardLiteVM {
@@ -711,7 +708,7 @@ mod tests {
             uncovered_with(false).miss,
             Some(UiText::key("overlay.mullMissCards"))
         );
-        // 第十四轮 D26：战绩页有这套卡组的本机留牌统计 → 原因后面接一句去那里看
+        // 战绩页有这套卡组的本机留牌统计 → 原因后面接一句去那里看
         assert_eq!(
             uncovered_with(true).miss,
             Some(UiText::join(
@@ -855,8 +852,7 @@ mod tests {
         assert_eq!(marker_turn(&coin), UiText::default());
     }
 
-    /// r14 `OppHandMarkerChipVM.round`：TS `oppHandMarkers.ts` `chipTipRows` 72–75（`turn.kind === 'turn'` 才出「入手
-    /// 回合」行，值 `fmt('overlay.turn', { n: turn.round })`）——与胶囊左端 `oppHandMarkerTurn` 同一个数、同一判定。
+    /// 仅回合型入手标签提供 round，数值与胶囊左侧回合文案一致。
     #[test]
     fn marker_round_matches_the_chip_turn() {
         assert_eq!(marker_round(&opp_card(0, OppHandOrigin::Created)), None);
@@ -879,9 +875,8 @@ mod tests {
         );
     }
 
-    /// r14 `MulliganStageCardVM.tip`：TS `mulligan.ts` 182 的 `[c.name || c.cardId, keepTitle].join(' · ')`，其中
-    /// keepTitle 照 `mulliganAdvice` 99–112——「留牌率 x% · 留牌胜率 y%」（缺的那项不写，U-7 R5）+
-    /// `metaSampleSuffix(keepSource, { sliced })` + ` · ` 样本 N；不写样本少后缀（R4）。
+    /// 悬停提示包含卡名、留牌率与留牌胜率（缺项省略，U-7 R5），以及来源和样本数。
+    /// 不为样本少添加额外后缀（U-7 R4）。
     #[test]
     fn tip_carries_name_keep_line_source_note_and_sample() {
         let stat = |label: &str, v: &str| {
@@ -1157,7 +1152,7 @@ mod tests {
         }
     }
 
-    /// 第十四轮 D26：主播模式下张数少也进拥挤态（与 ≥7 张同一套取舍），关掉恢复。
+    /// 主播模式下张数少也进拥挤态（与 ≥7 张同一套取舍），关掉恢复。
     #[test]
     fn streamer_mode_collapses_a_short_hand() {
         let mut rich = known(opp_card(5, OppHandOrigin::Drawn), "K", "血法师萨尔诺斯", 2);
@@ -1207,7 +1202,7 @@ mod tests {
             (chip.cost, chip.name.as_deref()),
             (Some(1), Some("奥术飞弹"))
         );
-        // 已知但没有费用：宝石写 0（TS `c.cost ?? 0`）
+        // 已知身份但缺费用时，费用宝石显示 0。
         card.cost = None;
         assert_eq!(marker_chip(&card, false).cost, Some(0));
 
@@ -1234,12 +1229,12 @@ mod tests {
         assert_eq!((vm.chips[3].cost, vm.chips[3].aged), (Some(2), Some(true)));
     }
 
-    /* ───────── 主播遮罩（平移 `sharedModules`「IR-G3-02」的起点动作 / 窗口期） ───────── */
+    /* ───────── 主播遮罩起点迁移与窗口期 ───────── */
 
     #[test]
     fn streamer_mask_start_reset_clear_keep() {
         let mut clock = StreamerMaskClock::default();
-        // 首次下发不算「中途打开」（TS lastStreamerModeOn === null → keep / set）
+        // 首次设置下发不算中途开启，只使用已有对局起点。
         clock.observe(true, || panic!("首次下发不该读时钟"));
         // set：起点 = 本局开始；右开区间由渲染层按 now < until 判
         assert_eq!(clock.mask_until(true, true, 1_000), Some(21_000));

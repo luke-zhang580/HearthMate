@@ -1,31 +1,11 @@
-//! `impl tracker::bg_api::BgOps for bg::BgOps`：把战棋状态机接到
-//! 构筑追踪器的战棋接缝上（三条接线之二）。
+//! 将战棋状态机接入构筑追踪器的 `bg_api::BgOps` 接口。
 //!
-//! # 两包并行留下的三处落差
+//! [`BgSession`] 由 `Tracker` 持有，追踪器本身也会更新战斗缓存等字段。
+//! 可变操作通过 [`BgOps::with_session`] 借入同一会话，执行后换回；
+//! `Drop` 守卫在提前返回或展开恐慌时恢复会话，缓存和派生索引仍由实现方持有。
+//! 只读的队友查询调用 [`is_bg_teammate_of`]，直接读取 `ctx.bg`。
 //!
-//! ## 1. 会话归属：Tracker 持有，每次调用借出
-//!
-//! `bg_api` 的定案是「[`BgSession`] 留在 `Tracker` 上，每次调用借给实现方」——理由是
-//! `trackerCs` 自己也直接写 `bg.bg_board_buf` / `bg.bg_my_play_minions` /
-//! `bg.bg_board_frozen`，与 `bgOps.*` 调用交织，实现方不能独占它。[`BgOps`] 用内部空槽借入这份会话。
-//!
-//! 收口办法是 [`BgOps::with_session`]：本 `impl` 的每个方法都先把 `ctx.bg`（=
-//! `Tracker` 的那份）换进实现方、跑完再换回，两次 `swap` 之间没有拷贝，`Drop` 守卫
-//! 保证恐慌也换得回来。**唯一的会话是 `Tracker` 的那份**，`BgOps::session` 在接线
-//! 之后只是出借期间的空槽；缓存（`pool_cache` / `ench_idx` / `pool_seen_rev`）仍归
-//! 实现方，这正是 `bg_api` 要的「只持缓存与派生状态」。
-//!
-//! `&self` 方法 `is_bg_teammate` 借不到会话——`Tracker::resolve_opp_pid` 是只读路径——
-//! 改调战棋包的自由函数 [`is_bg_teammate_of`]，直接吃 `ctx.bg`。
-//!
-//! ## 2. 事件分派
-//!
-//! 事件统一由 Tracker 分派。这里将细口操作借入同一份会话，金标重放也走 Tracker。
-//!
-//! ## 3. 模拟不移植
-//!
-//! `rust/00` §0 第 1 条：不移植战斗模拟，也不引 JS 运行时。D-5（2026-09-23）起 trait 里不再有
-//! `refresh_bg_sim` / `bg_live_sim_block_reason`，`BgVM` 也不再有 `sim*` 字段。
+//! 事件由 Tracker 统一分派；本接口不包含战斗模拟或 JS 运行时。
 //!
 //! # 方法表
 //!
@@ -35,11 +15,11 @@
 //! | `track_bg_env_zone` | [`BgOps::track_bg_env_zone`] | 借会话；trait 吃整条 `zone` 事件，这里拆成 `(entity_id, card_id, controller, to)` |
 //! | `apply_bg_tag` | [`BgOps::apply_bg_tag`] | 借会话 |
 //! | `note_bg_dark_gift` | [`BgOps::note_bg_dark_gift`] | 借会话 |
-//! | `on_bg_turn` | [`BgOps::on_bg_turn`] | 借会话；B3-03 按 TURN 奇偶切阶段 |
+//! | `on_bg_turn` | [`BgOps::on_bg_turn`] | 借会话；按 TURN 奇偶切阶段 |
 //! | `on_bg_attack` | [`BgOps::on_bg_attack`] | 借会话；战斗阶段内首攻冻结 |
 //! | `on_bg_reveal` | [`BgOps::apply_bg_reveal`] | 借会话；tracker 不再自抄一份揭示分支 |
-//! | `on_bg_player_tag` | `BgOps::on_player_tag` | 借会话；B3-16 金币 / 下回合金币 / 血宝石 |
-//! | `on_bg_discover` / `on_bg_discover_end` | [`BgOps::note_bg_offer`] / [`BgOps::note_bg_offer_end`] | 借会话；WP-4C 饰品 / 黑暗赠礼选择 |
+//! | `on_bg_player_tag` | `BgOps::on_player_tag` | 借会话；金币 / 下回合金币 / 血宝石 |
+//! | `on_bg_discover` / `on_bg_discover_end` | [`BgOps::note_bg_offer`] / [`BgOps::note_bg_offer_end`] | 借会话；饰品 / 黑暗赠礼选择 |
 //! | `attach_bg_board_live` | [`BgOps::attach_bg_board_live`] | 借会话 |
 //! | `snapshot_my_combat_board` | [`BgOps::snapshot_my_combat_board`] | 借会话 |
 //! | `complete_frozen_duo_team_boards` | [`BgOps::complete_frozen_duo_team_boards`] | 借会话 |

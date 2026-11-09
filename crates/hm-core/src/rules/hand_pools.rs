@@ -3,9 +3,7 @@
 //! Firestone 具名组 + `ATTACHED` 附魔。只认解包 `groups` 白名单，不猜卡名。
 //! 组表由 `hm-data`（`data/firestone-pack.json` 的 `groups`）提供，本模块只做匹配。
 //!
-//! 本模块原先另有一份 `HandEnchantState`（附魔四件 + `hand_buff_vms`），
-//! 生产零调用、只被本文件单测调用——「生产走 A、单测护副本 B」。已删除；生产那份由
-//! `hm-golden` 的 `tracker_vm` 金标（`power/oppHand-*` 带 `buffs` 的 case）对拍。
+//! 手牌附魔的实际追踪与 VM 由 tracker 负责；本模块提供具名池匹配。
 
 use indexmap::{IndexMap, IndexSet};
 use serde::{Deserialize, Serialize};
@@ -43,7 +41,7 @@ pub enum SpecialHandPool {
     Crewmates,
 }
 
-/// 与 TS `SPECIAL_HAND_POOLS` 同序同集。
+/// 具名池登记表，顺序即匹配优先级。
 pub const SPECIAL_HAND_POOLS: [SpecialHandPool; 13] = {
     use SpecialHandPool as P;
     [

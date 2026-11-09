@@ -8,18 +8,11 @@
 //!（[`crate::rules::RuleSet::rule_data_issues`]），绝不用半份表继续跑——奥秘助手宁可什么都不排除，
 //! 也不能按残表误排除。
 //!
-//! # 查询函数的落点
+//! 查询函数按是否需要查表区分：表查询由 [`crate::rules::RuleSet`] 提供，卡面匹配等纯判定保留为自由函数。
+//! `tracker::rules_impl` 将查询接入追踪器的规则接口。
 //!
-//! TS 侧大多是模块级自由函数（表是模块级常量）。Rust 侧表在 [`crate::rules::RuleSet`] 里，因此
-//! **需要查表**的函数是 [`crate::rules::RuleSet`] 的方法，**纯判定**的函数（`cardMatchesDrawPool` /
-//! `cardMatchesGenPool` / `cthunPiecesCount` …）仍是自由函数。函数名一律是 TS 名的
-//! snake_case，`RulesProvider` 由 `crate::tracker::rules_impl` 逐条接上。
-//!
-//! # IO 例外
-//!
-//! 规格 §1 写「hm-core 不做 IO」。[`crate::rules::RuleSet::load`] 是唯一例外（只用 `std::fs` 读
-//! `data/rules/*.json`，不引任何 IO crate），与 TS `ruleData.ts` 的 `readFileSync` 同位；
-//! 需要完全无 IO 的场景用 [`crate::rules::RuleSet::from_texts`]。
+//! [`crate::rules::RuleSet::load`] 与 [`crate::rules::RuleSet::load_from_dirs`] 会读取规则文件；
+//! 完全无文件 IO 的调用方使用 [`crate::rules::RuleSet::from_texts`]。
 
 pub mod assemble;
 pub mod data;
@@ -80,7 +73,7 @@ const RULE_FILES: [(&str, RuleTableRows); 11] = [
 
 /// 全部外置规则表的装载结果。
 ///
-/// 一次 [`RuleSet::load`] 读齐全部规则文件；此后只读，可跨线程共享（`Send + Sync`）。
+/// 一次 [`crate::rules::RuleSet::load`] 读齐全部规则文件；此后只读，可跨线程共享（`Send + Sync`）。
 #[derive(Debug, Clone, Default)]
 pub struct RuleSet {
     secrets: SecretTables,
@@ -107,7 +100,7 @@ impl RuleSet {
         Self::load_from_dirs(&[dir.to_path_buf()])
     }
 
-    /// 多候选目录版本（对应 TS 的 `candidateDirs()`：先编译产物同级，再 `cwd`）。
+    /// 按调用方提供的顺序尝试多个候选目录。
     #[must_use]
     pub fn load_from_dirs(dirs: &[PathBuf]) -> Self {
         let mut loader = RuleLoader::new(dirs.to_vec());
@@ -172,7 +165,7 @@ impl RuleSet {
         &self.issues
     }
 
-    /// 第一份带非空 `gameBuild` 的文件的值（TS `ruleGameBuild` 同语义）；未载入时空串。
+    /// 第一份带非空 `gameBuild` 的文件的值；未载入时空串。
     ///
     /// 逐表登记**不**用它：规则表登记的 `gameBuild` 由各表随自己的登记头记下所在文件头的值，
     /// 各份表核对到哪个 build 各写各的。
@@ -258,21 +251,21 @@ impl RuleSet {
         self.deck_model.sideboard_kind(owner_card_id, owner_dbf)
     }
 
-    /* ────────────────── TS 同名查询函数（snake_case） ────────────────── */
+    /* ────────────────── 规则表查询 ────────────────── */
 
-    /// TS `secrets.normalizeSecretId`。
+    /// 归一化奥秘 id 并应用别名映射。
     #[must_use]
     pub fn normalize_secret_id(&self, card_id: &str) -> String {
         self.secrets.normalize_secret_id(card_id)
     }
 
-    /// TS `secrets.secretTriggerInfo`。
+    /// 查询奥秘的触发规则。
     #[must_use]
     pub fn secret_trigger_info(&self, card_id: &str) -> SecretTriggerInfo {
         self.secrets.secret_trigger_info(card_id)
     }
 
-    /// TS `secrets.secretsEliminatedBy`。
+    /// 给定触发动作可排除的奥秘列表。
     #[must_use]
     pub fn secrets_eliminated_by(
         &self,
@@ -282,7 +275,7 @@ impl RuleSet {
         self.secrets.secrets_eliminated_by(trigger, ctx)
     }
 
-    /// TS `secrets.secretSourceEliminations`。
+    /// 给定来源事实可排除的奥秘列表。
     #[must_use]
     pub fn secret_source_eliminations(
         &self,
@@ -292,7 +285,7 @@ impl RuleSet {
         self.secrets.secret_source_eliminations(pool_ids, allowed)
     }
 
-    /// TS `poolRules.hasDeclaredPoolRule`：该 id 是否已有声明式池规则（生成池 / 抽牌池）。生产按各表自己的
+    /// 该 id 是否已有声明式池规则（生成池 / 抽牌池）。生产按各表自己的
     /// 查询函数分派，这个并查只给金标对拍用。
     #[cfg(any(test, feature = "test-support"))]
     #[must_use]
@@ -301,7 +294,7 @@ impl RuleSet {
         self.gen_pool.rules().contains_key(base) || self.pools.draw_pool_of(card_id).is_some()
     }
 
-    /// TS `poolRules.poolKindOf`：查询卡 → 墓地池种类，只认白名单，不按卡名猜。
+    /// 查询卡 → 墓地池种类，只认白名单，不按卡名猜。
     #[must_use]
     pub fn pool_kind_of(&self, card_id: &str) -> Option<PoolKind> {
         self.pools
@@ -310,7 +303,7 @@ impl RuleSet {
             .copied()
     }
 
-    /// TS `poolRules.drawPoolOf`。
+    /// 查询抽牌池过滤器。
     #[must_use]
     pub fn draw_pool_of(&self, card_id: &str) -> Option<&DrawPoolFilter> {
         self.pools.draw_pool_of(card_id)
@@ -334,19 +327,19 @@ impl RuleSet {
         self.pools.hand_condition_of(card_id)
     }
 
-    /// TS `outFinder.genPoolOf`。
+    /// 查询生成池过滤器。
     #[must_use]
     pub fn gen_pool_of(&self, card_id: &str) -> Option<&GenPoolFilter> {
         self.gen_pool.gen_pool_of(card_id)
     }
 
-    /// TS `oracles.oracleOf`。
+    /// 查询已观测集合的 Oracle 类型。
     #[must_use]
     pub fn oracle_of(&self, card_id: &str) -> Option<OracleKind> {
         self.oracles.oracle_of(card_id)
     }
 
-    /// TS `oracles.heldOracleCap`（未登记上限时 `None` = 不封顶）。
+    /// 查询持有期间的记录上限；未登记时 `None` 表示不封顶。
     #[must_use]
     pub fn held_oracle_cap(&self, card_id: &str) -> Option<i64> {
         self.oracles.held_oracle_cap(card_id)
@@ -358,7 +351,7 @@ impl RuleSet {
         self.once_per_game.once_per_game_of(card_id)
     }
 
-    /// TS `deckAffect.deckAffectOf`。
+    /// 查询手牌或牌库联动规则。
     #[must_use]
     pub fn deck_affect_of(&self, card_id: &str) -> Option<&DeckAffectRule> {
         self.deck_affect.deck_affect_of(card_id)
@@ -372,7 +365,7 @@ impl RuleSet {
 
     /* ───────────── 规则表登记（只给金标对拍与规则表校验用，测试 / test-support 下编译） ───────────── */
 
-    /// TS `ruleTables.ALL_RULE_TABLES`：全部登记在案的规则表，顺序与 TS 一致
+    /// 全部成功登记的规则表，按各模块的收集顺序返回
     ///（poolRules → genPool → oracles → deckAffect → secrets → specialCounters），
     /// Rust 新增的 deckModel、assemble 排在最后。
     ///
@@ -383,7 +376,7 @@ impl RuleSet {
         self.rule_tables_checked().0
     }
 
-    /// 同上，另返回登记失败的表（TS 侧这类错误会在模块加载时抛出）。
+    /// 收集规则表，同时返回登记失败的原因。
     #[cfg(any(test, feature = "test-support"))]
     #[must_use]
     pub fn rule_tables_checked(&self) -> (Vec<RuleTable>, Vec<RuleMetaError>) {
@@ -493,32 +486,10 @@ mod tests {
         assert_eq!(rules.secrets().triggers().len(), 82);
         assert_eq!(rules.secrets().conditions().len(), 53);
         assert_eq!(rules.secrets().manual_only_ids().len(), 5);
-        // generated 删自相矛盾的 TLC_479（452 → 451）；EDR_001 改精确 key
-        // CORE_EDR_001（条数不变）；manual 补 EDR_001（梦境牌）与 TLC_479（邪能野兽）两条（121 → 123）
-        // 37.0：`cargo xtask build-genpool --cards`（HSJSON 255026）生成段 +8（BE_055 / 220 / 256 / 264 / 749 / 780 / 854、
-        // EDR_271），JAIL_200 改（451 → 459）；
-        // 2026-11-07 复审 H-135：删掉被 manual 段同 id 覆盖的 28 条死条目（459 → 431），两段从此不重叠；
-        // 秘制配料 JAIL_201 挪到 manual（431 → 430）
+        // 生成段与手写段分别锁定数量；明确身份可保留经典与复刻版本，不按同名合并规则键。
         assert_eq!(rules.gen_pool().generated().len(), 430);
-        // 37.0 黑暗帝国的统治：manual 补 BE 22 条（生成器只扫可收集卡、且解析不了的子句）（123 → 145）
-        // 2026-11-03～04 全卡首批：复制 / 回手、腐蚀分支、未施放学派等（145 → 167）；
-        // 256589：DINO_434 双生成池、JAIL_379 牌库法术池（167 → 169）。
-        // 2026-11-05：候选池遗漏与古神 +172（→ 341）、运行时费用池 +63（→ 404）、过去系列 +23（→ 427）、
-        // 变体候选 R18 +10（→ 437）、施放历史 R19 +4（→ 441）、来源历史 R20 +3（→ 444）；
-        // 2026-11-06：R22a 生成器与普德的食人魔帮众 +20（→ 464）；`card-support-questions.md` Q14 卡面无限定词的生成段 19 条
-        // 改手写覆盖（不排除同名）、新登记“其他 / 另一 / 不同”5 张（→ 488）；
-        // 2026-11-07：`card-support-questions.md` Q8 小朋友 `JAIL_458t4` 的任意职业战吼随从池（→ 489）；
-        // `card-support-questions.md` Q19 登山地图 `TLC_464` 的“没打出过的类型”池（→ 490）；
-        // R22b 幼虫三张（→ 493）；R22 N2 起始手牌池两张（→ 495）；`card-support-questions.md` Q8 克罗米 `TIME_103` 改走抽牌池（→ 494）；
-        // 第十二轮 L1（Firestone 19.3.2 真缺口的规则数据组）25 条：戈隆巨人 / 符文剑 / 埃博克的打出记录池、米米尔隆观测名单、
-        // 腐臭吞噬者 19 张变形、商品卖家 / 卡洛夫 / 具象炉石、福尔摩斯与秘会硬币的固定身份、11 张衍生卡复用父卡过滤器、
-        // 造假者与月神祝福的「可用的」费用上限（→ 519）。
-        // 泥沼巨钳龙虾人 BT_106 的相邻随从池在手里算不出、在场时战吼已结算，永远展不开，删（→ 518）。
-        // `card-support-questions.md` Q17 第 5b 批动物伙伴升级 `MEND_300` / `MEND_303` / `MEND_307`（→ 521，L5c；复审 G2-L5c-1
-        // 改成「当前伙伴费用 + 偏移」的野兽池，条数不变）。
-        // 狂野版猛禽先驱 `CORE_EDR_004` 剥前缀后的键 `EDR_004`（→ 522，L12）；秘制配料 `JAIL_201` 从生成段挪到手写段
-        // （卡文「随机德鲁伊牌」不限类型，生成器按类型写法与之不同；→ 523）。
-        // Reviewed fixed identities preserve exact target versions, including Classic variants.
+        // 手写段承载生成器无法表达的过滤条件与分支；查询卡规则以实际表项为准。
+        // 秘制配料 JAIL_201 的随机德鲁伊牌不限类型，保留手写定义。
         assert_eq!(rules.gen_pool().manual().len(), 626);
         assert_eq!(rules.oracles().rules().len(), 10);
         // HSJSON 256589 卡文带“每局一次”的 7 张
@@ -547,7 +518,7 @@ mod tests {
         // `card-support-questions.md` Q16 不分减费 / 加成的“受影响的牌”3 条（→ 31）；`card-support-questions.md` Q14 给牌库里“其他”牌加成的 3 条（→ 34）
         // `card-support-questions.md` Q14 绿色拉法姆 `TIME_005t2` 加成手牌里的其他拉法姆（→ 35）
         assert_eq!(rules.deck_affect().rules().len(), 35);
-        // IR-A2-06-r1 / r2：「复制对手牌」的生成者（卡文「复制对手 / 敌方的牌进手牌或牌库」）
+        // 「复制对手牌」的生成者（卡文「复制对手 / 敌方的牌进手牌或牌库」）
         let creators = rules
             .rule_tables()
             .into_iter()
@@ -561,21 +532,14 @@ mod tests {
                 .find(|t| t.name == name)
                 .map(|t| t.ids.len())
         };
-        // `card-support-questions.md` Q16：乐坛灾星玛加萨、克洛诺戈尔；“如果你的牌库里没有 X”的 50 张（复刻与原版共用，44 条；
-        // 复审 H-77 补了 4 条）；R12 L3a "started with no duplicates / spells" 的 10 张看起始卡组（→ 54）；
-        // 第十二轮 L3b 手牌条件 7 张（`conditionKind`：CATA_557 / CATA_EVENT_002 / CATA_213 /
-        // MEND_041 / MEND_043 / JAIL_311 / JAIL_456，54 → 61）
+        // Q16（card-support-questions.md）：牌库清单与条件规则分别计数；
+        // 条件包含当前牌库、起始卡组和手牌状态，不能互换查询时点。
         assert_eq!(table_len("DECK_LIST_RULES"), Some(2));
         assert_eq!(table_len("DECK_CONDITION_RULES"), Some(61));
         // 给手牌赋予亡语的附魔——骑士塔瑞萨 `DRG_235e`、装备瓦兰奈尔 `LOOT_500e`（卡文核过：
         // 附魔自带 Deathrattle，来源卡写「in your hand」；给场上随从的不收）
         assert_eq!(table_len("DEATHRATTLE_GRANTING_ENCHANTMENTS"), Some(2));
-        // `card-support-questions.md` Q17：第 1 批全场阵亡、鲜血符文两张激活牌表（52 → 54），第 2 批 7 张（54 → 61），
-        // 第 3 批 8 张（61 → 69），第 4 批 8 张（69 → 77），第 5a 批 6 张（77 → 83）；
-        // `card-support-20261106` R12：英雄技能次数 / 友方随从阵亡两枚现成计数器的自动显示表（83 → 85）、
-        // 亚基巨怪 / 狡诈的郊狼两张（85 → 87）；TD-E-109：tracker 写死的两位古神协同表与四古神表（87 → 90）；
-        // 第十二轮 L2b 弃牌数 / 邪能法术数 / 雷弗拉尔 3 张（90 → 93）；第 5b 批动物伙伴 / 塔雅 3 张（93 → 96，L5c）；
-        // 复审 G2-L5c-4：锐目侦察兵 `LOOKOUT_IDS` 从 `tracker/pools.rs` 迁出（96 → 97，L17）
+        // 专用计数器白名单登记总数，任何表新增或删除都须同步核对该断言。
         assert_eq!(rules.special_counters().tables().len(), 98);
         // 此前写死在 tracker 里的卡号迁进各表的新段
         assert_eq!(rules.secrets().faceless_enigma().len(), 1);
@@ -1240,7 +1204,7 @@ mod tests {
         assert!(rules.deck_condition_of("DRG_089").is_some());
     }
 
-    /// 第十二轮 L3b：七张手牌条件卡登在 `deckCondition` 段（`conditionKind`），不落进牌库过滤器那张表，
+    /// 七张手牌条件卡登在 `deckCondition` 段（`conditionKind`），不落进牌库过滤器那张表，
     /// 也没有别的动态区块规则抢位置。
     #[test]
     fn hand_conditions_load_from_repo_tables() {

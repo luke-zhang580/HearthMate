@@ -1,22 +1,20 @@
 //! 测试替身：[`CardsDb`] 的内存实现，单测与各 crate 的集成测试共用这一份。
 //!
-//! 此前 13 个方法的 `impl CardsDb` 桩手抄了 8 份（hm-core 5 个集成测试、`tracker::views` /
-//! `bg::ops` 的单测、hm-data 的 `tz_catchup`），trait 加一个方法就要改 8 处。现在各处只拿
-//! [`crate::test_support::MapCardsDb`] 按需打开开关：
+//! [`crate::test_support::MapCardsDb`] 通过下列开关构造查询前提，避免各测试自行实现卡库：
 //!
 //! | 开关 | 缺省 | 打开后 |
 //! | --- | --- | --- |
 //! | [`alias_lookup`](crate::test_support::MapCardsDb::alias_lookup) | 关：`get_by_alias` 只认精确 id | 走 [`crate::card_id::card_id_lookup_keys`]（剥 `CORE_` / `VAN_` 等） |
 //! | [`dbf_lookup`](crate::test_support::MapCardsDb::dbf_lookup) | 开：按 `dbf_id` 线性查 | 关：`get_by_dbf` 恒 `None` |
 //! | [`class_lookup`](crate::test_support::MapCardsDb::class_lookup) | 关：`class_of` 恒 `None` | 取 `get_by_alias(id).card_class` |
-//! | [`secrets_by_mechanic`](crate::test_support::MapCardsDb::secrets_by_mechanic) | [`crate::test_support::SecretPoolRule::Empty`]：奥秘池为空 | [`crate::test_support::SecretPoolRule::AllMechanic`]：卡库里全部带 `SECRET` 机制的牌，不分职业；[`crate::test_support::SecretPoolRule::ByClassAndFormat`]：按职业匹配 + 赛制过滤（IR-G2-05：从布尔开关扩成三态，收编 `secrets_counters.rs` 手抄的 `TinyDb`） |
+//! | [`secrets_by_mechanic`](crate::test_support::MapCardsDb::secrets_by_mechanic) | [`crate::test_support::SecretPoolRule::Empty`]：奥秘池为空 | [`crate::test_support::SecretPoolRule::AllMechanic`]：卡库里全部带 `SECRET` 机制的牌，不分职业；[`crate::test_support::SecretPoolRule::ByClassAndFormat`]：按职业匹配 + 赛制过滤 |
 //! | [`gen_pool`](crate::test_support::MapCardsDb::gen_pool) | 关：生成池为空 | 可收藏 + [`crate::rules::gen_pool::card_matches_gen_pool`]，按（费用，[`crate::collate::compare_card_name`] 卡名序）排序；不做格式白名单、去重与生成限制（见该方法注释） |
 //! | [`dark_gifts`](crate::test_support::MapCardsDb::dark_gifts) | 空 | `is_dark_gift` 命中列表里的 id |
 //! | [`standard_sets`](crate::test_support::MapCardsDb::standard_sets) | `true` | `is_standard_set` 的恒定答案（[`standard_set_names`](crate::test_support::MapCardsDb::standard_set_names) 为 `None` 时） |
 //! | [`standard_set_names`](crate::test_support::MapCardsDb::standard_set_names) | `None` | `Some(名单)`：`is_standard_set` 按名单判（计数器按模式门控的用例要能造出「标准不可达」） |
 //! | [`arena_set_names`](crate::test_support::MapCardsDb::arena_set_names) | `None`：`arena_set_legality` 拿不准 | `Some(名单)`：按名单给 `Some(true / false)` |
 //! | [`bg_pool`](crate::test_support::MapCardsDb::bg_pool) | [`crate::test_support::BgPoolRule::Empty`] | 战棋随从池按 `techLevel` 分桶的口径 |
-//! | [`unknown_facts`](crate::test_support::MapCardsDb::unknown_facts) | 空：卡库里的牌补充事实都已审阅 | 列表里的牌 `mechanic_facts` 为 `Unknown`，生成池按 hm-data 同口径判拿不准（CDB-2） |
+//! | [`unknown_facts`](crate::test_support::MapCardsDb::unknown_facts) | 空：卡库里的牌补充事实都已审阅 | 列表里的牌 `mechanic_facts` 为 `Unknown`，生成池按 hm-data 同口径判拿不准 |
 //!
 //! 只在 `cfg(test)` 或 `test-support` feature 下编译，生产构建里没有它。
 //! 其它 crate 在 `[dev-dependencies]` 里给 hm-core 打开 `test-support`；hm-core 自己的集成测试

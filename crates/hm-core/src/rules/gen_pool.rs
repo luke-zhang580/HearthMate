@@ -31,7 +31,7 @@ pub use crate::cards_db::pool_filter::{
     GenPoolRelativeCost, GenPoolSource, GenPoolTargeting,
 };
 
-/// `CardsDb` 卡 → 生成池判定用的投影（TS 里直接传 `CardData`）。
+/// 卡库卡面投影成生成池判定所需字段。
 #[must_use]
 pub fn gen_pool_card_of(c: &crate::cards_db::CardData) -> GenPoolCard {
     GenPoolCard {
@@ -505,7 +505,7 @@ impl GenPoolTables {
             "manual.rules",
             man_section.and_then(|v| v.get("rules")),
         );
-        // TS 的 `{ ...GENERATED_GENPOOL, ...MANUAL_GENPOOL }`：同 id 由手写段覆盖，
+        // 合并生成段与手写段，同 id 由手写段覆盖，
         // 键序为「生成段原序 + 手写段新增键」。
         let mut rules = generated.clone();
         for (id, filter) in &manual {
@@ -740,7 +740,7 @@ mod tests {
 
     /// `any` 子池按运行期口径合并（`merged_for_any_branch`）时，父级的 `ids` 与只对它有意义的
     /// `playerClassOrNeutral` 一起清掉：子池没写 `ids` 就不该继承到一个悬空的开关（否则 `rule_tables` 护栏会把
-    /// 合并后的子池判成「没有 ids 却写该键」）；子池自己写了两者则照常生效（D-57 预审 L21 / H-169）。
+    /// 合并后的子池判成「没有 ids 却写该键」）；子池自己写了两者则照常生效。
     #[test]
     fn any_branch_merge_drops_player_class_or_neutral_with_the_parent_ids() {
         let parent: GenPoolFilter = serde_json::from_value(serde_json::json!({

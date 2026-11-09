@@ -57,7 +57,7 @@ pub enum PlayerCounterTagKind {
     AnimalCompanion,
 }
 
-/// 与 TS `PLAYER_COUNTER_TAG_KINDS` 同集（外加 B2-21 的 `herald`、F1-01 的 `cthunAbilities`）；未知 kind 丢弃。
+/// 玩家标签计数的已登记种类；未知 kind 丢弃。
 pub const PLAYER_COUNTER_TAG_KINDS: [PlayerCounterTagKind; 24] = {
     use PlayerCounterTagKind as K;
     [
@@ -451,8 +451,7 @@ impl SpecialCounterTables {
                 FS,
                 RuleExpect::text("(?i)spells"),
             );
-            // 圣契减费 Auto：圣契本体 + 奥尔多侍从 / 真理追寻者 / 星际旅行者 / 斩星巨刃（IR-A2-08：
-            // 此前漏登记，逐表的 id 存在性 / 语义校验都绕过它）
+            // 圣契减费 Auto 的激活牌也登记为规则表，参加 id 与卡文校验。
             push(
                 "LIBRAM_REDUCTION_COUNTER_CARDS",
                 FS,
@@ -701,8 +700,8 @@ impl SpecialCounterTables {
                 HSJSON,
                 RuleExpect::text("(?i)old god").with_types(&["MINION"]),
             );
-            // 第十二轮 L2b：弃牌数 / 邪能法术数 / 雷弗拉尔（Firestone 19.3.2 `cardsDiscarded` / `felSpells` /
-            // `renferalTheMalignant`，`counters/impl`；复审 G2-L2b-2 改成 19.3.2 的来源常量）
+            // 弃牌、邪能法术与雷弗拉尔激活表，来源为 Firestone 19.3.2
+            // cardsDiscarded / felSpells / renferalTheMalignant 计数器。
             push(
                 "DISCARDED_COUNTER_CARDS",
                 FS_19,
@@ -718,14 +717,14 @@ impl SpecialCounterTables {
                 FS_19,
                 RuleExpect::name("(?i)^renferal, the malignant$").with_types(&["MINION"]),
             );
-            // `card-support-questions.md` Q17 第 5b 批 / 第十二轮第 12 族：塔雅·陆行（对手侧自动显示的依据）与动物伙伴
+            // `card-support-questions.md` Q17：塔雅·陆行（对手侧自动显示的依据）与动物伙伴
             //（HDT `ExtraAnimalCompanionCounter` / `AnimalCompanionCounter`、Firestone `animal-companion-buffs.ts`）
             push(
                 "TALYA_IDS",
                 HDT_HSJSON,
                 RuleExpect::name("(?i)^talya earthstrider$").with_types(&["MINION"]),
             );
-            // 第十二轮第 11 族：锐目侦察兵（牌库顶单张候选的查询卡；复审 G2-L5c-4 从 `tracker/pools.rs` 迁出）
+            // 锐目侦察兵：查询牌库顶单张候选的规则表。
             push(
                 "LOOKOUT_IDS",
                 HSJSON,
@@ -777,7 +776,7 @@ impl SpecialCounterTables {
     }
 }
 
-/// 为每张白名单生成 snake_case 访问器（名字与 TS 导出常量一一对应）。
+/// 为每张白名单生成 snake_case 访问器。
 macro_rules! counter_tables {
     ($($(#[$doc:meta])* $method:ident => $key:literal,)*) => {
         impl SpecialCounterTables {
@@ -975,22 +974,22 @@ counter_tables! {
     combo_this_turn_counter_cards => "COMBO_THIS_TURN_COUNTER_CARDS",
     /// 敌方英雄本回合受击计数的激活牌：狡诈的郊狼 `TIME_047`（Firestone `heroDamageInstancesThisTurn`，R12）。
     enemy_hero_hits_counter_cards => "ENEMY_HERO_HITS_COUNTER_CARDS",
-    /// 亡语随从召唤计数的激活牌：恩佐斯，梦境之末 `BE_017`（TD-E-109 从 `tracker/counters.rs` 迁出）。
+    /// 亡语随从召唤计数的激活牌：恩佐斯，梦境之末 `BE_017`。
     deathrattle_summons_counter_cards => "DEATHRATTLE_SUMMONS_COUNTER_CARDS",
-    /// 随从花费法力计数的激活牌：亚煞极，泰坦杀神 `BE_784`（TD-E-109 从 `tracker/counters.rs` 迁出）。
+    /// 随从花费法力计数的激活牌：亚煞极，泰坦杀神 `BE_784`。
     minion_mana_counter_cards => "MINION_MANA_COUNTER_CARDS",
-    /// 四古神（黑暗帝国的统治）：各 4 项技能，场面 VM 的 `titanMax` 取 4（TD-E-109 从 `tracker/views.rs` 迁出）。
+    /// 四古神（黑暗帝国的统治）：各 4 项技能，场面 VM 的 `titanMax` 取 4。
     old_god_ids => "OLD_GOD_IDS",
-    /// 弃牌数计数的激活牌：地狱公爵、鲜血女王兰娜瑟尔（Firestone `cardsDiscarded`；核心系列重印靠剥前缀命中）。（第十二轮 L2b）
+    /// 弃牌数计数的激活牌：地狱公爵、鲜血女王兰娜瑟尔（Firestone `cardsDiscarded`；核心系列重印靠剥前缀命中）。
     discarded_counter_cards => "DISCARDED_COUNTER_CARDS",
-    /// 邪能法术数计数的激活牌：贪婪的邪能钓鱼者（Firestone `felSpells`）。（第十二轮 L2b）
+    /// 邪能法术数计数的激活牌：贪婪的邪能钓鱼者（Firestone `felSpells`）。
     fel_spells_counter_cards => "FEL_SPELLS_COUNTER_CARDS",
-    /// 雷弗拉尔，恶念巨蛛（自身即协同：每打出一次强化，Firestone `renferalTheMalignant`）。（第十二轮 L2b）
+    /// 雷弗拉尔，恶念巨蛛（自身即协同：每打出一次强化，Firestone `renferalTheMalignant`）。
     renferal_ids => "RENFERAL_IDS",
     /// 塔雅·陆行本体：对手打出过她时对手侧的动物伙伴计数自动显示（计数本身读玩家标签 `EXTRA_ANIMAL_COMPANION`）。
-    ///（Q17 第 5b 批 / 第十二轮第 12 族）
+    ///（Q17）
     talya_ids => "TALYA_IDS",
-    /// 锐目侦察兵：在我方手里且 `USE_ALTERNATE_CARD_TEXT = 1` 时 `TAG_SCRIPT_DATA_NUM_6` 是牌库顶那张牌。（第十二轮第 11 族）
+    /// 锐目侦察兵：在我方手里且 `USE_ALTERNATE_CARD_TEXT = 1` 时 `TAG_SCRIPT_DATA_NUM_6` 是牌库顶那张牌。
     lookout_ids => "LOOKOUT_IDS",
     /// 「替换此后的动物伙伴」的三张（驯服宠物 / 迁徙的雷象 / 自由漫步）：`SUB_SPELL_END` 的 `CATAFX_TamePet_Reveal_*`
     /// 来源卡；每次生效把该侧的伙伴费用抬高（加价取各卡 `genPool` 规则的 `relativeCost.offset`）。（Q17 第 5b 批）
@@ -1017,7 +1016,7 @@ pub const LIBRAM_REDUCTION_ON_PLAY: [(&str, i64); 4] = [
 /// 亡语减费：随从 / 武器进墓地各 +1。
 ///
 /// 武器从 PLAY 进墓地由 `trackerCs.collectGrave` 记成 `kind='died'`
-///（C-02 之前只记随从，`GDB_726` 这条是死路径）。
+/// 需同时记录法术与随从，才能覆盖 `GDB_726` 对应的协同。
 pub const LIBRAM_REDUCTION_ON_DEATH: [(&str, i64); 2] = [("GDB_721", 1), ("GDB_726", 1)];
 
 #[cfg(test)]
