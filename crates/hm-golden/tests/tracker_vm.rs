@@ -711,7 +711,7 @@ const TZ_REQUIRED_CASES: &[&str] = &[
 ];
 
 /// Tracker 端到端基准（`#[ignore]`，手动或 `.github/workflows/bench.yml` 跑）：真实竞技场日志
-/// 从解析、Tracker 结算到 11 个 VM 组装的整段耗时。`power_events` 的解析基准只量解析器；追赶与版本号
+/// 从解析、Tracker 结算到 VM 组装的整段耗时。`power_events` 的解析基准只量解析器；追赶与版本号
 /// 跳变后的首帧，耗时主要在 Tracker 与 VM 组装。只打印每轮毫秒与每行微秒；release 下先设 2 s 的宽门槛，
 /// 跑出实测后按「实测 × 2」收紧（与解析基准同口径）。
 #[test]
@@ -732,7 +732,7 @@ fn tracker_end_to_end_benchmark() {
     let text = hm_golden::read_case_text(&dir, "input.log").expect("读 input.log");
     let lines = split_log(&text).len();
     println!(
-        "Tracker 端到端（解析 + 结算 + 11 个 VM）：{lines} 行，每轮 {:.2} ms（{:.2} µs/行，{}）",
+        "Tracker 端到端（解析 + 结算 + VM 组装）：{lines} 行，每轮 {:.2} ms（{:.2} µs/行，{}）",
         per.as_secs_f64() * 1000.0,
         per.as_secs_f64() * 1e6 / lines as f64,
         if cfg!(debug_assertions) {
