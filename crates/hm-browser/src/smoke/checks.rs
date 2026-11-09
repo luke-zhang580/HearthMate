@@ -347,7 +347,7 @@ pub const CHECKS: &[Check] = &[
         needs_settings_schema: false,
         run: CheckFn::W20,
     },
-    // hb-lock-l5：TS 悬浮层删除前补的真 DOM 覆盖（G26 锁定角标、L5 切语言、O21 折叠、O12 工具弹层，见 [`super::wovl_lock`]）
+    // 锁定角标、切语言、区块折叠和工具弹层的真实 DOM 覆盖，见 [`super::wovl_lock`]。
     Check {
         id: "A10-W-21",
         title: "WASM 悬浮层锁定角标（G26 DOM 半边）：锁定后卡组 / 对手各露一枚 button.lock-badge、说明随语言、html[data-locked]、工具条隐藏；点角标解锁，解锁后复原",
@@ -1406,7 +1406,7 @@ impl Smoke {
         .await
     }
 
-    /* ───────── IR2-E-12/32 ───────── */
+    /* ───────── 竞技场历史选牌列表布局 ───────── */
     async fn e1232(&self) -> R<Outcome> {
         let mut detail = Vec::new();
         for (w, h) in [(1000i64, 700i64), (1280, 800)] {
@@ -2437,7 +2437,7 @@ mod tests {
         // JS 版 20 条在前（顺序照 run.mjs），其后 A10 W-ovl 3 条、W-main 3 条、W-ovl2 4 条、W-main2 3 条（R15b1-X2）、
         // W-09 补强 3 条（w0910：A10-W-14 ~ 16）；再后 r15 删 TS 前补锁 tsport-b 4 条（TSPORT-B-01 ~ 04）；
         // 切默认 WASM 悬浮层前补场景：ovl-pre-1 4 条（A10-W-17 ~ 20）、锁定角标 / 切语言 / 折叠 / 工具弹层 4 条
-        // （hb-lock-l5：A10-W-21 ~ 24）、命中矩形 / panic 恢复 4 条（hb-hit-panic：A10-W-25 ~ 28）、台账 D2 探针
+        // （`A10-W-21` ~ `A10-W-24`）、命中矩形 / panic 恢复 4 条（`A10-W-25` ~ `A10-W-28`）、台账 D2 探针
         // P-G27 / P-G25 2 条（hb-pg：A10-W-29 / 30）、「连接 Twitch」按应用 ID 显隐 1 条（r15d d-twitch：A10-W-31）；
         // 审阅 2026-10-11 A04 ~ A06 竞态回归 3 条（AUDIT-A04 ~ 06）；wp17 真机疑点实测 2 条（都要设置页
         // 元数据：W-O6 的皮肤 VM 夹具由同一步导出）；RR-02～05 异步与无损回归 3 条；R25 异步详情 / 分页 / 回放重试及提示更新 4 条，导出焦点与皮肤预览对比度各 1 条。

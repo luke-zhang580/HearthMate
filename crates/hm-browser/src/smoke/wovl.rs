@@ -857,7 +857,7 @@ impl Smoke {
         ))
     }
 
-    /// A10-W-03（替 stage/mod.rs `stage_style_is_wired_to_pending_echo`，回归史 w4-parity-audit-b §9-10）：
+    /// 悬浮层拖拽的待回显位置：分别核验宿主回显成功与超时回退。
     /// 留牌舞台 / 对手手牌标记层各跑两遍。宿主不回显：按住拖柄拖 ±300 / +40，拖动中推一帧改悬浮层大小 → 拖动中 left / top
     /// 只随指针、缩放变量已更新；松手后到超时前停在拖到处；超时后回到原位。宿主回显：松手 2 s 后仍停在拖到处。
     pub(super) async fn w03(&self) -> R<Outcome> {

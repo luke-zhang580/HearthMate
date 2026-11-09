@@ -209,7 +209,7 @@ impl Smoke {
         ))
     }
 
-    /* ───────── hmUiBootJs「r13 w3-parity-fix P2-2」 ───────── */
+    /* ───────── WASM 启动失败的日志与致命横幅 ───────── */
     /// 原 TS 用例：`r13 w3-parity-fix P2-2（da22d716）：wasm 起不来时落 renderer_log 并写双语致命横幅；wasm 已挂出的横幅不覆盖`。
     pub(super) async fn tsp_b02(&self) -> R<Outcome> {
         // ① 页面里没有横幅：照 fatal.rs ensure_banner 造一个；「打开日志目录」点击 / 被拒 / 桥同步抛

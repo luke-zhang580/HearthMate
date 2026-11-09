@@ -6,8 +6,9 @@
 //! 主窗（r15 删 TS 主窗）：开 `crates/hm-app/tauri.conf.json` 的主窗——只能是 WASM 主窗 `index.html`。
 //! 悬浮层几何五条开 hm-ui 悬浮层页 `overlay.html`（r15 起唯一的悬浮层，TS 的 `renderer/overlay.html` 已删；
 //! DOM / 类名与 TS 1:1，选择器不变）。
-//! WASM 设置页的行由宿主 `get-settings-ui-schema` 下发：设置页 11 条（IR2-E 4 条 + A10-W-04 ~ 06、11 ~ 13、31）要 `HM_SMOKE_SETTINGS_SCHEMA=<settings_ui_schema() 产出的
-//! JSON>`，没给时记 SKIP（`skip: true`，不算失败；汇总时每条发 `::warning`）。
+//! WASM 设置页的行由宿主 `get-settings-ui-schema` 下发；标记 `needs_settings_schema` 的检查
+//! 要 `HM_SMOKE_SETTINGS_SCHEMA=<settings_ui_schema() 产出的 JSON>`。没给时记 SKIP
+//!（`skip: true`，不算失败；汇总时每条发 `::warning`）。
 //! 输出：`<out>/summary.json`（每条 `{id, title, pass, skip?, detail, expect?}`）+ 控制台逐条 PASS / FAIL / SKIP；退出码：任一断言未过 → 1，
 //! 产物缺页 → 2。`summarize` 子命令把 summary.json 写成作业摘要 + 注解（同 summarize.mjs）。
 
@@ -137,7 +138,7 @@ impl Smoke {
                     format!("window.__HM_SCENARIO__ = {};", sc.to_compact()),
                     MOCK_JS.to_owned(),
                 ],
-                // 悬浮层页收日志：IR2-F 各条据此认出「宿主帧不符合契约」/ fatal init 的空页面（防假绿，hb-irf）
+                // 悬浮层页收日志：据此认出「宿主帧不符合契约」或 fatal init 造成的空页面，防止假绿。
                 collect_logs: opts.page_overlay,
             })
             .await?;

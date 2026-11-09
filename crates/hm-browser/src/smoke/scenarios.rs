@@ -855,7 +855,7 @@ fn locale_file(lang: &str) -> &'static str {
 /// | twitch-unconfigured | twitch-configured（r15d d-twitch，A10-W-31）
 /// | matches-note-race | decklib-stats-race | matches-replay-race（审阅 A04 ~ A06 竞态回归，AUDIT-A04 ~ 06）
 /// | skin-save-preset（wp17 真机疑点 W-U3）
-/// | status-ok-events（替身不给 Channel，状态流回落事件，H-95）
+/// | status-ok-events（替身不给 Channel，状态流回落事件）
 /// | ovl-constructed | ovl-mulligan | ovl-mulligan-actual | ovl-waiting（悬浮层）。`settings` 只作用于悬浮层场景。
 pub fn scenario(name: &str, repo: &Path, lang: &str, settings: &J) -> R<J> {
     let i18n = load_json(repo, locale_file(lang))?;

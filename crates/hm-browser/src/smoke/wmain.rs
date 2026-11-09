@@ -1,5 +1,5 @@
 //! A10 W-main：hm-ui 主窗（WASM）里只在真 DOM 里成立的接线冒烟——替代 A10 清理时删掉、原生测试写不出行为断言的
-//! 三处主窗接线（IR-A10-L1 / R1a / R1b）。
+//! 设置元数据加载、写入失败回退与皮肤拒绝提示的主窗接线。
 //! A10-W-11 ~ 13（W-main2，R15b1-X2）补上同三处接线里 W-04 ~ 06 没覆盖到的部分：设置页元数据拉取失败的提示 / 重试 /
 //! 卸载后防 panic（settings/mod.rs `load_schema` / `schema_note`）、`revert_failed_write` 在 actions.rs / advanced.rs 的调用点、
 //! `report_skin_refusal` 在删除预设 / 导入导出 / 移除底图的调用点。
@@ -307,7 +307,7 @@ async fn reset_round(tab: &Tab) -> R<J> {
 }
 
 impl Smoke {
-    /* ───────── A10-W-11（R15b1-X2 (a)：IR-A10-L1 元数据拉取失败）───────── */
+    /* ───────── 设置元数据拉取失败、重试与卸载 ───────── */
     pub(super) async fn w11(&self) -> R<Outcome> {
         self.with_page(
             "schema-fail",
@@ -865,7 +865,7 @@ fn lines(reasons: Vec<String>) -> J {
     J::Arr(reasons.into_iter().map(J::from).collect())
 }
 
-/// 第一轮（开框 → Esc）的判据，实测值直接写进说明。
+/// 开框后按 Esc 关闭的判据，实测值直接写进说明。
 fn esc_reasons(opened: bool, first: &J, after_esc: &J) -> Vec<String> {
     let mut out = Vec::new();
     if !opened {
@@ -914,7 +914,7 @@ impl Smoke {
                 let after_esc = tab.eval(PROMPT_PROBE).await?;
                 let mut reasons = esc_reasons(opened, &first, &after_esc);
                 if after_esc.get("open").truthy() {
-                    // 框还开着：遮罩挡住按钮，第二轮点不下去，到此为止
+                    // 框还开着：遮罩挡住按钮，无法再次点击开框，到此为止
                     return Ok(outcome(
                         false,
                         jobj! {

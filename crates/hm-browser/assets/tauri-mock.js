@@ -2,22 +2,19 @@
  * HearthMate 渲染层（hm-ui 主窗与 WASM 悬浮层）的 Tauri 宿主替身（hm-browser 起真实 Chromium 时经 CDP
  * `Page.addScriptToEvaluateOnNewDocument` 注入，早于页面的任何脚本执行）。
  *
- * 用途：IR-E2-08-r1（独立审阅 raw/E2.md）——主窗 217 个用例里跑层叠 / 布局的为 0
- * （`src/test/fixtures/dom.ts` 的 happy-dom 从不加载 CSS），层叠类回归（模态框不居中、
- * 结论条溢出、表头 sticky 失效、条形数值列不右对齐、页头横向溢出）全绿门禁下也能合入。
+ * 用途：在真实浏览器中核验 CSS 层叠与布局，包括模态框居中、结论条溢出、表头 sticky、
+ * 条形数值列对齐与页头横向溢出；不以 DOM 替身的几何结果代替真实渲染。
  * 本文件配合 hm-browser（crates/hm-browser，原 harness.mjs 的 Rust 移植）起真实浏览器加载**已构建**的渲染层（`dist/tauri`），只替身
  * Tauri 的 IPC 面，CSS 层叠与字体度量全部走真实渲染，不是 happy-dom 近似。
  *
- * 移植自审阅期间的一次性截图工具（同构，非逐字复制）：
- * 审阅归档里截图工具目录下的 `hm-review-shots/D2/mock/tauri-mock.js`（仓库外，IR-H / IR-E2 等条目的复现证据用的
- * 就是那份脚本）。相对原版删掉了对审阅专用卡表服务（`/__mock/data/cards-<locale>.json`）
- * 的 fetch 依赖：本仓库自己的冒烟场景不需要真实卡库，`window.__HM_SCENARIO__.cardsTable`
- * 留空即可，`search_cards` / `decode_deck` / `get_card_details` 在空表下也不会抛错。
+ * 卡表由 `window.__HM_SCENARIO__.cardsTable` 提供，不请求仓库外的审阅卡表服务。
+ * 场景可留空卡表；`search_cards` / `decode_deck` / `get_card_details` 按各自替身实现返回结果，
+ * 需要牌面事实的检查必须显式提供满足该检查前提的场景数据。
  *
  * 前置：window.__HM_SCENARIO__ = { label, state, matches, archived, deckLib, analyses,
  *        arenaRuns, aboutInfo, exportPath, settingsUiSchema, noChannel, fail: {cmd: 'reject'|value},
  *        script: {cmd: [{ms, hold, fail, reply}, …]} }（script 见 invoke 前的「按调用排队的脚本」）
- * r13 w3-switch：同一份替身也驱动 WASM 主窗（hm-ui 的 bridge.rs 同一套命令名 / 具名参数）。状态流同真宿主走
+ * 同一份替身也驱动 WASM 主窗（hm-ui 的 bridge.rs 同一套命令名 / 具名参数）。状态流同真宿主走
  * core.Channel（subscribe_state_stream，见下方「状态流 Channel」）；场景给 noChannel: true 时不提供 Channel，
  * hm-ui 回落三个事件。hm-ui 按契约类型严格解码回包，所以回包要合契约形状（如 coinPlay 只认 coin / play）；
  * 宿主恒给的字段这里也要给（hm-ui 不再替缺字段兜底），战绩摘要连同宿主附上的各项展示投影见 summary()。
@@ -64,7 +61,7 @@
   const listeners = [];
   let listenerSeq = 1;
 
-  /* ───────── 状态流 Channel（H-55）：真宿主的每窗都经 subscribe_state_stream 收帧，冒烟走同一条路 ─────────
+  /* ───────── 状态流 Channel：默认经 subscribe_state_stream 收帧；noChannel 场景另验事件回落 ─────────
      一条消息 = 1 字节流标签 + 与事件载荷逐字节相同的 UTF-8 JSON（hm-contract `encode_stream_message`，
      STATE_STREAM_FORMAT = 1）。同一扇窗再订阅就替换旧订阅（真宿主按窗口 label 替换）。投递是同步的，
      与事件回落同时序：场景推帧后当场就能量 DOM。 */
@@ -506,7 +503,7 @@
     while (count < newest.length && newest[count].result === first) count += 1;
     return { result: first, count };
   }
-  /* 摘要本体（hm-data `compute_summary`）+ 回包上的展示投影（`attach_summary_views`）。IR-H2-04：总胜负、月份、先后手、
+  /* 摘要本体（hm-data `compute_summary`）+ 回包上的展示投影（`attach_summary_views`）。总胜负、月份、先后手、
      时长、分职业 / 对阵职业与连胜只统计非战棋局，战棋只进 bg / bgDuo；facets 是统计范围的全集。 */
   function summary(q = {}) {
     const recs = filterRecords(q);
@@ -803,7 +800,7 @@
     skin_preset_list: () => ({ ok: true, schemaVersion: 1, presets: userPresets.map((x) => clone(x.preset)) }),
     skin_preset_save: ({ payload }) => saveUserPreset(payload || {}),
     skin_preset_select: ({ id }) => selectUserPreset(id),
-    // r13 w3-switch：WASM 设置页的行由宿主下发；run.mjs 按 HM_SMOKE_SETTINGS_SCHEMA 填进场景，没有时回失败信封
+    // WASM 设置页的行由宿主下发；hm-browser 按 HM_SMOKE_SETTINGS_SCHEMA 填进场景，没有时回失败信封
     get_settings_ui_schema: () =>
       clone(SC.settingsUiSchema ?? { ok: false, error: 'mock-no-schema' }),
     focus_main: () => ({ ok: true }),
