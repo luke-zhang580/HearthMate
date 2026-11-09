@@ -13,12 +13,10 @@ use hm_core::tracker::Tracker;
 
 fn card(id: &str, dbf_id: i64, card_type: &str) -> CardData {
     CardData {
-        id: id.into(),
-        dbf_id,
         name: format!("卡{id}"),
         cost: 2,
-        card_type: Some(card_type.into()),
-        ..CardData::default()
+        collectible: false,
+        ..hm_core::test_support::scenario::card(id, dbf_id, card_type)
     }
 }
 

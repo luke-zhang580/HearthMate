@@ -48,14 +48,10 @@ fn repo_rules() -> RuleSet {
 
 fn card(id: &str, dbf: i64, name: &str, cost: i64, card_type: &str) -> CardData {
     CardData {
-        id: id.into(),
-        dbf_id: dbf,
         name: name.into(),
         cost,
-        card_type: Some(card_type.into()),
         card_class: Some("MAGE".into()),
-        collectible: true,
-        ..CardData::default()
+        ..hm_core::test_support::scenario::card(id, dbf, card_type)
     }
 }
 

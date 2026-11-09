@@ -36,14 +36,10 @@ const PRESTOR: (&str, i64) = ("SW_078", 64_726);
 
 fn card(id: &str, dbf: i64, cost: i64, card_type: &str) -> CardData {
     CardData {
-        id: id.into(),
-        dbf_id: dbf,
         name: format!("卡{id}"),
         cost,
-        card_type: Some(card_type.into()),
         card_class: Some("MAGE".into()),
-        collectible: true,
-        ..CardData::default()
+        ..hm_core::test_support::scenario::card(id, dbf, card_type)
     }
 }
 

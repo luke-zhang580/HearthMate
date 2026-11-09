@@ -27,14 +27,10 @@ fn tiny_db(cards: Vec<CardData>) -> MapCardsDb {
 
 fn card(id: &str, dbf: i64, name: &str, cost: i64) -> CardData {
     CardData {
-        id: id.into(),
-        dbf_id: dbf,
         name: name.into(),
         cost,
-        card_type: Some("MINION".into()),
         card_class: Some("MAGE".into()),
-        collectible: true,
-        ..CardData::default()
+        ..hm_core::test_support::scenario::card(id, dbf, "MINION")
     }
 }
 

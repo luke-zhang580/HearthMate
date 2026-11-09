@@ -35,14 +35,11 @@ fn rules() -> RuleSet {
 
 fn card(id: &str, dbf_id: i64, name: &str, card_type: &str, cost: i64) -> CardData {
     CardData {
-        id: id.into(),
-        dbf_id,
         name: name.into(),
         cost,
-        card_type: Some(card_type.into()),
         card_class: Some("NEUTRAL".into()),
         collectible: card_type != "ENCHANTMENT",
-        ..CardData::default()
+        ..hm_core::test_support::scenario::card(id, dbf_id, card_type)
     }
 }
 

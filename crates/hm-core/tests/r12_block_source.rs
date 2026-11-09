@@ -24,15 +24,11 @@ fn deck_burn_start(source: i64, targets: usize) -> String {
 
 fn card(id: &str, dbf_id: i64, card_type: &str, class: &str, rarity: &str, cost: i64) -> CardData {
     CardData {
-        id: id.into(),
-        dbf_id,
         name: format!("卡{id}"),
         cost,
-        card_type: Some(card_type.into()),
         card_class: Some(class.into()),
         rarity: Some(rarity.into()),
-        collectible: true,
-        ..CardData::default()
+        ..hm_core::test_support::scenario::card(id, dbf_id, card_type)
     }
 }
 

@@ -20,12 +20,10 @@ const NOW: i64 = 1_789_819_200_000;
 
 fn card(id: &str, name: &str) -> CardData {
     CardData {
-        id: id.into(),
-        dbf_id: 1000 + id.len() as i64,
         name: name.into(),
         cost: 1,
-        card_type: Some("MINION".into()),
-        ..CardData::default()
+        collectible: false,
+        ..hm_core::test_support::scenario::card(id, 1000 + id.len() as i64, "MINION")
     }
 }
 
