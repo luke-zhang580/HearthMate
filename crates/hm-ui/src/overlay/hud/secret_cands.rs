@@ -1,13 +1,13 @@
 //! 贴屏奥秘候选浮窗 `#secret-cands`：普通模式下对手奥秘的候选贴在
-//! 战场对手一侧（落位与避让归 w4-frame `placeSecretCands`，尺寸全在 CSS）。
+//! 战场对手一侧（落位与避让归 `layout.rs` 的 `place_secret_cands`，尺寸全在 CSS）。
 //!
 //! 行构建与交互与专家面板的奥秘助手同一套（`secrets.rs`：已确认行 / 候选行 / 左键与回车排除恢复）；浮窗不在卡牌大图的
 //! 悬停委托容器里，多一个右键出大图。穿透：外层 `.secret-cands` 照旧 `pointer-events: none`，内层可滚动列表
-//! `.secret-cands-list` 进穿透白名单（w4-geom `OVERLAY_IGNORE_CLOSEST_SEL`），交互委托挂在它上面。
+//! `.secret-cands-list` 进穿透白名单（`geometry::OVERLAY_IGNORE_CLOSEST_SEL`），交互委托挂在它上面。
 //!
 //! 门：全屏层（不是独立面板窗）、`OverlayPanelsVM.secretCands`（普通模式、悬浮层开着、对局中、showSecrets、非选秀）、
 //! `OppSecretsVM.floatReady`（对手场上仍有未破的奥秘且有已确认 / 候选的牌；演示数据不进浮窗）。门关着时 `hidden`
-//! 且清空（TS 同）。
+//! 且清空。
 
 use leptos::prelude::*;
 use wasm_bindgen::JsCast;
@@ -64,7 +64,7 @@ fn float_view(m: FloatModel, toggle: SecretToggle, source: Memo<Option<SecretSou
 }
 
 /// 贴屏奥秘候选浮窗：渲染骨架里的 `#secret-cands` 整个节点（壳把它放在 body 子节点序里 `#opp-hand-markers` 之后）。
-/// 首帧前带 `hidden`（同 TS `overlay.html`）。
+/// 首帧前带 `hidden`。
 #[component]
 pub(crate) fn SecretCandsFloat() -> impl IntoView {
     let ctx = use_overlay();
@@ -101,7 +101,7 @@ pub(crate) fn SecretCandsFloat() -> impl IntoView {
         });
         Some(FloatModel { head, rows })
     });
-    // 浮窗不在面板里：没有正文 zoom 适配要排（落位由 w4-frame 按实测矩形避让）
+    // 浮窗不在面板里：没有正文 zoom 适配要排（落位由 `layout.rs` 按实测矩形避让）
     let body = swap_block(
         model,
         |m: &FloatModel| rows_shape(false, m.rows.iter().map(|r| r.card_id.as_str())),

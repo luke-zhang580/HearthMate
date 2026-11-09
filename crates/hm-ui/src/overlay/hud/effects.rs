@@ -1,4 +1,4 @@
-//! 场上持续物区块（TS `overlayHud.ts` `effectsSection` 230–274）：武器 / 任务进度 / 地标的紧凑小区块。
+//! 场上持续物区块：武器 / 任务进度 / 地标的紧凑小区块。
 //!
 //! 只读宿主：武器行右端的「攻/剩余耐久」或「耐久 N」是 `EffectVM.atkDurability`（`UiText`），任务达成是
 //! `EffectVM.done`（进度 ≥ 目标且目标 > 0）；任务进度与地标次数 / 冷却只是把 VM 里的整数填进文案。
@@ -19,7 +19,7 @@ fn fold_key(side: Side) -> &'static str {
     }
 }
 
-/// 一行持续物（TS `effectsSection` 的行）：任务达成时右端计数走 `.cnt.best` 的 ok 色并补一枚 `i-ok-f`
+/// 一行持续物：任务达成时右端计数走 `.cnt.best` 的 ok 色并补一枚 `i-ok-f`
 /// （形状通道，不只靠颜色），行挂 `data-quest-done="1"`。
 pub(super) fn effect_row(tr: Tr, lang: &str, e: &EffectVM) -> HudRowData {
     let mut right = match e.kind {
@@ -165,8 +165,8 @@ mod tests {
         }
     }
 
-    /// overlayHudDom「持续物行：任务进度达成（progress >= total）有形状 + 色两条通道」逐条平移。
-    /// 达成态由宿主给（`EffectVM.done`，`hm_core::opp_panel::decorate_effect` 有 total 为 0 不算达成的用例）。
+    /// 持续物行：任务进度达成（progress >= total）有形状 + 色两条通道。
+    /// 达成态由宿主给（`EffectVM.done`，`hm_core::game_view::decorate_effect` 有 total 为 0 不算达成的用例）。
     #[test]
     fn quest_done_has_shape_and_tone_channels() {
         let tr = zh();

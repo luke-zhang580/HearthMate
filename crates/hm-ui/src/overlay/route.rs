@@ -1,13 +1,12 @@
 //! 独立面板窗路由：`overlay.html?panel=deck|opp|bg|arena` → 本窗口是哪一块面板的独立窗。
 //!
-//! `?panel=` 不进 `boot::Params`（boot.rs 归 A 组）；这里自己读 `location.search`。口径同 TS
-//! `new URLSearchParams(location.search).get('panel')` + `isSoloPanelName`：取第一个 `panel` 参数，只认白名单
-//! [`SOLO_PANEL_NAMES`]（宿主 `policy::ExtraPanel::url_query` 同表）。与 TS 的差别：不在白名单里的值（宿主从不这样开窗）
-//! TS 仍把它当「独立窗」处理一部分分支（`!!soloPanel`），这里一律按全屏层。
+//! `?panel=` 不进 `boot::Params`（boot.rs 归 A 组）；这里自己读 `location.search`：取第一个 `panel` 参数，只认白名单
+//! [`SOLO_PANEL_NAMES`]（宿主 `policy::ExtraPanel::url_query` 同表）；不在白名单里的值（宿主从不这样开窗）
+//! 一律按全屏层。
 
 use super::ctx::PanelName;
 
-/// 独立面板窗白名单（TS `SOLO_PANEL_NAMES`，同序）。
+/// 独立面板窗白名单。
 pub(crate) const SOLO_PANEL_NAMES: [PanelName; 4] = PanelName::ALL;
 
 /// 查询串 → 独立面板名：第一个 `panel=` 的值按白名单认，认不出（或没有 `panel`）为 `None`（全屏悬浮层）。
@@ -62,7 +61,7 @@ mod tests {
         assert_eq!(solo_from_search("?panel=nope&panel=deck"), None);
     }
 
-    /// 白名单与宿主 `ExtraPanel::url_query`（`panel=deck` …）、TS `SOLO_PANEL_NAMES` 同序同名。
+    /// 白名单与宿主 `ExtraPanel::url_query`（`panel=deck` …）同序同名。
     #[test]
     fn whitelist_is_ts_order() {
         let names: Vec<&str> = SOLO_PANEL_NAMES.iter().map(|p| p.as_str()).collect();
