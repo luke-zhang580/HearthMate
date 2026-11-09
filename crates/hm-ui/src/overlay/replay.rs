@@ -1,18 +1,18 @@
-//! 回放驱动（`?frames=N`，批 4「帧应用 p95 ≤ 2 ms ⚑」与每帧 DOM 变更数的实测入口）：复用 `perf::start` 的计时与
+//! 回放驱动（`?frames=N`，帧应用 p95 ≤ 2 ms 与每帧 DOM 变更数的实测入口）：复用 `perf::start` 的计时与
 //! `#hm-perf` 打点，`apply` 把下一条回放帧写进 `ctx.state`（不经合帧器：[`Cursor`] 在计时窗口外累积出整帧）。
 //!
 //! 回放帧来源依次是：
-//! 1. `fixtures/overlay-replay.ndjson`（w4-d2 产出，已按宿主装饰；NDJSON 一行一帧，W8 起由单行 JSON 数组拆行而来，
+//! 1. `fixtures/overlay-replay.ndjson`（已按宿主装饰；NDJSON 一行一帧，由单行 JSON 数组拆行而来，
 //!    每行就是原数组元素的 `JSON.stringify` 文本、帧序与帧内键序都不变——键序是生成器的 serde 字段序 / IndexMap
 //!    插入序，带语义，不能按字母重排。第 0 行是完整 AppState 帧，其余每行只带相对上一帧变了的顶层键，[`Cursor`]
 //!    按顶层键覆盖累积成整帧，循环回第 0 帧时重置。不能改喂 `state::FrameMerger`：合帧器只沿用 7 个低频分片键，热键
-//!    缺了不沿用上一帧——w4-d2 报告 §3.4）；
+//!    缺了不沿用上一帧）；
 //! 2. 没有 / 读不出 / 没有帧时拿样例快照 `samples/appstate.sample.json` 做两帧交替（改 `game.turn` 与第一张牌的
 //!    `remaining`），至少有一行文本与一个计数器在变。
 //!
 //! 帧号 `seq` 每帧递增（下游按帧到达做事的 Memo / Effect 照常触发）。模式（`?mode=`）：`fine`（缺省）在计时窗口外
 //! 解好下一帧、窗口内只写信号；`json` 在窗口内从 JSON 文本解码（`&Value` 后端，与宿主帧同一条路）；`rebuild` 对正式实现
-//! 没有意义（没有整表重建的路径），按 `fine` 跑。`frames=0` 时不建 `#hm-perf`（静态页 DOM 与 TS 构建逐节点对拍）。
+//! 没有意义（没有整表重建的路径），按 `fine` 跑。`frames=0` 时不建 `#hm-perf`。
 
 use std::cell::RefCell;
 use std::rc::Rc;
@@ -270,7 +270,7 @@ mod tests {
         assert!(Cursor::new(Vec::new()).advance().is_none());
     }
 
-    /// 部分帧（w4-d2 回放格式）：按顶层键覆盖累积，循环回第 0 项时重置。
+    /// 部分帧：按顶层键覆盖累积，循环回第 0 项时重置。
     #[test]
     fn cursor_accumulates_partial_frames_and_resets_on_wrap() {
         let mut c = Cursor::new(vec![
@@ -289,7 +289,7 @@ mod tests {
     }
 
     /// 仓库里的回放帧（首帧完整 + 部分帧）：累积后每一帧都解得进投影——否则 perf 量到的是解码失败后的空转。
-    /// 文件形态（W8）：一行一帧、没有空行、以换行结尾（重生成时 diff 按帧逐行可审）。
+    /// 文件形态：一行一帧、没有空行、以换行结尾（重生成时 diff 按帧逐行可审）。
     #[test]
     fn repo_replay_fixture_accumulates_into_decodable_frames() {
         const FIXTURE: &str = include_str!("../../fixtures/overlay-replay.ndjson");

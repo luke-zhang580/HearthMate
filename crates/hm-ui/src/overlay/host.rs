@@ -1,5 +1,6 @@
-//! 悬浮层命令与事件薄壳：TS `tauri/api.ts` 的 `createTauriOverlayApi`（悬浮层 / 独立面板窗的
-//! 最小暴露面）。命令名用通道名（`bridge::command_name` 转 snake），具名参数与 TS `IPC_ARG_NAMES` 一致：
+//! 悬浮层命令与事件薄壳（悬浮层 / 独立面板窗的
+//! 最小暴露面）。命令名用通道名（`bridge::command_name` 转 snake），具名参数须与宿主 `IPC_CHANNEL_POLICY`
+//! 的 `args` 登记一致（见下表；改名两边一起改）：
 //!
 //! | 函数 | 通道 | 具名参数 |
 //! | --- | --- | --- |
@@ -14,10 +15,10 @@
 //! | [`bg_pin`] | `bg-pin` | `payload` |
 //! | [`report_ignore`] | `overlay-set-ignore` | `payload: { ignore, rects }`（去重在调用方 `hit.rs`，落定结局回调给它） |
 //!
-//! 两路宿主事件（只收发给本窗口的，同 TS `listenOwn`）：[`on_overlay_hotkey`]（`overlay-hotkey`，载荷
+//! 两路宿主事件（只收发给本窗口的）：[`on_overlay_hotkey`]（`overlay-hotkey`，载荷
 //! `OverlayHotkeyPayload`，形状不符的丢弃）、[`on_overlay_peek`]（`overlay-peek`，只认布尔）。无宿主时都不挂。
 //!
-//! 失败口径照 TS：拖拽提交 / 置顶这类 fire-and-forget 失败只落日志（`bridge::report_error`），不弹 toast——悬浮层压在
+//! 失败口径：拖拽提交 / 置顶这类 fire-and-forget 失败只落日志（`bridge::report_error`），不弹 toast——悬浮层压在
 //! 游戏上，没有主窗那样的反馈宿主。
 
 use std::cell::Cell;
@@ -37,7 +38,7 @@ pub(crate) fn filter_overlay_patch(mut patch: Map<String, Value>) -> Option<Map<
     (!patch.is_empty()).then_some(patch)
 }
 
-/// 悬浮层设置写入：只透传白名单键，全部被滤掉时不发命令、回 `None`（TS 回 `undefined`）。
+/// 悬浮层设置写入：只透传白名单键，全部被滤掉时不发命令、回 `None`。
 ///
 /// 本文件三个「数据或失败信封」回包（`set-setting` / `deck-lib-list` / `bg-pin`）一律经 [`bridge::decode_ipc_reply`] /
 /// [`bridge::cmd_reply`] 解：不经 `IpcReply` 手写的 `Deserialize`——那一路先把回包树拷成一份新
@@ -94,7 +95,7 @@ pub(crate) async fn import_deck(text: String) -> Result<IpcResult, BridgeError> 
     bridge::cmd("import-deck", &json!({ "text": text })).await
 }
 
-/// 卡组库的下一套（TS `deckLibNext`，宿主定位与导入）：`ok: false` 时 `error` 是 `empty` / `noOther` 等。
+/// 卡组库的下一套（宿主定位与导入）：`ok: false` 时 `error` 是 `empty` / `noOther` 等。
 pub(crate) async fn deck_lib_next() -> Result<IpcResult, BridgeError> {
     bridge::cmd("deck-lib-next", &()).await
 }
@@ -109,7 +110,7 @@ pub(crate) fn toggle_secret(card_id: &str) {
     });
 }
 
-/// `focus-main` 的 `target`（TS `{ tab, anchor }`：`anchor` 缺省整键省略）。
+/// `focus-main` 的 `target`（`{ tab, anchor }`：`anchor` 缺省整键省略）。
 pub(crate) fn focus_target(tab: &str, anchor: Option<&str>) -> Value {
     let mut target = Map::new();
     target.insert("tab".to_owned(), Value::from(tab));
@@ -119,7 +120,7 @@ pub(crate) fn focus_target(tab: &str, anchor: Option<&str>) -> Value {
     Value::Object(target)
 }
 
-/// 把主窗叫到前台并深链（TS `focusMain(tab, anchor)`）。
+/// 把主窗叫到前台并深链。
 pub(crate) fn focus_main(tab: &str, anchor: Option<&str>) {
     let args = json!({ "target": focus_target(tab, anchor) });
     leptos::task::spawn_local(async move {
@@ -129,8 +130,9 @@ pub(crate) fn focus_main(tab: &str, anchor: Option<&str>) {
     });
 }
 
-/// 教练提示真被看见了一次（TS `overlayHintShown`，主进程自增并落盘）。不等回包；通道失败时调 `on_fail`——TS
-/// `.catch(() => sessionHintsSeen++)`：会话内退化计数（`tools::coach_visible`）只在落盘失败时涨（审计 a #105）。
+/// 教练提示真被看见了一次（宿主自增并落盘）。不等回包；通道本身失败（`bridge::call` 回 `Err`：无宿主、
+/// invoke 被拒等）时调 `on_fail`，会话内退化计数（`tools::coach_visible` 读的那份）只在这时涨；宿主落盘失败回的是
+/// `ok: false` 信封，不调 `on_fail`。
 pub(crate) fn overlay_hint_shown(on_fail: fn()) {
     leptos::task::spawn_local(async move {
         if let Err(err) = bridge::call("overlay-hint-shown", Value::Null).await {
@@ -140,7 +142,7 @@ pub(crate) fn overlay_hint_shown(on_fail: fn()) {
     });
 }
 
-/// 请主窗弹一条提示（TS `notifyMain(kind, key)`，主窗转 toast）。
+/// 请主窗弹一条提示（主窗转 toast）。
 pub(crate) fn notify_main(kind: &str, key: &str) {
     let args = json!({ "notice": { "kind": kind, "key": key } });
     leptos::task::spawn_local(async move {
@@ -155,13 +157,13 @@ pub(crate) async fn bg_pin(req: BgPinRequest) -> Result<IpcReply<BgPinReply>, Br
     bridge::cmd_reply("bg-pin", &json!({ "payload": req })).await
 }
 
-/// 穿透上报（`overlay-set-ignore`，TS `createIgnoreReporter` 的发送端）：每次调用都发。去重（与上一次发出的 `ignore` +
-/// 全部矩形相同就不发）与采样 / 合帧 / 节流（MutationObserver + rAF、16 ms 下限）都在调用方（w4-frame `hit.rs`），去重
+/// 穿透上报（`overlay-set-ignore` 的发送端）：每次调用都发。去重（与上一次发出的 `ignore` +
+/// 全部矩形相同就不发）与采样 / 合帧 / 节流（MutationObserver + rAF、16 ms 下限）都在调用方（`hit.rs`），去重
 /// 记录全模块只有那一份。落定后把「要不要重发」（`ignore_error_needs_resend`）交给 `settled`：宿主拒绝（含回包是失败
-/// 信封，[`ignore_reply`]）时调用方退避后作废去重记录，下一次采样必然重发（W4、R15：改前这里另记一份同内容的
-/// `LAST_IGNORE`，两层都是先记账再发、失败不清，IPC 失败一次宿主就一直用旧矩形）。
+/// 信封，[`ignore_reply`]）时调用方退避后作废去重记录，下一次采样必然重发（这里不能再另记一份去重：先记账再发、
+/// 失败不清的话会把调用方的补发挡掉，IPC 失败一次宿主就一直用旧矩形）。
 ///
-/// 无宿主（普通浏览器 / 回放测量页）不重发：去重记录留着，同内容的采样仍在调用方被挡住，不会每帧空转；日志照旧只报
+/// 无宿主（普通浏览器 / 回放测量页）不重发：去重记录留着，同内容的采样仍在调用方被挡住，不会白占退避补排；日志照旧只报
 /// 第一次（`NO_HOST_LOGGED` 是独立的一格，与去重记录无关）。
 ///
 /// 已 panic（[`crate::fatal::panicked`]）就什么都不做：trap 之后观察器 / rAF 仍会重入 wasm，报出的非空矩形会盖掉 panic
@@ -199,8 +201,8 @@ where
     settled(resend);
 }
 
-/// `overlay-set-ignore` 的回包 → 成败（R15）：宿主回 `IpcReply<()>`——收下是 `null`，越权等是失败信封
-/// `{ ok: false, error }`（invoke 照常 resolve，改前当成功）。失败信封按宿主拒绝交回（调用方退避补发）；认不出的形状
+/// `overlay-set-ignore` 的回包 → 成败：宿主回 `IpcReply<()>`——收下是 `null`，越权等是失败信封
+/// `{ ok: false, error }`（invoke 照常 resolve，不能只看 resolve 就当成功）。失败信封按宿主拒绝交回（调用方退避补发）；认不出的形状
 /// 当宿主已收下（同解码失败，[`ignore_error_needs_resend`]）。
 fn ignore_reply(reply: Value) -> Result<(), BridgeError> {
     match bridge::ipc_reply_from_tree::<()>(&reply) {
@@ -210,7 +212,7 @@ fn ignore_reply(reply: Value) -> Result<(), BridgeError> {
 }
 
 thread_local! {
-    /// 无宿主（普通浏览器 / 回放测量页）时的 `overlay-set-ignore` 失败已经报过一次（w4-d2 §10.1：此前每帧一条 console.error）
+    /// 无宿主（普通浏览器 / 回放测量页）时的 `overlay-set-ignore` 失败已经报过一次（否则矩形每变一次就多一条 console.error）
     static NO_HOST_LOGGED: Cell<bool> = const { Cell::new(false) };
 }
 
@@ -222,7 +224,7 @@ fn ignore_error_worth_logging(
     *err != BridgeError::NoHost || !no_host_logged.replace(true)
 }
 
-/// 穿透上报失败后要不要重发（W4）：只有宿主拒绝（invoke 的 Promise reject）——宿主没收下这次矩形。无宿主是常态、重发只会
+/// 穿透上报失败后要不要重发：只有宿主拒绝（invoke 的 Promise reject）——宿主没收下这次矩形。无宿主是常态、重发只会
 /// 空转；编码失败每次都一样；回包解码失败时宿主已经收下了矩形。
 fn ignore_error_needs_resend(err: &BridgeError) -> bool {
     matches!(err, BridgeError::Rejected(_))
@@ -285,7 +287,7 @@ mod tests {
         assert!(ignore_error_worth_logging(&rejected, &SAID), "其余失败照报");
     }
 
-    /// W4：只有宿主拒绝（宿主没收下矩形）才让调用方作废去重记录重发；无宿主不重发（否则同内容每帧空转），编码失败
+    /// 只有宿主拒绝（宿主没收下矩形）才让调用方作废去重记录重发；无宿主不重发（重发也失败，只会白占退避补排），编码失败
     /// 每次都一样，解码失败时宿主已经收下。
     #[test]
     fn only_host_rejection_resends_ignore_report() {
@@ -301,7 +303,7 @@ mod tests {
         )));
     }
 
-    /// R15：回包是失败信封（越权等，invoke 照常 resolve）按宿主拒绝交回——调用方退避补发；`null`（收下）与认不出的
+    /// 回包是失败信封（越权等，invoke 照常 resolve）按宿主拒绝交回——调用方退避补发；`null`（收下）与认不出的
     /// 形状当已收下。
     #[test]
     fn refused_ignore_reply_is_a_rejection() {
@@ -322,7 +324,7 @@ mod tests {
 
     /// 已 panic 时上报什么都不做——同步段第一句就早退（不排发送、不回调）；panic 之前排下、还没
     /// 发出的那次在真发之前再看一眼，不发、不回调。没 panic 时真发一次，落定结局在真发之后交回调用方。
-    /// W4「上报函数不另记去重」：去重只有 hit.rs 一份，由 `rejected_report_is_resent_on_next_sample` 锁。
+    /// 上报函数不另记去重：去重只有 hit.rs 一份，由 `rejected_report_is_resent_on_next_sample` 锁。
     #[test]
     fn report_ignore_is_silent_after_panic() {
         use std::future::{ready, Future};

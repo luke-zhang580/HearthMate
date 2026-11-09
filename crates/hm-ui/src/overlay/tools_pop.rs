@@ -1,15 +1,14 @@
-//! 工具条的三个弹层内容（TS `overlay.ts` 1025–1378：`renderAdjustPop` / `renderDeckPickPop` / `renderBlocksPop`、
-//! `stepsControl` / `toolRow` / `toolMoreLink` / `blockToggles`），渲染进 `tools.rs` 的 `.tools-pop`。
+//! 工具条的三个弹层内容（调整 / 切换卡组 / 区块），渲染进 `tools.rs` 的 `.tools-pop`。
 //!
 //! 内容打开时创建，分段档高亮订阅设置回推；区块翻转、钉高后重画相应弹层。收起只加 `hidden`。
 //!
 //! DOM（`components-overlay.css` 的 `.tools-pop .trow / .steps / .more`）：
-//! - 行 `div.trow > span(标签) + 控件`；可点行再加 `.clickable`、`tabindex=0`、`role=button`（TS
-//!   `makeKeyboardClickable`：Enter / Space 等同点击），当前那套卡组加 `.on`；
+//! - 行 `div.trow > span(标签) + 控件`；可点行再加 `.clickable`、`tabindex=0`、`role=button`（Enter /
+//!   Space 等同点击），当前那套卡组加 `.on`；
 //! - 分段档 `span.steps > span[.on]`；钉高 / 复位是 `button.btn.ghost.xs[.on] > svg.ic`（带 `data-tip` / `title`）；
 //! - 末行 `div.trow.more > button.btn.ghost.xs > svg.ic(i-external) + span`。
 //!
-//! 就地缩放档（TS `INPANEL_SCALE = false`，§6.1 ①）默认关闭，不平移那一行。
+//! 「调整」弹层不放就地缩放档（悬浮层大小在设置页调）。
 
 use hm_contract::overlay::overlay_fold_family;
 use hm_contract::types::SavedDeck;
@@ -25,7 +24,8 @@ use super::tools::{
 };
 use crate::i18n::I18n;
 
-/// 不透明度档位：落在设置页滑杆的栅格上（0.4–1、step 0.02.56 在浅色皮肤下限 .55 之上，
+/// 不透明度档位：落在设置页滑杆的栅格上（0.4–1、step 0.02，见单测
+/// `opacity_steps_sit_on_settings_slider_grid`；.56 在浅色皮肤下限 .55 之上，
 /// .86 与 `--panel-alpha` 的 CSS 缺省同值）。
 const OPACITY_STEPS: [f64; 5] = [0.4, 0.56, 0.7, 0.86, 1.0];
 const FONT_STEPS: [f64; 3] = [0.9, 1.0, 1.15];
@@ -34,7 +34,7 @@ const STEP_EPS: f64 = 1e-3;
 
 /* ───────────────────────── 纯函数（原生单测） ───────────────────────── */
 
-/// 分段档里离当前值最近的那一格（TS `stepsControl` 的 reduce：同距取先出现的）。
+/// 分段档里离当前值最近的那一格（同距取先出现的）。
 fn steps_active(values: &[f64], current: f64) -> f64 {
     let mut best = values.first().copied().unwrap_or(current);
     for &v in values {
@@ -45,12 +45,12 @@ fn steps_active(values: &[f64], current: f64) -> f64 {
     best
 }
 
-/// 档位标签（TS `String(Math.round(v * 100))`；档位都是正数，`f64::round` 与 `Math.round` 同值）。
+/// 档位标签：`v * 100` 取整（`f64::round` 半数远离零；档位都是正数，即四舍五入）。
 fn step_label(v: f64) -> String {
     ((v * 100.0).round() as i64).to_string()
 }
 
-/// 本面板的尺寸键（TS `TOOL_SIZE_KEY`：只有卡组 / 对手面板能钉高）。
+/// 本面板的尺寸键（只有卡组 / 对手面板能钉高）。
 const fn size_key(panel: PanelName) -> Option<&'static str> {
     match panel {
         PanelName::Deck => Some("overlaySizeDeck"),
@@ -79,7 +79,7 @@ const fn panel_id(panel: PanelName) -> &'static str {
     }
 }
 
-/// 钉高写入值（TS 钉高按钮）：已钉（`h > 0`）→ 解钉写 0；未钉 → 写面板此刻高度（取整）。
+/// 钉高写入值：已钉（`h > 0`）→ 解钉写 0；未钉 → 写面板此刻高度（取整）。
 fn pin_height_value(cur_h: f64, panel_offset_h: f64) -> i64 {
     if cur_h > 0.0 {
         0
@@ -96,7 +96,7 @@ fn deck_index_of(decks: &[SavedDeck], lib_deck_id: Option<&str>) -> Option<usize
     decks.iter().position(|d| d.id == id)
 }
 
-/// 卡组库一行的显示名（TS `displayDeckName(d.name, undefined, t('overlay.myDeck'))`：去首尾空白，空名退回缺省）。
+/// 卡组库一行的显示名（去首尾空白，空名退回缺省）。
 fn deck_display_name(name: &str, fallback: &str) -> String {
     let trimmed = name.trim();
     if trimmed.is_empty() {
@@ -131,14 +131,14 @@ fn deck_pick_rows(
         .collect()
 }
 
-/// 「区块」弹层的一格怎么翻（TS `blockToggles`：走既有本地折叠键，不写 `show*`）。
+/// 「区块」弹层的一格怎么翻（走既有本地折叠键，不写 `show*`）。
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 enum BlockToggle {
     /// 固定折叠键（`OverlayFoldKey::as_str()`）
     Fold(&'static str),
     /// 备牌是一族（每组一把 `spare:<id>`）：这一格管整族
     SpareFamily,
-    /// 墓地折叠态（w4-opp-b 的本包状态）
+    /// 墓地折叠态（状态归 `hud/`）
     Grave(Side),
 }
 
@@ -189,7 +189,7 @@ fn redraw(panel: PanelName) {
 }
 
 /// 打开前重画：切换卡组弹层先画「载入中」，
-/// 拉回卡组库后若弹层没被改画成别的（同一次 `rev`）再换成列表（TS 认 `loading.isConnected`）。
+/// 拉回卡组库后若弹层没被改画成别的（同一次 `rev`）再换成列表。
 pub(super) fn render_pop(ctx: OverlayCtx, panel: PanelName, kind: ToolKind) {
     let state = pop_state(panel);
     let mut rev = 0;
@@ -239,7 +239,7 @@ fn kbd_click(ev: web_sys::KeyboardEvent) {
     }
 }
 
-/// `toolRow(label)`：只有标签的一行。
+/// 只有标签的一行。
 fn label_row(label: String) -> AnyView {
     view! {
         <div class="trow">
@@ -249,7 +249,7 @@ fn label_row(label: String) -> AnyView {
     .into_any()
 }
 
-/// `toolMoreLink`：末行「更多…」，点了回主窗某页（可带锚点）。
+/// 末行「更多…」，点了回主窗某页（可带锚点）。
 fn more_link(label: String, tab: &'static str, anchor: Option<&'static str>) -> AnyView {
     view! {
         <div class="trow more">
@@ -312,7 +312,7 @@ fn steps_row(
 
 /// 「调整」弹层：不透明度、字号、钉高（卡组 / 对手）、复位位置、更多设置。
 fn adjust_view(ctx: OverlayCtx, panel: PanelName, tr: &I18n) -> AnyView {
-    // (不透明度, 字号, 本面板尺寸 (w, h))；首帧前没有设置：什么都不画（TS `if (!s) return`）
+    // (不透明度, 字号, 本面板尺寸 (w, h))；首帧前没有设置：什么都不画
     let snapshot = ctx.frame.settings.with_untracked(|s| {
         s.as_ref().map(|s| {
             let size = match panel {
@@ -469,12 +469,12 @@ fn block_collapsed(ctx: OverlayCtx, toggle: BlockToggle) -> bool {
     }
 }
 
-/// 翻一格；面板随折叠表 / 墓地信号自己重画（TS 再调一次 `render()`）。
+/// 翻一格；面板随折叠表 / 墓地信号自己重画。
 fn flip_block(ctx: OverlayCtx, toggle: BlockToggle) {
     match toggle {
         BlockToggle::Fold(key) => ctx.ui.toggle(key),
         BlockToggle::SpareFamily => {
-            // TS `setFoldFamily('spare', !overlayFold.spare)`：基键与全部 `spare:<id>` 写成同一态
+            // 基键与全部 `spare:<id>` 写成同一态
             let family = "spare";
             let collapsed = !ctx
                 .ui
@@ -575,7 +575,7 @@ mod tests {
         }
     }
 
-    /// overlayR5Dom IR-G1c-07：不透明度档位落在设置页滑杆 0.4–1 / step 0.02 的栅格上，两端与滑杆一致。
+    /// 不透明度档位落在设置页滑杆 0.4–1 / step 0.02 的栅格上，两端与滑杆一致。
     #[test]
     fn opacity_steps_sit_on_settings_slider_grid() {
         let (min, max, step) = (0.4, 1.0, 0.02);
@@ -596,7 +596,7 @@ mod tests {
         );
     }
 
-    /// TS stepsControl：取最近的一格，同距取先出现的；浮点抖动（0.7000000000000001）仍落在 0.7。
+    /// 取最近的一格，同距取先出现的；浮点抖动（0.7000000000000001）仍落在 0.7。
     #[test]
     fn steps_active_picks_nearest_first_on_ties() {
         assert_eq!(steps_active(&OPACITY_STEPS, 0.700_000_000_000_000_1), 0.7);
@@ -630,8 +630,8 @@ mod tests {
         assert_eq!(pos_key(PanelName::Arena), "overlayPosArena");
     }
 
-    /// overlayNextDeckDom：库里同牌表存了两份 + 另一套——标 `.on` 的是宿主 `deck.libDeckId` 指的那一套（宿主按 TS
-    /// `deckIndexOf` 先文本后牌表指纹认出，可以是副本那份，前端不再按卡组码比对），空名退回缺省名。
+    /// 库里同牌表存了两份 + 另一套——标 `.on` 的是宿主 `deck.libDeckId` 指的那一套（宿主
+    /// 先文本后牌表指纹认出，可以是副本那份，前端不再按卡组码比对），空名退回缺省名。
     #[test]
     fn deck_pick_rows_mark_current_and_trim_names() {
         let decks = [

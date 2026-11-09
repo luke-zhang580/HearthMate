@@ -1,12 +1,12 @@
-//! 回合提示音（TS `overlay.ts` 2121–2163 `playTurnChime` + `main()` 里 `onState` 的触发判定）：轮到我方时 WebAudio 两声
+//! 回合提示音（播放与触发判定）：轮到我方时 WebAudio 两声
 //! （880 Hz / 1320 Hz 各 120 ms，间隔 140 ms），音量随设置（夹到 [0.1, 1]）。
 //!
 //! 谁来响：独立面板窗开着（`extraWindows`）时由独立卡组窗响；卡组窗还没就绪（`hs.extraDeckWindowReady`
-//! 不为真）时由全屏层兜底；没开独立面板窗时只有全屏层响。首帧不响（TS `lastOverlayMyTurn` 取自首帧）。
+//! 不为真）时由全屏层兜底；没开独立面板窗时只有全屏层响。首帧不响。
 //!
 //! WebAudio 经 `js_sys::Reflect` 调（不加 web-sys 的 Audio* 特性，README「依赖白名单」惯例）。`AudioContext` 单例复用
-//! （每回合 new + close 会反复建销音频线程）；挂起态（首次手势限制）先 `resume()`。任何一步失败都不打断悬浮层（TS
-//! `catch {}`），只记一条控制台告警：用户开了提示音却没响时，日志里看得出是建不了 `AudioContext` 还是播放失败。
+//! （每回合 new + close 会反复建销音频线程）；挂起态（首次手势限制）先 `resume()`。任何一步失败都不打断悬浮层，
+//! 只记一条控制台告警：用户开了提示音却没响时，日志里看得出是建不了 `AudioContext` 还是播放失败。
 
 use std::cell::RefCell;
 
@@ -96,7 +96,7 @@ fn audio_context() -> Option<JsValue> {
     }
 }
 
-/// `promise.catch(Boolean)`：`resume()` 的拒绝不冒成 unhandledrejection（TS `void ctx.resume()` 本会落致命横幅）。
+/// `promise.catch(Boolean)`：`resume()` 的拒绝不冒成 unhandledrejection（否则 `fatal` 兜底会在悬浮层左上角报一行致命错误）。
 fn swallow(promise: &JsValue) {
     let catcher = web_sys::window().and_then(|w| {
         let win: JsValue = w.into();
@@ -182,7 +182,7 @@ mod tests {
         assert_eq!((TURN_CHIME_VOLUME_MIN, TURN_CHIME_VOLUME_MAX), (0.1, 1.0));
     }
 
-    /// TS `ownsTurnSound`：独立卡组窗开着时由它响，没就绪时全屏层兜底；不开独立窗只有全屏层响。
+    /// 独立卡组窗开着时由它响，没就绪时全屏层兜底；不开独立窗只有全屏层响。
     #[test]
     fn exactly_one_window_owns_the_chime() {
         assert!(owns_turn_sound(None, false, false));

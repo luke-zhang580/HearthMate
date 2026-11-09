@@ -1,20 +1,20 @@
-//! O-07g 主播模式遮罩两片（TS `overlayHud.ts` 1745–1818 `positionMaskTile` / `renderStreamerMasks`）。
+//! 主播模式遮罩两片。
 //!
 //! - 主贴片 `#streamer-mask`：盖 VS 加载画面的对手名。默认档只在对局开始约 20 秒内显示，常驻档整局显示；
 //! - 战棋贴片 `#streamer-mask-bg`：盖左侧排行榜名字浮窗，战棋对局内整局显示；
 //! - 预览（局外 + `overlayPreview`）时两片都显示，便于拖拽定位。独立面板窗不画。
 //!
 //! 20 秒窗口的起点在宿主（`GameVM.streamerMaskUntil`，hm-core `StreamerMaskClock`）：这里只拿本机时钟与它比，
-//! 窗口内挂**一只**到点计时器，到点重算一次显隐（TS `streamerMaskTimerDelay` 口径：剩余 + 250 ms，至少 250 ms），
-//! 不再像 TS `noteStreamerGameFlow` 那样自己记起点。
+//! 窗口内挂**一只**到点计时器，到点重算一次显隐（剩余 + 250 ms，至少 250 ms），
+//! 本地不记起点。
 //!
 //! 位置是 0–1 屏幕比例（`overlayPosStreamerMask*`）：非法值（像素误入 > 1）整体回退默认并只告警一次，
 //! `{-1,-1}` 是「用默认」；按客户区换算成像素、夹进视口（几何单源 `geometry::mask_tile_ratio` / `mask_tile_pixel`）。
-//! 拖动中不回写、松手后到回显之前用已提交的比例（w4-frame 的 `pointer_held` / `resolve_pending_ratio`）。
-//! TS 每帧都重写一次位置；这里每帧也算，但与行内样式相同就不写（DOM 变更数 ≤ TS）。
+//! 拖动中不回写、松手后到回显之前用已提交的比例（`drag.rs` 的 `pointer_held` / `resolve_pending_ratio`）。
+//! 位置按（显隐 / 客户区与缩放 / 两片位置 / 拖拽纪元）换键才重算（`tile_step`），算出来与行内样式相同也不写。
 //!
-//! 文字与说明（`setTip`：`data-tip` + `title`）在第一次显示时才写上（TS 在可见分支里按语言指纹写），
-//! 之后随语言更新；首次显示前两片是空节点，与 TS 首帧一致。
+//! 文字与说明（`data-tip` + `title`）在第一次显示时才写上，
+//! 之后随语言更新；首次显示前两片是空节点。
 
 use std::cell::Cell;
 use std::time::Duration;
@@ -29,10 +29,10 @@ use super::geometry::{mask_tile_pixel, mask_tile_ratio, ratio_pos_state, RatioPo
 use super::layout::{use_viewport, Viewport};
 use crate::tip::int_px;
 
-/// 默认落位（屏幕比例，TS `STREAMER_MASK_DEF` / `STREAMER_MASK_BG_DEF`）。
+/// 默认落位（屏幕比例）。
 const STREAMER_MASK_DEF: Xy = Xy { x: 0.72, y: 0.58 };
 const STREAMER_MASK_BG_DEF: Xy = Xy { x: 0.035, y: 0.12 };
-/// 夹进视口时右 / 下留的边（TS `maskTilePixel(…, 48)` / `(…, 24)`）。
+/// 夹进视口时右 / 下留的边。
 const MARGIN_X: f64 = 48.0;
 const MARGIN_Y: f64 = 24.0;
 /// 到点计时的余量。
@@ -54,7 +54,7 @@ struct MaskInputs {
     has_bg: bool,
 }
 
-/// 还在「对局开始约 20 秒」窗口内（TS `streamerMaskWithinWindow`，起点换成宿主给的收起时刻）。
+/// 还在「对局开始约 20 秒」窗口内（窗口终点是宿主给的收起时刻）。
 fn within_window(until: Option<i64>, now_ms: f64) -> bool {
     until.is_some_and(|u| now_ms < u as f64)
 }
@@ -69,12 +69,12 @@ fn bg_visible(i: &MaskInputs) -> bool {
     i.enabled && (i.preview || (i.in_game && i.has_bg))
 }
 
-/// 到点重算的延迟（TS `streamerMaskTimerDelay`：`max(pad, 起点 + 窗口 − now + pad)`）。
+/// 到点重算的延迟：`max(pad, 收起时刻 − now + pad)`。
 fn timer_delay_ms(until: i64, now_ms: f64) -> f64 {
     (until as f64 - now_ms + TIMER_PAD_MS).max(TIMER_PAD_MS)
 }
 
-/// 一片遮罩此刻该落的客户区像素（TS `positionMaskTile` 的换算段）：非法 / 默认整体回退默认，不做单轴混用。
+/// 一片遮罩此刻该落的客户区像素：非法 / 默认整体回退默认，不做单轴混用。
 fn tile_pixels(pos: &OverlayRatioPos, def: Xy, vp: &Viewport) -> (f64, f64) {
     let usable = (ratio_pos_state(Some(pos)) == RatioPosState::Ratio).then_some(pos);
     let r = mask_tile_ratio(usable, def);
@@ -85,7 +85,7 @@ fn tile_pixels(pos: &OverlayRatioPos, def: Xy, vp: &Viewport) -> (f64, f64) {
 }
 
 thread_local! {
-    /// 主贴片默认档的到点计时（同一时刻只有一只，TS `streamerMaskTimer`）
+    /// 主贴片默认档的到点计时（同一时刻只有一只）
     static MASK_TIMER: Cell<Option<crate::timers::Timer>> = const { Cell::new(None) };
 }
 
@@ -96,7 +96,7 @@ fn clear_mask_timer() {
 }
 
 /// 到点计时器的代际键：(局内, 收起时刻)。离局或宿主换了收起时刻（对局中途关开主播模式、20 s 内连开
-/// 两局）时，旧计时器作废（审计 a #113）。
+/// 两局）时，旧计时器作废。
 type TimerKey = (bool, Option<i64>);
 
 fn timer_key(i: &MaskInputs) -> TimerKey {
@@ -115,7 +115,7 @@ fn timer_stale(prev: Option<TimerKey>, key: TimerKey, wanted: bool) -> bool {
 
 /// 计时 Effect 一轮的动作（纯函数）：`(先清旧计时器, 再挂一只新的)`。`armed` = 进来时已挂着一只。先按换代清旧
 /// （[`timer_stale`]），清过或本来没挂、且仍需要时才挂——到点后计时器已自清（`armed = false`），同键仍需要就再挂一只
-/// （审计 a #113 的自愈重挂；`tick` 驱动这一轮）。
+/// （自愈重挂；`tick` 驱动这一轮）。
 fn timer_plan(prev: Option<TimerKey>, key: TimerKey, wanted: bool, armed: bool) -> (bool, bool) {
     let clear = timer_stale(prev, key, wanted);
     (clear, wanted && (clear || !armed))
@@ -138,7 +138,7 @@ fn position_tile(
     }
     let pos = resolve_pending_ratio(&el, saved);
     if ratio_pos_state(Some(&pos)) == RatioPosState::Invalid && !warned.replace(true) {
-        // 坐标经 serde_json 转串（不用 `{:?}`：那会链接 Rust 浮点格式化）
+        // 坐标经 serde_json 转串（不用 `{:?}`：那会链接 Rust 浮点格式化，`cargo xtask ui-size` 判红）
         leptos::logging::warn!(
             "[overlay] ratio position out of range (pixel value stored?): {} {}",
             el.id(),
@@ -243,7 +243,7 @@ pub(crate) fn StreamerMasks() -> impl IntoView {
     });
 
     // 默认档：窗口期内挂一只到期计时器，到点重算。按 (局内, 收起时刻) 换代：键变了先清旧的再挂新的；到点后 `tick`
-    // 直接驱动这里（显隐 Memo 没变时不通知），仍在窗口内就再挂一只——同 TS 每帧 render「显示中且没有计时器就重挂」
+    // 直接驱动这里（显隐 Memo 没变时不通知），仍在窗口内就再挂一只
     Effect::new(move |prev: Option<TimerKey>| {
         tick.track();
         let (show_main, _) = visible.get();
@@ -275,7 +275,7 @@ pub(crate) fn StreamerMasks() -> impl IntoView {
     });
     on_cleanup(clear_mask_timer);
 
-    // 落位：只给显示着的那片写。TS 每帧 render 都算；这里按下面的键早退，待回显超时经拖拽纪元收敛
+    // 落位：只给显示着的那片写。按下面的键早退，待回显超时经拖拽纪元收敛
     let warned_main = Cell::new(false);
     let warned_bg = Cell::new(false);
     // 显隐 / 客户区与缩放 / 两片位置 / 拖拽纪元（松手提交、待回显超时）都没变的帧不碰 DOM
@@ -305,7 +305,7 @@ pub(crate) fn StreamerMasks() -> impl IntoView {
         )
     });
 
-    // 整片可拖（独立窗用标题栏拖整窗，不绑；TS bindDrag 对 soloPanel 早退）
+    // 整片可拖（独立窗用标题栏拖整窗，不绑）
     if !solo {
         bind_stage_drag(StageKey::StreamerMask, main_ref, main_ref);
         bind_stage_drag(StageKey::StreamerMaskBg, bg_ref, bg_ref);
@@ -326,7 +326,7 @@ pub(crate) fn StreamerMasks() -> impl IntoView {
             String::new()
         }
     };
-    // TS setTip：空说明时 data-tip / title 都不写
+    // 空说明时 data-tip / title 都不写
     let tip = move || {
         ever_shown
             .get()
@@ -366,7 +366,7 @@ mod tests {
         }
     }
 
-    /// TS streamerMaskMainVisible / BgVisible 的真值表（主播模式关 / 独立窗时 enabled=false 一律不显示）。
+    /// 主贴片 / 战棋贴片显隐的真值表（主播模式关 / 独立窗时 enabled=false 一律不显示）。
     #[test]
     fn visibility_truth_table() {
         let now = 1_000_000.0;
@@ -409,7 +409,7 @@ mod tests {
         }));
     }
 
-    /// TS streamerMaskTimerDelay：剩余 + 250，至少 250。
+    /// 到点延迟：剩余 + 250，至少 250。
     #[test]
     fn timer_delay_pads_and_floors() {
         assert_eq!(timer_delay_ms(1_020_000, 1_000_000.0), 20_250.0);
@@ -417,7 +417,7 @@ mod tests {
         assert_eq!(timer_delay_ms(999_000, 1_000_000.0), 250.0);
     }
 
-    /// 审计 a #113：到点计时按 (局内, 收起时刻) 换代——对局中途关开主播模式（宿主把收起时刻重置为 now + 20 s）、
+    /// 到点计时按 (局内, 收起时刻) 换代——对局中途关开主播模式（宿主把收起时刻重置为 now + 20 s）、
     /// 20 s 内连开两局时旧计时器作废重挂；不再需要时清掉；同键且仍需要时保留。
     #[test]
     fn mask_timer_rekeys_on_game_or_deadline_change() {
@@ -457,7 +457,7 @@ mod tests {
         assert!(timer_stale(Some(key), key, false), "不再需要");
     }
 
-    /// 审计 a #113：计时 Effect 先按换代清旧计时器再挂；到点后（计时器已自清）同键仍需要就再挂一只自愈。
+    /// 计时 Effect 先按换代清旧计时器再挂；到点后（计时器已自清）同键仍需要就再挂一只自愈。
     #[test]
     fn mask_timer_plan_clears_before_rearming() {
         let key = (true, Some(1_020_000));
@@ -490,7 +490,7 @@ mod tests {
         assert_eq!(timer_plan(None, key, false, false), (true, false));
     }
 
-    /// TS ratioPosState：负值用默认、0–1 合法、> 1 非法。
+    /// 比例位置三态：负值用默认、0–1 合法、> 1 非法。
     #[test]
     fn ratio_state_three_ways() {
         let p = |x, y| OverlayRatioPos { x, y };

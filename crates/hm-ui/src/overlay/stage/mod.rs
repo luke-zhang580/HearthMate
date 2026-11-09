@@ -32,10 +32,10 @@ use crate::overlay::geometry::{StageRect, Xy};
 use crate::overlay::layout::px;
 use crate::pages::js_num;
 
-/// 舞台拖过之后夹进视口至少留出的可抓宽度（TS `arenaDraftStagePos` 的缺省 `margin = 60`）。
+/// 舞台拖过之后夹进视口至少留出的可抓宽度。
 const STAGE_MARGIN: f64 = 60.0;
 
-/// 舞台里「没有可用数据」的原因胶囊 `.arena-draft-miss`（竞技场三选一舞台与留牌舞台共用一份 DOM，真机缺陷 #9）。
+/// 舞台里「没有可用数据」的原因胶囊 `.arena-draft-miss`（竞技场三选一舞台与留牌舞台共用一份 DOM）。
 pub(crate) fn miss_chip(t: String) -> AnyView {
     view! {
         <div class="arena-draft-miss" role="status">
@@ -48,7 +48,7 @@ pub(crate) fn miss_chip(t: String) -> AnyView {
     .into_any()
 }
 
-/// 舞台根节点的内联样式：四个几何属性（TS 几何键 `${width}x${height}@${x},${y}`）+ 一个自定义属性
+/// 舞台根节点的内联样式：四个几何属性 + 一个自定义属性
 /// （留牌舞台 `--mulligan-font-scale`、标记层 `--ohm-scale`）。
 #[derive(Clone, Debug, PartialEq)]
 struct StageStyle {
@@ -56,7 +56,7 @@ struct StageStyle {
     var_name: &'static str,
     /// 自定义属性值（JS `String(number)`）
     var_value: String,
-    /// 自定义属性先于几何写（留牌舞台：TS 先 `setProperty('--mulligan-font-scale')` 再 `layoutMulliganStage`）；
+    /// 自定义属性先于几何写（留牌舞台：先 `--mulligan-font-scale` 再几何）；
     /// 标记层是先几何后 `--ohm-scale`
     var_first: bool,
     /// width / height / left / top（已带 px）
@@ -80,12 +80,12 @@ impl StageStyle {
     }
 }
 
-/// 几何四属性的 CSS 名，顺序同 TS（width → height → left → top）。
+/// 几何四属性的 CSS 名，写入顺序 width → height → left → top。
 const GEOM_PROPS: [&str; 4] = ["width", "height", "left", "top"];
 
-/// 本次要写的属性（`(属性名, 值)`，先后同 TS：留牌舞台先自定义属性后几何，标记层先几何后自定义属性）。`current` 读节点
-/// 上当前的行内值，相同的跳过（TS 几何键相同整帧不碰；写同值的自定义属性在 TS 里也是空操作）。`held` = 舞台正被
-/// 拖着：几何归指针管，只剩自定义属性（TS `layoutStage` 早退，`--ohm-scale` / `--mulligan-font-scale` 照写）。
+/// 本次要写的属性（`(属性名, 值)`，留牌舞台先自定义属性后几何，标记层先几何后自定义属性）。`current` 读节点
+/// 上当前的行内值，相同的跳过。`held` = 舞台正被
+/// 拖着：几何归指针管，只剩自定义属性（`--ohm-scale` / `--mulligan-font-scale` 照写）。
 fn stage_style_writes(
     next: &StageStyle,
     held: bool,
@@ -119,7 +119,7 @@ fn apply_stage_style(el: &web_sys::HtmlElement, next: &StageStyle, held: bool) {
     }
 }
 
-/// 舞台根节点的样式写入：只在显示时写（TS 收起只挂 `.hidden`、不碰
+/// 舞台根节点的样式写入：只在显示时写（收起只挂 `.hidden`、不碰
 /// style）；`style` 按节点算本帧该落的样式（位置先过待回显，见模块头），读设置 / 客户区即订阅。`pointer_held` 订阅
 /// 拖拽纪元：松手提交、待回显超时都会再跑一次——超时那次按设置值重算，节点停在拖到的位置时即被写回（宿主拒写弹回）。
 /// 节点还没挂上时等 `NodeRef` 通知。
@@ -143,13 +143,13 @@ fn install_stage_style(
     });
 }
 
-/// 舞台本帧该用的设置位置（TS `resolvePendingPos(stage, saved)`）：松手到回显之前用提交值；回显同值或超时后回到
+/// 舞台本帧该用的设置位置：松手到回显之前用提交值；回显同值或超时后回到
 /// `saved`。拖拽纪元由 [`install_stage_style`] 里的 `pointer_held` 订阅，这里不再订阅。
 fn stage_pos(el: &web_sys::Element, saved: OverlayPixelPos) -> OverlayPixelPos {
     pending_pixel_untracked(el, saved)
 }
 
-/// 「收起时保留上次的值」：显示时取 `now()`，否则沿用上一次（TS 只在显示路径上写的属性，收起后原样留在节点上）。
+/// 「收起时保留上次的值」：显示时取 `now()`，否则沿用上一次（只在显示路径上写的属性，收起后原样留在节点上）。
 fn sticky<T: Clone>(
     shown: bool,
     prev: Option<&Option<T>>,
@@ -203,8 +203,8 @@ mod tests {
         writes.iter().map(|(n, _)| *n).collect()
     }
 
-    /// TS `layoutStage` 的「几何键相同整帧不碰」改按节点当前值比：同值不写、只写变了的属性；首次（节点上什么都没有）
-    /// 全写，先后同 TS（留牌舞台先 `--mulligan-font-scale` 后几何）。
+    /// 按节点当前值比：同值不写、只写变了的属性；首次（节点上什么都没有）
+    /// 全写，留牌舞台先 `--mulligan-font-scale` 后几何。
     #[test]
     fn stage_style_writes_only_what_differs_from_the_node() {
         let a = style(1.0, 204.0);
@@ -264,7 +264,7 @@ mod tests {
         );
     }
 
-    /// 拖动中（`pointer_held`）几何归指针管、整帧不碰，自定义属性照写（TS `layoutStage` 早退在前、`--ohm-scale` 在后）。
+    /// 拖动中（`pointer_held`）几何归指针管、整帧不碰，自定义属性照写。
     #[test]
     fn held_stage_only_writes_the_custom_property() {
         let next = style(1.2, 204.0);

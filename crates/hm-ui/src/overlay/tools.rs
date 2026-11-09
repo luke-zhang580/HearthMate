@@ -1,20 +1,18 @@
-//! O-07a 面板工具条（TS `overlay.ts` 1025–1588 的 §6.1 工具条：`bindPanelTools` / `onToolClick` /
-//! `showToolTipOnce` / `closeToolPops` / `switchToNextDeck` / `loadDeckLib`，1903–1930 的 `flashPanelTools` /
-//! `bindLockBadges`，423–430 的 `collapseFloatingPops`，1012–1023 的教练提示上报，852–871 的卡组库探测）。
+//! 面板工具条：按钮与点击分派、一次性提示行、弹层收起、切卡组与拉卡组库、解锁后亮工具条、
+//! 锁定角标、收起浮层、教练提示上报、卡组库探测。
 //!
-//! DOM 与 `overlay.html` 一致，分两处插：
+//! DOM 分两处插：
 //! - [`PanelTools`]：`.panel-sub-row` 末尾的 `.panel-tools`（卡组面板 5 枚：卡组 / 调整 / 区块 / 锁定 / 图例，
-//!   对手 / 战棋面板 4 枚）；按钮的 `data-tip` / `title` 与 TS `setTip` 同（独立窗的锁定按钮藏起、说明换成
-//!   「回到叠加层」）；点击走容器委托按 `data-tool` 分派（体积规约 W-2），按下不冒泡到标题栏（标题栏是拖拽把手）。
+//!   对手 / 战棋面板 4 枚）；按钮带 `data-tip` / `title`（独立窗的锁定按钮藏起、说明换成
+//!   「回到叠加层」）；点击走容器委托按 `data-tool` 分派（省得每枚按钮各绑监听、少生成代码），按下不冒泡到标题栏（标题栏是拖拽把手）。
 //! - [`PanelToolPops`]：紧跟 `.panel-header` 的两个兄弟节点 `.tools-pop#<p>-tools-pop`（内容见 `tools_pop.rs`）与
 //!   `.tip-once#<p>-tool-tip`（一次性提示行）。
 //!
-//! 同一时刻至多一个弹层开着（`OverlayUi.tool_pop`）；弹层收起只加 `hidden`、不清内容，再开才重画（同 TS）。
+//! 同一时刻至多一个弹层开着（`OverlayUi.tool_pop`）；弹层收起只加 `hidden`、不清内容，再开才重画。
 //! 全局委托（[`install_tool_delegates`]）：面板外按下收起弹层与图例、`.panel .lock-badge` 点击解锁、
 //! `#hm-tip` 委托、教练提示上报。
 //!
-//! 与 TS 的差异：一次性提示行 TS 只有一只计时器，两块面板先后出提示时前一块的提示永远不收；这里同一只计时器，
-//! 出新提示时前一块随之收起（规约 §5.6「同一用途只有一个定时器」）。
+//! 一次性提示行各面板共用一只计时器，出新提示时前一块随之收起（同一用途只有一个定时器）。
 
 use std::cell::Cell;
 use std::time::Duration;
@@ -29,14 +27,14 @@ use super::{host, legend, tip, tools_pop};
 use crate::bridge::document;
 use crate::i18n::Tr;
 
-/// 解锁后工具条亮出来的时长（TS `flashPanelTools(ms = 2600)`）。
+/// 解锁后工具条亮出来的时长（`flash_panel_tools`）。
 const FLASH_MS: u64 = 2600;
 /// 提示停留按字数放宽：每字 60 ms。
 const READING_MS_PER_CHAR: u64 = 60;
-/// 教练提示最多出现的次数（TS `coachVisible`：`< 3`）。
+/// 教练提示最多出现的次数（`coach_visible`）。
 const COACH_HINT_MAX: i64 = 3;
 
-/* ───────────────────────── 工具按钮表（overlay.html 2190–2245 / 2297–2339 / 2428–2470） ───────────────────────── */
+/* ───────────────────────── 工具按钮表 ───────────────────────── */
 
 /// 一枚工具按钮：`data-tool`、读屏名 / 说明键（`tools.<kind>`）、图标。
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -72,7 +70,7 @@ const T_LEGEND: ToolDef = ToolDef {
     href: "#i-question",
 };
 
-/// 卡组面板多一枚「切换卡组」（§6.1 槽②，排第一）。
+/// 卡组面板多一枚「切换卡组」（排第一）。
 const DECK_TOOLS: [ToolDef; 5] = [T_DECK, T_ADJUST, T_BLOCKS, T_LOCK, T_LEGEND];
 const PANEL_TOOLS: [ToolDef; 4] = [T_ADJUST, T_BLOCKS, T_LOCK, T_LEGEND];
 
@@ -84,7 +82,7 @@ fn tool_defs(panel: PanelName) -> &'static [ToolDef] {
     }
 }
 
-/// 工具弹层宿主 id（`overlay.html` 的 `#deck-tools-pop` 等）。
+/// 工具弹层宿主 id（`#deck-tools-pop` 等）。
 const fn pop_id(panel: PanelName) -> &'static str {
     match panel {
         PanelName::Deck => "deck-tools-pop",
@@ -122,7 +120,7 @@ fn next_deck_error_key(error: Option<&str>) -> Option<&'static str> {
 
 /* ───────────────────────── 模块状态 ───────────────────────── */
 
-/// 一次性提示行：各面板最后一次的文案（收起后保留，同 TS 只改显隐）+ 当前亮着哪块。
+/// 一次性提示行：各面板最后一次的文案（收起后保留，只改显隐）+ 当前亮着哪块。
 #[derive(Clone, Debug, Default, PartialEq)]
 struct TipOnce {
     text: [String; 4],
@@ -138,7 +136,7 @@ thread_local! {
     static FLASH_TIMER: Cell<Option<crate::timers::Timer>> = const { Cell::new(None) };
     static TIP_ONCE: ArcRwSignal<TipOnce> = ArcRwSignal::new(TipOnce::default());
     static TIP_ONCE_TIMER: Cell<Option<crate::timers::Timer>> = const { Cell::new(None) };
-    /// 「锁定前提示一次」：本会话第一次点锁只出提示行（§6.1 ③）
+    /// 「锁定前提示一次」：本会话第一次点锁只出提示行
     static LOCK_HINT_SHOWN: Cell<bool> = const { Cell::new(false) };
     /// 卡组库缓存：切换卡组弹层与无卡组卡的教练行共用；`None` = 还没拉过
     static DECK_LIB: ArcRwSignal<Option<Vec<SavedDeck>>> = ArcRwSignal::new(None);
@@ -172,7 +170,7 @@ fn session_hints() -> ArcRwSignal<i64> {
     SESSION_HINTS.with(Clone::clone)
 }
 
-/// 事件目标里的 `Element`（TS `e.target instanceof Element ? e.target : null`）。
+/// 事件目标里的 `Element`（不是 `Element` 就是 `None`）。
 fn target_element(target: Option<web_sys::EventTarget>) -> Option<web_sys::Element> {
     target?.dyn_into::<web_sys::Element>().ok()
 }
@@ -183,7 +181,7 @@ fn closest(el: &web_sys::Element, selector: &str) -> Option<web_sys::Element> {
 
 /* ───────────────────────── 共用小件（tools_pop / legend 也用） ───────────────────────── */
 
-/// 写一项设置、不等回包（TS `void api.setSetting({ key: value })`；悬浮层写白名单由 `host` 过滤）。
+/// 写一项设置、不等回包（悬浮层写白名单由 `host` 过滤）。
 pub(super) fn set_setting_one(key: &str, value: Value) {
     let mut patch = Map::new();
     patch.insert(key.to_owned(), value);
@@ -273,7 +271,7 @@ pub(crate) fn collapse_floating_pops() {
     tip::hide_tip();
 }
 
-/// 解锁后把工具条亮出来几秒（TS `flashPanelTools`，O5）：工具条平时靠 `.panel:hover` 现形，用户手在键盘上时
+/// 解锁后把工具条亮出来几秒：工具条平时靠 `.panel:hover` 现形，用户手在键盘上时
 /// 指针可能根本不在面板上。壳在 toggle-lock 热键（解锁方向）时调。
 pub(crate) fn flash_panel_tools() {
     flash_signal().set(true);
@@ -293,7 +291,7 @@ pub(crate) fn flash_panel_tools() {
 }
 
 /// 卡组库里有没有存货：订阅缓存；还没拉过时后台拉一次，回来后订阅方重画
-/// （w4-deck 无卡组卡的教练行：有存货就指向工具条「卡组」）。工具条「卡组」弹层重新拉库也会刷新它。
+/// （`deck/waiting.rs` 无卡组卡的教练行：有存货就指向工具条「卡组」）。工具条「卡组」弹层重新拉库也会刷新它。
 pub(crate) fn deck_lib_has_decks() -> bool {
     let has = deck_lib().with(|lib| lib.as_ref().map(|decks| !decks.is_empty()));
     if has.is_none() && !DECK_LIB_PROBE.replace(true) {
@@ -335,7 +333,7 @@ fn on_tool_click(ctx: OverlayCtx, panel: PanelName, kind: &str, btn: &web_sys::E
     }
 }
 
-/// 锁定按钮（§6.1 ③）：本会话第一次只出提示行，再点才锁并通知主窗。停留按字数放宽。
+/// 锁定按钮：本会话第一次只出提示行，再点才锁并通知主窗。停留按字数放宽。
 fn lock_click(ctx: OverlayCtx, panel: PanelName) {
     let i18n = ctx.tr.now();
     if !LOCK_HINT_SHOWN.replace(true) {
@@ -352,7 +350,7 @@ fn lock_click(ctx: OverlayCtx, panel: PanelName) {
     host::notify_main("warn", "tools.lockedToast");
 }
 
-/// 开 / 关本面板的弹层（TS onToolClick 的弹层分支）：本面板已有弹层开着就收起（不论是哪一种），否则重画再开。
+/// 开 / 关本面板的弹层：本面板已有弹层开着就收起（不论是哪一种），否则重画再开。
 fn toggle_pop(ctx: OverlayCtx, panel: PanelName, kind: ToolKind) {
     let open_here = ctx
         .ui
@@ -370,7 +368,7 @@ fn toggle_pop(ctx: OverlayCtx, panel: PanelName, kind: ToolKind) {
 /* ───────────────────────── 视图 ───────────────────────── */
 
 fn tool_button(tr: Tr, panel: PanelName, def: ToolDef, solo: bool) -> impl IntoView {
-    // 独立面板窗没有全屏穿透层：锁定按钮藏起，说明改成「回到叠加层」（§6.14）
+    // 独立面板窗没有全屏穿透层：锁定按钮藏起，说明改成「回到叠加层」
     let solo_lock = solo && def.kind == T_LOCK.kind;
     let tip = tr.t(if solo_lock {
         "tools.backToOverlay"
@@ -409,7 +407,7 @@ pub(crate) fn PanelTools(panel: PanelName) -> impl IntoView {
             return;
         };
         let kind = btn.get_attribute("data-tool").unwrap_or_default();
-        // 独立窗的锁定按钮不绑点击（TS bindPanelTools 直接 continue）
+        // 独立窗的锁定按钮（已藏起）点了也不处理
         if kind.is_empty() || (solo && kind == T_LOCK.kind) {
             return;
         }
@@ -432,7 +430,7 @@ pub(crate) fn PanelTools(panel: PanelName) -> impl IntoView {
     }
 }
 
-/// 工具弹层与一次性提示行：`.panel` 的直接子节点，紧跟 `.panel-header`（`overlay.html` 2246–2247）。
+/// 工具弹层与一次性提示行：`.panel` 的直接子节点，紧跟 `.panel-header`。
 #[component]
 pub(crate) fn PanelToolPops(panel: PanelName) -> impl IntoView {
     let ctx = use_overlay();
@@ -459,7 +457,7 @@ pub(crate) fn PanelToolPops(panel: PanelName) -> impl IntoView {
 
 /* ───────────────────────── 全局委托 ───────────────────────── */
 
-/// 面板外任意按下即收起弹层与图例（弹层自身与工具条按钮除外；TS bindPanelTools 末段，捕获阶段）。
+/// 面板外任意按下即收起弹层与图例（弹层自身与工具条按钮除外；捕获阶段）。
 fn on_outside_pointerdown(ev: web_sys::Event) {
     let inside = target_element(ev.target())
         .is_some_and(|el| closest(&el, ".tools-pop, .panel-tools").is_some());
@@ -491,11 +489,11 @@ fn on_lock_badge_click(ev: web_sys::Event) {
     set_setting_one("clickThroughLocked", Value::Bool(false));
 }
 
-/// 帧末上报教练提示（TS `reportCoachHintIfShown`，§6.13 / D2-03）：等待卡真的在屏上（卡片没收起、卡组面板也没被
+/// 帧末上报教练提示：等待卡真的在屏上（卡片没收起、卡组面板也没被
 /// 藏、教练行有内容）才算用户看见，每轮等待态（`body[data-phase]` 出现到消失）只报一次。
 ///
-/// 会话内计数照 TS 只在通道失败时 +1（`host::overlay_hint_shown` 的失败回调，审计 a #105）：
-/// 此前每报一次就 +1，会话中途宿主把 `overlayHintsSeen` 清零（恢复默认）后本会话不再出教练行。
+/// 会话内计数只在通道失败时 +1（`host::overlay_hint_shown` 的失败回调）：
+/// 若每报一次就 +1，会话中途宿主把 `overlayHintsSeen` 清零（恢复默认）后本会话就再也不出教练行。
 fn report_coach_hint_if_shown() {
     let Some(doc) = document() else {
         return;
@@ -563,7 +561,7 @@ pub(crate) fn install_tool_delegates() {
         add_doc_listener(&doc, "pointerdown", on_outside_pointerdown);
         add_doc_listener(&doc, "click", on_lock_badge_click);
     }
-    // 每帧（与热键收起变化）在面板渲染之后判一次：rAF 晚于本帧全部 render effect（微任务）。只换 seq 的
+    // 帧内容纪元或热键收起变了时，在面板渲染之后判一次：rAF 晚于本帧全部 render effect（微任务）。只换 seq 的
     // 同内容帧不判（等待卡 / 卡组面板 / `body[data-phase]` 都随段变）
     Effect::new(move |prev| {
         coach_step(prev, ctx.frame.seq, ctx.ui.hotkey_hidden, || {
@@ -588,7 +586,7 @@ fn coach_step(
 mod tests {
     use super::*;
 
-    /// overlay.html：卡组面板 5 枚、其余 4 枚，顺序与图标逐个对上（overlayR7Units 数 `.panel-tools [data-tool]`）。
+    /// 卡组面板 5 枚、其余 4 枚，顺序与图标逐个对上。
     #[test]
     fn tool_buttons_match_overlay_html() {
         let kinds = |p| {
@@ -630,7 +628,7 @@ mod tests {
         }
     }
 
-    /// TS `readingMs`：按码点计字（`[...text].length`），每字 60 ms，不短于下限（r7UiBUnits 的锁定提示断言）。
+    /// 按码点计字，每字 60 ms，不短于下限。
     #[test]
     fn reading_ms_scales_with_characters() {
         assert_eq!(reading_ms("短", 2600), 2600);
@@ -645,7 +643,7 @@ mod tests {
         assert_eq!(reading_ms("", 1600), 1600);
     }
 
-    /// overlayNextDeckTipDom：noOther / empty 各取一句提示，其余错误码不在这里报。
+    /// `noOther` / `empty` 各取一句提示，其余错误码不在这里报。
     #[test]
     fn next_deck_failures_map_to_tip_keys() {
         assert_eq!(
@@ -661,7 +659,7 @@ mod tests {
         assert_eq!(next_deck_error_key(None), None);
     }
 
-    /// overlayPanelsIrDom「UX-3：锁定角标带本地化说明」（r15-test-ledger G26）的取词键：两份字典都有、非空。
+    /// 锁定角标本地化说明的取词键：两份字典都有、非空。
     #[test]
     fn lock_badge_keys_exist_in_both_dictionaries() {
         for lang in ["zh-CN", "en-US"] {

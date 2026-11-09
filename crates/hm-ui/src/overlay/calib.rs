@@ -7,7 +7,6 @@
 //! 独立面板窗与首帧前不画。
 //!
 //! 订阅面：只有客户区尺寸信号（`resize`）与「首帧到了没有」这一次性的闩；首帧之后不订阅任何帧子树。
-//! 改前经 `use_viewport` 订阅整份 `settings`、`started` 也订阅 `settings`——每帧都把这一层标脏、唤醒一次渲染副作用。
 //! 不按「校准模式开着」才建：避让区显隐只靠 CSS（`html[data-calib]` / `html[data-dragging]`），拖拽面板时也要露出，
 //! DOM 一直在。
 
@@ -34,7 +33,7 @@ pub(crate) fn CalibZones() -> impl IntoView {
     let ctx = use_overlay();
     let tr = ctx.tr;
     let solo = ctx.solo.is_some();
-    // 只跟客户区尺寸（不经 `use_viewport`：那份还跟缩放设置，每帧被标脏）
+    // 只跟客户区尺寸（不经 `use_viewport`：那份还跟缩放 / 字号设置）
     let win = window_size();
     let size = Memo::new(move |_| win.get());
     // 首帧到了就闩上：之后不再读 `settings`、不再订阅帧（帧信号只会从 `None` 变 `Some`，不会退回）

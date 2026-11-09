@@ -1,24 +1,21 @@
 //! 悬浮层面板落位引擎：落位 / 缩放 / 自动高 / 正文 zoom 适配 / 留牌期让位 /
 //! 奥秘浮窗与卡组面板互避。
 //!
-//! TS 来源：`overlay.ts` 504–657（`yieldToMulligan` / `layoutPanels` / `placeSecretCands`）、
-//! `applyFrameChrome` 里写面板根字号的四行（400–405），以及 `overlayFrame.ts` 172–373
-//! （`positionPanel` / `applySize` / `applyAutoMaxHeight` / `measureContentH` / `fitBodiesZoom` / `enqueueZoom` /
-//! `bindBodyLoadRefit`）。几何全部走 `overlay/geometry.rs`（w4-geom 平移的 `shared/overlay/geometry.ts`）。
+//! 几何全部走 `overlay/geometry.rs`。
 //!
 //! **所有权**：面板根节点由面板包创建、经 [`bind_panel`] 交过来；之后根节点的行内样式（`font-size` / `left` / `top` /
 //! `width` / `height` / `max-height` / `transform` / `position` / `--body-zoom`）只由本模块写——拖拽 / 拉伸中由
 //! `drag.rs` 经同一写入口 [`put`] 写，面板包不在根节点写 `style`。另按 id 写 `#secret-cands` 的 `left` / `width`
-//! （TS `placeSecretCands`，节点归 w4-opp-b，它不在该节点写 style）。
+//! （`place_secret_cands`；节点归 `hud/secret_cands.rs`，它不在该节点写 style）。
 //!
-//! **时序**：TS 每帧 `renderOverlayFrame` 先落位、再渲染面板、最后测正文缩放。这里每个面板一个 Effect 只跟踪输入
-//! （帧序号、设置、阶段 VM、热键收起、客户区尺寸、拖拽纪元），变了就排**一次** `requestAnimationFrame`
-//! （[`schedule_pass`]：同一帧多处触发只排一次）。rAF 回调时本帧 Leptos 的渲染副作用（类名 / 行内容）已全部落到
-//! DOM，与 TS「先渲染后测量」同序，且在本帧绘制之前。
+//! **时序**：每个面板一个 Effect 订阅帧序号、设置、阶段 VM、热键收起、客户区尺寸、拖拽纪元，只在帧内容纪元 / 热键收起 /
+//! 客户区 / 拖拽纪元变了时排**一次** `requestAnimationFrame`（[`schedule_pass`]：同一帧多处触发只排一次；只换帧序号不排）。
+//! rAF 回调时本帧 Leptos 的渲染副作用（类名 / 行内容）已全部落到 DOM（先渲染、后测量）；回调里先落位、再测正文缩放，
+//! 都在本帧绘制之前。
 //!
-//! **写入去重**：每块面板按属性记上次写进去的值（[`PanelSlot::cache`]），值没变不碰 `style`。TS 每帧照写七八个属性，
-//! 每次写都让命中矩形上报器（`hit.rs` 的 MutationObserver）重采一轮；这里每帧 DOM 变更数只会比 TS 少（验收判据
-//! 「变更数 ≤ TS」）。`--body-zoom` 的空值与 `1` 等价（CSS 一律 `var(--body-zoom, 1)`），量自然高前不必先写 `1`。
+//! **写入去重**：每块面板按属性记上次写进去的值（[`PanelSlot::cache`]），值没变不碰 `style`——
+//! 每次写都让命中矩形上报器（`hit.rs` 的 MutationObserver）重采一轮。
+//! `--body-zoom` 的空值与 `1` 等价（CSS 一律 `var(--body-zoom, 1)`），量自然高前不必先写 `1`。
 
 use std::cell::{Cell, RefCell};
 
@@ -40,9 +37,9 @@ use super::geometry::{
     SecretCandsInput, Xy, ZoomKeyInput,
 };
 
-/* ───────────────────────── 常量（TS 缺省实参） ───────────────────────── */
+/* ───────────────────────── 常量 ───────────────────────── */
 
-/// 面板缺省宽 / 竞技场列表面板定宽（TS `overlayPanelWidth` 的 fallback、`'280px'`）；左侧面板在宽屏上另见
+/// 面板缺省宽（`overlay_panel_width` 没存宽时的回退）/ 竞技场列表面板定宽；左侧面板在宽屏上另见
 /// [`overlay_left_panel_width`]。
 const PANEL_W: f64 = 280.0;
 /// 面板最小高。
@@ -51,14 +48,13 @@ const PANEL_MIN_H: f64 = 160.0;
 pub(super) const VIEW_MARGIN: f64 = 60.0;
 /// 面板上缘让位留的间距。
 const AVOID_GAP: f64 = 6.0;
-/// 面板根字号基数。
 /// 正文缩放二次校正的容差。
 const ZOOM_SLOP: f64 = 2.0;
-/// 全屏层竞技场列表面板的缺省左缘下限 / 上缘（TS `Math.max(28, (innerWidth - 280) / 2)`, `28`）。
+/// 全屏层竞技场列表面板的缺省左缘下限 / 上缘：左缘 `max(28, (客户区宽 - 280) / 2)`，上缘 28。
 const ARENA_LIST_EDGE: f64 = 28.0;
-/// 贴屏奥秘候选浮窗（TS `placeSecretCands` 的 `getElementById('secret-cands')`）。
+/// 贴屏奥秘候选浮窗的节点 id。
 const SECRET_CANDS_ID: &str = "secret-cands";
-/// 计数徽章宿主（w4-badges 渲染；TS `patchCounters` 的 `deck-counters` / `opp-counters`）。徽章在 `.panel-body`
+/// 计数徽章宿主（徽章由 `badges.rs` 渲染）。徽章在 `.panel-body`
 /// 外，增减会改变正文可用高度：枚数或宿主高度变了，该面板本轮按「内容变了」重测缩放。
 const COUNTER_HOSTS: [(PanelName, &str); 2] = [
     (PanelName::Deck, "deck-counters"),
@@ -77,7 +73,7 @@ const PANELS: [PanelName; 4] = [
 
 /// 客户区尺寸（`innerWidth` / `innerHeight`，resize 时更新）与当前有效缩放：几何调用方读它，别自己读 window。
 ///
-/// `scale` = TS `panelScale()`（自动基准 × 用户「悬浮层大小」，`overlay_effective_scale`）；`font_scale` =
+/// `scale` = 自动基准 × 用户「悬浮层大小」（`overlay_effective_scale`）；`font_scale` =
 /// `settings.overlayFontScale`。首帧前按 1 / 1。舞台格内倍率（字号 × 悬浮层大小）另用 `overlay_stage_scale`。
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub(crate) struct Viewport {
@@ -109,7 +105,7 @@ pub(crate) fn use_viewport() -> Memo<Viewport> {
 
 /* ───────────────────────── 对外：面板绑定与重测 ───────────────────────── */
 
-/// 面板根节点交给落位引擎：之后每帧 / 每次 resize 由引擎写根节点的 left / top / width / height / max-height /
+/// 面板根节点交给落位引擎：之后由引擎在落位轮次里写根节点的 left / top / width / height / max-height /
 /// transform / font-size（独立窗另写 position）与 `--body-zoom`。在面板组件体里调用一次（节点挂载后生效）。
 /// `resizable` = 卡组 / 对手面板（根节点下有直属 `.resize-grip`）；独立窗里不拖不拉（窗口由 OS 拖动 / 缩放）。
 pub(crate) fn bind_panel(p: PanelName, node: NodeRef<leptos::html::Div>, resizable: bool) {
@@ -122,7 +118,7 @@ pub(crate) fn bind_panel(p: PanelName, node: NodeRef<leptos::html::Div>, resizab
             attach(p, el.unchecked_into::<HtmlElement>(), resizable, solo);
         }
     });
-    // 输入变了就排一次落位（TS 每帧 render 都落位；这里订阅帧序号，但只在帧内容纪元 / 热键收起 / 客户区 / 拖拽纪元
+    // 输入变了就排一次落位（订阅帧序号，但只在帧内容纪元 / 热键收起 / 客户区 / 拖拽纪元
     // 变了时才排，见 `pass_step`）
     let size = window_size();
     Effect::new(move |prev| pass_step(prev, ctx.frame, ctx.ui.hotkey_hidden, &size, schedule_pass));
@@ -153,8 +149,8 @@ fn pass_step(
     crate::state::on_key_change(prev, key, act)
 }
 
-/// 内容高度变了（面板包在列表重建 / 折叠翻转 / 徽章数量或宿主高度变化后调用）：排一次正文 zoom 适配
-/// （TS `enqueueZoom(…, dirty = true, …)` / `fitBodiesZoom`）。只有卡组 / 对手面板测正文缩放，其余面板是空操作。
+/// 内容高度变了（面板包在列表重建 / 折叠翻转 / 徽章数量或宿主高度变化后调用）：排一次正文 zoom 适配。
+/// 只有卡组 / 对手面板测正文缩放，其余面板是空操作。
 pub(crate) fn request_refit(p: PanelName) {
     LAYOUT.with_borrow_mut(|st| st.zoom_dirty[p as usize] = true);
     schedule_pass();
@@ -171,7 +167,7 @@ pub(super) fn settled_epoch() -> u32 {
 }
 
 /// 样式环境换代：文本不变、同一段文本量出来的宽高却会变的那几样变了——样式表落定（[`settle_once`]）、`html[lang]`
-/// 换值（UI10 按 `html[lang^='zh']` 换 `--hm-font`，`phase.rs` 写 lang 时调）、强制配色开 / 关（`@media (forced-colors)`
+/// 换值（按 `html[lang^='zh']` 换 `--hm-font`，`phase.rs` 写 lang 时调）、强制配色开 / 关（`@media (forced-colors)`
 /// 改胶囊 / 头部边框宽，`mod.rs` 的 `matchMedia` 监听）。纪元加一：订阅 [`track_settled`] 的量宽 Effect 重跑、胶囊量宽
 /// 缓存整表作废、计数徽章签名变；并让卡组 / 对手正文 zoom 重测。
 pub(super) fn restyle() {
@@ -180,8 +176,8 @@ pub(super) fn restyle() {
     request_refit(PanelName::Opp);
 }
 
-/// 样式表落定后补量一次：换一代样式（[`restyle`]）。TS 的样式表是阻塞渲染的静态 `<link>`（`overlay.html`
-/// 16–18），首次测量就是成品样式；这里样式表由 `boot::prepare_document` 异步插入，落定前量的是 UA 缺省样式下的文本盒
+/// 样式表落定后补量一次：换一代样式（[`restyle`]）。样式表由 `boot::prepare_document` 异步插入，落定前量的是
+/// UA 缺省样式下的文本盒
 /// （没有 `--hm-font`、胶囊内边距与字号规则），之后若没有别的输入变化就不再重量。悬浮层没有 `@font-face`（CSP 禁外部
 /// 字体，`--hm-font` 只是系统字体栈），不存在「Web 字体晚到」。只有第一次调用生效；与 [`restyle`] 的其它触发互不吞
 /// （首帧换语言先换过代，样式表落定照样补这一次）。
@@ -239,11 +235,11 @@ struct LayoutState {
     zoom_dirty: [bool; 4],
     /// 正文里有图片加载完成
     load_dirty: [bool; 4],
-    /// 上次排过缩放的指纹（TS `lastZoomKey`；只用卡组 / 对手两格）
+    /// 上次排过缩放的指纹（只用卡组 / 对手两格）
     zoom_keys: [String; 4],
     /// 上次写进奥秘浮窗的 (left, width)
     last_secret: Option<(f64, f64)>,
-    /// 计数徽章宿主上次的输入签名与读数（TS `host.dataset.count` / `dataset.h`，见 [`CounterSlot`]）
+    /// 计数徽章宿主上次的输入签名与读数（见 [`CounterSlot`]）
     counters: [CounterSlot; 4],
     /// 已排 rAF、尚未执行
     scheduled: bool,
@@ -258,8 +254,8 @@ struct CounterSlot {
 
 impl CounterSlot {
     /// 本轮是否按「内容变了」重测缩放。签名与上次相同（且量过）就沿用上次读数、不调 `measure`——不读 `offsetHeight`、
-    /// 不强制布局（TS `patchCounters` 的 `plan === 'none'` 零布局读）；签名变了才量一次，按 [`counter_host_needs_refit`]
-    /// 判。读数只在变了时记（同 TS `dataset.count` / `dataset.h`），所以签名不变时的判定与每轮都量完全一致。
+    /// 不强制布局；签名变了才量一次，按 [`counter_host_needs_refit`] 判。读数只在变了时记，所以签名不变时的判定与
+    /// 每轮都量完全一致。
     fn refit(&mut self, sig: String, measure: impl FnOnce() -> (usize, f64)) -> bool {
         if self.key.is_some() && self.sig == sig {
             return false;
@@ -299,13 +295,13 @@ pub(super) fn init(ctx: OverlayCtx) {
 }
 
 /// 客户区尺寸信号（全窗口一份，`resize` 时写）。只要尺寸、不要缩放的读者（校准层）直接订阅它，不经 [`use_viewport`]
-/// ——后者还订阅整份 `settings` 子树，每帧都会被标脏。
+/// ——后者还订阅整份 `settings` 子树。
 pub(super) fn window_size() -> ArcRwSignal<(f64, f64)> {
     let size = WIN_SIZE.with(Clone::clone);
     if !SIZE_LISTENING.replace(true) {
         size.set(inner_size());
         let on_resize = size.clone();
-        // 页面生命期内常驻（TS `window.addEventListener('resize', scheduleRender)`）
+        // 页面生命期内常驻
         let _listener = window_event_listener_untyped("resize", move |_| {
             on_resize.set(inner_size());
         });
@@ -374,7 +370,7 @@ fn cached(p: PanelName, prop: Prop) -> String {
     })
 }
 
-/// 行内样式写入 / 摘除（`value` 为空 = `removeProperty`，同 TS `style.x = ''`）。
+/// 行内样式写入 / 摘除（`value` 为空 = `removeProperty`）。
 pub(super) fn write_style(el: &HtmlElement, name: &str, value: &str) {
     let style = el.style();
     let res = if value.is_empty() {
@@ -387,7 +383,7 @@ pub(super) fn write_style(el: &HtmlElement, name: &str, value: &str) {
     }
 }
 
-/// TS `panelScale()`：自动基准 × 用户倍率（首帧前按 1）。
+/// 面板实际缩放：自动基准 × 用户倍率（首帧前按 1）。
 pub(super) fn panel_scale() -> f64 {
     let user = CTX
         .get()
@@ -401,7 +397,7 @@ pub(super) fn panel_scale() -> f64 {
     overlay_effective_scale(user, inner_size().1)
 }
 
-/// 拉伸提交读设置里的旧尺寸（TS `liveState()?.settings.overlaySizeDeck`）。
+/// 拉伸提交读设置里的旧尺寸（只有卡组 / 对手面板有）。
 pub(super) fn saved_size(p: PanelName) -> Option<OverlaySize> {
     let ctx = CTX.get()?;
     ctx.frame
@@ -416,7 +412,7 @@ pub(super) fn saved_size(p: PanelName) -> Option<OverlaySize> {
         .flatten()
 }
 
-/// TS `liveState()?.settings.clickThroughLocked`（首帧前 false）。
+/// 当前是否锁定穿透（`clickThroughLocked`；首帧前 false）。
 pub(super) fn locked_now() -> bool {
     CTX.get()
         .and_then(|c| c.frame.locked.try_get_untracked())
@@ -435,7 +431,7 @@ pub(super) fn set_pointer_op(v: Option<PanelName>) {
     }
 }
 
-/// 拉伸跟手：固定高度下实时缩放正文（TS `fitBodyZoom(resize.el, true)`）。
+/// 拉伸跟手：固定高度下实时缩放正文。
 pub(super) fn fit_panel_zoom_now(p: PanelName) {
     fit_bodies_zoom(&[(p, true)]);
 }
@@ -449,7 +445,7 @@ pub(super) fn inner_size() -> (f64, f64) {
     (num(win.inner_width()), num(win.inner_height()))
 }
 
-/// 像素值的 CSS 文本（同 TS `${x}px`）。
+/// 像素值的 CSS 文本。
 pub(super) fn px(v: f64) -> String {
     let mut s = css_num(v);
     s.push_str("px");
@@ -462,7 +458,7 @@ pub(super) fn css_num(v: f64) -> String {
     crate::pages::js_num(v)
 }
 
-/// `z.toFixed(3)`（TS `--body-zoom` 的写法）。
+/// `--body-zoom` 的写法：`z.toFixed(3)`。
 fn fixed3(z: f64) -> String {
     js_sys::Number::from(z)
         .to_fixed(3)
@@ -527,15 +523,15 @@ struct Env {
     scale: f64,
 }
 
-/// [`place_xy`] 的输入（TS `positionPanel` 去掉 DOM 的部分 + `yieldToMulligan`）。
+/// [`place_xy`] 的输入（落位里不碰 DOM 的部分 + 留牌期让位）。
 struct PlaceInput<'a> {
-    /// 本帧该用的位置（已过待回显：`resolvePendingPos(panel, pos) ?? pos`）
+    /// 本帧该用的位置（已过待回显：`drag::pending_pixel_untracked`）
     saved: &'a OverlayPixelPos,
-    /// 缺省落位（`overlayDefaultPanelPos` 或竞技场列表面板的居中缺省）
+    /// 缺省落位（`geometry::overlay_default_panel_pos` 或竞技场列表面板的居中缺省）
     def: Xy,
     /// 屏上实际宽（设置宽 × 实际缩放）
     width: f64,
-    /// 拉伸刚提交、尚未回显的宽（TS `pendingSize.get(panel)?.value.w`）
+    /// 拉伸刚提交、尚未回显的宽（`drag::pending_size_w`）
     pending_w: Option<f64>,
     scale: f64,
     vw: f64,
@@ -588,7 +584,7 @@ fn height_rule(h: f64, top: f64, vh: f64, scale: f64) -> HeightRule {
     }
 }
 
-/// 独立卡组 / 对手窗、或面板被拖成固定高度时才测正文缩放（TS `scheduleFitFromLoad` 的 explicitH 判定）。
+/// 独立卡组 / 对手窗、或面板被拖成固定高度时才测正文缩放。
 fn load_explicit_h(solo: Option<PanelName>, p: PanelName, deck_h: f64, opp_h: f64) -> bool {
     match solo {
         Some(PanelName::Deck | PanelName::Opp) => true,
@@ -600,7 +596,7 @@ fn load_explicit_h(solo: Option<PanelName>, p: PanelName, deck_h: f64, opp_h: f6
     }
 }
 
-/// TS `parseFloat(..) || 0`：NaN（与 0）一律按 0（解析交给 JS `parseFloat`，不链入 Rust 的浮点解析）。
+/// `parseFloat` 读数的兜底：NaN（与 0）一律按 0（解析交给 JS `parseFloat`，不链入 Rust 的浮点解析）。
 fn or_zero(v: f64) -> f64 {
     if v.is_nan() {
         0.0
@@ -609,10 +605,10 @@ fn or_zero(v: f64) -> f64 {
     }
 }
 
-/* ───────────────────────── 每帧一轮 ───────────────────────── */
+/* ───────────────────────── 落位轮次 ───────────────────────── */
 
 /// 下一动画帧执行 `job`：悬浮层自己排的 rAF——落位轮次、对手手牌错排、命中矩形采样、卡组 / 对手副标题量宽——
-/// 合进同一个 `requestAnimationFrame` 回调，按登记先后执行（与各自排 rAF 的先后相同，#11「先落位、再量宽」不变）。
+/// 合进同一个 `requestAnimationFrame` 回调，按登记先后执行（与各自排 rAF 的先后相同，「先落位、再量宽」不变）。
 ///
 /// 读写分离：各任务经信号写回的 DOM（错排的 `margin-top`、副标题 chip 删减）在 Leptos 的微任务里落地。改前每个 rAF
 /// 回调之间都有一次微任务检查点，前一个任务的写回先落地、后一个任务再读布局就得重排一次版；合进一个回调后，这些写回
@@ -662,7 +658,7 @@ fn run_pass() {
         .try_with_untracked(|s| s.as_ref().map(Geo::of))
         .flatten()
     else {
-        // 首帧前：TS 不渲染
+        // 首帧前（还没有设置）：不落位
         return;
     };
     let (vw, vh) = inner_size();
@@ -686,7 +682,7 @@ fn run_pass() {
     fit_zoom(ctx, &geo, &env);
 }
 
-/// 独立面板窗：本面板铺满窗口（TS `layoutPanels` 的 solo 分支；其余面板的 `hidden` 归壳的 `panel_root_class`）。
+/// 独立面板窗：本面板铺满窗口（其余面板的 `hidden` 归壳的 `panel_root_class`）。
 fn layout_solo(solo: PanelName) {
     put(solo, Prop::Transform, "");
     put(solo, Prop::Width, "100%");
@@ -697,7 +693,7 @@ fn layout_solo(solo: PanelName) {
     put(solo, Prop::Position, "static");
 }
 
-/// 全屏层（TS `layoutPanels` 的非 solo 分支 + `placeSecretCands`）。
+/// 全屏层：各面板落位与尺寸，外加奥秘候选浮窗（`place_secret_cands`）。
 fn layout_full(ctx: OverlayCtx, g: &Geo, env: &Env) {
     // 屏上实际宽 = 设置宽 × 实际缩放；带锚点的位置按它折算
     let left_w = overlay_left_panel_width(env.vw, env.vh, PANEL_W);
@@ -744,7 +740,7 @@ fn layout_full(ctx: OverlayCtx, g: &Geo, env: &Env) {
     place_secret_cands(ctx, g, env, deck);
 }
 
-/// TS `positionPanel` + `yieldToMulligan`：返回本帧面板左上角（未登记时 None）。拖动 / 拉伸中位置归指针管，
+/// 面板落位（含留牌期让位）：返回本帧面板左上角（未登记时 None）。拖动 / 拉伸中位置归指针管，
 /// 不写、按节点当前位置算。
 fn place(
     p: PanelName,
@@ -775,7 +771,7 @@ fn place(
     Some(pos)
 }
 
-/// TS `applySize`：没存宽时用 `default_w`；固定高夹进视口；自动高按上缘与缩放写上限。拉伸中不碰。
+/// 面板尺寸：没存宽时用 `default_w`；固定高夹进视口；自动高按上缘与缩放写上限。拉伸中不碰。
 fn apply_size(p: PanelName, saved: &OverlaySize, top: Option<f64>, default_w: f64, env: &Env) {
     let Some(el) = panel_el(p) else {
         return;
@@ -903,7 +899,7 @@ fn place_secret_cands(ctx: OverlayCtx, g: &Geo, env: &Env, deck: Option<Xy>) {
 
 /* ───────────────────────── 正文 zoom 适配 ───────────────────────── */
 
-/// TS `enqueueZoom` × 2 + `scheduleFitFromLoad` 的合并：本轮要测缩放的面板与它是否固定高度。
+/// 本轮要测缩放的面板与它是否固定高度：卡组 / 对手两块按 `enqueue_zoom` 排，正文里有图片加载完成的面板再补进来。
 fn fit_zoom(ctx: OverlayCtx, g: &Geo, env: &Env) {
     let (mut dirty, loads) = LAYOUT.with_borrow_mut(|st| {
         (
@@ -940,9 +936,9 @@ fn fit_zoom(ctx: OverlayCtx, g: &Geo, env: &Env) {
     }
 }
 
-/// 计数徽章宿主的 refit 判定（TS `patchCounters` 返回的 `{ deck, opp }`）：独立对手窗不看我方徽章、独立卡组窗
-/// 不看对手徽章；宿主不在 DOM 里的不算。读 `offsetHeight` 会强制布局——只在输入签名变了时读（[`CounterSlot::refit`]，
-/// r15：改前每轮都读，300 帧回放里这一处强制布局占 244 ms），且放在本轮写完落位之后、测缩放之前，与测缩放共用一次布局。
+/// 计数徽章宿主的 refit 判定（卡组 / 对手各至多一项）：独立对手窗不看我方徽章、独立卡组窗
+/// 不看对手徽章；宿主不在 DOM 里的不算。读 `offsetHeight` 会强制布局——只在输入签名变了时读（[`CounterSlot::refit`]；
+/// 每轮都读的话，300 帧回放里这一处强制布局占 244 ms），且放在本轮写完落位之后、测缩放之前，与测缩放共用一次布局。
 ///
 /// 自动高的面板（非独立窗、未拖成固定高，[`load_explicit_h`] 为假）不测正文缩放：重测判定落到 [`fit_bodies_zoom`] 只写
 /// 空 `--body-zoom`，而自动高下它本就是空（切成自动高那一轮缩放指纹变了、已写过空值）——判定用不上，签名（宿主
@@ -974,7 +970,7 @@ fn counters_refit(solo: Option<PanelName>, g: &Geo, env: &Env) -> Vec<(PanelName
     out
 }
 
-/// [`counters_refit`] 去掉 DOM 的部分（A10：原生单测用记录读次的替身驱动）：`host_of` 按元素 id 取宿主，`sig_of` 算输入
+/// [`counters_refit`] 去掉 DOM 的部分（原生单测用记录读次的替身驱动）：`host_of` 按元素 id 取宿主，`sig_of` 算输入
 /// 签名（只读文本 / 属性），`read` 读 (子元素数, `offsetHeight`)——只在 [`CounterSlot::refit`] 判定签名变了时调。
 /// `explicit_h` = (卡组, 对手) 面板的设置高度。
 fn counters_refit_with<H>(
@@ -1038,7 +1034,7 @@ fn counter_sig(host: &HtmlElement, env: &Env) -> String {
     sig
 }
 
-/// TS `enqueueZoom`：隐藏的面板不测；内容没重建且缩放指纹没变就跳过。
+/// 排一块面板的正文缩放：隐藏的面板不测；内容没重建且缩放指纹没变就跳过。
 fn enqueue_zoom(
     p: PanelName,
     dirty: bool,
@@ -1077,7 +1073,7 @@ fn enqueue_zoom(
     }
 }
 
-/// TS `fitBodiesZoom`：先全部写 1、再全部读自然高、再全部写目标 zoom、再校正——多面板同一轮内不交错读写。
+/// 正文缩放适配：先全部写 1、再全部读自然高、再全部写目标 zoom、再校正——多面板同一轮内不交错读写。
 /// 只缩不放：装得下就摘掉变量（= 1），缩到 0.7 也装不下也摘掉（滚动）。
 fn fit_bodies_zoom(jobs: &[(PanelName, bool)]) {
     let Some(win) = web_sys::window() else {
@@ -1143,7 +1139,7 @@ fn panel_body(panel: &HtmlElement) -> Option<HtmlElement> {
         .and_then(|el| el.dyn_into::<HtmlElement>().ok())
 }
 
-/// TS `measureContentH`：可见子元素跨度 + 上下内距（判据 `measure_visible_span`）。
+/// 正文自然高：可见子元素跨度 + 上下内距（判据 `measure_visible_span`）。
 fn measure_content_h(win: &web_sys::Window, body: &HtmlElement) -> f64 {
     let kids = body.children();
     let mut items: Vec<(f64, f64, bool)> = Vec::with_capacity(kids.length() as usize);
@@ -1183,7 +1179,7 @@ fn measure_content_h(win: &web_sys::Window, body: &HtmlElement) -> f64 {
     measure_visible_span(&items, pad)
 }
 
-/// 正文里卡图异步 load 后合并到下一帧再测缩放（TS `bindBodyLoadRefit`：load 不冒泡，用捕获）。
+/// 正文里卡图异步 load 后合并到下一帧再测缩放（load 不冒泡，用捕获）。
 fn bind_load_refit(p: PanelName, el: &HtmlElement) {
     let panel = el.clone();
     let cb = Closure::<dyn FnMut(Event)>::new(move |ev: Event| {
@@ -1228,7 +1224,7 @@ mod tests {
         }
     }
 
-    /// overlayFrameDom「D-7：带锚点的位置换分辨率后仍贴原来那条边」逐条对拍。
+    /// 带锚点的位置换分辨率后仍贴原来那条边。
     #[test]
     fn anchored_pos_keeps_its_edge_across_resolutions() {
         let saved = OverlayPixelPos {
@@ -1248,7 +1244,7 @@ mod tests {
         assert_eq!((p.x, p.y), (1037.0, 73.0));
     }
 
-    /// overlayFrameDom「IR2-F-14」前半：没拖过的面板（{-1,-1}）落在缺省位置。
+    /// 没拖过的面板（{-1,-1}）落在缺省位置。
     /// 没有合法锚点的位置一律按缺省落位，`x` / `y` 不读（宿主也只放行带合法锚点的位置或 {-1,-1}）。
     #[test]
     fn sentinel_pos_falls_back_to_default() {
@@ -1260,7 +1256,7 @@ mod tests {
             let p = place_xy(&input(&saved, def, 280.0, 1920.0, 1080.0));
             assert_eq!((p.x, p.y), (1634.0, 108.0), "{saved:?}");
         }
-        // 拖动 / 回显后的设置值照常生效（overlayFrameDom 首条末尾）
+        // 拖动 / 回显后的设置值照常生效
         let saved = OverlayPixelPos {
             x: 50.0,
             y: 60.0,
@@ -1341,7 +1337,7 @@ mod tests {
         }
     }
 
-    /// overlayR7Dom「IR2-F-04」：1280×800 调度期，缺省对手面板（屏上宽 224）让到留牌评分格下方；调度结束回 80。
+    /// 1280×800 调度期，缺省对手面板（屏上宽 224）让到留牌评分格下方；调度结束回 80。
     #[test]
     fn opp_panel_yields_below_mulligan_cells_at_1280x800() {
         let (vw, vh) = (1280.0, 800.0);
@@ -1383,7 +1379,7 @@ mod tests {
         assert_eq!(place_xy(&i).y, want);
     }
 
-    /// overlayPanelsIrDom「IR-F-08」：自动高度上限按缩放与上缘折算，放大 / 拖低之后底栏仍在屏内。
+    /// 自动高度上限按缩放与上缘折算，放大 / 拖低之后底栏仍在屏内。
     #[test]
     fn auto_max_height_keeps_footer_on_screen() {
         let vh = 1080.0;
@@ -1563,7 +1559,7 @@ mod tests {
         LAYOUT.with_borrow_mut(|st| st.scheduled = false);
     }
 
-    /// r15（布局抖动）：签名不变就不量（`measure` 不被调用 = 不读 `offsetHeight`、不强制布局）；签名变了才量一次。
+    /// 防布局抖动：签名不变就不量（`measure` 不被调用 = 不读 `offsetHeight`、不强制布局）；签名变了才量一次。
     #[test]
     fn counter_slot_measures_only_when_the_signature_changes() {
         let calls = std::cell::Cell::new(0_u32);
@@ -1592,7 +1588,7 @@ mod tests {
         assert_eq!(calls.get(), 3);
     }
 
-    /// r15（布局抖动）：读数是签名的函数时（签名覆盖宿主高度的全部输入），逐轮判定与改前「每轮都量」完全一致——
+    /// 读数是签名的函数时（签名覆盖宿主高度的全部输入），逐轮判定与「每轮都量」完全一致——
     /// 落到 `fit_bodies_zoom` 的任务集合不变，最终 zoom 不变。
     #[test]
     fn counter_slot_matches_measuring_every_pass() {
@@ -1610,7 +1606,7 @@ mod tests {
         }
     }
 
-    /// r15（布局抖动）+ s3（A10 由源码锁改行为）：计数徽章宿主先算签名、签名变了才读高（`read` = `offsetHeight`，强制
+    /// 计数徽章宿主先算签名、签名变了才读高（`read` = `offsetHeight`，强制
     /// 布局）；自动高的面板不算签名、不读高，格子清回首帧态（切成固定高后第一次量必重测）；独立窗不看另一侧徽章。
     #[test]
     fn counter_reads_happen_only_behind_the_signature() {
@@ -1680,8 +1676,8 @@ mod tests {
         assert!(load_explicit_h(None, opp, 0.0, 300.0));
     }
 
-    /// r15 s3（A10 由源码锁改行为）：[`on_frame`] 同一帧登记的任务只排一次 rAF、在一个回调里按登记先后执行（#11
-    /// 「先落位、再量宽」）；队列先整条取出再执行（回调里再登记不撞 `RefCell` 借用），回调里登记的进下一帧、另排一次。
+    /// [`on_frame`] 同一帧登记的任务只排一次 rAF、在一个回调里按登记先后执行
+    /// （「先落位、再量宽」）；队列先整条取出再执行（回调里再登记不撞 `RefCell` 借用），回调里登记的进下一帧、另排一次。
     /// 各调用点（落位 / 命中采样 / 错排 / 副标题量宽）经 `on_frame` 排而不各自排 rAF 是写法约束，不再锁源码文本。
     #[test]
     fn frame_jobs_share_one_animation_frame() {

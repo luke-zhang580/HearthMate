@@ -84,7 +84,7 @@ impl Side {
     }
 }
 
-/* ───────────────────────── 墓地折叠态（对外：w4-tools 的「区块」弹层读写） ───────────────────────── */
+/* ───────────────────────── 墓地折叠态（对外：`tools_pop.rs` 的「区块」弹层读写） ───────────────────────── */
 
 thread_local! {
     /// 两侧墓地的折叠态：不在 `OverlayUi.folds`
@@ -93,12 +93,12 @@ thread_local! {
     static GRAVE_FOLDS: [ArcRwSignal<bool>; 2] = [ArcRwSignal::new(false), ArcRwSignal::new(false)];
 }
 
-/// 本侧墓地是否收起（订阅式：在响应式上下文里读会跟踪）。TS `getGraveMineCollapsed` / `getGraveOppCollapsed`。
+/// 本侧墓地是否收起（订阅式：在响应式上下文里读会跟踪）。
 pub(crate) fn grave_collapsed(side: Side) -> bool {
     GRAVE_FOLDS.with(|g| g[side.ix()].get())
 }
 
-/// 写本侧墓地折叠态（TS `setGraveCollapsed`；工具条「区块」弹层与墓地区头共用）。值没变不通知。
+/// 写本侧墓地折叠态（工具条「区块」弹层与墓地区头共用）。值没变不通知。
 pub(crate) fn set_grave_collapsed(side: Side, collapsed: bool) {
     GRAVE_FOLDS.with(|g| {
         let signal = &g[side.ix()];
@@ -113,16 +113,16 @@ fn grave_collapsed_untracked(side: Side) -> bool {
     GRAVE_FOLDS.with(|g| g[side.ix()].get_untracked())
 }
 
-/* ───────────────────────── HUD 行（TS `buildCardRow` 在 HUD 里用到的子集） ───────────────────────── */
+/* ───────────────────────── HUD 行 ───────────────────────── */
 
-/// marks 槽。HUD 里两种来源的 DOM 不同（TS 两条路径）：
+/// marks 槽。HUD 里两种来源的 DOM 不同：
 #[derive(Clone, Debug, PartialEq, Eq, Default)]
 pub(super) enum RowMarks {
     #[default]
     None,
-    /// `buildCardRow` 的 `opts.marks`：`<div class="marks">`，图标带说明（`setTip(svg, label)`）；墓地阵亡行的池标记
+    /// 整槽（`card_row::marks_slot`）：`<div class="marks">`，图标带说明（`data-tip` + `title`）；墓地阵亡行的池标记
     Built(Vec<(&'static str, String)>),
-    /// `addMarks(row, [id])` 事后补的：没有 marks 槽时新建 `<span class="marks">`，图标不带说明（任务达成、已确认奥秘的 `i-ok-f`）
+    /// 事后补的单枚（`card_row::single_mark`）：`<span class="marks">`，图标不带说明（任务达成、已确认奥秘的 `i-ok-f`）
     Added(&'static str),
 }
 
@@ -137,7 +137,7 @@ pub(super) enum TrigChip {
     Cond(String),
 }
 
-/// HUD 一行的数据：TS `mkRow(opts)` 在 HUD 里用到的几项（`cost` / `name` / `right` / `cardId` / `excluded` / `marks`），
+/// HUD 一行的数据：基本几项（`cost` / `name` / `right` / `card_id` / `marks`，排除态由 `row_class` 并进 `class`），
 /// 加上各区块事后补的（行根追加类、行级说明、任务达成、触发 chip、可键盘触达）。
 #[derive(Clone, Debug, PartialEq, Default)]
 pub(super) struct HudRowData {
@@ -150,20 +150,20 @@ pub(super) struct HudRowData {
     pub(super) card_id: String,
     /// 行根 class 全串（[`row_class`]）
     pub(super) class: String,
-    /// 行级 `setTip(row, …)`：`data-tip` + `title`
+    /// 行级说明：`data-tip` + `title`
     pub(super) tip: Option<String>,
     /// 任务达成：`data-quest-done="1"`
     pub(super) quest_done: bool,
     /// `.cnt.best`（只加在计数上，行不挂 `.arena-offer-best`）
     pub(super) cnt_best: bool,
-    /// `makeKeyboardClickable`：`tabindex="0"` + `role="button"`（奥秘候选行；点击 / 回车由区块容器委托）
+    /// 可键盘触达：`tabindex="0"` + `role="button"`（奥秘候选行；点击 / 回车由区块容器委托）
     pub(super) button: bool,
     pub(super) marks: RowMarks,
     /// 非空才造 `.secret-trigs`（插在 `.cnt` 之前）
     pub(super) trigs: Vec<TrigChip>,
 }
 
-/// 行根 class（TS：`row` + `buildCardRow` 的 `excluded` + 调用方事后 `classList.add` 的类，先后同 TS）。
+/// 行根 class：`row` + `excluded` + 调用方追加的类，依此先后。
 pub(super) fn row_class(excluded: bool, extra: &[&str]) -> String {
     let mut cls = String::from("row");
     if excluded {
@@ -176,7 +176,7 @@ pub(super) fn row_class(excluded: bool, extra: &[&str]) -> String {
     cls
 }
 
-/// 空串按缺省（TS `setTip(el, '')` 摘掉属性）。
+/// 空串按缺省（不挂属性）。
 pub(super) fn non_empty(text: String) -> Option<String> {
     (!text.is_empty()).then_some(text)
 }
@@ -211,7 +211,7 @@ fn marks_slot(marks: RowMarks) -> Option<AnyView> {
     }
 }
 
-/// `.secret-trigs` 槽（TS `secretTrigChips`：一枚都没有时整槽不造）。
+/// `.secret-trigs` 槽（一枚都没有时整槽不造）。
 fn trigs_slot(trigs: Vec<TrigChip>) -> Option<impl IntoView> {
     (!trigs.is_empty()).then(|| {
         let chips = trigs
@@ -237,7 +237,7 @@ fn trigs_slot(trigs: Vec<TrigChip>) -> Option<impl IntoView> {
     })
 }
 
-/// 一行（TS `buildCardRow` + HUD 各区块事后补的属性）：`[.shade][.gem][.name > span][.marks][.secret-trigs][.cnt]`。
+/// 一行（含 HUD 各区块事后补的属性）：`[.shade][.gem][.name > span][.marks][.secret-trigs][.cnt]`。
 /// 行数据按值给、行内不挂响应式闭包：区块原位重建时 tachys 按值比较，只改变了的那几处。
 pub(super) fn hud_row(d: HudRowData) -> impl IntoView {
     let HudRowData {
@@ -255,7 +255,7 @@ pub(super) fn hud_row(d: HudRowData) -> impl IntoView {
         trigs,
     } = d;
     let (gem_class, gem) = gem_parts(&name, &card_id, cost);
-    // setTip(name, opts.name)：卡名 tip 只在被省略号截断时才出（data-tip-overflow）
+    // 卡名 tip 只在被省略号截断时才出（data-tip-overflow）
     let name_tip = non_empty(name.clone());
     let cnt = if cnt_best { "cnt best" } else { "cnt" };
     row_shell(
@@ -310,7 +310,7 @@ pub(super) fn chev(collapsed: bool) -> impl IntoView {
 }
 
 /// 可折叠区块里最简单的一类（持续物 / 入场序）：`<div class=block>` > 折叠头（标题文字）+ 行。折叠头的 chevron、
-/// `aria-expanded`、点击 / 回车翻转都在 w4-shell 的 `FoldHead` 里（它按 `OverlayUi` 折叠表自己画箭头），这里不再画。
+/// `aria-expanded`、点击 / 回车翻转都在 `ctx.rs` 的 `FoldHead` 里（它按 `OverlayUi` 折叠表自己画箭头），这里不再画。
 pub(super) fn fold_block(
     block: &'static str,
     head: &'static str,
@@ -339,8 +339,8 @@ pub(super) fn fold_block(
 /// 结构变了（含区块出现 / 消失）给 `refit` 里的面板排一次正文 zoom 适配（`request_refit`，排队、不在这里量）。
 ///
 /// 外层泛型只装一步「取模型 → 比结构键 → 画」（装箱成 [`SwapStep`]），交给非泛型的 [`swap_view`] 包成视图闭包：
-/// 六个调用点（奥秘 / 候选浮窗 / 墓地 / 持续物 / 入场序 / 发现）从此共用同一个视图闭包类型，tachys 的
-/// 建 / 改 / 挂属性 / `into_any` 只单态化一份（改前每个 `<M, S, R>` 各一份，twiggy @30915638 约 10 K raw）。逻辑、
+/// 六个调用点（奥秘 / 候选浮窗 / 墓地 / 持续物 / 入场序 / 发现）共用同一个视图闭包类型，tachys 的
+/// 建 / 改 / 挂属性 / `into_any` 只单态化一份（不装箱时每个 `<M, S, R>` 各一份，twiggy 实测多约 10 K raw）。逻辑、
 /// 订阅（`model.get()` 仍在视图 Effect 的追踪域里调）与求值次序不变：先更新结构键与左右支，再画。
 pub(super) fn swap_block<M, S, R>(
     model: Memo<Option<M>>,
@@ -397,7 +397,7 @@ fn swap_view(mut step: SwapStep) -> impl IntoView {
 pub(super) mod test_util {
     use crate::i18n::Tr;
 
-    /// 真字典（`locales/zh-CN.json`）的取词句柄：用例按 TS 用例的口径比对文案。
+    /// 真字典（`locales/zh-CN.json`）的取词句柄：用例按真文案比对。
     pub(crate) fn zh() -> Tr {
         crate::test_support::tr_locale("zh-CN")
     }

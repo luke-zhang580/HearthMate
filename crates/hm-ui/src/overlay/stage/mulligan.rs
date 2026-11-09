@@ -1,12 +1,12 @@
-//! O-04 留牌贴牌舞台 `#mulligan-stage`。
+//! 留牌贴牌舞台 `#mulligan-stage`。
 //!
 //! 门与内容全是宿主的：`OverlayVM.panels.mulliganStage`（调度期且去掉幸运币后有 3–4 张）+ `OverlayVM.mulligan`
-//! （逐格徽章文案 / 色阶 / 数值 / 样本量，`hm_core::overlay_stage`）。这里只把 VM 映射成 TS
-//! `renderMulliganOnCards` 写出的 DOM（类名 / 文本），外加舞台几何（与竞技场三选一舞台同一套 1.4H × H，
+//! （逐格徽章文案 / 色阶 / 数值 / 样本量，`hm_core::overlay_stage`）。这里只把 VM 映射成
+//! DOM（类名 / 文本），外加舞台几何（与竞技场三选一舞台同一套 1.4H × H，
 //! `overlay::geometry::arena_draft_stage_*`）与格内字号倍率 `--mulligan-font-scale`。
 //!
 //! 更新：格列表是按下标的带键 `<For>`（格数 ±1 只增删那一格，不整列重建）+ 格级 Memo（按下标取本格 VM 渲染出的文本 /
-//! 类名），格内容没变就不碰 DOM（TS 的 `contentFp` 指纹早退在细粒度信号下就是 Memo 的相等比较）。
+//! 类名），格内容没变就不碰 DOM。
 
 use hm_contract::overlay_stage::{MulliganStageCardVM, MulliganStageVM};
 use hm_contract::types::MulliganAdvice;
@@ -22,7 +22,7 @@ use crate::overlay::geometry::{
 use crate::overlay::layout::{use_viewport, Viewport};
 use crate::ui_text;
 
-/// 留牌舞台的内容（门开着才有）：独立面板窗里恒 `None`（TS `ui.soloPanel` 早退收起）。
+/// 留牌舞台的内容（门开着才有）：独立面板窗里恒 `None`。
 fn stage_vm(ctx: OverlayCtx) -> Memo<Option<MulliganStageVM>> {
     let solo = ctx.solo.is_some();
     Memo::new(move |_| {
@@ -61,15 +61,14 @@ fn stage_style(ctx: OverlayCtx, vp: Viewport, el: &web_sys::Element) -> Option<S
     ))
 }
 
-/// `#mulligan-stage`：舞台 + 左上角拖柄 + `#mulligan-options` 评分格。DOM 同 `overlay.html` 2390–2405 行与 TS
-/// `renderMulliganOnCards`。
+/// `#mulligan-stage`：舞台 + 左上角拖柄 + `#mulligan-options` 评分格。
 #[component]
 pub(crate) fn MulliganStage() -> AnyView {
     let ctx = use_overlay();
     let tr = ctx.tr;
     let vm = stage_vm(ctx);
     let shown = Memo::new(move |_| vm.with(Option::is_some));
-    // 整排没有留牌率（真机缺陷 #9）：收起四格占位，改出原因胶囊（复用竞技场舞台的 `.arena-draft-miss`）
+    // 整排没有留牌率：收起四格占位，改出原因胶囊（复用竞技场舞台的 `.arena-draft-miss`）
     let miss = Memo::new(move |_| {
         ctx.frame.lang.with(|lang| {
             vm.with(|v| {
@@ -94,7 +93,7 @@ pub(crate) fn MulliganStage() -> AnyView {
     let stage_ref = NodeRef::<leptos::html::Div>::new();
     let handle_ref = NodeRef::<leptos::html::Div>::new();
     install_stage_style(stage_ref, shown, move |el| stage_style(ctx, vp.get(), el));
-    // 独立面板窗用标题栏拖窗口本身，舞台不绑拖拽（TS `bindDrag` 早退）
+    // 独立面板窗用标题栏拖窗口本身，舞台不绑拖拽
     if ctx.solo.is_none() {
         bind_stage_drag(StageKey::Mulligan, stage_ref, handle_ref);
     }
@@ -146,7 +145,7 @@ struct CellData {
     card_id: String,
     /// `data-tip` / `title`
     tip: Option<String>,
-    /// 留牌率与留牌胜率都没有：整格不显示，只留格位（U-7 / B 清单 3.9）
+    /// 留牌率与留牌胜率都没有：整格不显示，只留格位（没有数值就不出占位）
     empty: bool,
     /// `mulligan-card-badge mull-adv-*`
     badge_class: String,
@@ -173,7 +172,7 @@ const fn adv_class(tone: Option<MulliganAdvice>) -> &'static str {
     }
 }
 
-/// 留牌率格的值类：有数值就照常显示（R4，不按样本量置灰），按色阶上正负色。
+/// 留牌率格的值类：有数值就照常显示（不按样本量置灰），按色阶上正负色。
 const fn keep_value_class(tone: Option<MulliganAdvice>) -> &'static str {
     match tone {
         Some(MulliganAdvice::Keep) => "value impact-pos",
@@ -190,7 +189,7 @@ const fn widget_class(tone: Option<MulliganAdvice>) -> &'static str {
     }
 }
 
-/// 格的悬停提示（TS `[c.name || c.cardId, advice.keepTitle].filter(Boolean).join(' · ')`）：宿主整段给好
+/// 格的悬停提示：宿主整段给好
 /// （`MulliganStageCardVM.tip`：卡名，有留牌率时再接「留牌率 / 留牌胜率 + 来源 / 切片注记 · 样本 N」），这里只取词。
 fn cell_tip(tr: Tr, lang: &str, c: &MulliganStageCardVM) -> Option<String> {
     c.tip
@@ -243,7 +242,7 @@ fn mull_cell(vm: Memo<Option<MulliganStageVM>>, ix: usize) -> impl IntoView {
     move || cell.with(|c| c.as_ref().map(cell_view))
 }
 
-/// 一格的 DOM（TS `renderMulliganOnCards` 循环体 + `appendMullStat`）。
+/// 一格的 DOM。
 fn cell_view(c: &CellData) -> AnyView {
     if c.empty {
         return view! {
@@ -409,7 +408,7 @@ mod tests {
         );
     }
 
-    /// 格悬停读宿主整段 `MulliganStageCardVM.tip`（TS `mulligan.ts` 182：卡名 ·
+    /// 格悬停读宿主整段 `MulliganStageCardVM.tip`（卡名 ·
     /// 留牌一句），`data-tip` 与 `title` 同写它；宿主没给（卡名、cardId 与留牌数据全空）或取词后为空时不挂。
     #[test]
     fn cell_tip_reads_the_host_sentence() {
@@ -456,11 +455,11 @@ mod tests {
         assert_eq!(cell_tip(tr, "zh-CN", &blank), None);
     }
 
-    /// overlayHandHighlightDom「调度舞台：贴牌评分块带 data-card-id，才能成为协同高亮的悬停落点」（r15-test-ledger
-    /// G23）的数据一半：每格的 `card_id` 取自宿主那张牌。悬停
+    /// 调度舞台的贴牌评分块带 data-card-id，才能成为协同高亮的悬停落点；这里测数据一半：
+    /// 每格的 `card_id` 取自宿主那张牌。悬停
     /// 容器表登记 `#mulligan-options` → `.mulligan-card-stats` 由
     /// `geometry::tests::d1_02_hover_containers_hit_blocks_are_in_the_whitelist` 锁。
-    /// G23 的 DOM 一半（格根 section 带 data-card-id、评分块在格根里）由 hm-browser cascade-smoke `A10-W-01` 在真 DOM 里断言。
+    /// DOM 一半（格根 section 带 data-card-id、评分块在格根里）由 hm-browser cascade-smoke `A10-W-01` 在真 DOM 里断言。
     #[test]
     fn cell_card_id_is_the_host_card() {
         let tr = tr_zh();
