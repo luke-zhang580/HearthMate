@@ -1438,8 +1438,7 @@ mod tests {
         FAILED.with(|s| s.set(false));
     }
 
-    /// 无矩阵时在途切走又返回，新页面直接读取回包底账，骨架随之收起；
-    /// 信号；本实现回包写页外底账，新挂页面可以读取。
+    /// 无矩阵时在途切走又返回，新页面直接读取页外底账；回包更新底账后骨架收起。
     #[test]
     fn reply_landing_after_remount_reaches_the_new_page() {
         reset_ledger();

@@ -207,7 +207,7 @@ pub(super) fn str_of(v: &Value) -> String {
     v.as_str().map(str::to_owned).unwrap_or_default()
 }
 
-/// 数值回显按 Number(raw) 转换，非有限值回落 0。
+/// 读取 JSON 数值，非数值回落 0。
 pub(super) fn num_of(v: &Value) -> f64 {
     v.as_f64().unwrap_or(0.0)
 }
