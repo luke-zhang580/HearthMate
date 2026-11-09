@@ -50,7 +50,7 @@ impl Tracker {
         Ok(())
     }
 
-    /// TS `clearOpponentDeck`。
+    /// 清除导入的对手卡组，推进修订号并通知变更。
     pub fn clear_opponent_deck(&mut self) {
         self.cs.history.opp_deck.clear();
         self.cs.history.opp_deck_imported = false;
@@ -64,7 +64,7 @@ impl Tracker {
             e.remaining = e.initial;
         }
         self.cs.history.opp_deck = deck;
-        // 整表换新：条目换了，`cardId → dbf` 记忆化表按 T-08 一律重查（沿用原行为，不假定它一定过期）
+        // 整表换新后，cardId → dbf 查找缓存需失效，不能沿用旧条目的记忆化结果。
         self.cs.history.opp_deck.invalidate_lookup();
         self.cs.history.opp_deck_imported = imported;
         if imported {
@@ -98,7 +98,7 @@ impl Tracker {
         }
     }
 
-    /// TS `oppVM`。
+    /// 从当前会话组装对手视图。
     ///
     /// 战棋局一律给空的 `OppVM`：战棋没有构筑意义上的「对手」，日志里通常只有
     /// 本地与酒馆座位两个 Player 实体。旧实现照构筑口径算：`on_counts` 的 `resolve_opp_pid` 在候选只剩
@@ -200,7 +200,7 @@ impl Tracker {
                 // 候选与时间之沙的门槛仍按日志里的原始创建者查
                 let creator_id = self.display_creator(rec.creator_card_id.as_deref());
                 // 身份已确定的手牌没有其它候选；关联卡的其它衍生物不是这张牌的可能身份。
-                // 时间之沙创建的牌没带 `SHATTERED` 也不给（第十二轮第 6 项，`created_candidates_allowed`）。
+                // 时间之沙创建的牌没带 `SHATTERED` 也不给（`created_candidates_allowed`）。
                 let pool = if rec.opening_coin
                     || rec.card_id.as_deref().is_some_and(|id| !id.is_empty())
                     || !self
@@ -208,7 +208,7 @@ impl Tracker {
                 {
                     None
                 } else {
-                    // 未来的时光流汇的复制先于创建者关联池：身份就是同一地标刚召唤的那只（第十二轮 L4b）
+                    // 未来的时光流汇的复制先于创建者关联池：身份就是同一地标刚召唤的那只
                     self.conflux_future_candidate(rec.entity_id).or_else(|| {
                         self.possible_from_creator(
                             rec.creator_card_id.as_deref(),
@@ -271,7 +271,7 @@ impl Tracker {
                     Some(rec.turn),
                     self.cs.turns_in_hand.get(&rec.entity_id).copied(),
                 );
-                // 第十二轮 L5a：圣母给这张对手手牌的累计费用修正（负数减费；0 / 没有 → `None`）。
+                // 圣母给这张对手手牌的累计费用修正（负数减费；0 / 没有 → `None`）。
                 let cost_delta = self.opp_hand_cost_delta(rec.entity_id);
                 OppHandCardVM {
                     cost_delta,
@@ -445,7 +445,7 @@ impl Tracker {
             deck_imported: self.cs.history.opp_deck_imported,
             // 与我方 `DeckVM.modelTainted` 不是同一口径，按侧各一个判定（`pools.rs`）
             deck_model_reliable: self.opp_deck_model_reliable(),
-            // 对手牌库里身份已知的牌（L3）
+            // 对手牌库里身份已知的牌
             deck_known: deck_known_vms(
                 &self.cs.history.deck_known.opp,
                 &*self.cards,
@@ -559,7 +559,7 @@ impl Tracker {
     }
 
     /// 未来的时光流汇（`TIME_436t2`）复制进手的牌：身份 = 入手当时同一地标实体最近召唤到场的随从，候选只有那一张
-    ///（`SessionHistory::conflux_hand_guess`，第十二轮 L4b）。卡库查不到那张时不出。
+    ///（`SessionHistory::conflux_hand_guess`）。卡库查不到那张时不出。
     fn conflux_future_candidate(&self, entity_id: i64) -> Option<Vec<PossibleCardVM>> {
         let card = self
             .cards
@@ -638,7 +638,7 @@ impl Tracker {
         out
     }
 
-    /// TS `possibleFromCreator`，`creator_card_id` 是日志里的原始创建者（见 [`Self::creator_candidates`]）。
+    /// 从创建者查询候选；`creator_card_id` 是日志原始创建者，见 [`Self::creator_candidates`]。
     fn possible_from_creator(
         &self,
         creator_card_id: Option<&str>,

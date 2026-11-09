@@ -1,5 +1,5 @@
 //! `impl DecksSource for DecksLogParser`：把 Decks.log 解析器接到
-//! 追踪器的卡组来源接缝上（三条接线之三）。
+//! 追踪器的卡组来源接口上。
 //!
 //! # 逐项对照
 //!
@@ -9,14 +9,13 @@
 //! | `last_edited` | `DecksLogParser::last_edited` 字段 | 收藏界面「完成」保存的那套 |
 //! | `allow_stale_bind` | [`DecksLogParser::allow_stale_bind`] | 崩溃重连合成局一次性放行 |
 //! | `reset` | [`DecksLogParser::reset`] | 换日志会话 |
-//! | `handle_line` | [`DecksLogParser::handle_line`] | 产出 `queue` / `edit` 块时返回 `true`（= TS 的 `onQueued` / `onEdited` → `syncDeck`）；`library` 块返回 `false` |
+//! | `handle_line` | [`DecksLogParser::handle_line`] | `queue` / `edit` 块触发同步并返回 `true`；`library` 块返回 `false` |
 
 use crate::log::decks::{DeckBlock, DeckTrigger, DecksLogParser};
 
 use super::{DeckCandidate, DecksSource};
 
-/// 这一块要不要触发 `syncDeck`（TS：`decks.onQueued` / `onEdited` 接 `syncDeck`，
-/// `onLibrary` 不接）。
+/// 此解析块是否触发卡组同步：只接收排队与编辑块，不接收卡库列表块。
 ///
 /// [`DecksSource::handle_line`] 只返回布尔，宿主若还要留下 [`DeckBlock`] 本身
 /// （hm-app 的竞技场开局码绑定就要），就没法直通 trait 实现；把这一句判定单列出来，
@@ -52,7 +51,7 @@ impl DecksSource for DecksLogParser {
     }
 
     fn handle_line(&mut self, raw: &str) -> bool {
-        // TS：`decks.onQueued = syncDeck; decks.onEdited = syncDeck;`——onLibrary 不接。
+        // 仅排队与编辑事件触发同步；卡库列表事件不触发。
         DecksLogParser::handle_line(self, raw).is_some_and(|b| block_triggers_sync(&b))
     }
 }

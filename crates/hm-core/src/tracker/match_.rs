@@ -1,21 +1,9 @@
-//! 日志时间锚 + `MatchRecord` 组装。
+//! 日志时间锚与 `MatchRecord` 组装。
 //!
-//! # 本波未移植的部分
-//!
-//! 受控重试队列（`deliverMatch` / `queueMatchWrite` / `flushPendingMatchWrites` /
-//! `spillPendingMatchWrites` / `replayPendingMatchSpill` / `pendingMatchWritesVM`）
-//! 依赖 `setTimeout` 与磁盘 spill，属 hm-app 的 IO 层；
-//! [`super::Tracker`] 只负责组装 `MatchRecord` 并投给 `on_match`。
-//!
-//! # `hs/logTime` 走 [`crate::log::time`]
-//!
-//! `logTimeOfDayMs` / `dayStartMs` / `sessionDayStartMs` / `LogDayCursor` 只有
-//! [`crate::log::time`] 一份实现（早先的重复实现已删；小数秒、会话目录日期、跨日游标的
-//! 用例两边都留着）。
-//!
-//! 日志时间锚的折日要走**本地时区**：Rust 无 tz 数据，
-//! 由 [`super::Tracker::with_local_offset`] 注入（默认 UTC），传给
-//! [`crate::log::time::anchored_log_time_ms`]（该函数必须显式收时区，不再有 UTC 特化版）。
+//! [`super::Tracker`] 组装记录并交给 `on_match`；重试、磁盘暂存和持久化由外部调用方处理。
+//! 时间换算共用 [`crate::log::time`]，覆盖小数秒、会话日期与跨日游标。
+//! 日志时间折日需要本地时区偏移：由 [`super::Tracker::with_local_offset`] 注入，默认 UTC，
+//! 再显式传给 [`crate::log::time::anchored_log_time_ms`]。
 
 use crate::collate::compare_card_name;
 use crate::log::arena::parse_hearthstone_session_dir_start_ms;
@@ -53,7 +41,7 @@ pub fn match_source_key_for_session(log_session_key: &str, log_time: &str) -> Op
 }
 
 impl Tracker {
-    /// 行内时间 → 绝对毫秒（L7）。
+    /// 行内时间 → 绝对毫秒。
     ///
     /// 追赶行走 [`crate::log::time::LogDayCursor`]，**全程在墙钟帧**：起始日是目录名日期零点、
     /// 上限是 `to_wall(mtime)`，出口逐条 `from_wall`（与竞技场解析器同构）。

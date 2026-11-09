@@ -1,111 +1,25 @@
-//! # `hm-core::tracker` —— 构筑对局状态机、会话、VM 组装与编排
+//! # 构筑对局状态机、会话与视图组装
 //!
-//! `archive/electron-ts:src/main/gameSession.ts` + `archive/electron-ts:src/main/tracker*.ts`（约 6.4k 行，不含 `trackerBg`）的
-//! 逐函数翻译。TS 侧把状态全留在 `Tracker` 上、行为切成八个 `*Ops` 子类，每个子类持一个
-//! `host` 反向引用；Rust 没有这种双向别名，改为**状态与行为都挂 [`crate::tracker::Tracker`]**，
-//! 行为按同一套文件边界拆成多个 `impl Tracker` 块。子类的私有 getter（`get cs()` 等）
-//! 因此消失，调用点一律 `self.cs` / `self.cards`。
+//! [`crate::tracker::Tracker`] 持有状态，各子模块通过 `impl Tracker` 实现事件处理、卡组绑定、对手视图、
+//! 历史恢复、计数与查询。规则表、战棋操作与卡组日志来源分别由
+//! [`crate::tracker::rules_api::RulesProvider`]、[`crate::tracker::bg_api::BgOps`] 和 [`crate::tracker::DecksSource`] 注入。
+//! 规则的纯卡面匹配不经过 trait，直接调用 `crate::rules` 的自由函数。
 //!
-//! 这套边界就是 `tracker*.ts` 的文件划分：`constructed`、`deck`、`opp`、`match_`、`reconnect`、
-//! `views`、`counters`、`secrets`、`pools`、`related`、`model` 各接一个文件（`match_` 带尾下划线是因为
-//! `match` 是关键字）；`condition_hints` 是原实现没有的一块，管手牌条件提示里本局 / 本回合 /
-//! 上回合 / 牌库张数 / 起始随从总消耗的条件区块与 `condition_met_reason`。外部依赖走 trait
-//! 接缝：`rules_api` 的实现在 `rules_impl`，`bg_api` 的在 `bg_impl`，`decks_impl` 是
-//! `DecksSource` 对 `DecksLogParser` 的实现。deckstring 无接缝：hm-core 自己就是编解码所有者，
-//! `deck` 与 `opp` 直接调 `crate::deckstring`。
+//! 战棋会话只有一份，留在 Tracker 上。可变操作通过 [`crate::tracker::bg_api::BgCtx`] 借出，
+//! 只读操作使用 [`crate::tracker::bg_api::BgReadCtx`]；`bg_impl` 将接口接到战棋实现。
+//! 战棋会话类型定义在 [`crate::bg::session`]，由 [`crate::tracker::session`] 重导出。
 //!
-//! ## [`crate::tracker::rules_api::RulesProvider`] 方法表（逐 TS 调用点的完整对照见该模块文档）
+//! ## 宿主边界
 //!
-//! | 方法 | TS 导出 |
-//! | --- | --- |
-//! | `oracle_base_id` / `oracle_of` / `held_oracle_cap` | `hs/oracles.ts` 的同名三件 |
-//! | `secrets_eliminated_by` | `hs/secrets.ts:315 secretsEliminatedBy` |
-//! | `normalize_secret_id` | `hs/secrets.ts:293 normalizeSecretId` |
-//! | `secret_ids_from_related_cards` | `hs/secrets.ts:329 secretIdsFromRelatedCards` |
-//! | `secret_source_eliminations` | `hs/secrets.ts:352 secretSourceEliminations` |
-//! | `secret_trigger_info` | `hs/secrets.ts:278 secretTriggerInfo` |
-//! | `player_counter_tag` | `hs/specialCounters.ts:328 PLAYER_COUNTER_TAGS` |
-//! | `counter_table_contains` | 各张 `counterTable(...)`（枚举见 `rules_api::CounterTable`） |
-//! | `libram_reduction_on_play` / `_on_death` | `LIBRAM_REDUCTION_ON_PLAY` / `_ON_DEATH` |
-//! | `pool_kind_of` | `hs/poolRules.ts:58 poolKindOf` |
-//! | 默认实现 `ids_touch_counter` / `count_played_against` / `count_died_against` / `libram_reduction_total` | `hs/specialCounters.ts` 的同名四件 |
+//! - 到期清场和解绑宽限由宿主计时，再调用 [`crate::tracker::Tracker::fire_post_game_clear`] 或 [`crate::tracker::Tracker::detach_session`]。
+//! - 战绩经 `on_match` 交出；重试、暂存与持久化由外部调用方处理。
+//! - 时钟、日志时间锚和本地时区通过 `with_now` / `with_log_anchor` / `with_local_offset` 注入。
+//! - 解析器由宿主持有；[`crate::tracker::Tracker::with_power_reset`] 注入实体表清空动作。
+//!   一局收尾时先重置追踪状态，再清解析器，最后按原因处理重连快照，防止跨局实体 id 复用。
+//! - [`crate::tracker::Tracker::session_vm`] 使用调用方提供的战绩行，时间与时区仍走注入点。
 //!
-//! | `draw_pool_of` / `gen_pool_of` / `deck_affect_of`（都带默认实现） | `drawPoolOf` / `genPoolOf` / `deckAffectOf` |
-//!
-//! 判定用的纯函数（`cardMatchesDrawPool` / `cardMatchesGenPool(Shape)` /
-//! `genPoolNeedsKlass` / `cardMatchesDeckAffect`）不查表，因此**不进 trait**：
-//! [`crate::tracker::related`] 与 [`crate::tracker::pools`] 直接调
-//! `crate::rules::{pools, gen_pool, deck_affect}`
-//! 的同名自由函数。
-//!
-//! ## [`crate::tracker::bg_api::BgOps`] 方法表（逐 TS 调用点见该模块文档）
-//!
-//! | 分组 | 方法 |
-//! | --- | --- |
-//! | 事件入口 | `track_bg_zone` / `track_bg_env_zone` / `apply_bg_tag` / `note_bg_dark_gift` |
-//! | 战棋专属事件 | `on_bg_turn` / `on_bg_attack` / `on_bg_reveal` / `on_bg_player_tag` / `on_bg_discover` / `on_bg_discover_end` |
-//! | 阵容快照 | `attach_bg_board_live` / `snapshot_my_combat_board` / `complete_frozen_duo_team_boards` |
-//! | 卡面构造 | `make_bg_board_card` |
-//! | 派生状态 | `refresh_bg_triples_near` / `refresh_bg_pool_holding` / `note_bg_hp_curve` / `is_bg_teammate` |
-//! | 视图 | `bg_vm` / `bg_pool_vm` / `bg_pool_identity` |
-//! | 生命周期 | `reset`（TS 靠 `cache.session === this.bg` 的对象同一性作废缓存，Rust 改显式通知） |
-//!
-//! 战棋会话 [`crate::tracker::session::BgSession`]
-//! **留在 [`crate::tracker::Tracker`] 上**：`trackerCs.ts` 自己也直接写
-//! `bg.bgBoardBuf` / `bg.bgMyPlayMinions` / `bg.bgBoardFrozen`，与 `bgOps.*` 调用交织，
-//! 实现方不能独占它。每次调用经 [`crate::tracker::bg_api::BgCtx`]（可写）/
-//! [`crate::tracker::bg_api::BgReadCtx`]（只读）借出。
-//! 战棋会话与它的值类型只在 [`crate::bg::session`] 定义一份（此前两包各翻译了一遍、类型互不兼容）：
-//! [`crate::tracker::session`] 再导出
-//! `BgSession` 及其内联值类型，`trackerModel.ts` 的战棋结构不经本包再导出。
-//! 实现方经 `BgOps::with_session` 借入，自己不再持有会话。
-//!
-//! ## 已知语义差异（本波）
-//!
-//! 1. **定时器不在 hm-core**。TS 的 `postGameTimer`（结算后 10 s 清场）、`detachTimer`
-//!    （解绑宽限）、`matchRetryTimer`（战绩重试退避）、`bgSimDebounce` 都是 `setTimeout`。
-//!    hm-core 无运行时：状态与口径照搬，但「到点触发」改为 hm-app 调
-//!    [`crate::tracker::Tracker::fire_post_game_clear`] /
-//!    [`crate::tracker::Tracker::detach_session`]。金标是同步重放，
-//!    这些定时器在录制期本就没触发过，VM 不受影响。
-//! 2. **战绩重试队列与 spill 不在 hm-core**（`pendingMatches.ts` 是 IO 层）。
-//!    [`crate::tracker::Tracker`] 只负责组装 `MatchRecord` 并投给
-//!    `on_match`；限次 / 限长 / 落盘归 hm-app。
-//! 3. **`refreshLogAnchor` 的 `fs.statSync`
-//!    改为注入**（[`crate::tracker::Tracker::with_log_anchor`]），
-//!    默认返回 0（= TS 里 stat 失败的分支）。
-//! 4. **`dayStartMs`
-//!    的本地时区改为注入**（[`crate::tracker::Tracker::with_local_offset`]），默认 UTC。
-//!    金标导出钉了 `TZ=UTC`，与默认一致；hm-app 须注入真实本地时区。
-//! 5. **`console.warn` → 无**：hm-core 不依赖 `tracing`；告警点用 `debug_*` 访问器暴露状态
-//!    （`local_heuristic_conflict` / `pending_overflowed` 本就进 VM）。
-//! 6. **`clearAfterGame` 的 `this.power.reset()` 走回调**：解析器的实体表
-//!    归宿主（hm-app 的 watcher 线程）所有，[`crate::tracker::Tracker`] 只在一局收尾时通知它清空。
-//!    用 [`crate::tracker::Tracker::with_power_reset`]
-//!    注入，默认空操作。**宿主必须接**：不接的话跨局的
-//!    实体 id 复用会把上一局的卡面带进新局。顺序与 TS 一致：`resetAfterGame()` →
-//!    `power.reset()` → 按 reason 丢重连快照。
-//! 7. **`session_vm` 的输入由调用方给**：TS 的 `sessionRecapFrom(matches.list(), now)`
-//!    读的是战绩存档（`hm-data::matches`），不是对局状态；Rust 侧
-//!    [`crate::tracker::Tracker::session_vm`] 收一组
-//!    [`crate::tracker::match_::SessionRow`]，时钟与时区仍走注入点。
-//! 8. **战绩重试队列 / spill 不在这里**（见上 2）：`Tracker::on_match` 投出去即结束。
-//!
-//! ## 金标：全集严格比对（无掩码）
-//!
-//! 早期的规则表与战棋是空实现（`NoRules` / `NoBg`），依赖它们的 VM 字段当时从
-//! `crates/hm-golden/tests/tracker_vm.rs` 的严格比对中剔除。接缝接上之后**掩码与免检桶全部撤除**，
-//! 每份金标的 VM 键都逐字段严格比对：
-//!
-//! | 原掩码 / 免检桶 | 解掩方式 |
-//! | --- | --- |
-//! | `bg` / `bgPool` 整键、战棋局的 `opp` 与 `counters.opp*` | `crate::tracker::bg_impl` |
-//! | `secrets.candidates` | `crate::tracker::rules_impl` |
-//! | `counters` 的 `*Synergy` 与规则表 / 玩家标签计数 | 同上（外加一处 `false` 不得写成缺省的修复） |
-//! | 分块归属未知的金标 | 按 `meta.chunks[].lines` 切 `input.log`，逐批「行 → `PowerLogParser` → Tracker」 |
-//! | 输入未完整导出的金标 | 导出器补 `meta.inputs`，重放器按它喂 Decks.log（Arena.log 不进 Tracker） |
-//!
-//! `BgVM` 已没有 `sim*` 字段（战斗模拟不移植，`rust/00` §0 第 1 条），比对也不再为它特判。
+//! `hm-golden` 的 `tracker_vm` 通过实际规则与战棋实现重放，严格比较 VM 字段；
+//! 此模块不为缺少依赖设置字段掩码，也不包含战斗模拟。
 //!
 //! ## 给宿主（hm-app）的接线清单
 //!
@@ -129,7 +43,7 @@
 //! 另有两处不经 [`crate::tracker::Tracker`]：卡库要用
 //! `hm_data` 的 `secrets_of_class_ruled` 预热奥秘池
 //! （trait 上的 `secrets_of_class` 拿不到规则表，同名多版本会挑错版本；两条路共用同一份
-//! 缓存，先调哪条哪条的结果就被缓存），以及定时器（见上「已知语义差异」第 1 条）。
+//! 缓存，先调用的一路决定缓存结果）；另由宿主负责定时器调度。
 
 mod assemble;
 mod assemble_related;
@@ -187,9 +101,9 @@ use reconnect::{reconnect_snapshot_usable, ReconnectSnapshot, RECONNECT_SNAPSHOT
 use rules_api::{NoRules, RulesProvider};
 use session::{BgSession, ConstructedSession};
 
-/// L-23 弱启发：每积累多少个缓冲事件试一次。
+/// 玩家弱启发每积累多少个缓冲事件尝试一次。
 const LOCAL_GUESS_EVERY: usize = 64;
-/// L-23 弱启发：至少几张带身份的手牌才敢下结论。
+/// 玩家弱启发至少需要几张已知身份手牌。
 const LOCAL_GUESS_MIN_HAND: i64 = 2;
 /// 对局结束后自动清空残留的延迟（由宿主计时）。
 pub const POST_GAME_CLEAR_MS: i64 = 10_000;
@@ -204,24 +118,23 @@ pub struct DeckCandidate {
     pub seq: i64,
 }
 
-/// Decks.log 侧的卡组来源（TS `DecksLogParser` 被 tracker 用到的那一面）。
+/// 追踪器需要的 Decks.log 卡组来源接口。
 ///
 /// 解析器本体在 [`crate::log::decks`]；这里只声明 tracker 需要的五项。
 /// hm-core 自带的实现见 [`decks_impl`]（`impl DecksSource for DecksLogParser`）。
 pub trait DecksSource: Send + Sync {
-    /// TS `decks.bindableQueued`：可绑定的排队卡组。
+    /// 可绑定的排队卡组。
     fn bindable_queued(&self) -> Option<DeckCandidate>;
-    /// TS `decks.lastEdited`：收藏界面最近保存的卡组。
+    /// 收藏界面最近保存的卡组。
     fn last_edited(&self) -> Option<DeckCandidate>;
-    /// TS `decks.allowStaleBind()`：一次性放行陈旧的 `lastQueued`（崩溃重连合成局）。
+    /// 崩溃重连合成局时，一次性允许绑定陈旧的排队卡组。
     fn allow_stale_bind(&mut self);
-    /// TS `decks.reset()`。
+    /// 重置卡组日志会话。
     fn reset(&mut self);
 
-    /// 喂一行 Decks.log（TS `Tracker.feedDecks` 的循环体）。
+    /// 喂入一行 Decks.log。
     ///
-    /// 返回「这一行产出的块会不会触发 `syncDeck`」：TS 把 `onQueued` / `onEdited`
-    /// 都接到 `syncDeck`，`onLibrary`（登录时的收藏列表）**不接**。
+    /// 返回当前行是否生成需要同步的卡组块；排队与编辑块为真，卡库列表块为假。
     /// 默认实现恒 `false`，[`NoDecks`] 与只做查询的宿主不必实现。
     fn handle_line(&mut self, raw: &str) -> bool {
         let _ = raw;
@@ -244,7 +157,7 @@ impl DecksSource for NoDecks {
     fn reset(&mut self) {}
 }
 
-/// 品质档案（TS `QualityStore` 被 tracker 用到的那一面）：品质属于收藏，按 dbfId 记、不分卡组。
+/// 收藏品质档案，按 dbfId 记录，不按卡组区分。
 pub trait QualityStore: Send + Sync {
     /// 已学习到的 `dbfId → premium`；什么都没学到时为 `None`。
     fn get(&self) -> Option<IndexMap<i64, i64>>;
@@ -252,7 +165,7 @@ pub trait QualityStore: Send + Sync {
     fn set(&mut self, dbf_id: i64, premium: i64);
 }
 
-/// 进程内品质档案（无落盘）。TS 的 `QualityStore` 默认也是「文件不存在即空」。
+/// 进程内品质档案，缺省为空，不负责落盘。
 #[derive(Debug, Default, Clone)]
 pub struct MemoryQualityStore {
     by_dbf: IndexMap<i64, i64>,
@@ -267,7 +180,7 @@ impl QualityStore for MemoryQualityStore {
     }
 }
 
-/// 本地原型库命中（TS `ArchetypeDb.match` 的返回）。
+/// 本地原型库的匹配结果。
 #[derive(Debug, Clone, PartialEq, Default)]
 pub struct ArchetypeHit {
     pub name: String,
@@ -298,7 +211,7 @@ pub struct ArchetypeGuessCard {
     pub seen: bool,
 }
 
-/// 原型核心卡（TS `{ cardId, seen }`）。
+/// 原型核心卡及其出现次数。
 #[derive(Debug, Clone, PartialEq, Default)]
 pub struct ArchetypeCoreCard {
     pub card_id: String,
@@ -307,7 +220,7 @@ pub struct ArchetypeCoreCard {
 
 /// 本地原型库。
 pub trait ArchetypeDb: Send + Sync {
-    /// TS `archetypes.match(klass, playedIds, lang)`。
+    /// 按职业、已打出卡牌和语言查询原型。
     fn match_archetype(
         &self,
         klass: Option<&str>,
@@ -337,10 +250,7 @@ struct TurnHistory {
     player_changed_before_turn: bool,
 }
 
-/// 把三个日志解析器的事件聚合成 UI 需要的视图状态（TS `class Tracker`）。
-///
-/// TS 里的 `implements BgHost, CsHost, …` 八个宿主接口在 Rust 侧不存在：
-/// 子模块不再是对象，只是 `impl Tracker` 的分块。
+/// 将日志观测聚合为视图状态；子模块通过 `impl Tracker` 操作同一会话。
 pub struct Tracker {
     action_checkpoint: Option<rewind::ActionCheckpoint>,
     /// 最近一个顶层 PLAY 的块序号（`ActionCheckpoint.block_seq`）。回溯恢复不回退它：
@@ -372,27 +282,27 @@ pub struct Tracker {
     decks: Box<dyn DecksSource>,
     quality: Box<dyn QualityStore>,
     archetypes: Option<Box<dyn ArchetypeDb>>,
-    /// TS `getSettings()`。TS 每次读最新值；Rust 侧由宿主在变更时经 [`Tracker::set_settings`] 推。
+    /// 宿主通过 [`Tracker::set_settings`] 推送设置变更。
     /// 宿主也直接读它（战绩 / 片段开关），所以留 `pub`。
     pub settings: AppSettings,
-    /// 墙钟注入点（P0-B 金标导出）。生产恒为「现在」，金标注入 `meta.json.nowMs`。
+    /// 可注入墙钟；生产接当前时间，金标可固定为输入时间。
     now: Box<dyn Fn() -> i64 + Send + Sync>,
     /// 本地 UTC 偏移（`hs/logTime.dayStartMs` 的本地时区、追赶起始日的目录名换算同源）。
     /// 默认 UTC；hm-app 经 [`Tracker::with_local_offset`] 注入系统时区。
     local_offset: crate::log::time::LocalOffset,
     /// `refreshLogAnchor` 的 `fs.statSync(Power.log).mtimeMs`。默认 0（= stat 失败分支）。
     log_anchor: Box<dyn Fn(&str) -> i64 + Send + Sync>,
-    /// TS `onChange`。
+    /// 视图状态变更通知。
     on_change: Box<dyn FnMut() + Send>,
-    /// TS `onMatch(record, { catchup })`。
+    /// 战绩输出回调，附带是否来自追赶回放。
     on_match: Box<dyn FnMut(MatchRecord, bool) + Send>,
-    /// TS `clearAfterGame` 里的 `this.power.reset()`（解析器实体表清空）。
+    /// 通知宿主清空解析器实体表。
     ///
-    /// 解析器不归 [`Tracker`] 所有（见本模块头「已知语义差异」第 6 条），
-    /// 清空动作因此走回调；默认空操作。宿主接法见 [`Tracker::with_power_reset`]。
+    /// 解析器不归 [`crate::tracker::Tracker`] 所有，
+    /// 清空动作因此走回调；默认空操作。宿主接法见 [`crate::tracker::Tracker::with_power_reset`]。
     on_power_reset: Box<dyn FnMut() + Send>,
 
-    /* ── 编排状态（TS 里同名字段）；留 `pub` 的是宿主 / 测试的读面 ── */
+    /* ── 编排状态；公开字段供宿主与测试读取 ── */
     pub scene: Option<String>,
     /// 我方卡组条目 + `cardId→dbf` 缓存的单写端。
     pub deck: DeckIndex,
@@ -402,10 +312,10 @@ pub struct Tracker {
     pub log_session_key: String,
     /// catchup 行的日期锚（Power.log mtime）。
     log_session_anchor_ts: i64,
-    /// 追赶期跨日推进的日期游标（L7）。**墙钟帧**。
+    /// 追赶期跨日推进的日期游标。**墙钟帧**。
     log_day_cursor: LogDayCursor,
     /// watcher 预扫回放区间得出的「文件尾锚定」首行日期；`None` = 没有预扫。
-    /// 只在游标初始化时读，且只把首行往后挪（与竞技场 P2-13 同口径）。
+    /// 仅初始化游标时读取，只允许将首行日期向后调整。
     catchup_day_hint: Option<crate::log::time::CatchupDayHint>,
     game_start_log_ts: Option<i64>,
     /// 本局由合成 gameStart（崩溃重连）开始。
@@ -463,7 +373,7 @@ impl std::fmt::Debug for Tracker {
 impl Tracker {
     /// 最小构造：空规则表、空战棋、无 Decks.log、无原型库、UTC 时区、墙钟恒 0。
     ///
-    /// 对应 TS 的 `new Tracker(cardsDb, getSettings)`；其余依赖用 `with_*` 换掉。
+    /// 创建追踪器；可通过 `with_*` 注入其余依赖。
     #[must_use]
     pub fn new(cards: Box<dyn CardsDb>) -> Self {
         Self {
@@ -536,7 +446,7 @@ impl Tracker {
 
     /// 注入 `PowerLogParser::reset` 的钩子。
     ///
-    /// 解析器的实体表 / 标签缓存归宿主（hm-app 的 watcher 线程）所有，[`Tracker`]
+    /// 解析器的实体表 / 标签缓存归宿主（hm-app 的 watcher 线程）所有，[`crate::tracker::Tracker`]
     /// 只在「一局收尾」时通知它清空。**必须接**：不接的话跨局的实体 id 复用会把上一局的
     /// 卡面带进新局。
     #[must_use]
@@ -580,14 +490,14 @@ impl Tracker {
         self
     }
 
-    /// 注入 TS `onChange` 回调（默认空操作）。
+    /// 注入状态变更通知，默认空操作。
     #[must_use]
     pub fn with_on_change(mut self, on_change: Box<dyn FnMut() + Send>) -> Self {
         self.on_change = on_change;
         self
     }
 
-    /// 注入 TS `onMatch(record, { catchup })` 回调（默认丢弃）。
+    /// 注入战绩输出回调，默认丢弃记录。
     #[must_use]
     pub fn with_on_match(mut self, on_match: Box<dyn FnMut(MatchRecord, bool) + Send>) -> Self {
         self.on_match = on_match;
@@ -602,7 +512,7 @@ impl Tracker {
         self.cards = cards;
     }
 
-    /// 同步设置（TS `getSettings()` 每次现读；Rust 侧由宿主在变更时推）。
+    /// 接收宿主推送的最新设置。
     pub fn set_settings(&mut self, settings: AppSettings) {
         self.settings = settings;
     }
@@ -628,18 +538,14 @@ impl Tracker {
         (self.now)()
     }
 
-    /// TS `onChange()`。
+    /// 触发状态变更通知。
     pub(crate) fn fire_change(&mut self) {
         (self.on_change)();
     }
 
     /* ═══════════════════ 喂事件 ═══════════════════ */
 
-    /// TS `feedPower(lines, catchup, catchupFinal)` 的**事件版**。
-    ///
-    /// 本方法直接吃 `PowerEvent` 序列，与 TS 里
-    /// `this.power.onEvent = (ev) => this.onPower(ev)` 的入口等价；「行 → 事件」那一层在
-    /// `hm-app` 的 `Engine::feed_power`（解析器与 tracker 分开持有）。
+    /// 处理已经解析的 `PowerEvent` 序列；文本行到事件的转换由宿主引擎完成。
     pub fn feed_power_events(&mut self, events: &[PowerEvent], catchup: bool, catchup_final: bool) {
         if catchup {
             self.refresh_log_anchor();
@@ -670,7 +576,7 @@ impl Tracker {
         self.fire_change();
     }
 
-    /// 冷启动追赶回放中途失败、下一拍要从回放起点**整段重放**之前调（CR-07 的另一半）。
+    /// 冷启动追赶中途失败，在从回放起点整段重放前重置追赶状态。
     ///
     /// 宿主已把解析器清掉；这里把 Tracker 自己的追赶状态一起作废，让重放与首轮逐位同构：
     /// 日期游标（单调水位停在失败点，不清的话重放出的同一局 ts 被钳到失败点 → 与首轮
@@ -703,7 +609,7 @@ impl Tracker {
         let prev = self.scene.take();
         self.scene = scene;
         // 对局结束离开战斗场景：清空上一局的残留状态。
-        // 但对局尚未结束就离场 = 断线 / 重连界面（L11）：先存重连快照再清场。
+        // 但对局尚未结束就离场 = 断线 / 重连界面：先存重连快照再清场。
         if prev.as_deref() == Some("GAMEPLAY") && self.scene.as_deref() != Some("GAMEPLAY") {
             if self.cs.game.in_game {
                 self.capture_reconnect_state();
@@ -715,10 +621,7 @@ impl Tracker {
         self.fire_change();
     }
 
-    /// 喂若干行 Decks.log（TS `feedDecks` + 构造函数里 `decks.onQueued/onEdited = syncDeck`）。
-    ///
-    /// TS 的 `feedDecks` 只是循环 `decks.handleLine(l)`，`syncDeck` 由解析器的回调触发；
-    /// Rust 侧 [`DecksSource::handle_line`] 把「要不要触发」作为返回值交回来。
+    /// 喂入 Decks.log 行；来源接口通过返回值通知是否需要同步卡组。
     pub fn feed_decks<'a>(&mut self, lines: impl IntoIterator<Item = &'a str>) {
         for line in lines {
             if self.decks.handle_line(line) {
@@ -727,7 +630,7 @@ impl Tracker {
         }
     }
 
-    /// 排队 / 在收藏界面保存卡组（TS 构造函数里的 `syncDeck`）。
+    /// 排队或在收藏界面保存卡组后，同步活动卡组。
     pub fn on_decks_event(&mut self) {
         if self.cs.game.in_game {
             return;
@@ -764,7 +667,7 @@ impl Tracker {
         self.reconnect_snapshot = Some(snapshot);
     }
 
-    /// TS `resetSession(logSessionKey)`。
+    /// 重置为指定日志会话。
     pub fn reset_session(&mut self, log_session_key: &str) {
         if self.cs.game.in_game {
             self.capture_reconnect_state();
@@ -791,7 +694,7 @@ impl Tracker {
         self.log_session_anchor_ts = (self.log_anchor)(&self.log_session_key);
     }
 
-    /// 日志会话解除（TS `detachSession`；宽限计时归宿主）。
+    /// 解除日志会话；解绑宽限由宿主计时。
     pub fn detach_session(&mut self) {
         self.reset_session("");
     }
@@ -811,8 +714,8 @@ impl Tracker {
     /// 对局结束后的完整回收。
     ///
     /// 解析器不归本结构所有，`this.power.reset()` 因此走
-    /// [`Tracker::with_power_reset`] 注入的回调（见本模块头第 6 条）。
-    /// 顺序与 TS 一致：先 `resetAfterGame()`，再 `power.reset()`，最后按 reason 丢快照。
+    /// [`crate::tracker::Tracker::with_power_reset`] 注入的回调（见本模块头第 6 条）。
+    /// 先重置追踪状态，再通知解析器清空，最后按原因处理重连快照。
     fn clear_after_game(&mut self, reason: ClearReason) {
         self.synthesized_bind = false;
         self.reset_after_game();
@@ -822,13 +725,13 @@ impl Tracker {
         }
     }
 
-    /// TS `resetBg`。
+    /// 重置战棋会话和战棋派生缓存。
     fn reset_bg(&mut self) {
         self.bg = BgSession::default();
         self.bg_ops.reset();
     }
 
-    /// 结算停留期到点（TS `postGameTimer` 的回调体）。由宿主计时后调用。
+    /// 结算停留期结束后的清场；由宿主计时调用。
     pub fn fire_post_game_clear(&mut self) {
         if !self.cs.game.in_game && self.cs.game.result.is_some() {
             self.clear_after_game(ClearReason::GameEnded);
@@ -934,7 +837,7 @@ impl Tracker {
             | PowerEvent::ActionCheckpoint { .. }
             | PowerEvent::ActionRollback { .. }
             | PowerEvent::Rewind { .. }
-            // 第十二轮：POWER 块结束（圣母按对手 / 我方分边，得等 localPlayer 已知）
+            // POWER 块结束（圣母按对手 / 我方分边，得等 localPlayer 已知）
             // 与 `SUB_SPELL_END`（黑角的烧牌账，`block_source.rs`）都进构筑会话，与其它对局事件一样先过缓冲
             | PowerEvent::PowerBlockEnd { .. }
             | PowerEvent::SubSpellEnd { .. } => {
@@ -948,7 +851,7 @@ impl Tracker {
         }
     }
 
-    /// TS `enqueuePending`：缓冲满 [`MAX_PENDING`] 再进一条就丢最旧的一条。
+    /// 暂存事件；满 [`MAX_PENDING`] 后再进入一条就丢弃最旧项。
     fn enqueue_pending(&mut self, ev: PowerEvent) {
         self.cs.pending.push_back(ev);
         let buffered = self.cs.pending.len();
@@ -964,7 +867,7 @@ impl Tracker {
         self.cs.pending_overflowed = true;
     }
 
-    /// TS `tryGuessLocalPlayer`。
+    /// 根据缓冲事件和已知手牌尝试推断本地玩家。
     fn try_guess_local_player(&mut self) -> bool {
         if self.cs.my_player_id != 0 {
             return false;
@@ -1005,14 +908,14 @@ impl Tracker {
         true
     }
 
-    /// TS `onGameStart`。
+    /// 开始新对局并初始化会话状态。
     fn on_game_start(
         &mut self,
         synthesized: Option<bool>,
         reconnect: Option<bool>,
         log_time: Option<&str>,
     ) {
-        // 客户端内断线重连（L2）：同一局重打 CREATE_GAME + 全量实体快照。
+        // 客户端内断线重连：同一局重打 CREATE_GAME + 全量实体快照。
         if reconnect == Some(true) && self.cs.game.in_game {
             self.cs.play_timeline.mark_history_gap();
             self.cs.history.origin_history.mark_incomplete();
@@ -1158,7 +1061,7 @@ impl Tracker {
         }
     }
 
-    /// TS `onGameMeta`。
+    /// 更新对局元信息。
     fn on_game_meta(
         &mut self,
         build_number: Option<i64>,
@@ -1184,7 +1087,7 @@ impl Tracker {
         }
     }
 
-    /// TS `onPlayerTeam`。
+    /// 更新玩家队伍归属。
     fn on_player_team(&mut self, player_id: i64, team_id: i64) {
         let previous = self.bg.bg_team_by_pid.insert(player_id, team_id);
         // TEAM_ID 可能晚于首攻冻结盘；补齐关系后立即重建四盘输入。
@@ -1196,7 +1099,7 @@ impl Tracker {
         }
     }
 
-    /// TS `onLocalPlayer`。
+    /// 确认本地玩家并处理此前暂存的事件。
     fn on_local_player(&mut self, player_id: i64, name: Option<String>) {
         if self.cs.my_player_id != 0 && self.cs.local_heuristic {
             // 解析器随后给出的权威结论
@@ -1225,7 +1128,7 @@ impl Tracker {
         }
     }
 
-    /// TS `onTurn`。
+    /// 处理回合切换。
     fn on_turn(&mut self, turn: i64, current_player_id: i64) {
         if self.cs.my_player_id == 0 {
             // 回合推进是弱启发的自然检查点
@@ -1358,7 +1261,7 @@ impl Tracker {
         }
     }
 
-    /// TS `onGameOver`。
+    /// 收尾对局并生成战绩。
     fn on_game_over(
         &mut self,
         result: &str,
@@ -1420,7 +1323,7 @@ impl Tracker {
             };
             let mut record = self.build_match_record(result, turns, end_ts, duration_sec);
             // 上一场战斗的盘面要在落库这一刻取：`bgVM()` 是 `&mut self`（BgOps 带缓存），
-            // 而 `build_match_record` 是 `&self`，所以这一段留在调用点（TS 在同一函数里）
+            // build_match_record 只借用 self，需修改状态的收尾保留在此调用点。
             if self.bg.bg_mode {
                 record.bg_last_combat = self
                     .bg_vm()
@@ -1531,7 +1434,7 @@ impl Tracker {
         }
     }
 
-    /// TS `classOfPlayer`。
+    /// 查询指定玩家的职业。
     ///
     /// 卡库查不到英雄卡（补丁日 / 商城新皮肤，HearthstoneJSON 与随包快照都还没收录）时退回英雄
     /// 实体自己的 `CLASS` 标签：否则这一局的职业永久记成空，分职业统计进「未知」、
@@ -1575,13 +1478,13 @@ impl Tracker {
         }
     }
 
-    /// 本地玩家名（TS `get localPlayerName`）。
+    /// 本地玩家名。
     #[must_use]
     pub fn local_player_name(&self) -> Option<&str> {
         self.cs.name.mine.as_deref()
     }
 
-    /// TS `setArenaDiscoverIds`。
+    /// 更新竞技场发现候选 id。
     pub fn set_arena_discover_ids(&mut self, ids: Option<&[String]>) {
         let Some(ids) = ids else {
             self.arena_discover_ids = None;
@@ -1606,7 +1509,7 @@ impl Tracker {
         self.arena_discover_ids.as_ref().map_or(0, IndexSet::len)
     }
 
-    /// TS `arenaDiscoverHas`。
+    /// 是否为当前竞技场发现候选。
     fn arena_discover_has(&self, card_id: &str) -> bool {
         let Some(ids) = &self.arena_discover_ids else {
             return false;
@@ -1618,7 +1521,7 @@ impl Tracker {
 
     /// 借一次 [`BgCtx`] 给战棋实现。
     ///
-    /// `bg_ops` 与 `bg` / `cs` / `cards` 是 [`Tracker`] 的不同字段，但闭包同时要
+    /// `bg_ops` 与 `bg` / `cs` / `cards` 是 [`crate::tracker::Tracker`] 的不同字段，但闭包同时要
     /// `&mut self.bg_ops` 与 `&mut self.bg`，借用检查器在方法调用里看不出不相交，
     /// 故先把 `bg_ops` 临时取出（`Box` 换成 `NoBg` 占位）再放回。
     pub(crate) fn with_bg_ctx<R>(
@@ -1750,7 +1653,7 @@ impl Tracker {
         vm
     }
 
-    /// TS `discoverVM`。
+    /// 组装发现视图。
     #[must_use]
     pub fn discover_vm(&self) -> Option<DiscoverVM> {
         if let Some(assembly) = self.live_assemble_vm() {
@@ -1799,7 +1702,7 @@ impl Tracker {
         })
     }
 
-    /// TS `effectsVM`。
+    /// 组装持续效果视图。
     #[must_use]
     pub fn effects_vm(&self) -> Option<EffectsVM> {
         use crate::rules::deck_affect::{PlayerEffectMode, PlayerEffectTarget};
@@ -2047,7 +1950,7 @@ impl Tracker {
         )
     }
 
-    /// TS `boardVM`。
+    /// 组装场面视图。
     #[must_use]
     pub fn board_vm(&self) -> Option<BoardVM> {
         views::board_vm_from(
@@ -2071,7 +1974,7 @@ impl Tracker {
         )
     }
 
-    /// TS `bgVM`（未注入 [`bg_api::BgOps`] 时恒为 `None`，见 [`bg_api::NoBg`]）。
+    /// 战棋视图；未注入 [`crate::tracker::bg_api::BgOps`] 时为 `None`，见 [`bg_api::NoBg`]。
     pub fn bg_vm(&mut self) -> Option<BgVM> {
         self.with_bg_ctx(|ops, ctx| ops.bg_vm(ctx))
     }
@@ -2091,7 +1994,7 @@ impl Tracker {
         }
     }
 
-    /// TS `bgPoolVM`（未注入 [`bg_api::BgOps`] 时恒为 `None`）。
+    /// 战棋池视图；未注入 [`crate::tracker::bg_api::BgOps`] 时为 `None`。
     pub fn bg_pool_vm(&mut self) -> Option<BgPoolVM> {
         self.with_bg_ctx(|ops, ctx| ops.bg_pool_vm(ctx))
     }
@@ -2103,7 +2006,7 @@ impl Tracker {
     }
 }
 
-/// `clearAfterGame` 的两个原因（TS `'session' | 'gameEnded'`）。
+/// 对局清场原因：日志会话变化或对局结束。
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 enum ClearReason {
     /// 只换会话，重连快照保留待消费。
@@ -2112,7 +2015,7 @@ enum ClearReason {
     GameEnded,
 }
 
-/// `rollTurnCounters` 的一侧（TS `'me' | 'opp'`）。
+/// 回合计数归档的一侧：我方或对手。
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum Side {
     Me,
@@ -2129,7 +2032,7 @@ fn stable_session_key(log_session_key: &str) -> Option<String> {
     Some(base.to_lowercase())
 }
 
-/// JS `Math.round`：`.5` 远离零取整（Rust 的 `f64::round` 同语义）。
+/// 将秒数按最近整数取整；恰为半数时远离零，使用 Rust 的 f64::round。
 fn round_half_away_from_zero(v: f64) -> i64 {
     v.round() as i64
 }

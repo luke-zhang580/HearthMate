@@ -11,7 +11,7 @@ use crate::types::{
 use super::model::{deck_known_vms, known_at_deck_edge, replay_deck_history, sideboard_remaining};
 use super::{DeckCandidate, Tracker};
 
-/// 卡组码解码结果（TS `deckstring.decodeDeckstring` 的返回）与其中的备牌区条目，
+/// 卡组码解码结果及备牌区条目，
 /// 直接用编解码层的类型，tracker 侧不另抄一份。
 pub use crate::deckstring::{DeckDefinition as DecodedDeck, SideboardCard};
 
@@ -44,14 +44,14 @@ impl Tracker {
         Ok(())
     }
 
-    /// TS `clearManualDeck`。
+    /// 清除手动卡组选择，重算活动卡组并通知变更。
     pub fn clear_manual_deck(&mut self) {
         self.manual_code = None;
         self.apply_active_deck();
         self.fire_change();
     }
 
-    /// TS `applyActiveDeck`。
+    /// 结合手动选择与自动候选，更新当前活动卡组。
     pub(crate) fn apply_active_deck(&mut self) {
         let auto = self.auto_candidate();
         let mut code: Option<String> = None;
@@ -194,7 +194,7 @@ impl Tracker {
         self.sideboard_joined.clear();
     }
 
-    /// TS `recomputeRemainingFromHistory`。
+    /// 根据已记录的牌库历史重新计算剩余张数。
     fn recompute_remaining_from_history(&mut self) {
         // 「抽牌时无卡组可比对」被误标 foreign、现在能命中新卡组条目的，重新归属为卡组牌
         let mut hand_from_deck: Vec<String> = Vec::new();
@@ -234,7 +234,7 @@ impl Tracker {
         }
     }
 
-    /// TS `deckVM`。
+    /// 组装当前卡组视图。
     #[must_use]
     pub fn deck_vm(&self) -> Option<DeckVM> {
         let has_live_hand = self.cs.game.in_game
@@ -249,7 +249,7 @@ impl Tracker {
                 let card = self.cards.get_by_dbf(e.dbf_id);
                 let card_id = card.map(|c| c.id.clone()).unwrap_or_default();
                 CardVM {
-                    // 手牌条件已满足的标记（第十二轮 L3b）：只看我方，不满足 / 拿不准缺省
+                    // 手牌条件已满足的标记：只看我方，不满足 / 拿不准缺省
                     condition_met: self.condition_met_reason(&card_id),
                     card_id,
                     dbf_id: e.dbf_id,
@@ -428,7 +428,7 @@ impl Tracker {
             created_cards,
             unknown_count: self.unknown_in_deck_count(),
             sideboards,
-            // 我方牌库顶 / 底已知牌（L4）
+            // 我方牌库顶 / 底已知牌
             top_known: known_at_deck_edge(&deck_known, DeckPositionNamed::Top),
             bottom_known: known_at_deck_edge(&deck_known, DeckPositionNamed::Bottom),
             mulligan_hand,

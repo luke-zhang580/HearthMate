@@ -1,9 +1,7 @@
-//! `CountersVM` + 协同判定与记忆化。
+//! 计数器视图与协同判定。
 //!
-//! 规则表相关的部分经 [`super::rules_api::RulesProvider`]；吃卡库闭包的计数
-//! （`countPlayedWithMechanic` / `countPlayedSpellSchool` / `countPlayedWithType` /
-//! `countPlayedOtherClass` / `countHandWithRace` / `uniqueMinionRaces`）逻辑里没有规则表，
-//! 直接实现在这里。
+//! 规则表查询经 [`super::rules_api::RulesProvider`]；已打出卡牌的机制、学派、类型、职业，
+//! 以及手牌种族等计数直接结合会话记录与卡库计算。
 
 use indexmap::IndexMap;
 
@@ -74,7 +72,7 @@ fn cast_count(
         .max(0)
 }
 
-/// 非空才给（B2-21 的新计数器缺省即空，见 `CountersVM` 注释）。
+/// 非空才给；可省略计数器的缺省形态见 `CountersVM`。
 fn non_empty(set: &indexmap::IndexSet<String>) -> Option<Vec<String>> {
     if set.is_empty() {
         return None;
@@ -89,7 +87,7 @@ fn non_zero(n: i64) -> Option<i64> {
     (n != 0).then_some(n)
 }
 
-/// 本局弃掉的牌数（第十二轮 L2b，Firestone `cardsDiscarded`）：墓地里 `collect_grave` 记成「弃牌」的条目
+/// 本局弃掉的牌数（Firestone `cardsDiscarded`）：墓地里 `collect_grave` 记成「弃牌」的条目
 /// （从手牌进墓地且不是打出）按实体数累加，不去重。
 fn count_discarded(grave: &IndexMap<String, super::model::GraveEntry>) -> i64 {
     grave
@@ -98,7 +96,7 @@ fn count_discarded(grave: &IndexMap<String, super::model::GraveEntry>) -> i64 {
         .fold(0_i64, |sum, g| sum.saturating_add(g.count))
 }
 
-/// 某学派本局成功施放的次数（第十二轮 L2b，贪婪的邪能钓鱼者读 `FEL`）：学派计数表由 `settle_spell_casts`
+/// 某学派本局成功施放的次数（贪婪的邪能钓鱼者读 `FEL`）：学派计数表由 `settle_spell_casts`
 /// 按已封口、未反制的施放累加，这里只取一项；键按 HSJSON 的大写写，比较不分大小写以防卡库写法不一。
 fn school_casts(schools: &IndexMap<String, i64>, school: &str) -> i64 {
     schools
@@ -107,7 +105,7 @@ fn school_casts(schools: &IndexMap<String, i64>, school: &str) -> i64 {
         .fold(0_i64, |sum, (_, n)| sum.saturating_add(*n))
 }
 
-/// TS `cthunPiecesCount`。
+/// 四枚克苏恩碎片中已持有的种数，各项大于 0 计一种。
 #[must_use]
 pub fn cthun_pieces_count(eye: i64, body: i64, maw: i64, heart: i64) -> i64 {
     i64::from(eye > 0) + i64::from(body > 0) + i64::from(maw > 0) + i64::from(heart > 0)
@@ -131,13 +129,13 @@ pub fn cthun_ability_bit(tag: &str) -> Option<i64> {
     })
 }
 
-/// TS `elementalStreakDisplay`。
+/// 元素连续回合显示值：已完成的非负回合数，加上本回合是否出过元素。
 #[must_use]
 pub fn elemental_streak_display(completed: i64, this_turn: i64) -> i64 {
     completed.max(0) + i64::from(this_turn > 0)
 }
 
-/// TS `ceaselessEvents`。
+/// 双方出牌、抽牌与阵亡次数之和。
 #[must_use]
 pub fn ceaseless_events(
     my_played: i64,
@@ -150,13 +148,13 @@ pub fn ceaseless_events(
     my_played + opp_played + my_drawn + opp_drawn + my_died + opp_died
 }
 
-/// TS `sumCounts`。
+/// 累加计数表中的值。
 #[must_use]
 pub fn sum_counts(map: &IndexMap<String, i64>) -> i64 {
     map.values().sum()
 }
 
-/// TS `countPlayedWithMechanic`（调用点一律传 `Map<string, number>`）。
+/// 按机制筛选已打出的牌，再累加其次数；机制名比较不分大小写。
 fn count_played_with_mechanic(
     played: &IndexMap<String, i64>,
     mechanic: &str,
@@ -199,7 +197,7 @@ fn count_played_combo(played: &IndexMap<String, i64>, cards: &dyn CardsDb) -> Op
     Some(n)
 }
 
-/// TS `countPlayedSpellSchool`。
+/// 按法术类型与学派筛选已打出的牌，再累加次数。
 fn count_played_spell_school(
     played: &IndexMap<String, i64>,
     school: &str,
@@ -221,7 +219,7 @@ fn count_played_spell_school(
         .sum()
 }
 
-/// TS `countPlayedWithType`。
+/// 按类型累加出牌次数；日志观测类型优先于卡库类型。
 fn count_played_with_type(
     played: &IndexMap<String, i64>,
     card_type: &str,
@@ -242,7 +240,7 @@ fn count_played_with_type(
         .sum()
 }
 
-/// TS `countPlayedOtherClass`。
+/// 累加异职业出牌次数；排除中立和包含本职业的多职业牌，职业未知时为 0。
 fn count_played_other_class(
     played: &IndexMap<String, i64>,
     klass: Option<&str>,
@@ -272,7 +270,7 @@ fn count_played_other_class(
         .sum()
 }
 
-/// TS `countHandWithRace`。
+/// 手牌中属于指定种族的实体张数；空 id 或卡库未知者不计。
 fn count_hand_with_race(hand: &IndexMap<i64, String>, race: &str, cards: &dyn CardsDb) -> i64 {
     hand.values()
         .filter(|id| !id.is_empty())
@@ -643,7 +641,7 @@ fn counter_related_tables(id: SpecialCounterId) -> &'static [T] {
 }
 
 impl Tracker {
-    /// TS `CountersOps.countersVM`。
+    /// 组装计数器与协同标志视图。
     #[must_use]
     pub fn counters_vm(&self) -> Option<CountersVM> {
         let opp_pid = self.resolve_opp_pid(None);
@@ -652,8 +650,7 @@ impl Tracker {
             return None;
         }
         let (my_ceaseless, opp_ceaseless) = self.apply_synergies(&mut vm);
-        // 同上：TS 写的是 `myCeaselessSynergy || oppCeaselessSynergy`，两边都是布尔，
-        // 结果恒为布尔（可能是 `false`），不会缺省。
+        // 不休协同由任一侧标志触发；两侧均为布尔值。
         vm.ceaseless_synergy = Some(my_ceaseless || opp_ceaseless);
         Some(vm)
     }
@@ -815,7 +812,7 @@ impl Tracker {
                 |m| count_played_with_mechanic(m, "SECRET", cards),
             ),
             // 奥秘触发次数：重连 / 中途接入的缺口期间触发的奥秘没有记录，整局次数无从得知，两侧都不出
-            // （复审 B2-3 → H-111，口径同 H-39 的对角色施法计数与 `pools.rs` 的 `SecretsTriggered` 池）；
+            // （与对角色施法计数、`pools.rs` 的 `SecretsTriggered` 池一致）；
             // 无缺口时没触发就是 0。战棋不记奥秘触发，照旧缺省（战棋金标不随这项变动）
             my_secrets_triggered: (!self.bg.bg_mode && !cs.play_timeline.has_gap())
                 .then(|| cs.history.secret_triggers.get(&me).map_or(0, sum_counts)),
@@ -1047,8 +1044,8 @@ impl Tracker {
             my_asteroid: non_zero(my_of(&cs.asteroid_damage)),
             opp_asteroid: non_zero(opp_of(&cs.asteroid_damage)),
             // R12：按打出方记的本回合连击牌数；敌方英雄受击次数按英雄的控制者记，所以两侧对调着取。
-            // `None` 只表示不知道（徽章整格不出，H-111 的做法）：重连 / 中途接入所在的回合有一段没看到
-            //（`unobserved_turn`，口径同 H-30 的非公平游戏），或这一侧本回合打出过是不是连击说不准的牌；
+            // `None` 表示不知道，徽章整格不出：重连或中途接入所在回合有一段未观测，
+            //（`unobserved_turn`，与非公平游戏的完整观测门一致），或本侧打出过连击身份不明的牌；
             // 看全了没打出 / 没受击写 0。战棋不记这两项，照旧缺省（战棋金标不随这项变动）
             my_combo_this_turn: combo_window_known(me).then(|| my_of(&cs.combo_this_turn)),
             opp_combo_this_turn: combo_window_known(opp_pid).then(|| opp_of(&cs.combo_this_turn)),
@@ -1062,7 +1059,7 @@ impl Tracker {
             opp_fel_spells: non_zero(school_casts(&cs.history.spell_schools.opp, "FEL")),
             my_renferal: non_zero(r.count_played_against(&cs.played.mine, T::RenferalIds)),
             opp_renferal: non_zero(r.count_played_against(&cs.played.opp, T::RenferalIds)),
-            // 召唤动物伙伴的牌多召唤的个数（第十二轮第 12 族 / Q17 5b）：游戏给的玩家标签 `EXTRA_ANIMAL_COMPANION`
+            // 召唤动物伙伴的牌多召唤的个数（Q17）：游戏给的玩家标签 `EXTRA_ANIMAL_COMPANION`
             //（4629，HDT `ExtraAnimalCompanionCounter` 同源；全量快照会重发，不受断线缺口影响）
             my_animal_companion: non_zero(my_of(&cs.extra_animal_companion)),
             opp_animal_companion: non_zero(opp_of(&cs.extra_animal_companion)),
@@ -1074,7 +1071,7 @@ impl Tracker {
         }
     }
 
-    /// 本局弃掉的牌数（第十二轮 L2b，Firestone `cardsDiscarded`）：本侧墓地里的弃牌条目之和。战棋里手牌进墓地是酒馆流程
+    /// 本局弃掉的牌数（Firestone `cardsDiscarded`）：本侧墓地里的弃牌条目之和。战棋里手牌进墓地是酒馆流程
     /// （法术用掉、刷新收回），不是弃牌，按 0 不出（也让战棋金标不随这项变动）。
     fn discarded(&self, mine: bool) -> i64 {
         if self.bg.bg_mode {
@@ -1383,7 +1380,7 @@ impl Tracker {
         }
     }
 
-    /// TS `starshipPieces`。
+    /// 收集当前星舰组件。
     fn starship_pieces(&self, is_side: &dyn Fn(i64) -> bool) -> i64 {
         self.cs
             .minions_in_play
@@ -1493,10 +1490,8 @@ impl Tracker {
 
     /// 把两侧协同标志写进 VM，返回 `(我方 ceaseless, 对手 ceaseless)`。
     ///
-    /// TS 里 `mySynergyMemo` / `oppSynergyMemo` 按「卡组版本签名 + 首卡对象引用」
-    /// 记忆化。Rust 侧 `counters_vm` 取 `&self`，且协同布尔的计算是
-    /// O(卡组大小 × 表数) 的**查表**而非扫描（[`super::rules_api::RulesProvider`]
-    /// 内部自带索引），不再需要这层缓存；语义完全一致。
+    /// 本次直接按我方卡组与对手已知卡查询协同；规则接口内部提供索引，
+    /// 不另缓存跨帧的协同结果。
     fn apply_synergies(&self, vm: &mut CountersVM) -> (bool, bool) {
         let r = &*self.rules;
         let my_cards = self.my_deck_cards();
@@ -1515,12 +1510,7 @@ impl Tracker {
         // 五枚通用对局量的对手侧只认对手亮出过的牌（见 `opp_revealed_cards`）
         let opp_revealed = self.opp_revealed_cards();
         let opp_revealed_ids = unused(&opp_revealed, crate::types::MatchSide::Opp);
-        // TS 的 `mySynergies()` / `oppSynergies()` 给每个协同位都赋一个**布尔**
-        // （`touches` / `mech` / `race` / `school` 的返回类型就是 `boolean`），
-        // `JSON.stringify` 因此把 `false` 也写进 `vm.json`。`CountersVM` 上这些字段
-        // 带 `?` 只是为了让 `Pick` 拼得出类型，运行期从不是 `undefined`——
-        // 所以这里一律 `Some(...)`，不能写成 `.then_some(true)`（那会让 81 个
-        // `false` 变成缺省，和金标逐个对不上）。
+        // 这些协同字段显式保留 false，以维持线上形状；不能用 then_some(true) 将它们省略。
         let touches = |ids: &[String], table: T| -> Option<bool> {
             let refs: Vec<&str> = ids.iter().map(String::as_str).collect();
             Some(r.ids_touch_counter(&refs, table))
@@ -1598,7 +1588,7 @@ impl Tracker {
         vm.my_discovers_synergy = touches(&my_ids, T::DiscoverCounterCards);
         vm.my_dragons_in_hand_synergy = touches(&my_ids, T::DragonsInHandCounterCards);
         let my_ceaseless = touches(&my_ids, T::CeaselessCounterCards) == Some(true);
-        // B2-21 的新协同位只在为真时写出（见 `CountersVM` 注释）
+        // 以下可省略的协同位仅在为真时写出，见 CountersVM 字段契约。
         let only_true = |b: Option<bool>| b.filter(|v| *v);
         vm.my_herald_synergy = only_true(touches(&my_ids, T::HeraldCounterCards));
         vm.my_kindred_synergy = only_true(touches(&my_ids, T::KindredCounterCards));
@@ -1744,7 +1734,7 @@ impl Tracker {
         vm.opp_fel_spells_synergy = only_true(touches(&opp_ids, T::FelSpellsCounterCards));
         vm.my_renferal_synergy = only_true(touches(&my_ids, T::RenferalIds));
         vm.opp_renferal_synergy = only_true(touches(&opp_ids, T::RenferalIds));
-        // 动物伙伴（第十二轮第 12 族 / Q17 5b）：我方按牌表拉起；对手侧只在对手亮出（打出）过塔雅时拉起，
+        // 动物伙伴（Q17）：我方按牌表拉起；对手侧只在对手亮出（打出）过塔雅时拉起，
         // 不按对手的已知牌表——对手有没有召唤动物伙伴的牌与计数无关，0 次时没有可说的
         vm.my_animal_companion_synergy =
             only_true(touches(&my_ids, T::AnimalCompanionCounterCards));
@@ -1762,8 +1752,7 @@ impl Tracker {
 
 /// 局外且全部计数为空。
 ///
-/// TS 遍历的是 `counterValues()` 的返回对象（**不含**协同布尔）：`counter_values` 产出的
-/// `CountersVM` 里协同位全是 `None`（TS 的 `undefined`，`allZero` 跳过），有值才算不空。
+/// 只检查计数值，不把协同标志算成非零计数；`counter_values` 产出的协同位为 `None`。
 /// 穷尽解构：`CountersVM` 新增字段不在这里归类就编不过。
 fn counters_all_zero(vm: &CountersVM) -> bool {
     macro_rules! all_zero {

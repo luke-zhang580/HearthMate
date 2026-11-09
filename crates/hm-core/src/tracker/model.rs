@@ -615,7 +615,7 @@ fn lookup_dbf_in(
     None
 }
 
-/// 把牌库已知牌表转成 VM（L3/L4）。
+/// 把牌库已知牌表转成 VM。
 #[must_use]
 pub fn deck_known_vms(
     known: &IndexMap<i64, DeckKnownEntry>,
@@ -671,7 +671,7 @@ fn deck_known_order(position: Option<DeckPosition>) -> i64 {
     }
 }
 
-/// 牌库顶 / 底的已知牌（L4）。
+/// 牌库顶 / 底的已知牌。
 #[must_use]
 pub fn known_at_deck_edge(
     cards: &[DeckKnownCardVM],
