@@ -1,12 +1,12 @@
-//! 预设画廊 `#skin-presets`（TS `renderPresetGallery` / `cardShell` / `paintThumb` / `presetPatch` / `applyPreset`，用户预设的
+//! 预设画廊 `#skin-presets`（用户预设的
 //! 选 / 改名 / 删，首屏 C / E / 联动三张推荐，「恢复上一个」是推荐标题行右侧的文字按钮）。
 //!
 //! - 卡片只由 [`card`] 一个函数出，列表行先 `.into_any()`；点击挂在画廊容器上，按「恢复上一个」按钮的
 //!   `.skin-restore` / 卡片的 `data-preset` / 用户槽按钮的类分派。
-//! - 重建时机照 TS 签名 `lang|custom|userSig|loaded|prevSettingsSnapshot`：语言随取词订阅、用户预设表随底账订阅，帧里只看
-//!   「选中的用户槽」与快照槽位两项；其余设置（当前用户槽）在重建时不订阅地读，与 TS 同口径。
+//! - 重建时机：语言随取词订阅、用户预设表随底账订阅，帧里只看
+//!   「选中的用户槽」与快照槽位两项；其余设置（当前用户槽）在重建时不订阅地读。
 //! - 选中态是每张卡上的细粒度闭包，「恢复上一个」可用态挂在标题行的按钮上（节点不换，键盘焦点不丢）。
-//! - 缩略图纯 CSS 变量（§7.1-1）：8 个自定义属性经 CSSOM 写（`style=("--x", v)`；CSP `style-src 'self'` 不放行内联
+//! - 缩略图纯 CSS 变量：8 个自定义属性经 CSSOM 写（`style=("--x", v)`；CSP `style-src 'self'` 不放行内联
 //!   `style` 属性），几何在 main.css 的 `.skin-thumb-*`。
 
 use std::cell::RefCell;
@@ -45,8 +45,8 @@ fn custom_id(preset: &str) -> &str {
     preset.strip_prefix("custom:").unwrap_or("")
 }
 
-/// 皮肤快照里的键算不算现行设置键（TS `hasSnapshot` 的 `key in s`）：皮肤类快照只由 `snapshotOf(s, SKIN_KEYS, 'skin')`
-/// 写过 12 个 `skin*` 键，按这张表判即可，不必为此把整份设置序列化一遍。
+/// 皮肤快照里的键算不算现行设置键：皮肤类快照只写过 `SKIN_KEYS` 这
+/// 12 个 `skin*` 键，按这张表判即可，不必为此把整份设置序列化一遍。
 fn is_skin_key(key: &str) -> bool {
     SKIN_KEYS.contains(&key)
 }
@@ -116,7 +116,7 @@ pub(super) fn gallery(env: SettingsCtx) -> impl IntoView {
 type Slot = Option<(String, String)>;
 
 /// 画廊的槽位 / 选中项 / 「恢复上一个」可用态。前两个经 [`settled_memo`] 只随落盘设置重算（`frame` 按值去重，热帧里设置
-/// 没变就不通知；LOG-r12 §6.2 P4：此前每个热帧都克隆一遍 ≤16 KB 的快照槽位、再整段解析一次 JSON 判「恢复上一个」可用）；
+/// 没变就不通知，免得每个热帧都克隆一遍快照槽位、再整段解析一次 JSON 判「恢复上一个」可用）；
 /// 可用态只从槽位派生，槽位变了才解析。
 fn settled_marks(
     frame: Memo<SettingsMap>,
@@ -155,7 +155,7 @@ fn settled_marks(
     (slot, selected, restore_on)
 }
 
-/// 画廊的全部卡片：C / E / 联动三张推荐（`legacy = false`）；或其余内置预设 → 用户预设（TS `renderPresetGallery` 重建段）。
+/// 画廊的全部卡片：C / E / 联动三张推荐（`legacy = false`）；或其余内置预设 → 用户预设。
 fn build_cards(d: &I18n, users: &[UserSkinPreset], marks: Marks, legacy: bool) -> Vec<AnyView> {
     let builtins = sto(|s| s.builtins.get());
     let mut out = Vec::with_capacity(builtins.len() + users.len());
@@ -196,7 +196,7 @@ fn build_cards(d: &I18n, users: &[UserSkinPreset], marks: Marks, legacy: bool) -
     out
 }
 
-/// `charcoal-gold` → `skin.preset.charcoalGold.*`（TS `presetLabel`：名字缺译写 id，说明缺译写空串）。
+/// `charcoal-gold` → `skin.preset.charcoalGold.*`（名字缺译写 id，说明缺译写空串）。
 fn preset_label(d: &I18n, id: &str) -> (String, String) {
     let mut camel = String::with_capacity(id.len());
     let mut upper = false;
@@ -357,7 +357,7 @@ fn on_click(env: SettingsCtx, ev: &web_sys::MouseEvent) {
     }
 }
 
-/// 预设 → 简单层键（TS `presetPatch`：画廊点一下就要真的换色，连同基底 / 强调色 / 底图一起写；高级层不动）。
+/// 预设 → 简单层键（画廊点一下就要真的换色，连同基底 / 强调色 / 底图一起写；高级层不动）。
 fn preset_patch(id: &str) -> Option<Map<String, Value>> {
     sto(|s| {
         s.builtins
@@ -365,9 +365,8 @@ fn preset_patch(id: &str) -> Option<Map<String, Value>> {
     })
 }
 
-/// 应用内置预设：先把当前皮肤存进「上一个」槽（§7.4 回滚入口），写回与预览同时发出。写回失败扳回
-/// 宿主那一套，签名与原因行按落盘值复位（[`super::revert_failed_write`]，同 TS 失败后 `renderSettings` 的
-/// `applyLiveSkin(落盘值)`）。
+/// 应用内置预设：先把当前皮肤存进「上一个」槽（回滚入口），写回与预览同时发出。写回失败扳回
+/// 宿主那一套，签名与原因行按落盘值复位（[`super::revert_failed_write`]）。
 fn apply_preset(env: SettingsCtx, id: &str) {
     let Some(preset) = preset_patch(id) else {
         return;
@@ -455,7 +454,7 @@ async fn remove_user_skin(tr: Tr, preset: UserSkinPreset) {
     toast(ToastKind::Ok, d.text_or("toast.cleared", "Cleared"));
 }
 
-/// 推荐标题行的「恢复上一个」按钮（TS `restorePrev('skin')`）：补丁由宿主 `restore-prev-settings {kind: skin}` 在设置串行闸下按
+/// 推荐标题行的「恢复上一个」按钮：补丁由宿主 `restore-prev-settings {kind: skin}` 在设置串行闸下按
 /// 落盘槽位拼、净化后写（只清皮肤这一类快照）；写回事务、保存点与失败提示同系统组「恢复上次设置」
 /// （`actions::restore_snapshot`：高级层被宿主皮肤闸摘掉时列原因、提示保存失败）。本页用同一份纯函数（`restore_patch`）
 /// 拼预览，写成才当场换肤并提示「已保存」；没有可恢复的键什么都不做。
@@ -506,7 +505,7 @@ fn reveal_selected() {
     }
 }
 
-/// 把横向滚动容器里的一项滚进可视区（TS `revealInScroller`：只动容器自己的 `scrollLeft`，不牵动页面竖向滚动）。
+/// 把横向滚动容器里的一项滚进可视区（只动容器自己的 `scrollLeft`，不牵动页面竖向滚动）。
 /// 容器没有布局时返回 `false`。
 fn reveal_in_scroller(host: &web_sys::Element, item: &web_sys::Element) -> bool {
     let frame = host.get_bounding_client_rect();
@@ -530,7 +529,7 @@ mod tests {
 
     use super::*;
 
-    /// LOG-r12 §6.2 P4（A10：源码锁改行为）：槽位 / 选中项只随落盘设置重算，热帧（整帧换了、落盘设置没变）不重算，重算时
+    /// 槽位 / 选中项只随落盘设置重算，热帧（整帧换了、落盘设置没变）不重算，重算时
     /// 读最新一帧；「恢复上一个」可用态跟着槽位走（槽位里有皮肤快照才可用）。
     #[test]
     fn gallery_marks_follow_only_settled_settings() {

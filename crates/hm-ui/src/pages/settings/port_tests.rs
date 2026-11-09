@@ -1,14 +1,14 @@
-//! 批 3 末删 TS 前的单测平移：设置页 TS 用例里属于逻辑、本页原生单测还没逐条覆盖的断言。
-//! 只调本页已有的 `pub(super)` 纯函数（不改生产代码）；逐条映射见 `impl/r13/reports/w3-test-port.md`。
+//! 设置页逻辑的补充单测：本页其余原生单测没逐条覆盖的断言。
+//! 只调本页已有的 `pub(super)` 纯函数（不改生产代码）。
 
 use serde_json::{json, Map, Value};
 
 use super::actions::{has_mode_snapshot, parse_int_prefix};
 use super::rows::{fill_pct, range_label};
 
-/// rendererSettingsRows「IR-E2-01：滑杆已填段按 (value-min)/(max-min) 写 --fill，min/中值/max 三点都不是缺省 50%」
-/// （`overlayOpacity` 的 0.4–1；中值 0.7 的浮点商是 49.999…，取整后仍须是 50%）+「端到端：renderSettings 把 state 铺进
-/// 生成的控件」的百分比回显槽（0.6 → 60%）。
+/// 滑杆已填段按 (value-min)/(max-min) 写 --fill，min / 中值 / max 三点都不是缺省 50%
+/// （`overlayOpacity` 的 0.4–1；中值 0.7 的浮点商是 49.999…，取整后仍须是 50%）；range 的百分比回显槽跟着值走
+/// （0.6 → 60%）。
 #[test]
 fn range_fill_and_echo_follow_the_ts_points() {
     assert_eq!(fill_pct(0.4, 0.4, 1.0), "0%", "min 值应写 0%");
@@ -21,8 +21,8 @@ fn range_fill_and_echo_follow_the_ts_points() {
     );
 }
 
-/// rendererSettingsRows「bindDataSettings：…数字框写的是数，不是字符串；清空 → 回落到 data-setting-default，而不是写
-/// NaN」：数字框按 `parseInt` 取数；取不到为 `None`，由 `actions::on_change` 回落到行的出厂值（`default_value`）。
+/// 数字框写的是数，不是字符串；清空不写 NaN：按整数前缀取数（`parse_int_prefix`），取不到为 `None`，
+/// 由 `actions::on_change` 回落到行的出厂值（`default_value`）。
 #[test]
 fn number_box_parses_like_parse_int() {
     assert_eq!(parse_int_prefix("4455"), Some(4455), "数字框写的是数");

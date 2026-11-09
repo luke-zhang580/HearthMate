@@ -1,21 +1,18 @@
-//! M-08 设置页：`#tab-settings` 整页骨架。
-//!
-//! 对照 TS：`src/renderer/index.html` 的 `#tab-settings`（3355 起）、`appSettings.ts`（页头 / 导航 / 折叠组 / 普通模式平铺 /
-//! 搜索过滤 / 「本版本新增」/ 依赖灰显 / 写回事务 / 动作行）、`settingsRows.ts`（行生成器）、`shared/settingsMeta.ts`。
+//! 设置页：`#tab-settings` 整页骨架。
 //!
 //! - **行全部由宿主元数据驱动**：打开设置页时取一次 `get-settings-ui-schema`（`hm_contract::settings_ui::SettingsUiSchema`，
-//!   整窗口缓存），76 行由一个通用行组件 [`rows::row_view`] 按 `SettingControl.kind` 渲染（体积规约 W-1）；依赖灰显调
+//!   整窗口缓存），各行由同一个通用行组件 [`rows::row_view`] 按 `SettingControl.kind` 渲染；依赖灰显调
 //!   `hm_contract::settings_ui::deps_on`，档位 / 专家设置偏离调同模块的纯函数，前端不复刻规则。
 //! - **普通 / 专家两种形态**：专家模式 7 个折叠组 + 左侧导航；普通模式导航与折叠组整体退场
 //!   （`hidden` + `.hidden`），`mode != expertOnly` 的行按 `normalOrder` 平铺进 `#settings-normal`（`normalWhen` 条件行、
-//!   `normalLabelKey` 换标签）。TS 是把行节点搬来搬去；这里按「行在哪」重建，行前后夹带的小标题 / 说明留在折叠组里
-//!   （与 TS 搬行只搬 `.setting-row` 同口径）。
+//!   `normalLabelKey` 换标签）。按「行在哪」重建、不搬行节点；平铺只收 `.setting-row`，行前后夹带的小标题 / 说明
+//!   留在折叠组里。
 //! - **写回**统一走 `set-setting`（语言走 `set-lang`、模式开关走 `set-ui-mode`），每键独立序号与保存点，
 //!   回包 `skinIssues` 记进 [`SettingsCtx::skin_issues`]、该键按失败记账。
-//! - 搜索过滤、导航高亮、深链露出是对 DOM 的命令式小段（[`dom`]，与 TS 同算法）：过滤单元里有计数器 / 皮肤两包渲染的节点，
+//! - 搜索过滤、导航高亮、深链露出是对 DOM 的命令式小段（[`dom`]）：过滤单元里有计数器 / 皮肤两包渲染的节点，
 //!   只能按选择器扫。
 //!
-//! 包间接口（IMPL-BRIEF-r12 §3）：计数器组放 [`counters::CountersSection`]，热键行（`kind == hotkey`）的控件位放
+//! 包间接口：计数器组放 [`counters::CountersSection`]，热键行（`kind == hotkey`）的控件位放
 //! [`hotkey::HotkeyRow`]，外观组放 [`skin::SkinEditor`]（外观组的通用行作为 children 交给它，DOM 顺序见 [`fold_body`]）；
 //! 三个组件由各自的包提供，数据经 [`use_settings`]（= `expect_context::<SettingsCtx>()`）取。
 
@@ -51,7 +48,7 @@ use crate::i18n::Tr;
 use crate::pages::status_page::{http_overlay_url, masked_http_overlay_url, report_refused};
 use crate::pages::{icon, note, NoteTone};
 
-// 深链露出（壳在 `highlight_anchor` 之前调，TS `revealSettingAnchor`）与收回（壳的切页入口调，TS `clearRevealedSettingFolds`）
+// 深链露出（壳在 `highlight_anchor` 之前调）与收回（壳的切页入口调）
 pub(crate) use dom::{clear_revealed, reveal_anchor};
 
 /// 一份设置的 JSON 映射（`AppSettings` 的线上形状，camelCase 键）：依赖规则 / 档位等纯函数按键名取值。
@@ -72,7 +69,7 @@ pub(crate) struct HsBits {
     pub(crate) http_error: Option<HttpOverlayErrorVM>,
 }
 
-/// 设置页上下文（IMPL-BRIEF-r12 §3：`provide_context(SettingsCtx { schema, … })`，计数器 / 皮肤两包以
+/// 设置页上下文（`provide_context(SettingsCtx { schema, … })`，计数器 / 皮肤两包以
 /// `expect_context::<SettingsCtx>()` 读）。全是 `Copy` 句柄。
 #[derive(Clone, Copy)]
 pub(crate) struct SettingsCtx {
@@ -81,14 +78,14 @@ pub(crate) struct SettingsCtx {
     pub(crate) schema: RwSignal<Option<Arc<SettingsUiSchema>>>,
     /// 元数据拉取失败（自动重试一次后仍失败）：卡片里挂 `.note.err` +「重试」，见 [`load_schema`]
     schema_failed: RwSignal<bool>,
-    /// 生效中的设置：帧里的落盘值 ⊕ 本页待确认写入（乱序回包不盖新值，TS `settingWrites.pending`；写成后等帧追平才撤，
+    /// 生效中的设置：帧里的落盘值 ⊕ 本页待确认写入（乱序回包不盖新值；写成后等帧追平才撤，
     /// 见 [`actions::Book`]）
     pub(crate) settings: Memo<SettingsMap>,
-    /// 普通模式形态（`uiMode != expert`；首帧前按专家形态，同 TS 首帧前的静态 HTML）
+    /// 普通模式形态（`uiMode != expert`；首帧前按专家形态）
     pub(crate) normal: Memo<bool>,
-    /// 搜索词（已去首尾空白、转小写；TS `filterQuery`）——行标签 / 说明里的命中词高亮按它画
+    /// 搜索词（已去首尾空白、转小写）——行标签 / 说明里的命中词高亮按它画
     pub(crate) query: RwSignal<String>,
-    /// 行 id → 行内错误（TS `setRowError`：安装目录「浏览…」被拒、热键冲突 / 注册失败等）
+    /// 行 id → 行内错误（安装目录「浏览…」被拒、热键冲突 / 注册失败等）
     pub(crate) row_errors: RwSignal<HashMap<String, String>>,
     /// 宿主皮肤闸摘掉 `skinAdvancedJson` 时回包带的原因（`set-setting` / `restore-prev-settings` 的 `skinIssues`）：
     /// 皮肤编辑器据此在 `#skin-msg` 与原因行里列出
@@ -110,9 +107,9 @@ pub(crate) struct SettingsCtx {
     http_url: RwSignal<Option<String>>,
     /// 「清除全部战绩」旁的行内结果（只放失败原因）
     clear_msg: RwSignal<String>,
-    /// 主播组「连接 Twitch」的流程快照（外部审阅 U6，见 [`twitch`]）
+    /// 主播组「连接 Twitch」的流程快照（见 [`twitch`]）
     twitch: twitch::TwitchUi,
-    /// 「备份包含回放片段」复选框（审阅 A03 跟进；页外底账 [`BACKUP_REPLAYS`]，不进设置存储）
+    /// 「备份包含回放片段」复选框（页外底账 [`BACKUP_REPLAYS`]，不进设置存储）
     pub(crate) backup_replays: RwSignal<bool>,
     /// 回放片段目录体积（元数据的现场字段 `replaysBytes`，进页刷新，见 [`refresh_replays_bytes`]）；拿到前为 `None`
     pub(crate) replays_bytes: RwSignal<Option<u64>>,
@@ -132,7 +129,7 @@ impl SettingsCtx {
                 .unwrap_or_default()
         });
         let book = RwSignal::new(actions::Book::default());
-        // r13 ①「帧追平才撤」：写成后等帧的键，帧里的值一离开写成那一刻的值（追上写入值 / 被宿主规整 / 别处改写）就撤
+        // 帧追平才撤：写成后等帧的键，帧里的值一离开写成那一刻的值（追上写入值 / 被宿主规整 / 别处改写）就撤
         Effect::new(move |_| {
             let now = frame.get();
             book.maybe_update(|b| b.reconcile(&now));
@@ -208,7 +205,7 @@ impl SettingsCtx {
         })
     }
 
-    /// 写一组设置（`set-setting`，含保存点 / 待确认层 / `skinIssues` 记账 / 失败 toast；TS `writeSettings`）。返回是否全部写成。
+    /// 写一组设置（`set-setting`，含保存点 / 待确认层 / `skinIssues` 记账 / 失败 toast）。返回是否全部写成。
     pub(crate) async fn write(self, patch: Map<String, Value>) -> bool {
         actions::write(self, patch, false).await
     }
@@ -252,20 +249,20 @@ fn group_key(group: SettingGroup) -> &'static str {
 /* ───────────────────────── 宿主元数据 ───────────────────────── */
 
 const SCHEMA_CMD: &str = "get-settings-ui-schema";
-/// 「数据与备份」行「备份」之后的「管理备份…」（用户 10-11 裁定；宿主表里没有这颗，hm-ui 手写，见 `rows::control_view`
+/// 「数据与备份」行「备份」之后的「管理备份…」（宿主表里没有这颗，hm-ui 手写，见 `rows::control_view`
 /// 的动作行分支；点击走 `actions::click_button`）
 const MANAGE_BACKUPS_BTN: &str = "btn-settings-manage-backups";
 
 thread_local! {
     /// 整窗口一份（元数据只随构建变）：再次打开设置页不再拉取
     static SCHEMA: RefCell<Option<Arc<SettingsUiSchema>>> = const { RefCell::new(None) };
-    /// 页外底账（r13 §6.2 用户裁定：TS 隐藏页签保留 DOM，搜索框原文、「只看新增」、手动收起的折叠组切页回来原样在；
+    /// 页外底账（搜索框原文、「只看新增」、手动收起的折叠组切页回来原样在；
     /// hm-ui 切页整页重挂），进页时恢复。深链临时露出（`data-hm-revealed`）是另一回事、不进这里，照旧随切页收回。
     static SEARCH_RAW: RefCell<String> = const { RefCell::new(String::new()) };
     static NEW_ONLY: ArcRwSignal<bool> = ArcRwSignal::new(false);
     /// 收起着的折叠组（`data-group`）；不在表里的组展开（出厂默认展开）
     static CLOSED_FOLDS: RefCell<Vec<&'static str>> = const { RefCell::new(Vec::new()) };
-    /// 「备份包含回放片段」（审阅 A03 跟进）：出厂勾选；只在本次运行内记住，不写设置
+    /// 「备份包含回放片段」：出厂勾选；只在本次运行内记住，不写设置
     static BACKUP_REPLAYS: ArcRwSignal<bool> = ArcRwSignal::new(true);
     /// 回放片段目录体积（`SettingsUiSchema::replays_bytes`）：元数据缓存着时它仍随进页刷新
     static REPLAYS_BYTES: ArcRwSignal<Option<u64>> = ArcRwSignal::new(None);
@@ -280,7 +277,7 @@ fn remember_search(raw: &str) {
     SEARCH_RAW.with_borrow_mut(|slot| raw.clone_into(slot));
 }
 
-/// 搜索词的过滤口径（TS `filterSettings`：去首尾空白、转小写）。
+/// 搜索词的过滤口径（去首尾空白、转小写）。
 fn normalize_query(raw: &str) -> String {
     raw.trim().to_lowercase()
 }
@@ -300,8 +297,8 @@ fn fold_open(key: &str) -> bool {
     CLOSED_FOLDS.with_borrow(|closed| !closed.contains(&key))
 }
 
-/// 记下折叠组的开合（`toggle`）：用户点 summary 之外，导航点击 / 深链 / 搜索命中展开也会到这里——与 TS 常驻 DOM 里
-/// `details.open` 的去留一致。
+/// 记下折叠组的开合（`toggle`）：用户点 summary 之外，导航点击 / 深链 / 搜索命中展开也会到这里，
+/// 记下的就是 `details.open` 最后的去留。
 fn remember_fold(key: &'static str, open: bool) {
     CLOSED_FOLDS.with_borrow_mut(|closed| {
         closed.retain(|k| *k != key);
@@ -317,7 +314,7 @@ fn schema_cached() -> bool {
 }
 
 /// 拉宿主元数据。失败（拒绝 / 失败信封 / 解码失败）照旧落日志；`auto_retry` 时先静默等 1 s 再拉一次，仍失败才在卡片里挂
-/// `.note.err` +「重试」并 err toast 一次（此前只落日志，76 行通用行全不出、页面无提示，
+/// `.note.err` +「重试」并 err toast 一次（此前只落日志，通用行全不出、页面无提示，
 /// 只能切走再切回）。「重试」按钮调本函数（不再自动重试）。回包 / 定时器到点时页面可能已卸载：一律 `try_*`。
 fn load_schema(env: SettingsCtx, auto_retry: bool) {
     if env.schema.try_with_untracked(Option::is_some) != Some(false) {
@@ -347,7 +344,7 @@ fn load_schema(env: SettingsCtx, auto_retry: bool) {
     });
 }
 
-/// 回放片段目录体积（`replaysBytes`，审阅 A03 跟进）是元数据里唯一的现场值：元数据已缓存时（再次进设置页）仍向宿主
+/// 回放片段目录体积（`replaysBytes`）是元数据里唯一的现场值：元数据已缓存时（再次进设置页）仍向宿主
 /// 再取一次回包，只读这一个字段——不整份解码、不替换缓存的元数据（行表不重铺）；元数据还没到时由 [`load_schema`] 一并带回。
 /// 拿不到（越权 / 桥失败 / 宿主没给）保留上次的值。回包到时页面可能已卸载：`try_set`。
 fn refresh_replays_bytes(env: SettingsCtx) {
@@ -384,7 +381,7 @@ pub fn SettingsPage() -> impl IntoView {
     refresh_replays_bytes(env);
     dom::track_nav(env.nav);
 
-    // 「本版本新增」：有没有一行标了当前版本（一行都没有时 chip 整个藏起来并退出「只看新增」，TS `syncNewInUi`）
+    // 「本版本新增」：有没有一行标了当前版本（一行都没有时 chip 整个藏起来并退出「只看新增」）
     let any_new = Memo::new(move |_| {
         let version = env.hs.with(|h| h.version.clone());
         env.schema.with(|s| {
@@ -612,7 +609,7 @@ fn card_view(env: SettingsCtx) -> impl IntoView {
 }
 
 /// 卡片顶上那行元数据提示挂哪一档：失败优先（`.note.err` +「重试」）；没失败、元数据还没到时挂中性的「正在加载设置…」
-/// （外部审阅 UI8：此前首拉回包前、以及首轮失败后静默等 1 s 重拉那段，卡片是空的、没有任何提示）；到了就不挂。
+/// （首拉回包前、首轮失败后静默等 1 s 重拉那段也挂这一条，卡片不会空着没有提示）；到了就不挂。
 fn schema_note_tone(failed: bool, loaded: bool) -> Option<NoteTone> {
     if failed {
         Some(NoteTone::Err)
@@ -654,7 +651,7 @@ fn schema_note(env: SettingsCtx) -> impl IntoView {
     }
 }
 
-/// 普通模式平铺（TS `enterNormalLayout`：`#settings-normal` 是卡片第一个子节点，行按 `normalOrder`）。
+/// 普通模式平铺（`#settings-normal`，行按 `normalOrder`；挂在各折叠组之后）。
 ///
 /// 「正在生效的专家设置」那一行（`normalWhen: expertActive`）单独跟着 `expert_active` 增删：切到普通模式时宿主补丁把专家
 /// 设置复位、`expert_active` 随帧翻转，若整块平铺跟着重建，模式开关会被二次重建、焦点掉到 body。
@@ -724,7 +721,7 @@ fn fold_view(env: SettingsCtx, schema: &Arc<SettingsUiSchema>, g: &SettingGroupS
     .into_any()
 }
 
-/// 各组的内容（index.html 顺序）：通用行宿主 `[data-setting-rows]` 在前，手写行（模式开关 / 数据与备份）与手写块在后。
+/// 各组的内容：通用行宿主 `[data-setting-rows]` 在前，手写行（模式开关 / 数据与备份）与手写块在后。
 ///
 /// 外观组：预览 / 预设画廊 / 通用行 / 高级 JSON / 「恢复全部」的顺序由皮肤包的 `SkinEditor` 排——通用行宿主作为它的
 /// children（`<aside#skin-preview>` `<div#skin-presets>` {children} `<details#skin-advanced-fold>` `.btn-row`）。
@@ -769,7 +766,7 @@ fn fold_body(
     }
 }
 
-/// 通用行宿主（TS `[data-setting-rows="<组>"]`：`settingsRows.fillSettingRows` 的落点）。
+/// 通用行宿主（`[data-setting-rows="<组>"]`，本组通用行的落点）。
 fn rows_host(
     env: SettingsCtx,
     schema: &Arc<SettingsUiSchema>,
@@ -818,7 +815,7 @@ fn system_tail(env: SettingsCtx) -> impl IntoView {
     }
 }
 
-/// 主播组末尾：浏览器源地址（脱敏显示）+ 复制 / 换新地址（两块挂 `dep-http`，TS `renderSettings` 尾段）。
+/// 主播组末尾：浏览器源地址（脱敏显示）+ 复制 / 换新地址（两块挂 `dep-http`）。
 fn streamer_tail(env: SettingsCtx) -> impl IntoView {
     let tr = env.app.tr;
     let off = Memo::new(move |_| !env.deps_on(&["dep-http".to_owned()]));
@@ -903,7 +900,7 @@ fn data_tail(env: SettingsCtx) -> impl IntoView {
             {plain_button(env, "btn-clear-matches", "i-trash", "btn.clearMatches", "btn danger")}
             <span id="clear-matches-msg" class="hint">{move || env.clear_msg.get()}</span>
         </div>
-        // 三段说明在 `.fold` 单元里，是 TS `highlightUnit` 会画的 `.hnt` 槽（LOG-r12 §6.2 ④）
+        // 三段说明在 `.fold` 单元里，是搜索命中词高亮会画的 `.hnt` 槽
         <details class="fold" id="backup-restore-fold">
             <summary data-i18n="settings.backupRestore">{tr.t("settings.backupRestore")}</summary>
             <p class="hnt hint" data-i18n="settings.clearMatchesHint1">
@@ -1042,7 +1039,7 @@ mod http_overlay_cell_tests {
 mod schema_note_tests {
     use super::{schema_note_key, schema_note_tone, NoteTone};
 
-    /// 外部审阅 UI8：元数据未到且未失败（首拉回包前、首轮失败后静默等 1 s 重拉那段）挂中性的「正在加载设置…」；失败挂
+    /// 元数据未到且未失败（首拉回包前、首轮失败后静默等 1 s 重拉那段）挂中性的「正在加载设置…」；失败挂
     /// `.note.err` +「重试」（与改前一致，失败优先）；元数据到了不挂。
     #[test]
     fn loading_note_until_schema_arrives_and_failure_wins() {
@@ -1062,7 +1059,7 @@ mod schema_note_tests {
             Some(NoteTone::Err),
             "失败优先"
         );
-        // A10：原 `schema_note` 函数体源码锁改为断言抽出的 `schema_note_key`
+        // 抽出的 `schema_note_key`：每档提示对应的文案键
         assert_eq!(
             schema_note_key(NoteTone::Info),
             "settings.schemaLoading",

@@ -1,6 +1,6 @@
-//! 设置页对 DOM 的命令式小段（与 TS 同算法）：搜索过滤与命中词高亮槽、
+//! 设置页对 DOM 的命令式小段：搜索过滤与命中词高亮槽、
 //! 深链露出与收回、左侧导航随滚动高亮
-//! （TS `bindSettingsNav` 的 IntersectionObserver 观察带）、按钮 loading、底图缩略图地址（改写交
+//! （IntersectionObserver 观察带）、按钮 loading、底图缩略图地址（改写交
 //! `crate::skin::host_bg_image_css`）；剪贴板写入转出 [`crate::bridge::write_clipboard`]。
 //!
 //! 过滤单元里有计数器 / 皮肤两包渲染的节点，只能按选择器扫；`querySelectorAll` / `scrollIntoView(options)` /
@@ -35,18 +35,18 @@ thread_local! {
     static NAV_IO: RefCell<Option<NavObserver>> = const { RefCell::new(None) };
     /// 元数据回包前到达的深链锚点（行还没铺出来）
     static DEFERRED: RefCell<Option<String>> = const { RefCell::new(None) };
-    /// 上一次过滤时的形态（普通 → 专家那一下摘掉深链露出的标记，TS `exitNormalLayout`）
+    /// 上一次过滤时的形态（普通 → 专家那一下摘掉深链露出的标记）
     static WAS_NORMAL: Cell<bool> = const { Cell::new(false) };
 }
 
 /// 深链临时露出的标记。
 const REVEALED_ATTR: &str = "data-hm-revealed";
-/// 打了露出标记的全部节点（TS `querySelectorAll('[data-hm-revealed]')`，全文档）。
+/// 打了露出标记的全部节点（全文档）。
 const REVEALED_SEL: &str = "[data-hm-revealed]";
 /// 普通形态下「另有 N 项在专家模式下」要数的组：藏着的折叠组，深链临时露出的那组已经可见、不算。
 const HIDDEN_FOLDS_SEL: &str =
     "#tab-settings .settings-fold:not([data-group='appearance']):not([data-hm-revealed])";
-/// 普通形态下保持露出的组（TS `enterNormalLayout` 只藏 `:not([data-hm-revealed])` 的组）。
+/// 普通形态下保持露出的组（普通形态只藏没打露出标记的组）。
 const REVEALED_FOLDS_SEL: &str = "#tab-settings .settings-fold[data-hm-revealed]";
 
 /// `root.querySelectorAll(selector)`（文档序）。
@@ -72,7 +72,7 @@ pub(super) fn children(el: &Element) -> Vec<Element> {
     (0..list.length()).filter_map(|i| list.item(i)).collect()
 }
 
-/// 藏 / 露（TS `setHidden`：`hidden` 属性压不过作者样式里的 `display`，同时挂 `.hidden`）。
+/// 藏 / 露（`hidden` 属性压不过作者样式里的 `display`，同时挂 `.hidden`）。
 pub(super) fn set_hidden(el: &Element, hide: bool) {
     let _toggled = el.toggle_attribute_with_force("hidden", hide);
     let _class = el.class_list().toggle_with_force("hidden", hide);
@@ -84,12 +84,11 @@ fn is_hidden(el: &Element) -> bool {
 
 /* ───────────────────────── 搜索过滤 ───────────────────────── */
 
-/// 命中词高亮的纯文本槽（TS `highlightUnit` 画过滤单元**后代**里的 `.lbl` / `.hnt` / `.name` / `.desc`；口径同 TS：搜索词
+/// 命中词高亮的纯文本槽（用在过滤单元**后代**里的 `.lbl` / `.hnt` / `.name` / `.desc`；搜索词
 /// 已去首尾空白转小写，原文小写后找第一处，不做拼音）：文字随取词闭包与搜索词更新，命中段包 `<mark>`。
 ///
 /// 文字闭包先装箱，所有槽共用这一个响应式闭包类型（体积：每个不同类型的 `move ||` 子节点都要单独实例化一份 RenderEffect）。
-/// TS 只在露出的单元里画；这里命中即画——藏着的单元看不见，差别只在普通形态下深链露出的组（TS 不把它当过滤宿主，
-/// 不过滤也不画；这里同样不过滤，但命中词照画）。
+/// 命中即画，不看单元露没露（藏着的单元反正看不见）；普通形态下深链露出的组不参与过滤，但命中词照画。
 pub(super) fn hl_slot(
     query: RwSignal<String>,
     text: impl Fn() -> String + Send + 'static,
@@ -118,7 +117,7 @@ fn units(host: &Element) -> Vec<Element> {
     out
 }
 
-/// 单元是否命中当前查询面（TS `unitMatches`：可见文字 + `data-keywords` + `data-keywords-key` 的别名，且「只看新增」时
+/// 单元是否命中当前查询面（可见文字 + `data-keywords` + `data-keywords-key` 的别名，且「只看新增」时
 /// 单元本身或里面有 `data-new-current`）。
 fn unit_matches(unit: &Element, q: &str, new_only: bool, dict: &I18n) -> bool {
     if new_only
@@ -149,7 +148,7 @@ fn unit_matches(unit: &Element, q: &str, new_only: bool, dict: &I18n) -> bool {
 /// 过滤一遍：专家形态逐组扫、没有命中的组整组收起、有命中的组展开；普通形态只扫平铺容器，
 /// 另数藏起来的组里还有多少条命中（深链临时露出的组不算），交给过滤脚注。
 ///
-/// 形态刚切换时先照 TS `applyUiModeLayout` 处置深链露出的标记（见 [`reveal_upkeep`]）：设置页的过滤 Effect 订阅
+/// 形态刚切换时先处置深链露出的标记（见 [`reveal_upkeep`]）：设置页的过滤 Effect 订阅
 /// `normal`，每次切形态都会在 DOM 落定后的 rAF 里跑到这里。
 pub(super) fn apply_filter(env: SettingsCtx) {
     let (Some(q), Some(new_only), Some(normal)) = (
@@ -218,13 +217,13 @@ pub(super) fn apply_filter(env: SettingsCtx) {
 
 /* ───────────────────────── 深链 ───────────────────────── */
 
-/// 深链前就地露出锚点（TS `revealSettingAnchor`；壳在 `highlight_anchor` 之前调）：祖先链上的 `<details>` 展开；在设置页
+/// 深链前就地露出锚点（壳在 `highlight_anchor` 之前调）：祖先链上的 `<details>` 展开；在设置页
 /// 范围内摘掉 `.hidden`（普通模式整组收起）并打 `data-hm-revealed`——不改 uiMode、不落盘，排障入口不必先懂「模式」。
 /// 设置页别处的 `.hidden` 各有理由，不碰。锚点不在（设置页首次打开、元数据还在路上）时记下，元数据到了重发一次深链。
 ///
-/// 收回（与 TS 同时机）：壳的切页入口每次先调 [`clear_revealed`]（TS `activateTab` → `clearRevealedSettingFolds`，
-/// 含同页再点、同页深链），退出普通形态时在 [`apply_filter`] 里摘标；离开设置页整页卸载。
-/// 「查看」连露几行、不先收回，同 TS。
+/// 收回：壳的切页入口每次先调 [`clear_revealed`]（含同页再点、同页深链），
+/// 退出普通形态时在 [`apply_filter`] 里摘标；离开设置页整页卸载。
+/// 「查看」连露几行、不先收回。
 pub(crate) fn reveal_anchor(anchor: &str) -> bool {
     let Some(doc) = document() else {
         return false;
@@ -264,7 +263,7 @@ pub(crate) fn clear_revealed() {
     }
 }
 
-/// 摘掉全部深链露出标记；`rehide` 时把节点藏回去（TS `setHidden(el, true)`）。
+/// 摘掉全部深链露出标记；`rehide` 时把节点藏回去。
 fn unreveal(doc: &web_sys::Document, rehide: bool) {
     for el in select_all(doc.as_ref(), REVEALED_SEL) {
         let _removed = el.remove_attribute(REVEALED_ATTR);
@@ -274,10 +273,10 @@ fn unreveal(doc: &web_sys::Document, rehide: bool) {
     }
 }
 
-/// 过滤时（形态可能刚变）对深链露出标记的处置，返回（摘掉全部标记, 让打了标的折叠组露出）——TS `applyUiModeLayout`：
-/// - 普通 → 专家：`exitNormalLayout` 摘掉全部标记（专家形态折叠组本来都露着；留着会让下次切回普通时那一组被
+/// 过滤时（形态可能刚变）对深链露出标记的处置，返回（摘掉全部标记, 让打了标的折叠组露出）：
+/// - 普通 → 专家：摘掉全部标记（专家形态折叠组本来都露着；留着会让下次切回普通时那一组被
 ///   `class:hidden` 藏回去、却又不算进「另有 N 项」）；
-/// - 普通形态下：`enterNormalLayout` 只藏 `:not([data-hm-revealed])` 的组；这里的 `class:hidden` 一切到普通就整组都藏，
+/// - 普通形态下：打了标的组要保持露出，而 `class:hidden` 一切到普通就整组都藏，
 ///   对打了标的组补一次露出（平时它们本来就露着，空转）。
 fn reveal_upkeep(was_normal: bool, normal: bool) -> (bool, bool) {
     (was_normal && !normal, normal)
@@ -322,7 +321,7 @@ pub(super) fn scroll_row_into_view(anchor: &str) {
 /// （可带一个正负号，小数点前后至少一边有数字，可带 `e` / `E` 指数）或 `inf` / `infinity` / `nan`（不分大小写）；不去空白，
 /// 不收 `0x` / `_` / 尾随单位。不是数为 `None`。
 ///
-/// 主窗包受 W-7 约束，不得链入 Rust 的浮点解析（core dec2flt）：语法在这里逐字节判，十进制数的取值交给 JS `parseFloat`
+/// 主窗包不得链入 Rust 的浮点解析（core dec2flt，`cargo xtask ui-size` 查）：语法在这里逐字节判，十进制数的取值交给 JS `parseFloat`
 /// （整串已是十进制字面量，它读完整串，舍入同 Rust）；原生单测里 JS 不在，退回 Rust 自己的解析。
 pub(super) fn parse_float_strict(s: &str) -> Option<f64> {
     let (negative, body) = match s.strip_prefix('-') {
@@ -385,7 +384,7 @@ fn decimal_value(literal: &str) -> f64 {
 
 /* ───────────────────────── 导航 ───────────────────────── */
 
-/// 页头吸顶时的避让量（TS `pageStickyOffsetPx('tab-settings')`）：取不到为 72；页头不 sticky 只留 16；
+/// 页头吸顶时的避让量：取不到为 72；页头不 sticky 只留 16；
 /// 否则页头高 + 栅格间距（CSS 变量，读不到 / 为 0 时 56 / 16）。
 fn sticky_offset(doc: &web_sys::Document, win: &web_sys::Window) -> f64 {
     let tab = doc.get_element_by_id("tab-settings");
@@ -425,7 +424,7 @@ fn nav_margin(offset: f64) -> String {
     format!("-{}px 0px -60% 0px", js_num(offset))
 }
 
-/// `#content` 是否已滚到底（TS `settingsScrolledToBottom`：没有可滚动余量——内容不足一屏——不算到底）。
+/// `#content` 是否已滚到底（没有可滚动余量——内容不足一屏——不算到底）。
 fn at_bottom(top: i32, height: i32, client: i32) -> bool {
     height > client && top + client >= height - 2
 }
@@ -436,7 +435,7 @@ fn scrolled_to_bottom() -> bool {
         .is_some_and(|c| at_bottom(c.scroll_top(), c.scroll_height(), c.client_height()))
 }
 
-/// 最后一个露着的组（TS `lastVisibleGroup`：滚到底时高亮它，再短的末组也够不到观察带）。
+/// 最后一个露着的组（滚到底时高亮它，再短的末组也够不到观察带）。
 fn last_visible_group() -> Option<String> {
     let doc = document()?;
     select_all(doc.as_ref(), FOLDS_SEL)
@@ -447,8 +446,8 @@ fn last_visible_group() -> Option<String> {
         .filter(|g| !g.is_empty())
 }
 
-/// 观察回调里该高亮的组（TS：正在相交的条目按 `boundingClientRect.top` 升序取首个的 `data-group`；并列取先到的，同 JS 的
-/// 稳定排序）。条目 = (相交, 上沿, 组)。
+/// 观察回调里该高亮的组（正在相交的条目里 `boundingClientRect.top` 最小那条的 `data-group`；并列取先到的）。
+/// 条目 = (相交, 上沿, 组)。
 fn topmost_group(entries: impl IntoIterator<Item = (bool, f64, Option<String>)>) -> Option<String> {
     entries
         .into_iter()
@@ -499,9 +498,9 @@ fn on_intersect(entries: JsValue) {
     }
 }
 
-/// `#content` 的滚动（TS `bindSettingsNav` 的 scroll 监听）：导航锁期间顺延锁；否则只在设置页上、且已滚到底时高亮最后一组。
-/// 各组的几何交给 IntersectionObserver——LOG-r12 §6.2 P3：此前每个滚动事件都 querySelectorAll、最多 7 次
-/// `getBoundingClientRect`、2 次 `getComputedStyle`，值没变也通知导航按钮重跑。
+/// `#content` 的滚动：导航锁期间顺延锁；否则只在设置页上、且已滚到底时高亮最后一组。
+/// 各组的几何交给 IntersectionObserver：滚动监听里不逐组量 `getBoundingClientRect` / `getComputedStyle`
+/// （每个滚动事件都量会强制布局），值没变就不通知导航按钮。
 fn on_scroll() {
     let now = js_sys::Date::now();
     let lock = NAV_LOCK.get();
@@ -510,7 +509,7 @@ fn on_scroll() {
         NAV_LOCK.set(lock.max(now + NAV_LOCK_SETTLE_MS));
         return;
     }
-    // 设置页只在 `Tab::Settings` 时挂载，NAV 在 = TS 的 `#tab-settings.active`
+    // 设置页只在 `Tab::Settings` 时挂载，NAV 在 = 设置页在当前页签
     if NAV.get().is_none() || !scrolled_to_bottom() {
         return;
     }
@@ -525,8 +524,8 @@ struct NavObserver {
     _callback: Closure<dyn FnMut(JsValue)>,
 }
 
-/// 观察全部分组折叠块（TS `bindSettingsNav`：`rootMargin` 见 [`nav_margin`]、`threshold: 0`）：开始观察时浏览器即回调一次，就是
-/// 进页时的初始高亮。没有 IntersectionObserver 的环境只剩点击高亮与滚到底（同 TS）。折叠组随宿主元数据一起铺出：设置页在
+/// 观察全部分组折叠块（`rootMargin` 见 [`nav_margin`]、`threshold: 0`）：开始观察时浏览器即回调一次，就是
+/// 进页时的初始高亮。没有 IntersectionObserver 的环境只剩点击高亮与滚到底。折叠组随宿主元数据一起铺出：设置页在
 /// 元数据到了之后的 DOM 落定帧里调（与延后深链重发同一个 Effect，不另起一个）。
 pub(super) fn observe_folds() {
     unobserve_folds();
@@ -638,7 +637,7 @@ pub(super) fn nav_click(env: SettingsCtx, ev: &web_sys::MouseEvent) {
 
 /* ───────────────────────── 杂项 ───────────────────────── */
 
-/// 按钮 loading（TS `setButtonLoading`，不量宽写 `min-width`，同 `pages/status_page/actions.rs`）：开启时返回原先的
+/// 按钮 loading（不量宽写 `min-width`，同 `pages/status_page/actions.rs`）：开启时返回原先的
 /// `disabled`，关闭时还原它。
 pub(super) fn loading(btn: &Element, on: bool, was_disabled: bool) -> bool {
     let Some(button) = btn.dyn_ref::<web_sys::HtmlButtonElement>() else {
@@ -650,7 +649,7 @@ pub(super) fn loading(btn: &Element, on: bool, was_disabled: bool) -> bool {
     before
 }
 
-/// 底图缩略图的 `background-image`（TS `syncAppearanceUi`：去掉 `"` `\\` 换行后 `skinImageCss(src)`）：地址改写（`asset:` →
+/// 底图缩略图的 `background-image`（去掉 `"` `\\` 换行后包成 `url("…")`）：地址改写（`asset:` →
 /// 页面同源、`file://` → `convertFileSrc`）与皮肤注入同一份 `crate::skin::host_bg_image_css`；空串不画。
 pub(super) fn thumb_css(src: &str) -> String {
     let src: String = src
@@ -663,7 +662,7 @@ pub(super) fn thumb_css(src: &str) -> String {
     crate::skin::host_bg_image_css(&format!("url(\"{src}\")"))
 }
 
-/// 切模式重排会重建模式开关：原先聚焦在它上面，重排落定后送回去（TS `applyUiModeLayout` 的焦点还原）。
+/// 切模式重排会重建模式开关：原先聚焦在它上面，重排落定后送回去。
 pub(super) fn keep_focus(id: &'static str) {
     let focused = document()
         .and_then(|d| d.active_element())
@@ -705,8 +704,8 @@ pub(super) fn click_id(id: &str) {
 mod tests {
     use super::*;
 
-    /// R12-X3 / TS `applyUiModeLayout`：普通 → 专家摘掉全部标记（`exitNormalLayout`）；普通形态下打了标的组保持露出
-    /// （`enterNormalLayout` 只藏 `:not([data-hm-revealed])`）；专家形态里不动标记（TS 只在上面两处与 `activateTab` 动）。
+    /// 普通 → 专家摘掉全部标记；普通形态下打了标的组保持露出（只藏 `:not([data-hm-revealed])` 的组）；
+    /// 专家形态里不动标记。
     #[test]
     fn reveal_upkeep_follows_ts_apply_ui_mode_layout() {
         assert_eq!(reveal_upkeep(true, false), (true, false), "普通 → 专家");
@@ -735,9 +734,9 @@ mod tests {
         );
     }
 
-    /// LOG-r12 §6.2 P3「导航高亮每次滚动强制布局」改走 IntersectionObserver 后的纯函数部分，对照 TS `bindSettingsNav`：观察带
-    /// `rootMargin: -避让量 0 -60% 0`；滚到底同 `settingsScrolledToBottom`（差 2 px 以内算到底、内容不足一屏不算）；回调取正在
-    /// 相交的条目里上沿最小的那一组，并列取先到的（JS 稳定排序取 [0]），那一条没有组名就不改高亮。
+    /// 导航高亮走 IntersectionObserver 的纯函数部分：观察带
+    /// `rootMargin: -避让量 0 -60% 0`；滚到底：差 2 px 以内算到底、内容不足一屏不算；回调取正在
+    /// 相交的条目里上沿最小的那一组，并列取先到的，那一条没有组名就不改高亮。
     #[test]
     fn nav_highlight_follows_ts_bind_settings_nav() {
         assert_eq!(nav_margin(72.0), "-72px 0px -60% 0px");
@@ -773,7 +772,7 @@ mod tests {
         assert_eq!(topmost_group(Vec::new()), None);
     }
 
-    /// 命中口径同 TS（`original.toLowerCase().indexOf(q)`，`q` 已去首尾空白转小写）：只画第一处、不分大小写、不做拼音。
+    /// 原文转小写后找 `q`（已去首尾空白转小写）：只画第一处、不分大小写、不做拼音。
     #[test]
     fn highlight_hits_the_first_occurrence_like_ts() {
         use super::super::rows::hit_range;
@@ -787,7 +786,7 @@ mod tests {
         );
     }
 
-    /// r13 w3-parity-fix P2-3（8a0fa057；R13-X5 补用例）：设置页元数据拉取失败（拒绝 / 失败信封 / 解码失败）时，进页那一拉先
+    /// 设置页元数据拉取失败（拒绝 / 失败信封 / 解码失败）时，进页那一拉先
     /// 静默等 1 s 自动再拉一次、那一次不再自动重试，仍失败才置 `schema_failed`（`.note.err` +「重试」并 err toast）；「重试」
     /// 按钮那一拉同样不自动重试。提示档位见 `schema_note_tests`，文案键两种语言齐全由 `cargo xtask i18n-audit` 对拍。
     #[test]
@@ -815,9 +814,9 @@ mod tests {
         assert_eq!(retries, 1, "只自动重试一次");
     }
 
-    /// r13 §6.2 用户裁定：设置页的搜索框原文、「只看新增」、手动收起的折叠组切页不丢（TS 隐藏页签保留 DOM）。进页时上下文
-    /// 按底账回填（`initial_query` / `new_only_signal`，`SettingsCtx::new` 用的就是这两个）。底账与深链临时露出（R12-X3 的
-    /// `data-hm-revealed` 标记，随切页收回）分开记。
+    /// 设置页的搜索框原文、「只看新增」、手动收起的折叠组切页不丢。进页时上下文
+    /// 按底账回填（`initial_query` / `new_only_signal`，`SettingsCtx::new` 用的就是这两个）。底账与深链临时露出的
+    /// `data-hm-revealed` 标记（随切页收回）分开记。
     #[test]
     fn search_new_only_and_closed_folds_survive_leaving_the_page() {
         use super::super::{

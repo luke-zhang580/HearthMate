@@ -1,7 +1,7 @@
 //! 「关于」对话框。
 //!
 //! 入口：状态页修复动作 `openAbout`（侧车偏移可疑）、侧栏版本号、更新横幅「查看」。经说明框
-//! `feedback::show_info`（壳挂的 `dialog#hm-info`）打开；正文结构与 TS 逐元素相同：`p.about-version` →
+//! `feedback::show_info`（壳挂的 `dialog#hm-info`）打开；正文结构：`p.about-version` →
 //! `h3.about-h` 目录 → 三行 `div.about-dir`（`span.k` + `code.v` + `button.btn.ghost.xs`）→ 发行来源 →
 //! `ul.about-sources > li[data-source-key]` → 反馈方式；动作「检查更新」（更新源合法时）/「反馈」由说明框插在
 //! 「关闭」之前。
@@ -19,7 +19,7 @@ use crate::feedback::{show_info, toast, InfoAction, InfoBody, ToastKind};
 use crate::i18n::I18n;
 use crate::pages::go_settings;
 
-/// 数据来源与授权（顺序即显示顺序；TS `ABOUT_SOURCE_KEYS`）。
+/// 数据来源与授权（顺序即显示顺序）。
 const ABOUT_SOURCE_KEYS: [&str; 6] = [
     "about.source.cards",
     "about.source.relatedCards",
@@ -138,7 +138,7 @@ fn show(ctx: AppCtx, info: &AboutInfo) {
         None => dict.text("about.releaseNone"),
     };
 
-    // 动作排在「关闭」之前（TS 先「检查更新」后「反馈」）；D3：更新源未配置时不给「检查更新」——那条路径整体禁用
+    // 动作排在「关闭」之前（先「检查更新」后「反馈」）；更新源未配置时不给「检查更新」——那条路径整体禁用
     let mut actions = Vec::with_capacity(2);
     if releases.is_some() {
         actions.push(InfoAction::new("about.checkUpdates", true, move || {

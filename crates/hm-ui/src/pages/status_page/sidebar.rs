@@ -1,6 +1,6 @@
-//! 侧栏健康胶囊 / 就绪进度+ 状态页的全局钩子。
+//! 侧栏健康胶囊 / 就绪进度 + 状态页的全局钩子。
 //!
-//! TS 的 `renderStatus` 不论当前在哪一页每帧都跑（侧栏胶囊、首启进度落盘、恢复通知 toast 都由它带出）；
+//! 侧栏胶囊、首启进度落盘、恢复通知 toast 不论当前在哪一页都要在跑；
 //! WASM 主窗只挂当前页，所以这些「不看页签」的部分挂在常驻的侧栏上：
 //! - 胶囊读 `StatusVM.health`（档位 + `pill` 文案，宿主与整页同一份判定）；首启未完成时让位给 `.readiness`；
 //! - 就绪进度读 `OnboardingVM.ready`（加上第 4 步「开过又关掉预览」的会话记忆，`pages::onboarding::session_ready`，
@@ -29,7 +29,7 @@ use crate::pages::{lang_or_default, onboarding};
 use crate::ui_text;
 
 thread_local! {
-    /// 已提示过的恢复结论（按 id；TS `restoreNoticeShownTs`）
+    /// 已提示过的恢复结论（按 id）
     static RESTORE_SHOWN: Cell<Option<i64>> = const { Cell::new(None) };
 }
 
@@ -59,7 +59,7 @@ fn tone_kind(tone: StatusTone) -> ToastKind {
     }
 }
 
-/// 恢复结论 toast 要不要弹（TS `maybeToastRestoreNotice` 的去重）：本窗口内存里记过同一 id 不弹；否则再看会话存储
+/// 恢复结论 toast 要不要弹（去重）：本窗口内存里记过同一 id 不弹；否则再看会话存储
 /// （主窗重载后内存清空），记过同一 id 也不弹。`stored` 只在内存没记过时才读。
 fn restore_toast_due(shown: Option<i64>, id: i64, stored: impl FnOnce() -> Option<String>) -> bool {
     shown != Some(id) && stored().as_deref() != Some(id.to_string().as_str())
@@ -114,7 +114,7 @@ pub(super) fn pill_text(tr: Tr, pill: &StatusPillVM) -> String {
     }
 }
 
-/// 侧栏帧切片：首帧前为 `None`（胶囊与就绪进度保持 index.html 的隐藏骨架）。
+/// 侧栏帧切片：首帧前为 `None`（胶囊与就绪进度都隐藏）。
 #[derive(Clone, Debug, PartialEq)]
 struct SideFrame {
     kind: StatusHealthKind,
@@ -128,7 +128,7 @@ struct SideFrame {
     overlay_preview: bool,
 }
 
-/// 胶囊的类：首帧前保持 index.html 的隐藏骨架；首启未完成时让位给就绪进度、正常时不出（都仍带档位、`.hidden`）。
+/// 胶囊的类：首帧前隐藏、不带档位；首启未完成时让位给就绪进度、正常时不出（都仍带档位、`.hidden`）。
 fn pill_classes(f: Option<&SideFrame>) -> String {
     match f {
         None => "health-pill hidden".to_owned(),
@@ -229,7 +229,7 @@ fn overlay_card(ctx: AppCtx) -> impl IntoView {
     }
 }
 
-/// `#health-pill` + `.readiness`（壳在侧栏导航之后放置；DOM 同 index.html）。
+/// `#health-pill` + `.readiness`（壳在侧栏导航之后放置）。
 pub(crate) fn sidebar_status(ctx: AppCtx) -> impl IntoView {
     let tr = ctx.tr;
     onboarding::install_session(ctx);
@@ -339,7 +339,7 @@ mod tests {
         assert_eq!(tone_kind(StatusTone::Unknown), ToastKind::Unknown);
     }
 
-    /// statusR5Dom「IR-E-12：本地玩家未识别时…侧栏胶囊不再『运行正常』」：胶囊文案 `fmt('status.health.pending', {n: 1})`；
+    /// 本地玩家未识别时侧栏胶囊不再「运行正常」：胶囊文案 `fmt('status.health.pending', {n: 1})`；
     /// 复数 `fmtPlural`、无 n 的 `t(key)` 两种写法。
     #[test]
     fn pill_text_follows_the_host_pill() {

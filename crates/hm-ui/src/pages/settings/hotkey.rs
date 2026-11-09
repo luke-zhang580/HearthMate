@@ -1,21 +1,18 @@
 //! 设置页热键行的控件：只读捕获框 + 「清除」按钮。
 //!
-//! 对照：DOM 照 `src/renderer/src/settingsRows.ts` 的 `hotkey` 分支（两件直接落在 `.ctl` 里，不包一层）；行为照
-//! `src/renderer/src/appSettings.ts` 热键段（`bindOneHotkeyInput` / `hotkeyDupText` / `hotkeyClashLabel` /
-//! `confirmHotkeyClear` / `syncHotkeyUi`，2236–2490）；宿主注册失败照 `ui/hostIssues.ts` 的 `hotkeyFailuresOf` /
-//! `hotkeyRowErrorText`。
+//! 两件直接落在 `.ctl` 里，不包一层。
 //!
 //! [`HotkeyRow`] 由设置页通用行组件放在 `kind == hotkey` 那一行的 `.ctl` 里（行根 `label.setting-row[for]` /
 //! `.lbl` / `.save-dot` / 依赖类与 `.off` 归通用行）。捕获与判重全调 `hm_contract::hotkey`：
 //! - keydown（捕获态下一律 `preventDefault`）→ [`capture_keydown`]：Escape 退出并失焦；Backspace / Delete 退出，本行有值
-//!   弹「清空热键」确认（`modal.hotkeyClear.*`，IR2-E-37：没值直接失焦、不弹）；录到组合先查本应用内重复
-//!   （[`hotkey_clash`]，IR2-G-22：重复就地提示、不写入），否则经设置页写回事务 `SettingsCtx::write` 写
+//!   弹「清空热键」确认（`modal.hotkeyClear.*`；没值直接失焦、不弹）；录到组合先查本应用内重复
+//!   （[`hotkey_clash`]；重复就地提示、不写入），否则经设置页写回事务 `SettingsCtx::write` 写
 //!   `{ <本行键>: 组合 }`（保存点 / 本地先回显 / 失败撤回与行内提示 / 帧追平才撤，与其他行同一套）；其余键保持捕获态；
-//! - 行内错误（`.setting-error-msg[data-local]` + `i-err-f`，挂在行根末尾，同 TS `setRowError`）：宿主注册失败
+//! - 行内错误（`.setting-error-msg[data-local]` + `i-err-f`，挂在行根末尾）：宿主注册失败
 //!   （`hs.hotkeyRegisterFailures`）优先，`duplicate` 点名先占用的那一行；否则本页被拒的重复组合——占用它的那一行
 //!   改掉后提示随之撤下、记录删掉。捕获框同时挂 `.is-invalid`。
 //!
-//! 行内错误挂在 `.ctl` 之外（行根的最后一个子节点），组件自己的视图够不着，照 TS 用 DOM 接口就地增删（锚点是捕获框，
+//! 行内错误挂在 `.ctl` 之外（行根的最后一个子节点），组件自己的视图够不着，用 DOM 接口就地增删（锚点是捕获框，
 //! `closest('.setting-row, .row')`）。
 
 use hm_contract::hotkey::{capture_keydown, hotkey_clash, HotkeyCapture, HotkeyKeydown};
@@ -31,7 +28,7 @@ use crate::feedback::{confirm, ConfirmSpec};
 use crate::i18n::Tr;
 use crate::pages::{icon, t_or};
 
-/// 整层开关那一行（确认框里单给一句动作名，TS `HOTKEY_ACTION_KEYS`）
+/// 整层开关那一行（确认框里单给一句动作名）
 const TOGGLE_OVERLAY: &str = "hotkeyToggleOverlay";
 const SVG_NS: &str = "http://www.w3.org/2000/svg";
 
@@ -57,7 +54,7 @@ fn static_key(key: &str) -> &'static str {
         .unwrap_or_default()
 }
 
-/// 热键设置键 → 帧里的当前值（TS 读各行 `input.value`，那是声明式绑定按 `data-setting` 铺的值）。
+/// 热键设置键 → 帧里的当前值。
 fn hotkey_value<'a>(s: &'a Map<String, Value>, key: &str) -> Option<&'a str> {
     if !HOTKEY_KEYS.contains(&key) {
         return None;
@@ -65,7 +62,7 @@ fn hotkey_value<'a>(s: &'a Map<String, Value>, key: &str) -> Option<&'a str> {
     s.get(key)?.as_str()
 }
 
-/// 其余热键行的（设置键, 当前值），页面顺序（TS 遍历 `[data-hotkey-capture]` 跳过本行；普通模式下藏起的行也算）。
+/// 其余热键行的（设置键, 当前值），页面顺序（跳过本行；普通模式下藏起的行也算）。
 fn other_values<'a>(
     rows: &'a [SettingRowSchema],
     s: &'a Map<String, Value>,
@@ -92,7 +89,7 @@ fn label_key_of<'a>(rows: &'a [SettingRowSchema], key: &str) -> Option<&'a str> 
         .and_then(|r| r.label_key.as_deref())
 }
 
-/// 宿主报给这一行的注册失败（TS `hotkeyFailuresOf(hs).find(f => f.key === key)`）：（加速键, 重复时先占用的设置键）。
+/// 宿主报给这一行的注册失败：（加速键, 重复时先占用的设置键）。
 fn host_failure<'a>(hs: &'a MainHs, key: &str) -> Option<(&'a str, Option<&'a str>)> {
     let failure = hs
         .hotkey_register_failures
@@ -106,7 +103,7 @@ fn host_failure<'a>(hs: &'a MainHs, key: &str) -> Option<(&'a str, Option<&'a st
     ))
 }
 
-/// 本行的行内错误文案（TS `syncHotkeyUi`：`failed ? hotkeyRowErrorText(failed) : dup`）；都没有为空串。
+/// 本行的行内错误文案（宿主注册失败优先，否则本页被拒的重复组合）；都没有为空串。
 /// `clash` = （本页被拒的组合, 占用它的设置键, 那一行的当前值）。
 fn error_text(
     tr: Tr,
@@ -116,7 +113,7 @@ fn error_text(
 ) -> String {
     if let Some((accel, dup_of)) = failure {
         return match dup_of {
-            // 宿主判为本应用内重复，点名先占用的那一行（TS `hotkeyRowLabel`：认不出的键原样）
+            // 宿主判为本应用内重复，点名先占用的那一行（认不出的键原样）
             Some(of) => {
                 let name = label_key_of(rows, of).map_or_else(|| of.to_owned(), |k| tr.get(k));
                 tr.fmt(
@@ -130,7 +127,7 @@ fn error_text(
     let Some((rejected, key, value)) = clash else {
         return String::new();
     };
-    // TS `hotkeyClashLabel`：那一行的标签（去首尾空白），没有标签退回它的值
+    // 那一行的标签（去首尾空白），没有标签退回它的值
     let label = label_key_of(rows, key)
         .map(|k| tr.get(k))
         .unwrap_or_default();
@@ -169,7 +166,7 @@ fn err_icon(doc: &web_sys::Document) -> Option<web_sys::Element> {
     Some(svg)
 }
 
-/// TS `setRowError`：行根末尾的 `span.setting-error-msg[data-local="1"]`，空串摘掉。
+/// 行根末尾的 `span.setting-error-msg[data-local="1"]`，空串摘掉。
 fn set_row_error(anchor: &web_sys::Element, text: &str) {
     let Some(row) = anchor.closest(".setting-row, .row").ok().flatten() else {
         return;
@@ -218,13 +215,13 @@ struct Cap {
     /// 本行生效值（帧 ⊕ 设置页待确认层：刚录的组合在写回期间先回显）
     value: Signal<String>,
     capturing: RwSignal<bool>,
-    /// 本页被拒的重复组合（TS `hotkeyDupErrors` 的这一格）
+    /// 本页被拒的重复组合
     dup: RwSignal<Option<String>>,
     input: NodeRef<leptos::html::Input>,
 }
 
 impl Cap {
-    /// 聚焦 / 点击进入捕获态（TS `start`：占位换成「按下组合键…」，挂 `.is-capturing`）。
+    /// 聚焦 / 点击进入捕获态（占位换成「按下组合键…」，挂 `.is-capturing`）。
     fn start(self) {
         if !self.capturing.get_untracked() {
             self.capturing.set(true);
@@ -315,7 +312,7 @@ impl Cap {
         });
     }
 
-    /// 清空前先确认（TS `confirmHotkeyClear`：清掉唯一的键盘通道前先问一句；取消则回到捕获框）。
+    /// 清空前先确认（清掉唯一的键盘通道前先问一句；取消则回到捕获框）。
     fn ask_clear(self) {
         if self.value.get_untracked().trim().is_empty() {
             return;
@@ -387,7 +384,7 @@ pub(crate) fn HotkeyRow(
         input,
     };
 
-    // 行内错误（TS `syncHotkeyUi` 每轮渲染重判）：宿主失败优先；本页被拒的组合按各行当前值重判，冲突已不在就删记录
+    // 行内错误（随帧与本页记录重判）：宿主失败优先；本页被拒的组合按各行当前值重判，冲突已不在就删记录
     let err = Memo::new(move |_| {
         let rejected = dup.get();
         ctx.state.with(|st| {
@@ -556,7 +553,7 @@ mod tests {
         assert_eq!(clash_of("", &others), None);
     }
 
-    /// TS `hotkeyFailuresOf`：按设置键取宿主清单里的那一项；`duplicate` 带上先占用的键。
+    /// 按设置键取宿主清单里的那一项；`duplicate` 带上先占用的键。
     #[test]
     fn host_failure_reads_the_host_list() {
         let hs = MainHs {
@@ -587,7 +584,7 @@ mod tests {
         assert_eq!(host_failure(&MainHs::default(), TOGGLE_OVERLAY), None);
     }
 
-    /// statusHostIssuesDom「IR-E-08 / IR2-J-12」+ r8 的判重提示：宿主失败优先；重复点名那一行的标签（没有标签退回
+    /// 行内错误：宿主注册失败优先，其次本页的判重提示；重复点名那一行的标签（没有标签退回
     /// 它的值 / 认不出的键原样）；都没有为空串。
     #[test]
     fn row_error_text_prefers_the_host_then_the_local_duplicate() {
