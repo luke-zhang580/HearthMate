@@ -103,7 +103,7 @@ fn related_picks_newest_candidate_over_stale_user_cache() {
     );
 }
 
-/// CR-57（R2）：用户侧缓存在 TS 同形路径 `<userData>/cards/related-cards.json`；
+/// 用户侧缓存路径为 `<userData>/cards/related-cards.json`；
 /// 比内置新时照样胜出，刷新也写到这里。
 #[test]
 fn related_reads_ts_path_under_cards_and_saves_there() {
@@ -125,7 +125,7 @@ fn related_reads_ts_path_under_cards_and_saves_there() {
     );
 }
 
-/// C1-01 / C2-06 运行期契约：生产的 `cardsDb`（每个来源都有值、正在下载）键集必须等于
+/// 运行期契约：生产的 `cardsDb`（每个来源都有值、正在下载）键集必须等于
 /// 契约类型 `CardsDbVM` 的字段表（Rust 真源 `test_support::contract_fields`）——`downloadedBytes` /
 /// `totalBytes` 就是这样漏掉的。
 #[test]
@@ -168,7 +168,7 @@ fn cards_db_vm_covers_every_ts_field() {
 /// `downloadedBytes`（有总长再带 `totalBytes`），下载结束即撤掉；旧实现传空进度闭包，
 /// `cards.downloadingBytes` / `cards.downloadingProgress` 两个文案永远不可达。
 /// 强制刷新时闸门先拦下的是下载前补探 build 的那次请求，
-/// 这时也必须已进入下载（int-r6）。
+/// 这时也必须已进入下载。
 #[test]
 fn card_download_progress_reaches_the_frame() {
     use crate::test_support::GatedHttp;
@@ -200,7 +200,7 @@ const UNBLOCKED_WITHIN: std::time::Duration = std::time::Duration::from_secs(5);
 
 /// 卡库下载期间（HTTP 桩卡在闸门上）另一线程不等闸门放行就读得到卡库状态，
 /// 且看到的是 `downloading`。以前整段 `load` 在 `RwLock` 写锁里，读者要等满 8 s + 3×15 s。
-/// 闸门先拦下的是下载前补探 build 的请求，这段出网同样算下载中（int-r6）。
+/// 闸门先拦下的是下载前补探 build 的请求，这段出网同样算下载中。
 #[test]
 fn card_download_does_not_block_readers() {
     use crate::test_support::{within, GatedHttp};
@@ -375,7 +375,7 @@ fn cloud_round_keeps_global_tables_but_discards_replaced_deck_result() {
     );
 }
 
-/// 批 2 遗留（TS 三处 `reloadLocalMetaStats` 之一）：关掉云统计时已合并的云端 meta 要退回纯本地。
+/// 本地 meta 重载：关掉云统计时已合并的云端 meta 要退回纯本地。
 #[test]
 fn turning_cloud_off_restores_local_meta() {
     let dir = tempfile::tempdir().expect("临时目录");
@@ -411,7 +411,7 @@ fn turning_cloud_off_restores_local_meta() {
     assert!(!stores.with_meta(hm_data::meta::MetaStatsDb::has_external));
 }
 
-/// CR-33 遗留：陈旧回落所用缓存的 `fetchedAt` 在未来（时钟回拨）时，
+/// 时钟回拨边界：陈旧回落所用缓存的 `fetchedAt` 在未来（时钟回拨）时，
 /// 界面用的 `stats_stale_at` 夹到不晚于 now。
 #[test]
 fn stale_cache_time_shown_in_ui_is_not_in_the_future() {
@@ -604,7 +604,7 @@ fn manual_socks5_proxy_speaks_socks() {
     );
 }
 
-/// 真机验收 H-2（M26）：代理收下连接却一直不应答（死代理 / 连接被阻断）时，到建连超时
+/// 无响应代理场景：代理收下连接却一直不应答（死代理 / 连接被阻断）时，到建连超时
 /// [`super::HTTP_CONNECT_TIMEOUT`] 即失败、不等满请求的总超时；错误按「连不上」归类（状态行 / toast 的短因是
 /// 「网络不可达」，不是「请求超时」）。
 #[test]
@@ -987,7 +987,7 @@ fn catchup_reload_skips_rebuild_when_latest_build_is_unchanged() {
     assert_eq!(s.with_cards_mut(|db| db.latest_build), Some(build));
 }
 
-/// 追版本时线上暂时连不上 / 新卡表被 B4-19 拒收——卡表原样（不重读约 10 MB 缓存、
+/// 追版本时线上暂时连不上 / 新卡表因校验失败被拒收——卡表原样（不重读约 10 MB 缓存、
 /// 不重建索引），`load_cards` 报「没换」，追版本任务据此不换只读快照、不重推引擎；拒收原因留在
 /// `cardsDb.error`，线上 build 与下次自动重试时刻进帧（状态页区分「等待数据源」与「更新失败」）。
 /// 旧实现两种情况都整份重读缓存、重建索引、换快照（引擎池缓存全作废），每 30 min 一次。
@@ -1023,7 +1023,7 @@ fn catchup_reload_keeps_the_index_when_offline_or_rejected() {
         "下次自动重试时刻进帧"
     );
 
-    // 线上有新 build，但发布残缺（B4-19 拒收）
+    // 线上有新 build，但发布残缺（完整性校验拒收）
     let stub = StubHttpClient::new();
     stub.route_bytes(
         hm_data::cards::snapshot::HSJSON_LATEST_INDEX_URL,
@@ -1191,7 +1191,7 @@ fn system_proxy_change_rebuilds_the_http_client() {
 }
 
 /// `cloud-endpoints.json` 里的卡库 / 卡图镜像启动即生效——卡库下载走镜像、
-/// 卡图缓存拿同一份基址，非法项回落缺省；老文件没有这些键时一切照旧（R2）。
+/// 卡图缓存拿同一份基址，非法项回落缺省；老文件没有这些键时沿用缺省。
 #[test]
 fn data_source_mirrors_come_from_the_endpoint_override_file() {
     let dir = tempfile::tempdir().expect("临时目录");
@@ -1224,7 +1224,7 @@ fn data_source_mirrors_come_from_the_endpoint_override_file() {
         0,
         "配了镜像就不打缺省地址"
     );
-    // IR-C-09-r1 之后卡表先按 build 目录取：同样走镜像，缺省地址一次都不碰（int-r6）
+    // 卡表先按 build 目录取，同样走镜像，缺省地址一次都不访问。
     assert_eq!(
         stub.call_count("https://hsjson.mirror.cn/v1/251952/zhCN/cards.json"),
         1,
@@ -1876,7 +1876,7 @@ fn quality_flush_failures_back_off_and_give_up_until_next_set() {
 /// 原子写自带 10 / 40 / 160 ms 重试），紧接着的下一拍不得再试。按写前时刻起算时这里会立刻第 2 次写，
 /// 上面那条用例在 Windows runner 上就是这样红的（10 拍里试了 2 次）。
 ///
-/// N4：旧写法第二拍走墙钟 `flush_dirty()`，赌「写完到下一拍不到 250 ms」，
+/// 第二拍若走墙钟 `flush_dirty()`，赌「写完到下一拍不到 250 ms」，
 /// 慢机调度停顿即假红。250 ms 是生产常量（[`super::FLUSH_RETRY_BASE_MS`]），`HM_TEST_TIME_SCALE`
 /// 放大测试侧等待撑不宽它，于是改走注入时刻：读回退避点，墙钟只用来夹「写前 / 写后」，
 /// `sleep` 只保证「至少睡够」——机器越慢夹得越松，不会假红。
@@ -2128,7 +2128,7 @@ fn arena_game_meta_merges_arena_card_winrates() {
     );
 }
 
-/// IR-C-14（用户拍板）：竞技场对局里 `wr` 一列只留竞技场口径——竞技场表外 / 样本不足
+/// 竞技场对局里 `wr` 一列只留竞技场口径——竞技场表外 / 样本不足
 /// （< `ARENA_MIN_WR_SAMPLE`）的牌不再给构筑 `wr`（`wrReliable = false`，界面「—」+「竞技场样本不足」），
 /// 也不再挂 Firestone 构筑注记（来源撤掉）。旧实现保留构筑值与 `cloud` 来源。
 #[test]
@@ -3008,7 +3008,7 @@ fn queued_arena_deckstring_becomes_the_authoritative_deck() {
 /// 竞技场开局码的备牌区（E.T.C. 的乐队、贝阿特丽克丝的并入随从）落到轮次上，
 /// 按随包 deckModel.json 标出并入份数；`ArenaRun.deck` 存并入前的主牌区。用户裁决：并入类按份数并进
 /// 轮次行的牌表（逐抓评分 / 套分同口径），不进牌库的乐队单列；轮次行给竞技场页补好卡名 / 主人名。
-/// 旧实现只解主牌区，备牌区整段丢弃；r7-data 只单列、没并进牌表。
+/// 牌表必须包含备牌区，不能只解析主牌区或将备牌区单列后遗漏合并。
 #[test]
 fn arena_opening_code_sideboards_reach_the_run_and_the_row() {
     use hm_core::deckstring::{encode_deckstring, DeckDefinition, SideboardCard};
@@ -3185,7 +3185,7 @@ fn deck_code(cards: Vec<(i64, i64)>) -> String {
     .expect("编码卡组码")
 }
 
-/// 同一牌表的另一种写法：无备牌区时省掉尾部 `0x00`（CR-36 之前本仓编码器的产物，
+/// 同一牌表的另一种写法：无备牌区时省掉尾部 `0x00`（兼容省略结尾标记的旧码，
 /// 老用户战绩 / 竞技场存档里还留着这种码），两串码文本不同、牌表相同。
 fn legacy_variant(code: &str) -> String {
     use base64::Engine as _;
@@ -3238,7 +3238,7 @@ fn arena_match_groups_by_opening_code_fingerprint_first() {
     assert_eq!(rows[1].wins, 0, "第 2 轮不该记");
 }
 
-/// 缺陷 #2 附记 / §4.6：落库的竞技场局按与 W/L 同一口径（开局码指纹优先）回写轮次模式。
+/// 落库的竞技场局按与 W/L 同一口径（开局码指纹优先）回写轮次模式。
 /// 普通 / 地下两轮交替打：普通轮那一局时间上落在后开的地下轮窗口里，旧实现把「普通」写进地下轮、
 /// 普通轮的模式一直空着（旧轮被污染、新轮缺模式）。
 #[test]
@@ -3284,7 +3284,7 @@ fn arena_mode_follows_the_deck_fingerprint_not_the_time_window() {
     );
 }
 
-/// 缺陷 #2 附记 / §4.6：冷启动追赶里战绩先落库、Decks.log 的开局码随后才绑上（同一份 drain 的投递顺序）。
+/// 冷启动追赶里战绩先落库、Decks.log 的开局码随后才绑上（同一份 drain 的投递顺序）。
 /// 落库那一刻既没有指纹可认、时间窗也对不上这一轮（两路日志锚定差了日期），模式没写；开局码绑上后补写。
 #[test]
 fn arena_mode_backfills_when_the_deck_code_binds_after_the_match() {
@@ -3488,7 +3488,7 @@ fn arena_run_row_picks_carry_card_rarity() {
 /// 「清除全部战绩」落在竞技场落库固化步骤的中间——`settle_arena_run_tallies` 已取到
 /// 清除前的活动集投影（4 局 → 3-1）、还没回 `arena` 锁写入——之后，清除前的分账不得被写回轮次。
 /// 修前三段取锁之间无串行：清除把快照清成 `None`，settle 随即按「只增不减」写入 3-1，战绩已空、
-/// 竞技场页该轮仍是 3-1（裁决 I-05 的「清零」被悄悄抵消）。交错用探针在同一线程里确定地构造。
+/// 竞技场页该轮仍是 3-1（已清零的结果被重新写回）。交错用探针在同一线程里确定地构造。
 #[test]
 fn clearing_matches_mid_settle_does_not_write_back_pre_clear_tallies() {
     use std::sync::atomic::{AtomicUsize, Ordering};
@@ -3653,8 +3653,7 @@ fn stores_with_arena_history(dir: &std::path::Path) -> (Arc<Stores>, i64) {
     (s, base)
 }
 
-/// 选秀每抓一张只重算当前那一轮（旧实现每次整份重建：≤500 轮 × 30 抓逐抓重评分，
-/// C1-04 自测 108–303 ms）。计数断言：30 次选牌后重算的轮数 = 30，「整份重建」= 0。
+/// 选秀每抓一张只重算当前那一轮。计数断言：30 次选牌后重算的轮数 = 30，「整份重建」= 0。
 #[test]
 fn arena_picks_rescore_only_the_current_run() {
     let dir = tempfile::tempdir().expect("临时目录");
@@ -3810,7 +3809,7 @@ fn lookups_reuse_deck_fingerprints_after_one_more_match() {
     );
 }
 
-/// r14 `DeckVM.libDeckId` 的数据源：查表面带卡组库逐套的 id / 码 / 牌表指纹（顺序同 `deck-lib-list`）；
+/// `DeckVM.libDeckId` 的数据源：查表面带卡组库逐套的 id / 码 / 牌表指纹（顺序同 `deck-lib-list`）；
 /// 存 / 删之后下一份查表面跟着变；只读与问题查询不会让它重建。
 #[test]
 fn lookups_carry_the_deck_library_and_follow_its_revision() {

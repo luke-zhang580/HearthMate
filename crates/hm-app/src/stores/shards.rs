@@ -101,7 +101,7 @@ impl Stores {
         out
     }
 
-    /// 查表面重建时现算的牌表指纹累计（IR2-H-06 回归）。
+    /// 查表面重建时现算的牌表指纹累计。
     #[cfg(test)]
     pub(crate) fn lookups_fingerprints_computed(&self) -> u64 {
         self.matches.snapshot().fingerprints_computed
@@ -124,9 +124,9 @@ impl Stores {
         self.meta_shard_at(&cloud, arena)
     }
 
-    /// `AppState.metaStats`（TS `buildMetaStats(game)`）：本地 / 云端构筑 meta；竞技场对局里 `wr` 一列
+    /// `AppState.metaStats`：本地 / 云端构筑 meta；竞技场对局里 `wr` 一列
     /// 换成当前模式 + 职业的竞技场卡牌胜率，竞技场表外 / 样本不足的牌不再保留构筑 `wr`
-    /// （IR-C-14 用户拍板，见 [`hm_data::arena_pick_score::merge_arena_meta_exclusive`]）。
+    /// （见 [`hm_data::arena_pick_score::merge_arena_meta_exclusive`]）。
     /// 云快照由帧装配与其它数据面共用一份（[`crate::app::DataPlane::collect`]）。
     ///
     /// 记忆化键 = `metaStatsRevision`，竞技场对局另加（模式、职业、`arenaRevision`、竞技场云表指纹）。
@@ -213,8 +213,8 @@ impl Stores {
         self.memo.lock().meta_sources.store(&key, value)
     }
 
-    /// meta 两片的记忆化键（TS `memoKey(metaStatsRevision, mode, myClass, arenaRevision)`，
-    /// 另加竞技场云表指纹：云刷新换表不一定抬 `arenaRevision`）。
+    /// meta 两片的记忆化键包含 meta 修订号；竞技场额外包含模式、职业、竞技场修订号和云表指纹，
+    /// 因为云刷新换表不一定抬 `arenaRevision`。
     pub(super) fn meta_shard_key(
         &self,
         cloud: &CloudSnapshot,
@@ -234,7 +234,7 @@ impl Stores {
         )
     }
 
-    /// 竞技场对局要叠进 meta 的那张竞技场卡牌表（TS `pickArenaStatBundle(..).map`）：职业分表
+    /// 竞技场对局要叠进 meta 的那张竞技场卡牌表：职业分表
     /// 优先、缺表回退全职业表；模式已知，普通 / 地下不交叉回退。云统计关或还没拉到时 `None`。
     pub(super) fn arena_meta_table<'a>(
         &self,
@@ -380,7 +380,7 @@ impl Stores {
         self.cloud_shard_at(&self.cloud.snapshot(), input)
     }
 
-    /// `AppState.cloud`（TS `buildCloudState`，按输入键记忆化，M3）。
+    /// `AppState.cloud`，按输入键记忆化。
     ///
     /// **先比键再构建**：旧实现每帧先 `build_cloud_value` 再发现键没变丢掉。
     ///
@@ -432,8 +432,7 @@ pub(super) fn build_cloud_value(
 
 /// `AppState.cloud` 按契约类型 [`hm_contract::types::CloudVM`] 逐字段构造。
 ///
-/// 旧实现用 `Map` + `json!` 手拼：契约类型零构造、键名与大小写只靠人眼对齐，改字段时静态守卫照不出
-/// （C2-05 的 rank / time 空串就出在这段）。现在字段集由类型决定，运行期键集另有对拍测试。
+/// 字段集由契约类型决定，运行期键集另有对拍测试；不依赖手拼键名来维持契约。
 /// 没有任何可挂的内容时返回 `None`（帧里是 `null`）。
 pub(super) fn build_cloud_vm(
     state: &CloudState,
@@ -482,7 +481,7 @@ pub(super) fn build_cloud_vm(
                         player_class: r.player_class,
                         games: r.games as i64,
                         wins: r.wins as i64,
-                        // 梯队胜率与细条的色阶随行下发（TS `wrTone(row.wr)`）
+                        // 梯队胜率与细条的色阶随行下发
                         wr_tone: hm_core::match_stats::wr_tone(r.wr),
                         wr: r.wr,
                     })
@@ -502,7 +501,7 @@ pub(super) fn build_cloud_vm(
         cloud.degraded = Some(true);
         attached = true;
     }
-    // D12：本地原型库补丁落后上游主版本即提示过期
+    // 本地原型库补丁落后上游主版本即提示过期。
     if archetypes.is_stale(state.upstream_constructed_patch.as_deref()) {
         cloud.archetypes_stale = Some(true);
         cloud.archetypes_patch = archetypes.patch_tag().map(str::to_string);
@@ -520,7 +519,7 @@ pub(super) fn constructed_view(
     let mut out = CloudConstructedVM {
         source: CloudSource::Firestone,
         format: state.constructed_format.clone(),
-        // TS `cloudConstructedView({ rank: settings.constructedRank, time: settings.constructedTime })`
+        // 来源切片按本次输入的构筑段位与时间窗写出。
         rank: input.constructed_rank.clone(),
         time: input.constructed_time.clone(),
         updated_at: state.stats_updated_at.map(|v| v as i64),

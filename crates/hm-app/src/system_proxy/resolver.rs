@@ -103,7 +103,7 @@ struct Job {
     target: ProxyTarget,
 }
 
-/// 「跟随系统」代理解析器：见[模块头](self)。
+/// 「跟随系统」代理解析器：见本模块顶部说明。
 pub struct SystemProxyResolver {
     plan: SystemProxyPlan,
     shared: Arc<Shared>,

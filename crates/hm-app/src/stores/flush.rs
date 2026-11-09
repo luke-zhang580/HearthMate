@@ -3,10 +3,10 @@
 use super::*;
 
 impl Stores {
-    /// 写盘防抖的一拍：脏了就落盘（TS 里是各 store 自己的 `persistDebounceMs` 定时器）。
+    /// 写盘防抖的一拍：脏了就落盘。
     ///
     /// 写失败不再每拍（250 ms）重试——磁盘满 / 只读 / 被占用时那是每秒 4 次
-    /// 「建临时文件 + fsync + rename 失败」直到退出。品质按 TS 口径 250 ms × 2ⁿ 退避、
+    /// 「建临时文件 + fsync + rename 失败」直到退出。品质按 250 ms × 2ⁿ 退避、
     /// 连败 3 次（`persist_gave_up`）后停到下一次学习；竞技场按同一公式退避（上限 60 s，不放弃）。
     ///
     /// 退避从**这次写完**的时刻起算：原子写对 rename 的 EACCES 类错误自带 10 / 40 / 160 ms 重试
@@ -38,7 +38,7 @@ impl Stores {
         self.arena.flush()
     }
 
-    /// 备份前的冲刷（TS `backup-data` 开头那一段）：重试队列 spill、竞技场、品质
+    /// 备份前的冲刷：重试队列 spill、竞技场、品质
     /// 全部落盘，**任何一项失败即返回 `Err`**——否则备份包里是旧轮次 / 缺正在重试的战绩，
     /// 界面却报成功。与写盘退避无关：这里总是真写一次。
     ///
@@ -109,7 +109,7 @@ impl Stores {
             }
             copy_one(name, &mut copied, after_file)?;
         }
-        // manifest 的 files 与 TS 一样按白名单顺序
+        // manifest 的 files 按白名单顺序写出。
         copied.sort_by_key(|n| {
             BACKUP_USER_DATA_FILES
                 .iter()
@@ -169,7 +169,7 @@ impl Stores {
     }
 }
 
-/// 写盘退避的基准间隔（TS `quality.ts` 的 250 ms）。
+/// 写盘退避的基准间隔。
 pub(super) const FLUSH_RETRY_BASE_MS: u64 = 250;
 
 /// 品质第 `failures` 次连败之后等多久（[`FLUSH_RETRY_BASE_MS`] × 2^(n-1)）。连败

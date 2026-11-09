@@ -56,8 +56,7 @@ pub(super) fn lossy_config_issue(file_name: &str) -> StoreIssue {
     }
 }
 
-/// 用户侧衍生关系缓存：`<userData>/cards/related-cards.json`（TS `relatedCardsJsonPaths(..)[0]`，
-/// 也是 `refresh-related` 的落盘处，R2）。
+/// 用户侧衍生关系缓存：`<userData>/cards/related-cards.json`，也是 `refresh-related` 的落盘处。
 pub(crate) fn user_related_file(paths: &StorePaths) -> PathBuf {
     paths.cards_cache.join(hm_data::data_files::RELATED_FILE)
 }
@@ -109,7 +108,7 @@ pub(super) fn local_meta_files(
 impl Stores {
     /// 重载本地 meta（用户目录优先、内置模板兜底）并抬版本号。
     ///
-    /// TS `reloadLocalMetaStats`：云统计关闭、`refresh-cards`、`metaDemoMode` 改动三处调用。
+    /// 重载本地 meta：云统计关闭、`refresh-cards`、`metaDemoMode` 改动三处调用。
     ///
     /// 已合并的云端条目在重载后重新套上（`constructed_loaded` 仍为 true，不会重拉）；
     /// 要退回纯本地先调 `MetaStatsDb::clear_external`。

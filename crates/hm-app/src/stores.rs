@@ -74,7 +74,7 @@ use crate::lock_order::{LockRank, OrderedMutex, OrderedRwLock};
 /// 竞技场某职业的逐卡云统计表（普通 / 地下各一份；clippy::type_complexity）。
 type ArenaClassTable = IndexMap<String, ArenaCardCloudStat>;
 
-/// WP-4A（PR-01 / 02 / 05）：原型库装配、历史回填、本机历史索引、对阵矩阵、
+/// 原型库装配、历史回填、本机历史索引、对阵矩阵、
 /// 应用内刷新（`stores/archetype_ops.rs`；不新增锁，也不新增嵌套取锁）。
 mod archetype_ops;
 pub use archetype_ops::{
@@ -126,7 +126,7 @@ pub const STORE_FLUSH_TICK_MS: u64 = 250;
 pub const LEADERBOARD_TICK_MS: u64 = 60_000;
 /* ───────────────────────────── 路径 ───────────────────────────── */
 
-/// 存储文件路径（TS `fsSafe.userDataFile` 的那一组）。
+/// 用户数据目录下各存储文件的路径。
 #[derive(Debug, Clone)]
 pub struct StorePaths {
     /// `%APPDATA%\HearthMate`
@@ -231,7 +231,7 @@ impl SettingsSnapshot {
 
 /* ───────────────────────────── 云内存态 ───────────────────────────── */
 
-/// `metaStats` 分片（`Stores::meta_shard_at`）的竞技场叠加入参（TS `buildMetaStats(game)`）：
+/// `metaStats` 分片（`Stores::meta_shard_at`）的竞技场叠加入参：
 /// 竞技场对局里把当前模式 + 职业的竞技场卡牌胜率叠进 `metaStats`（只覆盖 wr / wrN / wrReliable）。
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct ArenaMetaInput {
@@ -243,7 +243,7 @@ pub struct ArenaMetaInput {
     pub cloud_enabled: bool,
 }
 
-/// `cloud` 分片（`Stores::cloud_shard_at`）的入参（TS `buildCloudState` 读的那几项设置）。
+/// `cloud` 分片（`Stores::cloud_shard_at`）的入参（云统计视图所读的设置）。
 #[derive(Debug, Clone, Default, PartialEq, Eq)]
 pub struct CloudShardInput {
     /// `cloudStatsEnabled`
@@ -268,10 +268,10 @@ impl CloudShardInput {
 
 /* ───────────────────────────── 记忆化 ───────────────────────────── */
 
-/// 按版本号记忆化的重字段（TS `main.ts` 的 `MemoCell` 一族）。
+/// 按版本号记忆化的重字段。
 ///
 /// 每次重建 `rev` +1：分片广播按 revision 判变（[`crate::state::ShardValue`]），
-/// 与 TS 的「按引用判变」同义——键没变 → 同一个 `rev`、同一个 `Arc<Value>`，不深拷贝、不深比较。
+/// 键没变时复用同一个 `rev` 和 `Arc<Value>`，不深拷贝、不深比较。
 ///
 /// **只做查 / 存**：`memo` 是锁序表里的叶子，持着它不许再取任何锁，
 /// 所以构建一律在锁外做完再 [`Memo::store`]。
@@ -353,8 +353,7 @@ impl Revisions {
 
 /// `hm_core::tracker::QualityStore`（Tracker 要的那一面）→ [`Stores::with_quality`]。
 ///
-/// TS 里 `bootTracker` 直接把 `QualityStore` 实例塞给 tracker；Rust 侧 tracker 住在
-/// 引擎锁内（S5，此前是 `Ctx` 锁内）、存储住在锁外，所以中间隔一层 `Arc<Stores>`。
+/// Tracker 位于引擎内部，品质存储由独立的 Stores 持有；此桥通过 `Arc<Stores>` 提供所需接口。
 ///
 /// **不做 IO**：`hm_data` 的 `QualityStore::set` 只置脏标，真正落盘由
 /// [`spawn_flush_loop`](crate::store_tasks::spawn_flush_loop) 的 `flush_dirty` 驱动——否则每学一张牌就写一次盘，
@@ -402,7 +401,7 @@ impl ArchetypeBridge {
 }
 
 impl hm_core::tracker::ArchetypeDb for ArchetypeBridge {
-    /// 实时匹配 + 逐张推测；字段映射见 [`archetype_ops::match_with_guess`]。
+    /// 实时匹配 + 逐张推测；字段映射见 `archetype_ops::match_with_guess`。
     fn match_archetype(
         &self,
         klass: Option<&str>,
@@ -485,7 +484,7 @@ impl Drop for CardsLoadClaim {
 }
 
 impl Stores {
-    /// 按 `bootStores.ts` 的顺序打开全部存储。构造过程永不失败：坏档走 `.corrupt-*`
+    /// 打开各存储，坏档走 `.corrupt-*`
     /// 备份并记进 [`Stores::store_issues`]。
     #[must_use]
     pub fn open(paths: StorePaths, settings: &SettingsSnapshot) -> Arc<Self> {
@@ -494,7 +493,7 @@ impl Stores {
         let net_health = Arc::new(NetHealthTracker::default());
         let http: Arc<dyn HttpClient> = tracked(build_http_client(settings), &net_health);
         // 数据源镜像与云统计端点（第 9 步）共用覆盖文件 `cloud-endpoints.json`：只读一次，
-        // 缺失 / 读不了 / 损坏 / 非法项回落缺省（R2），读不了与不是合法 JSON 的另挂存档问题
+        // 缺失 / 读不了 / 损坏 / 非法项回落缺省，读不了与不是合法 JSON 的另挂存档问题
         let endpoints = hm_data::data_files::read_json(
             &paths
                 .user_data
@@ -575,7 +574,7 @@ impl Stores {
             Some(settings.meta_demo_mode),
         );
 
-        // 8. 对手原型库（WP-4A：来源标注 + 应用内刷新生成的旧文件不遮住更新的内置库）；
+        // 8. 对手原型库：标注来源，应用内刷新生成的旧文件不遮住更新的内置库；
         // 用户目录的 archetypes.json 读不了、不是合法 JSON 或有损读（非 UTF-8）都挂一条 store issue
         let (archetypes, archetypes_read) = archetype_ops::load_archetype_db(&paths);
         issue_board.note_config_read(
@@ -1053,8 +1052,8 @@ struct HttpSlot {
 }
 
 /* ═════════════════════════ 后台任务（Tauri 侧） ═════════════════════════ */
-// WP-2C W2 / P2-4（切法 B5）：`AppHandle` 编排段已搬到 `src/store_tasks.rs`；W3 / P3-2b 起旧路径垫片已删，
-// 调用方一律直引 `crate::store_tasks::…`。`build_http_client` 等出网装配仍在本文件。
+// AppHandle 相关后台编排由 `crate::store_tasks` 提供，调用方直接引用；
+// 出网客户端装配由本模块的 net 子模块提供。
 // 单测经 `super::` 取的私有件（`lock_tests` 的 flush 一拍桩）。
 #[cfg(test)]
 use crate::store_tasks::{store_flush_tick, FlushHost};
@@ -1092,7 +1091,7 @@ pub(crate) fn refresh_leaderboard_blocking(stores: &Stores, now: i64, duo: bool)
         .refresh_leaderboard(stores.http().as_ref(), now, duo)
 }
 
-/// 内存侧车三选一的面卡 → 礼包子卡（TS `bootArena` 里传给 `setPackageMembersOf` 的闭包）。
+/// 内存侧车三选一的面卡 → 礼包子卡。
 #[derive(Debug)]
 struct ChoicePackageMembers {
     choices: Vec<String>,

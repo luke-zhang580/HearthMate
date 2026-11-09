@@ -5,7 +5,7 @@ use super::{
 };
 use tauri::Theme;
 
-/// UI5：标题栏明暗只在变了时设；设失败不记账（下一帧重试）；读到旧设置的那一路后到不覆盖新的。
+/// 标题栏明暗只在变了时设；设失败不记账（下一帧重试）；读到旧设置的那一路后到不覆盖新的。
 #[test]
 fn title_theme_gate_sets_only_on_change_and_never_goes_back() {
     let mut gate = TitleThemeGate::default();

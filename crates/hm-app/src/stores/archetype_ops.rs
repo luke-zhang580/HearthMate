@@ -1,4 +1,4 @@
-//! WP-4A（PR-01 / 02 / 05）：原型库装配、旧战绩重判、本机历史索引、
+//! 原型库装配、旧战绩重判、本机历史索引、
 //! 对阵矩阵与应用内刷新。
 //!
 //! 是 `stores` 的子模块（直接用 [`Stores`] 的私有字段与锁）。锁序照 `stores.rs` 模块头，
@@ -41,7 +41,7 @@ use hm_data::matches::ArchetypeRejudge;
 
 use super::{StorePaths, Stores};
 
-/// 刷新草稿里每个云端原型最多取几张核心卡候选（与旧 `npm run refresh-archetypes` 相同）。
+/// 刷新草稿里每个云端原型最多取几张核心卡候选。
 const DRAFT_CORE_LIMIT: usize = 8;
 /// 核心卡候选的最低平均每局携带份数（同上）。
 const DRAFT_CORE_MIN_PER_GAME: f64 = 0.5;
@@ -255,7 +255,7 @@ impl Stores {
         out
     }
 
-    /// 对阵矩阵真正重算的次数（IR2-H-05 回归）。
+    /// 对阵矩阵真正重算的次数。
     #[cfg(test)]
     pub(crate) fn archetype_matrix_builds(&self) -> u64 {
         self.memo.lock().archetype_matrix_builds
@@ -348,8 +348,8 @@ fn fail(code: IpcErrorCode) -> ArchetypeRefreshReply {
 
 /// 草稿 → 回给界面的报告（去掉整份候选库与 `_draft` / `_comment` 文件内标记，只留要看的）。
 ///
-/// 形状由契约类型 [`ArchetypeRefreshReport`] 定义（此前序列化整份草稿再删键，渲染层手写
-/// `ArchetypeRefreshReportVM`）；逐字段构造，草稿加字段而报告没跟时这里不会悄悄多带。
+/// 形状由契约类型 [`ArchetypeRefreshReport`] 定义；逐字段构造，
+/// 草稿加字段而报告没跟时这里不会悄悄多带。
 fn draft_view(draft: &ArchetypeRefreshDraft) -> ArchetypeRefreshReply {
     ArchetypeRefreshReply::Report(ArchetypeRefreshReport {
         ok: true,

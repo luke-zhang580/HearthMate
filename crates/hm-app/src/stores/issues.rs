@@ -83,7 +83,7 @@ impl RestoreNotice {
         }
     }
 
-    /// `HsVM.restoreNotice` 契约类型（C1-01 合并时由手拼 JSON 改为类型化）。
+    /// `HsVM.restoreNotice` 的契约类型投影。
     pub(super) fn to_vm(&self) -> hm_contract::types::RestoreNoticeVM {
         use hm_contract::types::RestoreNoticeKind as K;
         hm_contract::types::RestoreNoticeVM {
@@ -116,7 +116,7 @@ impl RestoreNotice {
 }
 
 impl Stores {
-    /// 四个存储的存档问题（TS `storeIssuesOf`；设置那一份由 `app.rs` 自己加）。
+    /// 四个存储的存档问题；设置的问题由 app/frame.rs 的 HsVM 装配追加。
     ///
     /// 战绩那一份读发布快照：每帧调用，不能排在一次数秒的分页后面；快照在取存档问题板之前
     /// 取好——问题板是叶子锁，持着它不碰 MatchService 的发布槽。

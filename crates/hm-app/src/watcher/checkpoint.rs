@@ -588,7 +588,7 @@ mod tests {
         );
     }
 
-    /// WCH-03 的闸门：只拦重放能补回的丢失。
+    /// 断点推进闸门只拦重放能补回的丢失。
     #[test]
     fn unsaved_match_gate_only_counts_losses_that_a_replay_recovers() {
         use super::super::{unsaved_matches, SavedReceipt};
@@ -929,7 +929,7 @@ mod tests {
         assert!(watcher.save_log.reason.is_none(), "恢复推进");
     }
 
-    /// WCH-01（集成，WCH-08 的重连与「追赶命中断点」链路）：开局 → 客户端内重连（同一局重打
+    /// 断点与重连的集成链路：开局 → 客户端内重连（同一局重打
     /// CREATE_GAME，STEP=MAIN_ACTION）→ 终局。断点在重连与终局之间保存，终局之后那次保存没来得及写，
     /// 全新引擎从断点回放：回放出的重连开局沿用原局来源键，战绩合并为 1 条。对照：断点里没有
     /// 本局身份时按重打行的时刻算出新键，同一局记成两条。
@@ -1080,7 +1080,7 @@ mod tests {
         assert_eq!(count, 0, "被清除的对局不会回来");
     }
 
-    /// WCH-03（遗留）：投递 panic 丢局的累计是全进程的。日志线程 panic 重建（全新 watcher、同一进程）
+    /// 断点推进的丢失水位：投递 panic 丢局的累计是全进程的。日志线程 panic 重建（全新 watcher、同一进程）
     /// 后回放从头重投：回放期间又丢局照样拦住断点；回放干净就推进，不被重建前的旧累计永远卡住。
     #[test]
     fn a_rebuilt_watcher_is_not_stuck_on_old_losses_but_still_stops_at_new_ones() {
@@ -1140,7 +1140,7 @@ mod tests {
         );
     }
 
-    /// STO-5（片段）：片段写盘失败时战绩照常落库，但断点不越过这一局；修好目录后重启，
+    /// 对局片段写盘边界：片段写盘失败时战绩照常落库，但断点不越过这一局；修好目录后重启，
     /// 重放把缺的片段补写上，断点随之推进。
     #[test]
     fn snippet_write_failure_holds_the_checkpoint_until_a_replay_rewrites_it() {

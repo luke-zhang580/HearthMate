@@ -79,8 +79,8 @@ fn session_dir_prefers_creation_time_over_name() {
     );
 }
 
-/// 增量 tail 的超长行按 **UTF-8 字节**判（TS `Tail.read` → `lineExceedsBytes`，
-/// `MAX_TAIL_LINE_BYTES` = 1 MiB）。旧实现按 UTF-16 码元：40 万个汉字（1.2 MB）的一行照收不误。
+/// 增量 tail 的超长行按 UTF-8 字节判，`MAX_TAIL_LINE_BYTES` = 1 MiB；
+/// 40 万个汉字虽不到 1 MiB 个 UTF-16 码元，UTF-8 字节数已超限，必须丢弃该行。
 #[test]
 fn tail_drops_line_over_byte_budget_even_if_utf16_short() {
     let dir = tempfile::tempdir().expect("临时目录");
@@ -308,7 +308,7 @@ impl std::io::Seek for FlakyReader {
 /// 否则已发出的那部分永久丢失、重试时前面的对局绑不上卡组。
 ///
 /// 只有「分块读两遍」的路径（区间大于 [`super::CATCHUP_SINGLE_READ_MAX`]）会在回放中途读盘：
-/// 这里把上限压到 0 强制走那条路（IR2-H-07 之后小区间整段只读一遍，读失败只会发生在取走 Decks 之前）。
+/// 这里把上限压到 0 强制走那条路（小区间整段只读一遍，读失败只会发生在取走 Decks 之前）。
 #[tokio::test]
 async fn replay_failure_puts_decks_back() {
     super::SINGLE_READ_MAX_OVERRIDE.with(|c| c.set(Some(0)));
@@ -670,7 +670,7 @@ enum Head<'a> {
     Guard { floor: Option<&'a str> },
 }
 
-/// IR-A-02-r1 用例的驱动（`marker` = 反扫重放的观战标记，没有即 `Head::Clear`）。
+/// 观战追赶回归的驱动（`marker` = 反扫重放的观战标记，没有即 `Head::Clear`）。
 async fn catchup_matches(power_text: &str, loading: &[String], marker: Option<&str>) -> usize {
     catchup_matches_with(
         power_text,
@@ -705,7 +705,7 @@ async fn catchup_matches_with(power_text: &str, loading: &[String], head: Head<'
         hm_core::log::arena::SessionAnchor::default(),
     );
     e.feed_loading(loading);
-    // `replay_spectate_marker`：重放标记行 / 挂守卫，交回场景交错的时间边界（IR-A-02-r2 / r3）
+    // `replay_spectate_marker`：重放标记行 / 挂守卫，交回场景交错的时间边界
     let (guarded, boundary) = match head {
         Head::Clear => (false, None),
         Head::Replay(line) => {
@@ -774,7 +774,7 @@ fn mark(at: &str, token: &str) -> String {
     format!("D {at}.0000000 ================== {token} ==================")
 }
 
-/// IR-A-02 只兜住实时路径——冷启动追赶时 LoadingScreen 先于 Power 整段回放、不与
+/// 若观战兜底只在实时路径执行，冷启动追赶时 LoadingScreen 先于 Power 整段回放、不与
 /// Power 交错，场景兜底在观战标记被回放出来之前就跑完了。追赶窗口内「观战一局 → 只打
 /// End Spectator Game → 回主界面 → 竞技场 → 自己排队」的那一局仍按观战拦下，重启 HearthMate
 /// 后追赶补记不出来。修后场景切换按日志时间插进 Power 回放，只喂观战兜底：这一局照常补记。
@@ -880,8 +880,8 @@ async fn catchup_clears_stale_spectating_when_queueing_an_own_game() {
 
 /// 观战那一局整段早于回放起点（它的 CREATE_GAME 不在 64 MiB 窗口里，窗口内最早的一局
 /// 就是自己排队的这一局）时，反扫只重放 `Begin Spectating`，其后「回主界面 → 竞技场 → 自己排队」的
-/// 场景切换也全都早于回放起点。r1 以「回放区间第一批 Power 行」为界，这些切换一律只推进场景状态、
-/// 不喂兜底，窗口内第一局仍按观战拦下。修后按日志时间、以重放的观战标记为界：晚于标记的切换照常喂兜底。
+/// 场景切换也全都早于回放起点。若以「回放区间第一批 Power 行」为界，这些切换只推进场景状态、
+/// 不喂兜底，窗口内第一局仍按观战拦下。这里验证按日志时间、以重放的观战标记为界：晚于标记的切换照常喂兜底。
 /// 对照：在竞技场界面点开好友观战、标记同样早于回放起点——标记之后的第一次切换看到的是「新」标记，
 /// 不得清（只按时间判「活」、却把标记之前的切换也记成「见过标记」的写法会在这里把观战落成战绩）。
 #[tokio::test]
@@ -1029,7 +1029,7 @@ async fn catchup_scene_lines_interleave_by_log_time() {
     assert_eq!(run(Vec::new()).await, vec![(LogKind::Power, 2)]);
 }
 
-/// IR-A-02-r2 / r3：时间边界把场景切换分成两段——排在边界之前的先发（Loading），随后一个空 Power
+/// 时间边界把场景切换分成两段——排在边界之前的先发（Loading），随后一个空 Power
 /// 批次作信号，其余照常按时间插进 Power 回放；边界行本身不交出去。边界隔着午夜（23:50 → 次日
 /// 00:10）时，场景交错的前向展开要从边界那一天起算：只按回放区间起算会把边界折到次日 23:50，
 /// 三次切换全被排到边界之前、回放区间再整体晚一天。不带时间的边界不采用。
@@ -1144,7 +1144,7 @@ fn guard_boundary_is_the_first_timed_line_after_the_window_floor() {
     );
 }
 
-/// B1-14（CR-03 那一半）：mtime 是 epoch、行内时刻是本地墙钟。UTC+8 下 mtime = 本地 22:31，
+/// mtime 是 epoch、行内时刻是本地墙钟。UTC+8 下 mtime = 本地 22:31，
 /// Power 20:00 与 Loading 21:00 必须按 Power → Loading 发出；锚点不换进墙钟帧时
 /// 单次午夜回卷的 6 h 窗口切在错的位置，21:00 的离场被折到前一天、排到对局之前。
 #[test]
@@ -1182,7 +1182,7 @@ fn poll_merge_folds_on_wall_clock_anchors() {
     );
 }
 
-/// B1-14（追赶那一半）：`replay_power_stream` 收 epoch 锚点、按注入的时区换帧。
+/// 追赶时区换算：`replay_power_stream` 收 epoch 锚点、按注入的时区换帧。
 /// UTC+8、两个 mtime 都是本地 22:31：Power 20:00 的对局先于 Decks 21:00 的排队。
 #[tokio::test]
 async fn catchup_interleave_folds_on_wall_clock_anchors() {
@@ -1473,7 +1473,7 @@ fn cancelled_replay_puts_decks_back_and_the_next_tick_replays_cleanly() {
     );
 }
 
-/// `CatchupError` 的 `Display` 与原错误串逐字相同（进 `logIngestError` 上屏）。
+/// `CatchupError` 的 `Display` 保持诊断文本契约，供 `logIngestError` 上屏。
 #[test]
 fn catchup_error_display_matches_legacy_strings() {
     use super::CatchupError;

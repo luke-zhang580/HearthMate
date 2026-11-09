@@ -320,7 +320,7 @@ pub fn sync_tray_menu(app: &AppHandle) {
 /// 托盘菜单点击分发（在 `app::run` 里挂到 `on_menu_event`，外层经 `guard_main` 兜 panic）。
 ///
 /// 这里在事件循环主线程上：两个开关要写 settings.json（有待同步密钥时还写凭据管理器）、
-/// 取 `settings_io` 落盘闸，只投递到阻塞池（[`off_main`]）；主线程上等锁 / 等盘期间所有窗口都停摆。
+/// 取 `settings_io` 落盘闸，只投递到阻塞池（`off_main`）；主线程上等锁 / 等盘期间所有窗口都停摆。
 pub fn on_menu_event(app: &AppHandle, id: &str) {
     match id {
         MENU_SHOW => crate::windows::show_main_window(app),

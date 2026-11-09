@@ -79,7 +79,7 @@ fn arena_view_cloud_shard_and_cloud_writer_do_not_deadlock() {
     }
 }
 
-/// AC-S5（C9）：慢机 / CI 的时间放大系数，读 `HM_TEST_TIME_SCALE`（正数，缺省 1）。
+/// 慢机 / CI 的时间放大系数，读 `HM_TEST_TIME_SCALE`（正数，缺省 1）。
 /// 乘到压测的 `run_for` 与 `stall` 上，两者同比放大，判死锁的相对口径不变；也乘到 [`settle`] 上。
 /// CI 在 rust.yml 的测试步骤上设（ubuntu 3、windows 4）。
 fn time_scale() -> f64 {

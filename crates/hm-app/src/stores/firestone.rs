@@ -34,7 +34,7 @@ impl Stores {
     /// 从当前 Windows 用户的 Overwolf 扩展目录刷新 Firestone 包。
     ///
     /// 发现与 JS 解包先在临时值上完成；结构校验、劣化闸门、原子写全部通过后，才同时
-    /// 替换工作卡库和只读快照。云端点与 Electron 一致：写进包，下一次启动重建云服务。
+    /// 替换工作卡库和只读快照。云端点写进包，下一次启动时重建云服务。
     pub fn refresh_firestone_pack_from_install(&self) -> FirestoneRefreshOutcome {
         match hm_data::cards::firestone::find_local_firestone() {
             Ok(install) => self.apply_firestone_install(&install),

@@ -716,7 +716,7 @@ fn flash_hwnd(hwnd: windows_sys::Win32::Foundation::HWND, flashing: bool) {
     }
 }
 
-/// 主窗原生标题栏「上一次设了什么」（UI5）：按设置修订号认新旧——两条推帧路径（去抖广播 / 主播模式立即推）
+/// 主窗原生标题栏「上一次设了什么」：按设置修订号认新旧——两条推帧路径（去抖广播 / 主播模式立即推）
 /// 并发时，读到旧设置的那一路后到也不覆盖新的；明暗没变不碰窗口。
 #[derive(Debug, Default)]
 pub(crate) struct TitleThemeGate {

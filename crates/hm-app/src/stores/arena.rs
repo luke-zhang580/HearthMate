@@ -85,11 +85,11 @@ impl Stores {
         self.cloud.finish_arena_class_fetch(fetch, fetched, now)
     }
 
-    /// `get-arena-runs` 的完整载荷（TS `arenaRunsView` + IPC 层的赛季窗口与倒序）。
+    /// `get-arena-runs` 的完整载荷：轮次视图按赛季窗口筛选后倒序。
     ///
     /// 每行：`ArenaRun` 的全部字段 + `heroName` / `picks`（**每抓评分**）/ `wins` / `losses` /
     /// `score` / `statsMode` / `statsContext` / `refCards`（**参考榜**，只给进行中的轮次）。
-    /// 与帧装配的 `hs.arenaSeason` / `hs.arenaRunsTotal` 共用同一份记忆化视图（[`Stores::arena_runs_view_at`]）。
+    /// 与帧装配的 `hs.arenaSeason` / `hs.arenaRunsTotal` 共用同一份记忆化视图（`Stores::arena_runs_view_at`）。
     ///
     /// 载荷要交给渲染层，这里是唯一一处复制轮次行：先按引用筛赛季、排倒序，再只克隆可见的那些。
     #[must_use]
@@ -266,8 +266,7 @@ pub(super) fn arena_view_builder<'a>(
     }
 }
 
-/// 一个模式下的全职业表 + 职业分表（**借用**，IR2-H-01 / H-04：旧实现每帧 / 每次重建都把职业分表
-/// 整张深拷贝两份）。云统计关着时两张都缺省。
+/// 借用一个模式下的全职业表与职业分表，避免整表深拷贝；云统计关着时两张都缺省。
 pub(super) fn arena_stat_bundle(
     state: &CloudState,
     cloud_enabled: bool,
@@ -304,7 +303,7 @@ impl hm_data::arena::store::PackageMembers for ChoicePackageMembers {
 
 /// 当拍的 `arenaChoices` / `arenaPackages` → 礼包映射。
 ///
-/// 与 TS 同一门槛：**两者都恰好 3 项**才给映射，否则清空（`None`）——
+/// **两者都恰好 3 项**才给映射，否则清空（`None`）——
 /// 陈旧或残缺的候选不能把别的礼包子卡塞进 picks。
 #[must_use]
 pub fn arena_package_members(

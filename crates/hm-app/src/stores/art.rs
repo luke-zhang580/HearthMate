@@ -55,7 +55,7 @@ impl crate::card_art::ArtSink for Stores {
         }
     }
 
-    /// 国服官网卡库兜底（从 card_art.rs 搬来）：设置开启、中文整卡图、卡库里查得到 dbfId 与
+    /// 国服官网卡库兜底：设置开启、中文整卡图、卡库里查得到 dbfId 与
     /// 中文卡名时才试。检索用卡库只读快照里的中文卡名（国服接口只有中文），按 dbfId 精确匹配；失败如实记进
     /// [`Stores::cn_fallback`]（状态页「网络」行），这里只返回有没有拿到图。
     fn cn_fallback_art(
@@ -113,7 +113,7 @@ impl Stores {
     }
 
     /// 官网卡图缓存。**闭包里不得出网**（外审 A15）：只做 `lookup` / `commit`，检索本身在锁外
-    /// `OfficialFetch::run`（见 [`Stores::official_images`]）。
+    /// `OfficialFetch::run`（见 `Stores::official_images`）。
     pub fn with_official<R>(&self, f: impl FnOnce(&mut OfficialImagesCache) -> R) -> R {
         f(&mut self.official.lock())
     }

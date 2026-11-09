@@ -31,8 +31,8 @@ impl Stores {
     /// 当前取数客户端（跟随 `proxyMode` / `proxyUrl` 变化）。
     ///
     /// 「跟随系统代理」时，系统代理设置只在建客户端那一刻读一次（Windows：IE 代理设置——自动检测 /
-    /// 设置脚本 / 固定代理 / 绕过表，IR2-D-02 起经 WinHTTP 逐地址解析；其它平台：代理环境变量）。这里出网前
-    /// 比对签名（节流 [`PROXY_PROBE_INTERVAL_MS`]），变了就按同一设置重建——开机自启时 HearthMate 先于
+    /// 设置脚本 / 固定代理 / 绕过表，经 WinHTTP 逐地址解析；其它平台：代理环境变量）。这里出网前
+    /// 比对签名（节流 `PROXY_PROBE_INTERVAL_MS`），变了就按同一设置重建——开机自启时 HearthMate 先于
     /// Clash / v2rayN 起来、或中途开关系统代理 / 改 PAC 地址 / 勾「自动检测设置」，都不必再重启。
     #[must_use]
     pub fn http(&self) -> Arc<dyn HttpClient> {
@@ -322,9 +322,8 @@ pub fn build_raw_http_client(
     reqwest_builder_from(&config, false).build()
 }
 
-/// 建连（TCP + 代理隧道 + TLS 握手）的超时上限（真机验收 H-2）。此前只有每次请求的总超时：代理指向不应答的
-/// 地址 / 连接被阻断时，每次尝试都要等满总超时（卡表正文 15 s × 3 次），「刷新卡牌数据」半分钟以上没有结论。
-/// 取 8 s：与 build 探测的总超时同值，慢链路上正常的握手远不到这个数。
+/// 建连（TCP + 代理隧道 + TLS 握手）的超时上限为 8 s，与 build 探测的总超时相同。
+/// 建连另设上限，避免无响应的代理在每次重试中都耗尽较长的正文请求超时。
 pub(crate) const HTTP_CONNECT_TIMEOUT: std::time::Duration = std::time::Duration::from_secs(8);
 
 /// 按代理口径配好 reqwest 构建器（不跟随重定向、建连超时 [`HTTP_CONNECT_TIMEOUT`]）。`report` 为真时手动 / 直连
