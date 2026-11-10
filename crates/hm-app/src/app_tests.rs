@@ -3207,6 +3207,7 @@ fn restore_notice_reaches_hs() {
                 files: 2,
                 attempts: 0,
                 error: None,
+                pending_set_aside: None,
                 ts: 1,
             }),
             ..DataPlane::default()

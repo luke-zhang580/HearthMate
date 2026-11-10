@@ -61,11 +61,23 @@ pub struct RestoreNotice {
     /// 已失败次数（`Deferred` / `Failed`）。
     pub attempts: u32,
     pub error: Option<hm_contract::types::HostErrorVM>,
+    pub pending_set_aside: bool,
     /// 结论产生的时刻（渲染层据此只提示一次）。
     pub ts: i64,
 }
 
 impl RestoreNotice {
+    pub(crate) fn finish_pending_restore(
+        &mut self,
+        (set_aside, issue): (bool, Option<hm_contract::types::HostErrorVM>),
+    ) {
+        if set_aside || issue.is_some() {
+            self.files = self.files.saturating_sub(1);
+            self.pending_set_aside = set_aside;
+            self.error = if set_aside { None } else { issue };
+        }
+    }
+
     #[must_use]
     pub fn new(
         kind: RestoreNoticeKind,
@@ -79,6 +91,7 @@ impl RestoreNotice {
             files,
             attempts,
             error,
+            pending_set_aside: false,
             ts,
         }
     }
@@ -96,6 +109,7 @@ impl RestoreNotice {
             files: i64::try_from(self.files).unwrap_or(i64::MAX),
             attempts: i64::from(self.attempts),
             error: self.error.clone(),
+            pending_set_aside: self.pending_set_aside.then_some(true),
             ts: self.ts,
         }
     }

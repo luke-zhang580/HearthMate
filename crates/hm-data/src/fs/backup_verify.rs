@@ -158,6 +158,7 @@ struct Manifest {
     entries: HashMap<String, BackupManifestEntry>,
     created_at: Option<String>,
     app_version: Option<String>,
+    complete_store_generations: bool,
 }
 
 fn root_matches(root: JsonRoot, value: &Value) -> bool {
@@ -232,6 +233,8 @@ fn read_manifest(backup_dir: &Path) -> Result<Manifest, FsError> {
     Ok(Manifest {
         listed,
         entries: by_name,
+        complete_store_generations: obj.get("completeStoreGenerations").and_then(Value::as_bool)
+            == Some(true),
         created_at: obj
             .get("createdAt")
             .and_then(Value::as_str)
@@ -356,6 +359,24 @@ fn count_lines(
     Ok((good, bad))
 }
 
+/// 缺少快照时，带检查点的 WAL 无法证明其独立完整。也用于读取旧暂存标记。
+pub(super) fn verify_wal_base(staging: &Path, files: &[String]) -> Result<(), FsError> {
+    const MATCH_WAL: &str = "matches.json.wal";
+    if files.iter().any(|name| name == MATCH_WAL)
+        && !files.iter().any(|name| name == "matches.json")
+    {
+        let path = backup_join(staging, MATCH_WAL)?;
+        let bytes = fs::read(&path).map_err(|e| FsError::io("read", &path, e))?;
+        if split_jsonl_lines(&bytes).into_iter().flatten().any(|line| {
+            serde_json::from_str::<Value>(line)
+                .is_ok_and(|value| value.get("op").and_then(Value::as_str) == Some("checkpoint"))
+        }) {
+            return Err(body_defect(MATCH_WAL, "含检查点但缺少配套战绩快照"));
+        }
+    }
+    Ok(())
+}
+
 /// 校验已复制进暂存目录 `staging` 的备份副本（见模块头）。
 ///
 /// - `backup_dir`：备份包原目录（只从这里读 `manifest.json`，它不进暂存）；
@@ -375,6 +396,15 @@ pub fn verify_staged_backup(
 ) -> Result<BackupVerdict, FsError> {
     let manifest = read_manifest(backup_dir)?;
     let entries = check_listing(&manifest, names, staged_files, staged_tree_files)?;
+    let legacy_restore_delta = !manifest.complete_store_generations
+        && backup_dir
+            .file_name()
+            .and_then(|name| name.to_str())
+            .is_some_and(|name| {
+                ["-pre-restore", "-restore-previous", "-restore-rollback"]
+                    .iter()
+                    .any(|suffix| name.ends_with(suffix))
+            });
     let mut skipped_lines = Vec::new();
     let mut legacy_pending_set_aside = false;
     for entry in &entries {
@@ -412,13 +442,24 @@ pub fn verify_staged_backup(
                         PendingMetadata::Reject => {
                             return Err(body_defect(
                                 name,
-                                "待重试队列头或清除元数据无法由当前版本读取",
+                                "待重试队列格式、条目或清除元数据无法由当前版本完整读取",
                             ));
                         }
                     }
                 }
             }
             Some(UserDataBody::Lines) => {
+                if legacy_restore_delta
+                    && ["matches.json.wal", "decks.json.wal"].contains(&name)
+                    && !staged_files
+                        .iter()
+                        .any(|file| Some(file.as_str()) == name.strip_suffix(".wal"))
+                {
+                    return Err(body_defect(
+                        name,
+                        "旧恢复前备份仅包含差量，无法确认配套快照",
+                    ));
+                }
                 let (good, bad) = count_lines(name, &bytes, checkers)?;
                 if good == 0 && bad > 0 {
                     return Err(body_defect(
@@ -433,6 +474,7 @@ pub fn verify_staged_backup(
             None => {}
         }
     }
+    verify_wal_base(staging, staged_files)?;
     Ok(BackupVerdict {
         digests_checked: entries.len(),
         skipped_lines,

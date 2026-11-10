@@ -329,6 +329,7 @@ fn interrupted_swap_resumes_cleanly() {
     write_marker(
         &ud,
         &RestoreMarker {
+            verified_wal_only: false,
             phase: RestorePhase::Swapping,
             ..marker
         },
@@ -998,7 +999,6 @@ fn restoring_a_backup_without_replays_keeps_current_replays() {
 }
 
 const OLD_PENDING: &str = r#"{"v":1,"pending":[{"tag":"old"}],"failed":[]}"#;
-const NEW_PENDING: &str = r#"{"v":1,"pending":[{"tag":"backup"}],"failed":[]}"#;
 
 /// 备份有战绩快照、没有待重投队列——现存队列是恢复前那一代的待写记录，
 /// 挪进回滚目录并随 `-pre-restore` 包留底；换入后启动重投读到的是空队列。
@@ -1068,7 +1068,10 @@ fn restoring_matches_with_pending_swaps_in_the_backup_spill() {
     write(&ud, "matches.json", "old-matches");
     write(&ud, PENDING_MATCHES_FILE, OLD_PENDING);
     write(&bk, "matches.json", r#"["new-matches"]"#);
-    write(&bk, PENDING_MATCHES_FILE, NEW_PENDING);
+    let record =
+        crate::matches::sanitize_match_record(&json!({"ts":1,"result":"WON"})).expect("合法记录");
+    let new_pending = json!({"v":1,"pending":[{"record":record}],"failed":[]}).to_string();
+    write(&bk, PENDING_MATCHES_FILE, &new_pending);
     seal(&bk);
     stage_restore(&BACKUP_USER_DATA_FILES, &bk, &ud, &checkers()).expect("暂存");
     let RestoreOutcome::Applied {
@@ -1086,7 +1089,7 @@ fn restoring_matches_with_pending_swaps_in_the_backup_spill() {
     );
     assert_eq!(
         read(&ud, PENDING_MATCHES_FILE).as_deref(),
-        Some(NEW_PENDING)
+        Some(new_pending.as_str())
     );
     assert_eq!(
         read(&previous_dir, PENDING_MATCHES_FILE).as_deref(),

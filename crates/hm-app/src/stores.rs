@@ -914,6 +914,10 @@ impl Stores {
     pub fn pending_match_writes_vm(&self) -> Option<hm_contract::types::PendingMatchWritesVM> {
         self.matches.pending_match_writes_vm()
     }
+
+    pub(crate) fn pending_startup_result(&self) -> (bool, Option<hm_contract::types::HostErrorVM>) {
+        self.matches.pending_startup_result()
+    }
     pub fn note_lost_matches(&self, n: u32, now: i64) {
         self.matches.note_lost_matches(n, now);
     }

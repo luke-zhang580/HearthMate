@@ -111,9 +111,12 @@ contract! {
         pub kind: RestoreNoticeKind,
         pub files: i64,
         pub attempts: i64,
-        /// 没换成的原因（`discarded` 是标记无效的说明，类别为 `other`）
+        /// 换入失败，或换入后的待重投队列未能完整加载的原因。
         #[serde(skip_serializing_if = "Option::is_none")]
         pub error: Option<HostErrorVM>,
+        /// 旧队列已另行留底，未计入恢复文件数。
+        #[serde(skip_serializing_if = "Option::is_none")]
+        pub pending_set_aside: Option<bool>,
         pub ts: i64,
     }
 }

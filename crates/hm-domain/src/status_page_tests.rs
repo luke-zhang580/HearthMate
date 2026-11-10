@@ -1946,6 +1946,29 @@ fn restore_toast_variants() {
         "status.restoreNotice.applied|n=3,error="
     );
     fx.hs.restore_notice = Some(RestoreNoticeVM {
+        kind: RestoreNoticeKind::Applied,
+        pending_set_aside: Some(true),
+        ..RestoreNoticeVM::default()
+    });
+    let toast = fx.page().restore_toast.expect("旧队列另留底");
+    assert_eq!((toast.tone, toast.sticky), (StatusTone::Warn, false));
+    assert_eq!(
+        render(&toast.text),
+        "status.restoreNotice.pendingSetAside|n=0"
+    );
+    fx.hs.restore_notice = Some(RestoreNoticeVM {
+        kind: RestoreNoticeKind::Applied,
+        files: 1,
+        error: Some(host_err(ErrKind::Perm, "backup failed")),
+        ..RestoreNoticeVM::default()
+    });
+    let toast = fx.page().restore_toast.expect("队列未完整加载");
+    assert_eq!((toast.tone, toast.sticky), (StatusTone::Warn, true));
+    assert_eq!(
+        render(&toast.text),
+        "status.restoreNotice.pendingIssue|n=1,error=err.kind.perm"
+    );
+    fx.hs.restore_notice = Some(RestoreNoticeVM {
         kind: RestoreNoticeKind::Deferred,
         attempts: 2,
         error: Some(host_err(

@@ -41,6 +41,8 @@ pub const BACKUP_USER_DATA_FILES: [&str; USER_DATA_FILES.len()] = file_names(Pic
 
 pub(super) const MATCH_STORE_SNAPSHOT: &str = "matches.json";
 pub(super) const DECK_STORE_SNAPSHOT: &str = "decks.json";
+/// 完整换代完成后生成的恢复前备份包后缀。
+pub const PRE_RESTORE_BACKUP_SUFFIX: &str = "-pre-restore";
 
 /// 用户数据文件表：备份白名单、清除前备份、战绩备份、恢复前正文校验都从这里派生，文件名只在这里写一遍。
 pub const USER_DATA_FILES: [UserDataFile; 13] = [
@@ -608,6 +610,8 @@ struct BackupManifest<'a> {
     /// 整树里没跟随的链接；没有时不写。
     #[serde(skip_serializing_if = "<[String]>::is_empty")]
     skipped_links: &'a [String],
+    #[serde(skip_serializing_if = "Option::is_none")]
+    complete_store_generations: Option<bool>,
     note: &'static str,
 }
 
@@ -622,6 +626,17 @@ pub fn backup_manifest_json(
     entries: &[BackupManifestEntry],
     skipped_links: &[String],
 ) -> Result<String, FsError> {
+    manifest_json(version, created_at, files, entries, skipped_links, None)
+}
+
+fn manifest_json(
+    version: &str,
+    created_at: &str,
+    files: &[String],
+    entries: &[BackupManifestEntry],
+    skipped_links: &[String],
+    complete_store_generations: Option<bool>,
+) -> Result<String, FsError> {
     let manifest = BackupManifest {
         format: BACKUP_MANIFEST_FORMAT,
         version,
@@ -629,6 +644,7 @@ pub fn backup_manifest_json(
         files,
         entries,
         skipped_links,
+        complete_store_generations,
         note: BACKUP_MANIFEST_NOTE,
     };
     let bytes = super::atomic::to_json_bytes(&manifest, Some(2))?;
@@ -857,8 +873,18 @@ pub fn publish_backup_with_links(
                 })
             })
             .collect::<Result<Vec<BackupManifestEntry>, FsError>>()?;
-        let manifest =
-            backup_manifest_json(version, created_at_iso, &copied, &entries, &skipped_links)?;
+        let manifest = if dir_suffix == PRE_RESTORE_BACKUP_SUFFIX {
+            manifest_json(
+                version,
+                created_at_iso,
+                &copied,
+                &entries,
+                &skipped_links,
+                Some(true),
+            )
+        } else {
+            backup_manifest_json(version, created_at_iso, &copied, &entries, &skipped_links)
+        }?;
         super::atomic::write_file_atomic(
             &staging.join("manifest.json"),
             manifest.as_bytes(),

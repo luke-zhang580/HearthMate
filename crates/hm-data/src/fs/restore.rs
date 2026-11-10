@@ -89,7 +89,7 @@ pub const RESTORE_MARKER_VERSION: u32 = 2;
 /// 同一份暂存最多换入几次（失败即撤销、下次启动再试，到上限才丢弃）。
 pub const RESTORE_MAX_ATTEMPTS: u32 = 3;
 /// 换入前的原文件发布成的备份包目录名后缀：`hearthmate-backup-<stamp>-pre-restore`。
-pub const PRE_RESTORE_BACKUP_SUFFIX: &str = "-pre-restore";
+pub use super::backup::PRE_RESTORE_BACKUP_SUFFIX;
 /// 旧口径 `.restore-previous/` 被替换前落成的备份包后缀。
 pub(crate) const RESTORE_PREVIOUS_BACKUP_SUFFIX: &str = "-restore-previous";
 /// 启动时发现的换入残留 `.restore-rollback/` 被清掉前落成的备份包后缀。
@@ -117,12 +117,20 @@ fn displaced_for(files: &[String]) -> Vec<String> {
 
     let has = |name: &str| files.iter().any(|f| f == name);
     let mut out = Vec::new();
-    // 换入快照时，包里缺省的 WAL、归档和待重投仍属于旧快照，随恢复前备份留底。
-    for (snapshot, group) in [
-        (MATCH_STORE_SNAPSHOT, MATCH_STORE_FILES.as_slice()),
-        (DECK_STORE_SNAPSHOT, DECK_STORE_FILES.as_slice()),
+    // WAL-only 完整包从空底座重放，同样换代。显式仅恢复归档或待重投时保留活动代。
+    for (snapshot, wal, group) in [
+        (
+            MATCH_STORE_SNAPSHOT,
+            "matches.json.wal",
+            MATCH_STORE_FILES.as_slice(),
+        ),
+        (
+            DECK_STORE_SNAPSHOT,
+            "decks.json.wal",
+            DECK_STORE_FILES.as_slice(),
+        ),
     ] {
-        if has(snapshot) {
+        if has(snapshot) || has(wal) {
             out.extend(
                 group
                     .iter()
@@ -131,14 +139,20 @@ fn displaced_for(files: &[String]) -> Vec<String> {
             );
         }
     }
-    if has("matches.json") || has("matches.archive.jsonl") {
+    if replaces_match_generation(files) || has("matches.archive.jsonl") {
         out.push(ARCHIVE_INDEX_FILE.to_string());
     }
     // 换入的是另一代战绩，上一代没做完的清空事务不能再拿来回滚
-    if has("matches.json") {
+    if replaces_match_generation(files) {
         out.push(MATCH_CLEAR_JOURNAL_FILE.to_string());
     }
     out
+}
+
+fn replaces_match_generation(files: &[String]) -> bool {
+    files
+        .iter()
+        .any(|name| matches!(name.as_str(), "matches.json" | "matches.json.wal"))
 }
 
 /// 标记所处阶段。
@@ -164,6 +178,9 @@ pub struct RestoreMarker {
     pub staging_next: bool,
     /// 暂存目录里、要换进 userData 的文件名。
     pub files: Vec<String>,
+    /// 此次预览已确认 WAL-only 包可独立重放。旧标记缺省时不替换已有底座。
+    #[serde(default, skip_serializing_if = "is_false")]
+    pub verified_wal_only: bool,
     /// 只挪走不换入的现存文件（快照恢复了、备份里却没有的 WAL / 归档 / 待重投队列等）。
     pub displaced: Vec<String>,
     /// 已失败的换入次数（省略即 0）。
@@ -411,7 +428,7 @@ pub fn prepare_restore(
             .filter(|name| user_data.join(name).exists())
             .cloned()
             .collect();
-        if files.iter().any(|name| name == "matches.json") {
+        if replaces_match_generation(&files) {
             displaced_existing.extend(clear_restore_copies(user_data));
         }
         let preview = RestorePreview {
@@ -442,6 +459,7 @@ pub fn prepare_restore(
             created_at: verdict.created_at,
             app_version: verdict.app_version,
         };
+        let verified_wal_only = wal_only_snapshots(&files).next().is_some();
         Ok(Some(PreparedRestore {
             user_data: user_data.to_owned(),
             preview_dir: preview_dir.clone(),
@@ -451,6 +469,7 @@ pub fn prepare_restore(
                 phase: RestorePhase::Staged,
                 staging_next: false,
                 files,
+                verified_wal_only,
                 displaced,
                 attempts: 0,
                 last_error: None,
@@ -465,6 +484,18 @@ pub fn prepare_restore(
             other
         }
     }
+}
+
+fn wal_only_snapshots(files: &[String]) -> impl Iterator<Item = &'static str> + '_ {
+    [
+        ("matches.json", "matches.json.wal"),
+        ("decks.json", "decks.json.wal"),
+    ]
+    .into_iter()
+    .filter_map(|(snapshot, wal)| {
+        (files.iter().any(|name| name == wal) && !files.iter().any(|name| name == snapshot))
+            .then_some(snapshot)
+    })
 }
 
 /// 最终确认：把已经校验的副本提升为既有恢复计划，再写标记；不重新读取备份来源。
@@ -592,7 +623,12 @@ fn clear_restore_copies(user_data: &Path) -> Vec<String> {
 /// 这一刻的现状补进来——暂存之后、重启之前运行中的还原可能已经把它们删了。
 fn displaced_at_apply(user_data: &Path, marker: &RestoreMarker) -> Vec<String> {
     let mut out = marker.displaced.clone();
-    if !marker.files.iter().any(|f| f == "matches.json") {
+    for name in displaced_for(&marker.files) {
+        if !out.contains(&name) {
+            out.push(name);
+        }
+    }
+    if !replaces_match_generation(&marker.files) {
         return out;
     }
     for name in clear_restore_copies(user_data) {
@@ -936,6 +972,23 @@ pub fn apply_pending_restore(user_data: &Path) -> Result<RestoreOutcome, FsError
     if marker.phase == RestorePhase::Swapping {
         // 上次换入被中断：先回到换入前，再从头换
         undo_swap(user_data, &marker)?;
+    }
+    if !marker.verified_wal_only
+        && wal_only_snapshots(&marker.files).any(|name| user_data.join(name).exists())
+    {
+        return Ok(defer(
+            user_data,
+            marker,
+            hm_core::err_kind::other(
+                "旧恢复计划仅含 WAL，无法确认与当前快照的关系；请重新选择备份并确认",
+            ),
+        ));
+    }
+    if let Err(error) = super::backup_verify::verify_wal_base(
+        &staging_dir(user_data, marker.staging_next),
+        &marker.files,
+    ) {
+        return Ok(defer(user_data, marker, error.host_error()));
     }
     // 撤销后回滚目录只剩空壳；否则可能是上一次成功换入后没安置完的原文件（崩溃 / 落包与改名都失败）
     if let Err(e) = settle_rollback(user_data, now_ms) {

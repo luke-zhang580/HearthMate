@@ -103,6 +103,7 @@ pub(super) fn hs() -> HsVM {
                 kind: ErrKind::Busy,
                 detail: "The process cannot access the file because it is being used by another process. (os error 32)".into(),
             }),
+            pending_set_aside: None,
             ts: 1758268800125,
         }),
         obs_connected: Some(true),

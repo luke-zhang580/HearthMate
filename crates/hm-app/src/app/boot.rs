@@ -191,7 +191,10 @@ pub fn boot(app: &AppHandle, smoke: bool) {
         &snapshot,
     );
     let stores_ms = stores_started.elapsed().as_millis();
-    if let Some(notice) = restore_notice {
+    if let Some((mut notice, pending_replaced)) = restore_notice {
+        if pending_replaced {
+            notice.finish_pending_restore(stores.pending_startup_result());
+        }
         // 用户 2026-10-11 裁定（备份占用上限）：换入恢复时恢复前包刚生成，按恢复后的设置清理较旧的自动备份；
         // 只记日志、不阻塞启动（另起线程）
         if matches!(notice.kind, crate::stores::RestoreNoticeKind::Applied) {
@@ -664,17 +667,21 @@ pub(super) fn notify_lost_matches(
 /// 结论交给界面：成功 / 延期 / 失败都在首帧 toast 一次，未成功的另挂一条存档问题。
 pub(super) fn apply_pending_restore(
     user_data: &std::path::Path,
-) -> Option<crate::stores::RestoreNotice> {
+) -> Option<(crate::stores::RestoreNotice, bool)> {
     use crate::stores::{RestoreNotice, RestoreNoticeKind};
     use hm_data::fs::restore::{apply_pending_restore, RestoreOutcome};
     let now = hm_data::clock::system_now_ms();
-    match apply_pending_restore(user_data) {
+    let mut pending_replaced = false;
+    let notice = match apply_pending_restore(user_data) {
         Ok(RestoreOutcome::Nothing) => None,
         Ok(RestoreOutcome::Applied {
             files,
             displaced,
             previous_dir,
         }) => {
+            pending_replaced = files
+                .iter()
+                .any(|file| file == hm_data::matches::pending::PENDING_MATCHES_FILE);
             tracing::warn!(
                 "[restore] 已从备份换入 {} 个文件（{}）；挪走旧文件 {:?}；换入前的原文件在 {}",
                 files.len(),
@@ -736,6 +743,61 @@ pub(super) fn apply_pending_restore(
                 now,
             ))
         }
+    };
+    notice.map(|notice| (notice, pending_replaced))
+}
+
+#[cfg(test)]
+#[test]
+fn restore_startup_reports_legacy_queue_set_aside_or_preservation_failure() {
+    use hm_data::clock::Clock;
+    use hm_data::fs::restore::{RESTORE_MARKER_FILE, RESTORE_MARKER_VERSION, RESTORE_STAGING_DIR};
+    use hm_data::matches::pending::PENDING_MATCHES_FILE;
+    use hm_data::matches::service::MatchService;
+    use hm_data::matches::store::MatchStoreOptions;
+    use serde_json::json;
+
+    let original = json!({"v": 1, "pending": [], "failed": [], "catchupClearedThrough": 100});
+    for (with_settings, block_copy) in [(false, false), (true, false), (true, true)] {
+        let root = tempfile::tempdir().expect("临时目录");
+        let staging = root.path().join(RESTORE_STAGING_DIR);
+        std::fs::create_dir(&staging).expect("暂存");
+        std::fs::write(staging.join(PENDING_MATCHES_FILE), original.to_string()).expect("旧队列");
+        let mut files = vec![PENDING_MATCHES_FILE];
+        if with_settings {
+            files.push("settings.json");
+            std::fs::write(staging.join("settings.json"), "{}").expect("设置");
+        }
+        // 老版本标记没有队列分类。
+        let marker =
+            json!({"v":RESTORE_MARKER_VERSION, "phase":"staged", "files": files, "displaced":[]});
+        std::fs::write(root.path().join(RESTORE_MARKER_FILE), marker.to_string()).expect("标记");
+        let (mut notice, pending_replaced) = apply_pending_restore(root.path()).expect("换入");
+        assert!(pending_replaced);
+        let pending = root.path().join(PENDING_MATCHES_FILE);
+        let archive = root
+            .path()
+            .join(format!("{PENDING_MATCHES_FILE}.corrupt-42"));
+        if block_copy {
+            std::fs::create_dir(&archive).expect("阻断留底");
+        }
+        let service = MatchService::open(
+            &root.path().join("matches.json"),
+            &pending,
+            MatchStoreOptions {
+                clock: Clock::Fixed(42),
+                ..MatchStoreOptions::default()
+            },
+        );
+        notice.finish_pending_restore(service.pending_startup_result());
+        assert_eq!(notice.files, usize::from(with_settings));
+        assert_eq!(notice.pending_set_aside, !block_copy);
+        assert_eq!(notice.error.is_some(), block_copy);
+        let preserved = if block_copy { pending } else { archive };
+        assert_eq!(
+            std::fs::read_to_string(preserved).expect("保留原字节"),
+            original.to_string()
+        );
     }
 }
 

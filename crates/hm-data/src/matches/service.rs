@@ -77,6 +77,7 @@ pub struct MatchSnapshot {
 
 #[derive(Debug)]
 pub struct MatchService {
+    initial_legacy_pending_set_aside: bool,
     transaction: Mutex<()>,
     store: Mutex<MatchStore>,
     spill: Mutex<PendingMatchSpill>,
@@ -105,6 +106,7 @@ impl MatchService {
             ));
         }
         let service = Self {
+            initial_legacy_pending_set_aside: read.legacy_set_aside && !spill.write_blocked(),
             transaction: Mutex::new(()),
             store: Mutex::new(store),
             spill: Mutex::new(spill),
@@ -124,6 +126,13 @@ impl MatchService {
     }
     pub fn snapshot(&self) -> Arc<MatchSnapshot> {
         Arc::clone(&lock(&self.published))
+    }
+    /// 首次开档对换入的待重投文件的处理结果。启动完成提示在任何重投开始前读取。
+    pub fn pending_startup_result(&self) -> (bool, Option<hm_contract::types::HostErrorVM>) {
+        (
+            self.initial_legacy_pending_set_aside,
+            lock(&self.queue).spill_error.clone(),
+        )
     }
     fn with_store<R>(&self, f: impl FnOnce(&mut MatchStore) -> R) -> R {
         let mut store = lock(&self.store);

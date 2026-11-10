@@ -63,7 +63,7 @@ mod tests {
             (json!({"failed":[],"pending":null}), true, false),
             (
                 json!({"pending":[{"unknown":"legacy tolerated row"}]}),
-                true,
+                false,
                 false,
             ),
             (current, true, false),

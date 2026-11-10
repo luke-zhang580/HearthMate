@@ -233,6 +233,8 @@ pub struct PendingSpillRead {
     pub failed: Vec<FailedMatchWrite>,
     /// 读盘问题，含已留底的损坏 / 旧构建文件；是否拒写看 [`PendingMatchSpill::write_blocked`]。
     pub error: Option<HostErrorVM>,
+    /// 已留底的旧队列按空队列重建。
+    pub(super) legacy_set_aside: bool,
 }
 
 /// 队列文件自己的问题（损坏、认不出、拒写）：没有系统错误可判类别。
@@ -359,7 +361,25 @@ fn has_spill_queue(map: &Map<String, Value>) -> bool {
         .any(|key| map.get(*key).is_some_and(Value::is_array))
 }
 
-/// 分类队列头和清除元数据。队列条目仍沿用启动读取器的逐条容错口径。
+fn decode_queue<T>(value: Option<&Value>, decode: fn(&Value) -> Option<T>) -> (Vec<T>, usize) {
+    match value {
+        None => (Vec::new(), 0),
+        Some(Value::Array(rows)) => {
+            let loaded: Vec<_> = rows.iter().filter_map(decode).collect();
+            let rejected = rows.len() - loaded.len();
+            (loaded, rejected)
+        }
+        Some(_) => (Vec::new(), 1),
+    }
+}
+
+fn queue_value<'a>(map: &'a Map<String, Value>, key: &str) -> Option<&'a Value> {
+    // 早期无版本文件允许一侧为 null，另一侧仍须是数组。
+    map.get(key)
+        .filter(|value| map.contains_key("v") || !value.is_null())
+}
+
+/// 分类队列头和清除元数据。现行文件含不可恢复的条目时，确认前拒收整包。
 pub(crate) fn classify_spill_metadata(
     mut value: Value,
 ) -> crate::fs::backup_verify::PendingMetadata {
@@ -368,7 +388,13 @@ pub(crate) fn classify_spill_metadata(
         return PendingMetadata::Reject;
     };
     match read_clear_metadata(map) {
-        Ok(_) => PendingMetadata::Load,
+        Ok(_)
+            if decode_queue(queue_value(map, "pending"), sanitize_pending).1 == 0
+                && decode_queue(queue_value(map, "failed"), sanitize_failed).1 == 0 =>
+        {
+            PendingMetadata::Load
+        }
+        Ok(_) => PendingMetadata::Reject,
         Err(PendingMetadataError::OlderBuild) => PendingMetadata::SetAside,
         Err(_) => PendingMetadata::Reject,
     }
@@ -423,6 +449,7 @@ impl PendingMatchSpill {
     pub fn read(&mut self) -> PendingSpillRead {
         let existed = self.file.exists();
         let mut error: Option<HostErrorVM> = None;
+        let mut legacy_set_aside = false;
         let raw = read_json_object_safe(&self.file, &self.clock);
         if let Some(io_error) = raw.read_error {
             // I/O 故障不等于内容损坏：fsSafe 刻意保留了原文件，这里必须一起把写盘闸门关上。
@@ -445,6 +472,7 @@ impl PendingMatchSpill {
                     let backup = copy_corrupt(&self.file, &self.clock);
                     error = Some(spill_note(self.note_corrupt_backup(backup.as_deref())));
                     if !self.load_failed {
+                        legacy_set_aside = true;
                         map.clear();
                     }
                 }
@@ -456,8 +484,14 @@ impl PendingMatchSpill {
                 None
             }
         };
-        let pending_arr = map.get("pending").and_then(Value::as_array);
-        let failed_arr = map.get("failed").and_then(Value::as_array);
+        let (pending, bad_pending) = decode_queue(queue_value(&map, "pending"), sanitize_pending);
+        let (failed, bad_failed) = decode_queue(queue_value(&map, "failed"), sanitize_failed);
+        if error.is_none() && bad_pending + bad_failed > 0 {
+            self.load_failed = true;
+            error = Some(spill_note(format!(
+                "invalid pending queue data ({bad_pending} pending, {bad_failed} failed; refusing to overwrite)"
+            )));
+        }
         // 根是合法对象但两个队列都不在：内容无法识别且没被备份过，同样不得覆盖。
         if existed && error.is_none() && !has_spill_queue(&map) {
             self.load_failed = true;
@@ -466,13 +500,10 @@ impl PendingMatchSpill {
             ));
         }
         PendingSpillRead {
-            pending: pending_arr
-                .map(|rows| rows.iter().filter_map(sanitize_pending).collect())
-                .unwrap_or_default(),
-            failed: failed_arr
-                .map(|rows| rows.iter().filter_map(sanitize_failed).collect())
-                .unwrap_or_default(),
+            pending,
+            failed,
             error,
+            legacy_set_aside,
         }
     }
 

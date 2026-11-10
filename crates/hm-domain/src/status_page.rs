@@ -835,6 +835,22 @@ fn restore_toast(hs: &HsVM) -> Option<StatusToastVM> {
         .map_or_else(|| UiText::raw(""), err_toast_text);
     let vars = |error: UiText| [("n", num(notice.attempts)), ("error", error)];
     let (tone, text, sticky) = match notice.kind {
+        RestoreNoticeKind::Applied if notice.pending_set_aside == Some(true) => (
+            StatusTone::Warn,
+            UiText::with_vars(
+                "status.restoreNotice.pendingSetAside",
+                [("n", num(notice.files))],
+            ),
+            false,
+        ),
+        RestoreNoticeKind::Applied if notice.error.is_some() => (
+            StatusTone::Warn,
+            UiText::with_vars(
+                "status.restoreNotice.pendingIssue",
+                [("n", num(notice.files)), ("error", error)],
+            ),
+            true,
+        ),
         RestoreNoticeKind::Applied => (
             StatusTone::Ok,
             UiText::plural(

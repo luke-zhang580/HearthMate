@@ -586,6 +586,8 @@
   "status.storeIssue.invalidJson": "{store}：{file} 不是合法的 JSON，已改用随包数据",
   "status.restoreNotice.applied": "已从备份恢复 {n} 个文件；恢复前的数据已另存为备份（标有 pre-restore），可在「从备份恢复」里找回",
   "status.restoreNotice.applied.one": "已从备份恢复 {n} 个文件；恢复前的数据已另存为备份（标有 pre-restore），可在「从备份恢复」里找回",
+  "status.restoreNotice.pendingSetAside": "本次恢复文件数：{n}。旧待重投队列已另行留底，启动时未加载该队列。",
+  "status.restoreNotice.pendingIssue": "本次恢复文件数：{n}。待重投队列未能完整加载或留底（{error}），详情见存档问题。",
   "status.restoreNotice.deferred": "从备份恢复未完成（{error}），已退回恢复前的数据，下次启动会再试（第 {n} 次失败）；在此期间的改动会在换入前另存为备份",
   "status.restoreNotice.failed": "从备份恢复失败（{error}），当前仍是恢复前的数据",
   "status.restoreNotice.discarded": "待恢复的备份标记无效，已丢弃（数据未改动）：{error}",
