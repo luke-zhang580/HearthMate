@@ -275,6 +275,10 @@ impl TailState {
 
     /// 读出新增的完整行。单次最多读 [`MAX_TAIL_READ_BYTES`]，剩下的下一拍继续。
     pub fn read_new(&mut self) -> Vec<String> {
+        self.read_new_with(|| {})
+    }
+
+    fn read_new_with(&mut self, before_read: impl FnOnce()) -> Vec<String> {
         self.grew = false;
         self.truncated = false;
         self.read_failed = false;
@@ -321,6 +325,7 @@ impl TailState {
             return Vec::new();
         }
         let mut buf = vec![0u8; want];
+        before_read();
         let read = match file.read(&mut buf) {
             Ok(n) => n,
             Err(e) => {
@@ -340,6 +345,20 @@ impl TailState {
                 return Vec::new();
             }
         };
+        // 新游标的尾部可能已经离开旧游标的采样窗口。交付前用同一句柄再检查旧窗口。
+        if let Some(previous) = self.witness.as_ref().filter(|_| !replaced) {
+            match TailWitness::read(&mut file, self.offset) {
+                Ok(current) if current == *previous => {}
+                Ok(_) => {
+                    self.note_failure(&std::io::Error::other("log changed during read"));
+                    return Vec::new();
+                }
+                Err(e) => {
+                    self.note_failure(&e);
+                    return Vec::new();
+                }
+            }
+        }
         if witness.as_ref().is_some_and(|witness| {
             let overlap = witness.tail.len().min(buf.len());
             !witness.tail.ends_with(&buf[buf.len() - overlap..])

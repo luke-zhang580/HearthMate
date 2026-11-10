@@ -8,7 +8,8 @@ use hm_data::fs::restore::{apply_pending_restore, prepare_restore, stage_restore
 use hm_data::matches::pending::PendingMatchSpill;
 use hm_data::matches::sanitize_match_record;
 use hm_data::matches::store::{MatchStore, MatchStoreOptions};
-use hm_data::net::StubHttpClient;
+use hm_data::net::http_client::HttpResponse;
+use hm_data::net::{HttpClient, HttpError, HttpRequest, StubHttpClient};
 use hm_data::restore_checks::body_checkers;
 use serde_json::{json, Value};
 use std::path::{Path, PathBuf};
@@ -27,21 +28,21 @@ fn package(root: &Path, from: &Path, names: &[&str]) -> PathBuf {
         &[],
         |stage| backup_copy_user_data_files(names, from, stage),
     )
-    .unwrap()
+    .expect("publish fixture backup")
     .0
 }
 
 fn restore(pack: &Path, target: &Path) -> Value {
     let pending = prepare_restore(&BACKUP_USER_DATA_FILES, pack, target, &body_checkers())
-        .unwrap()
-        .unwrap();
-    let preview = serde_json::to_value(pending.preview()).unwrap();
-    stage_restore(pending).unwrap();
+        .expect("verify fixture backup")
+        .expect("fixture backup has restorable files");
+    let preview = serde_json::to_value(pending.preview()).expect("serialize restore preview");
+    stage_restore(pending).expect("stage fixture restore");
     let RestoreOutcome::Applied {
         files,
         displaced,
         previous_dir,
-    } = apply_pending_restore(target).unwrap()
+    } = apply_pending_restore(target).expect("apply staged fixture restore")
     else {
         panic!("restore did not apply");
     };
@@ -277,6 +278,100 @@ fn stale_valid_cloud_response_does_not_roll_back_data_after_restart() {
         Some(newest)
     );
     assert_ne!(std::fs::read(&cache).unwrap(), before);
+}
+
+#[test]
+fn unchanged_cloud_body_refreshes_ttl_without_replacing_observations() {
+    let root = tempfile::tempdir().unwrap();
+    let options = |now| CloudStatsOptions {
+        enabled: true,
+        clock: Clock::Fixed(now),
+        ..CloudStatsOptions::default()
+    };
+    let url = POOL_FILES[0].1;
+    let http = StubHttpClient::new();
+    let body =
+        json!({"countedThrough":"2026-11-09 03:00:00","cards":{"BE_004":{"bases":{"NEWER":1}}}});
+    http.route_json(url, &body);
+    let fetch = |now| {
+        CloudStatsService::new(root.path(), options(now)).assemble_card_pools(&http, "constructed")
+    };
+    assert_eq!(fetch(TS), Some(body.clone()));
+    let cache = root.path().join("assemble-card-pools-constructed.json");
+    let before: Value = serde_json::from_slice(&std::fs::read(&cache).unwrap()).unwrap();
+    let later = TS + 24 * 60 * 60 * 1000;
+    assert_eq!(fetch(later), Some(body.clone()));
+    let after: Value = serde_json::from_slice(&std::fs::read(&cache).unwrap()).unwrap();
+    assert_eq!(after["data"], before["data"]);
+    assert_eq!(after["fetchedAt"].as_f64(), Some(later as f64));
+    http.route_status(url, 503);
+    assert_eq!(fetch(later + 1), Some(body));
+    assert_eq!(http.call_count(url), 2, "still within the refreshed TTL");
+}
+
+#[test]
+fn slower_older_cloud_response_cannot_overwrite_a_faster_newer_one() {
+    use std::sync::{mpsc, Mutex};
+    use std::time::Duration;
+
+    #[derive(Debug)]
+    struct Delayed {
+        entered: mpsc::Sender<()>,
+        release: Mutex<mpsc::Receiver<()>>,
+        payload: Value,
+    }
+
+    impl HttpClient for Delayed {
+        fn fetch_response_limited_with_progress(
+            &self,
+            _: &HttpRequest,
+            _: &mut dyn FnMut(u64, Option<u64>),
+        ) -> Result<HttpResponse, HttpError> {
+            self.entered.send(()).expect("signal the older request");
+            self.release
+                .lock()
+                .expect("lock the response gate")
+                .recv_timeout(Duration::from_secs(10))
+                .expect("release the response after the newer cache write");
+            Ok(HttpResponse::ok(
+                serde_json::to_vec(&self.payload).expect("serialize the fixture response"),
+            ))
+        }
+    }
+
+    let root = tempfile::tempdir().unwrap();
+    let options = CloudStatsOptions {
+        enabled: true,
+        clock: CLOCK,
+        ..CloudStatsOptions::default()
+    };
+    let (entered, wait_for_request) = mpsc::channel();
+    let (release, wait_for_release) = mpsc::channel();
+    let slow = Delayed {
+        entered,
+        release: Mutex::new(wait_for_release),
+        payload: json!({"countedThrough":"2026-11-08 03:00:00","cards":{"BE_004":{"bases":{"OLD":1}}}}),
+    };
+    let newer =
+        json!({"countedThrough":"2026-11-09 03:00:00","cards":{"BE_004":{"bases":{"NEW":1}}}});
+    let fast = StubHttpClient::new();
+    fast.route_json(POOL_FILES[0].1, &newer);
+    let mut first = CloudStatsService::new(root.path(), options.clone());
+    let mut second = CloudStatsService::new(root.path(), options);
+    let cache = root.path().join("assemble-card-pools-constructed.json");
+    let (fast_result, slow_result, fast_bytes) = std::thread::scope(|scope| {
+        let pending = scope.spawn(|| first.assemble_card_pools(&slow, "constructed"));
+        wait_for_request
+            .recv_timeout(Duration::from_secs(10))
+            .unwrap();
+        let fast_result = second.assemble_card_pools(&fast, "constructed");
+        let fast_bytes = std::fs::read(&cache);
+        release.send(()).unwrap();
+        (fast_result, pending.join().unwrap(), fast_bytes)
+    });
+    assert_eq!(fast_result, Some(newer.clone()));
+    assert_eq!(slow_result, Some(newer));
+    assert_eq!(std::fs::read(&cache).unwrap(), fast_bytes.unwrap());
 }
 
 #[test]

@@ -572,15 +572,26 @@ impl CloudStatsService {
                 if assemble_write.is_some() {
                     use crate::cards::assemble_pools::counted_through_of;
                     if let Some(cached) = self.read_envelope(name).filter(|cached| {
+                        // 同截止同正文的响应可以确认缓存，刷新 fetchedAt。
                         is_valid(&cached.data)
+                            && cached.data != *json
                             && counted_through_of(&cached.data) >= counted_through_of(json)
                     }) {
-                        self.note_stale(cached.fetched_at);
+                        let fresh = is_cache_fresh(
+                            cached.fetched_at,
+                            self.now(),
+                            CLOUD_CACHE_TTL_MS as f64,
+                        );
+                        if fresh {
+                            self.note_fresh(cached.fetched_at);
+                        } else {
+                            self.note_stale(cached.fetched_at);
+                        }
                         self.note_endpoint_healthy(name);
                         return Some(LoadedEndpoint {
                             source_updated_at: parse::payload_source_updated_at(&cached.data),
                             data: cached.data,
-                            fresh: false,
+                            fresh,
                             fetched_at: cached.fetched_at,
                         });
                     }

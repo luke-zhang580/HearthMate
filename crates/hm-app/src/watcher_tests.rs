@@ -1,5 +1,6 @@
 use super::{
-    error_label, find_newest_session_dir, is_truncated, LogWatcher, TailState, WATCHED_FILES,
+    error_label, find_newest_session_dir, is_truncated, LogWatcher, TailState, TAIL_WITNESS_BYTES,
+    WATCHED_FILES,
 };
 use crate::hs_path::newest_session_dir;
 use std::io::Write as _;
@@ -162,6 +163,32 @@ fn tail_rewinds_in_place_rewrites_that_reach_the_previous_offset() {
         assert_eq!(tail.read_new(), replacement.lines().collect::<Vec<_>>());
         assert!(tail.truncated);
     }
+}
+
+#[test]
+fn tail_defers_a_rewrite_between_the_old_sample_and_the_data_read() {
+    let dir = tempfile::tempdir().unwrap();
+    let path = dir.path().join("Power.log");
+    let line = |ch: &str| format!("{}\n", ch.repeat(TAIL_WITNESS_BYTES as usize - 1));
+    let head = line("H");
+    let old = format!("{head}{}{}", line("A"), line("T"));
+    let new = format!("{head}{}{}{}{}", line("B"), line("X"), line("Y"), line("Z"));
+    std::fs::write(&path, &old).unwrap();
+    let mut tail = TailState::new(path.clone());
+    assert_eq!(tail.read_new(), old.lines().collect::<Vec<_>>());
+    std::fs::OpenOptions::new()
+        .append(true)
+        .open(&path)
+        .unwrap()
+        .write_all(format!("{}{}", line("U"), line("V")).as_bytes())
+        .unwrap();
+
+    let lines = tail.read_new_with(|| std::fs::write(&path, &new).unwrap());
+    assert!(lines.is_empty(), "changed data was published during a read");
+    assert!(tail.read_failed());
+    assert_eq!(tail.offset(), old.len() as u64);
+    assert_eq!(tail.read_new(), new.lines().collect::<Vec<_>>());
+    assert!(tail.truncated);
 }
 
 #[test]
