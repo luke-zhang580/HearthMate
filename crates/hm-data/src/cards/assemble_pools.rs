@@ -159,13 +159,13 @@ fn read_cloud_file(raw: &Value) -> Option<(&str, IndexMap<String, PoolEntry>)> {
 }
 
 /// 只认定宽 `YYYY-MM-DD HH:MM:SS` 的统计截止时间；别的写法当没有。
-fn counted_through_of(raw: &Value) -> Option<&str> {
+pub(crate) fn counted_through_of(raw: &Value) -> Option<&str> {
     raw.get("countedThrough")
         .and_then(Value::as_str)
         .filter(|s| is_counted_through(s))
 }
 
-/// `YYYY-MM-DD HH:MM:SS`：19 个 ASCII 字符，分隔位是 `-` / 空格 / `:`，其余是数字。
+/// 检查定宽 UTC 文本和实际日历值。闰秒不属于观测服务的截止时间格式。
 #[must_use]
 pub fn is_counted_through(s: &str) -> bool {
     s.len() == 19
@@ -175,6 +175,9 @@ pub fn is_counted_through(s: &str) -> bool {
             13 | 16 => b == b':',
             _ => b.is_ascii_digit(),
         })
+        && &s[..4] != "0000"
+        && &s[17..19] != "60"
+        && chrono::NaiveDateTime::parse_from_str(s, "%Y-%m-%d %H:%M:%S").is_ok()
 }
 
 fn has_data(pool: &AssembleCardPool) -> bool {

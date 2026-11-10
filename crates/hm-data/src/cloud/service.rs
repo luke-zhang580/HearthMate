@@ -562,6 +562,29 @@ impl CloudStatsService {
         let fetched = self.fetch_json_detailed(http, url, kind);
         let failure = match &fetched {
             Ok(json) if is_valid(json) => {
+                // 同目录的工作副本可以并发刷新。持锁重读磁盘再决定，避免旧响应晚到覆盖新统计。
+                static ASSEMBLE_CACHE_WRITE: std::sync::Mutex<()> = std::sync::Mutex::new(());
+                let assemble_write = (kind == CloudEndpointKind::AssemblePools).then(|| {
+                    ASSEMBLE_CACHE_WRITE
+                        .lock()
+                        .unwrap_or_else(std::sync::PoisonError::into_inner)
+                });
+                if assemble_write.is_some() {
+                    use crate::cards::assemble_pools::counted_through_of;
+                    if let Some(cached) = self.read_envelope(name).filter(|cached| {
+                        is_valid(&cached.data)
+                            && counted_through_of(&cached.data) >= counted_through_of(json)
+                    }) {
+                        self.note_stale(cached.fetched_at);
+                        self.note_endpoint_healthy(name);
+                        return Some(LoadedEndpoint {
+                            source_updated_at: parse::payload_source_updated_at(&cached.data),
+                            data: cached.data,
+                            fresh: false,
+                            fetched_at: cached.fetched_at,
+                        });
+                    }
+                }
                 let fetched_at = self.now();
                 self.write_cache(name, json, fetched_at);
                 self.note_fresh(fetched_at);
