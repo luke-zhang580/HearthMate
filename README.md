@@ -301,7 +301,7 @@ powershell.exe -NoProfile -ExecutionPolicy Bypass -File scripts/start-dev.ps1
 
 ### 质量门禁与 CI
 
-本轮冻结候选 `faa3f737` 的正式 G1 已通过独立复审，55 步中 53 步通过、2 步警告，零失败、零跳过。WASM gzip 实测主窗 1,005,632 B / 悬浮层 698,155 B，均低于 1,023,000 / 709,000 B 的预算。Windows 安装、升级、卸载、远端 CI 和炉石实战见路线图。
+最新本地正式 G1 绑定冻结候选 `720d52a7`，已通过独立复审。55 步中 53 步通过、2 步警告、0 失败、0 跳过。WASM gzip 实测主窗 1,006,317 B、悬浮层 698,763 B，均低于 1,023,000 B 和 709,000 B 的预算。Windows 装包后的安装、覆盖升级、卸载，以及远端 CI 和炉石实战仍按路线图验收。
 
 - 本地门禁入口 `cargo xtask pre-push`；单项另有 `cargo xtask i18n-audit --check`（文案键缺失 / 占位符不一致即红）、`cargo xtask verify-production-build`（版本号三方一致、卡库快照上限、安装器形状、`tauri.conf.json` 的 `bundle.resources` 覆盖 `data/` 与 `locales/` 全部文件、`LICENSE` / `NOTICE` / `THIRD-PARTY-NOTICES.txt` 随包且第三方声明与根 `Cargo.lock`、`crates/hm-ui/Cargo.lock` 同步、hm-ui 主窗页与悬浮层页自检）、`cargo xtask min-tests --run`（逐套跑 cargo test 并判用例数下限；`--check` 只校验 `xtask/min-tests.json` 本身）。棘轮与基线的数字以文件为准，不在这里写死：用例数下限 `xtask/min-tests.json`、模块环 `xtask/mod-cycles.json`（`cargo xtask mod-cycles --check`）、生产走不到的公开函数 `xtask/src/tasks/dead_pub_fns.rs`（`cargo xtask dead-pub-fns`）、hm-ui 体积 `crates/hm-ui/size-budget.json`（`cargo xtask ui-size`）。
 - Rust：`cargo fmt --check`、`cargo clippy --locked --workspace --all-targets --all-features -- -D warnings`（含复杂度门禁 `cognitive_complexity`，阈值见 `clippy.toml`）、`cargo test --workspace --all-features`（金标夹具缺失即失败，不会静默跳过）。hm-ui 另有 wasm32 clippy（`cargo clippy --locked --manifest-path crates/hm-ui/Cargo.toml --target wasm32-unknown-unknown --all-targets -- -D warnings`），hm-browser 的 fmt / clippy / test 在 `cascade-smoke-rs.yml` 里跑。
