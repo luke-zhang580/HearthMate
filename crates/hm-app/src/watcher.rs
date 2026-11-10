@@ -104,12 +104,65 @@ pub fn is_truncated(size: u64, offset: u64) -> bool {
 
 /* ─────────────────────────────── Tail ─────────────────────────────── */
 
+const TAIL_WITNESS_BYTES: u64 = 1024;
+
+/// 有界检查文件身份和已消费字节的首尾。纯追加不改变这两个采样区间。
+#[derive(Debug, PartialEq, Eq)]
+struct TailWitness {
+    identity: (u64, u64),
+    head: Vec<u8>,
+    tail: Vec<u8>,
+}
+
+impl TailWitness {
+    fn read(file: &mut File, offset: u64) -> std::io::Result<Self> {
+        let sample = offset.min(TAIL_WITNESS_BYTES) as usize;
+        let mut head = vec![0; sample];
+        let mut tail = vec![0; sample];
+        let identity = tail_file_identity(file)?;
+        file.seek(SeekFrom::Start(0))?;
+        file.read_exact(&mut head)?;
+        file.seek(SeekFrom::Start(offset - sample as u64))?;
+        file.read_exact(&mut tail)?;
+        Ok(Self {
+            identity,
+            head,
+            tail,
+        })
+    }
+}
+
+#[cfg(windows)]
+fn tail_file_identity(file: &File) -> std::io::Result<(u64, u64)> {
+    use std::os::windows::io::AsRawHandle as _;
+    use windows_sys::Win32::Storage::FileSystem::{
+        GetFileInformationByHandle, BY_HANDLE_FILE_INFORMATION,
+    };
+    let mut info = std::mem::MaybeUninit::<BY_HANDLE_FILE_INFORMATION>::uninit();
+    // SAFETY: the file owns a live handle and info is a writable output buffer.
+    if unsafe { GetFileInformationByHandle(file.as_raw_handle(), info.as_mut_ptr()) } == 0 {
+        return Err(std::io::Error::last_os_error());
+    }
+    // SAFETY: the API succeeded and initialized the entire structure.
+    let info = unsafe { info.assume_init() };
+    let index = (u64::from(info.nFileIndexHigh) << 32) | u64::from(info.nFileIndexLow);
+    Ok((u64::from(info.dwVolumeSerialNumber), index))
+}
+
+#[cfg(unix)]
+fn tail_file_identity(file: &File) -> std::io::Result<(u64, u64)> {
+    use std::os::unix::fs::MetadataExt as _;
+    let meta = file.metadata()?;
+    Ok((meta.dev(), meta.ino()))
+}
+
 /// 单个文件的 tail 游标。行切分（BOM / CRLF / NUL / 超长行 / 跨块 UTF-8）全托给
 /// `hm_core::log::tail::CatchupLineSplitter` 的字节档，超长行按 UTF-8 字节判。
 #[derive(Debug)]
 pub struct TailState {
     path: PathBuf,
     offset: u64,
+    witness: Option<TailWitness>,
     splitter: CatchupLineSplitter,
     /// 本次 stat 到的 mtime（跨文件归并的日期锚）。
     anchor_ms: i64,
@@ -133,6 +186,7 @@ impl TailState {
         TailState {
             path,
             offset: 0,
+            witness: None,
             splitter: CatchupLineSplitter::with_byte_limit(0, MAX_TAIL_LINE_BYTES),
             anchor_ms: 0,
             grew: false,
@@ -176,15 +230,29 @@ impl TailState {
     /// 把增量起点钉到已解析的行边界。
     pub fn seek_to(&mut self, offset: u64) {
         self.offset = offset;
+        self.witness = None;
         self.seek_end_pending = false;
         self.splitter = CatchupLineSplitter::with_byte_limit(offset, MAX_TAIL_LINE_BYTES);
+    }
+
+    fn seek_to_file(&mut self, file: &mut File, offset: u64) -> std::io::Result<()> {
+        let witness = (offset > 0)
+            .then(|| TailWitness::read(file, offset))
+            .transpose()?;
+        self.seek_to(offset);
+        self.witness = witness;
+        Ok(())
     }
 
     /// 跳到文件末尾（追赶降级 / 跳过时用）。文件还没生成时从 0 起（之后写出的都是新行）；其他读失败
     /// 保持原偏移、记一次读失败，跳尾留到下一次读重试：偏移落到 0 会把整份历史当实时行重放。
     pub fn seek_to_end(&mut self) {
-        match std::fs::metadata(&self.path) {
-            Ok(meta) => self.seek_to(meta.len()),
+        let result = File::open(&self.path).and_then(|mut file| {
+            let size = file.metadata()?.len();
+            self.seek_to_file(&mut file, size)
+        });
+        match result {
+            Ok(()) => {}
             Err(e) if e.kind() == std::io::ErrorKind::NotFound => self.seek_to(0),
             Err(e) => {
                 self.seek_end_pending = true;
@@ -216,8 +284,11 @@ impl TailState {
                 return Vec::new();
             }
         }
-        let meta = match std::fs::metadata(&self.path) {
-            Ok(m) => m,
+        let (mut file, meta) = match File::open(&self.path).and_then(|file| {
+            let meta = file.metadata()?;
+            Ok((file, meta))
+        }) {
+            Ok(open) => open,
             Err(e) => {
                 self.note_failure(&e);
                 return Vec::new();
@@ -225,27 +296,27 @@ impl TailState {
         };
         self.anchor_ms = mtime_ms(&meta);
         let size = meta.len();
-        if is_truncated(size, self.offset) {
-            // 炉石重开了同名文件：从头再读，解析器状态由调用方重置
-            tracing::info!("[watcher] {} 被截断，从头重读", self.path.display());
-            self.seek_to(0);
-            self.grew = true;
-            self.truncated = true;
-        }
-        if size == self.offset {
+        let replaced = if is_truncated(size, self.offset) {
+            true
+        } else if let Some(witness) = &self.witness {
+            match TailWitness::read(&mut file, self.offset) {
+                Ok(current) => current != *witness,
+                Err(e) => {
+                    self.note_failure(&e);
+                    return Vec::new();
+                }
+            }
+        } else {
+            false
+        };
+        if !replaced && size == self.offset {
             self.failures = 0;
             self.last_error = None;
             return Vec::new();
         }
-        let want = usize::try_from((size - self.offset).min(MAX_TAIL_READ_BYTES)).unwrap_or(0);
-        let mut file = match File::open(&self.path) {
-            Ok(f) => f,
-            Err(e) => {
-                self.note_failure(&e);
-                return Vec::new();
-            }
-        };
-        if let Err(e) = file.seek(SeekFrom::Start(self.offset)) {
+        let pos = if replaced { 0 } else { self.offset };
+        let want = usize::try_from((size - pos).min(MAX_TAIL_READ_BYTES)).unwrap_or(0);
+        if let Err(e) = file.seek(SeekFrom::Start(pos)) {
             self.note_failure(&e);
             return Vec::new();
         }
@@ -257,12 +328,41 @@ impl TailState {
                 return Vec::new();
             }
         };
+        buf.truncate(read);
+        let next = pos + read as u64;
+        let witness = match (next > 0)
+            .then(|| TailWitness::read(&mut file, next))
+            .transpose()
+        {
+            Ok(witness) => witness,
+            Err(e) => {
+                self.note_failure(&e);
+                return Vec::new();
+            }
+        };
+        if witness.as_ref().is_some_and(|witness| {
+            let overlap = witness.tail.len().min(buf.len());
+            !witness.tail.ends_with(&buf[buf.len() - overlap..])
+                || (!replaced
+                    && self
+                        .witness
+                        .as_ref()
+                        .is_some_and(|previous| !witness.head.starts_with(&previous.head)))
+        }) {
+            self.note_failure(&std::io::Error::other("log changed during read"));
+            return Vec::new();
+        }
+        if replaced {
+            // 本拍读取成功后才重置，读失败时下次仍按旧游标核对。
+            tracing::info!("[watcher] {} 被截断或替换，从头重读", self.path.display());
+            self.seek_to(0);
+            self.truncated = true;
+        }
         self.failures = 0;
         self.last_error = None;
-        buf.truncate(read);
-        let pos = self.offset;
-        self.offset += read as u64;
-        self.grew = read > 0;
+        self.offset = next;
+        self.witness = witness;
+        self.grew = replaced || read > 0;
         self.splitter.push(pos, &buf)
     }
 }
@@ -1101,17 +1201,17 @@ impl LogWatcher {
     /// 整读一个小文件：超 8 MiB 只取尾部。
     fn read_whole(&mut self, idx: usize) -> Result<Vec<String>, CatchupError> {
         let path = self.tail(idx).path.clone();
-        let meta = match std::fs::metadata(&path) {
-            Ok(m) => m,
+        let mut file = match File::open(&path) {
+            Ok(file) => file,
             Err(e) if e.kind() == std::io::ErrorKind::NotFound => {
                 self.tail(idx).seek_to(0);
                 return Ok(Vec::new());
             }
             Err(e) => return Err(CatchupError::Read(e)),
         };
+        let meta = file.metadata().map_err(CatchupError::Read)?;
         self.tail(idx).anchor_ms = mtime_ms(&meta);
         let size = meta.len();
-        let mut file = File::open(&path).map_err(CatchupError::Read)?;
         let start = tail::whole_catchup_line_start(&mut file, size).map_err(CatchupError::Scan)?;
         file.seek(SeekFrom::Start(start))
             .map_err(CatchupError::Read)?;
@@ -1119,25 +1219,27 @@ impl LogWatcher {
         file.read_to_end(&mut buf).map_err(CatchupError::Read)?;
         let mut splitter = CatchupLineSplitter::new(start, MAX_CATCHUP_LINE_CHARS);
         let lines = splitter.push(start, &buf);
-        self.tail(idx).seek_to(splitter.line_boundary().max(start));
+        self.tail(idx)
+            .seek_to_file(&mut file, splitter.line_boundary().max(start))
+            .map_err(CatchupError::Read)?;
         Ok(lines)
     }
 
     /// Power 追赶：定位回放起点，再分块回放。
     async fn catchup_power<R: Runtime>(&mut self, app: &AppHandle<R>) -> Result<(), CatchupError> {
         let path = self.tail(POWER).path.clone();
-        let meta = match std::fs::metadata(&path) {
-            Ok(m) => m,
+        let mut file = match File::open(&path) {
+            Ok(file) => file,
             Err(e) if e.kind() == std::io::ErrorKind::NotFound => {
                 // 启动时日志尚未创建，后续增量读取也要能够建立断点。
-                return self.skip_power(app, 0);
+                return self.skip_power(app, None, 0);
             }
             Err(e) => return Err(CatchupError::Read(e)),
         };
+        let meta = file.metadata().map_err(CatchupError::Read)?;
         let size = meta.len();
         let power_anchor = mtime_ms(&meta);
         self.tail(POWER).anchor_ms = power_anchor;
-        let mut file = File::open(&path).map_err(CatchupError::Read)?;
         let mut cancellation =
             SessionCancellation::new(self.logs_dir.clone(), self.session_dir.clone());
         let usable = self.usable_checkpoint(app, &mut file, size, &mut cancellation);
@@ -1201,12 +1303,12 @@ impl LogWatcher {
             .map_err(CatchupError::Scan)?
             .unwrap_or(size);
             note_skipped_replay(skipped_from, boundary);
-            return self.skip_power(app, boundary);
+            return self.skip_power(app, Some(&mut file), boundary);
         };
         note_skipped_replay(skipped_from, line_start);
         self.replay_floor = Some(line_start);
         if line_start == size {
-            return self.skip_power(app, size);
+            return self.skip_power(app, Some(&mut file), size);
         }
 
         // 观战守卫：回放前一次反扫观战标记（finally 无条件配对）；
@@ -1253,7 +1355,9 @@ impl LogWatcher {
                 scene_boundary.as_deref(),
             )
             .await?;
-        self.tail(POWER).seek_to(boundary.max(line_start));
+        self.tail(POWER)
+            .seek_to_file(&mut file, boundary.max(line_start))
+            .map_err(CatchupError::Read)?;
         self.finish_catchup(app);
         Ok(())
     }
@@ -1332,10 +1436,17 @@ impl LogWatcher {
     fn skip_power<R: Runtime>(
         &mut self,
         app: &AppHandle<R>,
+        file: Option<&mut File>,
         size: u64,
     ) -> Result<(), CatchupError> {
         self.replay_floor = Some(size);
-        self.tail(POWER).seek_to(size);
+        if let Some(file) = file {
+            self.tail(POWER)
+                .seek_to_file(file, size)
+                .map_err(CatchupError::Read)?;
+        } else {
+            self.tail(POWER).seek_to(0);
+        }
         self.finish_catchup(app);
         Ok(())
     }

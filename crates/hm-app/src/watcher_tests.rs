@@ -150,6 +150,35 @@ fn tail_detects_truncation_and_rereads() {
     assert_eq!(tail.offset(), 6);
 }
 
+#[test]
+fn tail_rewinds_in_place_rewrites_that_reach_the_previous_offset() {
+    for replacement in ["new one\nnew two\n", "new one\nnew two\nextra\n"] {
+        let dir = tempfile::tempdir().expect("临时目录");
+        let path = dir.path().join("Power.log");
+        std::fs::write(&path, "old one\nold two\n").expect("旧日志");
+        let mut tail = TailState::new(path.clone());
+        tail.seek_to_end();
+        std::fs::write(&path, replacement).expect("原地截断后重写");
+        assert_eq!(tail.read_new(), replacement.lines().collect::<Vec<_>>());
+        assert!(tail.truncated);
+    }
+}
+
+#[test]
+fn tail_recognizes_replaced_file_even_with_an_identical_prefix() {
+    let dir = tempfile::tempdir().expect("临时目录");
+    let path = dir.path().join("Power.log");
+    std::fs::write(&path, "same\n").expect("旧日志");
+    let mut tail = TailState::new(path.clone());
+    assert_eq!(tail.read_new(), ["same"]);
+    std::fs::rename(&path, path.with_extension("old")).expect("轮转");
+    assert!(tail.read_new().is_empty());
+    assert!(!tail.read_failed());
+    std::fs::write(&path, "same\nnew\n").expect("替换");
+    assert_eq!(tail.read_new(), ["same", "new"]);
+    assert!(tail.truncated);
+}
+
 /// 截断后**同一次**读就读到了新内容（offset 已前进），也必须报告截断，
 /// 否则调用方不重置解析器、沿用旧实体表。
 #[test]
