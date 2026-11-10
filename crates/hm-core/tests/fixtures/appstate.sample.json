@@ -657,7 +657,8 @@
         "kind": "busy",
         "detail": "The process cannot access the file because it is being used by another process. (os error 32)"
       },
-      "ts": 1758268800125
+      "ts": 1758268800125,
+      "pendingSetAside": false
     },
     "obsConnected": true,
     "obsForeignRecording": false,
