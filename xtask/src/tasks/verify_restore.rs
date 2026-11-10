@@ -287,7 +287,11 @@ mod tests {
         };
         has(
             "crates/hm-data/src/fs/backup.rs",
-            "UserDataFile::json(\"matches.json\", JsonRoot::Array)",
+            "pub(super) const MATCH_STORE_SNAPSHOT: &str = \"matches.json\";",
+        );
+        has(
+            "crates/hm-data/src/fs/backup.rs",
+            "pub const BACKUP_USER_DATA_FILES: [&str; USER_DATA_FILES.len()] = file_names(Pick::All);",
         );
         has(
             "crates/hm-data/src/matches/clear.rs",
@@ -313,8 +317,8 @@ mod tests {
         let layout = src("crates/hm-data/src/lib.rs");
         let backup = src("crates/hm-data/src/fs/backup.rs");
         let start = backup
-            .find("pub const BACKUP_USER_DATA_FILES")
-            .expect("backup.rs 里找不到 BACKUP_USER_DATA_FILES");
+            .find("pub const USER_DATA_FILES:")
+            .expect("backup.rs 里找不到 USER_DATA_FILES");
         let whitelist = &backup[start..start + backup[start..].find("];").unwrap()];
         for (name, _, _) in EXPECTED {
             assert!(
@@ -322,8 +326,13 @@ mod tests {
                 "hm-data lib.rs 文件全景里没有 {name}"
             );
             let quoted = format!("\"{name}\"");
+            let entry = if name == "matches.json" {
+                "UserDataFile::json(MATCH_STORE_SNAPSHOT, JsonRoot::Array)"
+            } else {
+                quoted.as_str()
+            };
             assert_eq!(
-                whitelist.contains(&quoted),
+                whitelist.contains(entry),
                 name != "matches.clear-journal.json",
                 "{name} 与备份白名单的关系不对"
             );
