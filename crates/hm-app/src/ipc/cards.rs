@@ -1201,7 +1201,12 @@ mod tests {
         use crate::app::{build_frame_with, DataPlane, EngineFrameInput};
         use hm_core::deckstring::DeckDefinition;
         use hm_core::test_support::scenario::deck_code;
+        use hm_data::clock::LocalTz;
         use std::{path::PathBuf, sync::Arc};
+        // The synthetic Power.log has times of day. Pin the captured session's
+        // date and timezone while feeding it through the normal live path.
+        const MATCH_START_MS: i64 = 1_794_189_600_000; // 2026-11-09 10:00 UTC+8
+        const CAPTURE_NOW_MS: i64 = MATCH_START_MS + 5 * 60_000;
         let out = PathBuf::from(std::env::var_os("HM_D63_EXPORT_DIR").expect("export directory"));
         let input: serde_json::Value =
             serde_json::from_slice(&std::fs::read(out.join("input.json")).expect("frozen input"))
@@ -1229,15 +1234,17 @@ mod tests {
         let mut i18n = crate::context::I18n::default();
         i18n.load(&root.join("locales"), "zh-CN");
         ctx.replace_i18n(i18n);
-        ctx.engine().install(crate::engine::Engine::new(
+        ctx.engine().install(crate::engine::Engine::with_local_tz(
             db.clone(),
             "zhCN",
             &root.join("data/rules"),
+            LocalTz::Fixed(480),
         ));
         let definition: DeckDefinition = serde_json::from_value(input["deck"].clone()).unwrap();
         let code = deck_code(&definition);
         ctx.engine()
             .with(|e| {
+                e.tracker_mut().set_now(Box::new(|| CAPTURE_NOW_MS));
                 e.tracker_mut()
                     .set_active_deck(&code)
                     .expect("production deck code");
@@ -1257,6 +1264,10 @@ mod tests {
                 .read(|e| e.tracker().game_vm().match_started_at)
                 .flatten()
                 .expect("parser started match");
+            assert_eq!(
+                started, MATCH_START_MS,
+                "capture uses the frozen match date"
+            );
             let mut replies = Vec::new();
             for query in phase["queries"].as_array().unwrap() {
                 let id = query["cardId"].as_str().unwrap();
