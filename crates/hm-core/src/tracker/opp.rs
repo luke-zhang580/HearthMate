@@ -192,21 +192,61 @@ impl Tracker {
             .opp_hand
             .values()
             .map(|rec| {
-                let known_card = rec
-                    .card_id
-                    .as_deref()
-                    .and_then(|id| self.cards.get_by_alias(id));
+                let card_id = rec.card_id.as_deref().filter(|id| !id.is_empty());
+                let known_card = card_id.and_then(|id| self.cards.get_by_alias(id));
+                let chest = crate::card_id::TIMELESS_CHEST;
+                let displayed = self.public_hand_creator(rec.entity_id);
+                let from_chest = displayed == Some(chest);
+                let creator = rec.creator_card_id.as_deref().or(displayed);
+                let live_creator_pool = card_id.is_none()
+                    && creator
+                        .is_some_and(|id| self.shared_creator_filter(id, rec.entity_id).is_some());
+                let coin = !rec.opening_coin
+                    && (self
+                        .cs
+                        .coin_entities
+                        .get(&rec.entity_id)
+                        .is_some_and(|id| id == card_id.unwrap_or_default())
+                        || card_id.map_or(
+                            from_chest || rec.creator_card_id.as_deref() == Some(chest),
+                            |id| {
+                                crate::card_id::is_the_coin(id)
+                                    || matches!(id, "JAIL_504t" | "JAIL_504t2" | "JAIL_504t3")
+                            },
+                        ));
                 // 界面看到的创建者：附魔 / 衍生换成显示父卡（卡名、卡图锚点按它取）；
                 // 候选与时间之沙的门槛仍按日志里的原始创建者查
-                let creator_id = self.display_creator(rec.creator_card_id.as_deref());
+                let creator_id = self.display_creator(
+                    rec.creator_card_id
+                        .as_deref()
+                        .or(rec
+                            .elemental_pick
+                            .map(|_| crate::card_id::ELEMENTAL_OF_MADNESS))
+                        .or(displayed.filter(|_| live_creator_pool || from_chest)),
+                );
                 // 身份已确定的手牌没有其它候选；关联卡的其它衍生物不是这张牌的可能身份。
                 // 时间之沙创建的牌没带 `SHATTERED` 也不给（`created_candidates_allowed`）。
                 let pool = if rec.opening_coin
-                    || rec.card_id.as_deref().is_some_and(|id| !id.is_empty())
-                    || !self
-                        .created_candidates_allowed(rec.entity_id, rec.creator_card_id.as_deref())
+                    || coin
+                    || card_id.is_some()
+                    || live_creator_pool
+                    || !self.created_candidates_allowed(rec.entity_id, creator)
                 {
                     None
+                } else if let Some(pick) = rec.elemental_pick {
+                    pick.attack.and_then(|attack| {
+                        let pool = self.elemental_spell_pool(attack)?;
+                        let cards: Vec<_> = pool
+                            .cards
+                            .into_iter()
+                            .map(|c| PossibleCardVM {
+                                card_id: c.card_id,
+                                name: c.name,
+                                cost: c.cost,
+                            })
+                            .collect();
+                        (!cards.is_empty()).then_some(cards)
+                    })
                 } else {
                     // 未来的时光流汇的复制先于创建者关联池：身份就是同一地标刚召唤的那只
                     self.conflux_future_candidate(rec.entity_id).or_else(|| {
@@ -283,6 +323,7 @@ impl Tracker {
                     turn: rec.turn,
                     origin: rec.origin,
                     opening_coin: rec.opening_coin.then_some(true),
+                    coin: coin.then_some(true),
                     pos: self.cs.entity_pos.get(&rec.entity_id).copied(),
                     card_id: rec.card_id.clone(),
                     // 拼装随从组出「基础名 · 拼入名」
@@ -324,6 +365,8 @@ impl Tracker {
                         .contains(&rec.entity_id)
                         .then_some(true),
                     possible_cards: pool,
+                    live_creator_pool: (live_creator_pool && !coin && !rec.opening_coin)
+                        .then_some(true),
                     gift: gift.then_some(true),
                     markers: (!marks.is_empty()).then_some(marks),
                     buffs: (!buffs.is_empty()).then_some(buffs),
@@ -581,6 +624,75 @@ impl Tracker {
                 .creator_display_parent(id)
                 .unwrap_or(id)
                 .to_owned()
+        })
+    }
+
+    pub(super) fn public_hand_creator(&self, entity: i64) -> Option<&str> {
+        let source = self.cs.displayed_hand_creators.get(&entity)?;
+        self.cs
+            .minions_in_play
+            .get(source)
+            .map(|c| c.card_id.as_str())
+            .or_else(|| self.cs.effects.get(source).map(|c| c.card_id.as_str()))
+            .or_else(|| self.cs.grave_entity_cards.get(source).map(String::as_str))
+            .filter(|id| !id.is_empty())
+    }
+
+    /// Collection filters shared by Firestone's dynamicPool and guessInfo.
+    pub(super) fn shared_creator_filter(
+        &self,
+        creator: &str,
+        entity: i64,
+    ) -> Option<&GenPoolFilter> {
+        use hm_contract::game_type::{is_arena_type, FormatType, GameType};
+        let game_type = self.cs.meta.game_type.as_deref();
+        if is_arena_type(game_type)
+            || GameType::TavernBrawl.is(game_type)
+            || !matches!(
+                FormatType::of(self.cs.meta.format_type.as_deref()),
+                Some(FormatType::Standard | FormatType::Wild)
+            )
+        {
+            return None;
+        }
+        static SOURCES: std::sync::OnceLock<std::collections::HashSet<&'static str>> =
+            std::sync::OnceLock::new();
+        let sources = SOURCES.get_or_init(|| {
+            include_str!("../../../../data/rules/opponent-creator-pools.txt")
+                .lines()
+                .filter(|line| !line.is_empty() && !line.starts_with('#'))
+                .collect()
+        });
+        if self.creator_pool_suppressed(creator)
+            || !self.created_candidates_allowed(entity, Some(creator))
+        {
+            return None;
+        }
+        (sources.contains(creator) || sources.contains(crate::card_id::strip_set_prefix(creator)))
+            .then(|| self.rules.gen_pool_of(creator))
+            .flatten()
+    }
+
+    pub(super) fn elemental_pick(
+        &self,
+        source_entity: i64,
+        controller: i64,
+    ) -> Option<super::session::ElementalPick> {
+        let source = self.cs.minions_in_play.get(&source_entity)?;
+        if source.card_id != crate::card_id::ELEMENTAL_OF_MADNESS
+            || source.controller <= 0
+            || source.controller != controller
+        {
+            return None;
+        }
+        Some(super::session::ElementalPick {
+            source_entity,
+            attack: self
+                .cs
+                .board
+                .get(&source_entity)
+                .and_then(|board| board.atk)
+                .filter(|atk| *atk >= 0),
         })
     }
 
@@ -967,6 +1079,7 @@ mod possible_pool_tests {
                 turn: 5,
                 origin: OppHandOrigin::Created,
                 creator_card_id: Some("CRE".into()),
+                elemental_pick: None,
                 ..crate::tracker::session::OppHandRec::default()
             },
         );

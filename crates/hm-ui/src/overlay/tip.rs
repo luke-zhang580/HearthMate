@@ -5,15 +5,19 @@
 //! 锁定穿透下 webview 收不到 mouseover，按住 Alt 时 `hit.rs` 在 mousemove 上调 [`show_tip_at_point`]
 //! 按坐标立即唤出（不等 350 ms）。
 //!
-//! 计数徽章也统一走 `#hm-tip`，悬停时暂存原生 `title`，避免重复提示；`#card-pop` 的文字模式仅供工具条图例使用。
+//! 计数徽章也统一走 `#hm-tip`，悬停时暂存原生 `title`，避免重复提示。
 
 use std::cell::Cell;
 
 use wasm_bindgen::JsCast;
 
 use crate::bridge::document;
+pub(crate) use crate::tip::follow_anchor;
 use crate::tip::{self, add_listener};
-pub(crate) use crate::tip::{follow_anchor, hide_tip};
+
+pub(crate) fn hide_tip() {
+    tip::hide_tip();
+}
 
 thread_local! {
     /// 委托已装（[`install_tips`] 幂等）

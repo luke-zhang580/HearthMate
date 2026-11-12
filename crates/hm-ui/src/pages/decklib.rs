@@ -27,6 +27,7 @@
 mod dom;
 mod meta;
 mod model;
+mod preview;
 mod row;
 
 use std::cell::{Cell, RefCell};
@@ -422,7 +423,6 @@ fn nav_view(tr: Tr, active: RwSignal<LibView>) -> impl IntoView {
                     type="button"
                     role="tab"
                     class="seg-item"
-                    class:active=on
                     aria-selected=move || on().to_string()
                     data-view=name
                     on:click=move |_| {
@@ -554,6 +554,7 @@ fn form_card(env: Env) -> impl IntoView {
             <div class="card" id=FORM_ID>
                 <h2 data-i18n="decklib.add">{tr.t("decklib.add")}</h2>
                 <div class="decklib-form">
+                    <p class="muted" data-i18n="decklib.collectionSync">{tr.t("decklib.collectionSync")}</p>
                     <label>
                         <span data-i18n="decklib.name">{tr.t("decklib.name")}</span>
                         <input
@@ -635,14 +636,20 @@ pub fn DeckLibPage() -> impl IntoView {
     mount(ticks);
     PAGE_TR.set(Some(tr));
 
-    // 进入本页时，列表未就绪则拉取，包含组卡器和卡组库之间切换。
-    Effect::new(move |prev: Option<Tab>| {
+    // 监听宿主版本：收藏同步即使发生在页面卸载时，切回来也会重新取表。
+    let library_revision = Memo::new(move |_| {
+        ctx.state
+            .with(|s| s.as_ref().and_then(|s| s.deck_lib_revision))
+    });
+    Effect::new(move |prev: Option<(Tab, Option<u64>)>| {
         let current = ctx.tab.get();
-        let entered = prev != Some(current) && current.page() == Tab::DeckLib;
-        if entered && with_lib(|m| m.load != LoadState::Ready) {
-            spawn_local(reload(tr, false));
+        let revision = library_revision.get();
+        let changed = revision.is_some() && prev.and_then(|(_, rev)| rev) != revision;
+        let entered = prev.map(|(tab, _)| tab) != Some(current) && current.page() == Tab::DeckLib;
+        if changed || (entered && with_lib(|m| m.load != LoadState::Ready)) {
+            spawn_local(reload(tr, changed));
         }
-        current
+        (current, revision)
     });
 
     // 统计按需补取：列表变了 / matchesRevision 变了（版本号变化本身不重建）；在途被拒的那几套由回包

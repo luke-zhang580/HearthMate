@@ -39,12 +39,11 @@ fn light_backing_list_excludes_bg_hero_row() {
 fn ui_18_forced_colors_use_outline_and_system_colors() {
     let overlay_css = read(OVERLAY);
     let overlay = forced_colors_block(&overlay_css, OVERLAY);
-    // 要改的几类：焦点环、协同高亮三档、关联 / 已知左缘线、推荐格、留牌徽章
+    // 要改的几类：焦点环、协同高亮、关联 / 已知左缘线、推荐格、留牌徽章
     for sel in [
         "button:focus-visible",
         "[data-card-id].synergy {",
         "[data-card-id].synergy-src {",
-        "[data-card-id].synergy-locked {",
         ".row.linked::before",
         ".arena-draft-card-widget.arena-offer-best .arena-draft-card-stats",
         ".mulligan-card-widget.mull-offer-best .mulligan-card-stats",

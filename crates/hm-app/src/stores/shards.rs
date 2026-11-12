@@ -87,6 +87,7 @@ impl Stores {
             })
             .collect::<Vec<_>>();
         let out = Arc::new(StoreLookups {
+            deck_lib_revision: library.revision,
             matches,
             discover_wr,
             bg_heroes,

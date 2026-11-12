@@ -263,6 +263,8 @@ thread_local! {
     static PROBED_URL: RefCell<String> = const { RefCell::new(String::new()) };
     /// 最近一次应用的宿主那一套（按值守卫；设置页预览没落盘时据此扳回）
     static HOST_VM: RefCell<Option<SkinVM>> = const { RefCell::new(None) };
+    /// 页面当前生效的 VM。草稿与宿主确认相同时只写一次 DOM。
+    static APPLIED_VM: RefCell<Option<SkinVM>> = const { RefCell::new(None) };
     /// 最近读写的缓存值；localStorage 同步 IO，内容相同不重复写。
     static CACHE_MEMO: RefCell<[Option<String>; 2]> = const { RefCell::new([None, None]) };
     /// 系统是否偏好浅色（[`install`] 挂 `matchMedia` 监听；设置页派生 `auto` 基底时也读）
@@ -358,6 +360,9 @@ fn apply_vm(vm: &SkinVM) {
     if !skin_enabled() {
         return;
     }
+    if APPLIED_VM.with_borrow(|last| last.as_ref() == Some(vm)) {
+        return;
+    }
     let Some(root) = root() else {
         return;
     };
@@ -401,10 +406,11 @@ fn apply_vm(vm: &SkinVM) {
         write_local(VARS_SLOT, CACHE_KEY, &json);
     }
     write_local(META_SLOT, CACHE_META_KEY, &cached_meta_json(vm));
+    APPLIED_VM.with_borrow_mut(|last| *last = Some(vm.clone()));
 }
 
 /// 设置页草稿预览使用同一注入路径，
-/// 但不记作宿主那一套——宿主随后回流的 VM 照常按值比较后应用。
+/// 但不记作宿主那一套，失败时仍能回退到最近的宿主 VM。
 pub(crate) fn apply_preview(vm: &SkinVM) {
     apply_vm(vm);
 }
@@ -421,6 +427,7 @@ pub(crate) fn reapply() {
 /// 守卫里记的宿主那一套**不清**：重置写回之前的热帧带的仍是旧 VM，清了会被当成「变了」整套写回、闪一下旧皮肤
 /// 因此保留宿主守卫；写入失败时编辑器可调用 reapply 恢复。
 pub(crate) fn clear() {
+    APPLIED_VM.with_borrow_mut(|last| *last = None);
     let Some(root) = root() else {
         return;
     };

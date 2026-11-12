@@ -35,6 +35,7 @@ impl ShellFrameInput {
             page_settings: settings.page_settings,
             client_config_error: c.onboard.client_config_error.clone(),
             overlay_flags: settings.overlay_flags,
+            trackers_in_background: crate::overlay::trackers_in_background(c),
         }
     }
 }
@@ -103,6 +104,8 @@ pub fn compose_frame(
     snapshot.cards_db = data.cards_db.clone();
     snapshot.matches_revision = data.matches_revision;
     snapshot.arena_revision = data.arena_revision;
+    snapshot.deck_lib_revision =
+        (data.lookups.deck_lib_revision > 0).then_some(data.lookups.deck_lib_revision);
     snapshot.lang = shell.lang;
     // 主窗壳的宿主 VM（健康汇总 / 竞技场上下文）与 `game.isArena`，读的都是本帧已叠好的字段
     attach_shell_vm(
@@ -113,7 +116,12 @@ pub fn compose_frame(
         data,
     );
     // 悬浮层阶段机（场景 / 阶段标记 / 面板显隐 / 自动展开），读本帧已叠好的 `hs` / 对局态
-    attach_overlay_vm(&mut snapshot, shell.overlay_flags, client_table);
+    attach_overlay_vm(
+        &mut snapshot,
+        shell.overlay_flags,
+        client_table,
+        shell.trackers_in_background,
+    );
     // 留牌贴牌舞台的逐格评分（门在上一步的 `overlay.panels.mulliganStage`），读 metaStats 分片
     attach_mulligan_stage(&mut snapshot, data);
     // 悬浮层计数徽章，读本帧 `counters` / `game` / `opp` / `deck` 与下发的那份设置分片
@@ -340,6 +348,7 @@ pub(super) fn attach_overlay_vm(
     snapshot: &mut hm_contract::types::AppState,
     flags: hm_core::overlay_vm::OverlayFlags,
     client_table: hm_core::overlay_vm::ClientTable,
+    trackers_in_background: bool,
 ) {
     use hm_data::arena_pick_score::{arena_draft_active, arena_draft_panel_visible};
     let hs = &snapshot.hs;
@@ -348,7 +357,7 @@ pub(super) fn attach_overlay_vm(
         hs.arena_offer.as_ref().map_or(0, |o| o.cards.len()),
         hs.arena_draft_mode.as_deref(),
     );
-    let vm = hm_core::overlay_vm::overlay_vm(&hm_core::overlay_vm::OverlayInput {
+    let mut vm = hm_core::overlay_vm::overlay_vm(&hm_core::overlay_vm::OverlayInput {
         game: &snapshot.game,
         hs,
         deck: snapshot.deck.as_ref(),
@@ -358,6 +367,13 @@ pub(super) fn attach_overlay_vm(
         client_table,
         flags,
     });
+    if trackers_in_background {
+        vm.panels.deck = false;
+        vm.panels.opp = false;
+        vm.panels.secret_cands = false;
+        vm.panels.opp_hand_markers = false;
+        vm.panels.mulligan_stage = false;
+    }
     snapshot.overlay = Some(vm);
 }
 

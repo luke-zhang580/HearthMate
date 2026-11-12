@@ -245,6 +245,7 @@ impl PowerLogParser {
             // 本实体挂起的打出以旧身份入场：Zone 与旧身份的揭示必须先于新身份发出
             self.flush_pending_play_zone_for(id);
         }
+        let clear_coin = revealed && changes_identity && self.tag_of(id, "COIN_CARD") == Some("1");
         let entity = if changes_identity || revealed {
             self.entity_mut(id)
         } else {
@@ -255,6 +256,7 @@ impl PowerLogParser {
             if revealed {
                 e.card_id = new_card.to_owned();
                 if changes_identity {
+                    e.tags.shift_remove("COIN_CARD");
                     for tag in CRAFTABLE_HALF_TAGS {
                         e.tags.shift_remove(tag);
                     }
@@ -271,6 +273,11 @@ impl PowerLogParser {
                 && !self.mulligan_phase
                 && !self.synthesized_snapshot_active,
             zero_fill: full && self.live_definitions && !new_card.is_empty(),
+            entity_tags: if clear_coin {
+                vec![("COIN_CARD".into(), 0)]
+            } else {
+                Vec::new()
+            },
             ..Default::default()
         });
     }

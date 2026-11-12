@@ -11,7 +11,7 @@ use leptos::task::spawn_local;
 use super::{
     bump, i18n_now, operation_current, with_mem, with_mem_mut, AppCtx, Tick, Ticks, Tr, MOUNT_GEN,
 };
-use crate::components::{card_art_tile_urls, card_zoom};
+use crate::components::{card_art_tile_urls, card_details};
 use crate::feedback::{confirm, focus_quietly, ConfirmSpec};
 
 fn select_target(owner: Option<i64>) {
@@ -138,7 +138,7 @@ fn load_modules(ctx: AppCtx, retry: bool) {
     };
     bump(&[Tick::Draft]);
     spawn_local(async move {
-        let detail = card_zoom::fetch_details("TOY_330".into(), 0).await;
+        let detail = card_details::fetch_details("TOY_330".into(), 0, None).await;
         if with_mem_mut(|m| m.complete_modules(seq, detail)) {
             bump(&[Tick::Draft]);
         }

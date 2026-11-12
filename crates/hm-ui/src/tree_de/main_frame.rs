@@ -25,6 +25,7 @@ struct_readers! {
         req seq,
         req arena_revision,
         req matches_revision,
+        opt deck_lib_revision,
         req lang,
         req settings: app_settings,
         req hs: main_hs,

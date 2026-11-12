@@ -3,12 +3,13 @@
 //! DOM：
 //! `.decklib-item[.is-expanded] > .decklib-klass-bar.klass-tile[data-klass] + .decklib-body >`
 //! `.decklib-head(.decklib-name / .decklib-klass / .decklib-record / .decklib-actions)`
-//! `+ [.deck-analysis] + [.decklib-edit-form]`；`.decklib-actions` = 「使用」主按钮 +
+//! `+ [.deck-preview] + [.deck-analysis] + [.decklib-edit-form]`；`.decklib-actions` = 「使用」+
 //! `details.decklib-more > summary + .menu[role=menu] > 4 × button.item`。
 //!
 //! 每行的战绩、展开态、
 //! 分析面板 / 编辑表单各自订阅，只重画变了的那一块，编辑中的输入框不会被战绩回包打断。
 
+use hm_contract::deck_rules::basic_hero_card_id;
 use hm_contract::ipc::IpcResult;
 use hm_contract::types::{DeckRunes, UiText};
 use leptos::prelude::*;
@@ -19,6 +20,7 @@ use super::model::{
     analysis_key, klass_attr, name_tip, rarity_sub, record_model, rune_chips, stats_key,
     type_breakdown, DeckRow, DraftField, EditDraft, PanelState, RecordBody, RecordModel,
 };
+use super::preview::{is_row_click, DeckPreview};
 use super::{
     bump, fail, reload, retry_stats, set_msg, with_lib, with_lib_mut, Env, IdArgs, Tick,
     UpdateArgs, UpdatePatch, UpdatePayload, EDIT_FORM_CLASS,
@@ -312,7 +314,7 @@ fn menu_item(spec: MenuItem, action: impl Fn() + 'static) -> impl IntoView {
     }
 }
 
-/// `.decklib-actions`：主操作「使用」直出，四个次级动作收进 `i-more` 菜单（并入头行，单行 56px）。
+/// 「使用」直出，其余动作在更多菜单。
 fn actions_view(
     env: Env,
     row: &DeckRow,
@@ -571,6 +573,21 @@ pub(super) fn deck_item(env: Env, row: DeckRow) -> impl IntoView {
     };
     // 职业色通过 data-klass 选择 tokens.css 中的统一样式。
     let klass_data = klass_attr(row.klass.as_deref());
+    let portrait = basic_hero_card_id(&klass_data)
+        .and_then(|id| crate::components::card_art_tile_urls(id).into_iter().next())
+        .map(|src| {
+            view! {
+                <img
+                    alt=""
+                    loading="lazy"
+                    src=src
+                    on:error=move |ev| {
+                        let img = event_target::<web_sys::Element>(&ev);
+                        let _hidden = img.set_attribute("hidden", "");
+                    }
+                />
+            }
+        });
     let klass_raw = row.klass.clone();
     let klass_label = move || t_enum(tr, "class", klass_raw.as_deref());
     // 标签 / 备注折进名称 tip
@@ -604,23 +621,52 @@ pub(super) fn deck_item(env: Env, row: DeckRow) -> impl IntoView {
         })
         .and_then(|buckets| mini_curve(&buckets))
     };
+    let panel_id = format!("saved-deck-preview-{}", row.id);
+    let preview = DeckPreview::new(env.card_gen, row.code.clone(), move || expanded.get());
     let actions = actions_view(env, &row, expanded, editing);
+    let toggle = {
+        let id = row.id.clone();
+        move || toggle_analysis(&id)
+    };
+    let toggle_from_row = toggle.clone();
     let form = move || editing.get().then(|| edit_form(env, row.clone()));
     view! {
         // 展开态（分析面板 / 编辑表单）行要长高：CSS 靠 is-expanded 把 align-items 改成 flex-start
-        <div class="decklib-item" class:is-expanded=move || expanded.get() || editing.get()>
-            <div class="decklib-klass-bar klass-tile" data-klass=klass_data></div>
+        <div
+            class="decklib-item"
+            class:is-expanded=move || expanded.get() || editing.get()
+            on:click=move |ev| {
+                if is_row_click(&ev) {
+                    toggle_from_row();
+                }
+            }
+        >
+            <div class="decklib-klass-bar klass-tile" data-klass=klass_data aria-hidden="true">
+                {icon("i-library", "ic")}
+                {portrait}
+            </div>
             <div class="decklib-body">
                 <div class="decklib-head">
-                    <div class="decklib-name" data-tip=tip title=tip_title>
+                    <button
+                        type="button"
+                        class="decklib-name deck-preview-toggle"
+                        data-tip=tip
+                        title=tip_title
+                        aria-controls=panel_id.clone()
+                        aria-expanded=move || expanded.get().to_string()
+                        on:click=move |_| toggle()
+                    >
                         {name}
-                    </div>
+                    </button>
                     <div class="decklib-klass">{klass_label}</div>
                     {curve}
                     {record_cell}
                     {actions}
                 </div>
-                {panel}
+                <div class="deck-preview decklib-preview" id=panel_id hidden=move || !expanded.get()>
+                    {move || expanded.get().then(|| preview.body(tr))}
+                    {panel}
+                </div>
                 {form}
             </div>
         </div>

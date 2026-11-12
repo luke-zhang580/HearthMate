@@ -120,6 +120,33 @@ impl Tracker {
             // EXHAUSTED 在此处理后返回，不进入后面的标签流水线。
             return;
         }
+        if ev.tag == "DISPLAYED_CREATOR" {
+            let previous = self.cs.displayed_hand_creators.get(&ev.entity_id).copied();
+            if ev.value > 0 {
+                self.cs
+                    .displayed_hand_creators
+                    .insert(ev.entity_id, ev.value);
+            } else {
+                self.cs.displayed_hand_creators.shift_remove(&ev.entity_id);
+            }
+            if previous != Some(ev.value) {
+                let pick = self.elemental_pick(ev.value, ev.controller);
+                if let Some(card) = self.cs.opp_hand.get_mut(&ev.entity_id) {
+                    card.elemental_pick = pick;
+                }
+            }
+            return;
+        }
+        if ev.tag == "COIN_CARD" {
+            if ev.value == 1 {
+                self.cs
+                    .coin_entities
+                    .insert(ev.entity_id, ev.card_id.to_owned());
+            } else {
+                self.cs.coin_entities.shift_remove(&ev.entity_id);
+            }
+            return;
+        }
         if ev.tag == "ZONE_POSITION" {
             self.note_zone_position_tag(&ev);
             return;

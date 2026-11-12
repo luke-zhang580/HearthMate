@@ -534,6 +534,7 @@ fn finish_game_data<M: mem::Mem>(
     let hover = reader.read_hover_full();
     if let Some(card) = hover.card {
         frame.hover_card = Some(card);
+        frame.hover_entity = hover.entity;
     } else if frame.scene == Some(hs::SCENE_GAMEPLAY) {
         // 只在对局中报：别的场景没有输入单例是常态（真机缺陷 #10）
         frame.hover_miss = hover.miss;

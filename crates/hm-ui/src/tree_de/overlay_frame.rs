@@ -31,8 +31,6 @@ struct_readers! {
         opt discover: super::combat::discover,
         opt bg,
         opt bg_pool,
-        opt meta_stats,
-        req meta_stats_sample,
         opt overlay: overlay_vm,
         opt counter_badges: super::combat::counter_badges,
         opt skin: super::skin::skin_frame,

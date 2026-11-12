@@ -11,6 +11,8 @@ pub(super) fn stored_tag_name(tag: &str, bg: bool) -> &str {
         "CANT_PLAY" | "231" if !bg => "COUNTER",
         "340" => "COUNTER",
         "267" => "CARD_TARGET",
+        "385" => "DISPLAYED_CREATOR",
+        "2088" => "COIN_CARD",
         "1524" => "CORRUPT",
         "1551" => "CORRUPTED_CARD",
         "4572" => "CRAFTABLE_FIRST_HALF_DBID",
@@ -52,6 +54,8 @@ pub(super) fn constructed_entity_tag_value(tag: &str, value: &str) -> Option<i64
         | "DISPLAY_CARD_ON_MOUSEOVER"
         | "TAG_SCRIPT_DATA_ENT_1" => value > 0,
         "SHATTERED" => value == 1,
+        "COIN_CARD" => matches!(value, 0 | 1),
+        "DISPLAYED_CREATOR" => value >= 0,
         _ => true,
     };
     accepted.then_some(value)
@@ -321,6 +325,9 @@ impl PowerLogParser {
                     self.emit_creator_update(id, tag, value);
                 }
             }
+            "DISPLAYED_CREATOR" if old.as_deref() != Some(value) => {
+                self.note_constructed_entity_tag(id, tag, value);
+            }
             "CONTROLLER" => {
                 // 控制权变更（精神控制 / 偷手牌 / 换库等）。创建块（silentZone）与初始赋值不算
                 if let Some(old) = old.filter(|old| !silent_zone && old != value) {
@@ -466,7 +473,8 @@ impl PowerLogParser {
             | "USE_ALTERNATE_CARD_TEXT"
             | "DISPLAY_CARD_ON_MOUSEOVER"
             | "TAG_SCRIPT_DATA_ENT_1"
-            | "SHATTERED" => self.note_constructed_entity_tag(id, tag, value),
+            | "SHATTERED"
+            | "COIN_CARD" => self.note_constructed_entity_tag(id, tag, value),
             // 合计法伤只认玩家实体：手里的法术牌也带这个标签，那是单张牌的数值。
             // SPELLPOWER_DOUBLE 生效时这里仍是未翻倍的合计。
             "CURRENT_SPELLPOWER_BASE" => {
@@ -1301,8 +1309,16 @@ impl PowerLogParser {
 
     /// 战棋不发：战棋里复生很多，用到这几个标签的牌只出现在构筑。
     pub(super) fn forward_constructed_entity_tag(&mut self, id: i64, tag: &str, value: i64) {
-        if !self.is_bg() {
-            self.emit_entity_tag(id, tag, &value.to_string());
+        if self.is_bg() {
+            return;
         }
+        if tag == "DISPLAYED_CREATOR" {
+            let zone = self.tag_of(id, "ZONE");
+            // A selected card can get its public creator before entering hand.
+            if !matches!(zone, Some("HAND" | "SETASIDE")) {
+                return;
+            }
+        }
+        self.emit_entity_tag(id, tag, &value.to_string());
     }
 }

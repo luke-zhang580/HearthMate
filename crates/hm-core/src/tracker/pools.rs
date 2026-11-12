@@ -1034,6 +1034,17 @@ impl Tracker {
         self.related_filter(card_id, &filter, side, entity_id)
     }
 
+    /// Expand the same rule using the historical attack captured for this pick.
+    pub(super) fn elemental_spell_pool(&self, attack: i64) -> Option<DynamicRelatedVM> {
+        let id = crate::card_id::ELEMENTAL_OF_MADNESS;
+        let mut filter = self.rules.gen_pool_of(id)?.clone();
+        if filter.cost_state.take() != Some(GenPoolCostState::SourceAttack) {
+            return None;
+        }
+        filter.cost = Some(attack);
+        self.related_filter(id, &filter, MatchSide::Opp, None)
+    }
+
     pub(super) fn related_filter(
         &self,
         card_id: &str,

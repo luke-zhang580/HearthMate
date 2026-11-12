@@ -46,8 +46,7 @@ fn send(req: BgPinRequest) {
 }
 
 /// 随从池行尾图钉的点击委托（挂在 `.bg-pool-block` 上一个 `on:click`）：点中 `.bg-pin` 时按所在行的
-/// `data-card-id`（池里的原 cardId，宿主按根 id 归一）翻转置顶，并停止冒泡，
-/// 避免同一次点击又触发卡牌大图的钉住操作；其余点击放行。
+/// `data-card-id`（池里的原 cardId，宿主按根 id 归一）翻转置顶。
 pub(super) fn row_pin_click(ev: web_sys::MouseEvent) {
     let Some(target) = ev
         .target()

@@ -133,6 +133,7 @@ fn window_tracker_tick(handle: &AppHandle, tracker: &mut hm_memory::WindowTracke
         // 炉石那一侧没变，但前台在「自家悬浮层 ↔ 主窗 / 别的程序」之间切了：照样要刷显隐
         if own_fg_changed {
             crate::overlay::update_overlay_visibility(handle);
+            crate::bus::broadcast(handle);
         }
         return;
     };
@@ -596,7 +597,27 @@ fn memory_reader_tick(
     // 疑点取锁存值——提示与 5 s 退避都要撑到关键数据恢复或脱离进程（侧车同口径）
     let suspect = reader.offsets_suspect();
     // 疑点期的侧车牌集不交给引擎（不写 ArenaStore）
-    let (vm, arena_deck) = mem_reader_inputs(&frame, suspect);
+    let (mut vm, arena_deck) = mem_reader_inputs(&frame, suspect);
+    // Use the match identity from before the sample. The detail resolver checks
+    // the entity and its side against the log tracker before using live rules.
+    if vm.hover_card_id.is_some() && frame.scene == Some(hm_memory::hs::SCENE_GAMEPLAY) {
+        if let (Some(entity), Some(local), Some(started)) = (
+            frame.hover_entity,
+            assembly_identity.local_player_id,
+            assembly_identity.assembly_match_started_at,
+        ) {
+            use hm_contract::types::{CardQueryContext, MatchSide};
+            vm.hover_context = Some(CardQueryContext {
+                side: if i64::from(entity.controller) == local {
+                    MatchSide::Me
+                } else {
+                    MatchSide::Opp
+                },
+                entity_id: Some(i64::from(entity.id)),
+                match_started_at: started,
+            });
+        }
+    }
     let facts = reader.sample_facts(&frame);
     for line in st.log.note(&frame, &vm, reader.attach_info(), suspect) {
         tracing::info!("{line}");

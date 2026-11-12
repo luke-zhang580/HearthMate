@@ -1,8 +1,7 @@
 //! 贴屏奥秘候选浮窗 `#secret-cands`：普通模式下对手奥秘的候选贴在
 //! 战场对手一侧（落位与避让归 `layout.rs` 的 `place_secret_cands`，尺寸全在 CSS）。
 //!
-//! 行构建与交互与专家面板的奥秘助手同一套（`secrets.rs`：已确认行 / 候选行 / 左键与回车排除恢复）；浮窗不在卡牌大图的
-//! 悬停委托容器里，多一个右键出大图。穿透：外层 `.secret-cands` 照旧 `pointer-events: none`，内层可滚动列表
+//! 行构建与交互和专家面板的奥秘助手相同。穿透：外层 `.secret-cands` 照旧 `pointer-events: none`，内层可滚动列表
 //! `.secret-cands-list` 进穿透白名单（`geometry::OVERLAY_IGNORE_CLOSEST_SEL`），交互委托挂在它上面。
 //!
 //! 门：全屏层（不是独立面板窗）、`OverlayPanelsVM.secretCands`（普通模式、悬浮层开着、对局中、showSecrets、非选秀）、
@@ -10,11 +9,9 @@
 //! 且清空。
 
 use leptos::prelude::*;
-use wasm_bindgen::JsCast;
 
 use super::secrets::{on_row_click, on_row_key, SecretSource, SecretToggle};
 use super::{hud_row, rows_shape, swap_block, HudRowData};
-use crate::components::card_zoom::show_card_zoom;
 use crate::overlay::ctx::use_overlay;
 use crate::ui_text;
 
@@ -23,23 +20,6 @@ struct FloatModel {
     /// 标题行「可能 x/y」（宿主 `OppSecretsVM.possible`，与专家面板那枚胶囊同一个数）；候选为空（只有已确认的）时不出
     head: Option<String>,
     rows: Vec<HudRowData>,
-}
-
-/// 右键出大图并吃掉系统菜单；已确认行与候选行都有。
-fn on_row_menu(ev: &web_sys::MouseEvent) {
-    let row = ev
-        .target()
-        .and_then(|t| t.dyn_into::<web_sys::Element>().ok())
-        .and_then(|el| el.closest(".secret-row").ok().flatten());
-    let Some(row) = row else {
-        return;
-    };
-    let Some(card_id) = row.get_attribute("data-card-id") else {
-        return;
-    };
-    ev.prevent_default();
-    ev.stop_propagation();
-    show_card_zoom(&card_id, row.get_bounding_client_rect());
 }
 
 fn float_view(m: FloatModel, toggle: SecretToggle, source: Memo<Option<SecretSource>>) -> AnyView {
@@ -55,7 +35,6 @@ fn float_view(m: FloatModel, toggle: SecretToggle, source: Memo<Option<SecretSou
             class="secret-cands-list"
             on:click=move |ev| on_row_click(&ev, toggle, source)
             on:keydown=move |ev| on_row_key(&ev, toggle, source)
-            on:contextmenu=move |ev| on_row_menu(&ev)
         >
             {rows}
         </div>

@@ -129,6 +129,7 @@ pub struct ShellFrameInput {
     client_config_error: Option<hm_contract::types::HostErrorVM>,
     /// 悬浮层阶段机要读的设置开关（`AppState.overlay`）
     overlay_flags: hm_core::overlay_vm::OverlayFlags,
+    trackers_in_background: bool,
 }
 
 /// 测试使用的悬浮层设置投影入口；规则由 `settings_state::overlay_flags_of` 提供。

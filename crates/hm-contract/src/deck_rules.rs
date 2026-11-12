@@ -52,7 +52,7 @@ const LEGENDARY: &str = "LEGENDARY";
 
 /// 组卡器职业下拉的全部选项，顺序即下拉顺序。
 ///
-/// 与 `hm_core::deckstring::BASIC_HERO_CARD_ID` 的职业同集同序（hm-core 单测锁住）。宿主的
+/// 与 [`BASIC_HERO_CARD_ID`] 的职业同集同序（hm-core 单测锁住）。宿主的
 /// `search-cards` / `hero-dbf-for-class` 职业白名单 = 本表 + [`NEUTRAL_CLASS`]。
 pub const BUILDER_CLASSES: [&str; 11] = [
     "WARRIOR",
@@ -67,6 +67,30 @@ pub const BUILDER_CLASSES: [&str; 11] = [
     "DEMONHUNTER",
     "DEATHKNIGHT",
 ];
+
+/// 职业与基础英雄卡图 ID，供卡组编码和头像共用。
+pub const BASIC_HERO_CARD_ID: [(&str, &str); 11] = [
+    ("WARRIOR", "HERO_01"),
+    ("SHAMAN", "HERO_02"),
+    ("ROGUE", "HERO_03"),
+    ("PALADIN", "HERO_04"),
+    ("HUNTER", "HERO_05"),
+    ("DRUID", "HERO_06"),
+    ("WARLOCK", "HERO_07"),
+    ("MAGE", "HERO_08"),
+    ("PRIEST", "HERO_09"),
+    ("DEMONHUNTER", "HERO_10"),
+    ("DEATHKNIGHT", "HERO_11"),
+];
+
+/// 按大写职业名查基础英雄卡图 ID。
+#[must_use]
+pub fn basic_hero_card_id(klass: &str) -> Option<&'static str> {
+    BASIC_HERO_CARD_ID
+        .iter()
+        .find(|(k, _)| *k == klass)
+        .map(|(_, v)| *v)
+}
 
 /// 是不是组卡器职业（大小写敏感；`NEUTRAL` 与空串都不是）。
 #[must_use]

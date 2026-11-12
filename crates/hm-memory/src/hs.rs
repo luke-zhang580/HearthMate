@@ -165,6 +165,7 @@ struct NetAcc {
 #[derive(Debug, Clone, Default)]
 pub struct HoverRead {
     pub card: Option<String>,
+    pub entity: Option<crate::protocol::HoverEntity>,
     pub miss: Option<String>,
 }
 
@@ -952,6 +953,7 @@ impl<'a, M: Mem> Reader<'a, M> {
     pub fn read_hover_full(&self) -> HoverRead {
         let mut miss: Vec<String> = Vec::new();
         let mut any_input = false;
+        let mut fallback = None;
         for class_name in ["InputManager", "GameState", "InputMgr"] {
             let Some(ci) = self.classes.get(class_name) else {
                 continue;
@@ -968,14 +970,24 @@ impl<'a, M: Mem> Reader<'a, M> {
                 miss.push(format!("{class_name}:noField"));
             }
             for field in HOVER_FIELDS {
+                if field == "m_heldCard" && fallback.is_some() {
+                    continue;
+                }
                 let Some(obj) = mono::read_instance_ptr_nz(self.mem, inst, &ci, field) else {
                     continue;
                 };
-                if let Some(id) = self.card_id_from_object(obj, 0, &mut HashSet::new()) {
+                if let Some((id, entity)) = self
+                    .hover_entity(obj)
+                    .filter(|_| mono::read_instance_ptr_nz(self.mem, inst, &ci, field) == Some(obj))
+                {
                     return HoverRead {
                         card: Some(id),
+                        entity: Some(entity),
                         miss: None,
                     };
+                }
+                if fallback.is_none() {
+                    fallback = self.card_id_from_object(obj, 0, &mut HashSet::new());
                 }
                 let tname = mono::type_name_of_object(self.mem, obj, &self.off).unwrap_or_default();
                 miss.push(format!("{class_name}.{field}:{tname}"));
@@ -985,8 +997,9 @@ impl<'a, M: Mem> Reader<'a, M> {
             miss.push("InputManager:absent".into());
         }
         HoverRead {
-            card: None,
-            miss: (!miss.is_empty()).then(|| miss.join(";")),
+            miss: (fallback.is_none() && !miss.is_empty()).then(|| miss.join(";")),
+            card: fallback,
+            entity: None,
         }
     }
 

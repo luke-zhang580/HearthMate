@@ -2,7 +2,7 @@
 //!
 //! 来源是 Firestone 19.3.2 `libs/game-state/src/lib/card-highlight/card-id-selectors.ts` 的逐卡 `selector` switch 与各卡模块
 //! `libs/game-state/src/lib/services/cards/*.ts` 的 `selector:` 钩子，谓词翻译成 [`GenPoolFilter`] 的键。表里只收**静态卡面
-//! 谓词**（类型 / 种族 / 机制 / 学派 / 稀有度 / 费用 / 攻血 / 精确 id / 职业集）：派生标签由独立高亮事实表提供；对局状态谓词（`notInInitialDeck` / `fromAnotherClass` …）不进表，逐卡原因见
+//! 谓词**（类型 / 种族 / 机制 / 学派 / 稀有度 / 费用 / 攻血 / 精确 id / 职业集）：派生标签由独立高亮事实表提供。少量对局条件由 tracker 的具名上下文处理，逐卡原因见
 //! `docs/card-support-questions.md` Q28。Firestone `highlightConditions(a, b, …)` 任一分支命中即亮，写成 `branches`，
 //! 宿主合并成一个集合、不分强弱。
 //!
@@ -39,6 +39,15 @@ pub enum HighlightZone {
     Other,
 }
 
+/// 需要可靠对局事实的高亮规则。通用卡面过滤器仍保持纯静态。
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub enum HighlightContext {
+    OtherClass,
+    RemainingSpellSchools,
+    LastFriendlyMinionSpell,
+}
+
 /// Firestone `highlightConditions` 的一支：任一支命中即亮。`label` 只为给人读、保证分支可区分，不进界面。
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
@@ -47,6 +56,9 @@ pub struct HighlightBranch {
     /// 该支独立区域；缺省时沿用整条规则的区域。
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub zones: Option<Vec<HighlightZone>>,
+    /// 命中时用次级描边。目标同时命中主分支时仍按主分支显示。
+    #[serde(default)]
+    pub secondary: bool,
     pub filter: GenPoolFilter,
 }
 
@@ -55,6 +67,8 @@ pub struct HighlightBranch {
 #[serde(deny_unknown_fields)]
 pub struct HighlightRule {
     pub zones: Vec<HighlightZone>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub context: Option<HighlightContext>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub filter: Option<GenPoolFilter>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
@@ -87,13 +101,13 @@ impl HighlightRule {
     }
 
     /// 当前区域可用的分支；不同分支的区域不互相扩张。
-    pub fn filters_in(&self, zone: HighlightZone) -> impl Iterator<Item = &GenPoolFilter> {
-        self.filter.iter().chain(
+    pub fn filters_in(&self, zone: HighlightZone) -> impl Iterator<Item = (&GenPoolFilter, bool)> {
+        self.filter.iter().map(|filter| (filter, false)).chain(
             self.branches
                 .iter()
                 .flatten()
                 .filter(move |b| b.zones.as_ref().unwrap_or(&self.zones).contains(&zone))
-                .map(|b| &b.filter),
+                .map(|b| (&b.filter, b.secondary)),
         )
     }
 
@@ -543,10 +557,11 @@ mod tests {
         assert_eq!(names, ["HIGHLIGHT_RULES", "HIGHLIGHT_NAMED_IDS"]);
         assert_eq!(tables[1].ids, ["ETC_070", "ETC_069", "TIME_706", "A_1"]);
         assert_eq!(tables[0].game_build.as_deref(), Some("256589"));
-        assert!(tables[0].expect.as_ref().is_some_and(|e| e
-            .types
-            .as_deref()
-            .is_some_and(|types| types.iter().any(|t| t == "HERO_POWER"))));
+        assert!(tables[0].expect.as_ref().is_some_and(|e| {
+            e.types
+                .as_deref()
+                .is_some_and(|types| types.iter().any(|t| t == "HERO_POWER"))
+        }));
 
         let mut missing = RuleLoader::from_texts(IndexMap::new());
         let t = HighlightTables::load(&mut missing);

@@ -2,7 +2,7 @@
 //!
 //! 门与胶囊内容是宿主的：`OverlayVM.panels.oppHandMarkers`（悬浮层与开关都开着、构筑对局中、对手有手牌）+
 //! `OverlayVM.handMarkers`（逐张入手回合 / 来源角标 / 预备 / 宝石 / 卡名缩写 / 增益计数 / 久持，拥挤态已裁好，
-//! `hm_core::overlay_stage`）。`chips[i]` 与 `opp.hand[i]` 同下标：弹层锚点（`data-card-id` / 候选池三件套）
+//! `hm_core::overlay_stage`）。`chips[i]` 与 `opp.hand[i]` 同下标：联动锚点（`data-card-id` / 候选池三件套）
 //! 与悬停键值表读 `opp.hand[i]` 的原始字段（来源档用宿主的 `sourceKind`，入手回合用胶囊上宿主给的 `round`）。
 //!
 //! 前端只做几何：舞台 `min(W,H) × 0.1H` 居中方形条（`hand_markers_stage_rect`，拖过按设置落位），
@@ -572,7 +572,7 @@ struct ChipRow {
     margin_top: Option<String>,
     /// `data-drop`
     drop: Option<String>,
-    /// 弹层锚点：身份已知用本体，未知生成牌用创建者
+    /// 联动锚点：身份已知用本体，未知生成牌用创建者
     card_id: Option<String>,
     entity_id: Option<String>,
     opening_coin: bool,
@@ -601,7 +601,7 @@ fn chip_class(known: bool, aged: bool, lower: bool) -> String {
     class
 }
 
-/// 弹层锚点：本体 id 缺省时取创建者 id；本体 id 是空串时不算，也不回退到创建者。
+/// 联动锚点：本体 id 缺省时取创建者 id；本体 id 是空串时不算，也不回退到创建者。
 fn pop_anchor_id(c: &OppHandCardVM) -> Option<String> {
     c.card_id
         .as_deref()
@@ -611,7 +611,7 @@ fn pop_anchor_id(c: &OppHandCardVM) -> Option<String> {
 }
 
 /// 候选池锚点：未知生成牌（无本体、有创建者）或有候选列表时挂 `data-possible-pool`。
-/// 候选本身不进 DOM，卡牌大图按 `data-entity-id` 回查当前帧（没有候选列表时退回创建者 `related`）。
+/// 候选本身不进 DOM，联动描边按 `data-entity-id` 回查当前帧。
 fn possible_pool(c: &OppHandCardVM) -> bool {
     let unknown_created = c.card_id.as_deref().is_none_or(str::is_empty)
         && c.creator_card_id
@@ -738,6 +738,7 @@ fn chip_row(
     let drop = slot.drop.map(|(d, _)| d);
     let (tip_kv, tip_title, title) = card.map_or((None, None, None), |c| chip_tip(tr, c, chip));
     let opening_coin = card.is_some_and(|c| c.opening_coin == Some(true));
+    let coin = card.is_some_and(|c| c.coin == Some(true));
     ChipRow {
         class: chip_class(
             chip.cost.is_some(),
@@ -756,8 +757,8 @@ fn chip_row(
         tip_kv,
         tip_title,
         title,
-        // 幸运币只留卡名，不出回合标签（宿主也不给）；量宽与实际节点共用此结果
-        turn: if opening_coin {
+        // 幸运币胶囊留卡名。生成的币仍在提示里显示入手回合。
+        turn: if opening_coin || coin {
             String::new()
         } else {
             ui_text::render(tr, &chip.turn, lang)
@@ -765,7 +766,10 @@ fn chip_row(
         badge: chip.badge.map(badge_icon),
         prepared: chip.prepared == Some(true),
         gem: chip.cost.map(|c| c.to_string()),
-        name: chip.name.clone(),
+        name: chip
+            .name
+            .clone()
+            .or_else(|| coin.then(|| tr.get("overlay.oppHandCoin"))),
         buffs: chip.buffs.map(|b| b.to_string()),
     }
 }
@@ -1031,7 +1035,7 @@ mod tests {
     fn chips_follow_the_ts_dom_contract() {
         let hand = ts_hand();
         let rows = rows_for(&hand, None);
-        // ① 弹层锚点：已知用本体，未知生成牌用创建者，两者皆无则不设（顺序即数组序，不是 pos 序）
+        // ① 联动锚点：已知用本体，未知生成牌用创建者，两者皆无则不设（顺序即数组序，不是 pos 序）
         let ids: Vec<Option<&str>> = rows.iter().map(|r| r.card_id.as_deref()).collect();
         assert_eq!(ids, [Some("A"), Some("B"), Some("CRE"), Some("D"), None]);
         // ② 落位与扇形表逐张一致；中间的牌叠在上层（走自定义属性）
@@ -1060,7 +1064,7 @@ mod tests {
         assert_eq!(stolen.badge, Some("#i-steal"));
         assert_eq!(aged.buffs.as_deref(), Some("1"));
         assert_eq!(aged.class, "ohm-chip aged", "久持（≥4 回合）挂 .aged");
-        // ④ 生成牌挂候选池锚点（候选由卡牌大图按 data-entity-id 回查当前帧）
+        // ④ 生成牌挂候选池锚点（候选由联动描边按 data-entity-id 回查当前帧）
         assert!(created.possible_pool);
         assert!(!known.possible_pool);
         // 键值表：有来源行；标题是卡名，未知牌不写标题

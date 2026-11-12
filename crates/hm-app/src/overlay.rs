@@ -55,6 +55,7 @@ pub fn overlay_should_show<R: tauri::Runtime>(app: &AppHandle<R>) -> bool {
 #[derive(Debug, Clone, Copy, Default)]
 struct OverlayShowFacts {
     show: bool,
+    trackers_in_background: bool,
     battlegrounds: bool,
     arena_drafting: bool,
 }
@@ -96,10 +97,21 @@ fn overlay_show_facts<R: tauri::Runtime>(app: &AppHandle<R>) -> OverlayShowFacts
         });
         OverlayShowFacts {
             show,
+            trackers_in_background: trackers_in_background(c),
             battlegrounds,
             arena_drafting,
         }
     })
+}
+
+/// Keep detached trackers interactive when one of HearthMate's own overlay windows has focus.
+pub(crate) fn trackers_in_background(c: &crate::context::ShellState) -> bool {
+    let foreground = c
+        .hs_window
+        .as_ref()
+        .and_then(|w| w.foreground)
+        .or_else(|| c.hs_window_vm.as_ref().and_then(|w| w.foreground));
+    foreground == Some(false) && !c.own_overlay_foreground
 }
 
 /// 跟窗目标怎么下发：跟窗成功就是炉石客户区的物理像素，否则回落主显示器工作区（逻辑）。
@@ -268,7 +280,12 @@ fn extra_panel_visibility(facts: OverlayShowFacts) -> [(policy::ExtraPanel, bool
         battlegrounds: facts.battlegrounds,
         arena_drafting: facts.arena_drafting,
     };
-    EXTRA_PANELS.map(|panel| (panel, policy::extra_panel_should_show(panel, &panels)))
+    EXTRA_PANELS.map(|panel| {
+        let is_tracker = matches!(panel, policy::ExtraPanel::Deck | policy::ExtraPanel::Opp);
+        let show = !(is_tracker && facts.trackers_in_background)
+            && policy::extra_panel_should_show(panel, &panels);
+        (panel, show)
+    })
 }
 
 fn is_quitting(app: &AppHandle) -> bool {
@@ -789,6 +806,7 @@ mod tests {
                 show,
                 battlegrounds,
                 arena_drafting,
+                trackers_in_background: false,
             })
             .into_iter()
             .find(|(p, _)| *p == panel)
@@ -803,6 +821,12 @@ mod tests {
             "构筑局里战棋窗又跟着全屏层显示"
         );
         assert!(!vis(true, false, false, ExtraPanel::Arena));
+        let background = extra_panel_visibility(OverlayShowFacts {
+            show: true,
+            trackers_in_background: true,
+            ..OverlayShowFacts::default()
+        });
+        assert!(background.iter().all(|(_, show)| !show));
         // 战棋局：只出战棋窗
         assert!(vis(true, true, false, ExtraPanel::Bg));
         assert!(!vis(true, true, false, ExtraPanel::Deck));

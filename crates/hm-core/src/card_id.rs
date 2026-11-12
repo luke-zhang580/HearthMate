@@ -51,6 +51,10 @@ pub fn group_id_set<S: AsRef<str>>(ids: &[S]) -> indexmap::IndexSet<String> {
     out
 }
 
+/// This Deathrattle fills the other player’s hand exclusively with Coins.
+pub(crate) const TIMELESS_CHEST: &str = "TIME_713t";
+pub(crate) const ELEMENTAL_OF_MADNESS: &str = "BE_870";
+
 #[cfg(test)]
 mod tests {
     // `strip_set_prefix` / `card_id_lookup_keys` 经 `super` 取的是重导出（定义在 hm-contract）：这两条锁的是

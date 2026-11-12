@@ -461,6 +461,17 @@ pub fn ensure_arena_class_stats(app: &AppHandle) {
 pub async fn refresh_cloud_stats(app: &AppHandle) {
     let Some(stores) = stores_of(app) else { return };
     let stores_bg = Arc::clone(&stores);
+    let cached = crate::supervise::blocking_logged("[cloud] 装载构筑聚合缓存", move || {
+        stores_bg
+            .cloud()
+            .prime_constructed_cache(Clock::System.now_ms())
+    })
+    .await
+    .unwrap_or(false);
+    if cached {
+        crate::bus::broadcast(app);
+    }
+    let stores_bg = Arc::clone(&stores);
     crate::supervise::blocking_logged("[cloud] 云统计刷新", move || {
         refresh_cloud_stats_blocking(&stores_bg);
     })

@@ -71,7 +71,7 @@ fn ir2_g_20_setting_hints_at_most_60_chars() {
     assert!(long.is_empty(), "这些设置行说明超过 60 字：{long:?}");
 }
 
-/// 带「实验」角标的行，标签里不再重复「实验性」。
+/// 标签不重复角标，内存读取行不再挂角标。
 #[test]
 fn ir2_g_20_badged_labels_do_not_repeat_badge() {
     let zh = locale("zh-CN");
@@ -81,7 +81,11 @@ fn ir2_g_20_badged_labels_do_not_repeat_badge() {
         .iter()
         .filter_map(|r| Some((r.label_key.as_deref()?, r.badge_key.as_deref()?)))
         .collect();
-    assert!(!badged.is_empty(), "前提：至少一行带角标");
+    let memory_reader = rows
+        .iter()
+        .find(|row| row.key.as_deref() == Some("memoryReaderEnabled"))
+        .expect("内存读取行");
+    assert!(memory_reader.badge_key.is_none());
     for (label_key, badge_key) in badged {
         for dict in [&zh, &en] {
             let label = text(dict, label_key);

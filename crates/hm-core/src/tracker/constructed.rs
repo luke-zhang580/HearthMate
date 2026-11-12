@@ -1058,6 +1058,7 @@ impl Tracker {
                             turn: self.cs.game.turn,
                             origin: OppHandOrigin::Created,
                             opening_coin: false,
+                            elemental_pick: None,
                             card_id: (!card_id.is_empty()).then(|| card_id.to_owned()),
                             creator_card_id: None,
                         },
@@ -2337,10 +2338,17 @@ impl Tracker {
                 } else {
                     (!ev.card_id.is_empty()).then(|| ev.card_id.to_owned())
                 };
+                let elemental_pick = self
+                    .cs
+                    .displayed_hand_creators
+                    .get(&ev.entity_id)
+                    .filter(|_| matches!(ev.from, "SETASIDE" | "CREATED"))
+                    .and_then(|source| self.elemental_pick(*source, ev.controller));
                 self.cs.opp_hand.insert(
                     ev.entity_id,
                     OppHandRec {
                         entity_id: ev.entity_id,
+                        elemental_pick,
                         turn: self.cs.game.turn,
                         origin,
                         opening_coin,

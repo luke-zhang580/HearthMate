@@ -17,7 +17,7 @@
 //! | `seq` | 页面不读；帧身份（合帧器按原始 JSON 的 `seq` 去重，这里留作单测 / 排查用，一个整数） |
 //! | `arena_revision` | 竞技场页 `ArenaFrame`（记录刷新） |
 //! | `matches_revision` | 卡组页 `DeckFrame`、卡组库 `LibFrame` / 行统计、战绩页 `FetchFrame` |
-//! | `lang` | 交付时切 `Tr`（`state::apply_delivery`）；壳（`<html lang>` / 标题、语言快捷切换）、状态页、侧栏恢复通知、卡组库、组卡器 `lang_key`、竞技场、战绩页、卡牌大图卡图语言；设置页 |
+//! | `lang` | 交付时切 `Tr`（`state::apply_delivery`）；壳（`<html lang>` / 标题、语言快捷切换）、状态页、侧栏恢复通知、卡组库、组卡器 `lang_key`、竞技场、战绩页；设置页 |
 //! | `settings` | 壳（`ui_mode` / `last_seen_version`）、皮肤注入、状态页（HTTP 悬浮层、预览开关）、首启（`onboarding_done` / 悬浮层开关 / `counter_modes`）、侧栏、卡组库 / 环境卡组 / 原型矩阵（`cloud_stats_enabled`）、竞技场（`memory_reader_enabled` / `cloud_stats_enabled`）、战绩页（`streamer_mode` / `show_session`）；设置页整页 |
 //! | `hs`（[`MainHs`]） | 壳（`app_version` / `update_available`）、关于、状态页（`http_overlay_ready`）、组卡器（`card_sets_degraded`）、竞技场（`arena_offer` / `arena_redraft` / `arena_season`）；设置页（`http_overlay_ready` / `http_overlay_error` / `update_source_configured` / `hotkey_register_failures` / `hs_path_rejected` / `app_version`）；壳的战绩没存上提示（`lost_matches`） |
 //! | `cards_db`（[`MainCardsDb`]） | 卡组页 / 卡组库（分析缓存的卡库代次：`revision` / `status` / `locale` / `count` / `build`）、复盘卡牌缓存（`revision`）、组卡器 `lang_key`（`locale`） |
@@ -71,6 +71,7 @@ pub struct MainState {
     pub seq: i64,
     pub arena_revision: i64,
     pub matches_revision: i64,
+    pub deck_lib_revision: Option<u64>,
     pub lang: String,
     pub settings: MainSettings,
     pub hs: MainHs,
@@ -287,6 +288,7 @@ mod tests {
             seq: a.seq,
             arena_revision: a.arena_revision,
             matches_revision: a.matches_revision,
+            deck_lib_revision: a.deck_lib_revision,
             lang: a.lang.clone(),
             settings: settings_of(a.settings.clone()),
             hs: hs_of(a.hs.clone()),
@@ -321,7 +323,8 @@ mod tests {
     /// `AppState` 的每个顶层键要么进投影、要么在 `DROPPED`，两边不重叠（`AppState` 新增字段必须在这里归类）。
     #[test]
     fn every_app_state_field_is_classified() {
-        let full = AppState::deserialize(&sample()).expect("整帧契约");
+        let mut full = AppState::deserialize(&sample()).expect("整帧契约");
+        full.deck_lib_revision = Some(1);
         let all = serde_json::to_value(&full).expect("序列化");
         let all = all.as_object().expect("对象");
         let rest: Map<String, Value> = all

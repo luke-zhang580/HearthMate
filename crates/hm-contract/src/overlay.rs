@@ -20,14 +20,13 @@ use serde::{Deserialize, Serialize};
 /// hm-contract 的 CSS 层叠 / 对比度用例（`tests/css_locks.rs`）按它算级联——放在契约里两边共用一份。不含业务计算，同本模块的折叠键命名规则。
 pub const OVERLAY_STYLESHEETS: [&str; 3] = ["tokens.css", "components-overlay.css", "overlay.css"];
 
-/// 悬浮层的可交互命中白名单（`hm-ui` 的 `overlay/hit.rs`：webview 判穿透与命中矩形上报是同一张表）：面板内，或池浏览器
-/// 挂在 `#card-pop` 上的控件；固定态提示条可点击关闭。`.secret-cands-list` 是贴屏奥秘浮窗里那层可滚动的候选列表；
+/// 悬浮层的可交互命中白名单。奥秘候选列表可以滚动。
 /// `.ohm-chips .ohm-chip` / `.ohm-handle` 同理——对手手牌标记层的舞台是横跨客户区上缘的透明带，只有胶囊本身与拖柄要能
 /// 被点到，舞台宿主刻意不挂 `.panel`。冒烟按同一张表量 DOM 矩形、对拍宿主收到的矩形，放在契约里两边共用一份。
-pub const OVERLAY_IGNORE_CLOSEST_SEL: &str = ".panel, .arena-draft-handle, .mulligan-handle, .ohm-handle, .secret-cands-list, .ohm-chips .ohm-chip, .mulligan-card-stats, .pop-gen-search, .pop-cost-chips, .pop-gen-pager, .pop-cost-chip, .pop-pin-hint, .pop-rel-card";
+pub const OVERLAY_IGNORE_CLOSEST_SEL: &str = ".panel, .arena-draft-handle, .mulligan-handle, .ohm-handle, .secret-cands-list, .ohm-chips .ohm-chip, .mulligan-card-stats, #hm-pool-tooltip[data-scroll='1'] section";
 
 /// 锁定态的命中矩形选择器：[`OVERLAY_IGNORE_CLOSEST_SEL`] 去掉 [`OVERLAY_DRAG_HANDLE_SELS`]（用例锁住派生关系）。
-pub const OVERLAY_RECT_SEL_LOCKED: &str = ".panel, .secret-cands-list, .ohm-chips .ohm-chip, .mulligan-card-stats, .pop-gen-search, .pop-cost-chips, .pop-gen-pager, .pop-cost-chip, .pop-pin-hint, .pop-rel-card";
+pub const OVERLAY_RECT_SEL_LOCKED: &str = ".panel, .secret-cands-list, .ohm-chips .ohm-chip, .mulligan-card-stats, #hm-pool-tooltip[data-scroll='1'] section";
 
 /// 三枚舞台拖柄：只服务「校准落位」，锁定态淡出且不上报命中矩形。
 pub const OVERLAY_DRAG_HANDLE_SELS: &[&str] =

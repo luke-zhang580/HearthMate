@@ -799,17 +799,6 @@ pub(crate) fn body_zoom_needs_fix(now: f64, avail: f64, slop: f64) -> bool {
 pub(crate) use hm_contract::overlay::OVERLAY_IGNORE_CLOSEST_SEL;
 use hm_contract::overlay::OVERLAY_RECT_SEL_LOCKED;
 
-/// 悬浮层的悬停容器与它们的可命中块 `(container, hit)`。`hit` 必须在
-/// OVERLAY_IGNORE_CLOSEST_SEL 中；本表只描述指针悬停容器。
-pub(crate) const OVERLAY_HOVER_CONTAINERS: &[(&str, &str)] = &[
-    ("#deck-body", ".panel"),
-    ("#opp-body", ".panel"),
-    ("#mulligan-options", ".mulligan-card-stats"),
-    ("#bg-body", ".panel"),
-    ("#arena-draft-body", ".panel"),
-    ("#opp-hand-markers", ".ohm-chips .ohm-chip"),
-];
-
 /// 三枚舞台拖柄：只服务「校准落位」，锁定态淡出且**不上报命中矩形**。运行期用的是由它派生的
 /// [`OVERLAY_RECT_SEL_LOCKED`]，这张表只给用例核对。
 #[cfg(test)]
@@ -941,27 +930,6 @@ mod tests {
     }
 
     // 选择器侧验证悬停容器的命中块均在白名单内；不验证实际 DOM 或 CSS。
-    #[test]
-    fn d1_02_hover_containers_hit_blocks_are_in_the_whitelist() {
-        let white = selectors(OVERLAY_IGNORE_CLOSEST_SEL);
-        assert!(OVERLAY_HOVER_CONTAINERS.len() >= 6, "扫描面非空");
-        for (container, hit) in OVERLAY_HOVER_CONTAINERS {
-            let id = container.strip_prefix('#').expect("以 # 开头");
-            assert!(
-                !id.is_empty() && id.bytes().all(|b| b.is_ascii_lowercase() || b == b'-'),
-                "{container}"
-            );
-            assert!(
-                white.contains(hit),
-                "{container} 的可命中块 {hit} 不在命中白名单里：光标压上去照样穿透"
-            );
-        }
-        let mull = OVERLAY_HOVER_CONTAINERS
-            .iter()
-            .find(|(c, _)| *c == "#mulligan-options");
-        assert_eq!(mull, Some(&("#mulligan-options", ".mulligan-card-stats")));
-    }
-
     // 自动基准 = 客户区高 / 1080，夹 0.8–2；实际缩放再乘用户倍率
     #[test]
     fn ui06_base_scale_and_effective_scale() {
@@ -1851,18 +1819,6 @@ mod tests {
         near(turn_progress_scale(140.0), 1.0);
         near(turn_progress_scale(-5.0), 0.0);
         near(turn_progress_scale(f64::NAN), 0.0);
-    }
-
-    /// 固定提示条 pop-pin-hint 与关联卡 pop-rel-card
-    /// 可点击」：两项都在穿透白名单里；它们不是拖柄，锁定态的矩形选择器也照样上报。
-    #[test]
-    fn pinned_pop_hint_and_related_cards_stay_clickable() {
-        let all = selectors(OVERLAY_IGNORE_CLOSEST_SEL);
-        let locked = selectors(overlay_rect_selector(true));
-        for sel in [".pop-pin-hint", ".pop-rel-card"] {
-            assert!(all.contains(&sel), "{sel} 不在穿透白名单里");
-            assert!(locked.contains(&sel), "锁定态不该剔掉 {sel}");
-        }
     }
 
     /// 舞台位置保存再读取后的往返，覆盖给定 overlayPosArena 落点。

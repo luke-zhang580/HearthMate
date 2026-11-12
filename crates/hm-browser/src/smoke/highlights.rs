@@ -2,7 +2,6 @@
 //! Input, export provenance and bounded presentation models live next to the fixture.
 use super::{checks::Outcome, scenarios, wovl, Smoke, MOCK_JS, OVERLAY_PAGE};
 use crate::browser::{PageOpts, Tab, R};
-use chromiumoxide::cdp::browser_protocol::input;
 use serde_json::{json, Value};
 use std::path::Path;
 
@@ -98,12 +97,6 @@ fn assertion(kind: &str, node: &str, pass: bool, detail: Value) -> Value {
     json!({"kind":kind,"node":node,"pass":pass,"detail":detail})
 }
 
-fn positive_dom_count(value: &Value) -> bool {
-    value
-        .as_f64()
-        .is_some_and(|n| n.is_finite() && n.fract() == 0.0 && n > 0.0)
-}
-
 fn judge(case: &Case, query: &Value, state: &Value) -> Vec<Value> {
     let mut checks = Vec::new();
     let raw = &state["calls"][0]["args"];
@@ -131,23 +124,6 @@ fn judge(case: &Case, query: &Value, state: &Value) -> Vec<Value> {
             ));
         }
     }
-    if case.coexist {
-        checks.push(assertion(
-            "coexist",
-            "#card-pop",
-            positive_dom_count(&state["pop"]["highlight"])
-                && positive_dom_count(&state["pop"]["dynamic"]),
-            state["pop"].clone(),
-        ));
-    }
-    if case.parts {
-        checks.push(assertion(
-            "assembled-parts",
-            "#card-pop [data-assemble-half]",
-            positive_dom_count(&state["pop"]["parts"]),
-            state["pop"].clone(),
-        ));
-    }
     checks
 }
 
@@ -166,7 +142,7 @@ impl Smoke {
             return Err(format!("unknown highlight group {group}"));
         }
         let pass = results.iter().all(|r| r["pass"] == true);
-        Ok(Outcome { pass, detail: json!({"group":group,"cases":results,"source":CAPTURE,"models":["window geometry","mulligan scores only; identities preserved","current locale dictionary","lifecycle: exhausted original and shuffled copy"],"cardArt":"local image service not covered"}), expect: json!("Real host replies retain local side, actual branch zone and exact card identity; dynamic blocks and scoped lifecycle remain independent") })
+        Ok(Outcome { pass, detail: json!({"group":group,"cases":results,"source":CAPTURE,"models":["window geometry","mulligan scores only; identities preserved","current locale dictionary","lifecycle: exhausted original and shuffled copy"],"cardArt":"local image service not covered"}), expect: json!("Real host replies retain local side, actual branch zone and exact card identity; dynamic and scoped highlights remain independent") })
     }
 
     async fn highlight_case(&self, capture: &Value, case: &Case) -> R<Value> {
@@ -208,21 +184,16 @@ impl Smoke {
         )
         .await?;
         tab.settle(250).await?;
-        tab.eval("window.__HM_CALLS__.length=0").await?;
-        let point = tab.eval(&format!("window.__hmD63.box({anchor})")).await?;
-        let x = point["x"].as_f64().ok_or("highlight anchor x")?;
-        let y = point["y"].as_f64().ok_or("highlight anchor y")?;
-        wovl::mouse(tab, "mouseMoved", 5.0, 5.0, 0).await?;
-        wovl::mouse(tab, "mouseMoved", x, y, 0).await?;
-        if tab
-            .wait_for("window.__hmD63.detailsCalls().length>0", 2500)
-            .await
-            .is_err()
-        {
-            click_point(tab, x, y).await?;
-            tab.wait_for("window.__hmD63.detailsCalls().length>0", 2500)
-                .await?;
-        }
+        tab.eval(&format!(
+            r#"(() => {{
+                const hs = window.__HM_MOCK__.getState().hs;
+                window.__HM_MOCK__.patchState({{hs:{{...hs, memReader:{{...hs.memReader, hoverCardId:{}, hoverContext:{}}}}}}});
+                return true;
+            }})()"#,
+            query["request"]["cardId"], query["request"]["context"]
+        )).await?;
+        tab.wait_for("window.__hmD63.detailsCalls().length>0", 2500)
+            .await?;
         tab.settle(350).await?;
         let state = tab.eval("window.__hmD63.state()").await?;
         let mut checks = judge(case, query, &state);
@@ -243,15 +214,7 @@ impl Smoke {
             calibration = json!({"target":spec,"pass":caught,"observedFailures":failed,"scope":"deliberate single DOM class mutation calibrates this explicit negative assertion only; no production-source mutation"});
         }
         if case.lifecycle {
-            checks.extend(highlight_lifecycle(tab, x, y, query).await?);
-        }
-        if case.anchor.starts_with("opp.board:") {
-            click_point(tab, x, y).await?;
-            tab.eval("(document.querySelector('#opp-panel .play-order-head').click(),true)")
-                .await?;
-            tab.settle(250).await?;
-            let gone=tab.eval(&format!("!document.querySelector(window.__hmD63.locate({anchor})) && document.querySelector('#card-pop').classList.contains('hidden')")).await?;
-            checks.push(assertion("source-removal", case.anchor, gone == true, gone));
+            checks.extend(highlight_lifecycle(tab).await?);
         }
         let logs = tab.logs();
         let errors: Vec<_> = logs
@@ -271,129 +234,44 @@ impl Smoke {
     }
 }
 
-async fn click_point(tab: &Tab, x: f64, y: f64) -> R<()> {
-    wovl::mouse(tab, "mousePressed", x, y, 1).await?;
-    wovl::mouse(tab, "mouseReleased", x, y, 0).await
-}
-
-async fn highlight_lifecycle(tab: &Tab, x: f64, y: f64, query: &Value) -> R<Vec<Value>> {
-    let mut checks = Vec::new();
-    click_point(tab, x, y).await?;
-    wovl::mouse(tab, "mouseMoved", 5.0, 5.0, 0).await?;
-    tab.settle(250).await?;
-    let pinned = tab.eval("window.__hmD63.state()").await?;
-    let nodes = pinned["nodes"]
-        .as_array()
-        .map(Vec::as_slice)
-        .unwrap_or_default();
-    checks.push(assertion(
-        "pin",
-        "#card-pop",
-        pinned["pop"]["pinned"] == true
-            && nodes
-                .iter()
-                .any(|n| n["synergy"] == true && n["locked"] == true),
-        pinned,
-    ));
-    tab.eval("(window.__HM_MOCK__.pushState(),true)").await?;
-    tab.settle(350).await?;
-    let repaint = tab.eval("window.__hmD63.snapshot()").await?;
-    let nodes = repaint.as_array().map(Vec::as_slice).unwrap_or_default();
-    let ys: Vec<_> = nodes.iter().filter(|n| n["cardId"] == "EX1_572").collect();
-    let pass = ys.iter().any(|n| {
-        n["side"] == "me" && n["zone"] == "deck" && n["synergy"] == true && n["locked"] == true
-    }) && ys
-        .iter()
-        .all(|n| n["synergy"] != true || (n["side"] == "me" && n["zone"] == "deck"));
-    checks.push(assertion("repaint", "state stream", pass, repaint));
-    checks.extend(highlight_depleted_duplicate(tab, query).await?);
-    for ty in ["keyDown", "keyUp"] {
-        tab.send::<input::DispatchKeyEventParams>(
-            json!({"type":ty,"key":"Escape","code":"Escape","windowsVirtualKeyCode":27}),
-        )
-        .await?;
-    }
-    tab.settle(250).await?;
-    let cleared = tab.eval("window.__hmD63.snapshot()").await?;
-    let pass = cleared.as_array().is_some_and(|v| {
-        v.iter()
-            .all(|n| n["synergy"] == false && n["src"] == false && n["locked"] == false)
-    });
-    checks.push(assertion("clear", "Escape", pass, cleared));
-    Ok(checks)
-}
-
-async fn highlight_depleted_duplicate(tab: &Tab, query: &Value) -> R<Vec<Value>> {
+async fn highlight_lifecycle(tab: &Tab) -> R<Vec<Value>> {
     const MAIN: &str = "me.deck.main:EX1_572";
     const GAINED: &str = "me.deck.gained:EX1_572";
-    let count = tab
-        .eval("window.__hmD63.detailsCalls().length")
-        .await?
-        .as_f64()
-        .ok_or("missing details request count")? as usize;
-    // Keep the captured host Deck target valid by modeling one shuffled copy in the deck.
-    let reply = &query["reply"];
-    tab.eval(&format!(
-        r#"(() => {{
+    tab.eval(
+        r#"(() => {
             const deck = structuredClone(window.__HM_MOCK__.getState().deck);
             const card = deck.cards.find(c => c.cardId === 'EX1_572');
             deck.totalRemaining = deck.totalRemaining - card.remaining + 1;
             card.remaining = 0;
             card.depleted = true;
             delete card.drawOdds;
-            deck.createdCards.push({{cardId: card.cardId, name: card.name, cost: card.cost, count: 1}});
-            window.__HM_SCRIPT__.get_card_details = Array.from({{length: {count} + 8}}, () => ({{reply: {reply}}}));
-            window.__HM_MOCK__.patchState({{deck}});
+            deck.createdCards.push({cardId: card.cardId, name: card.name, cost: card.cost, count: 1});
+            window.__HM_MOCK__.patchState({deck});
             return true;
-        }})()"#
-    ))
-    .await?;
+        })()"#
+    ).await?;
     tab.wait_for(
-        &format!(
-            r#"window.__hmD63.detailsCalls().length > {count}
-                && document.querySelector(window.__hmD63.locate('{MAIN}'))?.classList.contains('depleted')
-                && document.querySelector(window.__hmD63.locate('{GAINED}'))?.classList.contains('synergy-locked')"#
-        ),
+        &format!("document.querySelector(window.__hmD63.locate('{GAINED}'))?.classList.contains('synergy')"),
         2500,
-    )
-    .await?;
-    let mut checks = Vec::new();
-    for kind in [
-        "depleted-duplicate-fresh-reply",
-        "depleted-duplicate-repaint",
-    ] {
-        let state = tab.eval("window.__hmD63.state()").await?;
-        let raw = &state["calls"][count]["args"];
-        let args = raw.get("payload").unwrap_or(raw);
-        let nodes = state["nodes"]
-            .as_array()
-            .map(Vec::as_slice)
-            .unwrap_or_default();
-        let main = nodes.iter().find(|n| matches(n, MAIN));
-        let gained = nodes.iter().find(|n| matches(n, GAINED));
-        let pass = state["pop"]["pinned"] == true
-            && args["cardId"] == query["request"]["cardId"]
-            && args["context"] == query["request"]["context"]
-            && main.is_some_and(|n| {
-                n["classes"].as_str().is_some_and(|classes| {
-                    classes.split_whitespace().any(|class| class == "depleted")
-                }) && n["synergy"] == false
-                    && n["locked"] == false
-            })
-            && gained.is_some_and(|n| n["synergy"] == true && n["locked"] == true);
-        checks.push(assertion(
-            kind,
-            GAINED,
-            pass,
-            json!({
-                "main": main, "gained": gained, "request": args, "pop": state["pop"]
-            }),
-        ));
-        if kind == "depleted-duplicate-fresh-reply" {
-            tab.eval("(window.__HM_MOCK__.pushState(),true)").await?;
-            tab.settle(350).await?;
-        }
-    }
+    ).await?;
+    let repaint = tab.eval("window.__hmD63.snapshot()").await?;
+    let pass = repaint.as_array().is_some_and(|nodes| {
+        nodes
+            .iter()
+            .any(|n| matches(n, MAIN) && n["synergy"] == false)
+            && nodes
+                .iter()
+                .any(|n| matches(n, GAINED) && n["synergy"] == true)
+    });
+    let mut checks = vec![assertion("repaint", GAINED, pass, repaint)];
+    tab.eval(r#"(() => {
+        const hs = window.__HM_MOCK__.getState().hs;
+        window.__HM_MOCK__.patchState({hs:{...hs, memReader:{...hs.memReader, hoverCardId:null, hoverContext:null}}});
+        return true;
+    })()"#).await?;
+    tab.wait_for("!document.querySelector('.synergy, .synergy-src')", 2500)
+        .await?;
+    checks.push(assertion("clear", "client hover ended", true, Value::Null));
     Ok(checks)
 }
 
@@ -404,8 +282,7 @@ struct Case {
     anchor: &'static str,
     lit: &'static [&'static str],
     unlit: &'static [&'static str],
-    coexist: bool,
-    parts: bool,
+
     lifecycle: bool,
     calibration: Option<&'static str>,
 }
@@ -417,8 +294,7 @@ const CASES: &[Case] = &[
         anchor: "me.deck.main:CATA_111",
         lit: &["me.hand:EX1_572", "me.deck.main:EX1_572"],
         unlit: &["me.hand:EX1_259", "me.spare:EX1_572"],
-        coexist: false,
-        parts: false,
+
         lifecycle: false,
         calibration: None,
     },
@@ -429,8 +305,7 @@ const CASES: &[Case] = &[
         anchor: "me.deck.main:CATA_487",
         lit: &["me.hand:EX1_259", "me.deck.main:EX1_259"],
         unlit: &["me.hand:VAN_EX1_259"],
-        coexist: false,
-        parts: false,
+
         lifecycle: false,
         calibration: Some("me.hand:VAN_EX1_259"),
     },
@@ -441,8 +316,7 @@ const CASES: &[Case] = &[
         anchor: "me.deck.main:JAIL_329",
         lit: &["me.hand:AT_039", "me.deck.main:AT_039"],
         unlit: &[],
-        coexist: false,
-        parts: false,
+
         lifecycle: false,
         calibration: None,
     },
@@ -453,8 +327,7 @@ const CASES: &[Case] = &[
         anchor: "me.deck.main:EX1_608",
         lit: &["me.hand:VAN_EX1_259", "me.hand:EX1_259"],
         unlit: &[],
-        coexist: false,
-        parts: false,
+
         lifecycle: false,
         calibration: None,
     },
@@ -465,8 +338,7 @@ const CASES: &[Case] = &[
         anchor: "me.deck.main:CATA_111",
         lit: &["me.deck.main:EX1_572"],
         unlit: &["me.board:EX1_572", "opp.board:EX1_572", "me.spare:EX1_572"],
-        coexist: false,
-        parts: false,
+
         lifecycle: true,
         calibration: None,
     },
@@ -477,8 +349,7 @@ const CASES: &[Case] = &[
         anchor: "me.deck.main:CATA_308",
         lit: &["me.board:EX1_572", "me.deck.main:EX1_572"],
         unlit: &["opp.board:EX1_572", "me.spare:EX1_572"],
-        coexist: false,
-        parts: false,
+
         lifecycle: false,
         calibration: Some("opp.board:EX1_572"),
     },
@@ -489,8 +360,7 @@ const CASES: &[Case] = &[
         anchor: "me.deck.main:JAIL_329",
         lit: &["me.deck.main:AT_039", "me.board:CS2_088"],
         unlit: &["me.board:AT_039", "opp.board:AT_039"],
-        coexist: false,
-        parts: false,
+
         lifecycle: false,
         calibration: Some("me.board:AT_039"),
     },
@@ -501,8 +371,7 @@ const CASES: &[Case] = &[
         anchor: "me.deck.main:JAIL_029",
         lit: &["me.board:AT_039"],
         unlit: &["opp.board:AT_039"],
-        coexist: false,
-        parts: false,
+
         lifecycle: false,
         calibration: None,
     },
@@ -513,8 +382,7 @@ const CASES: &[Case] = &[
         anchor: "me.deck.main:WW_003",
         lit: &["me.board:EX1_572"],
         unlit: &["opp.board:EX1_572", "me.spare:EX1_572"],
-        coexist: false,
-        parts: false,
+
         lifecycle: false,
         calibration: None,
     },
@@ -525,8 +393,7 @@ const CASES: &[Case] = &[
         anchor: "me.deck.main:TLC_817t",
         lit: &["me.deck.main:CS2_004"],
         unlit: &["opp.board:EX1_572"],
-        coexist: true,
-        parts: false,
+
         lifecycle: false,
         calibration: None,
     },
@@ -537,8 +404,7 @@ const CASES: &[Case] = &[
         anchor: "opp.board:CATA_111",
         lit: &[],
         unlit: &["me.board:EX1_572", "me.deck.main:EX1_572"],
-        coexist: false,
-        parts: false,
+
         lifecycle: false,
         calibration: None,
     },
@@ -557,8 +423,7 @@ const CASES: &[Case] = &[
             "me.spare:EX1_572",
             "me.grave:EX1_001",
         ],
-        coexist: false,
-        parts: false,
+
         lifecycle: false,
         calibration: None,
     },
@@ -573,8 +438,7 @@ const CASES: &[Case] = &[
             "me.spare:EX1_572",
             "me.board:EX1_572",
         ],
-        coexist: false,
-        parts: false,
+
         lifecycle: false,
         calibration: None,
     },
@@ -585,8 +449,7 @@ const CASES: &[Case] = &[
         anchor: "me.deck.main:CATA_111",
         lit: &["me.deck.main:EX1_572"],
         unlit: &["me.grave:EX1_572", "me.board:EX1_572"],
-        coexist: false,
-        parts: false,
+
         lifecycle: false,
         calibration: None,
     },
@@ -597,8 +460,7 @@ const CASES: &[Case] = &[
         anchor: "me.board:CATA_487",
         lit: &["me.deck.main:EX1_259"],
         unlit: &[],
-        coexist: true,
-        parts: true,
+
         lifecycle: false,
         calibration: None,
     },
@@ -614,43 +476,20 @@ mod tests {
     }
 
     #[test]
-    fn dom_counts_accept_js_integral_numbers_and_reject_malformed_values() {
-        assert!(positive_dom_count(&json!(1.0)));
-        assert!(positive_dom_count(&json!(322.0)));
-        for value in [
-            json!(0.0),
-            json!(-1.0),
-            json!(1.5),
-            json!("1"),
-            Value::Null,
-            crate::json::num(f64::NAN),
-        ] {
-            assert!(!positive_dom_count(&value), "{value}");
-        }
-    }
-
-    #[test]
     fn registered_groups_preserve_all_reviewed_assertions() {
         let expected = [
             ("SIDE", 12),
             ("ZONES", 30),
             ("EXACT-ID", 7),
-            ("COEXIST", 8),
-            ("LIFECYCLE", 14),
+            ("COEXIST", 5),
+            ("LIFECYCLE", 10),
         ];
         assert_eq!(CASES.len(), 15);
         for (group, count) in expected {
             let actual: usize = CASES
                 .iter()
                 .filter(|c| c.group == group)
-                .map(|c| {
-                    1 + c.lit.len()
-                        + c.unlit.len()
-                        + usize::from(c.coexist)
-                        + usize::from(c.parts)
-                        + 5 * usize::from(c.lifecycle)
-                        + usize::from(c.anchor.starts_with("opp.board:"))
-                })
+                .map(|c| 1 + c.lit.len() + c.unlit.len() + 2 * usize::from(c.lifecycle))
                 .sum();
             assert_eq!(actual, count, "{group}");
         }
@@ -669,7 +508,10 @@ mod tests {
         let (_, q) = select(&capture, opponent).expect("opponent capture");
         assert_eq!(q["request"]["context"]["entityId"].as_f64(), Some(73.0));
         assert!(q["reply"].get("highlight").is_none());
-        let assembled = CASES.iter().find(|c| c.parts).expect("parts case");
+        let assembled = CASES
+            .iter()
+            .find(|c| c.phase == "assembled")
+            .expect("parts case");
         let (_, q) = select(&capture, assembled).expect("assembled capture");
         assert_eq!(q["request"]["context"]["entityId"].as_f64(), Some(100.0));
         assert_eq!(

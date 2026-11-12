@@ -94,6 +94,7 @@ impl DrainMsg {
             matches,
             arena_events,
             deck_blocks,
+            collection_sync,
             memory_deck,
             skip_friendly_matches: _,
             mem,
@@ -102,6 +103,7 @@ impl DrainMsg {
         matches.is_empty()
             && arena_events.is_empty()
             && deck_blocks.is_empty()
+            && collection_sync.is_empty()
             && memory_deck.is_none()
             && mem.is_none()
             && snippets.is_empty()
@@ -118,6 +120,7 @@ impl DrainMsg {
                     matches,
                     arena_events,
                     deck_blocks,
+                    collection_sync,
                     memory_deck,
                     skip_friendly_matches,
                     mem,
@@ -128,6 +131,7 @@ impl DrainMsg {
                     matches,
                     arena_events,
                     deck_blocks,
+                    collection_sync,
                     memory_deck,
                     skip_friendly_matches,
                     mem,

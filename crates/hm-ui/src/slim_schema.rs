@@ -511,6 +511,7 @@ macro_rules! slim_schema {
             {
             /// 炉石窗口当前悬停卡：`zoom`（内存读卡悬停协同高亮）
             pub hover_card_id: Option<String> => [derive];
+            pub hover_context: Option<hm_contract::types::CardQueryContext> => [derive];
             }
         );
     };
@@ -545,7 +546,7 @@ macro_rules! slim_schema {
             pub turn: i64 => [req];
             /// 我方回合：`chime`、`deck/turn`
             pub my_turn: bool => [req];
-            /// 卡组面板标题回退的模式名：`deck/header`；卡牌大图 meta 行的竞技场判定：`zoom`
+            /// 卡组面板标题回退的模式名：`deck/header`
             pub game_type: Option<String> => [opt];
             /// `deck/header`
             pub format_type: Option<String> => [opt];

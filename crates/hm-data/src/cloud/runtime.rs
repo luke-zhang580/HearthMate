@@ -354,7 +354,15 @@ impl CloudService {
         let invalidated =
             super::orchestrate::deck_refresh_invalidates_cloud(&state.constructed_deck_key, &key);
         let slice_changed = !invalidated && !state.constructed_deck_key.is_empty();
-        if invalidated {
+        // An aggregate has no deck identity or mulligan slice to invalidate.
+        let keep_aggregate = state.constructed_format == input.format
+            && matches!(
+                state.constructed_selection,
+                Some(ConstructedSelection::Aggregate)
+            );
+        if keep_aggregate {
+            state.constructed_meta_input = None;
+        } else if invalidated {
             state.constructed_loaded = false;
             state.constructed_selection = None;
             state.constructed_meta_input = None;
@@ -367,13 +375,14 @@ impl CloudService {
         }
         state.constructed_deck_key = key;
         state.constructed_input = input;
-        if invalidated {
+        if invalidated && !keep_aggregate {
             let demo_mode = inner.config.demo_mode;
             let meta = Arc::make_mut(&mut inner.meta);
             meta.set_demo_mode(demo_mode);
             meta.clear_external();
             inner.meta_revision += 1;
         } else if slice_changed
+            && !keep_aggregate
             && Arc::make_mut(&mut inner.meta).invalidate_external_mulligan_slice()
         {
             inner.meta_revision += 1;
@@ -410,6 +419,62 @@ impl CloudService {
             self.publish(&inner);
         }
         changed
+    }
+
+    /// Publish same-slice cached stats before the full refresh visits other endpoints.
+    pub fn prime_constructed_cache(&self, now: i64) -> bool {
+        let round = {
+            let inner = lock(&self.inner);
+            if !inner.config.enabled || inner.state.constructed_loaded {
+                return false;
+            }
+            Self::round(&inner, now)
+        };
+        let format = round.service.constructed_format();
+        let Some(cached) = round.service.cached_constructed_card_stats() else {
+            return false;
+        };
+        let Some(stats) = cached.stats.as_ref() else {
+            return false;
+        };
+        let mut inner = lock(&self.inner);
+        let current_format = match inner.state.constructed_input.format.as_str() {
+            "" => inner.config.slice.constructed_format.as_deref(),
+            format => Some(format),
+        };
+        let current_format = if current_format == Some("wild") {
+            "wild"
+        } else {
+            super::parse::CONSTRUCTED_FORMAT
+        };
+        if inner.generation != round.generation
+            || inner.state.constructed_loaded
+            || current_format != format
+        {
+            return false;
+        }
+        tracing::info!(%format, cards = stats.len(), "[cloud] 已装载构筑聚合缓存");
+        let state = &mut inner.state;
+        state.constructed_loaded = true;
+        state.constructed_format = format;
+        state.constructed_selection = cached.selection;
+        state.stats_updated_at = cached.constructed_source_updated_at;
+        state.stats_fetched_at = cached.constructed_updated_at;
+        state.stats_stale_at = cached
+            .constructed_updated_at
+            .filter(|at| {
+                !super::parse::is_cache_fresh(
+                    *at,
+                    now as f64,
+                    super::parse::CLOUD_CACHE_TTL_MS as f64,
+                )
+            })
+            .map(|at| at.min(now as f64));
+        Arc::make_mut(&mut inner.meta).replace_external(stats);
+        inner.meta_revision += 1;
+        inner.revision += 1;
+        self.publish(&inner);
+        true
     }
 
     pub fn retry_delay_ms(&self) -> i64 {

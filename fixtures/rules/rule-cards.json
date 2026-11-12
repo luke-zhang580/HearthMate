@@ -1,5 +1,5 @@
 {
-  "source": "255026 基础 + 256589 增补（HearthstoneJSON enUS：https://api.hearthstonejson.com/v1/255026/enUS/cards.json；https://api.hearthstonejson.com/v1/256589/enUS/cards.json）；r12 L1 增补 180 行（HSJSON 256589，thread G 2026-11-07）；D63 配药补录 11 行（HSJSON 256589）",
+  "source": "255026 基础 + 256589 增补（HearthstoneJSON enUS：https://api.hearthstonejson.com/v1/255026/enUS/cards.json；https://api.hearthstonejson.com/v1/256589/enUS/cards.json）；r12 L1 增补 180 行（HSJSON 256589，thread G 2026-11-07）；D63 配药补录 11 行（HSJSON 256589）; D63 补录 73 行（HSJSON 256589）",
   "generated": "2026-10-18",
   "cards": [
     {
@@ -53062,6 +53062,987 @@
       "set": "EXPERT1",
       "collectible": true,
       "text": "Secret: When an enemy casts a spell on a minion, summon a 1/3 as the new target."
+    },
+    {
+      "id": "AT_026",
+      "name": "Wrathguard",
+      "type": "MINION",
+      "cost": 2,
+      "cardClass": "WARLOCK",
+      "mechanics": [
+        "TRIGGER_VISUAL"
+      ],
+      "rarity": "COMMON",
+      "set": "TGT",
+      "collectible": true,
+      "text": "Whenever this minion takes damage, also deal that amount to your hero."
+    },
+    {
+      "id": "AV_711",
+      "name": "Double Agent",
+      "type": "MINION",
+      "cost": 3,
+      "cardClass": "ROGUE",
+      "mechanics": [
+        "BATTLECRY"
+      ],
+      "rarity": "COMMON",
+      "set": "ALTERAC_VALLEY",
+      "collectible": true,
+      "text": "[x]<b>Battlecry:</b> If you're holding\na card from another class,\n summon a copy of this."
+    },
+    {
+      "id": "BAR_027",
+      "name": "Darkspear Berserker",
+      "type": "MINION",
+      "cost": 4,
+      "cardClass": "NEUTRAL",
+      "mechanics": [
+        "DEATHRATTLE"
+      ],
+      "rarity": "COMMON",
+      "set": "THE_BARRENS",
+      "collectible": true,
+      "text": "<b>Deathrattle:</b> Deal 5 damage to your hero."
+    },
+    {
+      "id": "BAR_745",
+      "name": "Hecklefang Hyena",
+      "type": "MINION",
+      "cost": 2,
+      "cardClass": "NEUTRAL",
+      "mechanics": [
+        "BATTLECRY"
+      ],
+      "rarity": "RARE",
+      "set": "THE_BARRENS",
+      "collectible": true,
+      "text": "<b>Battlecry:</b> Deal 3 damage to your hero."
+    },
+    {
+      "id": "BE_227",
+      "name": "Blade of The Black Empire",
+      "type": "WEAPON",
+      "cost": 3,
+      "cardClass": "PRIEST",
+      "mechanics": [
+        "TRIGGER_VISUAL"
+      ],
+      "rarity": "LEGENDARY",
+      "set": "BE",
+      "collectible": true,
+      "text": "[x]At the end of your turn, if you\nhave cast a Shadow spell,\nthe enemy takes fatigue.\nOtherwise you do."
+    },
+    {
+      "id": "BOT_447",
+      "name": "Crystallizer",
+      "type": "MINION",
+      "cost": 1,
+      "cardClass": "NEUTRAL",
+      "mechanics": [
+        "BATTLECRY"
+      ],
+      "rarity": "EPIC",
+      "set": "BOOMSDAY",
+      "collectible": true,
+      "text": "[x]<b>Battlecry:</b> Deal 5 damage\nto your hero. Gain 5 Armor."
+    },
+    {
+      "id": "BT_727",
+      "name": "Soulbound Ashtongue",
+      "type": "MINION",
+      "cost": 1,
+      "cardClass": "NEUTRAL",
+      "mechanics": [
+        "TRIGGER_VISUAL"
+      ],
+      "rarity": "COMMON",
+      "set": "BLACK_TEMPLE",
+      "collectible": true,
+      "text": "Whenever this minion takes damage, also deal that amount to your hero."
+    },
+    {
+      "id": "CFM_094",
+      "name": "Felfire Potion",
+      "type": "SPELL",
+      "cost": 6,
+      "cardClass": "WARLOCK",
+      "spellSchool": "FEL",
+      "rarity": "RARE",
+      "set": "GANGS",
+      "collectible": true,
+      "text": "Deal $5 damage to all characters."
+    },
+    {
+      "id": "CFM_667",
+      "name": "Bomb Squad",
+      "type": "MINION",
+      "cost": 5,
+      "cardClass": "NEUTRAL",
+      "mechanics": [
+        "BATTLECRY",
+        "DEATHRATTLE"
+      ],
+      "rarity": "RARE",
+      "set": "GANGS",
+      "collectible": true,
+      "text": "[x]<b>Battlecry:</b> Deal 5 damage\nto an enemy minion.\n<b>Deathrattle:</b> Deal 5 damage\nto your hero."
+    },
+    {
+      "id": "CORE_CS2_062",
+      "name": "Hellfire",
+      "type": "SPELL",
+      "cost": 3,
+      "cardClass": "WARLOCK",
+      "spellSchool": "FIRE",
+      "rarity": "COMMON",
+      "set": "CORE",
+      "collectible": true,
+      "text": "Deal $3 damage to ALL characters."
+    },
+    {
+      "id": "CORE_EX1_134",
+      "name": "SI:7 Agent",
+      "type": "MINION",
+      "cost": 3,
+      "cardClass": "ROGUE",
+      "mechanics": [
+        "COMBO"
+      ],
+      "rarity": "RARE",
+      "set": "CORE",
+      "collectible": true,
+      "text": "<b>Combo:</b> Deal 3 damage."
+    },
+    {
+      "id": "CORE_EX1_186",
+      "name": "SI:7 Infiltrator",
+      "type": "MINION",
+      "cost": 4,
+      "cardClass": "NEUTRAL",
+      "mechanics": [
+        "BATTLECRY"
+      ],
+      "rarity": "RARE",
+      "set": "CORE_HIDDEN",
+      "collectible": true,
+      "text": "<b>Battlecry:</b> Destroy a random enemy <b>Secret</b>."
+    },
+    {
+      "id": "CORE_RLK_012",
+      "name": "Soulbreaker",
+      "type": "WEAPON",
+      "cost": 3,
+      "cardClass": "DEATHKNIGHT",
+      "mechanics": [
+        "TRIGGER_VISUAL"
+      ],
+      "rarity": "COMMON",
+      "set": "CORE_HIDDEN",
+      "collectible": true,
+      "text": "After your hero attacks and kills a minion, gain 2 <b>Corpses</b>."
+    },
+    {
+      "id": "CORE_RLK_741",
+      "name": "Soulstealer",
+      "type": "MINION",
+      "cost": 8,
+      "cardClass": "DEATHKNIGHT",
+      "mechanics": [
+        "BATTLECRY"
+      ],
+      "rarity": "EPIC",
+      "set": "CORE_HIDDEN",
+      "collectible": true,
+      "text": "[x]<b>Battlecry:</b> Destroy all other\nminions. Gain 1 <b>Corpse</b> for\neach enemy destroyed."
+    },
+    {
+      "id": "CORE_ULD_165",
+      "name": "Riftcleaver",
+      "type": "MINION",
+      "cost": 6,
+      "cardClass": "WARLOCK",
+      "mechanics": [
+        "BATTLECRY"
+      ],
+      "rarity": "EPIC",
+      "set": "CORE",
+      "collectible": true,
+      "text": "<b>Battlecry:</b> Destroy a minion. Your hero takes damage equal to its Health."
+    },
+    {
+      "id": "CS2_062",
+      "name": "Hellfire",
+      "type": "SPELL",
+      "cost": 3,
+      "cardClass": "WARLOCK",
+      "spellSchool": "FIRE",
+      "rarity": "FREE",
+      "set": "LEGACY",
+      "collectible": true,
+      "text": "Deal $3 damage to ALL characters."
+    },
+    {
+      "id": "DAL_716",
+      "name": "Vendetta",
+      "type": "SPELL",
+      "cost": 4,
+      "cardClass": "ROGUE",
+      "rarity": "RARE",
+      "set": "DALARAN",
+      "collectible": true,
+      "text": "Deal $4 damage to a minion. Costs (0) if you're holding a card from another class."
+    },
+    {
+      "id": "DED_501",
+      "name": "Sunwing Squawker",
+      "type": "MINION",
+      "cost": 4,
+      "cardClass": "PALADIN",
+      "mechanics": [
+        "BATTLECRY"
+      ],
+      "rarity": "COMMON",
+      "set": "STORMWIND",
+      "collectible": true,
+      "text": "[x]<b>Battlecry:</b> Repeat the last\nspell you've cast on a\n  friendly minion on this."
+    },
+    {
+      "id": "DEEP_030",
+      "name": "Elementium Geode",
+      "type": "MINION",
+      "cost": 2,
+      "cardClass": "WARLOCK",
+      "mechanics": [
+        "BATTLECRY",
+        "DEATHRATTLE"
+      ],
+      "rarity": "RARE",
+      "set": "WILD_WEST",
+      "collectible": true,
+      "text": "<b>Battlecry and Deathrattle:</b>\nDraw a card. Deal 2 damage to your hero."
+    },
+    {
+      "id": "DEEP_032",
+      "name": "Soulfreeze",
+      "type": "SPELL",
+      "cost": 1,
+      "cardClass": "WARLOCK",
+      "mechanics": [
+        "FREEZE"
+      ],
+      "spellSchool": "FROST",
+      "rarity": "RARE",
+      "set": "WILD_WEST",
+      "collectible": true,
+      "text": "<b>Freeze</b> a minion\nand its neighbors. Deal damage to your hero equal to the number <b>Frozen</b>."
+    },
+    {
+      "id": "EX1_134",
+      "name": "SI:7 Agent",
+      "type": "MINION",
+      "cost": 3,
+      "cardClass": "ROGUE",
+      "mechanics": [
+        "COMBO"
+      ],
+      "rarity": "RARE",
+      "set": "EXPERT1",
+      "collectible": true,
+      "text": "<b>Combo:</b> Deal 3 damage."
+    },
+    {
+      "id": "EX1_186",
+      "name": "SI:7 Infiltrator",
+      "type": "MINION",
+      "cost": 4,
+      "cardClass": "NEUTRAL",
+      "mechanics": [
+        "BATTLECRY"
+      ],
+      "rarity": "RARE",
+      "set": "LEGACY",
+      "collectible": true,
+      "text": "<b>Battlecry:</b> Destroy a random enemy <b>Secret</b>."
+    },
+    {
+      "id": "EX1_313",
+      "name": "Pit Lord",
+      "type": "MINION",
+      "cost": 4,
+      "cardClass": "WARLOCK",
+      "mechanics": [
+        "BATTLECRY"
+      ],
+      "rarity": "EPIC",
+      "set": "EXPERT1",
+      "collectible": true,
+      "text": "<b>Battlecry:</b> Deal 5 damage to your hero."
+    },
+    {
+      "id": "GIL_693",
+      "name": "Blood Witch",
+      "type": "MINION",
+      "cost": 4,
+      "cardClass": "WARLOCK",
+      "mechanics": [
+        "TRIGGER_VISUAL"
+      ],
+      "rarity": "RARE",
+      "set": "GILNEAS",
+      "collectible": true,
+      "text": "At the start of your turn, deal 1 damage to your hero."
+    },
+    {
+      "id": "GVG_007",
+      "name": "Flame Leviathan",
+      "type": "MINION",
+      "cost": 7,
+      "cardClass": "MAGE",
+      "mechanics": [
+        "RUSH"
+      ],
+      "rarity": "LEGENDARY",
+      "set": "GVG",
+      "collectible": true,
+      "text": "[x]<b>Rush</b>\nWhen you draw this, deal\n2 damage to all characters\nexcept Mechs."
+    },
+    {
+      "id": "LEG_RLK_034",
+      "name": "Heart Strike",
+      "type": "SPELL",
+      "cost": 1,
+      "cardClass": "DEATHKNIGHT",
+      "rarity": "COMMON",
+      "set": "LEGACY",
+      "collectible": true,
+      "text": "Deal $3 damage to\n a minion. If it dies,\ngain a <b>Corpse</b>."
+    },
+    {
+      "id": "LEG_RLK_039",
+      "name": "Plagued Grain",
+      "type": "SPELL",
+      "cost": 1,
+      "cardClass": "DEATHKNIGHT",
+      "rarity": "RARE",
+      "set": "LEGACY",
+      "collectible": true,
+      "text": "Gain 4 <b>Corpses</b>. Shuffle four Crates into your deck that summon a 2/2 Undead when drawn."
+    },
+    {
+      "id": "LEG_RLK_125",
+      "name": "Obliterate",
+      "type": "SPELL",
+      "cost": 2,
+      "cardClass": "DEATHKNIGHT",
+      "mechanics": [
+        "ImmuneToSpellpower"
+      ],
+      "rarity": "EPIC",
+      "set": "LEGACY",
+      "collectible": true,
+      "text": "Destroy a minion. Deal 3 damage to your hero."
+    },
+    {
+      "id": "LOOT_014",
+      "name": "Kobold Librarian",
+      "type": "MINION",
+      "cost": 1,
+      "cardClass": "WARLOCK",
+      "mechanics": [
+        "BATTLECRY"
+      ],
+      "rarity": "COMMON",
+      "set": "LOOTAPALOOZA",
+      "collectible": true,
+      "text": "<b>Battlecry:</b> Draw a card. Deal 2 damage to your hero."
+    },
+    {
+      "id": "MIS_707",
+      "name": "Mass Production",
+      "type": "SPELL",
+      "cost": 1,
+      "cardClass": "WARLOCK",
+      "rarity": "COMMON",
+      "set": "WHIZBANGS_WORKSHOP",
+      "collectible": true,
+      "text": "Draw 2 cards. Deal $3 damage to your hero. Shuffle 2 copies of this into your deck."
+    },
+    {
+      "id": "NX2_021",
+      "name": "Knight of the Dead",
+      "type": "MINION",
+      "cost": 3,
+      "cardClass": "PALADIN",
+      "mechanics": [
+        "BATTLECRY",
+        "MANATHIRST"
+      ],
+      "rarity": "COMMON",
+      "set": "RETURN_OF_THE_LICH_KING",
+      "collectible": true,
+      "text": "[x]<b>Battlecry:</b> Deal 5 damage\nto your hero. <b>Manathirst (7):</b>\nRestore #5 Health to your\nhero instead."
+    },
+    {
+      "id": "NX2_024",
+      "name": "Shambling Chow",
+      "type": "MINION",
+      "cost": 1,
+      "cardClass": "DEMONHUNTER",
+      "mechanics": [
+        "DEATHRATTLE",
+        "RUSH"
+      ],
+      "rarity": "COMMON",
+      "set": "RETURN_OF_THE_LICH_KING",
+      "collectible": true,
+      "text": "<b>Rush</b>\n<b>Deathrattle:</b> Deal 4 damage to your hero."
+    },
+    {
+      "id": "RLK_012",
+      "name": "Soulbreaker",
+      "type": "WEAPON",
+      "cost": 3,
+      "cardClass": "DEATHKNIGHT",
+      "mechanics": [
+        "TRIGGER_VISUAL"
+      ],
+      "rarity": "COMMON",
+      "set": "RETURN_OF_THE_LICH_KING",
+      "collectible": true,
+      "text": "After your hero attacks and kills a minion, gain 2 <b>Corpses</b>."
+    },
+    {
+      "id": "RLK_034",
+      "name": "Heart Strike",
+      "type": "SPELL",
+      "cost": 1,
+      "cardClass": "DEATHKNIGHT",
+      "rarity": "COMMON",
+      "set": "CORE_HIDDEN",
+      "collectible": true,
+      "text": "Deal $3 damage to\n a minion. If it dies,\ngain a <b>Corpse</b>."
+    },
+    {
+      "id": "RLK_039",
+      "name": "Plagued Grain",
+      "type": "SPELL",
+      "cost": 1,
+      "cardClass": "DEATHKNIGHT",
+      "rarity": "RARE",
+      "set": "CORE_HIDDEN",
+      "collectible": true,
+      "text": "Gain 4 <b>Corpses</b>. Shuffle four Crates into your deck that summon a 2/2 Undead when drawn."
+    },
+    {
+      "id": "RLK_120",
+      "name": "Meat Grinder",
+      "type": "MINION",
+      "cost": 3,
+      "cardClass": "DEATHKNIGHT",
+      "mechanics": [
+        "BATTLECRY"
+      ],
+      "rarity": "EPIC",
+      "set": "RETURN_OF_THE_LICH_KING",
+      "collectible": true,
+      "text": "<b>Battlecry:</b> Shred a random minion in your deck to gain 4 <b>Corpses.</b>"
+    },
+    {
+      "id": "RLK_125",
+      "name": "Obliterate",
+      "type": "SPELL",
+      "cost": 2,
+      "cardClass": "DEATHKNIGHT",
+      "mechanics": [
+        "ImmuneToSpellpower"
+      ],
+      "rarity": "EPIC",
+      "set": "CORE_HIDDEN",
+      "collectible": true,
+      "text": "Destroy a minion. Deal 3 damage to your hero."
+    },
+    {
+      "id": "RLK_503",
+      "name": "Body Bagger",
+      "type": "MINION",
+      "cost": 1,
+      "cardClass": "DEATHKNIGHT",
+      "mechanics": [
+        "BATTLECRY"
+      ],
+      "rarity": "COMMON",
+      "set": "CORE",
+      "collectible": true,
+      "text": "<b>Battlecry</b>: Gain a <b>Corpse</b>."
+    },
+    {
+      "id": "RLK_741",
+      "name": "Soulstealer",
+      "type": "MINION",
+      "cost": 8,
+      "cardClass": "DEATHKNIGHT",
+      "mechanics": [
+        "BATTLECRY"
+      ],
+      "rarity": "EPIC",
+      "set": "RETURN_OF_THE_LICH_KING",
+      "collectible": true,
+      "text": "[x]<b>Battlecry:</b> Destroy all other\nminions. Gain 1 <b>Corpse</b> for\neach enemy destroyed."
+    },
+    {
+      "id": "RLK_921",
+      "name": "Sanguine Soldier",
+      "type": "MINION",
+      "cost": 1,
+      "cardClass": "PALADIN",
+      "mechanics": [
+        "BATTLECRY",
+        "DIVINE_SHIELD"
+      ],
+      "rarity": "RARE",
+      "set": "RETURN_OF_THE_LICH_KING",
+      "collectible": true,
+      "text": "<b>Divine Shield</b>\n <b>Battlecry:</b> Deal 2 damage to your hero."
+    },
+    {
+      "id": "RLK_922",
+      "name": "Seal of Blood",
+      "type": "SPELL",
+      "cost": 3,
+      "cardClass": "PALADIN",
+      "spellSchool": "HOLY",
+      "rarity": "COMMON",
+      "set": "RETURN_OF_THE_LICH_KING",
+      "collectible": true,
+      "text": "Give a minion +3/+3 and <b>Divine Shield</b>. Deal $3 damage to your hero."
+    },
+    {
+      "id": "RLK_926",
+      "name": "Bloodied Knight",
+      "type": "MINION",
+      "cost": 3,
+      "cardClass": "NEUTRAL",
+      "mechanics": [
+        "TRIGGER_VISUAL"
+      ],
+      "rarity": "COMMON",
+      "set": "RETURN_OF_THE_LICH_KING",
+      "collectible": true,
+      "text": "[x]At the end of your turn,\ndeal 2 damage to\nyour hero."
+    },
+    {
+      "id": "SC_004hp",
+      "name": "Ravage",
+      "type": "HERO_POWER",
+      "cost": 2,
+      "mechanics": [
+        "ImmuneToSpellpower"
+      ],
+      "set": "SPACE",
+      "text": "[x]Deal $3 damage randomly\nsplit among all enemies.\n<i>(Improved by Zerg minions\nyou control!)</i>"
+    },
+    {
+      "id": "SW_411",
+      "name": "SI:7 Informant",
+      "type": "MINION",
+      "cost": 4,
+      "cardClass": "ROGUE",
+      "mechanics": [
+        "BATTLECRY"
+      ],
+      "rarity": "COMMON",
+      "set": "STORMWIND",
+      "collectible": true,
+      "text": "<b>Battlecry:</b> Gain +1/+1 for each other SI:7 card you've played this game."
+    },
+    {
+      "id": "SW_412",
+      "name": "SI:7 Extortion",
+      "type": "SPELL",
+      "cost": 1,
+      "cardClass": "ROGUE",
+      "mechanics": [
+        "TRADEABLE"
+      ],
+      "rarity": "RARE",
+      "set": "STORMWIND",
+      "collectible": true,
+      "text": "<b>Tradeable</b>\nDeal $3 damage to an undamaged character."
+    },
+    {
+      "id": "SW_413",
+      "name": "SI:7 Operative",
+      "type": "MINION",
+      "cost": 3,
+      "cardClass": "ROGUE",
+      "mechanics": [
+        "RUSH",
+        "TRIGGER_VISUAL"
+      ],
+      "rarity": "COMMON",
+      "set": "STORMWIND",
+      "collectible": true,
+      "text": "<b>Rush</b>\nAfter this attacks a minion, gain <b>Stealth</b>."
+    },
+    {
+      "id": "SW_417",
+      "name": "SI:7 Assassin",
+      "type": "MINION",
+      "cost": 7,
+      "cardClass": "ROGUE",
+      "mechanics": [
+        "COMBO"
+      ],
+      "rarity": "RARE",
+      "set": "STORMWIND",
+      "collectible": true,
+      "text": "[x]Costs (1) less for each SI:7\ncard you've played this game.\n<b>Combo:</b> Destroy an\nenemy minion."
+    },
+    {
+      "id": "SW_418",
+      "name": "SI:7 Skulker",
+      "type": "MINION",
+      "cost": 2,
+      "cardClass": "NEUTRAL",
+      "mechanics": [
+        "BATTLECRY",
+        "STEALTH"
+      ],
+      "rarity": "COMMON",
+      "set": "STORMWIND",
+      "collectible": true,
+      "text": "[x]<b>Stealth</b>\n<b>Battlecry:</b> The next card\n  you draw costs (1) less."
+    },
+    {
+      "id": "TID_098",
+      "name": "Myrmidon",
+      "type": "MINION",
+      "cost": 3,
+      "cardClass": "PALADIN",
+      "mechanics": [
+        "TRIGGER_VISUAL"
+      ],
+      "rarity": "COMMON",
+      "set": "THE_SUNKEN_CITY",
+      "collectible": true,
+      "text": "After you cast a spell on this minion, draw a card."
+    },
+    {
+      "id": "TIME_025",
+      "name": "Twilight Timehopper",
+      "type": "MINION",
+      "cost": 2,
+      "cardClass": "WARLOCK",
+      "mechanics": [
+        "BATTLECRY"
+      ],
+      "rarity": "COMMON",
+      "set": "TIME_TRAVEL",
+      "collectible": true,
+      "text": "[x]<b>Battlecry:</b> Shuffle 2\nShreds of Time into your\ndeck. When drawn, deal 3\ndamage to your hero."
+    },
+    {
+      "id": "TRL_543",
+      "name": "Bloodclaw",
+      "type": "WEAPON",
+      "cost": 1,
+      "cardClass": "PALADIN",
+      "mechanics": [
+        "BATTLECRY"
+      ],
+      "rarity": "COMMON",
+      "set": "TROLL",
+      "collectible": true,
+      "text": "<b>Battlecry:</b> Deal 5 damage to your hero."
+    },
+    {
+      "id": "TRL_546",
+      "name": "Ornery Tortoise",
+      "type": "MINION",
+      "cost": 3,
+      "cardClass": "NEUTRAL",
+      "mechanics": [
+        "BATTLECRY"
+      ],
+      "rarity": "COMMON",
+      "set": "TROLL",
+      "collectible": true,
+      "text": "<b>Battlecry:</b> Deal 5 damage to your hero."
+    },
+    {
+      "id": "TTN_457t",
+      "name": "Eulogizer",
+      "type": "MINION",
+      "cost": 3,
+      "cardClass": "DEATHKNIGHT",
+      "mechanics": [
+        "BATTLECRY"
+      ],
+      "rarity": "COMMON",
+      "set": "TITANS",
+      "text": "<b>Forged</b>\n<b>Battlecry:</b> Gain 3 <b>Corpses</b>. Deal 3 damage."
+    },
+    {
+      "id": "TTN_832",
+      "name": "Trogg Exile",
+      "type": "MINION",
+      "cost": 3,
+      "cardClass": "NEUTRAL",
+      "mechanics": [
+        "BATTLECRY",
+        "RUSH"
+      ],
+      "rarity": "COMMON",
+      "set": "TITANS",
+      "collectible": true,
+      "text": "<b>Rush</b>\n<b>Battlecry:</b> Deal 4 damage to your hero."
+    },
+    {
+      "id": "ULD_161",
+      "name": "Neferset Thrasher",
+      "type": "MINION",
+      "cost": 3,
+      "cardClass": "WARLOCK",
+      "mechanics": [
+        "TRIGGER_VISUAL"
+      ],
+      "rarity": "COMMON",
+      "set": "ULDUM",
+      "collectible": true,
+      "text": "Whenever this attacks, deal 3 damage to your hero."
+    },
+    {
+      "id": "ULD_165",
+      "name": "Riftcleaver",
+      "type": "MINION",
+      "cost": 6,
+      "cardClass": "WARLOCK",
+      "mechanics": [
+        "BATTLECRY"
+      ],
+      "rarity": "EPIC",
+      "set": "ULDUM",
+      "collectible": true,
+      "text": "<b>Battlecry:</b> Destroy a minion. Your hero takes damage equal to its Health."
+    },
+    {
+      "id": "UNG_087",
+      "name": "Bittertide Hydra",
+      "type": "MINION",
+      "cost": 5,
+      "cardClass": "NEUTRAL",
+      "mechanics": [
+        "TRIGGER_VISUAL"
+      ],
+      "rarity": "EPIC",
+      "set": "UNGORO",
+      "collectible": true,
+      "text": "Whenever this minion takes damage, deal 3 damage to your hero."
+    },
+    {
+      "id": "VAC_404",
+      "name": "Nightshade Tea",
+      "type": "SPELL",
+      "cost": 1,
+      "cardClass": "PRIEST",
+      "spellSchool": "SHADOW",
+      "rarity": "RARE",
+      "set": "ISLAND_VACATION",
+      "collectible": true,
+      "text": "Deal $2 damage\nto a minion. Deal $2 damage to your hero.\n<i>(3 Drinks left!)</i>"
+    },
+    {
+      "id": "VAC_404t1",
+      "name": "Nightshade Tea",
+      "type": "SPELL",
+      "cost": 1,
+      "cardClass": "PRIEST",
+      "spellSchool": "SHADOW",
+      "rarity": "RARE",
+      "set": "ISLAND_VACATION",
+      "text": "Deal $2 damage\nto a minion. Deal $2 damage to your hero.\n<i>(2 Drinks left!)</i>"
+    },
+    {
+      "id": "VAC_404t2",
+      "name": "Nightshade Tea",
+      "type": "SPELL",
+      "cost": 1,
+      "cardClass": "PRIEST",
+      "spellSchool": "SHADOW",
+      "rarity": "RARE",
+      "set": "ISLAND_VACATION",
+      "text": "Deal $2 damage\nto a minion. Deal $2 damage to your hero.\n<i>(Last Drink!)</i>"
+    },
+    {
+      "id": "VAC_419",
+      "name": "Acupuncture",
+      "type": "SPELL",
+      "cost": 1,
+      "cardClass": "PRIEST",
+      "spellSchool": "SHADOW",
+      "rarity": "COMMON",
+      "set": "ISLAND_VACATION",
+      "collectible": true,
+      "text": "[x]Deal $4 damage\nto both heroes."
+    },
+    {
+      "id": "VAC_512",
+      "name": "Brain Masseuse",
+      "type": "MINION",
+      "cost": 1,
+      "cardClass": "PRIEST",
+      "mechanics": [
+        "TRIGGER_VISUAL"
+      ],
+      "rarity": "COMMON",
+      "set": "ISLAND_VACATION",
+      "collectible": true,
+      "text": "[x]Whenever this minion takes\ndamage, also deal that\namount to your hero."
+    },
+    {
+      "id": "VAC_940",
+      "name": "Party Fiend",
+      "type": "MINION",
+      "cost": 1,
+      "cardClass": "WARLOCK",
+      "mechanics": [
+        "BATTLECRY"
+      ],
+      "rarity": "COMMON",
+      "set": "ISLAND_VACATION",
+      "collectible": true,
+      "text": "<b>Battlecry:</b> Summon two 1/1 Felbeasts. Deal 3 damage to your hero."
+    },
+    {
+      "id": "VAC_944",
+      "name": "Cursed Souvenir",
+      "type": "SPELL",
+      "cost": 2,
+      "cardClass": "WARLOCK",
+      "spellSchool": "SHADOW",
+      "rarity": "EPIC",
+      "set": "ISLAND_VACATION",
+      "collectible": true,
+      "text": "Give a minion +3/+3 and \"At the start of your turn, deal 3 damage to your hero.\""
+    },
+    {
+      "id": "VAN_CS2_062",
+      "name": "Hellfire",
+      "type": "SPELL",
+      "cost": 4,
+      "cardClass": "WARLOCK",
+      "rarity": "FREE",
+      "set": "VANILLA",
+      "collectible": true,
+      "text": "Deal $3 damage to ALL characters."
+    },
+    {
+      "id": "VAN_EX1_134",
+      "name": "SI:7 Agent",
+      "type": "MINION",
+      "cost": 3,
+      "cardClass": "ROGUE",
+      "mechanics": [
+        "COMBO"
+      ],
+      "rarity": "RARE",
+      "set": "VANILLA",
+      "collectible": true,
+      "text": "<b>Combo:</b> Deal 2 damage."
+    },
+    {
+      "id": "VAN_EX1_313",
+      "name": "Pit Lord",
+      "type": "MINION",
+      "cost": 4,
+      "cardClass": "WARLOCK",
+      "mechanics": [
+        "BATTLECRY"
+      ],
+      "rarity": "EPIC",
+      "set": "VANILLA",
+      "collectible": true,
+      "text": "<b>Battlecry:</b> Deal 5 damage to your hero."
+    },
+    {
+      "id": "VAN_EX1_319",
+      "name": "Flame Imp",
+      "type": "MINION",
+      "cost": 1,
+      "cardClass": "WARLOCK",
+      "mechanics": [
+        "BATTLECRY"
+      ],
+      "rarity": "COMMON",
+      "set": "VANILLA",
+      "collectible": true,
+      "text": "<b>Battlecry:</b> Deal 3 damage to your hero."
+    },
+    {
+      "id": "WON_038",
+      "name": "Flame Leviathan",
+      "type": "MINION",
+      "cost": 7,
+      "cardClass": "MAGE",
+      "mechanics": [
+        "RUSH"
+      ],
+      "rarity": "LEGENDARY",
+      "set": "WONDERS",
+      "collectible": true,
+      "text": "[x]<b>Rush</b>\nWhen you draw this, deal\n2 damage to all characters\nexcept Mechs."
+    },
+    {
+      "id": "WORK_016",
+      "name": "Infernal Stapler",
+      "type": "WEAPON",
+      "cost": 3,
+      "cardClass": "DEMONHUNTER",
+      "mechanics": [
+        "TRIGGER_VISUAL"
+      ],
+      "rarity": "COMMON",
+      "set": "ISLAND_VACATION",
+      "collectible": true,
+      "text": "After your hero attacks, deal 3 damage to your hero."
+    },
+    {
+      "id": "WORK_028",
+      "name": "Eternal Layover",
+      "type": "SPELL",
+      "cost": 4,
+      "cardClass": "DEATHKNIGHT",
+      "rarity": "RARE",
+      "set": "ISLAND_VACATION",
+      "collectible": true,
+      "text": "[x]Give ALL minions <b>Reborn</b>,\nthen destroy all minions."
+    },
+    {
+      "id": "WORK_032",
+      "name": "Job Shadower",
+      "type": "MINION",
+      "cost": 3,
+      "cardClass": "PRIEST",
+      "mechanics": [
+        "BATTLECRY"
+      ],
+      "rarity": "COMMON",
+      "set": "ISLAND_VACATION",
+      "collectible": true,
+      "text": "<b>Battlecry:</b> If your hero took damage this turn, summon a copy of this."
+    },
+    {
+      "id": "YOP_033",
+      "name": "Backfire",
+      "type": "SPELL",
+      "cost": 3,
+      "cardClass": "WARLOCK",
+      "spellSchool": "FIRE",
+      "rarity": "COMMON",
+      "set": "DARKMOON_FAIRE",
+      "collectible": true,
+      "text": "Draw 3 cards. Deal $3 damage to your hero."
     }
   ]
 }

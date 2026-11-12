@@ -181,6 +181,8 @@ contract! {
     pub struct HighlightTargetVM {
         pub card_id: String,
         pub zone: HighlightTargetZone,
+        #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+        pub secondary: bool,
     }
 }
 

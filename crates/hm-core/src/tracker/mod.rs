@@ -1904,20 +1904,43 @@ impl Tracker {
         controller: i64,
         card_id: &str,
     ) -> Option<Vec<hm_contract::presentation::UiText>> {
-        use crate::rules::deck_affect::PlayerEffectMode;
         use hm_contract::presentation::UiText;
+        Some(
+            self.school_charge_counts(controller, card_id)?
+                .into_iter()
+                .map(|(school, n)| {
+                    UiText::with_vars(
+                        "overlay.schoolCharges",
+                        [
+                            ("school", UiText::key(format!("school.{school}"))),
+                            ("n", UiText::raw(n.to_string())),
+                        ],
+                    )
+                })
+                .collect(),
+        )
+    }
+
+    fn remaining_spell_schools(&self, controller: i64, card_id: &str) -> Option<Vec<&'static str>> {
+        (controller > 0).then_some(())?;
+        Some(
+            self.school_charge_counts(controller, card_id)?
+                .into_iter()
+                .map(|(school, _)| school)
+                .collect(),
+        )
+    }
+
+    fn school_charge_counts(
+        &self,
+        controller: i64,
+        card_id: &str,
+    ) -> Option<impl Iterator<Item = (&'static str, i64)>> {
+        use crate::rules::deck_affect::PlayerEffectMode;
         use hm_contract::types::EffectKind;
         // HearthDb SpellSchool 1..7; missing/unrecognized tags remain unknown.
-        const KEYS: [&str; 7] = [
-            "school.ARCANE",
-            "school.FIRE",
-            "school.FROST",
-            "school.NATURE",
-            "school.HOLY",
-            "school.SHADOW",
-            "school.FEL",
-        ];
-        let mut counts = [0_i64; 7];
+        const SCHOOLS: [&str; 7] = ["ARCANE", "FIRE", "FROST", "NATURE", "HOLY", "SHADOW", "FEL"];
+        let mut counts = [0_i64; SCHOOLS.len()];
         for effect in self.cs.effects.values().filter(|effect| {
             effect.controller == controller
                 && effect.kind == EffectKind::Conditional
@@ -1936,20 +1959,7 @@ impl Tracker {
                 .filter(|n| (1..=7).contains(n))?;
             counts[school - 1] += 1;
         }
-        Some(
-            (0..7)
-                .filter(|school| counts[*school] > 0)
-                .map(|school| {
-                    UiText::with_vars(
-                        "overlay.schoolCharges",
-                        [
-                            ("school", UiText::key(KEYS[school])),
-                            ("n", UiText::raw(counts[school].to_string())),
-                        ],
-                    )
-                })
-                .collect(),
-        )
+        Some(SCHOOLS.into_iter().zip(counts).filter(|&(_, n)| n > 0))
     }
 
     /// 组装场面视图。

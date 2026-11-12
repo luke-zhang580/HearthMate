@@ -180,7 +180,7 @@
   --hm-radius-pill: 999px; /* ×N、W-L、连胜、foot-pill、hud-pill */
   --hm-shadow-1: 0 1px 2px rgba(0, 0, 0, 0.24); /* 开关 knob、滑杆 thumb */
   --hm-shadow-2: 0 8px 24px rgba(0, 0, 0, 0.28); /* toast、菜单、悬浮面板 */
-  --hm-shadow-pop: 0 12px 32px rgba(0, 0, 0, 0.45); /* #card-pop、#hm-tip、modal */
+  --hm-shadow-pop: 0 12px 32px rgba(0, 0, 0, 0.45); /* #legend-pop、#hm-tip、modal */
   --hm-shadow-chip: 0 1px 1px rgba(0, 0, 0, 0.35); /* 弧形 chip */
   --hm-inset-top: inset 0 1px 0 rgba(255, 255, 255, 0.06);
   --hm-motion-fast: 120ms; /* hover 过渡 */
@@ -188,7 +188,7 @@
   --hm-motion-enter: 150ms; /* 面板进入 */
   --z-arena-stage: 40;
   --z-streamer-mask: 30;
-  --z-card-pop: 50;
+  --z-legend-pop: 50;
   --z-tip: 60;
   --z-fatal: 1100;
   /* 这里提供几何变量默认值；hm-ui 的皮肤、悬浮层布局与舞台组件按设置和视口更新变量。--overlay-scale 是面板实际缩放，--overlay-user-scale 为用户倍率。 */
@@ -234,11 +234,11 @@
 }
 
 /* 依赖 --hm-surface-rgb / --panel-alpha 的面积色公式：在这些宿主元素上重算，
-   使 .panel / #card-pop / solo 覆盖 --hm-surface-rgb 后公式跟随（自定义属性在定义元素上求值）。 */
+   使 .panel / #legend-pop / solo 覆盖 --hm-surface-rgb 后公式跟随（自定义属性在定义元素上求值）。 */
 :root,
 .panel,
 body.solo-panel,
-#card-pop,
+#legend-pop,
 .tools-pop,
 #hm-tip,
 #arena-draft-stage,
@@ -254,7 +254,7 @@ body.solo-panel,
   --hm-chip-bg-strong: rgba(var(--hm-surface-rgb) / 0.92); /* 压在全亮卡图上的胶囊（卡牌行 .cnt） */
   --hm-pop-bg: rgba(
     var(--hm-surface-rgb) / 0.96
-  ); /* #card-pop、#hm-tip、.tools-pop（不吃 --panel-alpha） */
+  ); /* #legend-pop、#hm-tip、.tools-pop（不吃 --panel-alpha） */
   --hm-shade-rgb: var(--hm-surface-rgb);
 }
 
@@ -1202,7 +1202,6 @@ html[data-base='light']:not([data-class-scheme='frame']) [data-klass='ROGUE'] {
   width: 14px;
   height: 14px;
 }
-/* 悬浮层内的文字模式：#card-pop .pop-text（同规格，宽 220） */
 
 /* 卡牌行共享基础：悬浮层 .row / .secret-row；主窗 .hm-cardrow。
    主窗尺寸在 components-main.css，deck-row 的全宽卡图变体在 main.css。 */
@@ -1491,12 +1490,15 @@ html[data-tile-tone='light'] .hm-cardrow.unknown .gem {
   color: var(--hm-warn);
 }
 
-/* ---- 卡牌弹层 #card-pop ---- */
-#card-pop {
+/* ---- 工具条图例 ---- */
+#legend-pop {
   position: fixed;
-  z-index: var(--z-card-pop);
+  z-index: var(--z-legend-pop);
   pointer-events: none;
-  width: 280px;
+  width: 220px;
+  max-width: calc(100vw - 16px);
+  max-height: calc(100vh - 16px);
+  overflow: hidden;
   padding: 8px;
   border-radius: var(--hm-radius-md);
   background: var(--hm-pop-bg);
@@ -1506,213 +1508,10 @@ html[data-tile-tone='light'] .hm-cardrow.unknown .gem {
   font-size: max(calc(var(--hm-fs-11) / var(--hm-type-transform)), calc(var(--hm-fs-13) * var(--hm-type-scale)));
   color: var(--hm-text);
 }
-#card-pop.two-col {
-  width: 400px;
-}
-#card-pop.has-related {
-  width: auto;
-}
-.pop-main,
-.pop-side {
-  display: flex;
-  flex-direction: column;
-  gap: 6px;
-}
-#card-pop.is-pinned {
-  box-shadow:
-    0 0 0 1px var(--hm-accent),
-    var(--hm-shadow-pop);
-}
-.pop-art {
-  width: 256px;
-  max-width: 100%;
-  border-radius: var(--hm-radius-sm);
-  display: block;
-  margin: 0 auto;
-}
-.pop-art.pq-1 {
-  filter: drop-shadow(0 0 8px color-mix(in srgb, var(--hm-q-gold) 45%, transparent));
-}
-.pop-art.pq-2 {
-  filter: drop-shadow(0 0 8px color-mix(in srgb, var(--hm-q-diamond) 45%, transparent));
-}
-.pop-art.pq-3 {
-  filter: drop-shadow(0 0 8px color-mix(in srgb, var(--hm-q-signature) 45%, transparent));
-}
-.pop-title {
-  font-weight: 600;
-  font-size: max(calc(var(--hm-fs-12) * var(--hm-type-scale)), var(--hm-fs-min-zh));
-  margin: 6px 0 4px;
-  display: flex;
-  align-items: center;
-  gap: 6px;
-}
-.pop-pin-hint {
-  display: inline-flex;
-  align-items: center;
-  gap: 3px;
-  height: 16px;
-  padding: 0 6px;
-  border-radius: var(--hm-radius-pill);
-  background: var(--hm-accent-soft);
-  color: var(--hm-accent-text);
-  font-size: max(calc(var(--hm-fs-11) * var(--hm-type-scale)), var(--hm-fs-min-zh));
-  font-weight: 600;
-  pointer-events: auto;
-  margin-left: auto;
-}
-.pop-pin-hint .ic {
-  width: 10px;
-  height: 10px;
-}
-.pop-rel-grid.gallery {
-  display: grid;
-  gap: 4px 6px;
-  grid-template-columns: repeat(var(--pop-rel-cols, 4), minmax(0, 1fr));
-  width: calc(var(--pop-rel-cols, 4) * 92px + (var(--pop-rel-cols, 4) - 1) * 6px);
-  max-width: 100%;
-}
-.pop-rel-card {
-  appearance: none;
-  border: 0;
-  padding: 0;
-  margin: 0;
-  background: transparent;
-  cursor: pointer;
-  display: block;
-  width: 100%;
-  line-height: 0;
-  pointer-events: auto;
-  border-radius: var(--hm-radius-sm);
-}
-.pop-rel-card:hover {
-  filter: brightness(1.08);
-}
-/* 隐藏身份、确定在池里的牌：接在网格末尾画成牌背并标「×n」；比例同 512 宽的卡面渲染图（512×775）。
-   牌背纹理与对手手牌未知行的 .gem.back 同款，底色不随浅色翻面，字色固定取浅色 */
-.pop-rel-card.pop-back {
-  aspect-ratio: 512 / 775;
-  display: flex;
-  align-items: center;
-  justify-content: center;
-  line-height: 1;
-  cursor: default;
-  color: #f2f2f7;
-  font-weight: 700;
-  font-size: max(calc(var(--hm-fs-13) * var(--hm-type-scale)), var(--hm-fs-min-zh));
-  background:
-    repeating-linear-gradient(45deg, rgba(255, 255, 255, 0.16) 0 1px, transparent 1px 6px),
-    repeating-linear-gradient(-45deg, rgba(255, 255, 255, 0.16) 0 1px, transparent 1px 6px),
-    var(--hm-gem-unknown);
-  box-shadow: inset 0 0 0 1px rgba(255, 255, 255, 0.24);
-}
-.pop-rel-card.pop-back:hover {
-  filter: none;
-}
-.pop-rel-card:focus-visible {
-  outline: 2px solid var(--hm-accent);
-  outline-offset: 1px;
-}
-.pop-rel-card img {
-  width: 100%;
-  height: auto;
-  display: block;
-}
-/* 卡格的 line-height: 0 只为去掉图片下方空隙，文字退路折行时要还原行高，否则两行叠在一起 */
-.pop-rel-card .pop-fallback {
-  min-height: 0;
-  padding: 8px 4px;
-  line-height: 1.25;
-  font-size: max(calc(var(--hm-fs-11) * var(--hm-type-scale)), var(--hm-fs-min-zh));
-}
-.pop-cost-chips {
-  display: flex;
-  gap: 4px;
-  flex-wrap: wrap;
-  margin: 4px 0;
-}
-.pop-cost-chip {
-  height: 20px;
-  padding: 0 8px;
-  border-radius: var(--hm-radius-pill);
-  font-size: max(calc(var(--hm-fs-11) * var(--hm-type-scale)), var(--hm-fs-min-zh));
-  font-weight: 600;
-  background: var(--hm-chip-bg);
-  border: 1px solid var(--hm-line);
-  color: var(--hm-text-2);
-}
-.pop-cost-chip.active {
-  background: var(--hm-accent-soft);
-  border-color: var(--hm-accent-line);
-  color: var(--hm-accent-text);
-}
-.pop-gen-search {
-  height: 28px;
-  width: 100%;
-}
-.pop-assemble-component {
-  padding: 6px 0;
-  border-bottom: 1px solid var(--hm-line);
-  font-size: max(calc(var(--hm-fs-12) * var(--hm-type-scale)), var(--hm-fs-min-zh));
-  line-height: 1.45;
-  overflow-wrap: anywhere;
-}
-.pop-assemble-component > summary {
-  cursor: pointer;
-  color: var(--hm-text);
-}
-.pop-assemble-component > p {
-  margin: 4px 0 0;
-  color: var(--hm-text-2);
-}
-.pop-meta {
-  font-size: max(calc(var(--hm-fs-11) * var(--hm-type-scale)), var(--hm-fs-min-zh));
-  color: var(--hm-text-3);
-  margin-top: 4px;
-}
-.pop-tip {
-  margin-top: 6px;
-  padding-top: 6px;
-  border-top: 1px solid var(--hm-line);
-  font-size: max(calc(var(--hm-fs-11) / var(--hm-type-transform)), calc(var(--hm-fs-11) * var(--hm-type-scale)));
-  color: var(--hm-text-2);
-}
-.pop-tip .kv-tbl {
-  display: grid;
-  grid-template-columns: auto 1fr;
-  gap: 2px 10px;
-}
-.pop-tip .kv-tbl .key {
-  color: var(--hm-text-3);
-  font-size: max(calc(var(--hm-fs-11) / var(--hm-type-transform)), calc(var(--hm-fs-12) * var(--hm-type-scale)));
-}
-.pop-tip .kv-tbl .val {
-  text-align: right;
-  font-variant-numeric: tabular-nums;
-  color: var(--hm-text);
-}
-/* 文字模式（非卡牌锚点）：宽 220。
-   悬浮层 #card-pop 自己定宽（border-box，含 8px padding + 1px 边），内层 .pop-text 若也定宽 220
-   就比宿主内容区宽出一截，被 overflow:hidden 裁掉行尾（英文图例「…/ signatur」）：
-   宿主定宽、内层随宿主。主窗 #main-card-pop 不定宽，内层这 220 就是它的宽，保持不变。 */
-#card-pop.text-mode,
-.pop-text {
-  width: 220px;
-}
-#card-pop.text-mode .pop-text {
-  width: auto;
-  min-width: 0;
-  overflow-wrap: break-word;
-}
 .pop-text .t {
   font-weight: 600;
   font-size: max(calc(var(--hm-fs-11) / var(--hm-type-transform)), calc(var(--hm-fs-12) * var(--hm-type-scale)));
   margin-bottom: 4px;
-}
-.pop-text .b {
-  font-size: max(calc(var(--hm-fs-11) / var(--hm-type-transform)), calc(var(--hm-fs-11) * var(--hm-type-scale)));
-  color: var(--hm-text-2);
-  line-height: 1.45;
 }
 .pop-text .legend-row {
   display: flex;

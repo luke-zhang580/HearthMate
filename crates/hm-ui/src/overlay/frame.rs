@@ -1,12 +1,11 @@
 //! 悬浮层投影 [`OverlayState`]：悬浮层包的整帧解码类型。
 //!
-//! 宿主提供 AppState 帧；全屏悬浮层与独立面板窗只解码下列 25 个顶层字段。
+//! 宿主提供 AppState 帧；全屏悬浮层与独立面板窗只解码下列 23 个顶层字段。
 //! 字段名与线上 camelCase 口径和 AppState 对应项一致；Option 缺键得到
 //! None，必填字段缺键时整帧拒收。部分子树只保留悬浮层实际读取的字段：
 //!
 //! - counters：[`CountersLite`]，只取血量胶囊法力回退用的两项；
-//! - meta_stats：按卡 id 的 [`MetaLite`] 表，只取卡牌大图 meta 行的两项（整表不进 Memo，现查）。
-//! - `cards_db`：只取修订号，让已打开的卡牌详情在卡库更新后重新取数。
+//! - `cards_db`：只取修订号，卡库更新后重算联动高亮。
 //!
 //! 二级投影：settings / hs / game / opp / deck / bg / board
 //! 使用 slim.rs 中对应的精简结构，只声明
@@ -23,8 +22,6 @@
 //! [`OVERLAY_FRAME_KEYS`]，不读就加进 `OVERLAY_DROPPED`。字段类型与 `AppState` 不一致时 `tests::project` 编不过。
 //! 精简结构：字段名或类型与契约子 VM 不一致时 tests::project（same_name! 逐字段同名搬）编不过；线上名、形状、
 //! 「必填 / 缺省」与契约不一致时 `tests::slim_fields_match_the_contract` 失败。
-
-use std::collections::HashMap;
 
 use hm_contract::arena_draft::ArenaDraftVM;
 use hm_contract::badges::CounterBadgeVM;
@@ -46,7 +43,7 @@ pub(crate) use slim::{
 pub(crate) use slim::{OvlArenaOffer, OvlArenaRedraft};
 
 /// 悬浮层窗口要解码的顶层键（线上名）：交给合帧器只拷这些键（`state::Frame::KEYS`）。顺序 = `AppState` 声明序。
-pub(crate) const OVERLAY_FRAME_KEYS: [&str; 25] = [
+pub(crate) const OVERLAY_FRAME_KEYS: [&str; 23] = [
     "seq",
     "lang",
     "settings",
@@ -63,8 +60,6 @@ pub(crate) const OVERLAY_FRAME_KEYS: [&str; 25] = [
     "discover",
     "bg",
     "bgPool",
-    "metaStats",
-    "metaStatsSample",
     "overlay",
     "counterBadges",
     "skin",
@@ -74,7 +69,7 @@ pub(crate) const OVERLAY_FRAME_KEYS: [&str; 25] = [
     "bgPanel",
 ];
 
-/// 悬浮层投影：字段名 / serde 口径与 `AppState` 同名字段相同（`counters` / `metaStats` 是瘦身结构）。字段文档见
+/// 悬浮层投影：字段名 / serde 口径与 `AppState` 同名字段相同（`counters` 是瘦身结构）。字段文档见
 /// `AppState` 同名字段。
 #[derive(Debug, Clone, PartialEq, Default, Deserialize)]
 // 单测要按线上名列出投影字段（`every_app_state_field_is_classified`）；产品代码不序列化整帧
@@ -98,9 +93,6 @@ pub struct OverlayState {
     pub discover: Option<DiscoverVM>,
     pub bg: Option<OvlBg>,
     pub bg_pool: Option<BgPoolVM>,
-    /// 卡牌大图 meta 行：按卡 id 的瘦身表
-    pub meta_stats: Option<HashMap<String, MetaLite>>,
-    pub meta_stats_sample: bool,
     pub overlay: Option<OverlayVM>,
     pub counter_badges: Option<Vec<CounterBadgeVM>>,
     pub skin: Option<SkinFrameVM>,
@@ -127,15 +119,6 @@ pub struct CountersLite {
     pub opp_max_resources: i64,
 }
 
-/// `MetaStatEntry` 的瘦身：卡牌大图 meta 行要的两项（胜率 / 留牌率）。
-#[derive(Debug, Clone, PartialEq, Default, Deserialize)]
-#[cfg_attr(test, derive(serde::Serialize))]
-#[serde(rename_all = "camelCase", default)]
-pub struct MetaLite {
-    pub wr: Option<f64>,
-    pub mull_keep: Option<f64>,
-}
-
 impl crate::state::Frame for OverlayState {
     // 合帧器只拷 / 只留这些顶层键。受众不声明：悬浮层与独立面板窗按窗口 label 收全量。
     const KEYS: &'static [&'static str] = &OVERLAY_FRAME_KEYS;
@@ -156,7 +139,7 @@ mod tests {
     use hm_contract::types::{
         AppSettings, AppState, ArenaOfferCard, ArenaOfferVM, ArenaRedraftCardVM, ArenaRedraftVM,
         BgHeroVM, BgVM, BoardMinionVM, BoardVM, CardsDbVM, CountersVM, DeckVM, GameVM, HsVM,
-        HsWindowVM, MemReaderVM, MetaStatEntry, OppVM,
+        HsWindowVM, MemReaderVM, OppVM,
     };
     use serde::de::DeserializeOwned;
     use serde::Serialize;
@@ -165,11 +148,14 @@ mod tests {
     const SAMPLE: &str = include_str!("../../../hm-core/tests/fixtures/appstate.sample.json");
 
     /// 投影中去掉的 `AppState` 顶层键（线上名）。
-    const OVERLAY_DROPPED: [&str; 7] = [
+    const OVERLAY_DROPPED: [&str; 10] = [
         "arenaRevision",
         "matchesRevision",
+        "deckLibRevision",
         "i18n",
         "session",
+        "metaStats",
+        "metaStatsSample",
         "metaStatsSources",
         "cloud",
         "status",
@@ -179,13 +165,6 @@ mod tests {
         CountersLite {
             my_max_resources: c.my_max_resources,
             opp_max_resources: c.opp_max_resources,
-        }
-    }
-
-    fn meta_lite(m: &MetaStatEntry) -> MetaLite {
-        MetaLite {
-            wr: m.wr,
-            mull_keep: m.mull_keep,
         }
     }
 
@@ -239,7 +218,7 @@ mod tests {
     }
 
     fn mem_reader_of(m: MemReaderVM) -> OvlMemReader {
-        same_name!(m => OvlMemReader { hover_card_id })
+        same_name!(m => OvlMemReader { hover_card_id, hover_context })
     }
 
     fn hs_window_of(_: HsWindowVM) -> OvlHsWindow {
@@ -421,11 +400,6 @@ mod tests {
             discover: a.discover.clone(),
             bg: a.bg.clone().map(bg_of),
             bg_pool: a.bg_pool.clone(),
-            meta_stats: a
-                .meta_stats
-                .as_ref()
-                .map(|m| m.iter().map(|(k, v)| (k.clone(), meta_lite(v))).collect()),
-            meta_stats_sample: a.meta_stats_sample,
             overlay: a.overlay.clone(),
             counter_badges: a.counter_badges.clone(),
             skin: a.skin.clone(),
@@ -451,7 +425,6 @@ mod tests {
         assert!(ovl.deck.is_some() && ovl.secrets.is_some() && ovl.grave.is_some());
         assert!(ovl.board.is_some() && ovl.counters.is_some() && ovl.effects.is_some());
         assert!(ovl.discover.is_some() && ovl.bg.is_some() && ovl.bg_pool.is_some());
-        assert!(ovl.meta_stats.as_ref().is_some_and(|m| !m.is_empty()));
         assert!(ovl.overlay.is_some() && ovl.counter_badges.is_some() && ovl.skin.is_some());
         assert!(ovl.arena_draft.is_some() && ovl.opp_panel.is_some());
         assert!(ovl.deck_panel.is_some() && ovl.bg_panel.is_some());
@@ -460,7 +433,8 @@ mod tests {
     /// `AppState` 的每个顶层键要么进投影、要么在 `OVERLAY_DROPPED`，两边不重叠；投影字段 = [`OVERLAY_FRAME_KEYS`]。
     #[test]
     fn every_app_state_field_is_classified() {
-        let full = AppState::deserialize(&sample()).expect("整帧契约");
+        let mut full = AppState::deserialize(&sample()).expect("整帧契约");
+        full.deck_lib_revision = Some(1);
         let all = serde_json::to_value(&full).expect("序列化");
         let all = all.as_object().expect("对象");
         let rest: Map<String, Value> = all
@@ -592,6 +566,11 @@ mod tests {
         v["opp"]["oddsColumn"] = Value::Bool(true);
         v["deck"]["libDeckId"] = Value::String("lib-1".to_owned());
         v["cardsDb"]["revision"] = Value::from(7);
+        v["hs"]["memReader"]["hoverContext"] = serde_json::json!({
+            "side": "me",
+            "entityId": 42,
+            "matchStartedAt": 1_700_000_000_000_i64
+        });
         for key in ["myHeroKeywords", "oppHeroKeywords"] {
             v["game"][key] = serde_json::json!([{"key": "marker.ELUSIVE"}]);
         }
@@ -684,8 +663,7 @@ mod tests {
         }
     }
 
-    /// 瘦身结构防漂移：`CountersLite` / `MetaLite` 的每个字段在契约 `CountersVM` / `MetaStatEntry` 的序列化结果里同名存在、
-    /// 值相等（样例里这几项都有值）。
+    /// 确认计数器投影与契约字段一致。
     #[test]
     fn lite_fields_match_contract_types() {
         let v = sample();
@@ -699,19 +677,5 @@ mod tests {
             assert_eq!(full.get(k), Some(val), "CountersVM.{k}");
         }
 
-        let metas = v["metaStats"].as_object().expect("样例有 metaStats");
-        assert!(!metas.is_empty());
-        for (id, raw) in metas {
-            let full = MetaStatEntry::deserialize(raw).expect("契约 meta");
-            let full = serde_json::to_value(&full).expect("序列化");
-            let lite = MetaLite::deserialize(raw).expect("瘦身 meta");
-            let lite = serde_json::to_value(&lite).expect("序列化");
-            let lite = lite.as_object().expect("对象");
-            assert_eq!(lite.len(), 2);
-            for (k, val) in lite {
-                assert!(!val.is_null(), "样例 {id} 的 {k} 有值，才验得到线上名");
-                assert_eq!(full.get(k), Some(val), "MetaStatEntry.{k}（{id}）");
-            }
-        }
     }
 }

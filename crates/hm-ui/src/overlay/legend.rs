@@ -1,20 +1,11 @@
-//! 图例：工具条 i-question → `#card-pop` 文字模式。
-//!
-//! `#card-pop` 只由 `zoom.rs` 一家管：图例经 `zoom::show_text_pop_custom(凭据, title, rows, anchor, place)`
-//! 进文字模式，与卡牌大图互斥也由它负责；这里只给内容（[`legend_rows`]）与落位（[`place_legend`]）。
-//!
-//! DOM：`#card-pop.text-mode > .pop-text > .t(图例) + 16 × .legend-row`，每行前导依次是
-//! 五通道色块 `span.sw`（`background` 走 CSSOM）、八枚标记图标 `svg.ic`、三个数据形状 `span.shape.<tone>`，
-//! 后面跟一个文字 `span`。落位在按钮正下方、右缘对齐按钮右缘，夹进视口（不是卡牌大图那套偏左落位）。
-//!
-//! 开关：再点一次图例按钮收起；面板外按下 / 点别的工具 / 锁定时收起。「图例开着」= 本模块记着
-//! 开过 **且** zoom 的文字模式还开着——卡牌大图接管 `#card-pop` 后文字模式自然关掉，不必在卡牌锚点
-//! mouseover 时手动清除本地标记。计数徽章另走 `#hm-tip`，不占用图例的文字模式。
+//! 工具条的文字图例。
 
 use std::cell::Cell;
 
 use leptos::prelude::*;
+use wasm_bindgen::JsCast;
 
+use super::ctx::{use_overlay, PanelName};
 use crate::i18n::Tr;
 
 /// 落位的视口边距与按钮下方间距。
@@ -53,18 +44,6 @@ const LEGEND_SHAPES: [(&str, &str); 3] = [
     ("shape neutral", "legend.shape.neutral"),
 ];
 
-thread_local! {
-    /// 图例开过；真正「开着」还要 zoom 的文字模式开着，见模块头
-    static LEGEND_OPEN: Cell<bool> = const { Cell::new(false) };
-    /// 图例行取词用的句柄：`rows` 在 zoom 宿主的 Owner 下执行，不依赖本包上下文
-    static LEGEND_TR: Cell<Option<Tr>> = const { Cell::new(None) };
-}
-
-/// 图例此刻占着 `#card-pop`。
-fn legend_open() -> bool {
-    LEGEND_OPEN.get() && super::zoom::text_pop_open()
-}
-
 /// 图例落位：按钮正下方、右缘对齐，左右上下夹进视口。
 /// `anchor` = (left, bottom, width)，`pop` = (width, height)，`viewport` = (width, height)。
 fn legend_place(anchor: (f64, f64, f64), pop: (f64, f64), viewport: (f64, f64)) -> (f64, f64) {
@@ -87,7 +66,7 @@ fn js_px(v: f64) -> String {
     s
 }
 
-/// 落位回调（交给 zoom：内容上屏后调用，此时量得到弹层尺寸）。
+/// 内容上屏后测量图例并定位。
 fn place_legend(pop: &web_sys::HtmlElement, anchor: &web_sys::DomRect) {
     let measured = |v: i32| (v > 0).then(|| f64::from(v));
     let w = measured(pop.offset_width()).unwrap_or(W_FALLBACK);
@@ -108,9 +87,7 @@ fn place_legend(pop: &web_sys::HtmlElement, anchor: &web_sys::DomRect) {
     let _t = style.set_property("top", &js_px(top));
 }
 
-/// 图例各行（`.pop-text` 里 `.t` 之后的部分）：zoom 在自己的宿主下渲染它。
-fn legend_rows() -> AnyView {
-    let tr = LEGEND_TR.get().unwrap_or_default();
+fn legend_rows(tr: Tr) -> AnyView {
     let channels = LEGEND_CHANNELS
         .iter()
         .map(|&(key, color)| {
@@ -152,33 +129,62 @@ fn legend_rows() -> AnyView {
     view! { {channels} {marks} {shapes} }.into_any()
 }
 
-/// 打开图例，锚在被点的图例按钮上。先完整收起卡牌大图会话（含 `on_hide` 回调清协同高亮）：
-/// 文字模式本身只清卡图会话、不调 `on_hide`，不先收的话悬停 / 钉住那张牌的
-/// 协同描边会一直亮到图例收起。顺序由类型保证：[`super::zoom::show_text_pop_custom`] 要 `hide_card_zoom_session` 交回的凭据。
-fn show_legend(tr: Tr, anchor: &web_sys::HtmlElement) {
-    let zoom_hidden = super::zoom::hide_card_zoom_session();
-    LEGEND_TR.set(Some(tr));
-    LEGEND_OPEN.set(true);
-    let title = tr.now().text("legend.title");
-    super::zoom::show_text_pop_custom(zoom_hidden, &title, legend_rows, anchor, place_legend);
+thread_local! {
+    static OPEN: Cell<Option<RwSignal<Option<PanelName>>>> = const { Cell::new(None) };
+    static GENERATION: Cell<u64> = const { Cell::new(0) };
 }
 
-/// 收起图例：图例没开着时什么也不做，不影响其他提示层或卡牌大图。
+#[component]
+pub(super) fn LegendPop() -> impl IntoView {
+    let ctx = use_overlay();
+    let tr = ctx.tr;
+    let open = RwSignal::new(None);
+    OPEN.set(Some(open));
+    Effect::new(move |_| {
+        if open.get().is_some_and(|panel| !ctx.panel_shown(panel)) {
+            open.set(None);
+        }
+    });
+    view! {
+        <div id="legend-pop" hidden=move || open.get().is_none()>
+            <div class="pop-text">
+                <div class="t">{tr.t("legend.title")}</div>
+                {legend_rows(tr)}
+            </div>
+        </div>
+    }
+}
+
 pub(crate) fn hide_legend() {
-    let open = legend_open();
-    LEGEND_OPEN.set(false);
-    if open {
-        super::zoom::hide_text_pop();
+    if let Some(open) = OPEN.get() {
+        open.set(None);
     }
 }
 
-/// 图例按钮：开着就收起，否则打开（图例按钮是开关）。
-pub(crate) fn toggle_legend(tr: Tr, anchor: &web_sys::HtmlElement) {
-    if legend_open() {
+pub(crate) fn toggle_legend(panel: PanelName, anchor: &web_sys::HtmlElement) {
+    let Some(open) = OPEN.get() else { return };
+    if open.get_untracked() == Some(panel) {
         hide_legend();
-    } else {
-        show_legend(tr, anchor);
+        return;
     }
+    let generation = GENERATION.get().wrapping_add(1);
+    GENERATION.set(generation);
+    open.set(Some(panel));
+    let anchor = anchor.clone();
+    request_animation_frame(move || {
+        if open.get_untracked() != Some(panel)
+            || GENERATION.get() != generation
+            || !anchor.is_connected()
+        {
+            return;
+        }
+        if let Some(pop) = crate::bridge::document()
+            .and_then(|d| d.get_element_by_id("legend-pop"))
+            .and_then(|el| el.dyn_into::<web_sys::HtmlElement>().ok())
+        {
+            place_legend(&pop, &anchor.get_bounding_client_rect());
+        }
+    });
 }
 
 #[cfg(test)]

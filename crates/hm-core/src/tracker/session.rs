@@ -48,6 +48,14 @@ pub struct OppHandRec {
     pub opening_coin: bool,
     pub card_id: Option<String>,
     pub creator_card_id: Option<String>,
+    /// Public source and its attack when the selected spell entered hand.
+    pub elemental_pick: Option<ElementalPick>,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct ElementalPick {
+    pub source_entity: i64,
+    pub attack: Option<i64>,
 }
 
 /// 一次发现会话。
@@ -654,6 +662,10 @@ pub struct ConstructedSession {
     pub overload_locked: IndexMap<i64, i64>,
     pub discover: Option<DiscoverSession>,
     pub forged_entities: IndexSet<i64>,
+    /// Coin evidence bound to the identity visible when the evidence arrived.
+    pub coin_entities: IndexMap<i64, String>,
+    /// Latest displayed creator of a hand entity, separate from CREATOR.
+    pub displayed_hand_creators: IndexMap<i64, i64>,
     pub turns_in_hand: IndexMap<i64, i64>,
     pub ench_parent: IndexMap<i64, i64>,
     pub ench_cards: IndexMap<i64, String>,

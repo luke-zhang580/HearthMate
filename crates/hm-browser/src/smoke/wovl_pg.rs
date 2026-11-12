@@ -3,7 +3,7 @@
 //!
 //! - `A10-W-29`（hm-ui `tip.rs` 的 `hidden_unless_truncated` / `stash_native_title` /
 //!   `hide_tip`）：卡名 `data-tip-overflow` 只在被省略号截断时出 tip；悬停期间摘掉原生 `title`，
-//!   移开装回；普通 `data-tip` 照常出；双方底部计数徽章只出一份 `#hm-tip`，不再叠加 `#card-pop`
+//!   移开装回；普通 `data-tip` 照常出；双方底部计数徽章只出一份 `#hm-tip`，不再叠加 `#legend-pop`
 //!   文字浮窗；
 //! - `A10-W-30`（hm-ui `overlay/phase.rs` 的 `locked_just_now` → `tools::collapse_floating_pops`、`overlay/hotkey.rs`
 //!   的 toggle-lock → `CollapsePops`）：锁上那一帧收起图例 / 工具弹层 / 钉住的大图 / 自绘 tip `#hm-tip`；锁定热键当场
@@ -39,8 +39,8 @@ const GAME_FRAME: super::ReplayFrame = super::ReplayFrame::Grave;
 ///   `__pgAt(sel)`：同上，按选择器取；
 /// - `__pgTip()`：`#hm-tip` 显示（`!hidden` 且 `.show`）、`hidden` 属性与文本；
 /// - `__pgBlank()`：面板 / 弹层 / 按钮 / 任何 tip 或大图锚点之外的一个点（移开用）；
-/// - `__pgLock(on)`：推帧改 `clickThroughLocked`；`__pgPops()`：图例（`#card-pop` 文字模式）、`#deck-tools-pop`、
-///   大图（`#card-pop` 非文字模式）与钉住态、`html[data-locked]`；
+/// - `__pgLock(on)`：推帧改 `clickThroughLocked`；`__pgPops()`：图例（`#legend-pop` 文字模式）、`#deck-tools-pop`、
+///   与锁定状态。
 /// - `__pgRow()`：卡组面板正文里第一行中心命中自身的 `[data-card-id]` 行，挂 id `hm-pg-row`（真点它钉住大图）；
 /// - `__pgHotkey()`：替身发 `overlay-hotkey {action:"toggle-lock"}`（不推帧）。
 const PG_JS: &str = r#"(() => {
@@ -67,7 +67,7 @@ const PG_JS: &str = r#"(() => {
     return { shown: !!t && !t.hidden && t.classList.contains('show'), hidden: !t || t.hidden,
       text: t ? (t.textContent || '').trim() : null };
   };
-  const AVOID = '.panel, .tools-pop, .panel-tools, #card-pop, #hm-tip, button, [role=button], '
+  const AVOID = '.panel, .tools-pop, .panel-tools, #legend-pop, #hm-tip, button, [role=button], '
     + '[data-tip], [data-tip-kv], [data-tip-legend], [data-tip-title], [data-card-id], [data-possible-pool]';
   window.__pgBlank = () => {
     const cands = [[960, 1000], [960, 80], [40, 1040], [1880, 1040], [960, 540], [640, 540], [1280, 540]];
@@ -79,34 +79,15 @@ const PG_JS: &str = r#"(() => {
   };
   window.__pgLock = (on) => window.__hmPush((s) => ({ ...s, settings: { ...s.settings, clickThroughLocked: on } }));
   window.__pgPops = () => {
-    const pop = document.getElementById('card-pop');
+    const pop = document.getElementById('legend-pop');
     const popOn = shown(pop);
-    const text = popOn && pop.classList.contains('text-mode');
     return {
-      legend: text,
+      legend: popOn,
       tools: shown(document.getElementById('deck-tools-pop')),
-      zoom: popOn && !text,
-      pinned: popOn && !text && pop.classList.contains('is-pinned'),
       locked: document.documentElement.getAttribute('data-locked'),
     };
   };
-  window.__pgRow = () => {
-    const old = document.getElementById('hm-pg-row');
-    if (old) old.removeAttribute('id');
-    for (const row of document.querySelectorAll('#deck-body [data-card-id]')) {
-      row.scrollIntoView({ block: 'nearest' });
-      const r = row.getBoundingClientRect();
-      if (r.width < 4 || r.height < 4) continue;
-      const hit = document.elementFromPoint(r.left + r.width / 2, r.top + r.height / 2);
-      if (hit && row.contains(hit) && hit.closest('[data-card-id]') === row) {
-        row.id = 'hm-pg-row';
-        return { card: row.getAttribute('data-card-id') };
-      }
-    }
-    return null;
-  };
   window.__pgHotkey = () => { window.__HM_MOCK__.emit('overlay-hotkey', { action: 'toggle-lock' }); return true; };
-  window.__pgEsc = () => window.dispatchEvent(new KeyboardEvent('keydown', { key: 'Escape' }));
 })();"#;
 
 fn js_str(s: &str) -> String {
@@ -179,33 +160,12 @@ async fn tip_shown(tab: &Tab, blank: &Value) -> R<Value> {
     Ok(step)
 }
 
-/// 真点卡组面板一行（[`Tab::click`]）→ 等 `#card-pop.is-pinned`。返回 `{ row, pinned }`（找不到行时 `row` 为 null）。
-async fn pin_row(tab: &Tab) -> R<Value> {
-    let row = tab.eval("window.__pgRow()").await?;
-    if row.is_nullish() {
-        return Ok(jobj! { "row" => row, "pinned" => false });
-    }
-    tab.click("#hm-pg-row", true).await?;
-    let pinned = tab
-        .wait_for("window.__pgPops().pinned", WAIT_MS)
-        .await
-        .is_ok();
-    Ok(jobj! { "row" => row, "pinned" => pinned })
-}
-
-/// 一轮怎么打开浮层。
-#[derive(Clone, Copy)]
-enum Open {
-    Tool(&'static str),
-    Pin,
-}
-
 impl Smoke {
     /// `A10-W-29`（hm-ui `tip.rs`）：推帧把主牌库两行改成短名「火球术」与
     /// 长名 → 真鼠标悬停短名 600 ms：`#hm-tip` 不出、该 `.name` 的 `title` 被摘掉，移开后 `title` 装回原名；长名（先断言
     /// `scrollWidth > clientWidth`，否则判场景不成立）悬停出 tip、文本含完整卡名，移开 tip 收起、`title` 装回；对照：
     /// 没挂 `data-tip-overflow` 的工具条按钮 `#deck-tool-adjust` 照常出 tip、文本即其 `data-tip`；双方底部疲劳徽章
-    /// 只出 `#hm-tip`，不同时打开 `#card-pop`，且移开后收起提示并装回原生 `title`。
+    /// 只出 `#hm-tip`，不同时打开 `#legend-pop`，且移开后收起提示并装回原生 `title`。
     pub(in crate::smoke) async fn w29(&self) -> R<Outcome> {
         let init = vec![PG_JS.to_owned()];
         let res = self
@@ -249,7 +209,7 @@ impl Smoke {
                     ctrl.set("left", leave_step(tab, &blank, probe).await?);
                 }
                 out.set("ctrl", ctrl);
-                // 底部计数说明只能出现一份：真实 mouseenter 不得再打开 #card-pop 文字模式。
+                // 底部计数说明只能出现一份：真实 mouseenter 不得再打开 #legend-pop 文字模式。
                 tab.eval(
                     r#"window.__hmPush(s => ({ ...s, counterBadges: ['mine', 'opp'].map(side => ({
                   id: 'fatigue', side, tone: 'resource', label: { raw: '疲劳' }, text: { raw: '1' },
@@ -282,20 +242,12 @@ impl Smoke {
         Ok(outcome(
             bad.is_empty(),
             jobj! { "steps" => res, "bad" => strs(bad) },
-            "卡名 data-tip-overflow：短名不出 tip，长名显示完整卡名；工具条普通提示照常显示；两侧疲劳徽章仅显示 #hm-tip、不打开 #card-pop，悬停期间摘掉原生 title，移开后恢复并收起提示；无 panic / 未捕获异常",
+            "卡名 data-tip-overflow：短名不出 tip，长名显示完整卡名；工具条普通提示照常显示；两侧疲劳徽章仅显示 #hm-tip、不打开 #legend-pop，悬停期间摘掉原生 title，移开后恢复并收起提示；无 panic / 未捕获异常",
         ))
     }
 
     /// `A10-W-30`（hm-ui `overlay/phase.rs` 锁定翻转 + `overlay/hotkey.rs`）：
     /// 推 [`GAME_FRAME`]（对局中、卡组 / 对手面板都开）→ 三轮，每轮先推解锁帧、指针移开，
-    /// 再分别真点 `#deck-tool-legend` 开图例 /
-    /// `#deck-tool-adjust` 开 `#deck-tools-pop` / 真点卡组一行钉住大图（`#card-pop.is-pinned`），推 `clickThroughLocked: true`
-    /// 帧、等两帧：对应浮层收起；锁定热键：解锁、钉住大图后替身发 `overlay-hotkey {action:"toggle-lock"}`、不推帧：大图
-    /// 当场收起（`html[data-locked]` 仍 false）；反例：再钉住、推一帧仍 `clickThroughLocked: false`：大图仍钉住显示；
-    /// 接着派发 Escape keydown：钉住的大图收起（独立面板窗可获焦时的路径）。
-    /// 自绘 tip（`collapse_floating_pops` 的 `tip::hide_tip`）：推帧把主牌库第 1 张改成长名 [`LONG`]，解锁后真鼠标悬停
-    /// 它等 `#hm-tip` 出来 → 反例：推一帧仍未锁，tip 仍显示 → 推锁定帧：tip 收起；再解锁、悬停出 tip，替身发锁定热键
-    /// （不推帧、`data-locked` 仍 false）：tip 当场收起。指针全程停在卡名上，tip 收起只能来自收起浮层。
     pub(in crate::smoke) async fn w30(&self) -> R<Outcome> {
         let init = vec![frames_init(&self.repo, &[GAME_FRAME])?, PG_JS.to_owned()];
         let res = self
@@ -320,19 +272,14 @@ impl Smoke {
                     return Ok(out);
                 }
                 let rounds = [
-                    ("legend", Open::Tool("#deck-tool-legend")),
-                    ("tools", Open::Tool("#deck-tool-adjust")),
-                    ("pin", Open::Pin),
+                    ("legend", "#deck-tool-legend"),
+                    ("tools", "#deck-tool-adjust"),
                 ];
-                for (key, open) in rounds {
-                    // 先移开再解锁：解锁后指针若还停在上一轮点过的行上，悬停 250 ms 会自己弹出未钉住的大图
+                for (key, selector) in rounds {
                     move_to(tab, &blank).await?;
                     let mut round =
                         jobj! { "unlocked" => pops_after(tab, "window.__pgLock(false)").await? };
-                    match open {
-                        Open::Tool(sel) => tab.click(sel, true).await?,
-                        Open::Pin => round.set("pin", pin_row(tab).await?),
-                    }
+                    tab.click(selector, true).await?;
                     raf_settle(tab, STEP_MS).await?;
                     round.set("open", tab.eval("window.__pgPops()").await?);
                     round.set("locked", pops_after(tab, "window.__pgLock(true)").await?);
@@ -358,23 +305,6 @@ impl Smoke {
                     tip_hotkey.set("after", tip_after(tab, "window.__pgHotkey()").await?);
                 }
                 out.set("tipHotkey", tip_hotkey);
-                // 锁定热键：解锁、钉住后只发热键，不推帧
-                move_to(tab, &blank).await?;
-                let mut hotkey =
-                    jobj! { "unlocked" => pops_after(tab, "window.__pgLock(false)").await? };
-                hotkey.set("pin", pin_row(tab).await?);
-                hotkey.set("open", tab.eval("window.__pgPops()").await?);
-                hotkey.set("after", pops_after(tab, "window.__pgHotkey()").await?);
-                out.set("hotkey", hotkey);
-                // 反例：未翻转的帧（仍 false）不收
-                move_to(tab, &blank).await?;
-                raf_settle(tab, STEP_MS).await?;
-                let mut same = jobj! { "pin" => pin_row(tab).await? };
-                same.set("open", tab.eval("window.__pgPops()").await?);
-                same.set("after", pops_after(tab, "window.__pgLock(false)").await?);
-                // 仍钉住着按 Esc（独立面板窗可获焦时的路径）→ 大图收起
-                same.set("esc", pops_after(tab, "window.__pgEsc()").await?);
-                out.set("noFlip", same);
                 out.set("crash", strs(crash_logs(tab)));
                 Ok(out)
             })
@@ -383,7 +313,7 @@ impl Smoke {
         Ok(outcome(
             bad.is_empty(),
             jobj! { "steps" => res, "bad" => strs(bad) },
-            "三轮（图例 / 工具弹层 #deck-tools-pop / 钉住的大图 #card-pop.is-pinned）各自打开后推锁定帧，对应浮层收起；自绘 tip：悬停截断长名出 #hm-tip，推一帧仍未锁 tip 仍显示，推锁定帧 tip 收起；再解锁悬停出 tip 后发锁定热键（不推帧），tip 当场收起、data-locked 仍 false；解锁钉住大图后替身发 overlay-hotkey toggle-lock（不推帧），大图当场收起、data-locked 仍 false；反例：钉住后推一帧仍未锁，大图仍钉住显示；随后派发 Escape keydown，钉住的大图收起；无 panic / 未捕获异常",
+            "锁定帧收起图例和工具弹层。重复未锁定帧保留卡名提示，锁定帧和锁定热键收起提示。",
         ))
     }
 }
@@ -428,7 +358,6 @@ fn judge_w29(res: &Value) -> Vec<String> {
                 && hover.at(&["tip", "text"]).as_str() == Some(want)
                 && title_stashed(hover)
                 && !step.at(&["pops", "legend"]).truthy()
-                && !step.at(&["pops", "zoom"]).truthy()
                 && !left.at(&["tip", "shown"]).truthy()
                 && left.at(&["node", "title"]).as_str() == Some(want),
             || format!("底部疲劳徽章提示重复或显隐异常：{}", step.to_compact()),
@@ -571,7 +500,6 @@ fn judge_w30(res: &Value) -> Vec<String> {
     for (key, field, what) in [
         ("legend", "legend", "图例"),
         ("tools", "tools", "#deck-tools-pop"),
-        ("pin", "pinned", "钉住的大图"),
     ] {
         let round = res.prop(key);
         let open = round.prop("open");
@@ -606,70 +534,8 @@ fn judge_w30(res: &Value) -> Vec<String> {
         check(&mut bad, !locked.prop(field).truthy(), || {
             format!("{key}：锁定翻转那一帧{what}没收起：{}", locked.to_compact())
         });
-        if key == "pin" {
-            check(&mut bad, !locked.prop("zoom").truthy(), || {
-                format!(
-                    "pin：锁定后大图仍显示（只摘了钉住态）：{}",
-                    locked.to_compact()
-                )
-            });
-        }
     }
     judge_w30_tip(&mut bad, res.prop("tip"), res.prop("tipHotkey"));
-    let hotkey = res.prop("hotkey");
-    if hotkey.at(&["open", "pinned"]).truthy() {
-        let after = hotkey.prop("after");
-        check(
-            &mut bad,
-            !after.prop("zoom").truthy() && !after.prop("pinned").truthy(),
-            || {
-                format!(
-                    "hotkey：发 toggle-lock 热键后钉住的大图没当场收起：{}",
-                    after.to_compact()
-                )
-            },
-        );
-        check(
-            &mut bad,
-            after.prop("locked").as_str() == Some("false"),
-            || {
-                format!(
-                    "hotkey：热键后 html[data-locked] 应仍为 false（没推帧，收起只能来自热键）：{}",
-                    after.to_compact()
-                )
-            },
-        );
-    } else {
-        bad.push(format!(
-            "hotkey：解锁后没能钉住大图（场景不成立）：{}",
-            hotkey.to_compact()
-        ));
-    }
-    let same = res.prop("noFlip");
-    if same.at(&["open", "pinned"]).truthy() {
-        check(&mut bad, same.at(&["after", "pinned"]).truthy(), || {
-            format!(
-                "noFlip：推一帧仍未锁（没翻转）后钉住的大图被收起了：{}",
-                same.prop("after").to_compact()
-            )
-        });
-        let esc = same.prop("esc");
-        check(
-            &mut bad,
-            !esc.prop("zoom").truthy() && !esc.prop("pinned").truthy(),
-            || {
-                format!(
-                    "noFlip：钉住后按 Esc 大图没收起（O37）：{}",
-                    esc.to_compact()
-                )
-            },
-        );
-    } else {
-        bad.push(format!(
-            "noFlip：没能再次钉住大图（场景不成立）：{}",
-            same.to_compact()
-        ));
-    }
     crash_bad(&mut bad, res);
     bad
 }

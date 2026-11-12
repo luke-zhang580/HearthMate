@@ -151,10 +151,13 @@ const POWER_BLOCK_END_CARD_IDS: [&str; 2] = ["BE_036", "MEND_304"];
 /// 发 [`PowerEvent::SubSpellEnd`] 的特效 prefab（`SpellPrefabGUID=`
 /// 冒号前的名字）。特效每局几千条，只转发消费侧登记过的：黑角 `CATA_720` 的牌库清单修正、
 /// 动物伙伴缓冲实体（塔雅 `MEND_304` / Q17 5b）。
-const SUB_SPELL_PREFABS: [&str; 3] = [
+pub(crate) const AYA_COIN_TRANSFORM_PREFAB: &str =
+    "JAILFX_AyaLotusKingpin_CardInHand_Transform_Super";
+const SUB_SPELL_PREFABS: [&str; 4] = [
     "ReuseFX_Generic_DeckAE_DeckBurn_SourceSide_Super",
     "CATAFX_TamePet_Reveal_Super",
     "CATAFX_TamePet_Reveal_Fadeout_Super",
+    AYA_COIN_TRANSFORM_PREFAB,
 ];
 /// 只能由玩家自己排队 / 开局进入 GAMEPLAY 的场景（`SceneMgr.Mode`）：从这些界面进入对局不可能是
 /// 在观战（据此清掉陈旧的观战标志，见 [`PowerLogParser::on_scene_change`]）。

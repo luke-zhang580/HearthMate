@@ -1,6 +1,6 @@
 //! `log.config` 自检与最小行内修正。
 //!
-//! 确保 `%LOCALAPPDATA%\Blizzard\Hearthstone\log.config` 打开了我们需要的四个日志开关。
+//! 确保 `%LOCALAPPDATA%\Blizzard\Hearthstone\log.config` 打开了所需的日志开关。
 //! 该文件被修改后需要**重启炉石客户端**才会生效；炉石退出时又会重写它，
 //! 所以「改过 → 提示重启」的结论要能重算（通道 `recheck-log-config`）。
 //!
@@ -24,12 +24,12 @@ use hm_domain::log_config_text::{
 /// （[`decode_log_config`]）→ 删掉出自本程序的 `[Log]` 节（[`remove_legacy_log_section`]）→ 行内修正 →
 /// 按原编码写回。
 ///
-/// 返回 `(路径, 四个日志开关是否有改动)`。只删 `[Log]` 节也写盘，但不算改动：炉石不读那一节，不必为它重启。
+/// 返回 `(路径, 日志开关是否有改动)`。只删 `[Log]` 节也写盘，但不算改动：炉石不读那一节，不必为它重启。
 ///
 /// # Errors
 ///
 /// 读取失败（非「文件不存在」）直接返回 `Err`：绝不能把读不到当空文件，
-/// 否则用户原有的 `[Zone]` `[FullScreenFX]` 等 section 会被「补齐」成只剩我们要的四个。
+/// 否则用户原有的 `[Zone]` `[FullScreenFX]` 等 section 会被覆盖。
 pub fn ensure_log_config(local_app_data: &str) -> std::io::Result<(String, bool)> {
     let file = log_config_path(local_app_data);
     let (text, encoding) = match hm_data::fs::read_bytes_with_retry(std::path::Path::new(&file)) {
@@ -155,7 +155,7 @@ pub enum HsLogConfigRun {
     Skipped,
     /// 读不到 `%LOCALAPPDATA%`（非 Windows 开发宿主必然走这条）
     NoLocalAppData,
-    /// 读改写的结论（同 [`ensure_log_config`]：`(路径, 四个日志开关是否有改动)`）
+    /// 读改写的结论（同 [`ensure_log_config`]：`(路径, 日志开关是否有改动)`）
     Done(std::io::Result<(String, bool)>),
 }
 
@@ -236,7 +236,7 @@ mod tests {
     }
 
     /// 记事本 ANSI（GBK）写的中文注释——旧实现 `read_to_string` 直接报错、
-    /// 永远「日志配置失败」。现在照补四段，注释字节一个不动。
+    /// 永远「日志配置失败」。现在补齐所需日志节，注释字节一个不动。
     #[test]
     fn ansi_file_with_gbk_comment_is_fixed_and_preserved() {
         // 「# 炉石日志」的 GBK 编码
@@ -251,7 +251,7 @@ mod tests {
         let (text, enc) = decode_log_config(&written);
         assert_eq!(enc, ConfigEncoding::Bytes);
         assert!(text.contains("\r\nLogLevel=1\r\n"), "{text:?}");
-        for s in ["[Power]", "[Decks]", "[LoadingScreen]", "[Arena]"] {
+        for s in ["[Power]", "[Decks]", "[LoadingScreen]", "[Arena]", "[Net]"] {
             assert_eq!(text.matches(s).count(), 1, "{s}");
         }
     }
@@ -276,7 +276,7 @@ mod tests {
         assert!(text.contains("[LoadingScreen]"));
     }
 
-    /// `log.config` 里出自本程序的 `[Log]` 节删掉（写盘），四个开关都对时不算改动——不挂「需要重启」；开关也不对时
+    /// `log.config` 里出自本程序的 `[Log]` 节删掉（写盘），日志开关都对时不算改动——不挂「需要重启」；开关也不对时
     /// 照旧修正、算改动；用户自己的 `[Log]` 节原样保留、不写盘。
     #[test]
     fn legacy_log_section_is_removed_without_a_restart_prompt() {

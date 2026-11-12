@@ -11,7 +11,7 @@
 //!   `false`，调用方自己降级）。
 //!
 //! 宿主组件 [`ToastHost`] / [`ModalHost`] / [`InfoHost`] 由主窗壳（`app::shell`）各挂一次，位置
-//! 在 `#app` 之后：`#main-card-pop` → `#toast-host` → `#hm-tip` → `#hm-info` → `#hm-modal`。
+//! 在 `#app` 之后：`#toast-host` → `#hm-tip` → `#hm-info` → `#hm-modal`。
 
 mod info;
 mod modal;

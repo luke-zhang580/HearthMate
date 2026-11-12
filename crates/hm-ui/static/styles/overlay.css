@@ -77,12 +77,6 @@ body.solo-panel .panel {
   -webkit-app-region: no-drag;
 }
 
-/* 卡牌大图 / 图例弹层不在 .panel 里（生成池搜索框只在独立窗可输入）：同样挖回 no-drag，
-   否则点进搜索框就成了拖窗口 */
-body.solo-panel #card-pop {
-  -webkit-app-region: no-drag;
-}
-
 body.solo-panel .panel-header {
   -webkit-app-region: drag;
   cursor: default;
@@ -465,9 +459,9 @@ html:root .row.excluded .name > span {
   pointer-events: none;
   z-index: 2;
 }
-/* 协同高亮由 hm-ui/overlay/zoom.rs 分为受影响 synergy、来源 synergy-src、钉住 synergy-locked；来源加钉住的组合须同时保留强描边与外光，不能被后一条状态规则覆盖。 */
-.card-row.synergy,
-[data-card-id].synergy {
+/* 区分联动来源与受影响的牌。 */
+.card-row.synergy:not(.synergy-secondary):not(.synergy-src),
+[data-card-id].synergy:not(.synergy-secondary):not(.synergy-src) {
   box-shadow: inset 0 0 0 1px var(--hm-accent-line);
   /* 只用 background-color：background 简写会清掉行上的卡图 background-image */
   background-color: var(--hm-accent-soft);
@@ -479,19 +473,11 @@ html:root .row.excluded .name > span {
   background-color: var(--hm-accent-soft);
 }
 
-.card-row.synergy-locked,
-[data-card-id].synergy-locked {
-  box-shadow:
-    inset 0 0 0 1px var(--hm-accent-line),
-    0 0 6px 1px var(--hm-accent-line);
+[data-card-id].synergy-secondary {
+  outline: 1px dashed var(--hm-accent-line);
+  outline-offset: -1px;
 }
 
-.card-row.synergy-src.synergy-locked,
-[data-card-id].synergy-src.synergy-locked {
-  box-shadow:
-    inset 0 0 0 2px var(--hm-accent),
-    0 0 8px 1px var(--hm-accent-line);
-}
 
 .placeholder {
   padding: calc(14px * var(--body-zoom, 1)) 12px;
@@ -520,17 +506,6 @@ html:root .row.excluded .name > span {
 }
 
 /* 品质通过费用宝石内圈和 marks 槽品质图标表达，不再增加独立品质文字。 */
-
-/* 弹层卡图品质光晕：工程里 <img> 是 .pop-art 的子节点（tokens.css 版作用在 .pop-art 自身） */
-.pop-art.pq-1 img {
-  filter: drop-shadow(0 0 8px color-mix(in srgb, var(--hm-q-gold) 45%, transparent));
-}
-.pop-art.pq-2 img {
-  filter: drop-shadow(0 0 8px color-mix(in srgb, var(--hm-q-diamond) 45%, transparent));
-}
-.pop-art.pq-3 img {
-  filter: drop-shadow(0 0 8px color-mix(in srgb, var(--hm-q-signature) 45%, transparent));
-}
 
 /* ===== 奥秘助手 ===== */
 /* B 级阶段区块：块底 accent 2% + radius 8，无彩色外框（§6.4） */
@@ -595,7 +570,7 @@ html:root .row.excluded .name > span {
 }
 
 /* 焦点和悬停使用内描边；已有协同高亮的三类行排除普通悬停描边，以保留状态强度。 */
-.row.secret-row:hover:not(.synergy):not(.synergy-src):not(.synergy-locked) {
+.row.secret-row:hover:not(.synergy):not(.synergy-src) {
   box-shadow: inset 0 0 0 1px var(--hm-accent-line);
 }
 
@@ -619,7 +594,7 @@ html:root .row.excluded .name > span {
 }
 
 /* 已确认奥秘：左缘 2px ok 线（通道 ① 唯一例外，恒带 i-ok-f），hover 不再叠第二道框 */
-.row.secret-row.secret-known:hover:not(.synergy):not(.synergy-src):not(.synergy-locked) {
+.row.secret-row.secret-known:hover:not(.synergy):not(.synergy-src) {
   box-shadow: inset 2px 0 0 var(--hm-ok);
 }
 
@@ -706,7 +681,7 @@ html:root .row.excluded .name > span {
 }
 
 /* 普通非锁定行悬停增加 1px 内描边；协同高亮三类行排除在外，防止覆盖来源行的强描边和钉住外光。 */
-.row[data-card-id]:hover:not(.synergy):not(.synergy-src):not(.synergy-locked) {
+.row[data-card-id]:hover:not(.synergy):not(.synergy-src) {
   box-shadow: inset 0 0 0 1px var(--hm-accent-line);
 }
 
@@ -715,194 +690,13 @@ html:root .row.excluded .name > span {
   touch-action: none;
 }
 
-/* ===== 卡牌大图弹层 =====
-   底 --hm-pop-bg（不吃 --panel-alpha）、1px --hm-line-strong、--hm-shadow-pop、radius 8、
-   宽 280 / two-col 400、is-pinned accent 外框：全在 tokens.css。这里只留本窗口的几何约束。 */
-/* 卡牌弹层在半透明 --hm-pop-bg 下再垫实色，避免透出下方牌行文字；工具弹层在 components-overlay.css 使用相同原则。 */
-#card-pop,
+body.solo-panel #legend-pop {
+  -webkit-app-region: no-drag;
+}
+
+#legend-pop,
 #hm-tip {
   background: linear-gradient(var(--hm-pop-bg), var(--hm-pop-bg)), rgb(var(--hm-surface-rgb));
-}
-
-#card-pop {
-  /* 超出视口时由 hm-ui/components/card_zoom/overlay_host.rs 的 fit_pop_to_viewport 适配内容。 */
-  max-height: calc(100vh - 16px);
-  max-width: 280px;
-  overflow: hidden;
-  display: flex;
-  flex-direction: column;
-  gap: 6px;
-}
-
-#card-pop.two-col {
-  max-width: 400px;
-}
-
-#card-pop.has-related {
-  max-width: min(720px, calc(100vw - 16px));
-  width: max-content;
-  flex-direction: row;
-  align-items: flex-start;
-}
-
-/* 侧栏拉满到被 max-height 夹住的行高，候选池块才有可滚的上限 */
-#card-pop.has-related .pop-side {
-  min-width: 0;
-  min-height: 0;
-  align-self: stretch;
-}
-
-#card-pop.has-related .pop-main {
-  flex: 0 0 auto;
-  width: 256px;
-  max-width: 100%;
-}
-
-#card-pop.hidden {
-  display: none;
-}
-
-/* 「已固定」胶囊：底 accent-soft / 字 accent-text / 胶囊圆角在 tokens.css `.pop-pin-hint` */
-#card-pop .pop-pin-hint {
-  appearance: none;
-  border: 0;
-  cursor: pointer;
-  align-self: center;
-}
-
-#card-pop .pop-art img {
-  width: 256px;
-  max-width: 100%;
-  /* 限制卡图高度，避免弹层溢出视口 */
-  max-height: 52vh;
-  height: auto;
-  object-fit: contain;
-  display: block;
-  margin: 0 auto;
-  border-radius: var(--hm-radius-sm);
-}
-
-#card-pop .pop-title {
-  padding: 2px 2px 0;
-}
-
-#card-pop .pop-related-wrap {
-  display: flex;
-  flex-direction: column;
-  gap: 4px;
-}
-
-/* 候选池全部列出：超出弹层可用高度时在块内滚动，不裁张数 */
-#card-pop .pop-possible {
-  flex: 0 1 auto;
-  min-height: 0;
-  overflow-y: auto;
-  overscroll-behavior: contain;
-  pointer-events: auto;
-}
-
-#card-pop .pop-rel-grid {
-  display: grid;
-  grid-template-columns: 1fr;
-  gap: 3px;
-}
-
-#card-pop .pop-rel-grid.two-col {
-  grid-template-columns: repeat(2, minmax(0, 1fr));
-}
-
-#card-pop .pop-rel-grid.gallery {
-  gap: 4px 6px;
-  grid-template-columns: repeat(var(--pop-rel-cols, 4), minmax(0, 1fr));
-}
-
-/* 弹层 26px 行：骨架 / --row-h 26 / --gem-w 22 / shade 全在 tokens.css `.pop-rel-row`，
-   这里只把宝石字号降到 .885em（22 宽的格子里 .96em 会顶边）。 */
-
-#card-pop .pop-rel-more {
-  color: var(--hm-text-3);
-  --fs: calc(var(--hm-fs-11) * var(--hm-type-scale));
-  font-size: max(var(--fs), calc(var(--hm-fs-11) / var(--hm-type-transform)));
-  text-align: center;
-  padding: 1px 0 2px;
-}
-
-#card-pop .pop-cost-chips {
-  display: flex;
-  flex-wrap: wrap;
-  gap: 4px;
-  padding: 2px 0 4px;
-}
-
-/* 费用 chip：底 / 边 / 字色 / active 的 accent-soft 全在 tokens.css `.pop-cost-chip`（去金色） */
-#card-pop .pop-cost-chip {
-  appearance: none;
-  line-height: 1;
-  cursor: pointer;
-}
-
-#card-pop .pop-gen-search,
-#card-pop .pop-cost-chips,
-#card-pop .pop-gen-pager,
-#card-pop .pop-cost-chip,
-#card-pop .pop-rel-card {
-  pointer-events: auto;
-}
-
-#card-pop .pop-gen-search {
-  width: 100%;
-  box-sizing: border-box;
-  appearance: none;
-  border: 1px solid var(--hm-line);
-  background: var(--hm-surface-3);
-  color: var(--hm-text);
-  border-radius: var(--hm-radius-sm);
-  --fs: calc(var(--hm-fs-12) * var(--hm-type-scale));
-  font-size: max(var(--fs), calc(var(--hm-fs-11) / var(--hm-type-transform)));
-  line-height: 1.3;
-  padding: 5px 8px;
-  outline: none;
-}
-
-#card-pop .pop-gen-search:focus {
-  border-color: var(--hm-accent);
-  box-shadow: 0 0 0 3px var(--hm-accent-soft);
-}
-
-#card-pop .pop-gen-pager {
-  display: flex;
-  align-items: center;
-  justify-content: center;
-  gap: 8px;
-  padding: 2px 0 4px;
-}
-
-#card-pop .pop-gen-pager .pop-cost-chip:disabled {
-  opacity: 0.4;
-  cursor: default;
-}
-
-#card-pop .pop-meta {
-  padding: 2px 4px 0;
-  line-height: 1.35;
-  text-align: center;
-  font-variant-numeric: tabular-nums;
-}
-
-#card-pop .pop-fallback {
-  width: 100%;
-  min-height: 120px;
-  display: flex;
-  align-items: center;
-  justify-content: center;
-  text-align: center;
-  padding: 12px;
-  color: var(--hm-text);
-  --fs: calc(var(--hm-fs-13) * var(--hm-type-scale));
-  font-size: max(var(--fs), calc(var(--hm-fs-11) / var(--hm-type-transform)));
-  background: rgba(var(--hm-surface-rgb) / 0.9);
-  border: 1px solid var(--hm-line);
-  border-radius: var(--hm-radius-md);
 }
 
 /* 计数器容器与徽章基础规则在 components-overlay.css，这里补悬浮层锁定及语义状态。 */
@@ -1550,7 +1344,7 @@ html[data-locked='true']:not([data-peek='true']) .panel-counters {
    §6.15：必须完全不透明（遮住游戏内对手名），故不吃 --panel-alpha、不吃皮肤底图；
    底 --hm-mask-bg + 1px --hm-line-strong + --hm-text（无木纹 / 无金边 / 无发光）——
    颜色与字号在 tokens.css `#streamer-mask, #streamer-mask-bg`，这里只给尺寸与交互。
-   压层高于所有 .panel、低于 #card-pop（层级常量在 tokens.css）。 */
+   压层高于所有 .panel、低于 #legend-pop（层级常量在 tokens.css）。 */
 .streamer-mask {
   z-index: var(--z-streamer-mask);
   width: 20vw;
@@ -2236,7 +2030,7 @@ html[data-locked='true']:not([data-peek='true']) .panel-counters {
   position: fixed;
   left: 12px;
   top: 12px;
-  z-index: var(--z-card-pop);
+  z-index: var(--z-legend-pop);
   max-width: min(720px, calc(100vw - 24px));
   padding: 6px 10px;
   border-radius: var(--hm-radius-md);
@@ -2679,20 +2473,19 @@ html[data-locked='true'] .calib-zones {
     background: Highlight;
   }
   /* 协同高亮三档：受影响 = 虚线、来源 = 实线、钉住 = 加粗实线（原先靠描边粗细 + 外发光区分） */
-  .card-row.synergy,
-  [data-card-id].synergy {
+  .card-row.synergy:not(.synergy-secondary):not(.synergy-src),
+  [data-card-id].synergy:not(.synergy-secondary):not(.synergy-src) {
     outline: 1px dashed Highlight;
+    outline-offset: -1px;
+  }
+  [data-card-id].synergy-secondary {
+    outline: 1px dotted Highlight;
     outline-offset: -1px;
   }
   .card-row.synergy-src,
   [data-card-id].synergy-src {
     outline: 2px solid Highlight;
     outline-offset: -2px;
-  }
-  .card-row.synergy-locked,
-  [data-card-id].synergy-locked {
-    outline: 3px solid Highlight;
-    outline-offset: -3px;
   }
   /* 推荐格 / 推荐行（通道 ⑤）与留牌 / 推荐徽章：边框代替内阴影 */
   #arena-draft-panel .row.arena-offer-best,
@@ -2765,7 +2558,7 @@ html[data-locked='true'] .calib-zones {
 /* Compact source drawers and visible keyboard controls. */
 .panel:focus-within .panel-tools { opacity: 1; }
 .panel-tools:focus-within { opacity: 1; }
-.row:hover:not(.synergy):not(.synergy-src):not(.synergy-locked) { box-shadow: inset 0 0 0 1px var(--hm-accent-line); }
+.row:hover:not(.synergy):not(.synergy-src) { box-shadow: inset 0 0 0 1px var(--hm-accent-line); }
 .sideboard-trigger:focus-visible { outline: 2px solid var(--hm-accent); outline-offset: 2px; border-radius: 6px; }
 .row .source-chip {
   flex-shrink: 0;
@@ -2811,3 +2604,5 @@ html[data-locked='true'] .calib-zones {
 .arena-draft-stat.arena-draft-package { margin-top: .3vh; padding-top: .4vh; border-top: 1px dashed var(--hm-line-strong); }
 .arena-draft-stat.arena-draft-package .label { color: var(--hm-gold, var(--hm-warn-text)); }
 .mulligan-card-badge.mull-adv-none { border: 1px dashed var(--hm-unknown-line); }
+
+/* In-game related-card grid. It is a child of the game hover state. */

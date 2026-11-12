@@ -26,6 +26,11 @@ pub struct CardRelatedContext {
 }
 
 impl Tracker {
+    /// Local controller for binding a sampled hover to this match.
+    pub fn local_player_id(&self) -> Option<i64> {
+        (self.cs.my_player_id > 0).then_some(self.cs.my_player_id)
+    }
+
     /// A rejected context only drops what depends on the match; the printed
     /// card keeps its static relations.
     #[must_use]
@@ -48,10 +53,45 @@ impl Tracker {
         {
             return result;
         }
+        if card_id == crate::card_id::ELEMENTAL_OF_MADNESS
+            && query.side == MatchSide::Opp
+            && query.entity_id.is_some_and(|entity| {
+                self.cs.opp_hand.get(&entity).is_some_and(|card| {
+                    card.card_id.as_deref().is_none_or(str::is_empty)
+                        && card.elemental_pick.is_some()
+                })
+            })
+        {
+            // The anchor uses the creator artwork. The hand VM already carries
+            // the exact slot's candidates; the creator's enchantment isn't one.
+            result.query_side = Some(query.side);
+            result.suppress_creator_relations = true;
+            return result;
+        }
         if self.hidden_creator_pool_context(card_id, query) {
             result.query_side = Some(query.side);
             result.suppress_creator_relations = true;
             return result;
+        }
+        if query.side == MatchSide::Opp && self.cs.my_player_id > 0 {
+            if let Some((creator, filter)) = query.entity_id.and_then(|entity| {
+                let card = self.cs.opp_hand.get(&entity)?;
+                if card.card_id.as_deref().is_some_and(|id| !id.is_empty()) || card.opening_coin {
+                    return None;
+                }
+                let creator = card
+                    .creator_card_id
+                    .as_deref()
+                    .or_else(|| self.public_hand_creator(entity))?;
+                if self.display_creator(Some(creator)).as_deref() != Some(card_id) {
+                    return None;
+                }
+                Some((creator, self.shared_creator_filter(creator, entity)?))
+            }) {
+                result.query_side = Some(query.side);
+                result.dynamic = self.related_filter(creator, filter, query.side, None);
+                return result;
+            }
         }
         if query
             .entity_id
@@ -98,10 +138,27 @@ impl Tracker {
             self.attach_highlight(&mut result);
             return result;
         }
-        result.dynamic = result
-            .effect_id
-            .as_deref()
-            .and_then(|id| self.dynamic_related_for(id, query.side, query.entity_id));
+        result.dynamic = result.effect_id.as_deref().and_then(|id| {
+            if id == crate::card_id::ELEMENTAL_OF_MADNESS && query.side == MatchSide::Opp {
+                if let Some(source) = query.entity_id {
+                    let mut attacks = self.cs.opp_hand.values().filter_map(|card| {
+                        let pick = card.elemental_pick?;
+                        (pick.source_entity == source
+                            && card.card_id.as_deref().is_none_or(str::is_empty))
+                        .then_some(pick.attack)
+                    });
+                    if let Some(attack) = attacks.next() {
+                        // One source can trigger twice with different snapshots.
+                        // Those are shown separately on the generated hand slots.
+                        if attacks.all(|other| other == attack) {
+                            return attack.and_then(|attack| self.elemental_spell_pool(attack));
+                        }
+                        return None;
+                    }
+                }
+            }
+            self.dynamic_related_for(id, query.side, query.entity_id)
+        });
         result.condition = result
             .effect_id
             .as_deref()

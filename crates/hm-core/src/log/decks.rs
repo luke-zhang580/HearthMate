@@ -42,6 +42,21 @@ pub struct DeckBlock {
     pub seq: i64,
 }
 
+impl DeckBlock {
+    /// 收藏同步只接受有游戏 ID、名称和大小正常的卡组码的收藏块。
+    #[must_use]
+    pub fn collection_id(&self) -> Option<u64> {
+        if self.trigger == DeckTrigger::Queue
+            || self.name.is_empty()
+            || self.name.len() > 2000
+            || self.code.len() > crate::deckstring::MAX_DECKSTRING_CHARS
+        {
+            return None;
+        }
+        self.deck_id.parse::<u64>().ok().filter(|&id| id != 0)
+    }
+}
+
 const QUEUE_TRIGGERS: [&str; 4] = [
     "Finding Game With Deck:",
     "Starting Arena Game With Deck:",
@@ -50,6 +65,8 @@ const QUEUE_TRIGGERS: [&str; 4] = [
 ];
 const EDIT_TRIGGERS: [&str; 1] = ["Finished Editing Deck:"];
 const LIBRARY_TRIGGERS: [&str; 1] = ["Deck Contents Received:"];
+// 留出超过游戏收藏槽位的空间，同时限制长会话中不断新建卡组时的内存用量。
+const MAX_COLLECTION_DECKS: usize = 100;
 
 static RE_DECK_NAME: LazyLock<Regex> = LazyLock::new(|| Regex::new(r"^### ?(.*)$").expect("name"));
 static RE_DECK_ID: LazyLock<Regex> =
@@ -67,6 +84,7 @@ pub struct DecksLogParser {
     pub last_edited: Option<DeckBlock>,
     /// 登录收藏列表最近解析到的一套（不参与当前卡组绑定）。
     pub last_library: Option<DeckBlock>,
+    collection_decks: Vec<DeckBlock>,
     /// 会话重建后、尚未出现新的排队事件：`last_queued` 仍保留（乱斗守卫 / seq），
     /// 但不得拿来绑定当前卡组，避免换会话短暂显示上一局卡组。
     queued_stale: bool,
@@ -96,6 +114,12 @@ impl DecksLogParser {
     /// 崩溃重连合成局：对局仍是上次排队的卡组，一次性放行 stale `last_queued`。
     pub fn allow_stale_bind(&mut self) {
         self.queued_stale = false;
+    }
+
+    /// 本日志会话从收藏列表或编辑保存读到的卡组，每个游戏卡组 ID 只保留最后一份。
+    #[must_use]
+    pub fn collection_decks(&self) -> &[DeckBlock] {
+        &self.collection_decks
     }
 
     /// 喂一行；解析出完整卡组块时返回它（同时已写入 `last_*`）。
@@ -161,6 +185,18 @@ impl DecksLogParser {
                 }
                 DeckTrigger::Edit => self.last_edited = Some(block.clone()),
             }
+            if block.collection_id().is_some() {
+                if let Some(index) = self
+                    .collection_decks
+                    .iter()
+                    .position(|deck| deck.deck_id == block.deck_id)
+                {
+                    self.collection_decks.remove(index);
+                } else if self.collection_decks.len() == MAX_COLLECTION_DECKS {
+                    self.collection_decks.remove(0);
+                }
+                self.collection_decks.push(block.clone());
+            }
             // 同一个列表里可能连续多套卡组，保持 mode，重置块内字段
             return Some(block);
         }
@@ -177,6 +213,7 @@ impl DecksLogParser {
         self.cur_deck_id.clear();
         self.last_edited = None;
         self.last_library = None;
+        self.collection_decks.clear();
         self.queued_stale = true;
     }
 }

@@ -37,8 +37,15 @@ $env:RUSTUP_AUTO_INSTALL = '0'
 # The development binary is under Cargo's target directory, which CARGO_TARGET_DIR or build.target-dir
 # can move away from <repo>\target; a fixed target\debug path would start a stale binary.
 function Get-AppTarget {
-    $metadata = & cargo.exe metadata --no-deps --format-version 1 --manifest-path (Join-Path $repo 'Cargo.toml')
-    if ($LASTEXITCODE -ne 0) { throw "cargo metadata exited with code $LASTEXITCODE." }
+    # Cargo emits UTF-8 JSON even when Windows PowerShell uses a legacy console code page.
+    $consoleEncoding = [Console]::OutputEncoding
+    try {
+        [Console]::OutputEncoding = New-Object System.Text.UTF8Encoding($false)
+        $metadata = & cargo.exe metadata --no-deps --format-version 1 --manifest-path (Join-Path $repo 'Cargo.toml')
+        if ($LASTEXITCODE -ne 0) { throw "cargo metadata exited with code $LASTEXITCODE." }
+    } finally {
+        [Console]::OutputEncoding = $consoleEncoding
+    }
     Join-Path (($metadata | Out-String) | ConvertFrom-Json).target_directory 'debug\hearthmate.exe'
 }
 

@@ -340,8 +340,8 @@ fn ui(tr: Tr, text: &UiText) -> String {
     crate::ui_text::render(tr, text, "")
 }
 
-/// 生成牌候选池通过 `data-possible-pool` 标识交给卡牌详情展开；空池不写锚点，候选本身不进入 DOM，
-/// 卡牌大图与协同高亮按行身份回查当前帧（[`anchor_pool`]）。
+/// 生成牌候选池通过 `data-possible-pool` 标识供联动描边使用；空池不写锚点，候选本身不进入 DOM，
+/// 联动描边按行身份回查当前帧（[`anchor_pool`]）。
 fn pool_flag(cards: Option<&Vec<PossibleCardVM>>) -> Option<&'static str> {
     cards.is_some_and(|c| !c.is_empty()).then_some("1")
 }

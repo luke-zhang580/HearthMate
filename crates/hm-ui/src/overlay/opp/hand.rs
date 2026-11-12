@@ -134,6 +134,8 @@ pub(super) fn HandSection() -> impl IntoView {
 pub(super) fn packed(c: &OppHandCardVM) -> bool {
     c.known != Some(true)
         && c.opening_coin != Some(true)
+        && c.coin != Some(true)
+        && c.live_creator_pool != Some(true)
         && c.possible_cards.as_ref().is_none_or(Vec::is_empty)
         && c.pool_key.as_deref().is_none_or(str::is_empty)
 }
@@ -210,7 +212,7 @@ fn hand_chip_view(tr: Tr, c: &OppHandCardVM) -> AnyView {
 pub(super) struct HandRow {
     /// 行根 class：`row` + `known`（身份已知：左缘 accent）/ `unknown` + `age-old`（久持）
     pub class: String,
-    /// 身份已知时的卡牌 id（卡图背景 + 卡牌大图锚点）
+    /// 身份已知时的卡牌 id（卡图背景及联动描边）
     pub card_id: Option<String>,
     /// `gem` / 隐藏身份 `gem r-unknown back`
     pub gem_class: &'static str,
@@ -283,7 +285,16 @@ pub(super) fn hand_row(tr: Tr, c: &OppHandCardVM) -> HandRow {
         )
     } else {
         // 游戏隐藏身份：按背面朝上的牌画（`.row.unknown` / `.gem.r-unknown.back`），不写「?」与说明
-        (None, "gem r-unknown back", String::new(), String::new())
+        (
+            None,
+            "gem r-unknown back",
+            String::new(),
+            if c.coin == Some(true) {
+                tr.get("overlay.oppHandCoin")
+            } else {
+                String::new()
+            },
+        )
     };
     HandRow {
         class,
@@ -452,13 +463,21 @@ fn hand_row_view(tr: Tr, c: &OppHandCardVM) -> AnyView {
     row_shell(
         RowAttrs {
             class,
-            card_id,
+            card_id: card_id.or_else(|| {
+                c.creator_card_id
+                    .clone()
+                    .filter(|_| c.live_creator_pool == Some(true))
+            }),
             tip_kv: kv_json,
             title: kv_title,
             entity_id: Some(c.entity_id.to_string()),
             opp_hand: true,
             opening_coin: c.opening_coin == Some(true),
-            possible_pool: pool_flag(c.possible_cards.as_ref()),
+            possible_pool: if c.live_creator_pool == Some(true) {
+                Some("1")
+            } else {
+                pool_flag(c.possible_cards.as_ref())
+            },
             order: Some(order::HAND),
             ..RowAttrs::default()
         },
@@ -652,7 +671,7 @@ mod tests {
         };
         let u = hand_row(tr, &created);
         assert_eq!(u.class, "row unknown");
-        assert_eq!(u.card_id, None, "未知身份不挂卡图 / 卡牌大图");
+        assert_eq!(u.card_id, None, "未知身份不挂卡图");
         assert_eq!((u.gem_class, u.gem.as_str()), ("gem r-unknown back", ""));
         assert_eq!(u.name, "", "牌背不写说明");
         assert_eq!(ids(&u), ["i-sparkle"]);
@@ -886,7 +905,7 @@ mod tests {
         assert_eq!(hand_chip(tr, &aged_only).icon, None);
     }
 
-    /// 有候选的手牌行挂候选池锚点（交给 `#card-pop`，候选由卡牌大图按实体编号回查当前帧）。
+    /// 有候选的手牌行挂候选池锚点（联动描边按实体编号回查当前帧）。
     #[test]
     fn possible_cards_reach_the_row_attrs() {
         let card = OppHandCardVM {

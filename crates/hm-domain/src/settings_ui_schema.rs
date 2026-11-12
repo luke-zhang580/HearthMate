@@ -955,7 +955,7 @@ const ROWS: &[RowDef] = &[
         label_key: Some("settings.memoryReader"),
         hint_key: Some("settings.memoryReaderHint"),
         hint_tip_key: Some("settings.memoryReaderHintMore"),
-        badge_key: Some("settings.experimental"),
+        badge_key: None,
         keywords_key: Some("settings.memoryReader.keywords"),
         mode: SettingRowMode::Both,
         ..BASE

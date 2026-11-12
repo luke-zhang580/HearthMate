@@ -299,6 +299,22 @@ impl<M: Mem> Reader<'_, M> {
         Some((ci, array, count, version))
     }
 
+    pub(super) fn hover_entity(&self, obj: u64) -> Option<(String, crate::protocol::HoverEntity)> {
+        let ci = self.classes.class_of(self.mem, obj, &self.off)?;
+        let entity = mono::read_instance_ptr_nz(self.mem, obj, &ci, "m_entity");
+        let current = self.assemble_entity(entity.unwrap_or(obj)).ok()?;
+        if mono::read_instance_ptr_nz(self.mem, obj, &ci, "m_entity") != entity {
+            return None;
+        }
+        Some((
+            current.card_id,
+            crate::protocol::HoverEntity {
+                id: current.entity_id,
+                controller: current.controller,
+            },
+        ))
+    }
+
     fn assemble_entity(&self, obj: u64) -> Result<AssembleEntity, EntityMiss> {
         use EntityMiss::Unreadable;
         let ci = self

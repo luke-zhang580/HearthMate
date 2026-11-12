@@ -266,7 +266,7 @@ fn synergy_prep_js(classes: &str, kind: &str) -> String {
       if (rows.length < 2) return {{ missing: true, rows: rows.length }};
       const [plain, syn] = rows;
       for (const row of [plain, syn]) {{
-        row.classList.remove('synergy', 'synergy-src', 'synergy-locked', 'secret-row', 'secret-known');
+        row.classList.remove('synergy', 'synergy-src', 'secret-row', 'secret-known');
         row.classList.toggle('secret-row', {secret});
         row.classList.toggle('secret-known', {known});
       }}
@@ -295,7 +295,7 @@ const EN_PUSH_JS: &str = "window.__hmPush((s) => ({ ...s, lang: 'en-US', setting
 /// 图例文字弹层：宿主内容区宽、内层宽与滚动、内层所有文字的最右端。
 const LEGEND_MEASURE_JS: &str = "(() => {
     const f = (v) => Math.round(v * 10) / 10;
-    const host = document.getElementById('card-pop');
+    const host = document.getElementById('legend-pop');
     const inner = host && host.querySelector('.pop-text');
     if (!host || !inner) return { missing: true };
     const c = getComputedStyle(host);
@@ -309,7 +309,7 @@ const LEGEND_MEASURE_JS: &str = "(() => {
       const r = document.createRange(); r.selectNodeContents(n);
       for (const x of r.getClientRects()) maxR = Math.max(maxR, x.right);
     }
-    return { textMode: host.classList.contains('text-mode'), title: (inner.textContent || '').slice(0, 40),
+    return { textMode: !host.hidden, title: (inner.textContent || '').slice(0, 40),
       contentW: f(hr.width - padL - padR), innerW: f(inner.getBoundingClientRect().width),
       innerSW: inner.scrollWidth, innerCW: inner.clientWidth, maxTextR: f(maxR), contentR: f(hr.right - padR) };
   })()";
@@ -327,9 +327,12 @@ impl Smoke {
                 raf_settle(tab, 300).await?;
                 tab.click("#deck-panel .panel-tools [data-tool=\"legend\"]", true)
                     .await?;
-                tab.wait_for("!!document.querySelector('#card-pop.text-mode')", 3_000)
-                    .await
-                    .map_err(|e| format!("{e}（图例弹层没打开）"))?;
+                tab.wait_for(
+                    "!!document.querySelector('#legend-pop:not([hidden])')",
+                    3_000,
+                )
+                .await
+                .map_err(|e| format!("{e}（图例弹层没打开）"))?;
                 raf_settle(tab, 200).await?;
                 steps.set("legend", tab.eval(LEGEND_MEASURE_JS).await?);
                 steps.set("crash", strs(crash_logs(tab)));
@@ -349,7 +352,7 @@ impl Smoke {
             jobj! { "steps" => steps, "bad" => strs(bad) },
             "三类协同分别单独和叠加注入卡牌行 / 秘密行样式探针：悬停不覆盖协同描边，来源态 2px、锁定态带外发光；\
              第一行（普通行）指针停住时 box-shadow 与静止时不同（悬停描边照常）；\
-             切英文后打开工具条图例：#card-pop 处于文字模式，内层 .pop-text 宽 ≤ 宿主内容区宽、自身不横向滚动、所有文字最右端 ≤ 宿主内容区右缘；\
+             切英文后打开工具条图例：#legend-pop 已显示，内层 .pop-text 宽 ≤ 宿主内容区宽、自身不横向滚动、所有文字最右端 ≤ 宿主内容区右缘；\
              页面无 panic / 未捕获异常",
         ))
     }
@@ -359,15 +362,7 @@ impl Smoke {
 async fn synergy_steps(tab: &Tab) -> R<Value> {
     let mut cases = Vec::new();
     for kind in ["card", "secret", "known"] {
-        for classes in [
-            "synergy",
-            "synergy-src",
-            "synergy-locked",
-            "synergy synergy-src",
-            "synergy synergy-locked",
-            "synergy-src synergy-locked",
-            "synergy synergy-src synergy-locked",
-        ] {
+        for classes in ["synergy", "synergy-src", "synergy synergy-src"] {
             mouse(tab, "mouseMoved", 1.0, 1.0, 0).await?;
             let prep = tab.eval(&synergy_prep_js(classes, kind)).await?;
             if prep.prop("missing").truthy() {
@@ -399,14 +394,14 @@ async fn synergy_steps(tab: &Tab) -> R<Value> {
         }
     }
     mouse(tab, "mouseMoved", 1.0, 1.0, 0).await?;
-    tab.eval("document.querySelectorAll('[data-ly-probe]').forEach(el => { el.classList.remove('synergy', 'synergy-src', 'synergy-locked', 'secret-row', 'secret-known'); delete el.dataset.lyProbe; })").await?;
+    tab.eval("document.querySelectorAll('[data-ly-probe]').forEach(el => { el.classList.remove('synergy', 'synergy-src', 'secret-row', 'secret-known'); delete el.dataset.lyProbe; })").await?;
     Ok(Value::Array(cases))
 }
 
 /// 三类的孤立与叠加状态都不能被 hover 覆盖；锁定态另核外发光，来源态核 2px 内框。
 fn judge_synergy(bad: &mut Vec<String>, cases: &Value) {
-    if cases.items().len() != 21 {
-        bad.push("协同 CSS 状态未量齐 21 档".to_owned());
+    if cases.items().len() != 9 {
+        bad.push("协同 CSS 状态未量齐 9 项".to_owned());
     }
     for s in cases.items() {
         let classes = s.prop("classes").as_str().unwrap_or_default();
@@ -424,18 +419,12 @@ fn judge_synergy(bad: &mut Vec<String>, cases: &Value) {
         } else {
             "0px 0px 0px 1px inset"
         };
-        let glow = if classes.contains("synergy-src") {
-            "0px 0px 8px 1px"
-        } else {
-            "0px 0px 6px 1px"
-        };
         if s.prop("missing").truthy()
             || classes.is_empty()
             || !has_classes
             || !hover.prop("hover").truthy()
             || hover.prop("shadow").as_str() != Some(idle)
             || !idle.contains(expected_width)
-            || (classes.contains("synergy-locked") && !idle.contains(glow))
         {
             bad.push(format!(
                 "协同状态 {classes} 不应被悬停描边覆盖：{}",

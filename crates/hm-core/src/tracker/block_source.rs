@@ -71,6 +71,16 @@ impl Tracker {
         if self.bg.bg_mode {
             return;
         }
+        if ev.prefab == crate::log::power::AYA_COIN_TRANSFORM_PREFAB {
+            // The effect identifies the transformed hand slots, not the chosen
+            // variant. That still requires a card ID from the public log.
+            for entity in ev.targets {
+                if self.cs.opp_hand.contains_key(entity) {
+                    self.cs.coin_entities.entry(*entity).or_default();
+                }
+            }
+            return;
+        }
         self.note_tame_pet_sub_spell(
             ev.prefab,
             ev.source_entity_id,

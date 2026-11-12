@@ -25,6 +25,8 @@ pub struct DeckLibLite {
 /// `DataPlane::collect` 准备查表面后，`compose_frame` 在引擎锁与上下文锁外按键叠加。
 #[derive(Debug, Default)]
 pub struct StoreLookups {
+    /// 卡组库版本，与 `deck_lib` 来自同一份存储快照。
+    pub deck_lib_revision: u64,
     /// 活动集战绩（`MatchStore::list` 的极简投影）
     pub matches: Arc<Vec<MatchLite>>,
     /// 发现助手抽到胜率：键与 `MetaStatsDb` 内部的 `cards` 同键，查询侧复现它的归一化回退

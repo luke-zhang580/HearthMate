@@ -114,6 +114,9 @@ replay = []
 # 的 `MaybeUnwindSafe` 约束对闭包是空约束——否则 `Closure::new` 捕获 `Rc<RefCell<…>>` 在
 # panic=unwind 的构建里编不过。panic 文本由 console_error_panic_hook 打到控制台。
 [profile.dev]
+# 调试档保留行表和增量编译，避免未优化的百 MB WASM 拖慢 WebView。
+opt-level = 1
+debug = "line-tables-only"
 panic = "abort"
 
 # 体积优先（opt-level="z" 只用于 release）。不写 strip：wasm-bindgen 需要读 wasm 里的

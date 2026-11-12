@@ -1984,6 +1984,10 @@ fn frame_main_projection_view_keeps_only_main_projection_keys() {
     let data = DataPlane {
         meta: crate::state::ShardValue::by_content(json!({ "CS2_029": { "wr": 55.0 } })),
         meta_sample: true,
+        lookups: std::sync::Arc::new(StoreLookups {
+            deck_lib_revision: 2,
+            ..StoreLookups::default()
+        }),
         ..DataPlane::default()
     };
     let engine = super::EngineFrameInput {
@@ -2023,6 +2027,7 @@ fn frame_main_projection_view_keeps_only_main_projection_keys() {
     let lean = view(FrameAudience::MainProjection);
     let main = view(FrameAudience::Main);
     let overlay = view(FrameAudience::Overlay);
+    assert_eq!(lean["deckLibRevision"], 2);
     assert_eq!(
         overlay["counters"],
         json!({"myMaxResources": 7, "oppMaxResources": 8})
@@ -2171,11 +2176,24 @@ fn frame_carries_overlay_vm() {
         "{ov}"
     );
 
+    // 后台时两侧面板都隐藏，回到游戏后恢复。
+    c.hs_window_vm = Some(hm_contract::types::HsWindowVM {
+        foreground: Some(false),
+        ..Default::default()
+    });
+    let hot = build_frame_with(&mut c, engine(true, 4, true), 3, &data).hot_map();
+    assert_eq!(hot["overlay"]["panels"]["deck"], json!(false));
+    assert_eq!(hot["overlay"]["panels"]["opp"], json!(false));
+    c.hs_window_vm.as_mut().unwrap().foreground = Some(true);
+    let hot = build_frame_with(&mut c, engine(true, 4, true), 4, &data).hot_map();
+    assert_eq!(hot["overlay"]["panels"]["deck"], json!(true));
+    assert_eq!(hot["overlay"]["panels"]["opp"], json!(true));
+
     // 面板在独立窗：全屏层收起列表面板；局内有卡组不挂阶段标记
     let mut detach = serde_json::Map::new();
     detach.insert("extraWindows".to_string(), json!(true));
     c.settings.set(&detach).expect("写盘");
-    let hot = build_frame_with(&mut c, engine(true, 4, true), 3, &data).hot_map();
+    let hot = build_frame_with(&mut c, engine(true, 4, true), 5, &data).hot_map();
     let ov = &hot["overlay"];
     assert_eq!(ov["panels"]["deck"], json!(false), "{ov}");
     assert_eq!(ov["panels"]["opp"], json!(false), "{ov}");

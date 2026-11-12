@@ -134,10 +134,11 @@ pub const STATE_STREAM_AUDIENCE_MAIN: &str = "mainProjection";
 /// 主窗投影解的顶层键（`AppState` 的线上名，按 `AppState` 字段序）：hm-ui 主窗的合帧器只拷 / 只留这些，
 /// 声明了 [`STATE_STREAM_AUDIENCE_MAIN`] 的订阅宿主只写这些（含分片键 `settings` / `cloud` / `skin`）。
 /// hm-ui `MainState` 增删顶层字段时同步这里（hm-ui `state.rs` 的守卫用例按样例快照核对解码结果不变）。
-pub const MAIN_PROJECTION_KEYS: [&str; 14] = [
+pub const MAIN_PROJECTION_KEYS: [&str; 15] = [
     "seq",
     "arenaRevision",
     "matchesRevision",
+    "deckLibRevision",
     "lang",
     "settings",
     "hs",

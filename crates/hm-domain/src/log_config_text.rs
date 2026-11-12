@@ -18,7 +18,7 @@ const SIZE_LIMIT_UNLIMITED: &str = "-1";
 /// [`remove_legacy_log_section`]。
 const LEGACY_SIZE_LIMIT_KB: &str = "1048576";
 
-/// 必须打开的四个 section 与键值（顺序即写入顺序）。
+/// 必须打开的日志节与键值（顺序即写入顺序）。
 const REQUIRED: &[(&str, &[(&str, &str)])] = &[
     (
         "Power",
@@ -58,6 +58,16 @@ const REQUIRED: &[(&str, &[(&str, &str)])] = &[
             ("ConsolePrinting", "false"),
             ("ScreenPrinting", "false"),
             ("Verbose", "true"),
+        ],
+    ),
+    (
+        "Net",
+        &[
+            ("LogLevel", "1"),
+            ("FilePrinting", "true"),
+            ("ConsolePrinting", "false"),
+            ("ScreenPrinting", "false"),
+            ("Verbose", "false"),
         ],
     ),
 ];
@@ -680,7 +690,7 @@ mod tests {
     #[test]
     fn required_text_has_the_four_sections_and_is_already_compliant() {
         let text = required_log_config_text();
-        for s in ["[Power]", "[Decks]", "[LoadingScreen]", "[Arena]"] {
+        for s in ["[Power]", "[Decks]", "[LoadingScreen]", "[Arena]", "[Net]"] {
             assert!(text.contains(s), "缺 {s}");
         }
         assert!(
@@ -706,7 +716,7 @@ mod tests {
     fn empty_file_gets_all_four_sections_crlf() {
         let (out, changed) = edit_log_config_text("");
         assert!(changed);
-        for s in ["[Power]", "[Decks]", "[LoadingScreen]", "[Arena]"] {
+        for s in ["[Power]", "[Decks]", "[LoadingScreen]", "[Arena]", "[Net]"] {
             assert!(out.contains(s), "缺 {s}");
         }
         assert!(out.contains("\r\n"), "空文件用 CRLF");
@@ -805,7 +815,7 @@ mod tests {
     /// 更高的 `LogLevel`、用户自己的 `[Log]` 节）时一字不改。
     #[test]
     fn fully_compliant_file_is_untouched() {
-        let src = "[Power]\nLogLevel=2\nFilePrinting=True\nConsolePrinting=false\nScreenPrinting=false\nVerbose=true\n[Decks]\nLogLevel=1\nFilePrinting=true\nConsolePrinting=false\nScreenPrinting=false\nVerbose=false\n[LoadingScreen]\nLogLevel=1\nFilePrinting=true\nConsolePrinting=false\nScreenPrinting=false\nVerbose=true\n[Arena]\nLogLevel=1\nFilePrinting=true\nConsolePrinting=false\nScreenPrinting=false\nVerbose=true\n[Log]\nFileSizeLimit.Int=2097152\n";
+        let src = "[Power]\nLogLevel=2\nFilePrinting=True\nConsolePrinting=false\nScreenPrinting=false\nVerbose=true\n[Decks]\nLogLevel=1\nFilePrinting=true\nConsolePrinting=false\nScreenPrinting=false\nVerbose=false\n[LoadingScreen]\nLogLevel=1\nFilePrinting=true\nConsolePrinting=false\nScreenPrinting=false\nVerbose=true\n[Arena]\nLogLevel=1\nFilePrinting=true\nConsolePrinting=false\nScreenPrinting=false\nVerbose=true\n[Net]\nLogLevel=1\nFilePrinting=true\nConsolePrinting=false\nScreenPrinting=false\nVerbose=false\n[Log]\nFileSizeLimit.Int=2097152\n";
         let (out, changed) = edit_log_config_text(src);
         assert!(!changed, "全部达标时不得改写：\n{out}");
         assert_eq!(out, src);

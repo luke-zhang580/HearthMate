@@ -17,7 +17,7 @@
     "data/rules/deckAffect.json": "9e059cf8e1fb7fd64cb8ad9ef15ff21c737669850f606dc1d039b06433cea9b8",
     "data/rules/deckModel.json": "fb19fdc430ac9dd8f64afcaf40168d1f059fd45f28e537d70aa2d29422d90d18",
     "data/rules/genPool.json": "6af0bbd81f11c69eb13b7309d85f90496075dedf1ffa52c98d03579f0e0b4339",
-    "data/rules/highlights.json": "ff6f828ca0aa4c0b9aa14aeae051b2d1f31683356ac6ec8b3c250a7d394980f0",
+    "data/rules/highlights.json": "d963da4575719db8e0722a644b4aea9cbea3c11a1daf279626cd74ab59646a61",
     "data/rules/oncePerGame.json": "e4c852b6135cd8df390de7ba1345f6fa528e1af6fe96fd76e69fc5f5f77d7383",
     "data/rules/oracles.json": "4258b539dce953792beb450b607777c8379178800814477cde83b382731ea2c2",
     "data/rules/poolRules.json": "044cc9480e53fc3e8575eea77d894361f5116d7715d0590138213d62672a7bef",
@@ -27,7 +27,7 @@
   },
   "derived_tags": {
     "path": "crates/hm-data/data/firestone-card-tags.json",
-    "sha256": "757f080d33ca1676c3f47a3ac0588e18a62d93a72ac36ec36faf717837d36cf5"
+    "sha256": "5b563c065d7da569d1cf1b86d4168b2409eb6e9eab98fccffc036bb0efc17770"
   },
   "clock_variations": [
     {

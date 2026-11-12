@@ -828,6 +828,8 @@ pub enum SideEffect {
     RefreshHsInstallDir,
     /// 打开主播模式必须立刻推脱敏快照，不能走 80 ms 合并
     StreamerFlush,
+    /// 预览是用户就地操作，立即推帧和刷新悬浮层显隐。
+    OverlayPreviewFlush,
     Broadcast,
 }
 
@@ -866,6 +868,7 @@ impl SideEffect {
             SideEffect::SyncMemoryReader => "syncMemoryReader",
             SideEffect::RefreshHsInstallDir => "refreshHsInstallDir",
             SideEffect::StreamerFlush => "streamerFlush",
+            SideEffect::OverlayPreviewFlush => "overlayPreviewFlush",
             SideEffect::Broadcast => "broadcast",
         }
     }
@@ -943,6 +946,8 @@ pub fn side_effects_for(patch: &Map<String, Value>, prev_hotkey: &str) -> Vec<Si
     }
     if patch.get("streamerMode") == Some(&Value::Bool(true)) {
         steps.push(SideEffect::StreamerFlush);
+    } else if has("overlayPreview") {
+        steps.push(SideEffect::OverlayPreviewFlush);
     } else {
         steps.push(SideEffect::Broadcast);
     }
@@ -1074,8 +1079,8 @@ fn run_one(app: &AppHandle, ctx: &AppContext, step: &SideEffect) -> Result<(), S
             }
             Ok(())
         }
-        SideEffect::StreamerFlush => {
-            // 隐私边界不走 80 ms 合并：同步推一帧已脱敏快照
+        SideEffect::StreamerFlush | SideEffect::OverlayPreviewFlush => {
+            // 隐私边界和用户主动预览都不走 80 ms 合并。先推帧，再刷新显隐。
             crate::bus::flush_now(app);
             crate::overlay::update_overlay_visibility(app);
             Ok(())

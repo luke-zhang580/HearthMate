@@ -3,7 +3,6 @@
 //!
 //! 阶段与显隐结论来自宿主 OverlayVM；这里写入根节点，并维护宿主不留的
 //! 帧间记账——「本局每个折叠键只自动展开一次」（[`FoldBook`]）、淡入（[`just_shown_step`]）、锁上那一帧收起浮层、
-//! 「面板在独立窗」翻转那一帧收起卡牌大图（[`detached_flipped`]）。
 //!
 //! 根属性只有壳写：
 //!
@@ -102,12 +101,6 @@ pub(crate) fn font_scale_css(s: &super::frame::OvlSettings) -> String {
 /// 锁定态是否由上一帧 false 变为 true；首帧不算翻转。
 pub(crate) fn locked_just_now(prev: Option<bool>, now: Option<bool>) -> bool {
     prev == Some(false) && now == Some(true)
-}
-
-/// 面板独立窗口径是否翻转：尚无前值时按 false。翻转那一帧收起可能锚在
-/// 面板行上的卡牌大图。`now` 为 `None`（首帧前）时不算。
-pub(crate) fn detached_flipped(prev: Option<bool>, now: Option<bool>) -> bool {
-    now.is_some_and(|now| now != prev.unwrap_or(false))
 }
 
 /// 淡入记账的一步：首帧按隐藏起算。
@@ -379,22 +372,6 @@ pub(crate) fn install(ctx: OverlayCtx, skin_frame: Memo<Option<SkinFrameVM>>) {
     install_folds(ctx);
     install_just_shown(ctx);
 
-    // 面板在独立窗（extraWindows）这一口径翻转时收起卡牌大图（它可能锚在刚被收起的面板行上）
-    let detached = Memo::new(move |_| {
-        ctx.frame
-            .settings
-            .with(|s| s.as_ref().map(|s| !solo && s.extra_windows))
-    });
-    Effect::new(move |prev: Option<Option<bool>>| {
-        let now = detached.get();
-        // 存在活跃大图时收起，包括钉住的大图。
-        if detached_flipped(prev.flatten(), now) && crate::components::card_zoom::card_zoom_active()
-        {
-            crate::components::card_zoom::hide_card_zoom();
-        }
-        now
-    });
-
     // 锁上的那一帧收起浮层：托盘 / 主窗 / 工具条三条锁定路径都经设置回推到这里
     let locked = Memo::new(move |_| {
         ctx.frame
@@ -579,18 +556,6 @@ mod tests {
         assert!(locked_just_now(Some(false), Some(true)));
         assert!(!locked_just_now(Some(true), Some(true)));
         assert!(!locked_just_now(Some(true), Some(false)), "解锁不收");
-    }
-
-    #[test]
-    fn detached_flip_starts_from_false() {
-        assert!(!detached_flipped(None, None), "首帧前");
-        assert!(!detached_flipped(None, Some(false)), "初值 false");
-        assert!(
-            detached_flipped(None, Some(true)),
-            "首帧就在独立窗也算翻转（同 TS）"
-        );
-        assert!(!detached_flipped(Some(true), Some(true)));
-        assert!(detached_flipped(Some(true), Some(false)));
     }
 
     #[test]

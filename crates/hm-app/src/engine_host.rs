@@ -72,6 +72,7 @@ pub struct EngineFacts {
     pub game_has_result: bool,
     /// Capture identity for read-only assembly input; rewind changes generation.
     pub assembly_match_started_at: Option<i64>,
+    pub local_player_id: Option<i64>,
     pub assembly_generation: u64,
     /// 内存侧车读到三选一候选（悬浮层显隐的 `arena_drafting`）
     pub arena_has_draft_choices: bool,
@@ -103,6 +104,7 @@ impl EngineFacts {
             my_turn: engine.my_turn(),
             game_has_result: engine.game_has_result(),
             assembly_match_started_at: engine.tracker().match_started_at(),
+            local_player_id: engine.tracker().local_player_id(),
             assembly_generation: engine.tracker().assembly_generation(),
             arena_has_draft_choices: engine.arena_has_draft_choices(),
             bg_mode,
@@ -1030,7 +1032,7 @@ fn apply_log(engine: &mut Engine, input: LogInput) -> Reply {
             if !arena.is_empty() {
                 engine.feed_arena(&arena, false, now);
             }
-            engine.feed_batches(&batches, false);
+            engine.feed_batches(&batches, true);
             return Reply::Changed(engine.take_changed_at(now));
         }
         LogInput::IngestStatus { error, issues, now } => {

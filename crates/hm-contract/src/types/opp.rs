@@ -59,6 +59,12 @@ contract! {
         /// 根据开局发牌过程确认是系统给后手的幸运币，而非普通效果生成。
         #[serde(default, skip_serializing_if = "Option::is_none")]
         pub opening_coin: Option<bool>,
+        /// Hidden card with an on-demand pool for its public creator.
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        pub live_creator_pool: Option<bool>,
+        /// A generated or drawn Coin identified by a public tag or card ID.
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        pub coin: Option<bool>,
         /// 实际手牌左右位置（ZONE_POSITION，1 起）
         #[serde(skip_serializing_if = "Option::is_none")]
         pub pos: Option<i64>,

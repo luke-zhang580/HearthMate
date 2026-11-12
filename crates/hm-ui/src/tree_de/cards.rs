@@ -255,6 +255,8 @@ struct_readers! {
         req turn,
         req origin,
         opt opening_coin,
+        opt live_creator_pool,
+        opt coin,
         opt pos,
         opt card_id,
         opt name,
@@ -392,6 +394,7 @@ mod tests {
                 .map(|zone| HighlightTargetVM {
                     card_id: "VAN_EX1_259".into(),
                     zone,
+                    secondary: false,
                 })
                 .collect(),
             }),

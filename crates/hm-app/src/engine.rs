@@ -351,6 +351,7 @@ pub struct Engine {
     ingest_published: Option<String>,
     /// Decks.log 解析出的卡组块，等 [`crate::drain::drain_engine`] 取走（竞技场开局码绑定）。
     deck_blocks: Vec<DeckBlock>,
+    collection_sync: VecDeque<CollectionSync>,
     /// 当前会话目录（`log_session_key`）下 `Power.log` 的 mtime，由 watcher 读好。
     log_anchor_ms: Arc<Mutex<i64>>,
     /// 当日战绩行（`session` 的输入）。数据面每次战绩变动时写。
@@ -417,6 +418,7 @@ pub struct EngineDrain {
     pub arena_events: Vec<(ArenaEvent, bool)>,
     /// `Decks.log` 的卡组块（竞技场开局码绑定只认 `queue_kind == Arena`）。
     pub deck_blocks: Vec<DeckBlock>,
+    pub collection_sync: VecDeque<CollectionSync>,
     /// 内存侧车读到的竞技场牌集。
     pub memory_deck: Option<hm_memory::protocol::ArenaDraft>,
     /// 「记录好友对战」关着：`GT_VS_FRIEND` 不落库。
@@ -429,6 +431,16 @@ pub struct EngineDrain {
     pub mem: Option<MemReaderVM>,
     /// 与 `matches` 里要落库的战绩同键的本局 Power.log 片段；好友局不记时不带。
     pub snippets: Vec<hm_data::matches::snippet::CapturedSnippet>,
+}
+
+/// 实时收藏操作。离场时在持久化线程补看同会话的删除记录。
+#[derive(Debug, serde::Serialize)]
+pub enum CollectionSync {
+    Saved(DeckBlock),
+    Left {
+        session: String,
+        decks: Vec<DeckBlock>,
+    },
 }
 
 pub use hm_core::tracker::match_::SessionRow;
@@ -543,6 +555,7 @@ impl Engine {
             power_silence: tail::PowerSilenceMonitor::default(),
             ingest_published: None,
             deck_blocks: Vec::new(),
+            collection_sync: VecDeque::new(),
             log_anchor_ms: anchor,
             session_rows: Arc::default(),
             post_game_due: None,
@@ -662,22 +675,20 @@ impl Engine {
 
     /// 一个 poll 批次（已按日志时间归并过的 Power / Loading / Decks 行）。
     ///
-    /// `catchup` 标明追赶批次；喂给 tracker 的收口标志恒为 false。
-    /// 追赶结束由独立的 [`Engine::finish_power_catchup`] 处理，
-    /// 避免把普通批次当成最后一批而提前清掉未播完的对局。
-    pub fn feed_batches(&mut self, batches: &[LineBatch], catchup: bool) {
+    /// `live` 只在监听真实增量时为真，离线回放不会自动改卡组库。
+    pub fn feed_batches(&mut self, batches: &[LineBatch], live: bool) {
         for b in batches {
             match b.kind {
-                LogKind::Power => self.feed_power(&b.lines, catchup),
-                LogKind::Loading => self.feed_loading(&b.lines),
-                LogKind::Decks => self.feed_decks(&b.lines),
+                LogKind::Power => self.feed_power(&b.lines, false),
+                LogKind::Loading => self.feed_loading_batch(&b.lines, live),
+                LogKind::Decks => self.feed_decks_batch(&b.lines, live),
             }
         }
     }
 
     /// 冷启动追赶 Power 回放的一批（watcher 的 `replay_power_stream_with_scenes` 交出的批次）。
     ///
-    /// `Power` / `Decks` 同 `feed_batches(batches, true)`。`Loading` 是按日志时间插进来的场景切换，
+    /// `Power` 走追赶模式，`Decks` 只读历史牌表。`Loading` 是按日志时间插进来的场景切换，
     /// **只喂观战兜底**（[`hm_core::log::power::PowerLogParser::on_scene_change`]）：
     /// 场景本身在追赶第 2 步已整批交给 Tracker（离场事件先于对局回放），这里不重放，
     /// 免得 Tracker 二次清场。
@@ -851,6 +862,10 @@ impl Engine {
 
     /// 喂入 Decks 日志并收集竞技场开局码绑定使用的卡组块。
     pub fn feed_decks(&mut self, lines: &[String]) {
+        self.feed_decks_batch(lines, false);
+    }
+
+    fn feed_decks_batch(&mut self, lines: &[String], live: bool) {
         // 行直接进 `Tracker`：它逐行调 [`DecksBridge::handle_line`]，产出 `queue` / `edit`
         // 块时自己触发 `syncDeck`（`library` 块不触发，口径在 hm-core 那一侧）。
         // Tracker 逐行拉取，过滤器在交出每一行之前记在途、跳过毒行
@@ -868,6 +883,12 @@ impl Engine {
             "Decks.log 卡组块队列",
         ));
         for b in blocks {
+            if live
+                && b.trigger == hm_core::log::decks::DeckTrigger::Edit
+                && b.collection_id().is_some()
+            {
+                self.queue_collection_sync(CollectionSync::Saved(b.clone()));
+            }
             if self.deck_blocks.len() >= ARENA_QUEUE_MAX {
                 self.deck_blocks.remove(0);
             }
@@ -881,6 +902,10 @@ impl Engine {
     /// 场景切换与淡入同时推进 [`ClientTable`]。追赶第 2 步整批喂的也是这里，追赶收口时的
     /// 牌桌状态与实时逐行喂到同一位置时相同；兜底时限从处理到那一行起算，不按行内时刻。
     pub fn feed_loading(&mut self, lines: &[String]) {
+        self.feed_loading_batch(lines, false);
+    }
+
+    fn feed_loading_batch(&mut self, lines: &[String], live: bool) {
         let mut changed = false;
         for line in lines {
             if !self.line_guard.enter(LineSource::Loading, line) {
@@ -897,6 +922,18 @@ impl Engine {
                     continue;
                 }
             };
+            if live
+                && scene != "COLLECTIONMANAGER"
+                && line.contains(" - prevMode=COLLECTIONMANAGER currMode=")
+            {
+                let decks = lock_decks(&self.decks).collection_decks().to_vec();
+                if !decks.is_empty() {
+                    self.queue_collection_sync(CollectionSync::Left {
+                        session: self.tracker.log_session_key.clone(),
+                        decks,
+                    });
+                }
+            }
             let now = hm_data::clock::system_now_ms();
             self.advance_client_table(ClientTable::from_scene(&scene));
             self.client_table_due = (self.client_table == ClientTable::Loading)
@@ -1139,6 +1176,14 @@ impl Engine {
         std::mem::take(&mut self.deck_blocks)
     }
 
+    fn queue_collection_sync(&mut self, event: CollectionSync) {
+        const MAX_PENDING_COLLECTION_EVENTS: usize = 32;
+        if self.collection_sync.len() == MAX_PENDING_COLLECTION_EVENTS {
+            self.collection_sync.pop_front();
+        }
+        self.collection_sync.push_back(event);
+    }
+
     /// 取走内存读到的竞技场牌集快照（→ `crate::arena_mem_deck::apply_memory_arena_deck`）。
     pub fn take_memory_arena_deck(&mut self) -> Option<hm_memory::protocol::ArenaDraft> {
         self.mem_arena_deck.take()
@@ -1241,6 +1286,7 @@ impl Engine {
             matches,
             arena_events: self.take_arena_chunk(),
             deck_blocks: self.take_deck_blocks(),
+            collection_sync: std::mem::take(&mut self.collection_sync),
             memory_deck: self.take_memory_arena_deck(),
             skip_friendly_matches: !record_friendly,
             mem: self.mem.clone(),
@@ -1683,6 +1729,7 @@ pub(crate) fn drop_untrusted_reads(vm: &mut MemReaderVM) {
     vm.arena_package_popup = None;
     vm.bg_shop = None;
     vm.hover_card_id = None;
+    vm.hover_context = None;
 }
 
 /// 段位诊断文本：`标准段X★Y / 狂野传奇#N`。

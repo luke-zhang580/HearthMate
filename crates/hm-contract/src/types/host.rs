@@ -287,6 +287,9 @@ contract! {
         /// 炉石窗口当前悬停卡；侧车读不到时缺省
         #[serde(skip_serializing_if = "Option::is_none")]
         pub hover_card_id: Option<String>,
+        /// Match and entity sampled with the hovered card.
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        pub hover_context: Option<CardQueryContext>,
         /// 内存读到的商店 cardId（有则覆盖日志商店）
         #[serde(skip_serializing_if = "Option::is_none")]
         pub bg_shop: Option<Vec<String>>,

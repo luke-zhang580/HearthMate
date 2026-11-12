@@ -144,7 +144,7 @@ pub(super) struct HudRowData {
     pub(super) name: String,
     /// `.cnt` 文案
     pub(super) right: String,
-    /// 非空才写 `data-card-id` 与卡图背景（卡牌大图的锚点）
+    /// 非空才写 `data-card-id` 与卡图背景
     pub(super) card_id: String,
     /// 行根 class 全串（[`row_class`]）
     pub(super) class: String,

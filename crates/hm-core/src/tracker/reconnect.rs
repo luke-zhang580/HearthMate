@@ -378,6 +378,8 @@ mod tests {
             overload_owed: _,
             overload_locked: _,
             forged_entities: _,
+            coin_entities: _,
+            displayed_hand_creators: _,
             turns_in_hand: _,
             ench_parent: _,
             ench_cards: _,

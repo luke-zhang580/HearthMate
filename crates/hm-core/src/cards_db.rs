@@ -284,7 +284,7 @@ pub const SUPPLEMENT_ACTIONS: [&str; 7] = [
 ];
 
 /// 只供协同高亮使用的派生标签；普通生成池不读取这张表。
-pub const HIGHLIGHT_TAGS: [&str; 31] = [
+pub const HIGHLIGHT_TAGS: [&str; 37] = [
     "END_OF_TURN",
     "EQUIPS_WEAPON",
     "GIVES_DIVINE_SHIELD",
@@ -316,6 +316,12 @@ pub const HIGHLIGHT_TAGS: [&str; 31] = [
     "REF_PREPARE",
     "IS_COIN",
     "IS_TREANT",
+    "SYNERGY_ZERG",
+    "SYNERGY_PROTOSS",
+    "SYNERGY_TARGETS_MINION",
+    "SYNERGY_TARGETS_MYRMIDON",
+    "SYNERGY_CREATES_FOREIGN",
+    "SYNERGY_LATEST_EXPANSION",
 ];
 
 /// 一张牌的补充事实（[`SUPPLEMENT_TAGS`] 与 [`SUPPLEMENT_ACTIONS`]）掌握到什么程度。

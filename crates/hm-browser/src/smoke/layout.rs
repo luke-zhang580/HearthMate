@@ -345,6 +345,10 @@ const DECKLIB_EXPAND_JS: &str = "(async () => {
     if (!item) return { missing: true };
     const before = box(item);
     const minH = getComputedStyle(item).minHeight;
+    const portrait = item.querySelector('.decklib-klass-bar img');
+    const src = portrait?.getAttribute('src');
+    portrait?.dispatchEvent(new Event('error'));
+    const fallback = portrait?.hidden && !!item.querySelector('.decklib-klass-bar .ic');
     const more = item.querySelector('details.decklib-more');
     if (more) more.open = true;
     const edit = item.querySelectorAll('.decklib-more .menu .item')[2];
@@ -353,7 +357,7 @@ const DECKLIB_EXPAND_JS: &str = "(async () => {
     for (let i = 0; i < 80 && !item.querySelector('.decklib-edit-form'); i += 1) await new Promise((r) => setTimeout(r, 25));
     await new Promise((r) => requestAnimationFrame(() => requestAnimationFrame(r)));
     const form = item.querySelector('.decklib-edit-form');
-    return { before, minH, form: box(form), item: box(item), clip: item.scrollHeight - item.clientHeight,
+    return { before, minH, src, fallback, form: box(form), item: box(item), clip: item.scrollHeight - item.clientHeight,
       expanded: item.classList.contains('is-expanded'),
       body: box(item.querySelector('.decklib-body')), bar: box(item.querySelector('.decklib-klass-bar')) };
   })()";
@@ -378,7 +382,10 @@ const TOAST_JS: &str = "(async () => {
     const out = { kind: toast.className, toastR: t.right, txtR: x.right, txtH: x.height,
       lh: parseFloat(getComputedStyle(txt).lineHeight) || 18, overflow: toast.scrollWidth - toast.clientWidth };
     txt.textContent = keep;
-    return out;
+    const close = toast.querySelector('button.close');
+    close?.click();
+    for (let i = 0; i < 20 && toast.isConnected; i += 1) await new Promise((r) => setTimeout(r, 25));
+    return { ...out, dismissed: !!close && !toast.isConnected };
   })()";
 
 /// 卡组库切到「组卡器」：搜索框与同一视图里的普通文本框（导入卡组码 `#builder-load-code`）同一套皮肤底色，聚焦时换上
@@ -388,6 +395,9 @@ const BUILDER_SEARCH_JS: &str = "(async () => {
     if (!nav) return { missing: 'nav' };
     nav.click();
     await new Promise((r) => requestAnimationFrame(() => requestAnimationFrame(r)));
+    const mine = nav.parentElement.querySelector('[data-view=mine]');
+    const selected = nav.getAttribute('aria-selected') === 'true' && mine.getAttribute('aria-selected') === 'false'
+      && getComputedStyle(nav).backgroundColor !== getComputedStyle(mine).backgroundColor;
     const s = document.getElementById('builder-search');
     const text = document.getElementById('builder-load-code');
     if (!s || !text) return { missing: s ? 'builder-load-code' : 'builder-search' };
@@ -402,9 +412,54 @@ const BUILDER_SEARCH_JS: &str = "(async () => {
     const textActive = document.activeElement === text;
     const plainFocused = look(text);
     text.blur();
-    return { before, plain, focused, plainFocused, searchActive, textActive,
+    return { before, plain, focused, plainFocused, searchActive, textActive, selected,
       textType: text.type, scheme: getComputedStyle(document.documentElement).colorScheme };
   })()";
+
+/// 两套同名的环境卡组必须按各自卡组码展开。查看与切换都不保存，只有在牌表里点导入才写入。
+const META_DECK_PREVIEW_JS: &str = r#"(async () => {
+    const find = (value) => document.querySelectorAll(`[data-meta-decks="${value}"]`);
+    const visible = (el) => !!el?.getClientRects().length;
+    const wait = async (check) => {
+      for (let i = 0; i < 100 && !check(); i++) await new Promise(r => setTimeout(r, 25));
+      return !!check();
+    };
+    const commands = (name) => window.__HM_CALLS__.filter(c => c.cmd === name);
+    const queue = window.__HM_SCRIPT__;
+    const deck = (deckCode, games) => ({ deckCode, games, klass: 'MAGE', archetypeId: 1, archetypeName: 'same-name', winrate: 55 });
+    queue.get_meta_decks = [{ reply: { ok: true, error: null, data: {
+      decks: [deck('first-code', 100), deck('second-code', 90)],
+      format: 'standard', rank: 'legend', time: 'patch', fetchedAt: Date.now(), stale: false, source: 'firestone'
+    } } }];
+    const card = (dbfId, cardId, name, count, cost) => ({ dbfId, cardId, name, count, cost });
+    const fireball = card(315, 'CS2_029', '火球术', 2, 4);
+    const frostbolt = card(555, 'CS2_024', '寒冰箭', 1, 2);
+    const decoded = (cards, sideboards = [], sideboardCards = []) => ({
+      ok: true, error: null, cards, sideboards, sideboardCards, format: 2, heroes: [637]
+    });
+    queue.decode_deck = [
+      { reply: decoded([fireball], [{ card: 555, owner: 315, count: 1 }], [frostbolt]) },
+      { reply: decoded([frostbolt]) },
+    ];
+    document.querySelector('#decklib-nav [data-view=meta]').click();
+    if (!await wait(() => visible(find('load')[0]))) return { missing: 'load' };
+    find('load')[0].click();
+    if (!await wait(() => find('preview').length === 2)) return { missing: 'rows' };
+    const lazy = commands('decode_deck').length === 0 && !Array.from(find('import')).some(visible);
+    const panel = (i) => document.getElementById(find('preview')[i].getAttribute('aria-controls'));
+    find('preview')[0].click();
+    if (!await wait(() => visible(find('import')[0]))) return { missing: 'first preview' };
+    const first = panel(0).textContent;
+    find('preview')[1].click();
+    if (!await wait(() => visible(find('import')[1]))) return { missing: 'second preview' };
+    const second = panel(1).textContent;
+    const readOnly = commands('deck_lib_save').length === 0;
+    find('import')[1].click();
+    await wait(() => commands('deck_lib_save').length === 1);
+    return { lazy, first, second, readOnly, closed: !visible(panel(0)),
+      codes: commands('decode_deck').map(c => c.args.text),
+      imported: commands('deck_lib_save')[0]?.args.payload.code };
+  })()"#;
 
 /// 战绩页筛选条：先点「更多筛选」展开第二排（两枚文字筛选框都在那里，默认收起），再量下拉的屏上宽、一枚下拉换上超长选项后
 /// 的宽，以及每枚文字筛选框（`.fb-field > input[type=search]`）的宽、高、下外边距与宽度上下限——高同时量一枚行内
@@ -563,7 +618,8 @@ impl Smoke {
                     let expand = tab.eval(DECKLIB_EXPAND_JS).await?;
                     let search = tab.eval(BUILDER_SEARCH_JS).await?;
                     let rows = builder_rows(tab).await?;
-                    Ok(jobj! { "toast" => toast, "expand" => expand, "builderSearch" => search, "builderRows" => rows })
+                    let meta = tab.eval(META_DECK_PREVIEW_JS).await?;
+                    Ok(jobj! { "toast" => toast, "expand" => expand, "builderSearch" => search, "builderRows" => rows, "meta" => meta })
                 },
             )
             .await?;
@@ -571,6 +627,7 @@ impl Smoke {
         judge_toast(&mut bad, decklib.prop("toast"));
         judge_builder_search(&mut bad, decklib.prop("builderSearch"));
         judge_builder_rows(&mut bad, decklib.prop("builderRows"));
+        judge_meta_preview(&mut bad, decklib.prop("meta"));
         detail.set("decklib1000", decklib);
         let seg_help = self
             .with_page(
@@ -944,6 +1001,17 @@ fn judge_decklib(bad: &mut Vec<String>, r: &Value) {
         bad.push(format!("卡组库：没能展开编辑表单：{}", e.to_compact()));
         return;
     }
+    if !e
+        .prop("src")
+        .as_str()
+        .is_some_and(|src| src.ends_with("/tile/HERO_03.png"))
+        || !e.prop("fallback").truthy()
+    {
+        bad.push(format!(
+            "卡组库：盗贼头像或缺图图标未显示：{}",
+            e.to_compact()
+        ));
+    }
     let (item, body, bar) = (e.prop("item"), e.prop("body"), e.prop("bar"));
     let measured = [
         item.prop("h"),
@@ -995,6 +1063,9 @@ fn judge_toast(bad: &mut Vec<String>, t: &Value) {
         bad.push(format!("没弹出 toast（场景不成立）：{}", t.to_compact()));
         return;
     }
+    if !t.prop("dismissed").truthy() {
+        bad.push(format!("普通 toast 无法手动关闭：{}", t.to_compact()));
+    }
     if t.prop("txtR").num() > t.prop("toastR").num() + 0.5
         || t.prop("txtH").num() < t.prop("lh").num() * 1.5
         || t.prop("overflow").num() > 1.0
@@ -1006,6 +1077,24 @@ fn judge_toast(bad: &mut Vec<String>, t: &Value) {
     }
 }
 
+fn judge_meta_preview(bad: &mut Vec<String>, preview: &Value) {
+    let first = preview.prop("first").js_string();
+    let second = preview.prop("second").js_string();
+    let codes = preview.prop("codes").items();
+    let codes: Vec<_> = codes.iter().filter_map(Value::as_str).collect();
+    if !preview.prop("lazy").truthy()
+        || !preview.prop("readOnly").truthy()
+        || !preview.prop("closed").truthy()
+        || !["火球术", "×2", "备牌", "寒冰箭"].iter().all(|s| first.contains(s))
+        || !second.contains("寒冰箭")
+        || second.contains("火球术")
+        || codes != ["first-code", "second-code"]
+        || preview.prop("imported").as_str() != Some("second-code")
+    {
+        bad.push(format!("环境卡组未按套展示或导入牌表：{}", preview.to_compact()));
+    }
+}
+
 /// 组卡器搜索框：两框都真聚焦上，底色同导入卡组码框、聚焦换上与它相同的焦点样式；根元素 color-scheme 深色。
 fn judge_builder_search(bad: &mut Vec<String>, s: &Value) {
     if !s.prop("missing").is_nullish() {
@@ -1014,6 +1103,9 @@ fn judge_builder_search(bad: &mut Vec<String>, s: &Value) {
             s.to_compact()
         ));
         return;
+    }
+    if !s.prop("selected").truthy() {
+        bad.push(format!("组卡器页签没有选中样式：{}", s.to_compact()));
     }
     if !s.prop("searchActive").truthy() || !s.prop("textActive").truthy() {
         bad.push(format!(

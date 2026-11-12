@@ -3,12 +3,12 @@
 //!
 //! - `toggle-lock` / `next-deck`：权威动作宿主已做过（`hm-app` `hotkeys.rs::run_hotkey` 先翻设置 / 换卡组再推事件），这里
 //!   **只做反馈**——每扇收到事件的窗口各执行一遍会让锁定互相抵消、卡组连跳几套。锁上：收起工具弹层 / 图例 /
-//!   卡牌大图 / 自绘说明（事件可能先于翻转后的那一帧到达，窗壳那条路径还没看到锁定）；解锁：把工具条亮几秒。
+//!   自绘说明（事件可能先于翻转后的那一帧到达，窗壳那条路径还没看到锁定）；解锁：把工具条亮几秒。
 //!   `next-deck` 什么都不做（新卡组随下一帧到达）。
 //! - `toggle-panel`：纯渲染层的显隐，本局有效（不写 `show*` 设置——那几个键不在悬浮层写白名单里，也不该落盘）；进入新一局
 //!   放回来（[`HotkeyBook`]）。
 //! - `overlay-peek`：锁定态按住 Alt 的进出。进入：`ui.peek` → `html[data-peek]`（`phase.rs` 写）；退出：收起 Alt 唤出的
-//!   说明与卡牌大图（含钉住的）——窗口已回到穿透，它们等不来 mouseout。
+//!   说明——窗口已回到穿透，它们等不来 mouseout。
 
 use std::cell::RefCell;
 use std::rc::Rc;
@@ -73,7 +73,7 @@ impl HotkeyBook {
 enum HotkeyReaction {
     /// 解锁方向：把工具条亮几秒（`tools::flash_panel_tools`）
     FlashTools,
-    /// 锁上方向：统一收起工具弹层 / 图例 / 卡牌大图 / 自绘说明（`tools::collapse_floating_pops`）
+    /// 锁上方向：统一收起工具弹层 / 图例 / 自绘说明（`tools::collapse_floating_pops`）
     CollapsePops,
     /// `toggle-panel`：只翻热键收起位（`ui.toggle_hotkey_hidden`）
     ToggleHidden(PanelName),
@@ -84,10 +84,6 @@ enum HotkeyReaction {
 /// 热键事件 → 反馈（纯函数）。`toggle-lock` 的 `was_locked` 是这一帧（多半还是翻转前）的锁定值，按它推断翻转后的
 /// 方向：事件可能先于新一帧到达，锁上方向当场收起，不等壳在「刚锁上」那一帧收。
 ///
-/// toggle-panel 只翻面板根 class，不直接排重涂或锚点核对。
-/// 真有行增删时，由壳的本地重建观察器排重涂与锚点核对；
-/// 热键收起本身没有重建。隐藏锚点在 display:none 下矩形全为 0，
-/// 此时核对会把大图挪到视口边距处。
 fn hotkey_reaction(ev: HotkeyEvent, was_locked: bool) -> HotkeyReaction {
     match ev {
         HotkeyEvent::ToggleLock if was_locked => HotkeyReaction::FlashTools,
@@ -120,10 +116,6 @@ fn handle_peek(ctx: OverlayCtx, active: bool) {
     ctx.ui.peek.set(active);
     if !active {
         super::tip::hide_tip();
-        // 活跃大图一并收起，包括钉住的大图。
-        if crate::components::card_zoom::card_zoom_active() {
-            crate::components::card_zoom::hide_card_zoom();
-        }
     }
 }
 

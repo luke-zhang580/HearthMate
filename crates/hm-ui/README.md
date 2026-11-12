@@ -44,7 +44,7 @@ HearthMate 渲染层 Rust→WASM 重写（用户已拍板档 3）：Leptos CSR +
 | `src/i18n.rs`                              | w1-shell     | 字典信号 `Tr`：`t` / `get` / `fmt` / `fmt_plural` / `enum_or_empty` / `now`（zh / en 两档手写复数）                                  |
 | `src/skin.rs`                              | w1-shell     | 皮肤注入：宿主 `SkinFrameVM` 挑一套写 token / 宿主属性 / 缓存（主窗 `install`，悬浮层 `install_with` + `overlay_vm`）                |
 | `src/feedback/`                            | w1-shell     | M-09：`toast` / `toast_with_action` / `confirm(ConfirmSpec)` 与 `#toast-host` / `#hm-modal` / `#hm-info` 宿主                        |
-| `src/components/`                          | w1-cards     | 主窗卡牌行 `CardRow`、悬浮层 `OverlayCardRow` + O-07b 卡牌大图 `CardZoomHost` / `show_card_zoom` / `hide_card_zoom`                  |
+| `src/components/` | w1-cards | 主窗和悬浮层共用的卡牌行和卡牌数据请求 |
 | `src/pages/`                               | w1-pages     | M-01 首页、M-02 首启、M-03 卡组页、M-04 卡组库、M-05 组卡器、M-06 战绩页、M-07 竞技场页、M-08 设置页、M-10 分享图                    |
 | `src/overlay/`                             | w4-shell 等  | 悬浮层（批 4 / 5）：壳 `mod` / `frame` / `ctx` / `phase` / `route` / `host` / `hotkey` / `chime` / `replay`，面板分包                |
 | `src/status.rs`                            | PoC          | 悬浮层包：状态页结论条（`?page=status`，帧耗时打点页）                                                                               |
@@ -133,7 +133,7 @@ r14 不切发布（出货 TS 悬浮层，hm-ui 悬浮层页由隐藏设置键 `o
 | `deck/` · `opp/` · `hud/`                                       | 卡组面板（含等待卡 / 回合行 / 告警行 / 底栏）、对手面板、两面板共用 HUD 区块与贴屏奥秘候选 |
 | `sub_chips`                                                     | 三块面板（卡组 / 对手 / 战棋）头部的副标题胶囊；放不下时按保留优先级摘掉                   |
 | `badges` · `stage/`                                             | 计数徽章；留牌舞台与对手手牌标记层                                                         |
-| `zoom`（连同 `components/card_zoom`、`card_row`）               | 悬浮层卡牌大图宿主、协同高亮、内存读卡悬停（`components/**` 去掉对主窗 `AppCtx` 的硬依赖） |
+| `synergy` | 炉石内悬停触发的记牌器联动描边 |
 | `bg/` · `arena/`                                                | 战棋面板（全屏 + 独立窗）；竞技场三选一舞台与独立竞技场窗列表                              |
 
 ### 体积预算

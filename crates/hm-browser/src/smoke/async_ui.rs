@@ -79,7 +79,7 @@ impl Smoke {
         })
     }
 
-    pub(super) async fn async_card_details(&self) -> R<Outcome> {
+    pub(super) async fn card_preview_removed(&self) -> R<Outcome> {
         let mut runs = Vec::new();
         for overlay in [false, true] {
             let mut opts = OpenOpts::main(1280, 900, "zh-CN");
@@ -92,7 +92,7 @@ impl Smoke {
             };
             let detail = self
                 .with_page(scenario, opts, async |tab: &Tab| {
-                    tab.eval(include_str!("../../assets/async-card-details.js"))
+                    tab.eval(include_str!("../../assets/card-preview-removed.js"))
                         .await
                 })
                 .await?;
@@ -104,7 +104,7 @@ impl Smoke {
             pass: runs.iter().all(|run| run.prop("pass").truthy()),
             detail: Value::Array(runs),
             expect: json::js(
-                "主窗与悬浮层：逆序详情、卡库/语言换代、钉住、关闭/重开、热帧不重复请求",
+                "主窗和记牌器的卡牌行经鼠标和键盘操作后无预览弹层，也不请求预览详情",
             ),
         })
     }

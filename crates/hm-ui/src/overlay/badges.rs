@@ -10,7 +10,7 @@
 //! 更新粒度：徽章按 id 做键控列表，集合不变只有数值变时原位改 `.counter-val` / 提示（不重建、不打断悬停）。
 //! 展开态是组件自己的信号（不进宿主 VM），`overlay.matchKey` 变化时复位。
 //!
-//! 说明统一由 `overlay/tip.rs` 的 `#hm-tip` 委托显示；不再同时打开 `#card-pop` 文字浮窗，避免同一说明重复。
+//! 说明统一由 `overlay/tip.rs` 的 `#hm-tip` 委托显示。
 
 use hm_contract::badges::{CounterBadgeTone, CounterBadgeVM};
 use hm_contract::ipc::CounterSide;

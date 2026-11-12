@@ -3,7 +3,7 @@
 //! 窗口路由由 hm-app 的 windows.rs 管理。
 //!
 //! 壳（本文件 + `frame` / `ctx` / `phase` / `route` / `host` / `hotkey` / `chime` / `replay`）只做接线：
-//! 整帧 → 悬浮层投影 [`frame::OverlayState`]（合帧器只拷它的 25 个键）→ 子树记忆 [`ctx::OverlayFrame`] → 经
+//! 整帧 → 悬浮层投影 [`frame::OverlayState`]（合帧器只拷它的 23 个键）→ 子树记忆 [`ctx::OverlayFrame`] → 经
 //! [`ctx::OverlayCtx`] 交给各面板；根属性（`html[data-locked]` / `body[data-phase]` …）、折叠表的跨局记账、热键收起、
 //! Alt 窥视、提示音、皮肤注入（`skin::install_with` + `skin::overlay_vm`）、回放驱动都在壳里。面板内部交给面板包：
 //!
@@ -17,7 +17,7 @@
 //! | hud/ | 奥秘、墓地、持续物、入场序、发现、血量及 #secret-cands |
 //! | badges | #deck-counters / #opp-counters |
 //! | stage/ | #mulligan-stage / #opp-hand-markers |
-//! | zoom | 卡牌大图、协同高亮、内存读卡悬停与 meta 行 |
+//! | synergy | 炉石内悬停触发的记牌器联动描边 |
 //! | bg/ | #bg-panel |
 //! | arena/ | #arena-draft-panel / #arena-draft-stage |
 //!
@@ -25,7 +25,7 @@
 //!
 //! body 直接子节点依次为：图标 sprite（boot 注入）→ #calib-zones → #streamer-mask →
 //! `#streamer-mask-bg` → `#deck-panel` → `#opp-panel` → `#arena-draft-panel` → `#arena-draft-stage` → `#mulligan-stage` →
-//! `#bg-panel` → `#opp-hand-markers` → `#secret-cands` → `#card-pop` → `#hm-tip`。独立面板窗是同一份 DOM：别的面板照样
+//! `#bg-panel` → `#opp-hand-markers` → `#secret-cands` → `#legend-pop` → `#hm-tip`。独立面板窗是同一份 DOM：别的面板照样
 //! 留在 DOM 里带 hidden（ctx::panel_root_class）。?frames=N（N > 0）的回放打点节点 #hm-perf 只存在于 replay 特性包。
 //!
 //! 致命兜底使用悬浮层分支（page 开头设置 fatal::set_overlay_host）：启动失败（get-state 失败或
@@ -57,10 +57,10 @@ mod route;
 mod stage;
 mod streamer;
 mod sub_chips;
+mod synergy;
 mod tip;
 mod tools;
 mod tools_pop;
-mod zoom;
 
 use std::cell::Cell;
 use std::rc::Rc;
@@ -79,103 +79,53 @@ use crate::i18n::Tr;
 use crate::skin;
 use crate::state::{self, FrameSignal};
 
-/// 协同高亮重涂、卡牌大图锚点核对与内存悬停的排期：
-/// 同一帧多次请求只排一只 rAF。
-#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
-struct RepaintPlan {
-    /// 已排 rAF、尚未执行
-    scheduled: bool,
-    /// 本轮有宿主帧到达：锚点核对由卡牌大图宿主按同一帧 seq 做（`OverlayCardZoomHost`），这里不重复
-    frame: bool,
-    /// 本轮有本地重建（不经宿主帧的面板 DOM 增删，[`observe_local_rebuilds`]）
-    local: bool,
-}
-
-impl RepaintPlan {
-    /// 记一次请求；返回要不要新排一只 rAF。
-    fn request(&mut self, local: bool) -> bool {
-        if local {
-            self.local = true;
-        } else {
-            self.frame = true;
-        }
-        !std::mem::replace(&mut self.scheduled, true)
-    }
-
-    /// rAF 到点：复位，返回这一轮要不要由这里核对卡牌大图锚点（只有本地重建、没有宿主帧时）。
-    fn take(&mut self) -> bool {
-        let reconcile = self.local && !self.frame;
-        *self = Self::default();
-        reconcile
-    }
-}
-
 thread_local! {
-    static REPAINT: Cell<RepaintPlan> = const {
-        Cell::new(RepaintPlan {
-            scheduled: false,
-            frame: false,
-            local: false,
+    static REPAINT_PENDING: Cell<bool> = const { Cell::new(false) };
+}
+
+fn request_repaint(ctx: OverlayCtx) {
+    if !REPAINT_PENDING.replace(true) {
+        request_animation_frame(move || {
+            REPAINT_PENDING.set(false);
+            synergy::repaint(ctx);
+            tip::follow_anchor();
+        });
+    }
+}
+
+fn install_synergy_repaint(ctx: OverlayCtx) {
+    ctx.frame.hs.with_untracked(|_| ());
+    Effect::new(move |prev| {
+        crate::state::track_value(&ctx.frame.seq);
+        let revision = ctx
+            .state
+            .with_untracked(|s| s.as_ref().map(|s| s.cards_db.revision));
+        crate::state::on_key_change(prev, (ctx::content_epoch(), revision), || {
+            request_repaint(ctx)
         })
-    };
+    });
+    Effect::new(move |previous: Option<()>| {
+        ctx.frame.deck.with(|_| ());
+        ctx.frame.opp.with(|_| ());
+        ctx.frame.board.with(|_| ());
+        ctx.frame.grave.with(|_| ());
+        ctx.frame.effects.with(|_| ());
+        ctx.frame.discover.with(|_| ());
+        ctx.frame.counters.with(|_| ());
+        ctx.frame.game.with(|_| ());
+        if previous.is_some() {
+            synergy::invalidate_live_hover(ctx);
+        }
+    });
 }
 
-/// 排一次重涂（rAF：本帧面板渲染副作用已落到 DOM）。`local` = 本地重建（顺带核对卡牌大图锚点）。
-fn request_repaint(local: bool) {
-    let mut plan = REPAINT.get();
-    let arm = plan.request(local);
-    REPAINT.set(plan);
-    if arm {
-        request_animation_frame(run_repaint);
-    }
-}
-
-/// 先核对卡牌大图锚点，再按缓存键重涂协同高亮与内存读卡悬停；最后核对自绘 tip
-/// 的锚点（悬停行被带键 `<For>` 挪位就跟、被摘掉就收）。
-fn run_repaint() {
-    let mut plan = REPAINT.get();
-    let reconcile = plan.take();
-    REPAINT.set(plan);
-    if reconcile {
-        zoom::reconcile_card_pop();
-    }
-    zoom::synergy_repaint();
-    tip::follow_anchor();
-}
-
-/// 每帧到达后重涂协同高亮（锚点核对由卡牌大图宿主按同一 seq 做）。只换 seq 的同内容帧不重涂（键 = 帧内容
-/// 纪元，与卡牌大图宿主同键，`RepaintPlan` 的「有宿主帧」两边一致；本地重建另由 [`observe_local_rebuilds`] 排）。内存
-/// 读卡悬停在 rAF 里现查整帧的 `hs.memReader`：先把 `hs` 段读一次登记进分段器，悬停换牌必涨纪元。
-fn install_synergy_repaint(seq: Memo<i64>) {
-    if let Some(ctx) = use_context::<OverlayCtx>() {
-        ctx.frame.hs.with_untracked(|_| ());
-    }
-    Effect::new(move |prev| repaint_step(prev, seq, || request_repaint(false)));
-}
-
-/// 协同重涂 Effect 的一步：订阅 `seq`，帧内容纪元变了才 `act`。
-fn repaint_step(prev: Option<u32>, seq: Memo<i64>, act: impl FnOnce()) -> u32 {
-    crate::state::track_value(&seq);
-    crate::state::on_key_change(prev, ctx::content_epoch(), act)
-}
-
-/// 自己会增删子节点、又不是面板内容的子树：卡牌大图（裁行、文字浮窗）、自绘 tip、回放打点。它们的变化由重涂 / 核对 /
-/// 悬停本身引起，不算本地重建（防自激）。回放打点 #hm-perf 只在 replay 特性包里有，
-/// 默认生产构建的选择器不带它。
+// These layers manage their own children. Ignore their mutations to avoid scheduling another repaint.
 #[cfg(not(feature = "replay"))]
-const SELF_MANAGED_SEL: &str = "#card-pop, #hm-tip";
+const SELF_MANAGED_SEL: &str = "#legend-pop, #hm-tip";
 #[cfg(feature = "replay")]
-const SELF_MANAGED_SEL: &str = "#card-pop, #hm-tip, #hm-perf";
+const SELF_MANAGED_SEL: &str = "#legend-pop, #hm-tip, #hm-perf";
 
-/// 本地重建：折叠头、区块弹层翻格、墓地折叠、战棋随从池档、种族切换与上次战斗展开
-/// 这类纯视图状态变化会增删面板行，却不经宿主帧——新建的行没有 `.synergy*` 与内存悬停高亮，钉住的卡牌大图还按旧矩形
-/// 停在被摘掉的行旁，因此本地重建也需要排重涂与锚点核对，不能只等下一条宿主推送。
-///
-/// 这里不逐个接视图信号（各面板的视图状态是面板包私有的），而是观察 `<body>` 子树的**子节点增删**：有一条不在
-/// [`SELF_MANAGED_SEL`] 里就排一次重涂 + 锚点核对；与宿主帧落在同一帧时合并成一次（核对交给卡牌大图宿主）。不看属性：
-/// 重涂只改 class、核对只改 `#card-pop` 的 style，看属性会自激。热键收起只翻面板根的 class、不增删行，协同 class 原样留着，
-/// 不需要重涂。
-fn observe_local_rebuilds() {
+fn observe_local_rebuilds(ctx: OverlayCtx) {
     let Some(body) = web_sys::window()
         .and_then(|w| w.document())
         .and_then(|d| d.body())
@@ -183,7 +133,7 @@ fn observe_local_rebuilds() {
         return;
     };
     let cb = Closure::<dyn FnMut(JsValue)>::new(move |records: JsValue| {
-        on_local_mutations(&records);
+        on_local_mutations(ctx, &records);
     });
     match MutationObserver::new(cb.as_ref().unchecked_ref()) {
         Ok(observer) => {
@@ -201,7 +151,7 @@ fn observe_local_rebuilds() {
     cb.forget();
 }
 
-fn on_local_mutations(records: &JsValue) {
+fn on_local_mutations(ctx: OverlayCtx, records: &JsValue) {
     let Some(list) = records.dyn_ref::<js_sys::Array>() else {
         return;
     };
@@ -211,7 +161,7 @@ fn on_local_mutations(records: &JsValue) {
             .is_some_and(|t| !self_managed(&t))
     });
     if local {
-        request_repaint(true);
+        request_repaint(ctx);
     }
 }
 
@@ -257,7 +207,7 @@ pub fn page(params: Params, ready: Rc<Ready>) -> impl IntoView {
         ui: OverlayUi::new(),
     };
     provide_context(ctx);
-    // 两窗通用的取词句柄（`components::use_tr()`，卡牌行 / 卡牌大图用）
+    // 两窗通用的取词句柄（`components::use_tr()`，卡牌行用）
     provide_context(tr);
 
     // 本窗口的皮肤分片（子树记忆：分片没换不通知，皮肤注入的 Effect 只在分片 / 系统深浅色变了时跑）
@@ -269,8 +219,8 @@ pub fn page(params: Params, ready: Rc<Ready>) -> impl IntoView {
     hit::install_hit_testing(ctx.frame.locked, ctx.ui.peek);
     tools::install_tool_delegates();
     tip::install_tips();
-    install_synergy_repaint(ctx.frame.seq);
-    observe_local_rebuilds();
+    install_synergy_repaint(ctx);
+    observe_local_rebuilds(ctx);
 
     // 致命兜底的文案随字典（panic 路径不读信号，只读这份抄本）
     Effect::new(move |_| crate::fatal::remember_dict(tr.tracked()));
@@ -317,7 +267,7 @@ pub fn page(params: Params, ready: Rc<Ready>) -> impl IntoView {
         <bg::BgPanel/>
         <stage::OppHandMarkers/>
         <hud::SecretCandsFloat/>
-        <zoom::OverlayZoom/>
+        <legend::LegendPop/>
         // 自绘 tooltip：锁定穿透时按 Alt，由 hit 按坐标唤出；pointer-events:none，不参与命中判定。
         <div id="hm-tip" class="tip" role="tooltip" hidden></div>
     }
@@ -328,27 +278,9 @@ pub fn page(params: Params, ready: Rc<Ready>) -> impl IntoView {
 mod tests {
     use super::*;
 
-    /// 同一帧请求合并成一只 rAF；只有本地重建时由这里核对锚点，有宿主帧时交给卡牌大图
-    /// 宿主（不重复核对）；每轮执行后复位。
-    #[test]
-    fn repaint_plan_merges_and_reconciles_only_local_rebuilds() {
-        let mut plan = RepaintPlan::default();
-        assert!(plan.request(false), "首个请求排 rAF");
-        assert!(!plan.request(true), "同一帧合并");
-        assert!(!plan.take(), "有宿主帧：锚点核对交给卡牌大图宿主");
-        assert_eq!(plan, RepaintPlan::default());
-        assert!(plan.request(true));
-        assert!(!plan.request(true));
-        assert!(plan.take(), "只有本地重建：这里核对锚点");
-        assert!(plan.request(false));
-        assert!(!plan.take(), "只有宿主帧：只重涂");
-    }
-
-    /// 卡牌大图 / tip 子树的增删不算本地重建（防自激）；回放打点节点只在测量包里有，出货包的选择器不带这个字样。
-    /// 「本地重建 → 下一帧核对锚点并重涂、改属性不触发」的接线由 hm-browser cascade-smoke（`smoke/wovl_rebuild.rs`）在真页面里断言。
     #[test]
     fn self_managed_subtrees_skip_local_rebuilds() {
-        for sel in ["#card-pop", "#hm-tip"] {
+        for sel in ["#legend-pop", "#hm-tip"] {
             assert!(SELF_MANAGED_SEL.split(", ").any(|s| s == sel), "{sel}");
         }
         assert_eq!(
@@ -371,7 +303,8 @@ mod tests {
             frame.hs.with_untracked(|_| ());
             let seq = frame.seq;
             let probe = Memo::new(move |prev: Option<&u32>| {
-                repaint_step(prev.copied(), seq, || {
+                crate::state::track_value(&seq);
+                crate::state::on_key_change(prev.copied(), ctx::content_epoch(), || {
                     REPAINTS.fetch_add(1, Ordering::Relaxed);
                 })
             });

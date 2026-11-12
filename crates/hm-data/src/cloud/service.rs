@@ -244,7 +244,7 @@ impl CloudStatsService {
             .unwrap_or_else(|| ARENA_TIME_SLICE.to_string())
     }
 
-    fn constructed_format(&self) -> String {
+    pub(super) fn constructed_format(&self) -> String {
         if self.slice.constructed_format.as_deref() == Some("wild") {
             "wild".into()
         } else {
@@ -960,6 +960,22 @@ impl CloudStatsService {
 
     /* ---------------- 构筑单卡统计 ---------------- */
 
+    /// 只读同赛制、段位与时间窗的聚合缓存，可以先于整轮网络刷新发布。
+    pub(super) fn cached_constructed_card_stats(&self) -> Option<ConstructedStatsOutcome> {
+        if !self.enabled {
+            return None;
+        }
+        let key = format!("constructed-cards-agg-{}", self.constructed_cache_slice());
+        let cached = self.read_envelope(&key)?;
+        let (stats, source_updated_at) = decode_constructed_aggregate(&cached.data);
+        Some(ConstructedStatsOutcome {
+            stats: Some(stats?),
+            selection: Some(ConstructedSelection::Aggregate),
+            constructed_updated_at: Some(cached.fetched_at),
+            constructed_source_updated_at: source_updated_at,
+        })
+    }
+
     /// 构筑卡牌 meta：拉取原型概览 + 场次最多的若干原型明细，加权合并 `cardsData`。
     ///
     /// 概览与明细均取当前 format/rank/time 同一切片；概览复用同一缓存键避免重复拉取。
@@ -980,49 +996,23 @@ impl CloudStatsService {
             .filter(|id| !id.is_empty())
             .collect();
         let agg_key = format!("constructed-cards-agg-{}", self.constructed_cache_slice());
-        let aggregate_envelope = self.read_envelope(&agg_key);
-        let (stale_aggregate, aggregate_source_updated_at) = aggregate_envelope
-            .as_ref()
-            .map_or((None, None), |env| decode_constructed_aggregate(&env.data));
+        let cached = self.cached_constructed_card_stats();
+        let cached_at = cached.as_ref().and_then(|data| data.constructed_updated_at);
 
-        // 统一回落：有旧聚合就沿用其时间戳并按聚合口径上报
         let fallback = |svc: &mut Self| -> ConstructedStatsOutcome {
-            let Some(stats) = stale_aggregate.clone() else {
-                return ConstructedStatsOutcome::default();
-            };
-            let Some(env) = aggregate_envelope.as_ref() else {
-                return ConstructedStatsOutcome {
-                    stats: Some(stats),
-                    selection: Some(ConstructedSelection::Aggregate),
-                    ..ConstructedStatsOutcome::default()
-                };
-            };
-            let fresh = is_cache_fresh(env.fetched_at, svc.now(), CLOUD_CACHE_TTL_MS as f64);
-            if fresh {
-                svc.note_fresh(env.fetched_at);
-            } else {
-                svc.note_stale(env.fetched_at);
+            if let Some(at) = cached_at {
+                if is_cache_fresh(at, svc.now(), CLOUD_CACHE_TTL_MS as f64) {
+                    svc.note_fresh(at);
+                } else {
+                    svc.note_stale(at);
+                }
             }
-            ConstructedStatsOutcome {
-                stats: Some(stats),
-                selection: Some(ConstructedSelection::Aggregate),
-                constructed_updated_at: Some(env.fetched_at),
-                constructed_source_updated_at: aggregate_source_updated_at,
-            }
+            cached.clone().unwrap_or_default()
         };
-
-        if let (Some(env), Some(stats)) = (aggregate_envelope.as_ref(), stale_aggregate.as_ref()) {
-            if is_cache_fresh(env.fetched_at, self.now(), CLOUD_CACHE_TTL_MS as f64)
-                && preferred.is_empty()
-            {
-                self.note_fresh(env.fetched_at);
-                return ConstructedStatsOutcome {
-                    stats: Some(stats.clone()),
-                    selection: Some(ConstructedSelection::Aggregate),
-                    constructed_updated_at: Some(env.fetched_at),
-                    constructed_source_updated_at: aggregate_source_updated_at,
-                };
-            }
+        if preferred.is_empty()
+            && cached_at.is_some_and(|at| is_cache_fresh(at, self.now(), CLOUD_CACHE_TTL_MS as f64))
+        {
+            return fallback(self);
         }
 
         let overview_url = self.constructed_overview_url();
@@ -1144,7 +1134,7 @@ impl CloudStatsService {
         }
         // stale 明细可用于只读回落，但不得把旧数据重新盖章成「刚更新」的聚合缓存
         if !overview.fresh || fresh_coverage < CONSTRUCTED_MIN_DETAIL_COVERAGE {
-            if stale_aggregate.is_some() {
+            if cached.is_some() {
                 return fallback(self);
             }
             return ConstructedStatsOutcome {

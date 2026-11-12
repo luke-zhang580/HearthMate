@@ -2,8 +2,8 @@
   "schema": "hearthmate.rules.highlights/1",
   "gameBuild": "256589",
   "generatedAt": "2026-11-08",
-  "src": "Firestone 19.3.2 libs/game-state/src/lib/card-highlight/card-id-selectors.ts and selector hooks in libs/game-state/src/lib/services/cards/*.ts; static card predicates with the independently versioned firestone-card-tags.json reference facts; conjunctions use all; game-state-only selectors are excluded.",
-  "verified": "2026-11-08",
+  "src": "Firestone 19.3.2 libs/game-state/src/lib/card-highlight/card-id-selectors.ts and selector hooks in libs/game-state/src/lib/services/cards/*.ts; static card predicates with the independently versioned firestone-card-tags.json reference facts; conjunctions use all; tracker resolves reviewed match context; D63 2026-11-10 adds HearthMate card-text rules for self-damage, SI:7 and explicit Corpse gain.",
+  "verified": "2026-11-10",
   "rules": {
     "AT_017": {
       "zones": [
@@ -190,6 +190,16 @@
       "filter": {
         "type": "MINION",
         "mechanic": "DEATHRATTLE"
+      }
+    },
+    "AV_711": {
+      "zones": [
+        "hand",
+        "deck"
+      ],
+      "context": "otherClass",
+      "filter": {
+        "mechanic": "SYNERGY_CREATES_FOREIGN"
       }
     },
     "BAR_040": {
@@ -731,6 +741,16 @@
           }
         }
       ]
+    },
+    "BE_337": {
+      "zones": [
+        "hand",
+        "deck"
+      ],
+      "context": "remainingSpellSchools",
+      "filter": {
+        "type": "SPELL"
+      }
     },
     "BE_553t": {
       "zones": [
@@ -2161,6 +2181,16 @@
         "mechanic": "SECRET"
       }
     },
+    "DAL_716": {
+      "zones": [
+        "hand",
+        "deck"
+      ],
+      "context": "otherClass",
+      "filter": {
+        "mechanic": "SYNERGY_CREATES_FOREIGN"
+      }
+    },
     "DAL_726": {
       "zones": [
         "hand",
@@ -2223,6 +2253,23 @@
       ],
       "filter": {
         "race": "PIRATE"
+      }
+    },
+    "DED_501": {
+      "zones": [
+        "deck"
+      ],
+      "context": "lastFriendlyMinionSpell",
+      "filter": {
+        "any": [
+          {
+            "type": "SPELL"
+          },
+          {
+            "mechanic": "GENERATES_SPELL",
+            "excludeMechanic": "DUNGEON_PASSIVE_BUFF"
+          }
+        ]
       }
     },
     "DEEP_012": {
@@ -2313,6 +2360,29 @@
       ],
       "filter": {
         "race": "ELEMENTAL"
+      }
+    },
+    "DINO_416": {
+      "zones": [
+        "hand",
+        "deck"
+      ],
+      "filter": {
+        "ids": [
+          "CORE_RLK_012",
+          "CORE_RLK_741",
+          "LEG_RLK_034",
+          "LEG_RLK_039",
+          "RLK_012",
+          "RLK_034",
+          "RLK_039",
+          "RLK_120",
+          "RLK_503",
+          "RLK_741",
+          "TTN_457t",
+          "WW_357",
+          "CORE_EDR_003"
+        ]
       }
     },
     "DINO_417": {
@@ -2804,6 +2874,16 @@
             "mechanic": "EQUIPS_WEAPON"
           }
         ]
+      }
+    },
+    "END_026": {
+      "zones": [
+        "hand",
+        "deck"
+      ],
+      "filter": {
+        "type": "SPELL",
+        "mechanic": "SYNERGY_TARGETS_MINION"
       }
     },
     "END_033": {
@@ -3422,6 +3502,74 @@
       ],
       "filter": {
         "type": "MINION"
+      }
+    },
+    "FIR_955": {
+      "zones": [
+        "hand",
+        "deck"
+      ],
+      "filter": {
+        "ids": [
+          "AT_026",
+          "BAR_027",
+          "BAR_745",
+          "BE_227",
+          "BOT_447",
+          "BT_727",
+          "CFM_094",
+          "CFM_667",
+          "CFM_900",
+          "CORE_CS2_062",
+          "CORE_EX1_319",
+          "CORE_FIX_SW_084",
+          "CORE_LOOT_013",
+          "CORE_ULD_165",
+          "CS2_062",
+          "DED_505",
+          "DEEP_030",
+          "DEEP_032",
+          "EDR_482",
+          "EX1_313",
+          "EX1_319",
+          "GIL_543",
+          "GIL_693",
+          "GVG_007",
+          "LEG_RLK_125",
+          "LOOT_013",
+          "LOOT_014",
+          "MIS_707",
+          "NX2_021",
+          "NX2_024",
+          "RLK_125",
+          "RLK_921",
+          "RLK_922",
+          "RLK_926",
+          "SCH_514",
+          "SW_084",
+          "TIME_025",
+          "TIME_025t",
+          "TRL_543",
+          "TRL_546",
+          "TTN_832",
+          "ULD_161",
+          "ULD_165",
+          "UNG_087",
+          "UNG_835",
+          "VAC_404",
+          "VAC_404t1",
+          "VAC_404t2",
+          "VAC_419",
+          "VAC_512",
+          "VAC_940",
+          "VAC_944",
+          "VAN_CS2_062",
+          "VAN_EX1_313",
+          "VAN_EX1_319",
+          "WON_038",
+          "WORK_016",
+          "YOP_033"
+        ]
       }
     },
     "FIR_956": {
@@ -4656,6 +4804,40 @@
         ]
       }
     },
+    "MEND_503": {
+      "zones": [
+        "hand",
+        "deck"
+      ],
+      "filter": {
+        "ids": [
+          "MEND_500",
+          "MEND_501",
+          "MEND_502",
+          "MEND_503",
+          "MEND_504",
+          "MEND_505",
+          "MEND_506"
+        ]
+      }
+    },
+    "MEND_506": {
+      "zones": [
+        "hand",
+        "deck"
+      ],
+      "filter": {
+        "ids": [
+          "MEND_500",
+          "MEND_501",
+          "MEND_502",
+          "MEND_503",
+          "MEND_504",
+          "MEND_505",
+          "MEND_506"
+        ]
+      }
+    },
     "MEND_804": {
       "zones": [
         "hand",
@@ -5503,6 +5685,87 @@
         "race": "DEMON"
       }
     },
+    "SC_002": {
+      "zones": [
+        "hand",
+        "deck"
+      ],
+      "filter": {
+        "type": "MINION",
+        "mechanic": "SYNERGY_ZERG"
+      }
+    },
+    "SC_004hp": {
+      "zones": [
+        "hand",
+        "deck"
+      ],
+      "filter": {
+        "type": "MINION",
+        "mechanic": "SYNERGY_ZERG"
+      }
+    },
+    "SC_008": {
+      "zones": [
+        "hand",
+        "deck"
+      ],
+      "filter": {
+        "mechanic": "SYNERGY_ZERG"
+      }
+    },
+    "SC_009": {
+      "zones": [
+        "hand",
+        "deck"
+      ],
+      "branches": [
+        {
+          "label": "zergMinions",
+          "filter": {
+            "type": "MINION",
+            "mechanic": "SYNERGY_ZERG"
+          }
+        },
+        {
+          "label": "otherMinions",
+          "secondary": true,
+          "filter": {
+            "type": "MINION"
+          }
+        }
+      ]
+    },
+    "SC_011": {
+      "zones": [
+        "hand",
+        "deck"
+      ],
+      "filter": {
+        "type": "MINION",
+        "mechanic": "SYNERGY_ZERG"
+      }
+    },
+    "SC_012": {
+      "zones": [
+        "hand",
+        "deck"
+      ],
+      "filter": {
+        "type": "MINION",
+        "mechanic": "SYNERGY_ZERG"
+      }
+    },
+    "SC_018": {
+      "zones": [
+        "hand",
+        "deck"
+      ],
+      "filter": {
+        "type": "MINION",
+        "mechanic": "SYNERGY_ZERG"
+      }
+    },
     "SC_020": {
       "zones": [
         "hand",
@@ -5511,6 +5774,28 @@
       "filter": {
         "type": "LOCATION"
       }
+    },
+    "SC_021": {
+      "zones": [
+        "hand",
+        "deck"
+      ],
+      "branches": [
+        {
+          "label": "zergMinions",
+          "filter": {
+            "type": "MINION",
+            "mechanic": "SYNERGY_ZERG"
+          }
+        },
+        {
+          "label": "otherMinions",
+          "secondary": true,
+          "filter": {
+            "type": "MINION"
+          }
+        }
+      ]
     },
     "SC_023": {
       "zones": [
@@ -5528,6 +5813,16 @@
       ],
       "filter": {
         "type": "MINION"
+      }
+    },
+    "SC_764": {
+      "zones": [
+        "hand",
+        "deck"
+      ],
+      "filter": {
+        "type": "MINION",
+        "mechanic": "SYNERGY_PROTOSS"
       }
     },
     "SW_012": {
@@ -5594,6 +5889,52 @@
           {
             "mechanic": "GIVES_DIVINE_SHIELD"
           }
+        ]
+      }
+    },
+    "SW_411": {
+      "zones": [
+        "hand",
+        "deck"
+      ],
+      "filter": {
+        "ids": [
+          "CAP_000",
+          "CAP_003",
+          "CORE_EX1_134",
+          "CORE_EX1_186",
+          "EX1_134",
+          "EX1_186",
+          "ONY_030",
+          "SW_411",
+          "SW_412",
+          "SW_413",
+          "SW_417",
+          "SW_418",
+          "VAN_EX1_134"
+        ]
+      }
+    },
+    "SW_417": {
+      "zones": [
+        "hand",
+        "deck"
+      ],
+      "filter": {
+        "ids": [
+          "CAP_000",
+          "CAP_003",
+          "CORE_EX1_134",
+          "CORE_EX1_186",
+          "EX1_134",
+          "EX1_186",
+          "ONY_030",
+          "SW_411",
+          "SW_412",
+          "SW_413",
+          "SW_417",
+          "SW_418",
+          "VAN_EX1_134"
         ]
       }
     },
@@ -5702,6 +6043,16 @@
         ]
       }
     },
+    "TID_098": {
+      "zones": [
+        "hand",
+        "deck"
+      ],
+      "filter": {
+        "type": "SPELL",
+        "mechanic": "SYNERGY_TARGETS_MYRMIDON"
+      }
+    },
     "TID_706": {
       "zones": [
         "hand",
@@ -5763,6 +6114,15 @@
       ],
       "filter": {
         "race": "DRAGON"
+      }
+    },
+    "TIME_063": {
+      "zones": [
+        "hand",
+        "deck"
+      ],
+      "filter": {
+        "mechanic": "SYNERGY_LATEST_EXPANSION"
       }
     },
     "TIME_064": {
@@ -6004,6 +6364,29 @@
               }
             ]
           }
+        ]
+      }
+    },
+    "TLC_436": {
+      "zones": [
+        "hand",
+        "deck"
+      ],
+      "filter": {
+        "ids": [
+          "CORE_RLK_012",
+          "CORE_RLK_741",
+          "LEG_RLK_034",
+          "LEG_RLK_039",
+          "RLK_012",
+          "RLK_034",
+          "RLK_039",
+          "RLK_120",
+          "RLK_503",
+          "RLK_741",
+          "TTN_457t",
+          "WW_357",
+          "CORE_EDR_003"
         ]
       }
     },
@@ -7394,6 +7777,16 @@
         "race": "BEAST"
       }
     },
+    "VAC_332": {
+      "zones": [
+        "hand",
+        "deck"
+      ],
+      "context": "otherClass",
+      "filter": {
+        "mechanic": "SYNERGY_CREATES_FOREIGN"
+      }
+    },
     "VAC_338t2": {
       "zones": [
         "hand",
@@ -8250,6 +8643,97 @@
       ],
       "filter": {
         "type": "MINION"
+      }
+    },
+    "WORK_028": {
+      "zones": [
+        "hand",
+        "deck"
+      ],
+      "filter": {
+        "ids": [
+          "CORE_RLK_012",
+          "CORE_RLK_741",
+          "LEG_RLK_034",
+          "LEG_RLK_039",
+          "RLK_012",
+          "RLK_034",
+          "RLK_039",
+          "RLK_120",
+          "RLK_503",
+          "RLK_741",
+          "TTN_457t",
+          "WW_357",
+          "CORE_EDR_003"
+        ]
+      }
+    },
+    "WORK_032": {
+      "zones": [
+        "hand",
+        "deck"
+      ],
+      "filter": {
+        "ids": [
+          "AT_026",
+          "BAR_027",
+          "BAR_745",
+          "BE_227",
+          "BOT_447",
+          "BT_727",
+          "CFM_094",
+          "CFM_667",
+          "CFM_900",
+          "CORE_CS2_062",
+          "CORE_EX1_319",
+          "CORE_FIX_SW_084",
+          "CORE_LOOT_013",
+          "CORE_ULD_165",
+          "CS2_062",
+          "DED_505",
+          "DEEP_030",
+          "DEEP_032",
+          "EDR_482",
+          "EX1_313",
+          "EX1_319",
+          "GIL_543",
+          "GIL_693",
+          "GVG_007",
+          "LEG_RLK_125",
+          "LOOT_013",
+          "LOOT_014",
+          "MIS_707",
+          "NX2_021",
+          "NX2_024",
+          "RLK_125",
+          "RLK_921",
+          "RLK_922",
+          "RLK_926",
+          "SCH_514",
+          "SW_084",
+          "TIME_025",
+          "TIME_025t",
+          "TRL_543",
+          "TRL_546",
+          "TTN_832",
+          "ULD_161",
+          "ULD_165",
+          "UNG_087",
+          "UNG_835",
+          "VAC_404",
+          "VAC_404t1",
+          "VAC_404t2",
+          "VAC_419",
+          "VAC_512",
+          "VAC_940",
+          "VAC_944",
+          "VAN_CS2_062",
+          "VAN_EX1_313",
+          "VAN_EX1_319",
+          "WON_038",
+          "WORK_016",
+          "YOP_033"
+        ]
       }
     },
     "WORK_041": {

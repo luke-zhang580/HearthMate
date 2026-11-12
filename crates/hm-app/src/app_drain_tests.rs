@@ -27,6 +27,120 @@ fn record(ts: i64, game_type: &str) -> MatchRecord {
     }
 }
 
+#[test]
+fn collection_sync_uses_live_save_and_exit_and_preserves_local_metadata() {
+    use hm_core::log::tail::{LineBatch, LogKind};
+    use hm_data::decklib::DeckPatch;
+
+    let session = tempfile::tempdir().expect("游戏日志目录");
+    let user_data = tempfile::tempdir().expect("本地卡组库目录");
+    let stores = test_stores(user_data.path());
+    let mut engine = crate::test_support::test_engine();
+    engine.reset_session(
+        &session.path().to_string_lossy(),
+        now_ms(),
+        hm_core::log::arena::SessionAnchor::default(),
+    );
+    let decks =
+        include_str!("../../../docs/acceptance/wave-b-2026-10-14/hs/Decks.log.redacted.log");
+    let batch = |kind, text: &str| LineBatch {
+        kind,
+        lines: text.lines().map(str::to_owned).collect(),
+    };
+    let enter = || {
+        batch(
+            LogKind::Loading,
+            "D 20:21:00.0000000 LoadingScreen.OnSceneLoaded() - prevMode=HUB currMode=COLLECTIONMANAGER",
+        )
+    };
+    let leave = || {
+        batch(
+            LogKind::Loading,
+            "D 20:21:10.0000000 LoadingScreen.OnSceneLoaded() - prevMode=COLLECTIONMANAGER currMode=HUB",
+        )
+    };
+    let original_code = decks
+        .lines()
+        .nth(5)
+        .unwrap()
+        .split_whitespace()
+        .last()
+        .unwrap();
+    let updated_code = decks
+        .lines()
+        .nth(8)
+        .unwrap()
+        .split_whitespace()
+        .last()
+        .unwrap();
+    let save = |name: &str, code: &str| {
+        batch(
+            LogKind::Decks,
+            &format!(
+                "I 20:21:05.0000000 Finished Editing Deck:\nI 20:21:05.0000000 ### {name}\nI 20:21:05.0000000 # Deck ID: 9485180996\nI 20:21:05.0000000 {code}"
+            ),
+        )
+    };
+    engine.feed_batches(
+        &[
+            batch(LogKind::Decks, decks),
+            enter(),
+            save("旧名称", original_code),
+            leave(),
+        ],
+        false,
+    );
+    let _ = deliver_drain(&stores, &engine.drain());
+    assert!(
+        stores.with_deck_lib(|lib| lib.is_empty()),
+        "历史回放不写卡组库"
+    );
+
+    engine.feed_batches(&[enter(), save("已保存", original_code)], true);
+    assert!(deliver_drain(&stores, &engine.drain()));
+    let saved = stores.with_deck_lib(|lib| lib.list());
+    assert_eq!(saved.len(), 1, "保存时只同步所保存的套牌");
+    assert_eq!(saved[0].name, "已保存");
+    stores.with_deck_lib_mut(|lib| {
+        lib.update(
+            &saved[0].id,
+            &DeckPatch {
+                tags: Some(vec!["练习".into()]),
+                notes: Some("本地备注".into()),
+                ..DeckPatch::default()
+            },
+        )
+        .expect("保存本地标签与备注");
+    });
+    engine.feed_batches(&[save("已改名", updated_code)], true);
+    assert!(deliver_drain(&stores, &engine.drain()));
+
+    std::fs::write(
+        session.path().join("Net.log"),
+        "D 20:21:08.0000000 Network.DeleteDeck 9492790348\r\n",
+    )
+    .expect("写入真实格式的删除日志");
+    engine.feed_batches(&[leave()], true);
+    assert!(deliver_drain(&stores, &engine.drain()));
+    engine.feed_batches(&[enter(), leave()], true);
+    assert!(
+        !deliver_drain(&stores, &engine.drain()),
+        "再次离场同步应为空操作"
+    );
+
+    drop(stores);
+    let reopened = test_stores(user_data.path());
+    let decks = reopened.with_deck_lib(|lib| lib.list());
+    assert_eq!(decks.len(), 2, "只保存仍可用的两套收藏卡组");
+    let updated = decks.iter().find(|deck| deck.id == saved[0].id).unwrap();
+    assert_eq!(updated.name, "已改名");
+    assert_eq!(updated.code, updated_code);
+    assert_eq!(updated.tags, ["练习"]);
+    assert_eq!(updated.notes, "本地备注");
+    assert_eq!(updated.created_at, saved[0].created_at);
+    assert!(decks.iter().any(|deck| deck.name == "自定义 战士"));
+}
+
 /// 「记录好友对战」关掉时好友局不落库、不进重试队列，但仍要广播（对局内结果展示照常）。
 #[test]
 fn friendly_match_is_skipped_but_still_broadcasts_when_setting_off() {

@@ -1,11 +1,8 @@
 //! 公共卡牌部件。
 //!
 //! card_row 提供卡牌行，供卡组、竞技场与悬浮层面板共用；
-//! card_zoom 为主窗 #main-card-pop 与悬浮层 #card-pop 提供卡牌大图，
-//! 包含定位、翻边、钉住、关联卡、衍生物、动态关联与生成池展示。
 //!
-//! 两窗通用：本模块不依赖主窗的 `AppCtx`——取词经 [`use_tr`]（悬浮层壳
-//! `provide_context(Tr)`，主窗退回 `AppCtx.tr`），卡牌大图的宿主环境经 `card_zoom::ZoomEnv` 注入。
+//! 两窗共用卡图小图地址和取词入口。
 //!
 //! 本文件集中提供卡图地址与协议键的纯函数，原生测试可验证；
 //! 唯一读取浏览器宿主环境的是
@@ -13,11 +10,10 @@
 //! 这里的 card_art_tile_css / card_art_tile_urls，避免各页重复定义白名单和协议根。
 
 pub mod card_row;
-pub mod card_zoom;
+pub(crate) mod card_details;
 
 use std::cell::OnceCell;
 
-use hm_contract::types::Lang;
 use leptos::prelude::{expect_context, use_context};
 use wasm_bindgen::{JsCast, JsValue};
 
@@ -31,8 +27,8 @@ pub(crate) fn use_tr() -> Tr {
         .unwrap_or_else(expect_context::<Tr>)
 }
 
-/// JS `String(n)`（浮点格式化走 `Number.prototype.toString`，不链 Rust 的 `f64` 格式化）。悬浮层的卡牌大图
-/// （裁高的「还有 N 张」、卡图 `max-height`、meta 行数字）共用；只在 wasm 里有意义，原生单测不调它。
+/// JS `String(n)`，供 WASM 格式化 CSS 数字。
+#[cfg(target_arch = "wasm32")]
 pub(crate) fn js_number_text(n: f64) -> String {
     js_sys::Number::from(n)
         .to_string_with_radix(10)
@@ -56,27 +52,12 @@ fn premium_tier(premium: i64) -> u8 {
     }
 }
 
-/// `state.lang` → 卡图 CDN 语言段（[`Lang::card_locale`]）：首帧前的空串按出厂语言落到 zhCN。
-fn art_locale(lang: &str) -> &'static str {
-    Lang::from_tag(lang).card_locale()
-}
-
 /// cardId 先 trim，再校验 1–64 个 ASCII 字母、数字或下划线；非法值不生成缓存键。
 fn card_art_id(card_id: &str) -> Option<&str> {
     let id = card_id.trim();
     let ok =
         (1..=64).contains(&id.len()) && id.bytes().all(|b| b.is_ascii_alphanumeric() || b == b'_');
     ok.then_some(id)
-}
-
-/// 品质后缀遵循卡图文件名约定：golden、diamond、signature，其余无后缀。
-fn premium_suffix(premium: u8) -> &'static str {
-    match premium {
-        1 => "_golden",
-        2 => "_diamond",
-        3 => "_signature",
-        _ => "",
-    }
 }
 
 /// 协议根通过 window.__TAURI__.core.convertFileSrc("", "card-art") 获取。
@@ -133,38 +114,6 @@ fn tile_urls_with(origin: &str, card_id: &str) -> Vec<String> {
     card_art_id(card_id).map_or_else(Vec::new, |id| vec![format!("{origin}tile/{id}.png")])
 }
 
-/// 整卡图只给宿主协议键；回源、镜像与品质兜底由宿主统一决定。
-/// 语言只认 enUS / zhCN，尺寸只认 256 / 512，其余取 256。
-fn render_urls_with(
-    origin: &str,
-    locale: &str,
-    card_id: &str,
-    premium: u8,
-    size: u16,
-) -> Vec<String> {
-    let Some(id) = card_art_id(card_id) else {
-        return Vec::new();
-    };
-    let locale = if locale == "enUS" { "enUS" } else { "zhCN" };
-    let size: u16 = if size == 512 { 512 } else { 256 };
-    let premium = premium_tier(i64::from(premium));
-    vec![format!(
-        "{origin}render/{locale}/{size}/{id}{}.png",
-        premium_suffix(premium)
-    )]
-}
-
-/// 品质图不可用时改用独立普通键，避免普图写进品质缓存。所有候选均走宿主。
-fn pop_urls_with(origin: &str, locale: &str, card_id: &str, premium: u8) -> Vec<String> {
-    let plain = render_urls_with(origin, locale, card_id, 0, 512);
-    if premium == 0 {
-        return plain;
-    }
-    let mut out = render_urls_with(origin, locale, card_id, premium, 256);
-    out.extend(plain);
-    out
-}
-
 /// `tile_css_with`，协议根取宿主注入值（行背景）。
 pub(crate) fn card_art_tile_css(card_id: &str) -> String {
     tile_css_with(&art_origin(), card_id)
@@ -173,16 +122,6 @@ pub(crate) fn card_art_tile_css(card_id: &str) -> String {
 /// `tile_urls_with`，协议根取宿主注入值（`<img>` 的 onerror 回退链）。
 pub(crate) fn card_art_tile_urls(card_id: &str) -> Vec<String> {
     tile_urls_with(&art_origin(), card_id)
-}
-
-/// `render_urls_with`，协议根取宿主注入值。
-fn card_art_render_urls(locale: &str, card_id: &str, premium: u8, size: u16) -> Vec<String> {
-    render_urls_with(&art_origin(), locale, card_id, premium, size)
-}
-
-/// `pop_urls_with`，协议根取宿主注入值。
-fn card_art_pop_urls(locale: &str, card_id: &str, premium: u8) -> Vec<String> {
-    pop_urls_with(&art_origin(), locale, card_id, premium)
 }
 
 #[cfg(test)]
@@ -201,15 +140,6 @@ mod tests {
     }
 
     #[test]
-    fn art_locale_follows_the_ui_language() {
-        assert_eq!(art_locale("en-US"), "enUS");
-        assert_eq!(art_locale("zh-CN"), "zhCN");
-        assert_eq!(art_locale(""), "zhCN");
-        assert_eq!(art_locale("EN-US"), "enUS");
-        assert_eq!(art_locale("en-GB"), "enUS");
-    }
-
-    #[test]
     fn tile_css_uses_cache_scheme_and_quotes() {
         assert_eq!(
             tile_css_with(O, "CS2_029"),
@@ -217,38 +147,6 @@ mod tests {
         );
         assert_eq!(tile_css_with(O, "a)b;background:red;url(x"), "none");
         assert_eq!(tile_css_with(O, "A B"), "none");
-    }
-
-    #[test]
-    fn art_urls_stay_on_host_and_keep_quality_keys_separate() {
-        assert_eq!(
-            tile_urls_with(O, " CS2_029 "),
-            ["card-art://localhost/tile/CS2_029.png"]
-        );
-        assert_eq!(
-            render_urls_with(O, "enUS", "EX1_145", 0, 512),
-            ["card-art://localhost/render/enUS/512/EX1_145.png"]
-        );
-        assert_eq!(
-            render_urls_with(O, "deDE", "CS2_029", 0, 300),
-            ["card-art://localhost/render/zhCN/256/CS2_029.png"]
-        );
-        assert_eq!(
-            pop_urls_with(O, "zhCN", "EX1_145", 0),
-            render_urls_with(O, "zhCN", "EX1_145", 0, 512)
-        );
-        for (premium, suffix) in [(1, "golden"), (2, "diamond"), (3, "signature")] {
-            assert_eq!(
-                pop_urls_with(O, "zhCN", "EX1_145", premium),
-                [
-                    format!("card-art://localhost/render/zhCN/256/EX1_145_{suffix}.png"),
-                    "card-art://localhost/render/zhCN/512/EX1_145.png".to_owned(),
-                ]
-            );
-        }
-        assert!(tile_urls_with(O, "A B").is_empty());
-        assert!(render_urls_with(O, "zhCN", "a)b", 0, 512).is_empty());
-        assert!(pop_urls_with(O, "zhCN", "a)b", 1).is_empty());
     }
 
     #[test]

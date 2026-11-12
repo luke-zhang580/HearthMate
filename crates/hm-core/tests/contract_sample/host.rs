@@ -147,6 +147,7 @@ pub(super) fn hs() -> HsVM {
             ]),
             offsets_suspect: Some(false),
             hover_card_id: Some("CS2_029".into()),
+            hover_context: None,
             bg_shop: Some(vec![
                 "BG_CS2_029".into(),
             ]),

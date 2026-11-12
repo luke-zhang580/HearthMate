@@ -557,7 +557,7 @@ mod tests {
         assert_eq!(rules.deck_model().taint_on_play().len(), 6);
         assert_eq!(rules.deck_model().consumed_at_start().len(), 1);
         // 静态高亮表按来源卡号登记，多分支保留各自区域。
-        assert_eq!(rules.highlights().rules().len(), 688);
+        assert_eq!(rules.highlights().rules().len(), 714);
         assert_eq!(
             rules
                 .highlights()
@@ -565,7 +565,7 @@ mod tests {
                 .values()
                 .filter(|r| r.branches.is_some())
                 .count(),
-            28
+            30
         );
 
         let (tables, bad) = rules.rule_tables_checked();

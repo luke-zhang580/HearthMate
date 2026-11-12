@@ -83,8 +83,8 @@ mod tests {
         let t = table().expect("valid bundled table");
         let b = &t.builds["19.3.2@2026-11-07"];
         assert_eq!(b.hs_build, "256589");
-        assert_eq!(b.cards.len(), 2267);
-        assert_eq!(b.tags.len(), 31);
+        assert_eq!(b.cards.len(), 3349);
+        assert_eq!(b.tags.len(), HIGHLIGHT_TAGS.len());
         assert_eq!(
             b.source_sha256,
             "438187aca7fd80196e232d2c72b2f6e96c11c585594f2f0bd6c5a4b9cc666af7"

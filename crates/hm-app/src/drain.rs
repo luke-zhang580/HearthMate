@@ -2,7 +2,7 @@
 //! actor 内取走并入队，落盘与战绩派生回喂在引擎线程之外执行。
 
 use crate::context::AppContext;
-use crate::engine::EngineDrain;
+use crate::engine::{CollectionSync, EngineDrain};
 pub use crate::engine_persist::{persistable_matches, DrainPersister, PersistEvent, PersistJob};
 use tauri::Manager as _;
 
@@ -218,6 +218,9 @@ pub fn deliver_drain(stores: &crate::stores::Stores, drain: &crate::engine::Engi
             changed |= stores.bind_arena_queue_deck(&b.deck_id, &b.code);
         }
     }
+    for sync in &drain.collection_sync {
+        changed |= sync_collection(stores, sync);
+    }
 
     // 4. 内存侧车的权威牌集 / 模式回写
     if let Some(draft) = drain.memory_deck.as_ref() {
@@ -245,6 +248,70 @@ pub fn deliver_drain(stores: &crate::stores::Stores, drain: &crate::engine::Engi
         }
     }
     changed
+}
+
+fn sync_collection(stores: &crate::stores::Stores, sync: &CollectionSync) -> bool {
+    let deleted = match sync {
+        CollectionSync::Saved(_) => std::collections::HashSet::new(),
+        CollectionSync::Left { session, .. } => collection_deletions(session),
+    };
+    let decks = match sync {
+        CollectionSync::Saved(deck) => std::slice::from_ref(deck),
+        CollectionSync::Left { decks, .. } => decks,
+    };
+    let cards = stores.cards_snapshot();
+    let mut changed = false;
+    for deck in decks {
+        let Some(id) = deck.collection_id() else {
+            continue;
+        };
+        if deleted.contains(&id) {
+            continue;
+        }
+        let Ok(def) = hm_core::deckstring::decode_deckstring(&deck.code) else {
+            continue;
+        };
+        if def.cards.is_empty() {
+            continue;
+        }
+        let klass = def
+            .heroes
+            .first()
+            .and_then(|dbf| cards.get_by_dbf(*dbf))
+            .and_then(|hero| hero.card_class.clone());
+        match stores
+            .with_deck_lib_mut(|lib| lib.sync_collection_deck(id, &deck.name, &deck.code, klass))
+        {
+            Ok(written) => changed |= written,
+            Err(error) => tracing::warn!("[decklib] 收藏卡组 {id} 同步失败：{error}"),
+        }
+    }
+    changed
+}
+
+fn collection_deletions(session: &str) -> std::collections::HashSet<u64> {
+    use std::io::{BufRead as _, BufReader, Read as _};
+
+    if session.is_empty() {
+        return Default::default();
+    }
+    let path = std::path::Path::new(session).join("Net.log");
+    let Ok(file) = std::fs::File::open(path) else {
+        return Default::default();
+    };
+    // 只提取本会话删除套牌的 ID，不保留其他 Net 日志内容。
+    BufReader::new(file.take(8 * 1024 * 1024))
+        .split(b'\n')
+        .map_while(Result::ok)
+        .filter_map(|line| {
+            let text = std::str::from_utf8(&line).ok()?.trim_end_matches('\r');
+            let (_, body) = hm_core::log::time::split_log_line(text)?;
+            body.strip_prefix("Network.DeleteDeck ")?
+                .trim()
+                .parse()
+                .ok()
+        })
+        .collect()
 }
 
 /// 片段写盘失败的进程内累计，按数据目录分账（测试各用各的临时目录，互不串扰）。
