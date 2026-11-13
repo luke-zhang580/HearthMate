@@ -42,8 +42,6 @@ fn ui_18_forced_colors_use_outline_and_system_colors() {
     // 要改的几类：焦点环、协同高亮、关联 / 已知左缘线、推荐格、留牌徽章
     for sel in [
         "button:focus-visible",
-        "[data-card-id].synergy {",
-        "[data-card-id].synergy-src {",
         ".row.linked::before",
         ".arena-draft-card-widget.arena-offer-best .arena-draft-card-stats",
         ".mulligan-card-widget.mull-offer-best .mulligan-card-stats",
@@ -51,6 +49,23 @@ fn ui_18_forced_colors_use_outline_and_system_colors() {
         ".ohm-chips .ohm-chip.known {",
     ] {
         assert!(overlay.contains(sel), "forced-colors 段漏了 {sel}");
+    }
+    // 协同高亮三档分别锁定系统色描边；主关联规则排除次关联和来源，避免状态互相覆盖。
+    for (sel, outline) in [
+        (
+            "[data-card-id].synergy:not(.synergy-secondary):not(.synergy-src) {",
+            "outline: 1px dashed Highlight;",
+        ),
+        (
+            "[data-card-id].synergy-secondary {",
+            "outline: 1px dotted Highlight;",
+        ),
+        (
+            "[data-card-id].synergy-src {",
+            "outline: 2px solid Highlight;",
+        ),
+    ] {
+        must(rule_body(overlay, sel), outline, sel);
     }
     // 强制配色下 box-shadow 被丢弃：这一段里写 box-shadow 等于没写
     must_not(overlay, "box-shadow", "forced-colors 段不能再靠 box-shadow");

@@ -747,11 +747,10 @@ fn ir_e2_05_win_rate_text_tokens_reach_aa_on_row_surfaces() {
 /// 五份产品样式表。
 const CSS_FILES: [&str; 5] = [TOKENS, COMP_MAIN, MAIN, COMP_OVERLAY, OVERLAY];
 
-/// 死选择器交接表。hm-ui 已恢复 `gained` / `stolen` 的真实 DOM 来源；
-/// `pop-tip` 仍没有产出点。
+/// 死选择器交接表（已清零）。
 ///
 /// 修掉（删 CSS 或 hm-ui 补产出）后必须从表里删除（下面「已解决」断言会红）。
-const PENDING_DEAD: [&str; 1] = ["pop-tip"];
+const PENDING_DEAD: [&str; 0] = [];
 
 /// 同名选择器冲突交接表（已清零）。
 const PENDING_DUP_OVERLAY: [&str; 0] = [];
