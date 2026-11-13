@@ -1,5 +1,4 @@
-# 本轮：2026-11-13 Actions 修复，补齐真实竞技场日志中已支持的构筑标签事件。
-# 2740c80364c5ca38a40a60b1867a810eb99a0e66 有意转发 COIN_CARD / DISPLAYED_CREATOR；
-# 原始 GameState 输入对应 1 条 COIN_CARD 与 14 条首次 DISPLAYED_CREATOR 变化。
-# events.jsonl 仅插入这 15 条，既有 1132 条事件逐字保留并维持原序；输入、VM 和战绩不改。
-raw power/real-arena-underground-2026-09-10/events.jsonl
+# 本轮：2026-11-13 Actions 修复，补齐已知幸运币的 VM 字段。
+# 2740c80364c5ca38a40a60b1867a810eb99a0e66 为 OppHandCardVM 添加 coin；该输入明确创建 GAME_005 实体 40。
+# mulligan-0a6bb583a013 仅新增 opp.hand[4].coin=true；其余字段与原始输入保持原样。
+added:opp.hand[4].coin
