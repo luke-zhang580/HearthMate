@@ -970,6 +970,18 @@ fn judge_deck_rows(bad: &mut Vec<String>, r: &Value) {
             chips.len()
         ));
     }
+    for chip in chips {
+        if ["l", "r", "t", "b", "h"]
+            .iter()
+            .any(|key| !chip.prop(key).as_num().is_some_and(f64::is_finite))
+        {
+            bad.push(format!(
+                "卡组元信息 chip 几何缺失或不是有限数值：{}",
+                chip.to_compact()
+            ));
+            return;
+        }
+    }
     let mut line_bottom = f64::NEG_INFINITY;
     for pair in chips.windows(2) {
         line_bottom = line_bottom.max(pair[0].prop("b").num());
@@ -1543,5 +1555,34 @@ mod tests {
             chip(0.0, 21.0, 78.3, 18.0),
         ])
         .is_empty());
+    }
+
+    #[test]
+    fn deck_chips_reject_missing_or_nonfinite_geometry() {
+        let mut missing = chip(0.0, 0.0, 62.0, 20.0);
+        let missing_fields = missing.as_object_mut().expect("chip object");
+        assert!(missing_fields.remove("b").is_some());
+        assert!(!check_chips(vec![missing, chip(61.0, 0.0, 58.0, 20.0)]).is_empty());
+
+        for key in ["l", "r", "t", "b", "h"] {
+            // 普通 JSON 会把非有限浮点数写成 null；这里也用浏览器协议的标记值，
+            // 覆盖 as_num() 实际读到 NaN / Infinity 的路径。
+            for invalid in [
+                Value::Null,
+                serde_json::json!("NaN"),
+                serde_json::json!("Infinity"),
+                serde_json::json!("-Infinity"),
+                serde_json::json!("20"),
+                crate::json::num(f64::NAN),
+                crate::json::num(f64::INFINITY),
+                crate::json::num(f64::NEG_INFINITY),
+            ] {
+                let description = format!("{key}={invalid:?}");
+                let mut malformed = chip(0.0, 0.0, 62.0, 20.0);
+                malformed[key] = invalid;
+                let bad = check_chips(vec![malformed, chip(66.0, 0.0, 58.0, 20.0)]);
+                assert!(!bad.is_empty(), "{description}");
+            }
+        }
     }
 }
