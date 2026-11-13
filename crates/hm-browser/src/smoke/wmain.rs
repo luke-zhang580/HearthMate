@@ -1282,13 +1282,19 @@ impl Smoke {
  check('rollback evaluation keeps the saved preset and newer unsubmitted colour',matchesDraft(rollback,ivoryDraft)&&document.querySelector('input[data-setting="skinAccent"]').value===accent&&window.__HM_MOCK__.getState().settings.skinPreset==='ivory',{request:rollback,waitingAccent:read()});
  await release('skin_evaluate_draft',draftN);await until(()=>read()===expected);
  check('multi-key failure preserves newer same-value unsubmitted preview',read()===expected&&document.querySelector('input[data-setting="skinAccent"]').value===accent&&calls('set_setting').length===n+1&&window.__HM_MOCK__.getState().settings.skinPreset==='ivory',{expected,actual:read()});
- pick('linked');await until(()=>window.__HM_MOCK__.getState().settings.skinPreset==='linked');await flush();
  const panel=document.querySelector('.skin-preview-panel'),preview=document.getElementById('skin-preview');
  const alpha=()=>Number(panel.style.getPropertyValue('--panel-alpha'));
  const font=()=>parseFloat(getComputedStyle(panel).fontSize);
+ // 保存状态先回流，预览仍须等只读求值；先确认 ivory 回滚已渲染，再等待本次 linked 的深色覆盖窗。
+ await until(()=>panel.dataset.tileTone==='light');
+ const linkedStart=calls('skin_evaluate_draft').length;
+ pick('linked');
+ await until(()=>window.__HM_MOCK__.getState().settings.skinPreset==='linked'
+   &&calls('skin_evaluate_draft').slice(linkedStart).some(call=>call.args.payload.settings.skinPreset==='linked')
+   &&panel.dataset.tileTone==='dark');
  check('linked preview uses the overlay palette and readable sample cards',panel.dataset.tileTone==='dark'&&document.documentElement.dataset.base==='light'&&panel.textContent.includes('寒冰箭')&&panel.textContent.includes('已识别卡组')&&preview.textContent.includes('牌桌示意'),{tone:panel.dataset.tileTone,text:panel.textContent});
  const savedAlpha=alpha();n=queue('set_setting',[{hold:true,reply:{ok:false}}]);
- input('set-opacity','0.4');await flush();
+ input('set-opacity','0.4');await until(()=>alpha()===0.4);
  check('opacity follows the slider before commit',alpha()===0.4,{alpha:alpha()});
  input('set-opacity','0.4','change');await held('set_setting',n);await release('set_setting',n);
  check('failed opacity save restores the current host value',alpha()===savedAlpha,{expected:savedAlpha,actual:alpha()});
