@@ -588,6 +588,13 @@ select:focus {
   flex: none;
   margin: 0 auto 0 var(--hm-space-4);
 }
+/* 战绩页的视图切换也占据页头；在双列内容区这档提前使用已有的图标按钮形态，
+   按钮完整名称由 data-tip-when-iconic 提供，给保留姓名选项与可省略的导出路径留宽。 */
+@container (max-width: 1099px) {
+  #tab-matches .page-tools .btn > span {
+    display: none;
+  }
+}
 /* 视图外层不占盒子：卡片仍是页面网格的直接格子（col-12 / col-6 照旧生效）；切走的视图由 .hidden 收起 */
 .matches-view {
   display: contents;
@@ -685,7 +692,8 @@ select:focus {
 /* 条形统计的三列定义在容器上，各 .bar-row 通过 subgrid 共用列线；数值列按最长内容定宽，标签可收缩省略，避免数值覆盖轨道。 */
 .bar-stats {
   display: grid;
-  grid-template-columns: minmax(44px, 104px) minmax(32px, 1fr) max-content;
+  /* 标签列可收至容纳图标、间距与省略号的 36px；211px 窄卡仍给四位数战绩和轨道留足宽。 */
+  grid-template-columns: minmax(36px, 104px) minmax(32px, 1fr) max-content;
   gap: 4px 8px;
 }
 /* 空态 .hint、卡组库的 .note / 旧壳标题等非条形行独占一整行，不被塞进第一列 */
@@ -2724,19 +2732,29 @@ tr.match-detail-row td {
   border-radius: 4px;
 }
 
-/* 两栏窄档（内容区 780–1099）：竞技场 8/4 的右栏窄，内容区 780 时梯队卡内只有约 204px，而英文最长一行
-   「Demon Hunter」（名次 16 + tile 20 + 职业名约 86 + 胜率约 42 + 细条下限 32 + 四道 8px 间距 + 行内距 4）
-   要约 232px。这一档四道间距收到 4px、行内距归零、名次列 14px，梯队卡左右内距 14 → 10，合计让出约 30px；
-   单列与 1100 以上右栏够宽，不收。 */
+/* 两栏窄档（内容区 780–1099）：职业名保持完整，细条保持 32px 下限。
+   使用 12px 职业名与 16px tile，并收紧内距和间距，让英文长名也能放进最窄右栏；
+   单列与 1100 以上右栏维持原尺寸。 */
 @container (min-width: 780px) and (max-width: 1099px) {
   .arena-class-ladder {
-    padding-left: 10px;
-    padding-right: 10px;
+    padding-left: 8px;
+    padding-right: 8px;
   }
 
   .arena-class-ladder .row {
-    gap: 4px;
+    gap: 3px;
     padding: 0;
+    font-size: var(--hm-fs-12);
+  }
+
+  .arena-ladder-row .klass-tile {
+    width: 16px;
+    height: 16px;
+  }
+
+  .arena-ladder-row .klass-tile .ic {
+    width: 10px;
+    height: 10px;
   }
 
   .arena-ladder-rank {

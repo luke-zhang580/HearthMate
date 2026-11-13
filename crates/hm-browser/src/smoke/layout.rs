@@ -961,7 +961,7 @@ fn judge_place_wall(bad: &mut Vec<String>, r: &Value) {
     }
 }
 
-/// 卡组页：元信息 chip 间距 / 居中，卡组行插图铺满与淡出宽。
+/// 卡组页：同一行的 chip 有横向间距且垂直居中，换行后有纵向间距；卡组行插图铺满与淡出宽。
 fn judge_deck_rows(bad: &mut Vec<String>, r: &Value) {
     let chips = r.prop("chips").items();
     if chips.len() < 2 {
@@ -970,15 +970,29 @@ fn judge_deck_rows(bad: &mut Vec<String>, r: &Value) {
             chips.len()
         ));
     }
+    let mut line_bottom = f64::NEG_INFINITY;
     for pair in chips.windows(2) {
-        let gap = pair[1].prop("l").num() - pair[0].prop("r").num();
-        let mid = |c: &Value| c.prop("t").num() + c.prop("h").num() / 2.0;
-        if gap < 2.0 || (mid(&pair[0]) - mid(&pair[1])).abs() > 1.5 {
-            bad.push(format!(
-                "卡组元信息相邻 chip 间距 {gap} / 不垂直居中：{} {}",
-                pair[0].to_compact(),
-                pair[1].to_compact()
-            ));
+        line_bottom = line_bottom.max(pair[0].prop("b").num());
+        if pair[1].prop("t").num() >= line_bottom {
+            let gap = pair[1].prop("t").num() - line_bottom;
+            if gap < 2.0 {
+                bad.push(format!(
+                    "卡组元信息 chip 换行后纵向间距 {gap}：{} {}",
+                    pair[0].to_compact(),
+                    pair[1].to_compact()
+                ));
+            }
+            line_bottom = pair[1].prop("b").num();
+        } else {
+            let gap = pair[1].prop("l").num() - pair[0].prop("r").num();
+            let mid = |c: &Value| c.prop("t").num() + c.prop("h").num() / 2.0;
+            if gap < 2.0 || (mid(&pair[0]) - mid(&pair[1])).abs() > 1.5 {
+                bad.push(format!(
+                    "卡组元信息相邻 chip 间距 {gap} / 不垂直居中：{} {}",
+                    pair[0].to_compact(),
+                    pair[1].to_compact()
+                ));
+            }
         }
     }
     let row = r.prop("row");
@@ -1459,5 +1473,75 @@ fn judge_settings_normal(bad: &mut Vec<String>, r: &Value) {
             card.to_compact(),
             inner.to_compact()
         ));
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn chip(left: f64, top: f64, width: f64, height: f64) -> Value {
+        serde_json::json!({
+            "l": left, "t": top, "r": left + width, "b": top + height,
+            "w": width, "h": height,
+        })
+    }
+
+    fn check_chips(chips: Vec<Value>) -> Vec<String> {
+        let mut bad = Vec::new();
+        judge_deck_rows(
+            &mut bad,
+            &serde_json::json!({
+                "chips": chips,
+                "row": { "size": "cover", "w": 100, "artW": 100 },
+            }),
+        );
+        bad
+    }
+
+    #[test]
+    fn deck_chips_accept_aligned_items_and_wrapped_lines() {
+        for chips in [
+            vec![
+                chip(243.0, 159.0, 62.0, 20.0),
+                chip(309.0, 160.0, 58.0, 18.0),
+            ],
+            vec![
+                chip(243.0, 159.0, 62.0, 20.0),
+                chip(309.0, 159.0, 58.0, 20.0),
+                chip(243.0, 183.0, 78.3, 18.0),
+            ],
+        ] {
+            let bad = check_chips(chips);
+            assert!(bad.is_empty(), "{bad:?}");
+        }
+    }
+
+    #[test]
+    fn deck_chips_reject_horizontal_overlap() {
+        assert!(!check_chips(vec![
+            chip(0.0, 0.0, 62.0, 20.0),
+            chip(61.0, 0.0, 58.0, 20.0),
+        ])
+        .is_empty());
+    }
+
+    #[test]
+    fn deck_chips_reject_misalignment_within_a_line() {
+        assert!(!check_chips(vec![
+            chip(0.0, 0.0, 62.0, 20.0),
+            chip(66.0, 3.0, 58.0, 20.0),
+        ])
+        .is_empty());
+    }
+
+    #[test]
+    fn deck_chips_check_wrap_spacing_below_the_tallest_item() {
+        assert!(!check_chips(vec![
+            chip(0.0, 0.0, 62.0, 20.0),
+            chip(66.0, 1.0, 58.0, 18.0),
+            chip(0.0, 21.0, 78.3, 18.0),
+        ])
+        .is_empty());
     }
 }

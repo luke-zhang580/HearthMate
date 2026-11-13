@@ -1135,7 +1135,17 @@ impl Smoke {
  click('builder-module-104944');await flush();click('builder-module-104945');await flush();
  check('two functional modules bound the choice',document.getElementById('builder-module-104946').disabled&&!document.getElementById('builder-module-104944').disabled);
  click('builder-module-110440');await flush();click('builder-module-110441');await flush();
- check('cosmetic replaces previous and complete preview updates curve',document.querySelectorAll('.builder-module[aria-pressed="true"]').length===3&&document.getElementById('builder-module-110440').getAttribute('aria-pressed')==='false'&&!!document.querySelector('.builder-sideboard-state.complete')&&document.querySelector('#builder-list [data-card-id="TOY_330"]').dataset.cardCost==='4'&&document.querySelector('#builder-meta .deck-analysis-bar-col[title="4: 1"]')&&/4.*6.*8/.test(document.querySelector('.builder-sideboard-preview').textContent));
+ // Card-hover metadata was retired; verify the cost rendered for the draft instead.
+ const zillSnapshot=()=>({
+   selected:document.querySelectorAll('.builder-module[aria-pressed="true"]').length,
+   priorCosmetic:document.getElementById('builder-module-110440')?.getAttribute('aria-pressed'),
+   complete:!!document.querySelector('.builder-sideboard-state.complete'),
+   cost:document.querySelector('#builder-list [data-card-id="TOY_330"] .gem')?.textContent?.trim()??null,
+   curve:!!document.querySelector('#builder-meta .deck-analysis-bar-col[title="4: 1"]'),
+   preview:document.querySelector('.builder-sideboard-preview')?.textContent??null,
+ });
+ const configured=zillSnapshot();
+ check('cosmetic replaces previous and complete preview updates curve',configured.selected===3&&configured.priorCosmetic==='false'&&configured.complete&&configured.cost==='4'&&configured.curve&&/4.*6.*8/.test(configured.preview),configured);
  const config=[{card:104944,owner:102983,count:1},{card:104945,owner:102983,count:1},{card:110441,owner:102983,count:1}];
  queue('hero_dbf_for_class',[{reply:{ok:true,dbfId:637}}]);queue('encode_deck',[{reply:{ok:true,code:'ZILLIAX_SAVED'}}]);
  queue('deck_lib_save',[{reply:{ok:true}}]);click('btn-builder-save');await until(()=>calls('deck_lib_save').length===2);
@@ -1151,7 +1161,8 @@ impl Smoke {
  check('reload owner applied',true,{groups:document.querySelectorAll('.builder-module').length,msg:document.getElementById('builder-msg').textContent});
  try { await until(()=>document.querySelectorAll('.builder-module[aria-pressed="true"]').length===3); }
  catch(e) { throw new Error(`${e.message}: ${JSON.stringify({sideboards:document.getElementById('builder-sideboards').textContent,pressed:document.querySelectorAll('.builder-module[aria-pressed="true"]').length,decode:calls('decode_deck').at(-1)})}`); }
- check('copy and reload preserve complete configuration',!!document.querySelector('.builder-sideboard-state.complete')&&document.querySelector('#builder-list [data-card-id="TOY_330"]').dataset.cardCost==='4'&&window.__rrCopied.at(-1)==='ZILLIAX_SAVED');
+ const reloaded=zillSnapshot();
+ check('copy and reload preserve complete configuration',reloaded.complete&&reloaded.cost==='4'&&window.__rrCopied.at(-1)==='ZILLIAX_SAVED',reloaded);
  const candidate=(id,extra={})=>({...deck(id,1).cards[0],type:'MINION',construction:{},...extra});
  const owner=(id,name,cap,subset,ignores=false,exclusive=false)=>candidate(id,{name,rarity:'LEGENDARY',construction:{bannedFromSideboard:true,sideboard:{maxSideboardCards:cap,sideboardSubset:subset,sideboardIgnoresClass:ignores,sideboardCardsCountAsMax:exclusive}}});
  const owners=[owner(90749,'ETC',3,null),owner(125998,'King',3,'non-hunter-beast',true),owner(126621,'Beatrix',1,'2-cost-minions',false,true)];
