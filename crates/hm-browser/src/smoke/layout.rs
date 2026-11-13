@@ -1085,13 +1085,18 @@ fn judge_meta_preview(bad: &mut Vec<String>, preview: &Value) {
     if !preview.prop("lazy").truthy()
         || !preview.prop("readOnly").truthy()
         || !preview.prop("closed").truthy()
-        || !["火球术", "×2", "备牌", "寒冰箭"].iter().all(|s| first.contains(s))
+        || !["火球术", "×2", "备牌", "寒冰箭"]
+            .iter()
+            .all(|s| first.contains(s))
         || !second.contains("寒冰箭")
         || second.contains("火球术")
         || codes != ["first-code", "second-code"]
         || preview.prop("imported").as_str() != Some("second-code")
     {
-        bad.push(format!("环境卡组未按套展示或导入牌表：{}", preview.to_compact()));
+        bad.push(format!(
+            "环境卡组未按套展示或导入牌表：{}",
+            preview.to_compact()
+        ));
     }
 }
 

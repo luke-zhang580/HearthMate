@@ -676,6 +676,5 @@ mod tests {
         for (k, val) in lite {
             assert_eq!(full.get(k), Some(val), "CountersVM.{k}");
         }
-
     }
 }

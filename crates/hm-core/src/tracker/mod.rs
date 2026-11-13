@@ -1907,7 +1907,6 @@ impl Tracker {
         use hm_contract::presentation::UiText;
         Some(
             self.school_charge_counts(controller, card_id)?
-                .into_iter()
                 .map(|(school, n)| {
                     UiText::with_vars(
                         "overlay.schoolCharges",
@@ -1925,7 +1924,6 @@ impl Tracker {
         (controller > 0).then_some(())?;
         Some(
             self.school_charge_counts(controller, card_id)?
-                .into_iter()
                 .map(|(school, _)| school)
                 .collect(),
         )
